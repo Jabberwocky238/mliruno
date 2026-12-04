@@ -67,11 +67,13 @@ pub(super) fn desc(name: &str) -> Option<Desc> {
     Some(Desc { shape, clauses, args })
 }
 
+#[cfg(any())] // phase 4 2c: gated
 /// An attribute as MLIR's text has it
 pub(super) fn attr_of<'a>(text: &str) -> Attribute<'a> {
     Parser::read(text, |q| q.attr()).map(|a| a.owned()).unwrap_or(Attribute::Unit)
 }
 
+#[cfg(any())] // phase 4 2c: gated
 /// `#omp<kind case>`, `#omp<kind(case)>` where `parens`
 pub(super) fn omp_enum<'a>(kind: &str, case: &str, parens: bool) -> Attribute<'a> {
     attr_of(&if parens { format!("#omp<{kind}({case})>") } else { format!("#omp<{kind} {case}>") })
@@ -133,6 +135,7 @@ pub(super) fn assemble<'a, O: Op<'static>>(p: &mut Parser<'a, '_, O>, mut r: Rea
     Ok(Operation { name: Str::Borrowed(name), operands, properties, attributes, regions, ty: FunctionType { inputs, results: Vec::new() }, loc, ..Operation::default() })
 }
 
+#[cfg(any())] // phase 4 2c: gated
 /// The clauses of `clauses` in any order, each once
 pub(super) fn parse_clauses<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>, r: &mut Read<'a>, clauses: &[Cl]) -> R<()> {
     let mut seen = Vec::new();
@@ -227,7 +230,7 @@ pub(super) fn parse_construct<'a, O: Op<'static>>(p: &mut Parser<'a, '_, O>) -> 
 }
 
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-pub(super) fn print_construct<O: Op<'static>>(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
+pub(super) fn print_construct<'a, O: Op<'static>>(op: &Operation<'_>, p: &mut Printer<'_, '_, 'a, O>) -> Option<fmt::Result> {
     let d = desc(&op.name)?;
     let v = View::of::<O>(op)?;
     let mut elide: Vec<&str> = vec!["operandSegmentSizes"];
@@ -364,7 +367,7 @@ pub(super) fn parse_loop_nest<'a, O: Op<'static>>(p: &mut Parser<'a, '_, O>) -> 
 }
 
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-pub(super) fn print_loop_nest<O: Op<'static>>(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
+pub(super) fn print_loop_nest<'a, O: Op<'static>>(op: &Operation<'_>, p: &mut Printer<'_, '_, 'a, O>) -> Option<fmt::Result> {
     let [body] = op.regions.as_slice() else { return None };
     let args = p.entry_args(*body)?;
     let n = args.len();
@@ -440,7 +443,7 @@ pub(super) fn parse_private<'a, O: Op<'static>>(p: &mut Parser<'a, '_, O>) -> R<
 }
 
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-pub(super) fn print_private<O: Op<'static>>(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
+pub(super) fn print_private<'a, O: Op<'static>>(op: &Operation<'_>, p: &mut Printer<'_, '_, 'a, O>) -> Option<fmt::Result> {
     let Attribute::Extended { ext, .. } = prop(op, "data_sharing_type")? else { return None };
     let kind = ext.body.as_deref()?.strip_prefix("<data_sharing_type{type = ")?.strip_suffix("}>")?;
     let sym = str_of(prop(op, "sym_name")?)?;
@@ -590,7 +593,7 @@ pub(super) fn parse_map_info<'a, O: Op<'static>>(p: &mut Parser<'a, '_, O>) -> R
 }
 
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-pub(super) fn print_map_info<O: Op<'static>>(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
+pub(super) fn print_map_info<'a, O: Op<'static>>(op: &Operation<'_>, p: &mut Printer<'_, '_, 'a, O>) -> Option<fmt::Result> {
     let v = View::of::<O>(op)?;
     let [result] = op.ty.results.as_slice() else { return None };
     let (vp, vpt) = v.seg("var_ptr");

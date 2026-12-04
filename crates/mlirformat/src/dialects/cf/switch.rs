@@ -44,6 +44,7 @@ pub struct Switch<'a> {
     pub case_types: Vec<Type<'a>>,
 }
 
+#[cfg(any())] // phase 4 2c: gated
 impl<'a> Switch<'a> {
     pub(super) fn width(&self) -> u32 {
         match self.flag_ty {
@@ -110,7 +111,7 @@ impl<'a> Switch<'a> {
 
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 impl Print for Switch<'_> {
-    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+    fn print<'a, O: crate::Registry<'a>>(&self, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
         let (values, segments) = (self.values().ok_or(fmt::Error)?, self.segments().ok_or(fmt::Error)?);
         if values.len() != segments.len() || values.len() != self.case_destinations.len() {
             return Err(fmt::Error);
@@ -152,6 +153,7 @@ impl<'a> crate::Print<'a> for Switch<'a> {
     }
 }
 
+#[cfg(any())] // phase 4 2c: gated
 impl<'a> Parse<'a> for Switch<'a> {
     fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let flag = p.value()?;
@@ -358,5 +360,12 @@ mod tests {
 
 "#,
         }
+    }
+}
+
+// phase 4 2c: gated placeholder
+impl<'a> crate::Parse<'a> for Switch<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        p.err("`Switch`: its custom form is not read yet (phase 4 2c)")
     }
 }

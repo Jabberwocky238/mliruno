@@ -30,7 +30,7 @@ pub struct Min<'a> {
 
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 impl Print for Min<'_> {
-    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+    fn print<'a, O: crate::Registry<'a>>(&self, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
         let alias = |n: &str| p.alias(n).map(String::from);
         match dims_of(&self.map, &alias, self.map_operands.len()) {
             Some(dims) => {
@@ -61,6 +61,7 @@ impl<'a> Parse<'a> for Min<'a> {
     }
 }
 
+#[cfg(any())] // phase 4 2c: gated
 impl<'a> crate::VerifyOp<'a> for Min<'a> {
     fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
@@ -221,3 +222,6 @@ module {
         }
     }
 }
+
+// phase 4 2c: gated placeholder
+impl<'a> crate::VerifyOp<'a> for Min<'a> {}

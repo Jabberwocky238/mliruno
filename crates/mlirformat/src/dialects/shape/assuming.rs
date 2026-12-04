@@ -36,7 +36,7 @@ pub struct AssumingOp<'a> {
 
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 impl Print for AssumingOp<'_> {
-    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+    fn print<'a, O: crate::Registry<'a>>(&self, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
         p.op_name(Self::spec().name)?;
         p.write_char(' ')?;
         p.value(self.witness)?;
@@ -75,6 +75,7 @@ impl<'a> Parse<'a> for AssumingOp<'a> {
     }
 }
 
+#[cfg(any())] // phase 4 2c: gated
 impl<'a> crate::VerifyOp<'a> for AssumingOp<'a> {
     fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
@@ -185,3 +186,6 @@ mod cases {
         }
     }
 }
+
+// phase 4 2c: gated placeholder
+impl<'a> crate::VerifyOp<'a> for AssumingOp<'a> {}

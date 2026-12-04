@@ -226,10 +226,11 @@ pub enum Visibility {
 
 pub struct LlvmHand;
 
+#[cfg(any())] // phase 4 2c: gated
 impl LlvmHand {
     #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     pub fn templates() -> [Template; 9] {
-        let hand = |generated: Template, parse: for<'a> fn(&mut Parser<'a, '_, O>) -> R<Operation<'a>>, print: fn(&Operation<'_>, &mut Printer<'_, '_>) -> Option<fmt::Result>| Template { custom: true, parse, print, format: || None, ..generated };
+        let hand = |generated: Template, parse: for<'a> fn(&mut Parser<'a, '_, O>) -> R<Operation<'a>>, print: fn(&Operation<'_>, &mut Printer<'_, '_, 'a, O>) -> Option<fmt::Result>| Template { custom: true, parse, print, format: || None, ..generated };
         [
             hand(LLVMFuncOp::template(), Self::parse_func, Self::print_func),
             hand(CallOp::template(), Self::parse_call, Self::print_call),
@@ -295,7 +296,7 @@ impl LlvmHand {
         NamedAttr { name: Str::Owned(name.into()), value: Some(value) }
     }
 
-    pub(super) fn types_with_attrs(p: &mut Printer<'_, '_>, types: &[Type<'_>], attrs: Option<&Attribute<'_>>) -> fmt::Result {
+    pub(super) fn types_with_attrs<'a, O: crate::Registry<'a>>(p: &mut Printer<'_, '_, 'a, O>, types: &[Type<'_>], attrs: Option<&Attribute<'_>>) -> fmt::Result {
         p.write_char('(')?;
         for (i, t) in types.iter().enumerate() {
             write!(p, "{}{t}", if i > 0 { ", " } else { "" })?;
@@ -313,17 +314,17 @@ impl LlvmHand {
     }
 
     #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-    pub(super) fn print_icmp(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
+    pub(super) fn print_icmp<'a, O: crate::Registry<'a>>(op: &Operation<'_>, p: &mut Printer<'_, '_, 'a, O>) -> Option<fmt::Result> {
         Self::print_cmp(op, p, &ICMP)
     }
 
     #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-    pub(super) fn print_fcmp(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
+    pub(super) fn print_fcmp<'a, O: crate::Registry<'a>>(op: &Operation<'_>, p: &mut Printer<'_, '_, 'a, O>) -> Option<fmt::Result> {
         Self::print_cmp(op, p, &FCMP)
     }
 
     #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-    pub(super) fn print_cmp(op: &Operation<'_>, p: &mut Printer<'_, '_>, names: &[&str]) -> Option<fmt::Result> {
+    pub(super) fn print_cmp<'a, O: crate::Registry<'a>>(op: &Operation<'_>, p: &mut Printer<'_, '_, 'a, O>, names: &[&str]) -> Option<fmt::Result> {
         let pred = names.get(usize::try_from(Self::int(Self::prop(op, "predicate"))?).ok()?)?;
         let ([a, b], [t, _]) = (op.operands.as_slice(), op.ty.inputs.as_slice()) else { return None };
         let mut elide = vec!["predicate"];
@@ -389,7 +390,7 @@ impl LlvmHand {
     }
 
     #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-    pub(super) fn print_gep(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
+    pub(super) fn print_gep<'a, O: crate::Registry<'a>>(op: &Operation<'_>, p: &mut Printer<'_, '_, 'a, O>) -> Option<fmt::Result> {
         let raw = Self::prop(op, "rawConstantIndices")?.dense_values()?;
         let Some(Attribute::Type(elem)) = Self::prop(op, "elem_type") else { return None };
         let flags = Self::gep_flags(Self::int(Self::prop(op, "noWrapFlags")).unwrap_or(0));
@@ -476,7 +477,7 @@ impl LlvmHand {
     }
 
     #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-    pub(super) fn print_alloca(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
+    pub(super) fn print_alloca<'a, O: crate::Registry<'a>>(op: &Operation<'_>, p: &mut Printer<'_, '_, 'a, O>) -> Option<fmt::Result> {
         let Some(Attribute::Type(elem)) = Self::prop(op, "elem_type") else { return None };
         let ([n], [t], [r]) = (op.operands.as_slice(), op.ty.inputs.as_slice(), op.ty.results.as_slice()) else { return None };
         let inalloca = Self::prop_present(op, "inalloca");
@@ -526,7 +527,7 @@ impl LlvmHand {
     }
 
     #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-    pub(super) fn print_call(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
+    pub(super) fn print_call<'a, O: crate::Registry<'a>>(op: &Operation<'_>, p: &mut Printer<'_, '_, 'a, O>) -> Option<fmt::Result> {
         let (callee_n, bundle_sizes, tags) = Self::bundles(op)?;
         let callee_operands = op.operands.get(..callee_n)?;
         let callee = Self::prop(op, "callee");
@@ -665,7 +666,7 @@ impl LlvmHand {
 
     /// ` ["tag"(%a, %b : t, u), "other"()]` (LLVMDialect.cpp `printOpBundles`): nothing for no
     /// bundles
-    pub(super) fn print_bundles(p: &mut Printer<'_, '_>, tags: &[&str], sizes: &[i64], values: &[crate::ValueId], types: &[Type<'_>]) -> fmt::Result {
+    pub(super) fn print_bundles<'a, O: crate::Registry<'a>>(p: &mut Printer<'_, '_, 'a, O>, tags: &[&str], sizes: &[i64], values: &[crate::ValueId], types: &[Type<'_>]) -> fmt::Result {
         if tags.is_empty() {
             return Ok(());
         }
@@ -729,7 +730,7 @@ impl LlvmHand {
 
     #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     /// ` -> t`, ` -> (t {attrs})`, ` -> ()` (`printFunctionSignature`): an op's results
-    pub(super) fn print_results(p: &mut Printer<'_, '_>, op: &Operation<'_>) -> fmt::Result {
+    pub(super) fn print_results<'a, O: crate::Registry<'a>>(p: &mut Printer<'_, '_, 'a, O>, op: &Operation<'_>) -> fmt::Result {
         p.write_str(" -> ")?;
         let res_attrs = Self::prop(op, "res_attrs");
         match op.ty.results.as_slice() {
@@ -746,7 +747,7 @@ impl LlvmHand {
 
     #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     /// `llvm.call_intrinsic "llvm.round"(%x) [bundles] {attrs} : (f32) -> f32` (LLVMDialect.cpp)
-    pub(super) fn print_call_intrinsic(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
+    pub(super) fn print_call_intrinsic<'a, O: crate::Registry<'a>>(op: &Operation<'_>, p: &mut Printer<'_, '_, 'a, O>) -> Option<fmt::Result> {
         let (n, bundle_sizes, tags) = Self::bundles(op)?;
         let Some(Attribute::Str { lit, .. }) = Self::prop(op, "intrin") else { return None };
         let mut elide = vec!["operandSegmentSizes", "op_bundle_sizes", "intrin", "op_bundle_tags", "arg_attrs", "res_attrs"];
@@ -807,7 +808,7 @@ impl LlvmHand {
     }
 
     /// `^bb(%a, %b : t, u)`: a successor and the operands it is given
-    pub(super) fn print_dest(p: &mut Printer<'_, '_>, b: crate::BlockId, vs: &[crate::ValueId], ts: &[Type<'_>]) -> fmt::Result {
+    pub(super) fn print_dest<'a, O: crate::Registry<'a>>(p: &mut Printer<'_, '_, 'a, O>, b: crate::BlockId, vs: &[crate::ValueId], ts: &[Type<'_>]) -> fmt::Result {
         p.successor(b)?;
         if vs.is_empty() {
             return Ok(());
@@ -836,7 +837,7 @@ impl LlvmHand {
     #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     /// `llvm.invoke cc @f(%a) to ^ok(..) unwind ^err(..) vararg(t) [bundles] {attrs} : (ta) -> r`
     /// (LLVMDialect.cpp), `%fp, (ta) -> r` after `:` for an indirect one
-    pub(super) fn print_invoke(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
+    pub(super) fn print_invoke<'a, O: crate::Registry<'a>>(op: &Operation<'_>, p: &mut Printer<'_, '_, 'a, O>) -> Option<fmt::Result> {
         let sizes = Self::prop(op, "operandSegmentSizes")?.dense_values()?;
         let [callee_n, normal_n, unwind_n, bundle_n] = sizes[..] else { return None };
         let [callee_n, normal_n, unwind_n, bundle_n] = [callee_n, normal_n, unwind_n, bundle_n].map(|n| usize::try_from(n).unwrap_or(usize::MAX));
@@ -964,7 +965,7 @@ impl LlvmHand {
     #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     /// `llvm.landingpad cleanup (catch %a : t) (filter %b : !llvm.array<..>) : r` (LLVMDialect.cpp):
     /// a clause of an array a filter, else a catch
-    pub(super) fn print_landingpad(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
+    pub(super) fn print_landingpad<'a, O: crate::Registry<'a>>(op: &Operation<'_>, p: &mut Printer<'_, '_, 'a, O>) -> Option<fmt::Result> {
         let [result] = op.ty.results.as_slice() else { return None };
         if op.operands.len() != op.ty.inputs.len() {
             return None;
@@ -1016,7 +1017,7 @@ impl LlvmHand {
     }
 
     #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-    pub(super) fn print_func(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
+    pub(super) fn print_func<'a, O: crate::Registry<'a>>(op: &Operation<'_>, p: &mut Printer<'_, '_, 'a, O>) -> Option<fmt::Result> {
         let Some(Attribute::Str { lit: name, .. }) = Self::prop(op, "sym_name") else { return None };
         let Some(Attribute::Type(fty)) = Self::prop(op, "function_type") else { return None };
         let Ok(LlvmType::Func { ret, params, vararg }) = LlvmType::try_from(fty) else { return None };
@@ -1233,6 +1234,7 @@ pub enum LlvmType<'a> {
     Target { name: String, types: Vec<Type<'a>>, ints: Vec<u32> },
 }
 
+#[cfg(any())] // phase 4 2c: gated
 impl<'a> LlvmType<'a> {
     #[inline]
     pub fn ptr() -> Type<'a> {
@@ -1479,6 +1481,7 @@ impl<'a> LlvmType<'a> {
     }
 }
 
+#[cfg(any())] // phase 4 2c: gated
 impl TryFrom<&Type<'_>> for LlvmType<'static> {
     type Error = ();
 

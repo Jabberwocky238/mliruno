@@ -48,7 +48,7 @@ pub struct Conv2dNgchwFgchw<'a> {
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 impl Print for Conv2dNgchwFgchw<'_> {
     #[inline]
-    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+    fn print<'a, O: crate::Registry<'a>>(&self, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
         p.op_name(Self::spec().name)?;
         Named::print(p,
                 &[("strides", self.strides.as_ref()),
@@ -67,6 +67,7 @@ impl<'a> crate::Print<'a> for Conv2dNgchwFgchw<'a> {
     }
 }
 
+#[cfg(any())] // phase 4 2c: gated
 impl<'a> Parse<'a> for Conv2dNgchwFgchw<'a> {
     fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
@@ -329,5 +330,12 @@ mod tests {
 "#,
             error: r#"expected op with 2 inputs and 1 output"#,
         }
+    }
+}
+
+// phase 4 2c: gated placeholder
+impl<'a> crate::Parse<'a> for Conv2dNgchwFgchw<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        p.err("`Conv2dNgchwFgchw`: its custom form is not read yet (phase 4 2c)")
     }
 }

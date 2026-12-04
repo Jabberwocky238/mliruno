@@ -86,7 +86,7 @@ mod by_hand {
 
     /// The attributes a transfer prints: the map but the minor identity, `in_bounds` but all
     /// false
-    fn transfer_shown<'a>(p: &Printer<'_, '_>, op: &Operation<'a>, source: &Type<'_>, vector: &Type<'_>) -> Option<Vec<NamedAttr<'a>>> {
+    fn transfer_shown<'a, O: crate::Registry<'a>>(p: &Printer<'_, '_, 'a, O>, op: &Operation<'a>, source: &Type<'_>, vector: &Type<'_>) -> Option<Vec<NamedAttr<'a>>> {
         let (n, k) = transfer_ranks(source, vector)?;
         let map = map_shown(p, prop(op, "permutation_map")?)?;
         let identity = AffineMap::parse(&map)? == AffineMap::parse(&minor_identity(n, k))?;
@@ -133,7 +133,7 @@ mod by_hand {
         Ok(Operation { name: Str::Borrowed("vector.transfer_read"), operands, properties, attributes, ty: FunctionType { inputs, results: vec![vector_ty] }, loc, ..Operation::default() })
     }
 
-    fn print_read(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
+    fn print_read<'a, O: crate::Registry<'a>>(op: &Operation<'_>, p: &mut Printer<'_, '_, 'a, O>) -> Option<fmt::Result> {
         let [1, n, 1, m @ (0 | 1)] = hand::sizes(op)?[..] else { return None };
         let ([source, rest @ ..], [source_ty, ..], [vector_ty]) = (op.operands.as_slice(), op.ty.inputs.as_slice(), op.ty.results.as_slice()) else { return None };
         let (indices, padding, mask) = (rest.get(..n)?, *rest.get(n)?, rest.get(n + 1..n + 1 + m)?);
@@ -189,7 +189,7 @@ mod by_hand {
         Ok(Operation { name: Str::Borrowed("vector.transfer_write"), operands, properties, attributes, ty: FunctionType { inputs, results }, loc, ..Operation::default() })
     }
 
-    fn print_write(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
+    fn print_write<'a, O: crate::Registry<'a>>(op: &Operation<'_>, p: &mut Printer<'_, '_, 'a, O>) -> Option<fmt::Result> {
         let [1, 1, n, m @ (0 | 1)] = hand::sizes(op)?[..] else { return None };
         let ([value, dest, rest @ ..], [vector_ty, dest_ty, ..]) = (op.operands.as_slice(), op.ty.inputs.as_slice()) else { return None };
         let (indices, mask) = (rest.get(..n)?, rest.get(n..n + m)?);
@@ -268,7 +268,7 @@ mod by_hand {
         Ok(Operation { name: Str::Borrowed("vector.contract"), operands, properties, attributes, ty: FunctionType { inputs: vec![lhs, rhs, result.clone()], results: vec![result] }, loc, ..Operation::default() })
     }
 
-    fn print_contract(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
+    fn print_contract<'a, O: crate::Registry<'a>>(op: &Operation<'_>, p: &mut Printer<'_, '_, 'a, O>) -> Option<fmt::Result> {
         let ([a, b, c], [lhs, rhs, _], [result]) = (op.operands.as_slice(), op.ty.inputs.as_slice(), op.ty.results.as_slice()) else { return None };
         let mut traits: Vec<NamedAttr<'_>> = visible(op, &[]).into_iter().filter(|a| TRAIT.contains(&&*a.name)).collect();
         traits.retain(|a| !(a.name == "fastmath" && a.value.as_ref().and_then(|v| v.case_of("arith.fastmath")) == Some("none")));
@@ -321,7 +321,7 @@ mod by_hand {
         Ok(Operation { name: Str::Borrowed("vector.outerproduct"), operands, properties, attributes, ty: FunctionType { inputs, results: vec![result] }, loc, ..Operation::default() })
     }
 
-    fn print_outer(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
+    fn print_outer<'a, O: crate::Registry<'a>>(op: &Operation<'_>, p: &mut Printer<'_, '_, 'a, O>) -> Option<fmt::Result> {
         let [lhs, rhs, ..] = op.ty.inputs.as_slice() else { return None };
         if !(2..=3).contains(&op.operands.len()) {
             return None;
@@ -382,7 +382,7 @@ mod by_hand {
         Ok(Operation { name: Str::Borrowed("vector.mask"), operands, properties, attributes, regions: vec![region], ty: FunctionType { inputs, results }, loc, ..Operation::default() })
     }
 
-    fn print_mask(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
+    fn print_mask<'a, O: crate::Registry<'a>>(op: &Operation<'_>, p: &mut Printer<'_, '_, 'a, O>) -> Option<fmt::Result> {
         let ([region], [mask, pass @ ..], [mask_ty, ..]) = (op.regions.as_slice(), op.operands.as_slice(), op.ty.inputs.as_slice()) else { return None };
         if pass.len() > 1 {
             return None;

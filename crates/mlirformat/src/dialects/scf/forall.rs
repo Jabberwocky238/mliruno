@@ -1,4 +1,5 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use alloc::vec;
 use super::*;
 use crate::Registry;
 use mlircontext::OperationState;

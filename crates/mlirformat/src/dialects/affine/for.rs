@@ -56,7 +56,7 @@ impl For<'_> {
 
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 impl Print for For<'_> {
-    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+    fn print<'a, O: crate::Registry<'a>>(&self, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
         let bounds = {
             let alias = |n: &str| p.alias(n).map(String::from);
             let lo = bound_write(p, &self.lower_bound_map, &self.lower_bound_operands, "max", &alias);
@@ -151,6 +151,7 @@ impl<'a> Parse<'a> for For<'a> {
     }
 }
 
+#[cfg(any())] // phase 4 2c: gated
 impl<'a> crate::VerifyOp<'a> for For<'a> {
     fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
@@ -336,3 +337,6 @@ func.func @no_upper_bound() {
         }
     }
 }
+
+// phase 4 2c: gated placeholder
+impl<'a> crate::VerifyOp<'a> for For<'a> {}

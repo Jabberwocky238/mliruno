@@ -96,6 +96,7 @@ pub struct ConvertF32x2ToBF16x2Op<'a> {
     pub dst: Type<'a>,
 }
 
+#[cfg(any())] // phase 4 2c: gated
 impl<'a> crate::VerifyOp<'a> for ConvertF32x2ToBF16x2Op<'a> {
     fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
@@ -245,3 +246,6 @@ llvm.func @nvvm_cvt_f32x2_to_bf16x2_invalid_rbits_2(%a : f32, %b : f32, %rbits :
         }
     }
 }
+
+// phase 4 2c: gated placeholder
+impl<'a> crate::VerifyOp<'a> for ConvertF32x2ToBF16x2Op<'a> {}

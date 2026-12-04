@@ -19,7 +19,7 @@ pub struct DmaStartOp<'a> {
 
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 impl Print for DmaStartOp<'_> {
-    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+    fn print<'a, O: crate::Registry<'a>>(&self, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
         let (vs, ts) = (&self.operands, &self.operands_ty);
         let split = || -> Option<_> {
             let src = rank(ts.first()?)?;
@@ -34,7 +34,7 @@ impl Print for DmaStartOp<'_> {
         let Some([_, dst_at, n_at, tag_at, end]) = split() else { return self.print_generic(p) };
         p.op_name(Self::spec().name)?;
         p.write_char(' ')?;
-        let sub = |p: &mut Printer<'_, '_>, at: usize, upto: usize| -> fmt::Result {
+        let sub = |p: &mut Printer<'_, '_, 'a, O>, at: usize, upto: usize| -> fmt::Result {
             p.value(vs[at])?;
             p.write_char('[')?;
             p.values(&vs[at + 1..upto], ", ")?;

@@ -15,13 +15,14 @@ pub(super) fn ivs<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<Ve
 }
 
 /// Whether `r` has at most `max` blocks, none with arguments
-pub(super) fn plain(p: &Printer<'_, '_>, r: RegionId, max: usize) -> bool {
+pub(super) fn plain<'a, O: crate::Registry<'a>>(p: &Printer<'_, '_, 'a, O>, r: RegionId, max: usize) -> bool {
     let blocks = p.blocks_of(r);
     blocks.len() <= max && blocks.iter().all(|b| p.args_of(*b).is_empty())
 }
 
+#[cfg(any())] // phase 4 2c: gated
 /// Writes `%arg = %init` pairs
-pub(super) fn bind(p: &mut Printer<'_, '_>, args: &[crate::BlockArg<'_>], inits: &[ValueId]) -> fmt::Result {
+pub(super) fn bind<'a, O: crate::Registry<'a>>(p: &mut Printer<'_, '_, 'a, O>, args: &[crate::BlockArg<'_>], inits: &[ValueId]) -> fmt::Result {
     for (i, (a, v)) in args.iter().zip(inits).enumerate() {
         if i > 0 {
             p.write_str(", ")?;
@@ -57,7 +58,7 @@ mod by_hand {
     }
 
 
-    fn write_ivs(p: &mut Printer<'_, '_>, args: &[crate::BlockArg<'_>]) -> fmt::Result {
+    fn write_ivs<'a, O: crate::Registry<'a>>(p: &mut Printer<'_, '_, 'a, O>, args: &[crate::BlockArg<'_>]) -> fmt::Result {
         p.write_char('(')?;
         for (i, a) in args.iter().enumerate() {
             p.write_str(if i > 0 { ", " } else { "" })?;
@@ -66,7 +67,7 @@ mod by_hand {
         p.write_char(')')
     }
 
-    fn print_forall(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
+    fn print_forall<'a, O: crate::Registry<'a>>(op: &Operation<'_>, p: &mut Printer<'_, '_, 'a, O>) -> Option<fmt::Result> {
         let [body] = op.regions.as_slice() else { return None };
         let [nl, nu, ns, no] = hand::sizes(op)?[..] else { return None };
         let lb = prop(op, "staticLowerBound")?.dense_values()?;
@@ -131,7 +132,7 @@ mod by_hand {
         })())
     }
 
-    fn print_parallel(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
+    fn print_parallel<'a, O: crate::Registry<'a>>(op: &Operation<'_>, p: &mut Printer<'_, '_, 'a, O>) -> Option<fmt::Result> {
         let [body] = op.regions.as_slice() else { return None };
         let [nl, nu, ns, ni] = hand::sizes(op)?[..] else { return None };
         if nl != nu || nu != ns || nl + nu + ns + ni != op.operands.len() || op.ty.results.len() != ni {
@@ -169,7 +170,7 @@ mod by_hand {
         })())
     }
 
-    fn print_in_parallel(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
+    fn print_in_parallel<'a, O: crate::Registry<'a>>(op: &Operation<'_>, p: &mut Printer<'_, '_, 'a, O>) -> Option<fmt::Result> {
         let [body] = op.regions.as_slice() else { return None };
         if !op.operands.is_empty() || hand::entry_has_args(p, *body) {
             return None;

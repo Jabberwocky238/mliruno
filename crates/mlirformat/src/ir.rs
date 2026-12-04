@@ -5,6 +5,7 @@
 #[allow(unused_imports)]
 use crate::{AffineBin, AffineExpr, AffineMap, ApFloat, ApInt, Attribute, BlockId, Const, Dim, Error, Extended, FloatKind, FunctionType, Id, IntegerSet, IntoStatic, Loc, NamedAttr, OpId, Reborrow, RegionId, Scalar, Sep, Shaped, ShapedKind, Signature, Signedness, Str, StridedLayout, Type, UNKNOWN_LOC, Untyped, ValueId, WideFloat};
 use crate::parse::{ParseAttr, ParseExtended};
+use mlircontext::SSA;
 use crate::op::*;
 use alloc::boxed::Box;
 use alloc::format;

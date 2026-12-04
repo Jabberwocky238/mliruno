@@ -65,6 +65,7 @@ struct QuantText<'a, 'd> {
     p: Parser<'a, 'd>,
 }
 
+#[cfg(any())] // phase 4 2c: gated
 impl<'a, 'd> QuantText<'a, 'd> {
     fn integer(&mut self) -> R<i64> {
         let neg = self.p.eat("-");
@@ -378,6 +379,7 @@ impl Quant {
 }
 
 
+#[cfg(any())] // phase 4 2c: gated
 impl crate::VerifyDialect for super::QuantDialect<'_> {
     fn verify_type<'a, O: crate::Registry<'a>>(v: &crate::VerifyCx<'_, 'a, O>, t: &Type<'_>) -> Result<(), Invalid> {
         let Type::Extended(e) = t else { return Ok(()) };

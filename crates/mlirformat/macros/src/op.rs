@@ -676,12 +676,16 @@ impl OpArgs {
         for (part, of, id_ty) in [(&operands, quote!(operand_group), quote!(::mlircontext::ValueId)), (&results, quote!(result_group), quote!(::mlircontext::ValueId)), (&successors, quote!(successor_group), quote!(::mlircontext::BlockId)), (&regions, quote!(region_group), quote!(::mlircontext::RegionId))] {
             for (k, m, t) in part.iter() {
                 let id = &m.ident;
+                // a name the macro's own functions take (`X::state`, `X::take_inherent`): no accessor
+                if id == "state" || id == "take_inherent" {
+                    continue;
+                }
                 let doc = format!("`{}` of the op (its group {k})", m.name);
                 accessors.push(if m.variadic {
                     quote! {
                         #[doc = #doc]
                         #[inline]
-                        pub fn #id<'__s, __O: ::mlircontext::DialectSet>(ssa: &'__s ::mlircontext::SSA<'_, __O>, op: ::mlircontext::OpId) -> &'__s [#id_ty] {
+                        pub fn #id<'__s, __O: ::mlircontext::Registry>(ssa: &'__s ::mlircontext::SSA<'_, __O>, op: ::mlircontext::OpId) -> &'__s [#id_ty] {
                             ssa.#of(op, #k)
                         }
                     }
@@ -689,7 +693,7 @@ impl OpArgs {
                     quote! {
                         #[doc = #doc]
                         #[inline]
-                        pub fn #id<__O: ::mlircontext::DialectSet>(ssa: &::mlircontext::SSA<'_, __O>, op: ::mlircontext::OpId) -> ::core::option::Option<#id_ty> {
+                        pub fn #id<__O: ::mlircontext::Registry>(ssa: &::mlircontext::SSA<'_, __O>, op: ::mlircontext::OpId) -> ::core::option::Option<#id_ty> {
                             ssa.#of(op, #k).first().copied()
                         }
                     }
@@ -697,7 +701,7 @@ impl OpArgs {
                     quote! {
                         #[doc = #doc]
                         #[inline]
-                        pub fn #id<__O: ::mlircontext::DialectSet>(ssa: &::mlircontext::SSA<'_, __O>, op: ::mlircontext::OpId) -> #id_ty {
+                        pub fn #id<__O: ::mlircontext::Registry>(ssa: &::mlircontext::SSA<'_, __O>, op: ::mlircontext::OpId) -> #id_ty {
                             ssa.#of(op, #k)[0]
                         }
                     }

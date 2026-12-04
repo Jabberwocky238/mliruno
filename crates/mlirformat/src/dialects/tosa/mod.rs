@@ -4,7 +4,6 @@
 
 use crate::op as hand;
 
-use crate::op::split;
 use crate::op::visible;
 use crate::Attribute;
 use crate::FunctionType;
@@ -3066,3 +3065,6 @@ func.func @apply_scale_test_vector_rank_0(%arg0 : vector<i32>, %arg1 : vector<i3
         }
     }
 }
+
+// phase 4 2c: gated placeholder
+impl crate::VerifyDialect for TosaDialect<'_> {}

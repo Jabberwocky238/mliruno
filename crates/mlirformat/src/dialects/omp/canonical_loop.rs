@@ -1,4 +1,5 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use crate::Parse;
 use crate::Read;
 use super::*;
 use crate::Registry;
@@ -33,7 +34,7 @@ pub struct CanonicalLoopOp<'a> {
 
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 impl crate::op::Print for CanonicalLoopOp<'_> {
-    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+    fn print<'a, O: crate::Registry<'a>>(&self, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
         let args = p.entry_args(self.region);
         let Some([iv]) = args.as_deref() else { return self.print_generic(p) };
         let iv = iv.value;

@@ -87,6 +87,7 @@ pub struct BarrierOp<'a> {
     pub named_barrier_ty: Vec<Type<'a>>,
 }
 
+#[cfg(any())] // phase 4 2c: gated
 impl<'a> crate::VerifyOp<'a> for BarrierOp<'a> {
     fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
@@ -235,3 +236,6 @@ gpu.barrier
         }
     }
 }
+
+// phase 4 2c: gated placeholder
+impl<'a> crate::VerifyOp<'a> for BarrierOp<'a> {}

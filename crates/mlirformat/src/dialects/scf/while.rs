@@ -27,7 +27,7 @@ pub struct While<'a> {
 
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 impl Print for While<'_> {
-    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+    fn print<'a, O: crate::Registry<'a>>(&self, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
         let args = p.blocks_of(self.before).first().map(|b| p.args_of(*b));
         let Some(args) = args.filter(|a| a.len() == self.inits.len()) else {
             return self.print_generic(p);

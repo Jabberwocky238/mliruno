@@ -21,6 +21,7 @@ use alloc::borrow::Cow;
 use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
+use alloc::string::ToString;
 use alloc::vec::Vec;
 use alloc::vec;
 use alloc::collections::BTreeMap;
@@ -716,12 +717,6 @@ impl<'a, 'd, O: crate::Registry<'a>> Parser<'a, 'd, O> {
         Ok(None)
     }
 
-    pub fn region_in(&mut self, ns: Option<&'static str>) -> R<RegionId> {
-        let saved = core::mem::replace(&mut self.default_ns, ns);
-        let r = self.region_body();
-        self.default_ns = saved;
-        r
-    }
 
     #[inline]
     fn extended(&mut self, kind: SymKind) -> R<Extended<'a>> {
@@ -741,21 +736,9 @@ impl<'a, 'd, O: crate::Registry<'a>> Parser<'a, 'd, O> {
     fn extended_body(&mut self, kind: SymKind, name: &'a str) -> R<Extended<'a>> {
         let start = self.pos;
         let body = (self.peek() == Some(b'<')).then(|| self.group()).transpose()?;
-        let mut params = Vec::new();
-        let opt = self.opt;
-        if let (Some(_), Some(dialect)) = (body, name.split_once('.').and_then(|(ns, _)| opt.dialect(ns))) {
-            let end = self.pos;
-            self.pos = start;
-            match dialect.parse_params(kind, name, self) {
-                Some(r) => {
-                    params = r?;
-                    if self.pos != end {
-                        return self.err(format!("dialect plugin did not consume the body of `{name}`"));
-                    }
-                }
-                None => self.pos = end,
-            }
-        }
+        // (a dialect's own reading of its parameters: phase 4 2c: gated, the body kept as written)
+        let params = Vec::new();
+        let _ = (start, kind);
         Ok(Extended { name: name.into(), body: body.map(Str::Borrowed), params })
     }
 
@@ -1068,7 +1051,7 @@ impl<'a, 'd, O: crate::Registry<'a>> Parser<'a, 'd, O> {
         }
         let name = self.sigil('#')?;
         let Some(text) = self.alias(name).map(String::from) else { return self.err(format!("undefined attribute alias `#{name}`")) };
-        let inner = Parser::new(&text, self.opt).with_aliases(&self.aliases);
+        let inner = Parser::<'_, '_, NoOps>::new(&text).with_aliases(&self.aliases);
         match inner.all(Parser::dict) {
             Ok(d) => Ok(d.into_static()),
             Err(e) => self.err(format!("`#{name}` is not a dictionary: {e}")),
@@ -1554,7 +1537,7 @@ impl ParseExtended for Extended<'_> {
     fn smt_domain(&self) -> Option<alloc::vec::Vec<Type<'static>>> {
         if self.name == "smt.func" {
             let inner = self.inner()?.trim();
-            return crate::Parser::read(inner, |p| {
+            return Parser::<NoOps>::read(inner, |p| {
                 p.expect("(")?;
                 let ts = if p.eat(")") { alloc::vec::Vec::new() } else { p.list(")", crate::Parser::ty)? };
                 p.ty()?;
@@ -1563,7 +1546,7 @@ impl ParseExtended for Extended<'_> {
             .ok();
         }
         let domain = self.inner()?.trim().strip_prefix('[')?.strip_suffix(']')?.split_once("->")?.0;
-        crate::Parser::read(domain.trim(), |p| p.ty()).ok().map(|t| alloc::vec![t.owned()])
+        Parser::<NoOps>::read(domain.trim(), |p| p.ty()).ok().map(|t| alloc::vec![t.owned()])
     }
 
     fn shaped_elem(&self) -> Option<Type<'static>> {
@@ -1571,12 +1554,12 @@ impl ParseExtended for Extended<'_> {
         if self.name == "wasmssa"
             && let Some(t) = self.inner()?.strip_prefix("local ref to ")
         {
-            return crate::Parser::read(t.trim(), |p| p.ty()).ok().map(|t| t.owned());
+            return Parser::<NoOps>::read(t.trim(), |p| p.ty()).ok().map(|t| t.owned());
         }
         // `!smt.array<[domain -> range]>` and `!smt.func<(domain..) range>`: the range
         if self.name == "smt.array" {
             let range = self.inner()?.trim().strip_prefix('[')?.strip_suffix(']')?.rsplit_once("->")?.1;
-            return crate::Parser::read(range.trim(), |p| p.ty()).ok().map(|t| t.owned());
+            return Parser::<NoOps>::read(range.trim(), |p| p.ty()).ok().map(|t| t.owned());
         }
         if self.name == "smt.func" {
             let inner = self.inner()?.trim().strip_prefix('(')?;
@@ -1587,7 +1570,7 @@ impl ParseExtended for Extended<'_> {
                 ')' | '>' | ']' => { depth = depth.saturating_sub(1); None }
                 _ => None,
             })?;
-            return crate::Parser::read(inner[close + 1..].trim(), |p| p.ty()).ok().map(|t| t.owned());
+            return Parser::<NoOps>::read(inner[close + 1..].trim(), |p| p.ty()).ok().map(|t| t.owned());
         }
         let body = self.body.as_deref()?.strip_prefix('<')?;
         let mut depth = 0usize;
@@ -1601,11 +1584,11 @@ impl ParseExtended for Extended<'_> {
             }
             None
         })?;
-        if let Ok(t) = crate::Parser::read(body[..end].trim(), |p| p.ty()) {
+        if let Ok(t) = Parser::<NoOps>::read(body[..end].trim(), |p| p.ty()) {
             return Some(t.owned());
         }
         let shaped = format!("vector<{}>", body[..end].trim());
-        match crate::Parser::read(&shaped, |p| p.ty()).ok()? {
+        match Parser::<NoOps>::read(&shaped, |p| p.ty()).ok()? {
             Type::Shaped(s) => Some(s.elem.owned()),
             _ => None,
         }
@@ -1622,8 +1605,7 @@ impl ParseAttr for Attribute<'_> {
         let ty = match self {
             Attribute::Bool(_) => return Some(Type::I1),
             Attribute::Builtin { name, body, ty: None } if name == "dense" => {
-                let opt = MlirOpt::new();
-                let mut p = Parser::new(body, &opt);
+                let mut p = Parser::<NoOps>::new(body);
                 let t = p.expect("<").and_then(|()| p.ty()).ok().filter(|_| p.eat(":"))?;
                 return Some(t.into_static());
             }
@@ -2050,13 +2032,6 @@ impl Fields {
     }
 }
 
-impl Schema {
-    #[inline]
-    pub fn of<'o, O: Op<'o>>() -> Self {
-        let s = O::spec();
-        Self { name: s.name, fields: s.fields, segments: s.segments }
-    }
-}
 
 pub(crate) const SEGMENTS: &str = "operandSegmentSizes";
 pub(crate) const RESULT_SEGMENTS: &str = "resultSegmentSizes";
@@ -2424,7 +2399,7 @@ impl Format<'_> {
                                 && f.role == Role::Region
                                 && r.get(f).is_none()
                             {
-                                let c = if f.variadic { Content::of(&Vec::<RegionId>::new()) } else { Content::of(&p.ir.region(p.seg)) };
+                                let c = if f.variadic { Content::of(&Vec::<RegionId>::new()) } else { Content::of(&p.empty_region()) };
                                 r.set(f, c.or_else(|e| p.err(e.0))?);
                             }
                         }
@@ -2594,12 +2569,12 @@ impl Format<'_> {
                         Role::Prop { .. } => {
                             let save = p.pos();
                             match p.ident() {
-                                Ok(word) if !ATTR_WORDS.contains(&word) && !p.rest().starts_with(['<', '(', '[']) && !Parser::scalar_type_word(word) => Got::Other(Content::Str(word.into())),
+                                Ok(word) if !ATTR_WORDS.contains(&word) && !p.rest().starts_with(['<', '(', '[']) && !Parser::<NoOps>::scalar_type_word(word) => Got::Other(Content::Str(word.into())),
                                 _ => {
                                     p.seek(save);
                                     // (one of a type ODS builds, StrAttr's none or BoolAttr's `i1`, takes no
                                     // `: type`)
-                                    let built = p.opt().spec(self.schema.name).and_then(|s| s.ods.iter().find(|(m, _)| *m == f.name)).is_some_and(|(_, c)| matches!(c, crate::op::C::Str | crate::op::C::Bool));
+                                    let built = O::format_of(self.schema.name).and_then(|s| s.ods.iter().find(|(m, _)| *m == f.name)).is_some_and(|(_, c)| matches!(c, crate::op::C::Str | crate::op::C::Bool));
                                     let a = if built || self.before_colon(n) || matches!(f.role, Role::Prop { int: Some(_), .. }) { p.bare_attr()? } else { p.attr()? };
                                     let a = match (f.dense_ty(), a) {
                                         (Some(ty), Attribute::Array(xs)) => Attribute::DenseArray { ty, values: xs.into_iter().map(|x| Str::Owned(format!("{}", x.untyped()))).collect() },
@@ -2631,7 +2606,7 @@ impl Format<'_> {
                             while { p.ws(); p.at(b'{') } {
                                 let region = p.region()?;
                                 // each region's left-out terminator, as for one region
-                                if let Some(t) = p.opt.traits(self.schema.name).and_then(|t| t.implicit_terminator_name())
+                                if let Some(t) = p.spec_of(self.schema.name).and_then(|s| s.traits.implicit_terminator_name())
                                     && !p.ends_in_terminator(region)
                                 {
                                     p.close_region(region, t);
@@ -2646,14 +2621,14 @@ impl Format<'_> {
                         Role::Region => {
                             let region = p.region()?;
                             // the terminator MLIR's printer leaves out where nothing is to it
-                            if let Some(t) = p.opt.traits(self.schema.name).and_then(|t| t.implicit_terminator_name())
+                            if let Some(t) = p.spec_of(self.schema.name).and_then(|s| s.traits.implicit_terminator_name())
                                 && !p.ends_in_terminator(region)
                             {
                                 p.close_region(region, t);
-                            } else if (p.opt.traits(self.schema.name).is_some_and(|t| t.set.single_block) || EMPLACED.contains(&(self.schema.name, f.name))) && p.ir().blocks(region).is_empty() {
+                            } else if (p.spec_of(self.schema.name).is_some_and(|s| s.traits.set.single_block) || EMPLACED.contains(&(self.schema.name, f.name))) && p.ssa().blocks(region).is_empty() {
                                 // a single block region written `{}`: its one block, empty (as MLIR's
                                 // generated parser makes it)
-                                p.ir_mut().0.block(region, crate::BlockNode { args: Vec::new(), ops: Vec::new() });
+                                p.ensure_block(region);
                             }
                             Content::of(&region).or_else(|e| p.err(e.0))?.into()
                         }
@@ -2662,7 +2637,7 @@ impl Format<'_> {
                     r.set(&f, c);
                 }
                 Elem::Custom { parts, .. } => self.read(parts, outer.get(i + 1).or(after), r, p)?,
-                Elem::Native { name, args } => match p.opt.find_directive(name) {
+                Elem::Native { name, args } => match crate::op::find::<O>(name) {
                     Some(d) => (d.parse)(self, args, r, p)?,
                     None => return p.err(format!("`custom<{name}>`: no such directive")),
                 },
@@ -2859,7 +2834,7 @@ impl Format<'_> {
                 && r.get(f).is_none()
             {
                 // a variadic region absent: none of it; a single one: empty
-                let c = if f.variadic { Content::of(&Vec::<RegionId>::new()) } else { Content::of(&p.ir.region(p.seg)) };
+                let c = if f.variadic { Content::of(&Vec::<RegionId>::new()) } else { Content::of(&p.empty_region()) };
                 r.set(f, c.or_else(|e| p.err(e.0))?);
             }
         }
@@ -2877,7 +2852,7 @@ impl Format<'_> {
         let save = p.pos();
         let hit = match elems.iter().find(|e| !matches!(e, Elem::Lit(l) if l.trim().is_empty())) {
             Some(Elem::Lit(l)) => p.eat_lit(l),
-            Some(Elem::Native { name, args }) => p.opt().find_directive(name).is_some_and(|d| (d.ahead)(self, args, p)),
+            Some(Elem::Native { name, args }) => crate::op::find::<O>(name).is_some_and(|d| (d.ahead)(self, args, p)),
             Some(Elem::Var(n) | Elem::QVar(n)) => match self.field(n)?.role {
                 Role::Prop { prop: Some(spec), .. } => crate::parse::prop_ahead(spec, p),
                 // a unit first in its group: written `unit`
@@ -2896,12 +2871,12 @@ impl Format<'_> {
                 // a string, a symbol reference or a dialect attribute: an attribute, where it is
                 // one the field takes (not the symbol after a visibility, not a string where a
                 // symbol reference goes)
-                Role::Prop { int: None, .. } if p.at(b'"') || p.at(b'@') || p.at(b'#') => p.bare_attr().is_ok_and(|a| crate::ir::admits_attr(p.opt, self.schema.name, n, &a)),
+                Role::Prop { int: None, .. } if p.at(b'"') || p.at(b'@') || p.at(b'#') => p.bare_attr().is_ok_and(|a| O::format_of(self.schema.name).is_none_or(|f| f.admits(n, &a))),
                 // an integer property: its number
                 Role::Prop { int: Some(_), .. } if { p.ws(); p.peek().is_some_and(|c| c.is_ascii_digit() || c == b'-') } => true,
                 // a string attribute (ODS `StrAttr`) is a string, never a bare word (the op on the
                 // next line, `rewrite` or `apply_native_constraint` under a default dialect)
-                Role::Prop { .. } if p.opt.spec(self.schema.name).is_some_and(|s| s.ods.iter().any(|(m, c)| *m == *n && matches!(c, crate::OdsAttr::Str))) => false,
+                Role::Prop { .. } if O::format_of(self.schema.name).is_some_and(|s| s.ods.iter().any(|(m, c)| *m == *n && matches!(c, crate::OdsAttr::Str))) => false,
                 // a bare word, not the name of the op on the next line (`pdl.rewrite`)
                 Role::Prop { .. } => p.ident().is_ok_and(|w| !w.contains('.') && !self.literal(w) && !(w == "attributes" && self.keyword_dict())),
                 _ => false,
@@ -3021,13 +2996,13 @@ impl Format<'_> {
                     }
                     _ => return Err(undetermined()),
                 },
-                #[cfg(feature = "dialect.llvm")]
+                #[cfg(any())] // phase 4 2c: gated (llvm's types)
                 (None, Role::Type { infer: Some(Infer::Pair(var)), .. }) => {
                     let t = r.bound(var).and_then(|t| t.first()).ok_or_else(undetermined)?.clone();
                     let pair = crate::llvm::LlvmType::Struct { name: None, packed: false, body: Some(vec![t, Type::I1]), opaque: false };
                     vec![pair.into()]
                 }
-                #[cfg(feature = "dialect.llvm")]
+                #[cfg(any())] // phase 4 2c: gated (llvm's types)
                 (None, Role::Type { infer: Some(Infer::Field(var)), .. }) => {
                     let position = match self.schema.field("position").and_then(|f| r.get(f)) {
                         Some(Got::Attr(a)) => a.dense_values().ok_or_else(undetermined)?,

@@ -3,10 +3,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 
 
-use crate::op::has_prop;
 use crate::op::named;
-use crate::op::prop;
-use crate::op::split;
 use crate::op::str_of;
 use crate::op::visible;
 use crate::Attribute;

@@ -26,7 +26,7 @@ pub(super) fn iterator_ty<'a, O: crate::Registry<'a>>(p: &Parser<'a, '_, O>, spa
 
 /// `_` or `%x` for each of `size` places, `, ` between: the bits of `set` the arguments `args` in
 /// turn
-pub(super) fn print_defined(p: &mut Printer<'_, '_>, size: usize, args: &[ValueId], set: u64) -> fmt::Result {
+pub(super) fn print_defined<'a, O: crate::Registry<'a>>(p: &mut Printer<'_, '_, 'a, O>, size: usize, args: &[ValueId], set: u64) -> fmt::Result {
     if set == 0 {
         return Ok(());
     }

@@ -10,6 +10,7 @@ pub fn templates() -> Vec<Template> {
 
 pub(super) const LOCAL: &str = "<local ref to ";
 
+#[cfg(any())] // phase 4 2c: gated
 /// `t` of `!wasmssa<local ref to t>`
 pub(super) fn local_of<'a>(t: &Type<'a>) -> Option<Type<'a>> {
     let Type::Extended(e) = t else { return None };
@@ -49,7 +50,7 @@ pub(super) fn parse_func<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) 
 }
 
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-pub(super) fn print_func(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
+pub(super) fn print_func<'a, O: crate::Registry<'a>>(op: &Operation<'_>, p: &mut Printer<'_, '_, 'a, O>) -> Option<fmt::Result> {
     let Attribute::Type(Type::Function(ty)) = prop(op, "functionType")? else { return None };
     let mut shown = op.clone();
     let inputs = ty.inputs.iter().map(local).collect();

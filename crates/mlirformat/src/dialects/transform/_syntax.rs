@@ -49,7 +49,7 @@ pub(super) fn parse_foreach<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O
 }
 
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-pub(super) fn print_foreach(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
+pub(super) fn print_foreach<'a, O: crate::Registry<'a>>(op: &Operation<'_>, p: &mut Printer<'_, '_, 'a, O>) -> Option<fmt::Result> {
     let ([range], [body], [next]) = (op.operands.as_slice(), op.regions.as_slice(), op.successors.as_slice()) else { return None };
     let [arg] = p.entry_args(*body)?.try_into().ok()?;
     let attrs = hand::visible(op, &[]);

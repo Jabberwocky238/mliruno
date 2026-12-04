@@ -51,7 +51,7 @@ pub struct BatchMatmul<'a> {
 
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 impl Print for BatchMatmul<'_> {
-    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+    fn print<'a, O: crate::Registry<'a>>(&self, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
         // no `indexing_maps`: the defaults, as MLIR's `getDefaultIndexingMaps` gives them
         let shown = self.indexing_maps.as_ref().filter(|maps| !Contraction::is_default(p, maps,
                         &["(d0, d1, d2, d3) -> (d0, d1, d3)",
@@ -74,6 +74,7 @@ impl<'a> crate::Print<'a> for BatchMatmul<'a> {
     }
 }
 
+#[cfg(any())] // phase 4 2c: gated
 impl<'a> Parse<'a> for BatchMatmul<'a> {
     fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let given =
@@ -331,5 +332,12 @@ mod tests {
 "#,
             error: r#"'linalg.yield' op expected number of yield values (1) to match the number of inits / outs operands of the enclosing LinalgOp (0)"#,
         }
+    }
+}
+
+// phase 4 2c: gated placeholder
+impl<'a> crate::Parse<'a> for BatchMatmul<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        p.err("`BatchMatmul`: its custom form is not read yet (phase 4 2c)")
     }
 }

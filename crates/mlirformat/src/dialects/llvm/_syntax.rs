@@ -85,7 +85,7 @@ pub(super) fn parse_common<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>
 
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 /// What [`parse_common`] reads, `None` where the op's properties are not of it
-pub(super) fn print_common(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
+pub(super) fn print_common<'a, O: crate::Registry<'a>>(op: &Operation<'_>, p: &mut Printer<'_, '_, 'a, O>) -> Option<fmt::Result> {
     let linkage = prop(op, "linkage")?.case_of("llvm.linkage")?;
     let vis = VISIBILITIES.get(usize::try_from(int(prop(op, "visibility_"))).ok()?)?;
     let unnamed = UNNAMED_ADDRS.get(usize::try_from(int(prop(op, "unnamed_addr"))).ok()?)?;
@@ -123,7 +123,7 @@ pub(super) fn parse_alias<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>)
 }
 
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-pub(super) fn print_alias(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
+pub(super) fn print_alias<'a, O: crate::Registry<'a>>(op: &Operation<'_>, p: &mut Printer<'_, '_, 'a, O>) -> Option<fmt::Result> {
     let sym = str_of(prop(op, "sym_name")?)?;
     let Attribute::Type(ty) = prop(op, "alias_type")? else { return None };
     let [region] = op.regions.as_slice() else { return None };
@@ -191,7 +191,7 @@ pub(super) fn parse_global<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>
 }
 
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-pub(super) fn print_global(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
+pub(super) fn print_global<'a, O: crate::Registry<'a>>(op: &Operation<'_>, p: &mut Printer<'_, '_, 'a, O>) -> Option<fmt::Result> {
     let sym = str_of(prop(op, "sym_name")?)?;
     let Attribute::Type(ty) = prop(op, "global_type")? else { return None };
     let value = prop(op, "value");
@@ -259,6 +259,7 @@ pub(super) fn parse_shuffle<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O
     Ok(Operation { name: "llvm.shufflevector".into(), operands: vec![a, b], properties, attributes, ty: FunctionType { inputs: vec![t.clone(), t], results: vec![result] }, loc, ..Operation::default() })
 }
 
+#[cfg(any())] // phase 4 2c: gated
 /// `!llvm.vec<n x T>` (`!llvm.vec<? x n x T>` scalable) of the elements of `!llvm.vec<body>`
 pub(super) fn llvm_vec_of(body: &str, n: i64) -> Option<Type<'static>> {
     let body = body.trim();
@@ -273,7 +274,7 @@ pub(super) fn llvm_vec_of(body: &str, n: i64) -> Option<Type<'static>> {
 }
 
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-pub(super) fn print_shuffle(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
+pub(super) fn print_shuffle<'a, O: crate::Registry<'a>>(op: &Operation<'_>, p: &mut Printer<'_, '_, 'a, O>) -> Option<fmt::Result> {
     let ([a, b], [ta, tb], [_]) = (op.operands.as_slice(), op.ty.inputs.as_slice(), op.ty.results.as_slice()) else { return None };
     if ta != tb {
         return None;
@@ -322,7 +323,7 @@ pub(super) fn parse_dbg<'a, const K: usize, O: crate::Registry<'a>>(p: &mut Pars
 }
 
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-pub(super) fn print_dbg<const K: usize>(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
+pub(super) fn print_dbg<'a, O: crate::Registry<'a>, const K: usize>(op: &Operation<'_>, p: &mut Printer<'_, '_, 'a, O>) -> Option<fmt::Result> {
     let ([v], [t]) = (op.operands.as_slice(), op.ty.inputs.as_slice()) else { return None };
     let var = prop(op, "varInfo")?;
     let expr = prop(op, "locationExpr").filter(|e| e.to_string() != "#llvm.di_expression<>");
@@ -355,6 +356,7 @@ pub(super) const GEP_NUSW: i64 = 2;
 
 pub(super) const GEP_NUW: i64 = 4;
 
+#[cfg(any())] // phase 4 2c: gated
 impl PeekWs for Parser<'_, '_, O> {
     fn peek_ws(&mut self) -> Option<u8> {
         self.here();
@@ -362,6 +364,7 @@ impl PeekWs for Parser<'_, '_, O> {
     }
 }
 
+#[cfg(any())] // phase 4 2c: gated
 impl<'a> From<LlvmType<'a>> for Type<'a> {
     #[inline]
     fn from(l: LlvmType<'a>) -> Self {

@@ -52,7 +52,7 @@ pub fn contraction_templates() -> Vec<crate::Template> {
 }
 
 /// Writes ` ins(%a, %b : t, u)`
-pub(super) fn operands(p: &mut Printer<'_, '_>, kw: &str, vs: &[ValueId], tys: &[Type<'_>]) -> fmt::Result {
+pub(super) fn operands<'a, O: crate::Registry<'a>>(p: &mut Printer<'_, '_, 'a, O>, kw: &str, vs: &[ValueId], tys: &[Type<'_>]) -> fmt::Result {
     write!(p, " {kw}(")?;
     p.values(vs, ", ")?;
     write!(p, " : {})", Sep(tys, ", "))

@@ -2,7 +2,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::{Content, Extended, MlirOpt, Parser, Signedness, Str, Type};
+use crate::{Content, Extended, Parser, Signedness, Str, Type};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct UniformQuantized<'a> {
@@ -45,8 +45,7 @@ impl TryFrom<&Type<'_>> for UniformQuantized<'static> {
         };
         let width = storage[1..].parse().map_err(|_| ())?;
         let (expressed, params) = rest.split_once(',').ok_or(())?;
-        let opt = MlirOpt::new();
-        let expressed = Parser::new(expressed.trim(), &opt).ty().ok().and_then(|t| Content::convert(&t).ok()).ok_or(())?;
+        let expressed = Parser::<crate::parse::NoOps>::new(expressed.trim()).ty().ok().and_then(|t| Content::convert(&t).ok()).ok_or(())?;
         let (scale, zero_point) = match params.split_once(':') {
             Some((s, z)) => (s.trim(), z.trim().parse().map_err(|_| ())?),
             None => (params.trim(), 0),

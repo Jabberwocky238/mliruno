@@ -51,7 +51,7 @@ pub struct Contract<'a> {
 
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 impl Print for Contract<'_> {
-    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+    fn print<'a, O: crate::Registry<'a>>(&self, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
         let Some(maps) =
             &self.indexing_maps else { return self.print_generic(p) };
         let shown =
@@ -74,6 +74,7 @@ impl<'a> crate::Print<'a> for Contract<'a> {
     }
 }
 
+#[cfg(any())] // phase 4 2c: gated
 impl<'a> Parse<'a> for Contract<'a> {
     fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let given =
@@ -365,5 +366,12 @@ module {
 "#,
             error: r#"'linalg.yield' op expected number of yield values (1) to match the number of inits / outs operands of the enclosing LinalgOp (0)"#,
         }
+    }
+}
+
+// phase 4 2c: gated placeholder
+impl<'a> crate::Parse<'a> for Contract<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        p.err("`Contract`: its custom form is not read yet (phase 4 2c)")
     }
 }

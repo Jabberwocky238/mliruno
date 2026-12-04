@@ -64,7 +64,7 @@ impl CmpOp<'_> {
 
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 impl Print for CmpOp<'_> {
-    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+    fn print<'a, O: crate::Registry<'a>>(&self, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
         if self.ty != Type::Index || self.result != Type::I1 {
             return Err(fmt::Error);
         }

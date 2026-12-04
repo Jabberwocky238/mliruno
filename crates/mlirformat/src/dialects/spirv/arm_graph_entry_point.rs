@@ -1,4 +1,5 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use crate::Parse;
 use super::*;
 use crate::Registry;
 use mlircontext::OperationState;
@@ -17,7 +18,7 @@ pub struct GraphEntryPointARMOp<'a> {
 
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 impl crate::op::Print for GraphEntryPointARMOp<'_> {
-    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+    fn print<'a, O: crate::Registry<'a>>(&self, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
         let (Attribute::Array(vars), true) = (&self.interface, self.attrs.is_empty()) else { return self.print_generic(p) };
         p.op_name(Self::spec().name)?;
         write!(p, " {}", self.fn_)?;

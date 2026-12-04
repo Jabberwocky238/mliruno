@@ -1,4 +1,5 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use crate::Parse;
 use super::*;
 use crate::Registry;
 use mlircontext::OperationState;
@@ -20,7 +21,7 @@ pub struct SelectionOp<'a> {
 
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 impl crate::op::Print for SelectionOp<'_> {
-    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+    fn print<'a, O: crate::Registry<'a>>(&self, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
         let Some(control) = case_in(&self.selection_control, "spirv.selection_control") else { return self.print_generic(p) };
         if !self.attrs.is_empty() || control.contains('|') || p.entry_args(self.body).is_some_and(|a| !a.is_empty()) {
             return self.print_generic(p);

@@ -66,6 +66,7 @@ pub struct DivFOp<'a> {
     pub res: Type<'a>,
 }
 
+#[cfg(any())] // phase 4 2c: gated
 impl<'a> crate::VerifyOp<'a> for DivFOp<'a> {
     fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
@@ -216,3 +217,6 @@ llvm.func @divf_full(%a : f32, %b : f32) -> f32 {
         }
     }
 }
+
+// phase 4 2c: gated placeholder
+impl<'a> crate::VerifyOp<'a> for DivFOp<'a> {}

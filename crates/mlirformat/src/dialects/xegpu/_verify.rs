@@ -457,6 +457,7 @@ impl DialectRules for XeGpu {
     }
 }
 
+#[cfg(any())] // phase 4 2c: gated
 impl crate::VerifyDialect for super::XegpuDialect<'_> {
     fn verify_type<'a, O: crate::Registry<'a>>(v: &crate::VerifyCx<'_, 'a, O>, t: &Type<'_>) -> Result<(), Invalid> {
         match t {

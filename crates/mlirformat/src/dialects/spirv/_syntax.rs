@@ -36,7 +36,7 @@ pub(super) fn parse_spec_operation<'a, O: crate::Registry<'a>>(p: &mut Parser<'a
 }
 
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-pub(super) fn print_spec_operation(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
+pub(super) fn print_spec_operation<'a, O: crate::Registry<'a>>(op: &Operation<'_>, p: &mut Printer<'_, '_, 'a, O>) -> Option<fmt::Result> {
     let &[r] = &op.regions[..] else { return None };
     let &[b] = &p.blocks_of(r)[..] else { return None };
     let ops = p.ops_of(b);
@@ -77,7 +77,7 @@ pub(super) fn parse_module<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>
 }
 
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-pub(super) fn print_module(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
+pub(super) fn print_module<'a, O: crate::Registry<'a>>(op: &Operation<'_>, p: &mut Printer<'_, '_, 'a, O>) -> Option<fmt::Result> {
     let [body] = op.regions.as_slice() else { return None };
     let addressing = prop(op, "addressing_model")?.case_of("spirv.addressing_model")?;
     let memory = prop(op, "memory_model")?.case_of("spirv.memory_model")?;
@@ -115,7 +115,7 @@ pub(super) fn parse_func<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) 
 }
 
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-pub(super) fn print_func(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
+pub(super) fn print_func<'a, O: crate::Registry<'a>>(op: &Operation<'_>, p: &mut Printer<'_, '_, 'a, O>) -> Option<fmt::Result> {
     let control = prop(op, "function_control")?.case_of("spirv.function_control")?;
     hand::print_func_as(op, p, None, &[], &["function_control"], &|p| write!(p, " \"{control}\""), false)
 }
@@ -128,7 +128,7 @@ pub(super) fn parse_graph<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>)
 }
 
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-pub(super) fn print_graph(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
+pub(super) fn print_graph<'a, O: crate::Registry<'a>>(op: &Operation<'_>, p: &mut Printer<'_, '_, 'a, O>) -> Option<fmt::Result> {
     hand::print_func_as(op, p, None, &[], &[], &|_| Ok(()), false)
 }
 
@@ -188,6 +188,7 @@ pub(super) fn memory_access<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O
     Ok((Some(Attribute::dialect_with("spirv.memory_access", case)), alignment))
 }
 
+#[cfg(any())] // phase 4 2c: gated
 /// The storage class and the pointee of a `!spirv.ptr<pointee, class>`
 pub(super) fn pointer<'t>(t: &crate::Type<'t>) -> Option<(alloc::string::String, crate::Type<'static>)> {
     match crate::dialects::spirv::SpirvType::try_from(t).ok()? {
@@ -202,7 +203,7 @@ pub(super) fn class_and_pointer<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '
 }
 
 /// ` bind(0, 1)` and ` built_in("..")` of the attributes, then the rest of them
-pub(super) fn write_decorations(p: &mut Printer<'_, '_>, attrs: &[crate::NamedAttr<'_>], elide: &[&str]) -> fmt::Result {
+pub(super) fn write_decorations<'a, O: crate::Registry<'a>>(p: &mut Printer<'_, '_, 'a, O>, attrs: &[crate::NamedAttr<'_>], elide: &[&str]) -> fmt::Result {
     let get = |n: &str| attrs.iter().find(|a| a.name == n).and_then(|a| a.value.as_ref());
     let mut elided: Vec<&str> = elide.to_vec();
     if let (Some(Attribute::Int { lit: set, .. }), Some(Attribute::Int { lit: b, .. })) = (get("descriptor_set"), get("binding")) {
@@ -239,6 +240,7 @@ pub(super) fn decorations<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>)
     Ok(attrs)
 }
 
+#[cfg(any())] // phase 4 2c: gated
 /// The type of what `indices` pick out of `t`, nothing where they pick nothing
 pub(super) fn element_at<'t>(t: &crate::Type<'t>, indices: &Attribute<'_>) -> Option<crate::Type<'static>> {
     use crate::dialects::spirv::SpirvType;
@@ -279,7 +281,7 @@ pub(super) fn case_in<'s>(a: &'s Attribute<'_>, name: &str) -> Option<&'s str> {
 }
 
 /// ` control(Unroll)` but for `None`, then ` -> types`, then the region with its terminators
-pub(super) fn write_structured(p: &mut Printer<'_, '_>, control: Option<&str>, results: &[crate::Type<'_>], body: crate::RegionId) -> fmt::Result {
+pub(super) fn write_structured<'a, O: crate::Registry<'a>>(p: &mut Printer<'_, '_, 'a, O>, control: Option<&str>, results: &[crate::Type<'_>], body: crate::RegionId) -> fmt::Result {
     if let Some(c) = control.filter(|c| *c != "None") {
         write!(p, " control({c})")?;
     }
@@ -306,7 +308,7 @@ pub(super) fn structured<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>, 
 }
 
 /// `^bb1(%x, %y : i32, f32)`, or `^bb1` for no operands
-pub(super) fn write_successor(p: &mut Printer<'_, '_>, b: crate::BlockId, operands: &[crate::ValueId], types: &[crate::Type<'_>]) -> fmt::Result {
+pub(super) fn write_successor<'a, O: crate::Registry<'a>>(p: &mut Printer<'_, '_, 'a, O>, b: crate::BlockId, operands: &[crate::ValueId], types: &[crate::Type<'_>]) -> fmt::Result {
     p.successor(b)?;
     if !operands.is_empty() {
         p.write_char('(')?;
@@ -381,7 +383,7 @@ pub(super) fn parse_extended<'a, const K: usize, O: crate::Registry<'a>>(p: &mut
 }
 
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-pub(super) fn print_extended(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
+pub(super) fn print_extended<'a, O: crate::Registry<'a>>(op: &Operation<'_>, p: &mut Printer<'_, '_, 'a, O>) -> Option<fmt::Result> {
     let [result] = op.ty.results.as_slice() else { return None };
     let member = first_member(result)?;
     if op.ty.inputs.iter().any(|t| alloc::format!("{t}") != member) {
@@ -400,6 +402,7 @@ pub(super) fn print_extended(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Opt
     })())
 }
 
+#[cfg(any())] // phase 4 2c: gated
 /// `!spirv.ptr<pointee, class>`
 pub(super) fn pointer_to<'a>(pointee: &crate::Type<'_>, class: &str) -> Option<crate::Type<'a>> {
     Parser::read(&alloc::format!("!spirv.ptr<{pointee}, {class}>"), |q| q.ty()).ok().map(|t| t.owned())
@@ -416,6 +419,7 @@ impl<'a> From<SpirvType<'a>> for Type<'a> {
     }
 }
 
+#[cfg(any())] // phase 4 2c: gated
 /// `!spirv.<mnemonic><body>` as MLIR prints that type (`< 32 x vector<4xf32> >` as
 /// `<32 x vector<4xf32>>`), `None` where it is not one this dialect reads
 pub(crate) fn reprint_type(mnemonic: &str, body: &str) -> Option<String> {

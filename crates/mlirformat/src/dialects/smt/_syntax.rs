@@ -71,6 +71,7 @@ pub(super) fn bv_width(t: &Type<'_>) -> Option<u64> {
     e.inner()?.trim().parse().ok()
 }
 
+#[cfg(any())] // phase 4 2c: gated
 /// `!smt.bv<w>`
 pub(super) fn bv_of<'a>(w: u64) -> Option<Type<'a>> {
     Parser::read(&alloc::format!("!smt.bv<{w}>"), |q| q.ty()).ok().map(|t| t.owned())

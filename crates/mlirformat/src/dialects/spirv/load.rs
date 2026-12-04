@@ -1,4 +1,5 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use crate::Parse;
 use super::*;
 use crate::Registry;
 use mlircontext::OperationState;
@@ -199,7 +200,7 @@ pub struct LoadOp<'a> {
 
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 impl crate::op::Print for LoadOp<'_> {
-    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+    fn print<'a, O: crate::Registry<'a>>(&self, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
         let Some((class, pointee)) = pointer(&self.ptr_ty) else { return self.print_generic(p) };
         if pointee != self.value || self.attrs.iter().any(|a| a.name == "memory_access" || a.name == "alignment") {
             return self.print_generic(p);
@@ -222,6 +223,7 @@ impl<'a> crate::Print<'a> for LoadOp<'a> {
     }
 }
 
+#[cfg(any())] // phase 4 2c: gated
 impl<'a> Parse<'a> for LoadOp<'a> {
     fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let class = class_and_pointer(p)?;
@@ -405,5 +407,12 @@ spirv.module Logical GLSL450 {
 
 "#,
         }
+    }
+}
+
+// phase 4 2c: gated placeholder
+impl<'a> crate::Parse<'a> for LoadOp<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        p.err("`LoadOp`: its custom form is not read yet (phase 4 2c)")
     }
 }

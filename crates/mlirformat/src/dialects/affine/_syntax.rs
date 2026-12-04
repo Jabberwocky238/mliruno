@@ -24,7 +24,7 @@ pub(super) fn dims_of(attr: &Attribute<'_>, alias: &dyn Fn(&str) -> Option<Strin
     (map.dims as usize + syms == operands).then_some(map.dims as usize)
 }
 
-pub(super) fn write_call(p: &mut Printer<'_, '_>, map: &Attribute<'_>, operands: &[ValueId], dims: usize) -> fmt::Result {
+pub(super) fn write_call<'a, O: crate::Registry<'a>>(p: &mut Printer<'_, '_, 'a, O>, map: &Attribute<'_>, operands: &[ValueId], dims: usize) -> fmt::Result {
     write!(p, " {map}(")?;
     p.values(&operands[..dims], ", ")?;
     p.write_char(')')?;
@@ -123,7 +123,7 @@ pub(super) fn indices_write(map: &AffineMap, values: &[String]) -> String {
 }
 
 #[inline]
-pub(super) fn indices_texts(p: &Printer<'_, '_>, values: &[ValueId]) -> Vec<String> {
+pub(super) fn indices_texts<'a, O: crate::Registry<'a>>(p: &Printer<'_, '_, 'a, O>, values: &[ValueId]) -> Vec<String> {
     values.iter().map(|v| p.value_text(*v)).collect()
 }
 
@@ -131,7 +131,7 @@ pub(super) fn indices_texts(p: &Printer<'_, '_>, values: &[ValueId]) -> Vec<Stri
 use alloc::format;
 use core::fmt::Write;
 
-pub(super) fn bound_write(p: &Printer<'_, '_>, map: &Attribute<'_>, operands: &[ValueId], pick: &str, alias: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+pub(super) fn bound_write<'a, O: crate::Registry<'a>>(p: &Printer<'_, '_, 'a, O>, map: &Attribute<'_>, operands: &[ValueId], pick: &str, alias: &dyn Fn(&str) -> Option<String>) -> Option<String> {
     let body = map_body(map, alias)?;
     let m = AffineMap::parse(&body)?;
     let syms = m.syms as usize;
@@ -158,12 +158,12 @@ pub(super) fn bound_write(p: &Printer<'_, '_>, map: &Attribute<'_>, operands: &[
 }
 
 #[inline]
-fn list(p: &Printer<'_, '_>, vs: &[ValueId]) -> String {
+fn list<'a, O: crate::Registry<'a>>(p: &Printer<'_, '_, 'a, O>, vs: &[ValueId]) -> String {
     vs.iter().map(|v| p.value_text(*v)).collect::<Vec<_>>().join(", ")
 }
 
 #[inline]
-pub(super) fn bound_put(p: &mut Printer<'_, '_>, text: &str) -> core::fmt::Result {
+pub(super) fn bound_put<'a, O: crate::Registry<'a>>(p: &mut Printer<'_, '_, 'a, O>, text: &str) -> core::fmt::Result {
     p.write_str(text)
 }
 
@@ -359,7 +359,7 @@ mod by_hand {
     }
 
     /// `[%i + 1, %j]` of `map` over `operands`, where it reads back the same
-    fn write_sub(p: &Printer<'_, '_>, map: &Attribute<'_>, operands: &[ValueId]) -> Option<String> {
+    fn write_sub<'a, O: crate::Registry<'a>>(p: &Printer<'_, '_, 'a, O>, map: &Attribute<'_>, operands: &[ValueId]) -> Option<String> {
         let body = {
             let alias = |n: &str| p.alias(n).map(String::from);
             map_body(map, &alias)?
@@ -393,7 +393,7 @@ mod by_hand {
         finish(p, "affine.vector_load", operands, vec![named("map", map)], dict, FunctionType { inputs, results: vec![vector] })
     }
 
-    fn print_vector_load(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
+    fn print_vector_load<'a, O: crate::Registry<'a>>(op: &Operation<'_>, p: &mut Printer<'_, '_, 'a, O>) -> Option<fmt::Result> {
         let ([memref, idx @ ..], [memref_ty, ..], [vector]) = (op.operands.as_slice(), op.ty.inputs.as_slice(), op.ty.results.as_slice()) else { return None };
         let sub = write_sub(p, prop(op, "map")?, idx)?;
         let attrs = visible(op, &["map"]);
@@ -424,7 +424,7 @@ mod by_hand {
         finish(p, "affine.vector_store", operands, vec![named("map", map)], dict, FunctionType { inputs, results: Vec::new() })
     }
 
-    fn print_vector_store(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
+    fn print_vector_store<'a, O: crate::Registry<'a>>(op: &Operation<'_>, p: &mut Printer<'_, '_, 'a, O>) -> Option<fmt::Result> {
         let ([value, memref, idx @ ..], [vector, memref_ty, ..]) = (op.operands.as_slice(), op.ty.inputs.as_slice()) else { return None };
         let sub = write_sub(p, prop(op, "map")?, idx)?;
         let attrs = visible(op, &["map"]);
@@ -472,7 +472,7 @@ mod by_hand {
         finish(p, "affine.prefetch", operands, props, dict, FunctionType { inputs, results: Vec::new() })
     }
 
-    fn print_prefetch(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
+    fn print_prefetch<'a, O: crate::Registry<'a>>(op: &Operation<'_>, p: &mut Printer<'_, '_, 'a, O>) -> Option<fmt::Result> {
         let ([memref, idx @ ..], [memref_ty, ..]) = (op.operands.as_slice(), op.ty.inputs.as_slice()) else { return None };
         let sub = write_sub(p, prop(op, "map")?, idx)?;
         let write = matches!(prop(op, "isWrite")?, Attribute::Bool(true));
@@ -491,7 +491,7 @@ mod by_hand {
     }
 
     /// The number of operands of `map`
-    fn arity(p: &Printer<'_, '_>, map: &Attribute<'_>) -> Option<usize> {
+    fn arity<'a, O: crate::Registry<'a>>(p: &Printer<'_, '_, 'a, O>, map: &Attribute<'_>) -> Option<usize> {
         let alias = |n: &str| p.alias(n).map(String::from);
         let body = map_body(map, &alias)?;
         let m = AffineMap::parse(&body)?;
@@ -528,7 +528,7 @@ mod by_hand {
         finish(p, "affine.dma_start", operands, props, dict, FunctionType { inputs, results: Vec::new() })
     }
 
-    fn print_dma_start(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
+    fn print_dma_start<'a, O: crate::Registry<'a>>(op: &Operation<'_>, p: &mut Printer<'_, '_, 'a, O>) -> Option<fmt::Result> {
         let maps = [prop(op, "src_map")?, prop(op, "dst_map")?, prop(op, "tag_map")?];
         let (mut at, mut parts, mut tys) = (0, Vec::new(), Vec::new());
         for m in maps {
@@ -575,7 +575,7 @@ mod by_hand {
         finish(p, "affine.dma_wait", operands, vec![named("tag_map", map)], dict, FunctionType { inputs, results: Vec::new() })
     }
 
-    fn print_dma_wait(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
+    fn print_dma_wait<'a, O: crate::Registry<'a>>(op: &Operation<'_>, p: &mut Printer<'_, '_, 'a, O>) -> Option<fmt::Result> {
         let map = prop(op, "tag_map")?;
         let n = arity(p, map)?;
         let ([tag, rest @ ..], [tag_ty, ..]) = (op.operands.as_slice(), op.ty.inputs.as_slice()) else { return None };
@@ -610,7 +610,7 @@ mod by_hand {
         finish(p, "affine.delinearize_index", operands, vec![named("static_basis", basis)], dict, FunctionType { inputs, results })
     }
 
-    fn print_delinearize(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
+    fn print_delinearize<'a, O: crate::Registry<'a>>(op: &Operation<'_>, p: &mut Printer<'_, '_, 'a, O>) -> Option<fmt::Result> {
         let statics = prop(op, "static_basis")?.dense_values()?;
         let [index, dynamic @ ..] = op.operands.as_slice() else { return None };
         if statics.iter().filter(|s| **s == i64::MIN).count() != dynamic.len() || op.ty.results.is_empty() {
@@ -653,7 +653,7 @@ mod by_hand {
         finish(p, "affine.linearize_index", operands, props, dict, FunctionType { inputs, results: vec![ty] })
     }
 
-    fn print_linearize(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
+    fn print_linearize<'a, O: crate::Registry<'a>>(op: &Operation<'_>, p: &mut Printer<'_, '_, 'a, O>) -> Option<fmt::Result> {
         let statics = prop(op, "static_basis")?.dense_values()?;
         let sizes = prop(op, "operandSegmentSizes")?.dense_values()?;
         let [m, d] = sizes.as_slice() else { return None };

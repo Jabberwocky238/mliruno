@@ -63,7 +63,7 @@ pub(super) fn dict<'a, O: crate::Registry<'a>>(op: &str, p: &mut Parser<'a, '_, 
     })
 }
 
-pub(super) fn write_dict(p: &mut Printer<'_, '_>, op: &str, attrs: &[NamedAttr<'_>]) -> fmt::Result {
+pub(super) fn write_dict<'a, O: crate::Registry<'a>>(p: &mut Printer<'_, '_, 'a, O>, op: &str, attrs: &[NamedAttr<'_>]) -> fmt::Result {
     if attrs.is_empty() {
         return Ok(());
     }
@@ -95,7 +95,7 @@ pub(super) fn parse<'a, O: Op<'static>>(p: &mut Parser<'a, '_, O>) -> R<Operatio
 }
 
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-pub(super) fn print(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
+pub(super) fn print<'a, O: crate::Registry<'a>>(op: &Operation<'_>, p: &mut Printer<'_, '_, 'a, O>) -> Option<fmt::Result> {
     if !op.regions.is_empty() || !op.successors.is_empty() || op.ty.inputs.len() != op.operands.len() {
         return None;
     }
@@ -146,7 +146,7 @@ pub(super) fn parse_if<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) ->
 }
 
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-pub(super) fn print_if(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
+pub(super) fn print_if<'a, O: crate::Registry<'a>>(op: &Operation<'_>, p: &mut Printer<'_, '_, 'a, O>) -> Option<fmt::Result> {
     let ([cond, inputs @ ..], [cond_ty, input_tys @ ..], [then, other]) = (op.operands.as_slice(), op.ty.inputs.as_slice(), op.regions.as_slice()) else { return None };
     let attrs = visible(op, &[]);
     let (then_args, other_args) = (hand::entry_has_args(p, *then), hand::entry_has_args(p, *other));
@@ -193,7 +193,7 @@ pub(super) fn parse_while<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>)
 }
 
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-pub(super) fn print_while(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
+pub(super) fn print_while<'a, O: crate::Registry<'a>>(op: &Operation<'_>, p: &mut Printer<'_, '_, 'a, O>) -> Option<fmt::Result> {
     let [cond, body] = op.regions.as_slice() else { return None };
     let attrs = visible(op, &[]);
     let body_args = hand::entry_has_args(p, *body);

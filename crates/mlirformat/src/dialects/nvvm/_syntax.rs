@@ -91,7 +91,7 @@ pub(super) fn first_types<'o, 'a>(op: &'o Operation<'a>, frags: &[&[ValueId]]) -
 /// `nvvm.mma.sync A[%a0, %a1]  B[%b0]  C[%c0]  {attrs} : (ta, tb, tc) -> r`: the PTX types of
 /// the multiplicands left out where the type of `A`'s first operand tells them (as MLIR's printer
 /// infers both from it)
-pub(super) fn print_mma(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
+pub(super) fn print_mma<'a, O: crate::Registry<'a>>(op: &Operation<'_>, p: &mut Printer<'_, '_, 'a, O>) -> Option<fmt::Result> {
     let frags = fragments(op, 3)?;
     let [result] = op.ty.results.as_slice() else { return None };
     let firsts = first_types(op, &frags[..3])?;
@@ -116,7 +116,7 @@ pub(super) fn print_mma(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<f
 
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 /// `nvvm.mma.sp.sync A[..] B[..] C[..] sparseMetadata[%m] selector[%s] {attrs} : (ta, tb, tc) -> r`
-pub(super) fn print_mma_sp(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
+pub(super) fn print_mma_sp<'a, O: crate::Registry<'a>>(op: &Operation<'_>, p: &mut Printer<'_, '_, 'a, O>) -> Option<fmt::Result> {
     let frags = fragments(op, 5)?;
     let [result] = op.ty.results.as_slice() else { return None };
     let firsts = first_types(op, &frags[..3])?;
@@ -209,7 +209,7 @@ pub(super) fn parse_mma_sp<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>
 /// `nvvm.mma.block_scale A[..] B[..] C[..] scaleA[%d, %b, %t] scaleB[..] {attrs} : (ta, tb, tc) ->
 /// r`, `sparseMetadata[%m] selector[%s]` before the scales of `nvvm.mma.sp.block_scale`: the
 /// multiplicands' PTX types left out where their operand types tell them
-pub(super) fn print_scaled(op: &Operation<'_>, p: &mut Printer<'_, '_>, sparse: bool) -> Option<fmt::Result> {
+pub(super) fn print_scaled<'a, O: crate::Registry<'a>>(op: &Operation<'_>, p: &mut Printer<'_, '_, 'a, O>, sparse: bool) -> Option<fmt::Result> {
     let names: &[&str] = if sparse { &["A", "B", "C", "sparseMetadata", "selector"] } else { &["A", "B", "C"] };
     let frags = fragments(op, names.len() + 6)?;
     if frags[3..].iter().any(|f| f.len() != 1) {
@@ -239,12 +239,12 @@ pub(super) fn print_scaled(op: &Operation<'_>, p: &mut Printer<'_, '_>, sparse: 
 }
 
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-pub(super) fn print_block_scale(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
+pub(super) fn print_block_scale<'a, O: crate::Registry<'a>>(op: &Operation<'_>, p: &mut Printer<'_, '_, 'a, O>) -> Option<fmt::Result> {
     print_scaled(op, p, false)
 }
 
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-pub(super) fn print_sp_block_scale(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
+pub(super) fn print_sp_block_scale<'a, O: crate::Registry<'a>>(op: &Operation<'_>, p: &mut Printer<'_, '_, 'a, O>) -> Option<fmt::Result> {
     print_scaled(op, p, true)
 }
 

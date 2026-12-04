@@ -65,6 +65,7 @@ struct SpirvText<'a, 'd, 'e> {
     enclosing: &'e mut Vec<String>,
 }
 
+#[cfg(any())] // phase 4 2c: gated
 impl<'a, 'd> SpirvText<'a, 'd, '_> {
     fn keyword(&mut self, e: &str, what: &str) -> R<&'a str> {
         let w = self.p.ident().or_else(|_| self.p.err(alloc::format!("expected {what}")))?;
@@ -482,6 +483,7 @@ pub(super) fn bare(text: &str) -> String {
     text.chars().filter(|c| !c.is_whitespace()).collect()
 }
 
+#[cfg(any())] // phase 4 2c: gated
 impl Spirv {
     /// The parameters of an image type's text `!spirv.image<T, Dim, Depth, Arrayed, MS, Sampled,
     /// Format>`, or of the image of a `!spirv.sampled_image<..>`, without whitespace
@@ -1088,6 +1090,7 @@ impl DialectRules for Spirv {
     }
 }
 
+#[cfg(any())] // phase 4 2c: gated
 impl crate::VerifyDialect for super::SpirvDialect<'_> {
     fn verify_type<'a, O: crate::Registry<'a>>(v: &crate::VerifyCx<'_, 'a, O>, t: &Type<'_>) -> Result<(), Invalid> {
         let Type::Extended(e) = t else { return Ok(()) };

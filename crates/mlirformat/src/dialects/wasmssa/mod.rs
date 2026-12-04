@@ -4,7 +4,6 @@
 
 use crate::op as hand;
 
-use crate::op::prop;
 use crate::Attribute;
 use crate::Extended;
 use crate::FunctionType;

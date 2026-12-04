@@ -43,7 +43,7 @@ pub struct Copy<'a> {
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 impl Print for Copy<'_> {
     #[inline]
-    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+    fn print<'a, O: crate::Registry<'a>>(&self, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
         p.op_name(Self::spec().name)?;
         Named::print(p, &[("cast", self.cast.as_ref())], &self.attrs,
                 (&self.inputs, &self.inputs_ty),
@@ -60,6 +60,7 @@ impl<'a> crate::Print<'a> for Copy<'a> {
     }
 }
 
+#[cfg(any())] // phase 4 2c: gated
 impl<'a> Parse<'a> for Copy<'a> {
     fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
@@ -231,5 +232,12 @@ mod tests {
 "#,
             error: r#"'linalg.yield' op expected number of yield values (1) to match the number of inits / outs operands of the enclosing LinalgOp (0)"#,
         }
+    }
+}
+
+// phase 4 2c: gated placeholder
+impl<'a> crate::Parse<'a> for Copy<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        p.err("`Copy`: its custom form is not read yet (phase 4 2c)")
     }
 }

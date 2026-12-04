@@ -31,7 +31,7 @@ pub struct EqOp<'a> {
 
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 impl Print for EqOp<'_> {
-    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+    fn print<'a, O: crate::Registry<'a>>(&self, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
         p.op_name(Self::spec().name)?;
         p.write_char(' ')?;
         p.values(&self.inputs, ", ")?;

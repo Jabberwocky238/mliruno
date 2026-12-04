@@ -5,8 +5,6 @@
 use crate::op as hand;
 
 use crate::op::named;
-use crate::op::prop;
-use crate::op::split;
 use crate::op::str_of;
 use crate::op::visible;
 use crate::Attribute;

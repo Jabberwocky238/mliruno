@@ -202,3 +202,6 @@ func.func @dcast_fold(%arg0: tensor<4xf32>) -> tensor<4xf32> {
         }
     }
 }
+
+// phase 4 2c: gated placeholder
+impl crate::VerifyDialect for QuantDialect<'_> {}

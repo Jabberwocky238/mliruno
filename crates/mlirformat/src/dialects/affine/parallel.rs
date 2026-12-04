@@ -54,7 +54,7 @@ pub struct Parallel<'a> {
 
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 impl Print for Parallel<'_> {
-    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+    fn print<'a, O: crate::Registry<'a>>(&self, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
         let (lo, hi) = {
             let alias = |n: &str| p.alias(n).map(String::from);
             (map_body(&self.lower_bounds_map, &alias), map_body(&self.upper_bounds_map, &alias))
@@ -149,6 +149,7 @@ impl<'a> Parse<'a> for Parallel<'a> {
     }
 }
 
+#[cfg(any())] // phase 4 2c: gated
 impl<'a> crate::VerifyOp<'a> for Parallel<'a> {
     fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
@@ -334,3 +335,6 @@ module {
         }
     }
 }
+
+// phase 4 2c: gated placeholder
+impl<'a> crate::VerifyOp<'a> for Parallel<'a> {}

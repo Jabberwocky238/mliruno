@@ -1,4 +1,5 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use crate::Parse;
 use super::*;
 use crate::Registry;
 use mlircontext::OperationState;
@@ -39,7 +40,7 @@ pub struct CopyMemoryOp<'a> {
 
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 impl crate::op::Print for CopyMemoryOp<'_> {
-    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+    fn print<'a, O: crate::Registry<'a>>(&self, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
         let (Some((target_class, pointee)), Some((source_class, _))) = (pointer(&self.target_ty), pointer(&self.source_ty)) else { return self.print_generic(p) };
         let Some(first) = memory_access_text(&self.memory_access, &self.alignment) else { return self.print_generic(p) };
         // (MLIR's printSourceMemoryAccessAttribute: the target's where the source has none, its
@@ -66,6 +67,7 @@ impl<'a> crate::Print<'a> for CopyMemoryOp<'a> {
     }
 }
 
+#[cfg(any())] // phase 4 2c: gated
 impl<'a> Parse<'a> for CopyMemoryOp<'a> {
     fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let target_class = p.string()?;
@@ -88,6 +90,7 @@ impl<'a> Parse<'a> for CopyMemoryOp<'a> {
     }
 }
 
+#[cfg(any())] // phase 4 2c: gated
 impl<'a> crate::VerifyOp<'a> for CopyMemoryOp<'a> {
     fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
@@ -258,3 +261,13 @@ mod tests {
         }
     }
 }
+
+// phase 4 2c: gated placeholder
+impl<'a> crate::Parse<'a> for CopyMemoryOp<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        p.err("`CopyMemoryOp`: its custom form is not read yet (phase 4 2c)")
+    }
+}
+
+// phase 4 2c: gated placeholder
+impl<'a> crate::VerifyOp<'a> for CopyMemoryOp<'a> {}

@@ -50,7 +50,9 @@ pub(super) struct RegionBuilder<'o, 'a> {
     pub(super) ops: Vec<Operation<'a>>,
 }
 
+#[cfg(any())] // phase 4 2c: gated
 impl<'o, 'a> RegionBuilder<'o, 'a> {
+    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     pub(super) fn new<O: crate::Registry<'a>>(p: &'o mut Parser<'a, '_, O>, attrs: &'o [NamedAttr<'a>], fns: &'o [(&'o str, &'o str)], operands: &[Type<'a>]) -> Self {
         let opt = p.opt();
         let (ir, seg) = p.ir_mut();
@@ -302,8 +304,9 @@ pub struct Named<'a> {
     pub results: Vec<Type<'a>>,
 }
 
+#[cfg(any())] // phase 4 2c: gated
 impl<'a> Named<'a> {
-    pub fn print(p: &mut Printer<'_, '_>, props: &[(&str, Option<&Attribute<'_>>)], attrs: &[NamedAttr<'_>], inputs: (&[ValueId], &[Type<'_>]), outputs: (&[ValueId], &[Type<'_>]), results: &[Type<'_>], elide: &[&str]) -> fmt::Result {
+    pub fn print<'a, O: crate::Registry<'a>>(p: &mut Printer<'_, '_, 'a, O>, props: &[(&str, Option<&Attribute<'_>>)], attrs: &[NamedAttr<'_>], inputs: (&[ValueId], &[Type<'_>]), outputs: (&[ValueId], &[Type<'_>]), results: &[Type<'_>], elide: &[&str]) -> fmt::Result {
         let mut all: Vec<NamedAttr<'_>> = props.iter().filter_map(|(n, v)| v.map(|v| NamedAttr { name: Str::Borrowed(n), value: Some(v.clone()) })).collect();
         all.extend(attrs.iter().cloned());
         all.sort_by(|x, y| x.name.cmp(&y.name));
@@ -397,7 +400,7 @@ impl Contraction {
         Attribute::from_text(text.as_str()).ok().map(|a| a.owned())
     }
 
-    pub(super) fn is_default(p: &Printer<'_, '_>, maps: &Attribute<'_>, defaults: &[&str]) -> bool {
+    pub(super) fn is_default<'a, O: crate::Registry<'a>>(p: &Printer<'_, '_, 'a, O>, maps: &Attribute<'_>, defaults: &[&str]) -> bool {
         let Attribute::Array(xs) = maps else { return false };
         let squash = |s: &str| s.chars().filter(|c| !c.is_whitespace()).collect::<String>();
         let alias = |n: &str| p.alias(n).map(String::from);
@@ -416,6 +419,7 @@ impl Contraction {
     }
 }
 
+#[cfg(any())] // phase 4 2c: gated
 impl<'o, 'a> RegionBuilder<'o, 'a> {
     #[inline]
     pub(super) fn identity(mut self) -> RegionId {
@@ -453,8 +457,9 @@ impl<'o, 'a> RegionBuilder<'o, 'a> {
 
 pub(super) struct Dst;
 
+#[cfg(any())] // phase 4 2c: gated
 impl Dst {
-    pub(super) fn print_dense(p: &mut Printer<'_, '_>, name: &str, a: &Attribute<'_>) -> fmt::Result {
+    pub(super) fn print_dense<'a, O: crate::Registry<'a>>(p: &mut Printer<'_, '_, 'a, O>, name: &str, a: &Attribute<'_>) -> fmt::Result {
         match a {
             Attribute::DenseArray { values, .. } => write!(p, " {name} = [{}] ", Sep(values, ", ")),
             _ => Err(fmt::Error),
@@ -502,7 +507,7 @@ impl Dst {
     }
 
     #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-    pub(super) fn print_short(p: &mut Printer<'_, '_>, payload: &Operation<'_>) -> fmt::Result {
+    pub(super) fn print_short<'a, O: crate::Registry<'a>>(p: &mut Printer<'_, '_, 'a, O>, payload: &Operation<'_>) -> fmt::Result {
         let mut all: Vec<NamedAttr<'_>> = match &payload.properties {
             Some(Attribute::Dict(xs)) => xs.clone(),
             _ => Vec::new(),
@@ -525,7 +530,7 @@ impl Dst {
         Ok(Some((name, attrs)))
     }
 
-    pub(super) fn print_long(p: &mut Printer<'_, '_>, r: RegionId) -> fmt::Result {
+    pub(super) fn print_long<'a, O: crate::Registry<'a>>(p: &mut Printer<'_, '_, 'a, O>, r: RegionId) -> fmt::Result {
         let Some(&b) = p.blocks_of(r).first() else { return Ok(()) };
         let args = p.args_of(b);
         p.nested(|p| {

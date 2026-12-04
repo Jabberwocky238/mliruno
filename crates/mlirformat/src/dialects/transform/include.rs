@@ -51,6 +51,7 @@ pub struct IncludeOp<'a> {
     pub results: Vec<Type<'a>>,
 }
 
+#[cfg(any())] // phase 4 2c: gated
 impl<'a> crate::VerifyOp<'a> for IncludeOp<'a> {
     fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
@@ -278,3 +279,6 @@ module @named_inclusion_in_named attributes { transform.with_named_sequence } {
         }
     }
 }
+
+// phase 4 2c: gated placeholder
+impl<'a> crate::VerifyOp<'a> for IncludeOp<'a> {}

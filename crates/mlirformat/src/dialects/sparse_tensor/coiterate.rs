@@ -41,7 +41,7 @@ pub struct CoIterateOp<'a> {
 
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 impl Print for CoIterateOp<'_> {
-    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+    fn print<'a, O: crate::Registry<'a>>(&self, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
         let bits = |a: &Attribute<'_>| a.int().ok().and_then(|v| u64::try_from(v).ok());
         let used = bits(&self.crd_used_lvls);
         let cases: Option<Vec<u64>> = match &self.cases {
@@ -163,6 +163,7 @@ impl<'a> Parse<'a> for CoIterateOp<'a> {
     }
 }
 
+#[cfg(any())] // phase 4 2c: gated
 impl<'a> crate::VerifyOp<'a> for CoIterateOp<'a> {
     fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
@@ -284,3 +285,6 @@ module {
         }
     }
 }
+
+// phase 4 2c: gated placeholder
+impl<'a> crate::VerifyOp<'a> for CoIterateOp<'a> {}

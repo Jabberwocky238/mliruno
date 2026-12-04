@@ -51,7 +51,7 @@ pub struct ComputeRegionOp<'a> {
 
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 impl Print for ComputeRegionOp<'_> {
-    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+    fn print<'a, O: crate::Registry<'a>>(&self, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
         let (nl, ni) = (self.launch_args.len(), self.input_args.len());
         let args = p.entry_args(self.region);
         let Some(args) = args.filter(|a| a.len() == nl + ni && self.input_args_ty.len() == ni) else { return self.print_generic(p) };
@@ -61,7 +61,7 @@ impl Print for ComputeRegionOp<'_> {
             p.value(*s)?;
             write!(p, " : {t})")?;
         }
-        let bind = |p: &mut Printer<'_, '_>, args: &[crate::BlockArg<'_>], vs: &[ValueId]| -> fmt::Result {
+        let bind = |p: &mut Printer<'_, '_, 'a, O>, args: &[crate::BlockArg<'_>], vs: &[ValueId]| -> fmt::Result {
             for (i, (a, v)) in args.iter().zip(vs).enumerate() {
                 if i > 0 {
                     p.write_str(", ")?;

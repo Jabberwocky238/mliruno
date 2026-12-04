@@ -112,6 +112,7 @@ impl<'a> Read<'a> {
     }
 }
 
+#[cfg(any())] // phase 4 2c: gated
 impl Cl {
     /// The segment of `grainsize`, `num_tasks` and the enum of its modifier
     pub(super) fn granularity(self) -> (&'static str, &'static str) {
@@ -444,7 +445,7 @@ impl Cl {
     }
 
     /// The clause as the op `v` has it, its keyword with it; `None` where the op has none
-    pub(super) fn text(self, v: &View<'_, '_>, p: &Printer<'_, '_>) -> Option<String> {
+    pub(super) fn text<'a, O: crate::Registry<'a>>(self, v: &View<'_, 'a>, p: &Printer<'_, '_, 'a, O>) -> Option<String> {
         let t = |x: ValueId| p.value_text(x);
         let pairs = |vs: &[ValueId], ts: &[Type<'_>]| -> String {
             format!("{} : {}", vs.iter().map(|x| t(*x)).collect::<Vec<_>>().join(", "), Sep(ts, ", "))
@@ -634,6 +635,7 @@ impl Cl {
     }
 }
 
+#[cfg(any())] // phase 4 2c: gated
 impl Rg {
     pub(super) fn keyword(self) -> &'static str {
         match self {
@@ -746,7 +748,7 @@ impl Rg {
     }
 
     /// The clause with the arguments `args` of the entry block bound by it
-    pub(super) fn text(self, v: &View<'_, '_>, p: &Printer<'_, '_>, args: &[BlockArg<'_>]) -> Option<String> {
+    pub(super) fn text<'a, O: crate::Registry<'a>>(self, v: &View<'_, 'a>, p: &Printer<'_, '_, 'a, O>, args: &[BlockArg<'_>]) -> Option<String> {
         let (vs, ts) = v.seg(self.seg());
         if args.is_empty() {
             return Some(String::new());
@@ -796,6 +798,7 @@ pub(super) struct View<'o, 'a> {
     pub(super) segs: Vec<(&'static str, &'o [ValueId], &'o [Type<'a>])>,
 }
 
+#[cfg(any())] // phase 4 2c: gated
 impl<'o, 'a> View<'o, 'a> {
     #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     pub(super) fn of<O: Op<'static>>(op: &'o Operation<'a>) -> Option<Self> {

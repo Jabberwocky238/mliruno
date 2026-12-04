@@ -35,6 +35,7 @@ pub(super) struct Cursor<'s> {
     pub(super) s: &'s str,
 }
 
+#[cfg(any())] // phase 4 2c: gated
 impl<'s> Cursor<'s> {
     #[inline]
     pub(super) fn ws(&mut self) {
@@ -320,6 +321,7 @@ impl<'a> SpirvType<'a> {
     }
 }
 
+#[cfg(any())] // phase 4 2c: gated
 impl TryFrom<&Type<'_>> for SpirvType<'static> {
     type Error = ();
 

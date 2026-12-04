@@ -4,8 +4,6 @@
 
 
 use crate::op::named;
-use crate::op::prop;
-use crate::op::split;
 use crate::op::visible;
 use crate::Attribute;
 use crate::FunctionType;

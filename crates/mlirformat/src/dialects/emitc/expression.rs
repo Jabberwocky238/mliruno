@@ -29,7 +29,7 @@ pub struct ExpressionOp<'a> {
 
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 impl Print for ExpressionOp<'_> {
-    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+    fn print<'a, O: crate::Registry<'a>>(&self, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
         p.op_name(Self::spec().name)?;
         if !self.defs.is_empty() {
             p.write_char(' ')?;
@@ -51,6 +51,7 @@ impl<'a> crate::Print<'a> for ExpressionOp<'a> {
     }
 }
 
+#[cfg(any())] // phase 4 2c: gated
 impl<'a> Parse<'a> for ExpressionOp<'a> {
     fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let (mut names, mut defs) = (alloc::vec::Vec::new(), alloc::vec::Vec::new());
@@ -229,5 +230,12 @@ mod cases {
 
 "#,
         }
+    }
+}
+
+// phase 4 2c: gated placeholder
+impl<'a> crate::Parse<'a> for ExpressionOp<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        p.err("`ExpressionOp`: its custom form is not read yet (phase 4 2c)")
     }
 }

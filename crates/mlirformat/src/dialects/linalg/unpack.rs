@@ -153,7 +153,7 @@ impl crate::op::Parse for UnPackOp<'_> {
 
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 impl crate::op::Print for UnPackOp<'_> {
-    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+    fn print<'a, O: crate::Registry<'a>>(&self, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
         let format = crate::Format::new(FORMAT, crate::Schema::of::<UnPackOp<'static>>()).map_err(|_| fmt::Error)?;
         format.print_op(&crate::Operation::of_op(self).map_err(|_| fmt::Error)?, p)
     }

@@ -389,6 +389,7 @@ pub struct FunctionCallOp<'a> {
     pub return_value: Vec<Type<'a>>,
 }
 
+#[cfg(any())] // phase 4 2c: gated
 impl<'a> crate::VerifyOp<'a> for FunctionCallOp<'a> {
     fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
@@ -739,3 +740,6 @@ func.func @caller() {
         }
     }
 }
+
+// phase 4 2c: gated placeholder
+impl<'a> crate::VerifyOp<'a> for FunctionCallOp<'a> {}

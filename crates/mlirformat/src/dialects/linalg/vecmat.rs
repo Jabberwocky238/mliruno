@@ -34,7 +34,7 @@ pub struct Vecmat<'a> {
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 impl Print for Vecmat<'_> {
     #[inline]
-    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+    fn print<'a, O: crate::Registry<'a>>(&self, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
         p.op_name(Self::spec().name)?;
         Named::print(p, &[], &self.attrs, (&self.inputs, &self.inputs_ty),
                 (&self.outputs, &self.outputs_ty), &self.result_tensors,
@@ -50,6 +50,7 @@ impl<'a> crate::Print<'a> for Vecmat<'a> {
     }
 }
 
+#[cfg(any())] // phase 4 2c: gated
 impl<'a> Parse<'a> for Vecmat<'a> {
     fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         #[allow(unused_mut, reason = "没有固有属性的 op 不从字典里拿")]
@@ -169,5 +170,12 @@ mod tests {
 "#,
             error: r#"'linalg.vecmat' op result #0 must be variadic of ranked tensor of any non-token type values, but got 'memref<?xf32>'"#,
         }
+    }
+}
+
+// phase 4 2c: gated placeholder
+impl<'a> crate::Parse<'a> for Vecmat<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        p.err("`Vecmat`: its custom form is not read yet (phase 4 2c)")
     }
 }

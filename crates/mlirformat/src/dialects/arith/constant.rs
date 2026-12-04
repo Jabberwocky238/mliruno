@@ -2,7 +2,7 @@ use super::*;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec;
-use crate::{AsmNamed, asm_int, prop};
+use crate::{AsmNamed, asm_int};
 
 #[mlir::op(
     "arith.constant",

@@ -40,7 +40,7 @@ pub struct IterateOp<'a> {
 
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 impl Print for IterateOp<'_> {
-    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+    fn print<'a, O: crate::Registry<'a>>(&self, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
         let used = self.crd_used_lvls.int().ok().and_then(|v| u64::try_from(v).ok());
         let args = p.entry_args(self.region);
         let (Some(used), Some(args), Some(dim)) = (used, args, space_dim(&self.iter_space_ty)) else { return self.print_generic(p) };
@@ -158,6 +158,7 @@ impl<'a> Parse<'a> for IterateOp<'a> {
     }
 }
 
+#[cfg(any())] // phase 4 2c: gated
 impl<'a> crate::VerifyOp<'a> for IterateOp<'a> {
     fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
@@ -341,3 +342,6 @@ module {
         }
     }
 }
+
+// phase 4 2c: gated placeholder
+impl<'a> crate::VerifyOp<'a> for IterateOp<'a> {}

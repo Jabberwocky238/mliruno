@@ -39,7 +39,7 @@ pub struct IndexSwitch<'a> {
 
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 impl Print for IndexSwitch<'_> {
-    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+    fn print<'a, O: crate::Registry<'a>>(&self, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
         let values = self.cases.dense_values().unwrap_or_default();
         let one = |r: RegionId| plain(p, r, 1) && !p.region_empty(r);
         if values.len() != self.case_regions.len() || !self.case_regions.iter().all(|r| one(*r)) || !one(self.default_region) {

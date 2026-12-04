@@ -1497,63 +1497,39 @@ fn brace_end(b: &[u8], i: usize) -> Option<usize> {
 /// meets them in the generic form, written out: an op's regions first (each block's argument types,
 /// then its ops), then its operands' types, its results' types, and its attributes (inherent and
 /// discardable together) by name
-fn alias_walk(src: &dyn Source, ops: &[&Operation<'_>], implicit: bool) -> String {
-    fn types(src: &dyn Source, op: &Operation<'_>, out: &mut BTreeMap<ValueId, String>) {
-        for (v, t) in op.results.iter().zip(op.ty.results.iter()) {
-            out.insert(*v, format!("{t}"));
-        }
-        for r in &op.regions {
-            for b in src.blocks(*r).iter() {
-                for a in src.args(*b).iter() {
-                    out.insert(a.value, format!("{}", a.ty));
+fn alias_walk<'a, O: crate::Registry<'a>>(ssa: &SSA<'a, O>, ops: &[OpId], implicit: bool) -> String {
+    fn visit<'a, O: crate::Registry<'a>>(ssa: &SSA<'a, O>, op: OpId, out: &mut String) {
+        for r in ssa.regions(op) {
+            for b in ssa.blocks(*r) {
+                for a in ssa.args(*b) {
+                    let _ = writeln!(out, "{}", ssa.value_type(*a));
                 }
-                for o in src.ops(*b, 0..src.len(*b)) {
-                    types(src, &o, out);
+                for o in ssa.block_ops(*b) {
+                    visit(ssa, o, out);
                 }
             }
         }
-    }
-    fn visit(src: &dyn Source, op: &Operation<'_>, tys: &BTreeMap<ValueId, String>, out: &mut String) {
-        for r in &op.regions {
-            for b in src.blocks(*r).iter() {
-                for a in src.args(*b).iter() {
-                    let _ = writeln!(out, "{}", a.ty);
-                }
-                for o in src.ops(*b, 0..src.len(*b)) {
-                    visit(src, &o, tys, out);
-                }
-            }
+        for v in ssa.operands(op) {
+            let _ = writeln!(out, "{}", ssa.value_type(*v));
         }
-        for v in &op.operands {
-            if let Some(t) = tys.get(v) {
-                out.push_str(t);
-                out.push('\n');
-            }
+        for v in ssa.results(op) {
+            let _ = writeln!(out, "{}", ssa.value_type(*v));
         }
-        for t in &op.ty.results {
-            let _ = writeln!(out, "{t}");
+        let o = ssa.op(op);
+        let mut attrs: Vec<(String, String)> = ssa.attrs(op).iter().map(|a| (a.name.to_string(), a.value.as_ref().map_or(String::from("unit"), |v| format!("{v}")))).collect();
+        if let Some(f) = O::format_of(ssa.name(op)) {
+            attrs.extend(f.inherent().filter_map(|k| o.prop(k).map(|v| (String::from(k), format!("{v}")))));
         }
-        let mut attrs: Vec<(&str, String)> = op.attributes.iter().map(|a| (&*a.name, a.value.as_ref().map_or(String::from("unit"), |v| format!("{v}")))).collect();
-        if let Some(Attribute::Dict(props)) = &op.properties {
-            attrs.extend(props.iter().map(|a| (&*a.name, a.value.as_ref().map_or(String::from("unit"), |v| format!("{v}")))));
-        }
-        attrs.sort_by(|a, b| a.0.cmp(b.0));
+        attrs.sort_by(|a, b| a.0.cmp(&b.0));
         for (_, v) in attrs {
             out.push_str(&v);
             out.push('\n');
         }
     }
-    let mut tys = BTreeMap::new();
-    for op in ops {
-        types(src, op, &mut tys);
-    }
     let mut out = String::new();
-    if implicit || ops.len() != 1 {
-        for op in ops {
-            visit(src, op, &tys, &mut out);
-        }
-    } else {
-        visit(src, ops[0], &tys, &mut out);
+    let _ = implicit;
+    for &op in ops {
+        visit(ssa, op, &mut out);
     }
     out
 }
@@ -2689,6 +2665,7 @@ fn canonical_dialect_types(text: &str) -> String {
                 continue;
             }
             let Some(end) = angle_end(b, j) else { continue };
+            #[cfg(any())] // phase 4 2c: gated (spirv's types)
             if let Some(new) = crate::dialects::spirv::reprint_type(&text[m..j], &text[j..end]) {
                 text.replace_range(i..end, &new);
             }
@@ -3697,67 +3674,6 @@ macro_rules! struct_impls {
 
 struct_impls!(SerializeStruct, SerializeStructVariant);
 
-macro_rules! static_fields {
-    ($($name:ident { $($f:ident),* })*) => {$(
-        impl IntoStatic for $name<'_> {
-            type Static = $name<'static>;
-            #[inline]
-            fn into_static(self) -> $name<'static> {
-                $name { $($f: self.$f.into_static()),* }
-            }
-        }
-    )*};
-    (@enum $($name:ident { $($v:ident $({ $($f:ident),* })? $(($x:ident))?),* })*) => {$(
-        impl IntoStatic for $name<'_> {
-            type Static = $name<'static>;
-            #[inline]
-            fn into_static(self) -> $name<'static> {
-                match self {
-                    $($name::$v $({ $($f),* })? $(($x))? => $name::$v $({ $($f: $f.into_static()),* })? $(($x.into_static()))?),*
-                }
-            }
-        }
-    )*};
-}
-
-static_fields! {
-    Operation { results, name, operands, successors, properties, regions, attributes, ty, loc }
-    BlockArg { value, ty, loc }
-}
-
-static_fields! {
-    @enum
-    Item { AttrAlias { name, value }, TypeAlias { name, ty }, Metadata { body }, Op(x) }
-}
-
-macro_rules! reborrow_fields {
-    ($($name:ident { $($f:ident),* })*) => {$(
-        impl Reborrow for $name<'_> {
-            type Of<'s> = $name<'s> where Self: 's;
-            #[inline]
-            fn reborrow(&self) -> $name<'_> {
-                $name { $($f: self.$f.reborrow()),* }
-            }
-        }
-    )*};
-    (@enum $($name:ident { $($v:ident $({ $($f:ident),* })? $(($x:ident))?),* })*) => {$(
-        impl Reborrow for $name<'_> {
-            type Of<'s> = $name<'s> where Self: 's;
-            #[inline]
-            fn reborrow(&self) -> $name<'_> {
-                match self {
-                    $($name::$v $({ $($f),* })? $(($x))? => $name::$v $({ $($f: $f.reborrow()),* })? $(($x.reborrow()))?),*
-                }
-            }
-        }
-    )*};
-}
-
-reborrow_fields! {
-    Operation { results, name, operands, successors, properties, regions, attributes, ty, loc }
-    BlockArg { value, ty, loc }
-}
-
 impl TryFrom<Content> for Option<Attribute<'static>> {
     type Error = Error;
 
@@ -3829,88 +3745,6 @@ impl Field {
                 Some(Attribute::Float { lit, ty: Some(Type::from_text(ty).map_err(|e| Error(e.msg))?) })
             }
             (a, _) => a,
-        })
-    }
-}
-
-impl Operation<'_> {
-    #[inline]
-    pub fn of_op<'o, O: Op<'o>>(op: &O) -> Result<Operation<'static>, Error> {
-        Self::of_content(&Schema::of::<O>(), Content::Struct(O::spec().name, op.fields()?))
-    }
-
-    #[inline]
-    pub fn of_owned_op<'o, O: Op<'o>>(op: O) -> Result<Operation<'static>, Error> {
-        Self::of_content(&Schema::of::<O>(), op.into_content()?)
-    }
-
-    fn of_content(schema: &Schema, content: Content) -> Result<Operation<'static>, Error> {
-        let Content::Struct(name, mut values) = content else { return Err("an op must serialize as a struct".into()) };
-        let mut regions: Vec<RegionId> = Vec::new();
-        for f in schema.of_role(|r| *r == Role::Region) {
-            let at = values.iter().position(|(k, _)| *k == f.name).ok_or_else(|| Error(format!("missing field `{}`", f.name)))?;
-            let c = values.swap_remove(at).1;
-            if f.variadic {
-                regions.extend(c.to::<Vec<RegionId>>()?);
-            } else {
-                regions.push(c.to()?);
-            }
-        }
-        let take = |key: &str| values.iter().find(|(k, _)| *k == key).map(|(_, v)| v.clone()).ok_or_else(|| Error(format!("missing field `{key}`")));
-        let ty_of = |name: &str| -> Result<Bound<'static>, Error> {
-            let f = schema.field(name).filter(|f| matches!(f.role, Role::Type { .. })).ok_or_else(|| Error(format!("no type variable `{name}`")))?;
-            Ok(if f.variadic { Bound::Many(take(f.name)?.to()?) } else { Bound::One(take(f.name)?.to()?) })
-        };
-        let (mut operands, mut inputs, mut sizes) = (Vec::new(), Vec::new(), Vec::new());
-        for f in schema.of_role(|r| matches!(r, Role::Operand { .. })) {
-            let Role::Operand { ty, .. } = f.role else { continue };
-            let group: Vec<ValueId> = if f.variadic { take(f.name)?.to()? } else { vec![take(f.name)?.to()?] };
-            match ty_of(ty)? {
-                Bound::One(t) => inputs.extend(group.iter().map(|_| t.clone())),
-                Bound::Many(ts) if ts.len() == group.len() => inputs.extend(ts),
-                Bound::Many(_) => return Err(format!("`{}`: one type per operand", f.name).into()),
-            }
-            sizes.push(group.len());
-            operands.extend(group);
-        }
-        let mut results: Vec<(usize, Bound<'static>)> = Vec::new();
-        for f in schema.fields {
-            if let Role::Type { result: Some(k), .. } = f.role {
-                results.push((k, ty_of(f.name)?));
-            }
-        }
-        results.sort_by_key(|(k, _)| *k);
-        let mut props: Vec<NamedAttr<'static>> = Vec::new();
-        for f in schema.of_role(|r| matches!(r, Role::Prop { .. })) {
-            props.extend(f.attr(take(f.name)?)?.map(|a| NamedAttr::of(f.name, a)));
-        }
-        if schema.segments.operands {
-            let values = sizes.iter().map(|n| Str::Owned(n.to_string())).collect();
-            props.push(NamedAttr::of(SEGMENTS, Attribute::DenseArray { ty: Type::int(32), values }));
-        }
-        if schema.segments.results {
-            let values = results.iter().map(|(_, b)| Str::Owned(match b { Bound::One(_) => 1, Bound::Many(ts) => ts.len() }.to_string())).collect();
-            props.push(NamedAttr::of(RESULT_SEGMENTS, Attribute::DenseArray { ty: Type::int(32), values }));
-        }
-        props.sort_by(|a, b| a.name.cmp(&b.name));
-        let one = |role: Role| schema.of_role(move |r| *r == role).next().map(|f| take(f.name)).transpose();
-        Ok(Operation {
-            name: Str::Borrowed(name),
-            operands,
-            successors: schema
-                .of_role(|r| *r == Role::Successor)
-                .map(|f| if f.variadic { take(f.name)?.to() } else { take(f.name)?.to().map(|s| vec![s]) })
-                .collect::<Result<Vec<Vec<_>>, _>>()?
-                .concat(),
-            properties: (!props.is_empty()).then_some(Attribute::Dict(props)),
-            regions,
-            attributes: one(Role::Attrs)?.map(Content::to).transpose()?.unwrap_or_default(),
-            ty: FunctionType { inputs, results: results.into_iter().flat_map(|(_, b)| match b {
-                Bound::One(t) => vec![t],
-                Bound::Many(ts) => ts,
-            }).collect() },
-            loc: one(Role::Loc)?.map(Content::to).transpose()?.flatten(),
-            ..Operation::default()
         })
     }
 }
@@ -4007,7 +3841,7 @@ impl Format<'_> {
         self.write(&self.elems, &v, &mut Spacer::default(), p).map_err(|_| fmt::Error)
     }
 
-    fn present<'a, O: crate::Registry<'a>>(&self, f: &Field, v: &View<'_, '_>, p: &Printer<'_, '_, 'a, O>) -> Result<bool, Error> {
+    fn present<'a, O: crate::Registry<'a>>(&self, f: &Field, v: &View<'_, 'a>, p: &Printer<'_, '_, 'a, O>) -> Result<bool, Error> {
         Ok(match f.role {
             // a property of its default value is as good as none (MLIR's non-default check)
             Role::Prop { .. } => v.prop(f)?.is_some_and(|a| f.default_attr().is_none_or(|d| *a != d)),
@@ -4045,7 +3879,7 @@ impl Format<'_> {
         Ok(if f.variadic { ts } else { ts.get(..1).ok_or_else(|| Error(format!("no type for `{}`", f.name)))? })
     }
 
-    pub(crate) fn write<'a, O: crate::Registry<'a>>(&self, elems: &[Elem<'_>], v: &View<'_, '_>, s: &mut Spacer, p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
+    pub(crate) fn write<'a, O: crate::Registry<'a>>(&self, elems: &[Elem<'_>], v: &View<'_, 'a>, s: &mut Spacer, p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
         let io = |_| Error("write failed".into());
         let first = elems.iter().position(|e| !matches!(e, Elem::Lit(l) if l.trim().is_empty() || *l == "\\n"));
         for (i, e) in elems.iter().enumerate() {
@@ -4202,7 +4036,7 @@ impl Format<'_> {
                             p.successor(*ss.first().ok_or_else(|| Error(format!("no successor `{}`", f.name)))?).map_err(io)?
                         }
                         Role::Region if f.variadic => {
-                            let implicit = p.opt.traits(self.schema.name).and_then(|t| t.implicit_terminator_name());
+                            let implicit = O::spec_of(self.schema.name).and_then(|s| s.traits.implicit_terminator_name());
                             for (i, r) in v.regions(f)?.iter().enumerate() {
                                 if i > 0 {
                                     p.write_str(", ").map_err(io)?;
@@ -4216,7 +4050,7 @@ impl Format<'_> {
                         }
                         Role::Region => {
                             let r = v.regions(f)?.first().ok_or_else(|| Error(format!("no region `{}`", f.name)))?;
-                            match p.opt.traits(self.schema.name).and_then(|t| t.implicit_terminator_name()) {
+                            match O::spec_of(self.schema.name).and_then(|s| s.traits.implicit_terminator_name()) {
                                 Some(t) => p.region_implicit(*r, t),
                                 None => p.region(*r, true),
                             }
@@ -4225,7 +4059,7 @@ impl Format<'_> {
                     }
                 }
                 Elem::Native { name, args } => {
-                    let d = p.opt.find_directive(name).ok_or_else(|| Error(format!("`custom<{name}>`: no such directive")))?;
+                    let d = crate::op::find::<O>(name).ok_or_else(|| Error(format!("`custom<{name}>`: no such directive")))?;
                     // spaced as any other element
                     s.elem(p).map_err(io)?;
                     (d.print)(self, args, v, p)?;

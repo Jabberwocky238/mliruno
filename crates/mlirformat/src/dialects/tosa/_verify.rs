@@ -10,6 +10,7 @@ pub(crate) struct Tosa;
 /// The ops of trait `TosaShapeOperatorWithSameRanks`
 const SAME_RANKS: &[&str] = &["tosa.add_shape", "tosa.assert_equal_shape", "tosa.div_ceil_shape", "tosa.div_floor_shape", "tosa.exp2_shape", "tosa.log2_ceil_shape", "tosa.log2_floor_shape", "tosa.max_shape", "tosa.min_shape", "tosa.mod_shape", "tosa.mul_shape", "tosa.sub_shape"];
 
+#[cfg(any())] // phase 4 2c: gated
 impl Tosa {
     /// The rank of a `!tosa.shape<N>`
     pub(super) fn shape_rank(t: &Type<'_>) -> Option<u64> {
@@ -335,6 +336,7 @@ impl Tosa {
     }
 }
 
+#[cfg(any())] // phase 4 2c: gated
 impl Tosa {
     pub(super) fn block_scaled<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Type<'a>, Type<'a>, bool)> {
         p.expect("<")?;
@@ -402,6 +404,7 @@ impl DialectRules for Tosa {
     }
 }
 
+#[cfg(any())] // phase 4 2c: gated
 impl crate::VerifyDialect for super::TosaDialect<'_> {
     #[inline]
     fn dense_element(elem: &Type<'_>, a: &Attribute<'_>) -> Option<bool> {

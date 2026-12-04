@@ -64,7 +64,7 @@ pub struct Transpose<'a> {
 
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 impl Print for Transpose<'_> {
-    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+    fn print<'a, O: crate::Registry<'a>>(&self, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
         p.op_name(Self::spec().name)?;
         operands(p, "ins", &[self.input],
                 core::slice::from_ref(&self.input_ty))?;
@@ -83,6 +83,7 @@ impl<'a> crate::Print<'a> for Transpose<'a> {
     }
 }
 
+#[cfg(any())] // phase 4 2c: gated
 impl<'a> Parse<'a> for Transpose<'a> {
     fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let (Some((ins, ins_ty)), Some((outs, outs_ty))) =
@@ -234,5 +235,12 @@ mod tests {
 
 "#,
         }
+    }
+}
+
+// phase 4 2c: gated placeholder
+impl<'a> crate::Parse<'a> for Transpose<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        p.err("`Transpose`: its custom form is not read yet (phase 4 2c)")
     }
 }

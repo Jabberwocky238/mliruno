@@ -79,10 +79,11 @@ pub struct LaunchOp<'a> {
     pub async_token: Vec<Type<'a>>,
 }
 
+#[cfg(any())] // phase 4 2c: gated
 impl<'a> LaunchOp<'a> {
     /// `(%x, %y, %z) in (%sx = %a, %sy = %b, %sz = %c)`: the ids and sizes of the body's entry
     /// block, and the sizes they are
-    pub(super) fn assignment(p: &mut Printer<'_, '_>, ids: &[BlockArg<'_>], sizes: &[BlockArg<'_>], operands: [ValueId; 3]) -> fmt::Result {
+    pub(super) fn assignment<'a, O: crate::Registry<'a>>(p: &mut Printer<'_, '_, 'a, O>, ids: &[BlockArg<'_>], sizes: &[BlockArg<'_>], operands: [ValueId; 3]) -> fmt::Result {
         let v = p.ids();
         write!(p, "({}, {}, {}) in (", v.v(ids[0].value), v.v(ids[1].value), v.v(ids[2].value))?;
         for i in 0..3 {
@@ -125,7 +126,7 @@ impl<'a> LaunchOp<'a> {
 
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 impl Print for LaunchOp<'_> {
-    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+    fn print<'a, O: crate::Registry<'a>>(&self, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
         let clusters = [&self.cluster_size_x, &self.cluster_size_y, &self.cluster_size_z];
         let cluster = clusters.iter().all(|c| c.len() == 1);
         let config = if cluster { 18 } else { 12 };
@@ -185,6 +186,7 @@ impl<'a> crate::Print<'a> for LaunchOp<'a> {
     }
 }
 
+#[cfg(any())] // phase 4 2c: gated
 impl<'a> Parse<'a> for LaunchOp<'a> {
     fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let async_token = if p.eat_kw("async") { vec![LaunchFunc::token()] } else { Vec::new() };
@@ -665,5 +667,12 @@ func.func @test_gpu_launch_region() {
 "#,
             error: r#"'gpu.launch' op operand #6 must be 32-bit signless integer, but got 'f32'"#,
         }
+    }
+}
+
+// phase 4 2c: gated placeholder
+impl<'a> crate::Parse<'a> for LaunchOp<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        p.err("`LaunchOp`: its custom form is not read yet (phase 4 2c)")
     }
 }

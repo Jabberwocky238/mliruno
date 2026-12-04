@@ -1,7 +1,7 @@
 use super::*;
 
 /// Writes `^bb1(%a, %b : i32, i32)`
-pub(super) fn dest(p: &mut Printer<'_, '_>, b: BlockId, vs: &[ValueId], tys: &[Type<'_>]) -> fmt::Result {
+pub(super) fn dest<'a, O: crate::Registry<'a>>(p: &mut Printer<'_, '_, 'a, O>, b: BlockId, vs: &[ValueId], tys: &[Type<'_>]) -> fmt::Result {
     p.successor(b)?;
     if vs.is_empty() {
         return Ok(());
