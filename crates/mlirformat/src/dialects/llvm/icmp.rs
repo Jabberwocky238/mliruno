@@ -3,7 +3,7 @@ use super::*;
 
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("llvm.icmp", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameTypeOperands), effects(), ods("predicate" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: Some(&[0, 1, 2, 3, 4, 5, 6, 7, 8, 9]) }), types("lhs" = Tp::Or(&[Tp::Int(None, Some(Sign::Signless)), Tp::Elem(&Tp::Int(None, Some(Sign::Signless))), Tp::Dialect("llvm.ptr"), Tp::Elem(&Tp::Dialect("llvm.ptr"))]), "rhs" = Tp::Or(&[Tp::Int(None, Some(Sign::Signless)), Tp::Elem(&Tp::Int(None, Some(Sign::Signless))), Tp::Dialect("llvm.ptr"), Tp::Elem(&Tp::Dialect("llvm.ptr"))]), "res" = Tp::Or(&[Tp::Int(Some(1), Some(Sign::Signless)), Tp::Elem(&Tp::Int(Some(1), Some(Sign::Signless)))])))]
+#[mlir::op("llvm.icmp", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameTypeOperands), effects(), ods("predicate" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: Some(&[0, 1, 2, 3, 4, 5, 6, 7, 8, 9]) }), types("lhs" = Tp::Or(&[Tp::Int(None, Some(Sign::Signless)), Tp::Elem(&Tp::Int(None, Some(Sign::Signless))), Tp::Dialect("llvm.ptr"), Tp::Elem(&Tp::Dialect("llvm.ptr"))]), "rhs" = Tp::Or(&[Tp::Int(None, Some(Sign::Signless)), Tp::Elem(&Tp::Int(None, Some(Sign::Signless))), Tp::Dialect("llvm.ptr"), Tp::Elem(&Tp::Dialect("llvm.ptr"))]), "res" = Tp::Or(&[Tp::Int(Some(1), Some(Sign::Signless)), Tp::Elem(&Tp::Int(Some(1), Some(Sign::Signless)))])), matches("result type has i1 element type and same shape as operands" = With("lhs", "res", Xf::I1Shape)))]
 pub struct ICmpOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,

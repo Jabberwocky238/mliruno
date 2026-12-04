@@ -8,7 +8,7 @@ use super::*;
 /// ```mlir
 /// %a = wasmssa.ctz %b : i32
 /// ```
-#[mlir::op("wasmssa.ctz", format = "$src`:` type($src) attr-dict", results(result), types("src" = Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless))]), "result" = Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless))])))]
+#[mlir::op("wasmssa.ctz", format = "$src`:` type($src) attr-dict", results(result), types("src" = Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless))]), "result" = Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless))])), matches("all of {src, result} have same type" = Same(What::Type, &["src", "result"])))]
 pub struct CtzOp<'a> {
     #[slot(result)]
     pub src: ValueId,

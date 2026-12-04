@@ -24,7 +24,7 @@ use super::*;
 /// MergeHandlesOp may be used to deduplicate the associated list of payload IR
 /// ops when necessary. Furthermore, a combination of ReplicateOp and
 /// MergeHandlesOp can be used to construct arbitrary lists with repetitions.
-#[mlir::op("transform.replicate", format = "`num` `(` $pattern `)` $handles attr-dict `:` type($pattern) `,` type($handles)", results(replicated), effects(custom))]
+#[mlir::op("transform.replicate", format = "`num` `(` $pattern `)` $handles attr-dict `:` type($pattern) `,` type($handles)", results(replicated), effects(custom), matches("all of {handles, replicated} have same type" = Same(What::Type, &["handles", "replicated"])))]
 pub struct ReplicateOp<'a> {
     #[slot(pattern_ty)]
     pub pattern: ValueId,

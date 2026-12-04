@@ -2132,6 +2132,36 @@ impl<'x> Verify<'x> for Operation<'x> {
                 }
             }
         }
+        // the ODS traits relating the types of its values, on values of one type each
+        if let Some(spec) = spec.filter(|s| !s.matches.is_empty())
+            && let Some(schema) = v.opt.template(&self.name).map(|t| (t.schema)())
+            && let Ok(view) = self.view(&schema)
+        {
+            let one = |name: &str| -> Option<Type<'_>> {
+                let f = schema.field(name)?;
+                let tys = match f.role {
+                    crate::op::Role::Operand { ty, .. } => view.types(schema.field(ty)?).ok()?,
+                    crate::op::Role::Type { result: Some(_), .. } => view.types(f).ok()?,
+                    _ => return None,
+                };
+                (tys.len() == 1).then(|| tys[0].clone())
+            };
+            for (summary, m) in spec.matches {
+                let holds = match m {
+                    crate::op::Match::Same(what, names) => {
+                        let parts: Vec<String> = names.iter().filter_map(|n| one(n)).filter_map(|t| what.of(&t)).collect();
+                        parts.windows(2).all(|w| w[0] == w[1])
+                    }
+                    crate::op::Match::With(lhs, rhs, xf) => match (one(lhs), one(rhs)) {
+                        (Some(l), Some(r)) => xf.of(&l).is_none_or(|want| want == r.to_string()),
+                        _ => true,
+                    },
+                };
+                if !holds {
+                    return Err(Invalid::DialectOp { op: self.name.to_string(), why: format!("failed to verify that {summary}") });
+                }
+            }
+        }
         self.properties.verify(v)?;
         self.attributes.verify(v)?;
         self.ty.verify(v)?;

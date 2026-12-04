@@ -96,7 +96,7 @@ use super::*;
 ///   Disabled lanes retain `old`.
 /// * `$bound_ctrl` (default false): When false, out of bounds lanes retain
 ///   `old`. When true, out-of-bounds lanes receive zero.
-#[mlir::op("amdgpu.dpp", format = "$old $src $kind (`(` $permArgument^ `)`)? attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameTypeOperands), effects(), ods("kind" = C::Dialect("amdgpu.dpp_perm"), "row_mask" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "bank_mask" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "bound_ctrl" = C::Bool), types("result" = Tp::Not(&Tp::Token)))]
+#[mlir::op("amdgpu.dpp", format = "$old $src $kind (`(` $permArgument^ `)`)? attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameTypeOperands), effects(), ods("kind" = C::Dialect("amdgpu.dpp_perm"), "row_mask" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "bank_mask" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "bound_ctrl" = C::Bool), types("result" = Tp::Not(&Tp::Token)), matches("all of {result, old, src} have same type" = Same(What::Type, &["result", "old", "src"])))]
 pub struct DPPOp<'a> {
     #[slot(result)]
     pub old: ValueId,

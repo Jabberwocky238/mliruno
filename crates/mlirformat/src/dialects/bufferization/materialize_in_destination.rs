@@ -3,7 +3,7 @@ use super::*;
 
 // ---- from bufferization_ops.rs ----
 
-#[mlir::op("bufferization.materialize_in_destination", custom, results(result), effects(custom), ods("restrict" = C::Unit, "writable" = C::Unit), kinds(operands = [K::Tensor, K::Any]), types("source" = Tp::And(&[Tp::Tensor, Tp::Elem(&Tp::Not(&Tp::Token))]), "dest" = Tp::And(&[Tp::Shaped, Tp::Elem(&Tp::Not(&Tp::Token))]), "result" = Tp::And(&[Tp::Tensor, Tp::Elem(&Tp::Not(&Tp::Token))])))]
+#[mlir::op("bufferization.materialize_in_destination", custom, results(result), effects(custom), ods("restrict" = C::Unit, "writable" = C::Unit), kinds(operands = [K::Tensor, K::Any]), types("source" = Tp::And(&[Tp::Tensor, Tp::Elem(&Tp::Not(&Tp::Token))]), "dest" = Tp::And(&[Tp::Shaped, Tp::Elem(&Tp::Not(&Tp::Token))]), "result" = Tp::And(&[Tp::Tensor, Tp::Elem(&Tp::Not(&Tp::Token))])), matches("all of {source, dest} have same element type" = Same(What::Elem, &["source", "dest"])))]
 pub struct MaterializeInDestination<'a> {
     #[slot(source_ty)]
     pub source: ValueId,

@@ -17,7 +17,7 @@ use super::*;
 /// %2 = vector.multi_reduction <add>, %1, %acc1 [0, 1] :
 ///   vector<4x16xf32> to f32
 /// ```
-#[mlir::op("vector.multi_reduction", format = "$kind `,` $source `,` $acc attr-dict $reduction_dims `:` type($source) `to` type($dest)", results(dest), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("kind" = C::DialectCases("vector.kind", Pick::OneOf(&["add", "mul", "minui", "minsi", "minnumf", "maxui", "maxsi", "maxnumf", "and", "or", "xor", "maximumf", "minimumf"])), "reduction_dims" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }), kinds(operands = [K::Vector, K::Any]), types("source" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Not(&Tp::Int(Some(0), None)))]), "acc" = Tp::Not(&Tp::Token), "dest" = Tp::Not(&Tp::Token)))]
+#[mlir::op("vector.multi_reduction", format = "$kind `,` $source `,` $acc attr-dict $reduction_dims `:` type($source) `to` type($dest)", results(dest), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("kind" = C::DialectCases("vector.kind", Pick::OneOf(&["add", "mul", "minui", "minsi", "minnumf", "maxui", "maxsi", "maxnumf", "and", "or", "xor", "maximumf", "minimumf"])), "reduction_dims" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }), kinds(operands = [K::Vector, K::Any]), types("source" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Not(&Tp::Int(Some(0), None)))]), "acc" = Tp::Not(&Tp::Token), "dest" = Tp::Not(&Tp::Token)), matches("all of {dest, acc} have same type" = Same(What::Type, &["dest", "acc"])))]
 pub struct MultiDimReductionOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,

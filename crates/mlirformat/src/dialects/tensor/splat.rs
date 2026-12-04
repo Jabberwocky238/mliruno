@@ -24,7 +24,7 @@ use super::*;
 /// %n = arith.constant 30 : index
 /// %t = tensor.splat %s[%m, %n] : tensor<?x20x?xf32>
 /// ```
-#[mlir::op("tensor.splat", asm_name = "splat", format = "$input (`[` $dynamicSizes^ `]`)? attr-dict `:` type($aggregate)", results(aggregate), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(results = [K::Tensor]), types("input" = Tp::Not(&Tp::Token), "dynamicSizes" = Tp::Index, "aggregate" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))])))]
+#[mlir::op("tensor.splat", asm_name = "splat", format = "$input (`[` $dynamicSizes^ `]`)? attr-dict `:` type($aggregate)", results(aggregate), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(results = [K::Tensor]), types("input" = Tp::Not(&Tp::Token), "dynamicSizes" = Tp::Index, "aggregate" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))])), matches("operand type matches element type of result" = With("aggregate", "input", Xf::Elem)))]
 pub struct SplatOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,

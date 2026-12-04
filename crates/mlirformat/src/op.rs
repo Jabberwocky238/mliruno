@@ -174,6 +174,9 @@ pub struct OpSpec {
     /// The ODS type constraint of each operand and result group, by its name
     /// (`#[mlir::op(.., types(..))]`)
     pub types: &'static [(&'static str, crate::OdsType<'static>)],
+    /// The op's ODS traits relating the types of its values (`AllTypesMatch`, `TypesMatchWith`,
+    /// ..), each by its summary (`#[mlir::op(.., matches(..))]`)
+    pub matches: &'static [(&'static str, crate::OdsMatch<'static>)],
     /// The names the custom form gives the op's values (`#[mlir::op(.., asm_name = "..")]`)
     pub asm: AsmNames,
 }
@@ -1406,6 +1409,89 @@ impl K {
             (K::BoolLike, Type::Shaped(s)) => s.kind == crate::ShapedKind::Vector && *s.elem == Type::I1 && s.shape.as_deref().is_some_and(|d| matches!(d, [crate::Dim::Static(2 | 3 | 4 | 8 | 16)])),
             (K::BoolLike, _) => *t == Type::I1,
             _ => false,
+        }
+    }
+}
+
+/// What the values of an `AllTypesMatch`-like trait have the same of
+#[derive(Debug, Clone, Copy)]
+pub enum What {
+    Type,
+    /// `getElementTypeOrSelf`
+    Elem,
+    Shape,
+    Rank,
+}
+
+/// The type a `TypesMatchWith` makes of its first value's for its second
+#[derive(Debug, Clone, Copy)]
+pub enum Xf {
+    Same,
+    /// A shaped or complex type's element type
+    Elem,
+    /// `getElementTypeOrSelf`
+    ElemOrSelf,
+    /// The same shape of `i1` (`getI1SameShape`), `i1` of a scalar
+    I1Shape,
+    /// The pointee of a `!spirv.ptr<T, class>`
+    SpirvPointee,
+}
+
+/// An ODS trait relating the types of an op's values, each named by its ODS name
+#[derive(Debug, Clone, Copy)]
+pub enum Match<'s> {
+    Same(What, &'s [&'s str]),
+    /// The second value's type is that the first's makes
+    With(&'s str, &'s str, Xf),
+}
+
+impl What {
+    /// The part of `t` compared (`None`: not one to compare, as an unranked shape)
+    pub fn of(self, t: &Type<'_>) -> Option<String> {
+        match (self, t) {
+            (What::Type, t) => Some(t.to_string()),
+            // (a dialect's shaped type, its element type not read here)
+            (What::Elem, Type::Extended(_)) => None,
+            (What::Elem, t) => Some(t.element_type().to_string()),
+            (What::Shape, Type::Shaped(s)) => s.shape.as_ref().map(|d| format!("{d:?}")),
+            (What::Rank, Type::Shaped(s)) => s.shape.as_ref().map(|d| format!("{}", d.len())),
+            _ => None,
+        }
+    }
+}
+
+impl Xf {
+    /// The type made of `t`, as text (`None`: not one made here)
+    pub fn of(self, t: &Type<'_>) -> Option<String> {
+        match (self, t) {
+            (Xf::Same, t) => Some(t.to_string()),
+            (Xf::Elem, Type::Shaped(s)) => Some(s.elem.to_string()),
+            (Xf::Elem, Type::Complex(e)) => Some(e.to_string()),
+            (Xf::Elem, _) => None,
+            (Xf::ElemOrSelf, Type::Extended(_)) => None,
+            (Xf::ElemOrSelf, t) => Some(t.element_type().to_string()),
+            (Xf::I1Shape, Type::Shaped(s)) => {
+                let mut s = s.clone();
+                s.elem = alloc::boxed::Box::new(Type::I1);
+                Some(Type::Shaped(s).to_string())
+            }
+            (Xf::I1Shape, Type::Extended(_)) => None,
+            (Xf::I1Shape, _) => Some(Type::I1.to_string()),
+            (Xf::SpirvPointee, Type::Extended(e)) if e.name == "spirv.ptr" => {
+                let body = e.body.as_deref()?.trim().strip_prefix('<')?.strip_suffix('>')?;
+                // the pointee: all before the last comma outside brackets
+                let (mut depth, mut cut) = (0i32, None);
+                for (i, c) in body.char_indices() {
+                    match c {
+                        '<' | '(' | '[' | '{' => depth += 1,
+                        '>' | ')' | ']' | '}' => depth -= 1,
+                        ',' if depth == 0 => cut = Some(i),
+                        _ => {}
+                    }
+                }
+                Some(String::from(body[..cut?].trim()))
+            }
+            _ => None,
         }
     }
 }

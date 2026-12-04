@@ -8,7 +8,7 @@ use super::*;
 /// ```mlir
 /// %a = wasmssa.nearest %b : f32
 /// ```
-#[mlir::op("wasmssa.nearest", format = "$src`:` type($src) attr-dict", results(result), types("src" = Tp::Or(&[Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)]), "result" = Tp::Or(&[Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)])))]
+#[mlir::op("wasmssa.nearest", format = "$src`:` type($src) attr-dict", results(result), types("src" = Tp::Or(&[Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)]), "result" = Tp::Or(&[Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)])), matches("all of {src, result} have same type" = Same(What::Type, &["src", "result"])))]
 pub struct NearestOp<'a> {
     #[slot(result)]
     pub src: ValueId,

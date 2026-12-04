@@ -14,7 +14,7 @@ use super::*;
 /// // Example of floating point constant
 /// %b = wasmssa.const 9.000000e+00 : f64
 /// ```
-#[mlir::op("wasmssa.const", format = "$value attr-dict", results(result), traits(ConstantExprOpTrait), types("result" = Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless)), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)])))]
+#[mlir::op("wasmssa.const", format = "$value attr-dict", results(result), traits(ConstantExprOpTrait), types("result" = Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless)), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)])), matches("all of {value, result} have same type" = Same(What::Type, &["value", "result"])))]
 pub struct ConstOp<'a> {
     pub value: Attribute<'a>,
     #[dtype(of = value)]

@@ -60,7 +60,7 @@ use super::*;
 /// //                       \  /   \ /
 /// //          Outer Dims: 9x3x8   Inner Dims: 4x2
 /// ```
-#[mlir::op("linalg.unpack", asm_name = "unpack", custom, results(result), traits(ConditionallySpeculatable), effects(custom), ods("outer_dims_perm" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }, "inner_dims_pos" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }, "static_inner_tiles" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }), types("source" = Tp::And(&[Tp::Or(&[Tp::Tensor, Tp::MemRef]), Tp::Elem(&Tp::Not(&Tp::Token))]), "dest" = Tp::And(&[Tp::Or(&[Tp::Tensor, Tp::MemRef]), Tp::Elem(&Tp::Not(&Tp::Token))]), "inner_tiles" = Tp::Index, "result" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))])))]
+#[mlir::op("linalg.unpack", asm_name = "unpack", custom, results(result), traits(ConditionallySpeculatable), effects(custom), ods("outer_dims_perm" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }, "inner_dims_pos" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }, "static_inner_tiles" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }), types("source" = Tp::And(&[Tp::Or(&[Tp::Tensor, Tp::MemRef]), Tp::Elem(&Tp::Not(&Tp::Token))]), "dest" = Tp::And(&[Tp::Or(&[Tp::Tensor, Tp::MemRef]), Tp::Elem(&Tp::Not(&Tp::Token))]), "inner_tiles" = Tp::Index, "result" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))])), matches("result type matches type of dest" = With("dest", "result", Xf::Same)))]
 pub struct UnPackOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,

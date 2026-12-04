@@ -19,7 +19,7 @@ use super::*;
 ///   (!gpu.mma_matrix<16x16xf16, "COp">, !gpu.mma_matrix<16x16xf16, "COp">)
 ///   -> !gpu.mma_matrix<16x16xf16, "COp">
 /// ```
-#[mlir::op("gpu.subgroup_mma_elementwise", format = "$opType $args attr-dict `:` functional-type($args, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("opType" = C::DialectCases("gpu.mma_element_wise", Pick::OneOf(&["addf", "mulf", "subf", "maxf", "minf", "divf", "addi", "muli", "subi", "divs", "divu", "negatef", "negates", "extf", "truncf"]))))]
+#[mlir::op("gpu.subgroup_mma_elementwise", format = "$opType $args attr-dict `:` functional-type($args, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("opType" = C::DialectCases("gpu.mma_element_wise", Pick::OneOf(&["addf", "mulf", "subf", "maxf", "minf", "divf", "addi", "muli", "subi", "divs", "divu", "negatef", "negates", "extf", "truncf"]))), matches("all of {args} have same type" = Same(What::Type, &["args"])))]
 pub struct SubgroupMmaElementwiseOp<'a> {
     #[slot(args_ty)]
     pub args: Vec<ValueId>,

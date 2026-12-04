@@ -13,7 +13,7 @@ use super::*;
 /// // Vector permlanex16.
 /// %ret1 = rocdl.permlanex16 %src1, %src1, %sel, %sel, 0, -1 : vector<2xf32>, i32
 /// ```
-#[mlir::op("rocdl.permlanex16", format = "attr-dict $old `,` $src0 `,` $src1 `,` $src2 `,` $fi `,` $boundControl `:` type($src0) `,` type($src1)", results(res), ods("fi" = C::Int { width: 1, sign: Sign::Signless, min: None, cases: None }, "boundControl" = C::Int { width: 1, sign: Sign::Signless, min: None, cases: None }))]
+#[mlir::op("rocdl.permlanex16", format = "attr-dict $old `,` $src0 `,` $src1 `,` $src2 `,` $fi `,` $boundControl `:` type($src0) `,` type($src1)", results(res), ods("fi" = C::Int { width: 1, sign: Sign::Signless, min: None, cases: None }, "boundControl" = C::Int { width: 1, sign: Sign::Signless, min: None, cases: None }), matches("all of {res, old, src0} have same type" = Same(What::Type, &["res", "old", "src0"]), "all of {src1, src2} have same type" = Same(What::Type, &["src1", "src2"])))]
 pub struct PermlaneX16Op<'a> {
     #[slot(res)]
     pub old: ValueId,

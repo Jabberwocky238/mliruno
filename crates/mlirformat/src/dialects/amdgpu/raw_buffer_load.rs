@@ -31,7 +31,7 @@ use super::*;
 /// - If `boundsCheck` is false and the target chipset is RDNA, OOB_SELECT is set
 ///   to 2 to disable bounds checks, otherwise it is 3
 /// - The cache coherency bits are off
-#[mlir::op("amdgpu.raw_buffer_load", format = "attr-dict $memref `[` $indices `]` (`sgprOffset` $sgprOffset^)? `:` type($memref) (`,` type($indices)^)? `->` type($value)", results(value), traits(AttrSizedOperandSegments), effects(read(operand = 0)), ods("boundsCheck" = C::Bool, "indexOffset" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }), types("indices" = Tp::Int(Some(32), Some(Sign::Signless)), "sgprOffset" = Tp::Int(Some(32), Some(Sign::Signless)), "value" = Tp::Not(&Tp::Token)))]
+#[mlir::op("amdgpu.raw_buffer_load", format = "attr-dict $memref `[` $indices `]` (`sgprOffset` $sgprOffset^)? `:` type($memref) (`,` type($indices)^)? `->` type($value)", results(value), traits(AttrSizedOperandSegments), effects(read(operand = 0)), ods("boundsCheck" = C::Bool, "indexOffset" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }), types("indices" = Tp::Int(Some(32), Some(Sign::Signless)), "sgprOffset" = Tp::Int(Some(32), Some(Sign::Signless)), "value" = Tp::Not(&Tp::Token)), matches("all of {value, memref} have same element type" = Same(What::Elem, &["value", "memref"])))]
 pub struct RawBufferLoadOp<'a> {
     #[slot(memref_ty)]
     pub memref: ValueId,

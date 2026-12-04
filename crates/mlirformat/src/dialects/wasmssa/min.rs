@@ -8,7 +8,7 @@ use super::*;
 /// ```mlir
 /// %a = wasmssa.min %b %c : f32
 /// ```
-#[mlir::op("wasmssa.min", format = "$lhs $rhs `:` type($lhs) attr-dict", results(result), types("lhs" = Tp::Or(&[Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)]), "rhs" = Tp::Or(&[Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)]), "result" = Tp::Or(&[Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)])))]
+#[mlir::op("wasmssa.min", format = "$lhs $rhs `:` type($lhs) attr-dict", results(result), types("lhs" = Tp::Or(&[Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)]), "rhs" = Tp::Or(&[Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)]), "result" = Tp::Or(&[Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)])), matches("all of {lhs, rhs, result} have same type" = Same(What::Type, &["lhs", "rhs", "result"])))]
 pub struct MinOp<'a> {
     #[slot(result)]
     pub lhs: ValueId,

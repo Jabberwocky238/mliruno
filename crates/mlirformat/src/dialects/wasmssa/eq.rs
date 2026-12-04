@@ -8,7 +8,7 @@ use super::*;
 /// ```mlir
 /// %a = wasmssa.eq %b %c : i32
 /// ```
-#[mlir::op("wasmssa.eq", format = "$lhs $rhs `:` type($lhs) `->` type($result) attr-dict", results(result), kinds(results = [K::Integer]), types("lhs" = Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless)), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)]), "rhs" = Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless)), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)]), "result" = Tp::Int(Some(32), Some(Sign::Signless))))]
+#[mlir::op("wasmssa.eq", format = "$lhs $rhs `:` type($lhs) `->` type($result) attr-dict", results(result), kinds(results = [K::Integer]), types("lhs" = Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless)), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)]), "rhs" = Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless)), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)]), "result" = Tp::Int(Some(32), Some(Sign::Signless))), matches("all of {lhs, rhs} have same type" = Same(What::Type, &["lhs", "rhs"])))]
 pub struct EqOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,

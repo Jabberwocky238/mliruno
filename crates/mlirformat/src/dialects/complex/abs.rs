@@ -1,6 +1,6 @@
 use super::*;
 
-#[mlir::op("complex.abs", format = "$complex (`fastmath` `` $fastmath^)? attr-dict `:` type($complex)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise), effects(), ods("fastmath" = C::Dialect("arith.fastmath")), kinds(results = [K::Float]), types("complex" = Tp::Complex, "result" = Tp::AnyFloat))]
+#[mlir::op("complex.abs", format = "$complex (`fastmath` `` $fastmath^)? attr-dict `:` type($complex)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise), effects(), ods("fastmath" = C::Dialect("arith.fastmath")), kinds(results = [K::Float]), types("complex" = Tp::Complex, "result" = Tp::AnyFloat), matches("complex element type matches result type" = With("complex", "result", Xf::Elem)))]
 pub struct AbsOp<'a> {
     #[slot(ty)]
     pub complex: ValueId,

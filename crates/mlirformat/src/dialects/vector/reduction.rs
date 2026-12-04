@@ -22,7 +22,7 @@ use super::*;
 ///
 /// %4 = vector.reduction <mul>, %0, %1 : vector<16xf32> into f32
 /// ```
-#[mlir::op("vector.reduction", format = "$kind `,` $vector (`,` $acc^)? (`fastmath` `` $fastmath^)? attr-dict `:` type($vector) `into` type($dest)", results(dest), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("kind" = C::DialectCases("vector.kind", Pick::OneOf(&["add", "mul", "minui", "minsi", "minnumf", "maxui", "maxsi", "maxnumf", "and", "or", "xor", "maximumf", "minimumf"])), "fastmath" = C::Dialect("arith.fastmath")), types("vector" = Tp::And(&[Tp::Vector, Tp::Elem(&Tp::Not(&Tp::Int(Some(0), None)))]), "acc" = Tp::Not(&Tp::Token), "dest" = Tp::Not(&Tp::Token)))]
+#[mlir::op("vector.reduction", format = "$kind `,` $vector (`,` $acc^)? (`fastmath` `` $fastmath^)? attr-dict `:` type($vector) `into` type($dest)", results(dest), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("kind" = C::DialectCases("vector.kind", Pick::OneOf(&["add", "mul", "minui", "minsi", "minnumf", "maxui", "maxsi", "maxnumf", "and", "or", "xor", "maximumf", "minimumf"])), "fastmath" = C::Dialect("arith.fastmath")), types("vector" = Tp::And(&[Tp::Vector, Tp::Elem(&Tp::Not(&Tp::Int(Some(0), None)))]), "acc" = Tp::Not(&Tp::Token), "dest" = Tp::Not(&Tp::Token)), matches("dest and acc have the same type" = With("dest", "acc", Xf::Same)))]
 pub struct ReductionOp<'a> {
     #[slot(vector_ty)]
     pub vector: ValueId,

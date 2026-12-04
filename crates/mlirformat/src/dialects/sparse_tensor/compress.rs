@@ -23,7 +23,7 @@ use super::*;
 /// %result = sparse_tensor.compress %values, %filled, %added, %count into %tensor[%i]
 ///   : memref<?xf64>, memref<?xi1>, memref<?xindex>, tensor<4x4xf64, #CSR>
 /// ```
-#[mlir::op("sparse_tensor.compress", format = "$values `,` $filled `,` $added `,` $count `into` $tensor `[` $lvlCoords `]` attr-dict `:` type($values) `,` type($filled) `,` type($added) `,` type($tensor)", results(result), kinds(results = [K::Tensor]), types("values" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token)), Tp::HasRank, Tp::Rank(Cmp::Eq, 1)]), "filled" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Int(Some(1), Some(Sign::Signless)))]), "added" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Index)]), "count" = Tp::Index, "tensor" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))]), "lvlCoords" = Tp::Index, "result" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))])))]
+#[mlir::op("sparse_tensor.compress", format = "$values `,` $filled `,` $added `,` $count `into` $tensor `[` $lvlCoords `]` attr-dict `:` type($values) `,` type($filled) `,` type($added) `,` type($tensor)", results(result), kinds(results = [K::Tensor]), types("values" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token)), Tp::HasRank, Tp::Rank(Cmp::Eq, 1)]), "filled" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Int(Some(1), Some(Sign::Signless)))]), "added" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Index)]), "count" = Tp::Index, "tensor" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))]), "lvlCoords" = Tp::Index, "result" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))])), matches("all of {tensor, result} have same type" = Same(What::Type, &["tensor", "result"])))]
 pub struct CompressOp<'a> {
     #[slot(values_ty)]
     pub values: ValueId,

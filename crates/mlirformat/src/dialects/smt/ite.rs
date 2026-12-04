@@ -8,7 +8,7 @@ use super::*;
 /// the `ite` operator defined in the
 /// [Core theory](https://smtlib.cs.uiowa.edu/Theories/Core.smt2) of the SMT-LIB
 /// 2.7 standard.
-#[mlir::op("smt.ite", format = "$cond `,` $thenValue `,` $elseValue attr-dict `:` qualified(type($result))", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), types("cond" = Tp::Dialect("smt.bool")))]
+#[mlir::op("smt.ite", format = "$cond `,` $thenValue `,` $elseValue attr-dict `:` qualified(type($result))", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), types("cond" = Tp::Dialect("smt.bool")), matches("all of {thenValue, elseValue, result} have same type" = Same(What::Type, &["thenValue", "elseValue", "result"])))]
 pub struct IteOp<'a> {
     #[slot(cond_ty)]
     pub cond: ValueId,

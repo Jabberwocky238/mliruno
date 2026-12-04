@@ -17,7 +17,7 @@ use super::*;
 /// // Vector f16 median
 /// %result = rocdl.fmed3 %va, %vb, %vc : vector<4xf16>
 /// ```
-#[mlir::op("rocdl.fmed3", format = "$src0 `,` $src1 `,` $src2 attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("rocdl.fmed3", format = "$src0 `,` $src1 `,` $src2 attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), matches("all of {res, src0, src1, src2} have same type" = Same(What::Type, &["res", "src0", "src1", "src2"])))]
 pub struct FMed3Op<'a> {
     #[slot(res)]
     pub src0: ValueId,

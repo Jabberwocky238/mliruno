@@ -43,7 +43,7 @@ use super::*;
 /// %buf, %newSize = sparse_tensor.push_back inbounds %curSize, %buffer, %val, %n
 ///    : xindex, memref<?xf64>, f64
 /// ```
-#[mlir::op("sparse_tensor.push_back", format = "(`inbounds` $inbounds^)? $curSize `,` $inBuffer `,` $value (`,` $n^)? attr-dict `:` type($curSize) `,` type($inBuffer) `,` type($value) (`,` type($n)^)?", results(out_buffer, new_size), ods("inbounds" = C::Unit), kinds(results = [K::MemRef, K::Index]), types("curSize" = Tp::Index, "inBuffer" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))]), "value" = Tp::Not(&Tp::Token), "n" = Tp::Index, "outBuffer" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))]), "newSize" = Tp::Index))]
+#[mlir::op("sparse_tensor.push_back", format = "(`inbounds` $inbounds^)? $curSize `,` $inBuffer `,` $value (`,` $n^)? attr-dict `:` type($curSize) `,` type($inBuffer) `,` type($value) (`,` type($n)^)?", results(out_buffer, new_size), ods("inbounds" = C::Unit), kinds(results = [K::MemRef, K::Index]), types("curSize" = Tp::Index, "inBuffer" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))]), "value" = Tp::Not(&Tp::Token), "n" = Tp::Index, "outBuffer" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))]), "newSize" = Tp::Index), matches("value type matches element type of inBuffer" = With("inBuffer", "value", Xf::Elem), "all of {inBuffer, outBuffer} have same type" = Same(What::Type, &["inBuffer", "outBuffer"])))]
 pub struct PushBackOp<'a> {
     #[slot(cur_size_ty, name = "curSize")]
     pub cur_size: ValueId,

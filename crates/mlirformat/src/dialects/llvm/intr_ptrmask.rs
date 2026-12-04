@@ -1,7 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
 
-#[mlir::op("llvm.intr.ptrmask", format = "$ptr `,` $mask attr-dict `:` functional-type($ptr $mask, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), types("ptr" = Tp::Or(&[Tp::Dialect("llvm.ptr"), Tp::Elem(&Tp::Dialect("llvm.ptr"))]), "mask" = Tp::Or(&[Tp::Int(None, None), Tp::Elem(&Tp::Int(None, None))]), "res" = Tp::Or(&[Tp::Dialect("llvm.ptr"), Tp::Elem(&Tp::Dialect("llvm.ptr"))])))]
+#[mlir::op("llvm.intr.ptrmask", format = "$ptr `,` $mask attr-dict `:` functional-type($ptr $mask, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), types("ptr" = Tp::Or(&[Tp::Dialect("llvm.ptr"), Tp::Elem(&Tp::Dialect("llvm.ptr"))]), "mask" = Tp::Or(&[Tp::Int(None, None), Tp::Elem(&Tp::Int(None, None))]), "res" = Tp::Or(&[Tp::Dialect("llvm.ptr"), Tp::Elem(&Tp::Dialect("llvm.ptr"))])), matches("all of {ptr, res} have same type" = Same(What::Type, &["ptr", "res"])))]
 pub struct PtrMaskOp<'a> {
     #[slot(res)]
     pub ptr: ValueId,

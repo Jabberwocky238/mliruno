@@ -24,6 +24,9 @@ pub struct OpArgs {
     /// `types("name" = Tp::Float(..), ..)`: the ODS type constraint of each operand group and
     /// result group, by its ODS name
     types: Vec<(LitStr, syn::Expr)>,
+    /// `matches("summary" = Same(What::Type, &["a", "b"]), ..)`: the ODS traits relating the types
+    /// of the op's values
+    matches: Vec<(LitStr, syn::Expr)>,
     /// `asm_name = "alloc"`: the name the custom form gives the first result (MLIR's
     /// `getAsmResultNames`)
     asm_name: Option<LitStr>,
@@ -221,6 +224,8 @@ impl OpArgs {
         let (ins, outs) = (kinds(&self.kinds.0), kinds(&self.kinds.1));
         let type_names = self.types.iter().map(|(k, _)| k);
         let type_values = self.types.iter().map(|(_, v)| v);
+        let match_names = self.matches.iter().map(|(k, _)| k);
+        let match_values = self.matches.iter().map(|(_, v)| v);
         let asm_name = match &self.asm_name {
             Some(n) => quote!(::core::option::Option::Some(#n)),
             None => quote!(::core::option::Option::None),
@@ -258,6 +263,11 @@ impl OpArgs {
                 use ::mlirformat::{FloatKind, OdsCmp as Cmp, OdsSign as Sign, OdsType as Tp};
                 &[#((#type_names, #type_values)),*]
             },
+            matches: {
+                #[allow(unused_imports)]
+                use ::mlirformat::{OdsMatch::{Same, With}, OdsWhat as What, OdsXf as Xf};
+                &[#((#match_names, #match_values)),*]
+            },
             asm: ::mlirformat::AsmNames { name: #asm_name, results: #asm_names, args: #asm_args, dialect: #dialect },
         }
     }
@@ -265,7 +275,7 @@ impl OpArgs {
 
 impl Parse for OpArgs {
     fn parse(input: ParseStream) -> syn::Result<Self> {
-        let mut a = Self { name: input.parse()?, format: None, results: Vec::new(), custom: false, segments: None, traits: Vec::new(), effects: None, ods: Vec::new(), kinds: (None, None), types: Vec::new(), asm_name: None, asm_names: None, asm_arg_names: None, default_dialect: None, interfaces: Some(Vec::new()) };
+        let mut a = Self { name: input.parse()?, format: None, results: Vec::new(), custom: false, segments: None, traits: Vec::new(), effects: None, ods: Vec::new(), kinds: (None, None), types: Vec::new(), matches: Vec::new(), asm_name: None, asm_names: None, asm_arg_names: None, default_dialect: None, interfaces: Some(Vec::new()) };
         while input.parse::<Option<Token![,]>>()?.is_some() && !input.is_empty() {
             let key: Ident = input.parse()?;
             match key.to_string().as_str() {
@@ -305,6 +315,19 @@ impl Parse for OpArgs {
                         c.parse::<Token![=]>()?;
                         let v: syn::Expr = c.parse()?;
                         a.types.push((k, v));
+                        if c.parse::<Option<Token![,]>>()?.is_none() {
+                            break;
+                        }
+                    }
+                }
+                "matches" => {
+                    let c;
+                    syn::parenthesized!(c in input);
+                    while !c.is_empty() {
+                        let k: LitStr = c.parse()?;
+                        c.parse::<Token![=]>()?;
+                        let v: syn::Expr = c.parse()?;
+                        a.matches.push((k, v));
                         if c.parse::<Option<Token![,]>>()?.is_none() {
                             break;
                         }
@@ -368,7 +391,7 @@ impl Parse for OpArgs {
                         _ => Some(paths),
                     };
                 }
-                _ => return Err(Error::new(key.span(), "expected `format = \"...\"`, `results(...)`, `segments = \"...\"`, `traits(..)`, `effects(..)`, `ods(..)`, `kinds(..)`, `types(..)`, `asm_name = \"..\"`, `asm_names = f`, `asm_arg_names = f`, `default_dialect = \"..\"`, `interfaces(..)` or `custom`")),
+                _ => return Err(Error::new(key.span(), "expected `format = \"...\"`, `results(...)`, `segments = \"...\"`, `traits(..)`, `effects(..)`, `ods(..)`, `kinds(..)`, `types(..)`, `matches(..)`, `asm_name = \"..\"`, `asm_names = f`, `asm_arg_names = f`, `default_dialect = \"..\"`, `interfaces(..)` or `custom`")),
             }
         }
         Ok(a)

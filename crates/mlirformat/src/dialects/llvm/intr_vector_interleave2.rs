@@ -3,7 +3,7 @@ use super::*;
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vector.interleave2", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Vector, K::Vector]))]
+#[mlir::op("llvm.intr.vector.interleave2", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Vector, K::Vector]), matches("all of {vec1, vec2} have same type" = Same(What::Type, &["vec1", "vec2"])))]
 pub struct vector_interleave2<'a> {
     #[slot(vec1_ty)]
     pub vec1: ValueId,

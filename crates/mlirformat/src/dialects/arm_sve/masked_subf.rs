@@ -6,7 +6,7 @@ use super::*;
 /// The `arm_sve.masked.subf` operation takes one scalable vector mask
 /// and two scalable vector operands, and perform floating point subtraction on active lanes. Inactive lanes will keep the value of
 /// the first operand.
-#[mlir::op("arm_sve.masked.subf", format = "$mask `,` $src1 `,` $src2 attr-dict `:` type($mask) `,` type($res)", results(res), kinds(operands = [K::Vector, K::Vector, K::Vector], results = [K::Vector]), types("mask" = Tp::And(&[Tp::ScalableVector, Tp::Elem(&Tp::Int(Some(1), Some(Sign::Signless)))]), "src1" = Tp::And(&[Tp::ScalableVector, Tp::Elem(&Tp::AnyFloat)]), "src2" = Tp::And(&[Tp::ScalableVector, Tp::Elem(&Tp::AnyFloat)]), "res" = Tp::And(&[Tp::ScalableVector, Tp::Elem(&Tp::AnyFloat)])))]
+#[mlir::op("arm_sve.masked.subf", format = "$mask `,` $src1 `,` $src2 attr-dict `:` type($mask) `,` type($res)", results(res), kinds(operands = [K::Vector, K::Vector, K::Vector], results = [K::Vector]), types("mask" = Tp::And(&[Tp::ScalableVector, Tp::Elem(&Tp::Int(Some(1), Some(Sign::Signless)))]), "src1" = Tp::And(&[Tp::ScalableVector, Tp::Elem(&Tp::AnyFloat)]), "src2" = Tp::And(&[Tp::ScalableVector, Tp::Elem(&Tp::AnyFloat)]), "res" = Tp::And(&[Tp::ScalableVector, Tp::Elem(&Tp::AnyFloat)])), matches("all of {src1, src2, res} have same type" = Same(What::Type, &["src1", "src2", "res"]), "mask has i1 element type and same shape as operands" = With("src1", "mask", Xf::I1Shape)))]
 pub struct ScalableMaskedSubFOp<'a> {
     #[slot(mask_ty)]
     pub mask: ValueId,

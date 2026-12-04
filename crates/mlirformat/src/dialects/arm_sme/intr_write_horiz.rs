@@ -3,7 +3,7 @@ use super::*;
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("arm_sme.intr.write.horiz", ods("tile_id" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }), kinds(operands = [K::Integer, K::Vector, K::Vector]))]
+#[mlir::op("arm_sme.intr.write.horiz", ods("tile_id" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }), kinds(operands = [K::Integer, K::Vector, K::Vector]), matches("all of {predicate, vector} have same shape" = Same(What::Shape, &["predicate", "vector"])))]
 pub struct aarch64_sme_write_horiz<'a> {
     #[slot(tile_slice_index_ty)]
     pub tile_slice_index: ValueId,

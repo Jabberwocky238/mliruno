@@ -16,7 +16,7 @@ use super::*;
 /// ```mlir
 /// %a = wasmssa.extend 16 low bits from %[[VAL_0]]: i64
 /// ```
-#[mlir::op("wasmssa.extend", format = "$bitsToTake `low` `bits` `from` $input `:` type($input) attr-dict", results(result), types("input" = Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless))]), "result" = Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless))])))]
+#[mlir::op("wasmssa.extend", format = "$bitsToTake `low` `bits` `from` $input `:` type($input) attr-dict", results(result), types("input" = Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless))]), "result" = Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless))])), matches("all of {input, result} have same type" = Same(What::Type, &["input", "result"])))]
 pub struct ExtendLowBitsSOp<'a> {
     #[slot(result)]
     pub input: ValueId,

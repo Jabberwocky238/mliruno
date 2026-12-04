@@ -33,7 +33,7 @@ use super::*;
 /// %diffs = ptr.ptr_diff nsw %ptrs1, %ptrs2 :
 ///   vector<4x!ptr.ptr<#ptr.generic_space>> -> vector<4xi64>
 /// ```
-#[mlir::op("ptr.ptr_diff", format = "($flags^)? $lhs `,` $rhs attr-dict `:` type($lhs) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultShape), effects(), types("lhs" = Tp::Or(&[Tp::And(&[Tp::HasRank, Tp::Elem(&Tp::Dialect("ptr.ptr"))]), Tp::Dialect("ptr.ptr")]), "rhs" = Tp::Or(&[Tp::And(&[Tp::HasRank, Tp::Elem(&Tp::Dialect("ptr.ptr"))]), Tp::Dialect("ptr.ptr")]), "result" = Tp::Or(&[Tp::And(&[Tp::HasRank, Tp::Elem(&Tp::Or(&[Tp::Int(None, Some(Sign::Signless)), Tp::Index]))]), Tp::Int(None, Some(Sign::Signless)), Tp::Index])))]
+#[mlir::op("ptr.ptr_diff", format = "($flags^)? $lhs `,` $rhs attr-dict `:` type($lhs) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultShape), effects(), types("lhs" = Tp::Or(&[Tp::And(&[Tp::HasRank, Tp::Elem(&Tp::Dialect("ptr.ptr"))]), Tp::Dialect("ptr.ptr")]), "rhs" = Tp::Or(&[Tp::And(&[Tp::HasRank, Tp::Elem(&Tp::Dialect("ptr.ptr"))]), Tp::Dialect("ptr.ptr")]), "result" = Tp::Or(&[Tp::And(&[Tp::HasRank, Tp::Elem(&Tp::Or(&[Tp::Int(None, Some(Sign::Signless)), Tp::Index]))]), Tp::Int(None, Some(Sign::Signless)), Tp::Index])), matches("all of {lhs, rhs} have same type" = Same(What::Type, &["lhs", "rhs"])))]
 pub struct PtrDiffOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,

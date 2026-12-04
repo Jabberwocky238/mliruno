@@ -13,6 +13,11 @@ Each `CPred` this crate models becomes a `Tp` leaf, every other one `Tp::Unknown
 reads them in three values and rejects a type only where the constraint surely fails, so an
 unknown part is simplified away by its polarity (under `Or` it makes the whole unknown, under `And`
 it is dropped; the other way round under `Not`). A constraint left unknown is not written.
+
+The traits relating the types of an op's values go in `matches("<summary>" = ..)`:
+`AllTypesMatch` / `AllElementTypesMatch` / `AllShapesMatch` / `AllRanksMatch` as `Same(What, &[..])`,
+a `TypesMatchWith` whose transformer is one of `XFORMS` (or a shaped type's element type) as
+`With(lhs, rhs, Xf)`; the others are not written.
 """
 
 import concurrent.futures
@@ -248,6 +253,60 @@ def op_constraints(docs: list[dict]) -> dict[str, list[tuple[str, str]]]:
     return out
 
 
+# What `AllTypesMatch`-like traits compare, by the trait's class
+SAME = {"AllTypesMatch": "What::Type", "AllElementTypesMatch": "What::Elem", "AllShapesMatch": "What::Shape", "AllRanksMatch": "What::Rank"}
+# The `TypesMatchWith` transformers this crate makes, by their C++ (spaces left out)
+XFORMS = {
+    "$_self": "Xf::Same", "::llvm::cast<Type>($_self)": "Xf::Same",
+    "::mlir::getElementTypeOrSelf($_self)": "Xf::ElemOrSelf",
+    "getMatchingBoolType($_self)": "Xf::I1Shape", "getI1SameShape($_self)": "Xf::I1Shape", "::getI1SameShape($_self)": "Xf::I1Shape",
+    "::llvm::cast<ShapedType>($_self).clone(IntegerType::get($_self.getContext(),1))": "Xf::I1Shape",
+    "::llvm::cast<mlir::VectorType>($_self).cloneWith({},IntegerType::get($_ctxt,1))": "Xf::I1Shape",
+}
+ELEM_OF = re.compile(r"(?:::)?(?:llvm::)?cast<(?:::)?(?:mlir::)?(MemRefType|TensorType|ShapedType|VectorType|ComplexType)>\(\$_self\)\.getElementType\(\)")
+
+
+def transformer(code: str, dialect: str) -> str | None:
+    c = re.sub(r"\s+", "", code or "")
+    if c in XFORMS:
+        return XFORMS[c]
+    if ELEM_OF.fullmatch(c):
+        return "Xf::Elem"
+    # (spirv's own pointer type)
+    if dialect == "spirv" and c == "llvm::cast<PointerType>($_self).getPointeeType()":
+        return "Xf::SpirvPointee"
+    return None
+
+
+def rust_str(s: str) -> str:
+    return json.dumps(s, ensure_ascii=False)
+
+
+def op_matches(docs: list[dict]) -> dict[str, list[tuple[str, str]]]:
+    """Each op's traits relating its values' types: `(summary, Match expression)`"""
+    out: dict[str, list[tuple[str, str]]] = {}
+    for j in docs:
+        for r in j.values():
+            if not isinstance(r, dict) or "opName" not in r or not r.get("opDialect"):
+                continue
+            dialect = j[r["opDialect"]["def"]]["name"]
+            name = f"{dialect}.{r['opName']}"
+            if name in out:
+                continue
+            items = []
+            for t in r.get("traits", []):
+                d = j.get(t["def"], {}) if isinstance(t, dict) else {}
+                sup = d.get("!superclasses", [])
+                kind = next((SAME[k] for k in reversed(sup) if k in SAME), None)
+                if kind and d.get("values"):
+                    names = ", ".join(rust_str(v) for v in d["values"])
+                    items.append((d.get("summary", ""), f"Same({kind}, &[{names}])"))
+                elif "TypesMatchWith" in sup and (x := transformer(d.get("transformer"), dialect)):
+                    items.append((d.get("summary", ""), f"With({rust_str(d['lhs'])}, {rust_str(d['rhs'])}, {x})"))
+            out[name] = items
+    return out
+
+
 def attr_span(src: str, at: int) -> tuple[int, int]:
     """`at` at `#[mlir::op(`: the span of its arguments (inside the parentheses)"""
     open_ = src.index("(", at)
@@ -288,17 +347,17 @@ def top_args(text: str) -> list[tuple[int, int]]:
     return spans
 
 
-def rewrite(src: str, op: str, groups: list[tuple[str, str]]) -> str:
+def rewrite(src: str, op: str, groups: list[tuple[str, str]], key: str = "types", quote=lambda n: f'"{n}"') -> str:
     at = re.search(rf'#\[mlir::op\(\s*"{re.escape(op)}"', src).start()
     a, b = attr_span(src, at)
     body = src[a:b]
-    kept = [body[s:e] for s, e in top_args(body) if not body[s:e].strip().startswith("types(")]
+    kept = [body[s:e] for s, e in top_args(body) if not body[s:e].strip().startswith(f"{key}(")]
     # an attribute written one argument a line keeps that
     tail = "\n" if body.endswith("\n") else ""
     if tail:
         kept = [k.rstrip("\n") for k in kept]
     if groups:
-        kept.append(("\n    " if tail else " ") + "types(" + ", ".join(f'"{n}" = {x}' for n, x in groups) + ")")
+        kept.append(("\n    " if tail else " ") + f"{key}(" + ", ".join(f"{quote(n)} = {x}" for n, x in groups) + ")")
     return src[:a] + ",".join(kept) + tail + src[b:]
 
 
@@ -306,6 +365,7 @@ def main():
     check = "--check" in sys.argv
     docs = dump()
     ops = op_constraints(docs)
+    matches = op_matches(docs)
     changed = missing = written = 0
     for f in sorted(DIALECTS.glob("*/*.rs")):
         src = f.read_text()
@@ -314,15 +374,16 @@ def main():
             if op not in ops:
                 missing += 1
                 continue
-            written += len(ops[op])
+            written += len(ops[op]) + len(matches.get(op, []))
             new = rewrite(new, op, ops[op])
+            new = rewrite(new, op, matches.get(op, []), "matches", rust_str)
         if new != src:
             changed += 1
             if check:
                 print(f"{f.relative_to(ROOT)}: types(..) not up to date")
             else:
                 f.write_text(new)
-    print(f"op_types: {written} constraints, {changed} files {'stale' if check else 'written'}, {missing} ops not in the td files")
+    print(f"op_types: {written} constraints and traits, {changed} files {'stale' if check else 'written'}, {missing} ops not in the td files")
     sys.exit(1 if check and changed else 0)
 
 

@@ -1,6 +1,6 @@
 use super::*;
 
-#[mlir::op("complex.create", format = "$real `,` $imaginary attr-dict `:` type($complex)", results(complex), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Float, K::Float]), types("real" = Tp::AnyFloat, "imaginary" = Tp::AnyFloat, "complex" = Tp::Complex))]
+#[mlir::op("complex.create", format = "$real `,` $imaginary attr-dict `:` type($complex)", results(complex), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Float, K::Float]), types("real" = Tp::AnyFloat, "imaginary" = Tp::AnyFloat, "complex" = Tp::Complex), matches("all of {real, imaginary} have same type" = Same(What::Type, &["real", "imaginary"]), "complex element type matches real operand type" = With("complex", "real", Xf::Elem), "complex element type matches imaginary operand type" = With("complex", "imaginary", Xf::Elem)))]
 pub struct CreateOp<'a> {
     #[slot(elem)]
     pub real: ValueId,
