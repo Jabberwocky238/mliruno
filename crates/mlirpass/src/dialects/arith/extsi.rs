@@ -11,3 +11,10 @@ impl<'a, O: ArithRegistry<'a> + mlircontext::Contains<ExtSI<'a>>> Fold<'a, O> fo
         Folder { ssa, op, c }.fold(ArithFold::Extsi)
     }
 }
+
+// ---- canonicalization patterns: legacy code moved here as it was, to port onto SSA<O> ----
+
+    #[rewrite(arith::ExtSI, benefit = 2, name = "ExtSIOfExtUI")]
+    fn ext_si_of_ext_ui<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: arith::ExtSI<'a>) -> bool {
+        collapse(rw, op, |b, v| b.def_of::<arith::ExtUI>(v), Some(Cast::ExtUI))
+    }

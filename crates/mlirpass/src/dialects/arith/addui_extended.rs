@@ -11,3 +11,10 @@ impl<'a, O: ArithRegistry<'a> + mlircontext::Contains<AddUIExtended<'a>>> Fold<'
         Folder { ssa, op, c }.fold(ArithFold::AdduiExtended)
     }
 }
+
+// ---- canonicalization patterns: legacy code moved here as it was, to port onto SSA<O> ----
+
+    #[rewrite(arith::AddUIExtended, name = "AddUIExtendedToAddI")]
+    fn add_ui_extended_to_add_i<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: arith::AddUIExtended<'a>) -> bool {
+        extended_to_plain(rw, op, IntBin::AddI)
+    }

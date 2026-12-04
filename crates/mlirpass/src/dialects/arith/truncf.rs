@@ -11,3 +11,15 @@ impl<'a, O: ArithRegistry<'a> + mlircontext::Contains<TruncF<'a>>> Fold<'a, O> f
         Folder { ssa, op, c }.fold(ArithFold::Truncf)
     }
 }
+
+// ---- canonicalization patterns: legacy code moved here as it was, to port onto SSA<O> ----
+
+    #[rewrite(arith::TruncF, benefit = 2, name = "TruncFSIToFPToSIToFP")]
+    fn trunc_fsi_to_fp_to_si_to_fp<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: arith::TruncF<'a>) -> bool {
+        truncf_of_itofp(rw, op, false)
+    }
+
+    #[rewrite(arith::TruncF, benefit = 2, name = "TruncFUIToFPToUIToFP")]
+    fn trunc_fui_to_fp_to_ui_to_fp<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: arith::TruncF<'a>) -> bool {
+        truncf_of_itofp(rw, op, true)
+    }

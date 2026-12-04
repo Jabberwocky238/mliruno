@@ -11,3 +11,10 @@ impl<'a, O: ArithRegistry<'a> + mlircontext::Contains<Bitcast<'a>>> Fold<'a, O> 
         Folder { ssa, op, c }.fold(ArithFold::Bitcast)
     }
 }
+
+// ---- canonicalization patterns: legacy code moved here as it was, to port onto SSA<O> ----
+
+    #[rewrite(arith::Bitcast, benefit = 2)]
+    fn bitcast_of_bitcast<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: arith::Bitcast<'a>) -> bool {
+        collapse(rw, op, |b, v| b.def_of::<arith::Bitcast>(v), Some(Cast::Bitcast))
+    }

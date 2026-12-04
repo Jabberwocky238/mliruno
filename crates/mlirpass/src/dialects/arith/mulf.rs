@@ -11,3 +11,10 @@ impl<'a, O: ArithRegistry<'a> + mlircontext::Contains<MulF<'a>>> Fold<'a, O> for
         Folder { ssa, op, c }.fold(ArithFold::Mulf)
     }
 }
+
+// ---- canonicalization patterns: legacy code moved here as it was, to port onto SSA<O> ----
+
+    #[rewrite(arith::MulF, benefit = 3)]
+    fn mul_f_of_neg_f<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: arith::MulF<'a>) -> bool {
+        negf_pair(rw, op, true)
+    }

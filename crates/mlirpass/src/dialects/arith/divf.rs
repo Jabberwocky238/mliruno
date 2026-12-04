@@ -11,3 +11,10 @@ impl<'a, O: ArithRegistry<'a> + mlircontext::Contains<DivF<'a>>> Fold<'a, O> for
         Folder { ssa, op, c }.fold(ArithFold::Divf)
     }
 }
+
+// ---- canonicalization patterns: legacy code moved here as it was, to port onto SSA<O> ----
+
+    #[rewrite(arith::DivF, benefit = 3)]
+    fn div_f_of_neg_f<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: arith::DivF<'a>) -> bool {
+        negf_pair(rw, op, false)
+    }

@@ -11,3 +11,10 @@ impl<'a, O: ArithRegistry<'a> + mlircontext::Contains<IndexCast<'a>>> Fold<'a, O
         Folder { ssa, op, c }.fold(ArithFold::IndexCast)
     }
 }
+
+// ---- canonicalization patterns: legacy code moved here as it was, to port onto SSA<O> ----
+
+    #[rewrite(arith::IndexCast, benefit = 2, name = "IndexCastOfExtSI")]
+    fn index_cast_of_ext_si<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: arith::IndexCast<'a>) -> bool {
+        collapse(rw, op, |b, v| b.def_of::<arith::ExtSI>(v), Some(Cast::IndexCast))
+    }
