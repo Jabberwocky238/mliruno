@@ -144,7 +144,6 @@ impl<'a> Parse<'a> for For<'a> {
     }
 }
 
-#[cfg(any())] // phase 4 2c: gated
 impl<'a> crate::VerifyOp<'a> for For<'a> {
     fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
@@ -331,5 +330,3 @@ func.func @no_upper_bound() {
     }
 }
 
-// phase 4 2c: gated placeholder
-impl<'a> crate::VerifyOp<'a> for For<'a> {}
