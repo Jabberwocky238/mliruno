@@ -19,6 +19,7 @@ pub struct IncludeOp<'a> {
     pub is_standard_include: bool,
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 impl Print for IncludeOp<'_> {
     fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
         let Attribute::Str { lit, .. } = &self.include else { return self.print_generic(p) };
@@ -29,6 +30,13 @@ impl Print for IncludeOp<'_> {
             write!(p, " \"{lit}\"")?;
         }
         p.loc(&self.loc)
+    }
+}
+
+// phase 4 2c: gated, a placeholder (the generic form) until its Print is on the SSA
+impl<'a> crate::Print<'a> for IncludeOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        p.generic(op)
     }
 }
 

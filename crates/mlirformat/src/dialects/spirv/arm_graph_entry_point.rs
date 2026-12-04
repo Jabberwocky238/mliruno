@@ -15,6 +15,7 @@ pub struct GraphEntryPointARMOp<'a> {
     pub interface: Attribute<'a>,
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 impl crate::op::Print for GraphEntryPointARMOp<'_> {
     fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
         let (Attribute::Array(vars), true) = (&self.interface, self.attrs.is_empty()) else { return self.print_generic(p) };
@@ -24,6 +25,13 @@ impl crate::op::Print for GraphEntryPointARMOp<'_> {
             write!(p, ", {}", crate::Sep(vars, ", "))?;
         }
         p.loc(&self.loc)
+    }
+}
+
+// phase 4 2c: gated, a placeholder (the generic form) until its Print is on the SSA
+impl<'a> crate::Print<'a> for GraphEntryPointARMOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        p.generic(op)
     }
 }
 

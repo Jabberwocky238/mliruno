@@ -54,6 +54,7 @@ impl For<'_> {
     }
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 impl Print for For<'_> {
     fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
         let bounds = {
@@ -94,6 +95,13 @@ impl Print for For<'_> {
         p.region_body(self.region, "affine.yield")?;
         p.attr_dict("", &self.attrs, &[])?;
         p.loc(&self.loc)
+    }
+}
+
+// phase 4 2c: gated, a placeholder (the generic form) until its Print is on the SSA
+impl<'a> crate::Print<'a> for For<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        p.generic(op)
     }
 }
 

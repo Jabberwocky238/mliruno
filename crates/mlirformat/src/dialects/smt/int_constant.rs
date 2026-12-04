@@ -24,6 +24,7 @@ pub struct IntConstantOp<'a> {
     pub result: Type<'a>,
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 impl Print for IntConstantOp<'_> {
     fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
         let Attribute::Int { lit, ty: Some(Type::Integer { width, .. }) } = &self.value else { return self.print_generic(p) };
@@ -39,6 +40,13 @@ impl Print for IntConstantOp<'_> {
         p.write_str(&limbs_text(&limbs))?;
         p.attr_dict("", &self.attrs, &["value"])?;
         p.loc(&self.loc)
+    }
+}
+
+// phase 4 2c: gated, a placeholder (the generic form) until its Print is on the SSA
+impl<'a> crate::Print<'a> for IntConstantOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        p.generic(op)
     }
 }
 

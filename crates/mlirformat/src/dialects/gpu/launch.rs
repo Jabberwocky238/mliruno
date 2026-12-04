@@ -123,6 +123,7 @@ impl<'a> LaunchOp<'a> {
     }
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 impl Print for LaunchOp<'_> {
     fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
         let clusters = [&self.cluster_size_x, &self.cluster_size_y, &self.cluster_size_z];
@@ -174,6 +175,13 @@ impl Print for LaunchOp<'_> {
         p.region(self.body, false)?;
         p.attr_dict("", &self.attrs, &[])?;
         p.loc(&self.loc)
+    }
+}
+
+// phase 4 2c: gated, a placeholder (the generic form) until its Print is on the SSA
+impl<'a> crate::Print<'a> for LaunchOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        p.generic(op)
     }
 }
 

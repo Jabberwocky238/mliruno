@@ -28,6 +28,7 @@ pub struct FromPtrOp<'a> {
     pub result: Type<'a>,
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 impl Print for FromPtrOp<'_> {
     fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
         p.op_name(Self::spec().name)?;
@@ -43,6 +44,13 @@ impl Print for FromPtrOp<'_> {
         let shown = full.strip_prefix("!ptr.ptr").filter(|r| r.starts_with('<')).unwrap_or(&full);
         write!(p, " : {shown} -> {}", self.result)?;
         p.loc(&self.loc)
+    }
+}
+
+// phase 4 2c: gated, a placeholder (the generic form) until its Print is on the SSA
+impl<'a> crate::Print<'a> for FromPtrOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        p.generic(op)
     }
 }
 

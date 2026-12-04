@@ -39,6 +39,7 @@ pub struct EntryPointOp<'a> {
     pub interface: Attribute<'a>,
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 impl crate::op::Print for EntryPointOp<'_> {
     fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
         let (Some(model), Attribute::Array(vars)) = (case_in(&self.execution_model, "spirv.execution_model"), &self.interface) else { return self.print_generic(p) };
@@ -51,6 +52,13 @@ impl crate::op::Print for EntryPointOp<'_> {
             write!(p, ", {}", crate::Sep(vars, ", "))?;
         }
         p.loc(&self.loc)
+    }
+}
+
+// phase 4 2c: gated, a placeholder (the generic form) until its Print is on the SSA
+impl<'a> crate::Print<'a> for EntryPointOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        p.generic(op)
     }
 }
 

@@ -52,6 +52,7 @@ pub struct VariableOp<'a> {
     pub pointer: crate::Type<'a>,
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 impl crate::op::Print for VariableOp<'_> {
     fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
         let Some((class, pointee)) = pointer(&self.pointer) else { return self.print_generic(p) };
@@ -68,6 +69,13 @@ impl crate::op::Print for VariableOp<'_> {
         write_decorations(p, &self.attrs, &[])?;
         write!(p, " : {}", self.pointer)?;
         p.loc(&self.loc)
+    }
+}
+
+// phase 4 2c: gated, a placeholder (the generic form) until its Print is on the SSA
+impl<'a> crate::Print<'a> for VariableOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        p.generic(op)
     }
 }
 

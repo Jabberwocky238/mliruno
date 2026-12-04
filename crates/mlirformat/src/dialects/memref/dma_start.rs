@@ -17,6 +17,7 @@ pub struct DmaStartOp<'a> {
     pub operands_ty: Vec<Type<'a>>,
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 impl Print for DmaStartOp<'_> {
     fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
         let (vs, ts) = (&self.operands, &self.operands_ty);
@@ -53,6 +54,13 @@ impl Print for DmaStartOp<'_> {
         p.attr_dict("", &self.attrs, &[])?;
         write!(p, " : {}, {}, {}", ts[0], ts[dst_at], ts[tag_at])?;
         p.loc(&self.loc)
+    }
+}
+
+// phase 4 2c: gated, a placeholder (the generic form) until its Print is on the SSA
+impl<'a> crate::Print<'a> for DmaStartOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        p.generic(op)
     }
 }
 

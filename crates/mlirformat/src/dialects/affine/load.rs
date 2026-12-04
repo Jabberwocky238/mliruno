@@ -32,6 +32,7 @@ pub struct Load<'a> {
     pub result: Type<'a>,
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 impl Print for Load<'_> {
     fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
         let body =
@@ -57,6 +58,13 @@ impl Print for Load<'_> {
         write!(p, "[{list}]")?;
         p.attr_dict("", &self.attrs, &[])?;
         write!(p, " : {}", self.memref_ty)
+    }
+}
+
+// phase 4 2c: gated, a placeholder (the generic form) until its Print is on the SSA
+impl<'a> crate::Print<'a> for Load<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        p.generic(op)
     }
 }
 

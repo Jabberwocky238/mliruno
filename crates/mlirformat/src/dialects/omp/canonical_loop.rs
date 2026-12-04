@@ -31,6 +31,7 @@ pub struct CanonicalLoopOp<'a> {
     pub cli_ty: Type<'a>,
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 impl crate::op::Print for CanonicalLoopOp<'_> {
     fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
         let args = p.entry_args(self.region);
@@ -49,6 +50,13 @@ impl crate::op::Print for CanonicalLoopOp<'_> {
         p.write_str(") ")?;
         p.region(self.region, false)?;
         p.attr_dict("", &self.attrs, &[])
+    }
+}
+
+// phase 4 2c: gated, a placeholder (the generic form) until its Print is on the SSA
+impl<'a> crate::Print<'a> for CanonicalLoopOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        p.generic(op)
     }
 }
 

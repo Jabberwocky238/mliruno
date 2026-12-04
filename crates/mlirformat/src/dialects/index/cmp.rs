@@ -62,6 +62,7 @@ impl CmpOp<'_> {
     }
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 impl Print for CmpOp<'_> {
     fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
         if self.ty != Type::Index || self.result != Type::I1 {
@@ -72,6 +73,13 @@ impl Print for CmpOp<'_> {
         write!(p, " {}({}, {})", self.predicate().ok_or(fmt::Error)?, ids.v(self.lhs), ids.v(self.rhs))?;
         p.attr_dict("", &self.attrs, &[])?;
         p.loc(&self.loc)
+    }
+}
+
+// phase 4 2c: gated, a placeholder (the generic form) until its Print is on the SSA
+impl<'a> crate::Print<'a> for CmpOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        p.generic(op)
     }
 }
 

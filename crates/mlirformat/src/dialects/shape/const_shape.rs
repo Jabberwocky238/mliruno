@@ -58,6 +58,7 @@ impl ConstShapeOp<'_> {
     }
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 impl Print for ConstShapeOp<'_> {
     fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
         let Some(extents) = self.extents() else { return self.print_generic(p) };
@@ -66,6 +67,13 @@ impl Print for ConstShapeOp<'_> {
         p.attr_dict("", &self.attrs, &["shape"])?;
         write!(p, "[{}] : {}", Sep(&extents, ", "), self.result)?;
         p.loc(&self.loc)
+    }
+}
+
+// phase 4 2c: gated, a placeholder (the generic form) until its Print is on the SSA
+impl<'a> crate::Print<'a> for ConstShapeOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        p.generic(op)
     }
 }
 

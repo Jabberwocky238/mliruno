@@ -27,6 +27,7 @@ pub struct ExpressionOp<'a> {
     pub result: crate::Type<'a>,
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 impl Print for ExpressionOp<'_> {
     fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
         p.op_name(Self::spec().name)?;
@@ -40,6 +41,13 @@ impl Print for ExpressionOp<'_> {
         let distinct = self.defs.iter().enumerate().all(|(i, v)| !self.defs[..i].contains(v));
         if distinct { p.region_shadowing(self.region, &self.defs, None) } else { p.region(self.region, true) }?;
         p.loc(&self.loc)
+    }
+}
+
+// phase 4 2c: gated, a placeholder (the generic form) until its Print is on the SSA
+impl<'a> crate::Print<'a> for ExpressionOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        p.generic(op)
     }
 }
 

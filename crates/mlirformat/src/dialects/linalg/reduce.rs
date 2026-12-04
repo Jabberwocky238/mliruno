@@ -59,6 +59,7 @@ pub struct Reduce<'a> {
     pub result: Vec<Type<'a>>,
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 impl Print for Reduce<'_> {
     fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
         let half = self.operands.len() / 2;
@@ -77,6 +78,13 @@ impl Print for Reduce<'_> {
             Dst::print_long(p, self.combiner)?;
         }
         p.loc(&self.loc)
+    }
+}
+
+// phase 4 2c: gated, a placeholder (the generic form) until its Print is on the SSA
+impl<'a> crate::Print<'a> for Reduce<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        p.generic(op)
     }
 }
 

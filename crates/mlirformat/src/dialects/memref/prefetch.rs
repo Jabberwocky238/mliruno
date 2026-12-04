@@ -38,6 +38,7 @@ pub struct PrefetchOp<'a> {
     pub indices_ty: Type<'a>,
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 impl Print for PrefetchOp<'_> {
     fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
         let (Attribute::Bool(write), Attribute::Bool(data), Ok(hint)) = (&self.is_write, &self.is_data_cache, self.locality_hint.int()) else { return self.print_generic(p) };
@@ -49,6 +50,13 @@ impl Print for PrefetchOp<'_> {
         write!(p, "], {}, locality<{hint}>, {}", if *write { "write" } else { "read" }, if *data { "data" } else { "instr" })?;
         p.attr_dict("", &self.attrs, &[])?;
         write!(p, " : {}", self.memref_ty)
+    }
+}
+
+// phase 4 2c: gated, a placeholder (the generic form) until its Print is on the SSA
+impl<'a> crate::Print<'a> for PrefetchOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        p.generic(op)
     }
 }
 

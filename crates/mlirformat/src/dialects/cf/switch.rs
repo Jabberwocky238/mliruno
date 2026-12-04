@@ -108,6 +108,7 @@ impl<'a> Switch<'a> {
     }
 }
 
+#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 impl Print for Switch<'_> {
     fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
         let (values, segments) = (self.values().ok_or(fmt::Error)?, self.segments().ok_or(fmt::Error)?);
@@ -141,6 +142,13 @@ impl Print for Switch<'_> {
         p.write_char(']')?;
         p.attr_dict("", &self.attrs, &[])?;
         p.loc(&self.loc)
+    }
+}
+
+// phase 4 2c: gated, a placeholder (the generic form) until its Print is on the SSA
+impl<'a> crate::Print<'a> for Switch<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        p.generic(op)
     }
 }
 
