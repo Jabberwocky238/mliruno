@@ -140,7 +140,8 @@ pub(super) fn bound_write(p: &Printer<'_, '_>, map: &Attribute<'_>, operands: &[
     }
     match (&*m.results, (m.dims as usize), syms) {
         ([AffineExpr::Const(c)], 0, 0) => Some(format!("{c}")),
-        ([AffineExpr::Dim(0)], 1, 0) => Some(p.value_text(operands[0])),
+        // MLIR's printBound: a single symbol over one symbol is its operand; a dim map is not
+        ([AffineExpr::Sym(0)], 0, 1) => Some(p.value_text(operands[0])),
         (results, dims, _) => {
             let mut out = String::new();
             if results.len() > 1 {
@@ -174,7 +175,8 @@ pub(super) fn bound_of_constant<'a>(c: i64, named: &dyn Fn(&str) -> Option<Strin
 
 #[inline]
 pub(super) fn bound_of_operand<'a>(named: &dyn Fn(&str) -> Option<String>) -> Attribute<'a> {
-    let body = String::from("(d0) -> (d0)");
+    // MLIR's parseBound: an operand bound is the symbol identity map
+    let body = String::from("()[s0] -> (s0)");
     indices_attr(&body, named(&format!("affine_map<{body}>")))
 }
 
