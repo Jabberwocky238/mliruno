@@ -260,5 +260,44 @@ mod tests {
 "#,
             error: r#"'tosa.while_loop' op require same number of values in 'input_list' (0) and 'output_list' (1)"#,
         }
+        accept while_loop_variant3_hand_cover_0 {
+            input: r#"func.func @f() {
+  "tosa.while_loop"() ({
+  ^bb0:
+    %c = "tosa.const"() <{values = dense<false> : tensor<i1>}> : () -> tensor<i1>
+    "tosa.yield"(%c) : (tensor<i1>) -> ()
+  }, {
+    "tosa.yield"() : () -> ()
+  }) : () -> ()
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f() {
+    tosa.while_loop : () -> () {
+      %0 = "tosa.const"() <{values = dense<false> : tensor<i1>}> : () -> tensor<i1>
+      tosa.yield %0 : tensor<i1>
+    } do {
+      tosa.yield  : 
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "f"}> ({
+    "tosa.while_loop"() ({
+      %0 = "tosa.const"() <{values = dense<false> : tensor<i1>}> : () -> tensor<i1>
+      "tosa.yield"(%0) : (tensor<i1>) -> ()
+    }, {
+      "tosa.yield"() : () -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

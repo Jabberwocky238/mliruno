@@ -1126,5 +1126,33 @@ llvm.func @f(%x: i32) -> i32 {
 
 "#,
         }
+        accept call_variant3_hand_cover_0 {
+            input: r#"llvm.func @g(i32)
+llvm.func @f(%x: i32) {
+  llvm.call @g(%x) ["tag"(%x : i32)] : (i32) -> ()
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @g(i32)
+  llvm.func @f(%arg0: i32) {
+    llvm.call @g(%arg0) ["tag"(%arg0 : i32)] : (i32) -> ()
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (i32)>, linkage = #llvm.linkage<external>, sym_name = "g", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (i32)>, linkage = #llvm.linkage<external>, sym_name = "f", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: i32):
+    "llvm.call"(%arg0, %arg0) <{CConv = #llvm.cconv<ccc>, TailCallKind = #llvm.tailcallkind<none>, callee = @g, fastmathFlags = #llvm.fastmath<none>, op_bundle_sizes = array<i32: 1>, op_bundle_tags = ["tag"], operandSegmentSizes = array<i32: 1, 1>}> : (i32, i32) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

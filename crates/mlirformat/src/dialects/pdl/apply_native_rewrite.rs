@@ -108,5 +108,34 @@ mod cases {
 
 "#,
         }
+        accept apply_native_rewrite_variant3_hand_cover_0 {
+            input: r#"pdl.pattern @p : benefit(1) {
+  %root = pdl.operation "foo.op"
+  pdl.rewrite %root {
+    pdl.apply_native_rewrite "R"(%root : !pdl.operation)
+  }
+}
+"#,
+            custom: r#"module {
+  pdl.pattern @p : benefit(1) {
+    %0 = operation "foo.op" 
+    rewrite %0 {
+      apply_native_rewrite "R"(%0 : !pdl.operation)
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "pdl.pattern"() <{benefit = 1 : i16, sym_name = "p"}> ({
+    %0 = "pdl.operation"() <{attributeValueNames = [], opName = "foo.op", operandSegmentSizes = array<i32: 0, 0, 0>}> : () -> !pdl.operation
+    "pdl.rewrite"(%0) <{operandSegmentSizes = array<i32: 1, 0>}> ({
+      "pdl.apply_native_rewrite"(%0) <{name = "R"}> : (!pdl.operation) -> ()
+    }) : (!pdl.operation) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

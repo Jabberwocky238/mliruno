@@ -109,5 +109,29 @@ mod tests {
 "#,
             error: r#"the Image Operands should encode what operands follow, as per Image Operands"#,
         }
+        accept imagesampleimplicitlod_variant3_hand_cover_0 {
+            input: r#"func.func @f(%s: !spirv.sampled_image<!spirv.image<f32, Dim1D, NoDepth, NonArrayed, SingleSampled, NeedSampler, Rgba8>>, %c: f32) -> vector<4xf32> {
+  %0 = spirv.ImageSampleImplicitLod %s, %c ["Bias"], %c : !spirv.sampled_image<!spirv.image<f32, Dim1D, NoDepth, NonArrayed, SingleSampled, NeedSampler, Rgba8>>, f32, f32 -> vector<4xf32>
+  return %0 : vector<4xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: !spirv.sampled_image<!spirv.image<f32, Dim1D, NoDepth, NonArrayed, SingleSampled, NeedSampler, Rgba8>>, %arg1: f32) -> vector<4xf32> {
+    %0 = spirv.ImageSampleImplicitLod %arg0, %arg1 ["Bias"], %arg1 : !spirv.sampled_image<!spirv.image<f32, Dim1D, NoDepth, NonArrayed, SingleSampled, NeedSampler, Rgba8>>, f32, f32 -> vector<4xf32>
+    return %0 : vector<4xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!spirv.sampled_image<!spirv.image<f32, Dim1D, NoDepth, NonArrayed, SingleSampled, NeedSampler, Rgba8>>, f32) -> vector<4xf32>, sym_name = "f"}> ({
+  ^bb0(%arg0: !spirv.sampled_image<!spirv.image<f32, Dim1D, NoDepth, NonArrayed, SingleSampled, NeedSampler, Rgba8>>, %arg1: f32):
+    %0 = "spirv.ImageSampleImplicitLod"(%arg0, %arg1, %arg1) <{image_operands = #spirv.image_operands<Bias>}> : (!spirv.sampled_image<!spirv.image<f32, Dim1D, NoDepth, NonArrayed, SingleSampled, NeedSampler, Rgba8>>, f32, f32) -> vector<4xf32>
+    "func.return"(%0) : (vector<4xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

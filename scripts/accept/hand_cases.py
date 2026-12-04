@@ -255,6 +255,16 @@ VARIANTS2 = {
  "transform.func.cast_and_call": "module attributes {transform.with_named_sequence} {\n  func.func @second(%a: tensor<4xf32>) {\n    return\n  }\n  transform.named_sequence @__transform_main(%arg0: !transform.any_op) {\n    %0 = transform.structured.match ops{[\"func.func\"]} in %arg0 : (!transform.any_op) -> !transform.any_op\n    %1 = transform.func.cast_and_call @second before %0 : (!transform.any_op) -> !transform.any_op\n    transform.yield\n  }\n}\n",
  "transform.match.structured.result": "module attributes {transform.with_named_sequence} {\n  transform.named_sequence @m(%op: !transform.any_op {transform.readonly}) -> !transform.any_op {\n    %0 = transform.match.structured failures(propagate) %op : (!transform.any_op) -> !transform.any_op {\n    ^bb0(%s: !transform.any_op):\n      %r = transform.match.structured.result %s[0] {single} : (!transform.any_op) -> !transform.any_op\n      transform.match.structured.yield %r : !transform.any_op\n    }\n    transform.yield %0 : !transform.any_op\n  }\n}\n",
 }
+# a fourth case of an op, by what the checklist still misses: `<op>_variant3_hand`
+VARIANTS3 = {
+    'llvm.call': 'llvm.func @g(i32)\nllvm.func @f(%x: i32) {\n  llvm.call @g(%x) ["tag"(%x : i32)] : (i32) -> ()\n  llvm.return\n}\n',
+    'llvm.invoke': 'llvm.func @__gxx_personality_v0(...) -> i32\nllvm.func @f(%fp: !llvm.ptr, %x: i32) attributes {personality = @__gxx_personality_v0} {\n  llvm.invoke %fp(%x) to ^bb1 unwind ^bb2(%x : i32) : !llvm.ptr, (i32) -> ()\n^bb1:\n  llvm.return\n^bb2(%a: i32):\n  %0 = llvm.landingpad cleanup : !llvm.struct<(ptr, i32)>\n  llvm.return\n}\n',
+    'spirv.ImageSampleImplicitLod': 'func.func @f(%s: !spirv.sampled_image<!spirv.image<f32, Dim1D, NoDepth, NonArrayed, SingleSampled, NeedSampler, Rgba8>>, %c: f32) -> vector<4xf32> {\n  %0 = spirv.ImageSampleImplicitLod %s, %c ["Bias"], %c : !spirv.sampled_image<!spirv.image<f32, Dim1D, NoDepth, NonArrayed, SingleSampled, NeedSampler, Rgba8>>, f32, f32 -> vector<4xf32>\n  return %0 : vector<4xf32>\n}\n',
+    'transform.replicate': 'module attributes {transform.with_named_sequence} {\n  transform.named_sequence @__transform_main(%arg0: !transform.any_op) {\n    transform.replicate num(%arg0) %arg0 : !transform.any_op, !transform.any_op\n    transform.yield\n  }\n}\n',
+    'pdl.apply_native_rewrite': 'pdl.pattern @p : benefit(1) {\n  %root = pdl.operation "foo.op"\n  pdl.rewrite %root {\n    pdl.apply_native_rewrite "R"(%root : !pdl.operation)\n  }\n}\n',
+    'tosa.cond_if': 'func.func @f(%c: tensor<i1>) {\n  "tosa.cond_if"(%c) ({\n    "tosa.yield"() : () -> ()\n  }, {\n    "tosa.yield"() : () -> ()\n  }) : (tensor<i1>) -> ()\n  return\n}\n',
+    'tosa.while_loop': 'func.func @f() {\n  "tosa.while_loop"() ({\n  ^bb0:\n    %c = "tosa.const"() <{values = dense<false> : tensor<i1>}> : () -> tensor<i1>\n    "tosa.yield"(%c) : (tensor<i1>) -> ()\n  }, {\n    "tosa.yield"() : () -> ()\n  }) : () -> ()\n  return\n}\n',
+}
 
 def op_files():
     out = {}
@@ -275,7 +285,7 @@ def main():
     opts = ap.parse_args()
     files = op_files()
     wrote, refused = 0, {}
-    for name, text, suffix in [(n, x, "") for n, x in INPUTS.items()] + [(n, x, "_variant") for n, x in VARIANTS.items()] + [(n, x, "_variant2") for n, x in VARIANTS2.items()]:
+    for name, text, suffix in [(n, x, "") for n, x in INPUTS.items()] + [(n, x, "_variant") for n, x in VARIANTS.items()] + [(n, x, "_variant2") for n, x in VARIANTS2.items()] + [(n, x, "_variant3") for n, x in VARIANTS3.items()]:
         if name not in files or (opts.only and name not in opts.only):
             continue
         rc, custom, err = run([], text)

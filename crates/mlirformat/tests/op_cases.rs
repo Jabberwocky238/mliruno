@@ -71,6 +71,10 @@ const UNREACHABLE: &[(&str, &str, &str, &str)] = &[
     ("omp.loop_nest", "loop_lower_bounds", "empty", "the verifier: must represent at least one loop"),
     ("omp.loop_nest", "loop_upper_bounds", "empty", "the verifier: must represent at least one loop"),
     ("omp.loop_nest", "loop_steps", "empty", "the verifier: must represent at least one loop"),
+    ("async.call", "result", "empty", "the verifier: an async.func has one result at least"),
+    ("memref.distinct_objects", "results", "empty", "the verifier: one operand at least, a result each"),
+    ("shard.grid_shape", "result", "empty", "a result for each axis, of a grid of rank 1 at least"),
+    ("shard.process_multi_index", "result", "empty", "a result for each axis, of a grid of rank 1 at least"),
     ("vector.to_elements", "elements", "empty", "a vector type has one element at least (`vector<0xf32>` is no type)"),
 ];
 
