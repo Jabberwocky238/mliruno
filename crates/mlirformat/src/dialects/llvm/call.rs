@@ -166,10 +166,10 @@ impl<'a> crate::VerifyOp<'a> for CallOp<'a> {
             let Some(f) = v.nearest_symbol(name) else {
                 return Err(format!("'{name}' does not reference a symbol in the current scope"));
             };
-            if f.name != "llvm.func" {
+            if v.ssa().name(f) != "llvm.func" {
                 return Ok(());
             }
-            let Some(Attribute::Type(ft)) = crate::op::prop(f, "function_type") else { return Ok(()) };
+            let Some(Attribute::Type(ft)) = v.ssa().op(f).prop("function_type") else { return Ok(()) };
             let Some((ret, params)) = Rules::func_type(&ft.to_string()) else { return Ok(()) };
             if params.iter().any(|p| p == "...") || __inputs.len() != v.ssa().operands(op).len() {
                 return Ok(());

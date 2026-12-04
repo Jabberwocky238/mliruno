@@ -194,8 +194,8 @@ pub struct GlobalOp<'a> {
 impl<'a> crate::VerifyOp<'a> for GlobalOp<'a> {
     fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, _| {
-            if let Some(p) = v.parents().last()
-                && !v.opt().traits(&p.name).is_some_and(|t| t.set.symbol_table)
+            if let Some(&p) = v.parents().first()
+                && !v.ssa().spec(p).traits.set.symbol_table
             {
                 return Err("symbol's parent must have the SymbolTable trait".into());
             }

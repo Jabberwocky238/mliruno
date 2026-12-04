@@ -69,15 +69,15 @@ impl<'a> crate::VerifyOp<'a> for AddressOfOp<'a> {
             if r.len() != 1 || Some(v.ssa()).is_none() {
                 return Ok(());
             }
-            let found = v.nearest_symbol(r[0].trim_matches('"')).filter(|g| matches!(&*g.name, "llvm.mlir.global" | "llvm.mlir.alias" | "llvm.func" | "llvm.mlir.ifunc"));
+            let found = v.nearest_symbol(r[0].trim_matches('"')).filter(|g| matches!(v.ssa().name(*g), "llvm.mlir.global" | "llvm.mlir.alias" | "llvm.func" | "llvm.mlir.ifunc"));
             let Some(g) = found else {
                 return Err("must reference a global defined by 'llvm.mlir.global', 'llvm.mlir.alias' or 'llvm.func' or 'llvm.mlir.ifunc'".into());
             };
-            if matches!(&*g.name, "llvm.mlir.global" | "llvm.mlir.alias")
+            if matches!(v.ssa().name(g), "llvm.mlir.global" | "llvm.mlir.alias")
                 && let Some(t) = __outputs.first()
             {
                 let space = |text: &str| text.trim().strip_prefix("!llvm.ptr").map(|r| r.trim().trim_start_matches('<').trim_end_matches('>').trim().parse::<i64>().unwrap_or(0));
-                let want = match crate::op::prop(g, "addr_space") {
+                let want = match v.ssa().op(g).prop("addr_space") {
                     Some(Attribute::Int { lit, .. }) => lit.trim().parse::<i64>().unwrap_or(0),
                     _ => 0,
                 };
