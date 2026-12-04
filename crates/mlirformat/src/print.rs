@@ -3215,8 +3215,9 @@ impl Format<'_> {
         p.op_name(self.schema.name)?;
         self.write(&self.elems, &v, &mut Spacer::default(), p).map_err(|_| fmt::Error)?;
         match v.loc() {
-            Some(l) => write!(p, " loc({l})"),
-            None => Ok(()),
+            // mlir-opt writes no locations unless asked for debug info
+            Some(l) if p.canon.is_none() => write!(p, " loc({l})"),
+            _ => Ok(()),
         }
     }
 
