@@ -1419,7 +1419,7 @@ fn expand(text: &str, read: &[(String, String)], level: usize) -> String {
 /// `i` at a `"`: the index after the string
 /// `text` with the real numbers of its quant types (scales, calibrated bounds: doubles) as MLIR
 /// prints a double (`printFloatValue`: `2.0` → `2.000000e+00`, `0.998` kept where that does not read
-/// back the same)
+/// back the same), its per-axis lists without spaces (a sub-channel type's with)
 fn canonical_quant(text: &str) -> String {
     const PREFIX: &str = "!quant.";
     let bytes = text.as_bytes();
@@ -1439,7 +1439,37 @@ fn canonical_quant(text: &str) -> String {
             let body = &text[open..end];
             let b = body.as_bytes();
             let mut k = 0;
+            let mut braces = 0usize;
+            // a sub-channel type (`f32:{0:1, 1:2}`) writes `, ` in its lists, its scales floats of its
+            // expressed type (the others are doubles)
+            let sub = body.contains(":{");
+            let sep = if sub { ", " } else { "," };
+            let kind = body
+                .split(':')
+                .nth(1)
+                .and_then(|t| crate::ir::FloatKind::try_from(t.trim()).ok())
+                .filter(|k| sub && crate::ApFloat::supported(*k))
+                .unwrap_or(crate::ir::FloatKind::F64);
             while k < b.len() {
+                // a per-axis or quantile list `{s:z,s:z}`: no space after its commas
+                match b[k] {
+                    b'{' => braces += 1,
+                    b'}' => braces = braces.saturating_sub(1),
+                    b',' => {
+                        out.push_str(if braces > 0 { sep } else { ", " });
+                        k += 1;
+                        while k < b.len() && b[k].is_ascii_whitespace() {
+                            k += 1;
+                        }
+                        continue;
+                    }
+                    // the lines a list was written on: none
+                    c if c.is_ascii_whitespace() && (out.ends_with('{') || b[k..].iter().find(|c| !c.is_ascii_whitespace()) == Some(&b'}')) => {
+                        k += 1;
+                        continue;
+                    }
+                    _ => {}
+                }
                 let starts = (b[k].is_ascii_digit() || (b[k] == b'-' && b.get(k + 1).is_some_and(u8::is_ascii_digit))) && (k == 0 || !(b[k - 1].is_ascii_alphanumeric() || b[k - 1] == b'_'));
                 if !starts {
                     out.push(b[k] as char);
@@ -1452,7 +1482,7 @@ fn canonical_quant(text: &str) -> String {
                 }
                 let lit = &body[k..e];
                 let real = lit.contains(['.', 'e', 'E']);
-                match crate::ApFloat::parse(crate::ir::FloatKind::F64, lit).filter(|_| real) {
+                match crate::ApFloat::parse(kind, lit).filter(|_| real) {
                     Some(f) => out.push_str(&f.print()),
                     None => out.push_str(lit),
                 }
