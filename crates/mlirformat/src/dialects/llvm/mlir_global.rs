@@ -116,6 +116,7 @@ use super::*;
 /// Generic form only (custom C++ syntax).
 #[mlir::op(
     "llvm.mlir.global",
+    custom,
     traits(
         IsIsolatedFromAbove,
         SingleBlock,
@@ -200,6 +201,92 @@ impl<'a> crate::VerifyOp<'a> for GlobalOp<'a> {
             }
             Ok(())
         })
+    }
+}
+
+/// `llvm.mlir.global linkage? visibility? thread_local? unnamed_addr? constant? @x(value?)
+/// (comdat(@c))? attr-dict (: type region?)?`
+impl<'a> crate::Parse<'a> for GlobalOp<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        let mut props = alloc::vec::Vec::new();
+        parse_common(p, &mut props, true)?;
+        let sym = p.sym_name()?;
+        p.expect("(")?;
+        let value = if p.eat(")") {
+            None
+        } else {
+            // a number without a type: MLIR's parseAttribute gives it its default (f64, i64)
+            let v = match p.attr()? {
+                Attribute::Float { lit, ty: None } => Attribute::Float { lit, ty: Some(Type::Float(crate::FloatKind::F64)) },
+                Attribute::Int { lit, ty: None } => Attribute::Int { lit, ty: Some(Type::int(64)) },
+                v => v,
+            };
+            p.expect(")")?;
+            Some(v)
+        };
+        if p.eat_kw("comdat") {
+            p.expect("(")?;
+            let c = p.attr()?;
+            p.expect(")")?;
+            props.push(crate::op::named("comdat", c));
+        }
+        let mut dict = p.opt_dict()?;
+        let (ty, initializer) = if p.eat(":") {
+            let t = p.ty()?;
+            let r = if p.at(b'{') { p.region()? } else { p.empty_region() };
+            (t, r)
+        } else if let Some(Attribute::Str { lit, .. }) = &value {
+            (LlvmType::Array(str_len(lit), alloc::boxed::Box::new(Type::int(8))).into(), p.empty_region())
+        } else {
+            return p.err("type can only be omitted for string globals");
+        };
+        props.push(crate::op::named("sym_name", Attribute::Str { lit: crate::Str::Owned(sym), ty: None }));
+        props.push(crate::op::named("global_type", Attribute::Type(ty)));
+        if let Some(v) = value {
+            props.push(crate::op::named("value", v));
+        }
+        dict.extend(props);
+        let mut op = GlobalOp::default();
+        let attrs = op.take_inherent(dict);
+        let loc = p.opt_loc()?;
+        Ok((op, GlobalOp::state(GlobalOpParts { initializer, __lifetime: core::marker::PhantomData }.typed(p), attrs, loc)))
+    }
+}
+
+impl<'a> crate::Print<'a> for GlobalOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = GlobalOp::parts(p.ssa(), op);
+        let (Some(sym), Attribute::Type(ty)) = (crate::op::str_of(&self.sym_name), &self.global_type) else { return p.generic(op) };
+        let attrs = crate::op::visible(p, op, &["sym_name", "global_type", "constant", "value", "linkage", "unnamed_addr", "thread_local_", "visibility_", "comdat"]);
+        let string = matches!(self.value, Some(Attribute::Str { .. }));
+        if string && !p.region_empty(parts.initializer) {
+            return p.generic(op);
+        }
+        match print_common(op, p) {
+            Some(r) => r?,
+            None => return p.generic(op),
+        }
+        if self.constant {
+            p.write_str("constant ")?;
+        }
+        p.sym_name(sym)?;
+        p.write_char('(')?;
+        if let Some(v) = &self.value {
+            write!(p, "{v}")?;
+        }
+        p.write_char(')')?;
+        if let Some(c) = &self.comdat {
+            write!(p, " comdat({c})")?;
+        }
+        p.attr_dict("", &attrs, &[])?;
+        if !string {
+            write!(p, " : {ty}")?;
+            if !p.region_empty(parts.initializer) {
+                p.write_char(' ')?;
+                p.region(parts.initializer, false)?;
+            }
+        }
+        Ok(())
     }
 }
 
