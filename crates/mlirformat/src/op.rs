@@ -1934,6 +1934,8 @@ impl MlirOpt {
         opt.load(nvgpu::NvgpuDialect);
         #[cfg(feature = "dialect.nvvm")]
         opt.load(nvvm::NvvmDialect);
+        #[cfg(feature = "dialect.nvvm")]
+        opt.rules(crate::dialects::nvvm::Rules);
         #[cfg(feature = "dialect.amdgpu")]
         opt.load(amdgpu::AmdgpuDialect);
         #[cfg(feature = "dialect.rocdl")]

@@ -30,6 +30,8 @@ use mlirformat::RegionId;
 use mlirformat::Str;
 
 mod _syntax;
+mod _verify;
+pub(crate) use _verify::Nvvm as Rules;
 pub use _syntax::*;
 mod addf;
 pub use addf::*;
