@@ -3,7 +3,8 @@
 for, made by changing a case the op has, in mlir-opt's generic form of it: a variadic operand
 group "empty" (its operands, their types and its segment size taken out), a property "unset" (its
 key taken out) or "set" (a value its `ods(..)` constraint admits, or the unit form). Each change
-is kept only if mlir-opt 23.1.5 reads and verifies it; its expectations are mlir-opt's. With
+is kept only if mlir-opt 23.1.5 reads and verifies it (a variadic result group likewise: emptied,
+or given one result); its expectations are mlir-opt's. With
 `--reject`, an item no such change shows (the verifier forbids it: an empty `ins` of a linalg op)
 is shown by a `reject_verify` case: a change mlir-opt reads and does not verify, its error
 mlir-opt's.
@@ -201,6 +202,70 @@ def mutations(g, name, d, missing, ods):
                     yield (k, item), site.g[:at] + " <{" + show_props(np) + "}>" + site.g[at:]
 
 
+RESULT_TYPES = ["i32", "index", "f32", "i1", "i64", "!llvm.ptr", "tensor<4xf32>", "memref<4xf32>", "vector<4xf32>", "!transform.any_op", "!transform.any_value", "!pdl.operation", "!gpu.async.token", "!async.token"]
+
+
+def result_mutations(g, name, d, missing):
+    """Changes of a variadic result group of the first op `name` of `g`: emptied, or given one
+    result (of a type of the op's other values, or one of `RESULT_TYPES`)"""
+    _, results, _ = d
+    try:
+        site = Site(g, name)
+    except ValueError:
+        return
+    at = site.ins[1] + 1
+    if not g.startswith(" -> ", at):
+        return
+    o = at + 4
+    if g.startswith("(", o):
+        outs = (o + 1, o + 1 + len(vc.balanced(g, o)))
+        close = 1
+    else:
+        end = g.find("\n", o)
+        outs = (o, end if end >= 0 else len(g))
+        close = 0
+    rtys = vc.top_split(g[outs[0]:outs[1]])
+    name_at = g.rfind(f'"{name}"', 0, site.ops[0])
+    line = g.rfind("\n", 0, name_at) + 1
+    lhs = g[line:name_at]
+    indent = lhs[:len(lhs) - len(lhs.lstrip())]
+    first = re.match(r"\s*(%[\w$.-]+)", lhs)
+    p = props_of(site)
+    if "resultSegmentSizes" in p:
+        sizes = [int(x) for x in re.findall(r"-?\d+", p["resultSegmentSizes"].split(":", 1)[1])]
+    else:
+        var = [k for k, v in results if v]
+        sizes = [len(rtys) - (len(results) - 1) if v else 1 for _, v in results] if len(var) == 1 else None
+    if not sizes or len(sizes) != len(results) or sum(sizes) != len(rtys):
+        return
+
+    def build(ntys, nsizes):
+        n = len(ntys)
+        res = first[1] if first else "%rx"
+        newlhs = indent + ("" if n == 0 else (f"{res} = " if n == 1 else f"{res}:{n} = "))
+        outs_text = "(" + ", ".join(ntys) + ")" if (n != 1 or close) else ntys[0]
+        if n == 1 and not close:
+            outs_text = ntys[0]
+        body = g[name_at:at] + " -> " + outs_text + g[outs[1] + close:]
+        if "resultSegmentSizes" in p:
+            seg = "array<i32: " + ", ".join(map(str, nsizes)) + ">"
+            body = body.replace(p["resultSegmentSizes"], seg, 1)
+        return g[:line] + newlhs + body
+
+    others = [t for t in vc.top_split(g[site.ins[0]:site.ins[1]]) + rtys if t]
+    for k, item in sorted(missing):
+        gi = [i for i, (n, v) in enumerate(results) if n == k and v]
+        if not gi:
+            continue
+        i = gi[0]
+        lo = sum(sizes[:i])
+        if item == "empty" and sizes[i] > 0:
+            yield (k, item), build(rtys[:lo] + rtys[lo + sizes[i]:], sizes[:i] + [0] + sizes[i + 1:])
+        elif item == "not empty" and sizes[i] == 0:
+            for t in list(dict.fromkeys(others + RESULT_TYPES))[:12]:
+                yield (k, item), build(rtys[:lo] + [t] + rtys[lo:], sizes[:i] + [1] + sizes[i + 1:])
+
+
 def work(item):
     path, name, d, reject = item
     text = path.read_text()
@@ -214,7 +279,7 @@ def work(item):
     ods = ods_of(text, name)
     added, tries, rejected = [], {}, {}
     for g in gens:
-        for want, text2 in mutations(g, name, d, missing, ods):
+        for want, text2 in list(mutations(g, name, d, missing, ods)) + list(result_mutations(g, name, d, missing)):
             if want not in missing or tries.get(want, 0) >= 32:
                 continue
             tries[want] = tries.get(want, 0) + 1

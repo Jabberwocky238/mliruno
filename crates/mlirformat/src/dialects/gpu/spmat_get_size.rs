@@ -92,5 +92,33 @@ mod cases {
 
 "#,
         }
+        accept spmat_get_size_cover_1 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!gpu.async.token, !gpu.sparse.spmat_handle) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !gpu.async.token, %arg1: !gpu.sparse.spmat_handle):
+    %0:3 = "gpu.spmat_get_size"(%arg0, %arg1) : (!gpu.async.token, !gpu.sparse.spmat_handle) -> (index, index, index)
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: !gpu.async.token, %arg1: !gpu.sparse.spmat_handle) {
+    %rows, %cols, %nnz = gpu.spmat_get_size [%arg0] %arg1
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!gpu.async.token, !gpu.sparse.spmat_handle) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !gpu.async.token, %arg1: !gpu.sparse.spmat_handle):
+    %0:3 = "gpu.spmat_get_size"(%arg0, %arg1) : (!gpu.async.token, !gpu.sparse.spmat_handle) -> (index, index, index)
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

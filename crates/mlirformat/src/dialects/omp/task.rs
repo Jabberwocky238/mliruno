@@ -666,5 +666,19 @@ llvm.func @_QPomp_task_priority() {
 
 "#,
         }
+        reject_verify task_cover_11 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!llvm.ptr) -> (), sym_name = "task_depend"}> ({
+  ^bb0(%arg0: !llvm.ptr):
+    "omp.task"(%arg0, %arg0) <{depend_iterated_kinds = [], depend_kinds = [#omp<clause_task_depend(taskdependin)>], operandSegmentSizes = array<i32: 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0>}> ({
+      "omp.terminator"() : () -> ()
+    }) : (!llvm.ptr, !llvm.ptr) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'omp.task' op expected at least 1 entry block argument(s)"#,
+        }
     }
 }

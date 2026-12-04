@@ -1063,5 +1063,18 @@ Stack dump without symbol names (ensure you have llvm-symbolizer in your PATH or
 "#,
             error: r#"'acc.loop' op operand #3 must be variadic of integer or index, but got 'memref<8xi32>'"#,
         }
+        reject_verify loop_cover_18 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "acc_unstructured_loop"}> ({
+    %rx = "acc.loop"() <{independent = [#acc.device_type<none>], operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0>, unstructured}> ({
+      "acc.yield"() : () -> ()
+    }) : () -> (i32)
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'acc.loop' op along control flow edge from Operation acc.yield to Operation acc.loop: region branch point has 0 operands, but region successor needs 1 inputs"#,
+        }
     }
 }

@@ -233,5 +233,22 @@ module {
 
 "#,
         }
+        reject_verify coiterate_cover_1 {
+            input: r#"#sparse = #sparse_tensor.encoding<{ map = (d0, d1) -> (d0 : compressed(nonunique), d1 : singleton(soa)) }>
+"builtin.module"() ({
+  "func.func"() <{function_type = (!sparse_tensor.iter_space<#sparse, lvls = 0>, !sparse_tensor.iter_space<#sparse, lvls = 1>) -> index, sym_name = "sparse_coiteration"}> ({
+  ^bb0(%arg0: !sparse_tensor.iter_space<#sparse, lvls = 0>, %arg1: !sparse_tensor.iter_space<#sparse, lvls = 1>):
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %1 = "sparse_tensor.coiterate"(%arg0, %arg1) <{cases = [1], crdUsedLvls = 1 : i64, operandSegmentSizes = array<i32: 2, 0>}> ({
+    ^bb0(%arg2: index, %arg3: index, %arg4: !sparse_tensor.iterator<#sparse, lvls = 0>):
+      "sparse_tensor.yield"(%arg2) : (index) -> ()
+    }) : (!sparse_tensor.iter_space<#sparse, lvls = 0>, !sparse_tensor.iter_space<#sparse, lvls = 1>) -> index
+    "func.return"(%1) : (index) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'sparse_tensor.coiterate' op mismatch in number of loop-carried values and defined values"#,
+        }
     }
 }

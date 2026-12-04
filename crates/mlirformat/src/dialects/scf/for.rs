@@ -255,5 +255,20 @@ mod tests {
 "#,
             error: r#"'scf.for' op mismatch in number of loop-carried values and defined values"#,
         }
+        reject_verify for_cover_2 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index, index, index) -> (), sym_name = "nested_region"}> ({
+  ^bb0(%arg0: index, %arg1: index, %arg2: index):
+    %rx = "scf.for"(%arg0, %arg1, %arg2) ({
+    ^bb0(%arg3: index):
+      "scf.yield"() : () -> ()
+    }) : (index, index, index) -> (index)
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'scf.for' op mismatch in number of loop-carried values and defined values"#,
+        }
     }
 }

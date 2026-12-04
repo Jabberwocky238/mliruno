@@ -804,5 +804,33 @@ llvm.func @target_map_single_private() attributes {fir.internal_name = "_QPtarge
 
 "#,
         }
+        reject_verify target_cover_13 {
+            input: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (i1)>, linkage = #llvm.linkage<external>, sym_name = "target_if_variable", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: i1):
+    "omp.target"(%arg0, %arg0) <{kernel_type = #omp<kernel_type(generic)>, operandSegmentSizes = array<i32: 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0>}> ({
+      "omp.terminator"() : () -> ()
+    }) : (i1, i1) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) {llvm.target_triple = "spirv64-intel", omp.is_gpu = true, omp.is_target_device = true, omp.target_triples = ["spirv64-intel"]} : () -> ()
+
+"#,
+            error: r#"'omp.target' op operand #0 must be variadic of OpenMP iterator-produced list handle, but got 'i1'"#,
+        }
+        reject_verify target_cover_14 {
+            input: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (i1)>, linkage = #llvm.linkage<external>, sym_name = "target_if_variable", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: i1):
+    "omp.target"(%arg0, %arg0) <{kernel_type = #omp<kernel_type(generic)>, operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0>}> ({
+      "omp.terminator"() : () -> ()
+    }) : (i1, i1) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) {llvm.target_triple = "spirv64-intel", omp.is_gpu = true, omp.is_target_device = true, omp.target_triples = ["spirv64-intel"]} : () -> ()
+
+"#,
+            error: r#"'omp.target' op operand #1 must be variadic of OpenMP-compatible variable type, but got 'i1'"#,
+        }
     }
 }

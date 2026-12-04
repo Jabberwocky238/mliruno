@@ -174,5 +174,30 @@ mod cases {
 
 "#,
         }
+        reject_verify tune_alternatives_cover_1 {
+            input: r#""builtin.module"() ({
+  "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+  ^bb0(%arg0: !transform.any_op):
+    %0 = "transform.structured.match"(%arg0) <{ops = ["linalg.matmul"]}> : (!transform.any_op) -> !transform.any_op
+    "transform.tune.alternatives"() <{name = "4way", selected_region_attr = 3 : index}> ({
+      %5 = "transform.param.constant"() <{value = "eeny"}> : () -> !transform.any_param
+      "transform.yield"(%5) : (!transform.any_param) -> ()
+    }, {
+      %4 = "transform.param.constant"() <{value = "meeny"}> : () -> !transform.any_param
+      "transform.yield"(%4) : (!transform.any_param) -> ()
+    }, {
+      %3 = "transform.param.constant"() <{value = "miny"}> : () -> !transform.any_param
+      "transform.yield"(%3) : (!transform.any_param) -> ()
+    }, {
+      %2 = "transform.param.constant"() <{value = "moe"}> : () -> !transform.any_param
+      "transform.yield"(%2) : (!transform.any_param) -> ()
+    }) : () -> ()
+    "transform.yield"() : () -> ()
+  }) : () -> ()
+}) {transform.with_named_sequence} : () -> ()
+
+"#,
+            error: r#"'transform.yield' op expected terminator to have as many operands as the parent op has results"#,
+        }
     }
 }
