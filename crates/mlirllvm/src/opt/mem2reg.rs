@@ -51,6 +51,11 @@ pub fn promote(f: &mut Function) -> bool {
     }
 }
 
+/// Promotes `allocas` (each promotable), in that order (LLVM's `PromoteMemToReg` of a list).
+pub(super) fn promote_these(f: &mut Function, allocas: Vec<InstId>) {
+    Promote::new(f, allocas).run();
+}
+
 /// What reads or writes an alloca.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Use {

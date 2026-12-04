@@ -23,6 +23,7 @@ mod range;
 mod sccp;
 mod simplify;
 mod simplifycfg;
+mod sroa;
 mod tailcallelim;
 mod uses;
 
@@ -40,6 +41,7 @@ pub use licm::Licm;
 pub use mem2reg::Mem2Reg;
 pub use sccp::Sccp;
 pub use simplifycfg::SimplifyCfg;
+pub use sroa::Sroa;
 pub use tailcallelim::TailCallElim;
 
 /// What a function pass sees of the module besides its function: everything but the
@@ -105,6 +107,7 @@ impl<'p> Passes<'p> {
         p.register(Pass::Function(Box::new(TailCallElim)));
         p.register(Pass::Function(Box::new(Sccp)));
         p.register(Pass::Function(Box::new(Gvn)));
+        p.register(Pass::Function(Box::new(Sroa)));
         p
     }
 
@@ -131,9 +134,9 @@ impl<'p> Passes<'p> {
         let names: &[&str] = match level {
             OptLevel::O0 => &[],
             // instsimplify stands in for instcombine until there is one
-            OptLevel::O1 => &["mem2reg", "early-cse", "tailcallelim", "simplifycfg", "licm", "sccp", "instsimplify", "simplifycfg"],
+            OptLevel::O1 => &["sroa", "mem2reg", "early-cse", "tailcallelim", "simplifycfg", "licm", "sccp", "instsimplify", "simplifycfg"],
             // and GVN after the loop passes, as LLVM's O2 and O3 have it
-            OptLevel::O2 | OptLevel::O3 => &["mem2reg", "early-cse", "tailcallelim", "simplifycfg", "licm", "gvn", "sccp", "instsimplify", "simplifycfg"],
+            OptLevel::O2 | OptLevel::O3 => &["sroa", "mem2reg", "early-cse", "tailcallelim", "simplifycfg", "licm", "gvn", "sccp", "instsimplify", "simplifycfg"],
         };
         Pipeline { steps: names.iter().filter_map(|n| self.get(n)).collect() }
     }
