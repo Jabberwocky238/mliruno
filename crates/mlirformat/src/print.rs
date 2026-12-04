@@ -1458,7 +1458,7 @@ const ALIASED: &[(&str, &str, bool)] = &[
 /// written by it, the definitions first (by depth, types first, then by name, then as first met;
 /// the second `map` is `map1`)
 fn realias(text: &str, read: &[(String, String)], visits: Option<&str>) -> String {
-    let canonical = |t: &str| canonical_list_commas(&canonical_attr_params(&canonical_di(&llvm_params(&canonical_dlti(&canonical_quant(&canonical_llvm(&canonical_block_scaled(&canonical_dialect_types(&canonical_smt_bv(&canonical_hex_params(&canonical_fastmath(&canonical_dims(&canonical_affine(&canonical_struct_params(&canonical_locs(&canonical_strings(&one_line(&expand(t, read, 0)))))))))))))))))));
+    let canonical = |t: &str| canonical_list_commas(&canonical_attr_params(&canonical_di(&llvm_params(&canonical_dlti(&canonical_quant(&canonical_llvm(&canonical_block_scaled(&canonical_dialect_types(&canonical_smt_bv(&canonical_hex_params(&canonical_fastmath(&canonical_dims(&canonical_affine(&canonical_struct_params(&canonical_locs(&canonical_pretty(&canonical_strings(&one_line(&expand(t, read, 0))))))))))))))))))));
     let body = canonical(text);
     // where they are first met: in the order MLIR's alias walk visits them (the generic form), else
     // as written
@@ -2270,6 +2270,42 @@ fn canonical_dims(text: &str) -> String {
 
 /// The dialect types whose text a dialect reads and prints again (`!spirv.ptr<f32,Private>` as
 /// `!spirv.ptr<f32, Private>`), innermost first
+/// A dialect's attribute or type written `#ns<body>` / `!ns<body>` in the pretty form `#ns.body`
+/// where MLIR prints it so (its `isDialectSymbolSimpleEnoughForPrettyForm`: a letter, then
+/// letters, digits, `.` and `_`, then nothing or `<..>`)
+fn canonical_pretty(text: &str) -> String {
+    let b = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let (mut i, mut from) = (0, 0);
+    while i < b.len() {
+        if b[i] == b'"' {
+            i = string_end(b, i);
+            continue;
+        }
+        if (b[i] == b'!' || b[i] == b'#') && (i == 0 || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_')) {
+            let ns = text[i + 1..].bytes().take_while(|c| c.is_ascii_alphanumeric() || *c == b'_').count();
+            let open = i + 1 + ns;
+            if ns > 0 && b[i + 1].is_ascii_alphabetic() && b.get(open) == Some(&b'<')
+                && let Some(end) = angle_end(b, open)
+            {
+                let body = &text[open + 1..end - 1];
+                let head = body.bytes().take_while(|c| c.is_ascii_alphanumeric() || *c == b'.' || *c == b'_').count();
+                let rest = &body[head..];
+                if body.starts_with(|c: char| c.is_ascii_alphabetic()) && (rest.is_empty() || (rest.starts_with('<') && rest.ends_with('>'))) {
+                    out.push_str(&text[from..open]);
+                    out.push('.');
+                    out.push_str(body);
+                    (i, from) = (end, end);
+                    continue;
+                }
+            }
+        }
+        i += 1;
+    }
+    out.push_str(&text[from..]);
+    out
+}
+
 /// Its string literals escaped as MLIR's `printEscapedString` writes them: `"` and the characters
 /// that do not print as `\XX` in upper-case hex, `\\` as it is; those of an unregistered
 /// dialect's `#foo<"..">` (kept as written) as they are
