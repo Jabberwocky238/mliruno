@@ -991,6 +991,10 @@ fn canonical_attr<'a>(a: &Attribute<'a>) -> Attribute<'a> {
     match a {
         Attribute::Array(xs) => Attribute::Array(xs.iter().map(canonical_attr).collect()),
         Attribute::Dict(xs) => Attribute::Dict(xs.iter().map(|n| NamedAttr { name: n.name.clone(), value: n.value.as_ref().map(canonical_attr) }).collect()),
+        // MLIR keeps a map's expressions, not their text: dims and symbols renamed in order,
+        // the expressions as its builder simplifies them
+        Attribute::Builtin { name, .. } if name == "affine_map" => crate::AffineMap::try_from(a).map_or_else(|()| a.clone(), |m| Attribute::from(&m)),
+        Attribute::Builtin { name, .. } if name == "affine_set" => crate::IntegerSet::try_from(a).map_or_else(|()| a.clone(), |s| Attribute::from(&s)),
         Attribute::Int { ty: Some(_), .. } | Attribute::Float { ty: Some(_), .. } | Attribute::Builtin { ty: Some(_), .. } => {
             crate::Const::try_from(a).map_or_else(|()| a.clone(), Attribute::from)
         }
@@ -1024,11 +1028,11 @@ const ALIASED: &[(&str, &str, bool)] = &[("affine_map<", "map", false), ("affine
 /// written by it, the definitions first (by depth, types first, then by name, then as first met;
 /// the second `map` is `map1`)
 fn realias(text: &str, read: &[(String, String)], visits: Option<&str>) -> String {
-    let body = expand(text, read, 0);
+    let body = canonical_affine(&expand(text, read, 0));
     // where they are first met: in the order MLIR's alias walk visits them (the generic form), else
     // as written
     let scan = match visits {
-        Some(v) => expand(v, read, 0) + &body,
+        Some(v) => canonical_affine(&expand(v, read, 0)) + &body,
         None => body.clone(),
     };
     // every aliased attribute or type, by its text: (start, end, alias, is a type)
@@ -1182,6 +1186,42 @@ fn depth(texts: &[(&str, &str, bool, usize)], k: usize) -> usize {
 }
 
 /// `text` with every alias in `read` (`#name` / `!name`, not inside a string) written out
+/// `text` with each `affine_map<..>` and `affine_set<..>` as MLIR prints it: dims and symbols
+/// renamed in order, the expressions as its builder simplifies them
+fn canonical_affine(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = String::new();
+    let (mut i, mut from) = (0, 0);
+    while i < bytes.len() {
+        if bytes[i] == b'"' {
+            i = string_end(bytes, i);
+            continue;
+        }
+        let after_word = i > 0 && (bytes[i - 1].is_ascii_alphanumeric() || b"_$.".contains(&bytes[i - 1]));
+        let kind = ["affine_map<", "affine_set<"].into_iter().find(|p| !after_word && text[i..].starts_with(p));
+        if let Some(prefix) = kind {
+            if let Some(end) = angle_end(bytes, i + prefix.len() - 1) {
+                let inner = &text[i + prefix.len() - 1..end];
+                let printed = if prefix == "affine_map<" { crate::AffineMap::parse(inner).map(|m| format!("affine_map<{m}>")) } else { crate::IntegerSet::parse(inner).map(|s| format!("affine_set<{s}>")) };
+                // MLIR's own output need not be what it prints once it reads it again: a sum whose
+                // right side starts with a negation (`a + -(x) + b`, nested to the right) reads
+                // back nested to the left (`a - (x) + b`); such a text is kept as written
+                let kept = printed.as_ref().is_some_and(|p| *p != text[i..end] && *p == text[i..end].replace(" + -", " - "));
+                if let Some(p) = printed.filter(|_| !kept) {
+                    out.push_str(&text[from..i]);
+                    out.push_str(&p);
+                    from = end;
+                }
+                i = end;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    out.push_str(&text[from..]);
+    out
+}
+
 fn expand(text: &str, read: &[(String, String)], level: usize) -> String {
     if read.is_empty() || level > 16 {
         return String::from(text);

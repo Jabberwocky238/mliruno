@@ -112,6 +112,18 @@ fn diff(got: &str, want: &str) -> String {
     format!("line {}: got `{}` / want `{}`", at + 1, line(got).trim(), line(want).trim())
 }
 
+/// With `P1_DUMP` set, a failed chunk's text and mlir-opt's, both whole:
+/// `target/accept/dump/<file>#<k>.<form>.{got,want}`
+fn dump(file: &str, k: usize, form: &str, got: &str, want: &str) {
+    if std::env::var_os("P1_DUMP").is_none() {
+        return;
+    }
+    let dir = Fixtures::home().join("../../target/accept/dump");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join(format!("{file}#{k}.{form}.got")), got).unwrap();
+    fs::write(dir.join(format!("{file}#{k}.{form}.want")), want).unwrap();
+}
+
 fn report(name: &str, label: &str, compared: usize, failures: &[String]) {
     let dir = Fixtures::home().join("../../target/accept");
     fs::create_dir_all(&dir).unwrap();
@@ -173,10 +185,12 @@ fn p1_5_custom_form_bytes() {
                 let m = opt.parse(src, &moremath::ThreadSingle).map_err(|e| format!("parse: {e}"))?;
                 let got = print(&opt, &m, false)?;
                 if got != custom[k] {
+                    dump(&file, k, "custom", &got, custom[k]);
                     return Err(format!("custom {}", diff(&got, custom[k])));
                 }
                 let g = print(&opt, &m, true)?;
                 if g != generic[k] {
+                    dump(&file, k, "generic", &g, generic[k]);
                     return Err(format!("generic {}", diff(&g, generic[k])));
                 }
                 let again = opt.parse(&got, &moremath::ThreadSingle).map_err(|e| format!("reparse: {e}"))?;
