@@ -3053,6 +3053,9 @@ const STRUCT_ORDER: &[(&str, &[&str])] = &[
         &["disableNonforced", "vectorize", "interleave", "unroll", "unrollAndJam", "licm", "distribute", "pipeline", "peeled", "unswitch", "mustProgress", "isVectorized", "startLoc", "endLoc", "parallelAccesses"],
     ),
     ("#llvm.tbaa_tag", &["base_type", "access_type", "offset", "constant"]),
+    ("#gpu.loop_dim_map", &["processor", "map", "bound"]),
+    // a DictionaryAttr's entries, by name
+    ("#xegpu.mem_layout", &["block", "stride"]),
 ];
 
 /// The scalar `DefaultValuedParameter`s of the dialect attributes written `struct(params)` (the
