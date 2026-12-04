@@ -310,6 +310,50 @@ impl<'r, 'a, O: Registry> Rewriter<'r, 'a, O> {
         self.changes.extend(moved.into_iter().map(Change::Inserted));
     }
 
+    /// Erases the blocks control cannot reach from the entry of each region in `regions` and in
+    /// the regions nested in what stays (upstream `eraseUnreachableBlocks`); whether it erased any
+    pub fn erase_unreachable_blocks(&mut self, regions: &[RegionId]) -> bool {
+        let mut erased = false;
+        let mut work: Vec<RegionId> = regions.to_vec();
+        while let Some(r) = work.pop() {
+            let blocks = self.ssa.blocks(r).to_vec();
+            let Some(&entry) = blocks.first() else { continue };
+            let reachable = reachable_from(self.ssa, entry);
+            let dead: Vec<BlockId> = blocks.iter().copied().filter(|b| !reachable.contains(b)).collect();
+            if !dead.is_empty() {
+                self.erase_blocks(&dead);
+                erased = true;
+            }
+            for b in blocks.into_iter().filter(|b| reachable.contains(b)) {
+                for o in self.ssa.block_ops(b) {
+                    work.extend_from_slice(self.ssa.regions(o));
+                }
+            }
+        }
+        erased
+    }
+
+    /// Erases `blocks`, which may use each other's values and branch to each other but are used
+    /// by nothing else: their terminators first (no successor left), then each block once nothing
+    /// outside it uses its values (what remains is acyclic: a value is used only where its
+    /// definition dominates)
+    fn erase_blocks(&mut self, blocks: &[BlockId]) {
+        for &b in blocks {
+            if let Some(t) = self.ssa.last_op(b)
+                && !self.ssa.successors(t).is_empty()
+                && self.ssa.results(t).iter().all(|v| !self.ssa.has_uses(*v))
+            {
+                self.erase_op(t);
+            }
+        }
+        let mut left: Vec<BlockId> = blocks.to_vec();
+        while !left.is_empty() {
+            let at = left.iter().position(|&b| !used_outside(self.ssa, b)).expect("unreachable blocks whose values are used in a cycle");
+            let b = left.remove(at);
+            self.erase_block(b);
+        }
+    }
+
     /// Splits the block of `op` before it: `op` and what follows go to a new block right after
     pub fn split_block(&mut self, op: OpId) -> BlockId {
         self.ssa.split_block(op)
@@ -569,4 +613,41 @@ pub fn walk_and_apply<'a, O: Registry>(ssa: &mut SSA<'a, O>, root: OpId, pattern
         changed |= patterns.apply_one(&mut r, op);
     }
     changed
+}
+
+/// The blocks control reaches from `entry` through the successors of terminators
+fn reachable_from<O: Registry>(ssa: &SSA<'_, O>, entry: BlockId) -> alloc::collections::BTreeSet<BlockId> {
+    let mut seen = alloc::collections::BTreeSet::new();
+    let mut stack = alloc::vec![entry];
+    while let Some(b) = stack.pop() {
+        if !seen.insert(b) {
+            continue;
+        }
+        if let Some(t) = ssa.last_op(b) {
+            stack.extend(ssa.successors(t).iter().copied().filter(|s| !seen.contains(s)));
+        }
+    }
+    seen
+}
+
+/// Whether a value of block `b` (an argument, or a result of an op in it, at any depth) is used
+/// outside it, or `b` is a successor of an op outside it
+fn used_outside<O: Registry>(ssa: &SSA<'_, O>, b: BlockId) -> bool {
+    let inside = |op: OpId| {
+        let mut at = ssa.parent_block(op);
+        while let Some(x) = at {
+            if x == b {
+                return true;
+            }
+            at = ssa.block_parent_op(x).and_then(|p| ssa.parent_block(p));
+        }
+        false
+    };
+    if ssa.preds(b).iter().any(|u| !inside(u.op)) {
+        return true;
+    }
+    if ssa.args(b).iter().any(|v| ssa.uses(*v).iter().any(|u| !inside(u.op))) {
+        return true;
+    }
+    ssa.block_ops(b).flat_map(|o| ssa.preorder(o)).any(|o| ssa.results(o).iter().any(|v| ssa.uses(*v).iter().any(|u| !inside(u.op))))
 }
