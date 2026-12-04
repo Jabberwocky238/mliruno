@@ -1351,9 +1351,10 @@ impl WideFloat {
         if let Some(hex) = lit.strip_prefix("0x").or_else(|| lit.strip_prefix("0X")) {
             return Self::from_bits(kind, u128::from_str_radix(hex, 16).ok()?);
         }
+        // (MLIR reads the literal as a double, then converts it: `0.1` is the double nearest)
         let x: f64 = lit.parse().ok()?;
-        let (neg, digits, exp10) = Self::literal_decimal(lit)?;
-        if x.is_infinite() || (x.is_sign_negative() != neg && x != 0.0) || Self::exact_decimal(x) != (digits, exp10) {
+        let (neg, _, _) = Self::literal_decimal(lit)?;
+        if x.is_infinite() || (x.is_sign_negative() != neg && x != 0.0) {
             return None;
         }
         Self::of(kind, x)
@@ -1363,7 +1364,9 @@ impl WideFloat {
         let f = ApFloat { kind: FloatKind::F64, bits: self.value.to_bits() };
         if self.value.is_finite() {
             let s = f.to_string_with(6, 0, false);
-            if Self::parse(self.kind, &s).is_some_and(|w| w == self) {
+            // (MLIR reads it back in the wide semantics: the same value only where the decimal is
+            // the double exactly)
+            if Self::parse(self.kind, &s).is_some_and(|w| w == self) && Self::exact_decimal(self.value.abs()) == Self::literal_decimal(&s).map(|(_, d, e)| (d, e)).unwrap_or_default() {
                 return s;
             }
             let precision = if self.kind == FloatKind::F80 { Self::F80_PRECISION } else { Self::F128_PRECISION };
