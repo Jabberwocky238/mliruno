@@ -1,22 +1,47 @@
 //! `select` in `instcombine` (LLVM's `visitSelectInst`), the part of it there is: a `select` of
 //! an integer compare's operands made a min / max intrinsic (`canonicalizeSPF` with
-//! `matchSelectPattern`'s plain flavors). Also the `and` of a bool extended made a `select`
-//! (`visitAnd`).
+//! `matchSelectPattern`'s plain flavors); one of a floating-point compare's operands by an
+//! unordered compare made one by the ordered inverse; one of two casts alike the cast of a
+//! `select` (`foldSelectOpOp`); a floating-point min / max through a cast made one with the
+//! cast after it. Also the `and` of a bool extended made a `select` (`visitAnd`).
 //!
 //! Not (yet): clamps, min / max of `not`s or of signed compares against constants, `abs`,
-//! floating-point min / max, and the other `select` folds.
+//! `minnum` / `maxnum` of `nnan nsz` selects, and the other `select` folds.
 
 use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 
-use super::super::fold;
+use super::super::fold::{self, same};
 use super::{Act, Combiner, int_of, ones};
 use crate::ir::{
-    BinOp, Call, CastOp, ConstKind, Constant, Flags, FunctionType, IPred, Inst, InstId, Op, Type,
+    BinOp, Call, CastOp, ConstKind, Constant, FPred, Flags, FunctionType, IPred, Inst, InstId, Op,
+    Type,
     Value,
 };
+
+/// A floating-point min / max `select` (LLVM's `SelectPatternResult`): of `l` and `r` (the
+/// compare's operands, a 0.0 as the select's), the greater if `max`, the compare ordered or
+/// not, through `cast`.
+pub(super) struct FpPattern {
+    pub(super) l: Value,
+    pub(super) r: Value,
+    pub(super) max: bool,
+    ordered: bool,
+    cast: Option<CastOp>,
+}
+
+/// Whether two values are the same (constants by their values).
+fn eqv(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Const(x), Value::Const(y)) => {
+            same(x, y)
+                || matches!((fold::float(x), fold::float(y)), (Some(p), Some(q)) if x.ty == y.ty && p.to_bits() == q.to_bits())
+        }
+        _ => a == b,
+    }
+}
 
 /// A min / max flavor (LLVM's `SelectPatternFlavor`), as its intrinsic's name.
 fn flavor(pred: IPred) -> Option<&'static str> {
@@ -133,10 +158,246 @@ impl Combiner<'_> {
         None
     }
 
+    /// `visitSelectInst`'s select of a floating-point compare's operands by an unordered
+    /// compare of one use: by the inverse, ordered compare, the operands swapped.
+    fn fp_ordered(&mut self, i: InstId) -> Option<Act> {
+        let (c, t, e) = (self.arg(i, 0), self.arg(i, 1), self.arg(i, 2));
+        let ci = c.as_inst()?;
+        let Op::FCmp(pred, fmf) = self.f.inst(ci).op else {
+            return None;
+        };
+        let (c0, c1) = (self.arg(ci, 0), self.arg(ci, 1));
+        if !((c0 == t && c1 == e) || (c0 == e && c1 == t)) || self.users[ci.0 as usize].len() != 1 {
+            return None;
+        }
+        let inv = match pred {
+            FPred::Uno => FPred::Ord,
+            FPred::Ueq => FPred::One,
+            FPred::Ugt => FPred::Ole,
+            FPred::Uge => FPred::Olt,
+            FPred::Ult => FPred::Oge,
+            FPred::Ule => FPred::Ogt,
+            FPred::Une => FPred::Oeq,
+            _ => return None,
+        };
+        let Op::Select(mut sf) = self.f.inst(i).op else {
+            return None;
+        };
+        sf.nnan |= fmf.nnan;
+        sf.ninf |= fmf.ninf;
+        let ty = self.f.inst(i).ty.clone();
+        self.at = i;
+        let name = format!("{}.inv", self.f.inst(ci).name.clone().unwrap_or_default());
+        let cmp = self.build(Op::FCmp(inv, fmf), Type::I1, vec![c0, c1], &name);
+        let sel = self.build(Op::Select(sf), ty, vec![cmp, e, t], "");
+        Some(self.replace(i, sel))
+    }
+
+    /// LLVM's `foldSelectOpOp` of two casts of one kind from one type, each of one use: the
+    /// cast of a `select` of their operands.
+    fn select_casts(&mut self, i: InstId) -> Option<Act> {
+        let (c, t, e) = (self.arg(i, 0), self.arg(i, 1), self.arg(i, 2));
+        let (ti, ei) = (t.as_inst()?, e.as_inst()?);
+        let (Op::Cast(op, _), Op::Cast(op2, _)) = (&self.f.inst(ti).op, &self.f.inst(ei).op) else {
+            return None;
+        };
+        let op = *op;
+        if op != *op2 {
+            return None;
+        }
+        let (x, y) = (self.arg(ti, 0), self.arg(ei, 0));
+        let src = self.f.value_type(&x);
+        if self.f.value_type(&y) != src {
+            return None;
+        }
+        let one_use = self.users[ti.0 as usize].len() == 1 && self.users[ei.0 as usize].len() == 1;
+        match self.f.value_type(&c) {
+            Type::Vector { len, scalable, .. } => {
+                if !matches!(&src, Type::Vector { len: l, scalable: s, .. } if *l == len && *s == scalable)
+                    || (op != CastOp::BitCast && !one_use)
+                {
+                    return None;
+                }
+            }
+            _ if !one_use => return None,
+            _ => {}
+        }
+        let ty = self.f.inst(i).ty.clone();
+        self.at = i;
+        let name = format!("{}.v", self.f.inst(i).name.clone().unwrap_or_default());
+        let sel = self.build(Op::Select(Default::default()), src, vec![c, x, y], &name);
+        Some(Act::New(Box::new(Inst {
+            op: Op::Cast(op, Flags::default()),
+            ty,
+            args: vec![sel],
+            name: None,
+        })))
+    }
+
+    /// The value of cast `v` (a constant or another cast) is, as one before the cast `op` from
+    /// `src` (LLVM's `lookThroughCast`, of a floating-point compare): `None` if not that.
+    fn look_through_cast(&self, v: &Value, other: &Value) -> Option<(CastOp, Value)> {
+        let d = v.as_inst()?;
+        let Op::Cast(op, _) = self.f.inst(d).op else {
+            return None;
+        };
+        let src = self.f.value_type(&self.arg(d, 0));
+        if let Some(o) = other.as_inst() {
+            return match self.f.inst(o).op {
+                Op::Cast(op2, _) if op2 == op && self.f.value_type(&self.arg(o, 0)) == src => {
+                    Some((op, self.arg(o, 0)))
+                }
+                _ => None,
+            };
+        }
+        // lookThroughCastConst: the constant cast back, if that loses nothing
+        let c = other.as_const()?;
+        let back = match op {
+            CastOp::FPTrunc => CastOp::FPExt,
+            CastOp::FPExt => CastOp::FPTrunc,
+            CastOp::FPToUI => CastOp::UIToFP,
+            CastOp::FPToSI => CastOp::SIToFP,
+            CastOp::UIToFP => CastOp::FPToUI,
+            CastOp::SIToFP => CastOp::FPToSI,
+            _ => return None,
+        };
+        let to = fold::cast(back, c, &src)?;
+        if fold::cast(op, &to, &c.ty).is_some_and(|x| !same(&x, c)) {
+            return None;
+        }
+        Some((op, Value::Const(to)))
+    }
+
+    /// LLVM's `matchSelectPattern` of `select` `i` of a floating-point compare, its min / max
+    /// flavors, looking through a cast if `casts`: not (yet) clamps (`matchFastFloatClamp`).
+    pub(super) fn fp_pattern(&self, i: InstId, casts: bool) -> Option<FpPattern> {
+        let (c, t, e) = (self.arg(i, 0), self.arg(i, 1), self.arg(i, 2));
+        let ci = c.as_inst()?;
+        let Op::FCmp(pred, cmp_fmf) = self.f.inst(ci).op else {
+            return None;
+        };
+        let Op::Select(mut fmf) = self.f.inst(i).op else {
+            return None;
+        };
+        fmf.nnan |= cmp_fmf.nnan;
+        if matches!(pred, FPred::Oeq | FPred::One | FPred::Ueq | FPred::Une) {
+            return None;
+        }
+        let ty = self.f.inst(i).ty.clone();
+        let (cl, cr) = (self.arg(ci, 0), self.arg(ci, 1));
+        let source = |s: &Self, v: &Value| s.arg(v.as_inst().expect("a cast"), 0);
+        let (tv, fv, cast) = if casts && self.f.value_type(&cl) != ty {
+            if let Some((op, x)) = self.look_through_cast(&t, &e) {
+                (source(self, &t), x, Some(op))
+            } else if let Some((op, x)) = self.look_through_cast(&e, &t) {
+                (x, source(self, &e), Some(op))
+            } else {
+                (t.clone(), e.clone(), None)
+            }
+        } else {
+            (t.clone(), e.clone(), None)
+        };
+        if matches!(cast, Some(CastOp::FPToSI | CastOp::FPToUI)) {
+            // no integer is -0.0
+            fmf.nsz = true;
+        }
+        // a 0.0 the select gives stands for the compare's
+        let zero = |v: &Value| v.as_const().and_then(fold::float).is_some_and(|x| x == 0.0);
+        let out_zero = if zero(&tv) && !zero(&fv) {
+            Some(tv.clone())
+        } else if zero(&fv) && !zero(&tv) {
+            Some(fv.clone())
+        } else {
+            None
+        };
+        let (mut l, mut r) = (cl, cr);
+        let mut mismatched = false;
+        if let Some(z) = &out_zero {
+            if zero(&l) && !eqv(&l, z) {
+                mismatched = true;
+                l = z.clone();
+            }
+            if zero(&r) && !eqv(&r, z) {
+                mismatched = true;
+                r = z.clone();
+            }
+        }
+        let non_zero = |v: &Value| v.as_const().and_then(fold::float).is_some_and(|x| x != 0.0);
+        let strict = matches!(pred, FPred::Ogt | FPred::Olt | FPred::Ugt | FPred::Ult);
+        if (!strict || mismatched) && !fmf.nsz && !non_zero(&l) && !non_zero(&r) {
+            return None;
+        }
+        let non_nan = |v: &Value| fmf.nnan || v.as_const().and_then(fold::float).is_some_and(|x| !x.is_nan());
+        // a NaN given back or not, but by neither: not a min / max
+        if !non_nan(&l) && !non_nan(&r) {
+            return None;
+        }
+        let mut ordered = matches!(pred, FPred::Ogt | FPred::Oge | FPred::Olt | FPred::Ole);
+        // the compare's operands swapped to match, LHS and RHS as they were
+        let mut p = pred;
+        let (mut pl, mut pr) = (l.clone(), r.clone());
+        if eqv(&tv, &pr) && eqv(&fv, &pl) {
+            core::mem::swap(&mut pl, &mut pr);
+            p = super::super::earlycse::fswapped(p);
+            ordered = !ordered;
+        }
+        if !(eqv(&tv, &pl) && eqv(&fv, &pr)) {
+            return None;
+        }
+        let max = match p {
+            FPred::Ugt | FPred::Uge | FPred::Ogt | FPred::Oge => true,
+            FPred::Ult | FPred::Ule | FPred::Olt | FPred::Ole => false,
+            _ => return None,
+        };
+        Some(FpPattern { l, r, max, ordered, cast })
+    }
+
+    /// `visitSelectInst`'s floating-point min / max ([`Combiner::fp_pattern`]) made of the
+    /// compare's operands when it is not already: the cast after the `select`, the compare as
+    /// `getMinMaxPred` has it.
+    fn fp_min_max(&mut self, i: InstId) -> Option<Act> {
+        let FpPattern { l, r, max, ordered, cast } = self.fp_pattern(i, true)?;
+        let ci = self.arg(i, 0).as_inst()?;
+        let Op::FCmp(_, fmf) = self.f.inst(ci).op else {
+            return None;
+        };
+        let (cl, cr) = (self.arg(ci, 0), self.arg(ci, 1));
+        // canonicalized already: no cast, the compare's operands the select's
+        if cast.is_none() && (eqv(&cl, &l) || eqv(&cl, &r)) && (eqv(&cr, &l) || eqv(&cr, &r)) {
+            return None;
+        }
+        let mp = match (max, ordered) {
+            (true, true) => FPred::Ogt,
+            (true, false) => FPred::Ugt,
+            (false, true) => FPred::Olt,
+            (false, false) => FPred::Ult,
+        };
+        self.at = i;
+        let ty = self.f.inst(i).ty.clone();
+        let lt = self.f.value_type(&l);
+        let cmp = self.build(Op::FCmp(mp, fmf), Type::I1, vec![l.clone(), r.clone()], "");
+        let name = self.f.inst(i).name.clone().unwrap_or_default();
+        let sel = self.build(Op::Select(Default::default()), lt, vec![cmp, l, r], &name);
+        let v = match cast {
+            Some(op) => self.build(Op::Cast(op, Flags::default()), ty, vec![sel], ""),
+            None => sel,
+        };
+        Some(self.replace(i, v))
+    }
+
     /// LLVM's `visitSelectInst`.
     pub(super) fn select(&mut self, i: InstId) -> Act {
         if let Some(v) = super::simplify(&self.query(i), i) {
             return self.replace(i, v);
+        }
+        if let Some(a) = self.fp_ordered(i) {
+            return a;
+        }
+        if let Some(a) = self.select_casts(i) {
+            return a;
+        }
+        if let Some(a) = self.fp_min_max(i) {
+            return a;
         }
         let (c, t, e) = (self.arg(i, 0), self.arg(i, 1), self.arg(i, 2));
         let ty = self.f.inst(i).ty.clone();

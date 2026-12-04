@@ -28,7 +28,7 @@ use super::simplify::{Query, RECURSION, removable, simplify};
 use super::{Context, FunctionPass};
 use crate::codegen::Layout;
 use crate::ir::{
-    BinOp, BlockId, CastOp, ConstKind, Constant, Flags, Function, IPred,
+    BinOp, BlockId, CastOp, ConstKind, Constant, FPred, FastMath, Flags, Function, IPred,
     Inst, InstId, Module, Op, Type, Value, sign_extend, truncate,
 };
 
@@ -662,6 +662,7 @@ impl<'f> Combiner<'f> {
         match self.f.inst(i).op.clone() {
             Op::Bin(op, flags) => self.binary(i, op, flags),
             Op::ICmp(..) => self.icmp(i),
+            Op::FCmp(pred, fmf) => self.fcmp(i, pred, fmf),
             Op::CondBr(..) => self.cond_br(i),
             Op::Cast(op @ (CastOp::ZExt | CastOp::SExt), flags) => self.ext(i, op, flags),
             Op::FNeg(fmf) => match simplify(&self.query(i), i) {
@@ -729,6 +730,71 @@ impl<'f> Combiner<'f> {
                 None => Act::Nothing,
             },
         }
+    }
+
+    /// LLVM's `visitFCmpInst`, the part of it there is: the operands the more complex first,
+    /// then the compare simplified.
+    fn fcmp(&mut self, i: InstId, pred: FPred, fmf: FastMath) -> Act {
+        let swap = self.complexity(&self.arg(i, 0)) < self.complexity(&self.arg(i, 1));
+        if swap {
+            let inst = self.f.inst_mut(i);
+            inst.args.swap(0, 1);
+            inst.op = Op::FCmp(super::earlycse::fswapped(pred), fmf);
+        }
+        if let Some(v) = simplify(&self.query(i), i) {
+            return self.replace(i, v);
+        }
+        let done = if swap { Act::Same } else { Act::Nothing };
+        // the compare of a min / max `select`: left as it is (but for a clamp the select's
+        // constant makes redundant)
+        if let [u] = self.users[i.0 as usize][..]
+            && matches!(self.f.inst(u).op, Op::Select(_))
+            && let Some(m) = self.fp_pattern(u, false)
+            && !self.redundant_clamp(m.max, &m.l, &m.r)
+        {
+            return done;
+        }
+        // fcmp X, -0.0: X, 0.0
+        let r = self.arg(i, 1);
+        if let Some(c) = r.as_const()
+            && fold::float(c).is_some_and(|x| x == 0.0 && x.is_sign_negative())
+            && let Some(z) = fold::make_float(&c.ty, 0.0)
+        {
+            self.replace_operand(i, 1, Value::Const(z));
+            return Act::Same;
+        }
+        done
+    }
+
+    /// LLVM's `isMinMaxCmpSelectEliminable`: whether a min / max of an integer converted
+    /// (`a`) and `b` is `a`, `b` the least integer of `a`'s type (of a max) or the greatest
+    /// (of a min).
+    fn redundant_clamp(&self, max: bool, a: &Value, b: &Value) -> bool {
+        let Some(v) = b.as_const().and_then(fold::float) else {
+            return false;
+        };
+        let Some(d) = a.as_inst() else {
+            return false;
+        };
+        let unsigned = match self.f.inst(d).op {
+            Op::Cast(CastOp::UIToFP, _) => true,
+            Op::Cast(CastOp::SIToFP, _) => false,
+            _ => return false,
+        };
+        let Type::Int(w) = self.f.value_type(&self.arg(d, 0)) else {
+            return false;
+        };
+        if w > 126 {
+            return false;
+        }
+        let bound: i128 = match (max, unsigned) {
+            (true, true) => 0,
+            (true, false) => -(1i128 << (w - 1)),
+            (false, true) => (1i128 << w) - 1,
+            (false, false) => (1i128 << (w - 1)) - 1,
+        };
+        // exactly that integer, not one rounded to it
+        v == bound as f64 && v as i128 == bound
     }
 
     fn query(&self, i: InstId) -> Query<'_> {
@@ -1978,6 +2044,15 @@ mod tests {
             "instcombine",
             include_str!("../../tests/opt/instcombine/fortify.ll"),
             include_str!("../../tests/opt/instcombine/fortify.expected.ll"),
+        );
+    }
+
+    #[test]
+    fn fp_min_max() {
+        check(
+            "instcombine",
+            include_str!("../../tests/opt/instcombine/fpminmax.ll"),
+            include_str!("../../tests/opt/instcombine/fpminmax.expected.ll"),
         );
     }
 

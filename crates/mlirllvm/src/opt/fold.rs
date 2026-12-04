@@ -22,7 +22,7 @@ pub fn int(c: &Constant) -> Option<(u32, u128)> {
 }
 
 /// A `float`'s or `double`'s value.
-fn float(c: &Constant) -> Option<f64> {
+pub(super) fn float(c: &Constant) -> Option<f64> {
     let bits = match &c.kind {
         ConstKind::Float(b) => *b,
         ConstKind::Zero => 0,
