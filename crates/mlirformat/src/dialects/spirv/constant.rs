@@ -1,9 +1,11 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use alloc::{format, string::String, vec};
+use crate::{AsmNamed, Operation, asm_int, prop};
 
 /// `spirv.Constant 1 : i32`, `spirv.Constant [..] : !spirv.array<..>`: the value, then the type
 /// where the value has none of its own or is an array or a struct
-#[mlir::op("spirv.Constant", custom, results(constant), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike), effects())]
+#[mlir::op("spirv.Constant", custom, asm_names = names, results(constant), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike), effects())]
 pub struct ConstantOp<'a> {
     pub value: Attribute<'a>,
     pub constant: crate::Type<'a>,
@@ -47,6 +49,42 @@ impl crate::op::Parse for ConstantOp<'_> {
         let op = ConstantOp { value, constant, attrs: Vec::new(), loc: p.opt_loc()? };
         Self::owned(op, p)
     }
+}
+
+/// MLIR's `spirv::ConstantOp::getAsmResultNames`: `%true` / `%false` for an i1, else `%cst`, an
+/// integer's value, `_<type>` for an integer or a float, `_vec_<n>x<element>` for a vector
+fn names(op: &Operation<'_>) -> AsmNamed {
+    let ty = op.ty.results.first();
+    let mut name = String::from("cst");
+    if let (Some(a @ (crate::Attribute::Int { .. } | crate::Attribute::Bool(_))), Some(crate::Type::Integer { signedness, width })) = (prop(op, "value"), ty) {
+        let v = match a {
+            crate::Attribute::Bool(b) => i128::from(*b),
+            _ => asm_int(a, *width).and_then(|s| s.parse::<i128>().ok()).unwrap_or_default(),
+        };
+        if *width == 1 {
+            return vec![Some(String::from(if v != 0 { "true" } else { "false" }))];
+        }
+        if *signedness == crate::Signedness::Unsigned && v < 0 {
+            name += &format!("{}", (v as u128) & (u128::MAX >> (128 - width.min(&128))));
+        } else {
+            name += &format!("{v}");
+        }
+    }
+    match ty {
+        Some(t @ (crate::Type::Integer { .. } | crate::Type::Float(_))) => name += &format!("_{t}"),
+        Some(crate::Type::Shaped(s)) if s.kind == crate::ir::ShapedKind::Vector => {
+            let n = match s.shape.as_deref() {
+                Some([crate::ir::Dim::Static(n) | crate::ir::Dim::Scalable(n), ..]) => *n,
+                _ => -1,
+            };
+            name += &format!("_vec_{n}");
+            if matches!(*s.elem, crate::Type::Integer { .. } | crate::Type::Float(_)) {
+                name += &format!("x{}", s.elem);
+            }
+        }
+        _ => {}
+    }
+    vec![Some(name)]
 }
 
 #[cfg(test)]
