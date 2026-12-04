@@ -44,5 +44,20 @@ define void @twice(i64 %n) {
   ret void
 }
 
+define void @save_not_sunk(i64 %n, i1 %c) {
+  %s = call ptr @llvm.stacksave.p0()
+  br i1 %c, label %t, label %e
+
+t:                                                ; preds = %0
+  %a = alloca i8, i64 %n, align 1
+  call void @use(ptr nonnull %a)
+  call void @llvm.stackrestore.p0(ptr %s)
+  call void @use(ptr null)
+  ret void
+
+e:                                                ; preds = %0
+  ret void
+}
+
 attributes #0 = { nocallback nofree nosync nounwind willreturn }
 attributes #1 = { nocallback nocreateundeforpoison nofree nosync nounwind speculatable willreturn memory(none) }

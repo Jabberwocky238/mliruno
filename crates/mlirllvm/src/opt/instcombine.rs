@@ -645,7 +645,9 @@ impl<'f> Combiner<'f> {
                 }
             }
             _ => {
-                if !removable(inst) {
+                // `llvm.stacksave` may go when unused, but it writes memory: it stays
+                let stacksave = matches!((&inst.op, inst.args.first()), (Op::Call(_), Some(Value::Const(Constant { kind: ConstKind::Global(n), .. }))) if n.starts_with("llvm.stacksave."));
+                if !removable(inst) || stacksave {
                     return false;
                 }
             }

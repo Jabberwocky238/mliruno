@@ -1,5 +1,6 @@
 ; An alloca of a constant count is one of an array; llvm.stackrestore with nothing to undo
-; goes, and its unused llvm.stacksave with it.
+; goes, and its unused llvm.stacksave with it. A llvm.stacksave used only in the next block
+; stays where it is: it writes memory.
 
 declare ptr @llvm.stacksave.p0()
 declare void @llvm.stackrestore.p0(ptr)
@@ -43,5 +44,20 @@ define void @twice(i64 %n) {
   call void @llvm.stackrestore.p0(ptr %s)
   call void @llvm.stackrestore.p0(ptr %s)
   call void @use(ptr null)
+  ret void
+}
+
+define void @save_not_sunk(i64 %n, i1 %c) {
+  %s = call ptr @llvm.stacksave.p0()
+  br i1 %c, label %t, label %e
+
+t:
+  %a = alloca i8, i64 %n, align 1
+  call void @use(ptr %a)
+  call void @llvm.stackrestore.p0(ptr %s)
+  call void @use(ptr null)
+  ret void
+
+e:
   ret void
 }
