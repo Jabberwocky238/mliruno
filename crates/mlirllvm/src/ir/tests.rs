@@ -28,8 +28,16 @@ fn named_entry_and_forward_reference() {
 
 #[test]
 fn module_header_types_globals() {
-    let src = "source_filename = \"t.c\"\ntarget datalayout = \"e-m:o-i64:64-i128:128-n32:64-S128-Fn32\"\ntarget triple = \"arm64-apple-macosx14.0.0\"\n\n%struct.S = type { i32, [4 x i8], ptr }\n%struct.O = type opaque\n\n@s = private unnamed_addr constant [6 x i8] c\"hello\\00\", align 1\n@g = dso_local global i32 -7, align 4\n@t = internal thread_local global %struct.S zeroinitializer, align 8\n@e = external global i64\n@p = global ptr getelementptr inbounds (i8, ptr @s, i64 2)\n\ndeclare i32 @printf(ptr noundef, ...)\n";
+    let src = "source_filename = \"t.c\"\ntarget datalayout = \"e-m:o-i64:64-i128:128-n32:64-S128-Fn32\"\ntarget triple = \"arm64-apple-macosx14.0.0\"\n\n%struct.S = type { i32, [4 x i8], ptr }\n%struct.O = type opaque\n\n@s = private unnamed_addr constant [6 x i8] c\"hello\\00\", align 1\n@g = dso_local global i32 -7, align 4\n@t = internal thread_local global %struct.S zeroinitializer, align 8\n@e = external global i64\n@p = global ptr getelementptr inbounds (i8, ptr @s, i64 2)\n@o = external global %struct.O\n\ndeclare i32 @printf(ptr noundef, ...)\n";
     assert_eq!(roundtrip(src), src);
+}
+
+#[test]
+fn named_types_as_used() {
+    // as LLVM's TypeFinder meets them (globals, then functions), and not those not used
+    let src = "%unused = type { i8 }\n%b = type { i32 }\n%a = type { %b, ptr }\n%c = type { i64 }\n\n@g = global %a zeroinitializer\n\ndefine void @f() {\n  %1 = alloca %c, align 8\n  ret void\n}\n";
+    let out = parse(src).unwrap().to_string();
+    assert!(out.starts_with("%a = type { %b, ptr }\n%b = type { i32 }\n%c = type { i64 }\n\n@g"), "{out}");
 }
 
 #[test]

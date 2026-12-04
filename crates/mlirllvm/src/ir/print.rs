@@ -1,7 +1,7 @@
 //! A [`Module`] written as LLVM IR text (LLVM's `AsmWriter`): unnamed values and blocks numbered
 //! in order, constants as LLVM writes them; no comments.
 
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt::{self, Write};
@@ -59,13 +59,15 @@ impl fmt::Display for Module {
         if head {
             writeln!(f)?;
         }
-        for (name, t) in &self.types {
+        let used = TypeFinder::run(self);
+        for &k in &used {
+            let (name, t) = &self.types[k];
             match t {
                 Some(t) => writeln!(f, "%{} = type {t}", quote_name(name))?,
                 None => writeln!(f, "%{} = type opaque", quote_name(name))?,
             }
         }
-        if !self.types.is_empty() {
+        if !used.is_empty() {
             writeln!(f)?;
         }
         for g in &self.globals {
@@ -81,6 +83,142 @@ impl fmt::Display for Module {
             write!(f, "{func}")?;
         }
         Ok(())
+    }
+}
+
+/// LLVM's `TypeFinder` (named types only): the module's named types its globals and functions
+/// use, in the order it meets them; only those are written, as LLVM's `AsmWriter` does.
+struct TypeFinder<'m> {
+    m: &'m Module,
+    seen: BTreeSet<Type>,
+    out: Vec<usize>,
+}
+
+impl<'m> TypeFinder<'m> {
+    fn run(m: &'m Module) -> Vec<usize> {
+        let mut tf = TypeFinder { m, seen: BTreeSet::new(), out: Vec::new() };
+        for g in &m.globals {
+            tf.ty(&g.ty);
+            if let Some(c) = &g.init {
+                tf.value(c);
+            }
+        }
+        for func in &m.functions {
+            tf.ty(&Type::Function(alloc::boxed::Box::new(func.ty())));
+            tf.attrs(&[], &func.ret_attrs);
+            for p in &func.params {
+                tf.attrs(&[], &p.attrs);
+            }
+            if let Some(c) = &func.personality {
+                tf.value(c);
+            }
+            for &b in &func.layout {
+                for &i in &func.block(b).insts {
+                    let inst = func.inst(i);
+                    tf.ty(&inst.ty);
+                    for a in &inst.args {
+                        if let Value::Const(c) = a {
+                            tf.value(c);
+                        }
+                    }
+                    match &inst.op {
+                        Op::Gep { elem, .. } | Op::Alloca { elem, .. } => tf.ty(elem),
+                        Op::Call(c) | Op::Invoke { call: c, .. } => {
+                            tf.attrs(&c.attrs.func, &c.attrs.ret);
+                            for p in &c.attrs.args {
+                                tf.attrs(&[], p);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        tf.out
+    }
+
+    /// `incorporateType`: the type and what it is made of, depth first.
+    fn ty(&mut self, t: &Type) {
+        if !self.seen.insert(t.clone()) {
+            return;
+        }
+        let mut work = alloc::vec![t.clone()];
+        while let Some(t) = work.pop() {
+            let subs: Vec<Type> = match &t {
+                Type::Named(n) => {
+                    let Some(k) = self.m.types.iter().position(|(x, _)| x == n) else { continue };
+                    self.out.push(k);
+                    match &self.m.types[k].1 {
+                        Some(Type::Struct { fields, .. }) => fields.clone(),
+                        Some(body) => alloc::vec![body.clone()],
+                        None => Vec::new(),
+                    }
+                }
+                Type::Struct { fields, .. } => fields.clone(),
+                Type::Array(_, e) => alloc::vec![(**e).clone()],
+                Type::Vector { elem, .. } => alloc::vec![(**elem).clone()],
+                Type::Function(ft) => core::iter::once(ft.ret.clone()).chain(ft.params.iter().cloned()).collect(),
+                _ => Vec::new(),
+            };
+            for s in subs.into_iter().rev() {
+                if self.seen.insert(s.clone()) {
+                    work.push(s);
+                }
+            }
+        }
+    }
+
+    /// `incorporateValue` of a constant: its type, and its operands'.
+    fn value(&mut self, c: &Constant) {
+        // (a constant met again adds no type: its types are seen)
+        if matches!(c.kind, ConstKind::Global(_)) {
+            return;
+        }
+        self.ty(&c.ty);
+        match &c.kind {
+            ConstKind::Aggregate(es) => es.iter().for_each(|e| self.value(e)),
+            ConstKind::Splat(e) => self.value(e),
+            ConstKind::Expr(e) => match &**e {
+                ConstExpr::Gep { elem, base, indices, .. } => {
+                    self.ty(elem);
+                    self.value(base);
+                    indices.iter().for_each(|i| self.value(i));
+                }
+                ConstExpr::Cast { v, .. } => self.value(v),
+                ConstExpr::Bin { a, b, .. } | ConstExpr::ICmp { a, b, .. } | ConstExpr::FCmp { a, b, .. } => {
+                    self.value(a);
+                    self.value(b);
+                }
+            },
+            _ => {}
+        }
+    }
+
+    /// `incorporateAttributes`: the types attributes take (`sret`, `byval`, and those written
+    /// as text: `elementtype`, `byref`, ...).
+    fn attrs(&mut self, func: &[String], a: &ParamAttrs) {
+        let named = |s: &str, tf: &mut Self| {
+            for (n, _) in &tf.m.types {
+                let pat = alloc::format!("%{}", quote_name(n));
+                if let Some(at) = s.find(&pat)
+                    && !s[at + pat.len()..].starts_with(|c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '$' | '-'))
+                {
+                    tf.ty(&Type::Named(n.clone()));
+                }
+            }
+        };
+        for w in func {
+            if w.contains('%') {
+                named(w, self);
+            }
+        }
+        for x in &a.0 {
+            match x {
+                Attr::SRet(t) | Attr::ByVal(t) => self.ty(t),
+                Attr::Other(w) if w.contains('%') => named(w, self),
+                _ => {}
+            }
+        }
     }
 }
 
