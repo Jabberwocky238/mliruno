@@ -420,6 +420,8 @@ impl<'p, 'd> Printer<'p, 'd> {
             for a in &mut own.attributes {
                 a.value = a.value.as_ref().map(canonical_attr);
             }
+            // the attributes as MLIR's DictionaryAttr keeps them: by name
+            own.attributes.sort_by(|a, b| a.name.cmp(&b.name));
             return self.op_body_as_read(&own);
         }
         self.op_body_as_read(op)
@@ -1050,7 +1052,12 @@ fn canonical_attr<'a>(a: &Attribute<'a>) -> Attribute<'a> {
                 })
                 .collect(),
         ),
-        Attribute::Dict(xs) => Attribute::Dict(xs.iter().map(|n| NamedAttr { name: n.name.clone(), value: n.value.as_ref().map(canonical_attr) }).collect()),
+        // a dictionary by name, as MLIR's DictionaryAttr keeps it
+        Attribute::Dict(xs) => {
+            let mut xs: Vec<NamedAttr<'a>> = xs.iter().map(|n| NamedAttr { name: n.name.clone(), value: n.value.as_ref().map(canonical_attr) }).collect();
+            xs.sort_by(|a, b| a.name.cmp(&b.name));
+            Attribute::Dict(xs)
+        }
         // MLIR keeps a map's expressions, not their text: dims and symbols renamed in order,
         // the expressions as its builder simplifies them
         Attribute::Str { lit, ty } => Attribute::Str { lit: Str::Owned(escaped(lit)), ty: ty.clone() },
