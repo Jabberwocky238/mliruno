@@ -2,14 +2,14 @@
 
 mod toy;
 
-use mlircontext::{Contains, Embed, OpSet, Type, New, SSA};
+use mlircontext::{Contains, Dialect, Embed, DialectSet, Type, New, SSA};
 use toy::*;
 
 #[test]
 fn a_set_is_three_words_at_most() {
     // a dialect's enum: its tag and a box; a set of dialects one tag more (user 2026-12-04)
     let word = core::mem::size_of::<usize>();
-    assert!(core::mem::size_of::<ToyOp<'_>>() <= 2 * word);
+    assert!(core::mem::size_of::<ToyDialect<'_>>() <= 2 * word);
     assert!(core::mem::size_of::<Small<'_>>() <= 3 * word);
     assert!(core::mem::size_of::<Mine<'_>>() <= 3 * word);
 }
@@ -32,23 +32,23 @@ fn contains_reaches_through_the_sets() {
     assert_eq!(Contains::<Const>::as_op(&m), Some(&Const { value: 3 }));
     assert_eq!(Contains::<Add>::as_op(&m), None);
     assert_eq!(Contains::<Mark>::as_op(&m), None);
-    assert!(matches!(&m, Mine::Toy(ToyOp::Const(_))));
+    assert!(matches!(&m, Mine::Toy(ToyDialect::Const(_))));
     let back: Const = Contains::<Const>::into_op(m).unwrap();
     assert_eq!(back.value, 3);
 
     let k: Mine<'_> = Mine::from_op(Mark { tag: 7 });
-    assert!(matches!(&k, Mine::Own(MineOp::Mark(_))));
+    assert!(matches!(&k, Mine::Own(MineDialect::Mark(_))));
     let k = Contains::<Noop>::into_op(k).unwrap_err();
     assert_eq!(Contains::<Mark>::into_op(k).unwrap().tag, 7);
 
     let mut n: Mine<'_> = Mine::from_op(Noop);
-    assert!(Embed::<OtherOp>::as_set(&n).is_some());
-    assert!(Embed::<ToyOp<'_>>::as_set(&n).is_none());
-    assert!(Embed::<OtherOp>::as_set_mut(&mut n).is_some());
+    assert!(Embed::<OtherDialect>::as_set(&n).is_some());
+    assert!(Embed::<ToyDialect<'_>>::as_set(&n).is_none());
+    assert!(Embed::<OtherDialect>::as_set_mut(&mut n).is_some());
 }
 
 /// A pass asks for the ops it uses; it runs on any set that has them
-fn fold_adds<'a, O: OpSet + Contains<Add> + Contains<Const>>(ssa: &mut SSA<'a, O>) -> usize {
+fn fold_adds<'a, O: DialectSet + Contains<Add> + Contains<Const>>(ssa: &mut SSA<'a, O>) -> usize {
     let mut folded = 0;
     let ops: Vec<_> = ssa.block_ops(ssa.top()).collect();
     for op in ops {
@@ -67,7 +67,7 @@ fn fold_adds<'a, O: OpSet + Contains<Add> + Contains<Const>>(ssa: &mut SSA<'a, O
     folded
 }
 
-fn adds<'a, O: OpSet + Contains<Add> + Contains<Const> + Contains<Ret>>(ssa: &mut SSA<'a, O>) {
+fn adds<'a, O: DialectSet + Contains<Add> + Contains<Const> + Contains<Ret>>(ssa: &mut SSA<'a, O>) {
     let top = ssa.top();
     let i32 = Type::int(32);
     let a = ssa.create(Const { value: 2 }, New::default().result(i32.clone()));
@@ -90,7 +90,7 @@ fn one_pass_on_every_set_that_has_its_ops() {
     let mut mine: SSA<'_, Mine<'_>> = SSA::new();
     adds(&mut mine);
     assert_eq!(fold_adds(&mut mine), 1);
-    let mut toy: SSA<'_, ToyOp<'_>> = SSA::new();
+    let mut toy: SSA<'_, ToyDialect<'_>> = SSA::new();
     adds(&mut toy);
     assert_eq!(fold_adds(&mut toy), 1);
     let consts: Vec<i64> = toy.block_ops(toy.top()).filter_map(|o| toy.get::<Const>(o).map(|c| c.value)).collect();
@@ -114,4 +114,14 @@ fn groups_are_checked() {
     ssa.set_operand_group(m, 0, &[v]);
     assert_eq!(ssa.operand_group(m, 0), &[v]);
     assert_eq!(ssa.uses(v).len(), 1);
+}
+
+#[test]
+fn a_dialect_knows_its_namespace() {
+    assert_eq!(ToyDialect::NAMESPACE, "toy");
+    assert_eq!(OtherDialect::NAMESPACE, "other");
+    assert!(mlircontext::__in_dialect("toy.add", "toy"));
+    assert!(!mlircontext::__in_dialect("toys.add", "toy"));
+    assert!(!mlircontext::__in_dialect("toy", "toy"));
+    assert!(!mlircontext::__in_dialect("other.noop", "toy"));
 }

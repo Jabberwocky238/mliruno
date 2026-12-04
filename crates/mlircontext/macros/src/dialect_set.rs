@@ -1,4 +1,4 @@
-//! `#[derive(OpSet)]`: an op set of dialects, a variant holding each dialect's op enum. One level
+//! `#[derive(DialectSet)]`: an op set of dialects, a variant holding each dialect's op enum. One level
 //! only: a set is never a variant of another set (upstream's dialects come into a user's set as
 //! variants of their own, by a convenience macro, not as a set of upstream's).
 
@@ -28,10 +28,10 @@ pub(crate) fn expand(item: Tokens) -> syn::Result<Tokens> {
         let vn = &v.ident;
         let inner = match &v.fields {
             Fields::Unnamed(f) if f.unnamed.len() == 1 => &f.unnamed[0].ty,
-            _ => return Err(syn::Error::new_spanned(v, "each variant holds one dialect's op enum: `Name(DialectOp)`")),
+            _ => return Err(syn::Error::new_spanned(v, "each variant holds one dialect's op enum: `Cf(CfDialect)`")),
         };
-        spec_arms.push(quote!(Self::#vn(s) => ::mlircontext::OpSet::spec(s),));
-        specs.push(quote!(out.extend(<#inner as ::mlircontext::OpSet>::specs());));
+        spec_arms.push(quote!(Self::#vn(s) => ::mlircontext::DialectSet::spec(s),));
+        specs.push(quote!(out.extend(<#inner as ::mlircontext::DialectSet>::specs());));
         embeds.push(quote! {
             #[allow(unreachable_patterns)]
             impl #ig ::mlircontext::Embed<#inner> for #name #tg #wc {
@@ -55,7 +55,7 @@ pub(crate) fn expand(item: Tokens) -> syn::Result<Tokens> {
         });
     }
     Ok(quote! {
-        impl #ig ::mlircontext::OpSet for #name #tg #wc {
+        impl #ig ::mlircontext::DialectSet for #name #tg #wc {
             #[inline]
             fn spec(&self) -> &'static ::mlircontext::OpSpec {
                 match self { #(#spec_arms)* }

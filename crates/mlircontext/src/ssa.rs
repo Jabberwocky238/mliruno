@@ -20,7 +20,7 @@ use core::sync::atomic::{AtomicU32, Ordering};
 
 use smallvec::SmallVec;
 
-use crate::{BlockId, Contains, Id, NamedAttr, OpId, OpSet, OpSpec, RegionId, Str, Type, ValueId};
+use crate::{BlockId, Contains, Id, NamedAttr, OpId, DialectSet, OpSpec, RegionId, Str, Type, ValueId};
 
 /// A few ids, inline
 pub type Ids<T> = SmallVec<[T; 2]>;
@@ -398,13 +398,13 @@ impl<O> fmt::Debug for SSA<'_, O> {
     }
 }
 
-impl<O: OpSet> Default for SSA<'_, O> {
+impl<O: DialectSet> Default for SSA<'_, O> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl<'a, O: OpSet> SSA<'a, O> {
+impl<'a, O: DialectSet> SSA<'a, O> {
     /// An empty IR: a top block with no op
     pub fn new() -> Self {
         Self::in_segment(Arc::new(AtomicU32::new(0)))
@@ -1515,7 +1515,7 @@ pub struct BlockOps<'s, 'a, O> {
     at: Option<OpId>,
 }
 
-impl<O: OpSet> Iterator for BlockOps<'_, '_, O> {
+impl<O: DialectSet> Iterator for BlockOps<'_, '_, O> {
     type Item = OpId;
 
     #[inline]
@@ -1532,7 +1532,7 @@ pub struct Preorder<'s, 'a, O> {
     stack: Vec<OpId>,
 }
 
-impl<O: OpSet> Iterator for Preorder<'_, '_, O> {
+impl<O: DialectSet> Iterator for Preorder<'_, '_, O> {
     type Item = OpId;
 
     fn next(&mut self) -> Option<OpId> {

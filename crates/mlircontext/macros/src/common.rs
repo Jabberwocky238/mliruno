@@ -2,7 +2,7 @@
 
 use syn::{GenericParam, Generics, Ident, Lifetime, Type};
 
-/// The one lifetime an op enum may take (`CfOp<'a>`), or none
+/// The one lifetime an op enum may take (`CfDialect<'a>`), or none
 pub(crate) fn lifetime_of(g: &Generics) -> syn::Result<Option<Lifetime>> {
     let mut lt = None;
     for p in &g.params {

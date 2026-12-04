@@ -23,7 +23,7 @@ operands, results, successors and regions (`Group::one`, `optional`, `variadic`)
 memory effects. The struct holds no operand, result, successor or region: those are in the `SSA`.
 
 ```rust
-use mlircontext::{ops, Group, Op, OpSet, OpSpec};
+use mlircontext::{dialect, Group, Op, DialectSet, OpSpec};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Const { pub value: i64 }
@@ -40,23 +40,23 @@ impl Op for Add {
         &OpSpec { operands: &[Group::one("lhs"), Group::one("rhs")], results: &[Group::one("result")], ..OpSpec::new("toy.add") };
 }
 
-/// A dialect's op enum: one boxed variant per op
-#[ops(Const, Add)]
-pub enum ToyOp {}
+/// A dialect, declared once: its op enum, one boxed variant per op
+#[dialect("toy", ops = [Const, Add])]
+pub enum ToyDialect {}
 
 /// An op set: an enum of dialects' op enums, one level
-#[derive(Debug, Clone, PartialEq, OpSet)]
+#[derive(Debug, Clone, PartialEq, DialectSet)]
 pub enum MyOps {
-    Toy(ToyOp),
+    Toy(ToyDialect),
 }
 ```
 
 | item | what it is |
 | --- | --- |
-| `#[ops(A, B<'a>, ..)]` | on an empty enum: a dialect's op enum, `A(Box<A>)`, .. ; `OpSet`, `Contains<A>` for each op, `Leaf` naming the enum as the op's dialect |
-| `#[derive(OpSet)]` | on an enum of dialects' op enums: `OpSet`, `Embed<D>` for each dialect, `Contains<T>` for every op of them |
-| `OpSet` | the spec of the op held, the specs of every op of the set |
-| `Contains<T>` | the set has op `T`: a pass that uses `T` asks for it (`O: OpSet + Contains<T>`) |
+| `#[dialect("ns", ops = [A, B<'a>, ..])]` | on an empty enum, the one place a dialect is declared: its op enum, `A(Box<A>)`, .. ; `Dialect` (its namespace), `DialectSet`, `Contains<A>` for each op, `Leaf` naming the enum as the op's dialect; an op not named `ns.<..>` does not compile |
+| `#[derive(DialectSet)]` | on an enum of dialects' op enums: `DialectSet`, `Embed<D>` for each dialect, `Contains<T>` for every op of them |
+| `DialectSet` | the spec of the op held, the specs of every op of the set |
+| `Contains<T>` | the set has op `T`: a pass that uses `T` asks for it (`O: DialectSet + Contains<T>`) |
 
 A set holds dialects only, never another set: upstream's dialects come into a user's set as
 variants of their own (written by a convenience macro of the crate that defines them).

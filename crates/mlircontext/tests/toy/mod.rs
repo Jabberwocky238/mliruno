@@ -5,7 +5,7 @@
 // each test file uses a part of it
 #![allow(dead_code)]
 
-use mlircontext::{ops, Group, Op, OpSet, OpSpec, Str, Traits, TraitSet};
+use mlircontext::{dialect, Group, Op, DialectSet, OpSpec, Str, Traits, TraitSet};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Const {
@@ -70,8 +70,8 @@ impl Op for Ret {
     const SPEC: &'static OpSpec = &OpSpec { operands: &[Group::variadic("values")], ..OpSpec::new("toy.ret") };
 }
 
-#[ops(Const, Add, Call<'a>, Func<'a>, Br, CondBr, Ret)]
-pub enum ToyOp<'a> {}
+#[dialect("toy", ops = [Const, Add, Call<'a>, Func<'a>, Br, CondBr, Ret])]
+pub enum ToyDialect<'a> {}
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Noop;
@@ -87,8 +87,8 @@ impl Op for Maybe {
     const SPEC: &'static OpSpec = &OpSpec { operands: &[Group::optional("x")], ..OpSpec::new("other.maybe") };
 }
 
-#[ops(Noop, Maybe)]
-pub enum OtherOp {}
+#[dialect("other", ops = [Noop, Maybe])]
+pub enum OtherDialect {}
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Mark {
@@ -99,20 +99,20 @@ impl Op for Mark {
     const SPEC: &'static OpSpec = &OpSpec { operands: &[Group::variadic("values")], ..OpSpec::new("mine.mark") };
 }
 
-#[ops(Mark)]
-pub enum MineOp {}
+#[dialect("mine", ops = [Mark])]
+pub enum MineDialect {}
 
 /// A user's set: two upstream dialects (a convenience macro writes these variants), and a
 /// dialect of its own
-#[derive(Debug, Clone, PartialEq, OpSet)]
+#[derive(Debug, Clone, PartialEq, DialectSet)]
 pub enum Mine<'a> {
-    Toy(ToyOp<'a>),
-    Other(OtherOp),
-    Own(MineOp),
+    Toy(ToyDialect<'a>),
+    Other(OtherDialect),
+    Own(MineDialect),
 }
 
 /// Another set, of fewer dialects
-#[derive(Debug, Clone, PartialEq, OpSet)]
+#[derive(Debug, Clone, PartialEq, DialectSet)]
 pub enum Small<'a> {
-    Toy(ToyOp<'a>),
+    Toy(ToyDialect<'a>),
 }
