@@ -764,6 +764,8 @@ pub(crate) struct Canon {
     used: BTreeSet<String>,
     /// The names in `used` in the order they came, to leave a region's behind
     taken: Vec<String>,
+    /// The op each value named so far is a result of, and its integer where it is a constant
+    defs: BTreeMap<ValueId, (String, Option<i64>)>,
 }
 
 impl Canon {
@@ -771,7 +773,7 @@ impl Canon {
     /// pushed first; each region numbered from the counters it was pushed with (the generic form
     /// prints unique ids: the counters go on), its names in a scope over its parent's
     fn new(src: &dyn Source, opt: &MlirOpt, generic: bool, ops: &[&Operation<'_>], implicit: bool) -> Self {
-        let mut c = Canon { values: BTreeMap::new(), groups: BTreeMap::new(), labels: BTreeMap::new(), preds: BTreeMap::new(), next_value: 0, next_arg: 0, next_conflict: 0, used: BTreeSet::new(), taken: Vec::new() };
+        let mut c = Canon { values: BTreeMap::new(), groups: BTreeMap::new(), labels: BTreeMap::new(), preds: BTreeMap::new(), next_value: 0, next_arg: 0, next_conflict: 0, used: BTreeSet::new(), taken: Vec::new(), defs: BTreeMap::new() };
         // (region, counters when pushed, the depth of its parent's scope); scopes: where each starts in `taken`
         let mut stack: Vec<(Vec<Operation<'_>>, Option<RegionId>, AsmNamed, (u32, u32, u32), usize)> = Vec::new();
         let mut scopes: Vec<usize> = vec![0];
@@ -875,7 +877,17 @@ impl Canon {
         if n == 0 {
             return;
         }
+        let value = match &op.properties {
+            Some(Attribute::Dict(ps)) => ps.iter().find(|a| a.name == "value").and_then(|a| a.value.as_ref()),
+            _ => None,
+        };
+        let constant = (op.name == "arith.constant").then(|| match value {
+            Some(Attribute::Int { lit, .. }) => lit.trim().parse::<i64>().ok(),
+            _ => None,
+        });
+        self.defs.insert(op.results[0], (String::from(&*op.name), constant.flatten()));
         let own = match opt.template(&op.name).filter(|_| !generic) {
+            Some(_) if op.name == "arith.muli" => self.vscale_name(op).map(|n| alloc::vec![Some(n)]).unwrap_or_default(),
             Some(t) => {
                 let spec = (t.spec)();
                 if spec.asm.name.is_none() && spec.asm.results.is_none() { ods_result_names(spec, op) } else { (t.result_names)(op) }
@@ -905,6 +917,19 @@ impl Canon {
             groups.push((head, (end - s) as u32));
         }
         self.groups.insert(op.results[0], groups);
+    }
+
+    /// `arith.muli`'s name for `c * vscale` of index (`c4_vscale`), as its `getAsmResultNames` gives
+    fn vscale_name(&self, op: &Operation<'_>) -> Option<String> {
+        if op.ty.results.first() != Some(&Type::Index) {
+            return None;
+        }
+        let [a, b] = op.operands.as_slice() else { return None };
+        let def = |v: &ValueId| self.defs.get(v);
+        let vscale = |v: &ValueId| def(v).is_some_and(|(n, _)| n == "vector.vscale");
+        let base = |v: &ValueId| def(v).and_then(|(_, c)| *c);
+        let c = if vscale(b) { base(a) } else { None }.or_else(|| if vscale(a) { base(b) } else { None })?;
+        Some(format!("c{c}_vscale"))
     }
 
     fn number(&mut self) -> String {
