@@ -19,6 +19,7 @@ mod known;
 mod instsimplify;
 mod licm;
 mod loops;
+mod loopsimplify;
 mod mem2reg;
 mod poison;
 mod range;

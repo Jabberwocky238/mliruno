@@ -9,8 +9,9 @@
 //! loop writes memory) and running it when the loop would not is harmless (it cannot be
 //! undefined: no division by what may be zero) or the loop surely runs it.
 //!
-//! Only loops already in `LoopSimplify` form (a preheader, one latch, exits only it leads to);
-//! not (yet): sinking into exits, promoting memory to registers, reassociation.
+//! Loops are first put in `LoopSimplify` form ([`super::loopsimplify`]); then only those it
+//! made so (a preheader, one latch, exits only it leads to) are looked at. Not (yet): sinking
+//! into exits, promoting memory to registers, reassociation.
 
 use alloc::vec;
 use alloc::vec::Vec;
@@ -36,13 +37,12 @@ pub fn run(f: &mut Function) -> bool {
     if f.is_declaration() {
         return false;
     }
-    let dt = DomTree::of(f);
-    let loops = Loops::of(f, &dt);
+    let (simplified, dt, loops) = super::loopsimplify::run(f);
     if loops.all.is_empty() {
-        return false;
+        return simplified;
     }
     let simple: Vec<bool> = (0..loops.all.len()).map(|k| loops.simple(f, &dt, k)).collect();
-    let mut changed = false;
+    let mut changed = simplified;
     // LCSSA, inner loops first
     for (k, _) in simple.iter().enumerate().filter(|s| *s.1) {
         changed |= lcssa(f, &dt, &loops, k);
@@ -245,5 +245,10 @@ mod tests {
     #[test]
     fn lcssa() {
         check("licm", include_str!("../../tests/opt/licm/lcssa.ll"), include_str!("../../tests/opt/licm/lcssa.expected.ll"));
+    }
+
+    #[test]
+    fn loop_simplify() {
+        check("licm", include_str!("../../tests/opt/licm/simplify.ll"), include_str!("../../tests/opt/licm/simplify.expected.ll"));
     }
 }
