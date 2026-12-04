@@ -3342,6 +3342,7 @@ fn llvm_compatible(text: &str, foreign: &[&str]) -> bool {
 /// The parameters of an LLVM type, its LLVM types bare (see [`canonical_llvm`])
 fn llvm_body(text: &str, foreign: &[&str]) -> String {
     const BUILTIN: [&str; 5] = ["vector", "tensor", "memref", "complex", "tuple"];
+    const LLVM_WORDS: [&str; 6] = ["array", "struct", "vec", "func", "ptr", "target"];
     let bytes = text.as_bytes();
     let mut out = String::new();
     let mut i = 0;
@@ -3404,6 +3405,11 @@ fn llvm_body(text: &str, foreign: &[&str]) -> String {
                 if BUILTIN.contains(&&text[i..open]) {
                     out.push_str(&text[i..end]);
                 } else {
+                    // a nested LLVM type that holds one LLVM has not: printed with its prefix
+                    // (MLIR's `dispatchPrint`)
+                    if LLVM_WORDS.contains(&&text[i..open]) && !out.ends_with("!llvm.") && !llvm_compatible(&text[open + 1..end - 1], foreign) {
+                        out.push_str("!llvm.");
+                    }
                     out.push_str(&text[i..=open]);
                     out.push_str(&llvm_body(&text[open + 1..end - 1], foreign));
                     out.push('>');
