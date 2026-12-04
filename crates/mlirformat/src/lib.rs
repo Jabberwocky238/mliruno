@@ -7,12 +7,11 @@ extern crate self as mlirformat;
 
 pub use ir::*;
 pub use op::*;
-// (phase 4 2c: gated, the interfaces still on dyn; to be static)
 #[macro_use]
 mod ir;
 mod op;
-#[cfg(any())]
 mod interfaces;
+pub use interfaces::*;
 mod dialects;
 
 

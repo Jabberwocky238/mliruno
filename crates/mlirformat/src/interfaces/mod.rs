@@ -7,7 +7,6 @@ use crate::*;
 use mlircontext::SSA;
 #[allow(unused_imports)]
 use alloc::{boxed::Box, collections::BTreeMap, string::String, sync::Arc, vec, vec::Vec};
-use core::marker::PhantomData;
 
 mod alignment_attr_op_interface;
 mod allocation_op_interface;
