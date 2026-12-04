@@ -67,7 +67,6 @@ pub struct CastAndCallOp<'a> {
     pub result: Type<'a>,
 }
 
-#[cfg(any())] // phase 4 2c: gated
 impl<'a> crate::VerifyOp<'a> for CastAndCallOp<'a> {
     fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
@@ -485,5 +484,3 @@ module attributes {transform.with_named_sequence} {
     }
 }
 
-// phase 4 2c: gated placeholder
-impl<'a> crate::VerifyOp<'a> for CastAndCallOp<'a> {}

@@ -32,7 +32,6 @@ impl<'a> crate::Print<'a> for AddressOfOp<'a> {
     }
 }
 
-#[cfg(any())] // phase 4 2c: gated
 impl<'a> Parse<'a> for AddressOfOp<'a> {
     fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let reference = p.value()?;
@@ -111,9 +110,3 @@ emitc.func @zero(%arg0: !emitc.ptr<i32>) attributes {specifiers = ["extern"]}
     }
 }
 
-// phase 4 2c: gated placeholder
-impl<'a> crate::Parse<'a> for AddressOfOp<'a> {
-    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
-        p.err("`AddressOfOp`: its custom form is not read yet (phase 4 2c)")
-    }
-}
