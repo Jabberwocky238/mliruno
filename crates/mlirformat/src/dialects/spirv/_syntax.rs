@@ -7,6 +7,7 @@ pub fn templates() -> Vec<Template> {
     alloc::vec![
         by_hand(spirv::ModuleOp::template(), parse_module, print_module),
         by_hand(spirv::FuncOp::template(), parse_func, print_func),
+        by_hand(spirv::GraphARMOp::template(), parse_graph, print_graph),
         by_hand(spirv::IAddCarryOp::template(), parse_extended::<0>, print_extended),
         by_hand(spirv::ISubBorrowOp::template(), parse_extended::<1>, print_extended),
         by_hand(spirv::SMulExtendedOp::template(), parse_extended::<2>, print_extended),
@@ -110,6 +111,16 @@ pub(super) fn parse_func<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
 pub(super) fn print_func(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
     let control = prop(op, "function_control")?.case_of("spirv.function_control")?;
     hand::print_func_as(op, p, None, &[], &["function_control"], &|p| write!(p, " \"{control}\""), false)
+}
+
+/// `spirv.ARM.Graph @g(%a: t) -> t [attributes {..}] { .. }`: a function's syntax, its type a
+/// graph type (MLIR's `GraphARMOp::parse` / `print`)
+pub(super) fn parse_graph<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
+    hand::parse_func_as(p, "spirv.ARM.Graph", None, &[], &mut |_| Ok(alloc::vec::Vec::new()), false)
+}
+
+pub(super) fn print_graph(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
+    hand::print_func_as(op, p, None, &[], &[], &|_| Ok(()), false)
 }
 
 /// The type of an attribute where it has one (`1 : i32`, `true`, `dense<..> : vector<..>`)
