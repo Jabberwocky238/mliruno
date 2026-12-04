@@ -20,7 +20,7 @@ import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from excluded import UNDEFINED_OPS
+from excluded import UNDEFINED_OPS, UPSTREAM
 
 ROOT = Path(__file__).resolve().parents[2]
 FMT = ROOT / "crates/mlirformat"
@@ -39,11 +39,33 @@ def run(args, text):
 UNDEFINED = re.compile(r"(?<![\w.])(?:" + "|".join(map(re.escape, sorted(UNDEFINED_OPS))) + r")(?![\w.])")
 
 
+def defined_ops():
+    """The op names mlirformat's dialects declare (`#[mlir::op("..")]`): of an upstream namespace,
+    the ops MLIR 23.1.5 defines (a dialect that calls allowUnknownOperations, as shape, has mlir-opt
+    read others too)"""
+    out = set()
+    for f in (FMT / "src/dialects").rglob("*.rs"):
+        out.update(re.findall(r'#\[mlir::op\(\s*"([^"]+)"', f.read_text()))
+    return out
+
+
+DEFINED = defined_ops()
+# where an op starts (a line's start or after its results' `=`): `"ns.x"(` or `ns.x`, not an
+# attribute entry (`ns.x = ..`, `ns.x,`) or a quoted callee (`llvm.call_intrinsic "llvm.x"(..)`)
+OP_AT = re.compile(r'(?:^[ \t]*|=[ \t]*)"?([A-Za-z_]\w*\.[\w$.]*\w)(?:"\(|(?![\w$."])(?![ \t]*[=,}:]))', re.M)
+
+
+def undefined(text):
+    """The ops of an upstream dialect's namespace in `text` that the dialect does not define"""
+    names = set(OP_AT.findall(text))
+    return {n for n in names if n.split(".")[0] in UPSTREAM and n not in DEFINED} | set(UNDEFINED.findall(text))
+
+
 def sound(text, custom=None):
     """`text` can be a generated case: it holds no op the upstream dialects do not define (mliruno
     never reads one), and mlir-opt reads `custom`, its default form of `text`, back to itself (a
     form it does not is garbage or undefined behaviour, as `at(%a, _, _, ..)` read past a segment)"""
-    if UNDEFINED.search(text):
+    if undefined(text):
         return False
     if custom is None:
         return True

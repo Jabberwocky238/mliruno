@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Drops the generated cases (`*_cover_<n>`) whose expectation cannot be met (op_cases.sound):
+"""Drops the generated cases (`*_cover_<n>`) whose expectation cannot be met (op_cases.sound), and
+those of the same input as an earlier case of their file:
 
 - an input holding an op the upstream dialects do not define (`shape.unknown_shape`): mliruno never
   reads one;
@@ -21,7 +22,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from op_cases import FMT, sound  # noqa: E402
+from op_cases import FMT, lit, sound  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 BUSY = set(subprocess.run(["git", "diff", "--name-only"], capture_output=True, text=True, cwd=ROOT).stdout.split())
@@ -78,9 +79,18 @@ def main():
     opts = ap.parse_args()
     files = [f for f in sorted((FMT / "src/dialects").rglob("*.rs"))
              if str(f.relative_to(ROOT)) not in BUSY and (not opts.dialect or f.parent.name in opts.dialect)]
-    found = [(f, c) for f in files for c in cases(f.read_text())]
+    found, again = [], []
+    for f in files:
+        text = f.read_text()
+        for c in cases(text):
+            # an earlier case (generated or not) of the same input
+            if 0 <= text.find(f"input: {lit(c[4]['input'])},") < c[0]:
+                again.append((f, c))
+            else:
+                found.append((f, c))
     with ThreadPoolExecutor(opts.jobs) as pool:
-        bad = [fc for fc, u in zip(found, pool.map(lambda fc: unsound(fc[1]), found)) if u]
+        bad = again + [fc for fc, u in zip(found, pool.map(lambda fc: unsound(fc[1]), found)) if u]
+    found += again
     by_file = {}
     for f, c in bad:
         by_file.setdefault(f, []).append(c)
@@ -91,7 +101,7 @@ def main():
             for start, end, *_ in sorted(cs, reverse=True):
                 text = text[:start] + text[end:]
             f.write_text(text)
-    print(f"{len(bad)} of {len(found)} generated cases unsound")
+    print(f"{len(bad)} of {len(found)} generated cases unsound or repeated")
 
 
 if __name__ == "__main__":

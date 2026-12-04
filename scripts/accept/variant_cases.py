@@ -214,6 +214,8 @@ def insert(text, cases, base):
     lines = []
     n = 0
     for case in cases:
+        if f"input: {lit(case[1] if case[0] == 'reject_verify' else case[0])}," in text:
+            continue  # a case of the same input is there already
         while f"{base}_cover_{n}" in taken:
             n += 1
         name = f"{base}_cover_{n}"
