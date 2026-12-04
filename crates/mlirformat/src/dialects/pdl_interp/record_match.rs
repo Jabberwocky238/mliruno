@@ -99,5 +99,50 @@ mod cases {
 
 "#,
         }
+        accept record_match_variant4_hand_cover_0 {
+            input: r#"module @matcher {
+  pdl_interp.func @matcher(%root: !pdl.operation) {
+    pdl_interp.record_match @rewriters::@success(%root : !pdl.operation) : benefit(1), generatedOps(["foo.op"]), loc([%root]), root("foo.op") -> ^end
+  ^end:
+    pdl_interp.finalize
+  }
+  module @rewriters {
+    pdl_interp.func @success(%root: !pdl.operation) {
+      pdl_interp.finalize
+    }
+  }
+}
+"#,
+            custom: r#"module @matcher {
+  pdl_interp.func @matcher(%arg0: !pdl.operation) {
+    pdl_interp.record_match @rewriters::@success(%arg0 : !pdl.operation) : benefit(1), generatedOps(["foo.op"]), loc([%arg0]), root("foo.op") -> ^bb1
+  ^bb1:  // pred: ^bb0
+    pdl_interp.finalize
+  }
+  module @rewriters {
+    pdl_interp.func @success(%arg0: !pdl.operation) {
+      pdl_interp.finalize
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() <{sym_name = "matcher"}> ({
+  "pdl_interp.func"() <{function_type = (!pdl.operation) -> (), sym_name = "matcher"}> ({
+  ^bb0(%arg1: !pdl.operation):
+    "pdl_interp.record_match"(%arg1, %arg1)[^bb1] <{benefit = 1 : i16, generatedOps = ["foo.op"], operandSegmentSizes = array<i32: 1, 1>, rewriter = @rewriters::@success, rootKind = "foo.op"}> : (!pdl.operation, !pdl.operation) -> ()
+  ^bb1:  // pred: ^bb0
+    "pdl_interp.finalize"() : () -> ()
+  }) : () -> ()
+  "builtin.module"() <{sym_name = "rewriters"}> ({
+    "pdl_interp.func"() <{function_type = (!pdl.operation) -> (), sym_name = "success"}> ({
+    ^bb0(%arg0: !pdl.operation):
+      "pdl_interp.finalize"() : () -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

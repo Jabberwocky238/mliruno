@@ -281,5 +281,29 @@ mod cases {
 
 "#,
         }
+        accept sparse_wmma_variant4_hand_cover_0 {
+            input: r#"func.func @f(%a: vector<4xf16>, %b: vector<8xf16>, %c: vector<4xf32>, %idx: vector<4xi8>) -> vector<4xf32> {
+  %0 = amdgpu.sparse_wmma 16x16x32 %a * %b + %c sparse(%idx : vector<4xi8>) {wave64} : vector<4xf16>, vector<8xf16>, vector<4xf32>
+  return %0 : vector<4xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: vector<4xf16>, %arg1: vector<8xf16>, %arg2: vector<4xf32>, %arg3: vector<4xi8>) -> vector<4xf32> {
+    %0 = amdgpu.sparse_wmma 16x16x32 %arg0 * %arg1 + %arg2 sparse(%arg3 : vector<4xi8>) {wave64} : vector<4xf16>, vector<8xf16>, vector<4xf32>
+    return %0 : vector<4xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<4xf16>, vector<8xf16>, vector<4xf32>, vector<4xi8>) -> vector<4xf32>, sym_name = "f"}> ({
+  ^bb0(%arg0: vector<4xf16>, %arg1: vector<8xf16>, %arg2: vector<4xf32>, %arg3: vector<4xi8>):
+    %0 = "amdgpu.sparse_wmma"(%arg0, %arg1, %arg2, %arg3) <{k = 32 : i32, m = 16 : i32, n = 16 : i32, wave64}> : (vector<4xf16>, vector<8xf16>, vector<4xf32>, vector<4xi8>) -> vector<4xf32>
+    "func.return"(%0) : (vector<4xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

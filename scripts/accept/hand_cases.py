@@ -265,6 +265,19 @@ VARIANTS3 = {
     'tosa.cond_if': 'func.func @f(%c: tensor<i1>) {\n  "tosa.cond_if"(%c) ({\n    "tosa.yield"() : () -> ()\n  }, {\n    "tosa.yield"() : () -> ()\n  }) : (tensor<i1>) -> ()\n  return\n}\n',
     'tosa.while_loop': 'func.func @f() {\n  "tosa.while_loop"() ({\n  ^bb0:\n    %c = "tosa.const"() <{values = dense<false> : tensor<i1>}> : () -> tensor<i1>\n    "tosa.yield"(%c) : (tensor<i1>) -> ()\n  }, {\n    "tosa.yield"() : () -> ()\n  }) : () -> ()\n  return\n}\n',
 }
+# a fifth case of an op, by what the checklist still misses: `<op>_variant4_hand`
+OMP_ITERATED = "  %it = omp.iterator(%iv: index) = (%lb to %ub step %step) {\n    omp.yield(%p : !llvm.ptr)\n  } -> !omp.iterated<!llvm.ptr>\n"
+OMP_DATA_DEPEND = "func.func @f(%lb: index, %ub: index, %step: index, %p: !llvm.ptr) {{\n" + OMP_ITERATED.replace("{", "{{").replace("}", "}}") + "  %m = omp.map.info var_ptr(%p : !llvm.ptr, i32) map_clauses({}) capture(ByRef) -> !llvm.ptr\n  {} depend(taskdependin -> %it : !omp.iterated<!llvm.ptr>) map_entries(%m : !llvm.ptr)\n  return\n}}\n"
+VARIANTS4 = {
+ "amdgpu.sparse_wmma": "func.func @f(%a: vector<4xf16>, %b: vector<8xf16>, %c: vector<4xf32>, %idx: vector<4xi8>) -> vector<4xf32> {\n  %0 = amdgpu.sparse_wmma 16x16x32 %a * %b + %c sparse(%idx : vector<4xi8>) {wave64} : vector<4xf16>, vector<8xf16>, vector<4xf32>\n  return %0 : vector<4xf32>\n}\n",
+ "nvvm.tcgen05.mma": "llvm.func @f(%d: !llvm.ptr<6>, %a: !llvm.ptr<6>, %b: i64, %idesc: i32, %en: i1) {\n  nvvm.tcgen05.mma %d, %a, %b, %idesc, %en {kind = #nvvm.tcgen05_mma_kind<f16>, ctaGroup = #nvvm.cta_group<cta_1>, aShift} : (!llvm.ptr<6>, !llvm.ptr<6>, i64, i32, i1)\n  llvm.return\n}\n",
+ "omp.taskloop.context": "func.func @f(%lb: index, %ub: index, %step: index, %g: i64) {\n  omp.taskloop.context grainsize(strict, %g: i64) {\n    omp.taskloop.wrapper {\n      omp.loop_nest (%iv) : index = (%lb) to (%ub) step (%step) {\n        omp.yield\n      }\n    }\n    omp.terminator\n  } {omp.combined}\n  return\n}\n",
+ "omp.teams": "llvm.func @f(%n: i32) {\n  omp.teams dyn_groupprivate(%n : i32) {\n    omp.terminator\n  }\n  llvm.return\n}\n",
+ "omp.target_enter_data": OMP_DATA_DEPEND.format("to", "omp.target_enter_data"),
+ "omp.target_exit_data": OMP_DATA_DEPEND.format("from", "omp.target_exit_data"),
+ "omp.target_update": OMP_DATA_DEPEND.format("to", "omp.target_update"),
+ "pdl_interp.record_match": "module @matcher {\n  pdl_interp.func @matcher(%root: !pdl.operation) {\n    pdl_interp.record_match @rewriters::@success(%root : !pdl.operation) : benefit(1), generatedOps([\"foo.op\"]), loc([%root]), root(\"foo.op\") -> ^end\n  ^end:\n    pdl_interp.finalize\n  }\n  module @rewriters {\n    pdl_interp.func @success(%root: !pdl.operation) {\n      pdl_interp.finalize\n    }\n  }\n}\n",
+}
 
 def op_files():
     out = {}
@@ -285,7 +298,7 @@ def main():
     opts = ap.parse_args()
     files = op_files()
     wrote, refused = 0, {}
-    for name, text, suffix in [(n, x, "") for n, x in INPUTS.items()] + [(n, x, "_variant") for n, x in VARIANTS.items()] + [(n, x, "_variant2") for n, x in VARIANTS2.items()] + [(n, x, "_variant3") for n, x in VARIANTS3.items()]:
+    for name, text, suffix in [(n, x, "") for n, x in INPUTS.items()] + [(n, x, "_variant") for n, x in VARIANTS.items()] + [(n, x, "_variant2") for n, x in VARIANTS2.items()] + [(n, x, "_variant3") for n, x in VARIANTS3.items()] + [(n, x, "_variant4") for n, x in VARIANTS4.items()]:
         if name not in files or (opts.only and name not in opts.only):
             continue
         rc, custom, err = run([], text)

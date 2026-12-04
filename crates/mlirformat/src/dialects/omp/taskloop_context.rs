@@ -1478,5 +1478,51 @@ llvm.func @_QPtest() {
 
 "#,
         }
+        accept taskloop_context_variant4_hand_cover_0 {
+            input: r#"func.func @f(%lb: index, %ub: index, %step: index, %g: i64) {
+  omp.taskloop.context grainsize(strict, %g: i64) {
+    omp.taskloop.wrapper {
+      omp.loop_nest (%iv) : index = (%lb) to (%ub) step (%step) {
+        omp.yield
+      }
+    }
+    omp.terminator
+  } {omp.combined}
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: index, %arg1: index, %arg2: index, %arg3: i64) {
+    omp.taskloop.context grainsize(strict, %arg3: i64) {
+      omp.taskloop.wrapper {
+        omp.loop_nest (%arg4) : index = (%arg0) to (%arg1) step (%arg2) {
+          omp.yield
+        }
+      }
+      omp.terminator
+    } {omp.combined}
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index, index, index, i64) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: index, %arg1: index, %arg2: index, %arg3: i64):
+    "omp.taskloop.context"(%arg3) <{grainsize_mod = #omp<grainsizetype strict>, operandSegmentSizes = array<i32: 0, 0, 0, 1, 0, 0, 0, 0, 0, 0>}> ({
+      "omp.taskloop.wrapper"() ({
+        "omp.loop_nest"(%arg0, %arg1, %arg2) ({
+        ^bb0(%arg4: index):
+          "omp.yield"() : () -> ()
+        }) : (index, index, index) -> ()
+      }) : () -> ()
+      "omp.terminator"() : () -> ()
+    }) {omp.combined} : (i64) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

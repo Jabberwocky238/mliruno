@@ -761,5 +761,35 @@ llvm.func @simple_teams_only_reduction_() attributes {fir.internal_name = "_QPsi
 
 "#,
         }
+        accept teams_variant4_hand_cover_0 {
+            input: r#"llvm.func @f(%n: i32) {
+  omp.teams dyn_groupprivate(%n : i32) {
+    omp.terminator
+  }
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @f(%arg0: i32) {
+    omp.teams dyn_groupprivate(%arg0 : i32) {
+      omp.terminator
+    }
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (i32)>, linkage = #llvm.linkage<external>, sym_name = "f", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: i32):
+    "omp.teams"(%arg0) <{operandSegmentSizes = array<i32: 0, 0, 1, 0, 0, 0, 0, 0, 0>}> ({
+      "omp.terminator"() : () -> ()
+    }) : (i32) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

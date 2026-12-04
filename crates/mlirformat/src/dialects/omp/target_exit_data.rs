@@ -385,5 +385,42 @@ mod tests {
 
 "#,
         }
+        accept target_exit_data_variant4_hand_cover_0 {
+            input: r#"func.func @f(%lb: index, %ub: index, %step: index, %p: !llvm.ptr) {
+  %it = omp.iterator(%iv: index) = (%lb to %ub step %step) {
+    omp.yield(%p : !llvm.ptr)
+  } -> !omp.iterated<!llvm.ptr>
+  %m = omp.map.info var_ptr(%p : !llvm.ptr, i32) map_clauses(from) capture(ByRef) -> !llvm.ptr
+  omp.target_exit_data depend(taskdependin -> %it : !omp.iterated<!llvm.ptr>) map_entries(%m : !llvm.ptr)
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: index, %arg1: index, %arg2: index, %arg3: !llvm.ptr) {
+    %0 = omp.iterator(%arg4: index) = (%arg0 to %arg1 step %arg2) {
+      omp.yield(%arg3 : !llvm.ptr)
+    } -> !omp.iterated<!llvm.ptr>
+    %1 = omp.map.info var_ptr(%arg3 : !llvm.ptr, i32) map_clauses(from) capture(ByRef) -> !llvm.ptr
+    omp.target_exit_data depend(taskdependin -> %0 : !omp.iterated<!llvm.ptr>) map_entries(%1 : !llvm.ptr)
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index, index, index, !llvm.ptr) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: index, %arg1: index, %arg2: index, %arg3: !llvm.ptr):
+    %0 = "omp.iterator"(%arg0, %arg1, %arg2) <{operandSegmentSizes = array<i32: 1, 1, 1>}> ({
+    ^bb0(%arg4: index):
+      "omp.yield"(%arg3) : (!llvm.ptr) -> ()
+    }) : (index, index, index) -> !omp.iterated<!llvm.ptr>
+    %1 = "omp.map.info"(%arg3) <{map_capture_type = #omp<variable_capture_kind(ByRef)>, map_type = #omp<clause_map_flags from>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, partial_map = false, var_ptr_type = i32}> : (!llvm.ptr) -> !llvm.ptr
+    "omp.target_exit_data"(%0, %1) <{depend_iterated_kinds = [#omp<clause_task_depend(taskdependin)>], depend_kinds = [], operandSegmentSizes = array<i32: 0, 1, 0, 0, 1, 0>}> : (!omp.iterated<!llvm.ptr>, !llvm.ptr) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }
