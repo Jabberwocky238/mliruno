@@ -21,7 +21,7 @@ smallvec = { version = "1.15", default-features = false, features = ["union", "c
 # `Executor`: `MlirOpt::parse_in` reads a big module's ops on it (`ThreadMulti` with `std`).
 moremath = { version = "=0.2.3", default-features = false, features = ["alloc"] }
 # The IR's data and values (ids, strings, types, attributes, affine maps, numbers): SPEC phase 4.
-mlircontext = { version = "=0.1.4", default-features = false }
+mlircontext = { version = "=0.1.6", default-features = false }
 
 [features]
 default = ["std", "all-dialects"]
