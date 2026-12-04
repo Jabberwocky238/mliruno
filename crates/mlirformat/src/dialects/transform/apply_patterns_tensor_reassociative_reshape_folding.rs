@@ -8,3 +8,34 @@ use super::*;
 #[mlir::op("transform.apply_patterns.tensor.reassociative_reshape_folding", format = "attr-dict")]
 pub struct ApplyReassociativeReshapeFoldingPatternsOp<'a> {
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept apply_patterns_tensor_reassociative_reshape_folding_written {
+            input: r#"func.func @f() {
+  "transform.apply_patterns.tensor.reassociative_reshape_folding"() : () -> ()
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f() {
+    transform.apply_patterns.tensor.reassociative_reshape_folding
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "f"}> ({
+    "transform.apply_patterns.tensor.reassociative_reshape_folding"() : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

@@ -23,3 +23,34 @@ use super::*;
 #[mlir::op("rocdl.asyncmark", format = "attr-dict")]
 pub struct AsyncmarkOp<'a> {
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept asyncmark_written {
+            input: r#"func.func @f() {
+  "rocdl.asyncmark"() : () -> ()
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f() {
+    rocdl.asyncmark
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "f"}> ({
+    "rocdl.asyncmark"() : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

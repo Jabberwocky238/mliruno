@@ -21,3 +21,35 @@ pub struct DsAtomicAsyncBarrierArriveOp<'a> {
     #[dtype(is = "!llvm.ptr<3>", strip = "llvm.ptr")]
     pub barrier_ptr_ty: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept ds_atomic_async_barrier_arrive_b64_written {
+            input: r#"func.func @f(%a0: !llvm.ptr<3>) {
+  "rocdl.ds.atomic.async.barrier.arrive.b64"(%a0) : (!llvm.ptr<3>) -> ()
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: !llvm.ptr<3>) {
+    rocdl.ds.atomic.async.barrier.arrive.b64 %arg0 : !llvm.ptr<3>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!llvm.ptr<3>) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !llvm.ptr<3>):
+    "rocdl.ds.atomic.async.barrier.arrive.b64"(%arg0) : (!llvm.ptr<3>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

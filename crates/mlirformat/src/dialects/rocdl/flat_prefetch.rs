@@ -22,3 +22,35 @@ pub struct FlatPrefetchOp<'a> {
     #[dtype(is = "!llvm.ptr", strip = "llvm.ptr")]
     pub ptr_ty: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept flat_prefetch_written {
+            input: r#"func.func @f(%a0: !llvm.ptr) {
+  "rocdl.flat.prefetch"(%a0) : (!llvm.ptr) -> ()
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: !llvm.ptr) {
+    rocdl.flat.prefetch %arg0, 0 : !llvm.ptr
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!llvm.ptr) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !llvm.ptr):
+    "rocdl.flat.prefetch"(%arg0) <{cachePolicy = 0 : i32}> : (!llvm.ptr) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

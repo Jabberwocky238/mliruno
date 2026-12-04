@@ -18,3 +18,35 @@ pub struct ROCDLSqrt<'a> {
     pub arg_ty: Type<'a>,
     pub res: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept sqrt_written {
+            input: r#"func.func @f(%a0: f32) {
+  %r = "rocdl.sqrt"(%a0) : (f32) -> f32
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: f32) {
+    %0 = rocdl.sqrt %arg0 f32 -> f32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: f32):
+    %0 = "rocdl.sqrt"(%arg0) : (f32) -> f32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

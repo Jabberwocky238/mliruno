@@ -22,3 +22,35 @@ pub struct CvtPkRtz<'a> {
     pub src_b_ty: Type<'a>,
     pub res: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept cvt_pkrtz_written {
+            input: r#"func.func @f(%a0: f32, %a1: f32) {
+  %r = "rocdl.cvt.pkrtz"(%a0, %a1) : (f32, f32) -> f32
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: f32, %arg1: f32) {
+    %0 = rocdl.cvt.pkrtz %arg0, %arg1 : f32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32, f32) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: f32, %arg1: f32):
+    %0 = "rocdl.cvt.pkrtz"(%arg0, %arg1) : (f32, f32) -> f32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

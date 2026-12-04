@@ -34,3 +34,35 @@ pub struct DsLoadTr16_B128<'a> {
     pub ptr_ty: Type<'a>,
     pub res: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept ds_load_tr16_b128_written {
+            input: r#"func.func @f(%a0: !llvm.ptr<3>) {
+  %r = "rocdl.ds.load.tr16.b128"(%a0) : (!llvm.ptr<3>) -> !llvm.ptr<3>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: !llvm.ptr<3>) {
+    %0 = rocdl.ds.load.tr16.b128 %arg0 : !llvm.ptr<3> -> !llvm.ptr<3>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!llvm.ptr<3>) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !llvm.ptr<3>):
+    %0 = "rocdl.ds.load.tr16.b128"(%arg0) : (!llvm.ptr<3>) -> !llvm.ptr<3>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

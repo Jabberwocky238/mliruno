@@ -9,3 +9,34 @@ use super::*;
 #[mlir::op("transform.apply_patterns.memref.fold_memref_alias_ops", format = "attr-dict")]
 pub struct ApplyFoldMemrefAliasOpsPatternsOp<'a> {
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept apply_patterns_memref_fold_memref_alias_ops_written {
+            input: r#"func.func @f() {
+  "transform.apply_patterns.memref.fold_memref_alias_ops"() : () -> ()
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f() {
+    transform.apply_patterns.memref.fold_memref_alias_ops
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "f"}> ({
+    "transform.apply_patterns.memref.fold_memref_alias_ops"() : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

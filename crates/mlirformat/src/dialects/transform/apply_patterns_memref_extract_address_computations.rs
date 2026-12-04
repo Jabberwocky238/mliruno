@@ -19,3 +19,34 @@ use super::*;
 #[mlir::op("transform.apply_patterns.memref.extract_address_computations", format = "attr-dict")]
 pub struct ApplyExtractAddressComputationsPatternsOp<'a> {
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept apply_patterns_memref_extract_address_computations_written {
+            input: r#"func.func @f() {
+  "transform.apply_patterns.memref.extract_address_computations"() : () -> ()
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f() {
+    transform.apply_patterns.memref.extract_address_computations
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "f"}> ({
+    "transform.apply_patterns.memref.extract_address_computations"() : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

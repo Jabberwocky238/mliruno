@@ -19,3 +19,35 @@ pub struct WakeupBarrierOp<'a> {
     #[dtype(is = "!llvm.ptr<3>", strip = "llvm.ptr")]
     pub ptr_ty: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept s_wakeup_barrier_written {
+            input: r#"func.func @f(%a0: !llvm.ptr<3>) {
+  "rocdl.s.wakeup.barrier"(%a0) : (!llvm.ptr<3>) -> ()
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: !llvm.ptr<3>) {
+    rocdl.s.wakeup.barrier %arg0 : !llvm.ptr<3>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!llvm.ptr<3>) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !llvm.ptr<3>):
+    "rocdl.s.wakeup.barrier"(%arg0) : (!llvm.ptr<3>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

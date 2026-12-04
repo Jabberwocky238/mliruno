@@ -22,3 +22,35 @@ pub struct GLSAbsOp<'a> {
     pub operand: ValueId,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept gl_sabs_written {
+            input: r#"func.func @f(%a0: i32) {
+  %r = "spirv.GL.SAbs"(%a0) : (i32) -> i32
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: i32) {
+    %0 = spirv.GL.SAbs %arg0 : i32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: i32):
+    %0 = "spirv.GL.SAbs"(%arg0) : (i32) -> i32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

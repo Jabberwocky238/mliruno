@@ -8,3 +8,35 @@ pub struct CoroSaveOp<'a> {
     pub handle_ty: Type<'a>,
     pub res: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept intr_coro_save_written {
+            input: r#"func.func @f(%a0: !llvm.ptr) {
+  %r = "llvm.intr.coro.save"(%a0) : (!llvm.ptr) -> !llvm.ptr
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: !llvm.ptr) {
+    %0 = llvm.intr.coro.save %arg0 : (!llvm.ptr) -> !llvm.ptr
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!llvm.ptr) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !llvm.ptr):
+    %0 = "llvm.intr.coro.save"(%arg0) : (!llvm.ptr) -> !llvm.ptr
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

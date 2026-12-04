@@ -8,3 +8,34 @@ use super::*;
 #[mlir::op("nvvm.fence.mbarrier.init", format = "attr-dict")]
 pub struct FenceMbarrierInitOp<'a> {
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept fence_mbarrier_init_written {
+            input: r#"func.func @f() {
+  "nvvm.fence.mbarrier.init"() : () -> ()
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f() {
+    nvvm.fence.mbarrier.init
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "f"}> ({
+    "nvvm.fence.mbarrier.init"() : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

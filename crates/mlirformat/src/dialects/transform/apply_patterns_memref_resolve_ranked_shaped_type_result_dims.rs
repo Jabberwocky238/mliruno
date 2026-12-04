@@ -8,3 +8,34 @@ use super::*;
 #[mlir::op("transform.apply_patterns.memref.resolve_ranked_shaped_type_result_dims", format = "attr-dict")]
 pub struct ApplyResolveRankedShapedTypeResultDimsPatternsOp<'a> {
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept apply_patterns_memref_resolve_ranked_shaped_type_result_dims_written {
+            input: r#"func.func @f() {
+  "transform.apply_patterns.memref.resolve_ranked_shaped_type_result_dims"() : () -> ()
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f() {
+    transform.apply_patterns.memref.resolve_ranked_shaped_type_result_dims
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "f"}> ({
+    "transform.apply_patterns.memref.resolve_ranked_shaped_type_result_dims"() : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

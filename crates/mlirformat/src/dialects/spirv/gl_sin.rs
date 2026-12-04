@@ -23,3 +23,35 @@ pub struct GLSinOp<'a> {
     pub operand: ValueId,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept gl_sin_written {
+            input: r#"func.func @f(%a0: f32) {
+  %r = "spirv.GL.Sin"(%a0) : (f32) -> f32
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: f32) {
+    %0 = spirv.GL.Sin %arg0 : f32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: f32):
+    %0 = "spirv.GL.Sin"(%arg0) : (f32) -> f32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

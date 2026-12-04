@@ -10,3 +10,35 @@ pub struct vector_reduce_smax<'a> {
     pub in_ty: Type<'a>,
     pub res: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept intr_vector_reduce_smax_written {
+            input: r#"func.func @f(%a0: vector<4xi32>) {
+  %r = "llvm.intr.vector.reduce.smax"(%a0) : (vector<4xi32>) -> vector<4xi32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: vector<4xi32>) {
+    %0 = "llvm.intr.vector.reduce.smax"(%arg0) : (vector<4xi32>) -> vector<4xi32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<4xi32>) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: vector<4xi32>):
+    %0 = "llvm.intr.vector.reduce.smax"(%arg0) : (vector<4xi32>) -> vector<4xi32>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

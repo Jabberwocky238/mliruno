@@ -23,3 +23,35 @@ pub struct CLPowOp<'a> {
     pub rhs: ValueId,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept cl_pow_written {
+            input: r#"func.func @f(%a0: f32, %a1: f32) {
+  %r = "spirv.CL.pow"(%a0, %a1) : (f32, f32) -> f32
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: f32, %arg1: f32) {
+    %0 = spirv.CL.pow %arg0, %arg1 : f32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32, f32) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: f32, %arg1: f32):
+    %0 = "spirv.CL.pow"(%arg0, %arg1) : (f32, f32) -> f32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

@@ -28,3 +28,34 @@ use super::*;
 #[mlir::op("transform.apply_patterns.gpu.eliminate_barriers", format = "attr-dict")]
 pub struct EliminateBarriersOp<'a> {
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept apply_patterns_gpu_eliminate_barriers_written {
+            input: r#"func.func @f() {
+  "transform.apply_patterns.gpu.eliminate_barriers"() : () -> ()
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f() {
+    transform.apply_patterns.gpu.eliminate_barriers
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "f"}> ({
+    "transform.apply_patterns.gpu.eliminate_barriers"() : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

@@ -15,3 +15,34 @@ use super::*;
 #[mlir::op("rocdl.s.barrier", format = "attr-dict")]
 pub struct SBarrierOp<'a> {
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept s_barrier_written {
+            input: r#"func.func @f() {
+  "rocdl.s.barrier"() : () -> ()
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f() {
+    rocdl.s.barrier
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "f"}> ({
+    "rocdl.s.barrier"() : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

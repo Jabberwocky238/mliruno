@@ -14,3 +14,34 @@ use super::*;
 pub struct ClusterArriveOp<'a> {
     pub aligned: bool,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept cluster_arrive_written {
+            input: r#"func.func @f() {
+  "nvvm.cluster.arrive"() : () -> ()
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f() {
+    nvvm.cluster.arrive
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "f"}> ({
+    "nvvm.cluster.arrive"() : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

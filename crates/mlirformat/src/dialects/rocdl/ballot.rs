@@ -19,3 +19,35 @@ pub struct BallotOp<'a> {
     pub pred_ty: Type<'a>,
     pub res: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept ballot_written {
+            input: r#"func.func @f(%a0: i1) {
+  %r = "rocdl.ballot"(%a0) : (i1) -> i1
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: i1) {
+    %0 = rocdl.ballot %arg0 : i1
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i1) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: i1):
+    %0 = "rocdl.ballot"(%arg0) : (i1) -> i1
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

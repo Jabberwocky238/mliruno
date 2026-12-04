@@ -7,3 +7,35 @@ pub struct CtPopOp<'a> {
     pub in_: ValueId,
     pub res: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept intr_ctpop_written {
+            input: r#"func.func @f(%a0: i32) {
+  %r = "llvm.intr.ctpop"(%a0) : (i32) -> i32
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: i32) {
+    %0 = llvm.intr.ctpop(%arg0) : (i32) -> i32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: i32):
+    %0 = "llvm.intr.ctpop"(%arg0) : (i32) -> i32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

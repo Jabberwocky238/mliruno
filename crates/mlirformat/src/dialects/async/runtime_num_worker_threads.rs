@@ -10,3 +10,34 @@ pub struct RuntimeNumWorkerThreadsOp<'a> {
     #[dtype(is = index)]
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept runtime_num_worker_threads_written {
+            input: r#"func.func @f() {
+  %r = "async.runtime.num_worker_threads"() : () -> index
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f() {
+    %0 = async.runtime.num_worker_threads : index
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "f"}> ({
+    %0 = "async.runtime.num_worker_threads"() : () -> index
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

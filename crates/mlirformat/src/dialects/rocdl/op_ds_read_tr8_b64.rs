@@ -12,3 +12,35 @@ pub struct ds_read_tr8_b64<'a> {
     pub ptr_ty: Type<'a>,
     pub res: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept ds_read_tr8_b64_written {
+            input: r#"func.func @f(%a0: !llvm.ptr<3>) {
+  %r = "rocdl.ds.read.tr8.b64"(%a0) : (!llvm.ptr<3>) -> !llvm.ptr<3>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: !llvm.ptr<3>) {
+    %0 = rocdl.ds.read.tr8.b64 %arg0 : <3> -> !llvm.ptr<3>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!llvm.ptr<3>) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !llvm.ptr<3>):
+    %0 = "rocdl.ds.read.tr8.b64"(%arg0) : (!llvm.ptr<3>) -> !llvm.ptr<3>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

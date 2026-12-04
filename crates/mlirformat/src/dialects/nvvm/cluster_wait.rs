@@ -12,3 +12,34 @@ use super::*;
 pub struct ClusterWaitOp<'a> {
     pub aligned: bool,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept cluster_wait_written {
+            input: r#"func.func @f() {
+  "nvvm.cluster.wait"() : () -> ()
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f() {
+    nvvm.cluster.wait
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "f"}> ({
+    "nvvm.cluster.wait"() : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

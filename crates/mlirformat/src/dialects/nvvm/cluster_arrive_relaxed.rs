@@ -17,3 +17,34 @@ use super::*;
 pub struct ClusterArriveRelaxedOp<'a> {
     pub aligned: bool,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept cluster_arrive_relaxed_written {
+            input: r#"func.func @f() {
+  "nvvm.cluster.arrive.relaxed"() : () -> ()
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f() {
+    nvvm.cluster.arrive.relaxed
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "f"}> ({
+    "nvvm.cluster.arrive.relaxed"() : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

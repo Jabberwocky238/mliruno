@@ -19,3 +19,34 @@ pub struct WaveId<'a> {
     pub range: Option<Attribute<'a>>,
     pub res: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept wave_id_written {
+            input: r#"func.func @f() {
+  %r = "rocdl.wave.id"() : () -> i32
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f() {
+    %0 = rocdl.wave.id : i32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "f"}> ({
+    %0 = "rocdl.wave.id"() : () -> i32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

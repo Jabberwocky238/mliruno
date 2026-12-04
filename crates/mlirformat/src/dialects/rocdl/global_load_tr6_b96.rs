@@ -34,3 +34,35 @@ pub struct GlobalLoadTr6_B96<'a> {
     pub ptr_ty: Type<'a>,
     pub res: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept global_load_tr6_b96_written {
+            input: r#"func.func @f(%a0: !llvm.ptr<1>) {
+  %r = "rocdl.global.load.tr6.b96"(%a0) : (!llvm.ptr<1>) -> !llvm.ptr<1>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: !llvm.ptr<1>) {
+    %0 = rocdl.global.load.tr6.b96 %arg0 : !llvm.ptr<1> -> !llvm.ptr<1>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!llvm.ptr<1>) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !llvm.ptr<1>):
+    %0 = "rocdl.global.load.tr6.b96"(%arg0) : (!llvm.ptr<1>) -> !llvm.ptr<1>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

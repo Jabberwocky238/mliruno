@@ -25,3 +25,35 @@ pub struct wmma_bf16_16x16x16_bf16<'a> {
     pub c_ty: Type<'a>,
     pub res: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept wmma_bf16_16x16x16_bf16_written {
+            input: r#"func.func @f(%a0: i32, %a1: i32, %a2: i32) {
+  %r = "rocdl.wmma.bf16.16x16x16.bf16"(%a0, %a1, %a2) : (i32, i32, i32) -> i32
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: i32, %arg1: i32, %arg2: i32) {
+    %0 = rocdl.wmma.bf16.16x16x16.bf16 %arg0, %arg1, %arg2 : (i32, i32, i32) -> i32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32, i32, i32) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: i32, %arg1: i32, %arg2: i32):
+    %0 = "rocdl.wmma.bf16.16x16x16.bf16"(%arg0, %arg1, %arg2) <{opsel = false}> : (i32, i32, i32) -> i32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

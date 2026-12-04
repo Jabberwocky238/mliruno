@@ -8,3 +8,34 @@ use super::*;
 #[mlir::op("transform.apply_patterns.tensor.merge_consecutive_insert_extract_slice", format = "attr-dict")]
 pub struct ApplyMergeConsecutiveInsertExtractSlicePatternsOp<'a> {
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept apply_patterns_tensor_merge_consecutive_insert_extract_slice_written {
+            input: r#"func.func @f() {
+  "transform.apply_patterns.tensor.merge_consecutive_insert_extract_slice"() : () -> ()
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f() {
+    transform.apply_patterns.tensor.merge_consecutive_insert_extract_slice
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "f"}> ({
+    "transform.apply_patterns.tensor.merge_consecutive_insert_extract_slice"() : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

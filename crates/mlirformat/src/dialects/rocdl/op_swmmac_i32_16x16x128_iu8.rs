@@ -28,3 +28,35 @@ pub struct swmmac_i32_16x16x128_iu8<'a> {
     pub index_ty: Type<'a>,
     pub res: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept swmmac_i32_16x16x128_iu8_written {
+            input: r#"func.func @f(%a0: i32, %a1: i32, %a2: i32, %a3: i32) {
+  %r = "rocdl.swmmac.i32.16x16x128.iu8"(%a0, %a1, %a2, %a3) : (i32, i32, i32, i32) -> i32
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: i32, %arg1: i32, %arg2: i32, %arg3: i32) {
+    %0 = rocdl.swmmac.i32.16x16x128.iu8 %arg0, %arg1, %arg2, %arg3 : (i32, i32, i32, i32) -> i32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32, i32, i32, i32) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: i32, %arg1: i32, %arg2: i32, %arg3: i32):
+    %0 = "rocdl.swmmac.i32.16x16x128.iu8"(%arg0, %arg1, %arg2, %arg3) <{clamp = false, reuseA = false, reuseB = false, signA = false, signB = false}> : (i32, i32, i32, i32) -> i32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

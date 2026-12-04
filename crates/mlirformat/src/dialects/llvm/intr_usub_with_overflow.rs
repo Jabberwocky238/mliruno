@@ -13,3 +13,35 @@ pub struct USubWithOverflowOp<'a> {
     pub operand1_ty: Type<'a>,
     pub res: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept intr_usub_with_overflow_written {
+            input: r#"func.func @f(%a0: i32, %a1: i32) {
+  %r = "llvm.intr.usub.with.overflow"(%a0, %a1) : (i32, i32) -> i32
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: i32, %arg1: i32) {
+    %0 = "llvm.intr.usub.with.overflow"(%arg0, %arg1) : (i32, i32) -> i32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32, i32) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: i32, %arg1: i32):
+    %0 = "llvm.intr.usub.with.overflow"(%arg0, %arg1) : (i32, i32) -> i32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

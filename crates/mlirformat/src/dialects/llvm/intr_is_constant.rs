@@ -11,3 +11,35 @@ pub struct IsConstantOp<'a> {
     #[dtype(is = i1)]
     pub res: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept intr_is_constant_written {
+            input: r#"func.func @f(%a0: i1) {
+  %r = "llvm.intr.is.constant"(%a0) : (i1) -> i1
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: i1) {
+    %0 = "llvm.intr.is.constant"(%arg0) : (i1) -> i1
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i1) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: i1):
+    %0 = "llvm.intr.is.constant"(%arg0) : (i1) -> i1
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}
