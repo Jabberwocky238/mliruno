@@ -275,32 +275,54 @@ impl Fixtures {
         }
     }
 
-    #[cfg(any())] // phase 4: gated (old IR: Operation/Ir/MlirOpt), to port onto the SSA
-    pub fn check_dialect(opt: &MlirOpt, ns: &str) {
-        let verdicts = Self::map(|path, at, parent, visible, custom, aliases| {
-            (at.op.name.split_once('.').map(|(n, _)| n) == Some(ns)).then(|| (path.file_name().unwrap().to_string_lossy().into_owned(), Self::judge(opt, at, parent, visible, custom, aliases)))
-        });
-        let mut tally: BTreeMap<&str, usize> = BTreeMap::new();
-        let mut failures = Vec::new();
-        for (file, v) in &verdicts {
-            let kind = match v {
-                Verdict::Unknown => "unknown",
-                Verdict::Generic => "generic",
-                Verdict::Matched => "matched",
-                Verdict::Reparsed => "reparsed",
-                Verdict::Mismatch(text) => {
-                    failures.push(format!("{file}: not mlir-opt's: {text}"));
-                    "mismatch"
+    /// Where chunk `k` of a reference file starts: its `// -----` split, the separator line's own
+    /// `\n` left off
+    pub fn outputs(text: &str) -> Vec<&str> {
+        text.split("// -----").enumerate().map(|(k, s)| if k == 0 { s } else { s.strip_prefix('\n').unwrap_or(s) }).collect()
+    }
+
+    /// `tests/fixtures/rejected/<file>.txt`: the chunks `mlir-opt` rejects (to parse or to verify)
+    pub fn rejected(file: &str) -> BTreeSet<usize> {
+        let path = Self::dir().join("rejected").join(Path::new(file).with_extension("txt"));
+        let Ok(text) = fs::read_to_string(path) else { return BTreeSet::new() };
+        text.lines().filter_map(|l| l.split('\t').next()?.parse().ok()).collect()
+    }
+
+    /// The upstream chunks with an op of dialect `ns` (in their generic form, `"ns.`): read with
+    /// every upstream dialect and printed, each is `mlir-opt`'s custom form, byte for byte (P1-5,
+    /// dialect by dialect)
+    pub fn check_dialect(ns: &str) {
+        let excluded = Self::excluded();
+        let needle = format!("\"{ns}.");
+        let (mut compared, mut failures) = (0, Vec::new());
+        for path in Self::sample(&Self::at("upstream")) {
+            let file = path.file_name().unwrap().to_string_lossy().into_owned();
+            let Ok(generic) = fs::read_to_string(Self::at("generic").join(&file)) else { continue };
+            let generic = Self::outputs(&generic);
+            let custom = fs::read_to_string(Self::dir().join("custom").join(&file)).unwrap();
+            let custom = Self::outputs(&custom);
+            let (skip, rejected) = (excluded.get(&format!("upstream/{file}")), Self::rejected(&file));
+            let src = fs::read_to_string(&path).unwrap();
+            for (k, chunk) in src.split("// -----").enumerate() {
+                if !generic.get(k).is_some_and(|g| g.contains(&needle)) || rejected.contains(&k) || skip.is_some_and(|s| s.contains(&k)) {
+                    continue;
                 }
-                Verdict::Broken(why) => {
-                    failures.push(format!("{file}: {why}"));
-                    "broken"
+                compared += 1;
+                let got = mlirformat::parse::<Upstream<'_>>(chunk.trim_start_matches('-')).map_err(|e| format!("parse: {e}")).and_then(|(ssa, aliases)| {
+                    mlirformat::print(&ssa, &aliases, false).map(|t| t + "\n").map_err(|_| "the printer failed".to_string())
+                });
+                match got {
+                    Ok(got) if got == custom[k] => {}
+                    Ok(got) => {
+                        let at = got.lines().zip(custom[k].lines()).position(|(a, b)| a != b).unwrap_or(0);
+                        failures.push(format!("{file}#{k}: line {}: got `{}` / want `{}`", at + 1, got.lines().nth(at).unwrap_or("<end>").trim(), custom[k].lines().nth(at).unwrap_or("<end>").trim()));
+                    }
+                    Err(e) => failures.push(format!("{file}#{k}: {}", e.lines().next().unwrap_or(""))),
                 }
-            };
-            *tally.entry(kind).or_default() += 1;
+            }
         }
-        println!("{ns}: {} ops {tally:?}", verdicts.len());
-        assert!(failures.is_empty(), "{} failures:\n{}", failures.len(), failures.join("\n"));
+        println!("{ns}: {}/{compared} chunks", compared - failures.len());
+        assert!(failures.is_empty(), "{ns}: {} of {compared} failed:\n{}", failures.len(), failures.join("\n"));
     }
 
     #[cfg(any())] // phase 4: gated (old IR: Operation/Ir/MlirOpt), to port onto the SSA

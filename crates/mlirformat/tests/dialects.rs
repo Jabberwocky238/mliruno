@@ -1,64 +1,156 @@
+//! Each dialect's chunks of the upstream corpus: read with every upstream dialect and printed, they
+//! are `mlir-opt`'s custom form (P1-5, dialect by dialect)
+
 mod common;
 
 use common::Fixtures;
-use mlirformat::affine::{Apply, For, If, Load, Max, Min, Parallel, Store};
-use mlirformat::gpu::{Func as GpuFunc, LaunchFunc};
-use mlirformat::linalg::{Generic as LinalgGeneric, Yield as LinalgYield};
-use mlirformat::scf::{For as ScfFor, If as ScfIf, While as ScfWhile};
-use mlirformat::vector::Shuffle as VectorShuffle;
-use mlirformat::MlirOpt;
 
-macro_rules! dialects {
-    ($($test:ident: $ns:literal => $dialect:expr),* $(,)?) => {$(
-        #[test]
-        fn $test() {
-            // the dialect judged, among every other: an op of one not loaded reads as an error
-            let mut opt = MlirOpt::upstream();
-            if !opt.knows_dialect($ns) {
-                opt.load($dialect);
-            }
-            opt.inject(Apply::template()).inject(Min::template()).inject(Max::template()).inject(Load::template()).inject(Store::template()).inject(For::template()).inject(If::template()).inject(Parallel::template()).inject(ScfFor::template()).inject(ScfIf::template()).inject(ScfWhile::template()).inject(VectorShuffle::template()).inject(GpuFunc::template()).inject(LaunchFunc::template());
-            if $ns == "llvm" {
-                for t in mlirformat::llvm::LlvmHand::templates() {
-                    opt.inject(t);
-                }
-            }
-            if $ns == "linalg" {
-                opt.load(mlirformat::arith::ArithDialect).load(mlirformat::math::MathDialect).load(mlirformat::complex::ComplexDialect);
-                opt.inject(LinalgGeneric::template()).inject(LinalgYield::template());
-                for t in mlirformat::linalg::named_templates().into_iter().chain(mlirformat::linalg::contraction_templates()).chain(mlirformat::linalg::dst_templates()) {
-                    opt.inject(t);
-                }
-            }
-            Fixtures::check_dialect(&opt, $ns);
-        }
-    )*};
+#[cfg(feature = "dialect.affine")]
+#[test]
+fn affine() {
+    Fixtures::check_dialect("affine");
 }
 
-dialects! {
-    affine: "affine" => mlirformat::affine::AffineDialect,
-    amdgpu: "amdgpu" => mlirformat::amdgpu::AmdgpuDialect,
-    arm_neon: "arm_neon" => mlirformat::arm_neon::ArmNeonDialect,
-    arm_sme: "arm_sme" => mlirformat::arm_sme::ArmSmeDialect,
-    arm_sve: "arm_sve" => mlirformat::arm_sve::ArmSveDialect,
-    r#async: "async" => mlirformat::r#async::AsyncDialect,
-    bufferization: "bufferization" => mlirformat::bufferization::BufferizationDialect,
-    emitc: "emitc" => mlirformat::emitc::EmitcDialect,
-    gpu: "gpu" => mlirformat::gpu::GpuDialect,
-    linalg: "linalg" => mlirformat::linalg::LinalgDialect,
-    llvm: "llvm" => mlirformat::llvm::LlvmDialect,
-    memref: "memref" => mlirformat::memref::MemrefDialect,
-    nvgpu: "nvgpu" => mlirformat::nvgpu::NvgpuDialect,
-    nvvm: "nvvm" => mlirformat::nvvm::NvvmDialect,
-    rocdl: "rocdl" => mlirformat::rocdl::RocdlDialect,
-    pdl: "pdl" => mlirformat::pdl::PdlDialect,
-    scf: "scf" => mlirformat::scf::ScfDialect,
-    shape: "shape" => mlirformat::shape::ShapeDialect,
-    spirv: "spirv" => mlirformat::spirv::SpirvDialect,
-    tensor: "tensor" => mlirformat::tensor::TensorDialect,
-    tosa: "tosa" => mlirformat::tosa::TosaDialect,
-    vector: "vector" => mlirformat::vector::VectorDialect,
-    x86: "x86" => mlirformat::x86::X86Dialect,
-    xegpu: "xegpu" => mlirformat::xegpu::XegpuDialect,
-    xevm: "xevm" => mlirformat::xevm::XevmDialect,
+#[cfg(feature = "dialect.amdgpu")]
+#[test]
+fn amdgpu() {
+    Fixtures::check_dialect("amdgpu");
+}
+
+#[cfg(feature = "dialect.arm_neon")]
+#[test]
+fn arm_neon() {
+    Fixtures::check_dialect("arm_neon");
+}
+
+#[cfg(feature = "dialect.arm_sme")]
+#[test]
+fn arm_sme() {
+    Fixtures::check_dialect("arm_sme");
+}
+
+#[cfg(feature = "dialect.arm_sve")]
+#[test]
+fn arm_sve() {
+    Fixtures::check_dialect("arm_sve");
+}
+
+#[cfg(feature = "dialect.async")]
+#[test]
+fn r#async() {
+    Fixtures::check_dialect("async");
+}
+
+#[cfg(feature = "dialect.bufferization")]
+#[test]
+fn bufferization() {
+    Fixtures::check_dialect("bufferization");
+}
+
+#[cfg(feature = "dialect.emitc")]
+#[test]
+fn emitc() {
+    Fixtures::check_dialect("emitc");
+}
+
+#[cfg(feature = "dialect.gpu")]
+#[test]
+fn gpu() {
+    Fixtures::check_dialect("gpu");
+}
+
+#[cfg(feature = "dialect.linalg")]
+#[test]
+fn linalg() {
+    Fixtures::check_dialect("linalg");
+}
+
+#[cfg(feature = "dialect.llvm")]
+#[test]
+fn llvm() {
+    Fixtures::check_dialect("llvm");
+}
+
+#[cfg(feature = "dialect.memref")]
+#[test]
+fn memref() {
+    Fixtures::check_dialect("memref");
+}
+
+#[cfg(feature = "dialect.nvgpu")]
+#[test]
+fn nvgpu() {
+    Fixtures::check_dialect("nvgpu");
+}
+
+#[cfg(feature = "dialect.nvvm")]
+#[test]
+fn nvvm() {
+    Fixtures::check_dialect("nvvm");
+}
+
+#[cfg(feature = "dialect.rocdl")]
+#[test]
+fn rocdl() {
+    Fixtures::check_dialect("rocdl");
+}
+
+#[cfg(feature = "dialect.pdl")]
+#[test]
+fn pdl() {
+    Fixtures::check_dialect("pdl");
+}
+
+#[cfg(feature = "dialect.scf")]
+#[test]
+fn scf() {
+    Fixtures::check_dialect("scf");
+}
+
+#[cfg(feature = "dialect.shape")]
+#[test]
+fn shape() {
+    Fixtures::check_dialect("shape");
+}
+
+#[cfg(feature = "dialect.spirv")]
+#[test]
+fn spirv() {
+    Fixtures::check_dialect("spirv");
+}
+
+#[cfg(feature = "dialect.tensor")]
+#[test]
+fn tensor() {
+    Fixtures::check_dialect("tensor");
+}
+
+#[cfg(feature = "dialect.tosa")]
+#[test]
+fn tosa() {
+    Fixtures::check_dialect("tosa");
+}
+
+#[cfg(feature = "dialect.vector")]
+#[test]
+fn vector() {
+    Fixtures::check_dialect("vector");
+}
+
+#[cfg(feature = "dialect.x86")]
+#[test]
+fn x86() {
+    Fixtures::check_dialect("x86");
+}
+
+#[cfg(feature = "dialect.xegpu")]
+#[test]
+fn xegpu() {
+    Fixtures::check_dialect("xegpu");
+}
+
+#[cfg(feature = "dialect.xevm")]
+#[test]
+fn xevm() {
+    Fixtures::check_dialect("xevm");
 }
