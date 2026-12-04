@@ -1,13 +1,21 @@
-//! mlirpass's side of MLIR 23.1.5's `ptr` dialect: which of its ops fold, the canonicalization
-//! patterns of its ops, how it makes constants. None is ported yet (the old code waits in
-//! `src/legacy/`).
+//! mlirpass's side of MLIR 23.1.5's `ptr` dialect: the folds of its ops (one file each, sharing
+//! `_fold.rs`); no canonicalization patterns, no constants made
 
-use mlircontext::Registry;
+use mlircontext::Contains;
+use mlirformat::ptr::{ConstantOp, FromPtrOp, PtrAddOp, ToPtrOp};
 
 use crate::rewrite::{DialectRewrites, NoConstants};
 
-impl<'a, O: Registry> DialectRewrites<'a, O> for mlirformat::ptr::PtrDialect<'a> {
-    type Folds = ();
+mod _fold;
+mod constant;
+mod from_ptr;
+mod ptr_add;
+mod to_ptr;
+
+use _fold::PtrRegistry;
+
+impl<'a, O: PtrRegistry<'a> + Contains<PtrAddOp<'a>>> DialectRewrites<'a, O> for mlirformat::ptr::PtrDialect<'a> {
+    type Folds = (ConstantOp<'a>, (FromPtrOp<'a>, (ToPtrOp<'a>, (PtrAddOp<'a>, ()))));
     type Canonicalizations = ();
     type Constants = NoConstants;
 }
