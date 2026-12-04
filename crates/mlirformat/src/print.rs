@@ -1089,7 +1089,7 @@ const ALIASED: &[(&str, &str, bool)] = &[("affine_map<", "map", false), ("affine
 /// written by it, the definitions first (by depth, types first, then by name, then as first met;
 /// the second `map` is `map1`)
 fn realias(text: &str, read: &[(String, String)], visits: Option<&str>) -> String {
-    let body = canonical_llvm(&canonical_affine(&expand(text, read, 0)));
+    let body = canonical_quant(&canonical_llvm(&canonical_affine(&expand(text, read, 0))));
     // where they are first met: in the order MLIR's alias walk visits them (the generic form), else
     // as written
     let scan = match visits {
@@ -1417,6 +1417,56 @@ fn expand(text: &str, read: &[(String, String)], level: usize) -> String {
 }
 
 /// `i` at a `"`: the index after the string
+/// `text` with the real numbers of its quant types (scales, calibrated bounds: doubles) as MLIR
+/// prints a double (`printFloatValue`: `2.0` → `2.000000e+00`, `0.998` kept where that does not read
+/// back the same)
+fn canonical_quant(text: &str) -> String {
+    const PREFIX: &str = "!quant.";
+    let bytes = text.as_bytes();
+    let mut out = String::new();
+    let (mut i, mut from) = (0, 0);
+    while i < bytes.len() {
+        if bytes[i] == b'"' {
+            i = string_end(bytes, i);
+            continue;
+        }
+        if text[i..].starts_with(PREFIX)
+            && let Some(open) = text[i..].find('<').map(|k| i + k)
+            && text[i + PREFIX.len()..open].bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+            && let Some(end) = angle_end(bytes, open)
+        {
+            out.push_str(&text[from..open]);
+            let body = &text[open..end];
+            let b = body.as_bytes();
+            let mut k = 0;
+            while k < b.len() {
+                let starts = (b[k].is_ascii_digit() || (b[k] == b'-' && b.get(k + 1).is_some_and(u8::is_ascii_digit))) && (k == 0 || !(b[k - 1].is_ascii_alphanumeric() || b[k - 1] == b'_'));
+                if !starts {
+                    out.push(b[k] as char);
+                    k += 1;
+                    continue;
+                }
+                let mut e = k + 1;
+                while e < b.len() && (b[e].is_ascii_digit() || b[e] == b'.' || ((b[e] == b'e' || b[e] == b'E') && e + 1 < b.len()) || ((b[e] == b'-' || b[e] == b'+') && matches!(b[e - 1], b'e' | b'E'))) {
+                    e += 1;
+                }
+                let lit = &body[k..e];
+                let real = lit.contains(['.', 'e', 'E']);
+                match crate::ApFloat::parse(crate::ir::FloatKind::F64, lit).filter(|_| real) {
+                    Some(f) => out.push_str(&f.print()),
+                    None => out.push_str(lit),
+                }
+                k = e;
+            }
+            (i, from) = (end, end);
+            continue;
+        }
+        i += 1;
+    }
+    out.push_str(&text[from.min(text.len())..]);
+    out
+}
+
 /// `text` with the LLVM types inside an LLVM type written without their `!llvm.` (the dialect
 /// prints its nested types bare: `!llvm.array<2 x struct<(i16, ptr)>>`), but `!llvm.ppc_fp128`; a
 /// builtin type inside one (`vector<4x!llvm.ptr>`) keeps the prefixes of its own
