@@ -84,6 +84,8 @@ impl Case {
                         let p = ::mlirformat::Printer::text(&mut out, &opt);
                         let mut p = if generic { p.generic_form() } else { p };
                         p.module(&m).expect("prints");
+                        // the `\n` mlir-opt writes after the module
+                        out.push('\n');
                         out
                     };
                     assert_eq!(print(false), #custom, "the default form");

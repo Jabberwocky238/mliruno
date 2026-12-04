@@ -60,7 +60,7 @@ use super::*;
 /// //                       \  /   \ /
 /// //          Outer Dims: 9x3x8   Inner Dims: 4x2
 /// ```
-#[mlir::op("linalg.unpack", asm_name = "unpack", format = "$source (`outer_dims_perm` `=` $outer_dims_perm^)? `inner_dims_pos` `=` $inner_dims_pos `inner_tiles` `=` custom<DynamicIndexList>($inner_tiles, $static_inner_tiles) `into` $dest attr-dict `:` type($source) `->` type($dest)", results(result), traits(ConditionallySpeculatable), effects(custom), ods("outer_dims_perm" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }, "inner_dims_pos" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }, "static_inner_tiles" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }))]
+#[mlir::op("linalg.unpack", asm_name = "unpack", custom, results(result), traits(ConditionallySpeculatable), effects(custom), ods("outer_dims_perm" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }, "inner_dims_pos" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }, "static_inner_tiles" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }))]
 pub struct UnPackOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,
@@ -80,6 +80,30 @@ pub struct UnPackOp<'a> {
     pub inner_tiles_ty: Type<'a>,
     #[dtype(tensor = dest_ty)]
     pub result: Vec<Type<'a>>,
+}
+
+/// The syntax of `linalg.unpack` (ODS `assemblyFormat` of its `Linalg_RelayoutOp`)
+const FORMAT: &str = "$source (`outer_dims_perm` `=` $outer_dims_perm^)? `inner_dims_pos` `=` $inner_dims_pos `inner_tiles` `=` custom<DynamicIndexList>($inner_tiles, $static_inner_tiles) `into` $dest attr-dict `:` type($source) `->` type($dest)";
+
+/// MLIR reads `linalg.pack` and `linalg.unpack` with one parser, which sets `operandSegmentSizes`
+/// (`1, 1, <padding>, <tiles>`): `linalg.unpack` has no such property, so it stays a discardable
+/// attribute the generic form shows
+impl crate::op::Parse for UnPackOp<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        let format = crate::Format::new(FORMAT, crate::Schema::of::<UnPackOp<'static>>()).or_else(|e| p.err(e.0))?;
+        let op = format.parse_op(p)?;
+        let mut typed: UnPackOp<'_> = op.to_op().or_else(|e| p.err(e.0))?;
+        let sizes = alloc::format!("1, 1, 0, {}", typed.inner_tiles.len());
+        typed.attrs.push(NamedAttr::of("operandSegmentSizes", Attribute::DenseArray { ty: crate::Type::int(32), values: sizes.split(", ").map(|s| Str::Owned(alloc::string::String::from(s))).collect() }));
+        Self::owned(typed, p)
+    }
+}
+
+impl crate::op::Print for UnPackOp<'_> {
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        let format = crate::Format::new(FORMAT, crate::Schema::of::<UnPackOp<'static>>()).map_err(|_| fmt::Error)?;
+        format.print_op(&crate::Operation::of_op(self).map_err(|_| fmt::Error)?, p)
+    }
 }
 
 #[cfg(test)]
