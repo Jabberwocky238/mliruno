@@ -995,9 +995,19 @@ impl LlvmHand {
         let Some(Attribute::Type(fty)) = Self::prop(op, "function_type") else { return None };
         let Ok(LlvmType::Func { ret, params, vararg }) = LlvmType::try_from(fty) else { return None };
         let rebuilt: Type<'_> = LlvmType::Func { ret: ret.clone(), params: params.clone(), vararg }.into();
-        if Self::prop(op, "vscale_range").is_some() || rebuilt != *fty {
+        if rebuilt != *fty {
             return None;
         }
+        // `#llvm.vscale_range<minRange = 1 : i32, maxRange = 2 : i32>` as `vscale_range(1, 2)`
+        let vscale = match Self::prop(op, "vscale_range") {
+            None => None,
+            Some(a) => {
+                let Attribute::Extended { ext, .. } = a else { return None };
+                let ints: Vec<i64> = ext.inner()?.split(',').filter_map(|e| e.split('=').nth(1)?.split(':').next()?.trim().parse().ok()).collect();
+                let [min, max] = ints[..] else { return None };
+                Some((min, max))
+            }
+        };
         let linkage = Self::prop(op, "linkage").and_then(|a| a.case_of("llvm.linkage")).filter(|l| *l != "external");
         let visibility = VISIBILITIES.get(usize::try_from(Self::int(Self::prop(op, "visibility_")).unwrap_or(0)).ok()?)?;
         let unnamed = UNNAMED_ADDRS.get(usize::try_from(Self::int(Self::prop(op, "unnamed_addr")).unwrap_or(0)).ok()?)?;
@@ -1046,6 +1056,9 @@ impl LlvmHand {
                         Self::types_with_attrs(p, core::slice::from_ref(&*ret), res_attrs)?;
                     }
                 }
+            }
+            if let Some((min, max)) = vscale {
+                write!(p, " vscale_range({min}, {max})")?;
             }
             if let Some(c) = Self::prop(op, "comdat") {
                 write!(p, " comdat({c})")?;
@@ -1103,6 +1116,16 @@ impl LlvmHand {
         } else {
             (vec![p.ty()?], vec![Vec::new()])
         };
+        let vscale = if p.eat_kw("vscale_range") {
+            p.expect("(")?;
+            let min: i64 = p.number()?;
+            p.expect(",")?;
+            let max: i64 = p.number()?;
+            p.expect(")")?;
+            Some(Attribute::dialect_with("llvm.vscale_range", format!("minRange = {min} : i32, maxRange = {max} : i32")))
+        } else {
+            None
+        };
         let comdat = if p.eat_kw("comdat") {
             p.expect("(")?;
             let c = p.attr()?;
@@ -1146,6 +1169,9 @@ impl LlvmHand {
         props.push(Self::named("CConv", Attribute::dialect_with("llvm.cconv", cconv.unwrap_or("ccc"))));
         if let Some(c) = comdat {
             props.push(Self::named("comdat", c));
+        }
+        if let Some(v) = vscale {
+            props.push(Self::named("vscale_range", v));
         }
         if let Some(a) = Attribute::dicts(arg_dicts) {
             props.push(Self::named("arg_attrs", a));
