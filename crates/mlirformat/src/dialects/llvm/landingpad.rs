@@ -5,6 +5,7 @@ use super::*;
 /// Generic form only (custom C++ syntax).
 #[mlir::op(
     "llvm.landingpad",
+    custom,
     results(res),
     ods("cleanup" = C::Unit)
 )]
@@ -14,6 +15,46 @@ pub struct LandingpadOp<'a> {
     pub cleanup: bool,
     pub operand_ty: Vec<Type<'a>>,
     pub res: Type<'a>,
+}
+
+/// `llvm.landingpad [cleanup] (catch %a : t) (filter %b : t) {..} : res`
+impl<'a> crate::Parse<'a> for LandingpadOp<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        let cleanup = p.eat_kw("cleanup");
+        let (mut operand, mut operand_ty) = (alloc::vec::Vec::new(), alloc::vec::Vec::new());
+        while p.eat("(") {
+            if !p.eat_kw("filter") {
+                p.expect_lit("catch")?;
+            }
+            operand.push(p.value()?);
+            p.expect(":")?;
+            operand_ty.push(p.ty()?);
+            p.expect(")")?;
+        }
+        let dict = p.opt_dict()?;
+        p.expect(":")?;
+        let res = p.ty()?;
+        let mut op = LandingpadOp { cleanup, ..Default::default() };
+        let attrs = op.take_inherent(dict);
+        let loc = p.opt_loc()?;
+        Ok((op, LandingpadOp::state(LandingpadOpParts { operand, operand_ty, res }.typed(p), attrs, loc)))
+    }
+}
+
+impl<'a> crate::Print<'a> for LandingpadOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = LandingpadOp::parts(p.ssa(), op);
+        let attrs = crate::op::visible(p, op, &["cleanup"]);
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
+        p.write_str(if self.cleanup { " cleanup " } else { " " })?;
+        for (v, t) in parts.operand.iter().zip(&parts.operand_ty) {
+            let kind = if alloc::format!("{t}").starts_with("!llvm.array<") { "filter" } else { "catch" };
+            let v = p.value_text(*v);
+            write!(p, "({kind} {v} : {t}) ")?;
+        }
+        p.attr_dict("", &attrs, &[])?;
+        write!(p, ": {}", parts.res)
+    }
 }
 
 #[cfg(test)]
