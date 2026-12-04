@@ -1228,6 +1228,11 @@ impl<'a, 'd> Parser<'a, 'd> {
             let spec = self.opt.spec(&name);
             let (mut props, rest): (Vec<NamedAttr<'a>>, Vec<NamedAttr<'a>>) = attributes.into_iter().partition(|a| spec.is_some_and(|s| s.is_inherent(&a.name)) || sized(&a.name));
             attributes = rest;
+            // each against its ODS constraint first (MLIR's `verifyInherentAttrs`: one that cannot
+            // be its property would be dropped)
+            if let Some(a) = props.iter().find(|a| a.value.as_ref().is_some_and(|v| !crate::ir::admits_attr(self.opt, &name, &a.name, v))) {
+                return self.err(format!("'{name}' op attribute '{}' failed to satisfy its constraint", a.name));
+            }
             if !props.is_empty() {
                 props.sort_by(|a, b| a.name.cmp(&b.name));
                 properties = Some(Attribute::Dict(props));
