@@ -20,6 +20,7 @@ mod mem2reg;
 mod poison;
 mod simplify;
 mod simplifycfg;
+mod tailcallelim;
 mod uses;
 
 use alloc::boxed::Box;
@@ -34,6 +35,7 @@ pub use instsimplify::InstSimplify;
 pub use licm::Licm;
 pub use mem2reg::Mem2Reg;
 pub use simplifycfg::SimplifyCfg;
+pub use tailcallelim::TailCallElim;
 
 /// What a function pass sees of the module besides its function: everything but the
 /// functions' bodies (the functions are being worked on, each by its own pass run).
@@ -95,6 +97,7 @@ impl<'p> Passes<'p> {
         p.register(Pass::Function(Box::new(EarlyCse)));
         p.register(Pass::Function(Box::new(SimplifyCfg)));
         p.register(Pass::Function(Box::new(Licm)));
+        p.register(Pass::Function(Box::new(TailCallElim)));
         p
     }
 
@@ -121,7 +124,7 @@ impl<'p> Passes<'p> {
         let names: &[&str] = match level {
             OptLevel::O0 => &[],
             // instsimplify stands in for instcombine until there is one
-            OptLevel::O1 | OptLevel::O2 | OptLevel::O3 => &["mem2reg", "early-cse", "simplifycfg", "licm", "instsimplify"],
+            OptLevel::O1 | OptLevel::O2 | OptLevel::O3 => &["mem2reg", "early-cse", "tailcallelim", "simplifycfg", "licm", "instsimplify"],
         };
         Pipeline { steps: names.iter().filter_map(|n| self.get(n)).collect() }
     }

@@ -66,7 +66,7 @@ fn single_pred(f: &Function, b: BlockId) -> Option<BlockId> {
 }
 
 /// The phis at the start of `b`.
-fn phis(f: &Function, b: BlockId) -> Vec<InstId> {
+pub(super) fn phis(f: &Function, b: BlockId) -> Vec<InstId> {
     f.block(b).insts.iter().copied().take_while(|&i| f.is_phi(i)).collect()
 }
 
@@ -99,7 +99,7 @@ fn phi_constant(f: &Function, phi: InstId) -> Option<Value> {
 
 /// LLVM's `BasicBlock::removePredecessor`: the first entry for `pred` out of each phi of `b`
 /// (the last entry takes its place); a phi left with one value replaced by it.
-fn remove_predecessor(f: &mut Function, b: BlockId, pred: BlockId) {
+pub(super) fn remove_predecessor(f: &mut Function, b: BlockId, pred: BlockId) {
     let ps = phis(f, b);
     let Some(&first) = ps.first() else { return };
     let n = f.inst(first).args.len();
@@ -148,7 +148,7 @@ fn delete_dead(f: &mut Function, v: &Value) {
 
 /// Deletes `b`: its successors' phis lose it, its values become poison (LLVM's
 /// `DeleteDeadBlock`).
-fn delete_block(f: &mut Function, b: BlockId) {
+pub(super) fn delete_block(f: &mut Function, b: BlockId) {
     for s in f.successors(b) {
         remove_predecessor(f, s, b);
     }

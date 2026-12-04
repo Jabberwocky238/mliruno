@@ -33,7 +33,7 @@ fn float(c: &Constant) -> Option<f64> {
 
 /// A `float` or `double` of `ty` that is `v` (`v` already of `float`'s precision for one):
 /// `None` for a NaN.
-fn make_float(ty: &Type, v: f64) -> Option<Constant> {
+pub(super) fn make_float(ty: &Type, v: f64) -> Option<Constant> {
     if v.is_nan() {
         return None;
     }
