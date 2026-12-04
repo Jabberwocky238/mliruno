@@ -19,7 +19,9 @@ extern crate std;
 mod analysis;
 mod pass;
 mod rewrite;
+mod transforms;
 
-pub use analysis::{is_trivially_dead, Dominance};
+pub use analysis::{effects, has_no_effect, has_only_effect, has_ssa_dominance, is_trivially_dead, may_conflict, Dominance};
 pub use pass::{Options, PassInfo, PassManager, Passes, Verify};
+pub use transforms::{add_transforms, cse, equivalent};
 pub use rewrite::{apply_greedily, walk_and_apply, Change, GreedyConfig, Pattern, PatternSet, Rewriter};

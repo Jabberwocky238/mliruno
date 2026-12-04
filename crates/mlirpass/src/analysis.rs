@@ -3,7 +3,7 @@
 
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
-use mlircontext::{BlockId, Def, Registry, Effects, OpId, RegionId, ValueId, SSA};
+use mlircontext::{BlockId, Def, Effect, EffectKind, Effects, OpId, RegionId, Registry, ValueId, SSA};
 
 /// Whether `op` has no memory effect of its own, as its declaration says (`effects(..)` empty, or
 /// recursive effects and nothing inside with one). An op whose effects are `Custom` or `Unknown`
@@ -24,6 +24,48 @@ pub fn has_no_effect<O: Registry>(ssa: &SSA<'_, O>, op: OpId) -> bool {
         let t = &ssa.spec(o).traits;
         t.set.has_recursive_memory_effects || matches!(t.effects, Effects::Known(e) if e.is_empty())
     })
+}
+
+/// The memory effects of `op`, as declared, with those of the ops inside when its effects are
+/// recursive (upstream `getEffectsRecursively`); `None` when they are not known
+pub fn effects<O: Registry>(ssa: &SSA<'_, O>, op: OpId) -> Option<Vec<Effect>> {
+    let mut out = Vec::new();
+    let mut stack = alloc::vec![op];
+    while let Some(o) = stack.pop() {
+        let t = &ssa.spec(o).traits;
+        match t.effects {
+            Effects::Known(e) => out.extend_from_slice(e),
+            Effects::Unknown | Effects::Custom if t.set.has_recursive_memory_effects => {}
+            Effects::Unknown | Effects::Custom => return None,
+        }
+        // what is inside an op whose effects are not recursive is its own business
+        if t.set.has_recursive_memory_effects {
+            for &r in ssa.regions(o) {
+                for &b in ssa.blocks(r) {
+                    stack.extend(ssa.block_ops(b));
+                }
+            }
+        }
+    }
+    Some(out)
+}
+
+/// Whether every effect of `op` (recursively) is of kind `kind`; an op of unknown effects has
+/// others
+pub fn has_only_effect<O: Registry>(ssa: &SSA<'_, O>, op: OpId, kind: EffectKind) -> bool {
+    effects(ssa, op).is_some_and(|e| e.iter().all(|x| x.kind == kind))
+}
+
+/// Whether two effects can touch the same thing: the same resource (an effect on a value of
+/// unknown place may alias any of its resource)
+pub fn may_conflict(a: &Effect, b: &Effect) -> bool {
+    a.resource == b.resource
+}
+
+/// Whether the values in `region` follow SSA dominance: not a graph region (upstream
+/// `RegionKindInterface`: an op with `HasOnlyGraphRegion` has graph regions)
+pub fn has_ssa_dominance<O: Registry>(ssa: &SSA<'_, O>, region: RegionId) -> bool {
+    ssa.region_parent(region).is_none_or(|p| !ssa.spec(p).traits.set.has_only_graph_region)
 }
 
 /// Whether `op` can go with nothing changing: no result used, not a terminator, no memory effect
@@ -142,6 +184,16 @@ impl Dominance {
             }
         }
         Self { regions }
+    }
+
+    /// The blocks of `region` that block `b` immediately dominates, in the region's reverse
+    /// postorder (the children of `b` in the dominator tree)
+    pub fn children(&self, region: RegionId, b: BlockId) -> Vec<BlockId> {
+        let Some(d) = self.regions.get(&region) else { return Vec::new() };
+        let Some(&ib) = d.order.get(&b) else { return Vec::new() };
+        let mut out: Vec<(usize, BlockId)> = d.order.iter().filter(|(_, i)| **i != ib && d.idom[**i] == ib).map(|(blk, i)| (*i, *blk)).collect();
+        out.sort_unstable();
+        out.into_iter().map(|(_, blk)| blk).collect()
     }
 
     /// Whether block `a` dominates block `b`: `b`'s region, or a region around it, is `a`'s,
