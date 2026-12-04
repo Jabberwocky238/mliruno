@@ -271,5 +271,36 @@ mod tests {
 "#,
             error: r#"expected op with 2 inputs and 1 output"#,
         }
+        accept pooling_nhwc_min_unsigned_memref_hand_cover_0 {
+            input: r#"func.func @f(%i0: memref<?x1x?x?xi32>, %i1: memref<1x?xi32>, %o0: memref<?x1x?x?xi32>) {
+  linalg.pooling_nhwc_min_unsigned {dilations = dense<1> : tensor<2xi64>, strides = dense<1> : tensor<2xi64>} ins(%i0, %i1 : memref<?x1x?x?xi32>, memref<1x?xi32>) outs(%o0 : memref<?x1x?x?xi32>)
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: memref<?x1x?x?xi32>, %arg1: memref<1x?xi32>, %arg2: memref<?x1x?x?xi32>) {
+    linalg.pooling_nhwc_min_unsigned {dilations = dense<1> : tensor<2xi64>, strides = dense<1> : tensor<2xi64>} ins(%arg0, %arg1 : memref<?x1x?x?xi32>, memref<1x?xi32>) outs(%arg2 : memref<?x1x?x?xi32>)
+    return
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2, d3, d4, d5) -> (d0, d1 + d4, d2 + d5, d3)>
+#map1 = affine_map<(d0, d1, d2, d3, d4, d5) -> (d4, d5)>
+#map2 = affine_map<(d0, d1, d2, d3, d4, d5) -> (d0, d1, d2, d3)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (memref<?x1x?x?xi32>, memref<1x?xi32>, memref<?x1x?x?xi32>) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: memref<?x1x?x?xi32>, %arg1: memref<1x?xi32>, %arg2: memref<?x1x?x?xi32>):
+    "linalg.pooling_nhwc_min_unsigned"(%arg0, %arg1, %arg2) <{dilations = dense<1> : tensor<2xi64>, operandSegmentSizes = array<i32: 2, 1>, strides = dense<1> : tensor<2xi64>}> ({
+    ^bb0(%arg3: i32, %arg4: i32, %arg5: i32):
+      %0 = "arith.minui"(%arg5, %arg3) : (i32, i32) -> i32
+      "linalg.yield"(%0) : (i32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map, #map1, #map2]} : (memref<?x1x?x?xi32>, memref<1x?xi32>, memref<?x1x?x?xi32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

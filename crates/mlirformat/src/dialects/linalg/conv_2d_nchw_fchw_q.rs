@@ -315,5 +315,40 @@ mod tests {
 "#,
             error: r#"expected op with 2 inputs and 1 output"#,
         }
+        accept conv_2d_nchw_fchw_q_memref_hand_cover_0 {
+            input: r#"func.func @f(%i0: memref<100x3x224x224xi32>, %i1: memref<64x3x5x5xi32>, %i2: i32, %i3: i32, %o0: memref<100x64x220x220xi32>) {
+  linalg.conv_2d_nchw_fchw_q {dilations = dense<1> : tensor<2xi64>, strides = dense<1> : tensor<2xi64>} ins(%i0, %i1, %i2, %i3 : memref<100x3x224x224xi32>, memref<64x3x5x5xi32>, i32, i32) outs(%o0 : memref<100x64x220x220xi32>)
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: memref<100x3x224x224xi32>, %arg1: memref<64x3x5x5xi32>, %arg2: i32, %arg3: i32, %arg4: memref<100x64x220x220xi32>) {
+    linalg.conv_2d_nchw_fchw_q {dilations = dense<1> : tensor<2xi64>, strides = dense<1> : tensor<2xi64>} ins(%arg0, %arg1, %arg2, %arg3 : memref<100x3x224x224xi32>, memref<64x3x5x5xi32>, i32, i32) outs(%arg4 : memref<100x64x220x220xi32>)
+    return
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2, d3, d4, d5, d6) -> (d0, d4, d2 + d5, d3 + d6)>
+#map1 = affine_map<(d0, d1, d2, d3, d4, d5, d6) -> (d1, d4, d5, d6)>
+#map2 = affine_map<(d0, d1, d2, d3, d4, d5, d6) -> ()>
+#map3 = affine_map<(d0, d1, d2, d3, d4, d5, d6) -> (d0, d1, d2, d3)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (memref<100x3x224x224xi32>, memref<64x3x5x5xi32>, i32, i32, memref<100x64x220x220xi32>) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: memref<100x3x224x224xi32>, %arg1: memref<64x3x5x5xi32>, %arg2: i32, %arg3: i32, %arg4: memref<100x64x220x220xi32>):
+    "linalg.conv_2d_nchw_fchw_q"(%arg0, %arg1, %arg2, %arg3, %arg4) <{dilations = dense<1> : tensor<2xi64>, operandSegmentSizes = array<i32: 4, 1>, strides = dense<1> : tensor<2xi64>}> ({
+    ^bb0(%arg5: i32, %arg6: i32, %arg7: i32, %arg8: i32, %arg9: i32):
+      %0 = "arith.subi"(%arg5, %arg7) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      %1 = "arith.subi"(%arg6, %arg8) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      %2 = "arith.muli"(%0, %1) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      %3 = "arith.addi"(%arg9, %2) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      "linalg.yield"(%3) : (i32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map, #map1, #map2, #map2, #map3]} : (memref<100x3x224x224xi32>, memref<64x3x5x5xi32>, i32, i32, memref<100x64x220x220xi32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

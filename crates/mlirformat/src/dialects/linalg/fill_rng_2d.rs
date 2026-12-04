@@ -289,5 +289,62 @@ mod tests {
 "#,
             error: r#"'linalg.yield' op expected number of yield values (1) to match the number of inits / outs operands of the enclosing LinalgOp (0)"#,
         }
+        accept fill_rng_2d_memref_hand_cover_0 {
+            input: r#"func.func @f(%i0: f64, %i1: f64, %i2: i32, %o0: memref<16x32xf32>) {
+  linalg.fill_rng_2d ins(%i0, %i1, %i2 : f64, f64, i32) outs(%o0 : memref<16x32xf32>)
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: f64, %arg1: f64, %arg2: i32, %arg3: memref<16x32xf32>) {
+    linalg.fill_rng_2d ins(%arg0, %arg1, %arg2 : f64, f64, i32) outs(%arg3 : memref<16x32xf32>)
+    return
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1) -> ()>
+#map1 = affine_map<(d0, d1) -> (d0, d1)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (f64, f64, i32, memref<16x32xf32>) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: f64, %arg1: f64, %arg2: i32, %arg3: memref<16x32xf32>):
+    "linalg.fill_rng_2d"(%arg0, %arg1, %arg2, %arg3) <{operandSegmentSizes = array<i32: 3, 1>}> ({
+    ^bb0(%arg4: f64, %arg5: f64, %arg6: i32, %arg7: f32):
+      %0 = "arith.constant"() <{value = 2147483647 : i64}> : () -> i64
+      %1 = "arith.sitofp"(%0) : (i64) -> f64
+      %2 = "linalg.index"() <{dim = 1 : i64}> : () -> index
+      %3 = "arith.index_cast"(%2) : (index) -> i32
+      %4 = "linalg.index"() <{dim = 0 : i64}> : () -> index
+      %5 = "arith.index_cast"(%4) : (index) -> i32
+      %6 = "arith.addi"(%5, %arg6) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      %7 = "arith.constant"() <{value = 1103515245 : i64}> : () -> i64
+      %8 = "arith.trunci"(%7) <{overflowFlags = #arith.overflow<none>}> : (i64) -> i32
+      %9 = "arith.muli"(%6, %8) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      %10 = "arith.constant"() <{value = 12345 : i64}> : () -> i64
+      %11 = "arith.trunci"(%10) <{overflowFlags = #arith.overflow<none>}> : (i64) -> i32
+      %12 = "arith.addi"(%9, %11) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      %13 = "arith.addi"(%3, %12) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      %14 = "arith.constant"() <{value = 1103515245 : i64}> : () -> i64
+      %15 = "arith.trunci"(%14) <{overflowFlags = #arith.overflow<none>}> : (i64) -> i32
+      %16 = "arith.muli"(%13, %15) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      %17 = "arith.constant"() <{value = 12345 : i64}> : () -> i64
+      %18 = "arith.trunci"(%17) <{overflowFlags = #arith.overflow<none>}> : (i64) -> i32
+      %19 = "arith.addi"(%16, %18) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      %20 = "arith.sitofp"(%19) : (i32) -> f64
+      %21 = "arith.addf"(%1, %20) <{fastmath = #arith.fastmath<none>}> : (f64, f64) -> f64
+      %22 = "arith.subf"(%arg5, %arg4) <{fastmath = #arith.fastmath<none>}> : (f64, f64) -> f64
+      %23 = "arith.constant"() <{value = 2.3283063999999999E-10 : f64}> : () -> f64
+      %24 = "arith.mulf"(%22, %23) <{fastmath = #arith.fastmath<none>}> : (f64, f64) -> f64
+      %25 = "arith.mulf"(%21, %24) <{fastmath = #arith.fastmath<none>}> : (f64, f64) -> f64
+      %26 = "arith.addf"(%25, %arg4) <{fastmath = #arith.fastmath<none>}> : (f64, f64) -> f64
+      %27 = "arith.truncf"(%26) : (f64) -> f32
+      "linalg.yield"(%27) : (f32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map, #map, #map, #map1]} : (f64, f64, i32, memref<16x32xf32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

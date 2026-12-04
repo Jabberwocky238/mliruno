@@ -177,5 +177,44 @@ module {
 "#,
             error: r#"'linalg.yield' op expected number of yield values (1) to match the number of inits / outs operands of the enclosing LinalgOp (0)"#,
         }
+        accept quantized_matmul_memref_hand_cover_0 {
+            input: r#"func.func @f(%i0: memref<5x3xi8>, %i1: memref<3x6xi8>, %i2: i32, %i3: i32, %o0: memref<5x6xi64>) {
+  linalg.quantized_matmul ins(%i0, %i1, %i2, %i3 : memref<5x3xi8>, memref<3x6xi8>, i32, i32) outs(%o0 : memref<5x6xi64>)
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: memref<5x3xi8>, %arg1: memref<3x6xi8>, %arg2: i32, %arg3: i32, %arg4: memref<5x6xi64>) {
+    linalg.quantized_matmul ins(%arg0, %arg1, %arg2, %arg3 : memref<5x3xi8>, memref<3x6xi8>, i32, i32) outs(%arg4 : memref<5x6xi64>)
+    return
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2) -> (d0, d2)>
+#map1 = affine_map<(d0, d1, d2) -> (d2, d1)>
+#map2 = affine_map<(d0, d1, d2) -> ()>
+#map3 = affine_map<(d0, d1, d2) -> (d0, d1)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (memref<5x3xi8>, memref<3x6xi8>, i32, i32, memref<5x6xi64>) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: memref<5x3xi8>, %arg1: memref<3x6xi8>, %arg2: i32, %arg3: i32, %arg4: memref<5x6xi64>):
+    "linalg.quantized_matmul"(%arg0, %arg1, %arg2, %arg3, %arg4) <{operandSegmentSizes = array<i32: 4, 1>}> ({
+    ^bb0(%arg5: i8, %arg6: i8, %arg7: i32, %arg8: i32, %arg9: i64):
+      %0 = "arith.extsi"(%arg5) : (i8) -> i64
+      %1 = "arith.extsi"(%arg7) : (i32) -> i64
+      %2 = "arith.subi"(%0, %1) <{overflowFlags = #arith.overflow<none>}> : (i64, i64) -> i64
+      %3 = "arith.extsi"(%arg6) : (i8) -> i64
+      %4 = "arith.extsi"(%arg8) : (i32) -> i64
+      %5 = "arith.subi"(%3, %4) <{overflowFlags = #arith.overflow<none>}> : (i64, i64) -> i64
+      %6 = "arith.muli"(%2, %5) <{overflowFlags = #arith.overflow<none>}> : (i64, i64) -> i64
+      %7 = "arith.addi"(%arg9, %6) <{overflowFlags = #arith.overflow<none>}> : (i64, i64) -> i64
+      "linalg.yield"(%7) : (i64) -> ()
+    }) {linalg.memoized_indexing_maps = [#map, #map1, #map2, #map2, #map3]} : (memref<5x3xi8>, memref<3x6xi8>, i32, i32, memref<5x6xi64>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

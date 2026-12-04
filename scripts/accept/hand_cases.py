@@ -137,6 +137,69 @@ RANGED = [
     "xevm.subgroup_size",
 ]
 INPUTS.update({o: f"llvm.func @f() -> i32 {{\n  %0 = {o} range <i32, 0, 64> : i32\n  llvm.return %0 : i32\n}}\n" for o in RANGED})
+# linalg ops whose cases are all on tensors: the same op on memrefs (no results; the checklist's
+# `result_tensors: empty`), its `ins`/`outs` (and attributes) from the op file's first case that
+# has them, each tensor type made a memref of its shape and element type
+ON_MEMREFS = [
+    "linalg.conv_2d_nchw_fchw",
+    "linalg.conv_2d_nchw_fchw_q",
+    "linalg.conv_2d_ngchw_gfchw",
+    "linalg.conv_2d_nhwc_fhwc_q",
+    "linalg.conv_2d_nhwc_hwcf_q",
+    "linalg.conv_2d_nhwgc_gfhwc_q",
+    "linalg.conv_3d_ndhwc_dhwcf_q",
+    "linalg.depthwise_conv_1d_ncw_cw",
+    "linalg.depthwise_conv_1d_nwc_wcm",
+    "linalg.depthwise_conv_2d_nhwc_hwc_q",
+    "linalg.depthwise_conv_2d_nhwc_hwcm_q",
+    "linalg.depthwise_conv_3d_ncdhw_cdhw",
+    "linalg.depthwise_conv_3d_ndhwc_dhwc",
+    "linalg.depthwise_conv_3d_ndhwc_dhwcm",
+    "linalg.fill_rng_2d",
+    "linalg.pooling_nchw_max",
+    "linalg.pooling_ncw_max",
+    "linalg.pooling_nhwc_max_unsigned",
+    "linalg.pooling_nhwc_min_unsigned",
+    "linalg.pooling_nwc_max_unsigned",
+    "linalg.pooling_nwc_min_unsigned",
+    "linalg.quantized_batch_matmul",
+    "linalg.quantized_matmul",
+]
+
+
+def on_memrefs(name):
+    f = next((f for f in (FMT / "src/dialects/linalg").glob("*.rs") if f'"{name}"' in f.read_text()), None)
+    if not f:
+        return None
+    flat = " ".join(f.read_text().split())
+    m = re.search(re.escape(name) + r"((?: \{[^{}]*\})?) ins\((.*?)\s*: (.*?)\) outs\((.*?)\s*: (.*?)\) ->", flat)
+    if not m:
+        return None
+    attrs, ins, in_tys, outs, out_tys = m[1], m[2], m[3], m[4], m[5]
+    def mem(ty):
+        ty = re.sub(r",\s*#\w+>$", ">", ty.strip())
+        return "memref<" + ty[len("tensor<"):] if ty.startswith("tensor<") else ty
+    def split(s):
+        out, depth, cur = [], 0, ""
+        for c in s:
+            depth += c in "<([{"
+            depth -= c in ">)]}"
+            if c == "," and depth == 0:
+                out.append(cur.strip())
+                cur = ""
+            else:
+                cur += c
+        return out + [cur.strip()]
+    ins_v, in_t, outs_v, out_t = split(ins), [mem(x) for x in split(in_tys)], split(outs), [mem(x) for x in split(out_tys)]
+    if len(ins_v) != len(in_t) or len(outs_v) != len(out_t):
+        return None
+    names = [f"%i{k}" for k in range(len(in_t))] + [f"%o{k}" for k in range(len(out_t))]
+    args = ", ".join(f"{n}: {ty}" for n, ty in zip(names, in_t + out_t))
+    return (f"func.func @f({args}) {{\n  {name}{attrs} ins({', '.join(names[:len(in_t)])} : {', '.join(in_t)})"
+            f" outs({', '.join(names[len(in_t):])} : {', '.join(out_t)})\n  return\n}}\n")
+
+
+INPUTS.update({n: c for n in ON_MEMREFS if (c := on_memrefs(n))})
 
 def op_files():
     out = {}
@@ -167,6 +230,8 @@ def main():
             continue
         base = re.sub(r"\W", "_", name.split(".", 1)[1]).lower()
         base = "op_" + base if base[0].isdigit() else base
+        if name in ON_MEMREFS:
+            base += "_memref"
         f = files[name]
         old = f.read_text()
         if f"{base}_hand" in old:

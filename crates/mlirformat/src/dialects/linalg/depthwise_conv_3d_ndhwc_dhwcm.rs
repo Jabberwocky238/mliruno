@@ -287,5 +287,37 @@ mod tests {
 "#,
             error: r#"expected op with 2 inputs and 1 output"#,
         }
+        accept depthwise_conv_3d_ndhwc_dhwcm_memref_hand_cover_0 {
+            input: r#"func.func @f(%i0: memref<2x6x13x12x6xf32>, %i1: memref<2x1x3x6x6xf32>, %o0: memref<2x3x13x4x6x6xf32>) {
+  linalg.depthwise_conv_3d_ndhwc_dhwcm {dilations = dense<1> : tensor<3xi64>, strides = dense<[2, 1, 3]> : tensor<3xi64>} ins(%i0, %i1 : memref<2x6x13x12x6xf32>, memref<2x1x3x6x6xf32>) outs(%o0 : memref<2x3x13x4x6x6xf32>)
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: memref<2x6x13x12x6xf32>, %arg1: memref<2x1x3x6x6xf32>, %arg2: memref<2x3x13x4x6x6xf32>) {
+    linalg.depthwise_conv_3d_ndhwc_dhwcm {dilations = dense<1> : tensor<3xi64>, strides = dense<[2, 1, 3]> : tensor<3xi64>} ins(%arg0, %arg1 : memref<2x6x13x12x6xf32>, memref<2x1x3x6x6xf32>) outs(%arg2 : memref<2x3x13x4x6x6xf32>)
+    return
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2, d3, d4, d5, d6, d7, d8) -> (d0, d1 * 2 + d5, d2 + d6, d3 * 3 + d7, d8)>
+#map1 = affine_map<(d0, d1, d2, d3, d4, d5, d6, d7, d8) -> (d5, d6, d7, d8, d4)>
+#map2 = affine_map<(d0, d1, d2, d3, d4, d5, d6, d7, d8) -> (d0, d1, d2, d3, d8, d4)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (memref<2x6x13x12x6xf32>, memref<2x1x3x6x6xf32>, memref<2x3x13x4x6x6xf32>) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: memref<2x6x13x12x6xf32>, %arg1: memref<2x1x3x6x6xf32>, %arg2: memref<2x3x13x4x6x6xf32>):
+    "linalg.depthwise_conv_3d_ndhwc_dhwcm"(%arg0, %arg1, %arg2) <{dilations = dense<1> : tensor<3xi64>, operandSegmentSizes = array<i32: 2, 1>, strides = dense<[2, 1, 3]> : tensor<3xi64>}> ({
+    ^bb0(%arg3: f32, %arg4: f32, %arg5: f32):
+      %0 = "arith.mulf"(%arg3, %arg4) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %1 = "arith.addf"(%arg5, %0) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%1) : (f32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map, #map1, #map2]} : (memref<2x6x13x12x6xf32>, memref<2x1x3x6x6xf32>, memref<2x3x13x4x6x6xf32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }
