@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # M3 gate: every corpus program (but exceptions, and what tests/e2e/skip.txt leaves out) through
-# clang -O0 -> LLVM IR -> mlirpass --emit=obj at O0..O3 -> the system's linker -> run, on every
+# clang -O0 -> LLVM IR -> mlirllvm at O0..O3 -> the system's linker -> run, on every
 # target, equal byte for byte to its reference output; llvm-objdump decodes every object file. Plus R.
 set -u
 . "$(dirname "$0")/lib.sh"
 cd "$ROOT"
 export PATH=$HOME/.cargo/bin:$PATH
 command -v docker > /dev/null && docker info > /dev/null 2>&1 || { echo "FAIL: docker is not running (colima start)"; exit 1; }
-cargo build --release -q -p mlirtarget --bin mlirpass || { echo "FAIL: build"; exit 1; }
-MP=$ROOT/target/release/mlirpass
+cargo build --release -q -p mlirllvm --bin mlirllvm || { echo "FAIL: build"; exit 1; }
+MP=$ROOT/target/release/mlirllvm
 M3=$OUT/m3
 rm -rf "$M3"; mkdir -p "$M3"
 fail=0
@@ -34,7 +34,7 @@ for t in $TARGETS_RUN; do
         for ll in "$M3/ll/$t"/*.ll; do
             [ -e "$ll" ] || continue
             base=$(basename "$ll" .ll)
-            if "$MP" "$ll" --emit=obj --target="$(triple "$t")" -O$o -o "$d/$base.o" 2> "$d/$base.err"; then n=$((n + 1)); else bad="$bad $base"; fail=1; fi
+            if "$MP" "$ll" -mtriple="$(triple "$t")" -O$o -o "$d/$base.o" 2> "$d/$base.err"; then n=$((n + 1)); else bad="$bad $base"; fail=1; fi
         done
         echo "$t O$o: $n object files${bad:+, FAIL:$bad}"
     done

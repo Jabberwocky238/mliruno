@@ -9,8 +9,8 @@ set -u
 cd "$ROOT"
 export PATH=$HOME/.cargo/bin:$PATH
 command -v docker > /dev/null && docker info > /dev/null 2>&1 || { echo "FAIL: docker is not running (colima start)"; exit 1; }
-cargo build --release -q -p mlirtarget --bin mlirpass || { echo "FAIL: build"; exit 1; }
-MP=$ROOT/target/release/mlirpass
+cargo build --release -q -p mlirllvm --bin mlirllvm || { echo "FAIL: build"; exit 1; }
+MP=$ROOT/target/release/mlirllvm
 M4=$OUT/m4
 LEVELS="0 2"
 rm -rf "$M4"; mkdir -p "$M4"
@@ -28,7 +28,7 @@ docker run --rm -v "$ROOT:/work" -e ROOT=/work "$IMAGE" bash scripts/accept/m4-d
 for t in $TARGETS_RUN; do
     for o in $LEVELS; do
         for s in caller callee; do
-            "$MP" "$M4/$t/$s.ll" --emit=obj --target="$(triple "$t")" -O$o -o "$M4/$t/$s.O$o.o" 2> "$M4/$t/$s.O$o.err" \
+            "$MP" "$M4/$t/$s.ll" -mtriple="$(triple "$t")" -O$o -o "$M4/$t/$s.O$o.o" 2> "$M4/$t/$s.O$o.err" \
                 || { echo "FAIL compile $t $s O$o: $(head -1 "$M4/$t/$s.O$o.err")"; fail=1; }
         done
     done
