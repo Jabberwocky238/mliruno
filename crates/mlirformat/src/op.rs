@@ -2016,6 +2016,7 @@ const DIRECTIVES: &[(&str, Directive)] = &[
     ("AccVar", Directive { parse: acc_var_parse, print: acc_var_print, ahead: never_ahead }),
     ("VarPtrType", Directive { parse: var_ptr_type_parse, print: var_ptr_type_print, ahead: never_ahead }),
     ("RecipeSym", Directive { parse: recipe_parse, print: recipe_print, ahead: never_ahead }),
+    ("ResultsValueType", Directive { parse: results_value_type_parse, print: results_value_type_print, ahead: never_ahead }),
     ("DeviceTypeOperandsWithKeywordOnly", Directive { parse: keyword_only_parse, print: keyword_only_print, ahead: never_ahead }),
     ("OperandWithKeywordOnly", Directive { parse: operand_keyword_parse, print: operand_keyword_print, ahead: never_ahead }),
     ("OperandsWithKeywordOnly", Directive { parse: operands_keyword_parse, print: operands_keyword_print, ahead: never_ahead }),
@@ -2267,6 +2268,29 @@ fn var_ptr_type_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &m
         Some(Attribute::Type(of)) => write!(p, " varType({of})").map_err(io),
         _ => Err(Error("custom<VarPtrType>: `varType` is a type".into())),
     }
+}
+
+/// `custom<ResultsValueType>(ref($index), type($val))` (PDL.cpp): ` -> type` after an index,
+/// `!pdl.range<value>` without one
+fn results_value_type_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+    let [index, ty] = at(p, fields::<2>(f, "ResultsValueType", args))?;
+    let t = if r.attr(index).is_some() {
+        p.expect("->")?;
+        p.ty()?
+    } else {
+        Type::try_from("!pdl.range<value>").or_else(|e| p.err(e.msg))?.owned()
+    };
+    r.bind(ty.name, alloc::vec![t]);
+    Ok(())
+}
+
+fn results_value_type_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+    let [index, ty] = fields::<2>(f, "ResultsValueType", args)?;
+    if v.prop(index)?.is_none() {
+        return Ok(());
+    }
+    let [t] = v.types(ty)? else { return Err(Error("custom<ResultsValueType>: one type".into())) };
+    write!(p, " -> {t}").map_err(io)
 }
 
 /// A symbol reference as it is
