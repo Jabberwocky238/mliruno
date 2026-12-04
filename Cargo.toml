@@ -57,7 +57,6 @@ members = [
 ]
 # Crates of their own, depending on a member by path.
 exclude = [
-    "crates/mlirformat/tests/nostd",
     "crates/mlirpass/fuzz",
 ]
 
