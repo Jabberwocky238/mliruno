@@ -2137,6 +2137,15 @@ fn element_of(t: &Type<'_>) -> Option<String> {
 /// The checks of MLIR's structural op traits (`OpTrait::impl::verifySame..`) on an op's operand
 /// and result types
 fn trait_rules(t: &crate::TraitSet, ins: &[Type<'_>], outs: &[Type<'_>]) -> Result<(), &'static str> {
+    // (`verifyAtLeastNOperands(op, 1)` / `verifyAtLeastNResults(op, 1)` first)
+    let one_in = t.same_operands_shape || t.same_operands_and_result_shape || t.same_operands_element_type || t.same_operands_and_result_element_type || t.same_operands_and_result_type || t.same_operands_and_result_rank;
+    let one_out = t.same_operands_and_result_shape || t.same_operands_and_result_element_type || t.same_operands_and_result_type;
+    if one_in && ins.is_empty() {
+        return Err("expected 1 or more operands, but found 0");
+    }
+    if one_out && outs.is_empty() {
+        return Err("expected 1 or more results, but found 0");
+    }
     let all: Vec<&Type<'_>> = ins.iter().chain(outs).collect();
     let fail = |c: Option<bool>| c == Some(false);
     if t.same_type_operands && ins.windows(2).any(|w| w[0] != w[1]) {
