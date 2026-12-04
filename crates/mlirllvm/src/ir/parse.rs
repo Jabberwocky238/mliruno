@@ -902,6 +902,7 @@ impl Parser {
                     c(ConstKind::BlockAddress(f, b))
                 }
                 "getelementptr" => {
+                    let mut ranged = self.is_word("inrange") || self.is_word("inbounds") && matches!(self.peek2(), Tok::Word(w) if w == "inrange");
                     let flags = self.gep_flags();
                     self.expect('(')?;
                     let elem = self.ty()?;
@@ -909,10 +910,15 @@ impl Parser {
                     let base = self.typed_constant()?;
                     let mut indices = Vec::new();
                     while self.eat(',') {
-                        self.eat_word("inrange");
+                        ranged |= self.eat_word("inrange");
                         indices.push(self.typed_constant()?);
                     }
                     self.expect(')')?;
+                    // of indices all 0 (or undef), the pointer itself (ConstantFoldGetElementPtr)
+                    let zero = |k: &Constant| !matches!(k.ty, Type::Vector { .. }) && matches!(k.kind, ConstKind::Int(0) | ConstKind::Zero | ConstKind::Undef | ConstKind::Poison);
+                    if !ranged && !matches!(base.ty, Type::Vector { .. }) && indices.iter().all(zero) {
+                        return Ok(Arg::V(Value::Const(base)));
+                    }
                     c(ConstKind::Expr(Box::new(ConstExpr::Gep { flags, elem, base, indices })))
                 }
                 w if CastOp::parse(w).is_some() => {

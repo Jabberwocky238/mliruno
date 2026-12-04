@@ -49,3 +49,30 @@ exit:
   %r = add i32 %v, %a
   ret i32 %r
 }
+
+; Loops side by side: LCSSA takes them in LoopInfo's order (the later header first), so the
+; names `.lcssa` take their numbers that way.
+define i32 @siblings(i32 %n, ptr %p) {
+entry:
+  br label %first
+
+first:
+  %0 = phi i32 [ 0, %entry ], [ %1, %first ]
+  %1 = add i32 %0, 1
+  %2 = icmp slt i32 %1, %n
+  br i1 %2, label %first, label %mid
+
+mid:
+  br label %second
+
+second:
+  %3 = phi i32 [ 0, %mid ], [ %4, %second ]
+  %4 = add i32 %3, 2
+  store i32 %4, ptr %p, align 4
+  %5 = icmp slt i32 %4, %n
+  br i1 %5, label %second, label %done
+
+done:
+  %6 = add i32 %1, %4
+  ret i32 %6
+}

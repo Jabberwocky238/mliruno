@@ -53,9 +53,11 @@ fn run(f: &mut Function, cx: &Context<'_>) -> bool {
     }
     let simple: Vec<bool> = (0..loops.all.len()).map(|k| loops.simple(f, &dt, k)).collect();
     let mut changed = simplified;
-    // LCSSA, inner loops first
-    for (k, _) in simple.iter().enumerate().filter(|s| *s.1) {
-        changed |= lcssa(f, &dt, &loops, k);
+    // LCSSA (formLCSSAOnAllLoops): the loops of LoopInfo, each after the loops in it
+    for k in lcssa_order(&dt, &loops) {
+        if simple[k] {
+            changed |= lcssa(f, &dt, &loops, k);
+        }
     }
     let sinker = sink::Sinker {
         module: cx.module,
@@ -84,10 +86,26 @@ fn run(f: &mut Function, cx: &Context<'_>) -> bool {
 /// The loops in the order LLVM's loop pass manager takes them: each after the loops in it,
 /// loops side by side in the order of their headers.
 fn order(dt: &DomTree, loops: &Loops) -> Vec<usize> {
+    nested(dt, loops, false)
+}
+
+/// The loops as LLVM's `formLCSSAOnAllLoops` takes them: those of `LoopInfo` (outermost ones in
+/// the post-order of their headers, as `PopulateLoopsDFS` finds them), each after the loops in
+/// it (in the order of their headers).
+fn lcssa_order(dt: &DomTree, loops: &Loops) -> Vec<usize> {
+    nested(dt, loops, true)
+}
+
+/// Each loop after the loops in it; loops side by side in the order of their headers, the
+/// outermost ones the other way round if `outer_reversed`.
+fn nested(dt: &DomTree, loops: &Loops, outer_reversed: bool) -> Vec<usize> {
     let rank = |k: usize| dt.rpo().iter().position(|&b| b == loops.all[k].header);
     let children = |p: Option<usize>| {
         let mut c: Vec<usize> = (0..loops.all.len()).filter(|&k| loops.all[k].parent == p).collect();
         c.sort_by_key(|&k| rank(k));
+        if p.is_none() && outer_reversed {
+            c.reverse();
+        }
         c
     };
     let mut out = Vec::new();

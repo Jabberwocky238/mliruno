@@ -51,6 +51,16 @@ fn nocapture_read_as_captures_none() {
 }
 
 #[test]
+fn zero_index_gep_constants_read_as_the_pointer() {
+    // ConstantFoldGetElementPtr as the constant is made (`opt -S`)
+    let src = "@a = global [4 x i32] zeroinitializer\n@p = global ptr getelementptr inbounds ([4 x i32], ptr @a, i64 0, i64 0)\n@q = global ptr getelementptr inbounds ([4 x i32], ptr @a, i64 0, i64 1)\n\ndefine i32 @f() {\n  %1 = load i32, ptr getelementptr inbounds ([4 x i32], ptr @a, i64 0, i64 0), align 4\n  ret i32 %1\n}\n";
+    let out = roundtrip(src);
+    assert!(out.contains("@p = global ptr @a\n"), "{out}");
+    assert!(out.contains("@q = global ptr getelementptr inbounds ([4 x i32], ptr @a, i64 0, i64 1)"), "{out}");
+    assert!(out.contains("load i32, ptr @a, align 4"), "{out}");
+}
+
+#[test]
 fn floats_as_llvm_writes_them() {
     let src = "define double @h(float %x) {\n  %1 = fpext float %x to double\n  %2 = fadd fast double %1, 1.000000e-01\n  %3 = fmul nnan nsz double %2, f0x3FD3333340000000\n  %4 = fsub double %3, -0.000000e+00\n  ret double %4\n}\n";
     assert_eq!(roundtrip(src), src);

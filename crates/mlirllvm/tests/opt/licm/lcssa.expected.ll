@@ -55,3 +55,31 @@ exit:                                             ; preds = %latch
   %r = add i32 %v.lcssa, %a.lcssa
   ret i32 %r
 }
+
+define i32 @siblings(i32 %n, ptr %p) {
+entry:
+  br label %first
+
+first:                                            ; preds = %first, %entry
+  %0 = phi i32 [ 0, %entry ], [ %1, %first ]
+  %1 = add i32 %0, 1
+  %2 = icmp slt i32 %1, %n
+  br i1 %2, label %first, label %mid
+
+mid:                                              ; preds = %first
+  %.lcssa1 = phi i32 [ %1, %first ]
+  br label %second
+
+second:                                           ; preds = %second, %mid
+  %3 = phi i32 [ 0, %mid ], [ %4, %second ]
+  %4 = add i32 %3, 2
+  %5 = icmp slt i32 %4, %n
+  br i1 %5, label %second, label %done
+
+done:                                             ; preds = %second
+  %.lcssa2 = phi i32 [ %4, %second ]
+  %.lcssa = phi i32 [ %4, %second ]
+  store i32 %.lcssa2, ptr %p, align 4
+  %6 = add i32 %.lcssa1, %.lcssa
+  ret i32 %6
+}
