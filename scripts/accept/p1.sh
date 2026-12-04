@@ -107,8 +107,8 @@ if want P1-9; then
   st=0
   cargo check --workspace --all-targets > "$LOG/p1-9-check.txt" 2>&1 || st=1
   clean "$LOG/p1-9-check.txt" || st=1
-  cargo test --release -p mlirtarget --test passes > "$LOG/p1-9-passes.txt" 2>&1
-  exact=$(grep -oE 'exact[^0-9]*[0-9]+' "$LOG/p1-9-passes.txt" | head -1 | grep -oE '[0-9]+$')
+  cargo test --release -p mlirtarget --test passes -- --nocapture > "$LOG/p1-9-passes.txt" 2>&1 || st=1
+  exact=$(awk '$1 == "total" { print $2 }' "$LOG/p1-9-passes.txt" | tail -1)
   base=$(sed -n 's/^- P1-9 passes exact 基线：\([0-9]*\).*/\1/p' SPEC.md)
   { [ -n "$exact" ] && [ -n "$base" ] && [ "$exact" -ge "$base" ]; } || st=1
   cargo test -p mlirllvm --features all-targets --test machine_code > "$LOG/p1-9-mc.txt" 2>&1 || st=1

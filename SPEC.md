@@ -3,7 +3,8 @@
 本文件规定 mliruno 每个阶段的**目标**和**验收方法**。一个阶段只有在验收脚本全部通过后才算完成；
 没有写进验收的东西不算承诺，写进了验收的东西不能靠"大致通过"交差。
 
-当前只写第一阶段。后续阶段在第一阶段验收通过后再写。
+当前写了三个阶段：第一阶段 mlirformat（解析、打印、校验）；第二阶段 mlirpass（变换）；第三阶段 mlirllvm（LLVM IR 到机器码）与
+mlirtarget（导出），两条线互相独立，并删除 mlirbytecode。
 
 ---
 
@@ -452,7 +453,7 @@ src/dialects/
 
 - `scripts/accept/unit_ref.py` 对全部单元测试用例通过：接受的用例 `mlir-opt` 23.1.5 的输出与期望逐字节相同，
   拒绝的用例 `mlir-opt` 也在同一阶段拒绝。
-- 需要可用的 `mlir-opt` 23.1.5（本机目前没有；需在 docker 镜像中或本机构建）。
+- 使用 `mlir-opt` 23.1.5：本机为 `~/llvm-project/build-mlir/bin/mlir-opt`（脚本通过 `MLIR_OPT` 环境变量指定）。
 
 **P1-13 兼容 `Execute` / `Executor`**
 
@@ -476,8 +477,499 @@ src/dialects/
 
 （基线数字、迁移对照结果、验收结果、排除清单条数，在本阶段过程中填写。）
 
+**基线**（提交 `7e44efe`，即本阶段开始时把其他会话留下的未提交改动原样提交之后；`scripts/accept/p1.sh` 按下面带“基线：”的行取数）
+
+- P1-4 基线：12597/13194 个 chunk 泛型形式逐字节一致（`crates/mlirformat/tests/corpus.rs`）。
+- P1-5 基线：138/12090 个 chunk 通过（打印器还不产出 mlir-opt 的规范形式：隐式 `module {`、SSA 重命名、别名生成）。
+- P1-6 parse 基线：158/418 个 parse 阶段拒绝的 chunk 在这里也被拒绝。
+- P1-6 verify 基线：18 个（共 1048 个 verify 阶段拒绝的 chunk，parse 或 verify 拒绝了其中 18 个）。
+- P1-7 排除清单：2858 条（generic 1461、upstream 1397，由 `scripts/accept/excluded.py` 只读参照文本生成，每条写明是哪个非上游 op / 属性 / 类型）。
+- P1-9 passes exact 基线：7780（`cargo test --release -p mlirtarget --test passes -- --nocapture` 的 total 行：exact 7780、mismatch 0、error 0、unsupported 507）。
+- P1-9 machine_code 基线：9/9 通过。
+- P1-9 工作区：基线时 `cargo check --workspace --all-targets` 有错误：`crates/mlirformat/tests/interfaces.rs`（E0046，已修），以及 mlirtarget 的 5 个测试目标（gl、plugin、spirv_binary、spirv_glsl、vulkan，还在用旧 API）。
+- 本机有 mlir-opt 23.1.5：`~/llvm-project/build-mlir/bin/mlir-opt`。
+
 ---
 
-## 第二阶段及以后
+## 第二阶段：mlirpass 是变换包
 
-待第一阶段验收通过后再写。
+### 目标
+
+`crates/mlirpass` 负责**在 IR 上做变换**：可修改的 IR、pass 管理、模式改写、方言转换、分析，以及上游 MLIR 中
+不涉及 LLVM 的那部分变换和降级。它建立在 mlirformat 之上（读、写、校验都用 mlirformat 的），自己不读写文本格式。
+
+interface 的**声明**在 mlirformat（第一阶段），interface 的**实现**在 mlirpass。
+
+### mlirpass 需要的功能
+
+按上游 MLIR 的目录对照，mlirpass 负责的是下表左边这些；右边列出不归它的。
+
+| mlirpass 负责 | 对应上游 | 不归 mlirpass |
+|---|---|---|
+| 可修改的 IR：`Body`、use-def、克隆（`Mapping`）、`Module` ⇄ `Body` | `mlir/IR` 的可变部分 | 文本读写、校验（mlirformat） |
+| pass 管理：`PassManager`、`--pass-pipeline` 语法、注册表、`mlir-opt` 式的调用（`Invocation`）、每个 pass 之后的校验、按执行器并行 | `mlir/Pass`、`MlirOptMain` | 命令行程序本身（第三阶段从 mlirtarget 搬到根包） |
+| 模式改写：pattern、rewriter、greedy / walk 驱动 | `PatternMatch`、`GreedyPatternRewriteDriver` | |
+| 方言转换：conversion target、type converter、dialect conversion | `DialectConversion` | |
+| 分析：支配树、整数范围、memory effect 查询、符号表、数据布局 | `mlir/Analysis`、`DataLayoutInterfaces` | |
+| interface 的实现：每个上游 op 声明了的 interface | `Dialect/*/IR/*.cpp` 中的 interface 方法 | interface 的声明（mlirformat） |
+| 每个 op 的 fold、canonicalization pattern、常量物化 | `Dialect/*/IR/*.cpp` | |
+| 方言自己的 pass | `Dialect/*/Transforms` | |
+| 与方言无关的 pass：canonicalize、cse、inline、sccp、licm、mem2reg、sroa、symbol-dce、remove-dead-values 等 | `mlir/Transforms` | |
+| 方言之间的降级：scf→cf、arith→spirv、func→emitc 等；`*-to-llvm`（到 llvm / nvvm / rocdl / xevm 方言）在第三阶段从 mlirllvm 迁入 | `mlir/Conversion` | MLIR → LLVM IR、SPIR-V 二进制、MLIR bytecode、GLSL 源码等导出（mlirtarget）；LLVM IR 及机器码（mlirllvm） |
+
+不是 MLIR 方言的 glsl、nir 已在第一阶段从 mlirformat 隔离成插件 crate；它们在 mlirpass 中的 pass、pattern、测试、脚本
+（`dialect.glsl`、`dialect.nir`、`target.glsl`、`scripts/nir_algebraic.py`、`tests/glsl*`）一起搬进那两个插件 crate。
+
+### 现在的结构有什么问题
+
+- **fuzz 和 bench 在 crate 里面**：`crates/mlirpass/fuzz/` 是一个独立 workspace 的 crate，同时依赖 mlirpass、mlirformat、
+  mlirllvm；它的 `bench` 子命令和 `BENCHMARK.md` 测的是整条链路。它们不属于 mlirpass。
+- **`src/` 下有 25 个零散的直属文件**（`aliases.rs`、`casts.rs`、`subsets.rs`、`view_like.rs`、`typed.rs`……），与第一阶段
+  mlirformat 的问题相同。
+- **interface 的实现按主题散落**：`casts.rs`、`subsets.rs`、`view_like.rs`、`memory_space_casts.rs`、`calls.rs`、
+  `control_flow.rs` 各自给“td 里声明了它的那些 op”实现某个 interface，另外 `dialects/*.rs` 里有 232 处 `implement!`。
+  要查某个 op 实现了什么，得翻遍这些文件。
+- **同一件事分在两处**：`patterns/<方言>/` 放规则、`passes/<方言>/` 放 pass；降级到 spirv / emitc 又另有一套
+  `convert/patterns/`、`convert/passes/`。
+- **还在按名字分派**：124 处 `Trait::` 查询（第一阶段删掉 `enum Trait` 后要改），约 50 处按 op 名字字符串 `match`，
+  21 处使用 `Operation`。
+- **注册表是生成文件**：`registry.gen.rs` 由 `scripts/registry.py` 扫描 `#[pass]` 生成，`cfg` 条件写成
+  `all(all(..., any(...)), ...)` 的样子，难以核对。
+- **最终产物混在里面**：`emit.rs` 的 `Target` trait（“backend 的 pipeline 和如何输出”）、写 SPIR-V 二进制
+  （`SpirvBinary`，依赖 mlirbytecode）属于产物输出，不是变换；`scripts/apple9_*`（Metal）、`vulkan_fixtures.py` 属于 mlirtarget。
+- **pass 的验收测试不在这里**：fixture 放在 `crates/mlirpass/tests/fixtures/`，跑它们的 `passes.rs` 却在 mlirtarget；而且它
+  把 `mlir-opt` 的期望输出先用自己的代码重印一遍再比较，预期报错的用例任何错误都算通过，只看总数不低于底线
+  （违反总则第 1 到 3 条）。
+- **校验没接上**：读入（`Body::parse`）和每个 pass 之后都不调用 mlirformat 的校验，pass 之后只查分支和 affine。
+
+### 搬到 mliruno 根目录：fuzz 和 benches
+
+- `crates/mlirpass/fuzz/` → `mliruno/fuzz/`：随机生成合法 IR，与 `mlir-opt` 对拍。仍是一个不发布的独立 crate。
+- 所有性能测量集中到 `mliruno/benches/`：
+  - fuzz 的 `bench` 子命令（`fuzz/src/bench.rs`）拆出来，放进 `benches/`；fuzz 只负责对拍。
+  - `crates/mlirpass/BENCHMARK.md` 移到 `benches/`，并写明每组数字用哪条命令、在哪个提交上测得，能重测。
+  - 根目录现有的 `scripts/bench/`（黑盒对比 `mlir-opt` / clang 的 `bench.py` 和 `programs/`）也并入 `benches/`。
+- 各 crate 中不再有 `fuzz/`、`benches/`、`BENCHMARK.md`、`examples/`。
+
+### 目录结构
+
+照第一阶段的做法，并对照上游 MLIR 的布局：
+
+```text
+crates/mlirpass/
+  Cargo.toml  README.md  README.zh-CN.md  CONTRIBUTING.md  LICENSE
+  macros/                  # #[pass]、#[patterns]、ops!、blocks!
+  scripts/fixtures.py      # 用 mlir-opt 生成 pass 的参照输出
+  src/
+    lib.rs                 # 只有 crate 属性、mod 声明、pub use 列表
+    ir.rs                  # Body、Ctx、use-def、克隆、Module ⇄ Body、诊断
+    pass.rs                # PassManager、pipeline 语法、Invocation、注册、Exec、Plugin / Registry
+    rewrite.rs             # pattern、rewriter、驱动、dialect conversion、type converter
+    analysis.rs            # 支配树、整数范围、effect 查询、符号表、数据布局、控制流查询
+    dialects/
+      mod.rs               # 按 feature 聚合
+      <方言>/
+        mod.rs             # 方言的 Dialect（inliner、常量物化、注册它的 op 的 interface 和它的 pass）、方言级单元测试
+        <op>.rs            # 这个 op 的 interface 实现、fold、canonicalization pattern，以及单元测试
+        transforms/<pass>.rs   # 这个方言自己的 pass 和它用的 pattern
+        _<名字>.rs         # 方言内多个 op 共用的东西（可选）
+    conversion/
+      mod.rs               # 按 feature 聚合并注册
+      <源>_to_<目标>.rs     # 一个降级 pass 和它的 pattern（scf_to_cf.rs、arith_to_spirv.rs ……）
+    transforms/
+      mod.rs
+      <pass>.rs            # 与方言无关的 pass（cse.rs、sccp.rs、inline.rs ……）
+  tests/                   # mlirpass 自己的集成测试
+```
+
+规则：
+
+1. **op 文件与 mlirformat 一一对应**：mlirformat 有 `dialects/<方言>/<op>.rs`，mlirpass 就在同名路径放这个 op 在变换方面的
+   全部内容（interface 实现、fold、canonicalization pattern）。没有这些内容的 op 不建文件。
+2. **一个 interface 实现只出现在它的 op 文件里**。`casts.rs`、`subsets.rs`、`view_like.rs`、`memory_space_casts.rs`、`calls.rs`、
+   `control_flow.rs` 中按主题写的实现拆到各 op 文件；这些文件里与具体 op 无关的算法（如 `areCastCompatible`、区域后继的计算）
+   进 `analysis.rs`。
+3. **pass 和它的 pattern 在同一个文件**：不再分 `patterns/` 和 `passes/`，也不再有单独的 `convert/`。
+4. **注册不靠生成文件**：方言的 `mod.rs` 列出它的 pass，`conversion/mod.rs`、`transforms/mod.rs` 列出各自的 pass，都写在
+   `#[cfg(feature = ...)]` 下；删除 `registry.gen.rs` 和 `scripts/registry.py`。一个测试检查每个 `#[pass]` 都被注册了恰好一次。
+5. **不按名字分派**：不用 `Trait::`、`Operation`、op 名字字符串 `match`；用第一阶段的 `OpTraits`、interface 和类型化 op。
+   建 op 用具体结构体（`X { 必需字段, ..Default::default() }`），不写 `fn f<T: Op>` 一类泛型构造。
+6. **导出搬走**：写 SPIR-V 二进制的代码（`SpirvBinary`）移到 mlirtarget（导出包，见第三阶段 3B）。`emit.rs` 的 `Target` 拆开：
+   其中“backend 的 pipeline”是 pass 的组合，留在 mlirpass（或删除）；“如何输出”归 mlirtarget。mlirpass 对 `mlirbytecode` 的
+   可选依赖随之去掉（mlirbytecode 在第三阶段删除）。
+7. **用脚本搬代码**，规则同第一阶段（`scripts/restructure/`、`--check`、搬代码的提交只含脚本输出）。
+
+### feature
+
+- 每个方言一个 `"dialect.<name>"`，与 mlirformat 的方言一一对应，写法与第一阶段相同；两个库的 feature 互不转发，mlirpass
+  依赖 mlirformat 时显式写 `all-dialects`。
+- 降级 pass 由源方言和目标方言两个 feature 同时打开时编译（`arith_to_spirv` 需要 `dialect.arith` 和 `dialect.spirv`）。
+  `target.spirv`、`target.emitc` 不再需要，删除；`target.glsl` 随 glsl 插件搬走。
+- 与方言无关的 pass 总是编译。
+
+### 校验接上
+
+- `Body` 从文本或 `Module` 建立时，调用 mlirformat 的校验；`--verify-each`（默认开）时每个 pass 之后对改动的部分调用同一个校验。
+  `mlir-opt` 校验拒绝的输入，mlirpass 也必须拒绝。
+- pass 之后的校验与读入时是同一套规则，不再另写一套（现在 pass 之后只查分支和 affine）。
+
+### 测试
+
+- **op 级、方言级单元测试**：规则同第一阶段“测试的组织”。op 文件里测这个 op 的每个 fold 分支、每个 canonicalization pattern
+  的命中与不命中、每个 interface 方法的每种返回；方言 `mod.rs` 里测方言级的组合（inliner、常量物化、多个 pattern 连锁）。
+  期望来自 `mlir-opt` 运行对应 pass（`--canonicalize`、`--sccp`、`--inline` 等）的输出，由 `scripts/accept/unit_ref.py` 核对。
+- **pass 的参照测试**：`mlir-opt` 23.1.5 对上游 `mlir/test` 的 RUN 行的输出（现在的 `tests/fixtures/`）。跑法改为：
+  - 我们的输出直接与 `mlir-opt` 的输出比较，期望一侧不经过本项目的代码；
+  - `-verify-diagnostics` 的用例逐条比较诊断：每个 `expected-error` / `expected-warning` / `expected-remark` 都要在同一行
+    报出同样的信息，没有多余的诊断；
+  - 不设底线数字；暂不支持的 pass 列在排除清单里（pass 名、原因），清单条数写进验收报告；
+  - 跨 crate 的部分（流水线里有 mlirllvm 的 pass）放到 mliruno 根的 `tests/`；只用 mlirpass 自己的 pass 的用例在
+    `crates/mlirpass/tests/`。
+- **对拍**：`mliruno/fuzz` 对默认的一组 pipeline 跑足够多的种子，结果全部为 exact。
+
+### 验收
+
+验收脚本：`scripts/accept/p2.sh`。
+
+**P2-1 结构**
+
+- `crates/mlirpass/` 下不存在 `fuzz/`、`BENCHMARK.md`、`src/registry.gen.rs`、`src/patterns/`、`src/passes/`、`src/convert/`；
+  `mliruno/fuzz/`、`mliruno/benches/` 存在，`scripts/bench/` 已并入 `benches/`。
+- `src/` 下的直属 `.rs` 文件恰好是 `lib.rs`、`ir.rs`、`pass.rs`、`rewrite.rs`、`analysis.rs`；直属目录恰好是 `dialects/`、
+  `conversion/`、`transforms/`。`lib.rs` 中没有 `pub mod`。
+- `src/dialects/<方言>/<op>.rs` 的每个文件都对应 mlirformat 中同名的 op 文件。
+- mlirpass 中没有 glsl、nir 的代码、feature、测试和脚本；没有 `target.*` feature；`Cargo.toml` 不依赖 mlirbytecode。
+- `scripts/` 中只剩生成参照输出的脚本。
+
+**P2-2 interface 全部实现，且只在 op 文件里**
+
+- 参照清单：用 `llvm-tblgen --dump-json` 从 llvm-project 23.1.5 的原始 td 导出“每个 op 声明了哪些 interface”，存为参照文件
+  （与语料一样，只能用工具重新生成，不能手改）。
+- 清单中的每一对（op，interface）在 mlirpass 中都有实现，或者列在排除清单里（附原因）；排除清单条数写进验收报告。
+- 每个 interface 实现都在它的 op 文件里（`impl X for Y` 的 `Y` 是该文件定义 transform 内容的那个 op）。
+
+**P2-3 不按名字分派**
+
+- `src/` 中不出现 `Trait::`、`Operation`（mlirformat 的通用 op；`ir.rs` 中 `Module` ⇄ `Body` 的转换除外）、以 op 名字字符串为分支的 `match` 或 `==` 比较、
+  `fn f<T: Op>` 形式的泛型构造。
+- 不出现 `ThreadSingle`、`ThreadMulti`、全局变量。
+
+**P2-4 注册**
+
+- 每个 `#[pass]` 恰好注册一次；每个方言单独打开（`--no-default-features --features std,dialect.<name>`）都能构建且零警告，
+  注册的 pass 就是这个方言（及与方言无关）的那些。
+
+**P2-5 校验接上**
+
+- `tests/fixtures/rejected/`（第一阶段语料）中 `mlir-opt` 校验拒绝的 chunk，经 `Body` 读入时被拒绝的条数不低于 mlirformat
+  `verify` 拒绝的条数（同一套规则）。
+- 每个 pass 之后都运行这套校验：一个测试用故意产出非法 IR 的 pass 确认 `--verify-each` 报错，`--verify-each=false` 不报。
+
+**P2-6 pass 的参照测试**
+
+- 只用 mlirpass 的 pass 的全部用例：输出与 `mlir-opt` 逐字节相同（期望不经过本项目的代码）；`-verify-diagnostics` 用例的诊断逐条一致；
+  除排除清单外没有失败。
+- 排除清单中每个 pass 都写明原因；清单条数和阶段开始时的数字一起写进“第二阶段记录”。
+
+**P2-7 单元测试**
+
+- 每个 op 文件、每个方言 `mod.rs`、每个 `conversion/`、`transforms/` 下的 pass 文件都有单元测试；手写代码行覆盖 100%（`cargo llvm-cov`）。
+- `scripts/accept/unit_ref.py` 对全部用例通过（需要 `mlir-opt` 23.1.5）。
+
+**P2-8 并行与对拍**
+
+- 每个 pass 在 `ThreadSingle` 和 `ThreadMulti`（1、2、4、16 个线程）下输出逐字节相同。
+- `mliruno/fuzz` 的 `diff` 对默认 pipeline、至少 1000 个种子全部 exact；已知上游不确定的（`remove-dead-values` 的输出顺序）
+  在排除清单里写明。
+
+**P2-9 下游不回退**
+
+- `cargo check --workspace --all-targets` 零错误、零警告；mlirllvm 的 `machine_code` 测试通过；mliruno 根 `tests/` 中跨 crate 的
+  pass 参照测试的 exact 数不低于阶段开始时的基线。
+
+### 不在本阶段范围
+
+- `*-to-llvm` 降级和机器码（mlirllvm）、最终产物（mlirtarget）的重构。
+- 性能：只搬家，不优化；`benches/` 里的数字照常测，但不作为验收条件。
+
+### 待确认
+
+1. **interface 里校验用的方法放在哪**：第一阶段规定 interface 自带的校验在 mlirformat 运行，但实现放在 mlirpass，那么只用
+   mlirformat 时这部分校验跑不到。建议：interface 中校验要用的方法（如 `SymbolOpInterface` 的校验、`InferTypeOpInterface`
+   推导类型）随 op 声明由过程宏在 mlirformat 实现；变换要用的方法在 mlirpass 实现。
+2. `scripts/bench/` 目前由另一个会话负责（整体 bench），并入 `benches/` 时需要与它协调。
+
+### 第二阶段记录
+
+（基线数字、排除清单条数、验收结果，在本阶段过程中填写。）
+
+---
+
+## 第三阶段：mlirllvm 与 mlirtarget；删除 mlirbytecode
+
+本阶段有两条互相独立的线，可以分别启动、分别验收：
+
+- **3A mlirllvm**：LLVM 部分，输入是 LLVM IR（`.ll`），输出是机器码和目标文件。只依赖 moremath。
+- **3B mlirtarget**：导出包，输入是 mlirformat 的 IR，输出字节和文本（LLVM IR、SPIR-V 二进制、GLSL、GPU 机器码）。
+  只依赖 mlirformat（和 moremath），所以第一阶段完成后即可开始，不必等第二阶段。
+
+两条线之间的接口是 **`.ll` 文本**：mlirtarget 把 llvm 方言写成 `.ll`，mlirllvm 读 `.ll`。两者互不依赖。
+mlirbytecode 在两条线都完成后删除。
+
+依赖方向：mlirpass → mlirformat ← mlirtarget；mlirllvm 独立。把它们串起来（读 MLIR → 跑 pass → 导出 `.ll` → 编成目标文件）
+是命令行程序的事，命令行程序依赖全部 crate。
+
+### 现在接入的是什么（不对）
+
+现在 `mlirpass x.ll --emit=obj` 的路径是：
+
+1. mlirbytecode 的 `LlvmIrFormat` 解析 `.ll`，**输出一段 llvm 方言的 MLIR 文本**（`to_mlir`）；
+2. mlirformat 再把这段文本读回来，mlirpass 建成 `Body`；
+3. `-O1` 以上的优化是 mlirpass 的 pass（`optimize.rs` 的 `OptLevel::pipeline`：sroa、mem2reg、sccp、canonicalize、cse、
+   licm、inline）在 llvm 方言上跑；
+4. mlirllvm 的 codegen 读的是 mlirpass 的 `Body` 里的 llvm 方言 op（`n.typed::<llvm::ICmpOp>()` 等）。
+
+也就是说 mlirllvm 实际吃的是 MLIR，`.ll` 只是先被翻译成 MLIR 文本再绕一圈。intrinsic 只有一种表示：
+`llvm.call_intrinsic` 加一个名字字符串，codegen 在 `codegen/legal/lower.rs` 的 `intrinsic()` 里按名字前缀 `match`
+（`"memcpy" | "memmove" | "memset"`、`"sadd" | ... if base.contains("with.overflow")` ……），不认识的到运行时才报
+“the intrinsic … is not supported”。
+
+此外 mlirllvm 里有 17597 行 `src/patterns/` 和 1278 行 `src/passes/`：它们是 MLIR 的 `*-to-llvm` 降级（arith、func、memref、gpu、
+nvvm …… 到 llvm 方言），属于 MLIR 一侧。mlirtarget 则带着命令行程序、跑 pass、依赖 mlirpass，还定义了约 6.2 万行不属于上游的
+GPU 指令集方言。
+
+### 3A mlirllvm：入口是 LLVM IR
+
+#### 边界
+
+| 内容 | 位置 |
+|---|---|
+| LLVM IR 的内存表示：module、function、basic block、instruction、type、constant | `src/ir/` |
+| 读写 `.ll` | `src/ir/`（来自 mlirbytecode 的 `llvmir/lex.rs`、`parse.rs` 与 `export.rs` 中打印文本的部分），直接建成 LLVM IR，不经过 MLIR 文本 |
+| intrinsic 的定义与扩展 | `src/intrinsics/` |
+| `-O0` 到 `-O3` 的优化 | `src/opt/`：mlirllvm 在 LLVM IR 上自己实现一套 opt |
+| 指令选择、寄存器分配、编码、stencil | `src/codegen/`，输入改为 `src/ir/` |
+| 目标文件（ELF、Mach-O、COFF）、按 triple 注册后端（现在 mlirtarget 的 `object/`、`Backend`） | `src/object/`（对应 LLVM 的 MC / Object） |
+| `*-to-llvm` 降级（MLIR 方言 → llvm 方言）：`src/passes/`、`src/patterns/`、`src/targets/llvm/`（类型转换、memref 描述符、签名、libcall）、`src/transform.rs`、`src/registry.gen.rs` | 迁出到 mlirpass 的 `conversion/`（按第二阶段的结构） |
+
+mlirllvm 不依赖 mlirformat、mlirpass；`target.*` feature 只留 CPU 目标（`target.x86_64` 等）。
+
+```text
+crates/mlirllvm/
+  src/
+    lib.rs          # crate 属性、mod 声明、pub use
+    ir/             # LLVM IR：类型、常量、指令、函数、模块；读写 .ll
+    intrinsics/     # intrinsic 的定义与扩展
+    opt/            # -O0 .. -O3：LLVM IR 上的优化 pass 与各级 pipeline
+    codegen/        # 指令选择、寄存器分配、编码、stencil
+    object/         # 目标文件格式、按 triple 注册后端
+    main.rs         # llc 式的二进制：读 .ll，-O0..-O3、--mtriple，输出目标文件
+  scripts/isel.py  isel_dag.py     # 从 LLVM 的 td 生成指令选择表（保留）
+  tests/
+```
+
+#### 优化：`src/opt/`
+
+`-O0` 到 `-O3` 是 LLVM 的功能，在 mlirllvm 里对 LLVM IR 自己实现，对应 LLVM 的 `opt` 与 `PassBuilder` 的各级 pipeline：
+
+- 每个优化 pass 一个文件（`mem2reg.rs`、`sroa.rs`、`instcombine.rs`、`simplifycfg.rs`、`sccp.rs`、`gvn.rs`、`licm.rs`、`inline.rs` ……），
+  文件里有单元测试；`opt/mod.rs` 定义各级 pipeline（顺序参照 LLVM 23.1.5 的默认 pipeline）。
+- 现在用的 mlirpass 的 pass（`optimize.rs` 的 `OptLevel::pipeline`）不再用于 LLVM IR；`OptLevel` 搬到 mlirllvm。
+- 单元测试的期望来自 LLVM 23.1.5 的 `opt -passes=<pass>` 输出（同一个构建目录中的 `opt`）。
+- pass 也接 moremath 的执行器：按函数拆成任务，结果与执行器无关。
+
+#### intrinsic：`src/intrinsics/`
+
+```text
+crates/mlirllvm/src/intrinsics/
+  mod.rs              # intrinsic 的扩展机制：Intrinsic trait、Intrinsics 注册表
+  memcpy.rs           # 一个 intrinsic 一个文件
+  memmove.rs
+  sadd_with_overflow.rs
+  ...
+  <目标>/             # 只属于某个目标的 intrinsic，在 feature target.<目标> 下（如 aarch64/neon_saddv.rs）
+```
+
+**`mod.rs`：整个 intrinsic 的扩展**
+
+- `Intrinsic` trait：
+  - 名字，以及重载时名字后缀的规则（`llvm.memcpy.p0.p0.i64` 中 `.p0.p0.i64` 由参数类型决定）；
+  - 签名：参数和返回值的类型（含重载类型），读入时据此检查调用是否合法；
+  - 属性：内存效果、是否会返回、是否可以投机执行（对应 `Intrinsics.td` 中的 `IntrNoMem`、`IntrWillReturn` 等），`src/opt/` 据此做优化；
+  - 降级：codegen 的合法化阶段怎么处理它——变成 libcall（`memcpy`、libm）、展开成普通指令、或者在目标有对应硬件指令时保留给指令选择。
+- `Intrinsics` 注册表：名字 → `Intrinsic`。不是全局变量；由 mlirllvm 的 `Registry` 持有，读 `.ll`、opt、codegen 都从它查。
+- 扩展：目标（`codegen/<目标>`）和外部插件通过 mlirllvm 的 `Plugin` 注册自己的 intrinsic。
+- 读 `.ll` 时遇到注册表里没有的 intrinsic（`declare` 一个以 `llvm.` 开头的函数而不认识）直接报错，与 MLIR 一侧“未注册的 op 就是错误”一致。
+
+**每个 intrinsic 一个文件**
+
+- “一个 intrinsic”按 LLVM 的 intrinsic ID 算（`Intrinsics.td` 中的一个 `def`）：`llvm.memcpy` 是一个（类型重载不另算），
+  `llvm.sadd.with.overflow`、`llvm.uadd.with.overflow` 是两个。文件名是去掉 `llvm.` 后把 `.` 换成 `_`。
+- 文件里放这个 intrinsic 的 `Intrinsic` 实现和单元测试（覆盖所有情况：每种重载类型、每个降级分支、签名不合法时的报错）。
+- **已有的 intrinsic 全部迁过来**：现在 `codegen/legal/lower.rs` 的 `intrinsic()`、`hw_math`、`libm` 表里处理的每一个都要有自己的文件，
+  包括：`memcpy`、`memmove`、`memset`、`lifetime.start` / `lifetime.end`、`assume`、`expect`、`is.constant`、`objectsize`、
+  `prefetch`、`sideeffect`、`donothing`、`invariant.*`、`experimental.noalias.scope.decl`、`dbg.*`、`va_start`、`va_copy`、`va_end`、
+  `stacksave`、`stackrestore`、`threadlocal.address`、`trap`、`debugtrap`、`ubsantrap`、`fmuladd`、`fma`、`abs`、`smin`、`smax`、
+  `umin`、`umax`、`ctpop`、`ctlz`、`cttz`、`bswap`、`fshl`、`fshr`、六个 `*.with.overflow`、四个 `*.sat`、`vector.reduce.*`、
+  浮点数学（`sqrt`、`fabs`、`floor`、`ceil`、`trunc`、`round`、`roundeven`、`rint`、`nearbyint`、`minnum`、`maxnum`、`minimum`、
+  `maximum`、`minimumnum`、`maximumnum`、`copysign`、`sin`、`cos`、`tan`、`asin`、`acos`、`atan`、`atan2`、`sinh`、`cosh`、`tanh`、
+  `exp`、`exp2`、`exp10`、`log`、`log2`、`log10`、`pow`），以及目标专属的 `aarch64.neon.saddv` / `uaddv`。确切清单由迁移脚本
+  从现有代码中列出，写进“第三阶段记录”。
+- 现在明确不支持的（`eh.*` 异常处理）也建文件，降级返回“不支持”的错误，而不是落到兜底分支。
+- 签名和属性的参照：用 `llvm-tblgen --dump-json` 从 llvm-project 23.1.5 的 `llvm/include/llvm/IR/Intrinsics*.td` 导出参照文件
+  （只能用工具重新生成）。每个 intrinsic 文件中的签名和属性与参照一致。参照只用来核对，不用来生成代码。
+
+### 3B mlirtarget：导出包
+
+#### 职责
+
+`crates/mlirtarget` 是**核心的导出包**：把 mlirformat 的 IR 转成字节和输出值。
+
+- **不跑 pass**：没有 `#[pass]`、`PassManager`、pattern、降级；需要先降级的，由调用方先用 mlirpass 降好。
+- **只依赖 mlirformat**（和 moremath、serde 等基础库）：输入是 mlirformat 的 IR（`Module` 和类型化 op），不是 mlirpass 的 `Body`；
+  不依赖 mlirpass，也不依赖 mlirllvm——LLVM IR 以 `.ll` 文本输出。
+
+| 输出 | 输入 | 参照 |
+|---|---|---|
+| LLVM IR（`.ll` 文本） | llvm 方言（及 nvvm / rocdl 等能翻成 LLVM IR 的方言） | `mlir-translate --mlir-to-llvmir` 23.1.5 |
+| SPIR-V 二进制 | `spirv.module` | `mlir-translate --serialize-spirv` 23.1.5 |
+| GLSL 4.50 源码 | `spirv.module`（现在的 `SpirvGlsl`） | 用 Vulkan / OpenGL 实际运行结果核对 |
+| GPU 机器码（agx、apple9、rdna2 …） | 上游方言的 IR（见下） | 用实际硬件或驱动运行结果核对（现有 `tests/agx`、`tests/rdna2` 等的做法） |
+
+每种输出一个目录；每个方言的 op 怎么导出，放在 `<输出>/<方言>/` 下，一个 op 一个文件（与 mlirformat、mlirpass 一致），文件里有单元测试，
+期望来自上表的参照。
+
+#### GPU 指令集：上游有方言的就是方言，没有的就是 target
+
+- 上游 MLIR 23.1.5 有对应方言的（`amdgpu`、`rocdl`、`nvvm`、`nvgpu`、`xegpu`、`xevm`、`spirv`、`gpu`），它们是方言，在 mlirformat。
+- 上游没有的（现在 mlirtarget `src/dialects/` 中的 `agx`、`apple9`、`rdna2`、`image`、`isa`）**不再是方言**：不定义 `#[mlir::op]` /
+  `#[mlir::dialect]`，改为 mlirtarget 的 **target**（`src/targets/<gpu>/`）。一个 target 读上游方言的 IR，自己完成指令选择和编码，
+  输出机器码、命令流或镜像；内部用自己的数据结构表示指令，不是 MLIR op。
+- 现在 `src/binary/` 的写出代码、`tools/agxgen`、`tools/rdna2gen` 与 `data/`（由 Mesa 数据生成指令表）随各自的 target 走。
+- target 可以经 mlirtarget 的 `Plugin` 从外部注册（与 mlirllvm 的 CPU 后端类似）。
+
+#### 要搬走的
+
+| 内容 | 现在 | 去处 |
+|---|---|---|
+| 命令行程序 `mlirpass`（`src/main.rs`，跑 pass） | mlirtarget | mliruno 根包的 `src/main.rs`（见下一节） |
+| 动态加载插件（`plugin::load`、`--load-plugin`、`build.rs` 的 `PLUGIN_ABI`） | mlirtarget | 随命令行程序到根包 |
+| `Backend` / `Backends`、`object/`（ELF、Mach-O、COFF） | mlirtarget | mlirllvm 的 `src/object/`（3A） |
+| `passes()`、`interfaces()`、`registry.gen.rs` | mlirtarget | 删除 |
+| `GlslReader`（读 GLSL 源码成 IR） | mlirtarget | 第一阶段的 glsl 插件 crate（读入不是导出） |
+| 要跑 pass 的测试：`tests/passes.rs`、`tests/vulkan.rs`、`tests/gl.rs`、`tests/spirv_glsl.rs` | mlirtarget | mliruno 根的 `tests/` |
+
+### 命令行程序：根包的 `main`
+
+现在的命令行程序是 mlirtarget 的 `src/main.rs`（二进制名 `mlirpass`），身兼 `mlir-opt`、`mlir-translate`、`llc` 三职，
+还认 `.ll`、`.bc`、`.mlirbc` 输入。按新边界改为：
+
+- **位置**：mliruno 根包的 `src/main.rs`（`[[bin]]`）。根包本来就依赖全部 crate；动态加载插件（`--load-plugin`、`PLUGIN_ABI`）和
+  jemalloc 随它搬来。
+- **只做两件事**，分别对应上游的两个工具（用子命令或程序名区分）：
+  - `mlir-opt`：读 MLIR 文本，跑 pass（mlirpass 的 `Invocation`），输出 MLIR 文本。参数与 `mlir-opt` 23.1.5 一致
+    （`--pass-pipeline`、`--split-input-file`、`-verify-diagnostics`、`--mlir-print-op-generic` 等）。
+  - `mlir-translate`：读 MLIR 文本，用 mlirtarget 导出：`--mlir-to-llvmir`（`.ll`）、`--serialize-spirv`，以及 SPIR-V → GLSL、
+    GPU target。参数与 `mlir-translate` 23.1.5 一致。
+- **不再做**：读 `.ll` / `.bc` / `.mlirbc`；`--emit=obj|llvm|bc|mlirbc`、`--target`、`-O0..-O3`。`.mlirbc` 和 `.bc` 已删除；
+  `.ll` → 目标文件（`llc` 的功能）归 mlirllvm，由 mlirllvm 自己的二进制提供（它只依赖 moremath）。
+- 用到它的验收脚本（`scripts/accept` 的 M1–M4）、`benches/`、`fuzz/` 相应改为：MLIR 的路径是“根包 `opt` → 根包 `translate --mlir-to-llvmir`
+  → mlirllvm 的二进制”，`.ll` 的路径直接用 mlirllvm 的二进制。
+
+### 删除 mlirbytecode
+
+`crates/mlirbytecode` 整个删除。它现在的内容去向：
+
+| 内容 | 去处 |
+|---|---|
+| `types/llvmir/` 中读写 `.ll` 文本 | mlirllvm 的 `src/ir/`（3A） |
+| `types/llvmir/export.rs` 中 llvm 方言 → LLVM IR | mlirtarget（3B），输出 `.ll` 文本 |
+| `types/spirv/` 中写 SPIR-V 二进制 | mlirtarget（3B） |
+| `types/glsl/`：GLSL 源码读写 | 第一阶段的 glsl 插件 crate |
+| `Binaries`、`Read`、`Write`、`Plugin`、`Registry` | 删除；导出格式的注册用 mlirtarget 的 `Registry` |
+| LLVM IR → llvm 方言（`import.rs`）、bitcode（`.bc`）、MLIR bytecode（`.mlirbc`，读和写）、读 SPIR-V 二进制 | 本阶段不迁移，随 mlirbytecode 删除；以后需要时另行加入。删掉的功能列进“第三阶段记录” |
+
+随之：根 `Cargo.toml` 的 workspace 成员和 `[workspace.dependencies]`；mlirpass、mlirllvm、mlirtarget 中对它的依赖和
+`target.spirv` 的 `dep:mlirbytecode`；根 `tests/bytecode/`、`scripts/mlirbc_fixtures.py`；命令行程序的 bytecode 输入识别、`--emit=bc`。
+原来读回比较的 SPIR-V 测试改为与 `mlir-translate --serialize-spirv` 的字节比较。
+
+### 验收
+
+验收脚本：`scripts/accept/p3a.sh`（mlirllvm）、`scripts/accept/p3b.sh`（mlirtarget）、`scripts/accept/p3.sh`（两者加删除 mlirbytecode 后的整体）。
+
+**P3A-1 结构与依赖**
+
+- mlirllvm 的 `Cargo.toml` 不依赖 mlirformat、mlirpass、mlirbytecode；`src/` 中不出现 `mlirformat::`、`mlirpass::`、`Body`、llvm 方言 op 的类型。
+- `src/passes/`、`src/patterns/`、`src/targets/`、`registry.gen.rs` 不存在；`src/ir/`、`src/intrinsics/mod.rs`、`src/opt/`、`src/object/` 存在。
+- mlirllvm 的二进制读 `.ll` 输出目标文件，M1、M3、M4 的 `.ll` 路径直接用它。
+
+**P3A-2 intrinsic**
+
+- 迁移清单中的每个 intrinsic 在 `src/intrinsics/` 下恰好有一个文件，文件名符合规则；每个文件有单元测试。
+- codegen 中不再按 intrinsic 名字的字符串分支（没有 `intrinsic()` 那样的 `match head`）；处理 intrinsic 只通过 `Intrinsics` 注册表。
+- 每个 intrinsic 的签名、属性与 `Intrinsics.td` 的参照文件一致。
+- 读 `.ll` 时未注册的 intrinsic 报错；测试覆盖这一点。
+- 扩展：一个测试插件经 `Plugin` 注册一个新 intrinsic，含它的 `.ll` 能编译成目标文件并运行出正确结果。
+
+**P3A-3 入口是 LLVM IR**
+
+- 读 `.ll` 的代码路径上没有 MLIR：不出现 `MlirOpt`、`to_mlir`。
+- 写 `.ll` 再读回，得到相同的 IR（打印结果逐字节相同）。
+- `tests/e2e` 语料（clang 对每个程序 `-O0`、`-O2` 产生的 `.ll`）全部能读入。
+
+**P3A-4 优化**
+
+- 每个 opt pass 有单元测试，期望与 LLVM 23.1.5 `opt -passes=<pass>` 的输出一致（脚本核对）。
+- `-O0` 到 `-O3` 都不经过 mlirpass；`benches/` 中 pipeline 一组（clang `-O0` 的 IR 经我们的 `-O2`）的结果不比本阶段开始时的基线慢。
+- 每个 pass 在 `ThreadSingle` 和 `ThreadMulti` 下输出相同。
+
+**P3A-5 机器码不回退**
+
+- M1（目标文件、llvm-objdump 能解码、与 C 参照链接运行一致）、M3（全部语料在各目标、`-O0` 到 `-O3` 下运行结果与参照逐字节相同）、
+  M4（ABI 一致性）的数字不低于本阶段开始时的基线；`cargo test -p mlirllvm --test machine_code` 通过。
+- mlirllvm 零警告；每个 `target.<cpu>` feature 单独打开能构建。
+
+**P3B-1 依赖与职责**
+
+- mlirtarget 的 `Cargo.toml`（含 dev-dependencies）只依赖 mlirformat、moremath 和基础库，不依赖 mlirpass、mlirllvm、mlirbytecode。
+- `src/` 中不出现 `#[pass]`、`PassManager`、`Body`、`Rewriter`、`mlirpass::`；没有 `registry.gen.rs`、`main.rs`、`[[bin]]`。
+- 没有任何 `#[mlir::op]` / `#[mlir::dialect]`；`agx`、`apple9`、`rdna2`、`image` 在 `src/targets/` 下作为 target 存在。
+
+**P3B-2 导出与参照逐字节一致**
+
+- LLVM IR：上游 `mlir/test/Target/LLVMIR` 中 `mlir-translate --mlir-to-llvmir` 的用例，输出与 `mlir-translate` 23.1.5 逐字节相同；
+  不支持的列进排除清单（附原因），条数写进“第三阶段记录”。
+- SPIR-V 二进制：`tests/corpus/spirv/` 的每个 chunk，字节与 `mlir-translate --serialize-spirv` 相同。
+- 参照工具：本机目前只有 `~/llvm-project/build-mlir/bin/mlir-opt`，需要在同一构建目录补构建 `mlir-translate`（`MLIR_TRANSLATE` 环境变量指定）。
+
+**P3B-3 GPU target**
+
+- 每个 GPU target 现有的测试（`tests/agx`、`tests/apple9`、`tests/rdna2` 等）在改为 target 后仍然通过。
+
+**P3B-4 单元测试与并行**
+
+- 每个导出 op 的文件都有单元测试，覆盖这个 op 导出的所有情况（规则同第一阶段），期望由 `scripts/accept/unit_ref.py` 交给参照工具核对。
+- 导出入口带执行器参数（`X: moremath::Executor + Sync`，不加 `_in` 变体）；按顶层 op 拆成任务；用 `ThreadSingle` 和 `ThreadMulti`
+  （1、2、4、16 个线程）导出的字节完全相同。
+
+**P3-1 整体**
+
+- `crates/mlirbytecode/` 不存在，仓库中没有对它的引用。
+- 命令行程序在根包 `src/main.rs`，只有 `mlir-opt` 与 `mlir-translate` 两部分，不认 `.ll` / `.bc` / `.mlirbc`，没有 `--emit`、`--target`、`-O`；
+  mlirllvm 有自己的二进制完成 `.ll` → 目标文件。
+- 从 MLIR 来的路径（根包 `opt` 降级 → 根包 `translate --mlir-to-llvmir` → mlirllvm 的二进制编译）通过 M1、M3、M4；
+  `scripts/accept` 的各个门不低于本阶段开始时的基线；`tests/` 中搬过来的集成测试通过。
+
+### 待确认
+
+1. SPIR-V → GLSL 源码（`SpirvGlsl`）留在 mlirtarget，还是随 glsl 插件 crate 走。
+
+### 第三阶段记录
+
+（迁移的 intrinsic 清单、删除的功能、基线数字、排除清单条数、验收结果，在本阶段过程中填写。）
+
+---
+
+## 第四阶段及以后
+
+待写。
