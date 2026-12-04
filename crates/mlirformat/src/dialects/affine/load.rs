@@ -26,8 +26,8 @@ impl Print for Load<'_> {
         let shown =
             body.as_deref().and_then(|b|
                         AffineMap::parse(b)).filter(|m|
-                    m.syms == 0 &&
-                        (m.dims as usize) == self.indices.len());
+                    (m.dims as usize) + (m.syms as usize) ==
+                        self.indices.len());
         let Some(map) = shown else { return self.print_generic(p); };
         let texts = indices_texts(p, &self.indices);
         let list = indices_write(&map, &texts);

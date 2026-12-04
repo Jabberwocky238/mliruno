@@ -713,6 +713,10 @@ impl AffineExpr {
     }
 
     fn simplify_floor_div(lhs: &AffineExpr, rhs: &AffineExpr) -> Option<AffineExpr> {
+        // MLIR's `x floordiv x` where it is defined
+        if lhs == rhs && rhs.as_const().is_none_or(|c| c >= 1) {
+            return Some(Const(1));
+        }
         let r = rhs.as_const().filter(|c| *c != 0)?;
         if let Some(l) = lhs.as_const() {
             if l == i64::MIN && r == -1 {
@@ -745,6 +749,10 @@ impl AffineExpr {
     }
 
     fn simplify_ceil_div(lhs: &AffineExpr, rhs: &AffineExpr) -> Option<AffineExpr> {
+        // MLIR's `x ceildiv x` where it is defined
+        if lhs == rhs && rhs.as_const().is_none_or(|c| c >= 1) {
+            return Some(Const(1));
+        }
         let r = rhs.as_const().filter(|c| *c != 0)?;
         if let Some(l) = lhs.as_const() {
             if l == i64::MIN && r == -1 {
@@ -772,6 +780,10 @@ impl AffineExpr {
     }
 
     fn simplify_mod(lhs: &AffineExpr, rhs: &AffineExpr) -> Option<AffineExpr> {
+        // MLIR's `x mod x` where it is defined
+        if lhs == rhs && rhs.as_const().is_none_or(|c| c >= 1) {
+            return Some(Const(0));
+        }
         let r = rhs.as_const().filter(|c| *c >= 1)?;
         if let Some(l) = lhs.as_const() {
             return Some(Const(modulo(l, r)));
