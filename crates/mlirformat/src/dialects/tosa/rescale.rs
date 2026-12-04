@@ -252,6 +252,8 @@ impl<'a> crate::VerifyOp<'a> for RescaleOp<'a> {
             Ok(())
         })?;
         cx.check(|v, op| {
+            let __inputs: alloc::vec::Vec<crate::Type<'_>> = v.ssa().operands(op).iter().map(|x| v.ssa().value_type(*x).clone()).collect();
+            let __outputs: alloc::vec::Vec<crate::Type<'_>> = v.ssa().results(op).iter().map(|x| v.ssa().value_type(*x).clone()).collect();
             if __inputs.len() != v.ssa().operands(op).len() || __outputs.len() != v.ssa().results(op).len() {
                         return Ok(());
                     }
