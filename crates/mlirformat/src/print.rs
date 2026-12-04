@@ -2685,7 +2685,39 @@ fn canonical_fastmath(text: &str) -> String {
     out
 }
 
+/// A builtin `memref<..>` / `tensor<..>` / `vector<..>` kept as written in a dialect type's or
+/// attribute's body (`!nvgpu.tensormap.descriptor<tensor = memref<128xf32,3>>`), as the type prints
+fn canonical_nested_builtin(text: &str) -> String {
+    let b = text.as_bytes();
+    let (mut out, mut from, mut i) = (String::new(), 0, 0);
+    while i < b.len() {
+        if b[i] == b'"' {
+            i = string_end(b, i);
+            continue;
+        }
+        let head = ["memref<", "tensor<", "vector<"].into_iter().find(|h| text[i..].starts_with(h));
+        let fresh = i == 0 || !(b[i - 1].is_ascii_alphanumeric() || b"_.!#$".contains(&b[i - 1]));
+        if let (Some(h), true) = (head, fresh)
+            && let Some(end) = angle_end(b, i + h.len() - 1)
+        {
+            let src = &text[i..end];
+            let loose = src.as_bytes().windows(2).any(|w| w[0] == b',' && w[1] != b' ');
+            if loose && let Ok(ty) = Type::try_from(src) {
+                out.push_str(&text[from..i]);
+                out.push_str(&format!("{ty}"));
+                from = end;
+            }
+            i = end;
+            continue;
+        }
+        i += 1;
+    }
+    out.push_str(&text[from..]);
+    out
+}
+
 fn canonical_dialect_types(text: &str) -> String {
+    let text = &canonical_nested_builtin(text);
     #[cfg(feature = "dialect.spirv")]
     {
         let mut text = String::from(text);
