@@ -57,7 +57,17 @@ def decl(text, name):
     return operands, [rgroups[r] for r in results if r in rgroups], props
 
 
-def checklist(d):
+def unreachable():
+    """(op, field, what) the checklist leaves out: `UNREACHABLE` of tests/op_cases.rs"""
+    text = (FMT / "tests/op_cases.rs").read_text()
+    block = text.split("const UNREACHABLE", 1)[1].split("\n];", 1)[0]
+    return set(re.findall(r'\("([^"]+)", "([^"]+)", "([^"]+)", "', block))
+
+
+UNREACHABLE = unreachable()
+
+
+def checklist(d, name=None):
     operands, results, props = d
     items = set()
     for k, v in operands + results:
@@ -65,6 +75,7 @@ def checklist(d):
             items |= {(k, "empty"), (k, "not empty")}
     for k in props:
         items |= {(k, "set"), (k, "unset")}
+    items = {(k, w) for k, w in items if (name, k, w) not in UNREACHABLE}
     return items
 
 
@@ -173,7 +184,7 @@ def candidates(name, files, text):
 def work(item):
     path, name, d, files = item
     text = path.read_text()
-    want = checklist(d)
+    want = checklist(d, name)
     have = set()
     for g in existing_generics(text):
         have |= ticks(g, name, d)
@@ -248,7 +259,7 @@ def main():
             have = set()
             for g in existing_generics(f.read_text()):
                 have |= ticks(g, name, d)
-            miss = checklist(d) - have
+            miss = checklist(d, name) - have
             if miss:
                 total += len(miss)
                 print(f"{name}: " + ", ".join(f"{k}: {w}" for k, w in sorted(miss)))

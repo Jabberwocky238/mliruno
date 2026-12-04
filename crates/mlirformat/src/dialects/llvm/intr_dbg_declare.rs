@@ -8,7 +8,7 @@ pub struct DbgDeclareOp<'a> {
     pub addr: ValueId,
     #[attr(name = "varInfo", dialect = "llvm.di_local_variable")]
     pub var_info: Attribute<'a>,
-    #[attr(name = "locationExpr", dialect = "llvm.di_expression")]
+    #[attr(name = "locationExpr", dialect = "llvm.di_expression", default = "<>")]
     pub location_expr: Option<Attribute<'a>>,
     pub addr_ty: Type<'a>,
 }

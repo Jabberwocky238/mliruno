@@ -65,6 +65,15 @@ fn inputs(src: &str, kind: &str) -> Vec<(String, String)> {
     out
 }
 
+/// Checklist items no input mlir-opt 23.1.5 reads and verifies can show: (op, field, what, why)
+const UNREACHABLE: &[(&str, &str, &str, &str)] = &[
+    ("affine.delinearize_index", "multi_index", "empty", "an empty basis crashes mlir-opt"),
+    ("omp.loop_nest", "loop_lower_bounds", "empty", "the verifier: must represent at least one loop"),
+    ("omp.loop_nest", "loop_upper_bounds", "empty", "the verifier: must represent at least one loop"),
+    ("omp.loop_nest", "loop_steps", "empty", "the verifier: must represent at least one loop"),
+    ("vector.to_elements", "elements", "empty", "a vector type has one element at least (`vector<0xf32>` is no type)"),
+];
+
 /// The checklist of an op: (field, what)
 fn checklist(spec: &OpSpec) -> BTreeSet<(String, &'static str)> {
     let mut items = BTreeSet::new();
@@ -81,6 +90,7 @@ fn checklist(spec: &OpSpec) -> BTreeSet<(String, &'static str)> {
             _ => {}
         }
     }
+    items.retain(|(f, w)| !UNREACHABLE.iter().any(|(op, uf, uw, _)| *op == spec.name && uf == f && uw == w));
     items
 }
 

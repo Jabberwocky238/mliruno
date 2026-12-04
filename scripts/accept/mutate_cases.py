@@ -272,7 +272,7 @@ def work(item):
     have, gens = set(), vc.existing_generics(text)
     for g in gens:
         have |= vc.ticks(g, name, d)
-    missing = vc.checklist(d) - have
+    missing = vc.checklist(d, name) - have
     missing = {m for m in missing if m[1] in ("empty", "not empty", "unset", "set")}
     if not missing:
         return path, name, []
