@@ -296,8 +296,9 @@ src/dialects/
 3. **不是 op 的东西**（自定义类型、属性、enum、方言内共用的指令）放在以 `_` 开头的文件里（`_types.rs`、`_syntax.rs`）。
    用 `_` 开头是因为它们不能和 op 文件撞名：上游确有叫 `pdl.types`、`irdl.attributes`、`irdl.dialect` 的 op。
 4. **没有 `.gen` 后缀**，也没有"生成部分"和"手写部分"之分。不再出现 `#[path = "...gen.rs"]`。
-5. **用宏批量定义的 op 也拆开**：现在有些手写方言用一个 `macro_rules!` 一次定义一族 op（例如 arith 的二元运算）。
-   拆分后宏本身放在该方言的 `_syntax.rs`，每个 op 仍有自己的文件，文件里调用一次这个宏，定义这一个 op。
+5. **不用声明宏包装过程宏**（用户决定）：现在有些方言用一个 `macro_rules!` 一次定义一族 op（例如 arith 的二元运算）。
+   过程宏 `#[mlir::op]` 用上之后，每个 op 就在自己的文件里手写 `#[mlir::op]` 定义，不再用 `macro_rules!` 批量生成或包装
+   过程宏的调用。拆分脚本把这类族宏展开成每个 op 文件里直接写的定义，族宏随之删除。
 6. **拆分**（用脚本）：现在的 `<x>.gen.rs`、`<x>_ops.rs`、`<x>_types.rs`、`verifier/<x>.rs`、`llvm_more_ops.rs`、
    `linalg_named.gen.rs` 按 op 拆进 `dialects/<x>/`。按上面的命名规则，对 td 生成的 2497 个 op 检查过，没有两个 op
    落到同一个文件名；手写方言（arith、func、cf 等）由拆分脚本检查，撞名就报错停下。
@@ -404,9 +405,9 @@ src/dialects/
   （方言目录内以 `_` 开头的 `_types.rs` 不算）。
 - `src/dialects/` 下恰好是 `mod.rs` 加上面列出的 47 个方言目录，不多也不少；mlirformat 中不出现 `glsl`、`nir` 方言。
 - 每个方言目录中，op 与文件一一对应：方言注册的每个 op（`MlirOpt` 列出的 op 名），按命名规则恰好对应一个文件；
-  除 `mod.rs` 和 `_` 开头的文件外，每个文件恰好定义一个 op（直接写 `#[mlir::op]`，或调用一次 `_syntax.rs` 中的宏）。
+  除 `mod.rs` 和 `_` 开头的文件外，每个文件恰好定义一个 op（直接写 `#[mlir::op]`）。
 - 方言的 `mod.rs` 中，`#[cfg(test)] mod tests` 之外只有 `mod`、`pub use` 和 `#[mlir::dialect]` 的声明，没有 `fn`、`impl`、`#[mlir::op]`；
-  `_` 开头的文件中，`#[mlir::op]` 只能出现在 `macro_rules!` 的宏体里。
+  `src/` 中没有任何 `macro_rules!` 的宏体里出现 `#[mlir::op]`，`_` 开头的文件中不出现 `#[mlir::op]`。
 - `src/` 下的直属 `.rs` 文件恰好是 `lib.rs`、`ir.rs`、`op.rs`、`parse.rs`、`print.rs`；直属目录恰好是
   `values/`、`dialects/`。
 - `lib.rs` 中没有 `pub mod`，也没有 `macro_rules!`；下游 crate 和测试中不出现 `mlirformat::<模块名>::` 形式的路径。

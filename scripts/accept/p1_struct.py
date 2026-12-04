@@ -95,14 +95,12 @@ def p1_1():
                     continue
                 src = f.read_text()
                 if f.name.startswith("_"):
-                    outside = re.sub(r"macro_rules!\s*\w+\s*\{.*?\n\}", "", src, flags=re.S)
-                    if "#[mlir::op" in outside:
-                        fail(f"src/dialects/{ns}/{f.name}: #[mlir::op] outside a macro_rules!")
+                    if "#[mlir::op" in src:
+                        fail(f"src/dialects/{ns}/{f.name}: #[mlir::op] in a non-op file")
                     continue
                 ops = strip_tests(src).count("#[mlir::op")
-                calls = len(re.findall(r"^\s*\w+_op!\s*[({]", strip_tests(src), re.M))
-                if ops + calls != 1:
-                    fail(f"src/dialects/{ns}/{f.name}: defines {ops + calls} ops, not 1")
+                if ops != 1:
+                    fail(f"src/dialects/{ns}/{f.name}: defines {ops} ops by hand, not 1")
                 if "#[cfg(test)]" not in src:
                     fail(f"src/dialects/{ns}/{f.name}: no op tests")
     else:
@@ -110,6 +108,18 @@ def p1_1():
     for old in sorted(d.glob("*_ops.rs")) + sorted(d.glob("*_types.rs")) if d.exists() else []:
         fail(f"{old.relative_to(ROOT)}: an old dialect file")
     for p in rs(SRC):
+        # no macro_rules! wraps the proc macro: every op is written out by hand
+        for m in re.finditer(r"macro_rules!\s*(\w+)\s*\{", p.read_text()):
+            from_ = m.end() - 1
+            body = p.read_text()[from_:]
+            depth = 0
+            for k, ch in enumerate(body):
+                depth += ch == "{"
+                depth -= ch == "}"
+                if depth == 0:
+                    break
+            if "#[mlir::op" in body[:k]:
+                fail(f"{p.relative_to(ROOT)}: macro_rules! {m.group(1)} wraps #[mlir::op]")
         if re.search(r"\b(glsl|nir)\b", p.stem):
             fail(f"{p.relative_to(ROOT)}: glsl/nir in mlirformat")
     top_rs = {p.name for p in SRC.glob("*.rs")}
