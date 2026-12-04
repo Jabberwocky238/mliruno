@@ -985,6 +985,48 @@ fn ods_result_names(spec: &crate::OpSpec, op: &Operation<'_>) -> crate::AsmNamed
     names
 }
 
+/// The text of a string literal (between its quotes) as MLIR writes the string it reads
+/// (`llvm::printEscapedString`): `\\` for a backslash, a printable byte but `"` as itself, any other
+/// byte `\XX`
+fn escaped(lit: &str) -> String {
+    let b = lit.as_bytes();
+    let mut bytes = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'\\' && i + 1 < b.len() {
+            let hex = |c: u8| (c as char).to_digit(16);
+            match b[i + 1] {
+                b'n' => bytes.push(b'\n'),
+                b't' => bytes.push(b'\t'),
+                b'"' | b'\\' => bytes.push(b[i + 1]),
+                c if i + 2 < b.len() && hex(c).is_some() && hex(b[i + 2]).is_some() => {
+                    bytes.push((hex(c).unwrap_or(0) * 16 + hex(b[i + 2]).unwrap_or(0)) as u8);
+                    i += 1;
+                }
+                c => {
+                    bytes.push(b'\\');
+                    bytes.push(c);
+                }
+            }
+            i += 2;
+            continue;
+        }
+        bytes.push(b[i]);
+        i += 1;
+    }
+    let mut out = String::new();
+    for c in bytes {
+        if c == b'\\' {
+            out.push_str("\\\\");
+        } else if (0x20..0x7f).contains(&c) && c != b'"' {
+            out.push(c as char);
+        } else {
+            out.push_str(&format!("\\{c:02X}"));
+        }
+    }
+    out
+}
+
 /// `a` with its numbers as MLIR prints their values: scalars, dense elements, inside arrays and
 /// dictionaries
 fn canonical_attr<'a>(a: &Attribute<'a>) -> Attribute<'a> {
@@ -993,6 +1035,7 @@ fn canonical_attr<'a>(a: &Attribute<'a>) -> Attribute<'a> {
         Attribute::Dict(xs) => Attribute::Dict(xs.iter().map(|n| NamedAttr { name: n.name.clone(), value: n.value.as_ref().map(canonical_attr) }).collect()),
         // MLIR keeps a map's expressions, not their text: dims and symbols renamed in order,
         // the expressions as its builder simplifies them
+        Attribute::Str { lit, ty } => Attribute::Str { lit: Str::Owned(escaped(lit)), ty: ty.clone() },
         Attribute::Builtin { name, .. } if name == "affine_map" => crate::AffineMap::try_from(a).map_or_else(|()| a.clone(), |m| Attribute::from(&m)),
         Attribute::Builtin { name, .. } if name == "affine_set" => crate::IntegerSet::try_from(a).map_or_else(|()| a.clone(), |s| Attribute::from(&s)),
         Attribute::Int { ty: Some(_), .. } | Attribute::Float { ty: Some(_), .. } | Attribute::Builtin { ty: Some(_), .. } => {
