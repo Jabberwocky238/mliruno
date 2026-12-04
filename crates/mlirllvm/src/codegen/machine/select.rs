@@ -76,6 +76,9 @@ pub struct Match<R> {
     pub flags: Option<Box<Match<R>>>,
     pub phys: Vec<(R, Val)>,
     pub folded: Vec<InstId>,
+    /// A name bound twice to different operands (`addr:$dst` of a load and of the store it
+    /// feeds must be the same address): the pattern does not match.
+    clash: bool,
 }
 
 impl<R> Match<R> {
@@ -84,7 +87,10 @@ impl<R> Match<R> {
         if self.caps.len() <= n {
             self.caps.resize(n + 1, Cap::None);
         }
-        self.caps[n] = c;
+        match self.caps[n] {
+            Cap::None => self.caps[n] = c,
+            old => self.clash |= old != c,
+        }
     }
 }
 
@@ -280,8 +286,8 @@ impl<'b, 'a, T: Lowering> Selector<'b, 'a, T> {
     pub fn best(&self, kid: Kid, root: InstId) -> Option<Match<T::Reg>> {
         let view = T::view(self, kid)?;
         for &i in self.by_root.get(&view.op)? {
-            let mut m = Match { pat: i, caps: Vec::new(), flags: None, phys: Vec::new(), folded: Vec::new() };
-            if self.matches(&T::patterns()[i].src, kid, root, true, &mut m) {
+            let mut m = Match { pat: i, caps: Vec::new(), flags: None, phys: Vec::new(), folded: Vec::new(), clash: false };
+            if self.matches(&T::patterns()[i].src, kid, root, true, &mut m) && !m.clash {
                 return Some(m);
             }
         }

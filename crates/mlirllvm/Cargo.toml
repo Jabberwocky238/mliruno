@@ -25,6 +25,12 @@ all-targets = ["target.x86_64", "target.aarch64", "target.x86", "target.mips32",
 "target.mips64" = []
 "target.riscv32" = []
 
+# `llc -filetype=obj`: a `.ll` to an object file.
+[[bin]]
+name = "mlirllvm"
+path = "src/main.rs"
+required-features = ["std"]
+
 [dev-dependencies]
 # Executable memory for the machine code tests.
 libc = "0.2"

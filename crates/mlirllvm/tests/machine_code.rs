@@ -197,6 +197,12 @@ fn run_all(level: mlirllvm::codegen::OptLevel) {
         for n in [0, 1, 10, 1000] {
             assert_eq!(locals(n), (0..n).sum::<i64>(), "{level:?}: locals({n})");
         }
+        // `store (add (load p), x), q`: no read-modify-write of `q` unless `q` is `p`
+        let rmw: extern "C" fn(*mut i64, *mut i64, i64) -> i64 = std::mem::transmute(f("rmw"));
+        let (mut a, mut b) = (5i64, 100i64);
+        assert_eq!(rmw(&mut a, &mut b, 3), 8, "{level:?}: rmw");
+        assert_eq!((a, b), (5, 8), "{level:?}: rmw");
+        assert_eq!(rmw(&mut a, &mut a, 3), 8, "{level:?}: rmw in place");
         for (a, b) in [(3, 4), (-7, 5), (1 << 40, -3), (0, 0)] {
             assert_eq!(poly(a, b), a.wrapping_mul(a).wrapping_add(b.wrapping_mul(3)) ^ (a - b), "poly({a}, {b})");
         }

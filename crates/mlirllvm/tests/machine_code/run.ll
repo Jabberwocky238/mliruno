@@ -225,3 +225,12 @@ done:
   %r = load i64, ptr %acc
   ret i64 %r
 }
+
+define i64 @rmw(ptr %p, ptr %q, i64 %x) {
+entry:
+  %v = load i64, ptr %p
+  %s = add i64 %v, %x
+  store i64 %s, ptr %q
+  %r = load i64, ptr %q
+  ret i64 %r
+}
