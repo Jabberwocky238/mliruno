@@ -560,6 +560,14 @@ src/dialects/
 - P1-9 工作区：基线时 `cargo check --workspace --all-targets` 有错误：`crates/mlirformat/tests/interfaces.rs`（E0046，已修），以及 mlirtarget 的 5 个测试目标（gl、plugin、spirv_binary、spirv_glsl、vulkan，还在用旧 API）。
 - 本机有 mlir-opt 23.1.5：`~/llvm-project/build-mlir/bin/mlir-opt`。
 
+**进展**（2026-12-04，提交 `e382aff5`；P1-4 到 P1-7 由 `cargo test --release -p mlirformat --test corpus` 得出）
+
+- P1-4：12848/12920。分母比基线小：排除清单补上了不属于任何方言的 op（`"foo"()`）所在的 chunk。
+- P1-5：10647/11840。打印器已产出规范形式：隐式 `module`、SSA 重命名（含 `getAsmResultNames` 与 ODS 多结果名）、别名重排、数值 / 字符串 / affine map / sparse encoding / shaped 类型的规范写法。
+- P1-6：parse 157/417；verify 35/1047（不低于基线 18；排除清单变化使分母少 1）。
+- P1-7 排除清单：3384 条。
+- 单元测试（`cargo test -p mlirformat --lib`，各 op 文件的 `mlir_cases!`）：4227/5329 通过，P1-12 尚未达标。
+
 ---
 
 ## 第二阶段：mlirpass 是变换包
