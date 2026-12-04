@@ -38,12 +38,65 @@ impl Nvvm {
         {
             return Err("expects coordinates between 1 to 5 dimension".into());
         }
+        if op.name == "nvvm.mma.sp.block_scale" && !crate::op::has_prop(op, "orderedMetadata") {
+            return Err("'orderedMetadata' attribute is mandatory".into());
+        }
+        if op.name == "nvvm.tensormap.replace" {
+            let field = crate::op::prop(op, "field").map(|a| a.to_string()).unwrap_or_default();
+            let field = field.rsplit(['<', ' ']).next().unwrap_or("").trim_end_matches('>').trim().to_string();
+            let ord = crate::op::has_prop(op, "ord");
+            let value = (crate::op::operand_group(v, op, "new_value").unwrap_or(0) > 0).then(|| op.ty.inputs.get(1)).flatten();
+            let int = |w: u32| matches!(value, Some(Type::Integer { width, .. }) if *width == w);
+            let bad_value = |t: &str| Err(alloc::format!("new_value must be specified and must be an {t} for {field} field"));
+            let ordinal = matches!(&*field, "box_dim" | "global_dim" | "global_stride" | "element_stride");
+            if ord && !ordinal {
+                return Err(alloc::format!("ordinal is not supported for {field} field"));
+            }
+            match &*field {
+                "global_address" if !int(64) => return bad_value("i64"),
+                "rank" if !int(32) => return bad_value("i32"),
+                "global_stride" if !ord => return Err("ordinal is required for global_stride field".into()),
+                "global_stride" if !int(64) => return bad_value("i64"),
+                "box_dim" | "global_dim" | "element_stride" if !ord => return Err(alloc::format!("ordinal is required for {field} field")),
+                "box_dim" | "global_dim" | "element_stride" if !int(32) => return bad_value("i32"),
+                "elemtype" | "interleave_layout" | "swizzle_mode" | "swizzle_atomicity" | "fill_mode" => {
+                    let want = alloc::format!("tensormap_{field}");
+                    let ok = crate::op::prop(op, "new_value_attr").is_some_and(|a| a.to_string().contains(&*want));
+                    if !ok {
+                        return Err(alloc::format!("new_value_attr must be specified and must be a valid {field} attribute for {field} field"));
+                    }
+                }
+                _ => {}
+            }
+        }
         Ok(())
     }
 
     fn why(op: &Operation<'_>) -> Result<(), String> {
         let is = |k: FloatKind| matches!(Self::base(op), Some(Type::Float(f)) if *f == k);
         match &*op.name {
+            "nvvm.convert.bf16x2.to.f8x2" => {
+                let dst = match crate::op::prop(op, "dstTy") {
+                    Some(Attribute::Type(t)) => t.to_string(),
+                    _ => return Ok(()),
+                };
+                let (rnd, sat) = (Self::case(op, "rnd", "none"), Self::case(op, "sat", "none"));
+                if matches!(&*dst, "f8E4M3FN" | "f8E5M2") {
+                    if rnd != "rn" {
+                        return Err("Only RN rounding mode is supported for conversions from bf16x2 to 'f8E4M3FN' and 'f8E5M2' types".into());
+                    }
+                    if sat != "satfinite" {
+                        return Err("Only SATFINITE saturation mode is supported for conversions from bf16x2 to 'f8E4M3FN' and 'f8E5M2' types".into());
+                    }
+                } else if dst == "f8E8M0FNU" {
+                    if !matches!(&*rnd, "rz" | "rp") {
+                        return Err("Only RZ and RP rounding modes are supported for conversions from bf16x2 to 'f8E8M0FNU' type".into());
+                    }
+                    if Self::flag(op, "relu") {
+                        return Err("relu not supported for conversions to 'f8E8M0FNU' type".into());
+                    }
+                }
+            }
             "nvvm.addf" | "nvvm.subf" => {
                 let (rnd, sat, ftz) = (Self::case(op, "rnd", "none"), Self::case(op, "sat", "none"), Self::flag(op, "ftz"));
                 if is(FloatKind::F64) && (sat != "none" || ftz) {
