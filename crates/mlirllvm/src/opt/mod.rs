@@ -11,8 +11,11 @@
 //! inputs under `tests/opt/<pass>/` (`scripts/opt/expect.sh` writes the expected files).
 
 mod dom;
+mod fold;
+mod instsimplify;
 mod mem2reg;
 mod poison;
+mod simplify;
 
 use alloc::boxed::Box;
 use alloc::format;
@@ -21,6 +24,7 @@ use alloc::vec::Vec;
 use crate::codegen::OptLevel;
 use crate::ir::{Error, Function, Module};
 
+pub use instsimplify::InstSimplify;
 pub use mem2reg::Mem2Reg;
 
 /// What a function pass sees of the module besides its function: everything but the
@@ -70,6 +74,7 @@ impl<'p> Passes<'p> {
     pub fn builtin() -> Self {
         let mut p = Passes { passes: Vec::new() };
         p.register(Pass::Function(Box::new(Mem2Reg)));
+        p.register(Pass::Function(Box::new(InstSimplify)));
         p
     }
 

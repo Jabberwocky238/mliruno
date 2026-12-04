@@ -1,0 +1,913 @@
+//! What an instruction simplifies to without making a new one (LLVM's `InstructionSimplify`):
+//! a constant, or one of the values there are.
+//!
+//! What it does of LLVM's: constant folding ([`super::fold`]); each instruction's identities
+//! (`x + 0`, `x - x`, `x & x`, `x * undef`, `x udiv 1`, a shift by 0 or out of range, `i1`
+//! compares, `select` of a constant or of equal arms, a cast of a cast back, `gep p, 0`,
+//! `freeze` of what is never poison, `extractvalue` of an `insertvalue`); reassociation of an
+//! associative operation (`(a + b) + c`); a `phi` of one value. Not (yet): known bits, ranges,
+//! a dominating condition, threading over a `select` or `phi`.
+
+use alloc::vec::Vec;
+
+use super::dom::DomTree;
+use super::fold;
+use super::poison::Facts;
+use crate::ir::{
+    BinOp, CastOp, ConstKind, Constant, Flags, Function, IPred, Inst, InstId, Op, Type, Value,
+};
+
+/// LLVM's `RecursionLimit`.
+const RECURSION: u32 = 3;
+
+/// What simplification asks of: a function, its dominator tree, the instruction being
+/// simplified.
+pub struct Query<'q> {
+    pub f: &'q Function,
+    pub dt: &'q DomTree,
+    pub at: InstId,
+}
+
+/// The value `i` is, if a simpler one (LLVM's `simplifyInstruction`).
+pub fn simplify(q: &Query<'_>, i: InstId) -> Option<Value> {
+    let inst = q.f.inst(i);
+    let a = &inst.args;
+    match &inst.op {
+        Op::Bin(op, flags) => q.bin(*op, a[0].clone(), a[1].clone(), *flags, RECURSION),
+        Op::FNeg(_) => a[0].as_const().and_then(fold::fneg).map(Value::Const),
+        Op::ICmp(pred, _) => q.icmp(*pred, a[0].clone(), a[1].clone(), RECURSION),
+        Op::FCmp(pred, _) => match (a[0].as_const(), a[1].as_const()) {
+            (Some(x), Some(y)) => fold::fcmp(*pred, x, y).map(Value::Const),
+            _ => None,
+        },
+        Op::Select(_) => q.select(&a[0], &a[1], &a[2]),
+        Op::Cast(op, _) => q.cast(*op, &a[0], &inst.ty),
+        Op::Gep { .. } => q.gep(inst),
+        Op::Phi { .. } => q.phi(i),
+        Op::Freeze => {
+            let facts = Facts::new(q.f, q.dt);
+            facts.not_poison(&a[0], Some(i)).then(|| a[0].clone())
+        }
+        Op::ExtractValue(idx) => q.extract_value(&a[0], idx),
+        _ => None,
+    }
+}
+
+fn zero(ty: &Type) -> Option<Value> {
+    Some(Value::Const(match ty {
+        Type::Int(w) => Constant::int(*w, 0),
+        t => Constant::zero(t.clone()),
+    }))
+}
+
+fn ones(ty: &Type) -> Option<Value> {
+    let w = ty.int_bits()?;
+    Some(Value::Const(Constant::int(w, u128::MAX)))
+}
+
+fn konst(v: &Value) -> Option<&Constant> {
+    v.as_const()
+}
+
+fn is_poison(v: &Value) -> bool {
+    konst(v).is_some_and(fold::is_poison)
+}
+
+/// `undef` or `poison` (LLVM's `isUndefValue`).
+fn is_undef(v: &Value) -> bool {
+    konst(v).is_some_and(|c| fold::is_undef(c) || fold::is_poison(c))
+}
+
+fn int_is(v: &Value, f: impl Fn(u32, u128) -> bool) -> bool {
+    konst(v).and_then(fold::int).is_some_and(|(w, x)| f(w, x))
+}
+
+fn is_zero(v: &Value) -> bool {
+    int_is(v, |_, x| x == 0)
+        || konst(v).is_some_and(|c| matches!(c.kind, ConstKind::Zero | ConstKind::Null))
+}
+
+fn is_one(v: &Value) -> bool {
+    int_is(v, |_, x| x == 1)
+}
+
+fn is_ones(v: &Value) -> bool {
+    int_is(v, |w, x| x == crate::ir::truncate(u128::MAX, w))
+}
+
+/// Whether two operands are the same value.
+fn same(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Const(x), Value::Const(y)) => fold::same(x, y),
+        _ => a == b,
+    }
+}
+
+impl Query<'_> {
+    fn def(&self, v: &Value) -> Option<&Inst> {
+        v.as_inst().map(|i| self.f.inst(i))
+    }
+
+    /// `v` as `x op y`.
+    fn as_bin(&self, v: &Value, op: BinOp) -> Option<(&Value, &Value, Flags)> {
+        let d = self.def(v)?;
+        match d.op {
+            Op::Bin(o, flags) if o == op => Some((&d.args[0], &d.args[1], flags)),
+            _ => None,
+        }
+    }
+
+    /// `v` as `xor x, -1`: `x`.
+    fn as_not(&self, v: &Value) -> Option<&Value> {
+        let (x, y, _) = self.as_bin(v, BinOp::Xor)?;
+        if is_ones(y) { Some(x) } else { None }
+    }
+
+    /// LLVM's `isKnownNegation` (without `nsw` asked).
+    fn negation(&self, x: &Value, y: &Value) -> bool {
+        let neg = |a: &Value, b: &Value| {
+            self.as_bin(a, BinOp::Sub)
+                .is_some_and(|(z, s, _)| is_zero(z) && same(s, b))
+        };
+        if neg(x, y) || neg(y, x) {
+            return true;
+        }
+        match (self.as_bin(x, BinOp::Sub), self.as_bin(y, BinOp::Sub)) {
+            (Some((a, b, _)), Some((c, d, _))) => same(a, d) && same(b, c),
+            _ => false,
+        }
+    }
+
+    /// `a op b`, its operands those given (LLVM's `simplifyBinOp`).
+    fn bin(&self, op: BinOp, a: Value, b: Value, flags: Flags, depth: u32) -> Option<Value> {
+        let (mut a, mut b) = (a, b);
+        // foldOrCommuteConstant
+        if let (Some(x), Some(y)) = (konst(&a), konst(&b)) {
+            return fold::bin(op, x, y).map(Value::Const);
+        }
+        if konst(&a).is_some() && op.is_commutative() {
+            core::mem::swap(&mut a, &mut b);
+        }
+        let ty = self.f.value_type(&a);
+        let f = flags.int;
+        match op {
+            BinOp::Add => {
+                if is_poison(&b) || is_undef(&b) {
+                    return Some(b);
+                }
+                if is_zero(&b) {
+                    return Some(a);
+                }
+                if self.negation(&a, &b) {
+                    return zero(&ty);
+                }
+                if let Some((y, x, _)) = self.as_bin(&b, BinOp::Sub)
+                    && same(x, &a)
+                {
+                    return Some(y.clone());
+                }
+                if let Some((y, x, _)) = self.as_bin(&a, BinOp::Sub)
+                    && same(x, &b)
+                {
+                    return Some(y.clone());
+                }
+                if self.as_not(&a).is_some_and(|x| same(x, &b))
+                    || self.as_not(&b).is_some_and(|x| same(x, &a))
+                {
+                    return ones(&ty);
+                }
+                if f.nuw && is_ones(&b) {
+                    return Some(b);
+                }
+                if depth > 0
+                    && ty == Type::I1
+                    && let Some(v) = self.bin(
+                        BinOp::Xor,
+                        a.clone(),
+                        b.clone(),
+                        Flags::default(),
+                        depth - 1,
+                    )
+                {
+                    return Some(v);
+                }
+                self.associative(op, &a, &b, depth)
+            }
+            BinOp::Sub => {
+                if is_poison(&a) || is_poison(&b) {
+                    return Some(Value::Const(Constant::poison(ty)));
+                }
+                if is_undef(&a) || is_undef(&b) {
+                    return Some(Value::Const(Constant::undef(ty)));
+                }
+                if is_zero(&b) {
+                    return Some(a);
+                }
+                if same(&a, &b) {
+                    return zero(&ty);
+                }
+                if is_zero(&a) && f.nuw {
+                    return zero(&ty);
+                }
+                if depth > 0 {
+                    let d = depth - 1;
+                    let none = Flags::default();
+                    // (x + y) - z
+                    if let Some((x, y, _)) = self.as_bin(&a, BinOp::Add) {
+                        let (x, y) = (x.clone(), y.clone());
+                        if let Some(v) = self.bin(BinOp::Sub, y.clone(), b.clone(), none, d)
+                            && let Some(w) = self.bin(BinOp::Add, x.clone(), v, none, d)
+                        {
+                            return Some(w);
+                        }
+                        if let Some(v) = self.bin(BinOp::Sub, x, b.clone(), none, d)
+                            && let Some(w) = self.bin(BinOp::Add, y, v, none, d)
+                        {
+                            return Some(w);
+                        }
+                    }
+                    // x - (y + z)
+                    if let Some((y, z, _)) = self.as_bin(&b, BinOp::Add) {
+                        let (y, z) = (y.clone(), z.clone());
+                        if let Some(v) = self.bin(BinOp::Sub, a.clone(), y.clone(), none, d)
+                            && let Some(w) = self.bin(BinOp::Sub, v, z.clone(), none, d)
+                        {
+                            return Some(w);
+                        }
+                        if let Some(v) = self.bin(BinOp::Sub, a.clone(), z, none, d)
+                            && let Some(w) = self.bin(BinOp::Sub, v, y, none, d)
+                        {
+                            return Some(w);
+                        }
+                    }
+                    // z - (x - y)
+                    if let Some((x, y, _)) = self.as_bin(&b, BinOp::Sub) {
+                        let (x, y) = (x.clone(), y.clone());
+                        if let Some(v) = self.bin(BinOp::Sub, a.clone(), x, none, d)
+                            && let Some(w) = self.bin(BinOp::Add, v, y, none, d)
+                        {
+                            return Some(w);
+                        }
+                    }
+                    if ty == Type::I1
+                        && let Some(v) = self.bin(BinOp::Xor, a.clone(), b.clone(), none, d)
+                    {
+                        return Some(v);
+                    }
+                }
+                None
+            }
+            BinOp::Mul => {
+                if is_poison(&b) {
+                    return Some(b);
+                }
+                if is_undef(&b) || is_zero(&b) {
+                    return zero(&ty);
+                }
+                if is_one(&b) {
+                    return Some(a);
+                }
+                for (p, q) in [(&a, &b), (&b, &a)] {
+                    if let Some(d) = self.def(p)
+                        && let Op::Bin(BinOp::UDiv | BinOp::SDiv, df) = d.op
+                        && df.int.exact
+                        && same(&d.args[1], q)
+                    {
+                        return Some(d.args[0].clone());
+                    }
+                }
+                if ty == Type::I1 {
+                    if f.nsw {
+                        return zero(&ty);
+                    }
+                    if depth > 0
+                        && let Some(v) = self.bin(
+                            BinOp::And,
+                            a.clone(),
+                            b.clone(),
+                            Flags::default(),
+                            depth - 1,
+                        )
+                    {
+                        return Some(v);
+                    }
+                }
+                self.associative(op, &a, &b, depth)
+            }
+            BinOp::UDiv | BinOp::SDiv | BinOp::URem | BinOp::SRem => {
+                self.div_rem(op, a, b, &ty, f.exact)
+            }
+            BinOp::Shl | BinOp::LShr | BinOp::AShr => self.shift(op, a, b, &ty, f),
+            BinOp::And => {
+                if is_poison(&b) {
+                    return Some(b);
+                }
+                if is_undef(&b) {
+                    return zero(&ty);
+                }
+                if same(&a, &b) {
+                    return Some(a);
+                }
+                if is_zero(&b) {
+                    return zero(&ty);
+                }
+                if is_ones(&b) {
+                    return Some(a);
+                }
+                // x & ~x
+                if self.as_not(&a).is_some_and(|x| same(x, &b))
+                    || self.as_not(&b).is_some_and(|x| same(x, &a))
+                {
+                    return zero(&ty);
+                }
+                // (x | y) & x
+                for (p, q) in [(&a, &b), (&b, &a)] {
+                    if let Some((x, y, _)) = self.as_bin(p, BinOp::Or)
+                        && (same(x, q) || same(y, q))
+                    {
+                        return Some(q.clone());
+                    }
+                }
+                self.associative(op, &a, &b, depth)
+            }
+            BinOp::Or => {
+                if is_poison(&b) {
+                    return Some(b);
+                }
+                if is_undef(&b) || is_ones(&b) {
+                    return ones(&ty);
+                }
+                if same(&a, &b) || is_zero(&b) {
+                    return Some(a);
+                }
+                if self.as_not(&a).is_some_and(|x| same(x, &b))
+                    || self.as_not(&b).is_some_and(|x| same(x, &a))
+                {
+                    return ones(&ty);
+                }
+                // (x & y) | x
+                for (p, q) in [(&a, &b), (&b, &a)] {
+                    if let Some((x, y, _)) = self.as_bin(p, BinOp::And)
+                        && (same(x, q) || same(y, q))
+                    {
+                        return Some(q.clone());
+                    }
+                }
+                self.associative(op, &a, &b, depth)
+            }
+            BinOp::Xor => {
+                if is_poison(&b) || is_undef(&b) {
+                    return Some(b);
+                }
+                if is_zero(&b) {
+                    return Some(a);
+                }
+                if same(&a, &b) {
+                    return zero(&ty);
+                }
+                if self.as_not(&a).is_some_and(|x| same(x, &b))
+                    || self.as_not(&b).is_some_and(|x| same(x, &a))
+                {
+                    return ones(&ty);
+                }
+                self.associative(op, &a, &b, depth)
+            }
+            _ => None,
+        }
+    }
+
+    /// LLVM's `simplifyAssociativeBinOp`.
+    fn associative(&self, op: BinOp, l: &Value, r: &Value, depth: u32) -> Option<Value> {
+        if depth == 0 {
+            return None;
+        }
+        let d = depth - 1;
+        let none = Flags::default();
+        let lhs = self.as_bin(l, op).map(|(a, b, _)| (a.clone(), b.clone()));
+        let rhs = self.as_bin(r, op).map(|(a, b, _)| (a.clone(), b.clone()));
+        // (a op b) op c
+        if let Some((a, b)) = &lhs
+            && let Some(v) = self.bin(op, b.clone(), r.clone(), none, d)
+        {
+            if same(&v, b) {
+                return Some(l.clone());
+            }
+            if let Some(w) = self.bin(op, a.clone(), v, none, d) {
+                return Some(w);
+            }
+        }
+        // a op (b op c)
+        if let Some((b, c)) = &rhs
+            && let Some(v) = self.bin(op, l.clone(), b.clone(), none, d)
+        {
+            if same(&v, b) {
+                return Some(r.clone());
+            }
+            if let Some(w) = self.bin(op, v, c.clone(), none, d) {
+                return Some(w);
+            }
+        }
+        if !op.is_commutative() {
+            return None;
+        }
+        // (a op b) op c: c op a
+        if let Some((a, b)) = &lhs
+            && let Some(v) = self.bin(op, r.clone(), a.clone(), none, d)
+        {
+            if same(&v, a) {
+                return Some(l.clone());
+            }
+            if let Some(w) = self.bin(op, v, b.clone(), none, d) {
+                return Some(w);
+            }
+        }
+        // a op (b op c): c op a
+        if let Some((b, c)) = &rhs
+            && let Some(v) = self.bin(op, c.clone(), l.clone(), none, d)
+        {
+            if same(&v, c) {
+                return Some(r.clone());
+            }
+            if let Some(w) = self.bin(op, b.clone(), v, none, d) {
+                return Some(w);
+            }
+        }
+        None
+    }
+
+    /// LLVM's `simplifyDiv` / `simplifyRem` and `simplifyDivRem`, without known bits.
+    fn div_rem(&self, op: BinOp, a: Value, b: Value, ty: &Type, exact: bool) -> Option<Value> {
+        let div = matches!(op, BinOp::UDiv | BinOp::SDiv);
+        let signed = matches!(op, BinOp::SDiv | BinOp::SRem);
+        if op == BinOp::SDiv && self.negation_nsw(&a, &b) {
+            return ones(ty);
+        }
+        if op == BinOp::SRem {
+            if let Some(d) = self.def(&b)
+                && matches!(d.op, Op::Cast(CastOp::SExt, _))
+                && self.f.value_type(&d.args[0]) == Type::I1
+            {
+                return zero(ty);
+            }
+            if self.negation(&a, &b) {
+                return zero(ty);
+            }
+        }
+        let poison = || Some(Value::Const(Constant::poison(ty.clone())));
+        if is_undef(&b) || is_zero(&b) {
+            return poison();
+        }
+        if is_poison(&a) {
+            return Some(a);
+        }
+        if is_undef(&a) || is_zero(&a) {
+            return zero(ty);
+        }
+        if same(&a, &b) {
+            return if div {
+                ty.int_bits().map(|w| Value::Const(Constant::int(w, 1)))
+            } else {
+                zero(ty)
+            };
+        }
+        // a divisor of 1 (known bits: a constant)
+        if is_one(&b) || ty == &Type::I1 {
+            return if div { Some(a) } else { zero(ty) };
+        }
+        // (x * y) / y
+        if let Some((x, y, mf)) = self.as_bin(&a, BinOp::Mul) {
+            let x = if same(y, &b) {
+                Some(x)
+            } else if same(x, &b) {
+                Some(y)
+            } else {
+                None
+            };
+            if let Some(x) = x {
+                let inner = if signed { BinOp::SDiv } else { BinOp::UDiv };
+                if (signed && mf.int.nsw)
+                    || (!signed && mf.int.nuw)
+                    || self.as_bin(x, inner).is_some_and(|(_, d, _)| same(d, &b))
+                {
+                    return if div { Some(x.clone()) } else { zero(ty) };
+                }
+            }
+        }
+        let _ = exact;
+        // srem / urem of a shl of the divisor
+        if !div
+            && let Some(d) = self.def(&a)
+            && let Op::Bin(BinOp::Shl, sf) = d.op
+            && same(&d.args[0], &b)
+            && (signed && sf.int.nsw || !signed && sf.int.nuw)
+        {
+            return zero(ty);
+        }
+        None
+    }
+
+    fn negation_nsw(&self, x: &Value, y: &Value) -> bool {
+        let neg = |a: &Value, b: &Value| {
+            self.as_bin(a, BinOp::Sub)
+                .is_some_and(|(z, s, f)| f.int.nsw && is_zero(z) && same(s, b))
+        };
+        if neg(x, y) || neg(y, x) {
+            return true;
+        }
+        match (self.as_bin(x, BinOp::Sub), self.as_bin(y, BinOp::Sub)) {
+            (Some((a, b, f)), Some((c, d, g))) => {
+                f.int.nsw && g.int.nsw && same(a, d) && same(b, c)
+            }
+            _ => false,
+        }
+    }
+
+    /// LLVM's `simplifyShift` and its `shl` / `lshr` / `ashr`, without known bits.
+    fn shift(
+        &self,
+        op: BinOp,
+        a: Value,
+        b: Value,
+        ty: &Type,
+        f: crate::ir::IntFlags,
+    ) -> Option<Value> {
+        let w = ty.int_bits();
+        if is_poison(&a) {
+            return Some(a);
+        }
+        if is_zero(&a) {
+            return zero(ty);
+        }
+        let sext_i1 = self.def(&b).is_some_and(|d| {
+            matches!(d.op, Op::Cast(CastOp::SExt, _)) && self.f.value_type(&d.args[0]) == Type::I1
+        });
+        if is_zero(&b) || sext_i1 {
+            return Some(a);
+        }
+        if is_undef(&b) || w.is_some_and(|w| int_is(&b, |_, x| x >= u128::from(w))) {
+            return Some(Value::Const(Constant::poison(ty.clone())));
+        }
+        match op {
+            BinOp::Shl => {
+                if is_undef(&a) {
+                    return if f.nsw || f.nuw { Some(a) } else { zero(ty) };
+                }
+                if let Some(d) = self.def(&a)
+                    && let Op::Bin(BinOp::LShr | BinOp::AShr, df) = d.op
+                    && df.int.exact
+                    && same(&d.args[1], &b)
+                {
+                    return Some(d.args[0].clone());
+                }
+                if f.nuw && int_is(&a, |w, x| x >> (w - 1) & 1 == 1) {
+                    return Some(a);
+                }
+                if f.nsw && f.nuw && w.is_some_and(|w| int_is(&b, |_, x| x == u128::from(w - 1))) {
+                    return zero(ty);
+                }
+                None
+            }
+            _ => {
+                if same(&a, &b) {
+                    return zero(ty);
+                }
+                if is_undef(&a) {
+                    return if f.exact { Some(a) } else { zero(ty) };
+                }
+                if f.exact && int_is(&a, |_, x| x & 1 == 1) {
+                    return Some(a);
+                }
+                let back = if op == BinOp::LShr {
+                    |g: Flags| g.int.nuw
+                } else {
+                    |g: Flags| g.int.nsw
+                };
+                if let Some((x, s, g)) = self.as_bin(&a, BinOp::Shl)
+                    && back(g)
+                    && same(s, &b)
+                {
+                    return Some(x.clone());
+                }
+                if op == BinOp::AShr
+                    && (is_ones(&a)
+                        || self
+                            .as_bin(&a, BinOp::Shl)
+                            .is_some_and(|(o, s, _)| is_ones(o) && same(s, &b)))
+                {
+                    return ones(ty);
+                }
+                None
+            }
+        }
+    }
+
+    /// LLVM's `simplifyICmpInst`, its first rules.
+    fn icmp(&self, pred: IPred, l: Value, r: Value, depth: u32) -> Option<Value> {
+        let (mut l, mut r, mut pred) = (l, r, pred);
+        if let Some(cl) = konst(&l) {
+            if let Some(cr) = konst(&r) {
+                return fold::icmp(pred, cl, cr).map(Value::Const);
+            }
+            core::mem::swap(&mut l, &mut r);
+            pred = pred.swapped();
+        }
+        if is_poison(&r) {
+            return Some(Value::Const(Constant::poison(Type::I1)));
+        }
+        if is_undef(&r) && matches!(pred, IPred::Eq | IPred::Ne) {
+            return Some(Value::Const(Constant::undef(Type::I1)));
+        }
+        if same(&l, &r) || is_undef(&r) {
+            return Some(Value::Const(Constant::bool(fold::true_when_equal(pred))));
+        }
+        let ty = self.f.value_type(&l);
+        let truth = |b: bool| Some(Value::Const(Constant::bool(b)));
+        if ty == Type::I1 {
+            let not_l = || self.as_not(&l).cloned();
+            if is_zero(&r) {
+                match pred {
+                    IPred::Ne | IPred::Ugt | IPred::Slt => return Some(l),
+                    IPred::Eq | IPred::Ule | IPred::Sge => {
+                        if let Some(x) = not_l() {
+                            return Some(x);
+                        }
+                    }
+                    IPred::Ult | IPred::Sgt => return truth(false),
+                    IPred::Uge | IPred::Sle => return truth(true),
+                }
+            } else if is_one(&r) {
+                match pred {
+                    IPred::Eq | IPred::Uge | IPred::Sle => return Some(l),
+                    IPred::Ne | IPred::Ult | IPred::Sgt => {
+                        if let Some(x) = not_l() {
+                            return Some(x);
+                        }
+                    }
+                    IPred::Ugt | IPred::Slt => return truth(false),
+                    IPred::Ule | IPred::Sge => return truth(true),
+                }
+            }
+        }
+        // the whole range of the left against a constant
+        if let (Some(w), Some((_, c))) = (ty.int_bits(), konst(&r).and_then(fold::int)) {
+            let umax = crate::ir::truncate(u128::MAX, w);
+            let smin = 1u128 << (w - 1);
+            let smax = smin - 1;
+            match pred {
+                IPred::Ult if c == 0 => return truth(false),
+                IPred::Uge if c == 0 => return truth(true),
+                IPred::Ugt if c == umax => return truth(false),
+                IPred::Ule if c == umax => return truth(true),
+                IPred::Slt if c == smin => return truth(false),
+                IPred::Sge if c == smin => return truth(true),
+                IPred::Sgt if c == smax => return truth(false),
+                IPred::Sle if c == smax => return truth(true),
+                _ => {}
+            }
+        }
+        // zext x, zext y: compare x and y unsigned
+        if depth > 0
+            && let (Some(dl), Some(dr)) = (self.def(&l), self.def(&r))
+            && matches!(dl.op, Op::Cast(CastOp::ZExt, _))
+            && matches!(dr.op, Op::Cast(CastOp::ZExt, _))
+            && self.f.value_type(&dl.args[0]) == self.f.value_type(&dr.args[0])
+        {
+            let unsigned = match pred {
+                IPred::Sgt => IPred::Ugt,
+                IPred::Sge => IPred::Uge,
+                IPred::Slt => IPred::Ult,
+                IPred::Sle => IPred::Ule,
+                p => p,
+            };
+            if let Some(v) = self.icmp(unsigned, dl.args[0].clone(), dr.args[0].clone(), depth - 1)
+            {
+                return Some(v);
+            }
+        }
+        None
+    }
+
+    /// LLVM's `simplifySelectInst`, its first rules.
+    fn select(&self, c: &Value, t: &Value, f: &Value) -> Option<Value> {
+        if let Some(cc) = konst(c) {
+            if let (Some(tc), Some(fc)) = (konst(t), konst(f))
+                && let Some(v) = fold::select(cc, tc, fc)
+            {
+                return Some(Value::Const(v));
+            }
+            if fold::is_poison(cc) {
+                return Some(Value::Const(Constant::poison(self.f.value_type(t))));
+            }
+            if fold::is_undef(cc) {
+                return Some(if konst(f).is_some() {
+                    f.clone()
+                } else {
+                    t.clone()
+                });
+            }
+            if is_one(c) {
+                return Some(t.clone());
+            }
+            if is_zero(c) {
+                return Some(f.clone());
+            }
+        }
+        let ty = self.f.value_type(t);
+        if ty == Type::I1 && is_one(t) && is_zero(f) {
+            return Some(c.clone());
+        }
+        if same(t, f) {
+            return Some(t.clone());
+        }
+        if is_poison(t) {
+            return Some(f.clone());
+        }
+        if is_poison(f) {
+            return Some(t.clone());
+        }
+        None
+    }
+
+    /// LLVM's `simplifyCastInst`, without the pairs of casts but those that give back their
+    /// source as it was.
+    fn cast(&self, op: CastOp, v: &Value, ty: &Type) -> Option<Value> {
+        if let Some(c) = konst(v) {
+            return fold::cast(op, c, ty).map(Value::Const);
+        }
+        if let Some(d) = self.def(v)
+            && let Op::Cast(first, ff) = d.op
+        {
+            let src = &d.args[0];
+            let st = self.f.value_type(src);
+            if st == *ty {
+                let back = match (first, op) {
+                    (CastOp::BitCast, CastOp::BitCast) => true,
+                    // zext / sext then trunc back
+                    (CastOp::ZExt | CastOp::SExt, CastOp::Trunc) => true,
+                    (CastOp::IntToPtr, CastOp::PtrToInt) => false,
+                    (CastOp::Trunc, CastOp::ZExt) => ff.int.nuw,
+                    (CastOp::Trunc, CastOp::SExt) => ff.int.nsw,
+                    _ => false,
+                };
+                if back {
+                    return Some(src.clone());
+                }
+            }
+        }
+        if op == CastOp::BitCast && self.f.value_type(v) == *ty {
+            return Some(v.clone());
+        }
+        None
+    }
+
+    /// LLVM's `simplifyGEPInst`, its first rules.
+    fn gep(&self, inst: &Inst) -> Option<Value> {
+        let (ptr, idx) = (&inst.args[0], &inst.args[1..]);
+        if idx.is_empty() {
+            return Some(ptr.clone());
+        }
+        let same_ty = self.f.value_type(ptr) == inst.ty;
+        if same_ty && idx.iter().all(is_zero) {
+            return Some(ptr.clone());
+        }
+        if is_poison(ptr) || idx.iter().any(is_poison) {
+            return Some(Value::Const(Constant::poison(inst.ty.clone())));
+        }
+        if konst(ptr).is_some_and(fold::is_undef) {
+            return Some(Value::Const(Constant::undef(inst.ty.clone())));
+        }
+        None
+    }
+
+    /// LLVM's `simplifyPHINode`.
+    fn phi(&self, phi: InstId) -> Option<Value> {
+        let inst = self.f.inst(phi);
+        let (mut common, mut undef, mut poison): (Option<&Value>, bool, bool) =
+            (None, false, false);
+        for a in &inst.args {
+            if *a == Value::Inst(phi) {
+                continue;
+            }
+            if is_poison(a) {
+                poison = true;
+                continue;
+            }
+            if is_undef(a) {
+                undef = true;
+                continue;
+            }
+            if let Some(c) = common
+                && !same(c, a)
+            {
+                return None;
+            }
+            common = Some(a);
+        }
+        let Some(c) = common else {
+            return Some(Value::Const(if undef {
+                Constant::undef(inst.ty.clone())
+            } else {
+                Constant::poison(inst.ty.clone())
+            }));
+        };
+        if undef || poison {
+            let facts = Facts::new(self.f, self.dt);
+            if let Value::Inst(i) = c
+                && !facts.inst_dominates(*i, phi)
+            {
+                return None;
+            }
+            if undef && !facts.not_poison(c, Some(self.at)) {
+                return None;
+            }
+        }
+        Some(c.clone())
+    }
+
+    /// LLVM's `simplifyExtractValueInst`: of a constant aggregate, or of an `insertvalue` at
+    /// the same place.
+    fn extract_value(&self, agg: &Value, idx: &[u32]) -> Option<Value> {
+        if let Some(c) = konst(agg) {
+            let mut c = c.clone();
+            for &k in idx {
+                c = match &c.kind {
+                    ConstKind::Aggregate(es) => es.get(k as usize)?.clone(),
+                    ConstKind::Poison | ConstKind::Undef | ConstKind::Zero => {
+                        let ty = match &c.ty {
+                            Type::Struct { fields, .. } => fields.get(k as usize)?.clone(),
+                            Type::Array(_, e) => (**e).clone(),
+                            _ => return None,
+                        };
+                        Constant {
+                            ty: ty.clone(),
+                            kind: if matches!(c.kind, ConstKind::Zero) {
+                                zero_kind(&ty)
+                            } else {
+                                c.kind.clone()
+                            },
+                        }
+                    }
+                    _ => return None,
+                };
+            }
+            return Some(Value::Const(c));
+        }
+        let mut v = agg;
+        while let Some(d) = self.def(v)
+            && let Op::InsertValue(at) = &d.op
+        {
+            if at.as_slice() == idx {
+                return Some(d.args[1].clone());
+            }
+            // an insert somewhere else: look through it if the places differ (neither a prefix
+            // of the other)
+            let n = at.len().min(idx.len());
+            if at[..n] == idx[..n] {
+                return None;
+            }
+            v = &d.args[0];
+        }
+        None
+    }
+}
+
+/// The kind of the zero of `ty`: an integer's 0, else `zeroinitializer` / `null`.
+fn zero_kind(ty: &Type) -> ConstKind {
+    match ty {
+        Type::Int(_) => ConstKind::Int(0),
+        Type::Ptr(_) => ConstKind::Null,
+        _ => ConstKind::Zero,
+    }
+}
+
+/// Whether an instruction could go were it unused (LLVM's `wouldInstructionBeTriviallyDead`):
+/// no side effect (a call is taken to have one), not a terminator.
+pub fn removable(inst: &Inst) -> bool {
+    match &inst.op {
+        Op::Load {
+            volatile, atomic, ..
+        } => !volatile && atomic.is_none(),
+        Op::Store { .. }
+        | Op::Call(_)
+        | Op::Invoke { .. }
+        | Op::AtomicRmw { .. }
+        | Op::CmpXchg { .. }
+        | Op::Fence(_)
+        | Op::VaArg
+        | Op::LandingPad { .. } => false,
+        op => !op.is_terminator(),
+    }
+}
+
+/// Each instruction's users in a block, once per operand.
+pub fn uses(f: &Function) -> Vec<Vec<InstId>> {
+    let mut users = alloc::vec![Vec::new(); f.insts.len()];
+    for (_, i) in f.walk() {
+        for a in &f.inst(i).args {
+            if let Value::Inst(d) = a {
+                users[d.0 as usize].push(i);
+            }
+        }
+    }
+    users
+}
