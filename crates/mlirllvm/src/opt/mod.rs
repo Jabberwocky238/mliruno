@@ -100,7 +100,8 @@ impl<'p> Passes<'p> {
     pub fn level(&self, level: OptLevel) -> Pipeline<'_, 'p> {
         let names: &[&str] = match level {
             OptLevel::O0 => &[],
-            OptLevel::O1 | OptLevel::O2 | OptLevel::O3 => &["mem2reg"],
+            // instsimplify stands in for instcombine until there is one
+            OptLevel::O1 | OptLevel::O2 | OptLevel::O3 => &["mem2reg", "instsimplify"],
         };
         Pipeline { steps: names.iter().filter_map(|n| self.get(n)).collect() }
     }
