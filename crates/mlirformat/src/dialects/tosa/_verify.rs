@@ -83,10 +83,94 @@ impl Tosa {
         Ok(())
     }
 
+    /// The values of a `array<i64: ..>` property (`None`: not one)
+    fn ints(op: &Operation<'_>, name: &str) -> Option<Vec<i64>> {
+        match crate::op::prop(op, name)? {
+            Attribute::DenseArray { values, .. } => values.iter().map(|v| v.trim().parse().ok()).collect(),
+            _ => None,
+        }
+    }
+
+    fn rank(t: &Type<'_>) -> Option<usize> {
+        match t {
+            Type::Shaped(s) => s.shape.as_ref().map(Vec::len),
+            _ => None,
+        }
+    }
+
+    /// `verifyConvOpErrorIf` and `verifyPoolingOpImpl`'s checks of the attributes
+    fn windows(op: &Operation<'_>) -> Result<(), String> {
+        let checks: &[(&str, i64)] = match &*op.name {
+            "tosa.conv2d" | "tosa.conv3d" | "tosa.depthwise_conv2d" => &[("pad", 0), ("stride", 1), ("dilation", 1)],
+            "tosa.avg_pool2d" | "tosa.max_pool2d" => &[("kernel", 1), ("stride", 1), ("pad", 0)],
+            "tosa.transpose_conv2d" => &[("stride", 1)],
+            _ => return Ok(()),
+        };
+        for (name, least) in checks {
+            if let Some(xs) = Self::ints(op, name)
+                && xs.iter().any(|x| x < least)
+            {
+                let what = if *name == "pad" { "padding" } else { name };
+                let got: Vec<String> = xs.iter().map(i64::to_string).collect();
+                return Err(format!("expect all {what} values to be >= {least}, got {}", got.join(", ")));
+            }
+        }
+        Ok(())
+    }
+
+    /// Checks of ops' verifiers that read one attribute against a rank
+    fn ranks(op: &Operation<'_>) -> Result<(), String> {
+        let input = op.ty.inputs.first().filter(|_| op.ty.inputs.len() == op.operands.len());
+        match &*op.name {
+            "tosa.transpose" => {
+                if let (Some(r), Some(perms)) = (input.and_then(Self::rank), Self::ints(op, "perms"))
+                    && perms.len() != r
+                {
+                    return Err(format!("expected perms attribute to have size {r} (input rank) but got size {}", perms.len()));
+                }
+            }
+            "tosa.dim" => {
+                if let Some(out) = op.ty.results.first().and_then(Self::shape_rank)
+                    && out != 1
+                {
+                    return Err(format!("expect output shape type to contain one element, got {}", op.ty.results[0]));
+                }
+                let axis = match crate::op::prop(op, "axis") {
+                    Some(Attribute::Int { lit, .. }) => lit.trim().parse::<i64>().ok(),
+                    _ => None,
+                };
+                if let (Some(r), Some(axis)) = (input.and_then(Self::rank), axis)
+                    && (axis < 0 || axis >= r as i64)
+                {
+                    return Err(format!("expect axis to be in the range [0, {r}), got {axis}"));
+                }
+            }
+            "tosa.concat_shape" if op.ty.inputs.len() == op.operands.len() => {
+                if op.operands.is_empty() {
+                    return Err("requires at least one input shape".into());
+                }
+                let Some(ins) = op.ty.inputs.iter().map(Self::shape_rank).collect::<Option<Vec<u64>>>() else { return Ok(()) };
+                if ins.contains(&0) {
+                    return Err("requires all inputs shapes have a rank greater than 0".into());
+                }
+                let sum: u64 = ins.iter().sum();
+                if let Some(out) = op.ty.results.first().and_then(Self::shape_rank)
+                    && out != sum
+                {
+                    return Err(format!("requires output shape rank to be equal to the sum of the input shape ranks ({sum}), got {out}"));
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
     fn op_why(v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), String> {
         if SAME_RANKS.contains(&&*op.name) {
             Self::same_ranks(op)?;
         }
+        Self::windows(op)?;
+        Self::ranks(op)?;
         Self::control(v, op)
     }
 }
