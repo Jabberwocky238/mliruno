@@ -72,7 +72,3 @@ license = "MIT"
 mlirbytecode = { path = "crates/mlirbytecode", version = "0.1.0" }
 mlirpass = { path = "crates/mlirpass", version = "0.16.0", default-features = false }
 mlirpass-macros = { path = "crates/mlirpass/macros", version = "0.6.0" }
-
-# TEMPORARY until mliruno-macros 0.1.0 is on crates.io
-[patch.crates-io]
-mliruno-macros = { path = "crates/macros" }

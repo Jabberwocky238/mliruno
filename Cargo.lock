@@ -73,7 +73,7 @@ dependencies = [
 name = "mlircontext"
 version = "0.1.0"
 dependencies = [
- "mliruno-macros",
+ "mliruno-macros 0.1.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "moremath 0.2.3 (registry+https://github.com/rust-lang/crates.io-index)",
  "serde",
  "smallvec",
@@ -253,6 +253,17 @@ dependencies = [
 [[package]]
 name = "mliruno-macros"
 version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "mliruno-macros"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b525e15c20ff619b1b1798fb53ace329d7a93e51ec202cdea89f7cd4611e0d21"
 dependencies = [
  "proc-macro2",
  "quote",
