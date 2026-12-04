@@ -322,39 +322,39 @@ pub struct ShapedTypeComponents<'a> {
 /// What a transform IR value is associated with: payload ops for an op handle, payload values
 /// for a value handle, attributes for a parameter
 #[derive(Clone, Debug, PartialEq)]
-pub enum Payload<'a> {
+pub enum TransformPayload<'a> {
     Ops(Vec<OpId>),
     Values(Vec<ValueId>),
     Params(Vec<Attribute<'a>>),
 }
 
-impl<'a> Payload<'a> {
+impl<'a> TransformPayload<'a> {
     pub fn ops(&self) -> &[OpId] {
         match self {
-            Payload::Ops(o) => o,
+            TransformPayload::Ops(o) => o,
             _ => &[],
         }
     }
 
     pub fn values(&self) -> &[ValueId] {
         match self {
-            Payload::Values(v) => v,
+            TransformPayload::Values(v) => v,
             _ => &[],
         }
     }
 
     pub fn params(&self) -> &[Attribute<'a>] {
         match self {
-            Payload::Params(p) => p,
+            TransformPayload::Params(p) => p,
             _ => &[],
         }
     }
 
     pub fn len(&self) -> usize {
         match self {
-            Payload::Ops(o) => o.len(),
-            Payload::Values(v) => v.len(),
-            Payload::Params(p) => p.len(),
+            TransformPayload::Ops(o) => o.len(),
+            TransformPayload::Values(v) => v.len(),
+            TransformPayload::Params(p) => p.len(),
         }
     }
 
@@ -381,34 +381,34 @@ impl Diagnosed {
 /// TransformState: the payload each transform IR value in scope is associated with
 #[derive(Clone, Debug, Default)]
 pub struct TransformState<'a> {
-    pub mapping: BTreeMap<ValueId, Payload<'a>>,
+    pub mapping: BTreeMap<ValueId, TransformPayload<'a>>,
 }
 
 impl<'a> TransformState<'a> {
-    pub fn payload(&self, v: ValueId) -> Option<&Payload<'a>> {
+    pub fn payload(&self, v: ValueId) -> Option<&TransformPayload<'a>> {
         self.mapping.get(&v)
     }
 
     pub fn payload_ops(&self, v: ValueId) -> &[OpId] {
-        self.mapping.get(&v).map_or(&[], Payload::ops)
+        self.mapping.get(&v).map_or(&[], TransformPayload::ops)
     }
 
     pub fn payload_values(&self, v: ValueId) -> &[ValueId] {
-        self.mapping.get(&v).map_or(&[], Payload::values)
+        self.mapping.get(&v).map_or(&[], TransformPayload::values)
     }
 
     pub fn params(&self, v: ValueId) -> &[Attribute<'a>] {
-        self.mapping.get(&v).map_or(&[], Payload::params)
+        self.mapping.get(&v).map_or(&[], TransformPayload::params)
     }
 
-    pub fn set(&mut self, v: ValueId, p: Payload<'a>) {
+    pub fn set(&mut self, v: ValueId, p: TransformPayload<'a>) {
         self.mapping.insert(v, p);
     }
 
     /// Drops the erased payload op `op` from every handle
     pub fn forget(&mut self, op: OpId) {
         for p in self.mapping.values_mut() {
-            if let Payload::Ops(o) = p {
+            if let TransformPayload::Ops(o) = p {
                 o.retain(|x| *x != op);
             }
         }
@@ -417,7 +417,7 @@ impl<'a> TransformState<'a> {
     /// Points every handle to `old` at `new` instead
     pub fn replace(&mut self, old: OpId, new: OpId) {
         for p in self.mapping.values_mut() {
-            if let Payload::Ops(o) = p {
+            if let TransformPayload::Ops(o) = p {
                 for x in o.iter_mut().filter(|x| **x == old) {
                     *x = new;
                 }
@@ -429,11 +429,11 @@ impl<'a> TransformState<'a> {
 /// TransformResults: the payload of each result of the transform op applied, by result
 #[derive(Clone, Debug, Default)]
 pub struct TransformResults<'a> {
-    pub results: BTreeMap<ValueId, Payload<'a>>,
+    pub results: BTreeMap<ValueId, TransformPayload<'a>>,
 }
 
 impl<'a> TransformResults<'a> {
-    pub fn set(&mut self, result: ValueId, p: Payload<'a>) {
+    pub fn set(&mut self, result: ValueId, p: TransformPayload<'a>) {
         self.results.insert(result, p);
     }
 }

@@ -1,9 +1,9 @@
 //! An op struct implements a generated interface trait over a context of its user's, records so
 //! with `implement!`, and is seen as the interface through `dyn Op`
 
-use mlirformat::interfaces::control_flow_interfaces::BranchOpInterface;
-use mlirformat::interfaces::types::SuccessorOperands;
-use mlirformat::interfaces::{Context, Implementations};
+use mlirformat::BranchOpInterface;
+use mlirformat::SuccessorOperands;
+use mlirformat::{Context, Implementations};
 use mlirformat::{Attribute, BlockId, MlirOpt, Op, OpId, Type, ValueId, cf, implement};
 
 /// A context of the test's: what the methods see is the number of the successor operands

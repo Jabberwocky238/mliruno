@@ -39,7 +39,8 @@ macro_rules! keywords {
 }
 
 pub mod affine_expr;
-pub mod interfaces;
+mod interfaces;
+pub use interfaces::*;
 mod common;
 mod dialects;
 mod directives;
