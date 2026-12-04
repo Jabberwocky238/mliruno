@@ -39,6 +39,7 @@ mod libcall;
 mod float;
 mod gep;
 mod memcpy;
+mod negator;
 mod select;
 mod trunc;
 
@@ -1061,8 +1062,22 @@ impl<'f> Combiner<'f> {
                     nf.int.nsw = flags.int.nsw && c != min_signed;
                     return new(BinOp::Add, nf, x, konst(c.wrapping_neg()));
                 }
-                if let Some(a) = self.sub_negated(i) {
-                    return a;
+                // sub X, Y -> add (-Y), X, -Y made of what Y is (the Negator); not of a
+                // negation a select of it and of Y makes abs / nabs
+                let negation = int_of(&x).is_some_and(|(_, z)| z == 0);
+                let abs = negation
+                    && self.users_of(i).into_iter().any(|u| {
+                        matches!(self.f.inst(u).op, Op::Select(_)) && {
+                            let a = &self.f.inst(u).args;
+                            (a[1] == y && a[2] == Value::Inst(i)) || (a[2] == y && a[1] == Value::Inst(i))
+                        }
+                    });
+                if !abs && let Some(neg) = self.negate(negation, negation && flags.int.nsw, &y) {
+                    return new(BinOp::Add, Flags::default(), neg, x);
+                }
+                if negation {
+                    let (l, r) = (self.known(&x), self.known(&y));
+                    return self.no_wrap(i, false, flags, &l, &r);
                 }
                 // (X + -1) - Y -> ~Y + X
                 if let Some((BinOp::Add, _, d)) = self.bin_of(&x)
@@ -1072,6 +1087,33 @@ impl<'f> Combiner<'f> {
                     let not = self.build(Op::Bin(BinOp::Xor, Flags::default()), Type::Int(w), vec![y, konst(ones(w))], "");
                     let a = self.arg(d, 0);
                     return new(BinOp::Add, Flags::default(), not, a);
+                }
+                let one_sub = |s: &Self, v: &Value| {
+                    s.bin_of(v)
+                        .filter(|&(op, _, d)| op == BinOp::Sub && s.users[d.0 as usize].len() == 1)
+                        .map(|(_, f, d)| (s.arg(d, 0), s.arg(d, 1), f))
+                };
+                // ((X - Y) + Z) - W -> (X + Z) - (Y + W)
+                if let Some((BinOp::Add, _, d)) = self.bin_of(&x)
+                    && self.users[d.0 as usize].len() == 1
+                {
+                    let (a, b) = (self.arg(d, 0), self.arg(d, 1));
+                    let found = one_sub(self, &a).map(|s| (s, b.clone())).or_else(|| one_sub(self, &b).map(|s| (s, a.clone())));
+                    if let Some(((sx, sy, _), z)) = found {
+                        let xz = self.build(Op::Bin(BinOp::Add, Flags::default()), Type::Int(w), vec![sx, z], "");
+                        let yw = self.build(Op::Bin(BinOp::Add, Flags::default()), Type::Int(w), vec![sy, y], "");
+                        return new(BinOp::Sub, Flags::default(), xz, yw);
+                    }
+                }
+                // (X - Y) - W -> X - (Y + W)
+                if let Some((sx, sy, f0)) = one_sub(self, &x) {
+                    let nuw = flags.int.nuw && f0.int.nuw;
+                    let nsw = nuw && flags.int.nsw && f0.int.nsw;
+                    let mut nf = Flags::default();
+                    nf.int.nuw = nuw;
+                    nf.int.nsw = nsw;
+                    let add = self.build(Op::Bin(BinOp::Add, nf), Type::Int(w), vec![sy, y], "");
+                    return new(BinOp::Sub, nf, sx, add);
                 }
                 let (l, r) = (self.known(&x), self.known(&y));
                 self.no_wrap(i, false, flags, &l, &r)

@@ -2,11 +2,10 @@
 //! extension with a constant the narrower type holds, made there (`foldICmpWithZextOrSext`);
 //! two comparisons of one value with constants under an `and` / `or` made one range check
 //! (`foldAndOrOfICmpsUsingRanges`); `zext (x <s 0)` as the sign bit shifted down
-//! (`transformZExtICmp`); `X - (Y >> (w-1))` as `X + (Y >> (w-1))`, the other shift, (the `Negator`, that much
-//! of it).
+//! (`transformZExtICmp`).
 //!
 //! Not (yet): the rest of `foldAndOrOfICmps` (same operands, constant equalities, power-of-two
-//! checks), logical `and` / `or` (selects), the rest of the `Negator`.
+//! checks), logical `and` / `or` (selects).
 
 use alloc::boxed::Box;
 use alloc::format;
@@ -516,40 +515,5 @@ impl Combiner<'_> {
             v = self.build(Op::Cast(op, Flags::default()), ty, vec![v], "");
         }
         Some(self.replace(i, v))
-    }
-
-    /// `X - Y` as `-Y + X` where `Y` is a sign bit smeared by one shift, `-Y` by the other (the
-    /// `Negator`, that much).
-    pub(super) fn sub_negated(&mut self, i: InstId) -> Option<Act> {
-        let (x, y) = (self.arg(i, 0), self.arg(i, 1));
-        let d = y.as_inst()?;
-        let Op::Bin(op @ (BinOp::LShr | BinOp::AShr), flags) = self.f.inst(d).op else {
-            return None;
-        };
-        let Type::Int(w) = self.f.inst(d).ty else {
-            return None;
-        };
-        if self.users[d.0 as usize].len() != 1
-            || int_of(&self.arg(d, 1)).is_none_or(|(_, k)| k != u128::from(w - 1))
-        {
-            return None;
-        }
-        let name = format!("{}.neg", value_name(self.f, &y));
-        let mut nf = Flags::default();
-        nf.int.exact = flags.int.exact;
-        let a = self.arg(d, 0);
-        let s = self.arg(d, 1);
-        let flip = if op == BinOp::LShr {
-            BinOp::AShr
-        } else {
-            BinOp::LShr
-        };
-        let neg = self.build(Op::Bin(flip, nf), Type::Int(w), vec![a, s], &name);
-        Some(Act::New(Box::new(Inst {
-            op: Op::Bin(BinOp::Add, Flags::default()),
-            ty: Type::Int(w),
-            args: vec![neg, x],
-            name: None,
-        })))
     }
 }
