@@ -88,12 +88,11 @@ impl<'a> Parse<'a> for If<'a> {
     }
 }
 
-#[cfg(any())] // phase 4 2c: gated
 impl<'a> crate::VerifyOp<'a> for If<'a> {
     fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
             if let (Some(ir), Some(r)) = (Some(v.ssa()), v.ssa().regions(op).first())
-                && ir.blocks(*r).first().is_some_and(|b| !ir.node(*b).args.is_empty())
+                && ir.blocks(*r).first().is_some_and(|b| !ir.args(*b).is_empty())
             {
                 return Err("region #0 should have no arguments".into());
             }
@@ -363,5 +362,3 @@ module {
     }
 }
 
-// phase 4 2c: gated placeholder
-impl<'a> crate::VerifyOp<'a> for If<'a> {}

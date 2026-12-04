@@ -32,18 +32,18 @@ pub struct AffineYieldOp<'a> {
     pub operands_ty: Vec<Type<'a>>,
 }
 
-#[cfg(any())] // phase 4 2c: gated
 impl<'a> crate::VerifyOp<'a> for AffineYieldOp<'a> {
     fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
             let __inputs: alloc::vec::Vec<crate::Type<'_>> = v.ssa().operands(op).iter().map(|x| v.ssa().value_type(*x).clone()).collect();
             let typed = __inputs.len() == v.ssa().operands(op).len();
-            let Some(p) = v.parents().last().filter(|p| matches!(&*p.name, "affine.for" | "affine.if" | "affine.parallel")) else { return Ok(()) };
-            if p.ty.results.len() == p.results.len() && typed {
-                if p.results.len() != v.ssa().operands(op).len() {
+            let ssa = v.ssa();
+            let Some(p) = v.parents().first().copied().filter(|p| matches!(ssa.name(*p), "affine.for" | "affine.if" | "affine.parallel")) else { return Ok(()) };
+            if typed {
+                if ssa.results(p).len() != ssa.operands(op).len() {
                     return Err("parent of yield must have same number of results as the yield operands".into());
                 }
-                if p.ty.results.iter().zip(&__inputs).any(|(a, b)| a != b) {
+                if ssa.results(p).iter().map(|r| ssa.value_type(*r)).zip(&__inputs).any(|(a, b)| a != b) {
                     return Err("types mismatch between yield op and its parent".into());
                 }
             }
@@ -204,5 +204,3 @@ module {
     }
 }
 
-// phase 4 2c: gated placeholder
-impl<'a> crate::VerifyOp<'a> for AffineYieldOp<'a> {}
