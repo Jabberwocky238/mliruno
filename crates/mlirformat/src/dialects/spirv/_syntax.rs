@@ -410,5 +410,5 @@ impl<'a> From<SpirvType<'a>> for Type<'a> {
 pub(crate) fn reprint_type(mnemonic: &str, body: &str) -> Option<String> {
     let t = Type::Extended(Box::new(Extended { name: Str::Owned(format!("spirv.{mnemonic}")), body: Some(Str::Owned(String::from(body))), params: Vec::new() }));
     let t: Type<'_> = SpirvType::try_from(&t).ok()?.into();
-    Some(format!("!{t}"))
+    Some(format!("{t}"))
 }

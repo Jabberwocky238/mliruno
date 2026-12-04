@@ -1210,7 +1210,7 @@ const ALIASED: &[(&str, &str, bool)] = &[
 /// written by it, the definitions first (by depth, types first, then by name, then as first met;
 /// the second `map` is `map1`)
 fn realias(text: &str, read: &[(String, String)], visits: Option<&str>) -> String {
-    let canonical = |t: &str| llvm_params(&canonical_dlti(&canonical_quant(&canonical_llvm(&canonical_affine(&one_line(&expand(t, read, 0)))))));
+    let canonical = |t: &str| llvm_params(&canonical_dlti(&canonical_quant(&canonical_llvm(&canonical_dialect_types(&canonical_dims(&canonical_affine(&one_line(&expand(t, read, 0)))))))));
     let body = canonical(text);
     // where they are first met: in the order MLIR's alias walk visits them (the generic form), else
     // as written
@@ -1805,6 +1805,110 @@ fn canonical_dlti(text: &str) -> String {
 /// `text` with each dialect attribute and type (`#d.x<..>`, `!d.x<..>`) written on one line, as
 /// MLIR prints it: a line break and its indent gone after an opening bracket or before a closing
 /// one, one space elsewhere
+/// Dims inside a dialect type's text as MLIR prints them: a builtin shaped type's
+/// `vector<2 x i32>` as `vector<2xi32>`, a `!spirv.array<4xf32>`'s length as `4 x f32`
+fn canonical_dims(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    // the dims list `N x M x` (or `?`, `[N]`) starting at `at`: its end and its dims
+    let dims = |mut at: usize| -> (usize, Vec<&str>) {
+        let mut ds = Vec::new();
+        loop {
+            let s = at;
+            let mut j = at;
+            if bytes.get(j) == Some(&b'[') {
+                j += 1;
+                while bytes.get(j).is_some_and(u8::is_ascii_digit) {
+                    j += 1;
+                }
+                if bytes.get(j) != Some(&b']') {
+                    return (at, ds);
+                }
+                j += 1;
+            } else if bytes.get(j) == Some(&b'?') {
+                j += 1;
+            } else {
+                while bytes.get(j).is_some_and(u8::is_ascii_digit) {
+                    j += 1;
+                }
+            }
+            if j == s {
+                return (at, ds);
+            }
+            let d = &text[s..j];
+            while bytes.get(j) == Some(&b' ') {
+                j += 1;
+            }
+            if bytes.get(j) != Some(&b'x') {
+                return (at, ds);
+            }
+            j += 1;
+            while bytes.get(j) == Some(&b' ') {
+                j += 1;
+            }
+            ds.push(d);
+            at = j;
+        }
+    };
+    while i < text.len() {
+        let rest = &text[i..];
+        let word_start = i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_' || bytes[i - 1] == b'.');
+        let shaped = ["vector<", "tensor<", "memref<"].into_iter().find(|k| word_start && rest.starts_with(k));
+        let spirv = ["!spirv.array<"].into_iter().find(|k| rest.starts_with(k));
+        if let Some(k) = shaped.or(spirv) {
+            let (end, ds) = dims(i + k.len());
+            if !ds.is_empty() {
+                out.push_str(k);
+                if spirv.is_some() {
+                    out.push_str(&ds.join(" x "));
+                    out.push_str(" x ");
+                } else {
+                    for d in ds {
+                        out.push_str(d);
+                        out.push('x');
+                    }
+                }
+                i = end;
+                continue;
+            }
+        }
+        let c = rest.chars().next().unwrap_or(' ');
+        out.push(c);
+        i += c.len_utf8();
+    }
+    out
+}
+
+/// The dialect types whose text a dialect reads and prints again (`!spirv.ptr<f32,Private>` as
+/// `!spirv.ptr<f32, Private>`), innermost first
+fn canonical_dialect_types(text: &str) -> String {
+    #[cfg(feature = "dialect.spirv")]
+    {
+        let mut text = String::from(text);
+        let mut at = text.len();
+        while let Some(i) = text[..at].rfind("!spirv.") {
+            at = i;
+            let b = text.as_bytes();
+            let m = i + "!spirv.".len();
+            let mut j = m;
+            while j < b.len() && (b[j].is_ascii_alphanumeric() || b[j] == b'_' || b[j] == b'.') {
+                j += 1;
+            }
+            if b.get(j) != Some(&b'<') {
+                continue;
+            }
+            let Some(end) = angle_end(b, j) else { continue };
+            if let Some(new) = crate::dialects::spirv::reprint_type(&text[m..j], &text[j..end]) {
+                text.replace_range(i..end, &new);
+            }
+        }
+        text
+    }
+    #[cfg(not(feature = "dialect.spirv"))]
+    String::from(text)
+}
+
 fn one_line(text: &str) -> String {
     let bytes = text.as_bytes();
     let mut out = String::new();
@@ -2212,14 +2316,26 @@ impl Display for Shaped<'_> {
                 Attribute::Int { lit, ty } if memref && i64_or_none(ty) && lit.trim().parse::<i128>() == Ok(0) => {}
                 Attribute::Int { lit, ty } if memref && i64_or_none(ty) => write!(f, ", {lit}")?,
                 Attribute::Int { lit, ty: None } if !memref => write!(f, ", {lit} : i64")?,
-                Attribute::Builtin { name, body, ty: None } if memref && name == "strided" && body.ends_with(", offset: 0>") => {
-                    write!(f, ", strided{}>", &body[..body.len() - ", offset: 0>".len()])?
-                }
+                Attribute::Builtin { name, body, ty: None } if memref && name == "strided" => write!(f, ", strided{}", strided_body(body))?,
                 a => write!(f, ", {a}")?,
             }
         }
         f.write_char('>')
     }
+}
+
+/// A strided layout's `<[..], offset: ..>` as MLIR's StridedLayoutAttr prints it: the strides
+/// joined by `, `, the offset only where it is not 0
+fn strided_body(body: &str) -> String {
+    let canon = || -> Option<String> {
+        let inner = body.trim().strip_prefix('<')?.strip_suffix('>')?.trim();
+        let (strides, rest) = inner.strip_prefix('[')?.split_once(']')?;
+        let strides: Vec<&str> = strides.split(',').map(str::trim).filter(|s| !s.is_empty()).collect();
+        let rest = rest.trim();
+        let offset = if rest.is_empty() { "0" } else { rest.strip_prefix(',')?.trim().strip_prefix("offset")?.trim().strip_prefix(':')?.trim() };
+        Some(if offset == "0" { format!("<[{}]>", strides.join(", ")) } else { format!("<[{}], offset: {offset}>", strides.join(", ")) })
+    };
+    canon().unwrap_or_else(|| body.to_string())
 }
 
 impl Display for Extended<'_> {
