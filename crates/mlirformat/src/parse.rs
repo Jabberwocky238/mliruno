@@ -2621,6 +2621,10 @@ impl Format<'_> {
                                 && !p.ends_in_terminator(region)
                             {
                                 p.close_region(region, t);
+                            } else if p.opt.traits(self.schema.name).is_some_and(|t| t.set.single_block) && p.ir().blocks(region).is_empty() {
+                                // a single block region written `{}`: its one block, empty (as MLIR's
+                                // generated parser makes it)
+                                p.ir_mut().0.block(region, crate::BlockNode { args: Vec::new(), ops: Vec::new() });
                             }
                             Content::of(&region).or_else(|e| p.err(e.0))?.into()
                         }
