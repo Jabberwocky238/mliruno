@@ -26,6 +26,8 @@ pub struct Layout {
     /// ABI alignment of integers by width (`i64:32` on i386), of floats.
     ints: BTreeMap<u32, u64>,
     floats: BTreeMap<u32, u64>,
+    /// The native integer widths (`n32:64`).
+    legal: Vec<u32>,
     /// The module's named structs' bodies.
     named: BTreeMap<String, Type>,
 }
@@ -37,6 +39,7 @@ impl Layout {
         let mut ints: BTreeMap<u32, u64> = [(1, 1), (8, 1), (16, 2), (32, 4), (64, 8), (128, 16)].into_iter().collect();
         let mut floats: BTreeMap<u32, u64> = [(16, 2), (32, 4), (64, 8), (80, 16), (128, 16)].into_iter().collect();
         let mut ptr_bytes = u64::from(ptr_bits / 8);
+        let mut legal = Vec::new();
         // LLVM's own default under a layout string is `i64:32:64` (what i386's leaves as it is)
         if !spec.is_empty() {
             ints.insert(64, 4);
@@ -53,6 +56,10 @@ impl Layout {
                 && let Some(a) = bits(rest)
             {
                 floats.insert(w, a);
+            } else if let Some(rest) = part.strip_prefix('n')
+                && !rest.starts_with('i')
+            {
+                legal = rest.split(':').filter_map(|w| w.parse::<u32>().ok()).collect();
             } else if let Some(rest) = part.strip_prefix("p:")
                 && let Some(s) = rest.split(':').next().and_then(|s| s.parse::<u64>().ok())
             {
@@ -60,7 +67,12 @@ impl Layout {
             }
         }
         let named = types.iter().filter_map(|(n, t)| Some((n.clone(), t.clone()?))).collect();
-        Layout { ptr_bytes, ints, floats, named }
+        Layout { ptr_bytes, ints, floats, legal, named }
+    }
+
+    /// Whether integers of `bits` are native (LLVM's `isLegalInteger`).
+    pub(crate) fn legal_int(&self, bits: u64) -> bool {
+        self.legal.iter().any(|&w| u64::from(w) == bits)
     }
 
     pub fn shape(&self, t: &Type) -> Result<Shape, Error> {
