@@ -1,5 +1,5 @@
-//! A module (LLVM's `Module`): its target, named types, globals and functions. Metadata,
-//! attribute groups, comdats and debug records are not kept.
+//! A module (LLVM's `Module`): its target, named types, comdats, globals, functions and
+//! attribute groups. Metadata and debug records are not kept.
 
 use alloc::collections::BTreeMap;
 use alloc::string::String;
@@ -50,6 +50,8 @@ pub struct Module {
     /// `attributes #n = { ... }`: each group's attributes, as written (`nounwind`,
     /// `memory(none)`, `"key"="value"`); printed at the end, in number order.
     pub attr_groups: BTreeMap<String, Vec<String>>,
+    /// `$name = comdat kind`: each comdat's name and selection kind (`any`), as read.
+    pub(super) comdats: Vec<(String, String)>,
 }
 
 /// Whether `attr`, as written, is the attribute `keyword` (`memory` of `memory(none)`).
@@ -107,6 +109,22 @@ impl Module {
         self.functions.push(f);
     }
 
+    /// The comdats the functions, then the globals, are in, in their order, with their kinds
+    /// (those LLVM's `AssemblyWriter` writes, of `global_objects`).
+    pub(super) fn used_comdats(&self) -> Vec<(String, String)> {
+        let mut out: Vec<(String, String)> = Vec::new();
+        let objects = self.functions.iter().map(|x| (&x.name, &x.suffix)).chain(self.globals.iter().map(|g| (&g.name, &g.suffix)));
+        for (name, suffix) in objects {
+            if let Some(c) = comdat_of(name, suffix)
+                && !out.iter().any(|(n, _)| *n == c)
+            {
+                let kind = self.comdats.iter().find(|(n, _)| *n == c).map_or_else(|| String::from("any"), |(_, k)| k.clone());
+                out.push((c, kind));
+            }
+        }
+        out
+    }
+
     pub fn function(&self, name: &str) -> Option<&Function> {
         self.functions.iter().find(|f| f.name == name)
     }
@@ -123,4 +141,14 @@ impl Module {
     pub fn named_type(&self, name: &str) -> Option<&Type> {
         self.types.iter().find(|t| t.0 == name).and_then(|t| t.1.as_ref())
     }
+}
+
+/// The comdat of an object named `name` of attributes `suffix`: `comdat` its own name's,
+/// `comdat($c)` `c`'s.
+fn comdat_of(name: &str, suffix: &[String]) -> Option<String> {
+    let a = suffix.iter().find(|a| *a == "comdat" || a.starts_with("comdat("))?;
+    let Some(inner) = a.strip_prefix("comdat(").and_then(|r| r.strip_suffix(')')) else { return Some(String::from(name)) };
+    let inner = inner.trim();
+    let inner = inner.strip_prefix('$').unwrap_or(inner);
+    Some(String::from(inner.strip_prefix('"').and_then(|r| r.strip_suffix('"')).unwrap_or(inner)))
 }

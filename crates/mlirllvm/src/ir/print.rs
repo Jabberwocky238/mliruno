@@ -70,6 +70,16 @@ impl fmt::Display for Module {
         if !used.is_empty() {
             writeln!(f)?;
         }
+        let comdats = self.used_comdats();
+        for (k, (c, kind)) in comdats.iter().enumerate() {
+            if k > 0 {
+                writeln!(f)?;
+            }
+            writeln!(f, "${} = comdat {kind}", quote_name(c))?;
+        }
+        if !comdats.is_empty() {
+            writeln!(f)?;
+        }
         for g in &self.globals {
             writeln!(f, "{g}")?;
         }
@@ -934,3 +944,4 @@ fn write_expr(f: &mut impl Write, e: &ConstExpr, ty: &Type) -> fmt::Result {
         }
     }
 }
+

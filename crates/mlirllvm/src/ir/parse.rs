@@ -1,5 +1,5 @@
 //! LLVM IR text read into a [`Module`] (LLVM's `LLParser`). Attribute groups (`#0`) are kept by
-//! their numbers; metadata, comdats and debug records are read past and not kept; an attribute
+//! their numbers; comdats as declared; metadata and debug records are read past and not kept; an attribute
 //! the IR has no field for is kept as written, to print back.
 
 use alloc::boxed::Box;
@@ -260,6 +260,8 @@ impl Parser {
             match self.peek().clone() {
                 Tok::Eof => {
                     super::upgrade::upgrade(&mut m);
+                    // the comdats as written: those of an object
+                    m.comdats = m.used_comdats();
                     return Ok(m);
                 }
                 Tok::Word(w) if w == "source_filename" => {
@@ -300,6 +302,13 @@ impl Parser {
                     self.next();
                     let g = self.global(name)?;
                     m.globals.push(g);
+                }
+                Tok::Comdat(name) if *self.peek2() == Tok::Punct('=') => {
+                    self.next();
+                    self.next();
+                    self.expect_word("comdat")?;
+                    let kind = self.word()?;
+                    m.comdats.push((name, kind));
                 }
                 Tok::Word(w) if w == "attributes" && matches!(self.peek2(), Tok::AttrGroup(_)) => {
                     self.next();
@@ -928,6 +937,10 @@ impl Parser {
                     self.expect_word("to")?;
                     let to = self.ty()?;
                     self.expect(')')?;
+                    // a bitcast to its own type, the constant itself (LLVM's `FoldBitCast`)
+                    if op == CastOp::BitCast && v.ty == to {
+                        return Ok(Arg::V(Value::Const(v)));
+                    }
                     Ok(Arg::V(Value::Const(Constant { ty: to, kind: ConstKind::Expr(Box::new(ConstExpr::Cast { op, v })) })))
                 }
                 w if BinOp::parse(w).is_some() => {

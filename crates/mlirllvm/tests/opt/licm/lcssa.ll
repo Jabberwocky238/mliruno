@@ -76,3 +76,58 @@ done:
   %6 = add i32 %1, %4
   ret i32 %6
 }
+
+; Two exits joined before the use: a phi of the exits' phis where they meet (SSAUpdater).
+define i32 @exits_joined(i32 %n, i1 %c) {
+entry:
+  br label %head
+
+head:
+  %i = phi i32 [ 0, %entry ], [ %i.next, %latch ]
+  %i.next = add i32 %i, 1
+  br i1 %c, label %a, label %body
+
+body:
+  %d = icmp eq i32 %i.next, 7
+  br i1 %d, label %b, label %latch
+
+latch:
+  %e = icmp slt i32 %i.next, %n
+  br i1 %e, label %head, label %b
+
+a:
+  br label %join
+
+b:
+  br label %join
+
+join:
+  %u = mul i32 %i.next, 3
+  ret i32 %u
+}
+
+declare i32 @g(i32)
+declare i32 @__gxx_personality_v0(...)
+
+; An invoke's value is there on its normal edge only: not in its unwind exit.
+define i32 @invoked(i32 %n) personality ptr @__gxx_personality_v0 {
+entry:
+  br label %head
+
+head:
+  %i = phi i32 [ 0, %entry ], [ %v, %cont ]
+  %v = invoke i32 @g(i32 %i)
+          to label %cont unwind label %lpad
+
+cont:
+  %e = icmp slt i32 %v, %n
+  br i1 %e, label %head, label %out
+
+out:
+  ret i32 %v
+
+lpad:
+  %lp = landingpad { ptr, i32 }
+          cleanup
+  ret i32 %i
+}

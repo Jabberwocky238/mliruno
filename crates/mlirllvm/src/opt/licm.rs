@@ -29,7 +29,8 @@ use super::dom::DomTree;
 use super::known::known;
 use super::loops::{Loop, Loops};
 use super::{Context, FunctionPass};
-use crate::ir::{BinOp, BlockId, ConstKind, Constant, Function, GepFlags, Inst, InstId, Module, Op, Value};
+use crate::ir::{BinOp, BlockId, ConstKind, Constant, Function, GepFlags, Inst, InstId, Module, Op, Type, Value};
+use promote::{Edit, Ssa};
 
 pub struct Licm;
 
@@ -166,30 +167,39 @@ fn lcssa(f: &mut Function, dt: &DomTree, loops: &Loops, k: usize) -> bool {
             work.push(d);
         }
     }
-    let at = blocks_of(f);
+    let mut e = Edit::new(f);
     let mut list: Vec<InstId> = Vec::new();
     for &b in &dominating {
         if loops.loop_of(b) != Some(k) {
             continue;
         }
-        for &i in &f.block(b).insts {
-            let users = f.users(&Value::Inst(i));
-            if users.is_empty() || (users.len() == 1 && at[users[0].0 as usize] == Some(b) && !f.is_phi(users[0])) {
+        for &i in &e.f.block(b).insts {
+            let users = e.f.users(&Value::Inst(i));
+            if users.is_empty() || (users.len() == 1 && e.block_of(users[0]) == Some(b) && !e.f.is_phi(users[0])) {
+                continue;
+            }
+            // a token is in no phi
+            if e.f.inst(i).ty == Type::Token {
                 continue;
             }
             list.push(i);
         }
     }
     let mut changed = false;
-    let mut names = f.names();
+    let mut unused: Vec<InstId> = Vec::new();
     while let Some(i) = list.pop() {
-        let ib = at[i.0 as usize].expect("in a block");
-        // the uses outside the loop: (user, operand)
-        let mut outside: Vec<(InstId, usize)> = Vec::new();
-        for (ub, u) in f.walk().collect::<Vec<_>>() {
-            let inst = f.inst(u);
+        let Some(ib) = e.block_of(i) else { continue };
+        // the uses outside the loop: (user, operand); of a phi, where its value comes from
+        let mut uses: Vec<(InstId, usize)> = Vec::new();
+        let mut unreachable: Vec<(InstId, usize)> = Vec::new();
+        for (ub, u) in e.f.walk().collect::<Vec<_>>() {
+            let inst = e.f.inst(u);
             for (n, a) in inst.args.iter().enumerate() {
                 if *a != Value::Inst(i) {
+                    continue;
+                }
+                if !dt.is_reachable(ub) {
+                    unreachable.push((u, n));
                     continue;
                 }
                 let from = match &inst.op {
@@ -197,49 +207,67 @@ fn lcssa(f: &mut Function, dt: &DomTree, loops: &Loops, k: usize) -> bool {
                     _ => ub,
                 };
                 if from != ib && !l.contains(from) {
-                    outside.push((u, n));
+                    uses.push((u, n));
                 }
             }
         }
-        if outside.is_empty() {
+        let ty = e.f.inst(i).ty.clone();
+        for (u, n) in unreachable {
+            e.f.inst_mut(u).args[n] = Value::Const(Constant::poison(ty.clone()));
+        }
+        if uses.is_empty() {
             continue;
         }
-        let mut added: Vec<(BlockId, InstId)> = Vec::new();
+        // an invoke's value is there on its normal edge only
+        let from = match &e.f.inst(i).op {
+            Op::Invoke { normal, .. } => *normal,
+            _ => ib,
+        };
+        let name = e.f.inst(i).name.clone().unwrap_or_default();
+        let mut ssa = Ssa::new(ty.clone(), name.clone());
+        let mut added: Vec<InstId> = Vec::new();
         for &x in &exits {
-            if !dt.dominates(ib, x) {
+            if !dt.dominates(from, x) || ssa.has(x) {
                 continue;
             }
-            let base = alloc::format!("{}.lcssa", f.inst(i).name.as_deref().unwrap_or(""));
-            let name = f.unique_name(&base, &mut names);
+            let phi_name = e.name(&alloc::format!("{name}.lcssa"));
             let preds: Vec<BlockId> = dt.preds(x).iter().rev().copied().collect();
-            let ty = f.inst(i).ty.clone();
-            let phi = f.new_inst(Inst { op: Op::Phi { blocks: preds.clone(), fmf: Default::default() }, ty, args: vec![Value::Inst(i); preds.len()], name: Some(name) });
-            f.block_mut(x).insts.insert(0, phi);
-            added.push((x, phi));
+            let phi = e.insert(x, 0, Inst { op: Op::Phi { blocks: preds.clone(), fmf: Default::default() }, ty: ty.clone(), args: vec![Value::Inst(i); preds.len()], name: phi_name });
+            // from a block outside the loop: the value there, as the other uses
+            for (n, p) in preds.iter().enumerate() {
+                if !l.contains(*p) {
+                    uses.push((phi, n));
+                }
+            }
+            added.push(phi);
+            ssa.add(x, Value::Inst(phi));
         }
-        // a use in an exit (or a block it dominates) takes the exit's phi
-        let mut used = vec![false; added.len()];
-        for (u, n) in outside {
-            let at_now = f.walk().find(|&(_, x)| x == u).map(|(b, _)| b);
-            let Some(ub) = at_now else { continue };
-            let use_block = match &f.inst(u).op {
+        for (u, n) in uses {
+            let Some(ub) = e.block_of(u) else { continue };
+            let use_block = match &e.f.inst(u).op {
                 Op::Phi { blocks, .. } => blocks[n],
                 _ => ub,
             };
-            if let Some((p, &(_, phi))) = added.iter().enumerate().find(|(_, (x, _))| dt.dominates(*x, use_block)) {
-                if added.iter().any(|&(_, q)| q == u) {
-                    continue;
-                }
-                f.inst_mut(u).args[n] = Value::Inst(phi);
-                used[p] = true;
+            // in an exit: its first phi (the one made)
+            if exits.contains(&use_block)
+                && let Some(&front) = e.f.block(use_block).insts.first()
+                && e.f.is_phi(front)
+            {
+                e.f.inst_mut(u).args[n] = Value::Inst(front);
+                continue;
             }
+            if let [one] = added[..] {
+                e.f.inst_mut(u).args[n] = Value::Inst(one);
+                continue;
+            }
+            ssa.rewrite_use(&mut e, dt, u, n);
         }
-        for (p, &(x, phi)) in added.iter().enumerate() {
-            if used[p] {
-                changed = true;
-            } else {
-                f.remove(x, phi);
-            }
+        unused.extend(added.into_iter().filter(|&p| e.f.users(&Value::Inst(p)).is_empty()));
+        changed = true;
+    }
+    for p in unused {
+        if e.f.users(&Value::Inst(p)).is_empty() {
+            e.erase(p);
         }
     }
     changed

@@ -59,7 +59,7 @@ pub(super) struct Promoter<'a> {
 
 /// LLVM's `SSAUpdater` of one value: what each block has at its end; new `phi`s are named
 /// `name`.
-struct Ssa {
+pub(super) struct Ssa {
     ty: Type,
     name: String,
     avail: BTreeMap<BlockId, Value>,
@@ -83,19 +83,29 @@ impl Info {
 }
 
 /// What changes the function as values are promoted: each instruction's block, the names.
-struct Edit<'f> {
-    f: &'f mut Function,
+pub(super) struct Edit<'f> {
+    pub(super) f: &'f mut Function,
     at: Vec<Option<BlockId>>,
     names: alloc::collections::BTreeSet<String>,
 }
 
-impl Edit<'_> {
-    fn block_of(&self, i: InstId) -> Option<BlockId> {
+impl<'f> Edit<'f> {
+    /// The edit of `f`: each instruction's block, the names it has.
+    pub(super) fn new(f: &'f mut Function) -> Edit<'f> {
+        let names = f.names();
+        let mut at = vec![None; f.insts.len()];
+        for (b, i) in f.walk() {
+            at[i.0 as usize] = Some(b);
+        }
+        Edit { f, at, names }
+    }
+
+    pub(super) fn block_of(&self, i: InstId) -> Option<BlockId> {
         self.at.get(i.0 as usize).copied().flatten()
     }
 
     /// `inst` inserted in `b` at `pos`.
-    fn insert(&mut self, b: BlockId, pos: usize, inst: Inst) -> InstId {
+    pub(super) fn insert(&mut self, b: BlockId, pos: usize, inst: Inst) -> InstId {
         let i = self.f.new_inst(inst);
         self.f.block_mut(b).insts.insert(pos, i);
         self.at.resize(self.f.insts.len(), None);
@@ -103,14 +113,14 @@ impl Edit<'_> {
         i
     }
 
-    fn name(&mut self, base: &str) -> Option<String> {
+    pub(super) fn name(&mut self, base: &str) -> Option<String> {
         if base.is_empty() {
             return None;
         }
         Some(self.f.unique_name(base, &mut self.names))
     }
 
-    fn erase(&mut self, i: InstId) {
+    pub(super) fn erase(&mut self, i: InstId) {
         if let Some(b) = self.block_of(i) {
             self.f.remove(b, i);
             self.at[i.0 as usize] = None;
@@ -121,7 +131,7 @@ impl Edit<'_> {
     }
 
     /// A block's predecessors as LLVM lists them: its first `phi`'s, or the use list's.
-    fn preds(&self, dt: &DomTree, b: BlockId) -> Vec<BlockId> {
+    pub(super) fn preds(&self, dt: &DomTree, b: BlockId) -> Vec<BlockId> {
         if let Some(&first) = self.f.block(b).insts.first()
             && let Op::Phi { blocks, .. } = &self.f.inst(first).op
         {
@@ -138,6 +148,37 @@ impl Edit<'_> {
 }
 
 impl Ssa {
+    /// `Initialize`: of values of `ty`, new `phi`s named `name`.
+    pub(super) fn new(ty: Type, name: String) -> Ssa {
+        Ssa { ty, name, avail: BTreeMap::new() }
+    }
+
+    /// `AddAvailableValue`.
+    pub(super) fn add(&mut self, b: BlockId, v: Value) {
+        self.avail.insert(b, v);
+    }
+
+    /// `HasValueForBlock`.
+    pub(super) fn has(&self, b: BlockId) -> bool {
+        self.avail.contains_key(&b)
+    }
+
+    /// `RewriteUse`: operand `n` of `u` the value there (of a `phi`, at the end of the block
+    /// it comes from).
+    pub(super) fn rewrite_use(&mut self, e: &mut Edit<'_>, dt: &DomTree, u: InstId, n: usize) {
+        let v = match &e.f.inst(u).op {
+            Op::Phi { blocks, .. } => {
+                let b = blocks[n];
+                self.at_end(e, dt, b)
+            }
+            _ => {
+                let Some(b) = e.block_of(u) else { return };
+                self.in_middle(e, dt, b)
+            }
+        };
+        e.f.inst_mut(u).args[n] = v;
+    }
+
     fn poison(&self) -> Value {
         Value::Const(Constant::poison(self.ty.clone()))
     }

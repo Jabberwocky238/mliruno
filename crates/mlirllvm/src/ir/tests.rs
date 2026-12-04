@@ -91,3 +91,12 @@ fn undefined_names_are_errors() {
     assert!(parse("define void @f() {\n  ret i32 %x\n}\n").is_err());
     assert!(parse("define void @f() {\n  br label %nowhere\n}\n").is_err());
 }
+
+#[test]
+fn comdats_used_and_noop_bitcasts() {
+    // as `opt -S` writes it (but the module's header): the comdats of the functions then of the
+    // globals, an unused one gone; a constant bitcast to its own type, the constant
+    let src = "$unused = comdat any\n$g = comdat largest\n$f = comdat any\n\n@ti = external constant ptr\n@g = global i32 0, comdat\n@p = global ptr bitcast (ptr @ti to ptr)\n\ndefine linkonce_odr void @f() comdat {\n  ret void\n}\n\ndefine ptr @h() {\n  ret ptr bitcast (ptr @ti to ptr)\n}\n";
+    let opt = "$f = comdat any\n\n$g = comdat largest\n\n@ti = external constant ptr\n@g = global i32 0, comdat\n@p = global ptr @ti\n\ndefine linkonce_odr void @f() comdat {\n  ret void\n}\n\ndefine ptr @h() {\n  ret ptr @ti\n}\n";
+    assert_eq!(roundtrip(src), opt);
+}

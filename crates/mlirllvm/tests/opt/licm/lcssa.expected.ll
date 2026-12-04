@@ -83,3 +83,62 @@ done:                                             ; preds = %second
   %6 = add i32 %.lcssa1, %.lcssa
   ret i32 %6
 }
+
+define i32 @exits_joined(i32 %n, i1 %c) {
+entry:
+  br label %head
+
+head:                                             ; preds = %latch, %entry
+  %i = phi i32 [ 0, %entry ], [ %i.next, %latch ]
+  %i.next = add i32 %i, 1
+  br i1 %c, label %a, label %body
+
+body:                                             ; preds = %head
+  %d = icmp eq i32 %i.next, 7
+  br i1 %d, label %b, label %latch
+
+latch:                                            ; preds = %body
+  %e = icmp slt i32 %i.next, %n
+  br i1 %e, label %head, label %b
+
+a:                                                ; preds = %head
+  %i.next.lcssa = phi i32 [ %i.next, %head ]
+  br label %join
+
+b:                                                ; preds = %latch, %body
+  %i.next.lcssa1 = phi i32 [ %i.next, %latch ], [ %i.next, %body ]
+  br label %join
+
+join:                                             ; preds = %b, %a
+  %i.next2 = phi i32 [ %i.next.lcssa1, %b ], [ %i.next.lcssa, %a ]
+  %u = mul i32 %i.next2, 3
+  ret i32 %u
+}
+
+declare i32 @g(i32)
+
+declare i32 @__gxx_personality_v0(...)
+
+define i32 @invoked(i32 %n) personality ptr @__gxx_personality_v0 {
+entry:
+  br label %head
+
+head:                                             ; preds = %cont, %entry
+  %i = phi i32 [ 0, %entry ], [ %v, %cont ]
+  %v = invoke i32 @g(i32 %i)
+          to label %cont unwind label %lpad
+
+cont:                                             ; preds = %head
+  %e = icmp slt i32 %v, %n
+  br i1 %e, label %head, label %out
+
+out:                                              ; preds = %cont
+  %v.lcssa = phi i32 [ %v, %cont ]
+  ret i32 %v.lcssa
+
+lpad:                                             ; preds = %head
+  %i.lcssa = phi i32 [ %i, %head ]
+  %lp = landingpad { ptr, i32 }
+          cleanup
+  ret i32 %i.lcssa
+}
