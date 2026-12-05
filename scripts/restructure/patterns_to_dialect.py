@@ -10,7 +10,10 @@ In SRC (a legacy file, `#[crate::patterns] impl <X>Canon { .. }` holding `#[rewr
 * each `#[rewrite(DIALECT::Op, ..)] fn` goes to the end of crates/mlirpass/src/dialects/DIALECT/
   <file>.rs, <file> the name of Op's file in mlirformat (crates/mlirformat/src/dialects/DIALECT);
 * everything else (what the patterns share, the folds, patterns rooted at another dialect's ops,
-  the impl's other fns) goes, in order, to crates/mlirpass/src/dialects/DIALECT/_canonicalize.rs;
+  the impl's other fns) goes, in order, to crates/mlirpass/src/dialects/DIALECT/_canonicalize.rs
+  (after what is there, when an earlier SRC of the dialect moved there);
+* `DIALECT_hand::X` (the old hand-written ops) counts as `DIALECT::X`, its file that of `X` or
+  of `XOp`;
 * SRC goes.
 
 Moves only: the port onto SSA<O> is a separate, hand-written change.
@@ -22,6 +25,7 @@ import subprocess
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
+MORE = "\n// ---- moved here as it was from another legacy file of the dialect, to port onto SSA<O> ----\n\n"
 HEADER = "\n// ---- canonicalization patterns: legacy code moved here as it was, to port onto SSA<O> ----\n\n"
 
 
@@ -57,7 +61,7 @@ def split(text: str, dialect: str):
                 break
             j += 1
         block = "\n".join(lines[i:j + 1]) + "\n"
-        if m.group(1) == dialect:
+        if m.group(1) in (dialect, dialect + "_hand"):
             by_op.setdefault(m.group(2), []).append(block)
         else:
             other.append(block)
@@ -74,9 +78,11 @@ def outputs(text: str, dialect: str, read):
     shared, by_op = split(text, dialect)
     files = op_files(dialect)
     d = f"crates/mlirpass/src/dialects/{dialect}"
-    out = {f"{d}/_canonicalize.rs": shared}
+    shared_path = f"{d}/_canonicalize.rs"
+    before = read(shared_path)
+    out = {shared_path: before.rstrip("\n") + "\n" + MORE + shared if before else shared}
     for op, blocks in by_op.items():
-        path = f"{d}/{files[op]}.rs"
+        path = f"{d}/{files.get(op) or files[op + 'Op']}.rs"
         out[path] = read(path) + HEADER + "\n".join(blocks)
     return out
 
