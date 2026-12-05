@@ -1150,7 +1150,16 @@ impl<'a, 'd, O: crate::Registry<'a>> Parser<'a, 'd, O> {
         let regions = self.regions.pop().unwrap_or_default();
         self.results = saved_results;
         self.written = saved_written;
-        let (op, mut state) = read?;
+        let (mut op, mut state) = read?;
+        // a property of a default the text leaves out holds it, whichever form read the op (MLIR's
+        // `populateDefaultAttrs`); not an optional one (`DefaultValuedOptionalAttr` stays unset)
+        if let Some(f) = O::format_of(op.name()) {
+            for field in f.fields.iter().filter(|g| matches!(g.role, Role::Prop { optional: false, .. })) {
+                if op.prop(field.name).is_none() && let Some(d) = field.default_attr() {
+                    op.set_prop(field.name, Some(d)).or_else(|e| self.err(e.to_string()))?;
+                }
+            }
+        }
         if state.loc.is_none() {
             state.loc = self.file_loc(start);
         }
