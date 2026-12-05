@@ -39,6 +39,10 @@ pub use shape_constraints::ConvertShapeConstraints;
 mod complex_to_rocdl_library_calls;
 #[cfg(all(feature = "dialect.complex", feature = "dialect.func", feature = "dialect.arith"))]
 pub use complex_to_rocdl_library_calls::ConvertComplexToRocdlLibraryCalls;
+#[cfg(all(feature = "dialect.acc", feature = "dialect.arith", feature = "dialect.scf"))]
+mod openacc_to_scf;
+#[cfg(all(feature = "dialect.acc", feature = "dialect.arith", feature = "dialect.scf"))]
+pub use openacc_to_scf::ConvertOpenAccToScf;
 #[cfg(all(feature = "dialect.vector", feature = "dialect.scf", feature = "dialect.memref", feature = "dialect.tensor", feature = "dialect.arith", feature = "dialect.affine"))]
 mod vector_to_scf;
 #[cfg(all(feature = "dialect.vector", feature = "dialect.scf", feature = "dialect.memref", feature = "dialect.tensor", feature = "dialect.arith", feature = "dialect.affine"))]
