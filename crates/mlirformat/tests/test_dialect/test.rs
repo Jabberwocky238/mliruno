@@ -9105,6 +9105,9 @@ pub struct WrappingRegionOp<'a> {
         WrappingRegionOp<'a>,
         super::test_ops::RegionIfOp<'a>,
     ],
+    interfaces = [
+        RegionBranchOpInterface(RegionIfOp)
+    ],
     directives = [
         CustomOptionalOperand = (
             super::plugin::optional_operand_parse,

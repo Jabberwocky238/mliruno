@@ -354,3 +354,33 @@ impl<'a> Parse<'a> for RegionIfOp<'a> {
         Ok((RegionIfOp::default(), state))
     }
 }
+
+/// `RegionIfOp`'s `RegionBranchOpInterface` (TestOpDefs.cpp): in, the then and else regions,
+/// which pass the op's operands; from them, the join region; from the join region, out. Each
+/// region runs at most once.
+impl<'a> mlirformat::RegionBranchOpInterface<'a> for RegionIfOp<'a> {
+    fn get_entry_successor_operands<O: Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, _: mlirformat::Succ) -> Vec<ValueId> {
+        ssa.operands(op).to_vec()
+    }
+
+    fn get_successor_regions<O: Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, point: mlirformat::Point) -> Vec<mlirformat::Succ> {
+        match point {
+            mlirformat::Point::Parent => vec![mlirformat::Succ::Region(0), mlirformat::Succ::Region(1)],
+            mlirformat::Point::Terminator(t) => {
+                let join = ssa.regions(op)[2];
+                if ssa.parent_block(t).and_then(|b| ssa.block_parent(b)) == Some(join) { vec![mlirformat::Succ::Parent] } else { vec![mlirformat::Succ::Region(2)] }
+            }
+        }
+    }
+
+    fn get_successor_inputs<O: Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, successor: mlirformat::Succ) -> Vec<ValueId> {
+        match successor {
+            mlirformat::Succ::Parent => ssa.results(op).to_vec(),
+            mlirformat::Succ::Region(k) => ssa.blocks(ssa.regions(op)[k]).first().map(|b| ssa.args(*b).to_vec()).unwrap_or_default(),
+        }
+    }
+
+    fn get_region_invocation_bounds<O: Registry<'a>>(&self, _: &SSA<'a, O>, _: OpId, _: &[Option<Attribute<'a>>]) -> Vec<mlirformat::InvocationBounds> {
+        vec![mlirformat::InvocationBounds { lower: 0, upper: Some(1) }; 3]
+    }
+}

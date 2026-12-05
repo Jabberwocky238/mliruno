@@ -8,6 +8,8 @@
 //! migrated, an argument not understood). `FILTER=<part of a name>` runs some; `SHOW=1` prints each
 //! mismatch's first differing line and each error.
 
+mod test_dialect;
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -17,7 +19,7 @@ use mlirformat::mlir;
 use mlirpass::{NoVerify, PassManager, UpstreamPasses};
 use moremath::ThreadSingle;
 
-/// Every upstream dialect: what mlir-opt knows
+/// Every upstream dialect and `test` (P4-4): what mlir-opt knows
 #[mlir::registry]
 enum Upstream<'a> {
     Builtin(mlirformat::builtin::BuiltinDialect<'a>),
@@ -67,6 +69,7 @@ enum Upstream<'a> {
     X86(mlirformat::x86::X86Dialect<'a>),
     Xegpu(mlirformat::xegpu::XegpuDialect<'a>),
     Xevm(mlirformat::xevm::XevmDialect<'a>),
+    Test(test_dialect::TestDialect<'a>),
 }
 
 type Pm<'a> = PassManager<'a, Upstream<'a>, ThreadSingle, UpstreamPasses, NoVerify>;
