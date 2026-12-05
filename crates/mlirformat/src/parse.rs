@@ -204,7 +204,8 @@ pub fn parse<'a, O: crate::Registry<'a>>(src: &'a str) -> R<(SSA<'a, O>, Vec<(St
     if p.pos != src.len() {
         return p.err("unexpected trailing input").map_err(|e| e.placed(src));
     }
-    let aliases = core::mem::take(&mut p.aliases);
+    // by their names as the text writes them (`#map`), as the printer expands them
+    let aliases = core::mem::take(&mut p.aliases).into_iter().map(|(n, v)| (alloc::format!("#{n}"), v)).collect();
     Ok((p.into_ssa().map_err(|e| e.placed(src))?, aliases))
 }
 
