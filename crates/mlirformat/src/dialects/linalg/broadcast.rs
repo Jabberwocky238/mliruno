@@ -76,7 +76,6 @@ impl<'a> crate::Print<'a> for Broadcast<'a> {
     }
 }
 
-#[cfg(any())] // phase 4 2c: gated
 impl<'a> Parse<'a> for Broadcast<'a> {
     fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let (Some((ins, ins_ty)), Some((outs, outs_ty))) =
@@ -92,9 +91,9 @@ impl<'a> Parse<'a> for Broadcast<'a> {
             };
         let dimensions = Dst::parse_dense(p, "dimensions")?;
         let attrs = p.opt_dict()?;
-        let region =
+        let Some(region) =
             RegionBuilder::new(p, &[], &[],
-                    &[input_ty.clone(), init_ty.clone()]).identity();
+                    &[input_ty.clone(), init_ty.clone()]).identity() else { return p.err("the body") };
         let (__input, __init, __dimensions, __region, __input_ty, __init_ty, __result, __attrs, __loc,) = (input.clone(), init.clone(), dimensions, region, input_ty.clone(), init_ty.clone(), Dst::results(&outs_ty), attrs, p.opt_loc()?,);
         let op = Broadcast { dimensions: __dimensions, ..Default::default() };
         let state = Broadcast::state(BroadcastParts { input: __input, init: __init, region: __region, input_ty: __input_ty, init_ty: __init_ty, result: __result }.typed(p), __attrs, __loc);
@@ -199,9 +198,3 @@ mod tests {
     }
 }
 
-// phase 4 2c: gated placeholder
-impl<'a> crate::Parse<'a> for Broadcast<'a> {
-    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
-        p.err("`Broadcast`: its custom form is not read yet (phase 4 2c)")
-    }
-}
