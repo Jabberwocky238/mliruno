@@ -2274,6 +2274,11 @@ mod tests {
     }
 
     #[test]
+    fn alloca_copied_from_constant_byval() {
+        check("instcombine", include_str!("../../tests/opt/instcombine/byvalcopy.ll"), include_str!("../../tests/opt/instcombine/byvalcopy.expected.ll"));
+    }
+
+    #[test]
     fn folds() {
         check(
             "instcombine",
