@@ -23,7 +23,7 @@ pub use transforms::GpuDecomposeMemrefs;
 pub use transforms::GpuLaunchSinkIndexComputations;
 #[cfg(feature = "dialect.arith")]
 pub use transforms::GpuKernelOutlining;
-pub use transforms::{NvvmAttachTarget, XevmAttachTarget};
+pub use transforms::{NvvmAttachTarget, SpirvAttachTarget, XevmAttachTarget};
 #[cfg(all(feature = "dialect.memref", feature = "dialect.scf", feature = "dialect.vector"))]
 pub use transforms::GpuEliminateBarriers;
 

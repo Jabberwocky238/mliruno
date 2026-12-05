@@ -79,7 +79,7 @@ pub use dialects::GpuLaunchSinkIndexComputations;
 #[cfg(all(feature = "dialect.gpu", feature = "dialect.arith"))]
 pub use dialects::GpuKernelOutlining;
 #[cfg(feature = "dialect.gpu")]
-pub use dialects::{NvvmAttachTarget, XevmAttachTarget};
+pub use dialects::{NvvmAttachTarget, SpirvAttachTarget, XevmAttachTarget};
 #[cfg(all(feature = "dialect.gpu", feature = "dialect.memref", feature = "dialect.scf", feature = "dialect.vector"))]
 pub use dialects::GpuEliminateBarriers;
 #[cfg(all(feature = "dialect.math", feature = "dialect.func", feature = "dialect.arith", feature = "dialect.vector"))]

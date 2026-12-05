@@ -1,6 +1,7 @@
-//! `nvvm-attach-target` and `xevm-attach-target` (upstream `GpuNVVMAttachTarget`,
-//! `GpuXeVMAttachTarget`): an `#nvvm.target` / `#xevm.target` of the options added to the
-//! `targets` of each `gpu.module` directly in the op's regions whose name matches option `module`
+//! `nvvm-attach-target`, `xevm-attach-target` and `spirv-attach-target` (upstream
+//! `GpuNVVMAttachTarget`, `GpuXeVMAttachTarget`, `GpuSPIRVAttachTarget`): an `#nvvm.target` /
+//! `#xevm.target` / `#spirv.target_env` of the options added to the `targets` of each
+//! `gpu.module` directly in the op's regions whose name matches option `module`
 
 use alloc::format;
 use alloc::string::String;
@@ -189,6 +190,49 @@ fn xevm_target(options: &Options<'_>) -> Result<Attribute<'static>, Error> {
     Ok(Attribute::dialect("xevm.target", &body))
 }
 
+/// upstream's `TargetEnvAttr::kUnknownDeviceID`
+const UNKNOWN_DEVICE_ID: u32 = 0x7FFF_FFFF;
+
+/// The `#spirv.target_env` of the options; each must be a case of its SPIR-V enum
+fn spirv_target(options: &Options<'_>) -> Result<Attribute<'static>, Error> {
+    use mlirformat::spirv::enum_value;
+    let invalid = |what: &str, v: &str| Error(format!("spirv-attach-target: invalid {what} '{v}'"));
+    let ver = options.get("ver").unwrap_or("v1.0");
+    let api = options.get("client_api").unwrap_or("Unknown");
+    let vendor = options.get("vendor").unwrap_or("Unknown");
+    let device_type = options.get("device_type").unwrap_or("Unknown");
+    for (class, v) in [("Version", ver), ("ClientAPI", api), ("Vendor", vendor), ("DeviceType", device_type)] {
+        if enum_value(class, v).is_none() {
+            return Err(invalid(class, v));
+        }
+    }
+    let device_id: u32 = options.value("device_id", UNKNOWN_DEVICE_ID)?;
+    let caps = options.list("caps");
+    let exts = options.list("exts");
+    for c in &caps {
+        if enum_value("Capability", c).is_none() {
+            return Err(invalid("Capability", c));
+        }
+    }
+    for e in &exts {
+        if enum_value("Extension", e).is_none() {
+            return Err(invalid("Extension", e));
+        }
+    }
+    let mut body = format!("<#spirv.vce<{ver}, [{}], [{}]>", caps.join(", "), exts.join(", "));
+    if api != "Unknown" {
+        body += &format!(", api={api}");
+    }
+    if vendor != "Unknown" {
+        body += &format!(", {vendor}:{device_type}");
+        if device_id != UNKNOWN_DEVICE_ID {
+            body += &format!(":{device_id}");
+        }
+    }
+    body += ", #spirv.resource_limits<>>";
+    Ok(Attribute::dialect("spirv.target_env", &body))
+}
+
 /// `target` added to the targets of the matching `gpu.module`s directly in `op`'s regions
 fn attach<'a, O: mlirformat::Registry<'a> + Contains<gpu::GPUModuleOp<'a>>>(ssa: &mut SSA<'a, O>, op: OpId, pattern: &str, target: &Attribute<'static>) {
     let matcher = Pattern(pattern.as_bytes());
@@ -235,6 +279,20 @@ impl<'a, O: mlirformat::Registry<'a> + Contains<gpu::GPUModuleOp<'a>>, X: Execut
 
     fn run(ssa: &mut SSA<'a, O>, op: OpId, options: &Options<'_>, _: &X) -> Result<(), Error> {
         let target = xevm_target(options)?;
+        attach(ssa, op, options.get("module").unwrap_or(""), &target);
+        Ok(())
+    }
+}
+
+/// `spirv-attach-target`, on any op
+pub struct SpirvAttachTarget;
+
+impl<'a, O: mlirformat::Registry<'a> + Contains<gpu::GPUModuleOp<'a>>, X: Executor + Sync> Pass<'a, O, X> for SpirvAttachTarget {
+    const NAME: &'static str = "spirv-attach-target";
+    const OPTIONS: &'static [&'static str] = &["module", "ver", "caps", "exts", "client_api", "vendor", "device_type", "device_id"];
+
+    fn run(ssa: &mut SSA<'a, O>, op: OpId, options: &Options<'_>, _: &X) -> Result<(), Error> {
+        let target = spirv_target(options)?;
         attach(ssa, op, options.get("module").unwrap_or(""), &target);
         Ok(())
     }
