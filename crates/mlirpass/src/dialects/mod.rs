@@ -4,6 +4,8 @@
 #[cfg(any(feature = "dialect.memref", feature = "dialect.tensor"))]
 mod _reshape;
 #[cfg(any(feature = "dialect.memref", feature = "dialect.tensor"))]
+pub(crate) use _reshape::Reshape;
+#[cfg(any(feature = "dialect.memref", feature = "dialect.tensor"))]
 mod _slice;
 #[cfg(any(feature = "dialect.memref", feature = "dialect.tensor"))]
 pub(crate) use _slice::{const_index, ofr_dropped, ofr_parts, ofr_split, ofr_subview_type, subview, value_of, SliceRegistry};

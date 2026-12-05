@@ -63,3 +63,7 @@ pub use tosa_to_scf::TosaToScf;
 mod tosa_to_arith;
 #[cfg(all(feature = "dialect.tosa", feature = "dialect.arith"))]
 pub use tosa_to_arith::TosaToArith;
+#[cfg(all(feature = "dialect.tosa", feature = "dialect.tensor", feature = "dialect.arith"))]
+mod tosa_to_tensor;
+#[cfg(all(feature = "dialect.tosa", feature = "dialect.tensor", feature = "dialect.arith"))]
+pub use tosa_to_tensor::TosaToTensor;
