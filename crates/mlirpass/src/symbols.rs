@@ -20,9 +20,11 @@ fn prop<'a, O: mlirformat::Registry<'a>>(ssa: &SSA<'a, O>, op: OpId, name: &str)
     mlirformat::Registry::prop(ssa.op(op), name)
 }
 
-/// The name of symbol `op`, `None` for an op that is not a symbol
+/// The name of symbol `op`, `None` for an op that is not a symbol: its `sym_name` property, or
+/// the discardable attribute where mlirformat keeps it so (`gpu.func`'s)
 pub(crate) fn sym_name<'a, O: mlirformat::Registry<'a>>(ssa: &SSA<'a, O>, op: OpId) -> Option<String> {
-    prop(ssa, op, "sym_name").as_ref().and_then(mlirformat::str_of).map(String::from)
+    let attr = || ssa.attrs(op).iter().find(|a| &*a.name == "sym_name").and_then(|a| a.value.clone());
+    prop(ssa, op, "sym_name").or_else(attr).as_ref().and_then(mlirformat::str_of).map(String::from)
 }
 
 /// Whether `op` is a symbol

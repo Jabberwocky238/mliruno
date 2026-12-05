@@ -1,9 +1,7 @@
 mod gpu_eliminate_barriers;
-mod gpu_kernel_outlining;
 mod outlining;
 
 pub use gpu_eliminate_barriers::GpuEliminateBarriers;
-pub use gpu_kernel_outlining::{GpuKernelOutlining};
 
 mod nvvm_attach_target;
 mod xevm_attach_target;

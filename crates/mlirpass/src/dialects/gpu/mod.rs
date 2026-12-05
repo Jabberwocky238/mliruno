@@ -21,6 +21,8 @@ use _canonicalize::{GpuRegistry, SimplifyDimOfAllocOp};
 pub use transforms::GpuDecomposeMemrefs;
 #[cfg(feature = "dialect.memref")]
 pub use transforms::GpuLaunchSinkIndexComputations;
+#[cfg(feature = "dialect.arith")]
+pub use transforms::GpuKernelOutlining;
 
 impl<'a, O: GpuRegistry<'a>> DialectRewrites<'a, O> for mlirformat::gpu::GpuDialect<'a> {
     type Folds = (AllReduceOp<'a>, (SubgroupReduceOp<'a>, (SubgroupBroadcastOp<'a>, (MemcpyOp<'a>, (MemsetOp<'a>, ())))));

@@ -32,6 +32,8 @@ pub use dialects::SpirvCanonicalizeGl;
 pub use dialects::GpuDecomposeMemrefs;
 #[cfg(all(feature = "dialect.gpu", feature = "dialect.memref"))]
 pub use dialects::GpuLaunchSinkIndexComputations;
+#[cfg(all(feature = "dialect.gpu", feature = "dialect.arith"))]
+pub use dialects::GpuKernelOutlining;
 #[cfg(all(feature = "dialect.math", feature = "dialect.func", feature = "dialect.arith", feature = "dialect.vector"))]
 pub use conversion::ConvertMathToLibm;
 #[cfg(all(feature = "dialect.complex", feature = "dialect.func"))]

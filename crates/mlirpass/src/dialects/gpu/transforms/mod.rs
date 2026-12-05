@@ -11,3 +11,9 @@ mod launch_sink_index_computations;
 
 #[cfg(feature = "dialect.memref")]
 pub use launch_sink_index_computations::GpuLaunchSinkIndexComputations;
+
+#[cfg(feature = "dialect.arith")]
+mod kernel_outlining;
+
+#[cfg(feature = "dialect.arith")]
+pub use kernel_outlining::GpuKernelOutlining;
