@@ -14,7 +14,7 @@ autotests = false
 [dependencies]
 mlirformat = { version = "=0.13.6", default-features = false }
 mlirpass = { path = "crates/mlirpass", version = "0.16.0", default-features = false }
-mlirllvm = { version = "=0.2.0", default-features = false }
+mlirllvm = { version = "=0.3.0", default-features = false }
 # The command line's export (`translate`); a library user takes mlirtarget itself.
 mlirtarget = { path = "crates/mlirtarget", version = "0.1.0", default-features = false, optional = true }
 moremath = { version = "=0.2.3", default-features = false, optional = true }
