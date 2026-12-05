@@ -1,13 +1,17 @@
-//! mlirpass's side of MLIR 23.1.5's `omp` dialect: which of its ops fold, the canonicalization
-//! patterns of its ops, how it makes constants. None is ported yet (the old code waits in
-//! `src/legacy/`).
+//! mlirpass's side of MLIR 23.1.5's `omp` dialect: the canonicalization pattern of
+//! `omp.atomic.update`; none of its ops folds
 
-use mlircontext::Registry;
+use mlirformat::omp;
 
-use crate::rewrite::{DialectRewrites, NoConstants};
+use crate::rewrite::{Canonicalize, DialectRewrites, NoConstants};
 
-impl<'a, O: Registry> DialectRewrites<'a, O> for mlirformat::omp::OmpDialect<'a> {
+mod _canonicalize;
+mod atomic_update;
+
+use _canonicalize::OmpRegistry;
+
+impl<'a, O: OmpRegistry<'a>> DialectRewrites<'a, O> for mlirformat::omp::OmpDialect<'a> {
     type Folds = ();
-    type Canonicalizations = ();
+    type Canonicalizations = <omp::AtomicUpdateOp<'a> as Canonicalize<'a, O>>::Patterns;
     type Constants = NoConstants;
 }

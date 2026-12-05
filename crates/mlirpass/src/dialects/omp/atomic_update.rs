@@ -1,20 +1,44 @@
+//! `omp.atomic.update`: its canonicalization pattern (upstream `AtomicUpdateOp::canonicalize`)
 
-// ---- canonicalization patterns: legacy code moved here as it was, to port onto SSA<O> ----
+use alloc::vec::Vec;
+use mlircontext::{Contains, OpId};
+use mlirformat::omp;
 
-    #[rewrite(omp::AtomicUpdateOp, name = "OmpAtomicUpdate")]
-    fn atomic_update<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, u: omp::AtomicUpdateOp<'a>) -> bool {
-        let b = &*rw.body;
-        let Some(&block) = b[op].regions().first().and_then(|r| b[*r].blocks.first()) else { return false };
+use super::_canonicalize::OmpRegistry;
+use crate::rewrite::{Canonicalize, Pattern, Rewriter};
+
+impl<'a, O: OmpRegistry<'a>> Canonicalize<'a, O> for omp::AtomicUpdateOp<'a> {
+    type Patterns = (OmpAtomicUpdate, ());
+}
+
+/// An update whose region yields its argument goes; one that yields a value from outside is a
+/// write of that value
+pub struct OmpAtomicUpdate;
+
+impl<'a, O: OmpRegistry<'a>> Pattern<'a, O> for OmpAtomicUpdate {
+    const NAME: &'static str = "OmpAtomicUpdate";
+
+    fn matches(op: &O) -> bool {
+        Contains::<omp::AtomicUpdateOp<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let b = rw.ssa();
+        let Some(&block) = b.regions(op).first().and_then(|r| b.blocks(*r).first()) else { return false };
         let Some(first) = b.first_op(block) else { return false };
-        if !b[first].is::<omp::YieldOp>() {
+        if !b.is::<omp::YieldOp<'a>>(first) {
             return false;
         }
-        let (Some(&yielded), Some(&arg)) = (b[first].operands().first(), b[block].args.first()) else { return false };
+        let (Some(&yielded), Some(&arg)) = (b.operands(first).first(), b.args(block).first()) else { return false };
         if yielded == arg {
             rw.erase_op(op);
             return true;
         }
-        let yt = b[yielded].ty.clone();
-        rw.replace_by(op, omp::AtomicWriteOp { x: u.x, expr: yielded, hint: u.hint, memory_order: u.memory_order, x_ty: u.x_ty, expr_ty: yt, ..Default::default() });
+        let Some(u) = b.get::<omp::AtomicUpdateOp<'a>>(op) else { return false };
+        let write = omp::AtomicWriteOp { hint: u.hint.clone(), memory_order: u.memory_order.clone() };
+        let x = b.operand(op, 0);
+        let parts = omp::AtomicWriteOpParts { x, expr: yielded, x_ty: b.value_type(x).clone(), expr_ty: b.value_type(yielded).clone() };
+        rw.replace_with(op, write, omp::AtomicWriteOp::state(parts, Vec::new(), None));
         true
     }
+}
