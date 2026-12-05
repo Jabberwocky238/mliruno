@@ -16,8 +16,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use common::Fixtures;
-use mlirformat::{Ir, Item, MlirOpt, OpSpec, Operation, Role};
+use common::{Fixtures, Upstream};
+use mlircontext::{OpId, Part, SSA};
+use mlirformat::{FormatSpec as OpSpec, Registry, Role};
 
 /// The `.rs` files of `src/dialects/<d>/` that declare an op
 fn op_files() -> Vec<PathBuf> {
@@ -113,37 +114,35 @@ fn checklist(spec: &OpSpec) -> BTreeSet<(String, &'static str)> {
     items
 }
 
-/// What `op` (of `spec`) shows of the checklist
-fn ticks(opt: &MlirOpt, spec: &OpSpec, op: &Operation<'_>, out: &mut BTreeSet<(String, &'static str)>) {
-    let Ok(typed) = opt.build(op.clone()) else { return };
-    let parts = typed.parts();
+/// What `op` (of `spec`) shows of the checklist: its groups' sizes and its properties, off the SSA
+fn ticks<'a>(ssa: &SSA<'a, Upstream<'a>>, spec: &OpSpec, op: OpId, out: &mut BTreeSet<(String, &'static str)>) {
     let (mut operand, mut region, mut successor) = (0, 0, 0);
-    let len = |n: usize| if n == 0 { "empty" } else { "not empty" };
+    let len = |n: Option<&u32>| if n.copied().unwrap_or(0) == 0 { "empty" } else { "not empty" };
     for f in spec.fields {
         match f.role {
             Role::Operand { .. } => {
                 if f.variadic {
-                    out.insert((f.name.to_string(), len(parts.operands.get(operand).map_or(0, |g| g.len()))));
+                    out.insert((f.name.to_string(), len(ssa.group_sizes(op, Part::Operands).get(operand))));
                 }
                 operand += 1;
             }
             Role::Region => {
                 if f.variadic {
-                    out.insert((f.name.to_string(), len(parts.regions.get(region).map_or(0, |g| g.len()))));
+                    out.insert((f.name.to_string(), len(ssa.group_sizes(op, Part::Regions).get(region))));
                 }
                 region += 1;
             }
             Role::Successor => {
                 if f.variadic {
-                    out.insert((f.name.to_string(), len(parts.successors.get(successor).map_or(0, |g| g.len()))));
+                    out.insert((f.name.to_string(), len(ssa.group_sizes(op, Part::Successors).get(successor))));
                 }
                 successor += 1;
             }
             Role::Type { result: Some(i), .. } if f.variadic => {
-                out.insert((f.name.to_string(), len(parts.results.get(i).map_or(0, |g| g.len()))));
+                out.insert((f.name.to_string(), len(ssa.group_sizes(op, Part::Results).get(i))));
             }
             Role::Prop { unit, .. } => {
-                let set = match typed.attr(f.name) {
+                let set = match ssa.op(op).prop(f.name) {
                     None => false,
                     Some(a) if unit => a != mlircontext::Attribute::Bool(false),
                     Some(_) => true,
@@ -155,32 +154,35 @@ fn ticks(opt: &MlirOpt, spec: &OpSpec, op: &Operation<'_>, out: &mut BTreeSet<(S
     }
 }
 
-fn walk<'x, 'a>(ir: &'x Ir<'a>, ops: &'x [Operation<'a>], f: &mut impl FnMut(&'x Operation<'a>)) {
-    for op in ops {
-        f(op);
-        op.regions.iter().flat_map(|r| ir.blocks(*r)).for_each(|b| walk(ir, &ir.node(*b).ops, f));
+/// Every op of `ssa`, depth first
+fn walk<'a>(ssa: &SSA<'a, Upstream<'a>>, mut f: impl FnMut(OpId)) {
+    let mut blocks = vec![ssa.top()];
+    while let Some(b) = blocks.pop() {
+        for op in ssa.block_ops(b) {
+            f(op);
+            for r in ssa.regions(op) {
+                blocks.extend(ssa.blocks(*r).iter().rev());
+            }
+        }
     }
 }
 
 /// The checklist items of the op file `path` its accept cases miss
-fn misses(opt: &MlirOpt, path: &Path) -> Option<(String, Vec<String>)> {
+fn misses(path: &Path) -> Option<(String, Vec<String>)> {
     let src = fs::read_to_string(path).unwrap();
     let name = op_name(&src)?;
-    let spec = opt.spec(name)?;
+    let spec = <Upstream<'_> as Registry<'_>>::format_of(name)?;
     let want = checklist(spec);
     let mut got = BTreeSet::new();
     let mut unread = Vec::new();
     // a `reject_verify` case reads (and does not verify): what it shows the verifier refuses
     for (case, input) in inputs(&src, "accept").into_iter().chain(inputs(&src, "reject_verify")) {
-        match opt.parse(&input, &moremath::ThreadSingle) {
-            Ok(m) => {
-                let tops: Vec<Operation<'_>> = m.items.iter().filter_map(|i| if let Item::Op(o) = i { Some(o.clone()) } else { None }).collect();
-                walk(&m.ir, &tops, &mut |op| {
-                    if op.name == name {
-                        ticks(opt, spec, op, &mut got);
-                    }
-                });
-            }
+        match mlirformat::parse::<Upstream<'_>>(&input) {
+            Ok((ssa, _)) => walk(&ssa, |op| {
+                if ssa.name(op) == name {
+                    ticks(&ssa, spec, op, &mut got);
+                }
+            }),
             Err(_) => unread.push(format!("case `{case}` does not read")),
         }
     }
@@ -191,11 +193,10 @@ fn misses(opt: &MlirOpt, path: &Path) -> Option<(String, Vec<String>)> {
 
 #[test]
 fn each_op_covers_its_declaration() {
-    let opt = MlirOpt::upstream();
     let mut missed: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut ops = 0;
     for path in op_files() {
-        if let Some((name, m)) = misses(&opt, &path) {
+        if let Some((name, m)) = misses(&path) {
             ops += 1;
             if !m.is_empty() {
                 missed.insert(name, m);
