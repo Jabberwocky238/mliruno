@@ -9,8 +9,8 @@ In SRC (a legacy file, `#[crate::patterns] impl <X>Canon { .. }` holding `#[rewr
 
 * each `#[rewrite(DIALECT::Op, ..)] fn` goes to the end of crates/mlirpass/src/dialects/DIALECT/
   <file>.rs, <file> the name of Op's file in mlirformat (crates/mlirformat/src/dialects/DIALECT);
-* everything else (what the patterns share, the folds, patterns rooted at another dialect's ops)
-  goes, in order, to crates/mlirpass/src/dialects/DIALECT/_canonicalize.rs;
+* everything else (what the patterns share, the folds, patterns rooted at another dialect's ops,
+  the impl's other fns) goes, in order, to crates/mlirpass/src/dialects/DIALECT/_canonicalize.rs;
 * SRC goes.
 
 Moves only: the port onto SSA<O> is a separate, hand-written change.
@@ -38,12 +38,16 @@ def split(text: str, dialect: str):
     end = text.index("\n}\n", start.end())
     body = text[start.end():end + 1]
     lines = body.split("\n")
-    by_op, other, i = {}, [], 0
+    by_op, other, rest, i = {}, [], [], 0
     while i < len(lines):
         m = re.match(r"\s*#\[rewrite\((\w+)::(\w+)", lines[i])
         if not m:
+            rest.append(lines[i])
             i += 1
             continue
+        if "".join(rest).strip():
+            other.append("\n".join(rest).strip("\n") + "\n")
+        rest = []
         j, depth, opened = i, 0, False
         while True:
             depth += lines[j].count("{") - lines[j].count("}")
@@ -58,6 +62,8 @@ def split(text: str, dialect: str):
         else:
             other.append(block)
         i = j + 1
+    if "".join(rest).strip():
+        other.append("\n".join(rest).strip("\n") + "\n")
     shared = text[:start.start()] + text[end + 3:]
     if other:
         shared = shared.rstrip("\n") + "\n" + HEADER + "\n".join(other)
