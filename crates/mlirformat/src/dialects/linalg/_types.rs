@@ -39,58 +39,45 @@ pub enum Ty<'s> {
 
 pub(super) type Typed<'a> = (ValueId, Type<'a>);
 
-#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-pub(super) struct RegionBuilder<'o, 'a> {
-    pub(super) opt: &'o crate::MlirOpt,
-    pub(super) ir: &'o mut crate::Ir<'a>,
-    pub(super) seg: u32,
-    pub(super) attrs: &'o [NamedAttr<'a>],
-    pub(super) fns: &'o [(&'o str, &'o str)],
-    pub(super) args: Vec<Typed<'a>>,
-    pub(super) ops: Vec<Operation<'a>>,
+/// A body a named op's custom form leaves out, built on the SSA as MLIR's `RegionBuilder` does:
+/// each op made as its generic form is read
+pub(super) struct RegionBuilder<'p, 'a, 'd, O: crate::Registry<'a>> {
+    p: &'p mut Parser<'a, 'd, O>,
+    region: RegionId,
+    block: BlockId,
+    attrs: &'p [NamedAttr<'a>],
+    fns: &'p [(&'p str, &'p str)],
+    args: Vec<Typed<'a>>,
+    /// An op it could not make (the body then not made)
+    failed: bool,
 }
 
-#[cfg(any())] // phase 4 2c: gated
-impl<'o, 'a> RegionBuilder<'o, 'a> {
-    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-    pub(super) fn new<O: crate::Registry<'a>>(p: &'o mut Parser<'a, '_, O>, attrs: &'o [NamedAttr<'a>], fns: &'o [(&'o str, &'o str)], operands: &[Type<'a>]) -> Self {
-        let opt = p.opt();
-        let (ir, seg) = p.ir_mut();
+impl<'p, 'a, 'd, O: crate::Registry<'a>> RegionBuilder<'p, 'a, 'd, O> {
+    pub(super) fn new(p: &'p mut Parser<'a, 'd, O>, attrs: &'p [NamedAttr<'a>], fns: &'p [(&'p str, &'p str)], operands: &[Type<'a>]) -> Self {
         let elem = |t: &Type<'a>| match t {
             Type::Shaped(s) if matches!(s.kind, crate::ShapedKind::MemRef | crate::ShapedKind::Tensor) => (*s.elem).clone(),
             t => t.clone(),
         };
-        let args = operands.iter().enumerate().map(|(i, t)| (Self::named(ir, seg, alloc::format!("__a{i}")), elem(t))).collect();
-        RegionBuilder { opt, ir, seg, attrs, fns, args, ops: Vec::new() }
+        let types: Vec<Type<'a>> = operands.iter().map(elem).collect();
+        let (region, block, values) = p.built_region(&types);
+        let args = values.into_iter().zip(types).collect();
+        RegionBuilder { p, region, block, attrs, fns, args, failed: false }
     }
 
-    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-    /// A new value named `name`
-    pub(super) fn named(ir: &mut crate::Ir<'a>, seg: u32, name: String) -> ValueId {
-        let v = ir.value(seg);
-        let head = ir.names.head(seg, name);
-        ir.names.name(v, Some(crate::Name { head, index: None }));
-        v
-    }
 
-    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     pub(super) fn emit(&mut self, name: &str, operands: &[&Typed<'a>], result: Option<Type<'a>>, given: Vec<NamedAttr<'a>>) -> Typed<'a> {
-        let spec = self.opt.spec(name);
-        let (props, mut attributes): (Vec<_>, Vec<_>) = given.into_iter().partition(|a| spec.is_some_and(|s| s.is_inherent(&a.name)));
-        let mut all: Vec<NamedAttr<'a>> = self.opt.defaults(name).into_iter().filter(|d| !props.iter().any(|p| p.name == d.name)).collect();
-        all.extend(props);
-        all.sort_by(|x, y| x.name.cmp(&y.name));
-        attributes.sort_by(|x, y| x.name.cmp(&y.name));
-        let v = Self::named(self.ir, self.seg, alloc::format!("__v{}", self.ops.len()));
-        self.ops.push(Operation {
-            results: result.iter().map(|_| v).collect(),
-            name: Str::Owned(String::from(name)),
-            operands: operands.iter().map(|o| o.0).collect(),
-            properties: (!all.is_empty()).then_some(Attribute::Dict(all)),
-            attributes,
-            ty: crate::FunctionType { inputs: operands.iter().map(|o| o.1.clone()).collect(), results: result.iter().cloned().collect() },
-            ..Operation::default()
-        });
+        let values: Vec<ValueId> = operands.iter().map(|o| o.0).collect();
+        let types: Vec<Type<'a>> = operands.iter().map(|o| o.1.clone()).collect();
+        let results: Vec<Type<'a>> = result.iter().cloned().collect();
+        // (the inherent ones of `given` its properties, as the generic form reads a dictionary)
+        let made = self.p.build_generic(self.block, name, &values, &types, &results, Vec::new(), given);
+        let v = match made {
+            Ok(rs) => rs.first().copied().unwrap_or_default(),
+            Err(_) => {
+                self.failed = true;
+                ValueId::default()
+            }
+        };
         (v, result.unwrap_or(Type::NoneType))
     }
 
@@ -291,7 +278,7 @@ impl<'o, 'a> RegionBuilder<'o, 'a> {
             values.push(self.eval(y)?);
         }
         self.emit("linalg.yield", &values.iter().collect::<Vec<_>>(), None, Vec::new());
-        Some(self.finish())
+        self.finish()
     }
 }
 
@@ -372,15 +359,8 @@ impl<'a> Named<'a> {
 
     #[inline]
     pub fn region<O: crate::Registry<'a>>(&self, p: &mut Parser<'a, '_, O>, props: &[NamedAttr<'a>], fns: &[(&str, &str)], yields: &[Scalar<'_>]) -> Option<RegionId> {
-        // phase 4 2c: gated, the region builder still makes old Operations; until it builds on the
-        // SSA a named op's body is not made (its custom form is not read)
-        #[cfg(any())]
-        {
-            let types: Vec<Type<'a>> = self.inputs_ty.iter().chain(&self.outputs_ty).cloned().collect();
-            return RegionBuilder::new(p, props, fns, &types).region(yields);
-        }
-        let _ = (p, props, fns, yields);
-        None
+        let types: Vec<Type<'a>> = self.inputs_ty.iter().chain(&self.outputs_ty).cloned().collect();
+        RegionBuilder::new(p, props, fns, &types).region(yields)
     }
 }
 
@@ -418,16 +398,15 @@ impl Contraction {
     }
 }
 
-#[cfg(any())] // phase 4 2c: gated
-impl<'o, 'a> RegionBuilder<'o, 'a> {
+impl<'p, 'a, 'd, O: crate::Registry<'a>> RegionBuilder<'p, 'a, 'd, O> {
     #[inline]
-    pub(super) fn identity(mut self) -> RegionId {
+    pub(super) fn identity(mut self) -> Option<RegionId> {
         let first = self.args.first().cloned();
         self.emit("linalg.yield", &first.iter().collect::<Vec<_>>(), None, Vec::new());
         self.finish()
     }
 
-    pub(super) fn payload(mut self, name: &str, attrs: Vec<NamedAttr<'a>>, init_first: bool, map_init: bool) -> RegionId {
+    pub(super) fn payload(mut self, name: &str, attrs: Vec<NamedAttr<'a>>, init_first: bool, map_init: bool) -> Option<RegionId> {
         let n = self.args.len();
         let operands: Vec<Typed<'a>> = if init_first {
             let mut ops: Vec<Typed<'a>> = if map_init { self.args.last().cloned().into_iter().collect() } else { Vec::new() };
@@ -442,15 +421,10 @@ impl<'o, 'a> RegionBuilder<'o, 'a> {
         self.finish()
     }
 
-    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
+    /// The region built, where it could make every op
     #[inline]
-    pub(super) fn finish(self) -> RegionId {
-        let args = self.args.into_iter().map(|(value, ty)| crate::ir::BlockArg { value, ty, loc: None }).collect();
-        let r = self.ir.region(self.seg);
-        let b = self.ir.block(r, crate::BlockNode { args, ops: self.ops });
-        let head = self.ir.names.head(self.seg, "bb0");
-        self.ir.names.label_as(b, head);
-        r
+    pub(super) fn finish(self) -> Option<RegionId> {
+        (!self.failed).then_some(self.region)
     }
 }
 

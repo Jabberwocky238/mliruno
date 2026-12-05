@@ -1252,6 +1252,28 @@ impl<'a, 'd, O: crate::Registry<'a>> Parser<'a, 'd, O> {
 
     /// The type of `v`, a placeholder's set where it has none yet (a value used before its
     /// definition takes the type its use reads)
+    /// A region of one block of arguments of `types`, unnamed, for the op being read: a body its
+    /// custom form leaves out, built rather than read (with [`build_generic`](Self::build_generic));
+    /// the region, its block and the arguments
+    pub fn built_region(&mut self, types: &[Type<'a>]) -> (RegionId, BlockId, Vec<ValueId>) {
+        let r = self.empty_region();
+        let b = self.ssa.add_block(r);
+        let args = types.iter().map(|t| self.ssa.add_arg(b, t.clone(), None)).collect();
+        (r, b, args)
+    }
+
+    /// The op `name` made as its generic form `"name"(operands) <{props}> {attrs} : (types) ->
+    /// (results)` is read, at the end of block `b`; its results
+    #[allow(clippy::too_many_arguments)]
+    pub fn build_generic(&mut self, b: BlockId, name: &str, operands: &[ValueId], types: &[Type<'a>], results: &[Type<'a>], props: Vec<NamedAttr<'a>>, attrs: Vec<NamedAttr<'a>>) -> R<Vec<ValueId>> {
+        let properties = (!props.is_empty()).then_some(Attribute::Dict(props));
+        let ty = FunctionType { inputs: types.to_vec(), results: results.to_vec() };
+        let (op, state) = self.assemble_generic(name, operands.to_vec(), Vec::new(), properties, 0, attrs, ty, None)?;
+        let id = self.ssa.try_create_op(op, state).or_else(|e| self.err(e.to_string()))?;
+        self.ssa.insert(id, At::End(b));
+        Ok(self.ssa.results(id).to_vec())
+    }
+
     pub fn typed(&mut self, v: ValueId, ty: Type<'a>) {
         if self.ssa.def(v) == mlircontext::Def::Forward {
             self.ssa.set_value_type(v, ty);
@@ -1276,7 +1298,6 @@ impl<'a, 'd, O: crate::Registry<'a>> Parser<'a, 'd, O> {
         let Some(spec) = self.spec_of(name) else {
             return self.err(format!("unregistered op `{name}`"));
         };
-        let format = O::format_of(name).expect("a format of each op");
         self.expect("(")?;
         let operands = self.list(")", Self::value)?;
         let successors = self.opt_list("[", "]", Self::successor)?;
@@ -1295,6 +1316,18 @@ impl<'a, 'd, O: crate::Registry<'a>> Parser<'a, 'd, O> {
         self.expect(":")?;
         let ty = self.fn_ty()?;
         let loc = self.opt_loc()?;
+        self.assemble_generic(name, operands, successors, properties, regions.len(), attributes, ty, loc)
+    }
+
+    /// The op `name` of what its generic form gives: `operands` of the types of `ty`'s inputs and
+    /// results of its results, its `successors`, its properties `<..>` (where written), `regions`
+    /// regions, its discardable `attributes` and its `loc`
+    #[allow(clippy::too_many_arguments)]
+    fn assemble_generic(&mut self, name: &str, operands: Vec<ValueId>, successors: Vec<BlockId>, properties: Option<Attribute<'a>>, regions: usize, attributes: Vec<NamedAttr<'a>>, ty: FunctionType<'a>, loc: Option<Str<'a>>) -> R<(O, OperationState<'a>)> {
+        let Some(spec) = self.spec_of(name) else {
+            return self.err(format!("unregistered op `{name}`"));
+        };
+        let format = O::format_of(name).expect("a format of each op");
         let (props, attrs) = match crate::op::generic_props(format, properties, attributes, operands.is_empty()) {
             Ok(x) => x,
             Err(e) => return self.err(format!("'{name}' op {}", e.0)),
@@ -1313,7 +1346,7 @@ impl<'a, 'd, O: crate::Registry<'a>> Parser<'a, 'd, O> {
         let (Some(og), Some(rg), Some(sg)) = (group(spec.operands, operands.len(), sizes("operandSegmentSizes")), group(spec.results, ty.results.len(), sizes("resultSegmentSizes")), group(spec.successors, successors.len(), None)) else {
             return self.err(format!("'{name}' op: the operands, results or successors do not make its groups"));
         };
-        let Some(regs) = group(spec.regions, regions.len(), None) else {
+        let Some(regs) = group(spec.regions, regions, None) else {
             return self.err(format!("'{name}' op: requires {} regions", spec.regions.len()));
         };
         let take = |xs: &[ValueId], g: &[usize]| -> Vec<Vec<ValueId>> {
