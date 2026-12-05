@@ -87,22 +87,6 @@ impl Affine {
         }
     }
 
-    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-    pub(super) fn why(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
-        let typed = op.ty.inputs.len() == op.operands.len();
-        
-        Ok(())
-    }
+    
 }
 
-#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-impl DialectRules for Affine {
-    #[inline]
-    fn namespace(&self) -> &str {
-        "affine"
-    }
-
-    fn op(&self, v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), Invalid> {
-        Self::why(v, op).map_err(|why| Invalid::DialectOp { op: op.name.to_string(), why })
-    }
-}
