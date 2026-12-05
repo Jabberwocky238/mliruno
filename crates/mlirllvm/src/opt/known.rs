@@ -437,6 +437,9 @@ pub(super) fn known_elems(f: &Function, v: &Value, depth: u32, cx: Option<&Cx<'_
 }
 
 fn known_any(f: &Function, v: &Value, depth: u32, cx: Option<&Cx<'_>>) -> Known {
+    if fold::wide(&f.value_type(v)) {
+        return Known::unknown(1);
+    }
     let k = compute(f, v, depth, cx);
     match cx {
         // the conditions of branches are of scalars
@@ -1082,6 +1085,9 @@ pub(super) fn sign_bits_elems(f: &Function, v: &Value, depth: u32) -> u32 {
 
 fn sign_bits_any(f: &Function, v: &Value, depth: u32) -> u32 {
     let Some(w) = width(f, v) else { return 1 };
+    if w > 128 {
+        return 1;
+    }
     if depth >= MAX_DEPTH {
         return 1;
     }

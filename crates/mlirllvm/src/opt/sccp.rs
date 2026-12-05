@@ -925,6 +925,11 @@ impl<'s> Solver<'s> {
         let f = self.f;
         let inst = f.inst(i);
         let k = Key::I(i.0);
+        // integers of more than 128 bits: no constant, no range is known of them
+        if wide(f, inst) && !inst.op.is_terminator() {
+            self.mark_overdefined(k);
+            return;
+        }
         match &inst.op {
             Op::Phi { .. } => self.visit_phi(i),
             Op::Ret => self.visit_ret(i),
@@ -1669,6 +1674,9 @@ fn range_of(f: &Function, v: &Value, states: &[Lattice], inserted: &BTreeSet<Ins
 /// LLVM's `simplifyInstsInBlock` on one instruction.
 fn simplify_inst(f: &mut Function, uses: &mut Uses, b: BlockId, i: InstId, states: &mut [Lattice], inserted: &mut BTreeSet<InstId>) -> bool {
     let inst = f.inst(i).clone();
+    if wide(f, &inst) {
+        return false;
+    }
     // tryToReplaceWithConstant
     let lv = if inserted.contains(&i) { Lattice::Over } else { states[i.0 as usize].clone() };
     let konst = if is_struct(&inst.ty) || lv.is_overdefined() {
@@ -1700,6 +1708,13 @@ fn simplify_inst(f: &mut Function, uses: &mut Uses, b: BlockId, i: InstId, state
         return true;
     }
     false
+}
+
+/// Whether `inst` is of or on integers of more than 128 bits (or vectors of them), which are not
+/// all here.
+fn wide(f: &Function, inst: &Inst) -> bool {
+    let big = |t: &Type| t.scalar().int_bits().is_some_and(|w| w > 128);
+    big(&inst.ty) || inst.args.iter().any(|a| big(&f.value_type(a)))
 }
 
 fn nonneg(f: &Function, v: &Value, states: &[Lattice], inserted: &BTreeSet<InstId>) -> bool {
@@ -2005,6 +2020,20 @@ mod tests {
     #[test]
     fn branches() {
         check("sccp", include_str!("../../tests/opt/sccp/branches.ll"), include_str!("../../tests/opt/sccp/branches.expected.ll"));
+    }
+
+    /// Integers of more than 128 bits are not all here: neither SCCP nor InstCombine folds them or
+    /// knows anything of their bits (`-1 lshr 33` of an i133 is not 2^95 - 1, nor is a trunc of
+    /// one of 175 bits `nuw`).
+    #[test]
+    fn wide_integers_left_alone() {
+        let src = "define i100 @f(i133 %a) {\n  %b = or i133 -1, %a\n  %c = lshr i133 %b, 33\n  %d = trunc i133 %c to i100\n  ret i100 %d\n}\n\ndefine i167 @g(i167 %a) {\n  %b = zext i167 %a to i577\n  %c = shl i577 %b, 8\n  %d = trunc i577 %c to i167\n  ret i167 %d\n}\n";
+        for pass in ["sccp", "instcombine"] {
+            let mut m = crate::ir::parse(src).unwrap();
+            super::super::Passes::builtin().parse(pass).unwrap().run(&mut m, &moremath::ThreadSingle);
+            let out = alloc::string::ToString::to_string(&m);
+            assert!(!out.contains("39614081257132168796771975167") && !out.contains("trunc nuw") && !out.contains("trunc nsw"), "{pass}:\n{out}");
+        }
     }
 
     #[test]

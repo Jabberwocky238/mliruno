@@ -728,6 +728,10 @@ impl<'f> Combiner<'f> {
     // ---- the visits ----
 
     fn visit(&mut self, i: InstId) -> Act {
+        // nothing of integers of more than 128 bits, not all here
+        if fold::wide_inst(self.f, self.f.inst(i)) {
+            return Act::Nothing;
+        }
         match self.f.inst(i).op.clone() {
             Op::Bin(op, flags) => self.binary(i, op, flags),
             Op::ICmp(..) => self.icmp(i),

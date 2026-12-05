@@ -12,9 +12,22 @@ use crate::ir::{
     sign_extend, truncate,
 };
 
-/// An integer constant's width and bits (`zeroinitializer` of an integer too).
+/// Whether `t` is an integer of more than 128 bits, or a vector of them: whose bits are not all
+/// here, so that nothing is folded or known of them.
+pub(super) fn wide(t: &Type) -> bool {
+    t.scalar().int_bits().is_some_and(|w| w > 128)
+}
+
+/// Whether `inst` is of or on such integers ([`wide`]).
+pub(super) fn wide_inst(f: &crate::ir::Function, inst: &crate::ir::Inst) -> bool {
+    wide(&inst.ty) || inst.args.iter().any(|a| wide(&f.value_type(a)))
+}
+
+/// An integer constant's width and bits (`zeroinitializer` of an integer too); none of more than
+/// 128 bits (whose bits are not all here: nothing is folded of them).
 pub fn int(c: &Constant) -> Option<(u32, u128)> {
     match (&c.ty, &c.kind) {
+        (Type::Int(w), _) if *w > 128 => None,
         (Type::Int(w), ConstKind::Int(v)) => Some((*w, *v)),
         (Type::Int(w), ConstKind::Zero) => Some((*w, 0)),
         _ => None,

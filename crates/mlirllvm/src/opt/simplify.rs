@@ -34,6 +34,9 @@ pub struct Query<'q> {
 /// The value `i` is, if a simpler one (LLVM's `simplifyInstruction`).
 pub fn simplify(q: &Query<'_>, i: InstId) -> Option<Value> {
     let inst = q.f.inst(i);
+    if fold::wide_inst(q.f, inst) {
+        return None;
+    }
     let a = &inst.args;
     match &inst.op {
         Op::Bin(op, flags) => q.bin(*op, a[0].clone(), a[1].clone(), *flags, RECURSION),
@@ -200,6 +203,9 @@ impl Query<'_> {
 
     /// `a op b`, its operands those given (LLVM's `simplifyBinOp`).
     pub(super) fn bin(&self, op: BinOp, a: Value, b: Value, flags: Flags, depth: u32) -> Option<Value> {
+        if fold::wide(&self.f.value_type(&a)) {
+            return None;
+        }
         if let Some(v) = self.bin_own(op, a.clone(), b.clone(), flags, depth) {
             return Some(v);
         }
@@ -802,6 +808,9 @@ impl Query<'_> {
 
     /// LLVM's `simplifyICmpInst`, its first rules.
     fn icmp(&self, pred: IPred, l: Value, r: Value, depth: u32) -> Option<Value> {
+        if fold::wide(&self.f.value_type(&l)) {
+            return None;
+        }
         let (mut l, mut r, mut pred) = (l, r, pred);
         if let Some(cl) = konst(&l) {
             if let Some(cr) = konst(&r) {
