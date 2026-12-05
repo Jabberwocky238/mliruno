@@ -346,7 +346,7 @@ impl State<'_> {
 
     /// LLVM's `SplitCriticalEdge` of `pred` -> `succ`: a new block after `pred` that jumps to
     /// `succ`, named `<pred>.<succ>_crit_edge`.
-    fn split_edge(&mut self, f: &mut Function, pred: BlockId, succ: BlockId) -> Option<BlockId> {
+    pub(super) fn split_edge(&mut self, f: &mut Function, pred: BlockId, succ: BlockId) -> Option<BlockId> {
         let t = f.terminator(pred)?;
         if f.inst(t).op.successors().iter().filter(|&&s| s == succ).count() != 1 {
             return None;

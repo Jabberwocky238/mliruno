@@ -83,7 +83,7 @@ fn run(f: &mut Function, module: &Module, layout: &Layout) -> bool {
 fn iterate(f: &mut Function, module: &Module, layout: &Layout, pre: &mut bool) -> bool {
     let Some(entry) = f.entry() else { return false };
     let dt = DomTree::of(f);
-    let mut g = State { layout, captures: capture::Captures { module, dt: &dt }, dt: &dt, entry, uses: Uses::of(f), vn: Numbers { next: 1, values: BTreeMap::new(), exprs: BTreeMap::new(), list: Vec::new(), by_number: Vec::new(), phis: BTreeMap::new() }, leaders: BTreeMap::new(), translated: BTreeMap::new(), pre_numbers: Default::default(), cfg_changed: false };
+    let mut g = State { layout, captures: capture::Captures { module, dt: &dt }, dt: &dt, entry, uses: Uses::of(f), vn: Numbers { next: 1, values: BTreeMap::new(), exprs: BTreeMap::new(), list: Vec::new(), by_number: Vec::new(), phis: BTreeMap::new() }, leaders: BTreeMap::new(), translated: BTreeMap::new(), pre_numbers: Default::default(), cfg_changed: false, to_split: Vec::new() };
     let mut changed = false;
     for &b in dt.rpo() {
         changed |= g.block(f, b);
@@ -94,6 +94,10 @@ fn iterate(f: &mut Function, module: &Module, layout: &Layout, pre: &mut bool) -
     if !changed {
         while g.pre(f, module) {
             *pre = true;
+            // (edges split: the walk again, on the CFG as it is)
+            if g.cfg_changed {
+                return true;
+            }
         }
     }
     changed
@@ -187,6 +191,8 @@ struct State<'a> {
     pre_numbers: alloc::collections::BTreeSet<u32>,
     /// An edge was split ([`load_pre`]): the walk stops, the next one over the new CFG.
     cfg_changed: bool,
+    /// The critical edges scalar PRE would have split (`toSplit`): each predecessor and block.
+    to_split: Vec<(BlockId, BlockId)>,
 }
 
 /// What is available for a load (LLVM's `AvailableValue`): a value, or the bits of a stored

@@ -4,8 +4,8 @@
 //! the end of that one (`<name>.pre`) when its operands are, and the values joined by a `phi`
 //! (`<name>.pre-phi`) that replaces it; or only joined when every predecessor has it.
 //!
-//! Not (yet): splitting a critical edge to the predecessor lacking it (`splitCriticalEdges`;
-//! such an instruction stays), calls.
+//! A critical edge to the predecessor lacking it is split once the blocks are done
+//! (`splitCriticalEdges`), and the walk run again. Not (yet): calls.
 
 use alloc::collections::BTreeSet;
 use alloc::format;
@@ -56,7 +56,12 @@ impl State<'_> {
                 }
             }
         }
-        changed
+        // splitCriticalEdges: the last recorded first
+        let mut split = false;
+        while let Some((p, b)) = self.to_split.pop() {
+            split |= self.split_edge(f, p, b).is_some();
+        }
+        changed | split
     }
 
     /// LLVM's `performScalarPRE` of `i`, in `b`.
@@ -114,9 +119,15 @@ impl State<'_> {
             if !safe_to_speculate(f.inst(i)) && self.after_implicit_control_flow(f, module, b, i) {
                 return false;
             }
-            // not across an indirectbr; a critical edge: LLVM splits it and tries again
+            // not across an indirectbr; a critical edge: split once PRE is done, and tried again
             let Some(t) = f.terminator(p) else { return false };
-            if matches!(f.inst(t).op, Op::IndirectBr(_)) || f.inst(t).op.successors().len() > 1 {
+            if matches!(f.inst(t).op, Op::IndirectBr(_)) {
+                return false;
+            }
+            if f.inst(t).op.successors().len() > 1 {
+                if !self.to_split.contains(&(p, b)) {
+                    self.to_split.push((p, b));
+                }
                 return false;
             }
             let Some(n) = self.pre_insert(f, names, i, p, b) else { return false };
@@ -307,6 +318,11 @@ fn unique(f: &mut Function, names: &mut Option<BTreeSet<String>>, base: &str) ->
 #[cfg(test)]
 mod tests {
     use super::super::super::check;
+
+    #[test]
+    fn critical_edge() {
+        check("gvn", include_str!("../../../tests/opt/gvn/critedge.ll"), include_str!("../../../tests/opt/gvn/critedge.expected.ll"));
+    }
 
     #[test]
     fn scalar_pre() {
