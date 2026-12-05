@@ -124,6 +124,13 @@ impl<'a> crate::ConditionallySpeculatable<'a> for Fill<'a> {
     }
 }
 
+impl<'a> crate::MemoryEffectOpInterface<'a> for Fill<'a> {
+    /// `getGenericEffectsImpl` (LinalgOps.cpp): its memref init written (its payload reads only the value)
+    fn get_effects<O: crate::Registry<'a>>(&self, ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId) -> alloc::vec::Vec<crate::EffectInstance> {
+        crate::interfaces::structured_effects(ssa, op, &crate::DestinationStyleOpInterface::get_dps_inits_mutable(self, ssa, op).into_iter().map(|(_, i)| i).collect::<alloc::vec::Vec<_>>(), false)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::mlir::mlir_cases;

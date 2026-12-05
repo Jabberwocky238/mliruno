@@ -336,6 +336,7 @@ pub use r#yield::*;
     ],
     interfaces = [
         MemoryEffectOpInterface(
+            Fill,
             Broadcast,
             BatchReduceMatmul,
             Contract,
