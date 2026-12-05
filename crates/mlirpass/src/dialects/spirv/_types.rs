@@ -26,11 +26,14 @@ pub(crate) struct SpirvOptions {
     pub(crate) bool_bits: u32,
     /// Integers narrower than a byte packed into 32-bit ones
     pub(crate) sub_byte_packed: bool,
+    /// gpu-to-spirv's conversions of gpu's types too (`!gpu.mma_matrix` as a cooperative matrix,
+    /// `!gpu.named_barrier`)
+    pub(crate) gpu_types: bool,
 }
 
 impl SpirvOptions {
     /// upstream's defaults
-    pub(crate) const DEFAULT: SpirvOptions = SpirvOptions { emulate_lt32: true, emulate_unsupported_floats: true, index64: false, bool_bits: 8, sub_byte_packed: true };
+    pub(crate) const DEFAULT: SpirvOptions = SpirvOptions { emulate_lt32: true, emulate_unsupported_floats: true, index64: false, bool_bits: 8, sub_byte_packed: true, gpu_types: false };
 }
 
 /// The options of a conversion to SPIR-V, as a type for its patterns
@@ -54,6 +57,13 @@ impl<const LT32: bool, const FLOATS: bool> SpirvConfig for SpirvEmulation<LT32, 
 }
 
 /// upstream's defaults but `index`'s bits (`INDEX64`: 64, else 32) and a boolean's in a memref
+/// gpu-to-spirv's options: `index`'s bits (`INDEX64`: 64, else 32), gpu's types converted
+pub(crate) struct SpirvGpu<const INDEX64: bool>;
+
+impl<const INDEX64: bool> SpirvConfig for SpirvGpu<INDEX64> {
+    const OPTIONS: SpirvOptions = SpirvOptions { index64: INDEX64, gpu_types: true, ..SpirvOptions::DEFAULT };
+}
+
 pub(crate) struct SpirvMemref<const INDEX64: bool, const BOOL_BITS: u32>;
 
 impl<const INDEX64: bool, const BOOL_BITS: u32> SpirvConfig for SpirvMemref<INDEX64, BOOL_BITS> {
@@ -342,8 +352,25 @@ impl SpirvTypes {
             Type::Integer { width, .. } if *width < 8 => self.sub_byte(t),
             Type::Integer { .. } => None,
             Type::Index => Some(self.index()),
+            Type::Extended(e) if self.opts.gpu_types && e.name == "gpu.named_barrier" => Some(SpirvType::NamedBarrier.into()),
+            Type::Extended(e) if self.opts.gpu_types && e.name == "gpu.mma_matrix" => Self::mma_matrix(e.inner()?),
             t if TargetEnv::is_spirv_type(t) => Some(t.clone()),
             _ => None,
         }
+    }
+
+    /// upstream's `populateMMAToSPIRVCoopMatrixTypeConversion`: `<RxCxT, "AOp">` as a subgroup
+    /// cooperative matrix of use MatrixA (BOp: MatrixB, else MatrixAcc)
+    fn mma_matrix<'a>(body: &str) -> Option<Type<'a>> {
+        let (shape, operand) = body.rsplit_once(',')?;
+        let mut dims = shape.trim().splitn(3, 'x');
+        let (rows, cols, elem) = (dims.next()?.trim().parse().ok()?, dims.next()?.trim().parse().ok()?, dims.next()?.trim());
+        let elem = <Type<'_> as mlirformat::Read<'_>>::from_text(elem).ok().map(|t| mlircontext::IntoStatic::into_static(t))?;
+        let usage = match operand.trim().trim_matches('"') {
+            "AOp" => "MatrixA",
+            "BOp" => "MatrixB",
+            _ => "MatrixAcc",
+        };
+        Some(SpirvType::CoopMatrix { rows, cols, elem: alloc::boxed::Box::new(elem), scope: String::from("Subgroup"), usage: String::from(usage) }.into())
     }
 }

@@ -74,7 +74,7 @@ pub use promote_to_replicated_constants::SpirvPromoteToReplicatedConstants;
 
 pub(crate) use _target::TargetEnv;
 pub(crate) use map_memref_storage_class::map_memref_storage;
-pub(crate) use _types::{SpirvConfig, SpirvDefaults, SpirvEmulation, SpirvMemref, SpirvTypes};
+pub(crate) use _types::{SpirvConfig, SpirvDefaults, SpirvEmulation, SpirvGpu, SpirvMemref, SpirvTypes};
 use _canonicalize::{SpirvConstants, SpirvRegistry};
 
 impl<'a, O: SpirvRegistry<'a>> DialectRewrites<'a, O> for mlirformat::spirv::SpirvDialect<'a> {

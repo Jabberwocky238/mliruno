@@ -4,7 +4,8 @@
 //! full with scf's, arith's, memref's, func's and vector's patterns; kernel gpu.funcs as entry
 //! point spirv.funcs (their ABI attributes), launch configuration ops as builtin variables,
 //! returns, barriers, shuffles / rotates / broadcasts / ballots as group non-uniform ops, all /
-//! subgroup reductions as group ops, printf as a spec-constant string and spirv.CL.printf; on a kernel target the original gpu.funcs left as empty func.func kernels
+//! subgroup reductions as group ops, printf as a spec-constant string and spirv.CL.printf, WMMA
+//! matrices as KHR cooperative matrices (gpu's types converted: SpirvGpu); on a kernel target the original gpu.funcs left as empty func.func kernels
 
 use alloc::format;
 use alloc::string::String;
@@ -22,7 +23,7 @@ use super::memref_to_spirv::MemrefSpirvRegistry;
 use super::scf_to_spirv::ScfSpirvRegistry;
 use super::ub_to_spirv::UbSpirvRegistry;
 use super::vector_to_spirv::VectorSpirvRegistry;
-use crate::dialects::{map_memref_storage, SpirvConfig, SpirvDefaults, SpirvTypes, TargetEnv};
+use crate::dialects::{map_memref_storage, SpirvConfig, SpirvGpu, SpirvTypes, TargetEnv};
 use crate::pass::{Options, Pass};
 use crate::rewrite::{apply_type_conversion, BothPatterns, EveryOp, Except, InDialect, IsOp, Pattern, Rewriter, Selection};
 use crate::symbols::{is_symbol_table, sym_name};
@@ -31,14 +32,14 @@ use crate::symbols::{is_symbol_table, sym_name};
 pub(crate) trait GpuSpirvRegistry<'a>:
     mlirformat::Registry<'a> + mlirformat::Embed<spirv::SpirvDialect<'a>> + Contains<builtin::UnrealizedConversionCast<'a>> + Contains<func::FuncOp<'a>> + Contains<func::Return<'a>>
     + Contains<gpu::GPUModuleOp<'a>> + Contains<gpu::Func<'a>> + Contains<gpu::ReturnOp<'a>> + Contains<gpu::BarrierOp<'a>> + Contains<gpu::InitializeNamedBarrierOp<'a>> + Contains<gpu::ThreadIdOp<'a>> + Contains<gpu::BlockIdOp<'a>> + Contains<gpu::GridDimOp<'a>> + Contains<gpu::BlockDimOp<'a>> + Contains<gpu::GlobalIdOp<'a>> + Contains<gpu::SubgroupIdOp<'a>> + Contains<gpu::NumSubgroupsOp<'a>> + Contains<gpu::SubgroupSizeOp<'a>> + Contains<gpu::LaneIdOp<'a>>
-    + Contains<spirv::ModuleOp<'a>> + Contains<spirv::FuncOp<'a>> + Contains<spirv::ReturnOp<'a>> + Contains<spirv::ControlBarrierOp<'a>> + Contains<spirv::MemoryNamedBarrierOp<'a>> + Contains<spirv::NamedBarrierInitializeOp<'a>> + Contains<spirv::GlobalVariableOp<'a>> + Contains<spirv::AddressOfOp<'a>> + Contains<spirv::LoadOp<'a>> + Contains<spirv::CompositeExtractOp<'a>> + Contains<spirv::UConvertOp<'a>> + Contains<spirv::ConstantOp<'a>> + crate::rewrite::Rewrites<'a> + Contains<gpu::ShuffleOp<'a>> + Contains<gpu::RotateOp<'a>> + Contains<gpu::SubgroupBroadcastOp<'a>> + Contains<gpu::BallotOp<'a>> + Contains<gpu::AllReduceOp<'a>> + Contains<gpu::SubgroupReduceOp<'a>> + Contains<gpu::PrintfOp<'a>> + Contains<arith::Constant<'a>> + Contains<arith::AddI<'a>> + Contains<arith::SubI<'a>> + Contains<arith::CmpI<'a>> + Contains<spirv::ShiftLeftLogicalOp<'a>> + Contains<spirv::BitwiseOrOp<'a>> + Contains<spirv::BitcastOp<'a>> + Contains<spirv::SpecConstantOp<'a>> + Contains<spirv::SpecConstantCompositeOp<'a>> + Contains<spirv::CLPrintfOp<'a>> + Contains<spirv::GroupNonUniformShuffleOp<'a>> + Contains<spirv::GroupNonUniformShuffleXorOp<'a>> + Contains<spirv::GroupNonUniformShuffleDownOp<'a>> + Contains<spirv::GroupNonUniformShuffleUpOp<'a>> + Contains<spirv::GroupNonUniformRotateKHROp<'a>> + Contains<spirv::GroupNonUniformBroadcastOp<'a>> + Contains<spirv::GroupNonUniformBroadcastFirstOp<'a>> + Contains<spirv::GroupNonUniformBallotOp<'a>> + Contains<spirv::GroupIAddOp<'a>> + Contains<spirv::GroupNonUniformIAddOp<'a>> + Contains<spirv::GroupFAddOp<'a>> + Contains<spirv::GroupNonUniformFAddOp<'a>> + Contains<spirv::GroupIMulKHROp<'a>> + Contains<spirv::GroupNonUniformIMulOp<'a>> + Contains<spirv::GroupFMulKHROp<'a>> + Contains<spirv::GroupNonUniformFMulOp<'a>> + Contains<spirv::GroupUMinOp<'a>> + Contains<spirv::GroupNonUniformUMinOp<'a>> + Contains<spirv::GroupSMinOp<'a>> + Contains<spirv::GroupNonUniformSMinOp<'a>> + Contains<spirv::GroupFMinOp<'a>> + Contains<spirv::GroupNonUniformFMinOp<'a>> + Contains<spirv::GroupUMaxOp<'a>> + Contains<spirv::GroupNonUniformUMaxOp<'a>> + Contains<spirv::GroupSMaxOp<'a>> + Contains<spirv::GroupNonUniformSMaxOp<'a>> + Contains<spirv::GroupFMaxOp<'a>> + Contains<spirv::GroupNonUniformFMaxOp<'a>>
+    + Contains<spirv::ModuleOp<'a>> + Contains<spirv::FuncOp<'a>> + Contains<spirv::ReturnOp<'a>> + Contains<spirv::ControlBarrierOp<'a>> + Contains<spirv::MemoryNamedBarrierOp<'a>> + Contains<spirv::NamedBarrierInitializeOp<'a>> + Contains<spirv::GlobalVariableOp<'a>> + Contains<spirv::AddressOfOp<'a>> + Contains<spirv::LoadOp<'a>> + Contains<spirv::CompositeExtractOp<'a>> + Contains<spirv::UConvertOp<'a>> + Contains<spirv::ConstantOp<'a>> + crate::rewrite::Rewrites<'a> + Contains<gpu::ShuffleOp<'a>> + Contains<gpu::RotateOp<'a>> + Contains<gpu::SubgroupBroadcastOp<'a>> + Contains<gpu::BallotOp<'a>> + Contains<gpu::AllReduceOp<'a>> + Contains<gpu::SubgroupReduceOp<'a>> + Contains<gpu::PrintfOp<'a>> + Contains<arith::Constant<'a>> + Contains<arith::AddI<'a>> + Contains<arith::SubI<'a>> + Contains<arith::CmpI<'a>> + Contains<spirv::ShiftLeftLogicalOp<'a>> + Contains<spirv::BitwiseOrOp<'a>> + Contains<spirv::BitcastOp<'a>> + Contains<spirv::SpecConstantOp<'a>> + Contains<spirv::SpecConstantCompositeOp<'a>> + Contains<spirv::CLPrintfOp<'a>> + Contains<gpu::SubgroupMmaConstantMatrixOp<'a>> + Contains<gpu::SubgroupMmaExtractThreadLocalOp<'a>> + Contains<gpu::SubgroupMmaInsertThreadLocalOp<'a>> + Contains<gpu::SubgroupMmaElementwiseOp<'a>> + Contains<gpu::SubgroupMmaLoadMatrixOp<'a>> + Contains<gpu::SubgroupMmaStoreMatrixOp<'a>> + Contains<gpu::SubgroupMmaComputeOp<'a>> + Contains<spirv::CompositeConstructOp<'a>> + Contains<spirv::CompositeInsertOp<'a>> + Contains<spirv::MatrixTimesScalarOp<'a>> + Contains<spirv::KHRCooperativeMatrixLoadOp<'a>> + Contains<spirv::KHRCooperativeMatrixStoreOp<'a>> + Contains<spirv::KHRCooperativeMatrixMulAddOp<'a>> + Contains<spirv::FAddOp<'a>> + Contains<spirv::IAddOp<'a>> + Contains<spirv::FSubOp<'a>> + Contains<spirv::ISubOp<'a>> + Contains<spirv::FMulOp<'a>> + Contains<spirv::FDivOp<'a>> + Contains<spirv::SDivOp<'a>> + Contains<spirv::UDivOp<'a>> + Contains<spirv::FNegateOp<'a>> + Contains<spirv::SNegateOp<'a>> + Contains<spirv::FConvertOp<'a>> + Contains<spirv::GroupNonUniformShuffleOp<'a>> + Contains<spirv::GroupNonUniformShuffleXorOp<'a>> + Contains<spirv::GroupNonUniformShuffleDownOp<'a>> + Contains<spirv::GroupNonUniformShuffleUpOp<'a>> + Contains<spirv::GroupNonUniformRotateKHROp<'a>> + Contains<spirv::GroupNonUniformBroadcastOp<'a>> + Contains<spirv::GroupNonUniformBroadcastFirstOp<'a>> + Contains<spirv::GroupNonUniformBallotOp<'a>> + Contains<spirv::GroupIAddOp<'a>> + Contains<spirv::GroupNonUniformIAddOp<'a>> + Contains<spirv::GroupFAddOp<'a>> + Contains<spirv::GroupNonUniformFAddOp<'a>> + Contains<spirv::GroupIMulKHROp<'a>> + Contains<spirv::GroupNonUniformIMulOp<'a>> + Contains<spirv::GroupFMulKHROp<'a>> + Contains<spirv::GroupNonUniformFMulOp<'a>> + Contains<spirv::GroupUMinOp<'a>> + Contains<spirv::GroupNonUniformUMinOp<'a>> + Contains<spirv::GroupSMinOp<'a>> + Contains<spirv::GroupNonUniformSMinOp<'a>> + Contains<spirv::GroupFMinOp<'a>> + Contains<spirv::GroupNonUniformFMinOp<'a>> + Contains<spirv::GroupUMaxOp<'a>> + Contains<spirv::GroupNonUniformUMaxOp<'a>> + Contains<spirv::GroupSMaxOp<'a>> + Contains<spirv::GroupNonUniformSMaxOp<'a>> + Contains<spirv::GroupFMaxOp<'a>> + Contains<spirv::GroupNonUniformFMaxOp<'a>>
 {
 }
 
 impl<'a, O> GpuSpirvRegistry<'a> for O where
     O: mlirformat::Registry<'a> + mlirformat::Embed<spirv::SpirvDialect<'a>> + Contains<builtin::UnrealizedConversionCast<'a>> + Contains<func::FuncOp<'a>> + Contains<func::Return<'a>>
         + Contains<gpu::GPUModuleOp<'a>> + Contains<gpu::Func<'a>> + Contains<gpu::ReturnOp<'a>> + Contains<gpu::BarrierOp<'a>> + Contains<gpu::InitializeNamedBarrierOp<'a>> + Contains<gpu::ThreadIdOp<'a>> + Contains<gpu::BlockIdOp<'a>> + Contains<gpu::GridDimOp<'a>> + Contains<gpu::BlockDimOp<'a>> + Contains<gpu::GlobalIdOp<'a>> + Contains<gpu::SubgroupIdOp<'a>> + Contains<gpu::NumSubgroupsOp<'a>> + Contains<gpu::SubgroupSizeOp<'a>> + Contains<gpu::LaneIdOp<'a>>
-        + Contains<spirv::ModuleOp<'a>> + Contains<spirv::FuncOp<'a>> + Contains<spirv::ReturnOp<'a>> + Contains<spirv::ControlBarrierOp<'a>> + Contains<spirv::MemoryNamedBarrierOp<'a>> + Contains<spirv::NamedBarrierInitializeOp<'a>> + Contains<spirv::GlobalVariableOp<'a>> + Contains<spirv::AddressOfOp<'a>> + Contains<spirv::LoadOp<'a>> + Contains<spirv::CompositeExtractOp<'a>> + Contains<spirv::UConvertOp<'a>> + Contains<spirv::ConstantOp<'a>> + crate::rewrite::Rewrites<'a> + Contains<gpu::ShuffleOp<'a>> + Contains<gpu::RotateOp<'a>> + Contains<gpu::SubgroupBroadcastOp<'a>> + Contains<gpu::BallotOp<'a>> + Contains<gpu::AllReduceOp<'a>> + Contains<gpu::SubgroupReduceOp<'a>> + Contains<gpu::PrintfOp<'a>> + Contains<arith::Constant<'a>> + Contains<arith::AddI<'a>> + Contains<arith::SubI<'a>> + Contains<arith::CmpI<'a>> + Contains<spirv::ShiftLeftLogicalOp<'a>> + Contains<spirv::BitwiseOrOp<'a>> + Contains<spirv::BitcastOp<'a>> + Contains<spirv::SpecConstantOp<'a>> + Contains<spirv::SpecConstantCompositeOp<'a>> + Contains<spirv::CLPrintfOp<'a>> + Contains<spirv::GroupNonUniformShuffleOp<'a>> + Contains<spirv::GroupNonUniformShuffleXorOp<'a>> + Contains<spirv::GroupNonUniformShuffleDownOp<'a>> + Contains<spirv::GroupNonUniformShuffleUpOp<'a>> + Contains<spirv::GroupNonUniformRotateKHROp<'a>> + Contains<spirv::GroupNonUniformBroadcastOp<'a>> + Contains<spirv::GroupNonUniformBroadcastFirstOp<'a>> + Contains<spirv::GroupNonUniformBallotOp<'a>> + Contains<spirv::GroupIAddOp<'a>> + Contains<spirv::GroupNonUniformIAddOp<'a>> + Contains<spirv::GroupFAddOp<'a>> + Contains<spirv::GroupNonUniformFAddOp<'a>> + Contains<spirv::GroupIMulKHROp<'a>> + Contains<spirv::GroupNonUniformIMulOp<'a>> + Contains<spirv::GroupFMulKHROp<'a>> + Contains<spirv::GroupNonUniformFMulOp<'a>> + Contains<spirv::GroupUMinOp<'a>> + Contains<spirv::GroupNonUniformUMinOp<'a>> + Contains<spirv::GroupSMinOp<'a>> + Contains<spirv::GroupNonUniformSMinOp<'a>> + Contains<spirv::GroupFMinOp<'a>> + Contains<spirv::GroupNonUniformFMinOp<'a>> + Contains<spirv::GroupUMaxOp<'a>> + Contains<spirv::GroupNonUniformUMaxOp<'a>> + Contains<spirv::GroupSMaxOp<'a>> + Contains<spirv::GroupNonUniformSMaxOp<'a>> + Contains<spirv::GroupFMaxOp<'a>> + Contains<spirv::GroupNonUniformFMaxOp<'a>>
+        + Contains<spirv::ModuleOp<'a>> + Contains<spirv::FuncOp<'a>> + Contains<spirv::ReturnOp<'a>> + Contains<spirv::ControlBarrierOp<'a>> + Contains<spirv::MemoryNamedBarrierOp<'a>> + Contains<spirv::NamedBarrierInitializeOp<'a>> + Contains<spirv::GlobalVariableOp<'a>> + Contains<spirv::AddressOfOp<'a>> + Contains<spirv::LoadOp<'a>> + Contains<spirv::CompositeExtractOp<'a>> + Contains<spirv::UConvertOp<'a>> + Contains<spirv::ConstantOp<'a>> + crate::rewrite::Rewrites<'a> + Contains<gpu::ShuffleOp<'a>> + Contains<gpu::RotateOp<'a>> + Contains<gpu::SubgroupBroadcastOp<'a>> + Contains<gpu::BallotOp<'a>> + Contains<gpu::AllReduceOp<'a>> + Contains<gpu::SubgroupReduceOp<'a>> + Contains<gpu::PrintfOp<'a>> + Contains<arith::Constant<'a>> + Contains<arith::AddI<'a>> + Contains<arith::SubI<'a>> + Contains<arith::CmpI<'a>> + Contains<spirv::ShiftLeftLogicalOp<'a>> + Contains<spirv::BitwiseOrOp<'a>> + Contains<spirv::BitcastOp<'a>> + Contains<spirv::SpecConstantOp<'a>> + Contains<spirv::SpecConstantCompositeOp<'a>> + Contains<spirv::CLPrintfOp<'a>> + Contains<gpu::SubgroupMmaConstantMatrixOp<'a>> + Contains<gpu::SubgroupMmaExtractThreadLocalOp<'a>> + Contains<gpu::SubgroupMmaInsertThreadLocalOp<'a>> + Contains<gpu::SubgroupMmaElementwiseOp<'a>> + Contains<gpu::SubgroupMmaLoadMatrixOp<'a>> + Contains<gpu::SubgroupMmaStoreMatrixOp<'a>> + Contains<gpu::SubgroupMmaComputeOp<'a>> + Contains<spirv::CompositeConstructOp<'a>> + Contains<spirv::CompositeInsertOp<'a>> + Contains<spirv::MatrixTimesScalarOp<'a>> + Contains<spirv::KHRCooperativeMatrixLoadOp<'a>> + Contains<spirv::KHRCooperativeMatrixStoreOp<'a>> + Contains<spirv::KHRCooperativeMatrixMulAddOp<'a>> + Contains<spirv::FAddOp<'a>> + Contains<spirv::IAddOp<'a>> + Contains<spirv::FSubOp<'a>> + Contains<spirv::ISubOp<'a>> + Contains<spirv::FMulOp<'a>> + Contains<spirv::FDivOp<'a>> + Contains<spirv::SDivOp<'a>> + Contains<spirv::UDivOp<'a>> + Contains<spirv::FNegateOp<'a>> + Contains<spirv::SNegateOp<'a>> + Contains<spirv::FConvertOp<'a>> + Contains<spirv::GroupNonUniformShuffleOp<'a>> + Contains<spirv::GroupNonUniformShuffleXorOp<'a>> + Contains<spirv::GroupNonUniformShuffleDownOp<'a>> + Contains<spirv::GroupNonUniformShuffleUpOp<'a>> + Contains<spirv::GroupNonUniformRotateKHROp<'a>> + Contains<spirv::GroupNonUniformBroadcastOp<'a>> + Contains<spirv::GroupNonUniformBroadcastFirstOp<'a>> + Contains<spirv::GroupNonUniformBallotOp<'a>> + Contains<spirv::GroupIAddOp<'a>> + Contains<spirv::GroupNonUniformIAddOp<'a>> + Contains<spirv::GroupFAddOp<'a>> + Contains<spirv::GroupNonUniformFAddOp<'a>> + Contains<spirv::GroupIMulKHROp<'a>> + Contains<spirv::GroupNonUniformIMulOp<'a>> + Contains<spirv::GroupFMulKHROp<'a>> + Contains<spirv::GroupNonUniformFMulOp<'a>> + Contains<spirv::GroupUMinOp<'a>> + Contains<spirv::GroupNonUniformUMinOp<'a>> + Contains<spirv::GroupSMinOp<'a>> + Contains<spirv::GroupNonUniformSMinOp<'a>> + Contains<spirv::GroupFMinOp<'a>> + Contains<spirv::GroupNonUniformFMinOp<'a>> + Contains<spirv::GroupUMaxOp<'a>> + Contains<spirv::GroupNonUniformUMaxOp<'a>> + Contains<spirv::GroupSMaxOp<'a>> + Contains<spirv::GroupNonUniformSMaxOp<'a>> + Contains<spirv::GroupFMaxOp<'a>> + Contains<spirv::GroupNonUniformFMaxOp<'a>>
 {
 }
 
@@ -617,8 +618,164 @@ fn lower_group<'a, O: GpuSpirvRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, tc: &S
     None
 }
 
+/// The i32 array of indices each an `arith.constant` index (upstream's `ConstantIndexOp`)
+fn constant_indices<'a, O: GpuSpirvRegistry<'a>>(ssa: &SSA<'a, O>, vs: &[ValueId]) -> Option<Attribute<'a>> {
+    let mut out = Vec::new();
+    for v in vs {
+        let d = ssa.defining_op(*v)?;
+        let c = ssa.get::<arith::Constant<'a>>(d)?;
+        if !matches!(ssa.value_type(*v), Type::Index) {
+            return None;
+        }
+        out.push(Attribute::integer(c.value.int().ok()?, Type::int(32)));
+    }
+    Some(Attribute::Array(out))
+}
+
+/// A `#spirv.coopmatrix_layout<..>`-style case of enum `kind`
+fn spirv_enum<'a>(kind: &str, case: &str) -> Attribute<'a> {
+    let mnemonic = mlirformat::spirv::enum_mnemonic(kind).unwrap_or(kind);
+    Attribute::dialect(&format!("spirv.{mnemonic}"), &format!("<{case}>"))
+}
+
+/// The element type of a cooperative matrix type
+fn coop_elem<'a>(t: &Type<'a>) -> Option<Type<'a>> {
+    match SpirvType::try_from(t) {
+        Ok(SpirvType::CoopMatrix { elem, .. }) => Some((*elem).clone()),
+        _ => None,
+    }
+}
+
+/// upstream's WMMA patterns (`WmmaOpsToSPIRV.cpp`, the KHR cooperative matrix ones)
+fn lower_wmma<'a, O: GpuSpirvRegistry<'a> + MemrefSpirvRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, tc: &SpirvTypes, op: OpId) -> Option<bool> {
+    let ssa = rw.ssa();
+    let operands: Vec<ValueId> = ssa.operands(op).to_vec();
+    let result = ssa.results(op).first().map(|r| ssa.value_type(*r).clone());
+    let dst = result.as_ref().and_then(|t| tc.convert(t));
+    if ssa.is::<gpu::SubgroupMmaConstantMatrixOp<'a>>(op) {
+        let Some(coop) = dst else { return Some(false) };
+        let ops = converted(rw, tc, &operands)?;
+        let constituents_ty = vec![rw.ssa().value_type(ops[0]).clone()];
+        let v = rw.put(spirv::CompositeConstructOp::default(), spirv::CompositeConstructOp::state(spirv::CompositeConstructOpParts { constituents: ops, constituents_ty, result: coop }, Vec::new(), None));
+        rw.replace_converted(op, &[v]);
+        return Some(true);
+    }
+    if ssa.is::<gpu::SubgroupMmaExtractThreadLocalOp<'a>>(op) {
+        let Some(indices) = constant_indices(ssa, &operands[1..]) else { return Some(false) };
+        let ops = converted(rw, tc, &operands[..1])?;
+        let composite_ty = rw.ssa().value_type(ops[0]).clone();
+        let Some(component) = coop_elem(&composite_ty) else { return Some(false) };
+        let v = rw.put(spirv::CompositeExtractOp { indices }, spirv::CompositeExtractOp::state(spirv::CompositeExtractOpParts { composite: ops[0], composite_ty, component }, Vec::new(), None));
+        rw.replace_converted(op, &[v]);
+        return Some(true);
+    }
+    if ssa.is::<gpu::SubgroupMmaInsertThreadLocalOp<'a>>(op) {
+        let Some(indices) = constant_indices(ssa, &operands[2..]) else { return Some(false) };
+        let Some(coop) = tc.convert(ssa.value_type(operands[1])) else { return Some(false) };
+        let ops = converted(rw, tc, &operands[..2])?;
+        let (object_ty, composite_ty) = (rw.ssa().value_type(ops[0]).clone(), rw.ssa().value_type(ops[1]).clone());
+        let v = rw.put(spirv::CompositeInsertOp { indices }, spirv::CompositeInsertOp::state(spirv::CompositeInsertOpParts { object: ops[0], composite: ops[1], object_ty, composite_ty, result: coop }, Vec::new(), None));
+        rw.replace_converted(op, &[v]);
+        return Some(true);
+    }
+    if let Some(e) = ssa.get::<gpu::SubgroupMmaElementwiseOp<'a>>(op).cloned() {
+        let Some(coop) = dst else { return Some(false) };
+        let kind = case_of(Some(&e.op_type));
+        let consts: Vec<bool> = operands.iter().map(|v| ssa.defining_op(*v).is_some_and(|d| ssa.is::<gpu::SubgroupMmaConstantMatrixOp<'a>>(d))).collect();
+        let ops = converted(rw, tc, &operands)?;
+        let tys: Vec<Type<'a>> = ops.iter().map(|v| rw.ssa().value_type(*v).clone()).collect();
+        if tys.is_empty() || tys.iter().any(|t| *t != tys[0]) || coop_elem(&tys[0]).is_none() {
+            return Some(false);
+        }
+        // WmmaElementwiseOpToSPIRVScalarMulLowering (benefit 2): a mulf by a constant matrix
+        if kind == "mulf" && ops.len() == 2 {
+            let (splat, matrix) = if consts[0] { (Some(ops[0]), ops[1]) } else if consts[1] { (Some(ops[1]), ops[0]) } else { (None, ops[0]) };
+            let ssa = rw.ssa();
+            let scalar = splat.and_then(|s| ssa.defining_op(s)).filter(|d| ssa.is::<spirv::CompositeConstructOp<'a>>(*d)).and_then(|d| match ssa.operands(d) {
+                [x] => Some(*x),
+                _ => None,
+            });
+            if let Some(scalar) = scalar {
+                let scalar_ty = rw.ssa().value_type(scalar).clone();
+                let v = rw.put(spirv::MatrixTimesScalarOp::default(), spirv::MatrixTimesScalarOp::state(spirv::MatrixTimesScalarOpParts { matrix, scalar, scalar_ty, result: coop }, Vec::new(), None));
+                rw.replace_converted(op, &[v]);
+                return Some(true);
+            }
+        }
+        let bin = |rw: &mut Rewriter<'_, 'a, O>, k: &str, operand1: ValueId, operand2: ValueId, result: Type<'a>| -> Option<ValueId> {
+            Some(match k {
+                "addf" => rw.put(spirv::FAddOp::default(), spirv::FAddOp::state(spirv::FAddOpParts { operand1, operand2, result }, Vec::new(), None)),
+                "addi" => rw.put(spirv::IAddOp::default(), spirv::IAddOp::state(spirv::IAddOpParts { operand1, operand2, result }, Vec::new(), None)),
+                "subf" => rw.put(spirv::FSubOp::default(), spirv::FSubOp::state(spirv::FSubOpParts { operand1, operand2, result }, Vec::new(), None)),
+                "subi" => rw.put(spirv::ISubOp::default(), spirv::ISubOp::state(spirv::ISubOpParts { operand1, operand2, result }, Vec::new(), None)),
+                "mulf" => rw.put(spirv::FMulOp::default(), spirv::FMulOp::state(spirv::FMulOpParts { operand1, operand2, result }, Vec::new(), None)),
+                "divf" => rw.put(spirv::FDivOp::default(), spirv::FDivOp::state(spirv::FDivOpParts { operand1, operand2, result }, Vec::new(), None)),
+                "divs" => rw.put(spirv::SDivOp::default(), spirv::SDivOp::state(spirv::SDivOpParts { operand1, operand2, result }, Vec::new(), None)),
+                "divu" => rw.put(spirv::UDivOp::default(), spirv::UDivOp::state(spirv::UDivOpParts { operand1, operand2, result }, Vec::new(), None)),
+                _ => return None,
+            })
+        };
+        let v = match (kind.as_str(), &ops[..]) {
+            ("negatef", [x]) => rw.put(spirv::FNegateOp::default(), spirv::FNegateOp::state(spirv::FNegateOpParts { operand: *x, result: coop }, Vec::new(), None)),
+            ("negates", [x]) => rw.put(spirv::SNegateOp::default(), spirv::SNegateOp::state(spirv::SNegateOpParts { operand: *x, result: coop }, Vec::new(), None)),
+            ("extf" | "truncf", [x]) => rw.put(spirv::FConvertOp::default(), spirv::FConvertOp::state(spirv::FConvertOpParts { operand: *x, operand_ty: tys[0].clone(), result: coop }, Vec::new(), None)),
+            (k, [a, b]) => match bin(rw, k, *a, *b, coop) {
+                Some(v) => v,
+                None => return Some(false),
+            },
+            _ => return Some(false),
+        };
+        rw.replace_converted(op, &[v]);
+        return Some(true);
+    }
+    let load = ssa.get::<gpu::SubgroupMmaLoadMatrixOp<'a>>(op).map(|l| (l.lead_dimension.clone(), l.transpose));
+    let store = ssa.get::<gpu::SubgroupMmaStoreMatrixOp<'a>>(op).map(|l| (l.lead_dimension.clone(), l.transpose));
+    if let Some((lead, transpose)) = load.or(store.clone()) {
+        let is_store = store.is_some();
+        let mi = usize::from(is_store);
+        let mt = ssa.value_type(operands[mi]).clone();
+        let Type::Shaped(ms) = &mt else { return Some(false) };
+        let ms = (**ms).clone();
+        let stride = lead.int().ok()?;
+        let ops = converted(rw, tc, &operands)?;
+        let ptr = super::memref_to_spirv::element_ptr_with(rw, tc, &ms, ops[mi], &ops[mi + 1..])?;
+        let i32t = Type::int(32);
+        let sv = rw.put(spirv::ConstantOp { value: Attribute::integer(stride, i32t.clone()) }, spirv::ConstantOp::state(spirv::ConstantOpParts { constant: i32t.clone() }, Vec::new(), None));
+        let layout = spirv_enum("CooperativeMatrixLayoutKHR", if transpose { "ColumnMajor" } else { "RowMajor" });
+        let pointer_ty = rw.ssa().value_type(ptr).clone();
+        if is_store {
+            let object_ty = rw.ssa().value_type(ops[0]).clone();
+            let st = spirv::KHRCooperativeMatrixStoreOp { matrix_layout: layout, memory_operand: None, alignment: None };
+            rw.create(st, spirv::KHRCooperativeMatrixStoreOp::state(spirv::KHRCooperativeMatrixStoreOpParts { pointer: ptr, object: ops[0], stride: sv, pointer_ty, object_ty, stride_ty: i32t }, Vec::new(), None));
+            rw.erase_op(op);
+        } else {
+            let Some(coop) = dst else { return Some(false) };
+            let ld = spirv::KHRCooperativeMatrixLoadOp { matrix_layout: layout, memory_operand: None, alignment: None };
+            let v = rw.put(ld, spirv::KHRCooperativeMatrixLoadOp::state(spirv::KHRCooperativeMatrixLoadOpParts { pointer: ptr, stride: sv, pointer_ty, stride_ty: i32t, result: coop }, Vec::new(), None));
+            rw.replace_converted(op, &[v]);
+        }
+        return Some(true);
+    }
+    if ssa.is::<gpu::SubgroupMmaComputeOp<'a>>(op) {
+        let ops = converted(rw, tc, &operands)?;
+        let tys: Vec<Type<'a>> = ops.iter().map(|v| rw.ssa().value_type(*v).clone()).collect();
+        let Some(res) = dst else { return Some(false) };
+        let elems: Vec<Option<Type<'a>>> = tys.iter().chain(core::iter::once(&res)).map(coop_elem).collect();
+        if elems.iter().any(Option::is_none) {
+            return Some(false);
+        }
+        let signed = |t: &Option<Type<'a>>| matches!(t, Some(Type::Integer { signedness: mlircontext::Signedness::Signed, .. }));
+        let names: Vec<&str> = ["ASigned", "BSigned", "CSigned", "ResultSigned"].iter().zip(&elems).filter(|(_, t)| signed(t)).map(|(n, _)| *n).collect();
+        let matrix_operands = (!names.is_empty()).then(|| spirv_enum("CooperativeMatrixOperandsKHR", &names.join("|")));
+        let v = rw.put(spirv::KHRCooperativeMatrixMulAddOp { matrix_operands }, spirv::KHRCooperativeMatrixMulAddOp::state(spirv::KHRCooperativeMatrixMulAddOpParts { a: ops[0], b: ops[1], c: ops[2], a_ty: tys[0].clone(), b_ty: tys[1].clone(), result: res }, Vec::new(), None));
+        rw.replace_converted(op, &[v]);
+        return Some(true);
+    }
+    None
+}
+
 /// Lowers gpu op `op` on the type converter `tc`
-fn lower<'a, O: GpuSpirvRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, tc: &SpirvTypes, op: OpId) -> bool {
+fn lower<'a, O: GpuSpirvRegistry<'a> + MemrefSpirvRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, tc: &SpirvTypes, op: OpId) -> bool {
     let ssa = rw.ssa();
     if ssa.is::<gpu::Func<'a>>(op) {
         return kernel_func(rw, tc, op);
@@ -716,6 +873,9 @@ fn lower<'a, O: GpuSpirvRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, tc: &SpirvTy
     if let Some(done) = lower_group(rw, tc, op) {
         return done;
     }
+    if let Some(done) = lower_wmma(rw, tc, op) {
+        return done;
+    }
     if let Some(builtin) = single {
         let Some(mut v) = builtin_value(rw, op, builtin, &i32t) else { return false };
         if i32t != index {
@@ -730,7 +890,7 @@ fn lower<'a, O: GpuSpirvRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, tc: &SpirvTy
 /// The lowering of gpu's ops (in a converted module), on options `C`
 pub struct GpuToSpirv<C>(core::marker::PhantomData<C>);
 
-impl<'a, O: GpuSpirvRegistry<'a>, C: SpirvConfig> Pattern<'a, O> for GpuToSpirv<C> {
+impl<'a, O: GpuSpirvRegistry<'a> + MemrefSpirvRegistry<'a>, C: SpirvConfig> Pattern<'a, O> for GpuToSpirv<C> {
     const NAME: &'static str = "GpuToSpirv";
 
     fn matches(op: &O) -> bool {
@@ -754,6 +914,13 @@ impl<'a, O: GpuSpirvRegistry<'a>, C: SpirvConfig> Pattern<'a, O> for GpuToSpirv<
             || Contains::<gpu::AllReduceOp<'a>>::as_op(op).is_some()
             || Contains::<gpu::SubgroupReduceOp<'a>>::as_op(op).is_some()
             || Contains::<gpu::PrintfOp<'a>>::as_op(op).is_some()
+            || Contains::<gpu::SubgroupMmaConstantMatrixOp<'a>>::as_op(op).is_some()
+            || Contains::<gpu::SubgroupMmaExtractThreadLocalOp<'a>>::as_op(op).is_some()
+            || Contains::<gpu::SubgroupMmaInsertThreadLocalOp<'a>>::as_op(op).is_some()
+            || Contains::<gpu::SubgroupMmaElementwiseOp<'a>>::as_op(op).is_some()
+            || Contains::<gpu::SubgroupMmaLoadMatrixOp<'a>>::as_op(op).is_some()
+            || Contains::<gpu::SubgroupMmaStoreMatrixOp<'a>>::as_op(op).is_some()
+            || Contains::<gpu::SubgroupMmaComputeOp<'a>>::as_op(op).is_some()
     }
 
     fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
@@ -765,7 +932,7 @@ impl<'a, O: GpuSpirvRegistry<'a>, C: SpirvConfig> Pattern<'a, O> for GpuToSpirv<
 /// The patterns, on options `C`
 pub(crate) type PatternsOf<C> = (GpuToSpirv<C>, ());
 
-/// The patterns upstream's pass runs (WMMA's to join)
+/// The patterns upstream's pass runs
 type PassPatterns<C> = BothPatterns<PatternsOf<C>, BothPatterns<super::scf_to_spirv::PatternsOf<C>, BothPatterns<super::arith_to_spirv::PatternsOf<C>, BothPatterns<super::memref_to_spirv::PatternsOf<C>, BothPatterns<super::func_to_spirv::PatternsOf<C>, super::vector_to_spirv::PatternsOf<C>>>>>>;
 
 /// The `#spirv.target_env` among a gpu.module's targets
@@ -838,9 +1005,9 @@ impl<'a, O: GpuSpirvRegistry<'a> + ScfSpirvRegistry<'a> + ArithSpirvRegistry<'a>
                 return Err(Error(format!("'{}' op failed to legalize memory space", ssa.name(bad))));
             }
             let module = convert_module(ssa, c, &env, index64)?;
-            let patterns: Selection<'a, O, PassPatterns<SpirvDefaults<false>>> = Selection::all();
+            let patterns: Selection<'a, O, PassPatterns<SpirvGpu<false>>> = Selection::all();
             if index64 {
-                let patterns: Selection<'a, O, PassPatterns<SpirvDefaults<true>>> = Selection::all();
+                let patterns: Selection<'a, O, PassPatterns<SpirvGpu<true>>> = Selection::all();
                 apply_type_conversion::<O, _, (), (Except<EveryOp, (InDialect<spirv::SpirvDialect<'a>>, (IsOp<builtin::UnrealizedConversionCast<'a>>, ()))>, ())>(ssa, module, &patterns)?;
             } else {
                 apply_type_conversion::<O, _, (), (Except<EveryOp, (InDialect<spirv::SpirvDialect<'a>>, (IsOp<builtin::UnrealizedConversionCast<'a>>, ()))>, ())>(ssa, module, &patterns)?;
