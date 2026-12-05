@@ -98,6 +98,14 @@ impl<'a> crate::VerifyOp<'a> for Conv2dNgchwGfchwQ<'a> {
     }
 }
 
+
+impl<'a> crate::DestinationStyleOpInterface<'a> for Conv2dNgchwGfchwQ<'a> {
+    // the inits: operand group 1
+    fn get_dps_inits_mutable<O: crate::Registry<'a>>(&self, ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId) -> Vec<crate::Operand> {
+        ssa.group_range(op, mlircontext::Part::Operands, 1).map(|i| (op, i)).collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::mlir::mlir_cases;

@@ -71,6 +71,14 @@ impl<'a> crate::VerifyOp<'a> for Exp<'a> {
     }
 }
 
+
+impl<'a> crate::DestinationStyleOpInterface<'a> for Exp<'a> {
+    // the inits: operand group 1
+    fn get_dps_inits_mutable<O: crate::Registry<'a>>(&self, ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId) -> Vec<crate::Operand> {
+        ssa.group_range(op, mlircontext::Part::Operands, 1).map(|i| (op, i)).collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::mlir::mlir_cases;

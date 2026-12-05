@@ -136,6 +136,14 @@ pub struct UnPackOp<'a> {
 // (`1, 1, <padding>, <tiles>`) on `linalg.unpack` too, a discardable attribute its generic form
 // shows. The `format` above does not: TODO (phase 4 2c), a hook of `#[mlir::op]`'s format for it.
 
+
+impl<'a> crate::DestinationStyleOpInterface<'a> for UnPackOp<'a> {
+    // the inits: operand group 1
+    fn get_dps_inits_mutable<O: crate::Registry<'a>>(&self, ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId) -> Vec<crate::Operand> {
+        ssa.group_range(op, mlircontext::Part::Operands, 1).map(|i| (op, i)).collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::mlir::mlir_cases;

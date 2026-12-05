@@ -46,3 +46,30 @@ pub trait DestinationStyleOpInterface<'a>: Op<'a> {
     /// Return start and end indices of the init operands range.
     fn get_dps_inits_mutable<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Vec<Operand>;
 }
+
+/// What looks at an op of `DestinationStyleOpInterface`, whichever op it is (the enum layer's
+/// dispatch, by `match`: [`DestinationStyleOpInterfaceOps`])
+pub trait DestinationStyleOpInterfaceVisitor<'a> {
+    type Out;
+
+    fn visit<T: DestinationStyleOpInterface<'a>>(self, op: &T) -> Self::Out;
+}
+
+/// `DestinationStyleOpInterface` on an op set: the visitor on the op when its op implements the
+/// interface (`#[mlir::dialect]` and `#[mlir::registry]` write it from the dialects' `interfaces`)
+pub trait DestinationStyleOpInterfaceOps<'a> {
+    fn visit_destination_style_op_interface<V: DestinationStyleOpInterfaceVisitor<'a>>(&self, v: V) -> Option<V::Out>;
+}
+
+/// The operand indices of the inits of destination-style `op` (`getDpsInitsMutable`); `None`
+/// when `op` is not destination style
+pub fn dps_inits<'a, O: crate::Registry<'a> + DestinationStyleOpInterfaceOps<'a>>(ssa: &SSA<'a, O>, op: OpId) -> Option<Vec<usize>> {
+    struct Get<'s, 'a, O>(&'s SSA<'a, O>, OpId);
+    impl<'a, O: crate::Registry<'a>> DestinationStyleOpInterfaceVisitor<'a> for Get<'_, 'a, O> {
+        type Out = Vec<usize>;
+        fn visit<T: DestinationStyleOpInterface<'a>>(self, x: &T) -> Vec<usize> {
+            x.get_dps_inits_mutable(self.0, self.1).into_iter().map(|(_, i)| i).collect()
+        }
+    }
+    ssa.op(op).visit_destination_style_op_interface(Get(ssa, op))
+}

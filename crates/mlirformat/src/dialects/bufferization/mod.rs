@@ -46,6 +46,11 @@ pub use to_tensor::*;
         crate::dialects::bufferization::MaterializeInDestination<'a>,
         ToBufferOp<'a>,
         ToTensorOp<'a>
+    ],
+    interfaces = [
+        DestinationStyleOpInterface(
+            MaterializeInDestination
+        )
     ]
 )]
 pub enum BufferizationDialect<'a> {}

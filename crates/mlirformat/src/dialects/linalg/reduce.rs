@@ -128,6 +128,16 @@ impl<'a> crate::VerifyOp<'a> for Reduce<'a> {
     }
 }
 
+
+impl<'a> crate::DestinationStyleOpInterface<'a> for Reduce<'a> {
+    fn get_dps_inits_mutable<O: crate::Registry<'a>>(&self, ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId) -> Vec<crate::Operand> {
+        // its one operand group: the inputs, then the inits (one per result)
+        let all = ssa.group_range(op, mlircontext::Part::Operands, 0);
+        let inits = ssa.results(op).len();
+        (all.end - inits..all.end).map(|i| (op, i)).collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::mlir::mlir_cases;

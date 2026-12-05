@@ -84,6 +84,10 @@ pub use r#yield::*;
         CastOpInterface(
             CastOp,
             BitcastOp
+        ),
+        DestinationStyleOpInterface(
+            InsertOp,
+            InsertSliceOp
         )
     ]
 )]

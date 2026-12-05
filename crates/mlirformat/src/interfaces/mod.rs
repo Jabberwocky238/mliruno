@@ -80,7 +80,7 @@ pub use cast_op_interface::{cast_compatible, cast_elementwise, cast_float_width,
 pub use conditionally_speculatable::ConditionallySpeculatable;
 pub use conversion_pattern_descriptor_op_interface::ConversionPatternDescriptorOpInterface;
 pub use data_layout_op_interface::DataLayoutOpInterface;
-pub use destination_style_op_interface::DestinationStyleOpInterface;
+pub use destination_style_op_interface::{dps_inits, DestinationStyleOpInterface, DestinationStyleOpInterfaceOps, DestinationStyleOpInterfaceVisitor};
 pub use destructurable_allocation_op_interface::DestructurableAllocationOpInterface;
 pub use find_payload_replacement_op_interface::FindPayloadReplacementOpInterface;
 pub use function_op_interface::FunctionOpInterface;
