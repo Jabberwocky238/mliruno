@@ -761,7 +761,9 @@ fn inline_call<'a, O: InlineRegistry<'a>>(ssa: &mut SSA<'a, O>, cg: &CallGraph, 
             }
         }
     };
-    if new_blocks.len() == 1 {
+    // upstream: a dialect that does not answer takes the single block fast path
+    let single = new_blocks.len() == 1 && !matches!(ask(ssa, None, InlinerAsk::SingleBlock { dest: region, blocks: &new_blocks }), Some(InlinerAnswer::Bool(false)));
+    if single {
         let term = ssa.last_op(first).expect("a terminator");
         let vals = ssa.operands(term).to_vec();
         handle_results(ssa, &vals, At::Before(term));

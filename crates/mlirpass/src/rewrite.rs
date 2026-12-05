@@ -775,6 +775,13 @@ pub trait DialectRewrites<'a, O> {
     fn process_inlined_call_blocks(rw: &mut Rewriter<'_, 'a, O>, call: OpId, blocks: &[BlockId]) {
         let _ = (rw, call, blocks);
     }
+
+    /// `allowSingleBlockOptimization`: whether `blocks`, inlined into `dest` (a region of an op
+    /// of the dialect), are merged with the call's block when there is one
+    fn allow_single_block_optimization(ssa: &SSA<'a, O>, dest: RegionId, blocks: &[BlockId]) -> bool {
+        let _ = (ssa, dest, blocks);
+        true
+    }
 }
 
 /// Which of the dialect hooks the inliner asks, and of whom: [`DialectList::inliner`] answers
@@ -790,6 +797,7 @@ pub enum InlinerAsk<'q, 'a> {
     Argument { call: OpId, callable: OpId, value: ValueId, attrs: Option<&'q Attribute<'a>> },
     Result { call: OpId, callable: OpId, value: ValueId, attrs: Option<&'q Attribute<'a>> },
     InlinedBlocks { call: OpId, blocks: &'q [BlockId] },
+    SingleBlock { dest: RegionId, blocks: &'q [BlockId] },
 }
 
 impl InlinerAsk<'_, '_> {
@@ -798,7 +806,7 @@ impl InlinerAsk<'_, '_> {
     fn of<O: Registry>(&self, ssa: &SSA<'_, O>) -> Option<OpId> {
         match *self {
             InlinerAsk::LegalCall { call, .. } | InlinerAsk::CallConversion { call, .. } | InlinerAsk::InlinedBlocks { call, .. } => Some(call),
-            InlinerAsk::LegalRegion { dest, .. } => ssa.region_parent(dest),
+            InlinerAsk::LegalRegion { dest, .. } | InlinerAsk::SingleBlock { dest, .. } => ssa.region_parent(dest),
             InlinerAsk::LegalOp { op, .. } | InlinerAsk::AnalyzeRecursively { op } | InlinerAsk::TerminatorBlock { op, .. } | InlinerAsk::TerminatorValues { op, .. } => Some(op),
             InlinerAsk::Argument { callable, .. } | InlinerAsk::Result { callable, .. } => Some(callable),
         }
@@ -822,6 +830,7 @@ fn ask_dialect<'a, O: Registry, D: DialectRewrites<'a, O>>(rw: &mut Rewriter<'_,
         InlinerAsk::LegalRegion { dest, src, would_be_cloned } => InlinerAnswer::Bool(D::is_legal_to_inline_region(rw.ssa, dest, src, would_be_cloned)),
         InlinerAsk::LegalOp { op, dest, would_be_cloned } => InlinerAnswer::Bool(D::is_legal_to_inline_op(rw.ssa, op, dest, would_be_cloned)),
         InlinerAsk::AnalyzeRecursively { op } => InlinerAnswer::Bool(D::should_analyze_recursively(rw.ssa, op)),
+        InlinerAsk::SingleBlock { dest, blocks } => InlinerAnswer::Bool(D::allow_single_block_optimization(rw.ssa, dest, blocks)),
         InlinerAsk::TerminatorBlock { op, new_dest } => {
             D::handle_terminator_block(rw, op, new_dest);
             InlinerAnswer::Done
