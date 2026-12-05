@@ -23,6 +23,7 @@ use super::*;
 /// ```
 #[mlir::op(
     "spirv.MatrixTimesMatrix",
+    verifier,
     format = "$leftmatrix `,` $rightmatrix attr-dict `:` type($leftmatrix) `,` type($rightmatrix) `->` type($result)",
     results(result),
     traits(
@@ -52,6 +53,16 @@ pub struct MatrixTimesMatrixOp<'a> {
     pub leftmatrix_ty: Type<'a>,
     pub rightmatrix_ty: Type<'a>,
     pub result: Type<'a>,
+}
+
+impl<'a> crate::VerifyOp<'a> for MatrixTimesMatrixOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            super::Rules::matrix_ops(ssa, op)?;
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

@@ -17,6 +17,7 @@ use super::*;
 /// ```
 #[mlir::op(
     "spirv.Image",
+    verifier,
     format = "$sampled_image attr-dict `:` type($sampled_image)",
     results(result),
     traits(
@@ -35,6 +36,16 @@ pub struct ImageOp<'a> {
     pub sampled_image_ty: Type<'a>,
     #[dtype(el = sampled_image_ty)]
     pub result: Type<'a>,
+}
+
+impl<'a> crate::VerifyOp<'a> for ImageOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            super::Rules::image_ops(ssa, op)?;
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

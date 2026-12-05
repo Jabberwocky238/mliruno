@@ -19,6 +19,7 @@ use super::*;
 /// ```
 #[mlir::op(
     "spirv.MatrixTimesScalar",
+    verifier,
     format = "$matrix `,` $scalar attr-dict `:` type($matrix) `,` type($scalar)",
     results(result),
     traits(
@@ -65,6 +66,16 @@ pub struct MatrixTimesScalarOp<'a> {
     pub scalar: ValueId,
     pub scalar_ty: Type<'a>,
     pub result: Type<'a>,
+}
+
+impl<'a> crate::VerifyOp<'a> for MatrixTimesScalarOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            super::Rules::matrix_ops(ssa, op)?;
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

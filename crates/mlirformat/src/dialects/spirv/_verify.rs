@@ -506,16 +506,18 @@ impl Spirv {
         (out.len() == 7).then_some(out)
     }
 
-    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-    pub(super) fn image_ops(op: &Operation<'_>) -> Result<(), String> {
-        let Some((_, sampled, rules)) = IMAGE.iter().find(|(n, ..)| *n == &*op.name) else { return Ok(()) };
-        if op.ty.inputs.len() != op.operands.len() || op.ty.results.len() != op.results.len() {
+    pub(super) fn image_ops<'a, O: crate::Registry<'a>>(ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId) -> Result<(), String> {
+        let name = ssa.name(op);
+        let ins: Vec<Type<'_>> = ssa.operands(op).iter().map(|v| ssa.value_type(*v).clone()).collect();
+        let outs: Vec<Type<'_>> = ssa.results(op).iter().map(|v| ssa.value_type(*v).clone()).collect();
+        let Some((_, sampled, rules)) = IMAGE.iter().find(|(n, ..)| *n == name) else { return Ok(()) };
+        if ins.len() != ssa.operands(op).len() || outs.len() != ssa.results(op).len() {
             return Ok(());
         }
-        let Some(img) = op.ty.inputs.first() else { return Ok(()) };
+        let Some(img) = ins.first() else { return Ok(()) };
         let img_text = img.to_string();
         let Some(ps) = Self::image_params(&img_text, *sampled) else { return Ok(()) };
-        let at = |i: usize| if i == RES { op.ty.results.first() } else { op.ty.inputs.get(i) };
+        let at = |i: usize| if i == RES { outs.first() } else { ins.get(i) };
         let is = |k: usize, vs: &[&str]| vs.contains(&&*ps[k]);
         for r in *rules {
             let (ok, what) = match *r {
@@ -529,7 +531,7 @@ impl Spirv {
                     (ok, alloc::format!("the {name} component type must match the image sampled type"))
                 }
                 ImgRule::LodOrGrad => {
-                    let Some(a) = crate::op::prop(op, "image_operands") else { continue };
+                    let Some(a) = ssa.op(op).prop("image_operands") else { continue };
                     let text = a.to_string();
                     let words = text.split(|c: char| !c.is_ascii_alphanumeric());
                     (words.clone().any(|w| w == "Lod" || w == "Grad"), String::from("either Lod or Grad image operands must be present"))
@@ -866,13 +868,15 @@ impl Spirv {
         }
     }
 
-    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-    pub(super) fn matrix_ops(op: &Operation<'_>) -> Result<(), String> {
-        let Some((_, rules)) = MATRIX.iter().find(|(n, _)| *n == &*op.name) else { return Ok(()) };
-        if op.ty.inputs.len() != op.operands.len() || op.ty.results.len() != 1 {
+    pub(super) fn matrix_ops<'a, O: crate::Registry<'a>>(ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId) -> Result<(), String> {
+        let name = ssa.name(op);
+        let ins: Vec<Type<'_>> = ssa.operands(op).iter().map(|v| ssa.value_type(*v).clone()).collect();
+        let outs: Vec<Type<'_>> = ssa.results(op).iter().map(|v| ssa.value_type(*v).clone()).collect();
+        let Some((_, rules)) = MATRIX.iter().find(|(n, _)| *n == name) else { return Ok(()) };
+        if ins.len() != ssa.operands(op).len() || outs.len() != 1 {
             return Ok(());
         }
-        let at = |i: usize| if i == RES { op.ty.results.first() } else { op.ty.inputs.get(i) };
+        let at = |i: usize| if i == RES { outs.first() } else { ins.get(i) };
         let dim = |i: usize, d: MatDim| -> Option<usize> {
             let t = at(i)?;
             match d {

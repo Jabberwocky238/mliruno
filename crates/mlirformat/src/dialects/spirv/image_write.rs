@@ -31,6 +31,7 @@ use super::*;
 /// ```
 #[mlir::op(
     "spirv.ImageWrite",
+    verifier,
     format = "$image `,` $coordinate `,` $texel custom<ImageOperands>($image_operands) (`,` $operand_arguments^)? attr-dict `:` type($image) `,` type($coordinate) `,` type($texel) (`,` type($operand_arguments)^)?",
     ods("image_operands" = C::Dialect("spirv.image_operands")),
     types(
@@ -449,6 +450,16 @@ pub struct ImageWriteOp<'a> {
     pub coordinate_ty: Type<'a>,
     pub texel_ty: Type<'a>,
     pub operand_arguments_ty: Vec<Type<'a>>,
+}
+
+impl<'a> crate::VerifyOp<'a> for ImageWriteOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            super::Rules::image_ops(ssa, op)?;
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

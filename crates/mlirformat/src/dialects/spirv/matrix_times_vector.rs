@@ -17,6 +17,7 @@ use super::*;
 /// ```
 #[mlir::op(
     "spirv.MatrixTimesVector",
+    verifier,
     format = "$matrix `,` $vector attr-dict `:` type($matrix) `,` type($vector) `->` type($result)",
     results(result),
     traits(
@@ -137,6 +138,16 @@ pub struct MatrixTimesVectorOp<'a> {
     pub matrix_ty: Type<'a>,
     pub vector_ty: Type<'a>,
     pub result: Type<'a>,
+}
+
+impl<'a> crate::VerifyOp<'a> for MatrixTimesVectorOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            super::Rules::matrix_ops(ssa, op)?;
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

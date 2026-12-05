@@ -20,6 +20,7 @@ use super::*;
 /// ```
 #[mlir::op(
     "spirv.OuterProduct",
+    verifier,
     format = "$vector1 `,` $vector2 attr-dict `:` type($vector1) `,` type($vector2) `->` type($result)",
     results(result),
     traits(
@@ -129,6 +130,16 @@ pub struct OuterProductOp<'a> {
     pub vector1_ty: Type<'a>,
     pub vector2_ty: Type<'a>,
     pub result: Type<'a>,
+}
+
+impl<'a> crate::VerifyOp<'a> for OuterProductOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            super::Rules::matrix_ops(ssa, op)?;
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

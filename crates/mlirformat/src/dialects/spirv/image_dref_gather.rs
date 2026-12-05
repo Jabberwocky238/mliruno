@@ -29,6 +29,7 @@ use super::*;
 /// ```
 #[mlir::op(
     "spirv.ImageDrefGather",
+    verifier,
     format = "$sampled_image `,` $coordinate `,` $dref custom<ImageOperands>($image_operands) (`,` $operand_arguments^)? attr-dict `:` type($sampled_image) `,` type($coordinate) `,` type($dref) (`,` type($operand_arguments)^)? `->` type($result)",
     results(result),
     traits(
@@ -331,6 +332,16 @@ pub struct ImageDrefGatherOp<'a> {
     pub dref_ty: Type<'a>,
     pub operand_arguments_ty: Vec<Type<'a>>,
     pub result: Type<'a>,
+}
+
+impl<'a> crate::VerifyOp<'a> for ImageDrefGatherOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            super::Rules::image_ops(ssa, op)?;
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]
