@@ -17,7 +17,7 @@ use crate::pass::{Options, Pass};
 use crate::rewrite::{apply_greedily, BothPatterns, Canonicalize, Folding, GreedyConfig, Pattern, Rewriter, Rewrites, Selection};
 
 /// The ops the patterns look at or make
-pub(crate) trait SimplifyRegistry<'a>: ViewFlowRegistry<'a> + Rewrites<'a> + super::_canonicalize::BufferizationRegistry<'a> + Contains<bufferization::DeallocOp<'a>> + Contains<memref::ExtractStridedMetadataOp<'a>> + Contains<arith::OrI<'a>> + Contains<arith::Constant<'a>> {}
+pub(super) trait SimplifyRegistry<'a>: ViewFlowRegistry<'a> + Rewrites<'a> + super::_canonicalize::BufferizationRegistry<'a> + Contains<bufferization::DeallocOp<'a>> + Contains<memref::ExtractStridedMetadataOp<'a>> + Contains<arith::OrI<'a>> + Contains<arith::Constant<'a>> {}
 
 impl<'a, O> SimplifyRegistry<'a> for O where O: ViewFlowRegistry<'a> + Rewrites<'a> + super::_canonicalize::BufferizationRegistry<'a> + Contains<bufferization::DeallocOp<'a>> + Contains<memref::ExtractStridedMetadataOp<'a>> + Contains<arith::OrI<'a>> + Contains<arith::Constant<'a>> {}
 
