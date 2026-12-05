@@ -9,7 +9,7 @@ use syn::Ident;
 
 /// Every interface mlirpass dispatches at the dialect enums; a dialect lists which of its ops
 /// implement each
-pub const INTERFACES: &[&str] = &["PromotableAliaserInterface", "PromotableAllocationOpInterface", "PromotableMemOpInterface", "PromotableOpInterface", "PromotableRegionOpInterface"];
+pub const INTERFACES: &[&str] = &["PromotableAliaserInterface", "PromotableAllocationOpInterface", "PromotableMemOpInterface", "PromotableOpInterface", "PromotableRegionOpInterface", "DestructurableAllocationOpInterface", "SafeMemorySlotAccessOpInterface", "DestructurableAccessorOpInterface"];
 
 /// The names `interfaces!` writes for interface `I`: its `IOps` and `IVisitor` traits and the
 /// `IOps` methods

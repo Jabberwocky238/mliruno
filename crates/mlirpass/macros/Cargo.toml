@@ -1,6 +1,6 @@
 [package]
 name = "mlirpass-macros"
-version = "0.6.2"
+version = "0.6.3"
 edition = "2024"
 description = "Proc macros of mlirpass, reached through it"
 license = "MIT"
