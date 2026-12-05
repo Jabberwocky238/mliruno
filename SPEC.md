@@ -1624,6 +1624,20 @@ impl BranchOps for CfDialect { fn successor_operands<O: Registry>(&self, ssa: &S
   - 自定义形式写在 region 之前的入口块参数（`scf.for %iv`、`func.func @f(%arg0: i32)`）用 `Parser::region_with_entry(args)` /
     `region_with_entry_in(ns, args)` 读：参数先进 region 的作用域，再读 region。
 
+- 2c 之后的发布与验收（2026-12-04，jw238-bc；测试只由 jw238-bc 跑，用户 2026-12-04）：
+  - 发布：mlircontext 0.1.7（`SSA::update_op`）；mlirformat 0.13.1 → 0.13.6，mlirformat-macros 到 0.13.8。入口
+    `mlirformat::parse::<O>(text) -> (SSA, aliases)`、`mlirformat::print(ssa, aliases, generic)`、`mlirformat::verify(ssa)`；
+    `#[mlir::registry]` 接受带 `#[cfg]` 的变体；`#[mlir::dialect(.., directives = [Name = (parse, print[, ahead])])]` 声明方言自己的
+    `custom<X>` 指令；方言 enum `impl Embed<Self>`。
+  - 全上游的注册表只在测试里：`src` 中 `#[cfg(test)]` 的 `Upstream`（供 `mlir_cases!`），集成测试用 `tests/common/upstream.rs`。
+    test 方言是 enum，与上游方言静态组合（P4-4），不再经 `Plugin`。
+  - interface：静态 trait，以 `Op` 为超 trait，op 结构体实现，方言 enum 层 `match` 派发（jw238-3e 实现，jw238-bc 审）：
+    BranchOp、Cast、ViewLike、DPS、IndexingMap、RegionBranch/Terminator、LoopLike、OffsetSizeAndStride、Symbol、
+    Callable/CallOp/FunctionOp。改 IR 的方法与 Promotable* 等 pass 过程的 interface 在 mlirpass。
+  - P1（0a689d10 时）：P1-4 全部；P1-5 11077/11834（基线 11833）；P1-6 parse 163/417、verify 730/1047（不低于基线）；
+    往返（`tests/fixtures.rs`，自定义形式与泛型形式各自是不动点）：自定义形式 64、上游源码 74、泛型 186 段失败，余下的都在
+    各方言的自定义语法（jw238-c0、jw238-3e 在修）。
+
 ---
 
 ## 第五阶段及以后
