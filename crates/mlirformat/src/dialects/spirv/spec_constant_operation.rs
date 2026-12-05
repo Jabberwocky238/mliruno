@@ -102,12 +102,20 @@ impl<'a> crate::Parse<'a> for SpecConstantOperationOp<'a> {
             Some(v) => p.ssa().value_type(*v).clone(),
             None => return p.err("the wrapped op gives a result"),
         };
-        p.close_region(body, "spirv.mlir.yield")?;
-        if let Some(y) = p.ssa().last_op(b)
-            && p.ssa().operands(y).is_empty()
-        {
-            p.ssa_mut().set_operand_group(y, 0, &yielded);
-        }
+        // the implicit `spirv.mlir.yield` of the wrapped op's result (made with it: its operand
+        // group must have one)
+        let operand = yielded[0];
+        let mut fields = crate::op::Fields::default();
+        let yield_op = match O::from_props("spirv.mlir.yield", &mut fields) {
+            Some(Ok(y)) => y,
+            _ => return p.err("unregistered op `spirv.mlir.yield`"),
+        };
+        let state = mlircontext::OperationState { operands: alloc::vec![alloc::vec![operand]], ..mlircontext::OperationState::default() };
+        let y = match p.ssa_mut().try_create_op(yield_op, state) {
+            Ok(y) => y,
+            Err(e) => return p.err(alloc::string::ToString::to_string(&e)),
+        };
+        p.ssa_mut().insert(y, mlircontext::At::End(b));
         let op = SpecConstantOperationOp::default();
         Ok((op, SpecConstantOperationOp::state(SpecConstantOperationOpParts { body, result }.typed(p), alloc::vec::Vec::new(), None)))
     }
