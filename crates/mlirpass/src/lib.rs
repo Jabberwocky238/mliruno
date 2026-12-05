@@ -60,6 +60,8 @@ pub use conversion::ConvertArithToEmitc;
 pub use conversion::ConvertFuncToEmitc;
 #[cfg(all(feature = "dialect.scf", feature = "dialect.emitc"))]
 pub use conversion::ConvertScfToEmitc;
+#[cfg(all(feature = "dialect.memref", feature = "dialect.emitc"))]
+pub use conversion::ConvertMemrefToEmitc;
 #[cfg(all(feature = "dialect.complex", feature = "dialect.func"))]
 pub use conversion::ConvertComplexToLibm;
 #[cfg(all(feature = "dialect.complex", feature = "dialect.arith", feature = "dialect.math"))]
