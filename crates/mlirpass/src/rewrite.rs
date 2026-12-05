@@ -1140,3 +1140,86 @@ pub fn apply_partial_conversion<'a, O: Registry, P: Patterns<'a, O>, Convert: Op
         None => Ok(()),
     }
 }
+
+// ---- type conversion (upstream `TypeConverter` and its materializations) ----
+//
+// A conversion's types are a type too (`TypeConversion`): no closure, no table. A pattern takes
+// its operands as the conversion makes them (`Rewriter::converted_operand`: the value an
+// unrealized cast was made of, else a new cast, upstream's target materialization) and gives
+// results the old types where they changed (`Rewriter::replace_converted`, the source
+// materialization); `apply_type_conversion` then bypasses the casts that come back to where
+// they started.
+
+/// The types a conversion makes of each type (upstream `TypeConverter::convertType`)
+pub trait TypeConversion {
+    /// The types `t` becomes (`None`: it cannot be converted)
+    fn convert<'a>(t: &Type<'a>) -> Option<Vec<Type<'a>>>;
+
+    /// The one type `t` becomes
+    fn convert_one<'a>(t: &Type<'a>) -> Option<Type<'a>> {
+        match Self::convert(t)?.as_slice() {
+            [x] => Some(x.clone()),
+            _ => None,
+        }
+    }
+
+    /// Whether `t` stays itself
+    fn is_legal(t: &Type<'_>) -> bool {
+        Self::convert_one(t).as_ref() == Some(t)
+    }
+}
+
+impl<'r, 'a, O: Registry + Contains<mlirformat::builtin::UnrealizedConversionCast<'a>>> Rewriter<'r, 'a, O> {
+    /// `v` as a value of type `to`: itself, the value of that type an unrealized cast to `v` was
+    /// made of, else a new cast at the insertion point
+    pub fn materialize(&mut self, v: ValueId, to: Type<'a>) -> ValueId {
+        let from = self.ssa.value_type(v).clone();
+        if from == to {
+            return v;
+        }
+        if let Some(c) = self.ssa.defining_op(v).filter(|d| self.ssa.is::<mlirformat::builtin::UnrealizedConversionCast<'a>>(*d))
+            && let [src] = self.ssa.operands(c)
+            && *self.ssa.value_type(*src) == to
+        {
+            return *src;
+        }
+        let parts = mlirformat::builtin::UnrealizedConversionCastParts { inputs: alloc::vec![v], input_types: alloc::vec![from], outputs: alloc::vec![to] };
+        self.put(mlirformat::builtin::UnrealizedConversionCast::default(), mlirformat::builtin::UnrealizedConversionCast::state(parts, Vec::new(), None))
+    }
+
+    /// Operand `i` of `op` as conversion `T` makes it (`None`: its type does not convert to one)
+    pub fn converted_operand<T: TypeConversion>(&mut self, op: OpId, i: usize) -> Option<ValueId> {
+        let v = self.ssa.operand(op, i);
+        let to = T::convert_one(self.ssa.value_type(v))?;
+        Some(self.materialize(v, to))
+    }
+
+    /// The operands of `op` as conversion `T` makes them (upstream's adaptor, one to one)
+    pub fn converted_operands<T: TypeConversion>(&mut self, op: OpId) -> Option<Vec<ValueId>> {
+        (0..self.ssa.operands(op).len()).map(|i| self.converted_operand::<T>(op, i)).collect()
+    }
+
+    /// The type result `i` of `op` becomes under `T`
+    pub fn converted_result<T: TypeConversion>(&self, op: OpId, i: usize) -> Option<Type<'a>> {
+        T::convert_one(self.ssa.value_type(self.ssa.result(op, i)))
+    }
+
+    /// `op` replaced by `with`, each cast back to the type of the result it replaces where that
+    /// changed
+    pub fn replace_converted(&mut self, op: OpId, with: &[ValueId]) {
+        let olds: Vec<Type<'a>> = self.ssa.results(op).iter().map(|r| self.ssa.value_type(*r).clone()).collect();
+        let vals: Vec<ValueId> = with.iter().zip(olds).map(|(v, t)| self.materialize(*v, t)).collect();
+        self.replace_op(op, &vals);
+    }
+}
+
+/// [`apply_partial_conversion`], then the unrealized casts it made that come back to the types
+/// they started from bypassed and erased (the casts there were before stay as they were)
+pub fn apply_type_conversion<'a, O: Registry + Contains<mlirformat::builtin::UnrealizedConversionCast<'a>>, P: Patterns<'a, O>, Convert: OpSet<O>, Illegal: OpSet<O>>(ssa: &mut SSA<'a, O>, root: OpId, patterns: &Selection<'a, O, P>) -> Result<(), mlircontext::Error> {
+    let is_cast = |s: &SSA<'a, O>, o: OpId| s.is::<mlirformat::builtin::UnrealizedConversionCast<'a>>(o);
+    let before: alloc::collections::BTreeSet<OpId> = ssa.preorder(root).filter(|o| is_cast(ssa, *o)).collect();
+    let result = apply_partial_conversion::<O, P, Convert, Illegal>(ssa, root, patterns);
+    let made: Vec<OpId> = ssa.preorder(root).filter(|o| is_cast(ssa, *o) && !before.contains(o)).collect();
+    crate::transforms::reconcile_casts(ssa, &made);
+    result
+}

@@ -11,6 +11,7 @@ mod trivial_dce;
 pub use canonicalize::Canonicalizer;
 pub use cse::{cse, equivalent, Cse};
 pub use reconcile_unrealized_casts::ReconcileUnrealizedCasts;
+pub(crate) use reconcile_unrealized_casts::reconcile_casts;
 pub use strip_debuginfo::StripDebugInfo;
 pub use symbol_dce::SymbolDce;
 pub use trivial_dce::TrivialDce;

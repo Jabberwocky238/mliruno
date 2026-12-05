@@ -89,5 +89,5 @@ pub use conversion::TosaToLinalg;
 pub use transforms::{cse, equivalent, Canonicalizer, Cse, ReconcileUnrealizedCasts, StripDebugInfo, SymbolDce, Transforms, TrivialDce};
 pub use rewrite::{
     apply_greedily, constant_value, operand_constants, try_fold, walk_and_apply, BothPatterns, Canonicalize, Change, DialectList, DialectRewrites, Fold, FoldList, FoldResult, Folded, Folder, Folding, Folds, GreedyConfig, Materialize, NoConstants, NoFolding,
-    NotConverged, Operands, Pattern, Patterns, Rewriter, Rewrites, Selection, apply_partial_conversion, Except, InDialect, IsOp, OpKind, OpSet, Target,
+    NotConverged, Operands, Pattern, Patterns, Rewriter, Rewrites, Selection, apply_partial_conversion, apply_type_conversion, Except, InDialect, IsOp, TypeConversion, OpKind, OpSet, Target,
 };
