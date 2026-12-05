@@ -83,7 +83,7 @@ impl<'a> crate::VerifyOp<'a> for EnterDataOp<'a> {
     fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
             let ssa = v.ssa();
-            if ssa.spec(op).operands.iter().position(|g| g.name == "data_clause_operands").map(|k| ssa.operand_group(op, k).len()) == Some(0) {
+            if ssa.spec(op).operands.iter().position(|g| g.name == "dataClauseOperands").map(|k| ssa.operand_group(op, k).len()) == Some(0) {
                 return Err("at least one operand must be present in dataOperands on the enter data operation".into());
             }
             Ok(())

@@ -45,7 +45,7 @@ impl<'a> crate::VerifyOp<'a> for DeclareExitOp<'a> {
     fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
             let ssa = v.ssa();
-            if ssa.spec(op).operands.iter().position(|g| g.name == "token").map(|k| ssa.operand_group(op, k).len()) == Some(0) && ssa.spec(op).operands.iter().position(|g| g.name == "data_clause_operands").map(|k| ssa.operand_group(op, k).len()) == Some(0) {
+            if ssa.spec(op).operands.iter().position(|g| g.name == "token").map(|k| ssa.operand_group(op, k).len()) == Some(0) && ssa.spec(op).operands.iter().position(|g| g.name == "dataClauseOperands").map(|k| ssa.operand_group(op, k).len()) == Some(0) {
                 return Err("at least one operand must appear on the declare operation".into());
             }
             Ok(())
