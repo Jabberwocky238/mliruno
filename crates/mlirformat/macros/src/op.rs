@@ -845,7 +845,9 @@ impl OpArgs {
                 pub fn take_inherent(&mut self, dict: ::mlirformat::__Vec<::mlircontext::NamedAttr<#lt>>) -> ::mlirformat::__Vec<::mlircontext::NamedAttr<#lt>> {
                     let mut rest = ::mlirformat::__Vec::new();
                     for a in dict {
-                        match <Self as ::mlirformat::Op<#lt>>::set_prop(self, &a.name, a.value.clone()) {
+                        // a name with no value in a dictionary is a unit attribute
+                        let value = ::core::option::Option::Some(a.value.clone().unwrap_or(::mlircontext::Attribute::Unit));
+                        match <Self as ::mlirformat::Op<#lt>>::set_prop(self, &a.name, value) {
                             ::core::result::Result::Ok(true) | ::core::result::Result::Err(_) => {}
                             ::core::result::Result::Ok(false) => rest.push(a),
                         }
