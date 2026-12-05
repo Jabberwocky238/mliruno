@@ -19,6 +19,8 @@ mod buffer_hoisting;
 mod lower_deallocations;
 #[cfg(all(feature = "dialect.func", feature = "dialect.memref", feature = "dialect.arith", feature = "dialect.scf"))]
 mod dealloc_simplification;
+#[cfg(all(feature = "dialect.func", feature = "dialect.memref", feature = "dialect.arith", feature = "dialect.scf"))]
+mod optimize_allocation_liveness;
 #[cfg(all(feature = "dialect.func", feature = "dialect.memref", feature = "dialect.arith", feature = "dialect.scf", feature = "dialect.cf"))]
 mod _liveness;
 #[cfg(all(feature = "dialect.func", feature = "dialect.memref", feature = "dialect.arith", feature = "dialect.scf", feature = "dialect.cf"))]
@@ -43,6 +45,8 @@ pub use buffer_hoisting::{BufferHoisting, BufferLoopHoisting};
 pub use lower_deallocations::LowerDeallocations;
 #[cfg(all(feature = "dialect.func", feature = "dialect.memref", feature = "dialect.arith", feature = "dialect.scf"))]
 pub use dealloc_simplification::BufferDeallocationSimplification;
+#[cfg(all(feature = "dialect.func", feature = "dialect.memref", feature = "dialect.arith", feature = "dialect.scf"))]
+pub use optimize_allocation_liveness::OptimizeAllocationLiveness;
 #[cfg(all(feature = "dialect.func", feature = "dialect.memref", feature = "dialect.arith", feature = "dialect.scf", feature = "dialect.cf"))]
 pub use ownership_dealloc::OwnershipBasedBufferDeallocation;
 #[cfg(all(feature = "dialect.func", feature = "dialect.memref", feature = "dialect.arith", feature = "dialect.scf", feature = "dialect.cf"))]
