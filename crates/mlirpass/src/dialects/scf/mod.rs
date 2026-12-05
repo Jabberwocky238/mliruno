@@ -1,13 +1,26 @@
-//! mlirpass's side of MLIR 23.1.5's `scf` dialect: which of its ops fold, the canonicalization
-//! patterns of its ops, how it makes constants. None is ported yet (the old code waits in
-//! `src/legacy/`).
+//! mlirpass's side of MLIR 23.1.5's `scf` dialect: the fold of `scf.if` and the canonicalization
+//! patterns of its ops (one file per op, sharing `_canonicalize.rs`); its constants are arith's.
+//! Not yet: the RegionBranchOpInterface patterns (dead / duplicate region inputs, inlining a
+//! region branch op), which need the interface in mlirformat.
 
-use mlircontext::Registry;
+use mlirformat::scf;
 
-use crate::rewrite::{DialectRewrites, NoConstants};
+use crate::dialects::arith::ArithConstants;
+use crate::rewrite::{BothPatterns, Canonicalize, DialectRewrites};
 
-impl<'a, O: Registry> DialectRewrites<'a, O> for mlirformat::scf::ScfDialect<'a> {
-    type Folds = ();
-    type Canonicalizations = ();
-    type Constants = NoConstants;
+mod _canonicalize;
+mod execute_region;
+mod r#for;
+mod forall;
+mod r#if;
+mod parallel;
+mod r#while;
+
+use _canonicalize::ScfRegistry;
+use forall::DimOfForallOp;
+
+impl<'a, O: ScfRegistry<'a>> DialectRewrites<'a, O> for mlirformat::scf::ScfDialect<'a> {
+    type Folds = (scf::If<'a>, ());
+    type Canonicalizations = BothPatterns<<scf::ExecuteRegion<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<scf::For<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<scf::ForallOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<scf::If<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<scf::ParallelOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<scf::While<'a> as Canonicalize<'a, O>>::Patterns, (DimOfForallOp, ())>>>>>>;
+    type Constants = ArithConstants;
 }

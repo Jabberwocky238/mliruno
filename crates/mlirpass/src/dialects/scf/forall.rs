@@ -1,120 +1,173 @@
+//! `scf.forall`: its canonicalization patterns, and `DimOfForallOp` on `tensor.dim` (upstream `SCF.cpp`)
 
-// ---- canonicalization patterns: legacy code moved here as it was, to port onto SSA<O> ----
+use alloc::vec::Vec;
+use mlircontext::{At, Attribute, Contains, Mapping, OpId, Type, ValueId};
+use mlirformat::{scf, tensor, Ofr};
 
-    #[rewrite(scf::ForallOp)]
-    fn fold_tensor_cast_of_output_into_forall_op<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, _: scf::ForallOp<'a>) -> bool {
-        let b = &*rw.body;
-        let f = b.forall(op);
+use super::_canonicalize::*;
+use crate::rewrite::{Canonicalize, Pattern, Rewriter};
+
+impl<'a, O: ScfRegistry<'a>> Canonicalize<'a, O> for scf::ForallOp<'a> {
+    type Patterns = (FoldTensorCastOfOutputIntoForallOp, (ForallOpControlOperandsFolder, (ForallOpIterArgsFolder, (ForallOpSingleOrZeroIterationDimsFolder, (ForallOpReplaceConstantInductionVar, ())))));
+}
+
+/// `DimOfForallOp` (upstream's canonicalization pattern of the name)
+/// (on `tensor.dim`, listed among scf's canonicalizations)
+pub struct DimOfForallOp;
+
+impl<'a, O: ScfRegistry<'a>> Pattern<'a, O> for DimOfForallOp {
+    const NAME: &'static str = "DimOfForallOp";
+
+    fn matches(op: &O) -> bool {
+        Contains::<tensor::DimOp<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let b = rw.ssa();
+        let src = b.operand(op, 0);
+        let Some(forall) = def_of::<O, scf::ForallOp<'a>>(b, src) else { return false };
+        let mlircontext::Def::Result(_, i) = b.def(src) else { return false };
+        let out = scf::ForallOp::outputs(b, forall)[i as usize];
+        rw.set_operand(op, 0, out);
+        true
+    }
+}
+
+/// `FoldTensorCastOfOutputIntoForallOp` (upstream's canonicalization pattern of the name)
+pub struct FoldTensorCastOfOutputIntoForallOp;
+
+impl<'a, O: ScfRegistry<'a>> Pattern<'a, O> for FoldTensorCastOfOutputIntoForallOp {
+    const NAME: &'static str = "FoldTensorCastOfOutputIntoForallOp";
+
+    fn matches(op: &O) -> bool {
+        Contains::<scf::ForallOp<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let b = rw.ssa();
+        let Some(f) = Forall::of(b, op) else { return false };
         let mut outputs = f.outputs.clone();
-        let mut casts: Vec<(usize, Type<'_>)> = Vec::new();
+        let mut casts: Vec<(usize, Type<'a>)> = Vec::new();
         for (i, o) in f.outputs.iter().enumerate() {
-            let Some(cast) = b.def_of::<tensor::CastOp>(*o) else { continue };
-            let (src, dst) = (b[cast].operands()[0], b[cast].results[0]);
-            if !Body::preserves_static(&b[dst].ty, &b[src].ty) {
+            let Some(cast) = def_of::<O, tensor::CastOp<'a>>(b, *o) else { continue };
+            let (src, dst) = (b.operand(cast, 0), b.result(cast, 0));
+            if !preserves_static(b.value_type(dst), b.value_type(src)) {
                 continue;
             }
-            casts.push((i, b[dst].ty.clone()));
+            casts.push((i, b.value_type(dst).clone()));
             outputs[i] = src;
         }
         if casts.is_empty() {
             return false;
         }
-        let loc = b[op].loc();
-        let types = b.types(&outputs);
-        let mapping = b[op].get("mapping");
+        let loc = b.loc(op).cloned();
+        let tys = types(b, &outputs);
         let rank = f.rank();
         rw.set_before(op);
-        let region = rw.new_region();
-        let forall = Forall::op(rw.body, &f.bounds, &outputs, mapping, region);
-        let new = rw.emit_with(alloc::boxed::Box::new(forall), |body, n| {
-            body[n].set_loc(loc.clone());
-            let r = body.add_region(n);
-            let blk = body.add_block(r, &[]);
-            for _ in 0..rank {
-                let a = body.add_arg(blk, Type::Index);
-                body[a].loc = loc.clone();
-            }
-            for t in &types {
-                let a = body.add_arg(blk, t.clone());
-                body[a].loc = loc.clone();
-            }
-        });
-        let nf = rw.body.forall(new);
-        let new_args = rw.body[nf.block].args.clone();
+        let new = new_forall(rw, op, &f.bounds, &outputs);
+        let r = rw.ssa().region(new, 0);
+        let mut arg_tys = alloc::vec![Type::Index; rank];
+        arg_tys.extend(tys);
+        let nb = rw.create_block(r, &arg_tys);
+        let new_args = rw.ssa().args(nb).to_vec();
         let mut repl = new_args.clone();
-        rw.set_start(nf.block);
+        rw.set_start(nb);
         for (i, ty) in &casts {
             let from = new_args[rank + i];
-            let c = rw.emit(tensor::CastOp { source: from, source_ty: rw.body[from].ty.clone(), dest: ty.clone(), ..Default::default() });
-            rw.body[c].set_loc(loc.clone());
-            repl[rank + i] = rw.body[c].results[0];
+            let parts = tensor::CastOpParts { source: from, source_ty: rw.ssa().value_type(from).clone(), dest: ty.clone() };
+            let c = rw.create(tensor::CastOp::default(), tensor::CastOp::state(parts, Vec::new(), loc.clone()));
+            repl[rank + i] = rw.ssa().result(c, 0);
         }
-        rw.inline_block_before(f.block, nf.block, None, &repl);
+        rw.inline_block(f.block, At::End(nb), &repl);
         let iter_args = &new_args[rank..];
-        let term = rw.body.last_op(nf.block).expect("a terminator");
-        let inner = rw.body[rw.body[term].regions()[0]].blocks[0];
-        for y in rw.body.block_ops(inner) {
-            if !rw.body[y].is::<tensor::ParallelInsertSliceOp>() {
+        let Some(term) = rw.ssa().last_op(nb) else { return false };
+        let inner = rw.ssa().blocks(rw.ssa().region(term, 0))[0];
+        for y in rw.ssa().block_ops(inner).collect::<Vec<_>>() {
+            if !rw.ssa().is::<tensor::ParallelInsertSliceOp<'a>>(y) {
                 continue;
             }
-            let dest = rw.body[y].operands()[1];
-            if let Some(c) = rw.body.def_of::<tensor::CastOp>(dest)
-                && iter_args.contains(&rw.body[c].operands()[0])
+            let dest = rw.ssa().operand(y, 1);
+            if let Some(c) = def_of::<O, tensor::CastOp<'a>>(rw.ssa(), dest)
+                && iter_args.contains(&rw.ssa().operand(c, 0))
             {
-                let src = rw.body[c].operands()[0];
-                rw.modify(y, |body| body.set_operand(y, 1, src));
+                let src = rw.ssa().operand(c, 0);
+                rw.set_operand(y, 1, src);
             }
         }
         rw.set_after(new);
-        let mut results = rw.body[new].results.to_vec();
+        let mut results = rw.ssa().results(new).to_vec();
         for (i, ty) in &casts {
             let from = results[*i];
-            let c = rw.emit(tensor::CastOp { source: from, source_ty: rw.body[from].ty.clone(), dest: ty.clone(), ..Default::default() });
-            rw.body[c].set_loc(loc.clone());
-            results[*i] = rw.body[c].results[0];
+            let parts = tensor::CastOpParts { source: from, source_ty: rw.ssa().value_type(from).clone(), dest: ty.clone() };
+            let c = rw.create(tensor::CastOp::default(), tensor::CastOp::state(parts, Vec::new(), loc.clone()));
+            results[*i] = rw.ssa().result(c, 0);
         }
         rw.replace_op(op, &results);
         true
     }
+}
 
-    #[rewrite(scf::ForallOp)]
-    fn forall_op_control_operands_folder<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, _: scf::ForallOp<'a>) -> bool {
-        let b = &*rw.body;
-        let mut f = b.forall(op);
+/// `ForallOpControlOperandsFolder` (upstream's canonicalization pattern of the name)
+pub struct ForallOpControlOperandsFolder;
+
+impl<'a, O: ScfRegistry<'a>> Pattern<'a, O> for ForallOpControlOperandsFolder {
+    const NAME: &'static str = "ForallOpControlOperandsFolder";
+
+    fn matches(op: &O) -> bool {
+        Contains::<scf::ForallOp<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let b = rw.ssa();
+        let Some(mut f) = Forall::of(b, op) else { return false };
         let folded = f.bounds.iter_mut().fold(false, |any, list| ofr_fold_list(b, list, false, false) | any);
         if !folded {
             return false;
         }
-        let [(lb, slb), (ub, sub), (st, sst)] = f.bounds.map(|x| crate::patterns::slice::ofr_parts(&x));
-        rw.update::<scf::ForallOp>(op, |o| {
-            (o.dynamic_lower_bound, o.static_lower_bound) = (lb, slb);
-            (o.dynamic_upper_bound, o.static_upper_bound) = (ub, sub);
-            (o.dynamic_step, o.static_step) = (st, sst);
+        let [(lb, slb), (ub, sub), (st, sst)] = f.bounds.map(|x| ofr_parts(&x));
+        rw.modify(op, |s| {
+            s.set_operand_group(op, 0, &lb);
+            s.set_operand_group(op, 1, &ub);
+            s.set_operand_group(op, 2, &st);
+        });
+        rw.update::<scf::ForallOp<'a>>(op, |o| {
+            o.static_lower_bound = slb;
+            o.static_upper_bound = sub;
+            o.static_step = sst;
         });
         true
     }
+}
 
-    #[rewrite(scf::ForallOp)]
-    fn forall_op_iter_args_folder<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, _: scf::ForallOp<'a>) -> bool {
-        let b = &*rw.body;
-        let f = b.forall(op);
-        let (_, iter_args) = f.args(b);
-        let iter_args = iter_args.to_vec();
-        let results = b[op].results.to_vec();
+/// `ForallOpIterArgsFolder` (upstream's canonicalization pattern of the name)
+pub struct ForallOpIterArgsFolder;
+
+impl<'a, O: ScfRegistry<'a>> Pattern<'a, O> for ForallOpIterArgsFolder {
+    const NAME: &'static str = "ForallOpIterArgsFolder";
+
+    fn matches(op: &O) -> bool {
+        Contains::<scf::ForallOp<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let b = rw.ssa();
+        let Some(f) = Forall::of(b, op) else { return false };
+        let iter_args = f.args(b).1.to_vec();
+        let results = b.results(op).to_vec();
         let mut dead = Vec::new();
         let mut kept = Vec::new();
         for (i, (r, arg)) in results.iter().zip(&iter_args).enumerate() {
-            if b[*r].uses.is_empty() || Forall::combining(b, *arg).is_empty() {
+            if !b.has_uses(*r) || Forall::combining(b, *arg).is_empty() {
                 dead.push(i);
             } else {
-                kept.push(f.outputs[i]);
+                kept.push(i);
             }
         }
         if dead.is_empty() {
             return false;
         }
         for i in &dead {
-            for c in Forall::combining(rw.body, iter_args[*i]) {
+            for c in Forall::combining(rw.ssa(), iter_args[*i]) {
                 rw.erase_op(c);
             }
         }
@@ -122,39 +175,52 @@
             rw.replace_all_uses(iter_args[*i], f.outputs[*i]);
             rw.replace_all_uses(results[*i], f.outputs[*i]);
         }
+        // a forall of the outputs kept, the old body moved into it
+        let outputs: Vec<ValueId> = kept.iter().map(|i| f.outputs[*i]).collect();
         let rank = f.rank();
-        let block = f.block;
-        rw.modify(op, |body| body.erase_args(block, &dead.iter().map(|i| rank + i).collect::<Vec<_>>()));
-        let new = rw.erase_op_results(op, &dead);
-        let kept_types = rw.body.types(&kept);
-        rw.update::<scf::ForallOp>(new, |o| {
-            o.outputs = kept;
-            o.outputs_ty = kept_types;
-        });
+        rw.set_before(op);
+        let new = new_forall(rw, op, &f.bounds, &outputs);
+        let (from, into) = (rw.ssa().region(op, 0), rw.ssa().region(new, 0));
+        rw.inline_region(from, into, 0);
+        rw.modify(new, |s| dead.iter().rev().for_each(|i| s.erase_arg(f.block, rank + i)));
+        let new_results = rw.ssa().results(new).to_vec();
+        let mut repl: Vec<ValueId> = f.outputs.clone();
+        for (k, i) in kept.iter().enumerate() {
+            repl[*i] = new_results[k];
+        }
+        rw.replace_op(op, &repl);
         true
     }
+}
 
-    #[rewrite(scf::ForallOp)]
-    fn forall_op_single_or_zero_iteration_dims_folder<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, _: scf::ForallOp<'a>) -> bool {
-        let b = &*rw.body;
-        if matches!(b[op].get("mapping"), Some(Attribute::Array(m)) if !m.is_empty()) {
+/// `ForallOpSingleOrZeroIterationDimsFolder` (upstream's canonicalization pattern of the name)
+pub struct ForallOpSingleOrZeroIterationDimsFolder;
+
+impl<'a, O: ScfRegistry<'a>> Pattern<'a, O> for ForallOpSingleOrZeroIterationDimsFolder {
+    const NAME: &'static str = "ForallOpSingleOrZeroIterationDimsFolder";
+
+    fn matches(op: &O) -> bool {
+        Contains::<scf::ForallOp<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let b = rw.ssa();
+        if matches!(b.get::<scf::ForallOp<'a>>(op).and_then(|f| f.mapping.clone()), Some(Attribute::Array(m)) if !m.is_empty()) {
             return false;
         }
-        let f = b.forall(op);
+        let Some(f) = Forall::of(b, op) else { return false };
         let ivs = f.args(b).0.to_vec();
-        rw.set_before(op);
-        let mut map = Mapping::default();
+        let mut one = Vec::new();
         let mut kept: [Vec<Ofr>; 3] = Default::default();
-        for (d, iv) in ivs.iter().enumerate() {
+        for d in 0..ivs.len() {
             let [lb, ub, step] = [0, 1, 2].map(|k| f.bounds[k][d]);
-            match rw.body.const_trip_count(lb, ub, step, true) {
-                Some(n) if n.is_zero() => {
+            match trip_count(b, lb, ub, step) {
+                Some(0) => {
                     rw.replace_op(op, &f.outputs);
                     return true;
                 }
-                Some(n) if n.signed() == 1 => {
-                    let v = rw.value_of(lb);
-                    map.map(*iv, v);
+                Some(1) => {
+                    one.push(d);
                     continue;
                 }
                 _ => {}
@@ -164,51 +230,71 @@
             }
         }
         if kept[0].is_empty() {
-            Self::promote(rw, op);
+            promote(rw, op);
             return true;
         }
         if kept[0].len() == f.rank() {
             return false;
         }
-        let b = &*rw.body;
-        let attrs: Vec<_> = b[op].all_attrs().into_iter().filter(|a| !BOUND_ATTRS.contains(&&*a.name) && !matches!(&*a.name, "operandSegmentSizes" | "mapping")).collect();
-        let mapping = b[op].get("mapping");
-        let loc = b[op].loc();
         rw.set_before(op);
-        let region = rw.new_region();
-        let forall = Forall::op(rw.body, &kept, &f.outputs, mapping, region);
-        let new = rw.emit_with(alloc::boxed::Box::new(forall), |body, n| {
-            body[n].set_loc(loc);
-            for a in attrs {
-                body[n].set(&a.name, a.value.unwrap_or(Attribute::Unit));
+        let mut map = Mapping::new();
+        for d in &one {
+            let v = value_of(rw, f.bounds[0][*d]);
+            map.map_value(ivs[*d], v);
+        }
+        let new = new_forall(rw, op, &kept, &f.outputs);
+        let r = rw.ssa().region(new, 0);
+        let mut arg_tys = alloc::vec![Type::Index; kept[0].len()];
+        arg_tys.extend(types(rw.ssa(), f.args(rw.ssa()).1));
+        let nb = rw.create_block(r, &arg_tys);
+        let nargs = rw.ssa().args(nb).to_vec();
+        let old_args = rw.ssa().args(f.block).to_vec();
+        let mut k = 0;
+        for (i, a) in old_args.iter().enumerate() {
+            if i < ivs.len() && one.contains(&i) {
+                continue;
             }
-            body.add_region(n);
-        });
-        let (from, into) = (rw.body[op].regions()[0], rw.body[new].regions()[0]);
-        rw.clone_region_before(from, into, None, &mut map);
-        let res = rw.body[new].results.to_vec();
+            map.map_value(*a, nargs[k]);
+            k += 1;
+        }
+        rw.set_end(nb);
+        for o in rw.ssa().block_ops(f.block).collect::<Vec<_>>() {
+            rw.clone_op(o, &mut map);
+        }
+        let res = rw.ssa().results(new).to_vec();
         rw.replace_op(op, &res);
         true
     }
+}
 
-    #[rewrite(scf::ForallOp)]
-    fn forall_op_replace_constant_induction_var<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, _: scf::ForallOp<'a>) -> bool {
-        let b = &*rw.body;
-        let f = b.forall(op);
+/// `ForallOpReplaceConstantInductionVar` (upstream's canonicalization pattern of the name)
+pub struct ForallOpReplaceConstantInductionVar;
+
+impl<'a, O: ScfRegistry<'a>> Pattern<'a, O> for ForallOpReplaceConstantInductionVar {
+    const NAME: &'static str = "ForallOpReplaceConstantInductionVar";
+
+    fn matches(op: &O) -> bool {
+        Contains::<scf::ForallOp<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let b = rw.ssa();
+        let Some(f) = Forall::of(b, op) else { return false };
         let ivs = f.args(b).0.to_vec();
         rw.set_before(op);
         let mut changed = false;
         for (d, iv) in ivs.iter().enumerate() {
-            if rw.body[*iv].uses.is_empty() {
+            if !rw.ssa().has_uses(*iv) {
                 continue;
             }
             let [lb, ub, step] = [0, 1, 2].map(|k| f.bounds[k][d]);
-            if rw.body.const_trip_count(lb, ub, step, true).is_none_or(|n| n.signed() != 1) {
+            if trip_count(rw.ssa(), lb, ub, step) != Some(1) {
                 continue;
             }
-            let v = rw.value_of(lb);
+            let v = value_of(rw, lb);
             rw.replace_all_uses(*iv, v);
             changed = true;
         }
         changed
     }
+}

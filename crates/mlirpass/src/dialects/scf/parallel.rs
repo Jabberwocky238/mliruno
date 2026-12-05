@@ -1,12 +1,41 @@
+//! `scf.parallel`: its canonicalization patterns (upstream `SCF.cpp`)
 
-// ---- canonicalization patterns: legacy code moved here as it was, to port onto SSA<O> ----
+use mlircontext::{Contains, OpId};
+use mlirformat::scf;
 
-    #[rewrite(scf::ParallelOp)]
-    fn parallel_op_single_or_zero_iteration_dims_folder<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: scf::ParallelOp<'a>) -> bool {
+use super::_canonicalize::*;
+use crate::rewrite::{Canonicalize, Pattern, Rewriter};
+
+impl<'a, O: ScfRegistry<'a>> Canonicalize<'a, O> for scf::ParallelOp<'a> {
+    type Patterns = (ParallelOpSingleOrZeroIterationDimsFolder, (MergeNestedParallelLoops, ()));
+}
+
+/// `ParallelOpSingleOrZeroIterationDimsFolder` (upstream's canonicalization pattern of the name)
+pub struct ParallelOpSingleOrZeroIterationDimsFolder;
+
+impl<'a, O: ScfRegistry<'a>> Pattern<'a, O> for ParallelOpSingleOrZeroIterationDimsFolder {
+    const NAME: &'static str = "ParallelOpSingleOrZeroIterationDimsFolder";
+
+    fn matches(op: &O) -> bool {
+        Contains::<scf::ParallelOp<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
         parallel_single_or_zero(rw, op)
     }
+}
 
-    #[rewrite(scf::ParallelOp)]
-    fn merge_nested_parallel_loops<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: scf::ParallelOp<'a>) -> bool {
+/// `MergeNestedParallelLoops` (upstream's canonicalization pattern of the name)
+pub struct MergeNestedParallelLoops;
+
+impl<'a, O: ScfRegistry<'a>> Pattern<'a, O> for MergeNestedParallelLoops {
+    const NAME: &'static str = "MergeNestedParallelLoops";
+
+    fn matches(op: &O) -> bool {
+        Contains::<scf::ParallelOp<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
         merge_nested_parallel(rw, op)
     }
+}

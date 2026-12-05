@@ -1,48 +1,65 @@
+//! `scf.for`: its canonicalization pattern (upstream `SCF.cpp`)
 
-// ---- canonicalization patterns: legacy code moved here as it was, to port onto SSA<O> ----
+use alloc::vec::Vec;
+use mlircontext::{Contains, OpId, Type, ValueId};
+use mlirformat::{scf, tensor};
 
-    #[rewrite(scf_hand::For)]
-    fn for_op_tensor_cast_folder<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: scf_hand::For<'a>) -> bool {
+use super::_canonicalize::*;
+use crate::rewrite::{Canonicalize, Pattern, Rewriter};
+
+impl<'a, O: ScfRegistry<'a>> Canonicalize<'a, O> for scf::For<'a> {
+    type Patterns = (ForOpTensorCastFolder, ());
+}
+
+// TODO: RegionBranchOpInterfacePatterns and InlineRegionBranchOp need RegionBranchOpInterface, not in
+// mlirformat yet
+
+/// `ForOpTensorCastFolder` (upstream's canonicalization pattern of the name)
+pub struct ForOpTensorCastFolder;
+
+impl<'a, O: ScfRegistry<'a>> Pattern<'a, O> for ForOpTensorCastFolder {
+    const NAME: &'static str = "ForOpTensorCastFolder";
+
+    fn matches(op: &O) -> bool {
+        Contains::<scf::For<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
         const CONTROL: usize = 3;
-        let b = &*rw.body;
-        let inits_operands = b[op].operands();
-        let inits = inits_operands.get(CONTROL..).unwrap_or_default();
-        let found = b[op].results.iter().zip(inits).enumerate().find_map(|(k, (r, init))| {
-            let cast = b.def_of::<tensor::CastOp>(*init)?;
-            let (src, dst) = (b[cast].operands()[0], b[cast].results[0]);
-            (b[src].ty != b[dst].ty && Body::preserves_static(&b[dst].ty, &b[src].ty) && b[*r].uses.len() == 1).then_some((k, src))
+        let b = rw.ssa();
+        let inits = b.operands(op).get(CONTROL..).unwrap_or_default().to_vec();
+        let found = b.results(op).iter().zip(&inits).enumerate().find_map(|(k, (r, init))| {
+            let cast = def_of::<O, tensor::CastOp<'a>>(b, *init)?;
+            let (src, dst) = (b.operand(cast, 0), b.result(cast, 0));
+            (b.value_type(src) != b.value_type(dst) && preserves_static(b.value_type(dst), b.value_type(src)) && b.uses(*r).len() == 1).then_some((k, src))
         });
         let Some((k, src)) = found else { return false };
-        let (old_ty, new_ty) = (b[b[op].operands()[CONTROL + k]].ty.clone(), b[src].ty.clone());
-        let loc = b[op].loc();
-        let block = b.entry(op, 0).expect("a body");
-        let cast = |rw: &mut Rewriter<'_, 'a>, v: ValueId, ty: Type<'a>| {
-            let vt = rw.body[v].ty.clone();
-            let c = rw.emit(tensor::CastOp { source: v, source_ty: vt, dest: ty, ..Default::default() });
-            rw.body[c].set_loc(loc.clone());
-            c
-        };
-        let arg = b[block].args[1 + k];
-        let result = b[op].results[k];
-
-        rw.modify(op, |body| {
-            body.set_operand(op, CONTROL + k, src);
-            body[arg].ty = new_ty.clone();
-            body[result].ty = new_ty.clone();
+        let (old_ty, new_ty) = (b.value_type(b.operand(op, CONTROL + k)).clone(), b.value_type(src).clone());
+        let loc = b.loc(op).cloned();
+        let Some(block) = entry(b, op, 0) else { return false };
+        let arg = b.args(block)[1 + k];
+        let result = b.result(op, k);
+        rw.modify(op, |s| {
+            s.set_operand(op, CONTROL + k, src);
+            s.set_value_type(arg, new_ty.clone());
+            s.set_value_type(result, new_ty.clone());
         });
+        let cast = |rw: &mut Rewriter<'_, 'a, O>, v: ValueId, ty: Type<'a>| {
+            let parts = tensor::CastOpParts { source: v, source_ty: rw.ssa().value_type(v).clone(), dest: ty };
+            let c = rw.create(tensor::CastOp::default(), tensor::CastOp::state(parts, Vec::new(), loc.clone()));
+            (c, rw.ssa().result(c, 0))
+        };
         rw.set_start(block);
-        let into = cast(rw, arg, old_ty.clone());
-        let into = rw.body[into].results[0];
-        rw.replace_uses_if(arg, into, |b, u| b[u.op].results.first() != Some(&into));
-        let y = rw.body.last_op(block).expect("a terminator");
+        let (into_op, into) = cast(rw, arg, old_ty.clone());
+        rw.replace_uses_if(arg, into, |u| u.op != into_op);
+        let Some(y) = rw.ssa().last_op(block) else { return false };
         rw.set_before(y);
-        let yielded = rw.body[y].operands()[k];
-        let out = cast(rw, yielded, new_ty.clone());
-        let out = rw.body[out].results[0];
-        rw.modify(y, |body| body.set_operand(y, k, out));
+        let yielded = rw.ssa().operand(y, k);
+        let (_, out) = cast(rw, yielded, new_ty);
+        rw.set_operand(y, k, out);
         rw.set_after(op);
-        let after = cast(rw, result, old_ty);
-        let after = rw.body[after].results[0];
-        rw.replace_uses_if(result, after, |b, u| b[u.op].results.first() != Some(&after));
+        let (after_op, after) = cast(rw, result, old_ty);
+        rw.replace_uses_if(result, after, |u| u.op != after_op);
         true
     }
+}

@@ -1,38 +1,66 @@
+//! `scf.execute_region`: its canonicalization pattern (upstream `SCF.cpp`)
 
-// ---- canonicalization patterns: legacy code moved here as it was, to port onto SSA<O> ----
+use alloc::vec::Vec;
+use mlircontext::{Contains, OpId, ValueId};
+use mlirformat::scf;
 
-    #[rewrite(scf_hand::ExecuteRegion)]
-    fn multi_block_execute_inliner<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: scf_hand::ExecuteRegion<'a>) -> bool {
-        let b = &*rw.body;
-        if b[op].get("no_inline").is_some() {
+use super::_canonicalize::*;
+use crate::rewrite::{Canonicalize, Pattern, Rewriter};
+
+impl<'a, O: ScfRegistry<'a>> Canonicalize<'a, O> for scf::ExecuteRegion<'a> {
+    type Patterns = (MultiBlockExecuteInliner, ());
+}
+
+// TODO: RegionBranchOpInterfacePatterns and InlineRegionBranchOp need RegionBranchOpInterface, not in
+// mlirformat yet
+
+/// `MultiBlockExecuteInliner` (upstream's canonicalization pattern of the name)
+pub struct MultiBlockExecuteInliner;
+
+impl<'a, O: ScfRegistry<'a>> Pattern<'a, O> for MultiBlockExecuteInliner {
+    const NAME: &'static str = "MultiBlockExecuteInliner";
+
+    fn matches(op: &O) -> bool {
+        Contains::<scf::ExecuteRegion<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let b = rw.ssa();
+        if b.get::<scf::ExecuteRegion<'a>>(op).is_none_or(|e| e.no_inline) {
             return false;
         }
+        // its parent a function (FunctionOpInterface: a symbol op whose region is not a graph) or
+        // another scf.execute_region
         let Some(parent) = b.parent_op(op) else { return false };
-        if !(b.has(parent, mlirformat::Trait::FunctionOpInterface) || b[parent].is::<scf_hand::ExecuteRegion>()) {
+        let is_func = b.spec(parent).traits.set.is_isolated_from_above && b.spec(parent).traits.set.automatic_allocation_scope;
+        if !(is_func || b.is::<scf::ExecuteRegion<'a>>(parent)) {
             return false;
         }
-        let prev = b[op].parent.expect("placed");
-        let region = b[op].regions()[0];
-        let entry = b[region].blocks[0];
-        let post = rw.split_block(prev, op);
+        let region = b.region(op, 0);
+        let entry_blk = b.blocks(region)[0];
+        let blocks = b.blocks(region).to_vec();
+        let Some(prev) = b.parent_block(op) else { return false };
+        let post = rw.split_block(op);
         rw.set_end(prev);
-        rw.emit(cf::Br { dest: entry, ..Default::default() });
-        for blk in rw.body[region].blocks.clone() {
-            let Some(t) = rw.body.last_op(blk) else { continue };
-            if rw.body[t].is::<scf::YieldOp>() {
-                rw.set_before(t);
-                let vals = rw.body[t].operands();
-                let tys = rw.body.types(&vals);
-                rw.emit(cf::Br { dest: post, dest_operands: vals.to_vec(), dest_types: tys, ..Default::default() });
-                rw.erase_op(t);
+        let parts = mlirformat::cf::BrParts { dest: entry_blk, dest_operands: Vec::new(), dest_types: Vec::new() };
+        rw.create(mlirformat::cf::Br::default(), mlirformat::cf::Br::state(parts, Vec::new(), None));
+        for blk in blocks {
+            let Some(t) = rw.ssa().last_op(blk) else { continue };
+            if rw.ssa().is::<scf::YieldOp<'a>>(t) {
+                let vals = rw.ssa().operands(t).to_vec();
+                let parts = mlirformat::cf::BrParts { dest: post, dest_types: types(rw.ssa(), &vals), dest_operands: vals };
+                rw.replace_with(t, mlirformat::cf::Br::default(), mlirformat::cf::Br::state(parts, Vec::new(), None));
             }
         }
-        let outer = rw.body[prev].parent.expect("in region");
-        rw.inline_region_before(region, outer, Some(post));
-        let args: Vec<ValueId> = rw.body[op].results.clone().into_iter().map(|r| {
-            let ty = rw.body[r].ty.clone();
-            rw.body.add_arg(post, ty)
+        let outer = rw.ssa().block_parent(prev).expect("in a region");
+        let at = rw.ssa().blocks(outer).iter().position(|x| *x == post).expect("the block split off");
+        rw.inline_region(region, outer, at);
+        let results = rw.ssa().results(op).to_vec();
+        let args: Vec<ValueId> = results.iter().map(|r| {
+            let ty = rw.ssa().value_type(*r).clone();
+            rw.modify(op, |s| s.add_arg(post, ty, None))
         }).collect();
         rw.replace_op(op, &args);
         true
     }
+}

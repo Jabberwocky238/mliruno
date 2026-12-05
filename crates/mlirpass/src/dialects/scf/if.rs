@@ -1,157 +1,223 @@
+//! `scf.if`: its fold and canonicalization patterns (upstream `SCF.cpp`)
 
-// ---- canonicalization patterns: legacy code moved here as it was, to port onto SSA<O> ----
+use alloc::vec::Vec;
+use mlircontext::{Attribute, Contains, OpId, Type, SSA};
+use mlirformat::{arith, scf};
 
-    #[rewrite(scf_hand::If)]
-    fn convert_trivial_if_to_select<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: scf_hand::If<'a>) -> bool {
-        let b = &*rw.body;
-        if b[op].results.is_empty() {
+use super::_canonicalize::*;
+use crate::rewrite::{Canonicalize, Fold, FoldResult, Operands, Pattern, Rewriter};
+
+impl<'a, O: ScfRegistry<'a>> Fold<'a, O> for scf::If<'a> {
+    fn fold(ssa: &mut SSA<'a, O>, op: OpId, c: Operands<'_, 'a>) -> FoldResult<'a> {
+        fold_if(ssa, op, c)
+    }
+}
+
+impl<'a, O: ScfRegistry<'a>> Canonicalize<'a, O> for scf::If<'a> {
+    type Patterns = (CombineIfs, (CombineNestedIfs, (ConditionPropagation, (ConvertTrivialIfToSelect, (RemoveEmptyElseBranch, (ReplaceIfYieldWithConditionOrValue, ()))))));
+}
+
+// TODO: RegionBranchOpInterfacePatterns and InlineRegionBranchOp need RegionBranchOpInterface, not in
+// mlirformat yet
+
+/// `ConvertTrivialIfToSelect` (upstream's canonicalization pattern of the name)
+pub struct ConvertTrivialIfToSelect;
+
+impl<'a, O: ScfRegistry<'a>> Pattern<'a, O> for ConvertTrivialIfToSelect {
+    const NAME: &'static str = "ConvertTrivialIfToSelect";
+
+    fn matches(op: &O) -> bool {
+        Contains::<scf::If<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let b = rw.ssa();
+        if b.results(op).is_empty() {
             return false;
         }
-        let cond = b[op].operands()[0];
-        let (tr, er) = (b[op].regions()[0], b[op].regions()[1]);
-        let (Some(ty), Some(ey)) = (b.region_terminator(op, 0), b.region_terminator(op, 1)) else { return false };
-        let (targs, eargs) = (b[ty].operands(), b[ey].operands());
-        let in_region = |v: ValueId, r: RegionId| b.value_block(v).and_then(|blk| b[blk].parent) == Some(r);
-        let non_hoistable: Vec<Type> = targs.iter().zip(&eargs).filter(|(t, e)| in_region(**t, tr) || in_region(**e, er)).map(|(t, _)| b[*t].ty.clone()).collect();
-        if non_hoistable.len() == b[op].results.len() {
+        let cond = b.operand(op, 0);
+        let (tr, er) = (b.region(op, 0), b.region(op, 1));
+        let (Some(ty), Some(ey)) = (region_terminator(b, op, 0), region_terminator(b, op, 1)) else { return false };
+        let (targs, eargs) = (b.operands(ty).to_vec(), b.operands(ey).to_vec());
+        let non_hoistable: Vec<Type<'a>> = targs.iter().zip(&eargs).filter(|(t, e)| value_region(b, **t) == Some(tr) || value_region(b, **e) == Some(er)).map(|(t, _)| b.value_type(*t).clone()).collect();
+        if non_hoistable.len() == b.results(op).len() {
             return false;
         }
+        let loc = b.loc(op).cloned();
         rw.set_before(op);
-        let new = { let __region_then_region = rw.new_region(); let __region_else_region = rw.new_region(); rw.emit_with(alloc::boxed::Box::new(scf_hand::If { condition: cond, then_region: __region_then_region, else_region: __region_else_region, condition_ty: Type::I1, results: (non_hoistable).to_vec(), ..Default::default() }), |body, n| {
-            body.add_region(n);
-            body.add_region(n);
-        }) };
-        let (nt, ne) = (rw.body[new].regions()[0], rw.body[new].regions()[1]);
-        rw.take_body(nt, tr);
-        rw.take_body(ne, er);
+        let new = new_if(rw, cond, non_hoistable, tr, loc);
+        let (nt, ne) = (rw.ssa().region(new, 0), rw.ssa().region(new, 1));
+        rw.inline_region(tr, nt, 0);
+        rw.inline_region(er, ne, 0);
         let mut results = Vec::new();
         let (mut ty_vals, mut fy_vals) = (Vec::new(), Vec::new());
         rw.set_before(new);
         for (t, e) in targs.into_iter().zip(eargs) {
-            let ib = &*rw.body;
-            let inr = |v: ValueId, r: RegionId| ib.value_block(v).and_then(|blk| ib[blk].parent) == Some(r);
-            if inr(t, nt) || inr(e, ne) {
-                results.push(rw.body[new].results[ty_vals.len()]);
+            let s = rw.ssa();
+            if value_region(s, t) == Some(nt) || value_region(s, e) == Some(ne) {
+                results.push(s.result(new, ty_vals.len()));
                 ty_vals.push(t);
                 fy_vals.push(e);
             } else if t == e {
                 results.push(t);
             } else {
-                let tyv = rw.body[t].ty.clone();
-                let s = rw.emit(arith::Select { condition: cond, true_value: t, false_value: e, condition_ty: rw.body[cond].ty.clone(), result: tyv, ..Default::default() });
-                results.push(rw.body[s].results[0]);
+                let parts = arith::SelectParts { condition: cond, true_value: t, false_value: e, condition_ty: s.value_type(cond).clone(), result: s.value_type(t).clone() };
+                results.push(rw.put(arith::Select::default(), arith::Select::state(parts, Vec::new(), None)));
             }
         }
-        let (tblk, eblk) = (rw.body.entry(new, 0).expect("then"), rw.body.entry(new, 1).expect("else"));
-        let (old_ty, old_ey) = (rw.body.last_op(tblk).expect("yield"), rw.body.last_op(eblk).expect("yield"));
-        rw.set_end(tblk);
-        { let o_: &[ValueId] = &ty_vals; rw.replace_by(old_ty, scf::YieldOp { results: o_[0..].to_vec(), results_ty: rw.body.types(&o_[0..]), ..Default::default() }) };
-        rw.set_end(eblk);
-        { let o_: &[ValueId] = &fy_vals; rw.replace_by(old_ey, scf::YieldOp { results: o_[0..].to_vec(), results_ty: rw.body.types(&o_[0..]), ..Default::default() }) };
+        let (Some(old_ty), Some(old_ey)) = (region_terminator(rw.ssa(), new, 0), region_terminator(rw.ssa(), new, 1)) else { return false };
+        replace_yield(rw, old_ty, &ty_vals);
+        replace_yield(rw, old_ey, &fy_vals);
         rw.replace_op(op, &results);
         true
     }
+}
 
-    #[rewrite(scf_hand::If)]
-    fn condition_propagation<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: scf_hand::If<'a>) -> bool {
-        let b = &*rw.body;
-        let cond = b[op].operands()[0];
-        if b.constant_of(cond).is_some() {
+/// `ConditionPropagation` (upstream's canonicalization pattern of the name)
+pub struct ConditionPropagation;
+
+impl<'a, O: ScfRegistry<'a>> Pattern<'a, O> for ConditionPropagation {
+    const NAME: &'static str = "ConditionPropagation";
+
+    fn matches(op: &O) -> bool {
+        Contains::<scf::If<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let b = rw.ssa();
+        let cond = b.operand(op, 0);
+        if constant_of(b, cond).is_some() {
             return false;
         }
-        let (tr, er) = (b[op].regions()[0], b[op].regions()[1]);
+        let (tr, er) = (b.region(op, 0), b.region(op, 1));
         let mut changed = false;
         let (mut t_const, mut f_const) = (None, None);
-        for u in rw.body[cond].uses.clone().into_iter().rev() {
-            let Some(r) = rw.body.op_region(u.op) else { continue };
-            let side = if rw.body.region_encloses(tr, r) {
-                Some(true)
-            } else if rw.body.region_encloses(er, r) {
-                Some(false)
+        for u in rw.ssa().uses(cond).to_vec().into_iter().rev() {
+            let Some(r) = op_region(rw.ssa(), u.op) else { continue };
+            let side = if region_encloses(rw.ssa(), tr, r) {
+                true
+            } else if region_encloses(rw.ssa(), er, r) {
+                false
             } else {
-                None
+                continue;
             };
-            let Some(v) = side else { continue };
             changed = true;
-            let slot = if v { &mut t_const } else { &mut f_const };
+            let slot = if side { &mut t_const } else { &mut f_const };
             let c = match *slot {
                 Some(c) => c,
                 None => {
                     rw.set_before(op);
-                    let c = rw.emit(arith::Constant { value: Attribute::Bool(v), result: Type::I1, ..Default::default() });
-                    let c = rw.body[c].results[0];
+                    let c = arith_constant(rw, Attribute::Bool(side), Type::I1);
                     *slot = Some(c);
                     c
                 }
             };
-            rw.modify(u.op, |body| body.set_operand(u.op, u.index as usize, c));
+            rw.set_operand(u.op, u.index as usize, c);
         }
         changed
     }
+}
 
-    #[rewrite(scf_hand::If)]
-    fn replace_if_yield_with_condition_or_value<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: scf_hand::If<'a>) -> bool {
-        let b = &*rw.body;
-        if b[op].results.is_empty() {
+/// `ReplaceIfYieldWithConditionOrValue` (upstream's canonicalization pattern of the name)
+pub struct ReplaceIfYieldWithConditionOrValue;
+
+impl<'a, O: ScfRegistry<'a>> Pattern<'a, O> for ReplaceIfYieldWithConditionOrValue {
+    const NAME: &'static str = "ReplaceIfYieldWithConditionOrValue";
+
+    fn matches(op: &O) -> bool {
+        Contains::<scf::If<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let b = rw.ssa();
+        if b.results(op).is_empty() {
             return false;
         }
-        let (Some(ty), Some(ey)) = (b.region_terminator(op, 0), b.region_terminator(op, 1)) else { return false };
-        let triples: Vec<_> = b[ty].operands().iter().zip(&b[ey].operands()).zip(&b[op].results).map(|((t, e), r)| (*t, *e, *r)).collect();
-        let cond = b[op].operands()[0];
+        let (Some(ty), Some(ey)) = (region_terminator(b, op, 0), region_terminator(b, op, 1)) else { return false };
+        let triples: Vec<_> = b.operands(ty).iter().zip(b.operands(ey)).zip(b.results(op)).map(|((t, e), r)| (*t, *e, *r)).collect();
+        let cond = b.operand(op, 0);
         rw.set_before(op);
         let mut changed = false;
         for (t, e, r) in triples {
             if t == e {
-                if !rw.body[r].uses.is_empty() {
-                    rw.body.replace_all_uses(r, t);
+                if rw.ssa().has_uses(r) {
+                    rw.replace_all_uses(r, t);
                     changed = true;
                 }
                 continue;
             }
-            let (Some(Attribute::Bool(tv)), Some(Attribute::Bool(fv))) = (rw.body.constant_of(t), rw.body.constant_of(e)) else { continue };
-            if !tv && fv && !rw.body[r].uses.is_empty() {
-                let Some(one) = rw.body.materialize(rw.body.def_op(t).expect("constant"), &Attribute::Bool(true), &Type::I1) else { continue };
-                let c = rw.emit_box(one);
-                let c = rw.body[c].results[0];
-                let x = rw.emit(arith::XOrI { lhs: cond, rhs: c, result: Type::I1, ..Default::default() });
-                let x = rw.body[x].results[0];
-                rw.body.replace_all_uses(r, x);
+            let (Some(Attribute::Bool(tv)), Some(Attribute::Bool(fv))) = (constant_of(rw.ssa(), t), constant_of(rw.ssa(), e)) else { continue };
+            if !tv && fv && rw.ssa().has_uses(r) {
+                let one = arith_constant(rw, Attribute::Bool(true), Type::I1);
+                let parts = arith::XOrIParts { lhs: cond, rhs: one, result: Type::I1 };
+                let x = rw.put(arith::XOrI::default(), arith::XOrI::state(parts, Vec::new(), None));
+                rw.replace_all_uses(r, x);
                 changed = true;
             }
-            if tv && !fv && !rw.body[r].uses.is_empty() {
-                rw.body.replace_all_uses(r, cond);
+            if tv && !fv && rw.ssa().has_uses(r) {
+                rw.replace_all_uses(r, cond);
                 changed = true;
             }
         }
         changed
     }
+}
 
-    #[rewrite(scf_hand::If)]
-    fn combine_ifs<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: scf_hand::If<'a>) -> bool {
-        combine_ifs(rw, op)
+/// `CombineIfs` (upstream's canonicalization pattern of the name)
+pub struct CombineIfs;
+
+impl<'a, O: ScfRegistry<'a>> Pattern<'a, O> for CombineIfs {
+    const NAME: &'static str = "CombineIfs";
+
+    fn matches(op: &O) -> bool {
+        Contains::<scf::If<'a>>::as_op(op).is_some()
     }
 
-    #[rewrite(scf_hand::If)]
-    fn remove_empty_else_branch<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: scf_hand::If<'a>) -> bool {
-        let b = &*rw.body;
-        if !b[op].results.is_empty() {
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        combine_ifs(rw, op)
+    }
+}
+
+/// `RemoveEmptyElseBranch` (upstream's canonicalization pattern of the name)
+pub struct RemoveEmptyElseBranch;
+
+impl<'a, O: ScfRegistry<'a>> Pattern<'a, O> for RemoveEmptyElseBranch {
+    const NAME: &'static str = "RemoveEmptyElseBranch";
+
+    fn matches(op: &O) -> bool {
+        Contains::<scf::If<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let b = rw.ssa();
+        if !b.results(op).is_empty() {
             return false;
         }
-        let Some(eb) = b.entry(op, 1) else { return false };
-        if b.len_ops(eb) != 1 {
+        let Some(eb) = entry(b, op, 1) else { return false };
+        if b.block_len(eb) != 1 {
             return false;
         }
-        let tr = b[op].regions()[0];
-        let ins = b[op].operands();
+        let (tr, cond, loc) = (b.region(op, 0), b.operand(op, 0), b.loc(op).cloned());
         rw.set_before(op);
-        let new = rw.remake(op, &ins, &[]);
-        let nt = rw.body[new].regions()[0];
-        rw.inline_region_before(tr, nt, None);
+        let new = new_if(rw, cond, Vec::new(), tr, loc);
+        let nt = rw.ssa().region(new, 0);
+        rw.inline_region(tr, nt, 0);
         rw.erase_op(op);
         true
     }
+}
 
-    #[rewrite(scf_hand::If)]
-    fn combine_nested_ifs<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: scf_hand::If<'a>) -> bool {
+/// `CombineNestedIfs` (upstream's canonicalization pattern of the name)
+pub struct CombineNestedIfs;
+
+impl<'a, O: ScfRegistry<'a>> Pattern<'a, O> for CombineNestedIfs {
+    const NAME: &'static str = "CombineNestedIfs";
+
+    fn matches(op: &O) -> bool {
+        Contains::<scf::If<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
         combine_nested_ifs(rw, op)
     }
+}

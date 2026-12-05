@@ -1,24 +1,44 @@
+//! `scf.while`: its canonicalization patterns (upstream `SCF.cpp`)
 
-// ---- canonicalization patterns: legacy code moved here as it was, to port onto SSA<O> ----
+use alloc::vec::Vec;
+use mlircontext::{Attribute, Contains, OpId, Type};
+use mlirformat::{arith, scf};
 
-    #[rewrite(scf_hand::While)]
-    fn while_condition_truth<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: scf_hand::While<'a>) -> bool {
-        let b = &*rw.body;
-        let Some(term) = b.region_terminator(op, 0) else { return false };
-        let cond = b[term].operands()[0];
-        let after = b.entry(op, 1).expect("after");
-        let pairs: Vec<_> = b[term].operands()[1..].iter().zip(&b[after].args).map(|(a, x)| (*a, *x)).collect();
+use super::_canonicalize::*;
+use crate::rewrite::{Canonicalize, Pattern, Rewriter};
+
+impl<'a, O: ScfRegistry<'a>> Canonicalize<'a, O> for scf::While<'a> {
+    type Patterns = (WhileConditionTruth, (WhileCmpCond, (WhileOpAlignBeforeArgs, (WhileMoveIfDown, ()))));
+}
+
+// TODO: RegionBranchOpInterfacePatterns and InlineRegionBranchOp need RegionBranchOpInterface, not in
+// mlirformat yet
+
+/// `WhileConditionTruth` (upstream's canonicalization pattern of the name)
+pub struct WhileConditionTruth;
+
+impl<'a, O: ScfRegistry<'a>> Pattern<'a, O> for WhileConditionTruth {
+    const NAME: &'static str = "WhileConditionTruth";
+
+    fn matches(op: &O) -> bool {
+        Contains::<scf::While<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let b = rw.ssa();
+        let (Some(term), Some(after)) = (region_terminator(b, op, 0), entry(b, op, 1)) else { return false };
+        let cond = b.operand(term, 0);
+        let pairs: Vec<_> = b.operands(term)[1..].iter().zip(b.args(after)).map(|(a, x)| (*a, *x)).collect();
         let mut constant = None;
         let mut replaced = false;
         for (yielded, arg) in pairs {
-            if yielded == cond && !rw.body[arg].uses.is_empty() {
+            if yielded == cond && rw.ssa().has_uses(arg) {
                 let c = match constant {
                     Some(c) => c,
                     None => {
                         rw.set_before(op);
-                        let ty = rw.body[cond].ty.clone();
-                        let c = rw.emit(arith::Constant { value: Attribute::Bool(true), result: ty, ..Default::default() });
-                        let c = rw.body[c].results[0];
+                        let ty = rw.ssa().value_type(cond).clone();
+                        let c = arith_constant(rw, Attribute::Bool(true), ty);
                         constant = Some(c);
                         c
                     }
@@ -29,51 +49,83 @@
         }
         replaced
     }
+}
 
-    #[rewrite(scf_hand::While)]
-    fn while_cmp_cond<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: scf_hand::While<'a>) -> bool {
-        let b = &*rw.body;
-        let Some(term) = b.region_terminator(op, 0) else { return false };
-        let Some(cmp) = b.def_of::<arith::CmpI>(b[term].operands()[0]) else { return false };
-        let after = b.entry(op, 1).expect("after");
-        let pairs: Vec<_> = b[term].operands()[1..].iter().zip(&b[after].args).map(|(a, x)| (*a, *x)).collect();
-        let pred = b[cmp].get("predicate");
+/// `WhileCmpCond` (upstream's canonicalization pattern of the name)
+pub struct WhileCmpCond;
+
+impl<'a, O: ScfRegistry<'a>> Pattern<'a, O> for WhileCmpCond {
+    const NAME: &'static str = "WhileCmpCond";
+
+    fn matches(op: &O) -> bool {
+        Contains::<scf::While<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let b = rw.ssa();
+        let (Some(term), Some(after)) = (region_terminator(b, op, 0), entry(b, op, 1)) else { return false };
+        let Some(cmp) = def_of::<O, arith::CmpI<'a>>(b, b.operand(term, 0)) else { return false };
+        let pairs: Vec<_> = b.operands(term)[1..].iter().zip(b.args(after)).map(|(a, x)| (*a, *x)).collect();
+        let pred = int_of(prop(b, cmp, "predicate").as_ref());
         let mut changed = false;
         for (yielded, arg) in pairs {
             for idx in 0..2 {
-                if yielded != rw.body[cmp].operands()[idx] {
+                if yielded != rw.ssa().operand(cmp, idx) {
                     continue;
                 }
-                for u in rw.body[arg].uses.clone().into_iter().rev() {
+                for u in rw.ssa().uses(arg).to_vec().into_iter().rev() {
                     let cmp2 = u.op;
-                    if !rw.body[cmp2].is::<arith::CmpI>() || rw.body[cmp2].parent.is_none() {
+                    let s = rw.ssa();
+                    if !s.is::<arith::CmpI<'a>>(cmp2) || s.parent_block(cmp2).is_none() {
                         continue;
                     }
-                    if rw.body[cmp2].operands()[1 - idx] != rw.body[cmp].operands()[1 - idx] {
+                    if s.operand(cmp2, 1 - idx) != s.operand(cmp, 1 - idx) {
                         continue;
                     }
-                    let (p1, p2) = (int_of(pred.as_ref()), int_of(rw.body[cmp2].get("predicate").as_ref()));
-                    let same = if p1 == p2 {
+                    let p2 = int_of(prop(s, cmp2, "predicate").as_ref());
+                    let same = if pred == p2 {
                         true
-                    } else if p2.zip(p1).is_some_and(|(x, y)| x == invert(y)) {
+                    } else if p2.zip(pred).is_some_and(|(x, y)| x == invert(y)) {
                         false
                     } else {
                         continue;
                     };
-                    rw.replace_by(cmp2, arith::Constant { value: Attribute::Bool(same), result: Type::I1, ..Default::default() });
+                    let state = arith::Constant::state(arith::ConstantParts { result: Type::I1 }, Vec::new(), None);
+                    rw.replace_with(cmp2, arith::Constant { value: Attribute::Bool(same) }, state);
                     changed = true;
                 }
             }
         }
         changed
     }
+}
 
-    #[rewrite(scf_hand::While)]
-    fn while_op_align_before_args<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: scf_hand::While<'a>) -> bool {
+/// `WhileOpAlignBeforeArgs` (upstream's canonicalization pattern of the name)
+pub struct WhileOpAlignBeforeArgs;
+
+impl<'a, O: ScfRegistry<'a>> Pattern<'a, O> for WhileOpAlignBeforeArgs {
+    const NAME: &'static str = "WhileOpAlignBeforeArgs";
+
+    fn matches(op: &O) -> bool {
+        Contains::<scf::While<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
         align_before_args(rw, op)
     }
+}
 
-    #[rewrite(scf_hand::While)]
-    fn while_move_if_down<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: scf_hand::While<'a>) -> bool {
+/// `WhileMoveIfDown` (upstream's canonicalization pattern of the name)
+pub struct WhileMoveIfDown;
+
+impl<'a, O: ScfRegistry<'a>> Pattern<'a, O> for WhileMoveIfDown {
+    const NAME: &'static str = "WhileMoveIfDown";
+
+    fn matches(op: &O) -> bool {
+        Contains::<scf::While<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
         while_move_if_down(rw, op)
     }
+}
