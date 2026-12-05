@@ -73,3 +73,7 @@ mod _linalg;
 mod tosa_to_linalg_named;
 #[cfg(all(feature = "dialect.tosa", feature = "dialect.linalg", feature = "dialect.tensor", feature = "dialect.arith", feature = "dialect.math"))]
 pub use tosa_to_linalg_named::TosaToLinalgNamed;
+#[cfg(all(feature = "dialect.tosa", feature = "dialect.linalg", feature = "dialect.tensor", feature = "dialect.arith", feature = "dialect.math", feature = "dialect.scf", feature = "dialect.index"))]
+mod tosa_to_linalg;
+#[cfg(all(feature = "dialect.tosa", feature = "dialect.linalg", feature = "dialect.tensor", feature = "dialect.arith", feature = "dialect.math", feature = "dialect.scf", feature = "dialect.index"))]
+pub use tosa_to_linalg::TosaToLinalg;

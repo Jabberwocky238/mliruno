@@ -1067,6 +1067,17 @@ impl<O: mlirformat::Embed<D>, D> OpKind<O> for InDialect<D> {
     }
 }
 
+/// The ops of `K` but those of `Allowed` (upstream an illegal dialect with some of its ops
+/// legal: `addIllegalDialect` and then `addLegalOp`)
+pub struct Except<K, Allowed>(core::marker::PhantomData<(K, Allowed)>);
+
+impl<O, K: OpKind<O>, Allowed: OpSet<O>> OpKind<O> for Except<K, Allowed> {
+    #[inline]
+    fn has(op: &O) -> bool {
+        K::has(op) && !Allowed::has(op)
+    }
+}
+
 /// A set of ops as a type list of [`OpKind`]s: `()`, `(K, Rest)`
 pub trait OpSet<O> {
     /// Whether `op` is one of the set

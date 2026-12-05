@@ -31,7 +31,7 @@ impl<'a, O> TosaTensorRegistry<'a> for O where
 }
 
 /// Upstream's type conversion: unsigned integers signless, in a tensor too
-fn signless<'a>(t: &Type<'a>) -> Type<'a> {
+pub(super) fn signless<'a>(t: &Type<'a>) -> Type<'a> {
     let scalar = |t: &Type<'a>| match t {
         Type::Integer { signedness: Signedness::Unsigned, width } => Type::int(*width),
         t => t.clone(),
@@ -142,8 +142,8 @@ fn reassociation(src: &Type<'_>, dst: &Type<'_>) -> Vec<Vec<i64>> {
 }
 
 /// What the lowerings build with, at the rewriter's insertion point
-struct B<'w, 'r, 'a, O> {
-    rw: &'w mut Rewriter<'r, 'a, O>,
+pub(super) struct B<'w, 'r, 'a, O> {
+    pub(super) rw: &'w mut Rewriter<'r, 'a, O>,
 }
 
 impl<'a, O: TosaTensorRegistry<'a>> B<'_, '_, 'a, O> {
@@ -162,7 +162,7 @@ impl<'a, O: TosaTensorRegistry<'a>> B<'_, '_, 'a, O> {
     }
 
     /// The values of the `tosa.const_shape` defining `v`
-    fn const_shape(&self, v: ValueId) -> Option<Vec<i64>> {
+    pub(super) fn const_shape(&self, v: ValueId) -> Option<Vec<i64>> {
         let ssa = self.rw.ssa();
         let c = ssa.defining_op(v).and_then(|d| ssa.get::<tosa::ConstShapeOp<'a>>(d))?;
         let c = Const::try_from(&c.values).ok()?;
@@ -217,7 +217,7 @@ impl<'a, O: TosaTensorRegistry<'a>> B<'_, '_, 'a, O> {
         self.rw.put(tensor::CollapseShapeOp { reassociation: Reshape::attr(&r.to_vec()) }, tensor::CollapseShapeOp::state(tensor::CollapseShapeOpParts { src, src_ty, result }, Vec::new(), None))
     }
 
-    fn expand(&mut self, ty: Type<'a>, src: ValueId, r: &[Vec<i64>]) -> ValueId {
+    pub(super) fn expand(&mut self, ty: Type<'a>, src: ValueId, r: &[Vec<i64>]) -> ValueId {
         let src_ty = self.ty(src);
         if src_ty == ty {
             return src;
