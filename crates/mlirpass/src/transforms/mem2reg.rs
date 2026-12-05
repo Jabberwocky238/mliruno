@@ -5,8 +5,7 @@
 //! by their `which_*` / `visit_*` (the dialect enums' `match`).
 //!
 //! Not here yet: the `region-simplify` option (upstream runs `simplifyRegions` after, by
-//! default); and edges whose operands are a slice of a group (`cf.switch`'s cases) as merge point
-//! predecessors, where the slot is not promoted.
+//! default).
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec;
@@ -261,27 +260,46 @@ pub(super) fn forward_slice<O: mlircontext::Registry>(ssa: &SSA<'_, O>, v: Value
     post
 }
 
-/// The successor operands of edge `index` of branch `term` that can grow and shrink: a whole
-/// operand group (`None` when `term` is no branch, or its operands are a slice of a group)
+/// The successor operands of edge `index` of branch `term` (`None` when `term` is no branch)
 fn edge<'a, O: Mem2RegRegistry<'a>>(ssa: &SSA<'a, O>, term: OpId, index: u32) -> Option<mlirformat::SuccessorOperands<'a>> {
-    mlirformat::successor_operands(ssa, term, index).filter(|s| s.split.is_none())
+    mlirformat::successor_operands(ssa, term, index)
+}
+
+/// The operands of the edge's group with `edit` done at the edge's own (positions in them), and
+/// the slice's new size where the edge is a slice of the group (`cf.switch`'s cases): its segment
+/// attribute resized too, as upstream's `MutableOperandRange` does
+fn edit_edge<'a, O: Mem2RegRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, term: OpId, s: &mlirformat::SuccessorOperands<'a>, edit: impl FnOnce(&mut Vec<ValueId>, usize)) {
+    let mut group = rw.ssa().operand_group(term, s.group).to_vec();
+    let start = rw.ssa().group_range(term, mlircontext::Part::Operands, s.group).start;
+    let before = group.len();
+    edit(&mut group, s.operands.start - start);
+    let grown = group.len() as i64 - before as i64;
+    let segments = s.split.as_ref().and_then(|(name, k)| {
+        let mut parts = mlirformat::Registry::prop(rw.ssa().op(term), name)?.dense_values()?;
+        *parts.get_mut(*k)? += grown;
+        Some((name.clone(), parts))
+    });
+    rw.modify(term, |ssa| {
+        ssa.set_operand_group(term, s.group, &group);
+        if let Some((name, parts)) = segments {
+            let _ = ssa.update_op(term, |o| mlirformat::Registry::set_prop(o, &name, Some(mlircontext::Attribute::dense_i32(&parts))));
+        }
+    });
 }
 
 /// Adds `v` to the operands edge `index` of `term` passes
 fn append_edge_operand<'a, O: Mem2RegRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, term: OpId, index: u32, v: ValueId) {
     let Some(s) = edge(rw.ssa(), term, index) else { return };
-    let mut group = rw.ssa().operand_group(term, s.group).to_vec();
-    group.push(v);
-    rw.modify(term, |ssa| ssa.set_operand_group(term, s.group, &group));
+    let len = s.operands.len();
+    edit_edge(rw, term, &s, |group, at| group.insert(at + len, v));
 }
 
 /// Takes away operand `k` of those edge `index` of `term` passes
 fn erase_edge_operand<'a, O: Mem2RegRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, term: OpId, index: u32, k: usize) {
     let Some(s) = edge(rw.ssa(), term, index) else { return };
-    let mut group = rw.ssa().operand_group(term, s.group).to_vec();
-    let start = rw.ssa().group_range(term, mlircontext::Part::Operands, s.group).start;
-    group.remove(s.operands.start - start + k);
-    rw.modify(term, |ssa| ssa.set_operand_group(term, s.group, &group));
+    edit_edge(rw, term, &s, |group, at| {
+        group.remove(at + k);
+    });
 }
 
 /// The number of block arguments edge `index` of `term` gives (those it makes and those it passes)
