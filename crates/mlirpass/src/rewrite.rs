@@ -162,6 +162,51 @@ impl<'r, 'a, O: Registry> Rewriter<'r, 'a, O> {
         self.ssa.erase_arg(block, i);
     }
 
+    /// Adds `v` at the end of `op`'s last operand group (upstream `insertOperands` at the end)
+    pub fn append_operand(&mut self, op: OpId, v: ValueId) {
+        let groups = self.ssa.group_sizes(op, mlircontext::Part::Operands).len();
+        let Some(g) = groups.checked_sub(1) else { return };
+        let mut vs = self.ssa.operand_group(op, g).to_vec();
+        vs.push(v);
+        self.modify(op, |ssa| ssa.set_operand_group(op, g, &vs));
+    }
+
+    /// `op` made again with the result `extra` after its own (at the end of its last result
+    /// group), its regions moved into the new op, its results' uses taken over; the new op
+    /// (upstream `memoryslot::replaceWithNewResults`)
+    pub fn replace_with_new_results(&mut self, op: OpId, extra: Type<'a>) -> OpId {
+        let s = &*self.ssa;
+        let groups = |part| s.group_sizes(op, part).to_vec();
+        let mut new = OperationState { attrs: s.attrs(op).to_vec(), loc: s.loc(op).cloned(), ..OperationState::default() };
+        for g in 0..groups(mlircontext::Part::Operands).len() {
+            new.operands.push(s.operand_group(op, g).to_vec());
+        }
+        for g in 0..groups(mlircontext::Part::Results).len() {
+            new.results.push(s.result_group(op, g).iter().map(|v| s.value_type(*v).clone()).collect());
+        }
+        match new.results.last_mut() {
+            Some(last) => last.push(extra),
+            None => new.results.push(alloc::vec![extra]),
+        }
+        for g in 0..groups(mlircontext::Part::Successors).len() {
+            new.successors.push(s.successor_group(op, g).to_vec());
+        }
+        new.regions = groups(mlircontext::Part::Regions);
+        let (o, old_results, old_regions) = (s.op(op).clone(), s.results(op).to_vec(), s.regions(op).to_vec());
+        self.set_before(op);
+        let made = self.create_op(o, new);
+        let new_regions = self.ssa.regions(made).to_vec();
+        for (from, to) in old_regions.into_iter().zip(new_regions) {
+            self.inline_region(from, to, 0);
+        }
+        let new_results: Vec<ValueId> = self.ssa.results(made)[..old_results.len()].to_vec();
+        for (from, to) in old_results.into_iter().zip(new_results) {
+            self.replace_all_uses(from, to);
+        }
+        self.erase_op(op);
+        made
+    }
+
     /// Copies `op` and everything in it to the insertion point; `map` takes the old values and
     /// blocks to the new ones
     pub fn clone_op(&mut self, op: OpId, map: &mut Mapping) -> OpId {

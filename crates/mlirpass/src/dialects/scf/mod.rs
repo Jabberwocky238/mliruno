@@ -9,6 +9,7 @@ use crate::dialects::arith::ArithConstants;
 use crate::rewrite::{BothPatterns, Canonicalize, DialectRewrites};
 
 mod _canonicalize;
+mod _slots;
 mod execute_region;
 mod r#for;
 mod forall;
@@ -25,5 +26,7 @@ impl<'a, O: ScfRegistry<'a>> DialectRewrites<'a, O> for mlirformat::scf::ScfDial
     type Constants = ArithConstants;
 }
 
-// The dialect's ops of mlirpass's interfaces (none listed yet)
-mlirpass::interfaces!(mlirformat::scf::ScfDialect {});
+// The dialect's ops of mlirpass's interfaces
+mlirpass::interfaces!(mlirformat::scf::ScfDialect {
+    PromotableRegionOpInterface(ExecuteRegion, For, If, IndexSwitch, While, ForallOp, ParallelOp, ReduceOp)
+});
