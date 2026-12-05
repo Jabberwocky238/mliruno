@@ -742,6 +742,10 @@ impl<'f> Combiner<'f> {
                 Some(v) => self.replace(i, v),
                 None => self.fneg(i, fmf),
             },
+            Op::Cast(CastOp::IntToPtr | CastOp::PtrToInt, _) => match simplify(&self.query(i), i) {
+                Some(v) => self.replace(i, v),
+                None => self.int_ptr_pair(i).unwrap_or(Act::Nothing),
+            },
             Op::Cast(CastOp::Trunc, _) => match simplify(&self.query(i), i) {
                 Some(v) => self.replace(i, v),
                 None => self.trunc(i),
@@ -2119,6 +2123,26 @@ impl<'f> Combiner<'f> {
         Act::Same
     }
 
+    /// `isEliminableCastPair` of an integer and a pointer, with the data layout: `inttoptr
+    /// (ptrtoint P)` is P when the integer holds the pointer (and the address space is the same),
+    /// `ptrtoint (inttoptr X)` is X when the integer types are the same and the pointer holds it.
+    fn int_ptr_pair(&mut self, i: InstId) -> Option<Act> {
+        let Op::Cast(second, _) = self.f.inst(i).op else { return None };
+        let d = self.arg(i, 0).as_inst()?;
+        let Op::Cast(first, _) = self.f.inst(d).op else { return None };
+        let src = self.arg(d, 0);
+        let (st, mt, dt) = (self.f.value_type(&src), self.f.inst(d).ty.clone(), self.f.inst(i).ty.clone());
+        if st != dt {
+            return None;
+        }
+        let ok = match (first, second) {
+            (CastOp::PtrToInt, CastOp::IntToPtr) => mt.int_bits()? >= self.layout.bits(&st).ok()?,
+            (CastOp::IntToPtr, CastOp::PtrToInt) => st.int_bits()? <= self.layout.bits(&mt).ok()?,
+            _ => false,
+        };
+        ok.then(|| self.replace(i, src))
+    }
+
     /// `commonIDivTransforms`: `(X / C1) / C2` as `X / (C1*C2)` when the product does not
     /// overflow (signed of `sdiv`s).
     fn div_of_div(&mut self, op: BinOp, x: &Value, c2: u128, w: u32) -> Option<Act> {
@@ -3024,6 +3048,11 @@ mod tests {
             include_str!("../../tests/opt/instcombine/implied.ll"),
             include_str!("../../tests/opt/instcombine/implied.expected.ll"),
         );
+    }
+
+    #[test]
+    fn selects_of_booleans_and_pointer_casts() {
+        check("instcombine", include_str!("../../tests/opt/instcombine/boolsel.ll"), include_str!("../../tests/opt/instcombine/boolsel.expected.ll"));
     }
 
     #[test]

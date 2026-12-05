@@ -511,10 +511,39 @@ impl Combiner<'_> {
         Some(Act::Same)
     }
 
+    /// LLVM's `foldSelectOfBools`, the part there is: `select C, true, F` as `or C, F` and
+    /// `select C, T, false` as `and C, T` where the other value is poison only when the condition
+    /// is (`impliesPoison`).
+    fn select_of_bools(&mut self, i: InstId) -> Option<Act> {
+        let (c, t, e) = (self.arg(i, 0), self.arg(i, 1), self.arg(i, 2));
+        let ty = self.f.inst(i).ty.clone();
+        if ty.scalar() != &Type::I1 || c.as_const().is_some() || self.f.value_type(&c) != ty {
+            return None;
+        }
+        let value = |v: &Value| match v.as_const() {
+            Some(k) => match &k.kind {
+                crate::ir::ConstKind::Splat(e) => int_of(&Value::Const((**e).clone())).map(|x| x.1),
+                _ => int_of(v).map(|x| x.1),
+            },
+            None => None,
+        };
+        let new = |op: BinOp, b: Value| Some(Act::New(Box::new(Inst { op: Op::Bin(op, Flags::default()), ty: ty.clone(), args: vec![c.clone(), b], name: None })));
+        if value(&t) == Some(1) && super::super::poison::implies_poison(self.f, &e, &c) {
+            return new(BinOp::Or, e);
+        }
+        if value(&e) == Some(0) && super::super::poison::implies_poison(self.f, &t, &c) {
+            return new(BinOp::And, t);
+        }
+        None
+    }
+
     /// LLVM's `visitSelectInst`.
     pub(super) fn select(&mut self, i: InstId) -> Act {
         if let Some(v) = super::simplify(&self.query(i), i) {
             return self.replace(i, v);
+        }
+        if let Some(a) = self.select_of_bools(i) {
+            return a;
         }
         if let Some(a) = self.fp_ordered(i) {
             return a;
