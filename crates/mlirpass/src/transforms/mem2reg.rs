@@ -4,8 +4,8 @@
 //! `PromotableOpInterface`, `PromotableAliaserInterface`, `PromotableRegionOpInterface`), reached
 //! by their `which_*` / `visit_*` (the dialect enums' `match`).
 //!
-//! Not here yet: the `region-simplify` option (upstream runs `simplifyRegions` after, by
-//! default).
+//! The `region-simplify` option is read and does nothing, as upstream's (`Mem2Reg.cpp` never
+//! looks at `enableRegionSimplification`).
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec;
@@ -32,7 +32,8 @@ impl<'a, O: Mem2RegRegistry<'a>, X: Executor + Sync> Pass<'a, O, X> for Mem2Reg 
     const NAME: &'static str = "mem2reg";
     const OPTIONS: &'static [&'static str] = &["region-simplify"];
 
-    fn run(ssa: &mut SSA<'a, O>, op: OpId, _: &Options<'_>, _: &X) -> Result<(), Error> {
+    fn run(ssa: &mut SSA<'a, O>, op: OpId, o: &Options<'_>, _: &X) -> Result<(), Error> {
+        o.flag("region-simplify", true)?;
         // promotion adds block arguments and branch operands, never blocks or edges
         let dom = Dominance::new(ssa, op);
         for r in ssa.regions(op).to_vec() {
