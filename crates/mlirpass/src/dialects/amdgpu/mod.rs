@@ -30,6 +30,16 @@ where
     type Folds = ();
     type Canonicalizations = BothPatterns<<RawBufferLoadOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<RawBufferStoreOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<RawBufferAtomicFaddOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<RawBufferAtomicFmaxOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<RawBufferAtomicSmaxOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<RawBufferAtomicUminOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<RawBufferAtomicCmpswapOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<LDSBarrierOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<MemoryCounterWaitOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<GatherToLDSOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<GlobalLoadAsyncToLDSOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<ScaledMFMAOp<'a> as Canonicalize<'a, O>>::Patterns, ()>>>>>>>>>>>>;
     type Constants = NoConstants;
+
+    // upstream's inliner interface of the dialect: its ops may be inlined anywhere
+
+    fn is_legal_to_inline_op(_: &mlircontext::SSA<'a, O>, _: mlircontext::OpId, _: mlircontext::RegionId, _: bool) -> bool {
+        true
+    }
+
+    fn is_legal_to_inline_region(_: &mlircontext::SSA<'a, O>, _: mlircontext::RegionId, _: mlircontext::RegionId, _: bool) -> bool {
+        true
+    }
 }
 
 // The dialect's ops of mlirpass's interfaces (none listed yet)
