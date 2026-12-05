@@ -228,53 +228,8 @@ pub struct LlvmHand;
 impl LlvmHand {
     
 
-    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-    pub(super) fn prop<'o, 'a>(op: &'o Operation<'a>, name: &str) -> Option<&'o Attribute<'a>> {
-        match &op.properties {
-            Some(Attribute::Dict(d)) => d.iter().find(|a| a.name == name).and_then(|a| a.value.as_ref()),
-            _ => None,
-        }
-    }
-
-    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-    pub(super) fn prop_present(op: &Operation<'_>, name: &str) -> bool {
-        matches!(&op.properties, Some(Attribute::Dict(d)) if d.iter().any(|a| a.name == name))
-    }
-
     pub(super) fn int(a: Option<&Attribute<'_>>) -> Option<i64> {
         a?.int().ok()?.try_into().ok()
-    }
-
-    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-    pub(super) fn visible<'a>(op: &Operation<'a>, elide: &[&str]) -> Vec<NamedAttr<'a>> {
-        let props = match &op.properties {
-            Some(Attribute::Dict(d)) => d.as_slice(),
-            _ => &[],
-        };
-        let mut all: Vec<NamedAttr<'a>> = props.iter().chain(&op.attributes).filter(|a| !elide.contains(&&*a.name)).cloned().collect();
-        all.sort_by(|a, b| a.name.cmp(&b.name));
-        all
-    }
-
-    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-    pub(super) fn fastmath_elided(op: &Operation<'_>) -> bool {
-        Self::prop(op, "fastmathFlags").and_then(|a| a.case_of("llvm.fastmath")) == Some("none")
-    }
-
-    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-    pub(super) fn split<'a, O: crate::Registry<'a>>(p: &Parser<'a, '_, O>, name: &str, mut props: Vec<NamedAttr<'a>>, dict: Vec<NamedAttr<'a>>) -> (Option<Attribute<'a>>, Vec<NamedAttr<'a>>) {
-        let spec = p.opt().spec(name);
-        let mut attrs = Vec::new();
-        for a in dict {
-            match spec.is_some_and(|s| s.is_inherent(&a.name)) {
-                // one not of its property's kind: MLIR leaves the property unset
-                true if a.value.as_ref().is_some_and(|v| !crate::op::inherent_admits(p.opt(), name, &a.name, v)) => {}
-                true => props.push(a),
-                false => attrs.push(a),
-            }
-        }
-        props.sort_by(|a, b| a.name.cmp(&b.name));
-        ((!props.is_empty()).then_some(Attribute::Dict(props)), attrs)
     }
 
     pub(super) fn named<'a>(name: &str, value: Attribute<'a>) -> NamedAttr<'a> {
@@ -352,25 +307,6 @@ impl LlvmHand {
             None => Some(Vec::new()),
             Some(_) => None,
         }
-    }
-
-    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-    /// The operands an `llvm.call`-like op calls with (before its bundles), the operands of each
-    /// bundle and the bundles' tags, where those agree
-    pub(super) fn bundles<'o>(op: &'o Operation<'_>) -> Option<(usize, Vec<i64>, Vec<&'o str>)> {
-        let sizes = Self::prop(op, "operandSegmentSizes")?.dense_values()?;
-        let [callee_n, bundle_n] = sizes[..] else { return None };
-        let (callee_n, bundle_n) = (usize::try_from(callee_n).ok()?, usize::try_from(bundle_n).ok()?);
-        let bundle_sizes = Self::prop(op, "op_bundle_sizes")?.dense_values()?;
-        let tags: Vec<&str> = match Self::prop(op, "op_bundle_tags") {
-            Some(Attribute::Array(ts)) => ts.iter().map(|t| if let Attribute::Str { lit, .. } = t { Some(&**lit) } else { None }).collect::<Option<_>>()?,
-            None => Vec::new(),
-            Some(_) => return None,
-        };
-        if tags.len() != bundle_sizes.len() || bundle_sizes.iter().sum::<i64>() != i64::try_from(bundle_n).ok()? || op.operands.len() != callee_n + bundle_n || op.ty.inputs.len() != callee_n + bundle_n {
-            return None;
-        }
-        Some((callee_n, bundle_sizes, tags))
     }
 
     /// ` ["tag"(%a, %b : t, u), "other"()]` (LLVMDialect.cpp `printOpBundles`): nothing for no
@@ -476,88 +412,7 @@ impl LlvmHand {
         Ok((b, vs, ts))
     }
 
-    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-    /// `llvm.invoke cc @f(%a) to ^ok(..) unwind ^err(..) vararg(t) [bundles] {attrs} : (ta) -> r`
-    /// (LLVMDialect.cpp), `%fp, (ta) -> r` after `:` for an indirect one
-    pub(super) fn print_invoke<'a, O: crate::Registry<'a>>(op: &Operation<'_>, p: &mut Printer<'_, '_, 'a, O>) -> Option<fmt::Result> {
-        let sizes = Self::prop(op, "operandSegmentSizes")?.dense_values()?;
-        let [callee_n, normal_n, unwind_n, bundle_n] = sizes[..] else { return None };
-        let [callee_n, normal_n, unwind_n, bundle_n] = [callee_n, normal_n, unwind_n, bundle_n].map(|n| usize::try_from(n).unwrap_or(usize::MAX));
-        let total = callee_n.checked_add(normal_n)?.checked_add(unwind_n)?.checked_add(bundle_n)?;
-        let bundle_sizes = Self::prop(op, "op_bundle_sizes")?.dense_values()?;
-        let tags: Vec<&str> = match Self::prop(op, "op_bundle_tags") {
-            Some(Attribute::Array(ts)) => ts.iter().map(|t| if let Attribute::Str { lit, .. } = t { Some(&**lit) } else { None }).collect::<Option<_>>()?,
-            None => Vec::new(),
-            Some(_) => return None,
-        };
-        let [normal, unwind] = op.successors[..] else { return None };
-        if op.operands.len() != total || op.ty.inputs.len() != total || tags.len() != bundle_sizes.len() || bundle_sizes.iter().sum::<i64>() != i64::try_from(bundle_n).ok()? {
-            return None;
-        }
-        let callee = Self::prop(op, "callee");
-        let skip = usize::from(callee.is_none());
-        if callee_n < skip {
-            return None;
-        }
-        let (vs, ts) = (&op.operands, &op.ty.inputs);
-        let (n0, n1, n2) = (callee_n, callee_n + normal_n, callee_n + normal_n + unwind_n);
-        let cconv = Self::prop(op, "CConv").and_then(|a| a.case_of("llvm.cconv")).filter(|c| *c != "ccc");
-        let attrs = Self::visible(op, &["callee", "operandSegmentSizes", "CConv", "var_callee_type", "op_bundle_sizes", "op_bundle_tags", "arg_attrs", "res_attrs"]);
-        let ids = p.ids();
-        Some((|| {
-            p.op_name(&op.name)?;
-            p.write_char(' ')?;
-            if let Some(c) = cconv {
-                write!(p, "{c} ")?;
-            }
-            match callee {
-                Some(c) => write!(p, "{c}")?,
-                None => write!(p, "{}", ids.v(vs[0]))?,
-            }
-            write!(p, "({}) to ", ids.vs(&vs[skip..n0], ", "))?;
-            Self::print_dest(p, normal, &vs[n0..n1], &ts[n0..n1])?;
-            p.write_str(" unwind ")?;
-            Self::print_dest(p, unwind, &vs[n1..n2], &ts[n1..n2])?;
-            if let Some(Attribute::Type(t)) = Self::prop(op, "var_callee_type") {
-                write!(p, " vararg({t})")?;
-            }
-            Self::print_bundles(p, &tags, &bundle_sizes, &vs[n2..], &ts[n2..])?;
-            p.attr_dict("", &attrs, &[])?;
-            p.write_str(" : ")?;
-            if skip == 1 {
-                write!(p, "{}, ", ts[0])?;
-            }
-            Self::types_with_attrs(p, &ts[skip..n0], Self::prop(op, "arg_attrs"))?;
-            Self::print_results(p, op)?;
-            p.loc(&op.loc)
-        })())
-    }
-
     
-
-    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-    /// `llvm.landingpad cleanup (catch %a : t) (filter %b : !llvm.array<..>) : r` (LLVMDialect.cpp):
-    /// a clause of an array a filter, else a catch
-    pub(super) fn print_landingpad<'a, O: crate::Registry<'a>>(op: &Operation<'_>, p: &mut Printer<'_, '_, 'a, O>) -> Option<fmt::Result> {
-        let [result] = op.ty.results.as_slice() else { return None };
-        if op.operands.len() != op.ty.inputs.len() {
-            return None;
-        }
-        let cleanup = Self::prop_present(op, "cleanup");
-        let attrs = Self::visible(op, &["cleanup"]);
-        let ids = p.ids();
-        Some((|| {
-            p.op_name(&op.name)?;
-            p.write_str(if cleanup { " cleanup " } else { " " })?;
-            for (v, t) in op.operands.iter().zip(&op.ty.inputs) {
-                let kind = if alloc::format!("{t}").starts_with("!llvm.array<") { "filter" } else { "catch" };
-                write!(p, "({kind} {} : {t}) ", ids.v(*v))?;
-            }
-            p.attr_dict("", &attrs, &[])?;
-            write!(p, ": {result}")?;
-            p.loc(&op.loc)
-        })())
-    }
 
     
 

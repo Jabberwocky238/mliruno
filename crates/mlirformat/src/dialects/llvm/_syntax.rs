@@ -125,14 +125,6 @@ pub(super) const GEP_NUSW: i64 = 2;
 
 pub(super) const GEP_NUW: i64 = 4;
 
-#[cfg(any())] // phase 4 2c: gated
-impl PeekWs for Parser<'_, '_, O> {
-    fn peek_ws(&mut self) -> Option<u8> {
-        self.here();
-        self.peek()
-    }
-}
-
 impl<'a> From<LlvmType<'a>> for Type<'a> {
     #[inline]
     fn from(l: LlvmType<'a>) -> Self {

@@ -3,13 +3,6 @@ use super::*;
 
 // ---- from spirv_ops.rs ----
 
-#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-/// `spirv.ARM.Graph @g(%a: t) -> t [attributes {..}] { .. }`: a function's syntax, its type a
-/// graph type (MLIR's `GraphARMOp::parse` / `print`)
-pub(super) fn parse_graph<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<Operation<'a>> {
-    hand::parse_func_as(p, "spirv.ARM.Graph", None, &[], &mut |_| Ok(alloc::vec::Vec::new()), false)
-}
-
 /// The type of an attribute where it has one (`1 : i32`, `true`, `dense<..> : vector<..>`)
 pub(super) fn attr_type<'a>(a: &Attribute<'a>) -> Option<crate::Type<'a>> {
     match a {
