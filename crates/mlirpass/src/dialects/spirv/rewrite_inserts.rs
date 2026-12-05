@@ -4,28 +4,17 @@
 
 use alloc::vec;
 use alloc::vec::Vec;
-use mlircontext::{At, Attribute, Const, Contains, Error, OpId, Type, ValueId, SSA};
+use mlircontext::{At, Attribute, Const, Contains, Error, OpId, ValueId, SSA};
 use mlirformat::spirv::{self, SpirvType};
 use moremath::Executor;
 
+use super::_layout::composite_len;
 use crate::pass::{Options, Pass};
 
 /// The ops the pass looks at or makes
 pub(crate) trait InsertsRegistry<'a>: mlirformat::Registry<'a> + Contains<spirv::CompositeInsertOp<'a>> + Contains<spirv::CompositeConstructOp<'a>> {}
 
 impl<'a, O> InsertsRegistry<'a> for O where O: mlirformat::Registry<'a> + Contains<spirv::CompositeInsertOp<'a>> + Contains<spirv::CompositeConstructOp<'a>> {}
-
-/// The number of members of composite type `t`
-fn composite_len(t: &Type<'_>) -> Option<usize> {
-    match SpirvType::try_from(t) {
-        Ok(SpirvType::Array { len, .. }) => Some(len as usize),
-        Ok(SpirvType::Struct { members: Some(ms), .. }) => Some(ms.len()),
-        Ok(SpirvType::Matrix { cols, .. }) => Some(cols as usize),
-        Ok(SpirvType::TensorArm { shape: Some(dims), .. }) => Some(dims.iter().product::<i64>() as usize),
-        Ok(_) => None,
-        Err(()) => matches!(t, Type::Shaped(_)).then(|| t.element_count()).flatten(),
-    }
-}
 
 /// The one index of insert `op`
 fn insert_index<'a, O: InsertsRegistry<'a>>(ssa: &SSA<'a, O>, op: OpId) -> Option<i64> {

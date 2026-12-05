@@ -89,6 +89,8 @@ pub use spirv::SpirvCanonicalizeGl;
 #[cfg(feature = "dialect.spirv")]
 pub use spirv::SpirvRewriteInserts;
 #[cfg(feature = "dialect.spirv")]
+pub use spirv::DecorateSpirvCompositeTypeLayout;
+#[cfg(feature = "dialect.spirv")]
 pub use spirv::SpirvPromoteToReplicatedConstants;
 #[cfg(all(feature = "dialect.gpu", feature = "dialect.memref", feature = "dialect.affine"))]
 pub use gpu::GpuDecomposeMemrefs;

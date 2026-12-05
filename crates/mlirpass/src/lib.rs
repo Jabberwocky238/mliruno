@@ -31,6 +31,8 @@ pub use dialects::SpirvCanonicalizeGl;
 #[cfg(feature = "dialect.spirv")]
 pub use dialects::SpirvRewriteInserts;
 #[cfg(feature = "dialect.spirv")]
+pub use dialects::DecorateSpirvCompositeTypeLayout;
+#[cfg(feature = "dialect.spirv")]
 pub use dialects::SpirvPromoteToReplicatedConstants;
 #[cfg(all(feature = "dialect.gpu", feature = "dialect.memref", feature = "dialect.affine"))]
 pub use dialects::GpuDecomposeMemrefs;

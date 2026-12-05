@@ -4,48 +4,17 @@
 //! `spirv.EXT.SpecConstantCompositeReplicate`
 
 use alloc::vec::Vec;
-use mlircontext::{At, Attribute, Const, Contains, Dim, Error, FloatKind, OpId, Scalar, ShapedKind, Type, SSA};
+use mlircontext::{At, Attribute, Const, Contains, Error, OpId, Scalar, Type, SSA};
 use mlirformat::spirv::{self, SpirvType};
 use moremath::Executor;
 
+use super::_layout::{composite_len, is_composite};
 use crate::pass::{Options, Pass};
 
 /// The ops the pass looks at or makes
 pub(crate) trait ReplicateRegistry<'a>: mlirformat::Registry<'a> + Contains<spirv::ConstantOp<'a>> + Contains<spirv::SpecConstantCompositeOp<'a>> + Contains<spirv::EXTConstantCompositeReplicateOp<'a>> + Contains<spirv::EXTSpecConstantCompositeReplicateOp<'a>> {}
 
 impl<'a, O> ReplicateRegistry<'a> for O where O: mlirformat::Registry<'a> + Contains<spirv::ConstantOp<'a>> + Contains<spirv::SpecConstantCompositeOp<'a>> + Contains<spirv::EXTConstantCompositeReplicateOp<'a>> + Contains<spirv::EXTSpecConstantCompositeReplicateOp<'a>> {}
-
-fn is_scalar(t: &Type<'_>) -> bool {
-    match t {
-        Type::Integer { width, .. } => matches!(width, 1 | 8 | 16 | 32 | 64),
-        Type::Float(k) => matches!(k, FloatKind::F8E4M3FN | FloatKind::F8E5M2 | FloatKind::F16 | FloatKind::BF16 | FloatKind::F32 | FloatKind::F64),
-        _ => false,
-    }
-}
-
-/// A vector type SPIR-V has (2, 3, 4, 8 or 16 scalars)
-fn is_valid_vector(t: &Type<'_>) -> bool {
-    matches!(t, Type::Shaped(s) if s.kind == ShapedKind::Vector && matches!(s.shape.as_deref(), Some([Dim::Static(2 | 3 | 4 | 8 | 16)])) && is_scalar(&s.elem))
-}
-
-fn is_composite(t: &Type<'_>) -> bool {
-    match SpirvType::try_from(t) {
-        Ok(SpirvType::Array { .. } | SpirvType::RuntimeArray { .. } | SpirvType::Struct { .. } | SpirvType::Matrix { .. } | SpirvType::CoopMatrix { .. } | SpirvType::TensorArm { .. }) => true,
-        Ok(_) => false,
-        Err(()) => is_valid_vector(t),
-    }
-}
-
-fn composite_len(t: &Type<'_>) -> Option<usize> {
-    match SpirvType::try_from(t) {
-        Ok(SpirvType::Array { len, .. }) => Some(len as usize),
-        Ok(SpirvType::Struct { members: Some(ms), .. }) => Some(ms.len()),
-        Ok(SpirvType::Matrix { cols, .. }) => Some(cols as usize),
-        Ok(SpirvType::TensorArm { shape: Some(dims), .. }) => Some(dims.iter().product::<i64>() as usize),
-        Ok(_) => None,
-        Err(()) => matches!(t, Type::Shaped(_)).then(|| t.element_count()).flatten(),
-    }
-}
 
 fn element_type<'a>(a: &Attribute<'a>) -> Option<Type<'a>> {
     match a {

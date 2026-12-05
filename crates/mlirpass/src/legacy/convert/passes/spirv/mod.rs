@@ -1,7 +1,6 @@
 #[cfg(feature = "target.spirv")]
 mod spirv_canonicalize_gl;
 #[cfg(feature = "target.spirv")]
-mod decorate_spirv_composite_type_layout;
 #[cfg(feature = "target.spirv")]
 #[cfg(feature = "target.spirv")]
 #[cfg(feature = "target.spirv")]
@@ -21,7 +20,6 @@ mod convert_spirv_cf_to_cf;
 #[cfg(feature = "target.spirv")]
 pub use spirv_canonicalize_gl::*;
 #[cfg(feature = "target.spirv")]
-pub use decorate_spirv_composite_type_layout::*;
 #[cfg(feature = "target.spirv")]
 #[cfg(feature = "target.spirv")]
 #[cfg(feature = "target.spirv")]

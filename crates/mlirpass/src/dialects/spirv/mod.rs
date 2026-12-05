@@ -8,6 +8,8 @@ use crate::rewrite::{BothPatterns, Canonicalize, DialectRewrites};
 mod _canonicalize;
 mod canonicalize_gl;
 mod rewrite_inserts;
+mod _layout;
+mod decorate_composite_type_layout;
 mod promote_to_replicated_constants;
 mod access_chain;
 mod bitcast;
@@ -53,6 +55,7 @@ mod u_mul_extended;
 
 pub use canonicalize_gl::SpirvCanonicalizeGl;
 pub use rewrite_inserts::SpirvRewriteInserts;
+pub use decorate_composite_type_layout::DecorateSpirvCompositeTypeLayout;
 pub use promote_to_replicated_constants::SpirvPromoteToReplicatedConstants;
 
 use _canonicalize::{SpirvConstants, SpirvRegistry};
