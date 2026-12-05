@@ -132,32 +132,9 @@ pub struct UnPackOp<'a> {
     pub result: Vec<Type<'a>>,
 }
 
-/// The syntax of `linalg.unpack` (ODS `assemblyFormat` of its `Linalg_RelayoutOp`)
-#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-const FORMAT: &str = "$source (`outer_dims_perm` `=` $outer_dims_perm^)? `inner_dims_pos` `=` $inner_dims_pos `inner_tiles` `=` custom<DynamicIndexList>($inner_tiles, $static_inner_tiles) `into` $dest attr-dict `:` type($source) `->` type($dest)";
-
-/// MLIR reads `linalg.pack` and `linalg.unpack` with one parser, which sets `operandSegmentSizes`
-/// (`1, 1, <padding>, <tiles>`): `linalg.unpack` has no such property, so it stays a discardable
-/// attribute the generic form shows
-#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-impl crate::op::Parse for UnPackOp<'_> {
-    fn parse<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<Self> {
-        let format = crate::Format::new(FORMAT, crate::Schema::of::<UnPackOp<'static>>()).or_else(|e| p.err(e.0))?;
-        let op = format.parse_op(p)?;
-        let mut typed: UnPackOp<'_> = op.to_op().or_else(|e| p.err(e.0))?;
-        let sizes = alloc::format!("1, 1, 0, {}", typed.inner_tiles.len());
-        typed.attrs.push(NamedAttr::of("operandSegmentSizes", Attribute::DenseArray { ty: crate::Type::int(32), values: sizes.split(", ").map(|s| Str::Owned(alloc::string::String::from(s))).collect() }));
-        Self::owned(typed, p)
-    }
-}
-
-#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-impl crate::op::Print for UnPackOp<'_> {
-    fn print<'a, O: crate::Registry<'a>>(&self, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
-        let format = crate::Format::new(FORMAT, crate::Schema::of::<UnPackOp<'static>>()).map_err(|_| fmt::Error)?;
-        format.print_op(&crate::Operation::of_op(self).map_err(|_| fmt::Error)?, p)
-    }
-}
+// MLIR reads `linalg.pack` and `linalg.unpack` with one parser, which sets `operandSegmentSizes`
+// (`1, 1, <padding>, <tiles>`) on `linalg.unpack` too, a discardable attribute its generic form
+// shows. The `format` above does not: TODO (phase 4 2c), a hook of `#[mlir::op]`'s format for it.
 
 #[cfg(test)]
 mod tests {
