@@ -240,6 +240,15 @@ pub use r#yield::*;
         WorkshareOp<'a>,
         WsloopOp<'a>,
         YieldOp<'a>
+    ],
+    interfaces = [
+        SymbolOpInterface(
+            CriticalDeclareOp,
+            DeclareMapperOp,
+            DeclareReductionOp,
+            GroupprivateOp,
+            PrivateClauseOp
+        )
     ]
 )]
 pub enum OmpDialect<'a> {}

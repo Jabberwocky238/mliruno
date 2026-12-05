@@ -82,6 +82,11 @@ pub use update_halo::*;
         ShardingOp<'a>,
         ShiftOp<'a>,
         UpdateHaloOp<'a>
+    ],
+    interfaces = [
+        SymbolOpInterface(
+            GridOp
+        )
     ]
 )]
 pub enum ShardDialect<'a> {}

@@ -1280,6 +1280,17 @@ pub use vector_times_scalar::*;
         VectorTimesScalarOp<'a>,
         YieldOp<'a>
     ],
+    interfaces = [
+        SymbolOpInterface(
+            EXTSpecConstantCompositeReplicateOp,
+            FuncOp,
+            GlobalVariableOp,
+            GraphARMOp,
+            ModuleOp,
+            SpecConstantCompositeOp,
+            SpecConstantOp
+        )
+    ],
     verifier
 )]
 pub enum SpirvDialect<'a> {}

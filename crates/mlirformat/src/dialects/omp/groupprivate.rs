@@ -312,3 +312,5 @@ func.func @omp_groupprivate_device_type() {
         }
     }
 }
+
+impl<'a> crate::SymbolOpInterface<'a> for GroupprivateOp<'a> {}

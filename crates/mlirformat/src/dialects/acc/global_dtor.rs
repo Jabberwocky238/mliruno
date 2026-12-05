@@ -104,3 +104,5 @@ acc.global_dtor @acc_destructor {
         }
     }
 }
+
+impl<'a> crate::SymbolOpInterface<'a> for GlobalDestructorOp<'a> {}

@@ -69,6 +69,14 @@ pub use r#type::*;
         RegionsOp<'a>,
         ResultsOp<'a>,
         TypeOp<'a>
+    ],
+    interfaces = [
+        SymbolOpInterface(
+            AttributeOp,
+            DialectOp,
+            OperationOp,
+            TypeOp
+        )
     ]
 )]
 pub enum IrdlDialect<'a> {}

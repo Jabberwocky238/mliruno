@@ -113,7 +113,7 @@ pub use shaped_dim_op_interface::ShapedDimOpInterface;
 pub use subset_extraction_op_interface::SubsetExtractionOpInterface;
 pub use subset_insertion_op_interface::SubsetInsertionOpInterface;
 pub use subset_op_interface::SubsetOpInterface;
-pub use symbol_op_interface::SymbolOpInterface;
+pub use symbol_op_interface::{symbol, symbol_uses_in, SymbolOpInterface, SymbolOpInterfaceOps, SymbolOpInterfaceVisitor, SymbolParts};
 pub use symbol_user_op_interface::SymbolUserOpInterface;
 pub use tiling_interface::TilingInterface;
 pub use transform_op_interface::TransformOpInterface;

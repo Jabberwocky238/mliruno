@@ -154,3 +154,5 @@ func.func @all_slice_op_lowering_of_static_1d_tensor_on_static_1d_grid(
         }
     }
 }
+
+impl<'a> crate::SymbolOpInterface<'a> for GridOp<'a> {}

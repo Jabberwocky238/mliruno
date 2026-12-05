@@ -234,6 +234,13 @@ pub use r#yield::*;
         WaitOp<'a>,
         crate::dialects::gpu::WarpExecuteOnLane0Op<'a>,
         YieldOp<'a>
+    ],
+    interfaces = [
+        SymbolOpInterface(
+            BinaryOp,
+            Func,
+            GPUModuleOp
+        )
     ]
 )]
 pub enum GpuDialect<'a> {}

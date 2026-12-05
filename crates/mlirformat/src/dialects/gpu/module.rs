@@ -152,3 +152,5 @@ mod tests {
         }
     }
 }
+
+impl<'a> crate::SymbolOpInterface<'a> for GPUModuleOp<'a> {}

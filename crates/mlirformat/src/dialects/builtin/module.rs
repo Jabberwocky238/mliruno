@@ -224,3 +224,10 @@ builtin.module @test_module {
         }
     }
 }
+
+impl<'a> crate::SymbolOpInterface<'a> for ModuleOp<'a> {
+    /// Its name may be left out
+    fn is_optional_symbol<O: crate::Registry<'a>>(&self, _: &mlircontext::SSA<'a, O>, _: mlircontext::OpId) -> bool {
+        true
+    }
+}

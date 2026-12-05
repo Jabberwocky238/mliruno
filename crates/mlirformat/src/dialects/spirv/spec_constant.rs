@@ -158,3 +158,5 @@ func.func @reference_of() {
         }
     }
 }
+
+impl<'a> crate::SymbolOpInterface<'a> for SpecConstantOp<'a> {}

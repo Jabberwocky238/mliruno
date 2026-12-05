@@ -62,6 +62,11 @@ mod _verify;
         RewriteOp<'a>,
         TypeOp<'a>,
         TypesOp<'a>
+    ],
+    interfaces = [
+        SymbolOpInterface(
+            PatternOp
+        )
     ]
 )]
 pub enum PdlDialect<'a> {}

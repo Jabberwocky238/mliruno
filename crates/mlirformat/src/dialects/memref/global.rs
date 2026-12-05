@@ -181,3 +181,5 @@ func.func @test_scalar_in_serial() {
         }
     }
 }
+
+impl<'a> crate::SymbolOpInterface<'a> for GlobalOp<'a> {}

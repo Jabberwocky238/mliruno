@@ -331,3 +331,4 @@ spirv.GlobalVariable @var initializer(@sc) : !spirv.ptr<f32, Private>
     }
 }
 
+impl<'a> crate::SymbolOpInterface<'a> for GlobalVariableOp<'a> {}

@@ -228,3 +228,5 @@ llvm.mlir.alias weak_odr @foo2 : i16 {
         }
     }
 }
+
+impl<'a> crate::SymbolOpInterface<'a> for AliasOp<'a> {}

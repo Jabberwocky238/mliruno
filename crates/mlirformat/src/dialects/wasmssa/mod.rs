@@ -258,6 +258,18 @@ pub use xor::*;
         TruncUIOp<'a>,
         WrapOp<'a>,
         XOrOp<'a>
+    ],
+    interfaces = [
+        SymbolOpInterface(
+            FuncImportOp,
+            FuncOp,
+            GlobalImportOp,
+            GlobalOp,
+            MemImportOp,
+            MemOp,
+            TableImportOp,
+            TableOp
+        )
     ]
 )]
 pub enum WasmssaDialect<'a> {}

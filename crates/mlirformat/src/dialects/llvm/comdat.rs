@@ -138,3 +138,5 @@ llvm.func @samesize_func() comdat(@__llvm_comdat::@samesize) { llvm.return }
         }
     }
 }
+
+impl<'a> crate::SymbolOpInterface<'a> for ComdatOp<'a> {}

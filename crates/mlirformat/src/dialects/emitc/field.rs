@@ -97,3 +97,5 @@ mod cases {
         }
     }
 }
+
+impl<'a> crate::SymbolOpInterface<'a> for FieldOp<'a> {}

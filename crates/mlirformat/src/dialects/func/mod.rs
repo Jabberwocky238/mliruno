@@ -39,6 +39,11 @@ pub use r#return::*;
         Call<'a>,
         Constant<'a>,
         CallIndirect<'a>
+    ],
+    interfaces = [
+        SymbolOpInterface(
+            FuncOp
+        )
     ]
 )]
 pub enum FuncDialect<'a> {}

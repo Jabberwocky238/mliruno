@@ -25,6 +25,11 @@ pub use module::*;
     ops = [
         ModuleOp<'a>,
         UnrealizedConversionCast<'a>
+    ],
+    interfaces = [
+        SymbolOpInterface(
+            ModuleOp
+        )
     ]
 )]
 pub enum BuiltinDialect<'a> {}

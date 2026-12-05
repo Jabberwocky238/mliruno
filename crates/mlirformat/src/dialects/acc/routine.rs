@@ -235,3 +235,5 @@ acc.routine @routine_gang_dim2 func(@device_func_gang_dim2) gang(dim: 2 : i64)
         }
     }
 }
+
+impl<'a> crate::SymbolOpInterface<'a> for RoutineOp<'a> {}

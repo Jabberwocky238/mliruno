@@ -424,3 +424,5 @@ func.func @firstpriv_two_allocs_no_name() {
         }
     }
 }
+
+impl<'a> crate::SymbolOpInterface<'a> for FirstprivateRecipeOp<'a> {}

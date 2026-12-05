@@ -152,6 +152,9 @@ pub use view::*;
         ),
         RegionBranchTerminatorOpInterface(
             AllocaScopeReturnOp
+        ),
+        SymbolOpInterface(
+            GlobalOp
         )
     ]
 )]

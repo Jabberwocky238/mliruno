@@ -156,3 +156,5 @@ mod cases {
         }
     }
 }
+
+impl<'a> crate::SymbolOpInterface<'a> for FunctionLibraryOp<'a> {}

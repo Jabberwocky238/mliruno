@@ -221,3 +221,5 @@ mod tests {
         }
     }
 }
+
+impl<'a> crate::SymbolOpInterface<'a> for TypeOp<'a> {}

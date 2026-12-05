@@ -235,3 +235,5 @@ func.func @raw_hazard() -> i64 {
         }
     }
 }
+
+impl<'a> crate::SymbolOpInterface<'a> for GlobalOp<'a> {}

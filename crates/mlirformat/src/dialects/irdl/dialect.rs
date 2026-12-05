@@ -211,3 +211,5 @@ mod tests {
         }
     }
 }
+
+impl<'a> crate::SymbolOpInterface<'a> for DialectOp<'a> {}

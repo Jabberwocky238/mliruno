@@ -198,3 +198,5 @@ acc.private.recipe @privatization_struct_i32_i64 : !llvm.struct<(i32, i32)> init
         }
     }
 }
+
+impl<'a> crate::SymbolOpInterface<'a> for PrivateRecipeOp<'a> {}

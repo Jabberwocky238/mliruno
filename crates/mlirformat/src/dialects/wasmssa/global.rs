@@ -308,3 +308,5 @@ wasmssa.import_global "extern_global_var" from "module" as @global_top_define ne
         }
     }
 }
+
+impl<'a> crate::SymbolOpInterface<'a> for GlobalOp<'a> {}

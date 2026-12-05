@@ -143,7 +143,9 @@ impl<'p, 'd, 'a, O: crate::Registry<'a>> Printer<'p, 'd, 'a, O> {
 
     #[inline]
     pub fn alias(&self, name: &str) -> Option<&str> {
-        self.aliases.iter().find(|(n, _)| n == name).map(|(_, v)| &**v)
+        // by its name with its `#` or without
+        let bare = name.trim_start_matches('#');
+        self.aliases.iter().find(|(n, _)| n.trim_start_matches('#') == bare).map(|(_, v)| &**v)
     }
 
     /// Writes `v` by its name, `%x` or `%x#1`

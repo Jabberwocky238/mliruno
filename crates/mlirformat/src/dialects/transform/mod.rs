@@ -739,6 +739,11 @@ pub use r#yield::*;
         WithPDLPatternsOp<'a>,
         YieldOp<'a>,
         crate::dialects::transform::SplitOp<'a>
+    ],
+    interfaces = [
+        SymbolOpInterface(
+            NamedSequenceOp
+        )
     ]
 )]
 pub enum TransformDialect<'a> {}

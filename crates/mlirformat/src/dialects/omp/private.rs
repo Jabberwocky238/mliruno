@@ -262,3 +262,5 @@ llvm.func @scope_private(%x_ptr: !llvm.ptr) {
         }
     }
 }
+
+impl<'a> crate::SymbolOpInterface<'a> for PrivateClauseOp<'a> {}

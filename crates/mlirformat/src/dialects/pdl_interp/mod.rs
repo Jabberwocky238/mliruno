@@ -133,6 +133,11 @@ pub use switch_types::*;
         SwitchResultCountOp<'a>,
         SwitchTypeOp<'a>,
         SwitchTypesOp<'a>
+    ],
+    interfaces = [
+        SymbolOpInterface(
+            FuncOp
+        )
     ]
 )]
 pub enum PdlInterpDialect<'a> {}

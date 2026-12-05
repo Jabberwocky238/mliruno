@@ -338,6 +338,11 @@ pub use r#yield::*;
         WhileOp<'a>,
         YieldOp<'a>
     ],
+    interfaces = [
+        SymbolOpInterface(
+            VariableOp
+        )
+    ],
     verifier
 )]
 pub enum TosaDialect<'a> {}

@@ -96,3 +96,5 @@ func.func @critical_declare() {
         }
     }
 }
+
+impl<'a> crate::SymbolOpInterface<'a> for CriticalDeclareOp<'a> {}

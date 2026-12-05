@@ -60,3 +60,5 @@ wasmssa.memory exported @mem2 !wasmssa<limit[0:65536]>
         }
     }
 }
+
+impl<'a> crate::SymbolOpInterface<'a> for MemOp<'a> {}

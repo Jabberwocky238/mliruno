@@ -182,6 +182,12 @@ pub use r#yield::*;
     interfaces = [
         CastOpInterface(
             CastOp
+        ),
+        SymbolOpInterface(
+            ClassOp,
+            FieldOp,
+            FuncOp,
+            GlobalOp
         )
     ]
 )]

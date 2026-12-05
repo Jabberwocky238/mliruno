@@ -932,6 +932,16 @@ pub use zext::*;
         vector_reduce_xor<'a>,
         vscale<'a>
     ],
+    interfaces = [
+        SymbolOpInterface(
+            AliasOp,
+            ComdatOp,
+            ComdatSelectorOp,
+            GlobalOp,
+            IFuncOp,
+            LLVMFuncOp
+        )
+    ],
     verifier
 )]
 pub enum LlvmDialect<'a> {}

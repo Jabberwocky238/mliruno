@@ -389,3 +389,5 @@ func.func @par_reduction_clause_(%arg0: memref<f64>) {
         }
     }
 }
+
+impl<'a> crate::SymbolOpInterface<'a> for ReductionRecipeOp<'a> {}

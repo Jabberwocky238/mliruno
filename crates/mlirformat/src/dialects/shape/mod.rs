@@ -151,6 +151,10 @@ pub use r#yield::*;
         CastOpInterface(
             SizeToIndexOp,
             ToExtentTensorOp
+        ),
+        SymbolOpInterface(
+            FuncOp,
+            FunctionLibraryOp
         )
     ]
 )]

@@ -98,3 +98,10 @@ ml_program.subgraph @compute(%arg0 : i32) -> i32 {
         }
     }
 }
+
+impl<'a> crate::SymbolOpInterface<'a> for SubgraphOp<'a> {
+    /// A function without a body (FunctionOpInterface's `isDeclaration`, `isExternal`)
+    fn is_declaration<O: crate::Registry<'a>>(&self, ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId) -> bool {
+        ssa.regions(op).first().is_none_or(|r| ssa.blocks(*r).is_empty())
+    }
+}

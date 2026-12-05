@@ -49,6 +49,13 @@ pub use token::*;
         ReturnOp<'a>,
         SubgraphOp<'a>,
         TokenOp<'a>
+    ],
+    interfaces = [
+        SymbolOpInterface(
+            FuncOp,
+            GlobalOp,
+            SubgraphOp
+        )
     ]
 )]
 pub enum MlProgramDialect<'a> {}

@@ -528,3 +528,4 @@ llvm.mlir.global external @g(0 : i32) comdat(@c::@g) : i32
     }
 }
 
+impl<'a> crate::SymbolOpInterface<'a> for GlobalOp<'a> {}

@@ -337,3 +337,5 @@ llvm.func @taskgroup_task_reduction_single(%x: !llvm.ptr) {
         }
     }
 }
+
+impl<'a> crate::SymbolOpInterface<'a> for DeclareReductionOp<'a> {}

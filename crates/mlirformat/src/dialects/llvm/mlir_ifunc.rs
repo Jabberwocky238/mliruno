@@ -182,3 +182,5 @@ llvm.func @resolver() -> !llvm.ptr {
         }
     }
 }
+
+impl<'a> crate::SymbolOpInterface<'a> for IFuncOp<'a> {}

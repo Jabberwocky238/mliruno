@@ -44,3 +44,5 @@ wasmssa.table @tab1 !wasmssa<tabletype !wasmssa.funcref [348:]>
         }
     }
 }
+
+impl<'a> crate::SymbolOpInterface<'a> for TableOp<'a> {}

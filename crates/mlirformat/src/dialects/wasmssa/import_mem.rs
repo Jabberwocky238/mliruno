@@ -69,3 +69,5 @@ mod tests {
         }
     }
 }
+
+impl<'a> crate::SymbolOpInterface<'a> for MemImportOp<'a> {}

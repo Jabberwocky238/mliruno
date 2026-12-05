@@ -229,6 +229,16 @@ pub use r#yield::*;
         WaitOp<'a>,
         YieldOp<'a>
     ],
+    interfaces = [
+        SymbolOpInterface(
+            FirstprivateRecipeOp,
+            GlobalConstructorOp,
+            GlobalDestructorOp,
+            PrivateRecipeOp,
+            ReductionRecipeOp,
+            RoutineOp
+        )
+    ],
     verifier
 )]
 pub enum AccDialect<'a> {}

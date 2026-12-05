@@ -264,3 +264,5 @@ func.func @omp_dist_schedule(%arg0: i32) {
         }
     }
 }
+
+impl<'a> crate::SymbolOpInterface<'a> for DeclareMapperOp<'a> {}
