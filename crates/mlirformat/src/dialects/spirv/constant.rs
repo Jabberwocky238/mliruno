@@ -207,6 +207,15 @@ impl ConstantOp<'_> {
     }
 }
 
+/// A typed number as MLIR prints it (`0.5 : f32` as `5.000000e-01 : f32`, `255 : i8` as `-1 : i8`);
+/// any other attribute as it is
+pub(super) fn typed_number<'a>(a: &Attribute<'a>) -> Attribute<'a> {
+    match a {
+        Attribute::Int { ty: Some(_), .. } | Attribute::Float { ty: Some(_), .. } => crate::Const::try_from(a).map_or_else(|()| a.clone(), Attribute::from),
+        _ => a.clone(),
+    }
+}
+
 impl<'a> crate::Print<'a> for ConstantOp<'a> {
     fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
         let parts = ConstantOp::parts(p.ssa(), op);
@@ -217,7 +226,7 @@ impl<'a> crate::Print<'a> for ConstantOp<'a> {
             return p.generic(op);
         }
         p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
-        write!(p, " {}", self.value)?;
+        write!(p, " {}", typed_number(&self.value))?;
         if Self::aggregate(&parts.constant) {
             write!(p, " : {}", parts.constant)?;
         }

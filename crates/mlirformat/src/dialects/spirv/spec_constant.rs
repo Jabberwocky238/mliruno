@@ -32,7 +32,7 @@ impl<'a> crate::Print<'a> for SpecConstantOp<'a> {
         if let Some(Attribute::Int { lit, .. }) = spec_id {
             write!(p, " spec_id({lit})")?;
         }
-        write!(p, " = {}", self.default_value)?;
+        write!(p, " = {}", super::typed_number(&self.default_value))?;
         p.loc(&None)
     }
 }
