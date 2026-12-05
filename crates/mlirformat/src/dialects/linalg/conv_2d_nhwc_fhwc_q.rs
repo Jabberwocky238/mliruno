@@ -106,6 +106,44 @@ impl<'a> crate::DestinationStyleOpInterface<'a> for Conv2dNhwcFhwcQ<'a> {
     }
 }
 
+
+impl<'a> Conv2dNhwcFhwcQ<'a> {
+    /// Its indexing maps and what upstream derives from them
+    fn indexing<'s, O: crate::Registry<'a>>(&self, ssa: &'s mlircontext::SSA<'a, O>, op: mlircontext::OpId) -> super::_indexing::Indexing<'s, 'a, O> {
+        super::_indexing::Indexing::new(ssa, op, super::_indexing::memoized(ssa, op, "linalg.conv_2d_nhwc_fhwc_q").unwrap_or_default())
+    }
+}
+
+impl<'a> crate::IndexingMapOpInterface<'a> for Conv2dNhwcFhwcQ<'a> {
+    fn get_indexing_maps<O: crate::Registry<'a>>(&self, ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId) -> Attribute<'a> {
+        self.indexing(ssa, op).attr()
+    }
+
+    fn get_indexing_maps_array<O: crate::Registry<'a>>(&self, ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId) -> alloc::vec::Vec<mlircontext::AffineMap> {
+        self.indexing(ssa, op).maps()
+    }
+
+    fn get_matching_indexing_map<O: crate::Registry<'a>>(&self, ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId, op_operand: crate::Operand) -> mlircontext::AffineMap {
+        self.indexing(ssa, op).matching(op_operand)
+    }
+
+    fn get_loops_to_shapes_map<O: crate::Registry<'a>>(&self, ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId) -> mlircontext::AffineMap {
+        self.indexing(ssa, op).loops_to_shapes()
+    }
+
+    fn get_shapes_to_loops_map<O: crate::Registry<'a>>(&self, ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId) -> mlircontext::AffineMap {
+        self.indexing(ssa, op).shapes_to_loops()
+    }
+
+    fn get_static_operand_shape<O: crate::Registry<'a>>(&self, ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId, op_operand: crate::Operand) -> alloc::vec::Vec<i64> {
+        self.indexing(ssa, op).static_operand_shape(op_operand)
+    }
+
+    fn get_static_loop_ranges<O: crate::Registry<'a>>(&self, ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId) -> alloc::vec::Vec<i64> {
+        self.indexing(ssa, op).static_loop_ranges()
+    }
+}
+
 #[cfg(test)]
 mod cases {
     use crate::mlir::mlir_cases;

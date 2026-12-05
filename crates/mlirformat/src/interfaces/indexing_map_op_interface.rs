@@ -63,3 +63,42 @@ pub trait IndexingMapOpInterface<'a>: Op<'a> {
     ///
     fn get_static_loop_ranges<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Vec<i64>;
 }
+
+/// What looks at an op of `IndexingMapOpInterface`, whichever op it is (the enum layer's
+/// dispatch, by `match`: [`IndexingMapOpInterfaceOps`])
+pub trait IndexingMapOpInterfaceVisitor<'a> {
+    type Out;
+
+    fn visit<T: IndexingMapOpInterface<'a>>(self, op: &T) -> Self::Out;
+}
+
+/// `IndexingMapOpInterface` on an op set: the visitor on the op when its op implements the
+/// interface (`#[mlir::dialect]` and `#[mlir::registry]` write it from the dialects' `interfaces`)
+pub trait IndexingMapOpInterfaceOps<'a> {
+    fn visit_indexing_map_op_interface<V: IndexingMapOpInterfaceVisitor<'a>>(&self, v: V) -> Option<V::Out>;
+}
+
+/// The indexing maps of `op`, one per operand (`getIndexingMapsArray`); `None` when `op` does not
+/// implement `IndexingMapOpInterface`
+pub fn indexing_maps<'a, O: crate::Registry<'a> + IndexingMapOpInterfaceOps<'a>>(ssa: &SSA<'a, O>, op: OpId) -> Option<Vec<AffineMap>> {
+    struct Get<'s, 'a, O>(&'s SSA<'a, O>, OpId);
+    impl<'a, O: crate::Registry<'a>> IndexingMapOpInterfaceVisitor<'a> for Get<'_, 'a, O> {
+        type Out = Vec<AffineMap>;
+        fn visit<T: IndexingMapOpInterface<'a>>(self, x: &T) -> Vec<AffineMap> {
+            x.get_indexing_maps_array(self.0, self.1)
+        }
+    }
+    ssa.op(op).visit_indexing_map_op_interface(Get(ssa, op))
+}
+
+/// The static size of each loop of `op` (`getStaticLoopRanges`)
+pub fn static_loop_ranges<'a, O: crate::Registry<'a> + IndexingMapOpInterfaceOps<'a>>(ssa: &SSA<'a, O>, op: OpId) -> Option<Vec<i64>> {
+    struct Get<'s, 'a, O>(&'s SSA<'a, O>, OpId);
+    impl<'a, O: crate::Registry<'a>> IndexingMapOpInterfaceVisitor<'a> for Get<'_, 'a, O> {
+        type Out = Vec<i64>;
+        fn visit<T: IndexingMapOpInterface<'a>>(self, x: &T) -> Vec<i64> {
+            x.get_static_loop_ranges(self.0, self.1)
+        }
+    }
+    ssa.op(op).visit_indexing_map_op_interface(Get(ssa, op))
+}

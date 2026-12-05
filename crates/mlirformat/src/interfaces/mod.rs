@@ -85,7 +85,7 @@ pub use destructurable_allocation_op_interface::DestructurableAllocationOpInterf
 pub use find_payload_replacement_op_interface::FindPayloadReplacementOpInterface;
 pub use function_op_interface::FunctionOpInterface;
 pub use in_parallel_op_interface::InParallelOpInterface;
-pub use indexing_map_op_interface::IndexingMapOpInterface;
+pub use indexing_map_op_interface::{indexing_maps, static_loop_ranges, IndexingMapOpInterface, IndexingMapOpInterfaceOps, IndexingMapOpInterfaceVisitor};
 pub use infer_int_divisibility_op_interface::InferIntDivisibilityOpInterface;
 pub use infer_int_range_interface::InferIntRangeInterface;
 pub use infer_shaped_type_op_interface::InferShapedTypeOpInterface;
