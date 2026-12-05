@@ -9,9 +9,9 @@ use mlirformat::{arith, cf, ub};
 use crate::rewrite::Rewriter;
 
 /// mlirformat's registry with the ops cf's patterns look at or make
-pub(super) trait CfRegistry<'a>: mlirformat::Registry<'a> + Contains<cf::Br<'a>> + Contains<cf::CondBr<'a>> + Contains<cf::Switch<'a>> + Contains<cf::Assert<'a>> + Contains<arith::Constant<'a>> + Contains<arith::Select<'a>> + Contains<ub::UnreachableOp<'a>> {}
+pub(super) trait CfRegistry<'a>: mlirformat::Registry<'a> + mlirformat::BranchOpInterfaceOps<'a> + Contains<cf::Br<'a>> + Contains<cf::CondBr<'a>> + Contains<cf::Switch<'a>> + Contains<cf::Assert<'a>> + Contains<arith::Constant<'a>> + Contains<arith::Select<'a>> + Contains<ub::UnreachableOp<'a>> {}
 
-impl<'a, O> CfRegistry<'a> for O where O: mlirformat::Registry<'a> + Contains<cf::Br<'a>> + Contains<cf::CondBr<'a>> + Contains<cf::Switch<'a>> + Contains<cf::Assert<'a>> + Contains<arith::Constant<'a>> + Contains<arith::Select<'a>> + Contains<ub::UnreachableOp<'a>> {}
+impl<'a, O> CfRegistry<'a> for O where O: mlirformat::Registry<'a> + mlirformat::BranchOpInterfaceOps<'a> + Contains<cf::Br<'a>> + Contains<cf::CondBr<'a>> + Contains<cf::Switch<'a>> + Contains<cf::Assert<'a>> + Contains<arith::Constant<'a>> + Contains<arith::Select<'a>> + Contains<ub::UnreachableOp<'a>> {}
 
 /// The integer an `arith.constant` defining `v` holds
 pub(super) fn const_int<'a, O: CfRegistry<'a>>(ssa: &SSA<'a, O>, v: ValueId) -> Option<ApInt> {
@@ -40,32 +40,23 @@ pub(super) fn parent<O: Registry>(ssa: &SSA<'_, O>, op: OpId) -> BlockId {
     ssa.parent_block(op).expect("placed")
 }
 
-/// The operands a cf branch `op` passes to its successor `i` (none for an op not of cf's: until
-/// mlirformat's `BranchOpInterface` says it of any)
-pub(super) fn succ_operands<'a, O: CfRegistry<'a>>(ssa: &SSA<'a, O>, op: OpId, i: usize) -> Vec<ValueId> {
-    if ssa.is::<cf::Br<'a>>(op) {
-        return cf::Br::parts(ssa, op).dest_operands;
-    }
-    if ssa.is::<cf::CondBr<'a>>(op) {
-        let parts = cf::CondBr::parts(ssa, op);
-        return if i == 0 { parts.true_dest_operands } else { parts.false_dest_operands };
-    }
-    if let Some(s) = ssa.get::<cf::Switch<'a>>(op) {
-        let parts = cf::Switch::parts(ssa, op);
-        if i == 0 {
-            return parts.default_operands;
-        }
-        let segs = s.case_operand_segments.dense_values().unwrap_or_default();
-        let at: usize = segs.iter().take(i - 1).map(|n| *n as usize).sum();
-        let n = segs.get(i - 1).map_or(0, |n| *n as usize);
-        return parts.case_operands.get(at..at + n).map(<[_]>::to_vec).unwrap_or_default();
-    }
-    Vec::new()
+/// The operands branch `op` passes to its successor `i`, one per argument of it (`None` for an
+/// argument the branch produces itself), by `BranchOpInterface`: empty for an op without it
+pub(super) fn succ_values<'a, O: CfRegistry<'a>>(ssa: &SSA<'a, O>, op: OpId, i: usize) -> Vec<Option<ValueId>> {
+    let Some(s) = mlirformat::successor_operands(ssa, op, i as u32) else { return Vec::new() };
+    let forwarded = ssa.operands(op).get(s.operands.clone()).unwrap_or_default();
+    core::iter::repeat_n(None, s.produced).chain(forwarded.iter().copied().map(Some)).collect()
 }
 
-/// Whether `op` is one of cf's branches (whose successor operands `succ_operands` knows)
+/// The operands branch `op` forwards to its successor `i` (those of `BranchOpInterface`, empty
+/// for an op without it)
+pub(super) fn succ_operands<'a, O: CfRegistry<'a>>(ssa: &SSA<'a, O>, op: OpId, i: usize) -> Vec<ValueId> {
+    succ_values(ssa, op, i).into_iter().flatten().collect()
+}
+
+/// Whether `op` implements `BranchOpInterface`
 pub(super) fn is_branch<'a, O: CfRegistry<'a>>(ssa: &SSA<'a, O>, op: OpId) -> bool {
-    ssa.is::<cf::Br<'a>>(op) || ssa.is::<cf::CondBr<'a>>(op) || ssa.is::<cf::Switch<'a>>(op)
+    mlirformat::is_branch_op(ssa, op)
 }
 
 /// The terminator of `b` if a `cf.br`
@@ -149,7 +140,8 @@ pub(super) fn switch<'a, O: CfRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, op: Op
     true
 }
 
-/// The arguments of `dest` every branch to it passes one value for: their uses take that value. Only cf's branches are read until mlirformat's `BranchOpInterface` says it of any.
+/// The arguments of `dest` every branch to it passes one value for: their uses take that value
+/// (upstream `simplifyPassThroughBr`'s uniform arguments, over every `BranchOpInterface` op)
 pub(super) fn uniform_block_args<'a, O: CfRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, dest: BlockId) -> bool {
     let b = rw.ssa();
     let preds = b.preds(dest).to_vec();
@@ -167,7 +159,7 @@ pub(super) fn uniform_block_args<'a, O: CfRegistry<'a>>(rw: &mut Rewriter<'_, 'a
                 common = None;
                 break;
             }
-            let val = succ_operands(b, u.op, u.index as usize).get(i).copied();
+            let val = succ_values(b, u.op, u.index as usize).get(i).copied().flatten();
             if val.is_none() || (common.is_some() && common != val) {
                 common = None;
                 break;

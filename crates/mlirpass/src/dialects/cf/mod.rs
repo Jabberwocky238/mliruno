@@ -1,7 +1,7 @@
 //! mlirpass's side of MLIR 23.1.5's `cf` dialect: the canonicalization patterns of `cf.assert`,
 //! `cf.br`, `cf.cond_br` and `cf.switch` (one file per op, sharing `_canonicalize.rs`); none of its
-//! ops folds. Upstream's simplification of uniform block arguments behind any `BranchOpInterface`
-//! waits on mlirformat's interface: `cf.br` does it over cf's branches.
+//! ops folds. The uniform block arguments `cf.br` simplifies are read off every predecessor
+//! through mlirformat's `BranchOpInterface`.
 
 use mlirformat::cf;
 
