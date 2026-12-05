@@ -65,6 +65,10 @@ pub use linalg_to_std::ConvertLinalgToStandard;
 mod vector_to_amx;
 #[cfg(all(feature = "dialect.vector", feature = "dialect.x86", feature = "dialect.memref", feature = "dialect.tensor", feature = "dialect.arith", feature = "dialect.ub"))]
 pub use vector_to_amx::ConvertVectorToAmx;
+#[cfg(all(feature = "dialect.scf", feature = "dialect.omp", feature = "dialect.llvm", feature = "dialect.memref", feature = "dialect.arith"))]
+mod scf_to_openmp;
+#[cfg(all(feature = "dialect.scf", feature = "dialect.omp", feature = "dialect.llvm", feature = "dialect.memref", feature = "dialect.arith"))]
+pub use scf_to_openmp::ConvertScfToOpenMp;
 #[cfg(all(feature = "dialect.vector", feature = "dialect.scf", feature = "dialect.memref", feature = "dialect.tensor", feature = "dialect.arith", feature = "dialect.affine"))]
 mod vector_to_scf;
 #[cfg(all(feature = "dialect.vector", feature = "dialect.scf", feature = "dialect.memref", feature = "dialect.tensor", feature = "dialect.arith", feature = "dialect.affine"))]
