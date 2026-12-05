@@ -46,6 +46,8 @@ pub use dialects::SpirvPromoteToReplicatedConstants;
 pub use dialects::GpuDecomposeMemrefs;
 #[cfg(all(feature = "dialect.bufferization", feature = "dialect.tensor"))]
 pub use dialects::EmptyTensorToAllocTensor;
+#[cfg(all(feature = "dialect.bufferization", feature = "dialect.func"))]
+pub use dialects::DropEquivalentBufferResults;
 #[cfg(all(feature = "dialect.gpu", feature = "dialect.memref"))]
 pub use dialects::GpuLaunchSinkIndexComputations;
 #[cfg(all(feature = "dialect.gpu", feature = "dialect.arith"))]
