@@ -23,6 +23,8 @@ mod dealloc_simplification;
 mod _liveness;
 #[cfg(all(feature = "dialect.func", feature = "dialect.memref", feature = "dialect.arith", feature = "dialect.scf", feature = "dialect.cf"))]
 mod ownership_dealloc;
+#[cfg(all(feature = "dialect.func", feature = "dialect.memref", feature = "dialect.arith", feature = "dialect.scf", feature = "dialect.cf"))]
+mod dealloc_pipeline;
 #[cfg(all(feature = "dialect.func", feature = "dialect.memref"))]
 mod buffer_results_to_out_params;
 #[cfg(all(feature = "dialect.func", feature = "dialect.memref"))]
@@ -43,6 +45,8 @@ pub use lower_deallocations::LowerDeallocations;
 pub use dealloc_simplification::BufferDeallocationSimplification;
 #[cfg(all(feature = "dialect.func", feature = "dialect.memref", feature = "dialect.arith", feature = "dialect.scf", feature = "dialect.cf"))]
 pub use ownership_dealloc::OwnershipBasedBufferDeallocation;
+#[cfg(all(feature = "dialect.func", feature = "dialect.memref", feature = "dialect.arith", feature = "dialect.scf", feature = "dialect.cf"))]
+pub use dealloc_pipeline::BufferDeallocationPipeline;
 #[cfg(all(feature = "dialect.func", feature = "dialect.memref"))]
 pub use buffer_results_to_out_params::BufferResultsToOutParams;
 #[cfg(all(feature = "dialect.func", feature = "dialect.memref"))]

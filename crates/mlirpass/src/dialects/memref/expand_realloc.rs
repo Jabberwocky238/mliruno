@@ -111,6 +111,7 @@ pub struct ExpandRealloc;
 
 impl<'a, O: ExpandReallocRegistry<'a>, X: Executor + Sync> Pass<'a, O, X> for ExpandRealloc {
     const NAME: &'static str = "expand-realloc";
+    const OPTIONS: &'static [&'static str] = &["emit-deallocs"];
 
     fn run(ssa: &mut SSA<'a, O>, op: OpId, options: &Options<'_>, _: &X) -> Result<(), Error> {
         if options.flag("emit-deallocs", true)? {
