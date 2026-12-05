@@ -1,0 +1,12 @@
+[book]
+title = "mliruno"
+description = "MLIR in Rust: the text format, IR, passes, LLVM lowering and code generation"
+authors = ["mliruno contributors"]
+language = "en"
+src = "src"
+
+[build]
+build-dir = "../../target/mdbook"
+
+[output.html]
+git-repository-url = "https://github.com/Jabberwocky238/mliruno"

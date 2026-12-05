@@ -1,0 +1,12 @@
+[book]
+title = "mliruno"
+description = "MLIR in Rust：文本格式、IR、pass、LLVM 降级与代码生成"
+authors = ["mliruno contributors"]
+language = "zh-CN"
+src = "src"
+
+[build]
+build-dir = "../../target/mdbook/zh-CN"
+
+[output.html]
+git-repository-url = "https://github.com/Jabberwocky238/mliruno"
