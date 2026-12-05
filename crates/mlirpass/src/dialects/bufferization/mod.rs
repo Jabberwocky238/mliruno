@@ -1,13 +1,22 @@
-//! mlirpass's side of MLIR 23.1.5's `bufferization` dialect: which of its ops fold, the canonicalization
-//! patterns of its ops, how it makes constants. None is ported yet (the old code waits in
-//! `src/legacy/`).
+//! mlirpass's side of MLIR 23.1.5's `bufferization` dialect: the folds of `clone`, `to_buffer`
+//! and `to_tensor`, the canonicalization patterns of its ops (one file per op, sharing
+//! `_canonicalize.rs`, which has those rooted at `tensor.dim`, `memref.dim` and `memref.load`)
 
-use mlircontext::Registry;
+use mlirformat::bufferization::{AllocTensorOp, CloneOp, DeallocOp, ToBufferOp, ToTensorOp};
 
-use crate::rewrite::{DialectRewrites, NoConstants};
+use crate::rewrite::{BothPatterns, Canonicalize, DialectRewrites, NoConstants};
 
-impl<'a, O: Registry> DialectRewrites<'a, O> for mlirformat::bufferization::BufferizationDialect<'a> {
-    type Folds = ();
-    type Canonicalizations = ();
+mod _canonicalize;
+mod alloc_tensor;
+mod clone;
+mod dealloc;
+mod to_buffer;
+mod to_tensor;
+
+use _canonicalize::BufferizationRegistry;
+
+impl<'a, O: BufferizationRegistry<'a>> DialectRewrites<'a, O> for mlirformat::bufferization::BufferizationDialect<'a> {
+    type Folds = (CloneOp<'a>, (ToBufferOp<'a>, (ToTensorOp<'a>, ())));
+    type Canonicalizations = BothPatterns<<AllocTensorOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<CloneOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<DeallocOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<ToBufferOp<'a> as Canonicalize<'a, O>>::Patterns, <ToTensorOp<'a> as Canonicalize<'a, O>>::Patterns>>>>;
     type Constants = NoConstants;
 }

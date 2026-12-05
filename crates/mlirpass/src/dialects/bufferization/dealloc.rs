@@ -1,16 +1,55 @@
+//! `bufferization.dealloc`: its canonicalization patterns (upstream
+//! `DeallocOp::getCanonicalizationPatterns`)
 
-// ---- canonicalization patterns: legacy code moved here as it was, to port onto SSA<O> ----
+use alloc::vec::Vec;
+use mlircontext::{Attribute, Contains, EffectKind, OpId, Type, ValueId};
+use mlirformat::{arith, bufferization, memref};
 
-    #[rewrite(bufferization::DeallocOp)]
-    fn dealloc_remove_duplicate_dealloc_memrefs<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, d: bufferization::DeallocOp<'a>) -> bool {
+use super::_canonicalize::{const_int, def_of, effect_on, single_effect_on, BufferizationRegistry};
+use crate::rewrite::{Canonicalize, Pattern, Rewriter};
+
+impl<'a, O: BufferizationRegistry<'a>> Canonicalize<'a, O> for bufferization::DeallocOp<'a> {
+    type Patterns = (DeallocRemoveDuplicateDeallocMemrefs, (DeallocRemoveDuplicateRetainedMemrefs, (EraseEmptyDealloc, (EraseAlwaysFalseDealloc, (SkipExtractMetadataOfAlloc, (RemoveAllocDeallocPairWhenNoOtherUsers, ()))))));
+}
+
+/// Gives dealloc `op` the memrefs `memrefs` with conditions `conditions`; `false` if it has them
+fn update<'a, O: BufferizationRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, op: OpId, memrefs: Vec<ValueId>, conditions: Vec<ValueId>) -> bool {
+    let b = rw.ssa();
+    let old = bufferization::DeallocOp::parts(b, op);
+    if old.memrefs == memrefs && old.conditions == conditions {
+        return false;
+    }
+    let memrefs_ty = memrefs.iter().map(|v| b.value_type(*v).clone()).collect();
+    let parts = bufferization::DeallocOpParts { memrefs, memrefs_ty, conditions, ..old };
+    rw.replace_with(op, bufferization::DeallocOp::default(), bufferization::DeallocOp::state(parts, Vec::new(), None));
+    true
+}
+
+fn pairs<'a, O: BufferizationRegistry<'a>>(rw: &Rewriter<'_, 'a, O>, op: OpId) -> (Vec<ValueId>, Vec<ValueId>) {
+    let p = bufferization::DeallocOp::parts(rw.ssa(), op);
+    (p.memrefs, p.conditions)
+}
+
+/// A memref given twice once, its conditions or-ed
+pub struct DeallocRemoveDuplicateDeallocMemrefs;
+
+impl<'a, O: BufferizationRegistry<'a>> Pattern<'a, O> for DeallocRemoveDuplicateDeallocMemrefs {
+    const NAME: &'static str = "DeallocRemoveDuplicateDeallocMemrefs";
+
+    fn matches(op: &O) -> bool {
+        Contains::<bufferization::DeallocOp<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let (ms, cs) = pairs(rw, op);
         let (mut memrefs, mut conditions): (Vec<ValueId>, Vec<ValueId>) = (Vec::new(), Vec::new());
         rw.set_before(op);
-        for (m, c) in d.memrefs.iter().zip(&d.conditions) {
+        for (m, c) in ms.iter().zip(&cs) {
             match memrefs.iter().position(|x| x == m) {
                 Some(k) if conditions[k] != *c => {
-                    let ty = rw.body[*c].ty.clone();
-                    let o = rw.emit(arith::OrI { lhs: conditions[k], rhs: *c, result: ty, ..Default::default() });
-                    conditions[k] = rw.body[o].results[0];
+                    let ty = rw.ssa().value_type(*c).clone();
+                    let parts = arith::OrIParts { lhs: conditions[k], rhs: *c, result: ty };
+                    conditions[k] = rw.put(arith::OrI::default(), arith::OrI::state(parts, Vec::new(), None));
                 }
                 Some(_) => {}
                 None => {
@@ -19,14 +58,26 @@
                 }
             }
         }
-        Dealloc::update(rw, op, memrefs, conditions)
+        update(rw, op, memrefs, conditions)
+    }
+}
+
+/// A retained memref given twice once, its result given for both
+pub struct DeallocRemoveDuplicateRetainedMemrefs;
+
+impl<'a, O: BufferizationRegistry<'a>> Pattern<'a, O> for DeallocRemoveDuplicateRetainedMemrefs {
+    const NAME: &'static str = "DeallocRemoveDuplicateRetainedMemrefs";
+
+    fn matches(op: &O) -> bool {
+        Contains::<bufferization::DeallocOp<'a>>::as_op(op).is_some()
     }
 
-    #[rewrite(bufferization::DeallocOp)]
-    fn dealloc_remove_duplicate_retained_memrefs<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, d: bufferization::DeallocOp<'a>) -> bool {
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let b = rw.ssa();
+        let old = bufferization::DeallocOp::parts(b, op);
         let mut retained: Vec<ValueId> = Vec::new();
         let mut index = Vec::new();
-        for r in &d.retained {
+        for r in &old.retained {
             match retained.iter().position(|x| x == r) {
                 Some(k) => index.push(k),
                 None => {
@@ -35,67 +86,109 @@
                 }
             }
         }
-        if retained.len() == d.retained.len() {
+        if retained.len() == old.retained.len() {
             return false;
         }
-        let retained_ty = retained.iter().map(|v| rw.body[*v].ty.clone()).collect();
+        let retained_ty = retained.iter().map(|v| b.value_type(*v).clone()).collect();
         let updated_conditions = alloc::vec![Type::int(1); retained.len()];
-        let new = bufferization::DeallocOp { retained, retained_ty, updated_conditions, ..d };
+        let parts = bufferization::DeallocOpParts { retained, retained_ty, updated_conditions, ..old };
         rw.set_before(op);
-        let n = rw.emit(new);
-        let results: Vec<ValueId> = index.iter().map(|k| rw.body[n].results[*k]).collect();
+        let n = rw.create(bufferization::DeallocOp::default(), bufferization::DeallocOp::state(parts, Vec::new(), None));
+        let results: Vec<ValueId> = index.iter().map(|k| rw.ssa().result(n, *k)).collect();
         rw.replace_op(op, &results);
         true
     }
+}
 
-    #[rewrite(bufferization::DeallocOp)]
-    fn erase_empty_dealloc<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, d: bufferization::DeallocOp<'a>) -> bool {
-        if !d.memrefs.is_empty() {
+/// A dealloc of no memref goes, its results false
+pub struct EraseEmptyDealloc;
+
+impl<'a, O: BufferizationRegistry<'a>> Pattern<'a, O> for EraseEmptyDealloc {
+    const NAME: &'static str = "EraseEmptyDealloc";
+
+    fn matches(op: &O) -> bool {
+        Contains::<bufferization::DeallocOp<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        if !pairs(rw, op).0.is_empty() {
             return false;
         }
-        let n = rw.body[op].results.len();
+        let n = rw.ssa().results(op).len();
         rw.set_before(op);
-        let f = rw.emit(arith::Constant { value: mlirformat::Attribute::Bool(false), result: Type::int(1), ..Default::default() });
-        let v = rw.body[f].results[0];
+        let parts = arith::ConstantParts { result: Type::int(1) };
+        let v = rw.put(arith::Constant { value: Attribute::Bool(false) }, arith::Constant::state(parts, Vec::new(), None));
         rw.replace_op(op, &alloc::vec![v; n]);
         true
     }
+}
 
-    #[rewrite(bufferization::DeallocOp)]
-    fn erase_always_false_dealloc<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, d: bufferization::DeallocOp<'a>) -> bool {
-        let (memrefs, conditions): (Vec<ValueId>, Vec<ValueId>) = d.memrefs.iter().zip(&d.conditions).filter(|(_, c)| rw.body.int_constant(**c) != Some(0)).map(|(m, c)| (*m, *c)).unzip();
-        Dealloc::update(rw, op, memrefs, conditions)
+/// A memref of a constant false condition is not freed
+pub struct EraseAlwaysFalseDealloc;
+
+impl<'a, O: BufferizationRegistry<'a>> Pattern<'a, O> for EraseAlwaysFalseDealloc {
+    const NAME: &'static str = "EraseAlwaysFalseDealloc";
+
+    fn matches(op: &O) -> bool {
+        Contains::<bufferization::DeallocOp<'a>>::as_op(op).is_some()
     }
 
-    #[rewrite(bufferization::DeallocOp)]
-    fn skip_extract_metadata_of_alloc<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, d: bufferization::DeallocOp<'a>) -> bool {
-        let b = &*rw.body;
-        let memrefs = d
-            .memrefs
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let (ms, cs) = pairs(rw, op);
+        let b = rw.ssa();
+        let (memrefs, conditions): (Vec<ValueId>, Vec<ValueId>) = ms.iter().zip(&cs).filter(|(_, c)| const_int(b, **c) != Some(0)).map(|(m, c)| (*m, *c)).unzip();
+        update(rw, op, memrefs, conditions)
+    }
+}
+
+/// A memref the base buffer of `memref.extract_strided_metadata` of an allocation that allocation
+pub struct SkipExtractMetadataOfAlloc;
+
+impl<'a, O: BufferizationRegistry<'a>> Pattern<'a, O> for SkipExtractMetadataOfAlloc {
+    const NAME: &'static str = "SkipExtractMetadataOfAlloc";
+
+    fn matches(op: &O) -> bool {
+        Contains::<bufferization::DeallocOp<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let (ms, cs) = pairs(rw, op);
+        let b = rw.ssa();
+        let memrefs = ms
             .iter()
-            .map(|m| match b.def_as::<memref::ExtractStridedMetadataOp>(*m) {
-                Some((_, e)) => {
-                    let a = e.source;
-                    match b[a].def {
-                        Def::Result(alloc, _) if b.effect_on(alloc, EffectKind::Allocate, a) => a,
+            .map(|m| match def_of::<O, memref::ExtractStridedMetadataOp<'a>>(b, *m) {
+                Some(e) => {
+                    let a = b.operand(e, 0);
+                    match b.defining_op(a) {
+                        Some(alloc) if effect_on(b, alloc, EffectKind::Allocate, a) => a,
                         _ => *m,
                     }
                 }
                 None => *m,
             })
             .collect();
-        Dealloc::update(rw, op, memrefs, d.conditions)
+        update(rw, op, memrefs, cs)
+    }
+}
+
+/// A memref only allocated and freed here: the allocation goes, and the memref from the dealloc
+pub struct RemoveAllocDeallocPairWhenNoOtherUsers;
+
+impl<'a, O: BufferizationRegistry<'a>> Pattern<'a, O> for RemoveAllocDeallocPairWhenNoOtherUsers {
+    const NAME: &'static str = "RemoveAllocDeallocPairWhenNoOtherUsers";
+
+    fn matches(op: &O) -> bool {
+        Contains::<bufferization::DeallocOp<'a>>::as_op(op).is_some()
     }
 
-    #[rewrite(bufferization::DeallocOp)]
-    fn remove_alloc_dealloc_pair_when_no_other_users<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, d: bufferization::DeallocOp<'a>) -> bool {
-        let b = &*rw.body;
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let (ms, cs) = pairs(rw, op);
+        let b = rw.ssa();
         let (mut memrefs, mut conditions, mut erase) = (Vec::new(), Vec::new(), Vec::new());
-        for (m, c) in d.memrefs.iter().zip(&d.conditions) {
-            if let Def::Result(alloc, _) = b[*m].def
-                && b.effect_on(alloc, EffectKind::Allocate, *m)
-                && b.single_effect_on(alloc, EffectKind::Allocate, *m)
-                && b[*m].uses.len() == 1
+        for (m, c) in ms.iter().zip(&cs) {
+            if let Some(alloc) = b.defining_op(*m)
+                && single_effect_on(b, alloc, EffectKind::Allocate, *m)
+                && b.uses(*m).len() == 1
             {
                 erase.push(alloc);
                 continue;
@@ -103,7 +196,7 @@
             memrefs.push(*m);
             conditions.push(*c);
         }
-        if !Dealloc::update(rw, op, memrefs, conditions) {
+        if !update(rw, op, memrefs, conditions) {
             return false;
         }
         for a in erase {
@@ -111,3 +204,4 @@
         }
         true
     }
+}

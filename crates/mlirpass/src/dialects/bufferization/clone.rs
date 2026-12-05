@@ -1,47 +1,58 @@
+//! `bufferization.clone`: its fold and canonicalization pattern (upstream `CloneOp::fold`,
+//! `CloneOp::getCanonicalizationPatterns`)
 
-// ---- canonicalization patterns: legacy code moved here as it was, to port onto SSA<O> ----
+use alloc::vec::Vec;
+use mlircontext::{Contains, OpId, SSA};
+use mlirformat::{bufferization, memref};
 
-    #[rewrite(bufferization::CloneOp)]
-    fn simplify_clones<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, clone: bufferization::CloneOp<'a>) -> bool {
-        let b = &*rw.body;
-        let out = b[op].results[0];
-        if b[out].uses.is_empty() {
-            rw.erase_op(op);
-            return true;
+use super::_canonicalize::{def_of, BufferizationRegistry};
+use crate::analysis::memref_cast_foldable;
+use crate::rewrite::{Canonicalize, Fold, FoldResult, Operands, Pattern, Rewriter};
+
+/// Its operand a foldable `memref.cast`: the cast's source (upstream `memref::foldMemRefCast`)
+impl<'a, O: BufferizationRegistry<'a>> Fold<'a, O> for bufferization::CloneOp<'a> {
+    fn fold(ssa: &mut SSA<'a, O>, op: OpId, _: Operands<'_, 'a>) -> FoldResult<'a> {
+        let mut changes = Vec::new();
+        for (i, v) in ssa.operands(op).iter().enumerate() {
+            if let Some(c) = def_of::<O, memref::CastOp<'a>>(ssa, *v) {
+                let src = ssa.operand(c, 0);
+                if memref_cast_foldable(ssa.value_type(src), ssa.value_type(*v)) {
+                    changes.push((i, src));
+                }
+            }
         }
-        let source = clone.input;
-        let (sty, cty) = (clone.input_ty.clone(), clone.output.clone());
-        if sty != cty && !crate::memref_cast_compatible(&sty, &cty) {
+        if changes.is_empty() {
+            return FoldResult::Failed;
+        }
+        for (i, v) in changes {
+            ssa.set_operand(op, i, v);
+        }
+        FoldResult::InPlace
+    }
+}
+
+impl<'a, O: BufferizationRegistry<'a>> Canonicalize<'a, O> for bufferization::CloneOp<'a> {
+    type Patterns = (SimplifyClones, ());
+}
+
+/// A clone of no use goes. TODO (phase 4): the rest of upstream `SimplifyClones` (a clone whose
+/// source or copy is freed in its block the source) reads the view source of
+/// `ViewLikeOpInterface`, which mlirformat does not implement yet
+pub struct SimplifyClones;
+
+impl<'a, O: BufferizationRegistry<'a>> Pattern<'a, O> for SimplifyClones {
+    const NAME: &'static str = "SimplifyClones";
+
+    fn matches(op: &O) -> bool {
+        Contains::<bufferization::CloneOp<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let b = rw.ssa();
+        if !b.uses(b.result(op, 0)).is_empty() {
             return false;
         }
-        let mut canonical = source;
-        while let Def::Result(d, 0) = b[canonical].def
-            && let Some(view) = b.iface::<dyn ViewLikeOpInterface<'static, crate::BodyCx>>(d)
-        {
-            canonical = view.get_view_source(b, d);
-        }
-        let (Some(clone_dealloc), Some(source_dealloc)) = (b.find_dealloc(out), b.find_dealloc(canonical)) else { return false };
-        if let (Some(c), Some(s)) = (clone_dealloc, source_dealloc)
-            && b[c].parent == b[s].parent
-        {
-            return false;
-        }
-        let block = b[op].parent;
-        let Some(redundant) = clone_dealloc.filter(|c| b[*c].parent == block).or(source_dealloc.filter(|s| b[*s].parent == block)) else { return false };
-        let ops = &b.block_ops(block.expect("placed"));
-        let Some(at) = ops.iter().position(|o| *o == op) else { return false };
-        let Some(end) = ops.iter().position(|o| *o == redundant).filter(|e| *e > at) else { return false };
-        if ops[at + 1..end].iter().any(|o| b.has_effect(*o, EffectKind::Free)) {
-            return false;
-        }
-        rw.set_before(op);
-        let v = if sty == cty {
-            source
-        } else {
-            let c = rw.emit(memref::CastOp { source, source_ty: sty, dest: cty, ..Default::default() });
-            rw.body[c].results[0]
-        };
-        rw.replace_op(op, &[v]);
-        rw.erase_op(redundant);
+        rw.erase_op(op);
         true
     }
+}
