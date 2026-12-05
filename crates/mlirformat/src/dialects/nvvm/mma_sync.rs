@@ -71,6 +71,7 @@ use super::*;
 /// Generic form only (custom C++ syntax).
 #[mlir::op(
     "nvvm.mma.sync",
+    custom,
     results(res),
     traits(AttrSizedOperandSegments),
     ods(
@@ -173,6 +174,55 @@ pub struct MmaOp<'a> {
     pub operand_b_ty: Vec<Type<'a>>,
     pub operand_c_ty: Vec<Type<'a>>,
     pub res: Type<'a>,
+}
+
+/// `nvvm.mma.sync A[%a0, %a1] B[%b0] C[%c0] {attrs} : (ta, tb, tc) -> r`: the multiplicands' PTX
+/// types inferred where they are left out
+impl<'a> crate::Parse<'a> for MmaOp<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        let (operand_a, operand_b, operand_c) = (fragment(p, "A")?, fragment(p, "B")?, fragment(p, "C")?);
+        let (mut dict, types, res) = tail(p)?;
+        // (MLIR's parser infers the multiplicands' types as an accumulator's)
+        let inferred = [types.first().and_then(|t| infer(t, true)), types.get(1).and_then(|t| infer(t, true))];
+        for (name, ty) in PTX_TYPES.iter().zip(inferred) {
+            if dict.iter().any(|a| a.name == *name) {
+                continue;
+            }
+            match ty {
+                Some(t) => dict.push(crate::op::named(name, mma_type(t))),
+                None => return p.err(alloc::format!("attribute {name} is not provided explicitly and cannot be inferred")),
+            }
+        }
+        let ty = |i: usize, n: usize| alloc::vec![types.get(i).cloned().unwrap_or_else(|| crate::Type::int(32)); n];
+        let (operand_a_ty, operand_b_ty, operand_c_ty) = (ty(0, operand_a.len()), ty(1, operand_b.len()), ty(2, operand_c.len()));
+        let mut op = MmaOp::default();
+        let attrs = op.take_inherent(dict);
+        let loc = p.opt_loc()?;
+        let parts = MmaOpParts { operand_a, operand_b, operand_c, operand_a_ty, operand_b_ty, operand_c_ty, res };
+        Ok((op, MmaOp::state(parts.typed(p), attrs, loc)))
+    }
+}
+
+impl<'a> crate::Print<'a> for MmaOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = MmaOp::parts(p.ssa(), op);
+        let (Some(ta), Some(tb), Some(tc)) = (parts.operand_a_ty.first(), parts.operand_b_ty.first(), parts.operand_c_ty.first()) else { return p.generic(op) };
+        let mut elide = alloc::vec!["operandSegmentSizes"];
+        for name in PTX_TYPES {
+            if infer(ta, false).is_some() {
+                elide.push(name);
+            }
+        }
+        let attrs = crate::op::visible(p, op, &elide);
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
+        for (name, regs) in ["A", "B", "C"].iter().zip([&parts.operand_a, &parts.operand_b, &parts.operand_c]) {
+            write!(p, " {name}[")?;
+            p.values(regs, ", ")?;
+            p.write_str("] ")?;
+        }
+        p.attr_dict("", &attrs, &[])?;
+        write!(p, " : ({ta}, {tb}, {tc}) -> {}", parts.res)
+    }
 }
 
 #[cfg(test)]
