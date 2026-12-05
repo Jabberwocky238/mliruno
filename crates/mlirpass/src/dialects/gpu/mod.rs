@@ -14,8 +14,11 @@ mod memset;
 mod subgroup_broadcast;
 mod subgroup_reduce;
 mod wait;
+mod transforms;
 
 use _canonicalize::{GpuRegistry, SimplifyDimOfAllocOp};
+#[cfg(all(feature = "dialect.memref", feature = "dialect.affine"))]
+pub use transforms::GpuDecomposeMemrefs;
 
 impl<'a, O: GpuRegistry<'a>> DialectRewrites<'a, O> for mlirformat::gpu::GpuDialect<'a> {
     type Folds = (AllReduceOp<'a>, (SubgroupReduceOp<'a>, (SubgroupBroadcastOp<'a>, (MemcpyOp<'a>, (MemsetOp<'a>, ())))));
