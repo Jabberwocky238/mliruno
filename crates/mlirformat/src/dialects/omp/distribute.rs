@@ -48,6 +48,7 @@ use super::*;
 ///
 #[mlir::op(
     "omp.distribute",
+    verifier,
     traits(
         AttrSizedOperandSegments,
         HasRecursiveMemoryEffects,
@@ -103,6 +104,21 @@ pub struct DistributeOp<'a> {
     pub allocator_vars_ty: Vec<Type<'a>>,
     pub dist_schedule_chunk_size_ty: Vec<Type<'a>>,
     pub private_vars_ty: Vec<Type<'a>>,
+}
+
+impl<'a> crate::VerifyOp<'a> for DistributeOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            super::Rules::block_args(ssa, op, &["private_vars"])?;
+            Ok(())
+        })?;
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            super::Rules::allocate(ssa, op)?;
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

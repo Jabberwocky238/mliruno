@@ -24,6 +24,7 @@ use super::*;
 /// executes each logical iteration once.
 #[mlir::op(
     "omp.tile",
+    verifier,
     format = "custom<LoopTransformClis>($generatees, $applyees) oilist(`sizes` `(` $sizes `:` type($sizes) `)`) attr-dict",
     traits(AttrSizedOperandSegments),
     types(
@@ -50,6 +51,21 @@ pub struct TileOp<'a> {
     #[dtype(is = "!omp.cli")]
     pub applyees_ty: Type<'a>,
     pub sizes_ty: Vec<Type<'a>>,
+}
+
+impl<'a> crate::VerifyOp<'a> for TileOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            if super::Rules::group_size(ssa, op, "applyees") == 0 {
+                return Err("must apply to at least one loop".into());
+            }
+            if super::Rules::group_size(ssa, op, "sizes") != super::Rules::group_size(ssa, op, "applyees") {
+                return Err("there must be one tile size for each applyee".into());
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

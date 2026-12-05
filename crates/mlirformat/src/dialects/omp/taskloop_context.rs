@@ -121,6 +121,7 @@ use super::*;
 ///
 #[mlir::op(
     "omp.taskloop.context",
+    verifier,
     traits(
         AttrSizedOperandSegments,
         AutomaticAllocationScope,
@@ -250,6 +251,21 @@ pub struct TaskloopContextOp<'a> {
     pub priority_ty: Vec<Type<'a>>,
     pub private_vars_ty: Vec<Type<'a>>,
     pub reduction_vars_ty: Vec<Type<'a>>,
+}
+
+impl<'a> crate::VerifyOp<'a> for TaskloopContextOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            super::Rules::block_args(ssa, op, &["in_reduction_vars", "private_vars", "reduction_vars"])?;
+            Ok(())
+        })?;
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            super::Rules::allocate(ssa, op)?;
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

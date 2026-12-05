@@ -50,6 +50,7 @@ use super::*;
 /// Generic form only (directive `custom<OrderClause>`).
 #[mlir::op(
     "omp.loop",
+    verifier,
     traits(
         AttrSizedOperandSegments,
         NoTerminator,
@@ -119,6 +120,16 @@ pub struct LoopOp<'a> {
     pub region: RegionId,
     pub private_vars_ty: Vec<Type<'a>>,
     pub reduction_vars_ty: Vec<Type<'a>>,
+}
+
+impl<'a> crate::VerifyOp<'a> for LoopOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            super::Rules::block_args(ssa, op, &["private_vars", "reduction_vars"])?;
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

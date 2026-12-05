@@ -33,6 +33,7 @@ use super::*;
 ///
 #[mlir::op(
     "omp.target_data",
+    verifier,
     traits(AttrSizedOperandSegments),
     types(
         "device" = Tp::Int(
@@ -79,6 +80,16 @@ pub struct TargetDataOp<'a> {
     pub map_iterated_ty: Vec<Type<'a>>,
     pub use_device_addr_vars_ty: Vec<Type<'a>>,
     pub use_device_ptr_vars_ty: Vec<Type<'a>>,
+}
+
+impl<'a> crate::VerifyOp<'a> for TargetDataOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            super::Rules::block_args(ssa, op, &["use_device_addr_vars", "use_device_ptr_vars"])?;
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

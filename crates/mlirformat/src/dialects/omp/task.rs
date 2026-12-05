@@ -66,6 +66,7 @@ use super::*;
 ///
 #[mlir::op(
     "omp.task",
+    verifier,
     traits(
         AttrSizedOperandSegments,
         AutomaticAllocationScope
@@ -162,6 +163,16 @@ pub struct TaskOp<'a> {
     pub priority_ty: Vec<Type<'a>>,
     pub private_vars_ty: Vec<Type<'a>>,
     pub event_handle_ty: Vec<Type<'a>>,
+}
+
+impl<'a> crate::VerifyOp<'a> for TaskOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            super::Rules::block_args(ssa, op, &["in_reduction_vars", "private_vars"])?;
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

@@ -24,6 +24,7 @@ use super::*;
 /// are affected by the loop fusion.
 #[mlir::op(
     "omp.fuse",
+    verifier,
     format = "custom<LoopTransformClis>($generatees, $applyees) oilist(`looprange` `(` `first` `=` $first `,` `count` `=` $count `)`) attr-dict",
     traits(AttrSizedOperandSegments),
     ods(
@@ -58,6 +59,18 @@ pub struct FuseOp<'a> {
     pub generatees_ty: Type<'a>,
     #[dtype(is = "!omp.cli")]
     pub applyees_ty: Type<'a>,
+}
+
+impl<'a> crate::VerifyOp<'a> for FuseOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            if super::Rules::group_size(ssa, op, "applyees") < 2 {
+                return Err("must apply to at least two loops".into());
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

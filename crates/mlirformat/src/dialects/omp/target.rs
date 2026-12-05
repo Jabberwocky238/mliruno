@@ -89,6 +89,7 @@ use super::*;
 ///
 #[mlir::op(
     "omp.target",
+    verifier,
     traits(
         AttrSizedOperandSegments,
         IsIsolatedFromAbove
@@ -240,6 +241,16 @@ pub struct TargetOp<'a> {
     pub map_iterated_ty: Vec<Type<'a>>,
     pub private_vars_ty: Vec<Type<'a>>,
     pub thread_limit_vars_ty: Vec<Type<'a>>,
+}
+
+impl<'a> crate::VerifyOp<'a> for TargetOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            super::Rules::block_args(ssa, op, &["has_device_addr_vars", "host_eval_vars", "in_reduction_vars", "map_vars", "private_vars"])?;
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]
