@@ -100,3 +100,27 @@ fn comdats_used_and_noop_bitcasts() {
     let opt = "$f = comdat any\n\n$g = comdat largest\n\n@ti = external constant ptr\n@g = global i32 0, comdat\n@p = global ptr @ti\n\ndefine linkonce_odr void @f() comdat {\n  ret void\n}\n\ndefine ptr @h() {\n  ret ptr @ti\n}\n";
     assert_eq!(roundtrip(src), opt);
 }
+
+#[test]
+fn unnamed_values_take_the_next_number() {
+    // a value without `%n =` is numbered as one with it (LLParser)
+    let src = "define i32 @f(ptr %0) {\n  load i32, ptr %0, align 4\n  br label %3\n\n  add i32 %2, 1\n  ret i32 %4\n}\n";
+    let out = roundtrip(src);
+    assert_eq!(out, "define i32 @f(ptr %0) {\n  %2 = load i32, ptr %0, align 4\n  br label %3\n\n3:\n  %4 = add i32 %2, 1\n  ret i32 %4\n}\n");
+}
+
+#[test]
+fn hex_integers_unsigned_and_signed() {
+    // [us]0x: of its active bits, signed the top one the sign (LLLexer)
+    let src = "@g = constant [4 x i32] [i32 u0x00010000, i32 u0xffffffff, i32 s0xf, i32 s0x10]\n";
+    assert_eq!(roundtrip(src), "@g = constant [4 x i32] [i32 65536, i32 -1, i32 -1, i32 -16]\n\n");
+}
+
+#[test]
+fn vector_constant_expressions_folded() {
+    // extractelement / insertelement / shufflevector of constants, folded as they are read
+    let src = "define <4 x i32> @f() {\n  %1 = extractelement <2 x i32> <i32 1, i32 2>, i32 0\n  ret <4 x i32> shufflevector (<2 x i32> insertelement (<2 x i32> zeroinitializer, i32 7, i32 1), <2 x i32> <i32 3, i32 4>, <4 x i32> <i32 3, i32 1, i32 poison, i32 0>)\n}\n\ndefine i8 @g() {\n  ret i8 extractelement (<2 x i8> <i8 1, i8 2>, i32 5)\n}\n";
+    let out = roundtrip(src);
+    assert!(out.contains("ret <4 x i32> <i32 4, i32 7, i32 undef, i32 0>"), "{out}");
+    assert!(out.contains("ret i8 poison"), "{out}");
+}

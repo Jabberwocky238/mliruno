@@ -166,6 +166,27 @@ pub fn lex(src: &str) -> Result<(Vec<Tok>, Vec<u32>), Error> {
                 }
                 out.push(Tok::Float(String::from_utf8_lossy(&b[s..i]).into_owned()));
             }
+            // u0x.. / s0x..: an integer in hex, unsigned or signed
+            b'u' | b's' if b[i + 1..].starts_with(b"0x") && b.get(i + 3).is_some_and(u8::is_ascii_hexdigit) => {
+                let signed = c == b's';
+                i += 3;
+                let s = i;
+                while i < b.len() && b[i].is_ascii_hexdigit() {
+                    i += 1;
+                }
+                let digits = core::str::from_utf8(&b[s..i]).unwrap_or("");
+                let v = u128::from_str_radix(digits, 16).map_err(|_| Error(alloc::format!("llvm ir: bad integer {digits}")))?;
+                // LLVM's value is of its active bits only: signed, the top one is the sign
+                let bits = 128 - v.leading_zeros();
+                let text = if signed && v != 0 && bits < 128 {
+                    alloc::format!("-{}", (1u128 << bits) - v)
+                } else if signed && v != 0 {
+                    alloc::format!("-{}", v.wrapping_neg())
+                } else {
+                    alloc::format!("{v}")
+                };
+                out.push(Tok::Int(text));
+            }
             // f0x.. (a float's bits)
             b'f' if b[i..].starts_with(b"f0x") && b.get(i + 3).is_some_and(u8::is_ascii_hexdigit) => {
                 let s = i;

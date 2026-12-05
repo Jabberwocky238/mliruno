@@ -660,6 +660,8 @@ impl Parser {
                         };
                         f.inst_mut(id).args.push(v);
                     }
+                    // a value without a name written takes the next number
+                    let name = name.or_else(|| (!f.inst(id).ty.is_void()).then(|| next_num.to_string()));
                     if let Some(name) = name {
                         if numbered(&name) {
                             next_num = name.parse::<u64>().unwrap_or(0) + 1;
@@ -699,7 +701,7 @@ impl Parser {
     fn is_value_word(w: &str) -> bool {
         matches!(
             w,
-            "true" | "false" | "null" | "none" | "undef" | "poison" | "zeroinitializer" | "splat" | "asm" | "getelementptr" | "bitcast" | "ptrtoint" | "inttoptr" | "addrspacecast" | "trunc" | "zext" | "sext" | "add" | "sub" | "mul" | "shl" | "xor" | "icmp" | "fcmp" | "blockaddress" | "dso_local_equivalent" | "no_cfi"
+            "true" | "false" | "null" | "none" | "undef" | "poison" | "zeroinitializer" | "splat" | "asm" | "getelementptr" | "bitcast" | "ptrtoint" | "inttoptr" | "addrspacecast" | "trunc" | "zext" | "sext" | "add" | "sub" | "mul" | "shl" | "xor" | "icmp" | "fcmp" | "blockaddress" | "dso_local_equivalent" | "no_cfi" | "extractelement" | "insertelement" | "shufflevector"
         )
     }
 
@@ -975,6 +977,75 @@ impl Parser {
                     let e = self.typed_constant()?;
                     self.expect(')')?;
                     c(Constant { ty: ty.clone(), kind: ConstKind::Splat(Box::new(e)) }.canonical().kind)
+                }
+                // folded as LLVM folds them (`ConstantFoldExtractElementInstruction`, ...), of
+                // vectors of a fixed length
+                "extractelement" => {
+                    self.expect('(')?;
+                    let v = self.typed_constant()?;
+                    self.expect(',')?;
+                    let k = self.typed_constant()?;
+                    self.expect(')')?;
+                    let Type::Vector { elem, .. } = &v.ty else { return err("extractelement of no vector") };
+                    let elem = (**elem).clone();
+                    let r = if matches!(v.kind, ConstKind::Poison) || matches!(k.kind, ConstKind::Undef | ConstKind::Poison) {
+                        Constant::poison(elem)
+                    } else if matches!(v.kind, ConstKind::Undef) {
+                        Constant::undef(elem)
+                    } else {
+                        let (Some(es), Some(k)) = (vector_elems(&v), const_index(&k)) else { return err("an extractelement not folded") };
+                        es.get(k).cloned().unwrap_or_else(|| Constant::poison(elem))
+                    };
+                    Ok(Arg::V(Value::Const(r)))
+                }
+                "insertelement" => {
+                    self.expect('(')?;
+                    let v = self.typed_constant()?;
+                    self.expect(',')?;
+                    let e = self.typed_constant()?;
+                    self.expect(',')?;
+                    let k = self.typed_constant()?;
+                    self.expect(')')?;
+                    let r = if matches!(k.kind, ConstKind::Undef | ConstKind::Poison) {
+                        Constant::poison(v.ty.clone())
+                    } else {
+                        let (Some(mut es), Some(k)) = (vector_elems(&v), const_index(&k)) else { return err("an insertelement not folded") };
+                        if k >= es.len() {
+                            Constant::poison(v.ty.clone())
+                        } else {
+                            es[k] = e;
+                            Constant { ty: v.ty.clone(), kind: ConstKind::Aggregate(es) }.canonical()
+                        }
+                    };
+                    Ok(Arg::V(Value::Const(r)))
+                }
+                "shufflevector" => {
+                    self.expect('(')?;
+                    let a = self.typed_constant()?;
+                    self.expect(',')?;
+                    let b = self.typed_constant()?;
+                    self.expect(',')?;
+                    let mask = self.typed_constant()?;
+                    self.expect(')')?;
+                    let (Type::Vector { elem, .. }, Type::Vector { len: m, .. }) = (&a.ty, &mask.ty) else { return err("shufflevector of no vectors") };
+                    let ty = Type::Vector { len: *m, scalable: false, elem: elem.clone() };
+                    let (Some(xs), Some(ys), Some(ms)) = (vector_elems(&a), vector_elems(&b), vector_elems(&mask)) else { return err("a shufflevector not folded") };
+                    let ms: Vec<Option<usize>> = ms.iter().map(const_index).collect();
+                    let r = if ms.iter().all(Option::is_none) {
+                        Constant::poison(ty)
+                    } else {
+                        let n = xs.len();
+                        let es = ms
+                            .iter()
+                            .map(|k| match k {
+                                Some(k) if *k < n => xs[*k].clone(),
+                                Some(k) if *k < 2 * n => ys[*k - n].clone(),
+                                _ => Constant::undef((**elem).clone()),
+                            })
+                            .collect();
+                        Constant { ty, kind: ConstKind::Aggregate(es) }.canonical()
+                    };
+                    Ok(Arg::V(Value::Const(r)))
                 }
                 w => err(format!("unknown constant `{w}`")),
             },
@@ -1498,6 +1569,35 @@ impl Parser {
 }
 
 /// An integer literal of `width` bits.
+/// The elements of a constant vector of a fixed length, written out or all one.
+fn vector_elems(c: &Constant) -> Option<Vec<Constant>> {
+    let Type::Vector { len, scalable: false, elem } = &c.ty else { return None };
+    let n = *len as usize;
+    let all = |kind: ConstKind| Some(alloc::vec![Constant { ty: (**elem).clone(), kind }; n]);
+    match &c.kind {
+        ConstKind::Aggregate(es) => Some(es.clone()),
+        ConstKind::Splat(e) => Some(alloc::vec![(**e).clone(); n]),
+        ConstKind::Zero => all(match **elem {
+            Type::Int(_) => ConstKind::Int(0),
+            Type::Float(_) => ConstKind::Float(0),
+            Type::Ptr(_) => ConstKind::Null,
+            _ => ConstKind::Zero,
+        }),
+        ConstKind::Undef => all(ConstKind::Undef),
+        ConstKind::Poison => all(ConstKind::Poison),
+        _ => None,
+    }
+}
+
+/// An integer constant as an index; `None` for anything else (an undefined mask element).
+fn const_index(c: &Constant) -> Option<usize> {
+    match c.kind {
+        ConstKind::Int(v) => usize::try_from(v).ok(),
+        ConstKind::Zero => Some(0),
+        _ => None,
+    }
+}
+
 fn parse_int(s: &str, width: u32) -> Result<u128, Error> {
     let v = if let Some(d) = s.strip_prefix('-') {
         d.parse::<u128>().map(|x| x.wrapping_neg())
