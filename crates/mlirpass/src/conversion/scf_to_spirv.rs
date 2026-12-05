@@ -1,8 +1,8 @@
 //! `convert-scf-to-spirv` (upstream `SCFToSPIRV.cpp`): `scf.for` / `scf.while` as
 //! `spirv.mlir.loop`, `scf.if` / `scf.index_switch` as `spirv.mlir.selection` (their control from a
 //! `spirv.loop_control` / `spirv.selection_control` attribute, else `None`), their results through
-//! `Function` variables stored by the `scf.yield`s; with index's and func's patterns, as upstream's
-//! pass runs them (arith's and memref's join as they are ported)
+//! `Function` variables stored by the `scf.yield`s; with arith's, index's and func's patterns, as
+//! upstream's pass runs them (memref's joins as it is ported)
 
 use alloc::format;
 use alloc::string::String;
@@ -13,6 +13,7 @@ use mlirformat::spirv::SpirvType;
 use mlirformat::{builtin, scf, spirv};
 use moremath::Executor;
 
+use super::arith_to_spirv::ArithSpirvRegistry;
 use super::func_to_spirv::FuncSpirvRegistry;
 use super::index_to_spirv::IndexSpirvRegistry;
 use crate::dialects::{SpirvConfig, SpirvDefaults, SpirvTypes};
@@ -363,12 +364,12 @@ impl<'a, O: ScfSpirvRegistry<'a>, C: SpirvConfig> Pattern<'a, O> for ScfToSpirv<
 pub(crate) type PatternsOf<C> = (ScfToSpirv<C>, ());
 
 /// The patterns upstream's pass runs
-type PassPatterns<C> = BothPatterns<PatternsOf<C>, BothPatterns<super::index_to_spirv::PatternsOf<C>, super::func_to_spirv::PatternsOf<C>>>;
+type PassPatterns<C> = BothPatterns<PatternsOf<C>, BothPatterns<super::arith_to_spirv::PatternsOf<C>, BothPatterns<super::index_to_spirv::PatternsOf<C>, super::func_to_spirv::PatternsOf<C>>>>;
 
 /// `convert-scf-to-spirv`, on any op (upstream marks no op illegal)
 pub struct ConvertScfToSpirv;
 
-impl<'a, O: ScfSpirvRegistry<'a> + IndexSpirvRegistry<'a> + FuncSpirvRegistry<'a>, X: Executor + Sync> Pass<'a, O, X> for ConvertScfToSpirv {
+impl<'a, O: ScfSpirvRegistry<'a> + ArithSpirvRegistry<'a> + IndexSpirvRegistry<'a> + FuncSpirvRegistry<'a>, X: Executor + Sync> Pass<'a, O, X> for ConvertScfToSpirv {
     const NAME: &'static str = "convert-scf-to-spirv";
 
     fn run(ssa: &mut SSA<'a, O>, op: OpId, _: &Options<'_>, _: &X) -> Result<(), Error> {

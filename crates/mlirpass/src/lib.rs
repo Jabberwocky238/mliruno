@@ -92,8 +92,10 @@ pub use conversion::ConvertUbToSpirv;
 pub use conversion::ConvertCfToSpirv;
 #[cfg(all(feature = "dialect.func", feature = "dialect.spirv"))]
 pub use conversion::ConvertFuncToSpirv;
-#[cfg(all(feature = "dialect.scf", feature = "dialect.index", feature = "dialect.func", feature = "dialect.spirv"))]
+#[cfg(all(feature = "dialect.scf", feature = "dialect.arith", feature = "dialect.index", feature = "dialect.func", feature = "dialect.spirv"))]
 pub use conversion::ConvertScfToSpirv;
+#[cfg(all(feature = "dialect.arith", feature = "dialect.spirv"))]
+pub use conversion::ConvertArithToSpirv;
 #[cfg(all(feature = "dialect.math", feature = "dialect.emitc"))]
 pub use conversion::ConvertMathToEmitc;
 #[cfg(all(feature = "dialect.arith", feature = "dialect.emitc"))]
