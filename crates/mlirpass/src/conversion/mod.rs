@@ -81,6 +81,10 @@ pub use tosa_to_linalg::TosaToLinalg;
 mod tensor_to_spirv;
 #[cfg(all(feature = "dialect.tensor", feature = "dialect.arith", feature = "dialect.func", feature = "dialect.spirv"))]
 pub use tensor_to_spirv::ConvertTensorToSpirv;
+#[cfg(all(feature = "dialect.math", feature = "dialect.spirv"))]
+mod math_to_spirv;
+#[cfg(all(feature = "dialect.math", feature = "dialect.spirv"))]
+pub use math_to_spirv::ConvertMathToSpirv;
 #[cfg(all(feature = "dialect.memref", feature = "dialect.spirv"))]
 mod memref_to_spirv;
 #[cfg(all(feature = "dialect.memref", feature = "dialect.spirv"))]
