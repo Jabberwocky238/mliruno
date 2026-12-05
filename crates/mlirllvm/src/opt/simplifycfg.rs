@@ -1,5 +1,5 @@
 //! `simplifycfg` (LLVM's `SimplifyCFGPass` with its default options), the part of it there is:
-//! blocks the entry does not reach removed; a block with no predecessor (or only itself)
+//! an `invoke` of what does not throw made a call; blocks the entry does not reach removed; a block with no predecessor (or only itself)
 //! deleted; a branch on a constant, or to one block both ways, and a `switch` on a constant or
 //! whose cases all go one way, made a jump; equal `phi`s of a block made one; a block merged
 //! into its only predecessor if that jumps only to it; a block of nothing but a jump folded
@@ -23,9 +23,10 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
+use super::effects::{call_is, call_memory};
 use super::simplify::removable;
 use super::{Context, FunctionPass};
-use crate::ir::{BinOp, BlockId, CastOp, Constant, Function, Inst, InstId, Op, Type, Value};
+use crate::ir::{BinOp, BlockId, CastOp, Constant, Function, Inst, InstId, Module, Op, Type, Value};
 
 pub struct SimplifyCfg;
 
@@ -34,27 +35,27 @@ impl FunctionPass for SimplifyCfg {
         "simplifycfg"
     }
 
-    fn run(&self, f: &mut Function, _: &Context<'_>) -> bool {
-        run(f)
+    fn run(&self, f: &mut Function, cx: &Context<'_>) -> bool {
+        run(f, cx.module)
     }
 }
 
 /// LLVM's `simplifyFunctionCFGImpl`.
-pub fn run(f: &mut Function) -> bool {
+pub fn run(f: &mut Function, module: &Module) -> bool {
     if f.is_declaration() {
         return false;
     }
-    let mut ever = remove_unreachable(f);
+    let mut ever = remove_unreachable(f, module);
     ever |= tail_merge(f);
     ever |= iterate(f);
     if !ever {
         return false;
     }
-    if !remove_unreachable(f) {
+    if !remove_unreachable(f, module) {
         return true;
     }
     loop {
-        let again = iterate(f) | remove_unreachable(f);
+        let again = iterate(f) | remove_unreachable(f, module);
         if !again {
             return true;
         }
@@ -181,13 +182,16 @@ pub(super) fn delete_block(f: &mut Function, b: BlockId) {
     f.layout.retain(|&x| x != b);
 }
 
-/// LLVM's `removeUnreachableBlocks` (without its rewriting of what cannot return).
-fn remove_unreachable(f: &mut Function) -> bool {
+/// LLVM's `removeUnreachableBlocks` (of its `markAliveBlocks`, only an `invoke` that does
+/// not throw made a call).
+fn remove_unreachable(f: &mut Function, module: &Module) -> bool {
     let Some(entry) = f.entry() else { return false };
     let mut seen = vec![false; f.blocks.len()];
     let mut work = vec![entry];
     seen[entry.0 as usize] = true;
+    let mut changed = false;
     while let Some(b) = work.pop() {
+        changed |= invoke_to_call(f, module, b);
         for s in f.successors(b) {
             if !core::mem::replace(&mut seen[s.0 as usize], true) {
                 work.push(s);
@@ -196,10 +200,37 @@ fn remove_unreachable(f: &mut Function) -> bool {
     }
     let dead: Vec<BlockId> = f.layout.iter().copied().filter(|b| !seen[b.0 as usize]).collect();
     if dead.is_empty() {
-        return false;
+        return changed;
     }
     for &b in &dead {
         delete_block(f, b);
+    }
+    true
+}
+
+/// The `invoke` ending `b` as a call and a jump to its normal destination if it does not
+/// throw (LLVM's `changeToCall`), unless the personality is one of asynchronous exceptions;
+/// the call gone if nothing uses it and it has no effect.
+fn invoke_to_call(f: &mut Function, module: &Module, b: BlockId) -> bool {
+    let Some(t) = f.terminator(b) else { return false };
+    let Op::Invoke { call, normal, unwind } = f.inst(t).op.clone() else { return false };
+    if !call_is(module, f, t, "nounwind") {
+        return false;
+    }
+    // isAsynchronousEHPersonality
+    if let Some(crate::ir::Constant { kind: crate::ir::ConstKind::Global(p), .. }) = &f.personality
+        && matches!(p.as_str(), "__C_specific_handler" | "_except_handler3" | "_except_handler4")
+    {
+        return false;
+    }
+    f.inst_mut(t).op = Op::Call(call);
+    f.push(b, Inst { op: Op::Br(normal), ty: Type::Void, args: Vec::new(), name: None });
+    remove_predecessor(f, unwind, b);
+    if f.users(&Value::Inst(t)).is_empty()
+        && call_memory(module, f, t).is_some_and(|(w, _)| !w)
+        && call_is(module, f, t, "willreturn")
+    {
+        f.remove(b, t);
     }
     true
 }
@@ -1176,6 +1207,11 @@ fn fold_empty(f: &mut Function, b: BlockId, succ: BlockId, cache: &mut Preds) ->
 #[cfg(test)]
 mod tests {
     use super::super::check;
+
+    #[test]
+    fn invoke_of_nounwind() {
+        check("simplifycfg", include_str!("../../tests/opt/simplifycfg/invoke.ll"), include_str!("../../tests/opt/simplifycfg/invoke.expected.ll"));
+    }
 
     #[test]
     fn blocks() {
