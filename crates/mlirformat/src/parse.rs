@@ -1053,8 +1053,23 @@ impl<'a, 'd, O: crate::Registry<'a>> Parser<'a, 'd, O> {
             }
             float
         };
-        let lit = Str::Borrowed(self.since(start));
+        let mut lit = Str::Borrowed(self.since(start));
         let ty = self.suffix(bare)?;
+        // a hex integer of an integer type is its value, as MLIR prints it (signed but of an
+        // unsigned type)
+        if let Some(hex) = lit.strip_prefix("0x")
+            && let (Some(width), unsigned) = match &ty {
+                None | Some(Type::Index) => (Some(64), false),
+                Some(Type::Integer { width, signedness }) => (Some(*width), *signedness == mlircontext::Signedness::Unsigned),
+                _ => (None, false),
+            }
+            && width <= 128
+            && let Ok(bits) = u128::from_str_radix(hex, 16)
+            && (width == 128 || bits >> width == 0)
+        {
+            let v = crate::ApInt::from_bits(width, bits);
+            lit = Str::Owned(if unsigned || width == 1 { format!("{}", v.unsigned()) } else { format!("{}", v.signed()) });
+        }
         Ok(if float { Attribute::Float { lit, ty } } else { Attribute::Int { lit, ty } })
     }
 
