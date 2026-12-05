@@ -98,6 +98,8 @@ enum Plan {
 /// The users of each instruction (in program order, a new one last) and its block, kept as
 /// SROA adds and removes instructions.
 struct State {
+    /// The bits of a pointer, of an index.
+    ptr_bits: u32,
     users: Vec<Vec<(InstId, usize)>>,
     block: Vec<Option<BlockId>>,
     dead: Vec<bool>,
@@ -342,7 +344,7 @@ fn strip_inbounds(f: &Function, v: &Value) -> Value {
 /// at again.
 fn round(f: &mut Function, layout: &Layout, mut work: Vec<InstId>) -> (bool, Vec<InstId>) {
     let n = f.insts.len();
-    let mut st = State { users: vec![Vec::new(); n], block: vec![None; n], dead: vec![false; n], names: f.names() };
+    let mut st = State { ptr_bits: (layout.ptr_bytes * 8) as u32, users: vec![Vec::new(); n], block: vec![None; n], dead: vec![false; n], names: f.names() };
     for (b, i) in f.walk() {
         st.block[i.0 as usize] = Some(b);
         for (k, a) in f.inst(i).args.iter().enumerate() {
@@ -411,7 +413,7 @@ fn round(f: &mut Function, layout: &Layout, mut work: Vec<InstId>) -> (bool, Vec
                     post.push(o);
                 }
                 if !promote {
-                    rewrite_unpromoted(f, &mut st, s, p, part, part_align, &mut work, &mut split);
+                    rewrite_unpromoted(f, layout, &mut st, s, p, part, part_align, &mut work, &mut split);
                     continue;
                 }
                 match s.kind {
@@ -467,7 +469,7 @@ fn round(f: &mut Function, layout: &Layout, mut work: Vec<InstId>) -> (bool, Vec
                         } else {
                             let narrow = Type::Int(((p.end - p.begin) * 8) as u32);
                             let v = convert(f, &mut st, s.inst, Value::Inst(l), &narrow);
-                            insert_integer(f, &mut st, s.inst, v, p.begin - s.begin, &format!("{prefix}insert"));
+                            insert_integer(f, &mut st, s.inst, v, split_offset(layout, s, p), &format!("{prefix}insert"));
                             if !split.contains(&s.inst) {
                                 split.push(s.inst);
                             }
@@ -484,7 +486,7 @@ fn round(f: &mut Function, layout: &Layout, mut work: Vec<InstId>) -> (bool, Vec
                         let mut v = f.inst(s.inst).args[0].clone();
                         if s.begin < p.begin || s.end > p.end {
                             let narrow = Type::Int(((p.end - p.begin) * 8) as u32);
-                            v = extract_integer(f, &mut st, s.inst, v, &narrow, p.begin - s.begin, &format!("{prefix}extract"));
+                            v = extract_integer(f, &mut st, s.inst, v, &narrow, split_offset(layout, s, p), &format!("{prefix}extract"));
                         } else if widen && s.ty.is_int() && bits(layout, &s.ty) != bits(layout, ty) {
                             // LLVM's `rewriteIntegerStore`: put into the integer the partition is
                             let int = Type::Int(bits(layout, ty) as u32);
@@ -579,38 +581,90 @@ fn adjusted(f: &mut Function, st: &mut State, at: InstId, other: &Value, off: u6
         return other.clone();
     }
     let flags = GepFlags { inbounds: true, ..Default::default() };
+    // an index as wide as the pointer
+    let idx = Constant::int(st.ptr_bits, u128::from(off));
     if let Value::Const(c) = other {
-        return Value::Const(Constant { ty: c.ty.clone(), kind: ConstKind::Expr(Box::new(ConstExpr::Gep { flags, elem: Type::Int(8), base: c.clone(), indices: vec![Constant::int(64, u128::from(off))] })) });
+        return Value::Const(Constant { ty: c.ty.clone(), kind: ConstKind::Expr(Box::new(ConstExpr::Gep { flags, elem: Type::Int(8), base: c.clone(), indices: vec![idx] })) });
     }
     let name = st.name(f, &format!("{prefix}{}.sroa_idx", f.value_name(other)));
-    let g = Inst { op: Op::Gep { elem: Type::Int(8), flags }, ty: f.value_type(other), args: vec![other.clone(), Value::Const(Constant::int(64, u128::from(off)))], name: Some(name) };
+    let g = Inst { op: Op::Gep { elem: Type::Int(8), flags }, ty: f.value_type(other), args: vec![other.clone(), Value::Const(idx)], name: Some(name) };
     Value::Inst(st.insert(f, at, g))
 }
 
-/// A slice of a partition not promoted (only `memcpy`s and lifetime markers cover it) made
-/// one of the new alloca `part`: a `memcpy` of the partition's bytes between it and the other
-/// side, a lifetime marker of it.
+/// The name of an old pointer in the name of a new one (LLVM's `getNewAllocaSlicePtr`): after
+/// its last `.sroa.<index>.<offset>.`, before any `.sroa_`.
+fn sroa_stem(name: &str) -> &str {
+    let mut n = name;
+    if let Some(k) = n.rfind(".sroa.") {
+        n = &n[k + ".sroa.".len()..];
+        let digits = |x: &str| x.find(|c: char| !c.is_ascii_digit());
+        if let Some(i) = digits(n)
+            && n.as_bytes()[i] == b'.'
+        {
+            n = &n[i + 1..];
+            if let Some(o) = digits(n)
+                && n.as_bytes()[o] == b'.'
+            {
+                n = &n[o + 1..];
+            }
+        }
+    }
+    n.find(".sroa_").map_or(n, |k| &n[..k])
+}
+
+/// A slice of a partition not promoted made one of the new alloca `part`: a load or store of
+/// it, a `memcpy` of the partition's bytes between it and the other side, a lifetime marker of
+/// it.
 #[allow(clippy::too_many_arguments)]
-fn rewrite_unpromoted(f: &mut Function, st: &mut State, s: &Slice, p: &Part, part: InstId, part_align: Option<u64>, work: &mut Vec<InstId>, gone: &mut Vec<InstId>) {
+fn rewrite_unpromoted(f: &mut Function, layout: &Layout, st: &mut State, s: &Slice, p: &Part, part: InstId, part_align: Option<u64>, work: &mut Vec<InstId>, gone: &mut Vec<InstId>) {
     let mut call = f.inst(s.inst).clone();
     match s.kind {
-        // a new load or store of the new alloca (LLVM's `visitLoadInst` / `visitStoreInst`), a
-        // load named `<partition>.<offset>.<old name>`
+        // a new load or store of the new alloca (LLVM's `visitLoadInst` / `visitStoreInst`): of
+        // all of it if of a type it converts to or from, else of its bytes there (a pointer
+        // `<partition>.<offset>.<old pointer>.sroa_idx`); a store over more than the partition
+        // storing its part; a load named `<partition>.<offset>.<old name>`
         Kind::Load | Kind::Store => {
+            let part_name = f.inst(part).name.clone().unwrap_or_default();
+            let prefix = format!("{part_name}.{}.", s.begin);
+            let Op::Alloca { elem: ty, .. } = f.inst(part).op.clone() else { unreachable!() };
+            let (begin, end) = (s.begin.max(p.begin), s.end.min(p.end));
+            let old_ptr = f.value_name(&call.args[s.operand]);
             let mut inst = call;
-            inst.args[s.operand] = Value::Inst(part);
+            if s.kind == Kind::Store && (s.begin < p.begin || s.end > p.end) {
+                let narrow = Type::Int(((end - begin) * 8) as u32);
+                inst.args[0] = extract_integer(f, st, s.inst, inst.args[0].clone(), &narrow, split_offset(layout, s, p), &format!("{prefix}extract"));
+            }
+            let vty = if s.kind == Kind::Store { f.value_type(&inst.args[0]) } else { inst.ty.clone() };
+            let whole = begin == p.begin && end == p.end && if s.kind == Kind::Store { convertible(layout, &vty, &ty) } else { convertible(layout, &ty, &vty) };
+            let off = begin - p.begin;
+            let (ptr, align) = if whole || off == 0 {
+                (Value::Inst(part), part_align)
+            } else {
+                let name = st.name(f, &format!("{prefix}{}.sroa_idx", sroa_stem(&old_ptr)));
+                let flags = GepFlags { inbounds: true, ..Default::default() };
+                let idx = Value::Const(Constant::int(st.ptr_bits, u128::from(off)));
+                let g = st.insert(f, s.inst, Inst { op: Op::Gep { elem: Type::Int(8), flags }, ty: f.inst(part).ty.clone(), args: vec![Value::Inst(part), idx], name: Some(name) });
+                (Value::Inst(g), part_align.map(|a| common_align(a, off)))
+            };
+            inst.args[s.operand] = ptr;
             match &mut inst.op {
-                Op::Load { align, .. } | Op::Store { align, .. } => *align = part_align,
+                Op::Load { align: a, .. } | Op::Store { align: a, .. } => *a = align,
                 _ => unreachable!(),
             }
+            if whole && s.kind == Kind::Store {
+                inst.args[0] = convert(f, st, s.inst, inst.args[0].clone(), &ty);
+            }
             if s.kind == Kind::Load {
-                let part_name = f.inst(part).name.clone().unwrap_or_default();
                 let old = f.inst(s.inst).name.clone().unwrap_or_default();
-                inst.name = Some(st.name(f, &format!("{part_name}.{}.{old}", s.begin)));
+                inst.name = Some(st.name(f, &format!("{prefix}{old}")));
+                if whole {
+                    inst.ty = ty.clone();
+                }
             }
             let n = st.insert(f, s.inst, inst);
             if s.kind == Kind::Load {
-                st.replace(f, s.inst, &Value::Inst(n));
+                let v = convert(f, st, s.inst, Value::Inst(n), &vty);
+                st.replace(f, s.inst, &v);
             }
             gone.push(s.inst);
         }
@@ -650,7 +704,7 @@ fn rewrite_unpromoted(f: &mut Function, st: &mut State, s: &Slice, p: &Part, par
             call.args[s.operand] = Value::Inst(part);
             st.insert(f, s.inst, call);
         }
-        _ => unreachable!("only memcpys and lifetime markers cover a partition not promoted"),
+        Kind::MemSet(_) => unreachable!("no memset covers a partition not promoted"),
     }
 }
 
@@ -695,7 +749,7 @@ fn cast(f: &mut Function, st: &mut State, at: InstId, op: CastOp, v: Value, ty: 
     Value::Inst(st.insert(f, at, Inst { op: Op::Cast(op, Default::default()), ty: ty.clone(), args: vec![v], name: Some(name) }))
 }
 
-/// LLVM's `extractInteger`: the `ty` at byte `off` of `v` (little endian), before `at`.
+/// LLVM's `extractInteger`: the `ty` at byte `off` (from the low end) of `v`, before `at`.
 fn extract_integer(f: &mut Function, st: &mut State, at: InstId, v: Value, ty: &Type, off: u64, name: &str) -> Value {
     let wide = f.value_type(&v);
     let Type::Int(w) = wide else { unreachable!() };
@@ -713,6 +767,13 @@ fn extract_integer(f: &mut Function, st: &mut State, at: InstId, v: Value, ty: &
 /// starts, counted from the low end (LLVM's big-endian `ShAmt`).
 fn int_offset(layout: &Layout, part: &Type, ty: &Type, off: u64) -> u64 {
     if layout.big_endian() { bits(layout, part) / 8 - bits(layout, ty) / 8 - off } else { off }
+}
+
+/// The byte, counted from the low end, of the integer a split load or store `s` is where its
+/// part in `p` is (LLVM's big-endian `ShAmt`).
+fn split_offset(layout: &Layout, s: &Slice, p: &Part) -> u64 {
+    let (begin, end) = (s.begin.max(p.begin), s.end.min(p.end));
+    if layout.big_endian() { (s.end - s.begin) - (end - begin) - (begin - s.begin) } else { begin - s.begin }
 }
 
 /// LLVM's `insertInteger`: `v` put at byte `off` of the integer `old`, before `at`.
@@ -1409,7 +1470,15 @@ fn plan(f: &Function, layout: &Layout, st: &State, promotable: &[InstId], a: Ins
                 !matches!(s.kind, Kind::Load | Kind::Store) || (s.begin == p.begin && s.end == p.end && convertible(layout, &s.ty, &ty)) || vector_element(layout, &ty, s, &p).is_some()
             });
         if (accesses || !bytes.is_empty() || copies) && !scalar(&ty) && !(accesses && whole_vector) {
-            if accesses || !bytes.is_empty() {
+            // not promoted: a new alloca the loads and stores in it are of, the stores split
+            // over it storing their part (LLVM's `AllocaSliceRewriter` with neither an integer
+            // nor a vector type)
+            let in_part = |s: &Slice| match s.kind {
+                Kind::Load => s.begin >= p.begin && s.end <= p.end,
+                Kind::Store => (s.begin >= p.begin && s.end <= p.end) || (s.splittable && s.ty.is_int()),
+                _ => true,
+            };
+            if !bytes.is_empty() || (accesses && !p.slices().all(|k| in_part(&slices[k]))) {
                 return Plan::Leave;
             }
             promote = false;
@@ -1430,7 +1499,7 @@ fn plan(f: &Function, layout: &Layout, st: &State, promotable: &[InstId], a: Ins
         let mut widen = None;
         for s in p.slices() {
             let s = &slices[s];
-            if !matches!(s.kind, Kind::Load | Kind::Store) {
+            if !matches!(s.kind, Kind::Load | Kind::Store) || !promote {
                 continue;
             }
             let ok = if s.begin >= p.begin && s.end <= p.end {
@@ -1450,11 +1519,12 @@ fn plan(f: &Function, layout: &Layout, st: &State, promotable: &[InstId], a: Ins
         }
         parts.push((p, ty, promote));
     }
-    // all of it, as it is: nothing to do
+    // all of it, as it is: nothing to do (LLVM rewrites its loads and stores in place, here only
+    // volatile ones)
     if let [(p, ty, false)] = parts.as_slice()
         && p.begin == 0
         && ty == elem
-        && !slices.iter().any(|s| matches!(s.kind, Kind::Load | Kind::Store))
+        && !slices.iter().any(|s| s.volatile)
     {
         return Plan::Leave;
     }
@@ -1498,6 +1568,12 @@ mod tests {
     #[test]
     fn unpromoted() {
         check("sroa", include_str!("../../tests/opt/sroa/unpromoted.ll"), include_str!("../../tests/opt/sroa/unpromoted.expected.ll"));
+    }
+
+    #[test]
+    fn split_stores_unpromoted() {
+        check("sroa", include_str!("../../tests/opt/sroa/splitstore.ll"), include_str!("../../tests/opt/sroa/splitstore.expected.ll"));
+        check("sroa", include_str!("../../tests/opt/sroa/splitstorebe.ll"), include_str!("../../tests/opt/sroa/splitstorebe.expected.ll"));
     }
 
     #[test]
