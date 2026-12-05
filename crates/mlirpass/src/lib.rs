@@ -86,6 +86,8 @@ pub use conversion::ConvertComplexToLibm;
 pub use conversion::ConvertComplexToStandard;
 #[cfg(all(feature = "dialect.arith", feature = "dialect.amdgpu", feature = "dialect.rocdl", feature = "dialect.llvm", feature = "dialect.vector"))]
 pub use conversion::ConvertArithToAmdgpu;
+#[cfg(all(feature = "dialect.scf", feature = "dialect.cf", feature = "dialect.arith"))]
+pub use conversion::ConvertScfToCf;
 #[cfg(all(feature = "dialect.math", feature = "dialect.func", feature = "dialect.arith", feature = "dialect.cf", feature = "dialect.scf", feature = "dialect.vector"))]
 pub use conversion::ConvertMathToFuncs;
 #[cfg(all(feature = "dialect.shape", feature = "dialect.arith", feature = "dialect.scf", feature = "dialect.tensor"))]
