@@ -22,6 +22,7 @@ use super::*;
 /// Generic form only (custom C++ syntax).
 #[mlir::op(
     "pdl_interp.foreach",
+    custom,
     traits(IsTerminator),
     types("values" = Tp::Dialect("pdl.range"))
 )]
@@ -33,6 +34,50 @@ pub struct ForEachOp<'a> {
     pub successor: BlockId,
     #[dtype(strip = "pdl.range")]
     pub values_ty: Type<'a>,
+}
+
+/// `pdl_interp.foreach %op : !pdl.operation in %ops { .. } -> ^next`
+impl<'a> crate::Parse<'a> for ForEachOp<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        use crate::Read;
+        let name = crate::Str::from(alloc::string::String::from(p.sigil('%')?));
+        p.expect(":")?;
+        let elem = p.ty()?;
+        p.expect_lit("in")?;
+        let values = p.value()?;
+        let elem_text = alloc::format!("{elem}");
+        let values_ty = crate::Type::from_text(alloc::format!("!pdl.range<{}>", elem_text.trim_start_matches("!pdl.")).as_str()).or_else(|e| p.err(e.msg))?.owned();
+        // the body's entry block takes the element
+        let region = p.region_with_entry(alloc::vec![(name, elem, None)])?;
+        let dict = p.opt_dict()?;
+        p.expect("->")?;
+        let successor = p.successor()?;
+        let mut op = ForEachOp::default();
+        let attrs = op.take_inherent(dict);
+        let loc = p.opt_loc()?;
+        let parts = ForEachOpParts { values, region, successor, values_ty };
+        Ok((op, ForEachOp::state(parts.typed(p), attrs, loc)))
+    }
+}
+
+impl<'a> crate::Print<'a> for ForEachOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        use core::fmt::Write;
+        let parts = ForEachOp::parts(p.ssa(), op);
+        let Some(&[arg]) = p.entry_args(parts.region) else { return p.generic(op) };
+        let arg_ty = p.ssa().value_type(arg);
+        let attrs = crate::op::visible(p, op, &[]);
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
+        p.write_char(' ')?;
+        p.value(arg)?;
+        write!(p, " : {arg_ty} in ")?;
+        p.value(parts.values)?;
+        p.write_char(' ')?;
+        p.region(parts.region, false)?;
+        p.attr_dict("", &attrs, &[])?;
+        p.write_str(" -> ")?;
+        p.successor(parts.successor)
+    }
 }
 
 #[cfg(test)]
