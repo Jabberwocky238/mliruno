@@ -23,6 +23,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 CORPUS = ROOT / "tests" / "corpus"
 OUT = ROOT / "crates" / "mlirpass" / "tests" / "fixtures"
+# mlir/test's directories besides Dialect/
+TOP = {"Analysis", "Bytecode", "CAPI", "Conversion", "Examples", "IR", "Integration", "Pass", "Rewrite", "Target", "Transforms", "lib", "mlir-opt", "mlir-tblgen", "python"}
 MLIR_OPT = Path(os.environ.get("MLIR_OPT", Path.home() / "llvm-project" / "build-mlir" / "bin" / "mlir-opt"))
 
 
@@ -54,7 +56,9 @@ def runs(text: str) -> list[list[str]]:
 def main() -> None:
     skipped = (OUT / "SKIPPED").read_text().splitlines() if (OUT / "SKIPPED").exists() else []
     for name in sys.argv[1:]:
-        stem = name.removesuffix(".mlir")
+        # a test of mlir/test/Dialect/<D> is named `Dialect__<D>__..` (the corpus leaves `Dialect__` out)
+        top = name.split("__", 1)[0]
+        stem = ("" if top in TOP else "Dialect__") + name.removesuffix(".mlir")
         source = (CORPUS / "upstream" / name).read_text()
         generic = CORPUS / "generic" / name
         for k, args in enumerate(runs(source)):

@@ -1,4 +1,3 @@
-Bufferization__Transforms__OwnershipBasedBufferDeallocation__dealloc-subviews.0	mlir-opt failed:                ^
 Conversion__AMDGPUToROCDL__gfx1250.0	mlir-opt failed (reading the input)
 Conversion__AMDGPUToROCDL__global_transpose_load.2	not mlir-opt: ['not']
 Conversion__AMDGPUToROCDL__load_lds-gfx950.0	not mlir-opt: ['not']
@@ -37,6 +36,7 @@ Conversion__TosaToSPIRVTosa__custom-op-domain-to-opcode-invalid.0	not mlir-opt: 
 Conversion__VectorToLLVM__pass-option-serialization.0	prints logs, not IR: --dump-pass-pipeline
 Conversion__VectorToLLVM__pass-option-serialization.1	prints logs, not IR: --dump-pass-pipeline
 Conversion__VectorToSPIRV__vector-reduction-to-spirv-dot-prod.0	test-only pass --test-vector-reduction-to-spirv-dot-prod
+Dialect__Affine__inlining.0	mlir-opt failed: ^
 Dialect__Bufferization__Transforms__one-shot-bufferize-pass-statistics.0	prints logs, not IR: -mlir-pass-statistics
 Dialect__GPU__all-reduce-add.0	test-only pass -test-gpu-rewrite
 Dialect__GPU__all-reduce-maxf.0	test-only pass -test-gpu-rewrite

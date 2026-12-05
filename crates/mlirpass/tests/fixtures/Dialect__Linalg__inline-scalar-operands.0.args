@@ -1,0 +1,2 @@
+-linalg-inline-scalar-operands
+-split-input-file
