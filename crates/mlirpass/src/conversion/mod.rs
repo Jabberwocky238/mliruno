@@ -81,3 +81,9 @@ pub use tosa_to_linalg::TosaToLinalg;
 mod math_to_emitc;
 #[cfg(all(feature = "dialect.math", feature = "dialect.emitc"))]
 pub use math_to_emitc::ConvertMathToEmitc;
+#[cfg(all(feature = "dialect.arith", feature = "dialect.emitc"))]
+mod _emitc;
+#[cfg(all(feature = "dialect.arith", feature = "dialect.emitc"))]
+mod arith_to_emitc;
+#[cfg(all(feature = "dialect.arith", feature = "dialect.emitc"))]
+pub use arith_to_emitc::ConvertArithToEmitc;
