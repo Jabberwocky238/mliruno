@@ -823,6 +823,21 @@ impl<'f> Combiner<'f> {
                             self.replace_operand(i, k, Value::Const(Constant::int(64, v)));
                             Act::Same
                         }
+                        // SimplifyDemandedVectorElts of an extract: an element another insert
+                        // of one use does not write is the vector's it inserts into
+                        Some((_, k)) if op == Op::ExtractElement => match self.arg(i, 0) {
+                            Value::Inst(ie)
+                                if matches!(self.f.inst(ie).op, Op::InsertElement)
+                                    && self.users[ie.0 as usize].len() == 1
+                                    && matches!(self.f.inst(ie).ty, Type::Vector { scalable: false, .. })
+                                    && int_of(&self.arg(ie, 2)).is_some_and(|(_, j)| j != k) =>
+                            {
+                                let v = self.arg(ie, 0);
+                                self.replace_operand(i, 0, v);
+                                Act::Same
+                            }
+                            _ => Act::Nothing,
+                        },
                         _ => Act::Nothing,
                     }
                 }
@@ -2977,6 +2992,11 @@ mod tests {
             include_str!("../../tests/opt/instcombine/implied.ll"),
             include_str!("../../tests/opt/instcombine/implied.expected.ll"),
         );
+    }
+
+    #[test]
+    fn vector_elements() {
+        check("instcombine", include_str!("../../tests/opt/instcombine/vecelts.ll"), include_str!("../../tests/opt/instcombine/vecelts.expected.ll"));
     }
 
     #[test]

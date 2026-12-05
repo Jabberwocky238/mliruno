@@ -670,7 +670,13 @@ impl Query<'_> {
         }
         if same(&a, &b) {
             return if div {
-                ty.int_bits().map(|w| Value::Const(Constant::int(w, 1)))
+                // 1, of each element of a vector
+                let w = ty.scalar().int_bits()?;
+                let one = Constant::int(w, 1);
+                Some(Value::Const(match ty {
+                    Type::Vector { .. } => Constant { ty: ty.clone(), kind: crate::ir::ConstKind::Splat(alloc::boxed::Box::new(one)) },
+                    _ => one,
+                }))
             } else {
                 zero(ty)
             };
