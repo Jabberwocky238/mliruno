@@ -1,24 +1,30 @@
-use mlirformat::{Ir, MlirOpt, Operation};
+mod common;
 
-fn walk<'a>(ir: &Ir<'a>, ops: &[Operation<'a>], out: &mut Vec<(String, Vec<String>)>) {
-    for op in ops {
-        out.push((op.name.to_string(), op.ty.results.iter().map(|t| t.to_string()).collect()));
-        for b in op.regions.iter().flat_map(|r| ir.blocks(*r)) {
-            walk(ir, &ir.node(*b).ops, out);
+use common::Upstream;
+use mlircontext::SSA;
+
+/// Each op's name and its results' types, depth first
+fn walk<'a>(ssa: &SSA<'a, Upstream<'a>>) -> Vec<(String, Vec<String>)> {
+    let mut out = Vec::new();
+    let mut blocks = vec![ssa.top()];
+    while let Some(b) = blocks.pop() {
+        for op in ssa.block_ops(b) {
+            out.push((ssa.name(op).to_string(), ssa.results(op).iter().map(|v| ssa.value_type(*v).to_string()).collect()));
+            for r in ssa.regions(op) {
+                blocks.extend(ssa.blocks(*r).iter().rev());
+            }
         }
     }
+    out
 }
 
 fn read(src: &str) -> Vec<(String, Vec<String>)> {
-    let opt = MlirOpt::upstream();
-    let m = opt.parse(src, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{src}\n{e}"));
-    let printed = opt.print(&m, None, &[], &moremath::ThreadSingle).unwrap();
-    assert_eq!(printed.trim(), src.trim(), "printed back");
-    let mut out = Vec::new();
-    for op in m.ops() {
-        walk(&m.ir, core::slice::from_ref(op), &mut out);
-    }
-    out
+    let (ssa, aliases) = mlirformat::parse::<Upstream<'_>>(src).unwrap_or_else(|e| panic!("{src}\n{e}"));
+    let printed = mlirformat::print(&ssa, &aliases, false).unwrap();
+    // mlir-opt's module around the ops
+    let body: Vec<&str> = printed.lines().filter(|l| *l != "module {" && *l != "}").map(|l| l.strip_prefix("  ").unwrap_or(l)).collect();
+    assert_eq!(body.join("\n").trim(), src.trim(), "printed back");
+    walk(&ssa)
 }
 
 fn result_of(ops: &[(String, Vec<String>)], name: &str) -> Vec<String> {
