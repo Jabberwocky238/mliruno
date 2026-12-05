@@ -1,6 +1,6 @@
 [package]
 name = "mlirformat"
-version = "0.13.12"
+version = "0.13.13"
 edition = "2024"
 description = "MLIR text <-> IR <-> typed Rust ops: parser, printer, serde-based #[mlir::op] and dialect plugins"
 license = "MIT"
