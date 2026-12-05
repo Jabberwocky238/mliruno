@@ -10,7 +10,6 @@ pub fn templates() -> Vec<Template> {
 
 pub(super) const LOCAL: &str = "<local ref to ";
 
-#[cfg(any())] // phase 4 2c: gated
 /// `t` of `!wasmssa<local ref to t>`
 pub(super) fn local_of<'a>(t: &Type<'a>) -> Option<Type<'a>> {
     let Type::Extended(e) = t else { return None };

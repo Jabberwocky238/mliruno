@@ -34,6 +34,7 @@ use super::*;
 /// Generic form only (custom C++ syntax).
 #[mlir::op(
     "wasmssa.func",
+    custom,
     traits(
         AffineScope,
         AutomaticAllocationScope,
@@ -55,6 +56,89 @@ pub struct FuncOp<'a> {
     pub res_attrs: Option<Attribute<'a>>,
     pub exported: bool,
     pub body: RegionId,
+}
+
+/// `wasmssa.func exported? @f(%a: !wasmssa<local ref to i32>) -> i32 attributes {..} { .. }`: the
+/// function type's inputs the locals' types
+impl<'a> crate::Parse<'a> for FuncOp<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        let exported = p.eat_kw("exported");
+        let sym_name = p.sym_name()?;
+        p.expect("(")?;
+        let entries = p.list(")", |p| {
+            let start = p.here();
+            let named = if p.at(b'%') {
+                let name = p.sigil('%')?;
+                p.expect(":")?;
+                Some(name)
+            } else {
+                None
+            };
+            let ty = p.ty()?;
+            let attrs = p.opt_dict()?;
+            let loc = p.opt_loc()?;
+            let loc = p.loc_or_file(loc, start);
+            Ok((named.map(|name| (name, loc)), ty, attrs))
+        })?;
+        let results = if !p.eat("->") {
+            alloc::vec::Vec::new()
+        } else if p.eat("(") {
+            p.list(")", |p| Ok((p.ty()?, p.opt_dict()?)))?
+        } else {
+            alloc::vec![(p.ty()?, alloc::vec::Vec::new())]
+        };
+        let mut dict = if p.eat_kw("attributes") { p.dict()? } else { alloc::vec::Vec::new() };
+        let (mut args, mut inputs, mut arg_dicts) = (alloc::vec::Vec::new(), alloc::vec::Vec::new(), alloc::vec::Vec::new());
+        for (arg, ty, d) in entries {
+            if let Some((name, loc)) = arg {
+                args.push((crate::Str::from(name), ty.clone(), loc));
+            }
+            inputs.push(local_of(&ty).unwrap_or(ty));
+            arg_dicts.push(d);
+        }
+        let body = if p.at(b'{') { p.region_with_entry(args)? } else { p.empty_region() };
+        let (results, res_dicts): (alloc::vec::Vec<_>, alloc::vec::Vec<_>) = results.into_iter().unzip();
+        dict.push(crate::op::named("sym_name", Attribute::str(&sym_name)));
+        dict.push(crate::op::named("functionType", Attribute::Type(Type::Function(alloc::boxed::Box::new(crate::FunctionType { inputs, results })))));
+        if let Some(a) = Attribute::dicts(arg_dicts) {
+            dict.push(crate::op::named("arg_attrs", a));
+        }
+        if let Some(a) = Attribute::dicts(res_dicts) {
+            dict.push(crate::op::named("res_attrs", a));
+        }
+        let mut op = FuncOp { exported, ..Default::default() };
+        let attrs = op.take_inherent(dict);
+        let loc = p.opt_loc()?;
+        Ok((op, FuncOp::state(FuncOpParts { body, __lifetime: core::marker::PhantomData }.typed(p), attrs, loc)))
+    }
+}
+
+impl<'a> crate::Print<'a> for FuncOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        use core::fmt::Write;
+        let parts = FuncOp::parts(p.ssa(), op);
+        let (Attribute::Type(Type::Function(ty)), Some(sym_name)) = (&self.function_type, crate::op::str_of(&self.sym_name)) else { return p.generic(op) };
+        let args = p.entry_args(parts.body).unwrap_or_default().to_vec();
+        if !args.is_empty() && args.len() != ty.inputs.len() {
+            return p.generic(op);
+        }
+        // the signature writes the locals' types
+        let shown = crate::FunctionType { inputs: ty.inputs.iter().map(local).collect(), results: ty.results.clone() };
+        let attrs = crate::op::visible(p, op, &["sym_name", "functionType", "arg_attrs", "res_attrs", "exported"]);
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
+        if self.exported {
+            p.write_str(" exported")?;
+        }
+        p.write_char(' ')?;
+        p.sym_name(sym_name)?;
+        p.func_signature(&shown, &args, self.arg_attrs.as_ref(), self.res_attrs.as_ref())?;
+        p.attr_dict("attributes ", &attrs, &[])?;
+        if !p.region_empty(parts.body) {
+            p.write_char(' ')?;
+            p.region(parts.body, false)?;
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
