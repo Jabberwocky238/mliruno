@@ -56,6 +56,7 @@ use super::_verify::Spirv as Rules;
 /// Generic form only (custom C++ syntax).
 #[mlir::op(
     "spirv.func",
+    custom,
     traits(
         AutomaticAllocationScope,
         IsIsolatedFromAbove
@@ -95,6 +96,30 @@ impl<'a> crate::VerifyOp<'a> for FuncOp<'a> {
             }
             Ok(())
         })
+    }
+}
+
+/// What `spirv.func` writes after its signature: its function control, `"None"`
+struct Control;
+
+impl<'a> crate::op::FuncExtra<'a> for Control {
+    fn read<O: crate::Registry<'a>>(&mut self, p: &mut crate::Parser<'a, '_, O>) -> crate::R<alloc::vec::Vec<crate::NamedAttr<'a>>> {
+        let control = p.string()?;
+        Ok(alloc::vec![crate::op::named("function_control", Attribute::dialect_with("spirv.function_control", control))])
+    }
+}
+
+/// `spirv.func @f(%a: t) -> r "None" attributes {..} { .. }`
+impl<'a> crate::Parse<'a> for FuncOp<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        crate::op::parse_func_as::<FuncOp<'a>, O>(p, None, &[], &mut Control, false)
+    }
+}
+
+impl<'a> crate::Print<'a> for FuncOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let Some(control) = self.function_control.case_of("spirv.function_control").map(alloc::string::String::from) else { return p.generic(op) };
+        crate::op::print_func_as(self, op, p, None, &[], &["function_control"], |p| write!(p, " \"{control}\""), false)
     }
 }
 

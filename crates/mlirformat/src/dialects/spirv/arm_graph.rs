@@ -35,6 +35,7 @@ use super::*;
 /// Generic form only (custom C++ syntax).
 #[mlir::op(
     "spirv.ARM.Graph",
+    custom,
     traits(
         AutomaticAllocationScope,
         IsIsolatedFromAbove
@@ -51,6 +52,19 @@ pub struct GraphARMOp<'a> {
     pub entry_point: Option<Attribute<'a>>,
     pub sym_name: Attribute<'a>,
     pub body: RegionId,
+}
+
+/// `spirv.ARM.Graph @g(%a: t) -> r attributes {..} { .. }`
+impl<'a> crate::Parse<'a> for GraphARMOp<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        crate::op::parse_func_as::<GraphARMOp<'a>, O>(p, None, &[], &mut crate::op::NoExtra, false)
+    }
+}
+
+impl<'a> crate::Print<'a> for GraphARMOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        crate::op::print_func_as(self, op, p, None, &[], &[], |_| Ok(()), false)
+    }
 }
 
 #[cfg(test)]
