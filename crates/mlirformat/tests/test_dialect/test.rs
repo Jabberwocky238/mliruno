@@ -31,6 +31,7 @@ pub enum MultiResultOpEnum {
 /// Generic form only (custom C++ syntax).
 #[mlir::op(
     "test.affine_scope",
+    custom,
     traits(AffineScope)
 )]
 pub struct AffineScopeOp<'a> {
@@ -627,7 +628,8 @@ pub struct CustomDimensionListAttrOp<'a> {
 /// Generic form only (no assembly format).
 #[mlir::op(
     "test.custom_result_name",
-    results(r)
+    results(r),
+    asm_names = super::test_ops::custom_names
 )]
 pub struct CustomResultsNameOp<'a> {
     #[slot(optional_ty)]
@@ -4304,6 +4306,7 @@ pub struct SingleBlockImplicitTerminatorOp<'a> {
 /// Generic form only (custom C++ syntax).
 #[mlir::op(
     "test.single_no_terminator_custom_asm_op",
+    custom,
     traits(
         NoTerminator,
         SingleBlock
@@ -4370,12 +4373,13 @@ pub struct SourceOp<'a> {
 /// Generic form only (custom C++ syntax).
 #[mlir::op(
     "test.string_attr_pretty_name",
-    results(r)
+    custom,
+    results(r),
+    asm_names = super::test_ops::pretty_names
 )]
 pub struct StringAttrPrettyNameOp<'a> {
     pub names: Attribute<'a>,
-    #[dtype(is = i32)]
-    pub r: Type<'a>,
+    pub r: Vec<Type<'a>>,
 }
 
 ///
@@ -5989,7 +5993,7 @@ pub struct TestOpWithEmptyProperties<'a> {
 
 #[mlir::op(
     "test.with_nice_properties",
-    format = "prop-dict attr-dict"
+    custom
 )]
 pub struct TestOpWithNiceProperties<'a> {
     pub prop: Attribute<'a>,
@@ -6915,6 +6919,7 @@ pub struct TestWithBoundsOp<'a> {
 /// Generic form only (custom C++ syntax).
 #[mlir::op(
     "test.with_bounds_region",
+    custom,
     traits(
         NoTerminator,
         SingleBlock
@@ -8498,7 +8503,10 @@ pub struct ParseCustomOperationNameAPI<'a> {
 /// Test op with multiple region arguments, each argument of index type.
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("test.polyfor")]
+#[mlir::op(
+    "test.polyfor",
+    custom
+)]
 pub struct PolyForOp<'a> {
     pub region: RegionId,
 }
@@ -8512,6 +8520,7 @@ pub struct PolyForOp<'a> {
 /// Generic form only (custom C++ syntax).
 #[mlir::op(
     "test.pretty_printed_region",
+    custom,
     results(result),
     traits(
         SingleBlock,
@@ -8571,6 +8580,7 @@ pub struct VariadicArgsTypesSplit<'a> {
 /// Generic form only (custom C++ syntax).
 #[mlir::op(
     "test.wrapping_region",
+    custom,
     results(result),
     traits(
         SingleBlock,
