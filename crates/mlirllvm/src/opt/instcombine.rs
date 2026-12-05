@@ -1829,7 +1829,45 @@ impl<'f> Combiner<'f> {
                 };
             }
         }
+        if let Some(a) = self.icmp_subs(pred, &x, &y) {
+            return a;
+        }
         if changed { Act::Same } else { Act::Nothing }
+    }
+
+    /// `foldICmpBinOp` of subtractions, where they cannot wrap the compare's way (an equality,
+    /// an unsigned one `nuw`, a signed one `nsw`): `(A-B) pred A` as `0 pred B`, `C pred (C-D)`
+    /// as `D pred 0`, `(A-B) pred (C-B)` as `A pred C`, `(A-B) pred (A-D)` as `D pred B`.
+    fn icmp_subs(&mut self, pred: IPred, x: &Value, y: &Value) -> Option<Act> {
+        let equality = matches!(pred, IPred::Eq | IPred::Ne);
+        let ok = |fl: Flags| equality || (!pred.is_signed() && fl.int.nuw) || (pred.is_signed() && fl.int.nsw);
+        let sub = |s: &Self, v: &Value| match s.bin_of(v) {
+            Some((BinOp::Sub, fl, d)) => Some((s.arg(d, 0), s.arg(d, 1), ok(fl))),
+            _ => None,
+        };
+        let (l, r) = (sub(self, x), sub(self, y));
+        let ty = self.f.value_type(x);
+        let new = |p: IPred, a: Value, b: Value| Some(Act::New(Box::new(Inst { op: Op::ICmp(p, false), ty: select::bool_of(&ty), args: vec![a, b], name: None })));
+        let zero = || konst_of(&ty, 0);
+        if let Some((a, b, true)) = &l
+            && a == y
+        {
+            return new(pred, zero(), b.clone());
+        }
+        if let Some((c, d, true)) = &r
+            && c == x
+        {
+            return new(pred, d.clone(), zero());
+        }
+        if let (Some((a, b, true)), Some((c, d, true))) = (&l, &r) {
+            if b == d {
+                return new(pred, a.clone(), c.clone());
+            }
+            if a == c {
+                return new(pred, d.clone(), b.clone());
+            }
+        }
+        None
     }
 
     /// What a load from a constant global reads.
@@ -2939,6 +2977,11 @@ mod tests {
             include_str!("../../tests/opt/instcombine/implied.ll"),
             include_str!("../../tests/opt/instcombine/implied.expected.ll"),
         );
+    }
+
+    #[test]
+    fn compares_of_subtractions() {
+        check("instcombine", include_str!("../../tests/opt/instcombine/icmpsub.ll"), include_str!("../../tests/opt/instcombine/icmpsub.expected.ll"));
     }
 
     #[test]
