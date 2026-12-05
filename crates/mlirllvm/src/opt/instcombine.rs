@@ -1373,6 +1373,24 @@ impl<'f> Combiner<'f> {
                     name: None,
                 }))
             }
+            // (X >> C) << C --> X & (-1 << C): of an lshr of one use, the and in its place and
+            // of its name (`foldShiftedShift`), else new (visitShl)
+            BinOp::Shl
+                if let Some(c) = c
+                    && c < u128::from(w)
+                    && let Some((sop @ (BinOp::LShr | BinOp::AShr), _, d)) = self.bin_of(&x)
+                    && self.arg(d, 1) == y =>
+            {
+                let a = self.arg(d, 0);
+                let mask = konst(truncate(ones(w) << c, w));
+                if sop == BinOp::LShr && self.users[d.0 as usize].len() == 1 {
+                    let name = self.f.inst_mut(d).name.take();
+                    let n = self.insert(Inst { op: Op::Bin(BinOp::And, Flags::default()), ty: Type::Int(w), args: vec![a, mask], name }, d);
+                    self.add(n);
+                    return self.replace(i, Value::Inst(n));
+                }
+                new(BinOp::And, Flags::default(), a, mask)
+            }
             BinOp::Shl | BinOp::LShr | BinOp::AShr => self.shift_flags(i, op, flags, &x, &y, w),
             BinOp::And | BinOp::Or
                 if w == 1
@@ -1642,6 +1660,26 @@ impl<'f> Combiner<'f> {
         }
         if let Some(a) = self.icmp_ext(i, pred) {
             return a;
+        }
+        // x >u SMAX --> x <s 0, x <u SMIN --> x >s -1; not of a min / max or abs select
+        // (`matchSelectPattern`: the select of the compare's operands, or of one and its
+        // negation)
+        if let Some((w, c)) = int_of(&y)
+            && ((pred == IPred::Ugt && c == ones(w) >> 1) || (pred == IPred::Ult && c == 1u128 << (w - 1)))
+        {
+            let us = &self.users[i.0 as usize];
+            let neg_of = |s: &Self, a: &Value, b: &Value| matches!(s.bin_of(a), Some((BinOp::Sub, _, d)) if int_of(&s.arg(d, 0)).is_some_and(|(_, z)| z == 0) && s.arg(d, 1) == *b);
+            let min_max = us.len() == 1 && matches!(self.f.inst(us[0]).op, Op::Select(_)) && self.f.inst(us[0]).args[0] == Value::Inst(i) && {
+                let (t, e) = (self.arg(us[0], 1), self.arg(us[0], 2));
+                ((t == x && e == y) || (t == y && e == x)) || neg_of(self, &t, &e) || neg_of(self, &e, &t)
+            };
+            if !min_max {
+                return if pred == IPred::Ugt {
+                    new(IPred::Slt, x, Value::Const(Constant::int(w, 0)))
+                } else {
+                    new(IPred::Sgt, x, Value::Const(Constant::int(w, ones(w))))
+                };
+            }
         }
         if changed { Act::Same } else { Act::Nothing }
     }

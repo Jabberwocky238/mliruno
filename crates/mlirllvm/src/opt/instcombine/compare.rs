@@ -293,8 +293,125 @@ impl Combiner<'_> {
                 }
                 self.icmp_add_const(d, pred, x, w, c, k)
             }
+            BinOp::LShr | BinOp::AShr => self.icmp_shr_const(i, d, pred, op == BinOp::AShr, flags.int.exact, x, w, c, k),
+            BinOp::And => self.icmp_and_const(d, pred, x, w, c, k),
             _ => None,
         }
+    }
+
+    /// LLVM's `foldICmpShrConstant` of a constant shift amount `k`: `icmp (shr X, k), C` a
+    /// compare of `X` with `C` shifted back, or, an equality, of `X`'s high bits.
+    #[allow(clippy::too_many_arguments)]
+    fn icmp_shr_const(&mut self, i: InstId, d: InstId, pred: IPred, ashr: bool, exact: bool, x: Value, w: u32, c: u128, k: u128) -> Option<Act> {
+        let konst = |v: u128| Value::Const(Constant::int(w, truncate(v, w)));
+        let eq = matches!(pred, IPred::Eq | IPred::Ne);
+        // an exact shift shifts out only zeros
+        if eq && exact && c == 0 {
+            return Some(icmp(pred, x, self.arg(i, 1)));
+        }
+        if k == 0 || k >= u128::from(w) {
+            return None;
+        }
+        let sh = k as u32;
+        let t = |v: u128| truncate(v, w);
+        let shl = |v: u128| t(v << sh);
+        let lshr = |v: u128| t(v) >> sh;
+        let ashr_ = |v: u128| t((sign_extend(t(v), w) >> sh) as u128);
+        let (smin, smax) = (1u128 << (w - 1), ones(w) >> 1);
+        // the leading zeros of `w` bits
+        let lz = |v: u128| t(v).leading_zeros() - (128 - w);
+        if ashr && self.users[d.0 as usize].len() == 1 {
+            let c1 = t(c.wrapping_sub(1));
+            if exact && matches!(pred, IPred::Slt | IPred::Ult) && c1.is_power_of_two() && lz(c) > sh {
+                return Some(icmp(pred, x, konst(shl(c1).wrapping_add(1))));
+            }
+            if exact || matches!(pred, IPred::Slt | IPred::Ult) {
+                let s = shl(c);
+                if ashr_(s) == c {
+                    return Some(icmp(pred, x, konst(s)));
+                }
+            }
+            let cp = t(c.wrapping_add(1));
+            let s = t(shl(cp).wrapping_sub(1));
+            if pred == IPred::Sgt && c != smax && shl(cp) != smin && ashr_(s.wrapping_add(1)) == cp {
+                return Some(icmp(pred, x, konst(s)));
+            }
+            if pred == IPred::Ugt && (ashr_(s.wrapping_add(1)) == cp || shl(cp) == smin) {
+                return Some(icmp(pred, x, konst(s)));
+            }
+            // the compare's constant has bits above the lowest sign bit: a sign test
+            let sign_bits = if c & smin != 0 { t(!c).leading_zeros() - (128 - w) } else { lz(c) };
+            if w > 2 && sign_bits <= sh {
+                match pred {
+                    IPred::Ugt => return Some(icmp(IPred::Slt, x, konst(0))),
+                    IPred::Ult => return Some(icmp(IPred::Sgt, x, konst(ones(w)))),
+                    _ => {}
+                }
+            }
+        } else if !ashr {
+            if pred == IPred::Ult || (pred == IPred::Ugt && exact) {
+                let s = shl(c);
+                if lshr(s) == c {
+                    return Some(icmp(pred, x, konst(s)));
+                }
+            }
+            if pred == IPred::Ugt {
+                let cp = t(c.wrapping_add(1));
+                let s = t(shl(cp).wrapping_sub(1));
+                if lshr(s.wrapping_add(1)) == cp {
+                    return Some(icmp(pred, x, konst(s)));
+                }
+            }
+        }
+        if !eq {
+            return None;
+        }
+        if exact {
+            return Some(icmp(pred, x, konst(shl(c))));
+        }
+        if self.users[d.0 as usize].len() == 1 {
+            // icmp eq/ne (shr X, k), C --> icmp eq/ne (and X, HiMask), (C << k)
+            let name = format!("{}.mask", value_name(self.f, &Value::Inst(d)));
+            let and = self.build(Op::Bin(BinOp::And, Flags::default()), Type::Int(w), vec![x, konst(shl(ones(w)))], &name);
+            return Some(icmp(pred, and, konst(shl(c))));
+        }
+        None
+    }
+
+    /// LLVM's `foldICmpAndConstConst`, the part of it there is: `icmp ne (and X, 1), 0` a
+    /// truncation; a high mask compared signed, or with zero, a compare of `X`.
+    fn icmp_and_const(&mut self, d: InstId, pred: IPred, x: Value, w: u32, c: u128, k: u128) -> Option<Act> {
+        let konst = |v: u128| Value::Const(Constant::int(w, truncate(v, w)));
+        if pred == IPred::Ne && c == 0 && k == 1 {
+            return Some(Act::New(Box::new(Inst { op: Op::Cast(CastOp::Trunc, Flags::default()), ty: Type::I1, args: vec![x], name: None })));
+        }
+        let t = |v: u128| truncate(v, w);
+        let smin = 1u128 << (w - 1);
+        // APInt::isNegatedPowerOf2: ones, then zeros
+        let neg_pow2 = |v: u128| v & smin != 0 && t(v).leading_zeros() - (128 - w) == 0 && (t(!v).leading_zeros() - (128 - w)) + t(v).trailing_zeros().min(w) == w;
+        let not_k = t(!k);
+        if pred == IPred::Sgt && c <= not_k && neg_pow2(k) {
+            return Some(icmp(IPred::Sgt, x, konst(not_k)));
+        }
+        if pred == IPred::Slt && c != smin && t(c.wrapping_sub(1)) <= not_k && neg_pow2(k) && k != smin {
+            return Some(icmp(IPred::Slt, x, konst(k.wrapping_neg())));
+        }
+        if self.users[d.0 as usize].len() != 1 || !matches!(pred, IPred::Eq | IPred::Ne) || c != 0 {
+            return None;
+        }
+        let ne = pred == IPred::Ne;
+        if k == smin {
+            return Some(icmp(if ne { IPred::Slt } else { IPred::Sge }, x, konst(0)));
+        }
+        // with the high bits known zero set
+        let known = self.known(&x);
+        let high_zeros = (known.zero << (128 - w)).leading_ones().min(w);
+        let high = if high_zeros == 0 { 0 } else { t(ones(w) << (w - high_zeros)) };
+        let nk = k | high;
+        if neg_pow2(nk) {
+            return Some(icmp(if ne { IPred::Uge } else { IPred::Ult }, x, konst(nk.wrapping_neg())));
+        }
+        None
     }
 
     /// LLVM's `foldICmpWithZextOrSext`.
@@ -515,5 +632,15 @@ impl Combiner<'_> {
             v = self.build(Op::Cast(op, Flags::default()), ty, vec![v], "");
         }
         Some(self.replace(i, v))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::super::check;
+
+    #[test]
+    fn shift_and_mask_compares() {
+        check("instcombine", include_str!("../../../tests/opt/instcombine/icmpshr.ll"), include_str!("../../../tests/opt/instcombine/icmpshr.expected.ll"));
     }
 }
