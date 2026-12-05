@@ -489,9 +489,88 @@ impl<'x, 'i> Tr<'x, 'i> {
         for (lt, off) in self.leaves(t)? {
             let q = self.at(p, off);
             let align = self.leaf_align(&lt, off, align);
-            out.push(self.val(lir::Op::Load { align, volatile }, vec![q], lt));
+            out.push(self.load_scalar(lt, q, align, volatile)?);
         }
         Ok(out)
+    }
+
+    /// A scalar of `lt` loaded from `q`, aligned to `align`: on a target that traps on a misaligned
+    /// access, one wider than `align` loaded in pieces of `align` bytes put together (LLVM's
+    /// `expandUnalignedLoad`); one wider than a register, of its register-wide integers.
+    fn load_scalar(&mut self, lt: T, q: Val, align: u64, volatile: bool) -> Result<Val, Error> {
+        let n = self.layout.size(&lt)?;
+        if !self.legal.strict_align || align >= n || !n.is_power_of_two() {
+            return Ok(self.val(lir::Op::Load { align, volatile }, vec![q], lt));
+        }
+        let reg = u64::from(self.legal.reg_bits / 8);
+        if n > reg {
+            let mut parts = Vec::new();
+            for off in (0..n).step_by(reg as usize) {
+                let a = self.at(q, off);
+                let pa = if off == 0 { align } else { align.min(1 << off.trailing_zeros()) };
+                parts.push(self.load_scalar(int((reg * 8) as u32), a, pa, volatile)?);
+            }
+            return Ok(self.bitcast(&int((n * 8) as u32), &lt, &parts)?[0]);
+        }
+        let piece = align.max(1);
+        let it = int((n * 8) as u32);
+        let mut acc: Option<Val> = None;
+        for off in (0..n).step_by(piece as usize) {
+            let a = self.at(q, off);
+            let pv = self.val(lir::Op::Load { align: piece, volatile }, vec![a], int((piece * 8) as u32));
+            let z = self.cast1(CastOp::ZExt, pv, it.clone());
+            let sh = if self.layout.big_endian() { (n - off - piece) * 8 } else { off * 8 };
+            let z = if sh > 0 {
+                let c = self.cint(it.clone(), i128::from(sh as u32));
+                self.op2(BinOp::Shl, z, c)
+            } else {
+                z
+            };
+            acc = Some(match acc {
+                None => z,
+                Some(x) => self.op2(BinOp::Or, x, z),
+            });
+        }
+        let v = acc.expect("a piece");
+        Ok(self.bitcast_int(&it, &lt, &[v])?[0])
+    }
+
+    /// A scalar `v` stored at `q`, aligned to `align`: in pieces as [`Self::load_scalar`] loads
+    /// them (LLVM's `expandUnalignedStore`).
+    fn store_scalar(&mut self, v: Val, q: Val, align: u64, volatile: bool) -> Result<(), Error> {
+        let lt = self.ty(v);
+        let n = self.layout.size(&lt)?;
+        if !self.legal.strict_align || align >= n || !n.is_power_of_two() {
+            self.emit(lir::Op::Store { align, volatile }, vec![v, q], &[]);
+            return Ok(());
+        }
+        let reg = u64::from(self.legal.reg_bits / 8);
+        if n > reg {
+            let parts = self.bitcast(&lt, &int((n * 8) as u32), &[v])?;
+            for (k, part) in parts.into_iter().enumerate() {
+                let off = k as u64 * reg;
+                let a = self.at(q, off);
+                let pa = if off == 0 { align } else { align.min(1 << off.trailing_zeros()) };
+                self.store_scalar(part, a, pa, volatile)?;
+            }
+            return Ok(());
+        }
+        let piece = align.max(1);
+        let it = int((n * 8) as u32);
+        let iv = self.bitcast_int(&lt, &it, &[v])?[0];
+        for off in (0..n).step_by(piece as usize) {
+            let sh = if self.layout.big_endian() { (n - off - piece) * 8 } else { off * 8 };
+            let x = if sh > 0 {
+                let c = self.cint(it.clone(), i128::from(sh as u32));
+                self.op2(BinOp::LShr, iv, c)
+            } else {
+                iv
+            };
+            let x = self.cast1(CastOp::Trunc, x, int((piece * 8) as u32));
+            let a = self.at(q, off);
+            self.emit(lir::Op::Store { align: piece, volatile }, vec![x, a], &[]);
+        }
+        Ok(())
     }
 
     fn store_leaves(&mut self, t: &T, vals: &[Val], p: Val) -> Result<(), Error> {
@@ -504,7 +583,7 @@ impl<'x, 'i> Tr<'x, 'i> {
         for ((lt, off), &v) in self.leaves(t)?.into_iter().zip(vals) {
             let q = self.at(p, off);
             let align = self.leaf_align(&lt, off, align);
-            self.emit(lir::Op::Store { align, volatile }, vec![v, q], &[]);
+            self.store_scalar(v, q, align, volatile)?;
         }
         Ok(())
     }
@@ -1382,7 +1461,7 @@ impl<'x, 'i> Tr<'x, 'i> {
         let l = self.leaves(&t)?;
         if l.len() == 1 && l[0].0 == t {
             let align = align.unwrap_or(self.layout.align(&t)?);
-            let r = self.val(lir::Op::Load { align, volatile }, vec![p], t);
+            let r = self.load_scalar(t, p, align, volatile)?;
             self.set(i, vec![r]);
             return Ok(());
         }
@@ -1409,8 +1488,7 @@ impl<'x, 'i> Tr<'x, 'i> {
         let l = self.leaves(&t)?;
         if l.len() == 1 && l[0].0 == t {
             let align = align.unwrap_or(self.layout.align(&t)?);
-            self.emit(lir::Op::Store { align, volatile }, vec![vals[0], p], &[]);
-            return Ok(());
+            return self.store_scalar(vals[0], p, align, volatile);
         }
         let align = align.unwrap_or(self.layout.align(&t)?);
         self.store_leaves_at(&t, &vals, p, align, volatile)
@@ -1802,6 +1880,14 @@ mod tests {
     fn calls_pass_their_abi() {
         let src = "%struct.S = type { i64, i64, i64 }\ndeclare void @f(ptr sret(%struct.S), ptr byval(%struct.S), i8 signext, ...)\ndefine void @t(ptr %r, ptr %s) {\n  call void (ptr, ptr, i8, ...) @f(ptr sret(%struct.S) %r, ptr byval(%struct.S) %s, i8 signext -1, double 1.0)\n  ret void\n}\n";
         expect("legal::calls_pass_their_abi", &legalized(src, &x86_64()), "func t() {\nbb0(%0: ptr, %1: ptr):\n  %2: i64 = int 24\n  %3: ptr = alloca align 8 %2\n  %4: i64 = int 24\n  %5: ptr = call @memcpy %3, %1, %4\n  %6: i64 = load align 8 %3\n  %7: ptr = gep +8 %3\n  %8: i64 = load align 8 %7\n  %9: ptr = gep +16 %3\n  %10: i64 = load align 8 %9\n  %11: i8 = int 255\n  %12: i32 = sext %11\n  %13: double = float 0x3ff0000000000000\n  call @f fixed 5 %0, %6, %8, %10, %12, %13\n  ret\n}\n");
+    }
+
+    #[test]
+    fn misaligned_accesses_are_pieces() {
+        let mut legal = riscv32();
+        legal.strict_align = true;
+        let src = "define i32 @t(ptr %p, i64 %v) {\n  %1 = load i32, ptr %p, align 1\n  store i64 %v, ptr %p, align 2\n  ret i32 %1\n}\n";
+        expect("legal::misaligned_accesses_are_pieces", &legalized(src, &legal), "func t() {\nbb0(%0: ptr, %1: i32, %2: i32):\n  %3: i8 = load align 1 %0\n  %4: i32 = zext %3\n  %5: ptr = gep +1 %0\n  %6: i8 = load align 1 %5\n  %7: i32 = zext %6\n  %8: i32 = int 8\n  %9: i32 = shl %7, %8\n  %10: i32 = or %4, %9\n  %11: ptr = gep +2 %0\n  %12: i8 = load align 1 %11\n  %13: i32 = zext %12\n  %14: i32 = int 16\n  %15: i32 = shl %13, %14\n  %16: i32 = or %10, %15\n  %17: ptr = gep +3 %0\n  %18: i8 = load align 1 %17\n  %19: i32 = zext %18\n  %20: i32 = int 24\n  %21: i32 = shl %19, %20\n  %22: i32 = or %16, %21\n  %23: i16 = trunc %1\n  store align 2 %23, %0\n  %24: i32 = int 16\n  %25: i32 = lshr %1, %24\n  %26: i16 = trunc %25\n  %27: ptr = gep +2 %0\n  store align 2 %26, %27\n  %28: ptr = gep +4 %0\n  %29: i16 = trunc %2\n  store align 2 %29, %28\n  %30: i32 = int 16\n  %31: i32 = lshr %2, %30\n  %32: i16 = trunc %31\n  %33: ptr = gep +2 %28\n  store align 2 %32, %33\n  ret %22\n}\n");
     }
 
     #[test]

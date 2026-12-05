@@ -62,6 +62,9 @@ pub struct Legal {
     /// shuffles, the lanes' extraction and insertion...) stay vector ops; the others work on the
     /// lanes as they do without it.
     pub vectors: bool,
+    /// The target traps on a load or store less aligned than its size (MIPS, RISC-V): such an
+    /// access is made of narrower ones (LLVM's `expandUnalignedLoad` / `expandUnalignedStore`).
+    pub strict_align: bool,
 }
 
 impl Legal {

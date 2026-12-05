@@ -138,7 +138,7 @@ fn host_legal() -> mlirllvm::Legal {
         (true, false) => VaList::Struct { size: 32 },
         (false, _) => VaList::Struct { size: 24 },
     };
-    Legal { ptr_bits: 64, reg_bits: 64, soft_float: false, va_list, pairs: Pairs::None, promote: !(aarch64 && apple), pack_v2f32: !aarch64, fma: aarch64, hw_math: aarch64, vectors: aarch64 }
+    Legal { ptr_bits: 64, reg_bits: 64, soft_float: false, va_list, pairs: Pairs::None, promote: !(aarch64 && apple), pack_v2f32: !aarch64, fma: aarch64, hw_math: aarch64, vectors: aarch64, strict_align: false }
 }
 
 /// The legalized functions of the LLVM IR `src` for this machine.
@@ -363,7 +363,7 @@ fn cross() {
     use mlirllvm::{Emit, Optimism};
     type Compile = fn(&[mlirllvm::LegalFunction], Optimism) -> Result<Vec<mlirllvm::MachineCode>, mlirllvm::Error>;
     use mlirllvm::{Legal, Pairs, VaList};
-    let i686 = Legal { ptr_bits: 32, reg_bits: 32, soft_float: false, va_list: VaList::Pointer { slot: 4, max_align: 4 }, pairs: Pairs::None, promote: true, pack_v2f32: false, fma: false, hw_math: false, vectors: false };
+    let i686 = Legal { ptr_bits: 32, reg_bits: 32, soft_float: false, va_list: VaList::Pointer { slot: 4, max_align: 4 }, pairs: Pairs::None, promote: true, pack_v2f32: false, fma: false, hw_math: false, vectors: false, strict_align: false };
     let mipsel = Legal { va_list: VaList::Pointer { slot: 4, max_align: 8 }, pairs: Pairs::All, ..i686 };
     let mips64el = Legal { ptr_bits: 64, reg_bits: 64, va_list: VaList::Pointer { slot: 8, max_align: 16 }, ..mipsel };
     let riscv32 = Legal { soft_float: true, pairs: Pairs::Variadic, ..mipsel };

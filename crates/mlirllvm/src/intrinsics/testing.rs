@@ -10,12 +10,12 @@ use crate::ir;
 
 /// x86-64 SysV: no FMA, no hardware math kept, `va_list` a struct.
 pub fn x86_64() -> Legal {
-    Legal { ptr_bits: 64, reg_bits: 64, soft_float: false, va_list: VaList::Struct { size: 24 }, pairs: Pairs::None, promote: true, pack_v2f32: true, fma: false, hw_math: false, vectors: false }
+    Legal { ptr_bits: 64, reg_bits: 64, soft_float: false, va_list: VaList::Struct { size: 24 }, pairs: Pairs::None, promote: true, pack_v2f32: true, fma: false, hw_math: false, vectors: false, strict_align: false }
 }
 
 /// Apple arm64: FMA and hardware math kept, `va_list` a pointer.
 pub fn arm64() -> Legal {
-    Legal { ptr_bits: 64, reg_bits: 64, soft_float: false, va_list: VaList::Pointer { slot: 8, max_align: 8 }, pairs: Pairs::None, promote: false, pack_v2f32: false, fma: true, hw_math: true, vectors: false }
+    Legal { ptr_bits: 64, reg_bits: 64, soft_float: false, va_list: VaList::Pointer { slot: 8, max_align: 8 }, pairs: Pairs::None, promote: false, pack_v2f32: false, fma: true, hw_math: true, vectors: false, strict_align: false }
 }
 
 /// Apple arm64 with its NEON vectors kept whole (`-O1` and up).
@@ -25,7 +25,7 @@ pub fn arm64_neon() -> Legal {
 
 /// RV32I: 32-bit registers, soft float.
 pub fn riscv32() -> Legal {
-    Legal { ptr_bits: 32, reg_bits: 32, soft_float: true, va_list: VaList::Pointer { slot: 4, max_align: 8 }, pairs: Pairs::Variadic, promote: true, pack_v2f32: false, fma: false, hw_math: false, vectors: false }
+    Legal { ptr_bits: 32, reg_bits: 32, soft_float: true, va_list: VaList::Pointer { slot: 4, max_align: 8 }, pairs: Pairs::Variadic, promote: true, pack_v2f32: false, fma: false, hw_math: false, vectors: false, strict_align: false }
 }
 
 /// `src` read and checked, its intrinsic calls lowered for `legal`: the functions with bodies,

@@ -120,7 +120,7 @@ impl Target {
             _ => Pairs::None,
         };
         let apple64 = self.arch == Arch::AArch64 && self.format == Format::MachO;
-        Legal { ptr_bits, reg_bits, soft_float: self.arch == Arch::Riscv32, va_list, pairs, promote: !apple64, pack_v2f32: self.arch == Arch::X86_64, fma: self.arch == Arch::AArch64, hw_math: self.arch == Arch::AArch64, vectors: false }
+        Legal { ptr_bits, reg_bits, soft_float: self.arch == Arch::Riscv32, va_list, pairs, promote: !apple64, pack_v2f32: self.arch == Arch::X86_64, fma: self.arch == Arch::AArch64, hw_math: self.arch == Arch::AArch64, vectors: false, strict_align: matches!(self.arch, Arch::Mips32 | Arch::Mips64 | Arch::Riscv32) }
     }
 }
 
@@ -134,11 +134,12 @@ pub fn compile<X: moremath::Executor + Sync>(m: &crate::ir::Module, r: &Registry
     // NEON vectors through the DAG selector (the fast selector of `O0` takes the lanes)
     legal.vectors = target.arch == Arch::AArch64 && level != OptLevel::O0;
     let layout = Layout::new(m.datalayout.as_deref().unwrap_or(""), legal.ptr_bits, &m.types);
-    let data = ModuleData::of(m, &layout)?;
     let mut m = m.clone();
     let intrinsics = r.intrinsics();
     intrinsics.check(&mut m)?;
     r.passes().level(level).run(&mut m, x);
+    // the data of the module the passes made (a string a library call's fold added)
+    let data = ModuleData::of(&m, &layout)?;
     intrinsics.lower(&mut m, &legal)?;
     #[allow(unused_variables, reason = "with no `target.*` feature nothing emits")]
     let fs = legalize(&m, &legal, intrinsics)?;
@@ -486,5 +487,21 @@ impl Strings {
         self.bytes.extend_from_slice(s.as_bytes());
         self.bytes.push(0);
         at
+    }
+}
+
+#[cfg(all(test, feature = "target.riscv32"))]
+mod tests {
+    use super::{OptLevel, Registry, Target, compile, write};
+
+    /// `printf("hi\n")` is `puts("hi")` at `O2`: the string the pass adds is in the object file.
+    #[test]
+    fn a_string_a_pass_adds_is_data() {
+        let src = "@.s = private constant [4 x i8] c\"hi\\0A\\00\"\ndeclare i32 @printf(ptr, ...)\ndefine i32 @main() {\n  %1 = call i32 (ptr, ...) @printf(ptr @.s)\n  ret i32 0\n}\n";
+        let m = crate::ir::parse(src).unwrap();
+        let target = Target::parse("riscv32-unknown-linux-gnu").unwrap();
+        let compiled = compile(&m, &Registry::builtin(), target, OptLevel::O2, &moremath::ThreadSingle).unwrap();
+        let obj = write(target, &compiled).unwrap();
+        assert!(obj.windows(3).any(|w| w == b"hi\0"), "no \"hi\" in the object file");
     }
 }

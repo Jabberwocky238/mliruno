@@ -66,7 +66,7 @@ fn legal(dir: &str) -> Option<mlirllvm::Legal> {
         _ => return None,
     };
     let aarch64 = matches!(arch, "aarch64" | "arm64");
-    Some(Legal { ptr_bits: bits, reg_bits: bits, soft_float: arch == "riscv32", va_list, pairs, promote: arch != "arm64", pack_v2f32: arch == "x86_64", fma: aarch64, hw_math: aarch64, vectors: aarch64 })
+    Some(Legal { ptr_bits: bits, reg_bits: bits, soft_float: arch == "riscv32", va_list, pairs, promote: arch != "arm64", pack_v2f32: arch == "x86_64", fma: aarch64, hw_math: aarch64, vectors: aarch64, strict_align: matches!(arch, "mipsel" | "mips64el" | "riscv32") })
 }
 
 #[test]
