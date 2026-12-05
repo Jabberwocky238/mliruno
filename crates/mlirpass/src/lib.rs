@@ -68,6 +68,8 @@ pub use dialects::AsyncToAsyncRuntime;
 pub use dialects::LiftCfToScf;
 #[cfg(all(feature = "dialect.bufferization", feature = "dialect.func"))]
 pub use dialects::DropEquivalentBufferResults;
+#[cfg(all(feature = "dialect.bufferization", feature = "dialect.func", feature = "dialect.arith", feature = "dialect.scf"))]
+pub use dialects::PromoteBuffersToStack;
 #[cfg(all(feature = "dialect.bufferization", feature = "dialect.func"))]
 pub use dialects::BufferResultsToOutParams;
 #[cfg(all(feature = "dialect.gpu", feature = "dialect.memref"))]

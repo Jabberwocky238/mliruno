@@ -7,9 +7,12 @@ use mlirformat::bufferization::{AllocTensorOp, CloneOp, DeallocOp, ToBufferOp, T
 use crate::rewrite::{BothPatterns, Canonicalize, DialectRewrites, NoConstants};
 
 mod _canonicalize;
+mod _view_flow;
 mod alloc_tensor;
 mod clone;
 mod dealloc;
+#[cfg(all(feature = "dialect.func", feature = "dialect.memref", feature = "dialect.arith", feature = "dialect.scf"))]
+mod promote_buffers;
 #[cfg(all(feature = "dialect.func", feature = "dialect.memref"))]
 mod buffer_results_to_out_params;
 #[cfg(all(feature = "dialect.func", feature = "dialect.memref"))]
@@ -20,6 +23,8 @@ mod to_buffer;
 mod to_tensor;
 
 use _canonicalize::BufferizationRegistry;
+#[cfg(all(feature = "dialect.func", feature = "dialect.memref", feature = "dialect.arith", feature = "dialect.scf"))]
+pub use promote_buffers::PromoteBuffersToStack;
 #[cfg(all(feature = "dialect.func", feature = "dialect.memref"))]
 pub use buffer_results_to_out_params::BufferResultsToOutParams;
 #[cfg(all(feature = "dialect.func", feature = "dialect.memref"))]

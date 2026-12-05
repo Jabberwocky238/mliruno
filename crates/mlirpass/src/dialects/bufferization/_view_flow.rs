@@ -1,0 +1,155 @@
+//! What the buffer passes share (upstream `BufferViewFlowAnalysis`, `memref::findDealloc`,
+//! `BufferUtils`): which values a buffer may flow into, the op freeing it, and the scopes and
+//! loops it sits in
+
+use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::vec;
+use alloc::vec::Vec;
+use mlircontext::{Contains, EffectKind, EffectOn, Effects, OpId, RegionId, ValueId, SSA};
+use mlirformat::{arith, func, memref, scf, Point};
+
+/// The interfaces and ops the analyses read
+pub(crate) trait ViewFlowRegistry<'a>:
+    mlirformat::Registry<'a> + mlirformat::ViewLikeOpInterfaceOps<'a> + mlirformat::BranchOpInterfaceOps<'a> + mlirformat::RegionBranchOpInterfaceOps<'a> + mlirformat::RegionBranchTerminatorOpInterfaceOps<'a> + mlirformat::LoopLikeOpInterfaceOps<'a> + Contains<arith::Select<'a>> + Contains<func::Call<'a>> + Contains<memref::ReallocOp<'a>> + Contains<scf::While<'a>>
+{
+}
+
+impl<'a, O> ViewFlowRegistry<'a> for O where
+    O: mlirformat::Registry<'a> + mlirformat::ViewLikeOpInterfaceOps<'a> + mlirformat::BranchOpInterfaceOps<'a> + mlirformat::RegionBranchOpInterfaceOps<'a> + mlirformat::RegionBranchTerminatorOpInterfaceOps<'a> + mlirformat::LoopLikeOpInterfaceOps<'a> + Contains<arith::Select<'a>> + Contains<func::Call<'a>> + Contains<memref::ReallocOp<'a>> + Contains<scf::While<'a>>
+{
+}
+
+/// Which values each value may flow into (its views, the block arguments and region inputs it
+/// is passed to, a select's or call's results)
+pub(crate) struct ViewFlow {
+    deps: BTreeMap<ValueId, BTreeSet<ValueId>>,
+}
+
+impl ViewFlow {
+    pub(crate) fn new<'a, O: ViewFlowRegistry<'a>>(ssa: &SSA<'a, O>, root: OpId) -> Self {
+        let mut f = Self { deps: BTreeMap::new() };
+        for op in ssa.preorder(root) {
+            if ssa.get::<arith::Select<'a>>(op).is_some() {
+                let r = ssa.result(op, 0);
+                f.add(ssa.operand(op, 1), r);
+                f.add(ssa.operand(op, 2), r);
+            } else if let Some(s) = mlirformat::view_source(ssa, op) {
+                if let Some(&r) = ssa.results(op).first() {
+                    f.add(s, r);
+                }
+            } else if !ssa.successors(op).is_empty() {
+                for (i, succ) in ssa.successors(op).iter().enumerate() {
+                    let Some(so) = mlirformat::successor_operands(ssa, op, i as u32) else { continue };
+                    let vals = ssa.operands(op).get(so.operands.clone()).unwrap_or_default();
+                    for (v, a) in vals.iter().zip(ssa.args(*succ).iter().skip(so.produced)) {
+                        f.add(*v, *a);
+                    }
+                }
+            } else if mlirformat::is_region_branch_op(ssa, op) {
+                let mut points = vec![Point::Parent];
+                for r in ssa.regions(op) {
+                    for b in ssa.blocks(*r) {
+                        if let Some(t) = ssa.last_op(*b).filter(|t| mlirformat::is_region_branch_terminator(ssa, *t)) {
+                            points.push(Point::Terminator(t));
+                        }
+                    }
+                }
+                for point in points {
+                    for succ in mlirformat::successor_regions(ssa, op, point).unwrap_or_default() {
+                        let inputs = mlirformat::successor_inputs(ssa, op, succ).unwrap_or_default();
+                        let operands: Vec<ValueId> = match point {
+                            Point::Parent => mlirformat::entry_successor_operands(ssa, op, succ).unwrap_or_default(),
+                            Point::Terminator(t) => mlirformat::terminator_successor_operands(ssa, t, succ).unwrap_or_default().into_iter().map(|(o, i)| ssa.operand(o, i)).collect(),
+                        };
+                        for (v, i) in operands.into_iter().zip(inputs) {
+                            f.add(v, i);
+                        }
+                    }
+                }
+            } else if ssa.get::<func::Call<'a>>(op).is_some() {
+                for v in ssa.operands(op) {
+                    for r in ssa.results(op) {
+                        f.add(*v, *r);
+                    }
+                }
+            }
+        }
+        f
+    }
+
+    fn add(&mut self, from: ValueId, to: ValueId) {
+        self.deps.entry(from).or_default().insert(to);
+    }
+
+    /// `v` and every value it may flow into
+    pub(crate) fn resolve(&self, v: ValueId) -> BTreeSet<ValueId> {
+        let mut out = BTreeSet::new();
+        let mut queue = vec![v];
+        while let Some(x) = queue.pop() {
+            if out.insert(x)
+                && let Some(ds) = self.deps.get(&x)
+            {
+                queue.extend(ds.iter().copied());
+            }
+        }
+        out
+    }
+}
+
+/// The values `op` allocates on the heap (an allocate effect on a result, of a resource other
+/// than the automatic allocation scope's)
+pub(crate) fn heap_allocations<'a, O: mlirformat::Registry<'a>>(ssa: &SSA<'a, O>, op: OpId) -> Vec<ValueId> {
+    let Effects::Known(es) = ssa.spec(op).traits.effects else { return Vec::new() };
+    es.iter()
+        .filter(|e| e.kind == EffectKind::Allocate && e.resource != "AutomaticAllocationScopeResource")
+        .filter_map(|e| match e.on {
+            EffectOn::Result(i) => ssa.results(op).get(i as usize).copied(),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Whether `op` frees `v` (an effect of kind free on it; `None`: anything)
+pub(crate) fn frees<'a, O: mlirformat::Registry<'a>>(ssa: &SSA<'a, O>, op: OpId, v: Option<ValueId>) -> bool {
+    let Effects::Known(es) = ssa.spec(op).traits.effects else { return false };
+    es.iter().any(|e| {
+        e.kind == EffectKind::Free
+            && match (v, e.on) {
+                (None, _) => true,
+                (Some(v), EffectOn::Operand(i)) => ssa.operands(op).get(i as usize) == Some(&v),
+                (Some(v), EffectOn::Result(i)) => ssa.results(op).get(i as usize) == Some(&v),
+                (Some(_), EffectOn::Op) => true,
+            }
+    })
+}
+
+/// The one op freeing `v` (`Some(None)`: none; `None`: several, or a realloc) (upstream
+/// `memref::findDealloc`)
+pub(crate) fn find_dealloc<'a, O: mlirformat::Registry<'a> + Contains<memref::ReallocOp<'a>>>(ssa: &SSA<'a, O>, v: ValueId) -> Option<Option<OpId>> {
+    let mut dealloc = None;
+    for u in ssa.uses(v) {
+        if !frees(ssa, u.op, Some(v)) {
+            continue;
+        }
+        if ssa.get::<memref::ReallocOp<'a>>(u.op).is_some() || dealloc.is_some() {
+            return None;
+        }
+        dealloc = Some(u.op);
+    }
+    Some(dealloc)
+}
+
+/// Whether `op` is a loop: a `LoopLikeOpInterface` op or an `scf.while`
+pub(crate) fn is_loop<'a, O: ViewFlowRegistry<'a>>(ssa: &SSA<'a, O>, op: OpId) -> bool {
+    mlirformat::loop_like(ssa, op).is_some() || ssa.get::<scf::While<'a>>(op).is_some()
+}
+
+/// Whether control flow through `op` is known: a loop or a region branch op
+pub(crate) fn known_control_flow<'a, O: ViewFlowRegistry<'a>>(ssa: &SSA<'a, O>, op: OpId) -> bool {
+    mlirformat::loop_like(ssa, op).is_some() || mlirformat::is_region_branch_op(ssa, op)
+}
+
+/// The region `op` is in
+pub(crate) fn region_of<'a, O: mlirformat::Registry<'a>>(ssa: &SSA<'a, O>, op: OpId) -> Option<RegionId> {
+    ssa.parent_block(op).and_then(|b| ssa.block_parent(b))
+}

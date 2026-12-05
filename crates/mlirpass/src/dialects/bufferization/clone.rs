@@ -2,10 +2,11 @@
 //! `CloneOp::getCanonicalizationPatterns`)
 
 use alloc::vec::Vec;
-use mlircontext::{Contains, EffectKind, EffectOn, Effects, OpId, ValueId, SSA};
+use mlircontext::{Contains, OpId, ValueId, SSA};
 use mlirformat::{bufferization, memref};
 
 use super::_canonicalize::{def_of, BufferizationRegistry};
+use super::_view_flow::{find_dealloc, frees};
 use crate::analysis::memref_cast_foldable;
 use crate::rewrite::{Canonicalize, Fold, FoldResult, Operands, Pattern, Rewriter};
 
@@ -49,36 +50,6 @@ impl<'a, O: mlirformat::Registry<'a>> mlirformat::ViewLikeOpInterfaceVisitor<'a>
     fn visit<T: mlirformat::ViewLikeOpInterface<'a>>(self, x: &T) -> ValueId {
         x.get_view_dest(self.0, self.1)
     }
-}
-
-/// Whether `op` frees `v` (an effect of kind free on it)
-fn frees<'a, O: BufferizationRegistry<'a>>(ssa: &SSA<'a, O>, op: OpId, v: Option<ValueId>) -> bool {
-    let Effects::Known(es) = ssa.spec(op).traits.effects else { return false };
-    es.iter().any(|e| {
-        e.kind == EffectKind::Free
-            && match (v, e.on) {
-                (None, _) => true,
-                (Some(v), EffectOn::Operand(i)) => ssa.operands(op).get(i as usize) == Some(&v),
-                (Some(v), EffectOn::Result(i)) => ssa.results(op).get(i as usize) == Some(&v),
-                (Some(_), EffectOn::Op) => true,
-            }
-    })
-}
-
-/// The one op freeing `v` (`Some(None)`: none; `None`: several, or a realloc) (upstream
-/// `memref::findDealloc`)
-fn find_dealloc<'a, O: BufferizationRegistry<'a>>(ssa: &SSA<'a, O>, v: ValueId) -> Option<Option<OpId>> {
-    let mut dealloc = None;
-    for u in ssa.uses(v) {
-        if !frees(ssa, u.op, Some(v)) {
-            continue;
-        }
-        if ssa.get::<memref::ReallocOp<'a>>(u.op).is_some() || dealloc.is_some() {
-            return None;
-        }
-        dealloc = Some(u.op);
-    }
-    Some(dealloc)
 }
 
 impl<'a, O: BufferizationRegistry<'a>> Pattern<'a, O> for SimplifyClones {
