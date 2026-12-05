@@ -1,0 +1,4 @@
+--allow-unregistered-dialect
+-ownership-based-buffer-deallocation=private-function-dynamic-ownership=false
+--buffer-deallocation-simplification
+-split-input-file
