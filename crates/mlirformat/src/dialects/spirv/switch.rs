@@ -34,7 +34,6 @@ use super::*;
 #[mlir::op(
     "spirv.Switch",
     format = "$selector `:` type($selector) `,` `[` `\\n` custom<SwitchOpCases>(ref(type($selector)),$defaultTarget, $defaultOperands, type($defaultOperands), $literals, $targets, $targetOperands, type($targetOperands)) `]` attr-dict",
-    segments = "operands",
     traits(
         AlwaysSpeculatableImplTrait,
         AttrSizedOperandSegments,
