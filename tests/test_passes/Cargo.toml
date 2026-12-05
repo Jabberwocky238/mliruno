@@ -14,6 +14,6 @@ autotests = false
 path = "lib.rs"
 
 [dependencies]
-mlirformat = { version = "=0.13.3", default-features = false, features = ["std"] }
+mlirformat = { version = "=0.13.4", default-features = false, features = ["std"] }
 mlirpass = { workspace = true, features = ["std", "target.emitc", "dialect.emitc", "dialect.memref", "dialect.vector"] }
 mliruno-test-dialect = { path = "../test_dialect", features = ["passes"] }
