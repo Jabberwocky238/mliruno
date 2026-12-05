@@ -63,7 +63,7 @@ fn dereferenceable(module: &Module, layout: &Layout, c: &Constant) -> u64 {
 /// `getelementptr` of a constant one folded in, `inbounds` inferred for a global, `nuw` from
 /// `nusw` and a non-negative offset, then an `i8` offset (none if `0`). `None` when it is
 /// already that, or cannot be.
-pub(super) fn canonical(module: &Module, layout: &Layout, c: &Constant) -> Option<Constant> {
+pub(in super::super) fn canonical(module: &Module, layout: &Layout, c: &Constant) -> Option<Constant> {
     let ConstKind::Expr(e) = &c.kind else {
         return None;
     };

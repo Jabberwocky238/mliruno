@@ -287,6 +287,21 @@ pub fn fcmp(pred: FPred, a: &Constant, b: &Constant) -> Option<Constant> {
 
 /// `op v to ty`.
 pub fn cast(op: CastOp, v: &Constant, ty: &Type) -> Option<Constant> {
+    if is_poison(v) {
+        return Some(Constant::poison(ty.clone()));
+    }
+    // of undef: zero where the result is bounded (the top bits of an extension, an integer
+    // made a float), else undef
+    if is_undef(v) {
+        return Some(match op {
+            CastOp::ZExt | CastOp::SExt | CastOp::UIToFP | CastOp::SIToFP => match ty {
+                Type::Int(w) => Constant::int(*w, 0),
+                Type::Float(_) => Constant { ty: ty.clone(), kind: ConstKind::Float(0) },
+                t => Constant::zero(t.clone()),
+            },
+            _ => Constant::undef(ty.clone()),
+        });
+    }
     if matches!(ty, Type::Vector { .. }) || matches!(v.ty, Type::Vector { .. }) {
         if is_poison(v) {
             return Some(Constant::poison(ty.clone()));
@@ -303,12 +318,6 @@ pub fn cast(op: CastOp, v: &Constant, ty: &Type) -> Option<Constant> {
             return None;
         }
         return from_bits(ty, to_bits(v)?);
-    }
-    if is_poison(v) {
-        return Some(Constant::poison(ty.clone()));
-    }
-    if is_undef(v) {
-        return None;
     }
     let poison = || Some(Constant::poison(ty.clone()));
     match op {

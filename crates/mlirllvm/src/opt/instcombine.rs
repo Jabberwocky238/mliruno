@@ -41,7 +41,9 @@ mod libcall;
 mod libm;
 mod logic;
 mod float;
+mod freeze;
 mod gep;
+pub(super) use gep::canonical;
 mod gep_of_gep;
 mod into_phi;
 mod memcpy;
@@ -792,6 +794,10 @@ impl<'f> Combiner<'f> {
                 },
             },
             Op::Invoke { .. } => self.invoke(i),
+            Op::Freeze => match simplify(&self.query(i), i) {
+                Some(v) => self.replace(i, v),
+                None => self.freeze(i),
+            },
             Op::Phi { .. } => match simplify(&self.query(i), i) {
                 Some(v) => self.replace(i, v),
                 None => self.phi(i).unwrap_or(Act::Nothing),

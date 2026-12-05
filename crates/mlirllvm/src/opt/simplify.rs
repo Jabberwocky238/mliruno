@@ -49,7 +49,7 @@ pub fn simplify(q: &Query<'_>, i: InstId) -> Option<Value> {
         Op::Phi { .. } => q.phi(i),
         Op::Freeze => {
             let facts = Facts::new(q.f, q.dt);
-            facts.not_poison(&a[0], Some(i)).then(|| a[0].clone())
+            facts.not_undef_or_poison(&a[0], Some(i)).then(|| a[0].clone())
         }
         Op::ExtractValue(idx) => q.extract_value(&a[0], idx),
         Op::InsertValue(idx) => insert_value(q.f, &a[0], &a[1], idx),

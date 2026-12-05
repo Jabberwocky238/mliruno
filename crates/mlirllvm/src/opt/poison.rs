@@ -108,6 +108,100 @@ impl<'f> Facts<'f> {
         false
     }
 
+    /// Whether `v` is never undef nor poison, at `ctx` (LLVM's `isGuaranteedNotToBeUndefOrPoison`,
+    /// as `freeze` asks it).
+    pub fn not_undef_or_poison(&self, v: &Value, ctx: Option<InstId>) -> bool {
+        self.check_undef(v, ctx, 0)
+    }
+
+    fn check_undef(&self, v: &Value, ctx: Option<InstId>, depth: u32) -> bool {
+        if depth >= MAX_DEPTH {
+            return false;
+        }
+        match v {
+            Value::Arg(n) => {
+                let attrs = &self.f.params[*n as usize].attrs;
+                if attrs.has(&Attr::NoUndef) || attrs.0.iter().any(|a| matches!(a, Attr::Other(s) if s.starts_with("dereferenceable"))) {
+                    return true;
+                }
+            }
+            Value::Const(c) => return const_not_poison(c),
+            Value::Inst(i) => {
+                let inst = self.f.inst(*i);
+                match &inst.op {
+                    Op::Alloca { .. } | Op::Freeze => return true,
+                    Op::Call(c) if c.attrs.ret.has(&Attr::NoUndef) => return true,
+                    _ => {}
+                }
+                if !can_create_poison(&inst.op, &inst.args) {
+                    let defined = if let Op::Phi { blocks, .. } = &inst.op {
+                        inst.args.iter().zip(blocks).all(|(a, &b)| *a == Value::Inst(*i) || self.check_undef(a, self.f.terminator(b), depth + 1))
+                    } else {
+                        inst.args.iter().all(|a| self.check_undef(a, ctx, depth + 1))
+                    };
+                    if defined {
+                        return true;
+                    }
+                }
+            }
+        }
+        if self.undefined_if_undef(v) {
+            return true;
+        }
+        // an integer a dominating branch or switch is on
+        let Some(ctx) = ctx else { return false };
+        let Some(b) = self.block_of(ctx) else { return false };
+        if !self.dt.is_reachable(b) || !self.f.value_type(v).is_int() {
+            return false;
+        }
+        let mut dom = self.dt.idom(b);
+        while let Some(d) = dom {
+            if let Some(t) = self.f.terminator(d)
+                && matches!(self.f.inst(t).op, Op::CondBr(..) | Op::Switch { .. })
+                && self.f.inst(t).args[0] == *v
+            {
+                return true;
+            }
+            dom = self.dt.idom(d);
+        }
+        false
+    }
+
+    /// Whether the program is undefined if `v` were undef or poison (LLVM's
+    /// `programUndefinedIfUndefOrPoison` not only of poison): a use in its block after it that
+    /// must be well defined (`handleGuaranteedWellDefinedOps`), before an instruction that may
+    /// not go on to the next.
+    fn undefined_if_undef(&self, v: &Value) -> bool {
+        let (b, from) = match v {
+            Value::Inst(i) => match self.at[i.0 as usize] {
+                Some((b, k)) => (b, k as usize + 1),
+                None => return false,
+            },
+            Value::Arg(_) => match self.f.entry() {
+                Some(e) => (e, 0),
+                None => return false,
+            },
+            Value::Const(_) => return false,
+        };
+        let mut limit = SCAN_LIMIT;
+        for &i in &self.f.block(b).insts[from..] {
+            limit -= 1;
+            if limit == 0 {
+                break;
+            }
+            let inst = self.f.inst(i);
+            // the divisor is not of these
+            let ops = if matches!(inst.op, Op::Bin(BinOp::UDiv | BinOp::SDiv | BinOp::URem | BinOp::SRem, _)) { Vec::new() } else { must_not_be_poison(self.f, &inst.op, &inst.args) };
+            if ops.contains(&v) {
+                return true;
+            }
+            if !transfers(&inst.op) {
+                break;
+            }
+        }
+        false
+    }
+
     fn inst_not_poison(&self, i: InstId, depth: u32) -> bool {
         let inst = self.f.inst(i);
         match &inst.op {
@@ -214,6 +308,34 @@ fn can_create_poison(op: &Op, args: &[Value]) -> bool {
         Op::Call(c) => !c.attrs.ret.has(&Attr::NoUndef),
         _ => true,
     }
+}
+
+/// `op` without what makes poison: `nuw` / `nsw` / `exact` / `disjoint` / `nneg` /
+/// `samesign`, a gep's `inbounds` / `nusw` / `nuw`, `nnan` / `ninf` (LLVM's
+/// `dropPoisonGeneratingAnnotations`).
+pub fn without_poison_flags(op: &Op) -> Op {
+    let mut op = op.clone();
+    let fmf = |m: &mut crate::ir::FastMath| {
+        m.nnan = false;
+        m.ninf = false;
+    };
+    match &mut op {
+        Op::Bin(_, f) | Op::Cast(_, f) => {
+            f.int = Default::default();
+            f.nneg = false;
+            fmf(&mut f.fmf);
+        }
+        Op::ICmp(_, samesign) => *samesign = false,
+        Op::Gep { flags, .. } => *flags = Default::default(),
+        Op::FNeg(m) | Op::FCmp(_, m) | Op::Select(m) | Op::Phi { fmf: m, .. } => fmf(m),
+        _ => {}
+    }
+    op
+}
+
+/// LLVM's `canCreateUndefOrPoison` not considering flags.
+pub fn can_create_poison_unflagged(op: &Op, args: &[Value]) -> bool {
+    can_create_poison(&without_poison_flags(op), args)
 }
 
 /// Whether poison in operand `k` makes the result poison (LLVM's `propagatesPoison`).

@@ -22,10 +22,12 @@ use core::cmp::Ordering as Ord;
 
 use super::dom::DomTree;
 use super::fold;
+use super::instcombine::canonical;
 use super::range::Range;
 use super::simplify::{Query, RECURSION, removable};
 use super::simplifycfg::{phis, remove_predecessor};
 use super::uses::Uses;
+use crate::codegen::Layout;
 use super::{Context, FunctionPass};
 use crate::ir::{Attr, BinOp, BlockId, CastOp, ConstKind, Constant, Flags, Function, IPred, Inst, InstId, Module, Op, Tail, Type, Value};
 
@@ -37,7 +39,7 @@ impl FunctionPass for Sccp {
     }
 
     fn run(&self, f: &mut Function, cx: &Context<'_>) -> bool {
-        run(f, cx.module)
+        run(f, cx.module, cx.layout)
     }
 }
 
@@ -716,6 +718,7 @@ fn key(v: &Value) -> Option<Key> {
 struct Solver<'s> {
     f: &'s Function,
     m: &'s Module,
+    layout: &'s Layout,
     copies: &'s BTreeMap<InstId, Pred>,
     dt: &'s DomTree,
     insts: Vec<Lattice>,
@@ -736,7 +739,7 @@ struct Solver<'s> {
 }
 
 impl<'s> Solver<'s> {
-    fn new(f: &'s Function, m: &'s Module, copies: &'s BTreeMap<InstId, Pred>, dt: &'s DomTree) -> Solver<'s> {
+    fn new(f: &'s Function, m: &'s Module, layout: &'s Layout, copies: &'s BTreeMap<InstId, Pred>, dt: &'s DomTree) -> Solver<'s> {
         let mut users: BTreeMap<Key, Vec<InstId>> = BTreeMap::new();
         let mut block_of = vec![None; f.insts.len()];
         let mut pos = vec![0; f.insts.len()];
@@ -764,6 +767,7 @@ impl<'s> Solver<'s> {
         Solver {
             f,
             m,
+            layout,
             copies,
             dt,
             insts: vec![Lattice::Unknown; f.insts.len()],
@@ -992,13 +996,27 @@ impl<'s> Solver<'s> {
                     self.mark_overdefined(k);
                     return;
                 }
+                // all constants: the constant expression (LLVM's `ConstantFoldInstOperands`,
+                // `SymbolicallyEvaluateGEP`)
+                let mut ops = Vec::new();
                 for a in &inst.args {
                     let s = self.state(a);
                     if s.is_unknown_or_undef() {
                         return;
                     }
+                    match s.constant(&f.value_type(a)) {
+                        Some(c) if s.is_constant() => ops.push(c),
+                        _ => {
+                            self.mark_overdefined(k);
+                            return;
+                        }
+                    }
                 }
-                self.mark_overdefined(k);
+                let Op::Gep { elem, .. } = &inst.op else { unreachable!() };
+                let base = ops.remove(0);
+                let c = Constant { ty: inst.ty.clone(), kind: ConstKind::Expr(alloc::boxed::Box::new(crate::ir::ConstExpr::Gep { flags: *flags, elem: elem.clone(), base, indices: ops })) };
+                let c = canonical(self.m, self.layout, &c).unwrap_or(c);
+                self.mark_constant(k, &c);
             }
             Op::Alloca { addrspace, .. } => {
                 if *addrspace == 0 {
@@ -1469,7 +1487,7 @@ fn zero_of(ty: &Type) -> Constant {
 
 // ---------------------------------------------------------------- the pass
 
-pub fn run(f: &mut Function, m: &Module) -> bool {
+pub fn run(f: &mut Function, m: &Module, layout: &Layout) -> bool {
     if f.is_declaration() {
         return false;
     }
@@ -1477,7 +1495,7 @@ pub fn run(f: &mut Function, m: &Module) -> bool {
     let mut names = f.names();
     let copies = predicate_info(f, &dt, &mut names);
     let (insts, args, ret, executable, feasible) = {
-        let mut s = Solver::new(f, m, &copies, &dt);
+        let mut s = Solver::new(f, m, layout, &copies, &dt);
         if let Some(e) = f.entry() {
             s.mark_block(e);
         }
@@ -1923,6 +1941,11 @@ mod tests {
     #[test]
     fn phi_of_edge() {
         check("sccp", include_str!("../../tests/opt/sccp/phiedge.ll"), include_str!("../../tests/opt/sccp/phiedge.expected.ll"));
+    }
+
+    #[test]
+    fn constant_geps() {
+        check("sccp", include_str!("../../tests/opt/sccp/constgep.ll"), include_str!("../../tests/opt/sccp/constgep.expected.ll"));
     }
 
     #[test]

@@ -143,6 +143,11 @@ mod tests {
     }
 
     #[test]
+    fn undef_casts_and_freeze() {
+        check("instsimplify", include_str!("../../tests/opt/instsimplify/undef.ll"), include_str!("../../tests/opt/instsimplify/undef.expected.ll"));
+    }
+
+    #[test]
     fn phis() {
         check(
             "instsimplify",
