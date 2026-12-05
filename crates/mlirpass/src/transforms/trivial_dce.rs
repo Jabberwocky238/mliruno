@@ -4,7 +4,7 @@
 
 use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
-use mlircontext::{Error, OpId, Registry, SSA};
+use mlircontext::{Error, OpId, SSA};
 use moremath::Executor;
 
 use crate::analysis::is_trivially_dead;
@@ -14,7 +14,7 @@ use crate::rewrite::Rewriter;
 /// `trivial-dce`
 pub struct TrivialDce;
 
-impl<'a, O: Registry, X: Executor + Sync> Pass<'a, O, X> for TrivialDce {
+impl<'a, O: mlirformat::Registry<'a>, X: Executor + Sync> Pass<'a, O, X> for TrivialDce {
     const NAME: &'static str = "trivial-dce";
     const OPTIONS: &'static [&'static str] = &["recursive", "remove-blocks"];
 

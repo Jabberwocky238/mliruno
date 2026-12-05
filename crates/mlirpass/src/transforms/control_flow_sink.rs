@@ -53,7 +53,7 @@ fn users_dominated<O: mlircontext::Registry>(ssa: &SSA<'_, O>, dom: &Dominance, 
 
 /// Depth first from the ops of `region`: the memory effect free ops defining their operands
 /// moved to its start once all their users are in it (`sinkRegion`, `tryToSinkPredecessors`)
-fn sink_region<'a, O: mlircontext::Registry>(rw: &mut Rewriter<'_, 'a, O>, dom: &Dominance, region: RegionId) {
+fn sink_region<'a, O: mlirformat::Registry<'a>>(rw: &mut Rewriter<'_, 'a, O>, dom: &Dominance, region: RegionId) {
     let mut stack: Vec<OpId> = rw.ssa().blocks(region).iter().flat_map(|b| rw.ssa().block_ops(*b)).collect();
     while let Some(user) = stack.pop() {
         for v in rw.ssa().operands(user).to_vec() {

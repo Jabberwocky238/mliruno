@@ -1,7 +1,7 @@
 //! The memref dialect's side of the memory space casts bubbled down (upstream `MemRefOps.cpp`'s
 //! `bubbleDownCasts` and `MemorySpaceCastOpInterface` of `memref.memory_space_cast`): a
 //! `memref.memory_space_cast` to the generic space is the only promotable cast; `memref.load` /
-//! `memref.store` take its source in place, the view-like ops are made again on the source and
+//! `memref.store` / `memref.atomic_rmw` take its source in place, the view-like ops are made again on the source and
 //! cast back after.
 
 use alloc::vec;
@@ -124,5 +124,17 @@ impl<'a, O: Registry + Contains<memref::MemorySpaceCastOp<'a>>> MemorySpaceCastC
 impl<'a, O: Registry + Contains<memref::MemorySpaceCastOp<'a>>> MemorySpaceCastConsumerOpInterface<'a, O> for memref::TransposeOp<'a> {
     fn bubble_down_casts(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> Option<Option<Vec<ValueId>>> {
         bubble_down_passthrough(rw, op, 0)
+    }
+}
+
+impl<'a, O: Registry + Contains<memref::MemorySpaceCastOp<'a>>> MemorySpaceCastConsumerOpInterface<'a, O> for memref::ViewOp<'a> {
+    fn bubble_down_casts(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> Option<Option<Vec<ValueId>>> {
+        bubble_down_passthrough(rw, op, 0)
+    }
+}
+
+impl<'a, O: Registry + Contains<memref::MemorySpaceCastOp<'a>>> MemorySpaceCastConsumerOpInterface<'a, O> for memref::AtomicRMWOp<'a> {
+    fn bubble_down_casts(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> Option<Option<Vec<ValueId>>> {
+        bubble_down_in_place(rw, op, 1)
     }
 }

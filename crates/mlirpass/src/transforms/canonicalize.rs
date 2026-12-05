@@ -30,7 +30,7 @@ impl<'a, O: Rewrites<'a>, X: Executor + Sync> Pass<'a, O, X> for Canonicalizer {
             v => return Err(Error(alloc::format!("option `region-simplify`: `{v}` is not one of disabled, normal, aggressive"))),
         };
         let (disabled, enabled) = (o.list("disable-patterns"), o.list("enable-patterns"));
-        let patterns: Selection<'a, O, <O::Dialects as DialectList<'a, O>>::Patterns> = Selection::filtered(|n| !disabled.contains(&n) && (enabled.is_empty() || enabled.contains(&n)));
+        let patterns: Selection<'a, O, <<O as Rewrites<'a>>::Dialects as DialectList<'a, O>>::Patterns> = Selection::filtered(|n| !disabled.contains(&n) && (enabled.is_empty() || enabled.contains(&n)));
         if simplify {
             // upstream's region simplification: unreachable blocks go (merging identical blocks
             // and dropping dead block arguments are not done yet)

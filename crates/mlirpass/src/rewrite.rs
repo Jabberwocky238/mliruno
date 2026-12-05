@@ -766,7 +766,7 @@ impl<'a, O: Registry, D: DialectRewrites<'a, O>, Rest: DialectList<'a, O>> Diale
 /// What the rewriting passes need of a registry: its dialects, a type list each of whose
 /// dialects has its [`DialectRewrites`]. A registry of mlirformat (`#[mlir::registry]`,
 /// `#[mlir::dialect]`) has it from its `Registry::Dialects`.
-pub trait Rewrites<'a>: Registry {
+pub trait Rewrites<'a>: mlirformat::Registry<'a> {
     type Dialects: DialectList<'a, Self>;
 }
 
@@ -783,7 +783,7 @@ pub fn constant_value<'a, O: Rewrites<'a>>(ssa: &mut SSA<'a, O>, op: OpId) -> Op
     if !ssa.spec(op).traits.set.constant_like {
         return None;
     }
-    O::Dialects::constant(ssa, op)
+    <O as Rewrites<'a>>::Dialects::constant(ssa, op)
 }
 
 /// The constant value of each operand of `op`, where its definition is constant-like
@@ -800,7 +800,7 @@ pub fn try_fold<'a, O: Rewrites<'a>>(r: &mut Rewriter<'_, 'a, O>, op: OpId) -> b
         return false;
     }
     let operands = operand_constants(r.ssa, op);
-    O::Dialects::try_fold(r, op, &operands)
+    <O as Rewrites<'a>>::Dialects::try_fold(r, op, &operands)
 }
 
 impl<'r, 'a, O: Rewrites<'a> + Contains<mlirformat::builtin::UnrealizedConversionCast<'a>>> Rewriter<'r, 'a, O> {
@@ -939,7 +939,7 @@ impl Worklist {
 /// Applies `patterns` to the ops inside `root` (not `root` itself) until none applies, each op
 /// folded by `F` before its patterns, as upstream's `applyPatternsGreedily` on its regions.
 /// Whether anything changed.
-pub fn apply_greedily<'a, O: Registry, P: Patterns<'a, O>, F: Folder<'a, O>>(ssa: &mut SSA<'a, O>, root: OpId, patterns: &Selection<'a, O, P>, config: &GreedyConfig) -> Result<bool, NotConverged> {
+pub fn apply_greedily<'a, O: mlirformat::Registry<'a>, P: Patterns<'a, O>, F: Folder<'a, O>>(ssa: &mut SSA<'a, O>, root: OpId, patterns: &Selection<'a, O, P>, config: &GreedyConfig) -> Result<bool, NotConverged> {
     let mut changed = false;
     let mut rewrites = 0u64;
     for iteration in 0..config.max_iterations.max(1) {

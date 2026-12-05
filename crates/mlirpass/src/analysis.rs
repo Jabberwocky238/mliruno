@@ -5,14 +5,15 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 use mlircontext::{BlockId, Def, Effect, EffectKind, EffectOn, Effects, OpId, RegionId, Registry, ValueId, SSA};
 
-/// Whether `op` has no memory effect of its own, as its declaration says (`effects(..)` empty, or
-/// recursive effects and nothing inside with one). An op whose effects are `Custom` or `Unknown`
-/// is taken to have some.
-pub fn has_no_effect<O: Registry>(ssa: &SSA<'_, O>, op: OpId) -> bool {
+/// Whether `op` has no memory effect of its own, as its `MemoryEffectOpInterface` computes or
+/// else its declaration says (`effects(..)` empty, or recursive effects and nothing inside with
+/// one). An op whose effects are `Custom` or `Unknown` and not computed is taken to have some.
+pub fn has_no_effect<'a, O: mlirformat::Registry<'a>>(ssa: &SSA<'a, O>, op: OpId) -> bool {
     let traits = &ssa.spec(op).traits;
-    let own = match traits.effects {
-        Effects::Known(e) => e.is_empty(),
-        Effects::Unknown | Effects::Custom => traits.set.has_recursive_memory_effects,
+    let own = match (mlirformat::op_effects(ssa, op), traits.effects) {
+        (Some(computed), _) => computed.is_empty(),
+        (None, Effects::Known(e)) => e.is_empty(),
+        (None, Effects::Unknown | Effects::Custom) => traits.set.has_recursive_memory_effects,
     };
     if !own {
         return false;
@@ -20,23 +21,33 @@ pub fn has_no_effect<O: Registry>(ssa: &SSA<'_, O>, op: OpId) -> bool {
     if !traits.set.has_recursive_memory_effects {
         return ssa.regions(op).is_empty();
     }
-    ssa.preorder(op).skip(1).all(|o| {
-        let t = &ssa.spec(o).traits;
-        t.set.has_recursive_memory_effects || matches!(t.effects, Effects::Known(e) if e.is_empty())
-    })
+    ssa.preorder(op).skip(1).all(|o| ssa.spec(o).traits.set.has_recursive_memory_effects || own_effect_free(ssa, o))
+}
+
+/// Whether `op` has no effect of its own: none computed, or (not computing them) none declared
+fn own_effect_free<'a, O: mlirformat::Registry<'a>>(ssa: &SSA<'a, O>, op: OpId) -> bool {
+    match mlirformat::op_effects(ssa, op) {
+        Some(computed) => computed.is_empty(),
+        None => matches!(ssa.spec(op).traits.effects, Effects::Known(e) if e.is_empty()),
+    }
 }
 
 /// Whether `op` has no memory effect, nor the ops inside where its effects are recursive
-/// (upstream `isMemoryEffectFree`): an op whose effects are not declared has some
-pub fn is_memory_effect_free<O: Registry>(ssa: &SSA<'_, O>, op: OpId) -> bool {
+/// (upstream `isMemoryEffectFree`): an op whose effects are neither computed nor declared has
+/// some
+pub fn is_memory_effect_free<'a, O: mlirformat::Registry<'a>>(ssa: &SSA<'a, O>, op: OpId) -> bool {
     let traits = &ssa.spec(op).traits;
     let recursive = traits.set.has_recursive_memory_effects;
-    match traits.effects {
-        Effects::Known(e) if !e.is_empty() => return false,
-        Effects::Known(_) if !recursive => return true,
-        Effects::Known(_) => {}
-        Effects::Unknown | Effects::Custom if !recursive => return false,
-        Effects::Unknown | Effects::Custom => {}
+    let computed = mlirformat::op_effects(ssa, op);
+    match (computed, traits.effects) {
+        (Some(c), _) if !c.is_empty() => return false,
+        (Some(_), _) if !recursive => return true,
+        (Some(_), _) => {}
+        (None, Effects::Known(e)) if !e.is_empty() => return false,
+        (None, Effects::Known(_)) if !recursive => return true,
+        (None, Effects::Known(_)) => {}
+        (None, Effects::Unknown | Effects::Custom) if !recursive => return false,
+        (None, Effects::Unknown | Effects::Custom) => {}
     }
     ssa.regions(op).iter().flat_map(|r| ssa.blocks(*r)).flat_map(|b| ssa.block_ops(*b)).all(|o| is_memory_effect_free(ssa, o))
 }
@@ -136,7 +147,7 @@ pub fn has_ssa_dominance<O: Registry>(ssa: &SSA<'_, O>, region: RegionId) -> boo
 
 /// Whether `op` can go with nothing changing: no result used, not a terminator, no memory effect
 /// (upstream `isOpTriviallyDead`)
-pub fn is_trivially_dead<O: Registry>(ssa: &SSA<'_, O>, op: OpId) -> bool {
+pub fn is_trivially_dead<'a, O: mlirformat::Registry<'a>>(ssa: &SSA<'a, O>, op: OpId) -> bool {
     if ssa.parent_block(op).is_none() || ssa.spec(op).traits.set.is_terminator {
         return false;
     }

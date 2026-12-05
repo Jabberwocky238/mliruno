@@ -49,5 +49,5 @@ mlirpass::interfaces!(mlirformat::memref::MemrefDialect {
     DestructurableAllocationOpInterface(AllocaOp),
     SafeMemorySlotAccessOpInterface(LoadOp, StoreOp),
     DestructurableAccessorOpInterface(LoadOp, StoreOp),
-    MemorySpaceCastConsumerOpInterface(LoadOp, StoreOp, AssumeAlignmentOp, CastOp, ReinterpretCastOp, ExpandShapeOp, CollapseShapeOp, ReshapeOp, SubViewOp, TransposeOp)
+    MemorySpaceCastConsumerOpInterface(LoadOp, StoreOp, AssumeAlignmentOp, CastOp, ReinterpretCastOp, ExpandShapeOp, CollapseShapeOp, ReshapeOp, SubViewOp, TransposeOp, ViewOp, AtomicRMWOp)
 });
