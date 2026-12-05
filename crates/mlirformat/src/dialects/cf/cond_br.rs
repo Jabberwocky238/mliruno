@@ -31,6 +31,27 @@ pub struct CondBr<'a> {
     pub false_types: Vec<Type<'a>>,
 }
 
+
+impl<'a> crate::BranchOpInterface<'a> for CondBr<'a> {
+    // operand groups: condition (0), true destination's (1), false destination's (2)
+    fn get_successor_operands<O: crate::Registry<'a>>(&self, ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId, index: u32) -> crate::SuccessorOperands<'a> {
+        crate::group_successor(ssa, op, 1 + index as usize)
+    }
+
+    fn get_successor_block_argument<O: crate::Registry<'a>>(&self, ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId, operand_index: u32) -> Option<ValueId> {
+        crate::successor_block_argument(self, ssa, op, operand_index)
+    }
+
+    fn get_successor_for_operands<O: crate::Registry<'a>>(&self, ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId, operands: &[Option<Attribute<'a>>]) -> Option<BlockId> {
+        let v = crate::selector_of(operands.first()?)?;
+        ssa.successors(op).get(if v & 1 == 1 { 0 } else { 1 }).copied()
+    }
+
+    fn are_types_compatible<O: crate::Registry<'a>>(&self, _: &mlircontext::SSA<'a, O>, _: mlircontext::OpId, lhs: Type<'a>, rhs: Type<'a>) -> bool {
+        lhs == rhs
+    }
+}
+
 #[cfg(test)]
 mod cases {
     use crate::mlir::mlir_cases;

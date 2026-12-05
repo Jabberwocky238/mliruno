@@ -38,6 +38,13 @@ pub use switch::*;
         CondBr<'a>,
         Assert<'a>,
         Switch<'a>
+    ],
+    interfaces = [
+        BranchOpInterface(
+            Br,
+            CondBr,
+            Switch
+        )
     ]
 )]
 pub enum CfDialect<'a> {}

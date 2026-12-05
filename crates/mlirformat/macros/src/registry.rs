@@ -42,6 +42,19 @@ pub fn expand(e: ItemEnum) -> syn::Result<Ts> {
     );
     let vt = tys.iter().zip(&cfgs).map(|(t, c)| quote!(#(#c)* if let ::core::option::Option::Some(r) = <#t as ::mlirformat::Registry<#lt>>::verify_type(cx, t) { return ::core::option::Option::Some(r); }));
     let va = tys.iter().zip(&cfgs).map(|(t, c)| quote!(#(#c)* if let ::core::option::Option::Some(r) = <#t as ::mlirformat::Registry<#lt>>::verify_attr(cx, a) { return ::core::option::Option::Some(r); }));
+    // each interface the enum layer dispatches: to the dialect (or registry) the op is in
+    let iface_impls = crate::interface_list::INTERFACES.iter().map(|i| {
+        let (ops_trait, method, visitor) = crate::interface_list::names(i);
+        let arms = sets.iter().zip(&cfgs).map(|((v, t), c)| quote!(#(#c)* Self::#v(d) => <#t as ::mlirformat::#ops_trait<#lt>>::#method(d, v)));
+        quote! {
+            impl #ig ::mlirformat::#ops_trait<#lt> for #name #tg #wc {
+                #[inline]
+                fn #method<__V: ::mlirformat::#visitor<#lt>>(&self, v: __V) -> ::core::option::Option<__V::Out> {
+                    match self { #(#arms,)* }
+                }
+            }
+        }
+    });
     let spec_arms = sets.iter().zip(&cfgs).map(|((v, _), c)| quote!(#(#c)* Self::#v(d) => ::mlircontext::Registry::spec(d)));
     let specs = tys.iter().zip(&cfgs).map(|(t, c)| quote!(#(#c)* out.extend(<#t as ::mlircontext::Registry>::specs());));
     let embeds = sets.iter().zip(&cfgs).map(|((v, t), c)| quote! {
@@ -106,6 +119,8 @@ pub fn expand(e: ItemEnum) -> syn::Result<Ts> {
         }
 
         #(#embeds)*
+
+        #(#iface_impls)*
 
         impl<#lt, __T: ::mlirformat::Leaf<#lt>> ::mlircontext::Contains<__T> for #name #tg
         where

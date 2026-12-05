@@ -6,6 +6,11 @@
 //!   dialect reads, prints and checks its ops, by `match` to each op's `Op` (no dynamic dispatch);
 //! * a check, when the program compiles, that each op is named `ns.<..>`.
 //!
+//! `interfaces = [BranchOpInterface(Br, CondBr), ..]`: which ops implement each interface the enum
+//! layer dispatches (`interface_list.rs`): it writes the dialect's `IOps` for every such interface,
+//! by `match` to the ops listed and `None` for the rest; an op listed without its `impl` does not
+//! compile.
+//!
 //! `verifier`: the dialect writes its own `impl VerifyDialect` (its types' and attributes' checks);
 //! without, it checks nothing of them.
 
@@ -21,12 +26,13 @@ pub struct Args {
     namespace: LitStr,
     ops: Punctuated<Type, Token![,]>,
     verifier: bool,
+    interfaces: Vec<(Ident, Vec<Ident>)>,
 }
 
 impl Parse for Args {
     fn parse(input: ParseStream) -> syn::Result<Self> {
         let namespace: LitStr = input.parse()?;
-        let (mut ops, mut verifier) = (None, false);
+        let (mut ops, mut verifier, mut interfaces) = (None, false, Vec::new());
         while input.parse::<Option<Token![,]>>()?.is_some() && !input.is_empty() {
             let key: Ident = input.parse()?;
             match key.to_string().as_str() {
@@ -37,11 +43,26 @@ impl Parse for Args {
                     ops = Some(list.parse_terminated(Type::parse, Token![,])?);
                 }
                 "verifier" => verifier = true,
-                _ => return Err(Error::new(key.span(), "expected `ops = [..]` or `verifier`")),
+                "interfaces" => {
+                    input.parse::<Token![=]>()?;
+                    let list;
+                    bracketed!(list in input);
+                    while !list.is_empty() {
+                        let iface: Ident = list.parse()?;
+                        let of;
+                        syn::parenthesized!(of in list);
+                        let ops: Punctuated<Ident, Token![,]> = of.parse_terminated(Ident::parse, Token![,])?;
+                        interfaces.push((iface, ops.into_iter().collect()));
+                        if list.parse::<Option<Token![,]>>()?.is_none() {
+                            break;
+                        }
+                    }
+                }
+                _ => return Err(Error::new(key.span(), "expected `ops = [..]`, `interfaces = [..]` or `verifier`")),
             }
         }
         let ops = ops.ok_or_else(|| input.error("expected `ops = [..]`"))?;
-        Ok(Self { namespace, ops, verifier })
+        Ok(Self { namespace, ops, verifier, interfaces })
     }
 }
 
@@ -63,7 +84,7 @@ fn variant_of(t: &Type) -> syn::Result<Ident> {
 }
 
 pub fn expand(args: Args, e: ItemEnum) -> syn::Result<Ts> {
-    let Args { namespace, ops: listed, verifier } = args;
+    let Args { namespace, ops: listed, verifier, interfaces } = args;
     if !e.variants.is_empty() {
         return Err(Error::new_spanned(&e.variants, "`#[dialect(..)]` writes the variants: leave the enum empty"));
     }
@@ -115,6 +136,30 @@ pub fn expand(args: Args, e: ItemEnum) -> syn::Result<Ts> {
             }
         }
     });
+    for (iface, of) in &interfaces {
+        if !crate::interface_list::INTERFACES.contains(&iface.to_string().as_str()) {
+            return Err(Error::new(iface.span(), format!("`{iface}` is not an interface the enum layer dispatches (interface_list.rs)")));
+        }
+        if let Some(v) = of.iter().find(|v| !vars.contains(v)) {
+            return Err(Error::new(v.span(), format!("`{v}` is not an op of this dialect")));
+        }
+    }
+    let iface_impls = crate::interface_list::INTERFACES.iter().map(|i| {
+        let (ops_trait, method, visitor) = crate::interface_list::names(i);
+        let listed: Vec<&Ident> = interfaces.iter().filter(|(n, _)| n == i).flat_map(|(_, of)| of).collect();
+        quote! {
+            impl #ig ::mlirformat::#ops_trait<#lt> for #name #tg #wc {
+                #[inline]
+                #[allow(unreachable_patterns, unused_variables)]
+                fn #method<__V: ::mlirformat::#visitor<#lt>>(&self, v: __V) -> ::core::option::Option<__V::Out> {
+                    match self {
+                        #(Self::#listed(x) => ::core::option::Option::Some(::mlirformat::#visitor::visit(v, &**x)),)*
+                        _ => ::core::option::Option::None,
+                    }
+                }
+            }
+        }
+    });
     let format = ops.iter().map(|(_, t)| quote!(if name == <#t as ::mlircontext::Op>::SPEC.name { return ::core::option::Option::Some(<#t as ::mlirformat::Op<#lt>>::FORMAT); }));
     let parse = ops.iter().map(|(v, t)| quote!(if name == <#t as ::mlircontext::Op>::SPEC.name {
         return ::core::option::Option::Some(<#t as ::mlirformat::Op<#lt>>::parse(p).map(|(op, new)| (Self::#v(::mlirformat::__Box::new(op)), new)));
@@ -139,6 +184,8 @@ pub fn expand(args: Args, e: ItemEnum) -> syn::Result<Ts> {
         #vis enum #name #generics #wc {
             #(#vars(::mlirformat::__Box<#tys>),)*
         }
+
+        #(#iface_impls)*
 
         impl #ig ::mlircontext::Registry for #name #tg #wc {
             #[inline]

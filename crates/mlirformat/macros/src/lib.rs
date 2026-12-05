@@ -12,6 +12,7 @@ use syn::{parse_macro_input, Error, ItemEnum, ItemStruct};
 
 mod cases;
 mod dialect;
+mod interface_list;
 mod layout;
 mod mlir_cases;
 mod op;

@@ -73,7 +73,7 @@ pub use arith_fast_math_interface::ArithFastMathInterface;
 pub use arith_integer_overflow_flags_interface::ArithIntegerOverflowFlagsInterface;
 pub use arith_non_neg_flag_interface::ArithNonNegFlagInterface;
 pub use arith_rounding_mode_interface::ArithRoundingModeInterface;
-pub use branch_op_interface::BranchOpInterface;
+pub use branch_op_interface::{case_successor, group_successor, is_branch_op, selector_of, successor_block_argument, successor_for_operands, successor_operands, BranchOpInterface, BranchOpInterfaceOps, BranchOpInterfaceVisitor};
 pub use call_op_interface::CallOpInterface;
 pub use callable_op_interface::CallableOpInterface;
 pub use cast_op_interface::CastOpInterface;
