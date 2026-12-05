@@ -111,3 +111,9 @@ pub use bufferization_to_memref::ConvertBufferizationToMemref;
 mod to_emitc;
 #[cfg(all(feature = "dialect.emitc", feature = "dialect.arith", feature = "dialect.func", feature = "dialect.memref", feature = "dialect.scf"))]
 pub use to_emitc::ConvertToEmitc;
+#[cfg(all(feature = "dialect.scf", feature = "dialect.cf", feature = "dialect.arith"))]
+mod scf_to_cf;
+#[cfg(all(feature = "dialect.scf", feature = "dialect.cf", feature = "dialect.arith"))]
+pub use scf_to_cf::ConvertScfToCf;
+#[cfg(all(feature = "dialect.scf", feature = "dialect.cf", feature = "dialect.arith"))]
+pub(crate) use scf_to_cf::{ScfCfRegistry, ScfToCfPatterns};

@@ -58,7 +58,7 @@ pub use dialects::SpirvPromoteToReplicatedConstants;
 pub use dialects::GpuDecomposeMemrefs;
 #[cfg(all(feature = "dialect.bufferization", feature = "dialect.tensor"))]
 pub use dialects::EmptyTensorToAllocTensor;
-#[cfg(all(feature = "dialect.async", feature = "dialect.cf", feature = "dialect.func", feature = "dialect.arith"))]
+#[cfg(all(feature = "dialect.async", feature = "dialect.cf", feature = "dialect.func", feature = "dialect.arith", feature = "dialect.scf"))]
 pub use dialects::AsyncToAsyncRuntime;
 #[cfg(all(feature = "dialect.cf", feature = "dialect.scf", feature = "dialect.func", feature = "dialect.arith", feature = "dialect.ub"))]
 pub use dialects::LiftCfToScf;

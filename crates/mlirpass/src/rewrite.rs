@@ -526,7 +526,7 @@ impl<'a, O: Registry, P: Patterns<'a, O>> Selection<'a, O, P> {
     }
 
     /// Tries the patterns for `op` in order until one applies; whether one did
-    fn apply_one(&self, r: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+    pub(crate) fn apply_one(&self, r: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
         for &i in &self.order {
             if P::matches(i, r.ssa.op(op)) && P::apply(i, r, op) {
                 return true;

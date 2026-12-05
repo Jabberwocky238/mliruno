@@ -5,7 +5,7 @@
 //! error block
 //!
 //! The scf ops holding async ops of a coroutine are lowered to cf first, by convert-scf-to-cf's
-//! patterns: until those are ported such an op is an error.
+//! patterns.
 
 use alloc::boxed::Box;
 use alloc::format;
@@ -17,12 +17,14 @@ use mlirformat::{arith, cf, func, r#async as asy, Read};
 use moremath::Executor;
 
 use crate::pass::{Options, Pass};
-use crate::rewrite::Rewriter;
+use crate::conversion::{ScfCfRegistry, ScfToCfPatterns};
+use crate::rewrite::{Rewriter, Selection};
 use crate::symbols::find_symbol;
 
 /// The ops the pass looks at or makes
 pub(crate) trait AsyncRuntimeRegistry<'a>:
     mlirformat::Registry<'a>
+    + ScfCfRegistry<'a>
     + Contains<asy::ExecuteOp<'a>> + Contains<asy::RuntimeCreateOp<'a>> + Contains<asy::CoroIdOp<'a>> + Contains<asy::CoroBeginOp<'a>> + Contains<asy::CoroFreeOp<'a>> + Contains<asy::CoroEndOp<'a>> + Contains<asy::RuntimeSetErrorOp<'a>> + Contains<asy::CoroSaveOp<'a>> + Contains<asy::RuntimeResumeOp<'a>> + Contains<asy::CoroSuspendOp<'a>> + Contains<asy::AwaitOp<'a>> + Contains<asy::AwaitAllOp<'a>> + Contains<asy::YieldOp<'a>> + Contains<asy::CreateGroupOp<'a>> + Contains<asy::AddToGroupOp<'a>> + Contains<asy::RuntimeCreateGroupOp<'a>> + Contains<asy::RuntimeAddToGroupOp<'a>> + Contains<asy::RuntimeAwaitOp<'a>> + Contains<asy::RuntimeIsErrorOp<'a>> + Contains<asy::RuntimeAwaitAndResumeOp<'a>> + Contains<asy::RuntimeStoreOp<'a>> + Contains<asy::RuntimeSetAvailableOp<'a>> + Contains<asy::RuntimeLoadOp<'a>>
     + Contains<cf::Br<'a>> + Contains<cf::CondBr<'a>> + Contains<cf::Assert<'a>> + Contains<func::FuncOp<'a>> + Contains<func::Return<'a>> + Contains<func::Call<'a>> + Contains<arith::Constant<'a>> + Contains<arith::XOrI<'a>>
 {
@@ -30,6 +32,7 @@ pub(crate) trait AsyncRuntimeRegistry<'a>:
 
 impl<'a, O> AsyncRuntimeRegistry<'a> for O where
     O: mlirformat::Registry<'a>
+        + ScfCfRegistry<'a>
         + Contains<asy::ExecuteOp<'a>> + Contains<asy::RuntimeCreateOp<'a>> + Contains<asy::CoroIdOp<'a>> + Contains<asy::CoroBeginOp<'a>> + Contains<asy::CoroFreeOp<'a>> + Contains<asy::CoroEndOp<'a>> + Contains<asy::RuntimeSetErrorOp<'a>> + Contains<asy::CoroSaveOp<'a>> + Contains<asy::RuntimeResumeOp<'a>> + Contains<asy::CoroSuspendOp<'a>> + Contains<asy::AwaitOp<'a>> + Contains<asy::AwaitAllOp<'a>> + Contains<asy::YieldOp<'a>> + Contains<asy::CreateGroupOp<'a>> + Contains<asy::AddToGroupOp<'a>> + Contains<asy::RuntimeCreateGroupOp<'a>> + Contains<asy::RuntimeAddToGroupOp<'a>> + Contains<asy::RuntimeAwaitOp<'a>> + Contains<asy::RuntimeIsErrorOp<'a>> + Contains<asy::RuntimeAwaitAndResumeOp<'a>> + Contains<asy::RuntimeStoreOp<'a>> + Contains<asy::RuntimeSetAvailableOp<'a>> + Contains<asy::RuntimeLoadOp<'a>>
         + Contains<cf::Br<'a>> + Contains<cf::CondBr<'a>> + Contains<cf::Assert<'a>> + Contains<func::FuncOp<'a>> + Contains<func::Return<'a>> + Contains<func::Call<'a>> + Contains<arith::Constant<'a>> + Contains<arith::XOrI<'a>>
 {
@@ -420,8 +423,13 @@ impl<'a, O: AsyncRuntimeRegistry<'a>, X: Executor + Sync> Pass<'a, O, X> for Asy
             coros.push(outline(&mut rw, module, e)?);
         }
         let funcs: Vec<OpId> = coros.iter().map(|c| c.func).collect();
-        if let Some(s) = rw.ssa().preorder(module).find(|o| rw.ssa().name(*o).starts_with("scf.") && holds_async_in_coroutine(rw.ssa(), &funcs, *o)) {
-            return Err(Error(format!("async-to-async-runtime: '{}' holding async ops of a coroutine needs convert-scf-to-cf's patterns, not ported yet", rw.ssa().name(s))));
+        // the scf ops holding a coroutine's async ops lowered to cf, outermost first
+        let patterns: Selection<'a, O, ScfToCfPatterns> = Selection::all();
+        while let Some(s) = rw.ssa().preorder(module).find(|o| rw.ssa().name(*o).starts_with("scf.") && rw.ssa().regions(*o).len() > 0 && holds_async_in_coroutine(rw.ssa(), &funcs, *o)) {
+            rw.set_before(s);
+            if !patterns.apply_one(&mut rw, s) {
+                return Err(Error(format!("failed to legalize operation '{}'", rw.ssa().name(s))));
+            }
         }
         let ops: Vec<OpId> = rw.ssa().preorder(module).collect();
         for o in ops {
