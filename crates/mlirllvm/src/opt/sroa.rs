@@ -452,7 +452,16 @@ fn round(f: &mut Function, layout: &Layout, mut work: Vec<InstId>) -> (bool, Vec
                         let lname = Some(st.name(f, &name));
                         let l = st.insert(f, s.inst, Inst { op: Op::Load { align: part_align, volatile: false, atomic: None }, ty: ty.clone(), args: vec![Value::Inst(part)], name: lname });
                         if s.begin >= p.begin && s.end <= p.end {
-                            let v = convert(f, &mut st, s.inst, Value::Inst(l), &s.ty);
+                            let v = if widen && s.ty.is_int() && s.ty != *ty {
+                                // LLVM's `rewriteIntegerLoad`: the integer the partition is,
+                                // the load's bytes taken out
+                                let int = Type::Int(bits(layout, ty) as u32);
+                                let v = convert(f, &mut st, s.inst, Value::Inst(l), &int);
+                                let off = int_offset(layout, ty, &s.ty, s.begin - p.begin);
+                                extract_integer(f, &mut st, s.inst, v, &s.ty, off, &format!("{prefix}extract"))
+                            } else {
+                                convert(f, &mut st, s.inst, Value::Inst(l), &s.ty)
+                            };
                             st.replace(f, s.inst, &v);
                             split.push(s.inst);
                         } else {
@@ -476,6 +485,14 @@ fn round(f: &mut Function, layout: &Layout, mut work: Vec<InstId>) -> (bool, Vec
                         if s.begin < p.begin || s.end > p.end {
                             let narrow = Type::Int(((p.end - p.begin) * 8) as u32);
                             v = extract_integer(f, &mut st, s.inst, v, &narrow, p.begin - s.begin, &format!("{prefix}extract"));
+                        } else if widen && s.ty.is_int() && bits(layout, &s.ty) != bits(layout, ty) {
+                            // LLVM's `rewriteIntegerStore`: put into the integer the partition is
+                            let int = Type::Int(bits(layout, ty) as u32);
+                            let name = st.name(f, &format!("{prefix}oldload"));
+                            let old = st.insert(f, s.inst, Inst { op: Op::Load { align: part_align, volatile: false, atomic: None }, ty: ty.clone(), args: vec![Value::Inst(part)], name: Some(name) });
+                            let old = convert(f, &mut st, s.inst, Value::Inst(old), &int);
+                            let off = int_offset(layout, ty, &s.ty, s.begin - p.begin);
+                            v = put_integer(f, &mut st, s.inst, old, v, off, &format!("{prefix}insert"));
                         }
                         let v = convert(f, &mut st, s.inst, v, ty);
                         st.insert(f, s.inst, Inst { op: Op::Store { align: part_align, volatile: false, atomic: None }, ty: Type::Void, args: vec![v, Value::Inst(part)], name: None });
@@ -688,6 +705,33 @@ fn extract_integer(f: &mut Function, st: &mut State, at: InstId, v: Value, ty: &
     }
     if *ty != wide {
         v = cast(f, st, at, CastOp::Trunc, v, ty, &format!("{name}.trunc"));
+    }
+    v
+}
+
+/// The byte of the integer a partition of type `part` is where a `ty` `off` bytes into it
+/// starts, counted from the low end (LLVM's big-endian `ShAmt`).
+fn int_offset(layout: &Layout, part: &Type, ty: &Type, off: u64) -> u64 {
+    if layout.big_endian() { bits(layout, part) / 8 - bits(layout, ty) / 8 - off } else { off }
+}
+
+/// LLVM's `insertInteger`: `v` put at byte `off` of the integer `old`, before `at`.
+fn put_integer(f: &mut Function, st: &mut State, at: InstId, old: Value, v: Value, off: u64, name: &str) -> Value {
+    let wide = f.value_type(&old);
+    let (Type::Int(w), Type::Int(n)) = (wide.clone(), f.value_type(&v)) else { unreachable!() };
+    let mut v = v;
+    if n != w {
+        v = cast(f, st, at, CastOp::ZExt, v, &wide, &format!("{name}.ext"));
+    }
+    let sh = off * 8;
+    if sh > 0 {
+        v = binary(f, st, at, BinOp::Shl, &wide, [v, Value::Const(Constant::int(w, u128::from(sh)))], &format!("{name}.shift"));
+    }
+    if sh > 0 || n < w {
+        let low = if n >= 128 { u128::MAX } else { (1u128 << n) - 1 };
+        let mask = crate::ir::truncate(!(low << sh), w);
+        let old = binary(f, st, at, BinOp::And, &wide, [old, Value::Const(Constant::int(w, mask))], &format!("{name}.mask"));
+        v = binary(f, st, at, BinOp::Or, &wide, [old, v], &format!("{name}.insert"));
     }
     v
 }
@@ -1383,13 +1427,17 @@ fn plan(f: &Function, layout: &Layout, st: &State, promotable: &[InstId], a: Ins
         if promote && !accesses && (!bytes.is_empty() || copies) && !layout.legal_int(bits(layout, &ty)) {
             return Plan::Leave;
         }
+        let mut widen = None;
         for s in p.slices() {
             let s = &slices[s];
             if !matches!(s.kind, Kind::Load | Kind::Store) {
                 continue;
             }
             let ok = if s.begin >= p.begin && s.end <= p.end {
-                (s.begin == p.begin && s.end == p.end && convertible(layout, &s.ty, &ty)) || vector_element(layout, &ty, s, &p).is_some()
+                (s.begin == p.begin && s.end == p.end && convertible(layout, &s.ty, &ty))
+                    || vector_element(layout, &ty, s, &p).is_some()
+                    // an integer in an integer-widened partition
+                    || (s.ty.is_int() && *widen.get_or_insert_with(|| int_widening(layout, &slices, &p, &ty)))
             } else {
                 s.splittable && s.begin <= p.begin && s.end >= p.end && convertible(layout, &Type::Int((len * 8) as u32), &ty)
             };
@@ -1450,6 +1498,12 @@ mod tests {
     #[test]
     fn unpromoted() {
         check("sroa", include_str!("../../tests/opt/sroa/unpromoted.ll"), include_str!("../../tests/opt/sroa/unpromoted.expected.ll"));
+    }
+
+    #[test]
+    fn integer_widening() {
+        check("sroa", include_str!("../../tests/opt/sroa/intwiden.ll"), include_str!("../../tests/opt/sroa/intwiden.expected.ll"));
+        check("sroa", include_str!("../../tests/opt/sroa/intwidenbe.ll"), include_str!("../../tests/opt/sroa/intwidenbe.expected.ll"));
     }
 
     #[test]
