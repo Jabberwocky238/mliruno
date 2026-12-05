@@ -1611,6 +1611,14 @@ impl<'f> Combiner<'f> {
             }
             BinOp::Or | BinOp::Xor => self.bin_into_phi(i).unwrap_or(Act::Nothing),
             BinOp::Mul if w == 1 => Act::New(Box::new(Inst { op: Op::Bin(BinOp::And, Flags::default()), ty, args: vec![x, y], name: None })),
+            // mul X, (1 << C) -> shl X, C, of each element
+            BinOp::Mul if let Some(k) = self.log2_elems(&y, &ty) => {
+                let mut nf = Flags::default();
+                nf.int.nuw = flags.int.nuw;
+                // (nsw of a splat only)
+                nf.int.nsw = flags.int.nsw && splat_of(&k).is_some_and(|(_, s)| s != u128::from(w - 1));
+                Act::New(Box::new(Inst { op: Op::Bin(BinOp::Shl, nf), ty, args: vec![x, k], name: None }))
+            }
             BinOp::Shl | BinOp::LShr | BinOp::AShr => self.shift_of_cmp(i, op, w).unwrap_or_else(|| self.shift_flags(i, op, flags, &x, &y, w)),
             _ => Act::Nothing,
         }
@@ -2141,6 +2149,20 @@ impl<'f> Combiner<'f> {
             _ => false,
         };
         ok.then(|| self.replace(i, src))
+    }
+
+    /// LLVM's `getLogBase2` of a vector constant: of each element a power of two, its log.
+    fn log2_elems(&self, c: &Value, ty: &Type) -> Option<Value> {
+        let k = c.as_const()?;
+        let Type::Vector { elem, .. } = ty else { return None };
+        let w = elem.int_bits()?;
+        let log = |e: &Constant| int_of(&Value::Const(e.clone())).filter(|(_, v)| v.is_power_of_two()).map(|(_, v)| Constant::int(w, u128::from(v.trailing_zeros())));
+        let kind = match &k.kind {
+            crate::ir::ConstKind::Splat(e) => crate::ir::ConstKind::Splat(Box::new(log(e)?)),
+            crate::ir::ConstKind::Aggregate(es) => crate::ir::ConstKind::Aggregate(es.iter().map(log).collect::<Option<Vec<_>>>()?),
+            _ => return None,
+        };
+        Some(Value::Const(Constant { ty: ty.clone(), kind }.canonical()))
     }
 
     /// `commonIDivTransforms`: `(X / C1) / C2` as `X / (C1*C2)` when the product does not
@@ -3048,6 +3070,11 @@ mod tests {
             include_str!("../../tests/opt/instcombine/implied.ll"),
             include_str!("../../tests/opt/instcombine/implied.expected.ll"),
         );
+    }
+
+    #[test]
+    fn vector_math() {
+        check("instcombine", include_str!("../../tests/opt/instcombine/vecmath.ll"), include_str!("../../tests/opt/instcombine/vecmath.expected.ll"));
     }
 
     #[test]

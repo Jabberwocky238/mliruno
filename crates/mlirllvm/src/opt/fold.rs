@@ -457,6 +457,17 @@ pub fn fneg(v: &Constant) -> Option<Constant> {
 /// A call of the intrinsic `name` (`llvm.ctpop.i32`, `llvm.sin.f64`, ...) on constants (LLVM's
 /// `ConstantFoldCall`): the integer ones, the exact float ones, and with `std` the libm ones.
 pub fn call(name: &str, args: &[Constant], ty: &Type) -> Option<Constant> {
+    // of a fixed vector, lane by lane (ConstantFoldFixedVectorCall): a vector argument's
+    // element, a scalar one as it is
+    if let Type::Vector { len, scalable: false, elem } = ty {
+        let lanes: Vec<Vec<Constant>> = args.iter().map(|a| if matches!(a.ty, Type::Vector { .. }) { elements(a) } else { Some(alloc::vec![a.clone(); *len as usize]) }).collect::<Option<_>>()?;
+        let mut out = Vec::with_capacity(*len as usize);
+        for k in 0..*len as usize {
+            let lane: Vec<Constant> = lanes.iter().map(|l| l.get(k).cloned()).collect::<Option<_>>()?;
+            out.push(call(name, &lane, elem)?);
+        }
+        return Some(vector(ty.clone(), out));
+    }
     let base = name.strip_prefix("llvm.")?.rsplit_once('.')?.0;
     if let Some(c) = int_call(base, args, ty) {
         return Some(c);
