@@ -499,7 +499,9 @@ fn non_zero(f: &Function, v: &Value, depth: u32) -> bool {
     let inst = f.inst(*i);
     match &inst.op {
         Op::Phi { .. } => {
-            let d = depth.max(MAX_LOOKUP - 1);
+            // the depth past this phi's (`Depth++` before the operator's case), so that phis of
+            // each other end
+            let d = (depth + 1).max(MAX_LOOKUP - 1);
             inst.args.iter().all(|a| *a == *v || non_zero(f, a, d))
         }
         Op::Bin(BinOp::Add, flags) if flags.int.nuw => {
@@ -510,5 +512,19 @@ fn non_zero(f: &Function, v: &Value, depth: u32) -> bool {
         }
         Op::Cast(CastOp::ZExt | CastOp::SExt, _) => non_zero(f, &inst.args[0], depth + 1),
         _ => matches!(f.value_type(v), Type::Int(_)) && super::known::known(f, v, depth).min() != 0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::non_zero;
+    use crate::ir::{InstId, Value, parse};
+
+    /// Phis of each other (in a block no one reaches) end at the depth limit: not known non-zero.
+    #[test]
+    fn phis_of_each_other_end() {
+        let src = "define void @f(i1 %c) {\nentry:\n  br label %b\n\na:\n  %0 = phi i1 [ true, %u ], [ %1, %b ]\n  br label %b\n\nb:\n  %1 = phi i1 [ %0, %a ], [ false, %entry ]\n  br i1 %c, label %a, label %e\n\nu:\n  br label %a\n\ne:\n  ret void\n}\n";
+        let m = parse(src).unwrap();
+        assert!(!non_zero(&m.functions[0], &Value::Inst(InstId(0)), 0));
     }
 }

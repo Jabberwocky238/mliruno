@@ -87,6 +87,9 @@ struct Img {
 impl ModuleData {
     /// The data of `m`, laid out as `layout` says.
     pub fn of(m: &Module, layout: &Layout) -> Result<ModuleData, Error> {
+        if let Some((a, ifunc)) = m.aliases.first() {
+            return Err(Error(format!("@{}: {} is not compiled", a.name, if *ifunc { "an ifunc" } else { "an alias" })));
+        }
         let mut out = ModuleData::default();
         let mut ctors: Vec<(u128, String)> = Vec::new();
         let mut dtors: Vec<(u128, String)> = Vec::new();

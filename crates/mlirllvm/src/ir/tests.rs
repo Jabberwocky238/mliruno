@@ -152,3 +152,14 @@ fn gep_of_a_scalable_index() {
     let src = "define <vscale x 2 x ptr> @f(ptr %p, <vscale x 2 x i64> %i) {\n  %g = getelementptr i8, ptr %p, <vscale x 2 x i64> %i\n  ret <vscale x 2 x ptr> %g\n}\n";
     assert_eq!(roundtrip(src), src);
 }
+
+#[test]
+fn aliases_and_function_attributes() {
+    // as `opt -S` writes them: aliases after the globals, then the ifuncs; the attributes written on
+    // a function in its group, the memory words of old as `memory(...)`; no `uselistorder`
+    let src = "@g = global i32 0\n@a = alias i32, ptr @g\n@h = internal alias i32, ptr @g\n@i = ifunc void (), ptr @r\n\ndefine ptr @r() {\n  ret ptr @f\n}\n\ndeclare void @use(i16 %x) readonly\n\ndeclare void @m(ptr) argmemonly readonly nounwind\n\ndefine i32 @f(i32 %x) nounwind #0 {\n  %y = add i32 %x, 1\n  ret i32 %x\n\n  uselistorder i32 %x, { 1, 0 }\n}\n\nattributes #0 = { willreturn }\n";
+    // in memory the attributes written on a function stay in its `suffix` too, so only the texts
+    let text = parse(src).unwrap().to_string();
+    assert_eq!(text, "@g = global i32 0\n\n@a = alias i32, ptr @g\n@h = internal alias i32, ptr @g\n\n@i = ifunc void (), ptr @r\n\ndefine ptr @r() {\n  ret ptr @f\n}\n\ndeclare void @use(i16) #0\n\ndeclare void @m(ptr) #1\n\ndefine i32 @f(i32 %x) #2 {\n  %y = add i32 %x, 1\n  ret i32 %x\n}\n\nattributes #0 = { memory(read) }\nattributes #1 = { nounwind memory(argmem: read) }\nattributes #2 = { nounwind willreturn }\n");
+    assert_eq!(parse(&text).unwrap().to_string(), text);
+}

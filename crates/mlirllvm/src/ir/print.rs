@@ -88,6 +88,26 @@ impl fmt::Display for Module {
         if !self.globals.is_empty() {
             writeln!(f)?;
         }
+        // the aliases, then the ifuncs
+        for want in [false, true] {
+            let mut any = false;
+            for (a, _) in self.aliases.iter().filter(|(_, ifunc)| *ifunc == want) {
+                a.write_head(f)?;
+                write!(f, " {} {}, ", if want { "ifunc" } else { "alias" }, a.ty)?;
+                if let Some(c) = &a.init {
+                    write!(f, "{} ", c.ty)?;
+                    write_const_in(f, c, &packed)?;
+                }
+                for w in &a.suffix {
+                    write!(f, ", {w}")?;
+                }
+                writeln!(f)?;
+                any = true;
+            }
+            if any {
+                writeln!(f)?;
+            }
+        }
         for (i, func) in self.functions.iter().enumerate() {
             if i > 0 {
                 writeln!(f)?;
@@ -256,20 +276,7 @@ impl fmt::Display for Global {
 impl Global {
     /// The global, `packed` the module's packed named struct types.
     fn write(&self, f: &mut fmt::Formatter<'_>, packed: &BTreeSet<String>) -> fmt::Result {
-        write!(f, "@{} =", quote_name(&self.name))?;
-        if let Some(l) = &self.linkage {
-            write!(f, " {l}")?;
-        }
-        let (before, after): (Vec<&String>, Vec<&String>) = self.prefix.iter().partition(|w| !matches!(w.as_str(), "unnamed_addr" | "local_unnamed_addr") && !w.starts_with("addrspace") && *w != "externally_initialized");
-        for w in before {
-            write!(f, " {w}")?;
-        }
-        if let Some(t) = &self.thread_local {
-            write!(f, " thread_local{t}")?;
-        }
-        for w in after {
-            write!(f, " {w}")?;
-        }
+        self.write_head(f)?;
         write!(f, " {} {}", if self.constant { "constant" } else { "global" }, self.ty)?;
         if let Some(c) = &self.init {
             f.write_str(" ")?;
@@ -286,6 +293,26 @@ impl Global {
         }
         for g in &self.groups {
             write!(f, " #{g}")?;
+        }
+        Ok(())
+    }
+
+    /// `@name =` and what is before `global` / `alias`: linkage, visibility, `thread_local`,
+    /// `unnamed_addr`, `addrspace`.
+    fn write_head(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "@{} =", quote_name(&self.name))?;
+        if let Some(l) = &self.linkage {
+            write!(f, " {l}")?;
+        }
+        let (before, after): (Vec<&String>, Vec<&String>) = self.prefix.iter().partition(|w| !matches!(w.as_str(), "unnamed_addr" | "local_unnamed_addr") && !w.starts_with("addrspace") && *w != "externally_initialized");
+        for w in before {
+            write!(f, " {w}")?;
+        }
+        if let Some(t) = &self.thread_local {
+            write!(f, " thread_local{t}")?;
+        }
+        for w in after {
+            write!(f, " {w}")?;
         }
         Ok(())
     }
@@ -823,7 +850,8 @@ impl Function {
         for g in &self.groups {
             write!(f, " #{g}")?;
         }
-        for s in &self.suffix[lead..] {
+        // the attributes in the group, when there is one ([`Module::renumber_groups`])
+        for s in self.suffix[lead..].iter().filter(|s| self.groups.is_empty() || !super::module::is_fn_attr(s)) {
             write!(f, " {s}")?;
         }
         if let Some(p) = &self.personality {

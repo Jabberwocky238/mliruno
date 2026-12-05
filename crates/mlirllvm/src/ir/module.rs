@@ -52,9 +52,52 @@ pub struct Module {
     pub attr_groups: BTreeMap<String, Vec<String>>,
     /// `$name = comdat kind`: each comdat's name and selection kind (`any`), as read.
     pub(super) comdats: Vec<(String, String)>,
+    /// `@a = alias T, ptr @g` (`ifunc` when the flag is set), in their order: the type in `ty`,
+    /// what it is of in `init`. Kept as read; they are not compiled.
+    pub(crate) aliases: Vec<(Global, bool)>,
     /// The last number a global's name was made unique with (the module's
     /// `ValueSymbolTable::LastUnique`): it only grows ([`Module::unique_global_name`]).
     pub(crate) last_unique: u32,
+}
+
+/// Whether `w`, written after a function's parameters, is one of its attributes: not
+/// `unnamed_addr`, `addrspace`, `comdat`, `section`, `gc`, `partition`, `align`, `prefix`,
+/// `prologue`.
+pub(super) fn is_fn_attr(w: &str) -> bool {
+    !matches!(w, "unnamed_addr" | "local_unnamed_addr" | "comdat")
+        && !["addrspace(", "comdat(", "section ", "gc ", "partition ", "align ", "prefix ", "prologue "].iter().any(|p| w.starts_with(p))
+}
+
+/// The attributes of set `attrs` and `words` written on a function, as LLVM reads them: the
+/// memory words of old (`readonly`, `argmemonly`) a `memory(...)`, met with the set's; each kind
+/// once, where LLVM writes it.
+fn with_fn_attrs(mut attrs: Vec<String>, words: &[&String]) -> Vec<String> {
+    for &w in words {
+        let w = match w.as_str() {
+            "readnone" => String::from("memory(none)"),
+            "readonly" => String::from("memory(read)"),
+            "writeonly" => String::from("memory(write)"),
+            "argmemonly" => String::from("memory(argmem: readwrite)"),
+            "inaccessiblememonly" => String::from("memory(inaccessiblemem: readwrite)"),
+            "inaccessiblemem_or_argmemonly" => String::from("memory(argmem: readwrite, inaccessiblemem: readwrite)"),
+            _ => w.clone(),
+        };
+        let a = super::Attr::Other(w.clone());
+        match attrs.iter().position(|x| super::Attr::Other(x.clone()).keyword() == a.keyword()) {
+            Some(at) if a.keyword() == "memory" => {
+                if let Some(m) = super::memory_meet(&attrs[at], &w) {
+                    attrs[at] = m;
+                }
+            }
+            Some(_) => {}
+            None => {
+                let r = a.rank();
+                let at = attrs.iter().position(|x| super::Attr::Other(x.clone()).rank() > r).unwrap_or(attrs.len());
+                attrs.insert(at, w);
+            }
+        }
+    }
+    attrs
 }
 
 /// Whether `attr`, as written, is the attribute `keyword` (`memory` of `memory(none)`).
@@ -139,20 +182,22 @@ impl Module {
             };
             alloc::format!("{n}")
         };
-        // the attributes of groups `gs`, `None` if one is not defined
-        let content = |gs: &[String]| -> Option<Vec<String>> {
-            let mut out = Vec::new();
-            for g in gs {
-                out.extend(old.get(g)?.iter().cloned());
+        // the attributes of groups `gs`, one not defined none (as LLVM reads it)
+        let content = |gs: &[String]| -> Vec<String> { gs.iter().filter_map(|g| old.get(g)).flatten().cloned().collect() };
+        for gs in self.globals.iter_mut().map(|g| &mut g.groups) {
+            if !gs.is_empty() {
+                let c = content(gs);
+                *gs = if c.is_empty() { Vec::new() } else { alloc::vec![number(c)] };
             }
-            Some(out)
-        };
-        for gs in self.globals.iter_mut().map(|g| &mut g.groups).chain(self.functions.iter_mut().map(|f| &mut f.groups)) {
-            if !gs.is_empty()
-                && let Some(c) = content(gs)
-            {
-                *gs = alloc::vec![number(c)];
+        }
+        // a function's attributes written on it are of its set too
+        for f in &mut self.functions {
+            let words: Vec<&String> = f.suffix.iter().filter(|w| is_fn_attr(w)).collect();
+            if f.groups.is_empty() && words.is_empty() {
+                continue;
             }
+            let c = with_fn_attrs(content(&f.groups), &words);
+            f.groups = if c.is_empty() { Vec::new() } else { alloc::vec![number(c)] };
         }
         for f in &mut self.functions {
             let ids: Vec<InstId> = f.layout.iter().flat_map(|&b| f.block(b).insts.clone()).collect();
@@ -163,16 +208,14 @@ impl Module {
                 if c.attrs.groups.is_empty() && c.attrs.func.is_empty() {
                     continue;
                 }
-                let Some(mut set) = content(&c.attrs.groups) else {
-                    continue;
-                };
+                let mut set = content(&c.attrs.groups);
                 // the attributes written on the call are of its set too
                 for w in core::mem::take(&mut c.attrs.func) {
                     let r = super::Attr::Other(w.clone()).rank();
                     let at = set.iter().position(|x| super::Attr::Other(x.clone()).rank() > r).unwrap_or(set.len());
                     set.insert(at, w);
                 }
-                c.attrs.groups = alloc::vec![number(set)];
+                c.attrs.groups = if set.is_empty() { Vec::new() } else { alloc::vec![number(set)] };
             }
         }
         self.attr_groups = sets.into_iter().enumerate().map(|(n, a)| (alloc::format!("{n}"), a)).collect();
@@ -204,7 +247,7 @@ impl Module {
         for (p, q) in g.params.iter_mut().zip(&f.params) {
             add(&mut p.attrs, &q.attrs);
         }
-        if f.suffix.is_empty() || !g.suffix.is_empty() {
+        if f.suffix.is_empty() {
             return;
         }
         let mut attrs: Vec<String> = g.groups.iter().filter_map(|n| self.attr_groups.get(n)).flatten().cloned().collect();

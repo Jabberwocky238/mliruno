@@ -239,6 +239,7 @@ const OVERLOADED: &[(&str, &str)] = &[
     ("llvm.experimental.constrained.sqrt", "R"),
     ("llvm.experimental.constrained.uitofp", "R0"),
     ("llvm.experimental.get.vector.length", "0"),
+    ("llvm.experimental.memset.pattern", "012"),
     ("llvm.fabs", "R"),
     ("llvm.floor", "R"),
     ("llvm.fma", "R"),

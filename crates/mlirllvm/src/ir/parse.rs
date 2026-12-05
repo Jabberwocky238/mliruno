@@ -302,8 +302,11 @@ impl Parser {
                 Tok::Global(name) if *self.peek2() == Tok::Punct('=') => {
                     self.next();
                     self.next();
-                    let g = self.global(name)?;
-                    m.globals.push(g);
+                    let (g, alias) = self.global(name)?;
+                    match alias {
+                        Some(ifunc) => m.aliases.push((g, ifunc)),
+                        None => m.globals.push(g),
+                    }
                 }
                 Tok::Comdat(name) if *self.peek2() == Tok::Punct('=') => {
                     self.next();
@@ -343,7 +346,8 @@ impl Parser {
         }
     }
 
-    fn global(&mut self, name: String) -> Result<Global, Error> {
+    /// A global variable, or an alias (`Some(false)`) or an ifunc (`Some(true)`).
+    fn global(&mut self, name: String) -> Result<(Global, Option<bool>), Error> {
         let mut g = Global { name, ..Global::default() };
         loop {
             match self.peek().clone() {
@@ -364,7 +368,19 @@ impl Parser {
                     let grp = self.group();
                     g.prefix.push(format!("addrspace{grp}"));
                 }
-                Tok::Word(w) if w == "alias" || w == "ifunc" => return err(format!("@{}: aliases and ifuncs are not read", g.name)),
+                Tok::Word(w) if w == "alias" || w == "ifunc" => {
+                    self.next();
+                    g.ty = self.ty()?;
+                    self.expect(',')?;
+                    let t = self.ty()?;
+                    g.init = Some(self.constant(&t)?);
+                    while self.eat(',') {
+                        let w = tok_text(&self.next());
+                        let grp = if self.is_punct('(') { self.group() } else { String::new() };
+                        g.suffix.push(attr_text(&w, &grp));
+                    }
+                    return Ok((g, Some(w == "ifunc")));
+                }
                 Tok::Word(w) if w == "global" || w == "constant" => {
                     self.next();
                     g.constant = w == "constant";
@@ -414,7 +430,7 @@ impl Parser {
             self.next();
             g.groups.push(n);
         }
-        Ok(g)
+        Ok((g, None))
     }
 
     /// A metadata reference or node after `!name` (`!0`, `!{...}`, `!"..."`, `!DILocation(...)`).
@@ -629,6 +645,13 @@ impl Parser {
                     sc.pending.remove(&b);
                     f.layout.push(b);
                     cur = Some(b);
+                }
+                // `uselistorder`: what `opt -S` does not write
+                Tok::Word(w) if w == "uselistorder" => {
+                    let line = self.lines.get(self.at).copied();
+                    while self.lines.get(self.at).copied() == line && !matches!(self.peek(), Tok::Eof) {
+                        self.next();
+                    }
                 }
                 // a debug record: `#dbg_value(...)`
                 Tok::AttrGroup(g) if g.is_empty() && matches!(self.peek2(), Tok::Word(w) if w.starts_with("dbg_")) => {

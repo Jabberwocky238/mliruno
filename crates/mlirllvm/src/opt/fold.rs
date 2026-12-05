@@ -756,6 +756,10 @@ fn libm_call(_: &str, _: &[Constant], _: &Type) -> Option<Constant> {
 pub(super) fn load(module: &Module, layout: &Layout, p: &Constant, ty: &Type) -> Option<Constant> {
     let (g, off) = constant_global(module, layout, p)?;
     let init = g.init.as_ref()?;
+    // the element there of the type read (`getConstantAtOffset`, `ConstantFoldLoadThroughBitcast`)
+    if let Some(c) = constant_at(init, layout, off, ty) {
+        return Some(c);
+    }
     let ty = ty.clone();
     let n = layout.store_size(&ty).ok()?;
     let bytes = constant_bytes(init, layout, off, n)?;
@@ -769,6 +773,25 @@ pub(super) fn load(module: &Module, layout: &Layout, p: &Constant, ty: &Type) ->
         Type::Ptr(a) if v == 0 => Some(Constant::null(a)),
         _ => None,
     }
+}
+
+/// The part of constant `c` at byte `off` that is of type `ty`: an element starting there, or at
+/// 0 its first element, and so on down (LLVM's `getConstantAtOffset` and
+/// `ConstantFoldLoadThroughBitcast` of the same type).
+fn constant_at(c: &Constant, layout: &Layout, off: u64, ty: &Type) -> Option<Constant> {
+    let ConstKind::Aggregate(elems) = &c.kind else {
+        return (off == 0 && c.ty == *ty).then(|| c.clone());
+    };
+    if off == 0 && c.ty == *ty {
+        return Some(c.clone());
+    }
+    for (k, e) in elems.iter().enumerate().rev() {
+        let start = u64::try_from(layout.offset(&c.ty, &[0, k as i64]).ok()?.0).ok()?;
+        if start <= off {
+            return (off - start < layout.size(&e.ty).ok()?).then(|| constant_at(e, layout, off - start, ty)).flatten();
+        }
+    }
+    None
 }
 
 /// The constant global `p` points into, its initializer the one at run time, and the offset
