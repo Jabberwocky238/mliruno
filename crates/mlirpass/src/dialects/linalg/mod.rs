@@ -1,13 +1,31 @@
-//! mlirpass's side of MLIR 23.1.5's `linalg` dialect: which of its ops fold, the canonicalization
-//! patterns of its ops, how it makes constants. None is ported yet (the old code waits in
-//! `src/legacy/`).
+//! mlirpass's side of MLIR 23.1.5's `linalg` dialect: the folds of its ops and its canonicalization
+//! patterns (one file per op, sharing `_canonicalize.rs`; the named ops' folds in `_structured.rs`);
+//! its constants are arith's. Not yet, waiting on mlirformat: the indexing maps of the named ops
+//! (OpDSL) and DestinationStyleOpInterface, so the patterns over any structured op work on those
+//! whose maps and inits are known here.
 
-use mlircontext::Registry;
+use mlirformat::linalg;
 
-use crate::rewrite::{DialectRewrites, NoConstants};
+use crate::dialects::arith::ArithConstants;
+use crate::rewrite::{BothPatterns, Canonicalize, DialectRewrites};
 
-impl<'a, O: Registry> DialectRewrites<'a, O> for mlirformat::linalg::LinalgDialect<'a> {
-    type Folds = ();
-    type Canonicalizations = ();
-    type Constants = NoConstants;
+mod _canonicalize;
+mod _structured;
+mod broadcast;
+mod copy;
+mod fill;
+mod generic;
+mod index;
+mod pack;
+mod softmax;
+mod transpose;
+mod unpack;
+
+use _canonicalize::{EraseDeadLinalgOp, FoldConcatsOfFill, FoldFillWithCollapse, FoldFillWithExpand, FoldFillWithPad, FoldFillWithTensorExtract, FoldInsertPadIntoFill, FoldTensorCastConsumerOp, InferStaticShapeOfOperands, LinalgRegistry};
+use _structured::LinalgFolds;
+
+impl<'a, O: LinalgRegistry<'a>> DialectRewrites<'a, O> for mlirformat::linalg::LinalgDialect<'a> {
+    type Folds = LinalgFolds<'a>;
+    type Canonicalizations = BothPatterns<<linalg::Broadcast<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<linalg::Copy<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<linalg::Generic<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<linalg::PackOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<linalg::Transpose<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<linalg::UnPackOp<'a> as Canonicalize<'a, O>>::Patterns, (EraseDeadLinalgOp, (FoldTensorCastConsumerOp, (InferStaticShapeOfOperands, (FoldConcatsOfFill, (FoldFillWithTensorExtract, (FoldFillWithPad, (FoldFillWithCollapse, (FoldFillWithExpand, (FoldInsertPadIntoFill, ())))))))))>>>>>>;
+    type Constants = ArithConstants;
 }
