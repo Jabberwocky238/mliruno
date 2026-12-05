@@ -1,18 +1,21 @@
-use crate::{ops, patterns};
-use mlirformat::arith::CmpFPredicate as P;
-use mlirformat::{Attribute, FloatKind, Type};
-use mlirformat::complex;
-use mlirformat::arith;
+//! `convert-complex-to-standard` (upstream `ComplexToStandard.cpp`): complex ops as arith / math
+//! on their real and imaginary parts (`complex.re`, `complex.im`, `complex.create` stay)
+//!
+//! The scalar ops are built through a [`Flavor`] (arith and math here; complex-to-llvm builds
+//! llvm's in mlirllvm), a trait of associated functions: no function pointer.
 
-use crate::FromOp;
-use crate::{ConversionRewriter, Fmf, OpId, ValueId};
-use mlirformat::{ApFloat, Const, Scalar};
-use mlirformat::llvm;
+use core::marker::PhantomData;
 
-/// A boxed op struct
-pub type BoxedOp<'a> = alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a>;
+use alloc::vec::Vec;
+use mlircontext::{ApFloat, Attribute, Const, Contains, FloatKind, OpId, Scalar, Type, ValueId, SSA};
+use mlirformat::{arith, complex, math};
+use moremath::Executor;
 
-/// The float arithmetic [`Cx`] builds
+use crate::dialects::Fmf;
+use crate::pass::{Options, Pass};
+use crate::rewrite::{apply_partial_conversion, IsOp, Pattern, Rewriter, Selection};
+
+/// The float arithmetic a [`Flavor`] builds
 #[derive(Clone, Copy)]
 pub enum FloatOp {
     Add,
@@ -37,7 +40,7 @@ pub enum FloatOp {
     Rsqrt,
 }
 
-/// The bitwise ops [`Cx`] builds on `i1`s
+/// The bitwise ops a [`Flavor`] builds on `i1`s
 #[derive(Clone, Copy)]
 pub enum BitOp {
     And,
@@ -45,101 +48,125 @@ pub enum BitOp {
     Xor,
 }
 
-/// What [`Cx`] builds its scalar arithmetic as: arith / math ([`ComplexFlavor::ARITH`]), or another dialect's ops
-/// (complex-to-llvm builds llvm's, in mlirllvm).
+/// `arith.cmpf`'s predicates, by their numbers
 #[derive(Clone, Copy)]
-pub struct ComplexFlavor {
-    /// A float op of the operands, as a value of the type
-    pub float: for<'a> fn(FloatOp, &[ValueId], Fmf, Type<'a>) -> BoxedOp<'a>,
-    /// A constant of the value and type
-    pub constant: for<'a> fn(Attribute<'a>, Type<'a>) -> BoxedOp<'a>,
-    /// A float comparison of two operands of the type
-    pub cmp: for<'a> fn(P, ValueId, ValueId, Fmf, Type<'a>) -> BoxedOp<'a>,
-    /// A bitwise op of two `i1`s
-    pub bit: for<'a> fn(BitOp, ValueId, ValueId, Type<'a>) -> BoxedOp<'a>,
-    /// A select by an `i1` between two values of the type
-    pub select: for<'a> fn(ValueId, ValueId, ValueId, Type<'a>) -> BoxedOp<'a>,
+#[allow(non_camel_case_types)]
+pub enum P {
+    oeq = 1,
+    ogt = 2,
+    oge = 3,
+    olt = 4,
+    ole = 5,
+    one = 6,
+    ord = 7,
+    une = 13,
+    uno = 14,
 }
 
-impl ComplexFlavor {
-    pub const ARITH: ComplexFlavor = ComplexFlavor { float: arith_float, constant: arith_constant, cmp: arith_cmp, bit: arith_bit, select: arith_select };
+/// How the lowering builds its scalar ops, at the rewriter's insertion point
+pub trait Flavor<'a, O> {
+    fn float(rw: &mut Rewriter<'_, 'a, O>, k: FloatOp, ops: &[ValueId], fmf: Fmf, ty: Type<'a>) -> ValueId;
+    fn constant(rw: &mut Rewriter<'_, 'a, O>, value: Attribute<'a>, ty: Type<'a>) -> ValueId;
+    fn cmp(rw: &mut Rewriter<'_, 'a, O>, p: P, a: ValueId, b: ValueId, fmf: Fmf, ty: Type<'a>) -> ValueId;
+    fn bit(rw: &mut Rewriter<'_, 'a, O>, k: BitOp, a: ValueId, b: ValueId, ty: Type<'a>) -> ValueId;
+    fn select(rw: &mut Rewriter<'_, 'a, O>, c: ValueId, a: ValueId, b: ValueId, ty: Type<'a>) -> ValueId;
 }
 
-fn arith_float<'a>(k: FloatOp, a: &[ValueId], fmf: Fmf, ty: Type<'a>) -> BoxedOp<'a> {
-    use alloc::boxed::Box;
-    use mlirformat::math;
-    let f = Some(fmf.attr());
-    match k {
-        FloatOp::Add => Box::new(arith::AddF { lhs: a[0], rhs: a[1], fastmath: f, result: ty, ..Default::default() }),
-        FloatOp::Sub => Box::new(arith::SubF { lhs: a[0], rhs: a[1], fastmath: f, result: ty, ..Default::default() }),
-        FloatOp::Mul => Box::new(arith::MulF { lhs: a[0], rhs: a[1], fastmath: f, result: ty, ..Default::default() }),
-        FloatOp::Div => Box::new(arith::DivF { lhs: a[0], rhs: a[1], fastmath: f, result: ty, ..Default::default() }),
-        FloatOp::Neg => Box::new(arith::NegF { operand: a[0], fastmath: f, result: ty, ..Default::default() }),
-        FloatOp::Maximum => Box::new(arith::MaximumF { lhs: a[0], rhs: a[1], fastmath: f, result: ty, ..Default::default() }),
-        FloatOp::Minimum => Box::new(arith::MinimumF { lhs: a[0], rhs: a[1], fastmath: f, result: ty, ..Default::default() }),
-        FloatOp::Pow => Box::new(math::PowFOp { lhs: a[0], rhs: a[1], fastmath: f, result: ty, ..Default::default() }),
-        FloatOp::Fma => Box::new(math::FmaOp { a: a[0], b: a[1], c: a[2], fastmath: f, result: ty, ..Default::default() }),
-        FloatOp::CopySign => Box::new(math::CopySignOp { lhs: a[0], rhs: a[1], fastmath: f, result: ty, ..Default::default() }),
-        FloatOp::Atan2 => Box::new(math::Atan2Op { lhs: a[0], rhs: a[1], fastmath: f, result: ty, ..Default::default() }),
-        FloatOp::Abs => Box::new(math::AbsF { operand: a[0], fastmath: f, result: ty, ..Default::default() }),
-        FloatOp::Cos => Box::new(math::CosOp { operand: a[0], fastmath: f, result: ty, ..Default::default() }),
-        FloatOp::Sin => Box::new(math::SinOp { operand: a[0], fastmath: f, result: ty, ..Default::default() }),
-        FloatOp::Exp => Box::new(math::ExpOp { operand: a[0], fastmath: f, result: ty, ..Default::default() }),
-        FloatOp::Expm1 => Box::new(math::ExpM1Op { operand: a[0], fastmath: f, result: ty, ..Default::default() }),
-        FloatOp::Log => Box::new(math::LogOp { operand: a[0], fastmath: f, result: ty, ..Default::default() }),
-        FloatOp::Log1p => Box::new(math::Log1pOp { operand: a[0], fastmath: f, result: ty, ..Default::default() }),
-        FloatOp::Sqrt => Box::new(math::SqrtOp { operand: a[0], fastmath: f, result: ty, ..Default::default() }),
-        FloatOp::Rsqrt => Box::new(math::RsqrtOp { operand: a[0], fastmath: f, result: ty, ..Default::default() }),
+/// The ops the arith / math flavor and the patterns make
+pub trait ComplexStdRegistry<'a>:
+    mlirformat::Registry<'a>
+    + Contains<complex::ReOp<'a>> + Contains<complex::ImOp<'a>> + Contains<complex::CreateOp<'a>> + Contains<complex::MulOp<'a>> + Contains<complex::AddOp<'a>> + Contains<complex::DivOp<'a>> + Contains<complex::PowOp<'a>> + Contains<complex::SqrtOp<'a>> + Contains<complex::LogOp<'a>> + Contains<complex::AbsOp<'a>>
+    + Contains<arith::AddF<'a>> + Contains<arith::SubF<'a>> + Contains<arith::MulF<'a>> + Contains<arith::DivF<'a>> + Contains<arith::NegF<'a>> + Contains<arith::MaximumF<'a>> + Contains<arith::MinimumF<'a>> + Contains<arith::Constant<'a>> + Contains<arith::CmpF<'a>> + Contains<arith::AndI<'a>> + Contains<arith::OrI<'a>> + Contains<arith::XOrI<'a>> + Contains<arith::Select<'a>> + Contains<arith::SIToFP<'a>>
+    + Contains<math::PowFOp<'a>> + Contains<math::FmaOp<'a>> + Contains<math::CopySignOp<'a>> + Contains<math::Atan2Op<'a>> + Contains<math::AbsF<'a>> + Contains<math::CosOp<'a>> + Contains<math::SinOp<'a>> + Contains<math::ExpOp<'a>> + Contains<math::ExpM1Op<'a>> + Contains<math::LogOp<'a>> + Contains<math::Log1pOp<'a>> + Contains<math::SqrtOp<'a>> + Contains<math::RsqrtOp<'a>>
+{
+}
+
+impl<'a, O> ComplexStdRegistry<'a> for O where
+    O: mlirformat::Registry<'a>
+        + Contains<complex::ReOp<'a>> + Contains<complex::ImOp<'a>> + Contains<complex::CreateOp<'a>> + Contains<complex::MulOp<'a>> + Contains<complex::AddOp<'a>> + Contains<complex::DivOp<'a>> + Contains<complex::PowOp<'a>> + Contains<complex::SqrtOp<'a>> + Contains<complex::LogOp<'a>> + Contains<complex::AbsOp<'a>>
+        + Contains<arith::AddF<'a>> + Contains<arith::SubF<'a>> + Contains<arith::MulF<'a>> + Contains<arith::DivF<'a>> + Contains<arith::NegF<'a>> + Contains<arith::MaximumF<'a>> + Contains<arith::MinimumF<'a>> + Contains<arith::Constant<'a>> + Contains<arith::CmpF<'a>> + Contains<arith::AndI<'a>> + Contains<arith::OrI<'a>> + Contains<arith::XOrI<'a>> + Contains<arith::Select<'a>> + Contains<arith::SIToFP<'a>>
+        + Contains<math::PowFOp<'a>> + Contains<math::FmaOp<'a>> + Contains<math::CopySignOp<'a>> + Contains<math::Atan2Op<'a>> + Contains<math::AbsF<'a>> + Contains<math::CosOp<'a>> + Contains<math::SinOp<'a>> + Contains<math::ExpOp<'a>> + Contains<math::ExpM1Op<'a>> + Contains<math::LogOp<'a>> + Contains<math::Log1pOp<'a>> + Contains<math::SqrtOp<'a>> + Contains<math::RsqrtOp<'a>>
+{
+}
+
+/// The scalar ops as arith and math ops
+pub struct Arith;
+
+impl<'a, O: ComplexStdRegistry<'a>> Flavor<'a, O> for Arith {
+    fn float(rw: &mut Rewriter<'_, 'a, O>, k: FloatOp, a: &[ValueId], fmf: Fmf, ty: Type<'a>) -> ValueId {
+        let f = Some(fmf.attr());
+        match k {
+            FloatOp::Add => rw.put(arith::AddF { fastmath: f, ..Default::default() }, arith::AddF::state(arith::AddFParts { lhs: a[0], rhs: a[1], result: ty }, Vec::new(), None)),
+            FloatOp::Sub => rw.put(arith::SubF { fastmath: f, ..Default::default() }, arith::SubF::state(arith::SubFParts { lhs: a[0], rhs: a[1], result: ty }, Vec::new(), None)),
+            FloatOp::Mul => rw.put(arith::MulF { fastmath: f, ..Default::default() }, arith::MulF::state(arith::MulFParts { lhs: a[0], rhs: a[1], result: ty }, Vec::new(), None)),
+            FloatOp::Div => rw.put(arith::DivF { fastmath: f, ..Default::default() }, arith::DivF::state(arith::DivFParts { lhs: a[0], rhs: a[1], result: ty }, Vec::new(), None)),
+            FloatOp::Neg => rw.put(arith::NegF { fastmath: f }, arith::NegF::state(arith::NegFParts { operand: a[0], result: ty }, Vec::new(), None)),
+            FloatOp::Maximum => rw.put(arith::MaximumF { fastmath: f }, arith::MaximumF::state(arith::MaximumFParts { lhs: a[0], rhs: a[1], result: ty }, Vec::new(), None)),
+            FloatOp::Minimum => rw.put(arith::MinimumF { fastmath: f }, arith::MinimumF::state(arith::MinimumFParts { lhs: a[0], rhs: a[1], result: ty }, Vec::new(), None)),
+            FloatOp::Pow => rw.put(math::PowFOp { fastmath: f }, math::PowFOp::state(math::PowFOpParts { lhs: a[0], rhs: a[1], result: ty }, Vec::new(), None)),
+            FloatOp::Fma => rw.put(math::FmaOp { fastmath: f, ..Default::default() }, math::FmaOp::state(math::FmaOpParts { a: a[0], b: a[1], c: a[2], result: ty }, Vec::new(), None)),
+            FloatOp::CopySign => rw.put(math::CopySignOp { fastmath: f }, math::CopySignOp::state(math::CopySignOpParts { lhs: a[0], rhs: a[1], result: ty }, Vec::new(), None)),
+            FloatOp::Atan2 => rw.put(math::Atan2Op { fastmath: f }, math::Atan2Op::state(math::Atan2OpParts { lhs: a[0], rhs: a[1], result: ty }, Vec::new(), None)),
+            FloatOp::Abs => rw.put(math::AbsF { fastmath: f }, math::AbsF::state(math::AbsFParts { operand: a[0], result: ty }, Vec::new(), None)),
+            FloatOp::Cos => rw.put(math::CosOp { fastmath: f }, math::CosOp::state(math::CosOpParts { operand: a[0], result: ty }, Vec::new(), None)),
+            FloatOp::Sin => rw.put(math::SinOp { fastmath: f }, math::SinOp::state(math::SinOpParts { operand: a[0], result: ty }, Vec::new(), None)),
+            FloatOp::Exp => rw.put(math::ExpOp { fastmath: f }, math::ExpOp::state(math::ExpOpParts { operand: a[0], result: ty }, Vec::new(), None)),
+            FloatOp::Expm1 => rw.put(math::ExpM1Op { fastmath: f }, math::ExpM1Op::state(math::ExpM1OpParts { operand: a[0], result: ty }, Vec::new(), None)),
+            FloatOp::Log => rw.put(math::LogOp { fastmath: f }, math::LogOp::state(math::LogOpParts { operand: a[0], result: ty }, Vec::new(), None)),
+            FloatOp::Log1p => rw.put(math::Log1pOp { fastmath: f }, math::Log1pOp::state(math::Log1pOpParts { operand: a[0], result: ty }, Vec::new(), None)),
+            FloatOp::Sqrt => rw.put(math::SqrtOp { fastmath: f }, math::SqrtOp::state(math::SqrtOpParts { operand: a[0], result: ty }, Vec::new(), None)),
+            FloatOp::Rsqrt => rw.put(math::RsqrtOp { fastmath: f }, math::RsqrtOp::state(math::RsqrtOpParts { operand: a[0], result: ty }, Vec::new(), None)),
+        }
+    }
+
+    fn constant(rw: &mut Rewriter<'_, 'a, O>, value: Attribute<'a>, ty: Type<'a>) -> ValueId {
+        rw.put(arith::Constant { value }, arith::Constant::state(arith::ConstantParts { result: ty }, Vec::new(), None))
+    }
+
+    fn cmp(rw: &mut Rewriter<'_, 'a, O>, p: P, a: ValueId, b: ValueId, fmf: Fmf, ty: Type<'a>) -> ValueId {
+        let mut c = arith::CmpF { fastmath: Some(fmf.attr()), ..Default::default() };
+        // mlirformat does not export the predicate's enum: it is set as the property it reads from
+        let _ = mlirformat::Op::set_prop(&mut c, "predicate", Some(Attribute::i64(p as i64)));
+        rw.put(c, arith::CmpF::state(arith::CmpFParts { lhs: a, rhs: b, ty, result: Type::I1 }, Vec::new(), None))
+    }
+
+    fn bit(rw: &mut Rewriter<'_, 'a, O>, k: BitOp, a: ValueId, b: ValueId, ty: Type<'a>) -> ValueId {
+        match k {
+            BitOp::And => rw.put(arith::AndI::default(), arith::AndI::state(arith::AndIParts { lhs: a, rhs: b, result: ty }, Vec::new(), None)),
+            BitOp::Or => rw.put(arith::OrI::default(), arith::OrI::state(arith::OrIParts { lhs: a, rhs: b, result: ty }, Vec::new(), None)),
+            BitOp::Xor => rw.put(arith::XOrI::default(), arith::XOrI::state(arith::XOrIParts { lhs: a, rhs: b, result: ty }, Vec::new(), None)),
+        }
+    }
+
+    fn select(rw: &mut Rewriter<'_, 'a, O>, c: ValueId, a: ValueId, b: ValueId, ty: Type<'a>) -> ValueId {
+        rw.put(arith::Select::default(), arith::Select::state(arith::SelectParts { condition: c, true_value: a, false_value: b, condition_ty: Type::I1, result: ty }, Vec::new(), None))
     }
 }
 
-fn arith_constant<'a>(value: Attribute<'a>, ty: Type<'a>) -> BoxedOp<'a> {
-    alloc::boxed::Box::new(arith::Constant { value, result: ty, ..Default::default() })
-}
-
-fn arith_cmp<'a>(p: P, a: ValueId, b: ValueId, fmf: Fmf, ty: Type<'a>) -> BoxedOp<'a> {
-    alloc::boxed::Box::new(arith::CmpF { predicate: p, lhs: a, rhs: b, fastmath: Some(fmf.attr()), ty, result: Type::I1, ..Default::default() })
-}
-
-fn arith_bit<'a>(k: BitOp, a: ValueId, b: ValueId, ty: Type<'a>) -> BoxedOp<'a> {
-    use alloc::boxed::Box;
-    match k {
-        BitOp::And => Box::new(arith::AndI { lhs: a, rhs: b, result: ty, ..Default::default() }),
-        BitOp::Or => Box::new(arith::OrI { lhs: a, rhs: b, result: ty, ..Default::default() }),
-        BitOp::Xor => Box::new(arith::XOrI { lhs: a, rhs: b, result: ty, ..Default::default() }),
-    }
-}
-
-fn arith_select<'a>(c: ValueId, a: ValueId, b: ValueId, ty: Type<'a>) -> BoxedOp<'a> {
-    alloc::boxed::Box::new(arith::Select { condition: c, true_value: a, false_value: b, condition_ty: Type::I1, result: ty, ..Default::default() })
-}
-
-pub struct Cx<'c, 'r, 'a, 'p> {
-    cr: &'c mut ConversionRewriter<'r, 'a, 'p>,
+/// What a lowering builds with: the rewriter, the element type `et` of the complex type `ct`
+pub struct Cx<'c, 'r, 'a, O, F> {
+    rw: &'c mut Rewriter<'r, 'a, O>,
     pub et: Type<'a>,
     ct: Type<'a>,
-    pub flavor: ComplexFlavor,
+    flavor: PhantomData<F>,
 }
 
-impl<'a> Cx<'_, '_, 'a, '_> {
-    pub fn new<'c, 'r, 'p>(cr: &'c mut ConversionRewriter<'r, 'a, 'p>, ct: Type<'a>) -> Cx<'c, 'r, 'a, 'p> {
+impl<'c, 'r, 'a, O: ComplexStdRegistry<'a>, F: Flavor<'a, O>> Cx<'c, 'r, 'a, O, F> {
+    pub fn new(rw: &'c mut Rewriter<'r, 'a, O>, ct: Type<'a>) -> Self {
         let et = match &ct {
             Type::Complex(e) => (**e).clone(),
             t => t.clone(),
         };
-        Cx { cr, et, ct, flavor: ComplexFlavor::ARITH }
+        Cx { rw, et, ct, flavor: PhantomData }
     }
 
-    /// The single result of `op`, built here
-    pub fn put(&mut self, op: BoxedOp<'a>) -> ValueId {
-        let o = self.cr.rw.emit_box(op);
-        self.cr.rw.body[o].results[0]
+    fn ty(&self, v: ValueId) -> Type<'a> {
+        self.rw.ssa().value_type(v).clone()
     }
 
     fn f(&mut self, k: FloatOp, ops: &[ValueId], fmf: Fmf) -> ValueId {
         let ty = self.et.clone();
-        let op = (self.flavor.float)(k, ops, fmf, ty);
-        self.put(op)
+        F::float(self.rw, k, ops, fmf, ty)
     }
 
     fn kind(&self) -> FloatKind {
@@ -149,7 +176,8 @@ impl<'a> Cx<'_, '_, 'a, '_> {
         }
     }
 
-    fn cst(&mut self, v: f64) -> ValueId {
+    /// The constant `v` of the element type
+    fn c(&mut self, v: f64) -> ValueId {
         let k = self.kind();
         self.float(ApFloat::from_f64(k, v).expect("a float"))
     }
@@ -157,12 +185,11 @@ impl<'a> Cx<'_, '_, 'a, '_> {
     fn float(&mut self, v: ApFloat) -> ValueId {
         let ty = self.et.clone();
         let attr: Attribute<'a> = Const::scalar(Scalar::Float(v), ty.clone()).into();
-        let op = (self.flavor.constant)(attr, ty);
-        self.put(op)
+        F::constant(self.rw, attr, ty)
     }
 
     fn inf(&mut self, negative: bool) -> ValueId {
-        self.cst(if negative { f64::NEG_INFINITY } else { f64::INFINITY })
+        self.c(if negative { f64::NEG_INFINITY } else { f64::INFINITY })
     }
 
     fn nan(&mut self) -> ValueId {
@@ -171,91 +198,83 @@ impl<'a> Cx<'_, '_, 'a, '_> {
     }
 
     fn re(&mut self, c: ValueId) -> ValueId {
-        let ty = self.et.clone();
-        self.cr.emit(complex::ReOp { complex: c, ty: self.cr.ty(c), result: ty, ..Default::default() })
+        let (ty, result) = (self.ty(c), self.et.clone());
+        self.rw.put(complex::ReOp::default(), complex::ReOp::state(complex::ReOpParts { complex: c, ty, result }, Vec::new(), None))
     }
 
     fn im(&mut self, c: ValueId) -> ValueId {
-        let ty = self.et.clone();
-        self.cr.emit(complex::ImOp { complex: c, ty: self.cr.ty(c), result: ty, ..Default::default() })
+        let (ty, result) = (self.ty(c), self.et.clone());
+        self.rw.put(complex::ImOp::default(), complex::ImOp::state(complex::ImOpParts { complex: c, ty, result }, Vec::new(), None))
     }
 
     fn create(&mut self, re: ValueId, im: ValueId) -> ValueId {
-        let ty = self.ct.clone();
-        self.cr.emit(complex::CreateOp { real: re, imaginary: im, elem: self.cr.ty(re), complex: ty, ..Default::default() })
+        let (elem, complex) = (self.ty(re), self.ct.clone());
+        self.rw.put(complex::CreateOp::default(), complex::CreateOp::state(complex::CreateOpParts { real: re, imaginary: im, elem, complex }, Vec::new(), None))
     }
 
     fn complex_mul(&mut self, a: ValueId, b: ValueId, fmf: Fmf) -> ValueId {
-        let ty = self.ct.clone();
-        self.cr.emit(complex::MulOp { lhs: a, rhs: b, fastmath: Some(fmf.attr()), result: ty, ..Default::default() })
+        let result = self.ct.clone();
+        self.rw.put(complex::MulOp { fastmath: Some(fmf.attr()) }, complex::MulOp::state(complex::MulOpParts { lhs: a, rhs: b, result }, Vec::new(), None))
     }
 
     fn complex_add(&mut self, a: ValueId, b: ValueId, fmf: Fmf) -> ValueId {
-        let ty = self.ct.clone();
-        self.cr.emit(complex::AddOp { lhs: a, rhs: b, fastmath: Some(fmf.attr()), result: ty, ..Default::default() })
+        let result = self.ct.clone();
+        self.rw.put(complex::AddOp { fastmath: Some(fmf.attr()) }, complex::AddOp::state(complex::AddOpParts { lhs: a, rhs: b, result }, Vec::new(), None))
     }
 
     fn complex_div(&mut self, a: ValueId, b: ValueId, fmf: Fmf) -> ValueId {
-        let ty = self.ct.clone();
-        self.cr.emit(complex::DivOp { lhs: a, rhs: b, fastmath: Some(fmf.attr()), result: ty, ..Default::default() })
+        let result = self.ct.clone();
+        self.rw.put(complex::DivOp { fastmath: Some(fmf.attr()) }, complex::DivOp::state(complex::DivOpParts { lhs: a, rhs: b, result }, Vec::new(), None))
     }
 
     fn complex_pow(&mut self, a: ValueId, b: ValueId, fmf: Fmf) -> ValueId {
-        let ty = self.ct.clone();
-        self.cr.emit(complex::PowOp { lhs: a, rhs: b, fastmath: Some(fmf.attr()), result: ty, ..Default::default() })
+        let result = self.ct.clone();
+        self.rw.put(complex::PowOp { fastmath: Some(fmf.attr()) }, complex::PowOp::state(complex::PowOpParts { lhs: a, rhs: b, result }, Vec::new(), None))
     }
 
     fn complex_sqrt(&mut self, a: ValueId, fmf: Fmf) -> ValueId {
         let ty = self.ct.clone();
-        self.cr.emit(complex::SqrtOp { complex: a, fastmath: Some(fmf.attr()), ty, ..Default::default() })
+        self.rw.put(complex::SqrtOp { fastmath: Some(fmf.attr()) }, complex::SqrtOp::state(complex::SqrtOpParts { complex: a, ty }, Vec::new(), None))
     }
 
     fn complex_log(&mut self, a: ValueId, fmf: Fmf) -> ValueId {
         let ty = self.ct.clone();
-        self.cr.emit(complex::LogOp { complex: a, fastmath: Some(fmf.attr()), ty, ..Default::default() })
+        self.rw.put(complex::LogOp { fastmath: Some(fmf.attr()) }, complex::LogOp::state(complex::LogOpParts { complex: a, ty }, Vec::new(), None))
+    }
+
+    fn complex_abs(&mut self, a: ValueId, fmf: Fmf) -> ValueId {
+        let (ty, result) = (self.ty(a), self.et.clone());
+        self.rw.put(complex::AbsOp { fastmath: Some(fmf.attr()) }, complex::AbsOp::state(complex::AbsOpParts { complex: a, ty, result }, Vec::new(), None))
+    }
+
+    fn sitofp(&mut self, e: ValueId) -> ValueId {
+        let (in_ty, out) = (self.ty(e), self.et.clone());
+        self.rw.put(arith::SIToFP::default(), arith::SIToFP::state(arith::SIToFPParts { input: e, in_ty, out }, Vec::new(), None))
     }
 
     fn cmp(&mut self, p: P, a: ValueId, b: ValueId, fmf: Fmf) -> ValueId {
-        let ty = self.cr.ty(a);
-        let op = (self.flavor.cmp)(p, a, b, fmf, ty);
-        self.put(op)
+        let ty = self.ty(a);
+        F::cmp(self.rw, p, a, b, fmf, ty)
     }
 
     fn and(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        let ty = self.cr.ty(a);
-        let op = (self.flavor.bit)(BitOp::And, a, b, ty);
-        self.put(op)
+        let ty = self.ty(a);
+        F::bit(self.rw, BitOp::And, a, b, ty)
     }
 
     fn or(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        let ty = self.cr.ty(a);
-        let op = (self.flavor.bit)(BitOp::Or, a, b, ty);
-        self.put(op)
+        let ty = self.ty(a);
+        F::bit(self.rw, BitOp::Or, a, b, ty)
+    }
+
+    fn xor(&mut self, a: ValueId, b: ValueId) -> ValueId {
+        let ty = self.ty(a);
+        F::bit(self.rw, BitOp::Xor, a, b, ty)
     }
 
     fn select(&mut self, c: ValueId, a: ValueId, b: ValueId) -> ValueId {
-        let ty = self.cr.rw.body[a].ty.clone();
-        let op = (self.flavor.select)(c, a, b, ty);
-        self.put(op)
-    }
-
-    pub fn field(&mut self, v: ValueId, i: i64) -> ValueId {
-        let ty = self.et.clone();
-        self.cr.emit(llvm::ExtractValueOp { container: v, position: Attribute::DenseArray { ty: Type::int(64), values: alloc::vec![alloc::format!("{i}").into()].into() }, container_ty: self.cr.ty(v), res: ty, ..Default::default() })
-    }
-
-    pub fn pack(&mut self, st: Type<'a>, re: ValueId, im: ValueId) -> ValueId {
-        let v = self.cr.emit(llvm::PoisonOp { res: st, ..Default::default() });
-        self.insert(v, re, im)
-    }
-
-    pub fn insert(&mut self, mut v: ValueId, re: ValueId, im: ValueId) -> ValueId {
-        let st = self.cr.rw.body[v].ty.clone();
-        for (i, x) in [re, im].into_iter().enumerate() {
-            let p = Attribute::DenseArray { ty: Type::int(64), values: alloc::vec![alloc::format!("{i}").into()].into() };
-            v = self.cr.emit(llvm::InsertValueOp { container: v, value: x, position: p, value_ty: self.cr.ty(x), res: st.clone(), ..Default::default() });
-        }
-        v
+        let ty = self.ty(a);
+        F::select(self.rw, c, a, b, ty)
     }
 
     pub fn add(&mut self, a: ValueId, b: ValueId, f: Fmf) -> ValueId {
@@ -274,106 +293,152 @@ impl<'a> Cx<'_, '_, 'a, '_> {
         self.f(FloatOp::Div, &[a, b], f)
     }
 
+    pub fn neg(&mut self, x: ValueId, f: Fmf) -> ValueId {
+        self.f(FloatOp::Neg, &[x], f)
+    }
+
+    pub fn fma(&mut self, a: ValueId, b: ValueId, c: ValueId, f: Fmf) -> ValueId {
+        self.f(FloatOp::Fma, &[a, b, c], f)
+    }
+
     fn m(&mut self, k: FloatOp, a: ValueId, f: Fmf) -> ValueId {
         self.f(k, &[a], f)
     }
 
-    #[ops(self, fmf = f2)]
     fn abs(&mut self, real: ValueId, imag: ValueId, fmf: Fmf, fun: AbsFn) -> ValueId {
-        let one = 1.0;
+        let one = self.c(1.0);
         let ar = self.m(FloatOp::Abs, real, fmf);
         let ai = self.m(FloatOp::Abs, imag, fmf);
         let mut max = self.f(FloatOp::Maximum, &[ar, ai], fmf);
         let mut min = self.f(FloatOp::Minimum, &[ar, ai], fmf);
         let f2 = fmf.without_nan_inf();
-        let ratio = min / max;
-        let mut sq1 = ratio * ratio + one;
+        // ratio = min / max; sq1 = ratio * ratio + 1, of the flags `f2`
+        let ratio = self.div(min, max, f2);
+        let rr = self.mul(ratio, ratio, f2);
+        let mut sq1 = self.add(rr, one, f2);
         if fun == AbsFn::Rsqrt {
             sq1 = self.m(FloatOp::Rsqrt, sq1, f2);
             min = self.m(FloatOp::Rsqrt, min, f2);
             max = self.m(FloatOp::Rsqrt, max, f2);
         }
         let result = if fun == AbsFn::Sqrt {
-            let quarter = 0.25;
+            let quarter = self.c(0.25);
             let s = self.m(FloatOp::Sqrt, max, f2);
             let p = self.f(FloatOp::Pow, &[sq1, quarter], f2);
-            s * p
+            self.mul(s, p, f2)
         } else {
             let s = self.m(FloatOp::Sqrt, sq1, f2);
-            max * s
+            self.mul(max, s, f2)
         };
         let nan = self.cmp(P::uno, result, result, f2);
         self.select(nan, min, result)
     }
 
     fn poly(&mut self, arg: ValueId, coeffs: &[f64], fmf: Fmf) -> ValueId {
-        let mut p = self.cst(coeffs[0]);
+        let mut p = self.c(coeffs[0]);
         for c in &coeffs[1..] {
-            let k = self.cst(*c);
+            let k = self.c(*c);
             p = self.f(FloatOp::Fma, &[p, arg, k], fmf);
         }
         p
     }
 
-    #[ops(self, fmf = f)]
     pub fn div_algebraic(&mut self, lr: ValueId, li: ValueId, rr: ValueId, ri: ValueId, f: Fmf) -> (ValueId, ValueId) {
-        let norm = rr * rr + ri * ri;
-        let rnum = lr * rr + li * ri;
-        let inum = li * rr - lr * ri;
-        (rnum / norm, inum / norm)
+        // norm = rr * rr + ri * ri
+        let a = self.mul(rr, rr, f);
+        let b = self.mul(ri, ri, f);
+        let norm = self.add(a, b, f);
+        // rnum = lr * rr + li * ri
+        let a = self.mul(lr, rr, f);
+        let b = self.mul(li, ri, f);
+        let rnum = self.add(a, b, f);
+        // inum = li * rr - lr * ri
+        let a = self.mul(li, rr, f);
+        let b = self.mul(lr, ri, f);
+        let inum = self.sub(a, b, f);
+        (self.div(rnum, norm, f), self.div(inum, norm, f))
     }
 
-    #[ops(self, fmf = f)]
     pub fn div_range_reduction(&mut self, lr: ValueId, li: ValueId, rr: ValueId, ri: ValueId, f: Fmf) -> (ValueId, ValueId) {
         let n = Fmf::NONE;
-        let ratio1 = rr / ri;
-        let denom1 = ri + ratio1 * rr;
-        let r1 = (lr * ratio1 + li) / denom1;
-        let i1 = (li * ratio1 - lr) / denom1;
-        let ratio2 = ri / rr;
-        let denom2 = rr + ratio2 * ri;
-        let r2 = (lr + li * ratio2) / denom2;
-        let i2 = (li - lr * ratio2) / denom2;
-        let zero = 0.0;
+        let ratio1 = self.div(rr, ri, f);
+        let t = self.mul(ratio1, rr, f);
+        let denom1 = self.add(ri, t, f);
+        let t = self.mul(lr, ratio1, f);
+        let t = self.add(t, li, f);
+        let r1 = self.div(t, denom1, f);
+        let t = self.mul(li, ratio1, f);
+        let t = self.sub(t, lr, f);
+        let i1 = self.div(t, denom1, f);
+        let ratio2 = self.div(ri, rr, f);
+        let t = self.mul(ratio2, ri, f);
+        let denom2 = self.add(rr, t, f);
+        let t = self.mul(li, ratio2, f);
+        let t = self.add(lr, t, f);
+        let r2 = self.div(t, denom2, f);
+        let t = self.mul(lr, ratio2, f);
+        let t = self.sub(li, t, f);
+        let i2 = self.div(t, denom2, f);
+        let zero = self.c(0.0);
         let rra = self.m(FloatOp::Abs, rr, f);
         let rrz = self.cmp(P::oeq, rra, zero, n);
         let ria = self.m(FloatOp::Abs, ri, f);
         let riz = self.cmp(P::oeq, ria, zero, n);
         let lrn = self.cmp(P::ord, lr, zero, n);
         let lin = self.cmp(P::ord, li, zero, n);
-        let is_inf = (lrn | lin) & (rrz & riz);
+        // is_inf = (lrn | lin) & (rrz & riz)
+        let a = self.or(lrn, lin);
+        let b = self.and(rrz, riz);
+        let is_inf = self.and(a, b);
         let inf = self.inf(false);
         let infs = self.f(FloatOp::CopySign, &[inf, rr], n);
-        let infr = infs * lr;
-        let infi = infs * li;
+        let infr = self.mul(infs, lr, f);
+        let infi = self.mul(infs, li, f);
         let rrf = self.cmp(P::one, rra, inf, n);
         let rif = self.cmp(P::one, ria, inf, n);
-        let rf = rrf & rif;
+        let rf = self.and(rrf, rif);
         let lra = self.m(FloatOp::Abs, lr, f);
         let lri = self.cmp(P::oeq, lra, inf, n);
         let lia = self.m(FloatOp::Abs, li, f);
         let lii = self.cmp(P::oeq, lia, inf, n);
-        let inf_fin = (lri | lii) & rf;
-        let one = 1.0;
+        let t = self.or(lri, lii);
+        let inf_fin = self.and(t, rf);
+        let one = self.c(1.0);
         let s = self.select(lri, one, zero);
         let lris = self.f(FloatOp::CopySign, &[s, lr], n);
         let s = self.select(lii, one, zero);
         let liis = self.f(FloatOp::CopySign, &[s, li], n);
-        let r3 = inf * (lris * rr + liis * ri);
-        let a = lris * ri;
-        let i3 = inf * (liis * rr - a);
+        // r3 = inf * (lris * rr + liis * ri)
+        let a = self.mul(lris, rr, f);
+        let b = self.mul(liis, ri, f);
+        let t = self.add(a, b, f);
+        let r3 = self.mul(inf, t, f);
+        let a = self.mul(lris, ri, f);
+        // i3 = inf * (liis * rr - a)
+        let b = self.mul(liis, rr, f);
+        let t = self.sub(b, a, f);
+        let i3 = self.mul(inf, t, f);
         let lrf = self.cmp(P::one, lra, inf, n);
         let lif = self.cmp(P::one, lia, inf, n);
-        let lf = lrf & lif;
+        let lf = self.and(lrf, lif);
         let rri = self.cmp(P::oeq, rra, inf, n);
         let rii = self.cmp(P::oeq, ria, inf, n);
-        let fin_inf = lf & (rri | rii);
+        let t = self.or(rri, rii);
+        let fin_inf = self.and(lf, t);
         let s = self.select(rri, one, zero);
         let rris = self.f(FloatOp::CopySign, &[s, rr], n);
         let s = self.select(rii, one, zero);
         let riis = self.f(FloatOp::CopySign, &[s, ri], n);
-        let r4 = zero * (lr * rris + li * riis);
-        let i4 = zero * (li * rris - lr * riis);
+        // r4 = zero * (lr * rris + li * riis)
+        let a = self.mul(lr, rris, f);
+        let b = self.mul(li, riis, f);
+        let t = self.add(a, b, f);
+        let r4 = self.mul(zero, t, f);
+        // i4 = zero * (li * rris - lr * riis)
+        let a = self.mul(li, rris, f);
+        let b = self.mul(lr, riis, f);
+        let t = self.sub(a, b, f);
+        let i4 = self.mul(zero, t, f);
         let smaller = self.cmp(P::olt, rra, ria, n);
         let r5 = self.select(smaller, r1, r2);
         let i5 = self.select(smaller, i1, i2);
@@ -385,88 +450,82 @@ impl<'a> Cx<'_, '_, 'a, '_> {
         let is1 = self.select(is_inf, infi, is2);
         let rn = self.cmp(P::uno, r5, zero, n);
         let inn = self.cmp(P::uno, i5, zero, n);
-        let both = rn & inn;
+        let both = self.and(rn, inn);
         (self.select(both, rs1, r5), self.select(both, is1, i5))
     }
 
-    pub fn neg(&mut self, x: ValueId, f: Fmf) -> ValueId {
-        self.f(FloatOp::Neg, &[x], f)
-    }
-
-    pub fn fma(&mut self, a: ValueId, b: ValueId, c: ValueId, f: Fmf) -> ValueId {
-        self.f(FloatOp::Fma, &[a, b, c], f)
-    }
-
-    fn xor(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        let ty = self.cr.ty(a);
-        let op = (self.flavor.bit)(BitOp::Xor, a, b, ty);
-        self.put(op)
-    }
-
-    #[ops(self, fmf = fmf)]
     fn trig(&mut self, x: ValueId, fmf: Fmf, cos_op: bool) -> ValueId {
         let (re, im) = (self.re(x), self.im(x));
-        let half = 0.5;
+        let half = self.c(0.5);
         let e = self.m(FloatOp::Exp, im, fmf);
-        let se = half * e;
-        let re_e = half / e;
+        let se = self.mul(half, e, fmf);
+        let re_e = self.div(half, e, fmf);
         let sin = self.m(FloatOp::Sin, re, fmf);
         let cos = self.m(FloatOp::Cos, re, fmf);
         let (r, i) = if cos_op {
-            let r = (re_e + se) * cos;
-            let i = (re_e - se) * sin;
+            let t = self.add(re_e, se, fmf);
+            let r = self.mul(t, cos, fmf);
+            let t = self.sub(re_e, se, fmf);
+            let i = self.mul(t, sin, fmf);
             (r, i)
         } else {
-            let r = (se + re_e) * sin;
-            let i = (se - re_e) * cos;
+            let t = self.add(se, re_e, fmf);
+            let r = self.mul(t, sin, fmf);
+            let t = self.sub(se, re_e, fmf);
+            let i = self.mul(t, cos, fmf);
             (r, i)
         };
         self.create(r, i)
     }
 
-    #[ops(self, fmf = fmf)]
     fn tan_tanh(&mut self, x: ValueId, fmf: Fmf, tan: bool) -> ValueId {
         let (mut re, mut im) = (self.re(x), self.im(x));
-        let neg_one = -1.0;
+        let neg_one = self.c(-1.0);
         if tan {
             core::mem::swap(&mut re, &mut im);
-            re = re * neg_one;
+            re = self.mul(re, neg_one, fmf);
         }
         let inf = self.inf(false);
-        let four = 4.0;
-        let two_re = re + re;
-        let neg_two_re = neg_one * two_re;
+        let four = self.c(4.0);
+        let two_re = self.add(re, re, fmf);
+        let neg_two_re = self.mul(neg_one, two_re, fmf);
         let e1 = self.m(FloatOp::Expm1, two_re, fmf);
         let e2 = self.m(FloatOp::Expm1, neg_two_re, fmf);
-        let rnum = e1 - e2;
+        let rnum = self.sub(e1, e2, fmf);
         let ci = self.m(FloatOp::Cos, im, fmf);
-        let two_cos = ci * ci * four;
+        // two_cos = ci * ci * four
+        let t = self.mul(ci, ci, fmf);
+        let two_cos = self.mul(t, four, fmf);
         let si = self.m(FloatOp::Sin, im, fmf);
-        let inum = four * (ci * si);
-        let esum = e1 + e2;
-        let denom = esum + two_cos;
+        // inum = four * (ci * si)
+        let t = self.mul(ci, si, fmf);
+        let inum = self.mul(four, t, fmf);
+        let esum = self.add(e1, e2, fmf);
+        let denom = self.add(esum, two_cos, fmf);
         let is_inf = self.cmp(P::oeq, esum, inf, fmf);
         let limit = self.f(FloatOp::CopySign, &[neg_one, re], fmf);
-        let t = rnum / denom;
+        let t = self.div(rnum, denom, fmf);
         let mut r = self.select(is_inf, limit, t);
-        let mut i = inum / denom;
+        let mut i = self.div(inum, denom, fmf);
         if !fmf.finite() {
             let ar = self.m(FloatOp::Abs, re, fmf);
-            let zero = 0.0;
+            let zero = self.c(0.0);
             let nan = self.nan();
             let ari = self.cmp(P::oeq, ar, inf, fmf);
             let iz = self.cmp(P::oeq, im, zero, fmf);
-            let t = self.cr.emit(arith::Constant { value: Attribute::Bool(true), result: Type::int(1), ..Default::default() });
-            let arni = ari ^ t;
+            let t = F::constant(self.rw, Attribute::Bool(true), Type::int(1));
+            let arni = self.xor(ari, t);
             let inn = self.cmp(P::uno, inum, inum, fmf);
-            let rnan = inn & arni;
-            let izero = iz | (ari & inn);
+            let rnan = self.and(inn, arni);
+            // izero = iz | (ari & inn)
+            let t = self.and(ari, inn);
+            let izero = self.or(iz, t);
             r = self.select(rnan, nan, r);
             i = self.select(izero, zero, i);
         }
         if tan {
             core::mem::swap(&mut r, &mut i);
-            i = i * neg_one;
+            i = self.mul(i, neg_one, fmf);
         }
         self.create(r, i)
     }
@@ -474,8 +533,7 @@ impl<'a> Cx<'_, '_, 'a, '_> {
     fn pow(&mut self, lhs: ValueId, c: ValueId, d: ValueId, fmf: Fmf) -> ValueId {
         let a = self.re(lhs);
         let b = self.im(lhs);
-        let et = self.et.clone();
-        let abs = self.cr.emit(complex::AbsOp { complex: lhs, fastmath: Some(fmf.attr()), ty: self.cr.ty(lhs), result: et, ..Default::default() });
+        let abs = self.complex_abs(lhs, fmf);
         let abs_c = self.f(FloatOp::Pow, &[abs, c], fmf);
         let neg_d = self.f(FloatOp::Neg, &[d], fmf);
         let arg = self.f(FloatOp::Atan2, &[b, a], fmf);
@@ -489,8 +547,8 @@ impl<'a> Cx<'_, '_, 'a, '_> {
         let cq = self.m(FloatOp::Cos, q, fmf);
         let sq = self.m(FloatOp::Sin, q, fmf);
         let inf = self.inf(false);
-        let zero = self.cst(0.0);
-        let one = self.cst(1.0);
+        let zero = self.c(0.0);
+        let one = self.c(1.0);
         let c_one = self.create(one, zero);
         let c_zero = self.create(zero, zero);
         let c_inf = self.create(inf, zero);
@@ -531,188 +589,233 @@ enum AbsFn {
     Rsqrt,
 }
 
-type Cr<'r, 'a, 'p> = ConversionRewriter<'r, 'a, 'p>;
+/// A complex op's lowering onto its parts (`x` its operands, `fmf` its fast-math flags)
+pub trait Lowering {
+    const NAME: &'static str;
+    fn lower<'c, 'r, 'a, O: ComplexStdRegistry<'a>, F: Flavor<'a, O>>(b: &mut Cx<'c, 'r, 'a, O, F>, x: &[ValueId], fmf: Fmf) -> ValueId;
+}
 
-pub struct ComplexToStd;
+impl Lowering for complex::AbsOp<'_> {
+    const NAME: &'static str = "complex.abs";
 
-#[patterns(improved: bool, builder = Self::cx)]
-impl ComplexToStd {
-    fn cx<'c, 'r, 'a, 'p>(cr: &'c mut Cr<'r, 'a, 'p>, op: OpId) -> Cx<'c, 'r, 'a, 'p> {
-        let ty = cr.rw.body[cr.rw.body[op].operands()[0]].ty.clone();
-        Cx::new(cr, ty)
-    }
-
-    #[convert(complex::AbsOp)]
-    fn abs(b: &mut Cx<'_, '_, '_, '_>, x: ValueId, fmf: Fmf) -> ValueId {
-        let (re, im) = (b.re(x), b.im(x));
+    fn lower<'c, 'r, 'a, O: ComplexStdRegistry<'a>, F: Flavor<'a, O>>(b: &mut Cx<'c, 'r, 'a, O, F>, x: &[ValueId], fmf: Fmf) -> ValueId {
+        let (re, im) = (b.re(x[0]), b.im(x[0]));
         b.abs(re, im, fmf, AbsFn::Abs)
     }
+}
 
-    #[convert(complex::AngleOp)]
-    fn angle(b: &mut Cx<'_, '_, '_, '_>, x: ValueId, fmf: Fmf) -> ValueId {
-        let (re, im) = (b.re(x), b.im(x));
+impl Lowering for complex::AngleOp<'_> {
+    const NAME: &'static str = "complex.angle";
+
+    fn lower<'c, 'r, 'a, O: ComplexStdRegistry<'a>, F: Flavor<'a, O>>(b: &mut Cx<'c, 'r, 'a, O, F>, x: &[ValueId], fmf: Fmf) -> ValueId {
+        let (re, im) = (b.re(x[0]), b.im(x[0]));
         b.f(FloatOp::Atan2, &[im, re], fmf)
     }
+}
 
-    #[convert(complex::Atan2Op)]
-    fn atan2(b: &mut Cx<'_, '_, '_, '_>, lhs: ValueId, rhs: ValueId, fmf: Fmf) -> ValueId {
+impl Lowering for complex::Atan2Op<'_> {
+    const NAME: &'static str = "complex.atan2";
+
+    fn lower<'c, 'r, 'a, O: ComplexStdRegistry<'a>, F: Flavor<'a, O>>(b: &mut Cx<'c, 'r, 'a, O, F>, x: &[ValueId], fmf: Fmf) -> ValueId {
+        let (lhs, rhs) = (x[0], x[1]);
         let r2 = b.complex_mul(rhs, rhs, fmf);
         let l2 = b.complex_mul(lhs, lhs, fmf);
         let s = b.complex_add(r2, l2, fmf);
         let sq = b.complex_sqrt(s, fmf);
-        let zero = b.cst(0.0);
-        let one = b.cst(1.0);
+        let zero = b.c(0.0);
+        let one = b.c(1.0);
         let i = b.create(zero, one);
         let il = b.complex_mul(i, lhs, fmf);
         let ril = b.complex_add(rhs, il, fmf);
         let d = b.complex_div(ril, sq, fmf);
         let l = b.complex_log(d, fmf);
-        let neg_one = b.cst(-1.0);
+        let neg_one = b.c(-1.0);
         let ni = b.create(zero, neg_one);
         b.complex_mul(ni, l, fmf)
     }
+}
 
-    #[convert(complex::AddOp)]
-    #[ops(b, fmf = fmf)]
-    fn add(b: &mut Cx<'_, '_, '_, '_>, l: ValueId, r: ValueId, fmf: Fmf) -> ValueId {
-        let re = b.re(l) + b.re(r);
-        let im = b.im(l) + b.im(r);
+impl Lowering for complex::AddOp<'_> {
+    const NAME: &'static str = "complex.add";
+
+    fn lower<'c, 'r, 'a, O: ComplexStdRegistry<'a>, F: Flavor<'a, O>>(b: &mut Cx<'c, 'r, 'a, O, F>, x: &[ValueId], fmf: Fmf) -> ValueId {
+        let (lr, rr) = (b.re(x[0]), b.re(x[1]));
+        let re = b.add(lr, rr, fmf);
+        let (li, ri) = (b.im(x[0]), b.im(x[1]));
+        let im = b.add(li, ri, fmf);
         b.create(re, im)
     }
+}
 
-    #[convert(complex::SubOp)]
-    #[ops(b, fmf = fmf)]
-    fn sub(b: &mut Cx<'_, '_, '_, '_>, l: ValueId, r: ValueId, fmf: Fmf) -> ValueId {
-        let re = b.re(l) - b.re(r);
-        let im = b.im(l) - b.im(r);
+impl Lowering for complex::SubOp<'_> {
+    const NAME: &'static str = "complex.sub";
+
+    fn lower<'c, 'r, 'a, O: ComplexStdRegistry<'a>, F: Flavor<'a, O>>(b: &mut Cx<'c, 'r, 'a, O, F>, x: &[ValueId], fmf: Fmf) -> ValueId {
+        let (lr, rr) = (b.re(x[0]), b.re(x[1]));
+        let re = b.sub(lr, rr, fmf);
+        let (li, ri) = (b.im(x[0]), b.im(x[1]));
+        let im = b.sub(li, ri, fmf);
         b.create(re, im)
     }
+}
 
-    #[convert(complex::EqualOp)]
-    #[ops(b)]
-    fn eq(b: &mut Cx<'_, '_, '_, '_>, l: ValueId, r: ValueId) -> ValueId {
-        let (lr, li, rr, ri) = (b.re(l), b.im(l), b.re(r), b.im(r));
-        b.cmp(P::oeq, lr, rr, Fmf::NONE) & b.cmp(P::oeq, li, ri, Fmf::NONE)
+impl Lowering for complex::EqualOp<'_> {
+    const NAME: &'static str = "complex.eq";
+
+    fn lower<'c, 'r, 'a, O: ComplexStdRegistry<'a>, F: Flavor<'a, O>>(b: &mut Cx<'c, 'r, 'a, O, F>, x: &[ValueId], fmf: Fmf) -> ValueId {
+        let (lr, li, rr, ri) = (b.re(x[0]), b.im(x[0]), b.re(x[1]), b.im(x[1]));
+        let (a, c) = (b.cmp(P::oeq, lr, rr, Fmf::NONE), b.cmp(P::oeq, li, ri, Fmf::NONE));
+        let _ = fmf;
+        b.and(a, c)
     }
+}
 
-    #[convert(complex::NotEqualOp)]
-    #[ops(b)]
-    fn neq(b: &mut Cx<'_, '_, '_, '_>, l: ValueId, r: ValueId) -> ValueId {
-        let (lr, li, rr, ri) = (b.re(l), b.im(l), b.re(r), b.im(r));
-        b.cmp(P::une, lr, rr, Fmf::NONE) | b.cmp(P::une, li, ri, Fmf::NONE)
+impl Lowering for complex::NotEqualOp<'_> {
+    const NAME: &'static str = "complex.neq";
+
+    fn lower<'c, 'r, 'a, O: ComplexStdRegistry<'a>, F: Flavor<'a, O>>(b: &mut Cx<'c, 'r, 'a, O, F>, x: &[ValueId], fmf: Fmf) -> ValueId {
+        let (lr, li, rr, ri) = (b.re(x[0]), b.im(x[0]), b.re(x[1]), b.im(x[1]));
+        let (a, c) = (b.cmp(P::une, lr, rr, Fmf::NONE), b.cmp(P::une, li, ri, Fmf::NONE));
+        let _ = fmf;
+        b.or(a, c)
     }
+}
 
-    #[convert(complex::ConjOp)]
-    #[ops(b, fmf = Fmf::NONE)]
-    fn conj(b: &mut Cx<'_, '_, '_, '_>, x: ValueId) -> ValueId {
-        let (re, im) = (b.re(x), b.im(x));
-        let ni = -im;
+impl Lowering for complex::ConjOp<'_> {
+    const NAME: &'static str = "complex.conj";
+
+    fn lower<'c, 'r, 'a, O: ComplexStdRegistry<'a>, F: Flavor<'a, O>>(b: &mut Cx<'c, 'r, 'a, O, F>, x: &[ValueId], fmf: Fmf) -> ValueId {
+        let (re, im) = (b.re(x[0]), b.im(x[0]));
+        let _ = fmf;
+        let ni = b.neg(im, Fmf::NONE);
         b.create(re, ni)
     }
+}
 
-    #[convert(complex::CosOp)]
-    fn cos(b: &mut Cx<'_, '_, '_, '_>, x: ValueId, fmf: Fmf) -> ValueId {
-        b.trig(x, fmf, true)
+impl Lowering for complex::CosOp<'_> {
+    const NAME: &'static str = "complex.cos";
+
+    fn lower<'c, 'r, 'a, O: ComplexStdRegistry<'a>, F: Flavor<'a, O>>(b: &mut Cx<'c, 'r, 'a, O, F>, x: &[ValueId], fmf: Fmf) -> ValueId {
+        b.trig(x[0], fmf, true)
     }
+}
 
-    #[convert(complex::SinOp)]
-    fn sin(b: &mut Cx<'_, '_, '_, '_>, x: ValueId, fmf: Fmf) -> ValueId {
-        b.trig(x, fmf, false)
+impl Lowering for complex::SinOp<'_> {
+    const NAME: &'static str = "complex.sin";
+
+    fn lower<'c, 'r, 'a, O: ComplexStdRegistry<'a>, F: Flavor<'a, O>>(b: &mut Cx<'c, 'r, 'a, O, F>, x: &[ValueId], fmf: Fmf) -> ValueId {
+        b.trig(x[0], fmf, false)
     }
+}
 
-    #[convert(complex::ExpOp)]
-    #[ops(b, fmf = fmf)]
-    fn exp(b: &mut Cx<'_, '_, '_, '_>, z: ValueId, fmf: Fmf) -> ValueId {
-        let (x, y) = (b.re(z), b.im(z));
-        let zero = 0.0;
-        let half = 0.5;
+impl Lowering for complex::ExpOp<'_> {
+    const NAME: &'static str = "complex.exp";
+
+    fn lower<'c, 'r, 'a, O: ComplexStdRegistry<'a>, F: Flavor<'a, O>>(b: &mut Cx<'c, 'r, 'a, O, F>, x: &[ValueId], fmf: Fmf) -> ValueId {
+        let (re, im) = (b.re(x[0]), b.im(x[0]));
+        let zero = b.c(0.0);
+        let half = b.c(0.5);
         let inf = b.inf(false);
-        let exp = b.m(FloatOp::Exp, x, fmf);
-        let eh = b.m(FloatOp::Exp, x * half, fmf);
-        let cos = b.m(FloatOp::Cos, y, fmf);
-        let sin = b.m(FloatOp::Sin, y, fmf);
+        let exp = b.m(FloatOp::Exp, re, fmf);
+        let t = b.mul(re, half, fmf);
+        let eh = b.m(FloatOp::Exp, t, fmf);
+        let cos = b.m(FloatOp::Cos, im, fmf);
+        let sin = b.m(FloatOp::Sin, im, fmf);
         let ei = b.cmp(P::oeq, exp, inf, fmf);
-        let yz = b.cmp(P::oeq, y, zero, Fmf::NONE);
-        let rn = exp * cos;
-        let ro = eh * cos * eh;
+        let yz = b.cmp(P::oeq, im, zero, Fmf::NONE);
+        let rn = b.mul(exp, cos, fmf);
+        let t = b.mul(eh, cos, fmf);
+        let ro = b.mul(t, eh, fmf);
         let r = b.select(ei, ro, rn);
-        let in_ = exp * sin;
-        let io = eh * sin * eh;
+        let in_ = b.mul(exp, sin, fmf);
+        let t = b.mul(eh, sin, fmf);
+        let io = b.mul(t, eh, fmf);
         let inz = b.select(ei, io, in_);
         let i = b.select(yz, zero, inz);
         b.create(r, i)
     }
+}
 
-    #[convert(complex::Expm1Op)]
-    #[ops(b, fmf = fmf)]
-    fn expm1(b: &mut Cx<'_, '_, '_, '_>, x: ValueId, fmf: Fmf) -> ValueId {
-        let (re, im) = (b.re(x), b.im(x));
-        let zero = 0.0;
-        let one = 1.0;
+impl Lowering for complex::Expm1Op<'_> {
+    const NAME: &'static str = "complex.expm1";
+
+    fn lower<'c, 'r, 'a, O: ComplexStdRegistry<'a>, F: Flavor<'a, O>>(b: &mut Cx<'c, 'r, 'a, O, F>, x: &[ValueId], fmf: Fmf) -> ValueId {
+        let (re, im) = (b.re(x[0]), b.im(x[0]));
+        let zero = b.c(0.0);
+        let one = b.c(1.0);
         let em1 = b.m(FloatOp::Expm1, re, fmf);
-        let er = em1 + one;
+        let er = b.add(em1, one, fmf);
         let si = b.m(FloatOp::Sin, im, fmf);
-        let neg_half = -0.5;
-        let neg_one = -1.0;
+        let neg_half = b.c(-0.5);
+        let neg_one = b.c(-1.0);
         const K: [f64; 7] = [4.7377507964246204691685E-14, -1.1470284843425359765671E-11, 2.0876754287081521758361E-9, -2.7557319214999787979814E-7, 2.4801587301570552304991E-5, -1.3888888888888872993737E-3, 4.1666666666666666609054E-2];
         let cos = b.m(FloatOp::Cos, im, fmf);
-        let large = cos + neg_one;
-        let p2 = im * im;
-        let p4 = p2 * p2;
+        let large = b.add(cos, neg_one, fmf);
+        let p2 = b.mul(im, im, fmf);
+        let p4 = b.mul(p2, p2, fmf);
         let poly = b.poly(p2, &K, fmf);
-        let a = p4 * poly;
-        let c = neg_half * p2;
-        let small = fm(Fmf::NONE, a + c);
-        let pi4 = 0.61685;
+        let a = b.mul(p4, poly, fmf);
+        let c = b.mul(neg_half, p2, fmf);
+        let small = b.add(a, c, Fmf::NONE);
+        let pi4 = b.c(0.61685);
         let cond = b.cmp(P::oge, p2, pi4, fmf);
         let cm1 = b.select(cond, large, small);
-        let ci = cm1 + one;
-        let r = em1 * ci + cm1;
+        let ci = b.add(cm1, one, fmf);
+        let t = b.mul(em1, ci, fmf);
+        let r = b.add(t, cm1, fmf);
         let iz = b.cmp(P::oeq, im, zero, fmf);
-        let t = er * si;
+        let t = b.mul(er, si, fmf);
         let i = b.select(iz, zero, t);
         b.create(r, i)
     }
+}
 
-    #[convert(complex::LogOp)]
-    fn log(b: &mut Cx<'_, '_, '_, '_>, x: ValueId, fmf: Fmf) -> ValueId {
-        let et = b.et.clone();
-        let abs = b.cr.emit(complex::AbsOp { complex: x, fastmath: Some(fmf.attr()), ty: b.cr.ty(x), result: et, ..Default::default() });
+impl Lowering for complex::LogOp<'_> {
+    const NAME: &'static str = "complex.log";
+
+    fn lower<'c, 'r, 'a, O: ComplexStdRegistry<'a>, F: Flavor<'a, O>>(b: &mut Cx<'c, 'r, 'a, O, F>, x: &[ValueId], fmf: Fmf) -> ValueId {
+        let abs = b.complex_abs(x[0], fmf);
         let r = b.m(FloatOp::Log, abs, fmf);
-        let (re, im) = (b.re(x), b.im(x));
+        let (re, im) = (b.re(x[0]), b.im(x[0]));
         let i = b.f(FloatOp::Atan2, &[im, re], fmf);
         b.create(r, i)
     }
+}
 
-    #[convert(complex::Log1pOp)]
-    #[ops(b, fmf = fmf)]
-    fn log1p(b: &mut Cx<'_, '_, '_, '_>, x: ValueId, fmf: Fmf) -> ValueId {
-        let (re, im) = (b.re(x), b.im(x));
-        let half = 0.5;
-        let one = 1.0;
-        let rp1 = re + one;
+impl Lowering for complex::Log1pOp<'_> {
+    const NAME: &'static str = "complex.log1p";
+
+    fn lower<'c, 'r, 'a, O: ComplexStdRegistry<'a>, F: Flavor<'a, O>>(b: &mut Cx<'c, 'r, 'a, O, F>, x: &[ValueId], fmf: Fmf) -> ValueId {
+        let (re, im) = (b.re(x[0]), b.im(x[0]));
+        let half = b.c(0.5);
+        let one = b.c(1.0);
+        let rp1 = b.add(re, one, fmf);
         let arp1 = b.m(FloatOp::Abs, rp1, fmf);
         let ai = b.m(FloatOp::Abs, im, fmf);
         let max = b.f(FloatOp::Maximum, &[arp1, ai], fmf);
         let min = b.f(FloatOp::Minimum, &[arp1, ai], fmf);
         let use_re = b.cmp(P::ogt, rp1, ai, fmf);
-        let mm1 = max - one;
+        let mm1 = b.sub(max, one, fmf);
         let m = b.select(use_re, re, mm1);
         let f2 = fmf.without_nan_inf();
-        let ratio = fm(f2, min / max);
+        let ratio = b.div(min, max, f2);
         let lm = b.m(FloatOp::Log1p, m, fmf);
-        let ls = b.m(FloatOp::Log1p, fm(f2, ratio * ratio), f2);
-        let r = fm(f2, half * ls + lm);
+        let t = b.mul(ratio, ratio, f2);
+        let ls = b.m(FloatOp::Log1p, t, f2);
+        let t = b.mul(half, ls, f2);
+        let r = b.add(t, lm, f2);
         let nan = b.cmp(P::uno, r, r, f2);
         let rr = b.select(nan, min, r);
         let i = b.f(FloatOp::Atan2, &[im, rp1], fmf);
         b.create(rr, i)
     }
+}
 
-    #[convert(complex::MulOp)]
-    #[ops(b, fmf = fmf)]
-    fn mul(b: &mut Cx<'_, '_, '_, '_>, l: ValueId, r: ValueId, fmf: Fmf) -> ValueId {
-        let (lr, li, rr, ri) = (b.re(l), b.im(l), b.re(r), b.im(r));
+impl Lowering for complex::MulOp<'_> {
+    const NAME: &'static str = "complex.mul";
+
+    fn lower<'c, 'r, 'a, O: ComplexStdRegistry<'a>, F: Flavor<'a, O>>(b: &mut Cx<'c, 'r, 'a, O, F>, x: &[ValueId], fmf: Fmf) -> ValueId {
+        let (lr, li, rr, ri) = (b.re(x[0]), b.im(x[0]), b.re(x[1]), b.im(x[1]));
         if fmf.contract() {
             let ii = b.mul(li, ri, fmf);
             let neg = b.neg(ii, fmf);
@@ -727,42 +830,49 @@ impl ComplexToStd {
         let im = b.add(li_rr, lr_ri, fmf);
         b.create(re, im)
     }
+}
 
-    #[convert(complex::NegOp)]
-    #[ops(b, fmf = Fmf::NONE)]
-    fn neg(b: &mut Cx<'_, '_, '_, '_>, x: ValueId) -> ValueId {
-        let (re, im) = (b.re(x), b.im(x));
-        let (nr, ni) = (-re, -im);
+impl Lowering for complex::NegOp<'_> {
+    const NAME: &'static str = "complex.neg";
+
+    fn lower<'c, 'r, 'a, O: ComplexStdRegistry<'a>, F: Flavor<'a, O>>(b: &mut Cx<'c, 'r, 'a, O, F>, x: &[ValueId], fmf: Fmf) -> ValueId {
+        let (re, im) = (b.re(x[0]), b.im(x[0]));
+        let _ = fmf;
+        let (nr, ni) = (b.neg(re, Fmf::NONE), b.neg(im, Fmf::NONE));
         b.create(nr, ni)
     }
+}
 
-    #[convert(complex::SignOp)]
-    #[ops(b, fmf = fmf)]
-    fn sign(b: &mut Cx<'_, '_, '_, '_>, x: ValueId, fmf: Fmf) -> ValueId {
-        let (re, im) = (b.re(x), b.im(x));
-        let zero = 0.0;
-        let z = b.cmp(P::oeq, re, zero, Fmf::NONE) & b.cmp(P::oeq, im, zero, Fmf::NONE);
-        let et = b.et.clone();
-        let abs = b.cr.emit(complex::AbsOp { complex: x, fastmath: Some(fmf.attr()), ty: b.cr.ty(x), result: et, ..Default::default() });
-        let (rs, is) = (re / abs, im / abs);
+impl Lowering for complex::SignOp<'_> {
+    const NAME: &'static str = "complex.sign";
+
+    fn lower<'c, 'r, 'a, O: ComplexStdRegistry<'a>, F: Flavor<'a, O>>(b: &mut Cx<'c, 'r, 'a, O, F>, x: &[ValueId], fmf: Fmf) -> ValueId {
+        let (re, im) = (b.re(x[0]), b.im(x[0]));
+        let zero = b.c(0.0);
+        let (a, c) = (b.cmp(P::oeq, re, zero, Fmf::NONE), b.cmp(P::oeq, im, zero, Fmf::NONE));
+        let z = b.and(a, c);
+        let abs = b.complex_abs(x[0], fmf);
+        let (rs, is) = (b.div(re, abs, fmf), b.div(im, abs, fmf));
         let s = b.create(rs, is);
-        b.select(z, x, s)
+        b.select(z, x[0], s)
     }
+}
 
-    #[convert(complex::SqrtOp)]
-    #[ops(b, fmf = fmf)]
-    fn sqrt(b: &mut Cx<'_, '_, '_, '_>, x: ValueId, fmf: Fmf) -> ValueId {
-        let zero = 0.0;
-        let half = 0.5;
-        let (re, im) = (b.re(x), b.im(x));
+impl Lowering for complex::SqrtOp<'_> {
+    const NAME: &'static str = "complex.sqrt";
+
+    fn lower<'c, 'r, 'a, O: ComplexStdRegistry<'a>, F: Flavor<'a, O>>(b: &mut Cx<'c, 'r, 'a, O, F>, x: &[ValueId], fmf: Fmf) -> ValueId {
+        let zero = b.c(0.0);
+        let half = b.c(0.5);
+        let (re, im) = (b.re(x[0]), b.im(x[0]));
         let abs = b.abs(re, im, fmf, AbsFn::Sqrt);
         let arg = b.f(FloatOp::Atan2, &[im, re], fmf);
-        let sa = arg * half;
+        let sa = b.mul(arg, half, fmf);
         let cos = b.m(FloatOp::Cos, sa, fmf);
         let sin = b.m(FloatOp::Sin, sa, fmf);
         let sz = b.cmp(P::oeq, sin, zero, fmf);
-        let mut r = abs * cos;
-        let t = abs * sin;
+        let mut r = b.mul(abs, cos, fmf);
+        let t = b.mul(abs, sin, fmf);
         let mut i = b.select(sz, zero, t);
         if !fmf.finite() {
             let inf = b.inf(false);
@@ -773,138 +883,168 @@ impl ComplexToStd {
             let ain = b.cmp(P::one, ai, inf, fmf);
             let ri = b.cmp(P::oeq, re, inf, fmf);
             let rni = b.cmp(P::oeq, re, ninf, fmf);
-            r = b.select(rni & ain, zero, r);
-            r = b.select(aii | ri, inf, r);
+            let t = b.and(rni, ain);
+            r = b.select(t, zero, r);
+            let t = b.or(aii, ri);
+            r = b.select(t, inf, r);
             let isi = b.f(FloatOp::CopySign, &[inf, im], fmf);
             let t = b.cmp(P::uno, abs, abs, Fmf::NONE);
             i = b.select(t, nan, i);
-            i = b.select(aii | rni, isi, i);
+            let t = b.or(aii, rni);
+            i = b.select(t, isi, i);
         }
         let z = b.cmp(P::oeq, abs, zero, fmf);
         r = b.select(z, zero, r);
         i = b.select(z, zero, i);
         b.create(r, i)
     }
+}
 
-    #[convert(complex::TanOp)]
-    fn tan(b: &mut Cx<'_, '_, '_, '_>, x: ValueId, fmf: Fmf) -> ValueId {
-        b.tan_tanh(x, fmf, true)
+impl Lowering for complex::TanOp<'_> {
+    const NAME: &'static str = "complex.tan";
+
+    fn lower<'c, 'r, 'a, O: ComplexStdRegistry<'a>, F: Flavor<'a, O>>(b: &mut Cx<'c, 'r, 'a, O, F>, x: &[ValueId], fmf: Fmf) -> ValueId {
+        b.tan_tanh(x[0], fmf, true)
     }
+}
 
-    #[convert(complex::TanhOp)]
-    fn tanh(b: &mut Cx<'_, '_, '_, '_>, x: ValueId, fmf: Fmf) -> ValueId {
-        b.tan_tanh(x, fmf, false)
+impl Lowering for complex::TanhOp<'_> {
+    const NAME: &'static str = "complex.tanh";
+
+    fn lower<'c, 'r, 'a, O: ComplexStdRegistry<'a>, F: Flavor<'a, O>>(b: &mut Cx<'c, 'r, 'a, O, F>, x: &[ValueId], fmf: Fmf) -> ValueId {
+        b.tan_tanh(x[0], fmf, false)
     }
+}
 
-    #[convert(complex::PowiOp)]
-    fn powi(b: &mut Cx<'_, '_, '_, '_>, x: ValueId, e: ValueId, fmf: Fmf) -> ValueId {
-        let et = b.et.clone();
-        let fe = b.cr.emit(arith::SIToFP { input: e, in_ty: b.cr.ty(e), out: et, ..Default::default() });
-        let zero = b.cst(0.0);
+impl Lowering for complex::PowiOp<'_> {
+    const NAME: &'static str = "complex.powi";
+
+    fn lower<'c, 'r, 'a, O: ComplexStdRegistry<'a>, F: Flavor<'a, O>>(b: &mut Cx<'c, 'r, 'a, O, F>, x: &[ValueId], fmf: Fmf) -> ValueId {
+        let fe = b.sitofp(x[1]);
+        let zero = b.c(0.0);
         let ce = b.create(fe, zero);
-        b.complex_pow(x, ce, fmf)
+        b.complex_pow(x[0], ce, fmf)
     }
+}
 
-    #[convert(complex::PowOp)]
-    fn pow(b: &mut Cx<'_, '_, '_, '_>, x: ValueId, y: ValueId, fmf: Fmf) -> ValueId {
-        let (c, d) = (b.re(y), b.im(y));
-        b.pow(x, c, d, fmf)
+impl Lowering for complex::PowOp<'_> {
+    const NAME: &'static str = "complex.pow";
+
+    fn lower<'c, 'r, 'a, O: ComplexStdRegistry<'a>, F: Flavor<'a, O>>(b: &mut Cx<'c, 'r, 'a, O, F>, x: &[ValueId], fmf: Fmf) -> ValueId {
+        let (c, d) = (b.re(x[1]), b.im(x[1]));
+        b.pow(x[0], c, d, fmf)
     }
+}
 
-    #[convert(complex::RsqrtOp)]
-    #[ops(b, fmf = fmf)]
-    fn rsqrt(b: &mut Cx<'_, '_, '_, '_>, x: ValueId, fmf: Fmf) -> ValueId {
-        let zero = 0.0;
+impl Lowering for complex::RsqrtOp<'_> {
+    const NAME: &'static str = "complex.rsqrt";
+
+    fn lower<'c, 'r, 'a, O: ComplexStdRegistry<'a>, F: Flavor<'a, O>>(b: &mut Cx<'c, 'r, 'a, O, F>, x: &[ValueId], fmf: Fmf) -> ValueId {
+        let zero = b.c(0.0);
         let inf = b.inf(false);
-        let neg_half = -0.5;
+        let neg_half = b.c(-0.5);
         let nan = b.nan();
-        let (re, im) = (b.re(x), b.im(x));
+        let (re, im) = (b.re(x[0]), b.im(x[0]));
         let abs = b.abs(re, im, fmf, AbsFn::Rsqrt);
         let arg = b.f(FloatOp::Atan2, &[im, re], fmf);
-        let ra = arg * neg_half;
+        let ra = b.mul(arg, neg_half, fmf);
         let cos = b.m(FloatOp::Cos, ra, fmf);
         let sin = b.m(FloatOp::Sin, ra, fmf);
-        let mut r = abs * cos;
-        let mut i = abs * sin;
+        let mut r = b.mul(abs, cos, fmf);
+        let mut i = b.mul(abs, sin, fmf);
         if !fmf.finite() {
-            let neg_one = -1.0;
+            let neg_one = b.c(-1.0);
             let rsz = b.f(FloatOp::CopySign, &[zero, re], fmf);
             let isz = b.f(FloatOp::CopySign, &[zero, im], fmf);
-            let nisz = neg_one * isz;
+            let nisz = b.mul(neg_one, isz, fmf);
             let ar = b.m(FloatOp::Abs, re, fmf);
             let ai = b.m(FloatOp::Abs, im, fmf);
             let aii = b.cmp(P::oeq, ai, inf, fmf);
             let rn = b.cmp(P::uno, re, re, fmf);
             let ri = b.cmp(P::oeq, ar, inf, fmf);
-            let z = aii & rn | ri;
+            let t = b.and(aii, rn);
+            let z = b.or(t, ri);
             r = b.select(z, rsz, r);
             i = b.select(z, nisz, i);
         }
-        let z = b.cmp(P::oeq, re, zero, fmf) & b.cmp(P::oeq, im, zero, fmf);
+        let (a, c) = (b.cmp(P::oeq, re, zero, fmf), b.cmp(P::oeq, im, zero, fmf));
+        let z = b.and(a, c);
         r = b.select(z, inf, r);
         i = b.select(z, nan, i);
         b.create(r, i)
     }
+}
 
-    #[convert(complex::DivOp, when = improved)]
-    fn div_improved(b: &mut Cx<'_, '_, '_, '_>, l: ValueId, r: ValueId, fmf: Fmf) -> ValueId {
-        let (lr, li, rr, ri) = (b.re(l), b.im(l), b.re(r), b.im(r));
+/// `complex.div` by range reduction (`complex-range=improved`, upstream's default)
+pub struct DivImproved;
+
+/// `complex.div` by the algebraic formula (`complex-range=basic` / `none`)
+pub struct DivBasic;
+
+impl Lowering for DivImproved {
+    const NAME: &'static str = "complex.div improved";
+
+    fn lower<'c, 'r, 'a, O: ComplexStdRegistry<'a>, F: Flavor<'a, O>>(b: &mut Cx<'c, 'r, 'a, O, F>, x: &[ValueId], fmf: Fmf) -> ValueId {
+        let (lr, li, rr, ri) = (b.re(x[0]), b.im(x[0]), b.re(x[1]), b.im(x[1]));
         let (re, im) = b.div_range_reduction(lr, li, rr, ri, fmf);
         b.create(re, im)
     }
+}
 
-    #[convert(complex::DivOp, when = !improved)]
-    fn div_basic(b: &mut Cx<'_, '_, '_, '_>, l: ValueId, r: ValueId, fmf: Fmf) -> ValueId {
-        let (lr, li, rr, ri) = (b.re(l), b.im(l), b.re(r), b.im(r));
+impl Lowering for DivBasic {
+    const NAME: &'static str = "complex.div basic";
+
+    fn lower<'c, 'r, 'a, O: ComplexStdRegistry<'a>, F: Flavor<'a, O>>(b: &mut Cx<'c, 'r, 'a, O, F>, x: &[ValueId], fmf: Fmf) -> ValueId {
+        let (lr, li, rr, ri) = (b.re(x[0]), b.im(x[0]), b.re(x[1]), b.im(x[1]));
         let (re, im) = b.div_algebraic(lr, li, rr, ri, fmf);
         b.create(re, im)
     }
 }
 
-impl FromOp for Fmf {
-    fn from_op(cr: &ConversionRewriter<'_, '_, '_>, op: OpId) -> Self {
-        Fmf::of(cr, op)
+/// The pattern of op `T` lowered by `L` (the op's own lowering, or one of `complex.div`'s), its
+/// scalar ops built by flavor `F`
+pub struct ToStandard<T, L, F>(PhantomData<(T, L, F)>);
+
+impl<'a, O: ComplexStdRegistry<'a> + Contains<T>, T, L: Lowering, F: Flavor<'a, O>> Pattern<'a, O> for ToStandard<T, L, F> {
+    const NAME: &'static str = L::NAME;
+
+    fn matches(op: &O) -> bool {
+        Contains::<T>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let ssa = rw.ssa();
+        let x: Vec<ValueId> = ssa.operands(op).to_vec();
+        let Some(&first) = x.first() else { return false };
+        let ct = ssa.value_type(first).clone();
+        let fmf = Fmf::from(mlirformat::Registry::prop(ssa.op(op), "fastmath").as_ref());
+        rw.set_before(op);
+        let v = L::lower(&mut Cx::<O, F>::new(rw, ct), &x, fmf);
+        rw.replace_op(op, &[v]);
+        true
     }
 }
 
-// ---- moved here as it was from crates/mlirpass/src/legacy/passes/complex/convert_complex_to_standard.rs, to port onto SSA<O> ----
+/// Every pattern of the conversion, by arith and math
+pub type ComplexToStandardPatterns<'a> = (ToStandard<complex::AbsOp<'a>, complex::AbsOp<'a>, Arith>, (ToStandard<complex::AngleOp<'a>, complex::AngleOp<'a>, Arith>, (ToStandard<complex::Atan2Op<'a>, complex::Atan2Op<'a>, Arith>, (ToStandard<complex::AddOp<'a>, complex::AddOp<'a>, Arith>, (ToStandard<complex::SubOp<'a>, complex::SubOp<'a>, Arith>, (ToStandard<complex::EqualOp<'a>, complex::EqualOp<'a>, Arith>, (ToStandard<complex::NotEqualOp<'a>, complex::NotEqualOp<'a>, Arith>, (ToStandard<complex::ConjOp<'a>, complex::ConjOp<'a>, Arith>, (ToStandard<complex::CosOp<'a>, complex::CosOp<'a>, Arith>, (ToStandard<complex::SinOp<'a>, complex::SinOp<'a>, Arith>, (ToStandard<complex::ExpOp<'a>, complex::ExpOp<'a>, Arith>, (ToStandard<complex::Expm1Op<'a>, complex::Expm1Op<'a>, Arith>, (ToStandard<complex::LogOp<'a>, complex::LogOp<'a>, Arith>, (ToStandard<complex::Log1pOp<'a>, complex::Log1pOp<'a>, Arith>, (ToStandard<complex::MulOp<'a>, complex::MulOp<'a>, Arith>, (ToStandard<complex::NegOp<'a>, complex::NegOp<'a>, Arith>, (ToStandard<complex::SignOp<'a>, complex::SignOp<'a>, Arith>, (ToStandard<complex::SqrtOp<'a>, complex::SqrtOp<'a>, Arith>, (ToStandard<complex::TanOp<'a>, complex::TanOp<'a>, Arith>, (ToStandard<complex::TanhOp<'a>, complex::TanhOp<'a>, Arith>, (ToStandard<complex::PowiOp<'a>, complex::PowiOp<'a>, Arith>, (ToStandard<complex::PowOp<'a>, complex::PowOp<'a>, Arith>, (ToStandard<complex::RsqrtOp<'a>, complex::RsqrtOp<'a>, Arith>, (ToStandard<complex::DivOp<'a>, DivImproved, Arith>, (ToStandard<complex::DivOp<'a>, DivBasic, Arith>, ())))))))))))))))))))))))));
 
-use crate::{ComplexToStd};
-use mlirformat::Error;
-use crate::pass;
-use crate::{Body, ConversionConfig, ConversionPatterns, ConversionTarget, Converter, Mode, OpId, Run};
+/// `convert-complex-to-standard`; its option `complex-range` (`improved`, `basic`, `none`) picks
+/// how `complex.div` lowers. Nothing is illegal to its target (arith, math, `complex.create` /
+/// `.re` / `.im` legal): an op it cannot lower stays.
+pub struct ConvertComplexToStandard;
 
-#[pass("convert-complex-to-standard")]
-pub struct ConvertComplexToStandard {
-    #[opt("complex-range", default = ComplexRange::Improved, from_str)]
-    range: ComplexRange,
-}
+impl<'a, O: ComplexStdRegistry<'a> + Contains<complex::AngleOp<'a>> + Contains<complex::Atan2Op<'a>> + Contains<complex::SubOp<'a>> + Contains<complex::EqualOp<'a>> + Contains<complex::NotEqualOp<'a>> + Contains<complex::ConjOp<'a>> + Contains<complex::CosOp<'a>> + Contains<complex::SinOp<'a>> + Contains<complex::ExpOp<'a>> + Contains<complex::Expm1Op<'a>> + Contains<complex::Log1pOp<'a>> + Contains<complex::NegOp<'a>> + Contains<complex::SignOp<'a>> + Contains<complex::TanOp<'a>> + Contains<complex::TanhOp<'a>> + Contains<complex::PowiOp<'a>> + Contains<complex::RsqrtOp<'a>>, X: Executor + Sync> Pass<'a, O, X> for ConvertComplexToStandard {
+    const NAME: &'static str = "convert-complex-to-standard";
+    const OPTIONS: &'static [&'static str] = &["complex-range"];
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum ComplexRange {
-    Improved,
-    Basic,
-    None,
-}
-
-impl core::str::FromStr for ComplexRange {
-    type Err = ();
-    fn from_str(s: &str) -> Result<Self, ()> {
-        match s {
-            "improved" => Ok(Self::Improved),
-            "basic" => Ok(Self::Basic),
-            "none" => Ok(Self::None),
-            _ => Err(()),
-        }
-    }
-}
-
-impl Run for ConvertComplexToStandard {
-    fn run<'a>(&self, body: &mut Body<'a>, op: OpId, _: &crate::Exec<'_>) -> Result<(), Error> {
-        let mut patterns = ConversionPatterns::default();
-        ComplexToStd::populate(&mut patterns, self.range == ComplexRange::Improved);
-        let mut target = ConversionTarget::default();
-        target.legal_dialect("arith").legal_dialect("math").legal_op(crate::op_key!(mlirformat::complex::CreateOp)).legal_op(crate::op_key!(mlirformat::complex::ImOp)).legal_op(crate::op_key!(mlirformat::complex::ReOp));
-        Converter::new(&target, &patterns, ConversionConfig::default()).apply(body, &[op], Mode::Partial)
+    fn run(ssa: &mut SSA<'a, O>, op: OpId, options: &Options<'_>, _: &X) -> Result<(), mlircontext::Error> {
+        let improved = match options.get("complex-range") {
+            None | Some("improved") => true,
+            Some("basic" | "none") => false,
+            Some(other) => return Err(mlircontext::Error(alloc::format!("invalid complex-range: {other}"))),
+        };
+        let drop = if improved { DivBasic::NAME } else { DivImproved::NAME };
+        let patterns: Selection<'a, O, ComplexToStandardPatterns<'a>> = Selection::filtered(|n| n != drop);
+        apply_partial_conversion::<O, _, (IsOp<complex::AbsOp<'a>>, (IsOp<complex::AngleOp<'a>>, (IsOp<complex::Atan2Op<'a>>, (IsOp<complex::AddOp<'a>>, (IsOp<complex::SubOp<'a>>, (IsOp<complex::EqualOp<'a>>, (IsOp<complex::NotEqualOp<'a>>, (IsOp<complex::ConjOp<'a>>, (IsOp<complex::CosOp<'a>>, (IsOp<complex::SinOp<'a>>, (IsOp<complex::ExpOp<'a>>, (IsOp<complex::Expm1Op<'a>>, (IsOp<complex::LogOp<'a>>, (IsOp<complex::Log1pOp<'a>>, (IsOp<complex::MulOp<'a>>, (IsOp<complex::NegOp<'a>>, (IsOp<complex::SignOp<'a>>, (IsOp<complex::SqrtOp<'a>>, (IsOp<complex::TanOp<'a>>, (IsOp<complex::TanhOp<'a>>, (IsOp<complex::PowiOp<'a>>, (IsOp<complex::PowOp<'a>>, (IsOp<complex::RsqrtOp<'a>>, (IsOp<complex::DivOp<'a>>, ())))))))))))))))))))))))), ()>(ssa, op, &patterns)
     }
 }

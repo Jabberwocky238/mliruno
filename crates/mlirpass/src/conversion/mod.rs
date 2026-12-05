@@ -13,3 +13,7 @@ mod math_to_libm;
 pub use math_to_libm::ConvertMathToLibm;
 #[cfg(all(feature = "dialect.complex", feature = "dialect.func"))]
 pub use complex_to_libm::ConvertComplexToLibm;
+#[cfg(all(feature = "dialect.complex", feature = "dialect.arith", feature = "dialect.math"))]
+mod complex_to_standard;
+#[cfg(all(feature = "dialect.complex", feature = "dialect.arith", feature = "dialect.math"))]
+pub use complex_to_standard::ConvertComplexToStandard;

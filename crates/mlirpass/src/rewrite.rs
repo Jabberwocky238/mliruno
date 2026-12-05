@@ -1102,16 +1102,15 @@ impl<Illegal> Target<Illegal> {
     }
 }
 
-/// Applies `patterns` to the ops inside `root` that `Illegal` lists until none is left or none
-/// of them changes any more (upstream `applyPartialConversion`): an illegal op left is an error
-/// (`failed to legalize operation`), as upstream reports it of an op the target marks illegal.
-/// Ops the patterns make are tried in turn (an op unrolled into illegal scalar ops converts them
-/// too). Unlike upstream, a pattern that fails half way is not rolled back: patterns check before
-/// they change anything.
-pub fn apply_partial_conversion<'a, O: Registry, P: Patterns<'a, O>, Illegal: OpSet<O>>(ssa: &mut SSA<'a, O>, root: OpId, patterns: &Selection<'a, O, P>) -> Result<(), mlircontext::Error> {
+/// Applies `patterns` to the ops inside `root` that `Convert` or `Illegal` lists until none of
+/// them changes any more (upstream `applyPartialConversion`): an op of `Illegal` left is an error
+/// (`failed to legalize operation`), one only of `Convert` (neither legal nor illegal to the
+/// target) may stay, as upstream lets it. Ops the patterns make are tried in turn (an op unrolled
+/// into illegal scalar ops converts them too). Unlike upstream, a pattern that fails half way is
+/// not rolled back: patterns check before they change anything.
+pub fn apply_partial_conversion<'a, O: Registry, P: Patterns<'a, O>, Convert: OpSet<O>, Illegal: OpSet<O>>(ssa: &mut SSA<'a, O>, root: OpId, patterns: &Selection<'a, O, P>) -> Result<(), mlircontext::Error> {
     loop {
-        let todo: Vec<OpId> = ssa.preorder(root).into_iter().filter(|o| *o != root && Target::<Illegal>::illegal(ssa, *o)).collect();
-        let Some(&first) = todo.first() else { return Ok(()) };
+        let todo: Vec<OpId> = ssa.preorder(root).into_iter().filter(|o| *o != root && (Convert::has(ssa.op(*o)) || Illegal::has(ssa.op(*o)))).collect();
         let mut changed = false;
         let mut r = Rewriter::new(ssa);
         for op in todo {
@@ -1122,8 +1121,11 @@ pub fn apply_partial_conversion<'a, O: Registry, P: Patterns<'a, O>, Illegal: Op
             changed |= patterns.apply_one(&mut r, op);
         }
         if !changed {
-            let name = ssa.name(first);
-            return Err(mlircontext::Error(alloc::format!("failed to legalize operation '{name}'")));
+            break;
         }
+    }
+    match ssa.preorder(root).into_iter().find(|o| *o != root && Target::<Illegal>::illegal(ssa, *o)) {
+        Some(op) => Err(mlircontext::Error(alloc::format!("failed to legalize operation '{}'", ssa.name(op)))),
+        None => Ok(()),
     }
 }

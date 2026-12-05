@@ -98,6 +98,6 @@ impl<'a, O: mlirformat::Registry<'a> + Contains<func::FuncOp<'a>> + Contains<fun
 
     fn run(ssa: &mut SSA<'a, O>, op: OpId, _: &Options<'_>, _: &X) -> Result<(), mlircontext::Error> {
         let patterns: Selection<'a, O, (ComplexOpToLibmCall<complex::PowOp<'a>>, (ComplexOpToLibmCall<complex::SqrtOp<'a>>, (ComplexOpToLibmCall<complex::TanhOp<'a>>, (ComplexOpToLibmCall<complex::CosOp<'a>>, (ComplexOpToLibmCall<complex::SinOp<'a>>, (ComplexOpToLibmCall<complex::ConjOp<'a>>, (ComplexOpToLibmCall<complex::LogOp<'a>>, (ComplexOpToLibmCall<complex::AbsOp<'a>>, (ComplexOpToLibmCall<complex::AngleOp<'a>>, (ComplexOpToLibmCall<complex::TanOp<'a>>, ()))))))))))> = Selection::all();
-        apply_partial_conversion::<O, _, (IsOp<complex::PowOp<'a>>, (IsOp<complex::SqrtOp<'a>>, (IsOp<complex::TanhOp<'a>>, (IsOp<complex::CosOp<'a>>, (IsOp<complex::SinOp<'a>>, (IsOp<complex::ConjOp<'a>>, (IsOp<complex::LogOp<'a>>, (IsOp<complex::AbsOp<'a>>, (IsOp<complex::AngleOp<'a>>, (IsOp<complex::TanOp<'a>>, ()))))))))))>(ssa, op, &patterns)
+        apply_partial_conversion::<O, _, (), (IsOp<complex::PowOp<'a>>, (IsOp<complex::SqrtOp<'a>>, (IsOp<complex::TanhOp<'a>>, (IsOp<complex::CosOp<'a>>, (IsOp<complex::SinOp<'a>>, (IsOp<complex::ConjOp<'a>>, (IsOp<complex::LogOp<'a>>, (IsOp<complex::AbsOp<'a>>, (IsOp<complex::AngleOp<'a>>, (IsOp<complex::TanOp<'a>>, ()))))))))))>(ssa, op, &patterns)
     }
 }

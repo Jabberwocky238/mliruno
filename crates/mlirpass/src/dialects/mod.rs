@@ -13,6 +13,8 @@ mod affine;
 mod amdgpu;
 #[cfg(feature = "dialect.arith")]
 mod arith;
+#[cfg(feature = "dialect.arith")]
+pub(crate) use arith::Fmf;
 #[cfg(feature = "dialect.arm_neon")]
 mod arm_neon;
 #[cfg(feature = "dialect.arm_sme")]

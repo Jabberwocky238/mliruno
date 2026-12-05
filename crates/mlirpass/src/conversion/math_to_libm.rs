@@ -389,6 +389,6 @@ impl<'a, O: LibmRegistry<'a> + Contains<math::AbsF<'a>> + Contains<math::AcosOp<
 
     fn run(ssa: &mut SSA<'a, O>, op: OpId, _: &Options<'_>, _: &X) -> Result<(), mlircontext::Error> {
         let patterns: Selection<'a, O, MathToLibmPatterns<'a>> = Selection::all();
-        apply_partial_conversion::<O, _, (InDialect<math::MathDialect<'a>>, ())>(ssa, op, &patterns)
+        apply_partial_conversion::<O, _, (), (InDialect<math::MathDialect<'a>>, ())>(ssa, op, &patterns)
     }
 }

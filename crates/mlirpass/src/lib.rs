@@ -33,6 +33,8 @@ pub use dialects::GpuDecomposeMemrefs;
 pub use conversion::ConvertMathToLibm;
 #[cfg(all(feature = "dialect.complex", feature = "dialect.func"))]
 pub use conversion::ConvertComplexToLibm;
+#[cfg(all(feature = "dialect.complex", feature = "dialect.arith", feature = "dialect.math"))]
+pub use conversion::ConvertComplexToStandard;
 pub use transforms::{cse, equivalent, Canonicalizer, Cse, StripDebugInfo, Transforms, TrivialDce};
 pub use rewrite::{
     apply_greedily, constant_value, operand_constants, try_fold, walk_and_apply, BothPatterns, Canonicalize, Change, DialectList, DialectRewrites, Fold, FoldList, FoldResult, Folded, Folder, Folding, Folds, GreedyConfig, Materialize, NoConstants, NoFolding,
