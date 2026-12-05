@@ -1637,6 +1637,20 @@ impl BranchOps for CfDialect { fn successor_operands<O: Registry>(&self, ssa: &S
   - P1（0a689d10 时）：P1-4 全部；P1-5 11077/11834（基线 11833）；P1-6 parse 163/417、verify 730/1047（不低于基线）；
     往返（`tests/fixtures.rs`，自定义形式与泛型形式各自是不动点）：自定义形式 64、上游源码 74、泛型 186 段失败，余下的都在
     各方言的自定义语法（jw238-c0、jw238-3e 在修）。
+  - P1 与单元测试（2026-12-05，mlirformat 0.13.11 / 61861142 时）：P1-4、P1-5、P1-7 全部；P1-6 parse 163/417、verify 700/1047
+    （不低于基线）；单元测试（`mlir_cases!`）8275/8343（基线 8274）；往返只剩 rocdl 两段自定义形式打印失败。
+    P1-8：mlircontext、mlirformat（全部方言）在无 std 目标（thumbv7em-none-eabihf）上能构建；46 个方言逐个单独打开都能构建；
+    核心文件无警告，方言目录还有约 550 条（多为生成代码未用的变量）。
+  - 用户 2026-12-04 的决定：mlir-opt 自己不是不动点的段落列入 `excluded.txt`（原因 `mlir-opt-not-a-fixed-point`，由
+    `scripts/accept/excluded.py` 写出：SPIRV control-flow-ops#60、Affine simplify-structures 泛型#8）；`test.special.op`（上游靠
+    allowUnregistered）所在段落排除；`reject_verify` 用例读不进来也算拒绝（与 P1-6 同口径）；测试只由 jw238-bc 跑。
+  - 迁移中修掉的核心问题（有测试才发现）：读到的别名名字与打印器对不上；`UnitProp` 的 false 被省；可丢弃属性被拒（隐式
+    attrs/loc 字段）；隐式 module 不当符号表；读自定义形式不补默认值（`populateDefaultAttrs`）；泛型打印仍省方言前缀；
+    region 按文本顺序而非声明顺序给 op（`Parser::declare_regions`）；泛型形式读 isolated op 的 region 时错误地隔离名字，
+    校验器缺 IsolatedFromAbove 检查；affine map 的别名没有替换成 map，affine 的校验在空跑；`close_region` 的错误被丢弃。
+    test 方言的测试以前一段都没跑（`excluded.txt` 排除了所有 test 段），已改为只跳过含未声明 op 的段。
+  - mlirpass 上游 pass 测试（`crates/mlirpass/tests/upstream_passes.rs`，全部上游方言 + test 方言，`UpstreamPasses`）：
+    95fb1bbb 时 exact 1478 / mismatch 452 / error 8 / unsupported 3930（迁移前下限 7616；差距主要是未迁的 pass）。
 
 ---
 
