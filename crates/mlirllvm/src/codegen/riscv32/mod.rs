@@ -21,30 +21,32 @@ use alloc::vec::Vec;
 
 use super::lir::{ArgAbi, BlockId, Function, InstId, Op, Val};
 use super::machine::{Fast, FastEmit, Frame, Func, Homes, Index, Isd, Kinds, OperandKind, Ops, Optimism, Pools, SLOT, Step, Template, fused_compares, is_call};
-use super::{Emit, MachineCode, MachineReloc, Mvt, RelocKind};
+use super::{Emit, Insts, MachineCode, MachineReloc, Mvt, NoInsts, Operand, RelocKind, Words};
 use crate::ir::{BinOp, CastOp, Error, IPred};
 use encode::{A, Asm};
 use isel::{FAST, ImmPred, Opcode, Reg};
 
 const PTR: Mvt = Mvt::I32;
 
-/// RV32I code (`ilp32`): LLVM's fast selector, its values in registers from `O1`.
+/// RV32I code (`ilp32`): LLVM's fast selector, its values in registers from `O1`; the
+/// instructions plugins bring encoded by `insts`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Riscv32Emit {
+pub struct Riscv32Emit<I = NoInsts> {
     pub optimism: Optimism,
+    pub insts: I,
 }
 
-impl Emit for Riscv32Emit {
+impl<I: Insts + Sync> Emit for Riscv32Emit<I> {
     fn emit<X: moremath::Executor + Sync>(&self, fs: &[Function], x: &X) -> Result<Vec<MachineCode>, Error> {
-        Ops::codes(fs, x, &|f| code(f, self.optimism))
+        Ops::codes(fs, x, &|f| code(f, self.optimism, &self.insts))
     }
 }
 
-fn code(f: &Function, optimism: Optimism) -> Result<MachineCode, Error> {
+fn code<I: Insts>(f: &Function, optimism: Optimism, insts: &I) -> Result<MachineCode, Error> {
     let func = Func::new(f);
     let name = f.name.clone();
     let at = |e: Error| Error(format!("riscv32: @{name}: {}", e.0));
-    let mut lower = Lower::new(&func, optimism).map_err(at)?;
+    let mut lower = Lower::new(&func, optimism, insts).map_err(at)?;
     lower.function().map_err(at)?;
     Ok(MachineCode { name: name.clone(), bytes: lower.asm.bytes, relocs: lower.relocs })
 }
@@ -140,7 +142,9 @@ const POOL: [Reg; 11] = [Reg::X9, Reg::X18, Reg::X19, Reg::X20, Reg::X21, Reg::X
 /// And from `O2`, for a value no call crosses: `t3`..`t5`, which the lowering leaves alone.
 const CLOBBERED: [Reg; 3] = [Reg::X28, Reg::X29, Reg::X30];
 
-struct Lower<'b, 'a> {
+struct Lower<'b, 'a, I> {
+    /// The instructions plugins bring.
+    insts: &'b I,
     f: &'b Func<'a>,
     asm: Asm,
     frame: Frame,
@@ -171,8 +175,8 @@ const TP: Reg = Reg::X4;
 /// A variadic function's register save area: eight words.
 const VA_PAD: i32 = 32;
 
-impl<'b, 'a> Lower<'b, 'a> {
-    fn new(func: &'b Func<'a>, optimism: Optimism) -> Result<Self, Error> {
+impl<'b, 'a, I: Insts> Lower<'b, 'a, I> {
+    fn new(func: &'b Func<'a>, optimism: Optimism, insts: &'b I) -> Result<Self, Error> {
         // A multiplication or a division is a call too (a libcall).
         let calls_at = |op: InstId| is_call(func, op) || libcall(func.op(op)).is_some();
         let pools = Pools { kept: &POOL, clobbered: &CLOBBERED, calls_at: &calls_at };
@@ -192,7 +196,7 @@ impl<'b, 'a> Lower<'b, 'a> {
         let frame = Frame::of(func, top, bottom, 0)?;
         let variadic = func.variadic;
         let pad = if variadic { VA_PAD } else { 0 };
-        Ok(Lower { f: func, asm: Asm::default(), frame, homes, saved, optimism, fused, blocks: BTreeMap::new(), next: None, fixups: Vec::new(), relocs: Vec::new(), variadic, pad, bottom: (bottom + 15) & !15, params: func.params.clone() })
+        Ok(Lower { insts, f: func, asm: Asm::default(), frame, homes, saved, optimism, fused, blocks: BTreeMap::new(), next: None, fixups: Vec::new(), relocs: Vec::new(), variadic, pad, bottom: (bottom + 15) & !15, params: func.params.clone() })
     }
 
     /// The constant `v` is, if `O2` puts it where it is read instead of anywhere.
@@ -584,6 +588,7 @@ impl<'b, 'a> Lower<'b, 'a> {
                 self.write(r, T[0])
             }
             Op::InlineAsm(a) => self.inline_asm(op, a),
+            Op::Ext(name) => self.ext(op, name),
             &Op::Br(to) => {
                 let values: Vec<Val> = func.branch_args(op, 0).to_vec();
                 self.jump(&values, to, true)
@@ -820,6 +825,50 @@ impl<'b, 'a> Lower<'b, 'a> {
         }
         for (i, &r) in outs.iter().enumerate() {
             self.write(r, T[i])?;
+        }
+        Ok(())
+    }
+
+    /// An instruction a plugin brings: its operands but the constants read into `t0`..`t2`
+    /// past its results', its words, its results written from `t0`...
+    fn ext(&mut self, op: InstId, name: &str) -> Result<(), Error> {
+        let func = self.f;
+        let ins: Vec<Val> = func.args(op).to_vec();
+        let outs: Vec<Val> = func.inst(op).results.to_vec();
+        let constant = |v: Val| {
+            func.def_of(v).and_then(|d| match func.op(d) {
+                Op::Int(x) => Some(crate::ir::sign_extend(*x, Ops::bits(func, v, PTR).ok()?) as i64),
+                _ => None,
+            })
+        };
+        let mut next = outs.len();
+        let mut ops = Vec::new();
+        for &v in &ins {
+            if let Some(c) = constant(v) {
+                ops.push(Operand::Imm(c));
+                continue;
+            }
+            let Some(&r) = T.get(next) else {
+                return Err(Error(format!("{name}: more than {} registers of operands and results", T.len())));
+            };
+            next += 1;
+            self.read(v, r, false)?;
+            ops.push(Operand::Reg(r.code() as u8));
+        }
+        if outs.len() > T.len() {
+            return Err(Error(format!("{name}: more than {} results", T.len())));
+        }
+        let results: Vec<u8> = (0..outs.len()).map(|k| T[k].code() as u8).collect();
+        let mut words = Words::default();
+        match self.insts.riscv32(name, &ops, &results, &mut words) {
+            Some(r) => r?,
+            None => return Err(Error(format!("the instruction {name} is not one the target has"))),
+        }
+        for w in words.0 {
+            self.asm.word(w);
+        }
+        for (k, &r) in outs.iter().enumerate() {
+            self.write(r, T[k])?;
         }
         Ok(())
     }

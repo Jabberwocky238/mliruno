@@ -86,6 +86,14 @@ signature, properties and lowering) and passes (`FunctionPass`, `ModulePass`), r
 same name. Nothing is global: the registry is a value the caller holds. An `llvm.*` declaration the
 registry does not know is an error when the module is read.
 
+Machine instructions come from outside the same way: an intrinsic kept for the target whose
+`machine()` is `LegalOp::Ext(name)` is an instruction of that name, which the backend asks an
+`Insts` to encode (`compile_with(.., &insts)`; `Riscv32Emit { optimism, insts }`). The backend reads
+the operands into registers (a constant one is given as its value), the plugin writes the
+instruction words, the backend writes the results back. A backend is generic over `Insts`: no
+dynamic dispatch. `tests/xuantie.rs` is the example: T-Head XuanTie's `th.addsl`, `th.ff1`,
+`th.rev` and `th.mveqz` (XTheadBa, XTheadBb, XTheadCondMov) for RV32, checked against llvm-mc.
+
 ## Tests
 
 ```sh

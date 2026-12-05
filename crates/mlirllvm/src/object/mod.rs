@@ -130,6 +130,20 @@ impl Target {
 /// compiled on `x`.
 #[cfg_attr(not(any(feature = "target.x86_64", feature = "target.aarch64", feature = "target.x86", feature = "target.mips32", feature = "target.mips64", feature = "target.riscv32")), allow(unused_variables, reason = "with no backend nothing runs on the executor"))]
 pub fn compile<X: moremath::Executor + Sync>(m: &crate::ir::Module, r: &Registry<'_>, target: Target, level: OptLevel, x: &X) -> Result<Compiled, Error> {
+    compile_with(m, r, target, level, x, &crate::codegen::NoInsts)
+}
+
+/// [`compile`], the instructions plugins bring (`insts`) encoded where their intrinsics are
+/// kept for the target.
+#[cfg_attr(not(any(feature = "target.x86_64", feature = "target.aarch64", feature = "target.x86", feature = "target.mips32", feature = "target.mips64", feature = "target.riscv32")), allow(unused_variables, reason = "with no backend nothing runs on the executor"))]
+pub fn compile_with<X: moremath::Executor + Sync, I: crate::codegen::Insts + Sync>(
+    m: &crate::ir::Module,
+    r: &Registry<'_>,
+    target: Target,
+    level: OptLevel,
+    x: &X,
+    insts: &I,
+) -> Result<Compiled, Error> {
     let mut legal = target.legal();
     // NEON vectors through the DAG selector (the fast selector of `O0` takes the lanes)
     legal.vectors = target.arch == Arch::AArch64 && level != OptLevel::O0;
@@ -155,7 +169,7 @@ pub fn compile<X: moremath::Executor + Sync>(m: &crate::ir::Module, r: &Registry
         #[cfg(feature = "target.mips64")]
         Arch::Mips64 => crate::codegen::Mips64Emit { optimism: level.into() }.emit(&fs, x),
         #[cfg(feature = "target.riscv32")]
-        Arch::Riscv32 => crate::codegen::Riscv32Emit { optimism: level.into() }.emit(&fs, x),
+        Arch::Riscv32 => crate::codegen::Riscv32Emit { optimism: level.into(), insts }.emit(&fs, x),
         #[allow(unreachable_patterns, reason = "one arm per `target.*` feature")]
         arch => Err(Error(format!("the {arch:?} backend is not built in (its `target.*` feature)"))),
     }?;

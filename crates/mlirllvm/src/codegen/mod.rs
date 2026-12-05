@@ -3,6 +3,7 @@
 //! (LLVM's fast selector at -O0, its SelectionDAG patterns above), the register allocation and
 //! frame, and the encoding; and a JIT's stencils.
 
+mod insts;
 mod lir;
 mod legal;
 #[cfg_attr(
@@ -28,6 +29,7 @@ use alloc::vec::Vec;
 
 pub(crate) use legal::constant_bytes;
 pub use legal::{legalize, DataKind, DataReloc, Layout, Legal, Linkage, MachineData, ModuleData, Pairs, Shape, VaList};
+pub use insts::{Insts, NoInsts, Operand, Words};
 pub use lir::{Function as LegalFunction, Math, Op as LegalOp};
 pub use machine::{CodeModel, MachineCode, MachineReloc, RelocKind};
 #[cfg(any(feature = "target.x86", feature = "target.mips32", feature = "target.mips64", feature = "target.riscv32"))]

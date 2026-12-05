@@ -157,6 +157,10 @@ pub enum Op {
     InsertElement,
     /// `a, b`, the mask
     Shuffle(Vec<i32>),
+    /// An instruction a plugin brings to the target, by its name: the operands, then the
+    /// results (a call of a plugin's intrinsic kept for the target; the backend asks its
+    /// [`crate::codegen::Insts`] for the encoding).
+    Ext(String),
 }
 
 impl Op {
@@ -166,7 +170,7 @@ impl Op {
 
     /// Whether removing it, unused, changes nothing.
     pub fn is_pure(&self) -> bool {
-        !matches!(self, Self::Store { .. } | Self::Load { volatile: true, .. } | Self::Call { .. } | Self::Fence(_) | Self::InlineAsm(_) | Self::VaStart | Self::StackSave | Self::StackRestore | Self::Alloca { .. }) && !self.is_terminator()
+        !matches!(self, Self::Store { .. } | Self::Load { volatile: true, .. } | Self::Call { .. } | Self::Fence(_) | Self::InlineAsm(_) | Self::Ext(_) | Self::VaStart | Self::StackSave | Self::StackRestore | Self::Alloca { .. }) && !self.is_terminator()
     }
 
     /// Whether it is a constant: made anew where it is used costs nothing but its instruction.
@@ -408,6 +412,7 @@ impl fmt::Display for Function {
                     Op::Unreachable => f.write_str("unreachable")?,
                     Op::Fence(o) => write!(f, "fence {}", o.keyword())?,
                     Op::InlineAsm(a) => write!(f, "asm {:?}", String::from_utf8_lossy(&a.asm))?,
+                    Op::Ext(n) => write!(f, "ext {n}")?,
                     Op::VaStart => f.write_str("va_start")?,
                     Op::StackSave => f.write_str("stacksave")?,
                     Op::StackRestore => f.write_str("stackrestore")?,

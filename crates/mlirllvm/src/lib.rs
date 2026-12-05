@@ -35,14 +35,14 @@ pub use codegen::X86Emit;
 #[cfg(feature = "target.x86_64")]
 pub use codegen::X86_64Emit;
 pub use codegen::{
-    CodeModel, DataKind, DataReloc, Emit, Hole, HoleKind, Layout, Legal, LegalFunction, LegalOp, Linkage, MachineCode, MachineData, MachineReloc, Math, ModuleData,
-    OptLevel, Pairs, RelocKind, Shape, Stencil, StencilEmit, Stencils, VaList, legalize,
+    CodeModel, DataKind, DataReloc, Emit, Hole, HoleKind, Insts, Layout, Legal, LegalFunction, LegalOp, Linkage, MachineCode, MachineData, MachineReloc, Math, ModuleData,
+    NoInsts, Operand, OptLevel, Pairs, RelocKind, Shape, Stencil, StencilEmit, Stencils, VaList, Words, legalize,
 };
 pub use intrinsics::{Expand, Intrinsic, Intrinsics, Lowering, Prop, Sig};
 pub use ir::{
     Atomic, Attr, BinOp, Block, BlockId, Call, CallAttrs, CastOp, ConstExpr, ConstKind, Constant, Error, FPred, FastMath, Flags, FloatKind, Function, FunctionType, GepFlags,
     Global, IPred, InlineAsm, Inst, InstId, IntFlags, Module, Op, Ordering, Param, ParamAttrs, RmwOp, Tail, Type, Value, parse,
 };
-pub use object::{Arch, Compiled, Format, Target, compile, write};
+pub use object::{Arch, Compiled, Format, Target, compile, compile_with, write};
 pub use opt::{Context, EarlyCse, FunctionPass, Gvn, InstCombine, InstSimplify, Licm, Mem2Reg, ModulePass, Pass, Passes, Pipeline, Sccp, SimplifyCfg, Sroa, TailCallElim};
 pub use plugin::{Plugin, Registry};

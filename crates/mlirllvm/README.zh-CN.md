@@ -82,6 +82,12 @@ print!("{m}");
 pass（`FunctionPass`、`ModulePass`），同名的会被替换。没有全局变量：注册表是调用方持有的值。读 `.ll` 时遇到
 注册表里没有的 `llvm.*` 声明直接报错。
 
+机器指令也可以从外部扩展：一个保留给目标的 intrinsic，如果它的 `machine()` 是 `LegalOp::Ext(name)`，就是一条名为
+`name` 的指令，后端请 `Insts` 给出编码（`compile_with(.., &insts)`；`Riscv32Emit { optimism, insts }`）。后端
+把操作数读进寄存器（常量直接给出它的值），插件写出指令字，后端再把结果写回。后端对 `Insts` 泛型，没有动态派发。
+示例见 `tests/xuantie.rs`：平头哥玄铁的 `th.addsl`、`th.ff1`、`th.rev`、`th.mveqz`（XTheadBa、XTheadBb、
+XTheadCondMov），RV32，用 llvm-mc 核对。
+
 ## 测试
 
 ```sh

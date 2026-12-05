@@ -375,7 +375,7 @@ fn cross() {
         #[cfg(feature = "target.mips64")]
         ("mips64", "mips64el -mcpu=mips64r2", &mips64el, |fs, optimism| mlirllvm::Mips64Emit { optimism }.emit(fs, &moremath::ThreadSingle)),
         #[cfg(feature = "target.riscv32")]
-        ("riscv32", "riscv32", &riscv32, |fs, optimism| mlirllvm::Riscv32Emit { optimism }.emit(fs, &moremath::ThreadSingle)),
+        ("riscv32", "riscv32", &riscv32, |fs, optimism| mlirllvm::Riscv32Emit { optimism, insts: mlirllvm::NoInsts }.emit(fs, &moremath::ThreadSingle)),
     ];
     let modules = [("run", include_str!("machine_code/run.ll")), ("run32", include_str!("machine_code/run32.ll")), ("run32f", include_str!("machine_code/run32f.ll"))];
     let intrinsics = mlirllvm::Intrinsics::builtin();
