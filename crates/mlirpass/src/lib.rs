@@ -41,6 +41,7 @@ pub use interfaces::{
     visit_destructurable_allocation_op_interface, which_destructurable_allocation_op_interface, DestructurableAllocationOpInterface, DestructurableAllocationOpInterfaceDialects, DestructurableAllocationOpInterfaceOps, DestructurableAllocationOpInterfaceRegistry, DestructurableAllocationOpInterfaceVisitor,
     visit_safe_memory_slot_access_op_interface, which_safe_memory_slot_access_op_interface, SafeMemorySlotAccessOpInterface, SafeMemorySlotAccessOpInterfaceDialects, SafeMemorySlotAccessOpInterfaceOps, SafeMemorySlotAccessOpInterfaceRegistry, SafeMemorySlotAccessOpInterfaceVisitor,
     visit_destructurable_accessor_op_interface, which_destructurable_accessor_op_interface, DestructurableAccessorOpInterface, DestructurableAccessorOpInterfaceDialects, DestructurableAccessorOpInterfaceOps, DestructurableAccessorOpInterfaceRegistry, DestructurableAccessorOpInterfaceVisitor,
+    visit_memory_space_cast_consumer_op_interface, which_memory_space_cast_consumer_op_interface, MemorySpaceCastConsumerOpInterface, MemorySpaceCastConsumerOpInterfaceDialects, MemorySpaceCastConsumerOpInterfaceOps, MemorySpaceCastConsumerOpInterfaceRegistry, MemorySpaceCastConsumerOpInterfaceVisitor,
     get_subelement_index_map, get_type_at_index,
 };
 
@@ -108,6 +109,8 @@ pub use conversion::ConvertMemrefToSpirv;
 pub use conversion::ConvertMathToSpirv;
 #[cfg(all(feature = "dialect.complex", feature = "dialect.spirv"))]
 pub use conversion::ConvertComplexToSpirv;
+#[cfg(all(feature = "dialect.vector", feature = "dialect.arith", feature = "dialect.memref", feature = "dialect.ub", feature = "dialect.spirv"))]
+pub use conversion::ConvertVectorToSpirv;
 #[cfg(all(feature = "dialect.tensor", feature = "dialect.arith", feature = "dialect.func", feature = "dialect.spirv"))]
 pub use conversion::ConvertTensorToSpirv;
 #[cfg(all(feature = "dialect.math", feature = "dialect.emitc"))]

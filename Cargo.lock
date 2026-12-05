@@ -144,14 +144,14 @@ dependencies = [
  "libm",
  "mlircontext 0.1.7 (registry+https://github.com/rust-lang/crates.io-index)",
  "mlirformat 0.13.8 (registry+https://github.com/rust-lang/crates.io-index)",
- "mlirpass-macros 0.6.3 (registry+https://github.com/rust-lang/crates.io-index)",
+ "mlirpass-macros 0.6.4 (registry+https://github.com/rust-lang/crates.io-index)",
  "moremath 0.2.3 (registry+https://github.com/rust-lang/crates.io-index)",
  "thiserror",
 ]
 
 [[package]]
 name = "mlirpass-macros"
-version = "0.6.3"
+version = "0.6.4"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -160,9 +160,9 @@ dependencies = [
 
 [[package]]
 name = "mlirpass-macros"
-version = "0.6.3"
+version = "0.6.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3e46bea2faecc1aebda6f3de488871a668f2efab0098d8db38759b839d399f95"
+checksum = "6616f31854cbe4254fae2ca1dc01750c4e86ff03628a00ba71d172bda80b7577"
 dependencies = [
  "proc-macro2",
  "quote",
