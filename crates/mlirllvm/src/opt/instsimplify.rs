@@ -173,4 +173,9 @@ mod tests {
             include_str!("../../tests/opt/instsimplify/intrinsics.expected.ll"),
         );
     }
+
+    #[test]
+    fn compares_by_ranges() {
+        check("instsimplify", include_str!("../../tests/opt/instsimplify/ranges.ll"), include_str!("../../tests/opt/instsimplify/ranges.expected.ll"));
+    }
 }

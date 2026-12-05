@@ -705,6 +705,10 @@ impl Query<'_> {
             }
         }
         let _ = exact;
+        // isDivZero: X / Y is 0, X % Y is X
+        if self.div_zero(&a, &b, ty, signed) {
+            return if div { zero(ty) } else { Some(a) };
+        }
         // srem / urem of a shl of the divisor
         if !div
             && let Some(d) = self.def(&a)
@@ -715,6 +719,80 @@ impl Query<'_> {
             return zero(ty);
         }
         None
+    }
+
+    /// LLVM's `computeConstantRange` of `v`, of `w` bits, the part of `setLimitsForBinOp` there
+    /// is: a binary operation on a constant (`and`, `or`, `lshr`, `ashr`, `udiv`, `sdiv`,
+    /// `urem`, `srem`).
+    fn op_range(&self, v: &Value, w: u32) -> Option<super::range::Range> {
+        use super::range::Range;
+        let d = self.def(v)?;
+        let Op::Bin(op, _) = d.op else { return None };
+        let (_, c) = konst(&d.args[1]).and_then(fold::int)?;
+        let umax = truncate(u128::MAX, w);
+        let smin = 1u128 << (w - 1);
+        let smax = smin - 1;
+        let sx = |x: u128| crate::ir::sign_extend(x, w);
+        let t = |x: i128| truncate(x as u128, w);
+        let r = match op {
+            BinOp::And => Range::non_empty(w, 0, truncate(c + 1, w)),
+            BinOp::Or => Range::non_empty(w, c, 0),
+            BinOp::LShr if c < u128::from(w) => Range::non_empty(w, 0, truncate((umax >> c) + 1, w)),
+            BinOp::AShr if c < u128::from(w) => Range::non_empty(w, t(sx(smin) >> c), t((sx(smax) >> c) + 1)),
+            BinOp::UDiv if c != 0 => Range::non_empty(w, 0, truncate(umax / c + 1, w)),
+            BinOp::SDiv if c == umax => Range::non_empty(w, smin + 1, truncate(smax + 1, w)),
+            BinOp::SDiv if c != 0 && (c & smin != 0 || c > 1) => {
+                let (lo, hi) = (sx(smin) / sx(c), sx(smax) / sx(c));
+                let (lo, hi) = if lo > hi { (hi, lo) } else { (lo, hi) };
+                Range::non_empty(w, t(lo), t(hi + 1))
+            }
+            BinOp::URem if c != 0 => Range::non_empty(w, 0, c),
+            BinOp::SRem if c != 0 => {
+                let a = sx(c).unsigned_abs();
+                Range::non_empty(w, t(1 - a as i128), t(a as i128))
+            }
+            _ => return None,
+        };
+        (!r.is_full()).then_some(r)
+    }
+
+    /// LLVM's `isDivZero`: `x / y` is 0 (`(X srem Y) sdiv Y`; signed, `|x| < |y|` with one of
+    /// them a constant; unsigned, `x <u y`), as the compares simplify.
+    fn div_zero(&self, x: &Value, y: &Value, ty: &Type, signed: bool) -> bool {
+        let Some(w) = ty.int_bits() else { return false };
+        let holds = |p: IPred, a: &Value, b: &Value| matches!(self.icmp(p, a.clone(), b.clone(), RECURSION - 1), Some(Value::Const(c)) if fold::int(&c) == Some((1, 1)));
+        let k = |v: u128| Value::Const(Constant::int(w, v));
+        let min = 1u128 << (w - 1);
+        if signed {
+            if self.as_bin(x, BinOp::SRem).is_some_and(|(_, d, _)| same(d, y)) {
+                return true;
+            }
+            let abs = |c: u128| if c & min != 0 { truncate(c.wrapping_neg(), w) } else { c };
+            if let Some((_, c)) = konst(x).and_then(fold::int)
+                && c != min
+            {
+                let (p, n) = (abs(c), truncate(abs(c).wrapping_neg(), w));
+                if holds(IPred::Slt, y, &k(n)) || holds(IPred::Sgt, y, &k(p)) {
+                    return true;
+                }
+            }
+            if let Some((_, c)) = konst(y).and_then(fold::int) {
+                if c == min {
+                    return holds(IPred::Ne, x, y);
+                }
+                let (p, n) = (abs(c), truncate(abs(c).wrapping_neg(), w));
+                if holds(IPred::Sgt, x, &k(n)) && holds(IPred::Slt, x, &k(p)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        if let Some((_, c)) = konst(y).and_then(fold::int)
+            && super::known::known(self.f, x, 0).max() < c
+        {
+            return true;
+        }
+        holds(IPred::Ult, x, y)
     }
 
     fn negation_nsw(&self, x: &Value, y: &Value) -> bool {
@@ -886,6 +964,16 @@ impl Query<'_> {
                 IPred::Sgt if c == smax => return truth(false),
                 IPred::Sle if c == smax => return truth(true),
                 _ => {}
+            }
+            // the range of the left (computeConstantRange) in the compare's region or out of it
+            if let Some(lr) = self.op_range(&l, w) {
+                let region = super::range::Range::exact_icmp(pred, w, c);
+                if region.contains(&lr) {
+                    return truth(true);
+                }
+                if region.inverse().contains(&lr) {
+                    return truth(false);
+                }
             }
         }
         // zext x, zext y: compare x and y unsigned

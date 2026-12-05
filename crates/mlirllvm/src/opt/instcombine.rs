@@ -1330,6 +1330,12 @@ impl<'f> Combiner<'f> {
                 }
                 self.mul_no_wrap(i, flags)
             }
+            BinOp::SDiv | BinOp::UDiv
+                if let Some(c2) = c
+                    && let Some(a) = self.div_of_div(op, &x, c2, w) =>
+            {
+                a
+            }
             BinOp::SDiv => {
                 let Some(c) = c else {
                     // both non-negative: udiv
@@ -2111,6 +2117,32 @@ impl<'f> Combiner<'f> {
         }
         self.set_flags(i, nf);
         Act::Same
+    }
+
+    /// `commonIDivTransforms`: `(X / C1) / C2` as `X / (C1*C2)` when the product does not
+    /// overflow (signed of `sdiv`s).
+    fn div_of_div(&mut self, op: BinOp, x: &Value, c2: u128, w: u32) -> Option<Act> {
+        let (iop, _, d) = self.bin_of(x)?;
+        if iop != op {
+            return None;
+        }
+        let (_, c1) = int_of(&self.arg(d, 1))?;
+        let product = if op == BinOp::SDiv {
+            let p = crate::ir::sign_extend(c1, w).checked_mul(crate::ir::sign_extend(c2, w))?;
+            let half = 1i128 << (w - 1);
+            if w < 128 && (p < -half || p >= half) {
+                return None;
+            }
+            truncate(p as u128, w)
+        } else {
+            let p = c1.checked_mul(c2)?;
+            if w < 128 && p >> w != 0 {
+                return None;
+            }
+            p
+        };
+        let a = self.arg(d, 0);
+        Some(Act::New(Box::new(Inst { op: Op::Bin(op, Flags::default()), ty: Type::Int(w), args: vec![a, Value::Const(Constant::int(w, product))], name: None })))
     }
 
     /// LLVM's `canonicalizeICmpBool`: a compare of booleans as their logic (`eq` `~(A ^ B)`, `ne`
@@ -2992,6 +3024,11 @@ mod tests {
             include_str!("../../tests/opt/instcombine/implied.ll"),
             include_str!("../../tests/opt/instcombine/implied.expected.ll"),
         );
+    }
+
+    #[test]
+    fn divisions_of_divisions() {
+        check("instcombine", include_str!("../../tests/opt/instcombine/divdiv.ll"), include_str!("../../tests/opt/instcombine/divdiv.expected.ll"));
     }
 
     #[test]
