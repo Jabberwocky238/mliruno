@@ -89,7 +89,7 @@ impl<'a> Parse<'a> for WarpExecuteOnLane0Op<'a> {
         }
         let results = if p.eat("->") { p.results_ty()? } else { Vec::new() };
         let warp_region = p.region()?;
-        p.close_region(warp_region, "gpu.yield");
+        p.close_region(warp_region, "gpu.yield")?;
         let warp_size = Attribute::of_int(size.into(), Type::int(64));
         let (__laneid, __args, __warp_size, __warp_region, __laneid_ty, __args_ty, __results, __attrs, __loc,) = (laneid, args, warp_size, warp_region, Type::Index, args_ty, results, p.opt_dict()?, p.opt_loc()?,);
         let op = WarpExecuteOnLane0Op { warp_size: __warp_size, ..Default::default() };

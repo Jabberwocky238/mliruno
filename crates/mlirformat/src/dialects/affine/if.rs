@@ -73,11 +73,11 @@ impl<'a> Parse<'a> for If<'a> {
             false => Vec::new(),
         };
         let then_region = p.region()?;
-        p.close_region(then_region, "affine.yield");
+        p.close_region(then_region, "affine.yield")?;
         let else_region = match p.eat_kw("else") {
             true => {
                 let r = p.region()?;
-                p.close_region(r, "affine.yield");
+                p.close_region(r, "affine.yield")?;
                 r
             }
             false => p.empty_region(),

@@ -53,10 +53,10 @@ impl<'a> Parse<'a> for IfOp<'a> {
     fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let condition = p.value()?;
         let then_region = p.region()?;
-        p.close_region(then_region, "emitc.yield");
+        p.close_region(then_region, "emitc.yield")?;
         let else_region = if p.eat_kw("else") {
             let r = p.region()?;
-            p.close_region(r, "emitc.yield");
+            p.close_region(r, "emitc.yield")?;
             r
         } else {
             p.empty_region()

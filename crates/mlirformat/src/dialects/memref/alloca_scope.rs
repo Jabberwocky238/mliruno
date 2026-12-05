@@ -50,7 +50,7 @@ impl<'a> Parse<'a> for AllocaScopeOp<'a> {
     fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let results = if p.eat("->") { p.results_ty()? } else { Vec::new() };
         let body_region = p.region()?;
-        p.close_region(body_region, "memref.alloca_scope.return");
+        p.close_region(body_region, "memref.alloca_scope.return")?;
         let (__body_region, __results, __attrs, __loc,) = (body_region, results, p.opt_dict()?, p.opt_loc()?,);
         let op = AllocaScopeOp { ..Default::default() };
         let state = AllocaScopeOp::state(AllocaScopeOpParts { body_region: __body_region, results: __results }.typed(p), __attrs, __loc);

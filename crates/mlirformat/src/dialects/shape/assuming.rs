@@ -59,7 +59,7 @@ impl<'a> Parse<'a> for AssumingOp<'a> {
         let witness = p.value()?;
         let results = if p.eat("->") { p.results_ty()? } else { Vec::new() };
         let do_region = p.region()?;
-        p.close_region(do_region, "shape.assuming_yield");
+        p.close_region(do_region, "shape.assuming_yield")?;
         let witness_ty = Type::from_text("!shape.witness").or_else(|e| p.err(e.msg))?;
         let (__witness, __do_region, __witness_ty, __results, __attrs, __loc,) = (witness, do_region, witness_ty, results, p.opt_dict()?, p.opt_loc()?,);
         let op = AssumingOp { ..Default::default() };
