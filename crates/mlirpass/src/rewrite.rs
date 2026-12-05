@@ -1204,6 +1204,32 @@ impl<'r, 'a, O: Registry + Contains<mlirformat::builtin::UnrealizedConversionCas
         T::convert_one(self.ssa.value_type(self.ssa.result(op, i)))
     }
 
+    /// The arguments of `block` given the types conversion `T` makes of them, their uses taking
+    /// the old types back through an unrealized cast at its start (upstream's signature conversion
+    /// and its source materializations); `None`, and nothing changed, where one does not convert
+    pub fn convert_block_args<T: TypeConversion>(&mut self, block: BlockId) -> Option<()> {
+        let args: Vec<ValueId> = self.ssa.args(block).to_vec();
+        let to: Vec<Type<'a>> = args.iter().map(|a| T::convert_one(self.ssa.value_type(*a))).collect::<Option<_>>()?;
+        let saved = self.at;
+        for (a, t) in args.into_iter().zip(to) {
+            let old = self.ssa.value_type(a).clone();
+            if old == t {
+                continue;
+            }
+            self.ssa.set_value_type(a, t.clone());
+            if !self.ssa.has_uses(a) {
+                continue;
+            }
+            self.at = Some(At::Start(block));
+            let parts = mlirformat::builtin::UnrealizedConversionCastParts { inputs: alloc::vec![a], input_types: alloc::vec![t], outputs: alloc::vec![old] };
+            let c = self.create(mlirformat::builtin::UnrealizedConversionCast::default(), mlirformat::builtin::UnrealizedConversionCast::state(parts, Vec::new(), None));
+            let r = self.ssa.result(c, 0);
+            self.replace_uses_if(a, r, |u| u.op != c);
+        }
+        self.at = saved;
+        Some(())
+    }
+
     /// `op` replaced by `with`, each cast back to the type of the result it replaces where that
     /// changed
     pub fn replace_converted(&mut self, op: OpId, with: &[ValueId]) {
