@@ -2,6 +2,7 @@ use super::*;
 
 #[mlir::op(
     "builtin.module",
+    verifier,
     default_dialect = "builtin",
     custom,
     traits(
@@ -22,6 +23,24 @@ pub struct ModuleOp<'a> {
     pub sym_name: Option<String>,
     pub sym_visibility: Option<String>,
     pub body: RegionId,
+}
+
+/// `builtin.module`'s verifier and its `NoRegionArguments` trait
+impl<'a> crate::VerifyOp<'a> for ModuleOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            if let Some(&r) = ssa.regions(op).first()
+                && ssa.blocks(r).first().is_some_and(|b| !ssa.args(*b).is_empty())
+            {
+                return Err("region should have no arguments".into());
+            }
+            if let Some(a) = ssa.attrs(op).iter().find(|a| !a.name.contains('.') && !matches!(&*a.name, "sym_name" | "sym_visibility")) {
+                return Err(alloc::format!("can only contain attributes with dialect-prefixed names, found: '{}'", a.name));
+            }
+            Ok(())
+        })
+    }
 }
 
 impl<'a> crate::Print<'a> for ModuleOp<'a> {
