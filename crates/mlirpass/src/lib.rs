@@ -45,6 +45,8 @@ pub use conversion::ConvertShapeToStd;
 pub use conversion::ConvertShapeConstraints;
 #[cfg(all(feature = "dialect.complex", feature = "dialect.func", feature = "dialect.arith"))]
 pub use conversion::ConvertComplexToRocdlLibraryCalls;
+#[cfg(all(feature = "dialect.vector", feature = "dialect.scf", feature = "dialect.memref", feature = "dialect.tensor", feature = "dialect.arith", feature = "dialect.affine"))]
+pub use conversion::ConvertVectorToScf;
 pub use transforms::{cse, equivalent, Canonicalizer, Cse, StripDebugInfo, Transforms, TrivialDce};
 pub use rewrite::{
     apply_greedily, constant_value, operand_constants, try_fold, walk_and_apply, BothPatterns, Canonicalize, Change, DialectList, DialectRewrites, Fold, FoldList, FoldResult, Folded, Folder, Folding, Folds, GreedyConfig, Materialize, NoConstants, NoFolding,
