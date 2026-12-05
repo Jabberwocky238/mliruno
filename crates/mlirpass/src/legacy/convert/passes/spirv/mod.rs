@@ -4,7 +4,6 @@ mod spirv_canonicalize_gl;
 mod decorate_spirv_composite_type_layout;
 #[cfg(feature = "target.spirv")]
 #[cfg(feature = "target.spirv")]
-mod spirv_promote_to_replicated_constants;
 #[cfg(feature = "target.spirv")]
 mod spirv_webgpu_prepare;
 #[cfg(feature = "target.spirv")]
@@ -25,7 +24,6 @@ pub use spirv_canonicalize_gl::*;
 pub use decorate_spirv_composite_type_layout::*;
 #[cfg(feature = "target.spirv")]
 #[cfg(feature = "target.spirv")]
-pub use spirv_promote_to_replicated_constants::*;
 #[cfg(feature = "target.spirv")]
 pub use spirv_webgpu_prepare::*;
 #[cfg(feature = "target.spirv")]

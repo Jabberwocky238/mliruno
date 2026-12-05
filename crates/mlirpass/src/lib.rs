@@ -30,6 +30,8 @@ pub use pass::{check_unique, parse, BothPasses, Decl, NoVerify, Options, Pass, P
 pub use dialects::SpirvCanonicalizeGl;
 #[cfg(feature = "dialect.spirv")]
 pub use dialects::SpirvRewriteInserts;
+#[cfg(feature = "dialect.spirv")]
+pub use dialects::SpirvPromoteToReplicatedConstants;
 #[cfg(all(feature = "dialect.gpu", feature = "dialect.memref", feature = "dialect.affine"))]
 pub use dialects::GpuDecomposeMemrefs;
 #[cfg(all(feature = "dialect.gpu", feature = "dialect.memref"))]
