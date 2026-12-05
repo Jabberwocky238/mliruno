@@ -274,6 +274,11 @@ impl<'a, O: MemrefSpirvRegistry<'a>> S<'_, '_, 'a, O> {
     }
 }
 
+/// upstream's `getElementPtr`, for the other conversions (vector's loads and stores)
+pub(super) fn element_ptr_with<'a, O: MemrefSpirvRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, tc: &SpirvTypes, mt: &Shaped<'a>, base: ValueId, indices: &[ValueId]) -> Option<ValueId> {
+    S { rw }.element_ptr(tc, mt, base, indices)
+}
+
 /// upstream's `calculateMemoryRequirements`: the memory access and alignment of an access
 /// through `ptr` (`None`: none it can tell)
 fn memory_requirements<'a>(ptr_ty: &Type<'a>, nontemporal: bool, preferred: u64) -> Option<(Option<Attribute<'a>>, Option<Attribute<'a>>)> {
