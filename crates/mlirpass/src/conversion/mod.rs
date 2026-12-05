@@ -43,3 +43,7 @@ pub use complex_to_rocdl_library_calls::ConvertComplexToRocdlLibraryCalls;
 mod vector_to_scf;
 #[cfg(all(feature = "dialect.vector", feature = "dialect.scf", feature = "dialect.memref", feature = "dialect.tensor", feature = "dialect.arith", feature = "dialect.affine"))]
 pub use vector_to_scf::ConvertVectorToScf;
+#[cfg(all(feature = "dialect.vector", feature = "dialect.xegpu", feature = "dialect.memref", feature = "dialect.arith", feature = "dialect.gpu"))]
+mod vector_to_xegpu;
+#[cfg(all(feature = "dialect.vector", feature = "dialect.xegpu", feature = "dialect.memref", feature = "dialect.arith", feature = "dialect.gpu"))]
+pub use vector_to_xegpu::ConvertVectorToXegpu;
