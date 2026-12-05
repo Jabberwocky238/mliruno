@@ -35,3 +35,7 @@ pub use shape_to_standard::ConvertShapeToStd;
 mod shape_constraints;
 #[cfg(all(feature = "dialect.shape", feature = "dialect.cf"))]
 pub use shape_constraints::ConvertShapeConstraints;
+#[cfg(all(feature = "dialect.complex", feature = "dialect.func", feature = "dialect.arith"))]
+mod complex_to_rocdl_library_calls;
+#[cfg(all(feature = "dialect.complex", feature = "dialect.func", feature = "dialect.arith"))]
+pub use complex_to_rocdl_library_calls::ConvertComplexToRocdlLibraryCalls;

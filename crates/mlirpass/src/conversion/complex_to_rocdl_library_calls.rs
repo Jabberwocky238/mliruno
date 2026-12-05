@@ -1,128 +1,157 @@
+//! `convert-complex-to-rocdl-library-calls` (upstream `ComplexToROCDLLibraryCalls.cpp`): complex
+//! ops of `complex<f32>` / `complex<f64>` calls of AMD's OCML (`__ocml_ccos_f32` ..), `complex.pow`
+//! as `exp(rhs * log(lhs))` and `complex.powi` as `complex.pow` of a complex exponent first
+
+use core::marker::PhantomData;
+
 use alloc::vec::Vec;
+use mlircontext::{ApFloat, Attribute, Const, Contains, OpId, Scalar, Type, SSA};
+use mlirformat::{arith, complex, func};
+use moremath::Executor;
 
-use mlirformat::{ApFloat, Attribute, Const, FloatKind, Scalar, Type};
+use super::_libm;
+use crate::pass::{Options, Pass};
+use crate::rewrite::{apply_partial_conversion, IsOp, Pattern, Rewriter, Selection};
 
-use crate::patterns;
-use crate::{ConversionRewriter, Libm, OpId, ValueId};
-use mlirformat::{arith, complex};
+/// The ops the conversion looks at or makes
+pub trait RocdlLibRegistry<'a>: mlirformat::Registry<'a> + Contains<func::FuncOp<'a>> + Contains<func::Call<'a>> + Contains<arith::SIToFP<'a>> + Contains<arith::Constant<'a>> + Contains<complex::CreateOp<'a>> + Contains<complex::MulOp<'a>> + Contains<complex::LogOp<'a>> + Contains<complex::ExpOp<'a>> + Contains<complex::PowOp<'a>> + Contains<complex::PowiOp<'a>> {}
 
-type Cr<'r, 'a, 'p> = ConversionRewriter<'r, 'a, 'p>;
+impl<'a, O> RocdlLibRegistry<'a> for O where O: mlirformat::Registry<'a> + Contains<func::FuncOp<'a>> + Contains<func::Call<'a>> + Contains<arith::SIToFP<'a>> + Contains<arith::Constant<'a>> + Contains<complex::CreateOp<'a>> + Contains<complex::MulOp<'a>> + Contains<complex::LogOp<'a>> + Contains<complex::ExpOp<'a>> + Contains<complex::PowOp<'a>> + Contains<complex::PowiOp<'a>> {}
 
-pub struct ComplexToRocdlLibCalls;
+/// A complex op OCML has a function of: its f32 and f64 names
+pub trait OcmlFn {
+    const NAMES: &'static str;
+    const PATTERN: &'static str;
+}
 
-#[patterns]
-impl ComplexToRocdlLibCalls {
-    #[convert(complex::AbsOp)]
-    fn abs<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: complex::AbsOp<'a>) -> bool {
-        Self::library_call(cr, op, "__ocml_cabs_f32,__ocml_cabs_f64")
+impl OcmlFn for complex::AbsOp<'_> {
+    const NAMES: &'static str = "__ocml_cabs_f32,__ocml_cabs_f64";
+    const PATTERN: &'static str = "ComplexOpToROCDLLibraryCalls<complex.abs>";
+}
+
+impl OcmlFn for complex::CosOp<'_> {
+    const NAMES: &'static str = "__ocml_ccos_f32,__ocml_ccos_f64";
+    const PATTERN: &'static str = "ComplexOpToROCDLLibraryCalls<complex.cos>";
+}
+
+impl OcmlFn for complex::ExpOp<'_> {
+    const NAMES: &'static str = "__ocml_cexp_f32,__ocml_cexp_f64";
+    const PATTERN: &'static str = "ComplexOpToROCDLLibraryCalls<complex.exp>";
+}
+
+impl OcmlFn for complex::LogOp<'_> {
+    const NAMES: &'static str = "__ocml_clog_f32,__ocml_clog_f64";
+    const PATTERN: &'static str = "ComplexOpToROCDLLibraryCalls<complex.log>";
+}
+
+impl OcmlFn for complex::SinOp<'_> {
+    const NAMES: &'static str = "__ocml_csin_f32,__ocml_csin_f64";
+    const PATTERN: &'static str = "ComplexOpToROCDLLibraryCalls<complex.sin>";
+}
+
+impl OcmlFn for complex::SqrtOp<'_> {
+    const NAMES: &'static str = "__ocml_csqrt_f32,__ocml_csqrt_f64";
+    const PATTERN: &'static str = "ComplexOpToROCDLLibraryCalls<complex.sqrt>";
+}
+
+impl OcmlFn for complex::TanOp<'_> {
+    const NAMES: &'static str = "__ocml_ctan_f32,__ocml_ctan_f64";
+    const PATTERN: &'static str = "ComplexOpToROCDLLibraryCalls<complex.tan>";
+}
+
+impl OcmlFn for complex::TanhOp<'_> {
+    const NAMES: &'static str = "__ocml_ctanh_f32,__ocml_ctanh_f64";
+    const PATTERN: &'static str = "ComplexOpToROCDLLibraryCalls<complex.tanh>";
+}
+
+/// The op `T` a call of OCML, of the float its result is or is made of
+pub struct ToOcmlCall<T>(PhantomData<T>);
+
+impl<'a, O: RocdlLibRegistry<'a> + Contains<T>, T: OcmlFn> Pattern<'a, O> for ToOcmlCall<T> {
+    const NAME: &'static str = T::PATTERN;
+
+    fn matches(op: &O) -> bool {
+        Contains::<T>::as_op(op).is_some()
     }
 
-    #[convert(complex::CosOp)]
-    fn cos<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: complex::CosOp<'a>) -> bool {
-        Self::library_call(cr, op, "__ocml_ccos_f32,__ocml_ccos_f64")
-    }
-
-    #[convert(complex::ExpOp)]
-    fn exp<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: complex::ExpOp<'a>) -> bool {
-        Self::library_call(cr, op, "__ocml_cexp_f32,__ocml_cexp_f64")
-    }
-
-    #[convert(complex::LogOp)]
-    fn log<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: complex::LogOp<'a>) -> bool {
-        Self::library_call(cr, op, "__ocml_clog_f32,__ocml_clog_f64")
-    }
-
-    #[convert(complex::SinOp)]
-    fn sin<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: complex::SinOp<'a>) -> bool {
-        Self::library_call(cr, op, "__ocml_csin_f32,__ocml_csin_f64")
-    }
-
-    #[convert(complex::SqrtOp)]
-    fn sqrt<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: complex::SqrtOp<'a>) -> bool {
-        Self::library_call(cr, op, "__ocml_csqrt_f32,__ocml_csqrt_f64")
-    }
-
-    #[convert(complex::TanOp)]
-    fn tan<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: complex::TanOp<'a>) -> bool {
-        Self::library_call(cr, op, "__ocml_ctan_f32,__ocml_ctan_f64")
-    }
-
-    #[convert(complex::TanhOp)]
-    fn tanh<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: complex::TanhOp<'a>) -> bool {
-        Self::library_call(cr, op, "__ocml_ctanh_f32,__ocml_ctanh_f64")
-    }
-
-    /// `op` as a call of the OCML function `fns` names (f32, f64)
-    fn library_call(cr: &mut Cr<'_, '_, '_>, op: OpId, fns: &str) -> bool {
-        let ty = cr.rw.body[cr.rw.body[op].results[0]].ty.clone();
-        let elem = match &ty {
-            Type::Complex(e) => (**e).clone(),
-            t => t.clone(),
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let b = rw.ssa();
+        let double = match b.value_type(b.result(op, 0)) {
+            Type::Complex(e) => _libm::double(e),
+            t => _libm::double(t),
         };
-        Libm::call(cr, op, fns, Libm::float(&elem), false)
+        _libm::call(rw, op, T::NAMES, double, false)
+    }
+}
+
+/// `PowOpToROCDLLibraryCalls`: `exp(rhs * log(lhs))`
+pub struct PowToLogMulExp;
+
+impl<'a, O: RocdlLibRegistry<'a>> Pattern<'a, O> for PowToLogMulExp {
+    const NAME: &'static str = "PowOpToROCDLLibraryCalls";
+
+    fn matches(op: &O) -> bool {
+        Contains::<complex::PowOp<'a>>::as_op(op).is_some()
     }
 
-    #[convert(complex::PowOp)]
-    fn pow<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], p: complex::PowOp<'a>) -> bool {
-        let b = &*cr.rw.body;
-        let (lhs, rhs) = (b[op].operands()[0], b[op].operands()[1]);
-        let ty = b[b[op].results[0]].ty.clone();
-        let fm = p.fastmath;
-        cr.rw.set_before(op);
-        let log = cr.emit(complex::LogOp { complex: lhs, fastmath: fm.clone(), ty: ty.clone(), ..Default::default() });
-        let mul = cr.emit(complex::MulOp { lhs: rhs, rhs: log, fastmath: fm.clone(), result: ty.clone(), ..Default::default() });
-        let exp = cr.emit(complex::ExpOp { complex: mul, fastmath: fm, ty, ..Default::default() });
-        cr.replace(op, alloc::vec![alloc::vec![exp]]);
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let b = rw.ssa();
+        let (lhs, rhs) = (b.operand(op, 0), b.operand(op, 1));
+        let ty = b.value_type(b.result(op, 0)).clone();
+        let fm = b.get::<complex::PowOp<'a>>(op).and_then(|p| p.fastmath.clone());
+        rw.set_before(op);
+        let log = rw.put(complex::LogOp { fastmath: fm.clone() }, complex::LogOp::state(complex::LogOpParts { complex: lhs, ty: ty.clone() }, Vec::new(), None));
+        let mul = rw.put(complex::MulOp { fastmath: fm.clone() }, complex::MulOp::state(complex::MulOpParts { lhs: rhs, rhs: log, result: ty.clone() }, Vec::new(), None));
+        let exp = rw.put(complex::ExpOp { fastmath: fm }, complex::ExpOp::state(complex::ExpOpParts { complex: mul, ty }, Vec::new(), None));
+        rw.replace_op(op, &[exp]);
         true
     }
+}
 
-    #[convert(complex::PowiOp)]
-    fn powi<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], p: complex::PowiOp<'a>) -> bool {
-        let b = &*cr.rw.body;
-        let (lhs, rhs) = (b[op].operands()[0], b[op].operands()[1]);
-        let ty = b[b[op].results[0]].ty.clone();
+/// `PowiOpToROCDLLibraryCalls`: `complex.pow` of `complex(sitofp(rhs), 0)`
+pub struct PowiToPow;
+
+impl<'a, O: RocdlLibRegistry<'a>> Pattern<'a, O> for PowiToPow {
+    const NAME: &'static str = "PowiOpToROCDLLibraryCalls";
+
+    fn matches(op: &O) -> bool {
+        Contains::<complex::PowiOp<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let b = rw.ssa();
+        let (lhs, rhs) = (b.operand(op, 0), b.operand(op, 1));
+        let ty = b.value_type(b.result(op, 0)).clone();
         let Type::Complex(elem) = ty.element_type().clone() else { return false };
         let elem = (*elem).clone();
         let Type::Float(k) = elem else { return false };
-        let rhs_ty = b[rhs].ty.clone();
+        let rhs_ty = b.value_type(rhs).clone();
         let exp_ty = match &rhs_ty {
-            Type::Shaped(s) => Type::Shaped(alloc::boxed::Box::new(mlirformat::Shaped { elem: elem.clone().into(), ..*s.clone() })),
+            Type::Shaped(s) => Type::Shaped(alloc::boxed::Box::new(mlircontext::Shaped { elem: elem.clone().into(), ..*s.clone() })),
             _ => elem.clone(),
         };
-        let fm = p.fastmath;
-        cr.rw.set_before(op);
-        let real = cr.emit(arith::SIToFP { input: rhs, in_ty: cr.ty(rhs), out: exp_ty.clone(), ..Default::default() });
-        let zero = Scalar::Float(ApFloat::from_f64(k, 0.0).unwrap_or_else(|| ApFloat::from_f64(FloatKind::F32, 0.0).expect("f32")));
-        let value: Attribute<'_> = if matches!(exp_ty, Type::Shaped(_)) { Const::splat(zero, exp_ty.clone()).into() } else { Const::scalar(zero, exp_ty.clone()).into() };
-        let imag = cr.emit(arith::Constant { value, result: exp_ty, ..Default::default() });
-        let lhs_ty = cr.rw.body[lhs].ty.clone();
-        let exponent = cr.emit(complex::CreateOp { real, imaginary: imag, elem: cr.ty(real), complex: lhs_ty, ..Default::default() });
-        cr.replace_by(op, complex::PowOp { lhs, rhs: exponent, fastmath: fm, result: ty, ..Default::default() });
+        let lhs_ty = b.value_type(lhs).clone();
+        let fm = b.get::<complex::PowiOp<'a>>(op).and_then(|p| p.fastmath.clone());
+        let Some(zero) = ApFloat::from_f64(k, 0.0).map(Scalar::Float) else { return false };
+        rw.set_before(op);
+        let real = rw.put(arith::SIToFP::default(), arith::SIToFP::state(arith::SIToFPParts { input: rhs, in_ty: rhs_ty, out: exp_ty.clone() }, Vec::new(), None));
+        let value: Attribute<'a> = if matches!(exp_ty, Type::Shaped(_)) { Const::splat(zero, exp_ty.clone()).into() } else { Const::scalar(zero, exp_ty.clone()).into() };
+        let imag = rw.put(arith::Constant { value }, arith::Constant::state(arith::ConstantParts { result: exp_ty.clone() }, Vec::new(), None));
+        let exponent = rw.put(complex::CreateOp::default(), complex::CreateOp::state(complex::CreateOpParts { real, imaginary: imag, elem: exp_ty, complex: lhs_ty }, Vec::new(), None));
+        rw.replace_with(op, complex::PowOp { fastmath: fm }, complex::PowOp::state(complex::PowOpParts { lhs, rhs: exponent, result: ty }, Vec::new(), None));
         true
     }
 }
 
-// ---- moved here as it was from crates/mlirpass/src/legacy/passes/complex/convert_complex_to_rocdl_library_calls.rs, to port onto SSA<O> ----
+/// `convert-complex-to-rocdl-library-calls`, on a `builtin.module`: the ops it lowers illegal
+pub struct ConvertComplexToRocdlLibraryCalls;
 
-use mlirformat::Error;
+impl<'a, O: RocdlLibRegistry<'a> + Contains<complex::AbsOp<'a>> + Contains<complex::CosOp<'a>> + Contains<complex::SinOp<'a>> + Contains<complex::SqrtOp<'a>> + Contains<complex::TanOp<'a>> + Contains<complex::TanhOp<'a>>, X: Executor + Sync> Pass<'a, O, X> for ConvertComplexToRocdlLibraryCalls {
+    const NAME: &'static str = "convert-complex-to-rocdl-library-calls";
+    const ANCHOR: Option<&'static str> = Some("builtin.module");
 
-use crate::pass;
-use crate::{Body, ComplexToRocdlLibCalls, ConversionConfig, ConversionPatterns, ConversionTarget, Converter, Mode, OpId};
-
-/// The ops the conversion makes illegal
-fn illegal() -> [core::any::TypeId; 10] {
-    [crate::op_key!(mlirformat::complex::AbsOp), crate::op_key!(mlirformat::complex::CosOp), crate::op_key!(mlirformat::complex::ExpOp), crate::op_key!(mlirformat::complex::LogOp), crate::op_key!(mlirformat::complex::PowOp), crate::op_key!(mlirformat::complex::PowiOp), crate::op_key!(mlirformat::complex::SinOp), crate::op_key!(mlirformat::complex::SqrtOp), crate::op_key!(mlirformat::complex::TanOp), crate::op_key!(mlirformat::complex::TanhOp)]
-}
-
-#[pass("convert-complex-to-rocdl-library-calls", on = "builtin.module")]
-pub fn convert_complex_to_rocdl_library_calls<'a>(body: &mut Body<'a>, op: OpId) -> Result<(), Error> {
-    let mut patterns = ConversionPatterns::default();
-    ComplexToRocdlLibCalls::populate(&mut patterns);
-    let mut target = ConversionTarget::default();
-    target.legal_dialect("arith").legal_dialect("func");
-    target.op(crate::op_key!(mlirformat::complex::CreateOp), crate::Action::Legal).op(crate::op_key!(mlirformat::complex::MulOp), crate::Action::Legal);
-    for o in illegal() {
-        target.illegal_op(o);
+    fn run(ssa: &mut SSA<'a, O>, op: OpId, _: &Options<'_>, _: &X) -> Result<(), mlircontext::Error> {
+        let patterns: Selection<'a, O, (ToOcmlCall<complex::AbsOp<'a>>, (ToOcmlCall<complex::CosOp<'a>>, (ToOcmlCall<complex::ExpOp<'a>>, (ToOcmlCall<complex::LogOp<'a>>, (ToOcmlCall<complex::SinOp<'a>>, (ToOcmlCall<complex::SqrtOp<'a>>, (ToOcmlCall<complex::TanOp<'a>>, (ToOcmlCall<complex::TanhOp<'a>>, (PowToLogMulExp, (PowiToPow, ()))))))))))> = Selection::all();
+        apply_partial_conversion::<O, _, (), (IsOp<complex::AbsOp<'a>>, (IsOp<complex::CosOp<'a>>, (IsOp<complex::ExpOp<'a>>, (IsOp<complex::LogOp<'a>>, (IsOp<complex::SinOp<'a>>, (IsOp<complex::SqrtOp<'a>>, (IsOp<complex::TanOp<'a>>, (IsOp<complex::TanhOp<'a>>, (IsOp<complex::PowOp<'a>>, (IsOp<complex::PowiOp<'a>>, ()))))))))))>(ssa, op, &patterns)
     }
-    Converter::new(&target, &patterns, ConversionConfig::default()).apply(body, &[op], Mode::Partial)
 }
