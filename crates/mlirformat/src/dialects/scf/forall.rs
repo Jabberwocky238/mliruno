@@ -276,10 +276,56 @@ impl<'a> Parse<'a> for ForallOp<'a> {
     }
 }
 
-// phase 4 2c: gated, a placeholder (the generic form) until its Print is on the SSA
 impl<'a> crate::Print<'a> for ForallOp<'a> {
     fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
-        p.generic(op)
+        let parts = ForallOp::parts(p.ssa(), op);
+        let (Some(lb), Some(ub), Some(st)) = (self.static_lower_bound.dense_values(), self.static_upper_bound.dense_values(), self.static_step.dense_values()) else { return p.generic(op) };
+        let n = ub.len();
+        let no = parts.outputs.len();
+        let dc = crate::op::dynamic_count;
+        let args = p.entry_args(parts.region).map(<[_]>::to_vec).unwrap_or_default();
+        if lb.len() != n || st.len() != n || dc(&lb) != parts.dynamic_lower_bound.len() || dc(&ub) != parts.dynamic_upper_bound.len() || dc(&st) != parts.dynamic_step.len() || parts.results.len() != no || args.len() != n + no {
+            return p.generic(op);
+        }
+        // (MLIR's `isNormalized`: its bounds' `getConstantIntValue`, a dynamic one an `arith.constant`'s)
+        let all = |p: &crate::Printer<'_, '_, 'a, O>, statics: &[i64], dynamic: &[ValueId], want: i64| {
+            let mut dynamic = dynamic.iter();
+            statics.iter().all(|s| match *s == i64::MIN {
+                true => dynamic.next().and_then(|v| p.constant_int(*v)) == Some(want),
+                false => *s == want,
+            })
+        };
+        let normalized = all(p, &lb, &parts.dynamic_lower_bound, 0) && all(p, &st, &parts.dynamic_step, 1);
+        let attrs = crate::op::visible(p, op, &["operandSegmentSizes", "staticLowerBound", "staticUpperBound", "staticStep"]);
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
+        p.write_str(" (")?;
+        p.values(&args[..n], ", ")?;
+        p.write_char(')')?;
+        if normalized {
+            p.write_str(" in ")?;
+            crate::op::write_mixed(p, "(", ")", &ub, &parts.dynamic_upper_bound)?;
+        } else {
+            p.write_str(" = ")?;
+            crate::op::write_mixed(p, "(", ")", &lb, &parts.dynamic_lower_bound)?;
+            p.write_str(" to ")?;
+            crate::op::write_mixed(p, "(", ")", &ub, &parts.dynamic_upper_bound)?;
+            p.write_str(" step ")?;
+            crate::op::write_mixed(p, "(", ")", &st, &parts.dynamic_step)?;
+        }
+        if no > 0 {
+            p.write_str(" shared_outs(")?;
+            super::_syntax::bind(p, &args[n..], &parts.outputs)?;
+            p.write_char(')')?;
+            write!(p, " -> ({})", crate::Sep(&parts.results, ", "))?;
+        }
+        p.write_char(' ')?;
+        if no == 0 {
+            p.region_body(parts.region, "scf.forall.in_parallel")?;
+        } else {
+            p.region(parts.region, false)?;
+        }
+        p.attr_dict("", &attrs, &[])?;
+        p.loc(&None)
     }
 }
 

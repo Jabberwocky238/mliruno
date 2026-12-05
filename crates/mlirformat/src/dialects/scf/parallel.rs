@@ -160,10 +160,35 @@ impl<'a> crate::VerifyOp<'a> for ParallelOp<'a> {
     }
 }
 
-// phase 4 2c: gated, a placeholder (the generic form) until its Print is on the SSA
 impl<'a> crate::Print<'a> for ParallelOp<'a> {
     fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
-        p.generic(op)
+        let parts = ParallelOp::parts(p.ssa(), op);
+        let nl = parts.lower_bound.len();
+        let args = p.entry_args(parts.region).map(<[_]>::to_vec).unwrap_or_default();
+        if parts.upper_bound.len() != nl || parts.step.len() != nl || parts.results.len() != parts.init_vals.len() || args.len() != nl {
+            return p.generic(op);
+        }
+        let attrs = crate::op::visible(p, op, &["operandSegmentSizes"]);
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
+        p.write_str(" (")?;
+        p.values(&args, ", ")?;
+        p.write_str(") = (")?;
+        p.values(&parts.lower_bound, ", ")?;
+        p.write_str(") to (")?;
+        p.values(&parts.upper_bound, ", ")?;
+        p.write_str(") step (")?;
+        p.values(&parts.step, ", ")?;
+        p.write_char(')')?;
+        if !parts.init_vals.is_empty() {
+            p.write_str(" init (")?;
+            p.values(&parts.init_vals, ", ")?;
+            p.write_str(") -> ")?;
+            crate::op::write_results(p, &parts.results)?;
+        }
+        p.write_char(' ')?;
+        p.region(parts.region, false)?;
+        p.attr_dict("", &attrs, &[])?;
+        p.loc(&None)
     }
 }
 

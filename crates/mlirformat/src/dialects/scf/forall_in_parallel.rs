@@ -47,10 +47,18 @@ impl<'a> Parse<'a> for InParallelOp<'a> {
     }
 }
 
-// phase 4 2c: gated, a placeholder (the generic form) until its Print is on the SSA
 impl<'a> crate::Print<'a> for InParallelOp<'a> {
     fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
-        p.generic(op)
+        let parts = InParallelOp::parts(p.ssa(), op);
+        if p.entry_has_args(parts.region) {
+            return p.generic(op);
+        }
+        let attrs = crate::op::visible(p, op, &[]);
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
+        p.write_char(' ')?;
+        p.region(parts.region, false)?;
+        p.attr_dict("", &attrs, &[])?;
+        p.loc(&None)
     }
 }
 
