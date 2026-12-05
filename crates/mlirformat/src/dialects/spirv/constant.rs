@@ -213,7 +213,20 @@ impl ConstantOp<'_> {
 pub(super) fn typed_number<'a>(a: &Attribute<'a>) -> Attribute<'a> {
     match a {
         Attribute::Int { ty: Some(_), .. } | Attribute::Float { ty: Some(_), .. } => crate::Const::try_from(a).map_or_else(|()| a.clone(), Attribute::from),
-        Attribute::Builtin { name, ty: Some(_), .. } if name == "dense" => crate::Const::try_from(a).map_or_else(|()| a.clone(), Attribute::from),
+        Attribute::Builtin { name, body, ty: Some(t) } if name == "dense" => {
+            // a !spirv.arm.tensor's elements read as the builtin tensor of its shape
+            let as_tensor = match SpirvType::try_from(t) {
+                Ok(SpirvType::TensorArm { shape: Some(shape), elem }) => Some(crate::Type::tensor(&shape, (*elem).clone())),
+                _ => None,
+            };
+            let read = Attribute::Builtin { name: name.clone(), body: body.clone(), ty: Some(as_tensor.clone().unwrap_or_else(|| t.clone())) };
+            match (crate::Const::try_from(&read).map(Attribute::from), as_tensor) {
+                (Ok(Attribute::Builtin { name, body, .. }), Some(_)) => Attribute::Builtin { name, body, ty: Some(t.clone()) },
+                (Ok(printed), None) => printed,
+                _ => a.clone(),
+            }
+        }
+        Attribute::Array(xs) => Attribute::Array(xs.iter().map(typed_number).collect()),
         _ => a.clone(),
     }
 }
