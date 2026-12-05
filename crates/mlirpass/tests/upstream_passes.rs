@@ -6,7 +6,8 @@
 //! Each fixture's input is its own `<file>.<k>.in.mlir` or the workspace corpus's generic form of its
 //! file (`tests/corpus/generic/`). Tallies by group: exact, mismatch, error, unsupported (a pass not
 //! migrated, an argument not understood). `FILTER=<part of a name>` runs some; `SHOW=1` prints each
-//! mismatch's first differing line and each error.
+//! mismatch's first differing line and each error; `DUMP=<dir>` writes each mismatch's text and
+//! mlir-opt's whole (`<stem>#<k>.got`, `.want`).
 
 mod test_dialect;
 
@@ -212,6 +213,13 @@ fn upstream_passes() {
                 Ok(Err(_)) if want.trim().is_empty() => t.exact += 1,
                 Ok(Ok(got)) => {
                     t.mismatch += 1;
+                    // `DUMP=<dir>`: each mismatch's text and mlir-opt's, whole
+                    if let Some(dir) = std::env::var_os("DUMP") {
+                        let dir = Path::new(&dir);
+                        let _ = fs::create_dir_all(dir);
+                        let _ = fs::write(dir.join(format!("{stem}#{i}.got")), &got);
+                        let _ = fs::write(dir.join(format!("{stem}#{i}.want")), want);
+                    }
                     if show {
                         let d = want.lines().zip(got.lines()).find(|(x, y)| x != y);
                         eprintln!("  mismatch {stem} #{i}: {d:?}");
