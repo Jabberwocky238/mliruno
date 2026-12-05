@@ -1,6 +1,10 @@
 //! mlirpass's side of MLIR 23.1.5's `async` dialect: which of its ops fold, the canonicalization
-//! patterns of its ops, how it makes constants. None is ported yet (the old code waits in
-//! `src/legacy/`).
+//! patterns of its ops, how it makes constants. Its own transform: async-to-async-runtime.
+
+#[cfg(all(feature = "dialect.cf", feature = "dialect.func", feature = "dialect.arith"))]
+mod to_async_runtime;
+#[cfg(all(feature = "dialect.cf", feature = "dialect.func", feature = "dialect.arith"))]
+pub use to_async_runtime::AsyncToAsyncRuntime;
 
 use mlircontext::Registry;
 
