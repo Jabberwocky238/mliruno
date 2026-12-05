@@ -293,6 +293,50 @@ fn may_write(module: &Module, f: &Function, i: InstId) -> bool {
     }
 }
 
+/// Whether `i` reads or writes memory (a MemorySSA access).
+fn touches_memory(module: &Module, f: &Function, i: InstId) -> bool {
+    match &f.inst(i).op {
+        Op::Load { .. } | Op::Store { .. } | Op::AtomicRmw { .. } | Op::CmpXchg { .. } | Op::Fence(_) | Op::VaArg => true,
+        Op::Call(_) | Op::Invoke { .. } => {
+            let (w, r, _) = memory_effects(&call_attrs(module, f, i));
+            w || r
+        }
+        _ => false,
+    }
+}
+
+/// LLVM's `noConflictingReadWrites` of store `s` (in block `sb`) for hoisting, its MemorySSA
+/// walk as alias queries: no other access in the loop writes what it may write, nor reads it
+/// where the store does not dominate (a call that touches memory taken to).
+fn no_conflicts(f: &Function, module: &Module, layout: &crate::codegen::Layout, dt: &DomTree, l: &Loop, sb: BlockId, s: InstId) -> bool {
+    const UNKNOWN: u64 = 1 << 40;
+    let p = &f.inst(s).args[1];
+    let size = |t: &Type| layout.store_size(t).unwrap_or(UNKNOWN);
+    let ps = size(&f.value_type(&f.inst(s).args[0]));
+    let at = f.block(sb).insts.iter().position(|&x| x == s);
+    for &b in &l.blocks {
+        for (k, &x) in f.block(b).insts.iter().enumerate() {
+            if x == s || !touches_memory(module, f, x) {
+                continue;
+            }
+            let inst = f.inst(x);
+            let loc = match &inst.op {
+                Op::Load { .. } => Some((&inst.args[0], size(&inst.ty))),
+                Op::Store { .. } => Some((&inst.args[1], size(&f.value_type(&inst.args[0])))),
+                _ => None,
+            };
+            if loc.is_some_and(|(q, qs)| super::basicaa::alias(f, layout, p, ps, q, qs) == super::basicaa::Alias::No) {
+                continue;
+            }
+            let dominated = if b == sb { Some(k) > at } else { dt.dominates(sb, b) };
+            if may_write(module, f, x) || !dominated {
+                return false;
+            }
+        }
+    }
+    true
+}
+
 /// LLVM's `canSinkOrHoistInst` of a call: one that cannot throw (nor is `convergent`), that
 /// touches no memory, or only reads it when nothing in the loop writes.
 fn hoistable_call(module: &Module, f: &Function, i: InstId, loop_writes: bool) -> bool {
@@ -328,6 +372,8 @@ fn hoist(f: &mut Function, module: &Module, promoter: &promote::Promoter<'_>, dt
     let mut at = blocks_of(f);
     let writes = l.blocks.iter().any(|&b| f.block(b).insts.iter().any(|&i| may_write(module, f, i)));
     let throws = l.blocks.iter().any(|&b| f.block(b).insts.iter().any(|&i| may_throw(module, f, i)));
+    // a store the loop's only access to memory (`isOnlyMemoryAccess`)
+    let accesses = l.blocks.iter().map(|&b| f.block(b).insts.iter().filter(|&&i| touches_memory(module, f, i)).count()).sum::<usize>();
     // the blocks every way round the loop passes: those dominating each block that leaves it
     let exiting: Vec<BlockId> = l.blocks.iter().copied().filter(|&b| f.successors(b).iter().any(|&s| !l.contains(s))).collect();
     let mut changed = false;
@@ -345,7 +391,10 @@ fn hoist(f: &mut Function, module: &Module, promoter: &promote::Promoter<'_>, dt
                 _ => true,
             });
             let load = matches!(&inst.op, Op::Load { volatile: false, atomic: None, .. });
-            let kind = speculatable(inst) || matches!(inst.op, Op::Bin(..)) || (load && invariant && !promoter.load_invalidated(f, &l.blocks, i)) || hoistable_call(module, f, i, writes);
+            let only_store = matches!(&inst.op, Op::Store { volatile: false, atomic: None, .. })
+                && invariant
+                && (accesses == 1 || no_conflicts(f, module, promoter.layout, dt, l, b, i));
+            let kind = speculatable(inst) || matches!(inst.op, Op::Bin(..)) || (load && invariant && !promoter.load_invalidated(f, &l.blocks, i)) || hoistable_call(module, f, i, writes) || only_store;
             let guaranteed = if b == l.header { !thrown } else { always && !throws };
             let safe = speculatable(inst) || (load && promoter.speculatable_load(f, i)) || guaranteed;
             if invariant && kind && !inst.op.is_terminator() && safe {
@@ -468,6 +517,11 @@ mod tests {
     #[test]
     fn promotes() {
         check("licm", include_str!("../../tests/opt/licm/promote.ll"), include_str!("../../tests/opt/licm/promote.expected.ll"));
+    }
+
+    #[test]
+    fn hoists_stores() {
+        check("licm", include_str!("../../tests/opt/licm/storehoist.ll"), include_str!("../../tests/opt/licm/storehoist.expected.ll"));
     }
 
     #[test]
