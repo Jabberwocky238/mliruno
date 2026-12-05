@@ -42,6 +42,7 @@ use super::*;
 /// Generic form only (custom C++ syntax).
 #[mlir::op(
     "omp.loop_nest",
+    custom,
     segments = "none",
     traits(HasRecursiveMemoryEffects),
     ods(
@@ -98,6 +99,95 @@ pub struct LoopNestOp<'a> {
     pub tile_sizes: Option<Attribute<'a>>,
     pub region: RegionId,
     pub loop_lower_bounds_ty: Vec<Type<'a>>,
+}
+
+/// `omp.loop_nest (%i) : i32 = (%lb) to (%ub) [inclusive] step (%st) [collapse(n)] [tiles(..)] { }`
+impl<'a> crate::Parse<'a> for LoopNestOp<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        p.expect("(")?;
+        let mut names = Vec::new();
+        while !p.eat(")") {
+            names.push(p.sigil('%')?);
+            p.eat(",");
+        }
+        p.expect(":")?;
+        let ty = p.ty()?;
+        p.expect("=")?;
+        p.expect("(")?;
+        let lbs = p.list(")", |p| p.value())?;
+        p.expect_lit("to")?;
+        p.expect("(")?;
+        let ubs = p.list(")", |p| p.value())?;
+        let mut op = LoopNestOp::default();
+        op.loop_inclusive = p.eat_kw("inclusive");
+        p.expect_lit("step")?;
+        p.expect("(")?;
+        let steps = p.list(")", |p| p.value())?;
+        if p.eat_kw("collapse") {
+            p.expect("(")?;
+            let n: i64 = p.number()?;
+            p.expect(")")?;
+            if n > 1 {
+                op.collapse_num_loops = Some(Attribute::i64(n));
+            }
+        }
+        if p.eat_kw("tiles") {
+            p.expect("(")?;
+            let mut tiles = Vec::new();
+            while !p.eat(")") {
+                let n: i64 = p.number()?;
+                tiles.push(alloc::format!("{n}"));
+                p.eat(",");
+            }
+            op.tile_sizes = Some(super::attr_of(&alloc::format!("array<i64: {}>", tiles.join(", "))));
+        }
+        let args = names.into_iter().map(|n| (Str::Borrowed(n), ty.clone(), None)).collect();
+        let region = p.region_with_entry(args)?;
+        let dict = p.opt_dict()?;
+        let attrs = op.take_inherent(dict);
+        let loc = p.opt_loc()?;
+        let loop_lower_bounds_ty = lbs.iter().map(|_| ty.clone()).collect();
+        let parts = LoopNestOpParts { loop_lower_bounds: lbs, loop_upper_bounds: ubs, loop_steps: steps, region, loop_lower_bounds_ty };
+        Ok((op, LoopNestOp::state(parts.typed(p), attrs, loc)))
+    }
+}
+
+impl<'a> crate::Print<'a> for LoopNestOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = LoopNestOp::parts(p.ssa(), op);
+        let args = p.entry_args(parts.region).map(<[_]>::to_vec).unwrap_or_default();
+        let n = args.len();
+        if n == 0 || parts.loop_lower_bounds.len() != n || parts.loop_upper_bounds.len() != n || parts.loop_steps.len() != n {
+            return p.generic(op);
+        }
+        let collapse = self.collapse_num_loops.as_ref().and_then(|a| i64::try_from(a.int().ok()?).ok()).filter(|c| *c > 1);
+        let tiles = self.tile_sizes.as_ref().and_then(Attribute::dense_values);
+        let attrs = crate::op::visible(p, op, &["loop_inclusive", "collapse_num_loops", "tile_sizes"]);
+        let ty = p.ssa().value_type(args[0]).clone();
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
+        p.write_str(" (")?;
+        p.values(&args, ", ")?;
+        write!(p, ") : {ty} = (")?;
+        p.values(&parts.loop_lower_bounds, ", ")?;
+        p.write_str(") to (")?;
+        p.values(&parts.loop_upper_bounds, ", ")?;
+        p.write_str(") ")?;
+        if self.loop_inclusive {
+            p.write_str("inclusive ")?;
+        }
+        p.write_str("step (")?;
+        p.values(&parts.loop_steps, ", ")?;
+        p.write_str(") ")?;
+        if let Some(c) = collapse {
+            write!(p, "collapse({c}) ")?;
+        }
+        if let Some(t) = &tiles {
+            write!(p, "tiles({}) ", t.iter().map(|x| alloc::format!("{x}")).collect::<Vec<_>>().join(", "))?;
+        }
+        p.region(parts.region, false)?;
+        p.attr_dict("", &attrs, &[])?;
+        p.loc(&None)
+    }
 }
 
 #[cfg(test)]

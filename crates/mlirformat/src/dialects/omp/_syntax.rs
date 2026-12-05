@@ -67,13 +67,11 @@ pub(super) fn desc(name: &str) -> Option<Desc> {
     Some(Desc { shape, clauses, args })
 }
 
-#[cfg(any())] // phase 4 2c: gated
 /// An attribute as MLIR's text has it
 pub(super) fn attr_of<'a>(text: &str) -> Attribute<'a> {
     crate::parse::Parser::<'_, '_, crate::parse::NoOps>::read(text, |q| q.attr()).map(|a| a.owned()).unwrap_or(Attribute::Unit)
 }
 
-#[cfg(any())] // phase 4 2c: gated
 /// `#omp<kind case>`, `#omp<kind(case)>` where `parens`
 pub(super) fn omp_enum<'a>(kind: &str, case: &str, parens: bool) -> Attribute<'a> {
     attr_of(&if parens { format!("#omp<{kind}({case})>") } else { format!("#omp<{kind} {case}>") })

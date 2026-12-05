@@ -73,6 +73,7 @@ use super::*;
 /// to a `private` or a `firstprivate` clause.
 #[mlir::op(
     "omp.private",
+    custom,
     format = "$data_sharing_type $sym_name `:` $type (`init` $init_region^)? (`copy` $copy_region^)? (`dealloc` $dealloc_region^)? attr-dict",
     traits(IsIsolatedFromAbove),
     ods(
@@ -96,6 +97,59 @@ pub struct PrivateClauseOp<'a> {
     pub init_region: RegionId,
     pub copy_region: RegionId,
     pub dealloc_region: RegionId,
+}
+
+/// `omp.private {type = private} @sym : t [init { }] [copy { }] [dealloc { }]`
+impl<'a> crate::Parse<'a> for PrivateClauseOp<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        p.expect("{")?;
+        p.expect_lit("type")?;
+        p.expect("=")?;
+        let kind = p.ident()?;
+        p.expect("}")?;
+        let sym = p.sym_name()?;
+        p.expect(":")?;
+        let ty = p.ty()?;
+        let mut regions = Vec::new();
+        for kw in ["init", "copy", "dealloc"] {
+            regions.push(if p.eat_kw(kw) { p.region()? } else { p.empty_region() });
+        }
+        let [init_region, copy_region, dealloc_region] = <[RegionId; 3]>::try_from(regions).unwrap_or_else(|_| unreachable!());
+        let mut op = PrivateClauseOp {
+            data_sharing_type: super::attr_of(&alloc::format!("#omp<data_sharing_type{{type = {kind}}}>")),
+            sym_name: Attribute::str(&sym),
+            type_: Attribute::Type(ty),
+            ..Default::default()
+        };
+        let dict = p.opt_dict()?;
+        let attrs = op.take_inherent(dict);
+        let loc = p.opt_loc()?;
+        Ok((op, PrivateClauseOp::state(PrivateClauseOpParts { init_region, copy_region, dealloc_region, __lifetime: core::marker::PhantomData }.typed(p), attrs, loc)))
+    }
+}
+
+impl<'a> crate::Print<'a> for PrivateClauseOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = PrivateClauseOp::parts(p.ssa(), op);
+        let kind = match &self.data_sharing_type {
+            Attribute::Extended { ext, .. } => ext.body.as_deref().and_then(|b| b.strip_prefix("<data_sharing_type{type = ")?.strip_suffix("}>")),
+            _ => None,
+        };
+        let (Some(kind), Some(sym), Attribute::Type(ty)) = (kind, crate::op::str_of(&self.sym_name), &self.type_) else { return p.generic(op) };
+        let attrs = crate::op::visible(p, op, &["data_sharing_type", "sym_name", "type"]);
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
+        write!(p, " {{type = {kind}}} ")?;
+        p.sym_name(sym)?;
+        write!(p, " : {ty}")?;
+        for (kw, r) in [("init", parts.init_region), ("copy", parts.copy_region), ("dealloc", parts.dealloc_region)] {
+            if !p.region_empty(r) {
+                write!(p, " {kw} ")?;
+                p.region(r, true)?;
+            }
+        }
+        p.attr_dict("", &attrs, &[])?;
+        p.loc(&None)
+    }
 }
 
 #[cfg(test)]
