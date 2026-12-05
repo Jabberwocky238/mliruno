@@ -84,6 +84,11 @@ fn identity(op: BinOp, ty: &Type) -> Option<(Constant, bool)> {
 pub fn same(a: &Constant, b: &Constant) -> bool {
     match (int(a), int(b)) {
         (Some(x), Some(y)) => x == y,
+        // vectors: element by element, however written
+        _ if a.ty == b.ty && vector_of(&a.ty).is_some() => match (elements(a), elements(b)) {
+            (Some(x), Some(y)) => x.iter().zip(&y).all(|(p, q)| same(p, q)),
+            _ => a == b,
+        },
         _ => a == b,
     }
 }
@@ -887,6 +892,11 @@ pub fn vector(ty: Type, elems: Vec<Constant>) -> Constant {
     }
     if all_same && matches!(first.kind, ConstKind::Undef) {
         return Constant::undef(ty);
+    }
+    // of one integer or float: a splat (LLVM's `ConstantDataVector::getSplat`)
+    if all_same && matches!(first.kind, ConstKind::Int(_) | ConstKind::Float(_)) {
+        let first = first.clone();
+        return Constant { ty, kind: ConstKind::Splat(alloc::boxed::Box::new(first)) };
     }
     Constant {
         ty,

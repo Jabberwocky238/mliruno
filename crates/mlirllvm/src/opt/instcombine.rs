@@ -1515,6 +1515,12 @@ impl<'f> Combiner<'f> {
         let ty = self.f.inst(i).ty.clone();
         match op {
             BinOp::Add => {
+                // foldAddWithConstant: into a phi
+                if c.is_some()
+                    && let Some(a) = self.bin_into_phi(i)
+                {
+                    return a;
+                }
                 let Some(c) = c else { return Act::Nothing };
                 // X + signmask -> X ^ signmask
                 if c == 1u128 << (w - 1) {
@@ -1523,13 +1529,26 @@ impl<'f> Combiner<'f> {
                 self.add_xor_const(x, w, c).unwrap_or(Act::Nothing)
             }
             BinOp::And => {
-                let Some(c) = c else { return Act::Nothing };
                 // what the mask clears is known to be clear already
-                if (!self.known_e(&x).zero & ones(w)) & !c == 0 {
+                if let Some(c) = c
+                    && (!self.known_e(&x).zero & ones(w)) & !c == 0
+                {
                     return self.replace(i, x);
                 }
-                self.and_through_constant(i, c, w).unwrap_or(Act::Nothing)
+                if let Some(a) = self.and_neg_bit(i) {
+                    return a;
+                }
+                if let Some(a) = self.and_bool(i) {
+                    return a;
+                }
+                if let Some(c) = c
+                    && let Some(a) = self.and_through_constant(i, c, w)
+                {
+                    return a;
+                }
+                self.bin_into_phi(i).unwrap_or(Act::Nothing)
             }
+            BinOp::Or | BinOp::Xor => self.bin_into_phi(i).unwrap_or(Act::Nothing),
             BinOp::Shl | BinOp::LShr | BinOp::AShr => self.shift_flags(i, op, flags, &x, &y, w),
             _ => Act::Nothing,
         }

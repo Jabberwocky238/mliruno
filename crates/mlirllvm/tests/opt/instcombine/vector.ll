@@ -1,6 +1,6 @@
 ; instcombine of vectors of integers with splat constants: demanded bits (constants shrunk,
 ; what is known made a constant), the xor folds of add, and through a constant, the flags of
-; shifts.
+; shifts; an and of a bool extended a select; an and into a phi.
 
 define <4 x i8> @sext_in_reg(<4 x i8> %x) {
   %1 = add <4 x i8> %x, splat (i8 64)
@@ -30,4 +30,25 @@ define <2 x i32> @through(<2 x i32> %x) {
 define <2 x i8> @signmask(<2 x i8> %x) {
   %1 = add <2 x i8> %x, splat (i8 -128)
   ret <2 x i8> %1
+}
+
+define <2 x i32> @and_bool(<2 x i32> %a, <2 x i32> %b, <2 x i32> %p) {
+  %c = icmp sle <2 x i32> %a, %b
+  %z = zext <2 x i1> %c to <2 x i32>
+  %r = and <2 x i32> %p, %z
+  ret <2 x i32> %r
+}
+
+define <2 x i32> @into_phi(<2 x i32> %x, <2 x i1> %c, i1 %go) {
+entry:
+  br label %loop
+
+loop:
+  %p = phi <2 x i32> [ <i32 1, i32 -1>, %entry ], [ %s, %loop ]
+  %a = and <2 x i32> %p, splat (i32 1)
+  %s = select <2 x i1> %c, <2 x i32> zeroinitializer, <2 x i32> %a
+  br i1 %go, label %loop, label %done
+
+done:
+  ret <2 x i32> %s
 }

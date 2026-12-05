@@ -16,7 +16,7 @@ use alloc::string::String;
 use alloc::vec;
 
 use super::super::fold::{self, same};
-use super::{Act, Combiner, int_of, ones};
+use super::{Act, Combiner, int_of, int_width, konst_of, ones, splat_of};
 use crate::ir::{
     BinOp, Call, CastOp, ConstKind, Constant, FPred, Flags, FunctionType, IPred, Inst, InstId, Op,
     Type,
@@ -69,30 +69,36 @@ fn suffix(t: &Type) -> Option<String> {
     })
 }
 
+/// The type of a compare of `ty`'s: `i1`, or a vector of as many `i1`.
+fn bool_of(ty: &Type) -> Type {
+    match ty {
+        Type::Vector { len, scalable, .. } => Type::Vector { len: *len, scalable: *scalable, elem: alloc::boxed::Box::new(Type::I1) },
+        _ => Type::I1,
+    }
+}
+
 impl Combiner<'_> {
     /// `visitAnd`'s `(-(X & 1)) & Y` as `(-(X & 1)) == 0 ? 0 : Y` (the negation of one use).
     pub(super) fn and_neg_bit(&mut self, i: InstId) -> Option<Act> {
         let ty = self.f.inst(i).ty.clone();
-        let Type::Int(w) = ty else {
-            return None;
-        };
+        int_width(&ty)?;
         let (x, y) = (self.arg(i, 0), self.arg(i, 1));
         for (neg, other) in [(&x, &y), (&y, &x)] {
             let Some(n) = neg.as_inst() else { continue };
             if self.users[n.0 as usize].len() != 1
                 || !matches!(self.f.inst(n).op, Op::Bin(BinOp::Sub, _))
-                || int_of(&self.arg(n, 0)).is_none_or(|(_, c)| c != 0)
+                || splat_of(&self.arg(n, 0)).is_none_or(|(_, c)| c != 0)
             {
                 continue;
             }
             let Some(a) = self.arg(n, 1).as_inst() else { continue };
             if !matches!(self.f.inst(a).op, Op::Bin(BinOp::And, _))
-                || int_of(&self.arg(a, 1)).is_none_or(|(_, c)| c != 1)
+                || splat_of(&self.arg(a, 1)).is_none_or(|(_, c)| c != 1)
             {
                 continue;
             }
-            let zero = Value::Const(Constant::int(w, 0));
-            let cmp = self.build(Op::ICmp(IPred::Eq, false), Type::I1, vec![neg.clone(), zero.clone()], "");
+            let zero = konst_of(&ty, 0);
+            let cmp = self.build(Op::ICmp(IPred::Eq, false), bool_of(&ty), vec![neg.clone(), zero.clone()], "");
             return Some(Act::New(Box::new(Inst {
                 op: Op::Select(Default::default()),
                 ty,
@@ -108,14 +114,12 @@ impl Combiner<'_> {
     /// `A ? (B & 1) : 0`.
     pub(super) fn and_bool(&mut self, i: InstId) -> Option<Act> {
         let ty = self.f.inst(i).ty.clone();
-        let Type::Int(w) = ty else {
-            return None;
-        };
-        let zero = Value::Const(Constant::int(w, 0));
+        int_width(&ty)?;
+        let zero = konst_of(&ty, 0);
         let ext = |s: &Self, v: &Value, op: CastOp| {
             let d = v.as_inst()?;
             match s.f.inst(d).op {
-                Op::Cast(o, _) if o == op && s.f.value_type(&s.arg(d, 0)) == Type::I1 => {
+                Op::Cast(o, _) if o == op && int_width(&s.f.value_type(&s.arg(d, 0))) == Some(1) => {
                     Some((d, s.arg(d, 0)))
                 }
                 _ => None,
@@ -138,7 +142,7 @@ impl Combiner<'_> {
         for (v, b) in [(&x, &y), (&y, &x)] {
             if let Some(n) = v.as_inst()
                 && let Op::Bin(BinOp::Xor, _) = self.f.inst(n).op
-                && int_of(&self.arg(n, 1)).is_some_and(|(nw, c)| c == ones(nw))
+                && splat_of(&self.arg(n, 1)).is_some_and(|(nw, c)| c == ones(nw))
                 && let Some((_, a)) = ext(self, &self.arg(n, 0), CastOp::SExt)
             {
                 return Some(select(a, zero, b.clone()));
@@ -148,12 +152,7 @@ impl Combiner<'_> {
             if let Some((d, a)) = ext(self, v, CastOp::ZExt)
                 && self.users[d.0 as usize].len() == 1
             {
-                let masked = self.build(
-                    Op::Bin(BinOp::And, Flags::default()),
-                    Type::Int(w),
-                    vec![b.clone(), Value::Const(Constant::int(w, 1))],
-                    "",
-                );
+                let masked = self.build(Op::Bin(BinOp::And, Flags::default()), ty.clone(), vec![b.clone(), konst_of(&ty, 1)], "");
                 return Some(select(a, masked, zero));
             }
         }
