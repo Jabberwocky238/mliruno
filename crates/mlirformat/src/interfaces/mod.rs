@@ -97,7 +97,7 @@ pub use masking_op_interface::MaskingOpInterface;
 pub use memory_effect_op_interface::MemoryEffectOpInterface;
 pub use memory_space_cast_op_interface::MemorySpaceCastOpInterface;
 pub use normal_form_checked_op_interface::NormalFormCheckedOpInterface;
-pub use offset_size_and_stride_op_interface::OffsetSizeAndStrideOpInterface;
+pub use offset_size_and_stride_op_interface::{mixed_offsets_sizes_strides, offset_size_and_stride_start, same_offsets_sizes_strides, OffsetSizeAndStrideOpInterface, OffsetSizeAndStrideOpInterfaceOps, OffsetSizeAndStrideOpInterfaceVisitor};
 pub use op_asm_op_interface::OpAsmOpInterface;
 pub use parallel_combining_op_interface::ParallelCombiningOpInterface;
 pub use promotable_aliaser_interface::PromotableAliaserInterface;

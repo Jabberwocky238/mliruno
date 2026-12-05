@@ -257,3 +257,37 @@ mod tests {
         }
     }
 }
+
+impl<'a> crate::OffsetSizeAndStrideOpInterface<'a> for ExtractSliceOp<'a> {
+    fn get_offset_size_and_stride_start_operand_index<O: crate::Registry<'a>>(&self, _: &mlircontext::SSA<'a, O>, _: mlircontext::OpId) -> u32 {
+        1
+    }
+
+    fn get_array_attr_max_ranks<O: crate::Registry<'a>>(&self, ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId) -> [u32; 3] {
+        [ssa.value_type(ssa.operands(op)[0]).dims().map_or(0, |d| d.len() as u32); 3]
+    }
+
+    fn get_offsets<O: crate::Registry<'a>>(&self, ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId) -> Vec<ValueId> {
+        ExtractSliceOp::offsets(ssa, op).to_vec()
+    }
+
+    fn get_sizes<O: crate::Registry<'a>>(&self, ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId) -> Vec<ValueId> {
+        ExtractSliceOp::sizes(ssa, op).to_vec()
+    }
+
+    fn get_strides<O: crate::Registry<'a>>(&self, ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId) -> Vec<ValueId> {
+        ExtractSliceOp::strides(ssa, op).to_vec()
+    }
+
+    fn get_static_offsets<O: crate::Registry<'a>>(&self, _: &mlircontext::SSA<'a, O>, _: mlircontext::OpId) -> Vec<i64> {
+        self.static_offsets.dense_values().unwrap_or_default()
+    }
+
+    fn get_static_sizes<O: crate::Registry<'a>>(&self, _: &mlircontext::SSA<'a, O>, _: mlircontext::OpId) -> Vec<i64> {
+        self.static_sizes.dense_values().unwrap_or_default()
+    }
+
+    fn get_static_strides<O: crate::Registry<'a>>(&self, _: &mlircontext::SSA<'a, O>, _: mlircontext::OpId) -> Vec<i64> {
+        self.static_strides.dense_values().unwrap_or_default()
+    }
+}

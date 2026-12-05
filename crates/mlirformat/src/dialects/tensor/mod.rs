@@ -88,6 +88,11 @@ pub use r#yield::*;
         DestinationStyleOpInterface(
             InsertOp,
             InsertSliceOp
+        ),
+        OffsetSizeAndStrideOpInterface(
+            ExtractSliceOp,
+            InsertSliceOp,
+            ParallelInsertSliceOp
         )
     ]
 )]

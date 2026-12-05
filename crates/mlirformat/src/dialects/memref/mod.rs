@@ -143,6 +143,10 @@ pub use view::*;
             SubViewOp,
             ViewOp
         ),
+        OffsetSizeAndStrideOpInterface(
+            ReinterpretCastOp,
+            SubViewOp
+        ),
         RegionBranchOpInterface(
             AllocaScopeOp
         ),
