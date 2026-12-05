@@ -19,6 +19,7 @@ impl TryFrom<&str> for Chipset {
     }
 }
 
+#[allow(dead_code, reason = "the dot-product queries wait for amdgpu-to-rocdl's port")]
 impl Chipset {
     pub const fn new(major: u32, minor: u32, stepping: u32) -> Self {
         Self { major, minor, stepping }

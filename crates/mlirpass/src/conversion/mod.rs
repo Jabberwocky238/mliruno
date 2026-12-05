@@ -17,3 +17,9 @@ pub use complex_to_libm::ConvertComplexToLibm;
 mod complex_to_standard;
 #[cfg(all(feature = "dialect.complex", feature = "dialect.arith", feature = "dialect.math"))]
 pub use complex_to_standard::ConvertComplexToStandard;
+#[cfg(all(feature = "dialect.arith", feature = "dialect.amdgpu", feature = "dialect.rocdl", feature = "dialect.llvm", feature = "dialect.vector"))]
+mod _chipset;
+#[cfg(all(feature = "dialect.arith", feature = "dialect.amdgpu", feature = "dialect.rocdl", feature = "dialect.llvm", feature = "dialect.vector"))]
+mod arith_to_amdgpu;
+#[cfg(all(feature = "dialect.arith", feature = "dialect.amdgpu", feature = "dialect.rocdl", feature = "dialect.llvm", feature = "dialect.vector"))]
+pub use arith_to_amdgpu::ConvertArithToAmdgpu;
