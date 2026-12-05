@@ -37,6 +37,8 @@ pub use conversion::ConvertComplexToLibm;
 pub use conversion::ConvertComplexToStandard;
 #[cfg(all(feature = "dialect.arith", feature = "dialect.amdgpu", feature = "dialect.rocdl", feature = "dialect.llvm", feature = "dialect.vector"))]
 pub use conversion::ConvertArithToAmdgpu;
+#[cfg(all(feature = "dialect.math", feature = "dialect.func", feature = "dialect.arith", feature = "dialect.cf", feature = "dialect.scf", feature = "dialect.vector"))]
+pub use conversion::ConvertMathToFuncs;
 pub use transforms::{cse, equivalent, Canonicalizer, Cse, StripDebugInfo, Transforms, TrivialDce};
 pub use rewrite::{
     apply_greedily, constant_value, operand_constants, try_fold, walk_and_apply, BothPatterns, Canonicalize, Change, DialectList, DialectRewrites, Fold, FoldList, FoldResult, Folded, Folder, Folding, Folds, GreedyConfig, Materialize, NoConstants, NoFolding,

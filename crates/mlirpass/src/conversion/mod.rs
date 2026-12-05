@@ -23,3 +23,7 @@ mod _chipset;
 mod arith_to_amdgpu;
 #[cfg(all(feature = "dialect.arith", feature = "dialect.amdgpu", feature = "dialect.rocdl", feature = "dialect.llvm", feature = "dialect.vector"))]
 pub use arith_to_amdgpu::ConvertArithToAmdgpu;
+#[cfg(all(feature = "dialect.math", feature = "dialect.func", feature = "dialect.arith", feature = "dialect.cf", feature = "dialect.scf", feature = "dialect.vector"))]
+mod math_to_funcs;
+#[cfg(all(feature = "dialect.math", feature = "dialect.func", feature = "dialect.arith", feature = "dialect.cf", feature = "dialect.scf", feature = "dialect.vector"))]
+pub use math_to_funcs::ConvertMathToFuncs;
