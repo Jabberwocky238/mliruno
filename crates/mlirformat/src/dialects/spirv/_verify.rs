@@ -885,7 +885,9 @@ impl Spirv {
     }
 
     pub(super) fn cluster_size<'a, O: crate::Registry<'a>>(v: &crate::VerifyCx<'_, 'a, O>, value: crate::ValueId) -> Result<(), String> {
-        match Self::constant(v, value) {
+        // a block argument is no constant either (MLIR's m_Constant)
+        let c = if v.producer(value).is_none() { Err(()) } else { Self::constant(v, value) };
+        match c {
             Err(()) => Err("cluster size operand must come from a constant op".into()),
             Ok(Some(k)) if k <= 0 || k & (k - 1) != 0 => Err("cluster size operand must be a power of two".into()),
             Ok(_) => Ok(()),
