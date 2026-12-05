@@ -70,7 +70,7 @@ fn suffix(t: &Type) -> Option<String> {
 }
 
 /// The type of a compare of `ty`'s: `i1`, or a vector of as many `i1`.
-fn bool_of(ty: &Type) -> Type {
+pub(super) fn bool_of(ty: &Type) -> Type {
     match ty {
         Type::Vector { len, scalable, .. } => Type::Vector { len: *len, scalable: *scalable, elem: alloc::boxed::Box::new(Type::I1) },
         _ => Type::I1,

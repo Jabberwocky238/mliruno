@@ -75,7 +75,7 @@ pub(crate) fn declaration(name: &str, ty: &FunctionType) -> Function {
     };
     // a three-way compare is -1, 0 or 1
     let three_way = (name.starts_with("llvm.scmp.") || name.starts_with("llvm.ucmp."))
-        .then(|| ty.ret.int_bits())
+        .then(|| ty.ret.scalar().int_bits())
         .flatten()
         .map(|w| alloc::format!("range(i{w} -1, 2)"));
     let ret = three_way.as_deref().unwrap_or(ret);

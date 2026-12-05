@@ -418,25 +418,29 @@ impl Parser {
     }
 
     /// A metadata reference or node after `!name` (`!0`, `!{...}`, `!"..."`, `!DILocation(...)`).
-    fn metadata_value(&mut self) {
+    /// A metadata value, skipped; a string's text (`!"s"`) returned.
+    fn metadata_value(&mut self) -> Option<Vec<u8>> {
         match self.peek().clone() {
             Tok::Meta(m) => {
                 self.next();
                 if m.is_empty() {
                     if self.is_punct('{') {
                         self.skip_group();
-                    } else if matches!(self.peek(), Tok::Str(_)) {
+                    } else if let Tok::Str(s) = self.peek().clone() {
                         self.next();
+                        return Some(s);
                     }
                 } else if self.is_punct('(') {
                     self.skip_group();
                 }
+                None
             }
             Tok::Word(w) if w == "distinct" => {
                 self.next();
                 self.metadata_value();
+                None
             }
-            _ => {}
+            _ => None,
         }
     }
 
@@ -536,7 +540,9 @@ impl Parser {
                     self.next();
                     f.groups.push(g);
                 }
-                Tok::Meta(_) => self.metadata_value(),
+                Tok::Meta(_) => {
+                    self.metadata_value();
+                }
                 Tok::Word(w) if matches!(w.as_str(), "section" | "gc" | "partition") => {
                     self.next();
                     let s = self.string()?;
@@ -835,12 +841,13 @@ impl Parser {
     fn operand(&mut self, ty: &Type) -> Result<Arg, Error> {
         // `metadata i64 %x` (a value wrapped as metadata), `metadata !0`
         if *ty == Type::Metadata {
-            if Self::is_type_start(self.peek()) && !matches!(self.peek(), Tok::Local(_)) {
+            let s = if Self::is_type_start(self.peek()) && !matches!(self.peek(), Tok::Local(_)) {
                 self.typed_operand()?;
+                None
             } else {
-                self.metadata_value();
-            }
-            return Ok(Arg::V(Value::Const(Constant { ty: Type::Metadata, kind: ConstKind::Metadata })));
+                self.metadata_value()
+            };
+            return Ok(Arg::V(Value::Const(Constant { ty: Type::Metadata, kind: ConstKind::Metadata(s) })));
         }
         let c = |kind| Ok(Arg::V(Value::Const(Constant { ty: ty.clone(), kind })));
         match self.next() {
@@ -863,8 +870,8 @@ impl Parser {
             Tok::CStr(b) => c(Constant { ty: ty.clone(), kind: ConstKind::Str(b) }.canonical().kind),
             Tok::Meta(_) => {
                 self.at -= 1;
-                self.metadata_value();
-                c(ConstKind::Metadata)
+                let s = self.metadata_value();
+                c(ConstKind::Metadata(s))
             }
             Tok::Punct('[') => c(Constant { ty: ty.clone(), kind: ConstKind::Aggregate(self.typed_constants(']')?) }.canonical().kind),
             Tok::Punct('{') => c(Constant { ty: ty.clone(), kind: ConstKind::Aggregate(self.typed_constants('}')?) }.canonical().kind),

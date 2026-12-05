@@ -1188,16 +1188,17 @@ const PURE_INTRINSICS: &[&str] = &[
     "fmuladd", "ctpop", "ctlz", "cttz", "bswap", "abs", "smin", "smax", "umin", "umax", "fshl",
     "fshr", "sadd.with.overflow", "uadd.with.overflow", "ssub.with.overflow",
     "usub.with.overflow", "smul.with.overflow", "umul.with.overflow", "sadd.sat", "uadd.sat",
-    "ssub.sat", "usub.sat", "threadlocal.address",
+    "ssub.sat", "usub.sat", "threadlocal.address", "scmp", "ucmp", "bitreverse", "maximumnum",
+    "minimumnum", "ldexp", "frexp", "is.fpclass", "powi", "sshl.sat", "ushl.sat",
 ];
 
 /// Whether a call is of one of [`PURE_INTRINSICS`].
 pub(super) fn pure_call(inst: &Inst) -> bool {
     match (&inst.op, inst.args.first()) {
-        (Op::Call(_), Some(Value::Const(Constant { kind: ConstKind::Global(n), .. }))) => n
-            .strip_prefix("llvm.")
-            .and_then(|r| r.rsplit_once('.'))
-            .is_some_and(|(base, _)| PURE_INTRINSICS.contains(&base)),
+        (Op::Call(_), Some(Value::Const(Constant { kind: ConstKind::Global(n), .. }))) => {
+            let base = crate::ir::intrinsic_base(n);
+            base.len() < n.len() && base.strip_prefix("llvm.").is_some_and(|b| PURE_INTRINSICS.contains(&b))
+        }
         _ => false,
     }
 }

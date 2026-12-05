@@ -805,7 +805,8 @@ impl Function {
             }
             write!(f, "{}", p.ty)?;
             write_attrs(f, &p.attrs)?;
-            if define || p.name.is_some() {
+            // a declaration's parameters by their types alone, named or not
+            if define {
                 f.write_str(" ")?;
                 w.value(f, &Value::Arg(i as u32))?;
             }
@@ -926,7 +927,8 @@ fn write_const_in(f: &mut impl Write, c: &Constant, packed: &BTreeSet<String>) -
             write!(f, " \"{}\", \"{}\"", escape_str(&a.asm), escape_str(&a.constraints))
         }
         ConstKind::BlockAddress(func, b) => write!(f, "blockaddress(@{}, %{})", quote_name(func), quote_name(b)),
-        ConstKind::Metadata => f.write_str("!{}"),
+        ConstKind::Metadata(Some(s)) => write!(f, "!\"{}\"", escape_str(s)),
+        ConstKind::Metadata(None) => f.write_str("!{}"),
     }
 }
 

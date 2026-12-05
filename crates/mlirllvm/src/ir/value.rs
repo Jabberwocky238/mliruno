@@ -79,9 +79,9 @@ pub enum ConstKind {
     Asm(Box<InlineAsm>),
     /// `blockaddress(@f, %bb)`
     BlockAddress(String, String),
-    /// An operand that is metadata (`metadata !0`, `metadata i32 %x`): only intrinsics take one, and
-    /// it is not kept.
-    Metadata,
+    /// An operand that is metadata (`metadata !0`, `metadata i32 %x`): only intrinsics take one. A
+    /// string (`metadata !"fpexcept.strict"`) is kept, other metadata is not.
+    Metadata(Option<Vec<u8>>),
 }
 
 /// A constant expression: the instruction it is, on constants; the result's type is the

@@ -220,7 +220,7 @@ fn img(c: &Constant, layout: &Layout) -> Result<Img, Error> {
             out
         }
         ConstKind::Expr(e) => expr(e, &c.ty, layout)?,
-        ConstKind::Asm(_) | ConstKind::BlockAddress(..) | ConstKind::Metadata => return Err(Error(format!("{} in an initializer is not supported", c.ty))),
+        ConstKind::Asm(_) | ConstKind::BlockAddress(..) | ConstKind::Metadata(_) => return Err(Error(format!("{} in an initializer is not supported", c.ty))),
     };
     out.bytes.resize(size, 0);
     Ok(out)

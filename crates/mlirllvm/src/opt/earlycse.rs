@@ -806,4 +806,9 @@ mod tests {
     fn vectors() {
         check("early-cse", include_str!("../../tests/opt/early-cse/vectors.ll"), include_str!("../../tests/opt/early-cse/vectors.expected.ll"));
     }
+
+    #[test]
+    fn metadata_strings() {
+        check("early-cse", include_str!("../../tests/opt/early-cse/mdstring.ll"), include_str!("../../tests/opt/early-cse/mdstring.expected.ll"));
+    }
 }

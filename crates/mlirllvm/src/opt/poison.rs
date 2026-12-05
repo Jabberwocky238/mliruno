@@ -269,7 +269,7 @@ impl<'f> Facts<'f> {
 /// constant expression (but a vector splat of a number).
 fn const_not_poison(c: &Constant) -> bool {
     match &c.kind {
-        ConstKind::Undef | ConstKind::Poison | ConstKind::Metadata => false,
+        ConstKind::Undef | ConstKind::Poison | ConstKind::Metadata(_) => false,
         ConstKind::Int(_) | ConstKind::Float(_) | ConstKind::Null | ConstKind::Global(_) => true,
         ConstKind::Splat(e) => matches!(e.kind, ConstKind::Int(_) | ConstKind::Float(_)),
         ConstKind::Zero | ConstKind::Str(_) => matches!(c.ty, Type::Vector { .. }),

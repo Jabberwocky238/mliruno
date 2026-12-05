@@ -9,8 +9,10 @@ use alloc::vec::Vec;
 
 use super::{Call, CastOp, InstId, ConstKind, Constant, Function, FunctionType, Inst, Module, Op, Type, Value, declaration};
 
-/// The module's intrinsics of an older form upgraded, in the order it declares them.
+/// The module's intrinsics of an older form upgraded, in the order it declares them; first those
+/// it calls and does not declare declared.
 pub(super) fn upgrade(m: &mut Module) {
+    declare_called(m);
     let mut k = 0;
     while k < m.functions.len() {
         let name = m.functions[k].name.clone();
@@ -200,4 +202,198 @@ fn remangle(m: &mut Module, k: usize, wanted: &str) {
     }
     let ft = FunctionType { ret: old.ret.clone(), params: old.params.iter().map(|p| p.ty.clone()).collect(), vararg: old.vararg };
     m.declare(declaration(wanted, &ft));
+}
+
+/// The intrinsics overloaded, with the types their names are made of: `R` the result's type, `a`
+/// and `b` its fields', a digit that parameter's (LLVM's `Intrinsic::getIntrinsicSignature`).
+const OVERLOADED: &[(&str, &str)] = &[
+    ("llvm.abs", "R"),
+    ("llvm.bitreverse", "R"),
+    ("llvm.bswap", "R"),
+    ("llvm.canonicalize", "R"),
+    ("llvm.ceil", "R"),
+    ("llvm.copysign", "R"),
+    ("llvm.cos", "R"),
+    ("llvm.cosh", "R"),
+    ("llvm.ctlz", "R"),
+    ("llvm.ctpop", "R"),
+    ("llvm.cttz", "R"),
+    ("llvm.exp", "R"),
+    ("llvm.exp10", "R"),
+    ("llvm.exp2", "R"),
+    ("llvm.expect", "R"),
+    ("llvm.expect.with.probability", "R"),
+    ("llvm.experimental.constrained.fadd", "R"),
+    ("llvm.experimental.constrained.fcmp", "0"),
+    ("llvm.experimental.constrained.fcmps", "0"),
+    ("llvm.experimental.constrained.fdiv", "R"),
+    ("llvm.experimental.constrained.fma", "R"),
+    ("llvm.experimental.constrained.fmul", "R"),
+    ("llvm.experimental.constrained.fpext", "R0"),
+    ("llvm.experimental.constrained.fptosi", "R0"),
+    ("llvm.experimental.constrained.fptoui", "R0"),
+    ("llvm.experimental.constrained.fptrunc", "R0"),
+    ("llvm.experimental.constrained.frem", "R"),
+    ("llvm.experimental.constrained.fsub", "R"),
+    ("llvm.experimental.constrained.sitofp", "R0"),
+    ("llvm.experimental.constrained.sqrt", "R"),
+    ("llvm.experimental.constrained.uitofp", "R0"),
+    ("llvm.experimental.get.vector.length", "0"),
+    ("llvm.fabs", "R"),
+    ("llvm.floor", "R"),
+    ("llvm.fma", "R"),
+    ("llvm.fmuladd", "R"),
+    ("llvm.fptosi.sat", "R0"),
+    ("llvm.fptoui.sat", "R0"),
+    ("llvm.fptrunc.round", "R0"),
+    ("llvm.frexp", "ab"),
+    ("llvm.fshl", "R"),
+    ("llvm.fshr", "R"),
+    ("llvm.get.active.lane.mask", "R0"),
+    ("llvm.is.constant", "0"),
+    ("llvm.is.fpclass", "0"),
+    ("llvm.ldexp", "R1"),
+    ("llvm.llrint", "R0"),
+    ("llvm.llround", "R0"),
+    ("llvm.log", "R"),
+    ("llvm.log10", "R"),
+    ("llvm.log2", "R"),
+    ("llvm.lrint", "R0"),
+    ("llvm.lround", "R0"),
+    ("llvm.maximum", "R"),
+    ("llvm.maximumnum", "R"),
+    ("llvm.maxnum", "R"),
+    ("llvm.minimum", "R"),
+    ("llvm.minimumnum", "R"),
+    ("llvm.minnum", "R"),
+    ("llvm.nearbyint", "R"),
+    ("llvm.pow", "R"),
+    ("llvm.powi", "R1"),
+    ("llvm.ptrmask", "R1"),
+    ("llvm.rint", "R"),
+    ("llvm.round", "R"),
+    ("llvm.roundeven", "R"),
+    ("llvm.sadd.sat", "R"),
+    ("llvm.sadd.with.overflow", "0"),
+    ("llvm.scmp", "R0"),
+    ("llvm.sin", "R"),
+    ("llvm.sinh", "R"),
+    ("llvm.smax", "R"),
+    ("llvm.smin", "R"),
+    ("llvm.smul.with.overflow", "0"),
+    ("llvm.sqrt", "R"),
+    ("llvm.sshl.sat", "R"),
+    ("llvm.ssub.sat", "R"),
+    ("llvm.ssub.with.overflow", "0"),
+    ("llvm.tan", "R"),
+    ("llvm.tanh", "R"),
+    ("llvm.threadlocal.address", "R"),
+    ("llvm.trunc", "R"),
+    ("llvm.uadd.sat", "R"),
+    ("llvm.uadd.with.overflow", "0"),
+    ("llvm.ucmp", "R0"),
+    ("llvm.umax", "R"),
+    ("llvm.umin", "R"),
+    ("llvm.umul.with.overflow", "0"),
+    ("llvm.ushl.sat", "R"),
+    ("llvm.usub.sat", "R"),
+    ("llvm.usub.with.overflow", "0"),
+    ("llvm.vector.reduce.add", "0"),
+    ("llvm.vector.reduce.and", "0"),
+    ("llvm.vector.reduce.fadd", "1"),
+    ("llvm.vector.reduce.fmax", "0"),
+    ("llvm.vector.reduce.fmaximum", "0"),
+    ("llvm.vector.reduce.fmin", "0"),
+    ("llvm.vector.reduce.fminimum", "0"),
+    ("llvm.vector.reduce.fmul", "1"),
+    ("llvm.vector.reduce.mul", "0"),
+    ("llvm.vector.reduce.or", "0"),
+    ("llvm.vector.reduce.smax", "0"),
+    ("llvm.vector.reduce.smin", "0"),
+    ("llvm.vector.reduce.umax", "0"),
+    ("llvm.vector.reduce.umin", "0"),
+    ("llvm.vector.reduce.xor", "0"),
+];
+
+/// Intrinsic `name` without the types it is overloaded on (`llvm.scmp` of `llvm.scmp.i8.i32`).
+pub(crate) fn intrinsic_base(name: &str) -> &str {
+    let mut base = name;
+    while let Some((b, t)) = base.rsplit_once('.')
+        && is_type_part(t)
+    {
+        base = b;
+    }
+    base
+}
+
+/// Whether `s` is a type as an intrinsic's name has one (`i32`, `v4f32`, `p0`, `nxv2i64`).
+fn is_type_part(s: &str) -> bool {
+    let s = s.strip_prefix("nx").unwrap_or(s);
+    let num = |r: &str| !r.is_empty() && r.bytes().all(|b| b.is_ascii_digit());
+    if let Some(r) = s.strip_prefix('v') {
+        let d = r.find(|c: char| !c.is_ascii_digit()).unwrap_or(r.len());
+        return d > 0 && is_type_part(&r[d..]);
+    }
+    s == "bf16" || s.strip_prefix('i').is_some_and(num) || s.strip_prefix('f').is_some_and(num) || s.strip_prefix('p').is_some_and(num)
+}
+
+/// The name of intrinsic `name` called as of `ft`, made of its overloaded types (LLVM's
+/// `Intrinsic::getName`); `name` if it is not one of `OVERLOADED`, or has more to it than types.
+fn mangled(name: &str, ft: &FunctionType) -> String {
+    let found = OVERLOADED
+        .iter()
+        .filter(|(b, _)| name == *b || name.strip_prefix(b).and_then(|r| r.strip_prefix('.')).is_some_and(|r| r.split('.').all(is_type_part)))
+        .max_by_key(|(b, _)| b.len());
+    let Some(&(base, parts)) = found else { return String::from(name) };
+    let mut out = String::from(base);
+    for c in parts.chars() {
+        let ty = match c {
+            'R' => Some(&ft.ret),
+            'a' | 'b' => match &ft.ret {
+                Type::Struct { fields, .. } => fields.get(usize::from(c == 'b')),
+                _ => None,
+            },
+            d => d.to_digit(10).and_then(|d| ft.params.get(d as usize)),
+        };
+        let Some(ty) = ty else { return String::from(name) };
+        out.push('.');
+        out.push_str(&crate::intrinsics::mangle(ty));
+    }
+    out
+}
+
+/// The intrinsics the module calls and does not declare declared at its end, of the names their
+/// overloaded types make: by name, and the calls of one name last first (LLVM's
+/// `validateEndOfModule` on its forward references, a map of their uses).
+fn declare_called(m: &mut Module) {
+    let mut called: alloc::collections::BTreeMap<String, Vec<(usize, InstId)>> = alloc::collections::BTreeMap::new();
+    for (k, f) in m.functions.iter().enumerate() {
+        for (_, i) in f.walk() {
+            let inst = f.inst(i);
+            if !matches!(inst.op, Op::Call(_)) {
+                continue;
+            }
+            if let Some(Value::Const(Constant { kind: ConstKind::Global(n), .. })) = inst.args.first()
+                && n.starts_with("llvm.")
+                && m.function(n).is_none()
+                && !m.globals.iter().any(|g| g.name == *n)
+            {
+                called.entry(n.clone()).or_default().push((k, i));
+            }
+        }
+    }
+    for uses in called.into_values() {
+        for (k, i) in uses.into_iter().rev() {
+            let inst = m.functions[k].inst_mut(i);
+            let Op::Call(c) = &inst.op else { continue };
+            let Type::Function(ft) = &c.fty else { continue };
+            let ft = (**ft).clone();
+            let Some(Value::Const(Constant { kind: ConstKind::Global(n), .. })) = inst.args.first_mut() else { continue };
+            let wanted = mangled(n, &ft);
+            n.clone_from(&wanted);
+            if m.function(&wanted).is_none() {
+                m.declare(declaration(&wanted, &ft));
+            }
+        }
+    }
 }

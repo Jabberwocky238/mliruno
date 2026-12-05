@@ -15,6 +15,7 @@ mod parse;
 mod print;
 mod ty;
 mod upgrade;
+pub(crate) use upgrade::intrinsic_base;
 mod value;
 
 use alloc::string::String;

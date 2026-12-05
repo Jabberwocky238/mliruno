@@ -653,7 +653,7 @@ impl<'x, 'i> Tr<'x, 'i> {
             ConstKind::Expr(e) => self.const_expr(e, &c.ty)?,
             ConstKind::Asm(_) => return Err(Error("inline assembly as a value".into())),
             ConstKind::BlockAddress(..) => return Err(Error("blockaddress is not supported".into())),
-            ConstKind::Metadata => Vec::new(),
+            ConstKind::Metadata(_) => Vec::new(),
         })
     }
 

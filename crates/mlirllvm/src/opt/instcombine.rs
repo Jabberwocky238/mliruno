@@ -1453,7 +1453,7 @@ impl<'f> Combiner<'f> {
                 }
                 new(BinOp::And, Flags::default(), a, mask)
             }
-            BinOp::Shl | BinOp::LShr | BinOp::AShr => self.shift_flags(i, op, flags, &x, &y, w),
+            BinOp::Shl | BinOp::LShr | BinOp::AShr => self.shift_of_cmp(i, op, w).unwrap_or_else(|| self.shift_flags(i, op, flags, &x, &y, w)),
             BinOp::And | BinOp::Or
                 if w == 1
                     && let Some(a) = self.and_or_ranges(i, op == BinOp::And) =>
@@ -1559,7 +1559,7 @@ impl<'f> Combiner<'f> {
                 self.bin_into_phi(i).unwrap_or(Act::Nothing)
             }
             BinOp::Or | BinOp::Xor => self.bin_into_phi(i).unwrap_or(Act::Nothing),
-            BinOp::Shl | BinOp::LShr | BinOp::AShr => self.shift_flags(i, op, flags, &x, &y, w),
+            BinOp::Shl | BinOp::LShr | BinOp::AShr => self.shift_of_cmp(i, op, w).unwrap_or_else(|| self.shift_flags(i, op, flags, &x, &y, w)),
             _ => Act::Nothing,
         }
     }
@@ -1909,6 +1909,34 @@ impl<'f> Combiner<'f> {
             }
         }
         Act::Same
+    }
+
+    /// `commonShiftTransforms`' last fold: `lshr` / `ashr` of a `llvm.ucmp` / `llvm.scmp` of one
+    /// use by its width less one is its "less than" compare zero / sign extended.
+    fn shift_of_cmp(&mut self, i: InstId, op: BinOp, w: u32) -> Option<Act> {
+        if op == BinOp::Shl || splat_of(&self.arg(i, 1)).map(|(_, c)| c) != Some(u128::from(w - 1)) {
+            return None;
+        }
+        let d = self.arg(i, 0).as_inst()?;
+        let inst = self.f.inst(d);
+        if self.users[d.0 as usize].len() != 1 || !matches!(inst.op, Op::Call(_)) {
+            return None;
+        }
+        let Some(Constant { kind: ConstKind::Global(callee), .. }) = inst.args[0].as_const() else { return None };
+        let pred = if callee.starts_with("llvm.scmp.") {
+            IPred::Slt
+        } else if callee.starts_with("llvm.ucmp.") {
+            IPred::Ult
+        } else {
+            return None;
+        };
+        let (a, b) = (inst.args[1].clone(), inst.args[2].clone());
+        let cty = select::bool_of(&self.f.value_type(&a));
+        self.at = i;
+        let cmp = self.build(Op::ICmp(pred, false), cty, vec![a, b], "");
+        let ext = if op == BinOp::LShr { CastOp::ZExt } else { CastOp::SExt };
+        let ty = self.f.inst(i).ty.clone();
+        Some(Act::New(Box::new(Inst { op: Op::Cast(ext, Flags::default()), ty, args: vec![cmp], name: None })))
     }
 
     /// LLVM's `setShiftFlags`.
@@ -2762,5 +2790,10 @@ mod tests {
             include_str!("../../tests/opt/instcombine/implied.ll"),
             include_str!("../../tests/opt/instcombine/implied.expected.ll"),
         );
+    }
+
+    #[test]
+    fn shift_of_three_way_compare() {
+        check("instcombine", include_str!("../../tests/opt/instcombine/shiftcmp.ll"), include_str!("../../tests/opt/instcombine/shiftcmp.expected.ll"));
     }
 }
