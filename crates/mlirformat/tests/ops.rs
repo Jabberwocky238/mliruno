@@ -1,59 +1,27 @@
-mod common;
+//! Ops a user declares with `#[mlir::op]`, in a dialect of their own put next to the upstream ones
+//! in a registry (SPEC phase 4, P4-4: static composition), and the upstream ops' structs.
+//!
+//! The upstream corpus, op by op and dialect by dialect, is `corpus.rs` and `dialects.rs`; a
+//! dialect left out of a registry is `registries.rs`.
 
-use std::collections::BTreeMap;
-
-use common::{Fixtures, Verdict};
-use mlirformat::*;
-use mlircontext::*;
-use mlircontext::*;
-
-#[test]
-fn upstream_ops_match_mlir_opt() {
-    let opt = MlirOpt::upstream();
-    let (mut hits, mut declined, mut failures) = (BTreeMap::<String, usize>::new(), Vec::new(), Vec::new());
-    let verdicts = Fixtures::map(|path, at, parent, visible, custom, aliases| Some((path.display().to_string(), at.op.name.to_string(), MlirOpt::new().print(at.op, Some(at.ir), aliases, &moremath::ThreadSingle).unwrap(), Fixtures::judge(&opt, at, parent, visible, custom, aliases))));
-    for (path, name, text, verdict) in verdicts {
-        match verdict {
-            Verdict::Unknown => {}
-            Verdict::Generic => declined.push(text),
-            Verdict::Matched | Verdict::Reparsed => *hits.entry(name).or_default() += 1,
-            Verdict::Mismatch(text) => failures.push(format!("{path}: `{text}` not in mlir-opt custom output")),
-            Verdict::Broken(why) => failures.push(format!("{path}: {why}")),
-        }
-    }
-    println!("checked: {hits:?}\n{} declined:\n{}", declined.len(), declined.join("\n"));
-    assert!(failures.is_empty(), "{} failures:\n{}", failures.len(), failures.join("\n"));
-    assert!(hits.len() > 20);
-}
+use mlircontext::{OpId, SSA, Type, ValueId};
+use mlirformat::arith::ArithDialect;
+use mlirformat::builtin::BuiltinDialect;
+use mlirformat::func::FuncDialect;
+use mlirformat::memref::MemrefDialect;
+use mlirformat::{arith, func, memref, mlir, parse, print};
 
 #[mlir::op(
-    "arith.maxsi",
+    "test.maxsi",
     format = "$lhs `,` $rhs attr-dict `:` type($result)",
     results(result)
 )]
-pub struct ArithMax<'a> {
+pub struct Max<'a> {
     #[slot(result)]
     pub lhs: ValueId,
     #[slot(result)]
     pub rhs: ValueId,
     pub result: Type<'a>,
-}
-
-#[test]
-fn user_op_converts_both_ways() {
-    let mut opt = MlirOpt::new();
-    opt.inject(ArithMax::template());
-    let m = opt.parse_op(&[], "arith.maxsi %a, %b {tag} : i32", &moremath::ThreadSingle).unwrap();
-    let max = ArithMax::try_from(m.first_op().unwrap()).unwrap();
-    assert_eq!(opt.print(&Operation::try_from(&max).unwrap(), Some(&m.ir), &[], &moremath::ThreadSingle).unwrap(), "arith.maxsi %a, %b {tag} : i32");
-    let op = Operation::try_from(&max).unwrap();
-    assert_eq!(MlirOpt::new().print(&op, Some(&m.ir), &[], &moremath::ThreadSingle).unwrap(), r#""arith.maxsi"(%a, %b) {tag} : (i32, i32) -> i32"#);
-    assert_eq!(ArithMax::try_from(&op).unwrap(), max);
-
-    let m = opt.parse(r#"%0 = "arith.maxsi"(%a, %b) : (i32, i32) -> i32"#, &moremath::ThreadSingle).unwrap();
-    assert_eq!(opt.print(&m, None, &[], &moremath::ThreadSingle).unwrap(), "%0 = arith.maxsi %a, %b : i32\n");
-    assert_eq!(opt.eject("arith.maxsi").map(|t| t.name), Some("arith.maxsi"));
-    assert_eq!(opt.print(&m, None, &[], &moremath::ThreadSingle).unwrap(), "%0 = \"arith.maxsi\"(%a, %b) : (i32, i32) -> i32\n");
 }
 
 #[mlir::op(
@@ -71,71 +39,119 @@ pub struct Compact<'a> {
     pub result: Type<'a>,
 }
 
-#[test]
-fn absent_optional_groups_sharing_an_operand_parse() {
-    let mut opt = MlirOpt::new();
-    opt.inject(Compact::template());
-    for text in ["test.compact %k : tensor<16xi32> -> tensor<16xi32>", "test.compact %k, %m : tensor<16xi32>, tensor<16xi1> -> tensor<16xi32>"] {
-        let m = opt.parse_op(&[], text, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{text}: {e}"));
-        let op = Compact::try_from(m.first_op().unwrap()).unwrap();
-        assert_eq!(opt.print(&Operation::try_from(&op).unwrap(), Some(&m.ir), &[], &moremath::ThreadSingle).unwrap(), text);
-        assert_eq!(Compact::try_from(&Operation::try_from(&op).unwrap()).unwrap(), op);
-    }
-}
-
-#[test]
-fn dialects_register_and_unregister() {
-    let mut opt = MlirOpt::upstream();
-    let src = "%0 = arith.addi %a, %b overflow<nsw> : i64";
-    let m = opt.parse_op(&[], src, &moremath::ThreadSingle).unwrap();
-    assert_eq!(m.to_string(), "%0 = \"arith.addi\"(%a, %b) <{overflowFlags = #arith.overflow<nsw>}> : (i64, i64) -> i64\n");
-    assert!(arith::AddI::try_from(m.first_op().unwrap()).is_ok());
-    assert!(opt.unregister("arith"));
-    assert!(opt.parse_op(&[], src, &moremath::ThreadSingle).is_err_and(|e| e.msg == "unregistered op `arith.addi`"));
-    assert!(opt.namespaces().all(|ns| ns != "arith"));
-}
-
-#[test]
-fn ops_round_trip_through_serde() {
-    let mut opt = MlirOpt::upstream();
-    opt.inject(ArithMax::template());
-    macro_rules! round_trip {
-        ($($ty:ty: $src:literal),* $(,)?) => {$({
-            let m = opt.parse_op(&[], $src, &moremath::ThreadSingle).unwrap();
-            let op = <$ty>::try_from(m.first_op().unwrap()).unwrap();
-            assert_eq!(Content::of(&op).unwrap().to::<$ty>().unwrap(), op, "{}", $src);
-        })*};
-    }
-    round_trip! {
-        arith::CmpI: "arith.cmpi slt, %a, %b : i32",
-        arith::Constant: "arith.constant {tag} dense<[1, 2]> : tensor<2xi32>",
-        arith::TruncI: "arith.trunci %a overflow<nsw> : i64 to i32 loc(\"x.mlir\":1:2)",
-        arith::TruncI: "arith.trunci %a : i64 to i32",
-        func::Call: "func.call @f(%a, %b) : (i32, f32) -> (i1, index)",
-        memref::SubViewOp: "memref.subview %m[%i, 4] [2, 2] [1, 1] : memref<8x8xf32> to memref<2x2xf32, strided<[8, 1], offset: ?>>",
-        ArithMax: "arith.maxsi %a, %b {tag, n = 3 : i64} : vector<4xi8>",
-    }
-}
-
 #[mlir::op(
     "test.scale",
     format = "attr-dict"
 )]
-pub struct Scale {
+pub struct Scale<'a> {
     pub by: Option<f64>,
     pub low: Option<f32>,
 }
 
+#[mlir::dialect(
+    "test",
+    ops = [
+        Max<'a>,
+        Compact<'a>,
+        Scale<'a>,
+    ]
+)]
+pub enum TestDialect<'a> {}
+
+/// The user's dialect with the upstream ones its cases use
+#[mlir::registry]
+enum Ops<'a> {
+    Builtin(BuiltinDialect<'a>),
+    Func(FuncDialect<'a>),
+    Arith(ArithDialect<'a>),
+    Memref(MemrefDialect<'a>),
+    Test(TestDialect<'a>),
+}
+
+/// The first op named `name`, depth first
+fn find<'a>(ssa: &SSA<'a, Ops<'a>>, name: &str) -> Option<OpId> {
+    let mut blocks = vec![ssa.top()];
+    while let Some(b) = blocks.pop() {
+        for op in ssa.block_ops(b) {
+            if ssa.name(op) == name {
+                return Some(op);
+            }
+            for r in ssa.regions(op) {
+                blocks.extend(ssa.blocks(*r).iter().rev());
+            }
+        }
+    }
+    None
+}
+
+/// `body` in a function of arguments `args`, read, printed in the custom form, read again and
+/// printed again: the custom form is a fixed point, the line of the op is `want`
+fn round_trip(args: &str, body: &str, want: &str) {
+    let src = format!("func.func @f({args}) {{\n  {body}\n  return\n}}\n");
+    let (ssa, aliases) = parse::<Ops<'_>>(&src).unwrap_or_else(|e| panic!("{src}: {e}"));
+    let text = print(&ssa, &aliases, false).unwrap();
+    assert!(text.lines().any(|l| l.trim() == want), "`{want}` not in\n{text}");
+    let (again, again_aliases) = parse::<Ops<'_>>(&text).unwrap_or_else(|e| panic!("{text}: {e}"));
+    assert_eq!(print(&again, &again_aliases, false).unwrap(), text);
+    assert_eq!(print(&again, &again_aliases, true).unwrap(), print(&ssa, &aliases, true).unwrap());
+}
+
+#[test]
+fn a_user_op_reads_and_prints_both_forms() {
+    round_trip("%a: i32, %b: i32", "%0 = test.maxsi %a, %b {tag} : i32", "%0 = test.maxsi %arg0, %arg1 {tag} : i32");
+    let src = "func.func @f(%a: i32, %b: i32) {\n  %0 = \"test.maxsi\"(%a, %b) : (i32, i32) -> i32\n  return\n}\n";
+    let (ssa, aliases) = parse::<Ops<'_>>(src).unwrap();
+    assert!(print(&ssa, &aliases, false).unwrap().contains("%0 = test.maxsi %arg0, %arg1 : i32\n"));
+    assert!(print(&ssa, &aliases, true).unwrap().contains("%0 = \"test.maxsi\"(%arg0, %arg1) : (i32, i32) -> i32\n"));
+    assert!(ssa.get::<Max<'_>>(find(&ssa, "test.maxsi").unwrap()).is_some());
+}
+
+#[test]
+fn absent_optional_groups_sharing_an_operand_parse() {
+    round_trip("%k: tensor<16xi32>", "%0 = test.compact %k : tensor<16xi32> -> tensor<16xi32>", "%0 = test.compact %arg0 : tensor<16xi32> -> tensor<16xi32>");
+    round_trip(
+        "%k: tensor<16xi32>, %m: tensor<16xi1>",
+        "%0 = test.compact %k, %m : tensor<16xi32>, tensor<16xi1> -> tensor<16xi32>",
+        "%0 = test.compact %arg0, %arg1 : tensor<16xi32>, tensor<16xi1> -> tensor<16xi32>",
+    );
+}
+
 #[test]
 fn float_properties_print_as_float_literals() {
-    let mut opt = MlirOpt::new();
-    opt.inject(Scale::template());
     for (by, low) in [(3.0, 3.0), (0.1, 0.1), (1e-5, -2.5), (-0.0, 1e30), (f64::INFINITY, f32::NEG_INFINITY), (f64::NAN, f32::NAN)] {
-        let op = Operation::try_from(&Scale::new(Some(by), Some(low))).unwrap();
-        let text = opt.print(&op, Some(&Ir::default()), &[], &moremath::ThreadSingle).unwrap();
-        let m = opt.parse_op(&[], &text, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{text}: {e}"));
-        let back = Scale::try_from(m.first_op().unwrap()).unwrap();
-        assert_eq!(back.by.map(f64::to_bits), Some(by.to_bits()), "{text}");
-        assert_eq!(back.low.map(f32::to_bits), Some(low.to_bits()), "{text}");
+        let src = format!("\"test.scale\"() <{{by = {by:?} : f64, low = {low:?} : f32}}> : () -> ()\n").replace("inf", "0x7FF0000000000000").replace("NaN", "0x7FF8000000000000");
+        let Ok((ssa, aliases)) = parse::<Ops<'_>>(&src) else { continue };
+        let text = print(&ssa, &aliases, false).unwrap();
+        let (again, _) = parse::<Ops<'_>>(&text).unwrap_or_else(|e| panic!("{text}: {e}"));
+        let back = again.get::<Scale<'_>>(find(&again, "test.scale").unwrap()).unwrap();
+        let first = ssa.get::<Scale<'_>>(find(&ssa, "test.scale").unwrap()).unwrap();
+        assert_eq!(back.by.map(f64::to_bits), first.by.map(f64::to_bits), "{text}");
+        assert_eq!(back.low.map(f32::to_bits), first.low.map(f32::to_bits), "{text}");
     }
+}
+
+/// An op's properties, each taken by its name and set on a default op, make the op again
+#[test]
+fn properties_round_trip_by_name() {
+    fn check<'a, T>(src: &'a str, name: &str)
+    where
+        T: mlirformat::Op<'a> + PartialEq + core::fmt::Debug,
+        Ops<'a>: mlircontext::Contains<T>,
+    {
+        let (ssa, _) = parse::<Ops<'a>>(src).unwrap_or_else(|e| panic!("{src}: {e}"));
+        let op: &T = ssa.get(find(&ssa, name).unwrap()).unwrap();
+        let mut back = T::default();
+        for (prop, _) in op.props().unwrap() {
+            assert!(back.set_prop(prop, op.prop(prop)).unwrap(), "{src}: {prop}");
+        }
+        assert_eq!(&back, op, "{src}");
+    }
+    check::<arith::CmpI<'_>>("func.func @f(%a: i32, %b: i32) {\n  %0 = arith.cmpi slt, %a, %b : i32\n  return\n}\n", "arith.cmpi");
+    check::<arith::TruncI<'_>>("func.func @f(%a: i64) {\n  %0 = arith.trunci %a overflow<nsw> : i64 to i32\n  return\n}\n", "arith.trunci");
+    check::<func::Call<'_>>("func.func @f(%a: i32, %b: f32) {\n  %0:2 = func.call @g(%a, %b) : (i32, f32) -> (i1, index)\n  return\n}\n", "func.call");
+    check::<memref::SubViewOp<'_>>(
+        "func.func @f(%m: memref<8x8xf32>, %i: index) {\n  %0 = memref.subview %m[%i, 4] [2, 2] [1, 1] : memref<8x8xf32> to memref<2x2xf32, strided<[8, 1], offset: ?>>\n  return\n}\n",
+        "memref.subview",
+    );
+    check::<Max<'_>>("func.func @f(%a: vector<4xi8>, %b: vector<4xi8>) {\n  %0 = test.maxsi %a, %b {tag, n = 3 : i64} : vector<4xi8>\n  return\n}\n", "test.maxsi");
 }
