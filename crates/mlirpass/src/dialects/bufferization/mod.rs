@@ -10,10 +10,14 @@ mod _canonicalize;
 mod alloc_tensor;
 mod clone;
 mod dealloc;
+#[cfg(feature = "dialect.tensor")]
+mod empty_tensor_to_alloc_tensor;
 mod to_buffer;
 mod to_tensor;
 
 use _canonicalize::BufferizationRegistry;
+#[cfg(feature = "dialect.tensor")]
+pub use empty_tensor_to_alloc_tensor::EmptyTensorToAllocTensor;
 
 impl<'a, O: BufferizationRegistry<'a>> DialectRewrites<'a, O> for mlirformat::bufferization::BufferizationDialect<'a> {
     type Folds = (CloneOp<'a>, (ToBufferOp<'a>, (ToTensorOp<'a>, ())));

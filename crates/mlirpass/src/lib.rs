@@ -44,6 +44,8 @@ pub use dialects::DecorateSpirvCompositeTypeLayout;
 pub use dialects::SpirvPromoteToReplicatedConstants;
 #[cfg(all(feature = "dialect.gpu", feature = "dialect.memref", feature = "dialect.affine"))]
 pub use dialects::GpuDecomposeMemrefs;
+#[cfg(all(feature = "dialect.bufferization", feature = "dialect.tensor"))]
+pub use dialects::EmptyTensorToAllocTensor;
 #[cfg(all(feature = "dialect.gpu", feature = "dialect.memref"))]
 pub use dialects::GpuLaunchSinkIndexComputations;
 #[cfg(all(feature = "dialect.gpu", feature = "dialect.arith"))]
@@ -66,6 +68,8 @@ pub use conversion::ConvertScfToEmitc;
 pub use conversion::ConvertMemrefToEmitc;
 #[cfg(all(feature = "dialect.wasmssa", feature = "dialect.func", feature = "dialect.arith", feature = "dialect.math", feature = "dialect.memref"))]
 pub use conversion::RaiseWasmMlir;
+#[cfg(all(feature = "dialect.bufferization", feature = "dialect.scf"))]
+pub use conversion::ConvertBufferizationToMemref;
 #[cfg(all(feature = "dialect.complex", feature = "dialect.func"))]
 pub use conversion::ConvertComplexToLibm;
 #[cfg(all(feature = "dialect.complex", feature = "dialect.arith", feature = "dialect.math"))]

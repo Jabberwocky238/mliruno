@@ -102,6 +102,8 @@ pub use spirv::DecorateSpirvCompositeTypeLayout;
 pub use spirv::SpirvPromoteToReplicatedConstants;
 #[cfg(all(feature = "dialect.gpu", feature = "dialect.memref", feature = "dialect.affine"))]
 pub use gpu::GpuDecomposeMemrefs;
+#[cfg(all(feature = "dialect.bufferization", feature = "dialect.tensor"))]
+pub use bufferization::EmptyTensorToAllocTensor;
 #[cfg(all(feature = "dialect.gpu", feature = "dialect.memref"))]
 pub use gpu::GpuLaunchSinkIndexComputations;
 #[cfg(all(feature = "dialect.gpu", feature = "dialect.arith"))]
