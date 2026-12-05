@@ -49,7 +49,7 @@ pub use conversion::ConvertComplexToRocdlLibraryCalls;
 pub use conversion::ConvertVectorToScf;
 #[cfg(all(feature = "dialect.vector", feature = "dialect.xegpu", feature = "dialect.memref", feature = "dialect.arith", feature = "dialect.gpu"))]
 pub use conversion::ConvertVectorToXegpu;
-pub use transforms::{cse, equivalent, Canonicalizer, Cse, StripDebugInfo, Transforms, TrivialDce};
+pub use transforms::{cse, equivalent, Canonicalizer, Cse, ReconcileUnrealizedCasts, StripDebugInfo, Transforms, TrivialDce};
 pub use rewrite::{
     apply_greedily, constant_value, operand_constants, try_fold, walk_and_apply, BothPatterns, Canonicalize, Change, DialectList, DialectRewrites, Fold, FoldList, FoldResult, Folded, Folder, Folding, Folds, GreedyConfig, Materialize, NoConstants, NoFolding,
     NotConverged, Operands, Pattern, Patterns, Rewriter, Rewrites, Selection, apply_partial_conversion, InDialect, IsOp, OpKind, OpSet, Target,
