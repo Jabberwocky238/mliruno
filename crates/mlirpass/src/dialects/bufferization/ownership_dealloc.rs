@@ -18,7 +18,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
-use mlircontext::{Attribute, BlockId, Contains, Def, EffectKind, EffectOn, Error, FunctionType, OpId, Shaped, ShapedKind, Type, ValueId, SSA};
+use mlircontext::{Attribute, BlockId, Contains, Def, EffectKind, EffectOn, Effects, Error, FunctionType, OpId, Shaped, ShapedKind, Type, ValueId, SSA};
 use mlirformat::Visibility;
 use mlirformat::{arith, bufferization, cf, func, gpu, memref, scf, Point};
 use moremath::Executor;
@@ -31,12 +31,12 @@ use crate::symbols::{find_symbol, is_symbol_table, visibility};
 
 /// The ops the pass looks at or makes
 pub(crate) trait OwnershipRegistry<'a>:
-    mlirformat::Registry<'a> + mlirformat::RegionBranchOpInterfaceOps<'a> + mlirformat::BranchOpInterfaceOps<'a> + mlirformat::RegionBranchTerminatorOpInterfaceOps<'a> + Contains<scf::For<'a>> + Contains<scf::While<'a>> + Contains<scf::ExecuteRegion<'a>> + Contains<scf::IndexSwitch<'a>> + Contains<scf::ConditionOp<'a>> + Contains<cf::Br<'a>> + Contains<cf::CondBr<'a>> + Contains<arith::AndI<'a>> + Contains<arith::Select<'a>> + Contains<gpu::TerminatorOp<'a>> + Contains<scf::InParallelOp<'a>> + Contains<scf::ReduceReturnOp<'a>> + Contains<memref::ReinterpretCastOp<'a>> + Contains<func::FuncOp<'a>> + Contains<func::Return<'a>> + Contains<func::Call<'a>> + Contains<arith::Constant<'a>> + Contains<arith::XOrI<'a>> + Contains<bufferization::DeallocOp<'a>> + Contains<bufferization::CloneOp<'a>> + Contains<memref::ExtractStridedMetadataOp<'a>> + Contains<cf::Assert<'a>> + Contains<scf::If<'a>> + Contains<scf::YieldOp<'a>>
+    mlirformat::Registry<'a> + mlirformat::RegionBranchOpInterfaceOps<'a> + mlirformat::BranchOpInterfaceOps<'a> + mlirformat::RegionBranchTerminatorOpInterfaceOps<'a> + mlirformat::CallOpInterfaceOps<'a> + Contains<scf::For<'a>> + Contains<scf::While<'a>> + Contains<scf::ExecuteRegion<'a>> + Contains<scf::IndexSwitch<'a>> + Contains<scf::ConditionOp<'a>> + Contains<cf::Br<'a>> + Contains<cf::CondBr<'a>> + Contains<arith::AndI<'a>> + Contains<arith::Select<'a>> + Contains<gpu::TerminatorOp<'a>> + Contains<scf::InParallelOp<'a>> + Contains<scf::ReduceReturnOp<'a>> + Contains<memref::ReinterpretCastOp<'a>> + Contains<func::FuncOp<'a>> + Contains<func::Return<'a>> + Contains<func::Call<'a>> + Contains<arith::Constant<'a>> + Contains<arith::XOrI<'a>> + Contains<bufferization::DeallocOp<'a>> + Contains<bufferization::CloneOp<'a>> + Contains<memref::ExtractStridedMetadataOp<'a>> + Contains<cf::Assert<'a>> + Contains<scf::If<'a>> + Contains<scf::YieldOp<'a>>
 {
 }
 
 impl<'a, O> OwnershipRegistry<'a> for O where
-    O: mlirformat::Registry<'a> + mlirformat::RegionBranchOpInterfaceOps<'a> + mlirformat::BranchOpInterfaceOps<'a> + mlirformat::RegionBranchTerminatorOpInterfaceOps<'a> + Contains<scf::For<'a>> + Contains<scf::While<'a>> + Contains<scf::ExecuteRegion<'a>> + Contains<scf::IndexSwitch<'a>> + Contains<scf::ConditionOp<'a>> + Contains<cf::Br<'a>> + Contains<cf::CondBr<'a>> + Contains<arith::AndI<'a>> + Contains<arith::Select<'a>> + Contains<gpu::TerminatorOp<'a>> + Contains<scf::InParallelOp<'a>> + Contains<scf::ReduceReturnOp<'a>> + Contains<memref::ReinterpretCastOp<'a>> + Contains<func::FuncOp<'a>> + Contains<func::Return<'a>> + Contains<func::Call<'a>> + Contains<arith::Constant<'a>> + Contains<arith::XOrI<'a>> + Contains<bufferization::DeallocOp<'a>> + Contains<bufferization::CloneOp<'a>> + Contains<memref::ExtractStridedMetadataOp<'a>> + Contains<cf::Assert<'a>> + Contains<scf::If<'a>> + Contains<scf::YieldOp<'a>>
+    O: mlirformat::Registry<'a> + mlirformat::RegionBranchOpInterfaceOps<'a> + mlirformat::BranchOpInterfaceOps<'a> + mlirformat::RegionBranchTerminatorOpInterfaceOps<'a> + mlirformat::CallOpInterfaceOps<'a> + Contains<scf::For<'a>> + Contains<scf::While<'a>> + Contains<scf::ExecuteRegion<'a>> + Contains<scf::IndexSwitch<'a>> + Contains<scf::ConditionOp<'a>> + Contains<cf::Br<'a>> + Contains<cf::CondBr<'a>> + Contains<arith::AndI<'a>> + Contains<arith::Select<'a>> + Contains<gpu::TerminatorOp<'a>> + Contains<scf::InParallelOp<'a>> + Contains<scf::ReduceReturnOp<'a>> + Contains<memref::ReinterpretCastOp<'a>> + Contains<func::FuncOp<'a>> + Contains<func::Return<'a>> + Contains<func::Call<'a>> + Contains<arith::Constant<'a>> + Contains<arith::XOrI<'a>> + Contains<bufferization::DeallocOp<'a>> + Contains<bufferization::CloneOp<'a>> + Contains<memref::ExtractStridedMetadataOp<'a>> + Contains<cf::Assert<'a>> + Contains<scf::If<'a>> + Contains<scf::YieldOp<'a>>
 {
 }
 
@@ -340,8 +340,11 @@ impl Dealloc<'_> {
         if ssa.is::<bufferization::DeallocOp<'a>>(op) {
             return Err(Error(String::from("No deallocation operations must be present when running this pass!")));
         }
-        let call = ssa.is::<func::Call<'a>>(op);
-        if effects.is_none() && !call {
+        let call = mlirformat::call(ssa, op).is_some();
+        // upstream's hasUnknownEffects: neither the memory effect interface nor recursive effects
+        let traits = &ssa.spec(op).traits;
+        let unknown = !matches!(traits.effects, Effects::Known(_)) && mlirformat::op_effects(ssa, op).is_none() && !traits.set.has_recursive_memory_effects;
+        if unknown && !call {
             return Err(Error(format!("'{name}' op: ops with unknown memory side effects are not supported")));
         }
         let region_branch = mlirformat::is_region_branch_op(ssa, op);
