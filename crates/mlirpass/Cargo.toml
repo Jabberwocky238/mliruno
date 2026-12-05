@@ -19,6 +19,8 @@ mlircontext = { version = "=0.1.7", default-features = false }
 # The ops, their dialects and registries, reading, printing and verifying. Its dialect features are
 # not forwarded from ours (SPEC): all of them, explicitly.
 mlirformat = { version = "=0.13.6", default-features = false, features = ["all-dialects"] }
+# mlirpass's own proc macros (interfaces!), reached through mlirpass
+mlirpass-macros = { version = "=0.6.2" }
 thiserror = { version = "2", default-features = false }
 # f64 trunc / ldexp / rint without std (arith's float folds; all exact).
 libm = "0.2"

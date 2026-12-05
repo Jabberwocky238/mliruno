@@ -27,6 +27,8 @@ mod rewrite;
 mod symbols;
 mod transforms;
 
+/// A dialect's ops of mlirpass's interfaces, at its `mod.rs`: `interfaces!(XDialect { I(OpA, ..) })`
+pub use mlirpass_macros::interfaces;
 pub use interfaces::{
     visit_promotable_aliaser_interface, visit_promotable_allocation_op_interface, visit_promotable_mem_op_interface, visit_promotable_op_interface, visit_promotable_region_op_interface, which_promotable_aliaser_interface,
     which_promotable_allocation_op_interface, which_promotable_mem_op_interface, which_promotable_op_interface, which_promotable_region_op_interface, PromotableAliaserInterface, PromotableAliaserInterfaceDialects, PromotableAliaserInterfaceOps,
