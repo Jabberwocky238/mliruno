@@ -68,5 +68,8 @@ mod tosa_to_tensor;
 #[cfg(all(feature = "dialect.tosa", feature = "dialect.tensor", feature = "dialect.arith"))]
 pub use tosa_to_tensor::TosaToTensor;
 #[cfg(all(feature = "dialect.tosa", feature = "dialect.linalg", feature = "dialect.tensor", feature = "dialect.arith"))]
-#[allow(dead_code, reason = "the builder of the tosa-to-linalg conversions, being ported")]
 mod _linalg;
+#[cfg(all(feature = "dialect.tosa", feature = "dialect.linalg", feature = "dialect.tensor", feature = "dialect.arith", feature = "dialect.math"))]
+mod tosa_to_linalg_named;
+#[cfg(all(feature = "dialect.tosa", feature = "dialect.linalg", feature = "dialect.tensor", feature = "dialect.arith", feature = "dialect.math"))]
+pub use tosa_to_linalg_named::TosaToLinalgNamed;
