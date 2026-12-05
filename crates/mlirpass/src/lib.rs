@@ -56,6 +56,8 @@ pub use dialects::SpirvUnifyAliasedResource;
 pub use dialects::MapMemrefSpirvStorageClass;
 #[cfg(feature = "dialect.spirv")]
 pub use dialects::SpirvWebgpuPrepare;
+#[cfg(feature = "dialect.spirv")]
+pub use dialects::SpirvLowerAbiAttrs;
 #[cfg(all(feature = "dialect.spirv", feature = "dialect.cf"))]
 pub use dialects::ConvertSpirvCfToCf;
 #[cfg(feature = "dialect.spirv")]

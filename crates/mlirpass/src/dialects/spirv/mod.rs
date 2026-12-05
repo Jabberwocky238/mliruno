@@ -11,6 +11,7 @@ mod rewrite_inserts;
 mod unify_aliased_resource;
 mod map_memref_storage_class;
 mod webgpu_prepare;
+mod lower_abi_attrs;
 #[cfg(feature = "dialect.cf")]
 mod cf_to_cf;
 mod _layout;
@@ -65,6 +66,7 @@ pub use rewrite_inserts::SpirvRewriteInserts;
 pub use unify_aliased_resource::SpirvUnifyAliasedResource;
 pub use map_memref_storage_class::MapMemrefSpirvStorageClass;
 pub use webgpu_prepare::SpirvWebgpuPrepare;
+pub use lower_abi_attrs::SpirvLowerAbiAttrs;
 #[cfg(feature = "dialect.cf")]
 pub use cf_to_cf::ConvertSpirvCfToCf;
 pub use decorate_composite_type_layout::DecorateSpirvCompositeTypeLayout;
