@@ -72,6 +72,7 @@ use super::*;
 /// ```
 #[mlir::op(
     "xegpu.dpas",
+    verifier,
     format = "$lhs `,` $rhs (`,` $acc^)? attr-dict `:` type($lhs)`,` type($rhs) (`,` type($acc)^)? `->` type($result)",
     results(result),
     traits(
@@ -508,6 +509,19 @@ pub struct DpasOp<'a> {
     pub rhs_ty: Type<'a>,
     pub acc_ty: Vec<Type<'a>>,
     pub result: Type<'a>,
+}
+
+impl<'a> crate::VerifyOp<'a> for DpasOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            let (ins, outs) = super::Rules::types(ssa, op);
+            if let (Some(a), Some(b), Some(r)) = (ins.first().and_then(super::Rules::dims), ins.get(1).and_then(super::Rules::dims), outs.first().and_then(super::Rules::dims)) {
+                super::Rules::dpas(&a, &b, &r)?;
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

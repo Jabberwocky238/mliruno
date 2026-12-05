@@ -66,6 +66,7 @@ use super::*;
 /// ```
 #[mlir::op(
     "xegpu.store_nd",
+    verifier,
     format = "$value `,` $TensorDesc `` custom<DynamicIndexList>($offsets, $const_offsets) prop-dict attr-dict `:` type($value) `,` qualified(type($TensorDesc))",
     effects(write(op)),
     ods(
@@ -257,6 +258,18 @@ pub struct StoreNdOp<'a> {
     pub tensor_desc_ty: Type<'a>,
     #[dtype(is = index)]
     pub offsets_ty: Type<'a>,
+}
+
+impl<'a> crate::VerifyOp<'a> for StoreNdOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            super::Rules::hints(ssa, op, true)?;
+            super::Rules::nd_offsets(ssa, op, 1)?;
+            super::Rules::store_nd_shape(ssa, op)?;
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

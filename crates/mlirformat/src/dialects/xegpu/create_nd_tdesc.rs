@@ -51,6 +51,7 @@ use super::*;
 /// ```
 #[mlir::op(
     "xegpu.create_nd_tdesc",
+    verifier,
     format = "$source `` (`,` `shape` `:` custom<DynamicIndexList>($shape, $const_shape)^ `,` `strides``:` custom<DynamicIndexList>($strides, $const_strides))? attr-dict `:` type($source) `->` qualified(type($TensorDesc))",
     results(tensor_desc),
     traits(
@@ -196,6 +197,19 @@ pub struct CreateNdDescOp<'a> {
     pub strides_ty: Type<'a>,
     #[dtype(name = "TensorDesc", strip = "xegpu.tensor_desc")]
     pub tensor_desc: Type<'a>,
+}
+
+impl<'a> crate::VerifyOp<'a> for CreateNdDescOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            let empty = |n: &str| super::Rules::ints_of(ssa.op(op).prop(n)).is_none_or(|v| v.is_empty());
+            if ssa.operands(op).first().is_some_and(|v| matches!(ssa.value_type(*v), crate::Type::Integer { .. })) && (empty("const_shape") || empty("const_strides")) {
+                return Err("expecting strides and shape to be present for integer source.".into());
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

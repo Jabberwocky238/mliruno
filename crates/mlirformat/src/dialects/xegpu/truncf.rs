@@ -14,6 +14,7 @@ use super::*;
 /// ```
 #[mlir::op(
     "xegpu.truncf",
+    verifier,
     format = "$source attr-dict `:` qualified(type($source)) `->` qualified(type($result))",
     results(result),
     traits(
@@ -85,6 +86,21 @@ pub struct TruncfOp<'a> {
     pub source: ValueId,
     pub source_ty: Type<'a>,
     pub result: Type<'a>,
+}
+
+impl<'a> crate::VerifyOp<'a> for TruncfOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            let (ins, outs) = super::Rules::types(ssa, op);
+            if let (Some(a), Some(b)) = (ins.first().and_then(crate::Type::bit_width), outs.first().and_then(crate::Type::bit_width))
+                && a <= b
+            {
+                return Err("input type must be wider than result type.".into());
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

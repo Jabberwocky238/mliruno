@@ -65,6 +65,7 @@ use super::*;
 /// ```
 #[mlir::op(
     "xegpu.load",
+    verifier,
     format = "$source `[` $offsets `]` `,` $mask prop-dict attr-dict `:` qualified(type($source)) `,` qualified(type($offsets)) `,` qualified(type($mask)) `->` type($value)",
     results(value),
     effects(read(op)),
@@ -460,6 +461,17 @@ pub struct LoadGatherOp<'a> {
     pub offsets_ty: Type<'a>,
     pub mask_ty: Type<'a>,
     pub value: Type<'a>,
+}
+
+impl<'a> crate::VerifyOp<'a> for LoadGatherOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            super::Rules::hints(ssa, op, false)?;
+            super::Rules::gather(ssa, op, true)?;
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

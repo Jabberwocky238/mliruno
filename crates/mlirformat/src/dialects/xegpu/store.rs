@@ -65,6 +65,7 @@ use super::*;
 /// ```
 #[mlir::op(
     "xegpu.store",
+    verifier,
     format = "$value `,` $dest `[` $offsets `]` `,` $mask prop-dict attr-dict `:` qualified(type($value)) `,` qualified(type($dest)) `,` qualified(type($offsets)) `,` qualified(type($mask))",
     effects(write(op)),
     ods(
@@ -461,6 +462,17 @@ pub struct StoreScatterOp<'a> {
     pub dest_ty: Type<'a>,
     pub offsets_ty: Type<'a>,
     pub mask_ty: Type<'a>,
+}
+
+impl<'a> crate::VerifyOp<'a> for StoreScatterOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            super::Rules::hints(ssa, op, true)?;
+            super::Rules::gather(ssa, op, false)?;
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

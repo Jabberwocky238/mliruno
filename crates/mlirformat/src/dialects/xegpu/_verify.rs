@@ -212,12 +212,7 @@ impl XeGpu {
 }
 
 impl XeGpu {
-    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-    /// The case of a `#xegpu.cache_hint<..>` property (`None`: unset)
-    pub(super) fn hint(op: &Operation<'_>, name: &str) -> Option<String> {
-        let text = crate::op::prop(op, name)?.to_string();
-        Some(text.rsplit_once('<').and_then(|(_, r)| r.split_once('>')).map_or(text.clone(), |(c, _)| c.trim().into()))
-    }
+    
 
     /// The rank of a `!xegpu.tensor_desc<AxBxT, ..>`
     pub(super) fn tdesc_rank(t: &Type<'_>) -> Option<usize> {
@@ -227,13 +222,7 @@ impl XeGpu {
         Some(shape.split('x').count() - 1)
     }
 
-    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-    pub(super) fn ints(op: &Operation<'_>, name: &str) -> Option<Vec<i64>> {
-        match crate::op::prop(op, name)? {
-            Attribute::DenseArray { values, .. } => values.iter().map(|v| v.trim().parse().ok()).collect(),
-            _ => None,
-        }
-    }
+    
 
     pub(super) fn dims(t: &Type<'_>) -> Option<Vec<i64>> {
         match t {
@@ -287,172 +276,9 @@ impl XeGpu {
         Ok(())
     }
 
-    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-    /// `StoreNdOp::verify`: the value's shape against the tensor descriptor's
-    pub(super) fn store_nd(op: &Operation<'_>) -> Result<(), String> {
-        let (Some(val), Some(desc)) = (op.ty.inputs.first(), op.ty.inputs.get(1)) else { return Ok(()) };
-        let Some(v) = Self::dims(val) else { return Ok(()) };
-        let text = desc.to_string();
-        let Some(body) = text.trim().strip_prefix("!xegpu.tensor_desc<").and_then(|b| b.strip_suffix('>')) else { return Ok(()) };
-        let first = body.split(',').next().unwrap_or("");
-        let Some(t) = first.rsplit_once('x').map(|(d, _)| d).map(|d| d.split('x').map(|x| x.trim().parse::<i64>().ok()).collect::<Option<Vec<i64>>>()) else { return Ok(()) };
-        let Some(t) = t else { return Ok(()) };
-        let shape = |d: &[i64]| alloc::format!("[{}]", d.iter().map(|x| alloc::format!("{x}")).collect::<Vec<_>>().join(", "));
-        let (te, ve): (i64, i64) = (t.iter().product(), v.iter().product());
-        if v.len() == 1 && ve < te {
-            if body.contains("layout") {
-                return Err("TensorDesc doesn't need LayoutAttr for SIMT code".into());
-            }
-            if te % ve != 0 {
-                return Err(alloc::format!("Value shape {} is not a valid distribution for tensor descriptor '{text}'", shape(&v)));
-            }
-            return Ok(());
-        }
-        if t != v && !body.contains("array_length") {
-            return Err(alloc::format!("Value shape {} is not consistent with tensor descriptor '{text}'", shape(&v)));
-        }
-        Ok(())
-    }
+    
 
-    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-    pub(super) fn op_why(op: &Operation<'_>) -> Result<(), String> {
-        let typed = op.ty.inputs.len() == op.operands.len();
-        let name = op.name.strip_prefix("xegpu.").unwrap_or("");
-        // the cache hints: of reads, or of writes
-        let allowed: Option<&[&str]> = match name {
-            "prefetch_nd" | "load_nd" | "prefetch" | "load" => Some(&["cached", "uncached", "streaming", "read_invalidate"]),
-            "store_nd" | "store" => Some(&["cached", "uncached", "write_back", "write_through"]),
-            _ => None,
-        };
-        if let Some(allowed) = allowed {
-            for (k, h) in ["l1_hint", "l2_hint", "l3_hint"].iter().enumerate() {
-                if let Some(c) = Self::hint(op, h)
-                    && !allowed.contains(&&*c)
-                {
-                    let a = crate::op::prop(op, h).map(|a| a.to_string()).unwrap_or_default();
-                    return Err(alloc::format!("invalid l{}_hint: {a}", k + 1));
-                }
-            }
-        }
-        match name {
-            "prefetch_nd" | "load_nd" | "store_nd" if typed => {
-                let desc = if name == "store_nd" { op.ty.inputs.get(1) } else { op.ty.inputs.first() };
-                if let (Some(rank), Some(offs)) = (desc.and_then(Self::tdesc_rank), Self::ints(op, "const_offsets"))
-                    && offs.len() != rank
-                {
-                    return Err("Mismatched ranks between offsets and tensor descriptor".into());
-                }
-                if name == "store_nd" {
-                    Self::store_nd(op)?;
-                }
-            }
-            "prefetch" if typed => {
-                let int = matches!(op.ty.inputs.first(), Some(Type::Integer { .. }));
-                let align = crate::op::prop(op, "offset_align_byte").is_some();
-                if int && !align {
-                    return Err("offset_align_byte is required with integer source.".into());
-                }
-                if align && !int {
-                    return Err("offset_align_byte only allowed with integer source.".into());
-                }
-            }
-            "create_nd_tdesc" if typed => {
-                let empty = |n: &str| Self::ints(op, n).is_none_or(|v| v.is_empty());
-                if matches!(op.ty.inputs.first(), Some(Type::Integer { .. })) && (empty("const_shape") || empty("const_strides")) {
-                    return Err("expecting strides and shape to be present for integer source.".into());
-                }
-            }
-            "dpas" | "dpas_mx" if typed => {
-                if let (Some(a), Some(b), Some(r)) = (op.ty.inputs.first().and_then(Self::dims), op.ty.inputs.get(1).and_then(Self::dims), op.ty.results.first().and_then(Self::dims)) {
-                    Self::dpas(&a, &b, &r)?;
-                }
-            }
-            "load" | "store" if typed && op.ty.results.len() == op.results.len() => {
-                let (value, offsets, mask) = if name == "load" { (op.ty.results.first(), op.ty.inputs.get(1), op.ty.inputs.get(2)) } else { (op.ty.inputs.first(), op.ty.inputs.get(2), op.ty.inputs.get(3)) };
-                let int = |n: &str| match crate::op::prop(op, n) {
-                    Some(Attribute::Int { lit, .. }) => lit.trim().parse::<i64>().ok(),
-                    _ => None,
-                };
-                if let Some(size) = int("contiguity") {
-                    let Some(inner) = offsets.and_then(Self::dims).and_then(|d| d.last().copied()) else {
-                        return Err("contiguity requires vector offsets (one per lane).".into());
-                    };
-                    if size < 2 {
-                        return Err(alloc::format!("contiguity = {size} (must be >= 2)"));
-                    }
-                    if inner % size != 0 {
-                        return Err(alloc::format!("contiguity = {size} (must divide the innermost offsets dim {inner})"));
-                    }
-                }
-                let chunk = int("chunk_size").unwrap_or(1);
-                let (Some(v), Some(m)) = (value.and_then(Self::dims), mask) else { return Ok(()) };
-                let vsize: i64 = v.iter().product();
-                let mvec = Self::dims(m);
-                let ovec = offsets.and_then(Self::dims);
-                if mvec.is_none() && ovec.is_none() {
-                    if vsize != chunk {
-                        return Err(alloc::format!("value elements must match chunk size {chunk}"));
-                    }
-                    return Ok(());
-                }
-                let Some(ms) = mvec else { return Err("Expecting a vector type mask.".into()) };
-                let msize: i64 = ms.iter().product();
-                if chunk > 1 {
-                    if v.len() == 1 && vsize != chunk {
-                        return Err(alloc::format!("value elements must match chunk size {chunk}"));
-                    }
-                } else if vsize != msize {
-                    return Err("Mask should match value except the chunk size dim.".into());
-                }
-                if msize == 1 {
-                    return Ok(());
-                }
-                let mut want = v.clone();
-                if chunk > 1 {
-                    want.pop();
-                }
-                if want != ms {
-                    return Err("Mask should match value except the chunk size dim.".into());
-                }
-            }
-            "load_matrix" | "store_matrix" if typed => {
-                // `AllElementTypesMatch` of a `!xegpu.mem_desc<..xT>` and a vector or scalar
-                let (desc, data, names) = if name == "load_matrix" { (op.ty.inputs.first(), op.ty.results.first(), "{mem_desc, res}") } else { (op.ty.inputs.get(1), op.ty.inputs.first(), "{mem_desc, data}") };
-                let elem = desc.and_then(|t| {
-                    let text = t.to_string();
-                    let body = text.trim().strip_prefix("!xegpu.mem_desc<")?.strip_suffix('>')?;
-                    let first = body.split(',').next()?;
-                    Some(String::from(first.rsplit('x').next()?.trim()))
-                });
-                if let (Some(e), Some(d)) = (elem, data)
-                    && e != d.element_type().to_string()
-                {
-                    return Err(alloc::format!("failed to verify that all of {names} have same element type"));
-                }
-            }
-            "truncf" if typed => {
-                if let (Some(a), Some(b)) = (op.ty.inputs.first().and_then(Type::bit_width), op.ty.results.first().and_then(Type::bit_width))
-                    && a <= b
-                {
-                    return Err("input type must be wider than result type.".into());
-                }
-            }
-            _ => {}
-        }
-        Ok(())
-    }
-}
-
-#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-impl DialectRules for XeGpu {
-    fn op(&self, _v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), Invalid> {
-        Self::op_why(op).map_err(|why| Invalid::DialectOp { op: op.name.to_string(), why })
-    }
-
-    #[inline]
-    fn namespace(&self) -> &str {
-        "xegpu"
-    }
+    
 }
 
 impl crate::VerifyDialect for super::XegpuDialect<'_> {
@@ -471,5 +297,146 @@ impl crate::VerifyDialect for super::XegpuDialect<'_> {
             _ => Ok(()),
         };
         r.map_err(|why| Invalid::DialectAttr { attr: a.to_string(), why })
+    }
+}
+
+/// The checks of xegpu's ops, each called by its op's `VerifyOp`, on the SSA
+impl XeGpu {
+    /// The operands' and results' types of `op`
+    pub(super) fn types<'a, O: crate::Registry<'a>>(ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId) -> (Vec<Type<'a>>, Vec<Type<'a>>) {
+        let of = |vs: &[mlircontext::ValueId]| vs.iter().map(|v| ssa.value_type(*v).clone()).collect();
+        (of(ssa.operands(op)), of(ssa.results(op)))
+    }
+
+    /// The case of a cache hint property (`#xegpu.cache_hint<cached>` is `cached`)
+    pub(super) fn hint_of(a: &Attribute<'_>) -> String {
+        let text = a.to_string();
+        text.rsplit_once('<').and_then(|(_, r)| r.split_once('>')).map_or(text.clone(), |(c, _)| c.trim().into())
+    }
+
+    pub(super) fn ints_of(a: Option<Attribute<'_>>) -> Option<Vec<i64>> {
+        match a? {
+            Attribute::DenseArray { values, .. } => values.iter().map(|v| v.trim().parse().ok()).collect(),
+            _ => None,
+        }
+    }
+
+    /// The cache hints `l1_hint` .. `l3_hint` of a read (`write`: of a write)
+    pub(super) fn hints<'a, O: crate::Registry<'a>>(ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId, write: bool) -> Result<(), String> {
+        let allowed: &[&str] = if write { &["cached", "uncached", "write_back", "write_through"] } else { &["cached", "uncached", "streaming", "read_invalidate"] };
+        for (k, h) in ["l1_hint", "l2_hint", "l3_hint"].iter().enumerate() {
+            if let Some(a) = ssa.op(op).prop(h)
+                && !allowed.contains(&&*Self::hint_of(&a))
+            {
+                return Err(alloc::format!("invalid l{}_hint: {a}", k + 1));
+            }
+        }
+        Ok(())
+    }
+
+    /// The constant offsets of an nd op, as many as its descriptor's dims (`desc`: its operand)
+    pub(super) fn nd_offsets<'a, O: crate::Registry<'a>>(ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId, desc: usize) -> Result<(), String> {
+        let (ins, _) = Self::types(ssa, op);
+        if let (Some(rank), Some(offs)) = (ins.get(desc).and_then(Self::tdesc_rank), Self::ints_of(ssa.op(op).prop("const_offsets")))
+            && offs.len() != rank
+        {
+            return Err("Mismatched ranks between offsets and tensor descriptor".into());
+        }
+        Ok(())
+    }
+
+    /// `xegpu.store_nd`: its value's shape against its descriptor's
+    pub(super) fn store_nd_shape<'a, O: crate::Registry<'a>>(ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId) -> Result<(), String> {
+        let (ins, _) = Self::types(ssa, op);
+        let (Some(val), Some(desc)) = (ins.first(), ins.get(1)) else { return Ok(()) };
+        let Some(v) = Self::dims(val) else { return Ok(()) };
+        let text = desc.to_string();
+        let Some(body) = text.trim().strip_prefix("!xegpu.tensor_desc<").and_then(|b| b.strip_suffix('>')) else { return Ok(()) };
+        let first = body.split(',').next().unwrap_or("");
+        let Some(Some(t)) = first.rsplit_once('x').map(|(d, _)| d).map(|d| d.split('x').map(|x| x.trim().parse::<i64>().ok()).collect::<Option<Vec<i64>>>()) else { return Ok(()) };
+        let shape = |d: &[i64]| alloc::format!("[{}]", d.iter().map(|x| alloc::format!("{x}")).collect::<Vec<_>>().join(", "));
+        let (te, ve): (i64, i64) = (t.iter().product(), v.iter().product());
+        if v.len() == 1 && ve < te {
+            if body.contains("layout") {
+                return Err("TensorDesc doesn't need LayoutAttr for SIMT code".into());
+            }
+            if te % ve != 0 {
+                return Err(alloc::format!("Value shape {} is not a valid distribution for tensor descriptor '{text}'", shape(&v)));
+            }
+            return Ok(());
+        }
+        if t != v && !body.contains("array_length") {
+            return Err(alloc::format!("Value shape {} is not consistent with tensor descriptor '{text}'", shape(&v)));
+        }
+        Ok(())
+    }
+
+    /// `xegpu.load` / `xegpu.store` (`load`): contiguity, chunk size and mask against the value
+    pub(super) fn gather<'a, O: crate::Registry<'a>>(ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId, load: bool) -> Result<(), String> {
+        let (ins, outs) = Self::types(ssa, op);
+        let (value, offsets, mask) = if load { (outs.first(), ins.get(1), ins.get(2)) } else { (ins.first(), ins.get(2), ins.get(3)) };
+        let int = |n: &str| match ssa.op(op).prop(n) {
+            Some(Attribute::Int { lit, .. }) => lit.trim().parse::<i64>().ok(),
+            _ => None,
+        };
+        if let Some(size) = int("contiguity") {
+            let Some(inner) = offsets.and_then(Self::dims).and_then(|d| d.last().copied()) else {
+                return Err("contiguity requires vector offsets (one per lane).".into());
+            };
+            if size < 2 {
+                return Err(alloc::format!("contiguity = {size} (must be >= 2)"));
+            }
+            if inner % size != 0 {
+                return Err(alloc::format!("contiguity = {size} (must divide the innermost offsets dim {inner})"));
+            }
+        }
+        let chunk = int("chunk_size").unwrap_or(1);
+        let (Some(v), Some(m)) = (value.and_then(Self::dims), mask) else { return Ok(()) };
+        let vsize: i64 = v.iter().product();
+        let (mvec, ovec) = (Self::dims(m), offsets.and_then(Self::dims));
+        if mvec.is_none() && ovec.is_none() {
+            if vsize != chunk {
+                return Err(alloc::format!("value elements must match chunk size {chunk}"));
+            }
+            return Ok(());
+        }
+        let Some(ms) = mvec else { return Err("Expecting a vector type mask.".into()) };
+        let msize: i64 = ms.iter().product();
+        if chunk > 1 {
+            if v.len() == 1 && vsize != chunk {
+                return Err(alloc::format!("value elements must match chunk size {chunk}"));
+            }
+        } else if vsize != msize {
+            return Err("Mask should match value except the chunk size dim.".into());
+        }
+        if msize == 1 {
+            return Ok(());
+        }
+        let mut want = v.clone();
+        if chunk > 1 {
+            want.pop();
+        }
+        if want != ms {
+            return Err("Mask should match value except the chunk size dim.".into());
+        }
+        Ok(())
+    }
+
+    /// `xegpu.load_matrix` / `store_matrix` (`load`): `AllElementTypesMatch` of the descriptor and the data
+    pub(super) fn matrix<'a, O: crate::Registry<'a>>(ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId, load: bool) -> Result<(), String> {
+        let (ins, outs) = Self::types(ssa, op);
+        let (desc, data, names) = if load { (ins.first(), outs.first(), "{mem_desc, res}") } else { (ins.get(1), ins.first(), "{mem_desc, data}") };
+        let elem = desc.and_then(|t| {
+            let text = t.to_string();
+            let body = text.trim().strip_prefix("!xegpu.mem_desc<")?.strip_suffix('>')?;
+            let first = body.split(',').next()?;
+            Some(String::from(first.rsplit('x').next()?.trim()))
+        });
+        if let (Some(e), Some(d)) = (elem, data)
+            && e != d.element_type().to_string()
+        {
+            return Err(alloc::format!("failed to verify that all of {names} have same element type"));
+        }
+        Ok(())
     }
 }

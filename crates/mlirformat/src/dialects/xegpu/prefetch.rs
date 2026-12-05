@@ -72,6 +72,7 @@ use super::*;
 /// ```
 #[mlir::op(
     "xegpu.prefetch",
+    verifier,
     format = "$source `[` $offsets `]` prop-dict attr-dict `:` qualified(type($source)) `,` qualified(type($offsets))",
     ods(
         "l1_hint" = C::DialectCases(
@@ -245,6 +246,24 @@ pub struct PrefetchOp<'a> {
     pub layout: Option<Attribute<'a>>,
     pub source_ty: Type<'a>,
     pub offsets_ty: Type<'a>,
+}
+
+impl<'a> crate::VerifyOp<'a> for PrefetchOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            super::Rules::hints(ssa, op, false)?;
+            let int = ssa.operands(op).first().is_some_and(|v| matches!(ssa.value_type(*v), crate::Type::Integer { .. }));
+            let align = ssa.op(op).prop("offset_align_byte").is_some();
+            if int && !align {
+                return Err("offset_align_byte is required with integer source.".into());
+            }
+            if align && !int {
+                return Err("offset_align_byte only allowed with integer source.".into());
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

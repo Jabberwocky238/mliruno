@@ -50,6 +50,7 @@ use super::*;
 /// ```
 #[mlir::op(
     "xegpu.prefetch_nd",
+    verifier,
     format = "$TensorDesc `` custom<DynamicIndexList>($offsets, $const_offsets) prop-dict attr-dict `:` qualified(type($TensorDesc))",
     ods(
         "const_offsets" = C::DenseArray {
@@ -114,6 +115,17 @@ pub struct PrefetchNdOp<'a> {
     pub tensor_desc_ty: Type<'a>,
     #[dtype(is = index)]
     pub offsets_ty: Type<'a>,
+}
+
+impl<'a> crate::VerifyOp<'a> for PrefetchNdOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            super::Rules::hints(ssa, op, false)?;
+            super::Rules::nd_offsets(ssa, op, 0)?;
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

@@ -32,6 +32,7 @@ use super::*;
 /// ```
 #[mlir::op(
     "xegpu.store_matrix",
+    verifier,
     format = "$data `,` $mem_desc `` custom<DynamicIndexList>($offsets, $const_offsets) prop-dict attr-dict `` `:` type($data, $mem_desc, $offsets)",
     effects(write(op)),
     ods(
@@ -261,6 +262,16 @@ pub struct StoreMatrixOp<'a> {
     pub mem_desc_ty: Type<'a>,
     #[dtype(is = index)]
     pub offsets_ty: Type<'a>,
+}
+
+impl<'a> crate::VerifyOp<'a> for StoreMatrixOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            super::Rules::matrix(ssa, op, false)?;
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]
