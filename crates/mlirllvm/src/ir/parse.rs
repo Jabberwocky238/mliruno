@@ -260,6 +260,7 @@ impl Parser {
             match self.peek().clone() {
                 Tok::Eof => {
                     super::upgrade::upgrade(&mut m);
+                    default_aligns(&mut m);
                     // the comdats as written: those of an object
                     m.comdats = m.used_comdats();
                     // the attribute groups as LLVM numbers them when it writes the module
@@ -1662,5 +1663,35 @@ fn attr_text(w: &str, g: &str) -> String {
         format!("{w}{}", g.replace(", ", ","))
     } else {
         format!("{w}{g}")
+    }
+}
+
+/// The alignments not written, as LLVM's reader gives them from the module's data layout: a
+/// load's and a store's the ABI alignment of the type, an alloca's the preferred one, an
+/// atomicrmw's and a cmpxchg's the size of the value stored.
+fn default_aligns(m: &mut Module) {
+    let layout = crate::codegen::Layout::new(m.datalayout.as_deref().unwrap_or("e"), 64, &m.types);
+    for f in &mut m.functions {
+        for k in 0..f.insts.len() {
+            let inst = &f.insts[k];
+            let want = match &inst.op {
+                Op::Load { align: None, .. } => layout.align(&inst.ty).ok(),
+                Op::Store { align: None, .. } => layout.align(&f.value_type(&inst.args[0])).ok(),
+                Op::Alloca { align: None, elem, .. } => layout.pref_align(elem).ok(),
+                Op::AtomicRmw { align: None, .. } => layout.store_size(&f.value_type(&inst.args[1])).ok(),
+                Op::CmpXchg { align: None, .. } => layout.store_size(&f.value_type(&inst.args[2])).ok(),
+                _ => None,
+            };
+            if let Some(a) = want
+                && a > 0
+            {
+                match &mut f.insts[k].op {
+                    Op::Load { align, .. } | Op::Store { align, .. } | Op::Alloca { align, .. } | Op::AtomicRmw { align, .. } | Op::CmpXchg { align, .. } => {
+                        *align = Some(a);
+                    }
+                    _ => {}
+                }
+            }
+        }
     }
 }
