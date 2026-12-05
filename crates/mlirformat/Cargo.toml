@@ -1,6 +1,6 @@
 [package]
 name = "mlirformat"
-version = "0.13.3"
+version = "0.13.4"
 edition = "2024"
 description = "MLIR text <-> IR <-> typed Rust ops: parser, printer, serde-based #[mlir::op] and dialect plugins"
 license = "MIT"
@@ -21,7 +21,7 @@ smallvec = { version = "1.15", default-features = false, features = ["union", "c
 # `Executor`: `MlirOpt::parse_in` reads a big module's ops on it (`ThreadMulti` with `std`).
 moremath = { version = "=0.2.3", default-features = false, features = ["alloc"] }
 # The IR's data and values (ids, strings, types, attributes, affine maps, numbers): SPEC phase 4.
-mlircontext = { version = "=0.1.6", default-features = false }
+mlircontext = { version = "=0.1.7", default-features = false }
 
 [features]
 default = ["std", "all-dialects"]

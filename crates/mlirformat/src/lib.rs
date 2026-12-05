@@ -13,6 +13,8 @@ mod op;
 mod interfaces;
 pub use interfaces::*;
 mod dialects;
+#[cfg(test)]
+use dialects::Upstream;
 
 
 

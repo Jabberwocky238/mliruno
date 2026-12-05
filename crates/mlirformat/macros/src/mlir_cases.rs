@@ -66,24 +66,21 @@ impl Case {
         }
         let name = &self.name;
         let input = self.field("input")?;
+        // every upstream dialect: the crate's own registry of its tests (`crate::Upstream`)
         let read = quote! {
-            let opt = ::mlirformat::MlirOpt::upstream();
-            let read = opt.parse(#input, &::moremath::ThreadSingle);
+            let read = ::mlirformat::parse::<crate::Upstream<'_>>(#input);
         };
         let body = match kind.as_str() {
             "accept" => {
                 let (custom, generic) = (self.field("custom")?, self.field("generic")?);
                 quote! {
                     #read
-                    let m = read.unwrap_or_else(|e| panic!("does not read: {e}"));
-                    if let Err(e) = opt.verify(&m) {
+                    let (ssa, aliases) = read.unwrap_or_else(|e| panic!("does not read: {e}"));
+                    if let Err(e) = ::mlirformat::verify(&ssa) {
                         panic!("does not verify: {e}");
                     }
                     let print = |generic: bool| {
-                        let mut out = ::alloc::string::String::new();
-                        let p = ::mlirformat::Printer::text(&mut out, &opt);
-                        let mut p = if generic { p.generic_form() } else { p };
-                        p.module(&m).expect("prints");
+                        let mut out = ::mlirformat::print(&ssa, &aliases, generic).expect("prints");
                         // the `\n` mlir-opt writes after the module
                         out.push('\n');
                         out
@@ -103,8 +100,8 @@ impl Case {
                 self.field("error")?;
                 quote! {
                     #read
-                    let m = read.unwrap_or_else(|e| panic!("does not read: {e}"));
-                    assert!(opt.verify(&m).is_err(), "verifies what mlir-opt does not");
+                    let (ssa, _) = read.unwrap_or_else(|e| panic!("does not read: {e}"));
+                    assert!(::mlirformat::verify(&ssa).is_err(), "verifies what mlir-opt does not");
                 }
             }
         };

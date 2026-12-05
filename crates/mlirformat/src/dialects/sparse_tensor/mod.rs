@@ -24,7 +24,7 @@ use core::fmt::Write;
 use mlirformat::BlockId;
 
 mod _syntax;
-use _syntax::*;
+pub use _syntax::*;
 mod assemble;
 pub use assemble::*;
 mod binary;

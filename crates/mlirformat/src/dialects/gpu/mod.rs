@@ -23,7 +23,7 @@ use core::fmt::Write;
 use mlirformat::BlockId;
 
 mod _syntax;
-use _syntax::*;
+pub use _syntax::*;
 mod all_reduce;
 pub use all_reduce::*;
 mod ballot;

@@ -21,7 +21,7 @@ use crate::ValueId;
 use crate::mlir;
 
 mod _syntax;
-use _syntax::*;
+pub use _syntax::*;
 mod cond_br;
 pub use cond_br::*;
 mod assert;

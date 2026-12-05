@@ -14,7 +14,7 @@ use crate::ValueId;
 use crate::mlir;
 
 mod _syntax;
-use _syntax::*;
+pub use _syntax::*;
 mod _types;
 pub use _types::*;
 mod truncf;

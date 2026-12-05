@@ -148,7 +148,7 @@ pub enum ArmSveDialect<'a> {}
 
 // the dialect's verification rules (registered with the dialect by MlirOpt::upstream)
 mod _syntax;
-use _syntax::*;
+pub use _syntax::*;
 
 #[cfg(test)]
 mod tests {

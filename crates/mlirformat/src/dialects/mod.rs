@@ -92,3 +92,104 @@ pub mod transform;
 pub mod vcix;
 #[cfg(feature = "dialect.wasmssa")]
 pub mod wasmssa;
+
+/// Every upstream dialect this crate has, each behind its feature: what the op files' cases
+/// (`mlir_cases!`) read with, as `mlir-opt` knows them. In this crate's own tests only: the library
+/// has no type of the upstream dialects (SPEC phase 4, P4-2; user 2026-12-04)
+#[cfg(test)]
+#[crate::mlir::registry]
+pub(crate) enum Upstream<'a> {
+    Builtin(builtin::BuiltinDialect<'a>),
+    #[cfg(feature = "dialect.acc")]
+    Acc(acc::AccDialect<'a>),
+    #[cfg(feature = "dialect.affine")]
+    Affine(affine::AffineDialect<'a>),
+    #[cfg(feature = "dialect.amdgpu")]
+    Amdgpu(amdgpu::AmdgpuDialect<'a>),
+    #[cfg(feature = "dialect.arith")]
+    Arith(arith::ArithDialect<'a>),
+    #[cfg(feature = "dialect.arm_neon")]
+    ArmNeon(arm_neon::ArmNeonDialect<'a>),
+    #[cfg(feature = "dialect.arm_sme")]
+    ArmSme(arm_sme::ArmSmeDialect<'a>),
+    #[cfg(feature = "dialect.arm_sve")]
+    ArmSve(arm_sve::ArmSveDialect<'a>),
+    #[cfg(feature = "dialect.async")]
+    Async(r#async::AsyncDialect<'a>),
+    #[cfg(feature = "dialect.bufferization")]
+    Bufferization(bufferization::BufferizationDialect<'a>),
+    #[cfg(feature = "dialect.cf")]
+    Cf(cf::CfDialect<'a>),
+    #[cfg(feature = "dialect.complex")]
+    Complex(complex::ComplexDialect<'a>),
+    #[cfg(feature = "dialect.emitc")]
+    Emitc(emitc::EmitcDialect<'a>),
+    #[cfg(feature = "dialect.func")]
+    Func(func::FuncDialect<'a>),
+    #[cfg(feature = "dialect.gpu")]
+    Gpu(gpu::GpuDialect<'a>),
+    #[cfg(feature = "dialect.index")]
+    Index(index::IndexDialect<'a>),
+    #[cfg(feature = "dialect.irdl")]
+    Irdl(irdl::IrdlDialect<'a>),
+    #[cfg(feature = "dialect.linalg")]
+    Linalg(linalg::LinalgDialect<'a>),
+    #[cfg(feature = "dialect.llvm")]
+    Llvm(llvm::LlvmDialect<'a>),
+    #[cfg(feature = "dialect.math")]
+    Math(math::MathDialect<'a>),
+    #[cfg(feature = "dialect.memref")]
+    Memref(memref::MemrefDialect<'a>),
+    #[cfg(feature = "dialect.ml_program")]
+    MlProgram(ml_program::MlProgramDialect<'a>),
+    #[cfg(feature = "dialect.mpi")]
+    Mpi(mpi::MpiDialect<'a>),
+    #[cfg(feature = "dialect.nvgpu")]
+    Nvgpu(nvgpu::NvgpuDialect<'a>),
+    #[cfg(feature = "dialect.nvvm")]
+    Nvvm(nvvm::NvvmDialect<'a>),
+    #[cfg(feature = "dialect.omp")]
+    Omp(omp::OmpDialect<'a>),
+    #[cfg(feature = "dialect.pdl")]
+    Pdl(pdl::PdlDialect<'a>),
+    #[cfg(feature = "dialect.pdl_interp")]
+    PdlInterp(pdl_interp::PdlInterpDialect<'a>),
+    #[cfg(feature = "dialect.ptr")]
+    Ptr(ptr::PtrDialect<'a>),
+    #[cfg(feature = "dialect.quant")]
+    Quant(quant::QuantDialect<'a>),
+    #[cfg(feature = "dialect.rocdl")]
+    Rocdl(rocdl::RocdlDialect<'a>),
+    #[cfg(feature = "dialect.scf")]
+    Scf(scf::ScfDialect<'a>),
+    #[cfg(feature = "dialect.shape")]
+    Shape(shape::ShapeDialect<'a>),
+    #[cfg(feature = "dialect.shard")]
+    Shard(shard::ShardDialect<'a>),
+    #[cfg(feature = "dialect.smt")]
+    Smt(smt::SmtDialect<'a>),
+    #[cfg(feature = "dialect.sparse_tensor")]
+    SparseTensor(sparse_tensor::SparseTensorDialect<'a>),
+    #[cfg(feature = "dialect.spirv")]
+    Spirv(spirv::SpirvDialect<'a>),
+    #[cfg(feature = "dialect.tensor")]
+    Tensor(tensor::TensorDialect<'a>),
+    #[cfg(feature = "dialect.tosa")]
+    Tosa(tosa::TosaDialect<'a>),
+    #[cfg(feature = "dialect.transform")]
+    Transform(transform::TransformDialect<'a>),
+    #[cfg(feature = "dialect.ub")]
+    Ub(ub::UbDialect<'a>),
+    #[cfg(feature = "dialect.vcix")]
+    Vcix(vcix::VcixDialect<'a>),
+    #[cfg(feature = "dialect.vector")]
+    Vector(vector::VectorDialect<'a>),
+    #[cfg(feature = "dialect.wasmssa")]
+    Wasmssa(wasmssa::WasmssaDialect<'a>),
+    #[cfg(feature = "dialect.x86")]
+    X86(x86::X86Dialect<'a>),
+    #[cfg(feature = "dialect.xegpu")]
+    Xegpu(xegpu::XegpuDialect<'a>),
+    #[cfg(feature = "dialect.xevm")]
+    Xevm(xevm::XevmDialect<'a>),
+}

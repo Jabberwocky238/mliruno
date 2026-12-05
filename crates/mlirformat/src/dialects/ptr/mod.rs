@@ -20,7 +20,7 @@ use mlirformat::Str;
 use mlirformat::__Vec as Vec;
 
 mod _syntax;
-use _syntax::*;
+pub use _syntax::*;
 mod _types;
 pub use _types::*;
 mod constant;

@@ -22,7 +22,7 @@ use mlirformat::Str;
 
 mod _syntax;
 mod _verify;
-use _syntax::*;
+pub use _syntax::*;
 mod _types;
 pub use _types::*;
 mod alloca;
