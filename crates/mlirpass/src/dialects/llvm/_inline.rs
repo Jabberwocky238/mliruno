@@ -2,14 +2,21 @@
 //! and ops may be inlined, an inlined `llvm.return` made a branch or the call's results, and the
 //! static allocas of the callee's entry block moved to the caller's (`handleInlinedAllocas`).
 //!
-//! Not yet: `byval` arguments copied, `noalias` arguments made alias scopes, the alias scopes,
-//! access groups and loop annotations of the inlined ops.
+//! A `byval` argument is copied to an alloca where the callee may write it or wants it aligned
+//! more (`handleByValArgument`).
+//!
+//! Not yet: `noalias` arguments made alias scopes, the alias scopes, access groups and loop
+//! annotations of the inlined ops; the alignment of a global a `byval` argument is the address
+//! of (taken as 1).
 
+use alloc::format;
+use alloc::vec;
 use alloc::vec::Vec;
-use mlircontext::{Attribute, BlockId, Contains, OpId, RegionId, ValueId, SSA, At};
+use mlircontext::{At, Attribute, BlockId, Contains, Def, NamedAttr, OpId, RegionId, Str, Type, ValueId, SSA};
 use mlirformat::llvm::{self, LlvmType};
 
 use super::_fold::LlvmRegistry;
+use crate::analysis::DataLayout;
 use crate::rewrite::Rewriter;
 
 /// What the llvm dialect's inliner answers need of a registry
@@ -27,7 +34,7 @@ pub(super) trait LlvmInlineRegistry<'a>:
     + Contains<llvm::LifetimeStartOp<'a>>
     + Contains<llvm::LifetimeEndOp<'a>>
     + Contains<llvm::StackSaveOp<'a>>
-    + Contains<llvm::StackRestoreOp<'a>>
+    + Contains<llvm::StackRestoreOp<'a>> + Contains<llvm::MemcpyOp<'a>>
 {
 }
 
@@ -45,7 +52,7 @@ impl<'a, O> LlvmInlineRegistry<'a> for O where
         + Contains<llvm::LifetimeStartOp<'a>>
         + Contains<llvm::LifetimeEndOp<'a>>
         + Contains<llvm::StackSaveOp<'a>>
-        + Contains<llvm::StackRestoreOp<'a>>
+        + Contains<llvm::StackRestoreOp<'a>> + Contains<llvm::MemcpyOp<'a>>
 {
 }
 
@@ -220,4 +227,100 @@ pub(super) fn inlined_allocas<'a, O: LlvmInlineRegistry<'a>>(rw: &mut Rewriter<'
             rw.create(llvm::LifetimeEndOp::default(), llvm::LifetimeEndOp::state(llvm::LifetimeEndOpParts { ptr, ptr_ty }, Vec::new(), loc));
         }
     }
+}
+
+/// The integer of `attrs`' entry `name`
+fn int_entry(attrs: Option<&Attribute<'_>>, name: &str) -> Option<u64> {
+    let Some(Attribute::Dict(d)) = attrs else { return None };
+    match d.iter().find(|n| &*n.name == name)?.value.as_ref()? {
+        Attribute::Int { lit, .. } => lit.parse().ok(),
+        _ => None,
+    }
+}
+
+fn i64_attr<'a>(v: u64) -> Attribute<'a> {
+    Attribute::Int { lit: Str::from(format!("{v}")), ty: Some(Type::int(64)) }
+}
+
+/// Whether the function's `memory_effects` say it does not write the memory of its arguments
+fn arg_mem_read_only(f: &llvm::LLVMFuncOp<'_>) -> bool {
+    let Some(Attribute::Extended { ext, .. }) = &f.memory_effects else { return false };
+    let body = ext.body.as_deref().unwrap_or("");
+    let Some((_, rest)) = body.split_once("argMem = ") else { return false };
+    let kind = rest.split(|c: char| !c.is_ascii_alphabetic()).next().unwrap_or("");
+    !matches!(kind, "readwrite" | "write" | "modref" | "mod")
+}
+
+/// `tryToEnforceAlignment`: the alignment of pointer `v` (its alloca's, raised to `requested`:
+/// the natural stack alignment is not known; its function argument's `llvm.align`), 1 where none
+/// is known
+fn enforce_alignment<'a, O: LlvmInlineRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, v: ValueId, requested: u64) -> u64 {
+    let ssa = rw.ssa();
+    match ssa.def(v) {
+        Def::Result(op, _) => {
+            let Some(a) = ssa.get::<llvm::AllocaOp<'a>>(op) else { return 1 };
+            let current = match &a.alignment {
+                Some(Attribute::Int { lit, .. }) => lit.parse().unwrap_or(1),
+                _ => 1,
+            };
+            if requested <= current {
+                return current;
+            }
+            rw.update::<llvm::AllocaOp<'a>>(op, |a| a.alignment = Some(i64_attr(requested)));
+            requested
+        }
+        Def::Arg(block, i) => {
+            let Some(func) = ssa.block_parent_op(block) else { return 1 };
+            let Some(f) = ssa.get::<llvm::LLVMFuncOp<'a>>(func) else { return 1 };
+            let attrs = match &f.arg_attrs {
+                Some(Attribute::Array(xs)) => xs.get(i as usize),
+                _ => None,
+            };
+            int_entry(attrs, "llvm.align").unwrap_or(1)
+        }
+        _ => 1,
+    }
+}
+
+/// `handleArgument`: a `byval` argument copied to a new alloca of the nearest automatic
+/// allocation scope, unless the callee only reads it and it is aligned as asked
+pub(super) fn argument<'a, O: LlvmInlineRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, call: OpId, callable: OpId, value: ValueId, attrs: Option<&Attribute<'a>>) -> ValueId {
+    let elem = match attrs {
+        Some(Attribute::Dict(d)) => d.iter().find(|n| &*n.name == "llvm.byval").and_then(|n| n.value.clone()),
+        _ => None,
+    };
+    let Some(Attribute::Type(elem)) = elem else { return value };
+    let requested = int_entry(attrs, "llvm.align").unwrap_or(1);
+    let Some(f) = rw.ssa().get::<llvm::LLVMFuncOp<'a>>(callable) else { return value };
+    let read_only = arg_mem_read_only(f);
+    let dl = DataLayout::closest(rw.ssa(), callable);
+    let minimum = dl.abi_align(&elem);
+    if read_only && (requested <= minimum || enforce_alignment(rw, value, requested) >= requested) {
+        return value;
+    }
+    let target = requested.max(minimum);
+    let size = dl.size(&elem);
+    // `Value::getLoc`: a block argument's own, a result's op's
+    let loc = rw.ssa().value_loc(value).or_else(|| rw.ssa().defining_op(value).and_then(|d| rw.ssa().loc(d))).cloned();
+    let at = rw.insertion();
+    let ssa = rw.ssa();
+    let scope = ssa.parent_op(call).into_iter().chain(ssa.parent_op(call).into_iter().flat_map(|p| ssa.ancestors(p))).find(|o| ssa.spec(*o).traits.set.automatic_allocation_scope);
+    let Some(entry) = scope.and_then(|s| ssa.regions(s).first().copied()).and_then(|r| ssa.blocks(r).first().copied()) else { return value };
+    match ssa.first_op(entry) {
+        Some(f) => rw.set_before(f),
+        None => rw.set_end(entry),
+    }
+    let one = rw.put(llvm::ConstantOp { value: i64_attr(1), ..Default::default() }, llvm::ConstantOp::state(llvm::ConstantOpParts { res: Type::int(64) }, Vec::new(), loc.clone()));
+    let ptr_ty = rw.ssa().value_type(value).clone();
+    let alloca = llvm::AllocaOp { alignment: Some(i64_attr(target)), elem_type: Attribute::Type(elem), ..Default::default() };
+    let alloca = rw.put(alloca, llvm::AllocaOp::state(llvm::AllocaOpParts { array_size: one, array_size_ty: Type::int(64), res: ptr_ty.clone() }, Vec::new(), loc.clone()));
+    if let Some(at) = at {
+        rw.set_insertion(at);
+    }
+    let len = rw.put(llvm::ConstantOp { value: i64_attr(size), ..Default::default() }, llvm::ConstantOp::state(llvm::ConstantOpParts { res: Type::int(64) }, Vec::new(), loc.clone()));
+    let align = NamedAttr { name: Str::from("llvm.align"), value: Some(i64_attr(target)) };
+    let memcpy = llvm::MemcpyOp { is_volatile: Attribute::Bool(false), arg_attrs: Some(Attribute::Array(vec![Attribute::Dict(vec![align])])), ..Default::default() };
+    let parts = llvm::MemcpyOpParts { dst: alloca, dst_ty: ptr_ty.clone(), src: value, src_ty: ptr_ty, len, len_ty: Type::int(64) };
+    rw.create(memcpy, llvm::MemcpyOp::state(parts, Vec::new(), loc));
+    alloca
 }

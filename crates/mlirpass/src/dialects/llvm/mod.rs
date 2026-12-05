@@ -55,6 +55,10 @@ impl<'a, O: _inline::LlvmInlineRegistry<'a> + Contains<ExtractValueOp<'a>> + Con
         _inline::terminator_values(rw, op, values);
     }
 
+    fn handle_argument(rw: &mut crate::rewrite::Rewriter<'_, 'a, O>, call: mlircontext::OpId, callable: mlircontext::OpId, value: mlircontext::ValueId, attrs: Option<&mlircontext::Attribute<'a>>) -> mlircontext::ValueId {
+        _inline::argument(rw, call, callable, value, attrs)
+    }
+
     fn process_inlined_call_blocks(rw: &mut crate::rewrite::Rewriter<'_, 'a, O>, call: mlircontext::OpId, blocks: &[mlircontext::BlockId]) {
         _inline::inlined_allocas(rw, call, blocks);
     }
