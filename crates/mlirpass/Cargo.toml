@@ -91,3 +91,8 @@ moremath = { version = "=0.2.3", default-features = false, features = ["std"] }
 
 [[test]]
 name = "core"
+
+# upstream's pass tests (tests/fixtures), with every pass and every dialect
+[[test]]
+name = "upstream_passes"
+required-features = ["all-dialects"]
