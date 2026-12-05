@@ -861,6 +861,10 @@ fn apply_fold<'a, O: Registry, M: Materialize<'a, O>>(r: &mut Rewriter<'_, 'a, O
 /// [`NoFolding`]
 pub trait Folder<'a, O> {
     fn try_fold(r: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool;
+
+    /// The value of `op` where it is a constant the driver uniques (upstream's `m_Constant` of
+    /// `OperationFolder::insertKnownConstant`); none where it folds nothing
+    fn constant(ssa: &mut SSA<'a, O>, op: OpId) -> Option<Attribute<'a>>;
 }
 
 /// Folds each op by its dialect
@@ -872,6 +876,11 @@ impl<'a, O: Rewrites<'a>> Folder<'a, O> for Folding {
     fn try_fold(r: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
         try_fold(r, op)
     }
+
+    #[inline]
+    fn constant(ssa: &mut SSA<'a, O>, op: OpId) -> Option<Attribute<'a>> {
+        constant_value(ssa, op)
+    }
 }
 
 /// Folds nothing
@@ -882,6 +891,11 @@ impl<'a, O> Folder<'a, O> for NoFolding {
     #[inline]
     fn try_fold(_: &mut Rewriter<'_, 'a, O>, _: OpId) -> bool {
         false
+    }
+
+    #[inline]
+    fn constant(_: &mut SSA<'a, O>, _: OpId) -> Option<Attribute<'a>> {
+        None
     }
 }
 
@@ -936,6 +950,66 @@ impl Worklist {
     }
 }
 
+/// The constants the greedy driver uniqued as it filled its worklist (upstream
+/// `OperationFolder`, one each fill): by insertion region, each of its dialect, value and type
+#[derive(Default)]
+struct ConstantFolder<'a> {
+    scopes: Vec<(RegionId, Vec<(&'static str, Attribute<'a>, Type<'a>, OpId)>)>,
+}
+
+impl<'a> ConstantFolder<'a> {
+    /// `insertKnownConstant`: constant `op` of `value` taken as its region's, hoisted to the
+    /// front of the region's entry block (where it is not there already or after another of
+    /// those taken); false where one of the same was taken before, `op` then replaced by it
+    fn insert_known<O: Registry>(&mut self, ssa: &mut SSA<'a, O>, op: OpId, value: Attribute<'a>) -> bool {
+        let Some(block) = ssa.parent_block(op) else { return true };
+        let Some(&result) = ssa.results(op).first() else { return true };
+        let Some(region) = insertion_region(ssa, block) else { return true };
+        let dialect = ssa.spec(op).name.split('.').next().unwrap_or("");
+        let ty = ssa.value_type(result).clone();
+        let scope = match self.scopes.iter().position(|(r, _)| *r == region) {
+            Some(i) => i,
+            None => {
+                self.scopes.push((region, Vec::new()));
+                self.scopes.len() - 1
+            }
+        };
+        let found = self.scopes[scope].1.iter().find(|(d, a, t, _)| *d == dialect && *a == value && *t == ty).map(|e| e.3);
+        if let Some(existing) = found {
+            let with = ssa.result(existing, 0);
+            for (old, new) in ssa.results(op).to_vec().into_iter().zip([with]) {
+                ssa.replace_all_uses(old, new);
+            }
+            ssa.erase(op);
+            ssa.set_loc(existing, None);
+            return false;
+        }
+        let Some(&entry) = ssa.blocks(region).first() else { return true };
+        let owned = ssa.prev_op(op).is_some_and(|p| self.scopes[scope].1.iter().any(|e| e.3 == p));
+        if block != entry {
+            ssa.move_op(op, At::Start(entry));
+            ssa.set_loc(op, None);
+        } else if ssa.first_op(entry) != Some(op) && !owned {
+            ssa.move_op(op, At::Start(entry));
+        }
+        self.scopes[scope].1.push((dialect, value, ty, op));
+        true
+    }
+}
+
+/// `getInsertionRegion`: the region a constant of `block` goes to, the nearest of an op isolated
+/// from above or at the top
+fn insertion_region<O: Registry>(ssa: &SSA<'_, O>, mut block: BlockId) -> Option<RegionId> {
+    loop {
+        let region = ssa.block_parent(block)?;
+        let Some(parent) = ssa.region_parent(region) else { return Some(region) };
+        match ssa.parent_block(parent) {
+            Some(b) if !ssa.spec(parent).traits.set.is_isolated_from_above => block = b,
+            _ => return Some(region),
+        }
+    }
+}
+
 /// Applies `patterns` to the ops inside `root` (not `root` itself) until none applies, each op
 /// folded by `F` before its patterns, as upstream's `applyPatternsGreedily` on its regions.
 /// Whether anything changed.
@@ -948,9 +1022,22 @@ pub fn apply_greedily<'a, O: mlirformat::Registry<'a>, P: Patterns<'a, O>, F: Fo
             inside = ssa.postorder(root);
             inside.pop();
         }
+        // upstream's `OperationFolder` as the worklist is filled: each constant uniqued in its
+        // insertion region and hoisted to its front (a duplicate replaced, not visited)
+        let mut folder = ConstantFolder::default();
+        let mut visit = Vec::with_capacity(inside.len());
+        for op in inside {
+            if let Some(value) = F::constant(ssa, op)
+                && !folder.insert_known(ssa, op, value)
+            {
+                changed = true;
+                continue;
+            }
+            visit.push(op);
+        }
         let mut work = Worklist::new();
         // popped from the end: pushed in reverse so the first op is visited first
-        for &op in inside.iter().rev() {
+        for &op in visit.iter().rev() {
             work.push(op);
         }
         let mut changed_now = false;
