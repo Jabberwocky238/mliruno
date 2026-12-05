@@ -704,7 +704,18 @@ fn rewrite_unpromoted(f: &mut Function, layout: &Layout, st: &mut State, s: &Sli
             call.args[s.operand] = Value::Inst(part);
             st.insert(f, s.inst, call);
         }
-        Kind::MemSet(_) => unreachable!("no memset covers a partition not promoted"),
+        // a new memset of the partition's bytes (LLVM's `visitMemSetInst` of a type no value is
+        // stored as)
+        Kind::MemSet(_) => {
+            let Op::Call(c) = &mut call.op else { unreachable!() };
+            let attr = |a: Option<u64>| crate::ir::ParamAttrs(a.map(crate::ir::Attr::Align).into_iter().collect());
+            c.attrs.args = vec![attr(part_align)];
+            let Type::Int(w) = f.value_type(&call.args[3]) else { unreachable!() };
+            call.args[1] = Value::Inst(part);
+            call.args[3] = Value::Const(Constant::int(w, u128::from(p.end - p.begin)));
+            call.name = None;
+            st.insert(f, s.inst, call);
+        }
     }
 }
 
@@ -1478,7 +1489,7 @@ fn plan(f: &Function, layout: &Layout, st: &State, promotable: &[InstId], a: Ins
                 Kind::Store => (s.begin >= p.begin && s.end <= p.end) || (s.splittable && s.ty.is_int()),
                 _ => true,
             };
-            if !bytes.is_empty() || (accesses && !p.slices().all(|k| in_part(&slices[k]))) {
+            if accesses && !p.slices().all(|k| in_part(&slices[k])) {
                 return Plan::Leave;
             }
             promote = false;
@@ -1514,7 +1525,7 @@ fn plan(f: &Function, layout: &Layout, st: &State, promotable: &[InstId], a: Ins
                 return Plan::Leave;
             }
         }
-        if bytes.iter().any(|&b| splat(&ty, b).is_none()) {
+        if promote && bytes.iter().any(|&b| splat(&ty, b).is_none()) {
             return Plan::Leave;
         }
         parts.push((p, ty, promote));
@@ -1568,6 +1579,11 @@ mod tests {
     #[test]
     fn unpromoted() {
         check("sroa", include_str!("../../tests/opt/sroa/unpromoted.ll"), include_str!("../../tests/opt/sroa/unpromoted.expected.ll"));
+    }
+
+    #[test]
+    fn memset_unpromoted() {
+        check("sroa", include_str!("../../tests/opt/sroa/unionmemset.ll"), include_str!("../../tests/opt/sroa/unionmemset.expected.ll"));
     }
 
     #[test]
