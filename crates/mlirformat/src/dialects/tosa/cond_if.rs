@@ -72,7 +72,9 @@ pub struct IfOp<'a> {
 impl<'a> crate::Parse<'a> for IfOp<'a> {
     fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
         let condition = p.value()?;
-        let (names, input_list) = if p.at(b'(') { crate::op::bindings(p)? } else { Default::default() };
+        // the names bound are read and dropped: MLIR's IfOp::parse reads the regions with no
+        // arguments, their entry blocks spell their own (`^bb0(%arg3: ..)`)
+        let (_, input_list) = if p.at(b'(') { crate::op::bindings(p)? } else { Default::default() };
         p.expect(":")?;
         let condition_ty = p.ty()?;
         let input_list_ty = if p.at(b'(') {
@@ -86,11 +88,9 @@ impl<'a> crate::Parse<'a> for IfOp<'a> {
         }
         p.expect("->")?;
         let output_list = crate::op::result_types(p)?;
-        // each region's entry block takes the inputs' names
-        let entry = |names: &[crate::Str<'a>]| names.iter().cloned().zip(input_list_ty.iter().cloned()).map(|(n, t)| (n, t, None)).collect::<alloc::vec::Vec<_>>();
-        let then_graph = p.region_with_entry(entry(&names))?;
+        let then_graph = p.region()?;
         p.expect_lit("else")?;
-        let else_graph = p.region_with_entry(entry(&names))?;
+        let else_graph = p.region()?;
         let dict = p.opt_dict()?;
         let mut op = IfOp::default();
         let attrs = op.take_inherent(dict);
