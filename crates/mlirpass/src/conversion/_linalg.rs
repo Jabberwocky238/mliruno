@@ -1,24 +1,49 @@
+//! What the conversions to linalg share (upstream `TosaToLinalg*.cpp`'s helpers, the OpDSL bodies
+//! of linalg's named ops): structured ops made and their bodies filled, scalar casts and binary
+//! arithmetic of the bodies, empty / padded / collapsed tensors
+//!
+//! A structured op is made by its caller through its own `Parts` (a concrete struct, no generic
+//! constructor) with a fresh region; [`L::structured`] then fills that region's block.
+
+use alloc::boxed::Box;
 use alloc::vec;
 use alloc::vec::Vec;
+use mlircontext::{AffineMap, ApInt, Attribute, Const, Contains, Dim, OpId, RegionId, Scalar, Shaped, ShapedKind, Type, ValueId, SSA};
+use mlirformat::{arith, linalg, tensor, Ofr};
 
-use mlirformat::{arith, Attribute, Dim, Op, Type};
+use crate::dialects::Reshape;
+use crate::rewrite::Rewriter;
 
-use mlirformat::interfaces::types::Ofr;
-use crate::{ConversionRewriter, OpId, ValueId};
-use mlirformat::AffineMap;
-use mlirformat::{linalg_hand, tensor};
-use mlirformat::linalg;
+/// The ops the builder makes
+pub(crate) trait LinalgBuildRegistry<'a>:
+    mlirformat::Registry<'a>
+    + Contains<linalg::Generic<'a>> + Contains<linalg::Fill<'a>> + Contains<linalg::Yield<'a>> + Contains<linalg::IndexOp<'a>>
+    + Contains<tensor::EmptyOp<'a>> + Contains<tensor::DimOp<'a>> + Contains<tensor::PadOp<'a>> + Contains<tensor::YieldOp<'a>> + Contains<tensor::CollapseShapeOp<'a>>
+    + Contains<arith::Constant<'a>> + Contains<arith::AddF<'a>> + Contains<arith::AddI<'a>> + Contains<arith::OrI<'a>> + Contains<arith::SubF<'a>> + Contains<arith::SubI<'a>> + Contains<arith::MulF<'a>> + Contains<arith::MulI<'a>> + Contains<arith::AndI<'a>> + Contains<arith::MaximumF<'a>> + Contains<arith::MaxSI<'a>> + Contains<arith::MaxUI<'a>>
+    + Contains<arith::FPToUI<'a>> + Contains<arith::FPToSI<'a>> + Contains<arith::IndexCast<'a>> + Contains<arith::ExtUI<'a>> + Contains<arith::ExtSI<'a>> + Contains<arith::TruncI<'a>> + Contains<arith::UIToFP<'a>> + Contains<arith::SIToFP<'a>> + Contains<arith::ExtF<'a>> + Contains<arith::TruncF<'a>>
+{
+}
 
-type Cr<'r, 'a, 'p> = ConversionRewriter<'r, 'a, 'p>;
+impl<'a, O> LinalgBuildRegistry<'a> for O where
+    O: mlirformat::Registry<'a>
+        + Contains<linalg::Generic<'a>> + Contains<linalg::Fill<'a>> + Contains<linalg::Yield<'a>> + Contains<linalg::IndexOp<'a>>
+        + Contains<tensor::EmptyOp<'a>> + Contains<tensor::DimOp<'a>> + Contains<tensor::PadOp<'a>> + Contains<tensor::YieldOp<'a>> + Contains<tensor::CollapseShapeOp<'a>>
+        + Contains<arith::Constant<'a>> + Contains<arith::AddF<'a>> + Contains<arith::AddI<'a>> + Contains<arith::OrI<'a>> + Contains<arith::SubF<'a>> + Contains<arith::SubI<'a>> + Contains<arith::MulF<'a>> + Contains<arith::MulI<'a>> + Contains<arith::AndI<'a>> + Contains<arith::MaximumF<'a>> + Contains<arith::MaxSI<'a>> + Contains<arith::MaxUI<'a>>
+        + Contains<arith::FPToUI<'a>> + Contains<arith::FPToSI<'a>> + Contains<arith::IndexCast<'a>> + Contains<arith::ExtUI<'a>> + Contains<arith::ExtSI<'a>> + Contains<arith::TruncI<'a>> + Contains<arith::UIToFP<'a>> + Contains<arith::SIToFP<'a>> + Contains<arith::ExtF<'a>> + Contains<arith::TruncF<'a>>
+{
+}
 
+/// The locations of a body's block arguments: its op's operands', or unknown (the op made with
+/// an unknown location too)
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub enum RegionLocs {
+pub(crate) enum RegionLocs {
     Operands,
     Unknown,
 }
 
+/// The OpDSL body of a named op
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Named {
+pub(crate) enum Named {
     Fill,
     Copy,
     MulAdd,
@@ -29,7 +54,7 @@ pub enum Named {
 }
 
 #[derive(Clone, Copy)]
-pub enum Bin {
+pub(crate) enum Bin {
     Add,
     Sub,
     Mul,
@@ -37,116 +62,141 @@ pub enum Bin {
     MaxU,
 }
 
-pub fn iterators<'a>(kinds: &[bool]) -> Attribute<'a> {
+pub(crate) fn iterators<'a>(kinds: &[bool]) -> Attribute<'a> {
     Attribute::Array(kinds.iter().map(|par| Attribute::dialect("linalg.iterator_type", if *par { "<parallel>" } else { "<reduction>" })).collect())
 }
 
-#[cfg(feature = "dialect.tosa")]
-pub fn i64_elements<'a>(v: &[i64], vector: bool) -> Attribute<'a> {
-    use mlirformat::{Shaped, ShapedKind};
+/// A dense `i64` tensor (or `vector`) of `v`
+pub(crate) fn i64_elements<'a>(v: &[i64], vector: bool) -> Attribute<'a> {
     let kind = if vector { ShapedKind::Vector } else { ShapedKind::Tensor };
-    let ty = Type::Shaped(alloc::boxed::Box::new(Shaped { kind, shape: Some(vec![Dim::Static(v.len() as i64)]), elem: Type::int(64).into(), extras: Vec::new() }));
-    let values = v.iter().map(|x| mlirformat::Scalar::Int(mlirformat::ApInt::new(64, i128::from(*x)))).collect();
-    mlirformat::Const { ty, values, elements: true }.into()
+    let ty = Type::Shaped(Box::new(Shaped { kind, shape: Some(vec![Dim::Static(v.len() as i64)]), elem: Type::int(64).into(), extras: Vec::new() }));
+    let values = v.iter().map(|x| Scalar::Int(ApInt::new(64, i128::from(*x)))).collect();
+    Const { ty, values, elements: true }.into()
 }
 
-impl<'a> Cr<'_, 'a, '_> {
-    pub fn cidx(&mut self, v: i64) -> ValueId {
-        self.emit(arith::Constant { value: Attribute::index(v), result: Type::Index, ..Default::default() })
+/// The builder, at the rewriter's insertion point
+pub(crate) struct L<'w, 'r, 'a, O> {
+    pub(crate) rw: &'w mut Rewriter<'r, 'a, O>,
+}
+
+impl<'a, O: LinalgBuildRegistry<'a>> L<'_, '_, 'a, O> {
+    pub(crate) fn ssa(&self) -> &SSA<'a, O> {
+        self.rw.ssa()
     }
 
-    pub fn constant(&mut self, value: Attribute<'a>, ty: Type<'a>) -> ValueId {
-        self.emit(arith::Constant { value, result: ty, ..Default::default() })
+    pub(crate) fn ty(&self, v: ValueId) -> Type<'a> {
+        self.ssa().value_type(v).clone()
     }
 
-    pub fn tdim(&mut self, v: ValueId, i: i64) -> ValueId {
-        let k = self.cidx(i);
-        let vt = self.ty(v);
-        self.emit(tensor::DimOp { source: v, index: k, source_ty: vt, index_ty: Type::Index, result: Type::Index, ..Default::default() })
+    /// A region for an op about to be made
+    pub(crate) fn region(&mut self, anchor: OpId) -> RegionId {
+        self.rw.modify(anchor, |s| s.create_region())
     }
 
-    pub fn empty(&mut self, dims: &[i64], elem: Type<'a>, dynamic: &[ValueId]) -> ValueId {
-        self.emit(tensor::EmptyOp { dynamic_sizes: dynamic.to_vec(), dynamic_sizes_ty: Type::Index, result: Type::tensor(dims, elem), ..Default::default() })
+    pub(crate) fn cidx(&mut self, v: i64) -> ValueId {
+        self.constant(Attribute::index(v), Type::Index)
     }
 
-    pub fn empty_mixed(&mut self, sizes: &[Ofr], elem: Type<'a>) -> ValueId {
+    pub(crate) fn constant(&mut self, value: Attribute<'a>, result: Type<'a>) -> ValueId {
+        self.rw.put(arith::Constant { value }, arith::Constant::state(arith::ConstantParts { result }, Vec::new(), None))
+    }
+
+    pub(crate) fn tdim(&mut self, v: ValueId, i: i64) -> ValueId {
+        let index = self.cidx(i);
+        let source_ty = self.ty(v);
+        self.rw.put(tensor::DimOp::default(), tensor::DimOp::state(tensor::DimOpParts { source: v, index, source_ty, index_ty: Type::Index, result: Type::Index }, Vec::new(), None))
+    }
+
+    pub(crate) fn empty(&mut self, dims: &[i64], elem: Type<'a>, dynamic: &[ValueId]) -> ValueId {
+        let parts = tensor::EmptyOpParts { dynamic_sizes: dynamic.to_vec(), dynamic_sizes_ty: Type::Index, result: Type::tensor(dims, elem) };
+        self.rw.put(tensor::EmptyOp::default(), tensor::EmptyOp::state(parts, Vec::new(), None))
+    }
+
+    pub(crate) fn empty_mixed(&mut self, sizes: &[Ofr], elem: Type<'a>) -> ValueId {
         let dims: Vec<i64> = sizes.iter().map(|s| if let Ofr::C(c) = s { *c } else { Dim::DYNAMIC }).collect();
         let dynamic: Vec<ValueId> = sizes.iter().filter_map(|s| if let Ofr::V(v) = s { Some(*v) } else { None }).collect();
         self.empty(&dims, elem, &dynamic)
     }
 
-    pub fn mixed_sizes(&mut self, v: ValueId) -> Vec<Ofr> {
-        (0..self.rw.body[v].ty.dims().unwrap_or_default().len()).map(|i| self.mixed_size(v, i)).collect()
+    pub(crate) fn mixed_sizes(&mut self, v: ValueId) -> Vec<Ofr> {
+        (0..self.ty(v).dims().unwrap_or_default().len()).map(|i| self.mixed_size(v, i)).collect()
     }
 
-    pub fn mixed_size(&mut self, v: ValueId, i: usize) -> Ofr {
-        let d = self.rw.body[v].ty.dims().unwrap_or_default()[i];
+    /// The size of `v`'s dim `i`: a constant where it is static, else a `tensor.dim`
+    pub(crate) fn mixed_size(&mut self, v: ValueId, i: usize) -> Ofr {
+        let d = self.ty(v).dims().unwrap_or_default()[i];
         if d != Dim::DYNAMIC {
             return Ofr::C(d);
         }
-        let k = self.cidx(i as i64);
-        let r = self.rw.emit_or_fold(tensor::DimOp { source: v, index: k, source_ty: self.rw.body[v].ty.clone(), index_ty: Type::Index, result: Type::Index, ..Default::default() })[0];
-        self.rw.body.ofr_int(Ofr::V(r)).map_or(Ofr::V(r), Ofr::C)
+        Ofr::V(self.tdim(v, i as i64))
     }
 
-    /// Puts the structured op `op` (whose region is still empty) at the insertion point, filling its
-    /// body with a block of one element argument per operand and what `body` yields
-    pub fn structured(&mut self, op: alloc::boxed::Box<dyn Op<'a> + 'a>, locs: RegionLocs, body: &mut dyn FnMut(&mut Self, &[ValueId]) -> Vec<ValueId>) -> OpId {
-        let op = self.rw.emit_with(op, |b, o| {
-            b.add_region(o);
-        });
-        let args: Vec<(Type<'a>, Option<_>)> = self.rw.body[op]
-            .operands()
+    /// The structured op `op`, just made with an empty region, its body a block of one element
+    /// argument per operand filled by what `body` builds (it gives what is yielded)
+    pub(crate) fn structured(&mut self, op: OpId, locs: RegionLocs, body: impl FnOnce(&mut Self, &[ValueId]) -> Vec<ValueId>) {
+        let ssa = self.ssa();
+        let args: Vec<(Type<'a>, Option<mlircontext::Str<'a>>)> = ssa
+            .operands(op)
             .iter()
             .map(|v| {
                 let loc = match locs {
-                    RegionLocs::Operands => self.rw.body.value_loc(*v),
+                    RegionLocs::Operands => ssa.value_loc(*v).cloned(),
                     RegionLocs::Unknown => Some("unknown".into()),
                 };
-                (self.rw.body[*v].ty.element_type().clone(), loc)
+                (ssa.value_type(*v).element_type().clone(), loc)
             })
             .collect();
-        let region = self.rw.body[op].regions()[0];
-        let block = self.rw.body.add_block(region, &args);
-        let saved = self.rw.ip;
-        let saved_loc = match locs {
-            RegionLocs::Operands => self.rw.loc.clone(),
-            RegionLocs::Unknown => core::mem::replace(&mut self.rw.loc, Some("unknown".into())),
-        };
+        let Some(&region) = ssa.regions(op).first() else { return };
+        let block = self.rw.modify(op, |s| {
+            let b = s.add_block(region);
+            for (t, loc) in args {
+                s.add_arg(b, t, loc);
+            }
+            b
+        });
+        let saved = self.rw.insertion();
+        if locs == RegionLocs::Unknown {
+            self.rw.set_new_loc(Some("unknown".into()));
+        }
         self.rw.set_end(block);
-        let a = self.rw.body[block].args.clone();
+        let a: Vec<ValueId> = self.ssa().args(block).to_vec();
         let y = body(self, &a);
-        let yt = self.rw.body.types(&y);
-        self.rw.emit(linalg_hand::Yield { values: y, values_ty: yt, ..Default::default() });
-        self.rw.ip = saved;
-        self.rw.loc = saved_loc;
+        let values_ty = y.iter().map(|v| self.ty(*v)).collect();
+        self.rw.create(linalg::Yield::default(), linalg::Yield::state(linalg::YieldParts { values: y, values_ty }, Vec::new(), None));
+        if locs == RegionLocs::Unknown {
+            self.rw.set_new_loc(None);
+        }
+        if let Some(at) = saved {
+            self.rw.set_insertion(at);
+        }
+    }
+
+    /// A `linalg.generic` of `inputs` into `outputs`, its body what `body` builds
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn generic(&mut self, anchor: OpId, results: &[Type<'a>], inputs: &[ValueId], outputs: &[ValueId], maps: &[AffineMap], iters: &[bool], body: impl FnOnce(&mut Self, &[ValueId]) -> Vec<ValueId>) -> OpId {
+        let region = self.region(anchor);
+        let (inputs_ty, outputs_ty) = (inputs.iter().map(|v| self.ty(*v)).collect(), outputs.iter().map(|v| self.ty(*v)).collect());
+        let g = linalg::Generic { indexing_maps: Attribute::Array(maps.iter().map(Attribute::from).collect()), iterator_types: iterators(iters), ..Default::default() };
+        let parts = linalg::GenericParts { inputs: inputs.to_vec(), outputs: outputs.to_vec(), region, inputs_ty, outputs_ty, result_tensors: results.to_vec() };
+        let op = self.rw.create(g, linalg::Generic::state(parts, Vec::new(), None));
+        self.structured(op, RegionLocs::Operands, body);
         op
     }
 
-    pub fn generic(&mut self, results: &[Type<'a>], inputs: &[ValueId], outputs: &[ValueId], maps: &[AffineMap], iters: &[bool], body: &mut dyn FnMut(&mut Self, &[ValueId]) -> Vec<ValueId>) -> OpId {
-        let region = self.rw.new_region();
-        let (it, ot) = (self.rw.body.types(inputs), self.rw.body.types(outputs));
-        let maps = Attribute::Array(maps.iter().map(Attribute::from).collect());
-        let op = linalg_hand::Generic { inputs: inputs.to_vec(), outputs: outputs.to_vec(), indexing_maps: maps, iterator_types: iterators(iters), region, inputs_ty: it, outputs_ty: ot, result_tensors: results.to_vec(), ..Default::default() };
-        self.structured(alloc::boxed::Box::new(op), RegionLocs::Operands, body)
-    }
-
-    /// Puts the named structured op `op` at the insertion point, its body that of `kind`
-    pub fn named(&mut self, op: alloc::boxed::Box<dyn Op<'a> + 'a>, kind: Named, locs: RegionLocs) -> OpId {
-        self.structured(op, locs, &mut |cr, a| cr.named_body(kind, a))
-    }
-
-    /// A `linalg.fill` of `outputs` with `value`
-    pub fn fill(&mut self, value: ValueId, output: ValueId, ty: Type<'a>) -> OpId {
-        let region = self.rw.new_region();
+    /// A `linalg.fill` of `output` with `value`
+    pub(crate) fn fill(&mut self, anchor: OpId, value: ValueId, output: ValueId, ty: Type<'a>) -> OpId {
+        let region = self.region(anchor);
         let (vt, ot) = (self.ty(value), self.ty(output));
-        let op = linalg_hand::Fill::new(vec![value], vec![output], region, vec![vt], vec![ot], vec![ty]);
-        self.named(alloc::boxed::Box::new(op), Named::Fill, RegionLocs::Unknown)
+        let parts = linalg::FillParts { inputs: vec![value], outputs: vec![output], region, inputs_ty: vec![vt], outputs_ty: vec![ot], result_tensors: vec![ty] };
+        let op = self.rw.create(linalg::Fill::default(), linalg::Fill::state(parts, Vec::new(), None));
+        self.structured(op, RegionLocs::Unknown, |l, a| l.named_body(Named::Fill, a));
+        op
     }
 
-    fn named_body(&mut self, kind: Named, a: &[ValueId]) -> Vec<ValueId> {
-        let out = *a.last().expect("an output");
-        let ot = self.rw.body[out].ty.clone();
+    /// The OpDSL body of `kind` of the block arguments `a` (the output last)
+    pub(crate) fn named_body(&mut self, kind: Named, a: &[ValueId]) -> Vec<ValueId> {
+        let Some(&out) = a.last() else { return Vec::new() };
+        let ot = self.ty(out);
         match kind {
             Named::Fill => vec![self.cast_scalar(a[0], &ot, false)],
             Named::Copy => vec![a[0]],
@@ -181,68 +231,75 @@ impl<'a> Cr<'_, 'a, '_> {
         }
     }
 
-    pub fn binary(&mut self, f: Bin, a: ValueId, b: ValueId) -> ValueId {
-        let ty = self.rw.body[a].ty.clone();
-        let float = matches!(ty, Type::Float(_));
-        let boolean = matches!(ty, Type::Integer { width: 1, .. });
+    pub(crate) fn binary(&mut self, f: Bin, a: ValueId, b: ValueId) -> ValueId {
+        let result = self.ty(a);
+        let float = matches!(result, Type::Float(_));
+        let boolean = matches!(result, Type::Integer { width: 1, .. });
+        let rw = &mut *self.rw;
         match (f, float, boolean) {
-            (Bin::Add, true, _) => self.emit(arith::AddF { lhs: a, rhs: b, result: ty, ..Default::default() }),
-            (Bin::Add, _, true) => self.emit(arith::OrI { lhs: a, rhs: b, result: ty, ..Default::default() }),
-            (Bin::Add, ..) => self.emit(arith::AddI { lhs: a, rhs: b, result: ty, ..Default::default() }),
-            (Bin::Sub, true, _) => self.emit(arith::SubF { lhs: a, rhs: b, result: ty, ..Default::default() }),
-            (Bin::Sub, ..) => self.emit(arith::SubI { lhs: a, rhs: b, result: ty, ..Default::default() }),
-            (Bin::Mul, true, _) => self.emit(arith::MulF { lhs: a, rhs: b, result: ty, ..Default::default() }),
-            (Bin::Mul, _, true) => self.emit(arith::AndI { lhs: a, rhs: b, result: ty, ..Default::default() }),
-            (Bin::Mul, ..) => self.emit(arith::MulI { lhs: a, rhs: b, result: ty, ..Default::default() }),
-            (Bin::MaxS, true, _) => self.emit(arith::MaximumF { lhs: a, rhs: b, result: ty, ..Default::default() }),
-            (Bin::MaxS, ..) => self.emit(arith::MaxSI { lhs: a, rhs: b, result: ty, ..Default::default() }),
-            (Bin::MaxU, ..) => self.emit(arith::MaxUI { lhs: a, rhs: b, result: ty, ..Default::default() }),
+            (Bin::Add, true, _) => rw.put(arith::AddF::default(), arith::AddF::state(arith::AddFParts { lhs: a, rhs: b, result }, Vec::new(), None)),
+            (Bin::Add, _, true) => rw.put(arith::OrI::default(), arith::OrI::state(arith::OrIParts { lhs: a, rhs: b, result }, Vec::new(), None)),
+            (Bin::Add, ..) => rw.put(arith::AddI::default(), arith::AddI::state(arith::AddIParts { lhs: a, rhs: b, result }, Vec::new(), None)),
+            (Bin::Sub, true, _) => rw.put(arith::SubF::default(), arith::SubF::state(arith::SubFParts { lhs: a, rhs: b, result }, Vec::new(), None)),
+            (Bin::Sub, ..) => rw.put(arith::SubI::default(), arith::SubI::state(arith::SubIParts { lhs: a, rhs: b, result }, Vec::new(), None)),
+            (Bin::Mul, true, _) => rw.put(arith::MulF::default(), arith::MulF::state(arith::MulFParts { lhs: a, rhs: b, result }, Vec::new(), None)),
+            (Bin::Mul, _, true) => rw.put(arith::AndI::default(), arith::AndI::state(arith::AndIParts { lhs: a, rhs: b, result }, Vec::new(), None)),
+            (Bin::Mul, ..) => rw.put(arith::MulI::default(), arith::MulI::state(arith::MulIParts { lhs: a, rhs: b, result }, Vec::new(), None)),
+            (Bin::MaxS, true, _) => rw.put(arith::MaximumF::default(), arith::MaximumF::state(arith::MaximumFParts { lhs: a, rhs: b, result }, Vec::new(), None)),
+            (Bin::MaxS, ..) => rw.put(arith::MaxSI::default(), arith::MaxSI::state(arith::MaxSIParts { lhs: a, rhs: b, result }, Vec::new(), None)),
+            (Bin::MaxU, ..) => rw.put(arith::MaxUI::default(), arith::MaxUI::state(arith::MaxUIParts { lhs: a, rhs: b, result }, Vec::new(), None)),
         }
     }
 
-    pub fn cast_scalar(&mut self, v: ValueId, to: &Type<'a>, unsigned: bool) -> ValueId {
-        let from = self.rw.body[v].ty.clone();
+    /// `v` cast to `to` as OpDSL's `TypeFn::cast_signed` (`unsigned`: `cast_unsigned`)
+    pub(crate) fn cast_scalar(&mut self, v: ValueId, to: &Type<'a>, unsigned: bool) -> ValueId {
+        let from = self.ty(v);
         if &from == to {
             return v;
         }
         let width = |t: &Type<'_>| t.bit_width().unwrap_or(0);
-        let to = to.clone();
-        match (&from, &to) {
-            (Type::Float(_), Type::Integer { .. }) if unsigned => self.emit(arith::FPToUI { input: v, in_ty: from, out: to, ..Default::default() }),
-            (Type::Float(_), Type::Integer { .. }) => self.emit(arith::FPToSI { input: v, in_ty: from, out: to, ..Default::default() }),
-            (Type::Index, Type::Integer { .. }) | (Type::Integer { .. }, Type::Index) => self.emit(arith::IndexCast { input: v, in_ty: from, out: to, ..Default::default() }),
-            (Type::Integer { .. }, Type::Integer { .. }) if width(&to) > width(&from) && unsigned => self.emit(arith::ExtUI { input: v, in_ty: from, out: to, ..Default::default() }),
-            (Type::Integer { .. }, Type::Integer { .. }) if width(&to) > width(&from) => self.emit(arith::ExtSI { input: v, in_ty: from, out: to, ..Default::default() }),
-            (Type::Integer { .. }, Type::Integer { .. }) if width(&to) < width(&from) => self.emit(arith::TruncI { input: v, in_ty: from, out: to, ..Default::default() }),
-            (Type::Integer { .. }, Type::Float(_)) if unsigned => self.emit(arith::UIToFP { input: v, in_ty: from, out: to, ..Default::default() }),
-            (Type::Integer { .. }, Type::Float(_)) => self.emit(arith::SIToFP { input: v, in_ty: from, out: to, ..Default::default() }),
-            (Type::Float(_), Type::Float(_)) if width(&to) > width(&from) => self.emit(arith::ExtF { input: v, in_ty: from, out: to, ..Default::default() }),
-            (Type::Float(_), Type::Float(_)) if width(&to) < width(&from) => self.emit(arith::TruncF { input: v, in_ty: from, out: to, ..Default::default() }),
+        let (in_ty, out) = (from.clone(), to.clone());
+        let rw = &mut *self.rw;
+        match (&from, to) {
+            (Type::Float(_), Type::Integer { .. }) if unsigned => rw.put(arith::FPToUI::default(), arith::FPToUI::state(arith::FPToUIParts { input: v, in_ty, out }, Vec::new(), None)),
+            (Type::Float(_), Type::Integer { .. }) => rw.put(arith::FPToSI::default(), arith::FPToSI::state(arith::FPToSIParts { input: v, in_ty, out }, Vec::new(), None)),
+            (Type::Index, Type::Integer { .. }) | (Type::Integer { .. }, Type::Index) => rw.put(arith::IndexCast::default(), arith::IndexCast::state(arith::IndexCastParts { input: v, in_ty, out }, Vec::new(), None)),
+            (Type::Integer { .. }, Type::Integer { .. }) if width(to) > width(&from) && unsigned => rw.put(arith::ExtUI::default(), arith::ExtUI::state(arith::ExtUIParts { input: v, in_ty, out }, Vec::new(), None)),
+            (Type::Integer { .. }, Type::Integer { .. }) if width(to) > width(&from) => rw.put(arith::ExtSI::default(), arith::ExtSI::state(arith::ExtSIParts { input: v, in_ty, out }, Vec::new(), None)),
+            (Type::Integer { .. }, Type::Integer { .. }) if width(to) < width(&from) => rw.put(arith::TruncI::default(), arith::TruncI::state(arith::TruncIParts { input: v, in_ty, out }, Vec::new(), None)),
+            (Type::Integer { .. }, Type::Float(_)) if unsigned => rw.put(arith::UIToFP::default(), arith::UIToFP::state(arith::UIToFPParts { input: v, in_ty, out }, Vec::new(), None)),
+            (Type::Integer { .. }, Type::Float(_)) => rw.put(arith::SIToFP::default(), arith::SIToFP::state(arith::SIToFPParts { input: v, in_ty, out }, Vec::new(), None)),
+            (Type::Float(_), Type::Float(_)) if width(to) > width(&from) => rw.put(arith::ExtF::default(), arith::ExtF::state(arith::ExtFParts { input: v, in_ty, out }, Vec::new(), None)),
+            (Type::Float(_), Type::Float(_)) if width(to) < width(&from) => rw.put(arith::TruncF::default(), arith::TruncF::state(arith::TruncFParts { input: v, in_ty, out }, Vec::new(), None)),
             _ => v,
         }
     }
 
-    pub fn pad_static(&mut self, input: ValueId, low: &[i64], high: &[i64], value: ValueId, ty: Type<'a>) -> ValueId {
+    /// `input` padded by the static `low` and `high` with `value`, of type `ty`
+    pub(crate) fn pad_static(&mut self, anchor: OpId, input: ValueId, low: &[i64], high: &[i64], value: ValueId, ty: Type<'a>) -> ValueId {
         let rank = low.len();
-        let region = self.rw.new_region();
-        let it = self.ty(input);
-        let pad = tensor::PadOp { source: input, static_low: Attribute::dense_i64(low), static_high: Attribute::dense_i64(high), region, source_ty: it, low_ty: Type::Index, high_ty: Type::Index, result: ty, ..Default::default() };
-        let op = self.rw.emit_with(alloc::boxed::Box::new(pad), |b, p| {
-            let r = b.add_region(p);
-            let args: Vec<_> = (0..rank).map(|_| (Type::Index, None)).collect();
-            let blk = b.add_block(r, &args);
-            let y = b.emit(tensor::YieldOp { value, value_ty: b[value].ty.clone(), ..Default::default() });
-            b.insert(y, blk, None);
-        });
-        self.rw.body[op].results[0]
+        let region = self.region(anchor);
+        let source_ty = self.ty(input);
+        let parts = tensor::PadOpParts { source: input, low: Vec::new(), high: Vec::new(), region, source_ty, low_ty: Type::Index, high_ty: Type::Index, result: ty };
+        let op = self.rw.create(tensor::PadOp { static_low: Attribute::dense_i64(low), static_high: Attribute::dense_i64(high), nofold: false }, tensor::PadOp::state(parts, Vec::new(), None));
+        let r = self.ssa().regions(op)[0];
+        let blk = self.rw.create_block(r, &vec![Type::Index; rank]);
+        let saved = self.rw.insertion();
+        self.rw.set_end(blk);
+        let value_ty = self.ty(value);
+        self.rw.create(tensor::YieldOp::default(), tensor::YieldOp::state(tensor::YieldOpParts { value, value_ty }, Vec::new(), None));
+        if let Some(at) = saved {
+            self.rw.set_insertion(at);
+        }
+        self.ssa().result(op, 0)
     }
 
-    pub fn collapse(&mut self, v: ValueId, r: &[Vec<i64>], ty: Type<'a>) -> ValueId {
-        let vt = self.ty(v);
-        self.emit(tensor::CollapseShapeOp { src: v, reassociation: crate::Reshape::attr(&r.to_vec()), src_ty: vt, result: ty, ..Default::default() })
+    pub(crate) fn collapse(&mut self, v: ValueId, r: &[Vec<i64>], ty: Type<'a>) -> ValueId {
+        let src_ty = self.ty(v);
+        self.rw.put(tensor::CollapseShapeOp { reassociation: Reshape::attr(&r.to_vec()) }, tensor::CollapseShapeOp::state(tensor::CollapseShapeOpParts { src: v, src_ty, result: ty }, Vec::new(), None))
     }
 
-    pub fn index(&mut self, d: i64) -> ValueId {
-        self.emit(linalg::IndexOp { dim: Attribute::i64(d), result: Type::Index, ..Default::default() })
+    pub(crate) fn index(&mut self, d: i64) -> ValueId {
+        self.rw.put(linalg::IndexOp { dim: Attribute::i64(d) }, linalg::IndexOp::state(linalg::IndexOpParts { result: Type::Index }, Vec::new(), None))
     }
 }
