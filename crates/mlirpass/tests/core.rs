@@ -434,10 +434,11 @@ fn greedy_folds_by_the_dialects_and_makes_constants_by_them() {
     ret(&mut ssa, At::End(b), &[s, t]);
     let none: Selection<'_, Toy<'_>, ()> = Selection::all();
     assert_eq!(apply_greedily::<_, _, Folding>(&mut ssa, m, &none, &GreedyConfig::default()), Ok(true));
-    // `arg + 0` is `arg`; `4 + 4` a new constant 8 made by toy's materializer
+    // `arg + 0` is `arg`; `4 + 4` a new constant 8 made by toy's materializer, at the front of
+    // the block as upstream's OperationFolder puts the constants it makes
     let r = ssa.last_op(b).unwrap();
     assert_eq!(ssa.operand(r, 0), arg);
-    assert_eq!(show(&ssa, b), "const 4; print; const 8; ret");
+    assert_eq!(show(&ssa, b), "const 8; const 4; print; ret");
 }
 
 #[test]
