@@ -14,7 +14,23 @@ fn each_chunk(dir: &str, check: impl Fn(&str) -> Result<(), String> + Sync) {
     each_chunk_at(dir, |_, _, chunk| check(chunk));
 }
 
+/// The chunks of `excluded.txt` mlir-opt itself prints otherwise once read back (`mlir-opt-not-a-fixed-point`,
+/// user 2026-12-04), by file and chunk: a round trip cannot hold there. (The rest of the
+/// list are chunks of ops of no dialect, which do not read here.)
+fn not_fixed_points() -> std::collections::BTreeSet<(String, usize)> {
+    let text = fs::read_to_string(Fixtures::dir().join("excluded.txt")).unwrap();
+    text.lines()
+        .filter_map(|l| {
+            let mut f = l.split('\t');
+            let (file, k, why) = (f.next()?, f.next()?.parse().ok()?, f.next()?);
+            // the chunk in any form: the same IR read from its source, generic or custom text
+            (why == "mlir-opt-not-a-fixed-point").then(|| (file.split_once('/').map_or(file, |(_, f)| f).to_string(), k))
+        })
+        .collect()
+}
+
 fn each_chunk_at(dir: &str, check: impl Fn(&Path, usize, &str) -> Result<(), String> + Sync) {
+    let skip = not_fixed_points();
     let dir = Fixtures::at(dir);
     let files = Fixtures::sample(&dir);
     let next = AtomicUsize::new(0);
@@ -27,6 +43,9 @@ fn each_chunk_at(dir: &str, check: impl Fn(&Path, usize, &str) -> Result<(), Str
                     while let Some(path) = files.get(next.fetch_add(1, Ordering::Relaxed)) {
                         let src = fs::read_to_string(path).unwrap();
                         for (i, chunk) in src.split("// -----").enumerate() {
+                            if skip.contains(&(path.file_name().unwrap().to_string_lossy().into_owned(), i)) {
+                                continue;
+                            }
                             total += 1;
                             if let Err(e) = check(path, i, chunk.trim_start_matches('-')) {
                                 failures.push(format!("{}#{i}: {e}", path.file_name().unwrap().to_string_lossy()));
