@@ -240,7 +240,7 @@ fn value_region<O: mlircontext::Registry>(ssa: &SSA<'_, O>, v: ValueId) -> Optio
 
 /// The ops using `v`, and those using their results, on and on: each after the ops it uses
 /// (upstream `getForwardSlice`)
-fn forward_slice<O: mlircontext::Registry>(ssa: &SSA<'_, O>, v: ValueId) -> Vec<OpId> {
+pub(super) fn forward_slice<O: mlircontext::Registry>(ssa: &SSA<'_, O>, v: ValueId) -> Vec<OpId> {
     let mut post = Vec::new();
     let mut seen = BTreeSet::new();
     let mut stack: Vec<(OpId, bool)> = ssa.uses(v).iter().rev().map(|u| (u.op, false)).collect();

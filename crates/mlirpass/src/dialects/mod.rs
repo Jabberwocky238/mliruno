@@ -48,10 +48,14 @@ mod irdl;
 mod linalg;
 #[cfg(feature = "dialect.llvm")]
 mod llvm;
+#[cfg(feature = "dialect.llvm")]
+pub(crate) use llvm::{subelement_index_map as llvm_subelement_index_map, type_at_index as llvm_type_at_index};
 #[cfg(feature = "dialect.math")]
 mod math;
 #[cfg(feature = "dialect.memref")]
 mod memref;
+#[cfg(feature = "dialect.memref")]
+pub(crate) use memref::{subelement_index_map as memref_subelement_index_map, type_at_index as memref_type_at_index};
 #[cfg(feature = "dialect.ml_program")]
 mod ml_program;
 #[cfg(feature = "dialect.mpi")]

@@ -4,6 +4,7 @@
 mod canonicalize;
 mod cse;
 mod mem2reg;
+mod sroa;
 mod reconcile_unrealized_casts;
 mod strip_debuginfo;
 mod symbol_dce;
@@ -12,6 +13,7 @@ mod trivial_dce;
 pub use canonicalize::Canonicalizer;
 pub use cse::{cse, equivalent, Cse};
 pub use mem2reg::{Mem2Reg, Mem2RegRegistry};
+pub use sroa::{Sroa, SroaRegistry};
 pub use reconcile_unrealized_casts::ReconcileUnrealizedCasts;
 pub(crate) use reconcile_unrealized_casts::reconcile_casts;
 pub use strip_debuginfo::StripDebugInfo;

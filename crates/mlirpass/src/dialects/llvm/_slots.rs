@@ -10,7 +10,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use mlircontext::{Attribute, Contains, OpId, ShapedKind, Str, Type, Use, ValueId, SSA};
 use mlirformat::llvm::{self, LlvmType};
-use mlirformat::{Deletion, MemorySlot};
+use mlirformat::{Deletion, DestructurableMemorySlot, MemorySlot};
 
 use crate::analysis::DataLayout;
 use crate::interfaces::{PromotableAllocationOpInterface, PromotableMemOpInterface, PromotableOpInterface};
@@ -41,6 +41,7 @@ pub(super) trait LlvmSlotsRegistry<'a>:
     + Contains<llvm::MemcpyOp<'a>>
     + Contains<llvm::MemcpyInlineOp<'a>>
     + Contains<llvm::MemmoveOp<'a>>
+    + Contains<llvm::GEPOp<'a>>
 {
 }
 
@@ -68,6 +69,7 @@ impl<'a, O> LlvmSlotsRegistry<'a> for O where
     + Contains<llvm::MemcpyOp<'a>>
     + Contains<llvm::MemcpyInlineOp<'a>>
     + Contains<llvm::MemmoveOp<'a>>
+    + Contains<llvm::GEPOp<'a>>
 {
 }
 
@@ -373,7 +375,7 @@ impl<'a, O: LlvmSlotsRegistry<'a>> PromotableOpInterface<'a, O> for llvm::StripI
     }
 }
 
-impl<'a, O: LlvmSlotsRegistry<'a> + Contains<llvm::GEPOp<'a>>> PromotableOpInterface<'a, O> for llvm::GEPOp<'a> {
+impl<'a, O: LlvmSlotsRegistry<'a>> PromotableOpInterface<'a, O> for llvm::GEPOp<'a> {
     /// A GEP of indices all zero forwards the pointer
     fn can_uses_be_removed(ssa: &SSA<'a, O>, op: OpId, _: &[Use], new: &mut Vec<Use>, _: &DataLayout) -> bool {
         let zero = ssa.get::<llvm::GEPOp<'a>>(op).and_then(|g| g.raw_constant_indices.dense_values()).is_some_and(|ix| ix.iter().all(|i| *i == 0));
@@ -672,5 +674,512 @@ impl<'a, O: LlvmSlotsRegistry<'a>> PromotableMemOpInterface<'a, O> for llvm::Mem
     fn remove_blocking_uses(rw: &mut Rewriter<'_, 'a, O>, op: OpId, slot: &MemorySlot<'a>, _: &[Use], reaching: ValueId) -> Deletion {
         let (dst, src) = (llvm::MemmoveOp::dst(rw.ssa(), op), llvm::MemmoveOp::src(rw.ssa(), op));
         copy_remove(rw, dst, src, slot, reaching)
+    }
+}
+
+// ---- sroa: the types of parts, the alloca of an aggregate and its accessors ----
+
+/// The most elements an `!llvm.array` has that is destructured
+const MAX_ARRAY_ELEMENTS: u64 = 16;
+
+/// The bits of a GEP's constant index (`GEPOp::kDynamicIndex` aside)
+const GEP_CONSTANT_BITS: u32 = 29;
+
+/// The index of a part of an LLVM aggregate: an `i32`
+fn part(i: u64) -> Attribute<'static> {
+    Attribute::of_int(i128::from(i), Type::int(32))
+}
+
+/// `DestructurableTypeInterface::getSubelementIndexMap` of `!llvm.struct` (with a body) and
+/// `!llvm.array` (of at most 16 elements): the `i32` index of each part
+pub(crate) fn subelement_index_map<'a>(ty: &Type<'a>) -> Option<Vec<(Attribute<'a>, Type<'a>)>> {
+    match LlvmType::try_from(ty).ok()? {
+        LlvmType::Struct { body, .. } => Some(body.filter(|b| !b.is_empty())?.into_iter().enumerate().map(|(i, t)| (part(i as u64), t)).collect()),
+        LlvmType::Array(n, _) if n > MAX_ARRAY_ELEMENTS => None,
+        LlvmType::Array(n, et) => Some((0..n).map(|i| (part(i), (*et).clone())).collect()),
+        _ => None,
+    }
+}
+
+/// `DestructurableTypeInterface::getTypeAtIndex` of `!llvm.struct` / `!llvm.array`: the part at
+/// an `i32` index
+pub(crate) fn type_at_index<'a>(ty: &Type<'a>, index: &Attribute<'a>) -> Option<Type<'a>> {
+    if !matches!(index, Attribute::Int { ty: Some(t), .. } if *t == Type::int(32)) {
+        return None;
+    }
+    let i = usize::try_from(int_of(index)?).ok()?;
+    match LlvmType::try_from(ty).ok()? {
+        LlvmType::Struct { body, .. } => body.unwrap_or_default().into_iter().nth(i),
+        LlvmType::Array(n, et) => (i < n as usize).then_some(*et),
+        _ => None,
+    }
+}
+
+/// The type in a type attribute
+fn type_attr<'a>(a: &Attribute<'a>) -> Option<Type<'a>> {
+    match a {
+        Attribute::Type(t) => Some(t.clone()),
+        _ => None,
+    }
+}
+
+/// The byte offset a GEP of constant indices reaches from its base
+fn gep_offset<'a, O: LlvmSlotsRegistry<'a>>(ssa: &SSA<'a, O>, op: OpId, dl: &DataLayout) -> Option<u64> {
+    let g = ssa.get::<llvm::GEPOp<'a>>(op)?;
+    if !llvm::GEPOp::dynamic_indices(ssa, op).is_empty() {
+        return None;
+    }
+    let raw = g.raw_constant_indices.dense_values().unwrap_or_default();
+    let indices: Vec<u64> = raw.into_iter().map(|i| u64::try_from(i).ok()).collect::<Option<_>>()?;
+    let mut ty = type_attr(&g.elem_type)?;
+    let mut offset = indices.first()? * dl.size(&ty);
+    for &i in &indices[1..] {
+        ty = match LlvmType::try_from(&ty).ok()? {
+            LlvmType::Array(_, et) => {
+                offset += i * dl.size(&et);
+                *et
+            }
+            LlvmType::Struct { packed, body: Some(body), .. } => {
+                let i = usize::try_from(i).ok().filter(|i| *i < body.len())?;
+                for e in &body[..i] {
+                    if !packed {
+                        offset = offset.next_multiple_of(dl.abi_align(e));
+                    }
+                    offset += dl.size(e);
+                }
+                let e = body.into_iter().nth(i)?;
+                if !packed {
+                    offset = offset.next_multiple_of(dl.abi_align(&e));
+                }
+                e
+            }
+            _ => return None,
+        };
+    }
+    Some(offset)
+}
+
+/// The part of the slot a GEP reaches and its byte offset in the part (`getSubslotAccessInfo`)
+fn subslot_access<'a, O: LlvmSlotsRegistry<'a>>(ssa: &SSA<'a, O>, op: OpId, slot: &MemorySlot<'a>, dl: &DataLayout) -> Option<(u64, u64)> {
+    let offset = gep_offset(ssa, op, dl)?;
+    let in_bounds = |index: u64, offset: u64| (index < 1 << GEP_CONSTANT_BITS).then_some((index, offset));
+    if offset >= dl.size(&slot.elem) {
+        return None;
+    }
+    match LlvmType::try_from(&slot.elem).ok()? {
+        LlvmType::Array(_, et) => {
+            let size = dl.size(&et);
+            in_bounds(offset / size, offset % size)
+        }
+        LlvmType::Struct { packed, body: Some(body), .. } => {
+            let mut start = 0u64;
+            for (index, e) in body.iter().enumerate() {
+                if !packed {
+                    start = start.next_multiple_of(dl.abi_align(e));
+                    if offset < start {
+                        return None;
+                    }
+                }
+                if offset < start + dl.size(e) {
+                    return in_bounds(index as u64, offset - start);
+                }
+                start += dl.size(e);
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+/// The type of the slot's part at `index`
+fn part_type<'s, 'a>(slot: &'s DestructurableMemorySlot<'a>, index: &Attribute<'a>) -> Option<&'s Type<'a>> {
+    slot.subelements.iter().find(|(k, _)| k == index).map(|(_, t)| t)
+}
+
+/// The subslot at `index`
+fn subslot<'s, 'a>(subslots: &'s [(Attribute<'a>, MemorySlot<'a>)], index: &Attribute<'a>) -> Option<&'s MemorySlot<'a>> {
+    subslots.iter().find(|(k, _)| k == index).map(|(_, s)| s)
+}
+
+fn use_index<'a>(used: &mut Vec<Attribute<'a>>, index: Attribute<'a>) {
+    if !used.contains(&index) {
+        used.push(index);
+    }
+}
+
+/// `!llvm.array<n x i8>`: what is left of a part from a byte offset in it
+fn bytes(n: u64) -> Type<'static> {
+    LlvmType::array(n, Type::int(8))
+}
+
+impl<'a, O: LlvmSlotsRegistry<'a>> crate::interfaces::DestructurableAllocationOpInterface<'a, O> for llvm::AllocaOp<'a> {
+    /// Its memory, where it allocates one element of a destructurable type
+    fn get_destructurable_slots(ssa: &SSA<'a, O>, op: OpId, _: &DataLayout) -> Vec<DestructurableMemorySlot<'a>> {
+        let slot = || {
+            let a = ssa.get::<llvm::AllocaOp<'a>>(op)?;
+            (const_of(ssa, llvm::AllocaOp::array_size(ssa, op)) == Some(1)).then_some(())?;
+            let elem = type_attr(&a.elem_type)?;
+            let subelements = crate::interfaces::get_subelement_index_map(&elem)?;
+            Some(DestructurableMemorySlot { slot: MemorySlot { ptr: ssa.result(op, 0), elem }, subelements })
+        };
+        slot().into_iter().collect()
+    }
+
+    /// An `llvm.alloca` of each used part, of the alloca's array size, after it
+    fn destructure(rw: &mut Rewriter<'_, 'a, O>, op: OpId, slot: &DestructurableMemorySlot<'a>, used: &[Attribute<'a>], new_allocators: &mut Vec<OpId>) -> Vec<(Attribute<'a>, MemorySlot<'a>)> {
+        rw.set_after(op);
+        let n = llvm::AllocaOp::array_size(rw.ssa(), op);
+        let n_ty = ty(rw, n);
+        let loc = rw.ssa().loc(op).cloned();
+        let mut out = Vec::new();
+        for (at, _) in slot.subelements.iter().filter(|(at, _)| used.contains(at)) {
+            let elem = crate::interfaces::get_type_at_index(&slot.slot.elem, at).expect("a used index is a part");
+            let alloca = llvm::AllocaOp { elem_type: Attribute::Type(elem.clone()), ..Default::default() };
+            let a = rw.create(alloca, llvm::AllocaOp::state(llvm::AllocaOpParts { array_size: n, array_size_ty: n_ty.clone(), res: LlvmType::ptr() }, Vec::new(), loc.clone()));
+            new_allocators.push(a);
+            out.push((at.clone(), MemorySlot { ptr: rw.ssa().result(a, 0), elem }));
+        }
+        out
+    }
+
+    /// The alloca erased
+    fn handle_destructuring_complete(rw: &mut Rewriter<'_, 'a, O>, op: OpId, _: &DestructurableMemorySlot<'a>) -> Option<OpId> {
+        rw.erase_op(op);
+        None
+    }
+}
+
+// llvm.load / llvm.store
+
+impl<'a, O: LlvmSlotsRegistry<'a>> crate::interfaces::SafeMemorySlotAccessOpInterface<'a, O> for llvm::LoadOp<'a> {
+    /// It reads no more than the slot holds
+    fn ensure_only_safe_accesses(ssa: &SSA<'a, O>, op: OpId, slot: &MemorySlot<'a>, _: &mut Vec<MemorySlot<'a>>, dl: &DataLayout) -> bool {
+        llvm::LoadOp::addr(ssa, op) != slot.ptr || dl.size(ssa.value_type(ssa.result(op, 0))) <= dl.size(&slot.elem)
+    }
+}
+
+impl<'a, O: LlvmSlotsRegistry<'a>> crate::interfaces::SafeMemorySlotAccessOpInterface<'a, O> for llvm::StoreOp<'a> {
+    /// It writes no more than the slot holds, and does not store the slot's pointer (it would
+    /// escape: what reads it back may access more)
+    fn ensure_only_safe_accesses(ssa: &SSA<'a, O>, op: OpId, slot: &MemorySlot<'a>, _: &mut Vec<MemorySlot<'a>>, dl: &DataLayout) -> bool {
+        let (value, addr) = (llvm::StoreOp::value(ssa, op), llvm::StoreOp::addr(ssa, op));
+        value != slot.ptr && (addr != slot.ptr || dl.size(ssa.value_type(value)) <= dl.size(&slot.elem))
+    }
+}
+
+/// A load or store of the slot, not volatile, accessing no more than the first part holds
+fn load_store_can_rewire<'a>(volatile: bool, accessed: &Type<'a>, slot: &DestructurableMemorySlot<'a>, used: &mut Vec<Attribute<'a>>, dl: &DataLayout) -> bool {
+    let first = part(0);
+    if volatile || !part_type(slot, &first).is_some_and(|t| dl.size(accessed) <= dl.size(t)) {
+        return false;
+    }
+    use_index(used, first);
+    true
+}
+
+impl<'a, O: LlvmSlotsRegistry<'a>> crate::interfaces::DestructurableAccessorOpInterface<'a, O> for llvm::LoadOp<'a> {
+    fn can_rewire(ssa: &SSA<'a, O>, op: OpId, slot: &DestructurableMemorySlot<'a>, used: &mut Vec<Attribute<'a>>, _: &mut Vec<MemorySlot<'a>>, dl: &DataLayout) -> bool {
+        let volatile = ssa.get::<llvm::LoadOp<'a>>(op).is_none_or(|l| l.volatile_);
+        load_store_can_rewire(volatile, ssa.value_type(ssa.result(op, 0)), slot, used, dl)
+    }
+
+    /// It reads the first part
+    fn rewire(rw: &mut Rewriter<'_, 'a, O>, op: OpId, _: &DestructurableMemorySlot<'a>, subslots: &[(Attribute<'a>, MemorySlot<'a>)], _: &DataLayout) -> Deletion {
+        let ptr = subslot(subslots, &part(0)).expect("subslot 0").ptr;
+        rw.set_operand(op, 0, ptr);
+        Deletion::Keep
+    }
+}
+
+impl<'a, O: LlvmSlotsRegistry<'a>> crate::interfaces::DestructurableAccessorOpInterface<'a, O> for llvm::StoreOp<'a> {
+    fn can_rewire(ssa: &SSA<'a, O>, op: OpId, slot: &DestructurableMemorySlot<'a>, used: &mut Vec<Attribute<'a>>, _: &mut Vec<MemorySlot<'a>>, dl: &DataLayout) -> bool {
+        let value = llvm::StoreOp::value(ssa, op);
+        let volatile = ssa.get::<llvm::StoreOp<'a>>(op).is_none_or(|s| s.volatile_);
+        value != slot.slot.ptr && load_store_can_rewire(volatile, ssa.value_type(value), slot, used, dl)
+    }
+
+    /// It writes the first part
+    fn rewire(rw: &mut Rewriter<'_, 'a, O>, op: OpId, _: &DestructurableMemorySlot<'a>, subslots: &[(Attribute<'a>, MemorySlot<'a>)], _: &DataLayout) -> Deletion {
+        let ptr = subslot(subslots, &part(0)).expect("subslot 0").ptr;
+        rw.set_operand(op, 1, ptr);
+        Deletion::Keep
+    }
+}
+
+// llvm.getelementptr
+
+impl<'a, O: LlvmSlotsRegistry<'a>> crate::interfaces::SafeMemorySlotAccessOpInterface<'a, O> for llvm::GEPOp<'a> {
+    /// A GEP of the slot within it: what is left of the slot from there must be accessed safely
+    fn ensure_only_safe_accesses(ssa: &SSA<'a, O>, op: OpId, slot: &MemorySlot<'a>, must_be_safe: &mut Vec<MemorySlot<'a>>, dl: &DataLayout) -> bool {
+        if llvm::GEPOp::base(ssa, op) != slot.ptr {
+            return true;
+        }
+        let size = dl.size(&slot.elem);
+        let Some(offset) = gep_offset(ssa, op, dl).filter(|o| *o < size) else { return false };
+        must_be_safe.push(MemorySlot { ptr: ssa.result(op, 0), elem: bytes(size - offset) });
+        true
+    }
+}
+
+impl<'a, O: LlvmSlotsRegistry<'a>> crate::interfaces::DestructurableAccessorOpInterface<'a, O> for llvm::GEPOp<'a> {
+    /// A GEP of constant indices into one part: what is left of the part from there must be
+    /// accessed safely
+    fn can_rewire(ssa: &SSA<'a, O>, op: OpId, slot: &DestructurableMemorySlot<'a>, used: &mut Vec<Attribute<'a>>, must_be_safe: &mut Vec<MemorySlot<'a>>, dl: &DataLayout) -> bool {
+        let base = llvm::GEPOp::base(ssa, op);
+        if base != slot.slot.ptr || !is_ptr(ssa.value_type(base)) {
+            return false;
+        }
+        let Some((index, offset)) = subslot_access(ssa, op, &slot.slot, dl) else { return false };
+        let at = part(index);
+        let Some(size) = part_type(slot, &at).map(|t| dl.size(t)) else { return false };
+        use_index(used, at);
+        must_be_safe.push(MemorySlot { ptr: ssa.result(op, 0), elem: bytes(size - offset) });
+        true
+    }
+
+    /// A GEP of bytes into the part in its place (its base where the offset is 0)
+    fn rewire(rw: &mut Rewriter<'_, 'a, O>, op: OpId, slot: &DestructurableMemorySlot<'a>, subslots: &[(Attribute<'a>, MemorySlot<'a>)], dl: &DataLayout) -> Deletion {
+        let (index, offset) = subslot_access(rw.ssa(), op, &slot.slot, dl).expect("checked by canRewire");
+        let new = subslot(subslots, &part(index)).expect("a used part").ptr;
+        let res = rw.ssa().result(op, 0);
+        let (new_ty, res_ty) = (ty(rw, new), ty(rw, res));
+        let to = if offset == 0 && new_ty == res_ty {
+            new
+        } else {
+            let flags = rw.ssa().get::<llvm::GEPOp<'a>>(op).and_then(|g| g.no_wrap_flags.clone());
+            let loc = rw.ssa().loc(op).cloned();
+            let gep = llvm::GEPOp { raw_constant_indices: Attribute::dense_i32(&[offset]), elem_type: Attribute::Type(Type::int(8)), no_wrap_flags: flags, ..Default::default() };
+            rw.put(gep, llvm::GEPOp::state(llvm::GEPOpParts { base: new, dynamic_indices: Vec::new(), base_ty: new_ty, dynamic_indices_ty: Vec::new(), res: res_ty }, Vec::new(), loc))
+        };
+        rw.replace_all_uses(res, to);
+        Deletion::Delete
+    }
+}
+
+// the memory intrinsics
+
+/// Whether a memory intrinsic of `dst` and `len` writes only within the slot
+/// (`definitelyWritesOnlyWithinSlot`)
+fn writes_within(dst: ValueId, len: Option<u64>, slot: &MemorySlot<'_>, ptr_ty: &Type<'_>, dl: &DataLayout) -> bool {
+    is_ptr(ptr_ty) && dst == slot.ptr && len.is_some_and(|l| l <= dl.size(&slot.elem))
+}
+
+/// Whether every part of the slot has an `i32` index (an LLVM aggregate's)
+fn all_i32(slot: &DestructurableMemorySlot<'_>) -> bool {
+    slot.subelements.iter().all(|(k, _)| matches!(k, Attribute::Int { ty: Some(t), .. } if *t == Type::int(32)))
+}
+
+/// A memset of an LLVM aggregate slot, not volatile, within it (`memsetCanRewire`)
+fn memset_can_rewire(dst: ValueId, len: Option<u64>, volatile: bool, slot: &DestructurableMemorySlot<'_>, ptr_ty: &Type<'_>, dl: &DataLayout) -> bool {
+    LlvmType::try_from(&slot.slot.elem).is_ok() && !volatile && crate::interfaces::get_subelement_index_map(&slot.slot.elem).is_some() && all_i32(slot) && writes_within(dst, len, &slot.slot, ptr_ty, dl)
+}
+
+/// A copy of the slot's whole size, not volatile; a copy out of the slot uses every part
+/// (`memcpyCanRewire`)
+fn copy_can_rewire<'a>(src: ValueId, len: Option<u64>, volatile: bool, slot: &DestructurableMemorySlot<'a>, used: &mut Vec<Attribute<'a>>, dl: &DataLayout) -> bool {
+    if volatile || crate::interfaces::get_subelement_index_map(&slot.slot.elem).is_none() || !all_i32(slot) || len != Some(dl.size(&slot.slot.elem)) {
+        return false;
+    }
+    if src == slot.slot.ptr {
+        slot.subelements.iter().for_each(|(k, _)| use_index(used, k.clone()));
+    }
+    true
+}
+
+/// What a memset of each part is made of
+struct Memset<'a> {
+    val: ValueId,
+    len: u64,
+    len_ty: Type<'a>,
+    is_volatile: Attribute<'a>,
+    inline: bool,
+}
+
+/// A memset of each part the memset covers, of the part's size or what is left (`memsetRewire`)
+fn memset_rewire<'a, O: LlvmSlotsRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, m: Memset<'a>, slot: &DestructurableMemorySlot<'a>, subslots: &[(Attribute<'a>, MemorySlot<'a>)], dl: &DataLayout) {
+    let packed = matches!(LlvmType::try_from(&slot.slot.elem), Ok(LlvmType::Struct { packed: true, .. }));
+    let mut covered = 0u64;
+    for (i, (_, elem)) in slot.subelements.iter().enumerate() {
+        if !packed {
+            covered = covered.next_multiple_of(dl.abi_align(elem));
+        }
+        if covered >= m.len {
+            break;
+        }
+        if let Some(sub) = subslot(subslots, &part(i as u64)) {
+            let n = (m.len - covered).min(dl.size(elem));
+            let (ptr_ty, val_ty) = (ty(rw, sub.ptr), ty(rw, m.val));
+            if m.inline {
+                let op = llvm::MemsetInlineOp { len: int_attr(u128::from(n), &m.len_ty), is_volatile: m.is_volatile.clone(), ..Default::default() };
+                rw.create(op, llvm::MemsetInlineOp::state(llvm::MemsetInlineOpParts { dst: sub.ptr, val: m.val, dst_ty: ptr_ty, val_ty }, Vec::new(), None));
+            } else {
+                let c = constant(rw, u128::from(n), &m.len_ty);
+                let op = llvm::MemsetOp { is_volatile: m.is_volatile.clone(), ..Default::default() };
+                rw.create(op, llvm::MemsetOp::state(llvm::MemsetOpParts { dst: sub.ptr, val: m.val, len: c, dst_ty: ptr_ty, val_ty, len_ty: m.len_ty.clone() }, Vec::new(), None));
+            }
+        }
+        covered += dl.size(elem);
+    }
+}
+
+/// Which copy the parts are copied with
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Copy {
+    Memcpy,
+    MemcpyInline,
+    Memmove,
+}
+
+/// A copy of each part between its subslot and the same part of the other pointer (`memcpyRewire`)
+fn copy_rewire<'a, O: LlvmSlotsRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, kind: Copy, dst: ValueId, src: ValueId, len_ty: Type<'a>, is_volatile: Attribute<'a>, slot: &DestructurableMemorySlot<'a>, subslots: &[(Attribute<'a>, MemorySlot<'a>)], dl: &DataLayout) {
+    if subslots.is_empty() {
+        return;
+    }
+    let is_dst = slot.slot.ptr == dst;
+    let other = if is_dst { src } else { dst };
+    let other_ty = ty(rw, other);
+    let ptr = LlvmType::ptr();
+    for i in 0..slot.subelements.len() as u64 {
+        let Some(sub) = subslot(subslots, &part(i)) else { continue };
+        let gep = llvm::GEPOp { raw_constant_indices: Attribute::dense_i32(&[0, i]), elem_type: Attribute::Type(slot.slot.elem.clone()), ..Default::default() };
+        let in_other = rw.put(gep, llvm::GEPOp::state(llvm::GEPOpParts { base: other, dynamic_indices: Vec::new(), base_ty: other_ty.clone(), dynamic_indices_ty: Vec::new(), res: ptr.clone() }, Vec::new(), None));
+        let (d, s) = if is_dst { (sub.ptr, in_other) } else { (in_other, sub.ptr) };
+        let (dt, st) = (ty(rw, d), ty(rw, s));
+        let n = dl.size(&sub.elem);
+        match kind {
+            Copy::MemcpyInline => {
+                let op = llvm::MemcpyInlineOp { len: int_attr(u128::from(n), &len_ty), is_volatile: is_volatile.clone(), ..Default::default() };
+                rw.create(op, llvm::MemcpyInlineOp::state(llvm::MemcpyInlineOpParts { dst: d, src: s, dst_ty: dt, src_ty: st }, Vec::new(), None));
+            }
+            Copy::Memcpy => {
+                let c = constant(rw, u128::from(n), &len_ty);
+                let op = llvm::MemcpyOp { is_volatile: is_volatile.clone(), ..Default::default() };
+                rw.create(op, llvm::MemcpyOp::state(llvm::MemcpyOpParts { dst: d, src: s, len: c, dst_ty: dt, src_ty: st, len_ty: len_ty.clone() }, Vec::new(), None));
+            }
+            Copy::Memmove => {
+                let c = constant(rw, u128::from(n), &len_ty);
+                let op = llvm::MemmoveOp { is_volatile: is_volatile.clone(), ..Default::default() };
+                rw.create(op, llvm::MemmoveOp::state(llvm::MemmoveOpParts { dst: d, src: s, len: c, dst_ty: dt, src_ty: st, len_ty: len_ty.clone() }, Vec::new(), None));
+            }
+        }
+    }
+}
+
+/// The type of an integer attribute
+fn int_type<'a>(a: &Attribute<'a>) -> Type<'a> {
+    match a {
+        Attribute::Int { ty: Some(t), .. } => t.clone(),
+        _ => Type::int(64),
+    }
+}
+
+impl<'a, O: LlvmSlotsRegistry<'a>> crate::interfaces::SafeMemorySlotAccessOpInterface<'a, O> for llvm::MemsetOp<'a> {
+    fn ensure_only_safe_accesses(ssa: &SSA<'a, O>, op: OpId, slot: &MemorySlot<'a>, _: &mut Vec<MemorySlot<'a>>, dl: &DataLayout) -> bool {
+        writes_within(llvm::MemsetOp::dst(ssa, op), const_of(ssa, llvm::MemsetOp::len(ssa, op)), slot, ssa.value_type(slot.ptr), dl)
+    }
+}
+
+impl<'a, O: LlvmSlotsRegistry<'a>> crate::interfaces::DestructurableAccessorOpInterface<'a, O> for llvm::MemsetOp<'a> {
+    fn can_rewire(ssa: &SSA<'a, O>, op: OpId, slot: &DestructurableMemorySlot<'a>, _: &mut Vec<Attribute<'a>>, _: &mut Vec<MemorySlot<'a>>, dl: &DataLayout) -> bool {
+        let v = ssa.get::<llvm::MemsetOp<'a>>(op).is_none_or(|m| volatile(&m.is_volatile));
+        memset_can_rewire(llvm::MemsetOp::dst(ssa, op), const_of(ssa, llvm::MemsetOp::len(ssa, op)), v, slot, ssa.value_type(slot.slot.ptr), dl)
+    }
+
+    fn rewire(rw: &mut Rewriter<'_, 'a, O>, op: OpId, slot: &DestructurableMemorySlot<'a>, subslots: &[(Attribute<'a>, MemorySlot<'a>)], dl: &DataLayout) -> Deletion {
+        let (val, len_v) = (llvm::MemsetOp::val(rw.ssa(), op), llvm::MemsetOp::len(rw.ssa(), op));
+        let m = Memset {
+            val,
+            len: const_of(rw.ssa(), len_v).expect("a constant length"),
+            len_ty: ty(rw, len_v),
+            is_volatile: rw.ssa().get::<llvm::MemsetOp<'a>>(op).map(|m| m.is_volatile.clone()).unwrap_or(Attribute::Bool(false)),
+            inline: false,
+        };
+        memset_rewire(rw, m, slot, subslots, dl);
+        Deletion::Delete
+    }
+}
+
+impl<'a, O: LlvmSlotsRegistry<'a>> crate::interfaces::SafeMemorySlotAccessOpInterface<'a, O> for llvm::MemsetInlineOp<'a> {
+    fn ensure_only_safe_accesses(ssa: &SSA<'a, O>, op: OpId, slot: &MemorySlot<'a>, _: &mut Vec<MemorySlot<'a>>, dl: &DataLayout) -> bool {
+        let len = ssa.get::<llvm::MemsetInlineOp<'a>>(op).and_then(|m| int_of(&m.len));
+        writes_within(llvm::MemsetInlineOp::dst(ssa, op), len, slot, ssa.value_type(slot.ptr), dl)
+    }
+}
+
+impl<'a, O: LlvmSlotsRegistry<'a>> crate::interfaces::DestructurableAccessorOpInterface<'a, O> for llvm::MemsetInlineOp<'a> {
+    fn can_rewire(ssa: &SSA<'a, O>, op: OpId, slot: &DestructurableMemorySlot<'a>, _: &mut Vec<Attribute<'a>>, _: &mut Vec<MemorySlot<'a>>, dl: &DataLayout) -> bool {
+        let Some(m) = ssa.get::<llvm::MemsetInlineOp<'a>>(op) else { return false };
+        memset_can_rewire(llvm::MemsetInlineOp::dst(ssa, op), int_of(&m.len), volatile(&m.is_volatile), slot, ssa.value_type(slot.slot.ptr), dl)
+    }
+
+    fn rewire(rw: &mut Rewriter<'_, 'a, O>, op: OpId, slot: &DestructurableMemorySlot<'a>, subslots: &[(Attribute<'a>, MemorySlot<'a>)], dl: &DataLayout) -> Deletion {
+        let val = llvm::MemsetInlineOp::val(rw.ssa(), op);
+        let (len, is_volatile) = rw.ssa().get::<llvm::MemsetInlineOp<'a>>(op).map(|m| (m.len.clone(), m.is_volatile.clone())).expect("a memset.inline");
+        let m = Memset { val, len: int_of(&len).expect("a constant length"), len_ty: int_type(&len), is_volatile, inline: true };
+        memset_rewire(rw, m, slot, subslots, dl);
+        Deletion::Delete
+    }
+}
+
+impl<'a, O: LlvmSlotsRegistry<'a>> crate::interfaces::SafeMemorySlotAccessOpInterface<'a, O> for llvm::MemcpyOp<'a> {
+    fn ensure_only_safe_accesses(ssa: &SSA<'a, O>, op: OpId, slot: &MemorySlot<'a>, _: &mut Vec<MemorySlot<'a>>, dl: &DataLayout) -> bool {
+        writes_within(llvm::MemcpyOp::dst(ssa, op), const_of(ssa, llvm::MemcpyOp::len(ssa, op)), slot, ssa.value_type(slot.ptr), dl)
+    }
+}
+
+impl<'a, O: LlvmSlotsRegistry<'a>> crate::interfaces::DestructurableAccessorOpInterface<'a, O> for llvm::MemcpyOp<'a> {
+    fn can_rewire(ssa: &SSA<'a, O>, op: OpId, slot: &DestructurableMemorySlot<'a>, used: &mut Vec<Attribute<'a>>, _: &mut Vec<MemorySlot<'a>>, dl: &DataLayout) -> bool {
+        let v = ssa.get::<llvm::MemcpyOp<'a>>(op).is_none_or(|m| volatile(&m.is_volatile));
+        copy_can_rewire(llvm::MemcpyOp::src(ssa, op), const_of(ssa, llvm::MemcpyOp::len(ssa, op)), v, slot, used, dl)
+    }
+
+    fn rewire(rw: &mut Rewriter<'_, 'a, O>, op: OpId, slot: &DestructurableMemorySlot<'a>, subslots: &[(Attribute<'a>, MemorySlot<'a>)], dl: &DataLayout) -> Deletion {
+        let (dst, src, len) = (llvm::MemcpyOp::dst(rw.ssa(), op), llvm::MemcpyOp::src(rw.ssa(), op), llvm::MemcpyOp::len(rw.ssa(), op));
+        let len_ty = ty(rw, len);
+        let vol = rw.ssa().get::<llvm::MemcpyOp<'a>>(op).map(|m| m.is_volatile.clone()).unwrap_or(Attribute::Bool(false));
+        copy_rewire(rw, Copy::Memcpy, dst, src, len_ty, vol, slot, subslots, dl);
+        Deletion::Delete
+    }
+}
+
+impl<'a, O: LlvmSlotsRegistry<'a>> crate::interfaces::SafeMemorySlotAccessOpInterface<'a, O> for llvm::MemcpyInlineOp<'a> {
+    fn ensure_only_safe_accesses(ssa: &SSA<'a, O>, op: OpId, slot: &MemorySlot<'a>, _: &mut Vec<MemorySlot<'a>>, dl: &DataLayout) -> bool {
+        let len = ssa.get::<llvm::MemcpyInlineOp<'a>>(op).and_then(|m| int_of(&m.len));
+        writes_within(llvm::MemcpyInlineOp::dst(ssa, op), len, slot, ssa.value_type(slot.ptr), dl)
+    }
+}
+
+impl<'a, O: LlvmSlotsRegistry<'a>> crate::interfaces::DestructurableAccessorOpInterface<'a, O> for llvm::MemcpyInlineOp<'a> {
+    fn can_rewire(ssa: &SSA<'a, O>, op: OpId, slot: &DestructurableMemorySlot<'a>, used: &mut Vec<Attribute<'a>>, _: &mut Vec<MemorySlot<'a>>, dl: &DataLayout) -> bool {
+        let Some(m) = ssa.get::<llvm::MemcpyInlineOp<'a>>(op) else { return false };
+        copy_can_rewire(llvm::MemcpyInlineOp::src(ssa, op), int_of(&m.len), volatile(&m.is_volatile), slot, used, dl)
+    }
+
+    fn rewire(rw: &mut Rewriter<'_, 'a, O>, op: OpId, slot: &DestructurableMemorySlot<'a>, subslots: &[(Attribute<'a>, MemorySlot<'a>)], dl: &DataLayout) -> Deletion {
+        let (dst, src) = (llvm::MemcpyInlineOp::dst(rw.ssa(), op), llvm::MemcpyInlineOp::src(rw.ssa(), op));
+        let (len, vol) = rw.ssa().get::<llvm::MemcpyInlineOp<'a>>(op).map(|m| (m.len.clone(), m.is_volatile.clone())).expect("a memcpy.inline");
+        copy_rewire(rw, Copy::MemcpyInline, dst, src, int_type(&len), vol, slot, subslots, dl);
+        Deletion::Delete
+    }
+}
+
+impl<'a, O: LlvmSlotsRegistry<'a>> crate::interfaces::SafeMemorySlotAccessOpInterface<'a, O> for llvm::MemmoveOp<'a> {
+    fn ensure_only_safe_accesses(ssa: &SSA<'a, O>, op: OpId, slot: &MemorySlot<'a>, _: &mut Vec<MemorySlot<'a>>, dl: &DataLayout) -> bool {
+        writes_within(llvm::MemmoveOp::dst(ssa, op), const_of(ssa, llvm::MemmoveOp::len(ssa, op)), slot, ssa.value_type(slot.ptr), dl)
+    }
+}
+
+impl<'a, O: LlvmSlotsRegistry<'a>> crate::interfaces::DestructurableAccessorOpInterface<'a, O> for llvm::MemmoveOp<'a> {
+    fn can_rewire(ssa: &SSA<'a, O>, op: OpId, slot: &DestructurableMemorySlot<'a>, used: &mut Vec<Attribute<'a>>, _: &mut Vec<MemorySlot<'a>>, dl: &DataLayout) -> bool {
+        let v = ssa.get::<llvm::MemmoveOp<'a>>(op).is_none_or(|m| volatile(&m.is_volatile));
+        copy_can_rewire(llvm::MemmoveOp::src(ssa, op), const_of(ssa, llvm::MemmoveOp::len(ssa, op)), v, slot, used, dl)
+    }
+
+    fn rewire(rw: &mut Rewriter<'_, 'a, O>, op: OpId, slot: &DestructurableMemorySlot<'a>, subslots: &[(Attribute<'a>, MemorySlot<'a>)], dl: &DataLayout) -> Deletion {
+        let (dst, src, len) = (llvm::MemmoveOp::dst(rw.ssa(), op), llvm::MemmoveOp::src(rw.ssa(), op), llvm::MemmoveOp::len(rw.ssa(), op));
+        let len_ty = ty(rw, len);
+        let vol = rw.ssa().get::<llvm::MemmoveOp<'a>>(op).map(|m| m.is_volatile.clone()).unwrap_or(Attribute::Bool(false));
+        copy_rewire(rw, Copy::Memmove, dst, src, len_ty, vol, slot, subslots, dl);
+        Deletion::Delete
     }
 }

@@ -6,8 +6,8 @@
 
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
-use mlircontext::{BlockId, OpId, Registry, RegionId, Use, ValueId};
-use mlirformat::{Deletion, MemorySlot, Operand};
+use mlircontext::{Attribute, BlockId, OpId, Registry, RegionId, Type, Use, ValueId};
+use mlirformat::{Deletion, DestructurableMemorySlot, MemorySlot, Operand};
 
 use crate::DataLayout;
 
@@ -16,9 +16,17 @@ mod promotable_mem_op_interface;
 mod promotable_op_interface;
 mod promotable_aliaser_interface;
 mod promotable_region_op_interface;
+mod destructurable_allocation_op_interface;
+mod safe_memory_slot_access_op_interface;
+mod destructurable_accessor_op_interface;
+mod destructurable_type_interface;
 
 pub use promotable_allocation_op_interface::{visit_promotable_allocation_op_interface, which_promotable_allocation_op_interface, PromotableAllocationOpInterface, PromotableAllocationOpInterfaceDialects, PromotableAllocationOpInterfaceOps, PromotableAllocationOpInterfaceRegistry, PromotableAllocationOpInterfaceVisitor};
 pub use promotable_mem_op_interface::{visit_promotable_mem_op_interface, which_promotable_mem_op_interface, PromotableMemOpInterface, PromotableMemOpInterfaceDialects, PromotableMemOpInterfaceOps, PromotableMemOpInterfaceRegistry, PromotableMemOpInterfaceVisitor};
 pub use promotable_op_interface::{visit_promotable_op_interface, which_promotable_op_interface, PromotableOpInterface, PromotableOpInterfaceDialects, PromotableOpInterfaceOps, PromotableOpInterfaceRegistry, PromotableOpInterfaceVisitor};
 pub use promotable_aliaser_interface::{visit_promotable_aliaser_interface, which_promotable_aliaser_interface, PromotableAliaserInterface, PromotableAliaserInterfaceDialects, PromotableAliaserInterfaceOps, PromotableAliaserInterfaceRegistry, PromotableAliaserInterfaceVisitor};
 pub use promotable_region_op_interface::{visit_promotable_region_op_interface, which_promotable_region_op_interface, PromotableRegionOpInterface, PromotableRegionOpInterfaceDialects, PromotableRegionOpInterfaceOps, PromotableRegionOpInterfaceRegistry, PromotableRegionOpInterfaceVisitor};
+pub use destructurable_allocation_op_interface::{visit_destructurable_allocation_op_interface, which_destructurable_allocation_op_interface, DestructurableAllocationOpInterface, DestructurableAllocationOpInterfaceDialects, DestructurableAllocationOpInterfaceOps, DestructurableAllocationOpInterfaceRegistry, DestructurableAllocationOpInterfaceVisitor};
+pub use safe_memory_slot_access_op_interface::{visit_safe_memory_slot_access_op_interface, which_safe_memory_slot_access_op_interface, SafeMemorySlotAccessOpInterface, SafeMemorySlotAccessOpInterfaceDialects, SafeMemorySlotAccessOpInterfaceOps, SafeMemorySlotAccessOpInterfaceRegistry, SafeMemorySlotAccessOpInterfaceVisitor};
+pub use destructurable_accessor_op_interface::{visit_destructurable_accessor_op_interface, which_destructurable_accessor_op_interface, DestructurableAccessorOpInterface, DestructurableAccessorOpInterfaceDialects, DestructurableAccessorOpInterfaceOps, DestructurableAccessorOpInterfaceRegistry, DestructurableAccessorOpInterfaceVisitor};
+pub use destructurable_type_interface::{get_subelement_index_map, get_type_at_index};

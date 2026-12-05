@@ -8,6 +8,7 @@ use crate::rewrite::DialectRewrites;
 
 mod _fold;
 mod _slots;
+pub(crate) use _slots::{subelement_index_map, type_at_index};
 mod addrspacecast;
 mod bitcast;
 mod extractvalue;
@@ -37,5 +38,8 @@ impl<'a, O: LlvmRegistry<'a> + Contains<ExtractValueOp<'a>> + Contains<ICmpOp<'a
 mlirpass::interfaces!(mlirformat::llvm::LlvmDialect {
     PromotableAllocationOpInterface(AllocaOp),
     PromotableMemOpInterface(LoadOp, StoreOp, MemsetOp, MemsetInlineOp, MemcpyOp, MemcpyInlineOp, MemmoveOp),
-    PromotableOpInterface(BitcastOp, AddrSpaceCastOp, LaunderInvariantGroupOp, StripInvariantGroupOp, GEPOp, LifetimeStartOp, LifetimeEndOp, InvariantStartOp, InvariantEndOp, DbgDeclareOp, DbgValueOp)
+    PromotableOpInterface(BitcastOp, AddrSpaceCastOp, LaunderInvariantGroupOp, StripInvariantGroupOp, GEPOp, LifetimeStartOp, LifetimeEndOp, InvariantStartOp, InvariantEndOp, DbgDeclareOp, DbgValueOp),
+    DestructurableAllocationOpInterface(AllocaOp),
+    SafeMemorySlotAccessOpInterface(LoadOp, StoreOp, GEPOp, MemsetOp, MemsetInlineOp, MemcpyOp, MemcpyInlineOp, MemmoveOp),
+    DestructurableAccessorOpInterface(LoadOp, StoreOp, GEPOp, MemsetOp, MemsetInlineOp, MemcpyOp, MemcpyInlineOp, MemmoveOp)
 });
