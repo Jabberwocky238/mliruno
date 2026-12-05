@@ -6,6 +6,7 @@ use mlircontext::OperationState;
 #[doc = "`linalg.log`（OpDSL）。"]
 #[mlir::op(
     "linalg.log",
+    verifier,
     custom,
     results(result_tensors),
     types(
@@ -65,6 +66,16 @@ impl<'a> Parse<'a> for Log<'a> {
         let op = Log { ..Default::default() };
         let state = Log::state(LogParts { inputs: __inputs, outputs: __outputs, region: __region, inputs_ty: __inputs_ty, outputs_ty: __outputs_ty, result_tensors: __result_tensors }.typed(p), __attrs, __loc);
         Ok((op, state))
+    }
+}
+
+impl<'a> crate::VerifyOp<'a> for Log<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            super::Rules::structured(ssa, op, false, false)?;
+            Ok(())
+        })
     }
 }
 

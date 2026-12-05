@@ -6,6 +6,7 @@ use mlircontext::OperationState;
 #[doc = "`linalg.dot`（OpDSL）。"]
 #[mlir::op(
     "linalg.dot",
+    verifier,
     custom,
     results(result_tensors),
     types(
@@ -69,6 +70,16 @@ impl<'a> Parse<'a> for Dot<'a> {
         let op = Dot { ..Default::default() };
         let state = Dot::state(DotParts { inputs: __inputs, outputs: __outputs, region: __region, inputs_ty: __inputs_ty, outputs_ty: __outputs_ty, result_tensors: __result_tensors }.typed(p), __attrs, __loc);
         Ok((op, state))
+    }
+}
+
+impl<'a> crate::VerifyOp<'a> for Dot<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            super::Rules::structured(ssa, op, false, false)?;
+            Ok(())
+        })
     }
 }
 

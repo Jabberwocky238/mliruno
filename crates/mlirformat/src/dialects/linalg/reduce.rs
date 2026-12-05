@@ -10,6 +10,7 @@ use crate::{AsmNamed};
 
 #[mlir::op(
     "linalg.reduce",
+    verifier,
     asm_arg_names = arg_names,
     asm_name = "reduced",
     custom,
@@ -116,6 +117,23 @@ impl<'a> Parse<'a> for Reduce<'a> {
 fn arg_names<'a, O: crate::Registry<'a>>(op: &Reduce<'a>, ssa: &mlircontext::SSA<'a, O>, id: mlircontext::OpId, region: usize, args: usize) -> AsmNamed {
     let ins = ssa.operands(id).len() / 2;
     (0..args).map(|i| Some(String::from(if i < ins { "in" } else { "init" }))).collect()
+}
+
+impl<'a> crate::VerifyOp<'a> for Reduce<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            let tys = super::Rules::types_of(ssa, ssa.operands(op));
+            if tys.len() % 2 == 1 {
+                return Err(alloc::format!("expected equal number of inputs and outputs (required by SameVariadicOperandSize), got {} input(s) and {} output(s)", tys.len() / 2 + 1, tys.len() / 2));
+            }
+            if tys.is_empty() {
+                return Err("expected at least one input".into());
+            }
+            super::Rules::yields_of(ssa, op, &tys[tys.len() / 2..])?;
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

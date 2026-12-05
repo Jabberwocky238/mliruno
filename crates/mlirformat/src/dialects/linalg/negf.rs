@@ -6,6 +6,7 @@ use mlircontext::OperationState;
 #[doc = "`linalg.negf`（OpDSL）。"]
 #[mlir::op(
     "linalg.negf",
+    verifier,
     custom,
     results(result_tensors),
     types(
@@ -65,6 +66,16 @@ impl<'a> Parse<'a> for Negf<'a> {
         let op = Negf { ..Default::default() };
         let state = Negf::state(NegfParts { inputs: __inputs, outputs: __outputs, region: __region, inputs_ty: __inputs_ty, outputs_ty: __outputs_ty, result_tensors: __result_tensors }.typed(p), __attrs, __loc);
         Ok((op, state))
+    }
+}
+
+impl<'a> crate::VerifyOp<'a> for Negf<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            super::Rules::structured(ssa, op, false, false)?;
+            Ok(())
+        })
     }
 }
 

@@ -12,6 +12,7 @@ use crate::{AsmNamed};
 
 #[mlir::op(
     "linalg.generic",
+    verifier,
     asm_arg_names = arg_names,
     custom,
     results(result_tensors),
@@ -163,6 +164,16 @@ impl<'a> Parse<'a> for Generic<'a> {
 fn arg_names<'a, O: crate::Registry<'a>>(op: &Generic<'a>, ssa: &mlircontext::SSA<'a, O>, id: mlircontext::OpId, region: usize, args: usize) -> AsmNamed {
     let ins = Generic::inputs(ssa, id).len();
     (0..args).map(|i| Some(String::from(if i < ins { "in" } else { "out" }))).collect()
+}
+
+impl<'a> crate::VerifyOp<'a> for Generic<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            super::Rules::structured(ssa, op, false, false)?;
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

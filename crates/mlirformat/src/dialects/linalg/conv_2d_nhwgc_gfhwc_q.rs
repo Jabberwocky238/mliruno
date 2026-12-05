@@ -6,6 +6,7 @@ use mlircontext::OperationState;
 #[doc = "`linalg.conv_2d_nhwgc_gfhwc_q`（OpDSL）。"]
 #[mlir::op(
     "linalg.conv_2d_nhwgc_gfhwc_q",
+    verifier,
     custom,
     results(result_tensors),
     ods(
@@ -92,6 +93,16 @@ impl<'a> Parse<'a> for Conv2dNhwgcGfhwcQ<'a> {
         let op = Conv2dNhwgcGfhwcQ { strides: __strides, dilations: __dilations, ..Default::default() };
         let state = Conv2dNhwgcGfhwcQ::state(Conv2dNhwgcGfhwcQParts { inputs: __inputs, outputs: __outputs, region: __region, inputs_ty: __inputs_ty, outputs_ty: __outputs_ty, result_tensors: __result_tensors }.typed(p), __attrs, __loc);
         Ok((op, state))
+    }
+}
+
+impl<'a> crate::VerifyOp<'a> for Conv2dNhwgcGfhwcQ<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            super::Rules::structured(ssa, op, false, false)?;
+            Ok(())
+        })
     }
 }
 

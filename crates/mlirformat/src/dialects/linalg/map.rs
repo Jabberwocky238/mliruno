@@ -10,6 +10,7 @@ use crate::{AsmNamed};
 
 #[mlir::op(
     "linalg.map",
+    verifier,
     asm_arg_names = arg_names,
     asm_name = "mapped",
     custom,
@@ -113,6 +114,19 @@ impl<'a> Parse<'a> for Map<'a> {
 fn arg_names<'a, O: crate::Registry<'a>>(op: &Map<'a>, ssa: &mlircontext::SSA<'a, O>, id: mlircontext::OpId, region: usize, args: usize) -> AsmNamed {
     let ins = Map::inputs(ssa, id).len();
     (0..args).map(|i| Some(String::from(if i < ins { "in" } else { "init" }))).collect()
+}
+
+impl<'a> crate::VerifyOp<'a> for Map<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            let tys = super::Rules::types_of(ssa, ssa.operands(op));
+            if let Some(init) = tys.last() {
+                super::Rules::yields_of(ssa, op, core::slice::from_ref(init))?;
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

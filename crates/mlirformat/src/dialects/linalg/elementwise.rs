@@ -5,6 +5,7 @@ use mlircontext::OperationState;
 
 #[mlir::op(
     "linalg.elementwise",
+    verifier,
     custom,
     results(result_tensors),
     traits(
@@ -154,6 +155,16 @@ impl<'a> Parse<'a> for Elementwise<'a> {
         let op = Elementwise { kind: __kind, indexing_maps: __indexing_maps, ..Default::default() };
         let state = Elementwise::state(ElementwiseParts { inputs: __inputs, outputs: __outputs, region: __region, inputs_ty: __inputs_ty, outputs_ty: __outputs_ty, result_tensors: __result_tensors }.typed(p), __attrs, __loc);
         Ok((op, state))
+    }
+}
+
+impl<'a> crate::VerifyOp<'a> for Elementwise<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            super::Rules::structured(ssa, op, false, true)?;
+            Ok(())
+        })
     }
 }
 
