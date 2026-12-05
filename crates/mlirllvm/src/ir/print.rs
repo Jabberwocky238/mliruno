@@ -203,6 +203,7 @@ impl<'m> TypeFinder<'m> {
                 Type::Array(_, e) => alloc::vec![(**e).clone()],
                 Type::Vector { elem, .. } => alloc::vec![(**elem).clone()],
                 Type::Function(ft) => core::iter::once(ft.ret.clone()).chain(ft.params.iter().cloned()).collect(),
+                Type::Target(tt) => tt.types.clone(),
                 _ => Vec::new(),
             };
             for s in subs.into_iter().rev() {

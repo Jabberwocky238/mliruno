@@ -411,6 +411,18 @@ pub fn mangle(t: &Type) -> String {
             s.push('s');
             s
         }
+        Type::Target(t) => {
+            let mut s = format!("t{}", t.name);
+            for x in &t.types {
+                s.push('_');
+                s.push_str(&mangle(x));
+            }
+            for n in &t.ints {
+                s.push_str(&format!("_{n}"));
+            }
+            s.push('t');
+            s
+        }
         Type::Named(n) => format!("s_{n}"),
         Type::Function(ft) => {
             let mut s = format!("f_{}", mangle(&ft.ret));

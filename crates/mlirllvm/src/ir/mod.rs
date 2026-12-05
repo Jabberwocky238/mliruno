@@ -28,7 +28,7 @@ pub use func::{Attr, Block, BlockId, CallAttrs, Function, Param, ParamAttrs};
 pub use inst::{Atomic, BinOp, Bundles, Call, CastOp, FPred, FastMath, Flags, IPred, Inst, InstId, Op, Ordering, RmwOp, Tail};
 pub use module::{Global, Module};
 pub use parse::parse;
-pub use ty::{FloatKind, FunctionType, Type};
+pub use ty::{FloatKind, FunctionType, TargetType, Type};
 pub use value::{ConstExpr, ConstKind, Constant, GepFlags, InlineAsm, IntFlags, Value, sign_extend, truncate};
 
 /// An error of reading, checking or compiling LLVM IR.

@@ -179,3 +179,10 @@ fn bundles_inalloca_prefix() {
     let src = "target datalayout = \"e-p:40:64:64:32\"\n\ndeclare void @f(i32)\ndeclare void @g(ptr inalloca(i32))\n\ndefine void @h(ptr %p, i32 %x) prefix i32 10 prologue i8 1 {\n  call void @f(i32 %x) [ \"deopt\"(i32 1, ptr %p), \"foo\"() ]\n  %a = alloca inalloca i32\n  call void @g(ptr inalloca(i32) %a)\n  %v = load ptr, ptr %p\n  ret void\n}\n";
     assert_eq!(roundtrip(src), "target datalayout = \"e-p:40:64:64:32\"\n\ndeclare void @f(i32)\n\ndeclare void @g(ptr inalloca(i32))\n\ndefine void @h(ptr %p, i32 %x) prefix i32 10 prologue i8 1 {\n  call void @f(i32 %x) [ \"deopt\"(i32 1, ptr %p), \"foo\"() ]\n  %a = alloca inalloca i32, align 4\n  call void @g(ptr inalloca(i32) %a)\n  %v = load ptr, ptr %p, align 8\n  ret void\n}\n");
 }
+
+#[test]
+fn target_types() {
+    // a target's own types (`target("my.type", %layout, 3)`, the named type written as used)
+    let src = "%layout = type { i32 }\n\ndeclare target(\"spirv.Image\", float, 1) @handle(i32, i32, i32, i32, ptr)\n\ndefine target(\"spirv.Event\") @f(target(\"spirv.Event\") %e, target(\"my.type\", %layout, 3) %c) {\n  ret target(\"spirv.Event\") %e\n}\n";
+    assert_eq!(roundtrip(src), "%layout = type { i32 }\n\ndeclare target(\"spirv.Image\", float, 1) @handle(i32, i32, i32, i32, ptr)\n\ndefine target(\"spirv.Event\") @f(target(\"spirv.Event\") %e, target(\"my.type\", %layout, 3) %c) {\n  ret target(\"spirv.Event\") %e\n}\n");
+}

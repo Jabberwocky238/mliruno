@@ -41,7 +41,7 @@ pub use codegen::{
 pub use intrinsics::{Expand, Intrinsic, Intrinsics, Lowering, Prop, Sig};
 pub use ir::{
     Atomic, Attr, BinOp, Block, BlockId, Bundles, Call, CallAttrs, CastOp, ConstExpr, ConstKind, Constant, Error, FPred, FastMath, Flags, FloatKind, Function, FunctionType, GepFlags,
-    Global, IPred, InlineAsm, Inst, InstId, IntFlags, Module, Op, Ordering, Param, ParamAttrs, RmwOp, Tail, Type, Value, parse,
+    Global, IPred, InlineAsm, Inst, InstId, IntFlags, Module, Op, Ordering, Param, ParamAttrs, RmwOp, Tail, TargetType, Type, Value, parse,
 };
 pub use object::{Arch, Compiled, Format, Target, compile, compile_with, write};
 pub use opt::{Context, EarlyCse, FunctionPass, Gvn, InstCombine, InstSimplify, Licm, Mem2Reg, ModulePass, Pass, Passes, Pipeline, Sccp, SimplifyCfg, Sroa, TailCallElim};

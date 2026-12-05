@@ -522,6 +522,11 @@ impl Parser {
                     let n = self.int()?;
                     f.prefix.push(format!("cc {n}"));
                 }
+                // a declaration's metadata (`declare !callback !0 void @f()`): not kept
+                Tok::Meta(_) => {
+                    self.next();
+                    self.metadata_value();
+                }
                 _ => break,
             }
         }
@@ -729,7 +734,7 @@ impl Parser {
     fn is_type_start(t: &Tok) -> bool {
         match t {
             Tok::Word(w) => {
-                matches!(w.as_str(), "void" | "half" | "bfloat" | "float" | "double" | "x86_fp80" | "fp128" | "ppc_fp128" | "ptr" | "label" | "token" | "metadata" | "x86_amx")
+                matches!(w.as_str(), "void" | "half" | "bfloat" | "float" | "double" | "x86_fp80" | "fp128" | "ppc_fp128" | "ptr" | "label" | "token" | "metadata" | "x86_amx" | "target")
                     || (w.starts_with('i') && w.len() > 1 && w[1..].bytes().all(|c| c.is_ascii_digit()))
             }
             Tok::Punct('[') | Tok::Punct('{') | Tok::Punct('<') | Tok::Local(_) => true,
@@ -748,6 +753,20 @@ impl Parser {
         let mut t = match self.next() {
             Tok::Word(w) => match w.as_str() {
                 "void" => Type::Void,
+                "target" => {
+                    self.expect('(')?;
+                    let Tok::Str(name) = self.next() else { return err("expected a target type's name") };
+                    let mut t = super::ty::TargetType { name: String::from_utf8_lossy(&name).into_owned(), types: Vec::new(), ints: Vec::new() };
+                    while self.eat(',') {
+                        if self.starts_type() {
+                            t.types.push(self.ty()?);
+                        } else {
+                            t.ints.push(self.int()? as u32);
+                        }
+                    }
+                    self.expect(')')?;
+                    Type::Target(Box::new(t))
+                }
                 "half" => Type::Float(FloatKind::Half),
                 "bfloat" => Type::Float(FloatKind::BFloat),
                 "float" => Type::Float(FloatKind::Float),
@@ -1408,6 +1427,8 @@ impl Parser {
                         addrspace = self.int()? as u32;
                         self.expect(')')?;
                     } else if matches!(self.peek(), Tok::Meta(_)) {
+                        // `!dbg !16`: the attachment's kind, then its node
+                        self.next();
                         self.metadata_value();
                     } else {
                         let n = self.typed_operand()?.1;

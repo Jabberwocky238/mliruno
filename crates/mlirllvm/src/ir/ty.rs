@@ -66,6 +66,16 @@ pub enum Type {
     /// `%struct.S`: its body is the module's ([`super::Module::types`]).
     Named(String),
     Function(Box<FunctionType>),
+    /// `target("name", T..., N...)`: a target's own type, opaque here.
+    Target(Box<TargetType>),
+}
+
+/// A target extension type: its name, its type parameters, its integer parameters.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct TargetType {
+    pub name: String,
+    pub types: Vec<Type>,
+    pub ints: Vec<u32>,
 }
 
 /// `ret (params, ...)`
@@ -149,6 +159,16 @@ impl fmt::Display for Type {
             Self::Label => f.write_str("label"),
             Self::Token => f.write_str("token"),
             Self::Metadata => f.write_str("metadata"),
+            Self::Target(t) => {
+                write!(f, "target(\"{}\"", super::print::escape_str(t.name.as_bytes()))?;
+                for x in &t.types {
+                    write!(f, ", {x}")?;
+                }
+                for n in &t.ints {
+                    write!(f, ", {n}")?;
+                }
+                f.write_str(")")
+            }
             Self::Array(n, e) => write!(f, "[{n} x {e}]"),
             Self::Vector { len, scalable, elem } => write!(f, "<{}{len} x {elem}>", if *scalable { "vscale x " } else { "" }),
             Self::Struct { packed, fields } => {
