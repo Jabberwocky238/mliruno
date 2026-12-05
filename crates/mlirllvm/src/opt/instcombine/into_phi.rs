@@ -97,7 +97,14 @@ impl Combiner<'_> {
             }
             unsimplified = true;
             // only into a block branching to the phi's, not by a back edge
-            if !matches!(self.f.inst(at).op, Op::Br(_)) || !self.dt.is_reachable(b) || self.dt.dominates(pb, b) {
+            // not across a back edge: one to a block the reverse post-order has before (LLVM's
+            // `isBackEdge`)
+            let back = {
+                let rpo = self.dt.rpo();
+                let pos = |x: BlockId| rpo.iter().position(|&y| y == x);
+                matches!((pos(pb), pos(b)), (Some(p), Some(q)) if p <= q)
+            };
+            if !matches!(self.f.inst(at).op, Op::Br(_)) || !self.dt.is_reachable(b) || back {
                 return None;
             }
             values.push(None);
@@ -130,6 +137,11 @@ impl Combiner<'_> {
 #[cfg(test)]
 mod tests {
     use super::super::super::check;
+
+    #[test]
+    fn not_across_a_back_edge() {
+        check("instcombine", include_str!("../../../tests/opt/instcombine/philoop.ll"), include_str!("../../../tests/opt/instcombine/philoop.expected.ll"));
+    }
 
     #[test]
     fn op_into_phi() {
