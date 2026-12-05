@@ -63,6 +63,7 @@ use super::*;
 #[mlir::op(
     "linalg.unpack",
     asm_name = "unpack",
+    custom,
     format = "$source (`outer_dims_perm` `=` $outer_dims_perm^)? `inner_dims_pos` `=` $inner_dims_pos `inner_tiles` `=` custom<DynamicIndexList>($inner_tiles, $static_inner_tiles) `into` $dest attr-dict `:` type($source) `->` type($dest)",
     results(result),
     traits(ConditionallySpeculatable),
@@ -134,7 +135,23 @@ pub struct UnPackOp<'a> {
 
 // MLIR reads `linalg.pack` and `linalg.unpack` with one parser, which sets `operandSegmentSizes`
 // (`1, 1, <padding>, <tiles>`) on `linalg.unpack` too, a discardable attribute its generic form
-// shows. The `format` above does not: TODO (phase 4 2c), a hook of `#[mlir::op]`'s format for it.
+// shows: read by its format, then that attribute set (the custom form's `attr-dict` leaves group
+// sizes out, as MLIR's printer does)
+impl<'a> crate::Parse<'a> for UnPackOp<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        let (op, mut state) = crate::parse::by_format::<Self, O>(p)?;
+        let tiles = state.operands.get(2).map_or(0, Vec::len);
+        let sizes = [1, 1, 0, tiles].iter().map(|n| crate::Str::Owned(alloc::format!("{n}"))).collect();
+        state.attrs.push(crate::NamedAttr::of("operandSegmentSizes", Attribute::DenseArray { ty: Type::int(32), values: sizes }));
+        Ok((op, state))
+    }
+}
+
+impl<'a> crate::Print<'a> for UnPackOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        crate::print::by_format(self, op, p)
+    }
+}
 
 
 impl<'a> crate::DestinationStyleOpInterface<'a> for UnPackOp<'a> {

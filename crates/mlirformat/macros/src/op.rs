@@ -856,9 +856,11 @@ impl OpArgs {
                 }
             }
         };
+        // a `custom` op's format, where it has one, is what its hand-written syntax reads and prints
+        // through (`by_format`)
         let (format, custom) = match (&self.format, self.custom) {
-            (_, true) => (quote!(""), true),
-            (Some(f), false) => (quote!(#f), true),
+            (Some(f), _) => (quote!(#f), true),
+            (None, true) => (quote!(""), true),
             (None, false) => (quote!(""), false),
         };
         let named = {
