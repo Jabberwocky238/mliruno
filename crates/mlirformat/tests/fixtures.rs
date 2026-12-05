@@ -64,19 +64,22 @@ fn read(src: &str) -> Result<Option<Read<'_>>, String> {
     }
 }
 
-/// Read, printed in the custom form and read again, it is what it was: both print the same
-/// generic form (all of an op, its defaults too)
+/// Printed, read back and printed again, the same text: the custom form and the generic form are
+/// each a fixed point of the printer and the parser
 fn roundtrip(src: &str) -> Result<(), String> {
     let Some((ssa, aliases)) = read(src)? else { return Ok(()) };
-    let text = mlirformat::print(&ssa, &aliases, false).unwrap();
-    let (again, again_aliases) = mlirformat::parse::<Upstream<'_>>(&text).map_err(|e| format!("reparse: {e}\n{text}"))?;
-    let (was, back) = (mlirformat::print(&ssa, &aliases, true).unwrap(), mlirformat::print(&again, &again_aliases, true).unwrap());
-    if was == back {
-        return Ok(());
+    for generic in [false, true] {
+        let form = if generic { "generic" } else { "custom" };
+        let text = mlirformat::print(&ssa, &aliases, generic).map_err(|_| format!("the printer failed ({form} form)"))?;
+        let (again, again_aliases) = mlirformat::parse::<Upstream<'_>>(&text).map_err(|e| format!("reparse ({form}): {e}\n{text}"))?;
+        let back = mlirformat::print(&again, &again_aliases, generic).map_err(|_| format!("the printer failed ({form} form, again)"))?;
+        if back != text {
+            let at = text.lines().zip(back.lines()).position(|(a, b)| a != b).unwrap_or(0);
+            let line = |t: &str| t.lines().nth(at).unwrap_or("<end>").trim().to_string();
+            return Err(format!("{form} form not a fixed point: printed `{}` / again `{}`", line(&text), line(&back)));
+        }
     }
-    let at = was.lines().zip(back.lines()).position(|(a, b)| a != b).unwrap_or(0);
-    let near = |t: &str| t.lines().skip(at.saturating_sub(1)).take(3).map(str::trim).collect::<Vec<_>>().join(" ");
-    Err(format!("print/parse mismatch: read `{}` / reread `{}`\n{text}", near(&was), near(&back)))
+    Ok(())
 }
 
 fn rejected(path: &Path, i: usize) -> Option<Rejected> {
