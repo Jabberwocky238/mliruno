@@ -124,3 +124,10 @@ fn vector_constant_expressions_folded() {
     assert!(out.contains("ret <4 x i32> <i32 4, i32 7, i32 undef, i32 0>"), "{out}");
     assert!(out.contains("ret i8 poison"), "{out}");
 }
+
+#[test]
+fn scalable_shuffle_mask() {
+    // the mask of a shufflevector of scalable vectors is one too
+    let src = "define <vscale x 2 x float> @f(<vscale x 2 x float> %x) {\n  %a = shufflevector <vscale x 2 x float> %x, <vscale x 2 x float> poison, <vscale x 2 x i32> zeroinitializer\n  ret <vscale x 2 x float> %a\n}\n";
+    assert_eq!(roundtrip(src), src);
+}

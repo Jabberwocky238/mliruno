@@ -636,7 +636,9 @@ impl Writer<'_> {
                 self.typed(f, &a[0])?;
                 f.write_str(", ")?;
                 self.typed(f, &a[1])?;
-                write!(f, ", <{} x i32> ", mask.len())?;
+                // the mask as long as the result, `vscale` the same
+                let scalable = matches!(inst.ty, Type::Vector { scalable: true, .. });
+                write!(f, ", <{}{} x i32> ", if scalable { "vscale x " } else { "" }, mask.len())?;
                 if mask.iter().all(|&m| m == 0) {
                     f.write_str("zeroinitializer")?;
                 } else if mask.iter().all(|&m| m < 0) {
