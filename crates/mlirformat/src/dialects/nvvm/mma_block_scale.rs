@@ -32,6 +32,7 @@ use super::*;
 /// Generic form only (custom C++ syntax).
 #[mlir::op(
     "nvvm.mma.block_scale",
+    custom,
     results(res),
     traits(AttrSizedOperandSegments),
     ods(
@@ -176,6 +177,64 @@ pub struct MmaBlockScaleOp<'a> {
     #[dtype(is = i16)]
     pub thread_id_b_ty: Type<'a>,
     pub res: Type<'a>,
+}
+
+/// `nvvm.mma.block_scale A[..] B[..] C[..] scaleA[%d, %b, %t] scaleB[..] {attrs} : (ta, tb, tc) -> r`:
+/// the multiplicands' PTX types left out where their operand types tell them
+impl<'a> crate::Parse<'a> for MmaBlockScaleOp<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        let (operand_a, operand_b, operand_c) = (fragment(p, "A")?, fragment(p, "B")?, fragment(p, "C")?);
+        let (i32_ty, i16_ty) = (crate::Type::int(32), crate::Type::int(16));
+        let mut scales = alloc::vec::Vec::new();
+        for n in ["scaleA", "scaleB"] {
+            let f = fragment(p, n)?;
+            let [d, b, t] = f[..] else { return p.err(alloc::format!("{} operands present, but expected 3", f.len())) };
+            scales.push((d, b, t));
+        }
+        let [(scale_a_data, byte_id_a, thread_id_a), (scale_b_data, byte_id_b, thread_id_b)] = scales[..] else { return p.err("two scales") };
+        let (mut dict, types, res) = tail(p)?;
+        for (i, name) in PTX_TYPES.iter().enumerate() {
+            if !dict.iter().any(|a| a.name == *name)
+                && let Some(t) = types.get(i).and_then(|t| infer(t, false))
+            {
+                dict.push(crate::op::named(name, mma_type(t)));
+            }
+        }
+        let ty = |i: usize| types.get(i).cloned().unwrap_or_else(|| crate::Type::int(32));
+        let (operand_a_ty, operand_b_ty, operand_c_ty) = (alloc::vec![ty(0); operand_a.len()], alloc::vec![ty(1); operand_b.len()], alloc::vec![ty(2); operand_c.len()]);
+        let mut op = MmaBlockScaleOp::default();
+        let attrs = op.take_inherent(dict);
+        let loc = p.opt_loc()?;
+        let parts = MmaBlockScaleOpParts { operand_a, operand_b, operand_c, scale_a_data, byte_id_a, thread_id_a, scale_b_data, byte_id_b, thread_id_b, operand_a_ty, operand_b_ty, operand_c_ty, scale_a_data_ty: i32_ty.clone(), byte_id_a_ty: i16_ty.clone(), thread_id_a_ty: i16_ty.clone(), scale_b_data_ty: i32_ty, byte_id_b_ty: i16_ty.clone(), thread_id_b_ty: i16_ty, res };
+        Ok((op, MmaBlockScaleOp::state(parts.typed(p), attrs, loc)))
+    }
+}
+
+impl<'a> crate::Print<'a> for MmaBlockScaleOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = MmaBlockScaleOp::parts(p.ssa(), op);
+        let (Some(ta), Some(tb), Some(tc)) = (parts.operand_a_ty.first(), parts.operand_b_ty.first(), parts.operand_c_ty.first()) else { return p.generic(op) };
+        let mut elide = alloc::vec!["operandSegmentSizes"];
+        for (t, name) in [ta, tb].into_iter().zip(PTX_TYPES) {
+            if infer(t, false).is_some() {
+                elide.push(name);
+            }
+        }
+        let attrs = crate::op::visible(p, op, &elide);
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
+        for (name, regs) in ["A", "B", "C"].iter().zip([&parts.operand_a[..], &parts.operand_b[..], &parts.operand_c[..]]) {
+            write!(p, " {name}[")?;
+            p.values(regs, ", ")?;
+            p.write_char(']')?;
+        }
+        p.write_str(" scaleA[")?;
+        p.values(&[parts.scale_a_data, parts.byte_id_a, parts.thread_id_a], ", ")?;
+        p.write_str("] scaleB[")?;
+        p.values(&[parts.scale_b_data, parts.byte_id_b, parts.thread_id_b], ", ")?;
+        p.write_char(']')?;
+        p.attr_dict("", &attrs, &[])?;
+        write!(p, " : ({ta}, {tb}, {tc}) -> {}", parts.res)
+    }
 }
 
 #[cfg(test)]
