@@ -1,5 +1,8 @@
+// UNSUPPORTED: mlir-opt reads it with its test dialect only
 // -----
+// UNSUPPORTED: mlir-opt reads it with its test dialect only
 // -----
+// UNSUPPORTED: mlir-opt reads it with its test dialect only
 // -----
 module {
   func.func private @f(memref<f32>) -> memref<f32>

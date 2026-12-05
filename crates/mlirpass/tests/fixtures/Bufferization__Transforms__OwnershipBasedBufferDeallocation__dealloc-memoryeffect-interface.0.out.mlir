@@ -1,5 +1,8 @@
+// UNSUPPORTED: mlir-opt reads it with its test dialect only
 // -----
+// UNSUPPORTED: mlir-opt reads it with its test dialect only
 // -----
+// UNSUPPORTED: mlir-opt reads it with its test dialect only
 // -----
 module {
   func.func @alloca_ownership_indicator_is_false() {
@@ -58,3 +61,4 @@ module {
 }
 
 // -----
+// UNSUPPORTED: mlir-opt reads it with its test dialect only

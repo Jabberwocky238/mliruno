@@ -1,5 +1,8 @@
+// UNSUPPORTED: mlir-opt reads it with its test dialect only
 // -----
+// UNSUPPORTED: mlir-opt reads it with its test dialect only
 // -----
+// UNSUPPORTED: mlir-opt reads it with its test dialect only
 // -----
 "builtin.module"() ({
   "func.func"() <{function_type = () -> (), sym_name = "alloca_ownership_indicator_is_false"}> ({
@@ -66,3 +69,4 @@
 }) : () -> ()
 
 // -----
+// UNSUPPORTED: mlir-opt reads it with its test dialect only

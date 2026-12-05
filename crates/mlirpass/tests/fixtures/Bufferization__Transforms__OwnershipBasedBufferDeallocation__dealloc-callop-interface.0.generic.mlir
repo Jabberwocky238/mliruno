@@ -1,5 +1,8 @@
+// UNSUPPORTED: mlir-opt reads it with its test dialect only
 // -----
+// UNSUPPORTED: mlir-opt reads it with its test dialect only
 // -----
+// UNSUPPORTED: mlir-opt reads it with its test dialect only
 // -----
 "builtin.module"() ({
   "func.func"() <{function_type = (memref<f32>) -> memref<f32>, sym_name = "f", sym_visibility = "private"}> ({

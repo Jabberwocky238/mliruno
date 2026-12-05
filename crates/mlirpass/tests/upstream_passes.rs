@@ -202,6 +202,11 @@ fn upstream_passes() {
                 continue;
             }
             let want = outs.get(i).copied().unwrap_or("");
+            // a chunk only mlir-opt's test build reads (pass_fixtures.py): no reference
+            if let Some(reason) = want.trim_start().strip_prefix("// UNSUPPORTED: ") {
+                unsupported(t, &mut why, 1, reason.trim().to_string());
+                continue;
+            }
             let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_chunk(&pm, src)));
             match ran {
                 Err(_) => {

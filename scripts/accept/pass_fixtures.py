@@ -7,7 +7,8 @@ named on the command line: mlirpass's upstream pass tests (`tests/upstream_passe
 For each `// RUN: mlir-opt %s <args> | FileCheck ..` line `k` of the file (lines continued by `\\`
 joined; a RUN of `not mlir-opt` or without FileCheck is left out): `<args>` one a line, and what
 mlir-opt 23.1.5 writes for the corpus's generic form of the file (`tests/corpus/generic/`, the
-input the test reads) with those arguments, generic (`--mlir-print-op-generic`) and custom.
+input the test reads) with those arguments, generic (`--mlir-print-op-generic`) and custom, chunk by
+chunk; a chunk only mlir-opt's test build reads (its test dialect) is `// UNSUPPORTED: ..`.
 `-verify-diagnostics` is dropped: split into chunks, a chunk mlir-opt refuses prints nothing (what
 the test expects of it then). A run mlir-opt fails whole is listed in `SKIPPED` instead.
 """
@@ -58,22 +59,39 @@ def main() -> None:
         generic = CORPUS / "generic" / name
         for k, args in enumerate(runs(source)):
             run = f"{stem}.{k}"
-            results = []
-            for extra in (["--mlir-print-op-generic"], []):
-                r = subprocess.run([str(MLIR_OPT), str(generic), *args, *extra], capture_output=True, text=True)
-                results.append(r)
-            # split into chunks, mlir-opt prints those it handles and fails the rest: kept
             split = any(a.lstrip("-") == "split-input-file" for a in args)
-            if any(r.returncode != 0 and not (split and r.stdout.strip()) for r in results):
-                why = (results[0].stderr or results[1].stderr).strip().splitlines()[-1:] or ["failed"]
-                line = f"{run}\tmlir-opt failed: {why[0][:120]}"
+            chunk_args = [a for a in args if a.lstrip("-") != "split-input-file"]
+            text = generic.read_text()
+            chunks = text.split("// -----") if split else [text]
+            outs: list[list[str]] = [[], []]
+            whole_fail = None
+            for chunk in chunks:
+                tmp = OUT / f".{run}.chunk.mlir"
+                tmp.write_text(chunk)
+                for j, extra in enumerate((["--mlir-print-op-generic"], [])):
+                    r = subprocess.run([str(MLIR_OPT), str(tmp), *chunk_args, *extra], capture_output=True, text=True)
+                    if r.returncode == 0:
+                        outs[j].append(r.stdout)
+                    elif "unregistered dialect" in r.stderr or "not found for custom op" in r.stderr:
+                        # read with mlir-opt's test dialect upstream, which this mlir-opt lacks: no
+                        # reference for it
+                        outs[j].append("// UNSUPPORTED: mlir-opt reads it with its test dialect only\n")
+                    else:
+                        # mlir-opt refuses it (what the test's expected diagnostics are about): no output
+                        outs[j].append("")
+                        if not split:
+                            whole_fail = r.stderr.strip().splitlines()[-1:] or ["failed"]
+                tmp.unlink()
+            if whole_fail:
+                line = f"{run}\tmlir-opt failed: {whole_fail[0][:120]}"
                 if not any(s.startswith(run + "\t") for s in skipped):
                     skipped.append(line)
-                print(f"{run}: skipped ({why[0][:80]})")
+                print(f"{run}: skipped ({whole_fail[0][:80]})")
                 continue
+            sep = "// -----\n"
             (OUT / f"{run}.args").write_text("".join(a + "\n" for a in args))
-            (OUT / f"{run}.generic.mlir").write_text(results[0].stdout)
-            (OUT / f"{run}.out.mlir").write_text(results[1].stdout)
+            (OUT / f"{run}.generic.mlir").write_text(sep.join(outs[0]))
+            (OUT / f"{run}.out.mlir").write_text(sep.join(outs[1]))
             print(f"{run}: {' '.join(args)}")
     (OUT / "SKIPPED").write_text("".join(s + "\n" for s in sorted(set(skipped))))
 

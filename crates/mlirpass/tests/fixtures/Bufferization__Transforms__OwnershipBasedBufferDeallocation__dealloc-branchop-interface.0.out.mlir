@@ -1,16 +1,30 @@
+// UNSUPPORTED: mlir-opt reads it with its test dialect only
 // -----
+// UNSUPPORTED: mlir-opt reads it with its test dialect only
 // -----
+// UNSUPPORTED: mlir-opt reads it with its test dialect only
 // -----
+// UNSUPPORTED: mlir-opt reads it with its test dialect only
 // -----
+// UNSUPPORTED: mlir-opt reads it with its test dialect only
 // -----
+// UNSUPPORTED: mlir-opt reads it with its test dialect only
 // -----
+// UNSUPPORTED: mlir-opt reads it with its test dialect only
 // -----
+// UNSUPPORTED: mlir-opt reads it with its test dialect only
 // -----
+// UNSUPPORTED: mlir-opt reads it with its test dialect only
 // -----
+// UNSUPPORTED: mlir-opt reads it with its test dialect only
 // -----
+// UNSUPPORTED: mlir-opt reads it with its test dialect only
 // -----
+// UNSUPPORTED: mlir-opt reads it with its test dialect only
 // -----
+// UNSUPPORTED: mlir-opt reads it with its test dialect only
 // -----
+// UNSUPPORTED: mlir-opt reads it with its test dialect only
 // -----
 module {
   func.func @region_branch_op_followed_by_cf_br(%arg0: f32) -> f32 {
