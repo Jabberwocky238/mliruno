@@ -85,9 +85,9 @@ pub use memref_to_spirv::ConvertMemrefToSpirv;
 mod arith_to_spirv;
 #[cfg(all(feature = "dialect.arith", feature = "dialect.spirv"))]
 pub use arith_to_spirv::ConvertArithToSpirv;
-#[cfg(all(feature = "dialect.scf", feature = "dialect.arith", feature = "dialect.index", feature = "dialect.func", feature = "dialect.spirv"))]
+#[cfg(all(feature = "dialect.scf", feature = "dialect.arith", feature = "dialect.index", feature = "dialect.func", feature = "dialect.memref", feature = "dialect.spirv"))]
 mod scf_to_spirv;
-#[cfg(all(feature = "dialect.scf", feature = "dialect.arith", feature = "dialect.index", feature = "dialect.func", feature = "dialect.spirv"))]
+#[cfg(all(feature = "dialect.scf", feature = "dialect.arith", feature = "dialect.index", feature = "dialect.func", feature = "dialect.memref", feature = "dialect.spirv"))]
 pub use scf_to_spirv::ConvertScfToSpirv;
 #[cfg(all(feature = "dialect.func", feature = "dialect.spirv"))]
 mod func_to_spirv;
