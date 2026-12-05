@@ -7,8 +7,11 @@
 //! The ops with regions of the RegionBranchOpInterface (scf.if / for / while / execute_region /
 //! index_switch) get an i1 operand per memref they forward in and an i1 result per memref result
 //! (the op remade with its parts), their region entry blocks an i1 argument per memref argument,
-//! their terminators a dealloc and an i1 operand per memref they yield. Regions of several blocks
-//! (branches) and the dialects' BufferDeallocationOpInterface implementations are refused for now
+//! their terminators a dealloc and an i1 operand per memref they yield. Branches (cf.br, a block's
+//! memref arguments given an i1 argument each) deallocate and retain what the successor keeps;
+//! back edges are refused. The dialects' BufferDeallocationOpInterface implementations (cf.cond_br,
+//! arith.select, gpu.terminator, scf.forall.in_parallel, scf.reduce.return) are the ops' own cases
+//! here until the interface is dispatched
 
 use alloc::collections::BTreeMap;
 use alloc::format;
@@ -17,7 +20,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use mlircontext::{Attribute, BlockId, Contains, Def, EffectKind, EffectOn, Error, FunctionType, OpId, Shaped, ShapedKind, Type, ValueId, SSA};
 use mlirformat::Visibility;
-use mlirformat::{arith, bufferization, cf, func, memref, scf, Point};
+use mlirformat::{arith, bufferization, cf, func, gpu, memref, scf, Point};
 use moremath::Executor;
 
 use super::_liveness::{value_block, Liveness};
@@ -28,12 +31,12 @@ use crate::symbols::{find_symbol, is_symbol_table, visibility};
 
 /// The ops the pass looks at or makes
 pub(crate) trait OwnershipRegistry<'a>:
-    mlirformat::Registry<'a> + mlirformat::RegionBranchOpInterfaceOps<'a> + mlirformat::RegionBranchTerminatorOpInterfaceOps<'a> + Contains<scf::For<'a>> + Contains<scf::While<'a>> + Contains<scf::ExecuteRegion<'a>> + Contains<scf::IndexSwitch<'a>> + Contains<scf::ConditionOp<'a>> + Contains<func::FuncOp<'a>> + Contains<func::Return<'a>> + Contains<func::Call<'a>> + Contains<arith::Constant<'a>> + Contains<arith::XOrI<'a>> + Contains<bufferization::DeallocOp<'a>> + Contains<bufferization::CloneOp<'a>> + Contains<memref::ExtractStridedMetadataOp<'a>> + Contains<cf::Assert<'a>> + Contains<scf::If<'a>> + Contains<scf::YieldOp<'a>>
+    mlirformat::Registry<'a> + mlirformat::RegionBranchOpInterfaceOps<'a> + mlirformat::BranchOpInterfaceOps<'a> + mlirformat::RegionBranchTerminatorOpInterfaceOps<'a> + Contains<scf::For<'a>> + Contains<scf::While<'a>> + Contains<scf::ExecuteRegion<'a>> + Contains<scf::IndexSwitch<'a>> + Contains<scf::ConditionOp<'a>> + Contains<cf::Br<'a>> + Contains<cf::CondBr<'a>> + Contains<arith::AndI<'a>> + Contains<arith::Select<'a>> + Contains<gpu::TerminatorOp<'a>> + Contains<scf::InParallelOp<'a>> + Contains<scf::ReduceReturnOp<'a>> + Contains<func::FuncOp<'a>> + Contains<func::Return<'a>> + Contains<func::Call<'a>> + Contains<arith::Constant<'a>> + Contains<arith::XOrI<'a>> + Contains<bufferization::DeallocOp<'a>> + Contains<bufferization::CloneOp<'a>> + Contains<memref::ExtractStridedMetadataOp<'a>> + Contains<cf::Assert<'a>> + Contains<scf::If<'a>> + Contains<scf::YieldOp<'a>>
 {
 }
 
 impl<'a, O> OwnershipRegistry<'a> for O where
-    O: mlirformat::Registry<'a> + mlirformat::RegionBranchOpInterfaceOps<'a> + mlirformat::RegionBranchTerminatorOpInterfaceOps<'a> + Contains<scf::For<'a>> + Contains<scf::While<'a>> + Contains<scf::ExecuteRegion<'a>> + Contains<scf::IndexSwitch<'a>> + Contains<scf::ConditionOp<'a>> + Contains<func::FuncOp<'a>> + Contains<func::Return<'a>> + Contains<func::Call<'a>> + Contains<arith::Constant<'a>> + Contains<arith::XOrI<'a>> + Contains<bufferization::DeallocOp<'a>> + Contains<bufferization::CloneOp<'a>> + Contains<memref::ExtractStridedMetadataOp<'a>> + Contains<cf::Assert<'a>> + Contains<scf::If<'a>> + Contains<scf::YieldOp<'a>>
+    O: mlirformat::Registry<'a> + mlirformat::RegionBranchOpInterfaceOps<'a> + mlirformat::BranchOpInterfaceOps<'a> + mlirformat::RegionBranchTerminatorOpInterfaceOps<'a> + Contains<scf::For<'a>> + Contains<scf::While<'a>> + Contains<scf::ExecuteRegion<'a>> + Contains<scf::IndexSwitch<'a>> + Contains<scf::ConditionOp<'a>> + Contains<cf::Br<'a>> + Contains<cf::CondBr<'a>> + Contains<arith::AndI<'a>> + Contains<arith::Select<'a>> + Contains<gpu::TerminatorOp<'a>> + Contains<scf::InParallelOp<'a>> + Contains<scf::ReduceReturnOp<'a>> + Contains<func::FuncOp<'a>> + Contains<func::Return<'a>> + Contains<func::Call<'a>> + Contains<arith::Constant<'a>> + Contains<arith::XOrI<'a>> + Contains<bufferization::DeallocOp<'a>> + Contains<bufferization::CloneOp<'a>> + Contains<memref::ExtractStridedMetadataOp<'a>> + Contains<cf::Assert<'a>> + Contains<scf::If<'a>> + Contains<scf::YieldOp<'a>>
 {
 }
 
@@ -175,6 +178,18 @@ impl Dealloc<'_> {
 
     /// upstream's `materializeUniqueOwnership` (no op of a BufferDeallocationOpInterface yet)
     fn materialize_unique<'a, O: OwnershipRegistry<'a>>(&mut self, rw: &mut Rewriter<'_, 'a, O>, memref: ValueId, block: BlockId) -> Result<(ValueId, ValueId), Error> {
+        // arith.select's materializeUniqueOwnershipForMemref: a select of its operands' indicators
+        let ssa = rw.ssa();
+        if value_block(ssa, memref) == Some(block)
+            && let Some(d) = ssa.defining_op(memref)
+            && ssa.is::<arith::Select<'a>>(d)
+        {
+            let (c, t, f) = (ssa.operand(d, 0), ssa.operand(d, 1), ssa.operand(d, 2));
+            if let (Ownership::Unique(ti), Ownership::Unique(fi)) = (self.state.get(t, Some(block)), self.state.get(f, Some(block))) {
+                let ind = rw.put(arith::Select::default(), arith::Select::state(arith::SelectParts { condition: c, true_value: ti, false_value: fi, condition_ty: Type::I1, result: Type::I1 }, Vec::new(), None));
+                return Ok((memref, ind));
+            }
+        }
         self.unique_ownership(rw, memref, block)
     }
 
@@ -300,6 +315,10 @@ impl Dealloc<'_> {
 
     /// upstream's `verifyOperationPreconditions` and `handleAllInterfaces` (part 1's ops)
     fn op<'a, O: OwnershipRegistry<'a>>(&mut self, rw: &mut Rewriter<'_, 'a, O>, func_op: OpId, block: BlockId, op: OpId) -> Result<OpId, Error> {
+        // the dialects' BufferDeallocationOpInterface (process)
+        if let Some(done) = self.interface_op(rw, op)? {
+            return Ok(done);
+        }
         let ssa = rw.ssa();
         let name = ssa.name(op);
         let memref_operands: Vec<ValueId> = ssa.operands(op).iter().copied().filter(|v| is_memref(ssa.value_type(*v))).collect();
@@ -327,8 +346,9 @@ impl Dealloc<'_> {
         }
         let ret = ssa.is::<func::Return<'a>>(op);
         let region_terminator = !ret && mlirformat::is_region_branch_terminator(ssa, op);
-        if ssa.spec(op).traits.set.is_terminator && !ret && !region_terminator {
-            return Err(Error(format!("ownership-based-buffer-deallocation: terminator '{name}' is not supported yet")));
+        let br = ssa.is::<cf::Br<'a>>(op);
+        if ssa.spec(op).traits.set.is_terminator && !ret && !region_terminator && !br {
+            return Err(Error(format!("'{name}' op: Terminators must implement either BranchOpInterface or RegionBranchTerminatorOpInterface (but not both)!")));
         }
         // MemoryEffectOpInterface: frees of memrefs (manual deallocation alone), allocations
         let manual = ssa.attrs(op).iter().any(|a| &*a.name == MANUAL_DEALLOCATION);
@@ -441,6 +461,17 @@ impl Dealloc<'_> {
                 rw.modify(op, |s| s.set_operand_group(op, 0, &all));
             }
         }
+        // BranchOpInterface: cf.br
+        if br {
+            let ssa = rw.ssa();
+            let succ = ssa.successors(op)[0];
+            let forwarded: Vec<ValueId> = ssa.operands(op).to_vec();
+            let updated = self.dealloc_for_branch(rw, op, block, Some(succ), &forwarded, None)?.1;
+            let mut all = forwarded.clone();
+            let k = forwarded.iter().filter(|v| is_memref(rw.ssa().value_type(**v))).count();
+            all.extend(updated[..k].iter().copied());
+            rw.modify(op, |s| s.set_operand_group(op, 0, &all));
+        }
         // RegionBranchTerminatorOpInterface in a region op: the operands it gives its parent
         // retained, their ownerships appended
         if region_terminator {
@@ -453,6 +484,94 @@ impl Dealloc<'_> {
             }
         }
         Ok(op)
+    }
+
+    /// A dealloc before branch `op` toward `to` of the owned buffers (their conditions made by
+    /// `modify` where given), retaining `operands` and what `to` keeps live; the retained values
+    /// and their updated conditions
+    fn dealloc_for_branch<'a, O: OwnershipRegistry<'a>>(&mut self, rw: &mut Rewriter<'_, 'a, O>, op: OpId, block: BlockId, to: Option<BlockId>, operands: &[ValueId], modify: Option<(ValueId, bool)>) -> Result<(Vec<ValueId>, Vec<ValueId>), Error> {
+        rw.set_before(op);
+        let (memrefs, conditions) = self.to_deallocate(rw, block)?;
+        let conditions: Vec<ValueId> = match modify {
+            None => conditions,
+            Some((c, taken)) => conditions
+                .into_iter()
+                .map(|x| {
+                    let cond = if taken {
+                        c
+                    } else {
+                        let t = bool_value(rw, true);
+                        rw.put(arith::XOrI::default(), arith::XOrI::state(arith::XOrIParts { lhs: t, rhs: c, result: Type::I1 }, Vec::new(), None))
+                    };
+                    rw.put(arith::AndI::default(), arith::AndI::state(arith::AndIParts { lhs: x, rhs: cond, result: Type::I1 }, Vec::new(), None))
+                })
+                .collect(),
+        };
+        let retained = self.state.to_retain(rw.ssa(), block, to, operands);
+        let memrefs_ty = memrefs.iter().map(|v| rw.ssa().value_type(*v).clone()).collect();
+        let retained_ty = retained.iter().map(|v| rw.ssa().value_type(*v).clone()).collect();
+        let n = retained.len();
+        let parts = bufferization::DeallocOpParts { memrefs, conditions, retained: retained.clone(), memrefs_ty, conditions_ty: Type::I1, retained_ty, updated_conditions: vec![Type::I1; n] };
+        let d = rw.create(bufferization::DeallocOp::default(), bufferization::DeallocOp::state(parts, Vec::new(), None));
+        let updated: Vec<ValueId> = rw.ssa().results(d).to_vec();
+        self.state.reset(&retained, block);
+        for (r, u) in retained.iter().zip(&updated) {
+            self.state.update(rw.ssa(), *r, Ownership::Unique(*u), Some(block));
+        }
+        // the updated condition of each operand, in operand order
+        let mut by_operand = Vec::new();
+        for v in operands.iter().filter(|v| is_memref(rw.ssa().value_type(**v))) {
+            let i = retained.iter().position(|r| r == v).unwrap_or(0);
+            by_operand.push(updated[i]);
+        }
+        by_operand.extend(updated[by_operand.len().min(updated.len())..].iter().copied());
+        Ok((retained, by_operand))
+    }
+
+    /// The dialects' BufferDeallocationOpInterface `process` (cf.cond_br; gpu.terminator,
+    /// scf.forall.in_parallel, scf.reduce.return as return-likes of no operands): the op where it
+    /// is one of them
+    fn interface_op<'a, O: OwnershipRegistry<'a>>(&mut self, rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> Result<Option<OpId>, Error> {
+        let ssa = rw.ssa();
+        let Some(block) = ssa.parent_block(op) else { return Ok(None) };
+        if ssa.is::<gpu::TerminatorOp<'a>>(op) || ssa.is::<scf::InParallelOp<'a>>(op) || ssa.is::<scf::ReduceReturnOp<'a>>(op) {
+            if ssa.is::<scf::ReduceReturnOp<'a>>(op) && ssa.operands(op).iter().any(|v| is_memref(ssa.value_type(*v))) {
+                return Err(Error(String::from("'scf.reduce.return' op only supported when operand is not a MemRef")));
+            }
+            self.dealloc_for_return(rw, op, &[])?;
+            return Ok(Some(op));
+        }
+        if ssa.is::<cf::CondBr<'a>>(op) {
+            let cond = ssa.operand(op, 0);
+            let (t_dest, f_dest) = (ssa.successors(op)[0], ssa.successors(op)[1]);
+            let t_ops: Vec<ValueId> = ssa.operand_group(op, 1).to_vec();
+            let f_ops: Vec<ValueId> = ssa.operand_group(op, 2).to_vec();
+            let (t_ret, t_upd) = self.dealloc_for_branch(rw, op, block, Some(t_dest), &t_ops, Some((cond, true)))?;
+            let t_map: Vec<(ValueId, ValueId)> = t_ret.iter().copied().zip(t_upd.iter().copied()).collect();
+            let k = t_ops.iter().filter(|v| is_memref(rw.ssa().value_type(**v))).count();
+            let mut nt = t_ops.clone();
+            nt.extend(t_upd[..k].iter().copied());
+            // the false branch sees the conditions before the true one's dealloc
+            let (f_ret, f_upd) = self.dealloc_for_branch(rw, op, block, Some(f_dest), &f_ops, Some((cond, false)))?;
+            let k = f_ops.iter().filter(|v| is_memref(rw.ssa().value_type(**v))).count();
+            let mut nf = f_ops.clone();
+            nf.extend(f_upd[..k].iter().copied());
+            rw.modify(op, |s| {
+                s.set_operand_group(op, 1, &nt);
+                s.set_operand_group(op, 2, &nf);
+            });
+            // what both retain: the ownership of the branch taken
+            for (r, fu) in f_ret.iter().zip(&f_upd) {
+                if let Some((_, tu)) = t_map.iter().find(|(tr, _)| tr == r) {
+                    self.state.reset(&[*r], block);
+                    rw.set_before(op);
+                    let sel = rw.put(arith::Select::default(), arith::Select::state(arith::SelectParts { condition: cond, true_value: *tu, false_value: *fu, condition_ty: Type::I1, result: Type::I1 }, Vec::new(), None));
+                    self.state.update(rw.ssa(), *r, Ownership::Unique(sel), Some(block));
+                }
+            }
+            return Ok(Some(op));
+        }
+        Ok(None)
     }
 
     /// upstream's `appendOpResults`: region op `op` remade with `n` more i1 results (its parts, its
@@ -549,15 +668,44 @@ fn m_owner<'a, O: OwnershipRegistry<'a>>(ssa: &SSA<'a, O>, v: ValueId) -> OpId {
     }
 }
 
+/// upstream's `Backedges`: whether a walk of the blocks from `op` (branches' successors, regions'
+/// entries) comes back to a block on its path
+fn has_back_edge<'a, O: OwnershipRegistry<'a>>(ssa: &SSA<'a, O>, op: OpId) -> bool {
+    fn ops<'a, O: OwnershipRegistry<'a>>(ssa: &SSA<'a, O>, op: OpId, path: &mut Vec<BlockId>) -> bool {
+        if mlirformat::is_branch_op(ssa, op) {
+            for s in ssa.successors(op).to_vec() {
+                if block(ssa, s, path) {
+                    return true;
+                }
+            }
+        }
+        for r in ssa.regions(op) {
+            if let Some(&e) = ssa.blocks(*r).first()
+                && block(ssa, e, path)
+            {
+                return true;
+            }
+        }
+        false
+    }
+    fn block<'a, O: OwnershipRegistry<'a>>(ssa: &SSA<'a, O>, b: BlockId, path: &mut Vec<BlockId>) -> bool {
+        if path.contains(&b) {
+            return true;
+        }
+        path.push(b);
+        let found = ssa.block_ops(b).collect::<Vec<_>>().into_iter().any(|o| ops(ssa, o, path));
+        path.pop();
+        found
+    }
+    ops(ssa, op, &mut Vec::new())
+}
+
 /// upstream's `deallocateBuffersOwnershipBased` of one func.func
 fn deallocate<'a, O: OwnershipRegistry<'a>>(ssa: &mut SSA<'a, O>, func_op: OpId, private_dynamic: bool) -> Result<(), Error> {
     let region = ssa.regions(func_op)[0];
     // the blocks after the blocks nested in them (upstream's post-order walk)
     let mut blocks: Vec<BlockId> = Vec::new();
     fn post<'a, O: OwnershipRegistry<'a>>(ssa: &SSA<'a, O>, r: mlircontext::RegionId, out: &mut Vec<BlockId>) -> Result<(), Error> {
-        if ssa.blocks(r).len() > 1 {
-            return Err(Error(String::from("ownership-based-buffer-deallocation: regions of several blocks (branches) are not supported yet")));
-        }
         for b in ssa.blocks(r).to_vec() {
             for o in ssa.block_ops(b).collect::<Vec<_>>() {
                 for nr in ssa.regions(o).to_vec() {
@@ -569,6 +717,9 @@ fn deallocate<'a, O: OwnershipRegistry<'a>>(ssa: &mut SSA<'a, O>, func_op: OpId,
         Ok(())
     }
     post(ssa, region, &mut blocks)?;
+    if has_back_edge(ssa, func_op) {
+        return Err(Error(String::from("Only structured control-flow loops are supported.")));
+    }
     let position = ssa.preorder(func_op).enumerate().map(|(i, o)| (o, i)).collect();
     let mut state = State { liveness: Liveness::new(ssa, func_op), ownership: BTreeMap::new(), to_dealloc: BTreeMap::new(), mapping: BTreeMap::new(), position, private_dynamic };
     let mut rw = Rewriter::new(ssa);
