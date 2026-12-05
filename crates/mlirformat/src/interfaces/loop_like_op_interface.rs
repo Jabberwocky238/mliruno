@@ -54,17 +54,6 @@ pub trait LoopLikeOpInterface<'a>: Op<'a> {
     ///
     fn get_loop_regions<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Vec<RegionId>;
 
-    /// Moves the given loop-invariant operation out of the loop.
-    ///
-    /// mlirformat: an associated function on the mutable SSA (it changes the IR); upstream's
-    /// default, `op_` moved right before the loop
-    fn move_out_of_loop<O: crate::Registry<'a>>(ssa: &mut SSA<'a, O>, op: OpId, op_: OpId)
-    where
-        Self: Sized,
-    {
-        ssa.move_op(op_, mlircontext::At::Before(op));
-    }
-
     /// Return all induction variables, if they exist. If the op has no notion of
     /// induction variable, then return std::nullopt. If it does have
     /// a notion but an instance doesn't have induction variables, then
@@ -163,45 +152,6 @@ pub trait LoopLikeOpInterface<'a>: Op<'a> {
         // upstream's default: integers and index
         let _ = (ssa, op);
         matches!(type_, Type::Index) || type_.int_width().is_some()
-    }
-
-    /// Update the loop lower bounds. Returns failure if the loop doesn't
-    /// support updating bounds or if the number of bounds doesn't match.
-    ///
-    /// mlirformat: an associated function on the mutable SSA (it changes the IR); upstream's
-    /// default, not supported
-    fn set_loop_lower_bounds<O: crate::Registry<'a>>(ssa: &mut SSA<'a, O>, op: OpId, bounds: &[Ofr]) -> Result<(), Error>
-    where
-        Self: Sized,
-    {
-        let _ = bounds;
-        Err(Error(alloc::format!("'{}' op does not support `set_loop_lower_bounds`", ssa.name(op))))
-    }
-
-    /// Update the loop upper bounds. Returns failure if the loop doesn't
-    /// support updating bounds or if the number of bounds doesn't match.
-    ///
-    /// mlirformat: an associated function on the mutable SSA (it changes the IR); upstream's
-    /// default, not supported
-    fn set_loop_upper_bounds<O: crate::Registry<'a>>(ssa: &mut SSA<'a, O>, op: OpId, bounds: &[Ofr]) -> Result<(), Error>
-    where
-        Self: Sized,
-    {
-        let _ = bounds;
-        Err(Error(alloc::format!("'{}' op does not support `set_loop_upper_bounds`", ssa.name(op))))
-    }
-
-    /// Update the loop steps. Returns failure if the loop doesn't support
-    /// updating steps or if the number of steps doesn't match.
-    ///
-    /// mlirformat: an associated function on the mutable SSA (it changes the IR); upstream's
-    /// default, not supported
-    fn set_loop_steps<O: crate::Registry<'a>>(ssa: &mut SSA<'a, O>, op: OpId, steps: &[Ofr]) -> Result<(), Error>
-    where
-        Self: Sized,
-    {
-        let _ = steps;
-        Err(Error(alloc::format!("'{}' op does not support `set_loop_steps`", ssa.name(op))))
     }
 }
 
