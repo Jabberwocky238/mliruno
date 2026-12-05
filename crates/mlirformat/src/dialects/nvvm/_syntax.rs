@@ -3,16 +3,6 @@ use super::*;
 
 // ---- from nvvm_ops.rs ----
 
-#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-pub fn templates() -> Vec<Template> {
-    vec![
-        by_hand(nvvm::MmaOp::template(), parse_mma, print_mma),
-        by_hand(nvvm::MmaSpOp::template(), parse_mma_sp, print_mma_sp),
-        by_hand(nvvm::MmaBlockScaleOp::template(), parse_block_scale, print_block_scale),
-        by_hand(nvvm::MmaSpBlockScaleOp::template(), parse_sp_block_scale, print_sp_block_scale),
-    ]
-}
-
 /// The multiplicands' PTX type attributes
 pub(super) const PTX_TYPES: [&str; 2] = ["multiplicandAPtxType", "multiplicandBPtxType"];
 
@@ -114,31 +104,6 @@ pub(super) fn print_mma<'a, O: crate::Registry<'a>>(op: &Operation<'_>, p: &mut 
     })())
 }
 
-#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-/// `nvvm.mma.sp.sync A[..] B[..] C[..] sparseMetadata[%m] selector[%s] {attrs} : (ta, tb, tc) -> r`
-pub(super) fn print_mma_sp<'a, O: crate::Registry<'a>>(op: &Operation<'_>, p: &mut Printer<'_, '_, 'a, O>) -> Option<fmt::Result> {
-    let frags = fragments(op, 5)?;
-    let [result] = op.ty.results.as_slice() else { return None };
-    let firsts = first_types(op, &frags[..3])?;
-    let mut elide = vec!["operandSegmentSizes"];
-    for (i, name) in PTX_TYPES.iter().enumerate() {
-        if infer(firsts[i], false).is_some() {
-            elide.push(name);
-        }
-    }
-    let attrs = visible(op, &elide);
-    let ids = p.ids();
-    Some((|| {
-        p.op_name(&op.name)?;
-        for (name, regs) in ["A", "B", "C", "sparseMetadata", "selector"].iter().zip(&frags) {
-            write!(p, " {name}[{}]", ids.vs(regs, ", "))?;
-        }
-        p.attr_dict("", &attrs, &[])?;
-        write!(p, " : ({}, {}, {}) -> {result}", firsts[0], firsts[1], firsts[2])?;
-        p.loc(&op.loc)
-    })())
-}
-
 /// `name[%a, %b]`, the brackets optional
 pub(super) fn fragment<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>, name: &str) -> R<Vec<ValueId>> {
     p.expect_lit(name)?;
@@ -187,25 +152,6 @@ pub(super) fn finish<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>, name
 }
 
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-pub(super) fn parse_mma<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<Operation<'a>> {
-    let frags = vec![fragment(p, "A")?, fragment(p, "B")?, fragment(p, "C")?];
-    let (dict, types, result) = tail(p)?;
-    // (MLIR's parser infers the multiplicands' types as an accumulator's)
-    let inferred = [infer(&types[0], true), infer(&types[1], true)];
-    finish(p, "nvvm.mma.sync", frags, types, result, dict, inferred)
-}
-
-#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-pub(super) fn parse_mma_sp<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<Operation<'a>> {
-    let mut frags = vec![fragment(p, "A")?, fragment(p, "B")?, fragment(p, "C")?];
-    frags.push(fragment(p, "sparseMetadata")?);
-    frags.push(fragment(p, "selector")?);
-    let (dict, types, result) = tail(p)?;
-    let inferred = [infer(&types[0], false), infer(&types[1], false)];
-    finish(p, "nvvm.mma.sp.sync", frags, types, result, dict, inferred)
-}
-
-#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 /// `nvvm.mma.block_scale A[..] B[..] C[..] scaleA[%d, %b, %t] scaleB[..] {attrs} : (ta, tb, tc) ->
 /// r`, `sparseMetadata[%m] selector[%s]` before the scales of `nvvm.mma.sp.block_scale`: the
 /// multiplicands' PTX types left out where their operand types tell them
@@ -238,70 +184,3 @@ pub(super) fn print_scaled<'a, O: crate::Registry<'a>>(op: &Operation<'_>, p: &m
     })())
 }
 
-#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-pub(super) fn print_block_scale<'a, O: crate::Registry<'a>>(op: &Operation<'_>, p: &mut Printer<'_, '_, 'a, O>) -> Option<fmt::Result> {
-    print_scaled(op, p, false)
-}
-
-#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-pub(super) fn print_sp_block_scale<'a, O: crate::Registry<'a>>(op: &Operation<'_>, p: &mut Printer<'_, '_, 'a, O>) -> Option<fmt::Result> {
-    print_scaled(op, p, true)
-}
-
-#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-pub(super) fn parse_scaled<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>, name: &'static str, sparse: bool) -> R<Operation<'a>> {
-    let mut frags = vec![fragment(p, "A")?, fragment(p, "B")?, fragment(p, "C")?];
-    let i32_ty = Type::int(32);
-    let i16_ty = Type::int(16);
-    let mut fixed: Vec<Type<'a>> = Vec::new();
-    let mut singles: Vec<ValueId> = Vec::new();
-    if sparse {
-        for (n, t) in [("sparseMetadata", &i32_ty), ("selector", &i32_ty)] {
-            let f = fragment(p, n)?;
-            let [v] = f[..] else { return p.err(format!("expected one operand in `{n}`")) };
-            singles.push(v);
-            fixed.push(t.clone());
-        }
-    }
-    for n in ["scaleA", "scaleB"] {
-        let f = fragment(p, n)?;
-        let [d, b, t] = f[..] else { return p.err(format!("{} operands present, but expected 3", f.len())) };
-        singles.extend([d, b, t]);
-        fixed.extend([i32_ty.clone(), i16_ty.clone(), i16_ty.clone()]);
-    }
-    let (dict, types, result) = tail(p)?;
-    let mut props = Vec::new();
-    for (i, name) in PTX_TYPES.iter().enumerate() {
-        if !dict.iter().any(|a| a.name == *name)
-            && let Some(t) = infer(&types[i], false)
-        {
-            props.push(named(name, mma_type(t)));
-        }
-    }
-    if sparse && !dict.iter().any(|a| a.name == "orderedMetadata") {
-        props.push(named("orderedMetadata", Attribute::Unit));
-    }
-    let mut sizes: Vec<i64> = frags.iter().map(|f| i64::try_from(f.len()).unwrap_or(0)).collect();
-    sizes.extend(singles.iter().map(|_| 1));
-    props.push(named("operandSegmentSizes", Attribute::dense_i32(&sizes)));
-    let (mut operands, mut inputs) = (Vec::new(), Vec::new());
-    for (i, f) in frags.drain(..).enumerate() {
-        inputs.extend(f.iter().map(|_| types[i].clone()));
-        operands.extend(f);
-    }
-    operands.extend(singles);
-    inputs.extend(fixed);
-    let (properties, attributes) = split(p, name, props, dict);
-    let loc = p.opt_loc()?;
-    Ok(Operation { name: name.into(), operands, properties, attributes, ty: FunctionType { inputs, results: vec![result] }, loc, ..Operation::default() })
-}
-
-#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-pub(super) fn parse_block_scale<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<Operation<'a>> {
-    parse_scaled(p, "nvvm.mma.block_scale", false)
-}
-
-#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-pub(super) fn parse_sp_block_scale<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<Operation<'a>> {
-    parse_scaled(p, "nvvm.mma.sp.block_scale", true)
-}

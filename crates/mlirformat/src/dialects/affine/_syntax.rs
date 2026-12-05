@@ -127,7 +127,6 @@ pub(super) fn indices_texts<'a, O: crate::Registry<'a>>(p: &Printer<'_, '_, 'a, 
     values.iter().map(|v| p.value_text(*v)).collect()
 }
 
-
 use alloc::format;
 use core::fmt::Write;
 
@@ -179,7 +178,6 @@ pub(super) fn bound_of_operand<'a>(named: &dyn Fn(&str) -> Option<String>) -> At
     let body = String::from("()[s0] -> (s0)");
     indices_attr(&body, named(&format!("affine_map<{body}>")))
 }
-
 
 pub(super) fn read_bound<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>, prefix: &str) -> R<(Attribute<'static>, Vec<ValueId>)> {
     let prefixed = p.eat_kw(prefix);
@@ -380,7 +378,6 @@ mod by_hand {
             by_hand(affine::AffineLinearizeIndexOp::template(), parse_linearize, print_linearize),
         ]
     }
-
 
     fn finish<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>, name: &'static str, operands: Vec<ValueId>, props: Vec<NamedAttr<'a>>, dict: Vec<NamedAttr<'a>>, ty: FunctionType<'a>) -> R<Operation<'a>> {
         let (properties, attributes) = split(p, name, props, dict);
@@ -686,8 +683,3 @@ mod by_hand {
     }
 }
 
-#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-/// The ops of the dialect read and written by hand
-pub(crate) fn hand_templates() -> alloc::vec::Vec<crate::Template> {
-    by_hand::templates()
-}

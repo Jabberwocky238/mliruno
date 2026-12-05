@@ -56,7 +56,6 @@ mod by_hand {
         ]
     }
 
-
     fn write_ivs<'a, O: crate::Registry<'a>>(p: &mut Printer<'_, '_, 'a, O>, args: &[crate::BlockArg<'_>]) -> fmt::Result {
         p.write_char('(')?;
         for (i, a) in args.iter().enumerate() {
@@ -185,8 +184,3 @@ mod by_hand {
     }
 }
 
-#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-/// The ops of the dialect read and written by hand
-pub(crate) fn hand_templates() -> alloc::vec::Vec<crate::Template> {
-    by_hand::templates()
-}

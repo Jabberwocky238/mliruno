@@ -5,19 +5,6 @@ use super::*;
 // ---- from transform_ops.rs ----
 
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-pub fn templates() -> Vec<Template> {
-    alloc::vec![
-        hand::func::<transform::NamedSequenceOp<'static>>(transform::NamedSequenceOp::template()),
-        hand::func::<r#async::FuncOp<'static>>(r#async::FuncOp::template()),
-        hand::func::<emitc::FuncOp<'static>>(emitc::FuncOp::template()),
-        hand::func::<ml_program::FuncOp<'static>>(ml_program::FuncOp::template()),
-        hand::func::<ml_program::SubgraphOp<'static>>(ml_program::SubgraphOp::template()),
-        hand::func::<pdl_interp::FuncOp<'static>>(pdl_interp::FuncOp::template()),
-        hand::by_hand(pdl_interp::ForEachOp::template(), parse_foreach, print_foreach),
-    ]
-}
-
-#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 /// `pdl_interp.foreach %x : T in %range { .. } {attrs} -> ^next`: the loop variable the entry
 /// block's argument, the range `!pdl.range<T>`
 pub(super) fn parse_foreach<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<Operation<'a>> {
@@ -46,26 +33,6 @@ pub(super) fn parse_foreach<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O
         loc,
         ..Operation::default()
     })
-}
-
-#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-pub(super) fn print_foreach<'a, O: crate::Registry<'a>>(op: &Operation<'_>, p: &mut Printer<'_, '_, 'a, O>) -> Option<fmt::Result> {
-    let ([range], [body], [next]) = (op.operands.as_slice(), op.regions.as_slice(), op.successors.as_slice()) else { return None };
-    let [arg] = p.entry_args(*body)?.try_into().ok()?;
-    let attrs = hand::visible(op, &[]);
-    Some((|| {
-        p.op_name(&op.name)?;
-        p.write_char(' ')?;
-        p.value(arg.value)?;
-        write!(p, " : {} in ", arg.ty)?;
-        p.value(*range)?;
-        p.write_char(' ')?;
-        p.region(*body, false)?;
-        p.attr_dict("", &attrs, &[])?;
-        p.write_str(" -> ")?;
-        p.successor(*next)?;
-        p.loc(&op.loc)
-    })())
 }
 
 pub(super) const YIELD_COUNT: &str = "expected terminator to have as many operands as the parent op has results";
