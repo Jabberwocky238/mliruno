@@ -21,3 +21,9 @@ pub use kernel_outlining::GpuKernelOutlining;
 mod attach_target;
 
 pub use attach_target::{NvvmAttachTarget, XevmAttachTarget};
+
+#[cfg(all(feature = "dialect.memref", feature = "dialect.scf", feature = "dialect.vector"))]
+mod eliminate_barriers;
+
+#[cfg(all(feature = "dialect.memref", feature = "dialect.scf", feature = "dialect.vector"))]
+pub use eliminate_barriers::GpuEliminateBarriers;

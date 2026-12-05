@@ -24,6 +24,8 @@ pub use transforms::GpuLaunchSinkIndexComputations;
 #[cfg(feature = "dialect.arith")]
 pub use transforms::GpuKernelOutlining;
 pub use transforms::{NvvmAttachTarget, XevmAttachTarget};
+#[cfg(all(feature = "dialect.memref", feature = "dialect.scf", feature = "dialect.vector"))]
+pub use transforms::GpuEliminateBarriers;
 
 impl<'a, O: GpuRegistry<'a>> DialectRewrites<'a, O> for mlirformat::gpu::GpuDialect<'a> {
     type Folds = (AllReduceOp<'a>, (SubgroupReduceOp<'a>, (SubgroupBroadcastOp<'a>, (MemcpyOp<'a>, (MemsetOp<'a>, ())))));

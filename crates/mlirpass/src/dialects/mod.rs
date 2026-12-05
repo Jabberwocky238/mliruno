@@ -108,6 +108,8 @@ pub use gpu::GpuLaunchSinkIndexComputations;
 pub use gpu::GpuKernelOutlining;
 #[cfg(feature = "dialect.gpu")]
 pub use gpu::{NvvmAttachTarget, XevmAttachTarget};
+#[cfg(all(feature = "dialect.gpu", feature = "dialect.memref", feature = "dialect.scf", feature = "dialect.vector"))]
+pub use gpu::GpuEliminateBarriers;
 #[cfg(feature = "dialect.tensor")]
 mod tensor;
 #[cfg(feature = "dialect.tosa")]
