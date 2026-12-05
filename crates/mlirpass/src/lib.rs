@@ -31,6 +31,8 @@ pub use dialects::SpirvCanonicalizeGl;
 #[cfg(feature = "dialect.spirv")]
 pub use dialects::SpirvRewriteInserts;
 #[cfg(feature = "dialect.spirv")]
+pub use dialects::MapMemrefSpirvStorageClass;
+#[cfg(feature = "dialect.spirv")]
 pub use dialects::SpirvWebgpuPrepare;
 #[cfg(all(feature = "dialect.spirv", feature = "dialect.cf"))]
 pub use dialects::ConvertSpirvCfToCf;
