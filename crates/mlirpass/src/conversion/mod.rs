@@ -43,6 +43,10 @@ pub use complex_to_rocdl_library_calls::ConvertComplexToRocdlLibraryCalls;
 mod openacc_to_scf;
 #[cfg(all(feature = "dialect.acc", feature = "dialect.arith", feature = "dialect.scf"))]
 pub use openacc_to_scf::ConvertOpenAccToScf;
+#[cfg(all(feature = "dialect.arm_neon", feature = "dialect.vector"))]
+mod arm_neon_2d_to_intr;
+#[cfg(all(feature = "dialect.arm_neon", feature = "dialect.vector"))]
+pub use arm_neon_2d_to_intr::ConvertArmNeon2dToIntr;
 #[cfg(all(feature = "dialect.vector", feature = "dialect.scf", feature = "dialect.memref", feature = "dialect.tensor", feature = "dialect.arith", feature = "dialect.affine"))]
 mod vector_to_scf;
 #[cfg(all(feature = "dialect.vector", feature = "dialect.scf", feature = "dialect.memref", feature = "dialect.tensor", feature = "dialect.arith", feature = "dialect.affine"))]

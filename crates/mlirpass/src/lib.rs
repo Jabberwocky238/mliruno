@@ -167,6 +167,8 @@ pub use conversion::ConvertShapeConstraints;
 pub use conversion::ConvertComplexToRocdlLibraryCalls;
 #[cfg(all(feature = "dialect.acc", feature = "dialect.arith", feature = "dialect.scf"))]
 pub use conversion::ConvertOpenAccToScf;
+#[cfg(all(feature = "dialect.arm_neon", feature = "dialect.vector"))]
+pub use conversion::ConvertArmNeon2dToIntr;
 #[cfg(all(feature = "dialect.vector", feature = "dialect.scf", feature = "dialect.memref", feature = "dialect.tensor", feature = "dialect.arith", feature = "dialect.affine"))]
 pub use conversion::ConvertVectorToScf;
 #[cfg(all(feature = "dialect.vector", feature = "dialect.xegpu", feature = "dialect.memref", feature = "dialect.arith", feature = "dialect.gpu"))]
