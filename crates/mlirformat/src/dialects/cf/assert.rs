@@ -19,6 +19,16 @@ pub struct Assert<'a> {
     pub arg_ty: Type<'a>,
 }
 
+impl<'a> crate::MemoryEffectOpInterface<'a> for Assert<'a> {
+    /// `AssertOp::getEffects` (ControlFlowOps.cpp): a write (of no value in particular)
+    fn get_effects<O: crate::Registry<'a>>(&self, ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId) -> alloc::vec::Vec<crate::EffectInstance> {
+        use mlircontext::EffectKind;
+        use crate::EffectInstance as E;
+        let _ = (&self, ssa, op);
+        alloc::vec![E::on(EffectKind::Write, None)]
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::mlir::mlir_cases;

@@ -121,6 +121,18 @@ impl<'a> crate::Print<'a> for AffineDmaStartOp<'a> {
     }
 }
 
+impl<'a> crate::MemoryEffectOpInterface<'a> for AffineDmaStartOp<'a> {
+    /// `AffineDmaStartOp::getEffects` (AffineOps.cpp): a read of the source memref, a write of the destination, a read of the tag (its memref operands, in order)
+    fn get_effects<O: crate::Registry<'a>>(&self, ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId) -> alloc::vec::Vec<crate::EffectInstance> {
+        use mlircontext::EffectKind;
+        use crate::EffectInstance as E;
+        let _ = &self;
+        let memrefs: alloc::vec::Vec<mlircontext::ValueId> = ssa.operands(op).iter().copied().filter(|v| matches!(ssa.value_type(*v), Type::Shaped(s) if s.kind == ShapedKind::MemRef)).collect();
+        let [src, dst, tag] = memrefs[..] else { return alloc::vec::Vec::new() };
+        alloc::vec![E::on(EffectKind::Read, Some(src)), E::on(EffectKind::Write, Some(dst)), E::on(EffectKind::Read, Some(tag))]
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::mlir::mlir_cases;

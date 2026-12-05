@@ -60,6 +60,19 @@ impl<'a> crate::ConditionallySpeculatable<'a> for CastOp<'a> {
     }
 }
 
+impl<'a> crate::MemoryEffectOpInterface<'a> for CastOp<'a> {
+    /// `emitc::CastOp::getEffects` (EmitC.cpp): none where pure, else a read and a write
+    fn get_effects<O: crate::Registry<'a>>(&self, ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId) -> alloc::vec::Vec<crate::EffectInstance> {
+        use mlircontext::EffectKind;
+        use crate::EffectInstance as E;
+        let _ = (ssa, op);
+        if self.pure {
+            return alloc::vec::Vec::new();
+        }
+        alloc::vec![E::on(EffectKind::Read, None), E::on(EffectKind::Write, None)]
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::mlir::mlir_cases;

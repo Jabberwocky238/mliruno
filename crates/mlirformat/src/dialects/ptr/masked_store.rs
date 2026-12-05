@@ -68,6 +68,16 @@ pub struct MaskedStoreOp<'a> {
     pub mask_ty: Type<'a>,
 }
 
+impl<'a> crate::MemoryEffectOpInterface<'a> for MaskedStoreOp<'a> {
+    /// `MaskedStoreOp::getEffects` (PtrDialect.cpp): a write of its pointer
+    fn get_effects<O: crate::Registry<'a>>(&self, ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId) -> alloc::vec::Vec<crate::EffectInstance> {
+        use mlircontext::EffectKind;
+        use crate::EffectInstance as E;
+        let _ = &self;
+        alloc::vec![E::on(EffectKind::Write, Some(MaskedStoreOp::ptr(ssa, op)))]
+    }
+}
+
 #[cfg(test)]
 mod cases {
     use crate::mlir::mlir_cases;

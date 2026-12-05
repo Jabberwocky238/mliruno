@@ -100,6 +100,16 @@ pub struct GatherOp<'a> {
     pub result: Type<'a>,
 }
 
+impl<'a> crate::MemoryEffectOpInterface<'a> for GatherOp<'a> {
+    /// `GatherOp::getEffects` (PtrDialect.cpp): a read of its pointers
+    fn get_effects<O: crate::Registry<'a>>(&self, ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId) -> alloc::vec::Vec<crate::EffectInstance> {
+        use mlircontext::EffectKind;
+        use crate::EffectInstance as E;
+        let _ = &self;
+        alloc::vec![E::on(EffectKind::Read, Some(GatherOp::ptrs(ssa, op)))]
+    }
+}
+
 #[cfg(test)]
 mod cases {
     use crate::mlir::mlir_cases;

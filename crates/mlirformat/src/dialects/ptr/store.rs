@@ -59,6 +59,20 @@ pub struct StoreOp<'a> {
     pub ptr_ty: Type<'a>,
 }
 
+impl<'a> crate::MemoryEffectOpInterface<'a> for StoreOp<'a> {
+    /// `StoreOp::getEffects` (PtrDialect.cpp): a write of its pointer; volatile or atomic monotonic or stricter, any memory written and read
+    fn get_effects<O: crate::Registry<'a>>(&self, ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId) -> alloc::vec::Vec<crate::EffectInstance> {
+        use mlircontext::EffectKind;
+        use crate::EffectInstance as E;
+        let mut out = alloc::vec![E::on(EffectKind::Write, Some(StoreOp::ptr(ssa, op)))];
+        if self.volatile_ || !matches!(self.ordering, None | Some(AtomicOrdering::NotAtomic) | Some(AtomicOrdering::Unordered)) {
+            out.push(E::on(EffectKind::Write, None));
+            out.push(E::on(EffectKind::Read, None));
+        }
+        out
+    }
+}
+
 #[cfg(test)]
 mod cases {
     use crate::mlir::mlir_cases;

@@ -74,6 +74,16 @@ impl<'a> crate::Print<'a> for AffineDmaWaitOp<'a> {
     }
 }
 
+impl<'a> crate::MemoryEffectOpInterface<'a> for AffineDmaWaitOp<'a> {
+    /// `AffineDmaWaitOp::getEffects` (AffineOps.cpp): a read of the tag memref
+    fn get_effects<O: crate::Registry<'a>>(&self, ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId) -> alloc::vec::Vec<crate::EffectInstance> {
+        use mlircontext::EffectKind;
+        use crate::EffectInstance as E;
+        let _ = &self;
+        ssa.operands(op).first().map(|t| alloc::vec![E::on(EffectKind::Read, Some(*t))]).unwrap_or_default()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::mlir::mlir_cases;

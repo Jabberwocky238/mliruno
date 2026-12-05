@@ -48,6 +48,9 @@ pub use to_tensor::*;
         ToTensorOp<'a>
     ],
     interfaces = [
+        MemoryEffectOpInterface(
+            MaterializeInDestination
+        ),
         DestinationStyleOpInterface(
             MaterializeInDestination
         )

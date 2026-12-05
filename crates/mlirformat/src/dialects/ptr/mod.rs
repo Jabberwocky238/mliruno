@@ -68,7 +68,17 @@ pub use type_offset::*;
         ToPtrOp<'a>,
         TypeOffsetOp<'a>
     ],
-    verifier
+    verifier,
+    interfaces = [
+        MemoryEffectOpInterface(
+            LoadOp,
+            StoreOp,
+            GatherOp,
+            ScatterOp,
+            MaskedLoadOp,
+            MaskedStoreOp
+        )
+    ]
 )]
 pub enum PtrDialect<'a> {}
 

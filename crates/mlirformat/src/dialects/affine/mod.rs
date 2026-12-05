@@ -89,6 +89,10 @@ pub use r#yield::*;
         AffineYieldOp<'a>
     ],
     interfaces = [
+        MemoryEffectOpInterface(
+            AffineDmaStartOp,
+            AffineDmaWaitOp
+        ),
         ConditionallySpeculatable(
             For
         ),

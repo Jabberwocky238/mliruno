@@ -100,6 +100,20 @@ impl<'a> crate::DestinationStyleOpInterface<'a> for MaterializeInDestination<'a>
     }
 }
 
+impl<'a> crate::MemoryEffectOpInterface<'a> for MaterializeInDestination<'a> {
+    /// `MaterializeInDestinationOp::getEffects` (BufferizationOps.cpp): a write of its destination where it is a memref
+    fn get_effects<O: crate::Registry<'a>>(&self, ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId) -> alloc::vec::Vec<crate::EffectInstance> {
+        use mlircontext::EffectKind;
+        use crate::EffectInstance as E;
+        let _ = &self;
+        let dest = MaterializeInDestination::dest(ssa, op);
+        match ssa.value_type(dest) {
+            Type::Shaped(s) if s.kind == crate::ShapedKind::MemRef => alloc::vec![E::on(EffectKind::Write, Some(dest))],
+            _ => alloc::vec::Vec::new(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::mlir::mlir_cases;

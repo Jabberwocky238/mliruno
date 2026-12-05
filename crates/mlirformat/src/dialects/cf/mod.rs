@@ -40,6 +40,9 @@ pub use switch::*;
         Switch<'a>
     ],
     interfaces = [
+        MemoryEffectOpInterface(
+            Assert
+        ),
         BranchOpInterface(
             Br,
             CondBr,
