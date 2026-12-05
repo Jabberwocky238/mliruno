@@ -12,7 +12,7 @@ In SRC (a legacy file, `#[crate::patterns] impl <X>Canon { .. }` holding `#[rewr
 * everything else (what the patterns share, the folds, patterns rooted at another dialect's ops,
   the impl's other fns) goes, in order, to crates/mlirpass/src/dialects/DIALECT/_canonicalize.rs
   (after what is there, when an earlier SRC of the dialect moved there);
-* `DIALECT_hand::X` (the old hand-written ops) counts as `DIALECT::X`, its file that of `X` or
+* `DIALECT_hand::X` / `DIALECT_ops::X` (the old hand-written ops) count as `DIALECT::X`, its file that of `X` or
   of `XOp`;
 * SRC goes.
 
@@ -61,7 +61,7 @@ def split(text: str, dialect: str):
                 break
             j += 1
         block = "\n".join(lines[i:j + 1]) + "\n"
-        if m.group(1) in (dialect, dialect + "_hand"):
+        if m.group(1) in (dialect, dialect + "_hand", dialect + "_ops"):
             by_op.setdefault(m.group(2), []).append(block)
         else:
             other.append(block)
