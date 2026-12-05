@@ -36,6 +36,6 @@ impl<'a, O: LlvmRegistry<'a> + Contains<ExtractValueOp<'a>> + Contains<ICmpOp<'a
 // The dialect's ops of mlirpass's interfaces (`_slots.rs`)
 mlirpass::interfaces!(mlirformat::llvm::LlvmDialect {
     PromotableAllocationOpInterface(AllocaOp),
-    PromotableMemOpInterface(LoadOp, StoreOp),
+    PromotableMemOpInterface(LoadOp, StoreOp, MemsetOp, MemsetInlineOp, MemcpyOp, MemcpyInlineOp, MemmoveOp),
     PromotableOpInterface(BitcastOp, AddrSpaceCastOp, LaunderInvariantGroupOp, StripInvariantGroupOp, GEPOp, LifetimeStartOp, LifetimeEndOp, InvariantStartOp, InvariantEndOp, DbgDeclareOp, DbgValueOp)
 });

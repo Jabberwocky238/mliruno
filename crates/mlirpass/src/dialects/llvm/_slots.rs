@@ -2,9 +2,8 @@
 //! `LLVMMemorySlot.cpp`): `llvm.alloca` allocates a slot, `llvm.load` / `llvm.store` read and
 //! write it, the pointer casts and a GEP of zero indices forward it, the lifetime / invariant
 //! markers and `llvm.intr.dbg.declare` go with it, `llvm.intr.dbg.value` lets go of it.
-//!
-//! Not here yet: the memory intrinsics (`llvm.intr.memset` / `memcpy` / `memmove` and their
-//! inline forms): a slot they use is not promoted.
+//! `llvm.intr.memset` / `memcpy` / `memmove` (and the inline forms) of the slot's whole size
+//! write and read it too.
 
 use alloc::format;
 use alloc::vec;
@@ -37,6 +36,11 @@ pub(super) trait LlvmSlotsRegistry<'a>:
     + Contains<llvm::OrOp<'a>>
     + Contains<llvm::DbgDeclareOp<'a>>
     + Contains<llvm::DbgValueOp<'a>>
+    + Contains<llvm::MemsetOp<'a>>
+    + Contains<llvm::MemsetInlineOp<'a>>
+    + Contains<llvm::MemcpyOp<'a>>
+    + Contains<llvm::MemcpyInlineOp<'a>>
+    + Contains<llvm::MemmoveOp<'a>>
 {
 }
 
@@ -59,6 +63,11 @@ impl<'a, O> LlvmSlotsRegistry<'a> for O where
         + Contains<llvm::OrOp<'a>>
         + Contains<llvm::DbgDeclareOp<'a>>
         + Contains<llvm::DbgValueOp<'a>>
+    + Contains<llvm::MemsetOp<'a>>
+    + Contains<llvm::MemsetInlineOp<'a>>
+    + Contains<llvm::MemcpyOp<'a>>
+    + Contains<llvm::MemcpyInlineOp<'a>>
+    + Contains<llvm::MemmoveOp<'a>>
 {
 }
 
@@ -454,5 +463,214 @@ impl<'a, O: LlvmSlotsRegistry<'a>> PromotableOpInterface<'a, O> for llvm::DbgVal
         let u = undef(rw, t);
         rw.set_operand(op, 0, u);
         Deletion::Keep
+    }
+}
+
+// ---- the memory intrinsics ----
+
+/// The integer of `a`, where it is one of at most 64 bits
+fn int_of(a: &Attribute<'_>) -> Option<u64> {
+    match a {
+        Attribute::Int { lit, ty } if ty.as_ref().and_then(Type::bit_width).is_none_or(|w| w <= 64) => {
+            let t = lit.trim();
+            let v = match t.strip_prefix("0x") {
+                Some(h) => i128::from_str_radix(h, 16).ok()?,
+                None => t.parse::<i128>().ok()?,
+            };
+            Some(v as u64)
+        }
+        Attribute::Bool(b) => Some(u64::from(*b)),
+        _ => None,
+    }
+}
+
+/// The integer `v` is, where an `llvm.mlir.constant` makes it
+fn const_of<'a, O: LlvmSlotsRegistry<'a>>(ssa: &SSA<'a, O>, v: ValueId) -> Option<u64> {
+    let d = ssa.defining_op(v)?;
+    int_of(&ssa.get::<llvm::ConstantOp<'a>>(d)?.value)
+}
+
+fn volatile(a: &Attribute<'_>) -> bool {
+    int_of(a).is_none_or(|v| v != 0)
+}
+
+/// The bits of a value of `t` a memset can make: an integer's or a float's
+fn width(t: &Type<'_>) -> Option<u64> {
+    match t {
+        Type::Integer { width, .. } => Some(u64::from(*width)),
+        Type::Float(_) => t.bit_width().map(u64::from),
+        _ => None,
+    }
+}
+
+/// Whether a memset of `len` bytes, `volatile` or not, can be the slot's whole value
+fn memset_removable(slot: &MemorySlot<'_>, len: Option<u64>, volatile: bool, dl: &DataLayout) -> bool {
+    width(&slot.elem).is_some_and(|w| w % 8 == 0 && w > 0) && !volatile && len == Some(dl.size(&slot.elem))
+}
+
+/// The slot's value a memset of byte `val` makes (`createMemsetIntr`'s value)
+fn memset_value<'a, O: LlvmSlotsRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, val: ValueId, slot: &MemorySlot<'a>) -> ValueId {
+    let w = width(&slot.elem).expect("checked by canUsesBeRemoved");
+    let int = int_ty(w);
+    let v = if let Some(byte) = const_of(rw.ssa(), val) {
+        let byte = u128::from(byte) & 0xff;
+        let pattern = (0..w / 8).fold(0u128, |acc, k| acc | (byte << (8 * k)));
+        constant(rw, pattern, &int)
+    } else if w == 8 {
+        val
+    } else {
+        let mut cur = rw.put(llvm::ZExtOp::default(), llvm::ZExtOp::state(llvm::ZExtOpParts { arg: val, arg_ty: Type::int(8), res: int.clone() }, Vec::new(), None));
+        let mut covered = 8;
+        while covered < w {
+            let by = constant(rw, u128::from(covered), &int);
+            let shifted = rw.put(llvm::ShlOp::default(), llvm::ShlOp::state(llvm::ShlOpParts { lhs: cur, rhs: by, res: int.clone() }, Vec::new(), None));
+            cur = rw.put(llvm::OrOp::default(), llvm::OrOp::state(llvm::OrOpParts { lhs: cur, rhs: shifted, res: int.clone() }, Vec::new(), None));
+            covered *= 2;
+        }
+        cur
+    };
+    if matches!(slot.elem, Type::Float(_)) { bitcast(rw, v, &slot.elem) } else { v }
+}
+
+/// Whether a copy from `src` to `dst` of `len` bytes, `volatile` or not, can be the slot's whole value
+fn copy_removable(slot: &MemorySlot<'_>, dst: ValueId, src: ValueId, len: Option<u64>, volatile: bool, dl: &DataLayout) -> bool {
+    dst != src && !volatile && len == Some(dl.size(&slot.elem))
+}
+
+/// The slot's value a copy from `src` stores in it: a load of it
+fn copy_stored<'a, O: LlvmSlotsRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, src: ValueId, slot: &MemorySlot<'a>) -> ValueId {
+    let st = ty(rw, src);
+    rw.put(llvm::LoadOp::default(), llvm::LoadOp::state(llvm::LoadOpParts { addr: src, addr_ty: st, res: slot.elem.clone() }, Vec::new(), None))
+}
+
+/// A copy out of the slot goes as a store of its value to the destination
+fn copy_remove<'a, O: LlvmSlotsRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, dst: ValueId, src: ValueId, slot: &MemorySlot<'a>, reaching: ValueId) -> Deletion {
+    if src == slot.ptr {
+        let (vt, dt) = (ty(rw, reaching), ty(rw, dst));
+        rw.create(llvm::StoreOp::default(), llvm::StoreOp::state(llvm::StoreOpParts { value: reaching, addr: dst, value_ty: vt, addr_ty: dt }, Vec::new(), None));
+    }
+    Deletion::Delete
+}
+
+impl<'a, O: LlvmSlotsRegistry<'a>> PromotableMemOpInterface<'a, O> for llvm::MemsetOp<'a> {
+    fn loads_from(_: &SSA<'a, O>, _: OpId, _: &MemorySlot<'a>) -> bool {
+        false
+    }
+
+    fn stores_to(ssa: &SSA<'a, O>, op: OpId, slot: &MemorySlot<'a>) -> bool {
+        llvm::MemsetOp::dst(ssa, op) == slot.ptr
+    }
+
+    fn get_stored(rw: &mut Rewriter<'_, 'a, O>, op: OpId, slot: &MemorySlot<'a>, _: ValueId) -> ValueId {
+        let val = llvm::MemsetOp::val(rw.ssa(), op);
+        memset_value(rw, val, slot)
+    }
+
+    fn can_uses_be_removed(ssa: &SSA<'a, O>, op: OpId, slot: &MemorySlot<'a>, _: &[Use], _: &mut Vec<Use>, dl: &DataLayout) -> bool {
+        let v = ssa.get::<llvm::MemsetOp<'a>>(op).is_none_or(|m| volatile(&m.is_volatile));
+        memset_removable(slot, const_of(ssa, llvm::MemsetOp::len(ssa, op)), v, dl)
+    }
+
+    fn remove_blocking_uses(_: &mut Rewriter<'_, 'a, O>, _: OpId, _: &MemorySlot<'a>, _: &[Use], _: ValueId) -> Deletion {
+        Deletion::Delete
+    }
+}
+
+impl<'a, O: LlvmSlotsRegistry<'a>> PromotableMemOpInterface<'a, O> for llvm::MemsetInlineOp<'a> {
+    fn loads_from(_: &SSA<'a, O>, _: OpId, _: &MemorySlot<'a>) -> bool {
+        false
+    }
+
+    fn stores_to(ssa: &SSA<'a, O>, op: OpId, slot: &MemorySlot<'a>) -> bool {
+        llvm::MemsetInlineOp::dst(ssa, op) == slot.ptr
+    }
+
+    fn get_stored(rw: &mut Rewriter<'_, 'a, O>, op: OpId, slot: &MemorySlot<'a>, _: ValueId) -> ValueId {
+        let val = llvm::MemsetInlineOp::val(rw.ssa(), op);
+        memset_value(rw, val, slot)
+    }
+
+    fn can_uses_be_removed(ssa: &SSA<'a, O>, op: OpId, slot: &MemorySlot<'a>, _: &[Use], _: &mut Vec<Use>, dl: &DataLayout) -> bool {
+        let Some(m) = ssa.get::<llvm::MemsetInlineOp<'a>>(op) else { return false };
+        memset_removable(slot, int_of(&m.len), volatile(&m.is_volatile), dl)
+    }
+
+    fn remove_blocking_uses(_: &mut Rewriter<'_, 'a, O>, _: OpId, _: &MemorySlot<'a>, _: &[Use], _: ValueId) -> Deletion {
+        Deletion::Delete
+    }
+}
+
+impl<'a, O: LlvmSlotsRegistry<'a>> PromotableMemOpInterface<'a, O> for llvm::MemcpyOp<'a> {
+    fn loads_from(ssa: &SSA<'a, O>, op: OpId, slot: &MemorySlot<'a>) -> bool {
+        llvm::MemcpyOp::src(ssa, op) == slot.ptr
+    }
+
+    fn stores_to(ssa: &SSA<'a, O>, op: OpId, slot: &MemorySlot<'a>) -> bool {
+        llvm::MemcpyOp::dst(ssa, op) == slot.ptr
+    }
+
+    fn get_stored(rw: &mut Rewriter<'_, 'a, O>, op: OpId, slot: &MemorySlot<'a>, _: ValueId) -> ValueId {
+        let src = llvm::MemcpyOp::src(rw.ssa(), op);
+        copy_stored(rw, src, slot)
+    }
+
+    fn can_uses_be_removed(ssa: &SSA<'a, O>, op: OpId, slot: &MemorySlot<'a>, _: &[Use], _: &mut Vec<Use>, dl: &DataLayout) -> bool {
+        let v = ssa.get::<llvm::MemcpyOp<'a>>(op).is_none_or(|m| volatile(&m.is_volatile));
+        copy_removable(slot, llvm::MemcpyOp::dst(ssa, op), llvm::MemcpyOp::src(ssa, op), const_of(ssa, llvm::MemcpyOp::len(ssa, op)), v, dl)
+    }
+
+    fn remove_blocking_uses(rw: &mut Rewriter<'_, 'a, O>, op: OpId, slot: &MemorySlot<'a>, _: &[Use], reaching: ValueId) -> Deletion {
+        let (dst, src) = (llvm::MemcpyOp::dst(rw.ssa(), op), llvm::MemcpyOp::src(rw.ssa(), op));
+        copy_remove(rw, dst, src, slot, reaching)
+    }
+}
+
+impl<'a, O: LlvmSlotsRegistry<'a>> PromotableMemOpInterface<'a, O> for llvm::MemcpyInlineOp<'a> {
+    fn loads_from(ssa: &SSA<'a, O>, op: OpId, slot: &MemorySlot<'a>) -> bool {
+        llvm::MemcpyInlineOp::src(ssa, op) == slot.ptr
+    }
+
+    fn stores_to(ssa: &SSA<'a, O>, op: OpId, slot: &MemorySlot<'a>) -> bool {
+        llvm::MemcpyInlineOp::dst(ssa, op) == slot.ptr
+    }
+
+    fn get_stored(rw: &mut Rewriter<'_, 'a, O>, op: OpId, slot: &MemorySlot<'a>, _: ValueId) -> ValueId {
+        let src = llvm::MemcpyInlineOp::src(rw.ssa(), op);
+        copy_stored(rw, src, slot)
+    }
+
+    fn can_uses_be_removed(ssa: &SSA<'a, O>, op: OpId, slot: &MemorySlot<'a>, _: &[Use], _: &mut Vec<Use>, dl: &DataLayout) -> bool {
+        let Some(m) = ssa.get::<llvm::MemcpyInlineOp<'a>>(op) else { return false };
+        copy_removable(slot, llvm::MemcpyInlineOp::dst(ssa, op), llvm::MemcpyInlineOp::src(ssa, op), int_of(&m.len), volatile(&m.is_volatile), dl)
+    }
+
+    fn remove_blocking_uses(rw: &mut Rewriter<'_, 'a, O>, op: OpId, slot: &MemorySlot<'a>, _: &[Use], reaching: ValueId) -> Deletion {
+        let (dst, src) = (llvm::MemcpyInlineOp::dst(rw.ssa(), op), llvm::MemcpyInlineOp::src(rw.ssa(), op));
+        copy_remove(rw, dst, src, slot, reaching)
+    }
+}
+
+impl<'a, O: LlvmSlotsRegistry<'a>> PromotableMemOpInterface<'a, O> for llvm::MemmoveOp<'a> {
+    fn loads_from(ssa: &SSA<'a, O>, op: OpId, slot: &MemorySlot<'a>) -> bool {
+        llvm::MemmoveOp::src(ssa, op) == slot.ptr
+    }
+
+    fn stores_to(ssa: &SSA<'a, O>, op: OpId, slot: &MemorySlot<'a>) -> bool {
+        llvm::MemmoveOp::dst(ssa, op) == slot.ptr
+    }
+
+    fn get_stored(rw: &mut Rewriter<'_, 'a, O>, op: OpId, slot: &MemorySlot<'a>, _: ValueId) -> ValueId {
+        let src = llvm::MemmoveOp::src(rw.ssa(), op);
+        copy_stored(rw, src, slot)
+    }
+
+    fn can_uses_be_removed(ssa: &SSA<'a, O>, op: OpId, slot: &MemorySlot<'a>, _: &[Use], _: &mut Vec<Use>, dl: &DataLayout) -> bool {
+        let v = ssa.get::<llvm::MemmoveOp<'a>>(op).is_none_or(|m| volatile(&m.is_volatile));
+        copy_removable(slot, llvm::MemmoveOp::dst(ssa, op), llvm::MemmoveOp::src(ssa, op), const_of(ssa, llvm::MemmoveOp::len(ssa, op)), v, dl)
+    }
+
+    fn remove_blocking_uses(rw: &mut Rewriter<'_, 'a, O>, op: OpId, slot: &MemorySlot<'a>, _: &[Use], reaching: ValueId) -> Deletion {
+        let (dst, src) = (llvm::MemmoveOp::dst(rw.ssa(), op), llvm::MemmoveOp::src(rw.ssa(), op));
+        copy_remove(rw, dst, src, slot, reaching)
     }
 }
