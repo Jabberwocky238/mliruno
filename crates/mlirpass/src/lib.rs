@@ -21,6 +21,7 @@ mod conversion;
 mod dialects;
 mod pass;
 mod rewrite;
+mod symbols;
 mod transforms;
 
 pub use analysis::{memref_cast_foldable, Broadcast, DataLayout, MemrefLayout, MemrefReshape, effects, has_no_effect, has_only_effect, has_ssa_dominance, is_trivially_dead, may_conflict, Dominance};
@@ -51,7 +52,7 @@ pub use conversion::ConvertVectorToScf;
 pub use conversion::ConvertVectorToXegpu;
 #[cfg(all(feature = "dialect.vector", feature = "dialect.gpu", feature = "dialect.nvgpu", feature = "dialect.memref", feature = "dialect.arith", feature = "dialect.scf", feature = "dialect.affine"))]
 pub use conversion::ConvertVectorToGpu;
-pub use transforms::{cse, equivalent, Canonicalizer, Cse, ReconcileUnrealizedCasts, StripDebugInfo, Transforms, TrivialDce};
+pub use transforms::{cse, equivalent, Canonicalizer, Cse, ReconcileUnrealizedCasts, StripDebugInfo, SymbolDce, Transforms, TrivialDce};
 pub use rewrite::{
     apply_greedily, constant_value, operand_constants, try_fold, walk_and_apply, BothPatterns, Canonicalize, Change, DialectList, DialectRewrites, Fold, FoldList, FoldResult, Folded, Folder, Folding, Folds, GreedyConfig, Materialize, NoConstants, NoFolding,
     NotConverged, Operands, Pattern, Patterns, Rewriter, Rewrites, Selection, apply_partial_conversion, InDialect, IsOp, OpKind, OpSet, Target,
