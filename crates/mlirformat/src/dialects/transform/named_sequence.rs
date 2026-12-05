@@ -28,9 +28,10 @@ use crate::Attribute;
 /// Named sequences may include other named sequences via `transform.include`,
 /// but recursion is *not* allowed.
 ///
-/// Generic form only (custom C++ syntax).
+/// Its custom form a function's (`function_interface_impl`).
 #[mlir::op(
     "transform.named_sequence",
+    custom,
     traits(IsIsolatedFromAbove),
     effects(custom),
     ods(
@@ -47,6 +48,18 @@ pub struct NamedSequenceOp<'a> {
     pub arg_attrs: Option<Attribute<'a>>,
     pub res_attrs: Option<Attribute<'a>>,
     pub body: RegionId,
+}
+
+impl<'a> crate::Parse<'a> for NamedSequenceOp<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        crate::op::parse_func::<NamedSequenceOp<'a>, O>(p, None, &[], &mut crate::op::NoExtra)
+    }
+}
+
+impl<'a> crate::Print<'a> for NamedSequenceOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        crate::op::print_func(self, op, p, None, &[], &[], |_| Ok(()))
+    }
 }
 
 impl<'a> crate::VerifyOp<'a> for NamedSequenceOp<'a> {

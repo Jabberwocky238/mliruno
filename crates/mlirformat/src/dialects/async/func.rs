@@ -31,9 +31,10 @@ use super::*;
 /// }
 /// ```
 ///
-/// Generic form only (custom C++ syntax).
+/// Its custom form a function's (`function_interface_impl`).
 #[mlir::op(
     "async.func",
+    custom,
     verifier,
     default_dialect = "async",
     traits(IsIsolatedFromAbove),
@@ -52,6 +53,18 @@ pub struct FuncOp<'a> {
     pub arg_attrs: Option<Attribute<'a>>,
     pub res_attrs: Option<Attribute<'a>>,
     pub body: RegionId,
+}
+
+impl<'a> crate::Parse<'a> for FuncOp<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        crate::op::parse_func::<FuncOp<'a>, O>(p, None, &[], &mut crate::op::NoExtra)
+    }
+}
+
+impl<'a> crate::Print<'a> for FuncOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        crate::op::print_func(self, op, p, None, &[], &[], |_| Ok(()))
+    }
 }
 
 impl<'a> crate::VerifyOp<'a> for FuncOp<'a> {

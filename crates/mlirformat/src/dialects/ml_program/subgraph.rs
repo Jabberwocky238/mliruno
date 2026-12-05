@@ -20,9 +20,10 @@ use super::*;
 /// }
 /// ```
 ///
-/// Generic form only (custom C++ syntax).
+/// Its custom form a function's (`function_interface_impl`).
 #[mlir::op(
     "ml_program.subgraph",
+    custom,
     traits(
         HasOnlyGraphRegion,
         IsIsolatedFromAbove,
@@ -43,6 +44,18 @@ pub struct SubgraphOp<'a> {
     pub res_attrs: Option<Attribute<'a>>,
     pub sym_visibility: Option<Attribute<'a>>,
     pub body: RegionId,
+}
+
+impl<'a> crate::Parse<'a> for SubgraphOp<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        crate::op::parse_func::<SubgraphOp<'a>, O>(p, None, &[], &mut crate::op::NoExtra)
+    }
+}
+
+impl<'a> crate::Print<'a> for SubgraphOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        crate::op::print_func(self, op, p, None, &[], &[], |_| Ok(()))
+    }
 }
 
 #[cfg(test)]
