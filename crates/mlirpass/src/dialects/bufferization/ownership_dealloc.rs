@@ -4,9 +4,11 @@
 //! `bufferization.dealloc` of their base buffers and indicators, the returned ones retained (a
 //! returned buffer of no guaranteed ownership cloned); option `private-function-dynamic-ownership`.
 //!
-//! Part 1: the blocks of a function body without nested regions or branches (those are refused
-//! until the RegionBranch / Branch handling and the dialects' BufferDeallocationOpInterface
-//! implementations join)
+//! The ops with regions of the RegionBranchOpInterface (scf.if / for / while / execute_region /
+//! index_switch) get an i1 operand per memref they forward in and an i1 result per memref result
+//! (the op remade with its parts), their region entry blocks an i1 argument per memref argument,
+//! their terminators a dealloc and an i1 operand per memref they yield. Regions of several blocks
+//! (branches) and the dialects' BufferDeallocationOpInterface implementations are refused for now
 
 use alloc::collections::BTreeMap;
 use alloc::format;
@@ -15,7 +17,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use mlircontext::{Attribute, BlockId, Contains, Def, EffectKind, EffectOn, Error, FunctionType, OpId, Shaped, ShapedKind, Type, ValueId, SSA};
 use mlirformat::Visibility;
-use mlirformat::{arith, bufferization, cf, func, memref, scf};
+use mlirformat::{arith, bufferization, cf, func, memref, scf, Point};
 use moremath::Executor;
 
 use super::_liveness::{value_block, Liveness};
@@ -26,12 +28,12 @@ use crate::symbols::{find_symbol, is_symbol_table, visibility};
 
 /// The ops the pass looks at or makes
 pub(crate) trait OwnershipRegistry<'a>:
-    mlirformat::Registry<'a> + Contains<func::FuncOp<'a>> + Contains<func::Return<'a>> + Contains<func::Call<'a>> + Contains<arith::Constant<'a>> + Contains<arith::XOrI<'a>> + Contains<bufferization::DeallocOp<'a>> + Contains<bufferization::CloneOp<'a>> + Contains<memref::ExtractStridedMetadataOp<'a>> + Contains<cf::Assert<'a>> + Contains<scf::If<'a>> + Contains<scf::YieldOp<'a>>
+    mlirformat::Registry<'a> + mlirformat::RegionBranchOpInterfaceOps<'a> + mlirformat::RegionBranchTerminatorOpInterfaceOps<'a> + Contains<scf::For<'a>> + Contains<scf::While<'a>> + Contains<scf::ExecuteRegion<'a>> + Contains<scf::IndexSwitch<'a>> + Contains<scf::ConditionOp<'a>> + Contains<func::FuncOp<'a>> + Contains<func::Return<'a>> + Contains<func::Call<'a>> + Contains<arith::Constant<'a>> + Contains<arith::XOrI<'a>> + Contains<bufferization::DeallocOp<'a>> + Contains<bufferization::CloneOp<'a>> + Contains<memref::ExtractStridedMetadataOp<'a>> + Contains<cf::Assert<'a>> + Contains<scf::If<'a>> + Contains<scf::YieldOp<'a>>
 {
 }
 
 impl<'a, O> OwnershipRegistry<'a> for O where
-    O: mlirformat::Registry<'a> + Contains<func::FuncOp<'a>> + Contains<func::Return<'a>> + Contains<func::Call<'a>> + Contains<arith::Constant<'a>> + Contains<arith::XOrI<'a>> + Contains<bufferization::DeallocOp<'a>> + Contains<bufferization::CloneOp<'a>> + Contains<memref::ExtractStridedMetadataOp<'a>> + Contains<cf::Assert<'a>> + Contains<scf::If<'a>> + Contains<scf::YieldOp<'a>>
+    O: mlirformat::Registry<'a> + mlirformat::RegionBranchOpInterfaceOps<'a> + mlirformat::RegionBranchTerminatorOpInterfaceOps<'a> + Contains<scf::For<'a>> + Contains<scf::While<'a>> + Contains<scf::ExecuteRegion<'a>> + Contains<scf::IndexSwitch<'a>> + Contains<scf::ConditionOp<'a>> + Contains<func::FuncOp<'a>> + Contains<func::Return<'a>> + Contains<func::Call<'a>> + Contains<arith::Constant<'a>> + Contains<arith::XOrI<'a>> + Contains<bufferization::DeallocOp<'a>> + Contains<bufferization::CloneOp<'a>> + Contains<memref::ExtractStridedMetadataOp<'a>> + Contains<cf::Assert<'a>> + Contains<scf::If<'a>> + Contains<scf::YieldOp<'a>>
 {
 }
 
@@ -278,31 +280,35 @@ impl Dealloc<'_> {
             if !is_memref(rw.ssa().value_type(a)) {
                 continue;
             }
-            if !entry {
-                return Err(Error(String::from("ownership-based-buffer-deallocation: block arguments of non-entry blocks are not supported yet")));
+            if entry {
+                let f = bool_at_start(rw, block, false);
+                self.state.update(rw.ssa(), a, Ownership::Unique(f), None);
+            } else {
+                // an ownership argument of the block's own
+                let i = rw.add_arg(block, Type::I1, None);
+                self.state.update(rw.ssa(), a, Ownership::Unique(i), None);
             }
-            let f = bool_at_start(rw, block, false);
-            self.state.update(rw.ssa(), a, Ownership::Unique(f), None);
             self.state.add(a, Some(block));
         }
         let ops: Vec<OpId> = rw.ssa().block_ops(block).collect();
         for op in ops {
-            self.op(rw, func_op, block, op)?;
+            let op = self.op(rw, func_op, block, op)?;
             self.remaining(rw, op);
         }
         Ok(())
     }
 
     /// upstream's `verifyOperationPreconditions` and `handleAllInterfaces` (part 1's ops)
-    fn op<'a, O: OwnershipRegistry<'a>>(&mut self, rw: &mut Rewriter<'_, 'a, O>, func_op: OpId, block: BlockId, op: OpId) -> Result<(), Error> {
+    fn op<'a, O: OwnershipRegistry<'a>>(&mut self, rw: &mut Rewriter<'_, 'a, O>, func_op: OpId, block: BlockId, op: OpId) -> Result<OpId, Error> {
         let ssa = rw.ssa();
         let name = ssa.name(op);
         let memref_operands: Vec<ValueId> = ssa.operands(op).iter().copied().filter(|v| is_memref(ssa.value_type(*v))).collect();
         let memref_results: Vec<ValueId> = ssa.results(op).iter().copied().filter(|v| is_memref(ssa.value_type(*v))).collect();
         let effects = crate::effects(ssa, op);
         let alloc_or_free = effects.as_ref().is_none_or(|e| e.iter().any(|x| matches!(x.kind, EffectKind::Allocate | EffectKind::Free)));
-        if memref_operands.is_empty() && memref_results.is_empty() && !alloc_or_free && ssa.regions(op).is_empty() {
-            return Ok(());
+        let memref_region_args = ssa.regions(op).iter().any(|r| ssa.blocks(*r).first().is_some_and(|b| ssa.args(*b).iter().any(|a| is_memref(ssa.value_type(*a)))));
+        if memref_operands.is_empty() && memref_results.is_empty() && !memref_region_args && !alloc_or_free {
+            return Ok(op);
         }
         if ssa.is::<bufferization::DeallocOp<'a>>(op) {
             return Err(Error(String::from("No deallocation operations must be present when running this pass!")));
@@ -311,11 +317,17 @@ impl Dealloc<'_> {
         if effects.is_none() && !call {
             return Err(Error(format!("'{name}' op: ops with unknown memory side effects are not supported")));
         }
-        if !ssa.regions(op).is_empty() {
-            return Err(Error(format!("ownership-based-buffer-deallocation: '{name}' (an op with regions) is not supported yet")));
+        let region_branch = mlirformat::is_region_branch_op(ssa, op);
+        let nregions = ssa.regions(op).len();
+        if ((nregions == 1 && !ssa.results(op).is_empty()) || nregions > 1) && !region_branch {
+            return Err(Error(format!("'{name}' op: All operations with attached regions need to implement the RegionBranchOpInterface.")));
+        }
+        if nregions > 0 && !region_branch {
+            return Err(Error(format!("ownership-based-buffer-deallocation: '{name}' (a region op without the RegionBranchOpInterface) is not supported yet")));
         }
         let ret = ssa.is::<func::Return<'a>>(op);
-        if ssa.spec(op).traits.set.is_terminator && !ret {
+        let region_terminator = !ret && mlirformat::is_region_branch_terminator(ssa, op);
+        if ssa.spec(op).traits.set.is_terminator && !ret && !region_terminator {
             return Err(Error(format!("ownership-based-buffer-deallocation: terminator '{name}' is not supported yet")));
         }
         // MemoryEffectOpInterface: frees of memrefs (manual deallocation alone), allocations
@@ -356,6 +368,28 @@ impl Dealloc<'_> {
                 self.state.add(r, Some(block));
             }
         }
+        // RegionBranchOpInterface: an i1 operand per forwarded memref, an i1 result per memref result
+        let mut op = op;
+        if region_branch {
+            let ssa = rw.ssa();
+            let first = mlirformat::successor_regions(ssa, op, Point::Parent).unwrap_or_default().into_iter().next();
+            let entry = first.and_then(|s| mlirformat::entry_successor_operands(ssa, op, s)).unwrap_or_default();
+            let n_in = entry.iter().filter(|v| is_memref(ssa.value_type(**v))).count();
+            for _ in 0..n_in {
+                let f = bool_at_start(rw, block, false);
+                rw.append_operand(op, f);
+            }
+            let k = rw.ssa().results(op).len();
+            let n_out = memref_results.len();
+            op = self.append_results(rw, op, n_out)?;
+            let results: Vec<ValueId> = rw.ssa().results(op).to_vec();
+            let mut counter = k;
+            for r in results[..k].iter().copied().filter(|r| is_memref(rw.ssa().value_type(*r))).collect::<Vec<_>>() {
+                self.state.update(rw.ssa(), r, Ownership::Unique(results[counter]), None);
+                counter += 1;
+                self.state.add(r, Some(block));
+            }
+        }
         // CallOpInterface
         if call {
             let callee = rw.ssa().get::<func::Call<'a>>(op).and_then(|c| match &c.callee {
@@ -385,6 +419,7 @@ impl Dealloc<'_> {
         }
         // RegionBranchTerminatorOpInterface: the function's return
         if ret {
+            let op = op;
             let ssa = rw.ssa();
             let private = visibility(ssa, func_op) == Visibility::Private;
             let external = ssa.regions(func_op).first().is_none_or(|r| ssa.blocks(*r).is_empty());
@@ -406,7 +441,74 @@ impl Dealloc<'_> {
                 rw.modify(op, |s| s.set_operand_group(op, 0, &all));
             }
         }
-        Ok(())
+        // RegionBranchTerminatorOpInterface in a region op: the operands it gives its parent
+        // retained, their ownerships appended
+        if region_terminator {
+            let ssa = rw.ssa();
+            let all: Vec<ValueId> = ssa.operands(op).to_vec();
+            let operands = if ssa.is::<scf::ConditionOp<'a>>(op) { all[1..].to_vec() } else { all };
+            let updated = self.dealloc_for_return(rw, op, &operands)?;
+            for u in updated {
+                rw.append_operand(op, u);
+            }
+        }
+        Ok(op)
+    }
+
+    /// upstream's `appendOpResults`: region op `op` remade with `n` more i1 results (its parts, its
+    /// regions moved), its old results replaced and mapped to the new ones
+    fn append_results<'a, O: OwnershipRegistry<'a>>(&mut self, rw: &mut Rewriter<'_, 'a, O>, op: OpId, n: usize) -> Result<OpId, Error> {
+        if n == 0 {
+            return Ok(op);
+        }
+        let ssa = rw.ssa();
+        let attrs = ssa.attrs(op).to_vec();
+        let old_regions: Vec<mlircontext::RegionId> = ssa.regions(op).to_vec();
+        let i1s = vec![Type::I1; n];
+        rw.set_before(op);
+        let fresh: Vec<mlircontext::RegionId> = old_regions.iter().map(|_| rw.modify(op, |s| s.create_region())).collect();
+        let new = if let Some(props) = rw.ssa().get::<scf::If<'a>>(op).cloned() {
+            let mut p = scf::If::parts(rw.ssa(), op);
+            p.results.extend(i1s);
+            p.then_region = fresh[0];
+            p.else_region = fresh[1];
+            rw.create(props, scf::If::state(p, attrs, None))
+        } else if let Some(props) = rw.ssa().get::<scf::For<'a>>(op).cloned() {
+            let mut p = scf::For::parts(rw.ssa(), op);
+            p.results.extend(i1s);
+            p.region = fresh[0];
+            rw.create(props, scf::For::state(p, attrs, None))
+        } else if let Some(props) = rw.ssa().get::<scf::While<'a>>(op).cloned() {
+            let mut p = scf::While::parts(rw.ssa(), op);
+            p.results.extend(i1s);
+            p.before = fresh[0];
+            p.after = fresh[1];
+            rw.create(props, scf::While::state(p, attrs, None))
+        } else if let Some(props) = rw.ssa().get::<scf::ExecuteRegion<'a>>(op).cloned() {
+            let mut p = scf::ExecuteRegion::parts(rw.ssa(), op);
+            p.result.extend(i1s);
+            p.region = fresh[0];
+            rw.create(props, scf::ExecuteRegion::state(p, attrs, None))
+        } else if let Some(props) = rw.ssa().get::<scf::IndexSwitch<'a>>(op).cloned() {
+            let mut p = scf::IndexSwitch::parts(rw.ssa(), op);
+            p.results.extend(i1s);
+            p.default_region = fresh[0];
+            p.case_regions = fresh[1..].to_vec();
+            rw.create(props, scf::IndexSwitch::state(p, attrs, None))
+        } else {
+            return Err(Error(format!("ownership-based-buffer-deallocation: results of '{}' cannot be appended yet", rw.ssa().name(op))));
+        };
+        for (old, new_r) in old_regions.iter().zip(&fresh) {
+            rw.inline_region(*old, *new_r, 0);
+        }
+        let olds: Vec<ValueId> = rw.ssa().results(op).to_vec();
+        let news: Vec<ValueId> = rw.ssa().results(new).to_vec();
+        for (o, nw) in olds.iter().zip(&news) {
+            rw.replace_all_uses(*o, *nw);
+            self.state.mapping.insert(*o, *nw);
+        }
+        rw.erase_op(op);
+        Ok(new)
     }
 
     /// upstream's `populateRemainingOwnerships`
@@ -450,10 +552,23 @@ fn m_owner<'a, O: OwnershipRegistry<'a>>(ssa: &SSA<'a, O>, v: ValueId) -> OpId {
 /// upstream's `deallocateBuffersOwnershipBased` of one func.func
 fn deallocate<'a, O: OwnershipRegistry<'a>>(ssa: &mut SSA<'a, O>, func_op: OpId, private_dynamic: bool) -> Result<(), Error> {
     let region = ssa.regions(func_op)[0];
-    let blocks: Vec<BlockId> = ssa.blocks(region).to_vec();
-    if blocks.len() > 1 {
-        return Err(Error(String::from("ownership-based-buffer-deallocation: functions of several blocks are not supported yet")));
+    // the blocks after the blocks nested in them (upstream's post-order walk)
+    let mut blocks: Vec<BlockId> = Vec::new();
+    fn post<'a, O: OwnershipRegistry<'a>>(ssa: &SSA<'a, O>, r: mlircontext::RegionId, out: &mut Vec<BlockId>) -> Result<(), Error> {
+        if ssa.blocks(r).len() > 1 {
+            return Err(Error(String::from("ownership-based-buffer-deallocation: regions of several blocks (branches) are not supported yet")));
+        }
+        for b in ssa.blocks(r).to_vec() {
+            for o in ssa.block_ops(b).collect::<Vec<_>>() {
+                for nr in ssa.regions(o).to_vec() {
+                    post(ssa, nr, out)?;
+                }
+            }
+            out.push(b);
+        }
+        Ok(())
     }
+    post(ssa, region, &mut blocks)?;
     let position = ssa.preorder(func_op).enumerate().map(|(i, o)| (o, i)).collect();
     let mut state = State { liveness: Liveness::new(ssa, func_op), ownership: BTreeMap::new(), to_dealloc: BTreeMap::new(), mapping: BTreeMap::new(), position, private_dynamic };
     let mut rw = Rewriter::new(ssa);
