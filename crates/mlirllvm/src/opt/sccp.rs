@@ -39,7 +39,7 @@ impl FunctionPass for Sccp {
     }
 
     fn run(&self, f: &mut Function, cx: &Context<'_>) -> bool {
-        run(f, cx.module, cx.layout)
+        run(f, cx)
     }
 }
 
@@ -928,7 +928,7 @@ impl<'s> Solver<'s> {
         match &inst.op {
             Op::Phi { .. } => self.visit_phi(i),
             Op::Ret => self.visit_ret(i),
-            Op::Br(_) | Op::CondBr(..) | Op::Switch { .. } => self.visit_terminator(i),
+            Op::Br(_) | Op::CondBr(..) | Op::Switch { .. } | Op::IndirectBr(_) => self.visit_terminator(i),
             Op::Invoke { .. } => {
                 self.visit_call(i);
                 self.visit_terminator(i);
@@ -1136,6 +1136,20 @@ impl<'s> Solver<'s> {
                 }
             }
             Op::Invoke { .. } => ok.iter_mut().for_each(|x| *x = true),
+            // the block of a known address only (none if it is not one of them); every one
+            // else, unless the address is unknown
+            Op::IndirectBr(bs) => {
+                let s = self.state(&inst.args[0]);
+                match s.constant(&Type::PTR).map(|c| c.kind) {
+                    Some(ConstKind::BlockAddress(func, name)) if func == self.f.name => {
+                        if let Some(k) = bs.iter().position(|&x| self.f.block(x).name.as_deref() == Some(name.as_str())) {
+                            ok[k] = true;
+                        }
+                    }
+                    _ if !s.is_unknown_or_undef() => ok.iter_mut().for_each(|x| *x = true),
+                    _ => {}
+                }
+            }
             Op::Switch { cases, .. } => {
                 if cases.is_empty() {
                     ok[0] = true;
@@ -1169,6 +1183,21 @@ impl<'s> Solver<'s> {
         }
     }
 
+    /// A cast of a constant address (`ConstantFoldCastOperand`): `ptrtoint` of one a constant
+    /// expression, `inttoptr` of that the address again where the integer holds a pointer.
+    fn cast_expr(&self, op: CastOp, c: &Constant, ty: &Type) -> Option<Constant> {
+        match (op, &c.kind) {
+            (CastOp::PtrToInt, ConstKind::Global(_) | ConstKind::BlockAddress(..)) if ty.int_bits().is_some() => {
+                Some(Constant { ty: ty.clone(), kind: ConstKind::Expr(alloc::boxed::Box::new(crate::ir::ConstExpr::Cast { op, v: c.clone() })) })
+            }
+            (CastOp::IntToPtr, ConstKind::Expr(e)) => match &**e {
+                crate::ir::ConstExpr::Cast { op: CastOp::PtrToInt, v } if v.ty == *ty && c.ty.int_bits()? >= self.layout.bits(ty).ok()? => Some(v.clone()),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     fn visit_cast(&mut self, i: InstId) {
         let inst = self.f.inst(i);
         let k = Key::I(i.0);
@@ -1186,7 +1215,7 @@ impl<'s> Solver<'s> {
         }
         let src = self.f.value_type(&inst.args[0]);
         if let Some(c) = st.constant(&src)
-            && let Some(r) = fold::cast(*op, &c, &inst.ty)
+            && let Some(r) = fold::cast(*op, &c, &inst.ty).or_else(|| self.cast_expr(*op, &c, &inst.ty))
         {
             self.merge(k, &Lattice::of_const(&r), Merge::default());
             return;
@@ -1492,7 +1521,8 @@ fn zero_of(ty: &Type) -> Constant {
 
 // ---------------------------------------------------------------- the pass
 
-pub fn run(f: &mut Function, m: &Module, layout: &Layout) -> bool {
+pub fn run(f: &mut Function, cx: &super::Context<'_>) -> bool {
+    let (m, layout) = (cx.module, cx.layout);
     if f.is_declaration() {
         return false;
     }
@@ -1566,6 +1596,10 @@ pub fn run(f: &mut Function, m: &Module, layout: &Layout) -> bool {
     for b in f.layout.clone() {
         changed |= remove_infeasible(f, b, &feasible, &mut unreachable_block, &mut names);
     }
+    // (one whose address is taken stays, `unreachable`)
+    let taken = if dead.is_empty() { Vec::new() } else { cx.addresses_taken(f) };
+    let kept: Vec<BlockId> = dead.iter().copied().filter(|&b| f.block(b).name.as_ref().is_some_and(|n| taken.contains(n))).collect();
+    dead.retain(|b| !kept.contains(b));
     for &b in &dead {
         for i in f.block(b).insts.clone() {
             if !f.inst(i).ty.is_void() {
@@ -1966,5 +2000,10 @@ mod tests {
     #[test]
     fn branches() {
         check("sccp", include_str!("../../tests/opt/sccp/branches.ll"), include_str!("../../tests/opt/sccp/branches.expected.ll"));
+    }
+
+    #[test]
+    fn indirect_branches() {
+        check("sccp", include_str!("../../tests/opt/sccp/indirectbr.ll"), include_str!("../../tests/opt/sccp/indirectbr.expected.ll"));
     }
 }

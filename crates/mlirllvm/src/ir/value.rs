@@ -270,3 +270,73 @@ pub fn sign_extend(v: u128, width: u32) -> i128 {
         ((v << s) as i128) >> s
     }
 }
+
+impl Constant {
+    /// The `blockaddress(@func, %block)`s the constant is or holds, as `(func, block)`.
+    pub(crate) fn block_addresses(&self, out: &mut Vec<(String, String)>) {
+        match &self.kind {
+            ConstKind::BlockAddress(f, b) => out.push((f.clone(), b.clone())),
+            ConstKind::Aggregate(es) => es.iter().for_each(|e| e.block_addresses(out)),
+            ConstKind::Splat(e) => e.block_addresses(out),
+            ConstKind::Expr(e) => match &**e {
+                ConstExpr::Gep { base, indices, .. } => {
+                    base.block_addresses(out);
+                    indices.iter().for_each(|x| x.block_addresses(out));
+                }
+                ConstExpr::Cast { v, .. } => v.block_addresses(out),
+                ConstExpr::Bin { a, b, .. } | ConstExpr::ICmp { a, b, .. } | ConstExpr::FCmp { a, b, .. } => {
+                    a.block_addresses(out);
+                    b.block_addresses(out);
+                }
+            },
+            _ => {}
+        }
+    }
+
+    /// Whether the constant is or holds `blockaddress(@func, %block)`.
+    pub(crate) fn has_block_address(&self, func: &str, block: &str) -> bool {
+        match &self.kind {
+            ConstKind::BlockAddress(f, b) => f == func && b == block,
+            ConstKind::Aggregate(es) => es.iter().any(|e| e.has_block_address(func, block)),
+            ConstKind::Splat(e) => e.has_block_address(func, block),
+            ConstKind::Expr(e) => match &**e {
+                ConstExpr::Gep { base, indices, .. } => base.has_block_address(func, block) || indices.iter().any(|x| x.has_block_address(func, block)),
+                ConstExpr::Cast { v, .. } => v.has_block_address(func, block),
+                ConstExpr::Bin { a, b, .. } | ConstExpr::ICmp { a, b, .. } | ConstExpr::FCmp { a, b, .. } => {
+                    a.has_block_address(func, block) || b.has_block_address(func, block)
+                }
+            },
+            _ => false,
+        }
+    }
+}
+
+impl Constant {
+    /// Every `blockaddress(@func, %from)` in the constant made one of `%to`, or with no `to` (the
+    /// block gone) `inttoptr (i32 1 to ptr)` (LLVM's `~BasicBlock`).
+    pub(crate) fn retarget_block(&mut self, func: &str, from: &str, to: Option<&str>) {
+        match &mut self.kind {
+            ConstKind::BlockAddress(f, b) if f == func && b == from => match to {
+                Some(t) => *b = String::from(t),
+                None => {
+                    let one = Constant::int(32, 1);
+                    *self = Constant { ty: self.ty.clone(), kind: ConstKind::Expr(Box::new(ConstExpr::Cast { op: CastOp::IntToPtr, v: one })) };
+                }
+            },
+            ConstKind::Aggregate(es) => es.iter_mut().for_each(|e| e.retarget_block(func, from, to)),
+            ConstKind::Splat(e) => e.retarget_block(func, from, to),
+            ConstKind::Expr(e) => match &mut **e {
+                ConstExpr::Gep { base, indices, .. } => {
+                    base.retarget_block(func, from, to);
+                    indices.iter_mut().for_each(|x| x.retarget_block(func, from, to));
+                }
+                ConstExpr::Cast { v, .. } => v.retarget_block(func, from, to),
+                ConstExpr::Bin { a, b, .. } | ConstExpr::ICmp { a, b, .. } | ConstExpr::FCmp { a, b, .. } => {
+                    a.retarget_block(func, from, to);
+                    b.retarget_block(func, from, to);
+                }
+            },
+            _ => {}
+        }
+    }
+}

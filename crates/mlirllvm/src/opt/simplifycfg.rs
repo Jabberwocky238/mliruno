@@ -26,7 +26,7 @@ use alloc::vec::Vec;
 use super::effects::{call_is, call_memory};
 use super::simplify::removable;
 use super::{Context, FunctionPass};
-use crate::ir::{BinOp, BlockId, CastOp, Constant, Function, Inst, InstId, Module, Op, Type, Value};
+use crate::ir::{BinOp, BlockId, CastOp, ConstKind, Constant, Function, Inst, InstId, Module, Op, Type, Value};
 
 pub struct SimplifyCfg;
 
@@ -36,18 +36,23 @@ impl FunctionPass for SimplifyCfg {
     }
 
     fn run(&self, f: &mut Function, cx: &Context<'_>) -> bool {
-        run(f, cx.module)
+        if f.is_declaration() {
+            return false;
+        }
+        let taken = Taken::of(f, cx);
+        let changed = simplify(f, cx.module, &taken);
+        for (block, to) in taken.gone(f) {
+            cx.block_gone(&f.name, &block, to.as_deref());
+        }
+        changed
     }
 }
 
 /// LLVM's `simplifyFunctionCFGImpl`.
-pub fn run(f: &mut Function, module: &Module) -> bool {
-    if f.is_declaration() {
-        return false;
-    }
+fn simplify(f: &mut Function, module: &Module, taken: &Taken<'_, '_>) -> bool {
     let mut ever = remove_unreachable(f, module);
     ever |= tail_merge(f);
-    ever |= iterate(f);
+    ever |= iterate(f, taken);
     if !ever {
         return false;
     }
@@ -55,10 +60,66 @@ pub fn run(f: &mut Function, module: &Module) -> bool {
         return true;
     }
     loop {
-        let again = iterate(f) | remove_unreachable(f, module);
+        let again = iterate(f, taken) | remove_unreachable(f, module);
         if !again {
             return true;
         }
+    }
+}
+
+/// Which blocks of the function have their address taken (LLVM's `hasAddressTaken`): asked of
+/// the module only when a `blockaddress` of the function was there to begin with.
+struct Taken<'c, 'm> {
+    cx: &'c Context<'m>,
+    any: bool,
+    /// The names of the blocks whose address was taken at the start.
+    start: Vec<String>,
+    /// The blocks folded into their successor (`TryToSimplifyUncondBranchFromEmptyBlock`): the
+    /// addresses of the one are the other's.
+    redirects: core::cell::RefCell<Vec<(String, String)>>,
+}
+
+impl<'c, 'm> Taken<'c, 'm> {
+    fn of(f: &Function, cx: &'c Context<'m>) -> Self {
+        let taken = cx.addresses_taken(f);
+        let start: Vec<String> = f.layout.iter().filter_map(|&b| f.block(b).name.clone()).filter(|n| taken.contains(n)).collect();
+        Taken { cx, any: !start.is_empty(), start, redirects: core::cell::RefCell::new(Vec::new()) }
+    }
+
+    fn block(&self, f: &Function, b: BlockId) -> bool {
+        self.any && self.cx.address_taken(f, b)
+    }
+
+    /// The blocks whose address was taken that are gone, each with the block its address is now
+    /// of, if any; their `blockaddress`es in `f` made so.
+    fn gone(&self, f: &mut Function) -> Vec<(String, Option<String>)> {
+        let mut out = Vec::new();
+        if !self.any {
+            return out;
+        }
+        let live: Vec<String> = f.layout.iter().filter_map(|&b| f.block(b).name.clone()).collect();
+        let redirects = self.redirects.borrow();
+        for name in &self.start {
+            if live.contains(name) {
+                continue;
+            }
+            let mut to = Some(name.clone());
+            while let Some(t) = to.clone()
+                && !live.contains(&t)
+            {
+                to = redirects.iter().find(|(x, _)| *x == t).map(|(_, y)| y.clone());
+            }
+            let fname = f.name.clone();
+            for inst in &mut f.insts {
+                for a in &mut inst.args {
+                    if let Value::Const(c) = a {
+                        c.retarget_block(&fname, name, to.as_deref());
+                    }
+                }
+            }
+            out.push((name.clone(), to));
+        }
+        out
     }
 }
 
@@ -120,6 +181,11 @@ fn phi_constant(f: &Function, phi: InstId) -> Option<Value> {
 /// LLVM's `BasicBlock::removePredecessor`: the first entry for `pred` out of each phi of `b`
 /// (the last entry takes its place); a phi left with one value replaced by it.
 pub(super) fn remove_predecessor(f: &mut Function, b: BlockId, pred: BlockId) {
+    remove_predecessor_keeping(f, b, pred, false);
+}
+
+/// [`remove_predecessor`], a phi left of one value kept when `keep` (`KeepOneInputPHIs`).
+fn remove_predecessor_keeping(f: &mut Function, b: BlockId, pred: BlockId, keep: bool) {
     let ps = phis(f, b);
     let Some(&first) = ps.first() else { return };
     let n = f.inst(first).args.len();
@@ -134,7 +200,7 @@ pub(super) fn remove_predecessor(f: &mut Function, b: BlockId, pred: BlockId) {
             replace_and_erase(f, b, phi, &p);
             continue;
         }
-        if n == 1 {
+        if n == 1 || keep {
             continue;
         }
         if let Some(v) = phi_constant(f, phi) {
@@ -327,7 +393,7 @@ fn loop_headers(f: &Function) -> BTreeSet<BlockId> {
 }
 
 /// LLVM's `iterativelySimplifyCFG`.
-fn iterate(f: &mut Function) -> bool {
+fn iterate(f: &mut Function, taken: &Taken<'_, '_>) -> bool {
     let headers = loop_headers(f);
     let mut changed = false;
     let mut cache = Preds::default();
@@ -342,7 +408,7 @@ fn iterate(f: &mut Function) -> bool {
                 continue;
             }
             loop {
-                let (c, again) = simplify_once(f, b, &headers, &mut cache);
+                let (c, again) = simplify_once(f, b, &headers, &mut cache, taken);
                 local |= c;
                 if c {
                     cache.clear();
@@ -365,7 +431,7 @@ fn iterate(f: &mut Function) -> bool {
 }
 
 /// LLVM's `simplifyOnce`: whether it changed something, and whether to look at `b` again.
-fn simplify_once(f: &mut Function, b: BlockId, headers: &BTreeSet<BlockId>, cache: &mut Preds) -> (bool, bool) {
+fn simplify_once(f: &mut Function, b: BlockId, headers: &BTreeSet<BlockId>, cache: &mut Preds, taken: &Taken<'_, '_>) -> (bool, bool) {
     let entry = f.entry() == Some(b);
     let ps = cache.of(f, b);
     if (ps.is_empty() && !entry) || ps == [b] {
@@ -377,12 +443,15 @@ fn simplify_once(f: &mut Function, b: BlockId, headers: &BTreeSet<BlockId>, cach
         cache.clear();
     }
     changed |= duplicate_phis(f, b);
-    if merge_into_predecessor(f, b, cache) {
+    // (not a block whose address is taken)
+    if !taken.block(f, b) && merge_into_predecessor(f, b, cache) {
         return (true, false);
     }
     if let Some(&first) = f.block(b).insts.first()
         && let Op::Phi { blocks, .. } = &f.inst(first).op
         && blocks.len() == 2
+        && !(taken.any
+            && if_condition(f, b, cache).is_some_and(|(dom, t, e)| [t, e].iter().any(|&x| x != dom && taken.block(f, x))))
     {
         let (c, folded) = fold_two_entry_phi(f, b, cache);
         if c {
@@ -398,7 +467,12 @@ fn simplify_once(f: &mut Function, b: BlockId, headers: &BTreeSet<BlockId>, cach
         if common_dest::fold_branch_to_common_dest(f, b, cache) {
             return (true, true);
         }
-        if cache.single(f, s0).is_some() && cache.single(f, s1).is_some() && hoist_common(f, b, s0, s1) {
+        if cache.single(f, s0).is_some()
+            && cache.single(f, s1).is_some()
+            && !taken.block(f, s0)
+            && !taken.block(f, s1)
+            && hoist_common(f, b, s0, s1)
+        {
             cache.clear();
             return (true, true);
         }
@@ -417,11 +491,93 @@ fn simplify_once(f: &mut Function, b: BlockId, headers: &BTreeSet<BlockId>, cach
     if let Op::Br(succ) = f.inst(t).op {
         let first = f.block(b).insts.iter().copied().find(|&i| !f.is_phi(i));
         let need_loop = !headers.is_empty() && cache.of(f, b).len() >= 2 && (headers.contains(&b) || headers.contains(&succ));
-        if first == Some(t) && !entry && !need_loop && fold_empty(f, b, succ, cache) {
-            return (true, false);
+        if first == Some(t) && !entry && !need_loop {
+            // (its addresses become its successor's)
+            let (bname, sname) = (f.block(b).name.clone(), f.block(succ).name.clone());
+            if fold_empty(f, b, succ, cache) {
+                if taken.any
+                    && let (Some(x), Some(y)) = (bname, sname)
+                {
+                    taken.redirects.borrow_mut().push((x, y));
+                }
+                return (true, false);
+            }
         }
     }
+    if matches!(f.inst(t).op, Op::IndirectBr(_)) {
+        changed |= simplify_indirect_br(f, b, taken);
+    }
     (changed, false)
+}
+
+/// LLVM's `simplifyIndirectBr`: the destinations whose address is not taken, and those again,
+/// dropped; of none left `unreachable`, of one a branch.
+fn simplify_indirect_br(f: &mut Function, b: BlockId, taken: &Taken<'_, '_>) -> bool {
+    let Some(t) = f.terminator(b) else { return false };
+    let Op::IndirectBr(dests) = f.inst(t).op.clone() else { return false };
+    let mut kept: Vec<BlockId> = Vec::new();
+    for d in dests.iter().copied() {
+        if !taken.block(f, d) || kept.contains(&d) {
+            remove_predecessor(f, d, b);
+        } else {
+            kept.push(d);
+        }
+    }
+    let changed = kept.len() != dests.len();
+    let args = f.inst(t).args.clone();
+    match kept[..] {
+        [] => {
+            set_terminator(f, b, Op::Unreachable, Vec::new());
+            delete_dead(f, &args[0]);
+            true
+        }
+        [d] => {
+            set_terminator(f, b, Op::Br(d), Vec::new());
+            delete_dead(f, &args[0]);
+            true
+        }
+        _ => {
+            if changed {
+                f.inst_mut(t).op = Op::IndirectBr(kept);
+            }
+            changed | indirect_br_on_select(f, b)
+        }
+    }
+}
+
+/// LLVM's `simplifyIndirectBrOnSelect`: an indirectbr on a select of two blockaddresses a
+/// branch on its condition (`simplifyTerminatorOnSelect`).
+fn indirect_br_on_select(f: &mut Function, b: BlockId) -> bool {
+    let Some(t) = f.terminator(b) else { return false };
+    let Value::Inst(s) = f.inst(t).args[0].clone() else { return false };
+    if !matches!(f.inst(s).op, Op::Select(_)) {
+        return false;
+    }
+    let block_of = |v: &Value| match v.as_const().map(|c| &c.kind) {
+        Some(ConstKind::BlockAddress(func, name)) if *func == f.name => f.layout.iter().copied().find(|&x| f.block(x).name.as_deref() == Some(name.as_str())),
+        _ => None,
+    };
+    let (Some(tb), Some(fb)) = (block_of(&f.inst(s).args[1]), block_of(&f.inst(s).args[2])) else { return false };
+    let cond = f.inst(s).args[0].clone();
+    let (mut keep1, mut keep2) = (Some(tb), (tb != fb).then_some(fb));
+    for succ in f.successors(b) {
+        if Some(succ) == keep1 {
+            keep1 = None;
+        } else if Some(succ) == keep2 {
+            keep2 = None;
+        } else {
+            remove_predecessor_keeping(f, succ, b, true);
+        }
+    }
+    match (keep1, keep2) {
+        (None, None) if tb == fb => set_terminator(f, b, Op::Br(tb), Vec::new()),
+        (None, None) => set_terminator(f, b, Op::CondBr(tb, fb), vec![cond]),
+        (Some(_), k2) if k2.is_some() || tb == fb => set_terminator(f, b, Op::Unreachable, Vec::new()),
+        (None, _) => set_terminator(f, b, Op::Br(tb), Vec::new()),
+        (Some(_), _) => set_terminator(f, b, Op::Br(fb), Vec::new()),
+    }
+    delete_dead(f, &Value::Inst(s));
+    true
 }
 
 /// LLVM's `ConstantFoldTerminator` (a `switch` of one case is left as it is).
@@ -440,6 +596,27 @@ fn constant_fold_terminator(f: &mut Function, b: BlockId) -> bool {
             let (to, old) = if c != 0 { (x, y) } else { (y, x) };
             remove_predecessor(f, old, b);
             set_terminator(f, b, Op::Br(to), Vec::new());
+            true
+        }
+        // indirectbr blockaddress(@f, %bb): br %bb (`unreachable` if not a destination)
+        Op::IndirectBr(dests) => {
+            let Some(Constant { kind: ConstKind::BlockAddress(func, name), .. }) = inst.args[0].as_const() else { return false };
+            if *func != f.name {
+                return false;
+            }
+            let only = dests.iter().copied().find(|&d| f.block(d).name.as_deref() == Some(name.as_str()));
+            let mut keep = only;
+            for d in dests {
+                if Some(d) == keep {
+                    keep = None;
+                } else {
+                    remove_predecessor(f, d, b);
+                }
+            }
+            match only {
+                Some(d) => set_terminator(f, b, Op::Br(d), Vec::new()),
+                None => set_terminator(f, b, Op::Unreachable, Vec::new()),
+            }
             true
         }
         Op::Switch { default, mut cases } => {
@@ -1286,5 +1463,10 @@ mod tests {
     #[test]
     fn common_dest() {
         check("simplifycfg", include_str!("../../tests/opt/simplifycfg/common.ll"), include_str!("../../tests/opt/simplifycfg/common.expected.ll"));
+    }
+
+    #[test]
+    fn indirect_branches() {
+        check("simplifycfg", include_str!("../../tests/opt/simplifycfg/indirectbr.ll"), include_str!("../../tests/opt/simplifycfg/indirectbr.expected.ll"));
     }
 }

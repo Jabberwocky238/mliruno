@@ -114,9 +114,9 @@ impl State<'_> {
             if !safe_to_speculate(f.inst(i)) && self.after_implicit_control_flow(f, module, b, i) {
                 return false;
             }
-            // a critical edge: LLVM splits it and tries again
+            // not across an indirectbr; a critical edge: LLVM splits it and tries again
             let Some(t) = f.terminator(p) else { return false };
-            if f.inst(t).op.successors().len() > 1 {
+            if matches!(f.inst(t).op, Op::IndirectBr(_)) || f.inst(t).op.successors().len() > 1 {
                 return false;
             }
             let Some(n) = self.pre_insert(f, names, i, p, b) else { return false };

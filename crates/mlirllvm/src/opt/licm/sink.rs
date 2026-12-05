@@ -280,6 +280,15 @@ impl Sinker<'_> {
                 {
                     continue;
                 }
+                // canSplitPredecessors: no exit reached from an indirectbr
+                let indirect = |x: BlockId| {
+                    f.layout.iter().any(|&p| {
+                        f.terminator(p).is_some_and(|t| matches!(&f.inst(t).op, Op::IndirectBr(bs) if bs.contains(&x)))
+                    })
+                };
+                if outside.iter().any(|&pn| at[pn.0 as usize].is_some_and(indirect)) {
+                    continue;
+                }
                 let mut copies: Vec<(BlockId, InstId)> = Vec::new();
                 for pn in outside {
                     let x = at[pn.0 as usize].expect("in a block");

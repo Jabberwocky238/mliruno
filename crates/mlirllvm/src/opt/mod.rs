@@ -58,16 +58,22 @@ pub struct Context<'m> {
     pub module: &'m Module,
     /// The module's data layout (LLVM's defaults when it has none).
     pub layout: &'m Layout,
+    /// The module's `blockaddress`es before the passes ([`Module::block_addresses`]).
+    addresses: &'m [(alloc::string::String, alloc::string::String, alloc::string::String)],
     /// The functions declared on the way, in the order declared.
     declared: RefCell<Vec<Function>>,
     /// The strings made globals on the way ([`Context::global_string`]), in the order made.
     strings: RefCell<Vec<Vec<u8>>>,
+    /// The blocks gone whose address was taken: the function, the block, the block its address
+    /// is now of, if any ([`Context::block_gone`]).
+    blocks: RefCell<Vec<(alloc::string::String, alloc::string::String, Option<alloc::string::String>)>>,
 }
 
 impl<'m> Context<'m> {
-    /// `layout` is `module`'s ([`Context::layout_of`]).
-    pub fn new(module: &'m Module, layout: &'m Layout) -> Context<'m> {
-        Context { module, layout, declared: RefCell::new(Vec::new()), strings: RefCell::new(Vec::new()) }
+    /// `layout` is `module`'s ([`Context::layout_of`]); `addresses` its `blockaddress`es
+    /// ([`Module::block_addresses`]).
+    pub(crate) fn new(module: &'m Module, layout: &'m Layout, addresses: &'m [(alloc::string::String, alloc::string::String, alloc::string::String)]) -> Context<'m> {
+        Context { module, layout, addresses, declared: RefCell::new(Vec::new()), strings: RefCell::new(Vec::new()), blocks: RefCell::new(Vec::new()) }
     }
 
     /// The data layout of `module`.
@@ -101,6 +107,44 @@ impl<'m> Context<'m> {
         let mut strings = self.strings.borrow_mut();
         strings.push(s.to_vec());
         format!("\u{1}str{}", strings.len() - 1)
+    }
+
+    /// Whether block `b` of `f` has its address taken (LLVM's `hasAddressTaken`): a
+    /// `blockaddress` of it in `f`, in a global or in another function.
+    pub(crate) fn address_taken(&self, f: &Function, b: crate::ir::BlockId) -> bool {
+        let Some(name) = f.block(b).name.as_deref() else { return false };
+        self.addresses.iter().any(|(w, func, block)| *w != f.name && *func == f.name && block == name)
+            || f.walk().any(|(_, i)| f.inst(i).args.iter().any(|a| matches!(a, crate::ir::Value::Const(c) if c.has_block_address(&f.name, name))))
+    }
+
+    /// The names of `f`'s blocks whose address is taken ([`Context::address_taken`]), with one
+    /// walk of `f`.
+    pub(crate) fn addresses_taken(&self, f: &Function) -> Vec<alloc::string::String> {
+        // (a pass makes no `blockaddress`: none in the module, none in `f`)
+        if self.addresses.is_empty() {
+            return Vec::new();
+        }
+        let mut out: Vec<alloc::string::String> =
+            self.addresses.iter().filter(|(w, func, _)| *w != f.name && *func == f.name).map(|(_, _, b)| b.clone()).collect();
+        let mut found = Vec::new();
+        for (_, i) in f.walk() {
+            for a in &f.inst(i).args {
+                if let crate::ir::Value::Const(c) = a {
+                    c.block_addresses(&mut found);
+                }
+            }
+        }
+        out.extend(found.into_iter().filter(|(func, _)| *func == f.name).map(|(_, b)| b));
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    /// Block `block` of `func`, whose address was taken, gone: the `blockaddress`es of it in the
+    /// module's globals and other functions made of `to`, or with none `inttoptr (i32 1 to ptr)`,
+    /// after the passes on this function ran (a function pass cannot change the module).
+    pub(crate) fn block_gone(&self, func: &str, block: &str, to: Option<&str>) {
+        self.blocks.borrow_mut().push((func.into(), block.into(), to.map(Into::into)));
     }
 
     /// What `see` makes of the function `name` as declared on the way (for one the module has,
@@ -227,6 +271,7 @@ impl Pipeline<'_, '_> {
                     Pass::Module(_) => None,
                 })
                 .collect();
+            let addresses = m.block_addresses();
             // the definitions out, the declarations and the definitions' headers (their types and
             // attributes) left for the passes to see
             let mut fs = Vec::new();
@@ -241,17 +286,18 @@ impl Pipeline<'_, '_> {
                 }
             }
             let layout = Context::layout_of(m);
-            let made: Vec<(Vec<Function>, Vec<Vec<u8>>)> = {
-                let (m, layout, group) = (&*m, &layout, &group);
+            #[allow(clippy::type_complexity, reason = "what each task hands back")]
+            let made: Vec<(Vec<Function>, Vec<Vec<u8>>, Vec<(alloc::string::String, alloc::string::String, Option<alloc::string::String>)>)> = {
+                let (m, layout, group, addresses) = (&*m, &layout, &group, &addresses[..]);
                 let tasks: Vec<_> = fs
                     .iter_mut()
                     .map(|f| {
                         move || {
-                            let cx = Context::new(m, layout);
+                            let cx = Context::new(m, layout, addresses);
                             for p in group {
                                 p.run(f, &cx);
                             }
-                            (cx.declared.into_inner(), cx.strings.into_inner())
+                            (cx.declared.into_inner(), cx.strings.into_inner(), cx.blocks.into_inner())
                         }
                     })
                     .collect();
@@ -259,8 +305,10 @@ impl Pipeline<'_, '_> {
             };
             // the strings made globals, in the order of the functions
             let mut declared = Vec::new();
-            for (f, (d, strings)) in fs.iter_mut().zip(made) {
+            let mut gone = Vec::new();
+            for (f, (d, strings, blocks)) in fs.iter_mut().zip(made) {
                 declared.push(d);
+                gone.extend(blocks);
                 for (k, s) in strings.into_iter().enumerate() {
                     let name = m.unique_global_name("str");
                     let mut bytes = s;
@@ -289,6 +337,23 @@ impl Pipeline<'_, '_> {
                 .collect();
             for f in declared.into_iter().flatten() {
                 m.declare(f);
+            }
+            // the blockaddresses of blocks gone, in the globals and the functions
+            for (func, block, to) in &gone {
+                for g in &mut m.globals {
+                    if let Some(c) = &mut g.init {
+                        c.retarget_block(func, block, to.as_deref());
+                    }
+                }
+                for f in &mut m.functions {
+                    for inst in &mut f.insts {
+                        for a in &mut inst.args {
+                            if let crate::ir::Value::Const(c) = a {
+                                c.retarget_block(func, block, to.as_deref());
+                            }
+                        }
+                    }
+                }
             }
             declare_intrinsics(m);
             m.renumber_groups();

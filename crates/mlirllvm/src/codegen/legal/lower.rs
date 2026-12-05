@@ -86,6 +86,7 @@ fn what(op: &Op) -> &'static str {
         Op::Ret => "ret",
         Op::Br(_) | Op::CondBr(..) => "br",
         Op::Switch { .. } => "switch",
+        Op::IndirectBr(_) => "indirectbr",
         Op::Unreachable => "unreachable",
         Op::Resume => "resume",
         Op::Bin(b, _) => b.keyword(),
@@ -1118,6 +1119,7 @@ impl<'x, 'i> Tr<'x, 'i> {
                 self.emit(lir::Op::Fence(a.ordering), Vec::new(), &[]);
             }
             Op::Invoke { .. } | Op::LandingPad { .. } | Op::Resume => return Err(Error("exceptions are not supported yet".into())),
+            Op::IndirectBr(_) => return Err(Error("indirectbr is not compiled".into())),
             Op::Phi { .. } => return Err(Error("a phi after the start of a block".into())),
         }
         Ok(())

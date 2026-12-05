@@ -435,6 +435,10 @@ impl State<'_> {
                 continue;
             }
             if f.successors(pred).len() != 1 {
+                // an edge of an indirectbr cannot be split
+                if f.terminator(pred).is_some_and(|t| matches!(f.inst(t).op, Op::IndirectBr(_))) {
+                    return false;
+                }
                 if lands {
                     return false;
                 }

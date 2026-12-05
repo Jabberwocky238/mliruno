@@ -232,6 +232,30 @@ impl Module {
         n
     }
 
+    /// The `blockaddress`es in the module, each as `(where, function, block)`: `where` the
+    /// function that has it, empty for a global's initializer.
+    pub(crate) fn block_addresses(&self) -> Vec<(String, String, String)> {
+        let mut out = Vec::new();
+        let mut found = Vec::new();
+        for g in &self.globals {
+            if let Some(c) = &g.init {
+                c.block_addresses(&mut found);
+            }
+        }
+        out.extend(found.drain(..).map(|(f, b)| (String::new(), f, b)));
+        for func in &self.functions {
+            for (_, i) in func.walk() {
+                for a in &func.inst(i).args {
+                    if let Value::Const(c) = a {
+                        c.block_addresses(&mut found);
+                    }
+                }
+            }
+            out.extend(found.drain(..).map(|(f, b)| (func.name.clone(), f, b)));
+        }
+        out
+    }
+
     /// LLVM's `inferNonMandatoryLibFuncAttrs` of function `k`, there already: the attributes of
     /// declaration `f` added to its (a memory attribute met with its own).
     fn infer(&mut self, k: usize, f: Function) {

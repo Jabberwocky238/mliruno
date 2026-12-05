@@ -8,6 +8,7 @@
 //! | `Ret` | the value, if any |
 //! | `CondBr` | the condition |
 //! | `Switch` | the value (the cases' values are in the op) |
+//! | `IndirectBr` | the address |
 //! | `Resume` | the value |
 //! | `Bin`, `ICmp`, `FCmp` | the two operands |
 //! | `FNeg`, `Cast`, `Freeze` | the operand |
@@ -57,6 +58,8 @@ pub enum Op {
     Br(BlockId),
     CondBr(BlockId, BlockId),
     Switch { default: BlockId, cases: Vec<(Constant, BlockId)> },
+    /// `indirectbr ptr %a, [label %x, ...]`: to the block the address is of, one of these.
+    IndirectBr(Vec<BlockId>),
     Unreachable,
     Resume,
     Bin(BinOp, Flags),
@@ -88,7 +91,7 @@ pub enum Op {
 impl Op {
     /// Whether it ends a block.
     pub fn is_terminator(&self) -> bool {
-        matches!(self, Self::Ret | Self::Br(_) | Self::CondBr(..) | Self::Switch { .. } | Self::Unreachable | Self::Resume | Self::Invoke { .. })
+        matches!(self, Self::Ret | Self::Br(_) | Self::CondBr(..) | Self::Switch { .. } | Self::IndirectBr(_) | Self::Unreachable | Self::Resume | Self::Invoke { .. })
     }
 
     /// The blocks it branches to.
@@ -97,6 +100,7 @@ impl Op {
             Self::Br(b) => alloc::vec![*b],
             Self::CondBr(t, f) => alloc::vec![*t, *f],
             Self::Switch { default, cases } => core::iter::once(*default).chain(cases.iter().map(|c| c.1)).collect(),
+            Self::IndirectBr(bs) => bs.clone(),
             Self::Invoke { normal, unwind, .. } => alloc::vec![*normal, *unwind],
             _ => Vec::new(),
         }
@@ -108,6 +112,7 @@ impl Op {
             Self::Br(b) => alloc::vec![b],
             Self::CondBr(t, f) => alloc::vec![t, f],
             Self::Switch { default, cases } => core::iter::once(default).chain(cases.iter_mut().map(|c| &mut c.1)).collect(),
+            Self::IndirectBr(bs) => bs.iter_mut().collect(),
             Self::Invoke { normal, unwind, .. } => alloc::vec![normal, unwind],
             _ => Vec::new(),
         }

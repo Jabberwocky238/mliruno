@@ -500,6 +500,18 @@ impl Writer<'_> {
                 }
                 f.write_str("  ]")?;
             }
+            Op::IndirectBr(bs) => {
+                f.write_str("indirectbr ")?;
+                self.typed(f, &a[0])?;
+                f.write_str(", [")?;
+                for (k, b) in bs.iter().enumerate() {
+                    if k > 0 {
+                        f.write_str(", ")?;
+                    }
+                    self.label(f, *b)?;
+                }
+                f.write_str("]")?;
+            }
             Op::Unreachable => f.write_str("unreachable")?,
             Op::Resume => {
                 f.write_str("resume ")?;

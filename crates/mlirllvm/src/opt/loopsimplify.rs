@@ -105,7 +105,8 @@ fn simplify_one(
                     .into_iter()
                     .filter(|&p| !l.contains(p) && dt.is_reachable(p)),
             );
-            if !outside.is_empty() {
+            // (no edge of an indirectbr split: the loop is left without one)
+            if !outside.is_empty() && !outside.iter().any(|&p| indirect(f, p)) {
                 let blocks = l.blocks.clone();
                 let pre = split_predecessors(f, h, &outside, ".preheader");
                 place_carefully(f, pre, &outside, &blocks);
@@ -129,7 +130,7 @@ fn simplify_one(
                 seen.push(s);
                 let ps = unique(preds(dt, s).into_iter());
                 let inside: Vec<BlockId> = ps.iter().copied().filter(|&p| l.contains(p)).collect();
-                if inside.len() != ps.len() {
+                if inside.len() != ps.len() && !inside.iter().any(|&p| indirect(f, p)) {
                     rewrite.push((s, inside));
                 }
             }
@@ -161,12 +162,20 @@ fn simplify_one(
                     continue;
                 }
             }
-            unique_backedge(f, h, pre, &backedges);
-            changed = true;
+            // (no edge of an indirectbr split)
+            if !preds(dt, h).into_iter().any(|p| indirect(f, p)) {
+                unique_backedge(f, h, pre, &backedges);
+                changed = true;
+            }
         }
         changed |= simplify_header_phis(f, h);
         return changed;
     }
+}
+
+/// Whether block `b` ends in an `indirectbr` (whose edges cannot be split).
+fn indirect(f: &Function, b: BlockId) -> bool {
+    f.terminator(b).is_some_and(|t| matches!(f.inst(t).op, Op::IndirectBr(_)))
 }
 
 /// Whether a block of the loop calls something `convergent`.
@@ -242,6 +251,10 @@ fn partition(f: &mut Function, h: BlockId, l: &super::loops::Loop) -> Option<Vec
             unreachable!()
         };
         let me = Value::Inst(phi);
+        // an edge of an indirectbr cannot be split
+        if (0..blocks.len()).any(|n| (inst.args[n] != me || !l.contains(blocks[n])) && indirect(f, blocks[n])) {
+            return None;
+        }
         if (0..blocks.len()).any(|n| inst.args[n] == me && l.contains(blocks[n])) {
             let outer = (0..blocks.len())
                 .filter(|&n| inst.args[n] != me || !l.contains(blocks[n]))

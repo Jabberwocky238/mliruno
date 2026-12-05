@@ -1298,6 +1298,17 @@ impl Parser {
                 }
                 Op::Switch { default, cases }
             }
+            "indirectbr" => {
+                args.push(self.typed_operand()?.1);
+                self.expect(',')?;
+                self.expect('[')?;
+                let mut bs = Vec::new();
+                while !self.eat(']') {
+                    bs.push(self.label(f, sc)?);
+                    self.eat(',');
+                }
+                Op::IndirectBr(bs)
+            }
             "unreachable" => Op::Unreachable,
             "resume" => {
                 args.push(self.typed_operand()?.1);
