@@ -41,6 +41,8 @@ pub use conversion::ConvertArithToAmdgpu;
 pub use conversion::ConvertMathToFuncs;
 #[cfg(all(feature = "dialect.shape", feature = "dialect.arith", feature = "dialect.scf", feature = "dialect.tensor"))]
 pub use conversion::ConvertShapeToStd;
+#[cfg(all(feature = "dialect.shape", feature = "dialect.cf"))]
+pub use conversion::ConvertShapeConstraints;
 pub use transforms::{cse, equivalent, Canonicalizer, Cse, StripDebugInfo, Transforms, TrivialDce};
 pub use rewrite::{
     apply_greedily, constant_value, operand_constants, try_fold, walk_and_apply, BothPatterns, Canonicalize, Change, DialectList, DialectRewrites, Fold, FoldList, FoldResult, Folded, Folder, Folding, Folds, GreedyConfig, Materialize, NoConstants, NoFolding,

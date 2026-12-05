@@ -31,3 +31,7 @@ pub use math_to_funcs::ConvertMathToFuncs;
 mod shape_to_standard;
 #[cfg(all(feature = "dialect.shape", feature = "dialect.arith", feature = "dialect.scf", feature = "dialect.tensor"))]
 pub use shape_to_standard::ConvertShapeToStd;
+#[cfg(all(feature = "dialect.shape", feature = "dialect.cf"))]
+mod shape_constraints;
+#[cfg(all(feature = "dialect.shape", feature = "dialect.cf"))]
+pub use shape_constraints::ConvertShapeConstraints;
