@@ -5,13 +5,13 @@
 //! condition (and what it implies: the operands of an `and` / `or`, an `icmp eq`'s operands
 //! equal, the inverse comparison's value) known down the edges only it leads to; a load
 //! replaced by what a store or load of the same address left, or `undef` from a fresh alloca,
-//! when no write that may alias is between (also from other blocks, when every path leads to
-//! the same value), or the bits of a wider store's value that covers it ([`coerce`]); identical
-//! phis merged.
+//! when no write that may alias is between, or the bits of a wider store's value that covers it
+//! ([`coerce`]); from other blocks, the values joined by phis, or the load made where one is
+//! missing ([`load_pre`]); identical phis merged.
 //!
 //! Then scalar PRE ([`pre`]).
 //!
-//! Not (yet): PRE of loads (a partially available value stays), branches on a
+//! Not (yet): branches on a
 //! constant (their dead blocks), a load out of a wider load or a `memset` / `memcpy`, calls
 //! (each its own value; any call but a pure intrinsic may write, but an `alloca` it cannot see:
 //! [`capture`]), `llvm.assume`, MemorySSA,
