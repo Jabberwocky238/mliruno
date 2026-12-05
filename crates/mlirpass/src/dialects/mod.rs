@@ -130,6 +130,8 @@ pub use bufferization::OptimizeAllocationLiveness;
 pub use bufferization::BufferDeallocationPipeline;
 #[cfg(all(feature = "dialect.memref", feature = "dialect.arith", feature = "dialect.scf"))]
 pub use memref::ExpandRealloc;
+#[cfg(all(feature = "dialect.memref", feature = "dialect.arith"))]
+pub use memref::{ExpandOps, MemRefReshapeOpConverter};
 #[cfg(all(feature = "dialect.bufferization", feature = "dialect.func", feature = "dialect.memref", feature = "dialect.arith", feature = "dialect.scf"))]
 pub use bufferization::BufferDeallocationSimplification;
 #[cfg(all(feature = "dialect.bufferization", feature = "dialect.func", feature = "dialect.memref", feature = "dialect.arith", feature = "dialect.scf", feature = "dialect.cf"))]
