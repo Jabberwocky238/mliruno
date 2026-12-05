@@ -28,7 +28,6 @@ impl<'a, O> FuncEmitcRegistry<'a> for O where
 {
 }
 
-type Types = EmitcTypes<false, true>;
 
 fn field(i: usize) -> String {
     format!("field{i}")
@@ -39,8 +38,8 @@ fn array(t: &Type<'_>) -> bool {
 }
 
 /// `types` converted, none an array (C returns no arrays)
-fn converted<'a>(types: &[Type<'a>]) -> Option<Vec<Type<'a>>> {
-    types.iter().map(|t| Types::convert_one(t).filter(|c| !array(c))).collect()
+fn converted<'a, T: TypeConversion>(types: &[Type<'a>]) -> Option<Vec<Type<'a>>> {
+    types.iter().map(|t| T::convert_one(t).filter(|c| !array(c))).collect()
 }
 
 /// The `struct return_<types>` packing `types`, its class made before the symbol of the table
@@ -98,20 +97,20 @@ fn multi_return_type<'a, O: FuncEmitcRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>,
     Some(Type::Extended(Box::new(Extended { name: Str::Borrowed("emitc.opaque"), body: Some(Str::Owned(format!("<\"struct {name}\">"))), params: Vec::new() })))
 }
 
-fn call<'a, O: FuncEmitcRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, op: OpId, cpp: bool) -> bool {
+fn call<'a, O: FuncEmitcRegistry<'a>, T: TypeConversion>(rw: &mut Rewriter<'_, 'a, O>, op: OpId, cpp: bool) -> bool {
     let ssa = rw.ssa();
     let results: Vec<ValueId> = ssa.results(op).to_vec();
     if results.len() > 1 && cpp {
         return false;
     }
     let old: Vec<Type<'a>> = results.iter().map(|r| ssa.value_type(*r).clone()).collect();
-    let Some(types) = converted(&old) else { return false };
-    if ssa.operands(op).iter().any(|v| Types::convert_one(ssa.value_type(*v)).is_none()) {
+    let Some(types) = converted::<T>(&old) else { return false };
+    if ssa.operands(op).iter().any(|v| T::convert_one(ssa.value_type(*v)).is_none()) {
         return false;
     }
     let Some(c) = ssa.get::<func::Call<'a>>(op).cloned() else { return false };
     rw.set_before(op);
-    let Some(operands) = rw.converted_operands::<Types>(op) else { return false };
+    let Some(operands) = rw.converted_operands::<T>(op) else { return false };
     let operands_ty: Vec<Type<'a>> = operands.iter().map(|v| rw.ssa().value_type(*v).clone()).collect();
     if results.len() <= 1 {
         let call = emitc::CallOp { callee: c.callee, arg_attrs: c.arg_attrs, res_attrs: c.res_attrs };
@@ -137,19 +136,19 @@ fn call<'a, O: FuncEmitcRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, op: OpId, cp
     true
 }
 
-fn function<'a, O: FuncEmitcRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, op: OpId, cpp: bool) -> bool {
+fn function<'a, O: FuncEmitcRegistry<'a>, T: TypeConversion>(rw: &mut Rewriter<'_, 'a, O>, op: OpId, cpp: bool) -> bool {
     let ssa = rw.ssa();
     let Some(f) = ssa.get::<func::FuncOp<'a>>(op).cloned() else { return false };
     let Type::Function(fty) = &f.function_type else { return false };
     if fty.results.len() > 1 && cpp {
         return false;
     }
-    let Some(inputs) = fty.inputs.iter().map(|t| Types::convert_one(t)).collect::<Option<Vec<_>>>() else { return false };
-    let Some(conv) = converted(&fty.results) else { return false };
+    let Some(inputs) = fty.inputs.iter().map(|t| T::convert_one(t)).collect::<Option<Vec<_>>>() else { return false };
+    let Some(conv) = converted::<T>(&fty.results) else { return false };
     let region = ssa.regions(op)[0];
     let declaration = ssa.blocks(region).is_empty();
     if let Some(&entry) = ssa.blocks(region).first()
-        && ssa.args(entry).iter().any(|a| Types::convert_one(ssa.value_type(*a)).is_none())
+        && ssa.args(entry).iter().any(|a| T::convert_one(ssa.value_type(*a)).is_none())
     {
         return false;
     }
@@ -175,7 +174,7 @@ fn function<'a, O: FuncEmitcRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, op: OpId
         let into = rw.ssa().regions(new)[0];
         rw.inline_region(region, into, 0);
         let entry = rw.ssa().blocks(into)[0];
-        if rw.convert_block_args::<Types>(entry).is_none() {
+        if rw.convert_block_args::<T>(entry).is_none() {
             return false;
         }
     }
@@ -183,18 +182,18 @@ fn function<'a, O: FuncEmitcRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, op: OpId
     true
 }
 
-fn ret<'a, O: FuncEmitcRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, op: OpId, cpp: bool) -> bool {
+fn ret<'a, O: FuncEmitcRegistry<'a>, T: TypeConversion>(rw: &mut Rewriter<'_, 'a, O>, op: OpId, cpp: bool) -> bool {
     let ssa = rw.ssa();
     let n = ssa.operands(op).len();
     if n > 1 && cpp {
         return false;
     }
-    let Some(types) = ssa.operands(op).iter().map(|v| Types::convert_one(ssa.value_type(*v))).collect::<Option<Vec<_>>>() else { return false };
+    let Some(types) = ssa.operands(op).iter().map(|v| T::convert_one(ssa.value_type(*v))).collect::<Option<Vec<_>>>() else { return false };
     if types.iter().any(array) {
         return false;
     }
     rw.set_before(op);
-    let Some(ops) = rw.converted_operands::<Types>(op) else { return false };
+    let Some(ops) = rw.converted_operands::<T>(op) else { return false };
     if n <= 1 {
         rw.replace_with(op, emitc::ReturnOp::default(), emitc::ReturnOp::state(emitc::ReturnOpParts { operand: ops, operand_ty: types }, Vec::new(), None));
         return true;
@@ -250,9 +249,9 @@ impl Lowering for ReturnOpConversion {
 }
 
 /// The pattern of lowering `L` (`CPP`: option `lower-to-cpp`)
-pub struct ToEmitc<L, const CPP: bool>(core::marker::PhantomData<L>);
+pub struct ToEmitc<L, const CPP: bool, T = EmitcTypes<false, true>>(core::marker::PhantomData<(L, T)>);
 
-impl<'a, O: FuncEmitcRegistry<'a>, L: Lowering, const CPP: bool> Pattern<'a, O> for ToEmitc<L, CPP> {
+impl<'a, O: FuncEmitcRegistry<'a>, L: Lowering, const CPP: bool, T: TypeConversion> Pattern<'a, O> for ToEmitc<L, CPP, T> {
     const NAME: &'static str = L::NAME;
 
     fn matches(op: &O) -> bool {
@@ -265,9 +264,9 @@ impl<'a, O: FuncEmitcRegistry<'a>, L: Lowering, const CPP: bool> Pattern<'a, O> 
 
     fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
         match L::KIND {
-            Kind::Call => call(rw, op, CPP),
-            Kind::Func => function(rw, op, CPP),
-            Kind::Return => ret(rw, op, CPP),
+            Kind::Call => call::<O, T>(rw, op, CPP),
+            Kind::Func => function::<O, T>(rw, op, CPP),
+            Kind::Return => ret::<O, T>(rw, op, CPP),
         }
     }
 }

@@ -27,7 +27,6 @@ impl<'a, O> MemrefEmitcRegistry<'a> for O where
 {
 }
 
-type Types = EmitcTypes<false, true>;
 
 fn legal<'a>(t: &Type<'a>) -> Option<Shaped<'a>> {
     match t {
@@ -171,18 +170,18 @@ pub(crate) enum Kind {
     Store,
 }
 
-fn operands_convert<'a, O: MemrefEmitcRegistry<'a>>(ssa: &SSA<'a, O>, op: OpId) -> bool {
-    ssa.operands(op).iter().all(|v| Types::convert_one(ssa.value_type(*v)).is_some())
+fn operands_convert<'a, O: MemrefEmitcRegistry<'a>, T: TypeConversion>(ssa: &SSA<'a, O>, op: OpId) -> bool {
+    ssa.operands(op).iter().all(|v| T::convert_one(ssa.value_type(*v)).is_some())
 }
 
-fn lower<'a, O: MemrefEmitcRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, op: OpId, kind: Kind) -> bool {
+fn lower<'a, O: MemrefEmitcRegistry<'a>, T: TypeConversion>(rw: &mut Rewriter<'_, 'a, O>, op: OpId, kind: Kind) -> bool {
     rw.set_before(op);
     let ssa = rw.ssa();
-    if !operands_convert(ssa, op) {
+    if !operands_convert::<O, T>(ssa, op) {
         return false;
     }
     let result_ty = ssa.results(op).first().map(|r| ssa.value_type(*r).clone());
-    let converted = rw.converted_result::<Types>(op, 0);
+    let converted = rw.converted_result::<T>(op, 0);
     let init = Attribute::dialect("emitc.opaque", "<\"\">");
     match kind {
         Kind::Alloca => {
@@ -207,7 +206,7 @@ fn lower<'a, O: MemrefEmitcRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, op: OpId,
         }
         Kind::Alloc => {
             let Some(s) = result_ty.as_ref().and_then(legal) else { return false };
-            let Some(elem) = Types::convert_one(&s.elem) else { return false };
+            let Some(elem) = T::convert_one(&s.elem) else { return false };
             let align = alignment(rw.ssa(), op);
             let e = &mut E { rw };
             let total = e.total_size(&elem, s.dims().unwrap_or_default().iter().product());
@@ -224,7 +223,7 @@ fn lower<'a, O: MemrefEmitcRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, op: OpId,
             e.rw.replace_converted(op, &[cast]);
         }
         Kind::Dealloc => {
-            let Some(ops) = rw.converted_operands::<Types>(op) else { return false };
+            let Some(ops) = rw.converted_operands::<T>(op) else { return false };
             if !is_ptr(rw.ssa().value_type(ops[0])) {
                 return false;
             }
@@ -237,14 +236,14 @@ fn lower<'a, O: MemrefEmitcRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, op: OpId,
             let ssa = rw.ssa();
             let (src, dst) = (ssa.value_type(ssa.operand(op, 0)).clone(), ssa.value_type(ssa.operand(op, 1)).clone());
             let (Some(s), Some(_)) = (legal(&src), legal(&dst)) else { return false };
-            let Some(elem) = Types::convert_one(&s.elem) else { return false };
+            let Some(elem) = T::convert_one(&s.elem) else { return false };
             let rank0 = s.dims().is_some_and(|d| d.is_empty());
-            let (cs, cd) = (Types::convert_one(&src), Types::convert_one(&dst));
+            let (cs, cd) = (T::convert_one(&src), T::convert_one(&dst));
             let ok = if rank0 { cs.as_ref().is_some_and(is_ptr) && cd.as_ref().is_some_and(is_ptr) } else { cs.as_ref().is_some_and(|t| EmitcType::array_parts(t).is_some()) && cd.as_ref().is_some_and(|t| EmitcType::array_parts(t).is_some()) };
             if !ok {
                 return false;
             }
-            let Some(ops) = rw.converted_operands::<Types>(op) else { return false };
+            let Some(ops) = rw.converted_operands::<T>(op) else { return false };
             let e = &mut E { rw };
             if rank0 {
                 let zero = e.constant(int(0, Type::Index), Type::Index);
@@ -268,7 +267,7 @@ fn lower<'a, O: MemrefEmitcRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, op: OpId,
             if s.shape.is_none() || s.dims().unwrap_or_default().contains(&Dim::DYNAMIC) || alignment(ssa, op).unwrap_or(1) > 1 {
                 return false;
             }
-            let Some(mut res) = Types::convert_one(ty) else { return false };
+            let Some(mut res) = T::convert_one(ty) else { return false };
             let private = match visibility(ssa, op) {
                 Visibility::Nested => return false,
                 v => v == Visibility::Private,
@@ -303,7 +302,7 @@ fn lower<'a, O: MemrefEmitcRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, op: OpId,
             let at = if let Kind::Load = kind { 0 } else { 1 };
             let ssa = rw.ssa();
             let memref_ty = ssa.value_type(ssa.operand(op, at)).clone();
-            if !Types::convert_one(&memref_ty).as_ref().is_some_and(indexable) {
+            if !T::convert_one(&memref_ty).as_ref().is_some_and(indexable) {
                 return false;
             }
             if let Kind::Load = kind
@@ -311,7 +310,7 @@ fn lower<'a, O: MemrefEmitcRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, op: OpId,
             {
                 return false;
             }
-            let Some(ops) = rw.converted_operands::<Types>(op) else { return false };
+            let Some(ops) = rw.converted_operands::<T>(op) else { return false };
             let e = &mut E { rw };
             let Some(sub) = e.element(&memref_ty, ops[at], &ops[at + 1..]) else { return false };
             if let Kind::Load = kind {
@@ -395,9 +394,9 @@ lowering! {
 }
 
 /// The pattern of lowering `L`
-pub struct ToEmitc<L>(core::marker::PhantomData<L>);
+pub struct ToEmitc<L, T = EmitcTypes<false, true>>(core::marker::PhantomData<(L, T)>);
 
-impl<'a, O: MemrefEmitcRegistry<'a>, L: Lowering> Pattern<'a, O> for ToEmitc<L> {
+impl<'a, O: MemrefEmitcRegistry<'a>, L: Lowering, T: TypeConversion> Pattern<'a, O> for ToEmitc<L, T> {
     const NAME: &'static str = L::NAME;
 
     fn matches(op: &O) -> bool {
@@ -405,7 +404,7 @@ impl<'a, O: MemrefEmitcRegistry<'a>, L: Lowering> Pattern<'a, O> for ToEmitc<L> 
     }
 
     fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
-        lower(rw, op, L::KIND)
+        lower::<O, T>(rw, op, L::KIND)
     }
 }
 

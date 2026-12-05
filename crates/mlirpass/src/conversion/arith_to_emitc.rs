@@ -152,14 +152,14 @@ fn nsw<'a, O: ArithEmitcRegistry<'a>>(ssa: &SSA<'a, O>, op: OpId) -> bool {
     matches!(mlirformat::Registry::prop(ssa.op(op), "overflowFlags").or_else(|| mlirformat::Registry::prop(ssa.op(op), "overflow_flags")), Some(Attribute::Extended { ext, .. }) if ext.body.as_deref().is_some_and(|b| b.contains("nsw")))
 }
 
-fn lower<'a, O: ArithEmitcRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, op: OpId, via: Via, to: To) -> bool {
+fn lower<'a, O: ArithEmitcRegistry<'a>, T: TypeConversion>(rw: &mut Rewriter<'_, 'a, O>, op: OpId, via: Via, to: To) -> bool {
     rw.set_before(op);
     let ssa = rw.ssa();
-    let ty_of = |v: &ValueId| EmitcTypes::<true, true>::convert_one(ssa.value_type(*v));
+    let ty_of = |v: &ValueId| T::convert_one(ssa.value_type(*v));
     if ssa.operands(op).iter().any(|v| ty_of(v).is_none()) {
         return false;
     }
-    let result = rw.converted_result::<EmitcTypes<true, true>>(op, 0);
+    let result = rw.converted_result::<T>(op, 0);
     let pred_v = prop_int(rw.ssa(), op, "predicate");
     if let Via::Constant = via {
         let Some(ty) = result else { return false };
@@ -174,7 +174,7 @@ fn lower<'a, O: ArithEmitcRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, op: OpId, 
         e.rw.replace_converted(op, &[v]);
         return true;
     }
-    let ops_ty: Vec<Type<'a>> = rw.ssa().operands(op).iter().map(|v| EmitcTypes::<true, true>::convert_one(rw.ssa().value_type(*v)).unwrap_or(Type::Index)).collect();
+    let ops_ty: Vec<Type<'a>> = rw.ssa().operands(op).iter().map(|v| T::convert_one(rw.ssa().value_type(*v)).unwrap_or(Type::Index)).collect();
     let is_trunc_rounded = rw.ssa().get::<arith::TruncF<'a>>(op).is_some_and(|t| t.roundingmode.is_some());
     let nsw = nsw(rw.ssa(), op);
     // check before anything is made: no rollback
@@ -195,7 +195,7 @@ fn lower<'a, O: ArithEmitcRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, op: OpId, 
     if !ok {
         return false;
     }
-    let Some(ops) = rw.converted_operands::<EmitcTypes<true, true>>(op) else { return false };
+    let Some(ops) = rw.converted_operands::<T>(op) else { return false };
     let ty = result.unwrap_or(Type::int(1));
     let e = &mut E { rw };
     match via {
@@ -386,9 +386,9 @@ lowering! {
 }
 
 /// The pattern of lowering `L`
-pub struct ToEmitc<L>(core::marker::PhantomData<L>);
+pub struct ToEmitc<L, T = EmitcTypes<true, true>>(core::marker::PhantomData<(L, T)>);
 
-impl<'a, O: ArithEmitcRegistry<'a>, L: Lowering> Pattern<'a, O> for ToEmitc<L> {
+impl<'a, O: ArithEmitcRegistry<'a>, L: Lowering, T: TypeConversion> Pattern<'a, O> for ToEmitc<L, T> {
     const NAME: &'static str = L::NAME;
 
     fn matches(op: &O) -> bool {
@@ -396,7 +396,7 @@ impl<'a, O: ArithEmitcRegistry<'a>, L: Lowering> Pattern<'a, O> for ToEmitc<L> {
     }
 
     fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
-        lower(rw, op, L::VIA, L::TO)
+        lower::<O, T>(rw, op, L::VIA, L::TO)
     }
 }
 

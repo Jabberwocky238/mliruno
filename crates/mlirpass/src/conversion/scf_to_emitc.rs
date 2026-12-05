@@ -24,8 +24,6 @@ impl<'a, O> ScfEmitcRegistry<'a> for O where
 {
 }
 
-/// The types emitc supports, `index` as `size_t`
-type Types = EmitcTypes<true, false>;
 
 /// The variables holding values, and the types they hold
 type Vars<'a> = Vec<(ValueId, Type<'a>)>;
@@ -63,11 +61,11 @@ fn load<'a, O: ScfEmitcRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, vars: &Vars<'
 }
 
 /// `values` as the conversion makes them, at the insertion point
-fn remapped<'a, O: ScfEmitcRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, values: &[ValueId]) -> Option<Vec<ValueId>> {
+fn remapped<'a, O: ScfEmitcRegistry<'a>, T: TypeConversion>(rw: &mut Rewriter<'_, 'a, O>, values: &[ValueId]) -> Option<Vec<ValueId>> {
     values
         .iter()
         .map(|v| {
-            let t = Types::convert_one(rw.ssa().value_type(*v))?;
+            let t = T::convert_one(rw.ssa().value_type(*v))?;
             Some(rw.materialize(*v, t))
         })
         .collect()
@@ -79,11 +77,11 @@ fn emitc_yield<'a, O: ScfEmitcRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, result
 }
 
 /// The yield `yield_op` as the assignment of its values to `vars` and an empty `emitc.yield`
-fn lower_yield<'a, O: ScfEmitcRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, vars: &Vars<'a>, yield_op: OpId) -> bool {
+fn lower_yield<'a, O: ScfEmitcRegistry<'a>, T: TypeConversion>(rw: &mut Rewriter<'_, 'a, O>, vars: &Vars<'a>, yield_op: OpId) -> bool {
     let saved = rw.insertion();
     rw.set_before(yield_op);
     let operands: Vec<ValueId> = rw.ssa().operands(yield_op).to_vec();
-    let Some(values) = remapped(rw, &operands) else { return false };
+    let Some(values) = remapped::<O, T>(rw, &operands) else { return false };
     assign(rw, &values, vars);
     emitc_yield(rw, Vec::new());
     rw.erase_op(yield_op);
@@ -97,34 +95,34 @@ fn terminator<'a, O: ScfEmitcRegistry<'a>>(ssa: &SSA<'a, O>, region: RegionId) -
     ssa.blocks(region).last().and_then(|b| ssa.last_op(*b))
 }
 
-fn lower_region<'a, O: ScfEmitcRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, vars: &Vars<'a>, region: RegionId, into: RegionId) -> bool {
+fn lower_region<'a, O: ScfEmitcRegistry<'a>, T: TypeConversion>(rw: &mut Rewriter<'_, 'a, O>, vars: &Vars<'a>, region: RegionId, into: RegionId) -> bool {
     rw.inline_region(region, into, 0);
     let Some(t) = terminator(rw.ssa(), into) else { return false };
-    lower_yield(rw, vars, t)
+    lower_yield::<O, T>(rw, vars, t)
 }
 
 /// Every block of `region` given the converted argument types
-fn convert_region<'a, O: ScfEmitcRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, region: RegionId) -> bool {
+fn convert_region<'a, O: ScfEmitcRegistry<'a>, T: TypeConversion>(rw: &mut Rewriter<'_, 'a, O>, region: RegionId) -> bool {
     let blocks: Vec<BlockId> = rw.ssa().blocks(region).to_vec();
-    blocks.into_iter().all(|b| rw.convert_block_args::<Types>(b).is_some())
+    blocks.into_iter().all(|b| rw.convert_block_args::<T>(b).is_some())
 }
 
-fn converted_results<'a, O: ScfEmitcRegistry<'a>>(ssa: &SSA<'a, O>, op: OpId) -> Option<Vec<Type<'a>>> {
-    ssa.results(op).iter().map(|r| Types::convert_one(ssa.value_type(*r))).collect()
+fn converted_results<'a, O: ScfEmitcRegistry<'a>, T: TypeConversion>(ssa: &SSA<'a, O>, op: OpId) -> Option<Vec<Type<'a>>> {
+    ssa.results(op).iter().map(|r| T::convert_one(ssa.value_type(*r))).collect()
 }
 
-fn for_op<'a, O: ScfEmitcRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+fn for_op<'a, O: ScfEmitcRegistry<'a>, T: TypeConversion>(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
     let ssa = rw.ssa();
     if ssa.get::<scf::For<'a>>(op).is_some_and(|f| f.unsigned_cmp) {
         return false;
     }
-    let Some(types) = converted_results(ssa, op) else { return false };
+    let Some(types) = converted_results::<O, T>(ssa, op) else { return false };
     let region = ssa.regions(op)[0];
-    if ssa.operands(op).iter().any(|v| Types::convert_one(ssa.value_type(*v)).is_none()) || ssa.blocks(region).iter().any(|b| ssa.args(*b).iter().any(|a| Types::convert_one(ssa.value_type(*a)).is_none())) {
+    if ssa.operands(op).iter().any(|v| T::convert_one(ssa.value_type(*v)).is_none()) || ssa.blocks(region).iter().any(|b| ssa.args(*b).iter().any(|a| T::convert_one(ssa.value_type(*a)).is_none())) {
         return false;
     }
     rw.set_before(op);
-    let Some(ops) = rw.converted_operands::<Types>(op) else { return false };
+    let Some(ops) = rw.converted_operands::<T>(op) else { return false };
     let vars = result_vars(rw, op, &types);
     assign(rw, &ops[3..], &vars);
     let iv = rw.ssa().value_type(ops[0]).clone();
@@ -140,13 +138,13 @@ fn for_op<'a, O: ScfEmitcRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -
     if let Some(at) = saved {
         rw.set_insertion(at);
     }
-    if !convert_region(rw, region) {
+    if !convert_region::<O, T>(rw, region) {
         return false;
     }
     let scf_body = rw.ssa().blocks(region)[0];
     rw.merge_blocks(scf_body, body, &replacing);
     let Some(t) = rw.ssa().last_op(body) else { return false };
-    if !lower_yield(rw, &vars, t) {
+    if !lower_yield::<O, T>(rw, &vars, t) {
         return false;
     }
     let results = load(rw, &vars);
@@ -154,20 +152,20 @@ fn for_op<'a, O: ScfEmitcRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -
     true
 }
 
-fn if_op<'a, O: ScfEmitcRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
-    let Some(types) = converted_results(rw.ssa(), op) else { return false };
+fn if_op<'a, O: ScfEmitcRegistry<'a>, T: TypeConversion>(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+    let Some(types) = converted_results::<O, T>(rw.ssa(), op) else { return false };
     rw.set_before(op);
-    let Some(condition) = rw.converted_operand::<Types>(op, 0) else { return false };
+    let Some(condition) = rw.converted_operand::<T>(op, 0) else { return false };
     let vars = result_vars(rw, op, &types);
     let (then_region, else_region) = (rw.modify(op, |s| s.create_region()), rw.modify(op, |s| s.create_region()));
     let condition_ty = rw.ssa().value_type(condition).clone();
     let new = rw.create(emitc::IfOp::default(), emitc::IfOp::state(emitc::IfOpParts { condition, then_region, else_region, condition_ty }, Vec::new(), None));
     let from: Vec<RegionId> = rw.ssa().regions(op).to_vec();
     let into: Vec<RegionId> = rw.ssa().regions(new).to_vec();
-    if !lower_region(rw, &vars, from[0], into[0]) {
+    if !lower_region::<O, T>(rw, &vars, from[0], into[0]) {
         return false;
     }
-    if !rw.ssa().blocks(from[1]).is_empty() && !lower_region(rw, &vars, from[1], into[1]) {
+    if !rw.ssa().blocks(from[1]).is_empty() && !lower_region::<O, T>(rw, &vars, from[1], into[1]) {
         return false;
     }
     rw.set_after(op);
@@ -176,11 +174,11 @@ fn if_op<'a, O: ScfEmitcRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, op: OpId) ->
     true
 }
 
-fn switch_op<'a, O: ScfEmitcRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
-    let Some(types) = converted_results(rw.ssa(), op) else { return false };
+fn switch_op<'a, O: ScfEmitcRegistry<'a>, T: TypeConversion>(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+    let Some(types) = converted_results::<O, T>(rw.ssa(), op) else { return false };
     let Some(cases) = rw.ssa().get::<scf::IndexSwitch<'a>>(op).map(|s| s.cases.clone()) else { return false };
     rw.set_before(op);
-    let Some(arg) = rw.converted_operand::<Types>(op, 0) else { return false };
+    let Some(arg) = rw.converted_operand::<T>(op, 0) else { return false };
     let vars = result_vars(rw, op, &types);
     let from: Vec<RegionId> = rw.ssa().regions(op).to_vec();
     let default_region = rw.modify(op, |s| s.create_region());
@@ -189,7 +187,7 @@ fn switch_op<'a, O: ScfEmitcRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, op: OpId
     let new = rw.create(emitc::SwitchOp { cases }, emitc::SwitchOp::state(emitc::SwitchOpParts { arg, default_region, case_regions, arg_ty }, Vec::new(), None));
     let into: Vec<RegionId> = rw.ssa().regions(new).to_vec();
     for i in (1..from.len()).chain([0]) {
-        if !lower_region(rw, &vars, from[i], into[i]) {
+        if !lower_region::<O, T>(rw, &vars, from[i], into[i]) {
             return false;
         }
     }
@@ -199,16 +197,16 @@ fn switch_op<'a, O: ScfEmitcRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, op: OpId
     true
 }
 
-fn while_op<'a, O: ScfEmitcRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+fn while_op<'a, O: ScfEmitcRegistry<'a>, T: TypeConversion>(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
     let ssa = rw.ssa();
-    let Some(types) = converted_results(ssa, op) else { return false };
+    let Some(types) = converted_results::<O, T>(ssa, op) else { return false };
     let [before, after] = ssa.regions(op)[..] else { return false };
-    let convertible = |r: RegionId| ssa.blocks(r).iter().all(|b| ssa.args(*b).iter().all(|a| Types::convert_one(ssa.value_type(*a)).is_some()));
+    let convertible = |r: RegionId| ssa.blocks(r).iter().all(|b| ssa.args(*b).iter().all(|a| T::convert_one(ssa.value_type(*a)).is_some()));
     if !convertible(before) || !convertible(after) || ssa.blocks(before).is_empty() || ssa.blocks(after).is_empty() {
         return false;
     }
     rw.set_before(op);
-    let Some(inits) = rw.converted_operands::<Types>(op) else { return false };
+    let Some(inits) = rw.converted_operands::<T>(op) else { return false };
     let results = result_vars(rw, op, &types);
     let mut loop_vars = Vec::new();
     for init in inits {
@@ -221,7 +219,7 @@ fn while_op<'a, O: ScfEmitcRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, op: OpId)
     let cond_var = variable(rw, &i1);
     let (body_region, condition_region) = (rw.modify(op, |s| s.create_region()), rw.modify(op, |s| s.create_region()));
     let lowered = rw.create(emitc::DoOp::default(), emitc::DoOp::state(emitc::DoOpParts { body_region, condition_region, __lifetime: core::marker::PhantomData }, Vec::new(), None));
-    if !convert_region(rw, before) || !convert_region(rw, after) {
+    if !convert_region::<O, T>(rw, before) || !convert_region::<O, T>(rw, after) {
         return false;
     }
     let [body_region, cond_region] = rw.ssa().regions(lowered)[..] else { return false };
@@ -233,9 +231,9 @@ fn while_op<'a, O: ScfEmitcRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, op: OpId)
     let Some(cond_op) = terminator(rw.ssa(), body_region) else { return false };
     rw.set_before(cond_op);
     let operands: Vec<ValueId> = rw.ssa().operands(cond_op).to_vec();
-    let Some(args) = remapped(rw, &operands[1..]) else { return false };
+    let Some(args) = remapped::<O, T>(rw, &operands[1..]) else { return false };
     assign(rw, &args, &results);
-    let Some(condition) = remapped(rw, &operands[..1]).and_then(|c| c.first().copied()) else { return false };
+    let Some(condition) = remapped::<O, T>(rw, &operands[..1]).and_then(|c| c.first().copied()) else { return false };
     assign(rw, &[condition], &vec![(cond_var, i1.clone())]);
     let after_block = rw.ssa().blocks(after)[0];
     if rw.ssa().block_len(after_block) > 1 {
@@ -246,7 +244,7 @@ fn while_op<'a, O: ScfEmitcRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, op: OpId)
         rw.set_end(if_body);
         rw.merge_blocks(after_block, if_body, &args);
         let Some(y) = rw.ssa().last_op(if_body) else { return false };
-        if !lower_yield(rw, &loop_vars, y) {
+        if !lower_yield::<O, T>(rw, &loop_vars, y) {
             return false;
         }
     }
@@ -316,9 +314,9 @@ impl Lowering for WhileLowering {
 }
 
 /// The pattern of lowering `L`
-pub struct ToEmitc<L>(core::marker::PhantomData<L>);
+pub struct ToEmitc<L, T = EmitcTypes<true, false>>(core::marker::PhantomData<(L, T)>);
 
-impl<'a, O: ScfEmitcRegistry<'a>, L: Lowering> Pattern<'a, O> for ToEmitc<L> {
+impl<'a, O: ScfEmitcRegistry<'a>, L: Lowering, T: TypeConversion> Pattern<'a, O> for ToEmitc<L, T> {
     const NAME: &'static str = L::NAME;
 
     fn matches(op: &O) -> bool {
@@ -332,10 +330,10 @@ impl<'a, O: ScfEmitcRegistry<'a>, L: Lowering> Pattern<'a, O> for ToEmitc<L> {
 
     fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
         match L::KIND {
-            Kind::For => for_op(rw, op),
-            Kind::If => if_op(rw, op),
-            Kind::IndexSwitch => switch_op(rw, op),
-            Kind::While => while_op(rw, op),
+            Kind::For => for_op::<O, T>(rw, op),
+            Kind::If => if_op::<O, T>(rw, op),
+            Kind::IndexSwitch => switch_op::<O, T>(rw, op),
+            Kind::While => while_op::<O, T>(rw, op),
         }
     }
 }
