@@ -273,6 +273,15 @@ impl<'p, 'd, 'a, O: crate::Registry<'a>> Printer<'p, 'd, 'a, O> {
     }
 
     pub fn generic(&mut self, op: OpId) -> fmt::Result {
+        // an op printed generic names no default dialect for the ops of its regions (MLIR's
+        // `getDefaultDialect` is the custom printer's): they keep their dialect's name
+        let saved = self.op_ns.take();
+        let done = self.generic_form_of(op);
+        self.op_ns = saved;
+        done
+    }
+
+    fn generic_form_of(&mut self, op: OpId) -> fmt::Result {
         let ssa = self.ssa;
         write!(self, "\"{}\"(", ssa.name(op))?;
         self.values(ssa.operands(op), ", ")?;
