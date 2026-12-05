@@ -112,6 +112,8 @@ pub use cf::LiftCfToScf;
 pub use bufferization::DropEquivalentBufferResults;
 #[cfg(all(feature = "dialect.bufferization", feature = "dialect.func", feature = "dialect.arith", feature = "dialect.scf"))]
 pub use bufferization::PromoteBuffersToStack;
+#[cfg(all(feature = "dialect.bufferization", feature = "dialect.func", feature = "dialect.arith", feature = "dialect.scf"))]
+pub use bufferization::{BufferHoisting, BufferLoopHoisting};
 #[cfg(all(feature = "dialect.bufferization", feature = "dialect.func"))]
 pub use bufferization::BufferResultsToOutParams;
 #[cfg(all(feature = "dialect.gpu", feature = "dialect.memref"))]
