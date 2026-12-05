@@ -1,7 +1,7 @@
 //! What the test dialect's types, attributes and ops are checked by besides their ODS
 //! constraints (TestTypes.cpp, TestAttributes.cpp): a plugin's [`DialectRules`]
 
-use mlirformat::{Invalid, MlirOpt, Parser, VerifyCx, VerifyDialect, R};
+use mlirformat::{Invalid, NoOps, Parser, Registry, VerifyCx, VerifyDialect, R};
 use mlircontext::{Attribute, Signedness, Type};
 
 
@@ -87,7 +87,7 @@ impl FloatName {
 }
 
 struct TestText<'a, 'd> {
-    p: Parser<'a, 'd>,
+    p: Parser<'a, 'd, NoOps>,
 }
 
 impl TestText<'_, '_> {
@@ -237,7 +237,7 @@ impl Test {
     }
 
     fn pred_trait(kind: TypeKind, body: &str) -> Result<(), String> {
-        let r = Parser::read(body.trim(), |p| {
+        let r = Parser::<NoOps>::read(body.trim(), |p| {
             p.expect("<")?;
             let first: i64 = p.number()?;
             let out = match kind {
@@ -279,22 +279,22 @@ impl Test {
         }
     }
 
-    fn read<'a, 'd>(opt: &'d MlirOpt, body: &'a str, f: impl FnOnce(&mut TestText<'a, 'd>) -> R<()>) -> Result<(), String> {
-        let mut t = TestText { p: Parser::new(body, opt) };
+    fn read<'a, 'd>(body: &'a str, f: impl FnOnce(&mut TestText<'a, 'd>) -> R<()>) -> Result<(), String> {
+        let mut t = TestText { p: Parser::<NoOps>::new(body) };
         f(&mut t).map_err(|e| e.placed(body).to_string())
     }
 }
 
-impl VerifyDialect for super::test::TestDialect {
-    fn verify_type(&self, v: &VerifyCx<'_, '_>, t: &Type<'_>) -> Result<(), Invalid> {
+impl VerifyDialect for super::test::TestDialect<'_> {
+    fn verify_type<'a, O: Registry<'a>>(_: &VerifyCx<'_, 'a, O>, t: &Type<'_>) -> Result<(), Invalid> {
         let Type::Extended(e) = t else { return Ok(()) };
         let body = e.body.as_deref();
         let r = match TypeKind::try_from(e.mnemonic()) {
             Ok(TypeKind::DynamicSingleton) => Test::dynamic(body, 0, "type"),
             Ok(TypeKind::DynamicPair) => Test::dynamic(body, 2, "type"),
-            Ok(TypeKind::Struct) => Test::read(v.opt(), body.unwrap_or(""), TestText::structure),
+            Ok(TypeKind::Struct) => Test::read(body.unwrap_or(""), TestText::structure),
             Ok(k @ (TypeKind::PredTrait | TypeKind::PredTraitMulti | TypeKind::PredTraitCombined)) => Test::pred_trait(k, body.unwrap_or("")),
-            Ok(TypeKind::TypeVerification) => match body.and_then(|b| Parser::read(b.trim().strip_prefix('<')?.strip_suffix('>')?, |p| p.ty()).ok()) {
+            Ok(TypeKind::TypeVerification) => match body.and_then(|b| Parser::<NoOps>::read(b.trim().strip_prefix('<')?.strip_suffix('>')?, |p| p.ty()).ok()) {
                 Some(Type::Integer { signedness: Signedness::Signless, width: 16 | 32 }) | None => Ok(()),
                 Some(_) => Err("failed to verify 'param': 16-bit signless integer or 32-bit signless integer".into()),
             },
@@ -303,16 +303,16 @@ impl VerifyDialect for super::test::TestDialect {
         r.map_err(|why| Invalid::DialectType { ty: t.to_string(), why })
     }
 
-    fn verify_attr(&self, v: &VerifyCx<'_, '_>, a: &Attribute<'_>) -> Result<(), Invalid> {
+    fn verify_attr<'a, O: Registry<'a>>(_: &VerifyCx<'_, 'a, O>, a: &Attribute<'_>) -> Result<(), Invalid> {
         let Attribute::Extended { ext, .. } = a else { return Ok(()) };
         let body = ext.body.as_deref();
         let r = match AttrKind::try_from(ext.mnemonic()) {
             Ok(AttrKind::DynamicSingleton) => Test::dynamic(body, 0, "attribute"),
             Ok(AttrKind::DynamicPair) => Test::dynamic(body, 2, "attribute"),
-            Ok(AttrKind::CustomStruct) => Test::read(v.opt(), body.unwrap_or(""), TestText::custom_struct),
-            Ok(AttrKind::CustomFloat) => Test::read(v.opt(), body.unwrap_or(""), TestText::custom_float),
-            Ok(AttrKind::BitEnum) => Test::read(v.opt(), body.unwrap_or(""), TestText::bit_enum),
-            Ok(AttrKind::DecimalShape) => Test::read(v.opt(), body.unwrap_or(""), TestText::decimal_shape),
+            Ok(AttrKind::CustomStruct) => Test::read(body.unwrap_or(""), TestText::custom_struct),
+            Ok(AttrKind::CustomFloat) => Test::read(body.unwrap_or(""), TestText::custom_float),
+            Ok(AttrKind::BitEnum) => Test::read(body.unwrap_or(""), TestText::bit_enum),
+            Ok(AttrKind::DecimalShape) => Test::read(body.unwrap_or(""), TestText::decimal_shape),
             Err(()) => Ok(()),
         };
         r.map_err(|why| Invalid::DialectAttr { attr: a.to_string(), why })
@@ -320,7 +320,7 @@ impl VerifyDialect for super::test::TestDialect {
 
     /// `!test.dense_element` holds 32-bit integers (`TestDenseElementType`'s
     /// `DenseElementTypeInterface`)
-    fn dense_element(&self, elem: &Type<'_>, a: &Attribute<'_>) -> Option<bool> {
+    fn dense_element(elem: &Type<'_>, a: &Attribute<'_>) -> Option<bool> {
         match elem {
             Type::Extended(e) if e.name == "test.dense_element" => Some(matches!(a, Attribute::Int { ty: Some(t), .. } if t.bit_width() == Some(32))),
             _ => None,

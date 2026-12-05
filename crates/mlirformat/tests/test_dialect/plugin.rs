@@ -1,49 +1,14 @@
-//! MLIR's `test` dialect (mlir/test/lib/Dialect/Test of llvm-project 23.1.5) as an outside crate
-//! brings a dialect to mliruno: its ops (`test.rs`, after upstream's `TestOps.td` and
-//! `TestOpsSyntax.td`, each with its traits and effects), its ops of C++ syntax written by hand
-//! (`test_ops.rs`), handed over as a [`Plugin`]. It uses mlirformat's
-//! public interface alone: what it cannot do with it, a plugin cannot.
+//! The `custom<X>` directives of MLIR's `test` dialect (mlir/test/lib/Dialect/Test of llvm-project
+//! 23.1.5), which its declaration names (`directives = [..]`, `test.rs`): functions generic over the
+//! registry, written with mlirformat's public interface alone, as any dialect outside it would.
 
 use core::fmt::Write;
-use mlirformat::{never_ahead, Directive, Elem, Format, Invalid, MlirOpt, Op, Parser, Plugin, Printer, Slots, VerifyCx, VerifyGroup, View, R};
+use mlirformat::{Elem, Format, Parser, Printer, Registry, Slots, View, R};
 use mlircontext::{Attribute, Str, Type, Error};
 
-use super::{test, test_ops};
-
-/// The `test` dialect for an [`MlirOpt`]
-pub struct TestPlugin;
-
-impl Plugin for TestPlugin {
-    fn name(&self) -> &str {
-        "test"
-    }
-
-    fn register(&self, opt: &mut MlirOpt) {
-        opt.directive("CustomOptionalOperand", Directive { parse: optional_operand_parse, print: optional_operand_print, ahead: never_ahead });
-        opt.directive("OptionalCustomParser", Directive { parse: foo_parse, print: foo_print, ahead: foo_ahead });
-        opt.directive("UsingPropertyInCustom", Directive { parse: int_list_parse, print: int_list_print, ahead: never_ahead });
-        opt.directive("IntProperty", Directive { parse: int_parse, print: int_print, ahead: never_ahead });
-        opt.directive("SumProperty", Directive { parse: sum_parse, print: sum_print, ahead: never_ahead });
-        opt.directive("DummyRegionRef", Directive { parse: nothing_parse, print: nothing_print, ahead: never_ahead });
-        opt.load(test::TestDialect);
-        opt.verify_group(VerifyGroup::new("test-func").depends::<test::TestDialect>().depends::<mlirformat::func::FuncDialect>().verify_op(group_forbidden));
-        for t in test_ops::templates() {
-            opt.inject(t);
-        }
-    }
-}
-
-/// The check of the group `test-func`, which runs only where `test` and `func` are both loaded:
-/// an op carrying the discardable attribute `test.group_forbidden` is refused
-fn group_forbidden(_: &VerifyCx<'_, '_>, op: &dyn Op<'_>) -> Result<(), Invalid> {
-    match op.attr("test.group_forbidden") {
-        Some(_) => Err(Invalid::DialectOp { op: op.name().into(), why: "carries `test.group_forbidden` where `func` is loaded".into() }),
-        None => Ok(()),
-    }
-}
 
 /// `custom<CustomOptionalOperand>($x)` (TestOpsSyntax.cpp): `(%x)` where there is one
-fn optional_operand_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+pub(super) fn optional_operand_parse<'a, O: Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_, O>) -> R<()> {
     let [arg] = args else { return p.err("custom<CustomOptionalOperand> takes 1 argument") };
     let field = f.arg_field(arg).or_else(|e| p.err(e.0))?;
     let mut vs = Vec::new();
@@ -55,7 +20,7 @@ fn optional_operand_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'
     Ok(())
 }
 
-fn optional_operand_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+pub(super) fn optional_operand_print<'a, O: Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, 'a>, p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
     let [arg] = args else { return Err(Error("custom<CustomOptionalOperand> takes 1 argument".into())) };
     let io = |_| Error("write failed".into());
     if let Some(x) = v.values(f.arg_field(arg)?)?.first() {
@@ -67,17 +32,17 @@ fn optional_operand_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p
 }
 
 /// `custom<DummyRegionRef>(ref($r))` (TestFormatUtils.cpp): reads and prints nothing
-fn nothing_parse<'a>(_: &Format<'_>, _: &[Elem<'_>], _: &mut Slots<'a>, _: &mut Parser<'a, '_>) -> R<()> {
+pub(super) fn nothing_parse<'a, O: Registry<'a>>(_: &Format<'_>, _: &[Elem<'_>], _: &mut Slots<'a>, _: &mut Parser<'a, '_, O>) -> R<()> {
     Ok(())
 }
 
-fn nothing_print(_: &Format<'_>, _: &[Elem<'_>], _: &View<'_, '_>, _: &mut Printer<'_, '_>) -> Result<(), Error> {
+pub(super) fn nothing_print<'a, O: Registry<'a>>(_: &Format<'_>, _: &[Elem<'_>], _: &View<'_, 'a>, _: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
     Ok(())
 }
 
 /// `custom<OptionalCustomParser>($a)` (TestFormatUtils.cpp): `foo <attr>`, an optional group's
 /// anchor
-fn foo_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+pub(super) fn foo_parse<'a, O: Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_, O>) -> R<()> {
     let [arg] = args else { return p.err("custom<OptionalCustomParser> takes 1 argument") };
     let field = f.arg_field(arg).or_else(|e| p.err(e.0))?;
     if p.eat_kw("foo") {
@@ -87,7 +52,7 @@ fn foo_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut P
     Ok(())
 }
 
-fn foo_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+pub(super) fn foo_print<'a, O: Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, 'a>, p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
     let [arg] = args else { return Err(Error("custom<OptionalCustomParser> takes 1 argument".into())) };
     let io = |_| Error("write failed".into());
     let a: Option<Attribute<'_>> = v.prop(f.arg_field(arg)?)?.map(|a| a.into_owned());
@@ -97,12 +62,12 @@ fn foo_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printe
     Ok(())
 }
 
-fn foo_ahead(_: &Format<'_>, _: &[Elem<'_>], p: &mut Parser<'_, '_>) -> bool {
+pub(super) fn foo_ahead<'a, O: Registry<'a>>(_: &Format<'_>, _: &[Elem<'_>], p: &mut Parser<'a, '_, O>) -> bool {
     p.eat_kw("foo")
 }
 
 /// `custom<UsingPropertyInCustom>($p)` (TestFormatUtils.cpp): `[1, 4, 20]`, an `IntArrayProp<I64Prop>`
-fn int_list_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+pub(super) fn int_list_parse<'a, O: Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_, O>) -> R<()> {
     let [arg] = args else { return p.err("custom<UsingPropertyInCustom> takes 1 argument") };
     let field = f.arg_field(arg).or_else(|e| p.err(e.0))?;
     p.expect("[")?;
@@ -115,7 +80,7 @@ fn int_list_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &
     Ok(())
 }
 
-fn int_list_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+pub(super) fn int_list_print<'a, O: Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, 'a>, p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
     let [arg] = args else { return Err(Error("custom<UsingPropertyInCustom> takes 1 argument".into())) };
     let io = |_| Error("write failed".into());
     let values: Vec<String> = match v.prop(f.arg_field(arg)?)?.as_deref() {
@@ -126,7 +91,7 @@ fn int_list_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut P
 }
 
 /// An integer, `-` before it or not
-fn integer(p: &mut Parser<'_, '_>) -> R<i64> {
+fn integer<'a, O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<i64> {
     let neg = p.eat("-");
     let n: i64 = p.number()?;
     Ok(if neg { -n } else { n })
@@ -138,7 +103,7 @@ fn int_of(a: &Attribute<'_>) -> Result<i64, Error> {
 }
 
 /// `custom<IntProperty>($p)` (TestFormatUtils.cpp): an `int64_t`
-fn int_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+pub(super) fn int_parse<'a, O: Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_, O>) -> R<()> {
     let [arg] = args else { return p.err("custom<IntProperty> takes 1 argument") };
     let field = f.arg_field(arg).or_else(|e| p.err(e.0))?;
     let n = integer(p)?;
@@ -146,14 +111,14 @@ fn int_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut P
     Ok(())
 }
 
-fn int_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+pub(super) fn int_print<'a, O: Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, 'a>, p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
     let [arg] = args else { return Err(Error("custom<IntProperty> takes 1 argument".into())) };
     let n = v.prop(f.arg_field(arg)?)?.map(|a| int_of(&a)).transpose()?.unwrap_or(0);
     write!(p, "{n}").map_err(|_| Error("write failed".into()))
 }
 
 /// `custom<SumProperty>($second, ref($first))` (TestFormatUtils.cpp): `second = first + second`
-fn sum_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+pub(super) fn sum_parse<'a, O: Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_, O>) -> R<()> {
     let [second, first] = args else { return p.err("custom<SumProperty> takes 2 arguments") };
     let (second, first) = (f.arg_field(second).or_else(|e| p.err(e.0))?, f.arg_field(first).or_else(|e| p.err(e.0))?);
     let base = match r.attr(first) {
@@ -170,7 +135,7 @@ fn sum_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut P
     Ok(())
 }
 
-fn sum_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+pub(super) fn sum_print<'a, O: Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, 'a>, p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
     let [second, first] = args else { return Err(Error("custom<SumProperty> takes 2 arguments".into())) };
     let get = |a: &Elem<'_>| -> Result<i64, Error> { v.prop(f.arg_field(a)?)?.map(|a| int_of(&a)).transpose().map(|n| n.unwrap_or(0)) };
     let (n, base) = (get(second)?, get(first)?);

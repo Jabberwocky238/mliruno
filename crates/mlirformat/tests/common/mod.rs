@@ -292,6 +292,15 @@ impl Fixtures {
     /// every upstream dialect and printed, each is `mlir-opt`'s custom form, byte for byte (P1-5,
     /// dialect by dialect)
     pub fn check_dialect(ns: &str) {
+        Self::check_dialect_with(ns, |chunk| {
+            let (ssa, aliases) = mlirformat::parse::<Upstream<'_>>(chunk).map_err(|e| format!("parse: {e}"))?;
+            mlirformat::print(&ssa, &aliases, false).map_err(|_| "the printer failed".to_string())
+        })
+    }
+
+    /// [`Self::check_dialect`] with `read` (a chunk read and printed in the custom form) of a
+    /// registry of one's own: the upstream dialects and the test dialect, say
+    pub fn check_dialect_with(ns: &str, read: impl Fn(&str) -> Result<String, String>) {
         let excluded = Self::excluded();
         let needle = format!("\"{ns}.");
         let (mut compared, mut failures) = (0, Vec::new());
@@ -308,9 +317,7 @@ impl Fixtures {
                     continue;
                 }
                 compared += 1;
-                let got = mlirformat::parse::<Upstream<'_>>(chunk.trim_start_matches('-')).map_err(|e| format!("parse: {e}")).and_then(|(ssa, aliases)| {
-                    mlirformat::print(&ssa, &aliases, false).map(|t| t + "\n").map_err(|_| "the printer failed".to_string())
-                });
+                let got = read(chunk.trim_start_matches('-')).map(|t| t + "\n");
                 match got {
                     Ok(got) if got == custom[k] => {}
                     Ok(got) => {

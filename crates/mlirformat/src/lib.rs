@@ -29,7 +29,7 @@ pub use mlirformat_macros as mlir;
 #[allow(unused_imports)]
 use mlircontext::{Effect, EffectKind, EffectOn, Effects, OpRef, OpTraits, TraitSet, Traits, AffineBin, AffineExpr, AffineMap, ApFloat, ApInt, Attribute, BlockId, Const, Dim, Error, Extended, FloatKind, FunctionType, Id, IntegerSet, IntoStatic, Loc, NamedAttr, OpId, Reborrow, RegionId, Scalar, Sep, Shaped, ShapedKind, Signature, Signedness, Str, StridedLayout, Type, UNKNOWN_LOC, Untyped, ValueId, WideFloat};
 pub use op::{never_ahead, Directive};
-pub use parse::{parse, ParseAttr, ParseExtended, Read, Slots, View};
+pub use parse::{parse, NoOps, ParseAttr, ParseExtended, Read, Slots, View};
 pub use print::text as print;
 
 pub use values::*;

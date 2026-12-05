@@ -9095,6 +9095,33 @@ pub struct WrappingRegionOp<'a> {
         WrappingRegionOp<'a>,
         super::test_ops::RegionIfOp<'a>,
     ],
+    directives = [
+        CustomOptionalOperand = (
+            super::plugin::optional_operand_parse,
+            super::plugin::optional_operand_print,
+        ),
+        OptionalCustomParser = (
+            super::plugin::foo_parse,
+            super::plugin::foo_print,
+            super::plugin::foo_ahead,
+        ),
+        UsingPropertyInCustom = (
+            super::plugin::int_list_parse,
+            super::plugin::int_list_print,
+        ),
+        IntProperty = (
+            super::plugin::int_parse,
+            super::plugin::int_print,
+        ),
+        SumProperty = (
+            super::plugin::sum_parse,
+            super::plugin::sum_print,
+        ),
+        DummyRegionRef = (
+            super::plugin::nothing_parse,
+            super::plugin::nothing_print,
+        ),
+    ],
     verifier
 )]
 pub enum TestDialect<'a> {}
