@@ -1,6 +1,10 @@
 //! mlirpass's side of each dialect of mlirformat, one directory each, under its feature
 //! (`builtin` always: every module's root)
 
+#[cfg(any(feature = "dialect.memref", feature = "dialect.tensor"))]
+mod _reshape;
+#[cfg(any(feature = "dialect.memref", feature = "dialect.tensor"))]
+mod _slice;
 #[cfg(feature = "dialect.acc")]
 mod acc;
 #[cfg(feature = "dialect.affine")]
