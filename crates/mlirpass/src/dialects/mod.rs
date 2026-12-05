@@ -85,6 +85,8 @@ mod sparse_tensor;
 #[cfg(feature = "dialect.spirv")]
 mod spirv;
 #[cfg(feature = "dialect.spirv")]
+pub(crate) use spirv::{SpirvConfig, SpirvDefaults, SpirvTypes};
+#[cfg(feature = "dialect.spirv")]
 pub use spirv::SpirvCanonicalizeGl;
 #[cfg(feature = "dialect.spirv")]
 pub use spirv::SpirvRewriteInserts;

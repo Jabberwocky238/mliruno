@@ -14,6 +14,8 @@ mod webgpu_prepare;
 #[cfg(feature = "dialect.cf")]
 mod cf_to_cf;
 mod _layout;
+mod _target;
+mod _types;
 mod decorate_composite_type_layout;
 mod promote_to_replicated_constants;
 mod access_chain;
@@ -68,6 +70,7 @@ pub use cf_to_cf::ConvertSpirvCfToCf;
 pub use decorate_composite_type_layout::DecorateSpirvCompositeTypeLayout;
 pub use promote_to_replicated_constants::SpirvPromoteToReplicatedConstants;
 
+pub(crate) use _types::{SpirvConfig, SpirvDefaults, SpirvTypes};
 use _canonicalize::{SpirvConstants, SpirvRegistry};
 
 impl<'a, O: SpirvRegistry<'a>> DialectRewrites<'a, O> for mlirformat::spirv::SpirvDialect<'a> {

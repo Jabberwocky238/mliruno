@@ -84,6 +84,8 @@ pub use dialects::{NvvmAttachTarget, XevmAttachTarget};
 pub use dialects::GpuEliminateBarriers;
 #[cfg(all(feature = "dialect.math", feature = "dialect.func", feature = "dialect.arith", feature = "dialect.vector"))]
 pub use conversion::ConvertMathToLibm;
+#[cfg(all(feature = "dialect.index", feature = "dialect.spirv"))]
+pub use conversion::ConvertIndexToSpirv;
 #[cfg(all(feature = "dialect.math", feature = "dialect.emitc"))]
 pub use conversion::ConvertMathToEmitc;
 #[cfg(all(feature = "dialect.arith", feature = "dialect.emitc"))]
