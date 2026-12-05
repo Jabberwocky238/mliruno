@@ -99,3 +99,7 @@ pub use scf_to_emitc::ConvertScfToEmitc;
 mod memref_to_emitc;
 #[cfg(all(feature = "dialect.memref", feature = "dialect.emitc"))]
 pub use memref_to_emitc::ConvertMemrefToEmitc;
+#[cfg(all(feature = "dialect.wasmssa", feature = "dialect.func", feature = "dialect.arith", feature = "dialect.math", feature = "dialect.memref"))]
+mod wasmssa_to_standard;
+#[cfg(all(feature = "dialect.wasmssa", feature = "dialect.func", feature = "dialect.arith", feature = "dialect.math", feature = "dialect.memref"))]
+pub use wasmssa_to_standard::RaiseWasmMlir;

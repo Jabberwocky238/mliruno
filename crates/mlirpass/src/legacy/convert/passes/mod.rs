@@ -23,9 +23,7 @@ mod gpu;
 #[cfg(feature = "dialect.gpu")]
 pub use gpu::*;
 #[cfg(all(feature = "dialect.func", feature = "dialect.arith", feature = "dialect.math", feature = "dialect.memref"))]
-mod wasmssa;
 #[cfg(all(feature = "dialect.func", feature = "dialect.arith", feature = "dialect.math", feature = "dialect.memref"))]
-pub use wasmssa::*;
 #[cfg(all(feature = "dialect.index", feature = "target.spirv"))]
 mod index;
 #[cfg(all(feature = "dialect.index", feature = "target.spirv"))]

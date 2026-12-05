@@ -64,6 +64,8 @@ pub use conversion::ConvertFuncToEmitc;
 pub use conversion::ConvertScfToEmitc;
 #[cfg(all(feature = "dialect.memref", feature = "dialect.emitc"))]
 pub use conversion::ConvertMemrefToEmitc;
+#[cfg(all(feature = "dialect.wasmssa", feature = "dialect.func", feature = "dialect.arith", feature = "dialect.math", feature = "dialect.memref"))]
+pub use conversion::RaiseWasmMlir;
 #[cfg(all(feature = "dialect.complex", feature = "dialect.func"))]
 pub use conversion::ConvertComplexToLibm;
 #[cfg(all(feature = "dialect.complex", feature = "dialect.arith", feature = "dialect.math"))]
