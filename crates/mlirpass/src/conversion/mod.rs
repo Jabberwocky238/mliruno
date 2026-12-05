@@ -61,6 +61,10 @@ pub use arm_sme_to_scf::ConvertArmSmeToScf;
 mod linalg_to_std;
 #[cfg(all(feature = "dialect.linalg", feature = "dialect.memref", feature = "dialect.func"))]
 pub use linalg_to_std::ConvertLinalgToStandard;
+#[cfg(all(feature = "dialect.vector", feature = "dialect.x86", feature = "dialect.memref", feature = "dialect.tensor", feature = "dialect.arith", feature = "dialect.ub"))]
+mod vector_to_amx;
+#[cfg(all(feature = "dialect.vector", feature = "dialect.x86", feature = "dialect.memref", feature = "dialect.tensor", feature = "dialect.arith", feature = "dialect.ub"))]
+pub use vector_to_amx::ConvertVectorToAmx;
 #[cfg(all(feature = "dialect.vector", feature = "dialect.scf", feature = "dialect.memref", feature = "dialect.tensor", feature = "dialect.arith", feature = "dialect.affine"))]
 mod vector_to_scf;
 #[cfg(all(feature = "dialect.vector", feature = "dialect.scf", feature = "dialect.memref", feature = "dialect.tensor", feature = "dialect.arith", feature = "dialect.affine"))]
