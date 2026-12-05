@@ -209,6 +209,31 @@ impl<'a> mlirformat::Registry<'a> for Toy<'a> {
     }
 }
 
+/// Its one dialect (mlirformat's `#[mlir::registry]` writes it)
+impl<'a> mlirformat::Embed<ToyDialect<'a>> for Toy<'a> {
+    fn from_dialect(d: ToyDialect<'a>) -> Self {
+        Self::Toy(d)
+    }
+
+    fn as_dialect(&self) -> Option<&ToyDialect<'a>> {
+        match self {
+            Self::Toy(d) => Some(d),
+        }
+    }
+
+    fn as_dialect_mut(&mut self) -> Option<&mut ToyDialect<'a>> {
+        match self {
+            Self::Toy(d) => Some(d),
+        }
+    }
+
+    fn into_dialect(self) -> Result<ToyDialect<'a>, Self> {
+        match self {
+            Self::Toy(d) => Ok(d),
+        }
+    }
+}
+
 impl<'a, T> Contains<T> for Toy<'a>
 where
     ToyDialect<'a>: Contains<T>,

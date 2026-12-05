@@ -706,6 +706,138 @@ pub trait DialectRewrites<'a, O> {
     type Folds: FoldList<'a, O>;
     type Canonicalizations: Patterns<'a, O>;
     type Constants: Materialize<'a, O>;
+
+    // ---- the inliner's questions of the dialect (upstream `DialectInlinerInterface`; by
+    // default the dialect has none: nothing of it is inlined) ----
+
+    /// `isLegalToInline(call, callable, wouldBeCloned)`: whether call `call` of the dialect may
+    /// have `callable` inlined
+    fn is_legal_to_inline_call(ssa: &SSA<'a, O>, call: OpId, callable: OpId, would_be_cloned: bool) -> bool {
+        let _ = (ssa, call, callable, would_be_cloned);
+        false
+    }
+
+    /// `isLegalToInline(dest, src, wouldBeCloned)`: whether region `src` may be inlined into
+    /// `dest`, a region of an op of the dialect
+    fn is_legal_to_inline_region(ssa: &SSA<'a, O>, dest: RegionId, src: RegionId, would_be_cloned: bool) -> bool {
+        let _ = (ssa, dest, src, would_be_cloned);
+        false
+    }
+
+    /// `isLegalToInline(op, dest, wouldBeCloned)`: whether `op`, of the dialect, may be inlined
+    /// into region `dest`
+    fn is_legal_to_inline_op(ssa: &SSA<'a, O>, op: OpId, dest: RegionId, would_be_cloned: bool) -> bool {
+        let _ = (ssa, op, dest, would_be_cloned);
+        false
+    }
+
+    /// `shouldAnalyzeRecursively`: whether the ops in the regions of `op` are asked too
+    fn should_analyze_recursively(ssa: &SSA<'a, O>, op: OpId) -> bool {
+        let _ = (ssa, op);
+        true
+    }
+
+    /// `handleTerminator(op, newDest)`: terminator `op` of an inlined region of several blocks
+    /// made to branch to `new_dest`
+    fn handle_terminator_block(rw: &mut Rewriter<'_, 'a, O>, op: OpId, new_dest: BlockId) {
+        let _ = (rw, op, new_dest);
+    }
+
+    /// `handleTerminator(op, valuesToReplace)`: terminator `op` of an inlined region of one block,
+    /// what it returns taking the uses of `values` (the call's results)
+    fn handle_terminator_values(rw: &mut Rewriter<'_, 'a, O>, op: OpId, values: &[ValueId]) {
+        let _ = (rw, op, values);
+    }
+
+    /// `materializeCallConversion`: `input` converted to `ty` where a call of the dialect and
+    /// its callable disagree on a type, at the insertion point
+    fn materialize_call_conversion(rw: &mut Rewriter<'_, 'a, O>, input: ValueId, ty: &Type<'a>, loc: Option<Str<'a>>) -> Option<OpId> {
+        let _ = (rw, input, ty, loc);
+        None
+    }
+
+    /// `handleArgument`: argument `value` of callable `callable` of the dialect as `call` passes
+    /// it (its argument attributes `attrs`), at the insertion point
+    fn handle_argument(rw: &mut Rewriter<'_, 'a, O>, call: OpId, callable: OpId, value: ValueId, attrs: Option<&Attribute<'a>>) -> ValueId {
+        let _ = (rw, call, callable, attrs);
+        value
+    }
+
+    /// `handleResult`: result `value` of callable `callable` of the dialect as `call` returns it
+    /// (its result attributes `attrs`), at the insertion point
+    fn handle_result(rw: &mut Rewriter<'_, 'a, O>, call: OpId, callable: OpId, value: ValueId, attrs: Option<&Attribute<'a>>) -> ValueId {
+        let _ = (rw, call, callable, attrs);
+        value
+    }
+
+    /// `processInlinedCallBlocks`: what call `call` of the dialect does to `blocks`, the blocks
+    /// inlined for it
+    fn process_inlined_call_blocks(rw: &mut Rewriter<'_, 'a, O>, call: OpId, blocks: &[BlockId]) {
+        let _ = (rw, call, blocks);
+    }
+}
+
+/// Which of the dialect hooks the inliner asks, and of whom: [`DialectList::inliner`] answers
+/// it by the dialect of the op it names
+pub enum InlinerAsk<'q, 'a> {
+    LegalCall { call: OpId, callable: OpId, would_be_cloned: bool },
+    LegalRegion { dest: RegionId, src: RegionId, would_be_cloned: bool },
+    LegalOp { op: OpId, dest: RegionId, would_be_cloned: bool },
+    AnalyzeRecursively { op: OpId },
+    TerminatorBlock { op: OpId, new_dest: BlockId },
+    TerminatorValues { op: OpId, values: &'q [ValueId] },
+    CallConversion { call: OpId, input: ValueId, ty: &'q Type<'a>, loc: Option<Str<'a>> },
+    Argument { call: OpId, callable: OpId, value: ValueId, attrs: Option<&'q Attribute<'a>> },
+    Result { call: OpId, callable: OpId, value: ValueId, attrs: Option<&'q Attribute<'a>> },
+    InlinedBlocks { call: OpId, blocks: &'q [BlockId] },
+}
+
+impl InlinerAsk<'_, '_> {
+    /// The op whose dialect answers: the call, the op of the destination region, the op, the
+    /// terminator or the callable
+    fn of<O: Registry>(&self, ssa: &SSA<'_, O>) -> Option<OpId> {
+        match *self {
+            InlinerAsk::LegalCall { call, .. } | InlinerAsk::CallConversion { call, .. } | InlinerAsk::InlinedBlocks { call, .. } => Some(call),
+            InlinerAsk::LegalRegion { dest, .. } => ssa.region_parent(dest),
+            InlinerAsk::LegalOp { op, .. } | InlinerAsk::AnalyzeRecursively { op } | InlinerAsk::TerminatorBlock { op, .. } | InlinerAsk::TerminatorValues { op, .. } => Some(op),
+            InlinerAsk::Argument { callable, .. } | InlinerAsk::Result { callable, .. } => Some(callable),
+        }
+    }
+}
+
+/// What the dialect answered to an [`InlinerAsk`]: whether (`Legal*`, `AnalyzeRecursively`),
+/// a value (`Argument`, `Result`), an op (`CallConversion`: none where it made none), nothing
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InlinerAnswer {
+    Bool(bool),
+    Value(ValueId),
+    Op(Option<OpId>),
+    Done,
+}
+
+/// `ask` of dialect `D`
+fn ask_dialect<'a, O: Registry, D: DialectRewrites<'a, O>>(rw: &mut Rewriter<'_, 'a, O>, ask: InlinerAsk<'_, 'a>) -> InlinerAnswer {
+    match ask {
+        InlinerAsk::LegalCall { call, callable, would_be_cloned } => InlinerAnswer::Bool(D::is_legal_to_inline_call(rw.ssa, call, callable, would_be_cloned)),
+        InlinerAsk::LegalRegion { dest, src, would_be_cloned } => InlinerAnswer::Bool(D::is_legal_to_inline_region(rw.ssa, dest, src, would_be_cloned)),
+        InlinerAsk::LegalOp { op, dest, would_be_cloned } => InlinerAnswer::Bool(D::is_legal_to_inline_op(rw.ssa, op, dest, would_be_cloned)),
+        InlinerAsk::AnalyzeRecursively { op } => InlinerAnswer::Bool(D::should_analyze_recursively(rw.ssa, op)),
+        InlinerAsk::TerminatorBlock { op, new_dest } => {
+            D::handle_terminator_block(rw, op, new_dest);
+            InlinerAnswer::Done
+        }
+        InlinerAsk::TerminatorValues { op, values } => {
+            D::handle_terminator_values(rw, op, values);
+            InlinerAnswer::Done
+        }
+        InlinerAsk::CallConversion { input, ty, loc, .. } => InlinerAnswer::Op(D::materialize_call_conversion(rw, input, ty, loc)),
+        InlinerAsk::Argument { call, callable, value, attrs } => InlinerAnswer::Value(D::handle_argument(rw, call, callable, value, attrs)),
+        InlinerAsk::Result { call, callable, value, attrs } => InlinerAnswer::Value(D::handle_result(rw, call, callable, value, attrs)),
+        InlinerAsk::InlinedBlocks { call, blocks } => {
+            D::process_inlined_call_blocks(rw, call, blocks);
+            InlinerAnswer::Done
+        }
+    }
 }
 
 /// A type list of dialects: `()`, `(D, Rest)`
@@ -720,6 +852,9 @@ pub trait DialectList<'a, O> {
     /// The value of constant-like `op`, by the dialect that has it (a constant folds to its value
     /// and changes nothing)
     fn constant(ssa: &mut SSA<'a, O>, op: OpId) -> Option<Attribute<'a>>;
+
+    /// `ask` answered by the dialect of the list that has its op; none where none has it
+    fn inliner(rw: &mut Rewriter<'_, 'a, O>, ask: InlinerAsk<'_, 'a>) -> Option<InlinerAnswer>;
 }
 
 impl<'a, O> DialectList<'a, O> for () {
@@ -734,9 +869,14 @@ impl<'a, O> DialectList<'a, O> for () {
     fn constant(_: &mut SSA<'a, O>, _: OpId) -> Option<Attribute<'a>> {
         None
     }
+
+    #[inline]
+    fn inliner(_: &mut Rewriter<'_, 'a, O>, _: InlinerAsk<'_, 'a>) -> Option<InlinerAnswer> {
+        None
+    }
 }
 
-impl<'a, O: Registry, D: DialectRewrites<'a, O>, Rest: DialectList<'a, O>> DialectList<'a, O> for (D, Rest) {
+impl<'a, O: Registry + mlirformat::Embed<D>, D: DialectRewrites<'a, O>, Rest: DialectList<'a, O>> DialectList<'a, O> for (D, Rest) {
     type Patterns = BothPatterns<D::Canonicalizations, Rest::Patterns>;
 
     fn try_fold(r: &mut Rewriter<'_, 'a, O>, op: OpId, operands: Operands<'_, 'a>) -> bool {
@@ -760,6 +900,14 @@ impl<'a, O: Registry, D: DialectRewrites<'a, O>, Rest: DialectList<'a, O>> Diale
             Some(_) => None,
             None => Rest::constant(ssa, op),
         }
+    }
+
+    fn inliner(rw: &mut Rewriter<'_, 'a, O>, ask: InlinerAsk<'_, 'a>) -> Option<InlinerAnswer> {
+        let op = ask.of(rw.ssa)?;
+        if rw.ssa.op(op).as_dialect().is_some() {
+            return Some(ask_dialect::<O, D>(rw, ask));
+        }
+        Rest::inliner(rw, ask)
     }
 }
 
