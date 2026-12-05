@@ -207,11 +207,13 @@ impl ConstantOp<'_> {
     }
 }
 
-/// A typed number as MLIR prints it (`0.5 : f32` as `5.000000e-01 : f32`, `255 : i8` as `-1 : i8`);
+/// A typed number or dense elements as MLIR prints them (`0.5 : f32` as `5.000000e-01 : f32`,
+/// `255 : i8` as `-1 : i8`, `dense<0.> : vector<2xf32>` as `dense<0.000000e+00> : ..`);
 /// any other attribute as it is
 pub(super) fn typed_number<'a>(a: &Attribute<'a>) -> Attribute<'a> {
     match a {
         Attribute::Int { ty: Some(_), .. } | Attribute::Float { ty: Some(_), .. } => crate::Const::try_from(a).map_or_else(|()| a.clone(), Attribute::from),
+        Attribute::Builtin { name, ty: Some(_), .. } if name == "dense" => crate::Const::try_from(a).map_or_else(|()| a.clone(), Attribute::from),
         _ => a.clone(),
     }
 }
