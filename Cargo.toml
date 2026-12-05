@@ -12,7 +12,7 @@ autotests = false
 
 # The crates a program needs, under one name: `mliruno::format`, `mliruno::pass`, `mliruno::llvm`.
 [dependencies]
-mlirformat = { version = "=0.13.6", default-features = false }
+mlirformat = { version = "=0.13.7", default-features = false }
 mlirpass = { path = "crates/mlirpass", version = "0.16.0", default-features = false }
 mlirllvm = { version = "=0.3.0", default-features = false }
 # The command line's export (`translate`); a library user takes mlirtarget itself.
