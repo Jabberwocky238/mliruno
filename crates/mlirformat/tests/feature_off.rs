@@ -3,15 +3,13 @@
 //! `cargo test -p mlirformat --no-default-features --features std,dialect.<other> --test feature_off`.
 //! Written by `scripts/accept/feature_off_tests.py`.
 
-#[allow(unused_imports)]
-use mlirformat::MlirOpt;
+mod common;
 
-/// Reading the generic op `name` is `unregistered op `name``
+/// Reading the generic op `name` with every dialect that is on is `unregistered op `name``
 #[allow(dead_code)]
 fn unregistered(name: &str) {
-    let opt = MlirOpt::upstream();
     let src = format!("\"{name}\"() : () -> ()");
-    let e = opt.parse_op(&[], &src, &moremath::ThreadSingle).err().unwrap_or_else(|| panic!("`{name}` read with its dialect off"));
+    let e = mlirformat::parse::<common::Upstream<'_>>(&src).err().unwrap_or_else(|| panic!("`{name}` read with its dialect off"));
     assert_eq!(e.msg, format!("unregistered op `{name}`"));
 }
 
