@@ -725,17 +725,42 @@ fn convert(f: &mut Function, st: &mut State, at: InstId, v: Value, ty: &Type) ->
     if from == *ty {
         return v;
     }
-    let op = match (&from, ty) {
-        (Type::Ptr(_), Type::Int(_)) => CastOp::PtrToInt,
-        (Type::Int(_), Type::Ptr(_)) => CastOp::IntToPtr,
-        _ => CastOp::BitCast,
+    let is_ptr = |t: &Type| matches!(t.scalar(), Type::Ptr(_));
+    let is_int = |t: &Type| matches!(t.scalar(), Type::Int(_));
+    let ptr_bits = st.ptr_bits;
+    // the integer (vector) of a pointer (vector): LLVM's `getIntPtrType`
+    let int_of_ptr = |t: &Type| match t {
+        Type::Vector { len, scalable, .. } => Type::Vector { len: *len, scalable: *scalable, elem: Box::new(Type::Int(ptr_bits)) },
+        _ => Type::Int(ptr_bits),
     };
-    if let Value::Const(c) = &v
-        && let Some(c) = super::fold::cast(op, c, ty)
-    {
-        return Value::Const(c);
+    let one = |f: &mut Function, st: &mut State, op: CastOp, v: Value, ty: &Type| -> Value {
+        if f.value_type(&v) == *ty {
+            return v;
+        }
+        if let Value::Const(c) = &v
+            && let Some(c) = super::fold::cast(op, c, ty)
+        {
+            return Value::Const(c);
+        }
+        Value::Inst(st.insert(f, at, Inst { op: Op::Cast(op, Default::default()), ty: ty.clone(), args: vec![v], name: None }))
+    };
+    if is_int(&from) && is_ptr(ty) {
+        let v = one(f, st, CastOp::BitCast, v, &int_of_ptr(ty));
+        return one(f, st, CastOp::IntToPtr, v, ty);
     }
-    Value::Inst(st.insert(f, at, Inst { op: Op::Cast(op, Default::default()), ty: ty.clone(), args: vec![v], name: None }))
+    if is_ptr(&from) && is_int(ty) {
+        let v = one(f, st, CastOp::PtrToInt, v, &int_of_ptr(&from));
+        return one(f, st, CastOp::BitCast, v, ty);
+    }
+    let space = |t: &Type| match t.scalar() {
+        Type::Ptr(a) => Some(*a),
+        _ => None,
+    };
+    if (is_ptr(&from) || is_ptr(ty)) && space(&from) != space(ty) {
+        let v = one(f, st, CastOp::PtrToInt, v, &int_of_ptr(&from));
+        return one(f, st, CastOp::IntToPtr, v, ty);
+    }
+    one(f, st, CastOp::BitCast, v, ty)
 }
 
 /// A binary operation before `at`, folded if of constants.
@@ -846,19 +871,33 @@ fn convertible(layout: &Layout, from: &Type, to: &Type) -> bool {
     if from == to {
         return true;
     }
-    // vectors of as many bits: a bitcast
-    if fixed_vector(from) && fixed_vector(to) {
-        return layout.bits(from).is_ok_and(|b| layout.bits(to) == Ok(b));
-    }
-    if !scalar(from) || !scalar(to) || matches!((from, to), (Type::Int(_), Type::Int(_))) {
+    if matches!((from, to), (Type::Int(_), Type::Int(_))) {
         return false;
     }
-    if bits(layout, from) != bits(layout, to) {
+    if size_bits(layout, from).is_none() || size_bits(layout, from) != size_bits(layout, to) {
         return false;
     }
-    match (from, to) {
-        (Type::Ptr(a), Type::Ptr(b)) => a == b,
+    // single values (no aggregates); pointers to and from integers, of one address space or
+    // another (all integral here)
+    let single = |t: &Type| matches!(t, Type::Int(_) | Type::Float(_) | Type::Ptr(_) | Type::Vector { scalable: false, .. });
+    if !single(from) || !single(to) {
+        return false;
+    }
+    let (a, b) = (from.scalar(), to.scalar());
+    match (a, b) {
+        (Type::Ptr(_), Type::Ptr(_)) | (Type::Int(_), Type::Ptr(_)) | (Type::Ptr(_), Type::Int(_)) => true,
+        (Type::Ptr(_), _) | (_, Type::Ptr(_)) => false,
         _ => true,
+    }
+}
+
+/// The bits of a type as LLVM's `getTypeSizeInBits` counts them: a vector's its elements'.
+fn size_bits(layout: &Layout, t: &Type) -> Option<u64> {
+    match t {
+        Type::Vector { len, scalable: false, elem } => size_bits(layout, elem).map(|b| b * u64::from(*len)),
+        Type::Vector { .. } => None,
+        Type::Int(w) => Some(u64::from(*w)),
+        _ => layout.bits(t).ok().map(u64::from),
     }
 }
 
@@ -1579,6 +1618,11 @@ mod tests {
     #[test]
     fn unpromoted() {
         check("sroa", include_str!("../../tests/opt/sroa/unpromoted.ll"), include_str!("../../tests/opt/sroa/unpromoted.expected.ll"));
+    }
+
+    #[test]
+    fn conversions() {
+        check("sroa", include_str!("../../tests/opt/sroa/convert.ll"), include_str!("../../tests/opt/sroa/convert.expected.ll"));
     }
 
     #[test]
