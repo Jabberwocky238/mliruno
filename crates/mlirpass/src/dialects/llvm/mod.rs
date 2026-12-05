@@ -7,6 +7,7 @@ use mlirformat::llvm::{ExtractValueOp, ICmpOp, AddressOfOp, UndefOp, PoisonOp, Z
 use crate::rewrite::DialectRewrites;
 
 mod _fold;
+mod _slots;
 mod addrspacecast;
 mod bitcast;
 mod extractvalue;
@@ -32,5 +33,9 @@ impl<'a, O: LlvmRegistry<'a> + Contains<ExtractValueOp<'a>> + Contains<ICmpOp<'a
     type Constants = LlvmConstants;
 }
 
-// The dialect's ops of mlirpass's interfaces (none listed yet)
-mlirpass::interfaces!(mlirformat::llvm::LlvmDialect {});
+// The dialect's ops of mlirpass's interfaces (`_slots.rs`)
+mlirpass::interfaces!(mlirformat::llvm::LlvmDialect {
+    PromotableAllocationOpInterface(AllocaOp),
+    PromotableMemOpInterface(LoadOp, StoreOp),
+    PromotableOpInterface(BitcastOp, AddrSpaceCastOp, LaunderInvariantGroupOp, StripInvariantGroupOp, GEPOp, LifetimeStartOp, LifetimeEndOp, InvariantStartOp, InvariantEndOp, DbgDeclareOp, DbgValueOp)
+});
