@@ -278,11 +278,11 @@ impl<'a, O: SimplifyRegistry<'a>> Pattern<'a, O> for RetainedMemrefAliasingAlway
         if !aliases.iter().all(|a| *a) {
             return false;
         }
+        let replaced = !replace.is_empty();
         for (i, c) in replace {
             rw.replace_all_uses(updated[i], c);
         }
-        update(rw, op, &nm, &nc);
-        true
+        update(rw, op, &nm, &nc) || replaced
     }
 }
 
