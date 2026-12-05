@@ -7,6 +7,7 @@ use crate::rewrite::{BothPatterns, Canonicalize, DialectRewrites};
 
 mod _canonicalize;
 mod canonicalize_gl;
+mod rewrite_inserts;
 mod access_chain;
 mod bitcast;
 mod bitwise_and;
@@ -50,6 +51,7 @@ mod u_mod;
 mod u_mul_extended;
 
 pub use canonicalize_gl::SpirvCanonicalizeGl;
+pub use rewrite_inserts::SpirvRewriteInserts;
 
 use _canonicalize::{SpirvConstants, SpirvRegistry};
 

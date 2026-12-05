@@ -86,6 +86,8 @@ mod sparse_tensor;
 mod spirv;
 #[cfg(feature = "dialect.spirv")]
 pub use spirv::SpirvCanonicalizeGl;
+#[cfg(feature = "dialect.spirv")]
+pub use spirv::SpirvRewriteInserts;
 #[cfg(all(feature = "dialect.gpu", feature = "dialect.memref", feature = "dialect.affine"))]
 pub use gpu::GpuDecomposeMemrefs;
 #[cfg(all(feature = "dialect.gpu", feature = "dialect.memref"))]

@@ -3,7 +3,6 @@ mod spirv_canonicalize_gl;
 #[cfg(feature = "target.spirv")]
 mod decorate_spirv_composite_type_layout;
 #[cfg(feature = "target.spirv")]
-mod spirv_rewrite_inserts;
 #[cfg(feature = "target.spirv")]
 mod spirv_promote_to_replicated_constants;
 #[cfg(feature = "target.spirv")]
@@ -25,7 +24,6 @@ pub use spirv_canonicalize_gl::*;
 #[cfg(feature = "target.spirv")]
 pub use decorate_spirv_composite_type_layout::*;
 #[cfg(feature = "target.spirv")]
-pub use spirv_rewrite_inserts::*;
 #[cfg(feature = "target.spirv")]
 pub use spirv_promote_to_replicated_constants::*;
 #[cfg(feature = "target.spirv")]
