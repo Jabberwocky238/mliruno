@@ -26,6 +26,8 @@ mod pass;
 mod rewrite;
 mod symbols;
 mod transforms;
+#[cfg(feature = "all-dialects")]
+mod upstream;
 
 /// A dialect's ops of mlirpass's interfaces, at its `mod.rs`: `interfaces!(XDialect { I(OpA, ..) })`
 pub use mlirpass_macros::interfaces;
@@ -128,6 +130,8 @@ pub use conversion::TosaToTensor;
 pub use conversion::TosaToLinalgNamed;
 #[cfg(all(feature = "dialect.tosa", feature = "dialect.linalg", feature = "dialect.tensor", feature = "dialect.arith", feature = "dialect.math", feature = "dialect.scf", feature = "dialect.index"))]
 pub use conversion::TosaToLinalg;
+#[cfg(feature = "all-dialects")]
+pub use upstream::UpstreamPasses;
 pub use transforms::{cse, equivalent, Canonicalizer, Cse, Mem2Reg, Mem2RegRegistry, ReconcileUnrealizedCasts, StripDebugInfo, SymbolDce, Transforms, TrivialDce};
 pub use rewrite::{
     apply_greedily, constant_value, operand_constants, try_fold, walk_and_apply, BothPatterns, Canonicalize, Change, DialectList, DialectRewrites, Fold, FoldList, FoldResult, Folded, Folder, Folding, Folds, GreedyConfig, Materialize, NoConstants, NoFolding,
