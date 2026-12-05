@@ -18,13 +18,14 @@ pub(crate) fn memref_legal(s: &Shaped<'_>) -> bool {
 
 /// emitc's types: the memref conversions over a converter keeping the types emitc supports and,
 /// with `SIZE_T`, `index` as `size_t` (upstream `populateEmitCSizeTTypeConversions`)
-pub(crate) struct EmitcTypes<const SIZE_T: bool>;
+/// (`MEMREF`: with the memref conversions)
+pub(crate) struct EmitcTypes<const SIZE_T: bool, const MEMREF: bool>;
 
-impl<const SIZE_T: bool> TypeConversion for EmitcTypes<SIZE_T> {
+impl<const SIZE_T: bool, const MEMREF: bool> TypeConversion for EmitcTypes<SIZE_T, MEMREF> {
     fn convert<'a>(t: &Type<'a>) -> Option<Vec<Type<'a>>> {
         match t {
             Type::Index if SIZE_T => Some(vec![EmitcType::size_t()]),
-            Type::Shaped(s) if s.kind == ShapedKind::MemRef && memref_legal(s) => {
+            Type::Shaped(s) if MEMREF && s.kind == ShapedKind::MemRef && memref_legal(s) => {
                 let elem = Self::convert_one(&s.elem)?;
                 let dims = s.dims().unwrap_or_default();
                 Some(vec![if dims.is_empty() { EmitcType::ptr(&elem) } else { EmitcType::array(&dims, &elem) }])

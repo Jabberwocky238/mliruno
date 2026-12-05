@@ -28,7 +28,7 @@ impl<'a, O> FuncEmitcRegistry<'a> for O where
 {
 }
 
-type Types = EmitcTypes<false>;
+type Types = EmitcTypes<false, true>;
 
 fn field(i: usize) -> String {
     format!("field{i}")
