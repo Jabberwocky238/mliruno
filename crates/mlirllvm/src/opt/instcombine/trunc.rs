@@ -1,6 +1,7 @@
 //! `trunc` in `instcombine` (LLVM's `visitTrunc`), the part of it there is: the expression it
 //! truncates computed in the narrower type, when every value of it can be
 //! (`canEvaluateTruncated`, `EvaluateInDifferentType`), or, failing that, in twice that width.
+//! The same for the expressions `zext` and `sext` extend, computed in the wider type.
 //!
 //! Then `SimplifyDemandedInstructionBits`, LLVM's `narrowBinOp`.
 //!
@@ -14,7 +15,8 @@ use alloc::vec::Vec;
 use super::super::known::sign_bits;
 use super::{Act, Combiner, int_of};
 use crate::ir::{
-    BinOp, CastOp, Constant, Flags, Inst, InstId, Op, Type, Value, max_exponent, truncate,
+    BinOp, CastOp, Constant, Flags, Inst, InstId, Op, Type, Value, max_exponent, sign_extend,
+    truncate,
 };
 
 /// The bits of a `w`-bit integer from bit `from` up.
@@ -56,13 +58,13 @@ impl Combiner<'_> {
             return Act::Nothing;
         };
         if self.should_change(sw, dw) && self.can_truncate(&src, dw) {
-            let v = self.evaluate(&src, dw, &mut BTreeMap::new());
+            let v = self.evaluate(&src, dw, false, &mut BTreeMap::new());
             return self.replace(i, v);
         }
         // twice the width: the truncation stays, but narrower
         let nw = dw * 2;
         if nw < sw && self.should_change(sw, nw) && self.can_truncate(&src, nw) {
-            let v = self.evaluate(&src, nw, &mut BTreeMap::new());
+            let v = self.evaluate(&src, nw, false, &mut BTreeMap::new());
             return Act::New(alloc::boxed::Box::new(Inst {
                 op: Op::Cast(CastOp::Trunc, Flags::default()),
                 ty: Type::Int(dw),
@@ -299,7 +301,7 @@ impl Combiner<'_> {
             return None;
         }
         let clear = self.can_zext(&src, dw)?;
-        let res = self.evaluate(&src, dw, &mut BTreeMap::new());
+        let res = self.evaluate(&src, dw, false, &mut BTreeMap::new());
         let kept = sw - clear;
         if self.known(&res).zero & high_bits(dw, kept) == high_bits(dw, kept) {
             return Some(self.replace(i, res));
@@ -373,11 +375,116 @@ impl Combiner<'_> {
         }
     }
 
-    /// LLVM's `EvaluateInDifferentType`, unsigned.
-    fn evaluate(&mut self, v: &Value, w: u32, done: &mut BTreeMap<InstId, Value>) -> Value {
+    /// The part of LLVM's `visitSExt` after its `zext nneg`: the expression extended computed
+    /// in the wider type (`canEvaluateSExtd`, `EvaluateInDifferentType`), then its high bits
+    /// filled with the sign bit by shifts if they may not be; `sext (trunc X)` as `X` cast, as
+    /// shifts of `X`, or of `X`'s `lshr` as an `ashr`.
+    pub(super) fn sext_evaluated(&mut self, i: InstId) -> Option<Act> {
+        let src = self.arg(i, 0);
+        let (Type::Int(sw), Type::Int(dw)) = (self.f.value_type(&src), self.f.inst(i).ty.clone()) else {
+            return None;
+        };
+        let trunc = src.as_inst().filter(|&t| matches!(self.f.inst(t).op, Op::Cast(CastOp::Trunc, _)));
+        let x = trunc.map(|t| self.arg(t, 0));
+        // not when the truncated value is wider than the result
+        let extend = x.as_ref().is_none_or(|x| matches!(self.f.value_type(x), Type::Int(xw) if xw <= dw));
+        let shifts = |s: &mut Self, v: Value, amount: u32, name: &str| {
+            let amt = Value::Const(Constant::int(dw, u128::from(amount)));
+            let shl = s.build(Op::Bin(BinOp::Shl, Flags::default()), Type::Int(dw), alloc::vec![v, amt.clone()], name);
+            Act::New(alloc::boxed::Box::new(Inst { op: Op::Bin(BinOp::AShr, Flags::default()), ty: Type::Int(dw), args: alloc::vec![shl, amt], name: None }))
+        };
+        if extend && self.should_change(sw, dw) && self.can_sext(&src, dw) {
+            let res = self.evaluate(&src, dw, true, &mut BTreeMap::new());
+            if sign_bits(self.f, &res, 0) > dw - sw {
+                return Some(self.replace(i, res));
+            }
+            return Some(shifts(self, res, dw - sw, "sext"));
+        }
+        let (t, x) = (trunc?, x?);
+        let Type::Int(xw) = self.f.value_type(&x) else { return None };
+        // CastInst::CreateIntegerCast, signed
+        let cast = |s: &mut Self, v: Value, nsw: bool| {
+            if xw == dw {
+                return s.replace(i, v);
+            }
+            let mut nf = Flags::default();
+            let op = if xw > dw {
+                nf.int.nsw = nsw;
+                CastOp::Trunc
+            } else {
+                CastOp::SExt
+            };
+            Act::New(alloc::boxed::Box::new(Inst { op: Op::Cast(op, nf), ty: Type::Int(dw), args: alloc::vec![v], name: None }))
+        };
+        let nsw = matches!(self.f.inst(t).op, Op::Cast(_, f) if f.int.nsw);
+        if nsw || sign_bits(self.f, &x, 0) > xw - sw {
+            return Some(cast(self, x, nsw));
+        }
+        let one_use = self.users[t.0 as usize].len() == 1;
+        if one_use && xw == dw {
+            return Some(shifts(self, x, dw - sw, ""));
+        }
+        // sext (trunc (lshr Y, C)): sext / trunc (ashr Y, C)
+        if one_use
+            && let Some(l) = x.as_inst()
+            && matches!(self.f.inst(l).op, Op::Bin(BinOp::LShr, _))
+            && int_of(&self.arg(l, 1)).is_some_and(|(_, c)| c == u128::from(xw - sw))
+        {
+            let y = self.arg(l, 0);
+            let ashr = self.build(Op::Bin(BinOp::AShr, Flags::default()), Type::Int(xw), alloc::vec![y, Value::Const(Constant::int(xw, u128::from(xw - sw)))], "");
+            return Some(cast(self, ashr, false));
+        }
+        None
+    }
+
+    /// LLVM's `canEvaluateSExtd`.
+    fn can_sext(&self, v: &Value, w: u32) -> bool {
+        let mut walk = Walk::default();
+        self.can_sext_in(&mut walk, v, w) && walk.pending.iter().all(|u| walk.visited.contains_key(u))
+    }
+
+    /// LLVM's `canEvaluate` with `canEvaluateSExtdPred`.
+    fn can_sext_in(&self, walk: &mut Walk, v: &Value, w: u32) -> bool {
+        let i = match v {
+            Value::Const(c) => return int_of(&Value::Const(c.clone())).is_some(),
+            Value::Arg(_) => return false,
+            Value::Inst(i) => *i,
+        };
+        let inst = self.f.inst(i);
+        if matches!(inst.op, Op::Cast(CastOp::ZExt | CastOp::SExt | CastOp::Trunc, _)) && self.f.value_type(&inst.args[0]) == Type::Int(w) {
+            return true;
+        }
+        if let Some(&r) = walk.visited.get(&i) {
+            return r;
+        }
+        walk.visited.insert(i, false);
+        let users = &self.users[i.0 as usize];
+        if users.len() != 1 {
+            for &u in users {
+                if matches!(self.f.inst(u).op, Op::Select(_)) && self.f.inst(u).args[0] == Value::Inst(i) {
+                    return false;
+                }
+                walk.pending.push(u);
+            }
+        }
+        let args = inst.args.clone();
+        let r = match &inst.op {
+            Op::Cast(CastOp::ZExt | CastOp::SExt | CastOp::Trunc, _) => true,
+            Op::Bin(BinOp::And | BinOp::Or | BinOp::Xor | BinOp::Add | BinOp::Sub | BinOp::Mul, _) => self.can_sext_in(walk, &args[0], w) && self.can_sext_in(walk, &args[1], w),
+            Op::Select(_) => self.can_sext_in(walk, &args[1], w) && self.can_sext_in(walk, &args[2], w),
+            Op::Phi { .. } => args.iter().all(|a| self.can_sext_in(walk, a, w)),
+            _ => false,
+        };
+        walk.visited.insert(i, r);
+        r
+    }
+
+    /// LLVM's `EvaluateInDifferentType`: constants extended as `signed` says.
+    fn evaluate(&mut self, v: &Value, w: u32, signed: bool, done: &mut BTreeMap<InstId, Value>) -> Value {
         let i = match v {
             Value::Const(c) => {
-                let (_, x) = int_of(&Value::Const(c.clone())).expect("an integer");
+                let (cw, x) = int_of(&Value::Const(c.clone())).expect("an integer");
+                let x = if signed && cw < w { sign_extend(x, cw) as u128 } else { x };
                 return Value::Const(Constant::int(w, truncate(x, w)));
             }
             Value::Arg(_) => unreachable!("an argument is never evaluated narrower"),
@@ -389,8 +496,8 @@ impl Combiner<'_> {
         let inst = self.f.inst(i).clone();
         let new = match &inst.op {
             Op::Bin(op, flags) => {
-                let l = self.evaluate(&inst.args[0], w, done);
-                let r = self.evaluate(&inst.args[1], w, done);
+                let l = self.evaluate(&inst.args[0], w, signed, done);
+                let r = self.evaluate(&inst.args[1], w, signed, done);
                 let mut nf = Flags::default();
                 if matches!(op, BinOp::LShr | BinOp::AShr) {
                     nf.int.exact = flags.int.exact;
@@ -432,8 +539,8 @@ impl Combiner<'_> {
                 }
             }
             Op::Select(_) => {
-                let t = self.evaluate(&inst.args[1], w, done);
-                let e = self.evaluate(&inst.args[2], w, done);
+                let t = self.evaluate(&inst.args[1], w, signed, done);
+                let e = self.evaluate(&inst.args[2], w, signed, done);
                 Inst {
                     op: Op::Select(Default::default()),
                     ty: Type::Int(w),
@@ -445,7 +552,7 @@ impl Combiner<'_> {
                 let args = inst
                     .args
                     .iter()
-                    .map(|a| self.evaluate(a, w, done))
+                    .map(|a| self.evaluate(a, w, signed, done))
                     .collect();
                 Inst {
                     op: Op::Phi {
@@ -483,5 +590,10 @@ mod tests {
     #[test]
     fn zext_in_the_wide_type() {
         check("instcombine", include_str!("../../../tests/opt/instcombine/zextwide.ll"), include_str!("../../../tests/opt/instcombine/zextwide.expected.ll"));
+    }
+
+    #[test]
+    fn sext_in_the_wide_type() {
+        check("instcombine", include_str!("../../../tests/opt/instcombine/sextwide.ll"), include_str!("../../../tests/opt/instcombine/sextwide.expected.ll"));
     }
 }

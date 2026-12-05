@@ -1814,6 +1814,11 @@ impl<'f> Combiner<'f> {
         }
         let k = self.known(&src);
         if k.w < 2 || !k.sign_bit_zero() {
+            if op == CastOp::SExt
+                && let Some(a) = self.sext_evaluated(i)
+            {
+                return a;
+            }
             return Act::Nothing;
         }
         let nf = Flags {
