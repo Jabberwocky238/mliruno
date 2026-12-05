@@ -1,9 +1,34 @@
+//! `affine.load`: its fold and its canonicalization patterns (upstream `AffineOps.cpp`)
 
-// ---- canonicalization patterns: legacy code moved here as it was, to port onto SSA<O> ----
+use mlircontext::{Contains, OpId, SSA};
+use mlirformat::affine;
 
-    #[rewrite(affine_ops::Load)]
-    fn simplify_affine_load<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, o: affine_ops::Load<'a>) -> bool {
-        let Some((map, ops)) = simplify_affine_op(rw.body, op, &o.map, 1) else { return false };
-        rw.replace_by(op, affine_ops::Load { map, indices: ops, ..o });
-        true
+use super::_canonicalize::*;
+use crate::rewrite::{Canonicalize, Fold, FoldResult, Operands, Pattern, Rewriter};
+
+impl<'a, O: AffineRegistry<'a>> Fold<'a, O> for affine::Load<'a> {
+    fn fold(ssa: &mut SSA<'a, O>, op: OpId, _: Operands<'_, 'a>) -> FoldResult<'a> {
+        fold_load(ssa, op)
     }
+}
+
+impl<'a, O: AffineRegistry<'a>> Canonicalize<'a, O> for affine::Load<'a> {
+    type Patterns = (SimplifyAffineLoad, ());
+}
+
+// ---- canonicalization patterns ----
+
+/// `SimplifyAffineLoad` (upstream's canonicalization pattern of the name)
+pub struct SimplifyAffineLoad;
+
+impl<'a, O: AffineRegistry<'a>> Pattern<'a, O> for SimplifyAffineLoad {
+    const NAME: &'static str = "SimplifyAffineLoad";
+
+    fn matches(op: &O) -> bool {
+        Contains::<affine::Load<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        simplify_in_place(rw, op, 1)
+    }
+}

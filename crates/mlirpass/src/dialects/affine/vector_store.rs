@@ -1,9 +1,28 @@
+//! `affine.vector_store`: its canonicalization patterns (upstream `AffineOps.cpp`)
 
-// ---- canonicalization patterns: legacy code moved here as it was, to port onto SSA<O> ----
+use mlircontext::{Contains, OpId};
+use mlirformat::affine;
 
-    #[rewrite(affine::AffineVectorStoreOp)]
-    fn simplify_affine_vector_store<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, o: affine::AffineVectorStoreOp<'a>) -> bool {
-        let Some((map, ops)) = simplify_affine_op(rw.body, op, &o.map, 2) else { return false };
-        rw.replace_by(op, affine::AffineVectorStoreOp { map, indices: ops, ..o });
-        true
+use super::_canonicalize::*;
+use crate::rewrite::{Canonicalize, Pattern, Rewriter};
+
+impl<'a, O: AffineRegistry<'a>> Canonicalize<'a, O> for affine::AffineVectorStoreOp<'a> {
+    type Patterns = (SimplifyAffineVectorStore, ());
+}
+
+// ---- canonicalization patterns ----
+
+/// `SimplifyAffineVectorStore` (upstream's canonicalization pattern of the name)
+pub struct SimplifyAffineVectorStore;
+
+impl<'a, O: AffineRegistry<'a>> Pattern<'a, O> for SimplifyAffineVectorStore {
+    const NAME: &'static str = "SimplifyAffineVectorStore";
+
+    fn matches(op: &O) -> bool {
+        Contains::<affine::AffineVectorStoreOp<'a>>::as_op(op).is_some()
     }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        simplify_in_place(rw, op, 2)
+    }
+}

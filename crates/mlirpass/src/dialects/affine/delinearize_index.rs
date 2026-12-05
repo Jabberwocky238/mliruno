@@ -1,10 +1,38 @@
+//! `affine.delinearize_index`: its fold and its canonicalization patterns (upstream `AffineOps.cpp`)
 
-// ---- canonicalization patterns: legacy code moved here as it was, to port onto SSA<O> ----
+use alloc::vec;
+use alloc::vec::Vec;
+use mlircontext::{Contains, OpId, ValueId, SSA};
+use mlirformat::affine;
 
-    #[rewrite(affine::AffineDelinearizeIndexOp)]
-    fn cancel_delinearize_of_linearize_disjoint_exact_tail<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: affine::AffineDelinearizeIndexOp<'a>) -> bool {
-        let b = &*rw.body;
-        let Some(lin) = b.def_of::<affine::AffineLinearizeIndexOp>(b[op].operands()[0]) else { return false };
+use super::_canonicalize::*;
+use crate::rewrite::{Canonicalize, Fold, FoldResult, Operands, Pattern, Rewriter};
+
+impl<'a, O: AffineRegistry<'a>> Fold<'a, O> for affine::AffineDelinearizeIndexOp<'a> {
+    fn fold(ssa: &mut SSA<'a, O>, op: OpId, _: Operands<'_, 'a>) -> FoldResult<'a> {
+        fold_delinearize(ssa, op)
+    }
+}
+
+impl<'a, O: AffineRegistry<'a>> Canonicalize<'a, O> for affine::AffineDelinearizeIndexOp<'a> {
+    type Patterns = (CancelDelinearizeOfLinearizeDisjointExactTail, (DropUnitExtentBasis, (SplitDelinearizeSpanningLastLinearizeArg, ())));
+}
+
+// ---- canonicalization patterns ----
+
+/// `CancelDelinearizeOfLinearizeDisjointExactTail` (upstream's canonicalization pattern of the name)
+pub struct CancelDelinearizeOfLinearizeDisjointExactTail;
+
+impl<'a, O: AffineRegistry<'a>> Pattern<'a, O> for CancelDelinearizeOfLinearizeDisjointExactTail {
+    const NAME: &'static str = "CancelDelinearizeOfLinearizeDisjointExactTail";
+
+    fn matches(op: &O) -> bool {
+        Contains::<affine::AffineDelinearizeIndexOp<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let b = rw.ssa();
+        let Some(lin) = b.def_of::<affine::AffineLinearizeIndexOp<'a>>(b.operand(op, 0)) else { return false };
         if !b.disjoint(lin) {
             return false;
         }
@@ -14,25 +42,35 @@
         if matches == 0 {
             return false;
         }
-        if matches == lb.len() && matches == db.len() && ins.len() == b[op].results.len() {
+        if matches == lb.len() && matches == db.len() && ins.len() == b.results(op).len() {
             rw.replace_op(op, &ins);
             return true;
         }
         let outer = b.has_outer_bound(op);
         rw.set_before(op);
-        let nl = rw.linearize(&ins[..ins.len() - matches], &lb[..lb.len() - matches], true);
-        let mut results = rw.delinearize(nl, &db[..db.len() - matches], outer);
+        let nl = linearize(rw, &ins[..ins.len() - matches], &lb[..lb.len() - matches], true);
+        let mut results = delinearize(rw, nl, &db[..db.len() - matches], outer);
         results.extend(&ins[ins.len() - matches..]);
         rw.replace_op(op, &results);
         true
     }
+}
 
-    #[rewrite(affine::AffineDelinearizeIndexOp)]
-    fn drop_unit_extent_basis<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: affine::AffineDelinearizeIndexOp<'a>) -> bool {
-        let b = &*rw.body;
+/// `DropUnitExtentBasis` (upstream's canonicalization pattern of the name)
+pub struct DropUnitExtentBasis;
+
+impl<'a, O: AffineRegistry<'a>> Pattern<'a, O> for DropUnitExtentBasis {
+    const NAME: &'static str = "DropUnitExtentBasis";
+
+    fn matches(op: &O) -> bool {
+        Contains::<affine::AffineDelinearizeIndexOp<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let b = rw.ssa();
         let padded = b.padded_basis(op);
-        let n = b[op].results.len();
-        let index = b[op].operands()[0];
+        let n = b.results(op).len();
+        let index = b.operand(op, 0);
         let unit: Vec<bool> = padded.iter().map(|o| *o != Ofr::None && b.ofr_const(*o) == Some(1)).collect();
         let new_basis: Vec<Ofr> = padded.iter().zip(&unit).filter(|(_, u)| !**u).map(|(o, _)| *o).collect();
         if new_basis.len() == n {
@@ -43,13 +81,13 @@
         let mut repl = vec![None; n];
         for (i, u) in unit.iter().enumerate() {
             if *u {
-                let ty = rw.body[index].ty.clone();
-                let z = *zero.get_or_insert_with(|| rw.zero_of(&ty));
+                let ty = rw.ssa().value_type(index).clone();
+                let z = *zero.get_or_insert_with(|| zero_of(rw, &ty));
                 repl[i] = Some(z);
             }
         }
         if !new_basis.is_empty() {
-            let mut fresh = rw.delinearize(index, &new_basis, true).into_iter();
+            let mut fresh = delinearize(rw, index, &new_basis, true).into_iter();
             for r in &mut repl {
                 if r.is_none() {
                     *r = fresh.next();
@@ -60,11 +98,21 @@
         rw.replace_op(op, &repl);
         true
     }
+}
 
-    #[rewrite(affine::AffineDelinearizeIndexOp)]
-    fn split_delinearize_spanning_last_linearize_arg<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: affine::AffineDelinearizeIndexOp<'a>) -> bool {
-        let b = &*rw.body;
-        let Some(lin) = b.def_of::<affine::AffineLinearizeIndexOp>(b[op].operands()[0]) else { return false };
+/// `SplitDelinearizeSpanningLastLinearizeArg` (upstream's canonicalization pattern of the name)
+pub struct SplitDelinearizeSpanningLastLinearizeArg;
+
+impl<'a, O: AffineRegistry<'a>> Pattern<'a, O> for SplitDelinearizeSpanningLastLinearizeArg {
+    const NAME: &'static str = "SplitDelinearizeSpanningLastLinearizeArg";
+
+    fn matches(op: &O) -> bool {
+        Contains::<affine::AffineDelinearizeIndexOp<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let b = rw.ssa();
+        let Some(lin) = b.def_of::<affine::AffineLinearizeIndexOp<'a>>(b.operand(op, 0)) else { return false };
         if !b.disjoint(lin) {
             return false;
         }
@@ -100,9 +148,10 @@
         let back: Vec<Ofr> = basis[basis.len() - elems..].iter().map(|x| Ofr::C(*x)).collect();
         let last = *ins.last().expect("an index");
         rw.set_before(op);
-        let without = rw.linearize(&ins[..ins.len() - 1], &lin_basis, true);
-        let mut results = rw.delinearize(without, &del_basis, outer);
-        results.extend(rw.delinearize(last, &back, true));
+        let without = linearize(rw, &ins[..ins.len() - 1], &lin_basis, true);
+        let mut results = delinearize(rw, without, &del_basis, outer);
+        results.extend(delinearize(rw, last, &back, true));
         rw.replace_op(op, &results);
         true
     }
+}

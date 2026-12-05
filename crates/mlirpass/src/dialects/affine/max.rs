@@ -1,21 +1,94 @@
+//! `affine.max`: its fold and its canonicalization patterns (upstream `AffineOps.cpp`)
 
-// ---- canonicalization patterns: legacy code moved here as it was, to port onto SSA<O> ----
+use mlircontext::{Contains, OpId, SSA};
+use mlirformat::affine;
 
-    #[rewrite(affine_ops::Max)]
-    fn single_result_affine_max<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: affine_ops::Max<'a>) -> bool { single_result_min_max(rw, op) }
+use super::_canonicalize::*;
+use crate::rewrite::{Canonicalize, Fold, FoldResult, Operands, Pattern, Rewriter};
 
-    #[rewrite(affine_ops::Max)]
-    fn deduplicate_affine_max<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: affine_ops::Max<'a>) -> bool { dedup_min_max(rw, op, MinMax::Max) }
+impl<'a, O: AffineRegistry<'a>> Fold<'a, O> for affine::Max<'a> {
+    fn fold(ssa: &mut SSA<'a, O>, op: OpId, _: Operands<'_, 'a>) -> FoldResult<'a> {
+        fold_min_max(ssa, op)
+    }
+}
 
-    #[rewrite(affine_ops::Max)]
-    fn merge_affine_max<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: affine_ops::Max<'a>) -> bool { merge_min_max(rw, op, MinMax::Max) }
+impl<'a, O: AffineRegistry<'a>> Canonicalize<'a, O> for affine::Max<'a> {
+    type Patterns = (SingleResultAffineMax, (DeduplicateAffineMax, (MergeAffineMax, (SimplifyAffineMax, (OrderAffineMax, ())))));
+}
 
-    #[rewrite(affine_ops::Max)]
-    fn simplify_affine_max<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, o: affine_ops::Max<'a>) -> bool {
-        let Some((map, ops)) = simplify_affine_op(rw.body, op, &o.map, 0) else { return false };
-        rw.replace_by(op, affine_ops::Max { map, map_operands: ops, ..o });
-        true
+// ---- canonicalization patterns ----
+
+/// `SingleResultAffineMax` (upstream's canonicalization pattern of the name)
+pub struct SingleResultAffineMax;
+
+impl<'a, O: AffineRegistry<'a>> Pattern<'a, O> for SingleResultAffineMax {
+    const NAME: &'static str = "SingleResultAffineMax";
+
+    fn matches(op: &O) -> bool {
+        Contains::<affine::Max<'a>>::as_op(op).is_some()
     }
 
-    #[rewrite(affine_ops::Max)]
-    fn order_affine_max<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: affine_ops::Max<'a>) -> bool { order_min_max(rw, op, MinMax::Max) }
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        single_result_min_max(rw, op)
+    }
+}
+
+/// `DeduplicateAffineMax` (upstream's canonicalization pattern of the name)
+pub struct DeduplicateAffineMax;
+
+impl<'a, O: AffineRegistry<'a>> Pattern<'a, O> for DeduplicateAffineMax {
+    const NAME: &'static str = "DeduplicateAffineMax";
+
+    fn matches(op: &O) -> bool {
+        Contains::<affine::Max<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        dedup_min_max(rw, op, MinMax::Max)
+    }
+}
+
+/// `MergeAffineMax` (upstream's canonicalization pattern of the name)
+pub struct MergeAffineMax;
+
+impl<'a, O: AffineRegistry<'a>> Pattern<'a, O> for MergeAffineMax {
+    const NAME: &'static str = "MergeAffineMax";
+
+    fn matches(op: &O) -> bool {
+        Contains::<affine::Max<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        merge_min_max(rw, op, MinMax::Max)
+    }
+}
+
+/// `SimplifyAffineMax` (upstream's canonicalization pattern of the name)
+pub struct SimplifyAffineMax;
+
+impl<'a, O: AffineRegistry<'a>> Pattern<'a, O> for SimplifyAffineMax {
+    const NAME: &'static str = "SimplifyAffineMax";
+
+    fn matches(op: &O) -> bool {
+        Contains::<affine::Max<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        simplify_in_place(rw, op, 0)
+    }
+}
+
+/// `OrderAffineMax` (upstream's canonicalization pattern of the name)
+pub struct OrderAffineMax;
+
+impl<'a, O: AffineRegistry<'a>> Pattern<'a, O> for OrderAffineMax {
+    const NAME: &'static str = "OrderAffineMax";
+
+    fn matches(op: &O) -> bool {
+        Contains::<affine::Max<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        order_min_max(rw, op, MinMax::Max)
+    }
+}

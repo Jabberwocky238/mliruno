@@ -1,9 +1,36 @@
+//! `affine.linearize_index`: its fold and its canonicalization patterns (upstream `AffineOps.cpp`)
 
-// ---- canonicalization patterns: legacy code moved here as it was, to port onto SSA<O> ----
+use alloc::vec::Vec;
+use mlircontext::{Contains, OpId, ValueId, SSA};
+use mlirformat::affine;
 
-    #[rewrite(affine::AffineLinearizeIndexOp)]
-    fn cancel_linearize_of_delinearize_portion<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: affine::AffineLinearizeIndexOp<'a>) -> bool {
-        let b = &*rw.body;
+use super::_canonicalize::*;
+use crate::rewrite::{Canonicalize, Fold, FoldResult, Operands, Pattern, Rewriter};
+
+impl<'a, O: AffineRegistry<'a>> Fold<'a, O> for affine::AffineLinearizeIndexOp<'a> {
+    fn fold(ssa: &mut SSA<'a, O>, op: OpId, _: Operands<'_, 'a>) -> FoldResult<'a> {
+        fold_linearize(ssa, op)
+    }
+}
+
+impl<'a, O: AffineRegistry<'a>> Canonicalize<'a, O> for affine::AffineLinearizeIndexOp<'a> {
+    type Patterns = (CancelLinearizeOfDelinearizePortion, (DropLinearizeLeadingZero, (DropLinearizeUnitComponentsIfDisjointOrZero, ())));
+}
+
+// ---- canonicalization patterns ----
+
+/// `CancelLinearizeOfDelinearizePortion` (upstream's canonicalization pattern of the name)
+pub struct CancelLinearizeOfDelinearizePortion;
+
+impl<'a, O: AffineRegistry<'a>> Pattern<'a, O> for CancelLinearizeOfDelinearizePortion {
+    const NAME: &'static str = "CancelLinearizeOfDelinearizePortion";
+
+    fn matches(op: &O) -> bool {
+        Contains::<affine::AffineLinearizeIndexOp<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let b = rw.ssa();
         let lin_basis = b.padded_basis(op);
         let multi = b.multi_index(op);
         let disjoint = b.disjoint(op);
@@ -12,8 +39,8 @@
         let mut seen = Vec::new();
         let mut i = 0;
         while i < multi.len() {
-            let Def::Result(d, r) = b[multi[i]].def else { i += 1; continue };
-            if !b[d].is::<affine::AffineDelinearizeIndexOp>() {
+            let mlircontext::Def::Result(d, r) = b.def(multi[i]) else { i += 1; continue };
+            if !b.is::<affine::AffineDelinearizeIndexOp<'a>>(d) {
                 i += 1;
                 continue;
             }
@@ -27,10 +54,10 @@
                 i += 1;
                 continue;
             }
-            let outs = b[d].results.len();
+            let outs = b.results(d).len();
             let mut j = 1;
             while j + i < multi.len() && j + r < outs {
-                if multi[i + j] != b[d].results[r + j] || lin_basis[i + j] != delin_basis[r + j] {
+                if multi[i + j] != b.result(d, r + j) || lin_basis[i + j] != delin_basis[r + j] {
                     break;
                 }
                 j += 1;
@@ -56,20 +83,20 @@
             prev = m.lin_start + m.len;
             rw.set_before(m.d);
             let merge = lin_basis[m.lin_start..m.lin_start + m.len].to_vec();
-            let size = rw.product(&merge);
-            let b = &*rw.body;
-            if m.len == b[m.d].results.len() {
-                new_index.push(b[m.d].operands()[0]);
+            let size = product(rw, &merge);
+            let b = rw.ssa();
+            if m.len == b.results(m.d).len() {
+                new_index.push(b.operand(m.d, 0));
                 new_basis.push(size);
                 repls.push(Vec::new());
                 continue;
             }
             let mut nb = b.padded_basis(m.d);
             nb.splice(m.delin_start..m.delin_start + m.len, [size]);
-            let index = b[m.d].operands()[0];
-            let fresh = rw.delinearize(index, &nb, true);
+            let index = b.operand(m.d, 0);
+            let fresh = delinearize(rw, index, &nb, true);
             let combined = fresh[m.delin_start];
-            let residual = rw.delinearize(combined, &merge, true);
+            let residual = delinearize(rw, combined, &merge, true);
             let mut r = fresh[..m.delin_start].to_vec();
             r.extend(residual);
             r.extend(&fresh[m.delin_start + 1..]);
@@ -79,9 +106,9 @@
         }
         new_index.extend(&multi[prev..]);
         new_basis.extend(&lin_basis[prev..]);
-        let ty = rw.body[rw.body[op].results[0]].ty.clone();
-        let new = rw.linearize_op(&new_index, &new_basis, disjoint, ty);
-        rw.replace_by(op, new);
+        let ty = rw.ssa().value_type(rw.ssa().result(op, 0)).clone();
+        let new = linearize_op(&new_index, &new_basis, disjoint, ty);
+        replace_by(rw, op, new);
         for (m, r) in matches.iter().zip(repls) {
             if !r.is_empty() {
                 rw.replace_op(m.d, &r);
@@ -89,13 +116,23 @@
         }
         true
     }
+}
 
-    #[rewrite(affine::AffineLinearizeIndexOp)]
-    fn drop_linearize_leading_zero<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: affine::AffineLinearizeIndexOp<'a>) -> bool {
-        let b = &*rw.body;
+/// `DropLinearizeLeadingZero` (upstream's canonicalization pattern of the name)
+pub struct DropLinearizeLeadingZero;
+
+impl<'a, O: AffineRegistry<'a>> Pattern<'a, O> for DropLinearizeLeadingZero {
+    const NAME: &'static str = "DropLinearizeLeadingZero";
+
+    fn matches(op: &O) -> bool {
+        Contains::<affine::AffineLinearizeIndexOp<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let b = rw.ssa();
         let multi = b.multi_index(op);
         let Some(&lead) = multi.first() else { return false };
-        if b.splat_int(lead).map(|i| i.signed() as i64) != Some(0) {
+        if const_int(b, lead).map(|i| i.signed() as i64) != Some(0) {
             return false;
         }
         if multi.len() == 1 {
@@ -107,15 +144,25 @@
             basis.remove(0);
         }
         let disjoint = b.disjoint(op);
-        let ty = rw.body[rw.body[op].results[0]].ty.clone();
-        let new = rw.linearize_op(&multi[1..], &basis, disjoint, ty);
-        rw.replace_by(op, new);
+        let ty = rw.ssa().value_type(rw.ssa().result(op, 0)).clone();
+        let new = linearize_op(&multi[1..], &basis, disjoint, ty);
+        replace_by(rw, op, new);
         true
     }
+}
 
-    #[rewrite(affine::AffineLinearizeIndexOp)]
-    fn drop_linearize_unit_components_if_disjoint_or_zero<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: affine::AffineLinearizeIndexOp<'a>) -> bool {
-        let b = &*rw.body;
+/// `DropLinearizeUnitComponentsIfDisjointOrZero` (upstream's canonicalization pattern of the name)
+pub struct DropLinearizeUnitComponentsIfDisjointOrZero;
+
+impl<'a, O: AffineRegistry<'a>> Pattern<'a, O> for DropLinearizeUnitComponentsIfDisjointOrZero {
+    const NAME: &'static str = "DropLinearizeUnitComponentsIfDisjointOrZero";
+
+    fn matches(op: &O) -> bool {
+        Contains::<affine::AffineLinearizeIndexOp<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let b = rw.ssa();
         let multi = b.multi_index(op);
         let n = multi.len();
         let disjoint = b.disjoint(op);
@@ -131,7 +178,7 @@
                 basis.push(e);
                 continue;
             }
-            if !disjoint && b.splat_int(*i).map(|i| i.signed() as i64) != Some(0) {
+            if !disjoint && const_int(b, *i).map(|i| i.signed() as i64) != Some(0) {
                 idx.push(*i);
                 basis.push(e);
             }
@@ -139,14 +186,15 @@
         if idx.len() == n {
             return false;
         }
-        let ty = rw.body[rw.body[op].results[0]].ty.clone();
+        let ty = rw.ssa().value_type(rw.ssa().result(op, 0)).clone();
         if idx.is_empty() {
             rw.set_before(op);
-            let z = rw.zero_of(&ty);
+            let z = zero_of(rw, &ty);
             rw.replace_op(op, &[z]);
             return true;
         }
-        let new = rw.linearize_op(&idx, &basis, disjoint, ty);
-        rw.replace_by(op, new);
+        let new = linearize_op(&idx, &basis, disjoint, ty);
+        replace_by(rw, op, new);
         true
     }
+}

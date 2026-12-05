@@ -1,9 +1,28 @@
+//! `affine.prefetch`: its canonicalization patterns (upstream `AffineOps.cpp`)
 
-// ---- canonicalization patterns: legacy code moved here as it was, to port onto SSA<O> ----
+use mlircontext::{Contains, OpId};
+use mlirformat::affine;
 
-    #[rewrite(affine::AffinePrefetchOp)]
-    fn simplify_affine_prefetch<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, o: affine::AffinePrefetchOp<'a>) -> bool {
-        let Some((map, ops)) = simplify_affine_op(rw.body, op, &o.map, 1) else { return false };
-        rw.replace_by(op, affine::AffinePrefetchOp { map, indices: ops, ..o });
-        true
+use super::_canonicalize::*;
+use crate::rewrite::{Canonicalize, Pattern, Rewriter};
+
+impl<'a, O: AffineRegistry<'a>> Canonicalize<'a, O> for affine::AffinePrefetchOp<'a> {
+    type Patterns = (SimplifyAffinePrefetch, ());
+}
+
+// ---- canonicalization patterns ----
+
+/// `SimplifyAffinePrefetch` (upstream's canonicalization pattern of the name)
+pub struct SimplifyAffinePrefetch;
+
+impl<'a, O: AffineRegistry<'a>> Pattern<'a, O> for SimplifyAffinePrefetch {
+    const NAME: &'static str = "SimplifyAffinePrefetch";
+
+    fn matches(op: &O) -> bool {
+        Contains::<affine::AffinePrefetchOp<'a>>::as_op(op).is_some()
     }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        simplify_in_place(rw, op, 1)
+    }
+}
