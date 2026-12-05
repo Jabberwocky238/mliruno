@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import parse_into_ssa as pis  # noqa: E402
 from gate_old_ir import skip  # noqa: E402
 
-OLD = re.compile(r"#\[cfg\(any\(\)\)\] // phase 4 2c: gated[^\n]*\nimpl (?:crate::op::|crate::)?Print for (\w+)<'_> \{\n(\s*)fn print(?:<'a, O: crate::Registry<'a>>)?\(&self, p: &mut (?:crate::)?Printer<'_, '_(?:, 'a, O)?>\) -> (?:core::)?fmt::Result \{\n")
+OLD = re.compile(r"#\[cfg\(any\(\)\)\] // phase 4 2c: gated[^\n]*\nimpl (?:crate::op::|crate::)?Print for (\w+)<'_> \{\n(?:\s*#\[inline\]\n)?(\s*)fn print(?:<'a, O: crate::Registry<'a>>)?\(&self, p: &mut (?:crate::)?Printer<'_, '_(?:, 'a, O)?>\) -> (?:core::)?fmt::Result \{\n")
 STUB = re.compile(r"// phase 4 2c: gated, a placeholder \(the generic form\)[^\n]*\nimpl<'a> crate::Print<'a> for (\w+)<'a> \{\n.*?\n\}\n\n?", re.S)
 
 

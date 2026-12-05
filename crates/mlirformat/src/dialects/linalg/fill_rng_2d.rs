@@ -32,22 +32,14 @@ pub struct FillRng2d<'a> {
     pub result_tensors: Vec<Type<'a>>,
 }
 
-#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-impl Print for FillRng2d<'_> {
-    #[inline]
-    fn print<'a, O: crate::Registry<'a>>(&self, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
-        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
-        Named::print(p, &[], &self.attrs, (&self.inputs, &self.inputs_ty),
-                (&self.outputs, &self.outputs_ty), &self.result_tensors,
-                &[])?;
-        p.loc(&self.loc)
-    }
-}
-
-// phase 4 2c: gated, a placeholder (the generic form) until its Print is on the SSA
 impl<'a> crate::Print<'a> for FillRng2d<'a> {
     fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
-        p.generic(op)
+        let parts = FillRng2d::parts(p.ssa(), op);
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
+        Named::print(p, &[], &p.attributes(op), (&parts.inputs, &parts.inputs_ty),
+                (&parts.outputs, &parts.outputs_ty), &parts.result_tensors,
+                &[])?;
+        p.loc(&None)
     }
 }
 
