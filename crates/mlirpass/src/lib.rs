@@ -83,6 +83,8 @@ pub use dialects::PromoteBuffersToStack;
 pub use dialects::{BufferHoisting, BufferLoopHoisting};
 #[cfg(all(feature = "dialect.bufferization", feature = "dialect.func", feature = "dialect.memref", feature = "dialect.arith", feature = "dialect.scf"))]
 pub use dialects::LowerDeallocations;
+#[cfg(all(feature = "dialect.memref", feature = "dialect.arith", feature = "dialect.scf"))]
+pub use dialects::ExpandRealloc;
 #[cfg(all(feature = "dialect.bufferization", feature = "dialect.func", feature = "dialect.memref", feature = "dialect.arith", feature = "dialect.scf"))]
 pub use dialects::BufferDeallocationSimplification;
 #[cfg(all(feature = "dialect.bufferization", feature = "dialect.func", feature = "dialect.memref", feature = "dialect.arith", feature = "dialect.scf", feature = "dialect.cf"))]

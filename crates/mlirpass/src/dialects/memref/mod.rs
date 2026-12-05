@@ -19,6 +19,8 @@ mod copy;
 mod dealloc;
 mod dim;
 mod expand_shape;
+#[cfg(all(feature = "dialect.arith", feature = "dialect.scf"))]
+mod expand_realloc;
 mod extract_strided_metadata;
 mod load;
 mod memory_space_cast;
@@ -33,6 +35,8 @@ mod transpose;
 mod view;
 
 use _canonicalize::MemrefRegistry;
+#[cfg(all(feature = "dialect.arith", feature = "dialect.scf"))]
+pub use expand_realloc::ExpandRealloc;
 pub(crate) use _slots::{subelement_index_map, type_at_index};
 pub(super) use _cast_consumer::bubble_down_in_place;
 
