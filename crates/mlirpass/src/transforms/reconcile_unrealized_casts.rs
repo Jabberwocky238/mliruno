@@ -70,15 +70,22 @@ pub(crate) fn reconcile_casts<'a, O: Registry + Contains<UnrealizedConversionCas
             }
         }
     }
-    let mut remaining = Vec::new();
-    // users first: a dead cast may use another
-    for &c in casts.iter().rev() {
-        if live.contains(&c) {
-            remaining.push(c);
-        } else if ssa.contains(c) {
+    let remaining: Vec<OpId> = casts.iter().copied().filter(|c| live.contains(c)).collect();
+    // users first: a dead cast may use another, wherever it is; only casts are left to use
+    // one, so each round erases some till none is left
+    let mut dead: Vec<OpId> = casts.iter().copied().filter(|c| !live.contains(c) && ssa.contains(*c)).collect();
+    while !dead.is_empty() {
+        let before = dead.len();
+        dead.retain(|&c| {
+            if ssa.results(c).iter().any(|r| ssa.has_uses(*r)) {
+                return true;
+            }
             ssa.erase(c);
+            false
+        });
+        if dead.len() == before {
+            break;
         }
     }
-    remaining.reverse();
     remaining
 }
