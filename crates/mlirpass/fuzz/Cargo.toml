@@ -11,7 +11,7 @@ publish = false
 
 [dependencies]
 mlirpass = { path = ".." }
-mlirformat = { version = "=0.13.8" }
+mlirformat = { version = "=0.13.9" }
 # The lowerings into llvm (`convert-to-llvm` & co.) live there since the crates split.
 mlirllvm = { path = "../../mlirllvm" }
 moremath = { version = "=0.2.3", features = ["std"] }

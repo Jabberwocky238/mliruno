@@ -7,7 +7,7 @@ repository = "https://github.com/Jabberwocky238/mliruno"
 description = "MLIR exported: LLVM IR text, SPIR-V binaries, GLSL source and GPU machine code, from mlirformat's IR"
 
 [dependencies]
-mlirformat = { version = "=0.13.8", default-features = false }
+mlirformat = { version = "=0.13.9", default-features = false }
 serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
 thiserror = { version = "2", default-features = false }
 libm = "0.2"

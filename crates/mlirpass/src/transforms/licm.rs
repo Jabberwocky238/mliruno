@@ -16,7 +16,7 @@ use crate::rewrite::Rewriter;
 /// `loop-invariant-code-motion`
 pub struct LoopInvariantCodeMotion;
 
-impl<'a, O: mlirformat::Registry<'a> + LoopLikeOpInterfaceOps<'a>, X: Executor + Sync> Pass<'a, O, X> for LoopInvariantCodeMotion {
+impl<'a, O: mlirformat::Registry<'a> + LoopLikeOpInterfaceOps<'a> + mlirformat::ConditionallySpeculatableOps<'a>, X: Executor + Sync> Pass<'a, O, X> for LoopInvariantCodeMotion {
     const NAME: &'static str = "loop-invariant-code-motion";
 
     fn run(ssa: &mut SSA<'a, O>, op: OpId, _: &Options<'_>, _: &X) -> Result<(), Error> {
@@ -83,7 +83,7 @@ fn can_be_hoisted<O: mlircontext::Registry>(ssa: &SSA<'_, O>, l: OpId, op: OpId)
 
 /// Moves the invariant ops of loop `l` before it, those that become invariant with them too
 /// (`moveLoopInvariantCode`); how many
-fn move_loop_invariant_code<'a, O: mlirformat::Registry<'a> + LoopLikeOpInterfaceOps<'a>>(rw: &mut Rewriter<'_, 'a, O>, l: OpId) -> usize {
+fn move_loop_invariant_code<'a, O: mlirformat::Registry<'a> + LoopLikeOpInterfaceOps<'a> + mlirformat::ConditionallySpeculatableOps<'a>>(rw: &mut Rewriter<'_, 'a, O>, l: OpId) -> usize {
     let mut moved = 0;
     for region in loop_regions(rw.ssa(), l).unwrap_or_default() {
         let mut work: VecDeque<OpId> = rw.ssa().blocks(region).iter().flat_map(|b| rw.ssa().block_ops(*b)).collect();

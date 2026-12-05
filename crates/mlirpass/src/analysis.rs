@@ -42,17 +42,23 @@ pub fn is_memory_effect_free<O: Registry>(ssa: &SSA<'_, O>, op: OpId) -> bool {
 }
 
 /// Whether `op` can run where it may not have (upstream `isSpeculatable`): always, by its
-/// `AlwaysSpeculatableImplTrait`; with the ops inside, by its `RecursivelySpeculatableImplTrait`.
-/// An op only `ConditionallySpeculatable` is taken not to be (no op tells its speculatability yet).
-pub fn is_speculatable<O: Registry>(ssa: &SSA<'_, O>, op: OpId) -> bool {
+/// `AlwaysSpeculatableImplTrait`; with the ops inside, by its `RecursivelySpeculatableImplTrait`;
+/// else as its `ConditionallySpeculatable` says (an op of neither is not)
+pub fn is_speculatable<'a, O: mlirformat::Registry<'a> + mlirformat::ConditionallySpeculatableOps<'a>>(ssa: &SSA<'a, O>, op: OpId) -> bool {
+    use mlirformat::Speculatability as S;
     let set = &ssa.spec(op).traits.set;
-    if set.always_speculatable_impl_trait {
-        return true;
+    let s = if set.always_speculatable_impl_trait {
+        S::Speculatable
+    } else if set.recursively_speculatable_impl_trait {
+        S::RecursivelySpeculatable
+    } else {
+        mlirformat::speculatability(ssa, op).unwrap_or(S::NotSpeculatable)
+    };
+    match s {
+        S::Speculatable => true,
+        S::RecursivelySpeculatable => ssa.regions(op).iter().flat_map(|r| ssa.blocks(*r)).flat_map(|b| ssa.block_ops(*b)).all(|o| is_speculatable(ssa, o)),
+        S::NotSpeculatable => false,
     }
-    if set.recursively_speculatable_impl_trait {
-        return ssa.regions(op).iter().flat_map(|r| ssa.blocks(*r)).flat_map(|b| ssa.block_ops(*b)).all(|o| is_speculatable(ssa, o));
-    }
-    false
 }
 
 /// The memory effects of `op`, as declared, with those of the ops inside when its effects are
