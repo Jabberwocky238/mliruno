@@ -907,6 +907,13 @@ impl OpArgs {
                     ::core::option::Option::None => return #required,
                 })),
                 (true, Some(_), _) => (quote!(#field.retype(self.#id.clone()).ok().flatten()), quote!(self.#id = a)),
+                // a `UnitProp` holds `false` too, which MLIR's properties write (`disjoint = false`)
+                (_, _, true) if m.unit_prop => (quote!(::core::option::Option::Some(if self.#id { #unit } else { ::mlircontext::Attribute::Bool(false) })), quote!(match a {
+                    ::core::option::Option::None => self.#id = false,
+                    ::core::option::Option::Some(#unit) => self.#id = true,
+                    ::core::option::Option::Some(::mlircontext::Attribute::Bool(b)) => self.#id = b,
+                    ::core::option::Option::Some(_) => return ::core::result::Result::Err(::core::convert::From::from("a unit attribute")),
+                })),
                 (_, _, true) => (quote!(self.#id.then_some(#unit)), quote!(match a {
                     ::core::option::Option::None => self.#id = false,
                     ::core::option::Option::Some(#unit) => self.#id = true,
