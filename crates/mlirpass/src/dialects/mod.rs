@@ -106,6 +106,8 @@ pub use gpu::GpuDecomposeMemrefs;
 pub use bufferization::EmptyTensorToAllocTensor;
 #[cfg(all(feature = "dialect.bufferization", feature = "dialect.func"))]
 pub use bufferization::DropEquivalentBufferResults;
+#[cfg(all(feature = "dialect.bufferization", feature = "dialect.func"))]
+pub use bufferization::BufferResultsToOutParams;
 #[cfg(all(feature = "dialect.gpu", feature = "dialect.memref"))]
 pub use gpu::GpuLaunchSinkIndexComputations;
 #[cfg(all(feature = "dialect.gpu", feature = "dialect.arith"))]

@@ -11,6 +11,8 @@ mod alloc_tensor;
 mod clone;
 mod dealloc;
 #[cfg(all(feature = "dialect.func", feature = "dialect.memref"))]
+mod buffer_results_to_out_params;
+#[cfg(all(feature = "dialect.func", feature = "dialect.memref"))]
 mod drop_equivalent_buffer_results;
 #[cfg(feature = "dialect.tensor")]
 mod empty_tensor_to_alloc_tensor;
@@ -18,6 +20,8 @@ mod to_buffer;
 mod to_tensor;
 
 use _canonicalize::BufferizationRegistry;
+#[cfg(all(feature = "dialect.func", feature = "dialect.memref"))]
+pub use buffer_results_to_out_params::BufferResultsToOutParams;
 #[cfg(all(feature = "dialect.func", feature = "dialect.memref"))]
 pub use drop_equivalent_buffer_results::DropEquivalentBufferResults;
 #[cfg(feature = "dialect.tensor")]

@@ -48,6 +48,8 @@ pub use dialects::GpuDecomposeMemrefs;
 pub use dialects::EmptyTensorToAllocTensor;
 #[cfg(all(feature = "dialect.bufferization", feature = "dialect.func"))]
 pub use dialects::DropEquivalentBufferResults;
+#[cfg(all(feature = "dialect.bufferization", feature = "dialect.func"))]
+pub use dialects::BufferResultsToOutParams;
 #[cfg(all(feature = "dialect.gpu", feature = "dialect.memref"))]
 pub use dialects::GpuLaunchSinkIndexComputations;
 #[cfg(all(feature = "dialect.gpu", feature = "dialect.arith"))]
