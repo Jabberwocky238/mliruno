@@ -681,6 +681,20 @@ impl<'a, O: Registry> SSA<'a, O> {
         self.node_mut(op).op.as_op_mut()
     }
 
+    /// Changes the op of `op` in place through `f` (its properties, say), the op of the set it
+    /// is staying the same: the groups and traits of `op` depend on which op it is
+    ///
+    /// # Panics
+    ///
+    /// If `f` makes it another op of the set
+    pub fn update_op<R>(&mut self, op: OpId, f: impl FnOnce(&mut O) -> R) -> R {
+        let node = self.node_mut(op);
+        let before = node.op.spec();
+        let r = f(&mut node.op);
+        assert!(core::ptr::eq(before, node.op.spec()), "update_op made {} into {}", before.name, node.op.spec().name);
+        r
+    }
+
     /// Whether `op` is a `T`
     #[inline]
     pub fn is<T>(&self, op: OpId) -> bool
