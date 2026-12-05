@@ -30,6 +30,7 @@ use super::*;
 /// ```
 #[mlir::op(
     "vector.from_elements",
+    verifier,
     format = "$elements attr-dict `:` type($dest)",
     results(dest),
     traits(
@@ -52,6 +53,21 @@ pub struct FromElementsOp<'a> {
     #[dtype(el = dest)]
     pub elements_ty: Vec<Type<'a>>,
     pub dest: Type<'a>,
+}
+
+impl<'a> crate::VerifyOp<'a> for FromElementsOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            if let Some(&r) = ssa.results(op).first() {
+                let r = ssa.value_type(r);
+                if r.element_count() != Some(ssa.operands(op).len()) || ssa.operands(op).iter().any(|v| ssa.value_type(*v) != r.element_type()) {
+                    return Err("failed to verify that shaped type 'dest' matches 'elements' element count and types".into());
+                }
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

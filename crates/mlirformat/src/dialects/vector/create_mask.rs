@@ -31,6 +31,7 @@ use super::*;
 /// ```
 #[mlir::op(
     "vector.create_mask",
+    verifier,
     format = "$mask_dim_sizes attr-dict `:` qualified(type($result))",
     results(result),
     traits(
@@ -47,6 +48,20 @@ pub struct CreateMaskOp<'a> {
     #[dtype(is = index)]
     pub mask_dim_sizes_ty: Type<'a>,
     pub result: Type<'a>,
+}
+
+impl<'a> crate::VerifyOp<'a> for CreateMaskOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            if ssa.operands(op).len() != 1
+                && ssa.results(op).first().is_some_and(|r| matches!(ssa.value_type(*r), crate::Type::Shaped(s) if s.shape.as_ref().is_some_and(|d| d.is_empty())))
+            {
+                return Err("must specify exactly one operand for 0-D create_mask".into());
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

@@ -61,6 +61,7 @@ use super::*;
 /// ```
 #[mlir::op(
     "vector.gather",
+    verifier,
     format = "$base `[` $offsets `]` `[` $indices `]` `,` $mask `,` $pass_thru attr-dict `:` type($base) `,` type($indices) `,` type($mask) `,` type($pass_thru) `into` type($result)",
     results(result),
     effects(read(operand = 0)),
@@ -137,6 +138,18 @@ pub struct GatherOp<'a> {
     pub mask_ty: Type<'a>,
     pub pass_thru_ty: Type<'a>,
     pub result: Type<'a>,
+}
+
+impl<'a> crate::VerifyOp<'a> for GatherOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            if let Some((rank, _)) = crate::op::index_count_mismatch(ssa, op, 0, 1) {
+                return Err(alloc::format!("requires {rank} indices"));
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

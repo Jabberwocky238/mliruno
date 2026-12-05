@@ -58,6 +58,7 @@ use super::*;
 /// Generic form only (custom C++ syntax).
 #[mlir::op(
     "vector.mask",
+    verifier,
     custom,
     results(results),
     traits(
@@ -158,6 +159,23 @@ impl<'a> crate::Print<'a> for MaskOp<'a> {
             crate::op::write_results(p, &parts.results)?;
         }
         Ok(())
+    }
+}
+
+impl<'a> crate::VerifyOp<'a> for MaskOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            if let Some(&r) = ssa.regions(op).first()
+                && let Some(b) = ssa.blocks(r).first()
+                && let Some(y) = ssa.last_op(*b)
+                && ssa.name(y) == "vector.yield"
+                && ssa.operands(y).len() != ssa.results(op).len()
+            {
+                return Err("expects number of results to match mask region yielded values".into());
+            }
+            Ok(())
+        })
     }
 }
 

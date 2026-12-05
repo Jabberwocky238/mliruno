@@ -71,6 +71,7 @@ use super::*;
 /// triggers immediate undefined behavior.
 #[mlir::op(
     "vector.load",
+    verifier,
     format = "$base `[` $indices `]` attr-dict `:` type($base) `,` type($result)",
     results(result),
     effects(read(operand = 0)),
@@ -101,6 +102,18 @@ pub struct LoadOp<'a> {
     #[dtype(is = index)]
     pub indices_ty: Type<'a>,
     pub result: Type<'a>,
+}
+
+impl<'a> crate::VerifyOp<'a> for LoadOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            if let Some((rank, _)) = crate::op::index_count_mismatch(ssa, op, 0, 1) {
+                return Err(alloc::format!("requires {rank} indices"));
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

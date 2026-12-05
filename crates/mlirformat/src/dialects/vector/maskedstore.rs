@@ -43,6 +43,7 @@ use super::*;
 /// triggers immediate undefined behavior.
 #[mlir::op(
     "vector.maskedstore",
+    verifier,
     format = "$base `[` $indices `]` `,` $mask `,` $valueToStore attr-dict `:` type($base) `,` type($mask) `,` type($valueToStore)",
     effects(write(operand = 0)),
     types(
@@ -88,6 +89,18 @@ pub struct MaskedStoreOp<'a> {
     pub indices_ty: Type<'a>,
     pub mask_ty: Type<'a>,
     pub value_to_store_ty: Type<'a>,
+}
+
+impl<'a> crate::VerifyOp<'a> for MaskedStoreOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            if let Some((rank, _)) = crate::op::index_count_mismatch(ssa, op, 0, 1) {
+                return Err(alloc::format!("requires {rank} indices"));
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]
