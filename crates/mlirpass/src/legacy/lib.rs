@@ -11,7 +11,6 @@ use mlirformat::{BlockId, OpId, RegionId, ValueId};
 mod aliases;
 #[cfg(feature = "dialect.bufferization")]
 mod bufferize;
-mod cfg_to_scf;
 mod conversion;
 mod convert;
 mod asm_names;
@@ -45,7 +44,6 @@ mod int_range;
 
 #[cfg(feature = "dialect.bufferization")]
 pub use bufferize::*;
-pub use cfg_to_scf::{transform_cfg_to_scf, At as CfgAt, CfgToScfInterface};
 pub use conversion::*;
 #[allow(unused_imports)]
 pub use convert::*;
