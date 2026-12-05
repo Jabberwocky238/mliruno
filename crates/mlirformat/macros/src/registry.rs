@@ -41,6 +41,7 @@ pub fn expand(e: ItemEnum) -> syn::Result<Ts> {
         arms(quote!(verify_regions(x, cx, op))),
     );
     let vt = tys.iter().zip(&cfgs).map(|(t, c)| quote!(#(#c)* if let ::core::option::Option::Some(r) = <#t as ::mlirformat::Registry<#lt>>::verify_type(cx, t) { return ::core::option::Option::Some(r); }));
+    let dirs = tys.iter().zip(&cfgs).map(|(t, c)| quote!(#(#c)* if let ::core::option::Option::Some(d) = <#t as ::mlirformat::Registry<#lt>>::directive::<__O>(name) { return ::core::option::Option::Some(d); }));
     let va = tys.iter().zip(&cfgs).map(|(t, c)| quote!(#(#c)* if let ::core::option::Option::Some(r) = <#t as ::mlirformat::Registry<#lt>>::verify_attr(cx, a) { return ::core::option::Option::Some(r); }));
     // each interface the enum layer dispatches: to the dialect (or registry) the op is in
     let iface_impls = crate::interface_list::INTERFACES.iter().map(|i| {
@@ -204,6 +205,11 @@ pub fn expand(e: ItemEnum) -> syn::Result<Ts> {
 
             fn verify_attr<__O: ::mlirformat::Registry<#lt>>(cx: &::mlirformat::VerifyCx<'_, #lt, __O>, a: &::mlircontext::Attribute<'_>) -> ::core::option::Option<::core::result::Result<(), ::mlirformat::Invalid>> {
                 #(#va)*
+                ::core::option::Option::None
+            }
+
+            fn directive<__O: ::mlirformat::Registry<#lt>>(name: &str) -> ::core::option::Option<::mlirformat::Directive<#lt, __O>> {
+                #(#dirs)*
                 ::core::option::Option::None
             }
         }

@@ -27,12 +27,15 @@ pub struct Args {
     ops: Punctuated<Type, Token![,]>,
     verifier: bool,
     interfaces: Vec<(Ident, Vec<Ident>)>,
+    /// `directives = [Name = (parse, print), Name = (parse, print, ahead)]`: the dialect's own
+    /// `custom<Name>` directives, functions generic over the registry
+    directives: Vec<(Ident, Vec<syn::Path>)>,
 }
 
 impl Parse for Args {
     fn parse(input: ParseStream) -> syn::Result<Self> {
         let namespace: LitStr = input.parse()?;
-        let (mut ops, mut verifier, mut interfaces) = (None, false, Vec::new());
+        let (mut ops, mut verifier, mut interfaces, mut directives) = (None, false, Vec::new(), Vec::new());
         while input.parse::<Option<Token![,]>>()?.is_some() && !input.is_empty() {
             let key: Ident = input.parse()?;
             match key.to_string().as_str() {
@@ -58,11 +61,30 @@ impl Parse for Args {
                         }
                     }
                 }
-                _ => return Err(Error::new(key.span(), "expected `ops = [..]`, `interfaces = [..]` or `verifier`")),
+                "directives" => {
+                    input.parse::<Token![=]>()?;
+                    let list;
+                    bracketed!(list in input);
+                    while !list.is_empty() {
+                        let name: Ident = list.parse()?;
+                        list.parse::<Token![=]>()?;
+                        let fns;
+                        syn::parenthesized!(fns in list);
+                        let fns: Vec<syn::Path> = fns.parse_terminated(syn::Path::parse, Token![,])?.into_iter().collect();
+                        if !(2..=3).contains(&fns.len()) {
+                            return Err(Error::new(name.span(), "a directive is `Name = (parse, print)` or `Name = (parse, print, ahead)`"));
+                        }
+                        directives.push((name, fns));
+                        if list.parse::<Option<Token![,]>>()?.is_none() {
+                            break;
+                        }
+                    }
+                }
+                _ => return Err(Error::new(key.span(), "expected `ops = [..]`, `interfaces = [..]`, `directives = [..]` or `verifier`")),
             }
         }
         let ops = ops.ok_or_else(|| input.error("expected `ops = [..]`"))?;
-        Ok(Self { namespace, ops, verifier, interfaces })
+        Ok(Self { namespace, ops, verifier, interfaces, directives })
     }
 }
 
@@ -84,7 +106,7 @@ fn variant_of(t: &Type) -> syn::Result<Ident> {
 }
 
 pub fn expand(args: Args, e: ItemEnum) -> syn::Result<Ts> {
-    let Args { namespace, ops: listed, verifier, interfaces } = args;
+    let Args { namespace, ops: listed, verifier, interfaces, directives } = args;
     if !e.variants.is_empty() {
         return Err(Error::new_spanned(&e.variants, "`#[dialect(..)]` writes the variants: leave the enum empty"));
     }
@@ -177,6 +199,25 @@ pub fn expand(args: Args, e: ItemEnum) -> syn::Result<Ts> {
         arms(quote!(verify(x, cx, op))),
         arms(quote!(verify_regions(x, cx, op))),
     );
+    // the dialect's own `custom<X>` directives, by `match`
+    let directive_fn = if directives.is_empty() {
+        quote!()
+    } else {
+        let arms = directives.iter().map(|(n, fns)| {
+            let key = n.to_string();
+            let (parse, print) = (&fns[0], &fns[1]);
+            let ahead = fns.get(2).map_or_else(|| quote!(::mlirformat::never_ahead::<__O>), |a| quote!(#a::<__O>));
+            quote!(#key => ::core::option::Option::Some(::mlirformat::Directive { parse: #parse::<__O>, print: #print::<__O>, ahead: #ahead }))
+        });
+        quote! {
+            fn directive<__O: ::mlirformat::Registry<#lt>>(name: &str) -> ::core::option::Option<::mlirformat::Directive<#lt, __O>> {
+                match name {
+                    #(#arms,)*
+                    _ => ::core::option::Option::None,
+                }
+            }
+        }
+    };
     let verify_dialect = if verifier { quote!() } else { quote!(impl #ig ::mlirformat::VerifyDialect for #name #tg #wc {}) };
         Ok(quote! {
         #(#attrs)*
@@ -263,6 +304,8 @@ pub fn expand(args: Args, e: ItemEnum) -> syn::Result<Ts> {
             fn verify_attr<__O: ::mlirformat::Registry<#lt>>(cx: &::mlirformat::VerifyCx<'_, #lt, __O>, a: &::mlircontext::Attribute<'_>) -> ::core::option::Option<::core::result::Result<(), ::mlirformat::Invalid>> {
                 (::mlirformat::__attr_dialect(a)? == <Self as ::mlirformat::Dialect<#lt>>::NAMESPACE).then(|| <Self as ::mlirformat::VerifyDialect>::verify_attr(cx, a))
             }
+
+            #directive_fn
         }
 
         #verify_dialect

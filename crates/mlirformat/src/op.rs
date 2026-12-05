@@ -403,6 +403,13 @@ pub trait Registry<'a>: mlircontext::Registry + 'a {
     fn verify_type<O: Registry<'a>>(cx: &VerifyCx<'_, 'a, O>, t: &Type<'_>) -> Option<Result<(), Invalid>>;
 
     fn verify_attr<O: Registry<'a>>(cx: &VerifyCx<'_, 'a, O>, a: &Attribute<'_>) -> Option<Result<(), Invalid>>;
+
+    /// The `custom<name>` directive one of its dialects brings (`#[mlir::dialect(..,
+    /// directives = [..])]`), by `match`; MLIR's own are mlirformat's ([`find`])
+    fn directive<O: Registry<'a>>(name: &str) -> Option<Directive<'a, O>> {
+        let _ = name;
+        None
+    }
 }
 
 /// A dialect (`#[mlir::dialect]`): a registry of its own ops, and its namespace
@@ -1616,7 +1623,7 @@ pub fn never_ahead<'a, O: crate::Registry<'a>>(_: &Format<'_>, _: &[Elem<'_>], _
     false
 }
 
-/// MLIR's own directives by name, for registry `O`
+/// The directive `custom<name>`: MLIR's own by name, else one a dialect of registry `O` brings
 pub(crate) fn find<'a, O: crate::Registry<'a>>(name: &str) -> Option<Directive<'a, O>> {
     Some(match name {
         "AsyncDependencies" => Directive { parse: async_parse::<O>, print: async_print::<O>, ahead: never_ahead::<O> },
@@ -1692,7 +1699,8 @@ pub(crate) fn find<'a, O: crate::Registry<'a>>(name: &str) -> Option<Directive<'
         "SwitchCases" => Directive { parse: case_regions_parse::<O>, print: case_regions_print::<O>, ahead: never_ahead::<O> },
         "ForeachMatchSymbols" => Directive { parse: foreach_match_parse::<O>, print: foreach_match_print::<O>, ahead: never_ahead::<O> },
         "TransformMatchDims" => Directive { parse: match_dims_parse::<O>, print: match_dims_print::<O>, ahead: never_ahead::<O> },
-        _ => return None,
+        // one a dialect of the registry brings
+        _ => return O::directive::<O>(name),
     })
 }
 
