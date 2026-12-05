@@ -55,3 +55,7 @@ pub use vector_to_gpu::ConvertVectorToGpu;
 mod tosa_to_ml_program;
 #[cfg(all(feature = "dialect.tosa", feature = "dialect.ml_program"))]
 pub use tosa_to_ml_program::TosaToMlProgram;
+#[cfg(all(feature = "dialect.tosa", feature = "dialect.scf", feature = "dialect.tensor", feature = "dialect.arith"))]
+mod tosa_to_scf;
+#[cfg(all(feature = "dialect.tosa", feature = "dialect.scf", feature = "dialect.tensor", feature = "dialect.arith"))]
+pub use tosa_to_scf::TosaToScf;

@@ -54,6 +54,8 @@ pub use conversion::ConvertVectorToXegpu;
 pub use conversion::ConvertVectorToGpu;
 #[cfg(all(feature = "dialect.tosa", feature = "dialect.ml_program"))]
 pub use conversion::TosaToMlProgram;
+#[cfg(all(feature = "dialect.tosa", feature = "dialect.scf", feature = "dialect.tensor", feature = "dialect.arith"))]
+pub use conversion::TosaToScf;
 pub use transforms::{cse, equivalent, Canonicalizer, Cse, ReconcileUnrealizedCasts, StripDebugInfo, SymbolDce, Transforms, TrivialDce};
 pub use rewrite::{
     apply_greedily, constant_value, operand_constants, try_fold, walk_and_apply, BothPatterns, Canonicalize, Change, DialectList, DialectRewrites, Fold, FoldList, FoldResult, Folded, Folder, Folding, Folds, GreedyConfig, Materialize, NoConstants, NoFolding,

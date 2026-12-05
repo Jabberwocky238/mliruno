@@ -1,152 +1,201 @@
+//! `tosa-to-scf` (upstream `TosaToSCF.cpp`): `tosa.cond_if` as `scf.if`, `tosa.while_loop` as
+//! `scf.while` (their regions moved over, `tosa.yield` made `scf.yield` / `scf.condition`), and
+//! `tosa.scatter` as two `scf.for` loops of tensor slices
+
+use alloc::boxed::Box;
 use alloc::vec;
 use alloc::vec::Vec;
-use mlirformat::tosa;
+use mlircontext::{Attribute, Contains, Dim, OpId, RegionId, Shaped, Type, ValueId, SSA};
+use mlirformat::{arith, scf, tensor, tosa};
+use moremath::Executor;
 
-use mlirformat::{Attribute, Dim, Shaped, Type, arith, scf, tensor};
-use crate::patterns;
+use crate::pass::{Options, Pass};
+use crate::rewrite::{apply_partial_conversion, IsOp, Pattern, Rewriter, Selection};
 
-use crate::{ConversionRewriter as Cr, Listener, OpId, RegionId, Rewriter, ValueId};
-use mlirformat::scf_hand;
+/// The ops the patterns look at or make
+pub(crate) trait TosaScfRegistry<'a>: mlirformat::Registry<'a> + Contains<tosa::IfOp<'a>> + Contains<tosa::WhileOp<'a>> + Contains<tosa::ScatterOp<'a>> + Contains<tosa::YieldOp<'a>> + Contains<scf::If<'a>> + Contains<scf::While<'a>> + Contains<scf::For<'a>> + Contains<scf::YieldOp<'a>> + Contains<scf::ConditionOp<'a>> + Contains<tensor::ExtractOp<'a>> + Contains<tensor::DimOp<'a>> + Contains<tensor::ExtractSliceOp<'a>> + Contains<tensor::InsertSliceOp<'a>> + Contains<arith::Constant<'a>> + Contains<arith::IndexCast<'a>> {}
 
-pub struct TosaToScf;
+impl<'a, O> TosaScfRegistry<'a> for O where O: mlirformat::Registry<'a> + Contains<tosa::IfOp<'a>> + Contains<tosa::WhileOp<'a>> + Contains<tosa::ScatterOp<'a>> + Contains<tosa::YieldOp<'a>> + Contains<scf::If<'a>> + Contains<scf::While<'a>> + Contains<scf::For<'a>> + Contains<scf::YieldOp<'a>> + Contains<scf::ConditionOp<'a>> + Contains<tensor::ExtractOp<'a>> + Contains<tensor::DimOp<'a>> + Contains<tensor::ExtractSliceOp<'a>> + Contains<tensor::InsertSliceOp<'a>> + Contains<arith::Constant<'a>> + Contains<arith::IndexCast<'a>> {}
 
-#[patterns]
-impl TosaToScf {
-    #[convert(tosa::IfOp)]
-    fn cond_if<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: tosa::IfOp<'a>) -> bool {
-        let (cond, inputs) = cr.rw.body[op].operands().split_first().map(|(c, i)| (*c, i.to_vec())).expect("tosa.cond_if has a condition");
-        let c = Self::extract(&mut cr.rw, cond, &[]);
-        let types = cr.rw.body.types(&cr.rw.body[op].results.clone());
-        let (then_region, else_region) = (cr.rw.body.new_region(), cr.rw.body.new_region());
-        let cty = cr.rw.body[c].ty.clone();
-        let new = cr.rw.body.emit(scf_hand::If { condition: c, then_region, else_region, condition_ty: cty, results: types, ..Default::default() });
-        let regions = cr.rw.body[op].regions();
-        for src in regions {
-            let dst = cr.rw.body.add_region(new);
-            cr.inline_region(src, dst, None);
-            let head = cr.rw.body[dst].blocks[0];
-            for (arg, v) in cr.rw.body[head].args.clone().into_iter().zip(&inputs) {
-                cr.replace_value(arg, vec![*v]);
+fn ty<'a, O: TosaScfRegistry<'a>>(rw: &Rewriter<'_, 'a, O>, v: ValueId) -> Type<'a> {
+    rw.ssa().value_type(v).clone()
+}
+
+fn cidx<'a, O: TosaScfRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, v: i64) -> ValueId {
+    rw.put(arith::Constant { value: Attribute::index(v) }, arith::Constant::state(arith::ConstantParts { result: Type::Index }, Vec::new(), None))
+}
+
+fn tensor_dim<'a, O: TosaScfRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, t: ValueId, d: i64) -> ValueId {
+    let k = cidx(rw, d);
+    let source_ty = ty(rw, t);
+    rw.put(tensor::DimOp::default(), tensor::DimOp::state(tensor::DimOpParts { source: t, index: k, source_ty, index_ty: Type::Index, result: Type::Index }, Vec::new(), None))
+}
+
+fn extract<'a, O: TosaScfRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, t: ValueId, indices: &[ValueId]) -> ValueId {
+    let tensor_ty = ty(rw, t);
+    let result = tensor_ty.element_type().clone();
+    rw.put(tensor::ExtractOp::default(), tensor::ExtractOp::state(tensor::ExtractOpParts { tensor: t, indices: indices.to_vec(), tensor_ty, indices_ty: Type::Index, result }, Vec::new(), None))
+}
+
+/// The `tosa.yield` ending `region`'s block an `scf.yield`, or (`cond`) an `scf.condition` of its
+/// extracted `i1` passing the block's arguments on
+fn retire_yield<'a, O: TosaScfRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, region: RegionId, cond: bool) {
+    let Some(&head) = rw.ssa().blocks(region).first() else { return };
+    let Some(y) = rw.ssa().last_op(head) else { return };
+    let saved = rw.insertion();
+    rw.set_before(y);
+    let operands: Vec<ValueId> = rw.ssa().operands(y).to_vec();
+    if cond {
+        let c = extract(rw, operands[0], &[]);
+        let args: Vec<ValueId> = rw.ssa().args(head).to_vec();
+        let args_ty = args.iter().map(|a| ty(rw, *a)).collect();
+        rw.create(scf::ConditionOp::default(), scf::ConditionOp::state(scf::ConditionOpParts { condition: c, args, condition_ty: Type::I1, args_ty }, Vec::new(), None));
+    } else {
+        let results_ty = operands.iter().map(|v| ty(rw, *v)).collect();
+        rw.create(scf::YieldOp::default(), scf::YieldOp::state(scf::YieldOpParts { results: operands, results_ty }, Vec::new(), None));
+    }
+    rw.erase_op(y);
+    if let Some(at) = saved {
+        rw.set_insertion(at);
+    }
+}
+
+/// `IfOpConverter`
+pub struct IfOpConverter;
+
+impl<'a, O: TosaScfRegistry<'a>> Pattern<'a, O> for IfOpConverter {
+    const NAME: &'static str = "IfOpConverter";
+
+    fn matches(op: &O) -> bool {
+        Contains::<tosa::IfOp<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let p = tosa::IfOp::parts(rw.ssa(), op);
+        rw.set_before(op);
+        let c = extract(rw, p.condition, &[]);
+        let (then_region, else_region) = (rw.modify(op, |s| s.create_region()), rw.modify(op, |s| s.create_region()));
+        let parts = scf::IfParts { condition: c, then_region, else_region, condition_ty: Type::I1, results: p.output_list };
+        let new = rw.create(scf::If::default(), scf::If::state(parts, Vec::new(), None));
+        let dsts: Vec<RegionId> = rw.ssa().regions(new).to_vec();
+        for (src, dst) in [p.then_graph, p.else_graph].into_iter().zip(dsts) {
+            rw.inline_region(src, dst, 0);
+            let Some(&head) = rw.ssa().blocks(dst).first() else { continue };
+            let args: Vec<ValueId> = rw.ssa().args(head).to_vec();
+            for (arg, v) in args.iter().zip(&p.input_list) {
+                rw.replace_all_uses(*arg, *v);
             }
-            cr.rw.body[head].args.clear();
-            Self::retire_yield(cr, dst, None);
+            for i in (0..args.len()).rev() {
+                rw.modify(new, |s| s.erase_arg(head, i));
+            }
+            retire_yield(rw, dst, false);
         }
-        cr.rw.insert(new);
-        let results = cr.rw.body[new].results.clone();
-        cr.replace_values(op, &results);
+        let results: Vec<ValueId> = rw.ssa().results(new).to_vec();
+        rw.replace_op(op, &results);
         true
     }
+}
 
-    #[convert(tosa::WhileOp)]
-    fn while_loop<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: tosa::WhileOp<'a>) -> bool {
-        let inits = cr.rw.body[op].operands();
-        let types = cr.rw.body.types(&cr.rw.body[op].results.clone());
-        let (before, after) = (cr.rw.body.new_region(), cr.rw.body.new_region());
-        let ity = cr.rw.body.types(&inits);
-        let new = cr.rw.body.emit(scf_hand::While { inits: inits.to_vec(), before, after, inits_ty: ity, results: types, ..Default::default() });
-        let regions = cr.rw.body[op].regions();
-        for (k, src) in regions.into_iter().enumerate() {
-            let dst = cr.rw.body.add_region(new);
-            cr.inline_region(src, dst, None);
-            Self::retire_yield(cr, dst, (k == 0).then_some(()));
-        }
-        cr.rw.insert(new);
-        let results = cr.rw.body[new].results.clone();
-        cr.replace_values(op, &results);
-        true
+/// `WhileOpConverter`
+pub struct WhileOpConverter;
+
+impl<'a, O: TosaScfRegistry<'a>> Pattern<'a, O> for WhileOpConverter {
+    const NAME: &'static str = "WhileOpConverter";
+
+    fn matches(op: &O) -> bool {
+        Contains::<tosa::WhileOp<'a>>::as_op(op).is_some()
     }
 
-    #[convert(tosa::ScatterOp)]
-    fn scatter<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: tosa::ScatterOp<'a>) -> bool {
-        let &[values_in, indices, input] = &cr.rw.body[op].operands()[..] else { return false };
-        if [values_in, indices, input].iter().any(|v| cr.rw.body[*v].ty.shape().is_none()) {
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let p = tosa::WhileOp::parts(rw.ssa(), op);
+        rw.set_before(op);
+        let (before, after) = (rw.modify(op, |s| s.create_region()), rw.modify(op, |s| s.create_region()));
+        let parts = scf::WhileParts { inits: p.input_list, before, after, inits_ty: p.input_list_ty, results: p.output_list };
+        let new = rw.create(scf::While::default(), scf::While::state(parts, Vec::new(), None));
+        let dsts: Vec<RegionId> = rw.ssa().regions(new).to_vec();
+        for (k, (src, dst)) in [p.cond_graph, p.body_graph].into_iter().zip(dsts).enumerate() {
+            rw.inline_region(src, dst, 0);
+            retire_yield(rw, dst, k == 0);
+        }
+        let results: Vec<ValueId> = rw.ssa().results(new).to_vec();
+        rw.replace_op(op, &results);
+        true
+    }
+}
+
+/// `scf.for lb to ub step step iter_args(inits)` built at the insertion point, `body` building
+/// its body of the induction variable and the iteration arguments (giving what it yields)
+fn build_for<'a, O: TosaScfRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, anchor: OpId, lb: ValueId, ub: ValueId, step: ValueId, inits: &[ValueId], body: impl FnOnce(&mut Rewriter<'_, 'a, O>, ValueId, &[ValueId]) -> Vec<ValueId>) -> OpId {
+    let results: Vec<Type<'a>> = inits.iter().map(|v| ty(rw, *v)).collect();
+    let region = rw.modify(anchor, |s| s.create_region());
+    let parts = scf::ForParts { lower_bound: lb, upper_bound: ub, step, init_args: inits.to_vec(), region, lower_bound_ty: Type::Index, results: results.clone() };
+    let op = rw.create(scf::For::default(), scf::For::state(parts, Vec::new(), None));
+    let r = rw.ssa().regions(op)[0];
+    let mut args = vec![Type::Index];
+    args.extend(results);
+    let blk = rw.create_block(r, &args);
+    let saved = rw.insertion();
+    rw.set_end(blk);
+    let a: Vec<ValueId> = rw.ssa().args(blk).to_vec();
+    let y = body(rw, a[0], &a[1..]);
+    let results_ty = y.iter().map(|v| ty(rw, *v)).collect();
+    rw.create(scf::YieldOp::default(), scf::YieldOp::state(scf::YieldOpParts { results: y, results_ty }, Vec::new(), None));
+    if let Some(at) = saved {
+        rw.set_insertion(at);
+    }
+    op
+}
+
+/// `ScatterOpConverter`: each `[n, w]` of the indices a slice of the input inserted at its row
+pub struct ScatterOpConverter;
+
+impl<'a, O: TosaScfRegistry<'a>> Pattern<'a, O> for ScatterOpConverter {
+    const NAME: &'static str = "ScatterOpConverter";
+
+    fn matches(op: &O) -> bool {
+        Contains::<tosa::ScatterOp<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let p = tosa::ScatterOp::parts(rw.ssa(), op);
+        let (values_in, indices, input) = (p.values_in, p.indices, p.input);
+        if [&p.values_in_ty, &p.indices_ty, &p.input_ty].iter().any(|t| t.shape().is_none()) {
             return false;
         }
-        let rw = &mut cr.rw;
-        let [n, w, c] = [0, 1, 2].map(|d| Self::tensor_dim(rw, input, d));
-        let (zero, one) = (Self::cidx(rw, 0), Self::cidx(rw, 1));
-        let in_ty = rw.body[input].ty.clone();
-        let dyn3 = Attribute::dense_i64(&[Dim::DYNAMIC; 3]);
-        let lp = rw.build_for(zero, n, one, &[values_in], &mut |rw, i, acc| {
-            let inner = rw.build_for(zero, w, one, acc, &mut |rw, j, acc| {
-                let index = Self::extract(rw, indices, &[i, j]);
-                let cast = Self::result(rw, arith::IndexCast { input: index.into(), in_ty: Type::int(32), out: Type::Index, ..Default::default() });
-                let (sizes, strides) = (Self::values(&[one, one, c]), Self::values(&[one, one, one]));
-                let Type::Shaped(s) = &in_ty else { unreachable!("tosa.scatter takes tensors") };
-                let slice_ty = Type::Shaped(alloc::boxed::Box::new(Shaped { shape: Some(vec![Dim::Dynamic; 3]), ..*s.clone() }));
-                let slice = Self::result(rw, tensor::ExtractSliceOp { source: input.into(), offsets: Self::values(&[i, j, zero]), sizes: sizes.clone(), strides: strides.clone(), static_offsets: dyn3.clone(), static_sizes: dyn3.clone(), static_strides: dyn3.clone(), source_ty: in_ty.clone(), offsets_ty: Type::Index, sizes_ty: Type::Index, strides_ty: Type::Index, result: slice_ty.clone(), ..Default::default() });
-                let acc_ty = rw.body[acc[0]].ty.clone();
-                vec![Self::result(rw, tensor::InsertSliceOp { source: slice.into(), dest: acc[0].into(), offsets: Self::values(&[i, cast, zero]), sizes, strides, static_offsets: dyn3.clone(), static_sizes: dyn3.clone(), static_strides: dyn3.clone(), source_ty: slice_ty, offsets_ty: Type::Index, sizes_ty: Type::Index, strides_ty: Type::Index, result: acc_ty, ..Default::default() })]
+        let Type::Shaped(s) = &p.input_ty else { return false };
+        let slice_ty = Type::Shaped(Box::new(Shaped { shape: Some(vec![Dim::Dynamic; 3]), ..*s.clone() }));
+        let in_ty = p.input_ty.clone();
+        rw.set_before(op);
+        let [n, w, c] = [0, 1, 2].map(|d| tensor_dim(rw, input, d));
+        let (zero, one) = (cidx(rw, 0), cidx(rw, 1));
+        let dyn3 = || Attribute::dense_i64(&[Dim::DYNAMIC; 3]);
+        let lp = build_for(rw, op, zero, n, one, &[values_in], |rw, i, acc| {
+            let inner = build_for(rw, op, zero, w, one, acc, |rw, j, acc| {
+                let index = extract(rw, indices, &[i, j]);
+                let cast = rw.put(arith::IndexCast::default(), arith::IndexCast::state(arith::IndexCastParts { input: index, in_ty: Type::int(32), out: Type::Index }, Vec::new(), None));
+                let parts = tensor::ExtractSliceOpParts { source: input, offsets: vec![i, j, zero], sizes: vec![one, one, c], strides: vec![one, one, one], source_ty: in_ty.clone(), offsets_ty: Type::Index, sizes_ty: Type::Index, strides_ty: Type::Index, result: slice_ty.clone() };
+                let slice = rw.put(tensor::ExtractSliceOp { static_offsets: dyn3(), static_sizes: dyn3(), static_strides: dyn3() }, tensor::ExtractSliceOp::state(parts, Vec::new(), None));
+                let acc_ty = ty(rw, acc[0]);
+                let parts = tensor::InsertSliceOpParts { source: slice, dest: acc[0], offsets: vec![i, cast, zero], sizes: vec![one, one, c], strides: vec![one, one, one], source_ty: slice_ty.clone(), offsets_ty: Type::Index, sizes_ty: Type::Index, strides_ty: Type::Index, result: acc_ty };
+                vec![rw.put(tensor::InsertSliceOp { static_offsets: dyn3(), static_sizes: dyn3(), static_strides: dyn3() }, tensor::InsertSliceOp::state(parts, Vec::new(), None))]
             });
-            rw.body[inner].results.clone().to_vec()
+            rw.ssa().results(inner).to_vec()
         });
-        let results = cr.rw.body[lp].results.clone();
-        cr.replace_values(op, &results);
+        let results: Vec<ValueId> = rw.ssa().results(lp).to_vec();
+        rw.replace_op(op, &results);
         true
     }
 }
 
-impl TosaToScf {
-    fn values(vs: &[ValueId]) -> Vec<ValueId> {
-        vs.to_vec()
+/// `tosa-to-scf`, on a `func.func`: `tosa.cond_if`, `tosa.while_loop` and `tosa.scatter` illegal
+pub struct TosaToScf;
+
+impl<'a, O: TosaScfRegistry<'a>, X: Executor + Sync> Pass<'a, O, X> for TosaToScf {
+    const NAME: &'static str = "tosa-to-scf";
+    const ANCHOR: Option<&'static str> = Some("func.func");
+
+    fn run(ssa: &mut SSA<'a, O>, op: OpId, _: &Options<'_>, _: &X) -> Result<(), mlircontext::Error> {
+        let patterns: Selection<'a, O, (IfOpConverter, (WhileOpConverter, (ScatterOpConverter, ())))> = Selection::all();
+        apply_partial_conversion::<O, _, (), (IsOp<tosa::IfOp<'a>>, (IsOp<tosa::ScatterOp<'a>>, (IsOp<tosa::WhileOp<'a>>, ())))>(ssa, op, &patterns)
     }
-
-    fn result<'a, L: Listener<'a> + ?Sized>(rw: &mut Rewriter<'_, 'a, L>, op: impl mlirformat::Op<'a>) -> ValueId {
-        let o = rw.emit(op);
-        rw.body[o].results[0]
-    }
-
-    fn cidx<'a, L: Listener<'a> + ?Sized>(rw: &mut Rewriter<'_, 'a, L>, v: i64) -> ValueId {
-        Self::result(rw, arith::Constant { value: Attribute::index(v), result: Type::Index, ..Default::default() })
-    }
-
-    fn tensor_dim<'a, L: Listener<'a> + ?Sized>(rw: &mut Rewriter<'_, 'a, L>, t: ValueId, d: i64) -> ValueId {
-        let k = Self::cidx(rw, d);
-        rw.emit_or_fold(tensor::DimOp { source: t, index: k, source_ty: rw.body[t].ty.clone(), index_ty: Type::Index, result: Type::Index, ..Default::default() })[0]
-    }
-
-    fn extract<'a, L: Listener<'a> + ?Sized>(rw: &mut Rewriter<'_, 'a, L>, t: ValueId, indices: &[ValueId]) -> ValueId {
-        let ty = rw.body[t].ty.clone();
-        let Type::Shaped(s) = &ty else { unreachable!("tensor.extract of a tensor") };
-        let elem = (*s.elem).clone();
-        Self::result(rw, tensor::ExtractOp { tensor: t.into(), indices: Self::values(indices), tensor_ty: ty, indices_ty: Type::Index, result: elem, ..Default::default() })
-    }
-
-    fn retire_yield(cr: &mut Cr<'_, '_, '_>, region: RegionId, cond: Option<()>) {
-        let head = cr.rw.body[region].blocks[0];
-        let Some(y) = cr.rw.body.last_op(head) else { return };
-        let saved = cr.rw.ip;
-        cr.rw.set_before(y);
-        let operands = cr.rw.body[y].operands();
-        let tys = cr.rw.body.types(&operands);
-        match cond {
-            Some(()) => {
-                let c = Self::extract(&mut cr.rw, operands[0], &[]);
-                let args = cr.rw.body[head].args.clone();
-                let arg_tys = cr.rw.body.types(&args);
-                cr.rw.emit(scf::ConditionOp { condition: c.into(), args: Self::values(&args), condition_ty: Type::I1, args_ty: arg_tys, ..Default::default() });
-            }
-            None => {
-                cr.rw.emit(scf::YieldOp { results: Self::values(&operands), results_ty: tys, ..Default::default() });
-            }
-        }
-        cr.erase(y);
-        cr.rw.ip = saved;
-    }
-}
-
-// ---- moved here as it was from crates/mlirpass/src/legacy/passes/tosa/tosa_to_scf.rs, to port onto SSA<O> ----
-
-use crate::{TosaToScf};
-use mlirformat::Error;
-use crate::pass;
-use crate::{Action, Body, ConversionConfig, ConversionPatterns, ConversionTarget, Converter, Mode, OpId};
-
-#[pass("tosa-to-scf", on = "func.func", ty = TosaToScfPass)]
-pub fn tosa_to_scf<'a>(body: &mut Body<'a>, op: OpId) -> Result<(), Error> {
-    let mut patterns = ConversionPatterns::default();
-    TosaToScf::populate(&mut patterns);
-    let mut target = ConversionTarget::default();
-    target.legal_dialect("tensor").legal_dialect("scf").illegal_op(crate::op_key!(mlirformat::tosa::IfOp)).illegal_op(crate::op_key!(mlirformat::tosa::ScatterOp)).illegal_op(crate::op_key!(mlirformat::tosa::WhileOp)).unknown(Action::Legal);
-    Converter::new(&target, &patterns, ConversionConfig::default()).apply(body, &[op], Mode::Partial)
 }
