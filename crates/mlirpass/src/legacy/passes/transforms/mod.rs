@@ -1,6 +1,5 @@
 mod bubble_down_memory_space_casts;
 mod canonicalize;
-mod control_flow_sink;
 mod cse;
 mod dataflow;
 mod inline;
@@ -16,7 +15,6 @@ mod trivial_dce;
 
 pub use bubble_down_memory_space_casts::BubbleDownMemorySpaceCasts;
 pub use canonicalize::Canonicalize;
-pub use control_flow_sink::ControlFlowSink;
 pub use cse::Cse;
 pub use inline::Inline;
 pub use reconcile_unrealized_casts::ReconcileUnrealizedCasts;
