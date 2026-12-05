@@ -77,3 +77,7 @@ pub use tosa_to_linalg_named::TosaToLinalgNamed;
 mod tosa_to_linalg;
 #[cfg(all(feature = "dialect.tosa", feature = "dialect.linalg", feature = "dialect.tensor", feature = "dialect.arith", feature = "dialect.math", feature = "dialect.scf", feature = "dialect.index"))]
 pub use tosa_to_linalg::TosaToLinalg;
+#[cfg(all(feature = "dialect.math", feature = "dialect.emitc"))]
+mod math_to_emitc;
+#[cfg(all(feature = "dialect.math", feature = "dialect.emitc"))]
+pub use math_to_emitc::ConvertMathToEmitc;

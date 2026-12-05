@@ -52,6 +52,8 @@ pub use dialects::GpuKernelOutlining;
 pub use dialects::{NvvmAttachTarget, XevmAttachTarget};
 #[cfg(all(feature = "dialect.math", feature = "dialect.func", feature = "dialect.arith", feature = "dialect.vector"))]
 pub use conversion::ConvertMathToLibm;
+#[cfg(all(feature = "dialect.math", feature = "dialect.emitc"))]
+pub use conversion::ConvertMathToEmitc;
 #[cfg(all(feature = "dialect.complex", feature = "dialect.func"))]
 pub use conversion::ConvertComplexToLibm;
 #[cfg(all(feature = "dialect.complex", feature = "dialect.arith", feature = "dialect.math"))]
