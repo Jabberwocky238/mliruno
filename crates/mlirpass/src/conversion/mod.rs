@@ -51,3 +51,7 @@ pub use vector_to_xegpu::ConvertVectorToXegpu;
 mod vector_to_gpu;
 #[cfg(all(feature = "dialect.vector", feature = "dialect.gpu", feature = "dialect.nvgpu", feature = "dialect.memref", feature = "dialect.arith", feature = "dialect.scf", feature = "dialect.affine"))]
 pub use vector_to_gpu::ConvertVectorToGpu;
+#[cfg(all(feature = "dialect.tosa", feature = "dialect.ml_program"))]
+mod tosa_to_ml_program;
+#[cfg(all(feature = "dialect.tosa", feature = "dialect.ml_program"))]
+pub use tosa_to_ml_program::TosaToMlProgram;
