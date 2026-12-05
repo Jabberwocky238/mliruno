@@ -1,0 +1,135 @@
+#!/usr/bin/env python3
+"""The attributes LLVM gives a declaration of an intrinsic, into src/ir/intrinsic_attrs.gen.rs.
+
+LLVM's reader replaces whatever attributes a declaration of an intrinsic is written with by the
+intrinsic's own (`Intrinsics.td`). Every `declare ... @llvm.*` of LLVM's Transforms tests is read
+by LLVM 23.1.5's `opt` alone, once per intrinsic (its name without the overloaded types), and the
+attributes opt writes for it are taken: of its result, of each parameter, its own. An intrinsic
+whose attributes depend on its overloaded types (a `range` of its result, `elementtype`, `align`)
+is left out, and so is a name LLVM has no intrinsic of (opt gives it no attributes of its own).
+
+LLVM_SRC is the llvm-project checkout (default ~/llvm-project), OPT its opt (default
+$LLVM_SRC/build-mlir/bin/opt). Never edit the output by hand.
+"""
+
+import os
+import re
+import subprocess
+import sys
+import tempfile
+
+SRC = os.environ.get("LLVM_SRC", os.path.expanduser("~/llvm-project"))
+OPT = os.environ.get("OPT", os.path.join(SRC, "build-mlir/bin/opt"))
+OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../src/ir/intrinsic_attrs.gen.rs")
+
+ATTR = re.compile(
+    r"^(noalias|writeonly|readonly|readnone|immarg|noundef|nonnull|returned|nofree|signext|zeroext|inreg|allocalign|allocptr"
+    r"|captures\(.*\)|dereferenceable(_or_null)?\(\d+\)|initializes\(.*\)|range\(.*\)|elementtype\(.*\)|byval\(.*\)|sret\(.*\)|align)$"
+)
+
+
+def is_type_part(s):
+    s = s[2:] if s.startswith("nx") else s
+    if s.startswith("v"):
+        r = s[1:]
+        d = len(r) - len(r.lstrip("0123456789"))
+        return d > 0 and is_type_part(r[d:])
+    return s in ("bf16", "isVoid") or bool(re.fullmatch(r"[ifp]\d+", s))
+
+
+def base(name):
+    """The name without its overloaded types (`intrinsic_base`)."""
+    b = name
+    while "." in b and is_type_part(b.rsplit(".", 1)[1]):
+        b = b.rsplit(".", 1)[0]
+    return b
+
+
+def split(s, sep):
+    """`s` split at `sep` outside brackets."""
+    out, cur, depth = [], "", 0
+    for c in s:
+        if c in "<({[":
+            depth += 1
+        if c in ">)}]":
+            depth -= 1
+        if c == sep and depth == 0:
+            if cur.strip():
+                out.append(cur.strip())
+            cur = ""
+            continue
+        cur += c
+    if cur.strip():
+        out.append(cur.strip())
+    return out
+
+
+def trailing_attrs(tokens):
+    for k, t in enumerate(tokens):
+        if k > 0 and ATTR.match(t):
+            return " ".join(tokens[k:])
+    return ""
+
+
+def main():
+    decls = {}
+    pat = re.compile(r"^declare\s+.*?@(llvm\.[\w.]+)\(.*$")
+    for root, _, files in os.walk(os.path.join(SRC, "llvm/test/Transforms")):
+        for f in sorted(files):
+            if not f.endswith(".ll"):
+                continue
+            try:
+                text = open(os.path.join(root, f), encoding="utf-8").read()
+            except (UnicodeDecodeError, OSError):
+                continue
+            for line in text.splitlines():
+                m = pat.match(line)
+                if not m:
+                    continue
+                b = base(m.group(1))
+                if b.startswith("llvm.dbg.") or b in decls:
+                    continue
+                line = re.sub(r"!\w+ !\d+", "", line)
+                decls[b] = re.sub(r"\)\s*(#\d+|[a-z_ ()0-9:,\"=]+)*\s*$", ")", line)
+    rows = []
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "x.ll")
+        for b, line in sorted(decls.items()):
+            open(path, "w").write(line + "\n")
+            r = subprocess.run([OPT, "-S", path], capture_output=True, text=True)
+            if r.returncode:
+                continue
+            decl = next((x for x in r.stdout.splitlines() if x.startswith("declare")), None)
+            group = next((x for x in r.stdout.splitlines() if x.startswith("attributes #")), "")
+            m = decl and re.match(r"declare (.*?) @[\w.$\"]+\((.*)\)( #\d+)?$", decl)
+            if not m:
+                continue
+            head = split(m.group(1), " ")
+            ret = []
+            while len(ret) < len(head) and ATTR.match(head[len(ret)]):
+                ret.append(head[len(ret)])
+            params = [trailing_attrs(split(p, " ")) for p in split(m.group(2), ",") if p != "..."]
+            words = (" ".join(ret + params)).split()
+            if any(w.startswith(("elementtype(", "byval(", "sret(")) or w == "align" for w in words) or (
+                "range(" in " ".join(ret)
+            ):
+                continue
+            fn = group[group.find("{") + 1 : group.rfind("}")].strip() if group else ""
+            # (a name LLVM has no intrinsic of keeps what it is written with: none here)
+            if not fn:
+                continue
+            rows.append((b, " ".join(ret), params, fn))
+    with open(OUT, "w") as out:
+        out.write("// Generated by scripts/intrinsic_attrs.py from LLVM 23.1.5's opt: never edit by hand.\n")
+        out.write("// The attributes of a declaration of each intrinsic (its name without the overloaded\n")
+        out.write("// types): of its result, of its parameters, its own.\n\n")
+        out.write("pub(super) const INTRINSIC_ATTRS: &[(&str, &str, &[&str], &str)] = &[\n")
+        for b, ret, params, fn in rows:
+            ps = ", ".join('"%s"' % p.replace('"', '\\"') for p in params)
+            out.write('    ("%s", "%s", &[%s], "%s"),\n' % (b, ret, ps, fn.replace('"', '\\"')))
+        out.write("];\n")
+    print(f"{len(rows)} intrinsics into {os.path.relpath(OUT)}", file=sys.stderr)
+
+
+if __name__ == "__main__":
+    main()

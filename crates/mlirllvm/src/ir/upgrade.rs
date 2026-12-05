@@ -12,7 +12,9 @@ use super::{Call, CastOp, InstId, ConstKind, Constant, Function, FunctionType, I
 /// The module's intrinsics of an older form upgraded, in the order it declares them; first those
 /// it calls and does not declare declared.
 pub(super) fn upgrade(m: &mut Module) {
+    debug_records(m);
     declare_called(m);
+    intrinsic_attributes(m);
     let mut k = 0;
     while k < m.functions.len() {
         let name = m.functions[k].name.clone();
@@ -397,4 +399,50 @@ fn declare_called(m: &mut Module) {
             }
         }
     }
+}
+
+/// Each declaration of an intrinsic known with the intrinsic's attributes in place of those it
+/// is written with (LLVM gives a function of an intrinsic's name its attributes), the scmp's
+/// range of its result as wide as it.
+fn intrinsic_attributes(m: &mut Module) {
+    for k in 0..m.functions.len() {
+        let f = &m.functions[k];
+        if !f.is_declaration() || !f.name.starts_with("llvm.") || super::declare::intrinsic_attrs(&f.name).is_none() {
+            continue;
+        }
+        let ft = FunctionType { ret: f.ret.clone(), params: f.params.iter().map(|p| p.ty.clone()).collect(), vararg: f.vararg };
+        let d = declaration(&f.name, &ft);
+        let f = &mut m.functions[k];
+        f.ret_attrs = d.ret_attrs;
+        for (p, q) in f.params.iter_mut().zip(d.params) {
+            p.attrs = q.attrs;
+        }
+        // its own attributes the intrinsic's, in a group as a declaration made has them; what is
+        // not an attribute kept
+        f.suffix.retain(|w| !super::module::is_fn_attr(w));
+        f.groups.clear();
+        if !d.suffix.is_empty() {
+            let g = m.group(d.suffix);
+            m.functions[k].groups = alloc::vec![g];
+        }
+    }
+}
+
+/// The calls of `llvm.dbg.value` / `.declare` / `.assign` / `.label` gone, and their
+/// declarations: LLVM's reader makes them debug records, of metadata, which is not kept.
+fn debug_records(m: &mut Module) {
+    let debug = |n: &str| matches!(n, "llvm.dbg.value" | "llvm.dbg.declare" | "llvm.dbg.assign" | "llvm.dbg.label");
+    for f in &mut m.functions {
+        let found: Vec<(super::BlockId, InstId)> = f
+            .walk()
+            .filter(|&(_, i)| matches!(f.inst(i).op, Op::Call(_)) && matches!(f.inst(i).args.first(), Some(Value::Const(Constant { kind: ConstKind::Global(n), .. })) if debug(n)))
+            .collect();
+        for &(b, i) in &found {
+            f.remove(b, i);
+        }
+        if !found.is_empty() {
+            compact(f);
+        }
+    }
+    m.functions.retain(|f| !(f.is_declaration() && debug(&f.name)));
 }

@@ -79,10 +79,10 @@ fn floats_as_llvm_writes_them() {
 
 #[test]
 fn calls_switch_and_aggregates() {
-    let src = "declare i32 @printf(ptr, ...)\n\ndeclare { i32, i1 } @llvm.sadd.with.overflow.i32(i32, i32)\n\ndefine i32 @k(i32 %x, ptr %v) {\n  %1 = call { i32, i1 } @llvm.sadd.with.overflow.i32(i32 %x, i32 1)\n  %2 = extractvalue { i32, i1 } %1, 0\n  %3 = tail call i32 (ptr, ...) @printf(ptr %v, i32 %2) #0\n  switch i32 %2, label %4 [\n    i32 1, label %5\n    i32 -2, label %5\n  ]\n\n4:\n  unreachable\n\n5:\n  %6 = insertvalue { i32, i1 } %1, i32 3, 0\n  %7 = shufflevector <4 x i32> zeroinitializer, <4 x i32> poison, <2 x i32> <i32 1, i32 poison>\n  %8 = atomicrmw add ptr %v, i32 1 seq_cst, align 4\n  %9 = cmpxchg ptr %v, i32 0, i32 1 acquire monotonic, align 4\n  fence syncscope(\"singlethread\") release\n  ret i32 %8\n}\n\nattributes #0 = { nounwind }\n";
+    let src = "declare i32 @printf(ptr, ...)\n\ndeclare { i32, i1 } @llvm.sadd.with.overflow.i32(i32, i32) #0\n\ndefine i32 @k(i32 %x, ptr %v) {\n  %1 = call { i32, i1 } @llvm.sadd.with.overflow.i32(i32 %x, i32 1)\n  %2 = extractvalue { i32, i1 } %1, 0\n  %3 = tail call i32 (ptr, ...) @printf(ptr %v, i32 %2) #1\n  switch i32 %2, label %4 [\n    i32 1, label %5\n    i32 -2, label %5\n  ]\n\n4:\n  unreachable\n\n5:\n  %6 = insertvalue { i32, i1 } %1, i32 3, 0\n  %7 = shufflevector <4 x i32> zeroinitializer, <4 x i32> poison, <2 x i32> <i32 1, i32 poison>\n  %8 = atomicrmw add ptr %v, i32 1 seq_cst, align 4\n  %9 = cmpxchg ptr %v, i32 0, i32 1 acquire monotonic, align 4\n  fence syncscope(\"singlethread\") release\n  ret i32 %8\n}\n\nattributes #0 = { nocallback nocreateundeforpoison nofree nosync nounwind speculatable willreturn memory(none) }\nattributes #1 = { nounwind }\n";
     assert_eq!(roundtrip(src), src);
     let out = roundtrip(src);
-    assert!(out.contains("tail call i32 (ptr, ...) @printf(ptr %v, i32 %2) #0\n"), "{out}");
+    assert!(out.contains("tail call i32 (ptr, ...) @printf(ptr %v, i32 %2) #1\n"), "{out}");
     assert!(out.contains("%9 = cmpxchg ptr %v, i32 0, i32 1 acquire monotonic, align 4"), "{out}");
 }
 

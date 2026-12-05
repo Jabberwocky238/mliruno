@@ -6,6 +6,8 @@
 //! operand is a [`Value`]: an instruction's result, a parameter or a constant.
 
 mod declare;
+#[path = "intrinsic_attrs.gen.rs"]
+mod intrinsic_attrs;
 mod float;
 mod func;
 mod inst;

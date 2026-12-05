@@ -222,7 +222,7 @@ impl Module {
     }
 
     /// The attribute group of `attrs`, made if there is none.
-    fn group(&mut self, attrs: Vec<String>) -> String {
+    pub(super) fn group(&mut self, attrs: Vec<String>) -> String {
         if let Some((n, _)) = self.attr_groups.iter().find(|(_, a)| **a == attrs) {
             return n.clone();
         }

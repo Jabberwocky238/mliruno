@@ -64,10 +64,22 @@ const LIBRARY: &[(&str, &str, &[&str], &str)] = &[
     ("strlen", "", &["captures(none)"], "nocallback nofree nosync nounwind willreturn memory(argmem: read)"),
 ];
 
+/// The attributes of intrinsic `name` (overloaded types or not): of its result, of its
+/// parameters, its own; `None` for one not known.
+pub(super) fn intrinsic_attrs(name: &str) -> Option<(&'static str, &'static [&'static str], &'static str)> {
+    let base = super::intrinsic_base(name);
+    let table = super::intrinsic_attrs::INTRINSIC_ATTRS;
+    if let Ok(k) = table.binary_search_by(|e| e.0.cmp(base)) {
+        let (_, r, p, a) = table[k];
+        return Some((r, p, a));
+    }
+    INTRINSICS.iter().find(|k| name.starts_with(k.0) || name == k.0.trim_end_matches('.')).map(|&(_, p, a)| ("", p, a))
+}
+
 /// The declaration of `name`, of type `ty`, a pass calls.
 pub(crate) fn declaration(name: &str, ty: &FunctionType) -> Function {
-    let (ret, params, attrs) = if let Some((_, p, a)) = INTRINSICS.iter().find(|k| name.starts_with(k.0)) {
-        ("", *p, *a)
+    let (ret, params, attrs) = if let Some(x) = name.starts_with("llvm.").then(|| intrinsic_attrs(name)).flatten() {
+        x
     } else if let Some((_, r, p, a)) = LIBRARY.iter().find(|k| k.0 == name) {
         (*r, *p, *a)
     } else {
@@ -99,7 +111,13 @@ pub(crate) fn declaration(name: &str, ty: &FunctionType) -> Function {
 fn param_attrs(s: &str) -> ParamAttrs {
     let mut out = ParamAttrs::default();
     for w in words(s) {
-        out.add(if w == "noundef" { Attr::NoUndef } else { Attr::Other(w) });
+        out.add(match w.as_str() {
+            "noundef" => Attr::NoUndef,
+            "signext" => Attr::SignExt,
+            "zeroext" => Attr::ZeroExt,
+            "inreg" => Attr::InReg,
+            _ => Attr::Other(w),
+        });
     }
     out
 }
