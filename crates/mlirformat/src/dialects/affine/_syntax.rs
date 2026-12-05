@@ -97,7 +97,8 @@ pub(super) fn indices_read(text: &str) -> Option<(String, Vec<String>)> {
         true => format!("({}) -> ({out})", names(&dims, 'd')),
         false => format!("({})[{}] -> ({out})", names(&dims, 'd'), names(&syms, 's')),
     };
-    AffineMap::parse(&body)?;
+    // the map as MLIR keeps it, not the text's spacing (indices written over several lines)
+    let body = format!("{}", AffineMap::parse(&body)?);
     dims.extend(syms);
     Some((body, dims))
 }

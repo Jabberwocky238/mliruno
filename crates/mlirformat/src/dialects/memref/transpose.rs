@@ -54,7 +54,10 @@ impl<'a> Parse<'a> for TransposeOp<'a> {
         p.expect("->")?;
         p.ws();
         let results = p.group()?;
-        let permutation = crate::op::map_attr(p, &alloc::format!("{dims} -> {results}"));
+        // the dims by their place, as MLIR keeps the map (`(i, j) -> (j, i)` is `(d0, d1) -> (d1, d0)`)
+        let text = alloc::format!("{dims} -> {results}");
+        let text = mlircontext::AffineMap::parse(&text).map_or(text, |m| alloc::format!("{m}"));
+        let permutation = crate::op::map_attr(p, &text);
         let attrs = p.opt_dict()?;
         p.expect(":")?;
         let in_ty = p.ty()?;
