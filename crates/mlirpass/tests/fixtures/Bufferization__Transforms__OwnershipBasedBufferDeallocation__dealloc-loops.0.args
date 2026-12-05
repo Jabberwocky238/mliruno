@@ -1,4 +1,0 @@
--expand-realloc=emit-deallocs=false
--ownership-based-buffer-deallocation=private-function-dynamic-ownership=true
--canonicalize
--buffer-deallocation-simplification
