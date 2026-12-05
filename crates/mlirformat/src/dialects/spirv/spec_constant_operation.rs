@@ -72,6 +72,7 @@ use super::*;
 /// Generic form only (custom C++ syntax).
 #[mlir::op(
     "spirv.SpecConstantOperation",
+    custom,
     results(result),
     traits(
         AlwaysSpeculatableImplTrait,
@@ -85,6 +86,48 @@ use super::*;
 pub struct SpecConstantOperationOp<'a> {
     pub body: RegionId,
     pub result: Type<'a>,
+}
+
+/// `spirv.SpecConstantOperation wraps "spirv.IAdd"(%a, %b) : (i32, i32) -> i32`: the op in its
+/// body, its results yielded
+impl<'a> crate::Parse<'a> for SpecConstantOperationOp<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        p.expect_lit("wraps")?;
+        let body = p.empty_region();
+        let b = p.ssa_mut().add_block(body);
+        let inner = p.op()?;
+        p.ssa_mut().insert(inner, mlircontext::At::End(b));
+        let yielded = p.ssa().results(inner).to_vec();
+        let result = match yielded.first() {
+            Some(v) => p.ssa().value_type(*v).clone(),
+            None => return p.err("the wrapped op gives a result"),
+        };
+        p.close_region(body, "spirv.mlir.yield")?;
+        if let Some(y) = p.ssa().last_op(b)
+            && p.ssa().operands(y).is_empty()
+        {
+            p.ssa_mut().set_operand_group(y, 0, &yielded);
+        }
+        let op = SpecConstantOperationOp::default();
+        Ok((op, SpecConstantOperationOp::state(SpecConstantOperationOpParts { body, result }.typed(p), alloc::vec::Vec::new(), None)))
+    }
+}
+
+impl<'a> crate::Print<'a> for SpecConstantOperationOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = SpecConstantOperationOp::parts(p.ssa(), op);
+        let ssa = p.ssa();
+        let &[b] = p.blocks_of(parts.body) else { return p.generic(op) };
+        let ops = p.ops_of(b);
+        let [inner, yielded] = ops[..] else { return p.generic(op) };
+        let plain = p.attributes(op).is_empty() && ssa.regions(inner).is_empty() && ssa.successors(inner).is_empty();
+        if !plain || ssa.name(yielded) != "spirv.mlir.yield" || ssa.operands(yielded) != ssa.results(inner) {
+            return p.generic(op);
+        }
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
+        p.write_str(" wraps ")?;
+        p.generic(inner)
+    }
 }
 
 #[cfg(test)]
