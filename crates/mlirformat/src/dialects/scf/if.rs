@@ -2,6 +2,7 @@
 use super::*;
 use crate::Registry;
 use mlircontext::OperationState;
+use mlircontext::{OpId, SSA};
 
 #[mlir::op(
     "scf.if",
@@ -222,6 +223,52 @@ mod tests {
 }) : () -> ()
 
 "#,
+        }
+    }
+}
+
+impl<'a> crate::RegionBranchOpInterface<'a> for If<'a> {
+    fn get_entry_successor_operands<O: crate::Registry<'a>>(&self, _: &SSA<'a, O>, _: OpId, _: crate::Succ) -> Vec<ValueId> {
+        Vec::new()
+    }
+
+    /// `IfOp::getSuccessorRegions`: in, the `then` region and the `else` one (out when it is
+    /// empty); from either, out
+    fn get_successor_regions<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, point: crate::Point) -> Vec<crate::Succ> {
+        use crate::{Point, Succ};
+        match point {
+            Point::Parent => alloc::vec![Succ::Region(0), if ssa.blocks(ssa.region(op, 1)).is_empty() { Succ::Parent } else { Succ::Region(1) }],
+            Point::Terminator(_) => alloc::vec![Succ::Parent],
+        }
+    }
+
+    /// Of a constant condition, the one region it picks
+    fn get_entry_successor_regions<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, operands: &[Option<Attribute<'a>>]) -> Vec<crate::Succ> {
+        let all = self.get_successor_regions(ssa, op, crate::Point::Parent);
+        match operands.first().and_then(crate::selector_of) {
+            Some(1) => alloc::vec![all[0]],
+            Some(_) => alloc::vec![all[1]],
+            None => all,
+        }
+    }
+
+    fn get_successor_inputs<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, successor: crate::Succ) -> Vec<ValueId> {
+        match successor {
+            crate::Succ::Region(_) => Vec::new(),
+            crate::Succ::Parent => ssa.results(op).to_vec(),
+        }
+    }
+
+    /// `IfOp::getRegionInvocationBounds`: of a constant condition the region it picks runs once
+    /// and the other never, else each at most once
+    fn get_region_invocation_bounds<O: crate::Registry<'a>>(&self, _: &SSA<'a, O>, _: OpId, operands: &[Option<Attribute<'a>>]) -> Vec<crate::InvocationBounds> {
+        use crate::InvocationBounds;
+        match operands.first().and_then(crate::selector_of) {
+            Some(c) => {
+                let t = u32::from(c == 1);
+                alloc::vec![InvocationBounds { lower: 0, upper: Some(t) }, InvocationBounds { lower: 0, upper: Some(1 - t) }]
+            }
+            None => alloc::vec![InvocationBounds { lower: 0, upper: Some(1) }; 2],
         }
     }
 }

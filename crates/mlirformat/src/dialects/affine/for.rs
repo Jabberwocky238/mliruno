@@ -3,6 +3,7 @@ use super::*;
 use crate::Registry;
 use mlircontext::OperationState;
 use super::_verify::Affine as Rules;
+use mlircontext::{OpId, SSA, ApInt};
 
 #[mlir::op(
     "affine.for",
@@ -330,3 +331,89 @@ func.func @no_upper_bound() {
     }
 }
 
+impl<'a> For<'a> {
+    /// The constant of a bound map of one constant result
+    fn constant_bound(map: &Attribute<'a>) -> Option<i64> {
+        let m = AffineMap::try_from(map).ok()?;
+        match m.results.as_slice() {
+            [AffineExpr::Const(c)] => Some(*c),
+            _ => None,
+        }
+    }
+
+    fn step_value(&self) -> Option<i64> {
+        self.step.int().ok().and_then(|s| i64::try_from(s).ok())
+    }
+
+    /// Its trip count where its bounds are constants
+    fn trip_count(&self) -> Option<i64> {
+        let (lb, ub, step) = (Self::constant_bound(&self.lower_bound_map)?, Self::constant_bound(&self.upper_bound_map)?, self.step_value()?);
+        (step > 0).then(|| if ub <= lb { 0 } else { (ub - lb + step - 1) / step })
+    }
+}
+
+impl<'a> crate::RegionBranchOpInterface<'a> for For<'a> {
+    fn get_entry_successor_operands<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, _: crate::Succ) -> Vec<ValueId> {
+        For::inits(ssa, op).to_vec()
+    }
+
+    /// `AffineForOp::getSuccessorRegions`: of a known trip count, none skips the body and one
+    /// leaves after it
+    fn get_successor_regions<O: crate::Registry<'a>>(&self, _: &SSA<'a, O>, _: OpId, point: crate::Point) -> Vec<crate::Succ> {
+        use crate::{Point, Succ};
+        match (self.trip_count(), point) {
+            (Some(1), Point::Terminator(_)) | (Some(0), Point::Parent) => alloc::vec![Succ::Parent],
+            (Some(0), Point::Terminator(_)) => Vec::new(),
+            (Some(_), Point::Parent) => alloc::vec![Succ::Region(0)],
+            _ => alloc::vec![Succ::Region(0), Succ::Parent],
+        }
+    }
+
+    fn get_successor_inputs<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, successor: crate::Succ) -> Vec<ValueId> {
+        crate::interfaces::region_inputs(ssa, op, successor, 1)
+    }
+}
+
+impl<'a> crate::LoopLikeOpInterface<'a> for For<'a> {
+    fn get_loop_regions<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Vec<RegionId> {
+        alloc::vec![ssa.region(op, 0)]
+    }
+
+    fn get_loop_induction_vars<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Option<Vec<ValueId>> {
+        Some(crate::interfaces::entry_args(ssa, ssa.region(op, 0), 0).into_iter().take(1).collect())
+    }
+
+    /// Its lower bound where it is a constant (upstream: `std::nullopt` otherwise)
+    fn get_loop_lower_bounds<O: crate::Registry<'a>>(&self, _: &SSA<'a, O>, _: OpId) -> Option<Vec<crate::Ofr>> {
+        Some(alloc::vec![crate::Ofr::C(Self::constant_bound(&self.lower_bound_map)?)])
+    }
+
+    fn get_loop_upper_bounds<O: crate::Registry<'a>>(&self, _: &SSA<'a, O>, _: OpId) -> Option<Vec<crate::Ofr>> {
+        Some(alloc::vec![crate::Ofr::C(Self::constant_bound(&self.upper_bound_map)?)])
+    }
+
+    fn get_loop_steps<O: crate::Registry<'a>>(&self, _: &SSA<'a, O>, _: OpId) -> Option<Vec<crate::Ofr>> {
+        Some(alloc::vec![crate::Ofr::C(self.step_value()?)])
+    }
+
+    fn get_inits_mutable<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Vec<crate::Operand> {
+        ssa.group_range(op, mlircontext::Part::Operands, 2).map(|i| (op, i)).collect()
+    }
+
+    fn get_region_iter_args<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Vec<ValueId> {
+        crate::interfaces::entry_args(ssa, ssa.region(op, 0), 1)
+    }
+
+    fn get_yielded_values_mutable<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Option<Vec<crate::Operand>> {
+        let t = ssa.blocks(ssa.region(op, 0)).first().and_then(|b| ssa.last_op(*b))?;
+        Some((0..ssa.operands(t).len()).map(|i| (t, i)).collect())
+    }
+
+    fn get_loop_results<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Option<Vec<ValueId>> {
+        Some(ssa.results(op).to_vec())
+    }
+
+    fn get_static_trip_count<O: crate::Registry<'a>>(&self, _: &SSA<'a, O>, _: OpId) -> Option<ApInt> {
+        Some(ApInt::new(64, i128::from(self.trip_count()?)))
+    }
+}

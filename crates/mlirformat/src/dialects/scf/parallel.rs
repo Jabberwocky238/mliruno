@@ -2,6 +2,7 @@
 use super::*;
 use crate::Registry;
 use mlircontext::OperationState;
+use mlircontext::{OpId, SSA};
 
 /// `scf.parallel`: parallel for operation
 ///
@@ -356,5 +357,27 @@ mod tests {
 "#,
             error: r#"'scf.parallel' op needs at least one tuple element for lowerBound, upperBound and step"#,
         }
+    }
+}
+
+impl<'a> crate::LoopLikeOpInterface<'a> for ParallelOp<'a> {
+    fn get_loop_regions<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Vec<RegionId> {
+        alloc::vec![ssa.region(op, 0)]
+    }
+
+    fn get_loop_induction_vars<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Option<Vec<ValueId>> {
+        Some(crate::interfaces::entry_args(ssa, ssa.region(op, 0), 0))
+    }
+
+    fn get_loop_lower_bounds<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Option<Vec<crate::Ofr>> {
+        Some(ParallelOp::lower_bound(ssa, op).iter().map(|v| crate::Ofr::V(*v)).collect())
+    }
+
+    fn get_loop_upper_bounds<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Option<Vec<crate::Ofr>> {
+        Some(ParallelOp::upper_bound(ssa, op).iter().map(|v| crate::Ofr::V(*v)).collect())
+    }
+
+    fn get_loop_steps<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Option<Vec<crate::Ofr>> {
+        Some(ParallelOp::step(ssa, op).iter().map(|v| crate::Ofr::V(*v)).collect())
     }
 }

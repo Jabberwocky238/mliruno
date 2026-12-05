@@ -66,6 +66,25 @@ pub use r#yield::*;
         ReduceReturnOp<'a>,
         crate::dialects::scf::While<'a>,
         YieldOp<'a>
+    ],
+    interfaces = [
+        LoopLikeOpInterface(
+            For,
+            ForallOp,
+            ParallelOp,
+            While
+        ),
+        RegionBranchOpInterface(
+            ExecuteRegion,
+            For,
+            If,
+            IndexSwitch,
+            While
+        ),
+        RegionBranchTerminatorOpInterface(
+            ConditionOp,
+            YieldOp
+        )
     ]
 )]
 pub enum ScfDialect<'a> {}

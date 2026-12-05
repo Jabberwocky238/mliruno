@@ -2,6 +2,7 @@
 use super::*;
 use crate::Registry;
 use mlircontext::OperationState;
+use mlircontext::{OpId, SSA};
 
 // ---- from memref_ops.rs ----
 
@@ -258,6 +259,27 @@ func.func @returns_multiple_values(%b: f32) -> f32 {
 }) : () -> ()
 
 "#,
+        }
+    }
+}
+
+impl<'a> crate::RegionBranchOpInterface<'a> for AllocaScopeOp<'a> {
+    fn get_entry_successor_operands<O: crate::Registry<'a>>(&self, _: &SSA<'a, O>, _: OpId, _: crate::Succ) -> Vec<ValueId> {
+        Vec::new()
+    }
+
+    /// `AllocaScopeOp::getSuccessorRegions`: in, its region; from it, out
+    fn get_successor_regions<O: crate::Registry<'a>>(&self, _: &SSA<'a, O>, _: OpId, point: crate::Point) -> Vec<crate::Succ> {
+        match point {
+            crate::Point::Parent => alloc::vec![crate::Succ::Region(0)],
+            crate::Point::Terminator(_) => alloc::vec![crate::Succ::Parent],
+        }
+    }
+
+    fn get_successor_inputs<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, successor: crate::Succ) -> Vec<ValueId> {
+        match successor {
+            crate::Succ::Region(_) => Vec::new(),
+            crate::Succ::Parent => ssa.results(op).to_vec(),
         }
     }
 }

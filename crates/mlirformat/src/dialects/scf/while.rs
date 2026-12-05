@@ -2,6 +2,7 @@
 use super::*;
 use crate::Registry;
 use mlircontext::OperationState;
+use mlircontext::{OpId, SSA};
 
 #[mlir::op(
     "scf.while",
@@ -223,5 +224,50 @@ func.func @while_load_after(%cond: i1) {
 
 "#,
         }
+    }
+}
+
+impl<'a> crate::RegionBranchOpInterface<'a> for While<'a> {
+    fn get_entry_successor_operands<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, _: crate::Succ) -> Vec<ValueId> {
+        ssa.operands(op).to_vec()
+    }
+
+    /// `WhileOp::getSuccessorRegions`: the `before` region's `scf.condition` goes to `after` or
+    /// out, everything else to `before`
+    fn get_successor_regions<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, point: crate::Point) -> Vec<crate::Succ> {
+        use crate::{Point, Succ};
+        let in_before = |t: OpId| ssa.parent_block(t).and_then(|b| ssa.block_parent(b)) == Some(ssa.region(op, 0));
+        match point {
+            Point::Terminator(t) if in_before(t) => alloc::vec![Succ::Region(1), Succ::Parent],
+            _ => alloc::vec![Succ::Region(0)],
+        }
+    }
+
+    fn get_successor_inputs<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, successor: crate::Succ) -> Vec<ValueId> {
+        crate::interfaces::region_inputs(ssa, op, successor, 0)
+    }
+}
+
+impl<'a> crate::LoopLikeOpInterface<'a> for While<'a> {
+    fn get_loop_regions<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Vec<RegionId> {
+        ssa.regions(op).to_vec()
+    }
+
+    fn get_inits_mutable<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Vec<crate::Operand> {
+        (0..ssa.operands(op).len()).map(|i| (op, i)).collect()
+    }
+
+    fn get_region_iter_args<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Vec<ValueId> {
+        crate::interfaces::entry_args(ssa, ssa.region(op, 0), 0)
+    }
+
+    /// What the `after` region's `scf.yield` passes back to `before`
+    fn get_yielded_values_mutable<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Option<Vec<crate::Operand>> {
+        let t = ssa.blocks(ssa.region(op, 1)).first().and_then(|b| ssa.last_op(*b))?;
+        Some((0..ssa.operands(t).len()).map(|i| (t, i)).collect())
+    }
+
+    fn get_loop_results<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Option<Vec<ValueId>> {
+        Some(ssa.results(op).to_vec())
     }
 }

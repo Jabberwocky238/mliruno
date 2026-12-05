@@ -3,6 +3,7 @@ use alloc::vec;
 use super::*;
 use crate::Registry;
 use mlircontext::OperationState;
+use mlircontext::{OpId, SSA, Dim};
 
 /// `scf.forall`: evaluate a block multiple times in parallel
 ///
@@ -540,5 +541,51 @@ func.func @shared_outs(%arg0: tensor<1xf32>, %ub: index) -> tensor<1xf32> {
 
 "#,
         }
+    }
+}
+
+impl<'a> ForallOp<'a> {
+    /// The mixed static / dynamic values of one of its bounds (a dynamic one where `static_`
+    /// says `kDynamic`, the next of `dynamic`)
+    fn mixed(static_: &Attribute<'a>, dynamic: &[ValueId]) -> Vec<crate::Ofr> {
+        let mut dynamic = dynamic.iter();
+        static_.dense_values().unwrap_or_default().into_iter().map(|c| if c == Dim::DYNAMIC { dynamic.next().map_or(crate::Ofr::C(c), |v| crate::Ofr::V(*v)) } else { crate::Ofr::C(c) }).collect()
+    }
+}
+
+impl<'a> crate::LoopLikeOpInterface<'a> for ForallOp<'a> {
+    fn get_loop_regions<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Vec<RegionId> {
+        alloc::vec![ssa.region(op, 0)]
+    }
+
+    /// The first block arguments, one per dim (the rest the shared outputs)
+    fn get_loop_induction_vars<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Option<Vec<ValueId>> {
+        let rank = self.static_step.dense_values().map_or(0, |v| v.len());
+        Some(crate::interfaces::entry_args(ssa, ssa.region(op, 0), 0).into_iter().take(rank).collect())
+    }
+
+    fn get_loop_lower_bounds<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Option<Vec<crate::Ofr>> {
+        Some(Self::mixed(&self.static_lower_bound, ForallOp::dynamic_lower_bound(ssa, op)))
+    }
+
+    fn get_loop_upper_bounds<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Option<Vec<crate::Ofr>> {
+        Some(Self::mixed(&self.static_upper_bound, ForallOp::dynamic_upper_bound(ssa, op)))
+    }
+
+    fn get_loop_steps<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Option<Vec<crate::Ofr>> {
+        Some(Self::mixed(&self.static_step, ForallOp::dynamic_step(ssa, op)))
+    }
+
+    fn get_inits_mutable<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Vec<crate::Operand> {
+        ssa.group_range(op, mlircontext::Part::Operands, 3).map(|i| (op, i)).collect()
+    }
+
+    fn get_region_iter_args<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Vec<ValueId> {
+        let rank = self.static_step.dense_values().map_or(0, |v| v.len());
+        crate::interfaces::entry_args(ssa, ssa.region(op, 0), rank)
+    }
+
+    fn get_loop_results<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Option<Vec<ValueId>> {
+        Some(ssa.results(op).to_vec())
     }
 }

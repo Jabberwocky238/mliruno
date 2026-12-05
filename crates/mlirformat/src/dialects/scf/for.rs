@@ -2,6 +2,7 @@
 use super::*;
 use crate::Registry;
 use mlircontext::OperationState;
+use mlircontext::{OpId, SSA, ApInt};
 
 #[mlir::op(
     "scf.for",
@@ -333,5 +334,82 @@ mod tests {
 "#,
             error: r#"'scf.for' op mismatch in number of loop-carried values and defined values"#,
         }
+    }
+}
+
+/// The operands the body's terminator yields
+fn yielded<O: mlircontext::Registry>(ssa: &SSA<'_, O>, region: RegionId) -> Option<Vec<crate::Operand>> {
+    let t = ssa.blocks(region).first().and_then(|b| ssa.last_op(*b))?;
+    Some((0..ssa.operands(t).len()).map(|i| (t, i)).collect())
+}
+
+impl<'a> For<'a> {
+    fn trip_count<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Option<ApInt> {
+        crate::interfaces::constant_trip_count(ssa, For::lower_bound(ssa, op), For::upper_bound(ssa, op), For::step(ssa, op), !self.unsigned_cmp)
+    }
+}
+
+impl<'a> crate::RegionBranchOpInterface<'a> for For<'a> {
+    fn get_entry_successor_operands<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, _: crate::Succ) -> Vec<ValueId> {
+        For::init_args(ssa, op).to_vec()
+    }
+
+    /// `ForOp::getSuccessorRegions`: of a known trip count, none skips the body and one leaves
+    /// after it
+    fn get_successor_regions<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, point: crate::Point) -> Vec<crate::Succ> {
+        use crate::{Point, Succ};
+        match (self.trip_count(ssa, op), point) {
+            (Some(n), Point::Parent) if n.is_zero() => alloc::vec![Succ::Parent],
+            (Some(_), Point::Parent) => alloc::vec![Succ::Region(0)],
+            (Some(n), Point::Terminator(_)) if n == ApInt::new(n.width, 1) => alloc::vec![Succ::Parent],
+            _ => alloc::vec![Succ::Region(0), Succ::Parent],
+        }
+    }
+
+    fn get_successor_inputs<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, successor: crate::Succ) -> Vec<ValueId> {
+        crate::interfaces::region_inputs(ssa, op, successor, 1)
+    }
+}
+
+impl<'a> crate::LoopLikeOpInterface<'a> for For<'a> {
+    fn get_loop_regions<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Vec<RegionId> {
+        alloc::vec![ssa.region(op, 0)]
+    }
+
+    fn get_loop_induction_vars<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Option<Vec<ValueId>> {
+        let args = crate::interfaces::entry_args(ssa, ssa.region(op, 0), 0);
+        Some(args.into_iter().take(1).collect())
+    }
+
+    fn get_loop_lower_bounds<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Option<Vec<crate::Ofr>> {
+        Some(alloc::vec![crate::Ofr::V(For::lower_bound(ssa, op))])
+    }
+
+    fn get_loop_upper_bounds<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Option<Vec<crate::Ofr>> {
+        Some(alloc::vec![crate::Ofr::V(For::upper_bound(ssa, op))])
+    }
+
+    fn get_loop_steps<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Option<Vec<crate::Ofr>> {
+        Some(alloc::vec![crate::Ofr::V(For::step(ssa, op))])
+    }
+
+    fn get_inits_mutable<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Vec<crate::Operand> {
+        ssa.group_range(op, mlircontext::Part::Operands, 3).map(|i| (op, i)).collect()
+    }
+
+    fn get_region_iter_args<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Vec<ValueId> {
+        crate::interfaces::entry_args(ssa, ssa.region(op, 0), 1)
+    }
+
+    fn get_yielded_values_mutable<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Option<Vec<crate::Operand>> {
+        yielded(ssa, ssa.region(op, 0))
+    }
+
+    fn get_loop_results<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Option<Vec<ValueId>> {
+        Some(ssa.results(op).to_vec())
+    }
+
+    fn get_static_trip_count<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Option<ApInt> {
+        self.trip_count(ssa, op)
     }
 }

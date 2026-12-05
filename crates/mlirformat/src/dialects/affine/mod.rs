@@ -87,6 +87,19 @@ pub use r#yield::*;
         AffineVectorLoadOp<'a>,
         AffineVectorStoreOp<'a>,
         AffineYieldOp<'a>
+    ],
+    interfaces = [
+        LoopLikeOpInterface(
+            For,
+            Parallel
+        ),
+        RegionBranchOpInterface(
+            For,
+            If
+        ),
+        RegionBranchTerminatorOpInterface(
+            AffineYieldOp
+        )
     ]
 )]
 pub enum AffineDialect<'a> {}

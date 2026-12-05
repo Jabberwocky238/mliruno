@@ -189,3 +189,5 @@ func.func @returns_multiple_values(%b: f32) -> f32 {
         }
     }
 }
+
+impl<'a> crate::RegionBranchTerminatorOpInterface<'a> for AllocaScopeReturnOp<'a> {}

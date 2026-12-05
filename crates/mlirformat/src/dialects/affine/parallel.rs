@@ -3,6 +3,7 @@ use super::*;
 use crate::Registry;
 use mlircontext::OperationState;
 use super::_verify::Affine as Rules;
+use mlircontext::{OpId, SSA};
 
 #[mlir::op(
     "affine.parallel",
@@ -328,3 +329,12 @@ module {
     }
 }
 
+impl<'a> crate::LoopLikeOpInterface<'a> for Parallel<'a> {
+    fn get_loop_regions<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Vec<RegionId> {
+        alloc::vec![ssa.region(op, 0)]
+    }
+
+    fn get_loop_induction_vars<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Option<Vec<ValueId>> {
+        Some(crate::interfaces::entry_args(ssa, ssa.region(op, 0), 0))
+    }
+}

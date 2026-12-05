@@ -142,6 +142,12 @@ pub use view::*;
             ReshapeOp,
             SubViewOp,
             ViewOp
+        ),
+        RegionBranchOpInterface(
+            AllocaScopeOp
+        ),
+        RegionBranchTerminatorOpInterface(
+            AllocaScopeReturnOp
         )
     ]
 )]

@@ -204,3 +204,4 @@ module {
     }
 }
 
+impl<'a> crate::RegionBranchTerminatorOpInterface<'a> for AffineYieldOp<'a> {}

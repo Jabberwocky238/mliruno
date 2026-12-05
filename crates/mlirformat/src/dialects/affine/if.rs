@@ -2,6 +2,7 @@
 use super::*;
 use crate::Registry;
 use mlircontext::OperationState;
+use mlircontext::{OpId, SSA};
 
 #[mlir::op(
     "affine.if",
@@ -362,3 +363,25 @@ module {
     }
 }
 
+impl<'a> crate::RegionBranchOpInterface<'a> for If<'a> {
+    fn get_entry_successor_operands<O: crate::Registry<'a>>(&self, _: &SSA<'a, O>, _: OpId, _: crate::Succ) -> Vec<ValueId> {
+        Vec::new()
+    }
+
+    /// `AffineIfOp::getSuccessorRegions`: in, the `then` region and the `else` one (out when
+    /// it is empty); from either, out
+    fn get_successor_regions<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, point: crate::Point) -> Vec<crate::Succ> {
+        use crate::{Point, Succ};
+        match point {
+            Point::Parent => alloc::vec![Succ::Region(0), if ssa.blocks(ssa.region(op, 1)).is_empty() { Succ::Parent } else { Succ::Region(1) }],
+            Point::Terminator(_) => alloc::vec![Succ::Parent],
+        }
+    }
+
+    fn get_successor_inputs<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, successor: crate::Succ) -> Vec<ValueId> {
+        match successor {
+            crate::Succ::Region(_) => Vec::new(),
+            crate::Succ::Parent => ssa.results(op).to_vec(),
+        }
+    }
+}

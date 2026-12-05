@@ -91,7 +91,7 @@ pub use infer_int_range_interface::InferIntRangeInterface;
 pub use infer_shaped_type_op_interface::InferShapedTypeOpInterface;
 pub use infer_strided_metadata_op_interface::InferStridedMetadataOpInterface;
 pub use infer_type_op_interface::InferTypeOpInterface;
-pub use loop_like_op_interface::LoopLikeOpInterface;
+pub use loop_like_op_interface::{is_defined_outside_of_loop, loop_like, LoopLikeOpInterface, LoopLikeOpInterfaceOps, LoopLikeOpInterfaceVisitor, LoopParts};
 pub use maskable_op_interface::MaskableOpInterface;
 pub use masking_op_interface::MaskingOpInterface;
 pub use memory_effect_op_interface::MemoryEffectOpInterface;
@@ -105,8 +105,8 @@ pub use promotable_allocation_op_interface::PromotableAllocationOpInterface;
 pub use promotable_mem_op_interface::PromotableMemOpInterface;
 pub use promotable_op_interface::PromotableOpInterface;
 pub use promotable_region_op_interface::PromotableRegionOpInterface;
-pub use region_branch_op_interface::RegionBranchOpInterface;
-pub use region_branch_terminator_op_interface::RegionBranchTerminatorOpInterface;
+pub use region_branch_op_interface::{entry_successor_operands, is_region_branch_op, predecessor_values, predecessors, region_invocation_bounds, successor_inputs, successor_regions, RegionBranchOpInterface, RegionBranchOpInterfaceOps, RegionBranchOpInterfaceVisitor};
+pub use region_branch_terminator_op_interface::{is_region_branch_terminator, terminator_successor_operands, RegionBranchTerminatorOpInterface, RegionBranchTerminatorOpInterfaceOps, RegionBranchTerminatorOpInterfaceVisitor};
 pub use region_kind_interface::RegionKindInterface;
 pub use select_like_op_interface::SelectLikeOpInterface;
 pub use shaped_dim_op_interface::ShapedDimOpInterface;
@@ -550,5 +550,63 @@ pub struct TransformResults<'a> {
 impl<'a> TransformResults<'a> {
     pub fn set(&mut self, result: ValueId, p: TransformPayload<'a>) {
         self.results.insert(result, p);
+    }
+}
+
+/// The integer `v` is, when a constant-like op makes it (its `value` property a splat integer)
+pub(crate) fn constant_int<'a, O: crate::Registry<'a>>(ssa: &SSA<'a, O>, v: ValueId) -> Option<ApInt> {
+    let d = ssa.defining_op(v)?;
+    if !ssa.spec(d).traits.set.constant_like {
+        return None;
+    }
+    let value = crate::Registry::prop(ssa.op(d), "value")?;
+    mlircontext::Const::try_from(&value).ok()?.as_int()
+}
+
+/// The trip count of a loop from `lb` to `ub` by `step`, compared signed or not, where it is
+/// known (upstream `constantTripCount`, less its `ub = lb + c` case: mlirformat does not look
+/// into arith)
+pub(crate) fn constant_trip_count<'a, O: crate::Registry<'a>>(ssa: &SSA<'a, O>, lb: ValueId, ub: ValueId, step: ValueId, signed: bool) -> Option<ApInt> {
+    use core::cmp::Ordering;
+    const INDEX_BITS: u32 = 64;
+    let width = |v: ValueId| match ssa.value_type(v) {
+        Type::Index => Some(INDEX_BITS),
+        t => t.int_width().map(|w| w.0),
+    };
+    let w = width(lb)?;
+    if width(ub)? != w {
+        return None;
+    }
+    if lb == ub {
+        return Some(ApInt::zero(w));
+    }
+    let (l, u, s) = (constant_int(ssa, lb), constant_int(ssa, ub), constant_int(ssa, step));
+    if l.is_some_and(ApInt::is_zero) && ub == step {
+        return Some(ApInt::new(w, 1));
+    }
+    let (l, u, s) = (l?, u?, s?);
+    if s.is_zero() || (signed && s.is_negative()) {
+        return None;
+    }
+    let le = if signed { u.scmp(l) != Ordering::Greater } else { u.ucmp(l) != Ordering::Greater };
+    if le {
+        return Some(ApInt::zero(w));
+    }
+    let diff = u.sub(l);
+    let (q, r) = (diff.udiv(s)?, diff.urem(s)?);
+    Some(if r.is_zero() { q } else { q.add(ApInt::new(w, 1)) })
+}
+
+/// The arguments of region `r`'s entry block from the `skip`th on (none when it has no block)
+pub(crate) fn entry_args<O: mlircontext::Registry>(ssa: &SSA<'_, O>, r: RegionId, skip: usize) -> Vec<ValueId> {
+    ssa.blocks(r).first().map(|b| ssa.args(*b).get(skip..).unwrap_or_default().to_vec()).unwrap_or_default()
+}
+
+/// What region successor `successor` of `op` receives: region `r`'s entry arguments (less `skip`
+/// of region 0's), or `op`'s results
+pub(crate) fn region_inputs<O: mlircontext::Registry>(ssa: &SSA<'_, O>, op: OpId, successor: Succ, skip: usize) -> Vec<ValueId> {
+    match successor {
+        Succ::Region(r) => entry_args(ssa, ssa.region(op, r), if r == 0 { skip } else { 0 }),
+        Succ::Parent => ssa.results(op).to_vec(),
     }
 }

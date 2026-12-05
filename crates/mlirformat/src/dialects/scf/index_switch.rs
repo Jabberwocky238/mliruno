@@ -2,6 +2,7 @@
 use super::*;
 use crate::Registry;
 use mlircontext::OperationState;
+use mlircontext::{OpId, SSA};
 
 #[mlir::op(
     "scf.index_switch",
@@ -255,5 +256,50 @@ func.func @index_switch_load_default(%idx: index) {
 
 "#,
         }
+    }
+}
+
+impl<'a> IndexSwitch<'a> {
+    /// The region a selector of value `v` runs: case `i`'s is region `i + 1`, the default one 0
+    fn region_for(&self, v: i128) -> usize {
+        let cases = self.cases.dense_values().unwrap_or_default();
+        cases.iter().position(|x| i128::from(*x) == v).map_or(0, |i| i + 1)
+    }
+}
+
+impl<'a> crate::RegionBranchOpInterface<'a> for IndexSwitch<'a> {
+    fn get_entry_successor_operands<O: crate::Registry<'a>>(&self, _: &SSA<'a, O>, _: OpId, _: crate::Succ) -> Vec<ValueId> {
+        Vec::new()
+    }
+
+    /// `IndexSwitchOp::getSuccessorRegions`: in, any of its regions; from them, out
+    fn get_successor_regions<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, point: crate::Point) -> Vec<crate::Succ> {
+        match point {
+            crate::Point::Parent => (0..ssa.regions(op).len()).map(crate::Succ::Region).collect(),
+            crate::Point::Terminator(_) => alloc::vec![crate::Succ::Parent],
+        }
+    }
+
+    /// Of a constant selector, the region of its case (the default one when none matches)
+    fn get_entry_successor_regions<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, operands: &[Option<Attribute<'a>>]) -> Vec<crate::Succ> {
+        match operands.first().and_then(crate::selector_of) {
+            Some(v) => alloc::vec![crate::Succ::Region(self.region_for(v))],
+            None => self.get_successor_regions(ssa, op, crate::Point::Parent),
+        }
+    }
+
+    fn get_successor_inputs<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, successor: crate::Succ) -> Vec<ValueId> {
+        match successor {
+            crate::Succ::Region(_) => Vec::new(),
+            crate::Succ::Parent => ssa.results(op).to_vec(),
+        }
+    }
+
+    /// `IndexSwitchOp::getRegionInvocationBounds`: of a constant selector the region it picks
+    /// runs once and the others never, else each at most once
+    fn get_region_invocation_bounds<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, operands: &[Option<Attribute<'a>>]) -> Vec<crate::InvocationBounds> {
+        let n = ssa.regions(op).len();
+        let live = operands.first().and_then(crate::selector_of).map(|v| self.region_for(v));
+        (0..n).map(|i| crate::InvocationBounds { lower: 0, upper: Some(live.map_or(1, |l| u32::from(i == l))) }).collect()
     }
 }

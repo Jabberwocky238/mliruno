@@ -1,5 +1,6 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use mlircontext::{OpId, SSA};
 
 // ---- from scf.gen.rs ----
 
@@ -183,6 +184,21 @@ func.func @while_load_after(%cond: i1) {
 }) : () -> ()
 
 "#,
+        }
+    }
+}
+
+impl<'a> crate::RegionBranchTerminatorOpInterface<'a> for ConditionOp<'a> {
+    /// Its operands after the condition
+    fn get_mutable_successor_operands<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, _: crate::Succ) -> Vec<crate::Operand> {
+        (1..ssa.operands(op).len()).map(|i| (op, i)).collect()
+    }
+
+    /// Of a constant condition, the `after` region when it holds, out of the loop otherwise
+    fn get_successor_regions<O: crate::Registry<'a>>(&self, _: &SSA<'a, O>, _: OpId, operands: &[Option<Attribute<'a>>]) -> Option<Vec<crate::Succ>> {
+        match operands.first().and_then(crate::selector_of)? {
+            1 => Some(alloc::vec![crate::Succ::Region(1)]),
+            _ => Some(alloc::vec![crate::Succ::Parent]),
         }
     }
 }

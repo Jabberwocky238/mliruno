@@ -180,3 +180,5 @@ mod tests {
         }
     }
 }
+
+impl<'a> crate::RegionBranchTerminatorOpInterface<'a> for YieldOp<'a> {}
