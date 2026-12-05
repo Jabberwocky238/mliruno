@@ -151,3 +151,24 @@ impl Rules {
         true
     }
 }
+
+// ---- moved here as it was from crates/mlirpass/src/legacy/passes/gpu/gpu_decompose_memrefs.rs, to port onto SSA<O> ----
+
+use mlirformat::Error;
+
+use crate::{Body, GreedyConfig, OpId, Run};
+
+/// GpuDecomposeMemrefsPass (DecomposeMemrefs.cpp): `populateGpuDecomposeMemrefsPatterns` applied
+/// greedily
+#[crate::pass("gpu-decompose-memrefs")]
+pub struct GpuDecomposeMemrefsPass;
+
+impl Run for GpuDecomposeMemrefsPass {
+    fn run<'a>(&self, body: &mut Body<'a>, op: OpId, _: &crate::Exec<'_>) -> Result<(), Error> {
+        let patterns = crate::GpuDecomposeMemrefs::patterns();
+        for r in body[op].regions() {
+            body.apply_greedily(r, &patterns, &GreedyConfig::default());
+        }
+        Ok(())
+    }
+}
