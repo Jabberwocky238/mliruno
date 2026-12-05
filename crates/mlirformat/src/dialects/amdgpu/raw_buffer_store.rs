@@ -21,6 +21,7 @@ use super::*;
 /// instruction is constructed.
 #[mlir::op(
     "amdgpu.raw_buffer_store",
+    verifier,
     format = "attr-dict $value `->` $memref `[` $indices `]` (`sgprOffset` $sgprOffset^)? `:` type($value) `->` type($memref) (`,` type($indices)^)?",
     traits(AttrSizedOperandSegments),
     effects(write(operand = 1)),
@@ -75,6 +76,18 @@ pub struct RawBufferStoreOp<'a> {
     pub indices_ty: Type<'a>,
     #[dtype(is = i32)]
     pub sgpr_offset_ty: Type<'a>,
+}
+
+impl<'a> crate::VerifyOp<'a> for RawBufferStoreOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            if let Some((rank, n)) = crate::op::index_count_mismatch(ssa, op, 1, 2) {
+                return Err(alloc::format!("expected {rank} buffer indices, got {n}"));
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

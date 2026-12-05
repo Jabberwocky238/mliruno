@@ -32,6 +32,7 @@ use super::*;
 /// permitted load types.
 #[mlir::op(
     "amdgpu.transpose_load",
+    verifier,
     format = "$src `[` $srcIndices `]` attr-dict `:` type($src) `->` type($result)",
     results(result),
     effects(read(operand = 0)),
@@ -60,6 +61,18 @@ pub struct TransposeLoadOp<'a> {
     #[dtype(is = index)]
     pub src_indices_ty: Type<'a>,
     pub result: Type<'a>,
+}
+
+impl<'a> crate::VerifyOp<'a> for TransposeLoadOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            if let Some((rank, n)) = crate::op::index_count_mismatch(ssa, op, 0, 1) {
+                return Err(alloc::format!("expected {rank} source indices, got {n}"));
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

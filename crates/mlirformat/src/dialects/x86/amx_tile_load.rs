@@ -39,6 +39,7 @@ use super::*;
 /// ```
 #[mlir::op(
     "x86.amx.tile_load",
+    verifier,
     format = "$base `[` $indices `]` (`,` $stride^)? attr-dict`:` type($base) `into` qualified(type($res))",
     results(res),
     traits(
@@ -90,6 +91,18 @@ pub struct TileLoadOp<'a> {
     pub stride_ty: Type<'a>,
     #[dtype(strip = "x86.amx.tile")]
     pub res: Type<'a>,
+}
+
+impl<'a> crate::VerifyOp<'a> for TileLoadOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            if let Some((rank, _)) = crate::op::index_count_mismatch(ssa, op, 0, 1) {
+                return Err(alloc::format!("requires {rank} indices"));
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

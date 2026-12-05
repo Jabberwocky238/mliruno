@@ -33,6 +33,7 @@ use super::*;
 /// - The cache coherency bits are off
 #[mlir::op(
     "amdgpu.raw_buffer_load",
+    verifier,
     format = "attr-dict $memref `[` $indices `]` (`sgprOffset` $sgprOffset^)? `:` type($memref) (`,` type($indices)^)? `->` type($value)",
     results(value),
     traits(AttrSizedOperandSegments),
@@ -86,6 +87,18 @@ pub struct RawBufferLoadOp<'a> {
     #[dtype(is = i32)]
     pub sgpr_offset_ty: Type<'a>,
     pub value: Type<'a>,
+}
+
+impl<'a> crate::VerifyOp<'a> for RawBufferLoadOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            if let Some((rank, n)) = crate::op::index_count_mismatch(ssa, op, 0, 1) {
+                return Err(alloc::format!("expected {rank} buffer indices, got {n}"));
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

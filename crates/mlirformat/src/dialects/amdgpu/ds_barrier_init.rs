@@ -28,6 +28,7 @@ use super::*;
 /// This operation is only available on gfx1250+.
 #[mlir::op(
     "amdgpu.ds_barrier_init",
+    verifier,
     format = "$base `[` $indices `]` `,` $participants attr-dict `:` type($base) `,` type($participants)",
     effects(
         read(operand = 0),
@@ -57,6 +58,18 @@ pub struct DsBarrierInitOp<'a> {
     pub indices_ty: Type<'a>,
     #[dtype(is = i32)]
     pub participants_ty: Type<'a>,
+}
+
+impl<'a> crate::VerifyOp<'a> for DsBarrierInitOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            if let Some((rank, n)) = crate::op::index_count_mismatch(ssa, op, 0, 1) {
+                return Err(alloc::format!("expected {rank} barrier indices, got {n}"));
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

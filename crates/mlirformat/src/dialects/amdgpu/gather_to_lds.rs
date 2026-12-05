@@ -36,6 +36,7 @@ use super::*;
 /// Note: only supported on gfx9 and gfx10.
 #[mlir::op(
     "amdgpu.gather_to_lds",
+    verifier,
     format = "(`async` $async^)? $src `[` $srcIndices `]` `,` $dst `[` $dstIndices `]` attr-dict `:` $transferType `,` type($src) `,` type($dst)",
     traits(AttrSizedOperandSegments),
     effects(
@@ -78,6 +79,21 @@ pub struct GatherToLDSOp<'a> {
     pub dst_ty: Type<'a>,
     #[dtype(is = index)]
     pub dst_indices_ty: Type<'a>,
+}
+
+impl<'a> crate::VerifyOp<'a> for GatherToLDSOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            if let Some((rank, n)) = crate::op::index_count_mismatch(ssa, op, 0, 1) {
+                return Err(alloc::format!("expected {rank} source indices, got {n}"));
+            }
+            if let Some((rank, n)) = crate::op::index_count_mismatch(ssa, op, 2, 3) {
+                return Err(alloc::format!("expected {rank} destination indices, got {n}"));
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

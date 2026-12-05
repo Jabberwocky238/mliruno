@@ -25,6 +25,7 @@ use super::*;
 /// This operation is only available on gfx1250+.
 #[mlir::op(
     "amdgpu.ds_async_barrier_arrive",
+    verifier,
     format = "$base `[` $indices `]` attr-dict `:` type($base)",
     effects(
         read(operand = 0),
@@ -46,6 +47,18 @@ pub struct DsAsyncBarrierArriveOp<'a> {
     pub base_ty: Type<'a>,
     #[dtype(is = index)]
     pub indices_ty: Type<'a>,
+}
+
+impl<'a> crate::VerifyOp<'a> for DsAsyncBarrierArriveOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            if let Some((rank, n)) = crate::op::index_count_mismatch(ssa, op, 0, 1) {
+                return Err(alloc::format!("expected {rank} barrier indices, got {n}"));
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

@@ -36,6 +36,7 @@ use super::*;
 /// ```
 #[mlir::op(
     "x86.amx.tile_store",
+    verifier,
     format = "$base `[` $indices `]` `,` $val (`,` $stride^)?attr-dict `:` type($base) `,` qualified(type($val))",
     traits(
         AttrSizedOperandSegments,
@@ -85,6 +86,18 @@ pub struct TileStoreOp<'a> {
     pub val_ty: Type<'a>,
     #[dtype(is = index)]
     pub stride_ty: Type<'a>,
+}
+
+impl<'a> crate::VerifyOp<'a> for TileStoreOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            if let Some((rank, _)) = crate::op::index_count_mismatch(ssa, op, 0, 1) {
+                return Err(alloc::format!("requires {rank} indices"));
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

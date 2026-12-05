@@ -38,6 +38,7 @@ use super::*;
 /// ```
 #[mlir::op(
     "amdgpu.global_load_async_to_lds",
+    verifier,
     format = "$src `[` $srcIndices `]` `,` $dst `[` $dstIndices `]` (`,` $mask^)? attr-dict `:` $transferType `,` type($src) `,` type($dst)",
     traits(AttrSizedOperandSegments),
     effects(
@@ -83,6 +84,21 @@ pub struct GlobalLoadAsyncToLDSOp<'a> {
     pub dst_indices_ty: Type<'a>,
     #[dtype(is = i1)]
     pub mask_ty: Type<'a>,
+}
+
+impl<'a> crate::VerifyOp<'a> for GlobalLoadAsyncToLDSOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            if let Some((rank, n)) = crate::op::index_count_mismatch(ssa, op, 0, 1) {
+                return Err(alloc::format!("expected {rank} source indices, got {n}"));
+            }
+            if let Some((rank, n)) = crate::op::index_count_mismatch(ssa, op, 2, 3) {
+                return Err(alloc::format!("expected {rank} destination indices, got {n}"));
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

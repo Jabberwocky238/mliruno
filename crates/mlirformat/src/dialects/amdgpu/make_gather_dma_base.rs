@@ -24,6 +24,7 @@ use super::*;
 /// ```
 #[mlir::op(
     "amdgpu.make_gather_dma_base",
+    verifier,
     format = "$global `[` $global_indices `]` `,` $lds `[` $lds_indices `]` attr-dict `:` type($global) `,` type($lds) `->` qualified(type($base))",
     results(base),
     traits(
@@ -70,6 +71,21 @@ pub struct MakeGatherDmaBaseOp<'a> {
     pub lds_indices_ty: Type<'a>,
     #[dtype(strip = "amdgpu.tdm_gather_base")]
     pub base: Type<'a>,
+}
+
+impl<'a> crate::VerifyOp<'a> for MakeGatherDmaBaseOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            if let Some((rank, n)) = crate::op::index_count_mismatch(ssa, op, 0, 1) {
+                return Err(alloc::format!("expected {rank} global indices, got {n}"));
+            }
+            if let Some((rank, n)) = crate::op::index_count_mismatch(ssa, op, 2, 3) {
+                return Err(alloc::format!("expected {rank} lds indices, got {n}"));
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]
