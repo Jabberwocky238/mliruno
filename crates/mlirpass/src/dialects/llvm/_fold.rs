@@ -48,9 +48,24 @@ fn def_of<O: Registry + Contains<T>, T>(ssa: &SSA<'_, O>, v: ValueId) -> Option<
     ssa.defining_op(v).filter(|d| ssa.is::<T>(*d))
 }
 
-/// The value of `v` if an `llvm.mlir.constant` defines it
+/// The value of `v` if a constant-like op of llvm defines it
 fn constant_of<'a, O: LlvmRegistry<'a>>(ssa: &SSA<'a, O>, v: ValueId) -> Option<Attribute<'a>> {
-    def_of::<O, llvm::ConstantOp<'a>>(ssa, v).and_then(|d| ssa.get::<llvm::ConstantOp<'a>>(d)).map(|c| c.value.clone())
+    if let Some(c) = def_of::<O, llvm::ConstantOp<'a>>(ssa, v).and_then(|d| ssa.get::<llvm::ConstantOp<'a>>(d)) {
+        return Some(c.value.clone());
+    }
+    // the other constant-like ops of llvm, as their folds give them (upstream `m_Constant`)
+    let d = ssa.defining_op(v)?;
+    if ssa.is::<llvm::ZeroOp<'a>>(d) {
+        return match zero(ssa, d) {
+            FoldResult::Results(mut r) if r.len() == 1 => match r.pop() {
+                Some(Folded::Attr(a)) => Some(a),
+                _ => None,
+            },
+            _ => None,
+        };
+    }
+    let name = if ssa.is::<llvm::UndefOp<'a>>(d) { "llvm.undef" } else if ssa.is::<llvm::PoisonOp<'a>>(d) { "llvm.poison" } else { return None };
+    Some(Attribute::dialect(name, ""))
 }
 
 fn result_ty<'a, O: Registry>(ssa: &SSA<'a, O>, op: OpId) -> Type<'a> {
