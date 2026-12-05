@@ -436,6 +436,11 @@ mod tests {
     }
 
     #[test]
+    fn x86_gep_not_sunk() {
+        check("licm", include_str!("../../tests/opt/licm/x86gep.ll"), include_str!("../../tests/opt/licm/x86gep.expected.ll"));
+    }
+
+    #[test]
     fn sinks() {
         check("licm", include_str!("../../tests/opt/licm/sink.ll"), include_str!("../../tests/opt/licm/sink.expected.ll"));
     }

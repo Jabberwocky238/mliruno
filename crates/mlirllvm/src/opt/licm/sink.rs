@@ -19,11 +19,11 @@ use super::may_write;
 use crate::codegen::Layout;
 use crate::ir::{BlockId, ConstKind, Constant, Function, Inst, InstId, Module, Op, Type, Value};
 
-/// What `isLegalAddressingMode` of the target is.
+/// What `isLegalAddressingMode` of the target is: AArch64's, or, for every other target (the
+/// reference `opt` has no other backend), the default one.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Target {
     AArch64,
-    X86,
     Other,
 }
 
@@ -32,8 +32,6 @@ impl Target {
         let t = module.triple.as_deref().unwrap_or("");
         if t.starts_with("aarch64") || t.starts_with("arm64") {
             Target::AArch64
-        } else if t.starts_with("x86_64") || t.starts_with("i686") || t.starts_with("i386") {
-            Target::X86
         } else {
             Target::Other
         }
@@ -82,21 +80,6 @@ fn legal(target: Target, am: &AddrMode, bytes: u64) -> bool {
             }
             scale == 1 || (scale > 0 && scale as u64 == bytes)
         }
-        Target::X86 => {
-            // the small code model, position independent (as on Darwin): a global with nothing
-            // added only
-            if i32::try_from(am.offset).is_err() {
-                return false;
-            }
-            if am.global && (am.offset != 0 || am.scale > 1) {
-                return false;
-            }
-            match am.scale {
-                0 | 1 | 2 | 4 | 8 => true,
-                3 | 5 | 9 => !am.base,
-                _ => false,
-            }
-        }
         Target::Other => !am.global && am.offset == 0 && (am.scale == 0 || am.scale == 1),
     }
 }
@@ -105,7 +88,6 @@ fn legal(target: Target, am: &AddrMode, bytes: u64) -> bool {
 /// user, a load or store, the access.
 fn gep_free(
     f: &Function,
-    module: &Module,
     layout: &Layout,
     target: Target,
     i: InstId,
@@ -115,23 +97,7 @@ fn gep_free(
     let Op::Gep { elem, .. } = &inst.op else {
         return false;
     };
-    let global = match &inst.args[0] {
-        Value::Const(Constant {
-            kind: ConstKind::Global(n),
-            ..
-        }) => {
-            // a reference through the GOT is no base
-            if target == Target::X86
-                && let Some(g) = module.globals.iter().find(|g| g.name == *n)
-                && !matches!(g.linkage.as_deref(), Some("private" | "internal"))
-                && !g.prefix.iter().any(|p| p == "dso_local")
-            {
-                return false;
-            }
-            true
-        }
-        _ => false,
-    };
+    let global = matches!(&inst.args[0], Value::Const(Constant { kind: ConstKind::Global(_), .. }));
     if inst.args.len() == 1 {
         return !global;
     }
@@ -296,7 +262,7 @@ impl Sinker<'_> {
                         at[u.0 as usize] == Some(b)
                             && matches!(f.inst(u).op, Op::Load { .. } | Op::Store { .. })
                     })
-                    && gep_free(f, self.module, self.layout, self.target, i, us);
+                    && gep_free(f, self.layout, self.target, i, us);
                 if !in_loop.is_empty() && !foldable {
                     continue;
                 }
