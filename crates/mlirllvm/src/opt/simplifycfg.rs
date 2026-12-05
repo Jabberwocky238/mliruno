@@ -1153,20 +1153,60 @@ fn fold_empty(f: &mut Function, b: BlockId, succ: BlockId, cache: &mut Preds) ->
                 }
                 None => order.iter().map(|&p| (old.clone(), p)).collect(),
             };
-            // an undef from a block the phi already has a value from takes that value
-            let have: Vec<(BlockId, Value)> = phi_blocks(f.inst(pn)).iter().zip(&f.inst(pn).args).filter(|(_, v)| !undef(v)).map(|(&b, v)| (b, v.clone())).collect();
-            let add: Vec<(Value, BlockId)> = add
-                .into_iter()
-                .map(|(v, p)| match have.iter().find(|h| h.0 == p) {
-                    Some((_, h)) if undef(&v) => (h.clone(), p),
-                    _ => (v, p),
-                })
-                .collect();
-            let pn_inst = f.inst_mut(pn);
+            // gatherIncomingValuesToPhi: the value each of b's predecessors already gives
+            let mut known: Vec<(BlockId, Option<Value>)> = Vec::new();
+            for &p in &order {
+                if !known.iter().any(|k| k.0 == p) {
+                    known.push((p, None));
+                }
+            }
+            for (&ib, v) in phi_blocks(f.inst(pn)).iter().zip(&f.inst(pn).args) {
+                if !undef(v)
+                    && let Some(k) = known.iter_mut().find(|k| k.0 == ib)
+                {
+                    k.1 = Some(v.clone());
+                }
+            }
+            // selectIncomingValueForBlock: an undef from a block with a value takes it
+            let mut added = Vec::new();
             for (v, p) in add {
+                let slot = known.iter_mut().find(|k| k.0 == p);
+                let v = match slot {
+                    Some(k) if !undef(&v) => {
+                        k.1 = Some(v.clone());
+                        v
+                    }
+                    Some(k) => k.1.clone().unwrap_or(v),
+                    None => v,
+                };
+                added.push((v, p));
+            }
+            let pn_inst = f.inst_mut(pn);
+            for (v, p) in added {
                 pn_inst.args.push(v);
                 if let Op::Phi { blocks, .. } = &mut pn_inst.op {
                     blocks.push(p);
+                }
+            }
+            // replaceUndefValuesInPhi: the undefs of those blocks their value; undef and poison
+            // both left of the others, all undef
+            let blocks_now = phi_blocks(f.inst(pn)).to_vec();
+            let mut true_undef = Vec::new();
+            for (k, ib) in blocks_now.iter().enumerate() {
+                if !undef(&f.inst(pn).args[k]) {
+                    continue;
+                }
+                match known.iter().find(|x| x.0 == *ib) {
+                    Some((_, Some(v))) => f.inst_mut(pn).args[k] = v.clone(),
+                    Some((_, None)) => true_undef.push(k),
+                    None => {}
+                }
+            }
+            let poisons = true_undef.iter().filter(|&&k| f.inst(pn).args[k].as_const().is_some_and(super::fold::is_poison)).count();
+            if poisons != 0 && poisons != true_undef.len() {
+                let ty = f.inst(pn).ty.clone();
+                for k in true_undef {
+                    f.inst_mut(pn).args[k] = Value::Const(Constant::undef(ty.clone()));
                 }
             }
         }
@@ -1207,6 +1247,11 @@ fn fold_empty(f: &mut Function, b: BlockId, succ: BlockId, cache: &mut Preds) ->
 #[cfg(test)]
 mod tests {
     use super::super::check;
+
+    #[test]
+    fn undef_from_a_block_with_a_value() {
+        check("simplifycfg", include_str!("../../tests/opt/simplifycfg/undefmerge.ll"), include_str!("../../tests/opt/simplifycfg/undefmerge.expected.ll"));
+    }
 
     #[test]
     fn invoke_of_nounwind() {
