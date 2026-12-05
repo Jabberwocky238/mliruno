@@ -457,15 +457,17 @@ impl Dst {
         outs.iter().filter(|t| matches!(t, Type::Shaped(s) if s.kind == crate::ShapedKind::Tensor)).cloned().collect()
     }
 
-    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-    pub(super) fn short<'d>(p: &Printer<'_, 'd>, r: RegionId, init_first: bool, map_init: bool) -> Option<Operation<'d>> {
+    /// The payload op of `r` where the short form `{ name {attrs} }` tells it: one block of its
+    /// operands (the init last, or first where `init_first`) and the op's result yielded
+    pub(super) fn short<'a, O: crate::Registry<'a>>(p: &Printer<'_, '_, 'a, O>, r: RegionId, init_first: bool, map_init: bool) -> Option<mlircontext::OpId> {
         if init_first && !map_init {
             return None;
         }
         let [b] = p.blocks_of(r)[..] else { return None };
-        let [payload, y] = <[Operation<'d>; 2]>::try_from(p.ops_of(b)).ok()?;
-        let names: Vec<ValueId> = p.args_of(b).iter().map(|a| a.value).collect();
-        let ops = &payload.operands;
+        let [payload, y] = <[mlircontext::OpId; 2]>::try_from(p.ops_of(b)).ok()?;
+        let ssa = p.ssa();
+        let names = p.args_of(b);
+        let ops = ssa.operands(payload);
         if ops.is_empty() || ops.len() + usize::from(!map_init) != names.len() {
             return None;
         }
@@ -474,20 +476,15 @@ impl Dst {
         } else {
             ops.iter().zip(&names[..names.len() - usize::from(!map_init)]).all(|(o, a)| o == a)
         };
-        let yields = y.name == "linalg.yield" && y.operands.len() == 1 && payload.results.len() == 1 && y.operands[0] == payload.results[0];
+        let (yields, results) = (ssa.operands(y), ssa.results(payload));
+        let yields = ssa.name(y) == "linalg.yield" && yields.len() == 1 && results.len() == 1 && yields[0] == results[0];
         (fits && yields).then_some(payload)
     }
 
-    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-    pub(super) fn print_short<'a, O: crate::Registry<'a>>(p: &mut Printer<'_, '_, 'a, O>, payload: &Operation<'_>) -> fmt::Result {
-        let mut all: Vec<NamedAttr<'_>> = match &payload.properties {
-            Some(Attribute::Dict(xs)) => xs.clone(),
-            _ => Vec::new(),
-        };
-        all.extend(payload.attributes.iter().cloned());
-        all.sort_by(|x, y| x.name.cmp(&y.name));
+    pub(super) fn print_short<'a, O: crate::Registry<'a>>(p: &mut Printer<'_, '_, 'a, O>, payload: mlircontext::OpId) -> fmt::Result {
+        let all = crate::op::visible(p, payload, &[]);
         let none = all.iter().find(|a| a.value.as_ref().is_some_and(|v| alloc::format!("{v}") == "#arith.fastmath<none>")).map(|a| String::from(&*a.name));
-        write!(p, " {{ {}", payload.name)?;
+        write!(p, " {{ {}", p.ssa().name(payload))?;
         p.attr_dict("", &all, &none.as_deref().into_iter().collect::<Vec<_>>())?;
         p.write_str(" }")
     }

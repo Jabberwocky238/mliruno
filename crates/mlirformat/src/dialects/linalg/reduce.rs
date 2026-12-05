@@ -60,36 +60,28 @@ pub struct Reduce<'a> {
     pub result: Vec<Type<'a>>,
 }
 
-#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-impl Print for Reduce<'_> {
-    fn print<'a, O: crate::Registry<'a>>(&self, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
-        let half = self.operands.len() / 2;
-        p.op_name(Self::spec().name)?;
-        let short = Dst::short(p, self.combiner, true, true);
+impl<'a> crate::Print<'a> for Reduce<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = Reduce::parts(p.ssa(), op);
+        let half = parts.operands.len() / 2;
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
+        let short = Dst::short(p, parts.combiner, true, true);
         if let Some(payload) = &short {
-            Dst::print_short(p, payload)?;
+            Dst::print_short(p, *payload)?;
         }
-        let (ins, outs) = self.operands.split_at(half);
-        let (ins_ty, outs_ty) = self.operands_ty.split_at(half);
+        let (ins, outs) = parts.operands.split_at(half);
+        let (ins_ty, outs_ty) = parts.operands_ty.split_at(half);
         operands(p, "ins", ins, ins_ty)?;
         operands(p, "outs", outs, outs_ty)?;
         Dst::print_dense(p, "dimensions", &self.dimensions)?;
-        p.attr_dict("", &self.attrs, &[])?;
+        p.attr_dict("", &p.attributes(op), &[])?;
         if short.is_none() {
-            Dst::print_long(p, self.combiner)?;
+            Dst::print_long(p, parts.combiner)?;
         }
-        p.loc(&self.loc)
+        p.loc(&None)
     }
 }
 
-// phase 4 2c: gated, a placeholder (the generic form) until its Print is on the SSA
-impl<'a> crate::Print<'a> for Reduce<'a> {
-    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
-        p.generic(op)
-    }
-}
-
-#[cfg(any())] // phase 4 2c: gated
 impl<'a> Parse<'a> for Reduce<'a> {
     fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let short = Dst::parse_short(p)?;
@@ -102,7 +94,7 @@ impl<'a> Parse<'a> for Reduce<'a> {
         operands.extend(inits);
         operands_ty.extend(inits_ty);
         let combiner = match short {
-            Some((name, given)) => RegionBuilder::new(p, &[], &[], &operands_ty).payload(&name, given, true, true),
+            Some((name, given)) => RegionBuilder::new(p, &[], &[], &operands_ty).payload(&name, given, true, true).map_or_else(|| p.err("the body"), Ok)?,
             None => Dst::parse_long(p)?,
         };
         let (__operands, __dimensions, __combiner, __operands_ty, __result, __attrs, __loc,) = (operands, dimensions, combiner, operands_ty, result, attrs, p.opt_loc()?,);
@@ -272,9 +264,3 @@ mod tests {
     }
 }
 
-// phase 4 2c: gated placeholder
-impl<'a> crate::Parse<'a> for Reduce<'a> {
-    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
-        p.err("`Reduce`: its custom form is not read yet (phase 4 2c)")
-    }
-}

@@ -61,34 +61,26 @@ pub struct Map<'a> {
     pub result: Vec<Type<'a>>,
 }
 
-#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-impl Print for Map<'_> {
-    fn print<'a, O: crate::Registry<'a>>(&self, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
-        p.op_name(Self::spec().name)?;
-        let short = Dst::short(p, self.mapper, false, false);
-        if let Some(payload) = &short {
-            Dst::print_short(p, payload)?;
-        }
-        if !self.inputs.is_empty() {
-            operands(p, "ins", &self.inputs, &self.inputs_ty)?;
-        }
-        operands(p, "outs", &[self.init], core::slice::from_ref(&self.init_ty))?;
-        p.attr_dict("", &self.attrs, &[])?;
-        if short.is_none() {
-            Dst::print_long(p, self.mapper)?;
-        }
-        p.loc(&self.loc)
-    }
-}
-
-// phase 4 2c: gated, a placeholder (the generic form) until its Print is on the SSA
 impl<'a> crate::Print<'a> for Map<'a> {
     fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
-        p.generic(op)
+        let parts = Map::parts(p.ssa(), op);
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
+        let short = Dst::short(p, parts.mapper, false, false);
+        if let Some(payload) = &short {
+            Dst::print_short(p, *payload)?;
+        }
+        if !parts.inputs.is_empty() {
+            operands(p, "ins", &parts.inputs, &parts.inputs_ty)?;
+        }
+        operands(p, "outs", &[parts.init], core::slice::from_ref(&parts.init_ty))?;
+        p.attr_dict("", &p.attributes(op), &[])?;
+        if short.is_none() {
+            Dst::print_long(p, parts.mapper)?;
+        }
+        p.loc(&None)
     }
 }
 
-#[cfg(any())] // phase 4 2c: gated
 impl<'a> Parse<'a> for Map<'a> {
     fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let short = Dst::parse_short(p)?;
@@ -99,7 +91,7 @@ impl<'a> Parse<'a> for Map<'a> {
         let mapper = match short {
             Some((name, given)) => {
                 let types: Vec<Type<'_>> = inputs_ty.iter().chain([init_ty]).cloned().collect();
-                RegionBuilder::new(p, &[], &[], &types).payload(&name, given, false, false)
+                RegionBuilder::new(p, &[], &[], &types).payload(&name, given, false, false).map_or_else(|| p.err("the body"), Ok)?
             }
             None => Dst::parse_long(p)?,
         };
@@ -239,9 +231,3 @@ mod tests {
     }
 }
 
-// phase 4 2c: gated placeholder
-impl<'a> crate::Parse<'a> for Map<'a> {
-    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
-        p.err("`Map`: its custom form is not read yet (phase 4 2c)")
-    }
-}
