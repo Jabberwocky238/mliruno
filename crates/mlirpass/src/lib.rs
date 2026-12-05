@@ -23,6 +23,7 @@ mod conversion;
 mod dialects;
 mod interfaces;
 mod pass;
+mod region_branch;
 mod rewrite;
 mod symbols;
 mod transforms;
@@ -46,6 +47,7 @@ pub use interfaces::{
 };
 
 pub use analysis::{memref_cast_foldable, Broadcast, DataLayout, MemrefLayout, MemrefReshape, effects, has_no_effect, is_memory_effect_free, is_speculatable, has_only_effect, has_ssa_dominance, is_trivially_dead, may_conflict, Dominance};
+pub use region_branch::{InlineRegionBranchOp, MakeRegionBranchOpSuccessorInputsDead, RegionBranchCanonicalize, RemoveDeadRegionBranchOpSuccessorInputs, RemoveDuplicateSuccessorInputUses};
 pub use pass::{check_unique, parse, BothPasses, Decl, NoVerify, Options, Pass, PassManager, PassSet, Verify};
 #[cfg(feature = "dialect.spirv")]
 pub use dialects::SpirvCanonicalizeGl;

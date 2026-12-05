@@ -5,6 +5,7 @@ use mlircontext::{Attribute, Contains, OpId, Type, SSA};
 use mlirformat::{arith, scf};
 
 use super::_canonicalize::*;
+use crate::region_branch::{InlineRegionBranchOp, MakeRegionBranchOpSuccessorInputsDead, RemoveDeadRegionBranchOpSuccessorInputs, RemoveDuplicateSuccessorInputUses};
 use crate::rewrite::{Canonicalize, Fold, FoldResult, Operands, Pattern, Rewriter};
 
 impl<'a, O: ScfRegistry<'a>> Fold<'a, O> for scf::If<'a> {
@@ -14,7 +15,7 @@ impl<'a, O: ScfRegistry<'a>> Fold<'a, O> for scf::If<'a> {
 }
 
 impl<'a, O: ScfRegistry<'a>> Canonicalize<'a, O> for scf::If<'a> {
-    type Patterns = (CombineIfs, (CombineNestedIfs, (ConditionPropagation, (ConvertTrivialIfToSelect, (RemoveEmptyElseBranch, (ReplaceIfYieldWithConditionOrValue, ()))))));
+    type Patterns = (CombineIfs, (CombineNestedIfs, (ConditionPropagation, (ConvertTrivialIfToSelect, (RemoveEmptyElseBranch, (ReplaceIfYieldWithConditionOrValue, (MakeRegionBranchOpSuccessorInputsDead<scf::If<'a>>, (RemoveDuplicateSuccessorInputUses<scf::If<'a>>, (RemoveDeadRegionBranchOpSuccessorInputs<scf::If<'a>>, (InlineRegionBranchOp<scf::If<'a>>, ()))))))))));
 }
 
 // TODO: RegionBranchOpInterfacePatterns and InlineRegionBranchOp need RegionBranchOpInterface, not in

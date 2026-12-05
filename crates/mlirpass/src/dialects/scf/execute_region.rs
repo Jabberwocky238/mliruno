@@ -5,10 +5,11 @@ use mlircontext::{Contains, OpId, ValueId};
 use mlirformat::scf;
 
 use super::_canonicalize::*;
+use crate::region_branch::{InlineRegionBranchOp, MakeRegionBranchOpSuccessorInputsDead, RemoveDeadRegionBranchOpSuccessorInputs, RemoveDuplicateSuccessorInputUses};
 use crate::rewrite::{Canonicalize, Pattern, Rewriter};
 
 impl<'a, O: ScfRegistry<'a>> Canonicalize<'a, O> for scf::ExecuteRegion<'a> {
-    type Patterns = (MultiBlockExecuteInliner, ());
+    type Patterns = (MultiBlockExecuteInliner, (MakeRegionBranchOpSuccessorInputsDead<scf::ExecuteRegion<'a>>, (RemoveDuplicateSuccessorInputUses<scf::ExecuteRegion<'a>>, (RemoveDeadRegionBranchOpSuccessorInputs<scf::ExecuteRegion<'a>>, (InlineRegionBranchOp<scf::ExecuteRegion<'a>>, ())))));
 }
 
 // TODO: RegionBranchOpInterfacePatterns and InlineRegionBranchOp need RegionBranchOpInterface, not in

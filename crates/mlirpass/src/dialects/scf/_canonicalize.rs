@@ -15,6 +15,7 @@ use crate::rewrite::{FoldResult, Operands, Rewriter};
 /// ops they look at or make
 pub(super) trait ScfRegistry<'a>:
     SliceRegistry<'a>
+    + mlirformat::RegionBranchTerminatorOpInterfaceOps<'a>
     + Contains<arith::AndI<'a>>
     + Contains<arith::CmpI<'a>>
     + Contains<arith::Select<'a>>
@@ -25,6 +26,7 @@ pub(super) trait ScfRegistry<'a>:
     + Contains<scf::For<'a>>
     + Contains<scf::ForallOp<'a>>
     + Contains<scf::If<'a>>
+    + Contains<scf::IndexSwitch<'a>>
     + Contains<scf::InParallelOp<'a>>
     + Contains<scf::ParallelOp<'a>>
     + Contains<scf::ReduceOp<'a>>
@@ -36,6 +38,7 @@ pub(super) trait ScfRegistry<'a>:
 
 impl<'a, O> ScfRegistry<'a> for O where
     O: SliceRegistry<'a>
+        + mlirformat::RegionBranchTerminatorOpInterfaceOps<'a>
         + Contains<arith::AndI<'a>>
         + Contains<arith::CmpI<'a>>
         + Contains<arith::Select<'a>>
@@ -46,6 +49,7 @@ impl<'a, O> ScfRegistry<'a> for O where
         + Contains<scf::For<'a>>
         + Contains<scf::ForallOp<'a>>
         + Contains<scf::If<'a>>
+        + Contains<scf::IndexSwitch<'a>>
         + Contains<scf::InParallelOp<'a>>
         + Contains<scf::ParallelOp<'a>>
         + Contains<scf::ReduceOp<'a>>

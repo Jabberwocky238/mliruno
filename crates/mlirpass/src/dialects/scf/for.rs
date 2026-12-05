@@ -5,14 +5,12 @@ use mlircontext::{Contains, OpId, Type, ValueId};
 use mlirformat::{scf, tensor};
 
 use super::_canonicalize::*;
+use crate::region_branch::{InlineRegionBranchOp, MakeRegionBranchOpSuccessorInputsDead, RemoveDeadRegionBranchOpSuccessorInputs, RemoveDuplicateSuccessorInputUses};
 use crate::rewrite::{Canonicalize, Pattern, Rewriter};
 
 impl<'a, O: ScfRegistry<'a>> Canonicalize<'a, O> for scf::For<'a> {
-    type Patterns = (ForOpTensorCastFolder, ());
+    type Patterns = (ForOpTensorCastFolder, (MakeRegionBranchOpSuccessorInputsDead<scf::For<'a>>, (RemoveDuplicateSuccessorInputUses<scf::For<'a>>, (RemoveDeadRegionBranchOpSuccessorInputs<scf::For<'a>>, (InlineRegionBranchOp<scf::For<'a>>, ())))));
 }
-
-// TODO: RegionBranchOpInterfacePatterns and InlineRegionBranchOp need RegionBranchOpInterface, not in
-// mlirformat yet
 
 /// `ForOpTensorCastFolder` (upstream's canonicalization pattern of the name)
 pub struct ForOpTensorCastFolder;
