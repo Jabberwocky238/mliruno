@@ -12,6 +12,7 @@ use super::*;
 /// Generic form only (custom C++ syntax).
 #[mlir::op(
     "tosa.max_pool2d_adaptive",
+    custom,
     results(output),
     traits(
         AlwaysSpeculatableImplTrait,
@@ -79,6 +80,43 @@ pub struct MaxPool2dAdaptiveOp<'a> {
     pub stride_ty: Type<'a>,
     pub pad_ty: Type<'a>,
     pub output: Type<'a>,
+}
+
+/// `tosa.max_pool2d_adaptive %operands {attrs} : (types) -> results`, an enum by its case alone
+impl<'a> crate::Parse<'a> for MaxPool2dAdaptiveOp<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        let (operands, dict, types, results) = super::read_any(p, <Self as mlircontext::Op>::SPEC.name)?;
+        if operands.len() != 4 {
+            return p.err("expected 4 operands");
+        }
+        let input = operands[0];
+        let input_ty = types[0].clone();
+        let kernel = operands[0 + 1];
+        let kernel_ty = types[0 + 1].clone();
+        let stride = operands[0 + 1 + 1];
+        let stride_ty = types[0 + 1 + 1].clone();
+        let pad = operands[0 + 1 + 1 + 1];
+        let pad_ty = types[0 + 1 + 1 + 1].clone();
+        if results.len() != 1 {
+            return p.err("expected 1 result types");
+        }
+        let output = results[0].clone();
+        let mut op = MaxPool2dAdaptiveOp::default();
+        let attrs = op.take_inherent(dict);
+        let loc = p.opt_loc()?;
+        Ok((op, MaxPool2dAdaptiveOp::state(MaxPool2dAdaptiveOpParts { input, kernel, stride, pad, input_ty, kernel_ty, stride_ty, pad_ty, output }.typed(p), attrs, loc)))
+    }
+}
+
+impl<'a> crate::Print<'a> for MaxPool2dAdaptiveOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = MaxPool2dAdaptiveOp::parts(p.ssa(), op);
+        let operands: Vec<ValueId> = [core::slice::from_ref(&parts.input), core::slice::from_ref(&parts.kernel), core::slice::from_ref(&parts.stride), core::slice::from_ref(&parts.pad)].concat();
+        let types: Vec<Type<'a>> = [core::slice::from_ref(&parts.input_ty), core::slice::from_ref(&parts.kernel_ty), core::slice::from_ref(&parts.stride_ty), core::slice::from_ref(&parts.pad_ty)].concat();
+        let results: Vec<Type<'a>> = [core::slice::from_ref(&parts.output)].concat();
+        let (types, results): (Vec<&Type<'_>>, Vec<&Type<'_>>) = (types.iter().collect(), results.iter().collect());
+        super::write_any(p, op, <Self as mlircontext::Op>::SPEC.name, &operands, &types, &results)
+    }
 }
 
 #[cfg(test)]

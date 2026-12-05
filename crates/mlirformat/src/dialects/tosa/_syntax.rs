@@ -76,6 +76,34 @@ pub(super) fn read<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>, name: 
     Ok((operands, dict, ty.inputs, result))
 }
 
+/// `read` of any number of operands and results (MLIR's `parseWithEnumHandling` in general)
+pub(super) fn read_any<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>, name: &str) -> R<(Vec<ValueId>, Vec<NamedAttr<'a>>, Vec<Type<'a>>, Vec<Type<'a>>)> {
+    let operands = crate::op::values(p)?;
+    let dict = dict(name, p)?;
+    p.expect(":")?;
+    let ty = p.fn_ty()?;
+    if ty.inputs.len() != operands.len() {
+        return p.err(alloc::format!("{} operands and {} operand types", operands.len(), ty.inputs.len()));
+    }
+    Ok((operands, dict, ty.inputs, ty.results))
+}
+
+/// What `read_any` reads, of `op`
+pub(super) fn write_any<'a, O: crate::Registry<'a>>(p: &mut Printer<'_, '_, 'a, O>, op: mlircontext::OpId, name: &str, operands: &[ValueId], types: &[&Type<'_>], results: &[&Type<'_>]) -> fmt::Result {
+    let mut attrs = crate::op::visible(p, op, &[]);
+    attrs.retain(|a| !(a.name == "nan_mode" && a.value.as_ref().and_then(|v| v.case_of("tosa.nan_mode")) == Some("PROPAGATE")));
+    p.op_name(name)?;
+    p.write_char(' ')?;
+    p.values(operands, ", ")?;
+    write_dict(p, name, &attrs)?;
+    write!(p, " : ({}) -> ", crate::Sep(types, ", "))?;
+    match results {
+        [r] => write!(p, "{r}")?,
+        rs => write!(p, "({})", crate::Sep(rs, ", "))?,
+    }
+    p.loc(&None)
+}
+
 /// What `read` reads, of `op`: its `operands` of `types`, its result's type `result`
 pub(super) fn write<'a, O: crate::Registry<'a>>(p: &mut Printer<'_, '_, 'a, O>, op: mlircontext::OpId, name: &str, operands: &[ValueId], types: &[&Type<'_>], result: &Type<'_>) -> fmt::Result {
     let mut attrs = crate::op::visible(p, op, &[]);

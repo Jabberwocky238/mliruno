@@ -13,6 +13,7 @@ use super::*;
 /// Generic form only (custom C++ syntax).
 #[mlir::op(
     "tosa.apply_scale",
+    custom,
     results(output),
     traits(
         AlwaysSpeculatableImplTrait,
@@ -205,6 +206,41 @@ pub struct ApplyScaleOp<'a> {
     pub multiplier_ty: Type<'a>,
     pub shift_ty: Type<'a>,
     pub output: Type<'a>,
+}
+
+/// `tosa.apply_scale %operands {attrs} : (types) -> results`, an enum by its case alone
+impl<'a> crate::Parse<'a> for ApplyScaleOp<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        let (operands, dict, types, results) = super::read_any(p, <Self as mlircontext::Op>::SPEC.name)?;
+        if operands.len() != 3 {
+            return p.err("expected 3 operands");
+        }
+        let value = operands[0];
+        let value_ty = types[0].clone();
+        let multiplier = operands[0 + 1];
+        let multiplier_ty = types[0 + 1].clone();
+        let shift = operands[0 + 1 + 1];
+        let shift_ty = types[0 + 1 + 1].clone();
+        if results.len() != 1 {
+            return p.err("expected 1 result types");
+        }
+        let output = results[0].clone();
+        let mut op = ApplyScaleOp::default();
+        let attrs = op.take_inherent(dict);
+        let loc = p.opt_loc()?;
+        Ok((op, ApplyScaleOp::state(ApplyScaleOpParts { value, multiplier, shift, value_ty, multiplier_ty, shift_ty, output }.typed(p), attrs, loc)))
+    }
+}
+
+impl<'a> crate::Print<'a> for ApplyScaleOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = ApplyScaleOp::parts(p.ssa(), op);
+        let operands: Vec<ValueId> = [core::slice::from_ref(&parts.value), core::slice::from_ref(&parts.multiplier), core::slice::from_ref(&parts.shift)].concat();
+        let types: Vec<Type<'a>> = [core::slice::from_ref(&parts.value_ty), core::slice::from_ref(&parts.multiplier_ty), core::slice::from_ref(&parts.shift_ty)].concat();
+        let results: Vec<Type<'a>> = [core::slice::from_ref(&parts.output)].concat();
+        let (types, results): (Vec<&Type<'_>>, Vec<&Type<'_>>) = (types.iter().collect(), results.iter().collect());
+        super::write_any(p, op, <Self as mlircontext::Op>::SPEC.name, &operands, &types, &results)
+    }
 }
 
 #[cfg(test)]

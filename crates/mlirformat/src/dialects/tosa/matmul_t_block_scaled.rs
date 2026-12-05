@@ -14,6 +14,7 @@ use super::*;
 /// Generic form only (custom C++ syntax).
 #[mlir::op(
     "tosa.matmul_t_block_scaled",
+    custom,
     results(output_data),
     traits(
         TosaOp,
@@ -151,6 +152,43 @@ pub struct MatmulTBlockScaledOp<'a> {
     pub b_data_ty: Type<'a>,
     pub b_scale_ty: Type<'a>,
     pub output_data: Type<'a>,
+}
+
+/// `tosa.matmul_t_block_scaled %operands {attrs} : (types) -> results`, an enum by its case alone
+impl<'a> crate::Parse<'a> for MatmulTBlockScaledOp<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        let (operands, dict, types, results) = super::read_any(p, <Self as mlircontext::Op>::SPEC.name)?;
+        if operands.len() != 4 {
+            return p.err("expected 4 operands");
+        }
+        let a_data = operands[0];
+        let a_data_ty = types[0].clone();
+        let a_scale = operands[0 + 1];
+        let a_scale_ty = types[0 + 1].clone();
+        let b_data = operands[0 + 1 + 1];
+        let b_data_ty = types[0 + 1 + 1].clone();
+        let b_scale = operands[0 + 1 + 1 + 1];
+        let b_scale_ty = types[0 + 1 + 1 + 1].clone();
+        if results.len() != 1 {
+            return p.err("expected 1 result types");
+        }
+        let output_data = results[0].clone();
+        let mut op = MatmulTBlockScaledOp::default();
+        let attrs = op.take_inherent(dict);
+        let loc = p.opt_loc()?;
+        Ok((op, MatmulTBlockScaledOp::state(MatmulTBlockScaledOpParts { a_data, a_scale, b_data, b_scale, a_data_ty, a_scale_ty, b_data_ty, b_scale_ty, output_data }.typed(p), attrs, loc)))
+    }
+}
+
+impl<'a> crate::Print<'a> for MatmulTBlockScaledOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = MatmulTBlockScaledOp::parts(p.ssa(), op);
+        let operands: Vec<ValueId> = [core::slice::from_ref(&parts.a_data), core::slice::from_ref(&parts.a_scale), core::slice::from_ref(&parts.b_data), core::slice::from_ref(&parts.b_scale)].concat();
+        let types: Vec<Type<'a>> = [core::slice::from_ref(&parts.a_data_ty), core::slice::from_ref(&parts.a_scale_ty), core::slice::from_ref(&parts.b_data_ty), core::slice::from_ref(&parts.b_scale_ty)].concat();
+        let results: Vec<Type<'a>> = [core::slice::from_ref(&parts.output_data)].concat();
+        let (types, results): (Vec<&Type<'_>>, Vec<&Type<'_>>) = (types.iter().collect(), results.iter().collect());
+        super::write_any(p, op, <Self as mlircontext::Op>::SPEC.name, &operands, &types, &results)
+    }
 }
 
 #[cfg(test)]

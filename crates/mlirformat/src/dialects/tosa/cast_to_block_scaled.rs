@@ -13,6 +13,7 @@ use super::*;
 /// Generic form only (custom C++ syntax).
 #[mlir::op(
     "tosa.cast_to_block_scaled",
+    custom,
     results(
         output_data,
         output_scale
@@ -104,6 +105,38 @@ pub struct CastToBlockScaledOp<'a> {
     pub input_data_ty: Type<'a>,
     pub output_data: Type<'a>,
     pub output_scale: Type<'a>,
+}
+
+/// `tosa.cast_to_block_scaled %operands {attrs} : (types) -> results`, an enum by its case alone
+impl<'a> crate::Parse<'a> for CastToBlockScaledOp<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        let (operands, dict, types, results) = super::read_any(p, <Self as mlircontext::Op>::SPEC.name)?;
+        if operands.len() != 1 {
+            return p.err("expected 1 operands");
+        }
+        let input_data = operands[0];
+        let input_data_ty = types[0].clone();
+        if results.len() != 2 {
+            return p.err("expected 2 result types");
+        }
+        let output_data = results[0].clone();
+        let output_scale = results[1].clone();
+        let mut op = CastToBlockScaledOp::default();
+        let attrs = op.take_inherent(dict);
+        let loc = p.opt_loc()?;
+        Ok((op, CastToBlockScaledOp::state(CastToBlockScaledOpParts { input_data, input_data_ty, output_data, output_scale }.typed(p), attrs, loc)))
+    }
+}
+
+impl<'a> crate::Print<'a> for CastToBlockScaledOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = CastToBlockScaledOp::parts(p.ssa(), op);
+        let operands: Vec<ValueId> = [core::slice::from_ref(&parts.input_data)].concat();
+        let types: Vec<Type<'a>> = [core::slice::from_ref(&parts.input_data_ty)].concat();
+        let results: Vec<Type<'a>> = [core::slice::from_ref(&parts.output_data), core::slice::from_ref(&parts.output_scale)].concat();
+        let (types, results): (Vec<&Type<'_>>, Vec<&Type<'_>>) = (types.iter().collect(), results.iter().collect());
+        super::write_any(p, op, <Self as mlircontext::Op>::SPEC.name, &operands, &types, &results)
+    }
 }
 
 #[cfg(test)]

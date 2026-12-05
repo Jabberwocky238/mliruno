@@ -7,6 +7,7 @@ use super::*;
 /// are broadcast compatible are allowed.
 #[mlir::op(
     "tosa.assert_equal_shape",
+    custom,
     verifier,
     format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2,)",
     traits(
@@ -31,6 +32,38 @@ pub struct AssertEqualShapeOp<'a> {
     pub input1_ty: Type<'a>,
     #[dtype(strip = "tosa.shape")]
     pub input2_ty: Type<'a>,
+}
+
+/// `tosa.assert_equal_shape %operands {attrs} : (types) -> results`, an enum by its case alone
+impl<'a> crate::Parse<'a> for AssertEqualShapeOp<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        let (operands, dict, types, results) = super::read_any(p, <Self as mlircontext::Op>::SPEC.name)?;
+        if operands.len() != 2 {
+            return p.err("expected 2 operands");
+        }
+        let input1 = operands[0];
+        let input1_ty = types[0].clone();
+        let input2 = operands[0 + 1];
+        let input2_ty = types[0 + 1].clone();
+        if results.len() != 0 {
+            return p.err("expected 0 result types");
+        }
+        let mut op = AssertEqualShapeOp::default();
+        let attrs = op.take_inherent(dict);
+        let loc = p.opt_loc()?;
+        Ok((op, AssertEqualShapeOp::state(AssertEqualShapeOpParts { input1, input2, input1_ty, input2_ty }.typed(p), attrs, loc)))
+    }
+}
+
+impl<'a> crate::Print<'a> for AssertEqualShapeOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = AssertEqualShapeOp::parts(p.ssa(), op);
+        let operands: Vec<ValueId> = [core::slice::from_ref(&parts.input1), core::slice::from_ref(&parts.input2)].concat();
+        let types: Vec<Type<'a>> = [core::slice::from_ref(&parts.input1_ty), core::slice::from_ref(&parts.input2_ty)].concat();
+        let results: Vec<Type<'a>> = Vec::<Type<'a>>::new();
+        let (types, results): (Vec<&Type<'_>>, Vec<&Type<'_>>) = (types.iter().collect(), results.iter().collect());
+        super::write_any(p, op, <Self as mlircontext::Op>::SPEC.name, &operands, &types, &results)
+    }
 }
 
 impl<'a> crate::VerifyOp<'a> for AssertEqualShapeOp<'a> {

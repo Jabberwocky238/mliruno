@@ -25,6 +25,7 @@ use alloc::format;
 /// Generic form only (directive `operands`).
 #[mlir::op(
     "tosa.row_gather_block_scaled",
+    custom,
     results(output),
     traits(
         TosaOp,
@@ -124,6 +125,39 @@ pub struct RowGatherBlockScaledOp<'a> {
     pub indices_ty: Type<'a>,
     pub row_count_ty: Type<'a>,
     pub output: Vec<Type<'a>>,
+}
+
+/// `tosa.row_gather_block_scaled %operands {attrs} : (types) -> results`, an enum by its case alone
+impl<'a> crate::Parse<'a> for RowGatherBlockScaledOp<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        let (operands, dict, types, results) = super::read_any(p, <Self as mlircontext::Op>::SPEC.name)?;
+        if operands.len() < 2 {
+            return p.err("too few operands");
+        }
+        let nvar = operands.len() - 2;
+        let values = operands[0..0 + nvar].to_vec();
+        let values_ty = types[0..0 + nvar].to_vec();
+        let indices = operands[0 + nvar];
+        let indices_ty = types[0 + nvar].clone();
+        let row_count = operands[0 + nvar + 1];
+        let row_count_ty = types[0 + nvar + 1].clone();
+        let output = results;
+        let mut op = RowGatherBlockScaledOp::default();
+        let attrs = op.take_inherent(dict);
+        let loc = p.opt_loc()?;
+        Ok((op, RowGatherBlockScaledOp::state(RowGatherBlockScaledOpParts { values, indices, row_count, values_ty, indices_ty, row_count_ty, output }.typed(p), attrs, loc)))
+    }
+}
+
+impl<'a> crate::Print<'a> for RowGatherBlockScaledOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = RowGatherBlockScaledOp::parts(p.ssa(), op);
+        let operands: Vec<ValueId> = [&parts.values[..], core::slice::from_ref(&parts.indices), core::slice::from_ref(&parts.row_count)].concat();
+        let types: Vec<Type<'a>> = [&parts.values_ty[..], core::slice::from_ref(&parts.indices_ty), core::slice::from_ref(&parts.row_count_ty)].concat();
+        let results: Vec<Type<'a>> = [&parts.output[..]].concat();
+        let (types, results): (Vec<&Type<'_>>, Vec<&Type<'_>>) = (types.iter().collect(), results.iter().collect());
+        super::write_any(p, op, <Self as mlircontext::Op>::SPEC.name, &operands, &types, &results)
+    }
 }
 
 impl<'a> crate::VerifyOp<'a> for RowGatherBlockScaledOp<'a> {

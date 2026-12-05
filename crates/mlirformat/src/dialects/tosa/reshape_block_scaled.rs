@@ -14,6 +14,7 @@ use crate::Type;
 /// Generic form only (directive `operands`).
 #[mlir::op(
     "tosa.reshape_block_scaled",
+    custom,
     results(output),
     traits(
         AlwaysSpeculatableImplTrait,
@@ -65,6 +66,37 @@ pub struct ReshapeBlockScaledOp<'a> {
     #[dtype(strip = "tosa.shape")]
     pub new_value_shape_ty: Type<'a>,
     pub output: Vec<Type<'a>>,
+}
+
+/// `tosa.reshape_block_scaled %operands {attrs} : (types) -> results`, an enum by its case alone
+impl<'a> crate::Parse<'a> for ReshapeBlockScaledOp<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        let (operands, dict, types, results) = super::read_any(p, <Self as mlircontext::Op>::SPEC.name)?;
+        if operands.len() < 1 {
+            return p.err("too few operands");
+        }
+        let nvar = operands.len() - 1;
+        let input = operands[0..0 + nvar].to_vec();
+        let input_ty = types[0..0 + nvar].to_vec();
+        let new_value_shape = operands[0 + nvar];
+        let new_value_shape_ty = types[0 + nvar].clone();
+        let output = results;
+        let mut op = ReshapeBlockScaledOp::default();
+        let attrs = op.take_inherent(dict);
+        let loc = p.opt_loc()?;
+        Ok((op, ReshapeBlockScaledOp::state(ReshapeBlockScaledOpParts { input, new_value_shape, input_ty, new_value_shape_ty, output }.typed(p), attrs, loc)))
+    }
+}
+
+impl<'a> crate::Print<'a> for ReshapeBlockScaledOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = ReshapeBlockScaledOp::parts(p.ssa(), op);
+        let operands: Vec<ValueId> = [&parts.input[..], core::slice::from_ref(&parts.new_value_shape)].concat();
+        let types: Vec<Type<'a>> = [&parts.input_ty[..], core::slice::from_ref(&parts.new_value_shape_ty)].concat();
+        let results: Vec<Type<'a>> = [&parts.output[..]].concat();
+        let (types, results): (Vec<&Type<'_>>, Vec<&Type<'_>>) = (types.iter().collect(), results.iter().collect());
+        super::write_any(p, op, <Self as mlircontext::Op>::SPEC.name, &operands, &types, &results)
+    }
 }
 
 impl<'a> crate::VerifyOp<'a> for ReshapeBlockScaledOp<'a> {

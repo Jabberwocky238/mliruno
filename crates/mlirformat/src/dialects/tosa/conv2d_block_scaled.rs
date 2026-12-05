@@ -17,6 +17,7 @@ use alloc::format;
 /// Generic form only (custom C++ syntax).
 #[mlir::op(
     "tosa.conv2d_block_scaled",
+    custom,
     results(output),
     traits(
         TosaOp,
@@ -191,6 +192,51 @@ pub struct Conv2DBlockScaledOp<'a> {
     pub stride_ty: Type<'a>,
     pub dilation_ty: Type<'a>,
     pub output: Type<'a>,
+}
+
+/// `tosa.conv2d_block_scaled %operands {attrs} : (types) -> results`, an enum by its case alone
+impl<'a> crate::Parse<'a> for Conv2DBlockScaledOp<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        let (operands, dict, types, results) = super::read_any(p, <Self as mlircontext::Op>::SPEC.name)?;
+        if operands.len() != 8 {
+            return p.err("expected 8 operands");
+        }
+        let input_data = operands[0];
+        let input_data_ty = types[0].clone();
+        let input_scale = operands[0 + 1];
+        let input_scale_ty = types[0 + 1].clone();
+        let weight_data = operands[0 + 1 + 1];
+        let weight_data_ty = types[0 + 1 + 1].clone();
+        let weight_scale = operands[0 + 1 + 1 + 1];
+        let weight_scale_ty = types[0 + 1 + 1 + 1].clone();
+        let bias = operands[0 + 1 + 1 + 1 + 1];
+        let bias_ty = types[0 + 1 + 1 + 1 + 1].clone();
+        let pad = operands[0 + 1 + 1 + 1 + 1 + 1];
+        let pad_ty = types[0 + 1 + 1 + 1 + 1 + 1].clone();
+        let stride = operands[0 + 1 + 1 + 1 + 1 + 1 + 1];
+        let stride_ty = types[0 + 1 + 1 + 1 + 1 + 1 + 1].clone();
+        let dilation = operands[0 + 1 + 1 + 1 + 1 + 1 + 1 + 1];
+        let dilation_ty = types[0 + 1 + 1 + 1 + 1 + 1 + 1 + 1].clone();
+        if results.len() != 1 {
+            return p.err("expected 1 result types");
+        }
+        let output = results[0].clone();
+        let mut op = Conv2DBlockScaledOp::default();
+        let attrs = op.take_inherent(dict);
+        let loc = p.opt_loc()?;
+        Ok((op, Conv2DBlockScaledOp::state(Conv2DBlockScaledOpParts { input_data, input_scale, weight_data, weight_scale, bias, pad, stride, dilation, input_data_ty, input_scale_ty, weight_data_ty, weight_scale_ty, bias_ty, pad_ty, stride_ty, dilation_ty, output }.typed(p), attrs, loc)))
+    }
+}
+
+impl<'a> crate::Print<'a> for Conv2DBlockScaledOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = Conv2DBlockScaledOp::parts(p.ssa(), op);
+        let operands: Vec<ValueId> = [core::slice::from_ref(&parts.input_data), core::slice::from_ref(&parts.input_scale), core::slice::from_ref(&parts.weight_data), core::slice::from_ref(&parts.weight_scale), core::slice::from_ref(&parts.bias), core::slice::from_ref(&parts.pad), core::slice::from_ref(&parts.stride), core::slice::from_ref(&parts.dilation)].concat();
+        let types: Vec<Type<'a>> = [core::slice::from_ref(&parts.input_data_ty), core::slice::from_ref(&parts.input_scale_ty), core::slice::from_ref(&parts.weight_data_ty), core::slice::from_ref(&parts.weight_scale_ty), core::slice::from_ref(&parts.bias_ty), core::slice::from_ref(&parts.pad_ty), core::slice::from_ref(&parts.stride_ty), core::slice::from_ref(&parts.dilation_ty)].concat();
+        let results: Vec<Type<'a>> = [core::slice::from_ref(&parts.output)].concat();
+        let (types, results): (Vec<&Type<'_>>, Vec<&Type<'_>>) = (types.iter().collect(), results.iter().collect());
+        super::write_any(p, op, <Self as mlircontext::Op>::SPEC.name, &operands, &types, &results)
+    }
 }
 
 impl<'a> crate::VerifyOp<'a> for Conv2DBlockScaledOp<'a> {
