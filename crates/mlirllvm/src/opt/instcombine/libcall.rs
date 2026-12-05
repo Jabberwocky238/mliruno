@@ -227,7 +227,7 @@ impl Combiner<'_> {
             return false;
         };
         // getAllocAlignment: the argument marked `allocalign`
-        let align_arg = (0..self.f.inst(i).args.len() - 1).find(|&k| {
+        let align_arg = (0..self.f.inst(i).call_args().len()).find(|&k| {
             c.attrs
                 .args
                 .get(k)
@@ -333,7 +333,7 @@ impl Combiner<'_> {
         }
         let w = ty.int_bits()?;
         let char_of = |c: u8| Value::Const(Constant::int(w, u128::from(c)));
-        let n = self.f.inst(i).args.len() - 1;
+        let n = self.f.inst(i).call_args().len();
         // isLibFuncEmittable: no other global of the name (else the fold gives up)
         let i32t = Type::Int(32);
         let can_char = self.emittable("putchar", &function(i32t.clone(), vec![i32t.clone()], false));
@@ -729,7 +729,7 @@ impl Combiner<'_> {
     /// what `optimizeSnPrintFString` makes of a format of no conversion, or of `%c` / `%s` of a
     /// constant string alone: such a call is left as it is.
     fn snprintf(&mut self, i: InstId) -> Option<Value> {
-        let n = self.f.inst(i).args.len() - 1;
+        let n = self.f.inst(i).call_args().len();
         if let Some((_, size)) = int_of(&self.arg(i, 2))
             && size <= i32::MAX as u128
             && let Some(fmt) = self.string(&self.arg(i, 3))

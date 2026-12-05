@@ -27,9 +27,9 @@ impl Combiner<'_> {
                 return Act::Same;
             }
             if n <= u128::from(u64::MAX)
-                && let Op::Alloca { elem, align, addrspace } = &self.f.inst(a).op
+                && let Op::Alloca { elem, align, addrspace, inalloca } = &self.f.inst(a).op
             {
-                let op = Op::Alloca { elem: Type::Array(n as u64, Box::new(elem.clone())), align: *align, addrspace: *addrspace };
+                let op = Op::Alloca { elem: Type::Array(n as u64, Box::new(elem.clone())), align: *align, addrspace: *addrspace, inalloca: *inalloca };
                 let name = self.f.inst(a).name.clone().map(|n| self.f.unique_name(&n, &mut self.f.names()));
                 let new = Inst { op, ty: self.f.inst(a).ty.clone(), args: Vec::new(), name };
                 let n = self.insert(new, a);
@@ -44,6 +44,7 @@ impl Combiner<'_> {
             elem,
             align,
             addrspace,
+            ..
         } = &self.f.inst(a).op
         else {
             return Act::Nothing;

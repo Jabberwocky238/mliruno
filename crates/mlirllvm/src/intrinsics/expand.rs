@@ -43,7 +43,7 @@ impl<'x> Expand<'x> {
 
     /// The number of arguments.
     pub fn arity(&self) -> usize {
-        self.func.inst(self.call).args.len() - 1
+        self.func.inst(self.call).call_args().len()
     }
 
     /// The `n`th argument.

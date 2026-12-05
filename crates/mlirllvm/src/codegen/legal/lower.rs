@@ -835,7 +835,7 @@ impl<'x, 'i> Tr<'x, 'i> {
             }
             // an intrinsic kept for the target (NEON's `fsqrt`, `fmla`): on each piece
             Op::Call(_) if let Some(m) = self.kept(i) => {
-                let args: Vec<Vec<Val>> = inst.args[1..].iter().map(|v| self.get(v)).collect::<Result<_, _>>()?;
+                let args: Vec<Vec<Val>> = inst.call_args().iter().map(|v| self.get(v)).collect::<Result<_, _>>()?;
                 let r = (0..args[0].len())
                     .map(|k| {
                         let t = self.ty(args[0][k]);
@@ -1636,7 +1636,7 @@ impl<'x, 'i> Tr<'x, 'i> {
         if let Some((name, _)) = crate::intrinsics::intrinsic_call(self.f, i) {
             let Some(m) = self.kept(i) else { return Err(Error(format!("{name} is not lowered for the target"))) };
             let mut args = Vec::new();
-            for v in &inst.args[1..] {
+            for v in inst.call_args() {
                 args.push(self.get1(v)?);
             }
             let tys: Vec<T> = if inst.ty.is_void() { Vec::new() } else { vec![inst.ty.clone()] };
@@ -1649,7 +1649,7 @@ impl<'x, 'i> Tr<'x, 'i> {
             Value::Const(Constant { kind: ConstKind::Global(name), .. }) if !self.tls.contains(name) => Callee::Direct(name.clone()),
             Value::Const(Constant { kind: ConstKind::Asm(asm), .. }) => {
                 let mut args = Vec::new();
-                for v in &inst.args[1..] {
+                for v in inst.call_args() {
                     args.push(self.get1(v)?);
                 }
                 let tys: Vec<T> = if inst.ty.is_void() { Vec::new() } else { vec![inst.ty.clone()] };
@@ -1670,7 +1670,7 @@ impl<'x, 'i> Tr<'x, 'i> {
             args.push(self.get1(&inst.args[0])?);
         }
         let (mut words, mut fixed_leaves) = (0, args.len());
-        for (k, v) in inst.args[1..].iter().enumerate() {
+        for (k, v) in inst.call_args().iter().enumerate() {
             let t = self.vty(v);
             let pad = match self.legal.pairs {
                 Pairs::All => true,

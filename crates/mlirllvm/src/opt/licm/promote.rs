@@ -536,7 +536,7 @@ impl Promoter<'_> {
         if !arg_only {
             return (writes, reads);
         }
-        let args = &f.inst(i).args[1..];
+        let args = f.inst(i).args.get(1..).unwrap_or_default();
         let touches = args.iter().any(|a| f.value_type(a).is_ptr() && set.locs.iter().any(|(p, s)| basicaa::alias(f, self.layout, a, UNKNOWN_SIZE, p, *s) != Alias::No));
         if touches { (writes, reads) } else { (false, false) }
     }

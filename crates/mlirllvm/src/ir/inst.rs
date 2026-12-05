@@ -17,7 +17,7 @@
 //! | `Load` | the pointer |
 //! | `Store` | the value, the pointer |
 //! | `Gep` | the base, the indices |
-//! | `Call`, `Invoke` | the callee, the arguments |
+//! | `Call`, `Invoke` | the callee, the arguments, the operand bundles' operands |
 //! | `LandingPad` | the clauses' values |
 //! | `Phi` | the incoming values (their blocks are in the op) |
 //! | `ExtractValue` | the aggregate |
@@ -68,7 +68,8 @@ pub enum Op {
     FCmp(FPred, FastMath),
     Cast(CastOp, Flags),
     Select(FastMath),
-    Alloca { elem: Type, align: Option<u64>, addrspace: u32 },
+    /// `inalloca`: the argument memory of a call that takes it so.
+    Alloca { elem: Type, align: Option<u64>, addrspace: u32, inalloca: bool },
     Load { align: Option<u64>, volatile: bool, atomic: Option<Atomic> },
     Store { align: Option<u64>, volatile: bool, atomic: Option<Atomic> },
     Gep { elem: Type, flags: GepFlags },
@@ -168,6 +169,30 @@ pub struct Call {
     /// A `musttail` call of a varargs function forwarding its own variable arguments (`...`
     /// last in its argument list).
     pub forwards_varargs: bool,
+    /// The operand bundles (`[ "deopt"(i32 1), "funclet"(token %p) ]`): each one's tag and how
+    /// many operands it has, which are the last of the instruction's (after the arguments).
+    pub bundles: Bundles,
+}
+
+/// A call's operand bundles, each one's tag and how many operands it has: boxed, a call being
+/// one kind of instruction among many.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[allow(clippy::box_collection, reason = "one pointer wide (no bundles: none), where a Vec is three: every instruction is the size of a call")]
+pub struct Bundles(Option<alloc::boxed::Box<Vec<(String, u32)>>>);
+
+impl Bundles {
+    pub fn iter(&self) -> core::slice::Iter<'_, (String, u32)> {
+        self.0.as_deref().map_or([].iter(), |v| v.iter())
+    }
+
+    pub fn push(&mut self, b: (String, u32)) {
+        self.0.get_or_insert_default().push(b);
+    }
+
+    /// How many operands they have in all.
+    pub fn operands(&self) -> usize {
+        self.iter().map(|b| b.1 as usize).sum()
+    }
 }
 
 /// `tail`, `musttail`, `notail` of a call.
@@ -337,5 +362,28 @@ impl Ordering {
             "seq_cst" => Self::SeqCst,
             _ => return None,
         })
+    }
+}
+
+impl Inst {
+    /// A call's arguments: its operands past the callee, but its operand bundles'.
+    pub fn call_args(&self) -> &[Value] {
+        let bundled: usize = match &self.op {
+            Op::Call(c) | Op::Invoke { call: c, .. } => c.bundles.operands(),
+            _ => 0,
+        };
+        &self.args[1.min(self.args.len())..self.args.len() - bundled]
+    }
+
+    /// A call's operand bundles: each one's tag and operands.
+    pub fn bundles(&self) -> Vec<(&str, &[Value])> {
+        let (Op::Call(c) | Op::Invoke { call: c, .. }) = &self.op else { return Vec::new() };
+        let mut at = self.args.len() - c.bundles.operands();
+        let mut out = Vec::new();
+        for (tag, n) in c.bundles.iter() {
+            out.push((tag.as_str(), &self.args[at..at + *n as usize]));
+            at += *n as usize;
+        }
+        out
     }
 }

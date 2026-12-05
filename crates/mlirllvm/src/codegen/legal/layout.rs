@@ -23,6 +23,8 @@ pub enum Shape {
 
 pub struct Layout {
     pub ptr_bytes: u64,
+    /// The ABI and preferred alignments of a pointer (`p:40:64:64`; its size when not given).
+    ptr_align: Option<(u64, u64)>,
     /// ABI and preferred alignments of integers by width (`i64:32:64` on i386), of floats.
     ints: BTreeMap<u32, (u64, u64)>,
     floats: BTreeMap<u32, (u64, u64)>,
@@ -45,6 +47,7 @@ impl Layout {
         let mut struct_pref = 8;
         let mut big_endian = false;
         let mut ptr_bytes = u64::from(ptr_bits / 8);
+        let mut ptr_align = None;
         let mut legal = Vec::new();
         // LLVM's own default under a layout string is `i64:32:64` (what i386's leaves as it is)
         if !spec.is_empty() {
@@ -84,10 +87,11 @@ impl Layout {
                 && let Some(s) = rest.split(':').next().and_then(|s| s.parse::<u64>().ok())
             {
                 ptr_bytes = s / 8;
+                ptr_align = bits(rest);
             }
         }
         let named = types.iter().filter_map(|(n, t)| Some((n.clone(), t.clone()?))).collect();
-        Layout { ptr_bytes, ints, floats, struct_pref, big_endian, legal, named }
+        Layout { ptr_bytes, ptr_align, ints, floats, struct_pref, big_endian, legal, named }
     }
 
     /// Whether the most significant byte comes first (`isBigEndian`).
@@ -162,7 +166,7 @@ impl Layout {
         Ok(match self.shape(t)? {
             Shape::Int(w) => self.ints.range(w..).next().or_else(|| self.ints.iter().next_back()).map(|(_, a)| pick(a)).unwrap_or(8),
             Shape::Float(k) => self.floats.get(&k.bits()).map(pick).unwrap_or(u64::from(k.bits()) / 8),
-            Shape::Ptr => self.ptr_bytes,
+            Shape::Ptr => self.ptr_align.map_or(self.ptr_bytes, |a| pick(&a)),
             Shape::Void => 1,
             Shape::Struct(fields, packed) => {
                 if packed && abi {

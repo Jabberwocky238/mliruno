@@ -318,6 +318,10 @@ fn tail_merge(f: &mut Function) -> bool {
         if prev.is_some_and(|p| matches!(&p.op, Op::Call(c) if c.tail == crate::ir::Tail::MustTail)) {
             continue;
         }
+        // a call of llvm.experimental.deoptimize must stay right before its return
+        if prev.is_some_and(deoptimizes) {
+            continue;
+        }
         if inst.args.iter().any(|a| f.value_type(a) == Type::Token) {
             continue;
         }
@@ -508,6 +512,11 @@ fn simplify_once(f: &mut Function, b: BlockId, headers: &BTreeSet<BlockId>, cach
         changed |= simplify_indirect_br(f, b, taken);
     }
     (changed, false)
+}
+
+/// Whether `i` calls `llvm.experimental.deoptimize`.
+fn deoptimizes(i: &Inst) -> bool {
+    matches!(&i.op, Op::Call(_)) && matches!(i.args.first(), Some(Value::Const(Constant { kind: ConstKind::Global(n), .. })) if crate::ir::intrinsic_base(n) == "llvm.experimental.deoptimize")
 }
 
 /// LLVM's `simplifyIndirectBr`: the destinations whose address is not taken, and those again,
@@ -982,8 +991,9 @@ fn hoist_common(f: &mut Function, b: BlockId, s0: BlockId, s1: BlockId) -> bool 
         let (x, y) = (i0[k], i1[k]);
         // isSafeToHoistInstr (nothing skipped) and shouldHoistCommonInstructions
         let in_arm = |f: &Function, i: InstId, arm: BlockId| f.inst(i).args.iter().any(|a| matches!(a, Value::Inst(d) if f.block(arm).insts.contains(d)));
+        // (llvm.experimental.deoptimize goes with its return only)
         let unmergeable = |i: &Inst| match &i.op {
-            Op::Call(c) => c.attrs.func.iter().any(|a| a == "nomerge" || a == "convergent"),
+            Op::Call(c) => c.attrs.func.iter().any(|a| a == "nomerge" || a == "convergent") || deoptimizes(i),
             _ => false,
         };
         let tails = |i: &Inst| matches!(&i.op, Op::Call(c) if c.tail == crate::ir::Tail::MustTail);
@@ -1468,5 +1478,10 @@ mod tests {
     #[test]
     fn indirect_branches() {
         check("simplifycfg", include_str!("../../tests/opt/simplifycfg/indirectbr.ll"), include_str!("../../tests/opt/simplifycfg/indirectbr.expected.ll"));
+    }
+
+    #[test]
+    fn deoptimize() {
+        check("simplifycfg", include_str!("../../tests/opt/simplifycfg/deoptimize.ll"), include_str!("../../tests/opt/simplifycfg/deoptimize.expected.ll"));
     }
 }

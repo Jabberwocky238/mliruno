@@ -560,6 +560,15 @@ impl Parser {
                 Tok::Meta(_) => {
                     self.metadata_value();
                 }
+                // `prefix i32 10`, `prologue i8 1`: a typed constant
+                Tok::Word(w) if matches!(w.as_str(), "prefix" | "prologue") => {
+                    self.next();
+                    let t = self.ty()?;
+                    let c = self.constant(&t)?;
+                    let mut text = format!("{w} {t} ");
+                    super::print::write_const(&mut text, &c).map_err(|_| Error("llvm ir: a constant not written".into()))?;
+                    f.suffix.push(text);
+                }
                 Tok::Word(w) if matches!(w.as_str(), "section" | "gc" | "partition") => {
                     self.next();
                     let s = self.string()?;
@@ -1222,7 +1231,23 @@ impl Parser {
                     self.next();
                     call.attrs.groups.push(g);
                 }
-                Tok::Punct('[') if same_line => self.skip_group(),
+                // operand bundles: their operands after the arguments
+                Tok::Punct('[') if same_line => {
+                    self.next();
+                    while !self.eat(']') {
+                        let Tok::Str(tag) = self.next() else { return err("expected an operand bundle's tag") };
+                        self.expect('(')?;
+                        let mut n = 0u32;
+                        while !self.eat(')') {
+                            let ty = self.ty()?;
+                            args.push(self.operand(&ty)?);
+                            n += 1;
+                            self.eat(',');
+                        }
+                        call.bundles.push((String::from_utf8_lossy(&tag).into_owned(), n));
+                        self.eat(',');
+                    }
+                }
                 Tok::Word(w) if same_line && w != "to" => {
                     self.next();
                     let g = if self.is_punct('(') { self.group() } else { String::new() };
@@ -1371,7 +1396,7 @@ impl Parser {
                 Op::Select(fl.fmf)
             }
             "alloca" => {
-                self.eat_word("inalloca");
+                let inalloca = self.eat_word("inalloca");
                 let elem = self.ty()?;
                 let mut align = None;
                 let mut addrspace = 0;
@@ -1393,7 +1418,7 @@ impl Parser {
                     }
                 }
                 ty = Type::Ptr(addrspace);
-                Op::Alloca { elem, align, addrspace }
+                Op::Alloca { elem, align, addrspace, inalloca }
             }
             "load" => {
                 let atomic = self.eat_word("atomic");

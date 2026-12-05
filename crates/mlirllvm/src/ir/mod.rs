@@ -25,7 +25,7 @@ pub(crate) use declare::declaration;
 use declare::memory_meet;
 pub(crate) use float::{classify, exact_inverse, max_exponent};
 pub use func::{Attr, Block, BlockId, CallAttrs, Function, Param, ParamAttrs};
-pub use inst::{Atomic, BinOp, Call, CastOp, FPred, FastMath, Flags, IPred, Inst, InstId, Op, Ordering, RmwOp, Tail};
+pub use inst::{Atomic, BinOp, Bundles, Call, CastOp, FPred, FastMath, Flags, IPred, Inst, InstId, Op, Ordering, RmwOp, Tail};
 pub use module::{Global, Module};
 pub use parse::parse;
 pub use ty::{FloatKind, FunctionType, Type};

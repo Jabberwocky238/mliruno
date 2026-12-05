@@ -688,7 +688,7 @@ pub(super) fn math_noop(inst: &Inst) -> bool {
         return false;
     }
     let Some(Value::Const(Constant { kind: ConstKind::Global(name), .. })) = inst.args.first() else { return false };
-    super::fold::lib_call_noop(name, &c.fty, &inst.args[1..])
+    super::fold::lib_call_noop(name, &c.fty, inst.call_args())
 }
 
 /// LLVM's `mayReadFromMemory`.

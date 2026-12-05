@@ -433,7 +433,7 @@ impl Writer<'_> {
         f.write_str(" ")?;
         self.value(f, &inst.args[0])?;
         f.write_str("(")?;
-        for (k, a) in inst.args[1..].iter().enumerate() {
+        for (k, a) in inst.call_args().iter().enumerate() {
             if k > 0 {
                 f.write_str(", ")?;
             }
@@ -445,7 +445,7 @@ impl Writer<'_> {
             self.value(f, a)?;
         }
         if call.forwards_varargs {
-            f.write_str(if inst.args.len() > 1 { ", ..." } else { "..." })?;
+            f.write_str(if inst.call_args().is_empty() { "..." } else { ", ..." })?;
         }
         f.write_str(")")?;
         for w in &call.attrs.func {
@@ -453,6 +453,25 @@ impl Writer<'_> {
         }
         for g in &call.attrs.groups {
             write!(f, " #{g}")?;
+        }
+        let bundles = inst.bundles();
+        if !bundles.is_empty() {
+            f.write_str(" [ ")?;
+            for (k, (tag, ops)) in bundles.iter().enumerate() {
+                if k > 0 {
+                    f.write_str(", ")?;
+                }
+                write!(f, "\"{}\"(", escape_str(tag.as_bytes()))?;
+                for (j, a) in ops.iter().enumerate() {
+                    if j > 0 {
+                        f.write_str(", ")?;
+                    }
+                    write!(f, "{} ", self.func.value_type(a))?;
+                    self.value(f, a)?;
+                }
+                f.write_str(")")?;
+            }
+            f.write_str(" ]")?;
         }
         Ok(())
     }
@@ -562,8 +581,8 @@ impl Writer<'_> {
                 f.write_str(", ")?;
                 self.typed(f, &a[2])?;
             }
-            Op::Alloca { elem, align, addrspace } => {
-                write!(f, "alloca {elem}")?;
+            Op::Alloca { elem, align, addrspace, inalloca } => {
+                write!(f, "alloca {}{elem}", if *inalloca { "inalloca " } else { "" })?;
                 if let Some(c) = a.first() {
                     f.write_str(", ")?;
                     self.typed(f, c)?;

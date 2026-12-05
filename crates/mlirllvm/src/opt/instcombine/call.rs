@@ -46,7 +46,7 @@ impl Combiner<'_> {
             && c.tail != Tail::MustTail
         {
             let ty = self.f.inst(i).ty.clone();
-            let n = self.f.inst(i).args.len() - 1;
+            let n = self.f.inst(i).call_args().len();
             if let Some(k) = (0..n).find(|&k| self.param_has(i, k, "returned"))
                 && self.f.value_type(&self.arg(i, k + 1)) == ty
             {

@@ -394,7 +394,7 @@ impl Eliminator {
             self.create_header(f);
         }
         let header = self.header.expect("a header");
-        let call_args: Vec<Value> = f.inst(call).args[1..].to_vec();
+        let call_args: Vec<Value> = f.inst(call).call_args().to_vec();
         for (k, a) in call_args.into_iter().enumerate() {
             add_incoming(f, self.args[k], a, b);
         }

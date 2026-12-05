@@ -335,7 +335,7 @@ fn is_type_part(s: &str) -> bool {
         let d = r.find(|c: char| !c.is_ascii_digit()).unwrap_or(r.len());
         return d > 0 && is_type_part(&r[d..]);
     }
-    s == "bf16" || s.strip_prefix('i').is_some_and(num) || s.strip_prefix('f').is_some_and(num) || s.strip_prefix('p').is_some_and(num)
+    s == "bf16" || s == "isVoid" || s.strip_prefix('i').is_some_and(num) || s.strip_prefix('f').is_some_and(num) || s.strip_prefix('p').is_some_and(num)
 }
 
 /// The name of intrinsic `name` called as of `ft`, made of its overloaded types (LLVM's

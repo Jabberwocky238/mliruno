@@ -40,7 +40,7 @@ pub use codegen::{
 };
 pub use intrinsics::{Expand, Intrinsic, Intrinsics, Lowering, Prop, Sig};
 pub use ir::{
-    Atomic, Attr, BinOp, Block, BlockId, Call, CallAttrs, CastOp, ConstExpr, ConstKind, Constant, Error, FPred, FastMath, Flags, FloatKind, Function, FunctionType, GepFlags,
+    Atomic, Attr, BinOp, Block, BlockId, Bundles, Call, CallAttrs, CastOp, ConstExpr, ConstKind, Constant, Error, FPred, FastMath, Flags, FloatKind, Function, FunctionType, GepFlags,
     Global, IPred, InlineAsm, Inst, InstId, IntFlags, Module, Op, Ordering, Param, ParamAttrs, RmwOp, Tail, Type, Value, parse,
 };
 pub use object::{Arch, Compiled, Format, Target, compile, compile_with, write};

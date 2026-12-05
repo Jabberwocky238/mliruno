@@ -1389,7 +1389,7 @@ impl<'s> Solver<'s> {
             && let Some(op) = range_intrinsic(n)
         {
             let mut ranges = Vec::new();
-            for a in &inst.args[1..] {
+            for a in inst.call_args() {
                 let s = self.state(a);
                 if s.is_unknown_or_undef() {
                     return;

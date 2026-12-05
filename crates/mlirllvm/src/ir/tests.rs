@@ -171,3 +171,11 @@ fn ppc_double_double() {
     let src = "@a = global ppc_fp128 0xM3FF00000000000000000000000000000\n@b = global ppc_fp128 0xM00000000000000000000000000000000\n@c = global ppc_fp128 0xM3FF0000000000000BC90000000000000\n@d = global ppc_fp128 1.0\n@e = global ppc_fp128 0xM7FF00000000000000000000000000000\ndefine ppc_fp128 @f(ppc_fp128 %x) {\n  %y = fadd ppc_fp128 %x, 0xM40000000000000000000000000000000\n  ret ppc_fp128 %y\n}\n@n = global ppc_fp128 0xM7FF80000000000000000000000000000\n@m = global ppc_fp128 0xMBFF00000000000000000000000000000\n@z = global ppc_fp128 0xM80000000000000000000000000000000\n@h = global ppc_fp128 0xM3FB999999999999A0000000000000000\n@q = global ppc_fp128 0.5\n";
     assert_eq!(roundtrip(src), "@a = global ppc_fp128 1.000000e+00\n@b = global ppc_fp128 0.000000e+00\n@c = global ppc_fp128 f0xBC900000000000003FF0000000000000\n@d = global ppc_fp128 1.000000e+00\n@e = global ppc_fp128 +inf\n@n = global ppc_fp128 +qnan\n@m = global ppc_fp128 -1.000000e+00\n@z = global ppc_fp128 -0.000000e+00\n@h = global ppc_fp128 f0x00000000000000003FB999999999999A\n@q = global ppc_fp128 5.000000e-01\n\ndefine ppc_fp128 @f(ppc_fp128 %x) {\n  %y = fadd ppc_fp128 %x, 2.000000e+00\n  ret ppc_fp128 %y\n}\n");
 }
+
+#[test]
+fn bundles_inalloca_prefix() {
+    // as `opt -S` writes them: operand bundles after the attributes, `alloca inalloca`, a
+    // function's `prefix` and `prologue`; a pointer aligned as the layout says (`p:40:64`)
+    let src = "target datalayout = \"e-p:40:64:64:32\"\n\ndeclare void @f(i32)\ndeclare void @g(ptr inalloca(i32))\n\ndefine void @h(ptr %p, i32 %x) prefix i32 10 prologue i8 1 {\n  call void @f(i32 %x) [ \"deopt\"(i32 1, ptr %p), \"foo\"() ]\n  %a = alloca inalloca i32\n  call void @g(ptr inalloca(i32) %a)\n  %v = load ptr, ptr %p\n  ret void\n}\n";
+    assert_eq!(roundtrip(src), "target datalayout = \"e-p:40:64:64:32\"\n\ndeclare void @f(i32)\n\ndeclare void @g(ptr inalloca(i32))\n\ndefine void @h(ptr %p, i32 %x) prefix i32 10 prologue i8 1 {\n  call void @f(i32 %x) [ \"deopt\"(i32 1, ptr %p), \"foo\"() ]\n  %a = alloca inalloca i32, align 4\n  call void @g(ptr inalloca(i32) %a)\n  %v = load ptr, ptr %p, align 8\n  ret void\n}\n");
+}

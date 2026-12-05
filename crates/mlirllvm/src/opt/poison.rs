@@ -363,7 +363,8 @@ fn must_not_be_poison<'a>(f: &Function, op: &Op, args: &'a [Value]) -> Vec<&'a V
             if !matches!(args[0], Value::Const(_)) {
                 out.push(&args[0]);
             }
-            for (k, a) in args[1..].iter().enumerate() {
+            let bundled = c.bundles.operands();
+            for (k, a) in args[1..args.len() - bundled].iter().enumerate() {
                 if c.attrs.args.get(k).is_some_and(|p| p.has(&Attr::NoUndef)) {
                     out.push(a);
                 }

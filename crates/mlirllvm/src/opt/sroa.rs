@@ -368,7 +368,7 @@ fn round(f: &mut Function, layout: &Layout, mut work: Vec<InstId>) -> (bool, Vec
             Plan::Split(slices, parts, geps) => (slices, parts, geps),
         };
         changed = true;
-        let Op::Alloca { elem, align, addrspace } = f.inst(a).op.clone() else { unreachable!() };
+        let Op::Alloca { elem, align, addrspace, .. } = f.inst(a).op.clone() else { unreachable!() };
         let base = f.inst(a).name.clone().unwrap_or_default();
         let mut reused = false;
         // the loads and stores rewritten as new ones
@@ -386,7 +386,7 @@ fn round(f: &mut Function, layout: &Layout, mut work: Vec<InstId>) -> (bool, Vec
                     (Ok(t), Ok(pref)) if x <= t => pref,
                     _ => x,
                 });
-                st.insert(f, a, Inst { op: Op::Alloca { elem: ty.clone(), align, addrspace }, ty: Type::Ptr(addrspace), args: Vec::new(), name: Some(name) })
+                st.insert(f, a, Inst { op: Op::Alloca { elem: ty.clone(), align, addrspace, inalloca: false }, ty: Type::Ptr(addrspace), args: Vec::new(), name: Some(name) })
             };
             let part_name = f.inst(part).name.clone().unwrap_or_default();
             let part_align = match f.inst(part).op {
