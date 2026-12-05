@@ -1,44 +1,120 @@
-use mlirformat::interfaces::destination_style_op_interface::DestinationStyleOpInterface;
-use crate::patterns::slice;
-use crate::patterns::slice::ofr_fold_list;
-use crate::patterns::slice::ofr_in_bounds;
-use crate::patterns::slice::ofr_split;
+//! What tensor's folds and canonicalization patterns share (upstream `TensorOps.cpp`): tensor
+//! types, casts that fold, the fold of each op (by kind), the slice ops' constant and cast
+//! patterns, pads made anew
+
 use alloc::vec;
 use alloc::vec::Vec;
+use mlircontext::{AffineExpr, AffineMap, Attribute, Const, Contains, Def, Dim, OpId, Shaped, ShapedKind, Type, ValueId, SSA};
+use mlirformat::{affine, arith, scf, tensor, Ofr};
 
-use mlirformat::{arith, tensor, Attribute, Dim, Shaped, ShapedKind, Type};
-use crate::patterns::slice::ofr_mixed;
+pub(super) use super::super::_reshape::{fold_reshape, reassociation, ComposeCollapseOfCollapse, ComposeCollapseOfExpand, ComposeExpandOfCollapse, ComposeExpandOfExpand, Reassoc, Reshape, TensorShapes};
+pub(super) use super::super::_slice::{extract_slice, ofr_fold_list, ofr_in_bounds, ofr_int, ofr_mixed, ofr_parts, replace_insert_like, slice_lists, SliceRegistry};
+use crate::rewrite::{FoldResult, Folded, Operands, Rewriter};
 
-use crate::{ComposeCollapseOfExpand, ComposeExpandOfCollapse, ComposeReassociative, Reassoc, Reshape};
-use mlirformat::interfaces::types::Ofr;
-use crate::{Body, Fold, Folded, Mapping, OpId, Rewriter, ValueId};
-use mlirformat::{AffineExpr, AffineMap, Const, Trait};
-use mlirformat::{linalg, scf};
+/// What tensor's folds and patterns ask of a registry: mlirformat's (properties by name) and the
+/// ops they look at or make
+pub(super) trait TensorRegistry<'a>:
+    SliceRegistry<'a>
+    + Contains<affine::Apply<'a>>
+    + Contains<arith::IndexCast<'a>>
+    + Contains<arith::MulI<'a>>
+    + Contains<scf::InParallelOp<'a>>
+    + Contains<tensor::BitcastOp<'a>>
+    + Contains<tensor::CastOp<'a>>
+    + Contains<tensor::CollapseShapeOp<'a>>
+    + Contains<tensor::ConcatOp<'a>>
+    + Contains<tensor::EmptyOp<'a>>
+    + Contains<tensor::ExpandShapeOp<'a>>
+    + Contains<tensor::ExtractOp<'a>>
+    + Contains<tensor::FromElementsOp<'a>>
+    + Contains<tensor::GatherOp<'a>>
+    + Contains<tensor::GenerateOp<'a>>
+    + Contains<tensor::InsertOp<'a>>
+    + Contains<tensor::PadOp<'a>>
+    + Contains<tensor::RankOp<'a>>
+    + Contains<tensor::ReshapeOp<'a>>
+    + Contains<tensor::SplatOp<'a>>
+    + Contains<tensor::YieldOp<'a>>
+{
+}
 
-struct Tn;
+impl<'a, O> TensorRegistry<'a> for O where
+    O: SliceRegistry<'a>
+        + Contains<affine::Apply<'a>>
+        + Contains<arith::IndexCast<'a>>
+        + Contains<arith::MulI<'a>>
+        + Contains<scf::InParallelOp<'a>>
+        + Contains<tensor::BitcastOp<'a>>
+        + Contains<tensor::CastOp<'a>>
+        + Contains<tensor::CollapseShapeOp<'a>>
+        + Contains<tensor::ConcatOp<'a>>
+        + Contains<tensor::EmptyOp<'a>>
+        + Contains<tensor::ExpandShapeOp<'a>>
+        + Contains<tensor::ExtractOp<'a>>
+        + Contains<tensor::FromElementsOp<'a>>
+        + Contains<tensor::GatherOp<'a>>
+        + Contains<tensor::GenerateOp<'a>>
+        + Contains<tensor::InsertOp<'a>>
+        + Contains<tensor::PadOp<'a>>
+        + Contains<tensor::RankOp<'a>>
+        + Contains<tensor::ReshapeOp<'a>>
+        + Contains<tensor::SplatOp<'a>>
+        + Contains<tensor::YieldOp<'a>>
+{
+}
+
+pub(super) fn def_of<O: mlircontext::Registry + Contains<T>, T>(ssa: &SSA<'_, O>, v: ValueId) -> Option<OpId> {
+    ssa.defining_op(v).filter(|d| ssa.is::<T>(*d))
+}
+
+/// The property `name` of op `op`
+pub(super) fn prop<'a, O: mlirformat::Registry<'a>>(ssa: &SSA<'a, O>, op: OpId, name: &str) -> Option<Attribute<'a>> {
+    mlirformat::Registry::prop(ssa.op(op), name)
+}
+
+pub(super) fn result_ty<'a, O: mlircontext::Registry>(ssa: &SSA<'a, O>, op: OpId) -> Type<'a> {
+    ssa.value_type(ssa.result(op, 0)).clone()
+}
+
+pub(super) fn types<'a, O: mlircontext::Registry>(ssa: &SSA<'a, O>, vs: &[ValueId]) -> Vec<Type<'a>> {
+    vs.iter().map(|v| ssa.value_type(*v).clone()).collect()
+}
+
+/// The dense i64 array property `name` of `op`
+pub(super) fn dense_i64<'a, O: mlirformat::Registry<'a>>(ssa: &SSA<'a, O>, op: OpId, name: &str) -> Vec<i64> {
+    prop(ssa, op, name).as_ref().and_then(Attribute::dense_values).unwrap_or_default()
+}
+
+/// The constant value of the `arith.constant` defining `v`
+pub(super) fn constant_of<'a, O: TensorRegistry<'a>>(ssa: &SSA<'a, O>, v: ValueId) -> Option<Attribute<'a>> {
+    Some(ssa.get::<arith::Constant<'a>>(ssa.defining_op(v)?)?.value.clone())
+}
+
+/// Tensor types
+pub(super) struct Tn;
 
 impl Tn {
-    fn ranked<'x, 'a>(t: &'x Type<'a>) -> Option<&'x Shaped<'a>> {
+    pub(super) fn ranked<'x, 'a>(t: &'x Type<'a>) -> Option<&'x Shaped<'a>> {
         match t {
             Type::Shaped(s) if s.kind == ShapedKind::Tensor && s.shape.is_some() => Some(s),
             _ => None,
         }
     }
 
-    fn tensor<'a>(dims: &[i64], elem: Type<'a>, extras: Vec<Attribute<'a>>) -> Type<'a> {
+    pub(super) fn tensor<'a>(dims: &[i64], elem: Type<'a>, extras: Vec<Attribute<'a>>) -> Type<'a> {
         let shape = dims.iter().map(|d| if *d == Dim::DYNAMIC { Dim::Dynamic } else { Dim::Static(*d) }).collect();
         Type::Shaped(alloc::boxed::Box::new(Shaped { kind: ShapedKind::Tensor, shape: Some(shape), elem: elem.into(), extras }))
     }
 
-    fn with_dims<'a>(t: &Shaped<'a>, dims: &[i64]) -> Type<'a> {
+    pub(super) fn with_dims<'a>(t: &Shaped<'a>, dims: &[i64]) -> Type<'a> {
         Self::tensor(dims, (*t.elem).clone(), t.extras.clone())
     }
 
-    fn static_shape(t: &Type<'_>) -> bool {
+    pub(super) fn static_shape(t: &Type<'_>) -> bool {
         t.dims().is_some_and(|d| !d.contains(&Dim::DYNAMIC))
     }
 
-    fn join<'a>(one: &Type<'a>, two: &Type<'a>) -> Option<Type<'a>> {
+    pub(super) fn join<'a>(one: &Type<'a>, two: &Type<'a>) -> Option<Type<'a>> {
         let (Some(a), Some(b)) = (one.dims(), two.dims()) else {
             return Some(if one.dims().is_none() { two.clone() } else { one.clone() });
         };
@@ -57,7 +133,7 @@ impl Tn {
         Some(Self::tensor(&join, one.element_type().clone(), Vec::new()))
     }
 
-    fn rank_reduction_mask(orig: &[i64], reduced: &[i64], match_dynamic: bool) -> Option<Vec<usize>> {
+    pub(super) fn rank_reduction_mask(orig: &[i64], reduced: &[i64], match_dynamic: bool) -> Option<Vec<usize>> {
         let mut unused = Vec::new();
         let mut j = 0;
         for (i, o) in orig.iter().enumerate() {
@@ -77,12 +153,12 @@ impl Tn {
         (j == reduced.len()).then_some(unused)
     }
 
-    fn rank_reduced(orig: &Type<'_>, cand: &Type<'_>) -> bool {
+    pub(super) fn rank_reduced(orig: &Type<'_>, cand: &Type<'_>) -> bool {
         let (Some(o), Some(c)) = (orig.dims(), cand.dims()) else { return false };
         o.len() >= c.len() && Self::rank_reduction_mask(&o, &c, false).is_some() && orig.element_type() == cand.element_type()
     }
 
-    fn slice_type<'a>(src: &Shaped<'a>, sizes: &[Ofr]) -> Type<'a> {
+    pub(super) fn slice_type<'a>(src: &Shaped<'a>, sizes: &[Ofr]) -> Type<'a> {
         let dims: Vec<i64> = sizes.iter().map(|s| if let Ofr::C(c) = s { *c } else { Dim::DYNAMIC }).collect();
         Self::with_dims(src, &dims)
     }
@@ -129,8 +205,8 @@ impl Tn {
         Self::tensor(&kept, (*src.elem).clone(), Vec::new())
     }
 
-    fn pad_type<'a>(src: &Shaped<'a>, low: &[i64], high: &[i64], result: &[i64]) -> Option<Type<'a>> {
-        let dims = (Type::Shaped(alloc::boxed::Box::new(src.clone()))).dims()?;
+    pub(super) fn pad_type<'a>(src: &Shaped<'a>, low: &[i64], high: &[i64], result: &[i64]) -> Option<Type<'a>> {
+        let dims = Type::Shaped(alloc::boxed::Box::new(src.clone())).dims()?;
         if low.len() != dims.len() || high.len() != dims.len() || (!result.is_empty() && result.len() != dims.len()) {
             return None;
         }
@@ -140,8 +216,8 @@ impl Tn {
         Some(Self::tensor(&shape, (*src.elem).clone(), Vec::new()))
     }
 
-    fn collapsed_type<'a>(src: &Shaped<'a>, r: &Reassoc) -> Type<'a> {
-        let dims = (Type::Shaped(alloc::boxed::Box::new(src.clone()))).dims().unwrap_or_default();
+    pub(super) fn collapsed_type<'a>(src: &Shaped<'a>, r: &Reassoc) -> Type<'a> {
+        let dims = Type::Shaped(alloc::boxed::Box::new(src.clone())).dims().unwrap_or_default();
         let mut at = 0;
         let mut shape = Vec::new();
         for g in r {
@@ -151,87 +227,86 @@ impl Tn {
         }
         Self::tensor(&shape, (*src.elem).clone(), Vec::new())
     }
-
 }
 
-impl<'a> Body<'a> {
-    fn is_const_index(&self, v: ValueId) -> bool {
-        matches!(self.constant_of(v), Some(Attribute::Int { ty: Some(Type::Index), .. }))
-    }
+/// Whether casting `source` to `target` keeps every static dim (upstream
+/// `tensor::preservesStaticInformation`)
+pub(super) fn preserves_static(source: &Type<'_>, target: &Type<'_>) -> bool {
+    let (Type::Shaped(s), Type::Shaped(t)) = (source, target) else { return false };
+    let (Some(ss), Some(ts)) = (&s.shape, &t.shape) else { return false };
+    s.kind == ShapedKind::Tensor && t.kind == s.kind && s.elem == t.elem && s.extras == t.extras && ss.len() == ts.len() && !ss.iter().zip(ts).any(|(a, b)| matches!(a, Dim::Static(_)) && !matches!(b, Dim::Static(_)))
+}
 
-    /// The mixed low and high padding of `tensor.pad` `op`, constant operands folded in
-    pub fn pad_lists(&self, op: OpId) -> [Vec<Ofr>; 2] {
-        let Some(p) = self[op].typed::<tensor::PadOp>() else { return Default::default() };
-        let fold = |o: Ofr| match o {
-            Ofr::V(v) => self.const_index(v).map_or(Ofr::V(v), Ofr::C),
-            c => c,
-        };
-        let list = |st: &Attribute<'_>, dy: &[ValueId]| ofr_mixed(&crate::view_like::statics(st), dy).into_iter().map(fold).collect();
-        [list(&p.static_low, &p.low), list(&p.static_high, &p.high)]
-    }
+pub(super) fn is_const_index<'a, O: TensorRegistry<'a>>(b: &SSA<'a, O>, v: ValueId) -> bool {
+    matches!(constant_of(b, v), Some(Attribute::Int { ty: Some(Type::Index), .. }))
+}
 
-    fn identity_slice(&self, op: OpId, shape: &[i64]) -> bool {
-        let [o, s, t] = self.slice_lists(op);
-        o.iter().all(|x| self.ofr_int(*x) == Some(0)) && s.iter().zip(shape).all(|(x, d)| self.ofr_int(*x) == Some(*d)) && t.iter().all(|x| self.ofr_int(*x) == Some(1))
-    }
+/// The mixed low and high padding of `tensor.pad` `op`, constant operands folded in
+pub(super) fn pad_lists<'a, O: TensorRegistry<'a>>(b: &SSA<'a, O>, op: OpId) -> [Vec<Ofr>; 2] {
+    let Some(p) = b.get::<tensor::PadOp<'a>>(op) else { return Default::default() };
+    let fold = |o: Ofr| ofr_int(b, o).map_or(o, Ofr::C);
+    let list = |st: &Attribute<'_>, dy: &[ValueId]| ofr_mixed(&st.dense_values().unwrap_or_default(), dy).into_iter().map(fold).collect();
+    [list(&p.static_low, tensor::PadOp::low(b, op)), list(&p.static_high, tensor::PadOp::high(b, op))]
+}
 
-    fn cast_into_consumer(&self, cast: OpId) -> bool {
-        Body::preserves_static(&self[self[cast].results[0]].ty, &self[self[cast].operands()[0]].ty)
-    }
+pub(super) fn nofold<'a, O: TensorRegistry<'a>>(b: &SSA<'a, O>, pad: OpId) -> bool {
+    b.get::<tensor::PadOp<'a>>(pad).is_some_and(|p| p.nofold)
+}
 
-    pub fn cast_into_producer(&self, cast: OpId) -> bool {
-        Body::preserves_static(&self[self[cast].operands()[0]].ty, &self[self[cast].results[0]].ty)
-    }
+fn identity_slice<'a, O: TensorRegistry<'a>>(b: &SSA<'a, O>, op: OpId, shape: &[i64]) -> bool {
+    let Some([o, s, t]) = slice_lists(b, op) else { return false };
+    o.iter().all(|x| ofr_int(b, *x) == Some(0)) && s.iter().zip(shape).all(|(x, d)| ofr_int(b, *x) == Some(*d)) && t.iter().all(|x| ofr_int(b, *x) == Some(1))
+}
 
-    pub fn foldable_cast(&self, v: ValueId) -> Option<OpId> {
-        self.def_of::<tensor::CastOp>(v).filter(|c| self.cast_into_consumer(*c))
-    }
+fn cast_into_consumer<'a, O: TensorRegistry<'a>>(b: &SSA<'a, O>, cast: OpId) -> bool {
+    preserves_static(b.value_type(b.result(cast, 0)), b.value_type(b.operand(cast, 0)))
+}
 
-    fn static_dims(&self, ty: &Type<'a>, dynamic: &[ValueId]) -> (Type<'a>, Vec<ValueId>) {
-        let Some(s) = Tn::ranked(ty) else { return (ty.clone(), dynamic.to_vec()) };
-        let mut dims = ty.dims().unwrap_or_default();
-        let mut kept = Vec::new();
-        let mut it = dynamic.iter();
-        for d in dims.iter_mut() {
-            if *d != Dim::DYNAMIC {
-                continue;
-            }
-            let v = *it.next().expect("one per dynamic dim");
-            match self.const_index(v) {
-                Some(c) if c >= 0 => *d = c,
-                _ => kept.push(v),
-            }
+pub(super) fn cast_into_producer<'a, O: TensorRegistry<'a>>(b: &SSA<'a, O>, cast: OpId) -> bool {
+    preserves_static(b.value_type(b.operand(cast, 0)), b.value_type(b.result(cast, 0)))
+}
+
+/// The `tensor.cast` defining `v` when it can fold into its consumer
+pub(super) fn foldable_cast<'a, O: TensorRegistry<'a>>(b: &SSA<'a, O>, v: ValueId) -> Option<OpId> {
+    def_of::<O, tensor::CastOp<'a>>(b, v).filter(|c| cast_into_consumer(b, *c))
+}
+
+/// `ty` with the dynamic dims whose sizes in `dynamic` are constants made static, and the sizes
+/// still dynamic
+pub(super) fn static_dims<'a, O: TensorRegistry<'a>>(b: &SSA<'a, O>, ty: &Type<'a>, dynamic: &[ValueId]) -> (Type<'a>, Vec<ValueId>) {
+    let Some(s) = Tn::ranked(ty) else { return (ty.clone(), dynamic.to_vec()) };
+    let mut dims = ty.dims().unwrap_or_default();
+    let mut kept = Vec::new();
+    let mut it = dynamic.iter();
+    for d in dims.iter_mut() {
+        if *d != Dim::DYNAMIC {
+            continue;
         }
-        (Tn::with_dims(s, &dims), kept)
+        let v = *it.next().expect("one per dynamic dim");
+        match ofr_int(b, Ofr::V(v)) {
+            Some(c) if c >= 0 => *d = c,
+            _ => kept.push(v),
+        }
     }
+    (Tn::with_dims(s, &dims), kept)
+}
 
-    /// The operand indices of `op`'s inits, through `DestinationStyleOpInterface`: a contiguous
-    /// run; `None` if `op` is not destination style
-    pub fn dps_inits(&self, op: OpId) -> Option<core::ops::Range<usize>> {
-        let i = self.iface::<dyn DestinationStyleOpInterface<'static, crate::BodyCx>>(op)?;
-        let at: Vec<usize> = i.get_dps_inits_mutable(self, op).into_iter().map(|(_, k)| k).collect();
-        Some(match (at.first(), at.last()) {
-            (Some(s), Some(e)) => *s..*e + 1,
-            _ => 0..0,
-        })
+/// The value `tensor.pad` `pad` pads with, when it is the same everywhere: a constant, or a value
+/// from outside its region
+pub(super) fn constant_padding<'a, O: TensorRegistry<'a>>(b: &SSA<'a, O>, pad: OpId) -> Option<ValueId> {
+    let block = *b.blocks(b.region(pad, 0)).first()?;
+    let y = b.last_op(block)?;
+    if !b.is::<tensor::YieldOp<'a>>(y) {
+        return None;
     }
-
-    pub fn constant_padding(&self, pad: OpId) -> Option<ValueId> {
-        let region = self[pad].regions()[0];
-        let block = *self[region].blocks.first()?;
-        let y = self.last_op(block)?;
-        if !self[y].is::<tensor::YieldOp>() {
-            return None;
-        }
-        let v = self[y].operands()[0];
-        if self.constant_of(v).is_some() {
-            return Some(v);
-        }
-        match self.def_op(v) {
-            Some(d) if self[d].parent == Some(block) => None,
-            _ if matches!(self[v].def, crate::Def::Arg(b, _) if b == block) => None,
-            _ => Some(v),
-        }
+    let v = b.operand(y, 0);
+    if constant_of(b, v).is_some() {
+        return Some(v);
+    }
+    match b.def(v) {
+        Def::Result(d, _) if b.parent_block(d) == Some(block) => None,
+        Def::Arg(k, _) if k == block => None,
+        _ => Some(v),
     }
 }
 
@@ -240,120 +315,137 @@ fn reshape_constant<'a>(c: Option<&Attribute<'a>>, ty: &Type<'a>) -> Option<Attr
     Tn::static_shape(ty).then(|| Const { ty: ty.clone(), ..c }.into())
 }
 
-impl<'a> Rewriter<'_, 'a> {
-    pub fn tensor_cast(&mut self, v: ValueId, ty: Type<'a>) -> ValueId {
-        let vt = self.body[v].ty.clone();
-        self.put(tensor::CastOp { source: v, source_ty: vt, dest: ty, ..Default::default() })
-    }
+/// A `tensor.cast` of `v` to `ty`, at the insertion point
+pub(super) fn tensor_cast<'a, O: TensorRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, v: ValueId, ty: Type<'a>) -> ValueId {
+    let parts = tensor::CastOpParts { source: v, source_ty: rw.ssa().value_type(v).clone(), dest: ty };
+    rw.put(tensor::CastOp::default(), tensor::CastOp::state(parts, Vec::new(), None))
+}
 
-    fn replace_with_cast(&mut self, op: OpId, v: ValueId, ty: Type<'a>) {
-        self.replace_by(op, tensor::CastOp { source: v, source_ty: self.body[v].ty.clone(), dest: ty, ..Default::default() });
-    }
+/// `op` replaced by a `tensor.cast` of `v` to `ty`
+pub(super) fn replace_with_cast<'a, O: TensorRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, op: OpId, v: ValueId, ty: Type<'a>) {
+    let parts = tensor::CastOpParts { source: v, source_ty: rw.ssa().value_type(v).clone(), dest: ty };
+    rw.replace_with(op, tensor::CastOp::default(), tensor::CastOp::state(parts, Vec::new(), None));
+}
 
-    /// `tensor.pad` like `pad`, of `src` padded by `low` and `high` to type `ty`, its region empty
-    fn pad_op(&mut self, pad: OpId, src: ValueId, low: &[Ofr], high: &[Ofr], ty: Type<'a>) -> tensor::PadOp<'a> {
-        let nofold = self.body[pad].typed::<tensor::PadOp>().is_some_and(|p| p.nofold);
-        let ((lo, slo), (hi, shi)) = (slice::ofr_parts(low), slice::ofr_parts(high));
-        let region = self.body.new_region();
-        tensor::PadOp { source: src, low: lo, high: hi, static_low: slo, static_high: shi, nofold, region, source_ty: self.body[src].ty.clone(), low_ty: Type::Index, high_ty: Type::Index, result: ty, ..Default::default() }
-    }
+/// A `tensor.pad` like `pad` (its `nofold`, its discardable attributes), of `src` padded by
+/// `low` and `high` to type `ty`, at the insertion point, with `pad`'s region moved into it
+pub(super) fn new_pad<'a, O: TensorRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, pad: OpId, src: ValueId, low: &[Ofr], high: &[Ofr], ty: Type<'a>) -> ValueId {
+    let b = rw.ssa();
+    let nofold = nofold(b, pad);
+    let ((lo, static_low), (hi, static_high)) = (ofr_parts(low), ofr_parts(high));
+    let region = b.region(pad, 0);
+    let attrs = b.attrs(pad).to_vec();
+    // the region of the parts: state makes it empty whatever id it is given; the old one's
+    let parts = tensor::PadOpParts { source: src, low: lo, high: hi, region, source_ty: b.value_type(src).clone(), low_ty: Type::Index, high_ty: Type::Index, result: ty };
+    let new = rw.create(tensor::PadOp { static_low, static_high, nofold }, tensor::PadOp::state(parts, attrs, None));
+    let into = rw.ssa().region(new, 0);
+    rw.inline_region(region, into, 0);
+    rw.ssa().result(new, 0)
+}
 
-    /// `pad` put before the insertion point, with `from`'s discardable attributes and its region
-    /// (taken or cloned)
-    fn new_pad(&mut self, pad: tensor::PadOp<'a>, from: OpId, take: bool) -> OpId {
-        let new = self.emit(pad);
-        let attrs = self.body[from].attributes();
-        self.body[new].set_attributes(attrs);
-        let (src, into) = (self.body[from].regions()[0], self.body[new].regions()[0]);
-        if take {
-            self.inline_region_before(src, into, None);
-        } else {
-            self.clone_region_before(src, into, None, &mut Mapping::default());
-        }
-        new
-    }
-
-    fn before_parallel_parent(&mut self, op: OpId) {
-        if let Some(p) = self.body.parent_op(op).filter(|p| self.body[*p].is::<scf::InParallelOp>()) {
-            self.set_before(p);
-        } else {
-            self.set_before(op);
-        }
+/// The insertion point before `op`, or before its parent when that is an `scf.forall.in_parallel`
+fn before_parallel_parent<'a, O: TensorRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, op: OpId) {
+    match rw.ssa().parent_op(op).filter(|p| rw.ssa().is::<scf::InParallelOp<'a>>(*p)) {
+        Some(p) => rw.set_before(p),
+        None => rw.set_before(op),
     }
 }
 
-fn constant_slice_arguments(rw: &mut Rewriter<'_, '_>, op: OpId, insert: bool) -> bool {
-    let b = &*rw.body;
-    let [mut o, mut s, mut t] = b.slice_lists(op);
-    let changed = if insert {
-        let a = ofr_fold_list(b, &mut o, true, false);
-        let bb = ofr_fold_list(b, &mut s, true, false);
-        let c = ofr_fold_list(b, &mut t, false, true);
-        a || bb || c
-    } else {
-        let a = ofr_fold_list(b, &mut o, true, false);
-        let bb = ofr_fold_list(b, &mut s, true, false);
-        let c = ofr_fold_list(b, &mut t, false, false);
-        a || bb || c
-    };
-    if !changed {
+/// `a + b` of two indices, folded when both are constants, else an `affine.apply` of their sum
+/// at the insertion point (upstream `makeComposedFoldedAffineApply` of `d0 + d1`)
+pub(super) fn add_index<'a, O: TensorRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, a: Ofr, b: Ofr) -> Ofr {
+    let (ca, cb) = (ofr_int(rw.ssa(), a), ofr_int(rw.ssa(), b));
+    if let (Some(x), Some(y)) = (ca, cb) {
+        return Ofr::C(x + y);
+    }
+    let mut operands = Vec::new();
+    let mut expr: Option<AffineExpr> = None;
+    let mut constant = 0;
+    for (o, c) in [(a, ca), (b, cb)] {
+        match (o, c) {
+            (_, Some(k)) => constant += k,
+            (Ofr::V(v), None) => {
+                let d = AffineExpr::Dim(operands.len() as u32);
+                operands.push(v);
+                expr = Some(match expr {
+                    Some(e) => e.add(d),
+                    None => d,
+                });
+            }
+            (Ofr::C(k), None) => constant += k,
+        }
+    }
+    let mut e = expr.expect("one value at least");
+    if constant != 0 {
+        e = e.add(AffineExpr::Const(constant));
+    }
+    let map = AffineMap { dims: operands.len() as u32, syms: 0, results: vec![e] };
+    let parts = affine::ApplyParts { map_operands: operands, operands_ty: Type::Index, result: Type::Index };
+    Ofr::V(rw.put(affine::Apply { map: Attribute::from(&map) }, affine::Apply::state(parts, Vec::new(), None)))
+}
+
+/// A slice op (`tensor.extract_slice`, `tensor.insert_slice`, `tensor.parallel_insert_slice`,
+/// `insert`) with its constant index operands folded into its static lists (upstream
+/// `OpWithOffsetSizesAndStridesConstantArgumentFolder`)
+pub(super) fn constant_slice_arguments<'a, O: TensorRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, op: OpId, insert: bool) -> bool {
+    let b = rw.ssa();
+    let Some([mut o, mut s, mut t]) = slice_lists(b, op) else { return false };
+    let c1 = ofr_fold_list(b, &mut o, true, false);
+    let c2 = ofr_fold_list(b, &mut s, true, false);
+    let c3 = ofr_fold_list(b, &mut t, false, insert);
+    if !(c1 || c2 || c3) {
         return false;
     }
-    let base = b[op].operands()[usize::from(insert)];
-    let Some(bt) = Tn::ranked(&b[base].ty).cloned() else { return false };
-    if !ofr_in_bounds(&b[base].ty.dims().unwrap_or_default(), &o, &s, &t) {
+    let base = b.operand(op, usize::from(insert));
+    let Some(bt) = Tn::ranked(b.value_type(base)).cloned() else { return false };
+    if !ofr_in_bounds(&b.value_type(base).dims().unwrap_or_default(), &o, &s, &t) {
         return false;
     }
     let lists = [o, s, t];
     if insert {
-        let src = b[op].operands()[0];
-        let rank = b[src].ty.dims().map_or(0, |d| d.len());
+        let src = b.operand(op, 0);
+        let rank = b.value_type(src).dims().map_or(0, |d| d.len());
         let ty = Tn::rank_reduced_slice_type(rank, &bt, &lists[1]);
         let mut to_insert = src;
-        if ty != b[src].ty {
-            let saved = rw.ip;
-            rw.before_parallel_parent(op);
-            to_insert = rw.tensor_cast(src, ty);
-            rw.ip = saved;
+        if ty != *b.value_type(src) {
+            before_parallel_parent(rw, op);
+            to_insert = tensor_cast(rw, src, ty);
         }
-        let dst = rw.body[op].operands()[1];
-        let new = slice::insert_like(&rw.body, op, to_insert, dst, &lists).expect("an insert slice");
+        let dst = rw.ssa().operand(op, 1);
         rw.set_before(op);
-        let n = rw.emit_box(new);
-        let results = rw.body[n].results.to_vec();
-        rw.replace_op(op, &results);
+        replace_insert_like(rw, op, to_insert, dst, &lists)
     } else {
-        let rt = b[b[op].results[0]].ty.clone();
-        let original = b.slice_lists(op);
+        let rt = result_ty(b, op);
+        let Some(original) = slice_lists(b, op) else { return false };
         let ty = Tn::slice_type_dropping(&bt, &original[1], &lists[1], &rt);
         rw.set_before(op);
-        let new = slice::extract_like(&rw.body, op, base, &lists, ty.clone()).expect("an extract slice");
-        let n = rw.emit_box(new);
-        let mut v = rw.body[n].results[0];
+        let mut v = extract_slice(rw, base, &lists, ty.clone());
         if ty != rt {
-            v = rw.tensor_cast(v, rt);
+            v = tensor_cast(rw, v, rt);
         }
         rw.replace_op(op, &[v]);
+        true
     }
-    true
 }
 
-fn insert_slice_cast(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
-    let b = &*rw.body;
-    if b[op].operands().iter().any(|v| b.is_const_index(*v)) {
+/// An insert (`tensor.insert_slice` / `tensor.parallel_insert_slice`) of or into a cast that can
+/// fold, made of the casts' sources (upstream `InsertSliceOpCastFolder`)
+pub(super) fn insert_slice_cast<'a, O: TensorRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+    let b = rw.ssa();
+    if b.operands(op).iter().any(|v| is_const_index(b, *v)) {
         return false;
     }
-    let (src0, dst0) = (b[op].operands()[0], b[op].operands()[1]);
-    let (sc, dc) = (b.foldable_cast(src0).map(|c| b[c].operands()[0]), b.foldable_cast(dst0).map(|c| b[c].operands()[0]));
+    let (src0, dst0) = (b.operand(op, 0), b.operand(op, 1));
+    let (sc, dc) = (foldable_cast(b, src0).map(|c| b.operand(c, 0)), foldable_cast(b, dst0).map(|c| b.operand(c, 0)));
     if sc.is_none() && dc.is_none() {
         return false;
     }
     let (src, dst) = (sc.unwrap_or(src0), dc.unwrap_or(dst0));
-    let (Some(st), Some(dt)) = (Tn::ranked(&b[src].ty).cloned(), Tn::ranked(&b[dst].ty).cloned()) else { return false };
-    let sdims = b[src].ty.dims().unwrap_or_default();
-    let mut static_sizes = b.dense_i64(op, "static_sizes");
+    let (Some(st), Some(dt)) = (Tn::ranked(b.value_type(src)).cloned(), Tn::ranked(b.value_type(dst)).cloned()) else { return false };
+    let sdims = b.value_type(src).dims().unwrap_or_default();
+    let mut static_sizes = dense_i64(b, op, "static_sizes");
     let Some(mask) = Tn::rank_reduction_mask(&static_sizes, &sdims, true) else { return false };
-    let [o, mut s, t] = b.slice_lists(op);
+    let Some([o, mut s, t]) = slice_lists(b, op) else { return false };
     let mut j = 0;
     for (idx, size) in static_sizes.iter_mut().enumerate() {
         if !mask.contains(&idx) && sdims.get(j).is_some_and(|d| *d != Dim::DYNAMIC) {
@@ -366,38 +458,40 @@ fn insert_slice_cast(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
     if !Tn::rank_reduced(&expected, &Type::Shaped(alloc::boxed::Box::new(st))) {
         return false;
     }
-    if !ofr_in_bounds(&b[dst].ty.dims().unwrap_or_default(), &o, &s, &t) {
+    if !ofr_in_bounds(&b.value_type(dst).dims().unwrap_or_default(), &o, &s, &t) {
         return false;
     }
-    let parallel = b[op].is::<tensor::ParallelInsertSliceOp>();
-    let old_dst_ty = b[dst0].ty.clone();
-    let new_dst_ty = b[dst].ty.clone();
-    rw.set_before(op);
+    let parallel = b.is::<tensor::ParallelInsertSliceOp<'a>>(op);
+    let old_dst_ty = b.value_type(dst0).clone();
+    let new_dst_ty = b.value_type(dst).clone();
     let lists = [o, s, t];
-    if parallel {
-        rw.emit(slice::parallel_insert_slice(&rw.body, src, dst, &lists));
-        rw.erase_op(op);
-        return true;
+    rw.set_before(op);
+    if parallel || new_dst_ty == old_dst_ty {
+        return replace_insert_like(rw, op, src, dst, &lists);
     }
-    let mut v = rw.put(slice::insert_slice(&rw.body, src, dst, &lists));
-    if new_dst_ty != old_dst_ty {
-        v = rw.tensor_cast(v, old_dst_ty);
-    }
+    // an insert into the cast's source, cast back to the old type
+    let p = ofr_parts(&lists[0]);
+    let (z, t2) = (ofr_parts(&lists[1]), ofr_parts(&lists[2]));
+    let parts = tensor::InsertSliceOpParts { source: src, dest: dst, offsets: p.0, sizes: z.0, strides: t2.0, source_ty: rw.ssa().value_type(src).clone(), offsets_ty: Type::Index, sizes_ty: Type::Index, strides_ty: Type::Index, result: new_dst_ty };
+    let v = rw.put(tensor::InsertSliceOp { static_offsets: p.1, static_sizes: z.1, static_strides: t2.1 }, tensor::InsertSliceOp::state(parts, Vec::new(), None));
+    let v = tensor_cast(rw, v, old_dst_ty);
     rw.replace_op(op, &[v]);
     true
 }
 
-fn insert_slice_source_cast(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
-    let b = &*rw.body;
-    let (src, dst) = (b[op].operands()[0], b[op].operands()[1]);
-    let (Some(st), Some(sd), Some(dd)) = (Tn::ranked(&b[src].ty).cloned(), b[src].ty.dims(), b[dst].ty.dims()) else { return false };
+/// An insert of a source less static than the slice it fills gets a cast of its source to the
+/// static sizes (upstream `InsertSliceOpSourceCastInserter`)
+pub(super) fn insert_slice_source_cast<'a, O: TensorRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+    let b = rw.ssa();
+    let (src, dst) = (b.operand(op, 0), b.operand(op, 1));
+    let (Some(st), Some(sd), Some(dd)) = (Tn::ranked(b.value_type(src)).cloned(), b.value_type(src).dims(), b.value_type(dst).dims()) else { return false };
     if sd.len() != dd.len() {
         return false;
     }
-    let lists = b.slice_lists(op);
+    let Some(lists) = slice_lists(b, op) else { return false };
     let mut shape = sd.clone();
     for (i, d) in shape.iter_mut().enumerate() {
-        if let Some(c) = b.ofr_int(lists[1][i]) {
+        if let Some(c) = ofr_int(b, lists[1][i]) {
             if c < 0 {
                 return false;
             }
@@ -406,24 +500,84 @@ fn insert_slice_source_cast(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
     }
     let new_ty = Tn::with_dims(&st, &shape);
     let compatible = sd.iter().zip(&shape).all(|(a, c)| *a == Dim::DYNAMIC || *c == Dim::DYNAMIC || a == c);
-    if b[src].ty == new_ty || !Body::preserves_static(&b[src].ty, &new_ty) || !compatible {
+    if *b.value_type(src) == new_ty || !preserves_static(b.value_type(src), &new_ty) || !compatible {
         return false;
     }
-    let saved = rw.ip;
-    rw.before_parallel_parent(op);
-    let cast = rw.tensor_cast(src, new_ty);
-    rw.ip = saved;
-    let new = slice::insert_like(&rw.body, op, cast, dst, &lists).expect("an insert slice");
+    before_parallel_parent(rw, op);
+    let cast = tensor_cast(rw, src, new_ty);
     rw.set_before(op);
-    let n = rw.emit_box(new);
-    let results = rw.body[n].results.to_vec();
-    rw.replace_op(op, &results);
+    replace_insert_like(rw, op, cast, dst, &lists)
+}
+
+/// `op` (a reshape) of a splat constant replaced by the constant reshaped
+pub(super) fn reshape_with_constant<'a, O: TensorRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+    let b = rw.ssa();
+    let Some(c) = constant_of(b, b.operand(op, 0)).and_then(|a| Const::try_from(&a).ok()).filter(|c| c.elements && c.is_splat()) else { return false };
+    let ty = result_ty(b, op);
+    if !Tn::static_shape(&ty) {
+        return false;
+    }
+    let value = Const { ty: ty.clone(), ..c }.into();
+    rw.replace_with(op, arith::Constant { value }, arith::Constant::state(arith::ConstantParts { result: ty }, Vec::new(), None));
     true
+}
+
+/// `op` (a reshape) of a static `tensor.splat` replaced by a splat of the result type
+pub(super) fn reshape_with_splat<'a, O: TensorRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+    let b = rw.ssa();
+    let Some(s) = def_of::<O, tensor::SplatOp<'a>>(b, b.operand(op, 0)) else { return false };
+    if !Tn::static_shape(&result_ty(b, s)) {
+        return false;
+    }
+    let (input, aggregate) = (b.operand(s, 0), result_ty(b, op));
+    let parts = tensor::SplatOpParts { input, dynamic_sizes: Vec::new(), input_ty: b.value_type(input).clone(), dynamic_sizes_ty: Type::Index, aggregate };
+    rw.replace_with(op, tensor::SplatOp::default(), tensor::SplatOp::state(parts, Vec::new(), None));
+    true
+}
+
+/// `op` (a reshape) of a `tensor.from_elements` replaced by one of the result type
+pub(super) fn reshape_with_from_elements<'a, O: TensorRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+    let b = rw.ssa();
+    let Some(fe) = def_of::<O, tensor::FromElementsOp<'a>>(b, b.operand(op, 0)) else { return false };
+    let result = result_ty(b, op);
+    if !Tn::static_shape(&result) {
+        return false;
+    }
+    let elements = b.operands(fe).to_vec();
+    let parts = tensor::FromElementsOpParts { elements_ty: types(b, &elements), elements, result };
+    rw.replace_with(op, tensor::FromElementsOp::default(), tensor::FromElementsOp::state(parts, Vec::new(), None));
+    true
+}
+
+/// The type of a `tensor.concat` of `inputs` along `dim`
+pub(super) fn concat_type<'a, O: TensorRegistry<'a>>(b: &SSA<'a, O>, inputs: &[ValueId], dim: usize) -> Option<Type<'a>> {
+    let types: Vec<Vec<i64>> = inputs.iter().map(|v| b.value_type(*v).dims()).collect::<Option<_>>()?;
+    let rank = types.first()?.len();
+    let mut sizes = vec![Dim::DYNAMIC; rank];
+    for (i, s) in sizes.iter_mut().enumerate() {
+        if i == dim {
+            *s = types.iter().try_fold(0i64, |acc, t| (t[i] != Dim::DYNAMIC).then(|| acc + t[i])).unwrap_or(Dim::DYNAMIC);
+            continue;
+        }
+        for t in &types {
+            if *s == Dim::DYNAMIC {
+                *s = t[i];
+            }
+        }
+    }
+    Some(Tn::tensor(&sizes, b.value_type(inputs[0]).element_type().clone(), Vec::new()))
+}
+
+pub(super) fn concat_dim<'a, O: TensorRegistry<'a>>(b: &SSA<'a, O>, op: OpId) -> usize {
+    match prop(b, op, "dim") {
+        Some(Attribute::Int { lit, .. }) => lit.parse().unwrap_or(0),
+        _ => 0,
+    }
 }
 
 /// The tensor ops with a folder
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum TensorFold {
+pub(super) enum TensorFold {
     Concat,
     Dim,
     Extract,
@@ -440,206 +594,75 @@ enum TensorFold {
     Splat,
 }
 
-crate::patterns::canonicalize::op_folds!(implement_folds, TensorCanon::fold;
-    tensor::ConcatOp => TensorFold::Concat,
-    tensor::DimOp => TensorFold::Dim,
-    tensor::ExtractOp => TensorFold::Extract,
-    tensor::FromElementsOp => TensorFold::FromElements,
-    tensor::GatherOp => TensorFold::Gather,
-    tensor::InsertOp => TensorFold::Insert,
-    tensor::RankOp => TensorFold::Rank,
-    tensor::ReshapeOp => TensorFold::Reshape,
-    tensor::ExpandShapeOp => TensorFold::ExpandShape,
-    tensor::CollapseShapeOp => TensorFold::CollapseShape,
-    tensor::ExtractSliceOp => TensorFold::ExtractSlice,
-    tensor::InsertSliceOp => TensorFold::InsertSlice,
-    tensor::PadOp => TensorFold::Pad,
-    tensor::SplatOp => TensorFold::Splat,
-);
-
-pub struct TensorCanon;
-
-
-pub struct FoldTensorCastProducerOp;
-
-impl crate::Pattern for FoldTensorCastProducerOp {
-    fn name(&self) -> &str {
-        "FoldTensorCastProducerOp"
-    }
-
-    fn root(&self) -> Option<core::any::TypeId> {
-        None
-    }
-
-    fn rewrite(&self, rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
-        let b = &*rw.body;
-        let Some(inits) = b.dps_inits(op) else { return false };
-        if b[op].is::<tensor::InsertSliceOp>() || b.has(op, Trait::LoopLikeOpInterface) || (b[op].is::<linalg::PackOp>() || b[op].is::<linalg::UnPackOp>()) {
-            return false;
-        }
-        let foldable = |v: &ValueId| !matches!(b[*v].def, crate::Def::Arg(..)) && b.foldable_cast(*v).is_some();
-        if !b[op].operands().iter().any(foldable) {
-            return false;
-        }
-        let mut types = b.types(&b[op].results);
-        let mut ops = Vec::new();
-        let mut k = 0;
-        for (i, v) in b[op].operands().iter().enumerate() {
-            let n = b.foldable_cast(*v).map_or(*v, |c| b[c].operands()[0]);
-            ops.push(n);
-            if inits.contains(&i) && !matches!(&b[n].ty, Type::Shaped(s) if s.kind == ShapedKind::MemRef) {
-                if let Some(t) = types.get_mut(k) {
-                    *t = b[n].ty.clone();
-                }
-                k += 1;
-            }
-        }
-        let old = b.types(&b[op].results);
-        let mut map = Mapping::default();
-        rw.set_before(op);
-        let new = rw.body.clone_op(op, &mut map);
-        rw.body.set_operands(new, ops);
-        let results = rw.body[new].results.clone();
-        for (r, t) in results.iter().zip(&types) {
-            rw.body[*r].ty = t.clone();
-        }
-        rw.insert(new);
-        for nested in rw.body.ops_in(new).into_iter().skip(1) {
-            rw.notify_inserted(nested);
-        }
-        let mut repl = Vec::new();
-        for (r, t) in results.into_iter().zip(old) {
-            repl.push(if rw.body[r].ty != t { rw.tensor_cast(r, t) } else { r });
-        }
-        rw.replace_op(op, &repl);
-        true
-    }
+pub(super) struct Folder<'b, 'a, O> {
+    pub(super) b: &'b mut SSA<'a, O>,
+    pub(super) op: OpId,
+    pub(super) c: Operands<'b, 'a>,
 }
 
-fn concat_dim(b: &Body<'_>, op: OpId) -> usize {
-    match b[op].get("dim") {
-        Some(Attribute::Int { lit, .. }) => lit.parse().unwrap_or(0),
-        _ => 0,
-    }
-}
-
-impl<'a> Body<'a> {
-    pub fn concat_type(&self, inputs: &[ValueId], dim: usize) -> Option<Type<'a>> {
-        let types: Vec<Vec<i64>> = inputs.iter().map(|v| self[*v].ty.dims()).collect::<Option<_>>()?;
-        let rank = types.first()?.len();
-        let mut sizes = vec![Dim::DYNAMIC; rank];
-        for (i, s) in sizes.iter_mut().enumerate() {
-            if i == dim {
-                *s = types.iter().try_fold(0i64, |acc, t| (t[i] != Dim::DYNAMIC).then(|| acc + t[i])).unwrap_or(Dim::DYNAMIC);
-                continue;
-            }
-            for t in &types {
-                if *s == Dim::DYNAMIC {
-                    *s = t[i];
-                }
-            }
-        }
-        Some(Tn::tensor(&sizes, self[inputs[0]].ty.element_type().clone(), Vec::new()))
-    }
-}
-
-fn expand_shape<'a>(b: &Body<'a>, src: ValueId, r: &Reassoc, shape: &[Ofr], ty: Type<'a>) -> tensor::ExpandShapeOp<'a> {
-    let (st, dy) = ofr_split(shape);
-    tensor::ExpandShapeOp { src, output_shape: dy, reassociation: Reshape::attr(r), static_output_shape: Attribute::dense_i64(&st), src_ty: b[src].ty.clone(), output_shape_ty: Type::Index, result: ty, ..Default::default() }
-}
-
-fn reshape_with_constant(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
-    let b = &*rw.body;
-    let Some(c) = b.constant_of(b[op].operands()[0]).and_then(|a| Const::try_from(&a).ok()).filter(|c| c.elements && c.is_splat()) else { return false };
-    let ty = b[b[op].results[0]].ty.clone();
-    if !Tn::static_shape(&ty) {
-        return false;
-    }
-    rw.replace_by(op, arith::Constant { value: Const { ty: ty.clone(), ..c }.into(), result: ty, ..Default::default() });
-    true
-}
-
-fn reshape_with_splat(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
-    let b = &*rw.body;
-    let Some(s) = b.def_of::<tensor::SplatOp>(b[op].operands()[0]) else { return false };
-    if !Tn::static_shape(&b[b[s].results[0]].ty) {
-        return false;
-    }
-    let (input, ty) = (b[s].operands()[0], b[b[op].results[0]].ty.clone());
-    rw.replace_by(op, tensor::SplatOp { input, input_ty: rw.body[input].ty.clone(), dynamic_sizes_ty: Type::Index, aggregate: ty, ..Default::default() });
-    true
-}
-
-fn reshape_with_from_elements(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
-    let b = &*rw.body;
-    let Some(fe) = b.def_of::<tensor::FromElementsOp>(b[op].operands()[0]) else { return false };
-    let ty = b[b[op].results[0]].ty.clone();
-    if !Tn::static_shape(&ty) {
-        return false;
-    }
-    let els = b[fe].operands();
-    { let o_: &[ValueId] = &els; rw.replace_by(op, tensor::FromElementsOp { elements: o_[0..].to_vec(), elements_ty: rw.body.types(&o_[0..]), result: ty, ..Default::default() }) };
-    true
-}
-
-impl TensorCanon {
-    fn fold<'a>(b: &mut Body<'a>, op: OpId, c: &[Option<Attribute<'a>>], kind: TensorFold) -> Fold<'a> {
-        let ops = b[op].operands();
-        let Some(&res) = b[op].results.first() else { return Fold::Failed };
-        let rt = b[res].ty.clone();
+impl<'a, O: TensorRegistry<'a>> Folder<'_, 'a, O> {
+    pub(super) fn fold(&mut self, kind: TensorFold) -> FoldResult<'a> {
+        let (b, op, c) = (&mut *self.b, self.op, self.c);
+        let ops = b.operands(op).to_vec();
+        let Some(&res) = b.results(op).first() else { return FoldResult::Failed };
+        let rt = b.value_type(res).clone();
+        let cst = |i: usize| c.get(i).and_then(Option::as_ref);
+        let int = |i: usize| cst(i).and_then(|a| Const::try_from(a).ok()).filter(|c| !c.elements).and_then(|c| c.as_int()).map(|i| i.signed() as i64);
         match kind {
-            TensorFold::Concat if ops.len() == 1 && b[ops[0]].ty == rt => Folded::Value(ops[0]).into(),
+            TensorFold::Concat if ops.len() == 1 && *b.value_type(ops[0]) == rt => Folded::Value(ops[0]).into(),
+            TensorFold::Concat => FoldResult::Failed,
             TensorFold::Dim => {
-                let Some(i) = c[1].as_ref().and_then(|a| Const::try_from(a).ok()).filter(|c| !c.elements).and_then(|c| c.as_int()).map(|i| i.signed() as i64) else { return Fold::Failed };
-                let Some(dims) = Tn::ranked(&b[ops[0]].ty).and_then(|_| (b[ops[0]].ty).dims()) else { return Fold::Failed };
+                let Some(i) = int(1) else { return FoldResult::Failed };
+                let Some(dims) = Tn::ranked(b.value_type(ops[0])).and_then(|_| b.value_type(ops[0]).dims()) else { return FoldResult::Failed };
                 if i < 0 || i as usize >= dims.len() {
-                    return Fold::Failed;
+                    return FoldResult::Failed;
                 }
                 if dims[i as usize] != Dim::DYNAMIC {
                     return Folded::Attr(Attribute::index(dims[i as usize])).into();
                 }
-                if let Some(g) = b.def_of::<tensor::GenerateOp>(ops[0]) {
+                if let Some(g) = def_of::<O, tensor::GenerateOp<'a>>(b, ops[0]) {
                     let k = dims[..i as usize].iter().filter(|d| **d == Dim::DYNAMIC).count();
-                    return Folded::Value(b[g].operands()[k]).into();
+                    return Folded::Value(b.operand(g, k)).into();
                 }
-                if let Some(s) = b.def_of::<tensor::ExtractSliceOp>(ops[0]) {
-                    let src_rank = (b[b[s].operands()[0]].ty).dims().map_or(0, |d| d.len());
+                if let Some(s) = def_of::<O, tensor::ExtractSliceOp<'a>>(b, ops[0]) {
+                    let src_rank = b.value_type(b.operand(s, 0)).dims().map_or(0, |d| d.len());
                     if src_rank == dims.len()
-                        && let Ofr::V(v) = b.slice_lists(s)[1][i as usize]
+                        && let Some([_, sizes, _]) = slice_lists(b, s)
+                        && let Ofr::V(v) = sizes[i as usize]
                     {
                         return Folded::Value(v).into();
                     }
                 }
-                match b.foldable_cast(ops[0]) {
+                match foldable_cast(b, ops[0]) {
                     Some(cast) => {
-                        let src = b[cast].operands()[0];
+                        let src = b.operand(cast, 0);
                         b.set_operand(op, 0, src);
-                        Fold::InPlace
+                        FoldResult::InPlace
                     }
-                    None => Fold::Failed,
+                    None => FoldResult::Failed,
                 }
             }
             TensorFold::Extract => {
-                let elements = c[0].as_ref().and_then(Const::elements_attr);
+                let elements = cst(0).and_then(|a| Const::try_from(a).ok()).filter(|k| k.elements);
                 if let Some(k) = elements.as_ref().filter(|k| k.is_splat()) {
                     return Folded::Attr(Const::scalar(k.values[0], k.ty.element_type().clone()).into()).into();
                 }
                 let mut idx = Vec::new();
-                for a in &c[1..] {
-                    let Some(i) = a.as_ref().and_then(|a| Const::try_from(a).ok()).filter(|c| !c.elements).and_then(|c| c.as_int()) else { return Fold::Failed };
-                    idx.push(i.signed() as i64);
+                for i in 1..ops.len() {
+                    let Some(x) = int(i) else { return FoldResult::Failed };
+                    idx.push(x);
                 }
-                if let Some(fe) = b.def_of::<tensor::FromElementsOp>(ops[0]) {
-                    let dims = (b[b[fe].results[0]].ty).dims().unwrap_or_default();
+                if let Some(fe) = def_of::<O, tensor::FromElementsOp<'a>>(b, ops[0]) {
+                    let dims = result_ty(b, fe).dims().unwrap_or_default();
                     let (mut flat, mut stride) = (0i64, 1i64);
                     for i in (0..dims.len()).rev() {
                         flat += idx[i] * stride;
                         stride *= dims[i];
                     }
-                    if flat < 0 || flat as usize >= b[fe].operands().len() {
-                        return Fold::Failed;
+                    if flat < 0 || flat as usize >= b.operands(fe).len() {
+                        return FoldResult::Failed;
                     }
-                    return Folded::Value(b[fe].operands()[flat as usize]).into();
+                    return Folded::Value(b.operand(fe, flat as usize)).into();
                 }
                 if let Some(k) = elements {
                     let dims = k.ty.dims().unwrap_or_default();
@@ -648,61 +671,61 @@ impl TensorCanon {
                         return Folded::Attr(Const::scalar(k.at(flat as usize), k.ty.element_type().clone()).into()).into();
                     }
                 }
-                if let Some(ins) = b.def_of::<tensor::InsertOp>(ops[0]) {
-                    let same = |x: ValueId, y: ValueId| x == y || b.constant_of(x).is_some_and(|a| Some(a) == b.constant_of(y));
-                    let ii = &b[ins].operands()[2..];
-                    if b[b[ins].operands()[0]].ty == rt && ii.len() == ops.len() - 1 && ii.iter().zip(&ops[1..]).all(|(x, y)| same(*x, *y)) {
-                        return Folded::Value(b[ins].operands()[0]).into();
+                if let Some(ins) = def_of::<O, tensor::InsertOp<'a>>(b, ops[0]) {
+                    let same = |x: ValueId, y: ValueId| x == y || constant_of(b, x).is_some_and(|a| Some(a) == constant_of(b, y));
+                    let ii = &b.operands(ins)[2..];
+                    if *b.value_type(b.operand(ins, 0)) == rt && ii.len() == ops.len() - 1 && ii.iter().zip(&ops[1..]).all(|(x, y)| same(*x, *y)) {
+                        return Folded::Value(b.operand(ins, 0)).into();
                     }
                 }
-                Fold::Failed
+                FoldResult::Failed
             }
             TensorFold::FromElements => {
-                let Some(vals) = c.iter().map(|a| a.as_ref().and_then(|a| Const::try_from(a).ok()).filter(|c| !c.elements).map(|c| c.values[0])).collect::<Option<Vec<_>>>() else { return Fold::Failed };
+                let Some(vals) = (0..ops.len()).map(|i| cst(i).and_then(|a| Const::try_from(a).ok()).filter(|c| !c.elements).map(|c| c.values[0])).collect::<Option<Vec<_>>>() else { return FoldResult::Failed };
                 Folded::Attr(Const { ty: rt, values: vals, elements: true }.into()).into()
             }
-            TensorFold::Gather => reshape_constant(c[0].as_ref(), &rt).map_or(Fold::Failed, |a| Folded::Attr(a).into()),
+            TensorFold::Gather => reshape_constant(cst(0), &rt).map_or(FoldResult::Failed, |a| Folded::Attr(a).into()),
             TensorFold::Insert => {
-                let (Some(s), Some(d)) = (c[0].as_ref().and_then(|a| Const::try_from(a).ok()), c[1].as_ref().and_then(|a| Const::try_from(a).ok())) else { return Fold::Failed };
+                let (Some(s), Some(d)) = (cst(0).and_then(|a| Const::try_from(a).ok()), cst(1).and_then(|a| Const::try_from(a).ok())) else { return FoldResult::Failed };
                 if d.elements && d.is_splat() && s.values.first() == d.values.first() && d.ty.element_type() == &s.ty {
-                    return Folded::Attr(c[1].clone().expect("constant")).into();
+                    return Folded::Attr(cst(1).cloned().expect("constant")).into();
                 }
-                Fold::Failed
+                FoldResult::Failed
             }
-            TensorFold::Rank => match b[ops[0]].ty.shape() {
+            TensorFold::Rank => match b.value_type(ops[0]).shape() {
                 Some(d) => Folded::Attr(Attribute::index(d.len() as i64)).into(),
-                None => Fold::Failed,
+                None => FoldResult::Failed,
             },
             TensorFold::Reshape => {
-                if let Some(a) = reshape_constant(c[0].as_ref(), &rt) {
+                if let Some(a) = reshape_constant(cst(0), &rt) {
                     return Folded::Attr(a).into();
                 }
-                if let Some(p) = b.def_of::<tensor::ReshapeOp>(ops[0]) {
-                    let s = b[p].operands()[0];
+                if let Some(p) = def_of::<O, tensor::ReshapeOp<'a>>(b, ops[0]) {
+                    let s = b.operand(p, 0);
                     b.set_operand(op, 0, s);
-                    return Fold::InPlace;
+                    return FoldResult::InPlace;
                 }
                 let src = ops[0];
-                if Tn::ranked(&b[src].ty).is_none() || b[src].ty != rt {
-                    return Fold::Failed;
+                if Tn::ranked(b.value_type(src)).is_none() || *b.value_type(src) != rt {
+                    return FoldResult::Failed;
                 }
                 let dims = rt.dims().unwrap_or_default();
                 if dims.len() <= 1 {
                     return Folded::Value(src).into();
                 }
-                if let Some(fe) = b.def_of::<tensor::FromElementsOp>(ops[1]) {
-                    let els = &b[fe].operands();
+                if let Some(fe) = def_of::<O, tensor::FromElementsOp<'a>>(b, ops[1]) {
+                    let els = b.operands(fe);
                     let mut noop = dims.len() == els.len();
                     for (id, e) in els.iter().enumerate() {
                         if !noop {
                             break;
                         }
-                        if let Some(k) = b.const_index(*e) {
+                        if let Some(k) = ofr_int(b, Ofr::V(*e)) {
                             noop &= k == dims[id];
                             continue;
                         }
-                        if let Some(d) = b.def_of::<tensor::DimOp>(*e) {
-                            noop &= b[d].operands()[0] == src && b.const_index(b[d].operands()[1]) == Some(id as i64);
+                        if let Some(d) = def_of::<O, tensor::DimOp<'a>>(b, *e) {
+                            noop &= b.operand(d, 0) == src && ofr_int(b, Ofr::V(b.operand(d, 1))) == Some(id as i64);
                             continue;
                         }
                         noop = false;
@@ -711,87 +734,64 @@ impl TensorCanon {
                         return Folded::Value(src).into();
                     }
                 }
-                Fold::Failed
+                FoldResult::Failed
             }
-            TensorFold::ExpandShape => b.fold_reshape(op, crate::Shapes::Tensor, true, c[0].as_ref()),
-            TensorFold::CollapseShape => b.fold_reshape(op, crate::Shapes::Tensor, false, c[0].as_ref()),
+            TensorFold::ExpandShape => fold_reshape::<O, TensorShapes>(b, op, true, cst(0)),
+            TensorFold::CollapseShape => fold_reshape::<O, TensorShapes>(b, op, false, cst(0)),
             TensorFold::ExtractSlice => {
-                if let Some(a) = reshape_constant(c[0].as_ref(), &rt) {
+                if let Some(a) = reshape_constant(cst(0), &rt) {
                     return Folded::Attr(a).into();
                 }
                 let src = ops[0];
-                if b[src].ty == rt && b.identity_slice(op, &rt.dims().unwrap_or_default()) {
+                if *b.value_type(src) == rt && identity_slice(b, op, &rt.dims().unwrap_or_default()) {
                     return Folded::Value(src).into();
                 }
-                if let Some(ins) = b.def_of::<tensor::InsertSliceOp>(src)
-                    && b[b[ins].operands()[0]].ty == rt
-                    && b.slice_lists(ins) == b.slice_lists(op)
+                if let Some(ins) = def_of::<O, tensor::InsertSliceOp<'a>>(b, src)
+                    && *b.value_type(b.operand(ins, 0)) == rt
+                    && slice_lists(b, ins) == slice_lists(b, op)
                 {
-                    return Folded::Value(b[ins].operands()[0]).into();
+                    return Folded::Value(b.operand(ins, 0)).into();
                 }
-                Fold::Failed
+                FoldResult::Failed
             }
             TensorFold::InsertSlice => {
                 let (src, dst) = (ops[0], ops[1]);
-                if Tn::static_shape(&b[src].ty) && Tn::static_shape(&rt) && b[src].ty == rt && b.identity_slice(op, &rt.dims().unwrap_or_default()) {
+                if Tn::static_shape(b.value_type(src)) && Tn::static_shape(&rt) && *b.value_type(src) == rt && identity_slice(b, op, &rt.dims().unwrap_or_default()) {
                     return Folded::Value(src).into();
                 }
-                if let Some(prev) = b.def_of::<tensor::InsertSliceOp>(dst)
-                    && b[b[prev].operands()[0]].ty == b[src].ty
-                    && b.slice_lists(prev) == b.slice_lists(op)
+                if let Some(prev) = def_of::<O, tensor::InsertSliceOp<'a>>(b, dst)
+                    && b.value_type(b.operand(prev, 0)) == b.value_type(src)
+                    && slice_lists(b, prev) == slice_lists(b, op)
                 {
-                    let d = b[prev].operands()[1];
+                    let d = b.operand(prev, 1);
                     b.set_operand(op, 1, d);
-                    return Fold::InPlace;
+                    return FoldResult::InPlace;
                 }
-                if let Some(ext) = b.def_of::<tensor::ExtractSliceOp>(src)
-                    && b[ext].operands()[0] == dst
-                    && b.slice_lists(ext) == b.slice_lists(op)
+                if let Some(ext) = def_of::<O, tensor::ExtractSliceOp<'a>>(b, src)
+                    && b.operand(ext, 0) == dst
+                    && slice_lists(b, ext) == slice_lists(b, op)
                 {
-                    return Folded::Value(b[ext].operands()[0]).into();
+                    return Folded::Value(b.operand(ext, 0)).into();
                 }
-                if b.slice_lists(op)[1].iter().any(|s| b.ofr_int(*s) == Some(0)) {
+                if slice_lists(b, op).is_some_and(|[_, s, _]| s.iter().any(|x| ofr_int(b, *x) == Some(0))) {
                     return Folded::Value(dst).into();
                 }
-                Fold::Failed
+                FoldResult::Failed
             }
             TensorFold::Pad => {
                 let src = ops[0];
-                if Tn::static_shape(&rt) && rt == b[src].ty && b[op].get("nofold").is_none() {
+                if Tn::static_shape(&rt) && rt == *b.value_type(src) && !nofold(b, op) {
                     return Folded::Value(src).into();
                 }
-                Fold::Failed
+                FoldResult::Failed
             }
-            TensorFold::Splat => match &c[0] {
+            TensorFold::Splat => match cst(0) {
                 Some(a @ (Attribute::Int { .. } | Attribute::Float { .. })) if Tn::static_shape(&rt) => match Const::try_from(a) {
                     Ok(k) => Folded::Attr(Const::splat(k.values[0], rt).into()).into(),
-                    Err(()) => Fold::Failed,
+                    Err(()) => FoldResult::Failed,
                 },
-                _ => Fold::Failed,
+                _ => FoldResult::Failed,
             },
-            _ => Fold::Failed,
         }
-    }
-
-    pub fn canonicalization(set: &mut crate::PatternSet) {
-        set.add(FoldTensorCastProducerOp);
-        set.add(ChainedTensorBitcast);
-        set.add(ChainedTensorCast).add(TensorCastExtractSlice);
-        set.add_boxed(alloc::boxed::Box::new(ComposeReassociative { name: "ComposeCollapseOfCollapse", dialect: crate::Shapes::Tensor, expand: false }));
-        set.add_boxed(alloc::boxed::Box::new(ComposeCollapseOfExpand { name: "ComposeCollapseOfExpandOp", dialect: crate::Shapes::Tensor }));
-        set.add(CollapseWithConstant).add(CollapseWithSplat).add(CollapseWithFromElements).add(FoldCollapseOfCastOp);
-        set.add(SingleInputConcatOp).add(InferConcatOperandTypes).add(InferConcatResultType);
-        set.add(DimOfCastOp).add(DimOfDestStyleOp).add(DimOfReshapeOp);
-        set.add(FoldEmptyTensorWithCastOp).add(FoldEmptyTensorWithDimOp).add(ReplaceEmptyTensorStaticShapeDims);
-        set.add_boxed(alloc::boxed::Box::new(ComposeReassociative { name: "ComposeExpandOfExpand", dialect: crate::Shapes::Tensor, expand: true }));
-        set.add_boxed(alloc::boxed::Box::new(ComposeExpandOfCollapse { name: "ComposeExpandOfCollapseOp", dialect: crate::Shapes::Tensor }));
-        set.add(ConvertToStaticExpandShape).add(ExpandWithConstant).add(ExpandWithSplat).add(ExpandWithFromElements);
-        set.add(ExtractFromTensorCast);
-        set.add(ExtractSliceConstantArguments).add(ExtractSliceOpCastFolder);
-        set.add(ExtractElementFromIndexCast);
-        set.add(ExtractFromTensorGenerate).add(StaticTensorGenerate);
-        set.add(InsertSliceConstantArguments).add(InsertSliceOpCastFolder).add(InsertSliceOpSourceCastInserter);
-        set.add(FoldStaticZeroPadding).add(FoldSourceTensorCast).add(FoldTargetTensorCast).add(FoldOrthogonalPaddings).add(FoldStaticPadding).add(FoldConsecutiveConstantPadding);
-        set.add(ParallelInsertSliceConstantArguments).add(ParallelInsertSliceOpCastFolder).add(ParallelInsertSliceOpSourceCastInserter);
     }
 }

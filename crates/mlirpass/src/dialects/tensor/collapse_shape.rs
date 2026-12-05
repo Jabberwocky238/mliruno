@@ -1,36 +1,96 @@
+//! `tensor.collapse_shape`: its fold and canonicalization patterns (upstream `TensorOps.cpp`)
 
-// ---- canonicalization patterns: legacy code moved here as it was, to port onto SSA<O> ----
+use alloc::vec::Vec;
+use mlircontext::{Contains, OpId, SSA};
+use mlirformat::tensor;
 
-    #[rewrite(tensor::CollapseShapeOp)]
-    fn collapse_with_constant<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tensor::CollapseShapeOp<'a>) -> bool {
+use super::_canonicalize::*;
+use crate::rewrite::{Canonicalize, Fold, FoldResult, Operands, Pattern, Rewriter};
+
+impl<'a, O: TensorRegistry<'a>> Fold<'a, O> for tensor::CollapseShapeOp<'a> {
+    fn fold(ssa: &mut SSA<'a, O>, op: OpId, c: Operands<'_, 'a>) -> FoldResult<'a> {
+        Folder { b: ssa, op, c }.fold(TensorFold::CollapseShape)
+    }
+}
+
+impl<'a, O: TensorRegistry<'a>> Canonicalize<'a, O> for tensor::CollapseShapeOp<'a> {
+    type Patterns = (ComposeCollapseOfCollapse<TensorShapes>, (ComposeCollapseOfExpand<TensorShapes>, (CollapseWithConstant, (CollapseWithSplat, (CollapseWithFromElements, (FoldCollapseOfCastOp, ()))))));
+}
+
+/// `CollapseWithConstant` (upstream's canonicalization pattern of the name)
+/// (`FoldReshapeWithConstant` of a collapse)
+pub struct CollapseWithConstant;
+
+impl<'a, O: TensorRegistry<'a>> Pattern<'a, O> for CollapseWithConstant {
+    const NAME: &'static str = "CollapseWithConstant";
+
+    fn matches(op: &O) -> bool {
+        Contains::<tensor::CollapseShapeOp<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
         reshape_with_constant(rw, op)
     }
+}
 
-    #[rewrite(tensor::CollapseShapeOp)]
-    fn collapse_with_splat<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tensor::CollapseShapeOp<'a>) -> bool {
+/// `CollapseWithSplat` (upstream's canonicalization pattern of the name)
+/// (`FoldReshapeWithSplat` of a collapse)
+pub struct CollapseWithSplat;
+
+impl<'a, O: TensorRegistry<'a>> Pattern<'a, O> for CollapseWithSplat {
+    const NAME: &'static str = "CollapseWithSplat";
+
+    fn matches(op: &O) -> bool {
+        Contains::<tensor::CollapseShapeOp<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
         reshape_with_splat(rw, op)
     }
+}
 
-    #[rewrite(tensor::CollapseShapeOp)]
-    fn collapse_with_from_elements<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tensor::CollapseShapeOp<'a>) -> bool {
-        reshape_with_from_elements(rw, op)
+/// `CollapseWithFromElements` (upstream's canonicalization pattern of the name)
+/// (`FoldReshapeWithFromElements` of a collapse)
+pub struct CollapseWithFromElements;
+
+impl<'a, O: TensorRegistry<'a>> Pattern<'a, O> for CollapseWithFromElements {
+    const NAME: &'static str = "CollapseWithFromElements";
+
+    fn matches(op: &O) -> bool {
+        Contains::<tensor::CollapseShapeOp<'a>>::as_op(op).is_some()
     }
 
-    #[rewrite(tensor::CollapseShapeOp)]
-    fn fold_collapse_of_cast_op<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tensor::CollapseShapeOp<'a>) -> bool {
-        let b = &*rw.body;
-        let Some(cast) = b.foldable_cast(b[op].operands()[0]) else { return false };
-        let src = b[cast].operands()[0];
-        let Some(st) = Tn::ranked(&b[src].ty).cloned() else { return false };
-        let r = b.reassociation(op);
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        reshape_with_from_elements(rw, op)
+    }
+}
+
+/// `FoldCollapseOfCastOp` (upstream's canonicalization pattern of the name)
+pub struct FoldCollapseOfCastOp;
+
+impl<'a, O: TensorRegistry<'a>> Pattern<'a, O> for FoldCollapseOfCastOp {
+    const NAME: &'static str = "FoldCollapseOfCastOp";
+
+    fn matches(op: &O) -> bool {
+        Contains::<tensor::CollapseShapeOp<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let b = rw.ssa();
+        let Some(cast) = foldable_cast(b, b.operand(op, 0)) else { return false };
+        let src = b.operand(cast, 0);
+        let Some(st) = Tn::ranked(b.value_type(src)).cloned() else { return false };
+        let r = reassociation(b, op);
         let new_ty = Tn::collapsed_type(&st, &r);
-        let rt = b[b[op].results[0]].ty.clone();
+        let rt = result_ty(b, op);
         if new_ty == rt {
             rw.modify(op, |b| b.set_operand(op, 0, src));
         } else {
+            let parts = tensor::CollapseShapeOpParts { src, src_ty: b.value_type(src).clone(), result: new_ty };
             rw.set_before(op);
-            let n = rw.put(tensor::CollapseShapeOp { src, reassociation: Reshape::attr(&r), src_ty: rw.body[src].ty.clone(), result: new_ty, ..Default::default() });
-            rw.replace_with_cast(op, n, rt);
+            let n = rw.put(tensor::CollapseShapeOp { reassociation: Reshape::attr(&r) }, tensor::CollapseShapeOp::state(parts, Vec::new(), None));
+            replace_with_cast(rw, op, n, rt);
         }
         true
     }
+}

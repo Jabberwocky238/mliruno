@@ -1,143 +1,203 @@
+//! `tensor.pad`: its fold and canonicalization patterns (upstream `TensorOps.cpp`)
 
-// ---- canonicalization patterns: legacy code moved here as it was, to port onto SSA<O> ----
+use alloc::vec::Vec;
+use mlircontext::{Const, Contains, Dim, OpId, ValueId, SSA};
+use mlirformat::{tensor, Ofr};
 
-    #[rewrite(tensor::PadOp)]
-    fn fold_static_zero_padding<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tensor::PadOp<'a>) -> bool {
-        let b = &*rw.body;
-        let [l, h] = b.pad_lists(op);
-        if !l.iter().chain(&h).all(|x| b.ofr_int(*x) == Some(0)) || b[op].get("nofold").is_some() {
-            return false;
-        }
-        let (src, ty) = (b[op].operands()[0], b[b[op].results[0]].ty.clone());
-        rw.replace_with_cast(op, src, ty);
-        true
+use super::_canonicalize::*;
+use crate::rewrite::{Canonicalize, Fold, FoldResult, Operands, Pattern, Rewriter};
+
+impl<'a, O: TensorRegistry<'a>> Fold<'a, O> for tensor::PadOp<'a> {
+    fn fold(ssa: &mut SSA<'a, O>, op: OpId, c: Operands<'_, 'a>) -> FoldResult<'a> {
+        Folder { b: ssa, op, c }.fold(TensorFold::Pad)
+    }
+}
+
+impl<'a, O: TensorRegistry<'a>> Canonicalize<'a, O> for tensor::PadOp<'a> {
+    type Patterns = (FoldStaticZeroPadding, (FoldSourceTensorCast, (FoldTargetTensorCast, (FoldOrthogonalPaddings, (FoldStaticPadding, (FoldConsecutiveConstantPadding, ()))))));
+}
+
+/// `FoldStaticZeroPadding` (upstream's canonicalization pattern of the name)
+pub struct FoldStaticZeroPadding;
+
+impl<'a, O: TensorRegistry<'a>> Pattern<'a, O> for FoldStaticZeroPadding {
+    const NAME: &'static str = "FoldStaticZeroPadding";
+
+    fn matches(op: &O) -> bool {
+        Contains::<tensor::PadOp<'a>>::as_op(op).is_some()
     }
 
-    #[rewrite(tensor::PadOp)]
-    fn fold_source_tensor_cast<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tensor::PadOp<'a>) -> bool {
-        let b = &*rw.body;
-        let src = b[op].operands()[0];
-        let Some(cast) = b.foldable_cast(src) else { return false };
-        let cs = b[cast].operands()[0];
-        let rt = b[b[op].results[0]].ty.clone();
-        let Some(st) = Tn::ranked(&b[cs].ty).cloned() else { return false };
-        let Some(new_ty) = Tn::pad_type(&st, &b.dense_i64(op, "static_low"), &b.dense_i64(op, "static_high"), &rt.dims().unwrap_or_default()) else { return false };
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let b = rw.ssa();
+        let [l, h] = pad_lists(b, op);
+        if !l.iter().chain(&h).all(|x| ofr_int(b, *x) == Some(0)) || nofold(b, op) {
+            return false;
+        }
+        let (src, ty) = (b.operand(op, 0), result_ty(b, op));
+        replace_with_cast(rw, op, src, ty);
+        true
+    }
+}
+
+/// `FoldSourceTensorCast` (upstream's canonicalization pattern of the name)
+pub struct FoldSourceTensorCast;
+
+impl<'a, O: TensorRegistry<'a>> Pattern<'a, O> for FoldSourceTensorCast {
+    const NAME: &'static str = "FoldSourceTensorCast";
+
+    fn matches(op: &O) -> bool {
+        Contains::<tensor::PadOp<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let b = rw.ssa();
+        let src = b.operand(op, 0);
+        let Some(cast) = foldable_cast(b, src) else { return false };
+        let cs = b.operand(cast, 0);
+        let rt = result_ty(b, op);
+        let Some(st) = Tn::ranked(b.value_type(cs)).cloned() else { return false };
+        let Some(new_ty) = Tn::pad_type(&st, &dense_i64(b, op, "static_low"), &dense_i64(b, op, "static_high"), &rt.dims().unwrap_or_default()) else { return false };
         if new_ty == rt {
             rw.modify(op, |b| b.set_operand(op, 0, cs));
             return true;
         }
-        let [l, h] = b.pad_lists(op);
+        let [l, h] = pad_lists(b, op);
         rw.set_before(op);
-        let pad = rw.pad_op(op, src, &l, &h, new_ty.clone());
-        let new = rw.new_pad(pad, op, false);
-        let v = rw.body[new].results[0];
-        rw.replace_with_cast(op, v, rt);
+        let v = new_pad(rw, op, cs, &l, &h, new_ty);
+        replace_with_cast(rw, op, v, rt);
         true
     }
+}
 
-    #[rewrite(tensor::PadOp)]
-    fn fold_target_tensor_cast<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tensor::PadOp<'a>) -> bool {
-        let b = &*rw.body;
-        let r = b[op].results[0];
-        let Some(u) = b[r].uses.single() else { return false };
+/// `FoldTargetTensorCast` (upstream's canonicalization pattern of the name)
+pub struct FoldTargetTensorCast;
+
+impl<'a, O: TensorRegistry<'a>> Pattern<'a, O> for FoldTargetTensorCast {
+    const NAME: &'static str = "FoldTargetTensorCast";
+
+    fn matches(op: &O) -> bool {
+        Contains::<tensor::PadOp<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let b = rw.ssa();
+        let r = b.result(op, 0);
+        let [u] = b.uses(r) else { return false };
         let cast = u.op;
-        if !b[cast].is::<tensor::CastOp>() {
+        if !b.is::<tensor::CastOp<'a>>(cast) {
             return false;
         }
-        let ct = b[b[cast].results[0]].ty.clone();
-        if !Body::preserves_static(&b[r].ty, &ct) {
+        let ct = result_ty(b, cast);
+        if !preserves_static(b.value_type(r), &ct) {
             return false;
         }
-        let [l, h] = b.pad_lists(op);
-        let src = b[op].operands()[0];
+        let [l, h] = pad_lists(b, op);
+        let src = b.operand(op, 0);
         rw.set_before(op);
-        let pad = rw.pad_op(op, src, &l, &h, ct.clone());
-        let new = rw.new_pad(pad, op, true);
-        let v = rw.body[new].results[0];
-        rw.replace_op(op, &[v]);
+        let v = new_pad(rw, op, src, &l, &h, ct);
         rw.replace_op(cast, &[v]);
+        rw.erase_op(op);
         true
     }
+}
 
-    #[rewrite(tensor::PadOp)]
-    fn fold_orthogonal_paddings<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tensor::PadOp<'a>) -> bool {
-        let b = &*rw.body;
-        let Some(inner) = b.def_of::<tensor::ExtractSliceOp>(b[op].operands()[0]) else { return false };
-        let Some(outer_pad) = b.def_of::<tensor::PadOp>(b[inner].operands()[0]).filter(|p| b[*p].get("nofold").is_none()) else { return false };
-        let Some(outer) = b.def_of::<tensor::ExtractSliceOp>(b[outer_pad].operands()[0]) else { return false };
-        let rank = (b[b[op].operands()[0]].ty).dims().map_or(0, |d| d.len());
-        if (b[b[outer].operands()[0]].ty).dims().map_or(0, |d| d.len()) != rank {
+/// `FoldOrthogonalPaddings` (upstream's canonicalization pattern of the name)
+pub struct FoldOrthogonalPaddings;
+
+impl<'a, O: TensorRegistry<'a>> Pattern<'a, O> for FoldOrthogonalPaddings {
+    const NAME: &'static str = "FoldOrthogonalPaddings";
+
+    fn matches(op: &O) -> bool {
+        Contains::<tensor::PadOp<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let b = rw.ssa();
+        let Some(inner) = def_of::<O, tensor::ExtractSliceOp<'a>>(b, b.operand(op, 0)) else { return false };
+        let Some(outer_pad) = def_of::<O, tensor::PadOp<'a>>(b, b.operand(inner, 0)).filter(|p| !nofold(b, *p)) else { return false };
+        let Some(outer) = def_of::<O, tensor::ExtractSliceOp<'a>>(b, b.operand(outer_pad, 0)) else { return false };
+        let rank = b.value_type(b.operand(op, 0)).dims().map_or(0, |d| d.len());
+        if b.value_type(b.operand(outer, 0)).dims().map_or(0, |d| d.len()) != rank {
             return false;
         }
-        let (il, ol) = (b.slice_lists(inner), b.slice_lists(outer));
-        if !il[2].iter().chain(&ol[2]).all(|s| b.ofr_int(*s) == Some(1)) {
+        let (Some(il), Some(ol)) = (slice_lists(b, inner), slice_lists(b, outer)) else { return false };
+        if !il[2].iter().chain(&ol[2]).all(|s| ofr_int(b, *s) == Some(1)) {
             return false;
         }
-        let ([pl, ph], [ql, qh]) = (b.pad_lists(op), b.pad_lists(outer_pad));
-        if !pl.iter().chain(&ql).all(|x| b.ofr_int(*x) == Some(0)) {
+        let ([pl, ph], [ql, qh]) = (pad_lists(b, op), pad_lists(b, outer_pad));
+        if !pl.iter().chain(&ql).all(|x| ofr_int(b, *x) == Some(0)) {
             return false;
         }
-        let (Some(iv), Some(ov)) = (b.constant_padding(op), b.constant_padding(outer_pad)) else { return false };
-        let (Some(ia), Some(oa)) = (b.constant_of(iv), b.constant_of(ov)) else { return false };
+        let (Some(iv), Some(ov)) = (constant_padding(b, op), constant_padding(b, outer_pad)) else { return false };
+        let (Some(ia), Some(oa)) = (constant_of(b, iv), constant_of(b, ov)) else { return false };
         if ia != oa {
             return false;
         }
-        let padded = |l: &[Ofr], h: &[Ofr]| -> Vec<bool> { (0..rank).map(|i| b.ofr_int(l[i]) != Some(0) || b.ofr_int(h[i]) != Some(0)).collect() };
+        let padded = |l: &[Ofr], h: &[Ofr]| -> Vec<bool> { (0..rank).map(|i| ofr_int(b, l[i]) != Some(0) || ofr_int(b, h[i]) != Some(0)).collect() };
         let (idims, odims) = (padded(&pl, &ph), padded(&ql, &qh));
         if idims.iter().zip(&odims).any(|(x, y)| *x && *y) {
             return false;
         }
         let mut offsets = Vec::new();
         for i in 0..rank {
-            if !idims[i] && b.ofr_int(il[0][i]) == Some(0) {
+            if !idims[i] && ofr_int(b, il[0][i]) == Some(0) {
                 offsets.push(ol[0][i]);
                 continue;
             }
-            if !odims[i] && b.ofr_int(ol[0][i]) == Some(0) {
+            if !odims[i] && ofr_int(b, ol[0][i]) == Some(0) {
                 offsets.push(il[0][i]);
                 continue;
             }
             return false;
         }
-        let isrc = (b[b[inner].operands()[0]].ty).dims().unwrap_or_default();
+        let isrc = b.value_type(b.operand(inner, 0)).dims().unwrap_or_default();
         let mut sizes = il[1].clone();
         for i in 0..rank {
             if !odims[i] {
                 continue;
             }
-            if b.ofr_int(il[1][i]) != Some(isrc[i]) {
+            if ofr_int(b, il[1][i]) != Some(isrc[i]) {
                 return false;
             }
             sizes[i] = ol[1][i];
         }
         let high: Vec<Ofr> = (0..rank).map(|i| if odims[i] { qh[i] } else if idims[i] { ph[i] } else { Ofr::C(0) }).collect();
         let strides = il[2].clone();
-        let base = b[outer].operands()[0];
-        let rt = b[b[op].results[0]].ty.clone();
-        let Some(bt) = Tn::ranked(&b[base].ty).cloned() else { return false };
+        let base = b.operand(outer, 0);
+        let rt = result_ty(b, op);
+        let Some(bt) = Tn::ranked(b.value_type(base)).cloned() else { return false };
         rw.set_before(op);
         let slice_ty = Tn::slice_type(&bt, &sizes);
-        let s = rw.put(crate::patterns::slice::extract_slice(&rw.body, base, &[offsets, sizes, strides], slice_ty));
-        let pad = rw.pad_op(op, s, &pl, &high, rt.clone());
-        let new = rw.new_pad(pad, op, true);
-        let v = rw.body[new].results[0];
+        let s = extract_slice(rw, base, &[offsets, sizes, strides], slice_ty);
+        let v = new_pad(rw, op, s, &pl, &high, rt);
         rw.replace_op(op, &[v]);
         true
     }
+}
 
-    #[rewrite(tensor::PadOp)]
-    fn fold_static_padding<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, pad: tensor::PadOp<'a>) -> bool {
-        let b = &*rw.body;
-        let input = pad.source;
-        let (Some(st), Some(idims)) = (Tn::ranked(&pad.source_ty).cloned(), pad.source_ty.dims()) else { return false };
-        let rt = pad.result.clone();
+/// `FoldStaticPadding` (upstream's canonicalization pattern of the name)
+pub struct FoldStaticPadding;
+
+impl<'a, O: TensorRegistry<'a>> Pattern<'a, O> for FoldStaticPadding {
+    const NAME: &'static str = "FoldStaticPadding";
+
+    fn matches(op: &O) -> bool {
+        Contains::<tensor::PadOp<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let b = rw.ssa();
+        let Some(pad) = b.get::<tensor::PadOp<'a>>(op) else { return false };
+        let input = b.operand(op, 0);
+        let source_ty = b.value_type(input).clone();
+        let (Some(st), Some(idims)) = (Tn::ranked(&source_ty).cloned(), source_ty.dims()) else { return false };
+        let rt = result_ty(b, op);
         let Some(odims) = Tn::ranked(&rt).and_then(|_| rt.dims()) else { return false };
-        let (lows, highs) = (pad.low.clone(), pad.high.clone());
         let consts = |vs: &[ValueId]| -> (Vec<i64>, Vec<ValueId>) {
             let mut c = Vec::new();
             let mut keep = Vec::new();
             for v in vs {
-                match b.constant_of(*v).and_then(|a| Const::try_from(&a).ok()).filter(|c| !c.elements).and_then(|c| c.as_int()) {
+                match constant_of(b, *v).and_then(|a| Const::try_from(&a).ok()).filter(|c| !c.elements).and_then(|c| c.as_int()) {
                     Some(i) => c.push(i.signed() as i64),
                     None => {
                         c.push(Dim::DYNAMIC);
@@ -147,8 +207,8 @@
             }
             (c, keep)
         };
-        let ((cl, new_lows), (ch, new_highs)) = (consts(&lows), consts(&highs));
-        let (mut low, mut high) = (crate::view_like::statics(&pad.static_low), crate::view_like::statics(&pad.static_high));
+        let ((cl, new_lows), (ch, new_highs)) = (consts(tensor::PadOp::low(b, op)), consts(tensor::PadOp::high(b, op)));
+        let (mut low, mut high) = (pad.static_low.dense_values().unwrap_or_default(), pad.static_high.dense_values().unwrap_or_default());
         if idims.len() != odims.len() || idims.len() != low.len() || idims.len() != high.len() {
             return false;
         }
@@ -172,34 +232,40 @@
         let lo: Vec<Ofr> = low.iter().map(|x| if *x == Dim::DYNAMIC { Ofr::V(lv.next().expect("value")) } else { Ofr::C(*x) }).collect();
         let ho: Vec<Ofr> = high.iter().map(|x| if *x == Dim::DYNAMIC { Ofr::V(hv.next().expect("value")) } else { Ofr::C(*x) }).collect();
         rw.set_before(op);
-        let pad = rw.pad_op(op, input, &lo, &ho, new_ty.clone());
-        let new = rw.new_pad(pad, op, false);
-        let v = rw.body[new].results[0];
-        rw.replace_with_cast(op, v, rt);
+        let v = new_pad(rw, op, input, &lo, &ho, new_ty);
+        replace_with_cast(rw, op, v, rt);
         true
     }
+}
 
-    #[rewrite(tensor::PadOp)]
-    fn fold_consecutive_constant_padding<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tensor::PadOp<'a>) -> bool {
-        let b = &*rw.body;
-        if b[op].get("nofold").is_some() {
+/// `FoldConsecutiveConstantPadding` (upstream's canonicalization pattern of the name)
+pub struct FoldConsecutiveConstantPadding;
+
+impl<'a, O: TensorRegistry<'a>> Pattern<'a, O> for FoldConsecutiveConstantPadding {
+    const NAME: &'static str = "FoldConsecutiveConstantPadding";
+
+    fn matches(op: &O) -> bool {
+        Contains::<tensor::PadOp<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let b = rw.ssa();
+        if nofold(b, op) {
             return false;
         }
-        let Some(p) = b.def_of::<tensor::PadOp>(b[op].operands()[0]).filter(|p| b[*p].get("nofold").is_none()) else { return false };
-        let (Some(cv), Some(pv)) = (b.constant_padding(op), b.constant_padding(p)) else { return false };
+        let Some(p) = def_of::<O, tensor::PadOp<'a>>(b, b.operand(op, 0)).filter(|p| !nofold(b, *p)) else { return false };
+        let (Some(cv), Some(pv)) = (constant_padding(b, op), constant_padding(b, p)) else { return false };
         if cv != pv {
             return false;
         }
-        let ([cl, ch], [pl, ph]) = (b.pad_lists(op), b.pad_lists(p));
-        let src = b[p].operands()[0];
-        let rt = b[b[op].results[0]].ty.clone();
-        let sum = AffineMap { dims: 2, syms: 0, results: vec![AffineExpr::Dim(0).add(AffineExpr::Dim(1))] };
+        let ([cl, ch], [pl, ph]) = (pad_lists(b, op), pad_lists(b, p));
+        let src = b.operand(p, 0);
+        let rt = result_ty(b, op);
         rw.set_before(op);
-        let high: Vec<Ofr> = ch.iter().zip(&ph).map(|(c, p)| rw.composed_folded_apply(sum.clone(), &[*c, *p])).collect();
-        let low: Vec<Ofr> = cl.iter().zip(&pl).map(|(c, p)| rw.composed_folded_apply(sum.clone(), &[*c, *p])).collect();
-        let pad = rw.pad_op(op, src, &low, &high, rt.clone());
-        let new = rw.new_pad(pad, op, true);
-        let v = rw.body[new].results[0];
+        let high: Vec<Ofr> = ch.iter().zip(&ph).map(|(c, p)| add_index(rw, *c, *p)).collect();
+        let low: Vec<Ofr> = cl.iter().zip(&pl).map(|(c, p)| add_index(rw, *c, *p)).collect();
+        let v = new_pad(rw, op, src, &low, &high, rt);
         rw.replace_op(op, &[v]);
         true
     }
+}
