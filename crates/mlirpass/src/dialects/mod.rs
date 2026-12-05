@@ -89,6 +89,8 @@ pub use spirv::SpirvCanonicalizeGl;
 #[cfg(feature = "dialect.spirv")]
 pub use spirv::SpirvRewriteInserts;
 #[cfg(feature = "dialect.spirv")]
+pub use spirv::SpirvUnifyAliasedResource;
+#[cfg(feature = "dialect.spirv")]
 pub use spirv::MapMemrefSpirvStorageClass;
 #[cfg(feature = "dialect.spirv")]
 pub use spirv::SpirvWebgpuPrepare;

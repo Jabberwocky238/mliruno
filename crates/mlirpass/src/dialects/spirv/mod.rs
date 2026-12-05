@@ -8,6 +8,7 @@ use crate::rewrite::{BothPatterns, Canonicalize, DialectRewrites};
 mod _canonicalize;
 mod canonicalize_gl;
 mod rewrite_inserts;
+mod unify_aliased_resource;
 mod map_memref_storage_class;
 mod webgpu_prepare;
 #[cfg(feature = "dialect.cf")]
@@ -59,6 +60,7 @@ mod u_mul_extended;
 
 pub use canonicalize_gl::SpirvCanonicalizeGl;
 pub use rewrite_inserts::SpirvRewriteInserts;
+pub use unify_aliased_resource::SpirvUnifyAliasedResource;
 pub use map_memref_storage_class::MapMemrefSpirvStorageClass;
 pub use webgpu_prepare::SpirvWebgpuPrepare;
 #[cfg(feature = "dialect.cf")]
