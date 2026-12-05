@@ -315,6 +315,32 @@ pub fn run(f: &mut Function, layout: &Layout) -> bool {
     let Some(entry) = f.entry() else { return false };
     let insts = &f.block(entry).insts;
     let mut work: Vec<InstId> = insts[..insts.len().saturating_sub(1)].iter().copied().filter(|&i| matches!(f.inst(i).op, Op::Alloca { .. })).collect();
+    let mut changed = false;
+    // LLVM's rounds: the allocas stored pointers of are looked at again after promotion
+    while !work.is_empty() {
+        let (c, post) = round(f, layout, work);
+        changed |= c;
+        work = post;
+    }
+    changed
+}
+
+/// The pointer `v` is, through `inbounds` geps and casts (LLVM's `stripInBoundsOffsets`).
+fn strip_inbounds(f: &Function, v: &Value) -> Value {
+    let mut v = v.clone();
+    while let Value::Inst(i) = v {
+        match &f.inst(i).op {
+            Op::Gep { flags, .. } if flags.inbounds => v = f.inst(i).args[0].clone(),
+            Op::Cast(CastOp::BitCast | CastOp::AddrSpaceCast, _) => v = f.inst(i).args[0].clone(),
+            _ => break,
+        }
+    }
+    v
+}
+
+/// SROA's allocas `work`, then promotion: whether it changed anything, and the allocas to look
+/// at again.
+fn round(f: &mut Function, layout: &Layout, mut work: Vec<InstId>) -> (bool, Vec<InstId>) {
     let n = f.insts.len();
     let mut st = State { users: vec![Vec::new(); n], block: vec![None; n], dead: vec![false; n], names: f.names() };
     for (b, i) in f.walk() {
@@ -326,6 +352,7 @@ pub fn run(f: &mut Function, layout: &Layout) -> bool {
         }
     }
     let mut promotable: Vec<InstId> = Vec::new();
+    let mut post: Vec<InstId> = Vec::new();
     let mut changed = false;
     while let Some(a) = work.pop() {
         changed |= split_aggregates(f, layout, &mut st, a);
@@ -373,6 +400,16 @@ pub fn run(f: &mut Function, layout: &Layout) -> bool {
                     let old = if widen && s.ty.is_int() { "load" } else { f.inst(s.inst).name.as_deref().unwrap_or("") };
                     format!("{part_name}.{}.{old}", s.begin)
                 };
+                // a pointer stored: the alloca it is of looked at again (LLVM's
+                // `visitStoreInst`)
+                if s.kind == Kind::Store
+                    && f.value_type(&f.inst(s.inst).args[0]).is_ptr()
+                    && let Value::Inst(o) = strip_inbounds(f, &f.inst(s.inst).args[0])
+                    && matches!(f.inst(o).op, Op::Alloca { .. })
+                    && !post.contains(&o)
+                {
+                    post.push(o);
+                }
                 if !promote {
                     rewrite_unpromoted(f, &mut st, s, p, part, part_align, &mut work, &mut split);
                     continue;
@@ -429,6 +466,12 @@ pub fn run(f: &mut Function, layout: &Layout) -> bool {
                     }
                     Kind::Store => {
                         let prefix = format!("{part_name}.{}.", s.begin);
+                        // of a vector of another type: LLVM's `rewriteVectorizedStoreInst` loads
+                        // the vector to mix in, for nothing when all of it is stored
+                        if fixed_vector(ty) {
+                            let name = st.name(f, &format!("{prefix}load"));
+                            renamed.push(name);
+                        }
                         let mut v = f.inst(s.inst).args[0].clone();
                         if s.begin < p.begin || s.end > p.end {
                             let narrow = Type::Int(((p.end - p.begin) * 8) as u32);
@@ -502,10 +545,14 @@ pub fn run(f: &mut Function, layout: &Layout) -> bool {
             st.names.remove(&n);
         }
     }
+    post.retain(|&a| !st.dead[a.0 as usize]);
     if !promotable.is_empty() {
         promote_these(f, promotable);
+        changed = true;
     }
-    changed
+    // what promotion took away
+    post.retain(|&a| f.walk().any(|(_, i)| i == a));
+    (changed, post)
 }
 
 /// `other` `off` bytes on (LLVM's `getAdjustedPtr`): a constant `getelementptr` of a constant,
@@ -787,6 +834,149 @@ fn vector_element(layout: &Layout, ty: &Type, s: &Slice, p: &Part) -> Option<u64
     }
     let off = s.begin.checked_sub(p.begin)?;
     (off.is_multiple_of(es) && s.end - s.begin == es && s.end <= p.end).then_some(off / es)
+}
+
+/// LLVM's `isVectorPromotionViable`: the vector type partition `p` is promoted as, if one: of
+/// the types of the loads and stores of all of it, and vectors of as many bits of the types of
+/// the others.
+fn vector_promotion(layout: &Layout, slices: &[Slice], p: &Part) -> Option<Type> {
+    let mut c = Candidates { have_common_elem: true, have_common_ptr: true, ..Default::default() };
+    let (mut tys, mut deferred): (Vec<Type>, Vec<Type>) = (Vec::new(), Vec::new());
+    for k in p.slices() {
+        let s = &slices[k];
+        if !matches!(s.kind, Kind::Load | Kind::Store) {
+            continue;
+        }
+        let whole = s.begin == p.begin && s.end == p.end;
+        let scalar_ty = match &s.ty {
+            Type::Vector { elem, .. } => &**elem,
+            t => t,
+        };
+        if matches!(scalar_ty, Type::Ptr(_)) && !whole {
+            if !deferred.contains(&s.ty) {
+                deferred.push(s.ty.clone());
+            }
+            continue;
+        }
+        if !tys.contains(&s.ty) {
+            tys.push(s.ty.clone());
+        }
+        if whole {
+            c.check(layout, &s.ty);
+        }
+    }
+    let copy = c.tys.clone();
+    if let Some(t) = c.choose(layout, slices, p, &copy, &tys) {
+        return Some(t);
+    }
+    c.tys.clear();
+    c.choose(layout, slices, p, &copy, &deferred)
+}
+
+/// The candidate vector types of [`vector_promotion`].
+#[derive(Default)]
+struct Candidates {
+    tys: Vec<Type>,
+    common_elem: Option<Type>,
+    have_common_elem: bool,
+    have_ptr: bool,
+    common_ptr: Option<Type>,
+    have_common_ptr: bool,
+}
+
+impl Candidates {
+    /// LLVM's `CheckCandidateType`.
+    fn check(&mut self, layout: &Layout, t: &Type) {
+        let Type::Vector { scalable: false, elem, .. } = t else { return };
+        if let Some(v) = self.tys.first()
+            && layout.bits(t).ok() != layout.bits(v).ok()
+        {
+            self.tys.clear();
+            return;
+        }
+        self.tys.push(t.clone());
+        match &self.common_elem {
+            None => self.common_elem = Some((**elem).clone()),
+            Some(c) if c != &**elem => self.have_common_elem = false,
+            Some(_) => {}
+        }
+        if matches!(**elem, Type::Ptr(_)) {
+            self.have_ptr = true;
+            match &self.common_ptr {
+                None => self.common_ptr = Some(t.clone()),
+                Some(c) if c != t => self.have_common_ptr = false,
+                Some(_) => {}
+            }
+        }
+    }
+
+    /// LLVM's `createAndCheckVectorTypesForPromotion` with `checkVectorTypesForPromotion`.
+    fn choose(&mut self, layout: &Layout, slices: &[Slice], p: &Part, copy: &[Type], others: &[Type]) -> Option<Type> {
+        for t in others {
+            let Ok(ts) = layout.bits(t) else { continue };
+            if !scalar(t) || ts == 0 {
+                continue;
+            }
+            for v in copy {
+                let Type::Vector { elem, .. } = v else { continue };
+                let (Ok(vs), Ok(es)) = (layout.bits(v), layout.bits(elem)) else { continue };
+                if ts != vs && ts != es && vs % ts == 0 {
+                    self.check(layout, &Type::Vector { len: vs / ts, scalable: false, elem: Box::new(t.clone()) });
+                }
+            }
+        }
+        if self.tys.is_empty() || (self.have_ptr && !self.have_common_ptr) {
+            return None;
+        }
+        let mut cands = if !self.have_common_elem && self.have_ptr {
+            vec![self.common_ptr.clone()?]
+        } else if !self.have_common_elem {
+            // integer vectors, by their lengths
+            let len = |t: &Type| if let Type::Vector { len, .. } = t { *len } else { 0 };
+            let mut v: Vec<Type> = self
+                .tys
+                .iter()
+                .map(|t| match t {
+                    Type::Vector { len, elem, .. } if !elem.is_int() => Type::Vector { len: *len, scalable: false, elem: Box::new(Type::Int(layout.bits(elem).unwrap_or(0))) },
+                    t => t.clone(),
+                })
+                .collect();
+            v.sort_by_key(len);
+            v.dedup_by_key(|t| len(t));
+            v
+        } else {
+            vec![self.tys[0].clone()]
+        };
+        cands.retain(|t| matches!(t, Type::Vector { len, .. } if *len <= u32::from(u16::MAX)));
+        cands.into_iter().find(|t| {
+            let Type::Vector { len, elem, .. } = t else { return false };
+            let Ok(es) = layout.bits(elem) else { return false };
+            es % 8 == 0 && p.slices().all(|k| vector_slice(layout, &slices[k], p, *len, elem, u64::from(es / 8)))
+        })
+    }
+}
+
+/// LLVM's `isVectorPromotionViableForSlice`: whether slice `s` of `p` may be of a vector of
+/// `len` elements `elem` of `es` bytes.
+fn vector_slice(layout: &Layout, s: &Slice, p: &Part, len: u32, elem: &Type, es: u64) -> bool {
+    let begin = s.begin.max(p.begin) - p.begin;
+    let end = s.end.min(p.end) - p.begin;
+    if !begin.is_multiple_of(es) || begin / es >= u64::from(len) || !end.is_multiple_of(es) || end / es > u64::from(len) || end <= begin {
+        return false;
+    }
+    let n = (end - begin) / es;
+    let slice_ty = if n == 1 { elem.clone() } else { Type::Vector { len: n as u32, scalable: false, elem: Box::new(elem.clone()) } };
+    match s.kind {
+        Kind::MemSet(_) | Kind::MemCpy(_) => s.splittable,
+        Kind::Lifetime => true,
+        Kind::Load | Kind::Store => {
+            if s.volatile || matches!(s.ty, Type::Struct { .. } | Type::Named(_)) {
+                return false;
+            }
+            let ty = if s.begin < p.begin || s.end > p.end { Type::Int((n * es * 8) as u32) } else { s.ty.clone() };
+            if s.kind == Kind::Load { convertible(layout, &slice_ty, &ty) } else { convertible(layout, &ty, &slice_ty) }
+        }
+    }
 }
 
 /// A vector of a fixed length.
@@ -1113,15 +1303,26 @@ fn plan(f: &Function, layout: &Layout, st: &State, promotable: &[InstId], a: Ins
             }
         }
         // LLVM's `selectPartitionType`
+        let vector = vector_promotion(layout, &slices, &p);
         let (common, widest) = common_type(&slices, &p);
-        let mut ty = common.filter(|t| layout.size(t).is_ok_and(|n| n >= len));
+        let mut ty = if let Some(v @ Type::Vector { len: 2.., elem, .. }) = &vector
+            && matches!(**elem, Type::Float(_))
+        {
+            Some(v.clone())
+        } else {
+            common.filter(|t| layout.size(t).is_ok_and(|n| n >= len)).map(|t| vector.clone().unwrap_or(t))
+        };
         if ty.is_none()
             && let Some(t) = type_part(layout, elem, p.begin, len)
         {
             // an integer array a native integer spans: that integer
-            ty = Some(match t {
+            let t = match t {
                 Type::Array(_, e) if e.is_int() && layout.legal_int(len * 8) => Type::Int((len * 8) as u32),
                 t => t,
+            };
+            ty = Some(match &vector {
+                Some(v) if !int_widening(layout, &slices, &p, &t) => v.clone(),
+                _ => t,
             });
         }
         if ty.is_none() {
@@ -1249,6 +1450,11 @@ mod tests {
     #[test]
     fn unpromoted() {
         check("sroa", include_str!("../../tests/opt/sroa/unpromoted.ll"), include_str!("../../tests/opt/sroa/unpromoted.expected.ll"));
+    }
+
+    #[test]
+    fn vector_promotion() {
+        check("sroa", include_str!("../../tests/opt/sroa/vecpromote.ll"), include_str!("../../tests/opt/sroa/vecpromote.expected.ll"));
     }
 
     #[test]
