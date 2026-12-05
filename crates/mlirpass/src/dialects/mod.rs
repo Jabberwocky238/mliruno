@@ -74,6 +74,8 @@ mod smt;
 mod sparse_tensor;
 #[cfg(feature = "dialect.spirv")]
 mod spirv;
+#[cfg(feature = "dialect.spirv")]
+pub use spirv::SpirvCanonicalizeGl;
 #[cfg(feature = "dialect.tensor")]
 mod tensor;
 #[cfg(feature = "dialect.tosa")]

@@ -1,12 +1,36 @@
+//! the spirv op of `access_chain.rs` in mlirformat: its canonicalization patterns (upstream `SPIRVCanonicalization.cpp`)
 
-// ---- canonicalization patterns: legacy code moved here as it was, to port onto SSA<O> ----
+use alloc::vec::Vec;
+use mlircontext::{Contains, OpId};
+use mlirformat::spirv;
 
-    #[rewrite(spirv::AccessChainOp)]
-    fn combine_chained_access_chain<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: spirv::AccessChainOp<'a>) -> bool {
-        let Some(parent) = rw.body.def_op(rw.body[op].operands()[0]).filter(|d| rw.body[*d].is::<spirv::AccessChainOp>()) else { return false };
-        let mut ops = rw.body[parent].operands();
-        ops.extend_from_slice(&rw.body[op].operands()[1..]);
-        let ty = rw.body[rw.body[op].results[0]].ty.clone();
-        { let o_: &[ValueId] = &ops; rw.replace_by(op, spirv::AccessChainOp { base_ptr: o_[0], indices: o_[1..].to_vec(), base_ptr_ty: rw.body[o_[0]].ty.clone(), indices_ty: rw.body.types(&o_[1..]), component_ptr: ty, ..Default::default() }) };
+use super::_canonicalize::*;
+use crate::rewrite::{Canonicalize, Pattern, Rewriter};
+
+impl<'a, O: SpirvRegistry<'a>> Canonicalize<'a, O> for spirv::AccessChainOp<'a> {
+    type Patterns = (CombineChainedAccessChain, ());
+}
+
+// ---- canonicalization patterns ----
+
+/// `CombineChainedAccessChain` (upstream's canonicalization pattern of the name)
+pub struct CombineChainedAccessChain;
+
+impl<'a, O: SpirvRegistry<'a>> Pattern<'a, O> for CombineChainedAccessChain {
+    const NAME: &'static str = "CombineChainedAccessChain";
+
+    fn matches(op: &O) -> bool {
+        Contains::<spirv::AccessChainOp<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let b = rw.ssa();
+        let Some(parent) = def_of::<O, spirv::AccessChainOp<'a>>(b, b.operand(op, 0)) else { return false };
+        let base_ptr = b.operand(parent, 0);
+        let mut indices = b.operands(parent)[1..].to_vec();
+        indices.extend_from_slice(&b.operands(op)[1..]);
+        let parts = spirv::AccessChainOpParts { base_ptr, base_ptr_ty: b.value_type(base_ptr).clone(), indices_ty: types(b, &indices), indices, component_ptr: result_ty(b, op) };
+        rw.replace_with(op, spirv::AccessChainOp::default(), spirv::AccessChainOp::state(parts, Vec::new(), None));
         true
     }
+}

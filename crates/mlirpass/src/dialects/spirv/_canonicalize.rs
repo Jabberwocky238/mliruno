@@ -1,14 +1,134 @@
+//! What spirv's folds and canonicalization patterns share (upstream `SPIRVCanonicalization.cpp`):
+//! the fold of each op (by kind), the extended-arithmetic and comparison rewrites, its constants
+
 use alloc::vec::Vec;
+use mlircontext::{ApInt, Attribute, Const, Contains, OpId, OperationState, Registry, Scalar, ShapedKind, Type, ValueId, SSA};
+use mlirformat::spirv::SpirvType;
+use mlirformat::{spirv, ub};
 
-use mlirformat::spirv_types::SpirvType;
-use mlirformat::{ApInt, Attribute, Const, Scalar, Type};
+use crate::rewrite::{FoldResult, Folded, Materialize, Operands, Rewriter};
 
-use crate::{Body, Fold, Folded, OpId, Rewriter, ValueId};
-use mlirformat::spirv;
+/// What spirv's folds and patterns ask of a registry: mlirformat's (properties by name) and the
+/// ops they look at or make
+pub(super) trait SpirvRegistry<'a>:
+    mlirformat::Registry<'a>
+    + Contains<spirv::ConstantOp<'a>>
+    + Contains<spirv::IAddOp<'a>>
+    + Contains<spirv::IMulOp<'a>>
+    + Contains<spirv::ISubOp<'a>>
+    + Contains<spirv::SDivOp<'a>>
+    + Contains<spirv::UDivOp<'a>>
+    + Contains<spirv::SModOp<'a>>
+    + Contains<spirv::SRemOp<'a>>
+    + Contains<spirv::UModOp<'a>>
+    + Contains<spirv::SNegateOp<'a>>
+    + Contains<spirv::NotOp<'a>>
+    + Contains<spirv::LogicalNotOp<'a>>
+    + Contains<spirv::LogicalAndOp<'a>>
+    + Contains<spirv::LogicalOrOp<'a>>
+    + Contains<spirv::LogicalNotEqualOp<'a>>
+    + Contains<spirv::INotEqualOp<'a>>
+    + Contains<spirv::LogicalEqualOp<'a>>
+    + Contains<spirv::IEqualOp<'a>>
+    + Contains<spirv::SGreaterThanOp<'a>>
+    + Contains<spirv::SGreaterThanEqualOp<'a>>
+    + Contains<spirv::SLessThanOp<'a>>
+    + Contains<spirv::SLessThanEqualOp<'a>>
+    + Contains<spirv::UGreaterThanOp<'a>>
+    + Contains<spirv::UGreaterThanEqualOp<'a>>
+    + Contains<spirv::ULessThanOp<'a>>
+    + Contains<spirv::ULessThanEqualOp<'a>>
+    + Contains<spirv::SelectOp<'a>>
+    + Contains<spirv::ShiftLeftLogicalOp<'a>>
+    + Contains<spirv::ShiftRightArithmeticOp<'a>>
+    + Contains<spirv::ShiftRightLogicalOp<'a>>
+    + Contains<spirv::BitwiseAndOp<'a>>
+    + Contains<spirv::BitwiseOrOp<'a>>
+    + Contains<spirv::BitwiseXorOp<'a>>
+    + Contains<spirv::BitcastOp<'a>>
+    + Contains<spirv::CompositeExtractOp<'a>>
+    + Contains<spirv::CompositeInsertOp<'a>>
+    + Contains<spirv::CompositeConstructOp<'a>>
+    + Contains<spirv::UConvertOp<'a>>
+    + Contains<spirv::AccessChainOp<'a>>
+    + Contains<spirv::IAddCarryOp<'a>>
+    + Contains<spirv::ISubBorrowOp<'a>>
+    + Contains<spirv::SMulExtendedOp<'a>>
+    + Contains<spirv::UMulExtendedOp<'a>>
+    + Contains<spirv::SelectionOp<'a>>
+    + Contains<spirv::BranchConditionalOp<'a>>
+    + Contains<spirv::BranchOp<'a>>
+    + Contains<spirv::StoreOp<'a>>
+    + Contains<spirv::FOrdLessThanOp<'a>>
+    + Contains<spirv::FOrdLessThanEqualOp<'a>>
+    + Contains<spirv::GLFClampOp<'a>>
+    + Contains<spirv::GLSClampOp<'a>>
+    + Contains<spirv::GLUClampOp<'a>>
+    + Contains<ub::PoisonOp<'a>>
+{
+}
+
+impl<'a, O> SpirvRegistry<'a> for O where
+    O: mlirformat::Registry<'a>
+        + Contains<spirv::ConstantOp<'a>>
+        + Contains<spirv::IAddOp<'a>>
+        + Contains<spirv::IMulOp<'a>>
+        + Contains<spirv::ISubOp<'a>>
+        + Contains<spirv::SDivOp<'a>>
+        + Contains<spirv::UDivOp<'a>>
+        + Contains<spirv::SModOp<'a>>
+        + Contains<spirv::SRemOp<'a>>
+        + Contains<spirv::UModOp<'a>>
+        + Contains<spirv::SNegateOp<'a>>
+        + Contains<spirv::NotOp<'a>>
+        + Contains<spirv::LogicalNotOp<'a>>
+        + Contains<spirv::LogicalAndOp<'a>>
+        + Contains<spirv::LogicalOrOp<'a>>
+        + Contains<spirv::LogicalNotEqualOp<'a>>
+        + Contains<spirv::INotEqualOp<'a>>
+        + Contains<spirv::LogicalEqualOp<'a>>
+        + Contains<spirv::IEqualOp<'a>>
+        + Contains<spirv::SGreaterThanOp<'a>>
+        + Contains<spirv::SGreaterThanEqualOp<'a>>
+        + Contains<spirv::SLessThanOp<'a>>
+        + Contains<spirv::SLessThanEqualOp<'a>>
+        + Contains<spirv::UGreaterThanOp<'a>>
+        + Contains<spirv::UGreaterThanEqualOp<'a>>
+        + Contains<spirv::ULessThanOp<'a>>
+        + Contains<spirv::ULessThanEqualOp<'a>>
+        + Contains<spirv::SelectOp<'a>>
+        + Contains<spirv::ShiftLeftLogicalOp<'a>>
+        + Contains<spirv::ShiftRightArithmeticOp<'a>>
+        + Contains<spirv::ShiftRightLogicalOp<'a>>
+        + Contains<spirv::BitwiseAndOp<'a>>
+        + Contains<spirv::BitwiseOrOp<'a>>
+        + Contains<spirv::BitwiseXorOp<'a>>
+        + Contains<spirv::BitcastOp<'a>>
+        + Contains<spirv::CompositeExtractOp<'a>>
+        + Contains<spirv::CompositeInsertOp<'a>>
+        + Contains<spirv::CompositeConstructOp<'a>>
+        + Contains<spirv::UConvertOp<'a>>
+        + Contains<spirv::AccessChainOp<'a>>
+        + Contains<spirv::IAddCarryOp<'a>>
+        + Contains<spirv::ISubBorrowOp<'a>>
+        + Contains<spirv::SMulExtendedOp<'a>>
+        + Contains<spirv::UMulExtendedOp<'a>>
+        + Contains<spirv::SelectionOp<'a>>
+        + Contains<spirv::BranchConditionalOp<'a>>
+        + Contains<spirv::BranchOp<'a>>
+        + Contains<spirv::StoreOp<'a>>
+        + Contains<spirv::FOrdLessThanOp<'a>>
+        + Contains<spirv::FOrdLessThanEqualOp<'a>>
+        + Contains<spirv::GLFClampOp<'a>>
+        + Contains<spirv::GLSClampOp<'a>>
+        + Contains<spirv::GLUClampOp<'a>>
+        + Contains<ub::PoisonOp<'a>>
+{
+}
 
 /// The spirv ops with a folder
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum SpirvFold {
+pub(super) enum SpirvFold {
     Constant,
     IAdd,
     IMul,
@@ -46,57 +166,19 @@ enum SpirvFold {
     CompositeExtract,
 }
 
-crate::patterns::canonicalize::op_folds!(implement_folds, Folder::fold_op;
-    spirv::ConstantOp => SpirvFold::Constant,
-    spirv::IAddOp => SpirvFold::IAdd,
-    spirv::IMulOp => SpirvFold::IMul,
-    spirv::ISubOp => SpirvFold::ISub,
-    spirv::SDivOp => SpirvFold::SDiv,
-    spirv::UDivOp => SpirvFold::UDiv,
-    spirv::SModOp => SpirvFold::SMod,
-    spirv::SRemOp => SpirvFold::SRem,
-    spirv::UModOp => SpirvFold::UMod,
-    spirv::SNegateOp => SpirvFold::SNegate,
-    spirv::NotOp => SpirvFold::Not,
-    spirv::LogicalNotOp => SpirvFold::LogicalNot,
-    spirv::LogicalAndOp => SpirvFold::LogicalAnd,
-    spirv::LogicalOrOp => SpirvFold::LogicalOr,
-    spirv::LogicalNotEqualOp => SpirvFold::LogicalNotEqual,
-    spirv::INotEqualOp => SpirvFold::INotEqual,
-    spirv::LogicalEqualOp => SpirvFold::LogicalEqual,
-    spirv::IEqualOp => SpirvFold::IEqual,
-    spirv::SGreaterThanOp => SpirvFold::SGreaterThan,
-    spirv::SGreaterThanEqualOp => SpirvFold::SGreaterThanEqual,
-    spirv::SLessThanOp => SpirvFold::SLessThan,
-    spirv::SLessThanEqualOp => SpirvFold::SLessThanEqual,
-    spirv::UGreaterThanOp => SpirvFold::UGreaterThan,
-    spirv::UGreaterThanEqualOp => SpirvFold::UGreaterThanEqual,
-    spirv::ULessThanOp => SpirvFold::ULessThan,
-    spirv::ULessThanEqualOp => SpirvFold::ULessThanEqual,
-    spirv::SelectOp => SpirvFold::Select,
-    spirv::ShiftLeftLogicalOp => SpirvFold::ShiftLeftLogical,
-    spirv::ShiftRightArithmeticOp => SpirvFold::ShiftRightArithmetic,
-    spirv::ShiftRightLogicalOp => SpirvFold::ShiftRightLogical,
-    spirv::BitwiseAndOp => SpirvFold::BitwiseAnd,
-    spirv::BitwiseOrOp => SpirvFold::BitwiseOr,
-    spirv::BitwiseXorOp => SpirvFold::BitwiseXor,
-    spirv::BitcastOp => SpirvFold::Bitcast,
-    spirv::CompositeExtractOp => SpirvFold::CompositeExtract,
-);
-
-pub struct Folder<'x, 'a> {
-    pub b: &'x mut Body<'a>,
-    pub op: OpId,
-    pub c: &'x [Option<Attribute<'a>>],
+pub(super) struct Folder<'b, 'a, O> {
+    pub(super) b: &'b mut SSA<'a, O>,
+    pub(super) op: OpId,
+    pub(super) c: Operands<'b, 'a>,
 }
 
-impl<'x, 'a> Folder<'x, 'a> {
+impl<'a, O: SpirvRegistry<'a>> Folder<'_, 'a, O> {
     fn v(&self, i: usize) -> ValueId {
-        self.b[self.op].operands()[i]
+        self.b.operand(self.op, i)
     }
 
     fn ty(&self) -> Type<'a> {
-        self.b[self.b[self.op].results[0]].ty.clone()
+        self.b.value_type(self.b.result(self.op, 0)).clone()
     }
 
     fn cst(&self, i: usize) -> Option<Const<'a>> {
@@ -114,15 +196,15 @@ impl<'x, 'a> Folder<'x, 'a> {
         c.at(0).int()
     }
 
-    fn value(&self, i: usize) -> Fold<'a> {
-        Fold::Results(alloc::vec![Folded::Value(self.v(i))])
+    fn value(&self, i: usize) -> FoldResult<'a> {
+        FoldResult::Results(alloc::vec![Folded::Value(self.v(i))])
     }
 
-    fn attr(a: Attribute<'a>) -> Fold<'a> {
-        Fold::Results(alloc::vec![Folded::Attr(a)])
+    fn attr(a: Attribute<'a>) -> FoldResult<'a> {
+        FoldResult::Results(alloc::vec![Folded::Attr(a)])
     }
 
-    fn splat(&self, f: impl Fn(&Type<'a>) -> ApInt) -> Fold<'a> {
+    fn splat(&self, f: impl Fn(&Type<'a>) -> ApInt) -> FoldResult<'a> {
         let ty = self.ty();
         if ty == Type::I1 {
             return Self::attr(Attribute::Bool(!f(&ty).is_zero()));
@@ -133,47 +215,47 @@ impl<'x, 'a> Folder<'x, 'a> {
         }
     }
 
-    fn zero(&self) -> Fold<'a> {
+    fn zero(&self) -> FoldResult<'a> {
         self.splat(|t| ApInt::new(t.bit_width().unwrap_or(32), 0))
     }
 
-    fn bool_(&self, v: bool) -> Fold<'a> {
+    fn bool_(&self, v: bool) -> FoldResult<'a> {
         self.splat(|_| ApInt::new(1, i128::from(v)))
     }
 
-    fn binary(&self, result_bool: bool, f: impl Fn(ApInt, ApInt) -> Option<ApInt>) -> Fold<'a> {
+    fn binary(&self, result_bool: bool, f: impl Fn(ApInt, ApInt) -> Option<ApInt>) -> FoldResult<'a> {
         if let Some(p) = self.poison() {
             return p;
         }
-        let (Some(a), Some(b)) = (self.cst(0), self.cst(1)) else { return Fold::Failed };
+        let (Some(a), Some(b)) = (self.cst(0), self.cst(1)) else { return FoldResult::Failed };
         let n = a.values.len().max(b.values.len());
         let mut out = Vec::new();
         for i in 0..n {
-            let (Some(x), Some(y)) = (a.at(i).int(), b.at(i).int()) else { return Fold::Failed };
-            let Some(r) = f(x, y) else { return Fold::Failed };
+            let (Some(x), Some(y)) = (a.at(i).int(), b.at(i).int()) else { return FoldResult::Failed };
+            let Some(r) = f(x, y) else { return FoldResult::Failed };
             out.push(Scalar::Int(r));
         }
         self.result(out, result_bool, a.elements || b.elements)
     }
 
-    fn poison(&self) -> Option<Fold<'a>> {
+    fn poison(&self) -> Option<FoldResult<'a>> {
         self.c.iter().flatten().find(|a| a.is_poison()).map(|a| Self::attr(a.clone()))
     }
 
-    fn unary(&self, f: impl Fn(ApInt) -> ApInt) -> Fold<'a> {
+    fn unary(&self, f: impl Fn(ApInt) -> ApInt) -> FoldResult<'a> {
         if let Some(p) = self.poison() {
             return p;
         }
-        let Some(a) = self.cst(0) else { return Fold::Failed };
+        let Some(a) = self.cst(0) else { return FoldResult::Failed };
         let mut out = Vec::new();
         for i in 0..a.values.len() {
-            let Some(x) = a.at(i).int() else { return Fold::Failed };
+            let Some(x) = a.at(i).int() else { return FoldResult::Failed };
             out.push(Scalar::Int(f(x)));
         }
         self.result(out, false, a.elements)
     }
 
-    fn result(&self, values: Vec<Scalar>, _bool: bool, elements: bool) -> Fold<'a> {
+    fn result(&self, values: Vec<Scalar>, _bool: bool, elements: bool) -> FoldResult<'a> {
         let ty = self.ty();
         if ty == Type::I1 {
             return Self::attr(Attribute::Bool(matches!(values[0], Scalar::Int(i) if !i.is_zero())));
@@ -181,30 +263,26 @@ impl<'x, 'a> Folder<'x, 'a> {
         Self::attr(Const { ty, values, elements }.into())
     }
 
-    fn cmp(&self, same: bool, f: impl Fn(ApInt, ApInt) -> bool) -> Fold<'a> {
+    fn cmp(&self, same: bool, f: impl Fn(ApInt, ApInt) -> bool) -> FoldResult<'a> {
         if self.v(0) == self.v(1) {
             return self.bool_(same);
         }
         self.binary(true, |a, b| Some(ApInt::new(1, i128::from(f(a, b)))))
     }
 
-    fn shift(&self, f: impl Fn(ApInt, u32) -> ApInt) -> Fold<'a> {
+    fn shift(&self, f: impl Fn(ApInt, u32) -> ApInt) -> FoldResult<'a> {
         if self.int(1).is_some_and(ApInt::is_zero) {
             return self.value(0);
         }
         self.binary(false, |a, b| (b.bits() < u128::from(a.width)).then(|| f(a, b.bits() as u32)))
     }
 
-    fn fold_op(b: &mut Body<'a>, op: OpId, c: &[Option<Attribute<'a>>], kind: SpirvFold) -> Fold<'a> {
-        Folder { b, op, c }.fold(kind)
-    }
-
-    fn fold(&mut self, kind: SpirvFold) -> Fold<'a> {
+    pub(super) fn fold(&mut self, kind: SpirvFold) -> FoldResult<'a> {
         let one = |i: Option<ApInt>| i.is_some_and(|x| x.bits() == 1 || (x.width == 1 && x.bits() == 1));
         let zero = |i: Option<ApInt>| i.is_some_and(ApInt::is_zero);
         let w = |a: &ApInt| a.width;
         match kind {
-            SpirvFold::Constant => self.b[self.op].get("value").map_or(Fold::Failed, Self::attr),
+            SpirvFold::Constant => self.b.get::<spirv::ConstantOp<'a>>(self.op).map_or(FoldResult::Failed, |c| Self::attr(c.value.clone())),
             SpirvFold::IAdd if zero(self.int(1)) => self.value(0),
             SpirvFold::IAdd => self.binary(false, |a, b| Some(ApInt::new(w(&a), a.signed().wrapping_add(b.signed())))),
             SpirvFold::IMul if zero(self.int(1)) => self.value(1),
@@ -236,21 +314,21 @@ impl<'x, 'a> Folder<'x, 'a> {
             }),
             SpirvFold::UMod => self.binary(false, |a, b| (!b.is_zero()).then(|| ApInt::from_bits(w(&a), a.bits() % b.bits()))),
             SpirvFold::SNegate | SpirvFold::Not | SpirvFold::LogicalNot if self.involution_of(kind) => {
-                let d = self.b.def_op(self.v(0)).expect("defined");
-                Fold::Results(alloc::vec![Folded::Value(self.b[d].operands()[0])])
+                let d = self.b.defining_op(self.v(0)).expect("defined");
+                FoldResult::Results(alloc::vec![Folded::Value(self.b.operand(d, 0))])
             }
             SpirvFold::SNegate => self.unary(|a| ApInt::new(a.width, a.signed().wrapping_neg())),
             SpirvFold::Not => self.unary(|a| ApInt::from_bits(a.width, !a.bits())),
             SpirvFold::LogicalNot => self.unary(|a| ApInt::new(1, i128::from(a.is_zero()))),
             SpirvFold::LogicalAnd => match self.int(1) {
                 Some(b) if !b.is_zero() => self.value(0),
-                Some(_) => self.c[1].clone().map_or(Fold::Failed, Self::attr),
-                None => Fold::Failed,
+                Some(_) => self.c[1].clone().map_or(FoldResult::Failed, Self::attr),
+                None => FoldResult::Failed,
             },
             SpirvFold::LogicalOr => match self.int(1) {
-                Some(b) if !b.is_zero() => self.c[1].clone().map_or(Fold::Failed, Self::attr),
+                Some(b) if !b.is_zero() => self.c[1].clone().map_or(FoldResult::Failed, Self::attr),
                 Some(_) => self.value(0),
-                None => Fold::Failed,
+                None => FoldResult::Failed,
             },
             SpirvFold::LogicalNotEqual if self.int(1).is_some_and(ApInt::is_zero) => self.value(0),
             SpirvFold::LogicalNotEqual | SpirvFold::INotEqual => self.cmp(false, |a, b| a != b),
@@ -275,8 +353,8 @@ impl<'x, 'a> Folder<'x, 'a> {
             SpirvFold::BitwiseAnd => match self.int(1) {
                 Some(m) if m.is_zero() => self.value(1),
                 Some(m) if m.bits() == ApInt::all_ones(m.width).bits() => self.value(0),
-                Some(m) if self.b.def_op(self.v(0)).is_some_and(|d| self.b[d].is::<spirv::UConvertOp>() && {
-                    let bits = self.b[self.b[d].operands()[0]].ty.element_type().bit_width().unwrap_or(0);
+                Some(m) if def_of::<O, spirv::UConvertOp<'a>>(self.b, self.v(0)).is_some_and(|d| {
+                    let bits = self.b.value_type(self.b.operand(d, 0)).element_type().bit_width().unwrap_or(0);
                     bits < 128 && m.bits() & ((1u128 << bits) - 1) == (1u128 << bits) - 1
                 }) => self.value(0),
                 _ => self.binary(false, |a, b| Some(ApInt::from_bits(a.width, a.bits() & b.bits()))),
@@ -289,34 +367,34 @@ impl<'x, 'a> Folder<'x, 'a> {
             SpirvFold::BitwiseXor if zero(self.int(1)) => self.value(0),
             SpirvFold::BitwiseXor if self.v(0) == self.v(1) => self.zero(),
             SpirvFold::BitwiseXor => self.binary(false, |a, b| Some(ApInt::from_bits(a.width, a.bits() ^ b.bits()))),
-            SpirvFold::Bitcast if self.b[self.v(0)].ty == self.ty() => self.value(0),
+            SpirvFold::Bitcast if *self.b.value_type(self.v(0)) == self.ty() => self.value(0),
             SpirvFold::Bitcast => self.bitcast_chain(),
             SpirvFold::CompositeExtract => self.composite_extract(),
         }
     }
 }
 
-impl<'a> Folder<'_, 'a> {
+impl<'a, O: SpirvRegistry<'a>> Folder<'_, 'a, O> {
     /// Whether operand 0 is defined by an op of `kind` (an involution: negate or not)
     fn involution_of(&self, kind: SpirvFold) -> bool {
         let v = self.v(0);
         match kind {
-            SpirvFold::SNegate => self.b.def_of::<spirv::SNegateOp>(v).is_some(),
-            SpirvFold::Not => self.b.def_of::<spirv::NotOp>(v).is_some(),
-            SpirvFold::LogicalNot => self.b.def_of::<spirv::LogicalNotOp>(v).is_some(),
+            SpirvFold::SNegate => def_of::<O, spirv::SNegateOp<'a>>(self.b, v).is_some(),
+            SpirvFold::Not => def_of::<O, spirv::NotOp<'a>>(self.b, v).is_some(),
+            SpirvFold::LogicalNot => def_of::<O, spirv::LogicalNotOp<'a>>(self.b, v).is_some(),
             _ => false,
         }
     }
 
-    fn select_elements(&self) -> Fold<'a> {
-        let (Some(c), Some(t), Some(f)) = (self.cst(0), self.cst(1), self.cst(2)) else { return Fold::Failed };
+    fn select_elements(&self) -> FoldResult<'a> {
+        let (Some(c), Some(t), Some(f)) = (self.cst(0), self.cst(1), self.cst(2)) else { return FoldResult::Failed };
         if !(c.elements && t.elements && f.elements) {
-            return Fold::Failed;
+            return FoldResult::Failed;
         }
-        let Some(n) = t.ty.element_count() else { return Fold::Failed };
+        let Some(n) = t.ty.element_count() else { return FoldResult::Failed };
         let mut values = Vec::with_capacity(n);
         for i in 0..n {
-            let Some(cond) = c.at(i).int() else { return Fold::Failed };
+            let Some(cond) = c.at(i).int() else { return FoldResult::Failed };
             values.push(if cond.is_zero() { f.at(i) } else { t.at(i) });
         }
         if values.windows(2).all(|w| w[0] == w[1]) {
@@ -325,31 +403,32 @@ impl<'a> Folder<'_, 'a> {
         Self::attr(Const { ty: t.ty.clone(), values, elements: true }.into())
     }
 
-    fn bitcast_chain(&mut self) -> Fold<'a> {
-        let Some(prev) = self.b.def_op(self.v(0)).filter(|d| self.b[*d].is::<spirv::BitcastOp>()) else { return Fold::Failed };
-        let input = self.b[prev].operands()[0];
-        if self.b[input].ty == self.ty() {
-            return Fold::Results(alloc::vec![Folded::Value(input)]);
+    fn bitcast_chain(&mut self) -> FoldResult<'a> {
+        let Some(prev) = def_of::<O, spirv::BitcastOp<'a>>(self.b, self.v(0)) else { return FoldResult::Failed };
+        let input = self.b.operand(prev, 0);
+        if *self.b.value_type(input) == self.ty() {
+            return FoldResult::Results(alloc::vec![Folded::Value(input)]);
         }
         self.b.set_operand(self.op, 0, input);
-        Fold::InPlace
+        FoldResult::InPlace
     }
 
-    fn composite_extract(&self) -> Fold<'a> {
-        let Some(Attribute::Array(idx)) = self.b[self.op].get("indices") else { return Fold::Failed };
+    fn composite_extract(&self) -> FoldResult<'a> {
+        let indices = prop(self.b, self.op, "indices");
+        let Some(Attribute::Array(idx)) = &indices else { return FoldResult::Failed };
         let idx: Vec<i64> = idx.iter().filter_map(|a| Const::try_from(a).ok()?.as_int().map(|i| i.signed() as i64)).collect();
         let mut composite = self.v(0);
-        while let Some(ins) = self.b.def_op(composite).filter(|d| self.b[*d].is::<spirv::CompositeInsertOp>()) {
-            if self.b[ins].get("indices") == self.b[self.op].get("indices") {
-                return Fold::Results(alloc::vec![Folded::Value(self.b[ins].operands()[0])]);
+        while let Some(ins) = def_of::<O, spirv::CompositeInsertOp<'a>>(self.b, composite) {
+            if prop(self.b, ins, "indices") == indices {
+                return FoldResult::Results(alloc::vec![Folded::Value(self.b.operand(ins, 0))]);
             }
-            composite = self.b[ins].operands()[1];
+            composite = self.b.operand(ins, 1);
         }
-        if let Some(cons) = self.b.def_op(composite).filter(|d| self.b[*d].is::<spirv::CompositeConstructOp>())
+        if let Some(cons) = def_of::<O, spirv::CompositeConstructOp<'a>>(self.b, composite)
             && let [i] = idx[..]
         {
-            let parts = &self.b[cons].operands();
-            let ty = &self.b[self.b[cons].results[0]].ty;
+            let parts = self.b.operands(cons);
+            let ty = self.b.value_type(self.b.result(cons, 0));
             let n = match SpirvType::try_from(ty) {
                 Ok(SpirvType::Array { len, .. }) => Some(len as usize),
                 Ok(SpirvType::Struct { members: Some(ms), .. }) => Some(ms.len()),
@@ -357,12 +436,12 @@ impl<'a> Folder<'_, 'a> {
                 Err(()) => ty.element_count(),
             };
             if n == Some(parts.len()) && (i as usize) < parts.len() {
-                return Fold::Results(alloc::vec![Folded::Value(parts[i as usize])]);
+                return FoldResult::Results(alloc::vec![Folded::Value(parts[i as usize])]);
             }
         }
         match self.c.first().cloned().flatten().and_then(|a| Self::element(a, &idx)) {
             Some(a) => Self::attr(a),
-            None => Fold::Failed,
+            None => FoldResult::Failed,
         }
     }
 
@@ -385,14 +464,39 @@ impl<'a> Folder<'_, 'a> {
     }
 }
 
-fn constant<'a>(b: &Body<'a>, v: ValueId) -> Option<Const<'a>> {
-    match b.constant_of(v)? {
-        Attribute::Bool(x) => Some(Const::int(ApInt::new(1, i128::from(x)), Type::I1)),
-        a => Const::try_from(&a).ok(),
+pub(super) fn def_of<O: Registry + Contains<T>, T>(ssa: &SSA<'_, O>, v: ValueId) -> Option<OpId> {
+    ssa.defining_op(v).filter(|d| ssa.is::<T>(*d))
+}
+
+/// The property `name` of op `op`
+pub(super) fn prop<'a, O: mlirformat::Registry<'a>>(ssa: &SSA<'a, O>, op: OpId, name: &str) -> Option<Attribute<'a>> {
+    mlirformat::Registry::prop(ssa.op(op), name)
+}
+
+pub(super) fn types<'a, O: Registry>(ssa: &SSA<'a, O>, vs: &[ValueId]) -> Vec<Type<'a>> {
+    vs.iter().map(|v| ssa.value_type(*v).clone()).collect()
+}
+
+pub(super) fn result_ty<'a, O: Registry>(ssa: &SSA<'a, O>, op: OpId) -> Type<'a> {
+    ssa.value_type(ssa.result(op, 0)).clone()
+}
+
+pub(super) fn replace_by<'a, O: Registry + Contains<T>, T>(rw: &mut Rewriter<'_, 'a, O>, op: OpId, new: (T, OperationState<'a>)) -> OpId {
+    rw.replace_with(op, new.0, new.1)
+}
+
+
+
+/// The value of a `spirv.Constant` defining `v` (a bool as an `i1`)
+pub(super) fn constant<'a, O: SpirvRegistry<'a>>(b: &SSA<'a, O>, v: ValueId) -> Option<Const<'a>> {
+    let c = b.get::<spirv::ConstantOp<'a>>(b.defining_op(v)?)?;
+    match &c.value {
+        Attribute::Bool(x) => Some(Const::int(ApInt::new(1, i128::from(*x)), Type::I1)),
+        a => Const::try_from(a).ok(),
     }
 }
 
-fn is_int(b: &Body<'_>, v: ValueId, want: i128) -> bool {
+pub(super) fn is_int<'a, O: SpirvRegistry<'a>>(b: &SSA<'a, O>, v: ValueId, want: i128) -> bool {
     constant(b, v).is_some_and(|c| c.is_splat() && c.at(0).int().is_some_and(|i| i.signed() == want || (want == 1 && i.bits() == 1)))
 }
 
@@ -402,26 +506,44 @@ fn fold_binary<'a>(a: &Const<'a>, b: &Const<'a>, ty: &Type<'a>, f: impl Fn(ApInt
     Some(Const { ty: ty.clone(), values, elements: a.elements || b.elements }.into())
 }
 
-fn construct<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, parts: &[ValueId]) {
-    let ty = rw.body[rw.body[op].results[0]].ty.clone();
-    { let o_: &[ValueId] = parts; rw.replace_by(op, spirv::CompositeConstructOp { constituents: o_[0..].to_vec(), constituents_ty: rw.body.types(&o_[0..]), result: ty, ..Default::default() }) };
+/// A `spirv.Constant` of `value`, of type `ty`, at the insertion point
+pub(super) fn spirv_constant<'a, O: SpirvRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, value: Attribute<'a>, ty: Type<'a>) -> ValueId {
+    rw.put(spirv::ConstantOp { value }, spirv::ConstantOp::state(spirv::ConstantOpParts { constant: ty }, Vec::new(), None))
 }
 
-fn constant_pair<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, first: Attribute<'a>, second: Attribute<'a>) {
-    let ty = rw.body[rw.body[op].results[0]].ty.clone();
-    rw.replace_by(op, spirv::ConstantOp::new(Attribute::Array(alloc::vec![first, second]), ty));
+/// The zero of integer type `ty` (a splat for a vector)
+pub(super) fn zero_of<'a>(ty: &Type<'a>) -> Attribute<'a> {
+    match ty {
+        Type::Shaped(s) => Const::splat(Scalar::Int(ApInt::zero(s.elem.bit_width().unwrap_or(32))), ty.clone()).into(),
+        t => Attribute::integer(0, t.clone()),
+    }
 }
 
-fn extended_binary(rw: &mut Rewriter<'_, '_>, op: OpId, sub: bool) -> bool {
-    let (lhs, rhs) = (rw.body[op].operands()[0], rw.body[op].operands()[1]);
-    if is_int(rw.body, rhs, 0) {
+/// `op` replaced by a `spirv.CompositeConstruct` of `parts`
+pub(super) fn construct<'a, O: SpirvRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, op: OpId, parts: &[ValueId]) {
+    let b = rw.ssa();
+    let new = spirv::CompositeConstructOpParts { constituents: parts.to_vec(), constituents_ty: types(b, parts), result: result_ty(b, op) };
+    rw.replace_with(op, spirv::CompositeConstructOp::default(), spirv::CompositeConstructOp::state(new, Vec::new(), None));
+}
+
+fn constant_pair<'a, O: SpirvRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, op: OpId, first: Attribute<'a>, second: Attribute<'a>) {
+    let constant = result_ty(rw.ssa(), op);
+    let value = Attribute::Array(alloc::vec![first, second]);
+    rw.replace_with(op, spirv::ConstantOp { value }, spirv::ConstantOp::state(spirv::ConstantOpParts { constant }, Vec::new(), None));
+}
+
+/// `spirv.IAddCarry` / `spirv.ISubBorrow` of a zero or of two constants
+pub(super) fn extended_binary<'a, O: SpirvRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, op: OpId, sub: bool) -> bool {
+    let b = rw.ssa();
+    let (lhs, rhs) = (b.operand(op, 0), b.operand(op, 1));
+    if is_int(b, rhs, 0) {
         construct(rw, op, &if sub { [lhs, rhs] } else { [rhs, lhs] });
         return true;
     }
-    let (Some(a), Some(b)) = (constant(rw.body, lhs), constant(rw.body, rhs)) else { return false };
-    let ct = rw.body[lhs].ty.clone();
-    let Some(low) = fold_binary(&a, &b, &ct, |x, y| if sub { x.sub(y) } else { x.add(y) }) else { return false };
-    let wrap = fold_binary(&a, &b, &ct, |x, y| {
+    let (Some(x), Some(y)) = (constant(b, lhs), constant(b, rhs)) else { return false };
+    let ct = b.value_type(lhs).clone();
+    let Some(low) = fold_binary(&x, &y, &ct, |x, y| if sub { x.sub(y) } else { x.add(y) }) else { return false };
+    let wrap = fold_binary(&x, &y, &ct, |x, y| {
         let wrapped = if sub { x.unsigned() < y.unsigned() } else { x.add(y).unsigned() < x.unsigned() };
         ApInt::new(x.width, i128::from(wrapped))
     });
@@ -430,23 +552,20 @@ fn extended_binary(rw: &mut Rewriter<'_, '_>, op: OpId, sub: bool) -> bool {
     true
 }
 
-fn mul_extended(rw: &mut Rewriter<'_, '_>, op: OpId, signed: bool) -> bool {
-    rw.set_before(op);
-    let (lhs, rhs) = (rw.body[op].operands()[0], rw.body[op].operands()[1]);
-    let ct = rw.body[lhs].ty.clone();
-    if is_int(rw.body, rhs, 0) {
-        let zero = match &ct {
-            Type::Shaped(s) => Const::splat(Scalar::Int(ApInt::zero(s.elem.bit_width().unwrap_or(32))), ct.clone()).into(),
-            t => Attribute::integer(0, t.clone()),
-        };
-        let z = rw.emit(spirv::ConstantOp::new(zero, ct.clone()));
-        let z = rw.body[z].results[0];
+/// `spirv.SMulExtended` / `spirv.UMulExtended` of a zero or of two constants
+pub(super) fn mul_extended<'a, O: SpirvRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, op: OpId, signed: bool) -> bool {
+    let b = rw.ssa();
+    let (lhs, rhs) = (b.operand(op, 0), b.operand(op, 1));
+    let ct = b.value_type(lhs).clone();
+    if is_int(b, rhs, 0) {
+        rw.set_before(op);
+        let z = spirv_constant(rw, zero_of(&ct), ct);
         construct(rw, op, &[z, z]);
         return true;
     }
-    let (Some(a), Some(b)) = (constant(rw.body, lhs), constant(rw.body, rhs)) else { return false };
-    let Some(low) = fold_binary(&a, &b, &ct, |x, y| x.mul(y)) else { return false };
-    let high = fold_binary(&a, &b, &ct, |x, y| {
+    let (Some(x), Some(y)) = (constant(b, lhs), constant(b, rhs)) else { return false };
+    let Some(low) = fold_binary(&x, &y, &ct, |x, y| x.mul(y)) else { return false };
+    let high = fold_binary(&x, &y, &ct, |x, y| {
         let w = x.width;
         if signed { ApInt::new(w, (x.signed() * y.signed()) >> w) } else { ApInt::from_bits(w, (x.unsigned() * y.unsigned()) >> w) }
     });
@@ -457,7 +576,7 @@ fn mul_extended(rw: &mut Rewriter<'_, '_>, op: OpId, signed: bool) -> bool {
 
 /// The equality comparisons `spirv.LogicalNot` of one negates
 #[derive(Clone, Copy)]
-enum Eq {
+pub(super) enum Eq {
     IEqual,
     INotEqual,
     LogicalEqual,
@@ -465,109 +584,112 @@ enum Eq {
 }
 
 impl Eq {
-    fn def(self, b: &Body<'_>, v: ValueId) -> Option<OpId> {
+    fn def<'a, O: SpirvRegistry<'a>>(self, b: &SSA<'a, O>, v: ValueId) -> Option<OpId> {
         match self {
-            Eq::IEqual => b.def_of::<spirv::IEqualOp>(v),
-            Eq::INotEqual => b.def_of::<spirv::INotEqualOp>(v),
-            Eq::LogicalEqual => b.def_of::<spirv::LogicalEqualOp>(v),
-            Eq::LogicalNotEqual => b.def_of::<spirv::LogicalNotEqualOp>(v),
+            Eq::IEqual => def_of::<O, spirv::IEqualOp<'a>>(b, v),
+            Eq::INotEqual => def_of::<O, spirv::INotEqualOp<'a>>(b, v),
+            Eq::LogicalEqual => def_of::<O, spirv::LogicalEqualOp<'a>>(b, v),
+            Eq::LogicalNotEqual => def_of::<O, spirv::LogicalNotEqualOp<'a>>(b, v),
         }
     }
 
-    fn op<'a>(self, l: ValueId, r: ValueId, lt: Type<'a>, ty: Type<'a>) -> alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a> {
-        use alloc::boxed::Box;
+    /// `op` replaced by this comparison of `l` and `r`
+    fn replace<'a, O: SpirvRegistry<'a>>(self, rw: &mut Rewriter<'_, 'a, O>, op: OpId, l: ValueId, r: ValueId) {
+        let (operand1_ty, result) = (rw.ssa().value_type(l).clone(), result_ty(rw.ssa(), op));
+        let (operand1, operand2) = (l, r);
         match self {
-            Eq::IEqual => Box::new(spirv::IEqualOp { operand1: l, operand2: r, operand1_ty: lt, result: ty, ..Default::default() }),
-            Eq::INotEqual => Box::new(spirv::INotEqualOp { operand1: l, operand2: r, operand1_ty: lt, result: ty, ..Default::default() }),
-            Eq::LogicalEqual => Box::new(spirv::LogicalEqualOp { operand1: l, operand2: r, operand1_ty: lt, result: ty, ..Default::default() }),
-            Eq::LogicalNotEqual => Box::new(spirv::LogicalNotEqualOp { operand1: l, operand2: r, operand1_ty: lt, result: ty, ..Default::default() }),
-        }
+            Eq::IEqual => rw.replace_with(op, spirv::IEqualOp::default(), spirv::IEqualOp::state(spirv::IEqualOpParts { operand1, operand2, operand1_ty, result }, Vec::new(), None)),
+            Eq::INotEqual => rw.replace_with(op, spirv::INotEqualOp::default(), spirv::INotEqualOp::state(spirv::INotEqualOpParts { operand1, operand2, operand1_ty, result }, Vec::new(), None)),
+            Eq::LogicalEqual => rw.replace_with(op, spirv::LogicalEqualOp::default(), spirv::LogicalEqualOp::state(spirv::LogicalEqualOpParts { operand1, operand2, operand1_ty, result }, Vec::new(), None)),
+            Eq::LogicalNotEqual => rw.replace_with(op, spirv::LogicalNotEqualOp::default(), spirv::LogicalNotEqualOp::state(spirv::LogicalNotEqualOpParts { operand1, operand2, operand1_ty, result }, Vec::new(), None)),
+        };
     }
 }
 
-fn negate_compare(rw: &mut Rewriter<'_, '_>, op: OpId, from: Eq, to: Eq) -> bool {
-    let Some(cmp) = from.def(rw.body, rw.body[op].operands()[0]) else { return false };
-    let ops = rw.body[cmp].operands();
-    let ty = rw.body[rw.body[op].results[0]].ty.clone();
-    let lt = rw.body[ops[0]].ty.clone();
-    rw.replace_box(op, to.op(ops[0], ops[1], lt, ty));
+/// `not(from(a, b))` → `to(a, b)`
+pub(super) fn negate_compare<'a, O: SpirvRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, op: OpId, from: Eq, to: Eq) -> bool {
+    let b = rw.ssa();
+    let Some(cmp) = from.def(b, b.operand(op, 0)) else { return false };
+    let (l, r) = (b.operand(cmp, 0), b.operand(cmp, 1));
+    to.replace(rw, op, l, r);
     true
 }
 
-fn clamp(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
-    type Find = for<'b> fn(&Body<'b>, ValueId) -> Option<OpId>;
-    #[derive(Clone, Copy)]
-    enum Clamp {
-        F,
-        S,
-        U,
+/// The less-than comparisons a clamp is made of, and the clamp each makes
+#[derive(Clone, Copy)]
+enum ClampCmp {
+    FOrdLessThan,
+    FOrdLessThanEqual,
+    SLessThan,
+    SLessThanEqual,
+    ULessThan,
+    ULessThanEqual,
+}
+
+impl ClampCmp {
+    const ALL: [ClampCmp; 6] = [ClampCmp::FOrdLessThan, ClampCmp::FOrdLessThanEqual, ClampCmp::SLessThan, ClampCmp::SLessThanEqual, ClampCmp::ULessThan, ClampCmp::ULessThanEqual];
+
+    fn def<'a, O: SpirvRegistry<'a>>(self, b: &SSA<'a, O>, v: ValueId) -> Option<OpId> {
+        match self {
+            ClampCmp::FOrdLessThan => def_of::<O, spirv::FOrdLessThanOp<'a>>(b, v),
+            ClampCmp::FOrdLessThanEqual => def_of::<O, spirv::FOrdLessThanEqualOp<'a>>(b, v),
+            ClampCmp::SLessThan => def_of::<O, spirv::SLessThanOp<'a>>(b, v),
+            ClampCmp::SLessThanEqual => def_of::<O, spirv::SLessThanEqualOp<'a>>(b, v),
+            ClampCmp::ULessThan => def_of::<O, spirv::ULessThanOp<'a>>(b, v),
+            ClampCmp::ULessThanEqual => def_of::<O, spirv::ULessThanEqualOp<'a>>(b, v),
+        }
     }
-    let pairs: [(Find, Clamp); 6] = [
-        (|b, v| b.def_of::<spirv::FOrdLessThanOp>(v), Clamp::F),
-        (|b, v| b.def_of::<spirv::FOrdLessThanEqualOp>(v), Clamp::F),
-        (|b, v| b.def_of::<spirv::SLessThanOp>(v), Clamp::S),
-        (|b, v| b.def_of::<spirv::SLessThanEqualOp>(v), Clamp::S),
-        (|b, v| b.def_of::<spirv::ULessThanOp>(v), Clamp::U),
-        (|b, v| b.def_of::<spirv::ULessThanEqualOp>(v), Clamp::U),
-    ];
-    let b = &*rw.body;
-    let select = |v: ValueId| b.def_of::<spirv::SelectOp>(v);
-    let [c, t, f] = b[op].operands()[..] else { return false };
-    let found = pairs.iter().find_map(|(cmp, clamp)| {
-        let outer = cmp(b, c)?;
-        let [l, r] = b[outer].operands()[..] else { return None };
+}
+
+/// `select(cmp(select(cmp(min, x), x, min), max), .., max)` and the mirrored form → a GL clamp
+pub(super) fn clamp<'a, O: SpirvRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+    let b = rw.ssa();
+    let select = |v: ValueId| def_of::<O, spirv::SelectOp<'a>>(b, v);
+    let [c, t, f] = b.operands(op)[..] else { return false };
+    let found = ClampCmp::ALL.iter().find_map(|cmp| {
+        let outer = cmp.def(b, c)?;
+        let [l, r] = b.operands(outer)[..] else { return None };
         let first = (|| {
             let inner = select(l)?;
-            let [ic, it, if_] = b[inner].operands()[..] else { return None };
-            let icmp = cmp(b, ic)?;
-            let [min, input] = b[icmp].operands()[..] else { return None };
+            let [ic, it, if_] = b.operands(inner)[..] else { return None };
+            let icmp = cmp.def(b, ic)?;
+            let [min, input] = b.operands(icmp)[..] else { return None };
             (it == input && if_ == min && r == f && t == l).then_some([input, min, f])
         })();
         let second = || {
             let inner = select(f)?;
-            let [ic, it, if_] = b[inner].operands()[..] else { return None };
-            let icmp = cmp(b, ic)?;
-            let [input, min] = b[icmp].operands()[..] else { return None };
+            let [ic, it, if_] = b.operands(inner)[..] else { return None };
+            let icmp = cmp.def(b, ic)?;
+            let [input, min] = b.operands(icmp)[..] else { return None };
             (l == t && r == input && it == min && if_ == input).then_some([input, min, t])
         };
-        Some((*clamp, first.or_else(second)?))
+        Some((*cmp, first.or_else(second)?))
     });
-    let Some((clamp, [x, y, z])) = found else { return false };
-    let ty = rw.body[rw.body[op].results[0]].ty.clone();
-    match clamp {
-        Clamp::F => rw.replace_by(op, spirv::GLFClampOp { x, y, z, result: ty, ..Default::default() }),
-        Clamp::S => rw.replace_by(op, spirv::GLSClampOp { x, y, z, result: ty, ..Default::default() }),
-        Clamp::U => rw.replace_by(op, spirv::GLUClampOp { x, y, z, result: ty, ..Default::default() }),
+    let Some((cmp, [x, y, z])) = found else { return false };
+    let result = result_ty(b, op);
+    match cmp {
+        ClampCmp::FOrdLessThan | ClampCmp::FOrdLessThanEqual => rw.replace_with(op, spirv::GLFClampOp::default(), spirv::GLFClampOp::state(spirv::GLFClampOpParts { x, y, z, result }, Vec::new(), None)),
+        ClampCmp::SLessThan | ClampCmp::SLessThanEqual => rw.replace_with(op, spirv::GLSClampOp::default(), spirv::GLSClampOp::state(spirv::GLSClampOpParts { x, y, z, result }, Vec::new(), None)),
+        ClampCmp::ULessThan | ClampCmp::ULessThanEqual => rw.replace_with(op, spirv::GLUClampOp::default(), spirv::GLUClampOp::state(spirv::GLUClampOpParts { x, y, z, result }, Vec::new(), None)),
     };
     true
 }
 
-pub struct SpirvCanon;
+/// Whether `ty` is a scalar or a vector (what a `spirv.Select` takes)
+pub(super) fn scalar_or_vector(ty: &Type<'_>) -> bool {
+    matches!(ty, Type::Integer { .. } | Type::Float(_)) || matches!(ty, Type::Shaped(s) if s.kind == ShapedKind::Vector)
+}
 
+/// spirv's constants (upstream `SPIRVDialect::materializeConstant`): a `ub.poison` of a poison, a
+/// `spirv.Constant` otherwise
+pub struct SpirvConstants;
 
-impl SpirvCanon {
-    pub fn canonicalization(set: &mut crate::PatternSet) {
-        set.add(CombineChainedAccessChain);
-        set.add(IAddCarryFold).add(ISubBorrowFold);
-        set.add(SMulExtendedFold);
-        set.add(UMulExtendedFold);
-        set.add(UMulExtendedOpXOne);
-        set.add(UModSimplification);
-        set.add(ConvertLogicalNotOfIEqual);
-        set.add(ConvertLogicalNotOfINotEqual);
-        set.add(ConvertLogicalNotOfLogicalEqual);
-        set.add(ConvertLogicalNotOfLogicalNotEqual);
-        set.add(ConvertSelectionOpToSelect);
-    }
-
-    pub fn gl_patterns(set: &mut crate::PatternSet) {
-        set.add(ConvertComparisonIntoClamp);
-    }
-
-    pub fn materialize<'a>(value: &Attribute<'a>, ty: &Type<'a>) -> Option<alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a>> {
+impl<'a, O: SpirvRegistry<'a>> Materialize<'a, O> for SpirvConstants {
+    fn materialize(r: &mut Rewriter<'_, 'a, O>, value: &Attribute<'a>, ty: &Type<'a>) -> Option<ValueId> {
         if value.is_poison() {
-            return Some(alloc::boxed::Box::new(mlirformat::ub::PoisonOp { value: Some(value.clone()), result: ty.clone(), ..Default::default() }));
+            let state = ub::PoisonOp::state(ub::PoisonOpParts { result: ty.clone() }, Vec::new(), None);
+            return Some(r.put(ub::PoisonOp { value: Some(value.clone()) }, state));
         }
-        Some(alloc::boxed::Box::new(spirv::ConstantOp::new(value.clone(), ty.clone())))
+        Some(spirv_constant(r, value.clone(), ty.clone()))
     }
 }

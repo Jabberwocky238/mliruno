@@ -1,25 +1,51 @@
+//! the spirv op of `u_mul_extended.rs` in mlirformat: its canonicalization patterns (upstream `SPIRVCanonicalization.cpp`)
 
-// ---- canonicalization patterns: legacy code moved here as it was, to port onto SSA<O> ----
+use mlircontext::{Contains, OpId};
+use mlirformat::spirv;
 
-    #[rewrite(spirv::UMulExtendedOp)]
-    fn u_mul_extended_fold<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: spirv::UMulExtendedOp<'a>) -> bool {
-        mul_extended(rw, op, false)
+use super::_canonicalize::*;
+use crate::rewrite::{Canonicalize, Pattern, Rewriter};
+
+impl<'a, O: SpirvRegistry<'a>> Canonicalize<'a, O> for spirv::UMulExtendedOp<'a> {
+    type Patterns = (UMulExtendedFold, (UMulExtendedOpXOne, ()));
+}
+
+// ---- canonicalization patterns ----
+
+/// `UMulExtendedFold` (upstream's canonicalization pattern of the name)
+pub struct UMulExtendedFold;
+
+impl<'a, O: SpirvRegistry<'a>> Pattern<'a, O> for UMulExtendedFold {
+    const NAME: &'static str = "UMulExtendedFold";
+
+    fn matches(op: &O) -> bool {
+        Contains::<spirv::UMulExtendedOp<'a>>::as_op(op).is_some()
     }
 
-    #[rewrite(spirv::UMulExtendedOp)]
-    fn u_mul_extended_op_x_one<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: spirv::UMulExtendedOp<'a>) -> bool {
-        let (lhs, rhs) = (rw.body[op].operands()[0], rw.body[op].operands()[1]);
-        if !is_int(rw.body, rhs, 1) {
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        mul_extended(rw, op, false)
+    }
+}
+
+/// `UMulExtendedOpXOne` (upstream's canonicalization pattern of the name)
+pub struct UMulExtendedOpXOne;
+
+impl<'a, O: SpirvRegistry<'a>> Pattern<'a, O> for UMulExtendedOpXOne {
+    const NAME: &'static str = "UMulExtendedOpXOne";
+
+    fn matches(op: &O) -> bool {
+        Contains::<spirv::UMulExtendedOp<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let (lhs, rhs) = (rw.ssa().operand(op, 0), rw.ssa().operand(op, 1));
+        if !is_int(rw.ssa(), rhs, 1) {
             return false;
         }
         rw.set_before(op);
-        let ct = rw.body[lhs].ty.clone();
-        let zero = match &ct {
-            Type::Shaped(s) => Const::splat(Scalar::Int(ApInt::zero(s.elem.bit_width().unwrap_or(32))), ct.clone()).into(),
-            t => Attribute::integer(0, t.clone()),
-        };
-        let z = rw.emit(spirv::ConstantOp::new(zero, ct.clone()));
-        let z = rw.body[z].results[0];
+        let ct = rw.ssa().value_type(lhs).clone();
+        let z = spirv_constant(rw, zero_of(&ct), ct);
         construct(rw, op, &[lhs, z]);
         true
     }
+}

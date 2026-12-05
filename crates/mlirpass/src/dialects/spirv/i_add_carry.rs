@@ -1,7 +1,28 @@
+//! the spirv op of `i_add_carry.rs` in mlirformat: its canonicalization patterns (upstream `SPIRVCanonicalization.cpp`)
 
-// ---- canonicalization patterns: legacy code moved here as it was, to port onto SSA<O> ----
+use mlircontext::{Contains, OpId};
+use mlirformat::spirv;
 
-    #[rewrite(spirv::IAddCarryOp)]
-    fn i_add_carry_fold<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: spirv::IAddCarryOp<'a>) -> bool {
+use super::_canonicalize::*;
+use crate::rewrite::{Canonicalize, Pattern, Rewriter};
+
+impl<'a, O: SpirvRegistry<'a>> Canonicalize<'a, O> for spirv::IAddCarryOp<'a> {
+    type Patterns = (IAddCarryFold, ());
+}
+
+// ---- canonicalization patterns ----
+
+/// `IAddCarryFold` (upstream's canonicalization pattern of the name)
+pub struct IAddCarryFold;
+
+impl<'a, O: SpirvRegistry<'a>> Pattern<'a, O> for IAddCarryFold {
+    const NAME: &'static str = "IAddCarryFold";
+
+    fn matches(op: &O) -> bool {
+        Contains::<spirv::IAddCarryOp<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
         extended_binary(rw, op, false)
     }
+}
