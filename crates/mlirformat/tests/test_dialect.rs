@@ -148,18 +148,22 @@ fn at_line(msg: &str, src: &str) -> String {
     }
 }
 
-/// Printed in the custom form and read back, the same ops: the same generic form
+/// Printed, read back and printed again, the same text: the custom form and the generic form are
+/// each a fixed point of the printer and the parser
 fn roundtrip(src: &str) -> Result<(), String> {
     let (ssa, aliases) = read(src)?;
-    let text = mlirformat::print(&ssa, &aliases, false).unwrap();
-    let (again, again_aliases) = mlirformat::parse::<WithTest<'_>>(&text).map_err(|e| format!("reparse: {}", at_line(&e.to_string(), &text)))?;
-    let (was, back) = (mlirformat::print(&ssa, &aliases, true).unwrap(), mlirformat::print(&again, &again_aliases, true).unwrap());
-    if was == back {
-        return Ok(());
+    for generic in [false, true] {
+        let form = if generic { "generic" } else { "custom" };
+        let text = mlirformat::print(&ssa, &aliases, generic).map_err(|_| format!("the printer failed ({form} form)"))?;
+        let (again, again_aliases) = mlirformat::parse::<WithTest<'_>>(&text).map_err(|e| format!("reparse ({form}): {}", at_line(&e.to_string(), &text)))?;
+        let back = mlirformat::print(&again, &again_aliases, generic).map_err(|_| format!("the printer failed ({form} form, again)"))?;
+        if back != text {
+            let at = text.lines().zip(back.lines()).position(|(a, b)| a != b).unwrap_or(0);
+            let line = |t: &str| t.lines().nth(at).unwrap_or("<end>").trim().to_string();
+            return Err(format!("{form} form not a fixed point: printed `{}` / again `{}`", line(&text), line(&back)));
+        }
     }
-    let at = was.lines().zip(back.lines()).position(|(a, b)| a != b).unwrap_or(0);
-    let near = |t: &str| t.lines().skip(at.saturating_sub(1)).take(3).map(str::trim).collect::<Vec<_>>().join(" ");
-    Err(format!("print/parse mismatch: read `{}` / reread `{}`\n{text}", near(&was), near(&back)))
+    Ok(())
 }
 
 /// The chunks mlir-opt refuses (`fixtures/rejected/<name>.txt`): `<chunk>\t<parse|verify>\t..`
@@ -180,8 +184,29 @@ fn rejected_on_parse(path: &Path, i: usize) -> bool {
 /// `check` on each chunk of each file of `sub` with a `test.*` op, the failures together; the
 /// chunks P1-7 excludes (`fixtures/excluded.txt`: ops of no dialect, the `test.*` ops `TestOps.td`
 /// does not define) left out
+/// The chunks this test leaves out, by `<generic|upstream>/<file>`, from what `excluded.txt` lists
+/// of each (P1-7): those with something besides the test dialect, and those with a `test.` op the
+/// test dialect does not declare (`test.foo`, `test.some_use`: upstream reads them as unregistered
+/// ops, as it does `test.special.op`, which the pretty form of `test.pretty_printed_region` builds;
+/// user 2026-12-04: excluded)
+fn excluded() -> std::collections::BTreeMap<String, std::collections::BTreeSet<usize>> {
+    let declared: std::collections::BTreeSet<&str> = <WithTest<'_> as mlircontext::Registry>::specs().into_iter().map(|s| s.name).collect();
+    let text = fs::read_to_string(Fixtures::dir().join("excluded.txt")).unwrap();
+    let mut out: std::collections::BTreeMap<String, std::collections::BTreeSet<usize>> = std::collections::BTreeMap::new();
+    for line in text.lines() {
+        let mut f = line.split('\t');
+        let (Some(file), Some(Ok(k)), Some(what)) = (f.next(), f.next().map(str::parse), f.next()) else { continue };
+        // a test type or attribute is the dialect's to read; a test op, where it declares it
+        let ours = |w: &str| w.starts_with("!test.") || w.starts_with("#test.") || declared.contains(w);
+        if what.split(',').any(|w| !ours(w)) {
+            out.entry(file.into()).or_default().insert(k);
+        }
+    }
+    out
+}
+
 fn each_chunk(sub: &str, check: impl Fn(&Path, usize, &str) -> Result<(), String>) {
-    let excluded = Fixtures::excluded();
+    let excluded = excluded();
     let key = if sub == "custom" { "generic" } else { sub };
     let (mut total, mut failures) = (0, Vec::new());
     for path in files(sub) {
@@ -225,7 +250,7 @@ fn upstream_sources_roundtrip() {
 /// The chunks with a test op printed in the custom form as mlir-opt prints them (`fixtures/custom`)
 #[test]
 fn custom_form_matches_mlir_opt() {
-    Fixtures::check_dialect_with("test", |chunk| {
+    Fixtures::check_dialect_with("test", &excluded(), |chunk| {
         let (ssa, aliases) = mlirformat::parse::<WithTest<'_>>(chunk).map_err(|e| format!("parse: {e}"))?;
         mlirformat::print(&ssa, &aliases, false).map_err(|_| "the printer failed".to_string())
     });

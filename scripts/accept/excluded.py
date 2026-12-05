@@ -76,6 +76,16 @@ def chunks(path: Path) -> list[str]:
     return path.read_text(errors="replace").split("// -----")
 
 
+# Chunks of upstream dialects that mlir-opt itself prints so that reading its output back and
+# printing again differs (no fixed point), which P1-5 checks: excluded by name, the reason after
+# (user 2026-12-04)
+NOT_FIXED_POINT = {
+    # spirv.Switch's custom form leaves out a successor of no case literal: printed again, the
+    # block loses its predecessor (`// pred: ^bb0` becomes `// no predecessors`)
+    ("upstream/SPIRV__IR__control-flow-ops.mlir", 60): "mlir-opt-not-a-fixed-point",
+}
+
+
 def lines() -> list[str]:
     out = []
     for path in sorted((CORPUS / "generic").glob("*.mlir")):
@@ -89,6 +99,8 @@ def lines() -> list[str]:
             what = foreign(g, custom=False) if g else foreign(chunk, custom=True)
             if what:
                 out.append(f"upstream/{path.name}\t{k}\t{','.join(what)}")
+            elif why := NOT_FIXED_POINT.get((f"upstream/{path.name}", k)):
+                out.append(f"upstream/{path.name}\t{k}\t{why}")
     return out
 
 

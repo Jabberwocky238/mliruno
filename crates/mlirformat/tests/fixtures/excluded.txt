@@ -2957,6 +2957,7 @@ upstream/SCF__uplift-while.mlir	4	test.test1,test.test2
 upstream/SCF__uplift-while.mlir	5	test.test1,test.test2
 upstream/SPIRV__IR__control-flow-ops.mlir	39	foo.function
 upstream/SPIRV__IR__control-flow-ops.mlir	43	foo.function
+upstream/SPIRV__IR__control-flow-ops.mlir	60	mlir-opt-not-a-fixed-point
 upstream/SPIRV__IR__structure-ops.mlir	70	dialect.op
 upstream/SPIRV__IR__structure-ops.mlir	71	dialect.op
 upstream/Shape__bufferize.mlir	1	test.sink,test.source
