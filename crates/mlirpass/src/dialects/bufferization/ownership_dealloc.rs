@@ -31,12 +31,12 @@ use crate::symbols::{find_symbol, is_symbol_table, visibility};
 
 /// The ops the pass looks at or makes
 pub(crate) trait OwnershipRegistry<'a>:
-    mlirformat::Registry<'a> + mlirformat::RegionBranchOpInterfaceOps<'a> + mlirformat::BranchOpInterfaceOps<'a> + mlirformat::RegionBranchTerminatorOpInterfaceOps<'a> + Contains<scf::For<'a>> + Contains<scf::While<'a>> + Contains<scf::ExecuteRegion<'a>> + Contains<scf::IndexSwitch<'a>> + Contains<scf::ConditionOp<'a>> + Contains<cf::Br<'a>> + Contains<cf::CondBr<'a>> + Contains<arith::AndI<'a>> + Contains<arith::Select<'a>> + Contains<gpu::TerminatorOp<'a>> + Contains<scf::InParallelOp<'a>> + Contains<scf::ReduceReturnOp<'a>> + Contains<func::FuncOp<'a>> + Contains<func::Return<'a>> + Contains<func::Call<'a>> + Contains<arith::Constant<'a>> + Contains<arith::XOrI<'a>> + Contains<bufferization::DeallocOp<'a>> + Contains<bufferization::CloneOp<'a>> + Contains<memref::ExtractStridedMetadataOp<'a>> + Contains<cf::Assert<'a>> + Contains<scf::If<'a>> + Contains<scf::YieldOp<'a>>
+    mlirformat::Registry<'a> + mlirformat::RegionBranchOpInterfaceOps<'a> + mlirformat::BranchOpInterfaceOps<'a> + mlirformat::RegionBranchTerminatorOpInterfaceOps<'a> + Contains<scf::For<'a>> + Contains<scf::While<'a>> + Contains<scf::ExecuteRegion<'a>> + Contains<scf::IndexSwitch<'a>> + Contains<scf::ConditionOp<'a>> + Contains<cf::Br<'a>> + Contains<cf::CondBr<'a>> + Contains<arith::AndI<'a>> + Contains<arith::Select<'a>> + Contains<gpu::TerminatorOp<'a>> + Contains<scf::InParallelOp<'a>> + Contains<scf::ReduceReturnOp<'a>> + Contains<memref::ReinterpretCastOp<'a>> + Contains<func::FuncOp<'a>> + Contains<func::Return<'a>> + Contains<func::Call<'a>> + Contains<arith::Constant<'a>> + Contains<arith::XOrI<'a>> + Contains<bufferization::DeallocOp<'a>> + Contains<bufferization::CloneOp<'a>> + Contains<memref::ExtractStridedMetadataOp<'a>> + Contains<cf::Assert<'a>> + Contains<scf::If<'a>> + Contains<scf::YieldOp<'a>>
 {
 }
 
 impl<'a, O> OwnershipRegistry<'a> for O where
-    O: mlirformat::Registry<'a> + mlirformat::RegionBranchOpInterfaceOps<'a> + mlirformat::BranchOpInterfaceOps<'a> + mlirformat::RegionBranchTerminatorOpInterfaceOps<'a> + Contains<scf::For<'a>> + Contains<scf::While<'a>> + Contains<scf::ExecuteRegion<'a>> + Contains<scf::IndexSwitch<'a>> + Contains<scf::ConditionOp<'a>> + Contains<cf::Br<'a>> + Contains<cf::CondBr<'a>> + Contains<arith::AndI<'a>> + Contains<arith::Select<'a>> + Contains<gpu::TerminatorOp<'a>> + Contains<scf::InParallelOp<'a>> + Contains<scf::ReduceReturnOp<'a>> + Contains<func::FuncOp<'a>> + Contains<func::Return<'a>> + Contains<func::Call<'a>> + Contains<arith::Constant<'a>> + Contains<arith::XOrI<'a>> + Contains<bufferization::DeallocOp<'a>> + Contains<bufferization::CloneOp<'a>> + Contains<memref::ExtractStridedMetadataOp<'a>> + Contains<cf::Assert<'a>> + Contains<scf::If<'a>> + Contains<scf::YieldOp<'a>>
+    O: mlirformat::Registry<'a> + mlirformat::RegionBranchOpInterfaceOps<'a> + mlirformat::BranchOpInterfaceOps<'a> + mlirformat::RegionBranchTerminatorOpInterfaceOps<'a> + Contains<scf::For<'a>> + Contains<scf::While<'a>> + Contains<scf::ExecuteRegion<'a>> + Contains<scf::IndexSwitch<'a>> + Contains<scf::ConditionOp<'a>> + Contains<cf::Br<'a>> + Contains<cf::CondBr<'a>> + Contains<arith::AndI<'a>> + Contains<arith::Select<'a>> + Contains<gpu::TerminatorOp<'a>> + Contains<scf::InParallelOp<'a>> + Contains<scf::ReduceReturnOp<'a>> + Contains<memref::ReinterpretCastOp<'a>> + Contains<func::FuncOp<'a>> + Contains<func::Return<'a>> + Contains<func::Call<'a>> + Contains<arith::Constant<'a>> + Contains<arith::XOrI<'a>> + Contains<bufferization::DeallocOp<'a>> + Contains<bufferization::CloneOp<'a>> + Contains<memref::ExtractStridedMetadataOp<'a>> + Contains<cf::Assert<'a>> + Contains<scf::If<'a>> + Contains<scf::YieldOp<'a>>
 {
 }
 
@@ -233,9 +233,17 @@ impl Dealloc<'_> {
             };
             let t = rw.ssa().value_type(m).clone();
             let Type::Shaped(s) = &t else { continue };
+            let mut m = m;
+            let mut t = t.clone();
             if s.shape.is_none() {
-                return Err(Error(String::from("unranked memrefs are not supported yet")));
+                // an unranked one through a rank-0 reinterpret_cast (offset 0)
+                let ranked = Type::Shaped(alloc::boxed::Box::new(Shaped { kind: ShapedKind::MemRef, shape: Some(Vec::new()), elem: s.elem.clone(), extras: s.memory_space().into_iter().cloned().collect() }));
+                let parts = memref::ReinterpretCastOpParts { source: m, offsets: Vec::new(), sizes: Vec::new(), strides: Vec::new(), source_ty: t.clone(), offsets_ty: Type::Index, sizes_ty: Type::Index, strides_ty: Type::Index, result: ranked.clone() };
+                let props = memref::ReinterpretCastOp { static_offsets: Attribute::dense_i64(&[0]), static_sizes: Attribute::dense_i64(&[]), static_strides: Attribute::dense_i64(&[]) };
+                m = rw.put(props, memref::ReinterpretCastOp::state(parts, Vec::new(), None));
+                t = ranked;
             }
+            let Type::Shaped(s) = &t else { continue };
             let rank = s.shape.as_ref().map_or(0, |d| d.len());
             let mut extras = Vec::new();
             if let Some(space) = s.memory_space() {
@@ -427,7 +435,18 @@ impl Dealloc<'_> {
             let target = table.zip(callee).and_then(|(t, c)| find_symbol(ssa, t, &c));
             let private = target.is_some_and(|f| visibility(ssa, f) == Visibility::Private && ssa.regions(f).first().is_some_and(|r| !ssa.blocks(*r).is_empty()));
             if self.state.private_dynamic && private {
-                return Err(Error(String::from("ownership-based-buffer-deallocation: calls of private functions with dynamic ownership are not supported yet")));
+                // the callee gives the ownerships: an i1 result per memref result
+                let k = rw.ssa().results(op).len();
+                op = self.append_results(rw, op, memref_results.len())?;
+                let results: Vec<ValueId> = rw.ssa().results(op).to_vec();
+                let mut counter = k;
+                for r in results[..k].iter().copied().filter(|r| is_memref(rw.ssa().value_type(*r))).collect::<Vec<_>>() {
+                    self.state.update(rw.ssa(), r, Ownership::Unique(results[counter]), None);
+                    counter += 1;
+                    let b = value_block(rw.ssa(), r);
+                    self.state.add(r, b);
+                }
+                return Ok(op);
             }
             for r in memref_results.clone() {
                 rw.set_before(op);
@@ -608,6 +627,10 @@ impl Dealloc<'_> {
             p.result.extend(i1s);
             p.region = fresh[0];
             rw.create(props, scf::ExecuteRegion::state(p, attrs, None))
+        } else if let Some(props) = rw.ssa().get::<func::Call<'a>>(op).cloned() {
+            let mut p = func::Call::parts(rw.ssa(), op);
+            p.results.extend(i1s);
+            rw.create(props, func::Call::state(p, attrs, None))
         } else if let Some(props) = rw.ssa().get::<scf::IndexSwitch<'a>>(op).cloned() {
             let mut p = scf::IndexSwitch::parts(rw.ssa(), op);
             p.results.extend(i1s);
