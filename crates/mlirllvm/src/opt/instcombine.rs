@@ -23,7 +23,7 @@ use alloc::vec::Vec;
 
 use super::dom::DomTree;
 use super::fold;
-use super::known::{Branches, Cx, Known, abs_of, known, known_at, sign_bits};
+use super::known::{Branches, Cx, Known, abs_of, known, known_at, known_elems, sign_bits, sign_bits_elems};
 use super::simplify::{Query, RECURSION, removable, simplify};
 use super::{Context, FunctionPass};
 use crate::codegen::Layout;
@@ -116,6 +116,50 @@ struct Combiner<'f> {
 
 fn int_of(v: &Value) -> Option<(u32, u128)> {
     v.as_const().and_then(fold::int)
+}
+
+/// The bits of an integer type, or of each element of a fixed vector of integers.
+fn int_width(ty: &Type) -> Option<u32> {
+    match ty {
+        Type::Int(w) => Some(*w),
+        Type::Vector { scalable: false, elem, .. } => match **elem {
+            Type::Int(w) => Some(w),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The integer a constant is, or every element of a vector constant is (LLVM's `m_APInt`): its
+/// bits and value.
+fn splat_of(v: &Value) -> Option<(u32, u128)> {
+    let c = v.as_const()?;
+    match (&c.ty, &c.kind) {
+        (Type::Vector { .. }, ConstKind::Splat(e)) => fold::int(e),
+        (Type::Vector { elem, .. }, ConstKind::Zero) => int_width(elem).map(|w| (w, 0)),
+        (Type::Vector { .. }, ConstKind::Aggregate(es)) => {
+            let first = fold::int(es.first()?)?;
+            es.iter().all(|e| fold::int(e) == Some(first)).then_some(first)
+        }
+        _ => fold::int(c),
+    }
+}
+
+/// `v` as a constant of `ty`: an integer, or a vector of it in every element (of zeros,
+/// `zeroinitializer`), as LLVM's `ConstantInt::get` of the type makes it.
+fn konst_of(ty: &Type, v: u128) -> Value {
+    match ty {
+        Type::Vector { elem, .. } => {
+            let w = int_width(elem).expect("a vector of integers");
+            let v = truncate(v, w);
+            if v == 0 {
+                return Value::Const(Constant { ty: ty.clone(), kind: ConstKind::Zero });
+            }
+            Value::Const(Constant { ty: ty.clone(), kind: ConstKind::Splat(Box::new(Constant::int(w, v))) })
+        }
+        Type::Int(w) => Value::Const(Constant::int(*w, truncate(v, *w))),
+        _ => unreachable!("an integer or a vector of integers"),
+    }
 }
 
 fn is_undef(v: &Value) -> bool {
@@ -1010,6 +1054,9 @@ impl<'f> Combiner<'f> {
         }
         let ty = self.f.inst(i).ty.clone();
         let Type::Int(w) = ty else {
+            if let Some(w) = int_width(&ty) {
+                return self.vector_binary(i, op, flags, w);
+            }
             return self.float_binary(i, op, flags);
         };
         // SimplifyDemandedInstructionBits
@@ -1454,6 +1501,40 @@ impl<'f> Combiner<'f> {
         }
     }
 
+    /// [`Self::binary`] of a vector of integers, the part of it written for any integer type:
+    /// demanded bits; of a splat constant, the xor folds of `add`, `and` through a constant;
+    /// the flags of shifts.
+    fn vector_binary(&mut self, i: InstId, op: BinOp, flags: Flags, w: u32) -> Act {
+        if matches!(op, BinOp::And | BinOp::Or | BinOp::Xor | BinOp::Shl | BinOp::LShr | BinOp::AShr)
+            && let Some(a) = self.demanded_inst(i)
+        {
+            return a;
+        }
+        let (x, y) = (self.arg(i, 0), self.arg(i, 1));
+        let c = splat_of(&y).map(|(_, v)| v);
+        let ty = self.f.inst(i).ty.clone();
+        match op {
+            BinOp::Add => {
+                let Some(c) = c else { return Act::Nothing };
+                // X + signmask -> X ^ signmask
+                if c == 1u128 << (w - 1) {
+                    return Act::New(Box::new(Inst { op: Op::Bin(BinOp::Xor, Flags::default()), ty: ty.clone(), args: vec![x, konst_of(&ty, c)], name: None }));
+                }
+                self.add_xor_const(x, w, c).unwrap_or(Act::Nothing)
+            }
+            BinOp::And => {
+                let Some(c) = c else { return Act::Nothing };
+                // what the mask clears is known to be clear already
+                if (!self.known_e(&x).zero & ones(w)) & !c == 0 {
+                    return self.replace(i, x);
+                }
+                self.and_through_constant(i, c, w).unwrap_or(Act::Nothing)
+            }
+            BinOp::Shl | BinOp::LShr | BinOp::AShr => self.shift_flags(i, op, flags, &x, &y, w),
+            _ => Act::Nothing,
+        }
+    }
+
     /// `visitOr`'s signum: `or (ashr X, w-1), zext (icmp ne|sgt X, 0)` (either way round, one
     /// of them of one use) is `llvm.scmp(X, 0)`.
     fn signum(&mut self, i: InstId, w: u32) -> Option<Act> {
@@ -1710,6 +1791,17 @@ impl<'f> Combiner<'f> {
         }
     }
 
+    /// [`Self::known`] of an integer or of every element of a vector of integers.
+    fn known_e(&self, v: &Value) -> Known {
+        match self.block.get(self.at.0 as usize).copied().flatten() {
+            Some(block) => {
+                let cx = Cx { dt: &self.dt, block, branches: &self.branches };
+                known_elems(self.f, v, 0, Some(&cx))
+            }
+            None => known_elems(self.f, v, 0, None),
+        }
+    }
+
     /// The end of `visitAdd` and `visitSub`: `nsw` and `nuw` where it cannot wrap.
     /// `nsw` / `nuw` a multiplication is known not to need (LLVM's `willNotOverflowSignedMul`
     /// and `computeOverflowForUnsignedMul`, ranges from known bits).
@@ -1814,14 +1906,14 @@ impl<'f> Combiner<'f> {
                 return Act::Same;
             }
         }
-        let cnt = self.known(y);
+        let cnt = self.known_e(y);
         let max = u32::try_from(cnt.max()).unwrap_or(u32::MAX).min(w - 1);
-        let k = self.known(x);
+        let k = self.known_e(x);
         if op == BinOp::Shl {
             if !flags.int.nuw && max <= k.leading_zeros() {
                 nf.int.nuw = true;
             }
-            if !flags.int.nsw && (max < k.sign_bits() || max < sign_bits(self.f, x, 0)) {
+            if !flags.int.nsw && (max < k.sign_bits() || max < sign_bits_elems(self.f, x, 0)) {
                 nf.int.nsw = true;
             }
         } else {
@@ -1887,25 +1979,26 @@ impl<'f> Combiner<'f> {
     /// `(X ^ signmask) + C` as `X + (signmask ^ C)`; `(X ^ C2) + C` as `(C2 + C) - X` when `X`
     /// has no bits but `C2`'s, as shifts when it is a sign extension in the register.
     fn add_xor_const(&mut self, x: Value, w: u32, c: u128) -> Option<Act> {
-        let konst = |v: u128| Value::Const(Constant::int(w, truncate(v, w)));
-        let new = |op: BinOp, a: Value, b: Value| Act::New(Box::new(Inst { op: Op::Bin(op, Flags::default()), ty: Type::Int(w), args: vec![a, b], name: None }));
+        let ty = self.f.value_type(&x);
+        let konst = |v: u128| konst_of(&ty, v);
+        let new = |op: BinOp, a: Value, b: Value| Act::New(Box::new(Inst { op: Op::Bin(op, Flags::default()), ty: ty.clone(), args: vec![a, b], name: None }));
         let d = x.as_inst()?;
         if let Op::Cast(CastOp::ZExt, _) = self.f.inst(d).op
             && let Some((BinOp::Xor, _, e)) = self.bin_of(&self.arg(d, 0))
-            && let Some((nw, c2)) = int_of(&self.arg(e, 1))
+            && let Some((nw, c2)) = splat_of(&self.arg(e, 1))
             && c2 == 1u128 << (nw - 1)
             && truncate(sign_extend(c2, nw) as u128, w) == c
         {
             let a = self.arg(e, 0);
-            return Some(Act::New(Box::new(Inst { op: Op::Cast(CastOp::SExt, Flags::default()), ty: Type::Int(w), args: vec![a], name: None })));
+            return Some(Act::New(Box::new(Inst { op: Op::Cast(CastOp::SExt, Flags::default()), ty: ty.clone(), args: vec![a], name: None })));
         }
         let Some((BinOp::Xor, _, d)) = self.bin_of(&x) else { return None };
-        let (_, c2) = int_of(&self.arg(d, 1))?;
+        let (_, c2) = splat_of(&self.arg(d, 1))?;
         let a = self.arg(d, 0);
         if c2 == 1u128 << (w - 1) {
             return Some(new(BinOp::Add, a, konst(c2 ^ c)));
         }
-        let known = self.known(&a);
+        let known = self.known_e(&a);
         if (c2 | known.zero) & ones(w) == ones(w) {
             return Some(new(BinOp::Sub, konst(c2.wrapping_add(c)), a));
         }
@@ -1921,7 +2014,7 @@ impl<'f> Combiner<'f> {
             let high = truncate(ones(w) << (w - sh).min(127), w);
             if sh != 0 && known.zero & high == high {
                 let amount = konst(u128::from(sh));
-                let shl = self.build(Op::Bin(BinOp::Shl, Flags::default()), Type::Int(w), vec![a, amount.clone()], "sext");
+                let shl = self.build(Op::Bin(BinOp::Shl, Flags::default()), ty.clone(), vec![a, amount.clone()], "sext");
                 return Some(new(BinOp::AShr, shl, amount));
             }
         }
@@ -2359,6 +2452,11 @@ mod tests {
             include_str!("../../tests/opt/instcombine/alloca.ll"),
             include_str!("../../tests/opt/instcombine/alloca.expected.ll"),
         );
+    }
+
+    #[test]
+    fn vectors() {
+        check("instcombine", include_str!("../../tests/opt/instcombine/vector.ll"), include_str!("../../tests/opt/instcombine/vector.expected.ll"));
     }
 
     #[test]

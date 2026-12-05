@@ -7,7 +7,7 @@
 use alloc::boxed::Box;
 use alloc::vec;
 
-use super::{Act, Combiner, int_of};
+use super::{Act, Combiner, int_of, int_width, konst_of, splat_of};
 use crate::ir::{BinOp, CastOp, Constant, Flags, Inst, InstId, Op, Type, Value, sign_extend, truncate};
 
 /// LLVM's `isEliminableCastPair`, of the pairs of casts between integers it folds into one.
@@ -31,19 +31,21 @@ impl Combiner<'_> {
         if !matches!(op, BinOp::Xor | BinOp::Or) || self.users[d.0 as usize].len() != 1 {
             return None;
         }
-        let (_, c1) = int_of(&self.arg(d, 1))?;
+        let (_, c1) = splat_of(&self.arg(d, 1))?;
         let together = c & c1;
         let mask = if op == BinOp::Xor { c } else { together ^ c };
         self.at = i;
         let a = self.arg(d, 0);
-        let and = self.build(Op::Bin(BinOp::And, Flags::default()), Type::Int(w), vec![a, Value::Const(Constant::int(w, mask))], "");
+        let ty = self.f.inst(i).ty.clone();
+        debug_assert_eq!(int_width(&ty), Some(w));
+        let and = self.build(Op::Bin(BinOp::And, Flags::default()), ty.clone(), vec![a, konst_of(&ty, mask)], "");
         if let Value::Inst(n) = and {
             self.f.inst_mut(n).name = self.f.inst_mut(d).name.take();
         }
         Some(Act::New(Box::new(Inst {
             op: Op::Bin(op, Flags::default()),
-            ty: Type::Int(w),
-            args: vec![and, Value::Const(Constant::int(w, together))],
+            ty: ty.clone(),
+            args: vec![and, konst_of(&ty, together)],
             name: None,
         })))
     }

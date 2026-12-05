@@ -399,14 +399,24 @@ impl Known {
     }
 }
 
+/// The bits of an integer, or of each element of a vector of integers.
 fn width(f: &Function, v: &Value) -> Option<u32> {
     match f.value_type(v) {
         Type::Int(w) if w <= 128 => Some(w),
+        Type::Vector { scalable: false, elem, .. } => match *elem {
+            Type::Int(w) if w <= 128 => Some(w),
+            _ => None,
+        },
         _ => None,
     }
 }
 
-/// What is known of the bits of `v`, an integer (LLVM's `computeKnownBits`).
+fn is_vector(f: &Function, v: &Value) -> bool {
+    matches!(f.value_type(v), Type::Vector { .. })
+}
+
+/// What is known of the bits of `v`, an integer (LLVM's `computeKnownBits`); nothing of a
+/// vector (see [`known_elems`]).
 pub(super) fn known(f: &Function, v: &Value, depth: u32) -> Known {
     known_at(f, v, depth, None)
 }
@@ -414,10 +424,41 @@ pub(super) fn known(f: &Function, v: &Value, depth: u32) -> Known {
 /// [`known`], with what the conditions of the branches dominating `cx` say of each value
 /// looked at.
 pub(super) fn known_at(f: &Function, v: &Value, depth: u32, cx: Option<&Cx<'_>>) -> Known {
+    if is_vector(f, v) {
+        return Known::unknown(1);
+    }
+    known_any(f, v, depth, cx)
+}
+
+/// What is known of the bits of `v`, an integer or a vector of integers: of every element
+/// (LLVM's `computeKnownBits` with all elements demanded).
+pub(super) fn known_elems(f: &Function, v: &Value, depth: u32, cx: Option<&Cx<'_>>) -> Known {
+    known_any(f, v, depth, cx)
+}
+
+fn known_any(f: &Function, v: &Value, depth: u32, cx: Option<&Cx<'_>>) -> Known {
     let k = compute(f, v, depth, cx);
     match cx {
-        Some(cx) if depth < MAX_DEPTH && matches!(v, Value::Inst(_) | Value::Arg(_)) && width(f, v).is_some() => context(f, v, k, depth, cx),
+        // the conditions of branches are of scalars
+        Some(cx) if depth < MAX_DEPTH && matches!(v, Value::Inst(_) | Value::Arg(_)) && width(f, v).is_some() && !is_vector(f, v) => context(f, v, k, depth, cx),
         _ => k,
+    }
+}
+
+/// The integer a constant is, or every element of a vector constant is.
+fn uniform(v: &Value) -> Option<u128> {
+    let xs = const_elems(v.as_const()?)?;
+    let first = *xs.first()?;
+    xs.iter().all(|&x| x == first).then_some(first)
+}
+
+/// The integer elements of a vector constant, or the constant itself if an integer; `None`
+/// if any is not an integer.
+fn const_elems(c: &crate::ir::Constant) -> Option<Vec<u128>> {
+    match &c.kind {
+        crate::ir::ConstKind::Splat(e) => fold::int(e).map(|(_, x)| alloc::vec![x]),
+        crate::ir::ConstKind::Aggregate(es) if matches!(c.ty, Type::Vector { .. }) => es.iter().map(|e| fold::int(e).map(|(_, x)| x)).collect(),
+        _ => fold::int(c).map(|(_, x)| alloc::vec![x]),
     }
 }
 
@@ -426,8 +467,9 @@ fn compute(f: &Function, v: &Value, depth: u32, cx: Option<&Cx<'_>>) -> Known {
         return Known::unknown(1);
     };
     if let Some(c) = v.as_const() {
-        return match fold::int(c) {
-            Some((_, x)) => Known::constant(w, x),
+        // of a vector, what all its elements have
+        return match const_elems(c) {
+            Some(xs) => xs.iter().map(|&x| Known::constant(w, x)).reduce(|a, b| a.meet(&b)).unwrap_or(Known::unknown(w)),
             None => Known::unknown(w),
         };
     }
@@ -438,7 +480,7 @@ fn compute(f: &Function, v: &Value, depth: u32, cx: Option<&Cx<'_>>) -> Known {
         return Known::unknown(w);
     }
     let inst = f.inst(*i);
-    let a = |k: usize| known_at(f, &inst.args[k], depth + 1, cx);
+    let a = |k: usize| known_any(f, &inst.args[k], depth + 1, cx);
     let m = mask(w);
     match &inst.op {
         Op::Bin(BinOp::And, _) => {
@@ -500,7 +542,7 @@ fn compute(f: &Function, v: &Value, depth: u32, cx: Option<&Cx<'_>>) -> Known {
         }
         Op::Bin(op @ (BinOp::Shl | BinOp::LShr | BinOp::AShr), _) => {
             let x = a(0);
-            let Some((_, s)) = inst.args[1].as_const().and_then(fold::int) else {
+            let Some(s) = uniform(&inst.args[1]) else {
                 return Known::unknown(w);
             };
             if s >= u128::from(w) {
@@ -708,7 +750,7 @@ fn phi(f: &Function, p: InstId, w: u32, depth: u32, cx: Option<&Cx<'_>>) -> Know
         match op {
             BinOp::LShr | BinOp::AShr | BinOp::Shl | BinOp::UDiv | BinOp::URem => {
                 if first || op == BinOp::URem {
-                    let s = known_at(f, &start, depth + 1, cx);
+                    let s = known_any(f, &start, depth + 1, cx);
                     match op {
                         BinOp::Shl => k.zero |= mask(s.trailing_zeros()),
                         BinOp::AShr => {
@@ -720,8 +762,8 @@ fn phi(f: &Function, p: InstId, w: u32, depth: u32, cx: Option<&Cx<'_>>) -> Know
                 }
             }
             BinOp::Add | BinOp::Sub | BinOp::And | BinOp::Or | BinOp::Mul => {
-                let s = known_at(f, &start, depth + 1, cx);
-                let t = known_at(f, &step, depth + 1, cx);
+                let s = known_any(f, &start, depth + 1, cx);
+                let t = known_any(f, &step, depth + 1, cx);
                 k.zero |= mask(s.trailing_zeros().min(t.trailing_zeros()));
                 if flags.int.nsw {
                     let sign = 1u128 << (w - 1);
@@ -763,7 +805,7 @@ fn phi(f: &Function, p: InstId, w: u32, depth: u32, cx: Option<&Cx<'_>>) -> Know
         }
         let a = &a;
         let at = cx.map(|c| Cx { block: from, ..*c });
-        let x = known_at(f, a, MAX_DEPTH - 1, at.as_ref());
+        let x = known_any(f, a, MAX_DEPTH - 1, at.as_ref());
         let m = match out {
             None => x,
             Some(o) => o.meet(&x),
@@ -1027,15 +1069,33 @@ fn high(w: u32, n: u32) -> u128 {
 /// How many top bits of `v`, an integer, are known to equal its sign bit (LLVM's
 /// `ComputeNumSignBits`, for scalar integer instructions): at least 1.
 pub(super) fn sign_bits(f: &Function, v: &Value, depth: u32) -> u32 {
+    if is_vector(f, v) {
+        return 1;
+    }
+    sign_bits_any(f, v, depth)
+}
+
+/// [`sign_bits`] of an integer or of every element of a vector of integers.
+pub(super) fn sign_bits_elems(f: &Function, v: &Value, depth: u32) -> u32 {
+    sign_bits_any(f, v, depth)
+}
+
+fn sign_bits_any(f: &Function, v: &Value, depth: u32) -> u32 {
     let Some(w) = width(f, v) else { return 1 };
     if depth >= MAX_DEPTH {
         return 1;
     }
+    // of a constant vector, the fewest of its elements'
+    if let Some(c) = v.as_const()
+        && let Some(xs) = const_elems(c)
+    {
+        return xs.iter().map(|&x| Known::constant(w, x).sign_bits()).min().unwrap_or(1);
+    }
     let mut first = 1;
     if let Value::Inst(i) = v {
         let inst = f.inst(*i);
-        let s = |k: usize| sign_bits(f, &inst.args[k], depth + 1);
-        let c = |k: usize| inst.args[k].as_const().and_then(fold::int).map(|x| x.1);
+        let s = |k: usize| sign_bits_any(f, &inst.args[k], depth + 1);
+        let c = |k: usize| uniform(&inst.args[k]);
         let src_w = |k: usize| width(f, &inst.args[k]).unwrap_or(w);
         match &inst.op {
             Op::Cast(CastOp::SExt, _) => return s(0) + (w - src_w(0)),
@@ -1075,7 +1135,7 @@ pub(super) fn sign_bits(f: &Function, v: &Value, depth: u32) -> u32 {
                             if k >= u128::from(w - width(f, &f.inst(d).args[0]).unwrap_or(w)) =>
                         {
                             let xw = width(f, &f.inst(d).args[0]).unwrap_or(w);
-                            sign_bits(f, &f.inst(d).args[0], depth + 1) + (w - xw)
+                            sign_bits_any(f, &f.inst(d).args[0], depth + 1) + (w - xw)
                         }
                         _ => s(0),
                     };
@@ -1100,7 +1160,7 @@ pub(super) fn sign_bits(f: &Function, v: &Value, depth: u32) -> u32 {
                 let t = s(0);
                 if t != 1 {
                     if c(1) == Some(mask(w)) {
-                        let k = known(f, &inst.args[0], depth + 1);
+                        let k = known_any(f, &inst.args[0], depth + 1, None);
                         if (k.zero | 1) & mask(w) == mask(w) {
                             return w;
                         }
@@ -1118,7 +1178,7 @@ pub(super) fn sign_bits(f: &Function, v: &Value, depth: u32) -> u32 {
                 let t2 = s(1);
                 if t2 != 1 {
                     if c(0) == Some(0) {
-                        let k = known(f, &inst.args[1], depth + 1);
+                        let k = known_any(f, &inst.args[1], depth + 1, None);
                         if (k.zero | 1) & mask(w) == mask(w) {
                             return w;
                         }
@@ -1148,7 +1208,7 @@ pub(super) fn sign_bits(f: &Function, v: &Value, depth: u32) -> u32 {
                     if t == 1 {
                         return 1;
                     }
-                    t = t.min(sign_bits(f, a, depth + 1));
+                    t = t.min(sign_bits_any(f, a, depth + 1));
                 }
                 return t;
             }
@@ -1160,5 +1220,5 @@ pub(super) fn sign_bits(f: &Function, v: &Value, depth: u32) -> u32 {
             _ => {}
         }
     }
-    first.max(known(f, v, depth).sign_bits())
+    first.max(known_any(f, v, depth, None).sign_bits())
 }

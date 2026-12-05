@@ -8,13 +8,13 @@
 //!
 //! Not (yet): the intrinsics, the funnel-shift guard of the shifts, the bool-math folds of
 //! `add`, `(and X, C1) ^ C2` knocked out, the shift pairs (`simplifyShrShlDemandedBits`), packed
-//! elements, vectors; what is known of a result is LLVM's `computeKnownBits` of it, not one
+//! elements (a vector's are all demanded, its constants splats); what is known of a result is LLVM's `computeKnownBits` of it, not one
 //! made of its operands'.
 
 use alloc::vec;
 
-use super::super::known::{Cx, Known, known_at, sign_bits};
-use super::{Act, Combiner, int_of, ones};
+use super::super::known::{Cx, Known, known_elems, sign_bits_elems};
+use super::{Act, Combiner, int_width, konst_of, ones, splat_of};
 use crate::ir::{BinOp, CastOp, Constant, Flags, InstId, IntFlags, Op, Type, Value, truncate};
 
 /// How deep the operands are looked at (LLVM's `MaxAnalysisRecursionDepth`).
@@ -70,17 +70,15 @@ impl Combiner<'_> {
         match self.block.get(self.root.0 as usize).copied().flatten() {
             Some(block) => {
                 let cx = Cx { dt: &self.dt, block, branches: &self.branches };
-                known_at(self.f, v, depth, Some(&cx))
+                known_elems(self.f, v, depth, Some(&cx))
             }
-            None => known_at(self.f, v, depth, None),
+            None => known_elems(self.f, v, depth, None),
         }
     }
 
     /// LLVM's `SimplifyDemandedInstructionBits`: `i` simpler for all of its bits demanded.
     pub(super) fn demanded_inst(&mut self, i: InstId) -> Option<Act> {
-        let Type::Int(w) = self.f.inst(i).ty else {
-            return None;
-        };
+        let w = int_width(&self.f.inst(i).ty)?;
         let at = self.at;
         self.root = i;
         let (r, _) = self.use_bits(i, ones(w), 0);
@@ -96,7 +94,7 @@ impl Combiner<'_> {
     /// it.
     fn demanded_op(&mut self, i: InstId, k: usize, mask: u128, depth: u32) -> (bool, Known) {
         let v = self.arg(i, k);
-        let Type::Int(w) = self.f.value_type(&v) else {
+        let Some(w) = int_width(&self.f.value_type(&v)) else {
             return (false, Known::unknown(1));
         };
         if v.as_const().is_some() {
@@ -135,13 +133,14 @@ impl Combiner<'_> {
     /// `c & mask` for operand `k` of `i` where it is a constant with bits beyond it (LLVM's
     /// `ShrinkDemandedConstant`).
     fn shrink_const(&mut self, i: InstId, k: usize, mask: u128) -> bool {
-        let Some((w, c)) = int_of(&self.arg(i, k)) else {
+        let Some((_, c)) = splat_of(&self.arg(i, k)) else {
             return false;
         };
         if subset(c, mask) {
             return false;
         }
-        self.set_arg(i, k, Value::Const(Constant::int(w, c & mask)));
+        let ty = self.f.value_type(&self.arg(i, k));
+        self.set_arg(i, k, konst_of(&ty, c & mask));
         true
     }
 
@@ -184,7 +183,7 @@ impl Combiner<'_> {
     /// LLVM's `SimplifyDemandedUseBits` of `i`, an instruction of one use (or the one visited).
     fn use_bits(&mut self, i: InstId, mask: u128, depth: u32) -> (Simpler, Known) {
         let ty = self.f.inst(i).ty.clone();
-        let Type::Int(w) = ty else {
+        let Some(w) = int_width(&ty) else {
             return (Simpler::No, self.known_d(&Value::Inst(i), depth));
         };
         let op = self.f.inst(i).op.clone();
@@ -202,7 +201,7 @@ impl Combiner<'_> {
                 }
                 let k = self.known_d(&me, depth);
                 if subset(mask, k.zero | k.one) {
-                    return (Simpler::Value(Value::Const(Constant::int(w, k.one))), k);
+                    return (Simpler::Value(konst_of(&ty, k.one)), k);
                 }
                 if subset(mask, l.zero | r.one) {
                     return (Simpler::Value(self.arg(i, 0)), k);
@@ -228,7 +227,7 @@ impl Combiner<'_> {
                 let l = self.known_d(&self.arg(i, 0), d1);
                 let k = self.known_d(&me, depth);
                 if subset(mask, k.zero | k.one) {
-                    return (Simpler::Value(Value::Const(Constant::int(w, k.one))), k);
+                    return (Simpler::Value(konst_of(&ty, k.one)), k);
                 }
                 if subset(mask, l.one | r.zero) {
                     return (Simpler::Value(self.arg(i, 0)), k);
@@ -258,7 +257,7 @@ impl Combiner<'_> {
                 }
                 let k = self.known_d(&me, depth);
                 if subset(mask, k.zero | k.one) {
-                    return (Simpler::Value(Value::Const(Constant::int(w, k.one))), k);
+                    return (Simpler::Value(konst_of(&ty, k.one)), k);
                 }
                 if subset(mask, r.zero) {
                     return (Simpler::Value(self.arg(i, 0)), k);
@@ -276,16 +275,16 @@ impl Combiner<'_> {
                 }
                 // (X | C1) ^ C2 -> (X | C1) & ~C2 iff (C1 & C2) == C2
                 if subset(mask, r.zero | r.one) && subset(r.one, l.one) {
-                    let c = Value::Const(Constant::int(w, !r.one & mask));
+                    let c = konst_of(&ty, !r.one & mask);
                     let x = self.arg(i, 0);
                     let v = self.new_before(i, Op::Bin(BinOp::And, Flags::default()), ty, vec![x, c], "");
                     return (Simpler::Value(v), k);
                 }
-                if let Some((_, c)) = int_of(&self.arg(i, 1))
+                if let Some((_, c)) = splat_of(&self.arg(i, 1))
                     && c != ones(w)
                 {
                     if (c | !mask) & ones(w) == ones(w) {
-                        self.set_arg(i, 1, Value::Const(Constant::int(w, ones(w))));
+                        self.set_arg(i, 1, konst_of(&ty, ones(w)));
                         return (Simpler::Changed, k);
                     }
                     if self.shrink_const(i, 1, mask) {
@@ -310,20 +309,20 @@ impl Combiner<'_> {
             }
             Op::Cast(cop @ (CastOp::Trunc | CastOp::ZExt), cf) => {
                 let src = self.arg(i, 0);
-                let Type::Int(sw) = self.f.value_type(&src) else {
+                let Some(sw) = int_width(&self.f.value_type(&src)) else {
                     return (Simpler::No, self.known_d(&me, depth));
                 };
                 // trunc (lshr X, C) -> lshr (trunc X), C
                 if cop == CastOp::Trunc
                     && let Some((BinOp::LShr, _, d)) = self.bin_of(&src)
                     && self.users[d.0 as usize].len() == 1
-                    && let Some((_, c)) = int_of(&self.arg(d, 1))
+                    && let Some((_, c)) = splat_of(&self.arg(d, 1))
                     && c < u128::from(w)
                     && c <= u128::from(lz(mask, w))
                 {
                     let x = self.arg(d, 0);
                     let t = self.new_before(i, Op::Cast(CastOp::Trunc, Flags::default()), ty.clone(), vec![x], "");
-                    let s = Value::Const(Constant::int(w, c));
+                    let s = konst_of(&ty, c);
                     let v = self.new_before(i, Op::Bin(BinOp::LShr, Flags::default()), ty, vec![t, s], "");
                     return (Simpler::Value(v), Known::unknown(w));
                 }
@@ -337,7 +336,7 @@ impl Combiner<'_> {
             }
             Op::Cast(CastOp::SExt, _) => {
                 let src = self.arg(i, 0);
-                let Type::Int(sw) = self.f.value_type(&src) else {
+                let Some(sw) = int_width(&self.f.value_type(&src)) else {
                     return (Simpler::No, self.known_d(&me, depth));
                 };
                 let mut m = truncate(mask, sw);
@@ -382,7 +381,7 @@ impl Combiner<'_> {
                         return (Simpler::Value(self.arg(i, 1)), Known::unknown(w));
                     }
                     // add X, C -> xor X, C where C is the top bit demanded
-                    if let Some((_, c)) = int_of(&self.arg(i, 1))
+                    if let Some((_, c)) = splat_of(&self.arg(i, 1))
                         && active(mask) > 0
                         && c == 1u128 << (active(mask) - 1)
                     {
@@ -399,13 +398,13 @@ impl Combiner<'_> {
                         return (Simpler::Value(self.arg(i, 1)), Known::unknown(w));
                     }
                     // sub mask, X -> ~X
-                    if let Some((_, c)) = int_of(&self.arg(i, 0))
+                    if let Some((_, c)) = splat_of(&self.arg(i, 0))
                         && c != 0
                         && (c & (c + 1)) == 0
                         && subset(from_ops, c)
                     {
                         let x = self.arg(i, 1);
-                        let v = self.new_before(i, Op::Bin(BinOp::Xor, Flags::default()), ty, vec![x, Value::Const(Constant::int(w, ones(w)))], "");
+                        let v = self.new_before(i, Op::Bin(BinOp::Xor, Flags::default()), ty.clone(), vec![x, konst_of(&ty, ones(w))], "");
                         return (Simpler::Value(v), Known::unknown(w));
                     }
                 }
@@ -424,41 +423,41 @@ impl Combiner<'_> {
                 }
                 if mask.is_power_of_two() {
                     let ctz = mask.trailing_zeros();
-                    if let Some((_, c)) = int_of(&self.arg(i, 1))
+                    if let Some((_, c)) = splat_of(&self.arg(i, 1))
                         && tz(c, w) == ctz
                     {
                         let x = self.arg(i, 0);
-                        let s = Value::Const(Constant::int(w, u128::from(ctz)));
+                        let s = konst_of(&ty, u128::from(ctz));
                         let v = self.new_before(i, Op::Bin(BinOp::Shl, Flags::default()), ty, vec![x, s], "");
                         return (Simpler::Value(v), Known::unknown(w));
                     }
                 }
                 if self.arg(i, 0) == self.arg(i, 1) && mask < 4 {
                     let x = self.arg(i, 0);
-                    let v = self.new_before(i, Op::Bin(BinOp::And, Flags::default()), ty, vec![x, Value::Const(Constant::int(w, 1))], "");
+                    let v = self.new_before(i, Op::Bin(BinOp::And, Flags::default()), ty.clone(), vec![x, konst_of(&ty, 1)], "");
                     return (Simpler::Value(v), Known::unknown(w));
                 }
                 self.known_d(&me, depth)
             }
             Op::Bin(BinOp::Shl, f) => {
-                if let Some((_, sa)) = int_of(&self.arg(i, 1)) {
+                if let Some((_, sa)) = splat_of(&self.arg(i, 1)) {
                     let amt = sa.min(u128::from(w - 1)) as u32;
                     if tz(mask, w) >= amt {
                         if f.int.nsw {
                             let hi = w - tz(mask, w);
-                            let sb = sign_bits(self.f, &self.arg(i, 0), d1);
+                            let sb = sign_bits_elems(self.f, &self.arg(i, 0), d1);
                             if sb > amt && sb - amt >= hi {
                                 return (Simpler::Value(self.arg(i, 0)), Known::unknown(w));
                             }
                         }
                         // (C >> X) << A -> (C << A) >> X
                         if let Some((BinOp::LShr, _, d)) = self.bin_of(&self.arg(i, 0))
-                            && let Some((_, c)) = int_of(&self.arg(d, 0))
+                            && let Some((_, c)) = splat_of(&self.arg(d, 0))
                         {
                             let nc = truncate(c << amt, w);
                             if nc >> amt == c {
                                 let x = self.arg(d, 1);
-                                let v = self.new_before(i, Op::Bin(BinOp::LShr, Flags::default()), ty, vec![Value::Const(Constant::int(w, nc)), x], "");
+                                let v = self.new_before(i, Op::Bin(BinOp::LShr, Flags::default()), ty.clone(), vec![konst_of(&ty, nc), x], "");
                                 return (Simpler::Value(v), Known::unknown(w));
                             }
                         }
@@ -482,32 +481,32 @@ impl Combiner<'_> {
                 self.known_d(&me, depth)
             }
             Op::Bin(BinOp::LShr, _) => {
-                if let Some((_, sa)) = int_of(&self.arg(i, 1)) {
+                if let Some((_, sa)) = splat_of(&self.arg(i, 1)) {
                     let amt = sa.min(u128::from(w - 1)) as u32;
                     if lz(mask, w) >= amt {
                         let hi = w - tz(mask, w);
-                        if sign_bits(self.f, &self.arg(i, 0), d1) >= hi {
+                        if sign_bits_elems(self.f, &self.arg(i, 0), d1) >= hi {
                             return (Simpler::Value(self.arg(i, 0)), Known::unknown(w));
                         }
                         // (C << X) >> A -> (C >> A) << X
                         if let Some((BinOp::Shl, _, d)) = self.bin_of(&self.arg(i, 0))
-                            && let Some((_, c)) = int_of(&self.arg(d, 0))
+                            && let Some((_, c)) = splat_of(&self.arg(d, 0))
                         {
                             let nc = c >> amt;
                             if truncate(nc << amt, w) == c {
                                 let x = self.arg(d, 1);
-                                let v = self.new_before(i, Op::Bin(BinOp::Shl, Flags::default()), ty, vec![Value::Const(Constant::int(w, nc)), x], "");
+                                let v = self.new_before(i, Op::Bin(BinOp::Shl, Flags::default()), ty.clone(), vec![konst_of(&ty, nc), x], "");
                                 return (Simpler::Value(v), Known::unknown(w));
                             }
                         }
                         // (X * C) >> A -> X * (C >> A) where C has A trailing zeros
                         if let Some((BinOp::Mul, _, d)) = self.bin_of(&self.arg(i, 0))
                             && self.users[d.0 as usize].len() == 1
-                            && let Some((_, c)) = int_of(&self.arg(d, 1))
+                            && let Some((_, c)) = splat_of(&self.arg(d, 1))
                             && tz(c, w) >= amt
                         {
                             let x = self.arg(d, 0);
-                            let v = self.new_before(i, Op::Bin(BinOp::Mul, Flags::default()), ty, vec![x, Value::Const(Constant::int(w, c >> amt))], "");
+                            let v = self.new_before(i, Op::Bin(BinOp::Mul, Flags::default()), ty.clone(), vec![x, konst_of(&ty, c >> amt)], "");
                             return (Simpler::Value(v), Known::unknown(w));
                         }
                     }
@@ -520,7 +519,7 @@ impl Combiner<'_> {
             }
             Op::Bin(BinOp::AShr, f) => {
                 let hi = w - tz(mask, w);
-                if sign_bits(self.f, &self.arg(i, 0), d1) >= hi {
+                if sign_bits_elems(self.f, &self.arg(i, 0), d1) >= hi {
                     return (Simpler::Value(self.arg(i, 0)), Known::unknown(w));
                 }
                 if mask == 1 {
@@ -529,7 +528,7 @@ impl Combiner<'_> {
                     let v = self.new_before(i, Op::Bin(BinOp::LShr, Flags::default()), ty, args, &name);
                     return (Simpler::Value(v), Known::unknown(w));
                 }
-                if let Some((_, sa)) = int_of(&self.arg(i, 1)) {
+                if let Some((_, sa)) = splat_of(&self.arg(i, 1)) {
                     let amt = sa.min(u128::from(w - 1)) as u32;
                     let mut m = truncate(mask << amt, w);
                     let shifted_in = lz(mask, w) < amt;
@@ -552,7 +551,7 @@ impl Combiner<'_> {
                 self.known_d(&me, depth)
             }
             Op::Bin(BinOp::UDiv, _) => {
-                if let Some((_, c)) = int_of(&self.arg(i, 1)) {
+                if let Some((_, c)) = splat_of(&self.arg(i, 1)) {
                     let tzc = tz(c, w);
                     let m = ones(w) & !low_bits(w, tzc);
                     if self.demanded_op(i, 0, m, d1).0 {
@@ -563,7 +562,7 @@ impl Combiner<'_> {
                 self.known_d(&me, depth)
             }
             Op::Bin(BinOp::SRem, _) => {
-                if let Some((_, c)) = int_of(&self.arg(i, 1))
+                if let Some((_, c)) = splat_of(&self.arg(i, 1))
                     && c.is_power_of_two()
                 {
                     if mask < c {
@@ -579,14 +578,14 @@ impl Combiner<'_> {
             _ => self.known_d(&me, depth),
         };
         if subset(mask, known.zero | known.one) {
-            return (Simpler::Value(Value::Const(Constant::int(w, known.one))), known);
+            return (Simpler::Value(konst_of(&ty, known.one)), known);
         }
         (Simpler::No, known)
     }
 
     /// LLVM's `CanonicalizeSelectConstant` of the select's operand `k`.
     fn select_const(&mut self, i: InstId, k: usize, mask: u128) -> bool {
-        let Some((w, sel)) = int_of(&self.arg(i, k)) else {
+        let Some((w, sel)) = splat_of(&self.arg(i, k)) else {
             return false;
         };
         let cond = self.arg(i, 0);
@@ -596,7 +595,7 @@ impl Combiner<'_> {
                 if x.as_const().is_some() {
                     return None;
                 }
-                int_of(&y).filter(|&(cw, _)| cw == w).map(|(_, v)| v)
+                splat_of(&y).filter(|&(cw, _)| cw == w).map(|(_, v)| v)
             }
             _ => None,
         });
@@ -607,7 +606,8 @@ impl Combiner<'_> {
             return false;
         }
         if cc & mask == sel & mask {
-            self.set_arg(i, k, Value::Const(Constant::int(w, cc)));
+            let ty = self.f.value_type(&self.arg(i, k));
+            self.set_arg(i, k, konst_of(&ty, cc));
             return true;
         }
         self.shrink_const(i, k, mask)
@@ -616,7 +616,8 @@ impl Combiner<'_> {
     /// LLVM's `SimplifyMultipleUseDemandedBits`: the value `i`, of more than one use, is for
     /// this one, and what is known of it.
     fn multi_use_bits(&mut self, i: InstId, mask: u128, depth: u32) -> (Simpler, Known) {
-        let Type::Int(w) = self.f.inst(i).ty else {
+        let ty = self.f.inst(i).ty.clone();
+        let Some(w) = int_width(&ty) else {
             return (Simpler::No, self.known_d(&Value::Inst(i), depth));
         };
         let d1 = depth + 1;
@@ -625,7 +626,7 @@ impl Combiner<'_> {
             [a, b] => (a.clone(), b.clone()),
             _ => (me.clone(), me.clone()),
         };
-        let konst = |v: u128| Simpler::Value(Value::Const(Constant::int(w, v)));
+        let konst = |v: u128| Simpler::Value(konst_of(&ty, v));
         match self.f.inst(i).op {
             Op::Bin(op @ (BinOp::And | BinOp::Or | BinOp::Xor), _) => {
                 let r = self.known_d(&b, d1);
