@@ -109,6 +109,8 @@ pub use conversion::ConvertMemrefToSpirv;
 pub use conversion::ConvertMathToSpirv;
 #[cfg(all(feature = "dialect.complex", feature = "dialect.spirv"))]
 pub use conversion::ConvertComplexToSpirv;
+#[cfg(feature = "dialect.tosa")]
+pub use conversion::TosaToSpirvTosaMarkGraphConstants;
 #[cfg(all(feature = "dialect.gpu", feature = "dialect.scf", feature = "dialect.arith", feature = "dialect.index", feature = "dialect.func", feature = "dialect.memref", feature = "dialect.vector", feature = "dialect.ub", feature = "dialect.spirv"))]
 pub use conversion::ConvertGpuToSpirv;
 #[cfg(all(feature = "dialect.vector", feature = "dialect.arith", feature = "dialect.memref", feature = "dialect.ub", feature = "dialect.spirv"))]
