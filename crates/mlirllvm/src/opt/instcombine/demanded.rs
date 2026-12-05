@@ -67,7 +67,7 @@ impl Combiner<'_> {
     /// What is known of `v` at `depth`, in the context of the instruction visited (LLVM's
     /// `computeKnownBits` of a query of it).
     fn known_d(&self, v: &Value, depth: u32) -> Known {
-        match self.block.get(self.root.0 as usize).copied().flatten() {
+        match self.block.get(self.root.0 as usize).copied().flatten().filter(|_| !self.no_dom) {
             Some(block) => {
                 let cx = Cx { dt: &self.dt, block, branches: &self.branches };
                 known_elems(self.f, v, depth, Some(&cx))
@@ -88,6 +88,19 @@ impl Combiner<'_> {
             Simpler::Changed => Some(Act::Same),
             Simpler::Value(v) => Some(self.replace(i, v)),
         }
+    }
+
+    /// LLVM's `SimplifyDemandedBits` of the operands of compare `i` of `w`-bit integers (as
+    /// `foldICmpUsingKnownBits` does it, not by the dominating conditions): `mask` of the left,
+    /// all of the right. Whether it changed.
+    pub(super) fn demanded_cmp(&mut self, i: InstId, mask: u128, w: u32) -> bool {
+        let at = self.at;
+        self.root = i;
+        self.no_dom = true;
+        let changed = self.demanded_op(i, 0, mask, 0).0 || self.demanded_op(i, 1, ones(w), 0).0;
+        self.no_dom = false;
+        self.at = at;
+        changed
     }
 
     /// LLVM's `SimplifyDemandedBits` of operand `k` of `i`: whether it changed, what is known of

@@ -105,6 +105,9 @@ struct Combiner<'f> {
     at: InstId,
     /// The instruction whose demanded bits are looked at: the context of what is known.
     root: InstId,
+    /// What is known of the demanded bits not by the dominating conditions (LLVM's
+    /// `getWithoutDomCondCache`, of the compares).
+    no_dom: bool,
     changed: bool,
     /// The function's names, once a new one is made (LLVM's symbol table).
     names: Option<BTreeSet<String>>,
@@ -209,6 +212,7 @@ impl<'f> Combiner<'f> {
             dead_edges: BTreeSet::new(),
             at: InstId(0),
             root: InstId(0),
+            no_dom: false,
             changed: false,
             names: None,
             branches: Branches::default(),
@@ -2047,6 +2051,32 @@ impl<'f> Combiner<'f> {
         };
         if w > 128 {
             return None;
+        }
+        // SimplifyDemandedBits of the operands: of the left, the bits the compare looks at
+        let mask = match int_of(y) {
+            Some((_, c)) => {
+                let (smin, smax) = (1u128 << (w - 1), ones(w) >> 1);
+                let sign_test = match pred {
+                    IPred::Slt | IPred::Sge => c == 0,
+                    IPred::Sle | IPred::Sgt => c == ones(w),
+                    IPred::Ugt | IPred::Ule => c == smax,
+                    IPred::Uge | IPred::Ult => c == smin,
+                    _ => false,
+                };
+                if sign_test {
+                    smin
+                } else {
+                    match pred {
+                        IPred::Ugt => truncate(ones(w) << c.trailing_ones().min(w).min(127), w),
+                        IPred::Ult => truncate(ones(w) << c.trailing_zeros().min(w).min(127), w),
+                        _ => ones(w),
+                    }
+                }
+            }
+            None => ones(w),
+        };
+        if self.demanded_cmp(i, mask, w) {
+            return Some(Act::Same);
         }
         // not by the dominating conditions (getWithoutDomCondCache): what a signed compare
         // becomes then other passes may not undo

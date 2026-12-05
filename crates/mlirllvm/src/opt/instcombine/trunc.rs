@@ -5,7 +5,9 @@
 //!
 //! Then `SimplifyDemandedInstructionBits`, LLVM's `narrowBinOp`.
 //!
-//! Not (yet): the folds of `trunc` to `i1`, of shifts, of
+//! `trunc` to `i1` of shifts, of an `xor`, of `usub.sat` as compares.
+//!
+//! Not (yet): the other folds of shifts, of
 //! `abs` and the min / max intrinsics, the cast-of-cast and select / phi folds of
 //! `commonCastTransforms`.
 
@@ -15,8 +17,8 @@ use alloc::vec::Vec;
 use super::super::known::sign_bits;
 use super::{Act, Combiner, int_of};
 use crate::ir::{
-    BinOp, CastOp, Constant, Flags, Inst, InstId, Op, Type, Value, max_exponent, sign_extend,
-    truncate,
+    BinOp, CastOp, Constant, Flags, IPred, Inst, InstId, Op, Type, Value, max_exponent,
+    sign_extend, truncate,
 };
 
 /// The bits of a `w`-bit integer from bit `from` up.
@@ -75,6 +77,11 @@ impl Combiner<'_> {
         if let Some(a) = self.demanded_inst(i) {
             return a;
         }
+        if dw == 1
+            && let Some(a) = self.trunc_to_bool(i, &src, sw)
+        {
+            return a;
+        }
         if let Some(a) = self.narrow_bin_op(i, &src, sw, dw) {
             return a;
         }
@@ -94,6 +101,64 @@ impl Combiner<'_> {
         }
         self.f.inst_mut(i).op = Op::Cast(CastOp::Trunc, flags);
         Act::Same
+    }
+
+    /// The folds of `visitTrunc` of `i`, a `trunc` of `src` (of `sw` bits) to `i1`, as compares.
+    fn trunc_to_bool(&mut self, i: InstId, src: &Value, sw: u32) -> Option<Act> {
+        let konst = |v: u128| Value::Const(Constant::int(sw, truncate(v, sw)));
+        let cmp = |p: IPred, a: Value, b: Value| Some(Act::New(alloc::boxed::Box::new(Inst { op: Op::ICmp(p, false), ty: Type::I1, args: alloc::vec![a, b], name: None })));
+        let d = src.as_inst()?;
+        let one_use = self.users[d.0 as usize].len() == 1;
+        let inst = self.f.inst(d).clone();
+        match inst.op {
+            // trunc ((C1 << X) >> C2) to i1 --> X == C2 - log2(C1), C1 a power of 2
+            Op::Bin(BinOp::LShr | BinOp::AShr, _)
+                if one_use
+                    && let Some((_, c2)) = int_of(&inst.args[1])
+                    && let Some((BinOp::Shl, _, s)) = self.bin_of(&inst.args[0])
+                    && let Some((_, c1)) = int_of(&self.arg(s, 0))
+                    && c1.is_power_of_two() =>
+            {
+                let x = self.arg(s, 1);
+                cmp(IPred::Eq, x, konst(c2.wrapping_sub(u128::from(c1.trailing_zeros()))))
+            }
+            // trunc (shr X, BW-1) to i1 --> X < 0
+            Op::Bin(BinOp::LShr | BinOp::AShr, _) if int_of(&inst.args[1]).is_some_and(|(_, c)| c == u128::from(sw - 1)) => cmp(IPred::Slt, inst.args[0].clone(), konst(0)),
+            // trunc (lshr X, C) to i1 --> (X & (1 << C)) != 0
+            Op::Bin(BinOp::LShr, _) if one_use && let Some((_, c)) = int_of(&inst.args[1]) => {
+                let mask = if c < u128::from(sw) { 1u128 << c } else { 0 };
+                let and = self.build(Op::Bin(BinOp::And, Flags::default()), Type::Int(sw), alloc::vec![inst.args[0].clone(), konst(mask)], "");
+                cmp(IPred::Ne, and, konst(0))
+            }
+            // trunc (or (lshr X, C), X) to i1 --> (X & ((1 << C) | 1)) != 0
+            Op::Bin(BinOp::Or, _) if one_use => {
+                for (sh, other) in [(&inst.args[0], &inst.args[1]), (&inst.args[1], &inst.args[0])] {
+                    if let Some((BinOp::LShr, _, l)) = self.bin_of(sh)
+                        && self.arg(l, 0) == *other
+                        && let Some((_, c)) = int_of(&self.arg(l, 1))
+                    {
+                        let mask = if c < u128::from(sw) { 1u128 << c } else { 0 };
+                        let and = self.build(Op::Bin(BinOp::And, Flags::default()), Type::Int(sw), alloc::vec![other.clone(), konst(mask | 1)], "");
+                        return cmp(IPred::Ne, and, konst(0));
+                    }
+                }
+                None
+            }
+            // trunc (C << X) to i1 --> X == 0, C odd
+            Op::Bin(BinOp::Shl, _) if int_of(&inst.args[0]).is_some_and(|(_, c)| c & 1 == 1) => cmp(IPred::Eq, inst.args[1].clone(), konst(0)),
+            // trunc nuw|nsw (xor X, Y) to i1 --> X != Y
+            Op::Bin(BinOp::Xor, _) if matches!(self.f.inst(i).op, Op::Cast(_, f) if f.int.nuw || f.int.nsw) => cmp(IPred::Ne, inst.args[0].clone(), inst.args[1].clone()),
+            // trunc (usub.sat(1, X)) to i1 --> X == 0
+            Op::Call(_)
+                if one_use
+                    && matches!(&inst.args[0], Value::Const(Constant { kind: crate::ir::ConstKind::Global(n), .. }) if n.starts_with("llvm.usub.sat."))
+                    && inst.args.len() == 3
+                    && int_of(&inst.args[1]).is_some_and(|(_, c)| c == 1) =>
+            {
+                cmp(IPred::Eq, inst.args[2].clone(), konst(0))
+            }
+            _ => None,
+        }
     }
 
     /// LLVM's `narrowBinOp`: `trunc (binop X, C)` as `binop (trunc X), C'` (and with an operand
@@ -590,6 +655,11 @@ mod tests {
     #[test]
     fn zext_in_the_wide_type() {
         check("instcombine", include_str!("../../../tests/opt/instcombine/zextwide.ll"), include_str!("../../../tests/opt/instcombine/zextwide.expected.ll"));
+    }
+
+    #[test]
+    fn trunc_to_bool() {
+        check("instcombine", include_str!("../../../tests/opt/instcombine/truncbool.ll"), include_str!("../../../tests/opt/instcombine/truncbool.expected.ll"));
     }
 
     #[test]
