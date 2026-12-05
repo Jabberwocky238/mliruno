@@ -1218,8 +1218,14 @@ impl<'r, 'a, O: Registry + Contains<mlirformat::builtin::UnrealizedConversionCas
     /// the old types back through an unrealized cast at its start (upstream's signature conversion
     /// and its source materializations); `None`, and nothing changed, where one does not convert
     pub fn convert_block_args<T: TypeConversion>(&mut self, block: BlockId) -> Option<()> {
+        self.convert_block_args_by(block, |t| T::convert_one(t))
+    }
+
+    /// As [`convert_block_args`](Self::convert_block_args), by the conversion `convert` (one of
+    /// state the pattern has, upstream's type converter of options)
+    pub fn convert_block_args_by(&mut self, block: BlockId, convert: impl Fn(&Type<'a>) -> Option<Type<'a>>) -> Option<()> {
         let args: Vec<ValueId> = self.ssa.args(block).to_vec();
-        let to: Vec<Type<'a>> = args.iter().map(|a| T::convert_one(self.ssa.value_type(*a))).collect::<Option<_>>()?;
+        let to: Vec<Type<'a>> = args.iter().map(|a| convert(self.ssa.value_type(*a))).collect::<Option<_>>()?;
         let saved = self.at;
         for (a, t) in args.into_iter().zip(to) {
             let old = self.ssa.value_type(a).clone();

@@ -88,6 +88,8 @@ pub use conversion::ConvertMathToLibm;
 pub use conversion::ConvertIndexToSpirv;
 #[cfg(all(feature = "dialect.ub", feature = "dialect.spirv"))]
 pub use conversion::ConvertUbToSpirv;
+#[cfg(all(feature = "dialect.cf", feature = "dialect.spirv"))]
+pub use conversion::ConvertCfToSpirv;
 #[cfg(all(feature = "dialect.math", feature = "dialect.emitc"))]
 pub use conversion::ConvertMathToEmitc;
 #[cfg(all(feature = "dialect.arith", feature = "dialect.emitc"))]

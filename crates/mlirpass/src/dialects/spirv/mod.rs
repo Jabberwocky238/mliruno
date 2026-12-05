@@ -70,7 +70,7 @@ pub use cf_to_cf::ConvertSpirvCfToCf;
 pub use decorate_composite_type_layout::DecorateSpirvCompositeTypeLayout;
 pub use promote_to_replicated_constants::SpirvPromoteToReplicatedConstants;
 
-pub(crate) use _types::{SpirvConfig, SpirvDefaults, SpirvTypes};
+pub(crate) use _types::{SpirvConfig, SpirvDefaults, SpirvEmulation, SpirvTypes};
 use _canonicalize::{SpirvConstants, SpirvRegistry};
 
 impl<'a, O: SpirvRegistry<'a>> DialectRewrites<'a, O> for mlirformat::spirv::SpirvDialect<'a> {
