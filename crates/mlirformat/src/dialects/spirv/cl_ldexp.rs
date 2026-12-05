@@ -25,6 +25,7 @@ use super::*;
 /// ```
 #[mlir::op(
     "spirv.CL.ldexp",
+    verifier,
     format = "attr-dict $x `,` $exp `:` type($x) `,` type($exp) `->` type($y)",
     results(y),
     traits(
@@ -207,6 +208,16 @@ pub struct CLLdexpOp<'a> {
     pub exp: ValueId,
     pub exp_ty: Type<'a>,
     pub y: Type<'a>,
+}
+
+impl<'a> crate::VerifyOp<'a> for CLLdexpOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            super::Rules::float_int(ssa, op)?;
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

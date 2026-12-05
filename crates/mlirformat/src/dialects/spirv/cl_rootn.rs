@@ -22,6 +22,7 @@ use super::*;
 /// ```
 #[mlir::op(
     "spirv.CL.rootn",
+    verifier,
     format = "attr-dict $x `,` $n `:` type($x) `,` type($n) `->` type($result)",
     results(result),
     traits(
@@ -204,6 +205,16 @@ pub struct CLRootnOp<'a> {
     pub n: ValueId,
     pub n_ty: Type<'a>,
     pub result: Type<'a>,
+}
+
+impl<'a> crate::VerifyOp<'a> for CLRootnOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            super::Rules::float_int(ssa, op)?;
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

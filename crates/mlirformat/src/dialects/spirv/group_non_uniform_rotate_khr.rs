@@ -45,6 +45,7 @@ use super::*;
 /// ```
 #[mlir::op(
     "spirv.GroupNonUniformRotateKHR",
+    verifier,
     format = "$execution_scope $value `,` $delta (`,` `cluster_size` `(` $cluster_size^ `)`)? attr-dict `:` type($value) `,` type($delta) (`,` type($cluster_size)^)? `->` qualified(type($result))",
     results(result),
     traits(
@@ -315,6 +316,18 @@ pub struct GroupNonUniformRotateKHROp<'a> {
     pub delta_ty: Type<'a>,
     pub cluster_size_ty: Vec<Type<'a>>,
     pub result: Type<'a>,
+}
+
+impl<'a> crate::VerifyOp<'a> for GroupNonUniformRotateKHROp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            if let Some(&c) = ssa.operands(op).get(2) {
+                super::Rules::cluster_size(v, c)?;
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

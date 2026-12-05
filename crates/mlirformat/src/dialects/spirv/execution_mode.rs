@@ -7,6 +7,7 @@ use mlircontext::OperationState;
 /// `spirv.ExecutionMode @fn "LocalSize", 32, 1, 1`
 #[mlir::op(
     "spirv.ExecutionMode",
+    verifier,
     custom,
     ods(
         "fn" = C::FlatSymbolRef,
@@ -129,6 +130,16 @@ impl<'a> Parse<'a> for ExecutionModeOp<'a> {
         let op = ExecutionModeOp { fn_: __fn_, execution_mode: __execution_mode, values: __values, ..Default::default() };
         let state = ExecutionModeOp::state(ExecutionModeOpParts { __lifetime: core::marker::PhantomData }.typed(p), __attrs, __loc);
         Ok((op, state))
+    }
+}
+
+impl<'a> crate::VerifyOp<'a> for ExecutionModeOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            super::Rules::in_module(v)?;
+            Ok(())
+        })
     }
 }
 

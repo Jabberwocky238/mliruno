@@ -456,6 +456,11 @@ impl<'a> crate::VerifyOp<'a> for ImageWriteOp<'a> {
     fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
             let ssa = v.ssa();
+            super::Rules::image_operands(ssa, op, 3, false, false, false)?;
+            Ok(())
+        })?;
+        cx.check(|v, op| {
+            let ssa = v.ssa();
             super::Rules::image_ops(ssa, op)?;
             Ok(())
         })

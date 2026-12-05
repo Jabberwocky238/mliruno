@@ -84,6 +84,11 @@ pub struct FuncOp<'a> {
 impl<'a> crate::VerifyOp<'a> for FuncOp<'a> {
     fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
+            let ssa = v.ssa();
+            super::Rules::in_module(v)?;
+            Ok(())
+        })?;
+        cx.check(|v, op| {
             let Some(ft) = Rules::function_type(v.ssa(), op) else { return Ok(()) };
             if ft.results.len() > 1 {
                 return Err("cannot have more than one result".into());

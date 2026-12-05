@@ -559,26 +559,18 @@ impl Spirv {
         Ok(())
     }
 
-    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     /// `verifyImageOperands`: the image operands' arguments, after the op's fixed operands
-    pub(super) fn image_operands(op: &Operation<'_>) -> Result<(), String> {
-        // the fixed operands, and whether the op is sampling / implicit-lod / explicit-lod / fetch
-        let (fixed, implicit, explicit, fetch) = match &*op.name {
-            "spirv.ImageDrefGather" => (3, false, false, false),
-            "spirv.ImageRead" => (2, false, false, false),
-            "spirv.ImageWrite" => (3, false, false, false),
-            "spirv.ImageSampleExplicitLod" => (2, false, true, false),
-            "spirv.ImageSampleImplicitLod" => (2, true, false, false),
-            "spirv.ImageSampleProjDrefImplicitLod" => (3, true, false, false),
-            "spirv.ImageFetch" => (2, false, false, true),
-            _ => return Ok(()),
-        };
-        if op.ty.inputs.len() != op.operands.len() || op.operands.len() < fixed {
+    /// `verifyImageOperands`: the image operands after the op's `fixed` ones, the op sampling with
+    /// an implicit / explicit level of detail, or fetching
+    pub(super) fn image_operands<'a, O: crate::Registry<'a>>(ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId, fixed: usize, implicit: bool, explicit: bool, fetch: bool) -> Result<(), String> {
+        let name = ssa.name(op);
+        let ins: Vec<Type<'_>> = ssa.operands(op).iter().map(|v| ssa.value_type(*v).clone()).collect();
+        if ins.len() != ssa.operands(op).len() || ssa.operands(op).len() < fixed {
             return Ok(());
         }
-        let args = &op.ty.inputs[fixed..];
-        let sampling = IMAGE.iter().any(|(n, sampled, _)| *n == &*op.name && *sampled);
-        let Some(attr) = crate::op::prop(op, "image_operands") else {
+        let args = &ins[fixed..];
+        let sampling = IMAGE.iter().any(|(n, sampled, _)| *n == name && *sampled);
+        let Some(attr) = ssa.op(op).prop("image_operands") else {
             return if args.is_empty() { Ok(()) } else { Err("the Image Operands should encode what operands follow, as per Image Operands".into()) };
         };
         let text = attr.to_string();
@@ -586,7 +578,7 @@ impl Spirv {
         if has("Lod") && has("Grad") {
             return Err("it is invalid to set both the Lod and Grad bits".into());
         }
-        let Some(ps) = op.ty.inputs.first().and_then(|t| Self::image_params(&t.to_string(), sampling)) else { return Ok(()) };
+        let Some(ps) = ins.first().and_then(|t| Self::image_params(&t.to_string(), sampling)) else { return Ok(()) };
         let dims_ok = ["Dim1D", "Dim2D", "Dim3D", "Cube"].contains(&&*ps[1]);
         let single = ps[4] == "SingleSampled";
         let float = |t: &Type<'_>| matches!(t, Type::Float(_));
@@ -634,7 +626,7 @@ impl Spirv {
             if !single {
                 return Err("Grad must only be used with an image type that has a MS operand of 0".into());
             }
-            let coord = &op.ty.inputs[1];
+            let coord = &ins[1];
             let n = match Self::lanes(coord) {
                 Some(k) => k - usize::from(ps[3] == "Arrayed"),
                 None => 1,
@@ -755,15 +747,7 @@ impl Spirv {
         Ok(Some(t))
     }
 
-    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-    pub(super) fn composites(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
-        if op.ty.inputs.len() != op.operands.len() || op.ty.results.len() != op.results.len() {
-            return Ok(());
-        }
-        let (ins, outs) = (&op.ty.inputs, &op.ty.results);
-        
-        Ok(())
-    }
+    
 
     /// A `!spirv.ptr<T, SC>`'s pointee and storage class, as text
     pub(super) fn ptr_parts(t: &Type<'_>) -> Option<(String, String)> {
@@ -789,62 +773,7 @@ impl Spirv {
         }
     }
 
-    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-    /// Checks of single ops' verifiers on pointers, dot products, cooperative matrices and branches
-    pub(super) fn more(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
-        let typed = op.ty.inputs.len() == op.operands.len() && op.ty.results.len() == op.results.len();
-        let (ins, outs) = (&op.ty.inputs, &op.ty.results);
-        const PRIVATE: &[&str] = &["Workgroup", "CrossWorkgroup", "Function"];
-        match &*op.name {
-            name @ ("spirv.PtrCastToGeneric" | "spirv.GenericCastToPtr" | "spirv.GenericCastToPtrExplicit") if typed => {
-                            let (Some((pa, sa)), Some((pb, sb))) = (ins.first().and_then(Self::ptr_parts), outs.first().and_then(Self::ptr_parts)) else { return Ok(()) };
-                            if name == "spirv.PtrCastToGeneric" {
-                                if !PRIVATE.contains(&&*sa) {
-                                    return Err("pointer must point to the Workgroup, CrossWorkgroup, or Function Storage Class".into());
-                                }
-                                if sb != "Generic" {
-                                    return Err("result type must be of storage class Generic".into());
-                                }
-                            } else {
-                                if sa != "Generic" {
-                                    return Err("pointer type must be of storage class Generic".into());
-                                }
-                                if !PRIVATE.contains(&&*sb) {
-                                    return Err("result must point to the Workgroup, CrossWorkgroup, or Function Storage Class".into());
-                                }
-                            }
-                            if bare(&pa) != bare(&pb) {
-                                return Err(alloc::format!("pointer operand's pointee type must have the same as the op result type, but found '{pa}' vs '{pb}'"));
-                            }
-                        },
-            name @ ("spirv.KHR.CooperativeMatrixLoad" | "spirv.KHR.CooperativeMatrixStore") if typed => {
-                            if let Some((p, _)) = ins.first().and_then(Self::ptr_parts)
-                                && Self::composite(&p).is_some()
-                                && !p.trim_start().starts_with("vector<")
-                            {
-                                return Err(alloc::format!("Pointer must point to a scalar or vector type but provided '{p}'"));
-                            }
-                            if crate::op::prop(op, "memory_operand").is_some() {
-                                let has = |b: &str| Self::has_bit(op, "memory_operand", b).unwrap_or(false);
-                                if name.ends_with("Load") && has("MakePointerAvailable") {
-                                    return Err("not compatible with memory operand 'MakePointerAvailable'".into());
-                                }
-                                if name.ends_with("Store") && has("MakePointerVisible") {
-                                    return Err("not compatible with memory operand 'MakePointerVisible'".into());
-                                }
-                                let aligned = crate::op::prop(op, "alignment").is_some();
-                                if has("Aligned") && !aligned {
-                                    return Err("missing value for the 'Aligned' memory operand".into());
-                                }
-                                if !has("Aligned") && aligned {
-                                    return Err("found alignment attribute for non-'Aligned' memory operand".into());
-                                }
-                            }
-                        },
-            _ => {}
-        }
-        Ok(())
-    }
+    
 
     /// A `!spirv.matrix<C x vector<RxT>>`: its columns, rows and element type (as text)
     pub(super) fn matrix(t: &Type<'_>) -> Option<(usize, usize, String)> {
@@ -963,60 +892,7 @@ impl Spirv {
         }
     }
 
-    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-    pub(super) fn op_why(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
-        let name = &*op.name;
-        if GROUP_ARITH.contains(&name) {
-            let clustered = crate::op::prop(op, "group_operation").is_some_and(|a| a.to_string().contains("ClusteredReduce"));
-            if clustered && op.operands.len() == 1 {
-                return Err("cluster size operand must be provided for 'ClusteredReduce' group operation".into());
-            }
-            if let Some(c) = op.operands.get(1) {
-                Self::cluster_size(v, *c)?;
-            }
-        }
-        if name == "spirv.GroupNonUniformRotateKHR"
-            && let Some(c) = op.operands.get(2)
-        {
-            Self::cluster_size(v, *c)?;
-        }
-        let typed = op.ty.inputs.len() == op.operands.len();
-        if EXTENDED_BINARY.contains(&name)
-            && typed
-            && let [a, b] = op.ty.inputs.as_slice()
-            && let Some(ms) = op.ty.results.first().and_then(Self::struct_members)
-        {
-            if ms.len() != 2 {
-                return Err("expected result struct type containing two members".into());
-            }
-            if !Self::same(a, b) || ms.iter().any(|m| !Self::same(m, a)) {
-                return Err("expected all operand types and struct member types are the same".into());
-            }
-        }
-        if FLOAT_INT.contains(&name)
-            && typed
-            && let [f, i, ..] = op.ty.inputs.as_slice()
-        {
-            if matches!(f, Type::Float(_)) != matches!(i, Type::Integer { .. }) {
-                return Err("operands must both be scalars or vectors".into());
-            }
-            let count = |t: &Type<'_>| match t {
-                Type::Shaped(s) if s.kind == ShapedKind::Vector => s.shape.as_ref().map(|d| d.len()).and(t.element_count()),
-                _ => Some(1),
-            };
-            if let (Some(x), Some(y)) = (count(f), count(i))
-                && x != y
-            {
-                return Err("operands must have the same number of elements".into());
-            }
-        }
-        Self::matrix_ops(op)?;
-        Self::image_ops(op)?;
-        Self::image_operands(op)?;
-        Self::composites(v, op)?;
-        Self::more(v, op)?;
-        Self::values(v, op)
-    }
+    
 
     /// The bit width of a scalar or a vector of scalars (`None`: another type)
     pub(super) fn bits(t: &Type<'_>) -> Option<u32> {
@@ -1042,22 +918,7 @@ impl Spirv {
         Some(body.trim().strip_suffix('>')?.rsplit(',').next()?.trim())
     }
 
-    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-    /// Checks of single ops' verifiers on their values' types and attributes
-    pub(super) fn values(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
-        let typed = op.ty.inputs.len() == op.operands.len() && op.ty.results.len() == op.results.len();
-        let (ins, outs) = (&op.ty.inputs, &op.ty.results);
-        // `InModuleScope`: right in a symbol table's block
-        const IN_MODULE: &[&str] = &["spirv.SpecConstant", "spirv.SpecConstantComposite", "spirv.EXT.SpecConstantCompositeReplicate", "spirv.GlobalVariable", "spirv.func", "spirv.EntryPoint", "spirv.ExecutionMode", "spirv.ARM.Graph", "spirv.ARM.GraphEntryPoint"];
-        if IN_MODULE.contains(&&*op.name)
-            && let Some(p) = v.parents().last()
-            && !v.opt().traits(&p.name).is_some_and(|t| t.set.symbol_table)
-        {
-            return Err("failed to verify that op must appear in a module-like op's block".into());
-        }
-        
-        Ok(())
-    }
+    
 
     /// Whether two types are one, a SPIR-V type written with spaces or not
     pub(super) fn same(a: &Type<'_>, b: &Type<'_>) -> bool {
@@ -1073,19 +934,6 @@ impl Spirv {
         }
     }
 
-
-}
-
-#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-impl DialectRules for Spirv {
-    fn op(&self, v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), Invalid> {
-        Self::op_why(v, op).map_err(|why| Invalid::DialectOp { op: op.name.to_string(), why })
-    }
-
-    #[inline]
-    fn namespace(&self) -> &str {
-        "spirv"
-    }
 }
 
 impl crate::VerifyDialect for super::SpirvDialect<'_> {
@@ -1103,5 +951,118 @@ impl crate::VerifyDialect for super::SpirvDialect<'_> {
             Some(_) => Ok(()),
             None => Err(Invalid::DialectAttr { attr: a.to_string(), why: alloc::format!("expected ::mlir::spirv::{} to be one of: {}", e.name, e.listed()) }),
         }
+    }
+}
+
+/// The checks of spirv's ops, each called by its op's `VerifyOp`, on the SSA
+impl Spirv {
+    /// A group operation's cluster size: given for `ClusteredReduce`, and a power of two
+    pub(super) fn group_arith<'a, O: crate::Registry<'a>>(v: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), String> {
+        let ssa = v.ssa();
+        let clustered = ssa.op(op).prop("group_operation").is_some_and(|a| a.to_string().contains("ClusteredReduce"));
+        if clustered && ssa.operands(op).len() == 1 {
+            return Err("cluster size operand must be provided for 'ClusteredReduce' group operation".into());
+        }
+        if let Some(&c) = ssa.operands(op).get(1) {
+            Self::cluster_size(v, c)?;
+        }
+        Ok(())
+    }
+
+    /// `verifyArithmeticExtendedBinaryOp`: a struct of two members of the operands' type
+    pub(super) fn extended_binary<'a, O: crate::Registry<'a>>(ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId) -> Result<(), String> {
+        let (&[a, b], Some(&r)) = (ssa.operands(op), ssa.results(op).first()) else { return Ok(()) };
+        let (a, b) = (ssa.value_type(a), ssa.value_type(b));
+        let Some(ms) = Self::struct_members(ssa.value_type(r)) else { return Ok(()) };
+        if ms.len() != 2 {
+            return Err("expected result struct type containing two members".into());
+        }
+        if !Self::same(a, b) || ms.iter().any(|m| !Self::same(m, a)) {
+            return Err("expected all operand types and struct member types are the same".into());
+        }
+        Ok(())
+    }
+
+    /// A float and an integer operand: both scalars or both vectors of as many elements
+    pub(super) fn float_int<'a, O: crate::Registry<'a>>(ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId) -> Result<(), String> {
+        let [f, i, ..] = ssa.operands(op) else { return Ok(()) };
+        let (f, i) = (ssa.value_type(*f), ssa.value_type(*i));
+        if matches!(f, Type::Float(_)) != matches!(i, Type::Integer { .. }) {
+            return Err("operands must both be scalars or vectors".into());
+        }
+        let count = |t: &Type<'_>| match t {
+            Type::Shaped(s) if s.kind == ShapedKind::Vector => s.shape.as_ref().map(|d| d.len()).and(t.element_count()),
+            _ => Some(1),
+        };
+        if let (Some(x), Some(y)) = (count(f), count(i))
+            && x != y
+        {
+            return Err("operands must have the same number of elements".into());
+        }
+        Ok(())
+    }
+
+    /// `InModuleScope`: right in a symbol table's block
+    pub(super) fn in_module<'a, O: crate::Registry<'a>>(v: &crate::VerifyCx<'_, 'a, O>) -> Result<(), String> {
+        if let Some(&p) = v.parents().first()
+            && !v.ssa().spec(p).traits.set.symbol_table
+        {
+            return Err("failed to verify that op must appear in a module-like op's block".into());
+        }
+        Ok(())
+    }
+
+    /// `spirv.PtrCastToGeneric` (`to_generic`) / `GenericCastToPtr*`: the storage classes and pointees
+    pub(super) fn ptr_cast<'a, O: crate::Registry<'a>>(ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId, to_generic: bool) -> Result<(), String> {
+        const PRIVATE: &[&str] = &["Workgroup", "CrossWorkgroup", "Function"];
+        let (Some(&a), Some(&b)) = (ssa.operands(op).first(), ssa.results(op).first()) else { return Ok(()) };
+        let (Some((pa, sa)), Some((pb, sb))) = (Self::ptr_parts(ssa.value_type(a)), Self::ptr_parts(ssa.value_type(b))) else { return Ok(()) };
+        if to_generic {
+            if !PRIVATE.contains(&&*sa) {
+                return Err("pointer must point to the Workgroup, CrossWorkgroup, or Function Storage Class".into());
+            }
+            if sb != "Generic" {
+                return Err("result type must be of storage class Generic".into());
+            }
+        } else {
+            if sa != "Generic" {
+                return Err("pointer type must be of storage class Generic".into());
+            }
+            if !PRIVATE.contains(&&*sb) {
+                return Err("result must point to the Workgroup, CrossWorkgroup, or Function Storage Class".into());
+            }
+        }
+        if bare(&pa) != bare(&pb) {
+            return Err(alloc::format!("pointer operand's pointee type must have the same as the op result type, but found '{pa}' vs '{pb}'"));
+        }
+        Ok(())
+    }
+
+    /// `spirv.KHR.CooperativeMatrixLoad` (`load`) / `Store`: the pointee and the memory operand
+    pub(super) fn coop_matrix_memory<'a, O: crate::Registry<'a>>(ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId, load: bool) -> Result<(), String> {
+        if let Some(&ptr) = ssa.operands(op).first()
+            && let Some((p, _)) = Self::ptr_parts(ssa.value_type(ptr))
+            && Self::composite(&p).is_some()
+            && !p.trim_start().starts_with("vector<")
+        {
+            return Err(alloc::format!("Pointer must point to a scalar or vector type but provided '{p}'"));
+        }
+        if ssa.op(op).prop("memory_operand").is_some() {
+            let has = |b: &str| Self::has_bit(ssa, op, "memory_operand", b).unwrap_or(false);
+            if load && has("MakePointerAvailable") {
+                return Err("not compatible with memory operand 'MakePointerAvailable'".into());
+            }
+            if !load && has("MakePointerVisible") {
+                return Err("not compatible with memory operand 'MakePointerVisible'".into());
+            }
+            let aligned = ssa.op(op).prop("alignment").is_some();
+            if has("Aligned") && !aligned {
+                return Err("missing value for the 'Aligned' memory operand".into());
+            }
+            if !has("Aligned") && aligned {
+                return Err("found alignment attribute for non-'Aligned' memory operand".into());
+            }
+        }
+        Ok(())
     }
 }

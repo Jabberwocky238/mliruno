@@ -36,6 +36,7 @@ use super::*;
 /// ```
 #[mlir::op(
     "spirv.GroupNonUniformFMin",
+    verifier,
     format = "$execution_scope $group_operation $value (`cluster_size``(` $cluster_size^ `)`)? attr-dict `:` type($value) (`,` type($cluster_size)^)? `->` qualified(type($result))",
     results(result),
     ods(
@@ -180,6 +181,16 @@ pub struct GroupNonUniformFMinOp<'a> {
     pub value_ty: Type<'a>,
     pub cluster_size_ty: Vec<Type<'a>>,
     pub result: Type<'a>,
+}
+
+impl<'a> crate::VerifyOp<'a> for GroupNonUniformFMinOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            super::Rules::group_arith(v, op)?;
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

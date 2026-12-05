@@ -349,6 +349,11 @@ impl<'a> crate::VerifyOp<'a> for ImageFetchOp<'a> {
     fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
             let ssa = v.ssa();
+            super::Rules::image_operands(ssa, op, 2, false, false, true)?;
+            Ok(())
+        })?;
+        cx.check(|v, op| {
+            let ssa = v.ssa();
             super::Rules::image_ops(ssa, op)?;
             Ok(())
         })

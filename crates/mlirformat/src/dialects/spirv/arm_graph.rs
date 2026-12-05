@@ -35,6 +35,7 @@ use super::*;
 /// Generic form only (custom C++ syntax).
 #[mlir::op(
     "spirv.ARM.Graph",
+    verifier,
     custom,
     traits(
         AutomaticAllocationScope,
@@ -64,6 +65,16 @@ impl<'a> crate::Parse<'a> for GraphARMOp<'a> {
 impl<'a> crate::Print<'a> for GraphARMOp<'a> {
     fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
         crate::op::print_func_as(self, op, p, None, &[], &[], |_| Ok(()), false)
+    }
+}
+
+impl<'a> crate::VerifyOp<'a> for GraphARMOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            super::Rules::in_module(v)?;
+            Ok(())
+        })
     }
 }
 

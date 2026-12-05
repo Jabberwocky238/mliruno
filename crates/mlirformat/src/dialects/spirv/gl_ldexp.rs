@@ -35,6 +35,7 @@ use super::*;
 /// ```
 #[mlir::op(
     "spirv.GL.Ldexp",
+    verifier,
     format = "attr-dict $x `:` type($x) `,` $exp `:` type($exp) `->` type($y)",
     results(y),
     effects(),
@@ -213,6 +214,16 @@ pub struct GLLdexpOp<'a> {
     pub exp: ValueId,
     pub exp_ty: Type<'a>,
     pub y: Type<'a>,
+}
+
+impl<'a> crate::VerifyOp<'a> for GLLdexpOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            super::Rules::float_int(ssa, op)?;
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

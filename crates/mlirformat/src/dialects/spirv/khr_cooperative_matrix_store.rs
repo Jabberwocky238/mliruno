@@ -46,6 +46,7 @@ use super::*;
 /// ```
 #[mlir::op(
     "spirv.KHR.CooperativeMatrixStore",
+    verifier,
     format = "$pointer `,` $object `,` $stride `,` $matrix_layout (`,` $memory_operand^)? (`,` $alignment^)? attr-dict `:` qualified(type($pointer)) `,` qualified(type($object)) `,` qualified(type($stride))",
     ods(
         "matrix_layout" = C::DialectCases(
@@ -101,6 +102,16 @@ pub struct KHRCooperativeMatrixStoreOp<'a> {
     pub pointer_ty: Type<'a>,
     pub object_ty: Type<'a>,
     pub stride_ty: Type<'a>,
+}
+
+impl<'a> crate::VerifyOp<'a> for KHRCooperativeMatrixStoreOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            super::Rules::coop_matrix_memory(ssa, op, false)?;
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

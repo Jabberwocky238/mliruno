@@ -23,6 +23,7 @@ use super::*;
 /// ```
 #[mlir::op(
     "spirv.GenericCastToPtrExplicit",
+    verifier,
     format = "$pointer attr-dict `:` type($pointer) `to` type($result)",
     results(result),
     traits(
@@ -40,6 +41,16 @@ pub struct GenericCastToPtrExplicitOp<'a> {
     pub pointer: ValueId,
     pub pointer_ty: Type<'a>,
     pub result: Type<'a>,
+}
+
+impl<'a> crate::VerifyOp<'a> for GenericCastToPtrExplicitOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            super::Rules::ptr_cast(ssa, op, false)?;
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

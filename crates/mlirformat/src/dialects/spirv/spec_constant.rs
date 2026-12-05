@@ -7,6 +7,7 @@ use mlircontext::OperationState;
 /// `spirv.SpecConstant @sym spec_id(1) = 42 : i32`
 #[mlir::op(
     "spirv.SpecConstant",
+    verifier,
     custom,
     ods("sym_name" = C::Str)
 )]
@@ -56,6 +57,16 @@ impl<'a> Parse<'a> for SpecConstantOp<'a> {
         let op = SpecConstantOp { sym_name: __sym_name, default_value: __default_value, ..Default::default() };
         let state = SpecConstantOp::state(SpecConstantOpParts { __lifetime: core::marker::PhantomData }.typed(p), __attrs, __loc);
         Ok((op, state))
+    }
+}
+
+impl<'a> crate::VerifyOp<'a> for SpecConstantOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            super::Rules::in_module(v)?;
+            Ok(())
+        })
     }
 }
 

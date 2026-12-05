@@ -7,6 +7,7 @@ use mlircontext::OperationState;
 /// `spirv.EntryPoint "GLCompute" @fn, @var1, @var2`
 #[mlir::op(
     "spirv.EntryPoint",
+    verifier,
     custom,
     ods(
         "execution_model" = C::DialectCases(
@@ -69,6 +70,16 @@ impl<'a> Parse<'a> for EntryPointOp<'a> {
         let op = EntryPointOp { execution_model: __execution_model, fn_: __fn_, interface: __interface, ..Default::default() };
         let state = EntryPointOp::state(EntryPointOpParts { __lifetime: core::marker::PhantomData }.typed(p), __attrs, __loc);
         Ok((op, state))
+    }
+}
+
+impl<'a> crate::VerifyOp<'a> for EntryPointOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            super::Rules::in_module(v)?;
+            Ok(())
+        })
     }
 }
 

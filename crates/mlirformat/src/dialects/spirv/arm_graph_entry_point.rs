@@ -7,6 +7,7 @@ use mlircontext::OperationState;
 /// `spirv.ARM.GraphEntryPoint @graph, @var1, @var2`
 #[mlir::op(
     "spirv.ARM.GraphEntryPoint",
+    verifier,
     custom,
     ods("fn" = C::FlatSymbolRef)
 )]
@@ -40,6 +41,16 @@ impl<'a> Parse<'a> for GraphEntryPointARMOp<'a> {
         let op = GraphEntryPointARMOp { fn_: __fn_, interface: __interface, ..Default::default() };
         let state = GraphEntryPointARMOp::state(GraphEntryPointARMOpParts { __lifetime: core::marker::PhantomData }.typed(p), __attrs, __loc);
         Ok((op, state))
+    }
+}
+
+impl<'a> crate::VerifyOp<'a> for GraphEntryPointARMOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            super::Rules::in_module(v)?;
+            Ok(())
+        })
     }
 }
 

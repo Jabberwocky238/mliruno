@@ -48,6 +48,7 @@ use super::*;
 /// ```
 #[mlir::op(
     "spirv.KHR.CooperativeMatrixLoad",
+    verifier,
     format = "$pointer `,` $stride `,` $matrix_layout (`,` $memory_operand^)? (`,` $alignment^)? attr-dict `:` qualified(type($pointer)) `,` qualified(type($stride)) `->` type($result)",
     results(result),
     ods(
@@ -101,6 +102,16 @@ pub struct KHRCooperativeMatrixLoadOp<'a> {
     pub pointer_ty: Type<'a>,
     pub stride_ty: Type<'a>,
     pub result: Type<'a>,
+}
+
+impl<'a> crate::VerifyOp<'a> for KHRCooperativeMatrixLoadOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            super::Rules::coop_matrix_memory(ssa, op, true)?;
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

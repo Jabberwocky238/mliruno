@@ -32,6 +32,7 @@ use super::*;
 /// Generic form only (custom C++ syntax).
 #[mlir::op(
     "spirv.IAddCarry",
+    verifier,
     custom,
     results(result),
     traits(
@@ -230,6 +231,16 @@ impl<'a> crate::Print<'a> for IAddCarryOp<'a> {
         }
         p.values(&[parts.operand1, parts.operand2], ", ")?;
         write!(p, " : {}", parts.result)
+    }
+}
+
+impl<'a> crate::VerifyOp<'a> for IAddCarryOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            super::Rules::extended_binary(ssa, op)?;
+            Ok(())
+        })
     }
 }
 

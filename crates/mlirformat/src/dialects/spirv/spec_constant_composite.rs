@@ -7,6 +7,7 @@ use mlircontext::OperationState;
 /// `spirv.SpecConstantComposite @sym (@a, @b) : !spirv.array<2 x i32>`
 #[mlir::op(
     "spirv.SpecConstantComposite",
+    verifier,
     custom,
     ods(
         "type" = C::Type(None),
@@ -46,6 +47,16 @@ impl<'a> Parse<'a> for SpecConstantCompositeOp<'a> {
         let op = SpecConstantCompositeOp { type_: __type_, sym_name: __sym_name, constituents: __constituents, ..Default::default() };
         let state = SpecConstantCompositeOp::state(SpecConstantCompositeOpParts { __lifetime: core::marker::PhantomData }.typed(p), __attrs, __loc);
         Ok((op, state))
+    }
+}
+
+impl<'a> crate::VerifyOp<'a> for SpecConstantCompositeOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            super::Rules::in_module(v)?;
+            Ok(())
+        })
     }
 }
 
