@@ -9106,7 +9106,9 @@ pub struct WrappingRegionOp<'a> {
         super::test_ops::RegionIfOp<'a>,
     ],
     interfaces = [
-        RegionBranchOpInterface(RegionIfOp)
+        RegionBranchOpInterface(RegionIfOp),
+        ConditionallySpeculatable(ConditionallySpeculatableOp),
+        LoopLikeOpInterface(TestGraphLoopOp)
     ],
     directives = [
         CustomOptionalOperand = (

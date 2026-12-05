@@ -384,3 +384,24 @@ impl<'a> mlirformat::RegionBranchOpInterface<'a> for RegionIfOp<'a> {
         vec![mlirformat::InvocationBounds { lower: 0, upper: Some(1) }; 3]
     }
 }
+
+/// `ConditionallySpeculatableOp::getSpeculatability` (TestOps.td): speculatable where its input
+/// is a constant (upstream: an `arith.constant`; here any constant-like op, as a registry
+/// generic over its ops can ask)
+impl<'a> mlirformat::ConditionallySpeculatable<'a> for ConditionallySpeculatableOp<'a> {
+    fn get_speculatability<O: Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> mlirformat::Speculatability {
+        let constant = ssa.defining_op(ssa.operands(op)[0]).is_some_and(|d| ssa.spec(d).traits.set.constant_like);
+        if constant {
+            mlirformat::Speculatability::Speculatable
+        } else {
+            mlirformat::Speculatability::NotSpeculatable
+        }
+    }
+}
+
+/// `test.graph_loop` (TestOps.td): a loop of its body
+impl<'a> mlirformat::LoopLikeOpInterface<'a> for TestGraphLoopOp<'a> {
+    fn get_loop_regions<O: Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Vec<RegionId> {
+        vec![ssa.region(op, 0)]
+    }
+}
