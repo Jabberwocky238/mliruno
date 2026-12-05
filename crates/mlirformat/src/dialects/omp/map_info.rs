@@ -65,6 +65,7 @@ use super::*;
 /// Generic form only (directive `custom<MapClause>`).
 #[mlir::op(
     "omp.map.info",
+    custom,
     results(omp_ptr),
     traits(AttrSizedOperandSegments),
     ods(
@@ -130,6 +131,149 @@ pub struct MapInfoOp<'a> {
     #[dtype(is = "!omp.map_bounds_ty")]
     pub bounds_ty: Type<'a>,
     pub omp_ptr: Type<'a>,
+}
+
+/// `%x = omp.map.info var_ptr(%p : t, e) map_clauses(to) capture(ByRef) [var_ptr_ptr(..)]
+/// [mapper(@m)] [members(%a : [0] : t)] [bounds(%b)] -> t {..}`
+impl<'a> crate::Parse<'a> for MapInfoOp<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        let mut op = MapInfoOp::default();
+        p.expect_lit("var_ptr")?;
+        p.expect("(")?;
+        let (var_ptr, var_ptr_ty) = super::typed(p)?;
+        p.expect(",")?;
+        op.var_ptr_type = Attribute::Type(p.ty()?);
+        p.expect(")")?;
+        p.expect_lit("map_clauses")?;
+        p.expect("(")?;
+        let mut bits = 0u32;
+        super::each(p, |p| {
+            let w = p.ident()?;
+            let set = |f: &str| super::MAP_FLAGS.iter().position(|x| *x == f).map_or(0, |i| 1u32 << i);
+            bits |= match w {
+                "tofrom" => set("to") | set("from"),
+                "delete" => set("del"),
+                "private" => set("priv"),
+                w => set(w),
+            };
+            Ok(())
+        })?;
+        let flags: Vec<&str> = super::MAP_FLAGS.iter().enumerate().filter(|(i, _)| bits & (1 << i) != 0).map(|(_, f)| *f).collect();
+        op.map_type = super::attr_of(&alloc::format!("#omp<clause_map_flags {}>", if flags.is_empty() { alloc::string::String::from("none") } else { flags.join("|") }));
+        p.expect_lit("capture")?;
+        p.expect("(")?;
+        let c = p.ident()?;
+        op.map_capture_type = super::omp_enum("variable_capture_kind", c, true);
+        p.expect(")")?;
+        let (mut var_ptr_ptr, mut var_ptr_ptr_ty) = (Vec::new(), Vec::new());
+        let (mut members, mut members_ty, mut bounds) = (Vec::new(), Vec::new(), Vec::new());
+        loop {
+            if p.eat_kw("var_ptr_ptr") {
+                p.expect("(")?;
+                let (v, t) = super::typed(p)?;
+                var_ptr_ptr.push(v);
+                var_ptr_ptr_ty.push(t);
+                p.expect(",")?;
+                op.var_ptr_ptr_type = Some(Attribute::Type(p.ty()?));
+                p.expect(")")?;
+            } else if p.eat_kw("mapper") {
+                p.expect("(")?;
+                op.mapper_id = Some(p.attr()?);
+                p.expect(")")?;
+            } else if p.eat_kw("members") {
+                p.expect("(")?;
+                members = crate::op::values(p)?;
+                p.expect(":")?;
+                let mut idx = Vec::new();
+                loop {
+                    p.expect("[")?;
+                    let mut one = Vec::new();
+                    while !p.eat("]") {
+                        let n: i64 = p.number()?;
+                        one.push(alloc::format!("{n}"));
+                        p.eat(",");
+                    }
+                    idx.push(alloc::format!("[{}]", one.join(", ")));
+                    if !p.eat(",") {
+                        break;
+                    }
+                }
+                op.members_index = Some(super::attr_of(&alloc::format!("[{}]", idx.join(", "))));
+                p.expect(":")?;
+                members_ty = crate::op::types(p)?;
+                p.expect(")")?;
+            } else if p.eat_kw("bounds") {
+                p.expect("(")?;
+                bounds = crate::op::values(p)?;
+                p.expect(")")?;
+            } else {
+                break;
+            }
+        }
+        p.expect("->")?;
+        let omp_ptr = p.ty()?;
+        let dict = p.opt_dict()?;
+        let attrs = op.take_inherent(dict);
+        let loc = p.opt_loc()?;
+        let bounds_ty = crate::parse::Parser::<'_, '_, crate::parse::NoOps>::read("!omp.map_bounds_ty", |q| q.ty()).map(|t| t.owned())?;
+        let parts = MapInfoOpParts { var_ptr, var_ptr_ptr, members, bounds, var_ptr_ty, var_ptr_ptr_ty, members_ty, bounds_ty, omp_ptr };
+        Ok((op, MapInfoOp::state(parts.typed(p), attrs, loc)))
+    }
+}
+
+impl<'a> crate::Print<'a> for MapInfoOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        match self.text(op, p) {
+            Some((s, attrs)) => {
+                p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
+                p.write_str(&s)?;
+                p.attr_dict("", &attrs, &[])?;
+                p.loc(&None)
+            }
+            None => p.generic(op),
+        }
+    }
+}
+
+impl<'a> MapInfoOp<'a> {
+    /// The custom form's text after the name (up to the dictionary) and the attributes left to it
+    fn text<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &crate::Printer<'_, '_, 'a, O>) -> Option<(alloc::string::String, Vec<NamedAttr<'a>>)> {
+        let parts = MapInfoOp::parts(p.ssa(), op);
+        let Attribute::Type(e) = &self.var_ptr_type else { return None };
+        let Attribute::Extended { ext, .. } = &self.map_type else { return None };
+        let flags = ext.body.as_deref()?.strip_prefix("<clause_map_flags ")?.strip_suffix('>')?;
+        let bits = flags.split('|').map(|f| super::MAP_FLAGS.iter().position(|x| *x == f).map(|i| 1u32 << i).or((f == "none").then_some(0))).sum::<Option<u32>>()?;
+        let capture = super::case_of(&self.map_capture_type, "variable_capture_kind")?;
+        let t = |x: ValueId| p.value_text(x);
+        let mut s = alloc::format!(" var_ptr({} : {}, {e}) map_clauses({}) capture({capture})", t(parts.var_ptr), parts.var_ptr_ty, super::map_words(bits).join(", "));
+        if let (Some(x), Some(tx)) = (parts.var_ptr_ptr.first(), parts.var_ptr_ptr_ty.first()) {
+            let Some(Attribute::Type(e2)) = &self.var_ptr_ptr_type else { return None };
+            s += &alloc::format!(" var_ptr_ptr({} : {tx}, {e2})", t(*x));
+        }
+        if let Some(m) = &self.mapper_id {
+            s += &alloc::format!(" mapper({m})");
+        }
+        if !parts.members.is_empty() {
+            let Some(Attribute::Array(idx)) = &self.members_index else { return None };
+            let idx: Vec<alloc::string::String> = idx
+                .iter()
+                .map(|a| match a {
+                    Attribute::Array(xs) => xs.iter().map(|x| x.int().ok().map(|n| alloc::format!("{n}"))).collect::<Option<Vec<_>>>().map(|xs| alloc::format!("[{}]", xs.join(", "))),
+                    _ => None,
+                })
+                .collect::<Option<_>>()?;
+            s += &alloc::format!(" members({} : {} : {})", parts.members.iter().map(|x| t(*x)).collect::<Vec<_>>().join(", "), idx.join(", "), crate::Sep(&parts.members_ty, ", "));
+        }
+        if !parts.bounds.is_empty() {
+            s += &alloc::format!(" bounds({})", parts.bounds.iter().map(|x| t(*x)).collect::<Vec<_>>().join(", "));
+        }
+        s += &alloc::format!(" -> {}", parts.omp_ptr);
+        let mut elide = alloc::vec!["operandSegmentSizes", "var_ptr_type", "map_type", "map_capture_type", "var_ptr_ptr_type", "mapper_id", "members_index"];
+        if matches!(self.partial_map, Some(Attribute::Bool(false))) {
+            elide.push("partial_map");
+        }
+        Some((s, crate::op::visible(p, op, &elide)))
+    }
 }
 
 #[cfg(test)]
