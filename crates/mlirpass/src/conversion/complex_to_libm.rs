@@ -1,49 +1,103 @@
-use alloc::vec::Vec;
+//! `convert-complex-to-libm` (upstream `ComplexToLibm.cpp`): complex ops of `complex<f32>` /
+//! `complex<f64>` (and those giving their element, `complex.abs` and `complex.angle`) calls of
+//! libm's complex functions
 
-use mlirformat::{complex, Type};
-use crate::patterns;
+use core::marker::PhantomData;
 
-use crate::{ConversionRewriter as Cr, Libm, OpId, ValueId};
+use mlircontext::{Contains, OpId, Type, SSA};
+use mlirformat::{complex, func};
+use moremath::Executor;
 
-pub struct ComplexToLibm;
+use super::_libm;
+use crate::pass::{Options, Pass};
+use crate::rewrite::{apply_partial_conversion, IsOp, Pattern, Rewriter, Selection};
 
-#[patterns]
-#[map(complex::PowOp => "cpowf,cpow", via = Self::complex)]
-#[map(complex::SqrtOp => "csqrtf,csqrt", via = Self::complex)]
-#[map(complex::TanhOp => "ctanhf,ctanh", via = Self::complex)]
-#[map(complex::CosOp => "ccosf,ccos", via = Self::complex)]
-#[map(complex::SinOp => "csinf,csin", via = Self::complex)]
-#[map(complex::ConjOp => "conjf,conj", via = Self::complex)]
-#[map(complex::LogOp => "clogf,clog", via = Self::complex)]
-#[map(complex::AbsOp => "cabsf,cabs", via = Self::complex)]
-#[map(complex::AngleOp => "cargf,carg", via = Self::complex)]
-#[map(complex::TanOp => "ctanf,ctan", via = Self::complex)]
-impl ComplexToLibm {
-    fn complex(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>], to: &str) -> bool {
-        let ty = cr.rw.body[cr.rw.body[op].results[0]].ty.clone();
-        let double = match &ty {
-            Type::Complex(e) => Libm::float(e),
-            t => Libm::float(t),
+/// A complex op libm has a function of: its f32 and f64 names (`"csinf,csin"`)
+pub trait ComplexLibmFn {
+    const NAMES: &'static str;
+    const PATTERN: &'static str;
+}
+
+impl ComplexLibmFn for complex::PowOp<'_> {
+    const NAMES: &'static str = "cpowf,cpow";
+    const PATTERN: &'static str = "ScalarOpToLibmCall<complex.pow>";
+}
+
+impl ComplexLibmFn for complex::SqrtOp<'_> {
+    const NAMES: &'static str = "csqrtf,csqrt";
+    const PATTERN: &'static str = "ScalarOpToLibmCall<complex.sqrt>";
+}
+
+impl ComplexLibmFn for complex::TanhOp<'_> {
+    const NAMES: &'static str = "ctanhf,ctanh";
+    const PATTERN: &'static str = "ScalarOpToLibmCall<complex.tanh>";
+}
+
+impl ComplexLibmFn for complex::CosOp<'_> {
+    const NAMES: &'static str = "ccosf,ccos";
+    const PATTERN: &'static str = "ScalarOpToLibmCall<complex.cos>";
+}
+
+impl ComplexLibmFn for complex::SinOp<'_> {
+    const NAMES: &'static str = "csinf,csin";
+    const PATTERN: &'static str = "ScalarOpToLibmCall<complex.sin>";
+}
+
+impl ComplexLibmFn for complex::ConjOp<'_> {
+    const NAMES: &'static str = "conjf,conj";
+    const PATTERN: &'static str = "ScalarOpToLibmCall<complex.conj>";
+}
+
+impl ComplexLibmFn for complex::LogOp<'_> {
+    const NAMES: &'static str = "clogf,clog";
+    const PATTERN: &'static str = "ScalarOpToLibmCall<complex.log>";
+}
+
+impl ComplexLibmFn for complex::AbsOp<'_> {
+    const NAMES: &'static str = "cabsf,cabs";
+    const PATTERN: &'static str = "ScalarOpToLibmCall<complex.abs>";
+}
+
+impl ComplexLibmFn for complex::AngleOp<'_> {
+    const NAMES: &'static str = "cargf,carg";
+    const PATTERN: &'static str = "ScalarOpToLibmCall<complex.angle>";
+}
+
+impl ComplexLibmFn for complex::TanOp<'_> {
+    const NAMES: &'static str = "ctanf,ctan";
+    const PATTERN: &'static str = "ScalarOpToLibmCall<complex.tan>";
+}
+
+/// `ScalarOpToLibmCall`: the op a call of libm, of the float its result is or is made of
+pub struct ComplexOpToLibmCall<T>(PhantomData<T>);
+
+impl<'a, O: mlirformat::Registry<'a> + Contains<func::FuncOp<'a>> + Contains<func::Call<'a>> + Contains<T>, T: ComplexLibmFn> Pattern<'a, O> for ComplexOpToLibmCall<T> {
+    const NAME: &'static str = T::PATTERN;
+
+    fn matches(op: &O) -> bool {
+        Contains::<T>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let b = rw.ssa();
+        let Some(&r) = b.results(op).first() else { return false };
+        let double = match b.value_type(r) {
+            Type::Complex(e) => _libm::double(e),
+            t => _libm::double(t),
         };
-        Libm::call(cr, op, to, double, false)
+        _libm::call(rw, op, T::NAMES, double, false)
     }
 }
 
-// ---- moved here as it was from crates/mlirpass/src/legacy/passes/complex/convert_complex_to_libm.rs, to port onto SSA<O> ----
+/// `convert-complex-to-libm`, on a `builtin.module`: the ops it has patterns of are illegal
+pub struct ConvertComplexToLibm;
 
-use crate::{ComplexToLibm};
-use mlirformat::Error;
-use crate::pass;
-use crate::{Body, ConversionConfig, ConversionPatterns, ConversionTarget, Converter, Mode, OpId};
+impl<'a, O: mlirformat::Registry<'a> + Contains<func::FuncOp<'a>> + Contains<func::Call<'a>> + Contains<complex::PowOp<'a>> + Contains<complex::SqrtOp<'a>> + Contains<complex::TanhOp<'a>> + Contains<complex::CosOp<'a>> + Contains<complex::SinOp<'a>> + Contains<complex::ConjOp<'a>> + Contains<complex::LogOp<'a>> + Contains<complex::AbsOp<'a>> + Contains<complex::AngleOp<'a>> + Contains<complex::TanOp<'a>>, X: Executor + Sync> Pass<'a, O, X> for ConvertComplexToLibm {
+    const NAME: &'static str = "convert-complex-to-libm";
+    const ANCHOR: Option<&'static str> = Some("builtin.module");
 
-#[pass("convert-complex-to-libm", on = "builtin.module")]
-pub fn convert_complex_to_libm<'a>(body: &mut Body<'a>, op: OpId) -> Result<(), Error> {
-    let mut patterns = ConversionPatterns::default();
-    ComplexToLibm::populate(&mut patterns);
-    let mut target = ConversionTarget::default();
-    target.legal_dialect("func");
-    for r in ComplexToLibm::roots() {
-        target.illegal_op(r);
+    fn run(ssa: &mut SSA<'a, O>, op: OpId, _: &Options<'_>, _: &X) -> Result<(), mlircontext::Error> {
+        let patterns: Selection<'a, O, (ComplexOpToLibmCall<complex::PowOp<'a>>, (ComplexOpToLibmCall<complex::SqrtOp<'a>>, (ComplexOpToLibmCall<complex::TanhOp<'a>>, (ComplexOpToLibmCall<complex::CosOp<'a>>, (ComplexOpToLibmCall<complex::SinOp<'a>>, (ComplexOpToLibmCall<complex::ConjOp<'a>>, (ComplexOpToLibmCall<complex::LogOp<'a>>, (ComplexOpToLibmCall<complex::AbsOp<'a>>, (ComplexOpToLibmCall<complex::AngleOp<'a>>, (ComplexOpToLibmCall<complex::TanOp<'a>>, ()))))))))))> = Selection::all();
+        apply_partial_conversion::<O, _, (IsOp<complex::PowOp<'a>>, (IsOp<complex::SqrtOp<'a>>, (IsOp<complex::TanhOp<'a>>, (IsOp<complex::CosOp<'a>>, (IsOp<complex::SinOp<'a>>, (IsOp<complex::ConjOp<'a>>, (IsOp<complex::LogOp<'a>>, (IsOp<complex::AbsOp<'a>>, (IsOp<complex::AngleOp<'a>>, (IsOp<complex::TanOp<'a>>, ()))))))))))>(ssa, op, &patterns)
     }
-    Converter::new(&target, &patterns, ConversionConfig::default()).apply(body, &[op], Mode::Partial)
 }

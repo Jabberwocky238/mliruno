@@ -29,6 +29,8 @@ pub use pass::{check_unique, parse, BothPasses, Decl, NoVerify, Options, Pass, P
 pub use dialects::SpirvCanonicalizeGl;
 #[cfg(all(feature = "dialect.math", feature = "dialect.func", feature = "dialect.arith", feature = "dialect.vector"))]
 pub use conversion::ConvertMathToLibm;
+#[cfg(all(feature = "dialect.complex", feature = "dialect.func"))]
+pub use conversion::ConvertComplexToLibm;
 pub use transforms::{cse, equivalent, Canonicalizer, Cse, StripDebugInfo, Transforms, TrivialDce};
 pub use rewrite::{
     apply_greedily, constant_value, operand_constants, try_fold, walk_and_apply, BothPatterns, Canonicalize, Change, DialectList, DialectRewrites, Fold, FoldList, FoldResult, Folded, Folder, Folding, Folds, GreedyConfig, Materialize, NoConstants, NoFolding,
