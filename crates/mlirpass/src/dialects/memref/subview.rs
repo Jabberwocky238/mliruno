@@ -1,37 +1,71 @@
+//! `memref.subview`: its fold and canonicalization patterns (upstream `MemRefOps.cpp`)
 
-// ---- canonicalization patterns: legacy code moved here as it was, to port onto SSA<O> ----
+use alloc::vec::Vec;
+use mlircontext::{Contains, Dim, OpId, Type, SSA};
+use mlirformat::{memref, Ofr};
 
-    #[rewrite(memref::SubViewOp)]
-    fn sub_view_constant_arguments<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: memref::SubViewOp<'a>) -> bool {
-        let b = &*rw.body;
-        let [mut o, mut s, mut t] = b.slice_lists(op);
+use super::_canonicalize::*;
+use crate::rewrite::{Canonicalize, Fold, FoldResult, Operands, Pattern, Rewriter};
+
+impl<'a, O: MemrefRegistry<'a>> Fold<'a, O> for memref::SubViewOp<'a> {
+    fn fold(ssa: &mut SSA<'a, O>, op: OpId, _: Operands<'_, 'a>) -> FoldResult<'a> {
+        Folder { b: ssa, op }.fold(MemrefFold::Subview)
+    }
+}
+
+impl<'a, O: MemrefRegistry<'a>> Canonicalize<'a, O> for memref::SubViewOp<'a> {
+    type Patterns = (SubViewConstantArguments, (SubViewOpMemRefCastFolder, (TrivialSubViewOpFolder, ())));
+}
+
+/// `SubViewConstantArguments` (upstream's canonicalization pattern of the name)
+pub struct SubViewConstantArguments;
+
+impl<'a, O: MemrefRegistry<'a>> Pattern<'a, O> for SubViewConstantArguments {
+    const NAME: &'static str = "SubViewConstantArguments";
+
+    fn matches(op: &O) -> bool {
+        Contains::<memref::SubViewOp<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let b = rw.ssa();
+        let Some([mut o, mut s, mut t]) = slice_lists(b, op) else { return false };
         let sizes = s.clone();
         let changed = [ofr_fold_list(b, &mut o, true, false), ofr_fold_list(b, &mut s, true, false), ofr_fold_list(b, &mut t, false, false)];
         if !changed.contains(&true) {
             return false;
         }
-        let src = b[op].operands()[0];
-        let (Type::Shaped(st), rt) = (b[src].ty.clone(), b[b[op].results[0]].ty.clone()) else { return false };
+        let src = b.operand(op, 0);
+        let (Type::Shaped(st), rt) = (b.value_type(src).clone(), result_ty(b, op)) else { return false };
         let dims = |t: &Type<'_>| t.shape().map(|d| d.iter().map(|d| if let Dim::Static(n) = d { *n } else { Dim::DYNAMIC }).collect::<Vec<_>>()).unwrap_or_default();
-        if !ofr_in_bounds(&dims(&b[src].ty), &o, &s, &t) {
+        if !ofr_in_bounds(&dims(b.value_type(src)), &o, &s, &t) {
             return false;
         }
         let Some(ty) = ofr_subview_type(&st, &o, &s, &t, &ofr_dropped(&sizes, &dims(&rt))) else { return false };
         let lists = [o, s, t];
         rw.set_before(op);
-        let new = rw.emit(crate::patterns::slice::subview(&rw.body, src, &lists, ty));
-        let new = rw.body[new].results[0];
-        rw.replace_by(op, memref::CastOp { source: new, source_ty: rw.body[new].ty.clone(), dest: rt, ..Default::default() });
+        let new = subview(rw, src, &lists, ty);
+        replace_by_cast(rw, op, new, rt);
         true
     }
+}
 
-    #[rewrite(memref::SubViewOp)]
-    fn trivial_sub_view_op_folder<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: memref::SubViewOp<'a>) -> bool {
-        let b = &*rw.body;
-        let src = b[op].operands()[0];
-        let (st, rt) = (b[src].ty.clone(), b[b[op].results[0]].ty.clone());
+/// `TrivialSubViewOpFolder` (upstream's canonicalization pattern of the name)
+pub struct TrivialSubViewOpFolder;
+
+impl<'a, O: MemrefRegistry<'a>> Pattern<'a, O> for TrivialSubViewOpFolder {
+    const NAME: &'static str = "TrivialSubViewOpFolder";
+
+    fn matches(op: &O) -> bool {
+        Contains::<memref::SubViewOp<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let b = rw.ssa();
+        let src = b.operand(op, 0);
+        let (st, rt) = (b.value_type(src).clone(), result_ty(b, op));
         let (Some(shape), Some(rshape)) = (st.shape(), rt.shape()) else { return false };
-        let [o, s, t] = b.slice_lists(op);
+        let Some([o, s, t]) = slice_lists(b, op) else { return false };
         let trivial = shape.len() == rshape.len()
             && o.iter().all(|x| matches!(x, Ofr::C(0)))
             && t.iter().all(|x| matches!(x, Ofr::C(1)))
@@ -42,30 +76,42 @@
         if st == rt {
             rw.replace_op(op, &[src]);
         } else {
-            rw.replace_by(op, memref::CastOp { source: src, source_ty: rw.body[src].ty.clone(), dest: rt, ..Default::default() });
+            replace_by_cast(rw, op, src, rt);
         }
         true
+    }
+}
+
+/// `SubViewOpMemRefCastFolder` (upstream's canonicalization pattern of the name)
+pub struct SubViewOpMemRefCastFolder;
+
+impl<'a, O: MemrefRegistry<'a>> Pattern<'a, O> for SubViewOpMemRefCastFolder {
+    const NAME: &'static str = "SubViewOpMemRefCastFolder";
+
+    fn matches(op: &O) -> bool {
+        Contains::<memref::SubViewOp<'a>>::as_op(op).is_some()
     }
 
-    #[rewrite(memref::SubViewOp)]
-    fn sub_view_op_mem_ref_cast_folder<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, sv: memref::SubViewOp<'a>) -> bool {
-        let b = &*rw.body;
-        if b[op].operands().iter().any(|v| b.const_index(*v).is_some()) {
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        use crate::analysis::memref_cast_foldable;
+        let b = rw.ssa();
+        if b.operands(op).iter().any(|v| ofr_int(b, Ofr::V(*v)).is_some()) {
             return false;
         }
-        let Some(cast) = b.def_of::<memref::CastOp>(b[op].operands()[0]) else { return false };
-        let (from, cur) = (b[cast].operands()[0], b[op].operands()[0]);
-        if !crate::memref_cast_foldable(&b[from].ty, &b[cur].ty) {
+        let Some(cast) = def_of::<O, memref::CastOp<'a>>(b, b.operand(op, 0)) else { return false };
+        let (from, cur) = (b.operand(cast, 0), b.operand(op, 0));
+        if !memref_cast_foldable(b.value_type(from), b.value_type(cur)) {
             return false;
         }
-        let Type::Shaped(st) = b[from].ty.clone() else { return false };
-        let rt = b[b[op].results[0]].ty.clone();
-        let [o, s, t] = b.slice_lists(op);
+        let Type::Shaped(st) = b.value_type(from).clone() else { return false };
+        let rt = result_ty(b, op);
+        let Some(lists) = slice_lists(b, op) else { return false };
+        let [o, s, t] = &lists;
         let dims = rt.shape().map(|d| d.iter().map(|d| if let Dim::Static(n) = d { *n } else { Dim::DYNAMIC }).collect::<Vec<_>>()).unwrap_or_default();
-        let Some(ty) = ofr_subview_type(&st, &o, &s, &t, &ofr_dropped(&s, &dims)) else { return false };
-        let source_ty = b[from].ty.clone();
+        let Some(ty) = ofr_subview_type(&st, o, s, t, &ofr_dropped(s, &dims)) else { return false };
         rw.set_before(op);
-        let new = rw.put(memref::SubViewOp { source: from, source_ty, result: ty, ..sv });
-        rw.replace_by(op, memref::CastOp { source: new, source_ty: rw.body[new].ty.clone(), dest: rt, ..Default::default() });
+        let new = subview(rw, from, &lists, ty);
+        replace_by_cast(rw, op, new, rt);
         true
     }
+}

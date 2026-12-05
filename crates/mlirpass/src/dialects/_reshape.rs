@@ -257,7 +257,7 @@ fn expand_shape<'a>(shape: &[Ofr]) -> (Vec<ValueId>, Attribute<'a>) {
 }
 
 /// tensor's reshape ops
-pub(crate) struct TensorShapes;
+pub struct TensorShapes;
 
 impl<'a, O: mlirformat::Registry<'a> + Contains<tensor::ExpandShapeOp<'a>> + Contains<tensor::CollapseShapeOp<'a>> + Contains<tensor::CastOp<'a>>> Shapes<'a, O> for TensorShapes {
     fn expand_of(ssa: &SSA<'a, O>, v: ValueId) -> Option<OpId> {
@@ -294,7 +294,7 @@ impl<'a, O: mlirformat::Registry<'a> + Contains<tensor::ExpandShapeOp<'a>> + Con
 }
 
 /// memref's reshape ops
-pub(crate) struct MemrefShapes;
+pub struct MemrefShapes;
 
 impl<'a, O: mlirformat::Registry<'a> + Contains<memref::ExpandShapeOp<'a>> + Contains<memref::CollapseShapeOp<'a>> + Contains<memref::CastOp<'a>>> Shapes<'a, O> for MemrefShapes {
     fn expand_of(ssa: &SSA<'a, O>, v: ValueId) -> Option<OpId> {
@@ -380,10 +380,10 @@ pub(crate) trait ReshapeRegistry<'a>: mlirformat::Registry<'a> + Contains<arith:
 impl<'a, O: mlirformat::Registry<'a> + Contains<arith::Constant<'a>> + Contains<arith::MulI<'a>>> ReshapeRegistry<'a> for O {}
 
 /// `expand(expand(x))` → `expand(x)` (upstream `ComposeReassociativeReshapeOps` of expands)
-pub(crate) struct ComposeExpandOfExpand<D>(PhantomData<D>);
+pub struct ComposeExpandOfExpand<D>(PhantomData<D>);
 
 /// `collapse(collapse(x))` → `collapse(x)` (upstream `ComposeReassociativeReshapeOps` of collapses)
-pub(crate) struct ComposeCollapseOfCollapse<D>(PhantomData<D>);
+pub struct ComposeCollapseOfCollapse<D>(PhantomData<D>);
 
 /// The composition of two reshapes of a kind into one: `op` (an expand when `expand`)
 fn compose_reassociative<'a, O: ReshapeRegistry<'a>, D: Shapes<'a, O>>(rw: &mut Rewriter<'_, 'a, O>, op: OpId, expand: bool) -> bool {
@@ -431,7 +431,7 @@ impl<'a, O: ReshapeRegistry<'a>, D: Shapes<'a, O>> Pattern<'a, O> for ComposeCol
 }
 
 /// `collapse(expand(x))` → one reshape or a cast (upstream `ComposeCollapseOfExpandOp`)
-pub(crate) struct ComposeCollapseOfExpand<D>(PhantomData<D>);
+pub struct ComposeCollapseOfExpand<D>(PhantomData<D>);
 
 impl<'a, O: ReshapeRegistry<'a>, D: Shapes<'a, O>> Pattern<'a, O> for ComposeCollapseOfExpand<D> {
     const NAME: &'static str = "ComposeCollapseOfExpandOp";
@@ -511,7 +511,7 @@ impl<'a, O: ReshapeRegistry<'a>, D: Shapes<'a, O>> Pattern<'a, O> for ComposeCol
 }
 
 /// `expand(collapse(x))` → one reshape or a cast (upstream `ComposeExpandOfCollapseOp`)
-pub(crate) struct ComposeExpandOfCollapse<D>(PhantomData<D>);
+pub struct ComposeExpandOfCollapse<D>(PhantomData<D>);
 
 fn find_collapse(src_r: &Reassoc, res_r: &Reassoc, src: &[i64], res: &[i64]) -> Option<Reassoc> {
     if src_r.is_empty() {

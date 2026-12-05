@@ -1,19 +1,45 @@
+//! `memref.collapse_shape`: its fold and canonicalization patterns (upstream `MemRefOps.cpp`)
 
-// ---- canonicalization patterns: legacy code moved here as it was, to port onto SSA<O> ----
+use alloc::vec::Vec;
+use mlircontext::{Contains, Dim, OpId, Type, SSA};
+use mlirformat::memref;
 
-    #[rewrite(memref::CollapseShapeOp)]
-    fn collapse_shape_op_mem_ref_cast_folder<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, c: memref::CollapseShapeOp<'a>) -> bool {
-        let b = &*rw.body;
-        let Some(cast) = b.def_of::<memref::CastOp>(b[op].operands()[0]) else { return false };
-        let (from, cur) = (b[cast].operands()[0], b[op].operands()[0]);
-        if !crate::memref_cast_foldable(&b[from].ty, &b[cur].ty) {
+use super::_canonicalize::*;
+use crate::rewrite::{Canonicalize, Fold, FoldResult, Operands, Pattern, Rewriter};
+
+impl<'a, O: MemrefRegistry<'a>> Fold<'a, O> for memref::CollapseShapeOp<'a> {
+    fn fold(ssa: &mut SSA<'a, O>, op: OpId, _: Operands<'_, 'a>) -> FoldResult<'a> {
+        Folder { b: ssa, op }.fold(MemrefFold::CollapseShape)
+    }
+}
+
+impl<'a, O: MemrefRegistry<'a>> Canonicalize<'a, O> for memref::CollapseShapeOp<'a> {
+    type Patterns = (ComposeCollapseOfCollapse<MemrefShapes>, (ComposeCollapseOfExpand<MemrefShapes>, (CollapseShapeOpMemRefCastFolder, ())));
+}
+
+/// `CollapseShapeOpMemRefCastFolder` (upstream's canonicalization pattern of the name)
+pub struct CollapseShapeOpMemRefCastFolder;
+
+impl<'a, O: MemrefRegistry<'a>> Pattern<'a, O> for CollapseShapeOpMemRefCastFolder {
+    const NAME: &'static str = "CollapseShapeOpMemRefCastFolder";
+
+    fn matches(op: &O) -> bool {
+        Contains::<memref::CollapseShapeOp<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        use crate::analysis::{memref_cast_foldable, MemrefLayout};
+        let b = rw.ssa();
+        let Some(cast) = def_of::<O, memref::CastOp<'a>>(b, b.operand(op, 0)) else { return false };
+        let (from, cur) = (b.operand(cast, 0), b.operand(op, 0));
+        if !memref_cast_foldable(b.value_type(from), b.value_type(cur)) {
             return false;
         }
-        let Type::Shaped(st) = &b[from].ty else { return false };
+        let Type::Shaped(st) = b.value_type(from) else { return false };
         if !st.identity_layout() {
             return false;
         }
-        let r = b.reassociation(op);
+        let r = reassociation(b, op);
         let dims: Vec<Dim> = st.shape.clone().unwrap_or_default();
         let mut at = 0;
         let mut shape = Vec::new();
@@ -22,15 +48,17 @@
             shape.push(if band.iter().any(|d| !matches!(d, Dim::Static(_))) { Dim::Dynamic } else { Dim::Static(band.iter().map(|d| if let Dim::Static(n) = d { *n } else { 1 }).product()) });
             at += g.len();
         }
-        let ty = Type::Shaped(alloc::boxed::Box::new(mlirformat::Shaped { shape: Some(shape), ..*st.clone() }));
-        let rt = b[b[op].results[0]].ty.clone();
+        let ty = with_shape(st, shape);
+        let rt = result_ty(b, op);
         if ty == rt {
             rw.modify(op, |b| b.set_operand(op, 0, from));
         } else {
-            let src_ty = b[from].ty.clone();
+            let Some(c) = b.get::<memref::CollapseShapeOp<'a>>(op).cloned() else { return false };
+            let parts = memref::CollapseShapeOpParts { src: from, src_ty: b.value_type(from).clone(), result: ty };
             rw.set_before(op);
-            let new = rw.put(memref::CollapseShapeOp { src: from, src_ty, result: ty, ..c });
-            rw.replace_by(op, memref::CastOp { source: new, source_ty: rw.body[new].ty.clone(), dest: rt, ..Default::default() });
+            let new = rw.put(c, memref::CollapseShapeOp::state(parts, Vec::new(), None));
+            replace_by_cast(rw, op, new, rt);
         }
         true
     }
+}

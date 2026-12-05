@@ -1,50 +1,81 @@
+//! `memref.alloca_scope`: its canonicalization patterns (upstream `MemRefOps.cpp`)
 
-// ---- canonicalization patterns: legacy code moved here as it was, to port onto SSA<O> ----
+use alloc::vec::Vec;
+use mlircontext::{Contains, OpId, ValueId};
+use mlirformat::memref;
 
-    #[rewrite(memref::AllocaScopeOp)]
-    fn alloca_scope_inliner<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: memref::AllocaScopeOp<'a>) -> bool {
-        let b = &*rw.body;
-        let children = |o: OpId| -> Vec<OpId> { b[o].regions().iter().flat_map(|r| &b[*r].blocks).flat_map(|k| b.ops(*k)).collect() };
-        let mut work: Vec<OpId> = children(op);
+use super::_canonicalize::*;
+use crate::rewrite::{Canonicalize, Pattern, Rewriter};
+
+impl<'a, O: MemrefRegistry<'a>> Canonicalize<'a, O> for memref::AllocaScopeOp<'a> {
+    type Patterns = (AllocaScopeInliner, (AllocaScopeHoister, ()));
+}
+
+/// `AllocaScopeInliner` (upstream's canonicalization pattern of the name)
+pub struct AllocaScopeInliner;
+
+impl<'a, O: MemrefRegistry<'a>> Pattern<'a, O> for AllocaScopeInliner {
+    const NAME: &'static str = "AllocaScopeInliner";
+
+    fn matches(op: &O) -> bool {
+        Contains::<memref::AllocaScopeOp<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        use mlircontext::{At, Effects};
+        let b = rw.ssa();
+        let mut work: Vec<OpId> = b.preorder(op).skip(1).filter(|o| b.parent_op(*o) == Some(op)).collect();
         let mut potential = false;
         while let Some(o) = work.pop() {
-            let itself = !b.has(o, mlirformat::Trait::HasRecursiveMemoryEffects) && (!b.has(o, mlirformat::Trait::MemoryEffectOpInterface) || b[o].is::<memref::AllocaOp>());
+            let t = &b.spec(o).traits;
+            let itself = !t.set.has_recursive_memory_effects && (matches!(t.effects, Effects::Unknown) || b.is::<memref::AllocaOp<'a>>(o));
             if itself {
                 potential = true;
                 break;
             }
-            if !b.has(o, mlirformat::Trait::AutomaticAllocationScope) {
-                work.extend(children(o));
+            if !t.set.automatic_allocation_scope {
+                work.extend(b.preorder(o).skip(1).filter(|c| b.parent_op(*c) == Some(o)));
             }
         }
         if potential {
             let Some(parent) = b.parent_op(op) else { return false };
-            let block = b[op].parent.expect("placed");
-            let ops = &b.block_ops(block);
-            let last = ops.len() >= 2 && ops[ops.len() - 2] == op;
-            if !b.has(parent, mlirformat::Trait::AutomaticAllocationScope) || !last {
+            let Some(block) = b.parent_block(op) else { return false };
+            let last = b.next_op(op).is_some_and(|n| b.last_op(block) == Some(n));
+            if !b.spec(parent).traits.set.automatic_allocation_scope || !last {
                 return false;
             }
         }
-        let block = b[b[op].regions()[0]].blocks[0];
-        let term = b.last_op(block).expect("terminator");
-        let results = b[term].operands();
-        let parent = b[op].parent.expect("placed");
-        rw.inline_block_before(block, parent, Some(op), &[]);
+        let block = b.blocks(b.region(op, 0))[0];
+        let Some(term) = b.last_op(block) else { return false };
+        let results = b.operands(term).to_vec();
+        rw.inline_block(block, At::Before(op), &[]);
         rw.replace_op(op, &results);
         rw.erase_op(term);
         true
     }
+}
 
-    #[rewrite(memref::AllocaScopeOp)]
-    fn alloca_scope_hoister<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: memref::AllocaScopeOp<'a>) -> bool {
-        let b = &*rw.body;
-        let auto = |o: OpId| b.has(o, mlirformat::Trait::AutomaticAllocationScope);
+/// `AllocaScopeHoister` (upstream's canonicalization pattern of the name)
+/// The allocas made of values from outside move before the outermost op not an allocation scope
+pub struct AllocaScopeHoister;
+
+impl<'a, O: MemrefRegistry<'a>> Pattern<'a, O> for AllocaScopeHoister {
+    const NAME: &'static str = "AllocaScopeHoister";
+
+    fn matches(op: &O) -> bool {
+        Contains::<memref::AllocaScopeOp<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        use mlircontext::At;
+        let b = rw.ssa();
+        let auto = |o: OpId| b.spec(o).traits.set.automatic_allocation_scope;
+        // the op second to last in a single-block region, before a terminator
         let last = |o: OpId| {
-            let Some(block) = b[o].parent else { return false };
-            let ops = b.block_ops(block);
-            let one = b[block].parent.is_some_and(|r| b[r].blocks.len() == 1);
-            one && ops.len() >= 2 && ops[ops.len() - 2] == o && ops.last().is_some_and(|t| b.might_have(*t, mlirformat::Trait::IsTerminator))
+            let Some(block) = b.parent_block(o) else { return false };
+            let one = b.block_parent(block).is_some_and(|r| b.blocks(r).len() == 1);
+            let term = b.next_op(o).filter(|t| b.last_op(block) == Some(*t));
+            one && term.is_some_and(|t| b.spec(t).traits.set.is_terminator)
         };
         let mut up = op;
         let has_scope = loop {
@@ -68,26 +99,28 @@
                 return false;
             }
         }
+        // whether `v` is defined inside `outer`
         let inside = |v: ValueId| {
-            let mut r = b.value_block(v).and_then(|k| b[k].parent);
-            while let Some(region) = r {
-                if b[region].parent == outer {
+            let mut at = match b.def(v) {
+                mlircontext::Def::Result(d, _) => b.parent_op(d),
+                mlircontext::Def::Arg(blk, _) => b.block_parent_op(blk),
+                mlircontext::Def::Forward => None,
+            };
+            while let Some(o) = at {
+                if o == outer {
                     return true;
                 }
-                r = b[b[region].parent].parent.and_then(|k| b[k].parent);
+                at = b.parent_op(o);
             }
             false
         };
-        let hoist: Vec<OpId> = b.ops_in(op).into_iter().filter(|a| b[*a].is::<memref::AllocaOp>() && !b[*a].operands().iter().any(|v| inside(*v))).collect();
+        let hoist: Vec<OpId> = b.preorder(op).skip(1).filter(|a| b.is::<memref::AllocaOp<'a>>(*a) && !b.operands(*a).iter().any(|v| inside(*v))).collect();
         if hoist.is_empty() {
             return false;
         }
-        rw.set_before(outer);
         for a in hoist {
-            let mut map = crate::Mapping::default();
-            let c = rw.clone(a, &mut map);
-            let rs = rw.body[c].results.clone();
-            rw.replace_op(a, &rs);
+            rw.move_op(a, At::Before(outer));
         }
         true
     }
+}

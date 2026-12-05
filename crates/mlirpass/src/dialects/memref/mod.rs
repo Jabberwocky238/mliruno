@@ -1,13 +1,39 @@
-//! mlirpass's side of MLIR 23.1.5's `memref` dialect: which of its ops fold, the canonicalization
-//! patterns of its ops, how it makes constants. None is ported yet (the old code waits in
-//! `src/legacy/`).
+//! mlirpass's side of MLIR 23.1.5's `memref` dialect: the folds of its ops and its canonicalization
+//! patterns (one file per op, sharing `_canonicalize.rs`); its constants are arith's
 
-use mlircontext::Registry;
+use mlirformat::memref;
 
-use crate::rewrite::{DialectRewrites, NoConstants};
+use crate::dialects::arith::ArithConstants;
+use crate::rewrite::{BothPatterns, Canonicalize, DialectRewrites};
 
-impl<'a, O: Registry> DialectRewrites<'a, O> for mlirformat::memref::MemrefDialect<'a> {
-    type Folds = ();
-    type Canonicalizations = ();
-    type Constants = NoConstants;
+mod _canonicalize;
+mod alloca;
+mod alloca_scope;
+mod assume_alignment;
+mod atomic_rmw;
+mod cast;
+mod collapse_shape;
+mod copy;
+mod dealloc;
+mod dim;
+mod expand_shape;
+mod extract_strided_metadata;
+mod load;
+mod memory_space_cast;
+mod op_alloc;
+mod op_rank;
+mod prefetch;
+mod realloc;
+mod reinterpret_cast;
+mod store;
+mod subview;
+mod transpose;
+mod view;
+
+use _canonicalize::MemrefRegistry;
+
+impl<'a, O: MemrefRegistry<'a>> DialectRewrites<'a, O> for mlirformat::memref::MemrefDialect<'a> {
+    type Folds = (memref::AssumeAlignmentOp<'a>, (memref::LoadOp<'a>, (memref::CastOp<'a>, (memref::DeallocOp<'a>, (memref::PrefetchOp<'a>, (memref::StoreOp<'a>, (memref::AtomicRMWOp<'a>, (memref::CopyOp<'a>, (memref::DimOp<'a>, (memref::RankOp<'a>, (memref::MemorySpaceCastOp<'a>, (memref::ReinterpretCastOp<'a>, (memref::ExpandShapeOp<'a>, (memref::CollapseShapeOp<'a>, (memref::SubViewOp<'a>, (memref::ViewOp<'a>, (memref::ExtractStridedMetadataOp<'a>, (memref::TransposeOp<'a>, ()))))))))))))))))));
+    type Canonicalizations = BothPatterns<<memref::AllocaOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<memref::AllocaScopeOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<memref::CollapseShapeOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<memref::CopyOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<memref::DimOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<memref::ExpandShapeOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<memref::AllocOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<memref::ReallocOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<memref::ReinterpretCastOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<memref::SubViewOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<memref::ViewOp<'a> as Canonicalize<'a, O>>::Patterns, ()>>>>>>>>>>>;
+    type Constants = ArithConstants;
 }
