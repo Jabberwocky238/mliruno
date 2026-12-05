@@ -240,6 +240,12 @@ pub use r#yield::*;
             BinaryOp,
             Func,
             GPUModuleOp
+        ),
+        CallableOpInterface(
+            Func
+        ),
+        FunctionOpInterface(
+            Func
         )
     ]
 )]

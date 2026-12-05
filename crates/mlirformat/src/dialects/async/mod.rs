@@ -120,6 +120,15 @@ pub use r#yield::*;
     interfaces = [
         SymbolOpInterface(
             FuncOp
+        ),
+        CallOpInterface(
+            CallOp
+        ),
+        CallableOpInterface(
+            FuncOp
+        ),
+        FunctionOpInterface(
+            FuncOp
         )
     ]
 )]

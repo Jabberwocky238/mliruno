@@ -742,3 +742,6 @@ func.func @caller() {
     }
 }
 
+impl<'a> crate::ArgAndResultAttrsOpInterface<'a> for FunctionCallOp<'a> {}
+
+impl<'a> crate::CallOpInterface<'a> for FunctionCallOp<'a> {}

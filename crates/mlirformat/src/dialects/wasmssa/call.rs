@@ -159,3 +159,7 @@ wasmssa.func @f() {
         }
     }
 }
+
+impl<'a> crate::ArgAndResultAttrsOpInterface<'a> for FuncCallOp<'a> {}
+
+impl<'a> crate::CallOpInterface<'a> for FuncCallOp<'a> {}

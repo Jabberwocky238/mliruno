@@ -269,6 +269,15 @@ pub use xor::*;
             MemOp,
             TableImportOp,
             TableOp
+        ),
+        CallOpInterface(
+            FuncCallOp
+        ),
+        CallableOpInterface(
+            FuncOp
+        ),
+        FunctionOpInterface(
+            FuncOp
         )
     ]
 )]

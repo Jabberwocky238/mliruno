@@ -493,3 +493,9 @@ impl<'a> crate::SymbolOpInterface<'a> for Func<'a> {
         ssa.regions(op).first().is_none_or(|r| ssa.blocks(*r).is_empty())
     }
 }
+
+impl<'a> crate::ArgAndResultAttrsOpInterface<'a> for Func<'a> {}
+
+impl<'a> crate::CallableOpInterface<'a> for Func<'a> {}
+
+impl<'a> crate::FunctionOpInterface<'a> for Func<'a> {}

@@ -369,3 +369,6 @@ func.func @split_handle() {
     }
 }
 
+impl<'a> crate::ArgAndResultAttrsOpInterface<'a> for Call<'a> {}
+
+impl<'a> crate::CallOpInterface<'a> for Call<'a> {}

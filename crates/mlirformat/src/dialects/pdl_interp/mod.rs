@@ -137,6 +137,12 @@ pub use switch_types::*;
     interfaces = [
         SymbolOpInterface(
             FuncOp
+        ),
+        CallableOpInterface(
+            FuncOp
+        ),
+        FunctionOpInterface(
+            FuncOp
         )
     ]
 )]

@@ -605,3 +605,7 @@ llvm.func @f(%p: !llvm.ptr, %x: i32) attributes {personality = @__gxx_personalit
         }
     }
 }
+
+impl<'a> crate::ArgAndResultAttrsOpInterface<'a> for InvokeOp<'a> {}
+
+impl<'a> crate::CallOpInterface<'a> for InvokeOp<'a> {}

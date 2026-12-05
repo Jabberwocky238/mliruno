@@ -1289,6 +1289,17 @@ pub use vector_times_scalar::*;
             ModuleOp,
             SpecConstantCompositeOp,
             SpecConstantOp
+        ),
+        CallOpInterface(
+            FunctionCallOp
+        ),
+        CallableOpInterface(
+            FuncOp,
+            GraphARMOp
+        ),
+        FunctionOpInterface(
+            FuncOp,
+            GraphARMOp
         )
     ],
     verifier

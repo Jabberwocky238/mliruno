@@ -188,6 +188,15 @@ pub use r#yield::*;
             FieldOp,
             FuncOp,
             GlobalOp
+        ),
+        CallOpInterface(
+            CallOp
+        ),
+        CallableOpInterface(
+            FuncOp
+        ),
+        FunctionOpInterface(
+            FuncOp
         )
     ]
 )]

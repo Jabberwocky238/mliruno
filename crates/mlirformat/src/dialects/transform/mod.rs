@@ -743,6 +743,12 @@ pub use r#yield::*;
     interfaces = [
         SymbolOpInterface(
             NamedSequenceOp
+        ),
+        CallableOpInterface(
+            NamedSequenceOp
+        ),
+        FunctionOpInterface(
+            NamedSequenceOp
         )
     ]
 )]

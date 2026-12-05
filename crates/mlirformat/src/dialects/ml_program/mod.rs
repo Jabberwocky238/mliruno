@@ -55,6 +55,14 @@ pub use token::*;
             FuncOp,
             GlobalOp,
             SubgraphOp
+        ),
+        CallableOpInterface(
+            FuncOp,
+            SubgraphOp
+        ),
+        FunctionOpInterface(
+            FuncOp,
+            SubgraphOp
         )
     ]
 )]

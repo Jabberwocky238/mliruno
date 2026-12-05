@@ -148,3 +148,12 @@ mod tests {
         }
     }
 }
+
+impl<'a> crate::ArgAndResultAttrsOpInterface<'a> for CallIndirect<'a> {}
+
+impl<'a> crate::CallOpInterface<'a> for CallIndirect<'a> {
+    /// Its `callee_operands` (the callee its first operand group)
+    fn get_arg_operands_mutable<O: crate::Registry<'a>>(&self, ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId) -> Vec<crate::Operand> {
+        ssa.group_range(op, mlircontext::Part::Operands, 1).map(|i| (op, i)).collect()
+    }
+}

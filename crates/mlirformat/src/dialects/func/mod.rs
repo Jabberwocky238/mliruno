@@ -43,6 +43,16 @@ pub use r#return::*;
     interfaces = [
         SymbolOpInterface(
             FuncOp
+        ),
+        CallOpInterface(
+            Call,
+            CallIndirect
+        ),
+        CallableOpInterface(
+            FuncOp
+        ),
+        FunctionOpInterface(
+            FuncOp
         )
     ]
 )]

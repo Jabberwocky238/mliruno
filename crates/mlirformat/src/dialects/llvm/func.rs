@@ -1662,3 +1662,38 @@ impl<'a> crate::SymbolOpInterface<'a> for LLVMFuncOp<'a> {
         ssa.regions(op).first().is_none_or(|r| ssa.blocks(*r).is_empty())
     }
 }
+
+impl<'a> crate::ArgAndResultAttrsOpInterface<'a> for LLVMFuncOp<'a> {}
+
+impl<'a> LLVMFuncOp<'a> {
+    /// Its `!llvm.func` type's parts: result (`None` for void), parameters, varargs
+    fn llvm_signature(&self) -> Option<(Option<Type<'a>>, Vec<Type<'a>>, bool)> {
+        let Some(Attribute::Type(t)) = crate::Op::prop(self, "function_type") else { return None };
+        match crate::dialects::llvm::LlvmType::try_from(&t).ok()? {
+            crate::dialects::llvm::LlvmType::Func { ret, params, vararg } => {
+                let ret = (crate::dialects::llvm::LlvmType::try_from(&*ret).ok() != Some(crate::dialects::llvm::LlvmType::Void)).then_some(*ret);
+                Some((ret, params, vararg))
+            }
+            _ => None,
+        }
+    }
+}
+
+impl<'a> crate::CallableOpInterface<'a> for LLVMFuncOp<'a> {
+    fn get_argument_types<O: crate::Registry<'a>>(&self, _: &mlircontext::SSA<'a, O>, _: mlircontext::OpId) -> Vec<Type<'a>> {
+        self.llvm_signature().map(|s| s.1).unwrap_or_default()
+    }
+
+    fn get_result_types<O: crate::Registry<'a>>(&self, _: &mlircontext::SSA<'a, O>, _: mlircontext::OpId) -> Vec<Type<'a>> {
+        self.llvm_signature().and_then(|s| s.0).into_iter().collect()
+    }
+}
+
+impl<'a> crate::FunctionOpInterface<'a> for LLVMFuncOp<'a> {
+    /// An `!llvm.func` of `inputs` and the one result (void without), varargs kept
+    fn clone_type_with<O: crate::Registry<'a>>(&self, _: &mlircontext::SSA<'a, O>, _: mlircontext::OpId, inputs: &[Type<'a>], results: &[Type<'a>]) -> Type<'a> {
+        let vararg = self.llvm_signature().is_some_and(|s| s.2);
+        let ret = results.first().cloned().unwrap_or_else(crate::dialects::llvm::LlvmType::void);
+        crate::dialects::llvm::LlvmType::Func { ret: alloc::boxed::Box::new(ret), params: inputs.to_vec(), vararg }.into()
+    }
+}

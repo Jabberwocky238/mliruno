@@ -161,3 +161,9 @@ impl<'a> crate::SymbolOpInterface<'a> for GraphARMOp<'a> {
         ssa.regions(op).first().is_none_or(|r| ssa.blocks(*r).is_empty())
     }
 }
+
+impl<'a> crate::ArgAndResultAttrsOpInterface<'a> for GraphARMOp<'a> {}
+
+impl<'a> crate::CallableOpInterface<'a> for GraphARMOp<'a> {}
+
+impl<'a> crate::FunctionOpInterface<'a> for GraphARMOp<'a> {}

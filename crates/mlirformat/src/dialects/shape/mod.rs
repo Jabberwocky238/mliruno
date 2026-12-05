@@ -155,6 +155,12 @@ pub use r#yield::*;
         SymbolOpInterface(
             FuncOp,
             FunctionLibraryOp
+        ),
+        CallableOpInterface(
+            FuncOp
+        ),
+        FunctionOpInterface(
+            FuncOp
         )
     ]
 )]

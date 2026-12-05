@@ -940,6 +940,16 @@ pub use zext::*;
             GlobalOp,
             IFuncOp,
             LLVMFuncOp
+        ),
+        CallOpInterface(
+            CallOp,
+            InvokeOp
+        ),
+        CallableOpInterface(
+            LLVMFuncOp
+        ),
+        FunctionOpInterface(
+            LLVMFuncOp
         )
     ],
     verifier

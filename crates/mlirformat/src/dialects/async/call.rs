@@ -200,3 +200,7 @@ func.func @f(%x: i32) {
         }
     }
 }
+
+impl<'a> crate::ArgAndResultAttrsOpInterface<'a> for CallOp<'a> {}
+
+impl<'a> crate::CallOpInterface<'a> for CallOp<'a> {}
