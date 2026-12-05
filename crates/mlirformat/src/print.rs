@@ -13,13 +13,9 @@ use alloc::string::String;
 use alloc::string::ToString;
 use alloc::vec::Vec;
 use alloc::vec;
-use core::fmt::Display;
-use core::fmt::Formatter;
 use core::fmt::Write;
 use core::fmt;
-use crate::ir::*;
 use crate::op::*;
-use crate::parse::Bound;
 use crate::parse::RESULT_SEGMENTS;
 use crate::parse::SEGMENTS;
 use crate::parse::Shape;
@@ -94,30 +90,6 @@ impl<'p, 'd, 'a, O: crate::Registry<'a>> Printer<'p, 'd, 'a, O> {
     #[inline]
     pub fn fork<'q>(&self, out: &'q mut dyn Write) -> Printer<'q, 'd, 'a, O> {
         Printer { out: Sink::Write(out), indent: self.indent, ssa: self.ssa, default_ns: self.default_ns, aliases: self.aliases.clone(), shadow: self.shadow.clone(), generic: self.generic, canon: self.canon, op_ns: self.op_ns }
-    }
-
-    pub(crate) fn attempt(&mut self, f: impl FnOnce(&mut Printer<'_, 'd, 'a, O>) -> Option<fmt::Result>) -> Option<fmt::Result> {
-        let mut aside = String::new();
-        let (text, at) = match &mut self.out {
-            Sink::Text(t) => {
-                let at = t.len();
-                (&mut **t, Some(at))
-            }
-            Sink::Write(_) => (&mut aside, None),
-        };
-        let mut q = Printer { out: Sink::Text(text), indent: self.indent, ssa: self.ssa, default_ns: self.default_ns, aliases: self.aliases.clone(), shadow: self.shadow.clone(), generic: self.generic, canon: self.canon, op_ns: self.op_ns };
-        let done = f(&mut q).and_then(Result::ok);
-        match (done, at) {
-            (Some(()), Some(_)) => Some(Ok(())),
-            (Some(()), None) => Some(self.write_str(&aside)),
-            (None, Some(at)) => {
-                if let Sink::Text(t) = &mut self.out {
-                    t.truncate(at);
-                }
-                None
-            }
-            (None, None) => None,
-        }
     }
 
     #[inline]

@@ -1,5 +1,4 @@
 #![no_std]
-#![feature(negative_impls)]
 
 extern crate alloc;
 

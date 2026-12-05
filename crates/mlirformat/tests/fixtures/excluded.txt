@@ -98,6 +98,7 @@ generic/Affine__raise-memref.mlir	0	ab.v
 generic/Affine__scalrep.mlir	0	foo,memop,terminate,terminator,test.affine_scope,test.foo,test.terminate,test.use
 generic/Affine__simplify-min-max-ops.mlir	0	test.value_with_bounds
 generic/Affine__simplify-structures.mlir	0	bar,foo
+generic/Affine__simplify-structures.mlir	8	mlir-opt-not-a-fixed-point
 generic/Affine__simplify-with-bounds.mlir	13	test.value_with_bounds
 generic/Affine__slicing-utils.mlir	0	slicing-test-op
 generic/Affine__slicing-utils.mlir	1	slicing-test-op

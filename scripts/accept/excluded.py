@@ -83,6 +83,9 @@ NOT_FIXED_POINT = {
     # spirv.Switch's custom form leaves out a successor of no case literal: printed again, the
     # block loses its predecessor (`// pred: ^bb0` becomes `// no predecessors`)
     ("upstream/SPIRV__IR__control-flow-ops.mlir", 60): "mlir-opt-not-a-fixed-point",
+    # an affine map mlir-opt keeps nested to the right prints `a + -(b) + c`, which reads back
+    # nested to the left and prints `a - (b) + c`
+    ("generic/Affine__simplify-structures.mlir", 8): "mlir-opt-not-a-fixed-point",
 }
 
 
@@ -92,6 +95,8 @@ def lines() -> list[str]:
         for k, chunk in enumerate(chunks(path)):
             if what := foreign(chunk, custom=False):
                 out.append(f"generic/{path.name}\t{k}\t{','.join(what)}")
+            elif why := NOT_FIXED_POINT.get((f"generic/{path.name}", k)):
+                out.append(f"generic/{path.name}\t{k}\t{why}")
     for path in sorted((CORPUS / "upstream").glob("*.mlir")):
         generic = chunks(CORPUS / "generic" / path.name)
         for k, chunk in enumerate(chunks(path)):

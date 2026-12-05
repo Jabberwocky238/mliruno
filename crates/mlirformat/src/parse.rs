@@ -47,12 +47,6 @@ use serde::de;
 
 pub type R<T> = Result<T, ParseError>;
 
-/// A name results are read with: `%x` or `%x:2`
-struct ResultDef<'a> {
-    name: Str<'a>,
-    count: Option<u32>,
-}
-
 /// The names in scope where a region is read: its values and block labels, and the uses read before
 /// their definitions (MLIR's `OperationParser` scopes)
 #[derive(Default)]
@@ -966,7 +960,23 @@ impl<'a, 'd, O: crate::Registry<'a>> Parser<'a, 'd, O> {
             b'{' => Attribute::Dict(self.dict()?),
             b'"' => Attribute::Str { lit: self.string()?.into(), ty: self.suffix(bare)? },
             b'@' => Attribute::SymbolRef(self.symbol_ref()?),
-            b'#' => Attribute::Extended { ext: alloc::boxed::Box::new(self.extended(SymKind::Attr)?), ty: self.suffix(bare)? },
+            b'#' => {
+                let ext = self.extended(SymKind::Attr)?;
+                // an alias of an affine map or integer set (`#map`) is the map it names, as MLIR reads
+                // it: what verifies and transforms the IR sees the map, and the printer names maps
+                // afresh. (An alias of a dialect attribute stays the alias: its text keeps it.)
+                if ext.body.is_none() && ext.params.is_empty() && !ext.name.contains('.')
+                    && let Some(text) = self.alias(&ext.name).filter(|t| t.starts_with("affine_map<") || t.starts_with("affine_set<")).map(String::from)
+                {
+                    let inner = Parser::<'_, '_, NoOps>::new(&text).with_aliases(&self.aliases);
+                    let value = match inner.all(Parser::attr) {
+                        Ok(v) => v,
+                        Err(e) => return self.err(format!("`#{}`: {e}", ext.name)),
+                    };
+                    return Ok(value.into_static());
+                }
+                Attribute::Extended { ext: alloc::boxed::Box::new(ext), ty: self.suffix(bare)? }
+            }
             b'-' | b'+' | b'0'..=b'9' => self.number_attr(bare)?,
             b'!' | b'(' => Attribute::Type(self.ty()?),
             _ => self.keyword_attr(bare)?,
@@ -1340,9 +1350,9 @@ impl<'a, 'd, O: crate::Registry<'a>> Parser<'a, 'd, O> {
 
     fn generic(&mut self) -> R<(O, OperationState<'a>)> {
         let name: &'a str = self.string()?;
-        let Some(spec) = self.spec_of(name) else {
+        if self.spec_of(name).is_none() {
             return self.err(format!("unregistered op `{name}`"));
-        };
+        }
         self.expect("(")?;
         let operands = self.list(")", Self::value)?;
         let successors = self.opt_list("[", "]", Self::successor)?;
@@ -2130,20 +2140,6 @@ impl Fields {
 pub(crate) const SEGMENTS: &str = "operandSegmentSizes";
 pub(crate) const RESULT_SEGMENTS: &str = "resultSegmentSizes";
 
-/// The sizes of a `*SegmentSizes` property
-fn segment_sizes(a: &Option<Attribute<'_>>) -> Result<Vec<usize>, Error> {
-    match a {
-        Some(Attribute::DenseArray { values, .. }) => values.iter().map(|v| v.parse().map_err(|_| Error("bad segment size".into()))).collect(),
-        _ => Err("bad segment sizes".into()),
-    }
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) enum Bound<'a> {
-    One(Type<'a>),
-    Many(Vec<Type<'a>>),
-}
-
 #[derive(Debug)]
 pub(crate) enum Slot<'o, 'a> {
     Values(&'o [ValueId]),
@@ -2237,26 +2233,6 @@ impl<'o, 'a> View<'o, 'a> {
         Ok(a.filter(|a| Some(&**a) != f.default_attr().as_ref()))
     }
 
-    pub(crate) fn content(&self, name: &'static str) -> Result<Content, Error> {
-        let mut fields = Vec::with_capacity(self.slots.len());
-        for (f, s) in &self.slots {
-            let c = match s {
-                Slot::Values(vs) if f.variadic => Content::of(vs)?,
-                Slot::Values(vs) => Content::of(&vs[0])?,
-                Slot::Types(ts) if f.variadic => Content::of(&**ts)?,
-                Slot::Types(ts) => Content::of(&ts[0])?,
-                Slot::Prop(a) => Content::Attr((**a).clone().into_static()),
-                Slot::Regions(rs) if f.variadic => Content::of(rs)?,
-                Slot::Regions(rs) => Content::of(&rs[0])?,
-                Slot::Successors(ss) if f.variadic => Content::of(ss)?,
-                Slot::Successors(ss) => Content::of(&ss[0])?,
-                Slot::Attrs(a) => Content::of(&**a)?,
-                Slot::Loc(l) => Content::of(l)?,
-            };
-            fields.push((f.name, c));
-        }
-        Ok(Content::Struct(name, fields))
-    }
 }
 
 impl Content {
@@ -2704,7 +2680,7 @@ impl Format<'_> {
                                 if let Some(t) = p.spec_of(self.schema.name).and_then(|s| s.traits.implicit_terminator_name())
                                     && !p.ends_in_terminator(region)
                                 {
-                                    p.close_region(region, t);
+                                    p.close_region(region, t)?;
                                 }
                                 rs.push(region);
                                 if !p.eat(",") {
@@ -2719,7 +2695,7 @@ impl Format<'_> {
                             if let Some(t) = p.spec_of(self.schema.name).and_then(|s| s.traits.implicit_terminator_name())
                                 && !p.ends_in_terminator(region)
                             {
-                                p.close_region(region, t);
+                                p.close_region(region, t)?;
                             } else if (p.spec_of(self.schema.name).is_some_and(|s| s.traits.set.single_block) || EMPLACED.contains(&(self.schema.name, f.name))) && p.ssa().blocks(region).is_empty() {
                                 // a single block region written `{}`: its one block, empty (as MLIR's
                                 // generated parser makes it)

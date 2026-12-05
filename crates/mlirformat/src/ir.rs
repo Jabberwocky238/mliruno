@@ -2,24 +2,13 @@
 //! the verification of an IR
 
 #[allow(unused_imports)]
-#[allow(unused_imports)]
 use crate::{AffineBin, AffineExpr, AffineMap, ApFloat, ApInt, Attribute, BlockId, Const, Dim, Error, Extended, FloatKind, FunctionType, Id, IntegerSet, IntoStatic, Loc, NamedAttr, OpId, Reborrow, RegionId, Scalar, Sep, Shaped, ShapedKind, Signature, Signedness, Str, StridedLayout, Type, UNKNOWN_LOC, Untyped, ValueId, WideFloat};
-use crate::parse::{ParseAttr, ParseExtended};
+use crate::parse::ParseExtended;
 use mlircontext::SSA;
-use crate::op::*;
-use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::fmt;
 use crate::parse::Parser;
-use alloc::borrow::Cow;
-use core::marker::PhantomData;
-use core::ptr::NonNull;
-use core::hash;
-use core::ops;
-use alloc::collections::BTreeMap;
-use core::ops::Range;
 use alloc::string::ToString;
 
 macro_rules! keywords {
@@ -830,33 +819,6 @@ impl Builtin {
         (digits.len() as u32).saturating_sub(1) * 4 + top <= width
     }
 
-    pub(super) fn same(a: &Type<'_>, b: &Type<'_>) -> bool {
-        a == b || Self::canonical(a) == Self::canonical(b)
-    }
-
-    fn canonical(t: &Type<'_>) -> String {
-        let text = match t {
-            Type::Shaped(s) if s.kind == ShapedKind::MemRef => {
-                let identity = |a: &Attribute<'_>| AffineMap::try_from(a).is_ok_and(|m| m.syms == 0 && m.is_identity());
-                let mut extras: Vec<String> = s.extras.iter().filter(|a| !identity(a)).map(|a| match a {
-                    Attribute::Int { lit, ty: None | Some(Type::Integer { width: 64, .. }) } => lit.to_string(),
-                    a => a.to_string(),
-                }).collect();
-                if extras.last().is_some_and(|m| m == "0") {
-                    extras.pop();
-                }
-                let shaped = Type::Shaped(alloc::boxed::Box::new(crate::Shaped { extras: Vec::new(), ..*s.clone() })).to_string();
-                let head = shaped.strip_suffix('>').unwrap_or(&shaped);
-                alloc::format!("{head}{}>", extras.iter().map(|e| alloc::format!(",{e}")).collect::<String>())
-            }
-            t => t.to_string(),
-        };
-        let text = text.chars().filter(|c| !c.is_whitespace()).collect::<String>().replace(",offset:0>", ">");
-        #[cfg(feature = "dialect.quant")]
-        return crate::dialects::quant::Quant::canonical(&text);
-        #[cfg(not(feature = "dialect.quant"))]
-        text
-    }
 }
 
 impl Builtin {
