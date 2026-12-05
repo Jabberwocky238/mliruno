@@ -14,7 +14,7 @@ autotests = false
 [dependencies]
 mlirformat = { version = "=0.13.5", default-features = false }
 mlirpass = { path = "crates/mlirpass", version = "0.16.0", default-features = false }
-mlirllvm = { version = "=0.1.0", default-features = false }
+mlirllvm = { version = "=0.2.0", default-features = false }
 # The command line's export (`translate`); a library user takes mlirtarget itself.
 mlirtarget = { path = "crates/mlirtarget", version = "0.1.0", default-features = false, optional = true }
 moremath = { version = "=0.2.3", default-features = false, optional = true }
@@ -27,10 +27,10 @@ tikv-jemallocator = { version = "0.7", optional = true }
 [features]
 default = ["std"]
 std = ["mlirformat/std", "mlirpass/std", "mlirllvm/std"]
-# The dialects and targets, as mlirllvm's (which forwards to mlirpass)
-all-dialects = ["mlirllvm/all-dialects"]
+# The dialects (mlirformat's and mlirpass's) and mlirllvm's targets
+all-dialects = ["mlirformat/all-dialects", "mlirpass/all-dialects"]
 all-targets = ["mlirllvm/all-targets"]
-"dialect.llvm" = ["mlirllvm/dialect.llvm"]
+"dialect.llvm" = ["mlirformat/dialect.llvm", "mlirpass/dialect.llvm"]
 "target.x86_64" = ["mlirllvm/target.x86_64"]
 "target.aarch64" = ["mlirllvm/target.aarch64"]
 # The command line (`src/main.rs`): `mliruno opt` (mlir-opt) and `mliruno translate`

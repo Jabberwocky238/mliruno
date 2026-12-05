@@ -52,16 +52,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
-name = "mlirbytecode"
-version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "42760198f32b08998408b784d922b98408ac8cf0f4f87b325657102f1db1637e"
-dependencies = [
- "mlirformat 0.11.1",
- "moremath 0.2.3 (registry+https://github.com/rust-lang/crates.io-index)",
-]
-
-[[package]]
 name = "mlircontext"
 version = "0.1.7"
 dependencies = [
@@ -77,19 +67,6 @@ version = "0.1.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "178e2e06dacc554c352bf92c6849b9ed96ec080ed9b5d048b1915359d7a30638"
 dependencies = [
- "serde",
- "smallvec",
- "thiserror",
-]
-
-[[package]]
-name = "mlirformat"
-version = "0.11.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b68d190536e8903c1c238a2e8cd93fe9fc3e5dd1906edda6a558ae08217a8aec"
-dependencies = [
- "mlirformat-macros 0.10.0",
- "moremath 0.2.3 (registry+https://github.com/rust-lang/crates.io-index)",
  "serde",
  "smallvec",
  "thiserror",
@@ -123,17 +100,6 @@ dependencies = [
 
 [[package]]
 name = "mlirformat-macros"
-version = "0.10.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "998c89061dc03cc02fb4619fb240d5e2484c2375b5459b0c92450d1ee30808d6"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
-]
-
-[[package]]
-name = "mlirformat-macros"
 version = "0.13.7"
 dependencies = [
  "proc-macro2",
@@ -154,13 +120,9 @@ dependencies = [
 
 [[package]]
 name = "mlirllvm"
-version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3d64fca6efad472a6e8d5c3522e759e820ed592d5d2b6c1e25cb3ee87bf42f03"
+version = "0.2.0"
 dependencies = [
- "libm",
- "mlirformat 0.11.1",
- "mlirpass 0.16.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "libc",
  "moremath 0.2.3 (registry+https://github.com/rust-lang/crates.io-index)",
  "smallvec",
 ]
@@ -168,8 +130,9 @@ dependencies = [
 [[package]]
 name = "mlirllvm"
 version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8cfb0be8e9cfef382a6db846ee3a053dd263add5e38a2daeea39ffdf783e9cfe"
 dependencies = [
- "libc",
  "moremath 0.2.3 (registry+https://github.com/rust-lang/crates.io-index)",
  "smallvec",
 ]
@@ -183,33 +146,6 @@ dependencies = [
  "mlirformat 0.13.5 (registry+https://github.com/rust-lang/crates.io-index)",
  "moremath 0.2.3 (registry+https://github.com/rust-lang/crates.io-index)",
  "thiserror",
-]
-
-[[package]]
-name = "mlirpass"
-version = "0.16.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "699a911e2e5c21c67d25de390be31b9205a894b8df90ade9d1ecfac3c02a43f0"
-dependencies = [
- "libm",
- "mlirbytecode",
- "mlirformat 0.11.1",
- "mlirpass-macros 0.6.0",
- "moremath 0.2.3 (registry+https://github.com/rust-lang/crates.io-index)",
- "serde",
- "smallvec",
- "thiserror",
-]
-
-[[package]]
-name = "mlirpass-macros"
-version = "0.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "58d2586468275323677a01cec8aca23fe7b829bf8a470dd73f69dab4ab043821"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
 ]
 
 [[package]]
@@ -238,8 +174,8 @@ name = "mliruno"
 version = "0.1.0"
 dependencies = [
  "mlirformat 0.13.5 (registry+https://github.com/rust-lang/crates.io-index)",
- "mlirllvm 0.1.0",
- "mlirpass 0.16.0",
+ "mlirllvm 0.2.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "mlirpass",
  "mlirtarget",
  "mliruno-test-dialect",
  "mliruno-test-passes",
@@ -252,7 +188,7 @@ name = "mliruno-test-dialect"
 version = "0.1.0"
 dependencies = [
  "mlirformat 0.13.5 (registry+https://github.com/rust-lang/crates.io-index)",
- "mlirpass 0.16.0",
+ "mlirpass",
 ]
 
 [[package]]
@@ -260,7 +196,7 @@ name = "mliruno-test-passes"
 version = "0.1.0"
 dependencies = [
  "mlirformat 0.13.5 (registry+https://github.com/rust-lang/crates.io-index)",
- "mlirpass 0.16.0",
+ "mlirpass",
  "mliruno-test-dialect",
 ]
 
