@@ -100,8 +100,11 @@ impl Case {
                 self.field("error")?;
                 quote! {
                     #read
-                    let (ssa, _) = read.unwrap_or_else(|e| panic!("does not read: {e}"));
-                    assert!(::mlirformat::verify(&ssa).is_err(), "verifies what mlir-opt does not");
+                    // refused at reading or at verifying, as SPEC P1-6 counts a chunk mlir-opt's verifier
+                    // rejects (a reader that cannot make an op of its groups refuses it earlier)
+                    if let ::core::result::Result::Ok((ssa, _)) = read {
+                        assert!(::mlirformat::verify(&ssa).is_err(), "verifies what mlir-opt does not");
+                    }
                 }
             }
         };
