@@ -27,3 +27,7 @@ pub use arith_to_amdgpu::ConvertArithToAmdgpu;
 mod math_to_funcs;
 #[cfg(all(feature = "dialect.math", feature = "dialect.func", feature = "dialect.arith", feature = "dialect.cf", feature = "dialect.scf", feature = "dialect.vector"))]
 pub use math_to_funcs::ConvertMathToFuncs;
+#[cfg(all(feature = "dialect.shape", feature = "dialect.arith", feature = "dialect.scf", feature = "dialect.tensor"))]
+mod shape_to_standard;
+#[cfg(all(feature = "dialect.shape", feature = "dialect.arith", feature = "dialect.scf", feature = "dialect.tensor"))]
+pub use shape_to_standard::ConvertShapeToStd;

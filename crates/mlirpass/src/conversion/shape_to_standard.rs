@@ -1,462 +1,659 @@
+//! `convert-shape-to-std` (upstream `ShapeToStandard.cpp`): shape ops on extent tensors and
+//! indices as arith, scf and tensor ops; those of `!shape.shape` / `!shape.size` (which may hold
+//! an error) stay
+//!
+//! A converted op's results are replaced in place by values of the lowered types; the ops using
+//! them are converted after (the driver goes in pre-order), so a pattern sees the new operands.
+
+use core::marker::PhantomData;
+
 use alloc::vec;
 use alloc::vec::Vec;
-use mlirformat::{scf, scf_hand};
+use mlircontext::{Attribute, Const, Contains, Dim, Mapping, OpId, ShapedKind, Type, ValueId, SSA};
+use mlirformat::{arith, scf, shape, tensor};
+use moremath::Executor;
 
-use crate::patterns;
-use mlirformat::{Attribute, Dim, Type, arith};
+use crate::pass::{Options, Pass};
+use crate::rewrite::{apply_partial_conversion, IsOp, Pattern, Rewriter, Selection};
 
-use crate::{ConversionRewriter, OpId, ValueId};
-use mlirformat::{shape, tensor};
+const EQ: i64 = 0;
+const SLT: i64 = 2;
+const ULT: i64 = 6;
 
-type Cr<'r, 'a, 'p> = ConversionRewriter<'r, 'a, 'p>;
+/// The ops the patterns look at or make
+pub trait ShapeStdRegistry<'a>:
+    mlirformat::Registry<'a>
+    + Contains<shape::AnyOp<'a>> + Contains<shape::AddOp<'a>> + Contains<shape::MulOp<'a>> + Contains<shape::BroadcastOp<'a>> + Contains<shape::ConstShapeOp<'a>> + Contains<shape::ConstSizeOp<'a>> + Contains<shape::IsBroadcastableOp<'a>> + Contains<shape::DimOp<'a>> + Contains<shape::GetExtentOp<'a>> + Contains<shape::RankOp<'a>> + Contains<shape::ReduceOp<'a>> + Contains<shape::ShapeEqOp<'a>> + Contains<shape::ShapeOfOp<'a>> + Contains<shape::SplitAtOp<'a>> + Contains<shape::ToExtentTensorOp<'a>> + Contains<shape::CstrBroadcastableOp<'a>> + Contains<shape::CstrEqOp<'a>> + Contains<shape::CstrRequireOp<'a>>
+    + Contains<arith::Constant<'a>> + Contains<arith::CmpI<'a>> + Contains<arith::AddI<'a>> + Contains<arith::SubI<'a>> + Contains<arith::MulI<'a>> + Contains<arith::MaxUI<'a>> + Contains<arith::AndI<'a>> + Contains<arith::OrI<'a>> + Contains<arith::Select<'a>>
+    + Contains<scf::If<'a>> + Contains<scf::For<'a>> + Contains<scf::YieldOp<'a>>
+    + Contains<tensor::GenerateOp<'a>> + Contains<tensor::YieldOp<'a>> + Contains<tensor::ExtractOp<'a>> + Contains<tensor::DimOp<'a>> + Contains<tensor::CastOp<'a>> + Contains<tensor::FromElementsOp<'a>> + Contains<tensor::RankOp<'a>> + Contains<tensor::ExtractSliceOp<'a>>
+{
+}
 
-pub struct ShapeToStd;
+impl<'a, O> ShapeStdRegistry<'a> for O where
+    O: mlirformat::Registry<'a>
+        + Contains<shape::AnyOp<'a>> + Contains<shape::AddOp<'a>> + Contains<shape::MulOp<'a>> + Contains<shape::BroadcastOp<'a>> + Contains<shape::ConstShapeOp<'a>> + Contains<shape::ConstSizeOp<'a>> + Contains<shape::IsBroadcastableOp<'a>> + Contains<shape::DimOp<'a>> + Contains<shape::GetExtentOp<'a>> + Contains<shape::RankOp<'a>> + Contains<shape::ReduceOp<'a>> + Contains<shape::ShapeEqOp<'a>> + Contains<shape::ShapeOfOp<'a>> + Contains<shape::SplitAtOp<'a>> + Contains<shape::ToExtentTensorOp<'a>> + Contains<shape::CstrBroadcastableOp<'a>> + Contains<shape::CstrEqOp<'a>> + Contains<shape::CstrRequireOp<'a>>
+        + Contains<arith::Constant<'a>> + Contains<arith::CmpI<'a>> + Contains<arith::AddI<'a>> + Contains<arith::SubI<'a>> + Contains<arith::MulI<'a>> + Contains<arith::MaxUI<'a>> + Contains<arith::AndI<'a>> + Contains<arith::OrI<'a>> + Contains<arith::Select<'a>>
+        + Contains<scf::If<'a>> + Contains<scf::For<'a>> + Contains<scf::YieldOp<'a>>
+        + Contains<tensor::GenerateOp<'a>> + Contains<tensor::YieldOp<'a>> + Contains<tensor::ExtractOp<'a>> + Contains<tensor::DimOp<'a>> + Contains<tensor::CastOp<'a>> + Contains<tensor::FromElementsOp<'a>> + Contains<tensor::RankOp<'a>> + Contains<tensor::ExtractSliceOp<'a>>
+{
+}
 
-#[patterns]
-impl ShapeToStd {
-    fn scf_yield(cr: &mut Cr<'_, '_, '_>, v: &[ValueId]) {
-        let t = cr.rw.body.types(v);
-        cr.rw.emit(scf::YieldOp { results: v.to_vec(), results_ty: t, ..Default::default() });
+fn is(t: &Type<'_>, name: &str) -> bool {
+    matches!(t, Type::Extended(e) if e.name == name)
+}
+
+fn extent_tensor<'a>() -> Type<'a> {
+    Type::tensor(&[Dim::DYNAMIC], Type::Index)
+}
+
+/// What the lowerings build with, at the rewriter's insertion point
+pub struct B<'w, 'r, 'a, O> {
+    rw: &'w mut Rewriter<'r, 'a, O>,
+}
+
+impl<'a, O: ShapeStdRegistry<'a>> B<'_, '_, 'a, O> {
+    fn ty(&self, v: ValueId) -> Type<'a> {
+        self.rw.ssa().value_type(v).clone()
     }
 
-    fn tensor_yield(cr: &mut Cr<'_, '_, '_>, v: ValueId) {
-        let t = cr.ty(v);
-        cr.rw.emit(tensor::YieldOp { value: v, value_ty: t, ..Default::default() });
+    fn result_ty(&self, op: OpId) -> Type<'a> {
+        self.ty(self.rw.ssa().result(op, 0))
     }
 
-    /// `op` (its regions new and empty) put at the insertion point, each region given a block of
-    /// the arguments `blocks` says, which `fill` fills
-    fn with_body<'a>(cr: &mut Cr<'_, 'a, '_>, op: alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a>, blocks: &[Vec<Type<'a>>], fill: &mut dyn FnMut(&mut Cr<'_, 'a, '_>, usize, &[ValueId])) -> OpId {
-        let op = cr.rw.body.create_op(op);
-        let mut made = Vec::new();
-        for args in blocks {
-            let r = cr.rw.body.add_region(op);
-            let a: Vec<_> = args.iter().map(|t| (t.clone(), None)).collect();
-            made.push(cr.rw.body.add_block(r, &a));
-        }
-        let saved = cr.rw.ip;
-        for (k, blk) in made.into_iter().enumerate() {
-            cr.rw.set_end(blk);
-            let args = cr.rw.body[blk].args.clone();
-            fill(cr, k, &args);
-        }
-        cr.rw.ip = saved;
-        cr.rw.insert(op)
+    fn operand(&self, op: OpId, i: usize) -> ValueId {
+        self.rw.ssa().operand(op, i)
     }
 
-    fn scf_for<'a>(cr: &mut Cr<'_, 'a, '_>, lb: ValueId, ub: ValueId, step: ValueId, inits: &[ValueId], body: &mut dyn FnMut(&mut Cr<'_, 'a, '_>, ValueId, &[ValueId]) -> Vec<ValueId>) -> OpId {
-        let types = cr.rw.body.types(inits);
+    fn operands(&self, op: OpId) -> Vec<ValueId> {
+        self.rw.ssa().operands(op).to_vec()
+    }
+
+    fn cidx(&mut self, v: i64) -> ValueId {
+        self.rw.put(arith::Constant { value: Attribute::index(v) }, arith::Constant::state(arith::ConstantParts { result: Type::Index }, Vec::new(), None))
+    }
+
+    fn boolean(&mut self, v: bool) -> ValueId {
+        self.rw.put(arith::Constant { value: Attribute::Bool(v) }, arith::Constant::state(arith::ConstantParts { result: Type::int(1) }, Vec::new(), None))
+    }
+
+    fn cmpi(&mut self, pred: i64, a: ValueId, b: ValueId) -> ValueId {
+        let mut c = arith::CmpI::default();
+        // the predicate's enum is not exported: set as the property it reads from
+        let _ = mlirformat::Op::set_prop(&mut c, "predicate", Some(Attribute::i64(pred)));
+        let ty = self.ty(a);
+        self.rw.put(c, arith::CmpI::state(arith::CmpIParts { lhs: a, rhs: b, ty, result: Type::int(1) }, Vec::new(), None))
+    }
+
+    fn sub(&mut self, a: ValueId, b: ValueId) -> ValueId {
+        let result = self.ty(a);
+        self.rw.put(arith::SubI::default(), arith::SubI::state(arith::SubIParts { lhs: a, rhs: b, result }, Vec::new(), None))
+    }
+
+    fn addi(&mut self, a: ValueId, b: ValueId) -> ValueId {
+        let result = self.ty(a);
+        self.rw.put(arith::AddI::default(), arith::AddI::state(arith::AddIParts { lhs: a, rhs: b, result }, Vec::new(), None))
+    }
+
+    fn maxui(&mut self, a: ValueId, b: ValueId) -> ValueId {
+        let result = self.ty(a);
+        self.rw.put(arith::MaxUI::default(), arith::MaxUI::state(arith::MaxUIParts { lhs: a, rhs: b, result }, Vec::new(), None))
+    }
+
+    fn and(&mut self, a: ValueId, b: ValueId) -> ValueId {
+        let result = self.ty(a);
+        self.rw.put(arith::AndI::default(), arith::AndI::state(arith::AndIParts { lhs: a, rhs: b, result }, Vec::new(), None))
+    }
+
+    fn or(&mut self, a: ValueId, b: ValueId) -> ValueId {
+        let result = self.ty(a);
+        self.rw.put(arith::OrI::default(), arith::OrI::state(arith::OrIParts { lhs: a, rhs: b, result }, Vec::new(), None))
+    }
+
+    fn select(&mut self, c: ValueId, a: ValueId, b: ValueId) -> ValueId {
+        let (condition_ty, result) = (self.ty(c), self.ty(a));
+        self.rw.put(arith::Select::default(), arith::Select::state(arith::SelectParts { condition: c, true_value: a, false_value: b, condition_ty, result }, Vec::new(), None))
+    }
+
+    fn extract(&mut self, t: ValueId, i: ValueId) -> ValueId {
+        let tensor_ty = self.ty(t);
+        self.rw.put(tensor::ExtractOp::default(), tensor::ExtractOp::state(tensor::ExtractOpParts { tensor: t, indices: vec![i], tensor_ty, indices_ty: Type::Index, result: Type::Index }, Vec::new(), None))
+    }
+
+    fn dim(&mut self, t: ValueId, i: ValueId) -> ValueId {
+        let source_ty = self.ty(t);
+        self.rw.put(tensor::DimOp::default(), tensor::DimOp::state(tensor::DimOpParts { source: t, index: i, source_ty, index_ty: Type::Index, result: Type::Index }, Vec::new(), None))
+    }
+
+    fn cast(&mut self, v: ValueId, dest: Type<'a>) -> ValueId {
+        let source_ty = self.ty(v);
+        self.rw.put(tensor::CastOp::default(), tensor::CastOp::state(tensor::CastOpParts { source: v, source_ty, dest }, Vec::new(), None))
+    }
+
+    fn from_elements(&mut self, elements: Vec<ValueId>, result: Type<'a>) -> ValueId {
+        let elements_ty = elements.iter().map(|v| self.ty(*v)).collect();
+        self.rw.put(tensor::FromElementsOp::default(), tensor::FromElementsOp::state(tensor::FromElementsOpParts { elements, elements_ty, result }, Vec::new(), None))
+    }
+
+    fn scf_yield(&mut self, vals: &[ValueId]) {
+        let results_ty = vals.iter().map(|v| self.ty(*v)).collect();
+        self.rw.create(scf::YieldOp::default(), scf::YieldOp::state(scf::YieldOpParts { results: vals.to_vec(), results_ty }, Vec::new(), None));
+    }
+
+    fn region(&mut self, anchor: OpId) -> mlircontext::RegionId {
+        self.rw.modify(anchor, |s| s.create_region())
+    }
+
+    /// `scf.for %iv = lb to ub step step iter_args(inits)`, its body what `body` builds of the
+    /// induction variable and the iteration arguments (it gives what the body yields)
+    fn scf_for(&mut self, anchor: OpId, lb: ValueId, ub: ValueId, step: ValueId, inits: &[ValueId], body: impl FnOnce(&mut Self, ValueId, &[ValueId]) -> Vec<ValueId>) -> OpId {
+        let results: Vec<Type<'a>> = inits.iter().map(|v| self.ty(*v)).collect();
+        let region = self.region(anchor);
+        let parts = scf::ForParts { lower_bound: lb, upper_bound: ub, step, init_args: inits.to_vec(), region, lower_bound_ty: Type::Index, results: results.clone() };
+        let op = self.rw.create(scf::For::default(), scf::For::state(parts, Vec::new(), None));
+        let r = self.rw.ssa().regions(op)[0];
         let mut args = vec![Type::Index];
-        args.extend(types.clone());
-        let region = cr.rw.new_region();
-        let op = scf_hand::For { lower_bound: lb, upper_bound: ub, step, init_args: inits.to_vec(), region, lower_bound_ty: Type::Index, results: types, ..Default::default() };
-        Self::with_body(cr, alloc::boxed::Box::new(op), &[args], &mut |cr, _, a| {
-            let y = body(cr, a[0], &a[1..]);
-            Self::scf_yield(cr, &y);
-        })
+        args.extend(results);
+        let blk = self.rw.create_block(r, &args);
+        let saved = self.rw.insertion();
+        self.rw.set_end(blk);
+        let a: Vec<ValueId> = self.rw.ssa().args(blk).to_vec();
+        let y = body(self, a[0], &a[1..]);
+        self.scf_yield(&y);
+        if let Some(at) = saved {
+            self.rw.set_insertion(at);
+        }
+        op
     }
 
-    fn scf_if<'a>(cr: &mut Cr<'_, 'a, '_>, cond: ValueId, types: &[Type<'a>], then: &mut dyn FnMut(&mut Cr<'_, 'a, '_>) -> Option<ValueId>, other: &mut dyn FnMut(&mut Cr<'_, 'a, '_>) -> Option<ValueId>) -> OpId {
-        let (then_region, else_region) = (cr.rw.new_region(), cr.rw.new_region());
-        let op = scf_hand::If { condition: cond, then_region, else_region, condition_ty: Type::I1, results: types.to_vec(), ..Default::default() };
-        Self::with_body(cr, alloc::boxed::Box::new(op), &[Vec::new(), Vec::new()], &mut |cr, k, _| {
-            let v = if k == 0 { then(cr) } else { other(cr) };
-            Self::scf_yield(cr, &v.into_iter().collect::<Vec<_>>());
-        })
+    /// `scf.if %cond -> (types)`, its branches what `then` and `other` build (each gives what
+    /// it yields)
+    fn scf_if(&mut self, anchor: OpId, cond: ValueId, types: &[Type<'a>], then: impl FnOnce(&mut Self) -> Option<ValueId>, other: impl FnOnce(&mut Self) -> Option<ValueId>) -> OpId {
+        let (then_region, else_region) = (self.region(anchor), self.region(anchor));
+        let parts = scf::IfParts { condition: cond, then_region, else_region, condition_ty: Type::int(1), results: types.to_vec() };
+        let op = self.rw.create(scf::If::default(), scf::If::state(parts, Vec::new(), None));
+        let rs: Vec<_> = self.rw.ssa().regions(op).to_vec();
+        let saved = self.rw.insertion();
+        let tb = self.rw.create_block(rs[0], &[]);
+        self.rw.set_end(tb);
+        let v = then(self);
+        self.scf_yield(&v.into_iter().collect::<Vec<_>>());
+        let eb = self.rw.create_block(rs[1], &[]);
+        self.rw.set_end(eb);
+        let v = other(self);
+        self.scf_yield(&v.into_iter().collect::<Vec<_>>());
+        if let Some(at) = saved {
+            self.rw.set_insertion(at);
+        }
+        op
     }
 
-    fn is(t: &Type<'_>, name: &str) -> bool {
-        matches!(t, Type::Extended(e) if e.name == name)
+    /// `tensor.generate %extent { ^bb0(%i: index): .. tensor.yield %d }` of an extent tensor,
+    /// `d` what `body` builds of the index
+    fn generate(&mut self, anchor: OpId, extent: ValueId, body: impl FnOnce(&mut Self, ValueId) -> ValueId) -> ValueId {
+        let region = self.region(anchor);
+        let parts = tensor::GenerateOpParts { dynamic_extents: vec![extent], body: region, dynamic_extents_ty: Type::Index, result: extent_tensor() };
+        let op = self.rw.create(tensor::GenerateOp::default(), tensor::GenerateOp::state(parts, Vec::new(), None));
+        let r = self.rw.ssa().regions(op)[0];
+        let blk = self.rw.create_block(r, &[Type::Index]);
+        let saved = self.rw.insertion();
+        self.rw.set_end(blk);
+        let i = self.rw.ssa().args(blk)[0];
+        let d = body(self, i);
+        let value_ty = self.ty(d);
+        self.rw.create(tensor::YieldOp::default(), tensor::YieldOp::state(tensor::YieldOpParts { value: d, value_ty }, Vec::new(), None));
+        if let Some(at) = saved {
+            self.rw.set_insertion(at);
+        }
+        self.rw.ssa().result(op, 0)
     }
 
-    fn ty<'a>(cr: &Cr<'_, 'a, '_>, v: ValueId) -> Type<'a> {
-        cr.rw.body[v].ty.clone()
-    }
-
-    fn result_ty<'a>(cr: &Cr<'_, 'a, '_>, op: OpId) -> Type<'a> {
-        Self::ty(cr, cr.rw.body[op].results[0])
-    }
-
-    fn cidx(cr: &mut Cr<'_, '_, '_>, v: i64) -> ValueId {
-        cr.emit(arith::Constant { value: Attribute::index(v), result: Type::Index, ..Default::default() })
-    }
-
-    fn cmpi(cr: &mut Cr<'_, '_, '_>, pred: i64, a: ValueId, b: ValueId) -> ValueId {
-        let ty = cr.ty(a);
-        cr.emit(arith::CmpI { predicate: arith::CmpIPredicate::try_from(pred).expect("case"), lhs: a, rhs: b, ty, result: Type::int(1), ..Default::default() })
-    }
-
-    fn boolean(cr: &mut Cr<'_, '_, '_>, v: bool) -> ValueId {
-        cr.emit(arith::Constant { value: Attribute::Bool(v), result: Type::int(1), ..Default::default() })
-    }
-
-    fn extract(cr: &mut Cr<'_, '_, '_>, t: ValueId, i: ValueId) -> ValueId {
-        cr.emit(tensor::ExtractOp { tensor: t, indices: alloc::vec![i], tensor_ty: cr.ty(t), indices_ty: Type::Index, result: Type::Index, ..Default::default() })
-    }
-
-    fn dim(cr: &mut Cr<'_, '_, '_>, t: ValueId, i: ValueId) -> ValueId {
-        cr.emit(tensor::DimOp { source: t, index: i, source_ty: cr.ty(t), index_ty: Type::Index, result: Type::Index, ..Default::default() })
-    }
-
-    fn extent_tensor<'a>() -> Type<'a> {
-        Type::tensor(&[Dim::DYNAMIC], Type::Index)
-    }
-
-    fn ranks(cr: &mut Cr<'_, '_, '_>, shapes: &[ValueId], zero: ValueId) -> (ValueId, Vec<ValueId>) {
-        let ranks: Vec<ValueId> = shapes.iter().map(|s| Self::dim(cr, *s, zero)).collect();
+    /// The ranks of `shapes`, their maximum and how much each falls short of it
+    fn ranks(&mut self, shapes: &[ValueId], zero: ValueId) -> (ValueId, Vec<ValueId>) {
+        let ranks: Vec<ValueId> = shapes.iter().map(|s| self.dim(*s, zero)).collect();
         let mut max = ranks[0];
         for r in &ranks[1..] {
-            max = cr.emit(arith::MaxUI { lhs: *r, rhs: max, result: cr.ty(*r), ..Default::default() });
+            max = self.maxui(*r, max);
         }
-        let diffs = ranks.iter().map(|r| cr.emit(arith::SubI { lhs: max, rhs: *r, result: cr.ty(max), ..Default::default() })).collect();
+        let diffs = ranks.iter().map(|r| self.sub(max, *r)).collect();
         (max, diffs)
     }
 
-    fn broadcasted_dim(cr: &mut Cr<'_, '_, '_>, shapes: &[ValueId], diffs: &[ValueId], d: ValueId) -> ValueId {
-        let one = Self::cidx(cr, 1);
+    /// The broadcast extent `d` of `shapes` (aligned right by `diffs`)
+    fn broadcasted_dim(&mut self, anchor: OpId, shapes: &[ValueId], diffs: &[ValueId], d: ValueId) -> ValueId {
+        let one = self.cidx(1);
         let mut dim = one;
         for (s, diff) in shapes.iter().zip(diffs) {
-            let oob = Self::cmpi(cr, 6, d, *diff);
+            let oob = self.cmpi(ULT, d, *diff);
             let prev = dim;
-            let op = Self::scf_if(cr, oob, &[Type::Index], &mut |_| Some(prev), &mut |cr| {
-                let ld = cr.emit(arith::SubI { lhs: d, rhs: *diff, result: cr.ty(d), ..Default::default() });
-                let e = Self::extract(cr, *s, ld);
-                let is_one = Self::cmpi(cr, 0, e, one);
-                Some(cr.emit(arith::Select { condition: is_one, true_value: prev, false_value: e, condition_ty: cr.ty(is_one), result: Type::Index, ..Default::default() }))
+            let op = self.scf_if(anchor, oob, &[Type::Index], |_| Some(prev), |b| {
+                let ld = b.sub(d, *diff);
+                let e = b.extract(*s, ld);
+                let is_one = b.cmpi(EQ, e, one);
+                Some(b.select(is_one, prev, e))
             });
-            dim = cr.rw.body[op].results[0];
+            dim = self.rw.ssa().result(op, 0);
         }
         dim
     }
+}
 
-    #[convert(shape::AnyOp)]
-    fn any<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, o: &[Vec<ValueId>], _: shape::AnyOp<'a>) -> bool {
-        cr.replace_values(op, &[o[0][0]]);
+/// A shape op's lowering: false where it does not apply (the op stays)
+pub trait Lowering {
+    const NAME: &'static str;
+    fn lower<'a, O: ShapeStdRegistry<'a>>(b: &mut B<'_, '_, 'a, O>, op: OpId) -> bool;
+}
+
+impl Lowering for shape::AnyOp<'_> {
+    const NAME: &'static str = "AnyOpConversion";
+
+    fn lower<'a, O: ShapeStdRegistry<'a>>(b: &mut B<'_, '_, 'a, O>, op: OpId) -> bool {
+        let v = b.operand(op, 0);
+        b.rw.replace_op(op, &[v]);
         true
     }
+}
 
-    #[convert(shape::AddOp)]
-    fn add<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, o: &[Vec<ValueId>], _: shape::AddOp<'a>) -> bool {
-        let rt = Self::result_ty(cr, op);
-        if Self::is(&rt, "shape.size") {
+impl Lowering for shape::AddOp<'_> {
+    const NAME: &'static str = "BinaryOpConversion<AddOp>";
+
+    fn lower<'a, O: ShapeStdRegistry<'a>>(b: &mut B<'_, '_, 'a, O>, op: OpId) -> bool {
+        let rt = b.result_ty(op);
+        if is(&rt, "shape.size") {
             return false;
         }
-        cr.replace_by(op, arith::AddI { lhs: o[0][0], rhs: o[1][0], result: rt, ..Default::default() });
+        let (l, r) = (b.operand(op, 0), b.operand(op, 1));
+        b.rw.replace_with(op, arith::AddI::default(), arith::AddI::state(arith::AddIParts { lhs: l, rhs: r, result: rt }, Vec::new(), None));
         true
     }
+}
 
-    #[convert(shape::MulOp)]
-    fn mul<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, o: &[Vec<ValueId>], _: shape::MulOp<'a>) -> bool {
-        let rt = Self::result_ty(cr, op);
-        if Self::is(&rt, "shape.size") {
+impl Lowering for shape::MulOp<'_> {
+    const NAME: &'static str = "BinaryOpConversion<MulOp>";
+
+    fn lower<'a, O: ShapeStdRegistry<'a>>(b: &mut B<'_, '_, 'a, O>, op: OpId) -> bool {
+        let rt = b.result_ty(op);
+        if is(&rt, "shape.size") {
             return false;
         }
-        cr.replace_by(op, arith::MulI { lhs: o[0][0], rhs: o[1][0], result: rt, ..Default::default() });
+        let (l, r) = (b.operand(op, 0), b.operand(op, 1));
+        b.rw.replace_with(op, arith::MulI::default(), arith::MulI::state(arith::MulIParts { lhs: l, rhs: r, result: rt }, Vec::new(), None));
         true
     }
+}
 
-    #[convert(shape::BroadcastOp)]
-    fn broadcast<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, o: &[Vec<ValueId>], _: shape::BroadcastOp<'a>) -> bool {
-        let rt = Self::result_ty(cr, op);
-        if Self::is(&rt, "shape.shape") {
+impl Lowering for shape::BroadcastOp<'_> {
+    const NAME: &'static str = "BroadcastOpConverter";
+
+    fn lower<'a, O: ShapeStdRegistry<'a>>(b: &mut B<'_, '_, 'a, O>, op: OpId) -> bool {
+        let rt = b.result_ty(op);
+        if is(&rt, "shape.shape") {
             return false;
         }
-        let shapes: Vec<ValueId> = o.iter().map(|v| v[0]).collect();
-        let zero = Self::cidx(cr, 0);
-        let (max, diffs) = Self::ranks(cr, &shapes, zero);
-        let region = cr.rw.new_region();
-        let generate = tensor::GenerateOp { dynamic_extents: alloc::vec![max], body: region, dynamic_extents_ty: Type::Index, result: Self::extent_tensor(), ..Default::default() };
-        let g = Self::with_body(cr, alloc::boxed::Box::new(generate), &[vec![Type::Index]], &mut |cr, _, a| {
-            let d = Self::broadcasted_dim(cr, &shapes, &diffs, a[0]);
-            Self::tensor_yield(cr, d);
-        });
-        let mut r = cr.rw.body[g].results[0];
-        if rt != Self::extent_tensor() {
-            r = cr.emit(tensor::CastOp { source: r, source_ty: cr.ty(r), dest: rt, ..Default::default() });
+        let shapes = b.operands(op);
+        let zero = b.cidx(0);
+        let (max, diffs) = b.ranks(&shapes, zero);
+        let mut r = b.generate(op, max, |b, i| b.broadcasted_dim(op, &shapes, &diffs, i));
+        if rt != extent_tensor() {
+            r = b.cast(r, rt);
         }
-        cr.replace_values(op, &[r]);
+        b.rw.replace_op(op, &[r]);
         true
     }
+}
 
-    #[convert(shape::ConstShapeOp)]
-    fn const_shape<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: shape::ConstShapeOp<'a>) -> bool {
-        let rt = Self::result_ty(cr, op);
-        if Self::is(&rt, "shape.shape") {
+impl Lowering for shape::ConstShapeOp<'_> {
+    const NAME: &'static str = "ConstShapeOpConverter";
+
+    fn lower<'a, O: ShapeStdRegistry<'a>>(b: &mut B<'_, '_, 'a, O>, op: OpId) -> bool {
+        let rt = b.result_ty(op);
+        if is(&rt, "shape.shape") {
             return false;
         }
-        let Some(c) = cr.rw.body[op].get("shape").and_then(|a| mlirformat::Const::try_from(&a).ok()) else { return false };
+        let Some(c) = b.rw.ssa().get::<shape::ConstShapeOp<'a>>(op).and_then(|s| Const::try_from(&s.shape).ok()) else { return false };
         let n = c.ty.element_count().unwrap_or(0);
-        let ext: Vec<ValueId> = (0..n).map(|i| Self::cidx(cr, c.at(i).int().map_or(0, |x| x.unsigned() as i64))).collect();
+        let ext: Vec<ValueId> = (0..n).map(|i| b.cidx(c.at(i).int().map_or(0, |x| x.unsigned() as i64))).collect();
         let t = Type::tensor(&[n as i64], Type::Index);
-        let fe = { let o_: &[ValueId] = &ext; cr.emit(tensor::FromElementsOp { elements: o_[0..].to_vec(), elements_ty: cr.rw.body.types(&o_[0..]), result: t.clone(), ..Default::default() }) };
-        cr.replace_by(op, tensor::CastOp { source: fe, source_ty: cr.ty(fe), dest: t, ..Default::default() });
+        let fe = b.from_elements(ext, t.clone());
+        let v = b.cast(fe, t);
+        b.rw.replace_op(op, &[v]);
         true
     }
+}
 
-    #[convert(shape::ConstSizeOp)]
-    fn const_size<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: shape::ConstSizeOp<'a>) -> bool {
-        let Some(v) = cr.rw.body[op].get("value").and_then(|a| mlirformat::Const::try_from(&a).ok()).and_then(|c| c.at(0).int()) else { return false };
-        cr.replace_by(op, arith::Constant { value: Attribute::index(v.signed() as i64), result: Type::Index, ..Default::default() });
+impl Lowering for shape::ConstSizeOp<'_> {
+    const NAME: &'static str = "ConstSizeOpConversion";
+
+    fn lower<'a, O: ShapeStdRegistry<'a>>(b: &mut B<'_, '_, 'a, O>, op: OpId) -> bool {
+        let Some(v) = b.rw.ssa().get::<shape::ConstSizeOp<'a>>(op).and_then(|s| Const::try_from(&s.value).ok()).and_then(|c| c.at(0).int()) else { return false };
+        let c = b.cidx(v.signed() as i64);
+        b.rw.replace_op(op, &[c]);
         true
     }
+}
 
-    #[convert(shape::IsBroadcastableOp)]
-    fn is_broadcastable<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, o: &[Vec<ValueId>], _: shape::IsBroadcastableOp<'a>) -> bool {
-        if cr.rw.body[op].operands().iter().any(|v| Self::is(&cr.rw.body[*v].ty, "shape.shape")) {
+impl Lowering for shape::IsBroadcastableOp<'_> {
+    const NAME: &'static str = "IsBroadcastableOpConverter";
+
+    fn lower<'a, O: ShapeStdRegistry<'a>>(b: &mut B<'_, '_, 'a, O>, op: OpId) -> bool {
+        let shapes = b.operands(op);
+        if shapes.iter().any(|v| is(&b.ty(*v), "shape.shape")) {
             return false;
         }
-        let shapes: Vec<ValueId> = o.iter().map(|v| v[0]).collect();
-        let zero = Self::cidx(cr, 0);
-        let one = Self::cidx(cr, 1);
-        let (max, diffs) = Self::ranks(cr, &shapes, zero);
-        let t = Self::boolean(cr, true);
-        let f = Self::scf_for(cr, zero, max, one, &[t], &mut |cr, iv, args| {
-            let bd = Self::broadcasted_dim(cr, &shapes, &diffs, iv);
+        let zero = b.cidx(0);
+        let one = b.cidx(1);
+        let (max, diffs) = b.ranks(&shapes, zero);
+        let t = b.boolean(true);
+        let f = b.scf_for(op, zero, max, one, &[t], |b, iv, args| {
+            let bd = b.broadcasted_dim(op, &shapes, &diffs, iv);
             let mut ok = args[0];
             for (s, diff) in shapes.iter().zip(&diffs) {
-                let oob = Self::cmpi(cr, 6, iv, *diff);
+                let oob = b.cmpi(ULT, iv, *diff);
                 let prev = ok;
-                let i = Self::scf_if(cr, oob, &[Type::int(1)], &mut |_| Some(prev), &mut |cr| {
-                    let od = cr.emit(arith::SubI { lhs: iv, rhs: *diff, result: cr.ty(iv), ..Default::default() });
-                    let e = Self::extract(cr, *s, od);
-                    let eq1 = Self::cmpi(cr, 0, e, one);
-                    let eqb = Self::cmpi(cr, 0, e, bd);
-                    let or = cr.emit(arith::OrI { lhs: eq1, rhs: eqb, result: cr.ty(eq1), ..Default::default() });
-                    Some(cr.emit(arith::AndI { lhs: prev, rhs: or, result: cr.ty(prev), ..Default::default() }))
+                let i = b.scf_if(op, oob, &[Type::int(1)], |_| Some(prev), |b| {
+                    let od = b.sub(iv, *diff);
+                    let e = b.extract(*s, od);
+                    let eq1 = b.cmpi(EQ, e, one);
+                    let eqb = b.cmpi(EQ, e, bd);
+                    let or = b.or(eq1, eqb);
+                    Some(b.and(prev, or))
                 });
-                ok = cr.rw.body[i].results[0];
+                ok = b.rw.ssa().result(i, 0);
             }
             vec![ok]
         });
-        let r = cr.rw.body[f].results[0];
-        cr.replace_values(op, &[r]);
+        let r = b.rw.ssa().result(f, 0);
+        b.rw.replace_op(op, &[r]);
         true
     }
+}
 
-    #[convert(shape::DimOp)]
-    fn dim_op<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: shape::DimOp<'a>) -> bool {
-        let (v, i) = (cr.rw.body[op].operands()[0], cr.rw.body[op].operands()[1]);
-        let rt = Self::result_ty(cr, op);
-        let st = match &cr.rw.body[v].ty {
+impl Lowering for shape::DimOp<'_> {
+    const NAME: &'static str = "DimOpConverter";
+
+    fn lower<'a, O: ShapeStdRegistry<'a>>(b: &mut B<'_, '_, 'a, O>, op: OpId) -> bool {
+        let (v, i) = (b.operand(op, 0), b.operand(op, 1));
+        let rt = b.result_ty(op);
+        let vt = b.ty(v);
+        let st = match &vt {
             t if t.shape().is_some() => Type::tensor(&[t.dims().unwrap_or_default().len() as i64], Type::Index),
-            Type::Shaped(_) => Self::extent_tensor(),
-            _ => Type::Extended(alloc::boxed::Box::new(mlirformat::Extended { name: "shape.shape".into(), body: None, params: Vec::new() })),
+            Type::Shaped(_) => extent_tensor(),
+            _ => Type::Extended(alloc::boxed::Box::new(mlircontext::Extended { name: "shape.shape".into(), body: None, params: Vec::new() })),
         };
-        let s = cr.emit(shape::ShapeOfOp { arg: v, arg_ty: cr.ty(v), result: st, ..Default::default() });
-        cr.replace_by(op, shape::GetExtentOp { shape: s, dim: i, shape_ty: cr.ty(s), dim_ty: cr.ty(i), extent: rt, ..Default::default() });
+        let s = b.rw.put(shape::ShapeOfOp::default(), shape::ShapeOfOp::state(shape::ShapeOfOpParts { arg: v, arg_ty: vt, result: st.clone() }, Vec::new(), None));
+        let dim_ty = b.ty(i);
+        b.rw.replace_with(op, shape::GetExtentOp::default(), shape::GetExtentOp::state(shape::GetExtentOpParts { shape: s, dim: i, shape_ty: st, dim_ty, extent: rt }, Vec::new(), None));
         true
     }
+}
 
-    #[convert(shape::GetExtentOp)]
-    fn get_extent<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, o: &[Vec<ValueId>], _: shape::GetExtentOp<'a>) -> bool {
-        if Self::is(&Self::result_ty(cr, op), "shape.size") {
+impl Lowering for shape::GetExtentOp<'_> {
+    const NAME: &'static str = "GetExtentOpConverter";
+
+    fn lower<'a, O: ShapeStdRegistry<'a>>(b: &mut B<'_, '_, 'a, O>, op: OpId) -> bool {
+        if is(&b.result_ty(op), "shape.size") {
             return false;
         }
-        let b = &*cr.rw.body;
-        if let Some(s) = b.def_of::<shape::ShapeOfOp>(b[op].operands()[0]) {
-            let arg = b[s].operands()[0];
-            if matches!(b[arg].ty, Type::Shaped(_)) {
-                cr.replace_by(op, tensor::DimOp { source: arg, index: o[1][0], source_ty: cr.ty(arg), index_ty: Type::Index, result: Type::Index, ..Default::default() });
+        let (s, i) = (b.operand(op, 0), b.operand(op, 1));
+        let ssa = b.rw.ssa();
+        if let Some(d) = ssa.defining_op(s).filter(|d| ssa.is::<shape::ShapeOfOp<'a>>(*d)) {
+            let arg = ssa.operand(d, 0);
+            if matches!(ssa.value_type(arg), Type::Shaped(_)) {
+                let v = b.dim(arg, i);
+                b.rw.replace_op(op, &[v]);
                 return true;
             }
         }
-        cr.replace_by(op, tensor::ExtractOp { tensor: o[0][0], indices: alloc::vec![o[1][0]], tensor_ty: cr.ty(o[0][0]), indices_ty: Type::Index, result: Type::Index, ..Default::default() });
+        let v = b.extract(s, i);
+        b.rw.replace_op(op, &[v]);
         true
     }
+}
 
-    #[convert(shape::RankOp)]
-    fn rank<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, o: &[Vec<ValueId>], _: shape::RankOp<'a>) -> bool {
-        if Self::is(&Self::result_ty(cr, op), "shape.size") {
+impl Lowering for shape::RankOp<'_> {
+    const NAME: &'static str = "RankOpConverter";
+
+    fn lower<'a, O: ShapeStdRegistry<'a>>(b: &mut B<'_, '_, 'a, O>, op: OpId) -> bool {
+        if is(&b.result_ty(op), "shape.size") {
             return false;
         }
-        let z = Self::cidx(cr, 0);
-        cr.replace_by(op, tensor::DimOp { source: o[0][0], index: z, source_ty: cr.ty(o[0][0]), index_ty: Type::Index, result: Type::Index, ..Default::default() });
+        let s = b.operand(op, 0);
+        let z = b.cidx(0);
+        let v = b.dim(s, z);
+        b.rw.replace_op(op, &[v]);
         true
     }
+}
 
-    #[convert(shape::ReduceOp)]
-    fn reduce<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, o: &[Vec<ValueId>], _: shape::ReduceOp<'a>) -> bool {
-        let b = &*cr.rw.body;
-        if Self::is(&b[b[op].operands()[0]].ty, "shape.shape") {
+impl Lowering for shape::ReduceOp<'_> {
+    const NAME: &'static str = "ReduceOpConverter";
+
+    fn lower<'a, O: ShapeStdRegistry<'a>>(b: &mut B<'_, '_, 'a, O>, op: OpId) -> bool {
+        let shape_v = b.operand(op, 0);
+        if is(&b.ty(shape_v), "shape.shape") {
             return false;
         }
-        let shape = o[0][0];
-        let inits = b[op].operands()[1..].to_vec();
-        let block = b.top_block(op);
-        let (bargs, bops) = (b[block].args.clone(), b.block_ops(block));
-        let zero = Self::cidx(cr, 0);
-        let one = Self::cidx(cr, 1);
-        let rank = Self::dim(cr, shape, zero);
-        let f = Self::scf_for(cr, zero, rank, one, &inits, &mut |cr, iv, args| {
-            let e = Self::extract(cr, shape, iv);
-            let mut map = crate::Mapping::default();
+        let ssa = b.rw.ssa();
+        let inits = ssa.operands(op)[1..].to_vec();
+        let Some(&block) = ssa.regions(op).first().and_then(|r| ssa.blocks(*r).first()) else { return false };
+        let bargs: Vec<ValueId> = ssa.args(block).to_vec();
+        let bops: Vec<OpId> = ssa.block_ops(block).collect();
+        let Some((&term, rest)) = bops.split_last() else { return false };
+        let yielded: Vec<ValueId> = ssa.operands(term).to_vec();
+        let zero = b.cidx(0);
+        let one = b.cidx(1);
+        let rank = b.dim(shape_v, zero);
+        let f = b.scf_for(op, zero, rank, one, &inits, |b, iv, args| {
+            let e = b.extract(shape_v, iv);
+            let mut map = Mapping::default();
             let mut mapped = vec![iv, e];
             mapped.extend(args);
             for (a, m) in bargs.iter().zip(mapped) {
-                map.map(*a, m);
+                map.map_value(*a, m);
             }
-            let (term, rest) = bops.split_last().expect("a terminator");
             for n in rest {
-                cr.rw.clone(*n, &mut map);
+                b.rw.clone_op(*n, &mut map);
             }
-            cr.rw.body[*term].operands().iter().map(|v| map.get(*v)).collect()
+            yielded.iter().map(|v| map.value(*v)).collect()
         });
-        let r = cr.rw.body[f].results.clone();
-        cr.replace_values(op, &r);
+        let r: Vec<ValueId> = b.rw.ssa().results(f).to_vec();
+        b.rw.replace_op(op, &r);
         true
     }
+}
 
-    #[convert(shape::ShapeEqOp)]
-    fn shape_eq<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, o: &[Vec<ValueId>], _: shape::ShapeEqOp<'a>) -> bool {
-        if cr.rw.body[op].operands().iter().any(|v| Self::is(&cr.rw.body[*v].ty, "shape.shape")) {
+impl Lowering for shape::ShapeEqOp<'_> {
+    const NAME: &'static str = "ShapeEqOpConverter";
+
+    fn lower<'a, O: ShapeStdRegistry<'a>>(b: &mut B<'_, '_, 'a, O>, op: OpId) -> bool {
+        let shapes = b.operands(op);
+        if shapes.iter().any(|v| is(&b.ty(*v), "shape.shape")) {
             return false;
         }
-        if o.len() <= 1 {
-            cr.replace_by(op, arith::Constant { value: Attribute::Bool(true), result: Type::int(1), ..Default::default() });
+        if shapes.len() <= 1 {
+            let t = b.boolean(true);
+            b.rw.replace_op(op, &[t]);
             return true;
         }
-        let zero = Self::cidx(cr, 0);
-        let first = o[0][0];
-        let frank = Self::dim(cr, first, zero);
+        let zero = b.cidx(0);
+        let first = shapes[0];
+        let frank = b.dim(first, zero);
         let mut result: Option<ValueId> = None;
-        for s in &o[1..] {
-            let shape = s[0];
-            let rank = Self::dim(cr, shape, zero);
-            let eq = Self::cmpi(cr, 0, frank, rank);
-            let same = Self::scf_if(cr,
+        for &s in &shapes[1..] {
+            let rank = b.dim(s, zero);
+            let eq = b.cmpi(EQ, frank, rank);
+            let same = b.scf_if(
+                op,
                 eq,
                 &[Type::int(1)],
-                &mut |cr| {
-                    let one = Self::cidx(cr, 1);
-                    let init = Self::boolean(cr, true);
-                    let l = Self::scf_for(cr, zero, frank, one, &[init], &mut |cr, iv, a| {
-                        let le = Self::extract(cr, first, iv);
-                        let re = Self::extract(cr, shape, iv);
-                        let e = Self::cmpi(cr, 0, le, re);
-                        vec![cr.emit(arith::AndI { lhs: a[0], rhs: e, result: cr.ty(a[0]), ..Default::default() })]
+                |b| {
+                    let one = b.cidx(1);
+                    let init = b.boolean(true);
+                    let l = b.scf_for(op, zero, frank, one, &[init], |b, iv, a| {
+                        let le = b.extract(first, iv);
+                        let re = b.extract(s, iv);
+                        let e = b.cmpi(EQ, le, re);
+                        vec![b.and(a[0], e)]
                     });
-                    Some(cr.rw.body[l].results[0])
+                    Some(b.rw.ssa().result(l, 0))
                 },
-                &mut |cr| Some(Self::boolean(cr, false)),
+                |b| Some(b.boolean(false)),
             );
-            let sv = cr.rw.body[same].results[0];
+            let sv = b.rw.ssa().result(same, 0);
             result = Some(match result {
                 None => sv,
-                Some(r) => cr.emit(arith::AndI { lhs: r, rhs: sv, result: cr.ty(r), ..Default::default() }),
+                Some(r) => b.and(r, sv),
             });
         }
-        cr.replace_values(op, &[result.expect("two shapes")]);
+        let Some(r) = result else { return false };
+        b.rw.replace_op(op, &[r]);
         true
     }
+}
 
-    #[convert(shape::ShapeOfOp)]
-    fn shape_of<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, o: &[Vec<ValueId>], _: shape::ShapeOfOp<'a>) -> bool {
-        let rt = Self::result_ty(cr, op);
-        if Self::is(&rt, "shape.shape") {
+impl Lowering for shape::ShapeOfOp<'_> {
+    const NAME: &'static str = "ShapeOfOpConversion";
+
+    fn lower<'a, O: ShapeStdRegistry<'a>>(b: &mut B<'_, '_, 'a, O>, op: OpId) -> bool {
+        let rt = b.result_ty(op);
+        if is(&rt, "shape.shape") {
             return false;
         }
-        let t = o[0][0];
-        let tt = Self::ty(cr, t);
-        if let Some(dims) = tt.shape().filter(|_| matches!(&tt, Type::Shaped(s) if s.kind == mlirformat::ShapedKind::Tensor)).map(|_| tt.dims().unwrap_or_default()) {
+        let t = b.operand(op, 0);
+        let tt = b.ty(t);
+        let ranked_tensor = tt.shape().is_some() && matches!(&tt, Type::Shaped(s) if s.kind == ShapedKind::Tensor);
+        if ranked_tensor {
+            let dims = tt.dims().unwrap_or_default();
             let ext: Vec<ValueId> = dims
                 .iter()
                 .enumerate()
                 .map(|(i, d)| {
                     if *d == Dim::DYNAMIC {
-                        let k = Self::cidx(cr, i as i64);
-                        Self::dim(cr, t, k)
+                        let k = b.cidx(i as i64);
+                        b.dim(t, k)
                     } else {
-                        Self::cidx(cr, *d)
+                        b.cidx(*d)
                     }
                 })
                 .collect();
-            let fe = { let o_: &[ValueId] = &ext; cr.emit(tensor::FromElementsOp { elements: o_[0..].to_vec(), elements_ty: cr.rw.body.types(&o_[0..]), result: Type::tensor(&[dims.len() as i64], Type::Index), ..Default::default() }) };
-            cr.replace_by(op, tensor::CastOp { source: fe, source_ty: cr.ty(fe), dest: rt, ..Default::default() });
+            let fe = b.from_elements(ext, Type::tensor(&[dims.len() as i64], Type::Index));
+            let v = b.cast(fe, rt);
+            b.rw.replace_op(op, &[v]);
             return true;
         }
-        let rank = cr.emit(tensor::RankOp { tensor: t, tensor_ty: cr.ty(t), result: Type::Index, ..Default::default() });
-        let region = cr.rw.new_region();
-        let generate = tensor::GenerateOp { dynamic_extents: alloc::vec![rank], body: region, dynamic_extents_ty: Type::Index, result: Self::extent_tensor(), ..Default::default() };
-        let g = Self::with_body(cr, alloc::boxed::Box::new(generate), &[vec![Type::Index]], &mut |cr, _, a| {
-            let d = Self::dim(cr, t, a[0]);
-            Self::tensor_yield(cr, d);
-        });
-        let r = cr.rw.body[g].results[0];
-        cr.replace_values(op, &[r]);
-        true
-    }
-
-    #[convert(shape::SplitAtOp)]
-    fn split_at<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, o: &[Vec<ValueId>], _: shape::SplitAtOp<'a>) -> bool {
-        let b = &*cr.rw.body;
-        let vals = [b[op].operands()[0], b[op].results[0], b[op].results[1]];
-        if vals.iter().any(|v| Self::is(&b[*v].ty, "shape.shape")) {
-            return false;
-        }
-        let (operand, index) = (o[0][0], o[1][0]);
-        let zero = Self::cidx(cr, 0);
-        let rank = Self::dim(cr, operand, zero);
-        let add = cr.emit(arith::AddI { lhs: index, rhs: rank, result: cr.ty(index), ..Default::default() });
-        let neg = Self::cmpi(cr, 2, index, zero);
-        let idx = cr.emit(arith::Select { condition: neg, true_value: add, false_value: index, condition_ty: cr.ty(neg), result: Type::Index, ..Default::default() });
-        let one = Self::cidx(cr, 1);
-        let slice = |cr: &mut Cr<'_, '_, '_>, off: ValueId, size: ValueId| {
-            let dynamic = || Attribute::dense_i64(&[Dim::DYNAMIC]);
-            let ot = cr.ty(operand);
-            cr.emit(tensor::ExtractSliceOp { source: operand, offsets: alloc::vec![off], sizes: alloc::vec![size], strides: alloc::vec![one], static_offsets: dynamic(), static_sizes: dynamic(), static_strides: dynamic(), source_ty: ot, offsets_ty: Type::Index, sizes_ty: Type::Index, strides_ty: Type::Index, result: Self::extent_tensor(), ..Default::default() })
-        };
-        let head = slice(cr, zero, idx);
-        let ts = cr.emit(arith::SubI { lhs: rank, rhs: idx, result: cr.ty(rank), ..Default::default() });
-        let tail = slice(cr, idx, ts);
-        cr.replace_values(op, &[head, tail]);
-        true
-    }
-
-    #[convert(shape::ToExtentTensorOp)]
-    fn to_extent_tensor<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, o: &[Vec<ValueId>], _: shape::ToExtentTensorOp<'a>) -> bool {
-        let t = Self::ty(cr, o[0][0]);
-        if t.shape().is_none() || !matches!(&t, Type::Shaped(s) if s.kind == mlirformat::ShapedKind::Tensor) {
-            return false;
-        }
-        let rt = Self::result_ty(cr, op);
-        cr.replace_by(op, tensor::CastOp { source: o[0][0], source_ty: cr.ty(o[0][0]), dest: rt, ..Default::default() });
-        true
-    }
-
-    #[convert(shape::CstrBroadcastableOp)]
-    fn cstr_broadcastable<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], c: shape::CstrBroadcastableOp<'a>) -> bool {
-        let t = cr.rw.body.types(&c.shapes);
-        let check = cr.emit(shape::IsBroadcastableOp { shapes: c.shapes, shapes_ty: t, result: Type::int(1), ..Default::default() });
-        Self::require(cr, op, check, "required broadcastable shapes")
-    }
-
-    #[convert(shape::CstrEqOp)]
-    fn cstr_eq<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], c: shape::CstrEqOp<'a>) -> bool {
-        let t = cr.rw.body.types(&c.shapes);
-        let check = cr.emit(shape::ShapeEqOp { shapes: c.shapes, shapes_ty: t, result: Type::int(1), ..Default::default() });
-        Self::require(cr, op, check, "required equal shapes")
-    }
-
-    /// The constraint `op` replaced by a `shape.cstr_require` of `check`
-    fn require<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, check: ValueId, msg: &'a str) -> bool {
-        let wt = Self::result_ty(cr, op);
-        cr.replace_by(op, shape::CstrRequireOp { pred: check, msg: Attribute::Str { lit: msg.into(), ty: None }, pred_ty: Type::I1, result: wt, ..Default::default() });
+        let tensor_ty = b.ty(t);
+        let rank = b.rw.put(tensor::RankOp::default(), tensor::RankOp::state(tensor::RankOpParts { tensor: t, tensor_ty, result: Type::Index }, Vec::new(), None));
+        let r = b.generate(op, rank, |b, i| b.dim(t, i));
+        b.rw.replace_op(op, &[r]);
         true
     }
 }
 
-// ---- moved here as it was from crates/mlirpass/src/legacy/passes/shape/convert_shape_to_std.rs, to port onto SSA<O> ----
+impl Lowering for shape::SplitAtOp<'_> {
+    const NAME: &'static str = "SplitAtOpConversion";
 
-use crate::{ShapeToStd};
-use mlirformat::Error;
-use crate::pass;
-use crate::{Body, ConversionConfig, ConversionPatterns, ConversionTarget, Converter, Mode, OpId};
+    fn lower<'a, O: ShapeStdRegistry<'a>>(b: &mut B<'_, '_, 'a, O>, op: OpId) -> bool {
+        let ssa = b.rw.ssa();
+        let vals = [ssa.operand(op, 0), ssa.result(op, 0), ssa.result(op, 1)];
+        if vals.iter().any(|v| is(ssa.value_type(*v), "shape.shape")) {
+            return false;
+        }
+        let (operand, index) = (b.operand(op, 0), b.operand(op, 1));
+        let zero = b.cidx(0);
+        let rank = b.dim(operand, zero);
+        let add = b.addi(index, rank);
+        let neg = b.cmpi(SLT, index, zero);
+        let idx = b.select(neg, add, index);
+        let one = b.cidx(1);
+        let slice = |b: &mut B<'_, '_, 'a, O>, off: ValueId, size: ValueId| {
+            let dynamic = || Attribute::dense_i64(&[Dim::DYNAMIC]);
+            let source_ty = b.ty(operand);
+            let parts = tensor::ExtractSliceOpParts { source: operand, offsets: vec![off], sizes: vec![size], strides: vec![one], source_ty, offsets_ty: Type::Index, sizes_ty: Type::Index, strides_ty: Type::Index, result: extent_tensor() };
+            b.rw.put(tensor::ExtractSliceOp { static_offsets: dynamic(), static_sizes: dynamic(), static_strides: dynamic() }, tensor::ExtractSliceOp::state(parts, Vec::new(), None))
+        };
+        let head = slice(b, zero, idx);
+        let ts = b.sub(rank, idx);
+        let tail = slice(b, idx, ts);
+        b.rw.replace_op(op, &[head, tail]);
+        true
+    }
+}
 
-#[pass("convert-shape-to-std", on = "builtin.module")]
-pub fn convert_shape_to_std<'a>(body: &mut Body<'a>, op: OpId) -> Result<(), Error> {
-    let mut patterns = ConversionPatterns::default();
-    ShapeToStd::populate(&mut patterns);
-    let mut target = ConversionTarget::default();
-    target.legal_dialect("arith").legal_dialect("scf").legal_dialect("tensor").legal_op(crate::op_key!(mlirformat::shape::CstrRequireOp)).legal_op(crate::op_key!(mlirformat::func::FuncOp)).legal_op(crate::op_key!(mlirformat::builtin::ModuleOp));
-    Converter::new(&target, &patterns, ConversionConfig::default()).apply(body, &[op], Mode::Partial)
+impl Lowering for shape::ToExtentTensorOp<'_> {
+    const NAME: &'static str = "ToExtentTensorOpConversion";
+
+    fn lower<'a, O: ShapeStdRegistry<'a>>(b: &mut B<'_, '_, 'a, O>, op: OpId) -> bool {
+        let input = b.operand(op, 0);
+        let t = b.ty(input);
+        if t.shape().is_none() || !matches!(&t, Type::Shaped(s) if s.kind == ShapedKind::Tensor) {
+            return false;
+        }
+        let rt = b.result_ty(op);
+        let v = b.cast(input, rt);
+        b.rw.replace_op(op, &[v]);
+        true
+    }
+}
+
+/// The constraint `op` replaced by a `shape.cstr_require` of `check`
+fn require<'a, O: ShapeStdRegistry<'a>>(b: &mut B<'_, '_, 'a, O>, op: OpId, check: ValueId, msg: &'static str) -> bool {
+    let wt = b.result_ty(op);
+    let parts = shape::CstrRequireOpParts { pred: check, pred_ty: Type::I1, result: wt };
+    b.rw.replace_with(op, shape::CstrRequireOp { msg: Attribute::Str { lit: msg.into(), ty: None } }, shape::CstrRequireOp::state(parts, Vec::new(), None));
+    true
+}
+
+impl Lowering for shape::CstrBroadcastableOp<'_> {
+    const NAME: &'static str = "CstrBroadcastableToRequire";
+
+    fn lower<'a, O: ShapeStdRegistry<'a>>(b: &mut B<'_, '_, 'a, O>, op: OpId) -> bool {
+        let shapes = b.operands(op);
+        let shapes_ty = shapes.iter().map(|v| b.ty(*v)).collect();
+        let check = b.rw.put(shape::IsBroadcastableOp::default(), shape::IsBroadcastableOp::state(shape::IsBroadcastableOpParts { shapes, shapes_ty, result: Type::int(1) }, Vec::new(), None));
+        require(b, op, check, "required broadcastable shapes")
+    }
+}
+
+impl Lowering for shape::CstrEqOp<'_> {
+    const NAME: &'static str = "CstrEqToRequire";
+
+    fn lower<'a, O: ShapeStdRegistry<'a>>(b: &mut B<'_, '_, 'a, O>, op: OpId) -> bool {
+        let shapes = b.operands(op);
+        let shapes_ty = shapes.iter().map(|v| b.ty(*v)).collect();
+        let check = b.rw.put(shape::ShapeEqOp::default(), shape::ShapeEqOp::state(shape::ShapeEqOpParts { shapes, shapes_ty, result: Type::int(1) }, Vec::new(), None));
+        require(b, op, check, "required equal shapes")
+    }
+}
+
+/// The pattern of op `T`
+pub struct ToStandard<T>(PhantomData<T>);
+
+impl<'a, O: ShapeStdRegistry<'a> + Contains<T>, T: Lowering> Pattern<'a, O> for ToStandard<T> {
+    const NAME: &'static str = T::NAME;
+
+    fn matches(op: &O) -> bool {
+        Contains::<T>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        rw.set_before(op);
+        T::lower(&mut B { rw }, op)
+    }
+}
+
+/// Every pattern of the conversion
+pub type ShapeToStandardPatterns<'a> = (ToStandard<shape::AnyOp<'a>>, (ToStandard<shape::AddOp<'a>>, (ToStandard<shape::MulOp<'a>>, (ToStandard<shape::BroadcastOp<'a>>, (ToStandard<shape::ConstShapeOp<'a>>, (ToStandard<shape::ConstSizeOp<'a>>, (ToStandard<shape::IsBroadcastableOp<'a>>, (ToStandard<shape::DimOp<'a>>, (ToStandard<shape::GetExtentOp<'a>>, (ToStandard<shape::RankOp<'a>>, (ToStandard<shape::ReduceOp<'a>>, (ToStandard<shape::ShapeEqOp<'a>>, (ToStandard<shape::ShapeOfOp<'a>>, (ToStandard<shape::SplitAtOp<'a>>, (ToStandard<shape::ToExtentTensorOp<'a>>, (ToStandard<shape::CstrBroadcastableOp<'a>>, (ToStandard<shape::CstrEqOp<'a>>, ())))))))))))))))));
+
+/// `convert-shape-to-std`, on a `builtin.module`: arith, scf, tensor, `shape.cstr_require` legal;
+/// nothing illegal (an op it cannot lower stays)
+pub struct ConvertShapeToStd;
+
+impl<'a, O: ShapeStdRegistry<'a>, X: Executor + Sync> Pass<'a, O, X> for ConvertShapeToStd {
+    const NAME: &'static str = "convert-shape-to-std";
+    const ANCHOR: Option<&'static str> = Some("builtin.module");
+
+    fn run(ssa: &mut SSA<'a, O>, op: OpId, _: &Options<'_>, _: &X) -> Result<(), mlircontext::Error> {
+        let patterns: Selection<'a, O, ShapeToStandardPatterns<'a>> = Selection::all();
+        apply_partial_conversion::<O, _, (IsOp<shape::AnyOp<'a>>, (IsOp<shape::AddOp<'a>>, (IsOp<shape::MulOp<'a>>, (IsOp<shape::BroadcastOp<'a>>, (IsOp<shape::ConstShapeOp<'a>>, (IsOp<shape::ConstSizeOp<'a>>, (IsOp<shape::IsBroadcastableOp<'a>>, (IsOp<shape::DimOp<'a>>, (IsOp<shape::GetExtentOp<'a>>, (IsOp<shape::RankOp<'a>>, (IsOp<shape::ReduceOp<'a>>, (IsOp<shape::ShapeEqOp<'a>>, (IsOp<shape::ShapeOfOp<'a>>, (IsOp<shape::SplitAtOp<'a>>, (IsOp<shape::ToExtentTensorOp<'a>>, (IsOp<shape::CstrBroadcastableOp<'a>>, (IsOp<shape::CstrEqOp<'a>>, ()))))))))))))))))), ()>(ssa, op, &patterns)
+    }
 }
