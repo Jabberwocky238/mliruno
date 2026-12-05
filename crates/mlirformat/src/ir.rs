@@ -368,12 +368,13 @@ impl<'v, 'a, O: crate::Registry<'a>> VerifyCx<'v, 'a, O> {
     /// MLIR's `lookupNearestSymbolFrom`: the op named `name` (its `sym_name`) in the nearest symbol
     /// table around the op checked
     pub fn nearest_symbol(&self, name: &str) -> Option<OpId> {
-        let table = self.parents().into_iter().find(|p| self.ssa.spec(*p).traits.set.symbol_table)?;
         let ssa = self.ssa;
-        ssa.regions(table).iter().flat_map(|r| ssa.blocks(*r)).flat_map(|b| ssa.block_ops(*b)).find(|o| match ssa.op(*o).prop("sym_name") {
-            Some(Attribute::Str { lit, .. }) => lit == name,
-            _ => false,
-        })
+        let named = |o: &OpId| matches!(ssa.op(*o).prop("sym_name"), Some(Attribute::Str { lit, .. }) if lit == name);
+        match self.parents().into_iter().find(|p| ssa.spec(*p).traits.set.symbol_table) {
+            Some(table) => ssa.regions(table).iter().flat_map(|r| ssa.blocks(*r)).flat_map(|b| ssa.block_ops(*b)).find(named),
+            // the ops of the text are in the implicit module, the top block: a symbol table too
+            None => ssa.block_ops(ssa.top()).find(named),
+        }
     }
 
     /// The checks `why` of the op checked, a failure an [`Invalid::DialectOp`]

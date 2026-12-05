@@ -619,7 +619,14 @@ impl Schema {
 
     #[inline]
     pub fn of_role<P: Fn(&Role) -> bool>(&self, pick: P) -> impl Iterator<Item = &'static Field> + use<P> {
-        self.fields.iter().filter(move |f| pick(&f.role))
+        // every op has discardable attributes and a location, its declaration's fields or not: the
+        // fields of them the declaration leaves out
+        let own = self.fields;
+        let implicit: &'static [Field] = &[
+            Field { name: "attributes", variadic: false, role: Role::Attrs, ty: FieldType::Attr { required: false } },
+            Field { name: "loc", variadic: false, role: Role::Loc, ty: FieldType::Attr { required: false } },
+        ];
+        own.iter().chain(implicit.iter().filter(move |f| !own.iter().any(|g| g.role == f.role))).filter(move |f| pick(&f.role))
     }
 
     #[inline]
