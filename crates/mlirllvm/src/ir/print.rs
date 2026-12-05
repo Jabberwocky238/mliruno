@@ -80,8 +80,10 @@ impl fmt::Display for Module {
         if !comdats.is_empty() {
             writeln!(f)?;
         }
+        let packed: BTreeSet<String> = self.types.iter().filter(|(_, t)| matches!(t, Some(Type::Struct { packed: true, .. }))).map(|(n, _)| n.clone()).collect();
         for g in &self.globals {
-            writeln!(f, "{g}")?;
+            g.write(f, &packed)?;
+            writeln!(f)?;
         }
         if !self.globals.is_empty() {
             writeln!(f)?;
@@ -90,7 +92,7 @@ impl fmt::Display for Module {
             if i > 0 {
                 writeln!(f)?;
             }
-            write!(f, "{func}")?;
+            func.write(f, &packed)?;
         }
         // the attribute groups, in number order
         let mut groups: Vec<(&String, &Vec<String>)> = self.attr_groups.iter().collect();
@@ -247,6 +249,13 @@ impl<'m> TypeFinder<'m> {
 
 impl fmt::Display for Global {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.write(f, &BTreeSet::new())
+    }
+}
+
+impl Global {
+    /// The global, `packed` the module's packed named struct types.
+    fn write(&self, f: &mut fmt::Formatter<'_>, packed: &BTreeSet<String>) -> fmt::Result {
         write!(f, "@{} =", quote_name(&self.name))?;
         if let Some(l) = &self.linkage {
             write!(f, " {l}")?;
@@ -264,7 +273,7 @@ impl fmt::Display for Global {
         write!(f, " {} {}", if self.constant { "constant" } else { "global" }, self.ty)?;
         if let Some(c) = &self.init {
             f.write_str(" ")?;
-            write_const(f, c)?;
+            write_const_in(f, c, packed)?;
         }
         if let Some(s) = &self.section {
             write!(f, ", section \"{}\"", escape_str(s.as_bytes()))?;
@@ -338,6 +347,8 @@ impl Slots {
 struct Writer<'f> {
     func: &'f Function,
     slots: Slots,
+    /// The module's packed named struct types.
+    packed: &'f BTreeSet<String>,
 }
 
 impl Writer<'_> {
@@ -355,7 +366,7 @@ impl Writer<'_> {
                 (None, Some(Some(n))) => write!(f, "%{n}"),
                 _ => write!(f, "%<badarg {a}>"),
             },
-            Value::Const(c) => write_const(f, c),
+            Value::Const(c) => write_const_in(f, c, self.packed),
         }
     }
 
@@ -405,6 +416,9 @@ impl Writer<'_> {
             }
             f.write_str(" ")?;
             self.value(f, a)?;
+        }
+        if call.forwards_varargs {
+            f.write_str(if inst.args.len() > 1 { ", ..." } else { "..." })?;
         }
         f.write_str(")")?;
         for w in &call.attrs.func {
@@ -767,6 +781,13 @@ fn write_gep_flags(f: &mut impl Write, fl: GepFlags) -> fmt::Result {
 
 impl fmt::Display for Function {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.write(f, &BTreeSet::new())
+    }
+}
+
+impl Function {
+    /// The function, `packed` the module's packed named struct types.
+    fn write(&self, f: &mut fmt::Formatter<'_>, packed: &BTreeSet<String>) -> fmt::Result {
         let define = !self.is_declaration();
         f.write_str(if define { "define" } else { "declare" })?;
         if let Some(l) = &self.linkage {
@@ -777,7 +798,7 @@ impl fmt::Display for Function {
         }
         write_attrs(f, &self.ret_attrs)?;
         write!(f, " {} @{}(", self.ret, quote_name(&self.name))?;
-        let w = Writer { func: self, slots: Slots::new(self) };
+        let w = Writer { func: self, slots: Slots::new(self), packed };
         for (i, p) in self.params.iter().enumerate() {
             if i > 0 {
                 f.write_str(", ")?;
@@ -831,8 +852,14 @@ impl fmt::Display for Function {
 
 /// A constant without its type.
 pub fn write_const(f: &mut impl Write, c: &Constant) -> fmt::Result {
+    write_const_in(f, c, &BTreeSet::new())
+}
+
+/// [`write_const`], `packed` the named struct types that are packed (their constants written
+/// `<{ ... }>`).
+fn write_const_in(f: &mut impl Write, c: &Constant, packed: &BTreeSet<String>) -> fmt::Result {
     if let Some(kind) = c.canonical_kind() {
-        return write_const(f, &Constant { ty: c.ty.clone(), kind });
+        return write_const_in(f, &Constant { ty: c.ty.clone(), kind }, packed);
     }
     match &c.kind {
         ConstKind::Int(v) => match c.ty {
@@ -854,12 +881,14 @@ pub fn write_const(f: &mut impl Write, c: &Constant) -> fmt::Result {
                 Type::Array(..) => ("[", "]"),
                 Type::Vector { .. } => ("<", ">"),
                 Type::Struct { packed: true, .. } => ("<{ ", " }>"),
+                Type::Named(n) if packed.contains(n) => ("<{ ", " }>"),
                 _ => ("{ ", " }"),
             };
             if es.is_empty() {
                 return f.write_str(match &c.ty {
                     Type::Array(..) => "[]",
                     Type::Struct { packed: true, .. } => "<{}>",
+                    Type::Named(n) if packed.contains(n) => "<{}>",
                     _ => "{}",
                 });
             }
@@ -869,13 +898,13 @@ pub fn write_const(f: &mut impl Write, c: &Constant) -> fmt::Result {
                     f.write_str(", ")?;
                 }
                 write!(f, "{} ", e.ty)?;
-                write_const(f, e)?;
+                write_const_in(f, e, packed)?;
             }
             f.write_str(close)
         }
         ConstKind::Splat(e) => {
             write!(f, "splat ({} ", e.ty)?;
-            write_const(f, e)?;
+            write_const_in(f, e, packed)?;
             f.write_str(")")
         }
         ConstKind::Global(n) => write!(f, "@{}", quote_name(n)),

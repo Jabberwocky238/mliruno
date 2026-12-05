@@ -160,6 +160,9 @@ pub struct Call {
     pub cc: String,
     pub fmf: FastMath,
     pub attrs: CallAttrs,
+    /// A `musttail` call of a varargs function forwarding its own variable arguments (`...`
+    /// last in its argument list).
+    pub forwards_varargs: bool,
 }
 
 /// `tail`, `musttail`, `notail` of a call.

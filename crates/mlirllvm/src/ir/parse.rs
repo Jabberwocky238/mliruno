@@ -1172,6 +1172,7 @@ impl Parser {
         let mut tys = Vec::new();
         while !self.eat(')') {
             if self.eat_ellipsis() {
+                call.forwards_varargs = true;
                 continue;
             }
             let ty = self.ty()?;
@@ -1377,20 +1378,21 @@ impl Parser {
                 self.expect(',')?;
                 let (bt, b) = self.typed_operand()?;
                 args.push(b);
+                // a vector of pointers if the pointer or an index is a vector (scalable as it is)
                 let mut vec = match &bt {
-                    Type::Vector { len, .. } => Some(*len),
+                    Type::Vector { len, scalable, .. } => Some((*len, *scalable)),
                     _ => None,
                 };
                 while self.is_punct(',') && Self::is_type_start(self.peek2()) && !matches!(self.peek2(), Tok::Local(_)) {
                     self.next();
                     let (it, i) = self.typed_operand()?;
-                    if let Type::Vector { len, .. } = it {
-                        vec = Some(len);
+                    if let Type::Vector { len, scalable, .. } = it {
+                        vec = Some((len, scalable));
                     }
                     args.push(i);
                 }
                 ty = match vec {
-                    Some(n) => Type::vector(n, bt.scalar().clone()),
+                    Some((len, scalable)) => Type::Vector { len, scalable, elem: Box::new(bt.scalar().clone()) },
                     None => bt,
                 };
                 Op::Gep { elem, flags }

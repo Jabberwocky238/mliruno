@@ -83,6 +83,17 @@ impl Type {
         matches!(self, Self::Void)
     }
 
+    /// Whether it is or holds a scalable vector (LLVM's `isScalableTy`; a named struct's body is
+    /// not looked at).
+    pub fn is_scalable(&self) -> bool {
+        match self {
+            Type::Vector { scalable, .. } => *scalable,
+            Type::Array(_, e) => e.is_scalable(),
+            Type::Struct { fields, .. } => fields.iter().any(Type::is_scalable),
+            _ => false,
+        }
+    }
+
     pub fn is_int(&self) -> bool {
         matches!(self, Self::Int(_))
     }
