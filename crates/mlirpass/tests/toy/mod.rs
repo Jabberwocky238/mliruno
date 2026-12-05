@@ -155,6 +155,60 @@ impl<'a> Registry for Toy<'a> {
     }
 }
 
+/// No memory effect of toy's computes its own: each is as declared
+impl<'a> mlirformat::MemoryEffectOpInterfaceOps<'a> for Toy<'a> {
+    fn visit_memory_effect_op_interface<V: mlirformat::MemoryEffectOpInterfaceVisitor<'a>>(&self, _: V) -> Option<V::Out> {
+        None
+    }
+}
+
+/// Toy has no text of its own, nor properties: its ops are built, run and checked, not read or
+/// written
+impl<'a> mlirformat::Registry<'a> for Toy<'a> {
+    /// Its one dialect: mlirpass's `Rewrites` of it walks this
+    type Dialects = (ToyDialect<'a>, ());
+
+    fn format_of(_: &str) -> Option<&'static mlirformat::FormatSpec> {
+        None
+    }
+    fn parse_custom<O: mlirformat::Registry<'a>>(_: &str, _: &mut mlirformat::Parser<'a, '_, O>) -> Option<mlirformat::R<(Self, OperationState<'a>)>> {
+        None
+    }
+    fn from_props(_: &str, _: &mut mlirformat::Fields) -> Option<Result<Self, mlircontext::Error>> {
+        None
+    }
+    fn props(&self) -> Result<Vec<(&'static str, mlirformat::Content)>, mlircontext::Error> {
+        Ok(Vec::new())
+    }
+    fn prop(&self, _: &str) -> Option<Attribute<'a>> {
+        None
+    }
+    fn set_prop(&mut self, _: &str, _: Option<Attribute<'a>>) -> Result<bool, mlircontext::Error> {
+        Ok(false)
+    }
+    fn print<O: mlirformat::Registry<'a>>(&self, _: OpId, _: &mut mlirformat::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        Err(core::fmt::Error)
+    }
+    fn result_names<O: mlirformat::Registry<'a>>(&self, _: &SSA<'a, O>, _: OpId) -> mlirformat::AsmNamed {
+        Vec::new()
+    }
+    fn arg_names<O: mlirformat::Registry<'a>>(&self, _: &SSA<'a, O>, _: OpId, _: usize, _: usize) -> mlirformat::AsmNamed {
+        Vec::new()
+    }
+    fn verify<O: mlirformat::Registry<'a>>(&self, _: &mlirformat::VerifyCx<'_, 'a, O>, _: OpId) -> Result<(), mlirformat::Invalid> {
+        Ok(())
+    }
+    fn verify_regions<O: mlirformat::Registry<'a>>(&self, _: &mlirformat::VerifyCx<'_, 'a, O>, _: OpId) -> Result<(), mlirformat::Invalid> {
+        Ok(())
+    }
+    fn verify_type<O: mlirformat::Registry<'a>>(_: &mlirformat::VerifyCx<'_, 'a, O>, _: &Type<'_>) -> Option<Result<(), mlirformat::Invalid>> {
+        None
+    }
+    fn verify_attr<O: mlirformat::Registry<'a>>(_: &mlirformat::VerifyCx<'_, 'a, O>, _: &Attribute<'_>) -> Option<Result<(), mlirformat::Invalid>> {
+        None
+    }
+}
+
 impl<'a, T> Contains<T> for Toy<'a>
 where
     ToyDialect<'a>: Contains<T>,
@@ -183,10 +237,6 @@ where
 }
 
 // ---- mlirpass's side of dialect `toy`, as a dialect's `mod.rs` of mlirpass writes it ----
-
-impl<'a> mlirpass::Rewrites<'a> for Toy<'a> {
-    type Dialects = (ToyDialect<'a>, ());
-}
 
 impl<'a, O: Registry + Contains<Const> + Contains<Add>> mlirpass::DialectRewrites<'a, O> for ToyDialect<'a> {
     type Folds = (Const, (Add, ()));

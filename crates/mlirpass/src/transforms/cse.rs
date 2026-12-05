@@ -18,7 +18,7 @@ use crate::pass::{Options, Pass};
 /// `cse`
 pub struct Cse;
 
-impl<'a, O: Registry, X: Executor + Sync> Pass<'a, O, X> for Cse {
+impl<'a, O: mlirformat::Registry<'a>, X: Executor + Sync> Pass<'a, O, X> for Cse {
     const NAME: &'static str = "cse";
     const OPTIONS: &'static [&'static str] = &[];
 
@@ -29,7 +29,7 @@ impl<'a, O: Registry, X: Executor + Sync> Pass<'a, O, X> for Cse {
 }
 
 /// CSE in the regions of `op`; whether anything changed
-pub fn cse<O: Registry>(ssa: &mut SSA<'_, O>, op: OpId) -> bool {
+pub fn cse<'a, O: mlirformat::Registry<'a>>(ssa: &mut SSA<'a, O>, op: OpId) -> bool {
     let dom = Dominance::new(ssa, op);
     let mut d = Driver { erase: Vec::new(), dom };
     let mut known = Known::default();
@@ -102,7 +102,7 @@ struct Driver {
 
 impl Driver {
     /// Whether an op between `from` and `to` (same block) may write what `from` reads
-    fn write_between<O: Registry>(ssa: &SSA<'_, O>, from: OpId, to: OpId) -> bool {
+    fn write_between<'a, O: mlirformat::Registry<'a>>(ssa: &SSA<'a, O>, from: OpId, to: OpId) -> bool {
         let reads: Vec<_> = effects(ssa, from).unwrap_or_default().into_iter().filter(|e| e.kind == EffectKind::Read).collect();
         let mut at = ssa.next_op(from);
         while let Some(o) = at.filter(|o| *o != to) {
@@ -118,7 +118,7 @@ impl Driver {
 
     /// `op`'s results replaced by `existing`'s. In a region without SSA dominance only the uses
     /// in ops not themselves about to be replaced are moved, and `op` goes only when unused.
-    fn replace<O: Registry>(&mut self, ssa: &mut SSA<'_, O>, known: &Known, op: OpId, existing: OpId, dominance: bool) {
+    fn replace<'a, O: mlirformat::Registry<'a>>(&mut self, ssa: &mut SSA<'a, O>, known: &Known, op: OpId, existing: OpId, dominance: bool) {
         let pairs: Vec<(ValueId, ValueId)> = ssa.results(op).iter().copied().zip(ssa.results(existing).iter().copied()).collect();
         if dominance {
             for (from, to) in pairs {
@@ -146,7 +146,7 @@ impl Driver {
         }
     }
 
-    fn operation<O: Registry>(&mut self, ssa: &mut SSA<'_, O>, known: &mut Known, op: OpId, dominance: bool) {
+    fn operation<'a, O: mlirformat::Registry<'a>>(&mut self, ssa: &mut SSA<'a, O>, known: &mut Known, op: OpId, dominance: bool) {
         if ssa.spec(op).traits.set.is_terminator {
             return;
         }
@@ -180,7 +180,7 @@ impl Driver {
         known.push(k, op);
     }
 
-    fn block<O: Registry>(&mut self, ssa: &mut SSA<'_, O>, known: &mut Known, block: BlockId, dominance: bool) {
+    fn block<'a, O: mlirformat::Registry<'a>>(&mut self, ssa: &mut SSA<'a, O>, known: &mut Known, block: BlockId, dominance: bool) {
         let ops: Vec<OpId> = ssa.block_ops(block).collect();
         for op in ops {
             if !ssa.contains(op) {
@@ -202,7 +202,7 @@ impl Driver {
         }
     }
 
-    fn region<O: Registry>(&mut self, ssa: &mut SSA<'_, O>, known: &mut Known, region: RegionId) {
+    fn region<'a, O: mlirformat::Registry<'a>>(&mut self, ssa: &mut SSA<'a, O>, known: &mut Known, region: RegionId) {
         let Some(&entry) = ssa.blocks(region).first() else { return };
         let dominance = has_ssa_dominance(ssa, region);
         if ssa.blocks(region).len() == 1 {
@@ -218,7 +218,7 @@ impl Driver {
     }
 
     /// A block and, under it, the blocks it dominates
-    fn node<O: Registry>(&mut self, ssa: &mut SSA<'_, O>, known: &mut Known, region: RegionId, b: BlockId) {
+    fn node<'a, O: mlirformat::Registry<'a>>(&mut self, ssa: &mut SSA<'a, O>, known: &mut Known, region: RegionId, b: BlockId) {
         known.open();
         self.block(ssa, known, b, true);
         for c in self.dom.children(region, b) {

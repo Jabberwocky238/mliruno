@@ -3,7 +3,7 @@
 
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
-use mlircontext::{BlockId, Def, Effect, EffectKind, Effects, OpId, RegionId, Registry, ValueId, SSA};
+use mlircontext::{BlockId, Def, Effect, EffectKind, EffectOn, Effects, OpId, RegionId, Registry, ValueId, SSA};
 
 /// Whether `op` has no memory effect of its own, as its declaration says (`effects(..)` empty, or
 /// recursive effects and nothing inside with one). An op whose effects are `Custom` or `Unknown`
@@ -61,17 +61,19 @@ pub fn is_speculatable<'a, O: mlirformat::Registry<'a> + mlirformat::Conditional
     }
 }
 
-/// The memory effects of `op`, as declared, with those of the ops inside when its effects are
-/// recursive (upstream `getEffectsRecursively`); `None` when they are not known
-pub fn effects<O: Registry>(ssa: &SSA<'_, O>, op: OpId) -> Option<Vec<Effect>> {
+/// The memory effects of `op`, as its `MemoryEffectOpInterface` computes them or else as
+/// declared, with those of the ops inside when its effects are recursive (upstream
+/// `getEffectsRecursively`); `None` when they are not known
+pub fn effects<'a, O: mlirformat::Registry<'a>>(ssa: &SSA<'a, O>, op: OpId) -> Option<Vec<Effect>> {
     let mut out = Vec::new();
     let mut stack = alloc::vec![op];
     while let Some(o) = stack.pop() {
         let t = &ssa.spec(o).traits;
-        match t.effects {
-            Effects::Known(e) => out.extend_from_slice(e),
-            Effects::Unknown | Effects::Custom if t.set.has_recursive_memory_effects => {}
-            Effects::Unknown | Effects::Custom => return None,
+        match (t.effects, mlirformat::op_effects(ssa, o)) {
+            (_, Some(computed)) => out.extend(computed.iter().map(|e| effect_of(ssa, o, e))),
+            (Effects::Known(e), None) => out.extend_from_slice(e),
+            (Effects::Unknown | Effects::Custom, None) if t.set.has_recursive_memory_effects => {}
+            (Effects::Unknown | Effects::Custom, None) => return None,
         }
         // what is inside an op whose effects are not recursive is its own business
         if t.set.has_recursive_memory_effects {
@@ -85,9 +87,38 @@ pub fn effects<O: Registry>(ssa: &SSA<'_, O>, op: OpId) -> Option<Vec<Effect>> {
     Some(out)
 }
 
+/// An effect `op` computed, as a declared one: on the operand or result it names (the op where
+/// it is neither), of its resource's name
+fn effect_of<'a, O: mlirformat::Registry<'a>>(ssa: &SSA<'a, O>, op: OpId, e: &mlirformat::EffectInstance) -> Effect {
+    let position = |vs: &[ValueId], v: ValueId| vs.iter().position(|x| *x == v).map(|i| i as u32);
+    let on = match e.value {
+        Some(v) => match (position(ssa.operands(op), v), position(ssa.results(op), v)) {
+            (Some(i), _) => EffectOn::Operand(i),
+            (None, Some(i)) => EffectOn::Result(i),
+            (None, None) => EffectOn::Op,
+        },
+        None => EffectOn::Op,
+    };
+    use mlirformat::Resource as R;
+    let resource = match e.resource {
+        R::Default => "DefaultResource",
+        R::AutomaticAllocationScope => "AutomaticAllocationScopeResource",
+        R::Test => "TestResource",
+        R::TestNonAddressable => "TestNonAddressableResource",
+        R::TestNonAddressableSubA => "TestNonAddressableSubAResource",
+        R::TestNonAddressableSubB => "TestNonAddressableSubBResource",
+        R::TestNonAddressableA => "TestNonAddressableAResource",
+        R::TestNonAddressableB => "TestNonAddressableBResource",
+        R::AccRuntimeCounters => "RuntimeCounters",
+        R::AccConstruct => "ConstructResource",
+        R::AccCurrentDeviceId => "CurrentDeviceIdResource",
+    };
+    Effect { kind: e.kind, on, resource }
+}
+
 /// Whether every effect of `op` (recursively) is of kind `kind`; an op of unknown effects has
 /// others
-pub fn has_only_effect<O: Registry>(ssa: &SSA<'_, O>, op: OpId, kind: EffectKind) -> bool {
+pub fn has_only_effect<'a, O: mlirformat::Registry<'a>>(ssa: &SSA<'a, O>, op: OpId, kind: EffectKind) -> bool {
     effects(ssa, op).is_some_and(|e| e.iter().all(|x| x.kind == kind))
 }
 

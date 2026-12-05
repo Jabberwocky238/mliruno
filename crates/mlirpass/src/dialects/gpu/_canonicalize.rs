@@ -77,7 +77,7 @@ pub(super) fn spaces<'a>(a: &Option<Attribute<'a>>) -> Option<Vec<Attribute<'a>>
 }
 
 /// Whether every effect of `o` (there is one at least) is of kind `kind`, on the op or on `v`
-pub(super) fn single<'a, O: Registry>(ssa: &SSA<'a, O>, o: OpId, kind: EffectKind, v: ValueId) -> bool {
+pub(super) fn single<'a, O: mlirformat::Registry<'a>>(ssa: &SSA<'a, O>, o: OpId, kind: EffectKind, v: ValueId) -> bool {
     let on = |e: &mlircontext::Effect| match e.on {
         EffectOn::Op => true,
         EffectOn::Operand(i) => ssa.operands(o).get(i as usize) == Some(&v),

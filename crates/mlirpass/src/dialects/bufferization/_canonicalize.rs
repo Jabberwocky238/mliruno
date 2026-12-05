@@ -28,12 +28,12 @@ pub(super) fn const_int<'a, O: BufferizationRegistry<'a>>(ssa: &SSA<'a, O>, v: V
 }
 
 /// Whether `op` has an effect of kind `kind` on `v`
-pub(super) fn effect_on<O: Registry>(ssa: &SSA<'_, O>, op: OpId, kind: EffectKind, v: ValueId) -> bool {
+pub(super) fn effect_on<'a, O: mlirformat::Registry<'a>>(ssa: &SSA<'a, O>, op: OpId, kind: EffectKind, v: ValueId) -> bool {
     effects(ssa, op).is_some_and(|es| es.iter().any(|e| e.kind == kind && on(ssa, op, e.on, v)))
 }
 
 /// Whether every effect of `op` (there is one at least) is of kind `kind` on `v`
-pub(super) fn single_effect_on<O: Registry>(ssa: &SSA<'_, O>, op: OpId, kind: EffectKind, v: ValueId) -> bool {
+pub(super) fn single_effect_on<'a, O: mlirformat::Registry<'a>>(ssa: &SSA<'a, O>, op: OpId, kind: EffectKind, v: ValueId) -> bool {
     effects(ssa, op).is_some_and(|es| !es.is_empty() && es.iter().all(|e| e.kind == kind && on(ssa, op, e.on, v)))
 }
 
