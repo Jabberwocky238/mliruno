@@ -4,8 +4,10 @@
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
-use mlircontext::{ApInt, Attribute, Const, Contains, Dim, OpId, Registry, ShapedKind, Type, ValueId, SSA};
-use mlirformat::{arith, memref, vector};
+use mlircontext::{ApInt, Attribute, Const, Contains, Dim, OpId, ShapedKind, Type, ValueId, SSA};
+use mlirformat::{arith, memref, tensor, ub, vector};
+
+use super::_canonicalize::vrank;
 
 /// The shape of a vector type and which of its dimensions are scalable
 pub(super) fn vshape(t: &Type<'_>) -> Option<(Vec<i64>, Vec<bool>)> {
@@ -23,14 +25,14 @@ pub(super) fn elem<'x, 'a>(t: &'x Type<'a>) -> &'x Type<'a> {
 }
 
 /// What vector's folds and patterns ask of a registry: mlirformat's (properties by name) and the
-/// ops they read and make
+/// ops they look at or make
 pub(super) trait VectorRegistry<'a>:
     mlirformat::Registry<'a>
     + Contains<vector::ExtractOp<'a>>
     + Contains<vector::InsertOp<'a>>
     + Contains<vector::BroadcastOp<'a>>
     + Contains<vector::ShapeCastOp<'a>>
-    + Contains<vector::ShuffleOp<'a>>
+    + Contains<vector::Shuffle<'a>>
     + Contains<vector::TransposeOp<'a>>
     + Contains<vector::ExtractStridedSliceOp<'a>>
     + Contains<vector::InsertStridedSliceOp<'a>>
@@ -43,6 +45,42 @@ pub(super) trait VectorRegistry<'a>:
     + Contains<vector::BitCastOp<'a>>
     + Contains<arith::Constant<'a>>
     + Contains<memref::CastOp<'a>>
+    + Contains<arith::AddI<'a>>
+    + Contains<arith::AddF<'a>>
+    + Contains<arith::MulI<'a>>
+    + Contains<arith::MulF<'a>>
+    + Contains<arith::AndI<'a>>
+    + Contains<arith::OrI<'a>>
+    + Contains<arith::XOrI<'a>>
+    + Contains<arith::MaxNumF<'a>>
+    + Contains<arith::MaximumF<'a>>
+    + Contains<arith::MinNumF<'a>>
+    + Contains<arith::MinimumF<'a>>
+    + Contains<arith::MaxSI<'a>>
+    + Contains<arith::MinSI<'a>>
+    + Contains<arith::MaxUI<'a>>
+    + Contains<arith::MinUI<'a>>
+    + Contains<arith::Select<'a>>
+    + Contains<vector::ContractionOp<'a>>
+    + Contains<arith::SubI<'a>>
+    + Contains<arith::CmpI<'a>>
+    + Contains<tensor::CastOp<'a>>
+    + Contains<ub::PoisonOp<'a>>
+    + Contains<vector::CompressStoreOp<'a>>
+    + Contains<vector::DeinterleaveOp<'a>>
+    + Contains<vector::ExpandLoadOp<'a>>
+    + Contains<vector::GatherOp<'a>>
+    + Contains<vector::InterleaveOp<'a>>
+    + Contains<vector::MaskOp<'a>>
+    + Contains<vector::MaskedLoadOp<'a>>
+    + Contains<vector::MaskedStoreOp<'a>>
+    + Contains<vector::MultiDimReductionOp<'a>>
+    + Contains<vector::ReductionOp<'a>>
+    + Contains<vector::ScatterOp<'a>>
+    + Contains<vector::StepOp<'a>>
+    + Contains<vector::VectorScaleOp<'a>>
+    + Contains<vector::LoadOp<'a>>
+    + Contains<vector::StoreOp<'a>>
 {
 }
 
@@ -52,7 +90,7 @@ impl<'a, O> VectorRegistry<'a> for O where
         + Contains<vector::InsertOp<'a>>
         + Contains<vector::BroadcastOp<'a>>
         + Contains<vector::ShapeCastOp<'a>>
-        + Contains<vector::ShuffleOp<'a>>
+        + Contains<vector::Shuffle<'a>>
         + Contains<vector::TransposeOp<'a>>
         + Contains<vector::ExtractStridedSliceOp<'a>>
         + Contains<vector::InsertStridedSliceOp<'a>>
@@ -65,6 +103,42 @@ impl<'a, O> VectorRegistry<'a> for O where
         + Contains<vector::BitCastOp<'a>>
         + Contains<arith::Constant<'a>>
         + Contains<memref::CastOp<'a>>
+        + Contains<arith::AddI<'a>>
+        + Contains<arith::AddF<'a>>
+        + Contains<arith::MulI<'a>>
+        + Contains<arith::MulF<'a>>
+        + Contains<arith::AndI<'a>>
+        + Contains<arith::OrI<'a>>
+        + Contains<arith::XOrI<'a>>
+        + Contains<arith::MaxNumF<'a>>
+        + Contains<arith::MaximumF<'a>>
+        + Contains<arith::MinNumF<'a>>
+        + Contains<arith::MinimumF<'a>>
+        + Contains<arith::MaxSI<'a>>
+        + Contains<arith::MinSI<'a>>
+        + Contains<arith::MaxUI<'a>>
+        + Contains<arith::MinUI<'a>>
+        + Contains<arith::Select<'a>>
+        + Contains<vector::ContractionOp<'a>>
+        + Contains<arith::SubI<'a>>
+        + Contains<arith::CmpI<'a>>
+        + Contains<tensor::CastOp<'a>>
+        + Contains<ub::PoisonOp<'a>>
+        + Contains<vector::CompressStoreOp<'a>>
+        + Contains<vector::DeinterleaveOp<'a>>
+        + Contains<vector::ExpandLoadOp<'a>>
+        + Contains<vector::GatherOp<'a>>
+        + Contains<vector::InterleaveOp<'a>>
+        + Contains<vector::MaskOp<'a>>
+        + Contains<vector::MaskedLoadOp<'a>>
+        + Contains<vector::MaskedStoreOp<'a>>
+        + Contains<vector::MultiDimReductionOp<'a>>
+        + Contains<vector::ReductionOp<'a>>
+        + Contains<vector::ScatterOp<'a>>
+        + Contains<vector::StepOp<'a>>
+        + Contains<vector::VectorScaleOp<'a>>
+        + Contains<vector::LoadOp<'a>>
+        + Contains<vector::StoreOp<'a>>
 {
 }
 
@@ -94,7 +168,7 @@ impl Perm {
 pub(super) trait VectorIr<'a, O> {
     fn prop(&self, op: OpId, name: &str) -> Option<Attribute<'a>>;
     fn set_prop(&mut self, op: OpId, name: &str, a: Attribute<'a>);
-    fn def<T>(&self, v: ValueId) -> Option<OpId>
+    fn def_of<T>(&self, v: ValueId) -> Option<OpId>
     where
         O: Contains<T>;
     fn result_ty(&self, op: OpId) -> Type<'a>;
@@ -140,7 +214,7 @@ impl<'a, O: VectorRegistry<'a>> VectorIr<'a, O> for SSA<'a, O> {
             let _ = mlirformat::Op::set_prop(x, name, a);
         } else if let Some(x) = self.get_mut::<vector::InsertOp<'a>>(op) {
             let _ = mlirformat::Op::set_prop(x, name, a);
-        } else if let Some(x) = self.get_mut::<vector::ShuffleOp<'a>>(op) {
+        } else if let Some(x) = self.get_mut::<vector::Shuffle<'a>>(op) {
             let _ = mlirformat::Op::set_prop(x, name, a);
         } else if let Some(x) = self.get_mut::<vector::ExtractStridedSliceOp<'a>>(op) {
             let _ = mlirformat::Op::set_prop(x, name, a);
@@ -153,7 +227,7 @@ impl<'a, O: VectorRegistry<'a>> VectorIr<'a, O> for SSA<'a, O> {
         }
     }
 
-    fn def<T>(&self, v: ValueId) -> Option<OpId>
+    fn def_of<T>(&self, v: ValueId) -> Option<OpId>
     where
         O: Contains<T>,
     {
@@ -198,7 +272,7 @@ impl<'a, O: VectorRegistry<'a>> VectorIr<'a, O> for SSA<'a, O> {
         let mut folded = false;
         for i in 0..self.operands(op).len() {
             let v = self.operand(op, i);
-            let Some(c) = self.def::<memref::CastOp<'a>>(v) else { continue };
+            let Some(c) = self.def_of::<memref::CastOp<'a>>(v) else { continue };
             let src = self.operand(c, 0);
             let ranked = matches!(self.value_type(src), Type::Shaped(s) if s.kind == ShapedKind::MemRef && s.shape.is_some());
             if Some(v) != inner && ranked {
@@ -210,7 +284,7 @@ impl<'a, O: VectorRegistry<'a>> VectorIr<'a, O> for SSA<'a, O> {
     }
 
     fn dense_array(&self, op: OpId, name: &str) -> Vec<i64> {
-        self[op].get(name).as_ref().and_then(Attribute::dense_values).unwrap_or_default()
+        self.prop(op, name).as_ref().and_then(Attribute::dense_values).unwrap_or_default()
     }
 
     fn set_dense_array(&mut self, op: OpId, name: &str, v: &[i64]) {
@@ -301,7 +375,7 @@ impl<'a, O: VectorRegistry<'a>> VectorIr<'a, O> for SSA<'a, O> {
                 }
             } else if self.is::<vector::CreateMaskOp<'a>>(d) {
                 for o in self.operands(d) {
-                    if let Some(c) = self.def::<arith::Constant<'a>>(*o).and_then(|c| Const::try_from(&self.prop(c, "value")?).ok()).and_then(|c| c.as_int())
+                    if let Some(c) = self.def_of::<arith::Constant<'a>>(*o).and_then(|c| Const::try_from(&self.prop(c, "value")?).ok()).and_then(|c| c.as_int())
                         && c.signed() <= 0
                     {
                         return Some(false);

@@ -1,49 +1,96 @@
+//! `vector.insert_strided_slice`: its fold (upstream `InsertStridedSliceOp::fold`, in `_canonicalize.rs` with the other vector ops'); its canonicalization patterns (upstream `VectorOps.cpp`)
 
-// ---- canonicalization patterns: legacy code moved here as it was, to port onto SSA<O> ----
+use alloc::vec::Vec;
+use mlircontext::{Attribute, Const, Contains, OpId, Scalar, SSA};
+use mlirformat::{arith, vector};
 
-    #[rewrite(vector::InsertStridedSliceOp)]
-    fn fold_insert_strided_slice_splat<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: vector::InsertStridedSliceOp<'a>) -> bool {
-        let b = &*rw.body;
-        let dst = b[op].operands()[1];
-        let Some(s) = splat_source(b, b[op].operands()[0]) else { return false };
+use super::_canonicalize::*;
+use crate::rewrite::{Canonicalize, Fold, FoldResult, Operands, Pattern, Rewriter};
+
+impl<'a, O: VectorRegistry<'a>> Fold<'a, O> for vector::InsertStridedSliceOp<'a> {
+    fn fold(ssa: &mut SSA<'a, O>, op: OpId, c: Operands<'_, 'a>) -> FoldResult<'a> {
+        Folder { b: ssa, op, c }.fold(VectorFold::InsertStridedSlice)
+    }
+}
+
+impl<'a, O: VectorRegistry<'a>> Canonicalize<'a, O> for vector::InsertStridedSliceOp<'a> {
+    type Patterns = (FoldInsertStridedSliceSplat, (FoldInsertStridedSliceOfExtract, (InsertStridedSliceConstantFolder, ())));
+}
+
+// ---- canonicalization patterns ----
+
+/// `FoldInsertStridedSliceSplat` (upstream's canonicalization pattern of the name)
+pub struct FoldInsertStridedSliceSplat;
+
+impl<'a, O: VectorRegistry<'a>> Pattern<'a, O> for FoldInsertStridedSliceSplat {
+    const NAME: &'static str = "FoldInsertStridedSliceSplat";
+
+    fn matches(op: &O) -> bool {
+        Contains::<vector::InsertStridedSliceOp<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let b = rw.ssa();
+        let dst = b.operand(op, 1);
+        let Some(s) = splat_source(b, b.operand(op, 0)) else { return false };
         if splat_source(b, dst) != Some(s) {
             return false;
         }
         rw.replace_op(op, &[dst]);
         true
     }
+}
 
-    #[rewrite(vector::InsertStridedSliceOp)]
-    fn fold_insert_strided_slice_of_extract<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: vector::InsertStridedSliceOp<'a>) -> bool {
-        let b = &*rw.body;
-        let Some(es) = b.def_of::<vector::ExtractStridedSliceOp>(b[op].operands()[0]) else { return false };
-        let dst = b[op].operands()[1];
-        if b[es].operands()[0] != dst || b[es].get("strides") != b[op].get("strides") || b[es].get("offsets") != b[op].get("offsets") {
+/// `FoldInsertStridedSliceOfExtract` (upstream's canonicalization pattern of the name)
+pub struct FoldInsertStridedSliceOfExtract;
+
+impl<'a, O: VectorRegistry<'a>> Pattern<'a, O> for FoldInsertStridedSliceOfExtract {
+    const NAME: &'static str = "FoldInsertStridedSliceOfExtract";
+
+    fn matches(op: &O) -> bool {
+        Contains::<vector::InsertStridedSliceOp<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let b = rw.ssa();
+        let Some(es) = b.def_of::<vector::ExtractStridedSliceOp<'a>>(b.operand(op, 0)) else { return false };
+        let dst = b.operand(op, 1);
+        if b.operand(es, 0) != dst || b.prop(es, "strides") != b.prop(op, "strides") || b.prop(es, "offsets") != b.prop(op, "offsets") {
             return false;
         }
         rw.replace_op(op, &[dst]);
         true
     }
+}
 
-    #[rewrite(vector::InsertStridedSliceOp)]
-    fn insert_strided_slice_constant_folder<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: vector::InsertStridedSliceOp<'a>) -> bool {
-        let b = &*rw.body;
-        let (src, dst) = (b[op].operands()[0], b[op].operands()[1]);
+/// `InsertStridedSliceConstantFolder` (upstream's canonicalization pattern of the name)
+pub struct InsertStridedSliceConstantFolder;
+
+impl<'a, O: VectorRegistry<'a>> Pattern<'a, O> for InsertStridedSliceConstantFolder {
+    const NAME: &'static str = "InsertStridedSliceConstantFolder";
+
+    fn matches(op: &O) -> bool {
+        Contains::<vector::InsertStridedSliceOp<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let b = rw.ssa();
+        let (src, dst) = (b.operand(op, 0), b.operand(op, 1));
         let (Some(da), Some(sa)) = (b.constant_of(dst), b.constant_of(src)) else { return false };
-        let dt = b[dst].ty.clone();
+        let dt = b.value_type(dst).clone();
         let Some((ds, dsc)) = vshape(&dt) else { return false };
         if dsc.contains(&true) {
             return false;
         }
         let dn: i64 = ds.iter().product();
-        if dn > 256 && b[dst].uses.len() != 1 {
+        if dn > 256 && b.uses(dst).len() != 1 {
             return false;
         }
         if da.is_poison() || sa.is_poison() || b.ints(op, "strides").iter().any(|s| *s != 1) {
             return false;
         }
         let (Ok(dc), Ok(sc)) = (Const::try_from(&da), Const::try_from(&sa)) else { return false };
-        let Some((ss, _)) = vshape(&b[src].ty) else { return false };
+        let Some((ss, _)) = vshape(b.value_type(src)) else { return false };
         let rank_diff = ds.len() - ss.len();
         let offsets = b.ints(op, "offsets");
         let dst_st = strides(&ds);
@@ -71,6 +118,7 @@
             }
         }
         let c: Attribute = Const { ty: dt.clone(), values, elements: true }.into();
-        rw.replace_by(op, arith::Constant { value: c, result: dt, ..Default::default() });
+        replace_by(rw, op, (arith::Constant { value: c, ..Default::default() }, arith::Constant::state(arith::ConstantParts { result: dt }, Vec::new(), None)));
         true
     }
+}

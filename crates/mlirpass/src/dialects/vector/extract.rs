@@ -1,37 +1,74 @@
+//! `vector.extract`: its fold (upstream `ExtractOp::fold`, in `_canonicalize.rs` with the other vector ops'); its canonicalization patterns (upstream `VectorOps.cpp`)
 
-// ---- canonicalization patterns: legacy code moved here as it was, to port onto SSA<O> ----
+use alloc::vec::Vec;
+use mlircontext::{ApInt, Attribute, Const, Contains, Dim, OpId, Scalar, Type, ValueId, SSA};
+use mlirformat::{arith, vector};
 
-    #[rewrite(vector::ExtractOp)]
-    fn extract_op_from_broadcast<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: vector::ExtractOp<'a>) -> bool {
-        let b = &*rw.body;
-        let Some(def) = b.def_op(b[op].operands()[0]).filter(|d| b.broadcast_like(*d)) else { return false };
-        let rt = b.result_ty(op);
-        if vrank(&rt).is_none() {
-            return false;
-        }
-        let src = b[def].operands()[0];
-        if !broadcastable(&b[src].ty, &rt) {
-            return false;
-        }
-        rw.replace_broadcast(op, src, rt)
+use super::_canonicalize::*;
+use crate::rewrite::{Canonicalize, Fold, FoldResult, Operands, Pattern, Rewriter};
+
+impl<'a, O: VectorRegistry<'a>> Fold<'a, O> for vector::ExtractOp<'a> {
+    fn fold(ssa: &mut SSA<'a, O>, op: OpId, c: Operands<'_, 'a>) -> FoldResult<'a> {
+        Folder { b: ssa, op, c }.fold(VectorFold::Extract)
+    }
+}
+
+impl<'a, O: VectorRegistry<'a>> Canonicalize<'a, O> for vector::ExtractOp<'a> {
+    type Patterns = (ExtractOpFromBroadcast, (ExtractOpFromCreateMask, (ExtractOpFromConstantMask, (ExtractToShapeCast, (FoldExtractFromInsertUnitDim, (ExtractFromShapeCastToShapeCast, (ExtractFromFromElements, ())))))));
+}
+
+// ---- canonicalization patterns ----
+
+/// `ExtractOpFromBroadcast` (upstream's canonicalization pattern of the name)
+pub struct ExtractOpFromBroadcast;
+
+impl<'a, O: VectorRegistry<'a>> Pattern<'a, O> for ExtractOpFromBroadcast {
+    const NAME: &'static str = "ExtractOpFromBroadcast";
+
+    fn matches(op: &O) -> bool {
+        Contains::<vector::ExtractOp<'a>>::as_op(op).is_some()
     }
 
-    #[rewrite(vector::ExtractOp)]
-    fn extract_op_from_create_mask<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: vector::ExtractOp<'a>) -> bool {
-        let b = &*rw.body;
-        let Some(cm) = b.def_of::<vector::CreateMaskOp>(b[op].operands()[0]) else { return false };
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let b = rw.ssa();
+        let Some(def) = b.defining_op(b.operand(op, 0)).filter(|d| b.broadcast_like(*d)) else { return false };
         let rt = b.result_ty(op);
         if vrank(&rt).is_none() {
             return false;
         }
-        let operands = b[cm].operands();
+        let src = b.operand(def, 0);
+        if !broadcastable(b.value_type(src), &rt) {
+            return false;
+        }
+        replace_broadcast(rw, op, src, rt)
+    }
+}
+
+/// `ExtractOpFromCreateMask` (upstream's canonicalization pattern of the name)
+pub struct ExtractOpFromCreateMask;
+
+impl<'a, O: VectorRegistry<'a>> Pattern<'a, O> for ExtractOpFromCreateMask {
+    const NAME: &'static str = "ExtractOpFromCreateMask";
+
+    fn matches(op: &O) -> bool {
+        Contains::<vector::ExtractOp<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let b = rw.ssa();
+        let Some(cm) = b.def_of::<vector::CreateMaskOp<'a>>(b.operand(op, 0)) else { return false };
+        let rt = b.result_ty(op);
+        if vrank(&rt).is_none() {
+            return false;
+        }
+        let operands = b.operands(cm).to_vec();
         let pos = b.static_position(op);
         let (mshape, _) = vshape(&b.result_ty(cm)).unwrap_or_default();
         let mut unknown = false;
-        let mut all_false = b.mask_format(b[op].operands()[0]) == Some(false);
+        let mut all_false = b.mask_format(b.operand(op, 0)) == Some(false);
         let mut i = 0;
         while !all_false && i < pos.len() {
-            let Some(bound) = b.def_of::<arith::Constant>(operands[i]).and_then(|c| b.const_index(b[c].results[0])) else {
+            let Some(bound) = b.def_of::<arith::Constant<'a>>(operands[i]).and_then(|c| b.const_index(b.result(c, 0))) else {
                 unknown = true;
                 i += 1;
                 continue;
@@ -45,29 +82,39 @@
         }
         if all_false {
             let c: Attribute = Const::splat(Scalar::Int(ApInt::new(1, 0)), rt.clone()).into();
-            rw.replace_by(op, arith::Constant { value: c, result: rt, ..Default::default() });
+            replace_by(rw, op, (arith::Constant { value: c, ..Default::default() }, arith::Constant::state(arith::ConstantParts { result: rt }, Vec::new(), None)));
         } else if !unknown {
-            { let o_: &[ValueId] = &operands[pos.len()..]; rw.replace_by(op, vector::CreateMaskOp { mask_dim_sizes: o_[0..].to_vec(), mask_dim_sizes_ty: Type::Index, result: rt, ..Default::default() }) };
+            { let o_: &[ValueId] = &operands[pos.len()..]; replace_by(rw, op, (vector::CreateMaskOp { ..Default::default() }, vector::CreateMaskOp::state(vector::CreateMaskOpParts { mask_dim_sizes: o_[0..].to_vec(), mask_dim_sizes_ty: Type::Index, result: rt }, Vec::new(), None))) };
         } else {
             return false;
         }
         true
     }
+}
 
-    #[rewrite(vector::ExtractOp)]
-    fn extract_op_from_constant_mask<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: vector::ExtractOp<'a>) -> bool {
-        let b = &*rw.body;
-        let Some(cm) = b.def_of::<vector::ConstantMaskOp>(b[op].operands()[0]) else { return false };
+/// `ExtractOpFromConstantMask` (upstream's canonicalization pattern of the name)
+pub struct ExtractOpFromConstantMask;
+
+impl<'a, O: VectorRegistry<'a>> Pattern<'a, O> for ExtractOpFromConstantMask {
+    const NAME: &'static str = "ExtractOpFromConstantMask";
+
+    fn matches(op: &O) -> bool {
+        Contains::<vector::ExtractOp<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let b = rw.ssa();
+        let Some(cm) = b.def_of::<vector::ConstantMaskOp<'a>>(b.operand(op, 0)) else { return false };
         let rt = b.result_ty(op);
         let pos = b.static_position(op);
         let sizes = b.dense_array(cm, "mask_dim_sizes");
         let (mshape, _) = vshape(&b.result_ty(cm)).unwrap_or_default();
-        let constant = |rw: &mut crate::Rewriter<'_, 'a>, v: bool| {
+        let constant = |rw: &mut Rewriter<'_, 'a, O>, v: bool| {
             let value: Attribute = match &rt {
                 Type::Shaped(_) => Const::splat(Scalar::Int(ApInt::new(1, i128::from(v))), rt.clone()).into(),
                 _ => Attribute::Bool(v),
             };
-            rw.replace_by(op, arith::Constant { value, result: rt.clone(), ..Default::default() });
+            replace_by(rw, op, (arith::Constant { value, ..Default::default() }, arith::Constant::state(arith::ConstantParts { result: rt.clone() }, Vec::new(), None)));
         };
         for (i, p) in pos.iter().enumerate() {
             if *p == Dim::DYNAMIC {
@@ -83,36 +130,56 @@
         }
         if vrank(&rt).is_some() {
             let inner = sizes[pos.len()..].to_vec();
-            rw.replace_by(op, vector::ConstantMaskOp { mask_dim_sizes: Attribute::dense_i64(&inner), result: rt, ..Default::default() });
+            replace_by(rw, op, (vector::ConstantMaskOp { mask_dim_sizes: Attribute::dense_i64(&inner), ..Default::default() }, vector::ConstantMaskOp::state(vector::ConstantMaskOpParts { result: rt }, Vec::new(), None)));
         } else {
             constant(rw, true);
         }
         true
     }
+}
 
-    #[rewrite(vector::ExtractOp)]
-    fn extract_to_shape_cast<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: vector::ExtractOp<'a>) -> bool {
-        let b = &*rw.body;
+/// `ExtractToShapeCast` (upstream's canonicalization pattern of the name)
+pub struct ExtractToShapeCast;
+
+impl<'a, O: VectorRegistry<'a>> Pattern<'a, O> for ExtractToShapeCast {
+    const NAME: &'static str = "ExtractToShapeCast";
+
+    fn matches(op: &O) -> bool {
+        Contains::<vector::ExtractOp<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let b = rw.ssa();
         let rt = b.result_ty(op);
         let (Some(n), Some(m)) = (vshape(&rt).map(|(s, _)| s.iter().product::<i64>()), vshape(&b.operand_ty(op, 0)).map(|(s, _)| s.iter().product::<i64>())) else { return false };
         if vrank(&rt).is_none() || n != m {
             return false;
         }
-        if !b.mixed_position(op).iter().all(|p| *p == Ok(0) || p.err().is_some_and(|v| b.ofr_int(mlirformat::interfaces::types::Ofr::V(v)) == Some(0))) {
+        if !b.mixed_position(op).iter().all(|p| *p == Ok(0) || p.err().is_some_and(|v| b.const_index(v) == Some(0))) {
             return false;
         }
-        let src = b[op].operands()[0];
-        rw.replace_by(op, vector::ShapeCastOp { source: src, source_ty: rw.body[src].ty.clone(), result: rt, ..Default::default() });
+        let src = b.operand(op, 0);
+        { let new__ = (vector::ShapeCastOp { ..Default::default() }, vector::ShapeCastOp::state(vector::ShapeCastOpParts { source: src, source_ty: rw.ssa().value_type(src).clone(), result: rt }, Vec::new(), None)); replace_by(rw, op, new__) };
         true
     }
+}
 
-    #[rewrite(vector::ExtractOp)]
-    fn fold_extract_from_insert_unit_dim<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: vector::ExtractOp<'a>) -> bool {
-        let b = &*rw.body;
+/// `FoldExtractFromInsertUnitDim` (upstream's canonicalization pattern of the name)
+pub struct FoldExtractFromInsertUnitDim;
+
+impl<'a, O: VectorRegistry<'a>> Pattern<'a, O> for FoldExtractFromInsertUnitDim {
+    const NAME: &'static str = "FoldExtractFromInsertUnitDim";
+
+    fn matches(op: &O) -> bool {
+        Contains::<vector::ExtractOp<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let b = rw.ssa();
         if b.has_dynamic_position(op) {
             return false;
         }
-        let Some(ins) = b.def_of::<vector::InsertOp>(b[op].operands()[0]) else { return false };
+        let Some(ins) = b.def_of::<vector::InsertOp<'a>>(b.operand(op, 0)) else { return false };
         if b.has_dynamic_position(ins) {
             return false;
         }
@@ -124,33 +191,53 @@
         if ss[ep.len()..].iter().any(|d| *d != 1) {
             return false;
         }
-        let value = b[ins].operands()[0];
+        let value = b.operand(ins, 0);
         let rt = b.result_ty(op);
-        if vrank(&b[value].ty).is_some() { rw.replace_shape_cast(op, value, rt) } else { rw.replace_broadcast(op, value, rt) }
+        if vrank(b.value_type(value)).is_some() { replace_shape_cast(rw, op, value, rt) } else { replace_broadcast(rw, op, value, rt) }
+    }
+}
+
+/// `ExtractFromShapeCastToShapeCast` (upstream's canonicalization pattern of the name)
+pub struct ExtractFromShapeCastToShapeCast;
+
+impl<'a, O: VectorRegistry<'a>> Pattern<'a, O> for ExtractFromShapeCastToShapeCast {
+    const NAME: &'static str = "ExtractFromShapeCastToShapeCast";
+
+    fn matches(op: &O) -> bool {
+        Contains::<vector::ExtractOp<'a>>::as_op(op).is_some()
     }
 
-    #[rewrite(vector::ExtractOp)]
-    fn extract_from_shape_cast_to_shape_cast<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: vector::ExtractOp<'a>) -> bool {
-        let b = &*rw.body;
-        let Some(sc) = b.def_of::<vector::ShapeCastOp>(b[op].operands()[0]) else { return false };
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let b = rw.ssa();
+        let Some(sc) = b.def_of::<vector::ShapeCastOp<'a>>(b.operand(op, 0)) else { return false };
         let rt = b.result_ty(op);
         let (Some((ts, _)), Some((ss, _))) = (vshape(&rt), vshape(&b.operand_ty(sc, 0))) else { return false };
         if ts.iter().product::<i64>() != ss.iter().product::<i64>() {
             return false;
         }
-        let s = b[sc].operands()[0];
-        rw.replace_shape_cast(op, s, rt)
+        let s = b.operand(sc, 0);
+        replace_shape_cast(rw, op, s, rt)
+    }
+}
+
+/// `ExtractFromFromElements` (upstream's canonicalization pattern of the name)
+pub struct ExtractFromFromElements;
+
+impl<'a, O: VectorRegistry<'a>> Pattern<'a, O> for ExtractFromFromElements {
+    const NAME: &'static str = "ExtractFromFromElements";
+
+    fn matches(op: &O) -> bool {
+        Contains::<vector::ExtractOp<'a>>::as_op(op).is_some()
     }
 
-    #[rewrite(vector::ExtractOp)]
-    fn extract_from_from_elements<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: vector::ExtractOp<'a>) -> bool {
-        let b = &*rw.body;
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let b = rw.ssa();
         if b.has_dynamic_position(op) {
             return false;
         }
         let rt = b.result_ty(op);
         let Some((rs, rsc)) = vshape(&rt) else { return false };
-        let Some(fe) = b.def_of::<vector::FromElementsOp>(b[op].operands()[0]) else { return false };
+        let Some(fe) = b.def_of::<vector::FromElementsOp<'a>>(b.operand(op, 0)) else { return false };
         let Some((is, isc)) = vshape(&b.result_ty(fe)) else { return false };
         if rsc.contains(&true) || isc.contains(&true) {
             return false;
@@ -159,7 +246,8 @@
         first.extend(core::iter::repeat_n(0, rs.len()));
         let flat = linearize(&first, &strides(&is)) as usize;
         let n: i64 = rs.iter().product();
-        let elems = b[fe].operands()[flat..flat + n as usize].to_vec();
-        { let o_: &[ValueId] = &elems; rw.replace_by(op, vector::FromElementsOp { elements: o_[0..].to_vec(), elements_ty: rw.body.types(&o_[0..]), dest: rt, ..Default::default() }) };
+        let elems = b.operands(fe).to_vec()[flat..flat + n as usize].to_vec();
+        { let o_: &[ValueId] = &elems; { let new__ = (vector::FromElementsOp { ..Default::default() }, vector::FromElementsOp::state(vector::FromElementsOpParts { elements: o_[0..].to_vec(), elements_ty: types(rw.ssa(), &o_[0..]), dest: rt }, Vec::new(), None)); replace_by(rw, op, new__) } };
         true
     }
+}

@@ -1,7 +1,28 @@
+//! `vector.expandload`: its canonicalization patterns (upstream `VectorOps.cpp`)
 
-// ---- canonicalization patterns: legacy code moved here as it was, to port onto SSA<O> ----
+use mlircontext::{Contains, OpId};
+use mlirformat::vector;
 
-    #[rewrite(vector::ExpandLoadOp)]
-    fn expand_load_folder<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: vector::ExpandLoadOp<'a>) -> bool {
-        Self::masked_load_fold(rw, op)
+use super::_canonicalize::*;
+use crate::rewrite::{Canonicalize, Pattern, Rewriter};
+
+impl<'a, O: VectorRegistry<'a>> Canonicalize<'a, O> for vector::ExpandLoadOp<'a> {
+    type Patterns = (ExpandLoadFolder, ());
+}
+
+// ---- canonicalization patterns ----
+
+/// `ExpandLoadFolder` (upstream's canonicalization pattern of the name)
+pub struct ExpandLoadFolder;
+
+impl<'a, O: VectorRegistry<'a>> Pattern<'a, O> for ExpandLoadFolder {
+    const NAME: &'static str = "ExpandLoadFolder";
+
+    fn matches(op: &O) -> bool {
+        Contains::<vector::ExpandLoadOp<'a>>::as_op(op).is_some()
     }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        masked_load_fold(rw, op)
+    }
+}

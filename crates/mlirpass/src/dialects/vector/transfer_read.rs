@@ -1,12 +1,40 @@
+//! `vector.transfer_read`: its fold (upstream `TransferReadOp::fold`, in `_canonicalize.rs` with the other vector ops'); its canonicalization patterns (upstream `VectorOps.cpp`)
 
-// ---- canonicalization patterns: legacy code moved here as it was, to port onto SSA<O> ----
+use alloc::vec;
+use alloc::vec::Vec;
+use mlircontext::{Attribute, Contains, OpId, ShapedKind, Type, ValueId, SSA};
+use mlirformat::vector;
 
-    #[rewrite(vector::TransferReadOp)]
-    fn transfer_read_after_write_to_broadcast<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: vector::TransferReadOp<'a>) -> bool {
-        let b = &*rw.body;
-        let Some(write) = b.def_of::<vector::TransferWriteOp>(b[op].operands()[0]) else { return false };
-        let tensor = |v: ValueId| matches!(&b[v].ty, Type::Shaped(s) if s.kind == ShapedKind::Tensor);
-        if !tensor(b[op].operands()[0]) || !tensor(b[write].operands()[1]) {
+use super::_canonicalize::*;
+use crate::rewrite::{Canonicalize, Fold, FoldResult, Operands, Pattern, Rewriter};
+
+impl<'a, O: VectorRegistry<'a>> Fold<'a, O> for vector::TransferReadOp<'a> {
+    fn fold(ssa: &mut SSA<'a, O>, op: OpId, c: Operands<'_, 'a>) -> FoldResult<'a> {
+        Folder { b: ssa, op, c }.fold(VectorFold::TransferRead)
+    }
+}
+
+impl<'a, O: VectorRegistry<'a>> Canonicalize<'a, O> for vector::TransferReadOp<'a> {
+    type Patterns = (TransferReadAfterWriteToBroadcast, ());
+}
+
+// ---- canonicalization patterns ----
+
+/// `TransferReadAfterWriteToBroadcast` (upstream's canonicalization pattern of the name)
+pub struct TransferReadAfterWriteToBroadcast;
+
+impl<'a, O: VectorRegistry<'a>> Pattern<'a, O> for TransferReadAfterWriteToBroadcast {
+    const NAME: &'static str = "TransferReadAfterWriteToBroadcast";
+
+    fn matches(op: &O) -> bool {
+        Contains::<vector::TransferReadOp<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let b = rw.ssa();
+        let Some(write) = b.def_of::<vector::TransferWriteOp<'a>>(b.operand(op, 0)) else { return false };
+        let tensor = |v: ValueId| matches!(b.value_type(v), Type::Shaped(s) if s.kind == ShapedKind::Tensor);
+        if !tensor(b.operand(op, 0)) || !tensor(b.operand(write, 1)) {
             return false;
         }
         if b.transfer_mask(op).is_some() || b.transfer_mask(write).is_some() || b.transfer_indices(op) != b.transfer_indices(write) || b.out_of_bounds(op) || b.out_of_bounds(write) {
@@ -14,8 +42,8 @@
         }
         let (Some(rp), Some(wp)) = (b.perm(op), b.perm(write)) else { return false };
         let read_ty = b.result_ty(op);
-        let written = b[write].operands()[0];
-        let (Some((rshape, rscal)), Some((wshape, _))) = (vshape(&read_ty), vshape(&b[written].ty)) else { return false };
+        let written = b.operand(write, 0);
+        let (Some((rshape, rscal)), Some((wshape, _))) = (vshape(&read_ty), vshape(b.value_type(written))) else { return false };
         let chunk = |p: &Perm, shape: &[i64]| {
             let mut c = vec![1i64; p.dims];
             for (r, n) in p.results.iter().zip(shape) {
@@ -50,8 +78,9 @@
         }
         let bty = Type::vector(&shape, &scal, read_ty.element_type().clone());
         rw.set_before(op);
-        let bc = rw.emit(vector::BroadcastOp { source: written, source_ty: rw.body[written].ty.clone(), vector: bty, ..Default::default() });
-        let bv = rw.body[bc].results[0];
-        rw.replace_by(op, vector::TransposeOp { vector: bv, permutation: Attribute::dense_i64(&perm), vector_ty: rw.body[bv].ty.clone(), result: read_ty, ..Default::default() });
+        let bc = { let new__ = (vector::BroadcastOp { ..Default::default() }, vector::BroadcastOp::state(vector::BroadcastOpParts { source: written, source_ty: rw.ssa().value_type(written).clone(), vector: bty }, Vec::new(), None)); emit(rw, new__) };
+        let bv = rw.ssa().result(bc, 0);
+        { let new__ = (vector::TransposeOp { permutation: Attribute::dense_i64(&perm), ..Default::default() }, vector::TransposeOp::state(vector::TransposeOpParts { vector: bv, vector_ty: rw.ssa().value_type(bv).clone(), result: read_ty }, Vec::new(), None)); replace_by(rw, op, new__) };
         true
     }
+}

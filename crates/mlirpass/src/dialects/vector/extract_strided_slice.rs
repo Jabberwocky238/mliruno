@@ -1,54 +1,102 @@
+//! `vector.extract_strided_slice`: its fold (upstream `ExtractStridedSliceOp::fold`, in `_canonicalize.rs` with the other vector ops'); its canonicalization patterns (upstream `VectorOps.cpp`)
 
-// ---- canonicalization patterns: legacy code moved here as it was, to port onto SSA<O> ----
+use alloc::vec;
+use alloc::vec::Vec;
+use mlircontext::{Attribute, Contains, OpId, Type, ValueId, SSA};
+use mlirformat::{arith, vector};
 
-    #[rewrite(vector::ExtractStridedSliceOp)]
-    fn strided_slice_folder<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: vector::ExtractStridedSliceOp<'a>) -> bool {
-        let b = &*rw.body;
-        let Some(first) = b.def_of::<vector::ExtractStridedSliceOp>(b[op].operands()[0]) else { return false };
+use super::_canonicalize::*;
+use crate::rewrite::{Canonicalize, Fold, FoldResult, Operands, Pattern, Rewriter};
+
+impl<'a, O: VectorRegistry<'a>> Fold<'a, O> for vector::ExtractStridedSliceOp<'a> {
+    fn fold(ssa: &mut SSA<'a, O>, op: OpId, c: Operands<'_, 'a>) -> FoldResult<'a> {
+        Folder { b: ssa, op, c }.fold(VectorFold::ExtractStridedSlice)
+    }
+}
+
+impl<'a, O: VectorRegistry<'a>> Canonicalize<'a, O> for vector::ExtractStridedSliceOp<'a> {
+    type Patterns = (StridedSliceFolder, (StridedSliceCreateMaskFolder, (StridedSliceConstantMaskFolder, (StridedSliceBroadcast, (StridedSliceSplat, (ContiguousExtractStridedSliceToExtract, ()))))));
+}
+
+// ---- canonicalization patterns ----
+
+/// `StridedSliceFolder` (upstream's canonicalization pattern of the name)
+pub struct StridedSliceFolder;
+
+impl<'a, O: VectorRegistry<'a>> Pattern<'a, O> for StridedSliceFolder {
+    const NAME: &'static str = "StridedSliceFolder";
+
+    fn matches(op: &O) -> bool {
+        Contains::<vector::ExtractStridedSliceOp<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let b = rw.ssa();
+        let Some(first) = b.def_of::<vector::ExtractStridedSliceOp<'a>>(b.operand(op, 0)) else { return false };
         if [op, first].iter().any(|o| b.ints(*o, "strides").iter().any(|s| *s != 1)) {
             return false;
         }
         let (o1, s1, o2, s2) = (b.ints(first, "offsets"), b.ints(first, "sizes"), b.ints(op, "offsets"), b.ints(op, "sizes"));
-        let src = b[first].operands()[0];
-        let Some(shape) = b[src].ty.shape().map(|d| d.iter().map(|x| if let mlirformat::Dim::Static(n) | mlirformat::Dim::Scalable(n) = x { *n } else { 0 }).collect::<Vec<i64>>()) else { return false };
+        let src = b.operand(first, 0);
+        let Some(shape) = b.value_type(src).shape().map(|d| d.iter().map(|x| if let mlircontext::Dim::Static(n) | mlircontext::Dim::Scalable(n) = x { *n } else { 0 }).collect::<Vec<i64>>()) else { return false };
         let rank = o1.len().max(o2.len());
         let offsets: Vec<i64> = (0..rank).map(|i| o1.get(i).copied().unwrap_or(0) + o2.get(i).copied().unwrap_or(0)).collect();
         let sizes: Vec<i64> = (0..rank).map(|i| s2.get(i).or(s1.get(i)).copied().unwrap_or(shape[i])).collect();
         let rt = b.result_ty(op);
-        let st = b[src].ty.clone();
-        rw.replace_by(op, vector::ExtractStridedSliceOp { source: src, offsets: Attribute::int_array(&offsets), sizes: Attribute::int_array(&sizes), strides: Attribute::int_array(&vec![1; rank]), source_ty: st, result: rt, ..Default::default() });
+        let st = b.value_type(src).clone();
+        replace_by(rw, op, (vector::ExtractStridedSliceOp { offsets: Attribute::int_array(&offsets), sizes: Attribute::int_array(&sizes), strides: Attribute::int_array(&vec![1; rank]), ..Default::default() }, vector::ExtractStridedSliceOp::state(vector::ExtractStridedSliceOpParts { source: src, source_ty: st, result: rt }, Vec::new(), None)));
         true
     }
+}
 
-    #[rewrite(vector::ExtractStridedSliceOp)]
-    fn strided_slice_create_mask_folder<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: vector::ExtractStridedSliceOp<'a>) -> bool {
-        let b = &*rw.body;
-        let Some(cm) = b.def_of::<vector::CreateMaskOp>(b[op].operands()[0]) else { return false };
+/// `StridedSliceCreateMaskFolder` (upstream's canonicalization pattern of the name)
+pub struct StridedSliceCreateMaskFolder;
+
+impl<'a, O: VectorRegistry<'a>> Pattern<'a, O> for StridedSliceCreateMaskFolder {
+    const NAME: &'static str = "StridedSliceCreateMaskFolder";
+
+    fn matches(op: &O) -> bool {
+        Contains::<vector::ExtractStridedSliceOp<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let b = rw.ssa();
+        let Some(cm) = b.def_of::<vector::CreateMaskOp<'a>>(b.operand(op, 0)) else { return false };
         if b.ints(op, "strides").iter().any(|s| *s != 1) {
             return false;
         }
-        let sizes = b[cm].operands();
+        let sizes = b.operands(cm).to_vec();
         let offsets = b.ints(op, "offsets");
         let n = offsets.len().min(b.ints(op, "sizes").len()).min(sizes.len());
         let rt = b.result_ty(op);
         rw.set_before(op);
         let mut new = Vec::new();
         for i in 0..n {
-            let ty = rw.body[sizes[i]].ty.clone();
-            let c = rw.emit(arith::Constant { value: Attribute::Int { lit: alloc::format!("{}", offsets[i]).into(), ty: Some(ty.clone()) }, result: ty.clone(), ..Default::default() });
-            let cv = rw.body[c].results[0];
-            let s = rw.emit(arith::SubI { lhs: sizes[i], rhs: cv, result: ty, ..Default::default() });
-            new.push(rw.body[s].results[0]);
+            let ty = rw.ssa().value_type(sizes[i]).clone();
+            let c = emit(rw, (arith::Constant { value: Attribute::Int { lit: alloc::format!("{}", offsets[i]).into(), ty: Some(ty.clone()) }, ..Default::default() }, arith::Constant::state(arith::ConstantParts { result: ty.clone() }, Vec::new(), None)));
+            let cv = rw.ssa().result(c, 0);
+            let s = emit(rw, (arith::SubI { ..Default::default() }, arith::SubI::state(arith::SubIParts { lhs: sizes[i], rhs: cv, result: ty }, Vec::new(), None)));
+            new.push(rw.ssa().result(s, 0));
         }
         new.extend(&sizes[n..]);
-        { let o_: &[ValueId] = &new; rw.replace_by(op, vector::CreateMaskOp { mask_dim_sizes: o_[0..].to_vec(), mask_dim_sizes_ty: Type::Index, result: rt, ..Default::default() }) };
+        { let o_: &[ValueId] = &new; replace_by(rw, op, (vector::CreateMaskOp { ..Default::default() }, vector::CreateMaskOp::state(vector::CreateMaskOpParts { mask_dim_sizes: o_[0..].to_vec(), mask_dim_sizes_ty: Type::Index, result: rt }, Vec::new(), None))) };
         true
     }
+}
 
-    #[rewrite(vector::ExtractStridedSliceOp)]
-    fn strided_slice_constant_mask_folder<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: vector::ExtractStridedSliceOp<'a>) -> bool {
-        let b = &*rw.body;
-        let Some(cm) = b.def_of::<vector::ConstantMaskOp>(b[op].operands()[0]) else { return false };
+/// `StridedSliceConstantMaskFolder` (upstream's canonicalization pattern of the name)
+pub struct StridedSliceConstantMaskFolder;
+
+impl<'a, O: VectorRegistry<'a>> Pattern<'a, O> for StridedSliceConstantMaskFolder {
+    const NAME: &'static str = "StridedSliceConstantMaskFolder";
+
+    fn matches(op: &O) -> bool {
+        Contains::<vector::ExtractStridedSliceOp<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let b = rw.ssa();
+        let Some(cm) = b.def_of::<vector::ConstantMaskOp<'a>>(b.operand(op, 0)) else { return false };
         if b.ints(op, "strides").iter().any(|s| *s != 1) {
             return false;
         }
@@ -60,16 +108,26 @@
             new = vec![0; dims.len()];
         }
         let rt = b.result_ty(op);
-        rw.replace_by(op, vector::ConstantMaskOp { mask_dim_sizes: Attribute::dense_i64(&new), result: rt, ..Default::default() });
+        replace_by(rw, op, (vector::ConstantMaskOp { mask_dim_sizes: Attribute::dense_i64(&new), ..Default::default() }, vector::ConstantMaskOp::state(vector::ConstantMaskOpParts { result: rt }, Vec::new(), None)));
         true
     }
+}
 
-    #[rewrite(vector::ExtractStridedSliceOp)]
-    fn strided_slice_broadcast<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: vector::ExtractStridedSliceOp<'a>) -> bool {
-        let b = &*rw.body;
-        let Some(bc) = b.def_of::<vector::BroadcastOp>(b[op].operands()[0]) else { return false };
-        let src = b[bc].operands()[0];
-        let (ss, ssc) = vshape(&b[src].ty).unwrap_or_default();
+/// `StridedSliceBroadcast` (upstream's canonicalization pattern of the name)
+pub struct StridedSliceBroadcast;
+
+impl<'a, O: VectorRegistry<'a>> Pattern<'a, O> for StridedSliceBroadcast {
+    const NAME: &'static str = "StridedSliceBroadcast";
+
+    fn matches(op: &O) -> bool {
+        Contains::<vector::ExtractStridedSliceOp<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let b = rw.ssa();
+        let Some(bc) = b.def_of::<vector::BroadcastOp<'a>>(b.operand(op, 0)) else { return false };
+        let src = b.operand(bc, 0);
+        let (ss, ssc) = vshape(b.value_type(src)).unwrap_or_default();
         let rt = b.result_ty(op);
         let Some((ds, _)) = vshape(&rt) else { return false };
         let diff = ds.len() - ss.len();
@@ -87,30 +145,50 @@
             }
             let mut shape = ss.clone();
             shape[..sizes.len()].copy_from_slice(&sizes);
-            let t = Type::vector(&shape, &ssc, elem(&b[src].ty).clone());
+            let t = Type::vector(&shape, &ssc, elem(b.value_type(src)).clone());
             rw.set_before(op);
-            let o = rw.emit(vector::ExtractStridedSliceOp { source: src, offsets: Attribute::int_array(&offsets), sizes: Attribute::int_array(&sizes), strides: Attribute::int_array(&st), source_ty: rw.body[src].ty.clone(), result: t, ..Default::default() });
-            source = rw.body[o].results[0];
+            let o = { let new__ = (vector::ExtractStridedSliceOp { offsets: Attribute::int_array(&offsets), sizes: Attribute::int_array(&sizes), strides: Attribute::int_array(&st), ..Default::default() }, vector::ExtractStridedSliceOp::state(vector::ExtractStridedSliceOpParts { source: src, source_ty: rw.ssa().value_type(src).clone(), result: t }, Vec::new(), None)); emit(rw, new__) };
+            source = rw.ssa().result(o, 0);
         }
-        rw.replace_broadcast(op, source, rt)
+        replace_broadcast(rw, op, source, rt)
+    }
+}
+
+/// `StridedSliceSplat` (upstream's canonicalization pattern of the name)
+pub struct StridedSliceSplat;
+
+impl<'a, O: VectorRegistry<'a>> Pattern<'a, O> for StridedSliceSplat {
+    const NAME: &'static str = "StridedSliceSplat";
+
+    fn matches(op: &O) -> bool {
+        Contains::<vector::ExtractStridedSliceOp<'a>>::as_op(op).is_some()
     }
 
-    #[rewrite(vector::ExtractStridedSliceOp)]
-    fn strided_slice_splat<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: vector::ExtractStridedSliceOp<'a>) -> bool {
-        let b = &*rw.body;
-        let Some(s) = splat_source(b, b[op].operands()[0]) else { return false };
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let b = rw.ssa();
+        let Some(s) = splat_source(b, b.operand(op, 0)) else { return false };
         let rt = b.result_ty(op);
-        rw.replace_broadcast(op, s, rt)
+        replace_broadcast(rw, op, s, rt)
+    }
+}
+
+/// `ContiguousExtractStridedSliceToExtract` (upstream's canonicalization pattern of the name)
+pub struct ContiguousExtractStridedSliceToExtract;
+
+impl<'a, O: VectorRegistry<'a>> Pattern<'a, O> for ContiguousExtractStridedSliceToExtract {
+    const NAME: &'static str = "ContiguousExtractStridedSliceToExtract";
+
+    fn matches(op: &O) -> bool {
+        Contains::<vector::ExtractStridedSliceOp<'a>>::as_op(op).is_some()
     }
 
-    #[rewrite(vector::ExtractStridedSliceOp)]
-    fn contiguous_extract_strided_slice_to_extract<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: vector::ExtractStridedSliceOp<'a>) -> bool {
-        let b = &*rw.body;
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let b = rw.ssa();
         if b.ints(op, "strides").iter().any(|s| *s != 1) {
             return false;
         }
-        let src = b[op].operands()[0];
-        let Some((ss, ssc)) = vshape(&b[src].ty) else { return false };
+        let src = b.operand(op, 0);
+        let Some((ss, ssc)) = vshape(b.value_type(src)) else { return false };
         if ssc.contains(&true) || ss.is_empty() {
             return false;
         }
@@ -128,6 +206,7 @@
         let offsets = b.ints(op, "offsets");
         let rt = b.result_ty(op);
         rw.set_before(op);
-        let x = rw.vextract(src, &offsets[..n]);
-        rw.replace_shape_cast(op, x, rt)
+        let x = vextract(rw, src, &offsets[..n]);
+        replace_shape_cast(rw, op, x, rt)
     }
+}

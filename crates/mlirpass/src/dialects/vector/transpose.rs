@@ -1,58 +1,126 @@
+//! `vector.transpose`: its fold (upstream `TransposeOp::fold`, in `_canonicalize.rs` with the other vector ops'); its canonicalization patterns (upstream `VectorOps.cpp`)
 
-// ---- canonicalization patterns: legacy code moved here as it was, to port onto SSA<O> ----
+use alloc::vec;
+use alloc::vec::Vec;
+use mlircontext::{Attribute, Contains, OpId, Type, ValueId, SSA};
+use mlirformat::vector;
 
-    #[rewrite(vector::TransposeOp)]
-    fn fold_transpose_create_mask<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: vector::TransposeOp<'a>) -> bool {
-        let b = &*rw.body;
-        let src = b[op].operands()[0];
-        let perm = b.dense_array(op, "permutation");
-        let rt = b.result_ty(op);
-        if let Some(cm) = b.def_of::<vector::CreateMaskOp>(src) {
-            let ops: Vec<ValueId> = perm.iter().map(|p| b[cm].operands()[*p as usize]).collect();
-            { let o_: &[ValueId] = &ops; rw.replace_by(op, vector::CreateMaskOp { mask_dim_sizes: o_[0..].to_vec(), mask_dim_sizes_ty: Type::Index, result: rt, ..Default::default() }) };
-            return true;
-        }
-        let Some(cm) = b.def_of::<vector::ConstantMaskOp>(src) else { return false };
-        let dims = b.dense_array(cm, "mask_dim_sizes");
-        let new: Vec<i64> = perm.iter().map(|p| dims[*p as usize]).collect();
-        rw.replace_by(op, vector::ConstantMaskOp { mask_dim_sizes: Attribute::dense_i64(&new), result: rt, ..Default::default() });
-        true
+use super::_canonicalize::*;
+use crate::rewrite::{Canonicalize, Fold, FoldResult, Operands, Pattern, Rewriter};
+
+impl<'a, O: VectorRegistry<'a>> Fold<'a, O> for vector::TransposeOp<'a> {
+    fn fold(ssa: &mut SSA<'a, O>, op: OpId, c: Operands<'_, 'a>) -> FoldResult<'a> {
+        Folder { b: ssa, op, c }.fold(VectorFold::Transpose)
+    }
+}
+
+impl<'a, O: VectorRegistry<'a>> Canonicalize<'a, O> for vector::TransposeOp<'a> {
+    type Patterns = (FoldTransposeCreateMask, (FoldTransposeShapeCast, (TransposeFolder, (FoldTransposeSplat, (FoldTransposeFromElements, (FoldTransposeBroadcast, ()))))));
+}
+
+// ---- canonicalization patterns ----
+
+/// `FoldTransposeCreateMask` (upstream's canonicalization pattern of the name)
+pub struct FoldTransposeCreateMask;
+
+impl<'a, O: VectorRegistry<'a>> Pattern<'a, O> for FoldTransposeCreateMask {
+    const NAME: &'static str = "FoldTransposeCreateMask";
+
+    fn matches(op: &O) -> bool {
+        Contains::<vector::TransposeOp<'a>>::as_op(op).is_some()
     }
 
-    #[rewrite(vector::TransposeOp)]
-    fn fold_transpose_shape_cast<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: vector::TransposeOp<'a>) -> bool {
-        let b = &*rw.body;
-        let Some(sc) = b.def_of::<vector::ShapeCastOp>(b[op].operands()[0]) else { return false };
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let b = rw.ssa();
+        let src = b.operand(op, 0);
+        let perm = b.dense_array(op, "permutation");
+        let rt = b.result_ty(op);
+        if let Some(cm) = b.def_of::<vector::CreateMaskOp<'a>>(src) {
+            let ops: Vec<ValueId> = perm.iter().map(|p| b.operands(cm).to_vec()[*p as usize]).collect();
+            { let o_: &[ValueId] = &ops; replace_by(rw, op, (vector::CreateMaskOp { ..Default::default() }, vector::CreateMaskOp::state(vector::CreateMaskOpParts { mask_dim_sizes: o_[0..].to_vec(), mask_dim_sizes_ty: Type::Index, result: rt }, Vec::new(), None))) };
+            return true;
+        }
+        let Some(cm) = b.def_of::<vector::ConstantMaskOp<'a>>(src) else { return false };
+        let dims = b.dense_array(cm, "mask_dim_sizes");
+        let new: Vec<i64> = perm.iter().map(|p| dims[*p as usize]).collect();
+        replace_by(rw, op, (vector::ConstantMaskOp { mask_dim_sizes: Attribute::dense_i64(&new), ..Default::default() }, vector::ConstantMaskOp::state(vector::ConstantMaskOpParts { result: rt }, Vec::new(), None)));
+        true
+    }
+}
+
+/// `FoldTransposeShapeCast` (upstream's canonicalization pattern of the name)
+pub struct FoldTransposeShapeCast;
+
+impl<'a, O: VectorRegistry<'a>> Pattern<'a, O> for FoldTransposeShapeCast {
+    const NAME: &'static str = "FoldTransposeShapeCast";
+
+    fn matches(op: &O) -> bool {
+        Contains::<vector::TransposeOp<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let b = rw.ssa();
+        let Some(sc) = b.def_of::<vector::ShapeCastOp<'a>>(b.operand(op, 0)) else { return false };
         if !b.order_preserving(op) {
             return false;
         }
-        let (s, rt) = (b[sc].operands()[0], b.result_ty(op));
-        rw.replace_shape_cast(op, s, rt)
+        let (s, rt) = (b.operand(sc, 0), b.result_ty(op));
+        replace_shape_cast(rw, op, s, rt)
+    }
+}
+
+/// `TransposeFolder` (upstream's canonicalization pattern of the name)
+pub struct TransposeFolder;
+
+impl<'a, O: VectorRegistry<'a>> Pattern<'a, O> for TransposeFolder {
+    const NAME: &'static str = "TransposeFolder";
+
+    fn matches(op: &O) -> bool {
+        Contains::<vector::TransposeOp<'a>>::as_op(op).is_some()
     }
 
-    #[rewrite(vector::TransposeOp)]
-    fn transpose_folder<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: vector::TransposeOp<'a>) -> bool {
-        let b = &*rw.body;
-        let Some(parent) = b.def_of::<vector::TransposeOp>(b[op].operands()[0]) else { return false };
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let b = rw.ssa();
+        let Some(parent) = b.def_of::<vector::TransposeOp<'a>>(b.operand(op, 0)) else { return false };
         let (p1, p2) = (b.dense_array(parent, "permutation"), b.dense_array(op, "permutation"));
         let perm: Vec<i64> = p2.iter().map(|i| p1[*i as usize]).collect();
-        let (s, rt) = (b[parent].operands()[0], b.result_ty(op));
-        rw.replace_by(op, vector::TransposeOp { vector: s, permutation: Attribute::dense_i64(&perm), vector_ty: rw.body[s].ty.clone(), result: rt, ..Default::default() });
+        let (s, rt) = (b.operand(parent, 0), b.result_ty(op));
+        { let new__ = (vector::TransposeOp { permutation: Attribute::dense_i64(&perm), ..Default::default() }, vector::TransposeOp::state(vector::TransposeOpParts { vector: s, vector_ty: rw.ssa().value_type(s).clone(), result: rt }, Vec::new(), None)); replace_by(rw, op, new__) };
         true
     }
+}
 
-    #[rewrite(vector::TransposeOp)]
-    fn fold_transpose_splat<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: vector::TransposeOp<'a>) -> bool {
-        let b = &*rw.body;
-        let Some(s) = splat_source(b, b[op].operands()[0]) else { return false };
-        let rt = b.result_ty(op);
-        rw.replace_broadcast(op, s, rt)
+/// `FoldTransposeSplat` (upstream's canonicalization pattern of the name)
+pub struct FoldTransposeSplat;
+
+impl<'a, O: VectorRegistry<'a>> Pattern<'a, O> for FoldTransposeSplat {
+    const NAME: &'static str = "FoldTransposeSplat";
+
+    fn matches(op: &O) -> bool {
+        Contains::<vector::TransposeOp<'a>>::as_op(op).is_some()
     }
 
-    #[rewrite(vector::TransposeOp)]
-    fn fold_transpose_from_elements<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: vector::TransposeOp<'a>) -> bool {
-        let b = &*rw.body;
-        let Some(fe) = b.def_of::<vector::FromElementsOp>(b[op].operands()[0]) else { return false };
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let b = rw.ssa();
+        let Some(s) = splat_source(b, b.operand(op, 0)) else { return false };
+        let rt = b.result_ty(op);
+        replace_broadcast(rw, op, s, rt)
+    }
+}
+
+/// `FoldTransposeFromElements` (upstream's canonicalization pattern of the name)
+pub struct FoldTransposeFromElements;
+
+impl<'a, O: VectorRegistry<'a>> Pattern<'a, O> for FoldTransposeFromElements {
+    const NAME: &'static str = "FoldTransposeFromElements";
+
+    fn matches(op: &O) -> bool {
+        Contains::<vector::TransposeOp<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let b = rw.ssa();
+        let Some(fe) = b.def_of::<vector::FromElementsOp<'a>>(b.operand(op, 0)) else { return false };
         let (Some((ss, _)), rt) = (vshape(&b.result_ty(fe)), b.result_ty(op)) else { return false };
         let Some((ds, _)) = vshape(&rt) else { return false };
         let perm = b.dense_array(op, "permutation");
@@ -61,7 +129,7 @@
             inv[*p as usize] = i;
         }
         let (sst, dst) = (strides(&ss), strides(&ds));
-        let old = b[fe].operands();
+        let old = b.operands(fe).to_vec();
         let n: i64 = ds.iter().product();
         let new: Vec<ValueId> = (0..n)
             .map(|lin| {
@@ -71,17 +139,27 @@
                 old[linearize(&si, &sst) as usize]
             })
             .collect();
-        { let o_: &[ValueId] = &new; rw.replace_by(op, vector::FromElementsOp { elements: o_[0..].to_vec(), elements_ty: rw.body.types(&o_[0..]), dest: rt, ..Default::default() }) };
+        { let o_: &[ValueId] = &new; { let new__ = (vector::FromElementsOp { ..Default::default() }, vector::FromElementsOp::state(vector::FromElementsOpParts { elements: o_[0..].to_vec(), elements_ty: types(rw.ssa(), &o_[0..]), dest: rt }, Vec::new(), None)); replace_by(rw, op, new__) } };
         true
     }
+}
 
-    #[rewrite(vector::TransposeOp)]
-    fn fold_transpose_broadcast<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: vector::TransposeOp<'a>) -> bool {
-        let b = &*rw.body;
-        let Some(bc) = b.def_of::<vector::BroadcastOp>(b[op].operands()[0]) else { return false };
-        let src = b[bc].operands()[0];
+/// `FoldTransposeBroadcast` (upstream's canonicalization pattern of the name)
+pub struct FoldTransposeBroadcast;
+
+impl<'a, O: VectorRegistry<'a>> Pattern<'a, O> for FoldTransposeBroadcast {
+    const NAME: &'static str = "FoldTransposeBroadcast";
+
+    fn matches(op: &O) -> bool {
+        Contains::<vector::TransposeOp<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let b = rw.ssa();
+        let Some(bc) = b.def_of::<vector::BroadcastOp<'a>>(b.operand(op, 0)) else { return false };
+        let src = b.operand(bc, 0);
         let rt = b.result_ty(op);
-        if let Some((is, _)) = vshape(&b[src].ty) {
+        if let Some((is, _)) = vshape(b.value_type(src)) {
             let perm = b.dense_array(op, "permutation");
             let delta = vrank(&rt).unwrap_or(0) - is.len();
             let mut low = 0usize;
@@ -96,5 +174,6 @@
                 }
             }
         }
-        rw.replace_broadcast(op, src, rt)
+        replace_broadcast(rw, op, src, rt)
     }
+}

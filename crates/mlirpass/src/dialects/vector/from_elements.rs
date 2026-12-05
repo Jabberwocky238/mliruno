@@ -1,20 +1,57 @@
+//! `vector.from_elements`: its fold (upstream `FromElementsOp::fold`, in `_canonicalize.rs` with the other vector ops'); its canonicalization patterns (upstream `VectorOps.cpp`)
 
-// ---- canonicalization patterns: legacy code moved here as it was, to port onto SSA<O> ----
+use alloc::vec::Vec;
+use mlircontext::{Contains, OpId, SSA};
+use mlirformat::vector;
 
-    #[rewrite(vector::FromElementsOp)]
-    fn from_elements_as_broadcast<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: vector::FromElementsOp<'a>) -> bool {
-        let b = &*rw.body;
-        let e = &b[op].operands();
+use super::_canonicalize::*;
+use crate::rewrite::{Canonicalize, Fold, FoldResult, Operands, Pattern, Rewriter};
+
+impl<'a, O: VectorRegistry<'a>> Fold<'a, O> for vector::FromElementsOp<'a> {
+    fn fold(ssa: &mut SSA<'a, O>, op: OpId, c: Operands<'_, 'a>) -> FoldResult<'a> {
+        Folder { b: ssa, op, c }.fold(VectorFold::FromElements)
+    }
+}
+
+impl<'a, O: VectorRegistry<'a>> Canonicalize<'a, O> for vector::FromElementsOp<'a> {
+    type Patterns = (FromElementsAsBroadcast, (FromElementsToShapeCast, ()));
+}
+
+// ---- canonicalization patterns ----
+
+/// `FromElementsAsBroadcast` (upstream's canonicalization pattern of the name)
+pub struct FromElementsAsBroadcast;
+
+impl<'a, O: VectorRegistry<'a>> Pattern<'a, O> for FromElementsAsBroadcast {
+    const NAME: &'static str = "FromElementsAsBroadcast";
+
+    fn matches(op: &O) -> bool {
+        Contains::<vector::FromElementsOp<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let b = rw.ssa();
+        let e = b.operands(op);
         if e.is_empty() || !e.iter().all(|v| *v == e[0]) {
             return false;
         }
         let (s, rt) = (e[0], b.result_ty(op));
-        rw.replace_broadcast(op, s, rt)
+        replace_broadcast(rw, op, s, rt)
+    }
+}
+
+/// `FromElementsToShapeCast` (upstream's canonicalization pattern of the name)
+pub struct FromElementsToShapeCast;
+
+impl<'a, O: VectorRegistry<'a>> Pattern<'a, O> for FromElementsToShapeCast {
+    const NAME: &'static str = "FromElementsToShapeCast";
+
+    fn matches(op: &O) -> bool {
+        Contains::<vector::FromElementsOp<'a>>::as_op(op).is_some()
     }
 
-    #[rewrite(vector::FromElementsOp)]
-    fn from_elements_to_shape_cast<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: vector::FromElementsOp<'a>) -> bool {
-        let b = &*rw.body;
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let b = rw.ssa();
         let rt = b.result_ty(op);
         let Some((rs, _)) = vshape(&rt) else { return false };
         let num: i64 = rs.iter().product();
@@ -24,16 +61,16 @@
         let mut source = None;
         let mut combined = Vec::new();
         let mut expected = Vec::new();
-        for (i, e) in b[op].operands().iter().enumerate() {
-            let Some(ex) = b.def_of::<vector::ExtractOp>(*e) else { return false };
-            let src = b[ex].operands()[0];
+        for (i, e) in b.operands(op).to_vec().iter().enumerate() {
+            let Some(ex) = b.def_of::<vector::ExtractOp<'a>>(*e) else { return false };
+            let src = b.operand(ex, 0);
             if i == 0 {
                 source = Some(src);
             } else if Some(src) != source {
                 return false;
             }
             let pos = b.static_position(ex);
-            let Some((shape, _)) = vshape(&b[src].ty).filter(|(shape, _)| shape.len() == pos.len()) else { return false };
+            let Some((shape, _)) = vshape(b.value_type(src)).filter(|(shape, _)| shape.len() == pos.len()) else { return false };
             if i == 0 {
                 let mut suffix = 1;
                 let mut index = pos.len();
@@ -59,6 +96,7 @@
         }
         let Some(source) = source else { return false };
         rw.set_before(op);
-        let x = rw.vextract_or_fold(source, &combined);
-        rw.replace_shape_cast(op, x, rt)
+        let x = vextract_or_fold(rw, source, &combined);
+        replace_shape_cast(rw, op, x, rt)
     }
+}
