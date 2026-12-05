@@ -718,8 +718,53 @@ crate::patterns::canonicalize::op_folds!(implement_folds, LinalgCanon::fold;
 
 pub struct LinalgCanon;
 
-#[crate::patterns]
+
 impl LinalgCanon {
+    fn fold<'a>(b: &mut Body<'a>, op: OpId, c: &[Option<Attribute<'a>>], kind: LinalgFold) -> Fold<'a> {
+        match kind {
+            LinalgFold::Transpose => {
+                let input = b[op].operands()[0];
+                let p = b.dense_i64(op, "permutation");
+                if Lg::is_tensor(&b[input].ty) && Lg::is_identity(&p) { Folded::Value(input).into() } else { Fold::Failed }
+            }
+            LinalgFold::Index => {
+                let ranges = b.parent_op(op).filter(|p| b.has(*p, Trait::LinalgOp)).and_then(|p| b.static_loop_ranges(p));
+                match (ranges, Lg::int(b[op].get("dim").as_ref())) {
+                    (Some(r), Some(d)) if r.get(d as usize) == Some(&1) => Folded::Attr(Attribute::index(0)).into(),
+                    _ => Fold::Failed,
+                }
+            }
+            LinalgFold::Pack | LinalgFold::Unpack if !b[op].results.is_empty() => {
+                let rt = b[b[op].results[0]].ty.clone();
+                let Some(k) = c[0].as_ref().and_then(|a| Const::try_from(a).ok()).filter(|k| k.elements && k.is_splat()) else { return Fold::Failed };
+                let pad = Relayout::of(b, op).padding.and_then(|_| c[2].as_ref());
+                if !Lg::static_shape(&rt) || pad.is_some_and(|p| Const::try_from(p).ok().is_none_or(|p| p.values != k.values || &p.ty != k.ty.element_type())) {
+                    return Fold::Failed;
+                }
+                Folded::Attr(Const { ty: rt, ..k }.into()).into()
+            }
+            LinalgFold::Structured | LinalgFold::Softmax => {
+                if b.fold_memref_cast(op, None) { Fold::InPlace } else { Fold::Failed }
+            }
+            _ => Fold::Failed,
+        }
+    }
+
+    pub fn canonicalization(set: &mut crate::PatternSet) {
+        set.add(EraseDeadLinalgOp).add(FoldTensorCastConsumerOp).add(FoldTensorCastPackOp).add(FoldTensorCastUnPackOp).add(InferStaticShapeOfOperands);
+        set.add(EraseIdentityBroadcastOp).add(FoldBroadcasts).add(FoldBroadcastSplatConstant);
+        set.add(EraseSelfCopy);
+        set.add(FoldConcatsOfFill).add(FoldFillWithCopy).add(FoldFillWithTensorExtract).add(FoldFillWithPack).add(FoldFillWithPad);
+        set.add(FoldFillWithCollapse).add(FoldFillWithExpand).add(FoldInsertPadIntoFill).add(FoldFillWithTranspose);
+        set.add(EraseIdentityGenericOp);
+        set.add(CanonicalizePackOp);
+        set.add(FoldTransposeWithTranspose).add(FoldTransposeSplatConstant).add(SwapTransposeWithBroadcast);
+        set.add(CanonicalizeUnPackOp);
+    }
+}
+
+// ---- canonicalization patterns: legacy code moved here as it was, to port onto SSA<O> ----
+
     #[rewrite(_)]
     fn erase_dead_linalg_op(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
@@ -756,16 +801,6 @@ impl LinalgCanon {
         rw.replace_op(l, &results);
         rw.replace_op(op, &[result]);
         true
-    }
-
-    #[rewrite(linalg::PackOp)]
-    fn fold_tensor_cast_pack_op<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: linalg::PackOp<'a>) -> bool {
-        rw.relayout_cast(op)
-    }
-
-    #[rewrite(linalg::UnPackOp)]
-    fn fold_tensor_cast_un_pack_op<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: linalg::UnPackOp<'a>) -> bool {
-        rw.relayout_cast(op)
     }
 
     #[rewrite(_)]
@@ -847,53 +882,6 @@ impl LinalgCanon {
         true
     }
 
-    #[rewrite(linalg_hand::Broadcast)]
-    fn erase_identity_broadcast_op<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: linalg_hand::Broadcast<'a>) -> bool {
-        rw.erase_identity(op)
-    }
-
-    #[rewrite(linalg_hand::Broadcast)]
-    fn fold_broadcasts<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: linalg_hand::Broadcast<'a>) -> bool {
-        let b = &*rw.body;
-        let (input, init) = (b[op].operands()[0], b[op].operands()[1]);
-        let Some(d) = b.def_of::<linalg_hand::Broadcast>(input) else { return false };
-        let dims = b.dense_i64(op, "dimensions");
-        let rank = Lg::dims(&b[init].ty).map_or(0, |d| d.len()) as i64;
-        let map: Vec<i64> = (0..rank).filter(|x| !dims.contains(x)).collect();
-        let mut folded = dims.clone();
-        folded.extend(b.dense_i64(d, "dimensions").into_iter().map(|x| map[x as usize]));
-        folded.sort_unstable();
-        let src = b[d].operands()[0];
-        rw.set_before(op);
-        let r = rw.broadcast(src, init, &folded);
-        rw.replace_op(op, &r);
-        true
-    }
-
-    #[rewrite(linalg_hand::Broadcast)]
-    fn fold_broadcast_splat_constant<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: linalg_hand::Broadcast<'a>) -> bool {
-        rw.splat_through(op, true)
-    }
-
-    #[rewrite(linalg_hand::Transpose)]
-    fn fold_transpose_splat_constant<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: linalg_hand::Transpose<'a>) -> bool {
-        rw.splat_through(op, false)
-    }
-
-    #[rewrite(linalg_hand::Copy)]
-    fn erase_self_copy<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, c: linalg_hand::Copy<'a>) -> bool {
-        let b = &*rw.body;
-        if c.inputs != c.outputs {
-            return false;
-        }
-        if b.pure_buffer(op) {
-            rw.erase_op(op);
-        } else {
-            rw.replace_op(op, &c.inputs);
-        }
-        true
-    }
-
     #[rewrite(tensor::ConcatOp)]
     fn fold_concats_of_fill<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tensor::ConcatOp<'a>) -> bool {
         let b = &*rw.body;
@@ -915,42 +903,12 @@ impl LinalgCanon {
         true
     }
 
-    #[rewrite(linalg_hand::Copy)]
-    fn fold_fill_with_copy<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: linalg_hand::Copy<'a>) -> bool {
-        let b = &*rw.body;
-        let (input, output) = (b[op].operands()[0], b[op].operands()[1]);
-        let (from, into) = (b.def_of::<linalg_hand::Fill>(input).map(|f| b[f].operands()[0]), b.def_of::<linalg_hand::Fill>(output).map(|f| b[f].operands()[1]));
-        rw.set_before(op);
-        let r = match (from, into) {
-            (Some(value), _) => rw.fill(value, output),
-            (None, Some(init)) => rw.copy(input, init),
-            _ => return false,
-        };
-        rw.replace_op(op, &r);
-        true
-    }
-
     #[rewrite(tensor::ExtractOp)]
     fn fold_fill_with_tensor_extract<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tensor::ExtractOp<'a>) -> bool {
         let b = &*rw.body;
         let Some(f) = b.def_of::<linalg_hand::Fill>(b[op].operands()[0]) else { return false };
         let v = b[f].operands()[0];
         rw.replace_op(op, &[v]);
-        true
-    }
-
-    #[rewrite(linalg::PackOp)]
-    fn fold_fill_with_pack<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: linalg::PackOp<'a>) -> bool {
-        let b = &*rw.body;
-        let p = Relayout::of(b, op);
-        let Some(f) = b.def_of::<linalg_hand::Fill>(p.source) else { return false };
-        let value = b[f].operands()[0];
-        if p.padding.is_some_and(|pad| !b.same_int_or_value(Ofr::V(pad), Ofr::V(value))) || b.uses_len(p.dest) != 1 {
-            return false;
-        }
-        rw.set_before(op);
-        let r = rw.fill(value, p.dest);
-        rw.replace_op(op, &r);
         true
     }
 
@@ -1044,109 +1002,3 @@ impl LinalgCanon {
         rw.replace_by(op, crate::patterns::slice::insert_slice(&rw.body, psrc, dst, &[new_offsets, sizes, strides]));
         true
     }
-
-    #[rewrite(linalg_hand::Transpose)]
-    fn fold_fill_with_transpose<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: linalg_hand::Transpose<'a>) -> bool {
-        let b = &*rw.body;
-        let Some(f) = b.def_of::<linalg_hand::Fill>(b[op].operands()[0]) else { return false };
-        let (value, init) = (b[f].operands()[0], b[op].operands()[1]);
-        rw.set_before(op);
-        let r = rw.fill(value, init);
-        rw.replace_op(op, &r);
-        true
-    }
-
-    #[rewrite(linalg_hand::Generic)]
-    fn erase_identity_generic_op<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: linalg_hand::Generic<'a>) -> bool {
-        rw.erase_identity(op)
-    }
-
-    #[rewrite(linalg::PackOp)]
-    fn canonicalize_pack_op<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: linalg::PackOp<'a>) -> bool {
-        rw.pack_canonicalize(op)
-    }
-
-    #[rewrite(linalg_hand::Transpose)]
-    fn fold_transpose_with_transpose<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: linalg_hand::Transpose<'a>) -> bool {
-        let b = &*rw.body;
-        let Some(d) = b.def_of::<linalg_hand::Transpose>(b[op].operands()[0]) else { return false };
-        let folded = Lg::permute(&b.dense_i64(d, "permutation"), &b.dense_i64(op, "permutation"));
-        let (input, init) = (b[d].operands()[0], b[op].operands()[1]);
-        rw.set_before(op);
-        let r = rw.transpose(input, init, &folded);
-        rw.replace_op(op, &r);
-        true
-    }
-
-    #[rewrite(linalg_hand::Transpose)]
-    fn swap_transpose_with_broadcast<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: linalg_hand::Transpose<'a>) -> bool {
-        let b = &*rw.body;
-        let input = b[op].operands()[0];
-        let Some(bc) = b.def_of::<linalg_hand::Broadcast>(input).filter(|_| b.uses_len(input) == 1) else { return false };
-        let (dims, perm) = (b.dense_i64(bc, "dimensions"), b.dense_i64(op, "permutation"));
-        let result_perm = Lg::drop_dims(&perm, &dims);
-        let inv = Lg::invert(&perm);
-        let result_dims: Vec<i64> = dims.iter().map(|d| inv[*d as usize]).collect();
-        let (src, init) = (b[bc].operands()[0], b[op].operands()[1]);
-        let (shape, elem) = (Lg::dims(&b[src].ty).unwrap_or_default(), b[src].ty.element_type().clone());
-        rw.set_before(op);
-        let mut sizes = Vec::new();
-        for (i, d) in shape.iter().enumerate() {
-            sizes.push(if *d == Dim::DYNAMIC { Ofr::V(rw.tensor_dim(src, i)) } else { Ofr::C(*d) });
-        }
-        let empty = rw.empty(&Lg::permute(&sizes, &result_perm), elem);
-        let t = rw.transpose(src, empty, &result_perm)[0];
-        let r = rw.broadcast(t, init, &result_dims);
-        rw.replace_op(op, &r);
-        true
-    }
-
-    #[rewrite(linalg::UnPackOp)]
-    fn canonicalize_un_pack_op<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: linalg::UnPackOp<'a>) -> bool {
-        rw.unpack_canonicalize(op)
-    }
-}
-
-impl LinalgCanon {
-    fn fold<'a>(b: &mut Body<'a>, op: OpId, c: &[Option<Attribute<'a>>], kind: LinalgFold) -> Fold<'a> {
-        match kind {
-            LinalgFold::Transpose => {
-                let input = b[op].operands()[0];
-                let p = b.dense_i64(op, "permutation");
-                if Lg::is_tensor(&b[input].ty) && Lg::is_identity(&p) { Folded::Value(input).into() } else { Fold::Failed }
-            }
-            LinalgFold::Index => {
-                let ranges = b.parent_op(op).filter(|p| b.has(*p, Trait::LinalgOp)).and_then(|p| b.static_loop_ranges(p));
-                match (ranges, Lg::int(b[op].get("dim").as_ref())) {
-                    (Some(r), Some(d)) if r.get(d as usize) == Some(&1) => Folded::Attr(Attribute::index(0)).into(),
-                    _ => Fold::Failed,
-                }
-            }
-            LinalgFold::Pack | LinalgFold::Unpack if !b[op].results.is_empty() => {
-                let rt = b[b[op].results[0]].ty.clone();
-                let Some(k) = c[0].as_ref().and_then(|a| Const::try_from(a).ok()).filter(|k| k.elements && k.is_splat()) else { return Fold::Failed };
-                let pad = Relayout::of(b, op).padding.and_then(|_| c[2].as_ref());
-                if !Lg::static_shape(&rt) || pad.is_some_and(|p| Const::try_from(p).ok().is_none_or(|p| p.values != k.values || &p.ty != k.ty.element_type())) {
-                    return Fold::Failed;
-                }
-                Folded::Attr(Const { ty: rt, ..k }.into()).into()
-            }
-            LinalgFold::Structured | LinalgFold::Softmax => {
-                if b.fold_memref_cast(op, None) { Fold::InPlace } else { Fold::Failed }
-            }
-            _ => Fold::Failed,
-        }
-    }
-
-    pub fn canonicalization(set: &mut crate::PatternSet) {
-        set.add(EraseDeadLinalgOp).add(FoldTensorCastConsumerOp).add(FoldTensorCastPackOp).add(FoldTensorCastUnPackOp).add(InferStaticShapeOfOperands);
-        set.add(EraseIdentityBroadcastOp).add(FoldBroadcasts).add(FoldBroadcastSplatConstant);
-        set.add(EraseSelfCopy);
-        set.add(FoldConcatsOfFill).add(FoldFillWithCopy).add(FoldFillWithTensorExtract).add(FoldFillWithPack).add(FoldFillWithPad);
-        set.add(FoldFillWithCollapse).add(FoldFillWithExpand).add(FoldInsertPadIntoFill).add(FoldFillWithTranspose);
-        set.add(EraseIdentityGenericOp);
-        set.add(CanonicalizePackOp);
-        set.add(FoldTransposeWithTranspose).add(FoldTransposeSplatConstant).add(SwapTransposeWithBroadcast);
-        set.add(CanonicalizeUnPackOp);
-    }
-}
