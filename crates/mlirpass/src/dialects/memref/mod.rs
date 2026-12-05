@@ -37,3 +37,6 @@ impl<'a, O: MemrefRegistry<'a>> DialectRewrites<'a, O> for mlirformat::memref::M
     type Canonicalizations = BothPatterns<<memref::AllocaOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<memref::AllocaScopeOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<memref::CollapseShapeOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<memref::CopyOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<memref::DimOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<memref::ExpandShapeOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<memref::AllocOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<memref::ReallocOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<memref::ReinterpretCastOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<memref::SubViewOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<memref::ViewOp<'a> as Canonicalize<'a, O>>::Patterns, ()>>>>>>>>>>>;
     type Constants = ArithConstants;
 }
+
+// The dialect's ops of mlirpass's interfaces (none listed yet)
+mlirpass::interfaces!(mlirformat::memref::MemrefDialect {});

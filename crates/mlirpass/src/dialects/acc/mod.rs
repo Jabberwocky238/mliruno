@@ -21,3 +21,6 @@ impl<'a, O: AccRegistry<'a> + Contains<EnterDataOp<'a>> + Contains<ExitDataOp<'a
     type Canonicalizations = BothPatterns<<EnterDataOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<ExitDataOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<UpdateOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<HostDataOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<KernelEnvironmentOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<AtomicUpdateOp<'a> as Canonicalize<'a, O>>::Patterns, ()>>>>>>;
     type Constants = NoConstants;
 }
+
+// The dialect's ops of mlirpass's interfaces (none listed yet)
+mlirpass::interfaces!(mlirformat::acc::AccDialect {});

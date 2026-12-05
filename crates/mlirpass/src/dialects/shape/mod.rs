@@ -43,3 +43,6 @@ impl<'a, O: ShapeRegistry<'a> + Contains<shape::AnyOp<'a>> + Contains<shape::Add
     type Canonicalizations = BothPatterns<<shape::AssumingOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<shape::AssumingAllOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<shape::BroadcastOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<shape::CstrBroadcastableOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<shape::CstrEqOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<shape::IndexToSizeOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<shape::IsBroadcastableOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<shape::RankOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<shape::ShapeOfOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<shape::SizeToIndexOp<'a> as Canonicalize<'a, O>>::Patterns, (TensorCastConstShape, (ShapeOfCastExtentTensor, (ExtractFromShapeOfExtentTensor, ())))>>>>>>>>>>;
     type Constants = ShapeConstants;
 }
+
+// The dialect's ops of mlirpass's interfaces (none listed yet)
+mlirpass::interfaces!(mlirformat::shape::ShapeDialect {});

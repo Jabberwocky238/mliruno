@@ -11,3 +11,6 @@ impl<'a, O: Registry> DialectRewrites<'a, O> for mlirformat::nvgpu::NvgpuDialect
     type Canonicalizations = ();
     type Constants = NoConstants;
 }
+
+// The dialect's ops of mlirpass's interfaces (none listed yet)
+mlirpass::interfaces!(mlirformat::nvgpu::NvgpuDialect {});

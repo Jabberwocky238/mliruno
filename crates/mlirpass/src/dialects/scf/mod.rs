@@ -24,3 +24,6 @@ impl<'a, O: ScfRegistry<'a>> DialectRewrites<'a, O> for mlirformat::scf::ScfDial
     type Canonicalizations = BothPatterns<<scf::ExecuteRegion<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<scf::For<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<scf::ForallOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<scf::If<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<scf::ParallelOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<scf::While<'a> as Canonicalize<'a, O>>::Patterns, (DimOfForallOp, ())>>>>>>;
     type Constants = ArithConstants;
 }
+
+// The dialect's ops of mlirpass's interfaces (none listed yet)
+mlirpass::interfaces!(mlirformat::scf::ScfDialect {});

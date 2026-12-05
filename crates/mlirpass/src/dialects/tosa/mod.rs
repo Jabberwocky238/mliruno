@@ -66,3 +66,6 @@ impl<'a, O: TosaRegistry<'a>> DialectRewrites<'a, O> for mlirformat::tosa::TosaD
     type Canonicalizations = BothPatterns<<tosa::AvgPool2dOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<tosa::AvgPool2dAdaptiveOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<tosa::CastOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<tosa::CastToBlockScaledOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<tosa::ClampOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<tosa::ConcatOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<tosa::Conv2DOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<tosa::DepthwiseConv2DOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<tosa::MaxPool2dOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<tosa::MaxPool2dAdaptiveOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<tosa::RowGatherOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<tosa::SelectOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<tosa::SliceOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<tosa::TileOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<tosa::TransposeOp<'a> as Canonicalize<'a, O>>::Patterns, ()>>>>>>>>>>>>>>>;
     type Constants = TosaConstants;
 }
+
+// The dialect's ops of mlirpass's interfaces (none listed yet)
+mlirpass::interfaces!(mlirformat::tosa::TosaDialect {});

@@ -75,3 +75,6 @@ impl<'a, O: SpirvRegistry<'a>> DialectRewrites<'a, O> for mlirformat::spirv::Spi
     type Canonicalizations = BothPatterns<<spirv::AccessChainOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<spirv::IAddCarryOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<spirv::ISubBorrowOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<spirv::LogicalNotOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<spirv::SelectionOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<spirv::SMulExtendedOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<spirv::UModOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<spirv::UMulExtendedOp<'a> as Canonicalize<'a, O>>::Patterns, ()>>>>>>>>;
     type Constants = SpirvConstants;
 }
+
+// The dialect's ops of mlirpass's interfaces (none listed yet)
+mlirpass::interfaces!(mlirformat::spirv::SpirvDialect {});

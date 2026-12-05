@@ -16,3 +16,6 @@ impl<'a, O: Registry + Contains<DequantizeCastOp<'a>> + Contains<QuantizeCastOp<
     type Canonicalizations = ();
     type Constants = NoConstants;
 }
+
+// The dialect's ops of mlirpass's interfaces (none listed yet)
+mlirpass::interfaces!(mlirformat::quant::QuantDialect {});

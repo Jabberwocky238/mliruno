@@ -24,3 +24,6 @@ impl<'a, O: CfRegistry<'a>> DialectRewrites<'a, O> for mlirformat::cf::CfDialect
     type Canonicalizations = BothPatterns<<cf::Assert<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<cf::Br<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<cf::CondBr<'a> as Canonicalize<'a, O>>::Patterns, <cf::Switch<'a> as Canonicalize<'a, O>>::Patterns>>>;
     type Constants = NoConstants;
 }
+
+// The dialect's ops of mlirpass's interfaces (none listed yet)
+mlirpass::interfaces!(mlirformat::cf::CfDialect {});

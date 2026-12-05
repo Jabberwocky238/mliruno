@@ -19,3 +19,6 @@ impl<'a, O: PtrRegistry<'a> + Contains<PtrAddOp<'a>>> DialectRewrites<'a, O> for
     type Canonicalizations = ();
     type Constants = NoConstants;
 }
+
+// The dialect's ops of mlirpass's interfaces (none listed yet)
+mlirpass::interfaces!(mlirformat::ptr::PtrDialect {});

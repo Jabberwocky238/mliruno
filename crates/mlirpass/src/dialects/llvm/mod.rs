@@ -31,3 +31,6 @@ impl<'a, O: LlvmRegistry<'a> + Contains<ExtractValueOp<'a>> + Contains<ICmpOp<'a
     type Canonicalizations = ();
     type Constants = LlvmConstants;
 }
+
+// The dialect's ops of mlirpass's interfaces (none listed yet)
+mlirpass::interfaces!(mlirformat::llvm::LlvmDialect {});

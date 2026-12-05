@@ -11,3 +11,6 @@ impl<'a, O: Registry> DialectRewrites<'a, O> for mlirformat::smt::SmtDialect<'a>
     type Canonicalizations = ();
     type Constants = NoConstants;
 }
+
+// The dialect's ops of mlirpass's interfaces (none listed yet)
+mlirpass::interfaces!(mlirformat::smt::SmtDialect {});

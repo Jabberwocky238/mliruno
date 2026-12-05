@@ -29,3 +29,6 @@ impl<'a, O: LinalgRegistry<'a>> DialectRewrites<'a, O> for mlirformat::linalg::L
     type Canonicalizations = BothPatterns<<linalg::Broadcast<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<linalg::Copy<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<linalg::Generic<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<linalg::PackOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<linalg::Transpose<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<linalg::UnPackOp<'a> as Canonicalize<'a, O>>::Patterns, (EraseDeadLinalgOp, (FoldTensorCastConsumerOp, (InferStaticShapeOfOperands, (FoldConcatsOfFill, (FoldFillWithTensorExtract, (FoldFillWithPad, (FoldFillWithCollapse, (FoldFillWithExpand, (FoldInsertPadIntoFill, ())))))))))>>>>>>;
     type Constants = ArithConstants;
 }
+
+// The dialect's ops of mlirpass's interfaces (none listed yet)
+mlirpass::interfaces!(mlirformat::linalg::LinalgDialect {});

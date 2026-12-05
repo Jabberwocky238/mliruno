@@ -36,3 +36,6 @@ impl<'a, O: mlircontext::Registry + Contains<PoisonOp<'a>>> Materialize<'a, O> f
         Some(r.put(PoisonOp { value: Some(value.clone()) }, state))
     }
 }
+
+// The dialect's ops of mlirpass's interfaces (none listed yet)
+mlirpass::interfaces!(mlirformat::ub::UbDialect {});

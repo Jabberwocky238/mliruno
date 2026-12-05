@@ -59,3 +59,6 @@ impl<'a, O: Registry + Contains<mlirformat::arith::Constant<'a>> + Contains<AbsF
     type Canonicalizations = ();
     type Constants = ArithConstants;
 }
+
+// The dialect's ops of mlirpass's interfaces (none listed yet)
+mlirpass::interfaces!(mlirformat::math::MathDialect {});

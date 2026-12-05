@@ -21,3 +21,6 @@ impl<'a, O: MpiRegistry<'a> + Contains<CommRankOp<'a>> + Contains<CommSizeOp<'a>
     type Canonicalizations = BothPatterns<<CommRankOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<CommSizeOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<SendOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<RecvOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<ISendOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<IRecvOp<'a> as Canonicalize<'a, O>>::Patterns, ()>>>>>>;
     type Constants = NoConstants;
 }
+
+// The dialect's ops of mlirpass's interfaces (none listed yet)
+mlirpass::interfaces!(mlirformat::mpi::MpiDialect {});

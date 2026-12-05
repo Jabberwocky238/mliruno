@@ -13,3 +13,6 @@ impl<'a, O: Registry + Contains<IterateOp<'a>>> DialectRewrites<'a, O> for mlirf
     type Canonicalizations = <IterateOp<'a> as Canonicalize<'a, O>>::Patterns;
     type Constants = NoConstants;
 }
+
+// The dialect's ops of mlirpass's interfaces (none listed yet)
+mlirpass::interfaces!(mlirformat::sparse_tensor::SparseTensorDialect {});

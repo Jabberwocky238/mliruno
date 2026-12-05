@@ -33,3 +33,6 @@ impl<'a, O: Registry + Contains<ConstantOp<'a>> + Contains<AddOp<'a>> + Contains
     type Canonicalizations = ();
     type Constants = IndexConstants;
 }
+
+// The dialect's ops of mlirpass's interfaces (none listed yet)
+mlirpass::interfaces!(mlirformat::index::IndexDialect {});

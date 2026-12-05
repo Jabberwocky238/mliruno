@@ -49,3 +49,6 @@ impl<'a, O: mlircontext::Registry + Contains<ConstantOp<'a>> + Contains<arith::C
         <ArithConstants as Materialize<'a, O>>::materialize(r, value, ty)
     }
 }
+
+// The dialect's ops of mlirpass's interfaces (none listed yet)
+mlirpass::interfaces!(mlirformat::complex::ComplexDialect {});

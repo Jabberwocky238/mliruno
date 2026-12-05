@@ -31,3 +31,6 @@ where
     type Canonicalizations = BothPatterns<<RawBufferLoadOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<RawBufferStoreOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<RawBufferAtomicFaddOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<RawBufferAtomicFmaxOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<RawBufferAtomicSmaxOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<RawBufferAtomicUminOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<RawBufferAtomicCmpswapOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<LDSBarrierOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<MemoryCounterWaitOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<GatherToLDSOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<GlobalLoadAsyncToLDSOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<ScaledMFMAOp<'a> as Canonicalize<'a, O>>::Patterns, ()>>>>>>>>>>>>;
     type Constants = NoConstants;
 }
+
+// The dialect's ops of mlirpass's interfaces (none listed yet)
+mlirpass::interfaces!(mlirformat::amdgpu::AmdgpuDialect {});

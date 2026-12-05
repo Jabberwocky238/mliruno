@@ -35,3 +35,6 @@ impl<'a, O: TensorRegistry<'a>> DialectRewrites<'a, O> for mlirformat::tensor::T
     type Canonicalizations = BothPatterns<<tensor::BitcastOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<tensor::CastOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<tensor::CollapseShapeOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<tensor::ConcatOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<tensor::DimOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<tensor::EmptyOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<tensor::ExpandShapeOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<tensor::ExtractOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<tensor::ExtractSliceOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<tensor::GenerateOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<tensor::InsertSliceOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<tensor::PadOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<tensor::ParallelInsertSliceOp<'a> as Canonicalize<'a, O>>::Patterns, ()>>>>>>>>>>>>>;
     type Constants = ArithConstants;
 }
+
+// The dialect's ops of mlirpass's interfaces (none listed yet)
+mlirpass::interfaces!(mlirformat::tensor::TensorDialect {});

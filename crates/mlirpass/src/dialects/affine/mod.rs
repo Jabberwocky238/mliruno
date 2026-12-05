@@ -28,3 +28,6 @@ impl<'a, O: AffineRegistry<'a>> DialectRewrites<'a, O> for mlirformat::affine::A
     type Canonicalizations = BothPatterns<<affine::Apply<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<affine::AffineDelinearizeIndexOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<affine::If<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<affine::AffineLinearizeIndexOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<affine::Load<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<affine::Max<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<affine::Min<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<affine::AffinePrefetchOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<affine::Store<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<affine::AffineVectorLoadOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<affine::AffineVectorStoreOp<'a> as Canonicalize<'a, O>>::Patterns, ()>>>>>>>>>>>;
     type Constants = ArithConstants;
 }
+
+// The dialect's ops of mlirpass's interfaces (none listed yet)
+mlirpass::interfaces!(mlirformat::affine::AffineDialect {});

@@ -30,3 +30,6 @@ impl<'a, O: mlircontext::Registry + Contains<ConstantOp<'a>>> Materialize<'a, O>
         Some(r.put(ConstantOp { value: value.clone() }, state))
     }
 }
+
+// The dialect's ops of mlirpass's interfaces (none listed yet)
+mlirpass::interfaces!(mlirformat::emitc::EmitcDialect {});

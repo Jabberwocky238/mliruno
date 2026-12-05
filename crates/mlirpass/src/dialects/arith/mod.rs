@@ -83,3 +83,6 @@ impl<'a, O: Registry + Contains<Constant<'a>>> Materialize<'a, O> for ArithConst
         Some(r.put(Constant { value: value.clone() }, state))
     }
 }
+
+// The dialect's ops of mlirpass's interfaces (none listed yet)
+mlirpass::interfaces!(mlirformat::arith::ArithDialect {});

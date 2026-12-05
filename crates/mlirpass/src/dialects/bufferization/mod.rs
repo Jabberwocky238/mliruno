@@ -32,3 +32,6 @@ impl<'a, O: BufferizationRegistry<'a>> DialectRewrites<'a, O> for mlirformat::bu
     type Canonicalizations = BothPatterns<<AllocTensorOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<CloneOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<DeallocOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<ToBufferOp<'a> as Canonicalize<'a, O>>::Patterns, <ToTensorOp<'a> as Canonicalize<'a, O>>::Patterns>>>>;
     type Constants = NoConstants;
 }
+
+// The dialect's ops of mlirpass's interfaces (none listed yet)
+mlirpass::interfaces!(mlirformat::bufferization::BufferizationDialect {});
