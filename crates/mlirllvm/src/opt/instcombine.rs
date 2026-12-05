@@ -1332,6 +1332,10 @@ impl<'f> Combiner<'f> {
                     nf.int.nsw = flags.int.nsw && k != w - 1;
                     return new(BinOp::Shl, nf, x, konst(u128::from(k)));
                 }
+                // foldBinOpIntoSelectOrPhi
+                if let Some(a) = self.bin_into_phi(i) {
+                    return a;
+                }
                 self.mul_no_wrap(i, flags)
             }
             BinOp::SDiv | BinOp::UDiv

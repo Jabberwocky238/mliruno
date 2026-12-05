@@ -3,8 +3,11 @@
 //! of the operands in the block it comes from), or all but one, which is then made at the end
 //! of its block (one that only branches to the phi's, not by a back edge).
 //!
-//! Not (yet): `FoldOpIntoSelect`, the folds of the other instructions into a phi, the conditions
-//! implied on an edge.
+//! `FoldOpIntoSelect` of a binary operator too: `op (select C, T, F), K` as `select C, (op T K),
+//! (op F K)` where one at least simplifies (the select of one use, not of booleans).
+//!
+//! Not (yet): the folds of the other instructions into a phi or a select, the conditions implied
+//! on an edge or by the select's condition.
 
 use alloc::vec;
 use alloc::vec::Vec;
@@ -16,6 +19,13 @@ use crate::ir::{BlockId, ConstKind, Constant, Inst, InstId, Op, Value};
 impl Combiner<'_> {
     /// LLVM's `foldBinOpIntoSelectOrPhi`, of its phis: operand 0, then operand 1.
     pub(super) fn bin_into_phi(&mut self, i: InstId) -> Option<Act> {
+        // FoldOpIntoSelect: op (select C, T, F), K
+        if self.arg(i, 1).as_const().is_some()
+            && let Some(s) = self.arg(i, 0).as_inst()
+            && matches!(self.f.inst(s).op, Op::Select(_))
+        {
+            return self.op_into_select(i, s);
+        }
         for k in 0..2 {
             if let Some(p) = self.arg(i, k).as_inst()
                 && matches!(self.f.inst(p).op, Op::Phi { .. })
@@ -25,6 +35,29 @@ impl Combiner<'_> {
             }
         }
         None
+    }
+
+    /// LLVM's `FoldOpIntoSelect` of binary `i` (its operand 1 a constant) and its operand 0 `s`,
+    /// a select of one use: `select C, (op T K), (op F K)` where one of them at least simplifies;
+    /// the other made before `i` (unnamed).
+    fn op_into_select(&mut self, i: InstId, s: InstId) -> Option<Act> {
+        let Op::Bin(op, flags) = self.f.inst(i).op else { return None };
+        let sel = self.f.inst(s).clone();
+        if self.users[s.0 as usize].len() != 1 || sel.ty.scalar() == &crate::ir::Type::I1 {
+            return None;
+        }
+        let k = self.arg(i, 1);
+        let simplified = |me: &Self, arm: &Value| me.query(i).bin(op, arm.clone(), k.clone(), flags, RECURSION);
+        let (t, e) = (simplified(self, &sel.args[1]), simplified(self, &sel.args[2]));
+        if t.is_none() && e.is_none() {
+            return None;
+        }
+        self.at = i;
+        let ty = self.f.inst(i).ty.clone();
+        let arm = |me: &mut Self, v: Option<Value>, a: &Value| v.unwrap_or_else(|| me.build(Op::Bin(op, flags), ty.clone(), vec![a.clone(), k.clone()], ""));
+        let t = arm(self, t, &sel.args[1]);
+        let e = arm(self, e, &sel.args[2]);
+        Some(Act::New(alloc::boxed::Box::new(Inst { op: sel.op.clone(), ty, args: vec![sel.args[0].clone(), t, e], name: None })))
     }
 
     /// LLVM's `foldOpIntoPhi` of binary `i` and its operand `pn`, a phi.
@@ -141,6 +174,11 @@ mod tests {
     #[test]
     fn not_across_a_back_edge() {
         check("instcombine", include_str!("../../../tests/opt/instcombine/philoop.ll"), include_str!("../../../tests/opt/instcombine/philoop.expected.ll"));
+    }
+
+    #[test]
+    fn op_into_select() {
+        check("instcombine", include_str!("../../../tests/opt/instcombine/opselect.ll"), include_str!("../../../tests/opt/instcombine/opselect.expected.ll"));
     }
 
     #[test]
