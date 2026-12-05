@@ -171,6 +171,21 @@ fn verify_op<'a, O: crate::Registry<'a>>(ssa: &SSA<'a, O>, op: OpId) -> Result<(
     let spec = ssa.spec(op);
     let format = O::format_of(name);
     let bad = |why: String| Invalid::DialectOp { op: name.to_string(), why };
+    // a value used inside an op isolated from above is defined inside it (`IsolatedFromAbove`: the
+    // generic form reads its regions in the scope around it, the verifier refuses what crosses)
+    if let Some(iso) = ssa.ancestors(op).find(|a| ssa.spec(*a).traits.set.is_isolated_from_above) {
+        let within = |o: OpId| o == iso || ssa.ancestors(o).any(|a| a == iso);
+        for v in ssa.operands(op) {
+            let inside = match ssa.def(*v) {
+                mlircontext::Def::Result(o, _) => o != iso && within(o),
+                mlircontext::Def::Arg(b, _) => ssa.block_parent_op(b).is_some_and(within),
+                mlircontext::Def::Forward => true,
+            };
+            if !inside {
+                return Err(bad("using value defined outside the region".into()));
+            }
+        }
+    }
     let ins: Vec<Type<'a>> = ssa.operands(op).iter().map(|v| ssa.value_type(*v).clone()).collect();
     let outs: Vec<Type<'a>> = ssa.results(op).iter().map(|v| ssa.value_type(*v).clone()).collect();
     // its types and attributes, by their dialects' checks

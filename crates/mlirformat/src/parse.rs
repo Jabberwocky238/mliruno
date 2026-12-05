@@ -1353,7 +1353,10 @@ impl<'a, 'd, O: crate::Registry<'a>> Parser<'a, 'd, O> {
         } else {
             None
         };
-        let saved = core::mem::replace(&mut self.isolating, spec.traits.set.is_isolated_from_above);
+        // the generic form reads an op's regions in the scope around it, isolated from above or not
+        // (MLIR's custom parsers alone isolate a name scope); the verifier refuses a value used
+        // across an isolating op
+        let saved = core::mem::replace(&mut self.isolating, false);
         let regions = self.opt_list("(", ")", Self::region);
         self.isolating = saved;
         let regions = regions?;
