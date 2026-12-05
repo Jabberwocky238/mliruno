@@ -85,6 +85,10 @@ pub use tensor_to_spirv::ConvertTensorToSpirv;
 mod vector_to_spirv;
 #[cfg(all(feature = "dialect.vector", feature = "dialect.arith", feature = "dialect.memref", feature = "dialect.ub", feature = "dialect.spirv"))]
 pub use vector_to_spirv::ConvertVectorToSpirv;
+#[cfg(all(feature = "dialect.gpu", feature = "dialect.scf", feature = "dialect.arith", feature = "dialect.index", feature = "dialect.func", feature = "dialect.memref", feature = "dialect.vector", feature = "dialect.ub", feature = "dialect.spirv"))]
+mod gpu_to_spirv;
+#[cfg(all(feature = "dialect.gpu", feature = "dialect.scf", feature = "dialect.arith", feature = "dialect.index", feature = "dialect.func", feature = "dialect.memref", feature = "dialect.vector", feature = "dialect.ub", feature = "dialect.spirv"))]
+pub use gpu_to_spirv::ConvertGpuToSpirv;
 #[cfg(all(feature = "dialect.complex", feature = "dialect.spirv"))]
 mod complex_to_spirv;
 #[cfg(all(feature = "dialect.complex", feature = "dialect.spirv"))]

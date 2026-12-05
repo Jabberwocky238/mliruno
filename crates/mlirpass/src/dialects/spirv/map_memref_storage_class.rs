@@ -119,6 +119,13 @@ fn map_memory_spaces<'a, O: mlirformat::Registry<'a>>(api: ClientApi, ssa: &mut 
     failed
 }
 
+/// The memref memory spaces in `root` made storage classes of OpenCL's map (`kernel`) or
+/// Vulkan's (upstream's `convertMemRefTypesAndAttrs`, as gpu-to-spirv runs it): the ops where one
+/// could not be
+pub(crate) fn map_memref_storage<'a, O: mlirformat::Registry<'a>>(ssa: &mut SSA<'a, O>, root: OpId, kernel: bool) -> Vec<OpId> {
+    map_memory_spaces(if kernel { ClientApi::OpenCl } else { ClientApi::Vulkan }, ssa, root)
+}
+
 /// The client API of the nearest symbol table's `spirv.target_env`: OpenCL where it allows
 /// `Kernel`, Vulkan where `Shader` (its capabilities as written: the implied ones are not added)
 fn target_api<'a, O: mlirformat::Registry<'a>>(ssa: &SSA<'a, O>, op: OpId) -> Option<ClientApi> {

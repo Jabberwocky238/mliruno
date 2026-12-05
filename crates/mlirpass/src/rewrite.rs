@@ -1134,6 +1134,16 @@ impl<O: Contains<T>, T> OpKind<O> for IsOp<T> {
     }
 }
 
+/// Every op (with [`Except`], upstream's full conversion: all but the legal ones illegal)
+pub struct EveryOp;
+
+impl<O> OpKind<O> for EveryOp {
+    #[inline]
+    fn has(_: &O) -> bool {
+        true
+    }
+}
+
 /// Every op of dialect `D` (its enum, as mlirformat's registry embeds it)
 pub struct InDialect<D>(core::marker::PhantomData<D>);
 

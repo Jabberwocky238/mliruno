@@ -73,6 +73,7 @@ pub use decorate_composite_type_layout::DecorateSpirvCompositeTypeLayout;
 pub use promote_to_replicated_constants::SpirvPromoteToReplicatedConstants;
 
 pub(crate) use _target::TargetEnv;
+pub(crate) use map_memref_storage_class::map_memref_storage;
 pub(crate) use _types::{SpirvConfig, SpirvDefaults, SpirvEmulation, SpirvMemref, SpirvTypes};
 use _canonicalize::{SpirvConstants, SpirvRegistry};
 

@@ -109,6 +109,8 @@ pub use conversion::ConvertMemrefToSpirv;
 pub use conversion::ConvertMathToSpirv;
 #[cfg(all(feature = "dialect.complex", feature = "dialect.spirv"))]
 pub use conversion::ConvertComplexToSpirv;
+#[cfg(all(feature = "dialect.gpu", feature = "dialect.scf", feature = "dialect.arith", feature = "dialect.index", feature = "dialect.func", feature = "dialect.memref", feature = "dialect.vector", feature = "dialect.ub", feature = "dialect.spirv"))]
+pub use conversion::ConvertGpuToSpirv;
 #[cfg(all(feature = "dialect.vector", feature = "dialect.arith", feature = "dialect.memref", feature = "dialect.ub", feature = "dialect.spirv"))]
 pub use conversion::ConvertVectorToSpirv;
 #[cfg(all(feature = "dialect.tensor", feature = "dialect.arith", feature = "dialect.func", feature = "dialect.spirv"))]
@@ -168,5 +170,5 @@ pub use upstream::UpstreamPasses;
 pub use transforms::{cse, equivalent, BubbleDownMemorySpaceCasts, Canonicalizer, ControlFlowSink, Cse, LoopInvariantCodeMotion, Mem2Reg, Mem2RegRegistry, ReconcileUnrealizedCasts, Sroa, SroaRegistry, StripDebugInfo, SymbolDce, Transforms, TrivialDce};
 pub use rewrite::{
     apply_greedily, constant_value, operand_constants, try_fold, walk_and_apply, BothPatterns, Canonicalize, Change, DialectList, DialectRewrites, Fold, FoldList, FoldResult, Folded, Folder, Folding, Folds, GreedyConfig, Materialize, NoConstants, NoFolding,
-    NotConverged, Operands, Pattern, Patterns, Rewriter, Rewrites, Selection, apply_partial_conversion, apply_type_conversion, Except, InDialect, IsOp, TypeConversion, OpKind, OpSet, Target,
+    NotConverged, Operands, Pattern, Patterns, Rewriter, Rewrites, Selection, apply_partial_conversion, apply_type_conversion, EveryOp, Except, InDialect, IsOp, TypeConversion, OpKind, OpSet, Target,
 };
