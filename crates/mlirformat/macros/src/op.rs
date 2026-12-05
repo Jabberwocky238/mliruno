@@ -735,6 +735,16 @@ impl OpArgs {
                 _ => quote!(),
             });
         }
+        let region_order: Vec<Ts> = regions.iter().map(|(_, m, t)| {
+            let id = &m.ident;
+            if is_vec(t) {
+                quote!(__regions.extend(parts.#id.iter().copied());)
+            } else if option_of(t).is_some() {
+                quote!(__regions.extend(parts.#id);)
+            } else {
+                quote!(__regions.push(parts.#id);)
+            }
+        }).collect();
         let mut chain = Vec::new();
         for (part, one, many) in [(&operands, quote!(operand), quote!(operands)), (&results, quote!(result), quote!(results)), (&successors, quote!(successor), quote!(successors))] {
             for (_, m, t) in part.iter() {
@@ -816,6 +826,10 @@ impl OpArgs {
                 pub fn typed<__O: ::mlirformat::Registry<#lt>>(self, p: &mut ::mlirformat::Parser<#lt, '_, __O>) -> Self {
                     let parts = &self;
                     #(#typing)*
+                    // the regions read, in the order of the declaration's groups
+                    let mut __regions: ::mlirformat::__Vec<::mlircontext::RegionId> = ::mlirformat::__Vec::new();
+                    #(#region_order)*
+                    p.declare_regions(&__regions);
                     self
                 }
             }
@@ -847,6 +861,9 @@ impl OpArgs {
                     for a in dict {
                         // a name with no value in a dictionary is a unit attribute
                         let value = ::core::option::Option::Some(a.value.clone().unwrap_or(::mlircontext::Attribute::Unit));
+                        if <Self as ::mlirformat::Op<#lt>>::FORMAT.fields.iter().any(|f| f.name == &*a.name && value.as_ref().is_some_and(|v| !f.admits(v))) {
+                            continue;
+                        }
                         match <Self as ::mlirformat::Op<#lt>>::set_prop(self, &a.name, value) {
                             ::core::result::Result::Ok(true) | ::core::result::Result::Err(_) => {}
                             ::core::result::Result::Ok(false) => rest.push(a),
@@ -861,9 +878,6 @@ impl OpArgs {
         let (format, custom) = match (&self.format, self.custom) {
             (Some(f), _) => (quote!(#f), true),
             (None, true) => (quote!(""), true),
-                        if <Self as ::mlirformat::Op<#lt>>::FORMAT.fields.iter().any(|f| f.name == &*a.name && value.as_ref().is_some_and(|v| !f.admits(v))) {
-                            continue;
-                        }
             (None, false) => (quote!(""), false),
         };
         let named = {

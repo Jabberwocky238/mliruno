@@ -323,6 +323,16 @@ impl<'a, 'd, O: crate::Registry<'a>> Parser<'a, 'd, O> {
     }
 
     /// A region of no block, for the op being read
+    /// The regions of the op being read in the order its declaration has its region groups
+    /// (`order`), where its text reads them in another (`scf.index_switch`'s default region last):
+    /// those of `order` first, in that order, then the rest as read. The op takes them in this order
+    pub fn declare_regions(&mut self, order: &[RegionId]) {
+        let Some(frame) = self.regions.last_mut() else { return };
+        let mut out: Vec<RegionId> = order.iter().copied().filter(|r| frame.contains(r)).collect();
+        out.extend(frame.iter().copied().filter(|r| !order.contains(r)));
+        *frame = out;
+    }
+
     pub fn empty_region(&mut self) -> RegionId {
         let r = self.ssa.create_region();
         if let Some(rs) = self.regions.last_mut() {
@@ -2430,7 +2440,8 @@ impl Format<'_> {
         let mut r = Slots::default();
         self.read(&self.elems, None, &mut r, p)?;
         let loc = p.opt_loc()?;
-        let (props, state, inputs) = self.to_state(r, loc, results).or_else(|e| p.err(e.0))?;
+        let (props, state, inputs, declared) = self.to_state(r, loc, results).or_else(|e| p.err(e.0))?;
+        p.declare_regions(&declared);
         for (v, t) in state.operands.iter().flatten().zip(inputs) {
             p.typed(*v, t);
         }
@@ -3122,15 +3133,17 @@ impl Format<'_> {
     /// What the format read, as the op's properties, its groups (and the types of its operands, for
     /// those used before their definitions)
     #[allow(clippy::type_complexity)]
-    fn to_state<'a>(&self, mut r: Slots<'a>, loc: Option<Str<'a>>, results: usize) -> Result<(Vec<NamedAttr<'a>>, OperationState<'a>, Vec<Type<'a>>), Error> {
+    fn to_state<'a>(&self, mut r: Slots<'a>, loc: Option<Str<'a>>, results: usize) -> Result<(Vec<NamedAttr<'a>>, OperationState<'a>, Vec<Type<'a>>, Vec<RegionId>), Error> {
         let types = self.complete(&mut r, results)?;
         let missing = |name: &str| Error(format!("missing field `{name}`"));
         let mut take = |name: &str| r.fields.iter().position(|(k, _)| *k == name).map(|i| r.fields.swap_remove(i).1);
         let ty_of = |name: &str| types.iter().find(|(n, _)| *n == name).map(|(_, ts)| ts.as_slice()).ok_or_else(|| Error(format!("no type variable `{name}`")));
-        let mut regions: Vec<u32> = Vec::new();
+        let (mut regions, mut declared): (Vec<u32>, Vec<RegionId>) = (Vec::new(), Vec::new());
         for f in self.schema.of_role(|r| *r == Role::Region) {
             let c = Content::try_from(take(f.name).ok_or_else(|| missing(f.name))?)?;
-            regions.push(if f.variadic { c.to::<Vec<RegionId>>()?.len() as u32 } else { c.to::<RegionId>().map(|_| 1)? });
+            let ids = if f.variadic { c.to::<Vec<RegionId>>()? } else { alloc::vec![c.to::<RegionId>()?] };
+            regions.push(ids.len() as u32);
+            declared.extend(ids);
         }
         let (mut operands, mut inputs) = (Vec::new(), Vec::new());
         for f in self.schema.of_role(|r| matches!(r, Role::Operand { .. })) {
@@ -3191,7 +3204,7 @@ impl Format<'_> {
             Some(g) => Content::try_from(g)?.to::<Vec<NamedAttr<'static>>>()?,
             None => Vec::new(),
         };
-        Ok((props.into_vec(), OperationState { operands, results: result_tys, successors, regions, attrs: attributes, loc }, inputs))
+        Ok((props.into_vec(), OperationState { operands, results: result_tys, successors, regions, attrs: attributes, loc }, inputs, declared))
     }
 }
 
