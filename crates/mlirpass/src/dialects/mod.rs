@@ -88,6 +88,8 @@ mod spirv;
 pub use spirv::SpirvCanonicalizeGl;
 #[cfg(feature = "dialect.spirv")]
 pub use spirv::SpirvRewriteInserts;
+#[cfg(all(feature = "dialect.spirv", feature = "dialect.cf"))]
+pub use spirv::ConvertSpirvCfToCf;
 #[cfg(feature = "dialect.spirv")]
 pub use spirv::DecorateSpirvCompositeTypeLayout;
 #[cfg(feature = "dialect.spirv")]

@@ -8,6 +8,8 @@ use crate::rewrite::{BothPatterns, Canonicalize, DialectRewrites};
 mod _canonicalize;
 mod canonicalize_gl;
 mod rewrite_inserts;
+#[cfg(feature = "dialect.cf")]
+mod cf_to_cf;
 mod _layout;
 mod decorate_composite_type_layout;
 mod promote_to_replicated_constants;
@@ -55,6 +57,8 @@ mod u_mul_extended;
 
 pub use canonicalize_gl::SpirvCanonicalizeGl;
 pub use rewrite_inserts::SpirvRewriteInserts;
+#[cfg(feature = "dialect.cf")]
+pub use cf_to_cf::ConvertSpirvCfToCf;
 pub use decorate_composite_type_layout::DecorateSpirvCompositeTypeLayout;
 pub use promote_to_replicated_constants::SpirvPromoteToReplicatedConstants;
 

@@ -30,6 +30,8 @@ pub use pass::{check_unique, parse, BothPasses, Decl, NoVerify, Options, Pass, P
 pub use dialects::SpirvCanonicalizeGl;
 #[cfg(feature = "dialect.spirv")]
 pub use dialects::SpirvRewriteInserts;
+#[cfg(all(feature = "dialect.spirv", feature = "dialect.cf"))]
+pub use dialects::ConvertSpirvCfToCf;
 #[cfg(feature = "dialect.spirv")]
 pub use dialects::DecorateSpirvCompositeTypeLayout;
 #[cfg(feature = "dialect.spirv")]

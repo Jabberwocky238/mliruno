@@ -16,7 +16,6 @@ mod spirv_unify_aliased_resource;
 #[cfg(feature = "target.spirv")]
 mod convert_spirv_entry_points;
 #[cfg(feature = "target.spirv")]
-mod convert_spirv_cf_to_cf;
 #[cfg(feature = "target.spirv")]
 pub use spirv_canonicalize_gl::*;
 #[cfg(feature = "target.spirv")]
@@ -35,4 +34,3 @@ pub use spirv_unify_aliased_resource::*;
 #[cfg(feature = "target.spirv")]
 pub use convert_spirv_entry_points::*;
 #[cfg(feature = "target.spirv")]
-pub use convert_spirv_cf_to_cf::*;
