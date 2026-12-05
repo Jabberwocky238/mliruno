@@ -104,6 +104,8 @@ pub use conversion::ConvertArithToSpirv;
 pub use conversion::ConvertMemrefToSpirv;
 #[cfg(all(feature = "dialect.math", feature = "dialect.spirv"))]
 pub use conversion::ConvertMathToSpirv;
+#[cfg(all(feature = "dialect.complex", feature = "dialect.spirv"))]
+pub use conversion::ConvertComplexToSpirv;
 #[cfg(all(feature = "dialect.tensor", feature = "dialect.arith", feature = "dialect.func", feature = "dialect.spirv"))]
 pub use conversion::ConvertTensorToSpirv;
 #[cfg(all(feature = "dialect.math", feature = "dialect.emitc"))]
