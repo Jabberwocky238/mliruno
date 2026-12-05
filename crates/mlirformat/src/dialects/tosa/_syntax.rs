@@ -62,35 +62,28 @@ pub(super) fn write_dict<'a, O: crate::Registry<'a>>(p: &mut Printer<'_, '_, 'a,
     p.write_char('}')
 }
 
-#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-pub(super) fn parse<'a, O: Op<'static>>(p: &mut Parser<'a, '_, O>) -> R<Operation<'a>> {
-    let name = O::spec().name;
-    let operands = hand::values(p)?;
+/// `%a, %b {attrs} : (ta, tb) -> r` (MLIR's `parseWithEnumHandling`): `n` operands, an enum in the
+/// dictionary by its case alone; the operands, the dictionary, the operands' types and the result's
+pub(super) fn read<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>, name: &str, n: usize) -> R<(Vec<ValueId>, Vec<NamedAttr<'a>>, Vec<Type<'a>>, Type<'a>)> {
+    let operands = crate::op::values(p)?;
     let dict = dict(name, p)?;
     p.expect(":")?;
     let ty = p.fn_ty()?;
-    if ty.inputs.len() != operands.len() {
-        return p.err(alloc::format!("{} operands and {} operand types", operands.len(), ty.inputs.len()));
+    if operands.len() != n || ty.inputs.len() != n {
+        return p.err(alloc::format!("{} operands and {} operand types, expected {n}", operands.len(), ty.inputs.len()));
     }
-    let (properties, attributes) = split(p, name, Vec::new(), dict);
-    let loc = p.opt_loc()?;
-    Ok(Operation { name: name.into(), operands, properties, attributes, ty, loc, ..Operation::default() })
+    let Ok([result]) = <[Type<'a>; 1]>::try_from(ty.results) else { return p.err("expected one result type") };
+    Ok((operands, dict, ty.inputs, result))
 }
 
-#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-pub(super) fn print<'a, O: crate::Registry<'a>>(op: &Operation<'_>, p: &mut Printer<'_, '_, 'a, O>) -> Option<fmt::Result> {
-    if !op.regions.is_empty() || !op.successors.is_empty() || op.ty.inputs.len() != op.operands.len() {
-        return None;
-    }
-    let mut attrs = visible(op, &[]);
+/// What `read` reads, of `op`: its `operands` of `types`, its result's type `result`
+pub(super) fn write<'a, O: crate::Registry<'a>>(p: &mut Printer<'_, '_, 'a, O>, op: mlircontext::OpId, name: &str, operands: &[ValueId], types: &[&Type<'_>], result: &Type<'_>) -> fmt::Result {
+    let mut attrs = crate::op::visible(p, op, &[]);
     attrs.retain(|a| !(a.name == "nan_mode" && a.value.as_ref().and_then(|v| v.case_of("tosa.nan_mode")) == Some("PROPAGATE")));
-    Some((|| {
-        p.op_name(&op.name)?;
-        p.write_char(' ')?;
-        p.values(&op.operands, ", ")?;
-        write_dict(p, &op.name, &attrs)?;
-        write!(p, " : {}", op.ty)?;
-        p.loc(&op.loc)
-    })())
+    p.op_name(name)?;
+    p.write_char(' ')?;
+    p.values(operands, ", ")?;
+    write_dict(p, name, &attrs)?;
+    write!(p, " : ({}) -> {result}", crate::Sep(types, ", "))?;
+    p.loc(&None)
 }
-

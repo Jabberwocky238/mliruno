@@ -45,6 +45,7 @@ use crate::Type;
 /// Generic form only (custom C++ syntax).
 #[mlir::op(
     "tosa.rescale",
+    custom,
     results(output),
     traits(
         TosaOp,
@@ -263,6 +264,27 @@ impl<'a> crate::VerifyOp<'a> for RescaleOp<'a> {
             }
             Ok(())
         })
+    }
+}
+
+/// `tosa.rescale %input, %multiplier, %shift, %input_zp, %output_zp {attrs} : (types) -> t`, an enum by its case alone
+impl<'a> crate::Parse<'a> for RescaleOp<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        let name = <Self as mlircontext::Op>::SPEC.name;
+        let (operands, dict, types, output) = super::read(p, name, 5)?;
+        let Ok([input, multiplier, shift, input_zp, output_zp]) = <[ValueId; 5]>::try_from(operands) else { unreachable!() };
+        let Ok([input_ty, multiplier_ty, shift_ty, input_zp_ty, output_zp_ty]) = <[Type<'a>; 5]>::try_from(types) else { unreachable!() };
+        let mut op = RescaleOp::default();
+        let attrs = op.take_inherent(dict);
+        let loc = p.opt_loc()?;
+        Ok((op, RescaleOp::state(RescaleOpParts { input, multiplier, shift, input_zp, output_zp, input_ty, multiplier_ty, shift_ty, input_zp_ty, output_zp_ty, output }.typed(p), attrs, loc)))
+    }
+}
+
+impl<'a> crate::Print<'a> for RescaleOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = RescaleOp::parts(p.ssa(), op);
+        super::write(p, op, <Self as mlircontext::Op>::SPEC.name, &[parts.input, parts.multiplier, parts.shift, parts.input_zp, parts.output_zp], &[&parts.input_ty, &parts.multiplier_ty, &parts.shift_ty, &parts.input_zp_ty, &parts.output_zp_ty], &parts.output)
     }
 }
 

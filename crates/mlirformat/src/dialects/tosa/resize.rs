@@ -31,6 +31,7 @@ use super::*;
 /// Generic form only (custom C++ syntax).
 #[mlir::op(
     "tosa.resize",
+    custom,
     results(output),
     traits(
         AlwaysSpeculatableImplTrait,
@@ -98,6 +99,27 @@ pub struct ResizeOp<'a> {
     pub offset_ty: Type<'a>,
     pub border_ty: Type<'a>,
     pub output: Type<'a>,
+}
+
+/// `tosa.resize %input, %scale, %offset, %border {attrs} : (types) -> t`, an enum by its case alone
+impl<'a> crate::Parse<'a> for ResizeOp<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        let name = <Self as mlircontext::Op>::SPEC.name;
+        let (operands, dict, types, output) = super::read(p, name, 4)?;
+        let Ok([input, scale, offset, border]) = <[ValueId; 4]>::try_from(operands) else { unreachable!() };
+        let Ok([input_ty, scale_ty, offset_ty, border_ty]) = <[Type<'a>; 4]>::try_from(types) else { unreachable!() };
+        let mut op = ResizeOp::default();
+        let attrs = op.take_inherent(dict);
+        let loc = p.opt_loc()?;
+        Ok((op, ResizeOp::state(ResizeOpParts { input, scale, offset, border, input_ty, scale_ty, offset_ty, border_ty, output }.typed(p), attrs, loc)))
+    }
+}
+
+impl<'a> crate::Print<'a> for ResizeOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = ResizeOp::parts(p.ssa(), op);
+        super::write(p, op, <Self as mlircontext::Op>::SPEC.name, &[parts.input, parts.scale, parts.offset, parts.border], &[&parts.input_ty, &parts.scale_ty, &parts.offset_ty, &parts.border_ty], &parts.output)
+    }
 }
 
 #[cfg(test)]

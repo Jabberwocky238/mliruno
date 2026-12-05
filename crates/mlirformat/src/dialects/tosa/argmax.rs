@@ -13,6 +13,7 @@ use super::*;
 /// Generic form only (custom C++ syntax).
 #[mlir::op(
     "tosa.argmax",
+    custom,
     results(output),
     traits(
         TosaOp,
@@ -71,6 +72,27 @@ pub struct ArgMaxOp<'a> {
     pub nan_mode: Option<Attribute<'a>>,
     pub input_ty: Type<'a>,
     pub output: Type<'a>,
+}
+
+/// `tosa.argmax %input {attrs} : (types) -> t`, an enum by its case alone
+impl<'a> crate::Parse<'a> for ArgMaxOp<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        let name = <Self as mlircontext::Op>::SPEC.name;
+        let (operands, dict, types, output) = super::read(p, name, 1)?;
+        let Ok([input]) = <[ValueId; 1]>::try_from(operands) else { unreachable!() };
+        let Ok([input_ty]) = <[Type<'a>; 1]>::try_from(types) else { unreachable!() };
+        let mut op = ArgMaxOp::default();
+        let attrs = op.take_inherent(dict);
+        let loc = p.opt_loc()?;
+        Ok((op, ArgMaxOp::state(ArgMaxOpParts { input, input_ty, output }.typed(p), attrs, loc)))
+    }
+}
+
+impl<'a> crate::Print<'a> for ArgMaxOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = ArgMaxOp::parts(p.ssa(), op);
+        super::write(p, op, <Self as mlircontext::Op>::SPEC.name, &[parts.input], &[&parts.input_ty], &parts.output)
+    }
 }
 
 #[cfg(test)]

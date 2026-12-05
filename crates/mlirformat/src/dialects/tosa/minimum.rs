@@ -9,6 +9,7 @@ use super::*;
 /// Generic form only (custom C++ syntax).
 #[mlir::op(
     "tosa.minimum",
+    custom,
     results(output),
     traits(
         AlwaysSpeculatableImplTrait,
@@ -79,6 +80,27 @@ pub struct MinimumOp<'a> {
     pub input1_ty: Type<'a>,
     pub input2_ty: Type<'a>,
     pub output: Type<'a>,
+}
+
+/// `tosa.minimum %input1, %input2 {attrs} : (types) -> t`, an enum by its case alone
+impl<'a> crate::Parse<'a> for MinimumOp<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        let name = <Self as mlircontext::Op>::SPEC.name;
+        let (operands, dict, types, output) = super::read(p, name, 2)?;
+        let Ok([input1, input2]) = <[ValueId; 2]>::try_from(operands) else { unreachable!() };
+        let Ok([input1_ty, input2_ty]) = <[Type<'a>; 2]>::try_from(types) else { unreachable!() };
+        let mut op = MinimumOp::default();
+        let attrs = op.take_inherent(dict);
+        let loc = p.opt_loc()?;
+        Ok((op, MinimumOp::state(MinimumOpParts { input1, input2, input1_ty, input2_ty, output }.typed(p), attrs, loc)))
+    }
+}
+
+impl<'a> crate::Print<'a> for MinimumOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = MinimumOp::parts(p.ssa(), op);
+        super::write(p, op, <Self as mlircontext::Op>::SPEC.name, &[parts.input1, parts.input2], &[&parts.input1_ty, &parts.input2_ty], &parts.output)
+    }
 }
 
 #[cfg(test)]
