@@ -53,6 +53,34 @@ pub struct SwitchOp<'a> {
     pub case_operands_ty: Vec<Type<'a>>,
 }
 
+impl<'a> crate::BranchOpInterface<'a> for SwitchOp<'a> {
+    // operand groups: value (0), default's (1), the cases' (2, sliced by case_operand_segments);
+    // successors: the default, then the cases
+    fn get_successor_operands<O: crate::Registry<'a>>(&self, ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId, index: u32) -> crate::SuccessorOperands<'a> {
+        if index == 0 {
+            return crate::group_successor(ssa, op, 1);
+        }
+        crate::case_successor(ssa, op, 2, &self.case_operand_segments, "case_operand_segments", index as usize - 1)
+    }
+
+    fn get_successor_block_argument<O: crate::Registry<'a>>(&self, ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId, operand_index: u32) -> Option<ValueId> {
+        crate::successor_block_argument(self, ssa, op, operand_index)
+    }
+
+    fn get_successor_for_operands<O: crate::Registry<'a>>(&self, ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId, operands: &[Option<Attribute<'a>>]) -> Option<BlockId> {
+        let succs = ssa.successors(op);
+        let default = *succs.first()?;
+        let Some(cases) = self.case_values.as_ref().and_then(|a| mlircontext::Const::try_from(a).ok()) else { return Some(default) };
+        let v = crate::selector_of(operands.first()?)?;
+        let n = cases.ty.element_count().unwrap_or(0);
+        Some((0..n).find(|i| cases.at(*i).int().is_some_and(|x| x.signed() == v)).map_or(default, |i| succs[1 + i]))
+    }
+
+    fn are_types_compatible<O: crate::Registry<'a>>(&self, _: &mlircontext::SSA<'a, O>, _: mlircontext::OpId, lhs: Type<'a>, rhs: Type<'a>) -> bool {
+        lhs == rhs
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::mlir::mlir_cases;

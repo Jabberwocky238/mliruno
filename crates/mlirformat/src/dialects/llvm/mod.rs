@@ -945,6 +945,13 @@ pub use zext::*;
             CallOp,
             InvokeOp
         ),
+        BranchOpInterface(
+            BrOp,
+            CondBrOp,
+            SwitchOp,
+            InvokeOp,
+            IndirectBrOp
+        ),
         CallableOpInterface(
             LLVMFuncOp
         ),

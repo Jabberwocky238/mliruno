@@ -62,6 +62,25 @@ pub struct IndirectBrOp<'a> {
     pub succ_operands_ty: Vec<Type<'a>>,
 }
 
+impl<'a> crate::BranchOpInterface<'a> for IndirectBrOp<'a> {
+    // operand groups: address (0), the successors' (1, sliced by indbr_operand_segments)
+    fn get_successor_operands<O: crate::Registry<'a>>(&self, ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId, index: u32) -> crate::SuccessorOperands<'a> {
+        crate::case_successor(ssa, op, 1, &self.indbr_operand_segments, "indbr_operand_segments", index as usize)
+    }
+
+    fn get_successor_block_argument<O: crate::Registry<'a>>(&self, ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId, operand_index: u32) -> Option<ValueId> {
+        crate::successor_block_argument(self, ssa, op, operand_index)
+    }
+
+    fn get_successor_for_operands<O: crate::Registry<'a>>(&self, _: &mlircontext::SSA<'a, O>, _: mlircontext::OpId, _: &[Option<Attribute<'a>>]) -> Option<BlockId> {
+        None
+    }
+
+    fn are_types_compatible<O: crate::Registry<'a>>(&self, _: &mlircontext::SSA<'a, O>, _: mlircontext::OpId, lhs: Type<'a>, rhs: Type<'a>) -> bool {
+        lhs == rhs
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::mlir::mlir_cases;

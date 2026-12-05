@@ -21,6 +21,24 @@ pub struct BrOp<'a> {
     pub dest_operands_ty: Vec<Type<'a>>,
 }
 
+impl<'a> crate::BranchOpInterface<'a> for BrOp<'a> {
+    fn get_successor_operands<O: crate::Registry<'a>>(&self, ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId, _: u32) -> crate::SuccessorOperands<'a> {
+        crate::group_successor(ssa, op, 0)
+    }
+
+    fn get_successor_block_argument<O: crate::Registry<'a>>(&self, ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId, operand_index: u32) -> Option<ValueId> {
+        crate::successor_block_argument(self, ssa, op, operand_index)
+    }
+
+    fn get_successor_for_operands<O: crate::Registry<'a>>(&self, ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId, _: &[Option<Attribute<'a>>]) -> Option<BlockId> {
+        ssa.successors(op).first().copied()
+    }
+
+    fn are_types_compatible<O: crate::Registry<'a>>(&self, _: &mlircontext::SSA<'a, O>, _: mlircontext::OpId, lhs: Type<'a>, rhs: Type<'a>) -> bool {
+        lhs == rhs
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::mlir::mlir_cases;
