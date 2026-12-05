@@ -47,3 +47,7 @@ pub use vector_to_scf::ConvertVectorToScf;
 mod vector_to_xegpu;
 #[cfg(all(feature = "dialect.vector", feature = "dialect.xegpu", feature = "dialect.memref", feature = "dialect.arith", feature = "dialect.gpu"))]
 pub use vector_to_xegpu::ConvertVectorToXegpu;
+#[cfg(all(feature = "dialect.vector", feature = "dialect.gpu", feature = "dialect.nvgpu", feature = "dialect.memref", feature = "dialect.arith", feature = "dialect.scf", feature = "dialect.affine"))]
+mod vector_to_gpu;
+#[cfg(all(feature = "dialect.vector", feature = "dialect.gpu", feature = "dialect.nvgpu", feature = "dialect.memref", feature = "dialect.arith", feature = "dialect.scf", feature = "dialect.affine"))]
+pub use vector_to_gpu::ConvertVectorToGpu;
