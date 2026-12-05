@@ -128,7 +128,7 @@ pub use conversion::TosaToTensor;
 pub use conversion::TosaToLinalgNamed;
 #[cfg(all(feature = "dialect.tosa", feature = "dialect.linalg", feature = "dialect.tensor", feature = "dialect.arith", feature = "dialect.math", feature = "dialect.scf", feature = "dialect.index"))]
 pub use conversion::TosaToLinalg;
-pub use transforms::{cse, equivalent, Canonicalizer, Cse, ReconcileUnrealizedCasts, StripDebugInfo, SymbolDce, Transforms, TrivialDce};
+pub use transforms::{cse, equivalent, Canonicalizer, Cse, Mem2Reg, Mem2RegRegistry, ReconcileUnrealizedCasts, StripDebugInfo, SymbolDce, Transforms, TrivialDce};
 pub use rewrite::{
     apply_greedily, constant_value, operand_constants, try_fold, walk_and_apply, BothPatterns, Canonicalize, Change, DialectList, DialectRewrites, Fold, FoldList, FoldResult, Folded, Folder, Folding, Folds, GreedyConfig, Materialize, NoConstants, NoFolding,
     NotConverged, Operands, Pattern, Patterns, Rewriter, Rewrites, Selection, apply_partial_conversion, apply_type_conversion, Except, InDialect, IsOp, TypeConversion, OpKind, OpSet, Target,

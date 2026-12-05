@@ -152,6 +152,16 @@ impl<'r, 'a, O: Registry> Rewriter<'r, 'a, O> {
         b
     }
 
+    /// Adds an argument of type `ty` at the end of `block`
+    pub fn add_arg(&mut self, block: BlockId, ty: Type<'a>, loc: Option<Str<'a>>) -> ValueId {
+        self.ssa.add_arg(block, ty, loc)
+    }
+
+    /// Takes away argument `i` of `block`, used no more
+    pub fn erase_arg(&mut self, block: BlockId, i: usize) {
+        self.ssa.erase_arg(block, i);
+    }
+
     /// Copies `op` and everything in it to the insertion point; `map` takes the old values and
     /// blocks to the new ones
     pub fn clone_op(&mut self, op: OpId, map: &mut Mapping) -> OpId {
