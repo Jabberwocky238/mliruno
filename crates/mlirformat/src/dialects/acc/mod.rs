@@ -21,6 +21,7 @@ use core::fmt::Write;
 use mlirformat::BlockId;
 use mlirformat::Str;
 
+mod _types;
 mod atomic_capture;
 pub use atomic_capture::*;
 mod atomic_read;
@@ -233,8 +234,6 @@ pub use r#yield::*;
 pub enum AccDialect<'a> {}
 
 // the dialect's verification rules (registered with the dialect by MlirOpt::upstream)
-mod _verify;
-pub(crate) use _verify::Acc as Rules;
 
 #[cfg(test)]
 mod tests {

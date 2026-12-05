@@ -16,6 +16,7 @@ use super::*;
 /// ```
 #[mlir::op(
     "acc.declare_exit",
+    verifier,
     format = "oilist(`token` `(` $token `)` | `dataOperands` `(` $dataClauseOperands `:` type($dataClauseOperands) `)`) attr-dict-with-keyword",
     traits(AttrSizedOperandSegments),
     effects(
@@ -38,6 +39,18 @@ pub struct DeclareExitOp<'a> {
     #[dtype(is = "!acc.declare_token")]
     pub token_ty: Type<'a>,
     pub data_clause_operands_ty: Vec<Type<'a>>,
+}
+
+impl<'a> crate::VerifyOp<'a> for DeclareExitOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            if ssa.spec(op).operands.iter().position(|g| g.name == "token").map(|k| ssa.operand_group(op, k).len()) == Some(0) && ssa.spec(op).operands.iter().position(|g| g.name == "data_clause_operands").map(|k| ssa.operand_group(op, k).len()) == Some(0) {
+                return Err("at least one operand must appear on the declare operation".into());
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

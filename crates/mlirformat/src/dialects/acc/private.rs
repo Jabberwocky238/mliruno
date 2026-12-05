@@ -37,6 +37,7 @@ use super::*;
 /// using the activity queues on these devices as defined by the async values.
 #[mlir::op(
     "acc.private",
+    verifier,
     format = "custom<Var>($var) `:` custom<VarPtrType>(type($var), $varType) oilist(`varPtrPtr` `(` $varPtrPtr `:` type($varPtrPtr) `)` | `bounds` `(` $bounds `)` | `async` `` custom<DeviceTypeOperandsWithKeywordOnly>($asyncOperands, type($asyncOperands), $asyncOperandsDeviceType, $asyncOnly) | `recipe` `(` custom<RecipeSym>($recipe) `)`) `->` type($accVar) attr-dict",
     results(acc_var),
     traits(AttrSizedOperandSegments),
@@ -122,6 +123,23 @@ pub struct PrivateOp<'a> {
     pub async_operands_ty: Vec<Type<'a>>,
     #[dtype(name = "accVar")]
     pub acc_var: Type<'a>,
+}
+
+impl<'a> crate::VerifyOp<'a> for PrivateOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            // `checkRecipe` (no type upstream is a `MappableType`, which would need none)
+            let Some(r) = crate::Op::prop(self, "recipe") else { return Err("recipe expected for private".into()) };
+            if let crate::Attribute::SymbolRef(names) = &r {
+                let name = names.last().map_or("", |n| n.trim_matches('"'));
+                if v.nearest_symbol(name).is_none_or(|d| ssa.name(d) != "acc.private.recipe") {
+                    return Err(alloc::format!("expected symbol reference {r} to point to a private declaration"));
+                }
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

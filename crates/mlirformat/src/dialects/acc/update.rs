@@ -19,6 +19,7 @@ use super::*;
 /// the corresponding `device_type` attributes must be modified as well.
 #[mlir::op(
     "acc.update",
+    verifier,
     format = "oilist(`if` `(` $ifCond `)` | `async` `` custom<DeviceTypeOperandsWithKeywordOnly>($asyncOperands, type($asyncOperands), $asyncOperandsDeviceType, $asyncOnly) | `wait` `` custom<WaitClause>($waitOperands, type($waitOperands), $waitOperandsDeviceType, $waitOperandsSegments, $hasWaitDevnum, $waitOnly) | `dataOperands` `(` $dataClauseOperands `:` type($dataClauseOperands) `)`) attr-dict-with-keyword",
     traits(AttrSizedOperandSegments),
     effects(
@@ -88,6 +89,18 @@ pub struct UpdateOp<'a> {
     pub async_operands_ty: Vec<Type<'a>>,
     pub wait_operands_ty: Vec<Type<'a>>,
     pub data_clause_operands_ty: Vec<Type<'a>>,
+}
+
+impl<'a> crate::VerifyOp<'a> for UpdateOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            if ssa.spec(op).operands.iter().position(|g| g.name == "data_clause_operands").map(|k| ssa.operand_group(op, k).len()) == Some(0) {
+                return Err("at least one value must be present in dataOperands".into());
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

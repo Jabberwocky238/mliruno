@@ -15,6 +15,7 @@ use super::*;
 /// ```
 #[mlir::op(
     "acc.declare_enter",
+    verifier,
     format = "oilist(`dataOperands` `(` $dataClauseOperands `:` type($dataClauseOperands) `)`) attr-dict-with-keyword",
     results(token),
     effects(
@@ -35,6 +36,18 @@ pub struct DeclareEnterOp<'a> {
     pub data_clause_operands_ty: Vec<Type<'a>>,
     #[dtype(is = "!acc.declare_token")]
     pub token: Type<'a>,
+}
+
+impl<'a> crate::VerifyOp<'a> for DeclareEnterOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            if ssa.spec(op).operands.iter().position(|g| g.name == "data_clause_operands").map(|k| ssa.operand_group(op, k).len()) == Some(0) {
+                return Err("at least one operand must appear on the declare operation".into());
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

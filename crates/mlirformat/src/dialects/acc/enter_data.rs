@@ -12,6 +12,7 @@ use super::*;
 /// ```
 #[mlir::op(
     "acc.enter_data",
+    verifier,
     format = "oilist(`if` `(` $ifCond `)` | `async` `` custom<OperandWithKeywordOnly>($asyncOperand, type($asyncOperand), $async) | `wait_devnum` `(` $waitDevnum `:` type($waitDevnum) `)` | `wait` `` custom<OperandsWithKeywordOnly>($waitOperands, type($waitOperands), $wait) | `dataOperands` `(` $dataClauseOperands `:` type($dataClauseOperands) `)`) attr-dict-with-keyword",
     traits(AttrSizedOperandSegments),
     effects(
@@ -76,6 +77,18 @@ pub struct EnterDataOp<'a> {
     pub wait_devnum_ty: Vec<Type<'a>>,
     pub wait_operands_ty: Vec<Type<'a>>,
     pub data_clause_operands_ty: Vec<Type<'a>>,
+}
+
+impl<'a> crate::VerifyOp<'a> for EnterDataOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            if ssa.spec(op).operands.iter().position(|g| g.name == "data_clause_operands").map(|k| ssa.operand_group(op, k).len()) == Some(0) {
+                return Err("at least one operand must be present in dataOperands on the enter data operation".into());
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]
