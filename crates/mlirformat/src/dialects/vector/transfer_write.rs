@@ -220,6 +220,18 @@ impl<'a> crate::ConditionallySpeculatable<'a> for TransferWriteOp<'a> {
     }
 }
 
+impl<'a> crate::MemoryEffectOpInterface<'a> for TransferWriteOp<'a> {
+    /// `TransferWriteOp::getEffects` (VectorOps.cpp): a write of its base where it is a memref,
+    /// none of a tensor
+    fn get_effects<O: crate::Registry<'a>>(&self, ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId) -> alloc::vec::Vec<crate::EffectInstance> {
+        let base = TransferWriteOp::base(ssa, op);
+        match ssa.value_type(base) {
+            Type::Shaped(s) if s.kind == ShapedKind::MemRef => alloc::vec![crate::EffectInstance::on(mlircontext::EffectKind::Write, Some(base))],
+            _ => alloc::vec::Vec::new(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::mlir::mlir_cases;

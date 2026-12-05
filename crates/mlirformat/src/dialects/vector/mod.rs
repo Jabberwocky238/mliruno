@@ -153,6 +153,10 @@ pub use r#yield::*;
         ConditionallySpeculatable(
             TransferReadOp,
             TransferWriteOp
+        ),
+        MemoryEffectOpInterface(
+            TransferReadOp,
+            TransferWriteOp
         )
     ]
 )]

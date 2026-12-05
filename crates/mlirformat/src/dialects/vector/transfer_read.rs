@@ -298,6 +298,18 @@ impl<'a> crate::ConditionallySpeculatable<'a> for TransferReadOp<'a> {
     }
 }
 
+impl<'a> crate::MemoryEffectOpInterface<'a> for TransferReadOp<'a> {
+    /// `TransferReadOp::getEffects` (VectorOps.cpp): a read of its base where it is a memref, none
+    /// of a tensor
+    fn get_effects<O: crate::Registry<'a>>(&self, ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId) -> alloc::vec::Vec<crate::EffectInstance> {
+        let base = TransferReadOp::base(ssa, op);
+        match ssa.value_type(base) {
+            Type::Shaped(s) if s.kind == ShapedKind::MemRef => alloc::vec![crate::EffectInstance::on(mlircontext::EffectKind::Read, Some(base))],
+            _ => alloc::vec::Vec::new(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::mlir::mlir_cases;
