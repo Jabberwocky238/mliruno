@@ -1,6 +1,6 @@
 [package]
 name = "mlirformat"
-version = "0.13.4"
+version = "0.13.5"
 edition = "2024"
 description = "MLIR text <-> IR <-> typed Rust ops: parser, printer, serde-based #[mlir::op] and dialect plugins"
 license = "MIT"
@@ -13,7 +13,7 @@ exclude = ["tests"]
 
 [dependencies]
 # Its own macros (#[mlir::op], mlir_cases!, syntax!), published with it.
-mlirformat-macros = { path = "macros", version = "=0.13.6" }
+mlirformat-macros = { path = "macros", version = "=0.13.7" }
 serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
 thiserror = { version = "2", default-features = false }
 # A list being read: a few inline, then one allocation of the exact length (`Parser::list`).
