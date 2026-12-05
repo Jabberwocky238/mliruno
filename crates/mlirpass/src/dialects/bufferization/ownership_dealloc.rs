@@ -1,0 +1,507 @@
+//! `ownership-based-buffer-deallocation` (upstream `OwnershipBasedBufferDeallocation.cpp` and
+//! `BufferDeallocationOpInterface.cpp`'s `DeallocationState`): each buffer a func.func allocates
+//! gets an ownership indicator (an i1); at each return the buffers the block owns are freed by a
+//! `bufferization.dealloc` of their base buffers and indicators, the returned ones retained (a
+//! returned buffer of no guaranteed ownership cloned); option `private-function-dynamic-ownership`.
+//!
+//! Part 1: the blocks of a function body without nested regions or branches (those are refused
+//! until the RegionBranch / Branch handling and the dialects' BufferDeallocationOpInterface
+//! implementations join)
+
+use alloc::collections::BTreeMap;
+use alloc::format;
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
+use mlircontext::{Attribute, BlockId, Contains, Def, EffectKind, EffectOn, Error, FunctionType, OpId, Shaped, ShapedKind, Type, ValueId, SSA};
+use mlirformat::Visibility;
+use mlirformat::{arith, bufferization, cf, func, memref, scf};
+use moremath::Executor;
+
+use super::_liveness::{value_block, Liveness};
+use super::_view_flow::frees;
+use crate::pass::{Options, Pass};
+use crate::rewrite::Rewriter;
+use crate::symbols::{find_symbol, is_symbol_table, visibility};
+
+/// The ops the pass looks at or makes
+pub(crate) trait OwnershipRegistry<'a>:
+    mlirformat::Registry<'a> + Contains<func::FuncOp<'a>> + Contains<func::Return<'a>> + Contains<func::Call<'a>> + Contains<arith::Constant<'a>> + Contains<arith::XOrI<'a>> + Contains<bufferization::DeallocOp<'a>> + Contains<bufferization::CloneOp<'a>> + Contains<memref::ExtractStridedMetadataOp<'a>> + Contains<cf::Assert<'a>> + Contains<scf::If<'a>> + Contains<scf::YieldOp<'a>>
+{
+}
+
+impl<'a, O> OwnershipRegistry<'a> for O where
+    O: mlirformat::Registry<'a> + Contains<func::FuncOp<'a>> + Contains<func::Return<'a>> + Contains<func::Call<'a>> + Contains<arith::Constant<'a>> + Contains<arith::XOrI<'a>> + Contains<bufferization::DeallocOp<'a>> + Contains<bufferization::CloneOp<'a>> + Contains<memref::ExtractStridedMetadataOp<'a>> + Contains<cf::Assert<'a>> + Contains<scf::If<'a>> + Contains<scf::YieldOp<'a>>
+{
+}
+
+/// upstream's `BufferizationDialect::kManualDeallocation`
+const MANUAL_DEALLOCATION: &str = "bufferization.manual_deallocation";
+
+fn is_memref(t: &Type<'_>) -> bool {
+    matches!(t, Type::Shaped(s) if s.kind == ShapedKind::MemRef)
+}
+
+/// upstream's `Ownership`
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Ownership {
+    Uninitialized,
+    Unique(ValueId),
+    Unknown,
+}
+
+/// upstream's `DeallocationState`
+struct State {
+    liveness: Liveness,
+    ownership: BTreeMap<(ValueId, BlockId), Ownership>,
+    to_dealloc: BTreeMap<BlockId, Vec<ValueId>>,
+    mapping: BTreeMap<ValueId, ValueId>,
+    /// the position of each op of the function (upstream's `ValueComparator` orders values by it)
+    position: BTreeMap<OpId, usize>,
+    private_dynamic: bool,
+}
+
+/// The integer value of `v` where an arith.constant makes it
+fn constant_int<'a, O: OwnershipRegistry<'a>>(ssa: &SSA<'a, O>, v: ValueId) -> Option<i128> {
+    let d = ssa.defining_op(v)?;
+    match &ssa.get::<arith::Constant<'a>>(d)?.value {
+        Attribute::Bool(b) => Some(i128::from(*b)),
+        a => a.int().ok(),
+    }
+}
+
+impl State {
+    /// upstream's `Ownership::getCombined` (`isEqualConstantIntOrValue`)
+    fn combine<'a, O: OwnershipRegistry<'a>>(ssa: &SSA<'a, O>, a: Ownership, b: Ownership) -> Ownership {
+        match (a, b) {
+            (x, Ownership::Uninitialized) | (Ownership::Uninitialized, x) => x,
+            (Ownership::Unique(x), Ownership::Unique(y)) if x == y || constant_int(ssa, x).is_some_and(|v| constant_int(ssa, y) == Some(v)) => a,
+            _ => Ownership::Unknown,
+        }
+    }
+
+    fn update<'a, O: OwnershipRegistry<'a>>(&mut self, ssa: &SSA<'a, O>, memref: ValueId, o: Ownership, block: Option<BlockId>) {
+        let Some(b) = block.or_else(|| value_block(ssa, memref)) else { return };
+        let old = self.ownership.get(&(memref, b)).copied().unwrap_or(Ownership::Uninitialized);
+        self.ownership.insert((memref, b), Self::combine(ssa, old, o));
+    }
+
+    fn reset(&mut self, memrefs: &[ValueId], block: BlockId) {
+        for m in memrefs {
+            self.ownership.insert((*m, block), Ownership::Uninitialized);
+        }
+    }
+
+    fn get(&self, memref: ValueId, block: Option<BlockId>) -> Ownership {
+        block.and_then(|b| self.ownership.get(&(memref, b)).copied()).unwrap_or(Ownership::Uninitialized)
+    }
+
+    fn add(&mut self, memref: ValueId, block: Option<BlockId>) {
+        if let Some(b) = block {
+            self.to_dealloc.entry(b).or_default().push(memref);
+        }
+    }
+
+    fn translate(&self, v: ValueId) -> ValueId {
+        self.mapping.get(&v).copied().unwrap_or(v)
+    }
+
+    /// upstream's `ValueComparator`, as a sort key: arguments first by number, then results by
+    /// their op's position and number
+    fn key<'a, O: OwnershipRegistry<'a>>(&self, ssa: &SSA<'a, O>, v: ValueId) -> (u8, usize, u32) {
+        match ssa.def(v) {
+            Def::Arg(_, n) => (0, n as usize, 0),
+            Def::Result(op, n) => (1, self.position.get(&op).copied().unwrap_or(usize::MAX), n),
+            Def::Forward => (2, 0, 0),
+        }
+    }
+
+    /// upstream's `getLiveMemrefsIn`
+    fn live_memrefs_in<'a, O: OwnershipRegistry<'a>>(&self, ssa: &SSA<'a, O>, block: BlockId) -> Vec<ValueId> {
+        let mut out: Vec<ValueId> = self.liveness.live_in(block).map(|v| self.translate(v)).filter(|v| is_memref(ssa.value_type(*v))).collect();
+        out.sort_by_key(|v| self.key(ssa, *v));
+        out
+    }
+
+    /// upstream's `getMemrefsToRetain` (no successor block: the live-out ones alone)
+    fn to_retain<'a, O: OwnershipRegistry<'a>>(&self, ssa: &SSA<'a, O>, from: BlockId, to: Option<BlockId>, operands: &[ValueId]) -> Vec<ValueId> {
+        let mut out: Vec<ValueId> = operands.iter().copied().filter(|v| is_memref(ssa.value_type(*v))).collect();
+        let mut live: Vec<ValueId> = self.liveness.live_out(from).map(|v| self.translate(v)).filter(|v| is_memref(ssa.value_type(*v))).collect();
+        if let Some(t) = to {
+            let ins: Vec<ValueId> = self.liveness.live_in(t).map(|v| self.translate(v)).collect();
+            live.retain(|v| ins.contains(v));
+        }
+        live.sort_by_key(|v| self.key(ssa, *v));
+        live.dedup();
+        out.extend(live);
+        out
+    }
+}
+
+/// `arith.constant true / false` at the insertion point
+fn bool_value<'a, O: OwnershipRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, b: bool) -> ValueId {
+    rw.put(arith::Constant { value: Attribute::Bool(b) }, arith::Constant::state(arith::ConstantParts { result: Type::I1 }, Vec::new(), None))
+}
+
+/// The same, at the start of `block` (upstream's builder at the block's beginning)
+fn bool_at_start<'a, O: OwnershipRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, block: BlockId, b: bool) -> ValueId {
+    rw.set_start(block);
+    bool_value(rw, b)
+}
+
+/// The deallocation of one function
+struct Dealloc<'s> {
+    state: &'s mut State,
+}
+
+impl Dealloc<'_> {
+    /// upstream's `getMemrefWithUniqueOwnership`
+    fn unique_ownership<'a, O: OwnershipRegistry<'a>>(&mut self, rw: &mut Rewriter<'_, 'a, O>, memref: ValueId, block: BlockId) -> Result<(ValueId, ValueId), Error> {
+        match self.state.ownership.get(&(memref, block)) {
+            Some(Ownership::Unique(i)) => return Ok((memref, *i)),
+            Some(_) => {}
+            None => return Err(Error(String::from("Value must already have been registered in the ownership map"))),
+        }
+        let t = rw.ssa().value_type(memref).clone();
+        let clone = rw.put(bufferization::CloneOp::default(), bufferization::CloneOp::state(bufferization::CloneOpParts { input: memref, input_ty: t.clone(), output: t }, Vec::new(), None));
+        let cond = bool_value(rw, true);
+        self.state.update(rw.ssa(), clone, Ownership::Unique(cond), None);
+        let b = value_block(rw.ssa(), clone);
+        self.state.add(clone, b);
+        Ok((clone, cond))
+    }
+
+    /// upstream's `materializeUniqueOwnership` (no op of a BufferDeallocationOpInterface yet)
+    fn materialize_unique<'a, O: OwnershipRegistry<'a>>(&mut self, rw: &mut Rewriter<'_, 'a, O>, memref: ValueId, block: BlockId) -> Result<(ValueId, ValueId), Error> {
+        self.unique_ownership(rw, memref, block)
+    }
+
+    /// upstream's `materializeMemrefWithGuaranteedOwnership`: the memref, else a clone of it where
+    /// its indicator is not known true
+    fn guaranteed<'a, O: OwnershipRegistry<'a>>(&mut self, rw: &mut Rewriter<'_, 'a, O>, memref: ValueId, block: BlockId) -> Result<ValueId, Error> {
+        let (m, cond) = self.materialize_unique(rw, memref, block)?;
+        if constant_int(rw.ssa(), cond) == Some(1) {
+            return Ok(m);
+        }
+        let t = rw.ssa().value_type(m).clone();
+        let at = rw.ssa().defining_op(memref);
+        let _ = at;
+        // scf.if cond { yield m } else { yield clone(m) }
+        let (then_r, else_r) = rw.modify(m_owner(rw.ssa(), m), |s| (s.create_region(), s.create_region()));
+        let iff = rw.create(scf::If::default(), scf::If::state(scf::IfParts { condition: cond, then_region: then_r, else_region: else_r, condition_ty: Type::I1, results: vec![t.clone()] }, Vec::new(), None));
+        let saved = iff;
+        let tb = rw.create_block(then_r, &[]);
+        rw.set_end(tb);
+        rw.create(scf::YieldOp::default(), scf::YieldOp::state(scf::YieldOpParts { results: vec![m], results_ty: vec![t.clone()] }, Vec::new(), None));
+        let eb = rw.create_block(else_r, &[]);
+        rw.set_end(eb);
+        let clone = rw.put(bufferization::CloneOp::default(), bufferization::CloneOp::state(bufferization::CloneOpParts { input: m, input_ty: t.clone(), output: t.clone() }, Vec::new(), None));
+        rw.create(scf::YieldOp::default(), scf::YieldOp::state(scf::YieldOpParts { results: vec![clone], results_ty: vec![t] }, Vec::new(), None));
+        rw.set_after(saved);
+        let r = rw.ssa().result(iff, 0);
+        let tv = bool_value(rw, true);
+        self.state.update(rw.ssa(), r, Ownership::Unique(tv), None);
+        let b = value_block(rw.ssa(), r);
+        self.state.add(r, b);
+        Ok(r)
+    }
+
+    /// upstream's `getMemrefsAndConditionsToDeallocate`: the base buffers and indicators of the
+    /// buffers `block` owns, at the insertion point
+    fn to_deallocate<'a, O: OwnershipRegistry<'a>>(&mut self, rw: &mut Rewriter<'_, 'a, O>, block: BlockId) -> Result<(Vec<ValueId>, Vec<ValueId>), Error> {
+        let (mut memrefs, mut conds) = (Vec::new(), Vec::new());
+        for m in self.state.to_dealloc.get(&block).cloned().unwrap_or_default() {
+            let Ownership::Unique(ind) = self.state.get(m, Some(block)) else {
+                return Err(Error(String::from("MemRef value does not have valid ownership")));
+            };
+            let t = rw.ssa().value_type(m).clone();
+            let Type::Shaped(s) = &t else { continue };
+            if s.shape.is_none() {
+                return Err(Error(String::from("unranked memrefs are not supported yet")));
+            }
+            let rank = s.shape.as_ref().map_or(0, |d| d.len());
+            let mut extras = Vec::new();
+            if let Some(space) = s.memory_space() {
+                extras.push(space.clone());
+            }
+            let base = Type::Shaped(alloc::boxed::Box::new(Shaped { kind: ShapedKind::MemRef, shape: Some(Vec::new()), elem: s.elem.clone(), extras }));
+            let parts = memref::ExtractStridedMetadataOpParts { source: m, source_ty: t.clone(), base_buffer: base, offset: Type::Index, sizes: vec![Type::Index; rank], strides: vec![Type::Index; rank] };
+            memrefs.push(rw.put(memref::ExtractStridedMetadataOp::default(), memref::ExtractStridedMetadataOp::state(parts, Vec::new(), None)));
+            conds.push(ind);
+        }
+        Ok((memrefs, conds))
+    }
+
+    /// upstream's `insertDeallocOpForReturnLike`: a dealloc before terminator `op`; the updated
+    /// conditions of its memref operands
+    fn dealloc_for_return<'a, O: OwnershipRegistry<'a>>(&mut self, rw: &mut Rewriter<'_, 'a, O>, op: OpId, operands: &[ValueId]) -> Result<Vec<ValueId>, Error> {
+        let Some(block) = rw.ssa().parent_block(op) else { return Ok(Vec::new()) };
+        rw.set_before(op);
+        let (memrefs, conditions) = self.to_deallocate(rw, block)?;
+        let retained = self.state.to_retain(rw.ssa(), block, None, operands);
+        if memrefs.is_empty() && retained.is_empty() {
+            return Ok(Vec::new());
+        }
+        rw.set_before(op);
+        let memrefs_ty = memrefs.iter().map(|v| rw.ssa().value_type(*v).clone()).collect();
+        let retained_ty = retained.iter().map(|v| rw.ssa().value_type(*v).clone()).collect();
+        let n = retained.len();
+        let parts = bufferization::DeallocOpParts { memrefs, conditions, retained: retained.clone(), memrefs_ty, conditions_ty: Type::I1, retained_ty, updated_conditions: vec![Type::I1; n] };
+        let d = rw.create(bufferization::DeallocOp::default(), bufferization::DeallocOp::state(parts, Vec::new(), None));
+        let updated: Vec<ValueId> = rw.ssa().results(d).to_vec();
+        self.state.reset(&retained, block);
+        for (r, u) in retained.iter().zip(&updated) {
+            self.state.update(rw.ssa(), *r, Ownership::Unique(*u), Some(block));
+        }
+        let k = operands.iter().filter(|v| is_memref(rw.ssa().value_type(**v))).count();
+        Ok(updated[..k].to_vec())
+    }
+
+    /// upstream's `deallocate(Block *)`
+    fn block<'a, O: OwnershipRegistry<'a>>(&mut self, rw: &mut Rewriter<'_, 'a, O>, func_op: OpId, block: BlockId) -> Result<(), Error> {
+        let region = rw.ssa().block_parent(block);
+        for li in self.state.live_memrefs_in(rw.ssa(), block) {
+            let lb = value_block(rw.ssa(), li);
+            let lr = lb.and_then(|b| rw.ssa().block_parent(b));
+            if lr == region {
+                let o = self.state.get(li, lb);
+                self.state.update(rw.ssa(), li, o, Some(block));
+                self.state.add(li, Some(block));
+            } else {
+                let f = bool_at_start(rw, block, false);
+                self.state.update(rw.ssa(), li, Ownership::Unique(f), Some(block));
+            }
+        }
+        let entry = rw.ssa().region_parent(region.unwrap_or_default()) == Some(func_op) && rw.ssa().blocks(region.unwrap_or_default()).first() == Some(&block);
+        let args: Vec<ValueId> = rw.ssa().args(block).to_vec();
+        for a in args {
+            if !is_memref(rw.ssa().value_type(a)) {
+                continue;
+            }
+            if !entry {
+                return Err(Error(String::from("ownership-based-buffer-deallocation: block arguments of non-entry blocks are not supported yet")));
+            }
+            let f = bool_at_start(rw, block, false);
+            self.state.update(rw.ssa(), a, Ownership::Unique(f), None);
+            self.state.add(a, Some(block));
+        }
+        let ops: Vec<OpId> = rw.ssa().block_ops(block).collect();
+        for op in ops {
+            self.op(rw, func_op, block, op)?;
+            self.remaining(rw, op);
+        }
+        Ok(())
+    }
+
+    /// upstream's `verifyOperationPreconditions` and `handleAllInterfaces` (part 1's ops)
+    fn op<'a, O: OwnershipRegistry<'a>>(&mut self, rw: &mut Rewriter<'_, 'a, O>, func_op: OpId, block: BlockId, op: OpId) -> Result<(), Error> {
+        let ssa = rw.ssa();
+        let name = ssa.name(op);
+        let memref_operands: Vec<ValueId> = ssa.operands(op).iter().copied().filter(|v| is_memref(ssa.value_type(*v))).collect();
+        let memref_results: Vec<ValueId> = ssa.results(op).iter().copied().filter(|v| is_memref(ssa.value_type(*v))).collect();
+        let effects = crate::effects(ssa, op);
+        let alloc_or_free = effects.as_ref().is_none_or(|e| e.iter().any(|x| matches!(x.kind, EffectKind::Allocate | EffectKind::Free)));
+        if memref_operands.is_empty() && memref_results.is_empty() && !alloc_or_free && ssa.regions(op).is_empty() {
+            return Ok(());
+        }
+        if ssa.is::<bufferization::DeallocOp<'a>>(op) {
+            return Err(Error(String::from("No deallocation operations must be present when running this pass!")));
+        }
+        let call = ssa.is::<func::Call<'a>>(op);
+        if effects.is_none() && !call {
+            return Err(Error(format!("'{name}' op: ops with unknown memory side effects are not supported")));
+        }
+        if !ssa.regions(op).is_empty() {
+            return Err(Error(format!("ownership-based-buffer-deallocation: '{name}' (an op with regions) is not supported yet")));
+        }
+        let ret = ssa.is::<func::Return<'a>>(op);
+        if ssa.spec(op).traits.set.is_terminator && !ret {
+            return Err(Error(format!("ownership-based-buffer-deallocation: terminator '{name}' is not supported yet")));
+        }
+        // MemoryEffectOpInterface: frees of memrefs (manual deallocation alone), allocations
+        let manual = ssa.attrs(op).iter().any(|a| &*a.name == MANUAL_DEALLOCATION);
+        for m in &memref_operands {
+            if frees(rw.ssa(), op, Some(*m)) {
+                if !manual {
+                    return Err(Error(format!("'{name}' op: memory free side-effect on MemRef value not supported!")));
+                }
+                if let Ownership::Unique(ind) = self.state.get(*m, Some(block)) {
+                    rw.set_before(op);
+                    let t = bool_value(rw, true);
+                    let inv = rw.put(arith::XOrI::default(), arith::XOrI::state(arith::XOrIParts { lhs: ind, rhs: t, result: Type::I1 }, Vec::new(), None));
+                    rw.create(cf::Assert { msg: String::from("expected that the block does not have ownership"), ..Default::default() }, cf::Assert::state(cf::AssertParts { arg: inv, arg_ty: Type::I1 }, Vec::new(), None));
+                }
+            }
+        }
+        let allocs: Vec<(ValueId, bool)> = match &effects {
+            Some(es) => es
+                .iter()
+                .filter(|e| e.kind == EffectKind::Allocate)
+                .filter_map(|e| match e.on {
+                    EffectOn::Result(i) => rw.ssa().results(op).get(i as usize).map(|r| (*r, e.resource == "AutomaticAllocationScopeResource")),
+                    _ => None,
+                })
+                .filter(|(r, _)| is_memref(rw.ssa().value_type(*r)))
+                .collect(),
+            None => Vec::new(),
+        };
+        for (r, automatic) in allocs {
+            if automatic || manual {
+                self.state.reset(&[r], block);
+                let f = bool_at_start(rw, block, false);
+                self.state.update(rw.ssa(), r, Ownership::Unique(f), None);
+            } else {
+                let t = bool_at_start(rw, block, true);
+                self.state.update(rw.ssa(), r, Ownership::Unique(t), None);
+                self.state.add(r, Some(block));
+            }
+        }
+        // CallOpInterface
+        if call {
+            let callee = rw.ssa().get::<func::Call<'a>>(op).and_then(|c| match &c.callee {
+                Attribute::SymbolRef(p) => p.last().map(|s| String::from(&**s)),
+                _ => None,
+            });
+            let ssa = rw.ssa();
+            let mut table = ssa.parent_op(op);
+            while let Some(t) = table {
+                if is_symbol_table(ssa, t) {
+                    break;
+                }
+                table = ssa.parent_op(t);
+            }
+            let target = table.zip(callee).and_then(|(t, c)| find_symbol(ssa, t, &c));
+            let private = target.is_some_and(|f| visibility(ssa, f) == Visibility::Private && ssa.regions(f).first().is_some_and(|r| !ssa.blocks(*r).is_empty()));
+            if self.state.private_dynamic && private {
+                return Err(Error(String::from("ownership-based-buffer-deallocation: calls of private functions with dynamic ownership are not supported yet")));
+            }
+            for r in memref_results.clone() {
+                rw.set_before(op);
+                let t = bool_value(rw, true);
+                self.state.update(rw.ssa(), r, Ownership::Unique(t), None);
+                let b = value_block(rw.ssa(), r);
+                self.state.add(r, b);
+            }
+        }
+        // RegionBranchTerminatorOpInterface: the function's return
+        if ret {
+            let ssa = rw.ssa();
+            let private = visibility(ssa, func_op) == Visibility::Private;
+            let external = ssa.regions(func_op).first().is_none_or(|r| ssa.blocks(*r).is_empty());
+            let without_dynamic = !self.state.private_dynamic || !private || external;
+            let mut operands: Vec<ValueId> = ssa.operands(op).to_vec();
+            if without_dynamic {
+                for i in 0..operands.len() {
+                    if is_memref(rw.ssa().value_type(operands[i])) {
+                        rw.set_before(op);
+                        operands[i] = self.guaranteed(rw, operands[i], block)?;
+                    }
+                }
+                rw.modify(op, |s| s.set_operand_group(op, 0, &operands));
+            }
+            let updated = self.dealloc_for_return(rw, op, &operands)?;
+            if !without_dynamic {
+                let mut all = operands.clone();
+                all.extend(updated);
+                rw.modify(op, |s| s.set_operand_group(op, 0, &all));
+            }
+        }
+        Ok(())
+    }
+
+    /// upstream's `populateRemainingOwnerships`
+    fn remaining<'a, O: OwnershipRegistry<'a>>(&mut self, rw: &mut Rewriter<'_, 'a, O>, op: OpId) {
+        if !rw.ssa().contains(op) {
+            return;
+        }
+        let block = rw.ssa().parent_block(op);
+        let results: Vec<ValueId> = rw.ssa().results(op).to_vec();
+        let operands: Vec<ValueId> = rw.ssa().operands(op).to_vec();
+        for r in results {
+            if !is_memref(rw.ssa().value_type(r)) || self.state.get(r, block) != Ownership::Uninitialized {
+                continue;
+            }
+            for o in &operands {
+                if !is_memref(rw.ssa().value_type(*o)) {
+                    continue;
+                }
+                let ob = value_block(rw.ssa(), *o);
+                let ow = self.state.get(*o, ob);
+                self.state.update(rw.ssa(), r, ow, block);
+            }
+            if self.state.get(r, block) == Ownership::Uninitialized {
+                rw.set_before(op);
+                let f = bool_value(rw, false);
+                self.state.update(rw.ssa(), r, Ownership::Unique(f), block);
+            }
+        }
+    }
+}
+
+/// The op holding `v` (its defining op, else its block's parent op): where new regions are made
+fn m_owner<'a, O: OwnershipRegistry<'a>>(ssa: &SSA<'a, O>, v: ValueId) -> OpId {
+    match ssa.def(v) {
+        Def::Result(op, _) => op,
+        Def::Arg(b, _) => ssa.block_parent(b).and_then(|r| ssa.region_parent(r)).unwrap_or_default(),
+        Def::Forward => OpId::default(),
+    }
+}
+
+/// upstream's `deallocateBuffersOwnershipBased` of one func.func
+fn deallocate<'a, O: OwnershipRegistry<'a>>(ssa: &mut SSA<'a, O>, func_op: OpId, private_dynamic: bool) -> Result<(), Error> {
+    let region = ssa.regions(func_op)[0];
+    let blocks: Vec<BlockId> = ssa.blocks(region).to_vec();
+    if blocks.len() > 1 {
+        return Err(Error(String::from("ownership-based-buffer-deallocation: functions of several blocks are not supported yet")));
+    }
+    let position = ssa.preorder(func_op).enumerate().map(|(i, o)| (o, i)).collect();
+    let mut state = State { liveness: Liveness::new(ssa, func_op), ownership: BTreeMap::new(), to_dealloc: BTreeMap::new(), mapping: BTreeMap::new(), position, private_dynamic };
+    let mut rw = Rewriter::new(ssa);
+    let mut d = Dealloc { state: &mut state };
+    for b in blocks {
+        d.block(&mut rw, func_op, b)?;
+    }
+    // upstream's updateFunctionSignature: the results the returns now give
+    let ssa = rw.ssa();
+    let entry = ssa.blocks(region)[0];
+    let inputs: Vec<Type<'a>> = ssa.args(entry).iter().map(|a| ssa.value_type(*a).clone()).collect();
+    let mut result_types: Option<Vec<Type<'a>>> = None;
+    for b in ssa.blocks(region).to_vec() {
+        if let Some(t) = ssa.last_op(b).filter(|t| ssa.is::<func::Return<'a>>(*t)) {
+            let tys: Vec<Type<'a>> = ssa.operands(t).iter().map(|v| ssa.value_type(*v).clone()).collect();
+            if result_types.as_ref().is_some_and(|r| *r != tys) {
+                return Err(Error(String::from("there are multiple return operations with different operand types")));
+            }
+            result_types = Some(tys);
+        }
+    }
+    let Some(results) = result_types else { return Ok(()) };
+    let ty = Type::Function(alloc::boxed::Box::new(FunctionType { inputs, results }));
+    rw.modify(func_op, |s| {
+        if let Some(f) = s.get_mut::<func::FuncOp<'a>>(func_op) {
+            f.function_type = ty;
+        }
+    });
+    Ok(())
+}
+
+/// `ownership-based-buffer-deallocation`, on a builtin.module: option
+/// `private-function-dynamic-ownership`
+pub struct OwnershipBasedBufferDeallocation;
+
+impl<'a, O: OwnershipRegistry<'a>, X: Executor + Sync> Pass<'a, O, X> for OwnershipBasedBufferDeallocation {
+    const NAME: &'static str = "ownership-based-buffer-deallocation";
+    const OPTIONS: &'static [&'static str] = &["private-function-dynamic-ownership"];
+
+    fn run(ssa: &mut SSA<'a, O>, op: OpId, options: &Options<'_>, _: &X) -> Result<(), Error> {
+        let private_dynamic = options.flag("private-function-dynamic-ownership", false)?;
+        let funcs: Vec<OpId> = ssa.preorder(op).filter(|o| ssa.is::<func::FuncOp<'a>>(*o)).collect();
+        for f in funcs {
+            if ssa.regions(f).first().is_none_or(|r| ssa.blocks(*r).is_empty()) {
+                continue;
+            }
+            deallocate(ssa, f, private_dynamic)?;
+        }
+        Ok(())
+    }
+}

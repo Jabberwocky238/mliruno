@@ -15,6 +15,10 @@ mod dealloc;
 mod promote_buffers;
 #[cfg(all(feature = "dialect.func", feature = "dialect.memref", feature = "dialect.arith", feature = "dialect.scf"))]
 mod buffer_hoisting;
+#[cfg(all(feature = "dialect.func", feature = "dialect.memref", feature = "dialect.arith", feature = "dialect.scf", feature = "dialect.cf"))]
+mod _liveness;
+#[cfg(all(feature = "dialect.func", feature = "dialect.memref", feature = "dialect.arith", feature = "dialect.scf", feature = "dialect.cf"))]
+mod ownership_dealloc;
 #[cfg(all(feature = "dialect.func", feature = "dialect.memref"))]
 mod buffer_results_to_out_params;
 #[cfg(all(feature = "dialect.func", feature = "dialect.memref"))]
@@ -29,6 +33,8 @@ use _canonicalize::BufferizationRegistry;
 pub use promote_buffers::PromoteBuffersToStack;
 #[cfg(all(feature = "dialect.func", feature = "dialect.memref", feature = "dialect.arith", feature = "dialect.scf"))]
 pub use buffer_hoisting::{BufferHoisting, BufferLoopHoisting};
+#[cfg(all(feature = "dialect.func", feature = "dialect.memref", feature = "dialect.arith", feature = "dialect.scf", feature = "dialect.cf"))]
+pub use ownership_dealloc::OwnershipBasedBufferDeallocation;
 #[cfg(all(feature = "dialect.func", feature = "dialect.memref"))]
 pub use buffer_results_to_out_params::BufferResultsToOutParams;
 #[cfg(all(feature = "dialect.func", feature = "dialect.memref"))]

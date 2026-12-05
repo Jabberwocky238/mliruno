@@ -79,6 +79,8 @@ pub use dialects::DropEquivalentBufferResults;
 pub use dialects::PromoteBuffersToStack;
 #[cfg(all(feature = "dialect.bufferization", feature = "dialect.func", feature = "dialect.arith", feature = "dialect.scf"))]
 pub use dialects::{BufferHoisting, BufferLoopHoisting};
+#[cfg(all(feature = "dialect.bufferization", feature = "dialect.func", feature = "dialect.memref", feature = "dialect.arith", feature = "dialect.scf", feature = "dialect.cf"))]
+pub use dialects::OwnershipBasedBufferDeallocation;
 #[cfg(all(feature = "dialect.bufferization", feature = "dialect.func"))]
 pub use dialects::BufferResultsToOutParams;
 #[cfg(all(feature = "dialect.gpu", feature = "dialect.memref"))]
