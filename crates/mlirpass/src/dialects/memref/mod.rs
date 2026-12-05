@@ -38,5 +38,8 @@ impl<'a, O: MemrefRegistry<'a>> DialectRewrites<'a, O> for mlirformat::memref::M
     type Constants = ArithConstants;
 }
 
-// The dialect's ops of mlirpass's interfaces (none listed yet)
-mlirpass::interfaces!(mlirformat::memref::MemrefDialect {});
+// The dialect's ops of mlirpass's interfaces
+mlirpass::interfaces!(mlirformat::memref::MemrefDialect {
+    PromotableAllocationOpInterface(AllocaOp),
+    PromotableMemOpInterface(LoadOp, StoreOp)
+});
