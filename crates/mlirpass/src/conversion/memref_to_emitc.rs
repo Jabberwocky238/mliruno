@@ -181,7 +181,7 @@ fn lower<'a, O: MemrefEmitcRegistry<'a>, T: TypeConversion>(rw: &mut Rewriter<'_
         return false;
     }
     let result_ty = ssa.results(op).first().map(|r| ssa.value_type(*r).clone());
-    let converted = rw.converted_result::<T>(op, 0);
+    let converted = result_ty.as_ref().and_then(|t| T::convert_one(t));
     let init = Attribute::dialect("emitc.opaque", "<\"\">");
     match kind {
         Kind::Alloca => {
