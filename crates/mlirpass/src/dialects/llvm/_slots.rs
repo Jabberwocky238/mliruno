@@ -130,8 +130,17 @@ fn constant<'a, O: LlvmSlotsRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, v: u128,
     rw.put(llvm::ConstantOp { value: int_attr(v, t), ..Default::default() }, llvm::ConstantOp::state(llvm::ConstantOpParts { res: t.clone() }, Vec::new(), None))
 }
 
+/// `llvm.bitcast` of `v` to `to`, folded as upstream's `createOrFold` does (`foldChainableCast`):
+/// `v` itself where it is of `to`; through a bitcast defining `v`, its source
 fn bitcast<'a, O: LlvmSlotsRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, v: ValueId, to: &Type<'a>) -> ValueId {
+    let mut v = v;
+    if let Some(d) = rw.ssa().defining_op(v).filter(|d| rw.ssa().is::<llvm::BitcastOp<'a>>(*d)) {
+        v = llvm::BitcastOp::arg(rw.ssa(), d);
+    }
     let from = ty(rw, v);
+    if &from == to {
+        return v;
+    }
     rw.put(llvm::BitcastOp::default(), llvm::BitcastOp::state(llvm::BitcastOpParts { arg: v, arg_ty: from, res: to.clone() }, Vec::new(), None))
 }
 
