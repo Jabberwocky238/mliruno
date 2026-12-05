@@ -3271,9 +3271,9 @@ fn without_comments(text: &str) -> String {
     out
 }
 
-/// The element type of `prop_dense<iN>`
+/// The element type of `dense<iN>` (a dense array property; `prop_dense<iN>` too)
 pub(crate) fn prop_dense(spec: &str) -> Option<&str> {
-    spec.strip_prefix("prop_dense<")?.strip_suffix('>')
+    spec.strip_prefix("dense<").or_else(|| spec.strip_prefix("prop_dense<"))?.strip_suffix('>')
 }
 
 /// `value` as the signed integer of `width` bits it is stored as (`255` of 8 bits is `-1`)
