@@ -1476,7 +1476,10 @@ impl<'f> Combiner<'f> {
                 }
                 new(BinOp::And, Flags::default(), a, mask)
             }
-            BinOp::Shl | BinOp::LShr | BinOp::AShr => self.shift_of_cmp(i, op, w).unwrap_or_else(|| self.shift_flags(i, op, flags, &x, &y, w)),
+            BinOp::Shl | BinOp::LShr | BinOp::AShr => self
+                .shift_of_shift(i, op, flags, w)
+                .or_else(|| self.shift_of_cmp(i, op, w))
+                .unwrap_or_else(|| self.shift_flags(i, op, flags, &x, &y, w)),
             BinOp::And | BinOp::Or
                 if w == 1
                     && let Some(a) = self.and_or_ranges(i, op == BinOp::And) =>
@@ -1936,6 +1939,50 @@ impl<'f> Combiner<'f> {
             }
         }
         Act::Same
+    }
+
+    /// Two shifts of constants the same way: `shl (shl X, C1), C2` of an inner shift of one use
+    /// that shift made `shl X, C1+C2` (`canEvaluateShifted`; 0 past the width); else
+    /// `X op (C1+C2)` new, the flags both had (`reassociateShiftAmtsOfTwoSameDirectionShifts`), and
+    /// of `ashr`s past the width `ashr X, w-1`.
+    fn shift_of_shift(&mut self, i: InstId, op: BinOp, flags: Flags, w: u32) -> Option<Act> {
+        let (_, c2) = int_of(&self.arg(i, 1))?;
+        let (iop, ifl, d) = self.bin_of(&self.arg(i, 0))?;
+        if iop != op {
+            return None;
+        }
+        let (_, c1) = int_of(&self.arg(d, 1))?;
+        if c1 >= u128::from(w) || c2 >= u128::from(w) {
+            return None;
+        }
+        let sum = c1 + c2;
+        let x = self.arg(d, 0);
+        let ty = Type::Int(w);
+        if op == BinOp::Shl && self.users[d.0 as usize].len() == 1 {
+            if sum >= u128::from(w) {
+                return Some(self.replace(i, Value::Const(Constant::int(w, 0))));
+            }
+            self.replace_operand(d, 1, Value::Const(Constant::int(w, sum)));
+            let mut nf = ifl;
+            nf.int.nuw = false;
+            nf.int.nsw = false;
+            self.f.inst_mut(d).op = Op::Bin(BinOp::Shl, nf);
+            return Some(self.replace(i, Value::Inst(d)));
+        }
+        let amount = if sum < u128::from(w) {
+            sum
+        } else if op == BinOp::AShr {
+            u128::from(w - 1)
+        } else {
+            return None;
+        };
+        let mut nf = Flags::default();
+        if sum < u128::from(w) {
+            nf.int.nuw = flags.int.nuw && ifl.int.nuw;
+            nf.int.nsw = flags.int.nsw && ifl.int.nsw;
+            nf.int.exact = flags.int.exact && ifl.int.exact;
+        }
+        Some(Act::New(Box::new(Inst { op: Op::Bin(op, nf), ty, args: vec![x, Value::Const(Constant::int(w, amount))], name: None })))
     }
 
     /// `commonShiftTransforms`' last fold: `lshr` / `ashr` of a `llvm.ucmp` / `llvm.scmp` of one
@@ -2892,6 +2939,11 @@ mod tests {
             include_str!("../../tests/opt/instcombine/implied.ll"),
             include_str!("../../tests/opt/instcombine/implied.expected.ll"),
         );
+    }
+
+    #[test]
+    fn shifts_of_shifts() {
+        check("instcombine", include_str!("../../tests/opt/instcombine/shiftshift.ll"), include_str!("../../tests/opt/instcombine/shiftshift.expected.ll"));
     }
 
     #[test]
