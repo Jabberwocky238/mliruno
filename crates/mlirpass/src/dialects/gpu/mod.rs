@@ -23,6 +23,7 @@ pub use transforms::GpuDecomposeMemrefs;
 pub use transforms::GpuLaunchSinkIndexComputations;
 #[cfg(feature = "dialect.arith")]
 pub use transforms::GpuKernelOutlining;
+pub use transforms::{NvvmAttachTarget, XevmAttachTarget};
 
 impl<'a, O: GpuRegistry<'a>> DialectRewrites<'a, O> for mlirformat::gpu::GpuDialect<'a> {
     type Folds = (AllReduceOp<'a>, (SubgroupReduceOp<'a>, (SubgroupBroadcastOp<'a>, (MemcpyOp<'a>, (MemsetOp<'a>, ())))));

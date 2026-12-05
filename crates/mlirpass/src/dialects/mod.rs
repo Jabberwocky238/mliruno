@@ -92,6 +92,8 @@ pub use gpu::GpuDecomposeMemrefs;
 pub use gpu::GpuLaunchSinkIndexComputations;
 #[cfg(all(feature = "dialect.gpu", feature = "dialect.arith"))]
 pub use gpu::GpuKernelOutlining;
+#[cfg(feature = "dialect.gpu")]
+pub use gpu::{NvvmAttachTarget, XevmAttachTarget};
 #[cfg(feature = "dialect.tensor")]
 mod tensor;
 #[cfg(feature = "dialect.tosa")]

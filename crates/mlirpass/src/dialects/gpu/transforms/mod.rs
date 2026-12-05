@@ -17,3 +17,7 @@ mod kernel_outlining;
 
 #[cfg(feature = "dialect.arith")]
 pub use kernel_outlining::GpuKernelOutlining;
+
+mod attach_target;
+
+pub use attach_target::{NvvmAttachTarget, XevmAttachTarget};
