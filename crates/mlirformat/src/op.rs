@@ -361,7 +361,7 @@ pub trait Op<'a>: mlircontext::Op + Default + 'a {
 
 /// A registry as mlirformat reads, prints and checks its ops (`#[mlir::dialect]`,
 /// `#[mlir::registry]` write it): by `match`, op by op, no dynamic dispatch
-pub trait Registry<'a>: mlircontext::Registry + 'a {
+pub trait Registry<'a>: mlircontext::Registry + crate::MemoryEffectOpInterfaceOps<'a> + 'a {
     /// Its dialects, a type-level list: `(CfDialect<'a>, (ArithDialect<'a>, ()))` of a registry of
     /// cf and arith, `(Self, ())` of a dialect alone, `()` of none; what code generic over a
     /// registry walks to reach each of its dialects, statically

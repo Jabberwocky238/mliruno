@@ -81,6 +81,15 @@ pub struct LoadOp<'a> {
     pub res: Type<'a>,
 }
 
+
+impl<'a> crate::MemoryEffectOpInterface<'a> for LoadOp<'a> {
+    /// `LoadOp::getEffects` (LLVMDialect.cpp): a read of its address; volatile or atomic monotonic or stricter, any memory read and written
+    fn get_effects<O: crate::Registry<'a>>(&self, ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId) -> alloc::vec::Vec<crate::EffectInstance> {
+        use mlircontext::EffectKind;
+        crate::interfaces::llvm_access_effects(EffectKind::Read, LoadOp::addr(ssa, op), self.volatile_, !matches!(self.ordering, None | Some(super::AtomicOrdering::NotAtomic) | Some(super::AtomicOrdering::Unordered)))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::mlir::mlir_cases;

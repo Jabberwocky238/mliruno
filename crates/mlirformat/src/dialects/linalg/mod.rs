@@ -335,6 +335,21 @@ pub use r#yield::*;
         crate::dialects::linalg::Vecmat<'a>
     ],
     interfaces = [
+        MemoryEffectOpInterface(
+            Broadcast,
+            BatchReduceMatmul,
+            Contract,
+            BatchMatmul,
+            Map,
+            Elementwise,
+            Generic,
+            Matmul,
+            Transpose,
+            Reduce,
+            SoftmaxOp,
+            PackOp,
+            UnPackOp
+        ),
         ConditionallySpeculatable(
             PackOp,
             UnPackOp,

@@ -48,6 +48,16 @@ pub struct InlineAsmOp<'a> {
     pub res: Vec<Type<'a>>,
 }
 
+
+impl<'a> crate::MemoryEffectOpInterface<'a> for InlineAsmOp<'a> {
+    /// `InlineAsmOp::getEffects` (LLVMDialect.cpp): with side effects, any memory written and read; else none
+    fn get_effects<O: crate::Registry<'a>>(&self, ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId) -> alloc::vec::Vec<crate::EffectInstance> {
+        use mlircontext::EffectKind;
+        let _ = (ssa, op);
+        if self.has_side_effects { alloc::vec![crate::EffectInstance::on(EffectKind::Write, None), crate::EffectInstance::on(EffectKind::Read, None)] } else { alloc::vec::Vec::new() }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::mlir::mlir_cases;

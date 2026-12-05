@@ -169,6 +169,15 @@ impl<'a> crate::ConditionallySpeculatable<'a> for UnPackOp<'a> {
     }
 }
 
+
+impl<'a> crate::MemoryEffectOpInterface<'a> for UnPackOp<'a> {
+    /// `getPackUnPackEffectsImpl` (LinalgOps.cpp): none of pure tensor semantics; else a memref source read, a memref dest read and written
+    fn get_effects<O: crate::Registry<'a>>(&self, ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId) -> alloc::vec::Vec<crate::EffectInstance> {
+        use mlircontext::EffectKind;
+        crate::interfaces::pack_effects(ssa, op, UnPackOp::source(ssa, op), UnPackOp::dest(ssa, op))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::mlir::mlir_cases;

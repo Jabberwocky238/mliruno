@@ -104,6 +104,12 @@ impl mlircontext::Registry for NoOps {
     }
 }
 
+impl<'a> crate::MemoryEffectOpInterfaceOps<'a> for NoOps {
+    fn visit_memory_effect_op_interface<V: crate::MemoryEffectOpInterfaceVisitor<'a>>(&self, _: V) -> Option<V::Out> {
+        match *self {}
+    }
+}
+
 impl<'a> crate::Registry<'a> for NoOps {
     type Dialects = ();
 

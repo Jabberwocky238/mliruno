@@ -933,6 +933,11 @@ pub use zext::*;
         vscale<'a>
     ],
     interfaces = [
+        MemoryEffectOpInterface(
+            LoadOp,
+            StoreOp,
+            InlineAsmOp
+        ),
         ConditionallySpeculatable(
             UDivOp,
             SDivOp

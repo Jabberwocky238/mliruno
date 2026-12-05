@@ -65,6 +65,15 @@ impl<'a> crate::DestinationStyleOpInterface<'a> for SoftmaxOp<'a> {
     }
 }
 
+
+impl<'a> crate::MemoryEffectOpInterface<'a> for SoftmaxOp<'a> {
+    /// `SoftmaxOp::getEffects` (LinalgOps.cpp): its memref inputs read, its memref inits read and written
+    fn get_effects<O: crate::Registry<'a>>(&self, ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId) -> alloc::vec::Vec<crate::EffectInstance> {
+        use mlircontext::EffectKind;
+        crate::interfaces::structured_effects(ssa, op, &crate::DestinationStyleOpInterface::get_dps_inits_mutable(self, ssa, op).into_iter().map(|(_, i)| i).collect::<alloc::vec::Vec<_>>(), true)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::mlir::mlir_cases;
