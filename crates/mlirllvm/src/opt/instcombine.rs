@@ -1733,6 +1733,12 @@ impl<'f> Combiner<'f> {
         let Op::ICmp(pred, _) = self.f.inst(i).op else {
             return Act::Nothing;
         };
+        if let Some(b) = self
+            .global_address_vs_zero(pred, &self.arg(i, 0), &self.arg(i, 1))
+            .or_else(|| self.global_address_vs_zero(pred.swapped(), &self.arg(i, 1), &self.arg(i, 0)))
+        {
+            return self.replace(i, Value::Const(Constant::bool(b)));
+        }
         let (x, y) = (self.arg(i, 0), self.arg(i, 1));
         let new = |p: IPred, a: Value, b: Value| {
             Act::New(Box::new(Inst {
@@ -2189,6 +2195,35 @@ impl<'f> Combiner<'f> {
         };
         let a = self.arg(d, 0);
         Some(Act::New(Box::new(Inst { op: Op::Bin(op, Flags::default()), ty: Type::Int(w), args: vec![a, Value::Const(Constant::int(w, product))], name: None })))
+    }
+
+    /// `ConstantFoldCompareInstOperands` of `ptrtoint @g` (as wide as a pointer) against 0: the
+    /// address of a global or a function (not `extern_weak`, in address space 0) is not null.
+    fn global_address_vs_zero(&self, pred: IPred, x: &Value, y: &Value) -> Option<bool> {
+        let (w, z) = int_of(y)?;
+        if z != 0 {
+            return None;
+        }
+        let Constant { kind: ConstKind::Expr(e), .. } = x.as_const()? else { return None };
+        let crate::ir::ConstExpr::Cast { op: CastOp::PtrToInt, v } = &**e else { return None };
+        let ConstKind::Global(name) = &v.kind else { return None };
+        if v.ty != Type::Ptr(0) || self.layout.bits(&v.ty).ok()? != w {
+            return None;
+        }
+        let weak = |l: &Option<String>| l.as_deref() == Some("extern_weak");
+        let known = match self.module.function(name) {
+            Some(f) => !weak(&f.linkage),
+            None => self.module.globals.iter().find(|g| g.name == *name).is_some_and(|g| !weak(&g.linkage)),
+        };
+        if !known {
+            return None;
+        }
+        // the address is unsigned greater than 0
+        match pred {
+            IPred::Eq | IPred::Ult | IPred::Ule => Some(false),
+            IPred::Ne | IPred::Ugt | IPred::Uge => Some(true),
+            _ => None,
+        }
     }
 
     /// LLVM's `canonicalizeICmpBool`: a compare of booleans as their logic (`eq` `~(A ^ B)`, `ne`
@@ -3070,6 +3105,11 @@ mod tests {
             include_str!("../../tests/opt/instcombine/implied.ll"),
             include_str!("../../tests/opt/instcombine/implied.expected.ll"),
         );
+    }
+
+    #[test]
+    fn global_addresses_not_null() {
+        check("instcombine", include_str!("../../tests/opt/instcombine/globaddr.ll"), include_str!("../../tests/opt/instcombine/globaddr.expected.ll"));
     }
 
     #[test]
