@@ -26,6 +26,13 @@ pub struct TruncF<'a> {
     pub out: Type<'a>,
 }
 
+
+impl<'a> crate::CastOpInterface<'a> for TruncF<'a> {
+    fn are_cast_compatible<O: crate::Registry<'a>>(&self, _: &mlircontext::SSA<'a, O>, _: mlircontext::OpId, inputs: &[Type<'a>], outputs: &[Type<'a>]) -> bool {
+        crate::cast_elementwise(inputs, outputs, |a, b| crate::cast_float_width(a).zip(crate::cast_float_width(b)).is_some_and(|(a, b)| b < a))
+    }
+}
+
 #[cfg(test)]
 mod cases {
     use crate::mlir::mlir_cases;

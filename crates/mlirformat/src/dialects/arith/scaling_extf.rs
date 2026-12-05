@@ -31,6 +31,13 @@ pub struct ScalingExtF<'a> {
     pub out: Type<'a>,
 }
 
+
+impl<'a> crate::CastOpInterface<'a> for ScalingExtF<'a> {
+    fn are_cast_compatible<O: crate::Registry<'a>>(&self, _: &mlircontext::SSA<'a, O>, _: mlircontext::OpId, inputs: &[Type<'a>], outputs: &[Type<'a>]) -> bool {
+        inputs.first().zip(outputs.first()).is_some_and(|(a, b)| crate::cast_same_container(a, b) && crate::cast_float_width(a.element_type()).zip(crate::cast_float_width(b.element_type())).is_some_and(|(a, b)| b > a))
+    }
+}
+
 #[cfg(test)]
 mod cases {
     use crate::mlir::mlir_cases;

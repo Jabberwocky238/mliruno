@@ -54,6 +54,13 @@ pub struct CastOp<'a> {
     pub dest: Type<'a>,
 }
 
+
+impl<'a> crate::CastOpInterface<'a> for CastOp<'a> {
+    fn are_cast_compatible<O: crate::Registry<'a>>(&self, _: &mlircontext::SSA<'a, O>, _: mlircontext::OpId, inputs: &[Type<'a>], outputs: &[Type<'a>]) -> bool {
+        crate::cast_shaped(inputs, outputs, mlircontext::ShapedKind::Tensor, false)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::mlir::mlir_cases;

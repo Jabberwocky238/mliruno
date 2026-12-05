@@ -83,6 +83,25 @@ pub struct CastOp<'a> {
     pub dest: Type<'a>,
 }
 
+
+impl<'a> crate::CastOpInterface<'a> for CastOp<'a> {
+    fn are_cast_compatible<O: crate::Registry<'a>>(&self, _: &mlircontext::SSA<'a, O>, _: mlircontext::OpId, inputs: &[Type<'a>], outputs: &[Type<'a>]) -> bool {
+        crate::cast_shaped(inputs, outputs, mlircontext::ShapedKind::MemRef, true)
+    }
+}
+
+
+impl<'a> crate::ViewLikeOpInterface<'a> for CastOp<'a> {
+    // the source is operand 0, the view result 0
+    fn get_view_source<O: crate::Registry<'a>>(&self, ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId) -> crate::ValueId {
+        ssa.operand(op, 0)
+    }
+
+    fn get_view_dest<O: crate::Registry<'a>>(&self, ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId) -> crate::ValueId {
+        ssa.result(op, 0)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::mlir::mlir_cases;

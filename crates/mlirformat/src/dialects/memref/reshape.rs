@@ -87,6 +87,18 @@ pub struct ReshapeOp<'a> {
     pub result: Type<'a>,
 }
 
+
+impl<'a> crate::ViewLikeOpInterface<'a> for ReshapeOp<'a> {
+    // the source is operand 0, the view result 0
+    fn get_view_source<O: crate::Registry<'a>>(&self, ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId) -> crate::ValueId {
+        ssa.operand(op, 0)
+    }
+
+    fn get_view_dest<O: crate::Registry<'a>>(&self, ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId) -> crate::ValueId {
+        ssa.result(op, 0)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::mlir::mlir_cases;

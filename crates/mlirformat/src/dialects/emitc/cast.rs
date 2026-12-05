@@ -45,6 +45,13 @@ pub struct CastOp<'a> {
     pub dest: Type<'a>,
 }
 
+
+impl<'a> crate::CastOpInterface<'a> for CastOp<'a> {
+    fn are_cast_compatible<O: crate::Registry<'a>>(&self, _: &mlircontext::SSA<'a, O>, _: mlircontext::OpId, inputs: &[Type<'a>], outputs: &[Type<'a>]) -> bool {
+        crate::cast_one_to_one(inputs, outputs).is_some()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::mlir::mlir_cases;

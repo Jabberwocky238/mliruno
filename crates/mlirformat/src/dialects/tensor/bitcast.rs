@@ -74,6 +74,13 @@ pub struct BitcastOp<'a> {
     pub dest: Type<'a>,
 }
 
+
+impl<'a> crate::CastOpInterface<'a> for BitcastOp<'a> {
+    fn are_cast_compatible<O: crate::Registry<'a>>(&self, _: &mlircontext::SSA<'a, O>, _: mlircontext::OpId, inputs: &[Type<'a>], outputs: &[Type<'a>]) -> bool {
+        crate::cast_one_to_one(inputs, outputs).is_some_and(|(a, b)| matches!((a, b), (Type::Shaped(x), Type::Shaped(y)) if x.shape == y.shape) && a.bit_width().is_some() && a.bit_width() == b.bit_width())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::mlir::mlir_cases;

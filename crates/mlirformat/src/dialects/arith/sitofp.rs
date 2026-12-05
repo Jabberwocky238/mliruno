@@ -66,6 +66,13 @@ pub struct SIToFP<'a> {
     pub out: Type<'a>,
 }
 
+
+impl<'a> crate::CastOpInterface<'a> for SIToFP<'a> {
+    fn are_cast_compatible<O: crate::Registry<'a>>(&self, _: &mlircontext::SSA<'a, O>, _: mlircontext::OpId, inputs: &[Type<'a>], outputs: &[Type<'a>]) -> bool {
+        crate::cast_elementwise(inputs, outputs, |a, b| crate::cast_int_width(a).is_some() && crate::cast_float_width(b).is_some())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::mlir::mlir_cases;

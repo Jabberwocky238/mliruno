@@ -96,6 +96,12 @@ pub use xor::*;
         BoolConstantOp<'a>,
         SizeOfOp<'a>,
         CmpOp<'a>
+    ],
+    interfaces = [
+        CastOpInterface(
+            CastSOp,
+            CastUOp
+        )
     ]
 )]
 pub enum IndexDialect<'a> {}

@@ -26,6 +26,13 @@ pub struct ConvertF<'a> {
     pub out: Type<'a>,
 }
 
+
+impl<'a> crate::CastOpInterface<'a> for ConvertF<'a> {
+    fn are_cast_compatible<O: crate::Registry<'a>>(&self, _: &mlircontext::SSA<'a, O>, _: mlircontext::OpId, inputs: &[Type<'a>], outputs: &[Type<'a>]) -> bool {
+        crate::cast_elementwise(inputs, outputs, |a, b| a != b && crate::cast_float_width(a).is_some() && crate::cast_float_width(a) == crate::cast_float_width(b))
+    }
+}
+
 #[cfg(test)]
 mod cases {
     use crate::mlir::mlir_cases;

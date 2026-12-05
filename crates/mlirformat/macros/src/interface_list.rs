@@ -7,7 +7,7 @@ use proc_macro2::Span;
 use syn::Ident;
 
 /// Every interface dispatched at the enum layer; a dialect lists which of its ops implement each
-pub const INTERFACES: &[&str] = &["BranchOpInterface"];
+pub const INTERFACES: &[&str] = &["BranchOpInterface", "CastOpInterface", "ViewLikeOpInterface"];
 
 /// `I`'s `IOps` trait, its method and its `IVisitor` trait
 pub fn names(interface: &str) -> (Ident, Ident, Ident) {

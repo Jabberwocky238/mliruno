@@ -126,6 +126,23 @@ pub use view::*;
         crate::dialects::memref::TransposeOp<'a>,
         ViewOp<'a>,
         SubViewOp<'a>
+    ],
+    interfaces = [
+        CastOpInterface(
+            CastOp,
+            MemorySpaceCastOp
+        ),
+        ViewLikeOpInterface(
+            AssumeAlignmentOp,
+            CastOp,
+            CollapseShapeOp,
+            ExpandShapeOp,
+            MemorySpaceCastOp,
+            ReinterpretCastOp,
+            ReshapeOp,
+            SubViewOp,
+            ViewOp
+        )
     ]
 )]
 pub enum MemrefDialect<'a> {}

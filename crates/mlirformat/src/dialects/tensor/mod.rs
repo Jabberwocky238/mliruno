@@ -79,6 +79,12 @@ pub use r#yield::*;
         ScatterOp<'a>,
         SplatOp<'a>,
         YieldOp<'a>
+    ],
+    interfaces = [
+        CastOpInterface(
+            CastOp,
+            BitcastOp
+        )
     ]
 )]
 pub enum TensorDialect<'a> {}

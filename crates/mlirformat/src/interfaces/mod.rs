@@ -76,7 +76,7 @@ pub use arith_rounding_mode_interface::ArithRoundingModeInterface;
 pub use branch_op_interface::{case_successor, group_successor, is_branch_op, selector_of, successor_block_argument, successor_for_operands, successor_operands, BranchOpInterface, BranchOpInterfaceOps, BranchOpInterfaceVisitor};
 pub use call_op_interface::CallOpInterface;
 pub use callable_op_interface::CallableOpInterface;
-pub use cast_op_interface::CastOpInterface;
+pub use cast_op_interface::{cast_compatible, cast_elementwise, cast_float_width, cast_index_int, cast_int_width, cast_one_to_one, cast_same_container, cast_shaped, is_cast_op, CastOpInterface, CastOpInterfaceOps, CastOpInterfaceVisitor};
 pub use conditionally_speculatable::ConditionallySpeculatable;
 pub use conversion_pattern_descriptor_op_interface::ConversionPatternDescriptorOpInterface;
 pub use data_layout_op_interface::DataLayoutOpInterface;
@@ -120,7 +120,7 @@ pub use transform_op_interface::TransformOpInterface;
 pub use type_converter_builder_op_interface::TypeConverterBuilderOpInterface;
 pub use vector_transfer_op_interface::VectorTransferOpInterface;
 pub use vector_unroll_op_interface::VectorUnrollOpInterface;
-pub use view_like_op_interface::ViewLikeOpInterface;
+pub use view_like_op_interface::{view_source, ViewLikeOpInterface, ViewLikeOpInterfaceOps, ViewLikeOpInterfaceVisitor};
 pub use weighted_branch_op_interface::WeightedBranchOpInterface;
 pub use weighted_region_branch_op_interface::WeightedRegionBranchOpInterface;
 

@@ -183,6 +183,25 @@ pub use xori::*;
         ConvertF<'a>,
         ScalingExtF<'a>,
         ScalingTruncF<'a>
+    ],
+    interfaces = [
+        CastOpInterface(
+            ExtF,
+            TruncF,
+            ConvertF,
+            ScalingExtF,
+            ScalingTruncF,
+            ExtSI,
+            ExtUI,
+            TruncI,
+            Bitcast,
+            IndexCast,
+            IndexCastUI,
+            SIToFP,
+            UIToFP,
+            FPToSI,
+            FPToUI
+        )
     ]
 )]
 pub enum ArithDialect<'a> {}

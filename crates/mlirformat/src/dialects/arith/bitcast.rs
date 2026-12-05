@@ -136,6 +136,13 @@ pub struct Bitcast<'a> {
     pub out: Type<'a>,
 }
 
+
+impl<'a> crate::CastOpInterface<'a> for Bitcast<'a> {
+    fn are_cast_compatible<O: crate::Registry<'a>>(&self, _: &mlircontext::SSA<'a, O>, _: mlircontext::OpId, inputs: &[Type<'a>], outputs: &[Type<'a>]) -> bool {
+        crate::cast_elementwise(inputs, outputs, |a, b| !matches!(a, Type::Index) && !matches!(b, Type::Index) && a.bit_width().is_some() && a.bit_width() == b.bit_width())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::mlir::mlir_cases;

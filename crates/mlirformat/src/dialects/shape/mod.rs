@@ -146,6 +146,12 @@ pub use r#yield::*;
         ValueOfOp<'a>,
         WithOp<'a>,
         YieldOp<'a>
+    ],
+    interfaces = [
+        CastOpInterface(
+            SizeToIndexOp,
+            ToExtentTensorOp
+        )
     ]
 )]
 pub enum ShapeDialect<'a> {}

@@ -178,6 +178,11 @@ pub use r#yield::*;
         VariableOp<'a>,
         VerbatimOp<'a>,
         YieldOp<'a>
+    ],
+    interfaces = [
+        CastOpInterface(
+            CastOp
+        )
     ]
 )]
 pub enum EmitcDialect<'a> {}
