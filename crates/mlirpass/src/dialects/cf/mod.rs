@@ -12,8 +12,12 @@ mod assert;
 mod br;
 mod cond_br;
 mod switch;
+#[cfg(all(feature = "dialect.scf", feature = "dialect.func", feature = "dialect.arith", feature = "dialect.ub"))]
+mod lift_to_scf;
 
 use _canonicalize::CfRegistry;
+#[cfg(all(feature = "dialect.scf", feature = "dialect.func", feature = "dialect.arith", feature = "dialect.ub"))]
+pub use lift_to_scf::LiftCfToScf;
 
 impl<'a, O: CfRegistry<'a>> DialectRewrites<'a, O> for mlirformat::cf::CfDialect<'a> {
     type Folds = ();

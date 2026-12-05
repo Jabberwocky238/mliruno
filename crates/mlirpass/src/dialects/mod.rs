@@ -104,6 +104,8 @@ pub use spirv::SpirvPromoteToReplicatedConstants;
 pub use gpu::GpuDecomposeMemrefs;
 #[cfg(all(feature = "dialect.bufferization", feature = "dialect.tensor"))]
 pub use bufferization::EmptyTensorToAllocTensor;
+#[cfg(all(feature = "dialect.cf", feature = "dialect.scf", feature = "dialect.func", feature = "dialect.arith", feature = "dialect.ub"))]
+pub use cf::LiftCfToScf;
 #[cfg(all(feature = "dialect.bufferization", feature = "dialect.func"))]
 pub use bufferization::DropEquivalentBufferResults;
 #[cfg(all(feature = "dialect.bufferization", feature = "dialect.func"))]
