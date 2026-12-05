@@ -3,6 +3,7 @@
 
 mod canonicalize;
 mod cse;
+mod licm;
 mod mem2reg;
 mod sroa;
 mod reconcile_unrealized_casts;
@@ -12,6 +13,7 @@ mod trivial_dce;
 
 pub use canonicalize::Canonicalizer;
 pub use cse::{cse, equivalent, Cse};
+pub use licm::LoopInvariantCodeMotion;
 pub use mem2reg::{Mem2Reg, Mem2RegRegistry};
 pub use sroa::{Sroa, SroaRegistry};
 pub use reconcile_unrealized_casts::ReconcileUnrealizedCasts;

@@ -44,7 +44,7 @@ pub use interfaces::{
     get_subelement_index_map, get_type_at_index,
 };
 
-pub use analysis::{memref_cast_foldable, Broadcast, DataLayout, MemrefLayout, MemrefReshape, effects, has_no_effect, has_only_effect, has_ssa_dominance, is_trivially_dead, may_conflict, Dominance};
+pub use analysis::{memref_cast_foldable, Broadcast, DataLayout, MemrefLayout, MemrefReshape, effects, has_no_effect, is_memory_effect_free, is_speculatable, has_only_effect, has_ssa_dominance, is_trivially_dead, may_conflict, Dominance};
 pub use pass::{check_unique, parse, BothPasses, Decl, NoVerify, Options, Pass, PassManager, PassSet, Verify};
 #[cfg(feature = "dialect.spirv")]
 pub use dialects::SpirvCanonicalizeGl;
@@ -160,7 +160,7 @@ pub use conversion::TosaToLinalgNamed;
 pub use conversion::TosaToLinalg;
 #[cfg(feature = "all-dialects")]
 pub use upstream::UpstreamPasses;
-pub use transforms::{cse, equivalent, Canonicalizer, Cse, Mem2Reg, Mem2RegRegistry, ReconcileUnrealizedCasts, Sroa, SroaRegistry, StripDebugInfo, SymbolDce, Transforms, TrivialDce};
+pub use transforms::{cse, equivalent, Canonicalizer, Cse, LoopInvariantCodeMotion, Mem2Reg, Mem2RegRegistry, ReconcileUnrealizedCasts, Sroa, SroaRegistry, StripDebugInfo, SymbolDce, Transforms, TrivialDce};
 pub use rewrite::{
     apply_greedily, constant_value, operand_constants, try_fold, walk_and_apply, BothPatterns, Canonicalize, Change, DialectList, DialectRewrites, Fold, FoldList, FoldResult, Folded, Folder, Folding, Folds, GreedyConfig, Materialize, NoConstants, NoFolding,
     NotConverged, Operands, Pattern, Patterns, Rewriter, Rewrites, Selection, apply_partial_conversion, apply_type_conversion, Except, InDialect, IsOp, TypeConversion, OpKind, OpSet, Target,

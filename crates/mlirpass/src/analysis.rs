@@ -26,6 +26,35 @@ pub fn has_no_effect<O: Registry>(ssa: &SSA<'_, O>, op: OpId) -> bool {
     })
 }
 
+/// Whether `op` has no memory effect, nor the ops inside where its effects are recursive
+/// (upstream `isMemoryEffectFree`): an op whose effects are not declared has some
+pub fn is_memory_effect_free<O: Registry>(ssa: &SSA<'_, O>, op: OpId) -> bool {
+    let traits = &ssa.spec(op).traits;
+    let recursive = traits.set.has_recursive_memory_effects;
+    match traits.effects {
+        Effects::Known(e) if !e.is_empty() => return false,
+        Effects::Known(_) if !recursive => return true,
+        Effects::Known(_) => {}
+        Effects::Unknown | Effects::Custom if !recursive => return false,
+        Effects::Unknown | Effects::Custom => {}
+    }
+    ssa.regions(op).iter().flat_map(|r| ssa.blocks(*r)).flat_map(|b| ssa.block_ops(*b)).all(|o| is_memory_effect_free(ssa, o))
+}
+
+/// Whether `op` can run where it may not have (upstream `isSpeculatable`): always, by its
+/// `AlwaysSpeculatableImplTrait`; with the ops inside, by its `RecursivelySpeculatableImplTrait`.
+/// An op only `ConditionallySpeculatable` is taken not to be (no op tells its speculatability yet).
+pub fn is_speculatable<O: Registry>(ssa: &SSA<'_, O>, op: OpId) -> bool {
+    let set = &ssa.spec(op).traits.set;
+    if set.always_speculatable_impl_trait {
+        return true;
+    }
+    if set.recursively_speculatable_impl_trait {
+        return ssa.regions(op).iter().flat_map(|r| ssa.blocks(*r)).flat_map(|b| ssa.block_ops(*b)).all(|o| is_speculatable(ssa, o));
+    }
+    false
+}
+
 /// The memory effects of `op`, as declared, with those of the ops inside when its effects are
 /// recursive (upstream `getEffectsRecursively`); `None` when they are not known
 pub fn effects<O: Registry>(ssa: &SSA<'_, O>, op: OpId) -> Option<Vec<Effect>> {
