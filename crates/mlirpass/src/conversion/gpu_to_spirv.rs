@@ -3,7 +3,8 @@
 //! made storage classes, the clone made a `spirv.module` (`__spv__<name>`) whose ops convert in
 //! full with scf's, arith's, memref's, func's and vector's patterns; kernel gpu.funcs as entry
 //! point spirv.funcs (their ABI attributes), launch configuration ops as builtin variables,
-//! returns, barriers; on a kernel target the original gpu.funcs left as empty func.func kernels
+//! returns, barriers, shuffles / rotates / broadcasts / ballots as group non-uniform ops, all /
+//! subgroup reductions as group ops, printf as a spec-constant string and spirv.CL.printf; on a kernel target the original gpu.funcs left as empty func.func kernels
 
 use alloc::format;
 use alloc::string::String;
@@ -11,7 +12,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use mlircontext::{Attribute, Contains, Error, FunctionType, Mapping, NamedAttr, OpId, Type, ValueId, SSA};
 use mlirformat::spirv::SpirvType;
-use mlirformat::{builtin, func, gpu, spirv};
+use mlirformat::{arith, builtin, func, gpu, spirv};
 use moremath::Executor;
 
 use super::arith_to_spirv::ArithSpirvRegistry;
@@ -30,14 +31,14 @@ use crate::symbols::{is_symbol_table, sym_name};
 pub(crate) trait GpuSpirvRegistry<'a>:
     mlirformat::Registry<'a> + mlirformat::Embed<spirv::SpirvDialect<'a>> + Contains<builtin::UnrealizedConversionCast<'a>> + Contains<func::FuncOp<'a>> + Contains<func::Return<'a>>
     + Contains<gpu::GPUModuleOp<'a>> + Contains<gpu::Func<'a>> + Contains<gpu::ReturnOp<'a>> + Contains<gpu::BarrierOp<'a>> + Contains<gpu::InitializeNamedBarrierOp<'a>> + Contains<gpu::ThreadIdOp<'a>> + Contains<gpu::BlockIdOp<'a>> + Contains<gpu::GridDimOp<'a>> + Contains<gpu::BlockDimOp<'a>> + Contains<gpu::GlobalIdOp<'a>> + Contains<gpu::SubgroupIdOp<'a>> + Contains<gpu::NumSubgroupsOp<'a>> + Contains<gpu::SubgroupSizeOp<'a>> + Contains<gpu::LaneIdOp<'a>>
-    + Contains<spirv::ModuleOp<'a>> + Contains<spirv::FuncOp<'a>> + Contains<spirv::ReturnOp<'a>> + Contains<spirv::ControlBarrierOp<'a>> + Contains<spirv::MemoryNamedBarrierOp<'a>> + Contains<spirv::NamedBarrierInitializeOp<'a>> + Contains<spirv::GlobalVariableOp<'a>> + Contains<spirv::AddressOfOp<'a>> + Contains<spirv::LoadOp<'a>> + Contains<spirv::CompositeExtractOp<'a>> + Contains<spirv::UConvertOp<'a>> + Contains<spirv::ConstantOp<'a>>
+    + Contains<spirv::ModuleOp<'a>> + Contains<spirv::FuncOp<'a>> + Contains<spirv::ReturnOp<'a>> + Contains<spirv::ControlBarrierOp<'a>> + Contains<spirv::MemoryNamedBarrierOp<'a>> + Contains<spirv::NamedBarrierInitializeOp<'a>> + Contains<spirv::GlobalVariableOp<'a>> + Contains<spirv::AddressOfOp<'a>> + Contains<spirv::LoadOp<'a>> + Contains<spirv::CompositeExtractOp<'a>> + Contains<spirv::UConvertOp<'a>> + Contains<spirv::ConstantOp<'a>> + crate::rewrite::Rewrites<'a> + Contains<gpu::ShuffleOp<'a>> + Contains<gpu::RotateOp<'a>> + Contains<gpu::SubgroupBroadcastOp<'a>> + Contains<gpu::BallotOp<'a>> + Contains<gpu::AllReduceOp<'a>> + Contains<gpu::SubgroupReduceOp<'a>> + Contains<gpu::PrintfOp<'a>> + Contains<arith::Constant<'a>> + Contains<arith::AddI<'a>> + Contains<arith::SubI<'a>> + Contains<arith::CmpI<'a>> + Contains<spirv::ShiftLeftLogicalOp<'a>> + Contains<spirv::BitwiseOrOp<'a>> + Contains<spirv::BitcastOp<'a>> + Contains<spirv::SpecConstantOp<'a>> + Contains<spirv::SpecConstantCompositeOp<'a>> + Contains<spirv::CLPrintfOp<'a>> + Contains<spirv::GroupNonUniformShuffleOp<'a>> + Contains<spirv::GroupNonUniformShuffleXorOp<'a>> + Contains<spirv::GroupNonUniformShuffleDownOp<'a>> + Contains<spirv::GroupNonUniformShuffleUpOp<'a>> + Contains<spirv::GroupNonUniformRotateKHROp<'a>> + Contains<spirv::GroupNonUniformBroadcastOp<'a>> + Contains<spirv::GroupNonUniformBroadcastFirstOp<'a>> + Contains<spirv::GroupNonUniformBallotOp<'a>> + Contains<spirv::GroupIAddOp<'a>> + Contains<spirv::GroupNonUniformIAddOp<'a>> + Contains<spirv::GroupFAddOp<'a>> + Contains<spirv::GroupNonUniformFAddOp<'a>> + Contains<spirv::GroupIMulKHROp<'a>> + Contains<spirv::GroupNonUniformIMulOp<'a>> + Contains<spirv::GroupFMulKHROp<'a>> + Contains<spirv::GroupNonUniformFMulOp<'a>> + Contains<spirv::GroupUMinOp<'a>> + Contains<spirv::GroupNonUniformUMinOp<'a>> + Contains<spirv::GroupSMinOp<'a>> + Contains<spirv::GroupNonUniformSMinOp<'a>> + Contains<spirv::GroupFMinOp<'a>> + Contains<spirv::GroupNonUniformFMinOp<'a>> + Contains<spirv::GroupUMaxOp<'a>> + Contains<spirv::GroupNonUniformUMaxOp<'a>> + Contains<spirv::GroupSMaxOp<'a>> + Contains<spirv::GroupNonUniformSMaxOp<'a>> + Contains<spirv::GroupFMaxOp<'a>> + Contains<spirv::GroupNonUniformFMaxOp<'a>>
 {
 }
 
 impl<'a, O> GpuSpirvRegistry<'a> for O where
     O: mlirformat::Registry<'a> + mlirformat::Embed<spirv::SpirvDialect<'a>> + Contains<builtin::UnrealizedConversionCast<'a>> + Contains<func::FuncOp<'a>> + Contains<func::Return<'a>>
         + Contains<gpu::GPUModuleOp<'a>> + Contains<gpu::Func<'a>> + Contains<gpu::ReturnOp<'a>> + Contains<gpu::BarrierOp<'a>> + Contains<gpu::InitializeNamedBarrierOp<'a>> + Contains<gpu::ThreadIdOp<'a>> + Contains<gpu::BlockIdOp<'a>> + Contains<gpu::GridDimOp<'a>> + Contains<gpu::BlockDimOp<'a>> + Contains<gpu::GlobalIdOp<'a>> + Contains<gpu::SubgroupIdOp<'a>> + Contains<gpu::NumSubgroupsOp<'a>> + Contains<gpu::SubgroupSizeOp<'a>> + Contains<gpu::LaneIdOp<'a>>
-        + Contains<spirv::ModuleOp<'a>> + Contains<spirv::FuncOp<'a>> + Contains<spirv::ReturnOp<'a>> + Contains<spirv::ControlBarrierOp<'a>> + Contains<spirv::MemoryNamedBarrierOp<'a>> + Contains<spirv::NamedBarrierInitializeOp<'a>> + Contains<spirv::GlobalVariableOp<'a>> + Contains<spirv::AddressOfOp<'a>> + Contains<spirv::LoadOp<'a>> + Contains<spirv::CompositeExtractOp<'a>> + Contains<spirv::UConvertOp<'a>> + Contains<spirv::ConstantOp<'a>>
+        + Contains<spirv::ModuleOp<'a>> + Contains<spirv::FuncOp<'a>> + Contains<spirv::ReturnOp<'a>> + Contains<spirv::ControlBarrierOp<'a>> + Contains<spirv::MemoryNamedBarrierOp<'a>> + Contains<spirv::NamedBarrierInitializeOp<'a>> + Contains<spirv::GlobalVariableOp<'a>> + Contains<spirv::AddressOfOp<'a>> + Contains<spirv::LoadOp<'a>> + Contains<spirv::CompositeExtractOp<'a>> + Contains<spirv::UConvertOp<'a>> + Contains<spirv::ConstantOp<'a>> + crate::rewrite::Rewrites<'a> + Contains<gpu::ShuffleOp<'a>> + Contains<gpu::RotateOp<'a>> + Contains<gpu::SubgroupBroadcastOp<'a>> + Contains<gpu::BallotOp<'a>> + Contains<gpu::AllReduceOp<'a>> + Contains<gpu::SubgroupReduceOp<'a>> + Contains<gpu::PrintfOp<'a>> + Contains<arith::Constant<'a>> + Contains<arith::AddI<'a>> + Contains<arith::SubI<'a>> + Contains<arith::CmpI<'a>> + Contains<spirv::ShiftLeftLogicalOp<'a>> + Contains<spirv::BitwiseOrOp<'a>> + Contains<spirv::BitcastOp<'a>> + Contains<spirv::SpecConstantOp<'a>> + Contains<spirv::SpecConstantCompositeOp<'a>> + Contains<spirv::CLPrintfOp<'a>> + Contains<spirv::GroupNonUniformShuffleOp<'a>> + Contains<spirv::GroupNonUniformShuffleXorOp<'a>> + Contains<spirv::GroupNonUniformShuffleDownOp<'a>> + Contains<spirv::GroupNonUniformShuffleUpOp<'a>> + Contains<spirv::GroupNonUniformRotateKHROp<'a>> + Contains<spirv::GroupNonUniformBroadcastOp<'a>> + Contains<spirv::GroupNonUniformBroadcastFirstOp<'a>> + Contains<spirv::GroupNonUniformBallotOp<'a>> + Contains<spirv::GroupIAddOp<'a>> + Contains<spirv::GroupNonUniformIAddOp<'a>> + Contains<spirv::GroupFAddOp<'a>> + Contains<spirv::GroupNonUniformFAddOp<'a>> + Contains<spirv::GroupIMulKHROp<'a>> + Contains<spirv::GroupNonUniformIMulOp<'a>> + Contains<spirv::GroupFMulKHROp<'a>> + Contains<spirv::GroupNonUniformFMulOp<'a>> + Contains<spirv::GroupUMinOp<'a>> + Contains<spirv::GroupNonUniformUMinOp<'a>> + Contains<spirv::GroupSMinOp<'a>> + Contains<spirv::GroupNonUniformSMinOp<'a>> + Contains<spirv::GroupFMinOp<'a>> + Contains<spirv::GroupNonUniformFMinOp<'a>> + Contains<spirv::GroupUMaxOp<'a>> + Contains<spirv::GroupNonUniformUMaxOp<'a>> + Contains<spirv::GroupSMaxOp<'a>> + Contains<spirv::GroupNonUniformSMaxOp<'a>> + Contains<spirv::GroupFMaxOp<'a>> + Contains<spirv::GroupNonUniformFMaxOp<'a>>
 {
 }
 
@@ -193,6 +194,429 @@ fn kernel_func<'a, O: GpuSpirvRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, tc: &S
     true
 }
 
+/// A SPIR-V group op the lowerings make
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum G {
+    GroupNonUniformShuffle,
+    GroupNonUniformShuffleXor,
+    GroupNonUniformShuffleDown,
+    GroupNonUniformShuffleUp,
+    GroupNonUniformRotateKHR,
+    GroupNonUniformBroadcast,
+    GroupNonUniformBroadcastFirst,
+    GroupNonUniformBallot,
+    GroupIAdd,
+    GroupNonUniformIAdd,
+    GroupFAdd,
+    GroupNonUniformFAdd,
+    GroupIMulKHR,
+    GroupNonUniformIMul,
+    GroupFMulKHR,
+    GroupNonUniformFMul,
+    GroupUMin,
+    GroupNonUniformUMin,
+    GroupSMin,
+    GroupNonUniformSMin,
+    GroupFMin,
+    GroupNonUniformFMin,
+    GroupUMax,
+    GroupNonUniformUMax,
+    GroupSMax,
+    GroupNonUniformSMax,
+    GroupFMax,
+    GroupNonUniformFMax,
+}
+
+impl<'a, O: GpuSpirvRegistry<'a>> S<'_, '_, 'a, O> {
+    /// `to` of `ops` (a trailing variadic group takes the rest), of type `result`, at scope `scope`
+    /// (and group operation `group`, where it has one)
+    fn group(&mut self, to: G, ops: &[ValueId], result: Type<'a>, scope: &str, group: &str) -> ValueId {
+        let rw = &mut *self.rw;
+        let ty = |rw: &Rewriter<'_, 'a, O>, v: ValueId| rw.ssa().value_type(v).clone();
+        let execution_scope = Attribute::dialect("spirv.scope", &format!("<{scope}>"));
+        let group_operation = Attribute::dialect("spirv.group_operation", &format!("<{group}>"));
+        let _ = &group_operation;
+        match to {
+            G::GroupNonUniformShuffle => {
+                let parts = spirv::GroupNonUniformShuffleOpParts { value: ops[0], id: ops[1], id_ty: ty(rw, ops[1]), result: result.clone() };
+                rw.put(spirv::GroupNonUniformShuffleOp { execution_scope: execution_scope.clone() }, spirv::GroupNonUniformShuffleOp::state(parts, Vec::new(), None))
+            }
+            G::GroupNonUniformShuffleXor => {
+                let parts = spirv::GroupNonUniformShuffleXorOpParts { value: ops[0], mask: ops[1], mask_ty: ty(rw, ops[1]), result: result.clone() };
+                rw.put(spirv::GroupNonUniformShuffleXorOp { execution_scope: execution_scope.clone() }, spirv::GroupNonUniformShuffleXorOp::state(parts, Vec::new(), None))
+            }
+            G::GroupNonUniformShuffleDown => {
+                let parts = spirv::GroupNonUniformShuffleDownOpParts { value: ops[0], delta: ops[1], delta_ty: ty(rw, ops[1]), result: result.clone() };
+                rw.put(spirv::GroupNonUniformShuffleDownOp { execution_scope: execution_scope.clone() }, spirv::GroupNonUniformShuffleDownOp::state(parts, Vec::new(), None))
+            }
+            G::GroupNonUniformShuffleUp => {
+                let parts = spirv::GroupNonUniformShuffleUpOpParts { value: ops[0], delta: ops[1], delta_ty: ty(rw, ops[1]), result: result.clone() };
+                rw.put(spirv::GroupNonUniformShuffleUpOp { execution_scope: execution_scope.clone() }, spirv::GroupNonUniformShuffleUpOp::state(parts, Vec::new(), None))
+            }
+            G::GroupNonUniformRotateKHR => {
+                let parts = spirv::GroupNonUniformRotateKHROpParts { value: ops[0], delta: ops[1], cluster_size: ops[2..].to_vec(), delta_ty: ty(rw, ops[1]), cluster_size_ty: ops[2..].iter().map(|v| ty(rw, *v)).collect(), result: result.clone() };
+                rw.put(spirv::GroupNonUniformRotateKHROp { execution_scope: execution_scope.clone() }, spirv::GroupNonUniformRotateKHROp::state(parts, Vec::new(), None))
+            }
+            G::GroupNonUniformBroadcast => {
+                let parts = spirv::GroupNonUniformBroadcastOpParts { value: ops[0], id: ops[1], id_ty: ty(rw, ops[1]), result: result.clone() };
+                rw.put(spirv::GroupNonUniformBroadcastOp { execution_scope: execution_scope.clone() }, spirv::GroupNonUniformBroadcastOp::state(parts, Vec::new(), None))
+            }
+            G::GroupNonUniformBroadcastFirst => {
+                let parts = spirv::GroupNonUniformBroadcastFirstOpParts { value: ops[0], result: result.clone() };
+                rw.put(spirv::GroupNonUniformBroadcastFirstOp { execution_scope: execution_scope.clone() }, spirv::GroupNonUniformBroadcastFirstOp::state(parts, Vec::new(), None))
+            }
+            G::GroupNonUniformBallot => {
+                let parts = spirv::GroupNonUniformBallotOpParts { predicate: ops[0], predicate_ty: ty(rw, ops[0]), result: result.clone() };
+                rw.put(spirv::GroupNonUniformBallotOp { execution_scope: execution_scope.clone() }, spirv::GroupNonUniformBallotOp::state(parts, Vec::new(), None))
+            }
+            G::GroupIAdd => {
+                let parts = spirv::GroupIAddOpParts { x: ops[0], result: result.clone() };
+                rw.put(spirv::GroupIAddOp { execution_scope: execution_scope.clone(), group_operation: group_operation.clone() }, spirv::GroupIAddOp::state(parts, Vec::new(), None))
+            }
+            G::GroupNonUniformIAdd => {
+                let parts = spirv::GroupNonUniformIAddOpParts { value: ops[0], cluster_size: ops[1..].to_vec(), value_ty: ty(rw, ops[0]), cluster_size_ty: ops[1..].iter().map(|v| ty(rw, *v)).collect(), result: result.clone() };
+                rw.put(spirv::GroupNonUniformIAddOp { execution_scope: execution_scope.clone(), group_operation: group_operation.clone() }, spirv::GroupNonUniformIAddOp::state(parts, Vec::new(), None))
+            }
+            G::GroupFAdd => {
+                let parts = spirv::GroupFAddOpParts { x: ops[0], result: result.clone() };
+                rw.put(spirv::GroupFAddOp { execution_scope: execution_scope.clone(), group_operation: group_operation.clone() }, spirv::GroupFAddOp::state(parts, Vec::new(), None))
+            }
+            G::GroupNonUniformFAdd => {
+                let parts = spirv::GroupNonUniformFAddOpParts { value: ops[0], cluster_size: ops[1..].to_vec(), value_ty: ty(rw, ops[0]), cluster_size_ty: ops[1..].iter().map(|v| ty(rw, *v)).collect(), result: result.clone() };
+                rw.put(spirv::GroupNonUniformFAddOp { execution_scope: execution_scope.clone(), group_operation: group_operation.clone() }, spirv::GroupNonUniformFAddOp::state(parts, Vec::new(), None))
+            }
+            G::GroupIMulKHR => {
+                let parts = spirv::GroupIMulKHROpParts { x: ops[0], result: result.clone() };
+                rw.put(spirv::GroupIMulKHROp { execution_scope: execution_scope.clone(), group_operation: group_operation.clone() }, spirv::GroupIMulKHROp::state(parts, Vec::new(), None))
+            }
+            G::GroupNonUniformIMul => {
+                let parts = spirv::GroupNonUniformIMulOpParts { value: ops[0], cluster_size: ops[1..].to_vec(), value_ty: ty(rw, ops[0]), cluster_size_ty: ops[1..].iter().map(|v| ty(rw, *v)).collect(), result: result.clone() };
+                rw.put(spirv::GroupNonUniformIMulOp { execution_scope: execution_scope.clone(), group_operation: group_operation.clone() }, spirv::GroupNonUniformIMulOp::state(parts, Vec::new(), None))
+            }
+            G::GroupFMulKHR => {
+                let parts = spirv::GroupFMulKHROpParts { x: ops[0], result: result.clone() };
+                rw.put(spirv::GroupFMulKHROp { execution_scope: execution_scope.clone(), group_operation: group_operation.clone() }, spirv::GroupFMulKHROp::state(parts, Vec::new(), None))
+            }
+            G::GroupNonUniformFMul => {
+                let parts = spirv::GroupNonUniformFMulOpParts { value: ops[0], cluster_size: ops[1..].to_vec(), value_ty: ty(rw, ops[0]), cluster_size_ty: ops[1..].iter().map(|v| ty(rw, *v)).collect(), result: result.clone() };
+                rw.put(spirv::GroupNonUniformFMulOp { execution_scope: execution_scope.clone(), group_operation: group_operation.clone() }, spirv::GroupNonUniformFMulOp::state(parts, Vec::new(), None))
+            }
+            G::GroupUMin => {
+                let parts = spirv::GroupUMinOpParts { x: ops[0], result: result.clone() };
+                rw.put(spirv::GroupUMinOp { execution_scope: execution_scope.clone(), group_operation: group_operation.clone() }, spirv::GroupUMinOp::state(parts, Vec::new(), None))
+            }
+            G::GroupNonUniformUMin => {
+                let parts = spirv::GroupNonUniformUMinOpParts { value: ops[0], cluster_size: ops[1..].to_vec(), value_ty: ty(rw, ops[0]), cluster_size_ty: ops[1..].iter().map(|v| ty(rw, *v)).collect(), result: result.clone() };
+                rw.put(spirv::GroupNonUniformUMinOp { execution_scope: execution_scope.clone(), group_operation: group_operation.clone() }, spirv::GroupNonUniformUMinOp::state(parts, Vec::new(), None))
+            }
+            G::GroupSMin => {
+                let parts = spirv::GroupSMinOpParts { x: ops[0], result: result.clone() };
+                rw.put(spirv::GroupSMinOp { execution_scope: execution_scope.clone(), group_operation: group_operation.clone() }, spirv::GroupSMinOp::state(parts, Vec::new(), None))
+            }
+            G::GroupNonUniformSMin => {
+                let parts = spirv::GroupNonUniformSMinOpParts { value: ops[0], cluster_size: ops[1..].to_vec(), value_ty: ty(rw, ops[0]), cluster_size_ty: ops[1..].iter().map(|v| ty(rw, *v)).collect(), result: result.clone() };
+                rw.put(spirv::GroupNonUniformSMinOp { execution_scope: execution_scope.clone(), group_operation: group_operation.clone() }, spirv::GroupNonUniformSMinOp::state(parts, Vec::new(), None))
+            }
+            G::GroupFMin => {
+                let parts = spirv::GroupFMinOpParts { x: ops[0], result: result.clone() };
+                rw.put(spirv::GroupFMinOp { execution_scope: execution_scope.clone(), group_operation: group_operation.clone() }, spirv::GroupFMinOp::state(parts, Vec::new(), None))
+            }
+            G::GroupNonUniformFMin => {
+                let parts = spirv::GroupNonUniformFMinOpParts { value: ops[0], cluster_size: ops[1..].to_vec(), value_ty: ty(rw, ops[0]), cluster_size_ty: ops[1..].iter().map(|v| ty(rw, *v)).collect(), result: result.clone() };
+                rw.put(spirv::GroupNonUniformFMinOp { execution_scope: execution_scope.clone(), group_operation: group_operation.clone() }, spirv::GroupNonUniformFMinOp::state(parts, Vec::new(), None))
+            }
+            G::GroupUMax => {
+                let parts = spirv::GroupUMaxOpParts { x: ops[0], result: result.clone() };
+                rw.put(spirv::GroupUMaxOp { execution_scope: execution_scope.clone(), group_operation: group_operation.clone() }, spirv::GroupUMaxOp::state(parts, Vec::new(), None))
+            }
+            G::GroupNonUniformUMax => {
+                let parts = spirv::GroupNonUniformUMaxOpParts { value: ops[0], cluster_size: ops[1..].to_vec(), value_ty: ty(rw, ops[0]), cluster_size_ty: ops[1..].iter().map(|v| ty(rw, *v)).collect(), result: result.clone() };
+                rw.put(spirv::GroupNonUniformUMaxOp { execution_scope: execution_scope.clone(), group_operation: group_operation.clone() }, spirv::GroupNonUniformUMaxOp::state(parts, Vec::new(), None))
+            }
+            G::GroupSMax => {
+                let parts = spirv::GroupSMaxOpParts { x: ops[0], result: result.clone() };
+                rw.put(spirv::GroupSMaxOp { execution_scope: execution_scope.clone(), group_operation: group_operation.clone() }, spirv::GroupSMaxOp::state(parts, Vec::new(), None))
+            }
+            G::GroupNonUniformSMax => {
+                let parts = spirv::GroupNonUniformSMaxOpParts { value: ops[0], cluster_size: ops[1..].to_vec(), value_ty: ty(rw, ops[0]), cluster_size_ty: ops[1..].iter().map(|v| ty(rw, *v)).collect(), result: result.clone() };
+                rw.put(spirv::GroupNonUniformSMaxOp { execution_scope: execution_scope.clone(), group_operation: group_operation.clone() }, spirv::GroupNonUniformSMaxOp::state(parts, Vec::new(), None))
+            }
+            G::GroupFMax => {
+                let parts = spirv::GroupFMaxOpParts { x: ops[0], result: result.clone() };
+                rw.put(spirv::GroupFMaxOp { execution_scope: execution_scope.clone(), group_operation: group_operation.clone() }, spirv::GroupFMaxOp::state(parts, Vec::new(), None))
+            }
+            G::GroupNonUniformFMax => {
+                let parts = spirv::GroupNonUniformFMaxOpParts { value: ops[0], cluster_size: ops[1..].to_vec(), value_ty: ty(rw, ops[0]), cluster_size_ty: ops[1..].iter().map(|v| ty(rw, *v)).collect(), result: result.clone() };
+                rw.put(spirv::GroupNonUniformFMaxOp { execution_scope: execution_scope.clone(), group_operation: group_operation.clone() }, spirv::GroupNonUniformFMaxOp::state(parts, Vec::new(), None))
+            }
+        }
+    }
+}
+
+/// The uniform and non-uniform group ops of an all-reduce operation on integers / floats
+fn reduce_ops(op: &str, float: bool) -> Option<(G, G)> {
+    Some(match (op, float) {
+        ("add", false) => (G::GroupIAdd, G::GroupNonUniformIAdd),
+        ("add", true) => (G::GroupFAdd, G::GroupNonUniformFAdd),
+        ("mul", false) => (G::GroupIMulKHR, G::GroupNonUniformIMul),
+        ("mul", true) => (G::GroupFMulKHR, G::GroupNonUniformFMul),
+        ("minui", false) => (G::GroupUMin, G::GroupNonUniformUMin),
+        ("minsi", false) => (G::GroupSMin, G::GroupNonUniformSMin),
+        ("minnumf" | "minimumf", true) => (G::GroupFMin, G::GroupNonUniformFMin),
+        ("maxui", false) => (G::GroupUMax, G::GroupNonUniformUMax),
+        ("maxsi", false) => (G::GroupSMax, G::GroupNonUniformSMax),
+        ("maxnumf" | "maximumf", true) => (G::GroupFMax, G::GroupNonUniformFMax),
+        _ => return None,
+    })
+}
+
+/// What builds at the rewriter's insertion point
+struct S<'w, 'r, 'a, O> {
+    rw: &'w mut Rewriter<'r, 'a, O>,
+}
+
+impl<'a, O: GpuSpirvRegistry<'a>> S<'_, '_, 'a, O> {
+    fn ty(&self, v: ValueId) -> Type<'a> {
+        self.rw.ssa().value_type(v).clone()
+    }
+
+    fn spirv_constant(&mut self, value: Attribute<'a>, constant: Type<'a>) -> ValueId {
+        self.rw.put(spirv::ConstantOp { value }, spirv::ConstantOp::state(spirv::ConstantOpParts { constant }, Vec::new(), None))
+    }
+
+    fn arith_constant(&mut self, value: Attribute<'a>, result: Type<'a>) -> ValueId {
+        self.rw.put(arith::Constant { value }, arith::Constant::state(arith::ConstantParts { result }, Vec::new(), None))
+    }
+
+    /// `gpu.lane_id upper_bound <bound>` (the conversion lowers it in turn)
+    fn lane_id(&mut self, bound: Option<Attribute<'a>>) -> ValueId {
+        self.rw.put(gpu::LaneIdOp { upper_bound: bound }, gpu::LaneIdOp::state(gpu::LaneIdOpParts { result: Type::Index }, Vec::new(), None))
+    }
+
+    fn cmpi(&mut self, predicate: arith::CmpIPredicate, lhs: ValueId, rhs: ValueId) -> ValueId {
+        let ty = self.ty(lhs);
+        let result = ty.i1_like();
+        self.rw.put(arith::CmpI { predicate, ..Default::default() }, arith::CmpI::state(arith::CmpIParts { lhs, rhs, ty, result }, Vec::new(), None))
+    }
+}
+
+/// The case of a gpu enum attribute (`#gpu<shuffle_mode xor>`: `xor`)
+fn case_of(a: Option<&Attribute<'_>>) -> String {
+    match a {
+        Some(Attribute::Extended { ext, .. }) => String::from(ext.inner().unwrap_or("").trim().rsplit(' ').next().unwrap_or("")),
+        _ => String::new(),
+    }
+}
+
+fn int_of(a: Option<&Attribute<'_>>) -> Option<i64> {
+    a.and_then(|a| a.int().ok()).map(|v| v as i64)
+}
+
+/// Each of `vs` as the type `tc` makes of it
+fn converted<'a, O: GpuSpirvRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, tc: &SpirvTypes, vs: &[ValueId]) -> Option<Vec<ValueId>> {
+    vs.iter()
+        .map(|v| {
+            let to = tc.convert(rw.ssa().value_type(*v))?;
+            Some(rw.materialize(*v, to))
+        })
+        .collect()
+}
+
+/// A symbol name `prefix<N>` no op of `module`'s body has
+fn fresh_name<'a, O: GpuSpirvRegistry<'a>>(ssa: &SSA<'a, O>, module: OpId, prefix: &str) -> String {
+    let body = ssa.regions(module).first().and_then(|r| ssa.blocks(*r).first().copied());
+    let taken = |n: &str| body.is_some_and(|b| ssa.block_ops(b).any(|o| sym_name(ssa, o).as_deref() == Some(n)));
+    let mut i = 0;
+    loop {
+        let n = format!("{prefix}{i}");
+        if !taken(&n) {
+            return n;
+        }
+        i += 1;
+    }
+}
+
+/// gpu's subgroup and group ops (part 2 of upstream's patterns)
+fn lower_group<'a, O: GpuSpirvRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, tc: &SpirvTypes, op: OpId) -> Option<bool> {
+    let ssa = rw.ssa();
+    let operands: Vec<ValueId> = ssa.operands(op).to_vec();
+    let subgroup = i64::from(tc.env.subgroup_size());
+    if let Some(sh) = ssa.get::<gpu::ShuffleOp<'a>>(op).cloned() {
+        // the width must be the target's subgroup size
+        let def = ssa.defining_op(operands[2]);
+        let width = def.and_then(|d| rw.modify(op, |s| crate::rewrite::constant_value(s, d)));
+        let w = width.as_ref().and_then(|a| a.int().ok()).map(|v| v as i64);
+        if w != Some(subgroup) {
+            return Some(false);
+        }
+        let ops = converted(rw, tc, &operands)?;
+        let mut s = S { rw };
+        let result = s.ty(ops[0]);
+        let (r, valid) = match case_of(Some(&sh.mode)).as_str() {
+            "xor" | "idx" => {
+                let g = if case_of(Some(&sh.mode)) == "xor" { G::GroupNonUniformShuffleXor } else { G::GroupNonUniformShuffle };
+                let r = s.group(g, &[ops[0], ops[1]], result, "Subgroup", "");
+                (r, s.spirv_constant(Attribute::Bool(true), Type::I1))
+            }
+            "down" => {
+                let r = s.group(G::GroupNonUniformShuffleDown, &[ops[0], ops[1]], result, "Subgroup", "");
+                let lane = s.lane_id(width.clone());
+                let sum = s.rw.put(arith::AddI::default(), arith::AddI::state(arith::AddIParts { lhs: lane, rhs: ops[1], result: Type::Index }, Vec::new(), None));
+                (r, s.cmpi(arith::CmpIPredicate::ult, sum, ops[2]))
+            }
+            "up" => {
+                let r = s.group(G::GroupNonUniformShuffleUp, &[ops[0], ops[1]], result, "Subgroup", "");
+                let lane = s.lane_id(width.clone());
+                let diff = s.rw.put(arith::SubI::default(), arith::SubI::state(arith::SubIParts { lhs: lane, rhs: ops[1], result: Type::Index }, Vec::new(), None));
+                let zero = s.arith_constant(Attribute::integer(0, Type::int(32)), Type::int(32));
+                (r, s.cmpi(arith::CmpIPredicate::sge, diff, zero))
+            }
+            _ => return Some(false),
+        };
+        s.rw.replace_converted(op, &[r, valid]);
+        return Some(true);
+    }
+    if let Some(ro) = ssa.get::<gpu::RotateOp<'a>>(op).cloned() {
+        let width = int_of(Some(&ro.width))?;
+        if width > subgroup {
+            return Some(false);
+        }
+        let ops = converted(rw, tc, &operands)?;
+        let mut s = S { rw };
+        let offset = s.arith_constant(ro.offset.clone(), Type::int(32));
+        let wv = s.arith_constant(ro.width.clone(), Type::int(32));
+        let result = s.ty(ops[0]);
+        let r = s.group(G::GroupNonUniformRotateKHR, &[ops[0], offset, wv], result, "Subgroup", "");
+        let valid = if width == subgroup {
+            s.spirv_constant(Attribute::Bool(true), Type::I1)
+        } else {
+            let lane = s.lane_id(Some(ro.width.clone()));
+            s.cmpi(arith::CmpIPredicate::ult, lane, wv)
+        };
+        s.rw.replace_converted(op, &[r, valid]);
+        return Some(true);
+    }
+    if let Some(b) = ssa.get::<gpu::SubgroupBroadcastOp<'a>>(op).cloned() {
+        let ops = converted(rw, tc, &operands)?;
+        let mut s = S { rw };
+        let result = s.ty(ops[0]);
+        let r = match case_of(Some(&b.broadcast_type)).as_str() {
+            "specific_lane" => s.group(G::GroupNonUniformBroadcast, &ops, result, "Subgroup", ""),
+            "first_active_lane" => s.group(G::GroupNonUniformBroadcastFirst, &ops[..1], result, "Subgroup", ""),
+            _ => return Some(false),
+        };
+        s.rw.replace_converted(op, &[r]);
+        return Some(true);
+    }
+    if ssa.is::<gpu::BallotOp<'a>>(op) {
+        let width = ssa.value_type(ssa.result(op, 0)).bit_width();
+        let ops = converted(rw, tc, &operands)?;
+        let mut s = S { rw };
+        let v4 = Type::vector(&[4], &[false], Type::int(32));
+        let ballot = s.group(G::GroupNonUniformBallot, &ops, v4.clone(), "Subgroup", "");
+        let extract = |s: &mut S<'_, '_, 'a, O>, i: i128| {
+            let indices = Attribute::Array(vec![Attribute::integer(i, Type::int(32))]);
+            s.rw.put(spirv::CompositeExtractOp { indices }, spirv::CompositeExtractOp::state(spirv::CompositeExtractOpParts { composite: ballot, composite_ty: v4.clone(), component: Type::int(32) }, Vec::new(), None))
+        };
+        let r = match width {
+            Some(32) => extract(&mut s, 0),
+            Some(64) => {
+                let (lo, hi) = (extract(&mut s, 0), extract(&mut s, 1));
+                let i64t = Type::int(64);
+                let conv = |s: &mut S<'_, '_, 'a, O>, v: ValueId| s.rw.put(spirv::UConvertOp::default(), spirv::UConvertOp::state(spirv::UConvertOpParts { operand: v, operand_ty: Type::int(32), result: Type::int(64) }, Vec::new(), None));
+                let (lo, hi) = (conv(&mut s, lo), conv(&mut s, hi));
+                let sh = s.spirv_constant(Attribute::integer(32, i64t.clone()), i64t.clone());
+                let hs = s.rw.put(spirv::ShiftLeftLogicalOp::default(), spirv::ShiftLeftLogicalOp::state(spirv::ShiftLeftLogicalOpParts { operand1: hi, operand2: sh, operand2_ty: i64t.clone(), result: i64t.clone() }, Vec::new(), None));
+                s.rw.put(spirv::BitwiseOrOp::default(), spirv::BitwiseOrOp::state(spirv::BitwiseOrOpParts { operand1: lo, operand2: hs, result: i64t }, Vec::new(), None))
+            }
+            _ => return Some(false),
+        };
+        s.rw.replace_converted(op, &[r]);
+        return Some(true);
+    }
+    // all_reduce (workgroup) / subgroup_reduce (subgroup)
+    let red = if let Some(a) = ssa.get::<gpu::AllReduceOp<'a>>(op) {
+        Some((case_of(a.op.as_ref()), a.uniform, true, None, None))
+    } else {
+        ssa.get::<gpu::SubgroupReduceOp<'a>>(op).map(|r| (case_of(Some(&r.op)), r.uniform, false, int_of(r.cluster_size.as_ref()), int_of(r.cluster_stride.as_ref())))
+    };
+    if let Some((kind, uniform, workgroup, cluster, stride)) = red {
+        if kind.is_empty() || stride.is_some_and(|s| s > 1) {
+            return Some(false);
+        }
+        let ops = converted(rw, tc, &operands[..1])?;
+        let mut s = S { rw };
+        let t = s.ty(ops[0]);
+        if !workgroup && !TargetEnv::is_scalar(&t) {
+            return Some(false);
+        }
+        let float = match &t {
+            Type::Float(_) => true,
+            Type::Integer { width, .. } if *width != 1 => false,
+            _ => return Some(false),
+        };
+        let (uniform_op, non_uniform_op) = reduce_ops(&kind, float)?;
+        let scope = if workgroup { "Workgroup" } else { "Subgroup" };
+        let group = if cluster.is_some() { "ClusteredReduce" } else { "Reduce" };
+        let r = if uniform {
+            s.group(uniform_op, &ops, t, scope, group)
+        } else {
+            let mut args = ops.clone();
+            if let Some(c) = cluster {
+                args.push(s.spirv_constant(Attribute::integer(i128::from(c), Type::int(32)), Type::int(32)));
+            }
+            s.group(non_uniform_op, &args, t, scope, group)
+        };
+        s.rw.replace_converted(op, &[r]);
+        return Some(true);
+    }
+    if let Some(p) = ssa.get::<gpu::PrintfOp<'a>>(op).cloned() {
+        let format = match &p.format {
+            Attribute::Str { lit, .. } => String::from(&**lit),
+            _ => return Some(false),
+        };
+        let mut module = ssa.parent_op(op);
+        while let Some(m) = module {
+            if ssa.is::<spirv::ModuleOp<'a>>(m) {
+                break;
+            }
+            module = ssa.parent_op(m);
+        }
+        let module = module?;
+        let body = *ssa.blocks(*ssa.regions(module).first()?).first()?;
+        let gv = fresh_name(ssa, module, "printfMsg");
+        let i8t = Type::int(8);
+        rw.set_start(body);
+        let mut constituents = Vec::new();
+        let mut bytes: Vec<u8> = format.bytes().collect();
+        bytes.push(0);
+        for c in &bytes {
+            let name = fresh_name(rw.ssa(), module, &format!("{gv}_sc"));
+            let sc = spirv::SpecConstantOp { sym_name: Attribute::str(&name), default_value: Attribute::integer(i128::from(*c as i8), i8t.clone()) };
+            rw.create(sc, spirv::SpecConstantOp::state(spirv::SpecConstantOpParts { __lifetime: core::marker::PhantomData }, Vec::new(), None));
+            constituents.push(Attribute::SymbolRef(vec![name.into()]));
+        }
+        let array = SpirvType::array(bytes.len() as u32, i8t.clone(), 0);
+        let scc_name = format!("{gv}_scc");
+        let scc = spirv::SpecConstantCompositeOp { type_: Attribute::Type(array.clone()), sym_name: Attribute::str(&scc_name), constituents: Attribute::Array(constituents) };
+        rw.create(scc, spirv::SpecConstantCompositeOp::state(spirv::SpecConstantCompositeOpParts { __lifetime: core::marker::PhantomData }, Vec::new(), None));
+        let ptr = SpirvType::ptr(array, "UniformConstant");
+        let var = spirv::GlobalVariableOp { type_: Attribute::Type(ptr.clone()), sym_name: Attribute::str(&gv), initializer: Some(Attribute::SymbolRef(vec![scc_name.into()])), ..Default::default() };
+        let attrs = vec![NamedAttr { name: "Constant".into(), value: None }];
+        rw.create(var, spirv::GlobalVariableOp::state(spirv::GlobalVariableOpParts { __lifetime: core::marker::PhantomData }, attrs, None));
+        rw.set_before(op);
+        let args = converted(rw, tc, &operands)?;
+        let addr = rw.put(spirv::AddressOfOp { variable: Attribute::SymbolRef(vec![gv.into()]) }, spirv::AddressOfOp::state(spirv::AddressOfOpParts { pointer: ptr.clone() }, Vec::new(), None));
+        let i8ptr = SpirvType::ptr(i8t, "UniformConstant");
+        let fmt = rw.put(spirv::BitcastOp::default(), spirv::BitcastOp::state(spirv::BitcastOpParts { operand: addr, operand_ty: ptr, result: i8ptr.clone() }, Vec::new(), None));
+        let arguments_ty = args.iter().map(|v| rw.ssa().value_type(*v).clone()).collect();
+        rw.create(spirv::CLPrintfOp::default(), spirv::CLPrintfOp::state(spirv::CLPrintfOpParts { format: fmt, arguments: args, format_ty: i8ptr, arguments_ty, result: Type::int(32) }, Vec::new(), None));
+        rw.erase_op(op);
+        return Some(true);
+    }
+    None
+}
+
 /// Lowers gpu op `op` on the type converter `tc`
 fn lower<'a, O: GpuSpirvRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, tc: &SpirvTypes, op: OpId) -> bool {
     let ssa = rw.ssa();
@@ -289,6 +713,9 @@ fn lower<'a, O: GpuSpirvRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, tc: &SpirvTy
     } else {
         None
     };
+    if let Some(done) = lower_group(rw, tc, op) {
+        return done;
+    }
     if let Some(builtin) = single {
         let Some(mut v) = builtin_value(rw, op, builtin, &i32t) else { return false };
         if i32t != index {
@@ -320,6 +747,13 @@ impl<'a, O: GpuSpirvRegistry<'a>, C: SpirvConfig> Pattern<'a, O> for GpuToSpirv<
             || Contains::<gpu::NumSubgroupsOp<'a>>::as_op(op).is_some()
             || Contains::<gpu::SubgroupSizeOp<'a>>::as_op(op).is_some()
             || Contains::<gpu::LaneIdOp<'a>>::as_op(op).is_some()
+            || Contains::<gpu::ShuffleOp<'a>>::as_op(op).is_some()
+            || Contains::<gpu::RotateOp<'a>>::as_op(op).is_some()
+            || Contains::<gpu::SubgroupBroadcastOp<'a>>::as_op(op).is_some()
+            || Contains::<gpu::BallotOp<'a>>::as_op(op).is_some()
+            || Contains::<gpu::AllReduceOp<'a>>::as_op(op).is_some()
+            || Contains::<gpu::SubgroupReduceOp<'a>>::as_op(op).is_some()
+            || Contains::<gpu::PrintfOp<'a>>::as_op(op).is_some()
     }
 
     fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
