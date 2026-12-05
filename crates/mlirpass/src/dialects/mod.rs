@@ -124,6 +124,8 @@ pub use bufferization::PromoteBuffersToStack;
 pub use bufferization::{BufferHoisting, BufferLoopHoisting};
 #[cfg(all(feature = "dialect.bufferization", feature = "dialect.func", feature = "dialect.memref", feature = "dialect.arith", feature = "dialect.scf"))]
 pub use bufferization::LowerDeallocations;
+#[cfg(all(feature = "dialect.bufferization", feature = "dialect.func", feature = "dialect.memref", feature = "dialect.arith", feature = "dialect.scf"))]
+pub use bufferization::BufferDeallocationSimplification;
 #[cfg(all(feature = "dialect.bufferization", feature = "dialect.func", feature = "dialect.memref", feature = "dialect.arith", feature = "dialect.scf", feature = "dialect.cf"))]
 pub use bufferization::OwnershipBasedBufferDeallocation;
 #[cfg(all(feature = "dialect.bufferization", feature = "dialect.func"))]
