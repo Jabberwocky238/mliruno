@@ -228,6 +228,27 @@ pub fn expand(args: Args, e: ItemEnum) -> syn::Result<Ts> {
 
         #(#iface_impls)*
 
+        // a dialect alone is a registry of itself: its `Dialects` is `(Self, ())`, and code walking
+        // them takes each out of the registry by `Embed`
+        impl #ig ::mlirformat::Embed<#name #tg> for #name #tg #wc {
+            #[inline]
+            fn from_dialect(d: Self) -> Self {
+                d
+            }
+            #[inline]
+            fn as_dialect(&self) -> ::core::option::Option<&Self> {
+                ::core::option::Option::Some(self)
+            }
+            #[inline]
+            fn as_dialect_mut(&mut self) -> ::core::option::Option<&mut Self> {
+                ::core::option::Option::Some(self)
+            }
+            #[inline]
+            fn into_dialect(self) -> ::core::result::Result<Self, Self> {
+                ::core::result::Result::Ok(self)
+            }
+        }
+
         impl #ig ::mlircontext::Registry for #name #tg #wc {
             #[inline]
             fn spec(&self) -> &'static ::mlircontext::OpSpec {
