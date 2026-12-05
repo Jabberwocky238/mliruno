@@ -171,6 +171,8 @@ pub use conversion::ConvertOpenAccToScf;
 pub use conversion::ConvertArmNeon2dToIntr;
 #[cfg(all(feature = "dialect.arm_sme", feature = "dialect.arith", feature = "dialect.scf", feature = "dialect.vector"))]
 pub use conversion::ConvertArithToArmSme;
+#[cfg(all(feature = "dialect.arm_sme", feature = "dialect.arith", feature = "dialect.scf", feature = "dialect.vector"))]
+pub use conversion::ConvertArmSmeToScf;
 #[cfg(all(feature = "dialect.vector", feature = "dialect.scf", feature = "dialect.memref", feature = "dialect.tensor", feature = "dialect.arith", feature = "dialect.affine"))]
 pub use conversion::ConvertVectorToScf;
 #[cfg(all(feature = "dialect.vector", feature = "dialect.xegpu", feature = "dialect.memref", feature = "dialect.arith", feature = "dialect.gpu"))]

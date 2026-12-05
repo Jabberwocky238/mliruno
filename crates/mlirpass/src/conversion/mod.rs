@@ -53,6 +53,10 @@ mod _arm_sme;
 mod arith_to_arm_sme;
 #[cfg(all(feature = "dialect.arm_sme", feature = "dialect.arith", feature = "dialect.scf", feature = "dialect.vector"))]
 pub use arith_to_arm_sme::ConvertArithToArmSme;
+#[cfg(all(feature = "dialect.arm_sme", feature = "dialect.arith", feature = "dialect.scf", feature = "dialect.vector"))]
+mod arm_sme_to_scf;
+#[cfg(all(feature = "dialect.arm_sme", feature = "dialect.arith", feature = "dialect.scf", feature = "dialect.vector"))]
+pub use arm_sme_to_scf::ConvertArmSmeToScf;
 #[cfg(all(feature = "dialect.vector", feature = "dialect.scf", feature = "dialect.memref", feature = "dialect.tensor", feature = "dialect.arith", feature = "dialect.affine"))]
 mod vector_to_scf;
 #[cfg(all(feature = "dialect.vector", feature = "dialect.scf", feature = "dialect.memref", feature = "dialect.tensor", feature = "dialect.arith", feature = "dialect.affine"))]
