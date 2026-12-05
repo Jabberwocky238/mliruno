@@ -21,6 +21,8 @@ fn layout(k: FloatKind) -> (u32, u32, bool) {
         FloatKind::Double => (11, 52, false),
         FloatKind::X86Fp80 => (15, 64, true),
         FloatKind::Fp128 => (15, 112, false),
+        // (its high double's: what is asked of it is asked of that)
+        FloatKind::PpcFp128 => (11, 52, false),
     }
 }
 
@@ -358,8 +360,23 @@ fn decimal(k: FloatKind, bits: u128) -> String {
     out
 }
 
+/// The high double of a `ppc_fp128`, and the low one.
+fn halves(bits: u128) -> (u128, u128) {
+    (bits & mask(64), bits >> 64)
+}
+
 /// A float as LLVM writes it.
 pub(super) fn write(f: &mut impl Write, k: FloatKind, bits: u128) -> fmt::Result {
+    if k == FloatKind::PpcFp128 {
+        // the high double's way when the low one is +0.0 and it reads back the same, else the bits
+        let (hi, lo) = halves(bits);
+        let mut s = String::new();
+        write(&mut s, FloatKind::Double, hi)?;
+        if lo == 0 && parse(k, &s) == Some(bits) {
+            return f.write_str(&s);
+        }
+        return write!(f, "f0x{bits:032X}");
+    }
     let fbits = fraction_bits(k);
     let (sign, exp, frac) = parts(k, bits);
     let s = if sign { '-' } else { '+' };
@@ -385,6 +402,21 @@ pub(super) fn write(f: &mut impl Write, k: FloatKind, bits: u128) -> fmt::Result
 /// A float literal's bits: decimal, `f0x..`, the special values, or an older hex form.
 pub(super) fn parse(k: FloatKind, s: &str) -> Option<u128> {
     let hex = |h: &str| u128::from_str_radix(h, 16).ok();
+    if k == FloatKind::PpcFp128 {
+        if let Some(h) = s.strip_prefix("0xM").filter(|h| h.len() == 32) {
+            return Some(hex(&h[16..])? << 64 | hex(&h[..16])?);
+        }
+        if let Some(h) = s.strip_prefix("f0x") {
+            return hex(h);
+        }
+        // a value a double holds exactly: the high double, the low +0.0 (the exact value of the
+        // literal, as a quad, the double's)
+        let hi = parse(FloatKind::Double, s)?;
+        let (_, exp, _) = parts(FloatKind::Double, hi);
+        let special = exp == mask(11);
+        let exact = special || parse(FloatKind::Fp128, s)? == from_f64(FloatKind::Fp128, f64::from_bits(hi as u64));
+        return exact.then_some(hi);
+    }
     if let Some(h) = s.strip_prefix("f0x") {
         return hex(h).filter(|&b| b <= mask(k.bits()));
     }
@@ -464,6 +496,9 @@ pub(super) fn parse(k: FloatKind, s: &str) -> Option<u128> {
 /// `1 / x` when it is exact and normal, `x` a power of two (LLVM's `getExactInverse` as
 /// `foldFDivConstantDivisor` needs it).
 pub(crate) fn exact_inverse(k: FloatKind, bits: u128) -> Option<u128> {
+    if k == FloatKind::PpcFp128 {
+        return None;
+    }
     let (sign, exp, frac) = parts(k, bits);
     let max = mask(layout(k).0);
     if frac != 0 || exp == 0 || exp == max {
@@ -475,6 +510,8 @@ pub(crate) fn exact_inverse(k: FloatKind, bits: u128) -> Option<u128> {
 
 /// Whether `bits` is a NaN, an infinity, a zero.
 pub(crate) fn classify(k: FloatKind, bits: u128) -> (bool, bool, bool) {
+    // a double-double is of its high double's class
+    let (k, bits) = if k == FloatKind::PpcFp128 { (FloatKind::Double, halves(bits).0) } else { (k, bits) };
     let (_, exp, frac) = parts(k, bits);
     let max = mask(layout(k).0);
     (exp == max && frac != 0, exp == max && frac == 0, exp == 0 && frac == 0)

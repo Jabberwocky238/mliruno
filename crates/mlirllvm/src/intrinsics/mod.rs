@@ -395,6 +395,7 @@ pub fn mangle(t: &Type) -> String {
             FloatKind::Double => "f64",
             FloatKind::X86Fp80 => "f80",
             FloatKind::Fp128 => "f128",
+            FloatKind::PpcFp128 => "ppcf128",
         }),
         Type::Ptr(n) => format!("p{n}"),
         Type::Label => String::from("label"),

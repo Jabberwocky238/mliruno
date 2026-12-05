@@ -17,6 +17,9 @@ pub enum FloatKind {
     Double,
     X86Fp80,
     Fp128,
+    /// PowerPC's double-double: two doubles, the low 64 bits the high one's, the high 64 bits
+    /// the low one's. Not folded.
+    PpcFp128,
 }
 
 impl FloatKind {
@@ -27,7 +30,7 @@ impl FloatKind {
             Self::Float => 32,
             Self::Double => 64,
             Self::X86Fp80 => 80,
-            Self::Fp128 => 128,
+            Self::Fp128 | Self::PpcFp128 => 128,
         }
     }
 
@@ -40,6 +43,7 @@ impl FloatKind {
             Self::Double => "double",
             Self::X86Fp80 => "x86_fp80",
             Self::Fp128 => "fp128",
+            Self::PpcFp128 => "ppc_fp128",
         }
     }
 }

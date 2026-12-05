@@ -745,6 +745,7 @@ impl Parser {
                 "double" => Type::Float(FloatKind::Double),
                 "x86_fp80" => Type::Float(FloatKind::X86Fp80),
                 "fp128" => Type::Float(FloatKind::Fp128),
+                "ppc_fp128" => Type::Float(FloatKind::PpcFp128),
                 "label" => Type::Label,
                 "token" => Type::Token,
                 "metadata" => Type::Metadata,
