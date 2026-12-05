@@ -223,12 +223,14 @@ fn lower<'a, O: MemrefEmitcRegistry<'a>, T: TypeConversion>(rw: &mut Rewriter<'_
             e.rw.replace_converted(op, &[cast]);
         }
         Kind::Dealloc => {
-            let Some(ops) = rw.converted_operands::<T>(op) else { return false };
-            if !is_ptr(rw.ssa().value_type(ops[0])) {
-                return false;
-            }
+            // the pointer the alloc lowering made (the adaptor's value: what the cast back to the
+            // memref is of)
+            let ssa = rw.ssa();
+            let v = ssa.operand(op, 0);
+            let ptr = ssa.defining_op(v).filter(|d| ssa.is::<builtin::UnrealizedConversionCast<'a>>(*d)).and_then(|d| ssa.operands(d).first().copied()).filter(|p| is_ptr(ssa.value_type(*p)));
+            let Some(ptr) = ptr.or_else(|| Some(v).filter(|v| is_ptr(ssa.value_type(*v)))) else { return false };
             let e = &mut E { rw };
-            let arg = e.cast(ops[0], EmitcType::void_ptr());
+            let arg = e.cast(ptr, EmitcType::void_ptr());
             e.call("free", None, vec![arg], Vec::new());
             e.rw.erase_op(op);
         }
