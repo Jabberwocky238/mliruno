@@ -73,6 +73,14 @@ pub struct DimOp<'a> {
     pub result: Type<'a>,
 }
 
+
+impl<'a> crate::ConditionallySpeculatable<'a> for DimOp<'a> {
+    /// `DimOp::getSpeculatability` (MemRefOps.cpp): a constant index within the rank of a ranked memref
+    fn get_speculatability<O: crate::Registry<'a>>(&self, ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId) -> crate::Speculatability {
+        crate::interfaces::dim_speculatability(ssa, DimOp::source(ssa, op), DimOp::index(ssa, op), mlircontext::ShapedKind::MemRef)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::mlir::mlir_cases;

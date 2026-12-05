@@ -160,6 +160,14 @@ impl<'a> crate::VerifyOp<'a> for For<'a> {
     }
 }
 
+
+impl<'a> crate::ConditionallySpeculatable<'a> for For<'a> {
+    /// `AffineForOp::getSpeculatability` (AffineOps.cpp): a loop of step 1 terminates, its body speculatable as its ops are
+    fn get_speculatability<O: crate::Registry<'a>>(&self, ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId) -> crate::Speculatability {
+        if self.step_of() == Some(1) { crate::Speculatability::RecursivelySpeculatable } else { crate::Speculatability::NotSpeculatable }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::mlir::mlir_cases;

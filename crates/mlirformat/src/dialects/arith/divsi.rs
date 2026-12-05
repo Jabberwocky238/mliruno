@@ -105,6 +105,14 @@ pub struct DivSI<'a> {
     pub result: Type<'a>,
 }
 
+
+impl<'a> crate::ConditionallySpeculatable<'a> for DivSI<'a> {
+    /// `DivSIOp::getSpeculatability` (ArithOps.cpp): `X / 0` and `INT_MIN / -1` are UB
+    fn get_speculatability<O: crate::Registry<'a>>(&self, ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId) -> crate::Speculatability {
+        crate::interfaces::div_speculatability(ssa, DivSI::rhs(ssa, op), true)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::mlir::mlir_cases;

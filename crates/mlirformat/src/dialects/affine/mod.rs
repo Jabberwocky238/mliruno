@@ -89,6 +89,9 @@ pub use r#yield::*;
         AffineYieldOp<'a>
     ],
     interfaces = [
+        ConditionallySpeculatable(
+            For
+        ),
         LoopLikeOpInterface(
             For,
             Parallel

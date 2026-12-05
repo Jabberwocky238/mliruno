@@ -54,6 +54,14 @@ pub struct UDivOp<'a> {
     pub res: Type<'a>,
 }
 
+
+impl<'a> crate::ConditionallySpeculatable<'a> for UDivOp<'a> {
+    /// `UDivOp::getSpeculatability` (LLVMDialect.cpp): `X / 0` is UB
+    fn get_speculatability<O: crate::Registry<'a>>(&self, ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId) -> crate::Speculatability {
+        crate::interfaces::div_speculatability(ssa, UDivOp::rhs(ssa, op), false)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::mlir::mlir_cases;

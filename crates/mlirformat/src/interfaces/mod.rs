@@ -71,7 +71,8 @@ pub use branch_op_interface::{case_successor, group_successor, is_branch_op, sel
 pub use call_op_interface::{call, CallOpInterface, CallOpInterfaceOps, CallOpInterfaceVisitor, CallParts};
 pub use callable_op_interface::{callable, CallableOpInterface, CallableOpInterfaceOps, CallableOpInterfaceVisitor, CallableParts};
 pub use cast_op_interface::{cast_compatible, cast_elementwise, cast_float_width, cast_index_int, cast_int_width, cast_one_to_one, cast_same_container, cast_shaped, is_cast_op, CastOpInterface, CastOpInterfaceOps, CastOpInterfaceVisitor};
-pub use conditionally_speculatable::ConditionallySpeculatable;
+pub(crate) use conditionally_speculatable::{dim_speculatability, div_speculatability, rem_speculatability, tiles_constant};
+pub use conditionally_speculatable::{generic_speculatability, pure_tensor_semantics, speculatability, ConditionallySpeculatable, ConditionallySpeculatableOps, ConditionallySpeculatableVisitor};
 pub use conversion_pattern_descriptor_op_interface::ConversionPatternDescriptorOpInterface;
 pub use data_layout_op_interface::DataLayoutOpInterface;
 pub use destination_style_op_interface::{dps_inits, DestinationStyleOpInterface, DestinationStyleOpInterfaceOps, DestinationStyleOpInterfaceVisitor};

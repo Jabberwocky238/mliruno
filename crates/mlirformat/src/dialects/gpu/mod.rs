@@ -236,6 +236,9 @@ pub use r#yield::*;
         YieldOp<'a>
     ],
     interfaces = [
+        ConditionallySpeculatable(
+            SubgroupBroadcastOp
+        ),
         SymbolOpInterface(
             BinaryOp,
             Func,

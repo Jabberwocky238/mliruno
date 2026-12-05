@@ -167,6 +167,14 @@ impl<'a> crate::IndexingMapOpInterface<'a> for Map<'a> {
     }
 }
 
+
+impl<'a> crate::ConditionallySpeculatable<'a> for Map<'a> {
+    /// `getGenericSpeculatabilityImpl` (LinalgOps.cpp): of pure tensor semantics, its body speculatable as its ops are
+    fn get_speculatability<O: crate::Registry<'a>>(&self, ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId) -> crate::Speculatability {
+        crate::interfaces::generic_speculatability(ssa, op)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::mlir::mlir_cases;

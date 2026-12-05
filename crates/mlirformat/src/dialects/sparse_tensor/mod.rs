@@ -141,6 +141,11 @@ pub use r#yield::*;
         ToValuesOp<'a>,
         UnaryOp<'a>,
         YieldOp<'a>
+    ],
+    interfaces = [
+        ConditionallySpeculatable(
+            LvlOp
+        )
     ]
 )]
 pub enum SparseTensorDialect<'a> {}

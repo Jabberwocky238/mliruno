@@ -61,6 +61,14 @@ pub struct SubgroupBroadcastOp<'a> {
     pub result: Type<'a>,
 }
 
+
+impl<'a> crate::ConditionallySpeculatable<'a> for SubgroupBroadcastOp<'a> {
+    /// `SubgroupBroadcastOp::getSpeculatability` (GPUDialect.cpp): a broadcast of a specific lane, not of the first active one (the active lanes change across control flow)
+    fn get_speculatability<O: crate::Registry<'a>>(&self, ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId) -> crate::Speculatability {
+        if alloc::format!("{}", self.broadcast_type).contains("specific_lane") { crate::Speculatability::Speculatable } else { crate::Speculatability::NotSpeculatable }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::mlir::mlir_cases;

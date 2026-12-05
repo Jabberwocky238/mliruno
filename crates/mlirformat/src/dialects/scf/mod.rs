@@ -68,6 +68,9 @@ pub use r#yield::*;
         YieldOp<'a>
     ],
     interfaces = [
+        ConditionallySpeculatable(
+            For
+        ),
         LoopLikeOpInterface(
             For,
             ForallOp,

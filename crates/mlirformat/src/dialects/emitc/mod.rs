@@ -180,6 +180,9 @@ pub use r#yield::*;
         YieldOp<'a>
     ],
     interfaces = [
+        ConditionallySpeculatable(
+            CastOp
+        ),
         CastOpInterface(
             CastOp
         ),

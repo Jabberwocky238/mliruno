@@ -52,6 +52,14 @@ impl<'a> crate::CastOpInterface<'a> for CastOp<'a> {
     }
 }
 
+
+impl<'a> crate::ConditionallySpeculatable<'a> for CastOp<'a> {
+    /// `CastOp::getSpeculatability` (EmitC.cpp): a pure cast
+    fn get_speculatability<O: crate::Registry<'a>>(&self, ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId) -> crate::Speculatability {
+        if self.pure { crate::Speculatability::Speculatable } else { crate::Speculatability::NotSpeculatable }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::mlir::mlir_cases;

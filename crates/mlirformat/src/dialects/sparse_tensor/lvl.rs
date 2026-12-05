@@ -68,6 +68,14 @@ pub struct LvlOp<'a> {
     pub result: Type<'a>,
 }
 
+
+impl<'a> crate::ConditionallySpeculatable<'a> for LvlOp<'a> {
+    /// `LvlOp::getSpeculatability` (SparseTensorDialect.cpp): a constant level
+    fn get_speculatability<O: crate::Registry<'a>>(&self, ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId) -> crate::Speculatability {
+        if crate::interfaces::constant_int(ssa, LvlOp::index(ssa, op)).is_some() { crate::Speculatability::Speculatable } else { crate::Speculatability::NotSpeculatable }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::mlir::mlir_cases;

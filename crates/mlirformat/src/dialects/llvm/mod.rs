@@ -933,6 +933,10 @@ pub use zext::*;
         vscale<'a>
     ],
     interfaces = [
+        ConditionallySpeculatable(
+            UDivOp,
+            SDivOp
+        ),
         SymbolOpInterface(
             AliasOp,
             ComdatOp,

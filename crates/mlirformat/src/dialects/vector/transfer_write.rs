@@ -212,6 +212,14 @@ impl<'a> crate::Print<'a> for TransferWriteOp<'a> {
     }
 }
 
+
+impl<'a> crate::ConditionallySpeculatable<'a> for TransferWriteOp<'a> {
+    /// `TransferWriteOp::getSpeculatability` (VectorOps.cpp): of pure tensor semantics (a tensor base)
+    fn get_speculatability<O: crate::Registry<'a>>(&self, ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId) -> crate::Speculatability {
+        if matches!(ssa.value_type(TransferWriteOp::base(ssa, op)), mlircontext::Type::Shaped(s) if s.kind == mlircontext::ShapedKind::Tensor) { crate::Speculatability::Speculatable } else { crate::Speculatability::NotSpeculatable }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::mlir::mlir_cases;

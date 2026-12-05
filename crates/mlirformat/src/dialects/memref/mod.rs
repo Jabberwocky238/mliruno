@@ -128,6 +128,9 @@ pub use view::*;
         SubViewOp<'a>
     ],
     interfaces = [
+        ConditionallySpeculatable(
+            DimOp
+        ),
         CastOpInterface(
             CastOp,
             MemorySpaceCastOp

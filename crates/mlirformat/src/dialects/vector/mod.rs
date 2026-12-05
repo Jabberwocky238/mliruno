@@ -148,6 +148,12 @@ pub use r#yield::*;
         TransposeOp<'a>,
         TypeCastOp<'a>,
         YieldOp<'a>
+    ],
+    interfaces = [
+        ConditionallySpeculatable(
+            TransferReadOp,
+            TransferWriteOp
+        )
     ]
 )]
 pub enum VectorDialect<'a> {}

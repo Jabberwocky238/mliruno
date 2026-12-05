@@ -185,6 +185,14 @@ pub use xori::*;
         ScalingTruncF<'a>
     ],
     interfaces = [
+        ConditionallySpeculatable(
+            DivUI,
+            CeilDivUI,
+            RemUI,
+            DivSI,
+            CeilDivSI,
+            RemSI
+        ),
         CastOpInterface(
             ExtF,
             TruncF,

@@ -187,6 +187,17 @@ impl<'a> crate::DestinationStyleOpInterface<'a> for PackOp<'a> {
     }
 }
 
+
+impl<'a> crate::ConditionallySpeculatable<'a> for PackOp<'a> {
+    /// `PackOp::getSpeculatability` (LinalgOps.cpp): of pure tensor semantics, padded or of constant tiles and static tiled dims
+    fn get_speculatability<O: crate::Registry<'a>>(&self, ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId) -> crate::Speculatability {
+        if !crate::interfaces::pure_tensor_semantics(ssa, op) {
+            return crate::Speculatability::NotSpeculatable;
+        }
+        if !PackOp::padding_value(ssa, op).is_empty() || crate::interfaces::tiles_constant(ssa, &self.static_inner_tiles, PackOp::inner_tiles(ssa, op), ssa.value_type(PackOp::dest(ssa, op))) { crate::Speculatability::Speculatable } else { crate::Speculatability::NotSpeculatable }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::mlir::mlir_cases;

@@ -81,6 +81,9 @@ pub use r#yield::*;
         YieldOp<'a>
     ],
     interfaces = [
+        ConditionallySpeculatable(
+            DimOp
+        ),
         CastOpInterface(
             CastOp,
             BitcastOp
