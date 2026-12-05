@@ -335,6 +335,14 @@ pub fn cast(op: CastOp, v: &Constant, ty: &Type) -> Option<Constant> {
         }
         CastOp::UIToFP | CastOp::SIToFP => {
             let (w, x) = int(v)?;
+            // a half or a bfloat of an integer a double holds exactly: rounded once
+            if let Type::Float(k @ (FloatKind::Half | FloatKind::BFloat)) = ty {
+                let s = if op == CastOp::SIToFP { sign_extend(x, w) } else { x as i128 };
+                if s.unsigned_abs() > 1u128 << 53 {
+                    return None;
+                }
+                return Some(Constant::float(*k, crate::ir::from_f64(*k, s as f64)));
+            }
             let single = matches!(ty, Type::Float(FloatKind::Float));
             let r = match (op == CastOp::SIToFP, single) {
                 (true, true) => f64::from(sign_extend(x, w) as f32),

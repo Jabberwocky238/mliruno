@@ -239,7 +239,7 @@ fn round(k: FloatKind, sign: bool, num: Big, den: Big, x2: i64) -> u128 {
 }
 
 /// A double as `k`'s bits (LLVM's reading of an old `0x..` literal of a double's bits).
-fn from_f64(k: FloatKind, d: f64) -> u128 {
+pub(crate) fn from_f64(k: FloatKind, d: f64) -> u128 {
     let b = d.to_bits();
     let sign = b >> 63 == 1;
     let fbits = fraction_bits(k);

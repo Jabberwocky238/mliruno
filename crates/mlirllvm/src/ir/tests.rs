@@ -71,7 +71,7 @@ fn floats_as_llvm_writes_them() {
     roundtrip("@a = global float 0x3FD3333340000000\n@b = global half 0xH3C00\n@c = global x86_fp80 0xK3FFF8000000000000000\n@d = global fp128 0xL00000000000000003FFF000000000000\n");
     // LLVM 23: six significant digits in each kind's own precision, else f0x and the bits;
     // infinities and NaNs by name
-    let src = "@a = global float 1.000000e-01\n@b = global half 5.960460e-08\n@c = global x86_fp80 f0x3FFFC000000000000001\n@d = global fp128 1.000000e+00\n@e = global double f0x44B52D02C7E14AF6\n@f = global double -inf\n@g = global float +qnan\n@h = global double +snan(0x4000000000001)\n@i = global half -nan(0x1)\n@j = global double 1.500000e-310\n\n";
+    let src = "@a = global float 1.000000e-01\n@b = global half 5.960460e-08\n@c = global x86_fp80 f0x3FFFC000000000000001\n@d = global fp128 1.000000e+00\n@e = global double f0x44B52D02C7E14AF6\n@f = global double -inf\n@g = global float +qnan\n@h = global double +snan(0x4000000000001)\n@i = global half -nan(0x1)\n@j = global double 1.500000e-310\n";
     assert_eq!(roundtrip(src), src);
     assert!(parse("@a = global half 1.000000e+05\n").is_err());
     assert!(parse("@a = global float 1.000000e-50\n").is_err());
@@ -113,7 +113,7 @@ fn unnamed_values_take_the_next_number() {
 fn hex_integers_unsigned_and_signed() {
     // [us]0x: of its active bits, signed the top one the sign (LLLexer)
     let src = "@g = constant [4 x i32] [i32 u0x00010000, i32 u0xffffffff, i32 s0xf, i32 s0x10]\n";
-    assert_eq!(roundtrip(src), "@g = constant [4 x i32] [i32 65536, i32 -1, i32 -1, i32 -16]\n\n");
+    assert_eq!(roundtrip(src), "@g = constant [4 x i32] [i32 65536, i32 -1, i32 -1, i32 -16]\n");
 }
 
 #[test]

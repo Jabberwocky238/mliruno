@@ -85,7 +85,8 @@ impl fmt::Display for Module {
             g.write(f, &packed)?;
             writeln!(f)?;
         }
-        if !self.globals.is_empty() {
+        // (LLVM's blank lines go before what follows: none at the end)
+        if !self.globals.is_empty() && (!self.aliases.is_empty() || !self.functions.is_empty() || !self.attr_groups.is_empty()) {
             writeln!(f)?;
         }
         // the aliases, then the ifuncs
@@ -978,7 +979,15 @@ fn write_const_in(f: &mut impl Write, c: &Constant, packed: &BTreeSet<String>) -
         ConstKind::Null => f.write_str(if c.ty == Type::Token { "none" } else { "null" }),
         ConstKind::Undef => f.write_str("undef"),
         ConstKind::Poison => f.write_str("poison"),
-        ConstKind::Zero => f.write_str("zeroinitializer"),
+        // a scalar's as its value (LLVM's `Constant::getNullValue` of it)
+        ConstKind::Zero => match c.ty {
+            Type::Int(1) => f.write_str("false"),
+            Type::Int(_) => f.write_str("0"),
+            Type::Float(_) => write_const_in(f, &Constant { ty: c.ty.clone(), kind: ConstKind::Float(0) }, packed),
+            Type::Ptr(_) => f.write_str("null"),
+            Type::Token => f.write_str("none"),
+            _ => f.write_str("zeroinitializer"),
+        },
         ConstKind::Str(s) => write!(f, "c\"{}\"", escape_str(s)),
         ConstKind::Aggregate(es) => {
             let (open, close) = match &c.ty {

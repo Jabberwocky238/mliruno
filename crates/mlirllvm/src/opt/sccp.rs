@@ -2008,6 +2008,11 @@ mod tests {
     }
 
     #[test]
+    fn half_casts() {
+        check("sccp", include_str!("../../tests/opt/sccp/halfcast.ll"), include_str!("../../tests/opt/sccp/halfcast.expected.ll"));
+    }
+
+    #[test]
     fn funclets() {
         check("sccp", include_str!("../../tests/opt/sccp/funclet.ll"), include_str!("../../tests/opt/sccp/funclet.expected.ll"));
     }
