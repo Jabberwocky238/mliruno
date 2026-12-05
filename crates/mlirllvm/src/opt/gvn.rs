@@ -659,9 +659,16 @@ impl State<'_> {
     /// Replaces the uses of `from` the edge dominates by `to` (LLVM's
     /// `replaceDominatedUsesWith`): how many.
     fn replace_dominated(&mut self, f: &mut Function, from: &Value, to: &Value, src: BlockId, dst: BlockId) -> usize {
-        let dominated = |f: &Function, u: InstId, ub: BlockId, k: usize| match &f.inst(u).op {
-            Op::Phi { blocks, .. } => (ub == dst && blocks[k] == src) || self.edge_dominates(src, dst, blocks[k]),
-            _ => self.edge_dominates(src, dst, ub),
+        // not a lifetime intrinsic's pointer (LLVM's `canReplacePointersInUseIfEqual`)
+        let lifetime = |f: &Function, u: InstId| {
+            matches!(&f.inst(u).op, Op::Call(_)) && matches!(f.inst(u).args.first(), Some(Value::Const(Constant { kind: ConstKind::Global(n), .. })) if n.starts_with("llvm.lifetime."))
+        };
+        let dominated = |f: &Function, u: InstId, ub: BlockId, k: usize| {
+            !lifetime(f, u)
+                && match &f.inst(u).op {
+                    Op::Phi { blocks, .. } => (ub == dst && blocks[k] == src) || self.edge_dominates(src, dst, blocks[k]),
+                    _ => self.edge_dominates(src, dst, ub),
+                }
         };
         match from {
             Value::Inst(i) => {
@@ -822,6 +829,11 @@ mod tests {
     #[test]
     fn captures() {
         check("gvn", include_str!("../../tests/opt/gvn/capture.ll"), include_str!("../../tests/opt/gvn/capture.expected.ll"));
+    }
+
+    #[test]
+    fn lifetime_pointers_kept() {
+        check("gvn", include_str!("../../tests/opt/gvn/lifetime.ll"), include_str!("../../tests/opt/gvn/lifetime.expected.ll"));
     }
 
     #[test]

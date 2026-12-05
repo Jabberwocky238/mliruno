@@ -253,15 +253,20 @@ fn associative(inst: &Inst) -> bool {
 
 /// The value `x op it` is `x` for (LLVM's `ConstantExpr::getIdentity`: `fadd`'s is `-0.0`).
 fn identity(inst: &Inst) -> Constant {
-    let ty = &inst.ty;
     let Op::Bin(op, _) = inst.op else { unreachable!("an associative operation") };
+    // of a vector, each element's
+    let ty = inst.ty.scalar();
     let w = ty.int_bits().unwrap_or(0);
-    match op {
+    let e = match op {
         BinOp::Mul => Constant::int(w, 1),
         BinOp::And => Constant::int(w, u128::MAX),
         BinOp::FAdd => super::fold::make_float(ty, -0.0).expect("a float"),
         BinOp::FMul => super::fold::make_float(ty, 1.0).expect("a float"),
         _ => Constant::int(w, 0),
+    };
+    match &inst.ty {
+        Type::Vector { .. } => Constant { ty: inst.ty.clone(), kind: crate::ir::ConstKind::Splat(alloc::boxed::Box::new(e)) }.canonical(),
+        _ => e,
     }
 }
 
@@ -284,6 +289,8 @@ fn accumulates(f: &Function, i: InstId, call: InstId) -> bool {
 #[derive(Default)]
 struct Eliminator {
     header: Option<BlockId>,
+    /// The blocks that branch to the header, in the order their branches were made.
+    header_preds: Vec<BlockId>,
     args: Vec<InstId>,
     /// `ret.tr` and `ret.known.tr`
     ret: Option<(InstId, InstId)>,
@@ -327,6 +334,7 @@ impl Eliminator {
             }
         }
         f.push(entry, Inst { op: Op::Br(header), ty: Type::Void, args: Vec::new(), name: None });
+        self.header_preds.push(entry);
         let mut at = 0;
         for k in 0..f.params.len() {
             let base = alloc::format!("{}.tr", f.params[k].name.as_deref().unwrap_or(""));
@@ -355,12 +363,9 @@ impl Eliminator {
         let header = self.header.expect("a header");
         let acc = self.new_phi(f, f.ret.clone(), "accumulator.tr");
         f.block_mut(header).insts.insert(0, acc);
-        // the header's predecessors, the latest edge first (LLVM's use-list order): the
-        // blocks the argument (or result) phis have, but `b`, whose edge is not yet made
-        let first = self.args.first().copied().or(self.ret.map(|r| r.0)).expect("a phi");
-        let Op::Phi { blocks, .. } = &f.inst(first).op else { unreachable!("a phi") };
-        let mut preds = blocks[..blocks.len() - 1].to_vec();
-        preds.reverse();
+        // the header's predecessors, the latest edge first (LLVM's use-list order); not yet `b`,
+        // whose edge is not made
+        let preds: Vec<BlockId> = self.header_preds.iter().rev().copied().collect();
         let entry = f.entry().expect("a body");
         for p in preds {
             let v = if p == entry { Value::Const(identity(f.inst(acc_inst))) } else { Value::Inst(acc) };
@@ -427,6 +432,7 @@ impl Eliminator {
         f.remove(b, ret);
         f.remove(b, call);
         f.push(b, Inst { op: Op::Br(header), ty: Type::Void, args: Vec::new(), name: None });
+        self.header_preds.push(b);
         true
     }
 
@@ -549,6 +555,11 @@ mod tests {
     #[test]
     fn recursion() {
         check("tailcallelim", include_str!("../../tests/opt/tailcallelim/recursion.ll"), include_str!("../../tests/opt/tailcallelim/recursion.expected.ll"));
+    }
+
+    #[test]
+    fn vector_and_no_argument_accumulators() {
+        check("tailcallelim", include_str!("../../tests/opt/tailcallelim/vectoracc.ll"), include_str!("../../tests/opt/tailcallelim/vectoracc.expected.ll"));
     }
 
     #[test]

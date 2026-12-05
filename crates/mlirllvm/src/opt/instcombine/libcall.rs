@@ -334,8 +334,12 @@ impl Combiner<'_> {
         let w = ty.int_bits()?;
         let char_of = |c: u8| Value::Const(Constant::int(w, u128::from(c)));
         let n = self.f.inst(i).args.len() - 1;
+        // isLibFuncEmittable: no other global of the name (else the fold gives up)
+        let i32t = Type::Int(32);
+        let can_char = self.emittable("putchar", &function(i32t.clone(), vec![i32t.clone()], false));
+        let can_s = self.emittable("puts", &function(i32t, vec![Type::Ptr(0)], false));
         if format.len() == 1 || format == b"%%" {
-            return Some(self.put_char(i, char_of(format[0])));
+            return can_char.then(|| self.put_char(i, char_of(format[0])));
         }
         if format == b"%s" && n > 1 {
             let s = self.string(&self.arg(i, 2))?;
@@ -343,15 +347,21 @@ impl Combiner<'_> {
                 return Some(Value::Inst(i));
             }
             if s.len() == 1 {
-                return Some(self.put_char(i, char_of(s[0])));
+                return can_char.then(|| self.put_char(i, char_of(s[0])));
             }
             if s.last() == Some(&b'\n') {
+                if !can_s {
+                    return None;
+                }
                 let g = self.cx.global_string(&s[..s.len() - 1]);
                 return Some(self.put_s(i, Value::Const(Constant::global(g))));
             }
             return None;
         }
         if format.last() == Some(&b'\n') && !format.contains(&b'%') {
+            if !can_s {
+                return None;
+            }
             let g = self.cx.global_string(&format[..format.len() - 1]);
             return Some(self.put_s(i, Value::Const(Constant::global(g))));
         }
@@ -362,11 +372,11 @@ impl Combiner<'_> {
                 core::cmp::Ordering::Less => self.build_cast(CastOp::ZExt, Flags::default(), c, &ty),
                 core::cmp::Ordering::Greater => self.build_cast(CastOp::Trunc, Flags::default(), c, &ty),
             };
-            return Some(self.put_char(i, v));
+            return can_char.then(|| self.put_char(i, v));
         }
         if format == b"%s\n" && n > 1 && self.f.value_type(&self.arg(i, 2)).is_ptr() {
             let p = self.arg(i, 2);
-            return Some(self.put_s(i, p));
+            return can_s.then(|| self.put_s(i, p));
         }
         None
     }
@@ -521,6 +531,21 @@ impl Combiner<'_> {
             matches!(inst.op, Op::ICmp(..)) && int_of(&inst.args[1]).is_some_and(|(_, v)| v == 0)
         }) && basicaa::dereferenceable(self.f, self.module, self.layout, p, n, 1)
             && !self.module.fn_has(self.f, "sanitize_memory")
+    }
+
+    /// Whether the library function `name` of type `fty` may be called (LLVM's
+    /// `isLibFuncEmittable`): the module has no global of its name but a function of that type.
+    pub(super) fn emittable(&self, name: &str, fty: &Type) -> bool {
+        if self.module.global(name).is_some() {
+            return false;
+        }
+        match self.module.function(name) {
+            Some(g) => {
+                let Type::Function(ft) = fty else { return false };
+                g.ret == ft.ret && g.vararg == ft.vararg && g.params.iter().map(|p| &p.ty).eq(ft.params.iter())
+            }
+            None => true,
+        }
     }
 
     /// A call of the library function or intrinsic `name`, of type `fty`, before the call `i`,

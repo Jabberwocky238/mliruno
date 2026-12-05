@@ -810,17 +810,26 @@ impl Query<'_> {
             core::mem::swap(&mut l, &mut r);
             pred = pred.swapped();
         }
+        // the result: i1, or a vector of as many i1
+        let rty = match self.f.value_type(&l) {
+            Type::Vector { len, scalable, .. } => Type::Vector { len, scalable, elem: alloc::boxed::Box::new(Type::I1) },
+            _ => Type::I1,
+        };
+        let boolean = |b: bool| match &rty {
+            Type::Vector { .. } => Constant { ty: rty.clone(), kind: ConstKind::Splat(alloc::boxed::Box::new(Constant::bool(b))) }.canonical(),
+            _ => Constant::bool(b),
+        };
         if is_poison(&r) {
-            return Some(Value::Const(Constant::poison(Type::I1)));
+            return Some(Value::Const(Constant::poison(rty)));
         }
         if is_undef(&r) && matches!(pred, IPred::Eq | IPred::Ne) {
-            return Some(Value::Const(Constant::undef(Type::I1)));
+            return Some(Value::Const(Constant::undef(rty)));
         }
         if same(&l, &r) || is_undef(&r) {
-            return Some(Value::Const(Constant::bool(fold::true_when_equal(pred))));
+            return Some(Value::Const(boolean(fold::true_when_equal(pred))));
         }
         let ty = self.f.value_type(&l);
-        let truth = |b: bool| Some(Value::Const(Constant::bool(b)));
+        let truth = |b: bool| Some(Value::Const(boolean(b)));
         if ty == Type::I1 {
             let not_l = || self.as_not(&l).cloned();
             if is_zero(&r) {

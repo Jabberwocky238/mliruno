@@ -189,7 +189,8 @@ impl Combiner<'_> {
         let ty = self.f.inst(i).ty.clone();
         self.at = i;
         let name = format!("{}.inv", self.f.inst(ci).name.clone().unwrap_or_default());
-        let cmp = self.build(Op::FCmp(inv, fmf), Type::I1, vec![c0, c1], &name);
+        let cty = bool_of(&self.f.value_type(&c0));
+        let cmp = self.build(Op::FCmp(inv, fmf), cty, vec![c0, c1], &name);
         let sel = self.build(Op::Select(sf), ty, vec![cmp, e, t], "");
         Some(self.replace(i, sel))
     }
@@ -376,7 +377,7 @@ impl Combiner<'_> {
         self.at = i;
         let ty = self.f.inst(i).ty.clone();
         let lt = self.f.value_type(&l);
-        let cmp = self.build(Op::FCmp(mp, fmf), Type::I1, vec![l.clone(), r.clone()], "");
+        let cmp = self.build(Op::FCmp(mp, fmf), bool_of(&lt), vec![l.clone(), r.clone()], "");
         let name = self.f.inst(i).name.clone().unwrap_or_default();
         let sel = self.build(Op::Select(Default::default()), lt, vec![cmp, l, r], &name);
         let v = match cast {

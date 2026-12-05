@@ -713,7 +713,8 @@ impl Promoter<'_> {
         let Some(pre) = loops.preheader(f, dt, k) else { return false };
         let exits = loops.exits(f, k);
         // each exit's first instruction after its phis: the stores go before it
-        let points: Vec<Option<InstId>> = exits.iter().map(|&x| f.block(x).insts.iter().copied().find(|&i| !f.is_phi(i))).collect();
+        // each exit's first insertion point: after its phis and a landingpad
+        let points: Vec<Option<InstId>> = exits.iter().map(|&x| f.block(x).insts.iter().copied().find(|&i| !f.is_phi(i) && !matches!(f.inst(i).op, Op::LandingPad { .. }))).collect();
         let names = f.names();
         let mut at = vec![None; f.insts.len()];
         for (b, i) in f.walk() {

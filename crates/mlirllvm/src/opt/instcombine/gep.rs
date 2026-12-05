@@ -163,6 +163,7 @@ impl Combiner<'_> {
             return ptr;
         }
         if let Some(base) = ptr.as_const()
+            && !elem.is_scalable()
             && let Some(indices) = idx
                 .iter()
                 .map(|a| a.as_const().cloned())
@@ -228,6 +229,7 @@ impl Combiner<'_> {
         let name = inst.name.clone().unwrap_or_default();
         // a constant of constants
         if let Some(base) = ptr.as_const()
+            && !elem.is_scalable()
             && let Some(indices) = idx
                 .iter()
                 .map(|a| a.as_const().cloned())

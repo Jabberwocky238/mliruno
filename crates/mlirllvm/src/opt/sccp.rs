@@ -1013,6 +1013,11 @@ impl<'s> Solver<'s> {
                     }
                 }
                 let Op::Gep { elem, .. } = &inst.op else { unreachable!() };
+                // no constant getelementptr of a scalable type (`isSupportedGetElementPtr`)
+                if elem.is_scalable() {
+                    self.mark_overdefined(k);
+                    return;
+                }
                 let base = ops.remove(0);
                 let c = Constant { ty: inst.ty.clone(), kind: ConstKind::Expr(alloc::boxed::Box::new(crate::ir::ConstExpr::Gep { flags: *flags, elem: elem.clone(), base, indices: ops })) };
                 let c = canonical(self.m, self.layout, &c).unwrap_or(c);
@@ -1946,6 +1951,11 @@ mod tests {
     #[test]
     fn constant_geps() {
         check("sccp", include_str!("../../tests/opt/sccp/constgep.ll"), include_str!("../../tests/opt/sccp/constgep.expected.ll"));
+    }
+
+    #[test]
+    fn scalable_geps_not_folded() {
+        check("sccp", include_str!("../../tests/opt/sccp/scalablegep.ll"), include_str!("../../tests/opt/sccp/scalablegep.expected.ll"));
     }
 
     #[test]

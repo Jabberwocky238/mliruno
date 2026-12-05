@@ -329,7 +329,7 @@ impl Sinker<'_> {
             .block(x)
             .insts
             .iter()
-            .position(|&y| !f.is_phi(y))
+            .position(|&y| !f.is_phi(y) && !matches!(f.inst(y).op, Op::LandingPad { .. }))
             .unwrap_or(f.block(x).insts.len());
         let new = f.new_inst(inst);
         f.block_mut(x).insts.insert(first, new);

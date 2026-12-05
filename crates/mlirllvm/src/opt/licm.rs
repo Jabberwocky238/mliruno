@@ -441,6 +441,11 @@ mod tests {
     }
 
     #[test]
+    fn landing_pad_exit() {
+        check("licm", include_str!("../../tests/opt/licm/landingpad.ll"), include_str!("../../tests/opt/licm/landingpad.expected.ll"));
+    }
+
+    #[test]
     fn sinks() {
         check("licm", include_str!("../../tests/opt/licm/sink.ll"), include_str!("../../tests/opt/licm/sink.expected.ll"));
     }

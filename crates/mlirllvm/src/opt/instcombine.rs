@@ -2574,6 +2574,11 @@ mod tests {
     }
 
     #[test]
+    fn valid_results() {
+        check("instcombine", include_str!("../../tests/opt/instcombine/validity.ll"), include_str!("../../tests/opt/instcombine/validity.expected.ll"));
+    }
+
+    #[test]
     fn add_of_xor_constants() {
         check("instcombine", include_str!("../../tests/opt/instcombine/addxor.ll"), include_str!("../../tests/opt/instcombine/addxor.expected.ll"));
     }
