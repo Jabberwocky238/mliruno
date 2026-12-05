@@ -20,6 +20,7 @@
 
 mod capture;
 mod coerce;
+mod load_pre;
 mod pre;
 
 use alloc::collections::BTreeMap;
@@ -82,10 +83,13 @@ fn run(f: &mut Function, module: &Module, layout: &Layout) -> bool {
 fn iterate(f: &mut Function, module: &Module, layout: &Layout, pre: &mut bool) -> bool {
     let Some(entry) = f.entry() else { return false };
     let dt = DomTree::of(f);
-    let mut g = State { layout, captures: capture::Captures { module, dt: &dt }, dt: &dt, entry, uses: Uses::of(f), vn: Numbers { next: 1, values: BTreeMap::new(), exprs: BTreeMap::new(), list: Vec::new(), by_number: Vec::new(), phis: BTreeMap::new() }, leaders: BTreeMap::new(), translated: BTreeMap::new(), pre_numbers: Default::default() };
+    let mut g = State { layout, captures: capture::Captures { module, dt: &dt }, dt: &dt, entry, uses: Uses::of(f), vn: Numbers { next: 1, values: BTreeMap::new(), exprs: BTreeMap::new(), list: Vec::new(), by_number: Vec::new(), phis: BTreeMap::new() }, leaders: BTreeMap::new(), translated: BTreeMap::new(), pre_numbers: Default::default(), cfg_changed: false };
     let mut changed = false;
     for &b in dt.rpo() {
         changed |= g.block(f, b);
+        if g.cfg_changed {
+            return true;
+        }
     }
     if !changed {
         while g.pre(f, module) {
@@ -181,6 +185,8 @@ struct State<'a> {
     translated: BTreeMap<(u32, BlockId), u32>,
     /// The numbers PRE has made leaders of.
     pre_numbers: alloc::collections::BTreeSet<u32>,
+    /// An edge was split ([`load_pre`]): the walk stops, the next one over the new CFG.
+    cfg_changed: bool,
 }
 
 /// What is available for a load (LLVM's `AvailableValue`): a value, or the bits of a stored
@@ -356,6 +362,9 @@ impl State<'_> {
                 continue;
             }
             changed |= self.instruction(f, b, i);
+            if self.cfg_changed {
+                break;
+            }
         }
         changed
     }
@@ -612,10 +621,7 @@ impl State<'_> {
         let found = match self.scan(f, b, Some(i), &ptr, size, atomic_query) {
             Dep::Def(d) => self.available(f, d, i).map(|a| (a, b, i)),
             Dep::Store(d) => self.available_part(f, d, i).map(|a| (a, b, i)),
-            Dep::NonLocal => self.non_local(f, b, i, &ptr, size).and_then(|(a, at)| match a {
-                Avail::Part(..) => Some((a, at, f.terminator(at)?)),
-                Avail::Value(_) => Some((a, b, i)),
-            }),
+            Dep::NonLocal => return self.non_local_load(f, b, i, &ptr, size),
             Dep::Clobber | Dep::Other => None,
         };
         let Some((a, bb, at)) = found else { return false };
@@ -623,72 +629,6 @@ impl State<'_> {
         self.uses.replace(f, i, &v);
         self.uses.erase(f, i);
         true
-    }
-
-    /// LLVM's `processNonLocalLoad` when every path to the load leads to the same value.
-    fn non_local(&self, f: &Function, b: BlockId, i: InstId, ptr: &Value, size: u64) -> Option<(Avail, BlockId)> {
-        // the instructions the address is made of (LLVM's `PHITransAddr`, through geps, casts
-        // and adds of a constant): leaving a block, the address stays itself unless one made in
-        // that block is a phi (it would need translating) or something else
-        let translatable = |op: &Op, args: &[Value]| match op {
-            Op::Gep { .. } | Op::Cast(..) => true,
-            Op::Bin(BinOp::Add, _) => args[1].as_const().is_some_and(|c| matches!(c.kind, ConstKind::Int(_))),
-            _ => false,
-        };
-        let mut parts: Vec<InstId> = Vec::new();
-        let mut work = vec![ptr.clone()];
-        while let Some(Value::Inst(p)) = work.pop() {
-            if parts.contains(&p) {
-                continue;
-            }
-            parts.push(p);
-            if translatable(&f.inst(p).op, &f.inst(p).args) {
-                work.extend(f.inst(p).args.iter().cloned());
-            }
-        }
-        let defined_in = |x: BlockId| parts.iter().any(|&p| self.uses.block(p) == Some(x) && !translatable(&f.inst(p).op, &f.inst(p).args));
-        if defined_in(b) {
-            return None;
-        }
-        let mut seen = vec![false; f.blocks.len()];
-        let mut work: Vec<BlockId> = self.dt.preds(b).to_vec();
-        let mut deps: Vec<(BlockId, InstId, bool)> = Vec::new();
-        while let Some(p) = work.pop() {
-            if core::mem::replace(&mut seen[p.0 as usize], true) {
-                continue;
-            }
-            if !self.dt.is_reachable(p) {
-                return None;
-            }
-            match self.scan(f, p, None, ptr, size, matches!(f.inst(i).op, Op::Load { atomic: Some(_), .. })) {
-                Dep::Def(d) => deps.push((p, d, false)),
-                Dep::Store(d) => deps.push((p, d, true)),
-                // past a block the address is made in it would need translating (LLVM's
-                // `PHITransAddr`)
-                Dep::NonLocal if defined_in(p) => return None,
-                Dep::NonLocal => work.extend(self.dt.preds(p).iter().copied()),
-                Dep::Clobber | Dep::Other => return None,
-            }
-            if deps.len() > MAX_DEPS {
-                return None;
-            }
-        }
-        let avail = |s: &Self, d: InstId, clobber: bool| if clobber { s.available_part(f, d, i) } else { s.available(f, d, i) };
-        let (&(first_block, first, clobber), rest) = deps.split_first()?;
-        let v = avail(self, first, clobber)?;
-        // a part of a stored value only from one block (its own value, made there)
-        if matches!(v, Avail::Part(..)) && !rest.is_empty() {
-            return None;
-        }
-        for &(_, d, c) in rest {
-            if avail(self, d, c)? != v {
-                return None;
-            }
-        }
-        if rest.is_empty() && (first_block == b || !self.dt.dominates(first_block, b)) {
-            return None;
-        }
-        Some((v, first_block))
     }
 
     /// Whether the edge `src` -> `dst` dominates `ub` (LLVM's `dominates(BasicBlockEdge, BB)`).

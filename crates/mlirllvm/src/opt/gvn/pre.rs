@@ -251,7 +251,7 @@ impl State<'_> {
     }
 
     /// LLVM's `isDominatedByICFIFromSameBlock`: something before `i` in `b` that may not go on.
-    fn after_implicit_control_flow(&self, f: &Function, module: &Module, b: BlockId, i: InstId) -> bool {
+    pub(super) fn after_implicit_control_flow(&self, f: &Function, module: &Module, b: BlockId, i: InstId) -> bool {
         for &x in &f.block(b).insts {
             if x == i {
                 return false;
