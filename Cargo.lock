@@ -155,21 +155,21 @@ dependencies = [
 [[package]]
 name = "mlirllvm"
 version = "0.1.0"
-dependencies = [
- "libc",
- "moremath 0.2.3 (registry+https://github.com/rust-lang/crates.io-index)",
- "smallvec",
-]
-
-[[package]]
-name = "mlirllvm"
-version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3d64fca6efad472a6e8d5c3522e759e820ed592d5d2b6c1e25cb3ee87bf42f03"
 dependencies = [
  "libm",
  "mlirformat 0.11.1",
  "mlirpass 0.16.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "moremath 0.2.3 (registry+https://github.com/rust-lang/crates.io-index)",
+ "smallvec",
+]
+
+[[package]]
+name = "mlirllvm"
+version = "0.2.0"
+dependencies = [
+ "libc",
  "moremath 0.2.3 (registry+https://github.com/rust-lang/crates.io-index)",
  "smallvec",
 ]
@@ -238,7 +238,7 @@ name = "mliruno"
 version = "0.1.0"
 dependencies = [
  "mlirformat 0.13.5 (registry+https://github.com/rust-lang/crates.io-index)",
- "mlirllvm 0.1.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "mlirllvm 0.1.0",
  "mlirpass 0.16.0",
  "mlirtarget",
  "mliruno-test-dialect",
