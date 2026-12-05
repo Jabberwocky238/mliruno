@@ -81,7 +81,7 @@ impl Rule {
         let name = self.name.to_string();
         let n = self.params.len();
         let known = |p: &Ident| {
-            self.params.contains(p).then(|| ()).ok_or_else(|| Error::new(p.span(), format!("`{p}` is not a parameter of `{name}`")))
+            self.params.contains(p).then_some(()).ok_or_else(|| Error::new(p.span(), format!("`{p}` is not a parameter of `{name}`")))
         };
         let binds = self.params.iter().enumerate().map(|(i, p)| quote!(let #p = &args[#i];));
         let items = self

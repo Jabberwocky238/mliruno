@@ -195,9 +195,12 @@ const fn closer(c: u8) -> u8 {
     }
 }
 
+/// An SSA read, and the attribute aliases its text defines
+type ReadSsa<'a, O> = (SSA<'a, O>, Vec<(String, String)>);
+
 /// Reads the text `src` (a module, or ops of an implicit one) into an SSA of the registry `O`, with the
 /// attribute aliases it defines (`#map = ..`), which [`print`](crate::print) writes back
-pub fn parse<'a, O: crate::Registry<'a>>(src: &'a str) -> R<(SSA<'a, O>, Vec<(String, String)>)> {
+pub fn parse<'a, O: crate::Registry<'a>>(src: &'a str) -> R<ReadSsa<'a, O>> {
     let mut p = Parser::<'a, '_, O>::new(src);
     p.module().map_err(|e| e.placed(src))?;
     p.ws();
@@ -846,7 +849,7 @@ impl<'a, 'd, O: crate::Registry<'a>> Parser<'a, 'd, O> {
     fn one_level(body: &str) -> Option<String> {
         let at = body.find("lvls = ")? + "lvls = ".len();
         let rest = &body[at..];
-        let end = rest.find(|c: char| c == '>' || c == ',').unwrap_or(rest.len());
+        let end = rest.find(['>', ',']).unwrap_or(rest.len());
         let (lo, hi) = rest[..end].split_once(" to ")?;
         let (lo, hi): (u64, u64) = (lo.trim().parse().ok()?, hi.trim().parse().ok()?);
         (hi == lo + 1).then(|| alloc::format!("{}{lo}{}", &body[..at], &rest[end..]))
@@ -1035,7 +1038,7 @@ impl<'a, 'd, O: crate::Registry<'a>> Parser<'a, 'd, O> {
                 };
                 let typed = matches!(name, "dense" | "dense_resource" | "sparse" | "opaque");
                 let ty = if typed { self.suffix(bare)? } else { None };
-                Attribute::Builtin { name: name.into(), body, ty: ty }
+                Attribute::Builtin { name: name.into(), body, ty }
             }
             _ => {
                 self.pos = start;
@@ -2261,7 +2264,10 @@ impl<'o, 'a> View<'o, 'a> {
             match bound.iter().find(|(n, _)| *n == name) {
                 Some((_, old)) if *old != ts => Err(format!("type variable `{name}` bound twice to different types").into()),
                 Some(_) => Ok(()),
-                None => Ok(bound.push((name, ts))),
+                None => {
+                    bound.push((name, ts));
+                    Ok(())
+                }
             }
         };
         let ty_of = |vs: &[ValueId]| -> Vec<Type<'a>> { vs.iter().map(|v| ssa.value_type(*v).clone()).collect() };
@@ -2840,7 +2846,7 @@ impl Format<'_> {
         let fixed: usize = counts.iter().flatten().sum();
         let unknown = counts.iter().filter(|c| c.is_none()).count();
         // several of unknown size: the same size each (`SameVariadicResultSize`)
-        if ts.len() < fixed || (unknown == 0 && ts.len() != fixed) || (unknown > 1 && (ts.len() - fixed) % unknown != 0) {
+        if ts.len() < fixed || (unknown == 0 && ts.len() != fixed) || (unknown > 1 && !(ts.len() - fixed).is_multiple_of(unknown)) {
             return p.err(format!("expected {} types in the function type", names.len()));
         }
         let mut ts = ts.into_iter();
@@ -3009,11 +3015,11 @@ impl Format<'_> {
                     continue;
                 }
                 (None, Role::Type { infer: Some(Infer::I1), .. }) => vec![Type::I1],
-                (None, Role::Type { infer: Some(Infer::I1Like(var)), .. }) => vec![r.bound(var).and_then(|t| t.first()).ok_or_else(undetermined)?.i1_like(); if f.variadic { self.arity(f, &r, results) } else { 1 }],
+                (None, Role::Type { infer: Some(Infer::I1Like(var)), .. }) => vec![r.bound(var).and_then(|t| t.first()).ok_or_else(undetermined)?.i1_like(); if f.variadic { self.arity(f, r, results) } else { 1 }],
                 (None, Role::Type { infer: Some(Infer::DomainOf(var)), .. }) => match r.bound(var).and_then(|t| t.first()) {
                     Some(Type::Extended(ext)) => match ext.smt_domain().ok_or_else(undetermined)? {
                         ts if ext.name == "smt.func" => ts,
-                        ts => vec![ts.into_iter().next().ok_or_else(undetermined)?; if f.variadic { self.arity(f, &r, results) } else { 1 }],
+                        ts => vec![ts.into_iter().next().ok_or_else(undetermined)?; if f.variadic { self.arity(f, r, results) } else { 1 }],
                     },
                     _ => return Err(undetermined()),
                 },
@@ -3029,7 +3035,7 @@ impl Format<'_> {
                     let of = r.bound(var).and_then(|t| t.first()).ok_or_else(undetermined)?;
                     let text = alloc::format!("{of}");
                     let elem = text.strip_prefix("!pdl.").ok_or_else(undetermined)?;
-                    vec![Type::from_text(alloc::format!("!pdl.range<{elem}>").as_str()).map_err(|e| Error(e.msg))?.owned(); if f.variadic { self.arity(f, &r, results) } else { 1 }]
+                    vec![Type::from_text(alloc::format!("!pdl.range<{elem}>").as_str()).map_err(|e| Error(e.msg))?.owned(); if f.variadic { self.arity(f, r, results) } else { 1 }]
                 }
                 (None, Role::Type { infer: Some(Infer::PdlValueOf(var)), .. }) => {
                     let of = r.bound(var).and_then(|t| t.first()).ok_or_else(undetermined)?;
@@ -3038,7 +3044,7 @@ impl Format<'_> {
                         "!pdl.range<type>" => "!pdl.range<value>",
                         _ => return Err(undetermined()),
                     };
-                    vec![Type::from_text(value).map_err(|e| Error(e.msg))?.owned(); if f.variadic { self.arity(f, &r, results) } else { 1 }]
+                    vec![Type::from_text(value).map_err(|e| Error(e.msg))?.owned(); if f.variadic { self.arity(f, r, results) } else { 1 }]
                 }
                 (None, Role::Type { infer: Some(Infer::ElemOf(var)), .. }) => {
                     let elem: Type<'a> = match r.bound(var).and_then(|t| t.first()) {
@@ -3047,7 +3053,7 @@ impl Format<'_> {
                         Some(Type::Extended(ext)) => ext.shaped_elem().ok_or_else(undetermined)?,
                         _ => return Err(undetermined()),
                     };
-                    vec![elem; if f.variadic { self.arity(f, &r, results) } else { 1 }]
+                    vec![elem; if f.variadic { self.arity(f, r, results) } else { 1 }]
                 }
                 (None, Role::Type { infer: Some(Infer::Width(var)), .. }) => match r.bound(var).and_then(|t| t.first()).and_then(Type::shaped) {
                     Some(Shaped { shape: Some(shape), .. }) => match shape.first() {
@@ -3095,7 +3101,7 @@ impl Format<'_> {
                     }
                     vec![t]
                 }
-                (None, Role::Type { infer: Some(Infer::Is(ty)), .. }) => vec![Type::from_text(ty).map_err(|e| Error(e.msg))?; if f.variadic { self.arity(f, &r, results) } else { 1 }],
+                (None, Role::Type { infer: Some(Infer::Is(ty)), .. }) => vec![Type::from_text(ty).map_err(|e| Error(e.msg))?; if f.variadic { self.arity(f, r, results) } else { 1 }],
                 (None, Role::Type { infer: Some(Infer::Same(var)), .. }) => r.bound(var).ok_or_else(undetermined)?.to_vec(),
                 (None, Role::Type { infer: Some(Infer::IfTensor(var)), .. }) => {
                     let t = r.bound(var).and_then(|t| t.first()).ok_or_else(undetermined)?;

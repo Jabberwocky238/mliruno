@@ -25,11 +25,19 @@ macro_rules! keywords {
             }
         }
 
+        impl ::core::str::FromStr for $name {
+            type Err = ();
+            #[inline]
+            fn from_str(s: &str) -> Result<Self, ()> {
+                match s { $($s => Ok(Self::$var),)* _ => Err(()) }
+            }
+        }
+
         impl TryFrom<&str> for $name {
             type Error = ();
             #[inline]
             fn try_from(s: &str) -> Result<Self, ()> {
-                match s { $($s => Ok(Self::$var),)* _ => Err(()) }
+                s.parse()
             }
         }
     )*};
@@ -586,7 +594,6 @@ fn trait_rules(t: &crate::TraitSet, ins: &[Type<'_>], outs: &[Type<'_>]) -> Resu
     Ok(())
 }
 
-/// `HasParent`: `child` in an op named `parent` where its traits ask for one of some ops
 // ---- verifier/builtin.rs ----
 
 pub(super) struct Builtin;

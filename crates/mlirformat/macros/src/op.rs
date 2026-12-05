@@ -548,7 +548,7 @@ impl OpArgs {
                 }
                 Kind::DType(rule, strip) => {
                     let result = self.results.iter().position(|r| *r == m.ident).map_or_else(|| quote!(::core::option::Option::None), |k| quote!(::core::option::Option::Some(#k)));
-                    let var = |x: &Option<Ident>| x.as_ref().map(&mlir_name).ok_or_else(|| Error::new(m.ident.span(), "`#[dtype(..)]` rule needs `= field`"))?;
+                    let var = |x: &Option<Ident>| x.as_ref().map(mlir_name).ok_or_else(|| Error::new(m.ident.span(), "`#[dtype(..)]` rule needs `= field`"))?;
                     let infer = match rule.as_ref().map(|(r, x)| (r.as_str(), x)) {
                         None => quote!(::core::option::Option::None),
                         Some(("is", _)) => {

@@ -4,7 +4,6 @@
 #![allow(clippy::too_many_arguments, clippy::type_complexity, clippy::doc_lazy_continuation, clippy::doc_overindented_list_items)]
 
 #[allow(unused_imports)]
-#[allow(unused_imports)]
 use crate::{AffineBin, AffineExpr, AffineMap, ApFloat, ApInt, Attribute, BlockId, Const, Dim, Error, Extended, FloatKind, FunctionType, Id, IntegerSet, IntoStatic, Loc, NamedAttr, OpId, Reborrow, RegionId, Scalar, Sep, Shaped, ShapedKind, Signature, Signedness, Str, StridedLayout, Type, UNKNOWN_LOC, Untyped, ValueId, WideFloat};
 use crate::ir::*;
 use mlircontext::{Contains, OperationState, SSA};
@@ -1401,10 +1400,7 @@ impl Tp<'_> {
                 return out;
             }
             Tp::Not(x) => return x.admits(t).map(|b| !b),
-            Tp::Elem(x) => match shaped {
-                Some(s) => return x.admits(&s.elem),
-                None => return None,
-            },
+            Tp::Elem(x) => return x.admits(&shaped?.elem),
             Tp::Unknown => return None,
             Tp::Int(w, s) => matches!(t, Type::Integer { width, signedness } if w.is_none_or(|w| w == *width) && s.is_none_or(|s| s.admits(*signedness))),
             Tp::Index => *t == Type::Index,
@@ -1427,26 +1423,11 @@ impl Tp<'_> {
             Tp::Shaped => shaped.is_some(),
             Tp::HasRank => dims.is_some(),
             Tp::StaticShape => static_dims().is_some(),
-            Tp::Rank(c, n) => match dims {
-                Some(d) => c.holds(d.len() as i64, *n),
-                None => return None,
-            },
-            Tp::NumElements(c, n) => match static_dims() {
-                Some(d) => c.holds(d.iter().product(), *n),
-                None => return None,
-            },
-            Tp::Shape(want) => match static_dims() {
-                Some(d) => d == *want,
-                None => return None,
-            },
-            Tp::DimsNonZero => match dims {
-                Some(d) => !d.iter().any(|x| matches!(x, crate::Dim::Static(0))),
-                None => return None,
-            },
-            Tp::DimsOne => match static_dims() {
-                Some(d) => d.iter().all(|x| *x == 1),
-                None => return None,
-            },
+            Tp::Rank(c, n) => c.holds(dims?.len() as i64, *n),
+            Tp::NumElements(c, n) => c.holds(static_dims()?.iter().product(), *n),
+            Tp::Shape(want) => static_dims()? == *want,
+            Tp::DimsNonZero => !dims?.iter().any(|x| matches!(x, crate::Dim::Static(0))),
+            Tp::DimsOne => static_dims()?.iter().all(|x| *x == 1),
             // `!ns.mnemonic<..>`, or `!ns<mnemonic ..>` where it is not printed in its pretty form
             Tp::Dialect(name) => match t {
                 Type::Extended(e) if e.name == *name => true,
@@ -4853,9 +4834,6 @@ pub fn asm_leaf(a: &Attribute<'_>) -> Option<String> {
         _ => None,
     }
 }
-
-/// The sizes of `op`'s operand groups (its `operandSegmentSizes`), where it has them
-/// The properties and discardable attributes of `op` but those of `elide`, by name, as MLIR prints
 
 #[inline]
 pub fn named<'a>(name: &str, value: Attribute<'a>) -> NamedAttr<'a> {

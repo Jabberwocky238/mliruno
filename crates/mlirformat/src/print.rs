@@ -1540,8 +1540,8 @@ fn canonical_affine(text: &str) -> String {
         }
         let after_word = i > 0 && (bytes[i - 1].is_ascii_alphanumeric() || b"_$.".contains(&bytes[i - 1]));
         let kind = ["affine_map<", "affine_set<", "#sparse_tensor.encoding<"].into_iter().find(|p| !after_word && text[i..].starts_with(p));
-        if let Some(prefix) = kind {
-            if let Some(end) = angle_end(bytes, i + prefix.len() - 1) {
+        if let Some(prefix) = kind
+            && let Some(end) = angle_end(bytes, i + prefix.len() - 1) {
                 let inner = &text[i + prefix.len() - 1..end];
                 let printed = if prefix == "#sparse_tensor.encoding<" {
                     canonical_sparse(&text[i + prefix.len()..end - 1]).map(|b| format!("#sparse_tensor.encoding<{b}>"))
@@ -1558,7 +1558,6 @@ fn canonical_affine(text: &str) -> String {
                 i = end;
                 continue;
             }
-        }
         i += 1;
     }
     out.push_str(&text[from..]);
@@ -1900,7 +1899,7 @@ fn canonical_dlti(text: &str) -> String {
         let after_word = i > 0 && (bytes[i - 1].is_ascii_alphanumeric() || b"_$.".contains(&bytes[i - 1]));
         if !after_word && text[i..].starts_with("dense<[") && let Some(end) = angle_end(bytes, i + "dense".len()) {
             let inner = &text[i + "dense<".len()..end - 1];
-            let flat: Vec<&str> = inner.split(|c| c == ',' || c == '[' || c == ']').map(str::trim).filter(|s| !s.is_empty()).collect();
+            let flat: Vec<&str> = inner.split([',', '[', ']']).map(str::trim).filter(|s| !s.is_empty()).collect();
             if inner.trim_end().ends_with(']') && !inner.contains(['"', '(', '<']) && flat.first().is_some_and(|f| flat.iter().all(|x| x == f)) {
                 out.push_str(&text[from..i]);
                 out.push_str(&format!("dense<{}>", flat[0]));
@@ -2756,8 +2755,8 @@ fn canonical_locs(text: &str) -> String {
             continue;
         }
         let after_word = i > 0 && (bytes[i - 1].is_ascii_alphanumeric() || b"_$.#".contains(&bytes[i - 1]));
-        if !after_word && text[i..].starts_with("loc(") {
-            if let Some((inner, rest)) = loc_instance(&text[i + 4..]) && let Some(rest) = rest.trim_start().strip_prefix(')') {
+        if !after_word && text[i..].starts_with("loc(")
+            && let Some((inner, rest)) = loc_instance(&text[i + 4..]) && let Some(rest) = rest.trim_start().strip_prefix(')') {
                 out.push_str(&text[from..i]);
                 out.push_str("loc(");
                 out.push_str(&inner);
@@ -2766,7 +2765,6 @@ fn canonical_locs(text: &str) -> String {
                 (i, from) = (end, end);
                 continue;
             }
-        }
         i += 1;
     }
     out.push_str(&text[from..]);
@@ -2922,7 +2920,7 @@ fn canonical_di(text: &str) -> String {
                     Some((k, v)) if matches!(mnemonic, "di_subrange" | "di_generic_subrange") && v.trim().trim_start_matches('-').bytes().all(|c| c.is_ascii_digit()) && !v.trim().is_empty() => {
                         format!("{} = {} : i64", k.trim(), v.trim())
                     }
-                    _ => String::from(e),
+                    _ => e,
                 })
                 .collect();
             // the parameters in the order their definition declares them
@@ -3631,7 +3629,8 @@ impl ser::SerializeMap for MapBuilder {
     #[inline]
     fn serialize_value<T: Serialize + ?Sized>(&mut self, v: &T) -> Result<(), Error> {
         let k = self.1.take().ok_or_else(|| Error("map value without a key".into()))?;
-        Ok(self.0.push((k, Content::of(v)?)))
+        self.0.push((k, Content::of(v)?));
+        Ok(())
     }
     #[inline]
     fn end(self) -> Result<Content, Error> {
@@ -4058,7 +4057,7 @@ impl Format<'_> {
                     s.elem(p).map_err(io)?;
                     let list = v.prop(self.field(integers)?)?;
                     let items: Vec<Str<'_>> = match list.as_deref() {
-                        Some(Attribute::DenseArray { values, .. }) => values.iter().map(|x| Str::Borrowed(&**x)).collect(),
+                        Some(Attribute::DenseArray { values, .. }) => values.iter().map(|x| Str::Borrowed(x)).collect(),
                         Some(Attribute::Array(a)) => a.iter().map(|x| Str::Owned(Untyped(x).to_string())).collect(),
                         _ => return Err(format!("`{integers}`: a zipped list needs an integer array").into()),
                     };
