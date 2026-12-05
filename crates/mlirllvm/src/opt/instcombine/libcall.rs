@@ -6,7 +6,10 @@
 //! and the fortified `__strcpy_chk` / `__snprintf_chk` as the plain functions when the object
 //! is known big enough (the functions called anew declared, as LLVM's `getOrInsertLibFunc`).
 //!
-//! Not (yet): `printf` as `puts` / `putchar`, `memcmp` as `bcmp`, `memcmp` of constants or as
+//! `printf` of a plain format as `puts` / `putchar` (a new string global made, as
+//! `CreateGlobalString`), `puts("")` as `putchar('\n')`.
+//!
+//! Not (yet): `memcmp` as `bcmp`, `memcmp` of constants or as
 //! one wide load, the other fortified functions, `snprintf` of a format of no conversion or of
 //! `%c` / `%s` alone, the mathematical functions, `strlen` of a `select` or of an offset into
 //! a string.
@@ -274,17 +277,21 @@ impl Combiner<'_> {
         let lib = self.library(i)?;
         match lib {
             "printf" => {
-                // optimizePrintFString, the part of it that calls nothing new
-                if let Some(s) = self.string(&self.arg(i, 1))
-                    && s.is_empty()
-                {
-                    return Some(Value::Const(Constant::int(32, 0)));
+                if let Some(v) = self.printf_string(i) {
+                    return Some(v);
                 }
                 self.annotate_access(i, 0);
                 None
             }
             "puts" => {
+                // optimizePuts: puts("") as putchar('\n')
                 self.annotate_access(i, 0);
+                if self.users[i.0 as usize].is_empty()
+                    && self.string(&self.arg(i, 1)).is_some_and(|s| s.is_empty())
+                {
+                    let ty = self.f.inst(i).ty.clone();
+                    return Some(self.put_char(i, Value::Const(Constant::int(ty.int_bits()?, u128::from(b'\n')))));
+                }
                 None
             }
             "strlen" => {
@@ -309,6 +316,72 @@ impl Combiner<'_> {
             "abs" | "labs" | "llabs" => self.abs_call(i),
             _ => None,
         }
+    }
+
+    /// LLVM's `optimizePrintFString`: `printf` of a format of no conversion as nothing, as
+    /// `putchar` of its one character, or as `puts` of it without its last `\n` (the result
+    /// unused), and of `%s`, `%c` or `%s\n` alone likewise.
+    fn printf_string(&mut self, i: InstId) -> Option<Value> {
+        let format = self.string(&self.arg(i, 1))?;
+        let ty = self.f.inst(i).ty.clone();
+        if format.is_empty() {
+            // the call goes; its value, if used, is 0
+            return Some(Value::Const(Constant::int(ty.int_bits().unwrap_or(32), 0)));
+        }
+        if !self.users[i.0 as usize].is_empty() {
+            return None;
+        }
+        let w = ty.int_bits()?;
+        let char_of = |c: u8| Value::Const(Constant::int(w, u128::from(c)));
+        let n = self.f.inst(i).args.len() - 1;
+        if format.len() == 1 || format == b"%%" {
+            return Some(self.put_char(i, char_of(format[0])));
+        }
+        if format == b"%s" && n > 1 {
+            let s = self.string(&self.arg(i, 2))?;
+            if s.is_empty() {
+                return Some(Value::Inst(i));
+            }
+            if s.len() == 1 {
+                return Some(self.put_char(i, char_of(s[0])));
+            }
+            if s.last() == Some(&b'\n') {
+                let g = self.cx.global_string(&s[..s.len() - 1]);
+                return Some(self.put_s(i, Value::Const(Constant::global(g))));
+            }
+            return None;
+        }
+        if format.last() == Some(&b'\n') && !format.contains(&b'%') {
+            let g = self.cx.global_string(&format[..format.len() - 1]);
+            return Some(self.put_s(i, Value::Const(Constant::global(g))));
+        }
+        if format == b"%c" && n > 1 && let Type::Int(aw) = self.f.value_type(&self.arg(i, 2)) {
+            let c = self.arg(i, 2);
+            let v = match aw.cmp(&w) {
+                core::cmp::Ordering::Equal => c,
+                core::cmp::Ordering::Less => self.build_cast(CastOp::ZExt, Flags::default(), c, &ty),
+                core::cmp::Ordering::Greater => self.build_cast(CastOp::Trunc, Flags::default(), c, &ty),
+            };
+            return Some(self.put_char(i, v));
+        }
+        if format == b"%s\n" && n > 1 && self.f.value_type(&self.arg(i, 2)).is_ptr() {
+            let p = self.arg(i, 2);
+            return Some(self.put_s(i, p));
+        }
+        None
+    }
+
+    /// LLVM's `emitPutChar` in place of call `i` (its tail kind kept, `copyFlags`).
+    fn put_char(&mut self, i: InstId, c: Value) -> Value {
+        let ty = Type::Int(32);
+        let fty = function(ty.clone(), vec![ty], false);
+        self.emit_call(i, "putchar", fty, vec![c])
+    }
+
+    /// LLVM's `emitPutS` in place of call `i` (its tail kind kept, `copyFlags`).
+    fn put_s(&mut self, i: InstId, s: Value) -> Value {
+        let fty = function(Type::Int(32), vec![Type::Ptr(0)], false);
+        self.emit_call(i, "puts", fty, vec![s])
     }
 
     /// The pointer arguments of `llvm.memset` / `llvm.memcpy` / `llvm.memmove` called by `i`,
@@ -737,4 +810,19 @@ fn bytes_of(w: &str) -> u64 {
         .and_then(|(_, r)| r.strip_suffix(')'))
         .and_then(|n| n.parse().ok())
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::super::check;
+
+    #[test]
+    fn printf_as_puts_and_putchar() {
+        check("instcombine", include_str!("../../../tests/opt/instcombine/printf.ll"), include_str!("../../../tests/opt/instcombine/printf.expected.ll"));
+    }
+
+    #[test]
+    fn new_strings_aligned_as_i8_preferred() {
+        check("instcombine", include_str!("../../../tests/opt/instcombine/printfalign.ll"), include_str!("../../../tests/opt/instcombine/printfalign.expected.ll"));
+    }
 }

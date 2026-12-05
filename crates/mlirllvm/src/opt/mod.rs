@@ -60,12 +60,14 @@ pub struct Context<'m> {
     pub layout: &'m Layout,
     /// The functions declared on the way, in the order declared.
     declared: RefCell<Vec<Function>>,
+    /// The strings made globals on the way ([`Context::global_string`]), in the order made.
+    strings: RefCell<Vec<Vec<u8>>>,
 }
 
 impl<'m> Context<'m> {
     /// `layout` is `module`'s ([`Context::layout_of`]).
     pub fn new(module: &'m Module, layout: &'m Layout) -> Context<'m> {
-        Context { module, layout, declared: RefCell::new(Vec::new()) }
+        Context { module, layout, declared: RefCell::new(Vec::new()), strings: RefCell::new(Vec::new()) }
     }
 
     /// The data layout of `module`.
@@ -87,6 +89,24 @@ impl<'m> Context<'m> {
         if !declared.iter().any(|d| d.name == f.name) {
             declared.push(f);
         }
+    }
+
+    /// A global of the string `s` (a `NUL` added) a pass refers to, as LLVM's
+    /// `IRBuilder::CreateGlobalString(s, "str")` makes one: `private unnamed_addr constant`,
+    /// aligned as `i8` is preferred, at the end of the module's globals, named `str` made unique. The name given
+    /// stands for it in the function until the passes on it ran (a function pass cannot change
+    /// the module); then the global is made, in the order of the functions, and the name
+    /// replaced.
+    pub(crate) fn global_string(&self, s: &[u8]) -> alloc::string::String {
+        let mut strings = self.strings.borrow_mut();
+        strings.push(s.to_vec());
+        format!("\u{1}str{}", strings.len() - 1)
+    }
+
+    /// What `see` makes of the function `name` as declared on the way (for one the module has,
+    /// with the attributes LLVM infers of it then).
+    pub(crate) fn declared<R>(&self, name: &str, see: impl FnOnce(&Function) -> R) -> Option<R> {
+        self.declared.borrow().iter().find(|d| d.name == name).map(see)
     }
 
     /// What `see` makes of the function `name`, of the module or declared on the way.
@@ -221,7 +241,7 @@ impl Pipeline<'_, '_> {
                 }
             }
             let layout = Context::layout_of(m);
-            let declared: Vec<Vec<Function>> = {
+            let made: Vec<(Vec<Function>, Vec<Vec<u8>>)> = {
                 let (m, layout, group) = (&*m, &layout, &group);
                 let tasks: Vec<_> = fs
                     .iter_mut()
@@ -231,12 +251,34 @@ impl Pipeline<'_, '_> {
                             for p in group {
                                 p.run(f, &cx);
                             }
-                            cx.declared.into_inner()
+                            (cx.declared.into_inner(), cx.strings.into_inner())
                         }
                     })
                     .collect();
                 moremath::Executor::execute(x, tasks)
             };
+            // the strings made globals, in the order of the functions
+            let mut declared = Vec::new();
+            for (f, (d, strings)) in fs.iter_mut().zip(made) {
+                declared.push(d);
+                for (k, s) in strings.into_iter().enumerate() {
+                    let name = m.unique_global_name("str");
+                    let mut bytes = s;
+                    bytes.push(0);
+                    let ty = Type::Array(bytes.len() as u64, alloc::boxed::Box::new(Type::Int(8)));
+                    m.globals.push(crate::ir::Global {
+                        name: name.clone(),
+                        linkage: Some(alloc::string::String::from("private")),
+                        prefix: alloc::vec![alloc::string::String::from("unnamed_addr")],
+                        constant: true,
+                        ty: ty.clone(),
+                        init: Some(Constant { ty, kind: ConstKind::Str(bytes) }),
+                        align: Some(layout.pref_align(&Type::Int(8)).unwrap_or(1)),
+                        ..Default::default()
+                    });
+                    rename_global(f, &format!("\u{1}str{k}"), &name);
+                }
+            }
             let (mut decls, mut defs) = (core::mem::take(&mut m.functions).into_iter(), fs.into_iter());
             m.functions = defined
                 .iter()
@@ -250,6 +292,36 @@ impl Pipeline<'_, '_> {
             }
             declare_intrinsics(m);
             m.renumber_groups();
+        }
+    }
+}
+
+/// Every reference to the global `from` in `f` made one to `to`.
+fn rename_global(f: &mut Function, from: &str, to: &str) {
+    fn constant(c: &mut Constant, from: &str, to: &str) {
+        match &mut c.kind {
+            ConstKind::Global(n) if n == from => *n = alloc::string::String::from(to),
+            ConstKind::Aggregate(es) => es.iter_mut().for_each(|e| constant(e, from, to)),
+            ConstKind::Splat(e) => constant(e, from, to),
+            ConstKind::Expr(e) => match &mut **e {
+                crate::ir::ConstExpr::Gep { base, indices, .. } => {
+                    constant(base, from, to);
+                    indices.iter_mut().for_each(|e| constant(e, from, to));
+                }
+                crate::ir::ConstExpr::Cast { v, .. } => constant(v, from, to),
+                crate::ir::ConstExpr::Bin { a, b, .. } | crate::ir::ConstExpr::ICmp { a, b, .. } | crate::ir::ConstExpr::FCmp { a, b, .. } => {
+                    constant(a, from, to);
+                    constant(b, from, to);
+                }
+            },
+            _ => {}
+        }
+    }
+    for inst in f.insts.iter_mut() {
+        for a in inst.args.iter_mut() {
+            if let crate::ir::Value::Const(c) = a {
+                constant(c, from, to);
+            }
         }
     }
 }

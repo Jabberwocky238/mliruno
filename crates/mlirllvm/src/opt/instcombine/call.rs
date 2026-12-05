@@ -284,9 +284,9 @@ impl Combiner<'_> {
         let Value::Const(Constant { kind: ConstKind::Global(n), .. }) = &inst.args[0] else {
             return false;
         };
-        self.cx
-            .function(n, |g| g.params.get(k).is_some_and(|p| p.attrs.get(keyword).is_some()))
-            .unwrap_or(false)
+        // the declaration's, and what was inferred of it since (`inferNonMandatoryLibFuncAttrs`)
+        let has = |g: &crate::ir::Function| g.params.get(k).is_some_and(|p| p.attrs.get(keyword).is_some());
+        self.cx.function(n, has).unwrap_or(false) || self.cx.declared(n, has).unwrap_or(false)
     }
 
     fn null_defined(&self) -> bool {

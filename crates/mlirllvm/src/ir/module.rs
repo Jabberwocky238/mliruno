@@ -52,6 +52,9 @@ pub struct Module {
     pub attr_groups: BTreeMap<String, Vec<String>>,
     /// `$name = comdat kind`: each comdat's name and selection kind (`any`), as read.
     pub(super) comdats: Vec<(String, String)>,
+    /// The last number a global's name was made unique with (the module's
+    /// `ValueSymbolTable::LastUnique`): it only grows ([`Module::unique_global_name`]).
+    pub(crate) last_unique: u32,
 }
 
 /// Whether `attr`, as written, is the attribute `keyword` (`memory` of `memory(none)`).
@@ -60,6 +63,22 @@ fn is_attr(attr: &str, keyword: &str) -> bool {
 }
 
 impl Module {
+    /// `base`, or `base.N` with the next number that makes it no global's or function's name
+    /// (LLVM's `ValueSymbolTable::makeUniqueName` of a global value).
+    pub(crate) fn unique_global_name(&mut self, base: &str) -> String {
+        let taken = |m: &Module, n: &str| m.globals.iter().any(|g| g.name == n) || m.functions.iter().any(|f| f.name == n);
+        if !taken(self, base) {
+            return String::from(base);
+        }
+        loop {
+            self.last_unique += 1;
+            let name = alloc::format!("{base}.{}", self.last_unique);
+            if !taken(self, &name) {
+                return name;
+            }
+        }
+    }
+
     /// Whether function `f` has the function attribute `keyword`, written or in one of its
     /// groups (LLVM's `Function::hasFnAttribute`).
     pub fn fn_has(&self, f: &Function, keyword: &str) -> bool {
