@@ -1,6 +1,7 @@
 //! The passes that know no dialect (upstream `mlir/lib/Transforms`): each in its own file, all
 //! in the set [`Transforms`]
 
+mod bubble_down_memory_space_casts;
 mod canonicalize;
 mod cse;
 mod control_flow_sink;
@@ -12,6 +13,7 @@ mod strip_debuginfo;
 mod symbol_dce;
 mod trivial_dce;
 
+pub use bubble_down_memory_space_casts::BubbleDownMemorySpaceCasts;
 pub use canonicalize::Canonicalizer;
 pub use cse::{cse, equivalent, Cse};
 pub use control_flow_sink::ControlFlowSink;

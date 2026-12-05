@@ -7,6 +7,7 @@ use crate::dialects::arith::ArithConstants;
 use crate::rewrite::{BothPatterns, Canonicalize, DialectRewrites};
 
 mod _canonicalize;
+mod _cast_consumer;
 mod _slots;
 mod alloca;
 mod alloca_scope;
@@ -33,6 +34,7 @@ mod view;
 
 use _canonicalize::MemrefRegistry;
 pub(crate) use _slots::{subelement_index_map, type_at_index};
+pub(super) use _cast_consumer::bubble_down_in_place;
 
 impl<'a, O: MemrefRegistry<'a>> DialectRewrites<'a, O> for mlirformat::memref::MemrefDialect<'a> {
     type Folds = (memref::AssumeAlignmentOp<'a>, (memref::LoadOp<'a>, (memref::CastOp<'a>, (memref::DeallocOp<'a>, (memref::PrefetchOp<'a>, (memref::StoreOp<'a>, (memref::AtomicRMWOp<'a>, (memref::CopyOp<'a>, (memref::DimOp<'a>, (memref::RankOp<'a>, (memref::MemorySpaceCastOp<'a>, (memref::ReinterpretCastOp<'a>, (memref::ExpandShapeOp<'a>, (memref::CollapseShapeOp<'a>, (memref::SubViewOp<'a>, (memref::ViewOp<'a>, (memref::ExtractStridedMetadataOp<'a>, (memref::TransposeOp<'a>, ()))))))))))))))))));
@@ -46,5 +48,6 @@ mlirpass::interfaces!(mlirformat::memref::MemrefDialect {
     PromotableMemOpInterface(LoadOp, StoreOp),
     DestructurableAllocationOpInterface(AllocaOp),
     SafeMemorySlotAccessOpInterface(LoadOp, StoreOp),
-    DestructurableAccessorOpInterface(LoadOp, StoreOp)
+    DestructurableAccessorOpInterface(LoadOp, StoreOp),
+    MemorySpaceCastConsumerOpInterface(LoadOp, StoreOp, AssumeAlignmentOp, CastOp, ReinterpretCastOp, ExpandShapeOp, CollapseShapeOp, ReshapeOp, SubViewOp, TransposeOp)
 });

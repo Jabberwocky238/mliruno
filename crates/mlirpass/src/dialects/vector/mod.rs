@@ -8,6 +8,7 @@ use crate::dialects::arith::ArithConstants;
 use crate::rewrite::{BothPatterns, Canonicalize, DialectRewrites};
 
 mod _canonicalize;
+mod _cast_consumer;
 mod _ir;
 mod bitcast;
 mod broadcast;
@@ -47,5 +48,7 @@ impl<'a, O: VectorRegistry<'a>> DialectRewrites<'a, O> for mlirformat::vector::V
     type Constants = ArithConstants;
 }
 
-// The dialect's ops of mlirpass's interfaces (none listed yet)
-mlirpass::interfaces!(mlirformat::vector::VectorDialect {});
+// The dialect's ops of mlirpass's interfaces
+mlirpass::interfaces!(mlirformat::vector::VectorDialect {
+    MemorySpaceCastConsumerOpInterface(TransferReadOp, TransferWriteOp, LoadOp, StoreOp, MaskedLoadOp, MaskedStoreOp, GatherOp, ScatterOp, ExpandLoadOp, CompressStoreOp)
+});

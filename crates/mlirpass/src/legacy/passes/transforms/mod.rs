@@ -1,4 +1,3 @@
-mod bubble_down_memory_space_casts;
 mod canonicalize;
 mod cse;
 mod dataflow;
@@ -13,7 +12,6 @@ mod symbol_privatize;
 mod transform_interpreter;
 mod trivial_dce;
 
-pub use bubble_down_memory_space_casts::BubbleDownMemorySpaceCasts;
 pub use canonicalize::Canonicalize;
 pub use cse::Cse;
 pub use inline::Inline;

@@ -165,7 +165,7 @@ pub use conversion::TosaToLinalgNamed;
 pub use conversion::TosaToLinalg;
 #[cfg(feature = "all-dialects")]
 pub use upstream::UpstreamPasses;
-pub use transforms::{cse, equivalent, Canonicalizer, ControlFlowSink, Cse, LoopInvariantCodeMotion, Mem2Reg, Mem2RegRegistry, ReconcileUnrealizedCasts, Sroa, SroaRegistry, StripDebugInfo, SymbolDce, Transforms, TrivialDce};
+pub use transforms::{cse, equivalent, BubbleDownMemorySpaceCasts, Canonicalizer, ControlFlowSink, Cse, LoopInvariantCodeMotion, Mem2Reg, Mem2RegRegistry, ReconcileUnrealizedCasts, Sroa, SroaRegistry, StripDebugInfo, SymbolDce, Transforms, TrivialDce};
 pub use rewrite::{
     apply_greedily, constant_value, operand_constants, try_fold, walk_and_apply, BothPatterns, Canonicalize, Change, DialectList, DialectRewrites, Fold, FoldList, FoldResult, Folded, Folder, Folding, Folds, GreedyConfig, Materialize, NoConstants, NoFolding,
     NotConverged, Operands, Pattern, Patterns, Rewriter, Rewrites, Selection, apply_partial_conversion, apply_type_conversion, Except, InDialect, IsOp, TypeConversion, OpKind, OpSet, Target,
