@@ -408,7 +408,10 @@ impl<'a, O: MemrefEmitcRegistry<'a>, L: Lowering, T: TypeConversion> Pattern<'a,
     }
 }
 
-type Patterns = (ToEmitc<ConvertAlloca>, (ToEmitc<ConvertAlloc>, (ToEmitc<ConvertDealloc>, (ToEmitc<ConvertCopy>, (ToEmitc<ConvertGlobal>, (ToEmitc<ConvertGetGlobal>, (ToEmitc<ConvertLoad>, (ToEmitc<ConvertStore>, ()))))))));
+/// The patterns, on type conversion `T`
+pub(super) type PatternsOf<T> = (ToEmitc<ConvertAlloca, T>, (ToEmitc<ConvertAlloc, T>, (ToEmitc<ConvertDealloc, T>, (ToEmitc<ConvertCopy, T>, (ToEmitc<ConvertGlobal, T>, (ToEmitc<ConvertGetGlobal, T>, (ToEmitc<ConvertLoad, T>, (ToEmitc<ConvertStore, T>, ()))))))));
+
+type Patterns = PatternsOf<EmitcTypes<false, true>>;
 
 /// `convert-memref-to-emitc`, on a `builtin.module`: memref illegal; option `lower-to-cpp`
 pub struct ConvertMemrefToEmitc;

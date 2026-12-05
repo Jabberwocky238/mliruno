@@ -107,3 +107,7 @@ pub use wasmssa_to_standard::RaiseWasmMlir;
 mod bufferization_to_memref;
 #[cfg(all(feature = "dialect.bufferization", feature = "dialect.scf"))]
 pub use bufferization_to_memref::ConvertBufferizationToMemref;
+#[cfg(all(feature = "dialect.emitc", feature = "dialect.arith", feature = "dialect.func", feature = "dialect.memref", feature = "dialect.scf"))]
+mod to_emitc;
+#[cfg(all(feature = "dialect.emitc", feature = "dialect.arith", feature = "dialect.func", feature = "dialect.memref", feature = "dialect.scf"))]
+pub use to_emitc::ConvertToEmitc;

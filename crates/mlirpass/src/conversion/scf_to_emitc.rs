@@ -338,6 +338,9 @@ impl<'a, O: ScfEmitcRegistry<'a>, L: Lowering, T: TypeConversion> Pattern<'a, O>
     }
 }
 
+/// The patterns, on type conversion `T`
+pub(super) type PatternsOf<T> = (ToEmitc<ForLowering, T>, (ToEmitc<IfLowering, T>, (ToEmitc<IndexSwitchOpLowering, T>, (ToEmitc<WhileLowering, T>, ()))));
+
 type Illegal<'a> = (IsOp<scf::For<'a>>, (IsOp<scf::If<'a>>, (IsOp<scf::IndexSwitch<'a>>, (IsOp<scf::While<'a>>, ()))));
 
 /// `convert-scf-to-emitc`, on any op: scf's for, if, index_switch and while illegal
@@ -347,7 +350,7 @@ impl<'a, O: ScfEmitcRegistry<'a>, X: Executor + Sync> Pass<'a, O, X> for Convert
     const NAME: &'static str = "convert-scf-to-emitc";
 
     fn run(ssa: &mut SSA<'a, O>, op: OpId, _: &Options<'_>, _: &X) -> Result<(), Error> {
-        let patterns: Selection<'a, O, (ToEmitc<ForLowering>, (ToEmitc<IfLowering>, (ToEmitc<IndexSwitchOpLowering>, (ToEmitc<WhileLowering>, ()))))> = Selection::all();
+        let patterns: Selection<'a, O, PatternsOf<EmitcTypes<true, false>>> = Selection::all();
         apply_type_conversion::<O, _, (), Illegal<'a>>(ssa, op, &patterns)
     }
 }

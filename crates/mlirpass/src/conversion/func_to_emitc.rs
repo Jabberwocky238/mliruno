@@ -271,7 +271,10 @@ impl<'a, O: FuncEmitcRegistry<'a>, L: Lowering, const CPP: bool, T: TypeConversi
     }
 }
 
-type Patterns<const C: bool> = (ToEmitc<FuncOpConversion, C>, (ToEmitc<CallOpConversion, C>, (ToEmitc<ReturnOpConversion, C>, ())));
+/// The patterns, on type conversion `T` (`C`: lower to C++)
+pub(super) type PatternsOf<const C: bool, T> = (ToEmitc<FuncOpConversion, C, T>, (ToEmitc<CallOpConversion, C, T>, (ToEmitc<ReturnOpConversion, C, T>, ())));
+
+type Patterns<const C: bool> = PatternsOf<C, EmitcTypes<false, true>>;
 
 type Illegal<'a> = (IsOp<func::Call<'a>>, (IsOp<func::FuncOp<'a>>, (IsOp<func::Return<'a>>, ())));
 

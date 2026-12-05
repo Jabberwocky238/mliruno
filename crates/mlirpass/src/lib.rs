@@ -70,6 +70,8 @@ pub use conversion::ConvertFuncToEmitc;
 pub use conversion::ConvertScfToEmitc;
 #[cfg(all(feature = "dialect.memref", feature = "dialect.emitc"))]
 pub use conversion::ConvertMemrefToEmitc;
+#[cfg(all(feature = "dialect.emitc", feature = "dialect.arith", feature = "dialect.func", feature = "dialect.memref", feature = "dialect.scf"))]
+pub use conversion::ConvertToEmitc;
 #[cfg(all(feature = "dialect.wasmssa", feature = "dialect.func", feature = "dialect.arith", feature = "dialect.math", feature = "dialect.memref"))]
 pub use conversion::RaiseWasmMlir;
 #[cfg(all(feature = "dialect.bufferization", feature = "dialect.scf"))]

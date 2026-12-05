@@ -400,9 +400,12 @@ impl<'a, O: ArithEmitcRegistry<'a>, L: Lowering, T: TypeConversion> Pattern<'a, 
     }
 }
 
-type P<L> = ToEmitc<L>;
+type P<L, T> = ToEmitc<L, T>;
 
-type Patterns = (P<ConstantLowering>, (P<AddFLowering>, (P<DivFLowering>, (P<DivSILowering>, (P<MulFLowering>, (P<RemSILowering>, (P<SubFLowering>, (P<DivUILowering>, (P<RemUILowering>, (P<AddILowering>, (P<MulILowering>, (P<SubILowering>, (P<AndILowering>, (P<OrILowering>, (P<XOrILowering>, (P<ShLILowering>, (P<ShRSILowering>, (P<ShRUILowering>, (P<NegFLowering>, (P<SelectLowering>, (P<TruncILowering>, (P<ExtSILowering>, (P<ExtUILowering>, (P<IndexCastLowering>, (P<IndexCastUILowering>, (P<SIToFPLowering>, (P<UIToFPLowering>, (P<FPToSILowering>, (P<FPToUILowering>, (P<ExtFLowering>, (P<TruncFLowering>, (P<CmpILowering>, (P<CmpFLowering>, ())))))))))))))))))))))))))))))))));
+/// The patterns, on type conversion `T`
+pub(super) type PatternsOf<T> = (P<ConstantLowering, T>, (P<AddFLowering, T>, (P<DivFLowering, T>, (P<DivSILowering, T>, (P<MulFLowering, T>, (P<RemSILowering, T>, (P<SubFLowering, T>, (P<DivUILowering, T>, (P<RemUILowering, T>, (P<AddILowering, T>, (P<MulILowering, T>, (P<SubILowering, T>, (P<AndILowering, T>, (P<OrILowering, T>, (P<XOrILowering, T>, (P<ShLILowering, T>, (P<ShRSILowering, T>, (P<ShRUILowering, T>, (P<NegFLowering, T>, (P<SelectLowering, T>, (P<TruncILowering, T>, (P<ExtSILowering, T>, (P<ExtUILowering, T>, (P<IndexCastLowering, T>, (P<IndexCastUILowering, T>, (P<SIToFPLowering, T>, (P<UIToFPLowering, T>, (P<FPToSILowering, T>, (P<FPToUILowering, T>, (P<ExtFLowering, T>, (P<TruncFLowering, T>, (P<CmpILowering, T>, (P<CmpFLowering, T>, ())))))))))))))))))))))))))))))))));
+
+type Patterns = PatternsOf<EmitcTypes<true, true>>;
 
 /// `convert-arith-to-emitc`, on any op: arith illegal
 pub struct ConvertArithToEmitc;
