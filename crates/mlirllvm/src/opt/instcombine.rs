@@ -1285,6 +1285,8 @@ impl<'f> Combiner<'f> {
                 let (l, r) = (self.known(&x), self.known(&y));
                 self.no_wrap(i, false, flags, &l, &r)
             }
+            // i1 mul: and
+            BinOp::Mul if w == 1 => new(BinOp::And, Flags::default(), x, y),
             BinOp::Mul => {
                 let Some(c) = c else { return self.mul_no_wrap(i, flags) };
                 if c == ones(w) {
@@ -1580,6 +1582,7 @@ impl<'f> Combiner<'f> {
                 self.bin_into_phi(i).unwrap_or(Act::Nothing)
             }
             BinOp::Or | BinOp::Xor => self.bin_into_phi(i).unwrap_or(Act::Nothing),
+            BinOp::Mul if w == 1 => Act::New(Box::new(Inst { op: Op::Bin(BinOp::And, Flags::default()), ty, args: vec![x, y], name: None })),
             BinOp::Shl | BinOp::LShr | BinOp::AShr => self.shift_of_cmp(i, op, w).unwrap_or_else(|| self.shift_flags(i, op, flags, &x, &y, w)),
             _ => Act::Nothing,
         }
@@ -1703,6 +1706,9 @@ impl<'f> Combiner<'f> {
                 name: None,
             }))
         };
+        if self.f.value_type(&x).scalar() == &Type::I1 {
+            return self.icmp_bool(i, pred, x, y);
+        }
         // canonicalizeCmpWithConstant: x <= C -> x < C+1, x >= C -> x > C-1
         if let Some((w, c)) = int_of(&y)
             && matches!(pred, IPred::Sle | IPred::Sge | IPred::Ule | IPred::Uge)
@@ -2007,6 +2013,76 @@ impl<'f> Combiner<'f> {
         Act::Same
     }
 
+    /// LLVM's `canonicalizeICmpBool`: a compare of booleans as their logic (`eq` `~(A ^ B)`, `ne`
+    /// `A ^ B`, `ult` `~A & B`, `slt` `A & ~B`, `ule` `~A | B`, `sle` `A | ~B`, the others the
+    /// operands swapped).
+    fn icmp_bool(&mut self, i: InstId, pred: IPred, x: Value, y: Value) -> Act {
+        let ty = self.f.value_type(&x);
+        let ones = konst_of(&ty, 1);
+        self.at = i;
+        let not = |s: &mut Self, v: Value| s.build(Op::Bin(BinOp::Xor, Flags::default()), ty.clone(), vec![v, ones.clone()], "");
+        let new = |op: BinOp, a: Value, b: Value| Act::New(Box::new(Inst { op: Op::Bin(op, Flags::default()), ty: ty.clone(), args: vec![a, b], name: None }));
+        let (a, b) = match pred {
+            IPred::Ugt | IPred::Sgt | IPred::Uge | IPred::Sge => (y, x),
+            _ => (x, y),
+        };
+        match pred {
+            IPred::Eq => {
+                let v = self.build(Op::Bin(BinOp::Xor, Flags::default()), ty.clone(), vec![a, b], "");
+                new(BinOp::Xor, v, ones.clone())
+            }
+            IPred::Ne => new(BinOp::Xor, a, b),
+            IPred::Ult | IPred::Ugt => {
+                let na = not(self, a);
+                new(BinOp::And, na, b)
+            }
+            IPred::Slt | IPred::Sgt => {
+                let nb = not(self, b);
+                new(BinOp::And, a, nb)
+            }
+            IPred::Ule | IPred::Uge => {
+                let na = not(self, a);
+                new(BinOp::Or, na, b)
+            }
+            IPred::Sle | IPred::Sge => {
+                let nb = not(self, b);
+                new(BinOp::Or, a, nb)
+            }
+        }
+    }
+
+    /// `visitZExt` of a `trunc`: `zext (trunc A)` as a mask of `A`'s low bits (`A & mask` of
+    /// `A`'s type, then extended or truncated to the result's).
+    fn zext_of_trunc(&mut self, i: InstId) -> Option<Act> {
+        let t = self.arg(i, 0).as_inst()?;
+        if !matches!(self.f.inst(t).op, Op::Cast(CastOp::Trunc, _)) {
+            return None;
+        }
+        let a = self.arg(t, 0);
+        let (Type::Int(sw), Type::Int(mw), Type::Int(dw)) = (self.f.value_type(&a), self.f.inst(t).ty.clone(), self.f.inst(i).ty.clone()) else {
+            return None;
+        };
+        let ty = Type::Int(dw);
+        self.at = i;
+        let and = |s: &mut Self, x: Value, w: u32, name: &str| {
+            let m = Value::Const(Constant::int(w, truncate(u128::MAX, mw)));
+            s.build(Op::Bin(BinOp::And, Flags::default()), Type::Int(w), vec![x, m], name)
+        };
+        let new = |op, args| Some(Act::New(Box::new(Inst { op, ty: ty.clone(), args, name: None })));
+        match sw.cmp(&dw) {
+            core::cmp::Ordering::Less => {
+                let name = format!("{}.mask", self.f.inst(t).name.clone().unwrap_or_default());
+                let x = and(self, a, sw, &name);
+                new(Op::Cast(CastOp::ZExt, Flags::default()), vec![x])
+            }
+            core::cmp::Ordering::Equal => new(Op::Bin(BinOp::And, Flags::default()), vec![a, Value::Const(Constant::int(dw, truncate(u128::MAX, mw)))]),
+            core::cmp::Ordering::Greater => {
+                let x = self.build(Op::Cast(CastOp::Trunc, Flags::default()), ty.clone(), vec![a], "");
+                new(Op::Bin(BinOp::And, Flags::default()), vec![x, Value::Const(Constant::int(dw, truncate(u128::MAX, mw)))])
+            }
+        }
+    }
+
     /// `visitZExt` and `visitSExt`: of what is not negative, a `zext nneg`.
     fn ext(&mut self, i: InstId, op: CastOp, flags: Flags) -> Act {
         if let Some(v) = simplify(&self.query(i), i) {
@@ -2018,6 +2094,11 @@ impl<'f> Combiner<'f> {
         }
         if op == CastOp::ZExt
             && let Some(a) = self.zext_evaluated(i)
+        {
+            return a;
+        }
+        if op == CastOp::ZExt
+            && let Some(a) = self.zext_of_trunc(i)
         {
             return a;
         }
@@ -2811,6 +2892,11 @@ mod tests {
             include_str!("../../tests/opt/instcombine/implied.ll"),
             include_str!("../../tests/opt/instcombine/implied.expected.ll"),
         );
+    }
+
+    #[test]
+    fn booleans_and_zext_of_trunc() {
+        check("instcombine", include_str!("../../tests/opt/instcombine/boolzext.ll"), include_str!("../../tests/opt/instcombine/boolzext.expected.ll"));
     }
 
     #[test]

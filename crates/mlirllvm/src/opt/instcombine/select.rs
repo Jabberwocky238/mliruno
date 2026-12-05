@@ -471,6 +471,46 @@ impl Combiner<'_> {
         Some(self.replace(i, neg))
     }
 
+    /// LLVM's `tryToReuseConstantFromSelectInComparison`: `select (X pred C0), ..` where the
+    /// constant of the predicate of the other strictness (`X <s C0` as `X <=s C0-1`) is one of
+    /// the values selected: the compare as `X swapped(pred) C1` (`<name>.inv`), the values
+    /// swapped.
+    fn reuse_constant(&mut self, i: InstId, ci: InstId, pred: IPred) -> Option<Act> {
+        if self.users[ci.0 as usize].len() != 1 || !matches!(pred, IPred::Slt | IPred::Sgt | IPred::Ult | IPred::Ugt) {
+            return None;
+        }
+        let x = self.arg(ci, 0);
+        let (w, c0) = int_of(&self.arg(ci, 1))?;
+        if self.f.inst(i).ty != Type::Int(w) {
+            return None;
+        }
+        // ult of an add of a constant is canonical (foldICmpAddConstant)
+        if pred == IPred::Ult && self.bin_of(&x).is_some_and(|(op, _, d)| op == BinOp::Add && int_of(&self.arg(d, 1)).is_some()) {
+            return None;
+        }
+        let (t, e) = (int_of(&self.arg(i, 1)).map(|x| x.1), int_of(&self.arg(i, 2)).map(|x| x.1));
+        if t.is_none() && e.is_none() || t == Some(c0) || e == Some(c0) {
+            return None;
+        }
+        let smin = 1u128 << (w - 1);
+        let c1 = match pred {
+            IPred::Slt if c0 != smin => c0.wrapping_sub(1),
+            IPred::Ult if c0 != 0 => c0 - 1,
+            IPred::Sgt if c0 != smin - 1 => c0 + 1,
+            IPred::Ugt if c0 != super::ones(w) => c0 + 1,
+            _ => return None,
+        } & super::ones(w);
+        if t != Some(c1) && e != Some(c1) {
+            return None;
+        }
+        self.at = i;
+        let name = format!("{}.inv", self.f.inst(ci).name.clone().unwrap_or_default());
+        let cmp = self.build(Op::ICmp(pred.swapped(), false), Type::I1, vec![x, Value::Const(Constant::int(w, c1))], &name);
+        self.replace_operand(i, 0, cmp);
+        self.f.inst_mut(i).args.swap(1, 2);
+        Some(Act::Same)
+    }
+
     /// LLVM's `visitSelectInst`.
     pub(super) fn select(&mut self, i: InstId) -> Act {
         if let Some(v) = super::simplify(&self.query(i), i) {
@@ -522,7 +562,7 @@ impl Combiner<'_> {
         } else if t == l && e == r {
             pred
         } else {
-            return Act::Nothing;
+            return self.reuse_constant(i, ci, pred).unwrap_or(Act::Nothing);
         };
         let Some(kind) = flavor(p) else {
             return Act::Nothing;
