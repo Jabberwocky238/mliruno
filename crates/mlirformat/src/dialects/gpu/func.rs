@@ -58,6 +58,7 @@ impl<'a> Func<'a> {
         if args.is_empty() {
             return Ok(());
         }
+        let dicts = dicts.as_ref().map(crate::print::canonical_attr);
         write!(p, " {keyword}(")?;
         for (i, a) in args.iter().enumerate() {
             if i > 0 {

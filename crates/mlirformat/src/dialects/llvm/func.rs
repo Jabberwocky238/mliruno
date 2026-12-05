@@ -389,7 +389,7 @@ impl<'a> crate::Print<'a> for LLVMFuncOp<'a> {
             return p.generic(op);
         }
         let void = matches!(LlvmType::try_from(&*ret), Ok(LlvmType::Void));
-        let (arg_attrs, res_attrs) = (prop("arg_attrs"), prop("res_attrs"));
+        let (arg_attrs, res_attrs) = (prop("arg_attrs").as_ref().map(crate::print::canonical_attr), prop("res_attrs").as_ref().map(crate::print::canonical_attr));
         let attrs = crate::op::visible(p, op, &["sym_name", "function_type", "arg_attrs", "res_attrs", "linkage", "CConv", "visibility_", "comdat", "unnamed_addr", "vscale_range"]);
         p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
         p.write_char(' ')?;

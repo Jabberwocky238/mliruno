@@ -272,7 +272,8 @@ impl<'a> crate::Print<'a> for GlobalOp<'a> {
         p.sym_name(sym)?;
         p.write_char('(')?;
         if let Some(v) = &self.value {
-            write!(p, "{v}")?;
+            // its numbers as MLIR prints their values (`3.700000e+01 : f64`)
+            write!(p, "{}", crate::print::canonical_attr(v))?;
         }
         p.write_char(')')?;
         if let Some(c) = &self.comdat {

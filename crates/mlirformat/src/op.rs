@@ -636,6 +636,16 @@ impl Schema {
 }
 
 impl Field {
+    /// Whether property field `self` can hold `a` where a custom form's dictionary sets it (MLIR's
+    /// `setInherentAttr` drops an attribute not of its property's kind): a dialect attribute
+    /// property takes a dialect attribute only
+    pub fn admits(&self, a: &Attribute<'_>) -> bool {
+        match self.role {
+            Role::Prop { dialect: Some(_), .. } => matches!(a, Attribute::Extended { .. }),
+            _ => true,
+        }
+    }
+
     pub fn dense_ty(&self) -> Option<Type<'static>> {
         let Role::Prop { dense: Some(el), .. } = self.role else { return None };
         Some(match el {

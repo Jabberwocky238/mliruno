@@ -253,7 +253,7 @@ impl<'p, 'd, 'a, O: crate::Registry<'a>> Printer<'p, 'd, 'a, O> {
         let ssa = self.ssa;
         let Some(f) = O::format_of(ssa.name(op)) else { return Vec::new() };
         let o = ssa.op(op);
-        let mut out: Vec<NamedAttr<'a>> = f.inherent().filter_map(|k| o.prop(k).map(|a| NamedAttr { name: Str::Borrowed(k), value: Some(canonical_attr(&a)) })).collect();
+        let mut out: Vec<NamedAttr<'a>> = f.inherent().filter_map(|k| o.prop(k).map(|a| NamedAttr { name: Str::Borrowed(k), value: Some(canonical_value(&a)) })).collect();
         let sizes = |part| Attribute::DenseArray { ty: Type::int(32), values: ssa.group_sizes(op, part).iter().map(|n| Str::Owned(format!("{n}"))).collect() };
         if f.segments.operands {
             out.push(NamedAttr { name: Str::Borrowed(SEGMENTS), value: Some(sizes(mlircontext::Part::Operands)) });
@@ -327,6 +327,9 @@ impl<'p, 'd, 'a, O: crate::Registry<'a>> Printer<'p, 'd, 'a, O> {
     /// `(%a: t, ..) -> (u, ..)` of a function: its arguments `args` (the entry block's, where it
     /// has a body) or just the types
     pub fn func_signature(&mut self, ty: &FunctionType<'_>, args: &[ValueId], arg_attrs: Option<&Attribute<'_>>, res_attrs: Option<&Attribute<'_>>) -> fmt::Result {
+        // each dictionary as MLIR's DictionaryAttr keeps and prints it
+        let (arg_attrs, res_attrs) = (arg_attrs.map(canonical_attr), res_attrs.map(canonical_attr));
+        let (arg_attrs, res_attrs) = (arg_attrs.as_ref(), res_attrs.as_ref());
         self.write_char('(')?;
         for (i, t) in ty.inputs.iter().enumerate() {
             self.write_str(if i > 0 { ", " } else { "" })?;
@@ -1042,7 +1045,7 @@ fn canonical_value<'a>(a: &Attribute<'a>) -> Attribute<'a> {
     }
 }
 
-fn canonical_attr<'a>(a: &Attribute<'a>) -> Attribute<'a> {
+pub(crate) fn canonical_attr<'a>(a: &Attribute<'a>) -> Attribute<'a> {
     match a {
         // an element's `: i64` and `: f64` MLIR elides (`AttrTypeElision::May`), a float's where it
         // is not written in hex; an untyped float is an f64

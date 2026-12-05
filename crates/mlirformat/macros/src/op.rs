@@ -861,6 +861,9 @@ impl OpArgs {
         let (format, custom) = match (&self.format, self.custom) {
             (Some(f), _) => (quote!(#f), true),
             (None, true) => (quote!(""), true),
+                        if <Self as ::mlirformat::Op<#lt>>::FORMAT.fields.iter().any(|f| f.name == &*a.name && value.as_ref().is_some_and(|v| !f.admits(v))) {
+                            continue;
+                        }
             (None, false) => (quote!(""), false),
         };
         let named = {
