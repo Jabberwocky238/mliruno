@@ -45,37 +45,37 @@ enum Callee {
 impl Callee {
     fn callee(self) -> &'static str {
         match self {
-            Fn::Floor => "floor",
-            Fn::Round => "round",
-            Fn::RoundEven => "roundeven",
-            Fn::Exp => "exp",
-            Fn::Cos => "cos",
-            Fn::Sin => "sin",
-            Fn::Acos => "acos",
-            Fn::Asin => "asin",
-            Fn::Atan2 => "atan2",
-            Fn::Ceil => "ceil",
-            Fn::Fabs => "fabs",
-            Fn::Pow => "pow",
-            Fn::Sqrt => "sqrt",
+            Callee::Floor => "floor",
+            Callee::Round => "round",
+            Callee::RoundEven => "roundeven",
+            Callee::Exp => "exp",
+            Callee::Cos => "cos",
+            Callee::Sin => "sin",
+            Callee::Acos => "acos",
+            Callee::Asin => "asin",
+            Callee::Atan2 => "atan2",
+            Callee::Ceil => "ceil",
+            Callee::Fabs => "fabs",
+            Callee::Pow => "pow",
+            Callee::Sqrt => "sqrt",
         }
     }
 
     fn is_for<'a, O: MathEmitcRegistry<'a>>(self, op: &O) -> bool {
         match self {
-            Fn::Floor => Contains::<math::FloorOp<'a>>::as_op(op).is_some(),
-            Fn::Round => Contains::<math::RoundOp<'a>>::as_op(op).is_some(),
-            Fn::RoundEven => Contains::<math::RoundEvenOp<'a>>::as_op(op).is_some(),
-            Fn::Exp => Contains::<math::ExpOp<'a>>::as_op(op).is_some(),
-            Fn::Cos => Contains::<math::CosOp<'a>>::as_op(op).is_some(),
-            Fn::Sin => Contains::<math::SinOp<'a>>::as_op(op).is_some(),
-            Fn::Acos => Contains::<math::AcosOp<'a>>::as_op(op).is_some(),
-            Fn::Asin => Contains::<math::AsinOp<'a>>::as_op(op).is_some(),
-            Fn::Atan2 => Contains::<math::Atan2Op<'a>>::as_op(op).is_some(),
-            Fn::Ceil => Contains::<math::CeilOp<'a>>::as_op(op).is_some(),
-            Fn::Fabs => Contains::<math::AbsF<'a>>::as_op(op).is_some(),
-            Fn::Pow => Contains::<math::PowFOp<'a>>::as_op(op).is_some(),
-            Fn::Sqrt => Contains::<math::SqrtOp<'a>>::as_op(op).is_some(),
+            Callee::Floor => Contains::<math::FloorOp<'a>>::as_op(op).is_some(),
+            Callee::Round => Contains::<math::RoundOp<'a>>::as_op(op).is_some(),
+            Callee::RoundEven => Contains::<math::RoundEvenOp<'a>>::as_op(op).is_some(),
+            Callee::Exp => Contains::<math::ExpOp<'a>>::as_op(op).is_some(),
+            Callee::Cos => Contains::<math::CosOp<'a>>::as_op(op).is_some(),
+            Callee::Sin => Contains::<math::SinOp<'a>>::as_op(op).is_some(),
+            Callee::Acos => Contains::<math::AcosOp<'a>>::as_op(op).is_some(),
+            Callee::Asin => Contains::<math::AsinOp<'a>>::as_op(op).is_some(),
+            Callee::Atan2 => Contains::<math::Atan2Op<'a>>::as_op(op).is_some(),
+            Callee::Ceil => Contains::<math::CeilOp<'a>>::as_op(op).is_some(),
+            Callee::Fabs => Contains::<math::AbsF<'a>>::as_op(op).is_some(),
+            Callee::Pow => Contains::<math::PowFOp<'a>>::as_op(op).is_some(),
+            Callee::Sqrt => Contains::<math::SqrtOp<'a>>::as_op(op).is_some(),
         }
     }
 }
@@ -92,7 +92,7 @@ macro_rules! lowering {
         pub struct $t;
 
         impl Lowering for $t {
-            const FN: Callee = Fn::$f;
+            const FN: Callee = Callee::$f;
             const NAME: &'static str = stringify!($t);
         }
     )*};
