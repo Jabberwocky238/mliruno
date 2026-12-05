@@ -77,6 +77,10 @@ pub use tosa_to_linalg_named::TosaToLinalgNamed;
 mod tosa_to_linalg;
 #[cfg(all(feature = "dialect.tosa", feature = "dialect.linalg", feature = "dialect.tensor", feature = "dialect.arith", feature = "dialect.math", feature = "dialect.scf", feature = "dialect.index"))]
 pub use tosa_to_linalg::TosaToLinalg;
+#[cfg(all(feature = "dialect.memref", feature = "dialect.spirv"))]
+mod memref_to_spirv;
+#[cfg(all(feature = "dialect.memref", feature = "dialect.spirv"))]
+pub use memref_to_spirv::ConvertMemrefToSpirv;
 #[cfg(all(feature = "dialect.arith", feature = "dialect.spirv"))]
 mod arith_to_spirv;
 #[cfg(all(feature = "dialect.arith", feature = "dialect.spirv"))]

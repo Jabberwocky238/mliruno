@@ -758,6 +758,28 @@ pub fn try_fold<'a, O: Rewrites<'a>>(r: &mut Rewriter<'_, 'a, O>, op: OpId) -> b
     O::Dialects::try_fold(r, op, &operands)
 }
 
+impl<'r, 'a, O: Rewrites<'a> + Contains<mlirformat::builtin::UnrealizedConversionCast<'a>>> Rewriter<'r, 'a, O> {
+    /// Makes `op` with `new` at the insertion point and folds it (upstream `createOrFold`): its
+    /// first result, else what it folded to
+    pub fn put_or_fold<T>(&mut self, op: T, new: OperationState<'a>) -> ValueId
+    where
+        O: Contains<T>,
+    {
+        let id = self.create(op, new);
+        let v = self.ssa.result(id, 0);
+        // a user to read the replacement off
+        let ty = self.ssa.value_type(v).clone();
+        let saved = self.at.replace(At::After(id));
+        let parts = mlirformat::builtin::UnrealizedConversionCastParts { inputs: alloc::vec![v], input_types: alloc::vec![ty.clone()], outputs: alloc::vec![ty] };
+        let probe = self.create(mlirformat::builtin::UnrealizedConversionCast::default(), mlirformat::builtin::UnrealizedConversionCast::state(parts, Vec::new(), None));
+        self.at = saved;
+        try_fold(self, id);
+        let folded = self.ssa.operand(probe, 0);
+        self.erase_op(probe);
+        folded
+    }
+}
+
 fn apply_fold<'a, O: Registry, M: Materialize<'a, O>>(r: &mut Rewriter<'_, 'a, O>, op: OpId, folds: Folds<'a>) -> bool {
     let results: Vec<ValueId> = r.ssa.results(op).to_vec();
     if folds.len() != results.len() {

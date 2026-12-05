@@ -53,6 +53,13 @@ impl<const LT32: bool, const FLOATS: bool> SpirvConfig for SpirvEmulation<LT32, 
     const OPTIONS: SpirvOptions = SpirvOptions { emulate_lt32: LT32, emulate_unsupported_floats: FLOATS, ..SpirvOptions::DEFAULT };
 }
 
+/// upstream's defaults but `index`'s bits (`INDEX64`: 64, else 32) and a boolean's in a memref
+pub(crate) struct SpirvMemref<const INDEX64: bool, const BOOL_BITS: u32>;
+
+impl<const INDEX64: bool, const BOOL_BITS: u32> SpirvConfig for SpirvMemref<INDEX64, BOOL_BITS> {
+    const OPTIONS: SpirvOptions = SpirvOptions { index64: INDEX64, bool_bits: BOOL_BITS, ..SpirvOptions::DEFAULT };
+}
+
 /// Whether storage class `storage` needs an explicit layout
 pub(crate) fn explicit_layout(storage: &str) -> bool {
     matches!(storage, "PhysicalStorageBuffer" | "PushConstant" | "StorageBuffer" | "Uniform")
