@@ -34,11 +34,17 @@ fn bodies<'a>(src: &'a str, tag: &str) -> Vec<&'a str> {
     out
 }
 
+/// Bodies mlir-opt writes that it reads back otherwise (no fixed point of mlir-opt itself): a sum
+/// it keeps nested to the right prints `a + -(b) + c`, which reads nested to the left and prints
+/// `a - (b) + c` (checked with mlir-opt 23.1.5; excluded as SPEC's excluded.txt does such chunks,
+/// user 2026-12-04)
+const NOT_A_FIXED_POINT: &[&str] = &["(d0)[s0, s1, s2, s3] -> (d0 + s0 + -(s0 - (s0 - s1) * s2) + s3)"];
+
 /// Each `tag<..>` body of `src`, read by `read` and printed back, against the text
 fn check(src: &str, tag: &str, read: impl Fn(&str) -> Option<String>) -> Vec<String> {
     let mut bad = Vec::new();
     for body in bodies(src, tag) {
-        if body.contains("{{") || body.contains("[[") {
+        if body.contains("{{") || body.contains("[[") || NOT_A_FIXED_POINT.contains(&body) {
             continue;
         }
         match read(body) {
