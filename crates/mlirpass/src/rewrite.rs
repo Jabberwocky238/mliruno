@@ -1034,3 +1034,96 @@ fn split_top(s: &str) -> Vec<&str> {
     out.push(s[start..].trim());
     out
 }
+
+// ---- dialect conversion (upstream `DialectConversion`) ----
+//
+// What a conversion may leave is a type list of ops (`OpSet`), not names; its patterns are the
+// `Pattern` types of the greedy driver, tried only at the ops the target does not allow. No type
+// converter yet: the conversions ported so far keep their types.
+
+/// One entry of an [`OpSet`]: an op, or every op of a dialect
+pub trait OpKind<O> {
+    /// Whether `op` is of it
+    fn has(op: &O) -> bool;
+}
+
+/// The op `T`
+pub struct IsOp<T>(core::marker::PhantomData<T>);
+
+impl<O: Contains<T>, T> OpKind<O> for IsOp<T> {
+    #[inline]
+    fn has(op: &O) -> bool {
+        Contains::<T>::as_op(op).is_some()
+    }
+}
+
+/// Every op of dialect `D` (its enum, as mlirformat's registry embeds it)
+pub struct InDialect<D>(core::marker::PhantomData<D>);
+
+impl<O: mlirformat::Embed<D>, D> OpKind<O> for InDialect<D> {
+    #[inline]
+    fn has(op: &O) -> bool {
+        mlirformat::Embed::<D>::as_dialect(op).is_some()
+    }
+}
+
+/// A set of ops as a type list of [`OpKind`]s: `()`, `(K, Rest)`
+pub trait OpSet<O> {
+    /// Whether `op` is one of the set
+    fn has(op: &O) -> bool;
+}
+
+impl<O> OpSet<O> for () {
+    #[inline]
+    fn has(_: &O) -> bool {
+        false
+    }
+}
+
+impl<O, K: OpKind<O>, Rest: OpSet<O>> OpSet<O> for (K, Rest) {
+    #[inline]
+    fn has(op: &O) -> bool {
+        K::has(op) || Rest::has(op)
+    }
+}
+
+/// What a conversion must make go: the ops of `Illegal` (upstream `ConversionTarget::addIllegalOp`
+/// and `addIllegalDialect`, as the ops listed)
+pub struct Target<Illegal>(core::marker::PhantomData<Illegal>);
+
+impl<Illegal> Target<Illegal> {
+    /// Whether `op` is one the conversion must make go
+    #[inline]
+    pub fn illegal<O: Registry>(ssa: &SSA<'_, O>, op: OpId) -> bool
+    where
+        Illegal: OpSet<O>,
+    {
+        Illegal::has(ssa.op(op))
+    }
+}
+
+/// Applies `patterns` to the ops inside `root` that `Illegal` lists until none is left or none
+/// of them changes any more (upstream `applyPartialConversion`): an illegal op left is an error
+/// (`failed to legalize operation`), as upstream reports it of an op the target marks illegal.
+/// Ops the patterns make are tried in turn (an op unrolled into illegal scalar ops converts them
+/// too). Unlike upstream, a pattern that fails half way is not rolled back: patterns check before
+/// they change anything.
+pub fn apply_partial_conversion<'a, O: Registry, P: Patterns<'a, O>, Illegal: OpSet<O>>(ssa: &mut SSA<'a, O>, root: OpId, patterns: &Selection<'a, O, P>) -> Result<(), mlircontext::Error> {
+    loop {
+        let todo: Vec<OpId> = ssa.preorder(root).into_iter().filter(|o| *o != root && Target::<Illegal>::illegal(ssa, *o)).collect();
+        let Some(&first) = todo.first() else { return Ok(()) };
+        let mut changed = false;
+        let mut r = Rewriter::new(ssa);
+        for op in todo {
+            if !r.ssa.contains(op) {
+                continue;
+            }
+            r.set_before(op);
+            changed |= patterns.apply_one(&mut r, op);
+        }
+        if !changed {
+            let name = ssa.name(first);
+            return Err(mlircontext::Error(alloc::format!("failed to legalize operation '{name}'")));
+        }
+    }
+}

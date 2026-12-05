@@ -1,0 +1,11 @@
+//! The conversions between dialects (upstream `mlir/lib/Conversion`): each pass and its patterns
+//! in one file, `<source>_to_<target>.rs`, built when both dialects are; what several share in
+//! `_<name>.rs`
+
+#[cfg(all(feature = "dialect.math", feature = "dialect.func", feature = "dialect.arith", feature = "dialect.vector"))]
+mod _libm;
+#[cfg(all(feature = "dialect.math", feature = "dialect.func", feature = "dialect.arith", feature = "dialect.vector"))]
+mod math_to_libm;
+
+#[cfg(all(feature = "dialect.math", feature = "dialect.func", feature = "dialect.arith", feature = "dialect.vector"))]
+pub use math_to_libm::ConvertMathToLibm;

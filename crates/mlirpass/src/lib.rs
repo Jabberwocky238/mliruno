@@ -17,6 +17,7 @@ extern crate alloc;
 extern crate std;
 
 mod analysis;
+mod conversion;
 mod dialects;
 mod pass;
 mod rewrite;
@@ -26,8 +27,10 @@ pub use analysis::{memref_cast_foldable, Broadcast, DataLayout, MemrefLayout, Me
 pub use pass::{check_unique, parse, BothPasses, Decl, NoVerify, Options, Pass, PassManager, PassSet, Verify};
 #[cfg(feature = "dialect.spirv")]
 pub use dialects::SpirvCanonicalizeGl;
+#[cfg(all(feature = "dialect.math", feature = "dialect.func", feature = "dialect.arith", feature = "dialect.vector"))]
+pub use conversion::ConvertMathToLibm;
 pub use transforms::{cse, equivalent, Canonicalizer, Cse, StripDebugInfo, Transforms, TrivialDce};
 pub use rewrite::{
     apply_greedily, constant_value, operand_constants, try_fold, walk_and_apply, BothPatterns, Canonicalize, Change, DialectList, DialectRewrites, Fold, FoldList, FoldResult, Folded, Folder, Folding, Folds, GreedyConfig, Materialize, NoConstants, NoFolding,
-    NotConverged, Operands, Pattern, Patterns, Rewriter, Rewrites, Selection,
+    NotConverged, Operands, Pattern, Patterns, Rewriter, Rewrites, Selection, apply_partial_conversion, InDialect, IsOp, OpKind, OpSet, Target,
 };
