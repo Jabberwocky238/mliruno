@@ -989,9 +989,26 @@ impl OpArgs {
             quote!()
         };
         let ods_fields = self.ods_fields();
+        let every: Vec<Ident> = item.fields.iter().filter_map(|f| f.ident.clone()).collect();
         Ok(quote! {
-            #[derive(::core::fmt::Debug, ::core::clone::Clone, ::core::cmp::PartialEq, ::core::default::Default)]
+            #[derive(::core::fmt::Debug, ::core::clone::Clone, ::core::cmp::PartialEq)]
             #item
+
+            /// Each field its type's default, a property of a default value (not an optional one)
+            /// holding it, as MLIR's builders set a `DefaultValuedAttr`
+            impl #ig ::core::default::Default for #ty #tg #wc {
+                fn default() -> Self {
+                    let mut op = Self { #(#every: ::core::default::Default::default(),)* };
+                    for f in <Self as ::mlirformat::Op<#lt>>::FORMAT.fields.iter().filter(|f| ::core::matches!(f.role, ::mlirformat::Role::Prop { optional: false, .. })) {
+                        if <Self as ::mlirformat::Op<#lt>>::prop(&op, f.name).is_none()
+                            && let ::core::option::Option::Some(d) = f.default_attr()
+                        {
+                            let _ = <Self as ::mlirformat::Op<#lt>>::set_prop(&mut op, f.name, ::core::option::Option::Some(d));
+                        }
+                    }
+                    op
+                }
+            }
 
             impl #ig ::mlircontext::OpTraits for #ty #tg #wc {
                 const TRAITS: ::mlircontext::Traits = #traits;
