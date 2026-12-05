@@ -378,8 +378,14 @@ impl<'a, 'd, O: crate::Registry<'a>> Parser<'a, 'd, O> {
             None => return self.err(format!("unregistered op `{terminator}`")),
         };
         let spec = op.spec();
-        let state = OperationState { operands: spec.operands.iter().map(|_| Vec::new()).collect(), results: spec.results.iter().map(|_| Vec::new()).collect(), successors: spec.successors.iter().map(|_| Vec::new()).collect(), regions: spec.regions.iter().map(|_| 0).collect(), ..OperationState::default() };
+        // a region the terminator must have gets one empty block, as its builder makes it
+        // (`scf.forall.in_parallel`'s)
+        let one = |g: &mlircontext::Group| u32::from(matches!(g.arity, mlircontext::Arity::One));
+        let state = OperationState { operands: spec.operands.iter().map(|_| Vec::new()).collect(), results: spec.results.iter().map(|_| Vec::new()).collect(), successors: spec.successors.iter().map(|_| Vec::new()).collect(), regions: spec.regions.iter().map(one).collect(), ..OperationState::default() };
         let t = self.ssa.try_create_op(op, state).or_else(|e| self.err(e.to_string()))?;
+        for r in self.ssa.regions(t).to_vec() {
+            self.ssa.add_block(r);
+        }
         self.ssa.insert(t, At::End(last));
         Ok(())
     }
