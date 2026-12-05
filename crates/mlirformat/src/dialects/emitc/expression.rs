@@ -44,7 +44,6 @@ impl<'a> crate::Print<'a> for ExpressionOp<'a> {
     }
 }
 
-#[cfg(any())] // phase 4 2c: gated
 impl<'a> Parse<'a> for ExpressionOp<'a> {
     fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let (mut names, mut defs) = (alloc::vec::Vec::new(), alloc::vec::Vec::new());
@@ -76,10 +75,9 @@ impl<'a> Parse<'a> for ExpressionOp<'a> {
             }
             region
         };
-        let (__defs, __do_not_inline, __region, __defs_ty, __result, __attrs, __loc,) = (defs, do_not_inline, region, ty.inputs, result, alloc::vec::Vec::new(), p.opt_loc()?,);
-        let op = ExpressionOp { do_not_inline: __do_not_inline, defs_ty: __defs_ty, ..Default::default() };
-        let state = ExpressionOp::state(ExpressionOpParts { defs: __defs, region: __region, result: __result }.typed(p), __attrs, __loc);
-        Ok((op, state))
+        let op = ExpressionOp { do_not_inline, ..Default::default() };
+        let loc = p.opt_loc()?;
+        Ok((op, ExpressionOp::state(ExpressionOpParts { defs, region, defs_ty: ty.inputs, result }.typed(p), alloc::vec::Vec::new(), loc)))
     }
 }
 
@@ -223,12 +221,5 @@ mod cases {
 
 "#,
         }
-    }
-}
-
-// phase 4 2c: gated placeholder
-impl<'a> crate::Parse<'a> for ExpressionOp<'a> {
-    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
-        p.err("`ExpressionOp`: its custom form is not read yet (phase 4 2c)")
     }
 }

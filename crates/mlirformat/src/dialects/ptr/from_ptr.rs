@@ -47,7 +47,6 @@ impl<'a> crate::Print<'a> for FromPtrOp<'a> {
     }
 }
 
-#[cfg(any())] // phase 4 2c: gated
 impl<'a> Parse<'a> for FromPtrOp<'a> {
     fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let ptr = p.value()?;
@@ -64,10 +63,10 @@ impl<'a> Parse<'a> for FromPtrOp<'a> {
                 None => return p.err("no metadata type of the result"),
             },
         };
-        let (__ptr, __metadata, __ptr_ty, __metadata_ty, __result, __attrs, __loc,) = (ptr, metadata, ptr_ty, metadata_ty, result, attrs, p.opt_loc()?,);
-        let op = FromPtrOp { metadata_ty: __metadata_ty, ..Default::default() };
-        let state = FromPtrOp::state(FromPtrOpParts { ptr: __ptr, metadata: __metadata, ptr_ty: __ptr_ty, result: __result }.typed(p), __attrs, __loc);
-        Ok((op, state))
+        let mut op = FromPtrOp::default();
+        let attrs = op.take_inherent(attrs);
+        let loc = p.opt_loc()?;
+        Ok((op, FromPtrOp::state(FromPtrOpParts { ptr, metadata, ptr_ty, metadata_ty, result }.typed(p), attrs, loc)))
     }
 }
 
@@ -105,12 +104,5 @@ mod cases {
 
 "#,
         }
-    }
-}
-
-// phase 4 2c: gated placeholder
-impl<'a> crate::Parse<'a> for FromPtrOp<'a> {
-    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
-        p.err("`FromPtrOp`: its custom form is not read yet (phase 4 2c)")
     }
 }
