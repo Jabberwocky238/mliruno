@@ -30,6 +30,8 @@ pub use pass::{check_unique, parse, BothPasses, Decl, NoVerify, Options, Pass, P
 pub use dialects::SpirvCanonicalizeGl;
 #[cfg(all(feature = "dialect.gpu", feature = "dialect.memref", feature = "dialect.affine"))]
 pub use dialects::GpuDecomposeMemrefs;
+#[cfg(all(feature = "dialect.gpu", feature = "dialect.memref"))]
+pub use dialects::GpuLaunchSinkIndexComputations;
 #[cfg(all(feature = "dialect.math", feature = "dialect.func", feature = "dialect.arith", feature = "dialect.vector"))]
 pub use conversion::ConvertMathToLibm;
 #[cfg(all(feature = "dialect.complex", feature = "dialect.func"))]

@@ -5,3 +5,9 @@ mod decompose_memrefs;
 
 #[cfg(all(feature = "dialect.memref", feature = "dialect.affine"))]
 pub use decompose_memrefs::GpuDecomposeMemrefs;
+
+#[cfg(feature = "dialect.memref")]
+mod launch_sink_index_computations;
+
+#[cfg(feature = "dialect.memref")]
+pub use launch_sink_index_computations::GpuLaunchSinkIndexComputations;

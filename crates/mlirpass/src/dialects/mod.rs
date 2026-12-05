@@ -88,6 +88,8 @@ mod spirv;
 pub use spirv::SpirvCanonicalizeGl;
 #[cfg(all(feature = "dialect.gpu", feature = "dialect.memref", feature = "dialect.affine"))]
 pub use gpu::GpuDecomposeMemrefs;
+#[cfg(all(feature = "dialect.gpu", feature = "dialect.memref"))]
+pub use gpu::GpuLaunchSinkIndexComputations;
 #[cfg(feature = "dialect.tensor")]
 mod tensor;
 #[cfg(feature = "dialect.tosa")]
