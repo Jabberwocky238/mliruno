@@ -294,7 +294,7 @@ impl Combiner<'_> {
                 self.icmp_add_const(d, pred, x, w, c, k)
             }
             BinOp::LShr | BinOp::AShr => self.icmp_shr_const(i, d, pred, op == BinOp::AShr, flags.int.exact, x, w, c, k),
-            BinOp::And => self.icmp_and_const(d, pred, x, w, c, k),
+            BinOp::And => self.icmp_and_const(i, d, pred, x, w, c, k),
             _ => None,
         }
     }
@@ -380,7 +380,8 @@ impl Combiner<'_> {
 
     /// LLVM's `foldICmpAndConstConst`, the part of it there is: `icmp ne (and X, 1), 0` a
     /// truncation; a high mask compared signed, or with zero, a compare of `X`.
-    fn icmp_and_const(&mut self, d: InstId, pred: IPred, x: Value, w: u32, c: u128, k: u128) -> Option<Act> {
+    #[allow(clippy::too_many_arguments)]
+    fn icmp_and_const(&mut self, i: InstId, d: InstId, pred: IPred, x: Value, w: u32, c: u128, k: u128) -> Option<Act> {
         let konst = |v: u128| Value::Const(Constant::int(w, truncate(v, w)));
         if pred == IPred::Ne && c == 0 && k == 1 {
             return Some(Act::New(Box::new(Inst { op: Op::Cast(CastOp::Trunc, Flags::default()), ty: Type::I1, args: vec![x], name: None })));
@@ -396,20 +397,87 @@ impl Combiner<'_> {
         if pred == IPred::Slt && c != smin && t(c.wrapping_sub(1)) <= not_k && neg_pow2(k) && k != smin {
             return Some(icmp(IPred::Slt, x, konst(k.wrapping_neg())));
         }
-        if self.users[d.0 as usize].len() != 1 || !matches!(pred, IPred::Eq | IPred::Ne) || c != 0 {
+        if self.users[d.0 as usize].len() != 1 {
             return None;
         }
-        let ne = pred == IPred::Ne;
-        if k == smin {
-            return Some(icmp(if ne { IPred::Slt } else { IPred::Sge }, x, konst(0)));
+        if matches!(pred, IPred::Eq | IPred::Ne) && c == 0 {
+            let ne = pred == IPred::Ne;
+            if k == smin {
+                return Some(icmp(if ne { IPred::Slt } else { IPred::Sge }, x, konst(0)));
+            }
+            // with the high bits known zero set
+            let known = self.known(&x);
+            let high_zeros = (known.zero << (128 - w)).leading_ones().min(w);
+            let high = if high_zeros == 0 { 0 } else { t(ones(w) << (w - high_zeros)) };
+            let nk = k | high;
+            if neg_pow2(nk) {
+                return Some(icmp(if ne { IPred::Uge } else { IPred::Ult }, x, konst(nk.wrapping_neg())));
+            }
         }
-        // with the high bits known zero set
-        let known = self.known(&x);
-        let high_zeros = (known.zero << (128 - w)).leading_ones().min(w);
-        let high = if high_zeros == 0 { 0 } else { t(ones(w) << (w - high_zeros)) };
-        let nk = k | high;
-        if neg_pow2(nk) {
-            return Some(icmp(if ne { IPred::Uge } else { IPred::Ult }, x, konst(nk.wrapping_neg())));
+        self.icmp_and_shift(i, pred, x, w, c, k)
+    }
+
+    /// LLVM's `foldICmpAndShift`: `icmp (and (shift X, C3), C2), C1` as `icmp (and X, C2'), C1'`,
+    /// the constants shifted back (or the compare's result if `C1` loses bits); `(X >> Y) & C2
+    /// == 0` as `X & (C2 << Y) == 0`.
+    fn icmp_and_shift(&mut self, i: InstId, pred: IPred, x: Value, w: u32, c1: u128, c2: u128) -> Option<Act> {
+        let konst = |v: u128| Value::Const(Constant::int(w, truncate(v, w)));
+        let (sop, _, sh) = self.bin_of(&x)?;
+        if !matches!(sop, BinOp::Shl | BinOp::LShr | BinOp::AShr) {
+            return None;
+        }
+        let t = |v: u128| truncate(v, w);
+        let smin = 1u128 << (w - 1);
+        let neg = |v: u128| v & smin != 0;
+        let signed = pred.is_signed();
+        let eq = matches!(pred, IPred::Eq | IPred::Ne);
+        let x0 = self.arg(sh, 0);
+        if let Some((_, c3)) = int_of(&self.arg(sh, 1)) {
+            if c3 >= u128::from(w) {
+                return None;
+            }
+            let s = c3 as u32;
+            let ashr = |v: u128| t((sign_extend(v, w) >> s) as u128);
+            let (cmp, and, lost) = match sop {
+                BinOp::Shl => {
+                    if signed && (neg(c2) || neg(c1)) {
+                        return None;
+                    }
+                    let (nc, na) = (c1 >> s, c2 >> s);
+                    (nc, na, t(nc << s) != c1)
+                }
+                BinOp::LShr => {
+                    let (nc, na) = (t(c1 << s), t(c2 << s));
+                    if signed && (neg(na) || neg(nc)) {
+                        return None;
+                    }
+                    (nc, na, nc >> s != c1)
+                }
+                _ => {
+                    let (nc, na) = (t(c1 << s), t(c2 << s));
+                    if ashr(na) != c2 {
+                        return None;
+                    }
+                    (nc, na, ashr(nc) != c1)
+                }
+            };
+            if lost {
+                return match pred {
+                    IPred::Eq => Some(self.replace(i, Value::Const(Constant::bool(false)))),
+                    IPred::Ne => Some(self.replace(i, Value::Const(Constant::bool(true)))),
+                    _ => None,
+                };
+            }
+            let new_and = self.build(Op::Bin(BinOp::And, Flags::default()), Type::Int(w), vec![x0, konst(and)], "");
+            return Some(icmp(pred, new_and, konst(cmp)));
+        }
+        let is_shl = sop == BinOp::Shl;
+        if self.users[sh.0 as usize].len() == 1 && c1 == 0 && eq && sop != BinOp::AShr && ((!is_shl && c2 == 1) || x0.as_const().is_none()) {
+            let y = self.arg(sh, 1);
+            let back = if is_shl { BinOp::LShr } else { BinOp::Shl };
+            let shifted = self.build(Op::Bin(back, Flags::default()), Type::Int(w), vec![konst(c2), y], "");
+            let new_and = self.build(Op::Bin(BinOp::And, Flags::default()), Type::Int(w), vec![x0, shifted], "");
+            return Some(icmp(pred, new_and, konst(0)));
         }
         None
     }
@@ -638,6 +706,11 @@ impl Combiner<'_> {
 #[cfg(test)]
 mod tests {
     use super::super::super::check;
+
+    #[test]
+    fn equality_compares() {
+        check("instcombine", include_str!("../../../tests/opt/instcombine/icmpeq.ll"), include_str!("../../../tests/opt/instcombine/icmpeq.expected.ll"));
+    }
 
     #[test]
     fn shift_and_mask_compares() {

@@ -1770,6 +1770,9 @@ impl<'f> Combiner<'f> {
         if let Some(a) = self.icmp_ext(i, pred) {
             return a;
         }
+        if let Some(a) = self.icmp_and_offset_pow2(i, pred, &x, &y) {
+            return a;
+        }
         // x >u SMAX --> x <s 0, x <u SMIN --> x >s -1; not of a min / max or abs select
         // (`matchSelectPattern`: the select of the compare's operands, or of one and its
         // negation)
@@ -1996,6 +1999,62 @@ impl<'f> Combiner<'f> {
             args: vec![src],
             name: None,
         }))
+    }
+
+    /// `foldICmpEquality`'s `A & P2 == P2` as `A & P2 != 0` (and the inverse);
+    /// `(icmp eq/ne (and (add/sub/xor X, P2), P2), P2)` as `(icmp eq/ne (and X, P2), 0)`, and of
+    /// `0` as of `P2`, the `and` of one use: `P2` a constant power of 2 (or zero).
+    fn icmp_and_offset_pow2(&mut self, i: InstId, pred: IPred, x: &Value, y: &Value) -> Option<Act> {
+        if !matches!(pred, IPred::Eq | IPred::Ne) {
+            return None;
+        }
+        let ty = self.f.value_type(x);
+        int_width(&ty)?;
+        // A & P2 ==/!= P2 --> A & P2 !=/== 0, P2 a power of 2 (not zero)
+        for (and, p2) in [(x, y), (y, x)] {
+            if splat_of(p2).is_some_and(|(_, c)| c.is_power_of_two())
+                && let Some((BinOp::And, _, d)) = self.bin_of(and)
+                && (self.arg(d, 0) == *p2 || self.arg(d, 1) == *p2)
+            {
+                return Some(Act::New(Box::new(Inst { op: Op::ICmp(pred.inverse(), false), ty: self.f.inst(i).ty.clone(), args: vec![and.clone(), konst_of(&ty, 0)], name: None })));
+            }
+        }
+        // the and's operands: the power of 2 and the other's other operand
+        let split = |s: &Self, and: &Value| -> Option<(Value, Value)> {
+            let (BinOp::And, _, d) = s.bin_of(and)? else { return None };
+            if s.users[d.0 as usize].len() != 1 {
+                return None;
+            }
+            for (a, m) in [(s.arg(d, 0), s.arg(d, 1)), (s.arg(d, 1), s.arg(d, 0))] {
+                if splat_of(&a).is_none_or(|(_, c)| c & c.wrapping_sub(1) != 0) {
+                    continue;
+                }
+                let Some((op, _, e)) = s.bin_of(&m) else { continue };
+                let (l, r) = (s.arg(e, 0), s.arg(e, 1));
+                let b = match op {
+                    BinOp::Add | BinOp::Xor if r == a => l,
+                    BinOp::Add | BinOp::Xor if l == a => r,
+                    BinOp::Sub if r == a => l,
+                    _ => continue,
+                };
+                return Some((a, b));
+            }
+            None
+        };
+        let (a, b, is_zero) = if let Some((a, b)) = split(self, x).filter(|(a, _)| a == y) {
+            (a, b, false)
+        } else if let Some((a, b)) = split(self, y).filter(|(a, _)| a == x) {
+            (a, b, false)
+        } else if splat_of(y).is_some_and(|(_, c)| c == 0)
+            && let Some((a, b)) = split(self, x)
+        {
+            (a, b, true)
+        } else {
+            return None;
+        };
+        let and = self.build(Op::Bin(BinOp::And, Flags::default()), ty.clone(), vec![b, a.clone()], "");
+        let rhs = if is_zero { a } else { konst_of(&ty, 0) };
+        Some(Act::New(Box::new(Inst { op: Op::ICmp(pred, false), ty: self.f.inst(i).ty.clone(), args: vec![and, rhs], name: None })))
     }
 
     /// The end of LLVM's `foldAddWithConstant`: `add (zext (xor X, SMIN)), sext SMIN` a `sext`;
