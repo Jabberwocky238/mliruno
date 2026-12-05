@@ -8,6 +8,7 @@ use crate::rewrite::{BothPatterns, Canonicalize, DialectRewrites};
 mod _canonicalize;
 mod canonicalize_gl;
 mod rewrite_inserts;
+mod webgpu_prepare;
 #[cfg(feature = "dialect.cf")]
 mod cf_to_cf;
 mod _layout;
@@ -57,6 +58,7 @@ mod u_mul_extended;
 
 pub use canonicalize_gl::SpirvCanonicalizeGl;
 pub use rewrite_inserts::SpirvRewriteInserts;
+pub use webgpu_prepare::SpirvWebgpuPrepare;
 #[cfg(feature = "dialect.cf")]
 pub use cf_to_cf::ConvertSpirvCfToCf;
 pub use decorate_composite_type_layout::DecorateSpirvCompositeTypeLayout;

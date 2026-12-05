@@ -4,7 +4,6 @@ mod spirv_canonicalize_gl;
 #[cfg(feature = "target.spirv")]
 #[cfg(feature = "target.spirv")]
 #[cfg(feature = "target.spirv")]
-mod spirv_webgpu_prepare;
 #[cfg(feature = "target.spirv")]
 mod spirv_attach_target;
 #[cfg(feature = "target.spirv")]
@@ -22,7 +21,6 @@ pub use spirv_canonicalize_gl::*;
 #[cfg(feature = "target.spirv")]
 #[cfg(feature = "target.spirv")]
 #[cfg(feature = "target.spirv")]
-pub use spirv_webgpu_prepare::*;
 #[cfg(feature = "target.spirv")]
 pub use spirv_attach_target::*;
 #[cfg(feature = "target.spirv")]
