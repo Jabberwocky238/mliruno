@@ -19,6 +19,7 @@ use super::*;
 /// progress even if the child operation has not completed yet.
 #[mlir::op(
     "omp.taskwait",
+    custom,
     format = "oilist(`depend` `(` custom<DependVarList>($depend_vars, type($depend_vars), $depend_kinds, $depend_iterated, type($depend_iterated), $depend_iterated_kinds) `)` | `nowait` $nowait) attr-dict",
     traits(AttrSizedOperandSegments),
     ods("nowait" = C::Unit),
@@ -40,6 +41,32 @@ pub struct TaskwaitOp<'a> {
     pub nowait: bool,
     pub depend_vars_ty: Vec<Type<'a>>,
     pub depend_iterated_ty: Vec<Type<'a>>,
+}
+
+impl<'a> crate::Parse<'a> for TaskwaitOp<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        let (mut r, region) = super::parse_construct(p, <Self as mlircontext::Op>::SPEC.name)?;
+        let (depend_vars, depend_vars_ty) = r.take("depend_vars");
+        let (depend_iterated, depend_iterated_ty) = r.take("depend_iterated");
+        if let Some(g) = r.left() {
+            return p.err(alloc::format!("`omp.taskwait` has no operands `{g}`"));
+        }
+        let mut props = core::mem::take(&mut r.props);
+        props.extend(p.opt_dict()?);
+        let mut op = TaskwaitOp::default();
+        let attrs = op.take_inherent(props);
+        let loc = p.opt_loc()?;
+        let parts = TaskwaitOpParts { depend_vars, depend_iterated, depend_vars_ty, depend_iterated_ty };
+        Ok((op, TaskwaitOp::state(parts.typed(p), attrs, loc)))
+    }
+}
+
+impl<'a> crate::Print<'a> for TaskwaitOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = TaskwaitOp::parts(p.ssa(), op);
+        let v = super::View::new(p, op, &[("depend_vars", &parts.depend_vars[..]), ("depend_iterated", &parts.depend_iterated[..])]);
+        super::print_construct(&v, op, p, <Self as mlircontext::Op>::SPEC.name, None)
+    }
 }
 
 #[cfg(test)]

@@ -89,6 +89,7 @@ use super::*;
 ///
 #[mlir::op(
     "omp.target",
+    custom,
     verifier,
     traits(
         AttrSizedOperandSegments,
@@ -250,6 +251,47 @@ impl<'a> crate::VerifyOp<'a> for TargetOp<'a> {
             super::Rules::block_args(ssa, op, &["has_device_addr_vars", "host_eval_vars", "in_reduction_vars", "map_vars", "private_vars"])?;
             Ok(())
         })
+    }
+}
+
+impl<'a> crate::Parse<'a> for TargetOp<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        let (mut r, region) = super::parse_construct(p, <Self as mlircontext::Op>::SPEC.name)?;
+        let (allocate_vars, allocate_vars_ty) = r.take("allocate_vars");
+        let (allocator_vars, allocator_vars_ty) = r.take("allocator_vars");
+        let (depend_vars, depend_vars_ty) = r.take("depend_vars");
+        let (depend_iterated, depend_iterated_ty) = r.take("depend_iterated");
+        let (device, device_ty) = r.take("device");
+        let (dyn_groupprivate_size, dyn_groupprivate_size_ty) = r.take("dyn_groupprivate_size");
+        let (has_device_addr_vars, has_device_addr_vars_ty) = r.take("has_device_addr_vars");
+        let (host_eval_vars, host_eval_vars_ty) = r.take("host_eval_vars");
+        let (if_expr, __if_expr_ty) = r.take("if_expr");
+        let if_expr_ty = __if_expr_ty.into_iter().next().unwrap_or_default();
+        let (in_reduction_vars, in_reduction_vars_ty) = r.take("in_reduction_vars");
+        let (is_device_ptr_vars, is_device_ptr_vars_ty) = r.take("is_device_ptr_vars");
+        let (map_vars, map_vars_ty) = r.take("map_vars");
+        let (map_iterated, map_iterated_ty) = r.take("map_iterated");
+        let (private_vars, private_vars_ty) = r.take("private_vars");
+        let (thread_limit_vars, thread_limit_vars_ty) = r.take("thread_limit_vars");
+        if let Some(g) = r.left() {
+            return p.err(alloc::format!("`omp.target` has no operands `{g}`"));
+        }
+        let Some(region) = region else { return p.err("expected a region") };
+        let mut props = core::mem::take(&mut r.props);
+        props.extend(p.opt_dict()?);
+        let mut op = TargetOp::default();
+        let attrs = op.take_inherent(props);
+        let loc = p.opt_loc()?;
+        let parts = TargetOpParts { allocate_vars, allocator_vars, depend_vars, depend_iterated, device, dyn_groupprivate_size, has_device_addr_vars, host_eval_vars, if_expr, in_reduction_vars, is_device_ptr_vars, map_vars, map_iterated, private_vars, thread_limit_vars, region, allocate_vars_ty, allocator_vars_ty, depend_vars_ty, depend_iterated_ty, device_ty, dyn_groupprivate_size_ty, has_device_addr_vars_ty, host_eval_vars_ty, if_expr_ty, in_reduction_vars_ty, is_device_ptr_vars_ty, map_vars_ty, map_iterated_ty, private_vars_ty, thread_limit_vars_ty };
+        Ok((op, TargetOp::state(parts.typed(p), attrs, loc)))
+    }
+}
+
+impl<'a> crate::Print<'a> for TargetOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = TargetOp::parts(p.ssa(), op);
+        let v = super::View::new(p, op, &[("allocate_vars", &parts.allocate_vars[..]), ("allocator_vars", &parts.allocator_vars[..]), ("depend_vars", &parts.depend_vars[..]), ("depend_iterated", &parts.depend_iterated[..]), ("device", &parts.device[..]), ("dyn_groupprivate_size", &parts.dyn_groupprivate_size[..]), ("has_device_addr_vars", &parts.has_device_addr_vars[..]), ("host_eval_vars", &parts.host_eval_vars[..]), ("if_expr", &parts.if_expr[..]), ("in_reduction_vars", &parts.in_reduction_vars[..]), ("is_device_ptr_vars", &parts.is_device_ptr_vars[..]), ("map_vars", &parts.map_vars[..]), ("map_iterated", &parts.map_iterated[..]), ("private_vars", &parts.private_vars[..]), ("thread_limit_vars", &parts.thread_limit_vars[..])]);
+        super::print_construct(&v, op, p, <Self as mlircontext::Op>::SPEC.name, Some(parts.region))
     }
 }
 

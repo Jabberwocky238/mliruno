@@ -30,6 +30,7 @@ use super::*;
 ///
 #[mlir::op(
     "omp.taskgroup",
+    custom,
     verifier,
     traits(
         AttrSizedOperandSegments,
@@ -72,6 +73,34 @@ impl<'a> crate::VerifyOp<'a> for TaskgroupOp<'a> {
             super::Rules::block_args(ssa, op, &["task_reduction_vars"])?;
             Ok(())
         })
+    }
+}
+
+impl<'a> crate::Parse<'a> for TaskgroupOp<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        let (mut r, region) = super::parse_construct(p, <Self as mlircontext::Op>::SPEC.name)?;
+        let (allocate_vars, allocate_vars_ty) = r.take("allocate_vars");
+        let (allocator_vars, allocator_vars_ty) = r.take("allocator_vars");
+        let (task_reduction_vars, task_reduction_vars_ty) = r.take("task_reduction_vars");
+        if let Some(g) = r.left() {
+            return p.err(alloc::format!("`omp.taskgroup` has no operands `{g}`"));
+        }
+        let Some(region) = region else { return p.err("expected a region") };
+        let mut props = core::mem::take(&mut r.props);
+        props.extend(p.opt_dict()?);
+        let mut op = TaskgroupOp::default();
+        let attrs = op.take_inherent(props);
+        let loc = p.opt_loc()?;
+        let parts = TaskgroupOpParts { allocate_vars, allocator_vars, task_reduction_vars, region, allocate_vars_ty, allocator_vars_ty, task_reduction_vars_ty };
+        Ok((op, TaskgroupOp::state(parts.typed(p), attrs, loc)))
+    }
+}
+
+impl<'a> crate::Print<'a> for TaskgroupOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = TaskgroupOp::parts(p.ssa(), op);
+        let v = super::View::new(p, op, &[("allocate_vars", &parts.allocate_vars[..]), ("allocator_vars", &parts.allocator_vars[..]), ("task_reduction_vars", &parts.task_reduction_vars[..])]);
+        super::print_construct(&v, op, p, <Self as mlircontext::Op>::SPEC.name, Some(parts.region))
     }
 }
 

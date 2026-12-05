@@ -19,6 +19,7 @@ use super::*;
 ///
 #[mlir::op(
     "omp.atomic.write",
+    custom,
     ods(
         "hint" = C::Int {
             width: 64,
@@ -56,6 +57,32 @@ pub struct AtomicWriteOp<'a> {
     pub memory_order: Option<Attribute<'a>>,
     pub x_ty: Type<'a>,
     pub expr_ty: Type<'a>,
+}
+
+impl<'a> crate::Parse<'a> for AtomicWriteOp<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        let (mut r, region) = super::parse_construct(p, <Self as mlircontext::Op>::SPEC.name)?;
+        let Some((x, x_ty)) = r.one("x") else { return p.err("expected `x`") };
+        let Some((expr, expr_ty)) = r.one("expr") else { return p.err("expected `expr`") };
+        if let Some(g) = r.left() {
+            return p.err(alloc::format!("`omp.atomic.write` has no operands `{g}`"));
+        }
+        let mut props = core::mem::take(&mut r.props);
+        props.extend(p.opt_dict()?);
+        let mut op = AtomicWriteOp::default();
+        let attrs = op.take_inherent(props);
+        let loc = p.opt_loc()?;
+        let parts = AtomicWriteOpParts { x, expr, x_ty, expr_ty };
+        Ok((op, AtomicWriteOp::state(parts.typed(p), attrs, loc)))
+    }
+}
+
+impl<'a> crate::Print<'a> for AtomicWriteOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = AtomicWriteOp::parts(p.ssa(), op);
+        let v = super::View::new(p, op, &[("x", core::slice::from_ref(&parts.x)), ("expr", core::slice::from_ref(&parts.expr))]);
+        super::print_construct(&v, op, p, <Self as mlircontext::Op>::SPEC.name, None)
+    }
 }
 
 #[cfg(test)]

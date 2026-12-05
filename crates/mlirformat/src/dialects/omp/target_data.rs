@@ -33,6 +33,7 @@ use super::*;
 ///
 #[mlir::op(
     "omp.target_data",
+    custom,
     verifier,
     traits(AttrSizedOperandSegments),
     types(
@@ -89,6 +90,38 @@ impl<'a> crate::VerifyOp<'a> for TargetDataOp<'a> {
             super::Rules::block_args(ssa, op, &["use_device_addr_vars", "use_device_ptr_vars"])?;
             Ok(())
         })
+    }
+}
+
+impl<'a> crate::Parse<'a> for TargetDataOp<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        let (mut r, region) = super::parse_construct(p, <Self as mlircontext::Op>::SPEC.name)?;
+        let (device, device_ty) = r.take("device");
+        let (if_expr, __if_expr_ty) = r.take("if_expr");
+        let if_expr_ty = __if_expr_ty.into_iter().next().unwrap_or_default();
+        let (map_vars, map_vars_ty) = r.take("map_vars");
+        let (map_iterated, map_iterated_ty) = r.take("map_iterated");
+        let (use_device_addr_vars, use_device_addr_vars_ty) = r.take("use_device_addr_vars");
+        let (use_device_ptr_vars, use_device_ptr_vars_ty) = r.take("use_device_ptr_vars");
+        if let Some(g) = r.left() {
+            return p.err(alloc::format!("`omp.target_data` has no operands `{g}`"));
+        }
+        let Some(region) = region else { return p.err("expected a region") };
+        let mut props = core::mem::take(&mut r.props);
+        props.extend(p.opt_dict()?);
+        let mut op = TargetDataOp::default();
+        let attrs = op.take_inherent(props);
+        let loc = p.opt_loc()?;
+        let parts = TargetDataOpParts { device, if_expr, map_vars, map_iterated, use_device_addr_vars, use_device_ptr_vars, region, device_ty, if_expr_ty, map_vars_ty, map_iterated_ty, use_device_addr_vars_ty, use_device_ptr_vars_ty };
+        Ok((op, TargetDataOp::state(parts.typed(p), attrs, loc)))
+    }
+}
+
+impl<'a> crate::Print<'a> for TargetDataOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = TargetDataOp::parts(p.ssa(), op);
+        let v = super::View::new(p, op, &[("device", &parts.device[..]), ("if_expr", &parts.if_expr[..]), ("map_vars", &parts.map_vars[..]), ("map_iterated", &parts.map_iterated[..]), ("use_device_addr_vars", &parts.use_device_addr_vars[..]), ("use_device_ptr_vars", &parts.use_device_ptr_vars[..])]);
+        super::print_construct(&v, op, p, <Self as mlircontext::Op>::SPEC.name, Some(parts.region))
     }
 }
 

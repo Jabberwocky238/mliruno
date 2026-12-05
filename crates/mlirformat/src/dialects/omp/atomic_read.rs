@@ -17,6 +17,7 @@ use super::*;
 ///
 #[mlir::op(
     "omp.atomic.read",
+    custom,
     ods(
         "element_type" = C::Type(None),
         "hint" = C::Int {
@@ -59,6 +60,32 @@ pub struct AtomicReadOp<'a> {
     pub memory_order: Option<Attribute<'a>>,
     pub x_ty: Type<'a>,
     pub v_ty: Type<'a>,
+}
+
+impl<'a> crate::Parse<'a> for AtomicReadOp<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        let (mut r, region) = super::parse_construct(p, <Self as mlircontext::Op>::SPEC.name)?;
+        let Some((x, x_ty)) = r.one("x") else { return p.err("expected `x`") };
+        let Some((v, v_ty)) = r.one("v") else { return p.err("expected `v`") };
+        if let Some(g) = r.left() {
+            return p.err(alloc::format!("`omp.atomic.read` has no operands `{g}`"));
+        }
+        let mut props = core::mem::take(&mut r.props);
+        props.extend(p.opt_dict()?);
+        let mut op = AtomicReadOp::default();
+        let attrs = op.take_inherent(props);
+        let loc = p.opt_loc()?;
+        let parts = AtomicReadOpParts { x, v, x_ty, v_ty };
+        Ok((op, AtomicReadOp::state(parts.typed(p), attrs, loc)))
+    }
+}
+
+impl<'a> crate::Print<'a> for AtomicReadOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = AtomicReadOp::parts(p.ssa(), op);
+        let v = super::View::new(p, op, &[("x", core::slice::from_ref(&parts.x)), ("v", core::slice::from_ref(&parts.v))]);
+        super::print_construct(&v, op, p, <Self as mlircontext::Op>::SPEC.name, None)
+    }
 }
 
 #[cfg(test)]

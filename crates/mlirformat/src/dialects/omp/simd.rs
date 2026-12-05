@@ -69,6 +69,7 @@ use super::*;
 ///
 #[mlir::op(
     "omp.simd",
+    custom,
     verifier,
     traits(
         AttrSizedOperandSegments,
@@ -191,6 +192,39 @@ impl<'a> crate::VerifyOp<'a> for SimdOp<'a> {
             super::Rules::block_args(ssa, op, &["private_vars", "reduction_vars"])?;
             Ok(())
         })
+    }
+}
+
+impl<'a> crate::Parse<'a> for SimdOp<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        let (mut r, region) = super::parse_construct(p, <Self as mlircontext::Op>::SPEC.name)?;
+        let (aligned_vars, aligned_vars_ty) = r.take("aligned_vars");
+        let (if_expr, __if_expr_ty) = r.take("if_expr");
+        let if_expr_ty = __if_expr_ty.into_iter().next().unwrap_or_default();
+        let (linear_vars, linear_vars_ty) = r.take("linear_vars");
+        let (linear_step_vars, linear_step_vars_ty) = r.take("linear_step_vars");
+        let (nontemporal_vars, nontemporal_vars_ty) = r.take("nontemporal_vars");
+        let (private_vars, private_vars_ty) = r.take("private_vars");
+        let (reduction_vars, reduction_vars_ty) = r.take("reduction_vars");
+        if let Some(g) = r.left() {
+            return p.err(alloc::format!("`omp.simd` has no operands `{g}`"));
+        }
+        let Some(region) = region else { return p.err("expected a region") };
+        let mut props = core::mem::take(&mut r.props);
+        props.extend(p.opt_dict()?);
+        let mut op = SimdOp::default();
+        let attrs = op.take_inherent(props);
+        let loc = p.opt_loc()?;
+        let parts = SimdOpParts { aligned_vars, if_expr, linear_vars, linear_step_vars, nontemporal_vars, private_vars, reduction_vars, region, aligned_vars_ty, if_expr_ty, linear_vars_ty, linear_step_vars_ty, nontemporal_vars_ty, private_vars_ty, reduction_vars_ty };
+        Ok((op, SimdOp::state(parts.typed(p), attrs, loc)))
+    }
+}
+
+impl<'a> crate::Print<'a> for SimdOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = SimdOp::parts(p.ssa(), op);
+        let v = super::View::new(p, op, &[("aligned_vars", &parts.aligned_vars[..]), ("if_expr", &parts.if_expr[..]), ("linear_vars", &parts.linear_vars[..]), ("linear_step_vars", &parts.linear_step_vars[..]), ("nontemporal_vars", &parts.nontemporal_vars[..]), ("private_vars", &parts.private_vars[..]), ("reduction_vars", &parts.reduction_vars[..])]);
+        super::print_construct(&v, op, p, <Self as mlircontext::Op>::SPEC.name, Some(parts.region))
     }
 }
 

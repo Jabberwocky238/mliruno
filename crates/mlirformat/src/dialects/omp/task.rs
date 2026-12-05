@@ -66,6 +66,7 @@ use super::*;
 ///
 #[mlir::op(
     "omp.task",
+    custom,
     verifier,
     traits(
         AttrSizedOperandSegments,
@@ -172,6 +173,45 @@ impl<'a> crate::VerifyOp<'a> for TaskOp<'a> {
             super::Rules::block_args(ssa, op, &["in_reduction_vars", "private_vars"])?;
             Ok(())
         })
+    }
+}
+
+impl<'a> crate::Parse<'a> for TaskOp<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        let (mut r, region) = super::parse_construct(p, <Self as mlircontext::Op>::SPEC.name)?;
+        let (iterated, iterated_ty) = r.take("iterated");
+        let (affinity_vars, affinity_vars_ty) = r.take("affinity_vars");
+        let (allocate_vars, allocate_vars_ty) = r.take("allocate_vars");
+        let (allocator_vars, allocator_vars_ty) = r.take("allocator_vars");
+        let (depend_vars, depend_vars_ty) = r.take("depend_vars");
+        let (depend_iterated, depend_iterated_ty) = r.take("depend_iterated");
+        let (final_, __final_ty) = r.take("final");
+        let final_ty = __final_ty.into_iter().next().unwrap_or_default();
+        let (if_expr, __if_expr_ty) = r.take("if_expr");
+        let if_expr_ty = __if_expr_ty.into_iter().next().unwrap_or_default();
+        let (in_reduction_vars, in_reduction_vars_ty) = r.take("in_reduction_vars");
+        let (priority, priority_ty) = r.take("priority");
+        let (private_vars, private_vars_ty) = r.take("private_vars");
+        let (event_handle, event_handle_ty) = r.take("event_handle");
+        if let Some(g) = r.left() {
+            return p.err(alloc::format!("`omp.task` has no operands `{g}`"));
+        }
+        let Some(region) = region else { return p.err("expected a region") };
+        let mut props = core::mem::take(&mut r.props);
+        props.extend(p.opt_dict()?);
+        let mut op = TaskOp::default();
+        let attrs = op.take_inherent(props);
+        let loc = p.opt_loc()?;
+        let parts = TaskOpParts { iterated, affinity_vars, allocate_vars, allocator_vars, depend_vars, depend_iterated, final_, if_expr, in_reduction_vars, priority, private_vars, event_handle, region, iterated_ty, affinity_vars_ty, allocate_vars_ty, allocator_vars_ty, depend_vars_ty, depend_iterated_ty, final_ty, if_expr_ty, in_reduction_vars_ty, priority_ty, private_vars_ty, event_handle_ty };
+        Ok((op, TaskOp::state(parts.typed(p), attrs, loc)))
+    }
+}
+
+impl<'a> crate::Print<'a> for TaskOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = TaskOp::parts(p.ssa(), op);
+        let v = super::View::new(p, op, &[("iterated", &parts.iterated[..]), ("affinity_vars", &parts.affinity_vars[..]), ("allocate_vars", &parts.allocate_vars[..]), ("allocator_vars", &parts.allocator_vars[..]), ("depend_vars", &parts.depend_vars[..]), ("depend_iterated", &parts.depend_iterated[..]), ("final", &parts.final_[..]), ("if_expr", &parts.if_expr[..]), ("in_reduction_vars", &parts.in_reduction_vars[..]), ("priority", &parts.priority[..]), ("private_vars", &parts.private_vars[..]), ("event_handle", &parts.event_handle[..])]);
+        super::print_construct(&v, op, p, <Self as mlircontext::Op>::SPEC.name, Some(parts.region))
     }
 }
 

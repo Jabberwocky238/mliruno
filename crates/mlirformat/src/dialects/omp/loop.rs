@@ -50,6 +50,7 @@ use super::*;
 /// Generic form only (directive `custom<OrderClause>`).
 #[mlir::op(
     "omp.loop",
+    custom,
     verifier,
     traits(
         AttrSizedOperandSegments,
@@ -129,6 +130,33 @@ impl<'a> crate::VerifyOp<'a> for LoopOp<'a> {
             super::Rules::block_args(ssa, op, &["private_vars", "reduction_vars"])?;
             Ok(())
         })
+    }
+}
+
+impl<'a> crate::Parse<'a> for LoopOp<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        let (mut r, region) = super::parse_construct(p, <Self as mlircontext::Op>::SPEC.name)?;
+        let (private_vars, private_vars_ty) = r.take("private_vars");
+        let (reduction_vars, reduction_vars_ty) = r.take("reduction_vars");
+        if let Some(g) = r.left() {
+            return p.err(alloc::format!("`omp.loop` has no operands `{g}`"));
+        }
+        let Some(region) = region else { return p.err("expected a region") };
+        let mut props = core::mem::take(&mut r.props);
+        props.extend(p.opt_dict()?);
+        let mut op = LoopOp::default();
+        let attrs = op.take_inherent(props);
+        let loc = p.opt_loc()?;
+        let parts = LoopOpParts { private_vars, reduction_vars, region, private_vars_ty, reduction_vars_ty };
+        Ok((op, LoopOp::state(parts.typed(p), attrs, loc)))
+    }
+}
+
+impl<'a> crate::Print<'a> for LoopOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = LoopOp::parts(p.ssa(), op);
+        let v = super::View::new(p, op, &[("private_vars", &parts.private_vars[..]), ("reduction_vars", &parts.reduction_vars[..])]);
+        super::print_construct(&v, op, p, <Self as mlircontext::Op>::SPEC.name, Some(parts.region))
     }
 }
 

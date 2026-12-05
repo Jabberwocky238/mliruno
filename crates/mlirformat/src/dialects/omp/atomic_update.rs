@@ -33,6 +33,7 @@ use super::*;
 ///
 #[mlir::op(
     "omp.atomic.update",
+    custom,
     traits(
         HasRecursiveMemoryEffects,
         SingleBlock,
@@ -76,6 +77,32 @@ pub struct AtomicUpdateOp<'a> {
     pub memory_order: Option<Attribute<'a>>,
     pub region: RegionId,
     pub x_ty: Type<'a>,
+}
+
+impl<'a> crate::Parse<'a> for AtomicUpdateOp<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        let (mut r, region) = super::parse_construct(p, <Self as mlircontext::Op>::SPEC.name)?;
+        let Some((x, x_ty)) = r.one("x") else { return p.err("expected `x`") };
+        if let Some(g) = r.left() {
+            return p.err(alloc::format!("`omp.atomic.update` has no operands `{g}`"));
+        }
+        let Some(region) = region else { return p.err("expected a region") };
+        let mut props = core::mem::take(&mut r.props);
+        props.extend(p.opt_dict()?);
+        let mut op = AtomicUpdateOp::default();
+        let attrs = op.take_inherent(props);
+        let loc = p.opt_loc()?;
+        let parts = AtomicUpdateOpParts { x, region, x_ty };
+        Ok((op, AtomicUpdateOp::state(parts.typed(p), attrs, loc)))
+    }
+}
+
+impl<'a> crate::Print<'a> for AtomicUpdateOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = AtomicUpdateOp::parts(p.ssa(), op);
+        let v = super::View::new(p, op, &[("x", core::slice::from_ref(&parts.x))]);
+        super::print_construct(&v, op, p, <Self as mlircontext::Op>::SPEC.name, Some(parts.region))
+    }
 }
 
 #[cfg(test)]

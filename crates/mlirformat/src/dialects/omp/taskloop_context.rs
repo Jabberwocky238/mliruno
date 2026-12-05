@@ -121,6 +121,7 @@ use super::*;
 ///
 #[mlir::op(
     "omp.taskloop.context",
+    custom,
     verifier,
     traits(
         AttrSizedOperandSegments,
@@ -265,6 +266,43 @@ impl<'a> crate::VerifyOp<'a> for TaskloopContextOp<'a> {
             super::Rules::allocate(ssa, op)?;
             Ok(())
         })
+    }
+}
+
+impl<'a> crate::Parse<'a> for TaskloopContextOp<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        let (mut r, region) = super::parse_construct(p, <Self as mlircontext::Op>::SPEC.name)?;
+        let (allocate_vars, allocate_vars_ty) = r.take("allocate_vars");
+        let (allocator_vars, allocator_vars_ty) = r.take("allocator_vars");
+        let (final_, __final_ty) = r.take("final");
+        let final_ty = __final_ty.into_iter().next().unwrap_or_default();
+        let (grainsize, grainsize_ty) = r.take("grainsize");
+        let (if_expr, __if_expr_ty) = r.take("if_expr");
+        let if_expr_ty = __if_expr_ty.into_iter().next().unwrap_or_default();
+        let (in_reduction_vars, in_reduction_vars_ty) = r.take("in_reduction_vars");
+        let (num_tasks, num_tasks_ty) = r.take("num_tasks");
+        let (priority, priority_ty) = r.take("priority");
+        let (private_vars, private_vars_ty) = r.take("private_vars");
+        let (reduction_vars, reduction_vars_ty) = r.take("reduction_vars");
+        if let Some(g) = r.left() {
+            return p.err(alloc::format!("`omp.taskloop.context` has no operands `{g}`"));
+        }
+        let Some(region) = region else { return p.err("expected a region") };
+        let mut props = core::mem::take(&mut r.props);
+        props.extend(p.opt_dict()?);
+        let mut op = TaskloopContextOp::default();
+        let attrs = op.take_inherent(props);
+        let loc = p.opt_loc()?;
+        let parts = TaskloopContextOpParts { allocate_vars, allocator_vars, final_, grainsize, if_expr, in_reduction_vars, num_tasks, priority, private_vars, reduction_vars, region, allocate_vars_ty, allocator_vars_ty, final_ty, grainsize_ty, if_expr_ty, in_reduction_vars_ty, num_tasks_ty, priority_ty, private_vars_ty, reduction_vars_ty };
+        Ok((op, TaskloopContextOp::state(parts.typed(p), attrs, loc)))
+    }
+}
+
+impl<'a> crate::Print<'a> for TaskloopContextOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = TaskloopContextOp::parts(p.ssa(), op);
+        let v = super::View::new(p, op, &[("allocate_vars", &parts.allocate_vars[..]), ("allocator_vars", &parts.allocator_vars[..]), ("final", &parts.final_[..]), ("grainsize", &parts.grainsize[..]), ("if_expr", &parts.if_expr[..]), ("in_reduction_vars", &parts.in_reduction_vars[..]), ("num_tasks", &parts.num_tasks[..]), ("priority", &parts.priority[..]), ("private_vars", &parts.private_vars[..]), ("reduction_vars", &parts.reduction_vars[..])]);
+        super::print_construct(&v, op, p, <Self as mlircontext::Op>::SPEC.name, Some(parts.region))
     }
 }
 

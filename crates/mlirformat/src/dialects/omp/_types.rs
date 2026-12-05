@@ -106,13 +106,28 @@ impl<'a> Read<'a> {
         self.props.push(named(name, value));
     }
 
+    /// The operands of the group `seg` and their types (none where it read none)
+    pub(super) fn take(&mut self, seg: &str) -> (Vec<ValueId>, Vec<Type<'a>>) {
+        self.segs.iter_mut().find(|(n, ..)| *n == seg).map_or((Vec::new(), Vec::new()), |(_, v, t)| (core::mem::take(v), core::mem::take(t)))
+    }
+
+    /// The one operand of the group `seg` and its type
+    pub(super) fn one(&mut self, seg: &str) -> Option<(ValueId, Type<'a>)> {
+        let (vs, ts) = self.take(seg);
+        vs.into_iter().zip(ts).next()
+    }
+
+    /// A group it read that the op has not (none left once its op took its own)
+    pub(super) fn left(&self) -> Option<&'static str> {
+        self.segs.iter().find(|(_, v, _)| !v.is_empty()).map(|(n, ..)| *n)
+    }
+
     pub(super) fn unit(&mut self, name: &str) {
         self.props.retain(|a| a.name != name);
         self.props.push(NamedAttr { name: Str::Owned(name.into()), value: None });
     }
 }
 
-#[cfg(any())] // phase 4 2c: gated
 impl Cl {
     /// The segment of `grainsize`, `num_tasks` and the enum of its modifier
     pub(super) fn granularity(self) -> (&'static str, &'static str) {
@@ -306,9 +321,9 @@ impl Cl {
                     Cl::NumThreads => "num_threads_vars",
                     _ => "thread_limit_vars",
                 };
-                let vs = hand::values(p)?;
+                let vs = crate::op::values(p)?;
                 p.expect(":")?;
-                let ts = hand::types(p)?;
+                let ts = crate::op::types(p)?;
                 if vs.len() != ts.len() {
                     return p.err("as many types as values");
                 }
@@ -361,9 +376,9 @@ impl Cl {
                     r.push("num_teams_lower", v, t);
                 }
                 p.expect_lit("to")?;
-                let vs = hand::values(p)?;
+                let vs = crate::op::values(p)?;
                 p.expect(":")?;
-                let ts = hand::types(p)?;
+                let ts = crate::op::types(p)?;
                 for (v, t) in vs.into_iter().zip(ts) {
                     r.push("num_teams_upper_vars", v, t);
                 }
@@ -445,7 +460,7 @@ impl Cl {
     }
 
     /// The clause as the op `v` has it, its keyword with it; `None` where the op has none
-    pub(super) fn text<'a, O: crate::Registry<'a>>(self, v: &View<'_, 'a>, p: &Printer<'_, '_, 'a, O>) -> Option<String> {
+    pub(super) fn text<'a, O: crate::Registry<'a>>(self, v: &View<'a>, p: &Printer<'_, '_, 'a, O>) -> Option<String> {
         let t = |x: ValueId| p.value_text(x);
         let pairs = |vs: &[ValueId], ts: &[Type<'_>]| -> String {
             format!("{} : {}", vs.iter().map(|x| t(*x)).collect::<Vec<_>>().join(", "), Sep(ts, ", "))
@@ -635,7 +650,6 @@ impl Cl {
     }
 }
 
-#[cfg(any())] // phase 4 2c: gated
 impl Rg {
     pub(super) fn keyword(self) -> &'static str {
         match self {
@@ -722,7 +736,7 @@ impl Rg {
             }
         }
         p.expect(":")?;
-        let types = hand::types(p)?;
+        let types = crate::op::types(p)?;
         p.expect(")")?;
         if types.len() != vars.len() {
             return p.err("as many types as values");
@@ -748,7 +762,7 @@ impl Rg {
     }
 
     /// The clause with the arguments `args` of the entry block bound by it
-    pub(super) fn text<'a, O: crate::Registry<'a>>(self, v: &View<'_, 'a>, p: &Printer<'_, '_, 'a, O>, args: &[BlockArg<'_>]) -> Option<String> {
+    pub(super) fn text<'a, O: crate::Registry<'a>>(self, v: &View<'a>, p: &Printer<'_, '_, 'a, O>, args: &[ValueId]) -> Option<String> {
         let (vs, ts) = v.seg(self.seg());
         if args.is_empty() {
             return Some(String::new());
@@ -776,7 +790,7 @@ impl Rg {
                 if let Some(sym) = syms.get(i) {
                     x += &format!("{sym} ");
                 }
-                x += &format!("{} -> {}", p.value_text(vs[i]), p.value_text(args[i].value));
+                x += &format!("{} -> {}", p.value_text(vs[i]), p.value_text(args[i]));
                 if let Some(m) = maps.get(i).filter(|m| **m != -1) {
                     x += &format!(" [map_idx={m}]");
                 }
@@ -791,49 +805,32 @@ impl Rg {
     }
 }
 
-#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-/// An op split into the operands of its segments
-pub(super) struct View<'o, 'a> {
-    pub(super) op: &'o Operation<'a>,
-    pub(super) segs: Vec<(&'static str, &'o [ValueId], &'o [Type<'a>])>,
+/// An op's operands by their groups' names (from its `XParts`) and its properties, as its clauses
+/// print them
+pub(super) struct View<'a> {
+    segs: Vec<(&'static str, Vec<ValueId>, Vec<Type<'a>>)>,
+    props: Vec<NamedAttr<'a>>,
 }
 
-#[cfg(any())] // phase 4 2c: gated
-impl<'o, 'a> View<'o, 'a> {
-    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-    pub(super) fn of<O: Op<'static>>(op: &'o Operation<'a>) -> Option<Self> {
-        let names: Vec<&'static str> = O::spec().fields.iter().filter(|f| matches!(f.role, Role::Operand { .. })).map(|f| f.name).collect();
-        let sizes = match hand::sizes(op) {
-            Some(s) => s,
-            None if names.len() == op.operands.len() => vec![1; names.len()],
-            None if names.len() == 1 => vec![op.operands.len()],
-            None => return None,
-        };
-        if sizes.len() != names.len() || sizes.iter().sum::<usize>() != op.operands.len() || op.ty.inputs.len() != op.operands.len() {
-            return None;
-        }
-        let mut at = 0;
-        let segs = names
-            .into_iter()
-            .zip(sizes)
-            .map(|(n, k)| {
-                let s = (n, &op.operands[at..at + k], &op.ty.inputs[at..at + k]);
-                at += k;
-                s
-            })
-            .collect();
-        Some(View { op, segs })
+impl<'a> View<'a> {
+    pub(super) fn new<O: crate::Registry<'a>>(p: &Printer<'_, '_, 'a, O>, op: mlircontext::OpId, segs: &[(&'static str, &[ValueId])]) -> Self {
+        let segs = segs.iter().map(|(n, vs)| (*n, vs.to_vec(), vs.iter().map(|v| p.ssa().value_type(*v).clone()).collect())).collect();
+        View { segs, props: p.properties(op) }
     }
 
-    pub(super) fn seg(&self, name: &str) -> (&'o [ValueId], &'o [Type<'a>]) {
-        self.segs.iter().find(|(n, ..)| *n == name).map_or((&[], &[]), |(_, v, t)| (v, t))
+    pub(super) fn seg(&self, name: &str) -> (&[ValueId], &[Type<'a>]) {
+        self.segs.iter().find(|(n, ..)| *n == name).map_or((&[], &[]), |(_, v, t)| (v.as_slice(), t.as_slice()))
     }
 
-    pub(super) fn prop(&self, name: &str) -> Option<&'o Attribute<'a>> {
-        prop(self.op, name)
+    pub(super) fn prop(&self, name: &str) -> Option<&Attribute<'a>> {
+        self.props.iter().find(|a| a.name == name).and_then(|a| a.value.as_ref())
+    }
+
+    pub(super) fn has(&self, name: &str) -> bool {
+        self.props.iter().any(|a| a.name == name)
     }
 
     pub(super) fn unit(&self, name: &str) -> bool {
-        hand::has_prop(self.op, name) && !matches!(self.prop(name), Some(Attribute::Bool(false)))
+        self.has(name) && !matches!(self.prop(name), Some(Attribute::Bool(false)))
     }
 }

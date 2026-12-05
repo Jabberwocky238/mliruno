@@ -35,6 +35,7 @@ use super::*;
 ///
 #[mlir::op(
     "omp.atomic.capture",
+    custom,
     traits(
         HasRecursiveMemoryEffects,
         SingleBlock,
@@ -65,6 +66,32 @@ pub struct AtomicCaptureOp<'a> {
     #[attr(dialect = "omp<memoryorderkind")]
     pub memory_order: Option<Attribute<'a>>,
     pub region: RegionId,
+}
+
+impl<'a> crate::Parse<'a> for AtomicCaptureOp<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        let (mut r, region) = super::parse_construct(p, <Self as mlircontext::Op>::SPEC.name)?;
+
+        if let Some(g) = r.left() {
+            return p.err(alloc::format!("`omp.atomic.capture` has no operands `{g}`"));
+        }
+        let Some(region) = region else { return p.err("expected a region") };
+        let mut props = core::mem::take(&mut r.props);
+        props.extend(p.opt_dict()?);
+        let mut op = AtomicCaptureOp::default();
+        let attrs = op.take_inherent(props);
+        let loc = p.opt_loc()?;
+        let parts = AtomicCaptureOpParts { region, __lifetime: core::marker::PhantomData };
+        Ok((op, AtomicCaptureOp::state(parts.typed(p), attrs, loc)))
+    }
+}
+
+impl<'a> crate::Print<'a> for AtomicCaptureOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = AtomicCaptureOp::parts(p.ssa(), op);
+        let v = super::View::new(p, op, &[]);
+        super::print_construct(&v, op, p, <Self as mlircontext::Op>::SPEC.name, Some(parts.region))
+    }
 }
 
 #[cfg(test)]

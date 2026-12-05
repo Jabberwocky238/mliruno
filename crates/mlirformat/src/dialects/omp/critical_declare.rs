@@ -13,6 +13,7 @@ use super::*;
 ///
 #[mlir::op(
     "omp.critical.declare",
+    custom,
     ods(
         "sym_name" = C::Str,
         "hint" = C::Int {
@@ -28,6 +29,31 @@ pub struct CriticalDeclareOp<'a> {
     pub sym_name: Attribute<'a>,
     #[attr(int = "i64", default = "0", optional)]
     pub hint: Option<Attribute<'a>>,
+}
+
+impl<'a> crate::Parse<'a> for CriticalDeclareOp<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        let (mut r, region) = super::parse_construct(p, <Self as mlircontext::Op>::SPEC.name)?;
+
+        if let Some(g) = r.left() {
+            return p.err(alloc::format!("`omp.critical.declare` has no operands `{g}`"));
+        }
+        let mut props = core::mem::take(&mut r.props);
+        props.extend(p.opt_dict()?);
+        let mut op = CriticalDeclareOp::default();
+        let attrs = op.take_inherent(props);
+        let loc = p.opt_loc()?;
+        let parts = CriticalDeclareOpParts { __lifetime: core::marker::PhantomData };
+        Ok((op, CriticalDeclareOp::state(parts.typed(p), attrs, loc)))
+    }
+}
+
+impl<'a> crate::Print<'a> for CriticalDeclareOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = CriticalDeclareOp::parts(p.ssa(), op);
+        let v = super::View::new(p, op, &[]);
+        super::print_construct(&v, op, p, <Self as mlircontext::Op>::SPEC.name, None)
+    }
 }
 
 #[cfg(test)]

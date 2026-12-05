@@ -33,6 +33,7 @@ use super::*;
 ///
 #[mlir::op(
     "omp.scope",
+    custom,
     verifier,
     traits(AttrSizedOperandSegments),
     ods(
@@ -98,6 +99,35 @@ impl<'a> crate::VerifyOp<'a> for ScopeOp<'a> {
             super::Rules::allocate(ssa, op)?;
             Ok(())
         })
+    }
+}
+
+impl<'a> crate::Parse<'a> for ScopeOp<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        let (mut r, region) = super::parse_construct(p, <Self as mlircontext::Op>::SPEC.name)?;
+        let (allocate_vars, allocate_vars_ty) = r.take("allocate_vars");
+        let (allocator_vars, allocator_vars_ty) = r.take("allocator_vars");
+        let (private_vars, private_vars_ty) = r.take("private_vars");
+        let (reduction_vars, reduction_vars_ty) = r.take("reduction_vars");
+        if let Some(g) = r.left() {
+            return p.err(alloc::format!("`omp.scope` has no operands `{g}`"));
+        }
+        let Some(region) = region else { return p.err("expected a region") };
+        let mut props = core::mem::take(&mut r.props);
+        props.extend(p.opt_dict()?);
+        let mut op = ScopeOp::default();
+        let attrs = op.take_inherent(props);
+        let loc = p.opt_loc()?;
+        let parts = ScopeOpParts { allocate_vars, allocator_vars, private_vars, reduction_vars, region, allocate_vars_ty, allocator_vars_ty, private_vars_ty, reduction_vars_ty };
+        Ok((op, ScopeOp::state(parts.typed(p), attrs, loc)))
+    }
+}
+
+impl<'a> crate::Print<'a> for ScopeOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = ScopeOp::parts(p.ssa(), op);
+        let v = super::View::new(p, op, &[("allocate_vars", &parts.allocate_vars[..]), ("allocator_vars", &parts.allocator_vars[..]), ("private_vars", &parts.private_vars[..]), ("reduction_vars", &parts.reduction_vars[..])]);
+        super::print_construct(&v, op, p, <Self as mlircontext::Op>::SPEC.name, Some(parts.region))
     }
 }
 
