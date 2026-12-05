@@ -1062,6 +1062,11 @@ impl<'f> Combiner<'f> {
                 if c == Some(min_signed) {
                     return new(BinOp::Xor, Flags::default(), x, konst(min_signed));
                 }
+                if let Some(c) = c
+                    && let Some(a) = self.add_xor_const(x.clone(), w, c)
+                {
+                    return a;
+                }
                 if w == 1 {
                     return new(BinOp::Xor, Flags::default(), x, y);
                 }
@@ -1878,6 +1883,51 @@ impl<'f> Combiner<'f> {
         }))
     }
 
+    /// The end of LLVM's `foldAddWithConstant`: `add (zext (xor X, SMIN)), sext SMIN` a `sext`;
+    /// `(X ^ signmask) + C` as `X + (signmask ^ C)`; `(X ^ C2) + C` as `(C2 + C) - X` when `X`
+    /// has no bits but `C2`'s, as shifts when it is a sign extension in the register.
+    fn add_xor_const(&mut self, x: Value, w: u32, c: u128) -> Option<Act> {
+        let konst = |v: u128| Value::Const(Constant::int(w, truncate(v, w)));
+        let new = |op: BinOp, a: Value, b: Value| Act::New(Box::new(Inst { op: Op::Bin(op, Flags::default()), ty: Type::Int(w), args: vec![a, b], name: None }));
+        let d = x.as_inst()?;
+        if let Op::Cast(CastOp::ZExt, _) = self.f.inst(d).op
+            && let Some((BinOp::Xor, _, e)) = self.bin_of(&self.arg(d, 0))
+            && let Some((nw, c2)) = int_of(&self.arg(e, 1))
+            && c2 == 1u128 << (nw - 1)
+            && truncate(sign_extend(c2, nw) as u128, w) == c
+        {
+            let a = self.arg(e, 0);
+            return Some(Act::New(Box::new(Inst { op: Op::Cast(CastOp::SExt, Flags::default()), ty: Type::Int(w), args: vec![a], name: None })));
+        }
+        let Some((BinOp::Xor, _, d)) = self.bin_of(&x) else { return None };
+        let (_, c2) = int_of(&self.arg(d, 1))?;
+        let a = self.arg(d, 0);
+        if c2 == 1u128 << (w - 1) {
+            return Some(new(BinOp::Add, a, konst(c2 ^ c)));
+        }
+        let known = self.known(&a);
+        if (c2 | known.zero) & ones(w) == ones(w) {
+            return Some(new(BinOp::Sub, konst(c2.wrapping_add(c)), a));
+        }
+        if self.users[d.0 as usize].len() == 1 && c2 == truncate(c.wrapping_neg(), w) {
+            let log = |v: u128| 127 - v.leading_zeros();
+            let sh = if c.is_power_of_two() {
+                w - log(c) - 1
+            } else if c2.is_power_of_two() {
+                w - log(c2) - 1
+            } else {
+                0
+            };
+            let high = truncate(ones(w) << (w - sh).min(127), w);
+            if sh != 0 && known.zero & high == high {
+                let amount = konst(u128::from(sh));
+                let shl = self.build(Op::Bin(BinOp::Shl, Flags::default()), Type::Int(w), vec![a, amount.clone()], "sext");
+                return Some(new(BinOp::AShr, shl, amount));
+            }
+        }
+        None
+    }
+
     /// LLVM's `foldICmpUsingKnownBits` (without `SimplifyDemandedBits` of the operands).
     fn icmp_known(&mut self, i: InstId, pred: IPred, x: &Value, y: &Value) -> Option<Act> {
         let Type::Int(w) = self.f.value_type(x) else {
@@ -2309,6 +2359,11 @@ mod tests {
             include_str!("../../tests/opt/instcombine/alloca.ll"),
             include_str!("../../tests/opt/instcombine/alloca.expected.ll"),
         );
+    }
+
+    #[test]
+    fn add_of_xor_constants() {
+        check("instcombine", include_str!("../../tests/opt/instcombine/addxor.ll"), include_str!("../../tests/opt/instcombine/addxor.expected.ll"));
     }
 
     #[test]
