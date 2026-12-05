@@ -2,6 +2,10 @@
 //! interface mlirpass dispatches (`interface_list.rs`), a `match` on its variants: the ops listed
 //! for `I` implement it (a listed op without its `impl I` does not compile), every other op not.
 //! The ops are named as the enum's variants, their types the ones of the dialect's module.
+//!
+//! `<i>_index(&self)` is the match (which listed op the value is); `<i>_visit(index, v)` runs the
+//! visitor on that op's type. The visitor holds what it works on (an SSA, a rewriter) and calls
+//! the interface's associated functions, so nothing borrows the op while the IR changes.
 
 use proc_macro2::TokenStream;
 use quote::quote;
@@ -58,7 +62,7 @@ pub fn expand(input: TokenStream) -> syn::Result<TokenStream> {
         let interface = Ident::new(name, proc_macro2::Span::call_site());
         let ops: Vec<&Ident> = args.listed.iter().filter(|l| l.interface == *name).flat_map(|l| &l.ops).collect();
         let k: Vec<u16> = (0..ops.len() as u16).collect();
-        let (ops_t, index, visit, visit_ref, visitor, visitor_ref) = (&n.ops, &n.index, &n.visit, &n.visit_ref, &n.visitor, &n.visitor_ref);
+        let (ops_t, index, visit, visitor) = (&n.ops, &n.index, &n.visit, &n.visitor);
         let unreachable = format!("no op of `{name}` at this index");
         out.extend(quote! {
             impl<'a, O: ::mlircontext::Registry> ::mlirpass::#ops_t<'a, O> for #dialect<'a>
@@ -74,17 +78,9 @@ pub fn expand(input: TokenStream) -> syn::Result<TokenStream> {
                 }
 
                 #[allow(unused_variables)]
-                fn #visit<V: ::mlirpass::#visitor<'a, O>>(index: u16, ssa: &mut ::mlircontext::SSA<'a, O>, op: ::mlircontext::OpId, v: V) -> V::Out {
+                fn #visit<V: ::mlirpass::#visitor<'a, O>>(index: u16, v: V) -> V::Out {
                     match index {
-                        #( #k => v.visit::<#module::#ops<'a>>(ssa, op), )*
-                        _ => ::core::unreachable!(#unreachable),
-                    }
-                }
-
-                #[allow(unused_variables)]
-                fn #visit_ref<V: ::mlirpass::#visitor_ref<'a, O>>(index: u16, ssa: &::mlircontext::SSA<'a, O>, op: ::mlircontext::OpId, v: V) -> V::Out {
-                    match index {
-                        #( #k => v.visit::<#module::#ops<'a>>(ssa, op), )*
+                        #( #k => v.visit::<#module::#ops<'a>>(), )*
                         _ => ::core::unreachable!(#unreachable),
                     }
                 }

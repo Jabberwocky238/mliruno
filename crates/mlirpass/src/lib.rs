@@ -13,16 +13,28 @@
 #![no_std]
 
 extern crate alloc;
+// `::mlirpass::` paths (what `interfaces!` writes) inside mlirpass itself
+extern crate self as mlirpass;
 #[cfg(feature = "std")]
 extern crate std;
 
 mod analysis;
 mod conversion;
 mod dialects;
+mod interfaces;
 mod pass;
 mod rewrite;
 mod symbols;
 mod transforms;
+
+pub use interfaces::{
+    visit_promotable_aliaser_interface, visit_promotable_allocation_op_interface, visit_promotable_mem_op_interface, visit_promotable_op_interface, visit_promotable_region_op_interface, which_promotable_aliaser_interface,
+    which_promotable_allocation_op_interface, which_promotable_mem_op_interface, which_promotable_op_interface, which_promotable_region_op_interface, PromotableAliaserInterface, PromotableAliaserInterfaceDialects, PromotableAliaserInterfaceOps,
+    PromotableAliaserInterfaceRegistry, PromotableAliaserInterfaceVisitor, PromotableAllocationOpInterface, PromotableAllocationOpInterfaceDialects, PromotableAllocationOpInterfaceOps, PromotableAllocationOpInterfaceRegistry,
+    PromotableAllocationOpInterfaceVisitor, PromotableMemOpInterface, PromotableMemOpInterfaceDialects, PromotableMemOpInterfaceOps, PromotableMemOpInterfaceRegistry, PromotableMemOpInterfaceVisitor, PromotableOpInterface,
+    PromotableOpInterfaceDialects, PromotableOpInterfaceOps, PromotableOpInterfaceRegistry, PromotableOpInterfaceVisitor, PromotableRegionOpInterface, PromotableRegionOpInterfaceDialects, PromotableRegionOpInterfaceOps,
+    PromotableRegionOpInterfaceRegistry, PromotableRegionOpInterfaceVisitor,
+};
 
 pub use analysis::{memref_cast_foldable, Broadcast, DataLayout, MemrefLayout, MemrefReshape, effects, has_no_effect, has_only_effect, has_ssa_dominance, is_trivially_dead, may_conflict, Dominance};
 pub use pass::{check_unique, parse, BothPasses, Decl, NoVerify, Options, Pass, PassManager, PassSet, Verify};
