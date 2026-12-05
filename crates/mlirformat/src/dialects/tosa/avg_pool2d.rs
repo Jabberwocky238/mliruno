@@ -167,6 +167,11 @@ pub struct AvgPool2dOp<'a> {
 impl<'a> crate::VerifyOp<'a> for AvgPool2dOp<'a> {
     fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
+            let ssa = v.ssa();
+            super::Rules::window_attrs(ssa, op, &[("kernel", 1), ("stride", 1), ("pad", 0)])?;
+            Ok(())
+        })?;
+        cx.check(|v, op| {
             let __outputs: alloc::vec::Vec<crate::Type<'_>> = v.ssa().results(op).iter().map(|x| v.ssa().value_type(*x).clone()).collect();
             let __inputs: alloc::vec::Vec<crate::Type<'_>> = v.ssa().operands(op).iter().map(|x| v.ssa().value_type(*x).clone()).collect();
             let typed = __inputs.len() == v.ssa().operands(op).len() && __outputs.len() == v.ssa().results(op).len();

@@ -9,6 +9,7 @@ use super::*;
 /// Generic form only (custom C++ syntax).
 #[mlir::op(
     "tosa.cond_if",
+    verifier,
     custom,
     results(output_list),
     traits(
@@ -122,6 +123,16 @@ impl<'a> crate::Print<'a> for IfOp<'a> {
         p.write_str(" else ")?;
         p.region(parts.else_graph, else_args)?;
         p.attr_dict("", &attrs, &[])
+    }
+}
+
+impl<'a> crate::VerifyOp<'a> for IfOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            super::Rules::graphs(ssa, op, ["'then_graph'", "'else_graph'"], 1)?;
+            Ok(())
+        })
     }
 }
 

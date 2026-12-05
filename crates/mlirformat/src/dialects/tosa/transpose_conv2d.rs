@@ -11,6 +11,7 @@ use super::*;
 /// result overflows.
 #[mlir::op(
     "tosa.transpose_conv2d",
+    verifier,
     format = "$input `,` $weight `,` $bias `,` $input_zp `,` $weight_zp attr-dict `:` functional-type($input $weight $bias $input_zp $weight_zp, $output)",
     results(output),
     traits(
@@ -190,6 +191,16 @@ pub struct TransposeConv2DOp<'a> {
     pub input_zp_ty: Type<'a>,
     pub weight_zp_ty: Type<'a>,
     pub output: Type<'a>,
+}
+
+impl<'a> crate::VerifyOp<'a> for TransposeConv2DOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            super::Rules::window_attrs(ssa, op, &[("stride", 1)])?;
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

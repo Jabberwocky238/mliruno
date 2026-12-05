@@ -11,6 +11,7 @@ use super::*;
 /// Generic form only (custom C++ syntax).
 #[mlir::op(
     "tosa.max_pool2d",
+    verifier,
     results(output),
     traits(
         AlwaysSpeculatableImplTrait,
@@ -70,6 +71,16 @@ pub struct MaxPool2dOp<'a> {
     pub nan_mode: Option<Attribute<'a>>,
     pub input_ty: Type<'a>,
     pub output: Type<'a>,
+}
+
+impl<'a> crate::VerifyOp<'a> for MaxPool2dOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            super::Rules::window_attrs(ssa, op, &[("kernel", 1), ("stride", 1), ("pad", 0)])?;
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

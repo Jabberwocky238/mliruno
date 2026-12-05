@@ -7,6 +7,7 @@ use super::*;
 /// are broadcast compatible are allowed.
 #[mlir::op(
     "tosa.assert_equal_shape",
+    verifier,
     format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2,)",
     traits(
         TosaOp,
@@ -30,6 +31,16 @@ pub struct AssertEqualShapeOp<'a> {
     pub input1_ty: Type<'a>,
     #[dtype(strip = "tosa.shape")]
     pub input2_ty: Type<'a>,
+}
+
+impl<'a> crate::VerifyOp<'a> for AssertEqualShapeOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            super::Rules::same_shape_ranks(ssa, op)?;
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

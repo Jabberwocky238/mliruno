@@ -10,6 +10,7 @@ use super::*;
 /// result overflows.
 #[mlir::op(
     "tosa.conv3d",
+    verifier,
     format = "$input `,` $weight `,` $bias `,` $input_zp `,` $weight_zp attr-dict `:` functional-type($input $weight $bias $input_zp $weight_zp, $output)",
     results(output),
     traits(
@@ -191,6 +192,16 @@ pub struct Conv3DOp<'a> {
     pub input_zp_ty: Type<'a>,
     pub weight_zp_ty: Type<'a>,
     pub output: Type<'a>,
+}
+
+impl<'a> crate::VerifyOp<'a> for Conv3DOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            super::Rules::window_attrs(ssa, op, &[("pad", 0), ("stride", 1), ("dilation", 1)])?;
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

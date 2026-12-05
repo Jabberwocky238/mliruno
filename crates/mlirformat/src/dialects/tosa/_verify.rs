@@ -8,7 +8,6 @@ use crate::{Attribute, Extended, Parser, R, Signedness, Type};
 pub(crate) struct Tosa;
 
 /// The ops of trait `TosaShapeOperatorWithSameRanks`
-const SAME_RANKS: &[&str] = &["tosa.add_shape", "tosa.assert_equal_shape", "tosa.div_ceil_shape", "tosa.div_floor_shape", "tosa.exp2_shape", "tosa.log2_ceil_shape", "tosa.log2_floor_shape", "tosa.max_shape", "tosa.min_shape", "tosa.mod_shape", "tosa.mul_shape", "tosa.sub_shape"];
 
 impl Tosa {
     /// The rank of a `!tosa.shape<N>`
@@ -18,20 +17,7 @@ impl Tosa {
         body.as_deref()?.trim().strip_prefix('<')?.strip_suffix('>')?.trim().parse().ok()
     }
 
-    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-    /// `verifyTosaShapeOperatorWithSameRanks`
-    pub(super) fn same_ranks(op: &Operation<'_>) -> Result<(), String> {
-        let ranks = |tys: &[Type<'_>]| tys.iter().map(Self::shape_rank).collect::<Option<Vec<u64>>>();
-        let (Some(ins), Some(outs)) = (ranks(&op.ty.inputs), ranks(&op.ty.results)) else { return Ok(()) };
-        let Some(r) = ins.first() else { return Ok(()) };
-        if ins.iter().any(|x| x != r) {
-            return Err("operands don't have matching ranks".into());
-        }
-        if outs.iter().any(|x| x != r) {
-            return Err("result shape has different rank than operands".into());
-        }
-        Ok(())
-    }
+    
 
     /// `errorIfTypeOrShapeMismatch` of two lists of types
     pub(super) fn lists(a: &[&Type<'_>], na: &str, b: &[&Type<'_>], nb: &str) -> Result<(), String> {
@@ -50,40 +36,7 @@ impl Tosa {
         Ok(())
     }
 
-    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-    /// The `tosa.cond_if` and `tosa.while_loop` verifiers' checks of their values and graphs
-    pub(super) fn control(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
-        let (names, skip): (&[&str], usize) = match &*op.name {
-            "tosa.cond_if" => (&["'then_graph'", "'else_graph'"], 1),
-            "tosa.while_loop" => (&["'cond_graph'", "'body_graph'"], 0),
-            _ => return Ok(()),
-        };
-        let (Some(ir), true) = (v.ir(), op.ty.inputs.len() == op.operands.len() && op.regions.len() == 2) else { return Ok(()) };
-        let inputs: Vec<&Type<'_>> = op.ty.inputs.iter().skip(skip).collect();
-        let outputs: Vec<&Type<'_>> = op.ty.results.iter().collect();
-        if skip == 0 {
-            Self::lists(&inputs, "'input_list'", &outputs, "'output_list'")?;
-        }
-        let mut yields = Vec::new();
-        for (r, name) in op.regions.iter().zip(names) {
-            let Some(b) = ir.blocks(*r).first() else { return Ok(()) };
-            let block = ir.node(*b);
-            let args: Vec<&Type<'_>> = block.args.iter().map(|a| &a.ty).collect();
-            Self::lists(&args, &format!("{name} arguments"), &inputs, "'input_list'")?;
-            yields.push(block.ops.last().filter(|y| y.name == "tosa.yield" && y.ty.inputs.len() == y.operands.len()));
-        }
-        // the results the graphs yield: an `if`'s each its outputs, a `while`'s body its inputs
-        for (k, y) in yields.iter().enumerate() {
-            let Some(y) = y else { continue };
-            let ys: Vec<&Type<'_>> = y.ty.inputs.iter().collect();
-            match skip {
-                1 => Self::lists(&ys, &format!("{} results", names[k]), &outputs, "'output_list'")?,
-                _ if k == 1 => Self::lists(&ys, &format!("{} results", names[k]), &inputs, "'input_list'")?,
-                _ => {}
-            }
-        }
-        Ok(())
-    }
+    
 
     /// The values of a `array<i64: ..>` property (`None`: not one)
     pub(super) fn ints<'a, O: crate::Registry<'a>>(ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId, name: &str) -> Option<Vec<i64>> {
@@ -100,34 +53,9 @@ impl Tosa {
         }
     }
 
-    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-    /// `verifyConvOpErrorIf` and `verifyPoolingOpImpl`'s checks of the attributes
-    pub(super) fn windows(op: &Operation<'_>) -> Result<(), String> {
-        let checks: &[(&str, i64)] = match &*op.name {
-            "tosa.conv2d" | "tosa.conv3d" | "tosa.depthwise_conv2d" => &[("pad", 0), ("stride", 1), ("dilation", 1)],
-            "tosa.avg_pool2d" | "tosa.max_pool2d" => &[("kernel", 1), ("stride", 1), ("pad", 0)],
-            "tosa.transpose_conv2d" => &[("stride", 1)],
-            _ => return Ok(()),
-        };
-        for (name, least) in checks {
-            if let Some(xs) = Self::ints(op, name)
-                && xs.iter().any(|x| x < least)
-            {
-                let what = if *name == "pad" { "padding" } else { name };
-                let got: Vec<String> = xs.iter().map(i64::to_string).collect();
-                return Err(format!("expect all {what} values to be >= {least}, got {}", got.join(", ")));
-            }
-        }
-        Ok(())
-    }
+    
 
-    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-    /// Checks of ops' verifiers that read one attribute against a rank
-    pub(super) fn ranks(op: &Operation<'_>) -> Result<(), String> {
-        let input = op.ty.inputs.first().filter(|_| op.ty.inputs.len() == op.operands.len());
-        
-        Ok(())
-    }
+    
 
     /// The dims of a ranked tensor, `None` for a dynamic one
     pub(super) fn dims(t: &Type<'_>) -> Option<Vec<Option<i64>>> {
@@ -235,21 +163,7 @@ impl Tosa {
         Ok(())
     }
 
-    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-    pub(super) fn more(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
-        let typed = op.ty.inputs.len() == op.operands.len() && op.ty.results.len() == op.results.len();
-        if !typed {
-            return Ok(());
-        }
-        fn elem<'t>(t: Option<&'t Type<'t>>) -> Option<&'t Type<'t>> {
-            match t {
-                Some(Type::Shaped(s)) => Some(&*s.elem),
-                _ => None,
-            }
-        }
-        
-        Ok(())
-    }
+    
 
     /// The integers of the `tosa.const_shape` / `tosa.const` defining a value (one for a splat;
     /// `None`: not one, or not known)
@@ -304,30 +218,9 @@ impl Tosa {
             .collect()
     }
 
-    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-    /// Shape checks of `tosa.matmul`, `tosa.matmul_t`, `tosa.mul`, `tosa.rescale`, `tosa.slice`,
-    /// `tosa.slice_shape` and `tosa.pad`
-    pub(super) fn shapes(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
-        if op.ty.inputs.len() != op.operands.len() || op.ty.results.len() != op.results.len() {
-            return Ok(());
-        }
-        let (ins, out) = (&op.ty.inputs, op.ty.results.first());
-        let dims = |i: usize| ins.get(i).and_then(Self::dims);
-        
-        Ok(())
-    }
+    
 
-    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-    pub(super) fn op_why(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
-        if SAME_RANKS.contains(&&*op.name) {
-            Self::same_ranks(op)?;
-        }
-        Self::windows(op)?;
-        Self::ranks(op)?;
-        Self::more(v, op)?;
-        Self::shapes(v, op)?;
-        Self::control(v, op)
-    }
+    
 }
 
 impl Tosa {
@@ -383,20 +276,6 @@ impl Tosa {
     }
 }
 
-#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-impl DialectRules for Tosa {
-    #[inline]
-    fn namespace(&self) -> &str {
-        "tosa"
-    }
-
-
-
-    fn op(&self, v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), Invalid> {
-        Self::op_why(v, op).map_err(|why| Invalid::DialectOp { op: op.name.to_string(), why })
-    }
-}
-
 impl crate::VerifyDialect for super::TosaDialect<'_> {
     #[inline]
     fn dense_element(elem: &Type<'_>, a: &Attribute<'_>) -> Option<bool> {
@@ -410,5 +289,75 @@ impl crate::VerifyDialect for super::TosaDialect<'_> {
             }
             _ => Ok(()),
         }
+    }
+}
+
+/// The checks of tosa's ops, each called by its op's `VerifyOp`, on the SSA
+impl Tosa {
+    /// The types of `vs`
+    pub(super) fn types_of<'a, O: crate::Registry<'a>>(ssa: &mlircontext::SSA<'a, O>, vs: &[mlircontext::ValueId]) -> Vec<Type<'a>> {
+        vs.iter().map(|v| ssa.value_type(*v).clone()).collect()
+    }
+
+    /// The shape ops of one rank: their operands' and results' `!tosa.shape<N>`
+    pub(super) fn same_shape_ranks<'a, O: crate::Registry<'a>>(ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId) -> Result<(), String> {
+        let ranks = |tys: Vec<Type<'_>>| tys.iter().map(Self::shape_rank).collect::<Option<Vec<u64>>>();
+        let (Some(ins), Some(outs)) = (ranks(Self::types_of(ssa, ssa.operands(op))), ranks(Self::types_of(ssa, ssa.results(op)))) else { return Ok(()) };
+        let Some(r) = ins.first() else { return Ok(()) };
+        if ins.iter().any(|x| x != r) {
+            return Err("operands don't have matching ranks".into());
+        }
+        if outs.iter().any(|x| x != r) {
+            return Err("result shape has different rank than operands".into());
+        }
+        Ok(())
+    }
+
+    /// `verifyConvOpErrorIf` / `verifyPoolingOpImpl`: each of the attributes `checks` at least its least
+    pub(super) fn window_attrs<'a, O: crate::Registry<'a>>(ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId, checks: &[(&str, i64)]) -> Result<(), String> {
+        for (name, least) in checks {
+            if let Some(xs) = Self::ints(ssa, op, name)
+                && xs.iter().any(|x| x < least)
+            {
+                let what = if *name == "pad" { "padding" } else { name };
+                let got: Vec<String> = xs.iter().map(i64::to_string).collect();
+                return Err(format!("expect all {what} values to be >= {least}, got {}", got.join(", ")));
+            }
+        }
+        Ok(())
+    }
+
+    /// `tosa.cond_if` (`skip` 1: its condition) / `tosa.while_loop` (0): its graphs' arguments and
+    /// yields against its inputs and outputs (`names`: the graphs')
+    pub(super) fn graphs<'a, O: crate::Registry<'a>>(ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId, names: [&str; 2], skip: usize) -> Result<(), String> {
+        if ssa.regions(op).len() != 2 {
+            return Ok(());
+        }
+        let ins = Self::types_of(ssa, ssa.operands(op));
+        let outs = Self::types_of(ssa, ssa.results(op));
+        let inputs: Vec<&Type<'_>> = ins.iter().skip(skip).collect();
+        let outputs: Vec<&Type<'_>> = outs.iter().collect();
+        if skip == 0 {
+            Self::lists(&inputs, "'input_list'", &outputs, "'output_list'")?;
+        }
+        let mut yields = Vec::new();
+        for (r, name) in ssa.regions(op).iter().zip(names) {
+            let Some(&b) = ssa.blocks(*r).first() else { return Ok(()) };
+            let arg_tys = Self::types_of(ssa, ssa.args(b));
+            let args: Vec<&Type<'_>> = arg_tys.iter().collect();
+            Self::lists(&args, &format!("{name} arguments"), &inputs, "'input_list'")?;
+            yields.push(ssa.last_op(b).filter(|y| ssa.name(*y) == "tosa.yield").map(|y| Self::types_of(ssa, ssa.operands(y))));
+        }
+        // the results the graphs yield: an `if`'s each its outputs, a `while`'s body its inputs
+        for (k, y) in yields.iter().enumerate() {
+            let Some(y) = y else { continue };
+            let ys: Vec<&Type<'_>> = y.iter().collect();
+            match skip {
+                1 => Self::lists(&ys, &format!("{} results", names[k]), &outputs, "'output_list'")?,
+                _ if k == 1 => Self::lists(&ys, &format!("{} results", names[k]), &inputs, "'input_list'")?,
+                _ => {}
+            }
+        }
+        Ok(())
     }
 }

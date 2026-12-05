@@ -6,6 +6,7 @@ use super::*;
 /// Computation of raising two to the power of each element in input.
 #[mlir::op(
     "tosa.exp2_shape",
+    verifier,
     format = "$input attr-dict `:` functional-type($input, $output)",
     results(output),
     traits(
@@ -29,6 +30,16 @@ pub struct Exp2ShapeOp<'a> {
     pub input_ty: Type<'a>,
     #[dtype(strip = "tosa.shape")]
     pub output: Type<'a>,
+}
+
+impl<'a> crate::VerifyOp<'a> for Exp2ShapeOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            super::Rules::same_shape_ranks(ssa, op)?;
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

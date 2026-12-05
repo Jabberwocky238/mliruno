@@ -11,6 +11,7 @@ use super::*;
 /// Generic form only (custom C++ syntax).
 #[mlir::op(
     "tosa.while_loop",
+    verifier,
     custom,
     results(output_list),
     traits(
@@ -93,6 +94,16 @@ impl<'a> crate::Print<'a> for WhileOp<'a> {
         p.write_str(" do ")?;
         p.region(parts.body_graph, body_args)?;
         p.attr_dict("attributes ", &attrs, &[])
+    }
+}
+
+impl<'a> crate::VerifyOp<'a> for WhileOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            super::Rules::graphs(ssa, op, ["'cond_graph'", "'body_graph'"], 0)?;
+            Ok(())
+        })
     }
 }
 

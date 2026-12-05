@@ -6,6 +6,7 @@ use super::*;
 /// Elementwise divide of input1 by input2. The result of the divide is rounded up.
 #[mlir::op(
     "tosa.div_ceil_shape",
+    verifier,
     format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2, $output)",
     results(output),
     traits(
@@ -34,6 +35,16 @@ pub struct DivCeilShapeOp<'a> {
     pub input2_ty: Type<'a>,
     #[dtype(strip = "tosa.shape")]
     pub output: Type<'a>,
+}
+
+impl<'a> crate::VerifyOp<'a> for DivCeilShapeOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            super::Rules::same_shape_ranks(ssa, op)?;
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]
