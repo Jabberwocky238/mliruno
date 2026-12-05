@@ -34,6 +34,16 @@ impl<'a, O: GpuRegistry<'a>> DialectRewrites<'a, O> for mlirformat::gpu::GpuDial
         BothPatterns<<BarrierOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<MemcpyOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<WaitOp<'a> as Canonicalize<'a, O>>::Patterns, (SimplifyDimOfAllocOp, ())>>>,
     >;
     type Constants = NoConstants;
+
+    // upstream's inliner interface of the dialect: its ops may be inlined anywhere
+
+    fn is_legal_to_inline_op(_: &mlircontext::SSA<'a, O>, _: mlircontext::OpId, _: mlircontext::RegionId, _: bool) -> bool {
+        true
+    }
+
+    fn is_legal_to_inline_region(_: &mlircontext::SSA<'a, O>, _: mlircontext::RegionId, _: mlircontext::RegionId, _: bool) -> bool {
+        true
+    }
 }
 
 // The dialect's ops of mlirpass's interfaces (none listed yet)

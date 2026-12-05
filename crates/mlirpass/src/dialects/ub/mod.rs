@@ -13,6 +13,16 @@ impl<'a, O: mlirformat::Registry<'a> + Contains<PoisonOp<'a>>> DialectRewrites<'
     type Folds = (PoisonOp<'a>, ());
     type Canonicalizations = ();
     type Constants = UbConstants;
+
+    // upstream's inliner interface of the dialect: its ops may be inlined anywhere
+
+    fn is_legal_to_inline_op(_: &mlircontext::SSA<'a, O>, _: mlircontext::OpId, _: mlircontext::RegionId, _: bool) -> bool {
+        true
+    }
+
+    fn is_legal_to_inline_region(_: &mlircontext::SSA<'a, O>, _: mlircontext::RegionId, _: mlircontext::RegionId, _: bool) -> bool {
+        true
+    }
 }
 
 /// A poison's value: its `value` property, `#ub.poison` where it has none

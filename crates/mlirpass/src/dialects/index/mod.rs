@@ -32,6 +32,16 @@ impl<'a, O: Registry + Contains<ConstantOp<'a>> + Contains<AddOp<'a>> + Contains
     type Folds = (ConstantOp<'a>, (AddOp<'a>, (SubOp<'a>, (MulOp<'a>, (DivSOp<'a>, (DivUOp<'a>, (RemSOp<'a>, (RemUOp<'a>, (MaxSOp<'a>, (MaxUOp<'a>, (MinSOp<'a>, (MinUOp<'a>, (ShlOp<'a>, (ShrSOp<'a>, (ShrUOp<'a>, (AndOp<'a>, (OrOp<'a>, (XOrOp<'a>, ()))))))))))))))))));
     type Canonicalizations = ();
     type Constants = IndexConstants;
+
+    // upstream's inliner interface of the dialect: its ops may be inlined anywhere
+
+    fn is_legal_to_inline_op(_: &mlircontext::SSA<'a, O>, _: mlircontext::OpId, _: mlircontext::RegionId, _: bool) -> bool {
+        true
+    }
+
+    fn is_legal_to_inline_region(_: &mlircontext::SSA<'a, O>, _: mlircontext::RegionId, _: mlircontext::RegionId, _: bool) -> bool {
+        true
+    }
 }
 
 // The dialect's ops of mlirpass's interfaces (none listed yet)

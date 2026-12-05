@@ -34,6 +34,16 @@ impl<'a, O: TensorRegistry<'a>> DialectRewrites<'a, O> for mlirformat::tensor::T
     type Folds = (tensor::ConcatOp<'a>, (tensor::DimOp<'a>, (tensor::ExtractOp<'a>, (tensor::FromElementsOp<'a>, (tensor::GatherOp<'a>, (tensor::InsertOp<'a>, (tensor::RankOp<'a>, (tensor::ReshapeOp<'a>, (tensor::ExpandShapeOp<'a>, (tensor::CollapseShapeOp<'a>, (tensor::ExtractSliceOp<'a>, (tensor::InsertSliceOp<'a>, (tensor::PadOp<'a>, (tensor::SplatOp<'a>, ()))))))))))))));
     type Canonicalizations = BothPatterns<<tensor::BitcastOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<tensor::CastOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<tensor::CollapseShapeOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<tensor::ConcatOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<tensor::DimOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<tensor::EmptyOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<tensor::ExpandShapeOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<tensor::ExtractOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<tensor::ExtractSliceOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<tensor::GenerateOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<tensor::InsertSliceOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<tensor::PadOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<tensor::ParallelInsertSliceOp<'a> as Canonicalize<'a, O>>::Patterns, ()>>>>>>>>>>>>>;
     type Constants = ArithConstants;
+
+    // upstream's inliner interface of the dialect: its ops may be inlined anywhere
+
+    fn is_legal_to_inline_op(_: &mlircontext::SSA<'a, O>, _: mlircontext::OpId, _: mlircontext::RegionId, _: bool) -> bool {
+        true
+    }
+
+    fn is_legal_to_inline_region(_: &mlircontext::SSA<'a, O>, _: mlircontext::RegionId, _: mlircontext::RegionId, _: bool) -> bool {
+        true
+    }
 }
 
 // The dialect's ops of mlirpass's interfaces (none listed yet)

@@ -44,6 +44,16 @@ impl<'a, O: MemrefRegistry<'a>> DialectRewrites<'a, O> for mlirformat::memref::M
     type Folds = (memref::AssumeAlignmentOp<'a>, (memref::LoadOp<'a>, (memref::CastOp<'a>, (memref::DeallocOp<'a>, (memref::PrefetchOp<'a>, (memref::StoreOp<'a>, (memref::AtomicRMWOp<'a>, (memref::CopyOp<'a>, (memref::DimOp<'a>, (memref::RankOp<'a>, (memref::MemorySpaceCastOp<'a>, (memref::ReinterpretCastOp<'a>, (memref::ExpandShapeOp<'a>, (memref::CollapseShapeOp<'a>, (memref::SubViewOp<'a>, (memref::ViewOp<'a>, (memref::ExtractStridedMetadataOp<'a>, (memref::TransposeOp<'a>, ()))))))))))))))))));
     type Canonicalizations = BothPatterns<<memref::AllocaOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<memref::AllocaScopeOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<memref::CollapseShapeOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<memref::CopyOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<memref::DimOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<memref::ExpandShapeOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<memref::AllocOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<memref::ReallocOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<memref::ReinterpretCastOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<memref::SubViewOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<memref::ViewOp<'a> as Canonicalize<'a, O>>::Patterns, ()>>>>>>>>>>>;
     type Constants = ArithConstants;
+
+    // upstream's inliner interface of the dialect: its ops may be inlined anywhere
+
+    fn is_legal_to_inline_op(_: &mlircontext::SSA<'a, O>, _: mlircontext::OpId, _: mlircontext::RegionId, _: bool) -> bool {
+        true
+    }
+
+    fn is_legal_to_inline_region(_: &mlircontext::SSA<'a, O>, _: mlircontext::RegionId, _: mlircontext::RegionId, _: bool) -> bool {
+        true
+    }
 }
 
 // The dialect's ops of mlirpass's interfaces

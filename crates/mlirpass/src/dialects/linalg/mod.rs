@@ -28,6 +28,16 @@ impl<'a, O: LinalgRegistry<'a>> DialectRewrites<'a, O> for mlirformat::linalg::L
     type Folds = LinalgFolds<'a>;
     type Canonicalizations = BothPatterns<<linalg::Broadcast<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<linalg::Copy<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<linalg::Generic<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<linalg::PackOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<linalg::Transpose<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<linalg::UnPackOp<'a> as Canonicalize<'a, O>>::Patterns, (EraseDeadLinalgOp, (FoldTensorCastConsumerOp, (InferStaticShapeOfOperands, (FoldConcatsOfFill, (FoldFillWithTensorExtract, (FoldFillWithPad, (FoldFillWithCollapse, (FoldFillWithExpand, (FoldInsertPadIntoFill, ())))))))))>>>>>>;
     type Constants = ArithConstants;
+
+    // upstream's inliner interface of the dialect: its ops may be inlined anywhere
+
+    fn is_legal_to_inline_op(_: &mlircontext::SSA<'a, O>, _: mlircontext::OpId, _: mlircontext::RegionId, _: bool) -> bool {
+        true
+    }
+
+    fn is_legal_to_inline_region(_: &mlircontext::SSA<'a, O>, _: mlircontext::RegionId, _: mlircontext::RegionId, _: bool) -> bool {
+        true
+    }
 }
 
 // The dialect's ops of mlirpass's interfaces (none listed yet)

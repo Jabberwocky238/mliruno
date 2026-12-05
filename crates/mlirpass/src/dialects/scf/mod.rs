@@ -27,6 +27,16 @@ impl<'a, O: ScfRegistry<'a>> DialectRewrites<'a, O> for mlirformat::scf::ScfDial
     type Folds = (scf::If<'a>, ());
     type Canonicalizations = BothPatterns<<scf::ExecuteRegion<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<scf::For<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<scf::ForallOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<scf::If<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<scf::ParallelOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<scf::While<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<scf::IndexSwitch<'a> as Canonicalize<'a, O>>::Patterns, (DimOfForallOp, ())>>>>>>>;
     type Constants = ArithConstants;
+
+    // upstream's inliner interface of the dialect: its ops may be inlined anywhere
+
+    fn is_legal_to_inline_op(_: &mlircontext::SSA<'a, O>, _: mlircontext::OpId, _: mlircontext::RegionId, _: bool) -> bool {
+        true
+    }
+
+    fn is_legal_to_inline_region(_: &mlircontext::SSA<'a, O>, _: mlircontext::RegionId, _: mlircontext::RegionId, _: bool) -> bool {
+        true
+    }
 }
 
 // The dialect's ops of mlirpass's interfaces

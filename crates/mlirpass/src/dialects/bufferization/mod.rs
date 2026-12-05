@@ -62,6 +62,16 @@ impl<'a, O: BufferizationRegistry<'a>> DialectRewrites<'a, O> for mlirformat::bu
     type Folds = (CloneOp<'a>, (ToBufferOp<'a>, (ToTensorOp<'a>, ())));
     type Canonicalizations = BothPatterns<<AllocTensorOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<CloneOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<DeallocOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<ToBufferOp<'a> as Canonicalize<'a, O>>::Patterns, <ToTensorOp<'a> as Canonicalize<'a, O>>::Patterns>>>>;
     type Constants = NoConstants;
+
+    // upstream's inliner interface of the dialect: its ops may be inlined anywhere
+
+    fn is_legal_to_inline_op(_: &mlircontext::SSA<'a, O>, _: mlircontext::OpId, _: mlircontext::RegionId, _: bool) -> bool {
+        true
+    }
+
+    fn is_legal_to_inline_region(_: &mlircontext::SSA<'a, O>, _: mlircontext::RegionId, _: mlircontext::RegionId, _: bool) -> bool {
+        true
+    }
 }
 
 // The dialect's ops of mlirpass's interfaces (none listed yet)

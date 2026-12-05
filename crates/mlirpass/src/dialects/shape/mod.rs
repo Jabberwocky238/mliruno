@@ -42,6 +42,16 @@ impl<'a, O: ShapeRegistry<'a> + Contains<shape::AnyOp<'a>> + Contains<shape::Add
     type Folds = (shape::AnyOp<'a>, (shape::AddOp<'a>, (shape::MulOp<'a>, (shape::DivOp<'a>, (shape::AssumingAllOp<'a>, (shape::BroadcastOp<'a>, (shape::ConcatOp<'a>, (shape::ConstShapeOp<'a>, (shape::ConstSizeOp<'a>, (shape::ConstWitnessOp<'a>, (shape::CstrBroadcastableOp<'a>, (shape::CstrEqOp<'a>, (shape::CstrRequireOp<'a>, (shape::IndexToSizeOp<'a>, (shape::SizeToIndexOp<'a>, (shape::DimOp<'a>, (shape::ShapeEqOp<'a>, (shape::FromExtentsOp<'a>, (shape::GetExtentOp<'a>, (shape::IsBroadcastableOp<'a>, (shape::RankOp<'a>, (shape::NumElementsOp<'a>, (shape::MaxOp<'a>, (shape::MinOp<'a>, (shape::SplitAtOp<'a>, (shape::ToExtentTensorOp<'a>, ()))))))))))))))))))))))))));
     type Canonicalizations = BothPatterns<<shape::AssumingOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<shape::AssumingAllOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<shape::BroadcastOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<shape::CstrBroadcastableOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<shape::CstrEqOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<shape::IndexToSizeOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<shape::IsBroadcastableOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<shape::RankOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<shape::ShapeOfOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<shape::SizeToIndexOp<'a> as Canonicalize<'a, O>>::Patterns, (TensorCastConstShape, (ShapeOfCastExtentTensor, (ExtractFromShapeOfExtentTensor, ())))>>>>>>>>>>;
     type Constants = ShapeConstants;
+
+    // upstream's inliner interface of the dialect: its ops may be inlined anywhere
+
+    fn is_legal_to_inline_op(_: &mlircontext::SSA<'a, O>, _: mlircontext::OpId, _: mlircontext::RegionId, _: bool) -> bool {
+        true
+    }
+
+    fn is_legal_to_inline_region(_: &mlircontext::SSA<'a, O>, _: mlircontext::RegionId, _: mlircontext::RegionId, _: bool) -> bool {
+        true
+    }
 }
 
 // The dialect's ops of mlirpass's interfaces (none listed yet)

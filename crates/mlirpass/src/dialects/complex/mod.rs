@@ -31,6 +31,16 @@ impl<'a, O: ComplexRegistry<'a> + Contains<ConstantOp<'a>> + Contains<BitcastOp<
     type Folds = (ConstantOp<'a>, (BitcastOp<'a>, (CreateOp<'a>, (ReOp<'a>, (ImOp<'a>, (AddOp<'a>, (SubOp<'a>, (NegOp<'a>, (LogOp<'a>, (ExpOp<'a>, (ConjOp<'a>, (MulOp<'a>, (DivOp<'a>, ())))))))))))));
     type Canonicalizations = BothPatterns<<BitcastOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<ImOp<'a> as Canonicalize<'a, O>>::Patterns, <ReOp<'a> as Canonicalize<'a, O>>::Patterns>>;
     type Constants = ComplexConstants;
+
+    // upstream's inliner interface of the dialect: its ops may be inlined anywhere
+
+    fn is_legal_to_inline_op(_: &mlircontext::SSA<'a, O>, _: mlircontext::OpId, _: mlircontext::RegionId, _: bool) -> bool {
+        true
+    }
+
+    fn is_legal_to_inline_region(_: &mlircontext::SSA<'a, O>, _: mlircontext::RegionId, _: mlircontext::RegionId, _: bool) -> bool {
+        true
+    }
 }
 
 /// complex's constants (upstream `ComplexDialect::materializeConstant`): a `complex.constant` of a

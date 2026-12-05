@@ -58,6 +58,16 @@ impl<'a, O: Registry + Contains<mlirformat::arith::Constant<'a>> + Contains<AbsF
     type Folds = (AbsF<'a>, (CeilOp<'a>, (FloorOp<'a>, (RoundEvenOp<'a>, (CopySignOp<'a>, (AbsIOp<'a>, (CountLeadingZerosOp<'a>, (CountTrailingZerosOp<'a>, (CtPopOp<'a>, (IPowIOp<'a>, (RsqrtOp<'a>, (FPowIOp<'a>, (SincosOp<'a>, (IsFiniteOp<'a>, (IsInfOp<'a>, (IsNaNOp<'a>, (IsNormalOp<'a>, (Atan2Op<'a>, (PowFOp<'a>, (SqrtOp<'a>, (RoundOp<'a>, (TruncOp<'a>, (ExpM1Op<'a>, (AcosOp<'a>, (AcoshOp<'a>, (AsinOp<'a>, (AsinhOp<'a>, (AtanOp<'a>, (AtanhOp<'a>, (CosOp<'a>, (CoshOp<'a>, (SinOp<'a>, (SinhOp<'a>, (ErfOp<'a>, (ErfcOp<'a>, (LogOp<'a>, (Log2Op<'a>, (Log10Op<'a>, (Log1pOp<'a>, (ExpOp<'a>, (Exp2Op<'a>, (TanOp<'a>, (TanhOp<'a>, (CbrtOp<'a>, ()))))))))))))))))))))))))))))))))))))))))))));
     type Canonicalizations = ();
     type Constants = ArithConstants;
+
+    // upstream's inliner interface of the dialect: its ops may be inlined anywhere
+
+    fn is_legal_to_inline_op(_: &mlircontext::SSA<'a, O>, _: mlircontext::OpId, _: mlircontext::RegionId, _: bool) -> bool {
+        true
+    }
+
+    fn is_legal_to_inline_region(_: &mlircontext::SSA<'a, O>, _: mlircontext::RegionId, _: mlircontext::RegionId, _: bool) -> bool {
+        true
+    }
 }
 
 // The dialect's ops of mlirpass's interfaces (none listed yet)

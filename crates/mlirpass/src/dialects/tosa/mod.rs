@@ -65,6 +65,16 @@ impl<'a, O: TosaRegistry<'a>> DialectRewrites<'a, O> for mlirformat::tosa::TosaD
     type Folds = (tosa::ConstOp<'a>, (tosa::ConstShapeOp<'a>, (tosa::AddOp<'a>, (tosa::SubOp<'a>, (tosa::MulOp<'a>, (tosa::IntDivOp<'a>, (tosa::GreaterOp<'a>, (tosa::GreaterEqualOp<'a>, (tosa::EqualOp<'a>, (tosa::CastOp<'a>, (tosa::ReduceAllOp<'a>, (tosa::ReduceAnyOp<'a>, (tosa::ReduceMaxOp<'a>, (tosa::ReduceMinOp<'a>, (tosa::ReduceProductOp<'a>, (tosa::ReduceSumOp<'a>, (tosa::ReshapeOp<'a>, (tosa::PadOp<'a>, (tosa::ResizeOp<'a>, (tosa::ReverseOp<'a>, (tosa::SliceOp<'a>, (tosa::SelectOp<'a>, (tosa::TileOp<'a>, (tosa::TransposeOp<'a>, (tosa::NegateOp<'a>, (tosa::AbsOp<'a>, (tosa::ReciprocalOp<'a>, (tosa::ArgMaxOp<'a>, (tosa::DimOp<'a>, (tosa::AddShapeOp<'a>, (tosa::SubShapeOp<'a>, (tosa::MulShapeOp<'a>, (tosa::DivCeilShapeOp<'a>, (tosa::DivFloorShapeOp<'a>, (tosa::ModShapeOp<'a>, (tosa::MaxShapeOp<'a>, (tosa::MinShapeOp<'a>, (tosa::Exp2ShapeOp<'a>, (tosa::Log2CeilShapeOp<'a>, (tosa::Log2FloorShapeOp<'a>, (tosa::ConcatShapeOp<'a>, (tosa::SliceShapeOp<'a>, ()))))))))))))))))))))))))))))))))))))))))));
     type Canonicalizations = BothPatterns<<tosa::AvgPool2dOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<tosa::AvgPool2dAdaptiveOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<tosa::CastOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<tosa::CastToBlockScaledOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<tosa::ClampOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<tosa::ConcatOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<tosa::Conv2DOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<tosa::DepthwiseConv2DOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<tosa::MaxPool2dOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<tosa::MaxPool2dAdaptiveOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<tosa::RowGatherOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<tosa::SelectOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<tosa::SliceOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<tosa::TileOp<'a> as Canonicalize<'a, O>>::Patterns, BothPatterns<<tosa::TransposeOp<'a> as Canonicalize<'a, O>>::Patterns, ()>>>>>>>>>>>>>>>;
     type Constants = TosaConstants;
+
+    // upstream's inliner interface of the dialect: its ops may be inlined anywhere
+
+    fn is_legal_to_inline_op(_: &mlircontext::SSA<'a, O>, _: mlircontext::OpId, _: mlircontext::RegionId, _: bool) -> bool {
+        true
+    }
+
+    fn is_legal_to_inline_region(_: &mlircontext::SSA<'a, O>, _: mlircontext::RegionId, _: mlircontext::RegionId, _: bool) -> bool {
+        true
+    }
 }
 
 // The dialect's ops of mlirpass's interfaces (none listed yet)

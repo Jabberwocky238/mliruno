@@ -4,6 +4,7 @@
 mod bubble_down_memory_space_casts;
 mod canonicalize;
 mod cse;
+mod inline;
 mod control_flow_sink;
 mod licm;
 mod mem2reg;
@@ -16,6 +17,7 @@ mod trivial_dce;
 pub use bubble_down_memory_space_casts::BubbleDownMemorySpaceCasts;
 pub use canonicalize::Canonicalizer;
 pub use cse::{cse, equivalent, Cse};
+pub use inline::{InlineRegistry, Inliner};
 pub use control_flow_sink::ControlFlowSink;
 pub use licm::LoopInvariantCodeMotion;
 pub use mem2reg::{Mem2Reg, Mem2RegRegistry};
