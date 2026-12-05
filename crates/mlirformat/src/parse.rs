@@ -794,6 +794,10 @@ impl<'a, 'd, O: crate::Registry<'a>> Parser<'a, 'd, O> {
                 Extended { name, body: Some(b), params } if let Some(b) = self.unaliased(b) => {
                     Type::Extended(alloc::boxed::Box::new(Extended { name: name.clone(), body: Some(Str::Owned(b)), params: params.clone() }))
                 }
+                // an LLVM type written across lines, as MLIR holds (and prints) it
+                #[cfg(feature = "dialect.llvm")]
+                Extended { name, body: Some(b), .. } if name.starts_with("llvm.") && b.contains(|c: char| c.is_whitespace() && c != ' ')
+                    && let Ok(l) = crate::dialects::llvm::LlvmType::try_from(&Type::Extended(alloc::boxed::Box::new(e.clone()))) => l.into(),
                 _ => Type::Extended(alloc::boxed::Box::new(e)),
             }),
             _ => self.keyword_ty(),
