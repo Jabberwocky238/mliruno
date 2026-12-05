@@ -522,7 +522,7 @@ impl<'f> Combiner<'f> {
             let insts = self.f.block(b).insts.clone();
             for &i in insts.iter().rev() {
                 let inst = self.f.inst(i);
-                if inst.op.is_terminator() || matches!(inst.op, Op::LandingPad { .. }) {
+                if inst.op.is_terminator() || inst.op.is_eh_pad() {
                     continue;
                 }
                 if !self.users[i.0 as usize].is_empty() {
@@ -684,7 +684,10 @@ impl<'f> Combiner<'f> {
     fn sink(&mut self, i: InstId, dest: BlockId) -> bool {
         let inst = self.f.inst(i);
         match &inst.op {
-            Op::Phi { .. } | Op::Alloca { .. } | Op::LandingPad { .. } => return false,
+            Op::Phi { .. } | Op::Alloca { .. } => return false,
+            op if op.is_eh_pad() => return false,
+            // not into a block that ends in a catchswitch (no place to put it)
+            _ if self.f.terminator(dest).is_some_and(|t| matches!(self.f.inst(t).op, Op::CatchSwitch { .. })) => return false,
             Op::Load {
                 volatile, atomic, ..
             } => {
@@ -715,7 +718,7 @@ impl<'f> Combiner<'f> {
         let insts = &self.f.block(dest).insts;
         let pos = insts
             .iter()
-            .position(|&x| !matches!(self.f.inst(x).op, Op::Phi { .. } | Op::LandingPad { .. }))
+            .position(|&x| !matches!(self.f.inst(x).op, Op::Phi { .. }) && !self.f.inst(x).op.is_eh_pad())
             .unwrap_or(insts.len());
         self.f.block_mut(dest).insts.insert(pos, i);
         self.block[i.0 as usize] = Some(dest);
@@ -805,6 +808,20 @@ impl<'f> Combiner<'f> {
             Op::InsertValue(_) => match simplify(&self.query(i), i) {
                 Some(v) => self.replace(i, v),
                 None => self.insert_value(i),
+            },
+            // a constant index as an i64 (`getPreferredVectorIndex`)
+            op @ (Op::ExtractElement | Op::InsertElement) => match simplify(&self.query(i), i) {
+                Some(v) => self.replace(i, v),
+                None => {
+                    let k = if op == Op::ExtractElement { 1 } else { 2 };
+                    match int_of(&self.arg(i, k)) {
+                        Some((w, v)) if w != 64 && v <= u128::from(u64::MAX) => {
+                            self.replace_operand(i, k, Value::Const(Constant::int(64, v)));
+                            Act::Same
+                        }
+                        _ => Act::Nothing,
+                    }
+                }
             },
             _ => match simplify(&self.query(i), i) {
                 Some(v) => self.replace(i, v),
@@ -2790,6 +2807,11 @@ mod tests {
             include_str!("../../tests/opt/instcombine/implied.ll"),
             include_str!("../../tests/opt/instcombine/implied.expected.ll"),
         );
+    }
+
+    #[test]
+    fn not_into_a_catchswitch() {
+        check("instcombine", include_str!("../../tests/opt/instcombine/catchswitch.ll"), include_str!("../../tests/opt/instcombine/catchswitch.expected.ll"));
     }
 
     #[test]

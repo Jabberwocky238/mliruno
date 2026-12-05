@@ -1498,6 +1498,53 @@ impl Parser {
                 }
                 Op::LandingPad { cleanup, catch }
             }
+            "catchswitch" => {
+                self.expect_word("within")?;
+                args.push(self.operand(&Type::Token)?);
+                self.expect('[')?;
+                let mut handlers = Vec::new();
+                while !self.eat(']') {
+                    handlers.push(self.label(f, sc)?);
+                    self.eat(',');
+                }
+                self.expect_word("unwind")?;
+                let unwind = if self.eat_word("to") {
+                    self.expect_word("caller")?;
+                    None
+                } else {
+                    Some(self.label(f, sc)?)
+                };
+                ty = Type::Token;
+                Op::CatchSwitch { handlers, unwind }
+            }
+            w @ ("catchpad" | "cleanuppad") => {
+                self.expect_word("within")?;
+                args.push(self.operand(&Type::Token)?);
+                self.expect('[')?;
+                while !self.eat(']') {
+                    args.push(self.typed_operand()?.1);
+                    self.eat(',');
+                }
+                ty = Type::Token;
+                if w == "catchpad" { Op::CatchPad } else { Op::CleanupPad }
+            }
+            "catchret" => {
+                self.expect_word("from")?;
+                args.push(self.operand(&Type::Token)?);
+                self.expect_word("to")?;
+                Op::CatchRet(self.label(f, sc)?)
+            }
+            "cleanupret" => {
+                self.expect_word("from")?;
+                args.push(self.operand(&Type::Token)?);
+                self.expect_word("unwind")?;
+                if self.eat_word("to") {
+                    self.expect_word("caller")?;
+                    Op::CleanupRet(None)
+                } else {
+                    Op::CleanupRet(Some(self.label(f, sc)?))
+                }
+            }
             "phi" => {
                 let fmf = self.flags().fmf;
                 ty = self.ty()?;

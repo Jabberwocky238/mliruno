@@ -429,7 +429,7 @@ impl State<'_> {
         let mut pred_loads: Vec<(BlockId, Option<Value>)> = Vec::new();
         let mut split: Vec<BlockId> = Vec::new();
         let mut hoist: Vec<(BlockId, InstId)> = Vec::new();
-        let lands = f.block(load_bb).insts.first().is_some_and(|&x| matches!(f.inst(x).op, Op::LandingPad { .. }));
+        let lands = f.block(load_bb).insts.first().is_some_and(|&x| f.inst(x).op.is_eh_pad());
         for pred in Self::llvm_preds(&preds, load_bb, &[]) {
             if self.fully_available(f, &preds, pred, &mut states) {
                 continue;

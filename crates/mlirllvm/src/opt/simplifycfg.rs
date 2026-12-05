@@ -1215,7 +1215,8 @@ pub(super) fn merge_into_predecessor(f: &mut Function, b: BlockId, cache: &mut P
         return false;
     }
     let Some(pt) = f.terminator(p) else { return false };
-    if matches!(f.inst(pt).op, Op::Invoke { .. }) {
+    // isSpecialTerminator
+    if matches!(f.inst(pt).op, Op::Invoke { .. } | Op::CatchSwitch { .. } | Op::CatchRet(_) | Op::CleanupRet(_) | Op::Resume) {
         return false;
     }
     let succs = f.successors(p);

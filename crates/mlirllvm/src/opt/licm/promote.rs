@@ -712,9 +712,13 @@ impl Promoter<'_> {
     pub(super) fn run(&self, f: &mut Function, dt: &DomTree, loops: &Loops, k: usize) -> bool {
         let Some(pre) = loops.preheader(f, dt, k) else { return false };
         let exits = loops.exits(f, k);
+        // no store can go into a catchswitch's block
+        if exits.iter().any(|&x| f.terminator(x).is_some_and(|t| matches!(f.inst(t).op, Op::CatchSwitch { .. }))) {
+            return false;
+        }
         // each exit's first instruction after its phis: the stores go before it
         // each exit's first insertion point: after its phis and a landingpad
-        let points: Vec<Option<InstId>> = exits.iter().map(|&x| f.block(x).insts.iter().copied().find(|&i| !f.is_phi(i) && !matches!(f.inst(i).op, Op::LandingPad { .. }))).collect();
+        let points: Vec<Option<InstId>> = exits.iter().map(|&x| f.block(x).insts.iter().copied().find(|&i| !f.is_phi(i) && !f.inst(i).op.is_eh_pad())).collect();
         let names = f.names();
         let mut at = vec![None; f.insts.len()];
         for (b, i) in f.walk() {

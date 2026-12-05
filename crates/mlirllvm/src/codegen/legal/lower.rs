@@ -102,6 +102,11 @@ fn what(op: &Op) -> &'static str {
         Op::Call(_) => "call",
         Op::Invoke { .. } => "invoke",
         Op::LandingPad { .. } => "landingpad",
+        Op::CatchSwitch { .. } => "catchswitch",
+        Op::CatchPad => "catchpad",
+        Op::CleanupPad => "cleanuppad",
+        Op::CatchRet(_) => "catchret",
+        Op::CleanupRet(_) => "cleanupret",
         Op::Phi { .. } => "phi",
         Op::ExtractValue(_) => "extractvalue",
         Op::InsertValue(_) => "insertvalue",
@@ -1118,7 +1123,9 @@ impl<'x, 'i> Tr<'x, 'i> {
             Op::Fence(a) => {
                 self.emit(lir::Op::Fence(a.ordering), Vec::new(), &[]);
             }
-            Op::Invoke { .. } | Op::LandingPad { .. } | Op::Resume => return Err(Error("exceptions are not supported yet".into())),
+            Op::Invoke { .. } | Op::LandingPad { .. } | Op::Resume | Op::CatchSwitch { .. } | Op::CatchPad | Op::CleanupPad | Op::CatchRet(_) | Op::CleanupRet(_) => {
+                return Err(Error("exceptions are not supported yet".into()));
+            }
             Op::IndirectBr(_) => return Err(Error("indirectbr is not compiled".into())),
             Op::Phi { .. } => return Err(Error("a phi after the start of a block".into())),
         }

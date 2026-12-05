@@ -280,6 +280,10 @@ impl Sinker<'_> {
                 {
                     continue;
                 }
+                // not into a catchswitch's block (isNotUsedOrFoldableInLoop)
+                if outside.iter().any(|&pn| at[pn.0 as usize].and_then(|x| f.terminator(x)).is_some_and(|t| matches!(f.inst(t).op, Op::CatchSwitch { .. }))) {
+                    continue;
+                }
                 // canSplitPredecessors: no exit reached from an indirectbr
                 let indirect = |x: BlockId| {
                     f.layout.iter().any(|&p| {
@@ -338,7 +342,7 @@ impl Sinker<'_> {
             .block(x)
             .insts
             .iter()
-            .position(|&y| !f.is_phi(y) && !matches!(f.inst(y).op, Op::LandingPad { .. }))
+            .position(|&y| !f.is_phi(y) && !f.inst(y).op.is_eh_pad())
             .unwrap_or(f.block(x).insts.len());
         let new = f.new_inst(inst);
         f.block_mut(x).insts.insert(first, new);

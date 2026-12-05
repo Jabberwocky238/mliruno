@@ -35,7 +35,7 @@ impl State<'_> {
         let mut names: Option<BTreeSet<String>> = None;
         let mut changed = false;
         for b in depth_first(f, self.entry) {
-            if b == self.entry || f.block(b).insts.first().is_some_and(|&i| matches!(f.inst(i).op, Op::LandingPad { .. })) {
+            if b == self.entry || f.block(b).insts.first().is_some_and(|&i| f.inst(i).op.is_eh_pad()) {
                 continue;
             }
             // a predecessor unreachable or by a back edge: nothing here is done (as LLVM finds

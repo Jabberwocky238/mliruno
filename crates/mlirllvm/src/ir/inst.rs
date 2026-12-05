@@ -19,6 +19,9 @@
 //! | `Gep` | the base, the indices |
 //! | `Call`, `Invoke` | the callee, the arguments, the operand bundles' operands |
 //! | `LandingPad` | the clauses' values |
+//! | `CatchSwitch` | the parent pad (`none`) |
+//! | `CatchPad`, `CleanupPad` | the parent (a catchswitch, a pad or `none`), the arguments |
+//! | `CatchRet`, `CleanupRet` | the pad |
 //! | `Phi` | the incoming values (their blocks are in the op) |
 //! | `ExtractValue` | the aggregate |
 //! | `InsertValue` | the aggregate, the element |
@@ -76,6 +79,14 @@ pub enum Op {
     Call(Call),
     Invoke { call: Call, normal: BlockId, unwind: BlockId },
     LandingPad { cleanup: bool, catch: Vec<bool> },
+    /// `catchswitch within %p [label %h, ...] unwind label %u` (`to caller`: none).
+    CatchSwitch { handlers: Vec<BlockId>, unwind: Option<BlockId> },
+    CatchPad,
+    CleanupPad,
+    /// `catchret from %cp to label %b`
+    CatchRet(BlockId),
+    /// `cleanupret from %cp unwind label %u` (`to caller`: none).
+    CleanupRet(Option<BlockId>),
     Phi { blocks: Vec<BlockId>, fmf: FastMath },
     ExtractValue(Vec<u32>),
     InsertValue(Vec<u32>),
@@ -92,7 +103,12 @@ pub enum Op {
 impl Op {
     /// Whether it ends a block.
     pub fn is_terminator(&self) -> bool {
-        matches!(self, Self::Ret | Self::Br(_) | Self::CondBr(..) | Self::Switch { .. } | Self::IndirectBr(_) | Self::Unreachable | Self::Resume | Self::Invoke { .. })
+        matches!(self, Self::Ret | Self::Br(_) | Self::CondBr(..) | Self::Switch { .. } | Self::IndirectBr(_) | Self::CatchSwitch { .. } | Self::CatchRet(_) | Self::CleanupRet(_) | Self::Unreachable | Self::Resume | Self::Invoke { .. })
+    }
+
+    /// Whether it begins an exception handler (LLVM's `isEHPad`).
+    pub fn is_eh_pad(&self) -> bool {
+        matches!(self, Self::LandingPad { .. } | Self::CatchSwitch { .. } | Self::CatchPad | Self::CleanupPad)
     }
 
     /// The blocks it branches to.
@@ -102,6 +118,9 @@ impl Op {
             Self::CondBr(t, f) => alloc::vec![*t, *f],
             Self::Switch { default, cases } => core::iter::once(*default).chain(cases.iter().map(|c| c.1)).collect(),
             Self::IndirectBr(bs) => bs.clone(),
+            Self::CatchSwitch { handlers, unwind } => handlers.iter().copied().chain(*unwind).collect(),
+            Self::CatchRet(b) => alloc::vec![*b],
+            Self::CleanupRet(u) => u.iter().copied().collect(),
             Self::Invoke { normal, unwind, .. } => alloc::vec![*normal, *unwind],
             _ => Vec::new(),
         }
@@ -114,6 +133,9 @@ impl Op {
             Self::CondBr(t, f) => alloc::vec![t, f],
             Self::Switch { default, cases } => core::iter::once(default).chain(cases.iter_mut().map(|c| &mut c.1)).collect(),
             Self::IndirectBr(bs) => bs.iter_mut().collect(),
+            Self::CatchSwitch { handlers, unwind } => handlers.iter_mut().chain(unwind.iter_mut()).collect(),
+            Self::CatchRet(b) => alloc::vec![b],
+            Self::CleanupRet(u) => u.iter_mut().collect(),
             Self::Invoke { normal, unwind, .. } => alloc::vec![normal, unwind],
             _ => Vec::new(),
         }

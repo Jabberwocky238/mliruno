@@ -667,6 +667,49 @@ impl Writer<'_> {
                     self.typed(f, v)?;
                 }
             }
+            Op::CatchSwitch { handlers, unwind } => {
+                f.write_str("catchswitch within ")?;
+                self.value(f, &a[0])?;
+                f.write_str(" [")?;
+                for (k, b) in handlers.iter().enumerate() {
+                    if k > 0 {
+                        f.write_str(", ")?;
+                    }
+                    self.label(f, *b)?;
+                }
+                f.write_str("] unwind ")?;
+                match unwind {
+                    Some(u) => self.label(f, *u)?,
+                    None => f.write_str("to caller")?,
+                }
+            }
+            Op::CatchPad | Op::CleanupPad => {
+                f.write_str(if inst.op == Op::CatchPad { "catchpad within " } else { "cleanuppad within " })?;
+                self.value(f, &a[0])?;
+                f.write_str(" [")?;
+                for (k, v) in a[1..].iter().enumerate() {
+                    if k > 0 {
+                        f.write_str(", ")?;
+                    }
+                    self.typed(f, v)?;
+                }
+                f.write_str("]")?;
+            }
+            Op::CatchRet(b) => {
+                f.write_str("catchret from ")?;
+                self.value(f, &a[0])?;
+                f.write_str(" to ")?;
+                self.label(f, *b)?;
+            }
+            Op::CleanupRet(u) => {
+                f.write_str("cleanupret from ")?;
+                self.value(f, &a[0])?;
+                f.write_str(" unwind ")?;
+                match u {
+                    Some(u) => self.label(f, *u)?,
+                    None => f.write_str("to caller")?,
+                }
+            }
             Op::Phi { blocks, fmf } => {
                 f.write_str("phi")?;
                 write_fmf(f, *fmf)?;

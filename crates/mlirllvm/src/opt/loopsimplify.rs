@@ -106,7 +106,7 @@ fn simplify_one(
                     .filter(|&p| !l.contains(p) && dt.is_reachable(p)),
             );
             // (no edge of an indirectbr split: the loop is left without one)
-            if !outside.is_empty() && !outside.iter().any(|&p| indirect(f, p)) {
+            if !outside.is_empty() && !outside.iter().any(|&p| indirect(f, p)) && !pad(f, h) {
                 let blocks = l.blocks.clone();
                 let pre = split_predecessors(f, h, &outside, ".preheader");
                 place_carefully(f, pre, &outside, &blocks);
@@ -130,7 +130,7 @@ fn simplify_one(
                 seen.push(s);
                 let ps = unique(preds(dt, s).into_iter());
                 let inside: Vec<BlockId> = ps.iter().copied().filter(|&p| l.contains(p)).collect();
-                if inside.len() != ps.len() && !inside.iter().any(|&p| indirect(f, p)) {
+                if inside.len() != ps.len() && !inside.iter().any(|&p| indirect(f, p)) && !pad(f, s) {
                     rewrite.push((s, inside));
                 }
             }
@@ -171,6 +171,12 @@ fn simplify_one(
         changed |= simplify_header_phis(f, h);
         return changed;
     }
+}
+
+/// Whether block `b` begins an exception handler: its predecessors not split (LLVM's
+/// `canSplitPredecessors`; a landingpad's way of it, `.split-lp`, is not here).
+fn pad(f: &Function, b: BlockId) -> bool {
+    f.block(b).insts.iter().find(|&&i| !f.is_phi(i)).is_some_and(|&i| f.inst(i).op.is_eh_pad())
 }
 
 /// Whether block `b` ends in an `indirectbr` (whose edges cannot be split).

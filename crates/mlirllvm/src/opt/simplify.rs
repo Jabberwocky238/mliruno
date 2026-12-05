@@ -1226,8 +1226,7 @@ pub fn removable(inst: &Inst) -> bool {
         | Op::AtomicRmw { .. }
         | Op::CmpXchg { .. }
         | Op::Fence(_)
-        | Op::VaArg
-        | Op::LandingPad { .. } => false,
-        op => !op.is_terminator(),
+        | Op::VaArg => false,
+        op => !op.is_terminator() && !op.is_eh_pad(),
     }
 }

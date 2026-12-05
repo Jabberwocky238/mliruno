@@ -928,7 +928,11 @@ impl<'s> Solver<'s> {
         match &inst.op {
             Op::Phi { .. } => self.visit_phi(i),
             Op::Ret => self.visit_ret(i),
-            Op::Br(_) | Op::CondBr(..) | Op::Switch { .. } | Op::IndirectBr(_) => self.visit_terminator(i),
+            Op::Br(_) | Op::CondBr(..) | Op::Switch { .. } | Op::IndirectBr(_) | Op::CatchRet(_) | Op::CleanupRet(_) => self.visit_terminator(i),
+            Op::CatchSwitch { .. } => {
+                self.mark_overdefined(Key::I(i.0));
+                self.visit_terminator(i);
+            }
             Op::Invoke { .. } => {
                 self.visit_call(i);
                 self.visit_terminator(i);
@@ -1135,7 +1139,8 @@ impl<'s> Solver<'s> {
                     }
                 }
             }
-            Op::Invoke { .. } => ok.iter_mut().for_each(|x| *x = true),
+            // (every successor of any other terminator)
+            Op::Invoke { .. } | Op::CatchSwitch { .. } | Op::CatchRet(_) | Op::CleanupRet(_) => ok.iter_mut().for_each(|x| *x = true),
             // the block of a known address only (none if it is not one of them); every one
             // else, unless the address is unknown
             Op::IndirectBr(bs) => {
@@ -2000,6 +2005,11 @@ mod tests {
     #[test]
     fn branches() {
         check("sccp", include_str!("../../tests/opt/sccp/branches.ll"), include_str!("../../tests/opt/sccp/branches.expected.ll"));
+    }
+
+    #[test]
+    fn funclets() {
+        check("sccp", include_str!("../../tests/opt/sccp/funclet.ll"), include_str!("../../tests/opt/sccp/funclet.expected.ll"));
     }
 
     #[test]

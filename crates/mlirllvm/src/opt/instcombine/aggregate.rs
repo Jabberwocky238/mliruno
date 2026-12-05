@@ -133,7 +133,7 @@ impl Combiner<'_> {
         let new_phi = self.insert(Inst { op: Op::Phi { blocks: blocks.clone(), fmf: Default::default() }, ty: agg_ty, args: aggs, name }, pn);
         self.add(new_phi);
         // the extract after the phis, named as the phi was
-        let at = self.f.block(b).insts.iter().copied().find(|&x| !matches!(self.f.inst(x).op, Op::Phi { .. } | Op::LandingPad { .. }))?;
+        let at = self.f.block(b).insts.iter().copied().find(|&x| !matches!(self.f.inst(x).op, Op::Phi { .. }) && !self.f.inst(x).op.is_eh_pad())?;
         let name = self.f.inst_mut(pn).name.take();
         let ev = self.insert(Inst { op: Op::ExtractValue(idx), ty: phi.ty.clone(), args: vec![Value::Inst(new_phi)], name }, at);
         self.add(ev);
