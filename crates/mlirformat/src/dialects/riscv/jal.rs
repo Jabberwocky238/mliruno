@@ -3,11 +3,12 @@
 //! 编码与共用实现见 `link.rs`。
 
 use alloc::string::String;
+use alloc::vec::Vec;
 
-use mlircontext::{Context, Op, Operation, OperationState};
+use mlircontext::{Context, Op, Operation, OperationState, ValueId};
 
 use super::link::{Fields, Form, Kind};
-use super::reg::Gpr;
+use super::reg::{AnyReg, Gpr};
 use super::symbol::PcRel;
 use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
 
@@ -18,19 +19,23 @@ pub struct Jal {
     pub rd: Gpr,
     /// 目标：符号或已知偏移
     pub target: PcRel,
+    /// 隐式读（返回值、调用参数，同 LLVM MIR 的 `implicit $x10`）；汇编不打印
+    pub implicit_uses: Vec<ValueId>,
+    /// 隐式写（物理寄存器：调用返回值、调用破坏的寄存器）；汇编不打印
+    pub implicit_defs: Vec<AnyReg>,
 }
 
 const FORM: Form = Form { op: "riscv.jal", kind: Kind::Jal, rvc: &[] };
 
 impl From<Fields> for Jal {
     fn from(f: Fields) -> Self {
-        Self { rd: f.rd, target: f.target }
+        Self { rd: f.rd, target: f.target, implicit_uses: f.implicit_uses, implicit_defs: f.implicit_defs }
     }
 }
 
 impl Jal {
     fn fields(&self) -> Fields {
-        Fields { rd: self.rd, target: self.target.clone(), ..Fields::default() }
+        Fields { rd: self.rd, target: self.target.clone(), implicit_uses: self.implicit_uses.clone(), implicit_defs: self.implicit_defs.clone(), ..Fields::default() }
     }
 }
 

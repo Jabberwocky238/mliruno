@@ -103,7 +103,7 @@ impl Form {
     }
 
     pub(super) fn ir_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Fields, ParseError> {
-        let IrParts { operands, symbol, pcrel, attrs, results } = ir_parse(ssa, p, 1, &["imm", "c"])?;
+        let IrParts { operands, symbol, pcrel, attrs, results, .. } = ir_parse(ssa, p, 1, &["imm", "c"])?;
         let Ok(rd) = gpr_result(&results) else {
             return p.err("结果必须是 !riscv.x");
         };
@@ -116,7 +116,7 @@ impl Form {
 
     pub(super) fn ir_print(&self, f: &Fields, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
         let attrs: Vec<(&str, i64)> = f.imm.imm().map(|v| ("imm", v)).into_iter().chain(rvc::c_ir(f.c)).collect();
-        ir_print_lo(ssa, p, &[f.rs1], f.imm.ir_ref(), &attrs, &[Type::from(f.rd)])
+        ir_print_lo(ssa, p, &[f.rs1], f.imm.ir_ref(), &[], &attrs, &[Type::from(f.rd)])
     }
 
     pub(super) fn asm_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Fields, ParseError> {

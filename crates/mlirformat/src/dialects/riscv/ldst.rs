@@ -134,7 +134,7 @@ impl Form {
     }
 
     pub(super) fn ir_parse<'a, R: Reg>(&self, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Fields<R>, ParseError> {
-        let IrParts { operands, symbol, pcrel, attrs, results } = ir_parse(ssa, p, if self.store { 2 } else { 1 }, &["offset", "c"])?;
+        let IrParts { operands, symbol, pcrel, attrs, results, .. } = ir_parse(ssa, p, if self.store { 2 } else { 1 }, &["offset", "c"])?;
         let Some(offset) = Lo12::from_ir(symbol, pcrel, attrs[0]) else {
             return p.err("应为 12 位有符号的 `offset`、一个符号或 `pcrel_lo(..)`");
         };
@@ -155,9 +155,9 @@ impl Form {
     pub(super) fn ir_print<R: Reg>(&self, f: &Fields<R>, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
         let attrs: Vec<(&str, i64)> = f.offset.imm().map(|v| ("offset", v)).into_iter().chain(rvc::c_ir(f.c)).collect();
         if self.store {
-            ir_print_lo(ssa, p, &[f.data, f.rs1], f.offset.ir_ref(), &attrs, &[])
+            ir_print_lo(ssa, p, &[f.data, f.rs1], f.offset.ir_ref(), &[], &attrs, &[])
         } else {
-            ir_print_lo(ssa, p, &[f.rs1], f.offset.ir_ref(), &attrs, &[f.rd.ty()])
+            ir_print_lo(ssa, p, &[f.rs1], f.offset.ir_ref(), &[], &attrs, &[f.rd.ty()])
         }
     }
 

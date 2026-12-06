@@ -3,10 +3,12 @@
 //! 编码与共用实现见 `link.rs`。
 
 use alloc::string::String;
+use alloc::vec::Vec;
 
 use mlircontext::{Context, Op, Operation, OperationState, Traits, ValueId};
 
 use super::link::{Fields, Form, Kind};
+use super::reg::AnyReg;
 use super::symbol::Lo12;
 use super::rvc::Rvc;
 use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
@@ -20,19 +22,23 @@ pub struct Jr {
     pub offset: Lo12,
     /// 压缩编码：`None` 随方言（开了 C 且编得出就压），`Some(false)` 不压，`Some(true)` 必须压（汇编写成 `c.` 形式）
     pub c: Option<bool>,
+    /// 隐式读（返回值、调用参数，同 LLVM MIR 的 `implicit $x10`）；汇编不打印
+    pub implicit_uses: Vec<ValueId>,
+    /// 隐式写（物理寄存器：调用返回值、调用破坏的寄存器）；汇编不打印
+    pub implicit_defs: Vec<AnyReg>,
 }
 
 const FORM: Form = Form { op: "riscv.jr", kind: Kind::Jr, rvc: &[Rvc::Jr] };
 
 impl From<Fields> for Jr {
     fn from(f: Fields) -> Self {
-        Self { rs1: f.rs1, offset: f.offset, c: f.c }
+        Self { rs1: f.rs1, offset: f.offset, c: f.c, implicit_uses: f.implicit_uses, implicit_defs: f.implicit_defs }
     }
 }
 
 impl Jr {
     fn fields(&self) -> Fields {
-        Fields { rs1: self.rs1, offset: self.offset.clone(), c: self.c, ..Fields::default() }
+        Fields { rs1: self.rs1, offset: self.offset.clone(), c: self.c, implicit_uses: self.implicit_uses.clone(), implicit_defs: self.implicit_defs.clone(), ..Fields::default() }
     }
 }
 

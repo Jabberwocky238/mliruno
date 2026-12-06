@@ -309,7 +309,7 @@ pub use mulhu::Mulhu;
 pub use mulw::Mulw;
 pub use or::Or;
 pub use ori::Ori;
-pub use reg::{Fpr, Gpr};
+pub use reg::{AnyReg, Fpr, Gpr};
 pub use rem::Rem;
 pub use remu::Remu;
 pub use remuw::Remuw;

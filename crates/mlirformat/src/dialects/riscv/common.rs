@@ -144,7 +144,7 @@ pub(super) const fn rs2_of(w: u32) -> Gpr {
 
 /// IR 文字统一形式：` %a, %b, @foo+8 [k = v, ..] : ta, tb -> tr, ..`（没有 operand 时为 ` [..] : -> tr`）
 pub(super) fn ir_print(ssa: &SsaCfg<'_>, p: &Printer<'_>, operands: &[ValueId], sym: Option<&Symbol>, attrs: &[(&str, i64)], results: &[Type<'_>]) -> String {
-    ir_print_lo(ssa, p, operands, sym.map_or(IrRef::None, IrRef::Symbol), attrs, results)
+    ir_print_lo(ssa, p, operands, sym.map_or(IrRef::None, IrRef::Symbol), &[], attrs, results)
 }
 
 /// operand 之后的引用：无、符号 `@foo`、`pcrel_lo(%v)`（配对 `auipc` 的结果，类型列在 operand 类型之后）
@@ -155,8 +155,8 @@ pub(super) enum IrRef<'s> {
     PcrelLo(ValueId),
 }
 
-/// 同 [`ir_print`]，引用可以是 `pcrel_lo(%v)`
-pub(super) fn ir_print_lo(ssa: &SsaCfg<'_>, p: &Printer<'_>, operands: &[ValueId], r: IrRef<'_>, attrs: &[(&str, i64)], results: &[Type<'_>]) -> String {
+/// 同 [`ir_print`]，引用可以是 `pcrel_lo(%v)`；`implicit` 为隐式读的值（` implicit(%a, %b)`，类型列在最后）
+pub(super) fn ir_print_lo(ssa: &SsaCfg<'_>, p: &Printer<'_>, operands: &[ValueId], r: IrRef<'_>, implicit: &[ValueId], attrs: &[(&str, i64)], results: &[Type<'_>]) -> String {
     let mut out = String::new();
     for (i, v) in operands.iter().enumerate() {
         out.push_str(if i == 0 { " " } else { ", " });
@@ -175,6 +175,10 @@ pub(super) fn ir_print_lo(ssa: &SsaCfg<'_>, p: &Printer<'_>, operands: &[ValueId
             Some(v)
         }
     };
+    if !implicit.is_empty() {
+        let vs: Vec<String> = implicit.iter().map(|&v| p.value(v)).collect();
+        out.push_str(&format!(" implicit({})", vs.join(", ")));
+    }
     if !attrs.is_empty() {
         out.push_str(" [");
         for (i, (k, v)) in attrs.iter().enumerate() {
@@ -186,7 +190,7 @@ pub(super) fn ir_print_lo(ssa: &SsaCfg<'_>, p: &Printer<'_>, operands: &[ValueId
         out.push(']');
     }
     out.push_str(" :");
-    for (i, v) in operands.iter().chain(&pair).enumerate() {
+    for (i, v) in operands.iter().chain(&pair).chain(implicit).enumerate() {
         out.push_str(if i == 0 { " " } else { ", " });
         out.push_str(&format!("{}", ssa.value_type(*v)));
     }
@@ -207,6 +211,8 @@ pub(super) struct IrParts<'a> {
     pub(super) symbol: Option<Symbol>,
     /// `pcrel_lo(%v)` 的 `%v`
     pub(super) pcrel: Option<ValueId>,
+    /// `implicit(..)` 隐式读的值
+    pub(super) implicit: Vec<ValueId>,
     pub(super) attrs: Vec<Option<i64>>,
     pub(super) results: Vec<Type<'a>>,
 }
@@ -231,6 +237,19 @@ pub(super) fn ir_parse<'a>(ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>, operand
             symbol = Some(Symbol::ir_parse(p)?);
         }
     }
+    let mut implicit = Vec::new();
+    if p.eat("implicit") {
+        p.expect("(")?;
+        if !p.eat(")") {
+            loop {
+                implicit.push(p.value(ssa)?);
+                if !p.eat(",") {
+                    break;
+                }
+            }
+            p.expect(")")?;
+        }
+    }
     let mut attrs = alloc::vec![None; names.len()];
     if p.eat("[") {
         loop {
@@ -250,7 +269,7 @@ pub(super) fn ir_parse<'a>(ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>, operand
         p.expect("]")?;
     }
     p.expect(":")?;
-    for (i, &v) in vs.iter().chain(&pcrel).enumerate() {
+    for (i, &v) in vs.iter().chain(&pcrel).chain(&implicit).enumerate() {
         if i > 0 {
             p.expect(",")?;
         }
@@ -264,5 +283,5 @@ pub(super) fn ir_parse<'a>(ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>, operand
     } else {
         p.types()?
     };
-    Ok(IrParts { operands: vs, symbol, pcrel, attrs, results })
+    Ok(IrParts { operands: vs, symbol, pcrel, implicit, attrs, results })
 }

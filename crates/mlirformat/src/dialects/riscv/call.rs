@@ -3,11 +3,12 @@
 //! 编码与共用实现见 `link.rs`。
 
 use alloc::string::String;
+use alloc::vec::Vec;
 
-use mlircontext::{Context, Op, Operation, OperationState};
+use mlircontext::{Context, Op, Operation, OperationState, ValueId};
 
 use super::link::{Fields, Form, Kind};
-use super::reg::Gpr;
+use super::reg::{AnyReg, Gpr};
 use super::symbol::{PcRel, Symbol};
 use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
 
@@ -16,6 +17,10 @@ use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint,
 pub struct Call {
     /// 被调用的符号
     pub target: Symbol,
+    /// 隐式读（返回值、调用参数，同 LLVM MIR 的 `implicit $x10`）；汇编不打印
+    pub implicit_uses: Vec<ValueId>,
+    /// 隐式写（物理寄存器：调用返回值、调用破坏的寄存器）；汇编不打印
+    pub implicit_defs: Vec<AnyReg>,
 }
 
 const FORM: Form = Form { op: "riscv.call", kind: Kind::Call, rvc: &[] };
@@ -23,13 +28,13 @@ const FORM: Form = Form { op: "riscv.call", kind: Kind::Call, rvc: &[] };
 impl From<Fields> for Call {
     fn from(f: Fields) -> Self {
         let PcRel::Symbol(target) = f.target else { return Self::default() };
-        Self { target }
+        Self { target, implicit_uses: f.implicit_uses, implicit_defs: f.implicit_defs }
     }
 }
 
 impl Call {
     fn fields(&self) -> Fields {
-        Fields { rd: Gpr::RA, target: PcRel::Symbol(self.target.clone()), ..Fields::default() }
+        Fields { rd: Gpr::RA, target: PcRel::Symbol(self.target.clone()), implicit_uses: self.implicit_uses.clone(), implicit_defs: self.implicit_defs.clone(), ..Fields::default() }
     }
 }
 

@@ -209,6 +209,30 @@ impl Fpr {
     }
 }
 
+/// 任一类物理寄存器：`ret` / 调用的隐式写（返回值、调用破坏的寄存器）的类型，同 LLVM MIR 的 `implicit-def $x10`
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AnyReg {
+    X(Gpr),
+    F(Fpr),
+}
+
+impl From<AnyReg> for Type<'_> {
+    fn from(r: AnyReg) -> Self {
+        match r {
+            AnyReg::X(g) => g.into(),
+            AnyReg::F(f) => f.into(),
+        }
+    }
+}
+
+impl TryFrom<&Type<'_>> for AnyReg {
+    type Error = ();
+
+    fn try_from(t: &Type<'_>) -> Result<Self, ()> {
+        Gpr::try_from(t).map(Self::X).or_else(|_| Fpr::try_from(t).map(Self::F))
+    }
+}
+
 impl TryFrom<&Type<'_>> for Fpr {
     type Error = ();
 

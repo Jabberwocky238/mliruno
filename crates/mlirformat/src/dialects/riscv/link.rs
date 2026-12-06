@@ -14,16 +14,20 @@
 //! - IR 文字：`jal` ` @foo : -> !riscv.x<1>` / ` [offset = 8] : -> ..`；`jalr` ` %rs1 [offset = 4] : !riscv.x<10> -> !riscv.x<1>`；
 //! - 压缩编码（C 扩展，见 `rvc.rs`）：偏移为 0 的 `jr` → `c.jr`、`jalr ra` → `c.jalr`。
 //!   `jr` ` %rs1 [offset = 0] : !riscv.x<1> -> ()`；`call` ` @foo : -> !riscv.x<1>`；`tail` ` @foo : -> ()`
+//! - 隐式读写（同 LLVM MIR 的 `implicit $x10` / `implicit-def $x10`）：返回值、调用参数、调用破坏的寄存器。
+//!   隐式读是 operand 的最后一组，IR 写作 ` implicit(%a0, %a1)`（类型列在最后）；隐式写是结果的最后一组，类型须为物理寄存器
+//!   （[`AnyReg`]），跟在链接寄存器之后。汇编不打印，读汇编 / 机器码得到空。
+//!   分组：operand `[rs1] [pcrel_lo 配对值 0/1 个] [隐式读…]`（没有基址的只有 `[隐式读…]`），结果 `[rd] [隐式写…]`。
 
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Operation, OperationState, Type, ValueId};
+use mlircontext::{Operation, OperationState, Part, Type, ValueId};
 
-use super::common::{IrParts, asm_gpr, enc_i, gpr_of, gpr_result, imm_i, ir_parse, ir_print, ir_print_lo, name, phys, rd_of, rs1_of};
+use super::common::{IrParts, IrRef, asm_gpr, enc_i, gpr_of, imm_i, ir_parse, ir_print_lo, name, phys, rd_of, rs1_of};
 use super::fixups::{CALL, JAL, check_offset, dec_j, enc_j};
-use super::reg::Gpr;
+use super::reg::{AnyReg, Gpr};
 use super::rvc::{self, Ops, Rvc};
 use super::symbol::{Lo12, PcRel, Symbol};
 use crate::{AsmCursor, AsmPrinter, Cursor, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg, Target};
@@ -59,6 +63,10 @@ pub(super) struct Fields {
     pub(super) offset: Lo12,
     /// 压缩编码：`None` 随方言，`Some(false)` 不压，`Some(true)` 必须压
     pub(super) c: Option<bool>,
+    /// 隐式读
+    pub(super) implicit_uses: Vec<ValueId>,
+    /// 隐式写（物理寄存器）
+    pub(super) implicit_defs: Vec<AnyReg>,
 }
 
 /// `auipc ra, 0`
@@ -117,14 +125,13 @@ impl Form {
     pub(super) fn state<'a>(&self, f: &Fields) -> OperationState<'a> {
         let mut s = OperationState::default();
         if self.has_base() {
-            s = s.operand(f.rs1);
-            if let Some(v) = f.offset.pair() {
-                s = s.operand(v);
-            }
+            s = s.operand(f.rs1).operands(f.offset.pair());
         }
+        s = s.operands(f.implicit_uses.iter().copied());
         if self.links() {
             s = s.result(f.rd.into());
         }
+        s = s.results(f.implicit_defs.iter().map(|&r| Type::from(r)));
         let attrs = if self.has_base() {
             f.offset.attrs("offset")
         } else {
@@ -138,35 +145,39 @@ impl Form {
             return Err(());
         }
         let mut f = Fields::default();
+        let (uses, defs) = (usize::from(self.has_base()) * 2, usize::from(self.links()));
+        if op.group_sizes(Part::Operands).len() != uses + 1 || op.group_sizes(Part::Results).len() != defs + 1 {
+            return Err(());
+        }
+        f.implicit_uses = op.operand_group(uses).to_vec();
+        f.implicit_defs = op.result_types()[op.group_range(Part::Results, defs)].iter().map(phys_reg).collect::<Result<_, _>>()?;
         if self.has_base() {
-            let (rs1, pair) = match *op.operands() {
-                [rs1] => (rs1, None),
-                [rs1, pair] => (rs1, Some(pair)),
-                _ => return Err(()),
-            };
-            f.rs1 = rs1;
-            f.offset = Lo12::from_op(op, "offset", pair)?;
-        } else {
-            if !op.operands().is_empty() {
+            let (&[rs1], pair) = (op.operand_group(0), op.operand_group(1)) else { return Err(()) };
+            if pair.len() > 1 {
                 return Err(());
             }
+            f.rs1 = rs1;
+            f.offset = Lo12::from_op(op, "offset", pair.first().copied())?;
+        } else {
             f.target = PcRel::from_attrs(op)?;
             if self.pseudo() && !matches!(f.target, PcRel::Symbol(_)) {
                 return Err(());
             }
         }
         if self.links() {
-            f.rd = gpr_result(op.result_types())?;
-        } else if !op.results().is_empty() {
-            return Err(());
+            let r = op.group_range(Part::Results, 0);
+            if r.len() != 1 {
+                return Err(());
+            }
+            f.rd = Gpr::try_from(&op.result_types()[r.start])?;
         }
         f.c = rvc::c_from_attrs(op)?;
         Ok(f)
     }
 
     pub(super) fn ir_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Fields, ParseError> {
-        let IrParts { operands, symbol, pcrel, attrs, results } = ir_parse(ssa, p, usize::from(self.has_base()), &["offset", "c"])?;
-        let mut f = Fields::default();
+        let IrParts { operands, symbol, pcrel, implicit, attrs, results } = ir_parse(ssa, p, usize::from(self.has_base()), &["offset", "c"])?;
+        let mut f = Fields { implicit_uses: implicit, ..Fields::default() };
         if self.has_base() {
             f.rs1 = operands[0];
             let Some(offset) = Lo12::from_ir(symbol, pcrel, attrs[0]) else {
@@ -183,25 +194,31 @@ impl Form {
                 _ => return p.err(if self.pseudo() { "应为一个符号" } else { "应为 `offset` 或一个符号" }),
             };
         }
+        let mut rest = results.as_slice();
         if self.links() {
-            let Ok(rd) = gpr_result(&results) else { return p.err("结果必须是 !riscv.x") };
+            let Some((Ok(rd), tail)) = rest.split_first().map(|(t, tail)| (Gpr::try_from(t), tail)) else { return p.err("结果必须是 !riscv.x") };
             f.rd = rd;
-        } else if !results.is_empty() {
-            return p.err(format!("{} 没有结果", self.op));
+            rest = tail;
         }
+        let Ok(defs) = rest.iter().map(phys_reg).collect::<Result<Vec<_>, _>>() else {
+            return p.err("隐式写的结果须为物理寄存器");
+        };
+        f.implicit_defs = defs;
         f.c = rvc::c_from_ir(attrs[1]).or_else(|e| p.err(e))?;
         Ok(f)
     }
 
     pub(super) fn ir_print(&self, f: &Fields, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let results: Vec<Type<'_>> = if self.links() { alloc::vec![f.rd.into()] } else { Vec::new() };
+        let mut results: Vec<Type<'_>> = if self.links() { alloc::vec![f.rd.into()] } else { Vec::new() };
+        results.extend(f.implicit_defs.iter().map(|&r| Type::from(r)));
+        let uses = &f.implicit_uses;
         if self.has_base() {
             let attrs: Vec<(&str, i64)> = f.offset.imm().map(|v| ("offset", v)).into_iter().chain(rvc::c_ir(f.c)).collect();
-            ir_print_lo(ssa, p, &[f.rs1], f.offset.ir_ref(), &attrs, &results)
+            ir_print_lo(ssa, p, &[f.rs1], f.offset.ir_ref(), uses, &attrs, &results)
         } else {
             match &f.target {
-                PcRel::Symbol(s) => ir_print(ssa, p, &[], Some(s), &[], &results),
-                PcRel::Offset(o) => ir_print(ssa, p, &[], None, &[("offset", *o)], &results),
+                PcRel::Symbol(s) => ir_print_lo(ssa, p, &[], IrRef::Symbol(s), uses, &[], &results),
+                PcRel::Offset(o) => ir_print_lo(ssa, p, &[], IrRef::None, uses, &[("offset", *o)], &results),
             }
         }
     }
@@ -431,4 +448,14 @@ impl Form {
         }
         Ok(())
     }
+}
+
+/// 隐式写的类型：须为物理寄存器
+fn phys_reg(t: &Type<'_>) -> Result<AnyReg, ()> {
+    let r = AnyReg::try_from(t)?;
+    let num = match r {
+        AnyReg::X(g) => g.num,
+        AnyReg::F(f) => f.num,
+    };
+    num.map(|_| r).ok_or(())
 }
