@@ -1,16 +1,19 @@
 //! `MathToLlvm`：math 方言 → llvm intrinsic（对应 MLIR 的 `-convert-math-to-llvm`）。
 //!
-//! 一对一：`absf` `absi` `ceil` `copysign` `cos` `sin` `ctlz` `cttz` `ctpop` `exp` `exp2` `floor` `fma` `log` `log10`
-//! `log2` `powf` `fpowi` `round` `roundeven` `sqrt` `trunc` → 同义的 `llvm.intr.*`；
-//! 展开：`expm1` = `exp(x) - 1`，`log1p` = `log(1 + x)`，`rsqrt` = `1 / sqrt(x)`，`isnan` / `isinf` / `isfinite` /
-//! `isnormal` → `llvm.intr.is.fpclass`。
-//! 标量与一维向量直接转。其余 math op（三角反函数、双曲、`erf`、`cbrt` 等）不在这里转，留给 [`super::MathToLibm`]，
-//! 所以这一步不因剩下 math op 报错。
+//! 规则表与 MLIR `populateMathToLLVMConversionPatterns` 一致：
+//! 一对一：`absf` `absi` `ceil` `copysign` `cos` `cosh` `acos` `sin` `sinh` `asin` `tan` `tanh` `atan` `atan2`
+//! `ctlz` `cttz` `ctpop` `exp` `exp2` `floor` `fma` `log` `log10` `log2` `powf` `fpowi` `round` `roundeven` `sqrt`
+//! `trunc` → 同义的 `llvm.intr.*`（带舍入模式的 `fma` → `llvm.intr.experimental.constrained.fma`，异常行为 `ignore`）；
+//! 展开：`expm1` = `exp(x) - 1`，`rsqrt` = `1 / sqrt(x)`，`log1p` = `log(1 + x)`（只在 `approximate-log1p`，缺省开），
+//! `sincos` → `llvm.intr.sincos` + 两个 `extractvalue`，`isnan` / `isfinite` → `llvm.intr.is.fpclass`
+//! （`fcNan` / `fcFinite`）。
+//! 标量与一维向量直接转。其余 math op（`erf`、`cbrt`、`isinf` 等）不在这里转，留给 [`super::MathToLibm`] 等，
+//! 所以这一步不因剩下 math op 报错（同 MLIR：math 方言不是非法方言）。
 //!
 //! 任务拆分：隔离的子 op（函数）各自一个任务，经 `exec` 并行（[`super::Split`]）。
 
 use mlircontext::{Attribute, OpId, ShapedKind, Str, Type, ValueId};
-use mlirformat::dialects::{llvm, math};
+use mlirformat::dialects::{arith, llvm, math};
 use mlirformat::{Exec, SsaCfg};
 
 use super::{Cast, Lowering, LlvmTypes, rename_flags};
@@ -30,8 +33,16 @@ impl Default for MathToLlvm {
 impl MathToLlvm {
     /// 按 `types` 转换类型（`index` 的位宽）
     pub fn new(types: LlvmTypes) -> Self {
+        Self::with_options(types, true)
+    }
+
+    /// `approximate_log1p`：同 MLIR 的 `approximate-log1p` 选项，开时 `log1p` 展开成 `log(1 + x)`
+    pub fn with_options(types: LlvmTypes, approximate_log1p: bool) -> Self {
         let mut rules = RuleTable::new();
         register(&mut rules, types);
+        if approximate_log1p {
+            rules.add(Log1p(types));
+        }
         Self { lowering: Lowering::new(rules, &[]) }
     }
 
@@ -52,12 +63,13 @@ impl Pass for MathToLlvm {
 }
 
 fn register(t: &mut RuleTable, ty: LlvmTypes) {
-    t.add(AbsF(ty)).add(AbsI(ty)).add(Ceil(ty)).add(CopySign(ty)).add(Cos(ty)).add(Sin(ty));
+    t.add(IsNaN(ty)).add(IsFinite(ty));
+    t.add(AbsF(ty)).add(AbsI(ty)).add(Ceil(ty)).add(CopySign(ty)).add(Cos(ty)).add(Cosh(ty)).add(Acos(ty));
     t.add(Ctlz(ty)).add(Cttz(ty)).add(CtPop(ty));
-    t.add(Exp(ty)).add(Exp2(ty)).add(ExpM1(ty)).add(Floor(ty)).add(Fma(ty));
-    t.add(Log(ty)).add(Log10(ty)).add(Log2(ty)).add(Log1p(ty));
-    t.add(PowF(ty)).add(FPowI(ty)).add(Round(ty)).add(RoundEven(ty)).add(Sqrt(ty)).add(Rsqrt(ty)).add(Trunc(ty));
-    t.add(IsNaN(ty)).add(IsInf(ty)).add(IsFinite(ty)).add(IsNormal(ty));
+    t.add(Exp2(ty)).add(ExpM1(ty)).add(Exp(ty)).add(FPowI(ty)).add(Floor(ty)).add(Fma(ty)).add(ConstrainedFma(ty));
+    t.add(Log10(ty)).add(Log2(ty)).add(Log(ty)).add(PowF(ty)).add(RoundEven(ty)).add(Round(ty)).add(Rsqrt(ty));
+    t.add(Sincos(ty)).add(Sin(ty)).add(Sinh(ty)).add(Asin(ty)).add(Sqrt(ty)).add(Trunc(ty));
+    t.add(Tan(ty)).add(Tanh(ty)).add(Atan(ty)).add(Atan2(ty));
 }
 
 /// 标量或一维向量
@@ -331,6 +343,8 @@ impl<'a> Rule<'a> for Trunc {
     }
 }
 
+/// MLIR `llvm::FPClassTest`：`fcNan` = 0x3，`fcFinite` = 0x1f8
+///
 /// `llvm.intr.is.fpclass` 的类别位：signaling NaN 1、quiet NaN 2、−inf 4、−normal 8、−subnormal 16、−0 32、
 /// +0 64、+subnormal 128、+normal 256、+inf 512
 fn fpclass(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, x: ValueId, result: &Type<'_>, bits: u32, op: OpId) -> bool {
@@ -347,13 +361,6 @@ impl<'a> Rule<'a> for IsNaN {
     }
 }
 
-struct IsInf(LlvmTypes);
-impl<'a> Rule<'a> for IsInf {
-    type Root = math::IsInfOp;
-    fn rewrite(&self, r: &math::IsInfOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        fpclass(rw, &self.0, r.operand, &r.result, 0x204, op)
-    }
-}
 
 struct IsFinite(LlvmTypes);
 impl<'a> Rule<'a> for IsFinite {
@@ -363,10 +370,108 @@ impl<'a> Rule<'a> for IsFinite {
     }
 }
 
-struct IsNormal(LlvmTypes);
-impl<'a> Rule<'a> for IsNormal {
-    type Root = math::IsNormalOp;
-    fn rewrite(&self, r: &math::IsNormalOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        fpclass(rw, &self.0, r.operand, &r.result, 0x108, op)
+struct Cosh(LlvmTypes);
+impl<'a> Rule<'a> for Cosh {
+    type Root = math::CoshOp;
+    fn rewrite(&self, r: &math::CoshOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Some(([in_], res)) = args(rw, &self.0, [r.operand], &r.result, op) else { return false };
+        Cast::replace_with(rw, op, &llvm::CoshOp { in_, fastmath_flags: fm(&r.fastmath), res, ..Default::default() })
+    }
+}
+
+struct Acos(LlvmTypes);
+impl<'a> Rule<'a> for Acos {
+    type Root = math::AcosOp;
+    fn rewrite(&self, r: &math::AcosOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Some(([in_], res)) = args(rw, &self.0, [r.operand], &r.result, op) else { return false };
+        Cast::replace_with(rw, op, &llvm::ACosOp { in_, fastmath_flags: fm(&r.fastmath), res, ..Default::default() })
+    }
+}
+
+struct Sinh(LlvmTypes);
+impl<'a> Rule<'a> for Sinh {
+    type Root = math::SinhOp;
+    fn rewrite(&self, r: &math::SinhOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Some(([in_], res)) = args(rw, &self.0, [r.operand], &r.result, op) else { return false };
+        Cast::replace_with(rw, op, &llvm::SinhOp { in_, fastmath_flags: fm(&r.fastmath), res, ..Default::default() })
+    }
+}
+
+struct Asin(LlvmTypes);
+impl<'a> Rule<'a> for Asin {
+    type Root = math::AsinOp;
+    fn rewrite(&self, r: &math::AsinOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Some(([in_], res)) = args(rw, &self.0, [r.operand], &r.result, op) else { return false };
+        Cast::replace_with(rw, op, &llvm::ASinOp { in_, fastmath_flags: fm(&r.fastmath), res, ..Default::default() })
+    }
+}
+
+struct Tan(LlvmTypes);
+impl<'a> Rule<'a> for Tan {
+    type Root = math::TanOp;
+    fn rewrite(&self, r: &math::TanOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Some(([in_], res)) = args(rw, &self.0, [r.operand], &r.result, op) else { return false };
+        Cast::replace_with(rw, op, &llvm::TanOp { in_, fastmath_flags: fm(&r.fastmath), res, ..Default::default() })
+    }
+}
+
+struct Tanh(LlvmTypes);
+impl<'a> Rule<'a> for Tanh {
+    type Root = math::TanhOp;
+    fn rewrite(&self, r: &math::TanhOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Some(([in_], res)) = args(rw, &self.0, [r.operand], &r.result, op) else { return false };
+        Cast::replace_with(rw, op, &llvm::TanhOp { in_, fastmath_flags: fm(&r.fastmath), res, ..Default::default() })
+    }
+}
+
+struct Atan(LlvmTypes);
+impl<'a> Rule<'a> for Atan {
+    type Root = math::AtanOp;
+    fn rewrite(&self, r: &math::AtanOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Some(([in_], res)) = args(rw, &self.0, [r.operand], &r.result, op) else { return false };
+        Cast::replace_with(rw, op, &llvm::ATanOp { in_, fastmath_flags: fm(&r.fastmath), res, ..Default::default() })
+    }
+}
+
+struct Atan2(LlvmTypes);
+impl<'a> Rule<'a> for Atan2 {
+    type Root = math::Atan2Op;
+    fn rewrite(&self, r: &math::Atan2Op, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Some(([a, b], res)) = args(rw, &self.0, [r.lhs, r.rhs], &r.result, op) else { return false };
+        Cast::replace_with(rw, op, &llvm::ATan2Op { a, b, fastmath_flags: fm(&r.fastmath), res, ..Default::default() })
+    }
+}
+
+/// 带舍入模式的 math.fma → llvm.intr.experimental.constrained.fma（不带 fastmath，异常行为 `ignore`）
+struct ConstrainedFma(LlvmTypes);
+impl<'a> Rule<'a> for ConstrainedFma {
+    type Root = math::FmaOp;
+    fn rewrite(&self, r: &math::FmaOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Some(mode) = r.roundingmode else { return false };
+        let Some(([arg_0, arg_1, arg_2], res)) = args(rw, &self.0, [r.a, r.b, r.c], &r.result, op) else { return false };
+        let roundingmode = match mode {
+            arith::RoundingMode::downward => llvm::RoundingMode::Downward,
+            arith::RoundingMode::to_nearest_away => llvm::RoundingMode::Tonearestaway,
+            arith::RoundingMode::to_nearest_even => llvm::RoundingMode::Tonearest,
+            arith::RoundingMode::toward_zero => llvm::RoundingMode::Towardzero,
+            arith::RoundingMode::upward => llvm::RoundingMode::Upward,
+        };
+        let fp_exception_behavior = llvm::FPExceptionBehavior::Ignore;
+        Cast::replace_with(rw, op, &llvm::ConstrainedFMAIntr { arg_0, arg_1, arg_2, roundingmode, fp_exception_behavior, res, ..Default::default() })
+    }
+}
+
+/// math.sincos → llvm.intr.sincos（结果 `struct<(T, T)>`）+ 两个 extractvalue
+struct Sincos(LlvmTypes);
+impl<'a> Rule<'a> for Sincos {
+    type Root = math::SincosOp;
+    fn rewrite(&self, r: &math::SincosOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Some(([val], ty)) = args(rw, &self.0, [r.operand], &r.sin, op) else { return false };
+        let res = super::arith_to_llvm::llvm_struct(&[ty.clone(), ty.clone()]);
+        let s = Cast::make(rw, op, &llvm::SincosOp { val, fastmath_flags: fm(&r.fastmath), res: res.clone(), ..Default::default() });
+        let sin = Cast::make(rw, op, &llvm::ExtractValueOp { container: s, position: super::func_to_llvm::position(&[0]), res: ty.clone(), ..Default::default() });
+        let cos = Cast::make(rw, op, &llvm::ExtractValueOp { container: s, position: super::func_to_llvm::position(&[1]), res: ty, ..Default::default() });
+        Cast::replace(rw, op, &[sin, cos]);
+        true
     }
 }

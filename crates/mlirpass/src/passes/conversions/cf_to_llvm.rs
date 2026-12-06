@@ -2,14 +2,18 @@
 //!
 //! - 先把各跳转的后继块的参数改成转换后的类型（[`LlvmTypes`]），还没转换的使用者经转换拿回原类型；
 //! - `cf.br` / `cf.cond_br` / `cf.switch` → `llvm.br` / `llvm.cond_br` / `llvm.switch`，传给后继的值转成新类型；
-//! - `cf.assert`：条件不成立时 `llvm.intr.trap` 后 `llvm.unreachable`（拆块；不往模块里加 `abort` 声明，
-//!   这样一个函数的转换不碰函数之外，可以按函数并行）。
+//! - `cf.assert`：同 MLIR 的 `AssertOpLowering`——在 assert 处拆块，`llvm.cond_br %c, ^继续, ^失败`；`^失败` 里
+//!   把消息（`\0` 结尾的 `!llvm.array<N x i8>` 私有常量全局 `@assert_msg*`）经 `llvm.call @puts` 打出来，
+//!   再 `llvm.call @abort` 与 `llvm.unreachable`；模块里没有 `puts` / `abort` 时补上声明。
 //!
-//! 任务拆分：隔离的子 op（函数）各自一个任务，经 `exec` 并行（[`Split`]）。
+//! 任务拆分：隔离的子 op（函数）各自一个任务，经 `exec` 并行（[`Split::run_with`]）。任务里取消息地址的
+//! `llvm.mlir.addressof` 先指向占位名，连同消息交回；外层（模块）统一起不重名的全局名、建全局与声明，
+//! 再把各 `addressof` 换成真名——任务之间不共享可变状态，不用锁。
 
+use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, BlockId, OpId, ValueId};
+use mlircontext::{Attribute, BlockId, Extended, OpId, Str, Type, ValueId};
 use mlirformat::dialects::{cf, llvm};
 use mlirformat::{At, Exec, SsaCfg};
 
@@ -36,13 +40,20 @@ impl Pass for CfToLlvm {
 
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
         let name = self.name();
-        Split::run(name, cx, ssa, op, exec, &|ssa: &mut SsaCfg<'a>, root: OpId, skip: &[OpId]| self.work(name, cx, ssa, root, skip))
+        let sites = Split::run_with(name, cx, ssa, op, exec, &|ssa: &mut SsaCfg<'a>, root: OpId, skip: &[OpId], kids: Vec<Sites>| {
+            let mut sites: Sites = kids.into_iter().flatten().collect();
+            sites.extend(self.work(name, cx, ssa, root, skip)?);
+            Ok(sites)
+        })?;
+        self.messages(cx, ssa, op, sites);
+        Ok(())
     }
 }
 
 impl CfToLlvm {
-    /// 一个任务：转换 `root` 内部（`skip` 的内部除外）的 cf op
-    fn work(&self, pass: &str, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, skip: &[OpId]) -> Result<(), PassError> {
+    /// 一个任务：转换 `root` 内部（`skip` 的内部除外）的 cf op，交回各 assert 的消息地址与消息
+    fn work(&self, pass: &str, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, skip: &[OpId]) -> Result<Sites, PassError> {
+        let mut sites = Sites::new();
         let ops: Vec<OpId> = Split::ops_within(ssa, root, skip).into_iter().filter(|&o| ssa.name(o).starts_with("cf.")).collect();
         let mut b = Build::new(ssa, cx.dialects());
         // 后继块的参数先换类型
@@ -78,7 +89,7 @@ impl CfToLlvm {
             } else if let Some(x) = b.ssa.get::<cf::Switch>(o) {
                 self.switch(&mut b, &x, at);
             } else if let Some(x) = b.ssa.get::<cf::Assert>(o) {
-                assert(&mut b, o, x.arg);
+                sites.push(self.assert(&mut b, o, x.arg, x.msg));
                 continue;
             } else {
                 continue;
@@ -88,7 +99,7 @@ impl CfToLlvm {
         if let Some(o) = Split::ops_within(ssa, root, skip).into_iter().find(|&o| ssa.name(o).starts_with("cf.")) {
             return Err(PassError::new(pass, alloc::format!("`{}` 没能转换", ssa.name(o))));
         }
-        Ok(())
+        Ok(sites)
     }
 
     /// 传给块 `dest` 的值转成它（已换过类型的）参数的类型
@@ -140,21 +151,128 @@ impl CfToLlvm {
     }
 }
 
-/// `cf.assert %c`：从它后面拆块，`llvm.cond_br %c, ^ok, ^fail`，`^fail` 里 trap + unreachable
-fn assert(b: &mut Build<'_, '_>, op: OpId, cond: ValueId) {
-    let pre = b.ssa.parent_block(op).expect("op 在块里");
-    let region = b.ssa.block_parent(pre).expect("块在 region 里");
-    let ok = match b.ssa.next_op(op) {
-        Some(n) => b.ssa.split_block(n),
-        None => {
-            let i = b.index_of(pre) + 1;
-            b.ssa.insert_block(region, i)
+/// 各 assert 交回的（取消息地址的 `addressof`，消息）
+type Sites = Vec<(OpId, String)>;
+
+/// 消息全局名的前缀（同 MLIR）
+const MSG: &str = "assert_msg";
+
+impl CfToLlvm {
+    /// `cf.assert %c, "msg"`：从它这里拆块，`llvm.cond_br %c, ^ok, ^fail`；`^fail` 里 puts(msg) + abort + unreachable。
+    /// 消息地址先指向占位名，交回给外层定名
+    fn assert(&self, b: &mut Build<'_, '_>, op: OpId, cond: ValueId, msg: String) -> (OpId, String) {
+        let pre = b.ssa.parent_block(op).expect("op 在块里");
+        let region = b.ssa.block_parent(pre).expect("块在 region 里");
+        let ok = match b.ssa.next_op(op) {
+            Some(n) => b.ssa.split_block(n),
+            None => {
+                let i = b.index_of(pre) + 1;
+                b.ssa.insert_block(region, i)
+            }
+        };
+        let i = b.index_of(ok) + 1;
+        let fail = b.ssa.insert_block(region, i);
+        let at = At::End(fail);
+        let ptr = self.types.ptr();
+        let addr = b.op(&llvm::AddressOfOp { global_name: symbol(MSG), res: ptr.clone(), ..Default::default() }, at);
+        let base = b.ssa.result(addr, 0);
+        let gep = b.value(
+            &llvm::GEPOp {
+                base,
+                raw_constant_indices: Attribute::DenseArray { ty: Type::int(32), values: alloc::vec![Str::from("0")].into_boxed_slice() },
+                elem_type: Attribute::Type(msg_type(&msg)),
+                res: ptr,
+                ..Default::default()
+            },
+            at,
+        );
+        call(b, "puts", alloc::vec![gep], at);
+        call(b, "abort", Vec::new(), at);
+        b.op(&llvm::UnreachableOp::default(), at);
+        b.op(&llvm::CondBrOp { condition: cond, true_dest: ok, false_dest: fail, ..Default::default() }, At::Before(op));
+        b.ssa.erase(op);
+        (addr, msg)
+    }
+
+    /// 外层（模块 `root`）：各消息建私有常量全局（名字不与已有符号重复），`addressof` 换成真名；补 `puts` / `abort` 声明
+    fn messages(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, sites: Sites) {
+        if sites.is_empty() {
+            return;
         }
-    };
-    let i = b.index_of(ok) + 1;
-    let fail = b.ssa.insert_block(region, i);
-    b.op(&llvm::Trap::default(), At::End(fail));
-    b.op(&llvm::UnreachableOp::default(), At::End(fail));
-    b.op(&llvm::CondBrOp { condition: cond, true_dest: ok, false_dest: fail, ..Default::default() }, At::Before(op));
-    b.ssa.erase(op);
+        let Some(&r) = ssa.regions(root).first() else { return };
+        let Some(&top) = ssa.blocks(r).first() else { return };
+        let mut taken: Vec<String> = ssa
+            .block_ops(top)
+            .filter_map(|o| match ssa.attrs(o).iter().find(|a| a.name == "sym_name")?.value.as_ref()? {
+                Attribute::Str { lit, .. } => Some(String::from(&**lit)),
+                _ => None,
+            })
+            .collect();
+        let has = |taken: &[String], n: &str| taken.iter().any(|t| t == n);
+        let need_puts = !has(&taken, "puts");
+        let need_abort = !has(&taken, "abort");
+        let mut b = Build::new(ssa, cx.dialects());
+        let mut counter = 0usize;
+        for (addr, msg) in sites {
+            let mut name = String::from(MSG);
+            while has(&taken, &name) {
+                name = alloc::format!("{MSG}_{counter}");
+                counter += 1;
+            }
+            taken.push(name.clone());
+            let mut bytes: Vec<String> = msg.bytes().map(|c| alloc::format!("{c}")).collect();
+            bytes.push(String::from("0"));
+            let global_type = msg_type(&msg);
+            let data_ty = mlirformat::fixed_type(&alloc::format!("tensor<{}xi8>", bytes.len()));
+            b.op(
+                &llvm::GlobalOp {
+                    global_type,
+                    constant: true,
+                    sym_name: name.clone(),
+                    linkage: Attribute::Extended {
+                        ext: alloc::boxed::Box::new(Extended { name: Str::from("llvm.linkage"), body: Some(Str::from("<private>")), params: Vec::new() }),
+                        ty: None,
+                    },
+                    value: Some(Attribute::Builtin { name: Str::from("dense"), body: Str::from(alloc::format!("<[{}]>", bytes.join(", "))), ty: Some(data_ty) }),
+                    ..Default::default()
+                },
+                At::Start(top),
+            );
+            let old = b.ssa.result(addr, 0);
+            let v = b.value(&llvm::AddressOfOp { global_name: symbol(&name), res: self.types.ptr(), ..Default::default() }, At::Before(addr));
+            b.ssa.replace_all_uses(old, v);
+            b.ssa.erase(addr);
+        }
+        let t = self.types;
+        if need_puts {
+            let ty = t.func_type(&[t.ptr()], &[]);
+            b.op(&llvm::LLVMFuncOp { sym_name: Attribute::Str { lit: Str::from("puts"), ty: None }, function_type: Attribute::Type(ty), ..Default::default() }, At::Start(top));
+        }
+        if need_abort {
+            let ty = t.func_type(&[], &[]);
+            b.op(&llvm::LLVMFuncOp { sym_name: Attribute::Str { lit: Str::from("abort"), ty: None }, function_type: Attribute::Type(ty), ..Default::default() }, At::Start(top));
+        }
+    }
+}
+
+/// 消息全局的类型：`!llvm.array<(字节数 + 1) x i8>`
+fn msg_type(msg: &str) -> Type<'static> {
+    mlirformat::fixed_type(&alloc::format!("!llvm.array<{} x i8>", msg.len() + 1))
+}
+
+fn symbol(name: &str) -> Attribute<'static> {
+    Attribute::SymbolRef(alloc::vec![Str::from(String::from(name))])
+}
+
+/// `llvm.call @callee(args)`，无结果
+fn call(b: &mut Build<'_, '_>, callee: &str, callee_operands: Vec<ValueId>, at: At) {
+    b.op(
+        &llvm::CallOp {
+            callee_operands,
+            callee: Some(symbol(callee)),
+            op_bundle_sizes: mlirformat::segment_sizes("op_bundle_sizes", &[]).value.expect("一个 dense array"),
+            ..Default::default()
+        },
+        at,
+    );
 }
