@@ -63,7 +63,7 @@ fn registered() {
         assert!(movs.contains(&ds.kind_of(n).unwrap()), "{n}");
     }
     assert_eq!(ds.by_word("aarch64", 0x9100_4020).collect::<alloc::vec::Vec<_>>(), [k]);
-    assert_eq!(ds.by_word("aarch64", 0xD503_201F).count(), 0); // nop 还没有
+    assert_eq!(ds.by_word("aarch64", 0x1E22_2820).count(), 0); // fadd 还没有
 }
 
 /// 玩法演示：汇编 → SsaCfg（IR）→ 机器码 / 汇编 / IR 文字；机器码 → SsaCfg。
@@ -172,7 +172,7 @@ fn unknown_instructions() {
     let mut ssa = SsaCfg::new();
     let r = ssa.create_region();
     assert!(parse_asm(&ds, "aarch64", &ctx, &mut ssa, r, "frob x0").is_err());
-    assert!(parse_mc(&ds, "aarch64", &ctx, &mut ssa, r, &0xD503_201Fu32.to_le_bytes()).is_err()); // nop 还没有
+    assert!(parse_mc(&ds, "aarch64", &ctx, &mut ssa, r, &0x1E22_2820u32.to_le_bytes()).is_err()); // fadd 还没有
 }
 
 /// 每个 op 各一条：汇编 → 包进 `func.func`（读到的未定义寄存器成为函数参数）→ IR 文字 → 读回 → 机器码、IR 都不变
@@ -342,4 +342,25 @@ fn symbols() {
     let mr = m.create_region();
     parse_mc(&ds, "aarch64", &ctx, &mut m, mr, &expect[..12]).unwrap();
     assert_eq!(print_asm(&ds, &ctx, &m, mr).unwrap(), "adrp x0, #0\nadr x1, #0\nadd x0, x0, #0\n");
+}
+
+/// `mrs x, nzcv` 读的就是上一条设置标志的结果；`msr nzcv, x` 产生新的标志值，后面的条件指令读它
+#[test]
+fn nzcv_sysreg() {
+    let src = "cmp x0, #1\nmrs x1, NZCV\nmsr NZCV, x2\ncset x3, eq\nmrs x4, TPIDR_EL0\ndmb ish\n";
+    let ctx = Context::new();
+    let ds = dialects();
+    let mut ssa = SsaCfg::new();
+    let r = ssa.create_region();
+    let ops = parse_asm(&ds, "aarch64", &ctx, &mut ssa, r, src).unwrap();
+    let cmp_flags = *ssa.op(ops[0]).results().last().unwrap();
+    assert_eq!(ssa.get::<Mrs>(ops[1]).unwrap().flags, cmp_flags);
+    let new_flags = ssa.result(ops[2], 0);
+    assert_eq!(ssa.get::<Csinc>(ops[3]).unwrap().flags, new_flags);
+    assert_eq!(print_asm(&ds, &ctx, &ssa, r).unwrap(), src);
+    let mc = mc_bytes(&ds, &ctx, &ssa, r);
+    let mut back = SsaCfg::new();
+    let br = back.create_region();
+    parse_mc(&ds, "aarch64", &ctx, &mut back, br, &mc).unwrap();
+    assert_eq!(print_asm(&ds, &ctx, &back, br).unwrap(), src);
 }
