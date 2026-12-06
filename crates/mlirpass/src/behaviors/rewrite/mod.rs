@@ -8,6 +8,7 @@
 mod arith;
 mod bounds;
 mod cf;
+mod complex;
 mod region_branch;
 mod scf;
 mod scf_forall;
@@ -19,6 +20,8 @@ mod tensor_reshape;
 mod test_arith;
 #[cfg(test)]
 mod test_cf;
+#[cfg(test)]
+mod test_complex;
 #[cfg(test)]
 mod test_scf;
 #[cfg(test)]
@@ -354,6 +357,7 @@ impl RuleTable {
         let mut t = Self::new();
         arith::register(&mut t);
         cf::register(&mut t);
+        complex::register(&mut t);
         scf::register(&mut t);
         scf_forall::register(&mut t);
         scf_parallel::register(&mut t);
