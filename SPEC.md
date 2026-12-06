@@ -417,8 +417,19 @@ pub struct AddImm { #[slot] pub rn: ValueId, #[dtype] pub rd: Gpr, #[attr] pub i
 
 - op 字段存符号属性 `symbol = @foo` 加 `addend`（为 0 省略），汇编打印 `foo+8`，IR 写 `@foo+8`；PC 相对目标（`bl`、`adr`、`adrp`）
   是"符号或已知偏移"（`PcRel`）：反汇编不知道符号，得到已知偏移，直接编码。
-- aarch64 的 `:lo12:foo` 做成**独立 op**（`add_lo12`、`ldr_lo12` … 共 10 个）：编码与数值形式相同，但字段是符号而不是数，
-  分开后数值 op 结构体保持 `Copy`；机器码只会读成数值形式，这些 op 没有解码模式。
+- aarch64 的 `:lo12:foo` **不另设 op**：`add`（立即数）与无符号偏移访存的偏移字段是"数或 `:lo12:` 符号"（`Lo12`），
+  同 `PcRel`（也同 LLVM 的 `MO_PAGEOFF` 操作数标记）。写符号时字段填 0 并登记 fixup；机器码读回得到数。
+
+**op 的划分（各方言的机器指令通用）**
+
+- 一个 op = 一种语义。只是编码不同的写法合进同一个 op，用字段区分：
+  - 立即数还是符号（`PcRel`、`Lo12`）；
+  - 编码形式由值决定的（aarch64 `ldr` 的缩放偏移与 `ldur` 的不缩放偏移：按偏移自动选，另有"强制不缩放"标记保证机器码逐字节读回）；
+  - 数据寄存器的种类（aarch64 访存的 Rt 是通用或浮点 / SIMD 寄存器）。
+- 同一种运算只差一个参数的，参数做属性（同 `arith.cmpi` 的谓词）：aarch64 `fcvt_int` 的舍入方式与有无符号、`frint` 的舍入方式、
+  `cvtf` 的有无符号、`b.cond` 的条件。
+- 仍分开的：operand / 结果的个数或种类不同（前、后变址多一个回写结果，寄存器偏移多一个 operand），或语义不同
+  （零扩展与符号扩展的取数、各算术运算）。
 - fixup 种类的名字由方言给出（aarch64：`Aarch64Fixups::name`，如 `branch26`、`adrp_page21`、`ldst64_lo12`），mlirtarget 据此映射重定位类型。
 - 局部块地址当值用（`adr` 到标签、跳转表）暂不做，以后照 `llvm.blockaddress` 补。
 
