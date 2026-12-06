@@ -73,9 +73,14 @@ impl AsmPrinter {
 }
 
 /// 读汇编文本的游标：文本位置 + 寄存器状态。
+///
+/// 助记符、寄存器名、关键字不分大小写（同 llvm-mc）：[`word`](Self::word) 等在 ASCII 小写副本上读（与原文逐字节对应），
+/// 符号名、标签名分大小写，用 [`ident`](Self::ident) 从原文读。
 #[derive(Debug)]
 pub struct AsmCursor<'s> {
     src: &'s str,
+    /// `src` 的 ASCII 小写副本（同长，位置一一对应）
+    fold: &'s str,
     pos: usize,
     flow: Flow,
     /// 标签名 → 块；值为 `true` 表示已定义
@@ -89,7 +94,13 @@ pub struct AsmCursor<'s> {
 impl<'s> AsmCursor<'s> {
     /// 读 `src`，指令落在块 `block`
     pub fn new(src: &'s str, block: BlockId) -> Self {
-        Self { src, pos: 0, flow: Flow::new(block, None), labels: BTreeMap::new(), insn_labels: BTreeMap::new(), pending: None }
+        Self::with_fold(src, src, block)
+    }
+
+    /// 同 [`new`](Self::new)，另给 `src` 的 ASCII 小写副本 `fold`（助记符、寄存器名在它上面读）
+    pub fn with_fold(src: &'s str, fold: &'s str, block: BlockId) -> Self {
+        debug_assert_eq!(src.len(), fold.len());
+        Self { src, fold, pos: 0, flow: Flow::new(block, None), labels: BTreeMap::new(), insn_labels: BTreeMap::new(), pending: None }
     }
 
     pub fn pos(&self) -> usize {
@@ -107,7 +118,7 @@ impl<'s> AsmCursor<'s> {
     }
 
     fn rest(&self) -> &'s str {
-        &self.src[self.pos..]
+        &self.fold[self.pos..]
     }
 
     /// 跳过行内空白（不跨行）
@@ -160,7 +171,13 @@ impl<'s> AsmCursor<'s> {
         if self.eat(s) { Ok(()) } else { self.err(alloc::format!("应为 `{s}`")) }
     }
 
-    /// 助记符、寄存器名等：`[A-Za-z0-9_.]+`
+    /// 符号名、标签名：同 [`word`](Self::word)，但取原文（分大小写）
+    pub fn ident(&mut self) -> Result<&'s str, ParseError> {
+        let n = self.word()?.len();
+        Ok(&self.src[self.pos - n..self.pos])
+    }
+
+    /// 助记符、寄存器名等：`[A-Za-z0-9_.]+`，读成小写（不分大小写）
     pub fn word(&mut self) -> Result<&'s str, ParseError> {
         self.ws();
         let rest = self.rest();
@@ -221,7 +238,7 @@ impl<'s> AsmCursor<'s> {
 
     /// 跳转目标：读一个标签名，返回它的块（允许先引用后定义）
     pub fn label(&mut self, ssa: &mut SsaCfg<'_>) -> Result<BlockId, ParseError> {
-        let name = self.word()?;
+        let name = self.ident()?;
         if self.insn_labels.contains_key(name) {
             return self.err(alloc::format!("`{name}` 是指令标签，不能作跳转目标"));
         }
@@ -231,7 +248,7 @@ impl<'s> AsmCursor<'s> {
     /// 读一个指令标签名，返回它所标的 op（须先定义后引用）
     pub fn insn_label(&mut self) -> Result<OpId, ParseError> {
         let start = self.pos;
-        let name = self.word()?;
+        let name = self.ident()?;
         match self.insn_labels.get(name) {
             Some(Some(op)) => Ok(*op),
             Some(None) => Err(ParseError::new(start, alloc::format!("指令标签 `{name}` 须先定义后引用"))),
@@ -267,7 +284,7 @@ impl<'s> AsmCursor<'s> {
     /// 本行是标签定义 `name:` 时读掉它并返回名字
     fn label_def(&mut self) -> Option<&'s str> {
         let start = self.pos;
-        if let Ok(name) = self.word()
+        if let Ok(name) = self.ident()
             && self.rest().starts_with(':')
         {
             self.pos += 1;
@@ -289,7 +306,8 @@ impl Dialects {
             None => ssa.add_block(region),
         };
         let insn_labels = AsmCursor::scan_insn_labels(src);
-        let mut p = AsmCursor { src, pos: 0, flow: Flow::new(entry, Some(region)), labels: BTreeMap::new(), insn_labels, pending: None };
+        let fold = src.to_ascii_lowercase();
+        let mut p = AsmCursor { src, fold: &fold, pos: 0, flow: Flow::new(entry, Some(region)), labels: BTreeMap::new(), insn_labels, pending: None };
         let mut ops = Vec::new();
         while p.next_line() {
             let start = p.pos();

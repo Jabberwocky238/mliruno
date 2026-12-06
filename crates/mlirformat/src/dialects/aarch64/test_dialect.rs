@@ -461,3 +461,19 @@ fn ldst_merged() {
         "ldur x0, [x1, #8]\nldur x2, [x1, #-8]\nldr q0, [x1]\nstr d1, [sp]\nldrb w3, [x1]\nstur s2, [x1, #4]\n"
     );
 }
+
+/// 助记符、寄存器名、系统寄存器名不分大小写（同 llvm-mc）；标签名分大小写
+#[test]
+fn case_insensitive() {
+    let ds = dialects();
+    let ctx = Context::new();
+    let mut ssa = SsaCfg::new();
+    let r = ssa.create_region();
+    ds.parse_asm("aarch64", &ctx, &mut ssa, r, "PLBI ASIDE1, X3\nMRS X3, icc_apr_el1\nB Foo\nFoo:\nADD X0, X1, #1\nb foo\nfoo:\nret\n").unwrap();
+    let asm = ds.print_asm(&ctx, &ssa, r).unwrap();
+    assert!(asm.contains("plbi aside1, x3"), "{asm}");
+    assert!(asm.contains("mrs x3, ICC_APR_EL1"), "{asm}");
+    assert!(asm.contains("add x0, x1, #1"), "{asm}");
+    // `Foo` 与 `foo` 是两个标签
+    assert_eq!(ssa.blocks(r).len(), 3, "{asm}");
+}
