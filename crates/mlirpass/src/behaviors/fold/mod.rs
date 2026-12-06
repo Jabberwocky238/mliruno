@@ -8,6 +8,8 @@
 //!   - `IsCommutative`：常量操作数挪到最后（原地修改）。
 
 mod arith;
+#[cfg(test)]
+mod test_arith;
 
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
