@@ -10,9 +10,22 @@ use crate::{join_types, mlir, Cursor, IRParse, IRPrint, ParseError, Printer, Ssa
 #[mlir::dialect("linalg")]
 pub struct LinalgDialect;
 
+/// Winograd 卷积的分块方式（`F_2_3` 等）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, mlir::Cases)]
+pub enum WinogradConv2DFmr {
+    #[case = "F_2_3"]
+    F23,
+    #[case = "F_4_3"]
+    F43,
+    #[case = "F_2_5"]
+    F25,
+}
+
 mod builder;
 mod named;
 
+mod broadcast;
+mod transpose;
 mod batch_matmul;
 mod batch_matvec;
 mod batch_mmt4d;
@@ -22,16 +35,21 @@ mod copy;
 mod dot;
 mod fill;
 mod generic;
+mod index;
 mod matmul;
 mod matvec;
 mod mmt4d;
 mod quantized_batch_matmul;
 mod quantized_matmul;
+mod softmax;
 mod vecmat;
+mod winograd_filter_transform;
+mod winograd_input_transform;
+mod winograd_output_transform;
 mod yield_;
 
 pub use builder::{RegionBuilder, Typed};
-pub use named::{is_default_maps, maps_attr, parse as parse_named, parse_ins_outs, print as print_named, Named};
+pub use named::{is_default_maps, maps_attr, parse as parse_named, parse_ins_outs, print as print_named, tensor_results, Named};
 
 pub use batch_matmul::BatchMatmul;
 pub use batch_matvec::BatchMatvec;
@@ -42,10 +60,17 @@ pub use copy::Copy;
 pub use dot::Dot;
 pub use fill::Fill;
 pub use generic::Generic;
+pub use index::IndexOp;
 pub use matmul::Matmul;
 pub use matvec::Matvec;
 pub use mmt4d::Mmt4D;
 pub use quantized_batch_matmul::QuantizedBatchMatmul;
 pub use quantized_matmul::QuantizedMatmul;
+pub use softmax::SoftmaxOp;
 pub use vecmat::Vecmat;
+pub use winograd_filter_transform::WinogradFilterTransformOp;
+pub use winograd_input_transform::WinogradInputTransformOp;
+pub use winograd_output_transform::WinogradOutputTransformOp;
 pub use yield_::Yield;
+pub use transpose::Transpose;
+pub use broadcast::Broadcast;

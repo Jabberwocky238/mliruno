@@ -428,6 +428,17 @@ impl<'p> Printer<'p> {
         if d.is_empty() { d } else { format!(" attributes{d}") }
     }
 
+    /// 换行、缩进一层后写 `(%a: t, ..) { .. }`：入口块参数写在 region 之前（如 linalg.map / reduce 的长形式）
+    pub fn region_with_signature(&self, ctx: &Context, ssa: &SsaCfg<'_>, r: RegionId) -> String {
+        let inner = Printer { names: self.names, dialects: self.dialects, indent: self.indent + 2, generic: self.generic, ns: self.ns };
+        let args: Vec<String> = ssa.blocks(r).first().map(|b| ssa.args(*b).iter().map(|a| format!("{}: {}", self.value(*a), ssa.value_type(*a))).collect()).unwrap_or_default();
+        let mut out = String::from("\n");
+        self.pad(&mut out, self.indent + 2);
+        out.push_str(&format!("({}) ", args.join(", ")));
+        out.push_str(&inner.region(ctx, ssa, r, false));
+        out
+    }
+
     /// 同 [`region`](Self::region)，但省略隐式终结符：最后一个块末尾的 `terminator` 不带 operand、属性时不打印
     pub fn region_eliding(&self, ctx: &Context, ssa: &SsaCfg<'_>, r: RegionId, entry_args: bool, terminator: &str) -> String {
         let elided = ssa.blocks(r).last().and_then(|b| ssa.last_op(*b)).filter(|o| {

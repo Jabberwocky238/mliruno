@@ -192,7 +192,8 @@ mliruno 中**所有** IR 分析与操作变换都基于 `SsaCfg` 进行。
 - **`Operation` 是通用结构，存放所有 op 的通用数据**；写入和写出 `SsaCfg`（解析 / 打印）的过程都只操作 `Operation`。
   结构化的 op 结构体服务于后续的 mlirpass。
 - `Dialect` trait 在 mlirformat（用户 2026-12-06 定，与原 `DialectRegistry` 合并）：带 `NAMESPACE`，提供 `register_op` / `lookup`，`OpTable` 按 op 名存
-  `Box<dyn RegisteredOp>`，取出直接可用；`lookup` 按完整 op 名匹配方言前缀后快速查找。
+  `Box<dyn OpUNO>`——表里存的就是 op 结构体本身（`Box::new(T::default())`），`OpUNO` 是它可 `dyn` 的一面，对所有
+  `Op + IRParse + IRPrint` 的结构体自动实现（汇编 / 机器码同理：`AsmUNO`、`McUNO`），不用任何包装类型；`lookup` 按完整 op 名匹配方言前缀后快速查找。
 - 方言通过**运行时**的 `register_op` 操作注册 op，而不是编译期固定。注册的是**类型**：`dialect.register_op::<AddOp>()`。
 - 方言实现 dialect trait；op trait 只能注册给 dialect trait（op 只能注册到某个方言里，不存在脱离方言的注册）。
 - **operation 是 op 的原始状态，没有类型可言**：`SsaCfg` 中存放的是无类型的 operation。

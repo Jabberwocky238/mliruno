@@ -25,6 +25,6 @@ pub use ir::{IR, IRParse, IRPrint};
 pub use mlirformat_macros as mlir;
 pub use prop::{attr_type, element_type, fixed_type, i1_like, join_types, named, op_prop, props_dict, segment_sizes, split_groups, symbol_name, symbol_text, Cases, PropSpec, PropValue};
 pub use mc::{parse_mc, print_mc, McCursor, MC, MCParse, MCPrint};
-pub use registry::{Dialect, Dialects, OpTable, RegisteredAsm, RegisteredMc, RegisteredOp};
+pub use registry::{Dialect, Dialects, OpTable, AsmUNO, McUNO, OpUNO};
 pub use ssacfg::{At, BlockOps, Def, Mapping, Preorder, Resource, SsaError, Use, SsaCfg};
 pub use text::{parse, print, Cursor, Printer};

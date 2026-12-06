@@ -940,6 +940,21 @@ impl<'s, 'a> Cursor<'s, 'a> {
         ssa.results(id).first().copied()
     }
 
+    /// 在块 `b` 末尾按 op 名 `name` 建一个 op：operand、结果类型、属性按给出的（属性中属于该 op 的 property 归入 props），
+    /// 缺省属性经它的结构体补齐。返回第一个结果；`name` 未注册或形状不对时为 `None`。
+    pub fn emit_by_name(&mut self, ssa: &mut SsaCfg<'a>, b: BlockId, name: &str, operands: &[ValueId], results: &[Type<'a>], attrs: Vec<NamedAttr<'a>>) -> Option<ValueId> {
+        let entry = self.dialects.lookup(name)?;
+        let mut tmp = mlircontext::Operation::new(Str::from(String::from(name)));
+        tmp.operands_mut().extend(operands.iter().copied());
+        tmp.result_types_mut().extend(results.iter().cloned());
+        *tmp.attrs_mut() = attrs;
+        let mut state = entry.restate(&tmp)?;
+        state.kind = self.dialects.kind_of(name);
+        let id = ssa.create(Str::from(String::from(name)), state);
+        ssa.insert(id, At::End(b));
+        ssa.results(id).first().copied()
+    }
+
     /// 隐式终结符：region 最后一个块不以 `terminator` 结尾时补一个（不带 operand）；region 没有块时先补一个块
     pub fn close_region(&mut self, ssa: &mut SsaCfg<'a>, r: RegionId, terminator: &'static str) {
         let last = match ssa.blocks(r).last() {

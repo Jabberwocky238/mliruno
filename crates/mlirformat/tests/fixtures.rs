@@ -159,6 +159,13 @@ fn registered() -> (Dialects, Vec<&'static str>) {
     l.register_op::<linalg::Copy>();
     l.register_op::<linalg::Yield>();
     l.register_op::<linalg::Generic>();
+    l.register_op::<linalg::Transpose>();
+    l.register_op::<linalg::Broadcast>();
+    l.register_op::<linalg::IndexOp>();
+    l.register_op::<linalg::WinogradInputTransformOp>();
+    l.register_op::<linalg::WinogradOutputTransformOp>();
+    l.register_op::<linalg::WinogradFilterTransformOp>();
+    l.register_op::<linalg::SoftmaxOp>();
     l.register_op::<linalg::BatchMatmul>();
     l.register_op::<linalg::BatchReduceMatmul>();
     l.register_op::<linalg::BatchMatvec>();

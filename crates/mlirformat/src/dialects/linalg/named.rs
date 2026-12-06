@@ -112,3 +112,8 @@ pub fn is_default_maps(maps: &Attribute<'_>, defaults: &[AffineMap]) -> bool {
 pub fn maps_attr(defaults: &[AffineMap]) -> Attribute<'static> {
     Attribute::Array(defaults.iter().map(Attribute::from).collect())
 }
+
+/// 目标风格 op 的结果：`outs` 中张量类型的那些
+pub fn tensor_results(outs: &[Type<'static>]) -> Vec<Type<'static>> {
+    outs.iter().filter(|t| matches!(t, Type::Shaped(s) if s.kind == mlircontext::ShapedKind::Tensor)).cloned().collect()
+}
