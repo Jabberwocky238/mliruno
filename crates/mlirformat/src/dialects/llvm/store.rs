@@ -5,9 +5,7 @@ use super::*;
     format = "(`volatile` $volatile_^)? $value `,` $addr (`atomic` (`syncscope` `(` $syncscope^ `)`)? $ordering^)? (`invariant_group` $invariantGroup^)? attr-dict `:` type($value) `,` qualified(type($addr))"
 )]
 pub struct StoreOp {
-    #[slot(value_ty)]
     pub value: ValueId,
-    #[slot(addr_ty)]
     pub addr: ValueId,
     #[attr(int = "i64")]
     pub alignment: Option<Attribute<'static>>,
@@ -22,6 +20,4 @@ pub struct StoreOp {
     pub alias_scopes: Option<Attribute<'static>>,
     pub noalias_scopes: Option<Attribute<'static>>,
     pub tbaa: Option<Attribute<'static>>,
-    pub value_ty: Type<'static>,
-    pub addr_ty: Type<'static>,
 }

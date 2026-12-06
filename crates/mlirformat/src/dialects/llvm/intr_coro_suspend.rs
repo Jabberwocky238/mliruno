@@ -2,17 +2,13 @@ use super::*;
 
 #[mlir::op(
     "llvm.intr.coro.suspend",
-    format = "$save `,` $final attr-dict `:` type($res)",
-    results(res)
+    format = "$save `,` $final attr-dict `:` type($res)"
 )]
 pub struct CoroSuspendOp {
-    #[slot(save_ty)]
-    pub save: ValueId,
-    #[slot(final_ty, name = "final")]
-    pub final_: ValueId,
     #[dtype(is = token)]
-    pub save_ty: Type<'static>,
+    pub save: ValueId,
+    #[name = "final"]
     #[dtype(is = i1)]
-    pub final_ty: Type<'static>,
+    pub final_: ValueId,
     pub res: Type<'static>,
 }

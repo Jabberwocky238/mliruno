@@ -4,11 +4,8 @@ use super::*;
     "llvm.intr.memcpy", generic_only
 )]
 pub struct MemcpyOp {
-    #[slot(dst_ty)]
     pub dst: ValueId,
-    #[slot(src_ty)]
     pub src: ValueId,
-    #[slot(len_ty)]
     pub len: ValueId,
     #[attr(name = "isVolatile", int = "i1")]
     pub is_volatile: Attribute<'static>,
@@ -18,7 +15,4 @@ pub struct MemcpyOp {
     pub tbaa: Option<Attribute<'static>>,
     pub arg_attrs: Option<Attribute<'static>>,
     pub res_attrs: Option<Attribute<'static>>,
-    pub dst_ty: Type<'static>,
-    pub src_ty: Type<'static>,
-    pub len_ty: Type<'static>,
 }

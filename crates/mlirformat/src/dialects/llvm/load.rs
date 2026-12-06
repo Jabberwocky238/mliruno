@@ -2,11 +2,9 @@ use super::*;
 
 #[mlir::op(
     "llvm.load",
-    format = "(`volatile` $volatile_^)? $addr (`atomic` (`syncscope` `(` $syncscope^ `)`)? $ordering^)? (`invariant` $invariant^)? (`invariant_group` $invariantGroup^)? (`dereferenceable` `` $dereferenceable^)? attr-dict `:` qualified(type($addr)) `->` type($res)",
-    results(res)
+    format = "(`volatile` $volatile_^)? $addr (`atomic` (`syncscope` `(` $syncscope^ `)`)? $ordering^)? (`invariant` $invariant^)? (`invariant_group` $invariantGroup^)? (`dereferenceable` `` $dereferenceable^)? attr-dict `:` qualified(type($addr)) `->` type($res)"
 )]
 pub struct LoadOp {
-    #[slot(addr_ty)]
     pub addr: ValueId,
     #[attr(int = "i64")]
     pub alignment: Option<Attribute<'static>>,
@@ -24,6 +22,5 @@ pub struct LoadOp {
     pub alias_scopes: Option<Attribute<'static>>,
     pub noalias_scopes: Option<Attribute<'static>>,
     pub tbaa: Option<Attribute<'static>>,
-    pub addr_ty: Type<'static>,
     pub res: Type<'static>,
 }

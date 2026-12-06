@@ -3,18 +3,15 @@ use super::*;
 #[mlir::op(
     "llvm.select",
     format = "$condition `,` $trueValue `,` $falseValue attr-dict `:` type($condition) `,` type($res)",
-    results(res),
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, AllTypesMatch(true_value, false_value, res))
 )]
 pub struct SelectOp {
-    #[slot(condition_ty)]
     pub condition: ValueId,
-    #[slot(res, name = "trueValue")]
+    #[name = "trueValue"]
     pub true_value: ValueId,
-    #[slot(res, name = "falseValue")]
+    #[name = "falseValue"]
     pub false_value: ValueId,
     #[attr(name = "fastmathFlags", dialect = "llvm.fastmath", default = "<none>")]
     pub fastmath_flags: Option<Attribute<'static>>,
-    pub condition_ty: Type<'static>,
     pub res: Type<'static>,
 }

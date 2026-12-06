@@ -6,11 +6,9 @@ use super::*;
     format = "qualified($varInfo) (qualified($locationExpr)^)? `=` $addr `:` qualified(type($addr)) attr-dict"
 )]
 pub struct DbgDeclareOp {
-    #[slot(addr_ty)]
     pub addr: ValueId,
     #[attr(name = "varInfo", dialect = "llvm.di_local_variable")]
     pub var_info: Attribute<'static>,
     #[attr(name = "locationExpr", dialect = "llvm.di_expression", default = "<>")]
     pub location_expr: Option<Attribute<'static>>,
-    pub addr_ty: Type<'static>,
 }

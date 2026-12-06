@@ -2,19 +2,12 @@ use super::*;
 
 #[mlir::op(
     "llvm.intr.vp.fptrunc", generic_only,
-    results(res),
     traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable)
 )]
 pub struct VPFPTruncOp {
-    #[slot(src_ty)]
     pub src: ValueId,
-    #[slot(mask_ty)]
     pub mask: ValueId,
-    #[slot(evl_ty)]
-    pub evl: ValueId,
-    pub src_ty: Type<'static>,
-    pub mask_ty: Type<'static>,
     #[dtype(is = i32)]
-    pub evl_ty: Type<'static>,
+    pub evl: ValueId,
     pub res: Type<'static>,
 }

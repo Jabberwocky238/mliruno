@@ -3,11 +3,10 @@ use super::*;
 #[mlir::op(
     "llvm.intr.log",
     format = "`(` $in `)` attr-dict `:` functional-type($in, $res)",
-    results(res),
     traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType)
 )]
 pub struct LogOp {
-    #[slot(res, name = "in")]
+    #[name = "in"]
     pub in_: ValueId,
     #[attr(name = "fastmathFlags", dialect = "llvm.fastmath", default = "<none>")]
     pub fastmath_flags: Option<Attribute<'static>>,

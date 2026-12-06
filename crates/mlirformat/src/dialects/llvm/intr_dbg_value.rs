@@ -6,11 +6,9 @@ use super::*;
     format = "qualified($varInfo) (qualified($locationExpr)^)? `=` $value `:` qualified(type($value)) attr-dict"
 )]
 pub struct DbgValueOp {
-    #[slot(value_ty)]
     pub value: ValueId,
     #[attr(name = "varInfo", dialect = "llvm.di_local_variable")]
     pub var_info: Attribute<'static>,
     #[attr(name = "locationExpr", dialect = "llvm.di_expression", default = "<>")]
     pub location_expr: Option<Attribute<'static>>,
-    pub value_ty: Type<'static>,
 }

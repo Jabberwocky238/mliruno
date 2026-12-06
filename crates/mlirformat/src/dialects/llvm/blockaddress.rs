@@ -3,7 +3,6 @@ use super::*;
 #[mlir::op(
     "llvm.blockaddress",
     format = "$block_addr attr-dict `:` qualified(type($res))",
-    results(res),
     traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike)
 )]
 pub struct BlockAddressOp {

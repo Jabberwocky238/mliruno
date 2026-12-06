@@ -1,19 +1,12 @@
 use super::*;
 
 #[mlir::op(
-    "llvm.intr.vp.load", generic_only,
-    results(res)
+    "llvm.intr.vp.load", generic_only
 )]
 pub struct VPLoadOp {
-    #[slot(ptr_ty)]
     pub ptr: ValueId,
-    #[slot(mask_ty)]
     pub mask: ValueId,
-    #[slot(evl_ty)]
-    pub evl: ValueId,
-    pub ptr_ty: Type<'static>,
-    pub mask_ty: Type<'static>,
     #[dtype(is = i32)]
-    pub evl_ty: Type<'static>,
+    pub evl: ValueId,
     pub res: Type<'static>,
 }

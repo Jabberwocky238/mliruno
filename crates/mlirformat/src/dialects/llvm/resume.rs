@@ -6,7 +6,5 @@ use super::*;
     traits(IsTerminator)
 )]
 pub struct ResumeOp {
-    #[slot(value_ty)]
     pub value: ValueId,
-    pub value_ty: Type<'static>,
 }

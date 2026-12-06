@@ -5,11 +5,10 @@ use super::*;
     traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable, IsTerminator)
 )]
 pub struct SwitchOp {
-    #[slot(value_ty)]
     pub value: ValueId,
-    #[slot(default_operands_ty, name = "defaultOperands")]
+    #[name = "defaultOperands"]
     pub default_operands: Vec<ValueId>,
-    #[slot(case_operands_ty, name = "caseOperands")]
+    #[name = "caseOperands"]
     pub case_operands: Vec<ValueId>,
     pub case_values: Option<Attribute<'static>>,
     #[attr(dense = "i32")]
@@ -20,7 +19,4 @@ pub struct SwitchOp {
     pub default_destination: BlockId,
     #[successor(name = "caseDestinations")]
     pub case_destinations: Vec<BlockId>,
-    pub value_ty: Type<'static>,
-    pub default_operands_ty: Vec<Type<'static>>,
-    pub case_operands_ty: Vec<Type<'static>>,
 }

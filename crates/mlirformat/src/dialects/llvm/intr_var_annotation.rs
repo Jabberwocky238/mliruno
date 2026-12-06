@@ -1,21 +1,15 @@
 use super::*;
 
 #[mlir::op(
-    "llvm.intr.var.annotation", generic_only
+    "llvm.intr.var.annotation", generic_only,
+    traits(AllTypesMatch(annotation, file_name, attr))
 )]
 pub struct VarAnnotation {
-    #[slot(val_ty)]
     pub val: ValueId,
-    #[slot(annotation_ty)]
     pub annotation: ValueId,
-    #[slot(annotation_ty, name = "fileName")]
+    #[name = "fileName"]
     pub file_name: ValueId,
-    #[slot(line_ty)]
-    pub line: ValueId,
-    #[slot(annotation_ty)]
-    pub attr: ValueId,
-    pub val_ty: Type<'static>,
-    pub annotation_ty: Type<'static>,
     #[dtype(is = i32)]
-    pub line_ty: Type<'static>,
+    pub line: ValueId,
+    pub attr: ValueId,
 }
