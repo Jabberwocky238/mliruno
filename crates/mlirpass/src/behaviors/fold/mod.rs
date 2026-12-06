@@ -8,11 +8,14 @@
 //!   - `IsCommutative`：常量操作数挪到最后（原地修改）。
 
 mod arith;
+mod complex;
 mod tensor;
 #[cfg(test)]
 mod test_arith;
+mod ub;
 
 pub(in crate::behaviors) use arith::{float_to_int, has_flags, int_to_float};
+use ub::poison;
 
 use alloc::boxed::Box;
 use alloc::string::String;
@@ -104,7 +107,7 @@ fn full_name<T: for<'a> Op<'a>>() -> String {
 #[derive(Default)]
 pub struct FoldTable {
     folds: IdMap<String, Box<dyn FoldHandler>>,
-    constants: IdMap<String, Box<dyn MaterializeHandler>>,
+    constants: IdMap<String, Vec<Box<dyn MaterializeHandler>>>,
 }
 
 impl FoldTable {
@@ -116,6 +119,8 @@ impl FoldTable {
     /// 登记了上游方言全部实现的表
     pub fn upstream() -> Self {
         let mut t = Self::new();
+        ub::register(&mut t);
+        complex::register(&mut t);
         arith::register(&mut t);
         tensor::register(&mut t);
         t
@@ -127,9 +132,9 @@ impl FoldTable {
         self
     }
 
-    /// 方言 `dialect` 的 op 折叠出的常量用 `T` 物化
+    /// 方言 `dialect` 的 op 折叠出的常量可以用 `T` 物化；同一方言登记多个时按登记顺序尝试，第一个做得出的胜出
     pub fn materialize_with<T: for<'a> Materialize<'a> + 'static>(&mut self, dialect: &str) -> &mut Self {
-        self.constants.insert(String::from(dialect), Box::new(Typed::<T>(PhantomData)));
+        self.constants.entry(String::from(dialect)).or_default().push(Box::new(Typed::<T>(PhantomData)));
         self
     }
 
@@ -147,7 +152,7 @@ impl FoldTable {
 
     /// 常量值 `value`、类型 `ty`、由方言 `dialect` 的 op 折叠而来：做成常量 op 的 (完整 op 名, 状态)
     pub fn materialize<'a>(&self, dialect: &str, value: &Attribute<'static>, ty: &Type<'a>) -> Option<(String, OperationState<'a>)> {
-        self.constants.get(dialect)?.state(value, ty)
+        self.constants.get(dialect)?.iter().find_map(|h| h.state(value, ty))
     }
 
     /// 折叠 `op`：先用 op 自己的实现，再用按 trait 的通用规则

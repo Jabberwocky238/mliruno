@@ -803,7 +803,6 @@ fn bitwise(rw: &mut Rewriter<'_, '_>, root: OpId, k: Bitwise, x: ValueId, y: Val
 fn of_extui(rw: &mut Rewriter<'_, '_>, root: OpId, k: Bitwise, lhs: ValueId, rhs: ValueId, out: &Type<'static>, nneg: fn(bool, bool) -> bool) -> bool {
     let Some((x, y, n1, n2)) = both_extui(rw, lhs, rhs) else { return false };
     let v = bitwise(rw, root, k, x, y);
-    let in_ty = ty_of(rw, v);
     replace_with(
         rw,
         root,
@@ -820,7 +819,6 @@ fn of_extui(rw: &mut Rewriter<'_, '_>, root: OpId, k: Bitwise, lhs: ValueId, rhs
 fn of_extsi(rw: &mut Rewriter<'_, '_>, root: OpId, k: Bitwise, lhs: ValueId, rhs: ValueId, out: &Type<'static>) -> bool {
     let Some((x, y)) = both_extsi(rw, lhs, rhs) else { return false };
     let v = bitwise(rw, root, k, x, y);
-    let in_ty = ty_of(rw, v);
     replace_with(
         rw,
         root,
@@ -915,7 +913,6 @@ impl<'a> Rule<'a> for ExtSIOfExtUI {
 
     fn rewrite(&self, r: &arith::ExtSI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(e) = rw.def::<arith::ExtUI>(r.input) else { return false };
-        let in_ty = ty_of(rw, e.input);
         replace_with(
             rw,
             op,
@@ -942,7 +939,6 @@ impl<'a> Rule<'a> for TruncIExtSIToExtSI {
         if !(w_ext > w_tr && w_tr > 0 && w_tr > w_x && w_x > 0) {
             return false;
         }
-        let in_ty = ty_of(rw, e.input);
         replace_with(
             rw,
             op,
@@ -968,7 +964,6 @@ impl<'a> Rule<'a> for TruncIExtUIToExtUI {
         if !(w_ext > w_tr && w_tr > 0 && w_tr > w_x && w_x > 0) {
             return false;
         }
-        let in_ty = ty_of(rw, e.input);
         replace_with(
             rw,
             op,
@@ -1012,7 +1007,6 @@ impl<'a> Rule<'a> for TruncIShrSIToTrunciShrUI {
                 ..Default::default()
             },
         );
-        let in_ty = ty_of(rw, shr);
         replace_with(
             rw,
             op,
@@ -1038,7 +1032,6 @@ impl<'a> Rule<'a> for TruncFSIToFPToSIToFP {
         if !default_rounding(r.roundingmode) {
             return false;
         }
-        let in_ty = ty_of(rw, f.input);
         replace_with(
             rw,
             op,
@@ -1063,7 +1056,6 @@ impl<'a> Rule<'a> for TruncFUIToFPToUIToFP {
         if !default_rounding(r.roundingmode) {
             return false;
         }
-        let in_ty = ty_of(rw, f.input);
         replace_with(
             rw,
             op,
@@ -1086,7 +1078,6 @@ impl<'a> Rule<'a> for SIToFPOfExtSI {
 
     fn rewrite(&self, r: &arith::SIToFP, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(e) = rw.def::<arith::ExtSI>(r.input) else { return false };
-        let in_ty = ty_of(rw, e.input);
         replace_with(
             rw,
             op,
@@ -1108,7 +1099,6 @@ impl<'a> Rule<'a> for SIToFPOfExtUI {
 
     fn rewrite(&self, r: &arith::SIToFP, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(e) = rw.def::<arith::ExtUI>(r.input) else { return false };
-        let in_ty = ty_of(rw, e.input);
         replace_with(
             rw,
             op,
@@ -1131,7 +1121,6 @@ impl<'a> Rule<'a> for UIToFPOfExtUI {
 
     fn rewrite(&self, r: &arith::UIToFP, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(e) = rw.def::<arith::ExtUI>(r.input) else { return false };
-        let in_ty = ty_of(rw, e.input);
         replace_with(
             rw,
             op,
@@ -1154,7 +1143,6 @@ impl<'a> Rule<'a> for IndexCastOfExtSI {
 
     fn rewrite(&self, r: &arith::IndexCast, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(e) = rw.def::<arith::ExtSI>(r.input) else { return false };
-        let in_ty = ty_of(rw, e.input);
         replace_with(
             rw,
             op,
@@ -1176,7 +1164,6 @@ impl<'a> Rule<'a> for IndexCastUIOfExtUI {
 
     fn rewrite(&self, r: &arith::IndexCastUI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(e) = rw.def::<arith::ExtUI>(r.input) else { return false };
-        let in_ty = ty_of(rw, e.input);
         replace_with(
             rw,
             op,
@@ -1199,7 +1186,6 @@ impl<'a> Rule<'a> for BitcastOfBitcast {
 
     fn rewrite(&self, r: &arith::Bitcast, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(b) = rw.def::<arith::Bitcast>(r.input) else { return false };
-        let in_ty = ty_of(rw, b.input);
         replace_with(
             rw,
             op,
@@ -1220,7 +1206,6 @@ fn cmpi_of_ext(rw: &mut Rewriter<'_, '_>, r: &arith::CmpI, op: OpId, ab: Option<
     if !matches!(r.predicate, CmpIPredicate::eq | CmpIPredicate::ne) || !same_type(rw, a, b) {
         return false;
     }
-    let ty = ty_of(rw, a);
     replace_with(
         rw,
         op,
@@ -1346,7 +1331,6 @@ impl<'a> Rule<'a> for DivFOfNegF {
 
 /// 新建 select（条件类型取条件值的）并替换根
 fn replace_with_select(rw: &mut Rewriter<'_, '_>, root: OpId, condition: ValueId, t: ValueId, f: ValueId, result: &Type<'static>) -> bool {
-    let condition_ty = ty_of(rw, condition);
     replace_with(
         rw,
         root,

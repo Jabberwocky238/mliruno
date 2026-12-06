@@ -1,10 +1,10 @@
-//! tensor 方言的折叠（MLIR `TensorOps.cpp`）。折出的常量用 `arith.constant` 物化（tensor 方言的 `materializeConstant`）
+//! tensor 方言的折叠（MLIR `TensorOps.cpp`）。折出的常量用 `arith.constant` 物化，complex 标量用 `complex.constant`（tensor 方言的 `materializeConstant`）
 
 use alloc::vec::Vec;
 
 use mlircontext::{ApInt, Attribute, Const, Dim, IntoStatic, OpId, Scalar, Type, ValueId};
 use mlirformat::SsaCfg;
-use mlirformat::dialects::{arith, tensor};
+use mlirformat::dialects::{arith, complex, tensor};
 
 use super::{Fold, FoldTable, Folded};
 
@@ -25,7 +25,9 @@ pub(super) fn register(t: &mut FoldTable) {
         .add::<tensor::RankOp>()
         .add::<tensor::ReshapeOp>()
         .add::<tensor::SplatOp>();
+    // `TensorDialect::materializeConstant`：先 `arith.constant`，再 `complex.constant`
     t.materialize_with::<arith::Constant>("tensor");
+    t.materialize_with::<complex::ConstantOp>("tensor");
 }
 
 /// 第 `i` 个操作数是标量整数常量时的值

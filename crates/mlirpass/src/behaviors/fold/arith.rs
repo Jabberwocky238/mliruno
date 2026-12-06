@@ -4,11 +4,11 @@
 //! `constFoldUnaryOp`、`constFoldCastOp`）。`m_Zero` / `m_One` 一类的匹配对标量和 splat 都成立。
 //!
 //! 与 MLIR 的出入（都是少折，不会折错）：
-//! - 浮点算术只在默认舍入（RNE）下折叠；f80 / f128 不折叠；
+//! - f80 / f128 不折叠；
 //! - `truncf` 的源是 NaN 时不折叠；
 //! - 匹配"另一个 op 的操作数是常量"（如 `andi(x, xori(x, -1))`）只认 `arith.constant`；
-//! - `select` 的 `ub.poison` 规则不做；
-//! - `bitcast` 不折 dense 元素常量。
+//! - 定向舍入（upward / downward / toward_zero）只对 f16 / bf16 / f32 / f64 折叠，`nearest_away` 只折精确结果；
+//! - `flush_denormals` 只认 f16 / bf16 / tf32 / f32 / f64 的非规格数。
 
 use alloc::vec;
 use alloc::vec::Vec;
@@ -18,7 +18,9 @@ use mlircontext::{ApFloat, ApInt, Attribute, Const, FloatKind, IntoStatic, OpId,
 use mlirformat::SsaCfg;
 use mlirformat::dialects::arith::{self, CmpFPredicate, CmpIPredicate, RoundingMode};
 
-use super::{Fold, FoldTable, Folded, Materialize};
+use mlirformat::dialects::ub;
+
+use super::{Fold, FoldTable, Folded, Materialize, poison};
 
 pub(super) fn register(t: &mut FoldTable) {
     t.add::<arith::Constant>();
@@ -52,7 +54,10 @@ pub(super) fn register(t: &mut FoldTable) {
         .add::<arith::FPToUI>()
         .add::<arith::ExtF>()
         .add::<arith::TruncF>();
+    t.add::<arith::ConvertF>().add::<arith::FlushDenormals>();
     t.add::<arith::Bitcast>();
+    // `ArithDialect::materializeConstant`：poison 物化成 `ub.poison`，其余用 `arith.constant`
+    t.materialize_with::<ub::PoisonOp>("arith");
     t.materialize_with::<arith::Constant>("arith");
 }
 
@@ -63,7 +68,11 @@ impl<'a> Fold<'a> for arith::Constant {
 }
 
 impl<'a> Materialize<'a> for arith::Constant {
+    /// `isBuildableWith`：只收整数、浮点、元素常量（`complex` 的 `[实部, 虚部]`、poison 等交给别的常量 op）
     fn materialize(value: &Attribute<'static>, ty: &Type<'a>) -> Option<Self> {
+        if !matches!(value, Attribute::Bool(_) | Attribute::Int { .. } | Attribute::Float { .. } | Attribute::Builtin { .. }) {
+            return None;
+        }
         Some(Self {
             value: value.clone(),
             result: ty.clone().into_static(),
@@ -130,8 +139,21 @@ fn zero(ty: &Type<'static>) -> Option<Vec<Folded>> {
     filled(Scalar::zero(ty.element_type())?, ty)
 }
 
-/// 两个操作数都是常量时逐元素算，结果类型 `out`；任一元素算不出就不折叠
+/// 第 `i` 个操作数整个是 poison
+fn is_poison(c: &[Option<Attribute<'static>>], i: usize) -> bool {
+    c.get(i).and_then(Option::as_ref).is_some_and(Attribute::is_poison)
+}
+
+/// 前 `n` 个操作数里第一个 poison（MLIR `constFold*Op` 直接返回 poison 操作数）
+fn poisoned(c: &[Option<Attribute<'static>>], n: usize) -> Option<Vec<Folded>> {
+    (0..n).find(|&i| is_poison(c, i)).and_then(|_| one(Folded::Attr(poison())))
+}
+
+/// 两个操作数都是常量时逐元素算，结果类型 `out`；任一元素算不出就不折叠；有 poison 操作数则结果是 poison
 fn binary(c: &[Option<Attribute<'static>>], out: &Type<'static>, f: impl Fn(Scalar, Scalar) -> Option<Scalar>) -> Option<Vec<Folded>> {
+    if let Some(p) = poisoned(c, 2) {
+        return Some(p);
+    }
     let (a, b) = (konst(c, 0)?, konst(c, 1)?);
     if a.elements != b.elements || a.ty != b.ty {
         return None;
@@ -148,8 +170,11 @@ fn binary(c: &[Option<Attribute<'static>>], out: &Type<'static>, f: impl Fn(Scal
     })
 }
 
-/// 唯一的操作数是常量时逐元素算，结果类型 `out`
+/// 唯一的操作数是常量时逐元素算，结果类型 `out`；操作数是 poison 则结果是 poison
 fn unary(c: &[Option<Attribute<'static>>], out: &Type<'static>, f: impl Fn(Scalar) -> Option<Scalar>) -> Option<Vec<Folded>> {
+    if let Some(p) = poisoned(c, 1) {
+        return Some(p);
+    }
     attr(konst(c, 0)?.map(out.clone(), f)?)
 }
 
@@ -669,6 +694,13 @@ impl<'a> Fold<'a> for arith::Select {
             Some(b) if b.is_zero() => return value(f),
             _ => {}
         }
+        // 一边整个是 poison：取另一边（在常量条件之后，同 MLIR）
+        if is_poison(c, 1) {
+            return value(f);
+        }
+        if is_poison(c, 2) {
+            return value(t);
+        }
         // select(c, true, false) → c（结果是 i1 标量）
         if matches!(
             self.result,
@@ -800,9 +832,119 @@ impl<'a> Fold<'a> for arith::IndexCastUI {
 
 // ---- 浮点算术 ----
 
-/// 舍入方式是默认的就近取偶（宿主的浮点运算就是它）
-fn rne(rm: Option<RoundingMode>) -> bool {
-    matches!(rm, None | Some(RoundingMode::to_nearest_even))
+/// 浮点二元算术的种类（定向舍入要知道真值落在哪一侧）
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FloatOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+}
+
+impl FloatOp {
+    /// 就近取偶的结果（宿主的浮点运算）
+    fn nearest(self, a: ApFloat, b: ApFloat) -> ApFloat {
+        match self {
+            FloatOp::Add => a.add(b),
+            FloatOp::Sub => a.sub(b),
+            FloatOp::Mul => a.mul(b),
+            FloatOp::Div => a.div(b),
+        }
+    }
+
+    /// f64 里的结果 `r`、误差 `e`（真值 = r + e）以及 `e` 的符号；`r` 不是有限值返回 `None`。
+    /// 加减用 TwoSum、乘用 fma 得到精确误差；除法的 `e` 只有符号可用（`a - r·b` 的符号乘上 `b` 的符号）
+    fn exact_side(self, a: f64, b: f64) -> Option<(f64, f64, Ordering)> {
+        let b = if self == FloatOp::Sub { -b } else { b };
+        let (r, e) = match self {
+            FloatOp::Add | FloatOp::Sub => {
+                let r = a + b;
+                let bb = r - a;
+                (r, (a - (r - bb)) + (b - bb))
+            }
+            FloatOp::Mul => {
+                let r = a * b;
+                (r, a.mul_add(b, -r))
+            }
+            FloatOp::Div => {
+                let r = a / b;
+                let rem = (-r).mul_add(b, a);
+                (r, if b < 0.0 { -rem } else { rem })
+            }
+        };
+        if !r.is_finite() || e.is_nan() {
+            return None;
+        }
+        Some((r, e, e.partial_cmp(&0.0)?))
+    }
+}
+
+/// 能定向舍入的格式：IEEE 的 f16 / bf16 / f32 / f64（位模式相邻就是值相邻）
+fn directed_ok(kind: FloatKind) -> bool {
+    matches!(kind, FloatKind::F16 | FloatKind::BF16 | FloatKind::F32 | FloatKind::F64)
+}
+
+/// 向 +∞ 走一个 ulp（`x` 不是 NaN、不是 +∞）
+fn next_up(x: ApFloat) -> ApFloat {
+    let bits = if x.is_zero() {
+        1
+    } else if x.is_negative() {
+        x.bits - 1
+    } else {
+        x.bits + 1
+    };
+    ApFloat { kind: x.kind, bits }
+}
+
+/// 向 -∞ 走一个 ulp（`x` 不是 NaN、不是 -∞）
+fn next_down(x: ApFloat) -> ApFloat {
+    next_up(x.neg()).neg()
+}
+
+/// 按舍入方式 `rm` 算 `a op b`；算不准（f80 等格式、f64 溢出时的定向舍入）返回 `None`。
+/// 先在 f64 里算出结果和真值所在的一侧，再就近取偶舍到目标格式，最后按方向修正一个 ulp
+fn round_with(op: FloatOp, a: ApFloat, b: ApFloat, rm: Option<RoundingMode>) -> Option<ApFloat> {
+    let q = op.nearest(a, b);
+    let rm = rm.unwrap_or(RoundingMode::to_nearest_even);
+    if rm == RoundingMode::to_nearest_even || q.is_nan() || a.is_nan() || b.is_nan() || a.is_inf() || b.is_inf() {
+        return Some(q);
+    }
+    if !directed_ok(q.kind) {
+        return None;
+    }
+    let (x, y) = (a.to_f64(), b.to_f64());
+    let (r, err, e) = op.exact_side(x, y)?;
+    // 精确的零：加减里异号相加得零时，只有 downward 给 -0（IEEE 754 6.3）
+    if r == 0.0 && e == Ordering::Equal {
+        if matches!(op, FloatOp::Add | FloatOp::Sub) && !(a.is_zero() && b.is_zero() && a.is_negative() == (b.is_negative() != (op == FloatOp::Sub))) {
+            return ApFloat::from_f64(q.kind, if rm == RoundingMode::downward { -0.0 } else { 0.0 });
+        }
+        return Some(q);
+    }
+    // 真值与 q 的关系：q 比真值大为 Greater
+    let qf = q.to_f64();
+    let side = match qf.partial_cmp(&r)? {
+        Ordering::Equal => e.reverse(),
+        o => o,
+    };
+    let up = || if q.is_inf() && !q.is_negative() { q } else { next_up(q) };
+    let down = || if q.is_inf() && q.is_negative() { q } else { next_down(q) };
+    Some(match (rm, side) {
+        (_, Ordering::Equal) => q,
+        (RoundingMode::upward, Ordering::Less) => up(),
+        (RoundingMode::downward, Ordering::Greater) => down(),
+        (RoundingMode::toward_zero, Ordering::Greater) if qf > 0.0 => down(),
+        (RoundingMode::toward_zero, Ordering::Less) if qf < 0.0 => up(),
+        (RoundingMode::upward | RoundingMode::downward | RoundingMode::toward_zero | RoundingMode::to_nearest_even, _) => q,
+        // nearest_away 只在恰好平局（真值在 q 与相邻值的正中）时与就近取偶不同，平局取绝对值大的。
+        // 窄格式：f64 的 r 正好是中点且没有误差；f64：误差正好半个 ulp（除法的商不会正好落在 f64 的中点上）
+        (RoundingMode::to_nearest_away, _) => {
+            let n = if side == Ordering::Less { up() } else { down() };
+            let half = (n.to_f64() - qf) / 2.0;
+            let tie = (r - qf == half && err == 0.0) || (op != FloatOp::Div && r == qf && err == half);
+            if tie && n.to_f64().abs() > qf.abs() { n } else { q }
+        }
+    })
 }
 
 fn is_neg_zero(x: ApFloat) -> bool {
@@ -817,28 +959,25 @@ fn is_one(x: ApFloat) -> bool {
     x.to_f64() == 1.0
 }
 
-/// 浮点二元算术：右边满足 `ident` → x；否则两边常量用 `f` 算（只在默认舍入下）
-fn float_arith(lhs: ValueId, out: &Type<'static>, rm: Option<RoundingMode>, c: &[Option<Attribute<'static>>], ident: fn(ApFloat) -> bool, f: fn(ApFloat, ApFloat) -> ApFloat) -> Option<Vec<Folded>> {
+/// 浮点二元算术：右边满足 `ident` → x；否则两边常量按舍入方式 `rm` 算
+fn float_arith(lhs: ValueId, out: &Type<'static>, rm: Option<RoundingMode>, c: &[Option<Attribute<'static>>], ident: fn(ApFloat) -> bool, op: FloatOp) -> Option<Vec<Folded>> {
     if float_at(c, 1).is_some_and(ident) {
         return value(lhs);
     }
-    if !rne(rm) {
-        return None;
-    }
-    binary(c, out, floats(|a, b| Some(f(a, b))))
+    binary(c, out, floats(|a, b| round_with(op, a, b, rm)))
 }
 
 impl<'a> Fold<'a> for arith::AddF {
     fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<Attribute<'static>>]) -> Option<Vec<Folded>> {
         // x + -0.0 → x
-        float_arith(self.lhs, &self.result, self.roundingmode, c, is_neg_zero, ApFloat::add)
+        float_arith(self.lhs, &self.result, self.roundingmode, c, is_neg_zero, FloatOp::Add)
     }
 }
 
 impl<'a> Fold<'a> for arith::SubF {
     fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<Attribute<'static>>]) -> Option<Vec<Folded>> {
         // x - +0.0 → x
-        float_arith(self.lhs, &self.result, self.roundingmode, c, is_pos_zero, ApFloat::sub)
+        float_arith(self.lhs, &self.result, self.roundingmode, c, is_pos_zero, FloatOp::Sub)
     }
 }
 
@@ -851,14 +990,14 @@ impl<'a> Fold<'a> for arith::MulF {
         if has_flags(&self.fastmath, &["nnan", "nsz"]) && float_at(c, 1).is_some_and(ApFloat::is_zero) {
             return value(self.rhs);
         }
-        float_arith(self.lhs, &self.result, self.roundingmode, c, |_| false, ApFloat::mul)
+        float_arith(self.lhs, &self.result, self.roundingmode, c, |_| false, FloatOp::Mul)
     }
 }
 
 impl<'a> Fold<'a> for arith::DivF {
     fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<Attribute<'static>>]) -> Option<Vec<Folded>> {
         // x / 1.0 → x
-        float_arith(self.lhs, &self.result, self.roundingmode, c, is_one, ApFloat::div)
+        float_arith(self.lhs, &self.result, self.roundingmode, c, is_one, FloatOp::Div)
     }
 }
 
@@ -1179,30 +1318,64 @@ impl<'a> Fold<'a> for arith::TruncF {
     }
 }
 
+impl<'a> Fold<'a> for arith::ConvertF {
+    /// 只折精确的转换（MLIR 的 `convertFloatValue` 丢信息就失败，所以舍入方式不起作用）
+    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<Attribute<'static>>]) -> Option<Vec<Folded>> {
+        let kind = float_kind(&self.out)?;
+        unary(c, &self.out, |s| Some(Scalar::Float(convert_exact(s.float()?, kind)?)))
+    }
+}
+
+/// 最小的正规格数；格式不在表里返回 `None`
+fn min_normal(kind: FloatKind) -> Option<f64> {
+    Some(match kind {
+        FloatKind::F16 => 2f64.powi(-14),
+        FloatKind::BF16 | FloatKind::TF32 | FloatKind::F32 => 2f64.powi(-126),
+        FloatKind::F64 => f64::MIN_POSITIVE,
+        _ => return None,
+    })
+}
+
+impl<'a> Fold<'a> for arith::FlushDenormals {
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<Attribute<'static>>]) -> Option<Vec<Folded>> {
+        // flush_denormals(flush_denormals(x)) → flush_denormals(x)
+        if def::<arith::FlushDenormals>(ssa, self.operand).is_some() {
+            return value(self.operand);
+        }
+        // 非规格数 → 同号的零
+        let min = min_normal(float_kind(&self.result)?)?;
+        unary(c, &self.result, |s| {
+            let x = s.float()?;
+            let f = x.to_f64();
+            let denormal = f != 0.0 && f.abs() < min;
+            Some(Scalar::Float(if denormal { ApFloat::from_f64(x.kind, if x.is_negative() { -0.0 } else { 0.0 })? } else { x }))
+        })
+    }
+}
+
 // ---- bitcast ----
+
+/// 按位重解释成 `out` 的元素类型
+fn bitcast_scalar(s: Scalar, out: &Type<'_>) -> Option<Scalar> {
+    let bits = match s {
+        Scalar::Int(i) => i.bits(),
+        Scalar::Float(f) => u128::from(f.bits),
+        _ => return None,
+    };
+    Some(match out {
+        Type::Float(kind) => Scalar::Float(ApFloat::from_bits(*kind, u64::try_from(bits).ok()?)?),
+        t => Scalar::Int(ApInt::from_bits(t.int_width()?.0, bits)),
+    })
+}
 
 impl<'a> Fold<'a> for arith::Bitcast {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<Attribute<'static>>]) -> Option<Vec<Folded>> {
-        // 标量常量按位重解释
-        if let Some(k) = konst(c, 0)
-            && !k.elements
-            && self.out.shaped().is_none()
-        {
-            let bits = match k.values[0] {
-                Scalar::Int(i) => i.bits(),
-                Scalar::Float(f) => u128::from(f.bits),
-                _ => return None,
-            };
-            let v = match &self.out {
-                Type::Float(kind) => Scalar::Float(ApFloat::from_bits(*kind, u64::try_from(bits).ok()?)?),
-                t => Scalar::Int(ApInt::from_bits(t.int_width()?.0, bits)),
-            };
-            return attr(Const::scalar(v, self.out.clone()));
-        }
         // 输入输出类型相同（MLIR 在 CastOpInterface 一层折掉）
         if *ssa.value_type(self.input) == self.out {
             return value(self.input);
         }
-        None
+        // 常量（标量、dense 元素）逐元素按位重解释；poison → poison
+        let elem = self.out.element_type().clone();
+        unary(c, &self.out, |s| bitcast_scalar(s, &elem))
     }
 }

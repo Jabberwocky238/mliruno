@@ -3,7 +3,7 @@
 //! `@test_xxx` 的 `func.call`（两者对规范化都是副作用未知的 op）。
 
 use mlircontext::Context;
-use mlirformat::dialects::{arith, builtin, func, memref, scf, tensor};
+use mlirformat::dialects::{arith, builtin, complex, func, memref, scf, tensor};
 use mlirformat::{Dialect, Dialects};
 use moremath::ThreadSingle;
 
@@ -51,8 +51,11 @@ fn setup() -> (Context, Dialects) {
     t.register_op::<tensor::ScatterOp>();
     t.register_op::<tensor::SplatOp>();
     t.register_op::<tensor::YieldOp>();
+    let mut c = complex::ComplexDialect::default();
+    c.register_op::<complex::ConstantOp>();
     let mut d = Dialects::new();
     d.add(b);
+    d.add(c);
     d.add(f);
     d.add(a);
     d.add(s);

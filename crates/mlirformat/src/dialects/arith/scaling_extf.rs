@@ -3,6 +3,7 @@ use super::*;
 #[mlir::op(
     "arith.scaling_extf",
     format = "$in `,` $scale (`fastmath` `` $fastmath^)? attr-dict `:` type($in) `,` type($scale) `to` type($out)",
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, NoMemoryEffect, Scalarizable, Tensorizable, Vectorizable)
 )]
 pub struct ScalingExtF {
     #[name = "in"]

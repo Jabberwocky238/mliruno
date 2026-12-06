@@ -1,7 +1,7 @@
 //! arith 方言的折叠：各 op 跑 canonicalize，期望输出逐字取自 mlir-opt --canonicalize（LLVM 23.1.5）。
 
 use mlircontext::Context;
-use mlirformat::dialects::{arith, func};
+use mlirformat::dialects::{arith, func, ub};
 use mlirformat::{Dialect, Dialects};
 use moremath::ThreadSingle;
 
@@ -58,9 +58,14 @@ fn setup() -> (Context, Dialects) {
     a.register_op::<arith::ExtF>();
     a.register_op::<arith::TruncF>();
     a.register_op::<arith::Bitcast>();
+    a.register_op::<arith::ConvertF>();
+    a.register_op::<arith::FlushDenormals>();
+    let mut u = ub::UbDialect::default();
+    u.register_op::<ub::PoisonOp>();
     let mut d = Dialects::new();
     d.add(f);
     d.add(a);
+    d.add(u);
     let mut ctx = Context::new();
     d.declare_traits(&mut ctx);
     (ctx, d)
@@ -612,6 +617,112 @@ fn bitcast() {
   %c-1073741824_i32 = arith.constant -1073741824 : i32
   %c15872_i16 = arith.constant 15872 : i16
   return %cst, %c-1073741824_i32, %arg0, %c15872_i16 : f32, i32, f32, i16
+}
+",
+    );
+}
+
+/// 定向舍入（upward / downward / toward_zero / to_nearest_away），f16 也折；1 + -1 在 downward 下得 -0
+#[test]
+fn rounding_modes() {
+    check(
+        "func.func @f(%arg0: f32) -> (f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, f16) {
+  %a = arith.constant 1.00000012 : f32
+  %one = arith.constant 1.0 : f32
+  %m1 = arith.constant -1.0 : f32
+  %three = arith.constant 3.0 : f32
+  %h = arith.constant 1.0 : f16
+  %h3 = arith.constant 3.0 : f16
+  %0 = arith.addf %a, %one upward : f32
+  %1 = arith.addf %a, %one downward : f32
+  %2 = arith.subf %a, %m1 toward_zero : f32
+  %3 = arith.mulf %a, %three upward : f32
+  %4 = arith.mulf %a, %three downward : f32
+  %5 = arith.divf %one, %three upward : f32
+  %6 = arith.divf %m1, %three toward_zero : f32
+  %7 = arith.addf %one, %m1 downward : f32
+  %8 = arith.addf %one, %m1 upward : f32
+  %9 = arith.divf %one, %three to_nearest_away : f32
+  %10 = arith.divf %h, %h3 downward : f16
+  return %0, %1, %2, %3, %4, %5, %6, %7, %8, %9, %10 : f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, f16
+}
+",
+        "func.func @f(%arg0: f32) -> (f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, f16) {
+  %cst = arith.constant 2.00000024 : f32
+  %cst_0 = arith.constant 2.000000e+00 : f32
+  %cst_1 = arith.constant 3.00000048 : f32
+  %cst_2 = arith.constant 3.00000024 : f32
+  %cst_3 = arith.constant 0.333333343 : f32
+  %cst_4 = arith.constant -0.333333313 : f32
+  %cst_5 = arith.constant -0.000000e+00 : f32
+  %cst_6 = arith.constant 0.000000e+00 : f32
+  %cst_7 = arith.constant 3.332520e-01 : f16
+  return %cst, %cst_0, %cst_0, %cst_1, %cst_2, %cst_3, %cst_4, %cst_5, %cst_6, %cst_3, %cst_7 : f32, f32, f32, f32, f32, f32, f32, f32, f32, f32, f16
+}
+",
+    );
+}
+
+/// flush_denormals、convertf 的精确转换、dense 向量常量的 bitcast
+#[test]
+fn flush_convertf_bitcast_vector() {
+    check(
+        "func.func @f(%arg0: f32) -> (f32, f32, f32, f8E5M2, vector<2xi32>, vector<2xf32>) {
+  %d = arith.constant -1.0e-40 : f32
+  %n = arith.constant 1.5 : f32
+  %0 = arith.flush_denormals %d : f32
+  %1 = arith.flush_denormals %n : f32
+  %2 = arith.flush_denormals %arg0 : f32
+  %3 = arith.flush_denormals %2 : f32
+  %c = arith.constant 2.0 : f8E4M3FN
+  %4 = arith.convertf %c : f8E4M3FN to f8E5M2
+  %v = arith.constant dense<[1.0, -2.0]> : vector<2xf32>
+  %5 = arith.bitcast %v : vector<2xf32> to vector<2xi32>
+  %w = arith.constant dense<[1065353216, 7]> : vector<2xi32>
+  %6 = arith.bitcast %w : vector<2xi32> to vector<2xf32>
+  return %0, %1, %3, %4, %5, %6 : f32, f32, f32, f8E5M2, vector<2xi32>, vector<2xf32>
+}
+",
+        "func.func @f(%arg0: f32) -> (f32, f32, f32, f8E5M2, vector<2xi32>, vector<2xf32>) {
+  %cst = arith.constant dense<[1.000000e+00, 9.809080e-45]> : vector<2xf32>
+  %cst_0 = arith.constant dense<[1065353216, -1073741824]> : vector<2xi32>
+  %cst_1 = arith.constant 2.000000e+00 : f8E5M2
+  %cst_2 = arith.constant -0.000000e+00 : f32
+  %cst_3 = arith.constant 1.500000e+00 : f32
+  %0 = arith.flush_denormals %arg0 : f32
+  return %cst_2, %cst_3, %0, %cst_1, %cst_0, %cst : f32, f32, f32, f8E5M2, vector<2xi32>, vector<2xf32>
+}
+",
+    );
+}
+
+/// poison 传播：select 取另一边（常量条件优先），二元 / 一元 / cast 的 poison 操作数得 poison
+#[test]
+fn poison() {
+    check(
+        "func.func @f(%arg0: i1, %arg1: i32, %arg2: f32) -> (i32, i32, i32, i32, i32, f32, f32, i64, f32) {
+  %p = ub.poison : i32
+  %pf = ub.poison : f32
+  %true = arith.constant true
+  %0 = arith.select %arg0, %p, %arg1 : i32
+  %1 = arith.select %arg0, %arg1, %p : i32
+  %2 = arith.select %true, %p, %arg1 : i32
+  %c1 = arith.constant 1 : i32
+  %3 = arith.addi %c1, %p : i32
+  %4 = arith.muli %p, %c1 : i32
+  %one = arith.constant 1.0 : f32
+  %5 = arith.addf %pf, %one : f32
+  %6 = arith.negf %pf : f32
+  %7 = arith.extsi %p : i32 to i64
+  %8 = arith.bitcast %p : i32 to f32
+  return %0, %1, %2, %3, %4, %5, %6, %7, %8 : i32, i32, i32, i32, i32, f32, f32, i64, f32
+}
+",
+        "func.func @f(%arg0: i1, %arg1: i32, %arg2: f32) -> (i32, i32, i32, i32, i32, f32, f32, i64, f32) {
+  %0 = ub.poison : i32
+  %1 = ub.poison : f32
+  %2 = ub.poison : i64
+  return %arg1, %arg1, %0, %0, %0, %1, %1, %2, %1 : i32, i32, i32, i32, i32, f32, f32, i64, f32
 }
 ",
     );
