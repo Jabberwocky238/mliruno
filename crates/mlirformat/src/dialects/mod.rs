@@ -11,3 +11,6 @@ pub mod llvm;
 pub mod gpu;
 pub mod linalg;
 pub mod math;
+pub mod memref;
+pub mod tensor;
+pub mod vector;

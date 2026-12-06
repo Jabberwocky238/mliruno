@@ -51,6 +51,8 @@ impl Traits {
     pub const SAME_OPERANDS_SHAPE: &str = "SameOperandsShape";
     pub const SAME_TYPE_OPERANDS: &str = "SameTypeOperands";
     pub const SCALARIZABLE: &str = "Scalarizable";
+    pub const SAME_VARIADIC_OPERAND_SIZE: &str = "SameVariadicOperandSize";
+    pub const SAME_VARIADIC_RESULT_SIZE: &str = "SameVariadicResultSize";
     pub const SIGNED_OP: &str = "SignedOp";
     pub const SINGLE_BLOCK: &str = "SingleBlock";
     pub const SINGLE_BLOCK_IMPLICIT_TERMINATOR: &str = "SingleBlockImplicitTerminator";

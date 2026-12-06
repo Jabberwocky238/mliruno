@@ -430,7 +430,32 @@ impl Gen<'_> {
             Elem::Var(n) | Elem::QVar(n) => self.parse_var(self.field(n)?, next)?,
             Elem::TypeOf(n, _) => self.parse_type(self.field(n)?)?,
             Elem::TypeList(ns) => {
-                // 几个分组的类型合成一个列表：只支持各组都是单个值
+                // 几个分组的类型合成一个列表：各组都是单个值时逐个读；有可变组时整列读完再按
+                // `split_groups` 分（可变组平分，同 MLIR 的 `SameVariadicResultSize`）
+                let targets: Vec<&Field> = ns.iter().map(|n| self.type_target(self.field(n)?)).collect::<syn::Result<_>>()?;
+                if targets.iter().any(|t| t.arity != Arity::One) {
+                    let arities = targets.iter().map(|t| match t.arity {
+                        Arity::One => 0u8,
+                        Arity::Optional => 1,
+                        Arity::Variadic => 2,
+                    });
+                    let assigns = targets.iter().enumerate().map(|(k, t)| {
+                        let id = &t.ident;
+                        let take = quote!(__ts[__r[#k].0..__r[#k].1].iter().cloned().map(::mlircontext::IntoStatic::into_static));
+                        match t.arity {
+                            Arity::Variadic => quote!(__op.#id = #take.collect();),
+                            Arity::Optional => quote!(__op.#id = #take.next();),
+                            Arity::One => quote!(__op.#id = #take.next().unwrap_or_default();),
+                        }
+                    });
+                    return Ok(quote! {
+                        let __ts = p.types()?;
+                        let ::core::option::Option::Some(__r) = ::mlirformat::split_groups(__ts.len(), &[#(#arities),*], ::core::option::Option::None) else {
+                            return p.err("cannot split the type list among its groups");
+                        };
+                        #(#assigns)*
+                    });
+                }
                 let mut out = quote!();
                 for (k, n) in ns.iter().enumerate() {
                     if k > 0 {
@@ -679,7 +704,7 @@ impl Gen<'_> {
             return Ok(quote!());
         }
         if ns.len() > 1 {
-            return Err((self.err)("functional-type 的一边只支持一个分组".into()));
+            return self.assign_types_split(ns, list);
         }
         let target = self.type_target(self.field(&ns[0])?)?;
         let id = &target.ident;
@@ -688,6 +713,39 @@ impl Gen<'_> {
             Arity::Optional => quote!(__op.#id = #list.first().cloned().map(::mlircontext::IntoStatic::into_static);),
             Arity::One => quote!(__op.#id = #list.first().cloned().map(::mlircontext::IntoStatic::into_static).unwrap_or_default();),
         })
+    }
+
+    /// 一边有多个分组（`functional-type($source $shape, $result)`）：按顺序分，单个分组各取一个，
+    /// 至多一个变长分组拿走其余的；可选分组无法分辨，不支持
+    fn assign_types_split(&self, ns: &[String], list: TokenStream) -> syn::Result<TokenStream> {
+        let targets: Vec<&Field> = ns.iter().map(|n| self.type_target(self.field(n)?)).collect::<syn::Result<_>>()?;
+        if targets.iter().any(|t| matches!(t.arity, Arity::Optional)) {
+            return Err((self.err)("functional-type 一边有多个分组时不能有可选分组".into()));
+        }
+        if targets.iter().filter(|t| matches!(t.arity, Arity::Variadic)).count() > 1 {
+            return Err((self.err)("functional-type 一边至多一个变长分组".into()));
+        }
+        let fixed = targets.iter().filter(|t| matches!(t.arity, Arity::One)).count();
+        let mut out = quote! {
+            let __list = &#list;
+            let __rest = __list.len().saturating_sub(#fixed);
+            let mut __at = 0usize;
+        };
+        for t in targets {
+            let id = &t.ident;
+            out.extend(match t.arity {
+                Arity::Variadic => quote! {
+                    __op.#id = __list.iter().skip(__at).take(__rest).cloned().map(::mlircontext::IntoStatic::into_static).collect();
+                    __at += __rest;
+                },
+                _ => quote! {
+                    __op.#id = __list.get(__at).cloned().map(::mlircontext::IntoStatic::into_static).unwrap_or_default();
+                    __at += 1;
+                },
+            });
+        }
+        out.extend(quote!(let _ = __at;));
+        Ok(quote!({ #out }))
     }
 
     /// 变量 `name` 在格式中（展平后）之后、跳过 attr-dict 与空白，是否紧跟 `:`
@@ -768,7 +826,16 @@ impl Gen<'_> {
             Arity::Variadic => {
                 // 变长的类型变量：按用它的 operand 个数补齐；变长的结果：逐个改写
                 let users = self.s.operands_of(id);
-                if users.is_empty() {
+                if users.is_empty() && matches!(f.role, Role::Result { .. }) {
+                    // 变长结果、个数不由文本给出（如 `vector.to_elements`）：按写了几个结果名补齐
+                    let fixed = self.s.fields.iter().filter(|r| r.ident != *id && matches!(r.role, Role::Result { .. })).count();
+                    quote! {
+                        if __op.#id.is_empty() {
+                            __op.#id = ::std::vec![::mlircontext::Type::default(); p.result_count().saturating_sub(#fixed)];
+                        }
+                        for t in __op.#id.iter_mut() { *t = #e; }
+                    }
+                } else if users.is_empty() {
                     quote!(for t in __op.#id.iter_mut() { *t = #e; })
                 } else {
                     let count = users.iter().map(|u| {
@@ -784,6 +851,10 @@ impl Gen<'_> {
         };
         match rule {
             Infer::I1(x) => one(quote!(::mlirformat::i1_like(&__op.#x))),
+            // 变长对变长：整列照抄（如 `memref.distinct_objects` 的结果类型即操作数类型）
+            Infer::Eq(x) if f.arity == Arity::Variadic && self.s.by_ident(x).is_some_and(|v| v.arity == Arity::Variadic) => {
+                quote!(__op.#id = ::core::clone::Clone::clone(&__op.#x);)
+            }
             Infer::Eq(x) => one(quote!(::core::clone::Clone::clone(&__op.#x))),
             Infer::Of(x) => one(quote!(::mlirformat::attr_type(&__op.#x).unwrap_or_default())),
             Infer::Is(t) => one(quote!(::mlirformat::fixed_type(#t))),

@@ -505,13 +505,23 @@ pub fn attr_type(a: &Attribute<'_>) -> Option<Type<'static>> {
 }
 
 /// 把 `n` 个值按各组个数（0：恰一个；1：零或一个；2：任意个）分成区间；多于一个可变组时按 `segments`
-/// （`operandSegmentSizes` 等）分。分不出时为 `None`。
+/// （`operandSegmentSizes` 等）分；没有 `segments` 而可变组都是任意个时，各组平分剩下的值
+/// （MLIR 的 `SameVariadicOperandSize` / `SameVariadicResultSize`，如 `memref.extract_strided_metadata`）。
+/// 分不出时为 `None`。
 pub fn split_groups(n: usize, arities: &[u8], segments: Option<&Attribute<'_>>) -> Option<Vec<(usize, usize)>> {
     let variable = arities.iter().filter(|a| **a != 0).count();
     let sizes: Vec<usize> = if variable > 1 {
         match segments {
             Some(Attribute::DenseArray { values, .. }) => values.iter().map(|v| v.trim().parse().ok()).collect::<Option<Vec<usize>>>()?,
-            _ => return None,
+            Some(_) => return None,
+            None if arities.iter().all(|a| *a != 1) => {
+                let rest = n.checked_sub(arities.len() - variable)?;
+                if rest % variable != 0 {
+                    return None;
+                }
+                arities.iter().map(|a| if *a == 0 { 1 } else { rest / variable }).collect()
+            }
+            None => return None,
         }
     } else {
         let fixed = arities.iter().filter(|a| **a == 0).count();

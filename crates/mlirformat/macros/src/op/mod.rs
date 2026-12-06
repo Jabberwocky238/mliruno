@@ -443,9 +443,12 @@ fn op_impl(s: &Schema, args: &Args, dialect: &str, short: &str) -> TokenStream {
     let results: Vec<TokenStream> = s.fields.iter().filter(|f| matches!(f.role, Role::Result { .. })).map(|f| push("results", f)).collect();
     let regions: Vec<TokenStream> = s.fields.iter().filter(|f| matches!(f.role, Role::Region)).map(|f| push("regions", f)).collect();
     let successors: Vec<TokenStream> = s.fields.iter().filter(|f| matches!(f.role, Role::Successor)).map(|f| push("successors", f)).collect();
+    // `SameVariadicOperandSize` / `SameVariadicResultSize`：可变组平分，不存分段属性
+    let same = |t: &str| args.traits.iter().any(|x| x == t);
     let segs = |pred: &dyn Fn(&Role) -> bool, name: &str| -> TokenStream {
         let fs: Vec<&Field> = s.fields.iter().filter(|f| pred(&f.role)).collect();
-        if fs.iter().filter(|f| f.arity != Arity::One).count() < 2 {
+        let even = if name == "operandSegmentSizes" { same("SameVariadicOperandSize") } else { same("SameVariadicResultSize") };
+        if even || fs.iter().filter(|f| f.arity != Arity::One).count() < 2 {
             return quote!();
         }
         let sizes = fs.iter().map(|f| {

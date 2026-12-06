@@ -1,0 +1,86 @@
+use super::*;
+
+use crate::{symbol_name, symbol_text};
+
+/// `memref.global ["private"] [constant] @name : memref<..> [= uninitialized | = dense<..>] {attrs}`
+///
+/// 初值在 custom 形式里不带类型，类型是 memref 对应的 tensor（MLIR 的 `getTensorTypeFromMemRefType`）；
+/// `uninitialized` 存成 unit 属性。
+#[mlir::op("memref.global")]
+pub struct GlobalOp {
+    pub sym_name: String,
+    pub sym_visibility: Option<String>,
+    #[attr(name = "type")]
+    pub type_: Type<'static>,
+    pub initial_value: Option<Attribute<'static>>,
+    #[attr]
+    pub constant: bool,
+    #[attr(int = "i64")]
+    pub alignment: Option<Attribute<'static>>,
+}
+
+/// memref 类型对应的 tensor 类型：同形状、同元素，去掉布局与内存空间
+fn tensor_of(t: &Type<'_>) -> Type<'static> {
+    match t {
+        Type::Shaped(s) => Type::Shaped(Box::new(Shaped { kind: ShapedKind::Tensor, shape: s.shape.clone(), elem: Box::new((*s.elem).clone().into_static()), extras: Vec::new() })),
+        t => t.clone().into_static(),
+    }
+}
+
+impl<'a> IRParse<'a> for GlobalOp {
+    fn ir_parse(_: &Context, _: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+        p.ws();
+        let sym_visibility = if p.peek() == Some(b'"') { Some(String::from(p.string()?)) } else { None };
+        let constant = p.eat_kw("constant");
+        p.ws();
+        let sym_name = String::from(symbol_name(p.symbol()?));
+        p.expect(":")?;
+        let type_ = p.ty()?.into_static();
+        let mut initial_value = None;
+        if p.eat("=") {
+            initial_value = Some(if p.eat_kw("uninitialized") {
+                Attribute::Unit
+            } else {
+                match p.attr_bare()?.into_static() {
+                    Attribute::Builtin { name, body, ty: None } => Attribute::Builtin { name, body, ty: Some(tensor_of(&type_)) },
+                    a => a,
+                }
+            });
+        }
+        let mut alignment = None;
+        let mut attrs = Vec::new();
+        for a in p.opt_dict()? {
+            if &*a.name == "alignment" {
+                alignment = a.value.map(IntoStatic::into_static);
+            } else {
+                attrs.push(a.into_static());
+            }
+        }
+        Ok(GlobalOp { sym_name, sym_visibility, type_, initial_value, constant, alignment, attrs })
+    }
+}
+
+impl IRPrint for GlobalOp {
+    fn ir_print(&self, _: &Context, _: &SsaCfg<'_>, p: &Printer<'_>) -> String {
+        let mut out = String::new();
+        if let Some(v) = &self.sym_visibility {
+            out.push_str(&format!(" \"{v}\""));
+        }
+        if self.constant {
+            out.push_str(" constant");
+        }
+        out.push_str(&format!(" {} : {}", symbol_text(&self.sym_name), self.type_));
+        match &self.initial_value {
+            None => {}
+            Some(Attribute::Unit) => out.push_str(" = uninitialized"),
+            Some(a) => out.push_str(&format!(" = {}", a.clone().untyped())),
+        }
+        let mut attrs = self.attrs.clone();
+        if let Some(a) = &self.alignment {
+            attrs.push(crate::named("alignment", a.clone()));
+            attrs.sort_by(|a, b| a.name.cmp(&b.name));
+        }
+        out.push_str(&p.attr_dict(&attrs, &[]));
+        out
+    }
+}

@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use mlircontext::Context;
-use mlirformat::dialects::{arith, builtin, cf, func, gpu, linalg, llvm, math, scf, sparse_tensor};
+use mlirformat::dialects::{arith, builtin, cf, func, gpu, linalg, llvm, math, memref, scf, sparse_tensor, tensor, vector};
 use mlirformat::{Dialect, Dialects};
 
 const STACK: usize = 64 << 20;
@@ -316,6 +316,68 @@ fn registered() -> (Dialects, Vec<&'static str>) {
     m.register_op::<math::TanOp>();
     m.register_op::<math::TanhOp>();
     m.register_op::<math::TruncOp>();
+    let mut mr = memref::MemrefDialect::default();
+    mr.register_op::<memref::AllocaScopeReturnOp>();
+    mr.register_op::<memref::AssumeAlignmentOp>();
+    mr.register_op::<memref::AtomicYieldOp>();
+    mr.register_op::<memref::CastOp>();
+    mr.register_op::<memref::CollapseShapeOp>();
+    mr.register_op::<memref::CopyOp>();
+    mr.register_op::<memref::DeallocOp>();
+    mr.register_op::<memref::DimOp>();
+    mr.register_op::<memref::DistinctObjectsOp>();
+    mr.register_op::<memref::ExpandShapeOp>();
+    mr.register_op::<memref::ExtractAlignedPointerAsIndexOp>();
+    mr.register_op::<memref::ExtractStridedMetadataOp>();
+    mr.register_op::<memref::GetGlobalOp>();
+    mr.register_op::<memref::GlobalOp>();
+    mr.register_op::<memref::MemorySpaceCastOp>();
+    mr.register_op::<memref::RankOp>();
+    mr.register_op::<memref::ReallocOp>();
+    mr.register_op::<memref::ReinterpretCastOp>();
+    mr.register_op::<memref::ReshapeOp>();
+    mr.register_op::<memref::SubViewOp>();
+    let mut ve = vector::VectorDialect::default();
+    ve.register_op::<vector::BitCastOp>();
+    ve.register_op::<vector::BroadcastOp>();
+    ve.register_op::<vector::ConstantMaskOp>();
+    ve.register_op::<vector::CreateMaskOp>();
+    ve.register_op::<vector::DeinterleaveOp>();
+    ve.register_op::<vector::ExtractOp>();
+    ve.register_op::<vector::ExtractStridedSliceOp>();
+    ve.register_op::<vector::FMAOp>();
+    ve.register_op::<vector::FromElementsOp>();
+    ve.register_op::<vector::InsertOp>();
+    ve.register_op::<vector::InsertStridedSliceOp>();
+    ve.register_op::<vector::InterleaveOp>();
+    ve.register_op::<vector::MultiDimReductionOp>();
+    ve.register_op::<vector::PrintOp>();
+    ve.register_op::<vector::ReductionOp>();
+    ve.register_op::<vector::ScanOp>();
+    ve.register_op::<vector::ShapeCastOp>();
+    ve.register_op::<vector::StepOp>();
+    ve.register_op::<vector::ToElementsOp>();
+    ve.register_op::<vector::TransposeOp>();
+    ve.register_op::<vector::TypeCastOp>();
+    ve.register_op::<vector::VectorScaleOp>();
+    ve.register_op::<vector::YieldOp>();
+    let mut te = tensor::TensorDialect::default();
+    te.register_op::<tensor::BitcastOp>();
+    te.register_op::<tensor::CastOp>();
+    te.register_op::<tensor::CollapseShapeOp>();
+    te.register_op::<tensor::ConcatOp>();
+    te.register_op::<tensor::DimOp>();
+    te.register_op::<tensor::EmptyOp>();
+    te.register_op::<tensor::ExpandShapeOp>();
+    te.register_op::<tensor::ExtractSliceOp>();
+    te.register_op::<tensor::FromElementsOp>();
+    te.register_op::<tensor::GenerateOp>();
+    te.register_op::<tensor::InsertSliceOp>();
+    te.register_op::<tensor::PadOp>();
+    te.register_op::<tensor::ParallelInsertSliceOp>();
+    te.register_op::<tensor::RankOp>();
+    te.register_op::<tensor::ReshapeOp>();
+    te.register_op::<tensor::YieldOp>();
     let mut d = Dialects::new();
     d.add(b);
     d.add(c);
@@ -325,10 +387,13 @@ fn registered() -> (Dialects, Vec<&'static str>) {
     d.add(g);
     d.add(f);
     d.add(a);
+    d.add(mr);
+    d.add(ve);
+    d.add(te);
     // 只带别名规则（op 尚未搬入）
     d.add(sparse_tensor::SparseTensorDialect::default());
     d.add(llvm::LlvmDialect::default());
-    (d, vec!["builtin", "func", "arith", "cf", "gpu", "linalg", "math", "scf"])
+    (d, vec!["builtin", "func", "arith", "cf", "gpu", "linalg", "math", "memref", "scf", "tensor", "vector"])
 }
 
 fn dir(kind: &str) -> PathBuf {

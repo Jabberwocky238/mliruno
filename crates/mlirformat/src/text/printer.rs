@@ -11,7 +11,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt::Write;
 
-use mlircontext::{BlockId, Context, NamedAttr, OpId, RegionId, Sep, Signature, ValueId};
+use mlircontext::{Attribute, BlockId, Context, NamedAttr, OpId, RegionId, Sep, Signature, ValueId};
 
 use crate::{Dialects, SsaCfg};
 
@@ -37,6 +37,25 @@ pub fn print(dialects: &Dialects, ctx: &Context, ssa: &SsaCfg<'_>, generic: bool
 /// 不计入别名统计的区间的起止标记（打印器内部用，最后去掉）
 const UNVISITED_START: char = '\u{1}';
 const UNVISITED_END: char = '\u{2}';
+/// 只计入别名统计、不出现在输出里的区间的起止标记（通用格式的 op 按 MLIR 的统计顺序补记一遍属性与类型）
+const VISIT_ONLY_START: char = '\u{3}';
+const VISIT_ONLY_END: char = '\u{4}';
+
+/// 去掉打印器内部的标记：不计入统计的标记本身，与只计入统计的整段
+fn clean(t: &str) -> String {
+    let mut out = String::with_capacity(t.len());
+    let mut hidden = false;
+    for c in t.chars() {
+        match c {
+            UNVISITED_START | UNVISITED_END => {}
+            VISIT_ONLY_START => hidden = true,
+            VISIT_ONLY_END => hidden = false,
+            c if !hidden => out.push(c),
+            _ => {}
+        }
+    }
+    out
+}
 
 /// `text[i..]` 处可取别名的片段（按方言给出的规则 `rules`）：（结束位置，基础名）
 fn aliased_at(rules: &[(&'static str, &'static str)], text: &str, i: usize) -> Option<(usize, &'static str)> {
@@ -93,7 +112,7 @@ fn aliased_spans(rules: &[(&'static str, &'static str)], text: &str) -> Vec<(usi
                 continue;
             }
             1 => visited = false,
-            2 => visited = true,
+            2..=4 => visited = true,
             _ => {
                 if let Some((end, base)) = aliased_at(rules, text, i) {
                     out.push((i, end, base, visited));
@@ -117,7 +136,6 @@ fn realias(rules: &[(&'static str, &'static str)], body: &str) -> String {
             order.push((t, base));
         }
     }
-    let clean = |t: &str| t.replace([UNVISITED_START, UNVISITED_END], "");
     if order.is_empty() {
         return clean(body);
     }
@@ -551,8 +569,11 @@ impl<'p> Printer<'p> {
             let succ: Vec<String> = o.successors().iter().map(|b| self.label(*b)).collect();
             let _ = write!(out, "[{}]", succ.join(", "));
         }
+        // 别名统计照 MLIR 的 `DummyAliasOperationPrinter::printGenericOp`：先 region，再操作数类型、结果类型，
+        // 最后全部属性（properties 与可丢弃属性合并、按名字排序）；所以这里写出的属性与类型不计入，
+        // 末尾按这个顺序补记一遍
         if let Some(props) = o.props() {
-            let _ = write!(out, " <{props}>");
+            let _ = write!(out, " {UNVISITED_START}<{props}>{UNVISITED_END}");
         }
         if !o.regions().is_empty() {
             // 通用格式里的 op 不给 region 默认方言
@@ -567,11 +588,23 @@ impl<'p> Printer<'p> {
             out.push(')');
         }
         if !o.attrs().is_empty() {
-            let _ = write!(out, " {{{}}}", Sep(o.attrs(), ", "));
+            let _ = write!(out, " {UNVISITED_START}{{{}}}{UNVISITED_END}", Sep(o.attrs(), ", "));
         }
         let inputs: Vec<_> = o.operands().iter().map(|v| ssa.value_type(*v).clone()).collect();
         let results: Vec<_> = o.results().iter().map(|v| ssa.value_type(*v).clone()).collect();
-        let _ = write!(out, " : {}", Signature(&inputs, &results));
+        let _ = write!(out, " : {UNVISITED_START}{}{UNVISITED_END}", Signature(&inputs, &results));
+        let mut all: Vec<&NamedAttr<'_>> = o.attrs().iter().collect();
+        if let Some(Attribute::Dict(props)) = o.props() {
+            all.extend(props.iter());
+        }
+        all.sort_by(|a, b| a.name.cmp(&b.name));
+        let _ = write!(out, "{VISIT_ONLY_START}{} {}", Sep(&inputs, " "), Sep(&results, " "));
+        for a in all {
+            if let Some(v) = &a.value {
+                let _ = write!(out, " = {v}");
+            }
+        }
+        out.push(VISIT_ONLY_END);
         if let Some(loc) = o.loc() {
             let _ = write!(out, " loc({loc})");
         }

@@ -167,7 +167,8 @@ pub fn short_payload(ssa: &SsaCfg<'_>, r: mlircontext::RegionId, init_first: boo
     (fits && yields).then_some(payload)
 }
 
-/// ` { arith.addf {attrs} }`：payload 的属性中缺省值（`#arith.fastmath<none>` 等）不写
+/// ` { arith.addf {attrs} }`：payload 的属性中只省掉 `#arith.fastmath<none>`（同 MLIR 的 `printShortForm`；
+/// `#arith.overflow<none>` 照写）
 pub fn print_short(p: &Printer<'_>, ssa: &SsaCfg<'_>, payload: mlircontext::OpId) -> String {
     let op = ssa.op(payload);
     let props: Vec<NamedAttr<'static>> = match op.props() {
@@ -176,7 +177,7 @@ pub fn print_short(p: &Printer<'_>, ssa: &SsaCfg<'_>, payload: mlircontext::OpId
     };
     let mut all: Vec<NamedAttr<'static>> = props
         .into_iter()
-        .filter(|a| !a.value.as_ref().is_some_and(|v| matches!(format!("{v}").as_str(), "#arith.fastmath<none>" | "#arith.overflow<none>")))
+        .filter(|a| !a.value.as_ref().is_some_and(|v| format!("{v}") == "#arith.fastmath<none>"))
         .collect();
     all.extend(op.attrs().iter().cloned().map(IntoStatic::into_static));
     all.sort_by(|a, b| a.name.cmp(&b.name));
