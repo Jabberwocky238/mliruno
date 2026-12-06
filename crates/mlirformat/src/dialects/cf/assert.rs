@@ -5,9 +5,7 @@ use super::*;
     format = "$arg `,` $msg attr-dict"
 )]
 pub struct Assert {
-    #[slot(arg_ty)]
+    #[dtype(is = i1)]
     pub arg: ValueId,
     pub msg: String,
-    #[dtype(is = i1)]
-    pub arg_ty: Type<'static>,
 }

@@ -8,7 +8,6 @@ use super::*;
 pub struct Br {
     #[successor]
     pub dest: BlockId,
-    #[slot(dest_types, name = "destOperands")]
+    #[name = "destOperands"]
     pub dest_operands: Vec<ValueId>,
-    pub dest_types: Vec<Type<'static>>,
 }

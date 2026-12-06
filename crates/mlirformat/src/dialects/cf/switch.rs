@@ -10,11 +10,10 @@ use mlircontext::Signedness;
     traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable, IsTerminator, NoMemoryEffect)
 )]
 pub struct Switch {
-    #[slot(flag_ty)]
     pub flag: ValueId,
-    #[slot(default_types, name = "defaultOperands")]
+    #[name = "defaultOperands"]
     pub default_operands: Vec<ValueId>,
-    #[slot(case_types, name = "caseOperands")]
+    #[name = "caseOperands"]
     pub case_operands: Vec<ValueId>,
     #[successor(name = "defaultDestination")]
     pub default_destination: BlockId,
@@ -22,28 +21,25 @@ pub struct Switch {
     pub case_destinations: Vec<BlockId>,
     pub case_values: Option<Attribute<'static>>,
     pub case_operand_segments: Attribute<'static>,
-    pub flag_ty: Type<'static>,
-    pub default_types: Vec<Type<'static>>,
-    pub case_types: Vec<Type<'static>>,
 }
 
 /// `^bb1` 或 `^bb1(%a, %b : t, u)`
-fn successor<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>) -> Result<(BlockId, Vec<ValueId>, Vec<Type<'static>>), ParseError> {
+fn successor<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>) -> Result<(BlockId, Vec<ValueId>), ParseError> {
     let b = p.successor(ssa)?;
     if !p.eat("(") {
-        return Ok((b, Vec::new(), Vec::new()));
+        return Ok((b, Vec::new()));
     }
     let vs = p.values(ssa)?;
     p.expect(":")?;
-    let ts: Vec<Type<'static>> = p.types()?.into_iter().map(IntoStatic::into_static).collect();
+    let ts: Vec<Type<'a>> = p.types()?;
     p.expect(")")?;
     if vs.len() != ts.len() {
         return p.err("as many types as operands");
     }
     for (v, t) in vs.iter().zip(&ts) {
-        p.typed(ssa, *v, t.clone());
+        p.typed(ssa, *v, t.clone().into_static());
     }
-    Ok((b, vs, ts))
+    Ok((b, vs))
 }
 
 fn print_successor(p: &Printer<'_>, ssa: &SsaCfg<'_>, b: BlockId, vs: &[ValueId]) -> String {
@@ -101,31 +97,30 @@ impl<'a> IRParse<'a> for Switch {
         let mut op = Switch::default();
         op.flag = p.value(ssa)?;
         p.expect(":")?;
-        op.flag_ty = p.ty()?.into_static();
-        p.typed(ssa, op.flag, op.flag_ty.clone());
+        let flag_ty = p.ty()?.into_static();
+        p.typed(ssa, op.flag, flag_ty.clone());
         p.expect(",")?;
         p.expect("[")?;
         p.expect_lit("default")?;
         p.expect(":")?;
-        (op.default_destination, op.default_operands, op.default_types) = successor(p, ssa)?;
+        (op.default_destination, op.default_operands) = successor(p, ssa)?;
         let (mut values, mut segments) = (Vec::new(), Vec::new());
         while p.eat(",") {
             let neg = p.eat("-");
             let n: u64 = p.number()?;
             let n = if neg { -i128::from(n) } else { i128::from(n) };
-            values.push(stored(n, &op.flag_ty));
+            values.push(stored(n, &flag_ty));
             p.expect(":")?;
-            let (b, vs, ts) = successor(p, ssa)?;
+            let (b, vs) = successor(p, ssa)?;
             op.case_destinations.push(b);
             segments.push(vs.len());
             op.case_operands.extend(vs);
-            op.case_types.extend(ts);
         }
         p.expect("]")?;
         op.case_operand_segments = crate::segment_sizes("case_operand_segments", &segments).value.expect("array");
         if !values.is_empty() {
             let body = if values.iter().all(|v| *v == values[0]) { format!("<{}>", values[0]) } else { format!("<[{}]>", values.join(", ")) };
-            let ty = crate::text::parse_type(&format!("vector<{}x{}>", values.len(), op.flag_ty))?;
+            let ty = crate::text::parse_type(&format!("vector<{}x{}>", values.len(), flag_ty))?;
             op.case_values = Some(Attribute::Builtin { name: "dense".into(), body: body.into(), ty: Some(ty) });
         }
         op.attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
