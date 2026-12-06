@@ -12,3 +12,5 @@ proc-macro = true
 proc-macro2 = "1"
 quote = "1"
 syn = { version = "2", features = ["full"] }
+# 编译期解析 affine map / affine set（复用 mlircontext 的解析器）
+mlircontext = "=0.2.0"

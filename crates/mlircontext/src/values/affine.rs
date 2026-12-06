@@ -1655,3 +1655,9 @@ impl From<&IntegerSet> for Attribute<'_> {
         Attribute::Builtin { name: Str::Borrowed("affine_set"), body: Str::Owned(format!("<{s}>")), ty: None }
     }
 }
+
+/// `affine_map<..>` 属性的结构化形式
+impl crate::AttrTrait for AffineMap {}
+
+/// `affine_set<..>` 属性的结构化形式
+impl crate::AttrTrait for IntegerSet {}

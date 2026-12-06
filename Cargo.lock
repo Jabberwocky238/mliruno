@@ -26,6 +26,7 @@ dependencies = [
 name = "mlirformat-macros"
 version = "0.14.0"
 dependencies = [
+ "mlircontext",
  "proc-macro2",
  "quote",
  "syn 2.0.119",
