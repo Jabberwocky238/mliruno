@@ -171,6 +171,72 @@ impl McBits for bool {
     }
 }
 
+/// `N` 位无符号立即数（汇编、IR 读入时检查范围）
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct UImm<const N: u32>(pub u32);
+
+impl<const N: u32> UImm<N> {
+    /// `v` 放得进 `N` 位
+    fn fits(v: i128) -> bool {
+        (0..1i128 << N).contains(&v)
+    }
+}
+
+impl<const N: u32> AsmValue for UImm<N> {
+    fn asm_print(&self) -> Result<String, PrintError> {
+        Ok(format!("{}", self.0))
+    }
+
+    fn asm_parse(p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
+        let v = p.int()?;
+        if Self::fits(v) { Ok(Self(v as u32)) } else { p.err(format!("{v} 超出 {N} 位无符号数的范围")) }
+    }
+}
+
+impl<const N: u32> McBits for UImm<N> {
+    const SIGNED: bool = false;
+
+    fn to_bits(&self) -> Option<i64> {
+        Some(i64::from(self.0))
+    }
+
+    fn from_bits(v: i64) -> Self {
+        Self(v as u32)
+    }
+}
+
+impl<const N: u32> PropValue for UImm<N> {
+    fn from_attr(a: Option<&Attribute<'_>>, spec: &PropSpec) -> Result<Self, ()> {
+        let v = <u32 as PropValue>::from_attr(a, spec)?;
+        if Self::fits(i128::from(v)) { Ok(Self(v)) } else { Err(()) }
+    }
+
+    fn to_attr(&self, spec: &PropSpec) -> Option<Attribute<'static>> {
+        self.0.to_attr(spec)
+    }
+
+    fn parse(p: &mut Cursor<'_, '_>, spec: &PropSpec) -> Result<Self, ParseError> {
+        let v = <u32 as PropValue>::parse(p, spec)?;
+        if Self::fits(i128::from(v)) { Ok(Self(v)) } else { p.err(format!("{v} 超出 {N} 位无符号数的范围")) }
+    }
+
+    fn print(&self, spec: &PropSpec) -> String {
+        self.0.print(spec)
+    }
+
+    fn present(&self, spec: &PropSpec) -> bool {
+        self.0.present(spec)
+    }
+
+    fn absent(_: &PropSpec) -> Self {
+        Self(0)
+    }
+
+    fn ahead(p: &mut Cursor<'_, '_>, spec: &PropSpec) -> bool {
+        <u32 as PropValue>::ahead(p, spec)
+    }
+}
+
 impl AsmCursor<'_> {
     /// 读一个整数（十进制或 `0x`，可带 `-`），不含前面的 `#`
     pub fn int(&mut self) -> Result<i128, ParseError> {

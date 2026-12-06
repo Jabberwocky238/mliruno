@@ -44,7 +44,6 @@ mod ccmp_reg;
 mod cls;
 mod clz;
 mod common;
-mod condcmp;
 mod condsel;
 mod csel;
 mod csinc;
