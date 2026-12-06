@@ -3,7 +3,9 @@
 use mlircontext::OpId;
 use mlirformat::SsaCfg;
 
-use crate::{Exec, Pass, PassCx, PassError, Task};
+use mlirformat::{Exec, Task};
+
+use crate::{Pass, PassCx, PassError};
 
 /// 一串 pass，依次跑在同一个 op 上；它自身也是 [`Pass`]。
 ///
@@ -215,9 +217,9 @@ func.func @h() -> i32 {
         let ds = dialects();
         let pm = PassManager::on("func.func").add(DeadConstants);
         for exec in [&ThreadSingle as &dyn Exec, &ThreadMulti::default()] {
-            let mut ssa = parse(&ds, &ctx, SRC).unwrap();
+            let mut ssa = parse(&ds, &ctx, SRC, &moremath::ThreadSingle).unwrap();
             pm.run(PassCx::new(&ctx, &ds), &mut ssa, exec).unwrap();
-            assert_eq!(print(&ds, &ctx, &ssa, false), WANT, "threads = {}", exec.threads());
+            assert_eq!(print(&ds, &ctx, &ssa, false, &moremath::ThreadSingle), WANT, "threads = {}", exec.threads());
         }
     }
 
@@ -226,7 +228,7 @@ func.func @h() -> i32 {
     fn anchor_mismatch_is_an_error() {
         let ctx = Context::new();
         let ds = dialects();
-        let mut ssa = parse(&ds, &ctx, SRC).unwrap();
+        let mut ssa = parse(&ds, &ctx, SRC, &moremath::ThreadSingle).unwrap();
         PassManager::new()
             .add(DeadConstants)
             .run(PassCx::new(&ctx, &ds), &mut ssa, &ThreadSingle)

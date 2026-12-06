@@ -1,0 +1,419 @@
+//! `AffineToScf`：affine → scf + arith + memref / vector（对应 MLIR 的 `-lower-affine`）。
+//!
+//! 仿射表达式展开成 `index` 上的 arith 运算（操作数先维度后符号）：
+//! - `mod`：`r = a % b; r < 0 ? r + b : r`（结果非负）；
+//! - `floordiv`：`a < 0 ? -1 - ((-1 - a) / b) : a / b`；
+//! - `ceildiv`：`a <= 0 ? -((-a) / b) : (a - 1) / b + 1`。
+//!
+//! op：`affine.apply` 换成展开后的值；`affine.min` / `max` 逐项取 `arith.minsi` / `maxsi`；
+//! `affine.for` → `scf.for`（下界取各项最大、上界取各项最小）；`affine.if` → `scf.if`（每个约束 `e == 0` 或 `e >= 0`，
+//! 全部相与）；`affine.parallel`（无归约）→ `scf.parallel`；`affine.yield` → `scf.yield` / `scf.reduce`；
+//! `affine.load` / `store` → `memref.load` / `store`，`affine.vector_load` / `vector_store` → `vector.load` / `store`，
+//! `affine.prefetch` → `memref.prefetch`；`affine.linearize_index` / `delinearize_index` 展开成乘加与除余。
+//!
+//! 不转：有归约的 `affine.parallel`、`affine.dma_*`，留下报错。
+//!
+//! 任务拆分：隔离的子 op（函数）各自一个任务，经 `exec` 并行（[`Split`]）。
+
+use alloc::vec::Vec;
+
+use mlircontext::{AffineBin, AffineExpr, AffineMap, AffineSet, Attribute, OpId, RegionId, Str, Type, ValueId};
+use mlirformat::dialects::{affine, arith, memref, scf, vector};
+use mlirformat::{At, Exec, SsaCfg};
+
+use super::{Build, Split};
+use crate::{Pass, PassCx, PassError};
+
+/// affine → scf + arith + memref / vector
+#[derive(Debug, Default, Clone, Copy)]
+pub struct AffineToScf;
+
+impl AffineToScf {
+    pub fn new() -> Self {
+        Self
+    }
+}
+
+impl Pass for AffineToScf {
+    fn name(&self) -> &str {
+        "lower-affine"
+    }
+
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+        let name = self.name();
+        Split::run(name, cx, ssa, op, exec, &|ssa: &mut SsaCfg<'a>, root: OpId, skip: &[OpId]| Self::work(name, cx, ssa, root, skip))
+    }
+}
+
+impl AffineToScf {
+    /// 一个任务：转换 `root` 内部（`skip` 的内部除外）的 affine op
+    fn work(pass: &str, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, skip: &[OpId]) -> Result<(), PassError> {
+        let ops: Vec<OpId> = Split::ops_within(ssa, root, skip).into_iter().filter(|&o| ssa.name(o).starts_with("affine.")).collect();
+        let mut b = Build::new(ssa, cx.dialects());
+        for o in ops {
+            if !b.ssa.contains(o) {
+                continue;
+            }
+            let at = At::Before(o);
+            if let Some(x) = b.ssa.get::<affine::ApplyOp>(o) {
+                let Some(map) = map_of(&x.map) else { continue };
+                let v = Expand::new(&mut b, &x.map_operands, map.dims, at).expr(&map.results[0]);
+                b.ssa.replace_op(o, &[v]);
+            } else if let Some(x) = b.ssa.get::<affine::MinOp>(o) {
+                let Some(map) = map_of(&x.map) else { continue };
+                let v = Expand::new(&mut b, &x.operands, map.dims, at).fold(&map.results, false);
+                b.ssa.replace_op(o, &[v]);
+            } else if let Some(x) = b.ssa.get::<affine::MaxOp>(o) {
+                let Some(map) = map_of(&x.map) else { continue };
+                let v = Expand::new(&mut b, &x.operands, map.dims, at).fold(&map.results, true);
+                b.ssa.replace_op(o, &[v]);
+            } else if let Some(x) = b.ssa.get::<affine::ForOp>(o) {
+                lower_for(&mut b, o, &x);
+            } else if let Some(x) = b.ssa.get::<affine::IfOp>(o) {
+                lower_if(&mut b, o, &x);
+            } else if let Some(x) = b.ssa.get::<affine::ParallelOp>(o) {
+                lower_parallel(&mut b, o, &x);
+            } else if let Some(x) = b.ssa.get::<affine::LoadOp>(o) {
+                let Some(indices) = indices(&mut b, &x.map, &x.indices, at) else { continue };
+                let ty = b.ty(b.ssa.result(o, 0));
+                let v = b.value(&memref::LoadOp { memref: x.memref, indices, result: ty, ..Default::default() }, at);
+                b.ssa.replace_op(o, &[v]);
+            } else if let Some(x) = b.ssa.get::<affine::StoreOp>(o) {
+                let Some(indices) = indices(&mut b, &x.map, &x.indices, at) else { continue };
+                b.op(&memref::StoreOp { value: x.value, memref: x.memref, indices, ..Default::default() }, at);
+                b.ssa.erase(o);
+            } else if let Some(x) = b.ssa.get::<affine::VectorLoadOp>(o) {
+                let Some(indices) = indices(&mut b, &x.map, &x.indices, at) else { continue };
+                let ty = b.ty(b.ssa.result(o, 0));
+                let v = b.value(&vector::LoadOp { base: x.memref, indices, result: ty, ..Default::default() }, at);
+                b.ssa.replace_op(o, &[v]);
+            } else if let Some(x) = b.ssa.get::<affine::VectorStoreOp>(o) {
+                let Some(indices) = indices(&mut b, &x.map, &x.indices, at) else { continue };
+                b.op(&vector::StoreOp { value_to_store: x.value, base: x.memref, indices, ..Default::default() }, at);
+                b.ssa.erase(o);
+            } else if let Some(x) = b.ssa.get::<affine::PrefetchOp>(o) {
+                let Some(indices) = indices(&mut b, &x.map, &x.indices, at) else { continue };
+                b.op(
+                    &memref::PrefetchOp {
+                        memref: x.memref,
+                        indices,
+                        is_write: x.is_write.clone(),
+                        locality_hint: x.locality_hint.clone(),
+                        is_data_cache: x.is_data_cache.clone(),
+                        ..Default::default()
+                    },
+                    at,
+                );
+                b.ssa.erase(o);
+            } else if let Some(x) = b.ssa.get::<affine::LinearizeIndexOp>(o) {
+                let v = linearize(&mut b, &x, at);
+                b.ssa.replace_op(o, &[v]);
+            } else if let Some(x) = b.ssa.get::<affine::DelinearizeIndexOp>(o) {
+                let vs = delinearize(&mut b, o, &x, at);
+                b.ssa.replace_op(o, &vs);
+            }
+        }
+        if let Some(o) = Split::ops_within(ssa, root, skip).into_iter().find(|&o| ssa.name(o).starts_with("affine.")) {
+            return Err(PassError::new(pass, alloc::format!("`{}` 没能转换", ssa.name(o))));
+        }
+        Ok(())
+    }
+}
+
+fn map_of(a: &Attribute<'_>) -> Option<AffineMap> {
+    AffineMap::try_from(a).ok()
+}
+
+/// 访存 op 的下标：映射作用在下标操作数上
+fn indices(b: &mut Build<'_, '_>, map: &Attribute<'_>, operands: &[ValueId], at: At) -> Option<Vec<ValueId>> {
+    let map = map_of(map)?;
+    let mut e = Expand::new(b, operands, map.dims, at);
+    Some(map.results.iter().map(|r| e.expr(r)).collect())
+}
+
+/// 仿射表达式 → arith：维度取 `operands[..dims]`，符号取 `operands[dims..]`，新 op 都插在 `at`
+struct Expand<'x, 's, 'a> {
+    b: &'x mut Build<'s, 'a>,
+    operands: Vec<ValueId>,
+    dims: u32,
+    at: At,
+}
+
+impl<'x, 's, 'a> Expand<'x, 's, 'a> {
+    fn new(b: &'x mut Build<'s, 'a>, operands: &[ValueId], dims: u32, at: At) -> Self {
+        Self { b, operands: operands.to_vec(), dims, at }
+    }
+
+    fn constant(&mut self, v: i64) -> ValueId {
+        self.b.value(
+            &arith::Constant {
+                value: Attribute::Int { lit: Str::from(alloc::format!("{v}")), ty: Some(Type::Index) },
+                result: Type::Index,
+                ..Default::default()
+            },
+            self.at,
+        )
+    }
+
+    fn cmp(&mut self, predicate: arith::CmpIPredicate, lhs: ValueId, rhs: ValueId) -> ValueId {
+        self.b.value(&arith::CmpI { predicate, lhs, rhs, result: Type::I1, ..Default::default() }, self.at)
+    }
+
+    fn select(&mut self, condition: ValueId, t: ValueId, f: ValueId) -> ValueId {
+        self.b.value(&arith::Select { condition, true_value: t, false_value: f, result: Type::Index, ..Default::default() }, self.at)
+    }
+
+    fn add(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
+        self.b.value(&arith::AddI { lhs, rhs, result: Type::Index, ..Default::default() }, self.at)
+    }
+
+    fn sub(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
+        self.b.value(&arith::SubI { lhs, rhs, result: Type::Index, ..Default::default() }, self.at)
+    }
+
+    fn mul(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
+        self.b.value(&arith::MulI { lhs, rhs, result: Type::Index, ..Default::default() }, self.at)
+    }
+
+    fn div(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
+        self.b.value(&arith::DivSI { lhs, rhs, result: Type::Index, ..Default::default() }, self.at)
+    }
+
+    fn expr(&mut self, e: &AffineExpr) -> ValueId {
+        use arith::CmpIPredicate::{sle, slt};
+        match e {
+            AffineExpr::Dim(i) => self.operands[*i as usize],
+            AffineExpr::Sym(j) => self.operands[(self.dims + j) as usize],
+            AffineExpr::Const(v) => self.constant(*v),
+            AffineExpr::Bin(k, l, r) => {
+                let a = self.expr(l);
+                let c = self.expr(r);
+                match k {
+                    AffineBin::Add => self.add(a, c),
+                    AffineBin::Mul => self.mul(a, c),
+                    AffineBin::Mod => {
+                        let rem = self.b.value(&arith::RemSI { lhs: a, rhs: c, result: Type::Index, ..Default::default() }, self.at);
+                        let zero = self.constant(0);
+                        let neg = self.cmp(slt, rem, zero);
+                        let fixed = self.add(rem, c);
+                        self.select(neg, fixed, rem)
+                    }
+                    AffineBin::FloorDiv => {
+                        let zero = self.constant(0);
+                        let minus_one = self.constant(-1);
+                        let neg = self.cmp(slt, a, zero);
+                        let flipped = self.sub(minus_one, a);
+                        let x = self.select(neg, flipped, a);
+                        let q = self.div(x, c);
+                        let fixed = self.sub(minus_one, q);
+                        self.select(neg, fixed, q)
+                    }
+                    AffineBin::CeilDiv => {
+                        let zero = self.constant(0);
+                        let one = self.constant(1);
+                        let nonpos = self.cmp(sle, a, zero);
+                        let negated = self.sub(zero, a);
+                        let dec = self.sub(a, one);
+                        let x = self.select(nonpos, negated, dec);
+                        let q = self.div(x, c);
+                        let neg_q = self.sub(zero, q);
+                        let inc_q = self.add(q, one);
+                        self.select(nonpos, neg_q, inc_q)
+                    }
+                }
+            }
+        }
+    }
+
+    /// 各项的最大（`max`）或最小值
+    fn fold(&mut self, es: &[AffineExpr], max: bool) -> ValueId {
+        let mut acc = self.expr(&es[0]);
+        for e in &es[1..] {
+            let v = self.expr(e);
+            acc = if max {
+                self.b.value(&arith::MaxSI { lhs: acc, rhs: v, result: Type::Index, ..Default::default() }, self.at)
+            } else {
+                self.b.value(&arith::MinSI { lhs: acc, rhs: v, result: Type::Index, ..Default::default() }, self.at)
+            };
+        }
+        acc
+    }
+}
+
+/// region `r` 的块里结尾是 `affine.yield` 的，换成 `scf.yield`（同样的值）
+fn yields_to_scf(b: &mut Build<'_, '_>, r: RegionId) {
+    for blk in b.ssa.blocks(r).to_vec() {
+        let Some(t) = b.ssa.last_op(blk) else { continue };
+        if b.ssa.get::<affine::YieldOp>(t).is_none() {
+            continue;
+        }
+        let results = b.ssa.operands(t).to_vec();
+        b.op(&scf::YieldOp { results, ..Default::default() }, At::Before(t));
+        b.ssa.erase(t);
+    }
+}
+
+/// 把 `from` 的块搬进新 op `to` 的第 `i` 个 region
+fn take_region(b: &mut Build<'_, '_>, from: RegionId, to: OpId, i: usize) -> RegionId {
+    let r = b.ssa.region(to, i);
+    b.ssa.splice_region(from, r, 0);
+    r
+}
+
+fn result_types(b: &Build<'_, '_>, op: OpId) -> Vec<Type<'static>> {
+    b.ssa.results(op).iter().map(|&v| b.ty(v)).collect()
+}
+
+fn lower_for(b: &mut Build<'_, '_>, op: OpId, f: &affine::ForOp) {
+    let (Some(lb), Some(ub)) = (map_of(&f.lower_bound_map), map_of(&f.upper_bound_map)) else { return };
+    let at = At::Before(op);
+    let lower_bound = Expand::new(b, &f.lower_bound_operands, lb.dims, at).fold(&lb.results, true);
+    let upper_bound = Expand::new(b, &f.upper_bound_operands, ub.dims, at).fold(&ub.results, false);
+    let step = Expand::new(b, &[], 0, at).constant(f.step_value());
+    let results = result_types(b, op);
+    let n = b.op(&scf::For { lower_bound, upper_bound, step, init_args: f.inits.clone(), results, ..Default::default() }, at);
+    let r = take_region(b, f.region, n, 0);
+    yields_to_scf(b, r);
+    let vs = b.ssa.results(n).to_vec();
+    b.ssa.replace_op(op, &vs);
+}
+
+fn lower_if(b: &mut Build<'_, '_>, op: OpId, i: &affine::IfOp) {
+    let Ok(set) = AffineSet::try_from(&i.condition) else { return };
+    let at = At::Before(op);
+    let condition = {
+        let mut e = Expand::new(b, &i.operands, set.dims, at);
+        let mut acc: Option<ValueId> = None;
+        for (c, eq) in &set.constraints {
+            let v = e.expr(c);
+            let zero = e.constant(0);
+            let p = if *eq { arith::CmpIPredicate::eq } else { arith::CmpIPredicate::sge };
+            let t = e.cmp(p, v, zero);
+            acc = Some(match acc {
+                Some(a) => e.b.value(&arith::AndI { lhs: a, rhs: t, result: Type::I1, ..Default::default() }, at),
+                None => t,
+            });
+        }
+        match acc {
+            Some(a) => a,
+            None => e.b.value(&arith::Constant { value: Attribute::Bool(true), result: Type::I1, ..Default::default() }, at),
+        }
+    };
+    let results = result_types(b, op);
+    let n = b.op(&scf::If { condition, results, ..Default::default() }, at);
+    let t = take_region(b, i.then_region, n, 0);
+    let e = take_region(b, i.else_region, n, 1);
+    yields_to_scf(b, t);
+    yields_to_scf(b, e);
+    let vs = b.ssa.results(n).to_vec();
+    b.ssa.replace_op(op, &vs);
+}
+
+/// 一维一组的界：`groups[d]` 个表达式取最大（下界）或最小（上界）
+fn bounds(b: &mut Build<'_, '_>, map: &AffineMap, groups: &[i64], operands: &[ValueId], max: bool, at: At) -> Vec<ValueId> {
+    let mut e = Expand::new(b, operands, map.dims, at);
+    let mut out = Vec::with_capacity(groups.len());
+    let mut k = 0usize;
+    for &g in groups {
+        let g = g as usize;
+        out.push(e.fold(&map.results[k..k + g], max));
+        k += g;
+    }
+    out
+}
+
+fn lower_parallel(b: &mut Build<'_, '_>, op: OpId, p: &affine::ParallelOp) {
+    if !matches!(&p.reductions, Attribute::Array(a) if a.is_empty()) || !b.ssa.results(op).is_empty() {
+        return;
+    }
+    let (Some(lm), Some(um)) = (map_of(&p.lower_bounds_map), map_of(&p.upper_bounds_map)) else { return };
+    let at = At::Before(op);
+    let n_lower = (lm.dims + lm.syms) as usize;
+    let (lo_ops, up_ops) = p.map_operands.split_at(n_lower.min(p.map_operands.len()));
+    let lg = p.lower_bounds_groups.dense_values().unwrap_or_default();
+    let ug = p.upper_bounds_groups.dense_values().unwrap_or_default();
+    let lower_bound = bounds(b, &lm, &lg, lo_ops, true, at);
+    let upper_bound = bounds(b, &um, &ug, up_ops, false, at);
+    let step = {
+        let mut e = Expand::new(b, &[], 0, at);
+        p.steps.dense_values().unwrap_or_default().into_iter().map(|s| e.constant(s)).collect()
+    };
+    let n = b.op(&scf::ParallelOp { lower_bound, upper_bound, step, ..Default::default() }, at);
+    let r = take_region(b, p.region, n, 0);
+    for blk in b.ssa.blocks(r).to_vec() {
+        let Some(t) = b.ssa.last_op(blk) else { continue };
+        if b.ssa.get::<affine::YieldOp>(t).is_some() {
+            b.op(&scf::ReduceOp::default(), At::Before(t));
+            b.ssa.erase(t);
+        }
+    }
+    b.ssa.erase(op);
+}
+
+/// 基（静态部分里 `i64::MIN` 处取动态值）：常量或值
+fn basis(b: &mut Build<'_, '_>, statics: &Attribute<'_>, dynamic: &[ValueId], at: At) -> Vec<ValueId> {
+    let mut dyn_it = dynamic.iter();
+    let mut e = Expand::new(b, &[], 0, at);
+    statics
+        .dense_values()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|s| if s == i64::MIN { *dyn_it.next().expect("动态基的个数对得上") } else { e.constant(s) })
+        .collect()
+}
+
+/// `linearize_index`：`Σ idx[i] * stride[i]`，`stride[last] = 1`，`stride[i] = stride[i + 1] * basis[i + 1]`
+fn linearize(b: &mut Build<'_, '_>, x: &affine::LinearizeIndexOp, at: At) -> ValueId {
+    let bs = basis(b, &x.static_basis, &x.dynamic_basis, at);
+    let n = x.multi_index.len();
+    // 基可以少写最外一维
+    let off = n - bs.len().min(n);
+    let mut e = Expand::new(b, &[], 0, at);
+    let mut stride: Option<ValueId> = None;
+    let mut acc: Option<ValueId> = None;
+    for i in (0..n).rev() {
+        let term = match stride {
+            Some(s) => e.mul(x.multi_index[i], s),
+            None => x.multi_index[i],
+        };
+        acc = Some(match acc {
+            Some(a) => e.add(a, term),
+            None => term,
+        });
+        if i > 0 && i >= off {
+            let bi = bs[i - off];
+            stride = Some(match stride {
+                Some(s) => e.mul(s, bi),
+                None => bi,
+            });
+        }
+    }
+    acc.unwrap_or_else(|| e.constant(0))
+}
+
+/// `delinearize_index`：`r[i] = (x floordiv stride[i]) mod basis[i]`；最外一维不取余
+fn delinearize(b: &mut Build<'_, '_>, op: OpId, x: &affine::DelinearizeIndexOp, at: At) -> Vec<ValueId> {
+    let bs = basis(b, &x.static_basis, &x.dynamic_basis, at);
+    let n = b.ssa.results(op).len();
+    let off = n - bs.len().min(n);
+    // 以 d0 = x、s<i> = basis[i] 写成仿射表达式再展开
+    let mut operands = alloc::vec![x.linear_index];
+    operands.extend_from_slice(&bs);
+    let mut e = Expand::new(b, &operands, 1, at);
+    let mut out = Vec::with_capacity(n);
+    let mut stride = AffineExpr::Const(1);
+    for i in (0..n).rev() {
+        let q = AffineExpr::binary(AffineBin::FloorDiv, AffineExpr::Dim(0), stride.clone());
+        let r = if i == 0 || i < off {
+            q
+        } else {
+            AffineExpr::binary(AffineBin::Mod, q, AffineExpr::Sym((i - off) as u32))
+        };
+        out.push(e.expr(&r));
+        if i >= off {
+            stride = AffineExpr::binary(AffineBin::Mul, stride, AffineExpr::Sym((i - off) as u32));
+        }
+    }
+    out.reverse();
+    out
+}

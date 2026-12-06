@@ -4,7 +4,7 @@ use super::*;
     "tensor.bitcast",
     format = "$source attr-dict `:` type($source) `to` type($dest)",
     results(dest),
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
 )]
 pub struct BitcastOp {
     #[slot(source_ty)]

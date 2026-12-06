@@ -5,7 +5,7 @@ use super::*;
     asm_name = "gather",
     format = "$source `[` $indices `]` `gather_dims` `(` $gather_dims `)` (`unique` $unique^)? attr-dict `:` functional-type($source $indices, $result)",
     results(result),
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
 )]
 pub struct GatherOp {
     #[slot(source_ty)]

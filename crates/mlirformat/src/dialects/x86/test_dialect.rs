@@ -110,10 +110,10 @@ fn round_trip() {
     assert_eq!(mc_bytes(&ds, &ctx, &ssa, r), expect);
     assert_eq!(print_asm(&ds, &ctx, &ssa, r).unwrap(), src);
 
-    let ir = print(&ds, &ctx, &ssa, false);
+    let ir = print(&ds, &ctx, &ssa, false, &moremath::ThreadSingle);
     assert!(ir.contains("x86.add_ri %") && ir.contains("!x86.eflags"), "{ir}");
-    let back = parse(&ds, &ctx, &ir).unwrap_or_else(|e| panic!("{e}\n{ir}"));
-    assert_eq!(print(&ds, &ctx, &back, false), ir);
+    let back = parse(&ds, &ctx, &ir, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    assert_eq!(print(&ds, &ctx, &back, false, &moremath::ThreadSingle), ir);
     let br = func_body(&back);
     assert_eq!(mc_bytes(&ds, &ctx, &back, br), expect);
     assert_eq!(print_asm(&ds, &ctx, &back, br).unwrap(), src);
@@ -172,9 +172,9 @@ fn branches() {
          .LBB3:\njae short .LBB5\n.LBB4:\nmov eax, ecx\ncall foo\ncall rdx\njmp .LBB5\n.LBB5:\nret\n"
     );
 
-    let ir = print(&ds, &ctx, &ssa, false);
-    let back = parse(&ds, &ctx, &ir).unwrap_or_else(|e| panic!("{e}\n{ir}"));
-    assert_eq!(print(&ds, &ctx, &back, false), ir);
+    let ir = print(&ds, &ctx, &ssa, false, &moremath::ThreadSingle);
+    let back = parse(&ds, &ctx, &ir, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    assert_eq!(print(&ds, &ctx, &back, false, &moremath::ThreadSingle), ir);
     assert_eq!(print_mc(&ds, &ctx, &back, func_body(&back)).unwrap().into_parts().0, expect);
 
     // 机器码读回：call foo 只剩位移 0
@@ -231,8 +231,8 @@ fn symbols() {
     }
     assert_eq!(print_asm(&ds, &ctx, &ssa, r).unwrap(), src);
 
-    let ir = print(&ds, &ctx, &ssa, false);
-    let back = parse(&ds, &ctx, &ir).unwrap_or_else(|e| panic!("{e}\n{ir}"));
-    assert_eq!(print(&ds, &ctx, &back, false), ir);
+    let ir = print(&ds, &ctx, &ssa, false, &moremath::ThreadSingle);
+    let back = parse(&ds, &ctx, &ir, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    assert_eq!(print(&ds, &ctx, &back, false, &moremath::ThreadSingle), ir);
     assert_eq!(print_asm(&ds, &ctx, &back, func_body(&back)).unwrap(), src);
 }

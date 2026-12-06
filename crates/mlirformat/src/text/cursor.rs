@@ -18,7 +18,7 @@ use smallvec::SmallVec;
 
 use mlircontext::{Context, OperationState};
 
-use crate::{At, Def, Dialects, ParseError, Resource, SsaCfg};
+use crate::{At, Def, Dialects, Exec, ParseError, Resource, SsaCfg, Task};
 
 type R<T> = Result<T, ParseError>;
 
@@ -36,16 +36,60 @@ struct Scope<'a> {
 }
 
 /// 读整段文本（一个模块，或隐式模块里的若干 op）；所有 op 都必须属于 `dialects` 中已注册的方言。
-pub fn parse<'a>(dialects: &Dialects, ctx: &Context, src: &'a str) -> Result<SsaCfg<'a>, ParseError> {
+///
+/// 多线程执行器下，隔离的 op（`func.func` 等，`builtin.module` 除外）的 region 先跳过、记下位置，
+/// 整体读完后分段并行读入（各段读进 fork 出的 IR，再并回来）。
+pub fn parse<'a>(dialects: &Dialects, ctx: &Context, src: &'a str, exec: &dyn Exec) -> Result<SsaCfg<'a>, ParseError> {
     let mut ssa = SsaCfg::new();
     let mut p = Cursor::new(dialects, src);
-    p.module(ctx, &mut ssa)?;
-    p.ws();
-    if p.pos != src.len() {
-        return p.err("unexpected trailing input");
+    p.defer = exec.threads() > 1;
+    let read = p.module(ctx, &mut ssa).and_then(|()| {
+        p.ws();
+        if p.pos != src.len() {
+            return p.err("unexpected trailing input");
+        }
+        p.close_scope(&mut ssa)
+    });
+    let deferred = core::mem::take(&mut p.deferred);
+    if let Err(e) = read {
+        // 报最靠前的错：跳过的 region 里可能有更早的错误
+        let first = deferred.into_iter().filter(|d| d.start < e.offset()).find_map(|d| {
+            let mut fork = ssa.fork();
+            Deferred::read(dialects, ctx, src, &p.aliases, d, &mut fork).err()
+        });
+        return Err(first.unwrap_or(e));
     }
-    p.close_scope(&mut ssa)?;
+    if !deferred.is_empty() {
+        p.read_deferred(ctx, &mut ssa, deferred, exec)?;
+    }
     Ok(ssa)
+}
+
+/// 先跳过、稍后并行读入的 region：读入后接到 `target` 上
+struct Deferred<'s, 'a> {
+    target: RegionId,
+    /// `{` 之后的位置
+    start: usize,
+    /// 写在 region 之前的入口块参数
+    args: Vec<(Str<'a>, Type<'a>, Option<Str<'a>>)>,
+    /// region 中 op 的默认方言
+    ns: &'s str,
+}
+
+impl<'s, 'a> Deferred<'s, 'a> {
+    /// 在 `ssa`（fork 出的 IR）里读这个 region，返回读到的 region（不在任何 op 上）
+    fn read(dialects: &'s Dialects, ctx: &Context, src: &'a str, aliases: &BTreeMap<&'a str, (usize, usize)>, d: Self, ssa: &mut SsaCfg<'a>) -> R<RegionId> {
+        let mut c = Cursor::new(dialects, src);
+        c.aliases = aliases.clone();
+        c.pos = d.start;
+        let r = ssa.create_region();
+        c.scopes.push(Scope { isolated: true, ..Scope::default() });
+        c.namespaces.push(d.ns);
+        c.region_body(ctx, ssa, r, d.args)?;
+        c.namespaces.pop();
+        c.close_scope(ssa)?;
+        Ok(r)
+    }
 }
 
 /// 单独读一个属性（缺省值的文字等）
@@ -78,6 +122,8 @@ struct Frame<'s> {
     default_dialect: &'s str,
     isolated: bool,
     results: usize,
+    /// 它的 region 可以先跳过、稍后并行读（隔离且不是 `builtin.module`）
+    deferrable: bool,
 }
 
 /// 解析游标：文本位置、名字作用域、正在读的 op。op 的 [`IRParse`](crate::IRParse) 用它读自己的 custom 形式。
@@ -93,6 +139,10 @@ pub struct Cursor<'s, 'a> {
     aliases: BTreeMap<&'a str, (usize, usize)>,
     /// 读属性时不读其后的 `: type`（格式里属性后紧跟 `:` 时）
     bare: bool,
+    /// 可以跳过隔离 op 的 region、稍后并行读（只在最外层的游标上，且执行器多线程）
+    defer: bool,
+    /// 跳过的 region，按源文本顺序
+    deferred: Vec<Deferred<'s, 'a>>,
 }
 
 #[inline]
@@ -117,7 +167,7 @@ fn closer(c: u8) -> u8 {
 
 impl<'s, 'a> Cursor<'s, 'a> {
     fn new(dialects: &'s Dialects, src: &'a str) -> Self {
-        Self { src, pos: 0, dialects, scopes: vec![Scope::default()], frames: Vec::new(), namespaces: Vec::new(), aliases: BTreeMap::new(), bare: false }
+        Self { src, pos: 0, dialects, scopes: vec![Scope::default()], frames: Vec::new(), namespaces: Vec::new(), aliases: BTreeMap::new(), bare: false, defer: false, deferred: Vec::new() }
     }
 
     // ---- 基础读取 ----
@@ -720,7 +770,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
             None
         };
         // 通用格式的 region 不隔离名字
-        self.frames.push(Frame { regions: Vec::new(), default_dialect: "", isolated: false, results: 0 });
+        self.frames.push(Frame { regions: Vec::new(), default_dialect: "", isolated: false, results: 0, deferrable: false });
         let read = if self.at(b'(') && self.rest()[1..].trim_start().starts_with('{') {
             self.expect("(").and_then(|()| self.list(")", |p| p.region(ctx, ssa)))
         } else {
@@ -739,7 +789,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
             self.typed(ssa, *v, t.clone());
         }
         let state = OperationState { operands: vec![operands], results: vec![ty.results], successors: vec![successors], regions: vec![regions.len() as u32], props, attrs, loc, kind: Some(kind) };
-        let id = Self::build(ssa, Str::from(name), state, regions);
+        let id = self.build(ssa, Str::from(name), state, regions);
         if !entry.accepts(ssa.op(id)) {
             return self.err(format!("`{name}`: not a valid `{name}`"));
         }
@@ -762,7 +812,8 @@ impl<'s, 'a> Cursor<'s, 'a> {
         };
         let full = String::from(dialects.name_of(kind));
         let entry = dialects.lookup(&full).expect("found above");
-        self.frames.push(Frame { regions: Vec::new(), default_dialect: entry.default_dialect(), isolated: entry.isolated(), results });
+        let deferrable = self.defer && entry.isolated() && full != "builtin.module";
+        self.frames.push(Frame { regions: Vec::new(), default_dialect: entry.default_dialect(), isolated: entry.isolated(), results, deferrable });
         let read = entry.parse(ctx, ssa, self);
         let frame = self.frames.pop().expect("a frame");
         let mut state = read?;
@@ -770,17 +821,95 @@ impl<'s, 'a> Cursor<'s, 'a> {
             state.loc = self.opt_loc()?;
         }
         state.kind = Some(kind);
-        Ok(Self::build(ssa, Str::from(full), state, frame.regions))
+        Ok(self.build(ssa, Str::from(full), state, frame.regions))
     }
 
-    /// 按 `state` 建 op，把读到的 region 接上
-    fn build(ssa: &mut SsaCfg<'a>, name: Str<'a>, state: OperationState<'a>, regions: Vec<RegionId>) -> OpId {
+    /// 按 `state` 建 op，把读到的 region 接上（跳过的 region 改记成接到 op 自己的 region 上）
+    fn build(&mut self, ssa: &mut SsaCfg<'a>, name: Str<'a>, state: OperationState<'a>, regions: Vec<RegionId>) -> OpId {
         let id = ssa.create(name, state);
         for (into, read) in ssa.regions(id).to_vec().into_iter().zip(regions) {
+            if let Some(d) = self.deferred.iter_mut().rev().find(|d| d.target == read) {
+                d.target = into;
+            }
             ssa.splice_region(read, into, 0);
             ssa.drop_region(read);
         }
         id
+    }
+
+    /// 跳过 region 的其余部分（`{` 已读）：只数花括号，跳过字符串与行注释
+    fn skip_region(&mut self) -> R<()> {
+        let b = self.src.as_bytes();
+        let mut depth = 1usize;
+        while let Some(&c) = b.get(self.pos) {
+            match c {
+                b'"' => {
+                    self.skip_string()?;
+                    continue;
+                }
+                b'/' if b.get(self.pos + 1) == Some(&b'/') => {
+                    self.pos = self.rest().find('\n').map_or(b.len(), |i| self.pos + i);
+                    continue;
+                }
+                b'{' => depth += 1,
+                b'}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        self.pos += 1;
+                        return Ok(());
+                    }
+                }
+                _ => {}
+            }
+            self.pos += 1;
+        }
+        self.err("unterminated region")
+    }
+
+    /// 并行读入跳过的 region：分成若干段，每段读进一个 fork 出的 IR，再按顺序并回来接到各自的 op 上
+    fn read_deferred(&self, ctx: &Context, ssa: &mut SsaCfg<'a>, deferred: Vec<Deferred<'s, 'a>>, exec: &dyn Exec) -> R<()> {
+        let (dialects, src, aliases) = (self.dialects, self.src, &self.aliases);
+        let chunk = deferred.len().div_ceil(exec.threads() * 4).max(1);
+        let mut groups: Vec<Vec<Deferred<'s, 'a>>> = Vec::new();
+        let mut it = deferred.into_iter().peekable();
+        while it.peek().is_some() {
+            groups.push(it.by_ref().take(chunk).collect());
+        }
+        type Read<'a> = R<(SsaCfg<'a>, Vec<(RegionId, RegionId)>)>;
+        let mut outs: Vec<Option<Read<'a>>> = groups.iter().map(|_| None).collect();
+        let forks: Vec<SsaCfg<'a>> = groups.iter().map(|_| ssa.fork()).collect();
+        let tasks: Vec<Task<'_>> = groups
+            .into_iter()
+            .zip(forks)
+            .zip(outs.iter_mut())
+            .map(|((group, mut fork), out)| {
+                Box::new(move || {
+                    let mut done = Vec::with_capacity(group.len());
+                    for d in group {
+                        let target = d.target;
+                        match Deferred::read(dialects, ctx, src, aliases, d, &mut fork) {
+                            Ok(r) => done.push((target, r)),
+                            Err(e) => {
+                                *out = Some(Err(e));
+                                return;
+                            }
+                        }
+                    }
+                    *out = Some(Ok((fork, done)));
+                }) as Task<'_>
+            })
+            .collect();
+        exec.run(tasks);
+        let top = ssa.top();
+        for out in outs {
+            let (fork, done) = out.expect("every task ran")?;
+            ssa.absorb(fork, top);
+            for (target, r) in done {
+                ssa.splice_region(r, target, 0);
+                ssa.drop_region(r);
+            }
+        }
+        Ok(())
     }
 
     /// 在当前作用域定义 `%name`，并把之前的占位替换成它
@@ -1005,7 +1134,16 @@ impl<'s, 'a> Cursor<'s, 'a> {
     pub fn region_with_entry(&mut self, ctx: &Context, ssa: &mut SsaCfg<'a>, args: Vec<(Str<'a>, Type<'a>, Option<Str<'a>>)>) -> R<RegionId> {
         self.expect("{")?;
         let r = ssa.create_region();
-        let (isolated, ns) = self.frames.last().map_or((false, ""), |f| (f.isolated, f.default_dialect));
+        let (isolated, ns, deferrable) = self.frames.last().map_or((false, "", false), |f| (f.isolated, f.default_dialect, f.deferrable));
+        if deferrable {
+            let start = self.pos;
+            self.skip_region()?;
+            self.deferred.push(Deferred { target: r, start, args, ns });
+            if let Some(f) = self.frames.last_mut() {
+                f.regions.push(r);
+            }
+            return Ok(r);
+        }
         self.scopes.push(Scope { isolated, ..Scope::default() });
         self.namespaces.push(ns);
         let read = self.region_body(ctx, ssa, r, args);

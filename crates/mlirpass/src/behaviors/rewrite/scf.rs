@@ -7,7 +7,7 @@
 use alloc::vec::Vec;
 
 use mlircontext::{ApInt, BlockId, Const, IntoStatic, OpId, RegionId, Traits, Type, ValueId};
-use mlirformat::dialects::{arith, cf, scf};
+use mlirformat::dialects::{arith, cf, scf, tensor};
 use mlirformat::{At, SsaCfg};
 
 use super::region_branch::{InlineRegionBranch, MakeSuccessorInputsDead, RemoveDeadSuccessorInputs, RemoveDuplicateSuccessorInputUses};
@@ -20,6 +20,7 @@ pub(super) fn register(t: &mut RuleTable) {
     t.add(RemoveDeadSuccessorInputs::<scf::ExecuteRegion>::new());
     t.add(InlineRegionBranch::<scf::ExecuteRegion>::new());
 
+    t.add(ForOpTensorCastFolder);
     t.add(MakeSuccessorInputsDead::<scf::For>::new());
     t.add(RemoveDuplicateSuccessorInputUses::<scf::For>::new());
     t.add(RemoveDeadSuccessorInputs::<scf::For>::new());
@@ -161,7 +162,6 @@ fn create_select(rw: &mut Rewriter<'_, '_>, condition: ValueId, true_value: Valu
             condition,
             true_value,
             false_value,
-            condition_ty: Type::I1,
             result,
             ..Default::default()
         },
@@ -806,5 +806,87 @@ impl<'a> Rule<'a> for WhileMoveIfDown {
         let results = rw.ssa().results(new_loop).to_vec();
         rw.replace(op, &results[..n_old]);
         true
+    }
+}
+
+/// 迭代参数初值是去掉静态信息的 `tensor.cast`、对应结果只有一个使用时，把 cast 挪进循环（MLIR 的
+/// `ForOpTensorCastFolder` + `replaceAndCastForOpIterArg`）
+struct ForOpTensorCastFolder;
+
+impl<'a> Rule<'a> for ForOpTensorCastFolder {
+    type Root = scf::For;
+
+    fn rewrite(&self, r: &scf::For, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let results = rw.ssa().results(op).to_vec();
+        for (k, (&init, &res)) in r.init_args.iter().zip(&results).enumerate() {
+            let Some(c) = rw.def::<tensor::CastOp>(init) else { continue };
+            let src_ty = rw.ssa().value_type(c.source).clone().into_static();
+            if src_ty == c.dest || !super::bounds::preserves_static_information(&c.dest, &src_ty) {
+                continue;
+            }
+            if rw.ssa().uses(res).len() != 1 {
+                continue;
+            }
+            let Some(old_block) = block(rw.ssa(), r.region) else { return false };
+            let old_ty = c.dest.clone();
+
+            // 新循环：第 k 个初值换成 cast 的源，属性照抄
+            let mut n = r.clone();
+            n.init_args[k] = c.source;
+            n.results[k] = src_ty.clone();
+            let new_op = rw.create(&n, op);
+            let nr = rw.ssa().region(new_op, 0);
+            let nb = rw.add_block(nr);
+            let iv_ty = rw.ssa().value_type(r.lower_bound).clone();
+            let mut args = alloc::vec![rw.add_arg(nb, iv_ty)];
+            for &v in &n.init_args {
+                let ty = rw.ssa().value_type(v).clone();
+                args.push(rw.add_arg(nb, ty));
+            }
+            // 块开头把新迭代参数 cast 回旧类型，旧循环体并进来
+            let iter_arg = args[1 + k];
+            let cin = rw.create_at(
+                &tensor::CastOp {
+                    source: iter_arg,
+                    source_ty: src_ty.clone(),
+                    dest: old_ty.clone(),
+                    ..Default::default()
+                },
+                At::End(nb),
+            );
+            args[1 + k] = rw.ssa().result(cin, 0);
+            rw.merge_blocks(old_block, nb, &args);
+            // yield 前把第 k 个值 cast 成新类型
+            let y = rw.ssa().last_op(nb).expect("循环体以 scf.yield 结尾");
+            let yv = rw.ssa().operand(y, k);
+            let cout = rw.create(
+                &tensor::CastOp {
+                    source: yv,
+                    source_ty: old_ty.clone(),
+                    dest: src_ty.clone(),
+                    ..Default::default()
+                },
+                y,
+            );
+            let mut vals = rw.ssa().operands(y).to_vec();
+            vals[k] = rw.ssa().result(cout, 0);
+            create_yield(rw, vals, At::Before(y));
+            rw.erase(y);
+            // 循环后把第 k 个结果 cast 回旧类型
+            let mut new_results = rw.ssa().results(new_op).to_vec();
+            let back = rw.create_at(
+                &tensor::CastOp {
+                    source: new_results[k],
+                    source_ty: src_ty,
+                    dest: old_ty,
+                    ..Default::default()
+                },
+                At::After(new_op),
+            );
+            new_results[k] = rw.ssa().result(back, 0);
+            rw.replace(op, &new_results);
+            return true;
+        }
+        false
     }
 }

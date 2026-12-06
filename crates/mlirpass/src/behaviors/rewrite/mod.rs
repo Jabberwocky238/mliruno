@@ -6,9 +6,13 @@
 //!   要再看一遍。没有回调。
 
 mod arith;
+mod bounds;
 mod cf;
 mod region_branch;
 mod scf;
+mod scf_forall;
+mod scf_parallel;
+mod tensor;
 #[cfg(test)]
 mod test_arith;
 #[cfg(test)]
@@ -348,6 +352,9 @@ impl RuleTable {
         arith::register(&mut t);
         cf::register(&mut t);
         scf::register(&mut t);
+        scf_forall::register(&mut t);
+        scf_parallel::register(&mut t);
+        tensor::register(&mut t);
         t
     }
 

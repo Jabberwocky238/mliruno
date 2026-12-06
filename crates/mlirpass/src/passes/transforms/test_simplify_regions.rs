@@ -32,11 +32,11 @@ fn setup() -> (Context, Dialects) {
 
 fn check(level: RegionSimplify, src: &str, want: &str) {
     let (ctx, ds) = setup();
-    let mut ssa = parse(&ds, &ctx, src).unwrap();
+    let mut ssa = parse(&ds, &ctx, src, &moremath::ThreadSingle).unwrap();
     let mut c = Canonicalize::new().region_simplify(level);
     *c.rules_mut() = RuleTable::new();
     PassManager::on("func.func").add(c).run(PassCx::new(&ctx, &ds), &mut ssa, &ThreadSingle).unwrap();
-    assert_eq!(print(&ds, &ctx, &ssa, false), want);
+    assert_eq!(print(&ds, &ctx, &ssa, false, &moremath::ThreadSingle), want);
 }
 
 #[test]

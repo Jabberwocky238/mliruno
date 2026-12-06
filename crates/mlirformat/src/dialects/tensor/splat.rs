@@ -5,7 +5,7 @@ use super::*;
     asm_name = "splat",
     format = "$input (`[` $dynamicSizes^ `]`)? attr-dict `:` type($aggregate)",
     results(aggregate),
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
 )]
 pub struct SplatOp {
     #[slot(input_ty)]

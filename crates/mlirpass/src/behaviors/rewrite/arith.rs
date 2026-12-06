@@ -523,7 +523,6 @@ impl<'a> Rule<'a> for XOrINotCmpI {
                 predicate: invert(cmp.predicate),
                 lhs: cmp.lhs,
                 rhs: cmp.rhs,
-                ty: cmp.ty.clone(),
                 result: cmp.result.clone(),
                 ..Default::default()
             },
@@ -699,7 +698,6 @@ impl<'a> Rule<'a> for MulSIExtendedRhsOne {
                 predicate: CmpIPredicate::slt,
                 lhs: r.lhs,
                 rhs: zero,
-                ty: ty.clone(),
                 result: i1.clone(),
                 ..Default::default()
             },
@@ -709,7 +707,6 @@ impl<'a> Rule<'a> for MulSIExtendedRhsOne {
             op,
             &arith::ExtSI {
                 input: cmp,
-                in_ty: i1,
                 out: r.high.clone(),
                 ..Default::default()
             },
@@ -813,7 +810,6 @@ fn of_extui(rw: &mut Rewriter<'_, '_>, root: OpId, k: Bitwise, lhs: ValueId, rhs
         &arith::ExtUI {
             input: v,
             non_neg: nneg(n1, n2),
-            in_ty,
             out: out.clone(),
             ..Default::default()
         },
@@ -830,7 +826,6 @@ fn of_extsi(rw: &mut Rewriter<'_, '_>, root: OpId, k: Bitwise, lhs: ValueId, rhs
         root,
         &arith::ExtSI {
             input: v,
-            in_ty,
             out: out.clone(),
             ..Default::default()
         },
@@ -927,7 +922,6 @@ impl<'a> Rule<'a> for ExtSIOfExtUI {
             &arith::ExtUI {
                 input: e.input,
                 non_neg: e.non_neg,
-                in_ty,
                 out: r.out.clone(),
                 ..Default::default()
             },
@@ -954,7 +948,6 @@ impl<'a> Rule<'a> for TruncIExtSIToExtSI {
             op,
             &arith::ExtSI {
                 input: e.input,
-                in_ty,
                 out: r.out.clone(),
                 ..Default::default()
             },
@@ -982,7 +975,6 @@ impl<'a> Rule<'a> for TruncIExtUIToExtUI {
             &arith::ExtUI {
                 input: e.input,
                 non_neg: e.non_neg,
-                in_ty,
                 out: r.out.clone(),
                 ..Default::default()
             },
@@ -1027,7 +1019,6 @@ impl<'a> Rule<'a> for TruncIShrSIToTrunciShrUI {
             &arith::TruncI {
                 input: shr,
                 overflow_flags: r.overflow_flags.clone(),
-                in_ty,
                 out: r.out.clone(),
                 ..Default::default()
             },
@@ -1053,7 +1044,6 @@ impl<'a> Rule<'a> for TruncFSIToFPToSIToFP {
             op,
             &arith::SIToFP {
                 input: f.input,
-                in_ty,
                 out: r.out.clone(),
                 ..Default::default()
             },
@@ -1080,7 +1070,6 @@ impl<'a> Rule<'a> for TruncFUIToFPToUIToFP {
             &arith::UIToFP {
                 input: f.input,
                 non_neg: f.non_neg,
-                in_ty,
                 out: r.out.clone(),
                 ..Default::default()
             },
@@ -1103,7 +1092,6 @@ impl<'a> Rule<'a> for SIToFPOfExtSI {
             op,
             &arith::SIToFP {
                 input: e.input,
-                in_ty,
                 out: r.out.clone(),
                 ..Default::default()
             },
@@ -1127,7 +1115,6 @@ impl<'a> Rule<'a> for SIToFPOfExtUI {
             &arith::UIToFP {
                 input: e.input,
                 non_neg: e.non_neg,
-                in_ty,
                 out: r.out.clone(),
                 ..Default::default()
             },
@@ -1151,7 +1138,6 @@ impl<'a> Rule<'a> for UIToFPOfExtUI {
             &arith::UIToFP {
                 input: e.input,
                 non_neg: e.non_neg,
-                in_ty,
                 out: r.out.clone(),
                 ..Default::default()
             },
@@ -1174,7 +1160,6 @@ impl<'a> Rule<'a> for IndexCastOfExtSI {
             op,
             &arith::IndexCast {
                 input: e.input,
-                in_ty,
                 out: r.out.clone(),
                 ..Default::default()
             },
@@ -1198,7 +1183,6 @@ impl<'a> Rule<'a> for IndexCastUIOfExtUI {
             &arith::IndexCastUI {
                 input: e.input,
                 non_neg: e.non_neg,
-                in_ty,
                 out: r.out.clone(),
                 ..Default::default()
             },
@@ -1221,7 +1205,6 @@ impl<'a> Rule<'a> for BitcastOfBitcast {
             op,
             &arith::Bitcast {
                 input: b.input,
-                in_ty,
                 out: r.out.clone(),
                 ..Default::default()
             },
@@ -1245,7 +1228,6 @@ fn cmpi_of_ext(rw: &mut Rewriter<'_, '_>, r: &arith::CmpI, op: OpId, ab: Option<
             predicate: r.predicate,
             lhs: a,
             rhs: b,
-            ty,
             result: r.result.clone(),
             ..Default::default()
         },
@@ -1372,7 +1354,6 @@ fn replace_with_select(rw: &mut Rewriter<'_, '_>, root: OpId, condition: ValueId
             condition,
             true_value: t,
             false_value: f,
-            condition_ty,
             result: result.clone(),
             ..Default::default()
         },
@@ -1549,7 +1530,6 @@ impl<'a> Rule<'a> for SelectToExtUI {
                 op,
                 &arith::ExtUI {
                     input: r.condition,
-                    in_ty: cond_ty,
                     out: r.result.clone(),
                     ..Default::default()
                 },
@@ -1572,7 +1552,6 @@ impl<'a> Rule<'a> for SelectToExtUI {
                 op,
                 &arith::ExtUI {
                     input: not,
-                    in_ty: cond_ty,
                     out: r.result.clone(),
                     ..Default::default()
                 },
@@ -1762,7 +1741,6 @@ impl<'a> Rule<'a> for CmpFIntToFPConst {
                 predicate: pred,
                 lhs: x,
                 rhs: c,
-                ty: int_ty.clone(),
                 result: Type::I1,
                 ..Default::default()
             },

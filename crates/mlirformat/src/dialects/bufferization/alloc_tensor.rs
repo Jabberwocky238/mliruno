@@ -4,18 +4,13 @@ use super::*;
 #[mlir::op(
     "bufferization.alloc_tensor",
     format = "`(` $dynamic_sizes `)` (`copy` `(` $copy^ `)`)? (`size_hint` `=` $size_hint^)? attr-dict `:` type($result)",
-    results(result),
-    traits(AttrSizedOperandSegments)
+    traits(AttrSizedOperandSegments, AllTypesMatch(copy, result), AllTypesMatch(dynamic_sizes, size_hint))
 )]
 pub struct AllocTensorOp {
-    #[slot(index_ty)]
+    #[dtype(is = index)]
     pub dynamic_sizes: Vec<ValueId>,
-    #[slot(result)]
     pub copy: Option<ValueId>,
-    #[slot(index_ty)]
     pub size_hint: Option<ValueId>,
     pub memory_space: Option<Attribute<'static>>,
-    #[dtype(is = index)]
-    pub index_ty: Type<'static>,
     pub result: Type<'static>,
 }

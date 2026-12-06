@@ -5,7 +5,7 @@ use super::*;
     asm_name = "from_elements",
     format = "$elements attr-dict `:` type($result)",
     results(result),
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
 )]
 pub struct FromElementsOp {
     #[slot(elements_ty)]

@@ -96,7 +96,7 @@ fn walkthrough() {
     assert_eq!(print_asm(&ds, &ctx, &ssa, r).unwrap(), "add x0, x1, #16\nadd x2, x0, #1, lsl #12\nmov sp, x2\n");
 
     // 4. 出 IR 文字：寄存器写在类型上
-    let ir = print(&ds, &ctx, &ssa, false);
+    let ir = print(&ds, &ctx, &ssa, false, &moremath::ThreadSingle);
     assert!(ir.contains("aarch64.add_imm %0, 1, lsl 12 : !aarch64.x<0> -> !aarch64.x<2>"), "{ir}");
 
     // 5. 机器码读回来：同样的 IR 结构
@@ -105,7 +105,7 @@ fn walkthrough() {
         parse_mc(&ds, "aarch64", &ctx, s, r, &mc).unwrap();
     });
     assert_eq!(mc_bytes(&ds, &ctx, &back, br), mc);
-    assert_eq!(print(&ds, &ctx, &back, false), ir);
+    assert_eq!(print(&ds, &ctx, &back, false, &moremath::ThreadSingle), ir);
 }
 
 /// 寄存器分配：结果先是虚拟寄存器，编不出机器码；把结果值的类型改成物理寄存器后就能编。
@@ -201,11 +201,11 @@ fn ir_round_trip() {
         parse_asm(&ds, "aarch64", &ctx, s, r, src).unwrap();
     });
     let mc = mc_bytes(&ds, &ctx, &ssa, r);
-    let ir = print(&ds, &ctx, &ssa, false);
+    let ir = print(&ds, &ctx, &ssa, false, &moremath::ThreadSingle);
     assert!(!ir.contains("UNKNOWN"), "{ir}");
 
-    let back = parse(&ds, &ctx, &ir).unwrap_or_else(|e| panic!("{e}\n{ir}"));
-    assert_eq!(print(&ds, &ctx, &back, false), ir);
+    let back = parse(&ds, &ctx, &ir, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    assert_eq!(print(&ds, &ctx, &back, false, &moremath::ThreadSingle), ir);
     let br = func_body(&back);
     assert_eq!(mc_bytes(&ds, &ctx, &back, br), mc);
     assert_eq!(print_asm(&ds, &ctx, &back, br).unwrap(), print_asm(&ds, &ctx, &ssa, r).unwrap());
@@ -251,10 +251,10 @@ fn branches() {
     );
 
     // IR 文字往返：successor 带块参数
-    let ir = print(&ds, &ctx, &ssa, false);
+    let ir = print(&ds, &ctx, &ssa, false, &moremath::ThreadSingle);
     assert!(ir.contains("aarch64.cbz"), "{ir}");
-    let back = parse(&ds, &ctx, &ir).unwrap_or_else(|e| panic!("{e}\n{ir}"));
-    assert_eq!(print(&ds, &ctx, &back, false), ir);
+    let back = parse(&ds, &ctx, &ir, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    assert_eq!(print(&ds, &ctx, &back, false, &moremath::ThreadSingle), ir);
     assert_eq!(print_mc(&ds, &ctx, &back, func_body(&back)).unwrap().into_parts().0, expect);
 
     // 机器码读回：块结构相同；bl 不知道符号，读成相对偏移
@@ -331,10 +331,10 @@ fn symbols() {
     }
     assert_eq!(print_asm(&ds, &ctx, &ssa, r).unwrap(), src);
 
-    let ir = print(&ds, &ctx, &ssa, false);
+    let ir = print(&ds, &ctx, &ssa, false, &moremath::ThreadSingle);
     assert!(ir.contains("aarch64.adrp @foo+16 : -> !aarch64.x<0>"), "{ir}");
-    let back = parse(&ds, &ctx, &ir).unwrap_or_else(|e| panic!("{e}\n{ir}"));
-    assert_eq!(print(&ds, &ctx, &back, false), ir);
+    let back = parse(&ds, &ctx, &ir, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    assert_eq!(print(&ds, &ctx, &back, false, &moremath::ThreadSingle), ir);
     assert_eq!(print_asm(&ds, &ctx, &back, func_body(&back)).unwrap(), src);
 
     // 机器码读回只能得到数值形式（不知道符号）
@@ -408,10 +408,10 @@ fn fp_round_trip() {
     assert_eq!(asm, src);
     let mc = mc_bytes(&ds, &ctx, &ssa, r);
 
-    let ir = print(&ds, &ctx, &ssa, false);
+    let ir = print(&ds, &ctx, &ssa, false, &moremath::ThreadSingle);
     assert!(ir.contains("aarch64.fcsel") && ir.contains("!aarch64.nzcv"), "{ir}");
-    let back = parse(&ds, &ctx, &ir).unwrap_or_else(|e| panic!("{e}\n{ir}"));
-    assert_eq!(print(&ds, &ctx, &back, false), ir);
+    let back = parse(&ds, &ctx, &ir, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    assert_eq!(print(&ds, &ctx, &back, false, &moremath::ThreadSingle), ir);
     let br = func_body(&back);
     assert_eq!(mc_bytes(&ds, &ctx, &back, br), mc);
     assert_eq!(print_asm(&ds, &ctx, &back, br).unwrap(), src);
@@ -448,10 +448,10 @@ fn ldst_merged() {
         [("ldst128_lo12", Target::Symbol("foo".into()), 0), ("ldst64_lo12", Target::Symbol("bar".into()), 8), ("ldst8_lo12", Target::Symbol("foo".into()), 0)]
     );
 
-    let ir = print(&ds, &ctx, &ssa, false);
+    let ir = print(&ds, &ctx, &ssa, false, &moremath::ThreadSingle);
     assert!(ir.contains("unscaled = 1") && ir.contains("@bar+8") && ir.contains("fp = 1"), "{ir}");
-    let back = parse(&ds, &ctx, &ir).unwrap_or_else(|e| panic!("{e}\n{ir}"));
-    assert_eq!(print(&ds, &ctx, &back, false), ir);
+    let back = parse(&ds, &ctx, &ir, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    assert_eq!(print(&ds, &ctx, &back, false, &moremath::ThreadSingle), ir);
     assert_eq!(print_mc(&ds, &ctx, &back, func_body(&back)).unwrap().into_parts().0, bytes);
 
     // 机器码读回：符号变成 0 偏移，`ldur x0, [x1, #8]` 仍是 ldur

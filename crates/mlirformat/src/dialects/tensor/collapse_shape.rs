@@ -5,7 +5,7 @@ use super::*;
     asm_name = "collapsed",
     format = "$src $reassociation attr-dict `:` type($src) `into` type($result)",
     results(result),
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
 )]
 pub struct CollapseShapeOp {
     #[slot(src_ty)]

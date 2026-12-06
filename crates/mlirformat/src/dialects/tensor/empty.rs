@@ -4,7 +4,7 @@ use super::*;
     "tensor.empty",
     format = "`(`$dynamicSizes`)` attr-dict `:` type($result)",
     results(result),
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
 )]
 pub struct EmptyOp {
     #[slot(dynamic_sizes_ty, name = "dynamicSizes")]

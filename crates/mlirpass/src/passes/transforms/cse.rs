@@ -9,9 +9,9 @@
 use std::collections::HashMap;
 
 use mlircontext::{Context, OpId, RegionId, Traits, ValueId};
-use mlirformat::SsaCfg;
+use mlirformat::{Exec, SsaCfg};
 
-use crate::{EffectKind, EffectsTable, Exec, Pass, PassCx, PassError};
+use crate::{EffectKind, EffectsTable, Pass, PassCx, PassError};
 
 /// 公共子表达式消除
 pub struct CommonSubexpressionElimination {
@@ -302,9 +302,9 @@ mod tests {
 
     fn run(pm: PassManager, src: &str) -> String {
         let (ctx, ds) = setup();
-        let mut ssa = parse(&ds, &ctx, src).unwrap();
+        let mut ssa = parse(&ds, &ctx, src, &moremath::ThreadSingle).unwrap();
         pm.run(PassCx::new(&ctx, &ds), &mut ssa, &ThreadSingle).unwrap();
-        print(&ds, &ctx, &ssa, false)
+        print(&ds, &ctx, &ssa, false, &moremath::ThreadSingle)
     }
 
     /// 相同的常量与运算合并，属性不同的不合并

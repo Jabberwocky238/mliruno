@@ -14,13 +14,13 @@
 //! 清空后做区域化简（见 [`RegionSimplify`]，默认同 mlir-opt 的 `Normal`）。改写前驱操作数用 pass 保存的
 //! [`BranchTable`]。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use mlircontext::{Attribute, BlockId, Context, OpId, Traits, Type};
-use mlirformat::{At, Dialects, SsaCfg};
+use mlirformat::{At, Dialects, Exec, SsaCfg};
 
 use super::simplify_regions::{Simplifier, erase_unreachable_blocks};
-use crate::{Behaviors, Change, Exec, FoldOutcome, Folded, RegionSimplify, Pass, PassCx, PassError, Rewriter, RuleTable};
+use crate::{Behaviors, Change, FoldOutcome, Folded, RegionSimplify, Pass, PassCx, PassError, Rewriter, RuleTable};
 
 /// 最多跑几轮
 const MAX_ITERATIONS: usize = 10;
@@ -77,7 +77,7 @@ impl Pass for Canonicalize {
             dialects: cx.dialects(),
             root: op,
             work: Worklist::default(),
-            known: Vec::new(),
+            known: Known::default(),
         };
         for _ in 0..MAX_ITERATIONS {
             if !d.iteration(ssa) {
@@ -134,8 +134,19 @@ impl Worklist {
     }
 }
 
-/// 本轮登记的常量：所在入口块、值、类型、常量 op
-type Known<'a> = Vec<(BlockId, Attribute<'static>, Type<'a>, OpId)>;
+/// 本轮登记的常量：按所在入口块分桶（值、类型、常量 op，保持登记次序），另记全部已登记的常量 op
+#[derive(Default)]
+struct Known<'a> {
+    by_block: HashMap<BlockId, Vec<(Attribute<'static>, Type<'a>, OpId)>>,
+    ops: HashSet<OpId>,
+}
+
+impl Known<'_> {
+    fn clear(&mut self) {
+        self.by_block.clear();
+        self.ops.clear();
+    }
+}
 
 struct Driver<'p, 'a> {
     pass: &'p Canonicalize,
@@ -211,17 +222,18 @@ impl<'a> Driver<'_, 'a> {
             return true;
         };
         let ty = ssa.value_type(ssa.result(o, 0)).clone();
-        if let Some(c) = self.known.iter().find(|c| c.0 == block && c.1 == a && c.2 == ty) {
-            let keep = c.3;
+        if let Some(c) = self.known.by_block.get(&block).and_then(|cs| cs.iter().find(|c| c.0 == a && c.1 == ty)) {
+            let keep = c.2;
             self.replace_uses(ssa, o, &[ssa.result(keep, 0)]);
             self.erase(ssa, o);
             return false;
         }
-        let owned = |x: OpId| self.known.iter().any(|c| c.3 == x);
+        let owned = |x: OpId| self.known.ops.contains(&x);
         if ssa.parent_block(o) != Some(block) || (ssa.first_op(block) != Some(o) && !ssa.prev_op(o).is_some_and(owned)) {
             ssa.move_op(o, At::Start(block));
         }
-        self.known.push((block, a, ty, o));
+        self.known.ops.insert(o);
+        self.known.by_block.entry(block).or_default().push((a, ty, o));
         true
     }
 
@@ -359,9 +371,9 @@ mod tests {
 
     fn run(src: &str) -> String {
         let (ctx, ds) = setup();
-        let mut ssa = parse(&ds, &ctx, src).unwrap();
+        let mut ssa = parse(&ds, &ctx, src, &moremath::ThreadSingle).unwrap();
         PassManager::on("func.func").add(Canonicalize::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &ThreadSingle).unwrap();
-        print(&ds, &ctx, &ssa, false)
+        print(&ds, &ctx, &ssa, false, &moremath::ThreadSingle)
     }
 
     /// 期望输出都取自 mlir-opt --canonicalize（LLVM 23.1.5）

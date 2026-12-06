@@ -12,9 +12,9 @@ use std::process::ExitCode;
 use clap::{ArgMatches, CommandFactory, FromArgMatches, Parser};
 
 use mliruno::context::Context;
-use mliruno::format::{dialect, Dialects};
+use mliruno::format::{dialect, Dialects, Exec};
 use mliruno::moremath::{ThreadMulti, ThreadSingle};
-use mliruno::pass::{Canonicalize, CommonSubexpressionElimination, DeadCodeElimination, Exec, Pass, PassCx, PassManager, RegionSimplify};
+use mliruno::pass::{Canonicalize, CommonSubexpressionElimination, DeadCodeElimination, Pass, PassCx, PassManager, RegionSimplify};
 
 const SPLIT_MARKER: &str = "// -----";
 
@@ -48,6 +48,9 @@ struct Cli {
     /// 单线程执行（缺省线程池）
     #[arg(long = "mlir-disable-threading")]
     single_thread: bool,
+    /// 在 stderr 打印各阶段耗时（解析 / 各管线 / 打印）
+    #[arg(long = "mlir-timing")]
+    timing: bool,
 }
 
 /// 可以单独作为选项给出的 pass（也是 clap 的参数名）
@@ -63,6 +66,7 @@ struct Options {
     generic: bool,
     split: bool,
     single_thread: bool,
+    timing: bool,
 }
 
 impl Options {
@@ -82,6 +86,7 @@ impl Options {
             generic: cli.generic,
             split: cli.split,
             single_thread: cli.single_thread,
+            timing: cli.timing,
         }
     }
 }
@@ -260,18 +265,34 @@ fn line_col(src: &str, offset: usize) -> (usize, usize) {
 
 /// 处理一段输入，返回打印结果
 fn process(o: &Options, dialects: &Dialects, ctx: &Context, exec: &dyn Exec, name: &str, src: &str, line0: usize) -> Result<String, String> {
-    let mut ssa = mliruno::format::parse(dialects, ctx, src).map_err(|e| {
+    let t = std::time::Instant::now();
+    let report = |what: &str, t: std::time::Instant| {
+        if o.timing {
+            eprintln!("{:>10.3} ms  {what}", t.elapsed().as_secs_f64() * 1e3);
+        }
+    };
+    let mut ssa = mliruno::format::parse(dialects, ctx, src, exec).map_err(|e| {
         let (l, c) = line_col(src, e.offset());
         format!("{name}:{}:{c}: error: {}", l + line0, e.message())
     })?;
+    report("parse", t);
     let implicit_module = !ssa.block_ops(ssa.top()).any(|op| &**ssa.op(op).name() == "builtin.module");
     for pm in build_pipeline(o, implicit_module)? {
+        let t = std::time::Instant::now();
         pm.run(PassCx::new(ctx, dialects), &mut ssa, exec).map_err(|e| format!("{name}: error: {e}"))?;
+        report(pm.name(), t);
     }
-    Ok(mliruno::format::print(dialects, ctx, &ssa, o.generic))
+    let t = std::time::Instant::now();
+    let out = mliruno::format::print(dialects, ctx, &ssa, o.generic, exec);
+    report("print", t);
+    let t = std::time::Instant::now();
+    drop(ssa);
+    report("drop", t);
+    Ok(out)
 }
 
 fn run(o: &Options) -> Result<(), String> {
+    let t_run = std::time::Instant::now();
     let (name, src) = match o.input.as_deref() {
         None | Some("-") => {
             let mut s = String::new();
@@ -280,9 +301,13 @@ fn run(o: &Options) -> Result<(), String> {
         }
         Some(path) => (path.to_string(), fs::read_to_string(path).map_err(|e| format!("读 {path} 失败：{e}"))?),
     };
+    let t = std::time::Instant::now();
     let dialects = registered();
     let mut ctx = Context::new();
     dialects.declare_traits(&mut ctx);
+    if o.timing {
+        eprintln!("{:>10.3} ms  register", t.elapsed().as_secs_f64() * 1e3);
+    }
     // 管线写错时尽早报错（每段输入还会按有没有外层 module 重新建一次）
     build_pipeline(o, false)?;
 
@@ -318,9 +343,14 @@ fn run(o: &Options) -> Result<(), String> {
         }
     }
 
+    let t = std::time::Instant::now();
     match o.output.as_deref() {
         None | Some("-") => io::stdout().write_all(out.as_bytes()).map_err(|e| format!("写 stdout 失败：{e}"))?,
         Some(path) => fs::write(path, out).map_err(|e| format!("写 {path} 失败：{e}"))?,
+    }
+    if o.timing {
+        eprintln!("{:>10.3} ms  write", t.elapsed().as_secs_f64() * 1e3);
+        eprintln!("{:>10.3} ms  total (run)", t_run.elapsed().as_secs_f64() * 1e3);
     }
     if failed.is_empty() { Ok(()) } else { Err(failed.join("\n")) }
 }
@@ -342,6 +372,7 @@ fn split_chunks(src: &str) -> Vec<&str> {
 }
 
 fn main() -> ExitCode {
+    let t_main = std::time::Instant::now();
     let m = Cli::command().get_matches();
     let cli = Cli::from_arg_matches(&m).unwrap_or_else(|e| e.exit());
     let o = Options::new(cli, &m);
@@ -349,7 +380,11 @@ fn main() -> ExitCode {
         eprintln!("opt: {e}");
         return ExitCode::FAILURE;
     }
-    match run(&o) {
+    let r = run(&o);
+    if o.timing {
+        eprintln!("{:>10.3} ms  total (main)", t_main.elapsed().as_secs_f64() * 1e3);
+    }
+    match r {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("{e}");

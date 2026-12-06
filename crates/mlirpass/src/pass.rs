@@ -3,7 +3,9 @@
 use mlircontext::{Context, OpId};
 use mlirformat::{Dialects, SsaCfg};
 
-use crate::{Exec, PassError};
+use mlirformat::Exec;
+
+use crate::PassError;
 
 /// pass 运行时共享的只读环境：`Context`（类型 / 属性、trait 位图）与已注册的方言
 #[derive(Clone, Copy)]

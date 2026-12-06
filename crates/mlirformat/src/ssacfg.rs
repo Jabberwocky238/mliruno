@@ -108,6 +108,11 @@ impl<K: Id, T> Slab<K, T> {
     /// Takes every item of `other`, under the same ids
     fn absorb(&mut self, other: Slab<K, T>, id: impl Fn(u32, u32) -> K) {
         for r in other.rows {
+            // 本 IR 还没有这一段：整行搬过来（并行读入时各段都是新的，免得逐项搬）
+            if let Err(at) = self.rows.binary_search_by_key(&r.seg, |x| x.seg) {
+                self.rows.insert(at, r);
+                continue;
+            }
             for (i, x) in r.items.into_iter().enumerate() {
                 if let Some(x) = x {
                     self.put(id(r.seg, r.base + i as u32), x);
@@ -1703,7 +1708,7 @@ mod tests {
     #[test]
     fn update_swaps_operands_in_place() {
         let (ctx, ds) = (Context::new(), dialects());
-        let mut ssa = parse(&ds, &ctx, SRC).unwrap();
+        let mut ssa = parse(&ds, &ctx, SRC, &moremath::ThreadSingle).unwrap();
         let add = first_add(&ssa);
         let result = ssa.result(add, 0);
         let mut t = ssa.get::<arith::AddI>(add).unwrap();
@@ -1716,13 +1721,13 @@ mod tests {
         assert_eq!(ssa.uses(a), &[Use { op: add, index: 1 }]);
         assert_eq!(ssa.uses(b), &[Use { op: add, index: 0 }]);
         assert_eq!(ssa.uses(result).len(), 2);
-        assert!(print(&ds, &ctx, &ssa, false).contains("%0 = arith.addi %arg1, %arg0 : i32"));
+        assert!(print(&ds, &ctx, &ssa, false, &moremath::ThreadSingle).contains("%0 = arith.addi %arg1, %arg0 : i32"));
     }
 
     #[test]
     fn update_changes_result_type() {
         let (ctx, ds) = (Context::new(), dialects());
-        let mut ssa = parse(&ds, &ctx, SRC).unwrap();
+        let mut ssa = parse(&ds, &ctx, SRC, &moremath::ThreadSingle).unwrap();
         let add = first_add(&ssa);
         let mut t = ssa.get::<arith::AddI>(add).unwrap();
         t.result = Type::Integer { width: 64, signedness: mlircontext::Signedness::Signless };
@@ -1736,7 +1741,7 @@ mod tests {
     #[test]
     fn update_refuses_another_op() {
         let (ctx, ds) = (Context::new(), dialects());
-        let mut ssa = parse(&ds, &ctx, SRC).unwrap();
+        let mut ssa = parse(&ds, &ctx, SRC, &moremath::ThreadSingle).unwrap();
         let add = first_add(&ssa);
         let t = ssa.get::<arith::AddI>(add).unwrap();
         let sub = arith::SubI { lhs: t.lhs, rhs: t.rhs, result: t.result.clone(), ..Default::default() };
@@ -1749,7 +1754,7 @@ mod tests {
     #[test]
     fn rewrite_into_another_op() {
         let (ctx, ds) = (Context::new(), dialects());
-        let mut ssa = parse(&ds, &ctx, SRC).unwrap();
+        let mut ssa = parse(&ds, &ctx, SRC, &moremath::ThreadSingle).unwrap();
         let add = first_add(&ssa);
         let t = ssa.get::<arith::AddI>(add).unwrap();
         let sub = arith::SubI { lhs: t.lhs, rhs: t.rhs, result: t.result.clone(), ..Default::default() };
@@ -1761,7 +1766,7 @@ mod tests {
         // 原结果的两处使用都改到新结果上
         assert_eq!(ssa.uses(ssa.result(made, 0)).len(), 2);
         assert_eq!(
-            print(&ds, &ctx, &ssa, false),
+            print(&ds, &ctx, &ssa, false, &moremath::ThreadSingle),
             "func.func @f(%arg0: i32, %arg1: i32) -> i32 {\n  %0 = arith.subi %arg0, %arg1 : i32\n  %1 = arith.addi %0, %0 : i32\n  return %1 : i32\n}\n"
         );
     }
@@ -1769,7 +1774,7 @@ mod tests {
     #[test]
     fn rewrite_moves_regions() {
         let (ctx, ds) = (Context::new(), dialects());
-        let mut ssa = parse(&ds, &ctx, SRC).unwrap();
+        let mut ssa = parse(&ds, &ctx, SRC, &moremath::ThreadSingle).unwrap();
         let f = ssa.first_op(ssa.top()).unwrap();
         let inside: Vec<OpId> = ssa.preorder(f).skip(1).collect();
         let mut t = ssa.get::<func::FuncOp>(f).unwrap();
@@ -1779,13 +1784,13 @@ mod tests {
         assert_eq!(ssa.op(made).kind(), ds.kind_of("func.func"));
         // 函数体的块整体搬到新 op，里面的 op 不变
         assert_eq!(ssa.preorder(made).skip(1).collect::<Vec<_>>(), inside);
-        assert_eq!(print(&ds, &ctx, &ssa, false), SRC.replace("@f", "@g"));
+        assert_eq!(print(&ds, &ctx, &ssa, false, &moremath::ThreadSingle), SRC.replace("@f", "@g"));
     }
 
     #[test]
     fn rewrite_refuses_other_result_count() {
         let (ctx, ds) = (Context::new(), dialects());
-        let mut ssa = parse(&ds, &ctx, SRC).unwrap();
+        let mut ssa = parse(&ds, &ctx, SRC, &moremath::ThreadSingle).unwrap();
         let f = ssa.first_op(ssa.top()).unwrap();
         let ret = ssa.preorder(f).last().unwrap();
         let t = ssa.get::<arith::AddI>(first_add(&ssa)).unwrap();

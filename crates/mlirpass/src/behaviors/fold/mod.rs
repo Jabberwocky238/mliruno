@@ -8,6 +8,7 @@
 //!   - `IsCommutative`：常量操作数挪到最后（原地修改）。
 
 mod arith;
+mod tensor;
 #[cfg(test)]
 mod test_arith;
 
@@ -117,6 +118,7 @@ impl FoldTable {
     pub fn upstream() -> Self {
         let mut t = Self::new();
         arith::register(&mut t);
+        tensor::register(&mut t);
         t
     }
 

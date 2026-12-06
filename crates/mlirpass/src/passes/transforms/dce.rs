@@ -5,9 +5,9 @@
 //! 重新入表，所以一条只供死代码使用的链一次就删干净。
 
 use mlircontext::OpId;
-use mlirformat::SsaCfg;
+use mlirformat::{Exec, SsaCfg};
 
-use crate::{EffectsTable, Exec, Pass, PassCx, PassError};
+use crate::{EffectsTable, Pass, PassCx, PassError};
 
 /// 删除死代码
 pub struct DeadCodeElimination {
@@ -91,12 +91,12 @@ mod tests {
 
     fn run(src: &str) -> String {
         let (ctx, ds) = setup();
-        let mut ssa = parse(&ds, &ctx, src).unwrap();
+        let mut ssa = parse(&ds, &ctx, src, &moremath::ThreadSingle).unwrap();
         PassManager::on("func.func")
             .add(DeadCodeElimination::new())
             .run(PassCx::new(&ctx, &ds), &mut ssa, &ThreadSingle)
             .unwrap();
-        print(&ds, &ctx, &ssa, false)
+        print(&ds, &ctx, &ssa, false, &moremath::ThreadSingle)
     }
 
     /// 只供死代码使用的整条链一次删掉；被使用的、终结符留下

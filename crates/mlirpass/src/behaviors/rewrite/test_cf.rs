@@ -37,9 +37,9 @@ fn setup() -> (Context, Dialects) {
 
 fn check(src: &str, want: &str) {
     let (ctx, ds) = setup();
-    let mut ssa = parse(&ds, &ctx, src).unwrap();
+    let mut ssa = parse(&ds, &ctx, src, &moremath::ThreadSingle).unwrap();
     PassManager::on("func.func").add(Canonicalize::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &ThreadSingle).unwrap();
-    assert_eq!(print(&ds, &ctx, &ssa, false), want);
+    assert_eq!(print(&ds, &ctx, &ssa, false, &moremath::ThreadSingle), want);
 }
 
 #[test]

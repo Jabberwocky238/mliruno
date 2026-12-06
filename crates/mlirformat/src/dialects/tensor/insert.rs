@@ -5,7 +5,7 @@ use super::*;
     asm_name = "inserted",
     format = "$scalar `into` $dest `[` $indices `]` attr-dict `:` type($dest)",
     results(result),
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
 )]
 pub struct InsertOp {
     #[slot(scalar_ty)]

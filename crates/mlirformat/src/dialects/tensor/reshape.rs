@@ -5,7 +5,7 @@ use super::*;
     asm_name = "reshape",
     format = "$source `(` $shape `)` attr-dict `:` functional-type($source $shape, $result)",
     results(result),
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
 )]
 pub struct ReshapeOp {
     #[slot(source_ty)]

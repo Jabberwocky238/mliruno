@@ -29,7 +29,7 @@ fn dialects() -> Dialects {
 /// `n` 个函数（长短不一，互相调用、取数据地址）加两个全局数据
 fn module<'a>(ds: &Dialects, ctx: &Context, n: usize) -> SsaCfg<'a> {
     use mlirformat::dialects::func::FuncOp;
-    let mut ssa = parse(ds, ctx, "memref.global constant @msg : memref<3xi8> = dense<[104, 105, 0]>\nmemref.global @code : memref<1xi32> = dense<42>\n").unwrap();
+    let mut ssa = parse(ds, ctx, "memref.global constant @msg : memref<3xi8> = dense<[104, 105, 0]>\nmemref.global @code : memref<1xi32> = dense<42>\n", &moremath::ThreadSingle).unwrap();
     let top = ssa.top();
     for i in 0..n {
         let f = FuncOp { sym_name: format!("f{i}"), sym_visibility: (i % 3 == 0).then(|| "private".into()), ..FuncOp::default() };

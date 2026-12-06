@@ -5,7 +5,7 @@ use super::*;
     asm_name = "dim",
     format = "attr-dict $source `,` $index `:` type($source)",
     results(result),
-    traits(ConditionallySpeculatable)
+    traits(ConditionallySpeculatable, NoMemoryEffect)
 )]
 pub struct DimOp {
     #[slot(source_ty)]

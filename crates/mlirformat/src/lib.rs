@@ -10,6 +10,7 @@ pub mod dialects;
 // 便利宏 dialect!(Scf)（#[macro_export]，路径 mlirformat::dialect!）
 mod dialect_macro;
 mod error;
+mod exec;
 mod fixup;
 mod flow;
 mod function;
@@ -23,6 +24,7 @@ mod text;
 
 pub use asm::{parse_asm, print_asm, Asm, AsmCursor, AsmParse, AsmPrint, AsmPrinter};
 pub use error::{ParseError, PrintError};
+pub use exec::{Exec, Task};
 pub use fixup::{Fixup, FixupKind, Fixups, McOut, Target};
 pub use ir::{IR, IRParse, IRPrint};
 pub use mlirformat_macros as mlir;

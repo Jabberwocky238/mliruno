@@ -5,7 +5,7 @@ use super::*;
     asm_name = "concat",
     format = "`dim` `(` $dim `)` $inputs attr-dict `:` functional-type($inputs, $result)",
     results(result),
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
 )]
 pub struct ConcatOp {
     #[slot(inputs_ty)]

@@ -271,7 +271,6 @@ impl<'a> Rule<'a> for CondBranchIdenticalSuccessors {
                     condition: r.condition,
                     true_value: t,
                     false_value: f,
-                    condition_ty,
                     result,
                     ..Default::default()
                 },

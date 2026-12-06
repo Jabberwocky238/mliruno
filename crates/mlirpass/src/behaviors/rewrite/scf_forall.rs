@@ -1,0 +1,351 @@
+//! `scf.forall` 的规范化规则（MLIR `SCF.cpp`）。
+//!
+//! 并行合并 op（MLIR 问 `ParallelCombiningOpInterface`）目前只有 `tensor.parallel_insert_slice`：
+//! 它的目标操作数是第 1 个。
+
+use alloc::vec::Vec;
+
+use mlircontext::{Attribute, BlockId, IntoStatic, OpId, Type, ValueId};
+use mlirformat::dialects::{scf, tensor};
+use mlirformat::{At, Def, Mapping, SsaCfg};
+
+use super::super::region_branch::Bound;
+use super::bounds::{bound_value, fold_constants, mixed, preserves_static_information, split, trips};
+use super::{Rewriter, Rule, RuleTable};
+
+pub(super) fn register(t: &mut RuleTable) {
+    t.add(DimOfForallOp);
+    t.add(FoldTensorCastOfOutputIntoForallOp);
+    t.add(ForallOpControlOperandsFolder);
+    t.add(ForallOpIterArgsFolder);
+    t.add(ForallOpSingleOrZeroIterationDimsFolder);
+    t.add(ForallOpReplaceConstantInductionVar);
+}
+
+/// `scf.forall` 拆开看：三列界、循环体块、归纳变量个数
+struct Parts {
+    lb: Vec<Bound>,
+    ub: Vec<Bound>,
+    step: Vec<Bound>,
+    body: BlockId,
+}
+
+fn parts(ssa: &SsaCfg<'_>, r: &scf::ForallOp) -> Option<Parts> {
+    Some(Parts {
+        lb: mixed(&r.static_lower_bound, &r.dynamic_lower_bound),
+        ub: mixed(&r.static_upper_bound, &r.dynamic_upper_bound),
+        step: mixed(&r.static_step, &r.dynamic_step),
+        body: *ssa.blocks(r.region).first()?,
+    })
+}
+
+/// 循环体末尾的 `scf.forall.in_parallel` 与它里面的 op
+fn yielding_ops(ssa: &SsaCfg<'_>, body: BlockId) -> (Option<OpId>, Vec<OpId>) {
+    let Some(t) = ssa.last_op(body) else { return (None, Vec::new()) };
+    let Some(term) = ssa.get::<scf::InParallelOp>(t) else { return (None, Vec::new()) };
+    let ops = ssa.blocks(term.region).first().map(|&b| ssa.block_ops(b).collect()).unwrap_or_default();
+    (Some(t), ops)
+}
+
+/// 写到共享输出块参数 `arg` 的并行合并 op（MLIR 的 `getCombiningOps`）
+fn combining_ops(ssa: &SsaCfg<'_>, body: BlockId, arg: ValueId) -> Vec<OpId> {
+    yielding_ops(ssa, body).1.into_iter().filter(|&o| ssa.is::<tensor::ParallelInsertSliceOp>(o) && ssa.operand(o, 1) == arg).collect()
+}
+
+fn type_of(ssa: &SsaCfg<'_>, v: ValueId) -> Type<'static> {
+    ssa.value_type(v).clone().into_static()
+}
+
+/// 按三列界与共享输出新建 `scf.forall`（region 为空）
+fn create_forall(rw: &mut Rewriter<'_, '_>, lb: &[Bound], ub: &[Bound], step: &[Bound], outputs: Vec<ValueId>, mapping: Option<Attribute<'static>>, before: OpId) -> OpId {
+    let (dynamic_lower_bound, static_lower_bound) = split(lb);
+    let (dynamic_upper_bound, static_upper_bound) = split(ub);
+    let (dynamic_step, static_step) = split(step);
+    let results = outputs.iter().map(|&v| type_of(rw.ssa(), v)).collect();
+    rw.create(
+        &scf::ForallOp {
+            dynamic_lower_bound,
+            dynamic_upper_bound,
+            dynamic_step,
+            outputs,
+            static_lower_bound,
+            static_upper_bound,
+            static_step,
+            mapping,
+            results,
+            ..Default::default()
+        },
+        before,
+    )
+}
+
+/// `tensor.dim(forall 的结果)` 改问对应的共享输出（MLIR 的 `DimOfForallOp`）
+struct DimOfForallOp;
+
+impl<'a> Rule<'a> for DimOfForallOp {
+    type Root = tensor::DimOp;
+
+    fn rewrite(&self, r: &tensor::DimOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Def::Result(f, k) = rw.ssa().def(r.source) else { return false };
+        let Some(forall) = rw.ssa().get::<scf::ForallOp>(f) else { return false };
+        rw.set_operand(op, 0, forall.outputs[k as usize]);
+        true
+    }
+}
+
+/// 共享输出是去掉静态信息的 `tensor.cast` 时，把 cast 挪进循环（MLIR 的 `FoldTensorCastOfOutputIntoForallOp`）
+struct FoldTensorCastOfOutputIntoForallOp;
+
+impl<'a> Rule<'a> for FoldTensorCastOfOutputIntoForallOp {
+    type Root = scf::ForallOp;
+
+    fn rewrite(&self, r: &scf::ForallOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Some(p) = parts(rw.ssa(), r) else { return false };
+        let mut casts: Vec<(usize, Type<'static>)> = Vec::new();
+        let mut outputs = r.outputs.clone();
+        for (i, out) in outputs.iter_mut().enumerate() {
+            let Some(c) = rw.def::<tensor::CastOp>(*out) else { continue };
+            let src_ty = type_of(rw.ssa(), c.source);
+            if !preserves_static_information(&c.dest, &src_ty) {
+                continue;
+            }
+            casts.push((i, c.dest.clone()));
+            *out = c.source;
+        }
+        if casts.is_empty() {
+            return false;
+        }
+
+        let rank = p.lb.len();
+        let new_op = create_forall(rw, &p.lb, &p.ub, &p.step, outputs.clone(), r.mapping.clone(), op);
+        let nr = rw.ssa().region(new_op, 0);
+        let nb = rw.add_block(nr);
+        let ivs: Vec<ValueId> = (0..rank).map(|_| rw.add_arg(nb, Type::Index)).collect();
+        let iter_args: Vec<ValueId> = outputs.iter().map(|&v| type_of(rw.ssa(), v)).collect::<Vec<_>>().into_iter().map(|ty| rw.add_arg(nb, ty)).collect();
+        let mut cast_args = iter_args.clone();
+        for (i, dst) in &casts {
+            let c = rw.create_at(
+                &tensor::CastOp {
+                    source: cast_args[*i],
+                    source_ty: type_of(rw.ssa(), cast_args[*i]),
+                    dest: dst.clone(),
+                    ..Default::default()
+                },
+                At::End(nb),
+            );
+            cast_args[*i] = rw.ssa().result(c, 0);
+        }
+        let mut args = ivs;
+        args.extend(cast_args);
+        rw.merge_blocks(p.body, nb, &args);
+
+        // 并行合并 op 的目标若是包着新块参数的 cast，直接写到块参数
+        for y in yielding_ops(rw.ssa(), nb).1 {
+            if !rw.ssa().is::<tensor::ParallelInsertSliceOp>(y) {
+                continue;
+            }
+            let dest = rw.ssa().operand(y, 1);
+            if let Some(c) = rw.def::<tensor::CastOp>(dest)
+                && iter_args.contains(&c.source)
+            {
+                rw.set_operand(y, 1, c.source);
+            }
+        }
+
+        // 结果再 cast 回原来的类型
+        let mut results = rw.ssa().results(new_op).to_vec();
+        for (i, dst) in &casts {
+            let c = rw.create(
+                &tensor::CastOp {
+                    source: results[*i],
+                    source_ty: type_of(rw.ssa(), results[*i]),
+                    dest: dst.clone(),
+                    ..Default::default()
+                },
+                op,
+            );
+            results[*i] = rw.ssa().result(c, 0);
+        }
+        rw.replace(op, &results);
+        true
+    }
+}
+
+/// 常量的动态界换成静态的（MLIR 的 `ForallOpControlOperandsFolder`）
+struct ForallOpControlOperandsFolder;
+
+impl<'a> Rule<'a> for ForallOpControlOperandsFolder {
+    type Root = scf::ForallOp;
+
+    fn rewrite(&self, r: &scf::ForallOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Some(mut p) = parts(rw.ssa(), r) else { return false };
+        let a = fold_constants(rw, &mut p.lb, false, false);
+        let b = fold_constants(rw, &mut p.ub, false, false);
+        let c = fold_constants(rw, &mut p.step, false, false);
+        if !(a || b || c) {
+            return false;
+        }
+        let mut n = r.clone();
+        (n.dynamic_lower_bound, n.static_lower_bound) = split(&p.lb);
+        (n.dynamic_upper_bound, n.static_upper_bound) = split(&p.ub);
+        (n.dynamic_step, n.static_step) = split(&p.step);
+        rw.update(op, &n)
+    }
+}
+
+/// 结果没人用、或循环里没人写的共享输出去掉（MLIR 的 `ForallOpIterArgsFolder`）
+struct ForallOpIterArgsFolder;
+
+impl<'a> Rule<'a> for ForallOpIterArgsFolder {
+    type Root = scf::ForallOp;
+
+    fn rewrite(&self, r: &scf::ForallOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Some(p) = parts(rw.ssa(), r) else { return false };
+        let rank = p.lb.len();
+        let ssa = rw.ssa();
+        let args = ssa.args(p.body).to_vec();
+        let results = ssa.results(op).to_vec();
+        let mut dead: Vec<usize> = Vec::new();
+        let mut outs = Vec::new();
+        for (k, &res) in results.iter().enumerate() {
+            if !ssa.has_uses(res) || combining_ops(ssa, p.body, args[rank + k]).is_empty() {
+                dead.push(k);
+            } else {
+                outs.push(r.outputs[k]);
+            }
+        }
+        if dead.is_empty() {
+            return false;
+        }
+        for &k in &dead {
+            for c in combining_ops(rw.ssa(), p.body, args[rank + k]) {
+                rw.erase(c);
+            }
+        }
+        for &k in &dead {
+            rw.replace_all_uses(args[rank + k], r.outputs[k]);
+            rw.replace_all_uses(results[k], r.outputs[k]);
+        }
+        let arg_idxs: Vec<usize> = dead.iter().map(|k| rank + k).collect();
+        rw.erase_block_args(p.body, &arg_idxs);
+        rw.erase_results(op, &dead);
+        rw.set_operand_group(op, 3, &outs);
+        true
+    }
+}
+
+/// 只迭代 0 次的维让循环消失；只迭代 1 次的维去掉、归纳变量换成下界；全部只迭代 1 次时把循环体提出来
+/// （MLIR 的 `ForallOpSingleOrZeroIterationDimsFolder`；映射到处理单元的循环不动）
+struct ForallOpSingleOrZeroIterationDimsFolder;
+
+impl<'a> Rule<'a> for ForallOpSingleOrZeroIterationDimsFolder {
+    type Root = scf::ForallOp;
+
+    fn rewrite(&self, r: &scf::ForallOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if r.mapping.as_ref().is_some_and(|m| !matches!(m, Attribute::Array(xs) if xs.is_empty())) {
+            return false;
+        }
+        let Some(p) = parts(rw.ssa(), r) else { return false };
+        let rank = p.lb.len();
+        let ivs = rw.ssa().args(p.body)[..rank].to_vec();
+        let mut map = Mapping::default();
+        let (mut lbs, mut ubs, mut steps) = (Vec::new(), Vec::new(), Vec::new());
+        for i in 0..rank {
+            match trips(rw, p.lb[i], p.ub[i], p.step[i]) {
+                Some(0) => {
+                    rw.replace(op, &r.outputs);
+                    return true;
+                }
+                Some(1) => {
+                    let v = bound_value(rw, p.lb[i], op);
+                    map.map_value(ivs[i], v);
+                    continue;
+                }
+                _ => {}
+            }
+            lbs.push(p.lb[i]);
+            ubs.push(p.ub[i]);
+            steps.push(p.step[i]);
+        }
+        if lbs.is_empty() {
+            promote(rw, r, op, &p);
+            return true;
+        }
+        if lbs.len() == rank {
+            return false;
+        }
+        let new_op = create_forall(rw, &lbs, &ubs, &steps, r.outputs.clone(), r.mapping.clone(), op);
+        if let Some(mut n) = rw.ssa().get::<scf::ForallOp>(new_op) {
+            n.attrs = r.attrs.clone();
+            rw.update(new_op, &n);
+        }
+        let nr = rw.ssa().region(new_op, 0);
+        rw.clone_region(r.region, nr, &mut map);
+        let res = rw.ssa().results(new_op).to_vec();
+        rw.replace(op, &res);
+        true
+    }
+}
+
+/// 把只迭代一次的 `scf.forall` 的循环体提到外面，`tensor.parallel_insert_slice` 换成 `tensor.insert_slice`
+/// （MLIR 的 `scf::promote`）
+fn promote(rw: &mut Rewriter<'_, '_>, r: &scf::ForallOp, op: OpId, p: &Parts) {
+    let (term, yielding) = yielding_ops(rw.ssa(), p.body);
+    let mut repl: Vec<ValueId> = p.lb.iter().map(|&b| bound_value(rw, b, op)).collect();
+    repl.extend_from_slice(&r.outputs);
+    rw.inline_block_before(p.body, op, &repl);
+
+    let mut results = Vec::new();
+    let mut at = op;
+    for y in yielding {
+        let Some(s) = rw.ssa().get::<tensor::ParallelInsertSliceOp>(y) else { continue };
+        let n = rw.create_at(
+            &tensor::InsertSliceOp {
+                source: s.source,
+                dest: s.dest,
+                offsets: s.offsets,
+                sizes: s.sizes,
+                strides: s.strides,
+                static_offsets: s.static_offsets,
+                static_sizes: s.static_sizes,
+                static_strides: s.static_strides,
+                source_ty: s.source_ty,
+                result: s.dest_ty,
+                ..Default::default()
+            },
+            At::After(at),
+        );
+        at = n;
+        results.push(rw.ssa().result(n, 0));
+    }
+    for (old, new) in rw.ssa().results(op).to_vec().into_iter().zip(results) {
+        rw.replace_all_uses(old, new);
+    }
+    if let Some(t) = term {
+        rw.erase(t);
+    }
+    rw.erase(op);
+}
+
+/// 只迭代一次的维的归纳变量换成下界（MLIR 的 `ForallOpReplaceConstantInductionVar`）
+struct ForallOpReplaceConstantInductionVar;
+
+impl<'a> Rule<'a> for ForallOpReplaceConstantInductionVar {
+    type Root = scf::ForallOp;
+
+    fn rewrite(&self, r: &scf::ForallOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Some(p) = parts(rw.ssa(), r) else { return false };
+        let rank = p.lb.len();
+        let ivs = rw.ssa().args(p.body)[..rank].to_vec();
+        let mut changed = false;
+        for i in 0..rank {
+            if !rw.ssa().has_uses(ivs[i]) || trips(rw, p.lb[i], p.ub[i], p.step[i]) != Some(1) {
+                continue;
+            }
+            let v = bound_value(rw, p.lb[i], op);
+            rw.replace_all_uses(ivs[i], v);
+            changed = true;
+        }
+        changed
+    }
+}

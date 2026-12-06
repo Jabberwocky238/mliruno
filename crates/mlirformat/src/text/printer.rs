@@ -4,7 +4,10 @@
 //! 通用格式与 `mlir-opt --mlir-print-op-generic` 逐字节一致。值与块的命名照 MLIR 的 `SSANameState`
 //! （借鉴旧 mliruno mlirformat 的 `Canon`）。
 
-use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::boxed::Box;
+use alloc::collections::BTreeMap;
+use core::hash::{BuildHasherDefault, Hasher};
+use std::collections::{HashMap, HashSet};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec;
@@ -13,19 +16,31 @@ use core::fmt::Write;
 
 use mlircontext::{Attribute, BlockId, Context, NamedAttr, OpId, RegionId, Sep, Signature, ValueId};
 
-use crate::{Dialects, SsaCfg};
+use crate::{Dialects, Exec, SsaCfg, Task};
 
 /// 把整个 IR 打印出来：`generic` 为真时用通用格式，否则用各 op 的 custom 形式。
 ///
 /// custom 形式下 op 必须已注册且能转成其结构体；否则该 op 退回通用格式。
-pub fn print(dialects: &Dialects, ctx: &Context, ssa: &SsaCfg<'_>, generic: bool) -> String {
+///
+/// 多线程执行器下，op 很多的块（如模块里的成千上万个函数）分段并行打印，再按原顺序拼接。
+pub fn print(dialects: &Dialects, ctx: &Context, ssa: &SsaCfg<'_>, generic: bool, exec: &dyn Exec) -> String {
+    let t0 = std::time::Instant::now();
     let names = Names::new(dialects, ssa, generic);
-    let p = Printer { names: &names, dialects, indent: 0, generic, ns: "" };
+    eprintln!("TMP names {:?}", t0.elapsed());
+    let t0 = std::time::Instant::now();
+    let p = Printer { names: &names, dialects, indent: 0, generic, ns: "", exec, par: exec.threads() > 1 };
     let mut body = String::new();
     for o in ssa.block_ops(ssa.top()) {
         body.push_str(&p.op(ctx, ssa, o));
     }
+    eprintln!("TMP body {:?}", t0.elapsed());
+    let t0 = std::time::Instant::now();
     let mut out = realias(dialects.aliases(), &body);
+    eprintln!("TMP realias {:?}", t0.elapsed());
+    let t0 = std::time::Instant::now();
+    drop(names);
+    drop(body);
+    eprintln!("TMP drop names {:?}", t0.elapsed());
     for r in ssa.resources() {
         if r.dialect.is_empty() && r.key.is_empty() {
             let _ = write!(out, "\n{{-#{}#-}}\n", r.value);
@@ -43,27 +58,41 @@ const VISIT_ONLY_END: char = '\u{4}';
 
 /// 去掉打印器内部的标记：不计入统计的标记本身，与只计入统计的整段
 fn clean(t: &str) -> String {
+    // 标记都是单字节（\u{1}..\u{4}），不会出现在多字节字符中间：按字节找标记，其间整段拷贝
     let mut out = String::with_capacity(t.len());
     let mut hidden = false;
-    for c in t.chars() {
+    let mut from = 0;
+    for (i, &c) in t.as_bytes().iter().enumerate() {
+        if !(1..=4).contains(&c) {
+            continue;
+        }
+        if !hidden {
+            out.push_str(&t[from..i]);
+        }
         match c {
-            UNVISITED_START | UNVISITED_END => {}
-            VISIT_ONLY_START => hidden = true,
-            VISIT_ONLY_END => hidden = false,
-            c if !hidden => out.push(c),
+            3 => hidden = true,
+            4 => hidden = false,
             _ => {}
         }
+        from = i + 1;
+    }
+    if !hidden {
+        out.push_str(&t[from..]);
     }
     out
 }
 
 /// `text[i..]` 处可取别名的片段（按方言给出的规则 `rules`）：（结束位置，基础名）
 fn aliased_at(rules: &[(&'static str, &'static str)], text: &str, i: usize) -> Option<(usize, &'static str)> {
-    let rest = &text[i..];
-    let (prefix, base) = rules.iter().find(|(p, _)| rest.starts_with(p))?;
-    if i > 0 && text[..i].ends_with(|c: char| c.is_ascii_alphanumeric() || "_.$#".contains(c)) {
+    // 先查前一个字符（逐字节等价于原来的按字符判断：非 ASCII 字节不是字母数字），再按首字节筛规则：
+    // 每个字节都要调一次，这两步挡掉绝大多数位置
+    let bytes = text.as_bytes();
+    if i > 0 && matches!(bytes[i - 1], b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_' | b'.' | b'$' | b'#') {
         return None;
     }
+    let b0 = bytes[i];
+    let rest = &text[i..];
+    let (prefix, base) = rules.iter().find(|(p, _)| p.as_bytes().first() == Some(&b0) && rest.starts_with(p))?;
     if *prefix == "loc(" && !text[..i].trim_end().ends_with(['=', '[', ',']) {
         return None;
     }
@@ -102,6 +131,13 @@ fn aliased_at(rules: &[(&'static str, &'static str)], text: &str, i: usize) -> O
 /// 文本中可取别名的片段（含嵌套的），按出现顺序：（起，止，基础名，是否计入统计）
 fn aliased_spans(rules: &[(&'static str, &'static str)], text: &str) -> Vec<(usize, usize, &'static str, bool)> {
     let b = text.as_bytes();
+    // 各规则的首字节：其它字节处不可能开始一个片段，不必调 `aliased_at`
+    let mut first = [false; 256];
+    for (p, _) in rules {
+        if let Some(&c) = p.as_bytes().first() {
+            first[c as usize] = true;
+        }
+    }
     let (mut out, mut i, mut visited) = (Vec::new(), 0, true);
     while i < b.len() {
         match b[i] {
@@ -115,6 +151,7 @@ fn aliased_spans(rules: &[(&'static str, &'static str)], text: &str) -> Vec<(usi
             }
             1 => visited = false,
             2..=4 => visited = true,
+            c if !first[c as usize] => {}
             _ => {
                 if let Some((end, base)) = aliased_at(rules, text, i) {
                     out.push((i, end, base, visited));
@@ -212,20 +249,57 @@ fn sanitize(name: &str) -> String {
     out
 }
 
+/// 打印器内部的查找表：键是 id 或短名字，不需要抗碰撞，用乘法散列（同 rustc 的 FxHasher）代替 SipHash
+#[derive(Default)]
+struct FastHasher(u64);
+
+impl Hasher for FastHasher {
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        for chunk in bytes.chunks(8) {
+            let mut word = [0u8; 8];
+            word[..chunk.len()].copy_from_slice(chunk);
+            self.write_u64(u64::from_le_bytes(word));
+        }
+    }
+
+    #[inline]
+    fn write_u32(&mut self, n: u32) {
+        self.write_u64(u64::from(n));
+    }
+
+    #[inline]
+    fn write_u64(&mut self, n: u64) {
+        self.0 = (self.0.rotate_left(5) ^ n).wrapping_mul(0x51_7c_c1_b7_27_22_0a_95);
+    }
+
+    #[inline]
+    fn write_usize(&mut self, n: usize) {
+        self.write_u64(n as u64);
+    }
+
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+}
+
+type FastMap<K, V> = HashMap<K, V, BuildHasherDefault<FastHasher>>;
+
 /// 值与块的名字（MLIR 的 `SSANameState`）：region 在父 region 编完号后编号；通用格式下计数器一路递增，
 /// custom 形式下每个 region 从压栈时的计数器开始；名字在本 region 及外层中唯一。
 struct Names {
     /// 每个值的名字（不含 `%`），以及它在结果组中的位置（`%x#1`）
-    values: BTreeMap<ValueId, (String, Option<u32>)>,
+    values: FastMap<ValueId, (String, Option<u32>)>,
     /// op 的结果组：按第一个结果索引，每组的名字与个数
-    groups: BTreeMap<ValueId, Vec<(String, u32)>>,
-    labels: BTreeMap<BlockId, String>,
+    groups: FastMap<ValueId, Vec<(String, u32)>>,
+    labels: FastMap<BlockId, String>,
     /// 块的前驱注释：`  // pred: ^bb0`
-    preds: BTreeMap<BlockId, String>,
+    preds: FastMap<BlockId, String>,
     next_value: u32,
     next_arg: u32,
     next_conflict: u32,
-    used: BTreeSet<String>,
+    used: HashSet<String, BuildHasherDefault<FastHasher>>,
     /// `used` 中的名字按加入顺序，离开 region 时撤销
     taken: Vec<String>,
 }
@@ -233,14 +307,14 @@ struct Names {
 impl Names {
     fn new(dialects: &Dialects, ssa: &SsaCfg<'_>, generic: bool) -> Self {
         let mut c = Names {
-            values: BTreeMap::new(),
-            groups: BTreeMap::new(),
-            labels: BTreeMap::new(),
-            preds: BTreeMap::new(),
+            values: FastMap::default(),
+            groups: FastMap::default(),
+            labels: FastMap::default(),
+            preds: FastMap::default(),
             next_value: 0,
             next_arg: 0,
             next_conflict: 0,
-            used: BTreeSet::new(),
+            used: HashSet::default(),
             taken: Vec::new(),
         };
         let top: Vec<OpId> = ssa.block_ops(ssa.top()).collect();
@@ -288,7 +362,7 @@ impl Names {
     /// 给 `r` 的块、块参数、op 结果编号；返回其中的 op，供处理它们的 region
     fn region(&mut self, dialects: &Dialects, ssa: &SsaCfg<'_>, r: RegionId, generic: bool, arg_names: &[Option<String>]) -> Vec<OpId> {
         let blocks = ssa.blocks(r);
-        let mut preds: BTreeMap<BlockId, Vec<usize>> = BTreeMap::new();
+        let mut preds: FastMap<BlockId, Vec<usize>> = FastMap::default();
         let mut ops = Vec::new();
         for (k, b) in blocks.iter().enumerate() {
             self.labels.insert(*b, format!("bb{k}"));
@@ -386,6 +460,7 @@ impl Names {
 }
 
 /// 打印器：op 的 [`IRPrint`](crate::IRPrint) 用它取值的名字、打印 region。
+#[derive(Clone, Copy)]
 pub struct Printer<'p> {
     names: &'p Names,
     dialects: &'p Dialects,
@@ -394,7 +469,13 @@ pub struct Printer<'p> {
     generic: bool,
     /// 当前 op 的 region 中 op 的默认方言
     ns: &'p str,
+    exec: &'p dyn Exec,
+    /// 还可以分段并行：只在最外面一层并行，任务里的打印器为 `false`
+    par: bool,
 }
+
+/// 块里至少这么多 op 才分段并行打印
+const PAR_MIN_OPS: usize = 64;
 
 impl<'p> Printer<'p> {
     fn pad(&self, out: &mut String, indent: usize) {
@@ -457,7 +538,7 @@ impl<'p> Printer<'p> {
 
     /// 换行、缩进一层后写 `(%a: t, ..) { .. }`：入口块参数写在 region 之前（如 linalg.map / reduce 的长形式）
     pub fn region_with_signature(&self, ctx: &Context, ssa: &SsaCfg<'_>, r: RegionId) -> String {
-        let inner = Printer { names: self.names, dialects: self.dialects, indent: self.indent + 2, generic: self.generic, ns: self.ns };
+        let inner = Printer { names: self.names, dialects: self.dialects, indent: self.indent + 2, generic: self.generic, ns: self.ns, exec: self.exec, par: self.par };
         let args: Vec<String> = ssa.blocks(r).first().map(|b| ssa.args(*b).iter().map(|a| format!("{}: {}", self.value(*a), ssa.value_type(*a))).collect()).unwrap_or_default();
         let mut out = String::from("\n");
         self.pad(&mut out, self.indent + 2);
@@ -482,7 +563,7 @@ impl<'p> Printer<'p> {
 
     fn region_skip(&self, ctx: &Context, ssa: &SsaCfg<'_>, r: RegionId, entry_args: bool, skip: Option<OpId>) -> String {
         let mut out = String::from("{\n");
-        let inner = Printer { names: self.names, dialects: self.dialects, indent: self.indent + 2, generic: self.generic, ns: self.ns };
+        let inner = Printer { names: self.names, dialects: self.dialects, indent: self.indent + 2, generic: self.generic, ns: self.ns, exec: self.exec, par: self.par };
         for (k, b) in ssa.blocks(r).iter().enumerate() {
             let args = ssa.args(*b);
             let empty = ssa.block_len(*b) == 0;
@@ -515,16 +596,46 @@ impl<'p> Printer<'p> {
                 }
                 out.push('\n');
             }
-            for o in ssa.block_ops(*b) {
-                if Some(o) == skip {
-                    continue;
-                }
-                out.push_str(&inner.op(ctx, ssa, o));
-            }
+            inner.ops(ctx, ssa, *b, skip, &mut out);
         }
         self.pad(&mut out, self.indent);
         out.push('}');
         out
+    }
+
+    /// 块 `b` 中的 op（跳过 `skip`）依次写进 `out`；op 多且执行器多线程时分段并行
+    fn ops(&self, ctx: &Context, ssa: &SsaCfg<'_>, b: BlockId, skip: Option<OpId>, out: &mut String) {
+        let threads = self.exec.threads();
+        if !self.par || threads <= 1 || ssa.block_len(b) < PAR_MIN_OPS {
+            for o in ssa.block_ops(b) {
+                if Some(o) != skip {
+                    out.push_str(&self.op(ctx, ssa, o));
+                }
+            }
+            return;
+        }
+        let ops: Vec<OpId> = ssa.block_ops(b).filter(|&o| Some(o) != skip).collect();
+        let serial = Printer { par: false, ..*self };
+        let serial = &serial;
+        // 段数取线程数的若干倍，让各段耗时不均时也能摊平
+        let chunk = ops.len().div_ceil(threads * 8).max(1);
+        let mut parts: Vec<String> = ops.chunks(chunk).map(|_| String::new()).collect();
+        let tasks: Vec<Task<'_>> = ops
+            .chunks(chunk)
+            .zip(parts.iter_mut())
+            .map(|(os, part)| {
+                Box::new(move || {
+                    for &o in os {
+                        part.push_str(&serial.op(ctx, ssa, o));
+                    }
+                }) as Task<'_>
+            })
+            .collect();
+        self.exec.run(tasks);
+        out.reserve(parts.iter().map(String::len).sum());
+        for part in parts {
+            out.push_str(&part);
+        }
     }
 
     /// 一个 op 的整行（含缩进与换行）
@@ -552,7 +663,7 @@ impl<'p> Printer<'p> {
         let o = ssa.op(op);
         let entry = if self.generic { None } else { self.dialects.entry(o) };
         let custom = entry.and_then(|e| {
-            let inner = Printer { names: self.names, dialects: self.dialects, indent: self.indent, generic: false, ns: e.default_dialect() };
+            let inner = Printer { names: self.names, dialects: self.dialects, indent: self.indent, generic: false, ns: e.default_dialect(), exec: self.exec, par: self.par };
             e.print(o, ctx, ssa, &inner).map(|body| (e, body))
         });
         match custom {
@@ -588,7 +699,7 @@ impl<'p> Printer<'p> {
         }
         if !o.regions().is_empty() {
             // 通用格式里的 op 不给 region 默认方言
-            let inner = Printer { names: self.names, dialects: self.dialects, indent: self.indent, generic: self.generic, ns: "" };
+            let inner = Printer { names: self.names, dialects: self.dialects, indent: self.indent, generic: self.generic, ns: "", exec: self.exec, par: self.par };
             out.push_str(" (");
             for (i, r) in o.regions().iter().enumerate() {
                 if i > 0 {

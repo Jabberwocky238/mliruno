@@ -147,19 +147,19 @@ fn dialect_prefix_lookup() {
 fn custom_round_trip() {
     let (all, ctx) = (dialects(), Context::new());
     let src = "%0 = test.arg : i32\n%1 = test.add %0, %0 : i32\n";
-    let ir = mlirformat::parse(&all, &ctx, src).unwrap();
-    assert_eq!(mlirformat::print(&all, &ctx, &ir, false), src);
-    let generic = mlirformat::print(&all, &ctx, &ir, true);
+    let ir = mlirformat::parse(&all, &ctx, src, &moremath::ThreadSingle).unwrap();
+    assert_eq!(mlirformat::print(&all, &ctx, &ir, false, &moremath::ThreadSingle), src);
+    let generic = mlirformat::print(&all, &ctx, &ir, true, &moremath::ThreadSingle);
     assert_eq!(generic, "%0 = \"test.arg\"() : () -> i32\n%1 = \"test.add\"(%0, %0) : (i32, i32) -> i32\n");
-    let again = mlirformat::parse(&all, &ctx, &generic).unwrap();
-    assert_eq!(mlirformat::print(&all, &ctx, &again, false), src);
+    let again = mlirformat::parse(&all, &ctx, &generic, &moremath::ThreadSingle).unwrap();
+    assert_eq!(mlirformat::print(&all, &ctx, &again, false, &moremath::ThreadSingle), src);
 }
 
 #[test]
 fn unregistered_is_an_error() {
     let (all, ctx) = (dialects(), Context::new());
-    assert!(mlirformat::parse(&all, &ctx, "%0 = test.nope : i32\n").is_err());
-    assert!(mlirformat::parse(&all, &ctx, "%0 = \"test.nope\"() : () -> i32\n").is_err());
+    assert!(mlirformat::parse(&all, &ctx, "%0 = test.nope : i32\n", &moremath::ThreadSingle).is_err());
+    assert!(mlirformat::parse(&all, &ctx, "%0 = \"test.nope\"() : () -> i32\n", &moremath::ThreadSingle).is_err());
     // 名字对但形状不对：转不成结构体
-    assert!(mlirformat::parse(&all, &ctx, "%0 = \"test.add\"() : () -> i32\n").is_err());
+    assert!(mlirformat::parse(&all, &ctx, "%0 = \"test.add\"() : () -> i32\n", &moremath::ThreadSingle).is_err());
 }

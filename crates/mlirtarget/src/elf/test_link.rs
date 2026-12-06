@@ -53,7 +53,7 @@ fn add_ptr(o: &mut Object, ptr_bytes: u8) {
 fn data_only(layout: &crate::Layout, src: &str) -> Object {
     let ds = dialects();
     let ctx = Context::new();
-    let ssa = mlirformat::parse(&ds, &ctx, src).unwrap();
+    let ssa = mlirformat::parse(&ds, &ctx, src, &moremath::ThreadSingle).unwrap();
     ObjectBuilder::new().build(&moremath::ThreadSingle, &ds, &ctx, &ssa, ssa.top(), layout).unwrap()
 }
 
@@ -88,7 +88,7 @@ fn aarch64_object(data: &str, name: &str, src: &str) -> Object {
     use mlirformat::{At, parse_asm};
     let ds = dialects();
     let ctx = Context::new();
-    let mut ssa = mlirformat::parse(&ds, &ctx, data).unwrap();
+    let mut ssa = mlirformat::parse(&ds, &ctx, data, &moremath::ThreadSingle).unwrap();
     let top = ssa.top();
     let f = FuncOp { sym_name: name.into(), ..FuncOp::default() };
     let op = ssa.create("func.func", mlircontext::Op::state(&f));

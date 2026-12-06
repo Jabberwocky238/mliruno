@@ -1,5 +1,8 @@
 //! 执行器的 dyn 形式：`moremath::Executor` 的 `execute` 是泛型方法，不能做成 dyn；
-//! pass 之间改传 [`Exec`]，任意 `Executor` 自动实现它。
+//! 解析、打印与 pass 都改传 [`Exec`]，任意 `Executor` 自动实现它。
+
+use alloc::boxed::Box;
+use alloc::vec::Vec;
 
 use moremath::Executor;
 

@@ -35,9 +35,9 @@ fn dialects() -> Dialects {
 fn round_trip(generic: &str, custom: &str) {
     let (ctx, d) = (Context::new(), dialects());
     for (what, src) in [("generic", generic), ("custom", custom)] {
-        let ssa = parse(&d, &ctx, src).unwrap_or_else(|e| panic!("parse {what}: {e}"));
-        assert_eq!(print(&d, &ctx, &ssa, true), generic, "{what} -> generic");
-        assert_eq!(print(&d, &ctx, &ssa, false), custom, "{what} -> custom");
+        let ssa = parse(&d, &ctx, src, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("parse {what}: {e}"));
+        assert_eq!(print(&d, &ctx, &ssa, true, &moremath::ThreadSingle), generic, "{what} -> generic");
+        assert_eq!(print(&d, &ctx, &ssa, false, &moremath::ThreadSingle), custom, "{what} -> custom");
     }
 }
 
@@ -111,8 +111,8 @@ fn enum_full_form() {
   %0 = tosa.clamp %arg0 {max_val = 1.000000e+00 : f32, min_val = 0.000000e+00 : f32, nan_mode = #tosa.nan_mode<PROPAGATE>} : (tensor<4xf32>) -> tensor<4xf32>
   return %0 : tensor<4xf32>
 }"#;
-    let ssa = parse(&d, &ctx, src).unwrap();
-    let out = print(&d, &ctx, &ssa, false);
+    let ssa = parse(&d, &ctx, src, &moremath::ThreadSingle).unwrap();
+    let out = print(&d, &ctx, &ssa, false, &moremath::ThreadSingle);
     assert!(out.contains("tosa.clamp %arg0 {max_val = 1.000000e+00 : f32, min_val = 0.000000e+00 : f32} :"), "{out}");
 }
 
@@ -124,5 +124,5 @@ fn bare_only_for_own_enum() {
   %0 = tosa.maximum %arg0, %arg0 {rounding_mode = SINGLE_ROUND} : (tensor<4xf32>, tensor<4xf32>) -> tensor<4xf32>
   return %0 : tensor<4xf32>
 }"#;
-    assert!(parse(&d, &ctx, src).is_err());
+    assert!(parse(&d, &ctx, src, &moremath::ThreadSingle).is_err());
 }

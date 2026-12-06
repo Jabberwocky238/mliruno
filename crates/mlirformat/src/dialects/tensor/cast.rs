@@ -5,7 +5,7 @@ use super::*;
     asm_name = "cast",
     format = "$source attr-dict `:` type($source) `to` type($dest)",
     results(dest),
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
 )]
 pub struct CastOp {
     #[slot(source_ty)]

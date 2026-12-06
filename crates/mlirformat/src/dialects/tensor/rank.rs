@@ -5,7 +5,7 @@ use super::*;
     asm_name = "rank",
     format = "$tensor attr-dict `:` type($tensor)",
     results(result),
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
 )]
 pub struct RankOp {
     #[slot(tensor_ty)]

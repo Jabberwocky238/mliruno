@@ -5,7 +5,7 @@ use super::*;
     asm_name = "extracted",
     format = "$tensor `[` $indices `]` attr-dict `:` type($tensor)",
     results(result),
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
 )]
 pub struct ExtractOp {
     #[slot(tensor_ty)]
