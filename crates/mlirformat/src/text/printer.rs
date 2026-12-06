@@ -383,6 +383,13 @@ impl<'p> Printer<'p> {
         }
     }
 
+    /// 换行并缩进到当前 op 的缩进再加 `extra` 格（多行的 custom 形式用，如 `cf.switch` 的各分支）
+    pub fn newline(&self, extra: usize) -> String {
+        let mut out = String::from("\n");
+        self.pad(&mut out, self.indent + extra);
+        out
+    }
+
     /// 值的名字：`%0`、`%arg1`、`%c0_i32`、`%5#1`
     pub fn value(&self, v: ValueId) -> String {
         match self.names.values.get(&v) {

@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use mlircontext::Context;
-use mlirformat::dialects::{arith, builtin, func, gpu, linalg, llvm, sparse_tensor};
+use mlirformat::dialects::{arith, builtin, cf, func, gpu, linalg, llvm, sparse_tensor};
 use mlirformat::{Dialect, Dialects};
 
 const STACK: usize = 64 << 20;
@@ -229,8 +229,14 @@ fn registered() -> (Dialects, Vec<&'static str>) {
     l.register_op::<linalg::Dot>();
     l.register_op::<linalg::QuantizedMatmul>();
     l.register_op::<linalg::QuantizedBatchMatmul>();
+    let mut c = cf::CfDialect::default();
+    c.register_op::<cf::Assert>();
+    c.register_op::<cf::Br>();
+    c.register_op::<cf::CondBr>();
+    c.register_op::<cf::Switch>();
     let mut d = Dialects::new();
     d.add(b);
+    d.add(c);
     d.add(l);
     d.add(g);
     d.add(f);
@@ -238,7 +244,7 @@ fn registered() -> (Dialects, Vec<&'static str>) {
     // 只带别名规则（op 尚未搬入）
     d.add(sparse_tensor::SparseTensorDialect::default());
     d.add(llvm::LlvmDialect::default());
-    (d, vec!["builtin", "func", "arith", "gpu", "linalg"])
+    (d, vec!["builtin", "func", "arith", "cf", "gpu", "linalg"])
 }
 
 fn dir(kind: &str) -> PathBuf {
