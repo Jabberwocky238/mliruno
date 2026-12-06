@@ -1,0 +1,182 @@
+//! 访存与地址的选指令规则：`load`、`store`、`getelementptr`、`mlir.addressof`。不是 pass。
+//!
+//! - 取数按位宽：`i1` → `lbu`，`i8` / `i16` / `i32` → `lb` / `lh` / `lw`（符号扩展，正合值的约定），`i64` / `ptr` → `ld`；
+//!   `f32` / `f64` → `flw` / `fld`。存数 `sb` / `sh` / `sw` / `sd` / `fsw` / `fsd`。原子的（带 `ordering`）不转。
+//! - 地址是"基址 + 12 位常量"（`getelementptr` 常量偏移得到的 `addi`）或 `lla` 的 `%pcrel_lo` 时，折进访存指令的偏移。
+//! - `getelementptr` 按 [`Ty`] 的布局算：常量部分合成一个偏移，动态下标按元素大小移位或乘。
+
+use alloc::vec::Vec;
+
+use mlircontext::{Attribute, OpId, ValueId};
+use mlirformat::dialects::llvm::{self, AtomicOrdering};
+use mlirformat::dialects::riscv::{self, Lo12};
+
+use super::super::Cast;
+use super::emit::{Class, Emit, fits12};
+use super::layout::Ty;
+use crate::{Rewriter, Rule, RuleTable};
+
+/// 地址拆成（基址，偏移）：基址是 `addi rs, imm` / `addi rs, %pcrel_lo(..)` 时折进去
+fn address(e: &Emit<'_, '_, '_>, v: ValueId) -> (ValueId, Lo12) {
+    match e.rw.def::<riscv::Addi>(v) {
+        Some(a) if matches!(a.imm, Lo12::Imm(_) | Lo12::PcrelLo(_)) && a.rd.num.is_none() => (a.rs1, a.imm),
+        _ => (v, Lo12::Imm(0)),
+    }
+}
+
+fn atomic(o: Option<AtomicOrdering>) -> bool {
+    !matches!(o, None | Some(AtomicOrdering::NotAtomic))
+}
+
+/// llvm.load
+struct Load;
+
+impl<'a> Rule<'a> for Load {
+    type Root = llvm::LoadOp;
+
+    fn rewrite(&self, r: &llvm::LoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Some(c) = Class::of(&r.res) else { return false };
+        if atomic(r.ordering) {
+            return false;
+        }
+        let mut e = Emit::new(rw, op);
+        let Some(addr) = e.get(r.addr) else { return false };
+        let (rs1, offset) = address(&e, addr);
+        let v = match c {
+            Class::X(1) => e.v(&riscv::Lbu { rs1, offset, ..Default::default() }),
+            Class::X(8) => e.v(&riscv::Lb { rs1, offset, ..Default::default() }),
+            Class::X(16) => e.v(&riscv::Lh { rs1, offset, ..Default::default() }),
+            Class::X(32) => e.v(&riscv::Lw { rs1, offset, ..Default::default() }),
+            Class::X(64) => e.v(&riscv::Ld { rs1, offset, ..Default::default() }),
+            Class::F32 => e.v(&riscv::Flw { rs1, offset, ..Default::default() }),
+            Class::F64 => e.v(&riscv::Fld { rs1, offset, ..Default::default() }),
+            Class::X(_) => return false,
+        };
+        Cast::replace(e.rw, op, &[v]);
+        true
+    }
+}
+
+/// llvm.store
+struct Store;
+
+impl<'a> Rule<'a> for Store {
+    type Root = llvm::StoreOp;
+
+    fn rewrite(&self, r: &llvm::StoreOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Some(c) = Class::of(rw.ssa().value_type(r.value)) else { return false };
+        if atomic(r.ordering) || matches!(c, Class::X(w) if ![1, 8, 16, 32, 64].contains(&w)) {
+            return false;
+        }
+        let mut e = Emit::new(rw, op);
+        let (Some(data), Some(addr)) = (e.get(r.value), e.get(r.addr)) else { return false };
+        let (rs1, offset) = address(&e, addr);
+        match c {
+            Class::X(1 | 8) => e.op(&riscv::Sb { data, rs1, offset, ..Default::default() }),
+            Class::X(16) => e.op(&riscv::Sh { data, rs1, offset, ..Default::default() }),
+            Class::X(32) => e.op(&riscv::Sw { data, rs1, offset, ..Default::default() }),
+            Class::X(_) => e.op(&riscv::Sd { data, rs1, offset, ..Default::default() }),
+            Class::F32 => e.op(&riscv::Fsw { data, rs1, offset, ..Default::default() }),
+            Class::F64 => e.op(&riscv::Fsd { data, rs1, offset, ..Default::default() }),
+        };
+        e.rw.erase(op);
+        true
+    }
+}
+
+/// `raw_constant_indices` 里表示"这一位用动态下标"的值（同 MLIR `GEPOp::kDynamicIndex`）
+const DYNAMIC: i64 = i32::MIN as i64;
+
+/// llvm.getelementptr
+struct Gep;
+
+impl<'a> Rule<'a> for Gep {
+    type Root = llvm::GEPOp;
+
+    fn rewrite(&self, r: &llvm::GEPOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Attribute::Type(t) = &r.elem_type else { return false };
+        let Some(elem) = Ty::of(t) else { return false };
+        let Attribute::DenseArray { values, .. } = &r.raw_constant_indices else { return false };
+        let Some(raw) = values.iter().map(|v| super::emit::parse_int(v)).collect::<Option<Vec<i64>>>() else { return false };
+
+        let mut e = Emit::new(rw, op);
+        // 常量偏移，以及（动态下标，元素大小）
+        let mut off: i64 = 0;
+        let mut terms: Vec<(ValueId, i64)> = Vec::new();
+        let mut dynamic = r.dynamic_indices.iter();
+        let mut cur = &elem;
+        for (i, &k) in raw.iter().enumerate() {
+            let idx = if k == DYNAMIC {
+                let Some(&v) = dynamic.next() else { return false };
+                e.const_int(v).map_or(Err(v), Ok)
+            } else {
+                Ok(k)
+            };
+            let (scale, next) = if i == 0 {
+                (cur.size() as i64, cur)
+            } else if let Ty::Struct { .. } = cur {
+                // 结构体字段的下标必须是常量
+                let Ok(k) = idx else { return false };
+                let Some(fo) = cur.field_offset(k as usize) else { return false };
+                off += fo as i64;
+                cur = cur.element(Some(k as usize)).expect("field_offset 已检查");
+                continue;
+            } else {
+                let Some(next) = cur.element(None) else { return false };
+                (next.size() as i64, next)
+            };
+            match idx {
+                Ok(k) => off = off.wrapping_add(k.wrapping_mul(scale)),
+                Err(v) => terms.push((v, scale)),
+            }
+            cur = next;
+        }
+
+        let Some(mut acc) = e.get(r.base) else { return false };
+        for (v, scale) in terms {
+            let Some(x) = e.get(v) else { return false };
+            let scaled = match scale {
+                0 => continue,
+                1 => x,
+                s if s > 0 && (s as u64).is_power_of_two() => e.slli(x, s.trailing_zeros() as u8),
+                s => {
+                    let k = e.li(s);
+                    e.mul(x, k)
+                }
+            };
+            acc = e.add(acc, scaled);
+        }
+        if off != 0 {
+            acc = if fits12(off) {
+                e.addi(acc, off)
+            } else {
+                let k = e.li(off);
+                e.add(acc, k)
+            };
+        }
+        Cast::replace(e.rw, op, &[acc]);
+        true
+    }
+}
+
+/// llvm.mlir.addressof：`lla`
+struct AddressOf;
+
+impl<'a> Rule<'a> for AddressOf {
+    type Root = llvm::AddressOfOp;
+
+    fn rewrite(&self, r: &llvm::AddressOfOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Attribute::SymbolRef(path) = &r.global_name else { return false };
+        let Some(name) = path.last() else { return false };
+        let name = alloc::string::String::from(&**name);
+        let mut e = Emit::new(rw, op);
+        let v = e.lla(&name);
+        Cast::replace(e.rw, op, &[v]);
+        true
+    }
+}
+
+/// 登记本文件的规则
+pub(super) fn register(t: &mut RuleTable) {
+    t.add(Load).add(Store).add(Gep).add(AddressOf);
+}
