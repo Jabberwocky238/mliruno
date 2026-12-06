@@ -395,7 +395,7 @@ fn fp_round_trip() {
                fcmpe d5, #0.0\nfcsel d6, d5, d4, mi\nfcvt s7, d6\nfsqrt s8, s7\nfcvt h9, s8\nfabs h10, h9\n\
                fcvt d11, h10\nfneg d12, d11\nfrintm d13, d12\nfmov d14, d13\nfnmsub d15, d14, d13, d12\nfdiv s16, s15, s14\n\
                scvtf d17, x0\nfcvtzs w1, d17\nfmov w2, s16\nfmov d18, x2\nucvtf h19, w1\nfcvtau x3, h19\n\
-               str d18, [sp, #-16]!\nldr q20, [sp], #16\nldur h21, [x3, #-2]\nstr s16, [x3, #8]\nldr b22, [x3, #4095]\n";
+               str d18, [sp, #-16]!\nldr q20, [sp], #16\nldur h21, [x3, #-2]\nstr s16, [x3, #8]\nldr b22, [x3, #4095]\nfmov d23, #0.50000000\nfadd d24, d23, d23\n";
     let ctx = Context::new();
     let ds = dialects();
     let mut ssa = SsaCfg::new();

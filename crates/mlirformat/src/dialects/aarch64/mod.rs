@@ -83,6 +83,7 @@ mod fmaxnm;
 mod fmin;
 mod fminnm;
 mod fmov;
+mod fmov_imm;
 mod fmov_to_fp;
 mod fmov_to_gp;
 mod fmsub;
@@ -96,6 +97,7 @@ mod fp2src;
 mod fp3src;
 mod fpcmp;
 mod fpcsel;
+mod fpimm;
 mod fpint;
 mod fpldst;
 mod frinta;
@@ -329,6 +331,7 @@ pub use fmaxnm::Fmaxnm;
 pub use fmin::Fmin;
 pub use fminnm::Fminnm;
 pub use fmov::Fmov;
+pub use fmov_imm::FmovImm;
 pub use fmov_to_fp::FmovToFp;
 pub use fmov_to_gp::FmovToGp;
 pub use fmsub::Fmsub;
@@ -1136,6 +1139,9 @@ impl Default for Aarch64 {
         d.register_op::<StrFpPost>();
         d.register_asm::<StrFpPost>();
         d.register_mc::<StrFpPost>();
+        d.register_op::<FmovImm>();
+        d.register_asm::<FmovImm>();
+        d.register_mc::<FmovImm>();
         d
     }
 }
