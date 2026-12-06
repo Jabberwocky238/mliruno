@@ -131,7 +131,6 @@ impl<'a> Rule<'a> for FoldTensorCastOfOutputIntoForallOp {
             let c = rw.create_at(
                 &tensor::CastOp {
                     source: cast_args[*i],
-                    source_ty: type_of(rw.ssa(), cast_args[*i]),
                     dest: dst.clone(),
                     ..Default::default()
                 },
@@ -162,7 +161,6 @@ impl<'a> Rule<'a> for FoldTensorCastOfOutputIntoForallOp {
             let c = rw.create(
                 &tensor::CastOp {
                     source: results[*i],
-                    source_ty: type_of(rw.ssa(), results[*i]),
                     dest: dst.clone(),
                     ..Default::default()
                 },
@@ -313,11 +311,7 @@ fn promote(rw: &mut Rewriter<'_, '_>, r: &scf::ForallOp, op: OpId, p: &Parts) {
                 static_offsets: s.static_offsets,
                 static_sizes: s.static_sizes,
                 static_strides: s.static_strides,
-                source_ty: type_of(rw.ssa(), s.source),
                 result: type_of(rw.ssa(), s.dest),
-                offsets_ty: Type::Index,
-                sizes_ty: Type::Index,
-                strides_ty: Type::Index,
                 ..Default::default()
             },
             At::After(at),

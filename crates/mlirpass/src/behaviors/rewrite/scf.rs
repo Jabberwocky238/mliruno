@@ -841,7 +841,6 @@ impl<'a> Rule<'a> for ForOpTensorCastFolder {
             let cin = rw.create_at(
                 &tensor::CastOp {
                     source: iter_arg,
-                    source_ty: src_ty.clone(),
                     dest: old_ty.clone(),
                     ..Default::default()
                 },
@@ -855,7 +854,6 @@ impl<'a> Rule<'a> for ForOpTensorCastFolder {
             let cout = rw.create(
                 &tensor::CastOp {
                     source: yv,
-                    source_ty: old_ty.clone(),
                     dest: src_ty.clone(),
                     ..Default::default()
                 },
@@ -870,7 +868,6 @@ impl<'a> Rule<'a> for ForOpTensorCastFolder {
             let back = rw.create_at(
                 &tensor::CastOp {
                     source: new_results[k],
-                    source_ty: src_ty,
                     dest: old_ty,
                     ..Default::default()
                 },

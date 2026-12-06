@@ -75,11 +75,9 @@ impl Slice {
 
 /// 新建 `tensor.cast %v : .. to ty`
 fn cast(rw: &mut Rewriter<'_, '_>, v: ValueId, ty: Type<'static>, before: OpId) -> ValueId {
-    let source_ty = rw.ssa().value_type(v).clone().into_static();
     let c = rw.create(
         &tensor::CastOp {
             source: v,
-            source_ty,
             dest: ty,
             ..Default::default()
         },
@@ -142,11 +140,7 @@ impl<'a> Rule<'a> for ExtractSliceConstantArgumentFolder {
                 static_offsets,
                 static_sizes,
                 static_strides,
-                source_ty,
                 result: ty.clone(),
-                offsets_ty: Type::Index,
-                sizes_ty: Type::Index,
-                strides_ty: Type::Index,
                 ..Default::default()
             },
             op,
@@ -219,11 +213,7 @@ impl<'a> Rule<'a> for InsertSliceConstantArgumentFolder {
                 static_offsets,
                 static_sizes,
                 static_strides,
-                source_ty: rw.ssa().value_type(source).clone().into_static(),
                 result: r.result.clone(),
-                offsets_ty: Type::Index,
-                sizes_ty: Type::Index,
-                strides_ty: Type::Index,
                 ..Default::default()
             },
             op,
@@ -262,11 +252,6 @@ impl<'a> Rule<'a> for ParallelInsertSliceConstantArgumentFolder {
                 static_offsets,
                 static_sizes,
                 static_strides,
-                source_ty: rw.ssa().value_type(source).clone().into_static(),
-                dest_ty,
-                offsets_ty: Type::Index,
-                sizes_ty: Type::Index,
-                strides_ty: Type::Index,
                 ..Default::default()
             },
             op,
