@@ -148,6 +148,8 @@ fn aliased_spans_in(rules: &[(&'static str, &'static str)], text: &str, from: us
             1 => visited = false,
             2..=4 => visited = true,
             c if !first[c as usize] => {}
+            // 前一个字符是名字的一部分：不可能在这里开始一个片段（同 `aliased_at` 开头的判断，提前做，省掉调用）
+            _ if i > 0 && matches!(b[i - 1], b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_' | b'.' | b'$' | b'#') => {}
             _ => {
                 if let Some((end, base)) = aliased_at(rules, text, i) {
                     out.push((i, end, base, visited));

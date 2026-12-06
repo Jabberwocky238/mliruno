@@ -289,6 +289,13 @@ impl<'a> Operation<'a> {
     /// `part` 的分组整个换成 `sizes`
     pub fn set_group_sizes(&mut self, part: Part, sizes: impl IntoIterator<Item = u32>) {
         let r = self.span(part);
+        // 常见情形：这一类在最后（新建 op 时依次设置），截断后追加即可
+        if r.end == self.sizes.len() {
+            self.sizes.truncate(r.start);
+            self.sizes.extend(sizes);
+            self.groups[part.slot()] = u16::try_from(self.sizes.len() - r.start).expect("分组太多");
+            return;
+        }
         let tail: SmallVec<[u32; 6]> = self.sizes.drain(r.start..).skip(r.len()).collect();
         let before = self.sizes.len();
         self.sizes.extend(sizes);
