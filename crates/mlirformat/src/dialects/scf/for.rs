@@ -5,23 +5,20 @@ use super::*;
 /// 归纳变量与迭代参数是函数体入口块的参数，写在 region 之前；没有迭代参数时省略隐式的 `scf.yield`。
 #[mlir::op(
     "scf.for",
-    results(results),
-    traits(AutomaticAllocationScope, ConditionallySpeculatable, HasRecursiveMemoryEffects, SingleBlock)
+    traits(AutomaticAllocationScope, ConditionallySpeculatable, HasRecursiveMemoryEffects, SingleBlock, AllTypesMatch(lower_bound, upper_bound, step), AllTypesMatch(init_args, results))
 )]
 pub struct For {
-    #[slot(bound_ty, name = "lowerBound")]
+    #[name = "lowerBound"]
     pub lower_bound: ValueId,
-    #[slot(bound_ty, name = "upperBound")]
+    #[name = "upperBound"]
     pub upper_bound: ValueId,
-    #[slot(bound_ty)]
     pub step: ValueId,
-    #[slot(results, name = "initArgs")]
+    #[name = "initArgs"]
     pub init_args: Vec<ValueId>,
     #[attr(name = "unsignedCmp")]
     pub unsigned_cmp: bool,
     #[region]
     pub region: RegionId,
-    pub bound_ty: Type<'static>,
     pub results: Vec<Type<'static>>,
 }
 
@@ -53,9 +50,8 @@ impl<'a> IRParse<'a> for For {
         }
         op.region = p.region_with_entry(ctx, ssa, args)?;
         p.close_region(ssa, op.region, "scf.yield");
-        op.bound_ty = ty.into_static();
         for v in [op.lower_bound, op.upper_bound, op.step] {
-            p.typed(ssa, v, op.bound_ty.clone());
+            p.typed(ssa, v, ty.clone().into_static());
         }
         op.attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
         Ok(op)

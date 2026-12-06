@@ -5,17 +5,14 @@ use super::*;
 /// before region 的入口参数写在前面的初始化列表里；after region 的入口参数照常写在块标签上。
 #[mlir::op(
     "scf.while",
-    results(results),
     traits(HasRecursiveMemoryEffects, SingleBlock)
 )]
 pub struct While {
-    #[slot(inits_ty)]
     pub inits: Vec<ValueId>,
     #[region]
     pub before: RegionId,
     #[region]
     pub after: RegionId,
-    pub inits_ty: Vec<Type<'static>>,
     pub results: Vec<Type<'static>>,
 }
 
@@ -33,7 +30,6 @@ impl<'a> IRParse<'a> for While {
         for ((name, v), t) in assigns.into_iter().zip(fty.inputs.iter()) {
             p.typed(ssa, v, t.clone());
             op.inits.push(v);
-            op.inits_ty.push(t.clone().into_static());
             args.push((name, t.clone(), None));
         }
         op.results = fty.results.iter().cloned().map(IntoStatic::into_static).collect();

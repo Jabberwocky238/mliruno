@@ -3,24 +3,21 @@ use super::*;
 /// `scf.if %cond [-> (t, ..)] { .. } [else { .. }] {attrs}`：没有结果时省略隐式的 `scf.yield`
 #[mlir::op(
     "scf.if",
-    results(results),
     traits(ConditionallySpeculatable, HasRecursiveMemoryEffects, NoRegionArguments, RecursivelySpeculatableImplTrait, SingleBlock)
 )]
 pub struct If {
-    #[slot(condition_ty)]
+    #[dtype(is = i1)]
     pub condition: ValueId,
     #[region(name = "thenRegion")]
     pub then_region: RegionId,
     #[region(name = "elseRegion")]
     pub else_region: RegionId,
-    #[dtype(is = i1)]
-    pub condition_ty: Type<'static>,
     pub results: Vec<Type<'static>>,
 }
 
 impl<'a> IRParse<'a> for If {
     fn ir_parse(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        let mut op = If { condition_ty: Type::int(1), ..Default::default() };
+        let mut op = If::default();
         op.condition = p.value(ssa)?;
         p.typed(ssa, op.condition, Type::int(1));
         if p.eat("->") {

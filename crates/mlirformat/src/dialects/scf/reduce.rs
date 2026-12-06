@@ -6,8 +6,6 @@ use super::*;
     traits(HasRecursiveMemoryEffects, IsTerminator)
 )]
 pub struct ReduceOp {
-    #[slot(operands_ty)]
     pub operands: Vec<ValueId>,
     pub reductions: Vec<RegionId>,
-    pub operands_ty: Vec<Type<'static>>,
 }

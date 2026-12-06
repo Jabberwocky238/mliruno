@@ -6,7 +6,5 @@ use super::*;
     traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator, NoMemoryEffect)
 )]
 pub struct ReduceReturnOp {
-    #[slot(result_ty)]
     pub result: ValueId,
-    pub result_ty: Type<'static>,
 }

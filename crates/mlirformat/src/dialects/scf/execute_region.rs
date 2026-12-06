@@ -3,7 +3,6 @@ use super::*;
 /// `scf.execute_region [-> t / (t, ..)] [no_inline] { .. } {attrs}`
 #[mlir::op(
     "scf.execute_region",
-    results(result),
     traits(HasRecursiveMemoryEffects)
 )]
 pub struct ExecuteRegion {

@@ -3,22 +3,19 @@ use super::*;
 /// `scf.parallel (%i, ..) = (%lb, ..) to (%ub, ..) step (%s, ..) [init (%v, ..)] [-> t / (t, ..)] { .. } {attrs}`
 #[mlir::op(
     "scf.parallel",
-    results(results),
-    traits(AttrSizedOperandSegments, AutomaticAllocationScope, HasParallelRegion, HasRecursiveMemoryEffects, SingleBlock)
+    traits(AttrSizedOperandSegments, AutomaticAllocationScope, HasParallelRegion, HasRecursiveMemoryEffects, SingleBlock, AllTypesMatch(lower_bound, upper_bound, step), AllTypesMatch(init_vals, results))
 )]
 pub struct ParallelOp {
-    #[slot(index_ty, name = "lowerBound")]
+    #[name = "lowerBound"]
+    #[dtype(is = index)]
     pub lower_bound: Vec<ValueId>,
-    #[slot(index_ty, name = "upperBound")]
+    #[name = "upperBound"]
     pub upper_bound: Vec<ValueId>,
-    #[slot(index_ty)]
     pub step: Vec<ValueId>,
-    #[slot(results, name = "initVals")]
+    #[name = "initVals"]
     pub init_vals: Vec<ValueId>,
     #[region]
     pub region: RegionId,
-    #[dtype(is = index)]
-    pub index_ty: Type<'static>,
     pub results: Vec<Type<'static>>,
 }
 
@@ -30,7 +27,7 @@ fn operands<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>) -> Result<Vec<Valu
 
 impl<'a> IRParse<'a> for ParallelOp {
     fn ir_parse(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        let mut op = ParallelOp { index_ty: Type::Index, ..Default::default() };
+        let mut op = ParallelOp::default();
         p.expect("(")?;
         let ivs = p.list(")", |p| p.value_name())?;
         p.expect("=")?;

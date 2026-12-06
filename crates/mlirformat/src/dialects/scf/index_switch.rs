@@ -3,11 +3,10 @@ use super::*;
 /// `scf.index_switch %arg {attrs} [-> t, ..]` 换行 `case 1 { .. }` .. 换行 `default { .. }`
 #[mlir::op(
     "scf.index_switch",
-    results(results),
     traits(HasRecursiveMemoryEffects, SingleBlock)
 )]
 pub struct IndexSwitch {
-    #[slot(arg_ty)]
+    #[dtype(is = index)]
     pub arg: ValueId,
     #[attr(dense = "i64")]
     pub cases: Attribute<'static>,
@@ -15,14 +14,12 @@ pub struct IndexSwitch {
     pub default_region: RegionId,
     #[region(name = "caseRegions")]
     pub case_regions: Vec<RegionId>,
-    #[dtype(is = index)]
-    pub arg_ty: Type<'static>,
     pub results: Vec<Type<'static>>,
 }
 
 impl<'a> IRParse<'a> for IndexSwitch {
     fn ir_parse(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        let mut op = IndexSwitch { arg_ty: Type::Index, ..Default::default() };
+        let mut op = IndexSwitch::default();
         op.arg = p.value(ssa)?;
         p.typed(ssa, op.arg, Type::Index);
         op.attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();

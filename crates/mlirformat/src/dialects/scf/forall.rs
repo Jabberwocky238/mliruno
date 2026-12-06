@@ -6,17 +6,16 @@ use super::*;
 /// 下界全为 0、步长全为 1 时（动态值是 `arith.constant` 的也算）写成 `in` 形式。
 #[mlir::op(
     "scf.forall",
-    results(results),
-    traits(AttrSizedOperandSegments, AutomaticAllocationScope, HasParallelRegion, HasRecursiveMemoryEffects, SingleBlock)
+    traits(AttrSizedOperandSegments, AutomaticAllocationScope, HasParallelRegion, HasRecursiveMemoryEffects, SingleBlock, AllTypesMatch(dynamic_lower_bound, dynamic_upper_bound, dynamic_step), AllTypesMatch(outputs, results))
 )]
 pub struct ForallOp {
-    #[slot(index_ty, name = "dynamicLowerBound")]
+    #[name = "dynamicLowerBound"]
+    #[dtype(is = index)]
     pub dynamic_lower_bound: Vec<ValueId>,
-    #[slot(index_ty, name = "dynamicUpperBound")]
+    #[name = "dynamicUpperBound"]
     pub dynamic_upper_bound: Vec<ValueId>,
-    #[slot(index_ty, name = "dynamicStep")]
+    #[name = "dynamicStep"]
     pub dynamic_step: Vec<ValueId>,
-    #[slot(results)]
     pub outputs: Vec<ValueId>,
     #[attr(name = "staticLowerBound", dense = "i64")]
     pub static_lower_bound: Attribute<'static>,
@@ -28,8 +27,6 @@ pub struct ForallOp {
     pub mapping: Option<Attribute<'static>>,
     #[region]
     pub region: RegionId,
-    #[dtype(is = index)]
-    pub index_ty: Type<'static>,
     pub results: Vec<Type<'static>>,
 }
 
@@ -57,7 +54,7 @@ fn all_const(ssa: &SsaCfg<'_>, statics: &Attribute<'_>, dynamic: &[ValueId], wan
 
 impl<'a> IRParse<'a> for ForallOp {
     fn ir_parse(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        let mut op = ForallOp { index_ty: Type::Index, ..Default::default() };
+        let mut op = ForallOp::default();
         p.expect("(")?;
         let ivs = p.list(")", |p| p.value_name())?;
         if p.eat_kw("in") {
