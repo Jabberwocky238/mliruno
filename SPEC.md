@@ -38,8 +38,10 @@
 - 兼容方式：所有解析、翻译、pass 的接口都接收一个执行器参数（泛型 `Executor`），库内不自行选择执行器。
   直接在原签名上加执行器参数，不另开 `_in` 之类的并行版本。
 - 只有入口（如命令行工具的 `main`）才选择具体的 `ThreadSingle` / `ThreadMulti`。
+- 例外（用户批准）：mlirformat 的六个格式 trait 不带 `Executor`，以便做成 `dyn`；格式层的并行放在 `SSACFG` 层的入口函数，由它接收 `Executor`（见 6.2）。
 - 全仓库使用 **std**，不再支持 `no_std`。
 - **禁止使用锁**（`Mutex`、`RwLock` 等）。
+- 原子操作（`AtomicUsize` 等）**尽可能不用**；确有需要时逐个特殊处理，先与用户讨论再加。
 - **禁止读取环境变量**。
 - 允许 `unsafe`；目标是**极致速度**。
 
@@ -111,6 +113,10 @@ pub trait IRPrint {
 // MCParse  / MCPrint ：mc_parse(&[u8])  / mc_print  -> Vec<u8>
 ```
 
+`mc_print` 的签名**暂未定死**：mlirtarget 只做容器（布局、符号、重定位、文件头），单条指令编码交给 `MCPrint` / `AsmPrint`，
+所以遇到符号 / 标签引用时，`mc_print` 需要产出位置无关的字节外加一组 fixup（偏移、符号、种类），由 mlirtarget 布局后回填。
+具体签名与 mlirtarget 一起和用户确定。
+
 ### 6.3 SSACFG
 
 mlirformat 还提供结构体 `SSACFG`，它定义了整个编译器的基调：
@@ -138,7 +144,10 @@ mliruno 中**所有** IR 分析与操作变换都基于 `SSACFG` 进行。
 
 #### 方言与 op：运行时注册
 
-- 注册表在 mlirformat：`DialectRegistry`（`Dialect` 的扩展 trait）提供 `register_op` / `lookup`，`OpTable` 按 op 名存 `Box<dyn RegisteredOp>`，取出直接可用（打印等）；`lookup` 按完整 op 名匹配方言前缀后快速查找。
+- **`Operation` 是通用结构，存放所有 op 的通用数据**；写入和写出 `SSACFG`（解析 / 打印）的过程都只操作 `Operation`。
+  结构化的 op 结构体服务于后续的 mlirpass。
+- 注册表在 mlirformat：`DialectRegistry`（`Dialect` 的扩展 trait）提供 `register_op` / `lookup`，`OpTable` 按 op 名存
+  `Box<dyn RegisteredOp>`，取出直接可用；`lookup` 按完整 op 名匹配方言前缀后快速查找。
 - 方言通过**运行时**的 `register_op` 操作注册 op，而不是编译期固定。注册的是**类型**：`dialect.register_op::<AddOp>()`。
 - 方言实现 dialect trait；op trait 只能注册给 dialect trait（op 只能注册到某个方言里，不存在脱离方言的注册）。
 - **operation 是 op 的原始状态，没有类型可言**：`SSACFG` 中存放的是无类型的 operation。
@@ -191,6 +200,7 @@ mlirtarget 负责**输出**：通过 trait 和目标约束条件，把 IR 输出
 - 容器输出应尽可能做成**流式**，并与并行（第 3 节 execute 架构）配合。
 - 输出端**可回头改写（seek）**：先写占位的文件头，各块编码完成即按顺序写出，最后回头修正文件头等全局字段。
 - 依赖 moremath 新增的**按顺序回调 / 流式执行接口**（见第 9 节），做到编完一块写一块，不必把整个输出留在内存。
+- 切块粒度：**按函数切**，每个函数是一个任务；函数内部还可以再派发子任务（moremath 的概念，见第 9 节）。
 
 ## 9. moremath
 
@@ -199,3 +209,4 @@ moremath 就是现有的 moremath（`~/mliruno-bak/crates/moremath`，0.2.3：bf
 - 随全仓库改为 std，不再 `no_std`。
 - `Executor` 还会做较多扩展，首先要新增**按顺序回调 / 流式执行**接口：任务并行执行，结果按任务顺序逐个交给回调，
   不必等整批完成、也不必一次性收集成 `Vec`。
+- 任务内部可以**再派发新的子任务**，交给执行器调度，避免某个大任务卡死单个线程（例如一个超大函数）。

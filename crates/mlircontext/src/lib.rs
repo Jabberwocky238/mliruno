@@ -1,8 +1,6 @@
 //! mliruno 上下文：`Context`（相对单例）、`Operation`，以及 `Op` / `Dialect` / `TypeTrait` / `AttrTrait`
 //! 等基础 trait；IR 的原始数据（id、字符串、类型、属性、常量等）也在这里。
 
-#![no_std]
-
 extern crate alloc;
 
 mod context;

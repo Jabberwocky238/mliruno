@@ -1,13 +1,13 @@
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
-use alloc::string::String;
 use core::marker::PhantomData;
 
-use mlircontext::{Context, Dialect, Op, Operation};
-
-use crate::IRPrint;
+use mlircontext::{Dialect, Op, Operation};
 
 /// 注册进方言的一个 op 类型，以 `Box<dyn RegisteredOp>` 存放，取出直接可用。
+///
+/// SSACFG 的读入 / 写出只操作通用的 [`Operation`]；结构化 op 结构体服务于 mlirpass，
+/// 这里只记录它的名字，并能判断某个 `Operation` 是否可转成它。
 pub trait RegisteredOp: Send + Sync {
     /// op 名，不含方言前缀
     fn name(&self) -> &str;
@@ -15,8 +15,8 @@ pub trait RegisteredOp: Send + Sync {
     /// 所属方言命名空间
     fn dialect(&self) -> &str;
 
-    /// 把原始 `op` 按此 op 类型打印成 IR 文字；`op` 不是此类型时为 `None`。
-    fn ir_print(&self, op: &Operation<'_>, ctx: &Context) -> Option<String>;
+    /// 原始 `op` 能否转成此 op 结构体（`TryFrom<&Operation>` 成功）。
+    fn accepts(&self, op: &Operation<'_>) -> bool;
 }
 
 /// op 类型 `T` 的 [`RegisteredOp`] 实现
@@ -24,7 +24,7 @@ struct Registered<T>(PhantomData<fn() -> T>);
 
 impl<T> RegisteredOp for Registered<T>
 where
-    T: for<'a> Op<'a> + IRPrint,
+    T: for<'a> Op<'a>,
 {
     fn name(&self) -> &str {
         <T as Op<'_>>::NAME
@@ -34,8 +34,8 @@ where
         <T as Op<'_>>::DIALECT
     }
 
-    fn ir_print(&self, op: &Operation<'_>, ctx: &Context) -> Option<String> {
-        T::try_from(op).ok().map(|t| t.ir_print(ctx))
+    fn accepts(&self, op: &Operation<'_>) -> bool {
+        T::try_from(op).is_ok()
     }
 }
 
@@ -84,7 +84,7 @@ pub trait DialectRegistry: Dialect {
     /// `T::DIALECT` 不是本方言时。
     fn register_op<T>(&mut self)
     where
-        T: for<'a> Op<'a> + IRPrint + 'static,
+        T: for<'a> Op<'a> + 'static,
     {
         let (name, dialect) = (<T as Op<'_>>::NAME, <T as Op<'_>>::DIALECT);
         assert_eq!(dialect, Self::NAMESPACE, "op {dialect}.{name} 不属于方言 {}", Self::NAMESPACE);

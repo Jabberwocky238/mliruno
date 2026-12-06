@@ -1,7 +1,7 @@
 //! SSACFG 冒烟测试：建 op、按类型取回、方言前缀索引。
 
-use mlircontext::{Context, Dialect, Op, Operation, Type};
-use mlirformat::{At, DialectRegistry, IRPrint, OpTable, OperationState, SSACFG};
+use mlircontext::{Dialect, Op, Operation, Type};
+use mlirformat::{At, DialectRegistry, OpTable, OperationState, SSACFG};
 
 #[derive(Debug, Default)]
 struct AddOp {
@@ -23,12 +23,6 @@ impl TryFrom<&Operation<'_>> for AddOp {
 impl Op<'_> for AddOp {
     const NAME: &str = "add";
     const DIALECT: &str = "test";
-}
-
-impl IRPrint for AddOp {
-    fn ir_print(&self, _ctx: &Context) -> String {
-        format!("test.add {:?}, {:?}", self.lhs, self.rhs)
-    }
 }
 
 #[derive(Default)]
@@ -82,8 +76,7 @@ fn dialect_prefix_lookup() {
 }
 
 #[test]
-fn registered_op_prints() {
-    let ctx = Context::new();
+fn registered_op_accepts() {
     let mut d = TestDialect::default();
     d.register_op::<AddOp>();
     let mut ir = SSACFG::new();
@@ -91,6 +84,6 @@ fn registered_op_prints() {
     let v = ir.result(c, 0);
     let add = ir.create("test.add", OperationState::default().operand(v).operand(v));
     let entry = d.lookup(ir.name(add)).unwrap();
-    assert!(entry.ir_print(ir.op(add), &ctx).unwrap().starts_with("test.add "));
-    assert!(entry.ir_print(ir.op(c), &ctx).is_none());
+    assert!(entry.accepts(ir.op(add)));
+    assert!(!entry.accepts(ir.op(c)));
 }
