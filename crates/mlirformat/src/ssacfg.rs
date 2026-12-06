@@ -915,11 +915,13 @@ impl<'a> SsaCfg<'a> {
     /// Turns `op` into the op struct `new` describes (SPEC 6.3): a new op takes its place, the
     /// blocks of each of its regions move into the matching region of the new op, each use of its
     /// results becomes a use of the new op's matching result, and `op` is erased. The location
-    /// stays unless `new` gives one; the kind stays if the name does. Gives the new op.
+    /// stays unless `new` gives one. `kind` is the new op's registered number (`Dialects::kind_of`
+    /// of its name), which trait lookups need; without one, the kind stays if the name does.
+    /// Gives the new op.
     ///
     /// The region groups and the number of results must match; whether the result types fit is
     /// the caller's to see to.
-    pub fn rewrite<T: Op<'a>>(&mut self, op: OpId, new: &T) -> Result<OpId, SsaError> {
+    pub fn rewrite<T: Op<'a>>(&mut self, op: OpId, new: &T, kind: Option<u32>) -> Result<OpId, SsaError> {
         let mismatch = |why| Err(SsaError::Mismatch { op, why });
         let mut st = new.state();
         let (old_regions, old_results, kind, loc) = {
@@ -930,7 +932,7 @@ impl<'a> SsaCfg<'a> {
             if o.results().len() != st.results.iter().map(Vec::len).sum::<usize>() {
                 return mismatch("it has another number of results");
             }
-            let kind = if is_named::<T>(o.name()) { o.kind() } else { None };
+            let kind = kind.or_else(|| if is_named::<T>(o.name()) { o.kind() } else { None });
             (o.regions().to_vec(), o.results().to_vec(), kind, o.loc().cloned())
         };
         if st.loc.is_none() {
@@ -1626,7 +1628,9 @@ mod tests {
         let add = first_add(&ssa);
         let t = ssa.get::<arith::AddI>(add).unwrap();
         let sub = arith::SubI { lhs: t.lhs, rhs: t.rhs, result: t.result.clone(), ..Default::default() };
-        let made = ssa.rewrite(add, &sub).unwrap();
+        let made = ssa.rewrite(add, &sub, ds.kind_of("arith.subi")).unwrap();
+        // 新 op 带上登记的编号，trait 位可查
+        assert_eq!(ssa.op(made).kind(), ds.kind_of("arith.subi"));
         assert!(!ssa.contains(add));
         assert!(ssa.is::<arith::SubI>(made));
         // 原结果的两处使用都改到新结果上
@@ -1645,7 +1649,9 @@ mod tests {
         let inside: Vec<OpId> = ssa.preorder(f).skip(1).collect();
         let mut t = ssa.get::<func::FuncOp>(f).unwrap();
         t.sym_name = "g".into();
-        let made = ssa.rewrite(f, &t).unwrap();
+        let made = ssa.rewrite(f, &t, None).unwrap();
+        // 同名且没给编号时沿用旧的
+        assert_eq!(ssa.op(made).kind(), ds.kind_of("func.func"));
         // 函数体的块整体搬到新 op，里面的 op 不变
         assert_eq!(ssa.preorder(made).skip(1).collect::<Vec<_>>(), inside);
         assert_eq!(print(&ds, &ctx, &ssa, false), SRC.replace("@f", "@g"));
@@ -1658,6 +1664,6 @@ mod tests {
         let f = ssa.first_op(ssa.top()).unwrap();
         let ret = ssa.preorder(f).last().unwrap();
         let t = ssa.get::<arith::AddI>(first_add(&ssa)).unwrap();
-        assert!(matches!(ssa.rewrite(ret, &t), Err(SsaError::Mismatch { .. })));
+        assert!(matches!(ssa.rewrite(ret, &t, None), Err(SsaError::Mismatch { .. })));
     }
 }

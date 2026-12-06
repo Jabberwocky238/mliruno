@@ -206,7 +206,7 @@ mliruno 中**所有** IR 分析与操作变换都基于 `SsaCfg` 进行。
   通过 `Default` 加字段赋值来构造、修改和拷贝。
 - 结构化 op 修改后写回 `SsaCfg`：
   - `ssa.update(op, &t)`：原地写回，同名 op。OpId、结果 ValueId、region 都不变；改 operand（同步 use 链）、successor（同步前驱）、属性、props、loc（给了才改）、结果类型（同 `set_value_type`）。名字、结果组数、region 组数对不上返回 `SsaError::Mismatch`，不做任何改动。
-  - `ssa.rewrite(op, &t) -> Result<OpId, SsaError>`：换成另一个 op（A→B，也可同名）。在原 op 前新建，旧 region 按序整体搬过去，旧结果的使用全部改指新结果，删掉旧 op，返回新 OpId。结果个数、region 组数对不上返回 `Mismatch`。
+  - `ssa.rewrite(op, &t, kind) -> Result<OpId, SsaError>`：换成另一个 op（A→B，也可同名）。`kind` 是新 op 的登记编号（调用方传 `dialects.kind_of(名字)`，trait 位要靠它查）；传 `None` 时同名沿用旧编号。在原 op 前新建，旧 region 按序整体搬过去，旧结果的使用全部改指新结果，删掉旧 op，返回新 OpId。结果个数、region 组数对不上返回 `Mismatch`。
   - 两者只校验个数：泛型 `T` 里拿不到 region id，region 内容不经结构体改，用 `SsaCfg` 的块/region 接口。
 
 

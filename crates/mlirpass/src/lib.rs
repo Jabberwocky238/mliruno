@@ -14,11 +14,11 @@ mod exec;
 mod pass;
 mod passes;
 
-pub use behaviors::{Effect, EffectKind, Effects, EffectsTable};
+pub use behaviors::{Effect, EffectKind, Effects, EffectsTable, Fold, FoldOutcome, FoldTable, Folded, Materialize};
 pub use error::PassError;
 pub use exec::{Exec, Task};
 pub use pass::{Pass, PassCx};
-pub use passes::{CommonSubexpressionElimination, DeadCodeElimination, PassManager};
+pub use passes::{Canonicalize, CommonSubexpressionElimination, DeadCodeElimination, PassManager};
 
 /// 编译期断言：嵌套并行要把借出的 `SsaCfg` 交给别的线程（Send），并在各线程共享 `Context` / `Dialects`（Sync）
 const _: () = {

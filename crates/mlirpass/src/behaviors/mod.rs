@@ -6,5 +6,7 @@
 //! - trait 位（`traits(..)`）只回答"有没有"，例如 `NoMemoryEffect`：带这个位的 op 不必再写实现。
 
 mod effects;
+mod fold;
 
 pub use effects::{Effect, EffectKind, Effects, EffectsTable};
+pub use fold::{Fold, FoldOutcome, FoldTable, Folded, Materialize};

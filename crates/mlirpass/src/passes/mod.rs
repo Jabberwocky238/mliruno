@@ -8,4 +8,4 @@ mod manager;
 mod transforms;
 
 pub use manager::PassManager;
-pub use transforms::{CommonSubexpressionElimination, DeadCodeElimination};
+pub use transforms::{Canonicalize, CommonSubexpressionElimination, DeadCodeElimination};
