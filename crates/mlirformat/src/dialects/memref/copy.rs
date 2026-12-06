@@ -6,10 +6,6 @@ use super::*;
     traits(SameOperandsElementType, SameOperandsShape)
 )]
 pub struct CopyOp {
-    #[slot(source_ty)]
     pub source: ValueId,
-    #[slot(target_ty)]
     pub target: ValueId,
-    pub source_ty: Type<'static>,
-    pub target_ty: Type<'static>,
 }

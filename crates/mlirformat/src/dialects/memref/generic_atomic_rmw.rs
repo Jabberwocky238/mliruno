@@ -5,18 +5,13 @@ use super::*;
 /// 结果类型是 memref 的元素类型。
 #[mlir::op(
     "memref.generic_atomic_rmw",
-    results(result),
     traits(SingleBlock)
 )]
 pub struct GenericAtomicRMWOp {
-    #[slot(memref_ty)]
     pub memref: ValueId,
-    #[slot(indices_ty)]
+    #[dtype(is = index)]
     pub indices: Vec<ValueId>,
     pub atomic_body: RegionId,
-    pub memref_ty: Type<'static>,
-    #[dtype(is = index)]
-    pub indices_ty: Type<'static>,
     pub result: Type<'static>,
 }
 
@@ -26,10 +21,9 @@ impl<'a> IRParse<'a> for GenericAtomicRMWOp {
         p.expect("[")?;
         op.indices = p.list("]", |p| p.value(ssa))?;
         p.expect(":")?;
-        op.memref_ty = p.ty()?.into_static();
-        op.indices_ty = Type::Index;
-        op.result = op.memref_ty.element_type().clone();
-        p.typed(ssa, op.memref, op.memref_ty.clone());
+        let memref_ty = p.ty()?.into_static();
+        op.result = memref_ty.element_type().clone();
+        p.typed(ssa, op.memref, memref_ty);
         for v in &op.indices {
             p.typed(ssa, *v, Type::Index);
         }

@@ -5,15 +5,12 @@ use super::*;
     format = "$tagMemRef `[` $tagIndices `]` `,` $numElements attr-dict `:` type($tagMemRef)"
 )]
 pub struct DmaWaitOp {
-    #[slot(tag_mem_ref_ty, name = "tagMemRef")]
+    #[name = "tagMemRef"]
     pub tag_mem_ref: ValueId,
-    #[slot(tag_indices_ty, name = "tagIndices")]
+    #[name = "tagIndices"]
+    #[dtype(is = index)]
     pub tag_indices: Vec<ValueId>,
-    #[slot(num_elements_ty, name = "numElements")]
+    #[name = "numElements"]
+    #[dtype(is = index)]
     pub num_elements: ValueId,
-    pub tag_mem_ref_ty: Type<'static>,
-    #[dtype(is = index)]
-    pub tag_indices_ty: Type<'static>,
-    #[dtype(is = index)]
-    pub num_elements_ty: Type<'static>,
 }

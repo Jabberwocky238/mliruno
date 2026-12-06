@@ -3,13 +3,11 @@ use super::*;
 #[mlir::op(
     "memref.load",
     format = "$memref `[` $indices `]` attr-dict `:` type($memref)",
-    results(result),
     traits(MemRefsNormalizable)
 )]
 pub struct LoadOp {
-    #[slot(memref_ty)]
     pub memref: ValueId,
-    #[slot(indices_ty)]
+    #[dtype(is = index)]
     pub indices: Vec<ValueId>,
     #[attr(default = "false", optional)]
     pub nontemporal: Option<Attribute<'static>>,
@@ -17,9 +15,6 @@ pub struct LoadOp {
     pub alignment: Option<Attribute<'static>>,
     #[attr(default = "false", optional)]
     pub invariant: Option<Attribute<'static>>,
-    pub memref_ty: Type<'static>,
-    #[dtype(is = index)]
-    pub indices_ty: Type<'static>,
-    #[dtype(el = memref_ty)]
+    #[dtype(el = memref)]
     pub result: Type<'static>,
 }

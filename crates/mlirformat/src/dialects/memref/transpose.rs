@@ -8,14 +8,12 @@ use mlircontext::Str;
 #[mlir::op(
     "memref.transpose",
     asm_name = "transpose",
-    results(result),
     traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable)
 )]
 pub struct TransposeOp {
-    #[slot(in_ty, name = "in")]
+    #[name = "in"]
     pub in_: ValueId,
     pub permutation: Attribute<'static>,
-    pub in_ty: Type<'static>,
     pub result: Type<'static>,
 }
 
@@ -33,10 +31,10 @@ impl<'a> IRParse<'a> for TransposeOp {
         op.permutation = Attribute::Builtin { name: Str::from("affine_map"), body: Str::from(format!("<{map}>")), ty: None };
         op.attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
         p.expect(":")?;
-        op.in_ty = p.ty()?.into_static();
+        let in_ty = p.ty()?.into_static();
         p.expect_lit("to")?;
         op.result = p.ty()?.into_static();
-        p.typed(ssa, op.in_, op.in_ty.clone());
+        p.typed(ssa, op.in_, in_ty);
         Ok(op)
     }
 }

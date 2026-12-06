@@ -6,7 +6,5 @@ use super::*;
     traits(MemRefsNormalizable)
 )]
 pub struct DeallocOp {
-    #[slot(memref_ty)]
     pub memref: ValueId,
-    pub memref_ty: Type<'static>,
 }

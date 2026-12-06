@@ -7,9 +7,7 @@ use super::*;
     "memref.dma_start"
 )]
 pub struct DmaStartOp {
-    #[slot(operands_ty)]
     pub operands: Vec<ValueId>,
-    pub operands_ty: Vec<Type<'static>>,
 }
 
 fn rank(t: &Type<'_>) -> usize {
@@ -44,9 +42,8 @@ impl<'a> IRParse<'a> for DmaStartOp {
         let [src_ty, dst_ty, tag_ty] = &types[..] else { return p.err("fewer/more types expected") };
         let mut op = DmaStartOp { attrs, ..Default::default() };
         let mut push = |p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>, v: ValueId, t: Type<'a>| {
-            p.typed(ssa, v, t.clone());
+            p.typed(ssa, v, t);
             op.operands.push(v);
-            op.operands_ty.push(t.into_static());
         };
         push(p, ssa, src, src_ty.clone());
         for v in src_idx {

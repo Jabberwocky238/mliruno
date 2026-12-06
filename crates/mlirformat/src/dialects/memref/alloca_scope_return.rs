@@ -6,7 +6,5 @@ use super::*;
     traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator, NoMemoryEffect, ReturnLike)
 )]
 pub struct AllocaScopeReturnOp {
-    #[slot(results_ty)]
     pub results: Vec<ValueId>,
-    pub results_ty: Vec<Type<'static>>,
 }

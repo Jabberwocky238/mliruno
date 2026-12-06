@@ -5,9 +5,8 @@ use super::*;
     "memref.prefetch"
 )]
 pub struct PrefetchOp {
-    #[slot(memref_ty)]
     pub memref: ValueId,
-    #[slot(indices_ty)]
+    #[dtype(is = index)]
     pub indices: Vec<ValueId>,
     #[attr(name = "isWrite")]
     pub is_write: Attribute<'static>,
@@ -15,9 +14,6 @@ pub struct PrefetchOp {
     pub locality_hint: Attribute<'static>,
     #[attr(name = "isDataCache")]
     pub is_data_cache: Attribute<'static>,
-    pub memref_ty: Type<'static>,
-    #[dtype(is = index)]
-    pub indices_ty: Type<'static>,
 }
 
 impl<'a> IRParse<'a> for PrefetchOp {
@@ -48,11 +44,10 @@ impl<'a> IRParse<'a> for PrefetchOp {
         };
         op.attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
         p.expect(":")?;
-        op.memref_ty = p.ty()?.into_static();
-        op.indices_ty = Type::Index;
+        let memref_ty = p.ty()?.into_static();
         (op.is_write, op.is_data_cache) = (Attribute::Bool(write), Attribute::Bool(data));
         op.locality_hint = Attribute::of_int(i128::from(n), Type::int(32));
-        p.typed(ssa, op.memref, op.memref_ty.clone());
+        p.typed(ssa, op.memref, memref_ty);
         for v in &op.indices {
             p.typed(ssa, *v, Type::Index);
         }

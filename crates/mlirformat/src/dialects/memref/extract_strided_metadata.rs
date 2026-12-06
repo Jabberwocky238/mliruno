@@ -4,18 +4,10 @@ use super::*;
     "memref.extract_strided_metadata",
     asm_names = names,
     format = "$source `:` type($source) `->` type($base_buffer, $offset, $sizes, $strides) attr-dict",
-    results(
-        base_buffer,
-        offset,
-        sizes,
-        strides
-    ),
     traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameVariadicResultSize)
 )]
 pub struct ExtractStridedMetadataOp {
-    #[slot(source_ty)]
     pub source: ValueId,
-    pub source_ty: Type<'static>,
     pub base_buffer: Type<'static>,
     #[dtype(is = index)]
     pub offset: Type<'static>,

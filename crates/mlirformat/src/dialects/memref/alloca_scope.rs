@@ -5,7 +5,6 @@ use super::*;
 /// 照 MLIR 的 `AllocaScopeOp::print`：名字后两个空格；没有结果时省掉隐式的 `memref.alloca_scope.return`。
 #[mlir::op(
     "memref.alloca_scope",
-    results(results),
     traits(AutomaticAllocationScope, HasRecursiveMemoryEffects, NoRegionArguments, SingleBlock)
 )]
 pub struct AllocaScopeOp {

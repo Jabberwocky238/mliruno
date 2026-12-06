@@ -6,19 +6,13 @@ use super::*;
     traits(MemRefsNormalizable)
 )]
 pub struct StoreOp {
-    #[slot(value_ty)]
+    #[dtype(el = memref)]
     pub value: ValueId,
-    #[slot(memref_ty)]
     pub memref: ValueId,
-    #[slot(indices_ty)]
+    #[dtype(is = index)]
     pub indices: Vec<ValueId>,
     #[attr(default = "false", optional)]
     pub nontemporal: Option<Attribute<'static>>,
     #[attr(int = "i64")]
     pub alignment: Option<Attribute<'static>>,
-    #[dtype(el = memref_ty)]
-    pub value_ty: Type<'static>,
-    pub memref_ty: Type<'static>,
-    #[dtype(is = index)]
-    pub indices_ty: Type<'static>,
 }
