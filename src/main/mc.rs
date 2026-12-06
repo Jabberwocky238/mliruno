@@ -139,14 +139,19 @@ impl Arch {
         Ok(())
     }
 
-    /// 反汇编一行字节
-    fn disassemble(&self, ctx: &Context, bytes: &[u8], out: &mut String) -> Result<(), (usize, String)> {
+    /// 反汇编一行字节；`show` 时附上这行的编码（同 llvm-mc 的 `--disassemble --show-encoding`）
+    fn disassemble(&self, ctx: &Context, bytes: &[u8], show: bool, out: &mut String) -> Result<(), (usize, String)> {
         let mut ssa = SsaCfg::new();
         let r = ssa.create_region();
         self.dialects.parse_mc(self.ns, ctx, &mut ssa, r, bytes).map_err(|e| (e.offset(), e.message().to_string()))?;
         let asm = self.dialects.print_asm(ctx, &ssa, r).map_err(|e| (0, e.to_string()))?;
-        for l in asm.lines() {
-            out.push_str(&format!("\t{}\n", l.trim()));
+        let text: Vec<&str> = asm.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+        if show {
+            out.push_str(&format!("\t{:<40}{} encoding: {}\n", text.join("; "), self.comment, Self::bytes(bytes)));
+        } else {
+            for l in text {
+                out.push_str(&format!("\t{l}\n"));
+            }
         }
         Ok(())
     }
@@ -187,7 +192,7 @@ fn run(cli: &Cli) -> Result<bool, String> {
         }
         let col0 = line.len() - line.trim_start().len();
         let res = if cli.disassemble {
-            parse_bytes(stmt).map_err(|e| (0, e)).and_then(|b| arch.disassemble(&ctx, &b, &mut out))
+            parse_bytes(stmt).map_err(|e| (0, e)).and_then(|b| arch.disassemble(&ctx, &b, cli.show_encoding, &mut out))
         } else if stmt.ends_with(':') && !stmt.contains(char::is_whitespace) {
             out.push_str(stmt);
             out.push('\n');
