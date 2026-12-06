@@ -11,6 +11,8 @@ mod arith;
 #[cfg(test)]
 mod test_arith;
 
+pub(in crate::behaviors) use arith::has_flags;
+
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::string::String;

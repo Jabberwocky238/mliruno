@@ -1,19 +1,21 @@
-//! `Canonicalize`：贪心地反复折叠、删死代码，直到不再变化（对应 MLIR 的 `-canonicalize`，行为与其驱动一致）。
+//! `Canonicalize`：贪心地反复折叠、套用改写规则、删死代码，直到不再变化（对应 MLIR 的 `-canonicalize`，行为与其驱动一致）。
 //!
 //! 每一轮（最多 10 轮，没有改动就停）：
 //! 1. 先序预扫描：已有的常量（`ConstantLike` 且折叠表能取到值）按（所在入口块、值、类型）去重；留下的挪到最近的
 //!    隔离 op（`IsIsolatedFromAbove`，或 pass 所在的 op）入口块开头（前一个已是本轮登记的常量则不挪）。
 //!    所有留下的 op 依先序进入工作表。
 //! 2. 工作表是去重的栈：死的 op 删掉（查 pass 保存的 [`EffectsTable`]）；非常量的 op 折叠（查 pass 保存的
-//!    [`FoldTable`]）。折出来的常量物化在被折叠的 op 原位置，下一轮的预扫描再把它挪上去。
-//! 3. 改动后入表：新建的 op；被替换的值的使用者；删掉的 op 的操作数中剩余使用不超过两个的，其定义 op。
+//!    [`FoldTable`]），折出来的常量物化在被折叠的 op 原位置，下一轮的预扫描再把它挪上去；折不动就按优先级试
+//!    以它为根的改写规则（查 pass 保存的 [`RuleTable`]）。
+//! 3. 所有改动都经 [`Rewriter`] 做并记账，之后按记录的先后入表：新建的 op；被改的 op（含被替换的值的使用者）；
+//!    删掉的 op 的操作数中剩余使用不超过两个的，其定义 op。
 
 use std::collections::HashMap;
 
 use mlircontext::{Attribute, BlockId, Context, OpId, Traits, Type};
 use mlirformat::{At, Dialects, SsaCfg};
 
-use crate::{EffectsTable, Exec, FoldOutcome, FoldTable, Folded, Pass, PassCx, PassError};
+use crate::{Change, EffectsTable, Exec, FoldOutcome, FoldTable, Folded, Pass, PassCx, PassError, Rewriter, RuleTable};
 
 /// 最多跑几轮
 const MAX_ITERATIONS: usize = 10;
@@ -22,6 +24,7 @@ const MAX_ITERATIONS: usize = 10;
 pub struct Canonicalize {
     effects: EffectsTable,
     fold: FoldTable,
+    rules: RuleTable,
 }
 
 impl Default for Canonicalize {
@@ -29,12 +32,13 @@ impl Default for Canonicalize {
         Self {
             effects: EffectsTable::upstream(),
             fold: FoldTable::upstream(),
+            rules: RuleTable::upstream(),
         }
     }
 }
 
 impl Canonicalize {
-    /// 登记了上游方言副作用与折叠的规范化
+    /// 登记了上游方言副作用、折叠与改写规则的规范化
     pub fn new() -> Self {
         Self::default()
     }
@@ -47,6 +51,11 @@ impl Canonicalize {
     /// 折叠表：外部扩展在这里登记自己的 op 与常量
     pub fn fold_mut(&mut self) -> &mut FoldTable {
         &mut self.fold
+    }
+
+    /// 改写规则表：外部扩展在这里登记自己的规则
+    pub fn rules_mut(&mut self) -> &mut RuleTable {
+        &mut self.rules
     }
 }
 
@@ -153,16 +162,29 @@ impl<'a> Driver<'_, 'a> {
                 changed = true;
                 continue;
             }
-            if self.ctx.has_trait(ssa.op(o), Traits::CONSTANT_LIKE) {
-                continue;
-            }
-            match self.pass.fold.fold(self.ctx, ssa, o) {
-                FoldOutcome::None => {}
-                FoldOutcome::InPlace => {
-                    self.work.push(o);
-                    changed = true;
+            // 常量不折叠（否则会无休止地折叠、物化），但照样试改写规则
+            if !self.ctx.has_trait(ssa.op(o), Traits::CONSTANT_LIKE) {
+                match self.pass.fold.fold(self.ctx, ssa, o) {
+                    FoldOutcome::None => {}
+                    FoldOutcome::InPlace => {
+                        self.work.push(o);
+                        changed = true;
+                        continue;
+                    }
+                    FoldOutcome::Replace(rs) => {
+                        if self.replace(ssa, o, rs) {
+                            changed = true;
+                            continue;
+                        }
+                    }
                 }
-                FoldOutcome::Replace(rs) => changed |= self.replace(ssa, o, rs),
+            }
+            let pass = self.pass;
+            let mut rw = Rewriter::new(ssa, self.ctx, self.dialects, &pass.fold);
+            if pass.rules.apply(o, &mut rw) {
+                let log = rw.into_log();
+                self.apply(log);
+                changed = true;
             }
         }
         changed
@@ -191,77 +213,76 @@ impl<'a> Driver<'_, 'a> {
         true
     }
 
-    /// 删掉 `o`：它的操作数中剩余使用不超过两个（含 `o` 自己外最多一个）的，定义 op 入表
-    fn erase(&mut self, ssa: &mut SsaCfg<'a>, o: OpId) {
-        let inner: Vec<OpId> = ssa.preorder(o).collect();
-        for &x in &inner {
-            for &v in ssa.operands(x) {
-                let Some(d) = ssa.defining_op(v) else { continue };
-                if inner.contains(&d) {
-                    continue;
+    /// 按记录的先后把改动的 op 入表
+    fn apply(&mut self, log: Vec<Change>) {
+        for c in log {
+            match c {
+                Change::Inserted(o) | Change::Modified(o) => self.work.push(o),
+                Change::Erased { ops, revisit } => {
+                    for d in revisit {
+                        self.work.push(d);
+                    }
+                    for x in ops {
+                        self.work.remove(x);
+                    }
                 }
-                let mut others = ssa.uses(v).iter().map(|u| u.op).filter(|&u| u != x);
-                let first = others.next();
-                if others.any(|u| Some(u) != first) {
-                    continue;
-                }
-                self.work.push(d);
             }
         }
-        for &x in &inner {
-            self.work.remove(x);
-        }
-        ssa.erase(o);
     }
 
-    /// `o` 的各结果改用 `with`，使用者入表
+    /// 删掉 `o`
+    fn erase(&mut self, ssa: &mut SsaCfg<'a>, o: OpId) {
+        let pass = self.pass;
+        let mut rw = Rewriter::new(ssa, self.ctx, self.dialects, &pass.fold);
+        rw.erase(o);
+        let log = rw.into_log();
+        self.apply(log);
+    }
+
+    /// `o` 的各结果改用 `with`
     fn replace_uses(&mut self, ssa: &mut SsaCfg<'a>, o: OpId, with: &[mlircontext::ValueId]) {
-        for (old, &new) in ssa.results(o).to_vec().into_iter().zip(with) {
-            let users: Vec<OpId> = ssa.uses(old).iter().map(|u| u.op).collect();
-            ssa.replace_all_uses(old, new);
-            for u in users {
-                self.work.push(u);
-            }
+        let pass = self.pass;
+        let mut rw = Rewriter::new(ssa, self.ctx, self.dialects, &pass.fold);
+        for (old, &new) in rw.ssa().results(o).to_vec().into_iter().zip(with) {
+            rw.replace_all_uses(old, new);
         }
+        let log = rw.into_log();
+        self.apply(log);
     }
 
     /// 用 `rs` 替换 `o` 的各个结果（常量物化在 `o` 之前），再删掉 `o`；物化不了时撤销、保留 `o`
     fn replace(&mut self, ssa: &mut SsaCfg<'a>, o: OpId, rs: Vec<Folded>) -> bool {
+        let pass = self.pass;
         let dialect = ssa.name(o).split('.').next().unwrap_or("").to_owned();
+        let mut rw = Rewriter::new(ssa, self.ctx, self.dialects, &pass.fold);
         let mut with = Vec::with_capacity(rs.len());
         let mut made = Vec::new();
         for (i, r) in rs.into_iter().enumerate() {
             match r {
                 Folded::Value(v) => with.push(v),
                 Folded::Attr(a) => {
-                    let ty = ssa.value_type(ssa.result(o, i)).clone();
-                    let Some((name, mut st)) = self.pass.fold.materialize(&dialect, &a, &ty) else {
-                        for m in made {
-                            ssa.erase(m);
+                    let ty = rw.ssa().value_type(rw.ssa().result(o, i)).clone();
+                    let materialized = pass.fold.materialize(&dialect, &a, &ty).map(|(name, st)| rw.create_state(name, st, o));
+                    // 物化出的必须是认得出的常量，否则它会被再次折叠、再次物化，永不停止
+                    let Some(c) = materialized.filter(|&c| self.ctx.has_trait(rw.ssa().op(c), Traits::CONSTANT_LIKE)) else {
+                        if let Some(c) = materialized {
+                            made.push(c);
                         }
+                        for m in made {
+                            rw.erase(m);
+                        }
+                        let log = rw.into_log();
+                        self.apply(log);
                         return false;
                     };
-                    // 登记的 op 编号：之后才能按 trait 位认出它是常量
-                    st.kind = self.dialects.kind_of(&name);
-                    let c = ssa.create(name, st);
-                    ssa.insert(c, At::Before(o));
                     made.push(c);
-                    // 物化出的必须是认得出的常量，否则它会被再次折叠、再次物化，永不停止
-                    if !self.ctx.has_trait(ssa.op(c), Traits::CONSTANT_LIKE) {
-                        for m in made {
-                            ssa.erase(m);
-                        }
-                        return false;
-                    }
-                    with.push(ssa.result(c, 0));
+                    with.push(rw.ssa().result(c, 0));
                 }
             }
         }
-        for &m in &made {
-            self.work.push(m);
-        }
-        self.replace_uses(ssa, o, &with);
-        self.erase(ssa, o);
+        rw.replace(o, &with);
+        let log = rw.into_log();
+        self.apply(log);
         true
     }
 

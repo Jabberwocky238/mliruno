@@ -14,7 +14,8 @@ mod exec;
 mod pass;
 mod passes;
 
-pub use behaviors::{Effect, EffectKind, Effects, EffectsTable, Fold, FoldOutcome, FoldTable, Folded, Materialize};
+pub use behaviors::{Effect, EffectKind, Effects, EffectsTable, Fold, FoldOutcome, FoldTable, Folded, Materialize, Rewriter, Rule, RuleTable};
+pub(crate) use behaviors::Change;
 pub use error::PassError;
 pub use exec::{Exec, Task};
 pub use pass::{Pass, PassCx};

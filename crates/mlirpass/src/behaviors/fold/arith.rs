@@ -177,7 +177,7 @@ fn def<'a, T: Fold<'a>>(ssa: &SsaCfg<'a>, v: ValueId) -> Option<T> {
 }
 
 /// 可选的位标志属性（`overflow<nsw, nuw>`、`fastmath<nnan,nsz>`）含有 `want` 的全部标志；`fast` 含全部快速数学标志
-fn has_flags(a: &Option<Attribute<'_>>, want: &[&str]) -> bool {
+pub(in crate::behaviors) fn has_flags(a: &Option<Attribute<'_>>, want: &[&str]) -> bool {
     let Some(a) = a else { return want.is_empty() };
     let text = match a {
         Attribute::Extended { ext, .. } => ext.body.as_deref().unwrap_or(""),

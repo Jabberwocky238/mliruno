@@ -7,6 +7,9 @@
 
 mod effects;
 mod fold;
+mod rewrite;
 
 pub use effects::{Effect, EffectKind, Effects, EffectsTable};
 pub use fold::{Fold, FoldOutcome, FoldTable, Folded, Materialize};
+pub(crate) use rewrite::Change;
+pub use rewrite::{Rewriter, Rule, RuleTable};
