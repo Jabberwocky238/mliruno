@@ -205,7 +205,7 @@ impl FuncToLlvm {
             &llvm::CallOp {
                 callee_operands,
                 callee,
-                op_bundle_sizes: mlirformat::segment_sizes("op_bundle_sizes", &[]).value.expect("一个 dense array"),
+                op_bundle_sizes: mlircontext::Attribute::dense_i32::<usize>(&[]),
                 result: packed.clone().into_iter().collect(),
                 ..Default::default()
             },

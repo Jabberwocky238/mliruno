@@ -223,7 +223,7 @@ impl CfToLlvm {
             let mut bytes: Vec<String> = msg.bytes().map(|c| alloc::format!("{c}")).collect();
             bytes.push(String::from("0"));
             let global_type = msg_type(&msg);
-            let data_ty = mlirformat::fixed_type(&alloc::format!("tensor<{}xi8>", bytes.len()));
+            let data_ty = mlirformat::Cursor::fixed_type(&alloc::format!("tensor<{}xi8>", bytes.len()));
             b.op(
                 &llvm::GlobalOp {
                     global_type,
@@ -257,7 +257,7 @@ impl CfToLlvm {
 
 /// 消息全局的类型：`!llvm.array<(字节数 + 1) x i8>`
 fn msg_type(msg: &str) -> Type<'static> {
-    mlirformat::fixed_type(&alloc::format!("!llvm.array<{} x i8>", msg.len() + 1))
+    mlirformat::Cursor::fixed_type(&alloc::format!("!llvm.array<{} x i8>", msg.len() + 1))
 }
 
 fn symbol(name: &str) -> Attribute<'static> {
@@ -270,7 +270,7 @@ fn call(b: &mut Build<'_, '_>, callee: &str, callee_operands: Vec<ValueId>, at: 
         &llvm::CallOp {
             callee_operands,
             callee: Some(symbol(callee)),
-            op_bundle_sizes: mlirformat::segment_sizes("op_bundle_sizes", &[]).value.expect("一个 dense array"),
+            op_bundle_sizes: mlircontext::Attribute::dense_i32::<usize>(&[]),
             ..Default::default()
         },
         at,

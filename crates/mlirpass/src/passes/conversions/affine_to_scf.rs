@@ -105,6 +105,16 @@ impl AffineToScf {
                     at,
                 );
                 b.ssa.erase(o);
+            } else if let Some(x) = b.ssa.get::<affine::DmaStartOp>(o) {
+                if !lower_dma_start(&mut b, o, &x) {
+                    continue;
+                }
+            } else if let Some(x) = b.ssa.get::<affine::DmaWaitOp>(o) {
+                let Some(m) = map_of(&x.tag_map) else { continue };
+                let n = (m.dims + m.syms) as usize;
+                let Some(tag_indices) = indices(&mut b, &x.tag_map, &x.operands[1..1 + n], at) else { continue };
+                b.op(&memref::DmaWaitOp { tag_mem_ref: x.operands[0], tag_indices, num_elements: x.operands[1 + n], ..Default::default() }, at);
+                b.ssa.erase(o);
             } else if let Some(x) = b.ssa.get::<affine::LinearizeIndexOp>(o) {
                 let v = linearize(&mut b, &x, at);
                 b.ssa.replace_op(o, &[v]);
@@ -322,8 +332,15 @@ fn bounds(b: &mut Build<'_, '_>, map: &AffineMap, groups: &[i64], operands: &[Va
     out
 }
 
+/// `affine.parallel` → `scf.parallel`（同 MLIR `AffineParallelLowering`）：下界取各项最大、上界取最小，步长建常量；
+/// 有归约时初值是各归约的单位元，`affine.yield` 换成带各归约体（`arith` 运算 + `scf.reduce.return`）的 `scf.reduce`
 fn lower_parallel(b: &mut Build<'_, '_>, op: OpId, p: &affine::ParallelOp) {
-    if !matches!(&p.reductions, Attribute::Array(a) if a.is_empty()) || !b.ssa.results(op).is_empty() {
+    let kinds: Vec<i64> = match &p.reductions {
+        Attribute::Array(a) => a.iter().filter_map(|x| if let Attribute::Int { lit, .. } = x { lit.trim().parse().ok() } else { None }).collect(),
+        _ => Vec::new(),
+    };
+    let results = b.ssa.results(op).to_vec();
+    if kinds.len() != results.len() {
         return;
     }
     let (Some(lm), Some(um)) = (map_of(&p.lower_bounds_map), map_of(&p.upper_bounds_map)) else { return };
@@ -338,16 +355,144 @@ fn lower_parallel(b: &mut Build<'_, '_>, op: OpId, p: &affine::ParallelOp) {
         let mut e = Expand::new(b, &[], 0, at);
         p.steps.dense_values().unwrap_or_default().into_iter().map(|s| e.constant(s)).collect()
     };
-    let n = b.op(&scf::ParallelOp { lower_bound, upper_bound, step, ..Default::default() }, at);
-    let r = take_region(b, p.region, n, 0);
-    for blk in b.ssa.blocks(r).to_vec() {
-        let Some(t) = b.ssa.last_op(blk) else { continue };
-        if b.ssa.get::<affine::YieldOp>(t).is_some() {
-            b.op(&scf::ReduceOp::default(), At::Before(t));
-            b.ssa.erase(t);
-        }
+    let mut init_vals = Vec::with_capacity(kinds.len());
+    for (&k, &r) in kinds.iter().zip(&results) {
+        let ty = b.ty(r);
+        let Some(value) = identity(k, &ty) else { return };
+        init_vals.push(b.value(&arith::Constant { value, result: ty, ..Default::default() }, at));
     }
+    let tys: Vec<Type<'static>> = results.iter().map(|&r| b.ty(r)).collect();
+    let n = b.op(&scf::ParallelOp { lower_bound, upper_bound, step, init_vals, results: tys.clone(), ..Default::default() }, at);
+    let r = take_region(b, p.region, n, 0);
+    let last = *b.ssa.blocks(r).last().expect("循环体有块");
+    if let Some(t) = b.ssa.last_op(last)
+        && b.ssa.get::<affine::YieldOp>(t).is_some()
+    {
+        let operands = b.ssa.operands(t).to_vec();
+        // 建 op 只看 region 的个数：先借几个空 region 占位，建好后丢掉
+        let holders: Vec<RegionId> = kinds.iter().map(|_| b.ssa.create_region()).collect();
+        let red = b.op(&scf::ReduceOp { operands, reductions: holders.clone(), ..Default::default() }, At::Before(t));
+        for h in holders {
+            b.ssa.drop_region(h);
+        }
+        for (i, (&k, ty)) in kinds.iter().zip(&tys).enumerate() {
+            let rr = b.ssa.region(red, i);
+            let blk = b.ssa.add_block(rr);
+            let lhs = b.ssa.add_arg(blk, ty.clone(), None);
+            let rhs = b.ssa.add_arg(blk, ty.clone(), None);
+            let v = reduction(b, k, lhs, rhs, ty, At::End(blk));
+            b.op(&scf::ReduceReturnOp { result: v, ..Default::default() }, At::End(blk));
+        }
+        b.ssa.erase(t);
+    }
+    let news = b.ssa.results(n).to_vec();
+    b.ssa.replace_op(op, &news);
+}
+
+/// 归约的单位元（同 MLIR `arith::getIdentityValueAttr`，不限有限值）；`kind` 是 `AtomicRMWKind` 的编号
+fn identity(kind: i64, ty: &Type<'static>) -> Option<Attribute<'static>> {
+    use memref::AtomicRMWKind as K;
+    use mlirformat::Cases;
+    let int = |lit: alloc::string::String| Some(Attribute::Int { lit: Str::from(lit), ty: Some(ty.clone()) });
+    let float = |lit: &str| Some(Attribute::Float { lit: Str::from(alloc::string::String::from(lit)), ty: Some(ty.clone()) });
+    let width = match ty {
+        Type::Index => 64,
+        Type::Integer { width, .. } => *width,
+        _ => 0,
+    };
+    // 浮点的 ±inf、±NaN 按位写（同 MLIR 的打印）
+    let bits = |neg_inf: bool, inf: bool, nan_neg: bool| -> Option<&'static str> {
+        let Type::Float(k) = ty else { return None };
+        use mlircontext::FloatKind as F;
+        Some(match (k, neg_inf, inf, nan_neg) {
+            (F::F32, true, _, _) => "0xFF800000",
+            (F::F32, _, true, _) => "0x7F800000",
+            (F::F32, _, _, true) => "0xFFC00000",
+            (F::F32, _, _, false) => "0x7FC00000",
+            (F::F64, true, _, _) => "0xFFF0000000000000",
+            (F::F64, _, true, _) => "0x7FF0000000000000",
+            (F::F64, _, _, true) => "0xFFF8000000000000",
+            (F::F64, _, _, false) => "0x7FF8000000000000",
+            (F::F16, true, _, _) => "0xFC00",
+            (F::F16, _, true, _) => "0x7C00",
+            (F::F16, _, _, true) => "0xFE00",
+            (F::F16, _, _, false) => "0x7E00",
+            (F::BF16, true, _, _) => "0xFF80",
+            (F::BF16, _, true, _) => "0x7F80",
+            (F::BF16, _, _, true) => "0xFFC0",
+            (F::BF16, _, _, false) => "0x7FC0",
+            _ => return None,
+        })
+    };
+    match K::from_index(kind)? {
+        K::addf => float("0.000000e+00"),
+        K::addi | K::maxu | K::ori | K::xori => int(alloc::string::String::from("0")),
+        K::andi | K::minu => int(alloc::string::String::from("-1")),
+        K::maxs if width > 0 => int(alloc::format!("{}", if width >= 64 { i64::MIN as i128 } else { -(1i128 << (width - 1)) })),
+        K::mins if width > 0 => int(alloc::format!("{}", if width >= 64 { i64::MAX as i128 } else { (1i128 << (width - 1)) - 1 })),
+        K::muli => int(alloc::string::String::from("1")),
+        K::mulf => float("1.000000e+00"),
+        K::maximumf => float(bits(true, false, false)?),
+        K::minimumf => float(bits(false, true, false)?),
+        K::maxnumf => float(bits(false, false, true)?),
+        K::minnumf => float(bits(false, false, false)?),
+        _ => None,
+    }
+}
+
+/// 归约运算（同 MLIR `arith::getReductionOp`）
+fn reduction(b: &mut Build<'_, '_>, kind: i64, lhs: ValueId, rhs: ValueId, ty: &Type<'static>, at: At) -> ValueId {
+    use memref::AtomicRMWKind as K;
+    use mlirformat::Cases;
+    let result = ty.clone();
+    match K::from_index(kind).expect("归约种类合法") {
+        K::addf => b.value(&arith::AddF { lhs, rhs, result, ..Default::default() }, at),
+        K::addi => b.value(&arith::AddI { lhs, rhs, result, ..Default::default() }, at),
+        K::andi => b.value(&arith::AndI { lhs, rhs, result, ..Default::default() }, at),
+        K::maximumf => b.value(&arith::MaximumF { lhs, rhs, result, ..Default::default() }, at),
+        K::maxnumf => b.value(&arith::MaxNumF { lhs, rhs, result, ..Default::default() }, at),
+        K::maxs => b.value(&arith::MaxSI { lhs, rhs, result, ..Default::default() }, at),
+        K::maxu => b.value(&arith::MaxUI { lhs, rhs, result, ..Default::default() }, at),
+        K::minimumf => b.value(&arith::MinimumF { lhs, rhs, result, ..Default::default() }, at),
+        K::minnumf => b.value(&arith::MinNumF { lhs, rhs, result, ..Default::default() }, at),
+        K::mins => b.value(&arith::MinSI { lhs, rhs, result, ..Default::default() }, at),
+        K::minu => b.value(&arith::MinUI { lhs, rhs, result, ..Default::default() }, at),
+        K::mulf => b.value(&arith::MulF { lhs, rhs, result, ..Default::default() }, at),
+        K::muli => b.value(&arith::MulI { lhs, rhs, result, ..Default::default() }, at),
+        K::ori => b.value(&arith::OrI { lhs, rhs, result, ..Default::default() }, at),
+        K::xori => b.value(&arith::XOrI { lhs, rhs, result, ..Default::default() }, at),
+        K::assign => rhs,
+    }
+}
+
+/// `affine.dma_start` → `memref.dma_start`：三段下标各按自己的映射展开（同 MLIR `AffineDmaStartLowering`）
+fn lower_dma_start(b: &mut Build<'_, '_>, op: OpId, x: &affine::DmaStartOp) -> bool {
+    let at = At::Before(op);
+    let vs = &x.operands;
+    let mut k = 0usize;
+    let mut parts = Vec::with_capacity(3);
+    for map in [&x.src_map, &x.dst_map, &x.tag_map] {
+        let Some(m) = map_of(map) else { return false };
+        let n = (m.dims + m.syms) as usize;
+        let Some(idx) = vs.get(k + 1..k + 1 + n) else { return false };
+        let Some(expanded) = indices(b, map, idx, at) else { return false };
+        parts.push((vs[k], expanded));
+        k += 1 + n;
+    }
+    let Some(&num) = vs.get(k) else { return false };
+    let mut operands = Vec::new();
+    let [(src, si), (dst, di), (tag, ti)]: [(ValueId, Vec<ValueId>); 3] = parts.try_into().expect("三段");
+    operands.push(src);
+    operands.extend(si);
+    operands.push(dst);
+    operands.extend(di);
+    operands.push(num);
+    operands.push(tag);
+    operands.extend(ti);
+    operands.extend_from_slice(&vs[k + 1..]);
+    b.op(&memref::DmaStartOp { operands, ..Default::default() }, at);
     b.ssa.erase(op);
+    true
 }
 
 /// 基（静态部分里 `i64::MIN` 处取动态值）：常量或值

@@ -11,6 +11,7 @@
 mod affine_to_scf;
 mod arith_to_llvm;
 mod cf_to_llvm;
+mod expand_strided_metadata;
 mod func_to_llvm;
 mod index_to_llvm;
 mod math_to_libm;
@@ -32,6 +33,7 @@ use crate::{Behaviors, PassCx, PassError, Rewriter, RuleTable};
 pub use affine_to_scf::AffineToScf;
 pub use arith_to_llvm::ArithToLlvm;
 pub use cf_to_llvm::CfToLlvm;
+pub use expand_strided_metadata::ExpandStridedMetadata;
 pub use func_to_llvm::FuncToLlvm;
 pub use index_to_llvm::IndexToLlvm;
 pub use math_to_libm::MathToLibm;
@@ -71,7 +73,7 @@ impl LlvmTypes {
 
     /// `!llvm.ptr`
     pub fn ptr(&self) -> Type<'static> {
-        mlirformat::fixed_type("!llvm.ptr")
+        mlirformat::Cursor::fixed_type("!llvm.ptr")
     }
 
     /// 有秩 memref 的秩；不是有秩 memref 为 `None`
@@ -91,7 +93,7 @@ impl LlvmTypes {
         } else {
             alloc::format!("!llvm.struct<(ptr, ptr, i{i}, array<{rank} x i{i}>, array<{rank} x i{i}>)>")
         };
-        mlirformat::fixed_type(&text)
+        mlirformat::Cursor::fixed_type(&text)
     }
 
     /// 描述符展开成标量时各项的类型（函数签名里 memref 参数这样传）
@@ -105,7 +107,7 @@ impl LlvmTypes {
     pub fn func_type(&self, inputs: &[Type<'static>], results: &[Type<'static>]) -> Type<'static> {
         let args: Vec<String> = inputs.iter().map(alloc::string::ToString::to_string).collect();
         let ret = self.packed(results).map_or_else(|| String::from("void"), |t| t.to_string());
-        mlirformat::fixed_type(&alloc::format!("!llvm.func<{ret} ({})>", args.join(", ")))
+        mlirformat::Cursor::fixed_type(&alloc::format!("!llvm.func<{ret} ({})>", args.join(", ")))
     }
 
     /// 多个值打包成的类型：没有为 `None`，一个就是它，多个为结构体
@@ -115,7 +117,7 @@ impl LlvmTypes {
             [t] => Some(t.clone()),
             _ => {
                 let fields: Vec<String> = tys.iter().map(alloc::string::ToString::to_string).collect();
-                Some(mlirformat::fixed_type(&alloc::format!("!llvm.struct<({})>", fields.join(", "))))
+                Some(mlirformat::Cursor::fixed_type(&alloc::format!("!llvm.struct<({})>", fields.join(", "))))
             }
         }
     }

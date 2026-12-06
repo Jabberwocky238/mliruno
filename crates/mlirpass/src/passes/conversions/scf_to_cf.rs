@@ -252,7 +252,7 @@ fn lower_index_switch(b: &mut Build<'_, '_>, op: OpId, s: &scf::IndexSwitch) {
         Attribute::Builtin {
             name: "dense".into(),
             body: alloc::format!("<[{}]>", vs.join(", ")).into(),
-            ty: Some(mlirformat::fixed_type(&alloc::format!("vector<{}xi64>", vs.len()))),
+            ty: Some(mlirformat::Cursor::fixed_type(&alloc::format!("vector<{}xi64>", vs.len()))),
         }
     });
     let sizes = alloc::vec![0usize; dests.len()];
@@ -262,7 +262,7 @@ fn lower_index_switch(b: &mut Build<'_, '_>, op: OpId, s: &scf::IndexSwitch) {
             default_destination: default[0],
             case_destinations: dests,
             case_values,
-            case_operand_segments: mlirformat::segment_sizes("case_operand_segments", &sizes).value.expect("一个 dense array"),
+            case_operand_segments: mlircontext::NamedAttr::of("case_operand_segments", mlircontext::Attribute::dense_i32(&sizes)).value.expect("一个 dense array"),
             ..Default::default()
         },
         At::End(pre),
