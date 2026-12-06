@@ -20,6 +20,8 @@ pub struct CsrrsRv32 {
     pub rd: Gpr,
     /// 控制状态寄存器
     pub csr: Csr,
+    /// 隐式写 `frm`（写 `frm` / `fcsr` 时；多一个 `!riscv.frm` 结果，见 `zicsr.rs`）
+    pub frm: bool,
 }
 
 const FORM: Form = Form {
@@ -44,13 +46,13 @@ const FORM: Form = Form {
 
 impl From<Fields> for CsrrsRv32 {
     fn from(f: Fields) -> Self {
-        Self { rs1: f.rs1, rd: f.rd, csr: f.csr }
+        Self { rs1: f.rs1, rd: f.rd, csr: f.csr, frm: f.frm }
     }
 }
 
 impl CsrrsRv32 {
     fn fields(&self) -> Fields {
-        Fields { rs1: self.rs1, rd: self.rd, csr: self.csr, ..Fields::default() }
+        Fields { rs1: self.rs1, rd: self.rd, csr: self.csr, frm: self.frm, ..Fields::default() }
     }
 }
 

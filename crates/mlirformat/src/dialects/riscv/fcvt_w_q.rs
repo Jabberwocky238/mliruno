@@ -3,13 +3,14 @@
 use mlircontext::ValueId;
 
 use super::reg::{Fpr, Gpr};
+use super::reg::Frm;
 use super::rm::Rm;
 use crate::mlir;
 
 /// FCVT.W.Q：四精度转32 位有符号整数
 #[mlir::op(
     "riscv.fcvt_w_q",
-    format = "$rs1 (`[` `rm` `=` $rm^ `]`)? attr-dict `:` type($rs1) `->` type($rd)",
+    format = "$rs1 (`[` `rm` `=` $rm^ `]`)? (`implicit` `(` $frm^ `)`)? attr-dict `:` type($rs1) (`,` type($frm)^)? `->` type($rd)",
     asmfmt = "`fcvt.w.q` $rd `,` $rs1 (`,` $rm^)?",
     mcfmt = "1100011 00000 rs1:5 rm:3 rd:5 1010011"
 )]
@@ -23,6 +24,9 @@ pub struct FcvtWQ {
     pub rd: Gpr,
     /// 舍入模式（0 rne，1 rtz，2 rdn，3 rup，4 rmm，7 dyn；缺省 dyn）
     pub rm: Rm<7>,
+    /// rm 为 dyn 时隐式读的舍入模式寄存器（`!riscv.frm`，同 LLVM）
+    #[dtype(reg = Frm, when = rm)]
+    pub frm: Option<ValueId>,
 }
 
 #[cfg(test)]

@@ -32,6 +32,12 @@ const FABI: [&str; 32] = [
 /// 浮点寄存器的单元从这里起（与通用寄存器不重叠）
 const F_UNIT: u32 = 32;
 
+/// 浮点舍入模式寄存器类型名
+const FRM: &str = "riscv.frm";
+
+/// 浮点舍入模式寄存器（`fcsr.frm`）的单元
+const FRM_UNIT: u32 = 64;
+
 /// 一类寄存器（通用 / 浮点）：op 的寄存器字段按类取用
 pub(super) trait Reg: Copy + Default + Eq + core::fmt::Debug {
     /// 类型名（`riscv.x`）
@@ -359,6 +365,64 @@ impl crate::Reg for Fpr {
 
     fn def_unit(&self) -> Option<u32> {
         Reg::def_unit(self)
+    }
+}
+
+/// 浮点舍入模式寄存器 `!riscv.frm`（`fcsr` 的 frm 字段）：`rm = dyn` 的浮点 op 隐式读它，
+/// 写 `frm` / `fcsr` 的 Zicsr op 隐式写它（同 LLVM 的 `FRM` 隐式 operand）。`fflags` 不建模，同 LLVM。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Frm;
+
+impl TypeTrait for Frm {}
+
+impl TryFrom<&Type<'_>> for Frm {
+    type Error = ();
+
+    fn try_from(t: &Type<'_>) -> Result<Self, ()> {
+        match t {
+            Type::Extended(e) if &*e.name == FRM && e.params.is_empty() => Ok(Frm),
+            _ => Err(()),
+        }
+    }
+}
+
+impl From<Frm> for Type<'_> {
+    fn from(_: Frm) -> Self {
+        Type::Extended(Box::new(Extended { name: Str::from(FRM), body: None, params: vec![] }))
+    }
+}
+
+impl crate::Reg for Frm {
+    fn from_type(t: &Type<'_>) -> Result<Self, ()> {
+        Self::try_from(t)
+    }
+
+    fn to_type(self) -> Type<'static> {
+        self.into()
+    }
+
+    fn asm_name(&self) -> Option<String> {
+        None
+    }
+
+    fn from_asm(_: &str) -> Option<Self> {
+        None
+    }
+
+    fn num(&self) -> Option<u32> {
+        None
+    }
+
+    fn with_num(self, _: u32) -> Option<Self> {
+        None
+    }
+
+    fn unit(&self) -> u32 {
+        FRM_UNIT
+    }
+
+    fn def_unit(&self) -> Option<u32> {
+        Some(FRM_UNIT)
     }
 }
 

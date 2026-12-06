@@ -3,13 +3,14 @@
 use mlircontext::ValueId;
 
 use super::reg::Fpr;
+use super::reg::Frm;
 use super::rm::Rm;
 use crate::mlir;
 
 /// FCVT.S.H：半精度转单精度（精确）
 #[mlir::op(
     "riscv.fcvt_s_h",
-    format = "$rs1 (`[` `rm` `=` $rm^ `]`)? attr-dict `:` type($rs1) `->` type($rd)",
+    format = "$rs1 (`[` `rm` `=` $rm^ `]`)? (`implicit` `(` $frm^ `)`)? attr-dict `:` type($rs1) (`,` type($frm)^)? `->` type($rd)",
     asmfmt = "`fcvt.s.h` $rd `,` $rs1 (`,` $rm^)?",
     mcfmt = "0100000 00010 rs1:5 rm:3 rd:5 1010011"
 )]
@@ -23,6 +24,9 @@ pub struct FcvtSH {
     pub rd: Fpr,
     /// 舍入模式（0 rne，1 rtz，2 rdn，3 rup，4 rmm，7 dyn；缺省 rne）
     pub rm: Rm<0>,
+    /// rm 为 dyn 时隐式读的舍入模式寄存器（`!riscv.frm`，同 LLVM）
+    #[dtype(reg = Frm, when = rm)]
+    pub frm: Option<ValueId>,
 }
 
 #[cfg(test)]

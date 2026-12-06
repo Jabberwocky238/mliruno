@@ -576,6 +576,46 @@ fn zicsr() {
     assert_eq!(ds.print_asm(&ctx, &m, mr).unwrap(), asm);
 }
 
+/// 浮点舍入模式寄存器 `frm`（同 LLVM）：`rm = dyn` 的浮点 op 隐式读 `frm` 的当前值，写 `frm` / `fcsr` 的 Zicsr op
+/// 隐式写它；静态舍入、只读 `frm`（`frrm`）的不连。汇编与机器码不变，IR 往返保持连接
+#[test]
+fn frm() {
+    let asm = "fadd.s fa0, fa1, fa2\nfsrm a0\nfadd.s fa0, fa1, fa2\nfmul.d fa0, fa1, fa2, rtz\nfrrm a1\nfsrmi 1\nfsqrt.d fa0, fa1\nfscsr a2\nfcvt.w.s a0, fa0\n";
+    let ctx = Context::new();
+    let ds = dialects();
+    let mut ssa = SsaCfg::new();
+    let r = in_func(&mut ssa, |s, r| {
+        ds.parse_asm("riscv", &ctx, s, r, asm).unwrap();
+    });
+    assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), asm);
+    let bytes = mc_bytes(&ds, &ctx, &ssa, r);
+    let ir = ds.print(&ctx, &ssa, false, &moremath::ThreadSingle);
+    for want in [
+        "%0 = riscv.fadd_s %arg0, %arg1 implicit(%arg2) : !riscv.f<11>, !riscv.f<12>, !riscv.frm -> !riscv.f<10>",
+        "%1:2 = riscv.csrrw %arg3 [csr = 2] : !riscv.x<10> -> !riscv.x<0>, !riscv.frm",
+        "%2 = riscv.fadd_s %arg0, %arg1 implicit(%1#1)",
+        "%3 = riscv.fmul_d %arg0, %arg1[rm = 1] : !riscv.f<11>, !riscv.f<12> -> !riscv.f<10>",
+        "%4 = riscv.csrrs %arg4 [csr = 2] : !riscv.x<0> -> !riscv.x<11>\n",
+        "%5:2 = riscv.csrrwi [csr = 2, uimm = 1] : -> !riscv.x<0>, !riscv.frm",
+        "%6 = riscv.fsqrt_d %arg0 implicit(%5#1)",
+        "%7:2 = riscv.csrrw %arg5 [csr = 3]",
+        "%8 = riscv.fcvt_w_s %6 implicit(%7#1)",
+    ] {
+        assert!(ir.contains(want), "{want}\n{ir}");
+    }
+    let back = ds.parse(&ctx, &ir, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    assert_eq!(ds.print(&ctx, &back, false, &moremath::ThreadSingle), ir);
+    assert_eq!(mc_bytes(&ds, &ctx, &back, func_body(&back)), bytes);
+
+    let mut m = SsaCfg::new();
+    let mr = m.create_region();
+    ds.parse_mc("riscv", &ctx, &mut m, mr, &bytes).unwrap();
+    assert_eq!(ds.print_asm(&ctx, &m, mr).unwrap(), asm);
+    // 读机器码同样连上：各 op 的 operand 个数（隐式读 frm 的多一个）
+    let n: Vec<usize> = m.block_ops(m.blocks(mr)[0]).map(|o| m.operands(o).len()).collect();
+    assert_eq!(n, [3, 1, 3, 2, 1, 0, 2, 1, 2]);
+}
+
 /// Zba / Zbb / Zbs / Zicond：整段汇编经方言（解码表）往返，编码逐字节同 llvm-mc
 /// （-triple=riscv64 -mattr=+zba,+zbb,+zbs,+zicond -show-encoding）
 #[test]

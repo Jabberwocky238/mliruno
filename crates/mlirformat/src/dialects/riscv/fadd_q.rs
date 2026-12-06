@@ -3,13 +3,14 @@
 use mlircontext::ValueId;
 
 use super::reg::Fpr;
+use super::reg::Frm;
 use super::rm::Rm;
 use crate::mlir;
 
 /// FADD.Q：四精度加
 #[mlir::op(
     "riscv.fadd_q",
-    format = "$rs1 `,` $rs2 (`[` `rm` `=` $rm^ `]`)? attr-dict `:` type($rs1) `,` type($rs2) `->` type($rd)",
+    format = "$rs1 `,` $rs2 (`[` `rm` `=` $rm^ `]`)? (`implicit` `(` $frm^ `)`)? attr-dict `:` type($rs1) `,` type($rs2) (`,` type($frm)^)? `->` type($rd)",
     asmfmt = "`fadd.q` $rd `,` $rs1 `,` $rs2 (`,` $rm^)?",
     mcfmt = "0000011 rs2:5 rs1:5 rm:3 rd:5 1010011"
 )]
@@ -26,6 +27,9 @@ pub struct FaddQ {
     pub rd: Fpr,
     /// 舍入模式（0 rne，1 rtz，2 rdn，3 rup，4 rmm，7 dyn；缺省 dyn）
     pub rm: Rm<7>,
+    /// rm 为 dyn 时隐式读的舍入模式寄存器（`!riscv.frm`，同 LLVM）
+    #[dtype(reg = Frm, when = rm)]
+    pub frm: Option<ValueId>,
 }
 
 #[cfg(test)]

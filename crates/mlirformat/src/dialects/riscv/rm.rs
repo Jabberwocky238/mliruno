@@ -17,6 +17,13 @@ const NAMES: [&str; 8] = ["rne", "rtz", "rdn", "rup", "rmm", "", "", "dyn"];
 pub struct Rm<const D: u8>(pub u8);
 
 impl<const D: u8> Rm<D> {
+    /// 动态舍入：取 `frm` 寄存器
+    pub const DYN: Self = Self(7);
+
+    pub const fn is_dyn(self) -> bool {
+        self.0 == 7
+    }
+
     /// 不是保留编码
     const fn valid(v: u8) -> bool {
         v <= 4 || v == 7
@@ -30,6 +37,13 @@ impl<const D: u8> Rm<D> {
 impl<const D: u8> Default for Rm<D> {
     fn default() -> Self {
         Self(D)
+    }
+}
+
+/// `dyn` 时隐式读 `frm`（op 宏 `#[dtype(reg = Frm, when = rm)]`）
+impl<const D: u8> crate::ImpliesReg for Rm<D> {
+    fn implies_reg(&self) -> bool {
+        self.is_dyn()
     }
 }
 

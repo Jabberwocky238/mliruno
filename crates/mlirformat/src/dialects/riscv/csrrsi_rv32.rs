@@ -20,6 +20,8 @@ pub struct CsrrsiRv32 {
     pub csr: Csr,
     /// 5 位无符号立即数
     pub uimm: UImm<5>,
+    /// 隐式写 `frm`（写 `frm` / `fcsr` 时；多一个 `!riscv.frm` 结果，见 `zicsr.rs`）
+    pub frm: bool,
 }
 
 const FORM: Form = Form {
@@ -34,13 +36,13 @@ const FORM: Form = Form {
 
 impl From<Fields> for CsrrsiRv32 {
     fn from(f: Fields) -> Self {
-        Self { rd: f.rd, csr: f.csr, uimm: UImm(u32::from(f.uimm)) }
+        Self { rd: f.rd, csr: f.csr, uimm: UImm(u32::from(f.uimm)), frm: f.frm }
     }
 }
 
 impl CsrrsiRv32 {
     fn fields(&self) -> Fields {
-        Fields { rd: self.rd, csr: self.csr, uimm: self.uimm.0 as u8, ..Fields::default() }
+        Fields { rd: self.rd, csr: self.csr, uimm: self.uimm.0 as u8, frm: self.frm, ..Fields::default() }
     }
 }
 

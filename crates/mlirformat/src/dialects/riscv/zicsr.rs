@@ -15,6 +15,9 @@
 //!   - `csrrsi` / `csrrci`：rd 为 `zero` 时 `csrsi` / `csrci csr, uimm`。
 //! - RV32 的 `*_rv32`（编码相同）另认 RV32 独有的 CSR 名，`csrrs_rv32` 另有 `rdcycleh` / `rdtimeh` / `rdinstreth`。
 //! - IR 文字：` %rs1 [csr = 768] : !riscv.x<11> -> !riscv.x<10>`；立即数形式 ` [csr = 2, uimm = 3] : -> !riscv.x<0>`
+//! - 写 `frm` / `fcsr` 时多一个隐式写的结果 `!riscv.frm`（[`Fields::frm`]，IR ` -> !riscv.x<0>, !riscv.frm`，汇编不写）：
+//!   `csrrw*` 总是写；`csrrs*` / `csrrc*` 在源不为 `zero` / 0 时写（同 LLVM 对 `fsrm` / `frrm` 的区分）。
+//!   读汇编 / 机器码时按此规则定；`fflags` 不建模，同 LLVM。
 
 use alloc::format;
 use alloc::string::String;
@@ -24,7 +27,7 @@ use mlircontext::{Operation, OperationState, Type, ValueId};
 
 use super::common::{IrParts, asm_gpr, asm_int, gpr_of, gpr_result, int, int_attr, ir_parse, ir_print, name, phys, rd_of, rs1_of};
 use super::csr::Csr;
-use super::reg::Gpr;
+use super::reg::{Frm, Gpr};
 use crate::{AsmCursor, Cursor, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
 
 /// 别名：助记符、固定的 CSR（`None` 时汇编里写）、写不写 rd（不写即 rd 为 `zero`）、写不写源（不写即 rs1 为 `zero`）
@@ -66,6 +69,8 @@ pub(super) struct Fields {
     pub(super) uimm: u8,
     pub(super) rd: Gpr,
     pub(super) csr: Csr,
+    /// 隐式写 `frm`（多一个 `!riscv.frm` 结果）
+    pub(super) frm: bool,
 }
 
 const MASK: u32 = 0x0000_707F;
@@ -78,6 +83,22 @@ impl Form {
     /// 立即数形式
     const fn imm(&self) -> bool {
         self.funct3 & 4 != 0
+    }
+
+    /// 源为 `rs1` / `uimm` 时写不写 `frm`
+    fn writes_frm(&self, csr: Csr, rs1: Gpr, uimm: u8) -> bool {
+        let src = if self.imm() { uimm != 0 } else { rs1 != Gpr::ZERO };
+        (csr == Csr::FRM || csr == Csr::FCSR) && (self.funct3 & 3 == 1 || src)
+    }
+
+    /// 读完一条汇编 / 机器码：登记写的 rd（与 `frm`）
+    fn def(&self, csr: Csr, rs1: Gpr, uimm: u8, rd: Gpr, def: &mut dyn FnMut(Option<u32>)) -> bool {
+        def(rd.def_unit());
+        let frm = self.writes_frm(csr, rs1, uimm);
+        if frm {
+            def(crate::Reg::def_unit(&Frm));
+        }
+        frm
     }
 
     pub(super) const fn pattern(&self) -> (u64, u64) {
@@ -94,6 +115,7 @@ impl Form {
 
     pub(super) fn state<'a>(&self, f: &Fields) -> OperationState<'a> {
         let s = OperationState::default().result(f.rd.into());
+        let s = if f.frm { s.result(Frm.into()) } else { s };
         let s = if self.imm() { s } else { s.operand(f.rs1) };
         OperationState { attrs: self.attrs(f), ..s }
     }
@@ -108,12 +130,12 @@ impl Form {
         if &**op.name() != self.op {
             return Err(());
         }
-        let rd = gpr_result(op.result_types())?;
+        let (rd, frm) = rd_frm(op.result_types())?;
         let uimm = if self.imm() { int_attr(op, "uimm")? } else { 0 };
         let (csr, uimm) = self.checked(int_attr(op, "csr")?, uimm).ok_or(())?;
         match (op.operands(), self.imm()) {
-            (&[], true) => Ok(Fields { rd, csr, uimm, ..Fields::default() }),
-            (&[rs1], false) => Ok(Fields { rs1, rd, csr, uimm }),
+            (&[], true) => Ok(Fields { rd, csr, uimm, frm, ..Fields::default() }),
+            (&[rs1], false) => Ok(Fields { rs1, rd, csr, uimm, frm }),
             _ => Err(()),
         }
     }
@@ -121,8 +143,8 @@ impl Form {
     pub(super) fn ir_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Fields, ParseError> {
         let n = usize::from(!self.imm());
         let IrParts { operands, attrs, results, .. } = ir_parse(ssa, p, n, &["csr", "uimm"])?;
-        let Ok(rd) = gpr_result(&results) else {
-            return p.err("结果必须是 !riscv.x");
+        let Ok((rd, frm)) = rd_frm(&results) else {
+            return p.err("结果须为 !riscv.x，写 frm 时另跟 !riscv.frm");
         };
         let (Some(csr), uimm) = (attrs[0], attrs[1]) else { return p.err("缺 `csr`") };
         if uimm.is_some() != self.imm() {
@@ -131,7 +153,7 @@ impl Form {
         let Some((csr, uimm)) = self.checked(csr, uimm.unwrap_or(0)) else {
             return p.err("`csr` 须为 12 位、`uimm` 须为 5 位无符号数");
         };
-        Ok(Fields { rs1: operands.first().copied().unwrap_or_default(), uimm, rd, csr })
+        Ok(Fields { rs1: operands.first().copied().unwrap_or_default(), uimm, rd, csr, frm })
     }
 
     pub(super) fn ir_print(&self, f: &Fields, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
@@ -142,7 +164,8 @@ impl Form {
         } else {
             core::slice::from_ref(&f.rs1)
         };
-        ir_print(ssa, p, operands, None, &attrs, &[Type::from(f.rd)])
+        let results: &[Type<'_>] = if f.frm { &[Type::from(f.rd), Type::from(Frm)] } else { &[Type::from(f.rd)] };
+        ir_print(ssa, p, operands, None, &attrs, results)
     }
 
     /// 读源：寄存器或 5 位立即数
@@ -208,9 +231,9 @@ impl Form {
             (rd, csr, src)
         };
         p.end_line()?;
-        let rs1 = if self.imm() { ValueId::default() } else { p.read_reg(ssa, rs1.unit(), rs1.into()) };
-        p.def_reg(rd.def_unit());
-        Ok(Fields { rs1, uimm, rd, csr })
+        let v = if self.imm() { ValueId::default() } else { p.read_reg(ssa, rs1.unit(), rs1.into()) };
+        let frm = self.def(csr, rs1, uimm, rd, &mut |u| p.def_reg(u));
+        Ok(Fields { rs1: v, uimm, rd, csr, frm })
     }
 
     pub(super) fn asm_print(&self, f: &Fields, ssa: &SsaCfg<'_>) -> Result<String, PrintError> {
@@ -242,19 +265,23 @@ impl Form {
         }
         p.advance(4);
         let (rd, csr) = (rd_of(w), Csr((w >> 20) as u16));
-        let (rs1, uimm) = if self.imm() {
-            (ValueId::default(), ((w >> 15) & 31) as u8)
-        } else {
-            let r = rs1_of(w);
-            (p.read_reg(ssa, r.unit(), r.into()), 0)
-        };
-        p.def_reg(rd.def_unit());
-        Ok(Fields { rs1, uimm, rd, csr })
+        let (rs1, uimm) = (rs1_of(w), ((w >> 15) & 31) as u8);
+        let (v, uimm) = if self.imm() { (ValueId::default(), uimm) } else { (p.read_reg(ssa, rs1.unit(), rs1.into()), 0) };
+        let frm = self.def(csr, rs1, uimm, rd, &mut |u| p.def_reg(u));
+        Ok(Fields { rs1: v, uimm, rd, csr, frm })
     }
 
     pub(super) fn mc_print(&self, f: &Fields, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
         let src = if self.imm() { u32::from(f.uimm) } else { phys(gpr_of(ssa, f.rs1, self.op)?, self.op)? };
         out.u32_le(self.bits() | u32::from(f.csr.0) << 20 | src << 15 | phys(f.rd, self.op)? << 7);
         Ok(())
+    }
+}
+
+/// 结果：rd，写 `frm` 时另跟 `!riscv.frm`
+fn rd_frm(types: &[Type<'_>]) -> Result<(Gpr, bool), ()> {
+    match types {
+        [rd, t] if Frm::try_from(t).is_ok() => Ok((gpr_result(core::slice::from_ref(rd))?, true)),
+        _ => Ok((gpr_result(types)?, false)),
     }
 }

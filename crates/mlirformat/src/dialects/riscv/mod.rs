@@ -17,7 +17,9 @@
 //!   `fcvt.l*` …）；编码或范围不同的是单独的 op（`slli_rv32` 等移位量 5 位、`rev8_rv32`、`zext_h_rv32`），
 //!   RV32 独有的压缩指令（`c_jal`、`c_flw` …）由 `register_c_rv32` 注册；各扩展有对应的 `register_*_rv32`。
 //! - Zicsr：控制状态寄存器编号是 [`Csr`]，汇编写名字（`mstatus`、`frm`）；别名 `csrr`、`frrm`、`fsrmi` … 同 llvm-mc。
-//! - 尚未做：浮点状态（`fflags` / `frm`）作隐式 operand 建模、多条指令的 `li` / `la`。
+//! - 浮点舍入模式寄存器 [`Frm`]（`!riscv.frm`）同 LLVM 作隐式 operand：`rm = dyn` 的浮点 op 隐式读它
+//!   （IR ` implicit(%frm)`，汇编不写），写 `frm` / `fcsr` 的 Zicsr op 多一个隐式写的 `!riscv.frm` 结果；`fflags` 不建模。
+//! - 尚未做：多条指令的 `li` / `la`。
 
 mod add;
 mod add_uw;
@@ -708,7 +710,7 @@ pub use mulw::Mulw;
 pub use or::Or;
 pub use orc_b::OrcB;
 pub use ori::Ori;
-pub use reg::{AnyReg, Fpr, Gpr};
+pub use reg::{AnyReg, Fpr, Frm, Gpr};
 pub use orn::Orn;
 pub use rev8::Rev8;
 pub use rev8_rv32::Rev8Rv32;
