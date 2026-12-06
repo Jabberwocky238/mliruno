@@ -1,4 +1,4 @@
-//! Zicsr 扩展一族的共用实现：`csrrw`、`csrrs`、`csrrc`，立即数形式 `csrrwi`、`csrrsi`、`csrrci`。不是 op。
+//! Zicsr 扩展一族的共用实现：`csrrw`、`csrrs`、`csrrc`，立即数形式 `csrrwi`、`csrrsi`、`csrrci`，及其 RV32 版 `*_rv32`。不是 op。
 //!
 //! ```text
 //! 31     20 19        15 14  12 11  7 6      0
@@ -13,6 +13,7 @@
 //!   - `csrrc`：rd 为 `zero` 时 `csrc csr, rs`；
 //!   - `csrrwi`：`fsrmi` / `fsflagsi [rd,] uimm`，否则 rd 为 `zero` 时 `csrwi csr, uimm`；
 //!   - `csrrsi` / `csrrci`：rd 为 `zero` 时 `csrsi` / `csrci csr, uimm`。
+//! - RV32 的 `*_rv32`（编码相同）另认 RV32 独有的 CSR 名，`csrrs_rv32` 另有 `rdcycleh` / `rdtimeh` / `rdinstreth`。
 //! - IR 文字：` %rs1 [csr = 768] : !riscv.x<11> -> !riscv.x<10>`；立即数形式 ` [csr = 2, uimm = 3] : -> !riscv.x<0>`
 
 use alloc::format;
@@ -54,6 +55,8 @@ pub(super) struct Form {
     /// 1 rw，2 rs，3 rc；立即数形式另加 4
     pub(super) funct3: u32,
     pub(super) aliases: &'static [Alias],
+    /// RV32：也认 RV32 独有的 CSR 名（`cycleh` …）
+    pub(super) rv32: bool,
 }
 
 /// 各成员共有的字段（寄存器形式不用 `uimm`，立即数形式不用 `rs1`）
@@ -159,7 +162,7 @@ impl Form {
         let (rd, csr, (rs1, uimm)) = if m == self.mnemonic {
             let rd = asm_gpr(p)?;
             p.expect(",")?;
-            let csr = Csr::asm_parse(p)?;
+            let csr = Csr::asm_parse(p, self.rv32)?;
             p.expect(",")?;
             (rd, csr, self.asm_src(p)?)
         } else {
@@ -194,7 +197,7 @@ impl Form {
             let csr = match a.csr {
                 Some(c) => c,
                 None => {
-                    let c = Csr::asm_parse(p)?;
+                    let c = Csr::asm_parse(p, self.rv32)?;
                     if a.src {
                         p.expect(",")?;
                     }
@@ -217,14 +220,14 @@ impl Form {
         // 立即数形式的别名不看源
         let fit_rs1 = if self.imm() { Gpr::ZERO } else { rs1 };
         let Some(a) = self.aliases.iter().find(|a| a.fits(f, fit_rs1)) else {
-            return Ok(format!("{} {rd}, {}, {src}", self.mnemonic, f.csr.asm()));
+            return Ok(format!("{} {rd}, {}, {src}", self.mnemonic, f.csr.asm(self.rv32)));
         };
         let mut parts: Vec<String> = Vec::new();
         if a.rd {
             parts.push(String::from(rd));
         }
         if a.csr.is_none() {
-            parts.push(f.csr.asm());
+            parts.push(f.csr.asm(self.rv32));
         }
         if a.src {
             parts.push(src);

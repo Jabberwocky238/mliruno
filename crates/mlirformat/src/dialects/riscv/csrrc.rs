@@ -29,6 +29,7 @@ const FORM: Form = Form {
     aliases: &[
         Alias::new("csrc", None, false, true),
     ],
+    rv32: false,
 };
 
 impl From<Fields> for Csrrc {

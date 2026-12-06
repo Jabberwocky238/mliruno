@@ -61,7 +61,7 @@ impl Symbol {
 
     /// 读汇编 `foo`、`foo+16`、`foo-8`
     pub(super) fn asm_parse(p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
-        let name = p.word()?.to_string();
+        let name = p.ident()?.to_string();
         if name.starts_with(|c: char| c.is_ascii_digit()) {
             return p.err("符号名不能以数字开头");
         }

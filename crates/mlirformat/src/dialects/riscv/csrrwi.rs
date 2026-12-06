@@ -33,6 +33,7 @@ const FORM: Form = Form {
         Alias::new("fsflagsi", Some(Csr::FFLAGS), true, true),
         Alias::new("csrwi", None, false, true),
     ],
+    rv32: false,
 };
 
 impl From<Fields> for Csrrwi {

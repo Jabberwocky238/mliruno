@@ -1,0 +1,121 @@
+//! `riscv.csrrci_rv32`：CSRRCI（Zicsr 扩展，RV32：另认 RV32 独有的 CSR 名），`csrrci rd, csr, uimm`。
+//!
+//! 编码、别名与共用实现见 `zicsr.rs`。
+
+use alloc::string::String;
+
+use mlircontext::{Context, Op, Operation, OperationState};
+
+use super::csr::Csr;
+use super::reg::Gpr;
+use super::zicsr::{Alias, Fields, Form};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg, UImm};
+
+/// CSRRCI：读出旧值并清掉 5 位立即数中为 1 的位
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CsrrciRv32 {
+    /// 结果 rd 的寄存器（读出的旧值）
+    pub rd: Gpr,
+    /// 控制状态寄存器
+    pub csr: Csr,
+    /// 5 位无符号立即数
+    pub uimm: UImm<5>,
+}
+
+const FORM: Form = Form {
+    op: "riscv.csrrci_rv32",
+    mnemonic: "csrrci",
+    funct3: 7,
+    aliases: &[
+        Alias::new("csrci", None, false, true),
+    ],
+    rv32: true,
+};
+
+impl From<Fields> for CsrrciRv32 {
+    fn from(f: Fields) -> Self {
+        Self { rd: f.rd, csr: f.csr, uimm: UImm(u32::from(f.uimm)) }
+    }
+}
+
+impl CsrrciRv32 {
+    fn fields(&self) -> Fields {
+        Fields { rd: self.rd, csr: self.csr, uimm: self.uimm.0 as u8, ..Fields::default() }
+    }
+}
+
+impl<'a> Op<'a> for CsrrciRv32 {
+    const NAME: &str = "csrrci_rv32";
+    const DIALECT: &str = "riscv";
+
+    fn state(&self) -> OperationState<'a> {
+        FORM.state(&self.fields())
+    }
+}
+
+impl<'a> TryFrom<&Operation<'a>> for CsrrciRv32 {
+    type Error = ();
+
+    fn try_from(op: &Operation<'a>) -> Result<Self, ()> {
+        FORM.try_from(op).map(Self::from)
+    }
+}
+
+impl<'a> IRParse<'a> for CsrrciRv32 {
+    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+        FORM.ir_parse(ssa, p).map(Self::from)
+    }
+}
+
+impl IRPrint for CsrrciRv32 {
+    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
+        FORM.ir_print(&self.fields(), ssa, p)
+    }
+}
+
+impl<'a> AsmParse<'a> for CsrrciRv32 {
+    const MNEMONICS: &'static [&'static str] = &["csrrci", "csrci"];
+
+    fn asm_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
+        FORM.asm_parse(ssa, p).map(Self::from)
+    }
+}
+
+impl AsmPrint for CsrrciRv32 {
+    fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
+        FORM.asm_print(&self.fields(), ssa)
+    }
+}
+
+impl<'a> MCParse<'a> for CsrrciRv32 {
+    const MATCH: &'static [(u64, u64)] = &[FORM.pattern()];
+
+    fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
+        FORM.mc_parse(ssa, p).map(Self::from)
+    }
+}
+
+impl MCPrint for CsrrciRv32 {
+    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+        FORM.mc_print(&self.fields(), ssa, out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::test_util::{check_asm_mc, rejects_asm};
+    use super::*;
+
+    /// 参考编码来自 llvm-mc -triple=riscv32 -show-encoding
+    #[test]
+    fn encodings() {
+        check_asm_mc::<CsrrciRv32>(&[
+            ("csrrci a0, cycleh, 8", 0xC804_7573),
+        ]);
+    }
+
+    #[test]
+    fn rejects() {
+        rejects_asm::<CsrrciRv32>(&["csrci cycleh, 32"]);
+    }
+}

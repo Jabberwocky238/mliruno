@@ -1,7 +1,8 @@
 //! 控制状态寄存器编号 [`Csr`]（Zicsr 扩展各 op 的 `csr` 字段）。不是 op。
 //!
-//! 汇编里写名字（`mstatus`、`frm`）或 0–4095 的编号；打印时有名字的写名字（名表取自 llvm-mc RV64 +f,+d,+v 的打印结果），
-//! 没有的写十进制编号，同 llvm-mc。
+//! 汇编里写名字（`mstatus`、`frm`）或 0–4095 的编号；打印时有名字的写名字（名表取自 llvm-mc RV64 / RV32 +f,+d,+v
+//! 的打印结果），没有的写十进制编号，同 llvm-mc。RV32 多出 `cycleh`、`mstatush` … 等高半部分的名字（只有 `*_rv32` 的
+//! Zicsr op 认）。
 
 use alloc::format;
 use alloc::string::String;
@@ -13,7 +14,144 @@ use crate::{AsmCursor, ParseError};
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Csr(pub u16);
 
-/// 编号与名字，按编号排序
+/// RV32 独有的编号与名字，按编号排序
+const NAMES_RV32: &[(u16, &str)] = &[
+    (0x114, "sieh"),
+    (0x154, "siph"),
+    (0x15d, "stimecmph"),
+    (0x214, "vsieh"),
+    (0x254, "vsiph"),
+    (0x25d, "vstimecmph"),
+    (0x310, "mstatush"),
+    (0x312, "medelegh"),
+    (0x313, "midelegh"),
+    (0x314, "mieh"),
+    (0x318, "mvienh"),
+    (0x319, "mviph"),
+    (0x31a, "menvcfgh"),
+    (0x31c, "mstateen0h"),
+    (0x31d, "mstateen1h"),
+    (0x31e, "mstateen2h"),
+    (0x31f, "mstateen3h"),
+    (0x354, "miph"),
+    (0x3a1, "pmpcfg1"),
+    (0x3a3, "pmpcfg3"),
+    (0x3a5, "pmpcfg5"),
+    (0x3a7, "pmpcfg7"),
+    (0x3a9, "pmpcfg9"),
+    (0x3ab, "pmpcfg11"),
+    (0x3ad, "pmpcfg13"),
+    (0x3af, "pmpcfg15"),
+    (0x612, "hedelegh"),
+    (0x613, "hidelegh"),
+    (0x615, "htimedeltah"),
+    (0x618, "hvienh"),
+    (0x61a, "henvcfgh"),
+    (0x61c, "hstateen0h"),
+    (0x61d, "hstateen1h"),
+    (0x61e, "hstateen2h"),
+    (0x61f, "hstateen3h"),
+    (0x655, "hviph"),
+    (0x656, "hviprio1h"),
+    (0x657, "hviprio2h"),
+    (0x721, "mcyclecfgh"),
+    (0x722, "minstretcfgh"),
+    (0x723, "mhpmevent3h"),
+    (0x724, "mhpmevent4h"),
+    (0x725, "mhpmevent5h"),
+    (0x726, "mhpmevent6h"),
+    (0x727, "mhpmevent7h"),
+    (0x728, "mhpmevent8h"),
+    (0x729, "mhpmevent9h"),
+    (0x72a, "mhpmevent10h"),
+    (0x72b, "mhpmevent11h"),
+    (0x72c, "mhpmevent12h"),
+    (0x72d, "mhpmevent13h"),
+    (0x72e, "mhpmevent14h"),
+    (0x72f, "mhpmevent15h"),
+    (0x730, "mhpmevent16h"),
+    (0x731, "mhpmevent17h"),
+    (0x732, "mhpmevent18h"),
+    (0x733, "mhpmevent19h"),
+    (0x734, "mhpmevent20h"),
+    (0x735, "mhpmevent21h"),
+    (0x736, "mhpmevent22h"),
+    (0x737, "mhpmevent23h"),
+    (0x738, "mhpmevent24h"),
+    (0x739, "mhpmevent25h"),
+    (0x73a, "mhpmevent26h"),
+    (0x73b, "mhpmevent27h"),
+    (0x73c, "mhpmevent28h"),
+    (0x73d, "mhpmevent29h"),
+    (0x73e, "mhpmevent30h"),
+    (0x73f, "mhpmevent31h"),
+    (0x757, "mseccfgh"),
+    (0xb80, "mcycleh"),
+    (0xb82, "minstreth"),
+    (0xb83, "mhpmcounter3h"),
+    (0xb84, "mhpmcounter4h"),
+    (0xb85, "mhpmcounter5h"),
+    (0xb86, "mhpmcounter6h"),
+    (0xb87, "mhpmcounter7h"),
+    (0xb88, "mhpmcounter8h"),
+    (0xb89, "mhpmcounter9h"),
+    (0xb8a, "mhpmcounter10h"),
+    (0xb8b, "mhpmcounter11h"),
+    (0xb8c, "mhpmcounter12h"),
+    (0xb8d, "mhpmcounter13h"),
+    (0xb8e, "mhpmcounter14h"),
+    (0xb8f, "mhpmcounter15h"),
+    (0xb90, "mhpmcounter16h"),
+    (0xb91, "mhpmcounter17h"),
+    (0xb92, "mhpmcounter18h"),
+    (0xb93, "mhpmcounter19h"),
+    (0xb94, "mhpmcounter20h"),
+    (0xb95, "mhpmcounter21h"),
+    (0xb96, "mhpmcounter22h"),
+    (0xb97, "mhpmcounter23h"),
+    (0xb98, "mhpmcounter24h"),
+    (0xb99, "mhpmcounter25h"),
+    (0xb9a, "mhpmcounter26h"),
+    (0xb9b, "mhpmcounter27h"),
+    (0xb9c, "mhpmcounter28h"),
+    (0xb9d, "mhpmcounter29h"),
+    (0xb9e, "mhpmcounter30h"),
+    (0xb9f, "mhpmcounter31h"),
+    (0xc80, "cycleh"),
+    (0xc81, "timeh"),
+    (0xc82, "instreth"),
+    (0xc83, "hpmcounter3h"),
+    (0xc84, "hpmcounter4h"),
+    (0xc85, "hpmcounter5h"),
+    (0xc86, "hpmcounter6h"),
+    (0xc87, "hpmcounter7h"),
+    (0xc88, "hpmcounter8h"),
+    (0xc89, "hpmcounter9h"),
+    (0xc8a, "hpmcounter10h"),
+    (0xc8b, "hpmcounter11h"),
+    (0xc8c, "hpmcounter12h"),
+    (0xc8d, "hpmcounter13h"),
+    (0xc8e, "hpmcounter14h"),
+    (0xc8f, "hpmcounter15h"),
+    (0xc90, "hpmcounter16h"),
+    (0xc91, "hpmcounter17h"),
+    (0xc92, "hpmcounter18h"),
+    (0xc93, "hpmcounter19h"),
+    (0xc94, "hpmcounter20h"),
+    (0xc95, "hpmcounter21h"),
+    (0xc96, "hpmcounter22h"),
+    (0xc97, "hpmcounter23h"),
+    (0xc98, "hpmcounter24h"),
+    (0xc99, "hpmcounter25h"),
+    (0xc9a, "hpmcounter26h"),
+    (0xc9b, "hpmcounter27h"),
+    (0xc9c, "hpmcounter28h"),
+    (0xc9d, "hpmcounter29h"),
+    (0xc9e, "hpmcounter30h"),
+    (0xc9f, "hpmcounter31h"),
+];
+
+/// 编号与名字（RV32 / RV64 共有），按编号排序
 const NAMES: &[(u16, &str)] = &[
     (0x001, "fflags"),
     (0x002, "frm"),
@@ -335,27 +473,32 @@ impl Csr {
     pub const CYCLE: Self = Self(0xC00);
     pub const TIME: Self = Self(0xC01);
     pub const INSTRET: Self = Self(0xC02);
+    pub const CYCLEH: Self = Self(0xC80);
+    pub const TIMEH: Self = Self(0xC81);
+    pub const INSTRETH: Self = Self(0xC82);
 
-    /// 名字（没有名字的为 `None`）
-    pub fn name(self) -> Option<&'static str> {
-        NAMES.binary_search_by_key(&self.0, |&(n, _)| n).ok().map(|i| NAMES[i].1)
+    /// 名字（没有名字的为 `None`）；`rv32` 时也查 RV32 独有的名字
+    pub fn name(self, rv32: bool) -> Option<&'static str> {
+        let find = |t: &[(u16, &'static str)]| t.binary_search_by_key(&self.0, |&(n, _)| n).ok().map(|i| t[i].1);
+        find(NAMES).or_else(|| if rv32 { find(NAMES_RV32) } else { None })
     }
 
-    /// 名字为 `name` 的寄存器
-    pub fn by_name(name: &str) -> Option<Self> {
-        NAMES.iter().find(|&&(_, n)| n == name).map(|&(v, _)| Self(v))
+    /// 名字为 `name` 的寄存器；`rv32` 时也查 RV32 独有的名字
+    pub fn by_name(name: &str, rv32: bool) -> Option<Self> {
+        let tables: &[&[(u16, &str)]] = if rv32 { &[NAMES, NAMES_RV32] } else { &[NAMES] };
+        tables.iter().flat_map(|t| t.iter()).find(|&&(_, n)| n == name).map(|&(v, _)| Self(v))
     }
 
     /// 汇编：有名字写名字，否则十进制编号
-    pub(super) fn asm(self) -> String {
-        self.name().map_or_else(|| format!("{}", self.0), String::from)
+    pub(super) fn asm(self, rv32: bool) -> String {
+        self.name(rv32).map_or_else(|| format!("{}", self.0), String::from)
     }
 
     /// 读汇编里的名字或编号
-    pub(super) fn asm_parse(p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
+    pub(super) fn asm_parse(p: &mut AsmCursor<'_>, rv32: bool) -> Result<Self, ParseError> {
         let at = p.pos();
         let w = p.word()?;
-        if let Some(c) = Self::by_name(w) {
+        if let Some(c) = Self::by_name(w, rv32) {
             return Ok(c);
         }
         p.reset(at);
@@ -370,9 +513,14 @@ mod tests {
 
     #[test]
     fn names() {
-        assert!(NAMES.windows(2).all(|w| w[0].0 < w[1].0), "名表须按编号排序");
-        assert_eq!(Csr::FRM.name(), Some("frm"));
-        assert_eq!(Csr::by_name("mstatus"), Some(Csr(0x300)));
-        assert_eq!(Csr(0x7C0).asm(), "1984");
+        for t in [NAMES, NAMES_RV32] {
+            assert!(t.windows(2).all(|w| w[0].0 < w[1].0), "名表须按编号排序");
+        }
+        assert_eq!(Csr::FRM.name(false), Some("frm"));
+        assert_eq!(Csr::by_name("mstatus", false), Some(Csr(0x300)));
+        assert_eq!(Csr(0x7C0).asm(false), "1984");
+        assert_eq!(Csr::CYCLEH.asm(false), "3200");
+        assert_eq!(Csr::CYCLEH.asm(true), "cycleh");
+        assert_eq!(Csr::by_name("cycleh", false), None);
     }
 }

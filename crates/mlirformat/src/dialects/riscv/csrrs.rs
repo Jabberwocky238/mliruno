@@ -36,6 +36,7 @@ const FORM: Form = Form {
         Alias::new("csrr", None, true, false),
         Alias::new("csrs", None, false, true),
     ],
+    rv32: false,
 };
 
 impl From<Fields> for Csrrs {
@@ -137,6 +138,6 @@ mod tests {
 
     #[test]
     fn rejects() {
-        rejects_asm::<Csrrs>(&["csrr a0", "frcsr a0, a1"]);
+        rejects_asm::<Csrrs>(&["csrr a0", "frcsr a0, a1", "csrr a0, cycleh", "rdcycleh a0"]);
     }
 }
