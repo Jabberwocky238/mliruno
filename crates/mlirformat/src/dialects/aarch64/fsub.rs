@@ -10,18 +10,18 @@ use crate::mlir;
     "aarch64.fsub",
     format = "$rn `,` $rm attr-dict `:` type($rn) `,` type($rm) `->` type($rd)",
     asmfmt = "`fsub` $rd `,` $rn `,` $rm",
-    mcfmt = "00011110 {rd.size,rn.size,rm.size}:2 1 rm:5 0011 10 rn:5 rd:5",
-    results(rd)
+    mcfmt = "00011110 {rd.size,rn.size,rm.size}:2 1 rm:5 0011 10 rn:5 rd:5"
 )]
 #[derive(PartialEq)]
 pub struct Fsub {
     /// 源 Rn
-    #[slot(FloatReg)]
+    #[dtype(reg = FloatReg)]
     pub rn: ValueId,
     /// 源 Rm
-    #[slot(FloatReg)]
+    #[dtype(reg = FloatReg)]
     pub rm: ValueId,
     /// 结果 Rd 的寄存器（宽度 h / s / d）
+    #[dtype]
     pub rd: FloatReg,
 }
 

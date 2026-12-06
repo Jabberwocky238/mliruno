@@ -21,19 +21,17 @@ use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, ParseError, PrintError, S
 #[derive(PartialEq)]
 pub struct BCond {
     /// 读的条件标志 `!aarch64.nzcv`
-    #[slot(Nzcv)]
+    #[dtype(reg = Nzcv)]
     pub flags: ValueId,
     /// 条件（0..16）
     pub cond: Cond,
     /// 跳转目标
     pub dest: BlockId,
     /// 跳转目标的块参数
-    #[slot]
     pub dest_args: Vec<ValueId>,
     /// 落空目标（布局上的下一块）
     pub fall: BlockId,
     /// 落空目标的块参数
-    #[slot]
     pub fall_args: Vec<ValueId>,
 }
 

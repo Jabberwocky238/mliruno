@@ -13,23 +13,24 @@ use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, ParseError, PrintError, S
 #[mlir::op(
     "aarch64.sbcs",
     format = "$rn `,` $rm `,` $carry attr-dict `:` type($rn) `,` type($rm) `,` type($carry) `->` type($rd) `,` type($nzcv)",
-    mcfmt = "{rd.wide,rn.wide,rm.wide}:1 1 1 11010000 rm:5 000000 rn:5 rd:5",
-    results(rd, nzcv)
+    mcfmt = "{rd.wide,rn.wide,rm.wide}:1 1 1 11010000 rm:5 000000 rn:5 rd:5"
 )]
 #[derive(PartialEq)]
 pub struct Sbcs {
     /// 操作数 Rn（编号 31 为零寄存器）
-    #[slot(Gpr)]
+    #[dtype(reg = Gpr)]
     pub rn: ValueId,
     /// 操作数 Rm（编号 31 为零寄存器）
-    #[slot(Gpr)]
+    #[dtype(reg = Gpr)]
     pub rm: ValueId,
     /// 读入的条件标志（取进位 C）
-    #[slot(Nzcv)]
+    #[dtype(reg = Nzcv)]
     pub carry: ValueId,
     /// 结果 Rd 的寄存器（编号 31 为零寄存器）
+    #[dtype]
     pub rd: Gpr,
     /// 条件标志结果
+    #[dtype]
     pub nzcv: Nzcv,
 }
 

@@ -18,18 +18,16 @@ use crate::mlir;
 #[derive(PartialEq)]
 pub struct Cbnz {
     /// 测试的寄存器
-    #[slot(Gpr)]
+    #[dtype(reg = Gpr)]
     pub rt: ValueId,
     /// 64 位
     pub wide: bool,
     /// 跳转目标
     pub dest: BlockId,
     /// 跳转目标的块参数
-    #[slot]
     pub dest_args: Vec<ValueId>,
     /// 落空目标（布局上的下一块）
     pub fall: BlockId,
     /// 落空目标的块参数
-    #[slot]
     pub fall_args: Vec<ValueId>,
 }

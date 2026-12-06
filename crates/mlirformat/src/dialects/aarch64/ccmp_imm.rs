@@ -11,22 +11,22 @@ use crate::{UImm, mlir};
     "aarch64.ccmp_imm",
     format = "$rn `,` $flags `[` `imm` `=` $imm5 `,` `nzcv` `=` $nzcv `,` `cond` `=` $cond `]` (`wide` $wide^)? attr-dict `:` type($rn) `,` type($flags) `->` type($out)",
     asmfmt = "`ccmp` $rn `,` `#` $imm5 `,` `#` $nzcv `,` $cond",
-    mcfmt = "{wide,rn.wide}:1 1 1 11010010 imm5:5 cond:4 1 0 rn:5 0 nzcv:4",
-    results(out)
+    mcfmt = "{wide,rn.wide}:1 1 1 11010010 imm5:5 cond:4 1 0 rn:5 0 nzcv:4"
 )]
 #[derive(PartialEq)]
 pub struct CcmpImm {
     /// 64 位比较（sf）
     pub wide: bool,
     /// 比较的 Rn（编号 31 为零寄存器）
-    #[slot(Gpr)]
+    #[dtype(reg = Gpr)]
     pub rn: ValueId,
     /// 比较的 5 位无符号立即数
     pub imm5: UImm<5>,
     /// 读入的旧条件标志
-    #[slot(Nzcv)]
+    #[dtype(reg = Nzcv)]
     pub flags: ValueId,
     /// 写出的新条件标志
+    #[dtype]
     pub out: Nzcv,
     /// 条件不成立时设的标志
     pub nzcv: UImm<4>,

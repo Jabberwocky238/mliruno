@@ -10,15 +10,15 @@ use crate::mlir;
     "aarch64.rev32",
     format = "$rn attr-dict `:` type($rn) `->` type($rd)",
     asmfmt = "`rev32` $rd `,` $rn",
-    mcfmt = "1 1011010110 00000 000010 rn:5 rd:5",
-    results(rd)
+    mcfmt = "1 1011010110 00000 000010 rn:5 rd:5"
 )]
 #[derive(PartialEq)]
 pub struct Rev32 {
     /// 操作数 Rn（编号 31 为零寄存器）
-    #[slot(GprX)]
+    #[dtype(reg = GprX)]
     pub rn: ValueId,
     /// 结果 Rd 的寄存器（编号 31 为零寄存器）
+    #[dtype]
     pub rd: GprX,
 }
 

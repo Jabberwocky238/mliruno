@@ -12,18 +12,18 @@ use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, ParseError, PrintError, S
 #[mlir::op(
     "aarch64.asrv",
     format = "$rn `,` $rm attr-dict `:` type($rn) `,` type($rm) `->` type($rd)",
-    mcfmt = "{rd.wide,rn.wide,rm.wide}:1 0011010110 rm:5 001010 rn:5 rd:5",
-    results(rd)
+    mcfmt = "{rd.wide,rn.wide,rm.wide}:1 0011010110 rm:5 001010 rn:5 rd:5"
 )]
 #[derive(PartialEq)]
 pub struct Asrv {
     /// 操作数 Rn（编号 31 为零寄存器）
-    #[slot(Gpr)]
+    #[dtype(reg = Gpr)]
     pub rn: ValueId,
     /// 操作数 Rm（编号 31 为零寄存器）
-    #[slot(Gpr)]
+    #[dtype(reg = Gpr)]
     pub rm: ValueId,
     /// 结果 Rd 的寄存器（编号 31 为零寄存器）
+    #[dtype]
     pub rd: Gpr,
 }
 

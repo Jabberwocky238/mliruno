@@ -12,21 +12,21 @@ use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, ParseError, PrintError, S
 #[mlir::op(
     "aarch64.madd",
     format = "$rn `,` $rm `,` $ra attr-dict `:` type($rn) `,` type($rm) `,` type($ra) `->` type($rd)",
-    mcfmt = "{rd.wide,rn.wide,rm.wide,ra.wide}:1 0011011 000 rm:5 0 ra:5 rn:5 rd:5",
-    results(rd)
+    mcfmt = "{rd.wide,rn.wide,rm.wide,ra.wide}:1 0011011 000 rm:5 0 ra:5 rn:5 rd:5"
 )]
 #[derive(PartialEq)]
 pub struct Madd {
     /// 被乘数 Rn
-    #[slot(Gpr)]
+    #[dtype(reg = Gpr)]
     pub rn: ValueId,
     /// 乘数 Rm
-    #[slot(Gpr)]
+    #[dtype(reg = Gpr)]
     pub rm: ValueId,
     /// 累加数 Ra（编号 31 为零寄存器）
-    #[slot(Gpr)]
+    #[dtype(reg = Gpr)]
     pub ra: ValueId,
     /// 结果 Rd 的寄存器
+    #[dtype]
     pub rd: Gpr,
 }
 

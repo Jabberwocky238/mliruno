@@ -11,23 +11,23 @@ use crate::{UImm, mlir};
     "aarch64.ccmn_reg",
     format = "$rn `,` $rm `,` $flags `[` `nzcv` `=` $nzcv `,` `cond` `=` $cond `]` (`wide` $wide^)? attr-dict `:` type($rn) `,` type($rm) `,` type($flags) `->` type($out)",
     asmfmt = "`ccmn` $rn `,` $rm `,` `#` $nzcv `,` $cond",
-    mcfmt = "{wide,rn.wide,rm.wide}:1 0 1 11010010 rm:5 cond:4 0 0 rn:5 0 nzcv:4",
-    results(out)
+    mcfmt = "{wide,rn.wide,rm.wide}:1 0 1 11010010 rm:5 cond:4 0 0 rn:5 0 nzcv:4"
 )]
 #[derive(PartialEq)]
 pub struct CcmnReg {
     /// 64 位比较（sf）
     pub wide: bool,
     /// 比较的 Rn（编号 31 为零寄存器）
-    #[slot(Gpr)]
+    #[dtype(reg = Gpr)]
     pub rn: ValueId,
     /// 比较的 Rm（编号 31 为零寄存器）
-    #[slot(Gpr)]
+    #[dtype(reg = Gpr)]
     pub rm: ValueId,
     /// 读入的旧条件标志
-    #[slot(Nzcv)]
+    #[dtype(reg = Nzcv)]
     pub flags: ValueId,
     /// 写出的新条件标志
+    #[dtype]
     pub out: Nzcv,
     /// 条件不成立时设的标志
     pub nzcv: UImm<4>,

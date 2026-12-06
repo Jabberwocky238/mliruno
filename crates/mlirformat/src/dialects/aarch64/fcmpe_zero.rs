@@ -11,17 +11,17 @@ use crate::mlir;
     "aarch64.fcmpe_zero",
     format = "$rn `[` `size` `=` $size `]` attr-dict `:` type($rn) `->` type($nzcv)",
     asmfmt = "`fcmpe` $rn `,` `#0.0`",
-    mcfmt = "00011110 {size,rn.size}:2 1 00000 001000 rn:5 11000",
-    results(nzcv)
+    mcfmt = "00011110 {size,rn.size}:2 1 00000 001000 rn:5 11000"
 )]
 #[derive(PartialEq)]
 pub struct FcmpeZero {
     /// 源 Rn
-    #[slot(FloatReg)]
+    #[dtype(reg = FloatReg)]
     pub rn: ValueId,
     /// 比较宽度（h / s / d）
     pub size: FpSize,
     /// 比较结果：条件标志
+    #[dtype]
     pub nzcv: Nzcv,
 }
 

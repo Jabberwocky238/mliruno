@@ -19,6 +19,5 @@ pub struct B {
     /// 跳转目标
     pub dest: BlockId,
     /// 跳转目标的块参数
-    #[slot]
     pub dest_args: Vec<ValueId>,
 }

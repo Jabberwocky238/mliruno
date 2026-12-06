@@ -11,20 +11,20 @@ use crate::mlir;
     "aarch64.fcmpe",
     format = "$rn `,` $rm `[` `size` `=` $size `]` attr-dict `:` type($rn) `,` type($rm) `->` type($nzcv)",
     asmfmt = "`fcmpe` $rn `,` $rm",
-    mcfmt = "00011110 {size,rn.size,rm.size}:2 1 rm:5 001000 rn:5 10000",
-    results(nzcv)
+    mcfmt = "00011110 {size,rn.size,rm.size}:2 1 rm:5 001000 rn:5 10000"
 )]
 #[derive(PartialEq)]
 pub struct Fcmpe {
     /// 源 Rn
-    #[slot(FloatReg)]
+    #[dtype(reg = FloatReg)]
     pub rn: ValueId,
     /// 源 Rm
-    #[slot(FloatReg)]
+    #[dtype(reg = FloatReg)]
     pub rm: ValueId,
     /// 比较宽度（h / s / d）
     pub size: FpSize,
     /// 比较结果：条件标志
+    #[dtype]
     pub nzcv: Nzcv,
 }
 

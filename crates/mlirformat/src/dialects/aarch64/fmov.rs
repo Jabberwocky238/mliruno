@@ -10,15 +10,15 @@ use crate::mlir;
     "aarch64.fmov",
     format = "$rn attr-dict `:` type($rn) `->` type($rd)",
     asmfmt = "`fmov` $rd `,` $rn",
-    mcfmt = "00011110 {rd.size,rn.size}:2 1 000000 10000 rn:5 rd:5",
-    results(rd)
+    mcfmt = "00011110 {rd.size,rn.size}:2 1 000000 10000 rn:5 rd:5"
 )]
 #[derive(PartialEq)]
 pub struct Fmov {
     /// 源 Rn
-    #[slot(FloatReg)]
+    #[dtype(reg = FloatReg)]
     pub rn: ValueId,
     /// 结果 Rd 的寄存器（宽度 h / s / d，与源同宽）
+    #[dtype]
     pub rd: FloatReg,
 }
 

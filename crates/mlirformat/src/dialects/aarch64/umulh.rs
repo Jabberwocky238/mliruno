@@ -10,18 +10,18 @@ use crate::mlir;
     "aarch64.umulh",
     format = "$rn `,` $rm attr-dict `:` type($rn) `,` type($rm) `->` type($rd)",
     asmfmt = "`umulh` $rd `,` $rn `,` $rm",
-    mcfmt = "1 0011011 110 rm:5 0 11111 rn:5 rd:5",
-    results(rd)
+    mcfmt = "1 0011011 110 rm:5 0 11111 rn:5 rd:5"
 )]
 #[derive(PartialEq)]
 pub struct Umulh {
     /// 被乘数 Rn
-    #[slot(GprX)]
+    #[dtype(reg = GprX)]
     pub rn: ValueId,
     /// 乘数 Rm
-    #[slot(GprX)]
+    #[dtype(reg = GprX)]
     pub rm: ValueId,
     /// 结果 Rd 的寄存器（只有 X）
+    #[dtype]
     pub rd: GprX,
 }
 

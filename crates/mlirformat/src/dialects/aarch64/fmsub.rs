@@ -10,21 +10,21 @@ use crate::mlir;
     "aarch64.fmsub",
     format = "$rn `,` $rm `,` $ra attr-dict `:` type($rn) `,` type($rm) `,` type($ra) `->` type($rd)",
     asmfmt = "`fmsub` $rd `,` $rn `,` $rm `,` $ra",
-    mcfmt = "00011111 {rd.size,rn.size,rm.size,ra.size}:2 0 rm:5 1 ra:5 rn:5 rd:5",
-    results(rd)
+    mcfmt = "00011111 {rd.size,rn.size,rm.size,ra.size}:2 0 rm:5 1 ra:5 rn:5 rd:5"
 )]
 #[derive(PartialEq)]
 pub struct Fmsub {
     /// 源 Rn
-    #[slot(FloatReg)]
+    #[dtype(reg = FloatReg)]
     pub rn: ValueId,
     /// 源 Rm
-    #[slot(FloatReg)]
+    #[dtype(reg = FloatReg)]
     pub rm: ValueId,
     /// 源 Ra（加数）
-    #[slot(FloatReg)]
+    #[dtype(reg = FloatReg)]
     pub ra: ValueId,
     /// 结果 Rd 的寄存器（宽度 h / s / d）
+    #[dtype]
     pub rd: FloatReg,
 }
 

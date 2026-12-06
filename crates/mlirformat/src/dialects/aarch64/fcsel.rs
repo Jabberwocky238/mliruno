@@ -12,21 +12,21 @@ use crate::mlir;
     "aarch64.fcsel",
     format = "$rn `,` $rm `,` $flags `[` `cond` `=` $cond `]` attr-dict `:` type($rn) `,` type($rm) `,` type($flags) `->` type($rd)",
     asmfmt = "`fcsel` $rd `,` $rn `,` $rm `,` $cond",
-    mcfmt = "00011110 {rd.size,rn.size,rm.size}:2 1 rm:5 cond:4 11 rn:5 rd:5",
-    results(rd)
+    mcfmt = "00011110 {rd.size,rn.size,rm.size}:2 1 rm:5 cond:4 11 rn:5 rd:5"
 )]
 #[derive(PartialEq)]
 pub struct Fcsel {
     /// 条件成立时取的 Rn
-    #[slot(FloatReg)]
+    #[dtype(reg = FloatReg)]
     pub rn: ValueId,
     /// 条件不成立时取的 Rm
-    #[slot(FloatReg)]
+    #[dtype(reg = FloatReg)]
     pub rm: ValueId,
     /// 读入的条件标志（`!aarch64.nzcv`）
-    #[slot(Nzcv)]
+    #[dtype(reg = Nzcv)]
     pub flags: ValueId,
     /// 结果 Rd 的寄存器（宽度 h / s / d）
+    #[dtype]
     pub rd: FloatReg,
     /// 条件编码 0..=15
     pub cond: Cond,

@@ -15,18 +15,18 @@ use crate::mlir;
     "aarch64.udiv",
     format = "$rn `,` $rm attr-dict `:` type($rn) `,` type($rm) `->` type($rd)",
     asmfmt = "`udiv` $rd `,` $rn `,` $rm",
-    mcfmt = "{rd.wide,rn.wide,rm.wide}:1 0011010110 rm:5 000010 rn:5 rd:5",
-    results(rd)
+    mcfmt = "{rd.wide,rn.wide,rm.wide}:1 0011010110 rm:5 000010 rn:5 rd:5"
 )]
 #[derive(PartialEq)]
 pub struct Udiv {
     /// 操作数 Rn
-    #[slot(Gpr)]
+    #[dtype(reg = Gpr)]
     pub rn: ValueId,
     /// 操作数 Rm
-    #[slot(Gpr)]
+    #[dtype(reg = Gpr)]
     pub rm: ValueId,
     /// 结果 Rd 的寄存器
+    #[dtype]
     pub rd: Gpr,
 }
 

@@ -12,21 +12,21 @@ use crate::mlir;
     "aarch64.csel",
     format = "$rn `,` $rm `,` $flags `[` `cond` `=` $cond `]` attr-dict `:` type($rn) `,` type($rm) `,` type($flags) `->` type($rd)",
     asmfmt = "`csel` $rd `,` $rn `,` $rm `,` $cond",
-    mcfmt = "{rd.wide,rn.wide,rm.wide}:1 0 0 11010100 rm:5 cond:4 0 0 rn:5 rd:5",
-    results(rd)
+    mcfmt = "{rd.wide,rn.wide,rm.wide}:1 0 0 11010100 rm:5 cond:4 0 0 rn:5 rd:5"
 )]
 #[derive(PartialEq)]
 pub struct Csel {
     /// 条件成立时取的 Rn（编号 31 为零寄存器）
-    #[slot(Gpr)]
+    #[dtype(reg = Gpr)]
     pub rn: ValueId,
     /// 条件不成立时取的 Rm（编号 31 为零寄存器），先变换
-    #[slot(Gpr)]
+    #[dtype(reg = Gpr)]
     pub rm: ValueId,
     /// 读入的条件标志（`!aarch64.nzcv`）
-    #[slot(Nzcv)]
+    #[dtype(reg = Nzcv)]
     pub flags: ValueId,
     /// 结果 Rd 的寄存器（编号 31 为零寄存器）
+    #[dtype]
     pub rd: Gpr,
     /// 条件编码 0..=15
     pub cond: Cond,

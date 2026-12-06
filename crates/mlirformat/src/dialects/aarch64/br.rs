@@ -16,7 +16,7 @@ use crate::mlir;
 #[derive(PartialEq)]
 pub struct Br {
     /// 跳转地址
-    #[slot(GprX)]
+    #[dtype(reg = GprX)]
     pub rn: ValueId,
 }
 

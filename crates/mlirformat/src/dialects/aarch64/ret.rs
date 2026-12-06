@@ -18,7 +18,7 @@ use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, ParseError, PrintError, S
 #[derive(PartialEq)]
 pub struct Ret {
     /// 返回地址
-    #[slot(GprX)]
+    #[dtype(reg = GprX)]
     pub rn: ValueId,
 }
 
