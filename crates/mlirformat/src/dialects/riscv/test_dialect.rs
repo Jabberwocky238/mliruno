@@ -487,6 +487,32 @@ fn implicit_operands() {
     assert!(ds.parse(&ctx, &bad, &moremath::ThreadSingle).is_err());
 }
 
+/// Zicsr：整段汇编（含别名）经方言往返，编码逐字节同 llvm-mc（-triple=riscv64 -mattr=+f -show-encoding）
+#[test]
+fn zicsr() {
+    let asm = "csrrw a0, mstatus, a1\ncsrw mstatus, a1\nfscsr a0, a1\nfsrm a1\nfsflags a2\ncsrr a0, mstatus\nfrcsr a0\nfrrm a1\nfrflags a2\nrdcycle a3\nrdtime a4\nrdinstret a5\ncsrs mstatus, a1\ncsrrs a0, mstatus, a1\ncsrc mstatus, a1\ncsrrc a0, mstatus, a1\ncsrrwi a0, mstatus, 5\ncsrwi mstatus, 5\nfsrmi a0, 3\nfsrmi 3\nfsflagsi 1\ncsrsi mstatus, 8\ncsrrsi a0, frm, 1\ncsrci mstatus, 8\ncsrrci a0, mstatus, 8\ncsrr a0, 1984\n";
+    let expect: &[u8] = &[0x73, 0x95, 0x05, 0x30, 0x73, 0x90, 0x05, 0x30, 0x73, 0x95, 0x35, 0x00, 0x73, 0x90, 0x25, 0x00, 0x73, 0x10, 0x16, 0x00, 0x73, 0x25, 0x00, 0x30, 0x73, 0x25, 0x30, 0x00, 0xF3, 0x25, 0x20, 0x00, 0x73, 0x26, 0x10, 0x00, 0xF3, 0x26, 0x00, 0xC0, 0x73, 0x27, 0x10, 0xC0, 0xF3, 0x27, 0x20, 0xC0, 0x73, 0xA0, 0x05, 0x30, 0x73, 0xA5, 0x05, 0x30, 0x73, 0xB0, 0x05, 0x30, 0x73, 0xB5, 0x05, 0x30, 0x73, 0xD5, 0x02, 0x30, 0x73, 0xD0, 0x02, 0x30, 0x73, 0xD5, 0x21, 0x00, 0x73, 0xD0, 0x21, 0x00, 0x73, 0xD0, 0x10, 0x00, 0x73, 0x60, 0x04, 0x30, 0x73, 0xE5, 0x20, 0x00, 0x73, 0x70, 0x04, 0x30, 0x73, 0x75, 0x04, 0x30, 0x73, 0x25, 0x00, 0x7C];
+    let ctx = Context::new();
+    let ds = dialects();
+    let mut ssa = SsaCfg::new();
+    let r = in_func(&mut ssa, |s, r| {
+        ds.parse_asm("riscv", &ctx, s, r, asm).unwrap();
+    });
+    assert_eq!(mc_bytes(&ds, &ctx, &ssa, r), expect);
+    assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), asm);
+
+    let ir = ds.print(&ctx, &ssa, false, &moremath::ThreadSingle);
+    assert!(ir.contains("riscv.csrrwi [csr = 768, uimm = 5] : -> !riscv.x<10>"), "{ir}");
+    let back = ds.parse(&ctx, &ir, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    assert_eq!(ds.print(&ctx, &back, false, &moremath::ThreadSingle), ir);
+    assert_eq!(mc_bytes(&ds, &ctx, &back, func_body(&back)), expect);
+
+    let mut m = SsaCfg::new();
+    let mr = m.create_region();
+    ds.parse_mc("riscv", &ctx, &mut m, mr, expect).unwrap();
+    assert_eq!(ds.print_asm(&ctx, &m, mr).unwrap(), asm);
+}
+
 /// Zba / Zbb / Zbs / Zicond：整段汇编经方言（解码表）往返，编码逐字节同 llvm-mc
 /// （-triple=riscv64 -mattr=+zba,+zbb,+zbs,+zicond -show-encoding）
 #[test]

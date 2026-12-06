@@ -10,7 +10,11 @@
 //!   单 / 双精度分开成 op（同 `add` / `addw`）。
 //! - `%pcrel_lo(.Lpcrel_hiN)` 同 LLVM：引用挂在配对 `auipc` 前的指令标签（不开块）；IR 里是 `auipc` 的结果值，
 //!   fixup 目标是那条 op（[`Target::Op`](crate::Target::Op)，整段编码后换成偏移）。
-//! - 尚未做：浮点状态（`fflags` / `frm`）建模、多条指令的 `li` / `la`。
+//! - 扩展是否启用就看它的 op 有没有注册，没有开关：[`Riscv::default`] 是 RV64G（I、M、A、F、D、Zicsr），
+//!   其余扩展各有注册函数（[`Riscv::register_c`]、`register_zba` …）。C 扩展的压缩指令是独立的 op（`c_addi` …），
+//!   注册了基础 op 才编成 16 位。
+//! - Zicsr：控制状态寄存器编号是 [`Csr`]，汇编写名字（`mstatus`、`frm`）；别名 `csrr`、`frrm`、`fsrmi` … 同 llvm-mc。
+//! - 尚未做：浮点状态（`fflags` / `frm`）作隐式 operand 建模、多条指令的 `li` / `la`。
 
 mod add;
 mod add_uw;
@@ -92,6 +96,13 @@ mod clzw;
 mod common;
 mod cpop;
 mod cpopw;
+mod csr;
+mod csrrc;
+mod csrrci;
+mod csrrs;
+mod csrrsi;
+mod csrrw;
+mod csrrwi;
 mod ctz;
 mod ctzw;
 mod czero_eqz;
@@ -262,6 +273,7 @@ mod test_dialect;
 #[cfg(test)]
 mod test_util;
 mod zext_h;
+mod zicsr;
 
 use crate::{Dialect, OpTable};
 
@@ -342,6 +354,13 @@ pub use clz::Clz;
 pub use clzw::Clzw;
 pub use cpop::Cpop;
 pub use cpopw::Cpopw;
+pub use csr::Csr;
+pub use csrrc::Csrrc;
+pub use csrrci::Csrrci;
+pub use csrrs::Csrrs;
+pub use csrrsi::Csrrsi;
+pub use csrrw::Csrrw;
+pub use csrrwi::Csrrwi;
 pub use ctz::Ctz;
 pub use ctzw::Ctzw;
 pub use czero_eqz::CzeroEqz;
@@ -976,6 +995,25 @@ impl Default for Riscv {
         d.register_op::<Ebreak>();
         d.register_asm::<Ebreak>();
         d.register_mc::<Ebreak>();
+        // Zicsr（G 含 Zicsr）
+        d.register_op::<Csrrw>();
+        d.register_asm::<Csrrw>();
+        d.register_mc::<Csrrw>();
+        d.register_op::<Csrrs>();
+        d.register_asm::<Csrrs>();
+        d.register_mc::<Csrrs>();
+        d.register_op::<Csrrc>();
+        d.register_asm::<Csrrc>();
+        d.register_mc::<Csrrc>();
+        d.register_op::<Csrrwi>();
+        d.register_asm::<Csrrwi>();
+        d.register_mc::<Csrrwi>();
+        d.register_op::<Csrrsi>();
+        d.register_asm::<Csrrsi>();
+        d.register_mc::<Csrrsi>();
+        d.register_op::<Csrrci>();
+        d.register_asm::<Csrrci>();
+        d.register_mc::<Csrrci>();
         d.register_op::<Fence>();
         d.register_asm::<Fence>();
         d.register_mc::<Fence>();

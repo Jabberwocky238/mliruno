@@ -14,11 +14,6 @@ use super::common::asm_int;
 use super::reg::{Fpr, Gpr, Reg};
 use crate::{AsmCursor, McOut, ParseError, PrintError};
 
-/// 机器码开头是 16 位压缩指令（最低两位不是 11）
-pub(super) const fn is_compressed(word: u64) -> bool {
-    word & 3 != 3
-}
-
 /// 一种 16 位形式
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Rvc {
