@@ -964,9 +964,26 @@ impl<'s, 'a> Cursor<'s, 'a> {
         if ssa.last_op(last).is_some_and(|o| ssa.name(o) == terminator) {
             return;
         }
-        let state = OperationState { kind: self.dialects.kind_of(terminator), ..OperationState::default() };
+        let regions = self.dialects.lookup(terminator).map(|e| e.default_state().regions).unwrap_or_default();
+        let state = OperationState { kind: self.dialects.kind_of(terminator), regions, ..OperationState::default() };
         let t = ssa.create(terminator, state);
+        // 带 region 的终结符（`scf.forall.in_parallel`）：各 region 建一个空块（同 MLIR 的 build）
+        for r in ssa.regions(t).to_vec() {
+            if ssa.blocks(r).is_empty() {
+                ssa.add_block(r);
+            }
+        }
         ssa.insert(t, At::End(last));
+    }
+
+    /// 正在读的 op 中 region 在文本里的顺序与它们的序号不同时（如 `scf.index_switch` 的 default 写在最后、却是第 0 个）：
+    /// 把最后读到的 region 挪到最前
+    pub fn move_last_region_first(&mut self) {
+        if let Some(f) = self.frames.last_mut()
+            && let Some(r) = f.regions.pop()
+        {
+            f.regions.insert(0, r);
+        }
     }
 
     /// 正在读的 op 的一个空 region（文本里没有写，如没有函数体的 `func.func` 声明）

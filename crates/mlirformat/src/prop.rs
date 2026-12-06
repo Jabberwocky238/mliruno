@@ -610,9 +610,14 @@ const DYNAMIC: i64 = i64::MIN;
 
 /// `index_list`：`[%a, 4, %b]` 读成动态值与静态数组（动态处为 `i64::MIN`）；动态值的类型由格式的类型变量给出
 pub fn parse_index_list<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut crate::SsaCfg<'a>) -> Result<(Vec<mlircontext::ValueId>, Attribute<'static>), ParseError> {
+    parse_index_list_in(p, ssa, "[", "]")
+}
+
+/// 同 [`parse_index_list`]，括号为 `open` / `close`（`scf.forall` 的 `(%a, 4)`）
+pub fn parse_index_list_in<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut crate::SsaCfg<'a>, open: &str, close: &str) -> Result<(Vec<mlircontext::ValueId>, Attribute<'static>), ParseError> {
     let mut dynamic = Vec::new();
-    p.expect("[")?;
-    let values = p.list("]", |p| {
+    p.expect(open)?;
+    let values = p.list(close, |p| {
         p.ws();
         if p.peek() == Some(b'%') {
             dynamic.push(p.value(ssa)?);
@@ -627,7 +632,12 @@ pub fn parse_index_list<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut crate::SsaCfg<'a>)
 
 /// `index_list` 的打印：静态数组的 `i64::MIN` 处依次写动态值
 pub fn print_index_list(p: &crate::Printer<'_>, dynamic: &[mlircontext::ValueId], statics: &Attribute<'_>) -> String {
-    let Attribute::DenseArray { values, .. } = statics else { return String::from("[]") };
+    print_index_list_in(p, dynamic, statics, "[", "]")
+}
+
+/// 同 [`print_index_list`]，括号为 `open` / `close`
+pub fn print_index_list_in(p: &crate::Printer<'_>, dynamic: &[mlircontext::ValueId], statics: &Attribute<'_>, open: &str, close: &str) -> String {
+    let Attribute::DenseArray { values, .. } = statics else { return format!("{open}{close}") };
     let mut d = dynamic.iter();
     let parts: Vec<String> = values
         .iter()
@@ -636,5 +646,5 @@ pub fn print_index_list(p: &crate::Printer<'_>, dynamic: &[mlircontext::ValueId]
             _ => String::from(&**v),
         })
         .collect();
-    format!("[{}]", parts.join(", "))
+    format!("{open}{}{close}", parts.join(", "))
 }

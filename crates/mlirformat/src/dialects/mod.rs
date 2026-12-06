@@ -3,6 +3,7 @@
 pub mod aarch64;
 pub mod arith;
 pub mod builtin;
+pub mod scf;
 pub mod cf;
 pub mod func;
 pub mod sparse_tensor;

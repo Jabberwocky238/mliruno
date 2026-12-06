@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use mlircontext::Context;
-use mlirformat::dialects::{arith, builtin, cf, func, gpu, linalg, llvm, sparse_tensor};
+use mlirformat::dialects::{arith, builtin, cf, func, gpu, linalg, llvm, scf, sparse_tensor};
 use mlirformat::{Dialect, Dialects};
 
 const STACK: usize = 64 << 20;
@@ -234,9 +234,23 @@ fn registered() -> (Dialects, Vec<&'static str>) {
     c.register_op::<cf::Br>();
     c.register_op::<cf::CondBr>();
     c.register_op::<cf::Switch>();
+    let mut s = scf::ScfDialect::default();
+    s.register_op::<scf::ConditionOp>();
+    s.register_op::<scf::ExecuteRegion>();
+    s.register_op::<scf::ForallOp>();
+    s.register_op::<scf::InParallelOp>();
+    s.register_op::<scf::For>();
+    s.register_op::<scf::If>();
+    s.register_op::<scf::IndexSwitch>();
+    s.register_op::<scf::ParallelOp>();
+    s.register_op::<scf::ReduceOp>();
+    s.register_op::<scf::ReduceReturnOp>();
+    s.register_op::<scf::While>();
+    s.register_op::<scf::YieldOp>();
     let mut d = Dialects::new();
     d.add(b);
     d.add(c);
+    d.add(s);
     d.add(l);
     d.add(g);
     d.add(f);
@@ -244,7 +258,7 @@ fn registered() -> (Dialects, Vec<&'static str>) {
     // 只带别名规则（op 尚未搬入）
     d.add(sparse_tensor::SparseTensorDialect::default());
     d.add(llvm::LlvmDialect::default());
-    (d, vec!["builtin", "func", "arith", "cf", "gpu", "linalg"])
+    (d, vec!["builtin", "func", "arith", "cf", "gpu", "linalg", "scf"])
 }
 
 fn dir(kind: &str) -> PathBuf {

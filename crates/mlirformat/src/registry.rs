@@ -55,6 +55,9 @@ pub trait OpUNO: Send + Sync {
 
     /// 把（临时拼出的）`op` 经结构体读一遍再写回：补齐缺省属性、整理分组；转不成结构体时为 `None`
     fn restate<'a>(&self, op: &Operation<'_>) -> Option<OperationState<'a>>;
+
+    /// 结构体缺省值（`Default`）的状态：读入时补隐式终结符用（region 个数等）
+    fn default_state<'a>(&self) -> OperationState<'a>;
 }
 
 /// op 结构体的汇编读写一面（实现了 [`AsmParse`] / [`AsmPrint`] 的 op 结构体自动实现），表里存的同样是结构体本身
@@ -128,6 +131,10 @@ where
 
     fn restate<'a>(&self, op: &Operation<'_>) -> Option<OperationState<'a>> {
         T::try_from(op).ok().map(|t| <T as Op<'a>>::state(&t))
+    }
+
+    fn default_state<'a>(&self) -> OperationState<'a> {
+        <T as Op<'a>>::state(&T::default())
     }
 }
 
