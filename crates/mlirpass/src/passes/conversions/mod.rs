@@ -20,6 +20,8 @@ mod math_to_llvm;
 mod memref_to_llvm;
 mod reconcile;
 mod scf_to_cf;
+#[cfg(test)]
+mod test_to_llvm;
 mod ub_to_llvm;
 
 use alloc::string::{String, ToString};
@@ -49,18 +51,35 @@ pub use ub_to_llvm::UbToLlvm;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LlvmTypes {
     index: u32,
+    pointer: u32,
 }
 
 impl Default for LlvmTypes {
     fn default() -> Self {
-        Self { index: 64 }
+        Self { index: 64, pointer: 64 }
     }
 }
 
 impl LlvmTypes {
     /// `index` 转成 `bits` 位整数
     pub fn new(bits: u32) -> Self {
-        Self { index: bits }
+        Self { index: bits, pointer: 64 }
+    }
+
+    /// 指针位宽（MLIR 取自数据布局，缺省 64）：只用来算无秩描述符背后那块内存的字节数
+    pub fn pointer_bits(mut self, bits: u32) -> Self {
+        self.pointer = bits;
+        self
+    }
+
+    /// 指针的字节数
+    pub fn pointer_bytes(&self) -> i64 {
+        i64::from(self.pointer.div_ceil(8))
+    }
+
+    /// `index` 的字节数
+    pub fn index_bytes(&self) -> i64 {
+        i64::from(self.index.div_ceil(8))
     }
 
     /// `index` 的位宽
@@ -78,6 +97,44 @@ impl LlvmTypes {
         mlirformat::Cursor::fixed_type("!llvm.ptr")
     }
 
+    /// 地址空间 `space` 的指针：`!llvm.ptr<N>`（0 写成 `!llvm.ptr`）
+    pub fn ptr_in(&self, space: u32) -> Type<'static> {
+        if space == 0 { self.ptr() } else { mlirformat::Cursor::fixed_type(&alloc::format!("!llvm.ptr<{space}>")) }
+    }
+
+    /// memref（有秩或无秩）的地址空间，同 MLIR `getMemRefAddressSpace`：没写为 0，整数为它的值；
+    /// 别的属性或不是 memref 为 `None`（转不了）
+    pub fn memref_space(&self, ty: &Type<'_>) -> Option<u32> {
+        let Type::Shaped(s) = ty else { return None };
+        if s.kind != ShapedKind::MemRef {
+            return None;
+        }
+        match s.memory_space() {
+            None => Some(0),
+            Some(Attribute::Int { lit, ty: None | Some(Type::Index | Type::Integer { signedness: mlircontext::Signedness::Signless, .. }) }) => lit.parse().ok(),
+            Some(_) => None,
+        }
+    }
+
+    /// 无秩 memref（`memref<*xT>`）
+    pub fn is_unranked_memref(&self, ty: &Type<'_>) -> bool {
+        matches!(ty, Type::Shaped(s) if s.kind == ShapedKind::MemRef && s.shape.is_none())
+    }
+
+    /// 无秩 memref 的描述符 `!llvm.struct<(iN, ptr)>`：秩与指向有秩描述符的指针（同 MLIR，不随地址空间变）
+    pub fn unranked_descriptor(&self) -> Type<'static> {
+        mlirformat::Cursor::fixed_type(&alloc::format!("!llvm.struct<(i{}, ptr)>", self.index))
+    }
+
+    /// memref 类型（有秩或无秩）转成的描述符；地址空间转不了为 `None`
+    pub fn memref_descriptor(&self, ty: &Type<'_>) -> Option<Type<'static>> {
+        let space = self.memref_space(ty)?;
+        if self.is_unranked_memref(ty) {
+            return Some(self.unranked_descriptor());
+        }
+        Some(self.descriptor_in(self.memref_rank(ty)?, space))
+    }
+
     /// 有秩 memref 的秩；不是有秩 memref 为 `None`
     pub fn memref_rank(&self, ty: &Type<'_>) -> Option<usize> {
         match ty {
@@ -89,18 +146,29 @@ impl LlvmTypes {
     /// 秩为 `rank` 的 memref 描述符：`!llvm.struct<(ptr, ptr, iN, array<R x iN>, array<R x iN>)>`
     /// （分配的指针、对齐的指针、偏移、各维大小、各维步长；秩 0 没有后两项）
     pub fn descriptor(&self, rank: usize) -> Type<'static> {
+        self.descriptor_in(rank, 0)
+    }
+
+    /// 同 [`LlvmTypes::descriptor`]，两个指针在地址空间 `space`（`ptr<N>`）
+    pub fn descriptor_in(&self, rank: usize, space: u32) -> Type<'static> {
         let i = self.index;
+        let p = if space == 0 { String::from("ptr") } else { alloc::format!("ptr<{space}>") };
         let text = if rank == 0 {
-            alloc::format!("!llvm.struct<(ptr, ptr, i{i})>")
+            alloc::format!("!llvm.struct<({p}, {p}, i{i})>")
         } else {
-            alloc::format!("!llvm.struct<(ptr, ptr, i{i}, array<{rank} x i{i}>, array<{rank} x i{i}>)>")
+            alloc::format!("!llvm.struct<({p}, {p}, i{i}, array<{rank} x i{i}>, array<{rank} x i{i}>)>")
         };
         mlirformat::Cursor::fixed_type(&text)
     }
 
     /// 描述符展开成标量时各项的类型（函数签名里 memref 参数这样传）
     pub fn descriptor_fields(&self, rank: usize) -> Vec<Type<'static>> {
-        let mut v = alloc::vec![self.ptr(), self.ptr(), self.index()];
+        self.descriptor_fields_in(rank, 0)
+    }
+
+    /// 同 [`LlvmTypes::descriptor_fields`]，指针在地址空间 `space`
+    pub fn descriptor_fields_in(&self, rank: usize, space: u32) -> Vec<Type<'static>> {
+        let mut v = alloc::vec![self.ptr_in(space), self.ptr_in(space), self.index()];
         v.extend((0..2 * rank).map(|_| self.index()));
         v
     }
@@ -126,8 +194,10 @@ impl LlvmTypes {
 
     /// 转换后的类型；不需要转的原样返回
     pub fn convert(&self, ty: &Type<'_>) -> Type<'static> {
-        if let Some(rank) = self.memref_rank(ty) {
-            return self.descriptor(rank);
+        if let Type::Shaped(s) = ty
+            && s.kind == ShapedKind::MemRef
+        {
+            return self.memref_descriptor(ty).unwrap_or_else(|| ty.clone().into_static());
         }
         match ty {
             Type::Index => self.index(),
@@ -211,6 +281,33 @@ impl Cast {
     {
         let n = rw.create(t, before);
         rw.ssa().result(n, 0)
+    }
+}
+
+/// 在模块（`root`）开头补上还没有的运行时函数声明（`malloc` / `free` / `memrefCopy`，签名同 MLIR）
+pub(super) fn declare_runtime(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, t: &LlvmTypes, needed: &alloc::collections::BTreeSet<&'static str>) {
+    use mlirformat::dialects::llvm;
+    let Some(&r) = ssa.regions(root).first() else { return };
+    let Some(&top) = ssa.blocks(r).first() else { return };
+    let existing: Vec<String> = ssa
+        .block_ops(top)
+        .filter_map(|o| ssa.get::<llvm::LLVMFuncOp>(o))
+        .filter_map(|f| match f.sym_name {
+            Attribute::Str { lit, .. } => Some(String::from(&*lit)),
+            _ => None,
+        })
+        .collect();
+    let mut b = Build::new(ssa, cx.dialects());
+    for &name in needed {
+        if existing.iter().any(|e| e == name) {
+            continue;
+        }
+        let ty = match name {
+            "malloc" => t.func_type(&[t.index()], &[t.ptr()]),
+            "memrefCopy" => t.func_type(&[t.index(), t.ptr(), t.ptr()], &[]),
+            _ => t.func_type(&[t.ptr()], &[]),
+        };
+        b.op(&llvm::LLVMFuncOp { sym_name: Attribute::Str { lit: Str::from(name), ty: None }, function_type: Attribute::Type(ty), ..Default::default() }, At::Start(top));
     }
 }
 
@@ -361,6 +458,30 @@ impl<'s, 'a> Build<'s, 'a> {
         let name = alloc::format!("{}.{}", T::DIALECT, T::NAME);
         let mut st = t.state();
         st.kind = self.dialects.kind_of(&name);
+        let op = self.ssa.create(name, st);
+        self.ssa.insert(op, at);
+        op
+    }
+
+    /// 同 [`Build::op`]，另把 `extra` 写进 props（同名的替换）：用于按名字给出的固有属性
+    pub(super) fn op_with_props<T: Op<'a>>(&mut self, t: &T, extra: Vec<mlircontext::NamedAttr<'a>>, at: At) -> OpId {
+        let name = alloc::format!("{}.{}", T::DIALECT, T::NAME);
+        let mut st = t.state();
+        st.kind = self.dialects.kind_of(&name);
+        if !extra.is_empty() {
+            let props = &mut st.props;
+            let mut list = match props.take() {
+                Some(Attribute::Dict(v)) => v,
+                _ => Vec::new(),
+            };
+            for a in extra {
+                match list.iter_mut().find(|x| x.name == a.name) {
+                    Some(x) => *x = a,
+                    None => list.push(a),
+                }
+            }
+            *props = Some(Attribute::Dict(list));
+        }
         let op = self.ssa.create(name, st);
         self.ssa.insert(op, at);
         op
