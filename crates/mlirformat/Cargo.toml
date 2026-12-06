@@ -1,12 +1,12 @@
 [package]
 name = "mlirformat"
-version = "0.14.0"
+version = "0.15.0"
 edition = "2024"
 description = "mliruno 格式层：MC / Asm / IR 三种模式的解析与打印，以及 SsaCfg"
 license = "MIT"
 
 [dependencies]
 smallvec = { version = "1.15", features = ["union", "const_generics"] }
-mlircontext = "=0.2.0"
-mlirformat-macros = "=0.14.0"
-moremath = { version = "=0.2.3", features = ["alloc"] }
+mlircontext = "=0.3.0"
+mlirformat-macros = "=0.15.0"
+moremath = { version = "=0.2.4", features = ["alloc"] }

@@ -1,6 +1,6 @@
 [package]
 name = "moremath-macros"
-version = "0.2.3"
+version = "0.2.4"
 edition = "2024"
 description = "moremath 的 proc-macro：bit! / pack! / pick!（位段取值、位段拼字、条件运算符）"
 license = "MIT"

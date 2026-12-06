@@ -1,15 +1,15 @@
 [package]
 name = "mlirpass"
-version = "0.17.0"
+version = "0.18.0"
 edition = "2024"
 description = "mliruno IR 变换：Pass / PassManager，按 op 嵌套原生并行"
 license = "MIT"
 
 [dependencies]
-mlirformat = "=0.14.0"
-mlircontext = "=0.2.0"
-moremath = { version = "=0.2.3", features = ["alloc"] }
+mlirformat = "=0.15.0"
+mlircontext = "=0.3.0"
+moremath = { version = "=0.2.4", features = ["alloc"] }
 
 [dev-dependencies]
 # 测试里用线程池 ThreadMulti
-moremath = { version = "=0.2.3", features = ["std"] }
+moremath = { version = "=0.2.4", features = ["std"] }
