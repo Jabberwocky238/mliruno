@@ -11,14 +11,13 @@
 
 use alloc::format;
 use alloc::string::String;
-use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{OperationState, Type, ValueId};
+use mlircontext::{Type, ValueId};
 
-use super::common::{IrParts, asm_gpr, gpr_read, gpr_result, ir_parse, ir_print, name, phys, read_nzcv};
+use super::common::{asm_gpr, gpr_read, name, read_nzcv};
 use super::reg::{Gpr, NZCV_UNIT, Nzcv, R31};
-use crate::{AsmCursor, Cursor, McCursor, ParseError, PrintError, Printer, SsaCfg};
+use crate::{AsmCursor, ParseError, PrintError, SsaCfg};
 
 /// 一族中的一个成员
 #[derive(Debug, Clone, Copy)]
@@ -40,57 +39,7 @@ pub(super) struct Fields {
     pub(super) rd: Gpr,
 }
 
-const MASK: u32 = 0x7FE0_FC00;
-
 impl Form {
-    const fn bits(&self) -> u32 {
-        0x1A00_0000 | (self.sub as u32) << 30 | (self.flags as u32) << 29
-    }
-
-    pub(super) const fn pattern(&self) -> (u64, u64) {
-        (MASK as u64, self.bits() as u64)
-    }
-
-    fn results<'a>(&self, rd: Gpr) -> Vec<Type<'a>> {
-        let mut r: Vec<Type<'a>> = vec![rd.into()];
-        if self.flags {
-            r.push(Nzcv.into());
-        }
-        r
-    }
-
-    pub(super) fn state<'a>(&self, f: &Fields) -> OperationState<'a> {
-        OperationState::default().operand(f.rn).operand(f.rm).operand(f.carry).results(self.results(f.rd))
-    }
-
-    pub(super) fn try_from(&self, op: &mlircontext::Operation<'_>) -> Result<Fields, ()> {
-        if &**op.name() != self.op {
-            return Err(());
-        }
-        let &[rn, rm, carry] = op.operands() else { return Err(()) };
-        Ok(Fields {
-            rn,
-            rm,
-            carry,
-            rd: gpr_result(op.result_types(), self.flags)?,
-        })
-    }
-
-    pub(super) fn ir_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Fields, ParseError> {
-        let IrParts { operands, results, .. } = ir_parse(ssa, p, 3, &[])?;
-        let Ok(rd) = gpr_result(&results, self.flags) else { return p.err("结果类型不对") };
-        Ok(Fields {
-            rn: operands[0],
-            rm: operands[1],
-            carry: operands[2],
-            rd,
-        })
-    }
-
-    pub(super) fn ir_print(&self, f: &Fields, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        ir_print(ssa, p, &[f.rn, f.rm, f.carry], &[], &self.results(f.rd))
-    }
-
     fn sources(&self, f: &Fields, ssa: &SsaCfg<'_>) -> Result<(Gpr, Gpr), PrintError> {
         let (rn, rm) = (gpr_read(ssa, f.rn, f.rd.wide, self.op)?, gpr_read(ssa, f.rm, f.rd.wide, self.op)?);
         Nzcv::try_from(ssa.value_type(f.carry) as &Type<'_>).map_err(|()| PrintError::new(format!("{}: 进位操作数不是 !aarch64.nzcv", self.op)))?;
@@ -156,25 +105,4 @@ impl Form {
         })
     }
 
-    pub(super) fn mc_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Fields, ParseError> {
-        let Some(word) = p.peek_u32_le() else { return p.err("不足 4 字节") };
-        if word & MASK != self.bits() {
-            return p.err(format!("不是 {} 的编码", self.mnemonic));
-        }
-        p.advance(4);
-        let wide = word >> 31 != 0;
-        let reg = |n: u32| Gpr { wide, num: Some((n & 0x1F) as u8) };
-        let mut defs = Vec::new();
-        let f = self.regs(ssa, reg(word), reg(word >> 5), reg(word >> 16), |ssa, u, t| p.read_reg(ssa, u, t), |u| defs.push(u));
-        for u in defs {
-            p.def_reg(u);
-        }
-        Ok(f)
-    }
-
-    pub(super) fn mc_print(&self, f: &Fields, ssa: &SsaCfg<'_>) -> Result<Vec<u8>, PrintError> {
-        let (rn, rm) = self.sources(f, ssa)?;
-        let word = (f.rd.wide as u32) << 31 | self.bits() | phys(rm, self.op)? << 16 | phys(rn, self.op)? << 5 | phys(f.rd, self.op)?;
-        Ok(word.to_le_bytes().to_vec())
-    }
 }

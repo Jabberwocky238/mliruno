@@ -2,7 +2,6 @@
 
 use mlircontext::ValueId;
 
-use super::reg::Gpr;
 use super::reg::GprX;
 use crate::mlir;
 

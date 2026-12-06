@@ -35,7 +35,6 @@ const FORM: Form = Form {
     mnemonic: "msub",
     alias: Some("mneg"),
     op31: 0,
-    sub: true,
 };
 
 impl From<Fields> for Msub {

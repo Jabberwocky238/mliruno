@@ -4,7 +4,6 @@ use alloc::string::String;
 
 use mlircontext::{Context, ValueId};
 
-use super::reg::Gpr;
 use super::threesrc::{Fields, Form};
 use super::reg::{GprW, GprX};
 use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, ParseError, PrintError, SsaCfg, mlir};
@@ -36,7 +35,6 @@ const FORM: Form = Form {
     mnemonic: "umaddl",
     alias: Some("umull"),
     op31: 5,
-    sub: false,
 };
 
 impl From<Fields> for Umaddl {

@@ -13,14 +13,12 @@
 
 use alloc::format;
 use alloc::string::String;
-use alloc::vec;
-use alloc::vec::Vec;
 
-use mlircontext::{OperationState, Type, ValueId};
+use mlircontext::{Type, ValueId};
 
-use super::common::{IrParts, asm_cond, asm_gpr, cond_name, gpr_read, gpr_result, int, int_attr, ir_parse, ir_print, name, phys, read_nzcv};
+use super::common::{asm_cond, asm_gpr, cond_name, gpr_read, name, read_nzcv};
 use super::reg::{Gpr, Nzcv, R31};
-use crate::{AsmCursor, Cursor, McCursor, ParseError, PrintError, Printer, SsaCfg};
+use crate::{AsmCursor, ParseError, PrintError, SsaCfg};
 
 /// 一族中的一个成员
 #[derive(Debug, Clone, Copy)]
@@ -41,17 +39,7 @@ pub(super) struct Fields {
     pub(super) cond: u8,
 }
 
-const MASK: u32 = 0x7FE0_0C00;
-
 impl Form {
-    const fn bits(&self) -> u32 {
-        0x1A80_0000 | (self.kind >> 1) << 30 | (self.kind & 1) << 10
-    }
-
-    pub(super) const fn pattern(&self) -> (u64, u64) {
-        (MASK as u64, self.bits() as u64)
-    }
-
     /// `(两源同为零寄存器时的别名, 两源相同时的别名)`
     const fn aliases(&self) -> (Option<&'static str>, Option<&'static str>) {
         match self.kind {
@@ -64,57 +52,6 @@ impl Form {
 
     fn check(f: &Fields) -> Result<(), &'static str> {
         if f.cond > 15 { Err("条件无效") } else { Ok(()) }
-    }
-
-    pub(super) fn state<'a>(&self, f: &Fields) -> OperationState<'a> {
-        OperationState {
-            attrs: vec![int("cond", f.cond.into())],
-            ..OperationState::default()
-        }
-        .operand(f.rn)
-        .operand(f.rm)
-        .operand(f.flags)
-        .result(f.rd.into())
-    }
-
-    pub(super) fn try_from(&self, op: &mlircontext::Operation<'_>) -> Result<Fields, ()> {
-        if &**op.name() != self.op {
-            return Err(());
-        }
-        let &[rn, rm, flags] = op.operands() else { return Err(()) };
-        let rd = gpr_result(op.result_types(), false)?;
-        let f = Fields {
-            rn,
-            rm,
-            flags,
-            rd,
-            cond: u8::try_from(int_attr(op, "cond")?).map_err(|_| ())?,
-        };
-        Self::check(&f).map_err(|_| ())?;
-        Ok(f)
-    }
-
-    pub(super) fn ir_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Fields, ParseError> {
-        let IrParts { operands, attrs, results } = ir_parse(ssa, p, 3, &["cond"])?;
-        let Ok(rd) = gpr_result(&results, false) else {
-            return p.err("结果必须是 !aarch64.x / !aarch64.w");
-        };
-        let Ok(cond) = u8::try_from(attrs[0]) else { return p.err("条件无效") };
-        let f = Fields {
-            rn: operands[0],
-            rm: operands[1],
-            flags: operands[2],
-            rd,
-            cond,
-        };
-        if let Err(e) = Self::check(&f) {
-            return p.err(e);
-        }
-        Ok(f)
-    }
-
-    pub(super) fn ir_print(&self, f: &Fields, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        ir_print(ssa, p, &[f.rn, f.rm, f.flags], &[("cond", f.cond.into())], &[Type::from(f.rd)])
     }
 
     fn sources(&self, f: &Fields, ssa: &SsaCfg<'_>) -> Result<(Gpr, Gpr), PrintError> {
@@ -181,22 +118,4 @@ impl Form {
         })
     }
 
-    pub(super) fn mc_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Fields, ParseError> {
-        let Some(word) = p.peek_u32_le() else { return p.err("不足 4 字节") };
-        if word & MASK != self.bits() {
-            return p.err(format!("不是 {} 的编码", self.mnemonic));
-        }
-        p.advance(4);
-        let wide = word >> 31 != 0;
-        let reg = |n: u32| Gpr { wide, num: Some((n & 0x1F) as u8) };
-        let (f, def) = self.regs(ssa, reg(word), reg(word >> 5), reg(word >> 16), ((word >> 12) & 15) as u8, |ssa, u, t| p.read_reg(ssa, u, t));
-        p.def_reg(def);
-        Ok(f)
-    }
-
-    pub(super) fn mc_print(&self, f: &Fields, ssa: &SsaCfg<'_>) -> Result<Vec<u8>, PrintError> {
-        let (rn, rm) = self.sources(f, ssa)?;
-        let word = (f.rd.wide as u32) << 31 | self.bits() | phys(rm, self.op)? << 16 | u32::from(f.cond) << 12 | phys(rn, self.op)? << 5 | phys(f.rd, self.op)?;
-        Ok(word.to_le_bytes().to_vec())
-    }
 }
