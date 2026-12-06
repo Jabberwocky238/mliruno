@@ -155,3 +155,30 @@ fn pointer_width_from_llvm_data_layout() {
 {out}");
 }
 
+/// `llvm.byval` / `llvm.byref`：转不成指针的参数改成 `!llvm.ptr`，函数体开头（memref 描述符拼装之后）`llvm.load`
+/// 出原值；byval / byref / sret / inalloca 里的类型一并转换；本来就是指针的不动
+#[test]
+fn byval_byref_arguments() {
+    let out = lower(
+        r#"module {
+  func.func @bv(%a: index {llvm.byval = index, llvm.noundef}, %p: !llvm.ptr {llvm.byval = index}, %s: memref<2xf32>) -> index {
+    %c = memref.dim %s, %a : memref<2xf32>
+    %r = arith.addi %a, %c : index
+    return %r : index
+  }
+  func.func private @ext(index {llvm.byval = index}, !llvm.ptr {llvm.sret = index, llvm.inalloca = index})
+  func.func @idx(%i: index {llvm.byref = index}, %j: index {llvm.byval = index}) -> index {
+    return %j : index
+  }
+}"#,
+    );
+    sig(&out, "bv", "!llvm.func<i64 (!llvm.ptr, !llvm.ptr, !llvm.ptr, !llvm.ptr, i64, i64, i64)>", "external");
+    sig(&out, "ext", "!llvm.func<void (!llvm.ptr, !llvm.ptr)>", "external");
+    sig(&out, "idx", "!llvm.func<i64 (!llvm.ptr, !llvm.ptr)>", "external");
+    has(&out, "{llvm.byval = i64, llvm.noundef}");
+    has(&out, "{llvm.sret = i64, llvm.inalloca = i64}");
+    has(&out, "{llvm.byref = i64}");
+    assert_eq!(out.matches("= llvm.load %arg").count(), 3, "bv 的 %a、idx 的两个参数各读一次\n{out}");
+    assert!(!out.contains("= index"), "参数属性里的类型都转掉了\n{out}");
+}
+

@@ -95,6 +95,25 @@ fn has_attr(attrs: &[NamedAttr<'_>], name: &str) -> bool {
     attrs.iter().any(|a| a.name == name)
 }
 
+/// 带类型的参数属性：签名转换时其中的类型也要转换（同 MLIR `convertArgumentAttributes`）
+const TYPED_ARG_ATTRS: [&str; 4] = ["llvm.byval", "llvm.byref", "llvm.sret", "llvm.inalloca"];
+
+/// 第 `i` 个参数的 `llvm.byval` / `llvm.byref` 给的类型（同 MLIR `filterByValRefArgAttrs`：取第一个）
+fn by_val_ref<'t>(f: &'t func::FuncOp, i: usize) -> Option<&'t Type<'static>> {
+    let Some(Attribute::Array(dicts)) = &f.arg_attrs else { return None };
+    let Some(Attribute::Dict(d)) = dicts.get(i) else { return None };
+    d.iter().find(|a| a.name == "llvm.byval" || a.name == "llvm.byref").and_then(|a| match &a.value {
+        Some(Attribute::Type(t)) => Some(t),
+        _ => None,
+    })
+}
+
+/// 转换后的类型是不是 llvm 指针（`!llvm.ptr` / `!llvm.ptr<N>`）
+fn is_llvm_ptr(t: &Type<'_>) -> bool {
+    let s = alloc::format!("{t}");
+    s == "!llvm.ptr" || s.starts_with("!llvm.ptr<")
+}
+
 /// 描述符第 `k` 项（展开后）的位置：0..=2 是指针与偏移，之后依次是各维大小、各维步长
 fn field_pos(k: usize, rank: usize) -> Vec<i64> {
     match k {
@@ -364,12 +383,20 @@ impl FuncToLlvm {
         let args = b.ssa.args(entry).to_vec();
         // 同 MLIR 的签名转换：从后往前，每个参数的拼装都插在原来的第一个 op 之前（后面参数的拼装在前）
         let head = b.ssa.block_ops(entry).next();
+        let mut by_ref = Vec::new();
         for (i, a) in args.iter().enumerate().rev() {
             let old = b.ty(*a);
             let is_memref = matches!(&old, Type::Shaped(s) if s.kind == ShapedKind::MemRef);
             if !is_memref {
                 let to = t.convert(&old);
-                b.retype_arg(*a, to);
+                match by_val_ref(f, i) {
+                    // 改成指针，值等签名转换完了再读出来
+                    Some(pointee) if !is_llvm_ptr(&to) => {
+                        b.ssa.set_value_type(*a, t.ptr());
+                        by_ref.push((*a, old, t.convert(pointee)));
+                    }
+                    _ => b.retype_arg(*a, to),
+                }
                 continue;
             }
             let mut fields = Vec::new();
@@ -392,7 +419,34 @@ impl FuncToLlvm {
             b.ssa.replace_all_uses(*a, back);
             b.ssa.erase_arg(entry, i);
         }
+        // 同 MLIR `restoreByValRefArgumentType`：签名转换之后，在原来的第一个 op 之前（memref 参数的描述符拼装之后）
+        // 依次 `llvm.load` 出改成指针的 `llvm.byval` / `llvm.byref` 参数原来的值
+        let at = match head {
+            Some(o) => At::Before(o),
+            None => At::End(entry),
+        };
+        for (a, old, pointee) in by_ref.into_iter().rev() {
+            let v = b.value(&llvm::LoadOp { addr: a, res: pointee, ..Default::default() }, at);
+            let load = b.ssa.defining_op(v);
+            let back = b.cast_to(v, &old, at);
+            let cast = b.ssa.defining_op(back);
+            b.ssa.replace_uses_if(a, back, |u| Some(u.op) != load && Some(u.op) != cast);
+        }
         Ok(())
+    }
+
+    /// 参数属性字典里带类型的项（[`TYPED_ARG_ATTRS`]）把类型转换掉，其余照搬
+    fn arg_attr_dict(&self, d: &Attribute<'static>) -> Attribute<'static> {
+        let Attribute::Dict(items) = d else { return d.clone() };
+        Attribute::Dict(
+            items
+                .iter()
+                .map(|a| match &a.value {
+                    Some(Attribute::Type(ty)) if TYPED_ARG_ATTRS.contains(&&*a.name) => NamedAttr { name: a.name.clone(), value: Some(Attribute::Type(self.types.convert(ty))) },
+                    _ => a.clone(),
+                })
+                .collect(),
+        )
     }
 
     /// `func.func` → `llvm.func`（函数体整个搬过去）；带 `llvm.emit_c_interface` 时再生成 C 包装函数
@@ -402,9 +456,13 @@ impl FuncToLlvm {
         let vararg = f.attrs.iter().any(|a| a.name == VARARGS && matches!(a.value, Some(Attribute::Bool(true))));
         let mut inputs = Vec::new();
         let mut arg_counts = Vec::with_capacity(sig.inputs.len());
-        for t in &sig.inputs {
+        for (i, t) in sig.inputs.iter().enumerate() {
             let before = inputs.len();
             self.expand_input(pass, t, bare, &mut inputs)?;
+            // 同 MLIR `convertFunctionSignatureImpl`：`llvm.byval` / `llvm.byref` 参数转成一项又不是指针的，改成指针
+            if inputs.len() == before + 1 && by_val_ref(f, i).is_some() && !is_llvm_ptr(&inputs[before]) {
+                inputs[before] = self.types.ptr();
+            }
             arg_counts.push(inputs.len() - before);
         }
         let results: Vec<Type<'static>> = sig.results.iter().map(|t| self.result_type(pass, t, bare)).collect::<Result<_, _>>()?;
@@ -442,7 +500,7 @@ impl FuncToLlvm {
                 let mut out = Vec::with_capacity(inputs.len());
                 for (d, &n) in dicts.iter().zip(&arg_counts) {
                     if n == 1 {
-                        out.push(d.clone());
+                        out.push(self.arg_attr_dict(d));
                     } else {
                         out.extend((0..n).map(|_| Attribute::Dict(Vec::new())));
                     }
