@@ -16,7 +16,7 @@
 
 
 
-use mlircontext::{Attribute, BlockId, Context, IdMap, IdSet, OpId, Traits, Type};
+use mlircontext::{Attribute, BlockId, Context, IdMap, IdSet, IntoStatic, OpId, Traits, Type};
 use mlirformat::{At, Dialects, Exec, SsaCfg};
 
 use super::simplify_regions::{Simplifier, erase_unreachable_blocks};
@@ -252,16 +252,28 @@ impl<'a> Driver<'_, 'a> {
         if !self.ctx.has_trait(ssa.op(o), Traits::CONSTANT_LIKE) {
             return true;
         }
-        let (Some(a), Some(block)) = (self.pass.behaviors.fold().constant_value(self.ctx, ssa, o), self.insertion_block(ssa, o)) else {
+        let Some(block) = self.insertion_block(ssa, o) else {
             return true;
         };
-        let ty = ssa.value_type(ssa.result(o, 0)).clone();
-        if let Some(c) = self.known.by_block.get(&block).and_then(|cs| cs.iter().find(|c| c.0 == a && c.1 == ty)) {
-            let keep = c.2;
-            self.replace_uses(ssa, o, &[ssa.result(keep, 0)]);
-            self.erase(ssa, o);
-            return false;
-        }
+        // 先借用常量值与已登记的比；重复的直接合并，只有新常量才复制一份登记（之后要改 IR，不能再借）
+        let found = {
+            let Some(a) = self.pass.behaviors.fold().constant_ref(self.ctx, ssa, o) else {
+                return true;
+            };
+            let ty = ssa.value_type(ssa.result(o, 0));
+            match self.known.by_block.get(&block).and_then(|cs| cs.iter().find(|c| c.0 == *a && c.1 == *ty)) {
+                Some(c) => Ok(c.2),
+                None => Err((a.into_owned().into_static(), ty.clone())),
+            }
+        };
+        let (a, ty) = match found {
+            Ok(keep) => {
+                self.replace_uses(ssa, o, &[ssa.result(keep, 0)]);
+                self.erase(ssa, o);
+                return false;
+            }
+            Err(fresh) => fresh,
+        };
         let owned = |x: OpId| self.known.ops.contains(&x);
         if ssa.parent_block(o) != Some(block) || (ssa.first_op(block) != Some(o) && !ssa.prev_op(o).is_some_and(owned)) {
             ssa.move_op(o, At::Start(block));

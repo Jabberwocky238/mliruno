@@ -110,7 +110,7 @@ pub(super) fn run_each<'a>(pass: &dyn Pass, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>
     if ops.len() <= 1 || exec.threads() <= 1 {
         return ops.into_iter().try_for_each(|op| pass.run(cx, ssa, op, exec));
     }
-    let chunks: Vec<&[OpId]> = ops.chunks(exec.threads() * 8).collect();
+    let chunks: Vec<&[OpId]> = ops.chunks(exec.threads() * 32).collect();
     let mut cur = lend_all(pass, ssa, chunks[0])?;
     let mut prev: Lent<'a> = Vec::new();
     for k in 0..chunks.len() {
