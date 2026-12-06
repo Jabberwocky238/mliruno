@@ -8,9 +8,7 @@ use super::super::syntax;
     traits(ReportTrackingListenerFailuresOpTrait)
 )]
 pub struct VectorizeOp {
-    #[slot(target_ty)]
     pub target: ValueId,
-    #[slot(vector_sizes_ty)]
     pub vector_sizes: Vec<ValueId>,
     #[attr(dense = "i64")]
     pub static_vector_sizes: Option<Attribute<'static>>,
@@ -22,8 +20,6 @@ pub struct VectorizeOp {
     pub create_named_contraction: bool,
     #[attr(dense = "i1")]
     pub scalable_sizes: Option<Attribute<'static>>,
-    pub target_ty: Type<'static>,
-    pub vector_sizes_ty: Vec<Type<'static>>,
 }
 
 impl<'a> IRParse<'a> for VectorizeOp {

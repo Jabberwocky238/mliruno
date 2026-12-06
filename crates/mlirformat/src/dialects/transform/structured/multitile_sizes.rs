@@ -5,11 +5,9 @@ use super::super::syntax;
 /// MLIR 的格式：`$target attr-dict `:` custom<MultitileSizesTypes>(type($target), type($low_size), type($high_size), type($split_point))`
 #[mlir::op(
     "transform.structured.multitile_sizes",
-    results(low_size, high_size, split_point),
     traits(ReportTrackingListenerFailuresOpTrait, TransformEachOpTrait)
 )]
 pub struct MultiTileSizesOp {
-    #[slot(target_ty)]
     pub target: ValueId,
     #[attr(int = "i64")]
     pub dimension: Attribute<'static>,
@@ -17,7 +15,6 @@ pub struct MultiTileSizesOp {
     pub target_size: Attribute<'static>,
     #[attr(int = "i64", default = "1")]
     pub divisor: Option<Attribute<'static>>,
-    pub target_ty: Type<'static>,
     pub low_size: Type<'static>,
     pub high_size: Type<'static>,
     pub split_point: Type<'static>,

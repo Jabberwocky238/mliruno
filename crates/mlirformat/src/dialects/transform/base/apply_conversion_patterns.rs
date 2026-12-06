@@ -6,7 +6,6 @@ use super::*;
     traits(HasOnlyGraphRegion, NoTerminator, ReportTrackingListenerFailuresOpTrait, SingleBlock)
 )]
 pub struct ApplyConversionPatternsOp {
-    #[slot(target_ty)]
     pub target: ValueId,
     pub legal_ops: Option<Attribute<'static>>,
     pub illegal_ops: Option<Attribute<'static>>,
@@ -20,5 +19,4 @@ pub struct ApplyConversionPatternsOp {
     pub patterns: RegionId,
     #[region]
     pub default_type_converter_region: Vec<RegionId>,
-    pub target_ty: Type<'static>,
 }

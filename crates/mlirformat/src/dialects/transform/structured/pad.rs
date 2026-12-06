@@ -5,17 +5,14 @@ use super::super::syntax;
 /// MLIR 的格式：`$target (`pad_to_multiple_of` custom<DynamicIndexList>($pad_to_multiple_of, $static_pad_to_multiple_of)^)? (`use_prescribed_tensor_shapes` $use_prescribed_tensor_shapes^)? attr-dict `:` functional-type(operands, results)`
 #[mlir::op(
     "transform.structured.pad",
-    results(padded, pad, copy),
     traits(FunctionalStyleTransformOpTrait, ReportTrackingListenerFailuresOpTrait)
 )]
 pub struct PadOp {
-    #[slot(target_ty)]
     pub target: ValueId,
     #[attr(default = "[]")]
     pub padding_values: Option<Attribute<'static>>,
     #[attr(default = "[]")]
     pub padding_dimensions: Option<Attribute<'static>>,
-    #[slot(pad_to_multiple_of_ty)]
     pub pad_to_multiple_of: Vec<ValueId>,
     #[attr(dense = "i64")]
     pub static_pad_to_multiple_of: Option<Attribute<'static>>,
@@ -27,8 +24,6 @@ pub struct PadOp {
     pub copy_back_op: Option<Attribute<'static>>,
     #[attr]
     pub use_prescribed_tensor_shapes: bool,
-    pub target_ty: Type<'static>,
-    pub pad_to_multiple_of_ty: Vec<Type<'static>>,
     pub padded: Type<'static>,
     pub pad: Type<'static>,
     pub copy: Type<'static>,

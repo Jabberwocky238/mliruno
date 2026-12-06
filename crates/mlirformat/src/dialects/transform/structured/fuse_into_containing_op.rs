@@ -5,18 +5,13 @@ use super::super::syntax;
 /// MLIR 的格式：`$producer_op `into` $containing_op (`inner_tile_alignments` `=` custom<InnerTileAlignmentArray>($inner_tile_alignments)^)? attr-dict `:` functional-type(operands, results)`
 #[mlir::op(
     "transform.structured.fuse_into_containing_op",
-    results(fused_op, new_containing_op),
     traits(ReportTrackingListenerFailuresOpTrait)
 )]
 pub struct FuseIntoContainingOp {
-    #[slot(producer_op_ty)]
     pub producer_op: ValueId,
-    #[slot(containing_op_ty)]
     pub containing_op: ValueId,
     #[attr(dense = "i64")]
     pub inner_tile_alignments: Option<Attribute<'static>>,
-    pub producer_op_ty: Type<'static>,
-    pub containing_op_ty: Type<'static>,
     pub fused_op: Type<'static>,
     pub new_containing_op: Type<'static>,
 }

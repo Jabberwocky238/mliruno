@@ -5,22 +5,17 @@ use super::super::syntax;
 /// `%target after (%chunk | 42) {attrs} : t[, u]`（MLIR 的 `SplitOp::parse` / `print`）
 #[mlir::op(
     "transform.structured.split",
-    results(split_list),
     traits(ReportTrackingListenerFailuresOpTrait)
 )]
 pub struct SplitOp {
-    #[slot(target_ty)]
     pub target: ValueId,
     #[attr(int = "i64")]
     pub dimension: Attribute<'static>,
-    #[slot(dynamic_chunk_sizes_ty)]
     pub dynamic_chunk_sizes: Option<ValueId>,
     #[attr(int = "i64")]
     pub static_chunk_sizes: Attribute<'static>,
     #[attr]
     pub multiway: bool,
-    pub target_ty: Type<'static>,
-    pub dynamic_chunk_sizes_ty: Option<Type<'static>>,
     pub split_list: Type<'static>,
 }
 

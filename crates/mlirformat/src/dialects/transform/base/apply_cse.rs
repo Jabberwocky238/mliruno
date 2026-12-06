@@ -6,7 +6,5 @@ use super::*;
     traits(ReportTrackingListenerFailuresOpTrait, TransformEachOpTrait)
 )]
 pub struct ApplyCommonSubexpressionEliminationOp {
-    #[slot(target_ty)]
     pub target: ValueId,
-    pub target_ty: Type<'static>,
 }

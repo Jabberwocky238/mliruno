@@ -5,13 +5,10 @@ use super::super::syntax;
 /// MLIR 的格式：`$operand_handle attr-dict `:` custom<SemiFunctionType>(type($operand_handle), type($rank), "false")`
 #[mlir::op(
     "transform.match.structured.rank",
-    results(rank),
     traits(SingleOpMatcherOpTrait)
 )]
 pub struct MatchStructuredRankOp {
-    #[slot(operand_handle_ty)]
     pub operand_handle: ValueId,
-    pub operand_handle_ty: Type<'static>,
     pub rank: Type<'static>,
 }
 

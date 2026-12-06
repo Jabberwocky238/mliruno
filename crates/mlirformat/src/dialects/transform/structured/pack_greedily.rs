@@ -5,13 +5,10 @@ use super::super::syntax;
 /// MLIR 的格式：`$target oilist( `matmul_packed_sizes` `=` custom<DynamicIndexList>($matmul_packed_sizes, $static_matmul_packed_sizes) (`matmul_padded_sizes_next_multiple_of` `=` $matmul_padded_sizes_next_multiple_of^)? `matmul_inner_dims_order` `=` $matmul_inner_dims_order ) attr-dict `:` functional-type(operands, results)`
 #[mlir::op(
     "transform.structured.pack_greedily",
-    results(packed_op),
     traits(ReportTrackingListenerFailuresOpTrait)
 )]
 pub struct PackGreedilyOp {
-    #[slot(target_ty)]
     pub target: ValueId,
-    #[slot(matmul_packed_sizes_ty)]
     pub matmul_packed_sizes: Vec<ValueId>,
     #[attr(dense = "i64", default = "array<i64>")]
     pub static_matmul_packed_sizes: Attribute<'static>,
@@ -19,8 +16,6 @@ pub struct PackGreedilyOp {
     pub matmul_padded_sizes_next_multiple_of: Attribute<'static>,
     #[attr(dense = "i64", default = "array<i64>")]
     pub matmul_inner_dims_order: Attribute<'static>,
-    pub target_ty: Type<'static>,
-    pub matmul_packed_sizes_ty: Vec<Type<'static>>,
     pub packed_op: Type<'static>,
 }
 

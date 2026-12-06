@@ -5,15 +5,12 @@ use super::super::syntax;
 /// MLIR 的格式：`$target attr-dict-with-keyword regions `:` custom<SemiFunctionType>(type($target), type($replacement), "false")`
 #[mlir::op(
     "transform.structured.replace",
-    results(replacement),
     traits(HasOnlyGraphRegion, IsIsolatedFromAbove, NoTerminator, ReportTrackingListenerFailuresOpTrait, SingleBlock)
 )]
 pub struct ReplaceOp {
-    #[slot(target_ty)]
     pub target: ValueId,
     #[region]
     pub body_region: RegionId,
-    pub target_ty: Type<'static>,
     pub replacement: Type<'static>,
 }
 

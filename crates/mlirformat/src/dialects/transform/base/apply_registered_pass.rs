@@ -5,18 +5,13 @@ use super::super::syntax;
 /// MLIR 的格式：`$pass_name (`with` `options` `=` custom<ApplyRegisteredPassOptions>($options, $dynamic_options)^)? `to` $target attr-dict `:` functional-type(operands, results)`
 #[mlir::op(
     "transform.apply_registered_pass",
-    results(result)
 )]
 pub struct ApplyRegisteredPassOp {
-    #[slot(target_ty)]
     pub target: ValueId,
     pub pass_name: Attribute<'static>,
     #[attr(default = "{}")]
     pub options: Option<Attribute<'static>>,
-    #[slot(dynamic_options_ty)]
     pub dynamic_options: Vec<ValueId>,
-    pub target_ty: Type<'static>,
-    pub dynamic_options_ty: Vec<Type<'static>>,
     pub result: Type<'static>,
 }
 

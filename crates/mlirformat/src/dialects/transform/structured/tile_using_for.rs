@@ -5,13 +5,10 @@ use super::super::syntax;
 /// MLIR 的格式：`$target `tile_sizes` custom<DynamicIndexList>( $dynamic_sizes, $static_sizes, $scalable_sizes) (`interchange` `=` $interchange^)? (`inner_tile_alignments` `=` custom<InnerTileAlignmentArray>($inner_tile_alignments)^)? attr-dict `:` functional-type(operands, results)`
 #[mlir::op(
     "transform.structured.tile_using_for",
-    results(tiled_linalg_op, loops),
     traits(ReportTrackingListenerFailuresOpTrait)
 )]
 pub struct TileUsingForOp {
-    #[slot(target_ty)]
     pub target: ValueId,
-    #[slot(dynamic_sizes_ty)]
     pub dynamic_sizes: Vec<ValueId>,
     #[attr(dense = "i64")]
     pub static_sizes: Option<Attribute<'static>>,
@@ -21,8 +18,6 @@ pub struct TileUsingForOp {
     pub scalable_sizes: Option<Attribute<'static>>,
     #[attr(dense = "i64")]
     pub inner_tile_alignments: Option<Attribute<'static>>,
-    pub target_ty: Type<'static>,
-    pub dynamic_sizes_ty: Vec<Type<'static>>,
     pub tiled_linalg_op: Type<'static>,
     pub loops: Vec<Type<'static>>,
 }

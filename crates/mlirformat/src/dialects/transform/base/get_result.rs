@@ -5,11 +5,9 @@ use super::super::syntax;
 /// MLIR 的格式：`$target `[`custom<TransformMatchDims>($raw_position_list, $is_inverted, $is_all)`]` attr-dict `:` functional-type(operands, results)`
 #[mlir::op(
     "transform.get_result",
-    results(result),
     traits(NavigationTransformOpTrait)
 )]
 pub struct GetResultOp {
-    #[slot(target_ty)]
     pub target: ValueId,
     #[attr(dense = "i64")]
     pub raw_position_list: Attribute<'static>,
@@ -17,7 +15,6 @@ pub struct GetResultOp {
     pub is_inverted: bool,
     #[attr]
     pub is_all: bool,
-    pub target_ty: Type<'static>,
     pub result: Type<'static>,
 }
 

@@ -6,8 +6,6 @@ use super::*;
     traits(NavigationTransformOpTrait)
 )]
 pub struct EmitRemarkAtOp {
-    #[slot(at_ty)]
     pub at: ValueId,
     pub message: Attribute<'static>,
-    pub at_ty: Type<'static>,
 }

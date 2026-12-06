@@ -5,11 +5,9 @@ use super::super::syntax;
 /// MLIR 的格式：`$operand_handle `[`custom<TransformMatchDims>($raw_position_list, $is_inverted, $is_all)`]` attr-dict `:` custom<SemiFunctionType>(type($operand_handle), type($result))`
 #[mlir::op(
     "transform.match.structured.input",
-    results(result),
     traits(SingleOpMatcherOpTrait)
 )]
 pub struct MatchStructuredInputOp {
-    #[slot(operand_handle_ty)]
     pub operand_handle: ValueId,
     #[attr(dense = "i64")]
     pub raw_position_list: Attribute<'static>,
@@ -21,7 +19,6 @@ pub struct MatchStructuredInputOp {
     pub permutation: bool,
     #[attr]
     pub projected_permutation: bool,
-    pub operand_handle_ty: Type<'static>,
     pub result: Option<Type<'static>>,
 }
 

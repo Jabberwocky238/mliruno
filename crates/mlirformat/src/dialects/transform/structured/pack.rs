@@ -5,18 +5,13 @@ use super::super::syntax;
 /// MLIR 的格式：`$target `packed_sizes` `=` custom<DynamicIndexList>($packed_sizes, $static_packed_sizes) attr-dict `:` functional-type(operands, results)`
 #[mlir::op(
     "transform.structured.pack",
-    results(packed_op),
     traits(ReportTrackingListenerFailuresOpTrait)
 )]
 pub struct PackOp {
-    #[slot(target_ty)]
     pub target: ValueId,
-    #[slot(packed_sizes_ty)]
     pub packed_sizes: Vec<ValueId>,
     #[attr(dense = "i64", default = "array<i64>")]
     pub static_packed_sizes: Option<Attribute<'static>>,
-    pub target_ty: Type<'static>,
-    pub packed_sizes_ty: Vec<Type<'static>>,
     pub packed_op: Type<'static>,
 }
 

@@ -5,15 +5,12 @@ use super::super::syntax;
 /// MLIR 的格式：`$target (`iterator_interchange` `=` $iterator_interchange^)? attr-dict `:` custom<SemiFunctionType>(type($target), type($transformed), "false")`
 #[mlir::op(
     "transform.structured.interchange",
-    results(transformed),
     traits(FunctionalStyleTransformOpTrait, ReportTrackingListenerFailuresOpTrait, TransformEachOpTrait)
 )]
 pub struct InterchangeOp {
-    #[slot(target_ty)]
     pub target: ValueId,
     #[attr(dense = "i64")]
     pub iterator_interchange: Option<Attribute<'static>>,
-    pub target_ty: Type<'static>,
     pub transformed: Type<'static>,
 }
 

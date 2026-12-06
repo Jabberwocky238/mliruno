@@ -7,9 +7,7 @@ use super::*;
     traits(NoTerminator, PossibleTopLevelTransformOpTrait, SymbolTable)
 )]
 pub struct WithPDLPatternsOp {
-    #[slot(root_ty)]
     pub root: Option<ValueId>,
     #[region]
     pub body: RegionId,
-    pub root_ty: Option<Type<'static>>,
 }

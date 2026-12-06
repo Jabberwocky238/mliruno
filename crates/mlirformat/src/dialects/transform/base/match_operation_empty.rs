@@ -6,7 +6,5 @@ use super::*;
     traits(AtMostOneOpMatcherOpTrait)
 )]
 pub struct MatchOperationEmptyOp {
-    #[slot(operand_handle_ty)]
     pub operand_handle: ValueId,
-    pub operand_handle_ty: Type<'static>,
 }

@@ -6,9 +6,7 @@ use super::*;
     traits(TransformEachOpTrait)
 )]
 pub struct TakeAssumedBranchOp {
-    #[slot(target_ty)]
     pub target: ValueId,
     #[attr]
     pub take_else_branch: bool,
-    pub target_ty: Type<'static>,
 }

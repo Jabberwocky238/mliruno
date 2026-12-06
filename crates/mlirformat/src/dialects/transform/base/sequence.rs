@@ -6,20 +6,15 @@ use super::super::syntax;
 #[mlir::op(
     "transform.sequence",
     default_dialect = "transform",
-    results(results),
     traits(AttrSizedOperandSegments, PossibleTopLevelTransformOpTrait, SingleBlock)
 )]
 pub struct SequenceOp {
     #[attr(int = "i32")]
     pub failure_propagation_mode: FailurePropagationMode,
-    #[slot(root_ty)]
     pub root: Option<ValueId>,
-    #[slot(extra_bindings_ty)]
     pub extra_bindings: Vec<ValueId>,
     #[region]
     pub body: RegionId,
-    pub root_ty: Option<Type<'static>>,
-    pub extra_bindings_ty: Vec<Type<'static>>,
     pub results: Vec<Type<'static>>,
 }
 

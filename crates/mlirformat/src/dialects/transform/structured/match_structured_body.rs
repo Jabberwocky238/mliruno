@@ -6,7 +6,6 @@ use super::*;
     traits(SingleOpMatcherOpTrait)
 )]
 pub struct MatchStructuredBodyOp {
-    #[slot(operand_handle_ty)]
     pub operand_handle: ValueId,
     #[attr(int = "i64")]
     pub reduction_position: Option<Attribute<'static>>,
@@ -15,5 +14,4 @@ pub struct MatchStructuredBodyOp {
     #[attr]
     pub elementwise: bool,
     pub contraction: Option<Attribute<'static>>,
-    pub operand_handle_ty: Type<'static>,
 }

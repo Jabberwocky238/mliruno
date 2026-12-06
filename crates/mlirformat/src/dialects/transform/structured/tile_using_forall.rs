@@ -5,30 +5,19 @@ use super::super::syntax;
 /// MLIR 的格式：`$target oilist( `num_threads` custom<PackedOrDynamicIndexList>($packed_num_threads, $num_threads, $static_num_threads) | `tile_sizes` custom<PackedOrDynamicIndexList>($packed_tile_sizes, $tile_sizes, $static_tile_sizes)) (`(` `mapping` `=` $mapping^ `)`)? attr-dict `:` functional-type(operands, results)`
 #[mlir::op(
     "transform.structured.tile_using_forall",
-    results(tiled_op, forall_op),
     traits(AttrSizedOperandSegments, ReportTrackingListenerFailuresOpTrait)
 )]
 pub struct TileUsingForallOp {
-    #[slot(target_ty)]
     pub target: ValueId,
-    #[slot(num_threads_ty)]
     pub num_threads: Vec<ValueId>,
-    #[slot(tile_sizes_ty)]
     pub tile_sizes: Vec<ValueId>,
-    #[slot(packed_num_threads_ty)]
     pub packed_num_threads: Option<ValueId>,
-    #[slot(packed_tile_sizes_ty)]
     pub packed_tile_sizes: Option<ValueId>,
     #[attr(dense = "i64")]
     pub static_num_threads: Option<Attribute<'static>>,
     #[attr(dense = "i64")]
     pub static_tile_sizes: Option<Attribute<'static>>,
     pub mapping: Option<Attribute<'static>>,
-    pub target_ty: Type<'static>,
-    pub num_threads_ty: Vec<Type<'static>>,
-    pub tile_sizes_ty: Vec<Type<'static>>,
-    pub packed_num_threads_ty: Option<Type<'static>>,
-    pub packed_tile_sizes_ty: Option<Type<'static>>,
     pub tiled_op: Type<'static>,
     pub forall_op: Type<'static>,
 }

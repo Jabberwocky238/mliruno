@@ -6,15 +6,13 @@ use super::super::syntax;
 ///
 /// MLIR 的格式里选中的 region 用 `custom<AlternativesOpSelectedRegion>`：整数（记成 `N : index`）或 operand。
 /// 各 region 以 `transform.yield` 结尾（隐式终结符，不带 operand 时不写）。
-#[mlir::op("transform.tune.alternatives", results(results), traits(SingleBlock))]
+#[mlir::op("transform.tune.alternatives", traits(SingleBlock))]
 pub struct TuneAlternativesOp {
     pub name: Attribute<'static>,
     pub selected_region_attr: Option<Attribute<'static>>,
-    #[slot(selected_region_param_ty)]
     pub selected_region_param: Option<ValueId>,
     #[region]
     pub alternatives: Vec<RegionId>,
-    pub selected_region_param_ty: Option<Type<'static>>,
     pub results: Vec<Type<'static>>,
 }
 

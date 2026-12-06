@@ -6,7 +6,6 @@ use super::*;
     traits(HasOnlyGraphRegion, NoTerminator, ReportTrackingListenerFailuresOpTrait, SingleBlock, TransformEachOpTrait)
 )]
 pub struct ApplyPatternsOp {
-    #[slot(target_ty)]
     pub target: ValueId,
     #[attr]
     pub apply_cse: bool,
@@ -16,5 +15,4 @@ pub struct ApplyPatternsOp {
     pub max_num_rewrites: Option<Attribute<'static>>,
     #[region]
     pub patterns: RegionId,
-    pub target_ty: Type<'static>,
 }

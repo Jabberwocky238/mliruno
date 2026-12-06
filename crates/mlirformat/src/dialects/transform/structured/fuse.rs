@@ -5,17 +5,12 @@ use super::super::syntax;
 /// MLIR 的格式：`$target oilist( `tile_sizes` custom<PackedOrDynamicIndexList>($packed_tile_sizes, $tile_sizes, $static_tile_sizes) | `interchange` custom<DynamicIndexList>($tile_interchange, $static_tile_interchange) ) (`inner_tile_alignments` `=` custom<InnerTileAlignmentArray>($inner_tile_alignments)^)? attr-dict `:` functional-type(operands, results)`
 #[mlir::op(
     "transform.structured.fuse",
-    results(transformed, loops),
     traits(AttrSizedOperandSegments, ReportTrackingListenerFailuresOpTrait)
 )]
 pub struct FuseOp {
-    #[slot(target_ty)]
     pub target: ValueId,
-    #[slot(tile_sizes_ty)]
     pub tile_sizes: Vec<ValueId>,
-    #[slot(tile_interchange_ty)]
     pub tile_interchange: Vec<ValueId>,
-    #[slot(packed_tile_sizes_ty)]
     pub packed_tile_sizes: Option<ValueId>,
     #[attr(dense = "i64")]
     pub static_tile_sizes: Option<Attribute<'static>>,
@@ -27,10 +22,6 @@ pub struct FuseOp {
     pub apply_cleanup: bool,
     #[attr]
     pub use_forall: bool,
-    pub target_ty: Type<'static>,
-    pub tile_sizes_ty: Vec<Type<'static>>,
-    pub tile_interchange_ty: Vec<Type<'static>>,
-    pub packed_tile_sizes_ty: Option<Type<'static>>,
     pub transformed: Type<'static>,
     pub loops: Vec<Type<'static>>,
 }

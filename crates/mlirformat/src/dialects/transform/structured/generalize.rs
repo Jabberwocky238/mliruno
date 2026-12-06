@@ -5,13 +5,10 @@ use super::super::syntax;
 /// MLIR 的格式：`$target attr-dict `:` custom<SemiFunctionType>(type($target), type($transformed), "false")`
 #[mlir::op(
     "transform.structured.generalize",
-    results(transformed),
     traits(FunctionalStyleTransformOpTrait, ReportTrackingListenerFailuresOpTrait, TransformEachOpTrait)
 )]
 pub struct GeneralizeOp {
-    #[slot(target_ty)]
     pub target: ValueId,
-    pub target_ty: Type<'static>,
     pub transformed: Type<'static>,
 }
 

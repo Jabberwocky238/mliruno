@@ -5,17 +5,14 @@ use super::super::syntax;
 /// MLIR 的格式：`(`failures` `(` $failure_propagation_mode^ `)`)?$current `:` custom<SemiFunctionType>(type($current), type($outputs))attr-dict-with-keyword regions`
 #[mlir::op(
     "transform.match.structured",
-    results(outputs),
     traits(SingleBlock, SingleOpMatcherOpTrait)
 )]
 pub struct MatchStructuredOp {
-    #[slot(current_ty)]
     pub current: ValueId,
     #[attr(int = "i32")]
     pub failure_propagation_mode: Option<FailurePropagationMode>,
     #[region]
     pub body_region: RegionId,
-    pub current_ty: Type<'static>,
     pub outputs: Vec<Type<'static>>,
 }
 

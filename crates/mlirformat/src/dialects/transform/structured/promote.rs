@@ -5,11 +5,9 @@ use super::super::syntax;
 /// MLIR 的格式：`$target attr-dict `:` custom<SemiFunctionType>(type($target), type($transformed), "false")`
 #[mlir::op(
     "transform.structured.promote",
-    results(transformed),
     traits(FunctionalStyleTransformOpTrait, ReportTrackingListenerFailuresOpTrait, TransformEachOpTrait)
 )]
 pub struct PromoteOp {
-    #[slot(target_ty)]
     pub target: ValueId,
     #[attr(default = "[]")]
     pub operands_to_promote: Option<Attribute<'static>>,
@@ -25,7 +23,6 @@ pub struct PromoteOp {
     pub mapping: Option<Attribute<'static>>,
     #[attr(int = "i64")]
     pub alignment: Option<Attribute<'static>>,
-    pub target_ty: Type<'static>,
     pub transformed: Type<'static>,
 }
 

@@ -5,15 +5,12 @@ use super::super::syntax;
 /// MLIR 的格式：`$target attr-dict `:` custom<SemiFunctionType>(type($target), type($transformed), "false")`
 #[mlir::op(
     "transform.structured.specialize",
-    results(transformed),
     traits(FunctionalStyleTransformOpTrait, ReportTrackingListenerFailuresOpTrait, TransformEachOpTrait)
 )]
 pub struct SpecializeOp {
-    #[slot(target_ty)]
     pub target: ValueId,
     #[attr(default = "false")]
     pub emit_category: Option<Attribute<'static>>,
-    pub target_ty: Type<'static>,
     pub transformed: Type<'static>,
 }
 

@@ -5,23 +5,15 @@ use super::super::syntax;
 /// MLIR 的格式：`$target `input_sg_layout` `=` custom<DynamicIndexList>($input_sg_layout, $static_input_sg_layout) `input_sg_data` `=` custom<DynamicIndexList>($input_sg_data, $static_input_sg_data) (`input_inst_data` `=` custom<DynamicIndexList>($input_inst_data, $static_input_inst_data)^)? (`input_order` `=` $input_order^)? `target_sg_layout` `=` custom<DynamicIndexList>($target_sg_layout, $static_target_sg_layout) `target_sg_data` `=` custom<DynamicIndexList>($target_sg_data, $static_target_sg_data) (`target_inst_data` `=` custom<DynamicIndexList>($target_inst_data, $static_target_inst_data)^)? (`target_order` `=` $target_order^)? attr-dict `:` functional-type(operands, results)`
 #[mlir::op(
     "transform.xegpu.convert_layout",
-    results(new_convert_op),
     traits(AttrSizedOperandSegments)
 )]
 pub struct ConvertLayoutOp {
-    #[slot(target_ty)]
     pub target: ValueId,
-    #[slot(input_sg_layout_ty)]
     pub input_sg_layout: Vec<ValueId>,
-    #[slot(input_sg_data_ty)]
     pub input_sg_data: Vec<ValueId>,
-    #[slot(input_inst_data_ty)]
     pub input_inst_data: Vec<ValueId>,
-    #[slot(target_sg_layout_ty)]
     pub target_sg_layout: Vec<ValueId>,
-    #[slot(target_sg_data_ty)]
     pub target_sg_data: Vec<ValueId>,
-    #[slot(target_inst_data_ty)]
     pub target_inst_data: Vec<ValueId>,
     #[attr(dense = "i32")]
     pub input_order: Option<Attribute<'static>>,
@@ -39,13 +31,6 @@ pub struct ConvertLayoutOp {
     pub static_target_inst_data: Option<Attribute<'static>>,
     #[attr(dense = "i32")]
     pub target_order: Option<Attribute<'static>>,
-    pub target_ty: Type<'static>,
-    pub input_sg_layout_ty: Vec<Type<'static>>,
-    pub input_sg_data_ty: Vec<Type<'static>>,
-    pub input_inst_data_ty: Vec<Type<'static>>,
-    pub target_sg_layout_ty: Vec<Type<'static>>,
-    pub target_sg_data_ty: Vec<Type<'static>>,
-    pub target_inst_data_ty: Vec<Type<'static>>,
     #[dtype(name = "newConvertOp")]
     pub new_convert_op: Type<'static>,
 }

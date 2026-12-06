@@ -8,15 +8,11 @@ use super::super::syntax;
     traits(AttrSizedOperandSegments)
 )]
 pub struct SetAnchorLayoutOp {
-    #[slot(target_ty)]
     pub target: ValueId,
     #[attr(int = "i64")]
     pub index: Option<Attribute<'static>>,
-    #[slot(sg_layout_ty)]
     pub sg_layout: Vec<ValueId>,
-    #[slot(sg_data_ty)]
     pub sg_data: Vec<ValueId>,
-    #[slot(inst_data_ty)]
     pub inst_data: Vec<ValueId>,
     #[attr(dense = "i64")]
     pub static_sg_layout: Option<Attribute<'static>>,
@@ -28,10 +24,6 @@ pub struct SetAnchorLayoutOp {
     pub order: Option<Attribute<'static>>,
     #[attr(dense = "i64")]
     pub slice_dims: Option<Attribute<'static>>,
-    pub target_ty: Type<'static>,
-    pub sg_layout_ty: Vec<Type<'static>>,
-    pub sg_data_ty: Vec<Type<'static>>,
-    pub inst_data_ty: Vec<Type<'static>>,
 }
 
 impl<'a> IRParse<'a> for SetAnchorLayoutOp {

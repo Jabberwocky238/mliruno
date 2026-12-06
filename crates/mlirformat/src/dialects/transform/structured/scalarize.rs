@@ -5,13 +5,10 @@ use super::super::syntax;
 /// MLIR 的格式：`$target attr-dict `:` custom<SemiFunctionType>(type($target), type($result), "false")`
 #[mlir::op(
     "transform.structured.scalarize",
-    results(result),
     traits(FunctionalStyleTransformOpTrait, ReportTrackingListenerFailuresOpTrait, TransformEachOpTrait)
 )]
 pub struct ScalarizeOp {
-    #[slot(target_ty)]
     pub target: ValueId,
-    pub target_ty: Type<'static>,
     pub result: Type<'static>,
 }
 

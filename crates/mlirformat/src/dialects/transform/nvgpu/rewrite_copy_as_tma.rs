@@ -6,7 +6,5 @@ use super::*;
     traits(FunctionalStyleTransformOpTrait, ReportTrackingListenerFailuresOpTrait, TransformEachOpTrait)
 )]
 pub struct RewriteCopyAsTmaOp {
-    #[slot(target_ty)]
     pub target: ValueId,
-    pub target_ty: Type<'static>,
 }

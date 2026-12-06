@@ -6,7 +6,5 @@ use super::*;
     traits(TransformEachOpTrait)
 )]
 pub struct BufferLoopHoistingOp {
-    #[slot(target_ty)]
     pub target: ValueId,
-    pub target_ty: Type<'static>,
 }

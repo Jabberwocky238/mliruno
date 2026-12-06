@@ -7,14 +7,10 @@ use super::super::syntax;
     "transform.xegpu.set_gpu_launch_threads"
 )]
 pub struct SetGPULaunchThreadsOp {
-    #[slot(target_ty)]
     pub target: ValueId,
-    #[slot(threads_ty)]
     pub threads: Vec<ValueId>,
     #[attr(dense = "i64")]
     pub static_threads: Option<Attribute<'static>>,
-    pub target_ty: Type<'static>,
-    pub threads_ty: Vec<Type<'static>>,
 }
 
 impl<'a> IRParse<'a> for SetGPULaunchThreadsOp {

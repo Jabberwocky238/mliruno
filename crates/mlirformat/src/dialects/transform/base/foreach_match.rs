@@ -5,13 +5,10 @@ use super::super::syntax;
 /// MLIR 的格式：`oilist( `restrict_root` $restrict_root | `flatten_results` $flatten_results ) `in` $root (`,` $forwarded_inputs^)? custom<ForeachMatchSymbols>($matchers, $actions) attr-dict `:` functional-type(operands, results)`
 #[mlir::op(
     "transform.foreach_match",
-    results(updated, forwarded_outputs),
     asm_names = foreach_names
 )]
 pub struct ForeachMatchOp {
-    #[slot(root_ty)]
     pub root: ValueId,
-    #[slot(forwarded_inputs_ty)]
     pub forwarded_inputs: Vec<ValueId>,
     #[attr]
     pub restrict_root: bool,
@@ -19,8 +16,6 @@ pub struct ForeachMatchOp {
     pub flatten_results: bool,
     pub matchers: Attribute<'static>,
     pub actions: Attribute<'static>,
-    pub root_ty: Type<'static>,
-    pub forwarded_inputs_ty: Vec<Type<'static>>,
     pub updated: Type<'static>,
     pub forwarded_outputs: Vec<Type<'static>>,
 }

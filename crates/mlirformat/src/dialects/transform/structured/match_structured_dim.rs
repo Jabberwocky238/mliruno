@@ -5,11 +5,9 @@ use super::super::syntax;
 /// MLIR 的格式：`$operand_handle `[`custom<TransformMatchDims>($raw_dim_list, $is_inverted, $is_all)`]` attr-dict `:` custom<SemiFunctionType>(type($operand_handle), type($result))`
 #[mlir::op(
     "transform.match.structured.dim",
-    results(result),
     traits(SingleOpMatcherOpTrait)
 )]
 pub struct MatchStructuredDimOp {
-    #[slot(operand_handle_ty)]
     pub operand_handle: ValueId,
     #[attr(dense = "i64")]
     pub raw_dim_list: Attribute<'static>,
@@ -21,7 +19,6 @@ pub struct MatchStructuredDimOp {
     pub parallel: bool,
     #[attr]
     pub reduction: bool,
-    pub operand_handle_ty: Type<'static>,
     pub result: Option<Type<'static>>,
 }
 

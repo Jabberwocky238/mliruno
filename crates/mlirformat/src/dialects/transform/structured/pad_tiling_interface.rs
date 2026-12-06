@@ -5,22 +5,17 @@ use super::super::syntax;
 /// MLIR 的格式：`$target `to` (`padding_sizes` custom<DynamicIndexList>($padding_sizes, $static_padding_sizes)^)? (`pad_to_multiple_of` $pad_to_multiple_of^)? attr-dict `:` functional-type(operands, results)`
 #[mlir::op(
     "transform.structured.pad_tiling_interface",
-    results(padded, pad),
     traits(FunctionalStyleTransformOpTrait, ReportTrackingListenerFailuresOpTrait)
 )]
 pub struct PadTilingInterfaceOp {
-    #[slot(target_ty)]
     pub target: ValueId,
     #[attr(default = "[]")]
     pub padding_values: Option<Attribute<'static>>,
-    #[slot(padding_sizes_ty)]
     pub padding_sizes: Vec<ValueId>,
     #[attr(dense = "i64")]
     pub static_padding_sizes: Option<Attribute<'static>>,
     #[attr]
     pub pad_to_multiple_of: bool,
-    pub target_ty: Type<'static>,
-    pub padding_sizes_ty: Vec<Type<'static>>,
     pub padded: Type<'static>,
     pub pad: Type<'static>,
 }

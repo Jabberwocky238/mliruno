@@ -3,11 +3,9 @@ use super::*;
 #[mlir::op(
     "transform.bufferization.one_shot_bufferize",
     format = "(`layout` `{` $function_boundary_type_conversion^ `}`)? $target attr-dict `:` functional-type($target, results)",
-    results(transformed),
     traits(FunctionalStyleTransformOpTrait)
 )]
 pub struct OneShotBufferizeOp {
-    #[slot(target_ty)]
     pub target: ValueId,
     #[attr(int = "i32")]
     pub function_boundary_type_conversion: Option<LayoutMapOption>,
@@ -27,6 +25,5 @@ pub struct OneShotBufferizeOp {
     pub check_parallel_regions: Option<Attribute<'static>>,
     #[attr(default = r#""memref.copy""#)]
     pub memcpy_op: Option<Attribute<'static>>,
-    pub target_ty: Type<'static>,
     pub transformed: Type<'static>,
 }
