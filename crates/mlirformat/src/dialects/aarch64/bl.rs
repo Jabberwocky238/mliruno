@@ -14,7 +14,7 @@ use alloc::string::String;
 
 use mlircontext::{Context, Op, Operation, OperationState};
 
-use super::branch::{BRANCH26, decode_offset, encode_offset};
+use super::branch::{CALL26, decode_offset, encode_offset};
 use super::symbol::PcRel;
 use super::reg::Gpr;
 use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg, Target};
@@ -117,7 +117,7 @@ impl MCPrint for Bl {
         match &self.callee {
             PcRel::Symbol(s) => {
                 out.u32_le(BITS);
-                out.fixup(0, BRANCH26, Target::Symbol(s.name.clone()), s.addend);
+                out.fixup(0, CALL26, Target::Symbol(s.name.clone()), s.addend);
             }
             PcRel::Offset(o) => out.u32_le(BITS | encode_offset(*o, 26).map_err(|e| PrintError::new(format!("{OP}: {e}")))?),
         }
@@ -152,6 +152,6 @@ mod tests {
         Bl { callee: PcRel::Symbol(Symbol { name: "foo".into(), addend: 0 }) }.mc_print(&ctx, &ssa, &mut out).unwrap();
         assert_eq!(out.as_bytes(), BITS.to_le_bytes());
         assert_eq!(out.fixups()[0].target, Target::Symbol("foo".into()));
-        assert_eq!(out.fixups()[0].kind, BRANCH26);
+        assert_eq!(out.fixups()[0].kind, CALL26);
     }
 }

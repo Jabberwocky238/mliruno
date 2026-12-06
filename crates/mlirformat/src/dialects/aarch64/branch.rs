@@ -26,6 +26,8 @@ use crate::{AsmCursor, AsmPrinter, Cursor, Fixup, FixupKind, Fixups, McCursor, M
 
 /// `b` / `bl`：imm26，位 0
 pub(super) const BRANCH26: FixupKind = FixupKind(1);
+/// `bl`：同 [`BRANCH26`] 回填，但是调用（ELF 用 `R_AARCH64_CALL26`，`b` 用 `R_AARCH64_JUMP26`）
+pub(super) const CALL26: FixupKind = FixupKind(13);
 /// `b.cond` / `cbz` / `cbnz`：imm19，位 5
 pub(super) const COND_BR19: FixupKind = FixupKind(2);
 /// `tbz` / `tbnz`：imm14，位 5
@@ -37,10 +39,16 @@ pub(super) const ADR_LO21: FixupKind = FixupKind(4);
 pub(super) const ADRP_PAGE21: FixupKind = FixupKind(5);
 /// `add` 的 `:lo12:`：imm12，位 10，不缩放
 pub(super) const ADD_LO12: FixupKind = FixupKind(6);
-/// 访存的 `:lo12:`：imm12，位 10，按访问字节数 `1 << size` 缩放；`size` 为 0..=3
-pub(super) const fn ldst_lo12(size: u32) -> FixupKind {
-    FixupKind(7 + size as u16)
+/// 访存的 `:lo12:`：imm12，位 10，按访问字节数 `1 << scale` 缩放；`scale` 为 0..=4（4 为 `q`）
+pub(super) const fn ldst_lo12(scale: u32) -> FixupKind {
+    match scale {
+        0..=3 => FixupKind(7 + scale as u16),
+        _ => LDST128_LO12,
+    }
 }
+
+/// `q` 寄存器访存的 `:lo12:`：imm12 按 16 字节缩放
+pub(super) const LDST128_LO12: FixupKind = FixupKind(12);
 
 /// 字面量取数（`ldr x0, foo`）：imm19，位 5，字节偏移右移 2
 pub(super) const LD_LO19: FixupKind = FixupKind(11);
@@ -52,7 +60,7 @@ pub struct Aarch64Fixups;
 /// `kind` 的（字段位数，字段最低位）
 fn field_of(kind: FixupKind) -> Option<(u32, u32)> {
     match kind {
-        BRANCH26 => Some((26, 0)),
+        BRANCH26 | CALL26 => Some((26, 0)),
         COND_BR19 | LD_LO19 => Some((19, 5)),
         TEST_BR14 => Some((14, 5)),
         _ => None,
@@ -78,9 +86,9 @@ pub(super) fn decode_offset(field: u32, bits: u32) -> i64 {
     i64::from(((field << shift) as i32) >> shift) << 2
 }
 
-impl Aarch64Fixups {
-    /// fixup 种类的名字（与输出格式无关；mlirtarget 据此映射重定位类型，如 ELF 的 `R_AARCH64_CALL26`）
-    pub fn name(kind: FixupKind) -> Option<&'static str> {
+
+impl Fixups for Aarch64Fixups {
+    fn name(&self, kind: FixupKind) -> Option<&'static str> {
         Some(match kind.0 {
             1 => "branch26",
             2 => "cond_br19",
@@ -93,12 +101,12 @@ impl Aarch64Fixups {
             9 => "ldst32_lo12",
             10 => "ldst64_lo12",
             11 => "ld_lo19",
+            12 => "ldst128_lo12",
+            13 => "call26",
             _ => return None,
         })
     }
-}
 
-impl Fixups for Aarch64Fixups {
     fn apply(&self, f: &Fixup, target: i64, insn: &mut [u8]) -> Result<(), PrintError> {
         let (bits, lsb) = field_of(f.kind).ok_or_else(|| PrintError::new(format!("未知的 fixup 种类 {}", f.kind.0)))?;
         let field = encode_offset(target - f.insn as i64, bits).map_err(PrintError::new)?;

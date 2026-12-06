@@ -324,7 +324,7 @@ fn symbols() {
     assert_eq!(fixups.len(), 16);
     for (i, f) in fixups.iter().enumerate() {
         assert_eq!(f.insn, 4 * i, "{f:?}");
-        assert_eq!(Aarch64Fixups::name(f.kind), Some(kinds[i]), "{f:?}");
+        assert_eq!(crate::Fixups::name(&Aarch64Fixups, f.kind), Some(kinds[i]), "{f:?}");
         let sym = if i == 1 { "bar" } else { "foo" };
         assert_eq!(f.target, Target::Symbol(sym.into()));
         assert_eq!(f.addend, if i == 0 || i == 2 { 16 } else { 0 });
@@ -379,7 +379,7 @@ fn literal_symbols() {
     parse_asm(&ds, "aarch64", &ctx, &mut ssa, r, src).unwrap();
     let (bytes, fixups) = print_mc(&ds, &ctx, &ssa, r).unwrap().into_parts();
     assert_eq!(bytes, words.iter().flat_map(|w| w.to_le_bytes()).collect::<Vec<_>>());
-    let got: Vec<_> = fixups.iter().map(|f| (Aarch64Fixups::name(f.kind).unwrap(), f.target.clone(), f.addend)).collect();
+    let got: Vec<_> = fixups.iter().map(|f| (crate::Fixups::name(&Aarch64Fixups, f.kind).unwrap(), f.target.clone(), f.addend)).collect();
     let sym = |s: &str| Target::Symbol(s.into());
     assert_eq!(got, [("ld_lo19", sym("foo"), 0), ("ld_lo19", sym("bar"), 8), ("ld_lo19", sym("foo"), 0), ("ld_lo19", sym("foo"), 0)]);
     assert_eq!(print_asm(&ds, &ctx, &ssa, r).unwrap(), src);
