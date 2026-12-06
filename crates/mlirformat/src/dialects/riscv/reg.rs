@@ -7,6 +7,7 @@
 
 use alloc::boxed::Box;
 use alloc::format;
+use alloc::string::String;
 use alloc::vec;
 
 use mlircontext::{Attribute, Extended, Str, Type, TypeTrait};
@@ -292,6 +293,74 @@ impl Reg for Fpr {
     }
 }
 
+/// op 宏 `asmfmt` / `mcfmt` 用的寄存器 trait（SPEC 6.8.1）
+impl crate::Reg for Gpr {
+    fn from_type(t: &Type<'_>) -> Result<Self, ()> {
+        Self::try_from(t)
+    }
+
+    fn to_type(self) -> Type<'static> {
+        self.into()
+    }
+
+    fn asm_name(&self) -> Option<String> {
+        Gpr::asm_name(self).map(String::from)
+    }
+
+    fn from_asm(s: &str) -> Option<Self> {
+        Gpr::from_asm(s)
+    }
+
+    fn num(&self) -> Option<u32> {
+        self.num.map(u32::from)
+    }
+
+    fn with_num(self, n: u32) -> Option<Self> {
+        (n < 32).then(|| Self::x(n as u8))
+    }
+
+    fn unit(&self) -> u32 {
+        Gpr::unit(self)
+    }
+
+    fn def_unit(&self) -> Option<u32> {
+        Gpr::def_unit(self)
+    }
+}
+
+impl crate::Reg for Fpr {
+    fn from_type(t: &Type<'_>) -> Result<Self, ()> {
+        Self::try_from(t)
+    }
+
+    fn to_type(self) -> Type<'static> {
+        self.into()
+    }
+
+    fn asm_name(&self) -> Option<String> {
+        Reg::asm_name(self).map(String::from)
+    }
+
+    fn from_asm(s: &str) -> Option<Self> {
+        <Self as Reg>::from_asm(s)
+    }
+
+    fn num(&self) -> Option<u32> {
+        self.num.map(u32::from)
+    }
+
+    fn with_num(self, n: u32) -> Option<Self> {
+        (n < 32).then(|| Self::f(n as u8))
+    }
+
+    fn unit(&self) -> u32 {
+        Reg::unit(self)
+    }
+
+    fn def_unit(&self) -> Option<u32> {
+        Reg::def_unit(self)
+    }
+}
 
 #[cfg(test)]
 mod tests {
