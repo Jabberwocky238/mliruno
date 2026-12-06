@@ -29,6 +29,7 @@ fn setup() -> (Context, Dialects) {
     a.register_op::<arith::TruncI>();
     a.register_op::<arith::SIToFP>();
     a.register_op::<arith::UIToFP>();
+    a.register_op::<arith::CmpF>();
     a.register_op::<arith::IndexCast>();
     a.register_op::<arith::IndexCastUI>();
     a.register_op::<arith::Bitcast>();
@@ -423,6 +424,63 @@ fn selects() {
   %9 = arith.xori %arg1, %true : i1
   %10 = arith.extui %9 : i1 to i32
   return %0, %1, %2, %3, %4, %5, %6, %7, %8, %10 : i32, i32, i32, i1, i32, i32, i32, i32, i32, i32
+}
+",
+    );
+}
+
+#[test]
+fn cmpf_int_to_fp() {
+    check(
+        "func.func @f(%arg0: i8, %arg1: i8, %arg2: i32, %arg3: i64) -> (i1, i1, i1, i1, i1, i1, i1, i1, i1, i1, i1, i1, i1) {
+  %0 = arith.sitofp %arg0 : i8 to f32
+  %1 = arith.uitofp %arg1 : i8 to f32
+  %cst = arith.constant 3.000000e+00 : f32
+  %cst_0 = arith.constant 2.500000e+00 : f32
+  %cst_1 = arith.constant -2.500000e+00 : f32
+  %cst_2 = arith.constant 1.000000e+03 : f32
+  %cst_3 = arith.constant -1.000000e+03 : f32
+  %cst_4 = arith.constant -0.000000e+00 : f32
+  %2 = arith.cmpf oeq, %0, %cst : f32
+  %3 = arith.cmpf ult, %1, %cst_0 : f32
+  %4 = arith.cmpf olt, %0, %cst_1 : f32
+  %5 = arith.cmpf ogt, %0, %cst_2 : f32
+  %6 = arith.cmpf une, %1, %cst_3 : f32
+  %7 = arith.cmpf ord, %0, %cst : f32
+  %8 = arith.cmpf uno, %1, %cst : f32
+  %9 = arith.cmpf oge, %1, %cst_1 : f32
+  %10 = arith.cmpf ole, %0, %cst_4 : f32
+  %11 = arith.sitofp %arg2 : i32 to f32
+  %12 = arith.cmpf olt, %11, %cst_2 : f32
+  %cst_5 = arith.constant 1.000000e+08 : f32
+  %13 = arith.cmpf olt, %11, %cst_5 : f32
+  %14 = arith.uitofp %arg3 : i64 to f64
+  %cst_6 = arith.constant 4.500000e+00 : f64
+  %15 = arith.cmpf uge, %14, %cst_6 : f64
+  %16 = arith.cmpf oge, %0, %cst_0 : f32
+  return %2, %3, %4, %5, %6, %7, %8, %9, %10, %12, %13, %15, %16 : i1, i1, i1, i1, i1, i1, i1, i1, i1, i1, i1, i1, i1
+}
+",
+        "func.func @f(%arg0: i8, %arg1: i8, %arg2: i32, %arg3: i64) -> (i1, i1, i1, i1, i1, i1, i1, i1, i1, i1, i1, i1, i1) {
+  %c4_i64 = arith.constant 4 : i64
+  %c1000_i32 = arith.constant 1000 : i32
+  %c0_i8 = arith.constant 0 : i8
+  %true = arith.constant true
+  %false = arith.constant false
+  %c-2_i8 = arith.constant -2 : i8
+  %c2_i8 = arith.constant 2 : i8
+  %cst = arith.constant 1.000000e+08 : f32
+  %c3_i8 = arith.constant 3 : i8
+  %0 = arith.cmpi eq, %arg0, %c3_i8 : i8
+  %1 = arith.cmpi ule, %arg1, %c2_i8 : i8
+  %2 = arith.cmpi slt, %arg0, %c-2_i8 : i8
+  %3 = arith.cmpi sle, %arg0, %c0_i8 : i8
+  %4 = arith.sitofp %arg2 : i32 to f32
+  %5 = arith.cmpi slt, %arg2, %c1000_i32 : i32
+  %6 = arith.cmpf olt, %4, %cst : f32
+  %7 = arith.cmpi ugt, %arg3, %c4_i64 : i64
+  %8 = arith.cmpi sgt, %arg0, %c2_i8 : i8
+  return %0, %1, %2, %false, %true, %true, %false, %true, %3, %5, %6, %7, %8 : i1, i1, i1, i1, i1, i1, i1, i1, i1, i1, i1, i1, i1
 }
 ",
     );

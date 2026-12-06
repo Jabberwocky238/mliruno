@@ -1059,7 +1059,7 @@ impl<'a> Fold<'a> for arith::CmpF {
 // ---- 整数与浮点互转、浮点扩展截断 ----
 
 /// 整数（数学值 `neg ? -m : m`）就近取偶转成 `kind` 的浮点。先按"向奇数舍入"压到 53 位再转，避免两次舍入出错
-fn int_to_float(neg: bool, m: u128, kind: FloatKind) -> Option<ApFloat> {
+pub(in crate::behaviors) fn int_to_float(neg: bool, m: u128, kind: FloatKind) -> Option<ApFloat> {
     let bits = 128 - m.leading_zeros();
     let x = if kind == FloatKind::F64 || bits <= 53 {
         m as f64
@@ -1073,7 +1073,7 @@ fn int_to_float(neg: bool, m: u128, kind: FloatKind) -> Option<ApFloat> {
 }
 
 /// 浮点向零截成 `w` 位整数；NaN、无穷、超出范围（转换"无效"）返回 `None`
-fn float_to_int(x: ApFloat, w: u32, signed: bool) -> Option<ApInt> {
+pub(in crate::behaviors) fn float_to_int(x: ApFloat, w: u32, signed: bool) -> Option<ApInt> {
     let v = x.to_f64();
     if !v.is_finite() || w > 127 {
         return None;

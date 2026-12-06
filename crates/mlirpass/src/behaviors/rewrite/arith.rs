@@ -12,7 +12,7 @@ use alloc::vec::Vec;
 use mlircontext::{ApInt, Attribute, Const, Extended, OpId, Scalar, Str, Type, ValueId};
 use mlirformat::dialects::arith::{self, CmpIPredicate};
 
-use super::super::fold::has_flags;
+use super::super::fold::{float_to_int, has_flags, int_to_float};
 use super::{Rewriter, Rule, RuleTable};
 
 pub(super) fn register(t: &mut RuleTable) {
@@ -33,6 +33,7 @@ pub(super) fn register(t: &mut RuleTable) {
     t.add(MulSIExtendedToMulI).add(MulSIExtendedRhsOne).add(MulUIExtendedToMulI);
     t.add(XOrIXOrIConstant).add(XOrINotCmpI).add(XOrIOfExtUI).add(XOrIOfExtSI);
     t.add(SubFOfNegZero).add(MulFOfNegF).add(DivFOfNegF);
+    t.add(CmpFIntToFPConst);
     t.add(ExtSIOfExtUI);
     t.add(TruncIExtSIToExtSI).add(TruncIExtUIToExtUI).add(TruncIShrSIToTrunciShrUI);
     t.add(TruncFSIToFPToSIToFP).add(TruncFUIToFPToUIToFP);
@@ -1578,5 +1579,193 @@ impl<'a> Rule<'a> for SelectToExtUI {
             );
         }
         false
+    }
+}
+
+// ---- cmpf(int → fp, 常量) ----
+
+/// `ilogb`：以 2 为底的指数
+enum Logb {
+    Zero,
+    Inf,
+    Exp(i32),
+}
+
+fn ilogb(x: mlircontext::ApFloat) -> Logb {
+    let v = x.to_f64().abs();
+    if v == 0.0 {
+        return Logb::Zero;
+    }
+    if v.is_infinite() {
+        return Logb::Inf;
+    }
+    let bits = v.to_bits();
+    match ((bits >> 52) & 0x7ff) as i32 {
+        // f64 的次正规数
+        0 => Logb::Exp(63 - (bits & ((1 << 52) - 1)).leading_zeros() as i32 - 1074),
+        e => Logb::Exp(e - 1023),
+    }
+}
+
+/// 浮点格式的尾数位数（含隐含位）与最大有限值的指数；只列常用格式，其余不处理
+fn mantissa(kind: mlircontext::FloatKind) -> Option<(u32, i32)> {
+    use mlircontext::FloatKind::*;
+    Some(match kind {
+        F16 => (11, 15),
+        BF16 => (8, 127),
+        TF32 => (11, 127),
+        F32 => (24, 127),
+        F64 => (53, 1023),
+        _ => return None,
+    })
+}
+
+/// 浮点比较谓词对应的整数谓词（有序、无序同样对待）；ord / uno / false / true 没有
+fn int_predicate(p: arith::CmpFPredicate, unsigned: bool) -> Option<CmpIPredicate> {
+    use CmpIPredicate::*;
+    use arith::CmpFPredicate as F;
+    Some(match p {
+        F::ueq | F::oeq => eq,
+        F::ugt | F::ogt => {
+            if unsigned {
+                ugt
+            } else {
+                sgt
+            }
+        }
+        F::uge | F::oge => {
+            if unsigned {
+                uge
+            } else {
+                sge
+            }
+        }
+        F::ult | F::olt => {
+            if unsigned {
+                ult
+            } else {
+                slt
+            }
+        }
+        F::ule | F::ole => {
+            if unsigned {
+                ule
+            } else {
+                sle
+            }
+        }
+        F::une | F::one => ne,
+        _ => return None,
+    })
+}
+
+/// cmpf(p, sitofp / uitofp(x), c) → cmpi(p', x, c')，或直接得出真假（MLIR 的 `CmpFIntToFPConst`）
+struct CmpFIntToFPConst;
+
+impl CmpFIntToFPConst {
+    fn constant_bool(rw: &mut Rewriter<'_, '_>, op: OpId, b: bool) -> bool {
+        let c = int_constant(rw, ApInt::new(1, i128::from(b)), &Type::I1, op);
+        rw.replace(op, &[c]);
+        true
+    }
+}
+
+impl<'a> Rule<'a> for CmpFIntToFPConst {
+    type Root = arith::CmpF;
+
+    fn rewrite(&self, r: &arith::CmpF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        use CmpIPredicate::*;
+        let Some(k) = rw.constant(r.rhs).and_then(|a| Const::try_from(&a).ok()) else { return false };
+        if k.elements {
+            return false;
+        }
+        let Some(rhs) = k.values[0].float() else { return false };
+        if rhs.is_nan() {
+            return false;
+        }
+        let Some((mant, max_exp)) = mantissa(rhs.kind) else { return false };
+        let (unsigned, x) = if let Some(s) = rw.def::<arith::SIToFP>(r.lhs) {
+            (false, s.input)
+        } else if let Some(u) = rw.def::<arith::UIToFP>(r.lhs) {
+            (true, u.input)
+        } else {
+            return false;
+        };
+        let int_ty = ty_of(rw, x);
+        let Type::Integer { width: w, .. } = int_ty else { return false };
+        let value_bits = if unsigned { w } else { w - 1 } as i32;
+        // 整数比尾数宽：转换会丢精度，丢的精度可能影响比较时不做
+        if w > mant {
+            match ilogb(rhs) {
+                Logb::Inf if max_exp < value_bits => return false,
+                Logb::Exp(e) if mant as i32 <= e && e <= value_bits => return false,
+                _ => {}
+            }
+        }
+        let mut pred = match r.predicate {
+            // 整数转来的浮点不会是 NaN
+            arith::CmpFPredicate::ord => return Self::constant_bool(rw, op, true),
+            arith::CmpFPredicate::uno => return Self::constant_bool(rw, op, false),
+            p => match int_predicate(p, unsigned) {
+                Some(p) => p,
+                None => return false,
+            },
+        };
+        let to_float = |v: ApInt| {
+            if unsigned {
+                int_to_float(false, v.unsigned(), rhs.kind)
+            } else {
+                int_to_float(v.signed() < 0, v.signed().unsigned_abs(), rhs.kind)
+            }
+        };
+        let less = |a: mlircontext::ApFloat, b: mlircontext::ApFloat| a.compare(b) == Some(core::cmp::Ordering::Less);
+        // 常量超出整数的范围：结果是定的
+        let (max, min) = if unsigned {
+            (ApInt::all_ones(w), ApInt::zero(w))
+        } else {
+            (ApInt::signed_max(w), ApInt::signed_min(w))
+        };
+        let Some(max_f) = to_float(max) else { return false };
+        if less(max_f, rhs) {
+            return Self::constant_bool(rw, op, matches!(pred, ne | slt | sle | ult | ule));
+        }
+        let Some(min_f) = to_float(min) else { return false };
+        if less(rhs, min_f) {
+            return Self::constant_bool(rw, op, matches!(pred, ne | sgt | sge | ugt | uge));
+        }
+        // 向零取整成整数；转不了（无效）不做
+        let Some(n) = float_to_int(rhs, w, !unsigned) else { return false };
+        // 常量带小数：调整谓词（n 是向零取整的结果）。0 不算（-0.0 不是小数）
+        if !rhs.is_zero() && to_float(n).is_none_or(|f| f.compare(rhs) != Some(core::cmp::Ordering::Equal)) {
+            let neg = rhs.is_negative();
+            match pred {
+                ne => return Self::constant_bool(rw, op, true),
+                eq => return Self::constant_bool(rw, op, false),
+                ule if neg => return Self::constant_bool(rw, op, false),
+                sle if neg => pred = slt,
+                ult if neg => return Self::constant_bool(rw, op, false),
+                ult => pred = ule,
+                slt if !neg => pred = sle,
+                ugt if neg => return Self::constant_bool(rw, op, true),
+                sgt if neg => pred = sge,
+                uge if neg => return Self::constant_bool(rw, op, true),
+                uge => pred = ugt,
+                sge if !neg => pred = sgt,
+                _ => {}
+            }
+        }
+        let c = int_constant(rw, n, &int_ty, op);
+        replace_with(
+            rw,
+            op,
+            &arith::CmpI {
+                predicate: pred,
+                lhs: x,
+                rhs: c,
+                ty: int_ty.clone(),
+                result: Type::I1,
+                ..Default::default()
+            },
+        )
     }
 }
