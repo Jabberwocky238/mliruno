@@ -4,12 +4,9 @@ use super::*;
 #[mlir::op(
     "index.casts",
     format = "$input attr-dict `:` type($input) `to` type($output)",
-    results(output),
     traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
 )]
 pub struct CastSOp {
-    #[slot(input_ty)]
     pub input: ValueId,
-    pub input_ty: Type<'static>,
     pub output: Type<'static>,
 }

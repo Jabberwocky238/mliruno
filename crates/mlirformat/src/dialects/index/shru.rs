@@ -1,13 +1,10 @@
 use super::*;
 
-#[mlir::op("index.shru", format = "$lhs `,` $rhs attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect))]
+#[mlir::op("index.shru", format = "$lhs `,` $rhs attr-dict", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, AllTypesMatch(lhs, rhs)))]
 pub struct ShrUOp {
-    #[slot(ty)]
-    pub lhs: ValueId,
-    #[slot(ty)]
-    pub rhs: ValueId,
     #[dtype(is = index)]
-    pub ty: Type<'static>,
+    pub lhs: ValueId,
+    pub rhs: ValueId,
     #[dtype(is = index)]
     pub result: Type<'static>,
 }
