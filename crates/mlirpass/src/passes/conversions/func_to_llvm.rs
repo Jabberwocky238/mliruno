@@ -295,7 +295,7 @@ impl FuncToLlvm {
         let rank = sizes.len();
         let desc_ty = self.types.descriptor_in(rank, self.types.memref_space(ty).unwrap_or(0));
         let mut d = self.insert_all(b, desc_ty.clone(), [(alloc::vec![0], p), (alloc::vec![1], p)], at);
-        let mut set = |b: &mut Build<'_, '_>, d: ValueId, pos: Vec<i64>, n: i64| {
+        let set = |b: &mut Build<'_, '_>, d: ValueId, pos: Vec<i64>, n: i64| {
             let v = self.int(b, n, at);
             b.value(&llvm::InsertValueOp { container: d, value: v, position: position(&pos), res: desc_ty.clone(), ..Default::default() }, at)
         };

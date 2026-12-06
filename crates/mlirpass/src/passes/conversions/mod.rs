@@ -344,18 +344,33 @@ impl Lowering {
         &mut self.rules
     }
 
-    /// 对 `root` 内部的每个 op 试一次规则（隔离的子 op 各自一个任务，经 `exec` 并行）；完了还有源方言的 op 就报错
+    /// 对 `root` 内部的每个 op 试一次规则（隔离的子 op 各自一个任务，经 `exec` 并行）；完了还有源方言的 op 就报错。
+    /// 源方言的 op 先试折叠（[`fold_first`]），折出的常量 op 也用规则转换
     pub(super) fn run<'a>(&self, pass: &str, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, exec: &dyn Exec) -> Result<(), PassError> {
         Split::run(pass, cx, ssa, root, exec, &|ssa: &mut SsaCfg<'a>, root: OpId, skip: &[OpId]| {
             for o in Split::ops_within(ssa, root, skip) {
                 if !ssa.contains(o) {
                     continue;
                 }
+                if self.is_source(ssa.name(o)) {
+                    let mut convert = |ssa: &mut SsaCfg<'a>, c: OpId| {
+                        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
+                        self.rules.apply(c, &mut rw)
+                    };
+                    if fold_first(cx, &self.behaviors, ssa, o, &mut convert) {
+                        continue;
+                    }
+                }
                 let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
                 self.rules.apply(o, &mut rw);
             }
             self.check(pass, ssa, root, skip)
         })
+    }
+
+    fn is_source(&self, name: &str) -> bool {
+        let ns = name.split_once('.').map_or(name, |(ns, _)| ns);
+        self.sources.contains(&ns)
     }
 
     fn check(&self, pass: &str, ssa: &SsaCfg<'_>, root: OpId, skip: &[OpId]) -> Result<(), PassError> {
@@ -368,6 +383,83 @@ impl Lowering {
         }
         Ok(())
     }
+}
+
+/// 同 MLIR 转换驱动的 `legalizeWithFold`（`DialectConversionFoldingMode::BeforePatterns`）：要转换的 op 先试折叠。
+/// - 原地改写了：再折（同 MLIR 改写后重新合法化），直到折不动；op 留给转换规则；
+/// - 折成已有的值：直接替换、删掉 op；
+/// - 折成常量：按方言物化成常量 op 插在 op 之前，再交给 `convert` 转换；有一个转不了就撤销物化、不折
+///   （同 MLIR：新常量合法化失败则回滚折叠）。
+///
+/// 返回 `true` 表示 op 已被折掉。常量 op 本身不折。
+pub(super) fn fold_first<'a>(cx: PassCx<'_>, behaviors: &Behaviors, ssa: &mut SsaCfg<'a>, o: OpId, convert: &mut dyn FnMut(&mut SsaCfg<'a>, OpId) -> bool) -> bool {
+    use crate::behaviors::{FoldOutcome, Folded};
+    // 原地改写最多连着做几次（防止两条改写来回改）
+    const MAX_IN_PLACE: usize = 16;
+    for _ in 0..MAX_IN_PLACE {
+        if cx.ctx().has_trait(ssa.op(o), Traits::CONSTANT_LIKE) {
+            return false;
+        }
+        let rs = match behaviors.fold().fold(cx.ctx(), ssa, o) {
+            FoldOutcome::None => return false,
+            FoldOutcome::InPlace => continue,
+            FoldOutcome::Replace(rs) => rs,
+        };
+        let dialect = String::from(ssa.name(o).split('.').next().unwrap_or(""));
+        let mut made = Vec::new();
+        let mut with = Vec::with_capacity(rs.len());
+        for (i, r) in rs.into_iter().enumerate() {
+            match r {
+                Folded::Value(v) => with.push(v),
+                Folded::Attr(a) => {
+                    let ty = ssa.value_type(ssa.result(o, i)).clone();
+                    let Some((name, mut st)) = behaviors.fold().materialize(&dialect, &a, &ty) else {
+                        for c in made {
+                            ssa.erase(c);
+                        }
+                        return false;
+                    };
+                    st.kind = cx.dialects().kind_of(&name);
+                    let c = ssa.create(name, st);
+                    ssa.insert(c, At::Before(o));
+                    made.push(c);
+                    with.push(ssa.result(c, 0));
+                }
+            }
+        }
+        if made.is_empty() {
+            ssa.replace_op(o, &with);
+            return true;
+        }
+        // 新常量要转换：先挂在一个临时的 `unrealized_conversion_cast` 上（让规则看到使用者），逐个转；都转好了就用临时 op
+        // 的操作数（转换后的值）替换 `o`；有一个转不了就整体撤销
+        let tys: Vec<Type<'a>> = with.iter().map(|&v| ssa.value_type(v).clone()).collect();
+        let mut st = UnrealizedConversionCast { inputs: with.iter().map(|&v| v).collect(), outputs: tys.iter().map(|t| t.clone().into_static()).collect(), ..Default::default() }.state();
+        st.kind = cx.dialects().kind_of("builtin.unrealized_conversion_cast");
+        let holder = ssa.create(String::from("builtin.unrealized_conversion_cast"), st);
+        ssa.insert(holder, At::Before(o));
+        let ok = made.iter().all(|&c| convert(ssa, c));
+        let held = ssa.operands(holder).to_vec();
+        ssa.erase(holder);
+        if !ok {
+            // 删掉没人用的物化 / 转换结果（常量本身，或转换出的值及其来源链）
+            for v in held {
+                let mut cur = Some(v);
+                while let Some(x) = cur {
+                    let Some(d) = ssa.defining_op(x) else { break };
+                    if ssa.results(d).iter().any(|&r| ssa.has_uses(r)) {
+                        break;
+                    }
+                    cur = ssa.operands(d).first().copied();
+                    ssa.erase(d);
+                }
+            }
+            return false;
+        }
+        ssa.replace_op(o, &held);
+        return true;
+    }
+    false
 }
 
 /// 一个转换任务：在 `ssa` 里 `root` 内部做转换；`skip` 里的 op 自己要处理，但它们的内部已由别的任务处理过

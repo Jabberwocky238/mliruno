@@ -34,7 +34,7 @@ use mlirformat::{At, Exec, SsaCfg};
 
 use super::func_to_llvm::position;
 use super::{Build, LlvmTypes, Split};
-use crate::{Pass, PassCx, PassError};
+use crate::{Behaviors, Pass, PassCx, PassError};
 
 /// memref → llvm
 #[derive(Debug, Default, Clone, Copy)]
@@ -59,8 +59,9 @@ impl Pass for MemRefToLlvm {
 
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
         let name = self.name();
+        let behaviors = Behaviors::upstream();
         let needed = Split::run_with(name, cx, ssa, op, exec, &|ssa: &mut SsaCfg<'a>, root: OpId, skip: &[OpId], kids: Vec<Needed>| {
-            let mut need = self.work(cx, ssa, root, skip);
+            let mut need = self.work(cx, &behaviors, ssa, root, skip);
             for k in kids {
                 need.extend(k);
             }
@@ -515,12 +516,16 @@ impl<'x, 's, 'a> Desc<'x, 's, 'a> {
 
 impl MemRefToLlvm {
     /// 一个任务：`root` 内部（`skip` 的内部除外）的 memref op，交回用到的运行时函数
-    fn work(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, skip: &[OpId]) -> Needed {
+    fn work(&self, cx: PassCx<'_>, behaviors: &Behaviors, ssa: &mut SsaCfg<'_>, root: OpId, skip: &[OpId]) -> Needed {
         let mut need = Needed::new();
         let ops: Vec<OpId> = Split::ops_within(ssa, root, skip).into_iter().filter(|&o| ssa.name(o).starts_with("memref.")).collect();
         let mut b = Build::new(ssa, cx.dialects());
         for o in ops {
             if !b.ssa.contains(o) {
+                continue;
+            }
+            // 同 MLIR 转换驱动：先折叠；折出的常量（`arith.constant`）这个 pass 转不了，那样的折叠不做
+            if super::fold_first(cx, behaviors, b.ssa, o, &mut |_: &mut SsaCfg<'_>, _: OpId| false) {
                 continue;
             }
             let mut d = Desc { b: &mut b, t: self.types, at: At::Before(o) };

@@ -11,6 +11,7 @@ mod arith;
 mod builtin;
 mod complex;
 mod math;
+mod memref;
 mod tensor;
 #[cfg(test)]
 mod test_arith;
@@ -142,6 +143,7 @@ impl FoldTable {
         complex::register(&mut t);
         arith::register(&mut t);
         math::register(&mut t);
+        memref::register(&mut t);
         tensor::register(&mut t);
         t
     }
