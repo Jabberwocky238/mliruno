@@ -63,18 +63,20 @@ impl Arch {
                 ("aarch64", "//")
             }
             "riscv64" | "riscv32" => {
-                let mut rv = Riscv::default();
+                // RV32 是另一套注册（不含 RV64 独有的 op，扩展用 *_rv32 的注册函数）
+                let rv32 = arch == "riscv32";
+                let mut rv = if rv32 { Riscv::rv32() } else { Riscv::default() };
                 if has("c") {
-                    rv.register_c();
+                    if rv32 { rv.register_c_rv32() } else { rv.register_c() };
                 }
                 if has("zba") {
-                    rv.register_zba();
+                    if rv32 { rv.register_zba_rv32() } else { rv.register_zba() };
                 }
                 if has("zbb") {
-                    rv.register_zbb();
+                    if rv32 { rv.register_zbb_rv32() } else { rv.register_zbb() };
                 }
                 if has("zbs") {
-                    rv.register_zbs();
+                    if rv32 { rv.register_zbs_rv32() } else { rv.register_zbs() };
                 }
                 if has("zicond") {
                     rv.register_zicond();
