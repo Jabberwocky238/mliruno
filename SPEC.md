@@ -38,6 +38,10 @@
 - 兼容方式：所有解析、翻译、pass 的接口都接收一个执行器参数（泛型 `Executor`），库内不自行选择执行器。
   直接在原签名上加执行器参数，不另开 `_in` 之类的并行版本。
 - 只有入口（如命令行工具的 `main`）才选择具体的 `ThreadSingle` / `ThreadMulti`。
+- 全仓库使用 **std**，不再支持 `no_std`。
+- **禁止使用锁**（`Mutex`、`RwLock` 等）。
+- **禁止读取环境变量**。
+- 允许 `unsafe`；目标是**极致速度**。
 
 ## 4. 依赖关系
 
@@ -119,6 +123,17 @@ mliruno 中**所有** IR 分析与操作变换都基于 `SSACFG` 进行。
 - attribute
 - type
 
+#### 结构（借鉴旧 mlircontext 的 `SSA`）
+
+- operation / value / block / region 各存一张按段分配 id 的表，互相用 id（`OpId`、`ValueId`、`BlockId`、
+  `RegionId`）引用；value 记录定义处与全部使用（use-def）。
+- op 节点存无类型的 `Operation`（名字、平铺的 operand / result / successor / region、各分组大小、属性、loc）
+  加上它在 block 中的前后链接。
+- 新 op 由 `create(name, OperationState)` 建立；结构化 op 用 `get::<T>()`（经 `TryFrom<&Operation>`）取得，
+  `is::<T>()` 按 `T::DIALECT.T::NAME` 比对。
+- 并行基础：每个 `SSACFG` 在自己的段里分配新 id；`fork` / `absorb`、`lend` / `unlend` 让 IR 分开构建、
+  分开修改（可在不同线程），合回时 id 不变。
+
 #### 方言与 op：运行时注册
 
 - 方言通过**运行时**的 `register_op` 操作注册 op，而不是编译期固定。注册的是**类型**：`dialect.register_op::<AddOp>()`。
@@ -170,9 +185,14 @@ mlirtarget 负责**输出**：通过 trait 和目标约束条件，把 IR 输出
 
 - **单条指令的编码全部交给各 op 自己的 `MCPrint` / `AsmPrint`**，mlirtarget 不参与指令编码。
 - mlirtarget 只做**容器层**：节 / 段布局、符号表、重定位、文件头、模块头、文件组织等指令之上的结构。
-- 容器输出应尽可能做成**流式**，并与并行（第 3 节 execute 架构）配合。具体方案待定。
+- 容器输出应尽可能做成**流式**，并与并行（第 3 节 execute 架构）配合。
+- 输出端**可回头改写（seek）**：先写占位的文件头，各块编码完成即按顺序写出，最后回头修正文件头等全局字段。
+- 依赖 moremath 新增的**按顺序回调 / 流式执行接口**（见第 9 节），做到编完一块写一块，不必把整个输出留在内存。
 
 ## 9. moremath
 
 moremath 就是现有的 moremath（`~/mliruno-bak/crates/moremath`，0.2.3：bf16 / f16 / tf32 / u1 / u4 / i4
-等标准库之外的数值类型、位模式、IEEE 舍入与转换，`no_std`），原样沿用。
+等标准库之外的数值类型、位模式、IEEE 舍入与转换），在此基础上沿用。
+- 随全仓库改为 std，不再 `no_std`。
+- `Executor` 还会做较多扩展，首先要新增**按顺序回调 / 流式执行**接口：任务并行执行，结果按任务顺序逐个交给回调，
+  不必等整批完成、也不必一次性收集成 `Vec`。

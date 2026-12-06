@@ -52,7 +52,7 @@ impl<'a> Operation<'a> {
     }
 
     /// 完整 op 名（`dialect.op`）。
-    pub fn name(&self) -> &str {
+    pub fn name(&self) -> &Str<'a> {
         &self.name
     }
 
