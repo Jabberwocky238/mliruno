@@ -8,7 +8,7 @@
 //! - fixup 名字按 mlirtarget 预定（[`RiscvFixups`]）。
 //! - A 扩展：定序位 `aq` / `rl` 是属性；F / D 扩展：浮点寄存器 [`Fpr`]（`!riscv.f<n>`），舍入模式是属性 `rm`，
 //!   单 / 双精度分开成 op（同 `add` / `addw`）。
-//! - 尚未做：C 扩展、浮点状态（`fflags` / `frm`）建模、`%pcrel_lo`（要指向配对的 `auipc`，等 fixup 目标支持"某条指令"）、`tail`、多条指令的 `li` / `la`。
+//! - 尚未做：C 扩展、浮点状态（`fflags` / `frm`）建模、`%pcrel_lo`（要指向配对的 `auipc`，等 fixup 目标支持"某条指令"）、多条指令的 `li` / `la`。
 
 mod add;
 mod addi;
@@ -170,6 +170,7 @@ mod subw;
 mod sw;
 mod symbol;
 mod system;
+mod tail;
 mod upper;
 mod xor;
 mod xori;
@@ -331,6 +332,7 @@ pub use sub::Sub;
 pub use subw::Subw;
 pub use sw::Sw;
 pub use symbol::{Hi20, Lo12, PcRel, Symbol};
+pub use tail::Tail;
 pub use xor::Xor;
 pub use xori::Xori;
 
@@ -542,6 +544,9 @@ impl Default for Riscv {
         d.register_op::<Call>();
         d.register_asm::<Call>();
         d.register_mc::<Call>();
+        d.register_op::<Tail>();
+        d.register_asm::<Tail>();
+        d.register_mc::<Tail>();
         d.register_op::<Ecall>();
         d.register_asm::<Ecall>();
         d.register_mc::<Ecall>();

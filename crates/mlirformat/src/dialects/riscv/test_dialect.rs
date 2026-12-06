@@ -273,3 +273,37 @@ fn fp_atomic() {
     let br = bad.create_region();
     assert!(parse_mc(&ds, "riscv", &ctx, &mut bad, br, &words(&[0x00A5_5653])).is_err());
 }
+
+/// `tail`：auipc t1 + jr t1，终结 op，fixup `call`
+#[test]
+fn tail_call() {
+    let src = "addi a0, a0, 1\ntail foo\n";
+    let expect = words(&[0x0015_0513, 0x0000_0317, 0x0003_0067]);
+    let ctx = Context::new();
+    let ds = dialects();
+    let mut ssa = SsaCfg::new();
+    let r = in_func(&mut ssa, |s, r| {
+        parse_asm(&ds, "riscv", &ctx, s, r, src).unwrap();
+    });
+    let (bytes, fixups) = print_mc(&ds, &ctx, &ssa, r).unwrap().into_parts();
+    assert_eq!(bytes, expect);
+    assert_eq!(fixups.len(), 1);
+    assert_eq!((fixups[0].insn, fixups[0].len, &fixups[0].target), (4, 8, &Target::Symbol("foo".into())));
+    assert_eq!(crate::Fixups::name(&RiscvFixups, fixups[0].kind), Some("call"));
+    assert_eq!(print_asm(&ds, &ctx, &ssa, r).unwrap(), src);
+
+    let ir = print(&ds, &ctx, &ssa, false);
+    assert!(ir.contains("riscv.tail @foo : -> ()"), "{ir}");
+    let back = parse(&ds, &ctx, &ir).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    assert_eq!(print(&ds, &ctx, &back, false), ir);
+
+    // 机器码读回：两条指令
+    let mut m = SsaCfg::new();
+    let mr = m.create_region();
+    parse_mc(&ds, "riscv", &ctx, &mut m, mr, &expect).unwrap();
+    assert_eq!(print_asm(&ds, &ctx, &m, mr).unwrap(), "addi a0, a0, 1\nauipc t1, 0\njr t1\n");
+    // tail 后面不能落空
+    let mut bad = SsaCfg::new();
+    let br = bad.create_region();
+    assert!(parse_asm(&ds, "riscv", &ctx, &mut bad, br, "tail 16\n").is_err());
+}

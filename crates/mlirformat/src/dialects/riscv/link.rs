@@ -1,17 +1,18 @@
-//! 跳转并链接一族的共用实现：`jal`、`jalr`、`jr`（含 `ret`）、`call`（伪 op）。不是 op。
+//! 跳转并链接一族的共用实现：`jal`、`jalr`、`jr`（含 `ret`）、`call`、`tail`（伪 op）。不是 op。
 //!
 //! ```text
 //! jal    imm[20|10:1|11|19:12] rd 1101111                  rd ≠ x0（rd = x0 是块跳转 `j`，见 `jump.rs`）
 //! jalr   imm[11:0] rs1 000 rd 1100111                       rd ≠ x0
 //! jr     imm[11:0] rs1 000 00000 1100111                    jalr x0：间接跳转，终结 op，没有 successor
 //! call   auipc ra, 0 ; jalr ra, 0(ra)                       8 字节，fixup `call`（登记在 auipc 上）；只从汇编 / IR 来
+//! tail   auipc t1, 0 ; jalr zero, 0(t1)                     尾调用：同上，终结 op，没有 successor（借用 t1，不作结果）
 //! ```
 //!
 //! - `jal` 的目标是符号（fixup `jal`）或已知偏移（[`PcRel`]）；`jalr` 的偏移可为 `%lo(foo)`（[`Lo12`]）。
 //! - 汇编（按 llvm-mc）：rd 为 `ra` 时省略（`jalr` 偏移是符号时不省）：`jal foo`、`jalr a0`、`jalr 4(a0)`；否则 `jal t0, foo`、`jalr t0, a0`、`jalr t0, 8(a0)`；
-//!   `jr a0`、`jr 4(a0)`、`ret`（`jr ra`）。`call foo` 读回机器码得到 `auipc` + `jalr` 两个 op。
+//!   `jr a0`、`jr 4(a0)`、`ret`（`jr ra`）。`call foo` / `tail foo` 读回机器码得到 `auipc` + `jalr` / `jr` 两个 op。
 //! - IR 文字：`jal` ` @foo : -> !riscv.x<1>` / ` [offset = 8] : -> ..`；`jalr` ` %rs1 [offset = 4] : !riscv.x<10> -> !riscv.x<1>`；
-//!   `jr` ` %rs1 [offset = 0] : !riscv.x<1> -> ()`；`call` ` @foo : -> !riscv.x<1>`
+//!   `jr` ` %rs1 [offset = 0] : !riscv.x<1> -> ()`；`call` ` @foo : -> !riscv.x<1>`；`tail` ` @foo : -> ()`
 
 use alloc::format;
 use alloc::string::String;
@@ -32,6 +33,7 @@ pub(super) enum Kind {
     Jalr,
     Jr,
     Call,
+    Tail,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -57,6 +59,10 @@ pub(super) struct Fields {
 const AUIPC_RA: u32 = 0x0000_0097;
 /// `jalr ra, 0(ra)`
 const JALR_RA: u32 = 0x0000_80E7;
+/// `auipc t1, 0`
+const AUIPC_T1: u32 = 0x0000_0317;
+/// `jalr zero, 0(t1)`
+const JR_T1: u32 = 0x0003_0067;
 
 impl Form {
     /// （掩码，固定位）
@@ -65,18 +71,23 @@ impl Form {
             Kind::Jal => (0x7F, 0x6F),
             Kind::Jalr => (0x707F, 0x67),
             Kind::Jr => (0x7FFF, 0x67),
-            Kind::Call => (0, 0),
+            Kind::Call | Kind::Tail => (0, 0),
         }
     }
 
-    /// 机器码读入的模式（`call` 没有）
+    /// 机器码读入的模式（`call` / `tail` 没有）
     pub(super) const fn patterns(&self) -> &'static [(u64, u64)] {
         match self.kind {
             Kind::Jal => &[(0x7F, 0x6F)],
             Kind::Jalr => &[(0x707F, 0x67)],
             Kind::Jr => &[(0x7FFF, 0x67)],
-            Kind::Call => &[],
+            Kind::Call | Kind::Tail => &[],
         }
+    }
+
+    /// `call` / `tail`：两条指令的伪 op，目标只能是符号
+    const fn pseudo(&self) -> bool {
+        matches!(self.kind, Kind::Call | Kind::Tail)
     }
 
     const fn has_base(&self) -> bool {
@@ -84,7 +95,7 @@ impl Form {
     }
 
     const fn links(&self) -> bool {
-        !matches!(self.kind, Kind::Jr)
+        !matches!(self.kind, Kind::Jr | Kind::Tail)
     }
 
     pub(super) fn state<'a>(&self, f: &Fields) -> OperationState<'a> {
@@ -123,7 +134,7 @@ impl Form {
                 return Err(());
             }
             f.target = PcRel::from_attrs(op)?;
-            if self.kind == Kind::Call && !matches!(f.target, PcRel::Symbol(_)) {
+            if self.pseudo() && !matches!(f.target, PcRel::Symbol(_)) {
                 return Err(());
             }
         }
@@ -149,14 +160,14 @@ impl Form {
             f.target = match (symbol, attrs[0]) {
                 (Some(s), None) => PcRel::Symbol(s),
                 (None, Some(v)) if self.kind == Kind::Jal => PcRel::Offset(v),
-                _ => return p.err(if self.kind == Kind::Call { "应为一个符号" } else { "应为 `offset` 或一个符号" }),
+                _ => return p.err(if self.pseudo() { "应为一个符号" } else { "应为 `offset` 或一个符号" }),
             };
         }
         if self.links() {
             let Ok(rd) = gpr_result(&results) else { return p.err("结果必须是 !riscv.x") };
             f.rd = rd;
         } else if !results.is_empty() {
-            return p.err("jr 没有结果");
+            return p.err(format!("{} 没有结果", self.op));
         }
         Ok(f)
     }
@@ -217,7 +228,7 @@ impl Form {
                 }
                 None
             }
-            (Kind::Call, "call") => {
+            (Kind::Call, "call") | (Kind::Tail, "tail") => {
                 f.target = PcRel::Symbol(Symbol::asm_parse(p)?);
                 None
             }
@@ -267,6 +278,7 @@ impl Form {
         Ok(match self.kind {
             Kind::Jal => format!("jal {rd}{}", self.jal_target(f)?),
             Kind::Call => format!("call {}", f.target.asm()),
+            Kind::Tail => format!("tail {}", f.target.asm()),
             Kind::Jalr => format!("jalr {rd}{}", base(f)?),
             Kind::Jr if gpr_of(ssa, f.rs1, self.op)? == Gpr::RA && f.offset == Lo12::Imm(0) => String::from("ret"),
             Kind::Jr => format!("jr {}", base(f)?),
@@ -282,8 +294,8 @@ impl Form {
 
     pub(super) fn mc_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Fields, ParseError> {
         let (mask, bits) = self.mask_bits();
-        if self.kind == Kind::Call {
-            return p.err("call 读回机器码是 auipc + jalr");
+        if self.pseudo() {
+            return p.err("call / tail 读回机器码是 auipc + jalr / jr");
         }
         let Some(w) = p.peek_u32_le() else { return p.err("不足 4 字节") };
         if w & mask != bits {
@@ -319,6 +331,12 @@ impl Form {
                 let PcRel::Symbol(s) = &f.target else { return Err(PrintError::new(format!("{}: 目标应为符号", self.op))) };
                 out.u32_le(AUIPC_RA);
                 out.u32_le(JALR_RA);
+                out.fixup(0, CALL, Target::Symbol(s.name.clone()), s.addend);
+            }
+            Kind::Tail => {
+                let PcRel::Symbol(s) = &f.target else { return Err(PrintError::new(format!("{}: 目标应为符号", self.op))) };
+                out.u32_le(AUIPC_T1);
+                out.u32_le(JR_T1);
                 out.fixup(0, CALL, Target::Symbol(s.name.clone()), s.addend);
             }
             Kind::Jal => {
