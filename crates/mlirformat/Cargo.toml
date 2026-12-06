@@ -7,4 +7,4 @@ license = "MIT"
 
 [dependencies]
 mlircontext = "=0.2.0"
-moremath = "=0.2.3"
+moremath = { version = "=0.2.3", features = ["alloc"] }

@@ -87,6 +87,19 @@ pub trait IR: IRParse + IRPrint {}
 impl<T: IRParse + IRPrint> IR for T {}
 ```
 
+签名采用返回值式；三种模式会被同一类型同时实现，方法名带模式前缀以免调用歧义；都接收 `Context` 与 `Executor`：
+
+```rust
+pub trait IRParse: Sized {
+    fn ir_parse<E: Executor>(ctx: &Context, src: &str, exec: &E) -> Result<Self, ParseError>;
+}
+pub trait IRPrint {
+    fn ir_print<E: Executor>(&self, ctx: &Context, exec: &E) -> String;
+}
+// AsmParse / AsmPrint：asm_parse(&str) / asm_print -> String
+// MCParse  / MCPrint ：mc_parse(&[u8])  / mc_print  -> Vec<u8>
+```
+
 ### 6.3 SSACFG
 
 mlirformat 还提供结构体 `SSACFG`，它定义了整个编译器的基调：
@@ -106,6 +119,7 @@ mliruno 中**所有** IR 分析与操作变换都基于 `SSACFG` 进行。
 - 方言通过**运行时**的 `register_op` 操作注册 op，而不是编译期固定。注册的是**类型**：`dialect.register_op::<AddOp>()`。
 - 方言实现 dialect trait；op trait 只能注册给 dialect trait（op 只能注册到某个方言里，不存在脱离方言的注册）。
 - **operation 是 op 的原始状态，没有类型可言**：`SSACFG` 中存放的是无类型的 operation。
+  `Operation` 定义在 mlircontext；`Op` trait 以 `for<'o> TryFrom<&'o Operation>` 为超 trait，编译期强制。
 - 所有结构化的 op 类型结构体都实现 op trait，并且**必须实现 `TryFrom<&Operation>`**：
   从借用的 operation 转换成具体 op 结构体，不匹配则转换失败。
 - `register_op` 注册给方言的内容是 **op 结构体本身**。op 结构体 `#[derive(Default)]`，内部字段 `pub`，
@@ -146,6 +160,12 @@ mlirtarget 负责**输出**：通过 trait 和目标约束条件，把 IR 输出
 - EmitC（C 源码）
 - SPIR-V
 - x86 等平台机器码
+
+### 8.1 分工：只做容器
+
+- **单条指令的编码全部交给各 op 自己的 `MCPrint` / `AsmPrint`**，mlirtarget 不参与指令编码。
+- mlirtarget 只做**容器层**：节 / 段布局、符号表、重定位、文件头、模块头、文件组织等指令之上的结构。
+- 容器输出应尽可能做成**流式**，并与并行（第 3 节 execute 架构）配合。具体方案待定。
 
 ## 9. moremath
 
