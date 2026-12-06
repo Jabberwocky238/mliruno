@@ -27,7 +27,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{Attribute, BlockId, Extended, IntoStatic, Op, OpId, ShapedKind, Str, Traits, Type, ValueId};
 use mlirformat::dialects::builtin::UnrealizedConversionCast;
-use mlirformat::{At, Dialects, Exec, SsaCfg, Task};
+use mlirformat::{At, Dialects, Exec, SsaCfg};
 
 use crate::{Behaviors, PassCx, PassError, Rewriter, RuleTable};
 
@@ -307,15 +307,12 @@ impl Split {
             }
         }
         let mut results: Vec<Option<Result<T, PassError>>> = (0..lent.len()).map(|_| None).collect();
-        let tasks: Vec<Task<'_>> = lent
-            .iter_mut()
-            .zip(results.iter_mut())
-            .map(|((op, child), out)| {
+        exec.split(|s| {
+            for ((op, child), out) in lent.iter_mut().zip(results.iter_mut()) {
                 let op = *op;
-                alloc::boxed::Box::new(move || *out = Some(Self::run_with(pass, cx, child, op, exec, work))) as Task<'_>
-            })
-            .collect();
-        exec.run(tasks);
+                s.spawn(move || *out = Some(Self::run_with(pass, cx, child, op, exec, work)));
+            }
+        });
         let done: Vec<OpId> = lent.iter().map(|(op, _)| *op).collect();
         for (_, child) in lent {
             ssa.unlend(child).map_err(|e| PassError::new(pass, alloc::format!("归还借出的 op 失败：{e:?}")))?;

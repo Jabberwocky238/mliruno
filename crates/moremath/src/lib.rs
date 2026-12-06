@@ -26,7 +26,7 @@ pub use half::f16;
 pub use moremath_macros::{bit, pack, pick};
 pub use narrow::{i4, u1, u4};
 #[cfg(feature = "alloc")]
-pub use parallel::{Execute, Executor};
+pub use parallel::{Execute, Executor, Split, Task};
 pub use tensorfloat::tf32;
 #[cfg(feature = "std")]
 pub use thread_multi::ThreadMulti;

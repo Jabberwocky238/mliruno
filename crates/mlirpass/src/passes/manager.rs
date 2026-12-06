@@ -3,7 +3,7 @@
 use mlircontext::OpId;
 use mlirformat::SsaCfg;
 
-use mlirformat::{Exec, Task};
+use mlirformat::Exec;
 
 use crate::{Pass, PassCx, PassError};
 
@@ -117,15 +117,12 @@ pub(super) fn run_each<'a>(pass: &dyn Pass, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>
         }
     }
     let mut results: Vec<Result<(), PassError>> = (0..lent.len()).map(|_| Ok(())).collect();
-    let tasks: Vec<Task<'_>> = lent
-        .iter_mut()
-        .zip(results.iter_mut())
-        .map(|((op, child), out)| {
+    exec.split(|s| {
+        for ((op, child), out) in lent.iter_mut().zip(results.iter_mut()) {
             let op = *op;
-            Box::new(move || *out = pass.run(cx, child, op, exec)) as Task<'_>
-        })
-        .collect();
-    exec.run(tasks);
+            s.spawn(move || *out = pass.run(cx, child, op, exec));
+        }
+    });
     give_back(ssa, lent);
     results.into_iter().collect()
 }

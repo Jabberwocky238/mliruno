@@ -24,7 +24,7 @@ mod text;
 
 pub use asm::{Asm, AsmCursor, AsmParse, AsmPrint, AsmPrinter};
 pub use error::{ParseError, PrintError};
-pub use exec::{Exec, Task};
+pub use exec::Exec;
 pub use fixup::{Fixup, FixupKind, Fixups, McOut, Target};
 pub use ir::{IR, IRParse, IRPrint};
 pub use mlirformat_macros as mlir;

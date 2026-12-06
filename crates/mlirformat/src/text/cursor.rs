@@ -18,7 +18,7 @@ use smallvec::SmallVec;
 
 use mlircontext::{Context, OperationState};
 
-use crate::{At, Def, Dialects, Exec, ParseError, Resource, SsaCfg, Task};
+use crate::{At, Def, Dialects, Exec, ParseError, Resource, SsaCfg};
 
 type R<T> = Result<T, ParseError>;
 
@@ -881,12 +881,9 @@ impl<'s, 'a> Cursor<'s, 'a> {
         type Read<'a> = R<(SsaCfg<'a>, Vec<(RegionId, RegionId)>)>;
         let mut outs: Vec<Option<Read<'a>>> = groups.iter().map(|_| None).collect();
         let forks: Vec<SsaCfg<'a>> = groups.iter().map(|_| ssa.fork()).collect();
-        let tasks: Vec<Task<'_>> = groups
-            .into_iter()
-            .zip(forks)
-            .zip(outs.iter_mut())
-            .map(|((group, mut fork), out)| {
-                Box::new(move || {
+        exec.split(|s| {
+            for ((group, mut fork), out) in groups.into_iter().zip(forks).zip(outs.iter_mut()) {
+                s.spawn(move || {
                     let mut done = Vec::with_capacity(group.len());
                     for d in group {
                         let target = d.target;
@@ -899,10 +896,9 @@ impl<'s, 'a> Cursor<'s, 'a> {
                         }
                     }
                     *out = Some(Ok((fork, done)));
-                }) as Task<'_>
-            })
-            .collect();
-        exec.run(tasks);
+                });
+            }
+        });
         let top = ssa.top();
         for out in outs {
             let (fork, done) = out.expect("every task ran")?;

@@ -10,6 +10,7 @@
 //! * `'x`, the executor's borrow in [`Executor::execute`]: only for the call. Nothing returned
 //!   borrows from the executor, so the outputs outlive it if `'t` does.
 
+use alloc::boxed::Box;
 use alloc::vec::Vec;
 
 /// One task, living for `'t`, consumed by running it; its output lives at least as long.
@@ -47,5 +48,44 @@ pub trait Executor {
     /// stream.
     fn execute_ordered<'x, 't, E: Execute<'t>, F: FnMut(E::Output)>(&'x self, tasks: Vec<E>, each: F) {
         self.execute(tasks).into_iter().for_each(each);
+    }
+
+    /// Splits work, as a scope does: `f` hands tasks to [`Split::spawn`]; they may borrow anything
+    /// that outlives the call (`'t`), and all of them are done when `split` returns. The tasks go
+    /// to the pool as one batch, so any idle thread takes them; a task may `split` again, and its
+    /// own tasks are taken the same way.
+    fn split<'t, F: FnOnce(&mut Split<'t>)>(&self, f: F) {
+        let mut s = Split { tasks: Vec::new() };
+        f(&mut s);
+        if !s.tasks.is_empty() {
+            self.execute(s.tasks);
+        }
+    }
+}
+
+/// One task of a [`Split`]: no output, it writes what it makes where it borrowed.
+pub type Task<'t> = Box<dyn FnOnce() + Send + 't>;
+
+/// The tasks one [`Executor::split`] hands out.
+pub struct Split<'t> {
+    tasks: Vec<Task<'t>>,
+}
+
+impl<'t> Split<'t> {
+    /// Adds a task: it runs on whichever thread is idle, before `split` returns.
+    #[inline]
+    pub fn spawn(&mut self, task: impl FnOnce() + Send + 't) {
+        self.tasks.push(Box::new(task));
+    }
+
+    /// How many tasks are spawned so far.
+    #[inline]
+    pub fn len(&self) -> usize {
+        self.tasks.len()
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.tasks.is_empty()
     }
 }

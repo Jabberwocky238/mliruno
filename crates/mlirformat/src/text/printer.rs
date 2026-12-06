@@ -16,7 +16,7 @@ use core::fmt::Write;
 
 use mlircontext::{Attribute, BlockId, Context, NamedAttr, OpId, RegionId, Sep, Signature, ValueId};
 
-use crate::{Dialects, Exec, SsaCfg, Task};
+use crate::{Dialects, Exec, SsaCfg};
 
 impl Dialects {
     /// 把整个 IR 打印出来：`generic` 为真时用通用格式，否则用各 op 的 custom 形式。
@@ -663,20 +663,17 @@ impl<'p> Printer<'p> {
         // 段数取线程数的若干倍，让各段耗时不均时也能摊平
         let chunk = ops.len().div_ceil(threads * 8).max(1);
         let mut parts: Vec<String> = ops.chunks(chunk).map(|_| String::new()).collect();
-        let tasks: Vec<Task<'_>> = ops
-            .chunks(chunk)
-            .zip(parts.iter_mut())
-            .map(|(os, part)| {
-                Box::new(move || {
+        self.exec.split(|s| {
+            for (os, part) in ops.chunks(chunk).zip(parts.iter_mut()) {
+                s.spawn(move || {
                     let local = seed.map(|seed| Names::local(serial.dialects, ssa, serial.generic, os, seed));
                     let p = Printer { local: local.as_ref().or(serial.local), ..*serial };
                     for &o in os {
                         part.push_str(&p.op(ctx, ssa, o));
                     }
-                }) as Task<'_>
-            })
-            .collect();
-        self.exec.run(tasks);
+                });
+            }
+        });
         out.reserve(parts.iter().map(String::len).sum());
         for part in parts {
             out.push_str(&part);
