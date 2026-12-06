@@ -201,10 +201,10 @@ impl<'a> Driver<'_, 'a> {
                 }
             }
             let pass = self.pass;
-            let mut rw = Rewriter::new(ssa, self.ctx, self.dialects, &pass.fold);
+            let mut rw = Rewriter::new(ssa, self.ctx, self.dialects, &pass.fold, &pass.branch);
             if pass.rules.apply(o, &mut rw) {
                 let log = rw.into_log();
-                self.apply(log);
+                self.apply(ssa, log);
                 changed = true;
             }
         }
@@ -241,13 +241,13 @@ impl<'a> Driver<'_, 'a> {
     }
 
     /// 按记录的先后把改动的 op 入表
-    fn apply(&mut self, log: Vec<Change>) {
+    fn apply(&mut self, ssa: &SsaCfg<'a>, log: Vec<Change>) {
         for c in log {
             match c {
-                Change::Inserted(o) | Change::Modified(o) => self.work.push(o),
+                Change::Inserted(o) | Change::Modified(o) => self.push(ssa, o),
                 Change::Erased { ops, revisit } => {
                     for d in revisit {
-                        self.work.push(d);
+                        self.push(ssa, d);
                     }
                     for x in ops {
                         self.work.remove(x);
@@ -257,31 +257,54 @@ impl<'a> Driver<'_, 'a> {
         }
     }
 
+    /// `o` 连同它在 pass 所在 op 之内的各层外层 op 依次入表（同 MLIR 驱动的 `addToWorklist`）
+    fn push(&mut self, ssa: &SsaCfg<'a>, o: OpId) {
+        if !ssa.contains(o) {
+            self.work.push(o);
+            return;
+        }
+        let mut chain = vec![o];
+        let mut cur = o;
+        loop {
+            match ssa.parent_op(cur) {
+                Some(p) if p == self.root => break,
+                Some(p) => {
+                    chain.push(p);
+                    cur = p;
+                }
+                None => return,
+            }
+        }
+        for x in chain {
+            self.work.push(x);
+        }
+    }
+
     /// 删掉 `o`
     fn erase(&mut self, ssa: &mut SsaCfg<'a>, o: OpId) {
         let pass = self.pass;
-        let mut rw = Rewriter::new(ssa, self.ctx, self.dialects, &pass.fold);
+        let mut rw = Rewriter::new(ssa, self.ctx, self.dialects, &pass.fold, &pass.branch);
         rw.erase(o);
         let log = rw.into_log();
-        self.apply(log);
+        self.apply(ssa, log);
     }
 
     /// `o` 的各结果改用 `with`
     fn replace_uses(&mut self, ssa: &mut SsaCfg<'a>, o: OpId, with: &[mlircontext::ValueId]) {
         let pass = self.pass;
-        let mut rw = Rewriter::new(ssa, self.ctx, self.dialects, &pass.fold);
+        let mut rw = Rewriter::new(ssa, self.ctx, self.dialects, &pass.fold, &pass.branch);
         for (old, &new) in rw.ssa().results(o).to_vec().into_iter().zip(with) {
             rw.replace_all_uses(old, new);
         }
         let log = rw.into_log();
-        self.apply(log);
+        self.apply(ssa, log);
     }
 
     /// 用 `rs` 替换 `o` 的各个结果（常量物化在 `o` 之前），再删掉 `o`；物化不了时撤销、保留 `o`
     fn replace(&mut self, ssa: &mut SsaCfg<'a>, o: OpId, rs: Vec<Folded>) -> bool {
         let pass = self.pass;
         let dialect = ssa.name(o).split('.').next().unwrap_or("").to_owned();
-        let mut rw = Rewriter::new(ssa, self.ctx, self.dialects, &pass.fold);
+        let mut rw = Rewriter::new(ssa, self.ctx, self.dialects, &pass.fold, &pass.branch);
         let mut with = Vec::with_capacity(rs.len());
         let mut made = Vec::new();
         for (i, r) in rs.into_iter().enumerate() {
@@ -299,7 +322,7 @@ impl<'a> Driver<'_, 'a> {
                             rw.erase(m);
                         }
                         let log = rw.into_log();
-                        self.apply(log);
+                        self.apply(ssa, log);
                         return false;
                     };
                     made.push(c);
@@ -309,7 +332,7 @@ impl<'a> Driver<'_, 'a> {
         }
         rw.replace(o, &with);
         let log = rw.into_log();
-        self.apply(log);
+        self.apply(ssa, log);
         true
     }
 

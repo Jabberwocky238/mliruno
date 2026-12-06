@@ -6,18 +6,21 @@
 //!   要再看一遍。没有回调。
 
 mod arith;
+mod cf;
 #[cfg(test)]
 mod test_arith;
+#[cfg(test)]
+mod test_cf;
 
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Context, Op, OpId, OperationState, ValueId};
+use mlircontext::{Attribute, BlockId, Context, Op, OpId, OperationState, ValueId};
 use mlirformat::{At, Dialects, SsaCfg};
 
-use crate::FoldTable;
+use crate::{BranchTable, FoldTable};
 
 /// 一条改写规则：根是 `Root` 类型的 op
 pub trait Rule<'a>: Send + Sync {
@@ -47,16 +50,18 @@ pub struct Rewriter<'s, 'a> {
     ctx: &'s Context,
     dialects: &'s Dialects,
     fold: &'s FoldTable,
+    branch: &'s BranchTable,
     log: Vec<Change>,
 }
 
 impl<'s, 'a> Rewriter<'s, 'a> {
-    pub(crate) fn new(ssa: &'s mut SsaCfg<'a>, ctx: &'s Context, dialects: &'s Dialects, fold: &'s FoldTable) -> Self {
+    pub(crate) fn new(ssa: &'s mut SsaCfg<'a>, ctx: &'s Context, dialects: &'s Dialects, fold: &'s FoldTable, branch: &'s BranchTable) -> Self {
         Self {
             ssa,
             ctx,
             dialects,
             fold,
+            branch,
             log: Vec::new(),
         }
     }
@@ -80,6 +85,11 @@ impl<'s, 'a> Rewriter<'s, 'a> {
         self.fold.constant_value(self.ctx, self.ssa, self.ssa.defining_op(v)?)
     }
 
+    /// 终结符 `op` 传给第 `i` 个后继的操作数（分支行为）；不知道时为 `None`
+    pub fn successor_operands(&self, op: OpId, i: usize) -> Option<Vec<ValueId>> {
+        self.branch.operands(self.ssa, op, i)
+    }
+
     /// 在 `before` 之前新建 op `t`，返回它
     pub fn create<T: Op<'a>>(&mut self, t: &T, before: OpId) -> OpId {
         self.create_state(alloc::format!("{}.{}", T::DIALECT, T::NAME), t.state(), before)
@@ -101,6 +111,25 @@ impl<'s, 'a> Rewriter<'s, 'a> {
             self.log.push(Change::Modified(op));
         }
         ok
+    }
+
+    /// 把 `op` 的第 `i` 个操作数原地改成 `v`
+    pub fn set_operand(&mut self, op: OpId, i: usize, v: ValueId) {
+        self.ssa.set_operand(op, i, v);
+        self.log.push(Change::Modified(op));
+    }
+
+    /// 把块 `src` 并到 `dest` 末尾：`src` 的块参数改用 `args`，op 依次挪过去（各算新插入），再删掉 `src`。
+    /// `src` 不得再是谁的后继
+    pub fn merge_blocks(&mut self, src: BlockId, dest: BlockId, args: &[ValueId]) {
+        for (a, &v) in self.ssa.args(src).to_vec().into_iter().zip(args) {
+            self.replace_all_uses(a, v);
+        }
+        for o in self.ssa.block_ops(src).collect::<Vec<_>>() {
+            self.ssa.move_op(o, At::End(dest));
+            self.log.push(Change::Inserted(o));
+        }
+        self.ssa.erase_block(src);
     }
 
     /// `old` 的使用全部改成 `new`；每个使用者算作修改
@@ -180,6 +209,7 @@ impl RuleTable {
     pub fn upstream() -> Self {
         let mut t = Self::new();
         arith::register(&mut t);
+        cf::register(&mut t);
         t
     }
 
