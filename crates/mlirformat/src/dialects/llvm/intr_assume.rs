@@ -1,13 +1,12 @@
 use super::*;
 
 #[mlir::op(
-    "llvm.intr.assume",
-    format = "$cond (custom<OpBundles>($op_bundle_operands, type($op_bundle_operands), $op_bundle_tags)^)? `:` type($cond) attr-dict"
+    "llvm.intr.assume", generic_only,
 )]
 pub struct AssumeOp {
     #[slot(cond_ty)]
     pub cond: ValueId,
-    #[slot(op_bundle_operands_ty, groups = "op_bundle_sizes")]
+    #[slot(op_bundle_operands_ty)]
     pub op_bundle_operands: Vec<ValueId>,
     #[attr(dense = "i32")]
     pub op_bundle_sizes: Attribute<'static>,

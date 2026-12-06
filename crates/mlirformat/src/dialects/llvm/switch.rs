@@ -1,8 +1,7 @@
 use super::*;
 
 #[mlir::op(
-    "llvm.switch",
-    format = "$value `:` type($value) `,` $defaultDestination (`(` $defaultOperands^ `:` type($defaultOperands) `)`)? custom<SwitchOpCases>(ref(type($value)), $case_values, $caseDestinations, $caseOperands, type($caseOperands)) attr-dict",
+    "llvm.switch", generic_only,
     traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable, IsTerminator)
 )]
 pub struct SwitchOp {
@@ -10,7 +9,7 @@ pub struct SwitchOp {
     pub value: ValueId,
     #[slot(default_operands_ty, name = "defaultOperands")]
     pub default_operands: Vec<ValueId>,
-    #[slot(case_operands_ty, name = "caseOperands", groups = "case_operand_segments")]
+    #[slot(case_operands_ty, name = "caseOperands")]
     pub case_operands: Vec<ValueId>,
     pub case_values: Option<Attribute<'static>>,
     #[attr(dense = "i32")]

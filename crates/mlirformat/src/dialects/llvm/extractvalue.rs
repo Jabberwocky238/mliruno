@@ -1,8 +1,7 @@
 use super::*;
 
 #[mlir::op(
-    "llvm.extractvalue",
-    format = "$container `` $position attr-dict `:` type($container) custom<InsertExtractValueElementType>(type($res), ref(type($container)), ref($position))",
+    "llvm.extractvalue", generic_only,
     results(res),
     traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable)
 )]
@@ -12,6 +11,5 @@ pub struct ExtractValueOp {
     #[attr(dense = "i64")]
     pub position: Attribute<'static>,
     pub container_ty: Type<'static>,
-    #[dtype(field = container_ty)]
     pub res: Type<'static>,
 }

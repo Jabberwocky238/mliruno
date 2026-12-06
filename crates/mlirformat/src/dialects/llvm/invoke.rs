@@ -2,7 +2,7 @@ use super::*;
 
 // TODO: 旧版为手写 custom 形式（Parse/Print），需手写 IRParse / IRPrint
 #[mlir::op(
-    "llvm.invoke",
+    "llvm.invoke", generic_only,
     results(result),
     traits(AttrSizedOperandSegments, IsTerminator)
 )]
@@ -13,7 +13,7 @@ pub struct InvokeOp {
     pub normal_dest_operands: Vec<ValueId>,
     #[slot(unwind_dest_operands_ty, name = "unwindDestOperands")]
     pub unwind_dest_operands: Vec<ValueId>,
-    #[slot(op_bundle_operands_ty, groups = "op_bundle_sizes")]
+    #[slot(op_bundle_operands_ty)]
     pub op_bundle_operands: Vec<ValueId>,
     pub var_callee_type: Option<Attribute<'static>>,
     pub callee: Option<Attribute<'static>>,

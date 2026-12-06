@@ -2,14 +2,14 @@ use super::*;
 
 // TODO: 旧版为手写 custom 形式（Parse/Print），需手写 IRParse / IRPrint
 #[mlir::op(
-    "llvm.call",
+    "llvm.call", generic_only,
     results(result),
     traits(AttrSizedOperandSegments)
 )]
 pub struct CallOp {
     #[slot(callee_operands_ty)]
     pub callee_operands: Vec<ValueId>,
-    #[slot(op_bundle_operands_ty, groups = "op_bundle_sizes")]
+    #[slot(op_bundle_operands_ty)]
     pub op_bundle_operands: Vec<ValueId>,
     pub var_callee_type: Option<Attribute<'static>>,
     pub callee: Option<Attribute<'static>>,

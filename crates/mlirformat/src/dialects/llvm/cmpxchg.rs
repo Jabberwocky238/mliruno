@@ -27,6 +27,5 @@ pub struct AtomicCmpXchgOp {
     pub tbaa: Option<Attribute<'static>>,
     pub ptr_ty: Type<'static>,
     pub cmp_ty: Type<'static>,
-    #[dtype(pair = cmp_ty)]
     pub res: Type<'static>,
 }

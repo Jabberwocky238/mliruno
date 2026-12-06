@@ -1,8 +1,7 @@
 use super::*;
 
 #[mlir::op(
-    "llvm.mlir.ifunc",
-    format = "custom<LLVMLinkage>($linkage) ($visibility_^)? ($unnamed_addr^)? $sym_name `:` $i_func_type `,` $resolver_type $resolver attr-dict",
+    "llvm.mlir.ifunc", generic_only,
     traits(IsIsolatedFromAbove)
 )]
 pub struct IFuncOp {
