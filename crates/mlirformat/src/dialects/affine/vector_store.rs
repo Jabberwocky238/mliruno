@@ -3,17 +3,11 @@ use super::*;
 /// `affine.vector_store %v, %m[%i + 1] {attrs} : memref<..>, vector<..>`
 #[mlir::op("affine.vector_store")]
 pub struct VectorStoreOp {
-    #[slot(value_ty)]
     pub value: ValueId,
-    #[slot(memref_ty)]
     pub memref: ValueId,
-    #[slot(index_ty)]
+    #[dtype(is = index)]
     pub indices: Vec<ValueId>,
     pub map: Attribute<'static>,
-    pub value_ty: Type<'static>,
-    pub memref_ty: Type<'static>,
-    #[dtype(is = index)]
-    pub index_ty: Type<'static>,
 }
 
 impl<'a> IRParse<'a> for VectorStoreOp {
@@ -29,7 +23,7 @@ impl<'a> IRParse<'a> for VectorStoreOp {
         let value_ty = p.ty()?.into_static();
         p.typed(ssa, memref, memref_ty.clone());
         p.typed(ssa, value, value_ty.clone());
-        Ok(VectorStoreOp { value, memref, indices, map, value_ty, memref_ty, index_ty: Type::Index, attrs })
+        Ok(VectorStoreOp { value, memref, indices, map, attrs })
     }
 }
 

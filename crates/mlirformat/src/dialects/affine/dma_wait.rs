@@ -3,10 +3,8 @@ use super::*;
 /// `affine.dma_wait %tag[%i], %num : memref<..>`：MLIR 的打印不写属性字典
 #[mlir::op("affine.dma_wait")]
 pub struct DmaWaitOp {
-    #[slot(operands_ty)]
     pub operands: Vec<ValueId>,
     pub tag_map: Attribute<'static>,
-    pub operands_ty: Vec<Type<'static>>,
 }
 
 impl<'a> IRParse<'a> for DmaWaitOp {
@@ -21,11 +19,8 @@ impl<'a> IRParse<'a> for DmaWaitOp {
         p.typed(ssa, num, Type::Index);
         let mut op = DmaWaitOp { tag_map, ..Default::default() };
         op.operands.push(tag);
-        op.operands_ty.push(tag_ty);
-        op.operands_ty.extend(idx.iter().map(|_| Type::Index));
         op.operands.extend(idx);
         op.operands.push(num);
-        op.operands_ty.push(Type::Index);
         Ok(op)
     }
 }

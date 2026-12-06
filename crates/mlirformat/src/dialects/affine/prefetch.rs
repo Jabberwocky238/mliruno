@@ -3,9 +3,8 @@ use super::*;
 /// `affine.prefetch %m[%i + 1], read|write, locality<3>, data|instr {attrs} : memref<..>`
 #[mlir::op("affine.prefetch")]
 pub struct PrefetchOp {
-    #[slot(memref_ty)]
     pub memref: ValueId,
-    #[slot(index_ty)]
+    #[dtype(is = index)]
     pub indices: Vec<ValueId>,
     #[attr(name = "isWrite")]
     pub is_write: Attribute<'static>,
@@ -14,9 +13,6 @@ pub struct PrefetchOp {
     #[attr(name = "isDataCache")]
     pub is_data_cache: Attribute<'static>,
     pub map: Attribute<'static>,
-    pub memref_ty: Type<'static>,
-    #[dtype(is = index)]
-    pub index_ty: Type<'static>,
 }
 
 impl<'a> IRParse<'a> for PrefetchOp {
@@ -46,7 +42,7 @@ impl<'a> IRParse<'a> for PrefetchOp {
         let memref_ty = p.ty()?.into_static();
         p.typed(ssa, memref, memref_ty.clone());
         let locality_hint = Attribute::Int { lit: format!("{hint}").into(), ty: Some(Type::int(32)) };
-        Ok(PrefetchOp { memref, indices, is_write: Attribute::Bool(is_write), locality_hint, is_data_cache: Attribute::Bool(is_data_cache), map, memref_ty, index_ty: Type::Index, attrs })
+        Ok(PrefetchOp { memref, indices, is_write: Attribute::Bool(is_write), locality_hint, is_data_cache: Attribute::Bool(is_data_cache), map, attrs })
     }
 }
 

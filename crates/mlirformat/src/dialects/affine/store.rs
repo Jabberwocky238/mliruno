@@ -3,18 +3,12 @@ use super::*;
 /// `affine.store %v, %m[%i + 1, symbol(%n)] {attrs} : memref<..>`：`%v` 为元素类型
 #[mlir::op("affine.store")]
 pub struct StoreOp {
-    #[slot(value_ty)]
+    #[dtype(el = memref)]
     pub value: ValueId,
-    #[slot(memref_ty)]
     pub memref: ValueId,
-    #[slot(index_ty)]
+    #[dtype(is = index)]
     pub indices: Vec<ValueId>,
     pub map: Attribute<'static>,
-    #[dtype(el = memref_ty)]
-    pub value_ty: Type<'static>,
-    pub memref_ty: Type<'static>,
-    #[dtype(is = index)]
-    pub index_ty: Type<'static>,
 }
 
 impl<'a> IRParse<'a> for StoreOp {
@@ -29,7 +23,7 @@ impl<'a> IRParse<'a> for StoreOp {
         let value_ty = mlircontext::IntoStatic::into_static(memref_ty.element_type().clone());
         p.typed(ssa, memref, memref_ty.clone());
         p.typed(ssa, value, value_ty.clone());
-        Ok(StoreOp { value, memref, indices, map, value_ty, memref_ty, index_ty: Type::Index, attrs })
+        Ok(StoreOp { value, memref, indices, map, attrs })
     }
 }
 

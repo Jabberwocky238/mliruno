@@ -9,7 +9,6 @@ use crate::Cases;
 /// 每组的表达式个数记在 `*BoundsGroups`。步长全为 1 时不写；没有结果时省略隐式的 `affine.yield`。
 #[mlir::op(
     "affine.parallel",
-    results(results),
     traits(AutomaticAllocationScope, HasRecursiveMemoryEffects, MemRefsNormalizable, RecursivelySpeculatableImplTrait, SingleBlock, SingleBlockImplicitTerminator)
 )]
 pub struct ParallelOp {
@@ -23,12 +22,11 @@ pub struct ParallelOp {
     #[attr(name = "upperBoundsGroups")]
     pub upper_bounds_groups: Attribute<'static>,
     pub steps: Attribute<'static>,
-    #[slot(index_ty, name = "mapOperands")]
+    #[name = "mapOperands"]
+    #[dtype(is = index)]
     pub map_operands: Vec<ValueId>,
     #[region]
     pub region: RegionId,
-    #[dtype(is = index)]
-    pub index_ty: Type<'static>,
     pub results: Vec<Type<'static>>,
 }
 
@@ -85,7 +83,7 @@ fn show_bounds(p: &Printer<'_>, map: &Attribute<'static>, groups: &Attribute<'st
 
 impl<'a> IRParse<'a> for ParallelOp {
     fn ir_parse(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        let mut op = ParallelOp { index_ty: Type::Index, ..Default::default() };
+        let mut op = ParallelOp ::default();
         p.expect("(")?;
         let ivs = p.list(")", |p| p.value_name())?;
         p.expect("=")?;

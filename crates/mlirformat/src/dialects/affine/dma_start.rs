@@ -6,12 +6,10 @@ use super::*;
 /// 各段长度由三个映射的维度与符号数定出。MLIR 的打印不写属性字典。
 #[mlir::op("affine.dma_start")]
 pub struct DmaStartOp {
-    #[slot(operands_ty)]
     pub operands: Vec<ValueId>,
     pub src_map: Attribute<'static>,
     pub dst_map: Attribute<'static>,
     pub tag_map: Attribute<'static>,
-    pub operands_ty: Vec<Type<'static>>,
 }
 
 impl<'a> IRParse<'a> for DmaStartOp {
@@ -44,14 +42,11 @@ impl<'a> IRParse<'a> for DmaStartOp {
             let t = t.clone().into_static();
             p.typed(ssa, m, t.clone());
             op.operands.push(m);
-            op.operands_ty.push(t);
-            op.operands_ty.extend(idx.iter().map(|_| Type::Index));
             op.operands.extend(idx);
         }
         for v in std::iter::once(num).chain(stride) {
             p.typed(ssa, v, Type::Index);
             op.operands.push(v);
-            op.operands_ty.push(Type::Index);
         }
         let [src_map, dst_map, tag_map]: [Attribute<'static>; 3] = maps.try_into().unwrap_or_default();
         op.src_map = src_map;

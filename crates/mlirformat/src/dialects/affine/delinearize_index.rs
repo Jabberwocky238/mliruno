@@ -4,20 +4,15 @@ use super::*;
 #[mlir::op(
     "affine.delinearize_index",
     format = "$linear_index `into` index_list($dynamic_basis, $static_basis, paren) attr-dict `:` type($multi_index)",
-    results(multi_index),
     traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, NoMemoryEffect)
 )]
 pub struct DelinearizeIndexOp {
-    #[slot(linear_ty)]
+    #[dtype(map(multi_index, first))]
     pub linear_index: ValueId,
-    #[slot(index_ty)]
+    #[dtype(is = index)]
     pub dynamic_basis: Vec<ValueId>,
     #[attr(dense = "i64")]
     pub static_basis: Attribute<'static>,
-    #[dtype(map(multi_index, first))]
-    pub linear_ty: Type<'static>,
-    #[dtype(is = index)]
-    pub index_ty: Type<'static>,
     pub multi_index: Vec<Type<'static>>,
 }
 

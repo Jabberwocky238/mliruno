@@ -5,15 +5,14 @@ use super::*;
 /// 界见 [`read_bound`]（下界多结果时写 `max`、上界写 `min`）；没有迭代参数时省略隐式的 `affine.yield`。
 #[mlir::op(
     "affine.for",
-    results(results),
-    traits(AttrSizedOperandSegments, AutomaticAllocationScope, ConditionallySpeculatable, HasRecursiveMemoryEffects, SingleBlock, SingleBlockImplicitTerminator)
+    traits(AttrSizedOperandSegments, AutomaticAllocationScope, ConditionallySpeculatable, HasRecursiveMemoryEffects, SingleBlock, SingleBlockImplicitTerminator, AllTypesMatch(inits, results), AllTypesMatch(lower_bound_operands, upper_bound_operands))
 )]
 pub struct ForOp {
-    #[slot(index_ty, name = "lowerBoundOperands")]
+    #[name = "lowerBoundOperands"]
+    #[dtype(is = index)]
     pub lower_bound_operands: Vec<ValueId>,
-    #[slot(index_ty, name = "upperBoundOperands")]
+    #[name = "upperBoundOperands"]
     pub upper_bound_operands: Vec<ValueId>,
-    #[slot(results)]
     pub inits: Vec<ValueId>,
     #[attr(name = "lowerBoundMap")]
     pub lower_bound_map: Attribute<'static>,
@@ -23,8 +22,6 @@ pub struct ForOp {
     pub step: Attribute<'static>,
     #[region]
     pub region: RegionId,
-    #[dtype(is = index)]
-    pub index_ty: Type<'static>,
     pub results: Vec<Type<'static>>,
 }
 
@@ -40,7 +37,7 @@ impl ForOp {
 
 impl<'a> IRParse<'a> for ForOp {
     fn ir_parse(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        let mut op = ForOp { index_ty: Type::Index, ..Default::default() };
+        let mut op = ForOp ::default();
         let iv = p.value_name()?;
         p.expect("=")?;
         (op.lower_bound_map, op.lower_bound_operands) = read_bound(p, ssa, "max")?;

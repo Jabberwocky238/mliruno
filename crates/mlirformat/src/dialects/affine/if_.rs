@@ -3,25 +3,22 @@ use super::*;
 /// `affine.if #set(%d, ..)[%s, ..] [-> t] { .. } [else { .. }] {attrs}`：没有结果时省略隐式的 `affine.yield`
 #[mlir::op(
     "affine.if",
-    results(results),
     traits(HasRecursiveMemoryEffects, NoRegionArguments, RecursivelySpeculatableImplTrait, SingleBlock, SingleBlockImplicitTerminator)
 )]
 pub struct IfOp {
-    #[slot(index_ty)]
+    #[dtype(is = index)]
     pub operands: Vec<ValueId>,
     pub condition: Attribute<'static>,
     #[region(name = "thenRegion")]
     pub then_region: RegionId,
     #[region(name = "elseRegion")]
     pub else_region: RegionId,
-    #[dtype(is = index)]
-    pub index_ty: Type<'static>,
     pub results: Vec<Type<'static>>,
 }
 
 impl<'a> IRParse<'a> for IfOp {
     fn ir_parse(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        let mut op = IfOp { index_ty: Type::Index, ..Default::default() };
+        let mut op = IfOp ::default();
         op.condition = p.attr()?.into_static();
         let Ok(set) = AffineSet::try_from(&op.condition) else { return p.err("affine.if: expected an integer set") };
         let dims;
