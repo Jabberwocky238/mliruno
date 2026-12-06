@@ -1,0 +1,40 @@
+use super::*;
+
+/// `affine.dma_wait %tag[%i], %num : memref<..>`：MLIR 的打印不写属性字典
+#[mlir::op("affine.dma_wait")]
+pub struct DmaWaitOp {
+    #[slot(operands_ty)]
+    pub operands: Vec<ValueId>,
+    pub tag_map: Attribute<'static>,
+    pub operands_ty: Vec<Type<'static>>,
+}
+
+impl<'a> IRParse<'a> for DmaWaitOp {
+    fn ir_parse(_: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+        let tag = p.value(ssa)?;
+        let (tag_map, idx) = read_access(p, ssa)?;
+        p.expect(",")?;
+        let num = p.value(ssa)?;
+        p.expect(":")?;
+        let tag_ty = p.ty()?.into_static();
+        p.typed(ssa, tag, tag_ty.clone());
+        p.typed(ssa, num, Type::Index);
+        let mut op = DmaWaitOp { tag_map, ..Default::default() };
+        op.operands.push(tag);
+        op.operands_ty.push(tag_ty);
+        op.operands_ty.extend(idx.iter().map(|_| Type::Index));
+        op.operands.extend(idx);
+        op.operands.push(num);
+        op.operands_ty.push(Type::Index);
+        Ok(op)
+    }
+}
+
+impl IRPrint for DmaWaitOp {
+    fn ir_print(&self, _: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
+        let n = inputs(&self.tag_map);
+        let vs = &self.operands;
+        let (Some(tag), Some(idx), Some(num)) = (vs.first(), vs.get(1..1 + n), vs.get(1 + n)) else { return String::from(" <<invalid affine.dma_wait>>") };
+        format!(" {}{}, {} : {}", p.value(*tag), show_access(p, &self.tag_map, idx), p.value(*num), ssa.value_type(*tag))
+    }
+}

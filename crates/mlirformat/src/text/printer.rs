@@ -83,6 +83,8 @@ fn aliased_at(rules: &[(&'static str, &'static str)], text: &str, i: usize) -> O
                 }
             }
             b'-' if b.get(j + 1) == Some(&b'>') => j += 1,
+            // 比较符（`affine_set` 里的 `>=`）不是括号
+            b'>' | b'<' if b.get(j + 1) == Some(&b'=') => j += 1,
             b'<' | b'(' | b'[' | b'{' => depth += 1,
             b'>' | b')' | b']' | b'}' => {
                 depth -= 1;

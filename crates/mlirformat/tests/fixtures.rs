@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use mlircontext::Context;
-use mlirformat::dialects::{arith, bufferization, builtin, cf, complex, func, gpu, index, linalg, llvm, math, memref, scf, sparse_tensor, tensor, ub, vector};
+use mlirformat::dialects::{affine, arith, bufferization, builtin, cf, complex, func, gpu, index, linalg, llvm, math, memref, scf, sparse_tensor, tensor, ub, vector};
 use mlirformat::{Dialect, Dialects};
 
 const STACK: usize = 64 << 20;
@@ -457,7 +457,25 @@ fn registered() -> (Dialects, Vec<&'static str>) {
     bz.register_op::<bufferization::MaterializeInDestinationOp>();
     bz.register_op::<bufferization::ToBufferOp>();
     bz.register_op::<bufferization::ToTensorOp>();
+    let mut af = affine::AffineDialect::default();
+    af.register_op::<affine::ApplyOp>();
+    af.register_op::<affine::DelinearizeIndexOp>();
+    af.register_op::<affine::DmaStartOp>();
+    af.register_op::<affine::DmaWaitOp>();
+    af.register_op::<affine::ForOp>();
+    af.register_op::<affine::IfOp>();
+    af.register_op::<affine::LinearizeIndexOp>();
+    af.register_op::<affine::LoadOp>();
+    af.register_op::<affine::MaxOp>();
+    af.register_op::<affine::MinOp>();
+    af.register_op::<affine::ParallelOp>();
+    af.register_op::<affine::PrefetchOp>();
+    af.register_op::<affine::StoreOp>();
+    af.register_op::<affine::VectorLoadOp>();
+    af.register_op::<affine::VectorStoreOp>();
+    af.register_op::<affine::YieldOp>();
     let mut d = Dialects::new();
+    d.add(af);
     d.add(bz);
     d.add(ix);
     d.add(u);
@@ -476,7 +494,7 @@ fn registered() -> (Dialects, Vec<&'static str>) {
     // 只带别名规则（op 尚未搬入）
     d.add(sparse_tensor::SparseTensorDialect::default());
     d.add(llvm::LlvmDialect::default());
-    (d, vec!["bufferization", "builtin", "func", "arith", "cf", "complex", "gpu", "index", "linalg", "math", "memref", "scf", "tensor", "ub", "vector"])
+    (d, vec!["affine", "bufferization", "builtin", "func", "arith", "cf", "complex", "gpu", "index", "linalg", "math", "memref", "scf", "tensor", "ub", "vector"])
 }
 
 fn dir(kind: &str) -> PathBuf {

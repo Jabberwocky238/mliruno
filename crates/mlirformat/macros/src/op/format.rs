@@ -33,8 +33,9 @@ pub enum Elem {
     /// `oilist(a | b | ..)`：几个子句，次序任意、各至多一次
     OiList(Vec<Elem>),
     /// `index_list($dynamic, $static)`：动态值与静态整数混排的列表 `[%a, 4, %b]`（MLIR 的 `DynamicIndexList`），
-    /// 静态数组里的 `i64::MIN` 处依次取动态值；所有方言共用
-    IndexList(String, String),
+    /// 静态数组里的 `i64::MIN` 处依次取动态值；所有方言共用。第三项为真时用圆括号：`index_list($d, $s, paren)`
+    /// （MLIR 的 `Delimiter::Paren`）
+    IndexList(String, String, bool),
     /// `async($token, $deps)`：gpu 的异步前缀 `async [%d0, ..]`（令牌结果存在时写 `async`，有依赖时写 `[..]`），
     /// 空格与 mlir-opt 一致（两者都没有时什么都不写，前面的空格照样补）
     Async(String, String),
@@ -106,7 +107,11 @@ fn list(mut rest: &str) -> Result<(Vec<Elem>, &str), String> {
                 let (d, tail) = var(&rest["index_list(".len()..])?;
                 let tail = close(tail, ',')?;
                 let (st, tail) = var(tail)?;
-                (Elem::IndexList(d, st), close(tail, ')')?)
+                let (paren, tail) = match tail.trim_start().strip_prefix(',') {
+                    Some(t) => (true, t.trim_start().strip_prefix("paren").ok_or("format: index_list: the third argument is `paren`")?),
+                    None => (false, tail),
+                };
+                (Elem::IndexList(d, st, paren), close(tail, ')')?)
             }
             _ if rest.starts_with("async(") => {
                 let (tok, tail) = var(&rest["async(".len()..])?;
@@ -283,7 +288,7 @@ fn collect(elems: &[Elem], out: &mut Vec<String>) {
     for e in elems {
         match e {
             Elem::Var(n) | Elem::QVar(n) => out.push(n.clone()),
-            Elem::Async(a, b) | Elem::IndexList(a, b) => out.extend([a.clone(), b.clone()]),
+            Elem::Async(a, b) | Elem::IndexList(a, b, _) => out.extend([a.clone(), b.clone()]),
             Elem::Group { elems, .. } | Elem::Custom { args: elems, .. } | Elem::OiList(elems) => collect(elems, out),
             Elem::Either { then, other, .. } => {
                 collect(then, out);
@@ -550,10 +555,11 @@ impl Gen<'_> {
                     if #ahead { #a } else { #b }
                 }
             }
-            Elem::IndexList(d, st) => {
+            Elem::IndexList(d, st, paren) => {
                 let (d, st) = (&self.field(d)?.ident, &self.field(st)?.ident);
+                let (open, shut) = if *paren { ("(", ")") } else { ("[", "]") };
                 quote! {
-                    let (__d, __s) = ::mlirformat::parse_index_list(p, ssa)?;
+                    let (__d, __s) = ::mlirformat::parse_index_list_in(p, ssa, #open, #shut)?;
                     __op.#d = __d;
                     __op.#st = __s;
                 }
@@ -1042,12 +1048,13 @@ impl Gen<'_> {
                     if #cond { #a } else { #b }
                 }
             }
-            Elem::IndexList(d, s_) => {
+            Elem::IndexList(d, s_, paren) => {
                 let lead = Self::lead(st);
                 let (d, s_) = (&self.field(d)?.ident, &self.field(s_)?.ident);
+                let (open, shut) = if *paren { ("(", ")") } else { ("[", "]") };
                 quote! {
                     #lead
-                    out.push_str(&::mlirformat::print_index_list(p, &self.#d, &self.#s_));
+                    out.push_str(&::mlirformat::print_index_list_in(p, &self.#d, &self.#s_, #open, #shut));
                 }
             }
             Elem::Async(tok, deps) => {
@@ -1229,8 +1236,9 @@ mod tests {
 
     #[test]
     fn builtins() {
-        assert_eq!(parse("index_list($dynamic, $static)").unwrap(), vec![Elem::IndexList("dynamic".into(), "static".into())]);
-        assert_eq!(parse("index_list( $d ,$s )").unwrap(), vec![Elem::IndexList("d".into(), "s".into())]);
+        assert_eq!(parse("index_list($dynamic, $static)").unwrap(), vec![Elem::IndexList("dynamic".into(), "static".into(), false)]);
+        assert_eq!(parse("index_list( $d ,$s )").unwrap(), vec![Elem::IndexList("d".into(), "s".into(), false)]);
+        assert_eq!(parse("index_list($d, $s, paren)").unwrap(), vec![Elem::IndexList("d".into(), "s".into(), true)]);
         assert_eq!(parse("async($asyncToken, $asyncDependencies)").unwrap(), vec![Elem::Async("asyncToken".into(), "asyncDependencies".into())]);
         assert!(parse("index_list($d)").is_err());
         assert!(parse("async($t, $d").is_err());

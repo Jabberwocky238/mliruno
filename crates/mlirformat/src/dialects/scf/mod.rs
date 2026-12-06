@@ -38,7 +38,7 @@ pub use yield_::YieldOp;
 
 /// `(%inner = %outer, ..)`：region 参数的名字与初值（`scf.for` 的 `iter_args`、`scf.while` 等）
 #[allow(clippy::type_complexity)]
-fn assignments<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>) -> Result<Vec<(mlircontext::Str<'a>, ValueId)>, ParseError> {
+pub(crate) fn assignments<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>) -> Result<Vec<(mlircontext::Str<'a>, ValueId)>, ParseError> {
     p.expect("(")?;
     p.list(")", |p| {
         let name = p.value_name()?;
@@ -48,7 +48,7 @@ fn assignments<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>) -> Result<Vec<(
 }
 
 /// `<prefix>(%inner = %outer, ..)`；没有时为空串
-fn print_assignments(p: &Printer<'_>, prefix: &str, inner: &[ValueId], outer: &[ValueId]) -> String {
+pub(crate) fn print_assignments(p: &Printer<'_>, prefix: &str, inner: &[ValueId], outer: &[ValueId]) -> String {
     if outer.is_empty() {
         return String::new();
     }

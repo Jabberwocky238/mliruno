@@ -341,6 +341,8 @@ impl PropValue for Type<'static> {
 }
 
 /// unit 属性：出现即为真
+/// unit 属性：为真时为 `unit`，为假时不写。`#[attr(default = "false")]` 时是 MLIR 的 `UnitProp`：
+/// 为假时也写出 `= false`
 impl PropValue for bool {
     fn from_attr(a: Option<&Attribute<'_>>, _: &PropSpec) -> Result<Self, ()> {
         match a {
@@ -350,8 +352,12 @@ impl PropValue for bool {
         }
     }
 
-    fn to_attr(&self, _: &PropSpec) -> Option<Attribute<'static>> {
-        self.then_some(Attribute::Unit)
+    fn to_attr(&self, spec: &PropSpec) -> Option<Attribute<'static>> {
+        match (*self, spec.default) {
+            (true, _) => Some(Attribute::Unit),
+            (false, Some("false")) => Some(Attribute::Bool(false)),
+            (false, _) => None,
+        }
     }
 
     fn parse(_: &mut Cursor<'_, '_>, _: &PropSpec) -> Result<Self, ParseError> {
