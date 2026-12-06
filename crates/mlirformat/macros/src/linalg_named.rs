@@ -280,11 +280,9 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
     });
     Ok(quote! {
         #(#attrs_outer)*
-        #[::mlirformat::mlir::op(#name, results(result_tensors))]
+        #[::mlirformat::mlir::op(#name)]
         #vis struct #ident {
-            #[slot(inputs_ty)]
             pub inputs: ::std::vec::Vec<::mlircontext::ValueId>,
-            #[slot(outputs_ty)]
             pub outputs: ::std::vec::Vec<::mlircontext::ValueId>,
             #maps_field
             #(
@@ -293,8 +291,6 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
             )*
             #[region]
             pub region: ::mlircontext::RegionId,
-            pub inputs_ty: ::std::vec::Vec<::mlircontext::Type<'static>>,
-            pub outputs_ty: ::std::vec::Vec<::mlircontext::Type<'static>>,
             pub result_tensors: ::std::vec::Vec<::mlircontext::Type<'static>>,
         }
 
@@ -316,8 +312,6 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
                     region,
                     inputs: __n.inputs,
                     outputs: __n.outputs,
-                    inputs_ty: __n.inputs_ty,
-                    outputs_ty: __n.outputs_ty,
                     result_tensors: __n.results,
                     attrs: __n.attrs,
                 })
