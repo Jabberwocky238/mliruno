@@ -1,3 +1,4 @@
+use alloc::boxed::Box;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -33,7 +34,7 @@ impl Part {
 ///
 /// operand / result / successor / region 各自平铺存放，分组大小另存（`sizes`）。
 /// 改动这些 id 要经 `SsaCfg`，才能维持 use-def。
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default)]
 pub struct Operation<'a> {
     /// 完整 op 名（`dialect.op`）
     name: Str<'a>,
@@ -41,8 +42,8 @@ pub struct Operation<'a> {
     results: Ids<ValueId>,
     /// 各结果的类型（与 `SsaCfg` 值表中的类型同步）；单结果的 op 不另外分配
     result_types: SmallVec<[Type<'a>; 1]>,
-    successors: Ids<BlockId>,
-    regions: Ids<RegionId>,
+    /// 后继与 region：多数 op 都没有，有时才分配
+    extra: Option<Box<Extra>>,
     /// 各分组的大小：operands、results、successors、regions 四类依次平铺（每类几组见 `groups`）
     sizes: SmallVec<[u32; 6]>,
     /// 四类各有几组
@@ -54,6 +55,31 @@ pub struct Operation<'a> {
     loc: Option<Str<'a>>,
     /// 注册表给的稠密编号（`Dialects` 中该 op 的下标），打印 / 读写时直接按它取实现；`None` 为尚未登记
     kind: Option<u32>,
+}
+
+/// [`Operation`] 中不常有的部分
+#[derive(Debug, Clone, Default)]
+struct Extra {
+    successors: Ids<BlockId>,
+    regions: Ids<RegionId>,
+}
+
+/// 逐项比较（没有后继 / region 时，有没有分配 `extra` 都一样）
+impl PartialEq for Operation<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.name == other.name
+            && self.operands == other.operands
+            && self.results == other.results
+            && self.result_types == other.result_types
+            && self.successors() == other.successors()
+            && self.regions() == other.regions()
+            && self.sizes == other.sizes
+            && self.groups == other.groups
+            && self.props == other.props
+            && self.attrs == other.attrs
+            && self.loc == other.loc
+            && self.kind == other.kind
+    }
 }
 
 impl<'a> Operation<'a> {
@@ -85,11 +111,11 @@ impl<'a> Operation<'a> {
     }
 
     pub fn successors(&self) -> &[BlockId] {
-        &self.successors
+        self.extra.as_deref().map_or(&[], |e| &e.successors)
     }
 
     pub fn regions(&self) -> &[RegionId] {
-        &self.regions
+        self.extra.as_deref().map_or(&[], |e| &e.regions)
     }
 
     /// properties（通用格式里的 `<{...}>`）
@@ -199,11 +225,11 @@ impl<'a> Operation<'a> {
     }
 
     pub fn successor_group(&self, g: usize) -> &[BlockId] {
-        &self.successors[self.group_range(Part::Successors, g)]
+        &self.successors()[self.group_range(Part::Successors, g)]
     }
 
     pub fn region_group(&self, g: usize) -> &[RegionId] {
-        &self.regions[self.group_range(Part::Regions, g)]
+        &self.regions()[self.group_range(Part::Regions, g)]
     }
 
     // ---- 底层改动：只给 SsaCfg 用，它负责同步 use-def ----
@@ -221,11 +247,11 @@ impl<'a> Operation<'a> {
     }
 
     pub fn successors_mut(&mut self) -> &mut Ids<BlockId> {
-        &mut self.successors
+        &mut self.extra.get_or_insert_with(Box::default).successors
     }
 
     pub fn regions_mut(&mut self) -> &mut Ids<RegionId> {
-        &mut self.regions
+        &mut self.extra.get_or_insert_with(Box::default).regions
     }
 
     /// 改 `part` 已有各组的大小（组数不变；要换组用 [`set_group_sizes`](Self::set_group_sizes)）

@@ -344,8 +344,13 @@ impl<'a> SsaCfg<'a> {
             .collect();
         *op.operands_mut() = operands;
         *op.results_mut() = results;
-        *op.successors_mut() = successors;
-        *op.regions_mut() = regions;
+        // 没有后继 / region 时不碰它们（碰了就会分配）
+        if !successors.is_empty() {
+            *op.successors_mut() = successors;
+        }
+        if !regions.is_empty() {
+            *op.regions_mut() = regions;
+        }
         // 属性字典常是逐项 push 出来的（容量 4 起步）：收紧到实际大小，每个 op 省下几百字节
         let mut props = new.props;
         if let Some(Attribute::Dict(d)) = &mut props {
@@ -982,7 +987,9 @@ impl<'a> SsaCfg<'a> {
         let n = &mut self.node_mut(op).op;
         *n.operands_mut() = operands;
         n.set_group_sizes(Part::Operands, st.operands.iter().map(|g| g.len() as u32));
-        *n.successors_mut() = successors;
+        if !successors.is_empty() || !n.successors().is_empty() {
+            *n.successors_mut() = successors;
+        }
         n.set_group_sizes(Part::Successors, st.successors.iter().map(|g| g.len() as u32));
         let mut props = st.props;
         if let Some(Attribute::Dict(d)) = &mut props {
