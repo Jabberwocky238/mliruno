@@ -20,6 +20,7 @@ use mlircontext::{Attribute, BlockId, Context, OpId, Traits, Type};
 use mlirformat::{At, Dialects, Exec, SsaCfg};
 
 use super::simplify_regions::{Simplifier, erase_unreachable_blocks};
+use crate::passes::manager::run_each;
 use crate::{Behaviors, Change, FoldOutcome, Folded, RegionSimplify, Pass, PassCx, PassError, Rewriter, RuleTable};
 
 /// 最多跑几轮
@@ -70,7 +71,17 @@ impl Pass for Canonicalize {
         "canonicalize"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+        // 多线程时，直接子 op 中隔离的（函数一类）先各自借出、并行规范化；它们互不影响（常量只在各自的隔离作用域里合并，
+        // 改写只碰本函数里的 op），之后在这里跑的驱动不再进入它们
+        let mut skip = HashSet::new();
+        if exec.threads() > 1 {
+            let children = isolated_children(cx.ctx(), ssa, op);
+            if children.len() > 1 {
+                run_each(self, cx, ssa, children.clone(), exec)?;
+                skip.extend(children);
+            }
+        }
         let mut d = Driver {
             pass: self,
             ctx: cx.ctx(),
@@ -78,6 +89,7 @@ impl Pass for Canonicalize {
             root: op,
             work: Worklist::default(),
             known: Known::default(),
+            skip,
         };
         for _ in 0..MAX_ITERATIONS {
             if !d.iteration(ssa) {
@@ -85,6 +97,34 @@ impl Pass for Canonicalize {
             }
         }
         Ok(())
+    }
+}
+
+/// `root` 的 region 里可以借出单独处理的 op：隔离，且没有 operand、结果、后继
+fn isolated_children(ctx: &Context, ssa: &SsaCfg<'_>, root: OpId) -> Vec<OpId> {
+    let mut out = Vec::new();
+    for &r in ssa.regions(root) {
+        for &b in ssa.blocks(r) {
+            out.extend(ssa.block_ops(b).filter(|&o| {
+                let op = ssa.op(o);
+                ctx.has_trait(op, Traits::IS_ISOLATED_FROM_ABOVE) && op.operands().is_empty() && op.results().is_empty() && op.successors().is_empty()
+            }));
+        }
+    }
+    out
+}
+
+/// `o` 之下的 op 按前序依次放进 `out`（不含 `o` 自身）；`skip` 中的 op 本身放进去，但不进入它的 region
+fn preorder_skipping(ssa: &SsaCfg<'_>, o: OpId, skip: &HashSet<OpId>, out: &mut Vec<OpId>) {
+    for &r in ssa.regions(o) {
+        for &b in ssa.blocks(r) {
+            for c in ssa.block_ops(b) {
+                out.push(c);
+                if !skip.contains(&c) {
+                    preorder_skipping(ssa, c, skip, out);
+                }
+            }
+        }
     }
 }
 
@@ -155,6 +195,8 @@ struct Driver<'p, 'a> {
     root: OpId,
     work: Worklist,
     known: Known<'a>,
+    /// 已经各自规范化过的隔离子 op：不进入它们
+    skip: HashSet<OpId>,
 }
 
 impl<'a> Driver<'_, 'a> {
@@ -162,7 +204,12 @@ impl<'a> Driver<'_, 'a> {
     fn iteration(&mut self, ssa: &mut SsaCfg<'a>) -> bool {
         self.work.clear();
         self.known.clear();
-        let ops: Vec<OpId> = ssa.preorder(self.root).skip(1).collect();
+        let mut ops: Vec<OpId> = Vec::new();
+        if self.skip.is_empty() {
+            ops.extend(ssa.preorder(self.root).skip(1));
+        } else {
+            preorder_skipping(ssa, self.root, &self.skip, &mut ops);
+        }
         for o in ops {
             if ssa.contains(o) && self.insert_known(ssa, o) {
                 self.work.push(o);
@@ -170,7 +217,7 @@ impl<'a> Driver<'_, 'a> {
         }
         self.work.reverse();
         let regions = ssa.regions(self.root).to_vec();
-        let mut changed = erase_unreachable_blocks(ssa, &regions);
+        let mut changed = erase_unreachable_blocks(ssa, &regions, &self.skip);
         while let Some(o) = self.work.pop() {
             if !ssa.contains(o) {
                 continue;
@@ -208,6 +255,7 @@ impl<'a> Driver<'_, 'a> {
         let s = Simplifier {
             ctx: self.ctx,
             behaviors: &self.pass.behaviors,
+            skip: &self.skip,
         };
         changed |= s.simplify(ssa, &regions, self.pass.simplify == RegionSimplify::Aggressive);
         changed

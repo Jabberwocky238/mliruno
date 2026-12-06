@@ -7,7 +7,7 @@
 import argparse, os, re, subprocess, sys, tempfile, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-OPT = os.path.join(ROOT, "target/release/opt")
+OPT = os.environ.get("OPT") or os.path.join(ROOT, "target/release/opt")
 MLIR_OPT = os.path.expanduser("~/llvm-project/build-mlir/bin/mlir-opt")
 GEN = os.path.join(ROOT, "scripts/bench/gen.py")
 

@@ -37,7 +37,7 @@ struct Scope<'a> {
 
 /// 读整段文本（一个模块，或隐式模块里的若干 op）；所有 op 都必须属于 `dialects` 中已注册的方言。
 ///
-/// 多线程执行器下，隔离的 op（`func.func` 等，`builtin.module` 除外）的 region 先跳过、记下位置，
+/// 多线程执行器下，隔离的函数一类 op（`func.func` 等；模块一类的容器除外）的 region 先跳过、记下位置，
 /// 整体读完后分段并行读入（各段读进 fork 出的 IR，再并回来）。
 pub fn parse<'a>(dialects: &Dialects, ctx: &Context, src: &'a str, exec: &dyn Exec) -> Result<SsaCfg<'a>, ParseError> {
     let mut ssa = SsaCfg::new();
@@ -122,7 +122,7 @@ struct Frame<'s> {
     default_dialect: &'s str,
     isolated: bool,
     results: usize,
-    /// 它的 region 可以先跳过、稍后并行读（隔离且不是 `builtin.module`）
+    /// 它的 region 可以先跳过、稍后并行读（隔离的函数一类 op）
     deferrable: bool,
 }
 
@@ -812,7 +812,8 @@ impl<'s, 'a> Cursor<'s, 'a> {
         };
         let full = String::from(dialects.name_of(kind));
         let entry = dialects.lookup(&full).expect("found above");
-        let deferrable = self.defer && entry.isolated() && full != "builtin.module";
+        // 只推迟函数一类：单块 / 隐式终结符 / 符号表（模块一类的容器）的解析器读完 region 会看它的内容（补块、补终结符），不能推迟
+        let deferrable = self.defer && entry.isolated() && !entry.traits().iter().any(|t| matches!(*t, "SingleBlock" | "SingleBlockImplicitTerminator" | "SymbolTable"));
         self.frames.push(Frame { regions: Vec::new(), default_dialect: entry.default_dialect(), isolated: entry.isolated(), results, deferrable });
         let read = entry.parse(ctx, ssa, self);
         let frame = self.frames.pop().expect("a frame");

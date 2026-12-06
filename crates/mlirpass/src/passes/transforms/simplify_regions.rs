@@ -31,6 +31,8 @@ pub enum RegionSimplify {
 pub(super) struct Simplifier<'p> {
     pub(super) ctx: &'p Context,
     pub(super) behaviors: &'p Behaviors,
+    /// 不进入这些 op 的 region（已各自化简到不动点的隔离 op）
+    pub(super) skip: &'p HashSet<OpId>,
 }
 
 /// 块的终结符的后继
@@ -38,8 +40,11 @@ fn successors(ssa: &SsaCfg<'_>, b: BlockId) -> Vec<BlockId> {
     ssa.last_op(b).map(|t| ssa.successors(t).to_vec()).unwrap_or_default()
 }
 
-/// op 的各 region
-fn nested(ssa: &SsaCfg<'_>, o: OpId) -> Vec<RegionId> {
+/// op 的各 region（`skip` 中的 op 不进入）
+fn nested(ssa: &SsaCfg<'_>, o: OpId, skip: &HashSet<OpId>) -> Vec<RegionId> {
+    if skip.contains(&o) {
+        return Vec::new();
+    }
     ssa.regions(o).to_vec()
 }
 
@@ -85,7 +90,7 @@ fn insert(work: &mut Vec<RegionId>, r: RegionId) {
 }
 
 /// 删不可达块；删了返回 `true`
-pub(super) fn erase_unreachable_blocks(ssa: &mut SsaCfg<'_>, regions: &[RegionId]) -> bool {
+pub(super) fn erase_unreachable_blocks(ssa: &mut SsaCfg<'_>, regions: &[RegionId], skip: &HashSet<OpId>) -> bool {
     let mut work = regions.to_vec();
     let mut erased = false;
     while let Some(r) = work.pop() {
@@ -93,7 +98,7 @@ pub(super) fn erase_unreachable_blocks(ssa: &mut SsaCfg<'_>, regions: &[RegionId
         let Some(&entry) = blocks.first() else { continue };
         if blocks.len() == 1 {
             for o in ssa.block_ops(entry).collect::<Vec<_>>() {
-                work.extend(nested(ssa, o));
+                work.extend(nested(ssa, o, skip));
             }
             continue;
         }
@@ -113,7 +118,7 @@ pub(super) fn erase_unreachable_blocks(ssa: &mut SsaCfg<'_>, regions: &[RegionId
                 continue;
             }
             for o in ssa.block_ops(b).collect::<Vec<_>>() {
-                work.extend(nested(ssa, o));
+                work.extend(nested(ssa, o, skip));
             }
         }
         if !dead.is_empty() {
@@ -155,7 +160,7 @@ impl Live {
 impl Simplifier<'_> {
     /// 一次完整的区域化简（删不可达块、区域 DCE，`merge` 时再合并相同块、删冗余块参数）；有改动返回 `true`
     pub(super) fn simplify(&self, ssa: &mut SsaCfg<'_>, regions: &[RegionId], merge: bool) -> bool {
-        let blocks = erase_unreachable_blocks(ssa, regions);
+        let blocks = erase_unreachable_blocks(ssa, regions, self.skip);
         let dce = self.region_dce(ssa, regions);
         let (mut merged, mut dropped) = (false, false);
         if merge {
@@ -223,7 +228,7 @@ impl Simplifier<'_> {
     }
 
     fn propagate_op(&self, ssa: &SsaCfg<'_>, o: OpId, live: &mut Live) {
-        for r in nested(ssa, o) {
+        for r in nested(ssa, o, self.skip) {
             self.propagate_region(ssa, r, live);
         }
         if self.ctx.has_trait(ssa.op(o), Traits::IS_TERMINATOR) {
@@ -292,7 +297,7 @@ impl Simplifier<'_> {
                 if !live.ops.contains(&o) {
                     dead.push(o);
                 } else {
-                    for nr in nested(ssa, o) {
+                    for nr in nested(ssa, o, self.skip) {
                         self.collect_dead(ssa, nr, live, dead, visited);
                     }
                 }
@@ -331,7 +336,7 @@ impl Simplifier<'_> {
             }
             for b in ssa.blocks(r).to_vec() {
                 for o in ssa.block_ops(b).collect::<Vec<_>>() {
-                    for nr in nested(ssa, o) {
+                    for nr in nested(ssa, o, self.skip) {
                         insert(&mut work, nr);
                     }
                 }
@@ -390,7 +395,7 @@ impl Simplifier<'_> {
             for b in ssa.blocks(r).to_vec() {
                 any |= self.drop_block_arguments(ssa, b);
                 for o in ssa.block_ops(b).collect::<Vec<_>>() {
-                    for nr in nested(ssa, o) {
+                    for nr in nested(ssa, o, self.skip) {
                         insert(&mut work, nr);
                     }
                 }

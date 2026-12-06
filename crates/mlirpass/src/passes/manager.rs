@@ -102,7 +102,7 @@ impl Pass for Nest {
 }
 
 /// 在每个 `ops` 上运行 `pass`：只有一个 op 或执行器单线程时原地依次运行；否则各自借出成独立的 IR 并行运行，再归还
-fn run_each<'a>(pass: &dyn Pass, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, ops: Vec<OpId>, exec: &dyn Exec) -> Result<(), PassError> {
+pub(super) fn run_each<'a>(pass: &dyn Pass, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, ops: Vec<OpId>, exec: &dyn Exec) -> Result<(), PassError> {
     if ops.len() <= 1 || exec.threads() <= 1 {
         return ops.into_iter().try_for_each(|op| pass.run(cx, ssa, op, exec));
     }

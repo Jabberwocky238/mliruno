@@ -24,23 +24,12 @@ use crate::{Dialects, Exec, SsaCfg, Task};
 ///
 /// 多线程执行器下，op 很多的块（如模块里的成千上万个函数）分段并行打印，再按原顺序拼接。
 pub fn print(dialects: &Dialects, ctx: &Context, ssa: &SsaCfg<'_>, generic: bool, exec: &dyn Exec) -> String {
-    let t0 = std::time::Instant::now();
-    let names = Names::new(dialects, ssa, generic);
-    eprintln!("TMP names {:?}", t0.elapsed());
-    let t0 = std::time::Instant::now();
-    let p = Printer { names: &names, dialects, indent: 0, generic, ns: "", exec, par: exec.threads() > 1 };
+    let par = exec.threads() > 1;
+    let names = Names::new(dialects, ssa, generic, par && !generic);
+    let p = Printer { names: &names, local: None, dialects, indent: 0, generic, ns: "", exec, par };
     let mut body = String::new();
-    for o in ssa.block_ops(ssa.top()) {
-        body.push_str(&p.op(ctx, ssa, o));
-    }
-    eprintln!("TMP body {:?}", t0.elapsed());
-    let t0 = std::time::Instant::now();
+    p.ops(ctx, ssa, ssa.top(), None, &mut body);
     let mut out = realias(dialects.aliases(), &body);
-    eprintln!("TMP realias {:?}", t0.elapsed());
-    let t0 = std::time::Instant::now();
-    drop(names);
-    drop(body);
-    eprintln!("TMP drop names {:?}", t0.elapsed());
     for r in ssa.resources() {
         if r.dialect.is_empty() && r.key.is_empty() {
             let _ = write!(out, "\n{{-#{}#-}}\n", r.value);
@@ -302,11 +291,30 @@ struct Names {
     used: HashSet<String, BuildHasherDefault<FastHasher>>,
     /// `used` 中的名字按加入顺序，离开 region 时撤销
     taken: Vec<String>,
+    /// 推迟到分段并行打印时再命名的块
+    deferred: FastMap<BlockId, Seed>,
+}
+
+/// 等待命名的 region：（region；入口块参数的名字；压栈时的计数器；父作用域的深度）
+type Pending = (RegionId, Vec<Option<String>>, (u32, u32, u32), usize);
+
+/// 推迟命名的块当时的状态：计数器，与可见的（本 region 及外层的）名字
+struct Seed {
+    counters: (u32, u32, u32),
+    used: Vec<String>,
+}
+
+/// custom 形式下 op 给出的第 `i` 个 region 的入口块参数名
+fn arg_names(dialects: &Dialects, ssa: &SsaCfg<'_>, generic: bool, op: OpId, i: usize) -> Vec<Option<String>> {
+    if generic {
+        return Vec::new();
+    }
+    dialects.entry(ssa.op(op)).map(|e| e.arg_names(ssa.op(op), ssa, i)).unwrap_or_default()
 }
 
 impl Names {
-    fn new(dialects: &Dialects, ssa: &SsaCfg<'_>, generic: bool) -> Self {
-        let mut c = Names {
+    fn empty() -> Self {
+        Names {
             values: FastMap::default(),
             groups: FastMap::default(),
             labels: FastMap::default(),
@@ -316,54 +324,85 @@ impl Names {
             next_conflict: 0,
             used: HashSet::default(),
             taken: Vec::new(),
-        };
-        let top: Vec<OpId> = ssa.block_ops(ssa.top()).collect();
-        // （region；压栈时的计数器；父作用域的深度）；scopes：每个作用域在 `taken` 中的起点
-        let mut stack: Vec<(RegionId, Vec<Option<String>>, (u32, u32, u32), usize)> = Vec::new();
-        // custom 形式下 op 给出的入口块参数名
-        let arg_names = |op: OpId, i: usize| -> Vec<Option<String>> {
-            if generic {
-                return Vec::new();
-            }
-            dialects.entry(ssa.op(op)).map(|e| e.arg_names(ssa.op(op), ssa, i)).unwrap_or_default()
-        };
-        let mut scopes: Vec<usize> = vec![0];
-        for &op in &top {
+            deferred: FastMap::default(),
+        }
+    }
+
+    /// 给整个 IR 命名。`par` 为真时（custom 形式、多线程），op 很多的块（[`PAR_MIN_OPS`]）里 op 的 region
+    /// 不在这里命名，只记下当时的计数器与可见的名字（[`Seed`]），由分段并行打印的各段用 [`local`](Self::local) 自己命名：
+    /// custom 形式下每个 region 从压栈时的计数器开始、名字只需在本 region 及外层中唯一，各段互不影响
+    fn new(dialects: &Dialects, ssa: &SsaCfg<'_>, generic: bool, par: bool) -> Self {
+        let mut c = Names::empty();
+        let top = ssa.top();
+        for op in ssa.block_ops(top) {
             c.op(dialects, ssa, op, generic);
         }
-        for &op in &top {
-            for (i, r) in ssa.regions(op).iter().enumerate() {
-                stack.push((*r, arg_names(op, i), (0, 0, 0), 0));
-            }
-        }
-        while let Some((r, names, counters, parent)) = stack.pop() {
-            if !generic {
-                (c.next_value, c.next_arg, c.next_conflict) = counters;
-            }
-            while scopes.len() > parent + 1 {
-                let mark = scopes.pop().unwrap_or(0);
-                for name in c.taken.drain(mark..) {
-                    c.used.remove(&name);
-                }
-            }
-            scopes.push(c.taken.len());
-            let depth = scopes.len() - 1;
-            let ops = c.region(dialects, ssa, r, generic, &names);
-            let now = (c.next_value, c.next_arg, c.next_conflict);
-            for &op in &ops {
+        // （region；压栈时的计数器；父作用域的深度）
+        let mut stack: Vec<Pending> = Vec::new();
+        if par && ssa.block_len(top) >= PAR_MIN_OPS {
+            c.deferred.insert(top, Seed { counters: (0, 0, 0), used: c.taken.clone() });
+        } else {
+            for op in ssa.block_ops(top) {
                 for (i, r) in ssa.regions(op).iter().enumerate() {
-                    stack.push((*r, arg_names(op, i), now, depth));
+                    stack.push((*r, arg_names(dialects, ssa, generic, op, i), (0, 0, 0), 0));
                 }
             }
         }
+        c.walk(dialects, ssa, generic, par, stack);
         c
     }
 
-    /// 给 `r` 的块、块参数、op 结果编号；返回其中的 op，供处理它们的 region
-    fn region(&mut self, dialects: &Dialects, ssa: &SsaCfg<'_>, r: RegionId, generic: bool, arg_names: &[Option<String>]) -> Vec<OpId> {
+    /// 分段命名：`ops`（同一个被推迟的块中的一段 op）的 region，从 `seed` 记下的状态开始
+    fn local(dialects: &Dialects, ssa: &SsaCfg<'_>, generic: bool, ops: &[OpId], seed: &Seed) -> Self {
+        let mut c = Names::empty();
+        c.used = seed.used.iter().cloned().collect();
+        c.taken = seed.used.clone();
+        let mut stack: Vec<Pending> = Vec::new();
+        for &op in ops {
+            for (i, r) in ssa.regions(op).iter().enumerate() {
+                stack.push((*r, arg_names(dialects, ssa, generic, op, i), seed.counters, 0));
+            }
+        }
+        c.walk(dialects, ssa, generic, false, stack);
+        c
+    }
+
+    /// 依次给栈里的 region 命名（region 在父 region 编完号后编号）；scopes：每个作用域在 `taken` 中的起点，
+    /// 第 0 个是栈底已有的名字
+    fn walk(&mut self, dialects: &Dialects, ssa: &SsaCfg<'_>, generic: bool, par: bool, mut stack: Vec<Pending>) {
+        let mut scopes: Vec<usize> = vec![0];
+        while let Some((r, names, counters, parent)) = stack.pop() {
+            if !generic {
+                (self.next_value, self.next_arg, self.next_conflict) = counters;
+            }
+            while scopes.len() > parent + 1 {
+                let mark = scopes.pop().unwrap_or(0);
+                for name in self.taken.drain(mark..) {
+                    self.used.remove(&name);
+                }
+            }
+            scopes.push(self.taken.len());
+            let depth = scopes.len() - 1;
+            self.region(dialects, ssa, r, generic, &names);
+            let now = (self.next_value, self.next_arg, self.next_conflict);
+            for &b in ssa.blocks(r) {
+                if par && ssa.block_len(b) >= PAR_MIN_OPS {
+                    self.deferred.insert(b, Seed { counters: now, used: self.taken.clone() });
+                    continue;
+                }
+                for op in ssa.block_ops(b) {
+                    for (i, r) in ssa.regions(op).iter().enumerate() {
+                        stack.push((*r, arg_names(dialects, ssa, generic, op, i), now, depth));
+                    }
+                }
+            }
+        }
+    }
+
+    /// 给 `r` 的块、块参数、op 结果编号
+    fn region(&mut self, dialects: &Dialects, ssa: &SsaCfg<'_>, r: RegionId, generic: bool, arg_names: &[Option<String>]) {
         let blocks = ssa.blocks(r);
         let mut preds: FastMap<BlockId, Vec<usize>> = FastMap::default();
-        let mut ops = Vec::new();
         for (k, b) in blocks.iter().enumerate() {
             self.labels.insert(*b, format!("bb{k}"));
             for (j, a) in ssa.args(*b).iter().enumerate() {
@@ -384,7 +423,6 @@ impl Names {
                 for s in ssa.successors(op) {
                     preds.entry(*s).or_default().push(k);
                 }
-                ops.push(op);
             }
         }
         for (k, b) in blocks.iter().enumerate() {
@@ -398,7 +436,6 @@ impl Names {
             };
             self.preds.insert(*b, text);
         }
-        ops
     }
 
     /// 给 `op` 的结果命名：custom 形式下用结构体给出的名字（`getAsmResultNames`），否则第一个结果编号、其余同组
@@ -463,6 +500,8 @@ impl Names {
 #[derive(Clone, Copy)]
 pub struct Printer<'p> {
     names: &'p Names,
+    /// 分段并行打印时这一段自己的名字（先查它，再查 `names`）
+    local: Option<&'p Names>,
     dialects: &'p Dialects,
     /// 当前 op 所在的缩进
     indent: usize,
@@ -493,7 +532,7 @@ impl<'p> Printer<'p> {
 
     /// 值的名字：`%0`、`%arg1`、`%c0_i32`、`%5#1`
     pub fn value(&self, v: ValueId) -> String {
-        match self.names.values.get(&v) {
+        match self.local.and_then(|l| l.values.get(&v)).or_else(|| self.names.values.get(&v)) {
             Some((name, Some(k))) => format!("%{name}#{k}"),
             Some((name, None)) => format!("%{name}"),
             None => String::from("%<<UNKNOWN SSA VALUE>>"),
@@ -508,7 +547,7 @@ impl<'p> Printer<'p> {
 
     /// 块的标签：`^bb1`
     pub fn label(&self, b: BlockId) -> String {
-        format!("^{}", self.names.labels.get(&b).map_or("INVALIDBLOCK", |s| s))
+        format!("^{}", self.local.and_then(|l| l.labels.get(&b)).or_else(|| self.names.labels.get(&b)).map_or("INVALIDBLOCK", |s| s))
     }
 
     /// 属性字典 ` {a = 1, b}`（去掉 `elided` 中的名字；没有剩余则为空串）
@@ -538,7 +577,7 @@ impl<'p> Printer<'p> {
 
     /// 换行、缩进一层后写 `(%a: t, ..) { .. }`：入口块参数写在 region 之前（如 linalg.map / reduce 的长形式）
     pub fn region_with_signature(&self, ctx: &Context, ssa: &SsaCfg<'_>, r: RegionId) -> String {
-        let inner = Printer { names: self.names, dialects: self.dialects, indent: self.indent + 2, generic: self.generic, ns: self.ns, exec: self.exec, par: self.par };
+        let inner = Printer { names: self.names, local: self.local, dialects: self.dialects, indent: self.indent + 2, generic: self.generic, ns: self.ns, exec: self.exec, par: self.par };
         let args: Vec<String> = ssa.blocks(r).first().map(|b| ssa.args(*b).iter().map(|a| format!("{}: {}", self.value(*a), ssa.value_type(*a))).collect()).unwrap_or_default();
         let mut out = String::from("\n");
         self.pad(&mut out, self.indent + 2);
@@ -563,7 +602,7 @@ impl<'p> Printer<'p> {
 
     fn region_skip(&self, ctx: &Context, ssa: &SsaCfg<'_>, r: RegionId, entry_args: bool, skip: Option<OpId>) -> String {
         let mut out = String::from("{\n");
-        let inner = Printer { names: self.names, dialects: self.dialects, indent: self.indent + 2, generic: self.generic, ns: self.ns, exec: self.exec, par: self.par };
+        let inner = Printer { names: self.names, local: self.local, dialects: self.dialects, indent: self.indent + 2, generic: self.generic, ns: self.ns, exec: self.exec, par: self.par };
         for (k, b) in ssa.blocks(r).iter().enumerate() {
             let args = ssa.args(*b);
             let empty = ssa.block_len(*b) == 0;
@@ -591,7 +630,7 @@ impl<'p> Printer<'p> {
                     let _ = write!(out, "({})", parts.join(", "));
                 }
                 out.push(':');
-                if let Some(p) = self.names.preds.get(b) {
+                if let Some(p) = self.local.and_then(|l| l.preds.get(b)).or_else(|| self.names.preds.get(b)) {
                     out.push_str(p);
                 }
                 out.push('\n');
@@ -617,6 +656,8 @@ impl<'p> Printer<'p> {
         let ops: Vec<OpId> = ssa.block_ops(b).filter(|&o| Some(o) != skip).collect();
         let serial = Printer { par: false, ..*self };
         let serial = &serial;
+        // 命名时推迟了这个块：每段先给自己的 op 的 region 命名（并在段内释放）
+        let seed = self.names.deferred.get(&b);
         // 段数取线程数的若干倍，让各段耗时不均时也能摊平
         let chunk = ops.len().div_ceil(threads * 8).max(1);
         let mut parts: Vec<String> = ops.chunks(chunk).map(|_| String::new()).collect();
@@ -625,8 +666,10 @@ impl<'p> Printer<'p> {
             .zip(parts.iter_mut())
             .map(|(os, part)| {
                 Box::new(move || {
+                    let local = seed.map(|seed| Names::local(serial.dialects, ssa, serial.generic, os, seed));
+                    let p = Printer { local: local.as_ref().or(serial.local), ..*serial };
                     for &o in os {
-                        part.push_str(&serial.op(ctx, ssa, o));
+                        part.push_str(&p.op(ctx, ssa, o));
                     }
                 }) as Task<'_>
             })
@@ -643,7 +686,7 @@ impl<'p> Printer<'p> {
         let mut out = String::new();
         self.pad(&mut out, self.indent);
         let o = ssa.op(op);
-        if let Some(groups) = o.results().first().and_then(|v| self.names.groups.get(v)) {
+        if let Some(groups) = o.results().first().and_then(|v| self.local.and_then(|l| l.groups.get(v)).or_else(|| self.names.groups.get(v))) {
             for (i, (name, count)) in groups.iter().enumerate() {
                 let _ = write!(out, "{}%{name}", if i > 0 { ", " } else { "" });
                 if *count > 1 {
@@ -663,7 +706,7 @@ impl<'p> Printer<'p> {
         let o = ssa.op(op);
         let entry = if self.generic { None } else { self.dialects.entry(o) };
         let custom = entry.and_then(|e| {
-            let inner = Printer { names: self.names, dialects: self.dialects, indent: self.indent, generic: false, ns: e.default_dialect(), exec: self.exec, par: self.par };
+            let inner = Printer { names: self.names, local: self.local, dialects: self.dialects, indent: self.indent, generic: false, ns: e.default_dialect(), exec: self.exec, par: self.par };
             e.print(o, ctx, ssa, &inner).map(|body| (e, body))
         });
         match custom {
@@ -699,7 +742,7 @@ impl<'p> Printer<'p> {
         }
         if !o.regions().is_empty() {
             // 通用格式里的 op 不给 region 默认方言
-            let inner = Printer { names: self.names, dialects: self.dialects, indent: self.indent, generic: self.generic, ns: "", exec: self.exec, par: self.par };
+            let inner = Printer { names: self.names, local: self.local, dialects: self.dialects, indent: self.indent, generic: self.generic, ns: "", exec: self.exec, par: self.par };
             out.push_str(" (");
             for (i, r) in o.regions().iter().enumerate() {
                 if i > 0 {
