@@ -3,32 +3,25 @@ use super::*;
 #[mlir::op(
     "gpu.spmv",
     format = "async($asyncToken, $asyncDependencies) $spmatA (`{` $modeA^ `}`)? `,` $dnX `,` $dnY `,` $buffer attr-dict `:` type($buffer) `into` $computeType",
-    results(async_token)
 )]
 pub struct SpMVOp {
-    #[slot(async_dependencies_ty, name = "asyncDependencies")]
+    #[name = "asyncDependencies"]
+    #[dtype(is = "!gpu.async.token")]
     pub async_dependencies: Vec<ValueId>,
-    #[slot(spmat_a_ty, name = "spmatA")]
+    #[name = "spmatA"]
+    #[dtype(is = "!gpu.sparse.spmat_handle")]
     pub spmat_a: ValueId,
-    #[slot(dn_x_ty, name = "dnX")]
+    #[name = "dnX"]
+    #[dtype(is = "!gpu.sparse.dntensor_handle")]
     pub dn_x: ValueId,
-    #[slot(dn_y_ty, name = "dnY")]
+    #[name = "dnY"]
+    #[dtype(is = "!gpu.sparse.dntensor_handle")]
     pub dn_y: ValueId,
-    #[slot(buffer_ty)]
     pub buffer: ValueId,
     #[attr(name = "modeA", dialect = "gpu<mat_transpose_mode", default = "NON_TRANSPOSE")]
     pub mode_a: Option<Attribute<'static>>,
     #[attr(name = "computeType")]
     pub compute_type: Attribute<'static>,
-    #[dtype(is = "!gpu.async.token")]
-    pub async_dependencies_ty: Type<'static>,
-    #[dtype(is = "!gpu.sparse.spmat_handle")]
-    pub spmat_a_ty: Type<'static>,
-    #[dtype(is = "!gpu.sparse.dntensor_handle")]
-    pub dn_x_ty: Type<'static>,
-    #[dtype(is = "!gpu.sparse.dntensor_handle")]
-    pub dn_y_ty: Type<'static>,
-    pub buffer_ty: Type<'static>,
     #[dtype(name = "asyncToken", is = "!gpu.async.token")]
     pub async_token: Vec<Type<'static>>,
 }

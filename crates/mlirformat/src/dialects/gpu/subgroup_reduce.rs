@@ -3,11 +3,9 @@ use super::*;
 #[mlir::op(
     "gpu.subgroup_reduce",
     format = "` ` (`` $op^)? $value (`uniform` $uniform^)? (`cluster` `(` `size` `=` $cluster_size^ (`,` `stride` `=` $cluster_stride^)? `)`)? attr-dict `:` functional-type($value, $result)",
-    results(result),
     traits(NoMemoryEffect, SameOperandsAndResultType)
 )]
 pub struct SubgroupReduceOp {
-    #[slot(result)]
     pub value: ValueId,
     #[attr(dialect = "gpu<all_reduce_op")]
     pub op: Attribute<'static>,

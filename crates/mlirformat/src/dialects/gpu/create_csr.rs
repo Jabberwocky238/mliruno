@@ -3,37 +3,22 @@ use super::*;
 #[mlir::op(
     "gpu.create_csr",
     format = "async($asyncToken, $asyncDependencies) $rows `,` $cols `,` $nnz `,` $rowPos `,` $colIdxs `,` $values attr-dict `:` type($rowPos) `,` type($colIdxs) `,` type($values)",
-    results(
-        spmat,
-        async_token
-    )
 )]
 pub struct CreateCsrOp {
-    #[slot(async_dependencies_ty, name = "asyncDependencies")]
-    pub async_dependencies: Vec<ValueId>,
-    #[slot(rows_ty)]
-    pub rows: ValueId,
-    #[slot(cols_ty)]
-    pub cols: ValueId,
-    #[slot(nnz_ty)]
-    pub nnz: ValueId,
-    #[slot(row_pos_ty, name = "rowPos")]
-    pub row_pos: ValueId,
-    #[slot(col_idxs_ty, name = "colIdxs")]
-    pub col_idxs: ValueId,
-    #[slot(values_ty)]
-    pub values: ValueId,
+    #[name = "asyncDependencies"]
     #[dtype(is = "!gpu.async.token")]
-    pub async_dependencies_ty: Type<'static>,
+    pub async_dependencies: Vec<ValueId>,
     #[dtype(is = index)]
-    pub rows_ty: Type<'static>,
+    pub rows: ValueId,
     #[dtype(is = index)]
-    pub cols_ty: Type<'static>,
+    pub cols: ValueId,
     #[dtype(is = index)]
-    pub nnz_ty: Type<'static>,
-    pub row_pos_ty: Type<'static>,
-    pub col_idxs_ty: Type<'static>,
-    pub values_ty: Type<'static>,
+    pub nnz: ValueId,
+    #[name = "rowPos"]
+    pub row_pos: ValueId,
+    #[name = "colIdxs"]
+    pub col_idxs: ValueId,
+    pub values: ValueId,
     #[dtype(is = "!gpu.sparse.spmat_handle")]
     pub spmat: Type<'static>,
     #[dtype(name = "asyncToken", is = "!gpu.async.token")]

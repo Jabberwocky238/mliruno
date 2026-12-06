@@ -6,31 +6,32 @@ use super::*;
 /// 入口块参数依次是 block id、thread id、grid 大小、block 大小（有 clusters 时再加 cluster id、cluster 大小），然后是附属内存。
 #[mlir::op(
     "gpu.launch",
-    results(async_token),
-    traits(AffineScope, AttrSizedOperandSegments, AutomaticAllocationScope, HasRecursiveMemoryEffects)
+    traits(AffineScope, AttrSizedOperandSegments, AutomaticAllocationScope, HasRecursiveMemoryEffects, AllTypesMatch(grid_size_x, grid_size_y, grid_size_z, block_size_x, block_size_y, block_size_z, cluster_size_x, cluster_size_y, cluster_size_z))
 )]
 pub struct LaunchOp {
-    #[slot(async_dependencies_ty, name = "asyncDependencies")]
+    #[name = "asyncDependencies"]
     pub async_dependencies: Vec<ValueId>,
-    #[slot(index_ty, name = "gridSizeX")]
+    #[name = "gridSizeX"]
+    #[dtype(is = index)]
     pub grid_size_x: ValueId,
-    #[slot(index_ty, name = "gridSizeY")]
+    #[name = "gridSizeY"]
     pub grid_size_y: ValueId,
-    #[slot(index_ty, name = "gridSizeZ")]
+    #[name = "gridSizeZ"]
     pub grid_size_z: ValueId,
-    #[slot(index_ty, name = "blockSizeX")]
+    #[name = "blockSizeX"]
     pub block_size_x: ValueId,
-    #[slot(index_ty, name = "blockSizeY")]
+    #[name = "blockSizeY"]
     pub block_size_y: ValueId,
-    #[slot(index_ty, name = "blockSizeZ")]
+    #[name = "blockSizeZ"]
     pub block_size_z: ValueId,
-    #[slot(index_ty, name = "clusterSizeX")]
+    #[name = "clusterSizeX"]
     pub cluster_size_x: Vec<ValueId>,
-    #[slot(index_ty, name = "clusterSizeY")]
+    #[name = "clusterSizeY"]
     pub cluster_size_y: Vec<ValueId>,
-    #[slot(index_ty, name = "clusterSizeZ")]
+    #[name = "clusterSizeZ"]
     pub cluster_size_z: Vec<ValueId>,
-    #[slot(i32_ty, name = "dynamicSharedMemorySize")]
+    #[name = "dynamicSharedMemorySize"]
+    #[dtype(is = i32)]
     pub dynamic_shared_memory_size: Vec<ValueId>,
     pub cooperative: bool,
     pub module: Option<Attribute<'static>>,
@@ -38,12 +39,6 @@ pub struct LaunchOp {
     #[attr(int = "i64")]
     pub workgroup_attributions: Option<Attribute<'static>>,
     pub body: RegionId,
-    #[dtype(name = "asyncDependencies_ty")]
-    pub async_dependencies_ty: Vec<Type<'static>>,
-    #[dtype(name = "index_ty", is = index)]
-    pub index_ty: Type<'static>,
-    #[dtype(name = "i32_ty", is = i32)]
-    pub i32_ty: Type<'static>,
     #[dtype(name = "asyncToken")]
     pub async_token: Vec<Type<'static>>,
 }
@@ -128,7 +123,7 @@ fn parse_wrapped(p: &mut Cursor<'_, '_>, kw: &str) -> Result<Option<Attribute<'s
 impl<'a> IRParse<'a> for LaunchOp {
     fn ir_parse(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
         let token = crate::Cursor::fixed_type("!gpu.async.token");
-        let mut f = LaunchOp { index_ty: Type::Index, i32_ty: Type::int(32), ..Default::default() };
+        let mut f = LaunchOp::default();
         if p.eat_kw("async") {
             f.async_token.push(token.clone());
             if p.eat("[") {
@@ -138,7 +133,6 @@ impl<'a> IRParse<'a> for LaunchOp {
         for v in &f.async_dependencies {
             p.typed(ssa, *v, token.clone());
         }
-        f.async_dependencies_ty = vec![token; f.async_dependencies.len()];
         let clusters = if p.eat_kw("clusters") { Some(parse_assignment(p, ssa)?) } else { None };
         p.expect_lit("blocks")?;
         let (block_ids, grid_names, grid) = parse_assignment(p, ssa)?;

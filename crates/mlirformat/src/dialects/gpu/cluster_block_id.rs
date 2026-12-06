@@ -4,7 +4,6 @@ use super::*;
     "gpu.cluster_block_id",
     asm_names = names,
     format = "$dimension (`upper_bound` $upper_bound^)? attr-dict",
-    results(result),
     traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
 )]
 pub struct ClusterBlockIdOp {

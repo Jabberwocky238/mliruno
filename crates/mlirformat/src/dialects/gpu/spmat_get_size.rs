@@ -3,22 +3,13 @@ use super::*;
 #[mlir::op(
     "gpu.spmat_get_size",
     format = "async($asyncToken, $asyncDependencies) $spmat attr-dict",
-    results(
-        rows,
-        cols,
-        nnz,
-        async_token
-    )
 )]
 pub struct SpMatGetSizeOp {
-    #[slot(async_dependencies_ty, name = "asyncDependencies")]
-    pub async_dependencies: Vec<ValueId>,
-    #[slot(spmat_ty)]
-    pub spmat: ValueId,
+    #[name = "asyncDependencies"]
     #[dtype(is = "!gpu.async.token")]
-    pub async_dependencies_ty: Type<'static>,
+    pub async_dependencies: Vec<ValueId>,
     #[dtype(is = "!gpu.sparse.spmat_handle")]
-    pub spmat_ty: Type<'static>,
+    pub spmat: ValueId,
     #[dtype(is = index)]
     pub rows: Type<'static>,
     #[dtype(is = index)]

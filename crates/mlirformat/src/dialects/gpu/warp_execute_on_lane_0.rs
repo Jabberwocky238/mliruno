@@ -5,27 +5,22 @@ use super::*;
 /// 没有结果时 region 末尾的 `gpu.yield` 是隐式的：打印时省略，读入时补上。
 #[mlir::op(
     "gpu.warp_execute_on_lane_0",
-    results(results),
     traits(HasRecursiveMemoryEffects, SingleBlock)
 )]
 pub struct WarpExecuteOnLane0Op {
-    #[slot(laneid_ty)]
+    #[dtype(is = index)]
     pub laneid: ValueId,
-    #[slot(args_ty)]
     pub args: Vec<ValueId>,
     #[attr(int = "i64")]
     pub warp_size: Attribute<'static>,
     #[region(name = "warpRegion")]
     pub warp_region: RegionId,
-    #[dtype(is = index)]
-    pub laneid_ty: Type<'static>,
-    pub args_ty: Vec<Type<'static>>,
     pub results: Vec<Type<'static>>,
 }
 
 impl<'a> IRParse<'a> for WarpExecuteOnLane0Op {
     fn ir_parse(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        let mut f = WarpExecuteOnLane0Op { laneid_ty: Type::Index, ..Default::default() };
+        let mut f = WarpExecuteOnLane0Op::default();
         p.expect("(")?;
         f.laneid = p.value(ssa)?;
         p.typed(ssa, f.laneid, Type::Index);
@@ -38,12 +33,12 @@ impl<'a> IRParse<'a> for WarpExecuteOnLane0Op {
             p.expect("(")?;
             f.args = p.values(ssa)?;
             p.expect(":")?;
-            f.args_ty = p.types()?.into_iter().map(IntoStatic::into_static).collect();
+            let args_ty: Vec<Type<'static>> = p.types()?.into_iter().map(IntoStatic::into_static).collect();
             p.expect(")")?;
-            if f.args.len() != f.args_ty.len() {
+            if f.args.len() != args_ty.len() {
                 return p.err("as many types as args");
             }
-            for (v, t) in f.args.iter().zip(&f.args_ty) {
+            for (v, t) in f.args.iter().zip(&args_ty) {
                 p.typed(ssa, *v, t.clone());
             }
         }

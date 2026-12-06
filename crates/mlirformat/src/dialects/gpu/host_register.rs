@@ -5,7 +5,5 @@ use super::*;
     format = "$value attr-dict `:` type($value)"
 )]
 pub struct HostRegisterOp {
-    #[slot(value_ty)]
     pub value: ValueId,
-    pub value_ty: Type<'static>,
 }

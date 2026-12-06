@@ -3,14 +3,9 @@ use super::*;
 #[mlir::op(
     "gpu.rotate",
     format = "$value `,` $offset `,` $width attr-dict `:` type($value)",
-    results(
-        rotate_result,
-        valid
-    ),
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, AllTypesMatch(value, rotate_result))
 )]
 pub struct RotateOp {
-    #[slot(rotate_result)]
     pub value: ValueId,
     #[attr(int = "i32")]
     pub offset: Attribute<'static>,
