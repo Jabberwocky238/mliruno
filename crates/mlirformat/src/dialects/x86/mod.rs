@@ -9,9 +9,28 @@
 //! - 远近跳转是不同 op（`jmp_rel8` / `jmp_rel32`，`jcc_rel8` / `jcc_rel32`）；fixup 名字按 mlirtarget 预定（[`X86Fixups`]）。
 //! - 机器码读入：MATCH 按前缀组合（无 / 66 / REX / 66+REX）各列一条模式；读出后重新编码须逐字节一致，否则不认
 //!   （多余前缀、`ah` 一类寄存器都在这里挡下）。
+//! - 上游 MLIR x86 方言的向量 op（`x86.avx*`、`x86.amx.*`，`#[mlir::op]` 生成，只有 IR 形式）也在本方言，由 [`X86::register_vector`] 注册（缺省已注册）。
 //! - 尚未做：`ah`/`ch`/`dh`/`bh`、移位、乘除、inc/dec/neg/not、movzx/movsx、setcc/cmovcc、SSE / AVX、立即数里的符号。
 
 mod adc_mi;
+mod amx_tile_load;
+mod amx_tile_mulf;
+mod amx_tile_muli;
+mod amx_tile_store;
+mod amx_tile_zero;
+mod avx10_dot_i8;
+mod avx512_cvt_f32_to_bf16;
+mod avx512_dot;
+mod avx512_mask_compress;
+mod avx512_mask_rndscale;
+mod avx512_mask_scalef;
+mod avx512_vp2intersect;
+mod avx_bcst_to_f32;
+mod avx_cvt_even_to_f32;
+mod avx_cvt_odd_to_f32;
+mod avx_dot;
+mod avx_dot_i8;
+mod avx_rsqrt;
 mod adc_mr;
 mod adc_ri;
 mod adc_rm;
@@ -95,9 +114,41 @@ mod test_dialect;
 #[cfg(test)]
 mod test_util;
 
+use mlircontext::{Dim, Type};
+
 use crate::{Dialect, OpTable};
 
+/// 位数等于向量 `t` 首维长度的整数（`vector<16xf32>` → `i16`），上游 x86 方言掩码 / 立即数的类型
+fn lane_bits(t: &Type<'_>) -> Type<'static> {
+    let n = match t {
+        Type::Shaped(s) => match s.shape.as_deref() {
+            Some([Dim::Static(n), ..]) => *n as u32,
+            _ => 0,
+        },
+        _ => 0,
+    };
+    Type::Integer { signedness: mlircontext::Signedness::Signless, width: n }
+}
+
 pub use adc_mi::AdcMi;
+pub use amx_tile_load::TileLoadOp;
+pub use amx_tile_mulf::TileMulFOp;
+pub use amx_tile_muli::TileMulIOp;
+pub use amx_tile_store::TileStoreOp;
+pub use amx_tile_zero::TileZeroOp;
+pub use avx10_dot_i8::AVX10DotInt8Op;
+pub use avx512_cvt_f32_to_bf16::CvtPackedF32ToBF16Op;
+pub use avx512_dot::DotBF16Op;
+pub use avx512_mask_compress::MaskCompressOp;
+pub use avx512_mask_rndscale::MaskRndScaleOp;
+pub use avx512_mask_scalef::MaskScaleFOp;
+pub use avx512_vp2intersect::Vp2IntersectOp;
+pub use avx_bcst_to_f32::BcstToPackedF32Op;
+pub use avx_cvt_even_to_f32::CvtPackedEvenIndexedToF32Op;
+pub use avx_cvt_odd_to_f32::CvtPackedOddIndexedToF32Op;
+pub use avx_dot::DotOp;
+pub use avx_dot_i8::DotInt8Op;
+pub use avx_rsqrt::RsqrtOp;
 pub use adc_mr::AdcMr;
 pub use adc_ri::AdcRi;
 pub use adc_rm::AdcRm;
@@ -190,9 +241,35 @@ impl Dialect for X86 {
     }
 }
 
+impl X86 {
+    /// 注册上游 MLIR x86 方言的向量 op（`x86.avx*`、`x86.amx.*`）
+    pub fn register_vector(&mut self) -> &mut Self {
+        self.register_op::<TileLoadOp>();
+        self.register_op::<TileMulFOp>();
+        self.register_op::<TileMulIOp>();
+        self.register_op::<TileStoreOp>();
+        self.register_op::<TileZeroOp>();
+        self.register_op::<AVX10DotInt8Op>();
+        self.register_op::<CvtPackedF32ToBF16Op>();
+        self.register_op::<DotBF16Op>();
+        self.register_op::<MaskCompressOp>();
+        self.register_op::<MaskRndScaleOp>();
+        self.register_op::<MaskScaleFOp>();
+        self.register_op::<Vp2IntersectOp>();
+        self.register_op::<BcstToPackedF32Op>();
+        self.register_op::<CvtPackedEvenIndexedToF32Op>();
+        self.register_op::<CvtPackedOddIndexedToF32Op>();
+        self.register_op::<DotOp>();
+        self.register_op::<DotInt8Op>();
+        self.register_op::<RsqrtOp>();
+        self
+    }
+}
+
 impl Default for X86 {
     fn default() -> Self {
         let mut d = Self { ops: OpTable::new() };
+        d.register_vector();
         d.register_op::<AddRr>();
         d.register_asm::<AddRr>();
         d.register_mc::<AddRr>();

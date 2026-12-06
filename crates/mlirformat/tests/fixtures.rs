@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use mlircontext::Context;
-use mlirformat::dialects::{affine, arith, bufferization, builtin, cf, complex, func, gpu, index, linalg, llvm, math, memref, scf, sparse_tensor, tensor, tosa, transform, ub, vector};
+use mlirformat::dialects::{affine, arith, bufferization, builtin, cf, complex, func, gpu, index, linalg, llvm, math, memref, scf, sparse_tensor, tensor, tosa, transform, ub, vector, x86};
 use mlirformat::{Dialect, Dialects};
 
 const STACK: usize = 64 << 20;
@@ -838,10 +838,11 @@ fn registered() -> (Dialects, Vec<&'static str>) {
     d.add(mr);
     d.add(ve);
     d.add(te);
+    d.add(x86::X86::default());
     // 只带别名规则（op 尚未搬入）
     d.add(sparse_tensor::SparseTensorDialect::default());
     d.add(llvm::LlvmDialect::default());
-    (d, vec!["affine", "bufferization", "builtin", "func", "arith", "cf", "complex", "gpu", "index", "linalg", "math", "memref", "scf", "tensor", "tosa", "transform", "ub", "vector"])
+    (d, vec!["affine", "bufferization", "builtin", "func", "arith", "cf", "complex", "gpu", "index", "linalg", "math", "memref", "scf", "tensor", "tosa", "transform", "ub", "vector", "x86"])
 }
 
 fn dir(kind: &str) -> PathBuf {
