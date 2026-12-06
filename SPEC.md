@@ -128,13 +128,13 @@ pub trait AsmParse<'a> {
     fn asm_parse(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> where Self: Sized;
 }
 pub trait AsmPrint {
-    fn asm_print(&self, ctx: &Context, ssa: &SsaCfg<'_>) -> Result<String, PrintError>;
+    fn asm_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &AsmPrinter) -> Result<String, PrintError>;
 }
 pub trait MCParse<'a> {
     fn mc_parse(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> where Self: Sized;
 }
 pub trait MCPrint {
-    fn mc_print(&self, ctx: &Context, ssa: &SsaCfg<'_>) -> Result<Vec<u8>, PrintError>;
+    fn mc_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError>;
 }
 // 聚合：Asm<'a> = AsmParse<'a> + AsmPrint，MC<'a> = MCParse<'a> + MCPrint
 ```
@@ -143,8 +143,8 @@ pub trait MCPrint {
 - 解析一条指令（汇编含助记符）；不是本 op 的写法时返回错误，调用方回退游标位置再试别的 op。
 - `AsmCursor` / `McCursor`：文本 / 字节位置，加上"寄存器单元 → 当前值"：读寄存器取当前值，没有则作为目标块的参数
   引入（live-in）；op 建好后调 `commit`，其结果成为所写寄存器的新当前值。寄存器单元编号由方言决定。
-- 符号 / 标签引用的 fixup（mlirtarget 布局后回填）还未加入签名，做到分支、`bl`、`adrp` 时再定。
-- 整段读写入口：`mlirformat::{parse_asm, print_asm, parse_mc, print_mc}(&Dialects, ns, ..)`。
+- 块 / 符号引用一律经 fixup（见 6.9）：`McOut` 收字节与 fixup，`AsmPrinter` 给出块标签名。
+- 整段读写入口：`mlirformat::{parse_asm, print_asm, parse_mc, print_mc}(&Dialects, ns, ..)`，以 region 为单位（见 6.9）。
 - **查找要高效**（用户 2026-12-06）：
   - 每个注册的 op 在 `Dialects` 中有稠密编号，建 op 时写进 `Operation::kind`；打印时按编号直接取实现（核对名字，对不上再按名字查）。
   - 完整 op 名 → 编号：哈希表。
@@ -245,12 +245,16 @@ mliruno 体系下 IR 的范围比 MLIR 大得多：机器码本身、平台特�
 ### 6.7 aarch64 方言（进行中）
 
 - op 按**编码形式**划分，不按助记符：如 `aarch64.add_imm`、`aarch64.add_sreg`、`aarch64.add_ereg`；
-  32 / 64 位（`sf` 位）不拆成两个 op，也不设属性：直接取自寄存器类型（`!aarch64.x` / `!aarch64.w`）。别名（`mov`→`orr`、`cmp`→`subs` 等）只在 `AsmParse` / `AsmPrint` 处理。
+  32 / 64 位（`sf` 位）不拆成两个 op，也不设属性：直接取自结果寄存器的类型（`!aarch64.x` / `!aarch64.w`）；
+  没有通用寄存器结果的 op（如 `ccmp`）才用属性 `sf` 记位宽。别名（`mov`→`orr`、`cmp`→`subs` 等）只在 `AsmParse` / `AsmPrint` 处理。
 - **寄存器放在值的类型上**：分配前是虚拟寄存器 `!aarch64.x` / `!aarch64.w` / `!aarch64.v` 等，分配后是物理寄存器
   `!aarch64.x<5>`（即 x5）。op 本身不变，寄存器分配 pass 只改值的类型；编码时遇到虚拟寄存器报错。
+- **读的位宽由 op 决定**（同 LLVM 操作数上的子寄存器编号，不插视图 op）：值的类型只给出寄存器编号，op 按自己的位宽读它。
+  同一寄存器先按 64 位写、再按 32 位读（或反之）时直接用同一个值，数据流不断开；打印汇编时名字的位宽跟 op 走。
+  aarch64 写 W 寄存器会清零高 32 位，两种方向在硬件上都是确定的。
 - 汇编语法按 **GNU / LLVM** 写法（`add x0, x1, #16`），别名规则也照它。
-- 每个 op 编码为一个 32 位字。函数内跳转（目标是 successor 块）在编码时直接用块偏移表算出位移，不需要 fixup；
-  只有跨函数 / 跨节的符号引用（`bl @foo`、`adrp` 等）产出重定位（`R_AARCH64_*`）。
+- 每个 op 编码为一个 32 位字。块 / 符号引用经统一 fixup（见 6.9）：函数内跳转在 `print_mc` 布局后由方言回填，
+  符号引用（`bl foo`、`adrp` 等）交给 mlirtarget 成为重定位（`R_AARCH64_*`）。
 - 第一批：`add`/`sub`（立即数、移位寄存器）、`and`/`orr`/`eor`、`movz`/`movk`、`madd`、
   `ldr`/`str`、`ldp`/`stp`、`b`、`bl`、`b.cond`、`cbz`/`cbnz`、`ret`、`br`/`blr`、`subs`/`adds`、`adrp`/`adr`。
   浮点、NEON、SVE 第二批。
@@ -331,8 +335,8 @@ asm_alias("`mov` $rd:sp `,` $rn:sp",
 | `imm12:12` | 字段占 12 位；寄存器字段取寄存器编号 |
 | `{rd.wide,rn.wide}:1` | 一位绑定多个量：打印时要求它们相等，读入时同时赋值（aarch64 的 `sf`） |
 | `imm16:16 hw:2` | 位段可以和字段同名，也可以用 `{表达式}` 引用派生量 |
-| `{dest}:26 @pcrel(>>2)` | successor 块：按块偏移表算出相对位移、右移 2 后写入，不产生 fixup |
-| `{callee}:26 @reloc(CALL26)` | 符号引用：先填 0，产出一条重定位 fixup（`R_AARCH64_CALL26`），由 mlirtarget 回填 |
+| `{dest}:26 @fixup(Branch26)` | successor 块：先填 0，登记 fixup，`print_mc` 布局后由方言回填（见 6.9） |
+| `{callee}:26 @fixup(Branch26)` | 符号引用：先填 0，登记 fixup，由 mlirtarget 映射成重定位（`R_AARCH64_CALL26`） |
 
 **示例**
 
@@ -346,10 +350,10 @@ asm_alias("`mov` $rd:sp `,` $rn:sp",
 pub struct AddImm { #[slot] pub rn: ValueId, #[dtype] pub rd: Gpr, #[attr] pub imm12: u16, #[attr] pub lsl12: bool }
 
 // b <label>                     mc: 0x14000040 = b #256
-#[mlir::op("aarch64.b", asmfmt = "`b` $dest", mc = "000101 {dest}:26 @pcrel(>>2)")]
+#[mlir::op("aarch64.b", asmfmt = "`b` $dest", mc = "000101 {dest}:26 @fixup(Branch26)")]
 
 // bl <symbol>                   mc: 100101 + fixup_aarch64_pcrel_call26
-#[mlir::op("aarch64.bl", asmfmt = "`bl` $callee", mc = "100101 {callee}:26 @reloc(CALL26)")]
+#[mlir::op("aarch64.bl", asmfmt = "`bl` $callee", mc = "100101 {callee}:26 @fixup(Branch26)")]
 
 // ldr x3, [x4, #24]             mc: 0xF9400C83
 #[mlir::op("aarch64.ldr_uimm",
@@ -361,8 +365,62 @@ pub struct AddImm { #[slot] pub rn: ValueId, #[dtype] pub rd: Gpr, #[attr] pub i
 
 1. `when` / `set` 里写 Rust 表达式，还是只允许简单的比较？
 2. `ldr` 这类缩放随位宽变化的情况（`scale(4|8)` 随 `rt.wide` 而定），用 `{表达式}` 还是 `custom<..>` 交给手写函数？
-3. 遇到 `@reloc` 时 `mc_print` 怎么返回 fixup：需要给 `MCPrint` 再加一个输出参数。
+3. ~~fixup 怎么返回~~：已定，`MCPrint` 带 `&mut McOut`（见 6.9）。
 4. 按用户的意见，aarch64 目前仍然手写。以上语法先用于上游方言以外、能用宏描述的目标方言，是否让 aarch64 也改用宏，另行定夺。
+
+### 6.9 地址与控制流（用户 2026-12-06 定）
+
+适用于所有目标方言（aarch64、x86 …）。
+
+**统一 fixup**（x86 不定长，块偏移在编码前未知，所以不在编码时算地址）
+
+- op 编码时不知道任何地址：地址字段先填 0，向 `McOut` 登记 `Fixup { at, kind, target, addend }`。
+  `at` 是指令内字节偏移；`target` 是 `Block(BlockId)` 或 `Symbol(..)`。
+- `FixupKind` 由方言定义，与输出格式（ELF / Mach-O / COFF）无关：aarch64 `Branch26`、`CondBr19`、`TestBr14`、`AdrpPage21`、`Lo12` …，
+  x86 `Rel8`、`Rel32`、`Abs32`、`Abs64` …。
+- 方言经 `Dialect::fixups()` 给出回填实现 `Fixups::apply(&Fixup, target_addr, &mut 指令字节) -> Result<(), PrintError>`，自己检查范围；
+  PC 基准（aarch64 指令起点，x86 指令末尾）由方言处理。
+- `print_mc`（以 region 为单位）：各 op 独立编码（可并行）→ 长度前缀和得块偏移 → 目标是块的 fixup 当场回填 →
+  目标是符号的 fixup 原样输出给 mlirtarget，由它按格式映射成重定位类型。
+- **mlirformat 不做松弛**：回填越界就报 `PrintError`（指出 op）。远近跳转是不同 op（x86 `jmp_rel8` / `jmp_rel32`），
+  改写由 mlirpass 的 `branch-relax` pass 迭代完成（aarch64 远 `b.cond` → 反条件跳过 + `b`；x86 rel8 ↔ rel32）。
+  x86 汇编里不带长度的 `jmp .L` 读成 rel32。
+
+**CFG：边一律显式，不用 LLVM MIR 的隐式落空**
+
+- 调查结论：LLVM MIR 允许块尾隐式落空到布局后继，CFG 要靠 `analyzeBranch` 反推，长期出问题：
+  `getFallThrough` 只能给保守答案、无法分析的跳转与落空并存时 IfConversion / MachineBlockPlacement 出错（PR #145471 等），
+  `updateTerminator` 从后继表推断落空目标"相当棘手"，2020 年改为调用方显式传入原布局后继。
+  Cranelift 的做法更好：IR 里的分支全部显式、与布局无关，消除"跳到下一块"是降级步骤。这里采用后者的思路。
+- 条件跳转（`b.cond`、`cbz`、`tbz`、x86 `jcc`）有两个 successor：跳转目标、落空目标；落空目标必须是布局上的下一块，
+  `print_mc` 检查，不满足报 `PrintError`。汇编只打印跳转目标。
+- 块尾没有跳转时，解析器插入方言的 `<ns>.fallthrough ^next(..)`：0 字节、汇编不打印，只承载边和块参数。
+- 改块的顺序（布局）由 mlirpass 负责：重排后反转条件、补 `b` / 删多余的 `fallthrough`。
+
+**寄存器跨块**
+
+- 每块单独跟踪"寄存器单元 → 当前值"，块内先用后定义的单元成为块参数。
+- 整个 region 读完后做不动点传播：对每条边，目标块的参数由前驱末尾该单元的当前值提供；前驱也没有时给前驱添块参数，迭代至不变；
+  最后填入各跳转 op 的 successor operand。只认单元编号，写在 mlirformat 通用代码里。
+- 约定：跳转 op 的**最后 n 个 operand 分组**依次是它 n 个 successor 的块参数；落空目标用 `McOut::falls_to` 声明。
+
+**解析时取块**
+
+- 汇编：标签 `foo:` 开始新块；op 调 `p.label(name) -> BlockId`，没有则新建（允许前向引用）。
+- 机器码：两遍。第一遍解码进临时 `SsaCfg`，游标记下各指令偏移与 `p.target(pc_rel)` 的目标；在目标处与终结指令后切块；
+  第二遍正式解码，`p.target` 返回块。超出解码范围的目标按调用方给的重定位表变成符号，没有则报错。
+
+**符号**
+
+- op 字段存符号属性 `@foo` 加 addend，汇编打印 `foo+8`；aarch64 `:lo12:foo` 让 `add_imm`、`ldst_imm` 的偏移可以是"立即数或符号"。
+- 局部块地址当值用（`adr` 到标签、跳转表）暂不做，以后照 `llvm.blockaddress` 补。
+
+**x86 预定**
+
+- 汇编语法：**Intel**。
+- `al`/`ax`/`eax`/`rax` 同一单元，读宽由 op 定（同 6.7）；`ah` 在操作数上另带高字节标记。
+- 部分写（`al`、`ax`；EFLAGS 的部分更新如 `inc` 不改 CF）：op 把旧值作为隐式 operand 读入，结果即新旧合并；写 `eax` 清零高 32 位。
+- 前缀（66 / REX / VEX）使 `MATCH` 分桶不够用：方言可提供自己的解码分派。
 
 ## 7. mlirpass
 

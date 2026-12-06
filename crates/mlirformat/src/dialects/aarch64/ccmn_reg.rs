@@ -3,16 +3,17 @@
 //! 编码与共用实现见 `condcmp.rs`。
 
 use alloc::string::String;
-use alloc::vec::Vec;
 
 use mlircontext::{Context, Op, Operation, OperationState, ValueId};
 
 use super::condcmp::{Fields, Form};
-use crate::{AsmCursor, AsmParse, AsmPrint, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, ParseError, PrintError, Printer, SsaCfg};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McOut, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, ParseError, PrintError, Printer, SsaCfg};
 
 /// CCMN (register)
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct CcmnReg {
+    /// 64 位比较（sf）
+    pub wide: bool,
     /// 比较的 Rn（编号 31 为零寄存器）
     pub rn: ValueId,
     /// 比较的 Rm（编号 31 为零寄存器）
@@ -35,6 +36,7 @@ const FORM: Form = Form {
 impl From<Fields> for CcmnReg {
     fn from(f: Fields) -> Self {
         Self {
+            wide: f.wide,
             rn: f.rn,
             rm: f.rm,
             flags: f.flags,
@@ -47,6 +49,7 @@ impl From<Fields> for CcmnReg {
 impl CcmnReg {
     fn fields(&self) -> Fields {
         Fields {
+            wide: self.wide,
             rn: self.rn,
             rm: self.rm,
             flags: self.flags,
@@ -95,7 +98,7 @@ impl<'a> AsmParse<'a> for CcmnReg {
 }
 
 impl AsmPrint for CcmnReg {
-    fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>) -> Result<String, PrintError> {
+    fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
         FORM.asm_print(&self.fields(), ssa)
     }
 }
@@ -109,8 +112,9 @@ impl<'a> MCParse<'a> for CcmnReg {
 }
 
 impl MCPrint for CcmnReg {
-    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>) -> Result<Vec<u8>, PrintError> {
-        FORM.mc_print(&self.fields(), ssa)
+    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+        out.bytes(&FORM.mc_print(&self.fields(), ssa)?);
+        Ok(())
     }
 }
 

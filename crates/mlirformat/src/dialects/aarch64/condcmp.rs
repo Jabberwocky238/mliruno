@@ -7,8 +7,9 @@
 //!
 //! - 条件成立时按 Rn 与 Rm（或 imm5）比较（op = 1 减，0 加）设标志，否则标志直接取 `nzcv`。Rn、Rm 编号 31 是零寄存器。
 //! - 读旧标志（operand 末尾）、写新标志（唯一结果 `!aarch64.nzcv`），不写通用寄存器。
-//! - IR 文字：` %n, %m, %f [nzcv = 4, cond = 1] : !aarch64.x<0>, !aarch64.x<1>, !aarch64.nzcv -> !aarch64.nzcv`
-//!   （立即数形式没有 `%m`，属性多一个 `imm`，排在最前）
+//! - 没有 Rd，比较的位宽记在属性 `sf` 里（读的位宽由 op 决定，SPEC 6.7）。
+//! - IR 文字：` %n, %m, %f [sf = 1, nzcv = 4, cond = 1] : !aarch64.x<0>, !aarch64.x<1>, !aarch64.nzcv -> !aarch64.nzcv`
+//!   （立即数形式没有 `%m`，属性多一个 `imm`，排在 `sf` 之后）
 
 use alloc::format;
 use alloc::string::String;
@@ -17,7 +18,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{OperationState, Type, ValueId};
 
-use super::common::{IrParts, asm_cond, asm_gpr, cond_name, gpr_of, int, int_attr, ir_parse, ir_print, name, phys, read_nzcv, same_width};
+use super::common::{IrParts, asm_cond, asm_gpr, cond_name, gpr_read, int, int_attr, ir_parse, ir_print, name, phys, read_nzcv};
 use super::reg::{Gpr, NZCV_UNIT, Nzcv, R31};
 use crate::{AsmCursor, Cursor, McCursor, ParseError, PrintError, Printer, SsaCfg};
 
@@ -35,6 +36,8 @@ pub(super) struct Form {
 /// 各成员共有的字段（`rm` 只有寄存器形式用，`imm5` 只有立即数形式用）
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct Fields {
+    /// 64 位比较（sf）
+    pub(super) wide: bool,
     pub(super) rn: ValueId,
     pub(super) rm: ValueId,
     pub(super) imm5: u8,
@@ -66,10 +69,10 @@ impl Form {
         if self.imm { vec![f.rn, f.flags] } else { vec![f.rn, f.rm, f.flags] }
     }
 
-    fn attrs(&self, f: &Fields) -> Vec<(&'static str, u64)> {
-        let mut a = vec![("nzcv", f.nzcv.into()), ("cond", f.cond.into())];
+    fn attrs(&self, f: &Fields) -> Vec<(&'static str, i128)> {
+        let mut a = vec![("sf", f.wide.into()), ("nzcv", f.nzcv.into()), ("cond", f.cond.into())];
         if self.imm {
-            a.insert(0, ("imm", f.imm5.into()));
+            a.insert(1, ("imm", f.imm5.into()));
         }
         a
     }
@@ -96,7 +99,13 @@ impl Form {
         Nzcv::try_from(t)?;
         let num = |k| int_attr(op, k).and_then(|v| u8::try_from(v).map_err(|_| ()));
         let imm5 = if self.imm { num("imm")? } else { 0 };
+        let wide = match num("sf")? {
+            0 => false,
+            1 => true,
+            _ => return Err(()),
+        };
         let f = Fields {
+            wide,
             rn,
             rm,
             imm5,
@@ -109,29 +118,35 @@ impl Form {
     }
 
     pub(super) fn ir_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Fields, ParseError> {
-        let names: &[&str] = if self.imm { &["imm", "nzcv", "cond"] } else { &["nzcv", "cond"] };
+        let names: &[&str] = if self.imm { &["sf", "imm", "nzcv", "cond"] } else { &["sf", "nzcv", "cond"] };
         let IrParts { operands, attrs, results } = ir_parse(ssa, p, 3 - self.imm as usize, names)?;
         if !matches!(results.as_slice(), [t] if Nzcv::try_from(t).is_ok()) {
             return p.err("结果必须是 !aarch64.nzcv");
         }
         let a: Vec<u8> = attrs.iter().map(|&v| u8::try_from(v).unwrap_or(u8::MAX)).collect();
+        if a[0] > 1 {
+            return p.err("sf 只能是 0 / 1");
+        }
+        let wide = a[0] == 1;
         let f = if self.imm {
             Fields {
+                wide,
                 rn: operands[0],
                 rm: ValueId::default(),
-                imm5: a[0],
+                imm5: a[1],
                 flags: operands[1],
-                nzcv: a[1],
-                cond: a[2],
+                nzcv: a[2],
+                cond: a[3],
             }
         } else {
             Fields {
+                wide,
                 rn: operands[0],
                 rm: operands[1],
                 imm5: 0,
                 flags: operands[2],
-                nzcv: a[0],
-                cond: a[1],
+                nzcv: a[1],
+                cond: a[2],
             }
         };
         if let Err(e) = Self::check(&f) {
@@ -146,14 +161,8 @@ impl Form {
 
     /// Rn 与（寄存器形式的）Rm
     fn sources(&self, f: &Fields, ssa: &SsaCfg<'_>) -> Result<(Gpr, Option<Gpr>), PrintError> {
-        let rn = gpr_of(ssa, f.rn, self.op)?;
-        let rm = if self.imm {
-            None
-        } else {
-            let rm = gpr_of(ssa, f.rm, self.op)?;
-            same_width(rn, rm, self.op)?;
-            Some(rm)
-        };
+        let rn = gpr_read(ssa, f.rn, f.wide, self.op)?;
+        let rm = if self.imm { None } else { Some(gpr_read(ssa, f.rm, f.wide, self.op)?) };
         Nzcv::try_from(ssa.value_type(f.flags) as &Type<'_>).map_err(|()| PrintError::new(format!("{}: 标志操作数不是 !aarch64.nzcv", self.op)))?;
         Self::check(f).map_err(|e| PrintError::new(format!("{}: {e}", self.op)))?;
         Ok((rn, rm))
@@ -197,6 +206,7 @@ impl Form {
         let (n, m, flags) = self.regs(ssa, rn, rm, |ssa, u, t| p.read_reg(ssa, u, t));
         p.def_reg(Some(NZCV_UNIT));
         Ok(Fields {
+            wide: rn.wide,
             rn: n,
             rm: m,
             imm5,
@@ -231,6 +241,7 @@ impl Form {
         let (n, m, flags) = self.regs(ssa, rn, rm, |ssa, u, t| p.read_reg(ssa, u, t));
         p.def_reg(Some(NZCV_UNIT));
         Ok(Fields {
+            wide,
             rn: n,
             rm: m,
             imm5: if self.imm { field } else { 0 },
@@ -246,7 +257,7 @@ impl Form {
             Some(rm) => phys(rm, self.op)?,
             None => u32::from(f.imm5),
         };
-        let word = (rn.wide as u32) << 31 | self.bits() | field << 16 | u32::from(f.cond) << 12 | phys(rn, self.op)? << 5 | u32::from(f.nzcv);
+        let word = (f.wide as u32) << 31 | self.bits() | field << 16 | u32::from(f.cond) << 12 | phys(rn, self.op)? << 5 | u32::from(f.nzcv);
         Ok(word.to_le_bytes().to_vec())
     }
 }

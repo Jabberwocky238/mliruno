@@ -17,7 +17,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{OperationState, Type, ValueId};
 
-use super::common::{IrParts, asm_gpr, asm_shift, asm_shift_suffix, bits, gpr_of, gpr_result, int, int_attr, ir_parse, ir_print, name, phys, same_width};
+use super::common::{IrParts, asm_gpr, asm_shift, asm_shift_suffix, bits, gpr_read, gpr_result, int, int_attr, ir_parse, ir_print, name, phys};
 use super::reg::{Gpr, NZCV_UNIT, Nzcv, R31};
 use crate::{AsmCursor, Cursor, McCursor, ParseError, PrintError, Printer, SsaCfg};
 
@@ -168,9 +168,7 @@ impl Form {
     }
 
     pub(super) fn asm_print(&self, f: &Fields, ssa: &SsaCfg<'_>) -> Result<String, PrintError> {
-        let (rn, rm) = (gpr_of(ssa, f.rn, self.op)?, gpr_of(ssa, f.rm, self.op)?);
-        same_width(f.rd, rn, self.op)?;
-        same_width(f.rd, rm, self.op)?;
+        let (rn, rm) = (gpr_read(ssa, f.rn, f.rd.wide, self.op)?, gpr_read(ssa, f.rm, f.rd.wide, self.op)?);
         self.check(f).map_err(|e| PrintError::new(format!("{}: {e}", self.op)))?;
         let d = name(f.rd, R31::Zr, self.op)?;
         let n = name(rn, R31::Zr, self.op)?;
@@ -211,9 +209,7 @@ impl Form {
     }
 
     pub(super) fn mc_print(&self, f: &Fields, ssa: &SsaCfg<'_>) -> Result<Vec<u8>, PrintError> {
-        let (rn, rm) = (gpr_of(ssa, f.rn, self.op)?, gpr_of(ssa, f.rm, self.op)?);
-        same_width(f.rd, rn, self.op)?;
-        same_width(f.rd, rm, self.op)?;
+        let (rn, rm) = (gpr_read(ssa, f.rn, f.rd.wide, self.op)?, gpr_read(ssa, f.rm, f.rd.wide, self.op)?);
         self.check(f).map_err(|e| PrintError::new(format!("{}: {e}", self.op)))?;
         let word = (f.rd.wide as u32) << 31 | self.bits() | u32::from(f.shift) << 22 | phys(rm, self.op)? << 16 | u32::from(f.amount) << 10 | phys(rn, self.op)? << 5 | phys(f.rd, self.op)?;
         Ok(word.to_le_bytes().to_vec())

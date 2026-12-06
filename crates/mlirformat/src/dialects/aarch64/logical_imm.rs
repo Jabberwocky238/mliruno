@@ -20,7 +20,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{OperationState, Type, ValueId};
 
-use super::common::{IrParts, asm_gpr, asm_imm_width, gpr_of, gpr_result, int, int_attr, ir_parse, ir_print, movn_chunk, movz_chunk, name, phys, same_width, signed, truncate};
+use super::common::{IrParts, asm_gpr, asm_imm_width, gpr_read, gpr_result, int, int_attr, ir_parse, ir_print, movn_chunk, movz_chunk, name, phys, signed, truncate};
 use super::reg::{Gpr, NZCV_UNIT, Nzcv, R31};
 use crate::{AsmCursor, Cursor, McCursor, ParseError, PrintError, Printer, SsaCfg};
 
@@ -160,7 +160,8 @@ impl Form {
     pub(super) fn ir_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Fields, ParseError> {
         let IrParts { operands, attrs, results } = ir_parse(ssa, p, 1, &["imm"])?;
         let Ok(rd) = gpr_result(&results, self.flags()) else { return p.err("结果类型不对") };
-        let f = Fields { rn: operands[0], rd, imm: attrs[0] };
+        let Ok(imm) = u64::try_from(attrs[0]) else { return p.err("imm 超出 64 位") };
+        let f = Fields { rn: operands[0], rd, imm };
         if let Err(e) = self.check(&f) {
             return p.err(e);
         }
@@ -172,7 +173,7 @@ impl Form {
         if self.flags() {
             results.push(Nzcv.into());
         }
-        ir_print(ssa, p, &[f.rn], &[("imm", f.imm)], &results)
+        ir_print(ssa, p, &[f.rn], &[("imm", f.imm.into())], &results)
     }
 
     /// 读入后登记寄存器：读 Rn，写 Rd（与标志）
@@ -234,8 +235,7 @@ impl Form {
     }
 
     pub(super) fn asm_print(&self, f: &Fields, ssa: &SsaCfg<'_>) -> Result<String, PrintError> {
-        let rn = gpr_of(ssa, f.rn, self.op)?;
-        same_width(f.rd, rn, self.op)?;
+        let rn = gpr_read(ssa, f.rn, f.rd.wide, self.op)?;
         let n = name(rn, R31::Zr, self.op)?;
         let d = name(f.rd, self.rd31(), self.op)?;
         Ok(match self.opc {
@@ -266,8 +266,7 @@ impl Form {
     }
 
     pub(super) fn mc_print(&self, f: &Fields, ssa: &SsaCfg<'_>) -> Result<Vec<u8>, PrintError> {
-        let rn = gpr_of(ssa, f.rn, self.op)?;
-        same_width(f.rd, rn, self.op)?;
+        let rn = gpr_read(ssa, f.rn, f.rd.wide, self.op)?;
         let Some((n, immr, imms)) = encode_bitmask(f.imm, f.rd.wide) else {
             return Err(PrintError::new(format!("{}: 立即数 {:#x} 不是可编码的位掩码", self.op, f.imm)));
         };

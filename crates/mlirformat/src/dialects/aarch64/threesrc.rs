@@ -16,7 +16,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{OperationState, Type, ValueId};
 
-use super::common::{IrParts, asm_gpr, gpr_of, gpr_result, ir_parse, ir_print, name, phys};
+use super::common::{IrParts, asm_gpr, gpr_read, gpr_result, ir_parse, ir_print, name, phys};
 use super::reg::{Gpr, R31};
 use crate::{AsmCursor, Cursor, McCursor, ParseError, PrintError, Printer, SsaCfg};
 
@@ -126,15 +126,12 @@ impl Form {
         ir_print(ssa, p, &self.operands(f), &[], &[Type::from(f.rd)])
     }
 
-    /// 各操作数的寄存器，并核对位宽
+    /// 各操作数的寄存器（源按 W 或 X 读，Ra 按 Rd 的位宽读）
     fn sources(&self, f: &Fields, ssa: &SsaCfg<'_>) -> Result<(Gpr, Gpr, Option<Gpr>), PrintError> {
         self.check(f.rd).map_err(|e| PrintError::new(format!("{}: {e}", self.op)))?;
-        let (rn, rm) = (gpr_of(ssa, f.rn, self.op)?, gpr_of(ssa, f.rm, self.op)?);
-        let ra = if self.high() { None } else { Some(gpr_of(ssa, f.ra, self.op)?) };
         let sw = self.src_wide(f.rd);
-        if rn.wide != sw || rm.wide != sw || ra.is_some_and(|a| a.wide != f.rd.wide) {
-            return Err(PrintError::new(format!("{}: 寄存器位宽不对", self.op)));
-        }
+        let (rn, rm) = (gpr_read(ssa, f.rn, sw, self.op)?, gpr_read(ssa, f.rm, sw, self.op)?);
+        let ra = if self.high() { None } else { Some(gpr_read(ssa, f.ra, f.rd.wide, self.op)?) };
         Ok((rn, rm, ra))
     }
 

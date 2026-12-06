@@ -1,5 +1,7 @@
 # moremath
 
+English | [中文](README.zh-CN.md)
+
 Numbers beyond the standard library, as plain math (`no_std`, no `alloc`):
 
 | type | format |
@@ -46,4 +48,3 @@ and returns their outputs in task order. Two executors implement the same traits
 
 `bit!` / `pack!` / `pick!` live in the `moremath-macros` proc-macro crate and are re-exported here;
 depend on `moremath` only.
-

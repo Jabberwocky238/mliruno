@@ -20,7 +20,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{OperationState, Type, ValueId};
 
-use super::common::{IrParts, asm_gpr, gpr_of, gpr_result, int, int_attr, ir_parse, ir_print, name, phys, same_width};
+use super::common::{IrParts, asm_gpr, gpr_read, gpr_result, int, int_attr, ir_parse, ir_print, name, phys};
 use super::reg::{Gpr, NZCV_UNIT, Nzcv, R31};
 use crate::{AsmCursor, Cursor, McCursor, ParseError, PrintError, Printer, SsaCfg};
 
@@ -85,15 +85,10 @@ impl Form {
         r
     }
 
-    /// 操作数寄存器：Rn 位宽同 Rd，Rm 位宽由 option 定
+    /// 操作数寄存器：Rn 按 Rd 的位宽读，Rm 的位宽由 option 定
     fn sources(&self, f: &Fields, ssa: &SsaCfg<'_>) -> Result<(Gpr, Gpr), PrintError> {
-        let (rn, rm) = (gpr_of(ssa, f.rn, self.op)?, gpr_of(ssa, f.rm, self.op)?);
-        same_width(f.rd, rn, self.op)?;
         self.check(f).map_err(|e| PrintError::new(format!("{}: {e}", self.op)))?;
-        if rm.wide != rm_wide(f.rd.wide, f.option) {
-            return Err(PrintError::new(format!("{}: Rm 位宽与扩展方式不符", self.op)));
-        }
-        Ok((rn, rm))
+        Ok((gpr_read(ssa, f.rn, f.rd.wide, self.op)?, gpr_read(ssa, f.rm, rm_wide(f.rd.wide, f.option), self.op)?))
     }
 
     pub(super) fn state<'a>(&self, f: &Fields) -> OperationState<'a> {

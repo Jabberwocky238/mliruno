@@ -17,7 +17,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{OperationState, Type, ValueId};
 
-use super::common::{asm_gpr, asm_lsl12, flag, flag_attr, gpr_of, int, int_attr, name, phys, same_width};
+use super::common::{asm_gpr, asm_lsl12, flag, flag_attr, gpr_read, int, int_attr, name, phys};
 use super::reg::{Gpr, NZCV_UNIT, Nzcv, R31};
 use crate::{AsmCursor, Cursor, McCursor, ParseError, PrintError, Printer, SsaCfg};
 
@@ -194,7 +194,7 @@ impl Form {
     }
 
     pub(super) fn asm_print(&self, f: &Fields, ssa: &SsaCfg<'_>) -> Result<String, PrintError> {
-        let rn = gpr_of(ssa, f.rn, self.op)?;
+        let rn = gpr_read(ssa, f.rn, f.rd.wide, self.op)?;
         let n = name(rn, R31::Sp, self.op)?;
         let d = name(f.rd, self.rd31(), self.op)?;
         let shift = if f.lsl12 { ", lsl #12" } else { "" };
@@ -230,8 +230,7 @@ impl Form {
     }
 
     pub(super) fn mc_print(&self, f: &Fields, ssa: &SsaCfg<'_>) -> Result<Vec<u8>, PrintError> {
-        let rn = gpr_of(ssa, f.rn, self.op)?;
-        same_width(f.rd, rn, self.op)?;
+        let rn = gpr_read(ssa, f.rn, f.rd.wide, self.op)?;
         if f.imm12 > 0xFFF {
             return Err(PrintError::new(format!("{}: imm 超出 0..=4095", self.op)));
         }

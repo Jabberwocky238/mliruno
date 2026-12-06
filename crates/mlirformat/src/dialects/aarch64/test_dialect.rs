@@ -1,15 +1,52 @@
 //! aarch64 方言整体（mod.rs） 的单元测试。
 
-use mlircontext::{Context, Op};
+use alloc::vec::Vec;
+
+use mlircontext::{Context, FunctionType, IntoStatic, Op, RegionId, Type};
 
 use super::*;
+use crate::dialects::func::{FuncDialect, FuncOp};
 use crate::{At, Dialects, SsaCfg, parse_asm, parse_mc, print, print_asm, print_mc};
 
-/// aarch64 方言加进方言集合
+/// aarch64 方言（加上装函数体用的 func 方言）
 fn dialects() -> Dialects {
     let mut d = Dialects::new();
     d.add(Aarch64::default());
+    let mut f = FuncDialect::default();
+    f.register_op::<FuncOp>();
+    d.add(f);
     d
+}
+
+/// 整段编码的字节
+fn mc_bytes(ds: &Dialects, ctx: &Context, ssa: &SsaCfg<'_>, r: RegionId) -> Vec<u8> {
+    let out = print_mc(ds, ctx, ssa, r).unwrap();
+    assert!(out.fixups().is_empty(), "{:?}", out.fixups());
+    out.into_parts().0
+}
+
+/// 用 `fill` 填一个 `func.func @f` 的函数体：先在草稿里填一遍，得到入口块的 live-in 类型作为函数签名
+fn in_func(ssa: &mut SsaCfg<'static>, fill: impl Fn(&mut SsaCfg<'static>, RegionId)) -> RegionId {
+    let mut draft = SsaCfg::new();
+    let dr = draft.create_region();
+    fill(&mut draft, dr);
+    let inputs = draft.args(draft.blocks(dr)[0]).iter().map(|&v| draft.value_type(v).clone().into_static()).collect();
+    let func = FuncOp {
+        sym_name: "f".into(),
+        function_type: Type::Function(alloc::boxed::Box::new(FunctionType { inputs, results: Vec::new() })),
+        ..FuncOp::default()
+    };
+    let top = ssa.top();
+    let op = ssa.create("func.func", func.state());
+    ssa.insert(op, At::End(top));
+    let r = ssa.region(op, 0);
+    fill(ssa, r);
+    r
+}
+
+/// IR 文字里第一个 func.func 的函数体
+fn func_body(ssa: &SsaCfg<'_>) -> RegionId {
+    ssa.region(ssa.first_op(ssa.top()).unwrap(), 0)
 }
 
 #[test]
@@ -25,7 +62,7 @@ fn registered() {
         assert!(movs.contains(&ds.kind_of(n).unwrap()), "{n}");
     }
     assert_eq!(ds.by_word("aarch64", 0x9100_4020).collect::<alloc::vec::Vec<_>>(), [k]);
-    assert_eq!(ds.by_word("aarch64", 0xD65F_03C0).count(), 0); // ret 还没有
+    assert_eq!(ds.by_word("aarch64", 0xD503_201F).count(), 0); // nop 还没有
 }
 
 /// 玩法演示：汇编 → SsaCfg（IR）→ 机器码 / 汇编 / IR 文字；机器码 → SsaCfg。
@@ -39,20 +76,23 @@ fn walkthrough() {
                add x2, x0, #1, lsl #12   // x2 = x0 + 4096\n\
                mov sp, x2\n";
     let mut ssa = SsaCfg::new();
-    let top = ssa.top();
-    let ops = parse_asm(&ds, "aarch64", &ctx, &mut ssa, top, src).unwrap();
+    let r = in_func(&mut ssa, |s, r| {
+        parse_asm(&ds, "aarch64", &ctx, s, r, src).unwrap();
+    });
+    let entry = ssa.blocks(r)[0];
+    let ops: Vec<_> = ssa.block_ops(entry).collect();
     assert_eq!(ops.len(), 3);
-    assert_eq!(ssa.args(top).len(), 1); // 只有 x1 是 live-in
+    assert_eq!(ssa.args(entry).len(), 1); // 只有 x1 是 live-in
     let second = ssa.get::<AddImm>(ops[1]).unwrap();
     assert_eq!(second.rn, ssa.result(ops[0], 0)); // SSA 数据流：x0 的值来自第一条
     assert_eq!(ssa.op(ops[0]).kind(), ds.kind_of("aarch64.add_imm")); // 建 op 时已记下注册编号
 
     // 2. 出机器码：与 llvm-mc 逐字节一致
-    let mc = print_mc(&ds, &ctx, &ssa, top).unwrap();
+    let mc = mc_bytes(&ds, &ctx, &ssa, r);
     assert_eq!(mc, [0x20, 0x40, 0x00, 0x91, 0x02, 0x04, 0x40, 0x91, 0x5f, 0x00, 0x00, 0x91]);
 
     // 3. 出汇编：首选形式（注释不保留）
-    assert_eq!(print_asm(&ds, &ctx, &ssa, top).unwrap(), "add x0, x1, #16\nadd x2, x0, #1, lsl #12\nmov sp, x2\n");
+    assert_eq!(print_asm(&ds, &ctx, &ssa, r).unwrap(), "add x0, x1, #16\nadd x2, x0, #1, lsl #12\nmov sp, x2\n");
 
     // 4. 出 IR 文字：寄存器写在类型上
     let ir = print(&ds, &ctx, &ssa, false);
@@ -60,9 +100,10 @@ fn walkthrough() {
 
     // 5. 机器码读回来：同样的 IR 结构
     let mut back = SsaCfg::new();
-    let btop = back.top();
-    parse_mc(&ds, "aarch64", &ctx, &mut back, btop, &mc).unwrap();
-    assert_eq!(print_mc(&ds, &ctx, &back, btop).unwrap(), mc);
+    let br = in_func(&mut back, |s, r| {
+        parse_mc(&ds, "aarch64", &ctx, s, r, &mc).unwrap();
+    });
+    assert_eq!(mc_bytes(&ds, &ctx, &back, br), mc);
     assert_eq!(print(&ds, &ctx, &back, false), ir);
 }
 
@@ -72,7 +113,8 @@ fn register_allocation() {
     let ctx = Context::new();
     let ds = dialects();
     let mut ssa = SsaCfg::new();
-    let top = ssa.top();
+    let r = ssa.create_region();
+    let top = ssa.add_block(r);
     let x1 = ssa.add_arg(top, Gpr::x(1).into(), None);
     let add = ssa.create(
         "aarch64.add_imm",
@@ -85,12 +127,41 @@ fn register_allocation() {
         .state(),
     );
     ssa.insert(add, At::End(top));
-    assert!(print_mc(&ds, &ctx, &ssa, top).is_err());
+    assert!(print_mc(&ds, &ctx, &ssa, r).is_err());
 
     let result = ssa.result(add, 0);
     ssa.set_value_type(result, Gpr::x(0).into()); // op 的属性不动
-    assert_eq!(print_mc(&ds, &ctx, &ssa, top).unwrap(), [0x20, 0x40, 0x00, 0x91]);
-    assert_eq!(print_asm(&ds, &ctx, &ssa, top).unwrap(), "add x0, x1, #16\n");
+    assert_eq!(mc_bytes(&ds, &ctx, &ssa, r), [0x20, 0x40, 0x00, 0x91]);
+    assert_eq!(print_asm(&ds, &ctx, &ssa, r).unwrap(), "add x0, x1, #16\n");
+}
+
+/// 同一寄存器按 64 位写、按 32 位读：数据流直接接上，不新增 live-in；读的位宽由 op 决定（SPEC 6.7）
+#[test]
+fn mixed_width_reads() {
+    let ctx = Context::new();
+    let ds = dialects();
+    let src = "add x20, x1, #1\nadd x21, sp, w20, uxtw #2\nadd w2, w20, #3\nsxtw x3, w20\nccmp w20, #1, #0, eq\nmul x4, x20, x2\n";
+    let mut ssa = SsaCfg::new();
+    let r = ssa.create_region();
+    let ops = parse_asm(&ds, "aarch64", &ctx, &mut ssa, r, src).unwrap();
+    let top = ssa.blocks(r)[0];
+    // live-in 只有 x1、sp、nzcv，以及 mul 的累加数零寄存器
+    assert_eq!(ssa.args(top).len(), 4);
+    let x20 = ssa.result(ops[0], 0);
+    assert_eq!(ssa.get::<AddExt>(ops[1]).unwrap().rm, x20);
+    assert_eq!(ssa.get::<AddImm>(ops[2]).unwrap().rn, x20);
+    assert_eq!(ssa.get::<Sbfm>(ops[3]).unwrap().rn, x20);
+    assert_eq!(ssa.get::<CcmpImm>(ops[4]).unwrap().rn, x20);
+    // mul x4, x20, x2：x2 按 32 位写过，按 64 位读
+    assert_eq!(ssa.get::<Madd>(ops[5]).unwrap().rm, ssa.result(ops[2], 0));
+    // 打印时名字的位宽跟 op 走
+    assert_eq!(print_asm(&ds, &ctx, &ssa, r).unwrap(), src);
+    let mc = mc_bytes(&ds, &ctx, &ssa, r);
+    let mut back = SsaCfg::new();
+    let br = back.create_region();
+    parse_mc(&ds, "aarch64", &ctx, &mut back, br, &mc).unwrap();
+    assert_eq!(back.args(back.blocks(br)[0]).len(), 4);
+    assert_eq!(print_asm(&ds, &ctx, &back, br).unwrap(), src);
 }
 
 #[test]
@@ -98,17 +169,14 @@ fn unknown_instructions() {
     let ctx = Context::new();
     let ds = dialects();
     let mut ssa = SsaCfg::new();
-    let top = ssa.top();
-    assert!(parse_asm(&ds, "aarch64", &ctx, &mut ssa, top, "frob x0").is_err());
-    assert!(parse_mc(&ds, "aarch64", &ctx, &mut ssa, top, &0xD65F_03C0u32.to_le_bytes()).is_err());
+    let r = ssa.create_region();
+    assert!(parse_asm(&ds, "aarch64", &ctx, &mut ssa, r, "frob x0").is_err());
+    assert!(parse_mc(&ds, "aarch64", &ctx, &mut ssa, r, &0xD503_201Fu32.to_le_bytes()).is_err()); // nop 还没有
 }
 
 /// 每个 op 各一条：汇编 → 包进 `func.func`（读到的未定义寄存器成为函数参数）→ IR 文字 → 读回 → 机器码、IR 都不变
 #[test]
 fn ir_round_trip() {
-    use mlircontext::{FunctionType, Type};
-
-    use crate::dialects::func::{FuncDialect, FuncOp};
     use crate::parse;
 
     let src = "add x0, x1, #16\nadds x2, x0, #1\nsub sp, sp, #32\ncmp x2, #1\n\
@@ -126,39 +194,18 @@ fn ir_round_trip() {
                csel x16, x15, x14, eq\ncset x17, ne\ncinv x18, x17, le\ncneg x19, x18, gt\n\
                ccmp x19, x18, #4, ne\nccmn x19, #5, #8, al\nadc x20, x19, x18\nadcs x21, x20, x19\nngc x22, x21\nsbcs x23, x22, x21\n";
     let ctx = Context::new();
-    let mut ds = dialects();
-    let mut f = FuncDialect::default();
-    f.register_op::<FuncOp>();
-    ds.add(f);
-
-    // 先在草稿里读一遍，得到 live-in 的类型作为函数签名；再建 func.func，把同一段汇编读进它的入口块（live-in 依次成为参数）
-    let mut draft = SsaCfg::new();
-    let dtop = draft.top();
-    parse_asm(&ds, "aarch64", &ctx, &mut draft, dtop, src).unwrap();
-    let inputs = draft.args(dtop).iter().map(|&v| draft.value_type(v).clone()).collect();
+    let ds = dialects();
     let mut ssa = SsaCfg::new();
-    let func = FuncOp {
-        sym_name: "f".into(),
-        function_type: Type::Function(alloc::boxed::Box::new(FunctionType {
-            inputs,
-            results: alloc::vec::Vec::new(),
-        })),
-        ..FuncOp::default()
-    };
-    let top = ssa.top();
-    let op = ssa.create("func.func", func.state());
-    ssa.insert(op, At::End(top));
-    let entry = ssa.add_block(ssa.region(op, 0));
-    parse_asm(&ds, "aarch64", &ctx, &mut ssa, entry, src).unwrap();
-    let mc = print_mc(&ds, &ctx, &ssa, entry).unwrap();
-    assert_eq!(mc, print_mc(&ds, &ctx, &draft, dtop).unwrap());
+    let r = in_func(&mut ssa, |s, r| {
+        parse_asm(&ds, "aarch64", &ctx, s, r, src).unwrap();
+    });
+    let mc = mc_bytes(&ds, &ctx, &ssa, r);
     let ir = print(&ds, &ctx, &ssa, false);
     assert!(!ir.contains("UNKNOWN"), "{ir}");
 
     let back = parse(&ds, &ctx, &ir).unwrap_or_else(|e| panic!("{e}\n{ir}"));
     assert_eq!(print(&ds, &ctx, &back, false), ir);
-    let fop = back.first_op(back.top()).unwrap();
-    let bentry = back.blocks(back.region(fop, 0))[0];
-    assert_eq!(print_mc(&ds, &ctx, &back, bentry).unwrap(), mc);
-    assert_eq!(print_asm(&ds, &ctx, &back, bentry).unwrap(), print_asm(&ds, &ctx, &ssa, entry).unwrap());
+    let br = func_body(&back);
+    assert_eq!(mc_bytes(&ds, &ctx, &back, br), mc);
+    assert_eq!(print_asm(&ds, &ctx, &back, br).unwrap(), print_asm(&ds, &ctx, &ssa, r).unwrap());
 }

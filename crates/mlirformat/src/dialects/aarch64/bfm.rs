@@ -3,13 +3,12 @@
 //! 编码与共用实现见 `bitfield.rs`。
 
 use alloc::string::String;
-use alloc::vec::Vec;
 
 use mlircontext::{Context, Op, Operation, OperationState, ValueId};
 
 use super::bitfield::{Fields, Form};
 use super::reg::Gpr;
-use crate::{AsmCursor, AsmParse, AsmPrint, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, ParseError, PrintError, Printer, SsaCfg};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McOut, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, ParseError, PrintError, Printer, SsaCfg};
 
 /// BFM
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -94,7 +93,7 @@ impl<'a> AsmParse<'a> for Bfm {
 }
 
 impl AsmPrint for Bfm {
-    fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>) -> Result<String, PrintError> {
+    fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
         FORM.asm_print(&self.fields(), ssa)
     }
 }
@@ -108,8 +107,9 @@ impl<'a> MCParse<'a> for Bfm {
 }
 
 impl MCPrint for Bfm {
-    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>) -> Result<Vec<u8>, PrintError> {
-        FORM.mc_print(&self.fields(), ssa)
+    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+        out.bytes(&FORM.mc_print(&self.fields(), ssa)?);
+        Ok(())
     }
 }
 

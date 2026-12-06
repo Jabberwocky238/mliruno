@@ -16,7 +16,7 @@ use std::collections::HashMap;
 use mlircontext::{Context, Op, Operation, OperationState};
 use smallvec::SmallVec;
 
-use crate::{AsmCursor, AsmParse, AsmPrint, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, ParseError, PrintError, Printer, SsaCfg};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Fixups, McOut, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, ParseError, PrintError, Printer, SsaCfg};
 
 /// 注册进方言的一个 op 类型（IR 文字模式），以 `Box<dyn RegisteredOp>` 存放，取出直接可用。
 ///
@@ -52,6 +52,9 @@ pub trait RegisteredOp: Send + Sync {
 
     /// 结构体给出的第 `region` 个 region 入口块参数的名字
     fn arg_names(&self, op: &Operation<'_>, ssa: &SsaCfg<'_>, region: usize) -> Vec<Option<String>>;
+
+    /// 把（临时拼出的）`op` 经结构体读一遍再写回：补齐缺省属性、整理分组；转不成结构体时为 `None`
+    fn restate<'a>(&self, op: &Operation<'_>) -> Option<OperationState<'a>>;
 }
 
 /// op 的汇编读写（实现了 [`AsmParse`] / [`AsmPrint`] 的 op 才有）
@@ -63,7 +66,7 @@ pub trait RegisteredAsm: Send + Sync {
     fn parse<'a>(&self, ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<OperationState<'a>, ParseError>;
 
     /// 打印一条指令
-    fn print(&self, op: &Operation<'_>, ctx: &Context, ssa: &SsaCfg<'_>) -> Result<String, PrintError>;
+    fn print(&self, op: &Operation<'_>, ctx: &Context, ssa: &SsaCfg<'_>, p: &AsmPrinter) -> Result<String, PrintError>;
 }
 
 /// op 的机器码读写（实现了 [`MCParse`] / [`MCPrint`] 的 op 才有）
@@ -74,8 +77,8 @@ pub trait RegisteredMc: Send + Sync {
     /// 读一条指令，写回成建 op 所需的状态
     fn parse<'a>(&self, ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<OperationState<'a>, ParseError>;
 
-    /// 打印一条指令的字节
-    fn print(&self, op: &Operation<'_>, ctx: &Context, ssa: &SsaCfg<'_>) -> Result<Vec<u8>, PrintError>;
+    /// 一条指令的字节写进 `out`
+    fn print(&self, op: &Operation<'_>, ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError>;
 }
 
 /// op 类型 `T` 的各项实现
@@ -125,6 +128,10 @@ where
     fn arg_names(&self, op: &Operation<'_>, ssa: &SsaCfg<'_>, region: usize) -> Vec<Option<String>> {
         T::try_from(op).map(|t| t.arg_names(ssa, region)).unwrap_or_default()
     }
+
+    fn restate<'a>(&self, op: &Operation<'_>) -> Option<OperationState<'a>> {
+        T::try_from(op).ok().map(|t| <T as Op<'a>>::state(&t))
+    }
 }
 
 /// `op` 转不成结构体：IR 不合法
@@ -145,8 +152,8 @@ where
         Ok(<T as Op<'a>>::state(&t))
     }
 
-    fn print(&self, op: &Operation<'_>, ctx: &Context, ssa: &SsaCfg<'_>) -> Result<String, PrintError> {
-        T::try_from(op).map_err(|_| invalid(op))?.asm_print(ctx, ssa)
+    fn print(&self, op: &Operation<'_>, ctx: &Context, ssa: &SsaCfg<'_>, p: &AsmPrinter) -> Result<String, PrintError> {
+        T::try_from(op).map_err(|_| invalid(op))?.asm_print(ctx, ssa, p)
     }
 }
 
@@ -163,8 +170,8 @@ where
         Ok(<T as Op<'a>>::state(&t))
     }
 
-    fn print(&self, op: &Operation<'_>, ctx: &Context, ssa: &SsaCfg<'_>) -> Result<Vec<u8>, PrintError> {
-        T::try_from(op).map_err(|_| invalid(op))?.mc_print(ctx, ssa)
+    fn print(&self, op: &Operation<'_>, ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+        T::try_from(op).map_err(|_| invalid(op))?.mc_print(ctx, ssa, out)
     }
 }
 
@@ -234,6 +241,11 @@ pub trait Dialect {
     }
 
     fn ops_mut(&mut self) -> &mut OpTable;
+
+    /// 本方言的 fixup 回填（SPEC 6.9）。默认没有：本方言的 op 不引用块地址。
+    fn fixups(&self) -> Option<Box<dyn Fixups>> {
+        None
+    }
 
     /// 注册 op 类型 `T`（重复注册覆盖原项，汇编 / 机器码登记一并清掉）。
     ///
@@ -345,6 +357,13 @@ impl Decoder {
 struct Machine {
     mnemonics: HashMap<&'static str, SmallVec<[u32; 4]>>,
     decoder: Decoder,
+    fixups: Option<Box<dyn Fixups>>,
+}
+
+impl core::fmt::Debug for dyn Fixups {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("Fixups")
+    }
 }
 
 /// 解析与打印时可用的全部方言。
@@ -373,7 +392,11 @@ impl Dialects {
         self.aliases.extend_from_slice(D::aliases());
         let table = core::mem::take(d.ops_mut());
         let mut patterns = Vec::new();
+        let fixups = d.fixups();
         let machine = self.machines.entry(D::NAMESPACE).or_default();
+        if fixups.is_some() {
+            machine.fixups = fixups;
+        }
         for entry in table.entries {
             let name = alloc::format!("{}.{}", D::NAMESPACE, entry.ir.name());
             let kind = self.kinds.len() as u32;
@@ -443,6 +466,11 @@ impl Dialects {
     /// 编号 `kind` 的机器码读写实现
     pub fn mc(&self, kind: u32) -> Option<&dyn RegisteredMc> {
         self.kinds.get(kind as usize)?.entry.mc.as_deref()
+    }
+
+    /// 方言 `ns` 的 fixup 回填
+    pub fn fixups(&self, ns: &str) -> Option<&dyn Fixups> {
+        self.machines.get(ns)?.fixups.as_deref()
     }
 
     /// 方言 `ns` 中助记符 `m` 的候选 op（注册次序）

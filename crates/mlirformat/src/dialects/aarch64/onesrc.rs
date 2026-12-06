@@ -16,7 +16,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{OperationState, Type, ValueId};
 
-use super::common::{IrParts, asm_gpr, gpr_of, gpr_result, ir_parse, ir_print, name, phys, same_width};
+use super::common::{IrParts, asm_gpr, gpr_read, gpr_result, ir_parse, ir_print, name, phys};
 use super::reg::{Gpr, R31};
 use crate::{AsmCursor, Cursor, McCursor, ParseError, PrintError, Printer, SsaCfg};
 
@@ -110,8 +110,7 @@ impl Form {
     }
 
     pub(super) fn asm_print(&self, f: &Fields, ssa: &SsaCfg<'_>) -> Result<String, PrintError> {
-        let rn = gpr_of(ssa, f.rn, self.op)?;
-        same_width(f.rd, rn, self.op)?;
+        let rn = gpr_read(ssa, f.rn, f.rd.wide, self.op)?;
         self.check(f.rd).map_err(|e| PrintError::new(format!("{}: {e}", self.op)))?;
         Ok(format!("{} {}, {}", self.mnemonic, name(f.rd, R31::Zr, self.op)?, name(rn, R31::Zr, self.op)?))
     }
@@ -132,8 +131,7 @@ impl Form {
     }
 
     pub(super) fn mc_print(&self, f: &Fields, ssa: &SsaCfg<'_>) -> Result<Vec<u8>, PrintError> {
-        let rn = gpr_of(ssa, f.rn, self.op)?;
-        same_width(f.rd, rn, self.op)?;
+        let rn = gpr_read(ssa, f.rn, f.rd.wide, self.op)?;
         let o = self.check(f.rd).map_err(|e| PrintError::new(format!("{}: {e}", self.op)))?;
         let word = Self::bits(f.rd.wide, o) | phys(rn, self.op)? << 5 | phys(f.rd, self.op)?;
         Ok(word.to_le_bytes().to_vec())

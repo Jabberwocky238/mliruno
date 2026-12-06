@@ -3,13 +3,12 @@
 //! 编码与共用实现见 `addsub_imm.rs`（sf 0 0 100010 sh imm12 Rn Rd）。
 
 use alloc::string::String;
-use alloc::vec::Vec;
 
 use mlircontext::{Context, Op, Operation, OperationState, ValueId};
 
 use super::addsub_imm::{Fields, Form};
 use super::reg::Gpr;
-use crate::{AsmCursor, AsmParse, AsmPrint, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, ParseError, PrintError, Printer, SsaCfg};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McOut, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, ParseError, PrintError, Printer, SsaCfg};
 
 /// ADD (immediate)
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -91,7 +90,7 @@ impl<'a> AsmParse<'a> for AddImm {
 }
 
 impl AsmPrint for AddImm {
-    fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>) -> Result<String, PrintError> {
+    fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
         FORM.asm_print(&self.fields(), ssa)
     }
 }
@@ -105,8 +104,9 @@ impl<'a> MCParse<'a> for AddImm {
 }
 
 impl MCPrint for AddImm {
-    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>) -> Result<Vec<u8>, PrintError> {
-        FORM.mc_print(&self.fields(), ssa)
+    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+        out.bytes(&FORM.mc_print(&self.fields(), ssa)?);
+        Ok(())
     }
 }
 

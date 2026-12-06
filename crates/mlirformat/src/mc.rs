@@ -3,12 +3,14 @@
 //! 寄存器状态与 [`AsmCursor`](crate::AsmCursor) 相同：读寄存器取当前值（没有则作为块参数引入），
 //! op 建好后它的结果成为所写寄存器的当前值。
 
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{BlockId, Context, OpId, Type, ValueId};
+use mlircontext::{BlockId, Context, OpId, RegionId, Traits, Type, ValueId};
 
-use crate::asm::Regs;
+use crate::fixup::{McOut, Target};
+use crate::flow::Flow;
 use crate::{At, Dialects, ParseError, PrintError, SsaCfg};
 
 /// 机器码 / 字节码模式的解析：从游标读出一条指令。
@@ -23,11 +25,12 @@ pub trait MCParse<'a> {
         Self: Sized;
 }
 
-/// 机器码 / 字节码模式的打印：一条指令的字节。可做成 `dyn`。
+/// 机器码 / 字节码模式的打印：一条指令的字节写进 `out`。可做成 `dyn`。
 ///
+/// 块 / 符号地址一律经 [`McOut::fixup`] 登记、字段先填 0（SPEC 6.9）；不跳转时落到的块用 [`McOut::falls_to`] 声明。
 /// 寄存器未分配、立即数越界等编不出来的情况返回 [`PrintError`]。
 pub trait MCPrint {
-    fn mc_print(&self, ctx: &Context, ssa: &SsaCfg<'_>) -> Result<Vec<u8>, PrintError>;
+    fn mc_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError>;
 }
 
 /// 机器码 / 字节码模式的聚合 trait：同时实现 [`MCParse`] 与 [`MCPrint`] 的任意类型。
@@ -35,18 +38,32 @@ pub trait MC<'a>: MCParse<'a> + MCPrint {}
 
 impl<'a, T: MCParse<'a> + MCPrint> MC<'a> for T {}
 
-/// 读机器码的游标：字节位置 + 寄存器状态。
+/// 跳转目标怎么变成块
+#[derive(Debug)]
+enum Targets {
+    /// 单条指令读入：每个不同的目标偏移建一个空块
+    Alone(BTreeMap<i64, BlockId>),
+    /// 整段读入第一遍：只记下目标偏移，返回当前块
+    Scan(Vec<usize>),
+    /// 整段读入第二遍：块边界已定
+    Placed(BTreeMap<usize, BlockId>),
+}
+
+/// 读机器码的游标：字节位置 + 寄存器 / 控制流状态。
 #[derive(Debug)]
 pub struct McCursor<'s> {
     src: &'s [u8],
     pos: usize,
-    regs: Regs,
+    /// 本条指令的开头
+    insn: usize,
+    flow: Flow,
+    targets: Targets,
 }
 
 impl<'s> McCursor<'s> {
-    /// 读 `src`，指令落在块 `block`
+    /// 读 `src` 里的单条指令，落在块 `block`
     pub fn new(src: &'s [u8], block: BlockId) -> Self {
-        Self { src, pos: 0, regs: Regs::new(block) }
+        Self { src, pos: 0, insn: 0, flow: Flow::new(block, None), targets: Targets::Alone(BTreeMap::new()) }
     }
 
     pub fn pos(&self) -> usize {
@@ -58,10 +75,11 @@ impl<'s> McCursor<'s> {
         self.pos >= self.src.len()
     }
 
-    /// 回到 `pos`，并丢弃本条指令已登记的写寄存器
+    /// 回到 `pos`（换一个 op 再试时用），并丢弃本条指令已登记的写寄存器
     pub fn reset(&mut self, pos: usize) {
         self.pos = pos;
-        self.regs.begin();
+        self.insn = pos;
+        self.flow.begin();
     }
 
     pub fn err<T>(&self, msg: impl Into<String>) -> Result<T, ParseError> {
@@ -90,64 +108,150 @@ impl<'s> McCursor<'s> {
 
     /// 读寄存器单元 `unit`（类型 `ty`）的当前值
     pub fn read_reg<'a>(&mut self, ssa: &mut SsaCfg<'a>, unit: u32, ty: Type<'a>) -> ValueId {
-        self.regs.read(ssa, unit, ty)
+        self.flow.read(ssa, unit, ty)
     }
 
     /// 本条指令的下一个结果写寄存器单元 `unit`（`None`：不写寄存器）
     pub fn def_reg(&mut self, unit: Option<u32>) {
-        self.regs.def(unit);
+        self.flow.def(unit);
     }
 
     /// op 建好后调用：登记它的结果为所写寄存器的当前值
     pub fn commit(&mut self, ssa: &SsaCfg<'_>, op: OpId) {
-        self.regs.commit(ssa, op);
+        self.flow.commit(ssa, op);
+    }
+
+    /// 跳转目标：相对本条指令开头 `pc_rel` 字节处的块（落空目标就是 `+指令长度`）
+    pub fn target(&mut self, ssa: &mut SsaCfg<'_>, pc_rel: i64) -> Result<BlockId, ParseError> {
+        let at = self.insn as i64 + pc_rel;
+        match &mut self.targets {
+            Targets::Alone(m) => Ok(*m.entry(at).or_insert_with(|| ssa.create_block())),
+            _ if at < 0 || at as usize > self.src.len() => self.err(alloc::format!("跳转目标 {pc_rel:+} 超出解码范围")),
+            Targets::Scan(v) => {
+                v.push(at as usize);
+                Ok(self.flow.block())
+            }
+            Targets::Placed(m) => match m.get(&(at as usize)) {
+                Some(&b) => Ok(b),
+                None => self.err(alloc::format!("跳转目标 {pc_rel:+} 不在指令边界上")),
+            },
+        }
     }
 }
 
-/// 读方言 `ns` 的一段机器码，逐条建进块 `block` 末尾；读到还没有值的寄存器作为 `block` 的参数引入。
+/// 解码一条指令并建进当前块：按判定表查出候选 op，逐个试，第一个读得通的为准
+fn decode_one<'a>(dialects: &Dialects, ns: &str, ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<OpId, ParseError> {
+    let start = p.pos();
+    let word = p.peek_u64_le();
+    let mut last = None;
+    for kind in dialects.by_word(ns, word) {
+        p.reset(start);
+        let mc = dialects.mc(kind).expect("判定表只收有机器码读写的 op");
+        match mc.parse(ctx, ssa, p) {
+            Ok(mut state) => {
+                state.kind = Some(kind);
+                let op = ssa.create(String::from(dialects.name_of(kind)), state);
+                ssa.insert(op, At::End(p.flow.block()));
+                p.commit(ssa, op);
+                return Ok(op);
+            }
+            Err(e) => last = Some(e),
+        }
+    }
+    p.reset(start);
+    Err(last.unwrap_or_else(|| ParseError::new(start, alloc::format!("方言 {ns} 没有匹配 {word:#010x} 的指令"))))
+}
+
+fn is_terminator(dialects: &Dialects, ssa: &SsaCfg<'_>, op: OpId) -> bool {
+    dialects.entry(ssa.op(op)).is_some_and(|e| e.traits().contains(&Traits::IS_TERMINATOR))
+}
+
+/// 读方言 `ns` 的一段机器码，建进 region `region`（没有块时先建入口块；SPEC 6.9）。
 ///
-/// 每条指令按判定表查出与当前字匹配的 op，逐个试，第一个读得通的为准。
-pub fn parse_mc<'a>(dialects: &Dialects, ns: &str, ctx: &Context, ssa: &mut SsaCfg<'a>, block: BlockId, src: &[u8]) -> Result<Vec<OpId>, ParseError> {
-    let mut p = McCursor::new(src, block);
+/// 读两遍：第一遍解码进临时 IR，记下各指令的位置与跳转目标，在目标处和终结指令之后切块；
+/// 第二遍正式解码。块内先用后定义的寄存器成为块参数，读完后沿各条边传播并填进 successor operand。
+pub fn parse_mc<'a>(dialects: &Dialects, ns: &str, ctx: &Context, ssa: &mut SsaCfg<'a>, region: RegionId, src: &[u8]) -> Result<Vec<OpId>, ParseError> {
+    // 第一遍
+    let mut scratch = ssa.fork();
+    let sr = scratch.create_region();
+    let sb = scratch.add_block(sr);
+    let mut p = McCursor { src, pos: 0, insn: 0, flow: Flow::new(sb, None), targets: Targets::Scan(Vec::new()) };
+    let mut starts = BTreeSet::new();
+    let mut cuts = BTreeSet::new();
+    while !p.done() {
+        starts.insert(p.pos());
+        let op = decode_one(dialects, ns, ctx, &mut scratch, &mut p)?;
+        if is_terminator(dialects, &scratch, op) && !p.done() {
+            cuts.insert(p.pos());
+        }
+    }
+    starts.insert(src.len());
+    let Targets::Scan(targets) = p.targets else { unreachable!() };
+    cuts.extend(targets);
+    cuts.remove(&0);
+    if let Some(&bad) = cuts.iter().find(|c| !starts.contains(c)) {
+        return Err(ParseError::new(bad, "跳转目标不在指令边界上"));
+    }
+    // 第二遍
+    let entry = match ssa.blocks(region).first() {
+        Some(&b) => b,
+        None => ssa.add_block(region),
+    };
+    let mut blocks: BTreeMap<usize, BlockId> = cuts.iter().map(|&c| (c, ssa.create_block())).collect();
+    blocks.insert(0, entry);
+    let mut p = McCursor { src, pos: 0, insn: 0, flow: Flow::new(entry, Some(region)), targets: Targets::Placed(blocks.clone()) };
     let mut ops = Vec::new();
     while !p.done() {
         let start = p.pos();
-        let word = p.peek_u64_le();
-        let mut last = None;
-        let mut built = None;
-        for kind in dialects.by_word(ns, word) {
-            p.reset(start);
-            let mc = dialects.mc(kind).expect("判定表只收有机器码读写的 op");
-            match mc.parse(ctx, ssa, &mut p) {
-                Ok(mut state) => {
-                    state.kind = Some(kind);
-                    built = Some(ssa.create(String::from(dialects.name_of(kind)), state));
-                    break;
-                }
-                Err(e) => last = Some(e),
-            }
+        if start != 0
+            && let Some(&b) = blocks.get(&start)
+        {
+            p.flow.enter(ssa, dialects, ns, b).map_err(|e| ParseError::new(start, e))?;
         }
-        let Some(op) = built else {
-            p.reset(start);
-            return Err(last.unwrap_or_else(|| ParseError::new(start, alloc::format!("方言 {ns} 没有匹配 {word:#010x} 的指令"))));
-        };
-        ssa.insert(op, At::End(block));
-        p.commit(ssa, op);
-        ops.push(op);
+        ops.push(decode_one(dialects, ns, ctx, ssa, &mut p)?);
     }
+    // 跳到末尾的目标：末尾一个空块
+    if let Some(&b) = blocks.get(&src.len())
+        && src.len() != 0
+    {
+        p.flow.enter(ssa, dialects, ns, b).map_err(|e| ParseError::new(src.len(), e))?;
+    }
+    p.flow.finish(ssa, src.len())?;
     Ok(ops)
 }
 
-/// 块 `block` 打印成机器码；op 按注册编号直接取实现。
-pub fn print_mc(dialects: &Dialects, ctx: &Context, ssa: &SsaCfg<'_>, block: BlockId) -> Result<Vec<u8>, PrintError> {
-    let mut out = Vec::new();
-    for op in ssa.block_ops(block) {
-        let o = ssa.op(op);
-        let mc = dialects
-            .kind_of_op(o)
-            .and_then(|k| dialects.mc(k))
-            .ok_or_else(|| PrintError::new(alloc::format!("`{}` 没有机器码形式", &**o.name())))?;
-        out.extend_from_slice(&mc.print(o, ctx, ssa)?);
+/// region `region` 编成机器码（SPEC 6.9）：各 op 依次编码，按长度定出块的地址，
+/// 目标是块的 fixup 由方言回填（越界报错），目标是符号的留在返回的 [`McOut`] 里。
+pub fn print_mc(dialects: &Dialects, ctx: &Context, ssa: &SsaCfg<'_>, region: RegionId) -> Result<McOut, PrintError> {
+    let blocks = ssa.blocks(region);
+    let mut out = McOut::new();
+    let mut addr = BTreeMap::new();
+    for (i, &b) in blocks.iter().enumerate() {
+        addr.insert(b, out.len());
+        let mut falls = None;
+        for op in ssa.block_ops(b) {
+            let o = ssa.op(op);
+            let mc = dialects
+                .kind_of_op(o)
+                .and_then(|k| dialects.mc(k))
+                .ok_or_else(|| PrintError::new(alloc::format!("`{}` 没有机器码形式", &**o.name())))?;
+            out.begin(op);
+            mc.print(o, ctx, ssa, &mut out)?;
+            falls = out.end();
+        }
+        if let Some(f) = falls
+            && blocks.get(i + 1) != Some(&f)
+        {
+            return Err(PrintError::new(alloc::format!("块 {i} 落空的目标不是布局上的下一块")));
+        }
     }
+    out.resolve(|f, insn| {
+        let Target::Block(b) = f.target else { return Ok(false) };
+        let &to = addr.get(&b).ok_or_else(|| PrintError::new("跳转目标不在本 region"))?;
+        let op = ssa.op(f.op.expect("整段编码的 fixup 都有 op"));
+        let fx = dialects.fixups(op.dialect()).ok_or_else(|| PrintError::new(alloc::format!("方言 {} 没有 fixup 回填", op.dialect())))?;
+        fx.apply(f, to as i64 + f.addend, insn).map_err(|e| PrintError::new(alloc::format!("`{}`：{e}", &**op.name())))?;
+        Ok(true)
+    })?;
     Ok(out)
 }

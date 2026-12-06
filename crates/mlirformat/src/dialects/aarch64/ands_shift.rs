@@ -3,13 +3,12 @@
 //! 编码与共用实现见 `logical_shift.rs`。
 
 use alloc::string::String;
-use alloc::vec::Vec;
 
 use mlircontext::{Context, Op, Operation, OperationState, ValueId};
 
 use super::logical_shift::{Fields, Form};
 use super::reg::Gpr;
-use crate::{AsmCursor, AsmParse, AsmPrint, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, ParseError, PrintError, Printer, SsaCfg};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McOut, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, ParseError, PrintError, Printer, SsaCfg};
 
 /// ANDS (shifted register)
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -95,7 +94,7 @@ impl<'a> AsmParse<'a> for AndsShift {
 }
 
 impl AsmPrint for AndsShift {
-    fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>) -> Result<String, PrintError> {
+    fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
         FORM.asm_print(&self.fields(), ssa)
     }
 }
@@ -109,8 +108,9 @@ impl<'a> MCParse<'a> for AndsShift {
 }
 
 impl MCPrint for AndsShift {
-    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>) -> Result<Vec<u8>, PrintError> {
-        FORM.mc_print(&self.fields(), ssa)
+    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+        out.bytes(&FORM.mc_print(&self.fields(), ssa)?);
+        Ok(())
     }
 }
 

@@ -11,13 +11,12 @@
 use alloc::format;
 use alloc::string::String;
 use alloc::vec;
-use alloc::vec::Vec;
 
 use mlircontext::{Context, Op, Operation, OperationState, Type, ValueId};
 
-use super::common::{IrParts, asm_gpr, bits, gpr_of, gpr_result, int, int_attr, ir_parse, ir_print, name, phys, same_width};
+use super::common::{IrParts, asm_gpr, bits, gpr_read, gpr_result, int, int_attr, ir_parse, ir_print, name, phys};
 use super::reg::{Gpr, R31};
-use crate::{AsmCursor, AsmParse, AsmPrint, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, ParseError, PrintError, Printer, SsaCfg};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McOut, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, ParseError, PrintError, Printer, SsaCfg};
 
 /// EXTR
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -41,11 +40,9 @@ impl Extr {
         if u32::from(self.lsb) >= bits(self.rd.wide) { Err("lsb 超出位宽") } else { Ok(()) }
     }
 
-    /// 两个操作数的寄存器，位宽须与 Rd 一致
+    /// 两个操作数的寄存器，按 Rd 的位宽读
     fn sources(&self, ssa: &SsaCfg<'_>) -> Result<(Gpr, Gpr), PrintError> {
-        let (rn, rm) = (gpr_of(ssa, self.rn, OP)?, gpr_of(ssa, self.rm, OP)?);
-        same_width(self.rd, rn, OP)?;
-        same_width(self.rd, rm, OP)?;
+        let (rn, rm) = (gpr_read(ssa, self.rn, self.rd.wide, OP)?, gpr_read(ssa, self.rm, self.rd.wide, OP)?);
         self.check().map_err(|e| PrintError::new(format!("{OP}: {e}")))?;
         Ok((rn, rm))
     }
@@ -147,7 +144,7 @@ impl<'a> AsmParse<'a> for Extr {
 }
 
 impl AsmPrint for Extr {
-    fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>) -> Result<String, PrintError> {
+    fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
         let (rn, rm) = self.sources(ssa)?;
         let d = name(self.rd, R31::Zr, OP)?;
         let n = name(rn, R31::Zr, OP)?;
@@ -190,11 +187,12 @@ impl<'a> MCParse<'a> for Extr {
 }
 
 impl MCPrint for Extr {
-    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>) -> Result<Vec<u8>, PrintError> {
+    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
         let (rn, rm) = self.sources(ssa)?;
         let sf = self.rd.wide as u32;
         let word = sf << 31 | BITS | sf << 22 | phys(rm, OP)? << 16 | u32::from(self.lsb) << 10 | phys(rn, OP)? << 5 | phys(self.rd, OP)?;
-        Ok(word.to_le_bytes().to_vec())
+        out.u32_le(word);
+        Ok(())
     }
 }
 

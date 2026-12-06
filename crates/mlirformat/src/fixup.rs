@@ -1,0 +1,129 @@
+//! 机器码输出与 fixup（SPEC 6.9）：op 编码时不知道任何地址，地址字段先填 0，登记一条 [`Fixup`]；
+//! 整段编码（[`print_mc`](crate::print_mc)）排好布局后，目标是块的 fixup 由方言的 [`Fixups`] 回填，
+//! 目标是符号的留在 [`McOut`] 里交给 mlirtarget 成为重定位。
+
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use mlircontext::{BlockId, OpId};
+
+use crate::PrintError;
+
+/// fixup 种类：由方言定义编号与含义，与输出格式（ELF / Mach-O / COFF）无关。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct FixupKind(pub u16);
+
+/// fixup 指向的地址
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Target {
+    /// 同一 region 里的块
+    Block(BlockId),
+    /// 符号（不带 `@`）
+    Symbol(String),
+}
+
+/// 一处待回填的地址字段。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Fixup {
+    /// 登记它的 op（单条编码时为 `None`）
+    pub op: Option<OpId>,
+    /// 所在指令在输出中的字节偏移
+    pub insn: usize,
+    /// 所在指令的字节数
+    pub len: usize,
+    /// 地址字段在指令内的字节偏移
+    pub at: usize,
+    pub kind: FixupKind,
+    pub target: Target,
+    pub addend: i64,
+}
+
+/// 方言的 fixup 回填：把目标地址写进一条指令的字节。PC 基准、移位、范围检查都由方言决定。
+pub trait Fixups: Send + Sync {
+    /// `target`、`f.insn` 都是相对整段输出开头的字节地址；`insn` 是这条指令的字节。越界返回错误。
+    fn apply(&self, f: &Fixup, target: i64, insn: &mut [u8]) -> Result<(), PrintError>;
+}
+
+/// 机器码输出：字节 + fixup。op 的 [`MCPrint`](crate::MCPrint) 往里写一条指令。
+#[derive(Debug, Default)]
+pub struct McOut {
+    bytes: Vec<u8>,
+    fixups: Vec<Fixup>,
+    /// 当前指令的开头与 op
+    insn: usize,
+    op: Option<OpId>,
+    /// 当前指令声明的落空目标
+    falls_to: Option<BlockId>,
+}
+
+impl McOut {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// 写字节
+    pub fn bytes(&mut self, b: &[u8]) {
+        self.bytes.extend_from_slice(b);
+    }
+
+    /// 写一个小端 32 位字
+    pub fn u32_le(&mut self, w: u32) {
+        self.bytes(&w.to_le_bytes());
+    }
+
+    /// 当前指令在 `at`（指令内字节偏移）处有一个地址字段，指向 `target + addend`
+    pub fn fixup(&mut self, at: usize, kind: FixupKind, target: Target, addend: i64) {
+        self.fixups.push(Fixup { op: self.op, insn: self.insn, len: 0, at, kind, target, addend });
+    }
+
+    /// 当前指令执行完不跳转时落到块 `b`：整段编码时检查 `b` 是布局上的下一块
+    pub fn falls_to(&mut self, b: BlockId) {
+        self.falls_to = Some(b);
+    }
+
+    /// 已写出的字节
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    /// 还没回填的 fixup（整段编码后只剩目标是符号的）
+    pub fn fixups(&self) -> &[Fixup] {
+        &self.fixups
+    }
+
+    pub fn into_parts(self) -> (Vec<u8>, Vec<Fixup>) {
+        (self.bytes, self.fixups)
+    }
+
+    /// 开始编一条指令（op `op`）
+    pub(crate) fn begin(&mut self, op: OpId) {
+        self.insn = self.bytes.len();
+        self.op = Some(op);
+        self.falls_to = None;
+    }
+
+    /// 一条指令编完：补上本条 fixup 的指令长度，交回它声明的落空目标
+    pub(crate) fn end(&mut self) -> Option<BlockId> {
+        let len = self.bytes.len() - self.insn;
+        for f in self.fixups.iter_mut().rev().take_while(|f| f.insn == self.insn && f.op == self.op) {
+            f.len = len;
+        }
+        self.falls_to.take()
+    }
+
+    /// 回填目标是块的 fixup（`addr` 给出块的地址），其余留下
+    pub(crate) fn resolve(&mut self, mut apply: impl FnMut(&Fixup, &mut [u8]) -> Result<bool, PrintError>) -> Result<(), PrintError> {
+        let fixups = core::mem::take(&mut self.fixups);
+        for f in fixups {
+            let insn = &mut self.bytes[f.insn..f.insn + f.len];
+            if !apply(&f, insn)? {
+                self.fixups.push(f);
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.bytes.len()
+    }
+}

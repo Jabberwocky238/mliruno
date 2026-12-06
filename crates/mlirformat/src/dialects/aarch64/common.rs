@@ -57,13 +57,9 @@ pub(super) fn name(g: Gpr, r31: R31, op: &str) -> Result<String, PrintError> {
     g.asm_name(r31).ok_or_else(|| PrintError::new(format!("{op}: 虚拟寄存器尚未分配")))
 }
 
-/// 位宽须一致
-pub(super) fn same_width(a: Gpr, b: Gpr, op: &str) -> Result<(), PrintError> {
-    if a.wide == b.wide {
-        Ok(())
-    } else {
-        Err(PrintError::new(format!("{op}: 寄存器位宽不一致")))
-    }
+/// 按 `wide` 读值 `v` 的通用寄存器：编号取自值的类型，读的位宽由 op 决定（SPEC 6.7；同 LLVM 操作数上的子寄存器）
+pub(super) fn gpr_read(ssa: &SsaCfg<'_>, v: ValueId, wide: bool, op: &str) -> Result<Gpr, PrintError> {
+    gpr_of(ssa, v, op).map(|g| Gpr { wide, num: g.num })
 }
 
 /// 汇编里读一个通用寄存器名
@@ -127,7 +123,7 @@ pub(super) fn asm_imm_width(p: &mut AsmCursor<'_>, wide: bool) -> Result<u64, Pa
 }
 
 /// IR 文字统一形式：` %a, %b [k = v, ..] : ta, tb -> tr, ..`（没有 operand 时为 ` [..] : -> tr`）
-pub(super) fn ir_print(ssa: &SsaCfg<'_>, p: &Printer<'_>, operands: &[ValueId], attrs: &[(&str, u64)], results: &[Type<'_>]) -> String {
+pub(super) fn ir_print(ssa: &SsaCfg<'_>, p: &Printer<'_>, operands: &[ValueId], attrs: &[(&str, i128)], results: &[Type<'_>]) -> String {
     let mut out = String::new();
     for (i, v) in operands.iter().enumerate() {
         out.push_str(if i == 0 { " " } else { ", " });
@@ -159,7 +155,7 @@ pub(super) fn ir_print(ssa: &SsaCfg<'_>, p: &Printer<'_>, operands: &[ValueId], 
 /// 统一形式读出的各部分
 pub(super) struct IrParts<'a> {
     pub(super) operands: Vec<ValueId>,
-    pub(super) attrs: Vec<u64>,
+    pub(super) attrs: Vec<i128>,
     pub(super) results: Vec<Type<'a>>,
 }
 
@@ -183,7 +179,9 @@ pub(super) fn ir_parse<'a>(ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>, operand
                 return p.err(format!("应为属性 `{k}`"));
             }
             p.expect("=")?;
-            values.push(p.number::<u64>()?);
+            let neg = p.eat("-");
+            let v = p.number::<i128>()?;
+            values.push(if neg { -v } else { v });
         }
         p.expect("]")?;
     }
