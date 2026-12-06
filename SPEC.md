@@ -271,7 +271,7 @@ op 宏是本库的核心：**在编译期**解析格式字符串，直接生成�
 |---|---|---|
 | `format = "..."` | IR 文字格式（MLIR 声明式 assembly format 语法） | `IRParse` / `IRPrint` |
 | `asmfmt = "..."` | 汇编格式 | `AsmParse` / `AsmPrint` |
-| `mc = "..."` | 机器码格式 | `MCParse` / `MCPrint` |
+| `mcfmt = "..."` | 机器码格式 | `MCParse` / `MCPrint` |
 
 ```rust
 #[mlir::op("arith.addi",
@@ -300,76 +300,61 @@ pub struct AddI {
   （MLIR 的 `DynamicIndexList`），静态数组里 `i64::MIN` 处依次取动态值；读写函数 `mlirformat::{parse_index_list, print_index_list}`。
 - custom 形式与通用格式（generic）的区别**模糊掉**（用户 2026-12-06）：实现上合并，通用格式就是“没写 `format` 时的格式”；
   仍保留 `print(.., generic)` 开关，以对齐 `mlir-opt --mlir-print-op-generic`。
-- `asmfmt` / `mc` 的字符串语法由 mlirtarget（aarch64）会话起草，用户确定。
+- `asmfmt` / `mcfmt` 的语法见 6.8.1。
 
-#### 6.8.1 `asmfmt` / `mc` 语法（提案，待用户确定）
+#### 6.8.1 `asmfmt` / `mcfmt` 语法（用户 2026-12-06 定）
 
-**共同约定**
+原则：**宏只管"一种汇编写法对应一种编码"的 op，其余按 trait 手写**。不写 `asmfmt` 就手写 `AsmParse` / `AsmPrint`，
+不写 `mcfmt` 就手写 `MCParse` / `MCPrint`，可以只手写其中一个。宏不为个别 op 加新语法（同 6.8 的"不用 `custom<..>`"）。
 
-- `$x` 指结构体字段 `x`。字段是 operand（`ValueId`）时，寄存器取自该值的类型；字段是结果类型（如 `Gpr`）时，寄存器就是这个类型。
-- 解析汇编 / 机器码时，operand 寄存器经游标 `read_reg` 连到当前值，结果寄存器经 `def_reg` 登记（见 6.2）。
+**字段**
 
-**`asmfmt`：汇编格式**，元素沿用 `format` 的写法：
+- 寄存器 operand：`#[slot(R)] pub rn: ValueId`，`R` 不是本结构体的字段，而是寄存器类型（实现 `mlirformat::Reg`），
+  寄存器取自值的类型；IR 文字里 `type($rn)` 直接读写这个值的类型。`#[slot]` 不带参数：类型任意（如块参数），同样直接读写值的类型。
+- 寄存器结果：列在 `results(..)` 里、字段类型是寄存器类型（`pub rd: Gpr`），经 `Reg` 与 `Type` 互转，就地读写字段，没有中间结构。
+- 编号 31 等"同一编号不同含义"放在类型上：aarch64 `GprSp`（31 = `sp`）与 `Gpr`（31 = `xzr`）是两个类型。
+- 未在 `asmfmt` / `mcfmt` 里出现的寄存器字段（如条件标志 `Nzcv`）照样参与寄存器跟踪：读入时 operand 经 `read_reg`、结果经 `def_reg`。
 
-| 元素 | 含义 |
-|---|---|
-| `` `add` ``、`` `,` ``、`` `#` ``、`` `[` `` | 字面量（第一个字面量是助记符） |
-| `$rd`、`$rn` | 寄存器，按类型打印 `x0` / `w0` |
-| `$rn:sp`、`$rn:zr` | 编号 31 的含义：`sp`/`wsp` 或 `xzr`/`wzr`（默认 `zr`） |
-| `$imm12` | 整数字段，打印十进制；读入接受十进制 / `0x` |
-| `$imm:scale(8)` | 汇编里写字节偏移，字段存 `偏移 / 8`（`ldr x3, [x4, #24]` 存 3） |
-| `( .. $flag^)?` | 可选组，锚点为 bool / Option 字段 |
-| `$dest` | successor 块：打印标签 / 相对偏移 |
-| `$callee` | 符号引用：打印 `foo` |
-
-**别名**：另写 `asm_alias`，打印时取第一个条件成立的别名，否则用 `asmfmt`；读入时各种写法都试：
-
-```rust
-asm_alias("`mov` $rd:sp `,` $rn:sp",
-          when = "self.imm12 == 0 && !self.lsl12 && (rd == 31 || rn == 31)",  // 打印条件（rd/rn 为寄存器编号）
-          set  = "imm12 = 0, lsl12 = false")                                   // 读入时补上省略的字段
-```
-
-**`mc`：机器码格式**，由高位到低位写一串位段，总宽即指令宽度（aarch64 为 32，小端存放）：
+**`asmfmt`：汇编格式**，元素同 `format`，不加修饰：
 
 | 元素 | 含义 |
 |---|---|
-| `0`、`1`、`100010` | 固定位，解码时作为匹配掩码 |
-| `imm12:12` | 字段占 12 位；寄存器字段取寄存器编号 |
-| `{rd.wide,rn.wide}:1` | 一位绑定多个量：打印时要求它们相等，读入时同时赋值（aarch64 的 `sf`） |
-| `imm16:16 hw:2` | 位段可以和字段同名，也可以用 `{表达式}` 引用派生量 |
-| `{dest}:26 @fixup(Branch26)` | successor 块：先填 0，登记 fixup，`print_mc` 布局后由方言回填（见 6.9） |
-| `{callee}:26 @fixup(Branch26)` | 符号引用：先填 0，登记 fixup，由 mlirtarget 映射成重定位（`R_AARCH64_CALL26`） |
+| `` `add` `` `` `,` `` `` `#` `` `` `[` `` | 字面量；第一个是助记符（生成 `MNEMONICS`） |
+| `$f` | 交给字段类型读写：寄存器按 `Reg`，立即数 / 符号等按 `AsmValue`，successor 写标签 |
+| `( .. $f^)?` | 可选组，锚点为 bool / Option / 列表字段 |
+
+**`mcfmt`：机器码格式**，由高位到低位写一串位段，总宽即指令宽度（32 或 16，小端存放）：
+
+| 元素 | 含义 |
+|---|---|
+| `0` `1` `100010` | 固定位，同时生成解码掩码 `MATCH` |
+| `f:n` | 字段占 n 位（寄存器取编号） |
+| `f[h:l]` / `f[i]` | 字段的位切片；各切片合起来须覆盖连续的 `[l, h]`，未覆盖的低位必须为 0（解码补 0），有符号类型从最高位符号扩展 |
+| `{a.x, b.x}:1` | 一位绑定多个量（aarch64 `sf`）：编码时要求相等，解码时同时赋值 |
+| `@fixup(K)` | 写在最后：字段是块 / 符号时相关位填 0，登记 fixup `K`（Rust 常量路径）；successor 解码为 `p.target(位移)` |
+
+- 编码时字段放不进指定的位（越界、低位非 0、虚拟寄存器）报 `PrintError`。
+- 有两个 successor 而 `mcfmt` 只写第一个时，第二个是落空目标：编码时 `out.falls_to`，解码时取下一条指令处的块。
 
 **示例**
 
 ```rust
-#[mlir::op("aarch64.add_imm",
-    format = "$rn `,` $imm12 (`,` `lsl` `12` $lsl12^)? `:` type($rn) `->` type($rd)",
-    asmfmt = "`add` $rd:sp `,` $rn:sp `,` `#` $imm12 (`,` `lsl` `#12` $lsl12^)?",
-    asm_alias("`mov` $rd:sp `,` $rn:sp", when = "self.imm12 == 0 && !self.lsl12 && (rd == 31 || rn == 31)",
-              set = "imm12 = 0, lsl12 = false"),
-    mc = "{rd.wide,rn.wide}:1 0 0 100010 lsl12:1 imm12:12 rn:5 rd:5")]
-pub struct AddImm { #[slot] pub rn: ValueId, #[dtype] pub rd: Gpr, #[attr] pub imm12: u16, #[attr] pub lsl12: bool }
+#[mlir::op("aarch64.b", format = "$dest (`(` $dest_args^ `:` type($dest_args) `)`)? attr-dict",
+    asmfmt = "`b` $dest", mcfmt = "000101 dest[27:2] @fixup(BRANCH26)", traits(IsTerminator))]
+pub struct B { pub dest: BlockId, #[slot] pub dest_args: Vec<ValueId> }
 
-// b <label>                     mc: 0x14000040 = b #256
-#[mlir::op("aarch64.b", asmfmt = "`b` $dest", mc = "000101 {dest}:26 @fixup(Branch26)")]
+#[mlir::op("aarch64.madd",
+    format = "$rn `,` $rm `,` $ra attr-dict `:` type($rn) `,` type($rm) `,` type($ra) `->` type($rd)",
+    asmfmt = "`madd` $rd `,` $rn `,` $rm `,` $ra",
+    mcfmt = "{rd.wide,rn.wide,rm.wide,ra.wide}:1 00 11011 000 rm:5 0 ra:5 rn:5 rd:5", results(rd))]
+pub struct Madd { #[slot(Gpr)] pub rn: ValueId, #[slot(Gpr)] pub rm: ValueId, #[slot(Gpr)] pub ra: ValueId, pub rd: Gpr }
 
-// bl <symbol>                   mc: 100101 + fixup_aarch64_pcrel_call26
-#[mlir::op("aarch64.bl", asmfmt = "`bl` $callee", mc = "100101 {callee}:26 @fixup(Branch26)")]
-
-// ldr x3, [x4, #24]             mc: 0xF9400C83
-#[mlir::op("aarch64.ldr_uimm",
-    asmfmt = "`ldr` $rt `,` `[` $rn:sp (`,` `#` $imm12:scale(8) $imm12^)? `]`",
-    mc = "1 {rt.wide}:1 111001 01 imm12:12 rn:5 rt:5")]   // 缩放系数随 rt.wide（4 / 8）变化，还需要一种写法
+#[mlir::op("riscv.beq", asmfmt = "`beq` $rs1 `,` $rs2 `,` $dest",
+    mcfmt = "dest[12] dest[10:5] rs2:5 rs1:5 000 dest[4:1] dest[11] 1100011 @fixup(BRANCH)", ..)]
 ```
 
-**待定**
-
-1. `when` / `set` 里写 Rust 表达式，还是只允许简单的比较？
-2. `ldr` 这类缩放随位宽变化的情况（`scale(4|8)` 随 `rt.wide` 而定），用 `{表达式}` 还是 `custom<..>` 交给手写函数？
-3. ~~fixup 怎么返回~~：已定，`MCPrint` 带 `&mut McOut`（见 6.9）。
-4. 按用户的意见，aarch64 目前仍然手写。以上语法先用于上游方言以外、能用宏描述的目标方言，是否让 aarch64 也改用宏，另行定夺。
+**不进宏、手写的**：别名（`mov` ↔ `add #0`、`neg`、`cmp`）、按值选编码（`ldr` / `ldur`、RVC 压缩）、
+随位宽变化的缩放、不定长编码（x86）。共用片段放方言里的辅助函数。
 
 ### 6.9 地址与控制流（用户 2026-12-06 定）
 
