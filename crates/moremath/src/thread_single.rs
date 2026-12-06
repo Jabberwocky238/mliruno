@@ -18,4 +18,10 @@ impl Executor for ThreadSingle {
     fn execute<'x, 't, E: Execute<'t>>(&'x self, tasks: Vec<E>) -> Vec<E::Output> {
         tasks.into_iter().map(Execute::execute).collect()
     }
+
+    /// Each output goes to `each` right after its task runs.
+    #[inline]
+    fn execute_ordered<'x, 't, E: Execute<'t>, F: FnMut(E::Output)>(&'x self, tasks: Vec<E>, each: F) {
+        tasks.into_iter().map(Execute::execute).for_each(each);
+    }
 }

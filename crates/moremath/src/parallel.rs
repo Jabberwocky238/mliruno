@@ -37,4 +37,15 @@ pub trait Executor {
     /// Runs `tasks`, borrowing the executor for `'x` only: the outputs are the tasks' (`'t`),
     /// not the executor's.
     fn execute<'x, 't, E: Execute<'t>>(&'x self, tasks: Vec<E>) -> Vec<E::Output>;
+
+    /// Runs `tasks` and streams their outputs: each goes to `each`, on the calling thread, in task
+    /// order, as soon as it and every earlier one are done — no waiting for the whole batch, no
+    /// `Vec` of outputs. Tasks may call the executor again (subtasks) as with
+    /// [`execute`](Executor::execute).
+    ///
+    /// The default collects with [`execute`](Executor::execute) first; executors override it to
+    /// stream.
+    fn execute_ordered<'x, 't, E: Execute<'t>, F: FnMut(E::Output)>(&'x self, tasks: Vec<E>, each: F) {
+        self.execute(tasks).into_iter().for_each(each);
+    }
 }

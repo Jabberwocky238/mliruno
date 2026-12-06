@@ -82,8 +82,10 @@ pub(crate) struct Section {
     pub(crate) kind: SectionKind,
     pub(crate) align: u64,
     pub(crate) data: Vec<u8>,
-    /// `Bss` 的大小（`data` 为空）
+    /// `Bss` 或流式写出的节的大小（`data` 为空）
     pub(crate) size: u64,
+    /// 流式写出：内容已直接写进输出文件的这个偏移处（`data` 为空）
+    pub(crate) streamed: Option<u64>,
     pub(crate) relocs: Vec<Reloc>,
 }
 
@@ -118,9 +120,26 @@ impl Object {
             align: align.max(1),
             data: Vec::new(),
             size: 0,
+            streamed: None,
             relocs: Vec::new(),
         });
         SectionId(self.sections.len() - 1)
+    }
+
+    /// 新建一个流式写出的节：内容由调用方直接写进输出文件的 `file_offset` 处，这里只记大小（[`Object::advance`]）
+    pub(crate) fn add_streamed_section(&mut self, name: impl Into<String>, kind: SectionKind, align: u64, file_offset: u64) -> SectionId {
+        let s = self.add_section(name, kind, align);
+        self.sections[s.0].streamed = Some(file_offset);
+        s
+    }
+
+    /// 流式写出的节按 `align` 对齐后再加 `len` 字节；返回新加部分的偏移（调用方负责把对齐填充与内容写进文件）
+    pub(crate) fn advance(&mut self, s: SectionId, len: u64, align: u64) -> u64 {
+        let sec = &mut self.sections[s.0];
+        debug_assert!(sec.streamed.is_some(), "只用于流式写出的节");
+        let at = sec.size.next_multiple_of(align.max(1));
+        sec.size = at + len;
+        at
     }
 
     /// 名为 `name` 的节
@@ -131,6 +150,7 @@ impl Object {
     /// 先按 `align` 用 `fill` 补齐，再追加 `bytes`；返回 `bytes` 在节里的偏移
     pub fn append(&mut self, s: SectionId, bytes: &[u8], align: u64, fill: u8) -> u64 {
         let sec = &mut self.sections[s.0];
+        assert!(sec.streamed.is_none(), "流式写出的节不能 append");
         let at = sec.data.len().next_multiple_of(align.max(1) as usize);
         sec.data.resize(at, fill);
         sec.data.extend_from_slice(bytes);
@@ -150,7 +170,7 @@ impl Object {
     /// 节 `s` 当前的字节数
     pub fn section_len(&self, s: SectionId) -> u64 {
         let sec = &self.sections[s.0];
-        if sec.kind == SectionKind::Bss { sec.size } else { sec.data.len() as u64 }
+        if sec.kind == SectionKind::Bss || sec.streamed.is_some() { sec.size } else { sec.data.len() as u64 }
     }
 
     /// 定义一个符号；同名的未定义符号会被就地补成定义

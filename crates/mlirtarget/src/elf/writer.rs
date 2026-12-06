@@ -3,15 +3,23 @@
 //! 文件布局：文件头（先写占位）→ 各节内容 → 重定位节 → `.symtab` → `.strtab` → `.shstrtab` → 节头表；
 //! 最后回头改写文件头（输出端要能 `Seek`，SPEC 8.1）。
 //!
+//! [`ElfWriter::write_module`] 流式写出：`.text` 紧跟文件头，函数并行编码、按顺序编好一个写一个，不在内存里攒整节；
+//! 其余（数据节、重定位、符号表、节头表）照常写在后面。REL 格式要写进 `.text` 的 addend 回头 seek 去改。
+//!
 //! 节头顺序：空节、`Object` 的各节、各节的重定位节、`.note.GNU-stack`、`.symtab`、`.strtab`、`.shstrtab`。
 //! 符号顺序：空符号、局部符号（含为 `RelocTarget::Here` 生成的标签）、全局 / 弱符号；`.symtab` 的 `sh_info`
 //! 是第一个非局部符号的下标。
 
 use std::io::{Seek, SeekFrom, Write};
 
+use mlircontext::{BlockId, Context};
+use mlirformat::{Dialects, SsaCfg};
+use moremath::Executor;
+
 use super::{ElfArch, ElfReloc};
-use crate::TargetError;
+use crate::module::Input;
 use crate::object::{Binding, Object, RelocTarget, SectionKind, SymbolKind};
+use crate::{ObjectBuilder, TargetError};
 
 const SHT_PROGBITS: u32 = 1;
 const SHT_SYMTAB: u32 = 2;
@@ -118,8 +126,48 @@ impl ElfWriter {
         &*self.arch
     }
 
+    /// 文件头的字节数
+    fn header_size(&self) -> u64 {
+        if self.arch.class64() { 64 } else { 52 }
+    }
+
     /// 把 `obj` 写成 ELF 目标文件
     pub fn write<W: Write + Seek>(&self, obj: &Object, out: &mut W) -> Result<(), TargetError> {
+        let eh = self.header_size();
+        out.write_all(&vec![0u8; eh as usize])?;
+        self.finish(obj, out, eh)
+    }
+
+    /// 把模块（块 `body`）流式写成 ELF 目标文件：`exec` 并行编码各函数，编好一个就按顺序写进文件里的 `.text`
+    #[allow(clippy::too_many_arguments, reason = "模块的输入（方言、上下文、IR、模块体）各自独立")]
+    pub fn write_module<W: Write + Seek, X: Executor>(
+        &self,
+        builder: &ObjectBuilder,
+        exec: &X,
+        dialects: &Dialects,
+        ctx: &Context,
+        ssa: &SsaCfg<'_>,
+        body: BlockId,
+        out: &mut W,
+    ) -> Result<(), TargetError> {
+        let layout = self.arch.layout();
+        let eh = self.header_size();
+        let start = eh.next_multiple_of(layout.code_align.max(1));
+        out.write_all(&vec![0u8; start as usize])?;
+        let mut pos = start;
+        let fill = layout.code_fill;
+        let input = Input { dialects, ctx, ssa, body };
+        let obj = builder.stream(exec, input, &layout, start, |pad, bytes| {
+            out.write_all(&vec![fill; pad as usize])?;
+            out.write_all(bytes)?;
+            pos += pad + bytes.len() as u64;
+            Ok(())
+        })?;
+        self.finish(&obj, out, pos)
+    }
+
+    /// 文件头占位（与流式写出的节）已写到 `pos`：写其余部分，最后回头改写文件头
+    fn finish<W: Write + Seek>(&self, obj: &Object, out: &mut W, mut pos: u64) -> Result<(), TargetError> {
         let a = &*self.arch;
         let enc = Enc { c64: a.class64(), be: a.big_endian() };
         let (word, eh) = if enc.c64 { (8u64, 64u64) } else { (4, 52) };
@@ -205,8 +253,7 @@ impl ElfWriter {
             RelocTarget::Here(sec, off) => label_index[labels.iter().position(|&l| l == (sec.index(), off)).expect("已收集的标签")],
         };
 
-        // ---- 写：文件头占位 ----
-        let mut pos = 0u64;
+        // ---- 写 ----
         let emit = |out: &mut W, bytes: &[u8], align: u64, pos: &mut u64| -> Result<u64, TargetError> {
             let at = pos.next_multiple_of(align.max(1));
             out.write_all(&vec![0u8; (at - *pos) as usize])?;
@@ -214,7 +261,6 @@ impl ElfWriter {
             *pos = at + bytes.len() as u64;
             Ok(at)
         };
-        emit(out, &vec![0u8; eh as usize], 1, &mut pos)?;
 
         let mut shstr = Strtab::new();
         let mut headers = vec![Header::default()];
@@ -229,6 +275,20 @@ impl ElfWriter {
             };
             let (offset, size) = if s.kind == SectionKind::Bss {
                 (pos.next_multiple_of(s.align), s.size)
+            } else if let Some(at) = s.streamed {
+                // 内容已在文件里；REL 的 addend 回头改
+                if !a.rela() {
+                    for (e, _) in &relocs[i] {
+                        if e.size > 0 {
+                            let mut field = vec![0u8; e.size as usize];
+                            enc.patch(&mut field, 0, e.size, e.addend);
+                            out.seek(SeekFrom::Start(at + e.offset))?;
+                            out.write_all(&field)?;
+                        }
+                    }
+                    out.seek(SeekFrom::Start(pos))?;
+                }
+                (at, s.size)
             } else if a.rela() {
                 (emit(out, &s.data, s.align, &mut pos)?, s.data.len() as u64)
             } else {

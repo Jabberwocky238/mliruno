@@ -15,7 +15,7 @@ fn build(src: &str, layout: &Layout) -> crate::Object {
     ds.add(m);
     let ctx = Context::new();
     let ssa = parse(&ds, &ctx, src).unwrap();
-    ObjectBuilder::new().build(&ds, &ctx, &ssa, ssa.top(), layout).unwrap()
+    ObjectBuilder::new().build(&moremath::ThreadSingle, &ds, &ctx, &ssa, ssa.top(), layout).unwrap()
 }
 
 fn sym<'o>(o: &'o crate::Object, name: &str) -> &'o crate::object::Symbol {
@@ -76,6 +76,6 @@ fn bad_globals() {
     let ctx = Context::new();
     for src in ["memref.global @a : memref<?xi32> = uninitialized", "memref.global @a : memref<3xi32> = dense<[1, 2]>"] {
         let ssa = parse(&ds, &ctx, src).unwrap();
-        assert!(ObjectBuilder::new().build(&ds, &ctx, &ssa, ssa.top(), &LE64).is_err(), "{src}");
+        assert!(ObjectBuilder::new().build(&moremath::ThreadSingle, &ds, &ctx, &ssa, ssa.top(), &LE64).is_err(), "{src}");
     }
 }

@@ -12,6 +12,10 @@
 //! and threads sleep and wake with `park` / `unpark`. A call returns only once all its tasks are
 //! done and no thread looks at its batch any more, so tasks may borrow anything that outlives
 //! the call.
+//!
+//! [`execute_ordered`](Executor::execute_ordered) streams: every slot has its own done flag, and
+//! the caller hands each output to the callback as soon as it and every earlier one are done,
+//! helping with tasks (its own batch first) while the next one in order still runs.
 
 use crate::{Execute, Executor};
 use alloc::boxed::Box;
@@ -81,6 +85,39 @@ impl Executor for ThreadMulti {
             while batch.help() {}
         }
         batch.outputs()
+    }
+
+    fn execute_ordered<'x, 't, E: Execute<'t>, F: FnMut(E::Output)>(&'x self, tasks: Vec<E>, mut each: F) {
+        if self.pool.is_empty() || tasks.len() <= 1 {
+            return tasks.into_iter().map(Execute::execute).for_each(each);
+        }
+        let mut batch = Batch::from(tasks);
+        batch.ordered = true;
+        if let Some(entry) = self.shared.list(ptr::from_ref(&batch).cast::<Header>()) {
+            // Dropped — even if `each` panics — it waits for every task and unlists the batch.
+            let listed = Listed { shared: &self.shared, entry, batch: &batch };
+            for t in &self.pool {
+                t.thread().unpark();
+            }
+            for slot in &batch.slots {
+                while !slot.done.load(Ordering::Acquire) {
+                    if !batch.help() && !self.shared.help() {
+                        std::thread::park();
+                    }
+                }
+                // A panicked task leaves no output: stop; the panic is resumed below.
+                let Some(out) = slot.take() else { break };
+                each(out);
+            }
+            drop(listed);
+        } else {
+            while batch.help() {}
+            for slot in &batch.slots {
+                let Some(out) = slot.take() else { break };
+                each(out);
+            }
+        }
+        batch.resume_panic();
     }
 }
 
@@ -194,8 +231,10 @@ struct Batch<'t, E: Execute<'t>> {
     next: AtomicUsize,
     /// Tasks not done yet.
     pending: AtomicUsize,
-    /// Woken when the last task is done.
+    /// Woken when the last task is done (every task, if `ordered`).
     caller: Thread,
+    /// The caller streams outputs in order ([`Executor::execute_ordered`]).
+    ordered: bool,
     /// The first panic a task raised (`Box<Panic>` raw, or null).
     panic: AtomicPtr<Panic>,
 }
@@ -204,7 +243,7 @@ impl<'t, E: Execute<'t>> From<Vec<E>> for Batch<'t, E> {
     fn from(tasks: Vec<E>) -> Self {
         let pending = AtomicUsize::new(tasks.len());
         let slots = tasks.into_iter().map(Slot::from).collect();
-        Self { header: Header { help: Self::help_erased }, slots, next: AtomicUsize::new(0), pending, caller: std::thread::current(), panic: AtomicPtr::new(ptr::null_mut()) }
+        Self { header: Header { help: Self::help_erased }, slots, next: AtomicUsize::new(0), pending, caller: std::thread::current(), ordered: false, panic: AtomicPtr::new(ptr::null_mut()) }
     }
 }
 
@@ -225,7 +264,8 @@ impl<'t, E: Execute<'t>> Batch<'t, E> {
         if let Err(p) = catch_unwind(AssertUnwindSafe(|| slot.run())) {
             self.keep(p);
         }
-        if self.pending.fetch_sub(1, Ordering::AcqRel) == 1 {
+        slot.done.store(true, Ordering::Release);
+        if self.pending.fetch_sub(1, Ordering::AcqRel) == 1 || self.ordered {
             self.caller.unpark();
         }
         true
@@ -246,17 +286,26 @@ impl<'t, E: Execute<'t>> Batch<'t, E> {
 
     /// The outputs in task order, or the first panic resumed. Every task is done.
     fn outputs(self) -> Vec<E::Output> {
+        self.resume_panic();
+        self.slots.into_iter().map(Slot::output).collect()
+    }
+
+    /// Resumes the first panic a task raised, if any. Every task is done.
+    fn resume_panic(&self) {
         let p = self.panic.swap(ptr::null_mut(), Ordering::Acquire);
         if !p.is_null() {
             // SAFETY: a non-null `panic` came from `Box::into_raw` in `keep`; the swap took it.
             resume_unwind(*unsafe { Box::from_raw(p) });
         }
-        self.slots.into_iter().map(Slot::output).collect()
     }
 }
 
-/// A task until a worker runs it, then its output. `fetch_add` hands each slot to one worker.
-struct Slot<'t, E: Execute<'t>>(UnsafeCell<Stage<'t, E>>);
+/// A task until a worker runs it, then its output. `fetch_add` hands each slot to one worker;
+/// `done` is set (release) once that worker no longer touches the cell.
+struct Slot<'t, E: Execute<'t>> {
+    stage: UnsafeCell<Stage<'t, E>>,
+    done: AtomicBool,
+}
 
 enum Stage<'t, E: Execute<'t>> {
     Task(E),
@@ -265,13 +314,14 @@ enum Stage<'t, E: Execute<'t>> {
 }
 
 // SAFETY: a slot is touched only by the one worker its index was handed to, and read back by
-// the caller only after every task is done; the task and its output are `Send`.
+// the caller only after its `done` flag (acquire) or after every task is done; the task and its
+// output are `Send`.
 unsafe impl<'t, E: Execute<'t>> Sync for Slot<'t, E> {}
 
 impl<'t, E: Execute<'t>> From<E> for Slot<'t, E> {
     #[inline]
     fn from(task: E) -> Self {
-        Self(UnsafeCell::new(Stage::Task(task)))
+        Self { stage: UnsafeCell::new(Stage::Task(task)), done: AtomicBool::new(false) }
     }
 }
 
@@ -279,13 +329,24 @@ impl<'t, E: Execute<'t>> Slot<'t, E> {
     /// Runs the task in place of its output. Only the worker the slot was handed to calls it.
     fn run(&self) {
         // SAFETY: see `Slot`: no other reference to the cell exists while this one does.
-        let stage = unsafe { &mut *self.0.get() };
+        let stage = unsafe { &mut *self.stage.get() };
         let Stage::Task(task) = core::mem::replace(stage, Stage::Running) else { unreachable!("each task is taken once") };
         *stage = Stage::Done(task.execute());
     }
 
+    /// Takes the output out of a done slot; `None` if its task panicked. Only the caller, after
+    /// `done` (acquire), calls it.
+    fn take(&self) -> Option<E::Output> {
+        // SAFETY: `done` is set, so the worker is finished with the cell; only the caller is here.
+        let stage = unsafe { &mut *self.stage.get() };
+        match core::mem::replace(stage, Stage::Running) {
+            Stage::Done(o) => Some(o),
+            _ => None,
+        }
+    }
+
     fn output(self) -> E::Output {
-        match self.0.into_inner() {
+        match self.stage.into_inner() {
             Stage::Done(o) => o,
             _ => unreachable!("every task ran"),
         }

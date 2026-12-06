@@ -10,6 +10,8 @@ mod x86;
 mod test_elf;
 #[cfg(test)]
 mod test_link;
+#[cfg(test)]
+mod test_stream;
 
 pub use aarch64::Aarch64;
 pub use arch::{ElfArch, ElfReloc};

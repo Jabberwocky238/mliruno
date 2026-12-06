@@ -1,0 +1,130 @@
+//! 流式写出（[`ElfWriter::write_module`]）：多线程执行器下按函数并行编码、编好一个写一个，
+//! 结果必须与"先在内存里建好 [`Object`] 再写"逐字节相同。
+
+use std::io::Cursor;
+use std::num::NonZeroUsize;
+
+use mlircontext::Context;
+use mlirformat::dialects::memref::{GlobalOp, MemrefDialect};
+use mlirformat::{At, Dialect, Dialects, SsaCfg, parse, parse_asm};
+use moremath::{ThreadMulti, ThreadSingle};
+
+use super::{Aarch64, ElfArch, ElfReloc, ElfWriter};
+use crate::{ObjectBuilder, Reloc, TargetError};
+
+fn dialects() -> Dialects {
+    use mlirformat::dialects::aarch64::Aarch64 as Isa;
+    use mlirformat::dialects::func::{FuncDialect, FuncOp};
+    let mut ds = Dialects::new();
+    ds.add(Isa::default());
+    let mut f = FuncDialect::default();
+    f.register_op::<FuncOp>();
+    ds.add(f);
+    let mut m = MemrefDialect::default();
+    m.register_op::<GlobalOp>();
+    ds.add(m);
+    ds
+}
+
+/// `n` 个函数（长短不一，互相调用、取数据地址）加两个全局数据
+fn module<'a>(ds: &Dialects, ctx: &Context, n: usize) -> SsaCfg<'a> {
+    use mlirformat::dialects::func::FuncOp;
+    let mut ssa = parse(ds, ctx, "memref.global constant @msg : memref<3xi8> = dense<[104, 105, 0]>\nmemref.global @code : memref<1xi32> = dense<42>\n").unwrap();
+    let top = ssa.top();
+    for i in 0..n {
+        let f = FuncOp { sym_name: format!("f{i}"), sym_visibility: (i % 3 == 0).then(|| "private".into()), ..FuncOp::default() };
+        let op = ssa.create("func.func", mlircontext::Op::state(&f));
+        ssa.insert(op, At::End(top));
+        let r = ssa.region(op, 0);
+        let mut src = String::new();
+        for k in 0..(i * 7) % 23 {
+            src += &format!("add x{}, x{}, #{}\n", k % 8, (k + 1) % 8, k);
+        }
+        src += &format!("adrp x0, msg\nadd x0, x0, :lo12:msg\nbl f{}\nret\n", (i + 1) % n);
+        parse_asm(ds, "aarch64", ctx, &mut ssa, r, &src).unwrap();
+    }
+    ssa
+}
+
+/// aarch64 但用 REL（addend 写进节内容）：检验流式写出时回头改 `.text`
+struct Aarch64Rel;
+
+impl ElfArch for Aarch64Rel {
+    fn machine(&self) -> u16 {
+        Aarch64::new().machine()
+    }
+    fn class64(&self) -> bool {
+        true
+    }
+    fn rela(&self) -> bool {
+        false
+    }
+    fn function_align(&self) -> u64 {
+        4
+    }
+    fn relocs(&self, r: &Reloc) -> Result<Vec<ElfReloc>, TargetError> {
+        // 让 addend 非零，改写才看得出来
+        Ok(Aarch64::new().relocs(r)?.into_iter().map(|e| ElfReloc { addend: 0x1234_5678, ..e }).collect())
+    }
+}
+
+fn both(arch: impl Fn() -> ElfWriter, n: usize) -> (Vec<u8>, Vec<u8>) {
+    let ds = dialects();
+    let ctx = Context::new();
+    let ssa = module(&ds, &ctx, n);
+    let w = arch();
+    let b = ObjectBuilder::new();
+    let obj = b.build(&ThreadSingle, &ds, &ctx, &ssa, ssa.top(), &w.arch().layout()).unwrap();
+    let mut whole = Cursor::new(Vec::new());
+    w.write(&obj, &mut whole).unwrap();
+    let pool = ThreadMulti::from(NonZeroUsize::new(4).unwrap());
+    let mut streamed = Cursor::new(Vec::new());
+    w.write_module(&b, &pool, &ds, &ctx, &ssa, ssa.top(), &mut streamed).unwrap();
+    (whole.into_inner(), streamed.into_inner())
+}
+
+#[test]
+fn streamed_equals_whole() {
+    let (whole, streamed) = both(|| ElfWriter::new(Aarch64::new()), 64);
+    assert_eq!(whole.len(), streamed.len());
+    assert!(whole == streamed, "流式写出与整体写出不同");
+}
+
+#[test]
+fn streamed_rel_patches_text() {
+    let (whole, streamed) = both(|| ElfWriter::new(Aarch64Rel), 16);
+    assert!(whole == streamed, "REL 流式写出与整体写出不同");
+    // addend 确实写进了 .text（bl 的低 4 字节被改成 0x12345678）
+    assert!(streamed.windows(4).any(|w| w == 0x1234_5678u32.to_le_bytes()));
+}
+
+#[test]
+fn streamed_parallel_build_matches() {
+    // build 本身用多线程执行器，结果与单线程相同
+    let ds = dialects();
+    let ctx = Context::new();
+    let ssa = module(&ds, &ctx, 40);
+    let layout = Aarch64::new().layout();
+    let b = ObjectBuilder::new();
+    let one = b.build(&ThreadSingle, &ds, &ctx, &ssa, ssa.top(), &layout).unwrap();
+    let many = b.build(&ThreadMulti::from(NonZeroUsize::new(4).unwrap()), &ds, &ctx, &ssa, ssa.top(), &layout).unwrap();
+    let w = ElfWriter::new(Aarch64::new());
+    let (mut x, mut y) = (Cursor::new(Vec::new()), Cursor::new(Vec::new()));
+    w.write(&one, &mut x).unwrap();
+    w.write(&many, &mut y).unwrap();
+    assert!(x.into_inner() == y.into_inner());
+}
+
+#[test]
+fn streamed_error_is_reported() {
+    // 模块里有不认识的 op：报错
+    let ds = dialects();
+    let ctx = Context::new();
+    let mut ssa = module(&ds, &ctx, 2);
+    let top = ssa.top();
+    let op = ssa.create("func.return", Default::default());
+    ssa.insert(op, At::End(top));
+    let pool = ThreadMulti::from(NonZeroUsize::new(2).unwrap());
+    let r = ElfWriter::new(Aarch64::new()).write_module(&ObjectBuilder::new(), &pool, &ds, &ctx, &ssa, top, &mut Cursor::new(Vec::new()));
+    assert!(r.is_err());
+}

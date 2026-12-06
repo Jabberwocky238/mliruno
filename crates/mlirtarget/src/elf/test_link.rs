@@ -54,7 +54,7 @@ fn data_only(layout: &crate::Layout, src: &str) -> Object {
     let ds = dialects();
     let ctx = Context::new();
     let ssa = mlirformat::parse(&ds, &ctx, src).unwrap();
-    ObjectBuilder::new().build(&ds, &ctx, &ssa, ssa.top(), layout).unwrap()
+    ObjectBuilder::new().build(&moremath::ThreadSingle, &ds, &ctx, &ssa, ssa.top(), layout).unwrap()
 }
 
 fn emit(arch: impl ElfArch + 'static, o: &Object, name: &str) -> Vec<u8> {
@@ -95,7 +95,7 @@ fn aarch64_object(data: &str, name: &str, src: &str) -> Object {
     ssa.insert(op, At::End(top));
     let r = ssa.region(op, 0);
     parse_asm(&ds, "aarch64", &ctx, &mut ssa, r, src).unwrap();
-    ObjectBuilder::new().build(&ds, &ctx, &ssa, top, &Aarch64::new().layout()).unwrap()
+    ObjectBuilder::new().build(&moremath::ThreadSingle, &ds, &ctx, &ssa, top, &Aarch64::new().layout()).unwrap()
 }
 
 #[test]

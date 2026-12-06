@@ -1,18 +1,22 @@
 //! 把一个模块编码成 [`Object`]：
-//! - 每个有函数体的 `func.func` 用 `print_mc` 编码进 `.text`，成为函数符号；只有声明的成为未定义符号；
-//!   `sym_visibility = "private"` 的是局部符号。指向符号的 fixup 成为重定位。
+//! - 每个有函数体的 `func.func` 是一个任务（SPEC 8.1 按函数切），用 `print_mc` 编码；执行器并行跑，结果按函数顺序
+//!   放进 `.text`（[`ObjectBuilder::build`] 放进内存，流式写出时直接写进文件）。函数成为函数符号；只有声明的成为
+//!   未定义符号；`sym_visibility = "private"` 的是局部符号。指向符号的 fixup 成为重定位。
 //! - 定义全局数据的 op（行为 [`GlobalData`](crate::GlobalData)，查构建器保存的 [`DataTable`]）进 `.data` / `.rodata` / `.bss`
 //!   或指定的节，成为对象符号；数据里的地址成为 `abs64` / `abs32` 重定位。
 //! - 其他 op 报错。
 
 use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
 
 use mlircontext::{BlockId, Context};
 use mlirformat::dialects::func::FuncOp;
 use mlirformat::{Dialects, SsaCfg, Target, print_mc};
+use moremath::Executor;
 
 use crate::data::{DataTable, Global, Init};
-use crate::object::{Binding, Layout, Object, Reloc, RelocTarget, SectionKind, SymbolKind};
+use crate::object::{Binding, Layout, Object, Reloc, RelocTarget, SectionId, SectionKind, SymbolKind};
 use crate::TargetError;
 
 /// 模块 → [`Object`] 的构建器；保存"全局数据"的注册表，外部可再登记自己方言的 op
@@ -27,6 +31,24 @@ impl Default for ObjectBuilder {
     }
 }
 
+/// 一个函数编码的结果（在任务里算出，交回调用线程放置）
+struct Encoded {
+    name: String,
+    binding: Binding,
+    bytes: Vec<u8>,
+    /// （指令偏移，指令长度，字段偏移，fixup 名字，目标符号，addend）
+    relocs: Vec<(u64, u32, u32, &'static str, String, i64)>,
+}
+
+/// 模块的输入：方言、上下文、IR 与模块体
+#[derive(Clone, Copy)]
+pub(crate) struct Input<'i, 'a> {
+    pub(crate) dialects: &'i Dialects,
+    pub(crate) ctx: &'i Context,
+    pub(crate) ssa: &'i SsaCfg<'a>,
+    pub(crate) body: BlockId,
+}
+
 impl ObjectBuilder {
     /// 同 [`Default`]
     pub fn new() -> Self {
@@ -38,32 +60,80 @@ impl ObjectBuilder {
         &mut self.data
     }
 
-    /// 把块 `body`（模块的函数体，或 `ssa.top()`）里的函数与全局数据编码成目标文件
-    pub fn build(&self, dialects: &Dialects, ctx: &Context, ssa: &SsaCfg<'_>, body: BlockId, layout: &Layout) -> Result<Object, TargetError> {
+    /// 把块 `body`（模块的函数体，或 `ssa.top()`）里的函数与全局数据编码成目标文件；函数由 `exec` 并行编码
+    pub fn build<X: Executor>(&self, exec: &X, dialects: &Dialects, ctx: &Context, ssa: &SsaCfg<'_>, body: BlockId, layout: &Layout) -> Result<Object, TargetError> {
         let mut obj = Object::new();
         let text = obj.add_section(".text", SectionKind::Text, layout.code_align);
+        let input = Input { dialects, ctx, ssa, body };
+        self.fill(exec, input, layout, &mut obj, text, |obj, bytes| Ok(obj.append(text, bytes, layout.code_align, layout.code_fill)))?;
+        Ok(obj)
+    }
+
+    /// 同 [`ObjectBuilder::build`]，但 `.text` 是流式写出的节：内容不进内存，每个函数编码好就交给 `place`
+    /// （参数：对齐填充的字节数、函数的字节），由它写进文件里 `text_offset` 起的位置
+    pub(crate) fn stream<X: Executor>(
+        &self,
+        exec: &X,
+        input: Input<'_, '_>,
+        layout: &Layout,
+        text_offset: u64,
+        mut place: impl FnMut(u64, &[u8]) -> Result<(), TargetError>,
+    ) -> Result<Object, TargetError> {
+        let mut obj = Object::new();
+        let text = obj.add_streamed_section(".text", SectionKind::Text, layout.code_align, text_offset);
+        self.fill(exec, input, layout, &mut obj, text, |obj, bytes| {
+            let before = obj.section_len(text);
+            let at = obj.advance(text, bytes.len() as u64, layout.code_align);
+            place(at - before, bytes)?;
+            Ok(at)
+        })?;
+        Ok(obj)
+    }
+
+    /// 全局数据先按顺序放好；函数交给 `exec` 并行编码，按顺序经 `place`（返回函数在 `.text` 里的偏移）放进 `text`
+    fn fill<X: Executor>(
+        &self,
+        exec: &X,
+        input: Input<'_, '_>,
+        layout: &Layout,
+        obj: &mut Object,
+        text: SectionId,
+        mut place: impl FnMut(&mut Object, &[u8]) -> Result<u64, TargetError>,
+    ) -> Result<(), TargetError> {
+        let Input { ssa, body, .. } = input;
+        let mut funcs = Vec::new();
         for op in ssa.block_ops(body) {
             if let Some(f) = ssa.get::<FuncOp>(op) {
-                func(dialects, ctx, ssa, &f, &mut obj, text, layout)?;
+                if ssa.blocks(f.body).is_empty() {
+                    obj.symbol(&f.sym_name);
+                } else {
+                    funcs.push(f);
+                }
             } else if let Some(g) = self.data.global(ssa, op, layout) {
-                global(g?, &mut obj, layout);
+                global(g?, obj, layout);
             } else {
                 return Err(TargetError::new(format!("目标文件：不认识模块里的 op {}", ssa.op(op).name())));
             }
         }
-        Ok(obj)
+        let tasks: Vec<_> = funcs.iter().map(|f| move || encode(input, f)).collect();
+        let mut first_err = None;
+        exec.execute_ordered(tasks, |r| {
+            if first_err.is_some() {
+                return;
+            }
+            if let Err(e) = r.and_then(|e| put(obj, text, e, &mut place)) {
+                first_err = Some(e);
+            }
+        });
+        first_err.map_or(Ok(()), Err)
     }
 }
 
-fn func(dialects: &Dialects, ctx: &Context, ssa: &SsaCfg<'_>, f: &FuncOp, obj: &mut Object, text: crate::SectionId, layout: &Layout) -> Result<(), TargetError> {
-    let binding = if f.sym_visibility.as_deref() == Some("private") { Binding::Local } else { Binding::Global };
-    if ssa.blocks(f.body).is_empty() {
-        obj.symbol(&f.sym_name);
-        return Ok(());
-    }
+/// 编码一个函数（在任务里跑）
+fn encode(input: Input<'_, '_>, f: &FuncOp) -> Result<Encoded, TargetError> {
+    let Input { dialects, ctx, ssa, .. } = input;
     let (bytes, fixups) = print_mc(dialects, ctx, ssa, f.body).map_err(|e| TargetError::new(format!("@{}：{e}", f.sym_name)))?.into_parts();
-    let base = obj.append(text, &bytes, layout.code_align, layout.code_fill);
-    obj.define(&f.sym_name, text, base, bytes.len() as u64, binding, SymbolKind::Func);
+    let mut relocs = Vec::with_capacity(fixups.len());
     for x in fixups {
         let Target::Symbol(name) = &x.target else {
             return Err(TargetError::new(format!("@{}：跳转到块的 fixup 没有回填", f.sym_name)));
@@ -74,18 +144,19 @@ fn func(dialects: &Dialects, ctx: &Context, ssa: &SsaCfg<'_>, f: &FuncOp, obj: &
             .fixups(ns)
             .and_then(|fx| fx.name(x.kind))
             .ok_or_else(|| TargetError::new(format!("方言 {ns} 没有给 fixup 种类 {} 起名字", x.kind.0)))?;
-        let target = RelocTarget::Symbol(obj.symbol(name));
-        obj.add_reloc(
-            text,
-            Reloc {
-                insn: base + x.insn as u64,
-                len: x.len as u32,
-                at: x.at as u32,
-                fixup,
-                target,
-                addend: x.addend,
-            },
-        );
+        relocs.push((x.insn as u64, x.len as u32, x.at as u32, fixup, String::from(&**name), x.addend));
+    }
+    let binding = if f.sym_visibility.as_deref() == Some("private") { Binding::Local } else { Binding::Global };
+    Ok(Encoded { name: String::from(&*f.sym_name), binding, bytes, relocs })
+}
+
+/// 把编码好的函数放进 `text`：定义函数符号、登记重定位
+fn put(obj: &mut Object, text: SectionId, e: Encoded, place: &mut impl FnMut(&mut Object, &[u8]) -> Result<u64, TargetError>) -> Result<(), TargetError> {
+    let base = place(obj, &e.bytes)?;
+    obj.define(&e.name, text, base, e.bytes.len() as u64, e.binding, SymbolKind::Func);
+    for (insn, len, at, fixup, target, addend) in e.relocs {
+        let target = RelocTarget::Symbol(obj.symbol(&target));
+        obj.add_reloc(text, Reloc { insn: base + insn, len, at, fixup, target, addend });
     }
     Ok(())
 }
@@ -110,17 +181,7 @@ fn global(g: Global, obj: &mut Object, layout: &Layout) {
             let fixup = if layout.ptr_bytes == 8 { "abs64" } else { "abs32" };
             for r in relocs {
                 let target = RelocTarget::Symbol(obj.symbol(&r.symbol));
-                obj.add_reloc(
-                    s,
-                    Reloc {
-                        insn: at + r.offset,
-                        len: u32::from(layout.ptr_bytes),
-                        at: 0,
-                        fixup,
-                        target,
-                        addend: r.addend,
-                    },
-                );
+                obj.add_reloc(s, Reloc { insn: at + r.offset, len: u32::from(layout.ptr_bytes), at: 0, fixup, target, addend: r.addend });
             }
             (at, bytes.len() as u64)
         }
