@@ -378,6 +378,11 @@ fn registered() -> (Dialects, Vec<&'static str>) {
     te.register_op::<tensor::RankOp>();
     te.register_op::<tensor::ReshapeOp>();
     te.register_op::<tensor::YieldOp>();
+    te.register_op::<tensor::ExtractOp>();
+    te.register_op::<tensor::GatherOp>();
+    te.register_op::<tensor::InsertOp>();
+    te.register_op::<tensor::ScatterOp>();
+    te.register_op::<tensor::SplatOp>();
     ve.register_op::<vector::TransferReadOp>();
     ve.register_op::<vector::TransferWriteOp>();
     ve.register_op::<vector::ContractionOp>();
