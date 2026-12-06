@@ -1,21 +1,11 @@
 use super::*;
 
-// TODO: 旧版为手写 custom 形式（Parse/Print），需手写 IRParse / IRPrint
-#[mlir::op(
+/// `linalg.pooling_ndhwc_max`（OpDSL）
+#[mlir::linalg_named(
     "linalg.pooling_ndhwc_max",
-    results(result_tensors)
+    memo = ["(d0, d1, d2, d3, d4, d5, d6, d7)[s0, s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13] -> (d0, d1 * s2 + d5 * s4, d2 * s6 + d6 * s8, d3 * s10 + d7 * s12, d4)", "(d0, d1, d2, d3, d4, d5, d6, d7)[s0, s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13] -> (d5, d6, d7)", "(d0, d1, d2, d3, d4, d5, d6, d7)[s0, s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13] -> (d0, d1, d2, d3, d4)"],
+    binds(s2 = strides[0], s4 = dilations[0], s6 = strides[1], s8 = dilations[1], s10 = strides[2], s12 = dilations[2]),
+    body = "max_signed(arg2, cast_signed(arg0, arg2))",
+    attrs(dilations, strides)
 )]
-pub struct PoolingNdhwcMax {
-    #[slot(inputs_ty)]
-    pub inputs: Vec<ValueId>,
-    #[slot(outputs_ty)]
-    pub outputs: Vec<ValueId>,
-    #[attr(name = "strides")]
-    pub strides: Option<Attribute<'static>>,
-    #[attr(name = "dilations")]
-    pub dilations: Option<Attribute<'static>>,
-    pub region: RegionId,
-    pub inputs_ty: Vec<Type<'static>>,
-    pub outputs_ty: Vec<Type<'static>>,
-    pub result_tensors: Vec<Type<'static>>,
-}
+pub struct PoolingNdhwcMax;

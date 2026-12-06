@@ -1,17 +1,9 @@
 use super::*;
 
-// TODO: 旧版为手写 custom 形式（Parse/Print），需手写 IRParse / IRPrint
-#[mlir::op(
+/// `linalg.conv_1d`（OpDSL）
+#[mlir::linalg_named(
     "linalg.conv_1d",
-    results(result_tensors)
+    memo = ["(d0, d1)[s0, s1] -> (d0 + d1)", "(d0, d1)[s0, s1] -> (d1)", "(d0, d1)[s0, s1] -> (d0)"],
+    body = "add(arg2, mul(cast_signed(arg0, arg2), cast_signed(arg1, arg2)))"
 )]
-pub struct Conv1d {
-    #[slot(inputs_ty)]
-    pub inputs: Vec<ValueId>,
-    #[slot(outputs_ty)]
-    pub outputs: Vec<ValueId>,
-    pub region: RegionId,
-    pub inputs_ty: Vec<Type<'static>>,
-    pub outputs_ty: Vec<Type<'static>>,
-    pub result_tensors: Vec<Type<'static>>,
-}
+pub struct Conv1d;

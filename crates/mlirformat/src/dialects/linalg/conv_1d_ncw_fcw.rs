@@ -1,21 +1,11 @@
 use super::*;
 
-// TODO: 旧版为手写 custom 形式（Parse/Print），需手写 IRParse / IRPrint
-#[mlir::op(
+/// `linalg.conv_1d_ncw_fcw`（OpDSL）
+#[mlir::linalg_named(
     "linalg.conv_1d_ncw_fcw",
-    results(result_tensors)
+    memo = ["(d0, d1, d2, d3, d4)[s0, s1, s2, s3, s4, s5, s6] -> (d0, d3, d2 * s3 + d4 * s5)", "(d0, d1, d2, d3, d4)[s0, s1, s2, s3, s4, s5, s6] -> (d1, d3, d4)", "(d0, d1, d2, d3, d4)[s0, s1, s2, s3, s4, s5, s6] -> (d0, d1, d2)"],
+    binds(s3 = strides[0], s5 = dilations[0]),
+    body = "add(arg2, mul(cast_signed(arg0, arg2), cast_signed(arg1, arg2)))",
+    attrs(dilations, strides)
 )]
-pub struct Conv1dNcwFcw {
-    #[slot(inputs_ty)]
-    pub inputs: Vec<ValueId>,
-    #[slot(outputs_ty)]
-    pub outputs: Vec<ValueId>,
-    #[attr(name = "strides")]
-    pub strides: Option<Attribute<'static>>,
-    #[attr(name = "dilations")]
-    pub dilations: Option<Attribute<'static>>,
-    pub region: RegionId,
-    pub inputs_ty: Vec<Type<'static>>,
-    pub outputs_ty: Vec<Type<'static>>,
-    pub result_tensors: Vec<Type<'static>>,
-}
+pub struct Conv1dNcwFcw;

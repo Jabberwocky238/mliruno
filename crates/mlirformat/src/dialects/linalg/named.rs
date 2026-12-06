@@ -113,6 +113,35 @@ pub fn maps_attr(defaults: &[AffineMap]) -> Attribute<'static> {
     Attribute::Array(defaults.iter().map(Attribute::from).collect())
 }
 
+/// 缓存的 maps：符号代入 `syms` 后化简（没有符号的原样），结果不带符号
+pub fn memo_maps(maps: &[AffineMap], syms: &[mlircontext::AffineExpr]) -> Attribute<'static> {
+    Attribute::Array(
+        maps.iter()
+            .map(|m| {
+                if m.syms == 0 {
+                    return Attribute::from(m);
+                }
+                let results = m.results.iter().map(|r| r.replace(&[], syms).simplify(m.dims, 0)).collect();
+                Attribute::from(&AffineMap { dims: m.dims, syms: 0, results })
+            })
+            .collect(),
+    )
+}
+
+/// `dense<..>` 整数属性的第 `i` 个值（`dense<3>` 为每个都是 3）；没有属性时为 1（strides / dilations 的缺省值）
+pub fn dense_at(a: Option<&Attribute<'_>>, i: usize) -> i64 {
+    let Some(Attribute::Builtin { name, body, .. }) = a else { return 1 };
+    if &**name != "dense" {
+        return 1;
+    }
+    let inner = body.trim_start_matches('<').trim_end_matches('>').trim();
+    let item = match inner.strip_prefix('[') {
+        Some(list) => list.trim_end_matches(']').split(',').nth(i).unwrap_or("1"),
+        None => inner,
+    };
+    item.trim().parse().unwrap_or(1)
+}
+
 /// 目标风格 op 的结果：`outs` 中张量类型的那些
 pub fn tensor_results(outs: &[Type<'static>]) -> Vec<Type<'static>> {
     outs.iter().filter(|t| matches!(t, Type::Shaped(s) if s.kind == mlircontext::ShapedKind::Tensor)).cloned().collect()

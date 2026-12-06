@@ -1,21 +1,11 @@
 use super::*;
 
-// TODO: 旧版为手写 custom 形式（Parse/Print），需手写 IRParse / IRPrint
-#[mlir::op(
+/// `linalg.pooling_nwc_sum`（OpDSL）
+#[mlir::linalg_named(
     "linalg.pooling_nwc_sum",
-    results(result_tensors)
+    memo = ["(d0, d1, d2, d3)[s0, s1, s2, s3, s4, s5] -> (d0, d1 * s2 + d3 * s4, d2)", "(d0, d1, d2, d3)[s0, s1, s2, s3, s4, s5] -> (d3)", "(d0, d1, d2, d3)[s0, s1, s2, s3, s4, s5] -> (d0, d1, d2)"],
+    binds(s2 = strides[0], s4 = dilations[0]),
+    body = "add(arg2, cast_signed(arg0, arg2))",
+    attrs(dilations, strides)
 )]
-pub struct PoolingNwcSum {
-    #[slot(inputs_ty)]
-    pub inputs: Vec<ValueId>,
-    #[slot(outputs_ty)]
-    pub outputs: Vec<ValueId>,
-    #[attr(name = "strides")]
-    pub strides: Option<Attribute<'static>>,
-    #[attr(name = "dilations")]
-    pub dilations: Option<Attribute<'static>>,
-    pub region: RegionId,
-    pub inputs_ty: Vec<Type<'static>>,
-    pub outputs_ty: Vec<Type<'static>>,
-    pub result_tensors: Vec<Type<'static>>,
-}
+pub struct PoolingNwcSum;

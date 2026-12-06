@@ -1,21 +1,11 @@
 use super::*;
 
-// TODO: 旧版为手写 custom 形式（Parse/Print），需手写 IRParse / IRPrint
-#[mlir::op(
+/// `linalg.depthwise_conv_1d_ncw_cw`（OpDSL）
+#[mlir::linalg_named(
     "linalg.depthwise_conv_1d_ncw_cw",
-    results(result_tensors)
+    memo = ["(d0, d1, d2, d3)[s0, s1, s2, s3, s4, s5] -> (d0, d2, d1 * s3 + d3 * s5)", "(d0, d1, d2, d3)[s0, s1, s2, s3, s4, s5] -> (d2, d3)", "(d0, d1, d2, d3)[s0, s1, s2, s3, s4, s5] -> (d0, d2, d1)"],
+    binds(s3 = strides[0], s5 = dilations[0]),
+    body = "add(arg2, mul(cast_signed(arg0, arg2), cast_signed(arg1, arg2)))",
+    attrs(dilations, strides)
 )]
-pub struct DepthwiseConv1dNcwCw {
-    #[slot(inputs_ty)]
-    pub inputs: Vec<ValueId>,
-    #[slot(outputs_ty)]
-    pub outputs: Vec<ValueId>,
-    #[attr(name = "strides")]
-    pub strides: Option<Attribute<'static>>,
-    #[attr(name = "dilations")]
-    pub dilations: Option<Attribute<'static>>,
-    pub region: RegionId,
-    pub inputs_ty: Vec<Type<'static>>,
-    pub outputs_ty: Vec<Type<'static>>,
-    pub result_tensors: Vec<Type<'static>>,
-}
+pub struct DepthwiseConv1dNcwCw;

@@ -1,21 +1,11 @@
 use super::*;
 
-// TODO: 旧版为手写 custom 形式（Parse/Print），需手写 IRParse / IRPrint
-#[mlir::op(
+/// `linalg.depthwise_conv_2d_nchw_chw`（OpDSL）
+#[mlir::linalg_named(
     "linalg.depthwise_conv_2d_nchw_chw",
-    results(result_tensors)
+    memo = ["(d0, d1, d2, d3, d4, d5)[s0, s1, s2, s3, s4, s5, s6, s7, s8, s9] -> (d0, d3, d1 * s3 + d4 * s5, d2 * s7 + d5 * s9)", "(d0, d1, d2, d3, d4, d5)[s0, s1, s2, s3, s4, s5, s6, s7, s8, s9] -> (d3, d4, d5)", "(d0, d1, d2, d3, d4, d5)[s0, s1, s2, s3, s4, s5, s6, s7, s8, s9] -> (d0, d3, d1, d2)"],
+    binds(s3 = strides[0], s5 = dilations[0], s7 = strides[1], s9 = dilations[1]),
+    body = "add(arg2, mul(cast_signed(arg0, arg2), cast_signed(arg1, arg2)))",
+    attrs(dilations, strides)
 )]
-pub struct DepthwiseConv2dNchwChw {
-    #[slot(inputs_ty)]
-    pub inputs: Vec<ValueId>,
-    #[slot(outputs_ty)]
-    pub outputs: Vec<ValueId>,
-    #[attr(name = "strides")]
-    pub strides: Option<Attribute<'static>>,
-    #[attr(name = "dilations")]
-    pub dilations: Option<Attribute<'static>>,
-    pub region: RegionId,
-    pub inputs_ty: Vec<Type<'static>>,
-    pub outputs_ty: Vec<Type<'static>>,
-    pub result_tensors: Vec<Type<'static>>,
-}
+pub struct DepthwiseConv2dNchwChw;
