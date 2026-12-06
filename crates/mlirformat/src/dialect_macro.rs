@@ -110,7 +110,7 @@ mod tests {
         assert_eq!(dialect!(Ub).ops().len(), 2);
         assert_eq!(dialect!(Vector).ops().len(), 39);
         assert_eq!(dialect!(Llvm).ops().len(), 296);
-        assert_eq!(dialect!(Transform).ops().len(), 233);
+        assert_eq!(dialect!(Transform).ops().len(), 234);
         assert!(!dialect!(Aarch64).ops().is_empty());
         assert!(!dialect!(Riscv).ops().is_empty());
         assert!(!dialect!(X86).ops().is_empty());
