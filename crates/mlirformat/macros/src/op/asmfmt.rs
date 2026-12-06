@@ -1,7 +1,8 @@
 //! `asmfmt = ".."` 段：汇编格式（SPEC 6.8.1）在编译期解析，生成 `AsmParse` / `AsmPrint`。
 //!
 //! 元素同 `format`：字面量（第一个是助记符）、`$f`（交给字段类型读写）、可选组 `( .. $f^)?`。
-//! 寄存器 operand 读完整行后经 `read_reg` 连到当前值，寄存器结果经 `def_reg` 登记（含格式里没出现的，如条件标志）；
+//! 寄存器 operand 读完整行后经 `read_reg` 连到当前值，寄存器结果经 `def_reg` 登记（含格式里没出现的，如条件标志；
+//! 条件隐式 operand `#[dtype(reg = R, when = f)]` 在 `f` 成立时才接）；
 //! 没出现的单个 successor 是落空目标，取布局上的下一块。
 
 use proc_macro2::TokenStream;
@@ -48,6 +49,16 @@ pub fn track(s: &Schema) -> TokenStream {
             Role::Operand { var: Some(r) } if f.arity == Arity::One && s.by_ident(r).is_none() => {
                 let l = reg_local(f);
                 out.extend(quote!(__op.#id = p.read_reg(ssa, ::mlirformat::Reg::unit(&#l), ::mlirformat::Reg::to_type(#l));));
+            }
+            // 条件隐式 operand：条件成立才接上寄存器的当前值
+            Role::Operand { var: Some(r) } if f.when.is_some() => {
+                let w = &f.when;
+                out.extend(quote! {
+                    if ::mlirformat::ImpliesReg::implies_reg(&__op.#w) {
+                        let __d = <#r as ::core::default::Default>::default();
+                        __op.#id = ::core::option::Option::Some(p.read_reg(ssa, ::mlirformat::Reg::unit(&__d), ::mlirformat::Reg::to_type(__d)));
+                    }
+                });
             }
             _ => {}
         }

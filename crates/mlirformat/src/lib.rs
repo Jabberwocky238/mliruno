@@ -29,7 +29,7 @@ pub use fixup::{Fixup, FixupKind, Fixups, McOut, Target};
 pub use ir::{IR, IRParse, IRPrint};
 pub use mlirformat_macros as mlir;
 pub use prop::{Cases, PropSpec, PropValue};
-pub use machine::{AsmValue, McBits, Reg, UImm};
+pub use machine::{AsmValue, ImpliesReg, McBits, Reg, UImm};
 pub use mc::{McCursor, MC, MCParse, MCPrint};
 pub use registry::{Dialect, Dialects, OpTable, AsmUNO, McUNO, OpUNO};
 pub use ssacfg::{At, BlockOps, Def, Mapping, Preorder, Resource, SsaError, Use, SsaCfg};

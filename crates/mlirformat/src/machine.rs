@@ -53,6 +53,19 @@ pub trait Reg: Sized + Copy + Default {
     }
 }
 
+/// 条件隐式寄存器 operand 的条件：op 宏 `#[dtype(reg = R, when = f)]` 的字段 `f` 的类型实现它。
+/// 为真时 op 隐式读寄存器 `R`（读汇编 / 机器码时接上它的当前值），为假时没有这个 operand。
+/// 例如 riscv 浮点 op 的舍入模式为 `dyn` 时隐式读 `frm`（同 LLVM）。
+pub trait ImpliesReg {
+    fn implies_reg(&self) -> bool;
+}
+
+impl ImpliesReg for bool {
+    fn implies_reg(&self) -> bool {
+        *self
+    }
+}
+
 /// 汇编里的一个非寄存器操作数。
 pub trait AsmValue: Sized {
     fn asm_print(&self) -> Result<String, PrintError>;

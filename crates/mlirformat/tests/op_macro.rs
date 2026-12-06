@@ -1,8 +1,9 @@
 //! `#[mlir::op]` 代码生成的冒烟测试：一个与 `arith.addi` 同形状的 op、一个带枚举与推导结果类型的 op、
-//! 一个寄存器 op（`#[dtype(reg = ..)]` operand、`#[dtype]` 寄存器结果）。
+//! 一个寄存器 op（`#[dtype(reg = ..)]` operand、`#[dtype]` 寄存器结果）、一个带条件隐式寄存器 operand 的 op
+//! （`#[dtype(reg = .., when = ..)]`）。
 
 use mlircontext::{Attribute, Context, Traits, Type, ValueId};
-use mlirformat::dialects::aarch64::Gpr;
+use mlirformat::dialects::aarch64::{Gpr, Nzcv};
 use mlirformat::{mlir, Dialect, Dialects, OpTable};
 
 #[mlir::op("t.addi", format = "$lhs `,` $rhs (`overflow` `` $overflowFlags^)? attr-dict `:` type($result)", traits(IsCommutative, SameOperandsAndResultType))]
@@ -51,6 +52,18 @@ pub struct Madd {
     pub rd: Gpr,
 }
 
+/// `dynamic` 为真时隐式读 `flags`（同 riscv 浮点 op 的 `rm = dyn` 隐式读 `frm`）
+#[mlir::op("t.fsel", format = "$rn (`dyn` $dynamic^)? (`implicit` `(` $flags^ `)`)? attr-dict `:` type($rn) (`,` type($flags)^)? `->` type($rd)")]
+pub struct Fsel {
+    #[dtype(reg = Gpr)]
+    pub rn: ValueId,
+    pub dynamic: bool,
+    #[dtype(reg = Nzcv, when = dynamic)]
+    pub flags: Option<ValueId>,
+    #[dtype]
+    pub rd: Gpr,
+}
+
 #[derive(Default)]
 struct T {
     ops: OpTable,
@@ -75,6 +88,7 @@ fn dialects() -> Dialects {
     t.register_op::<Arg>();
     t.register_op::<Ret>();
     t.register_op::<Madd>();
+    t.register_op::<Fsel>();
     let mut d = Dialects::new();
     d.add(t);
     d
@@ -124,4 +138,12 @@ fn traits_bitmap() {
     assert!(ctx.has_trait(ir.op(ops[1]), Traits::IS_COMMUTATIVE));
     assert!(ctx.has_trait(ir.op(ops[1]), Traits::SAME_OPERANDS_AND_RESULT_TYPE));
     assert!(!ctx.has_trait(ir.op(ops[1]), Traits::IS_TERMINATOR));
+}
+
+#[test]
+fn conditional_implicit_operand() {
+    round_trip(
+        "%0 = t.arg : !aarch64.x<0>\n%1 = t.arg : !aarch64.nzcv\n%2 = t.fsel %0 dyn implicit(%1) : !aarch64.x<0>, !aarch64.nzcv -> !aarch64.x<2>\n%3 = t.fsel %0 : !aarch64.x<0> -> !aarch64.x<2>\nt.ret %2, %3 : !aarch64.x<2>, !aarch64.x<2>\n",
+        "%0 = \"t.arg\"() : () -> !aarch64.x<0>\n%1 = \"t.arg\"() : () -> !aarch64.nzcv\n%2 = \"t.fsel\"(%0, %1) <{dynamic}> : (!aarch64.x<0>, !aarch64.nzcv) -> !aarch64.x<2>\n%3 = \"t.fsel\"(%0) : (!aarch64.x<0>) -> !aarch64.x<2>\n\"t.ret\"(%2, %3) : (!aarch64.x<2>, !aarch64.x<2>) -> ()\n",
+    );
 }
