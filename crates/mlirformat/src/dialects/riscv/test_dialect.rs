@@ -66,7 +66,11 @@ fn registered() {
     // jalr 与 jr 同一编码族：rd 为 x0 的掩码更细，先试 jr
     let (jr, jalr) = (ds.kind_of("riscv.jr").unwrap(), ds.kind_of("riscv.jalr").unwrap());
     assert_eq!(ds.by_word("riscv", 0x0000_8067).collect::<Vec<_>>(), [jr, jalr]);
-    assert_eq!(ds.by_word("riscv", 0x0000_0053).count(), 0); // 浮点还没有
+    assert_eq!(ds.by_word("riscv", 0x0000_0001).count(), 0); // 压缩指令（C 扩展）还没有
+    // fsgnj.s 与它的别名 fmv.s 同一个 op；fgt.s 读成 flt.s
+    assert_eq!(ds.by_mnemonic("riscv", "fmv.s"), [ds.kind_of("riscv.fsgnj_s").unwrap()]);
+    assert_eq!(ds.by_mnemonic("riscv", "fgt.s"), [ds.kind_of("riscv.flt_s").unwrap()]);
+    assert_eq!(ds.by_mnemonic("riscv", "amoadd.w.aqrl"), [ds.kind_of("riscv.amoadd_w").unwrap()]);
 }
 
 /// 汇编 → SsaCfg → 机器码（与 llvm-mc 逐字节一致）/ 汇编 / IR 文字 → 读回
@@ -217,4 +221,55 @@ fn symbols() {
     let mr = m.create_region();
     parse_mc(&ds, "riscv", &ctx, &mut m, mr, &expect[..8]).unwrap();
     assert_eq!(print_asm(&ds, &ctx, &m, mr).unwrap(), "lui a0, 0\nmv a0, a0\n");
+}
+
+/// F / D / A 扩展：汇编 → 机器码（与 llvm-mc -mattr=+m,+a,+f,+d 逐字节一致）/ IR 文字 / 机器码读回
+#[test]
+fn fp_atomic() {
+    let src = "flw fa0, 8(a1)\nfld fa1, -16(sp)\nfadd.s fa2, fa0, fa0\nfmul.d fa3, fa1, fa1, rtz\nfmadd.d fa4, fa3, fa1, fa1\n\
+               fcvt.d.s fa5, fa2\nfcvt.w.d a2, fa5, rtz\nfcvt.d.w fa6, a2\nfmv.d ft0, fa6\nfneg.s ft1, fa2\nfgt.d a3, fa5, fa4\n\
+               fclass.d a4, ft0\nfmv.x.d a5, ft0\nfmv.w.x ft2, a5\nfsd ft0, 0(a0)\nfsw ft2, 4(a0)\nlr.d.aq a6, (a0)\n\
+               sc.d.rl a7, a6, (a0)\namoadd.w.aqrl t0, a7, (a0)\namomaxu.d zero, t0, (a0)\n";
+    // llvm-mc 打印的写法：fgt 换成源对调的 flt
+    let printed = src.replace("fgt.d a3, fa5, fa4", "flt.d a3, fa4, fa5");
+    let expect = words(&[
+        0x0085_A507, 0xFF01_3587, 0x00A5_7653, 0x12B5_96D3, 0x5AB6_F743, 0x4206_07D3, 0xC207_9653, 0xD206_0853, 0x2308_0053,
+        0x20C6_10D3, 0xA2F7_16D3, 0xE200_1753, 0xE200_07D3, 0xF007_8153, 0x0005_3027, 0x0025_2227, 0x1405_382F, 0x1B05_38AF,
+        0x0715_22AF, 0xE055_302F,
+    ]);
+    let ctx = Context::new();
+    let ds = dialects();
+    let mut ssa = SsaCfg::new();
+    let r = in_func(&mut ssa, |s, r| {
+        parse_asm(&ds, "riscv", &ctx, s, r, src).unwrap();
+    });
+    let entry = ssa.blocks(r)[0];
+    let ops: Vec<_> = ssa.block_ops(entry).collect();
+    // 数据流：fadd.s 两个源都是 flw 的结果；fcvt.w.d 的结果（通用寄存器）进 fcvt.d.w
+    let fadd = ssa.get::<FaddS>(ops[2]).unwrap();
+    assert_eq!((fadd.rs1, fadd.rs2, fadd.rm), (ssa.result(ops[0], 0), ssa.result(ops[0], 0), 7));
+    assert_eq!(ssa.get::<FcvtDW>(ops[7]).unwrap().rs1, ssa.result(ops[6], 0));
+    let flt = ssa.get::<FltD>(ops[10]).unwrap();
+    assert_eq!((flt.rs1, flt.rs2), (ssa.result(ops[4], 0), ssa.result(ops[5], 0)));
+    assert_eq!(mc_bytes(&ds, &ctx, &ssa, r), expect);
+    assert_eq!(print_asm(&ds, &ctx, &ssa, r).unwrap(), printed);
+
+    let ir = print(&ds, &ctx, &ssa, false);
+    assert!(ir.contains("[rm = 1] : !riscv.f<11>, !riscv.f<11> -> !riscv.f<13>"), "{ir}");
+    assert!(ir.contains("riscv.lr_d %") && ir.contains("[aq = 1] : !riscv.x<10> -> !riscv.x<16>"), "{ir}");
+    let back = parse(&ds, &ctx, &ir).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    assert_eq!(print(&ds, &ctx, &back, false), ir);
+    let br = func_body(&back);
+    assert_eq!(mc_bytes(&ds, &ctx, &back, br), expect);
+
+    let mut m = SsaCfg::new();
+    let mr = in_func(&mut m, |s, r| {
+        parse_mc(&ds, "riscv", &ctx, s, r, &expect).unwrap();
+    });
+    assert_eq!(print_asm(&ds, &ctx, &m, mr).unwrap(), printed);
+    assert_eq!(mc_bytes(&ds, &ctx, &m, mr), expect);
+    // 保留的舍入模式 5 读不进来
+    let mut bad = SsaCfg::new();
+    let br = bad.create_region();
+    assert!(parse_mc(&ds, "riscv", &ctx, &mut bad, br, &words(&[0x00A5_5653])).is_err());
 }

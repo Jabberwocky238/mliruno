@@ -21,7 +21,7 @@ pub struct Sw {
     pub offset: Lo12,
 }
 
-const FORM: Form = Form { op: "riscv.sw", mnemonic: "sw", funct3: 2, store: true };
+const FORM: Form = Form { op: "riscv.sw", mnemonic: "sw", funct3: 2, store: true, fp: false };
 
 impl From<Fields> for Sw {
     fn from(f: Fields) -> Self {

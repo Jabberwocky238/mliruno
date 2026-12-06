@@ -22,7 +22,7 @@ pub struct Ld {
     pub offset: Lo12,
 }
 
-const FORM: Form = Form { op: "riscv.ld", mnemonic: "ld", funct3: 3, store: false };
+const FORM: Form = Form { op: "riscv.ld", mnemonic: "ld", funct3: 3, store: false, fp: false };
 
 impl From<Fields> for Ld {
     fn from(f: Fields) -> Self {

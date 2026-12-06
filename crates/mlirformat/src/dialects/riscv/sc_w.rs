@@ -1,0 +1,118 @@
+//! `riscv.sc_w`：SC.W：条件存字（成功 rd 为 0），`sc.w rd, rs2, (rs1)`。
+//!
+//! 编码与共用实现见 `amo.rs`。
+
+use alloc::string::String;
+
+use mlircontext::{Context, Op, Operation, OperationState, ValueId};
+
+use super::amo::{Fields, Form};
+use super::reg::Gpr;
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
+
+/// SC.W：条件存字
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ScW {
+    /// 数据 rs2
+    pub rs2: ValueId,
+    /// 地址 rs1
+    pub rs1: ValueId,
+    /// 结果 rd 的寄存器
+    pub rd: Gpr,
+    /// 获取定序（`.aq`）
+    pub aq: bool,
+    /// 释放定序（`.rl`）
+    pub rl: bool,
+}
+
+const FORM: Form = Form { op: "riscv.sc_w", mnemonic: "sc.w", funct5: 0x3, double: false, lr: false };
+
+impl From<Fields> for ScW {
+    fn from(f: Fields) -> Self {
+        Self { rs2: f.rs2, rs1: f.rs1, rd: f.rd, aq: f.aq, rl: f.rl }
+    }
+}
+
+impl ScW {
+    fn fields(&self) -> Fields {
+        Fields { rs2: self.rs2, rs1: self.rs1, rd: self.rd, aq: self.aq, rl: self.rl }
+    }
+}
+
+impl<'a> Op<'a> for ScW {
+    const NAME: &str = "sc_w";
+    const DIALECT: &str = "riscv";
+
+    fn state(&self) -> OperationState<'a> {
+        FORM.state(&self.fields())
+    }
+}
+
+impl<'a> TryFrom<&Operation<'a>> for ScW {
+    type Error = ();
+
+    fn try_from(op: &Operation<'a>) -> Result<Self, ()> {
+        FORM.try_from(op).map(Self::from)
+    }
+}
+
+impl<'a> IRParse<'a> for ScW {
+    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+        FORM.ir_parse(ssa, p).map(Self::from)
+    }
+}
+
+impl IRPrint for ScW {
+    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
+        FORM.ir_print(&self.fields(), ssa, p)
+    }
+}
+
+impl<'a> AsmParse<'a> for ScW {
+    const MNEMONICS: &'static [&'static str] = &["sc.w", "sc.w.aq", "sc.w.rl", "sc.w.aqrl"];
+
+    fn asm_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
+        FORM.asm_parse(ssa, p).map(Self::from)
+    }
+}
+
+impl AsmPrint for ScW {
+    fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
+        FORM.asm_print(&self.fields(), ssa)
+    }
+}
+
+impl<'a> MCParse<'a> for ScW {
+    const MATCH: &'static [(u64, u64)] = &[FORM.pattern()];
+
+    fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
+        FORM.mc_parse(ssa, p).map(Self::from)
+    }
+}
+
+impl MCPrint for ScW {
+    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+        out.u32_le(FORM.mc_print(&self.fields(), ssa)?);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::test_util::{check_asm_mc, rejects_asm};
+    use super::*;
+
+    /// 参考编码来自 llvm-mc -triple=riscv64 -mattr=+m,+a,+f,+d -show-encoding
+    #[test]
+    fn encodings() {
+        check_asm_mc::<ScW>(&[
+            ("sc.w a0, a2, (a1)", 0x18C5_A52F),
+            ("sc.w.aqrl a0, a2, (a1)", 0x1EC5_A52F),
+        ]);
+    }
+
+    #[test]
+    fn rejects() {
+        rejects_asm::<ScW>(&["sc.w a0, (a1)"]);
+    }
+}

@@ -1,4 +1,5 @@
-//! 通用寄存器类型：`!riscv.x`（虚拟），`!riscv.x<5>`（物理，即 x5 / `t0`）。
+//! 寄存器类型：通用寄存器 `!riscv.x`（虚拟）/ `!riscv.x<5>`（物理，即 x5 / `t0`），
+//! 浮点寄存器 `!riscv.f` / `!riscv.f<10>`（即 f10 / `fa0`）。
 //!
 //! 寄存器放在值的类型上（SPEC 6.7）：寄存器分配只改值的类型，op 本身不变。
 //! 读的位宽由 op 决定：`add` 读满 XLEN，`addw` 读低 32 位，同一个值不必转换。
@@ -12,12 +13,41 @@ use mlircontext::{Attribute, Extended, Str, Type, TypeTrait};
 
 /// 通用寄存器类型名
 const X: &str = "riscv.x";
+/// 浮点寄存器类型名
+const F: &str = "riscv.f";
 
 /// ABI 名，下标即编号（汇编打印用这些名字，同 llvm-mc）
 const ABI: [&str; 32] = [
     "zero", "ra", "sp", "gp", "tp", "t0", "t1", "t2", "s0", "s1", "a0", "a1", "a2", "a3", "a4", "a5", "a6", "a7", "s2", "s3", "s4", "s5",
     "s6", "s7", "s8", "s9", "s10", "s11", "t3", "t4", "t5", "t6",
 ];
+
+/// 浮点寄存器的 ABI 名
+const FABI: [&str; 32] = [
+    "ft0", "ft1", "ft2", "ft3", "ft4", "ft5", "ft6", "ft7", "fs0", "fs1", "fa0", "fa1", "fa2", "fa3", "fa4", "fa5", "fa6", "fa7", "fs2", "fs3",
+    "fs4", "fs5", "fs6", "fs7", "fs8", "fs9", "fs10", "fs11", "ft8", "ft9", "ft10", "ft11",
+];
+
+/// 浮点寄存器的单元从这里起（与通用寄存器不重叠）
+const F_UNIT: u32 = 32;
+
+/// 一类寄存器（通用 / 浮点）：op 的寄存器字段按类取用
+pub(super) trait Reg: Copy + Default + Eq + core::fmt::Debug {
+    /// 类型名（`riscv.x`）
+    const TYPE: &'static str;
+    /// 物理寄存器 `n`
+    fn phys(n: u8) -> Self;
+    fn num(&self) -> Option<u8>;
+    /// 读寄存器时的单元
+    fn unit(&self) -> u32;
+    /// 写寄存器时的单元（`None`：丢弃）
+    fn def_unit(&self) -> Option<u32>;
+    /// 汇编名；虚拟寄存器返回 `None`
+    fn asm_name(&self) -> Option<&'static str>;
+    fn from_asm(s: &str) -> Option<Self>;
+    fn ty<'a>(self) -> Type<'a>;
+    fn from_ty(t: &Type<'_>) -> Result<Self, ()>;
+}
 
 /// 通用寄存器：编号（`None` 为尚未分配的虚拟寄存器）。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -75,45 +105,166 @@ impl Gpr {
     }
 }
 
+/// `!<name>` 或 `!<name><n>` 的编号
+fn num_of(t: &Type<'_>, name: &str) -> Result<Option<u8>, ()> {
+    let Type::Extended(e) = t else { return Err(()) };
+    if &*e.name != name {
+        return Err(());
+    }
+    // 编号或在 params 里（API 构造），或按原文在 body 里（IR 文字读入：`<5>`）
+    let lit = match (e.params.as_slice(), e.body.as_deref()) {
+        ([], None) => None,
+        ([Attribute::Int { lit, .. }], None) => Some(&**lit),
+        ([], Some(b)) => Some(b.strip_prefix('<').and_then(|b| b.strip_suffix('>')).unwrap_or(b).trim()),
+        _ => return Err(()),
+    };
+    let num = match lit {
+        None => None,
+        Some(lit) => {
+            let n: u8 = lit.parse().map_err(|_| ())?;
+            if n > 31 {
+                return Err(());
+            }
+            Some(n)
+        }
+    };
+    Ok(num)
+}
+
+/// 编号为 `num` 的 `!<name>` 类型
+fn type_of<'a>(name: &'a str, num: Option<u8>) -> Type<'a> {
+    let params = match num {
+        Some(n) => vec![Attribute::Int {
+            lit: Str::from(format!("{n}")),
+            ty: None,
+        }],
+        None => vec![],
+    };
+    Type::Extended(Box::new(Extended { name: Str::from(name), body: None, params }))
+}
+
 impl TryFrom<&Type<'_>> for Gpr {
     type Error = ();
 
     fn try_from(t: &Type<'_>) -> Result<Self, ()> {
-        let Type::Extended(e) = t else { return Err(()) };
-        if &*e.name != X {
-            return Err(());
-        }
-        // 编号或在 params 里（API 构造），或按原文在 body 里（IR 文字读入：`<5>`）
-        let lit = match (e.params.as_slice(), e.body.as_deref()) {
-            ([], None) => None,
-            ([Attribute::Int { lit, .. }], None) => Some(&**lit),
-            ([], Some(b)) => Some(b.strip_prefix('<').and_then(|b| b.strip_suffix('>')).unwrap_or(b).trim()),
-            _ => return Err(()),
-        };
-        let num = match lit {
-            None => None,
-            Some(lit) => {
-                let n: u8 = lit.parse().map_err(|_| ())?;
-                if n > 31 {
-                    return Err(());
-                }
-                Some(n)
-            }
-        };
-        Ok(Self { num })
+        num_of(t, X).map(|num| Self { num })
     }
 }
 
 impl From<Gpr> for Type<'_> {
     fn from(r: Gpr) -> Self {
-        let params = match r.num {
-            Some(n) => vec![Attribute::Int {
-                lit: Str::from(format!("{n}")),
-                ty: None,
-            }],
-            None => vec![],
-        };
-        Type::Extended(Box::new(Extended { name: Str::from(X), body: None, params }))
+        type_of(X, r.num)
+    }
+}
+
+impl Reg for Gpr {
+    const TYPE: &'static str = X;
+
+    fn phys(n: u8) -> Self {
+        Self::x(n)
+    }
+
+    fn num(&self) -> Option<u8> {
+        self.num
+    }
+
+    fn unit(&self) -> u32 {
+        Gpr::unit(self)
+    }
+
+    fn def_unit(&self) -> Option<u32> {
+        Gpr::def_unit(self)
+    }
+
+    fn asm_name(&self) -> Option<&'static str> {
+        Gpr::asm_name(self)
+    }
+
+    fn from_asm(s: &str) -> Option<Self> {
+        Gpr::from_asm(s)
+    }
+
+    fn ty<'a>(self) -> Type<'a> {
+        self.into()
+    }
+
+    fn from_ty(t: &Type<'_>) -> Result<Self, ()> {
+        Self::try_from(t)
+    }
+}
+
+/// 浮点寄存器（F / D 扩展）：编号（`None` 为虚拟寄存器）。单精度 op 读写低 32 位（NaN-boxing）。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Fpr {
+    /// 物理编号 0..=31；`None`：虚拟寄存器
+    pub num: Option<u8>,
+}
+
+impl TypeTrait for Fpr {}
+
+impl Fpr {
+    /// 物理寄存器 `f<n>`
+    pub const fn f(n: u8) -> Self {
+        Self { num: Some(n) }
+    }
+}
+
+impl TryFrom<&Type<'_>> for Fpr {
+    type Error = ();
+
+    fn try_from(t: &Type<'_>) -> Result<Self, ()> {
+        num_of(t, F).map(|num| Self { num })
+    }
+}
+
+impl From<Fpr> for Type<'_> {
+    fn from(r: Fpr) -> Self {
+        type_of(F, r.num)
+    }
+}
+
+impl Reg for Fpr {
+    const TYPE: &'static str = F;
+
+    fn phys(n: u8) -> Self {
+        Self::f(n)
+    }
+
+    fn num(&self) -> Option<u8> {
+        self.num
+    }
+
+    fn unit(&self) -> u32 {
+        self.num.map_or(u32::MAX - 1, |n| F_UNIT + u32::from(n))
+    }
+
+    fn def_unit(&self) -> Option<u32> {
+        Some(Reg::unit(self))
+    }
+
+    fn asm_name(&self) -> Option<&'static str> {
+        self.num.map(|n| FABI[usize::from(n & 31)])
+    }
+
+    /// ABI 名或 `f<n>`
+    fn from_asm(s: &str) -> Option<Self> {
+        if let Some(n) = FABI.iter().position(|a| *a == s) {
+            return Some(Self::f(n as u8));
+        }
+        let digits = s.strip_prefix('f')?;
+        if digits.is_empty() || (digits.len() > 1 && digits.starts_with('0')) {
+            return None;
+        }
+        let n: u8 = digits.parse().ok()?;
+        (n <= 31).then_some(Self::f(n))
+    }
+
+    fn ty<'a>(self) -> Type<'a> {
+        self.into()
+    }
+
+    fn from_ty(t: &Type<'_>) -> Result<Self, ()> {
+        Self::try_from(t)
     }
 }
 
@@ -141,5 +292,19 @@ mod tests {
         let v: Type<'_> = Gpr::default().into();
         assert_eq!(format!("{v}"), "!riscv.x");
         assert_eq!(Gpr::try_from(&v), Ok(Gpr::default()));
+        let f: Type<'_> = Fpr::f(10).into();
+        assert_eq!(format!("{f}"), "!riscv.f<10>");
+        assert_eq!(Fpr::try_from(&f), Ok(Fpr::f(10)));
+        assert_eq!(Gpr::try_from(&f), Err(()));
+    }
+
+    #[test]
+    fn fp_names() {
+        assert_eq!(Fpr::from_asm("fa0"), Some(Fpr::f(10)));
+        assert_eq!(Fpr::from_asm("f31"), Some(Fpr::f(31)));
+        assert_eq!(Fpr::from_asm("fs11"), Some(Fpr::f(27)));
+        assert_eq!(Fpr::from_asm("a0"), None);
+        assert_eq!(Fpr::f(8).asm_name(), Some("fs0"));
+        assert_ne!(Reg::unit(&Fpr::f(0)), Gpr::ZERO.unit());
     }
 }

@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{Attribute, NamedAttr, Operation, Str, Type, ValueId};
 
-use super::reg::Gpr;
+use super::reg::{Gpr, Reg};
 use super::symbol::Symbol;
 use crate::{AsmCursor, Cursor, ParseError, PrintError, Printer, SsaCfg};
 
@@ -42,6 +42,35 @@ pub(super) fn phys(g: Gpr, op: &str) -> Result<u32, PrintError> {
 /// 汇编名；虚拟寄存器报错
 pub(super) fn name(g: Gpr, op: &str) -> Result<&'static str, PrintError> {
     g.asm_name().ok_or_else(|| PrintError::new(format!("{op}: 虚拟寄存器尚未分配")))
+}
+
+/// 值 `v` 的 `R` 类寄存器（取自它的类型）
+pub(super) fn reg_of<R: Reg>(ssa: &SsaCfg<'_>, v: ValueId, op: &str) -> Result<R, PrintError> {
+    R::from_ty(ssa.value_type(v)).map_err(|()| PrintError::new(format!("{op}: 操作数不是 !{}", R::TYPE)))
+}
+
+/// `R` 类寄存器的物理编号；虚拟寄存器报错
+pub(super) fn reg_phys<R: Reg>(r: R, op: &str) -> Result<u32, PrintError> {
+    r.num().map(u32::from).ok_or_else(|| PrintError::new(format!("{op}: 虚拟寄存器尚未分配")))
+}
+
+/// `R` 类寄存器的汇编名；虚拟寄存器报错
+pub(super) fn reg_name<R: Reg>(r: R, op: &str) -> Result<&'static str, PrintError> {
+    r.asm_name().ok_or_else(|| PrintError::new(format!("{op}: 虚拟寄存器尚未分配")))
+}
+
+/// 汇编里读一个 `R` 类寄存器名
+pub(super) fn asm_reg<R: Reg>(p: &mut AsmCursor<'_>) -> Result<R, ParseError> {
+    let w = p.word()?;
+    R::from_asm(w).map_or_else(|| p.err(format!("寄存器 `{w}` 无效")), Ok)
+}
+
+/// 期待的结果类型：一个 `R` 类寄存器
+pub(super) fn reg_result<R: Reg>(types: &[Type<'_>]) -> Result<R, ()> {
+    match types {
+        [rd] => R::from_ty(rd),
+        _ => Err(()),
+    }
 }
 
 /// 汇编里读一个通用寄存器名
