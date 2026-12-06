@@ -19,7 +19,7 @@ pub struct Fsqrt {
     pub rd: Fpr,
 }
 
-const FORM: Form = Form { op: "aarch64.fsqrt", mnemonic: "fsqrt", opcode: 3, convert: false };
+const FORM: Form = Form { op: "aarch64.fsqrt", mnemonic: "fsqrt", opcode: 3, convert: false, frint: false };
 
 impl From<Fields> for Fsqrt {
     fn from(f: Fields) -> Self {

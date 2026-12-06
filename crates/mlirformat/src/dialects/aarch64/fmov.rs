@@ -19,7 +19,7 @@ pub struct Fmov {
     pub rd: Fpr,
 }
 
-const FORM: Form = Form { op: "aarch64.fmov", mnemonic: "fmov", opcode: 0, convert: false };
+const FORM: Form = Form { op: "aarch64.fmov", mnemonic: "fmov", opcode: 0, convert: false, frint: false };
 
 impl From<Fields> for Fmov {
     fn from(f: Fields) -> Self {

@@ -21,7 +21,7 @@ pub struct FmovToFp {
     pub wide: bool,
 }
 
-const FORM: Form = Form { op: "aarch64.fmov_to_fp", mnemonic: "fmov", opcode: 7, fmov: true };
+const FORM: Form = Form { op: "aarch64.fmov_to_fp", fmov: true };
 
 impl From<Fields> for FmovToFp {
     fn from(f: Fields) -> Self {
@@ -31,7 +31,7 @@ impl From<Fields> for FmovToFp {
 
 impl FmovToFp {
     fn fields(&self) -> Fields {
-        Fields { rn: self.rn, rd: self.rd, wide: self.wide }
+        Fields { rn: self.rn, rd: self.rd, wide: self.wide, ..Fields::default() }
     }
 }
 
@@ -79,7 +79,7 @@ impl AsmPrint for FmovToFp {
 }
 
 impl<'a> MCParse<'a> for FmovToFp {
-    const MATCH: &'static [(u64, u64)] = &[FORM.pattern()];
+    const MATCH: &'static [(u64, u64)] = &[FORM.pattern(0)];
 
     fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
         FORM.mc_parse(ssa, p).map(Self::from)

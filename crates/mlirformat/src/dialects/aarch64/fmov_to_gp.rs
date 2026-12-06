@@ -22,7 +22,7 @@ pub struct FmovToGp {
     pub from: FpSize,
 }
 
-const FORM: Form = Form { op: "aarch64.fmov_to_gp", mnemonic: "fmov", opcode: 6, fmov: true };
+const FORM: Form = Form { op: "aarch64.fmov_to_gp", fmov: true };
 
 impl From<Fields> for FmovToGp {
     fn from(f: Fields) -> Self {
@@ -32,7 +32,7 @@ impl From<Fields> for FmovToGp {
 
 impl FmovToGp {
     fn fields(&self) -> Fields {
-        Fields { rn: self.rn, rd: self.rd, from: self.from }
+        Fields { rn: self.rn, rd: self.rd, from: self.from, ..Fields::default() }
     }
 }
 
@@ -80,7 +80,7 @@ impl AsmPrint for FmovToGp {
 }
 
 impl<'a> MCParse<'a> for FmovToGp {
-    const MATCH: &'static [(u64, u64)] = &[FORM.pattern()];
+    const MATCH: &'static [(u64, u64)] = &[FORM.pattern(0)];
 
     fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
         FORM.mc_parse(ssa, p).map(Self::from)

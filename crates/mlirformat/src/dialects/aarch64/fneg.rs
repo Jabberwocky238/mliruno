@@ -19,7 +19,7 @@ pub struct Fneg {
     pub rd: Fpr,
 }
 
-const FORM: Form = Form { op: "aarch64.fneg", mnemonic: "fneg", opcode: 2, convert: false };
+const FORM: Form = Form { op: "aarch64.fneg", mnemonic: "fneg", opcode: 2, convert: false, frint: false };
 
 impl From<Fields> for Fneg {
     fn from(f: Fields) -> Self {

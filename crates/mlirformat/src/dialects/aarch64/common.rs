@@ -249,6 +249,49 @@ pub(super) fn gpr_result(types: &[Type<'_>], flags: bool) -> Result<Gpr, ()> {
     }
 }
 
+/// 浮点舍入方式：助记符末尾的字母（`fcvtzs` 的 `z`、`frintm` 的 `m`）。`fcvt_int` 只用前五种。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Round {
+    /// `n`：最近，偶数优先
+    #[default]
+    N,
+    /// `p`：向正无穷
+    P,
+    /// `m`：向负无穷
+    M,
+    /// `z`：向零
+    Z,
+    /// `a`：最近，远离零
+    A,
+    /// `x`：按 FPCR，不精确时报异常（只有 `frint`）
+    X,
+    /// `i`：按 FPCR（只有 `frint`）
+    I,
+}
+
+/// 舍入方式与字母，下标即 IR 属性 `round` 的值
+const ROUNDS: [(Round, char); 7] = [(Round::N, 'n'), (Round::P, 'p'), (Round::M, 'm'), (Round::Z, 'z'), (Round::A, 'a'), (Round::X, 'x'), (Round::I, 'i')];
+
+impl Round {
+    /// 助记符里的字母
+    pub(super) fn letter(self) -> char {
+        ROUNDS[self as usize].1
+    }
+
+    pub(super) fn from_letter(c: char) -> Option<Self> {
+        ROUNDS.iter().find(|r| r.1 == c).map(|r| r.0)
+    }
+
+    /// IR 属性 `round` 的值
+    pub(super) fn index(self) -> i128 {
+        self as i128
+    }
+
+    pub(super) fn from_index(i: i128) -> Option<Self> {
+        usize::try_from(i).ok().and_then(|i| ROUNDS.get(i)).map(|r| r.0)
+    }
+}
+
 /// 移位种类名，下标即编码：0 lsl，1 lsr，2 asr，3 ror
 pub(super) const SHIFTS: [&str; 4] = ["lsl", "lsr", "asr", "ror"];
 

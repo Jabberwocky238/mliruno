@@ -22,7 +22,7 @@ pub struct Fcvt {
     pub from: FpSize,
 }
 
-const FORM: Form = Form { op: "aarch64.fcvt", mnemonic: "fcvt", opcode: 0b000100, convert: true };
+const FORM: Form = Form { op: "aarch64.fcvt", mnemonic: "fcvt", opcode: 0b000100, convert: true, frint: false };
 
 impl From<Fields> for Fcvt {
     fn from(f: Fields) -> Self {
@@ -32,7 +32,7 @@ impl From<Fields> for Fcvt {
 
 impl Fcvt {
     fn fields(&self) -> Fields {
-        Fields { rn: self.rn, rd: self.rd, from: self.from }
+        Fields { rn: self.rn, rd: self.rd, from: self.from, ..Fields::default() }
     }
 }
 

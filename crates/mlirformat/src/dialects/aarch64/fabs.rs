@@ -19,7 +19,7 @@ pub struct Fabs {
     pub rd: Fpr,
 }
 
-const FORM: Form = Form { op: "aarch64.fabs", mnemonic: "fabs", opcode: 1, convert: false };
+const FORM: Form = Form { op: "aarch64.fabs", mnemonic: "fabs", opcode: 1, convert: false, frint: false };
 
 impl From<Fields> for Fabs {
     fn from(f: Fields) -> Self {

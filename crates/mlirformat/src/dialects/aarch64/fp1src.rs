@@ -1,4 +1,4 @@
-//! 标量浮点单源运算一族的共用实现：`fmov`（寄存器）、`fabs`、`fneg`、`fsqrt`、`frint*`、`fcvt`。不是 op。
+//! 标量浮点单源运算一族的共用实现：`fmov`（寄存器）、`fabs`、`fneg`、`fsqrt`、`frint`、`fcvt`。不是 op。
 //!
 //! ```text
 //! 31    24 23  22 21 20      15 14   10 9   5 4   0
@@ -8,8 +8,10 @@
 //! - ftype 同 `fp2src.rs`，是源的宽度。opcode：000000 FMOV，000001 FABS，000010 FNEG，000011 FSQRT，
 //!   0001xx FCVT（xx 为目的宽度，编码同 ftype），001000 FRINTN，001001 FRINTP，001010 FRINTM，001011 FRINTZ，
 //!   001100 FRINTA，001110 FRINTX，001111 FRINTI。
+//! - `frint` 是一个 op：舍入方式是参数（属性 `round`，见 [`Round`]），助记符为 `frint` 加舍入字母。
 //! - 除 `fcvt` 外源与结果同宽，宽度取自结果的类型；`fcvt` 的源宽度不同于结果，记在属性 `from`（位数）里。
-//! - IR 文字：` %n : !aarch64.d<1> -> !aarch64.d<0>`；`fcvt`：` %n [from = 32] : !aarch64.s<1> -> !aarch64.d<0>`
+//! - IR 文字：` %n : !aarch64.d<1> -> !aarch64.d<0>`；`fcvt`：` %n [from = 32] : !aarch64.s<1> -> !aarch64.d<0>`；
+//!   `frint`：` %n [round = 2] : !aarch64.d<1> -> !aarch64.d<0>`
 
 use alloc::format;
 use alloc::string::String;
@@ -17,7 +19,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{Operation, OperationState, Type, ValueId};
 
-use super::common::{IrParts, asm_fpr, fname, fphys, fpr_read, fpr_result, int, int_attr, ir_parse, ir_print};
+use super::common::{IrParts, Round, asm_fpr, fname, fphys, fpr_read, fpr_result, int, int_attr, ir_parse, ir_print};
 use super::reg::{FpSize, Fpr};
 use crate::{AsmCursor, Cursor, McCursor, ParseError, PrintError, Printer, SsaCfg};
 
@@ -30,7 +32,12 @@ pub(super) struct Form {
     pub(super) opcode: u32,
     /// `fcvt`：源与结果宽度不同
     pub(super) convert: bool,
+    /// `frint`：opcode 由舍入方式定（`opcode` 不用）
+    pub(super) frint: bool,
 }
+
+/// `frint` 各舍入方式的 opcode，下标同 [`Round`]
+const FRINT: [u32; 7] = [0b001000, 0b001001, 0b001010, 0b001011, 0b001100, 0b001110, 0b001111];
 
 /// 各成员共有的字段
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -39,6 +46,8 @@ pub(super) struct Fields {
     pub(super) rd: Fpr,
     /// 源的宽度（只有 `fcvt` 与结果不同）
     pub(super) from: FpSize,
+    /// 舍入方式（只有 `frint` 用）
+    pub(super) round: Round,
 }
 
 impl Form {
@@ -52,6 +61,52 @@ impl Form {
 
     pub(super) const fn pattern(&self) -> (u64, u64) {
         (self.mask() as u64, self.bits() as u64)
+    }
+
+    /// `frint` 的第 `i` 个判定表项（舍入方式下标）
+    pub(super) const fn frint_pattern(&self, i: usize) -> (u64, u64) {
+        (self.mask() as u64, (0x1E20_4000 | FRINT[i] << 15) as u64)
+    }
+
+    /// 本条的固定位（`frint` 按舍入方式）
+    fn bits_of(&self, f: &Fields) -> u32 {
+        if self.frint { 0x1E20_4000 | FRINT[f.round as usize] << 15 } else { self.bits() }
+    }
+
+    fn mnemonic(&self, f: &Fields) -> String {
+        if self.frint { format!("frint{}", f.round.letter()) } else { String::from(self.mnemonic) }
+    }
+
+    fn attrs(&self, f: &Fields) -> Vec<(&'static str, i128)> {
+        if self.convert {
+            alloc::vec![("from", f.from.bits().into())]
+        } else if self.frint {
+            alloc::vec![("round", f.round.index())]
+        } else {
+            Vec::new()
+        }
+    }
+
+    fn attr_names(&self) -> &'static [&'static str] {
+        if self.convert {
+            &["from"]
+        } else if self.frint {
+            &["round"]
+        } else {
+            &[]
+        }
+    }
+
+    /// 由属性值（按 [`Self::attrs`] 的次序）取回（源宽度，舍入方式）
+    fn from_attrs(&self, rd: Fpr, attrs: &[i128]) -> Result<(FpSize, Round), &'static str> {
+        if self.convert {
+            let s = u32::try_from(attrs[0]).ok().and_then(FpSize::from_bits).ok_or("from 只能是 16 / 32 / 64")?;
+            Ok((s, Round::default()))
+        } else if self.frint {
+            Ok((rd.size, Round::from_index(attrs[0]).ok_or("round 超出范围")?))
+        } else {
+            Ok((rd.size, Round::default()))
+        }
     }
 
     /// 源的实际宽度：只有 `fcvt` 取 `from`，其余与结果同宽
@@ -71,9 +126,7 @@ impl Form {
 
     pub(super) fn state<'a>(&self, f: &Fields) -> OperationState<'a> {
         let mut st = OperationState::default().operand(f.rn).result(f.rd.into());
-        if self.convert {
-            st.attrs.push(int("from", f.from.bits().into()));
-        }
+        st.attrs.extend(self.attrs(f).into_iter().map(|(k, v)| int(k, v as i64)));
         st
     }
 
@@ -83,36 +136,39 @@ impl Form {
         }
         let &[rn] = op.operands() else { return Err(()) };
         let rd = fpr_result(op.result_types())?;
-        let from = if self.convert { u32::try_from(int_attr(op, "from")?).ok().and_then(FpSize::from_bits).ok_or(())? } else { rd.size };
-        let f = Fields { rn, rd, from };
+        let attrs = self.attr_names().iter().map(|n| int_attr(op, n).map(i128::from)).collect::<Result<Vec<_>, ()>>()?;
+        let (from, round) = self.from_attrs(rd, &attrs).map_err(|_| ())?;
+        let f = Fields { rn, rd, from, round };
         self.check(&f).map_err(|_| ())?;
         Ok(f)
     }
 
     pub(super) fn ir_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Fields, ParseError> {
-        let IrParts { operands, attrs, results } = ir_parse(ssa, p, 1, if self.convert { &["from"] } else { &[] })?;
+        let IrParts { operands, attrs, results } = ir_parse(ssa, p, 1, self.attr_names())?;
         let Ok(rd) = fpr_result(&results) else { return p.err("结果必须是 !aarch64.h / s / d") };
-        let from = if self.convert {
-            let Some(s) = u32::try_from(attrs[0]).ok().and_then(FpSize::from_bits) else { return p.err("from 只能是 16 / 32 / 64") };
-            s
-        } else {
-            rd.size
-        };
-        let f = Fields { rn: operands[0], rd, from };
+        let (from, round) = self.from_attrs(rd, &attrs).or_else(|e| p.err(e))?;
+        let f = Fields { rn: operands[0], rd, from, round };
         self.check(&f).or_else(|e| p.err(e))?;
         Ok(f)
     }
 
     pub(super) fn ir_print(&self, f: &Fields, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let bits = i128::from(f.from.bits());
-        let attrs: &[(&str, i128)] = if self.convert { &[("from", bits)] } else { &[] };
-        ir_print(ssa, p, &[f.rn], attrs, &[Type::from(f.rd)])
+        ir_print(ssa, p, &[f.rn], &self.attrs(f), &[Type::from(f.rd)])
     }
 
     pub(super) fn asm_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Fields, ParseError> {
-        if p.word()? != self.mnemonic {
+        let m = p.word()?;
+        let round = if self.frint {
+            let mut cs = m.strip_prefix("frint").unwrap_or("").chars();
+            match (cs.next().and_then(Round::from_letter), cs.next()) {
+                (Some(r), None) => r,
+                _ => return p.err(format!("`{m}` 不是 frint")),
+            }
+        } else if m == self.mnemonic {
+            Round::default()
+        } else {
             return p.err(format!("不是 {}", self.mnemonic));
-        }
+        };
         let rd = asm_fpr(p)?;
         p.expect(",")?;
         let rn = asm_fpr(p)?;
@@ -120,7 +176,7 @@ impl Form {
         if !self.convert && rn.size != rd.size {
             return p.err("寄存器宽度不一致");
         }
-        let mut f = Fields { rd, from: rn.size, ..Fields::default() };
+        let mut f = Fields { rd, from: rn.size, round, ..Fields::default() };
         self.check(&f).or_else(|e| p.err(e))?;
         f.rn = p.read_reg(ssa, rn.unit(), rn.into());
         p.def_reg(Some(rd.unit()));
@@ -129,18 +185,26 @@ impl Form {
 
     pub(super) fn asm_print(&self, f: &Fields, ssa: &SsaCfg<'_>) -> Result<String, PrintError> {
         let rn = fpr_read(ssa, f.rn, self.src(f), self.op)?;
-        Ok(format!("{} {}, {}", self.mnemonic, fname(f.rd, self.op)?, fname(rn, self.op)?))
+        Ok(format!("{} {}, {}", self.mnemonic(f), fname(f.rd, self.op)?, fname(rn, self.op)?))
     }
 
     pub(super) fn mc_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Fields, ParseError> {
         let Some(word) = p.peek_u32_le() else { return p.err("不足 4 字节") };
         let from = FpSize::from_ftype(word >> 22);
         let to = if self.convert { FpSize::from_ftype(word >> 15) } else { from };
-        let (true, Some(from), Some(to)) = (word & self.mask() == self.bits(), from, to) else {
+        let round = if self.frint {
+            FRINT.iter().position(|&o| o == word >> 15 & 0x3F).and_then(|i| Round::from_index(i as i128))
+        } else {
+            Some(Round::default())
+        };
+        let (Some(round), Some(from), Some(to)) = (round, from, to) else {
             return p.err(format!("不是 {} 的编码", self.mnemonic));
         };
         let rd = Fpr::new(to, (word & 0x1F) as u8);
-        let mut f = Fields { rd, from, ..Fields::default() };
+        let mut f = Fields { rd, from, round, ..Fields::default() };
+        if word & self.mask() != self.bits_of(&f) {
+            return p.err(format!("不是 {} 的编码", self.mnemonic));
+        }
         if self.check(&f).is_err() {
             return p.err(format!("不是 {} 的编码", self.mnemonic));
         }
@@ -155,7 +219,7 @@ impl Form {
         let (src, dst) = self.check(f).map_err(|e| PrintError::new(format!("{}: {e}", self.op)))?;
         let rn = fpr_read(ssa, f.rn, self.src(f), self.op)?;
         let opc = if self.convert { dst << 15 } else { 0 };
-        let word = self.bits() | opc | src << 22 | fphys(rn, self.op)? << 5 | fphys(f.rd, self.op)?;
+        let word = self.bits_of(f) | opc | src << 22 | fphys(rn, self.op)? << 5 | fphys(f.rd, self.op)?;
         Ok(word.to_le_bytes().to_vec())
     }
 }
