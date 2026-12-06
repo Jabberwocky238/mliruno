@@ -7,7 +7,7 @@ use mlircontext::{Context, FunctionType, IntoStatic, Op, RegionId, Type};
 
 use super::*;
 use crate::dialects::func::{FuncDialect, FuncOp};
-use crate::{At, Dialects, SsaCfg, Target, parse, parse_asm, parse_mc, print, print_asm, print_mc};
+use crate::{At, Dialects, SsaCfg, Target};
 
 /// riscv 方言（加上装函数体用的 func 方言）
 fn dialects() -> Dialects {
@@ -26,7 +26,7 @@ fn dialects_with(rv: Riscv) -> Dialects {
 
 /// 整段编码的字节（不许剩 fixup）
 fn mc_bytes(ds: &Dialects, ctx: &Context, ssa: &SsaCfg<'_>, r: RegionId) -> Vec<u8> {
-    let out = print_mc(ds, ctx, ssa, r).unwrap();
+    let out = ds.print_mc(ctx, ssa, r).unwrap();
     assert!(out.fixups().is_empty(), "{:?}", out.fixups());
     out.into_parts().0
 }
@@ -99,29 +99,29 @@ fn round_trip() {
     let ds = dialects();
     let mut ssa = SsaCfg::new();
     let r = in_func(&mut ssa, |s, r| {
-        parse_asm(&ds, "riscv", &ctx, s, r, src).unwrap();
+        ds.parse_asm("riscv", &ctx, s, r, src).unwrap();
     });
     let entry = ssa.blocks(r)[0];
     let ops: Vec<_> = ssa.block_ops(entry).collect();
     // 数据流：neg 读的 a0 是 add 的结果
     assert_eq!(ssa.get::<Sub>(ops[1]).unwrap().rs2, ssa.result(ops[0], 0));
     assert_eq!(mc_bytes(&ds, &ctx, &ssa, r), expect);
-    assert_eq!(print_asm(&ds, &ctx, &ssa, r).unwrap(), src);
+    assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), src);
 
-    let ir = print(&ds, &ctx, &ssa, false, &moremath::ThreadSingle);
+    let ir = ds.print(&ctx, &ssa, false, &moremath::ThreadSingle);
     assert!(ir.contains("riscv.addi %") && ir.contains("[imm = -16] : !riscv.x<7> -> !riscv.x<8>"), "{ir}");
-    let back = parse(&ds, &ctx, &ir, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{e}\n{ir}"));
-    assert_eq!(print(&ds, &ctx, &back, false, &moremath::ThreadSingle), ir);
+    let back = ds.parse(&ctx, &ir, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    assert_eq!(ds.print(&ctx, &back, false, &moremath::ThreadSingle), ir);
     let br = func_body(&back);
     assert_eq!(mc_bytes(&ds, &ctx, &back, br), expect);
-    assert_eq!(print_asm(&ds, &ctx, &back, br).unwrap(), src);
+    assert_eq!(ds.print_asm(&ctx, &back, br).unwrap(), src);
 
     // 机器码读回：同样的汇编与字节
     let mut m = SsaCfg::new();
     let mr = in_func(&mut m, |s, r| {
-        parse_mc(&ds, "riscv", &ctx, s, r, &expect).unwrap();
+        ds.parse_mc("riscv", &ctx, s, r, &expect).unwrap();
     });
-    assert_eq!(print_asm(&ds, &ctx, &m, mr).unwrap(), src);
+    assert_eq!(ds.print_asm(&ctx, &m, mr).unwrap(), src);
     assert_eq!(mc_bytes(&ds, &ctx, &m, mr), expect);
 }
 
@@ -137,7 +137,7 @@ fn branches() {
     let ds = dialects();
     let mut ssa = SsaCfg::new();
     let r = in_func(&mut ssa, |s, r| {
-        parse_asm(&ds, "riscv", &ctx, s, r, src).unwrap();
+        ds.parse_asm("riscv", &ctx, s, r, src).unwrap();
     });
     // blt 之后另开一块：入口、.Lloop、bnez、.Ldone、mv…j、.Lend 共 6 块
     let blocks = ssa.blocks(r).to_vec();
@@ -146,30 +146,30 @@ fn branches() {
     assert_eq!((beqz.cond, beqz.dest, beqz.fall), (0, blocks[3], blocks[1]));
     assert_eq!(beqz.fall_args.len(), ssa.args(blocks[1]).len());
 
-    let (bytes, fixups) = print_mc(&ds, &ctx, &ssa, r).unwrap().into_parts();
+    let (bytes, fixups) = ds.print_mc(&ctx, &ssa, r).unwrap().into_parts();
     assert_eq!(bytes, expect);
     assert_eq!(fixups.len(), 1);
     assert_eq!((fixups[0].insn, fixups[0].len, &fixups[0].target), (0x1C, 8, &Target::Symbol("foo".into())));
     assert_eq!(crate::Fixups::name(&RiscvFixups, fixups[0].kind), Some("call"));
 
-    let asm = print_asm(&ds, &ctx, &ssa, r).unwrap();
+    let asm = ds.print_asm(&ctx, &ssa, r).unwrap();
     assert_eq!(
         asm,
         "beqz a0, .LBB3\n.LBB1:\naddi a0, a0, -1\naddi a1, a1, 2\nblt a1, a2, .LBB1\n.LBB2:\nbnez a0, .LBB1\n\
          .LBB3:\nbgeu a0, a1, .LBB5\n.LBB4:\nmv a0, a1\ncall foo\njalr a2\nj .LBB5\n.LBB5:\nret\n"
     );
 
-    let ir = print(&ds, &ctx, &ssa, false, &moremath::ThreadSingle);
-    let back = parse(&ds, &ctx, &ir, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{e}\n{ir}"));
-    assert_eq!(print(&ds, &ctx, &back, false, &moremath::ThreadSingle), ir);
-    assert_eq!(print_mc(&ds, &ctx, &back, func_body(&back)).unwrap().into_parts().0, expect);
+    let ir = ds.print(&ctx, &ssa, false, &moremath::ThreadSingle);
+    let back = ds.parse(&ctx, &ir, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    assert_eq!(ds.print(&ctx, &back, false, &moremath::ThreadSingle), ir);
+    assert_eq!(ds.print_mc(&ctx, &back, func_body(&back)).unwrap().into_parts().0, expect);
 
     // 机器码读回：call 拆成 auipc + jalr
     let mut m = SsaCfg::new();
     let mr = m.create_region();
-    parse_mc(&ds, "riscv", &ctx, &mut m, mr, &expect).unwrap();
+    ds.parse_mc("riscv", &ctx, &mut m, mr, &expect).unwrap();
     assert_eq!(m.blocks(mr).len(), 6);
-    assert_eq!(print_asm(&ds, &ctx, &m, mr).unwrap(), asm.replace("call foo", "auipc ra, 0\njalr ra"));
+    assert_eq!(ds.print_asm(&ctx, &m, mr).unwrap(), asm.replace("call foo", "auipc ra, 0\njalr ra"));
     assert_eq!(mc_bytes(&ds, &ctx, &m, mr), expect);
 }
 
@@ -185,8 +185,8 @@ fn branch_errors() {
     src.push_str(".Lfar:\nret\n");
     let mut ssa = SsaCfg::new();
     let r = ssa.create_region();
-    parse_asm(&ds, "riscv", &ctx, &mut ssa, r, &src).unwrap();
-    assert!(print_mc(&ds, &ctx, &ssa, r).is_err());
+    ds.parse_asm("riscv", &ctx, &mut ssa, r, &src).unwrap();
+    assert!(ds.print_mc(&ctx, &ssa, r).is_err());
 }
 
 #[test]
@@ -199,9 +199,9 @@ fn symbols() {
     let ds = dialects();
     let mut ssa = SsaCfg::new();
     let r = in_func(&mut ssa, |s, r| {
-        parse_asm(&ds, "riscv", &ctx, s, r, src).unwrap();
+        ds.parse_asm("riscv", &ctx, s, r, src).unwrap();
     });
-    let (bytes, fixups) = print_mc(&ds, &ctx, &ssa, r).unwrap().into_parts();
+    let (bytes, fixups) = ds.print_mc(&ctx, &ssa, r).unwrap().into_parts();
     assert_eq!(bytes, expect);
     assert_eq!(fixups.len(), kinds.len());
     for (i, f) in fixups.iter().enumerate() {
@@ -216,19 +216,19 @@ fn symbols() {
         assert_eq!(f.addend, [0, 8, 0, 0, 0, 0, 0, -4][i]);
     }
     let printed = src;
-    assert_eq!(print_asm(&ds, &ctx, &ssa, r).unwrap(), printed);
+    assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), printed);
 
-    let ir = print(&ds, &ctx, &ssa, false, &moremath::ThreadSingle);
+    let ir = ds.print(&ctx, &ssa, false, &moremath::ThreadSingle);
     assert!(ir.contains("riscv.lui @foo : -> !riscv.x<10>"), "{ir}");
-    let back = parse(&ds, &ctx, &ir, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{e}\n{ir}"));
-    assert_eq!(print(&ds, &ctx, &back, false, &moremath::ThreadSingle), ir);
-    assert_eq!(print_asm(&ds, &ctx, &back, func_body(&back)).unwrap(), printed);
+    let back = ds.parse(&ctx, &ir, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    assert_eq!(ds.print(&ctx, &back, false, &moremath::ThreadSingle), ir);
+    assert_eq!(ds.print_asm(&ctx, &back, func_body(&back)).unwrap(), printed);
 
     // 机器码读回只能得到数
     let mut m = SsaCfg::new();
     let mr = m.create_region();
-    parse_mc(&ds, "riscv", &ctx, &mut m, mr, &expect[..8]).unwrap();
-    assert_eq!(print_asm(&ds, &ctx, &m, mr).unwrap(), "lui a0, 0\nmv a0, a0\n");
+    ds.parse_mc("riscv", &ctx, &mut m, mr, &expect[..8]).unwrap();
+    assert_eq!(ds.print_asm(&ctx, &m, mr).unwrap(), "lui a0, 0\nmv a0, a0\n");
 }
 
 /// F / D / A 扩展：汇编 → 机器码（与 llvm-mc -mattr=+m,+a,+f,+d 逐字节一致）/ IR 文字 / 机器码读回
@@ -249,7 +249,7 @@ fn fp_atomic() {
     let ds = dialects();
     let mut ssa = SsaCfg::new();
     let r = in_func(&mut ssa, |s, r| {
-        parse_asm(&ds, "riscv", &ctx, s, r, src).unwrap();
+        ds.parse_asm("riscv", &ctx, s, r, src).unwrap();
     });
     let entry = ssa.blocks(r)[0];
     let ops: Vec<_> = ssa.block_ops(entry).collect();
@@ -260,26 +260,26 @@ fn fp_atomic() {
     let flt = ssa.get::<FltD>(ops[10]).unwrap();
     assert_eq!((flt.rs1, flt.rs2), (ssa.result(ops[4], 0), ssa.result(ops[5], 0)));
     assert_eq!(mc_bytes(&ds, &ctx, &ssa, r), expect);
-    assert_eq!(print_asm(&ds, &ctx, &ssa, r).unwrap(), printed);
+    assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), printed);
 
-    let ir = print(&ds, &ctx, &ssa, false, &moremath::ThreadSingle);
+    let ir = ds.print(&ctx, &ssa, false, &moremath::ThreadSingle);
     assert!(ir.contains("[rm = 1] : !riscv.f<11>, !riscv.f<11> -> !riscv.f<13>"), "{ir}");
     assert!(ir.contains("riscv.lr_d %") && ir.contains("[aq = 1] : !riscv.x<10> -> !riscv.x<16>"), "{ir}");
-    let back = parse(&ds, &ctx, &ir, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{e}\n{ir}"));
-    assert_eq!(print(&ds, &ctx, &back, false, &moremath::ThreadSingle), ir);
+    let back = ds.parse(&ctx, &ir, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    assert_eq!(ds.print(&ctx, &back, false, &moremath::ThreadSingle), ir);
     let br = func_body(&back);
     assert_eq!(mc_bytes(&ds, &ctx, &back, br), expect);
 
     let mut m = SsaCfg::new();
     let mr = in_func(&mut m, |s, r| {
-        parse_mc(&ds, "riscv", &ctx, s, r, &expect).unwrap();
+        ds.parse_mc("riscv", &ctx, s, r, &expect).unwrap();
     });
-    assert_eq!(print_asm(&ds, &ctx, &m, mr).unwrap(), printed);
+    assert_eq!(ds.print_asm(&ctx, &m, mr).unwrap(), printed);
     assert_eq!(mc_bytes(&ds, &ctx, &m, mr), expect);
     // 保留的舍入模式 5 读不进来
     let mut bad = SsaCfg::new();
     let br = bad.create_region();
-    assert!(parse_mc(&ds, "riscv", &ctx, &mut bad, br, &words(&[0x00A5_5653])).is_err());
+    assert!(ds.parse_mc("riscv", &ctx, &mut bad, br, &words(&[0x00A5_5653])).is_err());
 }
 
 /// `tail`：auipc t1 + jr t1，终结 op，fixup `call`
@@ -291,29 +291,29 @@ fn tail_call() {
     let ds = dialects();
     let mut ssa = SsaCfg::new();
     let r = in_func(&mut ssa, |s, r| {
-        parse_asm(&ds, "riscv", &ctx, s, r, src).unwrap();
+        ds.parse_asm("riscv", &ctx, s, r, src).unwrap();
     });
-    let (bytes, fixups) = print_mc(&ds, &ctx, &ssa, r).unwrap().into_parts();
+    let (bytes, fixups) = ds.print_mc(&ctx, &ssa, r).unwrap().into_parts();
     assert_eq!(bytes, expect);
     assert_eq!(fixups.len(), 1);
     assert_eq!((fixups[0].insn, fixups[0].len, &fixups[0].target), (4, 8, &Target::Symbol("foo".into())));
     assert_eq!(crate::Fixups::name(&RiscvFixups, fixups[0].kind), Some("call"));
-    assert_eq!(print_asm(&ds, &ctx, &ssa, r).unwrap(), src);
+    assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), src);
 
-    let ir = print(&ds, &ctx, &ssa, false, &moremath::ThreadSingle);
+    let ir = ds.print(&ctx, &ssa, false, &moremath::ThreadSingle);
     assert!(ir.contains("riscv.tail @foo : -> ()"), "{ir}");
-    let back = parse(&ds, &ctx, &ir, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{e}\n{ir}"));
-    assert_eq!(print(&ds, &ctx, &back, false, &moremath::ThreadSingle), ir);
+    let back = ds.parse(&ctx, &ir, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    assert_eq!(ds.print(&ctx, &back, false, &moremath::ThreadSingle), ir);
 
     // 机器码读回：两条指令
     let mut m = SsaCfg::new();
     let mr = m.create_region();
-    parse_mc(&ds, "riscv", &ctx, &mut m, mr, &expect).unwrap();
-    assert_eq!(print_asm(&ds, &ctx, &m, mr).unwrap(), "addi a0, a0, 1\nauipc t1, 0\njr t1\n");
+    ds.parse_mc("riscv", &ctx, &mut m, mr, &expect).unwrap();
+    assert_eq!(ds.print_asm(&ctx, &m, mr).unwrap(), "addi a0, a0, 1\nauipc t1, 0\njr t1\n");
     // tail 后面不能落空
     let mut bad = SsaCfg::new();
     let br = bad.create_region();
-    assert!(parse_asm(&ds, "riscv", &ctx, &mut bad, br, "tail 16\n").is_err());
+    assert!(ds.parse_asm("riscv", &ctx, &mut bad, br, "tail 16\n").is_err());
 }
 
 /// C 扩展：方言开了 C 时能压缩的自动压缩，16 / 32 位混排读回；压缩跳转是单独的 op。
@@ -327,7 +327,7 @@ fn compressed() {
     let ds = dialects_with(Riscv::default().with_c());
     let mut ssa = SsaCfg::new();
     let r = in_func(&mut ssa, |s, r| {
-        parse_asm(&ds, "riscv", &ctx, s, r, src).unwrap();
+        ds.parse_asm("riscv", &ctx, s, r, src).unwrap();
     });
     let blocks = ssa.blocks(r).to_vec();
     assert_eq!(blocks.len(), 4);
@@ -337,35 +337,35 @@ fn compressed() {
 
     let asm = "c.beqz a0, .LBB2\n.LBB1:\naddi a0, a0, -1\nadd a1, a1, a2\nc.bnez a0, .LBB1\n\
                .LBB2:\naddi a0, a1, 100\nc.j .LBB3\n.LBB3:\nret\n";
-    assert_eq!(print_asm(&ds, &ctx, &ssa, r).unwrap(), asm);
+    assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), asm);
 
-    let ir = print(&ds, &ctx, &ssa, false, &moremath::ThreadSingle);
-    let back = parse(&ds, &ctx, &ir, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{e}\n{ir}"));
-    assert_eq!(print(&ds, &ctx, &back, false, &moremath::ThreadSingle), ir);
+    let ir = ds.print(&ctx, &ssa, false, &moremath::ThreadSingle);
+    let back = ds.parse(&ctx, &ir, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    assert_eq!(ds.print(&ctx, &back, false, &moremath::ThreadSingle), ir);
     assert_eq!(mc_bytes(&ds, &ctx, &back, func_body(&back)), expect);
 
     // 机器码读回：16 / 32 位混排
     let mut m = SsaCfg::new();
     let mr = m.create_region();
-    parse_mc(&ds, "riscv", &ctx, &mut m, mr, expect).unwrap();
+    ds.parse_mc("riscv", &ctx, &mut m, mr, expect).unwrap();
     assert_eq!(m.blocks(mr).len(), 4);
-    assert_eq!(print_asm(&ds, &ctx, &m, mr).unwrap(), asm);
+    assert_eq!(ds.print_asm(&ctx, &m, mr).unwrap(), asm);
     assert_eq!(mc_bytes(&ds, &ctx, &m, mr), expect);
 
     // 方言不开 C：压缩跳转编不出，16 位机器码读不进
     let plain = dialects();
-    assert!(print_mc(&plain, &ctx, &ssa, r).is_err());
+    assert!(plain.print_mc(&ctx, &ssa, r).is_err());
     let mut m = SsaCfg::new();
     let mr = m.create_region();
-    assert!(parse_mc(&plain, "riscv", &ctx, &mut m, mr, expect).is_err());
+    assert!(plain.parse_mc("riscv", &ctx, &mut m, mr, expect).is_err());
 
     // 射程：c.beqz ±256B，超出报错
     let far = alloc::format!("\tc.beqz a0, .Lfar\n{}.Lfar:\n\tret\n", "\taddi a0, a1, 100\n".repeat(64));
     let mut f = SsaCfg::new();
     let fr = in_func(&mut f, |s, r| {
-        parse_asm(&ds, "riscv", &ctx, s, r, &far).unwrap();
+        ds.parse_asm("riscv", &ctx, s, r, &far).unwrap();
     });
-    assert!(print_mc(&ds, &ctx, &f, fr).is_err());
+    assert!(ds.print_mc(&ctx, &f, fr).is_err());
 }
 
 /// `%pcrel_lo` 同 LLVM：引用挂在配对 `auipc` 前的指令标签（不开块）；IR 里是 auipc 的结果值；
@@ -380,7 +380,7 @@ fn pcrel_lo() {
     let ds = dialects();
     let mut ssa = SsaCfg::new();
     let r = in_func(&mut ssa, |s, r| {
-        parse_asm(&ds, "riscv", &ctx, s, r, src).unwrap();
+        ds.parse_asm("riscv", &ctx, s, r, src).unwrap();
     });
     assert_eq!(ssa.blocks(r).len(), 1, "指令标签不开块");
     let ops: Vec<_> = ssa.block_ops(ssa.blocks(r)[0]).collect();
@@ -388,7 +388,7 @@ fn pcrel_lo() {
     assert_eq!(addi.imm, Lo12::PcrelLo(ssa.result(ops[0], 0)));
 
     let check_mc = |ssa: &SsaCfg<'_>, r: RegionId| {
-        let (bytes, fixups) = print_mc(&ds, &ctx, ssa, r).unwrap().into_parts();
+        let (bytes, fixups) = ds.print_mc(&ctx, ssa, r).unwrap().into_parts();
         assert_eq!(bytes, expect);
         let got: Vec<_> = fixups.iter().map(|f| (f.insn, crate::Fixups::name(&RiscvFixups, f.kind).unwrap(), f.target.clone(), f.addend)).collect();
         assert_eq!(
@@ -403,12 +403,12 @@ fn pcrel_lo() {
         );
     };
     check_mc(&ssa, r);
-    assert_eq!(print_asm(&ds, &ctx, &ssa, r).unwrap(), src.replace('\t', ""));
+    assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), src.replace('\t', ""));
 
-    let ir = print(&ds, &ctx, &ssa, false, &moremath::ThreadSingle);
+    let ir = ds.print(&ctx, &ssa, false, &moremath::ThreadSingle);
     assert!(ir.contains("pcrel_lo("), "{ir}");
-    let back = parse(&ds, &ctx, &ir, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{e}\n{ir}"));
-    assert_eq!(print(&ds, &ctx, &back, false, &moremath::ThreadSingle), ir);
+    let back = ds.parse(&ctx, &ir, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    assert_eq!(ds.print(&ctx, &back, false, &moremath::ThreadSingle), ir);
     check_mc(&back, func_body(&back));
 
     // 标签要先定义、标在 auipc 上；指令标签不能作跳转目标
@@ -420,7 +420,7 @@ fn pcrel_lo() {
     ] {
         let mut s = SsaCfg::new();
         let r = s.create_region();
-        assert!(parse_asm(&ds, "riscv", &ctx, &mut s, r, bad).is_err(), "{bad}");
+        assert!(ds.parse_asm("riscv", &ctx, &mut s, r, bad).is_err(), "{bad}");
     }
 }
 
@@ -433,9 +433,9 @@ fn implicit_operands() {
     let ds = dialects();
     let mut ssa = SsaCfg::new();
     let r = in_func(&mut ssa, |s, r| {
-        parse_asm(&ds, "riscv", &ctx, s, r, src).unwrap();
+        ds.parse_asm("riscv", &ctx, s, r, src).unwrap();
     });
-    let plain = print_mc(&ds, &ctx, &ssa, r).unwrap().into_parts().0;
+    let plain = ds.print_mc(&ctx, &ssa, r).unwrap().into_parts().0;
     let ops: Vec<_> = ssa.block_ops(ssa.blocks(r)[0]).collect();
     let a0 = ssa.result(ops[0], 0);
 
@@ -458,15 +458,15 @@ fn implicit_operands() {
     ssa.erase(ops[2]);
     assert_eq!(ssa.get::<Jr>(j).as_ref(), Some(&ret));
 
-    let ir = print(&ds, &ctx, &ssa, false, &moremath::ThreadSingle);
+    let ir = ds.print(&ctx, &ssa, false, &moremath::ThreadSingle);
     assert!(ir.contains("riscv.call @foo implicit(") && ir.contains("-> !riscv.x<1>, !riscv.x<10>, !riscv.f<10>"), "{ir}");
-    let back = parse(&ds, &ctx, &ir, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{e}\n{ir}"));
-    assert_eq!(print(&ds, &ctx, &back, false, &moremath::ThreadSingle), ir);
+    let back = ds.parse(&ctx, &ir, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    assert_eq!(ds.print(&ctx, &back, false, &moremath::ThreadSingle), ir);
 
-    assert_eq!(print_asm(&ds, &ctx, &ssa, r).unwrap(), src);
-    assert_eq!(print_mc(&ds, &ctx, &ssa, r).unwrap().into_parts().0, plain);
+    assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), src);
+    assert_eq!(ds.print_mc(&ctx, &ssa, r).unwrap().into_parts().0, plain);
 
     // 隐式写须为物理寄存器
     let bad = ir.replace("!riscv.x<1>, !riscv.x<10>, !riscv.f<10>", "!riscv.x<1>, !riscv.x, !riscv.f<10>");
-    assert!(parse(&ds, &ctx, &bad, &moremath::ThreadSingle).is_err());
+    assert!(ds.parse(&ctx, &bad, &moremath::ThreadSingle).is_err());
 }

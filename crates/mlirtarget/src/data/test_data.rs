@@ -2,7 +2,7 @@
 
 use mlircontext::Context;
 use mlirformat::dialects::memref::{GlobalOp, MemrefDialect};
-use mlirformat::{Dialect, Dialects, parse};
+use mlirformat::{Dialect, Dialects};
 
 use crate::{Binding, Layout, ObjectBuilder, SectionKind, SymbolKind};
 
@@ -14,7 +14,7 @@ fn build(src: &str, layout: &Layout) -> crate::Object {
     m.register_op::<GlobalOp>();
     ds.add(m);
     let ctx = Context::new();
-    let ssa = parse(&ds, &ctx, src, &moremath::ThreadSingle).unwrap();
+    let ssa = ds.parse(&ctx, src, &moremath::ThreadSingle).unwrap();
     ObjectBuilder::new().build(&moremath::ThreadSingle, &ds, &ctx, &ssa, ssa.top(), layout).unwrap()
 }
 
@@ -75,7 +75,7 @@ fn bad_globals() {
     ds.add(m);
     let ctx = Context::new();
     for src in ["memref.global @a : memref<?xi32> = uninitialized", "memref.global @a : memref<3xi32> = dense<[1, 2]>"] {
-        let ssa = parse(&ds, &ctx, src, &moremath::ThreadSingle).unwrap();
+        let ssa = ds.parse(&ctx, src, &moremath::ThreadSingle).unwrap();
         assert!(ObjectBuilder::new().build(&moremath::ThreadSingle, &ds, &ctx, &ssa, ssa.top(), &LE64).is_err(), "{src}");
     }
 }

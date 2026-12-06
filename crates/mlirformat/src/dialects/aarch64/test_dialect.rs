@@ -7,7 +7,7 @@ use mlircontext::{Context, FunctionType, IntoStatic, Op, RegionId, Type};
 
 use super::*;
 use crate::dialects::func::{FuncDialect, FuncOp};
-use crate::{At, Dialects, SsaCfg, parse_asm, parse_mc, print, print_asm, print_mc};
+use crate::{At, Dialects, SsaCfg};
 
 /// aarch64 方言（加上装函数体用的 func 方言）
 fn dialects() -> Dialects {
@@ -21,7 +21,7 @@ fn dialects() -> Dialects {
 
 /// 整段编码的字节
 fn mc_bytes(ds: &Dialects, ctx: &Context, ssa: &SsaCfg<'_>, r: RegionId) -> Vec<u8> {
-    let out = print_mc(ds, ctx, ssa, r).unwrap();
+    let out = ds.print_mc(ctx, ssa, r).unwrap();
     assert!(out.fixups().is_empty(), "{:?}", out.fixups());
     out.into_parts().0
 }
@@ -78,7 +78,7 @@ fn walkthrough() {
                mov sp, x2\n";
     let mut ssa = SsaCfg::new();
     let r = in_func(&mut ssa, |s, r| {
-        parse_asm(&ds, "aarch64", &ctx, s, r, src).unwrap();
+        ds.parse_asm("aarch64", &ctx, s, r, src).unwrap();
     });
     let entry = ssa.blocks(r)[0];
     let ops: Vec<_> = ssa.block_ops(entry).collect();
@@ -93,19 +93,19 @@ fn walkthrough() {
     assert_eq!(mc, [0x20, 0x40, 0x00, 0x91, 0x02, 0x04, 0x40, 0x91, 0x5f, 0x00, 0x00, 0x91]);
 
     // 3. 出汇编：首选形式（注释不保留）
-    assert_eq!(print_asm(&ds, &ctx, &ssa, r).unwrap(), "add x0, x1, #16\nadd x2, x0, #1, lsl #12\nmov sp, x2\n");
+    assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), "add x0, x1, #16\nadd x2, x0, #1, lsl #12\nmov sp, x2\n");
 
     // 4. 出 IR 文字：寄存器写在类型上
-    let ir = print(&ds, &ctx, &ssa, false, &moremath::ThreadSingle);
+    let ir = ds.print(&ctx, &ssa, false, &moremath::ThreadSingle);
     assert!(ir.contains("aarch64.add_imm %0, 1, lsl 12 : !aarch64.x<0> -> !aarch64.x<2>"), "{ir}");
 
     // 5. 机器码读回来：同样的 IR 结构
     let mut back = SsaCfg::new();
     let br = in_func(&mut back, |s, r| {
-        parse_mc(&ds, "aarch64", &ctx, s, r, &mc).unwrap();
+        ds.parse_mc("aarch64", &ctx, s, r, &mc).unwrap();
     });
     assert_eq!(mc_bytes(&ds, &ctx, &back, br), mc);
-    assert_eq!(print(&ds, &ctx, &back, false, &moremath::ThreadSingle), ir);
+    assert_eq!(ds.print(&ctx, &back, false, &moremath::ThreadSingle), ir);
 }
 
 /// 寄存器分配：结果先是虚拟寄存器，编不出机器码；把结果值的类型改成物理寄存器后就能编。
@@ -128,12 +128,12 @@ fn register_allocation() {
         .state(),
     );
     ssa.insert(add, At::End(top));
-    assert!(print_mc(&ds, &ctx, &ssa, r).is_err());
+    assert!(ds.print_mc(&ctx, &ssa, r).is_err());
 
     let result = ssa.result(add, 0);
     ssa.set_value_type(result, Gpr::x(0).into()); // op 的属性不动
     assert_eq!(mc_bytes(&ds, &ctx, &ssa, r), [0x20, 0x40, 0x00, 0x91]);
-    assert_eq!(print_asm(&ds, &ctx, &ssa, r).unwrap(), "add x0, x1, #16\n");
+    assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), "add x0, x1, #16\n");
 }
 
 /// 同一寄存器按 64 位写、按 32 位读：数据流直接接上，不新增 live-in；读的位宽由 op 决定（SPEC 6.7）
@@ -144,7 +144,7 @@ fn mixed_width_reads() {
     let src = "add x20, x1, #1\nadd x21, sp, w20, uxtw #2\nadd w2, w20, #3\nsxtw x3, w20\nccmp w20, #1, #0, eq\nmul x4, x20, x2\n";
     let mut ssa = SsaCfg::new();
     let r = ssa.create_region();
-    let ops = parse_asm(&ds, "aarch64", &ctx, &mut ssa, r, src).unwrap();
+    let ops = ds.parse_asm("aarch64", &ctx, &mut ssa, r, src).unwrap();
     let top = ssa.blocks(r)[0];
     // live-in 只有 x1、sp、nzcv，以及 mul 的累加数零寄存器
     assert_eq!(ssa.args(top).len(), 4);
@@ -156,13 +156,13 @@ fn mixed_width_reads() {
     // mul x4, x20, x2：x2 按 32 位写过，按 64 位读
     assert_eq!(ssa.get::<Madd>(ops[5]).unwrap().rm, ssa.result(ops[2], 0));
     // 打印时名字的位宽跟 op 走
-    assert_eq!(print_asm(&ds, &ctx, &ssa, r).unwrap(), src);
+    assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), src);
     let mc = mc_bytes(&ds, &ctx, &ssa, r);
     let mut back = SsaCfg::new();
     let br = back.create_region();
-    parse_mc(&ds, "aarch64", &ctx, &mut back, br, &mc).unwrap();
+    ds.parse_mc("aarch64", &ctx, &mut back, br, &mc).unwrap();
     assert_eq!(back.args(back.blocks(br)[0]).len(), 4);
-    assert_eq!(print_asm(&ds, &ctx, &back, br).unwrap(), src);
+    assert_eq!(ds.print_asm(&ctx, &back, br).unwrap(), src);
 }
 
 #[test]
@@ -171,14 +171,13 @@ fn unknown_instructions() {
     let ds = dialects();
     let mut ssa = SsaCfg::new();
     let r = ssa.create_region();
-    assert!(parse_asm(&ds, "aarch64", &ctx, &mut ssa, r, "frob x0").is_err());
-    assert!(parse_mc(&ds, "aarch64", &ctx, &mut ssa, r, &0x4EA2_8420u32.to_le_bytes()).is_err()); // 向量 add 还没有
+    assert!(ds.parse_asm("aarch64", &ctx, &mut ssa, r, "frob x0").is_err());
+    assert!(ds.parse_mc("aarch64", &ctx, &mut ssa, r, &0x4EA2_8420u32.to_le_bytes()).is_err()); // 向量 add 还没有
 }
 
 /// 每个 op 各一条：汇编 → 包进 `func.func`（读到的未定义寄存器成为函数参数）→ IR 文字 → 读回 → 机器码、IR 都不变
 #[test]
 fn ir_round_trip() {
-    use crate::parse;
 
     let src = "add x0, x1, #16\nadds x2, x0, #1\nsub sp, sp, #32\ncmp x2, #1\n\
                mov x3, #4660\nmov x4, #-1\nmovk x4, #48879, lsl #16\n\
@@ -198,24 +197,24 @@ fn ir_round_trip() {
     let ds = dialects();
     let mut ssa = SsaCfg::new();
     let r = in_func(&mut ssa, |s, r| {
-        parse_asm(&ds, "aarch64", &ctx, s, r, src).unwrap();
+        ds.parse_asm("aarch64", &ctx, s, r, src).unwrap();
     });
     let mc = mc_bytes(&ds, &ctx, &ssa, r);
-    let ir = print(&ds, &ctx, &ssa, false, &moremath::ThreadSingle);
+    let ir = ds.print(&ctx, &ssa, false, &moremath::ThreadSingle);
     assert!(!ir.contains("UNKNOWN"), "{ir}");
 
-    let back = parse(&ds, &ctx, &ir, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{e}\n{ir}"));
-    assert_eq!(print(&ds, &ctx, &back, false, &moremath::ThreadSingle), ir);
+    let back = ds.parse(&ctx, &ir, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    assert_eq!(ds.print(&ctx, &back, false, &moremath::ThreadSingle), ir);
     let br = func_body(&back);
     assert_eq!(mc_bytes(&ds, &ctx, &back, br), mc);
-    assert_eq!(print_asm(&ds, &ctx, &back, br).unwrap(), print_asm(&ds, &ctx, &ssa, r).unwrap());
+    assert_eq!(ds.print_asm(&ctx, &back, br).unwrap(), ds.print_asm(&ctx, &ssa, r).unwrap());
 }
 
 /// 多块：标签、条件跳转的落空、块尾补 `fallthrough`、寄存器沿边传播成块参数；`bl foo` 留下符号 fixup。
 /// 参考编码来自 llvm-mc -filetype=obj + objdump -dr
 #[test]
 fn branches() {
-    use crate::{Target, parse};
+    use crate::Target;
 
     let src = "\tcbz x0, .Ldone\n.Lloop:\n\tsub x0, x0, #1\n\tadd x1, x1, #2\n\ttbnz w1, #3, .Lloop\n\tcbnz x0, .Lloop\n\
                .Ldone:\n\tb.ne .Lend\n\tmov x0, x1\n\tbl foo\n\tblr x2\n.Lend:\n\tret\n";
@@ -225,7 +224,7 @@ fn branches() {
     let ds = dialects();
     let mut ssa = SsaCfg::new();
     let r = in_func(&mut ssa, |s, r| {
-        parse_asm(&ds, "aarch64", &ctx, s, r, src).unwrap();
+        ds.parse_asm("aarch64", &ctx, s, r, src).unwrap();
     });
     // tbnz、b.ne 之后各开一块：6 块；mov/bl/blr 所在块尾补了 fallthrough
     let blocks = ssa.blocks(r).to_vec();
@@ -238,12 +237,12 @@ fn branches() {
     assert_eq!((cbz.dest, cbz.fall), (blocks[3], blocks[1]));
     assert_eq!(cbz.fall_args.len(), ssa.args(blocks[1]).len());
 
-    let (bytes, fixups) = print_mc(&ds, &ctx, &ssa, r).unwrap().into_parts();
+    let (bytes, fixups) = ds.print_mc(&ctx, &ssa, r).unwrap().into_parts();
     assert_eq!(bytes, expect);
     assert_eq!(fixups.len(), 1);
     assert_eq!((fixups[0].insn, &fixups[0].target), (0x1C, &Target::Symbol("foo".into())));
 
-    let asm = print_asm(&ds, &ctx, &ssa, r).unwrap();
+    let asm = ds.print_asm(&ctx, &ssa, r).unwrap();
     assert_eq!(
         asm,
         "cbz x0, .LBB3\n.LBB1:\nsub x0, x0, #1\nadd x1, x1, #2\ntbnz w1, #3, .LBB1\n.LBB2:\ncbnz x0, .LBB1\n\
@@ -251,18 +250,18 @@ fn branches() {
     );
 
     // IR 文字往返：successor 带块参数
-    let ir = print(&ds, &ctx, &ssa, false, &moremath::ThreadSingle);
+    let ir = ds.print(&ctx, &ssa, false, &moremath::ThreadSingle);
     assert!(ir.contains("aarch64.cbz"), "{ir}");
-    let back = parse(&ds, &ctx, &ir, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{e}\n{ir}"));
-    assert_eq!(print(&ds, &ctx, &back, false, &moremath::ThreadSingle), ir);
-    assert_eq!(print_mc(&ds, &ctx, &back, func_body(&back)).unwrap().into_parts().0, expect);
+    let back = ds.parse(&ctx, &ir, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    assert_eq!(ds.print(&ctx, &back, false, &moremath::ThreadSingle), ir);
+    assert_eq!(ds.print_mc(&ctx, &back, func_body(&back)).unwrap().into_parts().0, expect);
 
     // 机器码读回：块结构相同；bl 不知道符号，读成相对偏移
     let mut m = SsaCfg::new();
     let mr = m.create_region();
-    parse_mc(&ds, "aarch64", &ctx, &mut m, mr, &expect).unwrap();
+    ds.parse_mc("aarch64", &ctx, &mut m, mr, &expect).unwrap();
     assert_eq!(m.blocks(mr).len(), 6);
-    assert_eq!(print_asm(&ds, &ctx, &m, mr).unwrap(), asm.replace("bl foo", "bl #0"));
+    assert_eq!(ds.print_asm(&ctx, &m, mr).unwrap(), asm.replace("bl foo", "bl #0"));
     assert_eq!(mc_bytes(&ds, &ctx, &m, mr), expect);
 }
 
@@ -273,7 +272,7 @@ fn branch_errors() {
     let ds = dialects();
     let mut ssa = SsaCfg::new();
     let r = ssa.create_region();
-    assert!(parse_asm(&ds, "aarch64", &ctx, &mut ssa, r, "b .Lnowhere\n").is_err());
+    assert!(ds.parse_asm("aarch64", &ctx, &mut ssa, r, "b .Lnowhere\n").is_err());
     // tbz 只能跳 ±32KB：中间垫 8192 条指令
     let mut src = String::from("tbz x0, #40, .Lfar\n");
     for _ in 0..8192 {
@@ -282,22 +281,22 @@ fn branch_errors() {
     src.push_str(".Lfar:\nret\n");
     let mut ssa = SsaCfg::new();
     let r = ssa.create_region();
-    parse_asm(&ds, "aarch64", &ctx, &mut ssa, r, &src).unwrap();
-    assert!(print_mc(&ds, &ctx, &ssa, r).is_err());
+    ds.parse_asm("aarch64", &ctx, &mut ssa, r, &src).unwrap();
+    assert!(ds.print_mc(&ctx, &ssa, r).is_err());
     // 把落空目标移到最后：不再是下一块
     let mut ssa = SsaCfg::new();
     let r = ssa.create_region();
-    parse_asm(&ds, "aarch64", &ctx, &mut ssa, r, "cbz x0, .L1\nadd x1, x1, #1\n.L1:\nret\n").unwrap();
+    ds.parse_asm("aarch64", &ctx, &mut ssa, r, "cbz x0, .L1\nadd x1, x1, #1\n.L1:\nret\n").unwrap();
     let b1 = ssa.blocks(r)[1];
     ssa.move_block(b1, r, usize::MAX);
-    assert!(print_mc(&ds, &ctx, &ssa, r).is_err());
+    assert!(ds.print_mc(&ctx, &ssa, r).is_err());
 }
 
 /// 符号引用：`adrp` / `adr` / `:lo12:`。字段为 0，每条登记一个 fixup（种类、addend 与 llvm-mc 目标文件的重定位一一对应）。
 /// 参考编码来自 llvm-mc -filetype=obj + objdump -dr
 #[test]
 fn symbols() {
-    use crate::{Target, parse};
+    use crate::Target;
 
     let src = "adrp x0, foo+16\nadr x1, bar\nadd x0, x0, :lo12:foo+16\nadd w2, w3, :lo12:foo\nadd sp, x1, :lo12:foo\n\
                ldr x0, [x0, :lo12:foo]\nldr w1, [x2, :lo12:foo]\nldrb w1, [sp, :lo12:foo]\nldrsb x1, [x2, :lo12:foo]\n\
@@ -317,9 +316,9 @@ fn symbols() {
     let ds = dialects();
     let mut ssa = SsaCfg::new();
     let r = in_func(&mut ssa, |s, r| {
-        parse_asm(&ds, "aarch64", &ctx, s, r, src).unwrap();
+        ds.parse_asm("aarch64", &ctx, s, r, src).unwrap();
     });
-    let (bytes, fixups) = print_mc(&ds, &ctx, &ssa, r).unwrap().into_parts();
+    let (bytes, fixups) = ds.print_mc(&ctx, &ssa, r).unwrap().into_parts();
     assert_eq!(bytes, expect);
     assert_eq!(fixups.len(), 16);
     for (i, f) in fixups.iter().enumerate() {
@@ -329,19 +328,19 @@ fn symbols() {
         assert_eq!(f.target, Target::Symbol(sym.into()));
         assert_eq!(f.addend, if i == 0 || i == 2 { 16 } else { 0 });
     }
-    assert_eq!(print_asm(&ds, &ctx, &ssa, r).unwrap(), src);
+    assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), src);
 
-    let ir = print(&ds, &ctx, &ssa, false, &moremath::ThreadSingle);
+    let ir = ds.print(&ctx, &ssa, false, &moremath::ThreadSingle);
     assert!(ir.contains("aarch64.adrp @foo+16 : -> !aarch64.x<0>"), "{ir}");
-    let back = parse(&ds, &ctx, &ir, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{e}\n{ir}"));
-    assert_eq!(print(&ds, &ctx, &back, false, &moremath::ThreadSingle), ir);
-    assert_eq!(print_asm(&ds, &ctx, &back, func_body(&back)).unwrap(), src);
+    let back = ds.parse(&ctx, &ir, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    assert_eq!(ds.print(&ctx, &back, false, &moremath::ThreadSingle), ir);
+    assert_eq!(ds.print_asm(&ctx, &back, func_body(&back)).unwrap(), src);
 
     // 机器码读回只能得到数值形式（不知道符号）
     let mut m = SsaCfg::new();
     let mr = m.create_region();
-    parse_mc(&ds, "aarch64", &ctx, &mut m, mr, &expect[..12]).unwrap();
-    assert_eq!(print_asm(&ds, &ctx, &m, mr).unwrap(), "adrp x0, #0\nadr x1, #0\nadd x0, x0, #0\n");
+    ds.parse_mc("aarch64", &ctx, &mut m, mr, &expect[..12]).unwrap();
+    assert_eq!(ds.print_asm(&ctx, &m, mr).unwrap(), "adrp x0, #0\nadr x1, #0\nadd x0, x0, #0\n");
 }
 
 /// `mrs x, nzcv` 读的就是上一条设置标志的结果；`msr nzcv, x` 产生新的标志值，后面的条件指令读它
@@ -352,17 +351,17 @@ fn nzcv_sysreg() {
     let ds = dialects();
     let mut ssa = SsaCfg::new();
     let r = ssa.create_region();
-    let ops = parse_asm(&ds, "aarch64", &ctx, &mut ssa, r, src).unwrap();
+    let ops = ds.parse_asm("aarch64", &ctx, &mut ssa, r, src).unwrap();
     let cmp_flags = *ssa.op(ops[0]).results().last().unwrap();
     assert_eq!(ssa.get::<Mrs>(ops[1]).unwrap().flags, cmp_flags);
     let new_flags = ssa.result(ops[2], 0);
     assert_eq!(ssa.get::<Csinc>(ops[3]).unwrap().flags, new_flags);
-    assert_eq!(print_asm(&ds, &ctx, &ssa, r).unwrap(), src);
+    assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), src);
     let mc = mc_bytes(&ds, &ctx, &ssa, r);
     let mut back = SsaCfg::new();
     let br = back.create_region();
-    parse_mc(&ds, "aarch64", &ctx, &mut back, br, &mc).unwrap();
-    assert_eq!(print_asm(&ds, &ctx, &back, br).unwrap(), src);
+    ds.parse_mc("aarch64", &ctx, &mut back, br, &mc).unwrap();
+    assert_eq!(ds.print_asm(&ctx, &back, br).unwrap(), src);
 }
 
 /// 字面量取数 / 预取的符号目标：每条一个 `ld_lo19` fixup（objdump：R_AARCH64_LD_PREL_LO19 foo、bar+0x8、foo、foo）
@@ -376,20 +375,19 @@ fn literal_symbols() {
     let ds = dialects();
     let mut ssa = SsaCfg::new();
     let r = ssa.create_region();
-    parse_asm(&ds, "aarch64", &ctx, &mut ssa, r, src).unwrap();
-    let (bytes, fixups) = print_mc(&ds, &ctx, &ssa, r).unwrap().into_parts();
+    ds.parse_asm("aarch64", &ctx, &mut ssa, r, src).unwrap();
+    let (bytes, fixups) = ds.print_mc(&ctx, &ssa, r).unwrap().into_parts();
     assert_eq!(bytes, words.iter().flat_map(|w| w.to_le_bytes()).collect::<Vec<_>>());
     let got: Vec<_> = fixups.iter().map(|f| (crate::Fixups::name(&Aarch64Fixups, f.kind).unwrap(), f.target.clone(), f.addend)).collect();
     let sym = |s: &str| Target::Symbol(s.into());
     assert_eq!(got, [("ld_lo19", sym("foo"), 0), ("ld_lo19", sym("bar"), 8), ("ld_lo19", sym("foo"), 0), ("ld_lo19", sym("foo"), 0)]);
-    assert_eq!(print_asm(&ds, &ctx, &ssa, r).unwrap(), src);
+    assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), src);
 }
 
 /// 标量浮点：fcmp 写 NZCV、fcsel 读 NZCV，fcvt 跨宽度，同一个 v 寄存器先按 d 写再按 s 读（宽度由读它的 op 决定）。
 /// 汇编 → IR 文字 → 读回 → 机器码、汇编不变；机器码读回后打印的汇编也不变
 #[test]
 fn fp_round_trip() {
-    use crate::parse;
 
     let src = "fadd d0, d1, d2\nfmul d3, d0, d1\nfmadd d4, d3, d0, d2\nfcmp d4, d3\nfcsel d5, d4, d3, gt\n\
                fcmpe d5, #0.0\nfcsel d6, d5, d4, mi\nfcvt s7, d6\nfsqrt s8, s7\nfcvt h9, s8\nfabs h10, h9\n\
@@ -400,33 +398,33 @@ fn fp_round_trip() {
     let ds = dialects();
     let mut ssa = SsaCfg::new();
     let r = in_func(&mut ssa, |s, r| {
-        parse_asm(&ds, "aarch64", &ctx, s, r, src).unwrap();
+        ds.parse_asm("aarch64", &ctx, s, r, src).unwrap();
     });
     // 入口 live-in：d1、d2、x0、sp（fdiv 按 s 读的 v15、v14 由 fnmsub、fmov 按 d 写过，块内已定义；fcvtzs 写的 w1 与 d1 不同单元）
     assert_eq!(ssa.args(ssa.blocks(r)[0]).len(), 4);
-    let asm = print_asm(&ds, &ctx, &ssa, r).unwrap();
+    let asm = ds.print_asm(&ctx, &ssa, r).unwrap();
     assert_eq!(asm, src);
     let mc = mc_bytes(&ds, &ctx, &ssa, r);
 
-    let ir = print(&ds, &ctx, &ssa, false, &moremath::ThreadSingle);
+    let ir = ds.print(&ctx, &ssa, false, &moremath::ThreadSingle);
     assert!(ir.contains("aarch64.fcsel") && ir.contains("!aarch64.nzcv"), "{ir}");
-    let back = parse(&ds, &ctx, &ir, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{e}\n{ir}"));
-    assert_eq!(print(&ds, &ctx, &back, false, &moremath::ThreadSingle), ir);
+    let back = ds.parse(&ctx, &ir, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    assert_eq!(ds.print(&ctx, &back, false, &moremath::ThreadSingle), ir);
     let br = func_body(&back);
     assert_eq!(mc_bytes(&ds, &ctx, &back, br), mc);
-    assert_eq!(print_asm(&ds, &ctx, &back, br).unwrap(), src);
+    assert_eq!(ds.print_asm(&ctx, &back, br).unwrap(), src);
 
     let mut ssa = SsaCfg::new();
     let r = ssa.create_region();
-    parse_mc(&ds, "aarch64", &ctx, &mut ssa, r, &mc).unwrap();
-    assert_eq!(print_asm(&ds, &ctx, &ssa, r).unwrap(), src);
+    ds.parse_mc("aarch64", &ctx, &mut ssa, r, &mc).unwrap();
+    assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), src);
 }
 
 /// 访存合并（SPEC 6.9 op 的划分）：缩放 / 不缩放同一 op，`ldur` 写了可缩放的偏移记 `unscaled`；
 /// 通用与浮点数据寄存器同一 op；`:lo12:` 符号是偏移字段，`q` 寄存器用 `ldst128_lo12`
 #[test]
 fn ldst_merged() {
-    use crate::{Fixups, Target, parse};
+    use crate::{Fixups, Target};
 
     let src = "ldur x0, [x1, #8]\nldr x2, [x1, #-8]\nldr q0, [x1, :lo12:foo]\nstr d1, [sp, :lo12:bar+8]\nldrb w3, [x1, :lo12:foo]\nstur s2, [x1, #4]\n";
     let printed = "ldur x0, [x1, #8]\nldur x2, [x1, #-8]\nldr q0, [x1, :lo12:foo]\nstr d1, [sp, :lo12:bar+8]\nldrb w3, [x1, :lo12:foo]\nstur s2, [x1, #4]\n";
@@ -434,32 +432,32 @@ fn ldst_merged() {
     let ds = dialects();
     let mut ssa = SsaCfg::new();
     let r = in_func(&mut ssa, |s, r| {
-        parse_asm(&ds, "aarch64", &ctx, s, r, src).unwrap();
+        ds.parse_asm("aarch64", &ctx, s, r, src).unwrap();
     });
     let ops: Vec<_> = ssa.block_ops(ssa.blocks(r)[0]).collect();
     assert_eq!(ssa.get::<Ldr>(ops[0]).map(|o| (o.offset.clone(), o.unscaled)), Some((Lo12::Imm(8), true)));
     assert_eq!(ssa.get::<Ldr>(ops[1]).map(|o| o.unscaled), Some(false));
-    assert_eq!(print_asm(&ds, &ctx, &ssa, r).unwrap(), printed);
+    assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), printed);
 
-    let (bytes, fixups) = print_mc(&ds, &ctx, &ssa, r).unwrap().into_parts();
+    let (bytes, fixups) = ds.print_mc(&ctx, &ssa, r).unwrap().into_parts();
     let got: Vec<_> = fixups.iter().map(|f| (Aarch64Fixups.name(f.kind).unwrap(), f.target.clone(), f.addend)).collect();
     assert_eq!(
         got,
         [("ldst128_lo12", Target::Symbol("foo".into()), 0), ("ldst64_lo12", Target::Symbol("bar".into()), 8), ("ldst8_lo12", Target::Symbol("foo".into()), 0)]
     );
 
-    let ir = print(&ds, &ctx, &ssa, false, &moremath::ThreadSingle);
+    let ir = ds.print(&ctx, &ssa, false, &moremath::ThreadSingle);
     assert!(ir.contains("unscaled = 1") && ir.contains("@bar+8") && ir.contains("fp = 1"), "{ir}");
-    let back = parse(&ds, &ctx, &ir, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{e}\n{ir}"));
-    assert_eq!(print(&ds, &ctx, &back, false, &moremath::ThreadSingle), ir);
-    assert_eq!(print_mc(&ds, &ctx, &back, func_body(&back)).unwrap().into_parts().0, bytes);
+    let back = ds.parse(&ctx, &ir, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    assert_eq!(ds.print(&ctx, &back, false, &moremath::ThreadSingle), ir);
+    assert_eq!(ds.print_mc(&ctx, &back, func_body(&back)).unwrap().into_parts().0, bytes);
 
     // 机器码读回：符号变成 0 偏移，`ldur x0, [x1, #8]` 仍是 ldur
     let mut ssa = SsaCfg::new();
     let r = ssa.create_region();
-    parse_mc(&ds, "aarch64", &ctx, &mut ssa, r, &bytes).unwrap();
+    ds.parse_mc("aarch64", &ctx, &mut ssa, r, &bytes).unwrap();
     assert_eq!(
-        print_asm(&ds, &ctx, &ssa, r).unwrap(),
+        ds.print_asm(&ctx, &ssa, r).unwrap(),
         "ldur x0, [x1, #8]\nldur x2, [x1, #-8]\nldr q0, [x1]\nstr d1, [sp]\nldrb w3, [x1]\nstur s2, [x1, #4]\n"
     );
 }

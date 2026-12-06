@@ -271,7 +271,7 @@ fn process(o: &Options, dialects: &Dialects, ctx: &Context, exec: &dyn Exec, nam
             eprintln!("{:>10.3} ms  {what}", t.elapsed().as_secs_f64() * 1e3);
         }
     };
-    let mut ssa = mliruno::format::parse(dialects, ctx, src, exec).map_err(|e| {
+    let mut ssa = dialects.parse(ctx, src, exec).map_err(|e| {
         let (l, c) = line_col(src, e.offset());
         format!("{name}:{}:{c}: error: {}", l + line0, e.message())
     })?;
@@ -283,7 +283,7 @@ fn process(o: &Options, dialects: &Dialects, ctx: &Context, exec: &dyn Exec, nam
         report(pm.name(), t);
     }
     let t = std::time::Instant::now();
-    let out = mliruno::format::print(dialects, ctx, &ssa, o.generic, exec);
+    let out = dialects.print(ctx, &ssa, o.generic, exec);
     report("print", t);
     let t = std::time::Instant::now();
     drop(ssa);

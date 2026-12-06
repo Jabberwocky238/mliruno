@@ -12,7 +12,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{BlockId, Context};
 use mlirformat::dialects::func::FuncOp;
-use mlirformat::{Dialects, SsaCfg, Target, print_mc};
+use mlirformat::{Dialects, SsaCfg, Target};
 use moremath::Executor;
 
 use crate::data::{DataTable, Global, Init};
@@ -138,7 +138,7 @@ impl ObjectBuilder {
 /// 编码一个函数（在任务里跑）
 fn encode(input: Input<'_, '_>, f: &FuncOp) -> Result<Encoded, TargetError> {
     let Input { dialects, ctx, ssa, .. } = input;
-    let (bytes, fixups) = print_mc(dialects, ctx, ssa, f.body).map_err(|e| TargetError::new(format!("@{}：{e}", f.sym_name)))?.into_parts();
+    let (bytes, fixups) = dialects.print_mc(ctx, ssa, f.body).map_err(|e| TargetError::new(format!("@{}：{e}", f.sym_name)))?.into_parts();
     let mut relocs = Vec::with_capacity(fixups.len());
     for x in fixups {
         let dest = match &x.target {

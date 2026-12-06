@@ -18,24 +18,26 @@ use mlircontext::{Attribute, BlockId, Context, NamedAttr, OpId, RegionId, Sep, S
 
 use crate::{Dialects, Exec, SsaCfg, Task};
 
-/// 把整个 IR 打印出来：`generic` 为真时用通用格式，否则用各 op 的 custom 形式。
-///
-/// custom 形式下 op 必须已注册且能转成其结构体；否则该 op 退回通用格式。
-///
-/// 多线程执行器下，op 很多的块（如模块里的成千上万个函数）分段并行打印，再按原顺序拼接。
-pub fn print(dialects: &Dialects, ctx: &Context, ssa: &SsaCfg<'_>, generic: bool, exec: &dyn Exec) -> String {
-    let par = exec.threads() > 1;
-    let names = Names::new(dialects, ssa, generic, par && !generic);
-    let p = Printer { names: &names, local: None, dialects, indent: 0, generic, ns: "", exec, par };
-    let mut body = String::new();
-    p.ops(ctx, ssa, ssa.top(), None, &mut body);
-    let mut out = realias(dialects.aliases(), &body);
-    for r in ssa.resources() {
-        if r.dialect.is_empty() && r.key.is_empty() {
-            let _ = write!(out, "\n{{-#{}#-}}\n", r.value);
+impl Dialects {
+    /// 把整个 IR 打印出来：`generic` 为真时用通用格式，否则用各 op 的 custom 形式。
+    ///
+    /// custom 形式下 op 必须已注册且能转成其结构体；否则该 op 退回通用格式。
+    ///
+    /// 多线程执行器下，op 很多的块（如模块里的成千上万个函数）分段并行打印，再按原顺序拼接。
+    pub fn print(&self, ctx: &Context, ssa: &SsaCfg<'_>, generic: bool, exec: &dyn Exec) -> String {
+        let par = exec.threads() > 1;
+        let names = Names::new(self, ssa, generic, par && !generic);
+        let p = Printer { names: &names, local: None, dialects: self, indent: 0, generic, ns: "", exec, par };
+        let mut body = String::new();
+        p.ops(ctx, ssa, ssa.top(), None, &mut body);
+        let mut out = realias(self.aliases(), &body);
+        for r in ssa.resources() {
+            if r.dialect.is_empty() && r.key.is_empty() {
+                let _ = write!(out, "\n{{-#{}#-}}\n", r.value);
+            }
         }
+        out
     }
-    out
 }
 
 /// 不计入别名统计的区间的起止标记（打印器内部用，最后去掉）

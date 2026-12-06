@@ -872,8 +872,8 @@ fn first_diff(want: &str, got: &str) -> String {
 }
 
 fn check(d: &Dialects, ctx: &Context, generic: &str, custom: &str) -> Result<(), String> {
-    let g = mlirformat::parse(d, ctx, generic, &moremath::ThreadSingle).map_err(|e| format!("parse generic: {e}"))?;
-    let out = mlirformat::print(d, ctx, &g, true, &moremath::ThreadSingle);
+    let g = d.parse(ctx, generic, &moremath::ThreadSingle).map_err(|e| format!("parse generic: {e}"))?;
+    let out = d.print(ctx, &g, true, &moremath::ThreadSingle);
     if out != generic {
         return Err(format!("generic -> generic {}", first_diff(generic, &out)));
     }
@@ -886,16 +886,16 @@ fn check(d: &Dialects, ctx: &Context, generic: &str, custom: &str) -> Result<(),
         None => String::from(custom),
     };
     let custom = owned.as_str();
-    let out = mlirformat::print(d, ctx, &g, false, &moremath::ThreadSingle);
+    let out = d.print(ctx, &g, false, &moremath::ThreadSingle);
     if out != custom {
         return Err(format!("generic -> custom {}", first_diff(custom, &out)));
     }
-    let c = mlirformat::parse(d, ctx, custom, &moremath::ThreadSingle).map_err(|e| format!("parse custom: {e}"))?;
-    let out = mlirformat::print(d, ctx, &c, false, &moremath::ThreadSingle);
+    let c = d.parse(ctx, custom, &moremath::ThreadSingle).map_err(|e| format!("parse custom: {e}"))?;
+    let out = d.print(ctx, &c, false, &moremath::ThreadSingle);
     if out != custom {
         return Err(format!("custom -> custom {}", first_diff(custom, &out)));
     }
-    let out = mlirformat::print(d, ctx, &c, true, &moremath::ThreadSingle);
+    let out = d.print(ctx, &c, true, &moremath::ThreadSingle);
     if out != generic {
         return Err(format!("custom -> generic {}", first_diff(generic, &out)));
     }

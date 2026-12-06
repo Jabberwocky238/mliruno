@@ -278,120 +278,124 @@ impl<'s> AsmCursor<'s> {
     }
 }
 
-/// 读方言 `ns` 的一段汇编，建进 region `region`（没有块时先建入口块）；标签 `name:` 开始新块（SPEC 6.9）。
-///
-/// 每条指令按助记符查出候选 op，逐个试，第一个读得通的为准。块内先用后定义的寄存器成为块参数，
-/// 读完后沿各条边传播并填进跳转 op 的 successor operand。
-pub fn parse_asm<'a>(dialects: &Dialects, ns: &str, ctx: &Context, ssa: &mut SsaCfg<'a>, region: RegionId, src: &str) -> Result<Vec<OpId>, ParseError> {
-    let entry = match ssa.blocks(region).first() {
-        Some(&b) => b,
-        None => ssa.add_block(region),
-    };
-    let insn_labels = AsmCursor::scan_insn_labels(src);
-    let mut p = AsmCursor { src, pos: 0, flow: Flow::new(entry, Some(region)), labels: BTreeMap::new(), insn_labels, pending: None };
-    let mut ops = Vec::new();
-    while p.next_line() {
-        let start = p.pos();
-        if let Some(name) = p.label_def() {
-            if let Some(slot) = p.insn_labels.get(name) {
-                if slot.is_some() || p.pending.is_some() {
-                    return Err(ParseError::new(start, alloc::format!("指令标签 `{name}` 重复定义或后面没有指令")));
+impl Dialects {
+    /// 读方言 `ns` 的一段汇编，建进 region `region`（没有块时先建入口块）；标签 `name:` 开始新块（SPEC 6.9）。
+    ///
+    /// 每条指令按助记符查出候选 op，逐个试，第一个读得通的为准。块内先用后定义的寄存器成为块参数，
+    /// 读完后沿各条边传播并填进跳转 op 的 successor operand。
+    pub fn parse_asm<'a>(&self, ns: &str, ctx: &Context, ssa: &mut SsaCfg<'a>, region: RegionId, src: &str) -> Result<Vec<OpId>, ParseError> {
+        let entry = match ssa.blocks(region).first() {
+            Some(&b) => b,
+            None => ssa.add_block(region),
+        };
+        let insn_labels = AsmCursor::scan_insn_labels(src);
+        let mut p = AsmCursor { src, pos: 0, flow: Flow::new(entry, Some(region)), labels: BTreeMap::new(), insn_labels, pending: None };
+        let mut ops = Vec::new();
+        while p.next_line() {
+            let start = p.pos();
+            if let Some(name) = p.label_def() {
+                if let Some(slot) = p.insn_labels.get(name) {
+                    if slot.is_some() || p.pending.is_some() {
+                        return Err(ParseError::new(start, alloc::format!("指令标签 `{name}` 重复定义或后面没有指令")));
+                    }
+                    p.pending = Some(name);
+                    continue;
                 }
-                p.pending = Some(name);
+                if p.pending.is_some() {
+                    return Err(ParseError::new(start, "指令标签后面没有指令"));
+                }
+                let (b, defined) = p.labels.entry(name).or_insert_with(|| (ssa.create_block(), false));
+                if *defined {
+                    return Err(ParseError::new(start, alloc::format!("标签 `{name}` 重复定义")));
+                }
+                let b = *b;
+                let b = p.flow.enter(ssa, self, ns, b).map_err(|e| ParseError::new(start, e))?;
+                p.labels.insert(name, (b, true));
                 continue;
             }
-            if p.pending.is_some() {
-                return Err(ParseError::new(start, "指令标签后面没有指令"));
-            }
-            let (b, defined) = p.labels.entry(name).or_insert_with(|| (ssa.create_block(), false));
-            if *defined {
-                return Err(ParseError::new(start, alloc::format!("标签 `{name}` 重复定义")));
-            }
-            let b = *b;
-            let b = p.flow.enter(ssa, dialects, ns, b).map_err(|e| ParseError::new(start, e))?;
-            p.labels.insert(name, (b, true));
-            continue;
-        }
-        p.flow.before_op(ssa, dialects, ns).map_err(|e| ParseError::new(start, e))?;
-        let mnemonic = p.word()?;
-        let mut last = None;
-        let mut built = None;
-        for &kind in dialects.by_mnemonic(ns, mnemonic) {
-            p.reset(start);
-            let asm = dialects.asm(kind).expect("助记符表只收有汇编读写的 op");
-            match asm.parse(ctx, ssa, &mut p) {
-                Ok(mut state) => {
-                    state.kind = Some(kind);
-                    built = Some(ssa.create(String::from(dialects.name_of(kind)), state));
-                    break;
+            p.flow.before_op(ssa, self, ns).map_err(|e| ParseError::new(start, e))?;
+            let mnemonic = p.word()?;
+            let mut last = None;
+            let mut built = None;
+            for &kind in self.by_mnemonic(ns, mnemonic) {
+                p.reset(start);
+                let asm = self.asm(kind).expect("助记符表只收有汇编读写的 op");
+                match asm.parse(ctx, ssa, &mut p) {
+                    Ok(mut state) => {
+                        state.kind = Some(kind);
+                        built = Some(ssa.create(String::from(self.name_of(kind)), state));
+                        break;
+                    }
+                    Err(e) => last = Some(e),
                 }
-                Err(e) => last = Some(e),
             }
+            let Some(op) = built else {
+                p.reset(start);
+                return Err(last.unwrap_or_else(|| ParseError::new(start, alloc::format!("方言 {ns} 没有助记符 `{mnemonic}`"))));
+            };
+            ssa.insert(op, At::End(p.flow.block()));
+            p.commit(ssa, op);
+            if let Some(name) = p.pending.take() {
+                p.insn_labels.insert(name, Some(op));
+            }
+            ops.push(op);
         }
-        let Some(op) = built else {
-            p.reset(start);
-            return Err(last.unwrap_or_else(|| ParseError::new(start, alloc::format!("方言 {ns} 没有助记符 `{mnemonic}`"))));
-        };
-        ssa.insert(op, At::End(p.flow.block()));
-        p.commit(ssa, op);
-        if let Some(name) = p.pending.take() {
-            p.insn_labels.insert(name, Some(op));
+        if p.pending.is_some() {
+            return Err(ParseError::new(p.pos, "指令标签后面没有指令"));
         }
-        ops.push(op);
+        if let Some((name, _)) = p.labels.iter().find(|(_, (_, d))| !d) {
+            return Err(ParseError::new(p.pos, alloc::format!("标签 `{name}` 没有定义")));
+        }
+        let end = p.pos;
+        p.flow.finish(ssa, end)?;
+        Ok(ops)
     }
-    if p.pending.is_some() {
-        return Err(ParseError::new(p.pos, "指令标签后面没有指令"));
-    }
-    if let Some((name, _)) = p.labels.iter().find(|(_, (_, d))| !d) {
-        return Err(ParseError::new(p.pos, alloc::format!("标签 `{name}` 没有定义")));
-    }
-    let end = p.pos;
-    p.flow.finish(ssa, end)?;
-    Ok(ops)
 }
 
-/// region `region` 打印成汇编，一条一行；入口块之外的块前面打印标签 `.LBB<序号>:`。
-pub fn print_asm(dialects: &Dialects, ctx: &Context, ssa: &SsaCfg<'_>, region: RegionId) -> Result<String, PrintError> {
-    let blocks = ssa.blocks(region);
-    let mut printer = AsmPrinter::new();
-    for (i, &b) in blocks.iter().enumerate().skip(1) {
-        printer.labels.insert(b, alloc::format!(".LBB{i}"));
+impl Dialects {
+    /// region `region` 打印成汇编，一条一行；入口块之外的块前面打印标签 `.LBB<序号>:`。
+    pub fn print_asm(&self, ctx: &Context, ssa: &SsaCfg<'_>, region: RegionId) -> Result<String, PrintError> {
+        let blocks = ssa.blocks(region);
+        let mut printer = AsmPrinter::new();
+        for (i, &b) in blocks.iter().enumerate().skip(1) {
+            printer.labels.insert(b, alloc::format!(".LBB{i}"));
+        }
+        // 先逐行打印（打印中可能要指令标签，引用可在被引用的 op 之前），再拼上标签
+        let mut lines: Vec<(Option<BlockId>, Option<OpId>, String)> = Vec::new();
+        for (i, &b) in blocks.iter().enumerate() {
+            let mut head = (i > 0).then_some(b);
+            for op in ssa.block_ops(b) {
+                let o = ssa.op(op);
+                let asm = self
+                    .kind_of_op(o)
+                    .and_then(|k| self.asm(k))
+                    .ok_or_else(|| PrintError::new(alloc::format!("`{}` 没有汇编形式", &**o.name())))?;
+                lines.push((head.take(), Some(op), asm.print(o, ctx, ssa, &printer)?));
+            }
+            if let Some(b) = head {
+                lines.push((Some(b), None, String::new()));
+            }
+        }
+        let insn_labels = printer.insn_labels.take();
+        if insn_labels.keys().any(|op| !lines.iter().any(|(_, o, l)| *o == Some(*op) && !l.is_empty())) {
+            return Err(PrintError::new("指令标签指向的 op 不在本段"));
+        }
+        let mut out = String::new();
+        for (head, op, line) in lines {
+            if let Some(b) = head {
+                out.push_str(printer.label(b)?);
+                out.push_str(":\n");
+            }
+            if line.is_empty() {
+                continue;
+            }
+            if let Some((_, name)) = op.and_then(|op| insn_labels.get(&op)) {
+                out.push_str(name);
+                out.push_str(":\n");
+            }
+            out.push_str(&line);
+            out.push('\n');
+        }
+        Ok(out)
     }
-    // 先逐行打印（打印中可能要指令标签，引用可在被引用的 op 之前），再拼上标签
-    let mut lines: Vec<(Option<BlockId>, Option<OpId>, String)> = Vec::new();
-    for (i, &b) in blocks.iter().enumerate() {
-        let mut head = (i > 0).then_some(b);
-        for op in ssa.block_ops(b) {
-            let o = ssa.op(op);
-            let asm = dialects
-                .kind_of_op(o)
-                .and_then(|k| dialects.asm(k))
-                .ok_or_else(|| PrintError::new(alloc::format!("`{}` 没有汇编形式", &**o.name())))?;
-            lines.push((head.take(), Some(op), asm.print(o, ctx, ssa, &printer)?));
-        }
-        if let Some(b) = head {
-            lines.push((Some(b), None, String::new()));
-        }
-    }
-    let insn_labels = printer.insn_labels.take();
-    if insn_labels.keys().any(|op| !lines.iter().any(|(_, o, l)| *o == Some(*op) && !l.is_empty())) {
-        return Err(PrintError::new("指令标签指向的 op 不在本段"));
-    }
-    let mut out = String::new();
-    for (head, op, line) in lines {
-        if let Some(b) = head {
-            out.push_str(printer.label(b)?);
-            out.push_str(":\n");
-        }
-        if line.is_empty() {
-            continue;
-        }
-        if let Some((_, name)) = op.and_then(|op| insn_labels.get(&op)) {
-            out.push_str(name);
-            out.push_str(":\n");
-        }
-        out.push_str(&line);
-        out.push('\n');
-    }
-    Ok(out)
 }

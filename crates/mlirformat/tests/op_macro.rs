@@ -76,11 +76,11 @@ fn dialects() -> Dialects {
 
 fn round_trip(custom: &str, generic: &str) {
     let (d, ctx) = (dialects(), Context::new());
-    let ir = mlirformat::parse(&d, &ctx, custom, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("parse custom: {e}"));
-    assert_eq!(mlirformat::print(&d, &ctx, &ir, false, &moremath::ThreadSingle), custom);
-    assert_eq!(mlirformat::print(&d, &ctx, &ir, true, &moremath::ThreadSingle), generic);
-    let ir = mlirformat::parse(&d, &ctx, generic, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("parse generic: {e}"));
-    assert_eq!(mlirformat::print(&d, &ctx, &ir, false, &moremath::ThreadSingle), custom);
+    let ir = d.parse(&ctx, custom, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("parse custom: {e}"));
+    assert_eq!(d.print(&ctx, &ir, false, &moremath::ThreadSingle), custom);
+    assert_eq!(d.print(&ctx, &ir, true, &moremath::ThreadSingle), generic);
+    let ir = d.parse(&ctx, generic, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("parse generic: {e}"));
+    assert_eq!(d.print(&ctx, &ir, false, &moremath::ThreadSingle), custom);
 }
 
 #[test]
@@ -104,7 +104,7 @@ fn traits_bitmap() {
     let d = dialects();
     let mut ctx = Context::new();
     d.declare_traits(&mut ctx);
-    let ir = mlirformat::parse(&d, &ctx, "%0 = t.arg : i32\n%1 = t.addi %0, %0 : i32\n", &moremath::ThreadSingle).unwrap();
+    let ir = d.parse(&ctx, "%0 = t.arg : i32\n%1 = t.addi %0, %0 : i32\n", &moremath::ThreadSingle).unwrap();
     let ops: Vec<_> = ir.block_ops(ir.top()).collect();
     assert!(!ctx.has_trait(ir.op(ops[0]), Traits::IS_COMMUTATIVE));
     assert!(ctx.has_trait(ir.op(ops[1]), Traits::IS_COMMUTATIVE));

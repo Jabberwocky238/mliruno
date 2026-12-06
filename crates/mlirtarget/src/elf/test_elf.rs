@@ -133,7 +133,7 @@ fn aarch64_from_module() {
     use mlircontext::{Context, Op};
     use mlirformat::dialects::aarch64::Aarch64 as Isa;
     use mlirformat::dialects::func::{FuncDialect, FuncOp};
-    use mlirformat::{At, Dialect, Dialects, SsaCfg, parse_asm};
+    use mlirformat::{At, Dialect, Dialects, SsaCfg};
 
     let mut ds = Dialects::new();
     ds.add(Isa::default());
@@ -157,7 +157,7 @@ fn aarch64_from_module() {
         ssa.insert(op, At::End(top));
         if let Some(src) = src {
             let r = ssa.region(op, 0);
-            parse_asm(&ds, "aarch64", &ctx, &mut ssa, r, src).unwrap();
+            ds.parse_asm("aarch64", &ctx, &mut ssa, r, src).unwrap();
         }
     }
     let obj = crate::ObjectBuilder::new().build(&moremath::ThreadSingle, &ds, &ctx, &ssa, top, &Aarch64::new().layout()).unwrap();

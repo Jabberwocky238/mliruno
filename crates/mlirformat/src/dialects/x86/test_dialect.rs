@@ -7,7 +7,7 @@ use mlircontext::{Context, FunctionType, IntoStatic, Op, RegionId, Type};
 
 use super::*;
 use crate::dialects::func::{FuncDialect, FuncOp};
-use crate::{At, Dialects, SsaCfg, Target, parse, parse_asm, parse_mc, print, print_asm, print_mc};
+use crate::{At, Dialects, SsaCfg, Target};
 
 /// x86 方言（加上装函数体用的 func 方言）
 fn dialects() -> Dialects {
@@ -21,7 +21,7 @@ fn dialects() -> Dialects {
 
 /// 整段编码的字节（不许剩 fixup）
 fn mc_bytes(ds: &Dialects, ctx: &Context, ssa: &SsaCfg<'_>, r: RegionId) -> Vec<u8> {
-    let out = print_mc(ds, ctx, ssa, r).unwrap();
+    let out = ds.print_mc(ctx, ssa, r).unwrap();
     assert!(out.fixups().is_empty(), "{:?}", out.fixups());
     out.into_parts().0
 }
@@ -101,29 +101,29 @@ fn round_trip() {
     let ds = dialects();
     let mut ssa = SsaCfg::new();
     let r = in_func(&mut ssa, |s, r| {
-        parse_asm(&ds, "x86", &ctx, s, r, src).unwrap();
+        ds.parse_asm("x86", &ctx, s, r, src).unwrap();
     });
     let entry = ssa.blocks(r)[0];
     let ops: Vec<_> = ssa.block_ops(entry).collect();
     // 数据流：sub ecx 读的 ecx 是 add 之前的入口值，adc 读的条件标志是 add rax, 1 的
     assert_eq!(ssa.get::<AdcRi>(ops[7]).unwrap().flags, ssa.result(ops[6], 1));
     assert_eq!(mc_bytes(&ds, &ctx, &ssa, r), expect);
-    assert_eq!(print_asm(&ds, &ctx, &ssa, r).unwrap(), src);
+    assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), src);
 
-    let ir = print(&ds, &ctx, &ssa, false, &moremath::ThreadSingle);
+    let ir = ds.print(&ctx, &ssa, false, &moremath::ThreadSingle);
     assert!(ir.contains("x86.add_ri %") && ir.contains("!x86.eflags"), "{ir}");
-    let back = parse(&ds, &ctx, &ir, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{e}\n{ir}"));
-    assert_eq!(print(&ds, &ctx, &back, false, &moremath::ThreadSingle), ir);
+    let back = ds.parse(&ctx, &ir, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    assert_eq!(ds.print(&ctx, &back, false, &moremath::ThreadSingle), ir);
     let br = func_body(&back);
     assert_eq!(mc_bytes(&ds, &ctx, &back, br), expect);
-    assert_eq!(print_asm(&ds, &ctx, &back, br).unwrap(), src);
+    assert_eq!(ds.print_asm(&ctx, &back, br).unwrap(), src);
 
     // 机器码读回：同样的汇编与字节
     let mut m = SsaCfg::new();
     let mr = in_func(&mut m, |s, r| {
-        parse_mc(&ds, "x86", &ctx, s, r, &expect).unwrap();
+        ds.parse_mc("x86", &ctx, s, r, &expect).unwrap();
     });
-    assert_eq!(print_asm(&ds, &ctx, &m, mr).unwrap(), src);
+    assert_eq!(ds.print_asm(&ctx, &m, mr).unwrap(), src);
     assert_eq!(mc_bytes(&ds, &ctx, &m, mr), expect);
 }
 
@@ -151,7 +151,7 @@ fn branches() {
     let ds = dialects();
     let mut ssa = SsaCfg::new();
     let r = in_func(&mut ssa, |s, r| {
-        parse_asm(&ds, "x86", &ctx, s, r, src).unwrap();
+        ds.parse_asm("x86", &ctx, s, r, src).unwrap();
     });
     // 入口、.Lloop、jne、.Ldone、mov…jmp、.Lend 共 6 块
     let blocks = ssa.blocks(r).to_vec();
@@ -159,30 +159,30 @@ fn branches() {
     let je = ssa.get::<JccRel8>(ssa.last_op(blocks[0]).unwrap()).unwrap();
     assert_eq!((je.cond, je.dest, je.fall), (4, blocks[3], blocks[1]));
 
-    let (bytes, fixups) = print_mc(&ds, &ctx, &ssa, r).unwrap().into_parts();
+    let (bytes, fixups) = ds.print_mc(&ctx, &ssa, r).unwrap().into_parts();
     assert_eq!(bytes, expect);
     assert_eq!(fixups.len(), 1);
     assert_eq!((fixups[0].insn, fixups[0].len, fixups[0].at, &fixups[0].target), (24, 5, 1, &Target::Symbol("foo".into())));
     assert_eq!(crate::Fixups::name(&X86Fixups, fixups[0].kind), Some("plt32"));
 
-    let asm = print_asm(&ds, &ctx, &ssa, r).unwrap();
+    let asm = ds.print_asm(&ctx, &ssa, r).unwrap();
     assert_eq!(
         asm,
         "test eax, eax\nje short .LBB3\n.LBB1:\nsub eax, 1\nadd ecx, 2\ncmp ecx, edx\njl short .LBB1\n.LBB2:\njne .LBB1\n\
          .LBB3:\njae short .LBB5\n.LBB4:\nmov eax, ecx\ncall foo\ncall rdx\njmp .LBB5\n.LBB5:\nret\n"
     );
 
-    let ir = print(&ds, &ctx, &ssa, false, &moremath::ThreadSingle);
-    let back = parse(&ds, &ctx, &ir, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{e}\n{ir}"));
-    assert_eq!(print(&ds, &ctx, &back, false, &moremath::ThreadSingle), ir);
-    assert_eq!(print_mc(&ds, &ctx, &back, func_body(&back)).unwrap().into_parts().0, expect);
+    let ir = ds.print(&ctx, &ssa, false, &moremath::ThreadSingle);
+    let back = ds.parse(&ctx, &ir, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    assert_eq!(ds.print(&ctx, &back, false, &moremath::ThreadSingle), ir);
+    assert_eq!(ds.print_mc(&ctx, &back, func_body(&back)).unwrap().into_parts().0, expect);
 
     // 机器码读回：call foo 只剩位移 0
     let mut m = SsaCfg::new();
     let mr = m.create_region();
-    parse_mc(&ds, "x86", &ctx, &mut m, mr, &expect).unwrap();
+    ds.parse_mc("x86", &ctx, &mut m, mr, &expect).unwrap();
     assert_eq!(m.blocks(mr).len(), 6);
-    assert_eq!(print_asm(&ds, &ctx, &m, mr).unwrap(), asm.replace("call foo", "call 0"));
+    assert_eq!(ds.print_asm(&ctx, &m, mr).unwrap(), asm.replace("call foo", "call 0"));
     assert_eq!(mc_bytes(&ds, &ctx, &m, mr), expect);
 }
 
@@ -198,8 +198,8 @@ fn branch_errors() {
     src.push_str(".Lfar:\nret\n");
     let mut ssa = SsaCfg::new();
     let r = ssa.create_region();
-    parse_asm(&ds, "x86", &ctx, &mut ssa, r, &src).unwrap();
-    assert!(print_mc(&ds, &ctx, &ssa, r).is_err());
+    ds.parse_asm("x86", &ctx, &mut ssa, r, &src).unwrap();
+    assert!(ds.print_mc(&ctx, &ssa, r).is_err());
 }
 
 #[test]
@@ -219,9 +219,9 @@ fn symbols() {
     let ds = dialects();
     let mut ssa = SsaCfg::new();
     let r = in_func(&mut ssa, |s, r| {
-        parse_asm(&ds, "x86", &ctx, s, r, src).unwrap();
+        ds.parse_asm("x86", &ctx, s, r, src).unwrap();
     });
-    let (bytes, fixups) = print_mc(&ds, &ctx, &ssa, r).unwrap().into_parts();
+    let (bytes, fixups) = ds.print_mc(&ctx, &ssa, r).unwrap().into_parts();
     assert_eq!(bytes, expect);
     assert_eq!(fixups.len(), want.len());
     for (f, &(insn, at, kind, sym, addend)) in fixups.iter().zip(&want) {
@@ -229,10 +229,10 @@ fn symbols() {
         assert_eq!(crate::Fixups::name(&X86Fixups, f.kind), Some(kind), "{f:?}");
         assert_eq!(f.target, Target::Symbol(sym.into()));
     }
-    assert_eq!(print_asm(&ds, &ctx, &ssa, r).unwrap(), src);
+    assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), src);
 
-    let ir = print(&ds, &ctx, &ssa, false, &moremath::ThreadSingle);
-    let back = parse(&ds, &ctx, &ir, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{e}\n{ir}"));
-    assert_eq!(print(&ds, &ctx, &back, false, &moremath::ThreadSingle), ir);
-    assert_eq!(print_asm(&ds, &ctx, &back, func_body(&back)).unwrap(), src);
+    let ir = ds.print(&ctx, &ssa, false, &moremath::ThreadSingle);
+    let back = ds.parse(&ctx, &ir, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    assert_eq!(ds.print(&ctx, &back, false, &moremath::ThreadSingle), ir);
+    assert_eq!(ds.print_asm(&ctx, &back, func_body(&back)).unwrap(), src);
 }

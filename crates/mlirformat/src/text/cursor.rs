@@ -35,34 +35,36 @@ struct Scope<'a> {
     isolated: bool,
 }
 
-/// 读整段文本（一个模块，或隐式模块里的若干 op）；所有 op 都必须属于 `dialects` 中已注册的方言。
-///
-/// 多线程执行器下，隔离的函数一类 op（`func.func` 等；模块一类的容器除外）的 region 先跳过、记下位置，
-/// 整体读完后分段并行读入（各段读进 fork 出的 IR，再并回来）。
-pub fn parse<'a>(dialects: &Dialects, ctx: &Context, src: &'a str, exec: &dyn Exec) -> Result<SsaCfg<'a>, ParseError> {
-    let mut ssa = SsaCfg::new();
-    let mut p = Cursor::new(dialects, src);
-    p.defer = exec.threads() > 1;
-    let read = p.module(ctx, &mut ssa).and_then(|()| {
-        p.ws();
-        if p.pos != src.len() {
-            return p.err("unexpected trailing input");
-        }
-        p.close_scope(&mut ssa)
-    });
-    let deferred = core::mem::take(&mut p.deferred);
-    if let Err(e) = read {
-        // 报最靠前的错：跳过的 region 里可能有更早的错误
-        let first = deferred.into_iter().filter(|d| d.start < e.offset()).find_map(|d| {
-            let mut fork = ssa.fork();
-            Deferred::read(dialects, ctx, src, &p.aliases, d, &mut fork).err()
+impl Dialects {
+    /// 读整段文本（一个模块，或隐式模块里的若干 op）；所有 op 都必须属于 `dialects` 中已注册的方言。
+    ///
+    /// 多线程执行器下，隔离的函数一类 op（`func.func` 等；模块一类的容器除外）的 region 先跳过、记下位置，
+    /// 整体读完后分段并行读入（各段读进 fork 出的 IR，再并回来）。
+    pub fn parse<'a>(&self, ctx: &Context, src: &'a str, exec: &dyn Exec) -> Result<SsaCfg<'a>, ParseError> {
+        let mut ssa = SsaCfg::new();
+        let mut p = Cursor::new(self, src);
+        p.defer = exec.threads() > 1;
+        let read = p.module(ctx, &mut ssa).and_then(|()| {
+            p.ws();
+            if p.pos != src.len() {
+                return p.err("unexpected trailing input");
+            }
+            p.close_scope(&mut ssa)
         });
-        return Err(first.unwrap_or(e));
+        let deferred = core::mem::take(&mut p.deferred);
+        if let Err(e) = read {
+            // 报最靠前的错：跳过的 region 里可能有更早的错误
+            let first = deferred.into_iter().filter(|d| d.start < e.offset()).find_map(|d| {
+                let mut fork = ssa.fork();
+                Deferred::read(self, ctx, src, &p.aliases, d, &mut fork).err()
+            });
+            return Err(first.unwrap_or(e));
+        }
+        if !deferred.is_empty() {
+            p.read_deferred(ctx, &mut ssa, deferred, exec)?;
+        }
+        Ok(ssa)
     }
-    if !deferred.is_empty() {
-        p.read_deferred(ctx, &mut ssa, deferred, exec)?;
-    }
-    Ok(ssa)
 }
 
 /// 先跳过、稍后并行读入的 region：读入后接到 `target` 上

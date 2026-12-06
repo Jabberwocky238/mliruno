@@ -141,7 +141,7 @@ fn give_back<'a>(ssa: &mut SsaCfg<'a>, lent: Vec<(OpId, SsaCfg<'a>)>) {
 mod tests {
     use mlircontext::Context;
     use mlirformat::dialects::{arith, func};
-    use mlirformat::{Dialect, Dialects, parse, print};
+    use mlirformat::{Dialect, Dialects};
     use moremath::{ThreadMulti, ThreadSingle};
 
     use super::*;
@@ -217,9 +217,9 @@ func.func @h() -> i32 {
         let ds = dialects();
         let pm = PassManager::on("func.func").add(DeadConstants);
         for exec in [&ThreadSingle as &dyn Exec, &ThreadMulti::default()] {
-            let mut ssa = parse(&ds, &ctx, SRC, &moremath::ThreadSingle).unwrap();
+            let mut ssa = ds.parse(&ctx, SRC, &moremath::ThreadSingle).unwrap();
             pm.run(PassCx::new(&ctx, &ds), &mut ssa, exec).unwrap();
-            assert_eq!(print(&ds, &ctx, &ssa, false, &moremath::ThreadSingle), WANT, "threads = {}", exec.threads());
+            assert_eq!(ds.print(&ctx, &ssa, false, &moremath::ThreadSingle), WANT, "threads = {}", exec.threads());
         }
     }
 
@@ -228,7 +228,7 @@ func.func @h() -> i32 {
     fn anchor_mismatch_is_an_error() {
         let ctx = Context::new();
         let ds = dialects();
-        let mut ssa = parse(&ds, &ctx, SRC, &moremath::ThreadSingle).unwrap();
+        let mut ssa = ds.parse(&ctx, SRC, &moremath::ThreadSingle).unwrap();
         PassManager::new()
             .add(DeadConstants)
             .run(PassCx::new(&ctx, &ds), &mut ssa, &ThreadSingle)

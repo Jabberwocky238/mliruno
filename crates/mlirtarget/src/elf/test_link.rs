@@ -53,7 +53,7 @@ fn add_ptr(o: &mut Object, ptr_bytes: u8) {
 fn data_only(layout: &crate::Layout, src: &str) -> Object {
     let ds = dialects();
     let ctx = Context::new();
-    let ssa = mlirformat::parse(&ds, &ctx, src, &moremath::ThreadSingle).unwrap();
+    let ssa = ds.parse(&ctx, src, &moremath::ThreadSingle).unwrap();
     ObjectBuilder::new().build(&moremath::ThreadSingle, &ds, &ctx, &ssa, ssa.top(), layout).unwrap()
 }
 
@@ -85,16 +85,16 @@ fn sym(o: &mut Object, name: &str) -> RelocTarget {
 /// aarch64：数据 `data` 加一个函数 `name`（方言汇编 `src`）
 fn aarch64_object(data: &str, name: &str, src: &str) -> Object {
     use mlirformat::dialects::func::FuncOp;
-    use mlirformat::{At, parse_asm};
+    use mlirformat::At;
     let ds = dialects();
     let ctx = Context::new();
-    let mut ssa = mlirformat::parse(&ds, &ctx, data, &moremath::ThreadSingle).unwrap();
+    let mut ssa = ds.parse(&ctx, data, &moremath::ThreadSingle).unwrap();
     let top = ssa.top();
     let f = FuncOp { sym_name: name.into(), ..FuncOp::default() };
     let op = ssa.create("func.func", mlircontext::Op::state(&f));
     ssa.insert(op, At::End(top));
     let r = ssa.region(op, 0);
-    parse_asm(&ds, "aarch64", &ctx, &mut ssa, r, src).unwrap();
+    ds.parse_asm("aarch64", &ctx, &mut ssa, r, src).unwrap();
     ObjectBuilder::new().build(&moremath::ThreadSingle, &ds, &ctx, &ssa, top, &Aarch64::new().layout()).unwrap()
 }
 

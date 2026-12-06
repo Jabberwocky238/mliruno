@@ -16,9 +16,7 @@ use core::marker::PhantomData;
 use core::ops::Range;
 use core::sync::atomic::{AtomicU32, Ordering};
 
-
 use mlircontext::{BlockId, Id, Ids, NamedAttr, Op, OpId, Operation, OperationState, Part, RegionId, Str, Type, ValueId};
-
 
 // ---- storage by segment ----
 
@@ -1659,7 +1657,6 @@ impl Iterator for Preorder<'_, '_> {
     }
 }
 
-
 /// `name` is `T`'s full name, `dialect.name`
 fn is_named<'a, T: Op<'a>>(name: &str) -> bool {
     name.len() == T::DIALECT.len() + 1 + T::NAME.len() && name.starts_with(T::DIALECT) && name.ends_with(T::NAME) && name.as_bytes()[T::DIALECT.len()] == b'.'
@@ -1676,7 +1673,7 @@ mod tests {
 
     use super::*;
     use crate::dialects::{arith, func};
-    use crate::{Dialect, Dialects, parse, print};
+    use crate::{Dialect, Dialects};
 
     fn dialects() -> Dialects {
         let mut f = func::FuncDialect::default();
@@ -1708,7 +1705,7 @@ mod tests {
     #[test]
     fn update_swaps_operands_in_place() {
         let (ctx, ds) = (Context::new(), dialects());
-        let mut ssa = parse(&ds, &ctx, SRC, &moremath::ThreadSingle).unwrap();
+        let mut ssa = ds.parse(&ctx, SRC, &moremath::ThreadSingle).unwrap();
         let add = first_add(&ssa);
         let result = ssa.result(add, 0);
         let mut t = ssa.get::<arith::AddI>(add).unwrap();
@@ -1721,13 +1718,13 @@ mod tests {
         assert_eq!(ssa.uses(a), &[Use { op: add, index: 1 }]);
         assert_eq!(ssa.uses(b), &[Use { op: add, index: 0 }]);
         assert_eq!(ssa.uses(result).len(), 2);
-        assert!(print(&ds, &ctx, &ssa, false, &moremath::ThreadSingle).contains("%0 = arith.addi %arg1, %arg0 : i32"));
+        assert!(ds.print(&ctx, &ssa, false, &moremath::ThreadSingle).contains("%0 = arith.addi %arg1, %arg0 : i32"));
     }
 
     #[test]
     fn update_changes_result_type() {
         let (ctx, ds) = (Context::new(), dialects());
-        let mut ssa = parse(&ds, &ctx, SRC, &moremath::ThreadSingle).unwrap();
+        let mut ssa = ds.parse(&ctx, SRC, &moremath::ThreadSingle).unwrap();
         let add = first_add(&ssa);
         let mut t = ssa.get::<arith::AddI>(add).unwrap();
         t.result = Type::Integer { width: 64, signedness: mlircontext::Signedness::Signless };
@@ -1741,7 +1738,7 @@ mod tests {
     #[test]
     fn update_refuses_another_op() {
         let (ctx, ds) = (Context::new(), dialects());
-        let mut ssa = parse(&ds, &ctx, SRC, &moremath::ThreadSingle).unwrap();
+        let mut ssa = ds.parse(&ctx, SRC, &moremath::ThreadSingle).unwrap();
         let add = first_add(&ssa);
         let t = ssa.get::<arith::AddI>(add).unwrap();
         let sub = arith::SubI { lhs: t.lhs, rhs: t.rhs, result: t.result.clone(), ..Default::default() };
@@ -1754,7 +1751,7 @@ mod tests {
     #[test]
     fn rewrite_into_another_op() {
         let (ctx, ds) = (Context::new(), dialects());
-        let mut ssa = parse(&ds, &ctx, SRC, &moremath::ThreadSingle).unwrap();
+        let mut ssa = ds.parse(&ctx, SRC, &moremath::ThreadSingle).unwrap();
         let add = first_add(&ssa);
         let t = ssa.get::<arith::AddI>(add).unwrap();
         let sub = arith::SubI { lhs: t.lhs, rhs: t.rhs, result: t.result.clone(), ..Default::default() };
@@ -1766,7 +1763,7 @@ mod tests {
         // 原结果的两处使用都改到新结果上
         assert_eq!(ssa.uses(ssa.result(made, 0)).len(), 2);
         assert_eq!(
-            print(&ds, &ctx, &ssa, false, &moremath::ThreadSingle),
+            ds.print(&ctx, &ssa, false, &moremath::ThreadSingle),
             "func.func @f(%arg0: i32, %arg1: i32) -> i32 {\n  %0 = arith.subi %arg0, %arg1 : i32\n  %1 = arith.addi %0, %0 : i32\n  return %1 : i32\n}\n"
         );
     }
@@ -1774,7 +1771,7 @@ mod tests {
     #[test]
     fn rewrite_moves_regions() {
         let (ctx, ds) = (Context::new(), dialects());
-        let mut ssa = parse(&ds, &ctx, SRC, &moremath::ThreadSingle).unwrap();
+        let mut ssa = ds.parse(&ctx, SRC, &moremath::ThreadSingle).unwrap();
         let f = ssa.first_op(ssa.top()).unwrap();
         let inside: Vec<OpId> = ssa.preorder(f).skip(1).collect();
         let mut t = ssa.get::<func::FuncOp>(f).unwrap();
@@ -1784,13 +1781,13 @@ mod tests {
         assert_eq!(ssa.op(made).kind(), ds.kind_of("func.func"));
         // 函数体的块整体搬到新 op，里面的 op 不变
         assert_eq!(ssa.preorder(made).skip(1).collect::<Vec<_>>(), inside);
-        assert_eq!(print(&ds, &ctx, &ssa, false, &moremath::ThreadSingle), SRC.replace("@f", "@g"));
+        assert_eq!(ds.print(&ctx, &ssa, false, &moremath::ThreadSingle), SRC.replace("@f", "@g"));
     }
 
     #[test]
     fn rewrite_refuses_other_result_count() {
         let (ctx, ds) = (Context::new(), dialects());
-        let mut ssa = parse(&ds, &ctx, SRC, &moremath::ThreadSingle).unwrap();
+        let mut ssa = ds.parse(&ctx, SRC, &moremath::ThreadSingle).unwrap();
         let f = ssa.first_op(ssa.top()).unwrap();
         let ret = ssa.preorder(f).last().unwrap();
         let t = ssa.get::<arith::AddI>(first_add(&ssa)).unwrap();

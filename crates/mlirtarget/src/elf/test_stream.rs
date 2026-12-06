@@ -6,7 +6,7 @@ use std::num::NonZeroUsize;
 
 use mlircontext::Context;
 use mlirformat::dialects::memref::{GlobalOp, MemrefDialect};
-use mlirformat::{At, Dialect, Dialects, SsaCfg, parse, parse_asm};
+use mlirformat::{At, Dialect, Dialects, SsaCfg};
 use moremath::{ThreadMulti, ThreadSingle};
 
 use super::{Aarch64, ElfArch, ElfReloc, ElfWriter};
@@ -29,7 +29,7 @@ fn dialects() -> Dialects {
 /// `n` 个函数（长短不一，互相调用、取数据地址）加两个全局数据
 fn module<'a>(ds: &Dialects, ctx: &Context, n: usize) -> SsaCfg<'a> {
     use mlirformat::dialects::func::FuncOp;
-    let mut ssa = parse(ds, ctx, "memref.global constant @msg : memref<3xi8> = dense<[104, 105, 0]>\nmemref.global @code : memref<1xi32> = dense<42>\n", &moremath::ThreadSingle).unwrap();
+    let mut ssa = ds.parse(ctx, "memref.global constant @msg : memref<3xi8> = dense<[104, 105, 0]>\nmemref.global @code : memref<1xi32> = dense<42>\n", &moremath::ThreadSingle).unwrap();
     let top = ssa.top();
     for i in 0..n {
         let f = FuncOp { sym_name: format!("f{i}"), sym_visibility: (i % 3 == 0).then(|| "private".into()), ..FuncOp::default() };
@@ -41,7 +41,7 @@ fn module<'a>(ds: &Dialects, ctx: &Context, n: usize) -> SsaCfg<'a> {
             src += &format!("add x{}, x{}, #{}\n", k % 8, (k + 1) % 8, k);
         }
         src += &format!("adrp x0, msg\nadd x0, x0, :lo12:msg\nbl f{}\nret\n", (i + 1) % n);
-        parse_asm(ds, "aarch64", ctx, &mut ssa, r, &src).unwrap();
+        ds.parse_asm("aarch64", ctx, &mut ssa, r, &src).unwrap();
     }
     ssa
 }

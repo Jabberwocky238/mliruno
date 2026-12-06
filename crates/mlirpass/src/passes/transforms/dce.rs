@@ -62,7 +62,7 @@ impl Pass for DeadCodeElimination {
 mod tests {
     use mlircontext::Context;
     use mlirformat::dialects::{arith, func, gpu};
-    use mlirformat::{Dialect, Dialects, parse, print};
+    use mlirformat::{Dialect, Dialects};
     use moremath::ThreadSingle;
 
     use super::*;
@@ -91,12 +91,12 @@ mod tests {
 
     fn run(src: &str) -> String {
         let (ctx, ds) = setup();
-        let mut ssa = parse(&ds, &ctx, src, &moremath::ThreadSingle).unwrap();
+        let mut ssa = ds.parse(&ctx, src, &moremath::ThreadSingle).unwrap();
         PassManager::on("func.func")
             .add(DeadCodeElimination::new())
             .run(PassCx::new(&ctx, &ds), &mut ssa, &ThreadSingle)
             .unwrap();
-        print(&ds, &ctx, &ssa, false, &moremath::ThreadSingle)
+        ds.print(&ctx, &ssa, false, &moremath::ThreadSingle)
     }
 
     /// 只供死代码使用的整条链一次删掉；被使用的、终结符留下

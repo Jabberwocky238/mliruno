@@ -3,7 +3,7 @@
 use mlircontext::Context;
 
 use crate::dialects::{arith, builtin, cf, func, scf};
-use crate::{parse, print, Dialect, Dialects};
+use crate::{Dialect, Dialects};
 
 fn dialects() -> Dialects {
     let mut b = builtin::BuiltinDialect::default();
@@ -50,9 +50,9 @@ fn dialects() -> Dialects {
 fn round_trip(generic: &str, custom: &str) {
     let (ctx, d) = (Context::new(), dialects());
     for (what, src) in [("generic", generic), ("custom", custom)] {
-        let ssa = parse(&d, &ctx, src, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("parse {what}: {e}"));
-        assert_eq!(print(&d, &ctx, &ssa, true, &moremath::ThreadSingle), generic, "{what} -> generic");
-        assert_eq!(print(&d, &ctx, &ssa, false, &moremath::ThreadSingle), custom, "{what} -> custom");
+        let ssa = d.parse(&ctx, src, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("parse {what}: {e}"));
+        assert_eq!(d.print(&ctx, &ssa, true, &moremath::ThreadSingle), generic, "{what} -> generic");
+        assert_eq!(d.print(&ctx, &ssa, false, &moremath::ThreadSingle), custom, "{what} -> custom");
     }
 }
 

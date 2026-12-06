@@ -183,94 +183,98 @@ fn is_terminator(dialects: &Dialects, ssa: &SsaCfg<'_>, op: OpId) -> bool {
     dialects.entry(ssa.op(op)).is_some_and(|e| e.traits().contains(&Traits::IS_TERMINATOR))
 }
 
-/// 读方言 `ns` 的一段机器码，建进 region `region`（没有块时先建入口块；SPEC 6.9）。
-///
-/// 读两遍：第一遍解码进临时 IR，记下各指令的位置与跳转目标，在目标处和终结指令之后切块；
-/// 第二遍正式解码。块内先用后定义的寄存器成为块参数，读完后沿各条边传播并填进 successor operand。
-pub fn parse_mc<'a>(dialects: &Dialects, ns: &str, ctx: &Context, ssa: &mut SsaCfg<'a>, region: RegionId, src: &[u8]) -> Result<Vec<OpId>, ParseError> {
-    // 第一遍
-    let mut scratch = ssa.fork();
-    let sr = scratch.create_region();
-    let sb = scratch.add_block(sr);
-    let features = dialects.features(ns);
-    let mut p = McCursor { src, pos: 0, insn: 0, flow: Flow::new(sb, None), targets: Targets::Scan(Vec::new()), features };
-    let mut starts = BTreeSet::new();
-    let mut cuts = BTreeSet::new();
-    while !p.done() {
-        starts.insert(p.pos());
-        let op = decode_one(dialects, ns, ctx, &mut scratch, &mut p)?;
-        if is_terminator(dialects, &scratch, op) && !p.done() {
-            cuts.insert(p.pos());
+impl Dialects {
+    /// 读方言 `ns` 的一段机器码，建进 region `region`（没有块时先建入口块；SPEC 6.9）。
+    ///
+    /// 读两遍：第一遍解码进临时 IR，记下各指令的位置与跳转目标，在目标处和终结指令之后切块；
+    /// 第二遍正式解码。块内先用后定义的寄存器成为块参数，读完后沿各条边传播并填进 successor operand。
+    pub fn parse_mc<'a>(&self, ns: &str, ctx: &Context, ssa: &mut SsaCfg<'a>, region: RegionId, src: &[u8]) -> Result<Vec<OpId>, ParseError> {
+        // 第一遍
+        let mut scratch = ssa.fork();
+        let sr = scratch.create_region();
+        let sb = scratch.add_block(sr);
+        let features = self.features(ns);
+        let mut p = McCursor { src, pos: 0, insn: 0, flow: Flow::new(sb, None), targets: Targets::Scan(Vec::new()), features };
+        let mut starts = BTreeSet::new();
+        let mut cuts = BTreeSet::new();
+        while !p.done() {
+            starts.insert(p.pos());
+            let op = decode_one(self, ns, ctx, &mut scratch, &mut p)?;
+            if is_terminator(self, &scratch, op) && !p.done() {
+                cuts.insert(p.pos());
+            }
         }
-    }
-    starts.insert(src.len());
-    let Targets::Scan(targets) = p.targets else { unreachable!() };
-    cuts.extend(targets);
-    cuts.remove(&0);
-    if let Some(&bad) = cuts.iter().find(|c| !starts.contains(c)) {
-        return Err(ParseError::new(bad, "跳转目标不在指令边界上"));
-    }
-    // 第二遍
-    let entry = match ssa.blocks(region).first() {
-        Some(&b) => b,
-        None => ssa.add_block(region),
-    };
-    let mut blocks: BTreeMap<usize, BlockId> = cuts.iter().map(|&c| (c, ssa.create_block())).collect();
-    blocks.insert(0, entry);
-    let mut p = McCursor { src, pos: 0, insn: 0, flow: Flow::new(entry, Some(region)), targets: Targets::Placed(blocks.clone()), features };
-    let mut ops = Vec::new();
-    while !p.done() {
-        let start = p.pos();
-        if start != 0
-            && let Some(&b) = blocks.get(&start)
+        starts.insert(src.len());
+        let Targets::Scan(targets) = p.targets else { unreachable!() };
+        cuts.extend(targets);
+        cuts.remove(&0);
+        if let Some(&bad) = cuts.iter().find(|c| !starts.contains(c)) {
+            return Err(ParseError::new(bad, "跳转目标不在指令边界上"));
+        }
+        // 第二遍
+        let entry = match ssa.blocks(region).first() {
+            Some(&b) => b,
+            None => ssa.add_block(region),
+        };
+        let mut blocks: BTreeMap<usize, BlockId> = cuts.iter().map(|&c| (c, ssa.create_block())).collect();
+        blocks.insert(0, entry);
+        let mut p = McCursor { src, pos: 0, insn: 0, flow: Flow::new(entry, Some(region)), targets: Targets::Placed(blocks.clone()), features };
+        let mut ops = Vec::new();
+        while !p.done() {
+            let start = p.pos();
+            if start != 0
+                && let Some(&b) = blocks.get(&start)
+            {
+                p.flow.enter(ssa, self, ns, b).map_err(|e| ParseError::new(start, e))?;
+            }
+            ops.push(decode_one(self, ns, ctx, ssa, &mut p)?);
+        }
+        // 跳到末尾的目标：末尾一个空块
+        if let Some(&b) = blocks.get(&src.len())
+            && !src.is_empty()
         {
-            p.flow.enter(ssa, dialects, ns, b).map_err(|e| ParseError::new(start, e))?;
+            p.flow.enter(ssa, self, ns, b).map_err(|e| ParseError::new(src.len(), e))?;
         }
-        ops.push(decode_one(dialects, ns, ctx, ssa, &mut p)?);
+        p.flow.finish(ssa, src.len())?;
+        Ok(ops)
     }
-    // 跳到末尾的目标：末尾一个空块
-    if let Some(&b) = blocks.get(&src.len())
-        && !src.is_empty()
-    {
-        p.flow.enter(ssa, dialects, ns, b).map_err(|e| ParseError::new(src.len(), e))?;
-    }
-    p.flow.finish(ssa, src.len())?;
-    Ok(ops)
 }
 
-/// region `region` 编成机器码（SPEC 6.9）：各 op 依次编码，按长度定出块的地址，
-/// 目标是块的 fixup 由方言回填（越界报错），目标是符号的留在返回的 [`McOut`] 里，目标是 op 的换成它的偏移后留下。
-pub fn print_mc(dialects: &Dialects, ctx: &Context, ssa: &SsaCfg<'_>, region: RegionId) -> Result<McOut, PrintError> {
-    let blocks = ssa.blocks(region);
-    let mut out = McOut::new();
-    let mut addr = BTreeMap::new();
-    for (i, &b) in blocks.iter().enumerate() {
-        addr.insert(b, out.len());
-        let mut falls = None;
-        for op in ssa.block_ops(b) {
-            let o = ssa.op(op);
-            let mc = dialects
-                .kind_of_op(o)
-                .and_then(|k| dialects.mc(k))
-                .ok_or_else(|| PrintError::new(alloc::format!("`{}` 没有机器码形式", &**o.name())))?;
-            out.begin(op, dialects.features(o.dialect()));
-            mc.print(o, ctx, ssa, &mut out)?;
-            falls = out.end();
+impl Dialects {
+    /// region `region` 编成机器码（SPEC 6.9）：各 op 依次编码，按长度定出块的地址，
+    /// 目标是块的 fixup 由方言回填（越界报错），目标是符号的留在返回的 [`McOut`] 里，目标是 op 的换成它的偏移后留下。
+    pub fn print_mc(&self, ctx: &Context, ssa: &SsaCfg<'_>, region: RegionId) -> Result<McOut, PrintError> {
+        let blocks = ssa.blocks(region);
+        let mut out = McOut::new();
+        let mut addr = BTreeMap::new();
+        for (i, &b) in blocks.iter().enumerate() {
+            addr.insert(b, out.len());
+            let mut falls = None;
+            for op in ssa.block_ops(b) {
+                let o = ssa.op(op);
+                let mc = self
+                    .kind_of_op(o)
+                    .and_then(|k| self.mc(k))
+                    .ok_or_else(|| PrintError::new(alloc::format!("`{}` 没有机器码形式", &**o.name())))?;
+                out.begin(op, self.features(o.dialect()));
+                mc.print(o, ctx, ssa, &mut out)?;
+                falls = out.end();
+            }
+            if let Some(f) = falls
+                && blocks.get(i + 1) != Some(&f)
+            {
+                return Err(PrintError::new(alloc::format!("块 {i} 落空的目标不是布局上的下一块")));
+            }
         }
-        if let Some(f) = falls
-            && blocks.get(i + 1) != Some(&f)
-        {
-            return Err(PrintError::new(alloc::format!("块 {i} 落空的目标不是布局上的下一块")));
-        }
+        out.resolve(|f, insn| {
+            let Target::Block(b) = f.target else { return Ok(false) };
+            let &to = addr.get(&b).ok_or_else(|| PrintError::new("跳转目标不在本 region"))?;
+            let op = ssa.op(f.op.expect("整段编码的 fixup 都有 op"));
+            let fx = self.fixups(op.dialect()).ok_or_else(|| PrintError::new(alloc::format!("方言 {} 没有 fixup 回填", op.dialect())))?;
+            fx.apply(f, to as i64 + f.addend, insn).map_err(|e| PrintError::new(alloc::format!("`{}`：{e}", &**op.name())))?;
+            Ok(true)
+        })?;
+        out.place_ops()?;
+        Ok(out)
     }
-    out.resolve(|f, insn| {
-        let Target::Block(b) = f.target else { return Ok(false) };
-        let &to = addr.get(&b).ok_or_else(|| PrintError::new("跳转目标不在本 region"))?;
-        let op = ssa.op(f.op.expect("整段编码的 fixup 都有 op"));
-        let fx = dialects.fixups(op.dialect()).ok_or_else(|| PrintError::new(alloc::format!("方言 {} 没有 fixup 回填", op.dialect())))?;
-        fx.apply(f, to as i64 + f.addend, insn).map_err(|e| PrintError::new(alloc::format!("`{}`：{e}", &**op.name())))?;
-        Ok(true)
-    })?;
-    out.place_ops()?;
-    Ok(out)
 }

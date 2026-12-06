@@ -274,7 +274,7 @@ fn immediate_dominators(succs: &[Vec<usize>]) -> Vec<Option<usize>> {
 mod tests {
     use mlircontext::Context;
     use mlirformat::dialects::{arith, builtin, func};
-    use mlirformat::{Dialect, Dialects, parse, print};
+    use mlirformat::{Dialect, Dialects};
     use moremath::ThreadSingle;
 
     use super::*;
@@ -302,9 +302,9 @@ mod tests {
 
     fn run(pm: PassManager, src: &str) -> String {
         let (ctx, ds) = setup();
-        let mut ssa = parse(&ds, &ctx, src, &moremath::ThreadSingle).unwrap();
+        let mut ssa = ds.parse(&ctx, src, &moremath::ThreadSingle).unwrap();
         pm.run(PassCx::new(&ctx, &ds), &mut ssa, &ThreadSingle).unwrap();
-        print(&ds, &ctx, &ssa, false, &moremath::ThreadSingle)
+        ds.print(&ctx, &ssa, false, &moremath::ThreadSingle)
     }
 
     /// 相同的常量与运算合并，属性不同的不合并

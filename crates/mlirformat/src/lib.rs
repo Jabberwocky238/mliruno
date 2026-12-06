@@ -22,7 +22,7 @@ mod registry;
 mod ssacfg;
 mod text;
 
-pub use asm::{parse_asm, print_asm, Asm, AsmCursor, AsmParse, AsmPrint, AsmPrinter};
+pub use asm::{Asm, AsmCursor, AsmParse, AsmPrint, AsmPrinter};
 pub use error::{ParseError, PrintError};
 pub use exec::{Exec, Task};
 pub use fixup::{Fixup, FixupKind, Fixups, McOut, Target};
@@ -30,7 +30,7 @@ pub use ir::{IR, IRParse, IRPrint};
 pub use mlirformat_macros as mlir;
 pub use prop::{Cases, PropSpec, PropValue};
 pub use machine::{AsmValue, McBits, Reg, UImm};
-pub use mc::{parse_mc, print_mc, McCursor, MC, MCParse, MCPrint};
+pub use mc::{McCursor, MC, MCParse, MCPrint};
 pub use registry::{Dialect, Dialects, OpTable, AsmUNO, McUNO, OpUNO};
 pub use ssacfg::{At, BlockOps, Def, Mapping, Preorder, Resource, SsaError, Use, SsaCfg};
-pub use text::{parse, print, Cursor, Printer};
+pub use text::{Cursor, Printer};
