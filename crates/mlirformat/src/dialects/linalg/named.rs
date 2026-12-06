@@ -49,6 +49,14 @@ fn operands<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>) -> Result<(Vec<Val
     Ok((values, types))
 }
 
+/// 只读 `ins(..) outs(..)`（后面紧跟函数体 region 的 op 用，如 `linalg.generic`）
+#[allow(clippy::type_complexity)]
+pub fn parse_ins_outs<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>) -> Result<(Vec<ValueId>, Vec<Type<'static>>, Vec<ValueId>, Vec<Type<'static>>), ParseError> {
+    let (inputs, inputs_ty) = if p.eat_kw("ins") { operands(p, ssa)? } else { (Vec::new(), Vec::new()) };
+    let (outputs, outputs_ty) = if p.eat_kw("outs") { operands(p, ssa)? } else { (Vec::new(), Vec::new()) };
+    Ok((inputs, inputs_ty, outputs, outputs_ty))
+}
+
 pub fn parse<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>) -> Result<Named, ParseError> {
     let maps = if p.eat_kw("indexing_maps") {
         p.expect("=")?;
@@ -57,8 +65,7 @@ pub fn parse<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>) -> Result<Named, 
         None
     };
     let mut attrs: Vec<NamedAttr<'static>> = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
-    let (inputs, inputs_ty) = if p.eat_kw("ins") { operands(p, ssa)? } else { (Vec::new(), Vec::new()) };
-    let (outputs, outputs_ty) = if p.eat_kw("outs") { operands(p, ssa)? } else { (Vec::new(), Vec::new()) };
+    let (inputs, inputs_ty, outputs, outputs_ty) = parse_ins_outs(p, ssa)?;
     attrs.extend(p.opt_dict()?.into_iter().map(IntoStatic::into_static));
     let results = if p.eat("->") { p.arrow_types()?.into_iter().map(IntoStatic::into_static).collect() } else { Vec::new() };
     Ok(Named { maps, inputs, inputs_ty, outputs, outputs_ty, attrs, results })

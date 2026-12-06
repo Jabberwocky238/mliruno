@@ -158,6 +158,7 @@ fn registered() -> (Dialects, Vec<&'static str>) {
     l.register_op::<linalg::Fill>();
     l.register_op::<linalg::Copy>();
     l.register_op::<linalg::Yield>();
+    l.register_op::<linalg::Generic>();
     l.register_op::<linalg::BatchMatmul>();
     l.register_op::<linalg::BatchReduceMatmul>();
     l.register_op::<linalg::BatchMatvec>();

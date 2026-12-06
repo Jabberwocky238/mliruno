@@ -225,17 +225,24 @@ impl Names {
         };
         let top: Vec<OpId> = ssa.block_ops(ssa.top()).collect();
         // （region；压栈时的计数器；父作用域的深度）；scopes：每个作用域在 `taken` 中的起点
-        let mut stack: Vec<(RegionId, (u32, u32, u32), usize)> = Vec::new();
+        let mut stack: Vec<(RegionId, Vec<Option<String>>, (u32, u32, u32), usize)> = Vec::new();
+        // custom 形式下 op 给出的入口块参数名
+        let arg_names = |op: OpId, i: usize| -> Vec<Option<String>> {
+            if generic {
+                return Vec::new();
+            }
+            dialects.entry(ssa.op(op)).map(|e| e.arg_names(ssa.op(op), ssa, i)).unwrap_or_default()
+        };
         let mut scopes: Vec<usize> = vec![0];
         for &op in &top {
             c.op(dialects, ssa, op, generic);
         }
         for &op in &top {
-            for r in ssa.regions(op) {
-                stack.push((*r, (0, 0, 0), 0));
+            for (i, r) in ssa.regions(op).iter().enumerate() {
+                stack.push((*r, arg_names(op, i), (0, 0, 0), 0));
             }
         }
-        while let Some((r, counters, parent)) = stack.pop() {
+        while let Some((r, names, counters, parent)) = stack.pop() {
             if !generic {
                 (c.next_value, c.next_arg, c.next_conflict) = counters;
             }
@@ -247,11 +254,11 @@ impl Names {
             }
             scopes.push(c.taken.len());
             let depth = scopes.len() - 1;
-            let ops = c.region(dialects, ssa, r, generic);
+            let ops = c.region(dialects, ssa, r, generic, &names);
             let now = (c.next_value, c.next_arg, c.next_conflict);
             for &op in &ops {
-                for r in ssa.regions(op) {
-                    stack.push((*r, now, depth));
+                for (i, r) in ssa.regions(op).iter().enumerate() {
+                    stack.push((*r, arg_names(op, i), now, depth));
                 }
             }
         }
@@ -259,14 +266,17 @@ impl Names {
     }
 
     /// 给 `r` 的块、块参数、op 结果编号；返回其中的 op，供处理它们的 region
-    fn region(&mut self, dialects: &Dialects, ssa: &SsaCfg<'_>, r: RegionId, generic: bool) -> Vec<OpId> {
+    fn region(&mut self, dialects: &Dialects, ssa: &SsaCfg<'_>, r: RegionId, generic: bool, arg_names: &[Option<String>]) -> Vec<OpId> {
         let blocks = ssa.blocks(r);
         let mut preds: BTreeMap<BlockId, Vec<usize>> = BTreeMap::new();
         let mut ops = Vec::new();
         for (k, b) in blocks.iter().enumerate() {
             self.labels.insert(*b, format!("bb{k}"));
-            for a in ssa.args(*b) {
-                let name = if k == 0 {
+            for (j, a) in ssa.args(*b).iter().enumerate() {
+                let own = if k == 0 { arg_names.get(j).cloned().flatten() } else { None };
+                let name = if let Some(own) = own {
+                    if own.is_empty() { self.number() } else { self.unique(sanitize(&own)) }
+                } else if k == 0 {
                     let name = format!("arg{}", self.next_arg);
                     self.next_arg += 1;
                     self.unique(name)

@@ -2,10 +2,10 @@
 //! 其余 op 用标准 `#[mlir::op]`。注册哪些 op 由使用者负责。
 
 #[allow(unused_imports)]
-use mlircontext::{Attribute, Context, IntoStatic, RegionId, Type, ValueId};
+use mlircontext::{Attribute, Context, Extended, IntoStatic, NamedAttr, RegionId, Str, Type, ValueId};
 
 #[allow(unused_imports)]
-use crate::{mlir, Cursor, IRParse, IRPrint, ParseError, Printer, SsaCfg};
+use crate::{join_types, mlir, Cursor, IRParse, IRPrint, ParseError, Printer, SsaCfg};
 
 #[mlir::dialect("linalg")]
 pub struct LinalgDialect;
@@ -21,6 +21,7 @@ mod batch_vecmat;
 mod copy;
 mod dot;
 mod fill;
+mod generic;
 mod matmul;
 mod matvec;
 mod mmt4d;
@@ -30,7 +31,7 @@ mod vecmat;
 mod yield_;
 
 pub use builder::{RegionBuilder, Typed};
-pub use named::{is_default_maps, maps_attr, parse as parse_named, print as print_named, Named};
+pub use named::{is_default_maps, maps_attr, parse as parse_named, parse_ins_outs, print as print_named, Named};
 
 pub use batch_matmul::BatchMatmul;
 pub use batch_matvec::BatchMatvec;
@@ -40,6 +41,7 @@ pub use batch_vecmat::BatchVecmat;
 pub use copy::Copy;
 pub use dot::Dot;
 pub use fill::Fill;
+pub use generic::Generic;
 pub use matmul::Matmul;
 pub use matvec::Matvec;
 pub use mmt4d::Mmt4D;

@@ -25,6 +25,12 @@ pub trait IRPrint {
         let _ = ssa;
         Vec::new()
     }
+
+    /// custom 形式下第 `region` 个 region 入口块参数的名字（MLIR 的 `getAsmBlockArgumentNames`）：每个参数一项，`None` 用 `%argN`。
+    fn arg_names(&self, ssa: &SsaCfg<'_>, region: usize) -> Vec<Option<String>> {
+        let _ = (ssa, region);
+        Vec::new()
+    }
 }
 
 /// IR 文字模式的聚合 trait：同时实现 [`IRParse`] 与 [`IRPrint`] 的任意类型。

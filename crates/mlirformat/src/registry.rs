@@ -49,6 +49,9 @@ pub trait RegisteredOp: Send + Sync {
 
     /// 结构体给出的结果名字
     fn result_names(&self, op: &Operation<'_>, ssa: &SsaCfg<'_>) -> Vec<Option<String>>;
+
+    /// 结构体给出的第 `region` 个 region 入口块参数的名字
+    fn arg_names(&self, op: &Operation<'_>, ssa: &SsaCfg<'_>, region: usize) -> Vec<Option<String>>;
 }
 
 /// op 的汇编读写（实现了 [`AsmParse`] / [`AsmPrint`] 的 op 才有）
@@ -117,6 +120,10 @@ where
 
     fn result_names(&self, op: &Operation<'_>, ssa: &SsaCfg<'_>) -> Vec<Option<String>> {
         T::try_from(op).map(|t| t.result_names(ssa)).unwrap_or_default()
+    }
+
+    fn arg_names(&self, op: &Operation<'_>, ssa: &SsaCfg<'_>, region: usize) -> Vec<Option<String>> {
+        T::try_from(op).map(|t| t.arg_names(ssa, region)).unwrap_or_default()
     }
 }
 
