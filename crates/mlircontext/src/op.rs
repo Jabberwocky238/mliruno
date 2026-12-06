@@ -13,6 +13,9 @@ pub trait Op<'a>: Default + for<'o> TryFrom<&'o Operation<'a>> {
     const DEFAULT_DIALECT: &str = "";
     /// op 的 trait 名（[`Traits`](crate::Traits) 的常量）；[`Context`](crate::Context) 按它们建位图。
     const TRAITS: &[&str] = &[];
+    /// custom 形式下是否给结果起自己的名字（MLIR 的 `getAsmResultNames`，即 IRPrint 覆盖了 `result_names`）。
+    /// 为 `false` 时打印器不必为取名字把 op 转成结构体；覆盖了 `result_names` 的 op 必须设为 `true`。
+    const CUSTOM_RESULT_NAMES: bool = false;
 
     /// 写回：本结构体建成 op 所需的各分组（operand、结果类型、successor、region 个数）、properties 与属性。
     /// 与 `TryFrom<&Operation>` 成对。
