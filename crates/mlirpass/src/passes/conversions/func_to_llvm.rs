@@ -11,7 +11,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, OpId, Str, Type, ValueId};
+use mlircontext::{Attribute, NamedAttr, OpId, Str, Type, ValueId};
 use mlirformat::dialects::{builtin::UnrealizedConversionCast, func, llvm};
 use mlirformat::{At, Exec, SsaCfg};
 
@@ -158,15 +158,46 @@ impl FuncToLlvm {
         let inputs = self.expanded(&sig.inputs);
         let results: Vec<Type<'static>> = sig.results.iter().map(|t| self.types.convert(t)).collect();
         let function_type = Attribute::Type(self.types.func_type(&inputs, &results));
+        // 同 MLIR `lowerDiscardableAttrsForLLVMFunc`：与 llvm.func 自有属性同名的丢掉，`llvm.<自有属性>` 改成自有属性，
+        // 其余照搬；带 `llvm.readnone` 的设 memory_effects 全 none
+        let mut inherent = Vec::new();
+        let mut discardable = Vec::new();
+        for a in &f.attrs {
+            if LLVM_FUNC_ATTRS.contains(&&*a.name) {
+                continue;
+            }
+            match a.name.strip_prefix("llvm.") {
+                Some(x) if LLVM_FUNC_ATTRS.contains(&x) => inherent.push(NamedAttr { name: Str::from(String::from(x)), value: a.value.clone() }),
+                _ => discardable.push(a.clone()),
+            }
+        }
+        let readnone = f.attrs.iter().any(|a| a.name == "llvm.readnone");
+        let memory_effects = readnone.then(|| Attribute::Extended {
+            ext: alloc::boxed::Box::new(mlircontext::Extended {
+                name: Str::from("llvm.memory_effects"),
+                body: Some(Str::from("<other = none, argMem = none, inaccessibleMem = none, errnoMem = none, targetMem0 = none, targetMem1 = none>")),
+                params: Vec::new(),
+            }),
+            ty: None,
+        });
         let n = b.op(
             &llvm::LLVMFuncOp {
                 sym_name: Attribute::Str { lit: Str::from(f.sym_name.clone()), ty: None },
                 sym_visibility: f.sym_visibility.as_ref().map(|v| Attribute::Str { lit: Str::from(String::from(v.as_str())), ty: None }),
                 function_type,
+                memory_effects,
+                attrs: discardable,
                 ..Default::default()
             },
             At::Before(op),
         );
+        let list = b.ssa.attrs_mut(n);
+        for a in inherent {
+            match list.iter_mut().find(|x| x.name == a.name) {
+                Some(x) => *x = a,
+                None => list.push(a),
+            }
+        }
         let r = b.ssa.region(n, 0);
         b.ssa.splice_region(f.body, r, 0);
         b.ssa.erase(op);
@@ -238,3 +269,16 @@ impl FuncToLlvm {
 pub(super) fn position(ps: &[i64]) -> Attribute<'static> {
     Attribute::DenseArray { ty: Type::int(64), values: ps.iter().map(|p| Str::from(alloc::format!("{p}"))).collect() }
 }
+
+/// MLIR `LLVMFuncOp::getAttributeNames()`
+const LLVM_FUNC_ATTRS: &[&str] = &[
+    "sym_name", "sym_visibility", "function_type", "linkage", "dso_local", "CConv", "comdat", "convergent", "personality", "garbageCollector",
+    "passthrough", "arg_attrs", "res_attrs", "function_entry_count", "memory_effects", "visibility_", "arm_streaming", "arm_locally_streaming",
+    "arm_streaming_compatible", "arm_new_za", "arm_in_za", "arm_out_za", "arm_inout_za", "arm_preserves_za", "section", "unnamed_addr", "alignment",
+    "vscale_range", "frame_pointer", "target_cpu", "tune_cpu", "reciprocal_estimates", "prefer_vector_width", "target_features",
+    "no_signed_zeros_fp_math", "denormal_fpenv", "fp_contract", "instrument_function_entry", "instrument_function_exit", "no_inline",
+    "always_inline", "inline_hint", "no_unwind", "will_return", "noreturn", "optimize_none", "returns_twice", "hot", "cold", "noduplicate",
+    "no_caller_saved_registers", "nocallback", "modular_format", "nobuiltins", "allocsize", "optsize", "minsize", "save_reg_params",
+    "zero_call_used_regs", "default_func_attrs", "vec_type_hint", "work_group_size_hint", "reqd_work_group_size", "intel_reqd_sub_group_size",
+    "uwtable_kind", "use_sample_profile",
+];
