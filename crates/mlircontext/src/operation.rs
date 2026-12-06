@@ -1,17 +1,149 @@
-/// op 的原始状态：没有类型可言。`SSACFG` 中存放的就是它；
-/// 结构化的 op 结构体通过 `TryFrom<&Operation>` 从它转换而来。
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct Operation {
-    name: String,
+use alloc::vec::Vec;
+
+use smallvec::SmallVec;
+
+use crate::{BlockId, NamedAttr, RegionId, Str, ValueId};
+
+/// 几个 id，内联存放。
+pub type Ids<T> = SmallVec<[T; 2]>;
+
+/// op 的四类分组。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Part {
+    Operands,
+    Results,
+    Successors,
+    Regions,
 }
 
-impl Operation {
-    pub fn new(name: impl Into<String>) -> Self {
-        Self { name: name.into() }
+impl Part {
+    const fn slot(self) -> usize {
+        match self {
+            Part::Operands => 0,
+            Part::Results => 1,
+            Part::Successors => 2,
+            Part::Regions => 3,
+        }
+    }
+}
+
+/// op 的原始状态：没有类型可言。`SSACFG` 中存放的就是它；
+/// 结构化的 op 结构体通过 `TryFrom<&Operation>` 从它转换而来。
+///
+/// operand / result / successor / region 各自平铺存放，分组大小另存（`sizes`）。
+/// 改动这些 id 要经 `SSACFG`，才能维持 use-def。
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Operation<'a> {
+    /// 完整 op 名（`dialect.op`）
+    name: Str<'a>,
+    operands: Ids<ValueId>,
+    results: Ids<ValueId>,
+    successors: Ids<BlockId>,
+    regions: Ids<RegionId>,
+    /// 各分组的大小：operands、results、successors、regions 四类各一列
+    sizes: [SmallVec<[u32; 2]>; 4],
+    attrs: Vec<NamedAttr<'a>>,
+    loc: Option<Str<'a>>,
+}
+
+impl<'a> Operation<'a> {
+    pub fn new(name: impl Into<Str<'a>>) -> Self {
+        Self { name: name.into(), ..Self::default() }
     }
 
     /// 完整 op 名（`dialect.op`）。
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    /// 方言前缀（第一个 `.` 之前）。
+    pub fn dialect(&self) -> &str {
+        self.name.split_once('.').map_or(&*self.name, |(d, _)| d)
+    }
+
+    pub fn operands(&self) -> &[ValueId] {
+        &self.operands
+    }
+
+    pub fn results(&self) -> &[ValueId] {
+        &self.results
+    }
+
+    pub fn successors(&self) -> &[BlockId] {
+        &self.successors
+    }
+
+    pub fn regions(&self) -> &[RegionId] {
+        &self.regions
+    }
+
+    pub fn attrs(&self) -> &[NamedAttr<'a>] {
+        &self.attrs
+    }
+
+    pub fn attr(&self, name: &str) -> Option<&NamedAttr<'a>> {
+        self.attrs.iter().find(|a| *a.name == *name)
+    }
+
+    pub fn loc(&self) -> Option<&Str<'a>> {
+        self.loc.as_ref()
+    }
+
+    /// `part` 各分组的大小。
+    pub fn group_sizes(&self, part: Part) -> &[u32] {
+        &self.sizes[part.slot()]
+    }
+
+    /// `part` 第 `g` 组在平铺列表中的位置。
+    pub fn group_range(&self, part: Part, g: usize) -> core::ops::Range<usize> {
+        let sizes = self.group_sizes(part);
+        let start = sizes[..g].iter().sum::<u32>() as usize;
+        start..start + sizes[g] as usize
+    }
+
+    pub fn operand_group(&self, g: usize) -> &[ValueId] {
+        &self.operands[self.group_range(Part::Operands, g)]
+    }
+
+    pub fn result_group(&self, g: usize) -> &[ValueId] {
+        &self.results[self.group_range(Part::Results, g)]
+    }
+
+    pub fn successor_group(&self, g: usize) -> &[BlockId] {
+        &self.successors[self.group_range(Part::Successors, g)]
+    }
+
+    pub fn region_group(&self, g: usize) -> &[RegionId] {
+        &self.regions[self.group_range(Part::Regions, g)]
+    }
+
+    // ---- 底层改动：只给 SSACFG 用，它负责同步 use-def ----
+
+    pub fn operands_mut(&mut self) -> &mut Ids<ValueId> {
+        &mut self.operands
+    }
+
+    pub fn results_mut(&mut self) -> &mut Ids<ValueId> {
+        &mut self.results
+    }
+
+    pub fn successors_mut(&mut self) -> &mut Ids<BlockId> {
+        &mut self.successors
+    }
+
+    pub fn regions_mut(&mut self) -> &mut Ids<RegionId> {
+        &mut self.regions
+    }
+
+    pub fn group_sizes_mut(&mut self, part: Part) -> &mut SmallVec<[u32; 2]> {
+        &mut self.sizes[part.slot()]
+    }
+
+    pub fn attrs_mut(&mut self) -> &mut Vec<NamedAttr<'a>> {
+        &mut self.attrs
+    }
+
+    pub fn set_loc(&mut self, loc: Option<Str<'a>>) {
+        self.loc = loc;
     }
 }

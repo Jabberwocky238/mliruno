@@ -1,0 +1,441 @@
+use crate::Str;
+use alloc::format;
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
+
+use crate::{ApFloat, ApInt, Attribute, Dim, FloatKind, Shaped, Signedness, Type, WideFloat};
+
+const NARROW_INT: u32 = 128;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scalar {
+    Int(ApInt),
+    Float(ApFloat),
+    Complex(ApInt, ApInt),
+    ComplexFloat(ApFloat, ApFloat),
+    Wide(WideFloat),
+}
+
+impl Scalar {
+    pub fn int(self) -> Option<ApInt> {
+        match self {
+            Scalar::Int(i) => Some(i),
+            _ => None,
+        }
+    }
+
+    pub fn float(self) -> Option<ApFloat> {
+        match self {
+            Scalar::Float(f) => Some(f),
+            _ => None,
+        }
+    }
+
+    pub fn complex(re: Scalar, im: Scalar) -> Option<Self> {
+        match (re, im) {
+            (Scalar::Int(a), Scalar::Int(b)) => Some(Scalar::Complex(a, b)),
+            (Scalar::Float(a), Scalar::Float(b)) => Some(Scalar::ComplexFloat(a, b)),
+            _ => None,
+        }
+    }
+
+    pub fn parts(self) -> Option<[Scalar; 2]> {
+        match self {
+            Scalar::Complex(a, b) => Some([Scalar::Int(a), Scalar::Int(b)]),
+            Scalar::ComplexFloat(a, b) => Some([Scalar::Float(a), Scalar::Float(b)]),
+            _ => None,
+        }
+    }
+
+    pub fn convert_float(self, kind: FloatKind) -> Option<Self> {
+        let value = match self {
+            Scalar::Float(f) => f.to_f64(),
+            Scalar::Wide(w) => w.value,
+            _ => return None,
+        };
+        if WideFloat::wide(kind) {
+            return WideFloat::of(kind, value).map(Scalar::Wide);
+        }
+        let f = ApFloat::from_f64(kind, value)?;
+        (f.to_f64().to_bits() == value.to_bits()).then_some(Scalar::Float(f))
+    }
+
+    pub fn zero(ty: &Type<'_>) -> Option<Self> {
+        match ty {
+            Type::Complex(part) => Self::complex(Self::zero(part)?, Self::zero(part)?),
+            Type::Float(k) if WideFloat::wide(*k) => WideFloat::of(*k, 0.0).map(Scalar::Wide),
+            Type::Float(k) => ApFloat::from_f64(*k, 0.0).map(Scalar::Float),
+            t => t.int_width().map(|(w, _)| Scalar::Int(ApInt::zero(w))),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Const<'a> {
+    pub ty: Type<'a>,
+    pub values: Vec<Scalar>,
+    pub elements: bool,
+}
+
+impl Scalar {
+    pub fn parse(lit: &str, ty: &Type<'_>) -> Option<Self> {
+        let lit = lit.trim();
+        if let Type::Complex(part) = ty {
+            let (re, im) = lit.strip_prefix('(')?.strip_suffix(')')?.split_once(',')?;
+            return Self::complex(Self::parse(re, part)?, Self::parse(im, part)?);
+        }
+        match ty {
+            Type::Float(k) if WideFloat::wide(*k) => WideFloat::parse(*k, lit).map(Scalar::Wide),
+            Type::Float(k) => {
+                let f = if lit.starts_with("0x") || lit.contains(['.', 'e', 'E']) || lit.contains("inf") || lit.contains("nan") {
+                    ApFloat::parse(*k, lit)?
+                } else {
+                    ApFloat::from_f64(*k, lit.parse::<f64>().ok()?)?
+                };
+                Some(Scalar::Float(f))
+            }
+            t => {
+                let (w, sign) = t.int_width()?;
+                if w > NARROW_INT {
+                    return Some(Scalar::Int(match lit {
+                        "true" => ApInt::from_bits(w, 1),
+                        "false" => ApInt::zero(w),
+                        _ => match lit.strip_prefix("0x") {
+                            Some(h) => ApInt::parse_hex(w, h)?,
+                            None => ApInt::parse_decimal(w, lit)?,
+                        },
+                    }));
+                }
+                let v = match lit {
+                    "true" => 1,
+                    "false" => 0,
+                    _ => match lit.strip_prefix("0x") {
+                        Some(h) => u128::from_str_radix(h, 16).ok()? as i128,
+                        None if sign == Signedness::Unsigned => lit.parse::<u128>().ok()? as i128,
+                        // (an i128 written unsigned, as its bits: `2^128 - 1` is `-1`)
+                        None => lit.parse::<i128>().ok().or_else(|| lit.parse::<u128>().ok().map(|v| v as i128))?,
+                    },
+                };
+                Some(Scalar::Int(ApInt::new(w, v)))
+            }
+        }
+    }
+
+    pub fn print(self, ty: &Type<'_>) -> String {
+        if let Some([re, im]) = self.parts() {
+            let part = if let Type::Complex(p) = ty { &**p } else { ty };
+            return format!("({},{})", re.print(part), im.print(part));
+        }
+        match self {
+            Scalar::Float(f) => f.print(),
+            Scalar::Wide(w) => w.print(),
+            Scalar::Int(i) => match ty.int_width() {
+                Some((1, _)) => String::from(if i.is_zero() { "false" } else { "true" }),
+                Some((w, sign)) if w > NARROW_INT => i.to_decimal(sign != Signedness::Unsigned),
+                Some((_, Signedness::Unsigned)) => format!("{}", i.unsigned()),
+                _ => format!("{}", i.signed()),
+            },
+            Scalar::Complex(..) | Scalar::ComplexFloat(..) => unreachable!("printed by parts"),
+        }
+    }
+
+    fn literals(inner: &str) -> Vec<&str> {
+        let mut out = Vec::new();
+        let (mut depth, mut start) = (0usize, 0);
+        for (i, c) in inner.char_indices() {
+            match c {
+                '(' => depth += 1,
+                ')' => depth = depth.saturating_sub(1),
+                '[' | ']' | ',' if depth == 0 => {
+                    out.push(inner[start..i].trim());
+                    start = i + 1;
+                }
+                _ => {}
+            }
+        }
+        out.push(inner[start..].trim());
+        out.retain(|l| !l.is_empty());
+        out
+    }
+}
+
+impl<'a> Const<'a> {
+    #[inline]
+    pub fn scalar(value: Scalar, ty: Type<'a>) -> Self {
+        Self { ty, values: vec![value], elements: false }
+    }
+
+    #[inline]
+    pub fn splat(value: Scalar, ty: Type<'a>) -> Self {
+        Self { ty, values: vec![value], elements: true }
+    }
+
+    #[inline]
+    pub fn int(value: ApInt, ty: Type<'a>) -> Self {
+        Self::scalar(Scalar::Int(value), ty)
+    }
+
+    #[inline]
+    pub fn is_splat(&self) -> bool {
+        self.values.len() == 1
+    }
+
+    #[inline]
+    pub fn splat_value(&self) -> Option<Scalar> {
+        self.is_splat().then(|| self.values[0])
+    }
+
+    #[inline]
+    pub fn as_int(&self) -> Option<ApInt> {
+        self.splat_value()?.int()
+    }
+
+    #[inline]
+    pub fn as_float(&self) -> Option<ApFloat> {
+        self.splat_value()?.float()
+    }
+
+    #[inline]
+    pub fn map(&self, ty: Type<'a>, f: impl Fn(Scalar) -> Option<Scalar>) -> Option<Self> {
+        Some(Self { ty, values: self.values.iter().map(|v| f(*v)).collect::<Option<_>>()?, elements: self.elements })
+    }
+
+    #[inline]
+    pub fn ints(&self) -> Option<Vec<i64>> {
+        let n = if self.is_splat() { self.ty.element_count()? } else { self.values.len() };
+        (0..n).map(|i| self.at(i).int().map(|v| v.signed() as i64)).collect()
+    }
+
+    #[inline]
+    pub fn at(&self, i: usize) -> Scalar {
+        if self.is_splat() { self.values[0] } else { self.values[i] }
+    }
+
+    /// The values of a `dense<"0x..">` of type `ty`: its elements' storage (see [`Self::hex_body`]),
+    /// one element's where it is a splat
+    fn from_hex(hex: &str, ty: &Type<'_>) -> Option<Vec<Scalar>> {
+        let elem = ty.element_type();
+        let part = if let Type::Complex(p) = elem { &**p } else { elem };
+        let width = part.bit_width().filter(|w| *w <= 128)?;
+        let bytes = width.div_ceil(8) as usize;
+        let parts = if matches!(elem, Type::Complex(_)) { 2 } else { 1 };
+        if hex.len() % 2 != 0 || !hex.bytes().all(|c| c.is_ascii_hexdigit()) {
+            return None;
+        }
+        let raw: Vec<u8> = (0..hex.len() / 2).map(|k| u8::from_str_radix(&hex[2 * k..2 * k + 2], 16).unwrap_or(0)).collect();
+        let n = ty.element_count()?;
+        let size = bytes * parts;
+        if raw.len() != size * n && raw.len() != size {
+            return None;
+        }
+        let read = |at: usize| -> u128 {
+            let mut v = 0u128;
+            for k in (0..bytes).rev() {
+                v = (v << 8) | u128::from(raw[at + k]);
+            }
+            if width < 128 { v & ((1u128 << width) - 1) } else { v }
+        };
+        let one = |bits: u128| -> Option<Scalar> {
+            Some(match part {
+                Type::Float(k) if WideFloat::wide(*k) => Scalar::Wide(WideFloat::from_bits(*k, bits)?),
+                Type::Float(k) => Scalar::Float(ApFloat::from_bits(*k, u64::try_from(bits).ok()?)?),
+                Type::Integer { .. } | Type::Index => Scalar::Int(ApInt::from_bits(width, bits)),
+                _ => return None,
+            })
+        };
+        (0..raw.len() / size)
+            .map(|e| {
+                let at = e * size;
+                match parts {
+                    1 => one(read(at)),
+                    _ => Scalar::complex(one(read(at))?, one(read(at + bytes))?),
+                }
+            })
+            .collect()
+    }
+
+    /// The values as MLIR stores them, each in its width's bytes (rounded up to 8 bits), little
+    /// endian, a complex value's parts one after the other: `<"0x..">`
+    fn hex_body(&self, elem: &Type<'_>) -> Option<String> {
+        let part = if let Type::Complex(p) = elem { &**p } else { elem };
+        let bytes = part.bit_width().filter(|w| *w <= 128)?.div_ceil(8) as usize;
+        let mut out = String::from("<\"0x");
+        let mut push = |bits: u128| {
+            for k in 0..bytes {
+                out.push_str(&format!("{:02X}", (bits >> (8 * k)) as u8));
+            }
+        };
+        for v in &self.values {
+            match *v {
+                Scalar::Int(i) => push(i.bits()),
+                Scalar::Float(f) => push(u128::from(f.bits)),
+                Scalar::Wide(w) => push(w.bits()),
+                Scalar::Complex(re, im) => {
+                    push(re.bits());
+                    push(im.bits());
+                }
+                Scalar::ComplexFloat(re, im) => {
+                    push(u128::from(re.bits));
+                    push(u128::from(im.bits));
+                }
+            }
+        }
+        out.push_str("\">");
+        Some(out)
+    }
+
+    fn dense_body(&self) -> String {
+        let elem = self.ty.element_type();
+        if self.values.len() == 1 || self.values.windows(2).all(|w| w[0] == w[1]) && !self.values.is_empty() {
+            return format!("<{}>", self.values[0].print(elem));
+        }
+        // MLIR's printer writes more than 100 elements as their storage in hex
+        // (`--mlir-print-elementsattrs-with-hex-if-larger`'s default)
+        if self.values.len() > 100
+            && let Some(hex) = self.hex_body(elem)
+        {
+            return hex;
+        }
+        let Some(Shaped { shape: Some(shape), .. }) = self.ty.shaped() else { return String::from("<>") };
+        let dims: Vec<usize> = shape.iter().map(|d| if let Dim::Static(k) | Dim::Scalable(k) = d { *k as usize } else { 0 }).collect();
+        if self.values.is_empty() {
+            return String::from("<>");
+        }
+        let mut out = String::from("<");
+        self.nest(&dims, 0, &mut 0, elem, &mut out);
+        out.push('>');
+        out
+    }
+
+    fn nest(&self, dims: &[usize], depth: usize, at: &mut usize, elem: &Type<'_>, out: &mut String) {
+        if depth == dims.len() {
+            out.push_str(&self.values[*at].print(elem));
+            *at += 1;
+            return;
+        }
+        out.push('[');
+        for i in 0..dims[depth] {
+            if i > 0 {
+                out.push_str(", ");
+            }
+            self.nest(dims, depth + 1, at, elem, out);
+        }
+        out.push(']');
+    }
+}
+
+impl<'a> From<Const<'a>> for Attribute<'a> {
+    fn from(c: Const<'a>) -> Self {
+        if c.elements {
+            let body = c.dense_body();
+            return Attribute::Builtin { name: "dense".into(), body: Str::Owned(body), ty: Some(*alloc::boxed::Box::new(c.ty)) };
+        }
+        if let Some(parts) = c.values[0].parts() {
+            let part = if let Type::Complex(p) = &c.ty { (**p).clone() } else { c.ty.clone() };
+            return Attribute::Array(parts.iter().map(|v| Const::scalar(*v, part.clone()).into()).collect());
+        }
+        match c.values[0] {
+            Scalar::Int(i) if matches!(c.ty, Type::Integer { width: 1, .. }) => Attribute::Bool(!i.is_zero()),
+            v @ Scalar::Int(_) => Attribute::Int { lit: Str::Owned(v.print(&c.ty)), ty: Some(c.ty) },
+            v @ (Scalar::Float(_) | Scalar::Wide(_)) => {
+                let lit = v.print(&c.ty);
+                if lit.starts_with("0x") {
+                    Attribute::Int { lit: Str::Owned(lit), ty: Some(c.ty) }
+                } else {
+                    Attribute::Float { lit: Str::Owned(lit), ty: Some(c.ty) }
+                }
+            }
+            Scalar::Complex(..) | Scalar::ComplexFloat(..) => unreachable!("built from parts"),
+        }
+    }
+}
+
+impl<'a> TryFrom<&Attribute<'a>> for Const<'a> {
+    type Error = ();
+
+    fn try_from(a: &Attribute<'a>) -> Result<Self, ()> {
+        match a {
+            Attribute::Bool(b) => Ok(Const::int(ApInt::new(1, i128::from(*b)), Type::I1)),
+            Attribute::Array(xs) => {
+                let [re, im] = &xs[..] else { return Err(()) };
+                let (re, im) = (Const::try_from(re)?, Const::try_from(im)?);
+                if re.elements || im.elements || re.ty != im.ty {
+                    return Err(());
+                }
+                let v = Scalar::complex(re.values[0], im.values[0]).ok_or(())?;
+                Ok(Const::scalar(v, Type::Complex(re.ty.into())))
+            }
+            Attribute::Int { lit, ty: Some(ty) } | Attribute::Float { lit, ty: Some(ty) } => Scalar::parse(lit, ty).map(|v| Const::scalar(v, ty.clone())).ok_or(()),
+            Attribute::Builtin { name, body, ty: Some(ty) } if name == "dense" => {
+                let elem = ty.element_type();
+                let inner = body.strip_prefix('<').and_then(|b| b.strip_suffix('>')).ok_or(())?.trim();
+                if let Some(hex) = inner.strip_prefix("\"0x").and_then(|h| h.strip_suffix('"')) {
+                    let values = Self::from_hex(hex, ty).ok_or(())?;
+                    return Ok(Const { ty: ty.clone(), values, elements: true });
+                }
+                if inner.starts_with('"') {
+                    return Err(());
+                }
+                let flat = Scalar::literals(inner);
+                let values = flat.iter().map(|l| Scalar::parse(l, elem)).collect::<Option<Vec<_>>>().ok_or(())?;
+                if !inner.starts_with('[') && values.len() != 1 && ty.element_count() != Some(0) {
+                    return Err(());
+                }
+                if values.len() > 1 && ty.element_count() != Some(values.len()) {
+                    return Err(());
+                }
+                Ok(Const { ty: ty.clone(), values, elements: true })
+            }
+            _ => Err(()),
+        }
+    }
+}
+
+impl<'a> Const<'a> {
+    const SPARSE_LIMIT: usize = 1 << 20;
+
+    pub fn elements_attr(a: &Attribute<'a>) -> Option<Self> {
+        let Attribute::Builtin { name, body, ty: Some(ty) } = a else { return None };
+        if name != "sparse" {
+            return Const::try_from(a).ok().filter(|c| c.elements);
+        }
+        let rank = ty.dims()?.len();
+        let n = ty.element_count().filter(|n| *n <= Self::SPARSE_LIMIT)?;
+        let elem = ty.element_type();
+        let inner = body.strip_prefix('<')?.strip_suffix('>')?;
+        let mut depth = 0usize;
+        let at = inner.char_indices().find_map(|(i, c)| {
+            match c {
+                '[' | '(' => depth += 1,
+                ']' | ')' => depth = depth.saturating_sub(1),
+                ',' if depth == 0 => return Some(i),
+                _ => {}
+            }
+            None
+        })?;
+        let (indices, values) = (inner[..at].trim(), inner[at + 1..].trim());
+        if rank == 0 {
+            return None;
+        }
+        let idx: Vec<i64> = Scalar::literals(indices).iter().map(|l| l.parse().ok()).collect::<Option<_>>()?;
+        let idx = if indices.starts_with('[') { idx } else { vec![*idx.first()?; rank] };
+        let nnz = idx.len() / rank;
+        let vals: Vec<Scalar> = Scalar::literals(values).iter().map(|l| Scalar::parse(l, elem)).collect::<Option<_>>()?;
+        let vals = if values.starts_with('[') { vals } else { vec![*vals.first()?; nnz] };
+        if vals.len() != nnz || idx.len() != nnz * rank {
+            return None;
+        }
+        let dims = ty.dims()?;
+        let mut out = vec![Scalar::zero(elem)?; n];
+        for (k, v) in vals.into_iter().enumerate() {
+            let pos = &idx[k * rank..(k + 1) * rank];
+            if pos.iter().zip(&dims).any(|(i, d)| *i < 0 || i >= d) {
+                return None;
+            }
+            let flat = pos.iter().zip(&dims).fold(0i64, |acc, (i, d)| acc * d + i);
+            out[flat as usize] = v;
+        }
+        Some(Const { ty: ty.clone(), values: out, elements: true })
+    }
+}

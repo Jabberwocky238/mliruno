@@ -55,8 +55,13 @@
 - 提供 `Context` 结构体，对应 MLIR 的 `MLIRContext`：持有已注册的方言、op，以及类型、属性等需要唯一化的对象。
 - `Context` **不是全局单例，而是相对单例**：只为避免重复构建、让同一对象（类型、属性等）在一个 `Context`
   内唯一可匹配。它是普通值，显式创建并传递 / 借用，不做成 `static`（全局规则禁止全局变量）。
-- 提供基础 trait：`Op`、`Dialect`、`Type`、`Attr` 等。op trait 与 dialect trait 都定义在 mlircontext。
-- 命名按 Rust 习惯：trait 用大驼峰（`Op`、`Dialect`、`Type`、`Attr`），方法用蛇形（`register_op`）。
+- 提供基础 trait：`Op`、`Dialect`、`TypeTrait`、`AttrTrait` 等。op trait 与 dialect trait 都定义在 mlircontext。
+- IR 的原始数据也在 mlircontext（借鉴旧 mlircontext 的 `data.rs` / `values/`）：id（`OpId`、`ValueId`、`BlockId`、
+  `RegionId`）、`Str`、原始类型枚举 `Type`、原始属性枚举 `Attribute`、`NamedAttr`、常量、affine 等。
+  结构化的类型 / 属性分别实现 `TypeTrait` / `AttrTrait`（trait 名带 `Trait` 后缀，避免与原始枚举 `Type` 重名）。
+- `Op` trait 带两个静态字符串：`NAME`（op 名，不含方言前缀）与 `DIALECT`（所属方言命名空间）。
+- `Dialect` 注册 op 后负责**快速索引**：按完整 op 名匹配方言前缀，再按 op 名在索引里查找。
+- 命名按 Rust 习惯：trait 用大驼峰，方法用蛇形（`register_op`）。
 
 ## 6. mlirformat
 

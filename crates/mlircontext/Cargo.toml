@@ -2,8 +2,15 @@
 name = "mlircontext"
 version = "0.2.0"
 edition = "2024"
-description = "mliruno 上下文：Context（相对单例）与 Op / Dialect / Type / Attr 等基础 trait"
+description = "mliruno 上下文：Context（相对单例）、Operation 与 Op / Dialect / TypeTrait / AttrTrait 等基础 trait"
 license = "MIT"
 
 [dependencies]
 moremath = "=0.2.3"
+serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
+thiserror = { version = "2", default-features = false }
+smallvec = { version = "1.15", default-features = false, features = ["union", "const_generics"] }
+
+[features]
+default = ["std"]
+std = ["serde/std", "thiserror/std"]

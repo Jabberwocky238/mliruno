@@ -1,0 +1,318 @@
+//! The IR's values as `'static`, and borrowed again, moved from mlirformat by `scripts/restructure/mlircontext_values.py`
+
+use alloc::boxed::Box;
+use alloc::format;
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+use core::fmt::Display;
+
+use crate::{Attribute, Dim, Extended, FloatKind, FunctionType, NamedAttr, Shaped, ShapedKind, Signedness, Str, Type};
+
+fn own(s: &Str<'_>) -> Str<'static> {
+    Str::Owned(String::from(&**s))
+}
+
+pub trait IntoStatic {
+    type Static;
+    fn into_static(self) -> Self::Static;
+}
+
+impl IntoStatic for Str<'_> {
+    type Static = Str<'static>;
+    #[inline]
+    fn into_static(self) -> Str<'static> {
+        Str::into_static(self)
+    }
+}
+
+impl<T: IntoStatic> IntoStatic for Option<T> {
+    type Static = Option<T::Static>;
+    #[inline]
+    fn into_static(self) -> Option<T::Static> {
+        self.map(T::into_static)
+    }
+}
+
+impl<T: IntoStatic> IntoStatic for Vec<T> {
+    type Static = Vec<T::Static>;
+    #[inline]
+    fn into_static(self) -> Vec<T::Static> {
+        self.into_iter().map(T::into_static).collect()
+    }
+}
+
+impl<T: IntoStatic> IntoStatic for Box<[T]> {
+    type Static = Box<[T::Static]>;
+    #[inline]
+    fn into_static(self) -> Box<[T::Static]> {
+        self.into_vec().into_iter().map(T::into_static).collect()
+    }
+}
+
+impl<T: IntoStatic> IntoStatic for Box<T> {
+    type Static = Box<T::Static>;
+    #[inline]
+    fn into_static(self) -> Box<T::Static> {
+        Box::new((*self).into_static())
+    }
+}
+
+macro_rules! static_as_is {
+    ($($t:ty),*) => {$(
+        impl IntoStatic for $t {
+            type Static = $t;
+            #[inline]
+            fn into_static(self) -> $t {
+                self
+            }
+        }
+    )*};
+}
+
+static_as_is!(u32, bool, Signedness, FloatKind, ShapedKind, Dim);
+
+macro_rules! static_fields {
+    ($($name:ident { $($f:ident),* })*) => {$(
+        impl IntoStatic for $name<'_> {
+            type Static = $name<'static>;
+            #[inline]
+            fn into_static(self) -> $name<'static> {
+                $name { $($f: self.$f.into_static()),* }
+            }
+        }
+    )*};
+    (@enum $($name:ident { $($v:ident $({ $($f:ident),* })? $(($x:ident))?),* })*) => {$(
+        impl IntoStatic for $name<'_> {
+            type Static = $name<'static>;
+            #[inline]
+            fn into_static(self) -> $name<'static> {
+                match self {
+                    $($name::$v $({ $($f),* })? $(($x))? => $name::$v $({ $($f: $f.into_static()),* })? $(($x.into_static()))?),*
+                }
+            }
+        }
+    )*};
+}
+
+static_fields! {
+    NamedAttr { name, value }
+    FunctionType { inputs, results }
+    Shaped { kind, shape, elem, extras }
+    Extended { name, body, params }
+}
+
+static_fields! {
+    @enum
+    Type { Integer { signedness, width }, Float(x), Index, NoneType, Token, Complex(x), Tuple(x), Function(x), Shaped(x), Extended(x) }
+    Attribute {
+        Unit, Bool(x), Int { lit, ty }, Float { lit, ty }, Str { lit, ty }, Type(x), Array(x), Dict(x),
+        SymbolRef(x), DenseArray { ty, values }, Builtin { name, body, ty }, Extended { ext, ty }
+    }
+}
+
+pub trait Reborrow {
+    type Of<'s>
+    where
+        Self: 's;
+    fn reborrow(&self) -> Self::Of<'_>;
+}
+
+impl Reborrow for Str<'_> {
+    type Of<'s> = Str<'s> where Self: 's;
+    #[inline]
+    fn reborrow(&self) -> Str<'_> {
+        Str::reborrow(self)
+    }
+}
+
+impl<T: Reborrow> Reborrow for Option<T> {
+    type Of<'s> = Option<T::Of<'s>> where Self: 's;
+    #[inline]
+    fn reborrow(&self) -> Self::Of<'_> {
+        self.as_ref().map(T::reborrow)
+    }
+}
+
+impl<T: Reborrow> Reborrow for Vec<T> {
+    type Of<'s> = Vec<T::Of<'s>> where Self: 's;
+    #[inline]
+    fn reborrow(&self) -> Self::Of<'_> {
+        self.iter().map(T::reborrow).collect()
+    }
+}
+
+impl<T: Reborrow> Reborrow for Box<[T]> {
+    type Of<'s> = Box<[T::Of<'s>]> where Self: 's;
+    #[inline]
+    fn reborrow(&self) -> Self::Of<'_> {
+        self.iter().map(T::reborrow).collect()
+    }
+}
+
+impl<T: Reborrow> Reborrow for Box<T> {
+    type Of<'s> = Box<T::Of<'s>> where Self: 's;
+    #[inline]
+    fn reborrow(&self) -> Self::Of<'_> {
+        Box::new((**self).reborrow())
+    }
+}
+
+macro_rules! reborrow_as_is {
+    ($($t:ty),*) => {$(
+        impl Reborrow for $t {
+            type Of<'s> = $t;
+            #[inline]
+            fn reborrow(&self) -> $t {
+                self.clone()
+            }
+        }
+    )*};
+}
+
+reborrow_as_is!(u32, bool, Signedness, FloatKind, ShapedKind, Dim);
+
+macro_rules! reborrow_fields {
+    ($($name:ident { $($f:ident),* })*) => {$(
+        impl Reborrow for $name<'_> {
+            type Of<'s> = $name<'s> where Self: 's;
+            #[inline]
+            fn reborrow(&self) -> $name<'_> {
+                $name { $($f: self.$f.reborrow()),* }
+            }
+        }
+    )*};
+    (@enum $($name:ident { $($v:ident $({ $($f:ident),* })? $(($x:ident))?),* })*) => {$(
+        impl Reborrow for $name<'_> {
+            type Of<'s> = $name<'s> where Self: 's;
+            #[inline]
+            fn reborrow(&self) -> $name<'_> {
+                match self {
+                    $($name::$v $({ $($f),* })? $(($x))? => $name::$v $({ $($f: $f.reborrow()),* })? $(($x.reborrow()))?),*
+                }
+            }
+        }
+    )*};
+}
+
+reborrow_fields! {
+    NamedAttr { name, value }
+    FunctionType { inputs, results }
+    Shaped { kind, shape, elem, extras }
+    Extended { name, body, params }
+}
+
+reborrow_fields! {
+    @enum
+    Type { Integer { signedness, width }, Float(x), Index, NoneType, Token, Complex(x), Tuple(x), Function(x), Shaped(x), Extended(x) }
+    Attribute {
+        Unit, Bool(x), Int { lit, ty }, Float { lit, ty }, Str { lit, ty }, Type(x), Array(x), Dict(x),
+        SymbolRef(x), DenseArray { ty, values }, Builtin { name, body, ty }, Extended { ext, ty }
+    }
+}
+
+impl Extended<'_> {
+    #[inline]
+    pub fn owned(&self) -> Extended<'static> {
+        Extended { name: own(&self.name), body: self.body.as_ref().map(own), params: self.params.iter().map(Attribute::owned).collect() }
+    }
+}
+
+impl Type<'_> {
+    pub fn owned(&self) -> Type<'static> {
+        match self {
+            Type::Integer { signedness, width } => Type::Integer { signedness: *signedness, width: *width },
+            Type::Float(k) => Type::Float(*k),
+            Type::Index => Type::Index,
+            Type::NoneType => Type::NoneType,
+            Type::Token => Type::Token,
+            Type::Complex(e) => Type::Complex(e.owned().into()),
+            Type::Tuple(ts) => Type::Tuple(ts.iter().map(Type::owned).collect()),
+            Type::Function(f) => Type::Function(alloc::boxed::Box::new(FunctionType { inputs: f.inputs.iter().map(Type::owned).collect(), results: f.results.iter().map(Type::owned).collect() })),
+            Type::Shaped(s) => Type::Shaped(alloc::boxed::Box::new(Shaped { kind: s.kind, shape: s.shape.clone(), elem: s.elem.owned().into(), extras: s.extras.iter().map(Attribute::owned).collect() })),
+            Type::Extended(e) => Type::Extended(alloc::boxed::Box::new(e.owned())),
+        }
+    }
+}
+
+impl Attribute<'_> {
+    pub fn owned(&self) -> Attribute<'static> {
+        let ty = |t: &Option<Type<'_>>| t.as_ref().map(Type::owned);
+        match self {
+            Attribute::Unit => Attribute::Unit,
+            Attribute::Bool(b) => Attribute::Bool(*b),
+            Attribute::Int { lit, ty: t } => Attribute::Int { lit: own(lit), ty: ty(t) },
+            Attribute::Float { lit, ty: t } => Attribute::Float { lit: own(lit), ty: ty(t) },
+            Attribute::Str { lit, ty: t } => Attribute::Str { lit: own(lit), ty: ty(t) },
+            Attribute::Type(t) => Attribute::Type(t.owned()),
+            Attribute::Array(xs) => Attribute::Array(xs.iter().map(Attribute::owned).collect()),
+            Attribute::Dict(d) => Attribute::Dict(d.iter().map(|n| NamedAttr { name: own(&n.name), value: n.value.as_ref().map(Attribute::owned) }).collect()),
+            Attribute::SymbolRef(p) => Attribute::SymbolRef(p.iter().map(own).collect()),
+            Attribute::DenseArray { ty: t, values } => Attribute::DenseArray { ty: t.owned(), values: values.iter().map(own).collect() },
+            Attribute::Builtin { name, body, ty: t } => Attribute::Builtin { name: own(name), body: own(body), ty: ty(t) },
+            Attribute::Extended { ext, ty: t } => Attribute::Extended { ext: alloc::boxed::Box::new(ext.owned()), ty: ty(t) },
+        }
+    }
+
+    #[inline]
+    pub fn dialect(name: &str, body: &str) -> Attribute<'static> {
+        let body = (!body.is_empty()).then(|| Str::Owned(String::from(body)));
+        Attribute::Extended { ext: alloc::boxed::Box::new(Extended { name: Str::Owned(name.into()), body, params: Vec::new() }), ty: None }
+    }
+
+    #[inline]
+    pub fn dialect_with(name: &str, inner: impl Display) -> Attribute<'static> {
+        Attribute::Extended { ext: alloc::boxed::Box::new(Extended { name: Str::Owned(name.into()), body: Some(Str::Owned(format!("<{inner}>"))), params: Vec::new() }), ty: None }
+    }
+
+    #[inline]
+    pub fn i64(v: i64) -> Attribute<'static> {
+        Attribute::of_int(v.into(), Type::int(64))
+    }
+
+    #[inline]
+    pub fn i32(v: i64) -> Attribute<'static> {
+        Attribute::of_int(v.into(), Type::int(32))
+    }
+
+    #[inline]
+    pub fn of_int<'t>(value: i128, ty: Type<'t>) -> Attribute<'t> {
+        Attribute::Int { lit: Str::Owned(value.to_string()), ty: Some(ty) }
+    }
+
+    pub fn str(s: &str) -> Attribute<'static> {
+        let mut lit = String::with_capacity(s.len());
+        for b in s.bytes() {
+            match b {
+                b'\\' => lit.push_str("\\\\"),
+                b' '..=b'~' if b != b'"' => lit.push(b as char),
+                b => lit.push_str(&format!("\\{b:02X}")),
+            }
+        }
+        Attribute::Str { lit: Str::Owned(lit), ty: None }
+    }
+}
+
+impl<'a> Attribute<'a> {
+    pub fn untyped(self) -> Self {
+        match self {
+            Self::Int { lit, .. } => Self::Int { lit, ty: None },
+            Self::Float { lit, .. } => Self::Float { lit, ty: None },
+            Self::Str { lit, .. } => Self::Str { lit, ty: None },
+            Self::Builtin { name, body, .. } => Self::Builtin { name, body, ty: None },
+            Self::Extended { ext, .. } => Self::Extended { ext, ty: None },
+            other => other,
+        }
+    }
+}
+
+impl<'a> NamedAttr<'a> {
+    #[inline]
+    pub fn of(name: &'a str, value: Attribute<'a>) -> NamedAttr<'a> {
+        NamedAttr { name: Str::Borrowed(name), value: (value != Attribute::Unit).then_some(value) }
+    }
+}
+
+// The ids are plain numbers (they lost these with mlirformat's `ids!`)
+static_as_is!(crate::OpId, crate::ValueId, crate::BlockId, crate::RegionId);
+
+reborrow_as_is!(crate::OpId, crate::ValueId, crate::BlockId, crate::RegionId);
