@@ -175,7 +175,7 @@ impl RegionBuilder {
     /// `select(c, a, b)`：`arith.select`
     pub fn select<'a>(&mut self, p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>, c: Typed, t: Typed, f: Typed) -> Typed {
         let result = t.1.clone();
-        let op = arith::Select { condition: c.0, true_value: t.0, false_value: f.0, condition_ty: c.1, result: result.clone(), ..Default::default() };
+        let op = arith::Select { condition: c.0, true_value: t.0, false_value: f.0, result: result.clone(), ..Default::default() };
         (p.emit(ssa, self.block, &op).unwrap_or(t.0), result)
     }
 

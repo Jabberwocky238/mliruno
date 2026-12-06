@@ -2,17 +2,14 @@ use super::*;
 
 #[mlir::op(
     "arith.select",
-    results(result),
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, NoMemoryEffect, Scalarizable, Tensorizable, Vectorizable)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, NoMemoryEffect, Scalarizable, Tensorizable, Vectorizable, AllTypesMatch(true_value, false_value, result))
 )]
 pub struct Select {
-    #[slot(condition_ty)]
     pub condition: ValueId,
-    #[slot(result, name = "trueValue")]
+    #[name = "trueValue"]
     pub true_value: ValueId,
-    #[slot(result, name = "falseValue")]
+    #[name = "falseValue"]
     pub false_value: ValueId,
-    pub condition_ty: Type<'static>,
     pub result: Type<'static>,
 }
 
@@ -31,7 +28,7 @@ impl<'a> IRParse<'a> for Select {
         p.typed(ssa, condition, condition_ty.clone());
         p.typed(ssa, true_value, result.clone());
         p.typed(ssa, false_value, result.clone());
-        Ok(Select { condition, true_value, false_value, condition_ty, result, attrs })
+        Ok(Select { condition, true_value, false_value, result, attrs })
     }
 }
 

@@ -247,13 +247,20 @@ fn screaming(name: &str) -> String {
     out
 }
 
-const MARKERS: [&str; 5] = ["slot", "dtype", "attr", "region", "successor"];
+const MARKERS: [&str; 6] = ["slot", "dtype", "attr", "region", "successor", "name"];
 
 fn field_of(f: &syn::Field, results: &[Ident], fresh: bool, fixed: &mut Vec<(Ident, Infer)>) -> syn::Result<Field> {
     let ident = f.ident.clone().ok_or_else(|| Error::new_spanned(f, "#[mlir::op] 需要具名字段"))?;
     let mut name = ident.to_string().trim_start_matches("r#").to_string();
     let mut role = None;
     for a in &f.attrs {
+        // `#[name = ".."]`：字段在格式里的名字（MLIR 的 `$asyncDependencies`；Rust 字段名用 snake_case）
+        if a.path().is_ident("name") {
+            let Meta::NameValue(nv) = &a.meta else { return Err(Error::new_spanned(a, "写成 #[name = \"..\"]")) };
+            let syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(l), .. }) = &nv.value else { return Err(Error::new_spanned(nv, "名字须为字符串")) };
+            name = l.value();
+            continue;
+        }
         let Some(marker) = MARKERS.into_iter().find(|m| a.path().is_ident(m)) else { continue };
         let (mut var, mut infer, mut pname, mut dialect, mut default, mut int, mut symbol, mut dense) = (None, None, None, None, None, None, false, None);
         if !matches!(a.meta, Meta::Path(_)) {
