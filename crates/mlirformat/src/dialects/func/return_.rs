@@ -6,7 +6,5 @@ use super::*;
     traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator, MemRefsNormalizable, NoMemoryEffect, ReturnLike)
 )]
 pub struct Return {
-    #[slot(types)]
     pub operands: Vec<ValueId>,
-    pub types: Vec<Type<'static>>,
 }
