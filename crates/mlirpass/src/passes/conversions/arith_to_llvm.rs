@@ -475,7 +475,7 @@ impl<'a> Rule<'a> for ExtSI {
 
     fn rewrite(&self, r: &arith::ExtSI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some((arg, arg_ty, res)) = unary(rw, &self.0, r.input, &r.out, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::SExtOp { arg, arg_ty, res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::SExtOp { arg, res, ..Default::default() })
     }
 }
 
@@ -487,7 +487,7 @@ impl<'a> Rule<'a> for ExtUI {
 
     fn rewrite(&self, r: &arith::ExtUI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some((arg, arg_ty, res)) = unary(rw, &self.0, r.input, &r.out, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::ZExtOp { arg, non_neg: r.non_neg, arg_ty, res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::ZExtOp { arg, non_neg: r.non_neg, res, ..Default::default() })
     }
 }
 
@@ -499,7 +499,7 @@ impl<'a> Rule<'a> for TruncI {
 
     fn rewrite(&self, r: &arith::TruncI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some((arg, arg_ty, res)) = unary(rw, &self.0, r.input, &r.out, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::TruncOp { arg, overflow_flags: overflow(&r.overflow_flags), arg_ty, res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::TruncOp { arg, overflow_flags: overflow(&r.overflow_flags), res, ..Default::default() })
     }
 }
 
@@ -511,7 +511,7 @@ impl<'a> Rule<'a> for ExtF {
 
     fn rewrite(&self, r: &arith::ExtF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some((arg, arg_ty, res)) = unary(rw, &self.0, r.input, &r.out, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::FPExtOp { arg, fastmath_flags: fastmath(&r.fastmath), arg_ty, res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::FPExtOp { arg, fastmath_flags: fastmath(&r.fastmath), res, ..Default::default() })
     }
 }
 
@@ -526,7 +526,7 @@ impl<'a> Rule<'a> for TruncF {
             return false;
         }
         let Some((arg, arg_ty, res)) = unary(rw, &self.0, r.input, &r.out, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::FPTruncOp { arg, fastmath_flags: fastmath(&r.fastmath), arg_ty, res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::FPTruncOp { arg, fastmath_flags: fastmath(&r.fastmath), res, ..Default::default() })
     }
 }
 
@@ -538,7 +538,7 @@ impl<'a> Rule<'a> for SIToFP {
 
     fn rewrite(&self, r: &arith::SIToFP, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some((arg, arg_ty, res)) = unary(rw, &self.0, r.input, &r.out, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::SIToFPOp { arg, arg_ty, res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::SIToFPOp { arg, res, ..Default::default() })
     }
 }
 
@@ -550,7 +550,7 @@ impl<'a> Rule<'a> for UIToFP {
 
     fn rewrite(&self, r: &arith::UIToFP, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some((arg, arg_ty, res)) = unary(rw, &self.0, r.input, &r.out, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::UIToFPOp { arg, non_neg: r.non_neg, arg_ty, res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::UIToFPOp { arg, non_neg: r.non_neg, res, ..Default::default() })
     }
 }
 
@@ -562,7 +562,7 @@ impl<'a> Rule<'a> for FPToSI {
 
     fn rewrite(&self, r: &arith::FPToSI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some((arg, arg_ty, res)) = unary(rw, &self.0, r.input, &r.out, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::FPToSIOp { arg, arg_ty, res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::FPToSIOp { arg, res, ..Default::default() })
     }
 }
 
@@ -574,7 +574,7 @@ impl<'a> Rule<'a> for FPToUI {
 
     fn rewrite(&self, r: &arith::FPToUI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some((arg, arg_ty, res)) = unary(rw, &self.0, r.input, &r.out, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::FPToUIOp { arg, arg_ty, res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::FPToUIOp { arg, res, ..Default::default() })
     }
 }
 
@@ -590,7 +590,7 @@ impl<'a> Rule<'a> for Bitcast {
             Cast::replace(rw, op, &[arg]);
             return true;
         }
-        Cast::replace_with(rw, op, &llvm::BitcastOp { arg, arg_ty, res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::BitcastOp { arg, res, ..Default::default() })
     }
 }
 
@@ -603,12 +603,12 @@ fn index_cast(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, input: ValueId, out: &Ty
         return true;
     }
     if from > to {
-        return Cast::replace_with(rw, op, &llvm::TruncOp { arg, overflow_flags: None, arg_ty, res, ..Default::default() });
+        return Cast::replace_with(rw, op, &llvm::TruncOp { arg, overflow_flags: None, res, ..Default::default() });
     }
     if signed {
-        Cast::replace_with(rw, op, &llvm::SExtOp { arg, arg_ty, res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::SExtOp { arg, res, ..Default::default() })
     } else {
-        Cast::replace_with(rw, op, &llvm::ZExtOp { arg, non_neg, arg_ty, res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::ZExtOp { arg, non_neg, res, ..Default::default() })
     }
 }
 
@@ -659,7 +659,7 @@ impl<'a> Rule<'a> for CmpI {
             A::ugt => L::Ugt,
             A::uge => L::Uge,
         };
-        Cast::replace_with(rw, op, &llvm::ICmpOp { lhs, rhs, predicate, lhs_ty, res: self.0.convert(&r.result), ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::ICmpOp { lhs, rhs, predicate, res: self.0.convert(&r.result), ..Default::default() })
     }
 }
 
@@ -692,7 +692,7 @@ impl<'a> Rule<'a> for CmpF {
             A::uno => L::Uno,
             A::AlwaysTrue => L::True,
         };
-        Cast::replace_with(rw, op, &llvm::FCmpOp { lhs, rhs, predicate, fastmath_flags: fastmath(&r.fastmath), lhs_ty, res: self.0.convert(&r.result), ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::FCmpOp { lhs, rhs, predicate, fastmath_flags: fastmath(&r.fastmath), res: self.0.convert(&r.result), ..Default::default() })
     }
 }
 
@@ -712,7 +712,7 @@ impl<'a> Rule<'a> for Select {
         Cast::replace_with(
             rw,
             op,
-            &llvm::SelectOp { condition, true_value, false_value, fastmath_flags: None, condition_ty: self.0.convert(&cond_ty), res, ..Default::default() },
+            &llvm::SelectOp { condition, true_value, false_value, fastmath_flags: None, res, ..Default::default() },
         )
     }
 }
@@ -734,10 +734,10 @@ impl<'a> Rule<'a> for AddUIExtended {
         let s = Cast::make(
             rw,
             op,
-            &llvm::UAddWithOverflowOp { operand0: a, operand1: b, operand0_ty: sum.clone(), operand1_ty: sum.clone(), res: pair.clone(), ..Default::default() },
+            &llvm::UAddWithOverflowOp { operand0: a, operand1: b, res: pair.clone(), ..Default::default() },
         );
-        let lo = Cast::make(rw, op, &llvm::ExtractValueOp { container: s, position: position(0), container_ty: pair.clone(), res: sum, ..Default::default() });
-        let of = Cast::make(rw, op, &llvm::ExtractValueOp { container: s, position: position(1), container_ty: pair, res: Type::I1, ..Default::default() });
+        let lo = Cast::make(rw, op, &llvm::ExtractValueOp { container: s, position: position(0), res: sum, ..Default::default() });
+        let of = Cast::make(rw, op, &llvm::ExtractValueOp { container: s, position: position(1), res: Type::I1, ..Default::default() });
         Cast::replace(rw, op, &[lo, of]);
         true
     }
@@ -753,17 +753,17 @@ fn mul_extended(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, lhs: ValueId, rhs: Val
     let wide = Type::int(w * 2);
     let ext = |rw: &mut Rewriter<'_, '_>, v: ValueId| {
         if signed {
-            Cast::make(rw, op, &llvm::SExtOp { arg: v, arg_ty: ty.clone(), res: wide.clone(), ..Default::default() })
+            Cast::make(rw, op, &llvm::SExtOp { arg: v, res: wide.clone(), ..Default::default() })
         } else {
-            Cast::make(rw, op, &llvm::ZExtOp { arg: v, non_neg: false, arg_ty: ty.clone(), res: wide.clone(), ..Default::default() })
+            Cast::make(rw, op, &llvm::ZExtOp { arg: v, non_neg: false, res: wide.clone(), ..Default::default() })
         }
     };
     let (wa, wb) = (ext(rw, a), ext(rw, b));
     let prod = Cast::make(rw, op, &llvm::MulOp { lhs: wa, rhs: wb, overflow_flags: None, res: wide.clone(), ..Default::default() });
-    let lo = Cast::make(rw, op, &llvm::TruncOp { arg: prod, overflow_flags: None, arg_ty: wide.clone(), res: ty.clone(), ..Default::default() });
+    let lo = Cast::make(rw, op, &llvm::TruncOp { arg: prod, overflow_flags: None, res: ty.clone(), ..Default::default() });
     let shift = Cast::make(rw, op, &llvm::ConstantOp { value: Attribute::Int { lit: Str::from(alloc::format!("{w}")), ty: Some(wide.clone()) }, res: wide.clone(), ..Default::default() });
     let hi_wide = Cast::make(rw, op, &llvm::LShrOp { lhs: prod, rhs: shift, is_exact: false, res: wide.clone(), ..Default::default() });
-    let hi = Cast::make(rw, op, &llvm::TruncOp { arg: hi_wide, overflow_flags: None, arg_ty: wide, res: ty, ..Default::default() });
+    let hi = Cast::make(rw, op, &llvm::TruncOp { arg: hi_wide, overflow_flags: None, res: ty, ..Default::default() });
     Cast::replace(rw, op, &[lo, hi]);
     true
 }
