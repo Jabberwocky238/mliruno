@@ -24,17 +24,32 @@ pub struct AddImm {
     pub lsl12: bool,
 }
 
-const FORM: Form = Form { op: "aarch64.add_imm", mnemonic: "add", sub: false, flags: false };
+const FORM: Form = Form {
+    op: "aarch64.add_imm",
+    mnemonic: "add",
+    sub: false,
+    flags: false,
+};
 
 impl From<Fields> for AddImm {
     fn from(f: Fields) -> Self {
-        Self { rn: f.rn, rd: f.rd, imm12: f.imm12, lsl12: f.lsl12 }
+        Self {
+            rn: f.rn,
+            rd: f.rd,
+            imm12: f.imm12,
+            lsl12: f.lsl12,
+        }
     }
 }
 
 impl AddImm {
     fn fields(&self) -> Fields {
-        Fields { rn: self.rn, rd: self.rd, imm12: self.imm12, lsl12: self.lsl12 }
+        Fields {
+            rn: self.rn,
+            rd: self.rd,
+            imm12: self.imm12,
+            lsl12: self.lsl12,
+        }
     }
 }
 

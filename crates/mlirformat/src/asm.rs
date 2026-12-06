@@ -194,6 +194,22 @@ impl<'s> AsmCursor<'s> {
         Ok(if neg { -v } else { v })
     }
 
+    /// 立即数 `#16` / `#0xffff000000000000` / `#-1`，按 64 位补码读成 `u64`（负数回绕）
+    pub fn imm_u64(&mut self) -> Result<u64, ParseError> {
+        self.expect("#")?;
+        let neg = self.eat("-");
+        let rest = self.rest();
+        let (radix, skip) = if rest.starts_with("0x") || rest.starts_with("0X") { (16, 2) } else { (10, 0) };
+        let digits = &rest[skip..];
+        let n = digits.find(|c: char| !c.is_digit(radix)).unwrap_or(digits.len());
+        if n == 0 {
+            return self.err("应为数字");
+        }
+        let v = u64::from_str_radix(&digits[..n], radix).or_else(|_| self.err("立即数超出 64 位"))?;
+        self.pos += skip + n;
+        Ok(if neg { v.wrapping_neg() } else { v })
+    }
+
     /// 读寄存器单元 `unit`（类型 `ty`）的当前值
     pub fn read_reg<'a>(&mut self, ssa: &mut SsaCfg<'a>, unit: u32, ty: Type<'a>) -> mlircontext::ValueId {
         self.regs.read(ssa, unit, ty)

@@ -1,0 +1,136 @@
+//! `aarch64.bfm`：BFM，`bfm <Rd>, <Rn>, #immr, #imms`；别名 `bfi`、`bfxil`、`bfc`。
+//!
+//! 编码与共用实现见 `bitfield.rs`。
+
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use mlircontext::{Context, Op, Operation, OperationState, ValueId};
+
+use super::bitfield::{Fields, Form};
+use super::reg::Gpr;
+use crate::{AsmCursor, AsmParse, AsmPrint, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, ParseError, PrintError, Printer, SsaCfg};
+
+/// BFM
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Bfm {
+    /// Rd 的旧值（寄存器与 `rd` 相同）
+    pub rd_in: ValueId,
+    /// 操作数 Rn（编号 31 为零寄存器）
+    pub rn: ValueId,
+    /// 结果 Rd 的寄存器（编号 31 为零寄存器）
+    pub rd: Gpr,
+    /// 循环右移量
+    pub immr: u8,
+    /// 源位域最高位
+    pub imms: u8,
+}
+
+const FORM: Form = Form {
+    op: "aarch64.bfm",
+    mnemonic: "bfm",
+    opc: 1,
+};
+
+impl From<Fields> for Bfm {
+    fn from(f: Fields) -> Self {
+        Self {
+            rd_in: f.rd_in,
+            rn: f.rn,
+            rd: f.rd,
+            immr: f.immr,
+            imms: f.imms,
+        }
+    }
+}
+
+impl Bfm {
+    fn fields(&self) -> Fields {
+        Fields {
+            rd_in: self.rd_in,
+            rn: self.rn,
+            rd: self.rd,
+            immr: self.immr,
+            imms: self.imms,
+        }
+    }
+}
+
+impl<'a> Op<'a> for Bfm {
+    const NAME: &str = "bfm";
+    const DIALECT: &str = "aarch64";
+
+    fn state(&self) -> OperationState<'a> {
+        FORM.state(&self.fields())
+    }
+}
+
+impl<'a> TryFrom<&Operation<'a>> for Bfm {
+    type Error = ();
+
+    fn try_from(op: &Operation<'a>) -> Result<Self, ()> {
+        FORM.try_from(op).map(Self::from)
+    }
+}
+
+impl<'a> IRParse<'a> for Bfm {
+    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+        FORM.ir_parse(ssa, p).map(Self::from)
+    }
+}
+
+impl IRPrint for Bfm {
+    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
+        FORM.ir_print(&self.fields(), ssa, p)
+    }
+}
+
+impl<'a> AsmParse<'a> for Bfm {
+    const MNEMONICS: &'static [&'static str] = &["bfm", "bfi", "bfxil", "bfc"];
+
+    fn asm_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
+        FORM.asm_parse(ssa, p).map(Self::from)
+    }
+}
+
+impl AsmPrint for Bfm {
+    fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>) -> Result<String, PrintError> {
+        FORM.asm_print(&self.fields(), ssa)
+    }
+}
+
+impl<'a> MCParse<'a> for Bfm {
+    const MATCH: &'static [(u64, u64)] = &[FORM.pattern()];
+
+    fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
+        FORM.mc_parse(ssa, p).map(Self::from)
+    }
+}
+
+impl MCPrint for Bfm {
+    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>) -> Result<Vec<u8>, PrintError> {
+        FORM.mc_print(&self.fields(), ssa)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::test_util::{check_asm_mc, rejects_asm};
+    use super::*;
+
+    /// 参考编码来自 llvm-mc -triple=aarch64 -show-encoding
+    #[test]
+    fn encodings() {
+        check_asm_mc::<Bfm>(&[
+            ("bfxil x0, x1, #3, #8", 0xB343_2820),
+            ("bfi w14, w15, #3, #4", 0x331D_0DEE),
+            ("bfxil x16, x17, #8, #16", 0xB348_5E30),
+            ("bfi x18, xzr, #4, #8", 0xB37C_1FF2),
+        ]);
+    }
+
+    #[test]
+    fn rejects() {
+        rejects_asm::<Bfm>(&["bfi x0, x1, #60, #8", "bfxil w0, w1, #32, #1", "bfc x0, x1, #1, #1", "sbfx x0, x1, #1, #1"]);
+    }
+}

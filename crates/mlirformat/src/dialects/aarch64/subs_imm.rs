@@ -24,17 +24,32 @@ pub struct SubsImm {
     pub lsl12: bool,
 }
 
-const FORM: Form = Form { op: "aarch64.subs_imm", mnemonic: "subs", sub: true, flags: true };
+const FORM: Form = Form {
+    op: "aarch64.subs_imm",
+    mnemonic: "subs",
+    sub: true,
+    flags: true,
+};
 
 impl From<Fields> for SubsImm {
     fn from(f: Fields) -> Self {
-        Self { rn: f.rn, rd: f.rd, imm12: f.imm12, lsl12: f.lsl12 }
+        Self {
+            rn: f.rn,
+            rd: f.rd,
+            imm12: f.imm12,
+            lsl12: f.lsl12,
+        }
     }
 }
 
 impl SubsImm {
     fn fields(&self) -> Fields {
-        Fields { rn: self.rn, rd: self.rd, imm12: self.imm12, lsl12: self.lsl12 }
+        Fields {
+            rn: self.rn,
+            rd: self.rd,
+            imm12: self.imm12,
+            lsl12: self.lsl12,
+        }
     }
 }
 

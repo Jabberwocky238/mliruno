@@ -2,11 +2,12 @@
 
 use alloc::format;
 use alloc::string::String;
+use alloc::vec::Vec;
 
 use mlircontext::{Attribute, NamedAttr, Operation, Str, Type, ValueId};
 
 use super::reg::{Gpr, R31};
-use crate::{AsmCursor, ParseError, PrintError, SsaCfg};
+use crate::{AsmCursor, Cursor, ParseError, PrintError, Printer, SsaCfg};
 
 /// 整数属性 `name`
 pub(super) fn int_attr(op: &Operation<'_>, name: &str) -> Result<i64, ()> {
@@ -27,7 +28,13 @@ pub(super) fn flag_attr(op: &Operation<'_>, name: &str) -> Result<bool, ()> {
 
 /// 整数属性
 pub(super) fn int<'a>(name: &'static str, v: i64) -> NamedAttr<'a> {
-    NamedAttr { name: Str::from(name), value: Some(Attribute::Int { lit: Str::from(format!("{v}")), ty: None }) }
+    NamedAttr {
+        name: Str::from(name),
+        value: Some(Attribute::Int {
+            lit: Str::from(format!("{v}")),
+            ty: None,
+        }),
+    }
 }
 
 /// 开关属性（只在为真时写）
@@ -52,7 +59,11 @@ pub(super) fn name(g: Gpr, r31: R31, op: &str) -> Result<String, PrintError> {
 
 /// 位宽须一致
 pub(super) fn same_width(a: Gpr, b: Gpr, op: &str) -> Result<(), PrintError> {
-    if a.wide == b.wide { Ok(()) } else { Err(PrintError::new(format!("{op}: 寄存器位宽不一致"))) }
+    if a.wide == b.wide {
+        Ok(())
+    } else {
+        Err(PrintError::new(format!("{op}: 寄存器位宽不一致")))
+    }
 }
 
 /// 汇编里读一个通用寄存器名
@@ -72,4 +83,182 @@ pub(super) fn asm_lsl12(p: &mut AsmCursor<'_>) -> Result<bool, ParseError> {
         12 => Ok(true),
         _ => p.err("移位只能是 lsl #0 或 lsl #12"),
     }
+}
+
+/// 位宽：64 或 32
+pub(super) const fn bits(wide: bool) -> u32 {
+    if wide { 64 } else { 32 }
+}
+
+/// 截到位宽
+pub(super) const fn truncate(v: u64, wide: bool) -> u64 {
+    if wide { v } else { v & 0xFFFF_FFFF }
+}
+
+/// 按位宽解释成有符号数（汇编里 `mov` 别名打印十进制时用）
+pub(super) const fn signed(v: u64, wide: bool) -> i64 {
+    if wide { v as i64 } else { v as u32 as i32 as i64 }
+}
+
+/// `value`（已截到位宽）能否由一条 MOVZ 装入：返回 `(imm16, hw)`
+pub(super) fn movz_chunk(value: u64, wide: bool) -> Option<(u16, u8)> {
+    let chunks = if wide { 4 } else { 2 };
+    if value == 0 {
+        return Some((0, 0));
+    }
+    (0..chunks).find_map(|hw| {
+        let shift = 16 * hw;
+        (value & !(0xFFFFu64 << shift) == 0).then_some(((value >> shift) as u16, hw as u8))
+    })
+}
+
+/// `value`（已截到位宽）能否由一条 MOVN 装入：返回 `(imm16, hw)`
+pub(super) fn movn_chunk(value: u64, wide: bool) -> Option<(u16, u8)> {
+    movz_chunk(truncate(!value, wide), wide)
+}
+
+/// 汇编里读 `#imm`，按位宽截取：64 位任意；32 位须在 `-2^31..2^32` 内
+pub(super) fn asm_imm_width(p: &mut AsmCursor<'_>, wide: bool) -> Result<u64, ParseError> {
+    let v = p.imm_u64()?;
+    if !wide && v > 0xFFFF_FFFF && v < 0xFFFF_FFFF_8000_0000 {
+        return p.err("立即数超出 32 位");
+    }
+    Ok(truncate(v, wide))
+}
+
+/// IR 文字统一形式：` %a, %b [k = v, ..] : ta, tb -> tr, ..`（没有 operand 时为 ` [..] : -> tr`）
+pub(super) fn ir_print(ssa: &SsaCfg<'_>, p: &Printer<'_>, operands: &[ValueId], attrs: &[(&str, u64)], results: &[Type<'_>]) -> String {
+    let mut out = String::new();
+    for (i, v) in operands.iter().enumerate() {
+        out.push_str(if i == 0 { " " } else { ", " });
+        out.push_str(&p.value(*v));
+    }
+    if !attrs.is_empty() {
+        out.push_str(" [");
+        for (i, (k, v)) in attrs.iter().enumerate() {
+            if i > 0 {
+                out.push_str(", ");
+            }
+            out.push_str(&format!("{k} = {v}"));
+        }
+        out.push(']');
+    }
+    out.push_str(" :");
+    for (i, v) in operands.iter().enumerate() {
+        out.push_str(if i == 0 { " " } else { ", " });
+        out.push_str(&format!("{}", ssa.value_type(*v)));
+    }
+    out.push_str(" ->");
+    for (i, t) in results.iter().enumerate() {
+        out.push_str(if i == 0 { " " } else { ", " });
+        out.push_str(&format!("{t}"));
+    }
+    out
+}
+
+/// 统一形式读出的各部分
+pub(super) struct IrParts<'a> {
+    pub(super) operands: Vec<ValueId>,
+    pub(super) attrs: Vec<u64>,
+    pub(super) results: Vec<Type<'a>>,
+}
+
+/// 读统一形式：`operands` 个 operand、按次序的属性 `attrs`
+pub(super) fn ir_parse<'a>(ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>, operands: usize, attrs: &[&str]) -> Result<IrParts<'a>, ParseError> {
+    let mut vs = Vec::with_capacity(operands);
+    for i in 0..operands {
+        if i > 0 {
+            p.expect(",")?;
+        }
+        vs.push(p.value(ssa)?);
+    }
+    let mut values = Vec::with_capacity(attrs.len());
+    if !attrs.is_empty() {
+        p.expect("[")?;
+        for (i, k) in attrs.iter().enumerate() {
+            if i > 0 {
+                p.expect(",")?;
+            }
+            if !p.eat_kw(k) {
+                return p.err(format!("应为属性 `{k}`"));
+            }
+            p.expect("=")?;
+            values.push(p.number::<u64>()?);
+        }
+        p.expect("]")?;
+    }
+    p.expect(":")?;
+    for (i, &v) in vs.iter().enumerate() {
+        if i > 0 {
+            p.expect(",")?;
+        }
+        let t = p.ty()?;
+        p.typed(ssa, v, t);
+    }
+    p.expect("->")?;
+    let results = p.types()?;
+    Ok(IrParts { operands: vs, attrs: values, results })
+}
+
+/// 期待的结果类型：一个通用寄存器（`flags` 时再跟一个 NZCV）
+pub(super) fn gpr_result(types: &[Type<'_>], flags: bool) -> Result<Gpr, ()> {
+    match (types, flags) {
+        ([rd], false) => Gpr::try_from(rd),
+        ([rd, nzcv], true) => {
+            super::reg::Nzcv::try_from(nzcv)?;
+            Gpr::try_from(rd)
+        }
+        _ => Err(()),
+    }
+}
+
+/// 移位种类名，下标即编码：0 lsl，1 lsr，2 asr，3 ror
+pub(super) const SHIFTS: [&str; 4] = ["lsl", "lsr", "asr", "ror"];
+
+/// 汇编里读可选的 `, <移位> #n`（没有为 `lsl #0`）：`kinds` 为允许的种类数（3：无 ror，4：含 ror）；n 小于位宽
+pub(super) fn asm_shift(p: &mut AsmCursor<'_>, kinds: usize, wide: bool) -> Result<(u8, u8), ParseError> {
+    if !p.eat(",") {
+        return Ok((0, 0));
+    }
+    let w = p.word()?;
+    let Some(kind) = SHIFTS[..kinds].iter().position(|s| *s == w) else {
+        return p.err(format!("移位 `{w}` 无效"));
+    };
+    let n = p.imm()?;
+    if !(0..i64::from(bits(wide))).contains(&n) {
+        return p.err("移位量超出位宽");
+    }
+    Ok((kind as u8, n as u8))
+}
+
+/// 汇编里的移位后缀：`lsl #0` 省略
+pub(super) fn asm_shift_suffix(kind: u8, amount: u8) -> String {
+    if kind == 0 && amount == 0 {
+        String::new()
+    } else {
+        format!(", {} #{amount}", SHIFTS[usize::from(kind & 3)])
+    }
+}
+
+/// 条件名，下标即编码（首选写法：`hs`/`lo`，读入也接受 `cs`/`cc`）
+pub(super) const CONDS: [&str; 16] = ["eq", "ne", "hs", "lo", "mi", "pl", "vs", "vc", "hi", "ls", "ge", "lt", "gt", "le", "al", "nv"];
+
+/// 汇编里读一个条件名
+pub(super) fn asm_cond(p: &mut AsmCursor<'_>) -> Result<u8, ParseError> {
+    let w = p.word()?;
+    match w {
+        "cs" => Ok(2),
+        "cc" => Ok(3),
+        _ => CONDS.iter().position(|c| *c == w).map_or_else(|| p.err(format!("条件 `{w}` 无效")), |c| Ok(c as u8)),
+    }
+}
+
+/// 条件名
+pub(super) fn cond_name(c: u8) -> &'static str {
+    CONDS[usize::from(c & 15)]
+}
+
+/// 读条件标志的当前值（作为 operand）
+pub(super) fn read_nzcv<'a>(ssa: &mut SsaCfg<'a>, read: &mut impl FnMut(&mut SsaCfg<'a>, u32, Type<'a>) -> ValueId) -> ValueId {
+    read(ssa, super::reg::NZCV_UNIT, super::reg::Nzcv.into())
 }

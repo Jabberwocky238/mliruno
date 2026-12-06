@@ -18,7 +18,7 @@ use alloc::vec::Vec;
 use mlircontext::{OperationState, Type, ValueId};
 
 use super::common::{asm_gpr, asm_lsl12, flag, flag_attr, gpr_of, int, int_attr, name, phys, same_width};
-use super::reg::{Gpr, Nzcv, R31, NZCV_UNIT};
+use super::reg::{Gpr, NZCV_UNIT, Nzcv, R31};
 use crate::{AsmCursor, Cursor, McCursor, ParseError, PrintError, Printer, SsaCfg};
 
 /// 一族中的一个成员
@@ -89,7 +89,12 @@ impl Form {
         if imm12 > 0xFFF {
             return Err(());
         }
-        Ok(Fields { rn, rd, imm12, lsl12: flag_attr(op, "lsl12")? })
+        Ok(Fields {
+            rn,
+            rd,
+            imm12,
+            lsl12: flag_attr(op, "lsl12")?,
+        })
     }
 
     pub(super) fn ir_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Fields, ParseError> {
@@ -216,7 +221,12 @@ impl Form {
         for u in defs {
             p.def_reg(u);
         }
-        Ok(Fields { rn, rd, imm12: ((word >> 10) & 0xFFF) as u16, lsl12: (word >> 22) & 1 != 0 })
+        Ok(Fields {
+            rn,
+            rd,
+            imm12: ((word >> 10) & 0xFFF) as u16,
+            lsl12: (word >> 22) & 1 != 0,
+        })
     }
 
     pub(super) fn mc_print(&self, f: &Fields, ssa: &SsaCfg<'_>) -> Result<Vec<u8>, PrintError> {
@@ -225,12 +235,7 @@ impl Form {
         if f.imm12 > 0xFFF {
             return Err(PrintError::new(format!("{}: imm 超出 0..=4095", self.op)));
         }
-        let word = (f.rd.wide as u32) << 31
-            | self.bits()
-            | (f.lsl12 as u32) << 22
-            | (f.imm12 as u32) << 10
-            | phys(rn, self.op)? << 5
-            | phys(f.rd, self.op)?;
+        let word = (f.rd.wide as u32) << 31 | self.bits() | (f.lsl12 as u32) << 22 | (f.imm12 as u32) << 10 | phys(rn, self.op)? << 5 | phys(f.rd, self.op)?;
         Ok(word.to_le_bytes().to_vec())
     }
 }

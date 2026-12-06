@@ -226,7 +226,8 @@ mliruno 体系下 IR 的范围比 MLIR 大得多：机器码本身、平台特�
 - **上游 MLIR 方言**（builtin、func、arith、linalg、gpu 等，自旧 mliruno 搬入）用 `#[mlir::op]` / `#[mlir::dialect]` 宏定义：
   按格式字符串生成解析 / 打印逻辑的 op 宏是本库的核心；每个 op 仍一个文件，宏调用逐个手写（不套 `macro_rules!`）。
 - aarch64 等**目标方言**的 op 一律**手写**；生成工具（如从 Arm 官方 A64 ISA XML 生成）只可作辅助参考，不直接生成 op 代码。
-- 单元测试写在对应 op 的文件里（`#[cfg(test)] mod tests`）。
+- 只涉及一个文件的单元测试写在该文件末尾（`#[cfg(test)] mod tests`）；涉及多个 op / 整个方言的测试放同目录 `test_` 前缀文件
+  （如 `test_dialect.rs`；测试共用工具 `test_util.rs`），`mod.rs` 里以 `#[cfg(test)] mod test_xxx;` 引用，不在 `mod.rs` 里塞测试。
 - **导出路径**：`mlirformat::dialects::<方言>::<Op>`，例如 `mlirformat::dialects::aarch64::AddImm`。
   这是全局"禁止 `pub mod`"规则的**特批例外**，只限方言层：`lib.rs` 里 `pub mod dialects;`，
   `dialects/mod.rs` 里每个方言 `pub mod <方言>;`。方言文件夹内部（各 op 文件）仍用私有 `mod` + `pub use`。

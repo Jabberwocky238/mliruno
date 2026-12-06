@@ -115,16 +115,22 @@ impl TryFrom<&Type<'_>> for Gpr {
             W => false,
             _ => return Err(()),
         };
-        let num = match e.params.as_slice() {
-            [] => None,
-            [Attribute::Int { lit, .. }] => {
+        // 编号或在 params 里（API 构造），或按原文在 body 里（IR 文字读入：`<5>`）
+        let lit = match (e.params.as_slice(), e.body.as_deref()) {
+            ([], None) => None,
+            ([Attribute::Int { lit, .. }], None) => Some(&**lit),
+            ([], Some(b)) => Some(b.strip_prefix('<').and_then(|b| b.strip_suffix('>')).unwrap_or(b).trim()),
+            _ => return Err(()),
+        };
+        let num = match lit {
+            None => None,
+            Some(lit) => {
                 let n: u8 = lit.parse().map_err(|_| ())?;
                 if n > 31 {
                     return Err(());
                 }
                 Some(n)
             }
-            _ => return Err(()),
         };
         Ok(Self { wide, num })
     }
@@ -133,10 +139,17 @@ impl TryFrom<&Type<'_>> for Gpr {
 impl From<Gpr> for Type<'_> {
     fn from(r: Gpr) -> Self {
         let params = match r.num {
-            Some(n) => vec![Attribute::Int { lit: Str::from(format!("{n}")), ty: None }],
+            Some(n) => vec![Attribute::Int {
+                lit: Str::from(format!("{n}")),
+                ty: None,
+            }],
             None => vec![],
         };
-        Type::Extended(Box::new(Extended { name: Str::from(if r.wide { X } else { W }), body: None, params }))
+        Type::Extended(Box::new(Extended {
+            name: Str::from(if r.wide { X } else { W }),
+            body: None,
+            params,
+        }))
     }
 }
 
@@ -159,7 +172,11 @@ impl TryFrom<&Type<'_>> for Nzcv {
 
 impl From<Nzcv> for Type<'_> {
     fn from(_: Nzcv) -> Self {
-        Type::Extended(Box::new(Extended { name: Str::from(NZCV), body: None, params: vec![] }))
+        Type::Extended(Box::new(Extended {
+            name: Str::from(NZCV),
+            body: None,
+            params: vec![],
+        }))
     }
 }
 

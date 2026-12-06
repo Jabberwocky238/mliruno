@@ -24,17 +24,32 @@ pub struct SubImm {
     pub lsl12: bool,
 }
 
-const FORM: Form = Form { op: "aarch64.sub_imm", mnemonic: "sub", sub: true, flags: false };
+const FORM: Form = Form {
+    op: "aarch64.sub_imm",
+    mnemonic: "sub",
+    sub: true,
+    flags: false,
+};
 
 impl From<Fields> for SubImm {
     fn from(f: Fields) -> Self {
-        Self { rn: f.rn, rd: f.rd, imm12: f.imm12, lsl12: f.lsl12 }
+        Self {
+            rn: f.rn,
+            rd: f.rd,
+            imm12: f.imm12,
+            lsl12: f.lsl12,
+        }
     }
 }
 
 impl SubImm {
     fn fields(&self) -> Fields {
-        Fields { rn: self.rn, rd: self.rd, imm12: self.imm12, lsl12: self.lsl12 }
+        Fields {
+            rn: self.rn,
+            rd: self.rd,
+            imm12: self.imm12,
+            lsl12: self.lsl12,
+        }
     }
 }
 
@@ -103,11 +118,7 @@ mod tests {
     /// 参考编码来自 llvm-mc -triple=aarch64 -show-encoding
     #[test]
     fn encodings() {
-        check_asm_mc::<SubImm>(&[
-            ("sub x0, x1, #16", 0xD100_4020),
-            ("sub sp, sp, #32", 0xD100_83FF),
-            ("sub w4, w5, #4095, lsl #12", 0x517F_FCA4),
-        ]);
+        check_asm_mc::<SubImm>(&[("sub x0, x1, #16", 0xD100_4020), ("sub sp, sp, #32", 0xD100_83FF), ("sub w4, w5, #4095, lsl #12", 0x517F_FCA4)]);
     }
 
     #[test]
