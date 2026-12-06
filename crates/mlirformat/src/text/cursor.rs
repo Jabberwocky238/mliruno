@@ -929,6 +929,20 @@ impl<'s, 'a> Cursor<'s, 'a> {
         self.sigil('%').map(Str::from)
     }
 
+    /// 隐式终结符：region 最后一个块不以 `terminator` 结尾时补一个（不带 operand）；region 没有块时先补一个块
+    pub fn close_region(&mut self, ssa: &mut SsaCfg<'a>, r: RegionId, terminator: &'static str) {
+        let last = match ssa.blocks(r).last() {
+            Some(&b) => b,
+            None => ssa.add_block(r),
+        };
+        if ssa.last_op(last).is_some_and(|o| ssa.name(o) == terminator) {
+            return;
+        }
+        let state = OperationState { kind: self.dialects.kind_of(terminator), ..OperationState::default() };
+        let t = ssa.create(terminator, state);
+        ssa.insert(t, At::End(last));
+    }
+
     /// 正在读的 op 的一个空 region（文本里没有写，如没有函数体的 `func.func` 声明）
     pub fn empty_region(&mut self, ssa: &mut SsaCfg<'a>) -> RegionId {
         let r = ssa.create_region();

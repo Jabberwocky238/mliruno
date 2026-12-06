@@ -418,8 +418,21 @@ impl<'p> Printer<'p> {
         if d.is_empty() { d } else { format!(" attributes{d}") }
     }
 
+    /// 同 [`region`](Self::region)，但省略隐式终结符：最后一个块末尾的 `terminator` 不带 operand、属性时不打印
+    pub fn region_eliding(&self, ctx: &Context, ssa: &SsaCfg<'_>, r: RegionId, entry_args: bool, terminator: &str) -> String {
+        let elided = ssa.blocks(r).last().and_then(|b| ssa.last_op(*b)).filter(|o| {
+            let op = ssa.op(*o);
+            op.name() == terminator && op.operands().is_empty() && op.attrs().is_empty() && op.props().is_none() && op.results().is_empty()
+        });
+        self.region_skip(ctx, ssa, r, entry_args, elided)
+    }
+
     /// 一个 region：`{\n..\n<缩进>}`。`entry_args` 为假时不打印入口块的参数与标签（参数已写在 region 之前）
     pub fn region(&self, ctx: &Context, ssa: &SsaCfg<'_>, r: RegionId, entry_args: bool) -> String {
+        self.region_skip(ctx, ssa, r, entry_args, None)
+    }
+
+    fn region_skip(&self, ctx: &Context, ssa: &SsaCfg<'_>, r: RegionId, entry_args: bool, skip: Option<OpId>) -> String {
         let mut out = String::from("{\n");
         let inner = Printer { names: self.names, dialects: self.dialects, indent: self.indent + 2, generic: self.generic, ns: self.ns };
         for (k, b) in ssa.blocks(r).iter().enumerate() {
@@ -455,6 +468,9 @@ impl<'p> Printer<'p> {
                 out.push('\n');
             }
             for o in ssa.block_ops(*b) {
+                if Some(o) == skip {
+                    continue;
+                }
                 out.push_str(&inner.op(ctx, ssa, o));
             }
         }
