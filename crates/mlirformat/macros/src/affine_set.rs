@@ -18,3 +18,28 @@ pub fn expand(input: TokenStream) -> syn::Result<TokenStream> {
     });
     Ok(quote!(::mlircontext::AffineSet { dims: #dims, syms: #syms, constraints: ::std::vec![#(#constraints),*] }))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn code(s: &str) -> syn::Result<String> {
+        expand(quote!(#s)).map(|t| t.to_string().replace(' ', ""))
+    }
+
+    #[test]
+    fn constraints() {
+        let c = code("(d0)[s0] : (d0 - s0 >= 0, d0 == 0)").unwrap();
+        assert!(c.contains("dims:1u32") && c.contains("syms:1u32"), "{c}");
+        // 一个不等式、一个等式
+        assert!(c.contains(",false)") && c.contains(",true)"), "{c}");
+    }
+
+    #[test]
+    fn rejects_bad_sets() {
+        for bad in ["", "(d0) : (d0 > 0)", "(d0) : (d1 >= 0)", "(d0) (d0 >= 0)", "(d0) : (d0 >= 0"] {
+            assert!(code(bad).is_err(), "`{bad}` 应当报错");
+        }
+        assert!(expand(quote!(x)).is_err(), "参数要是字符串");
+    }
+}

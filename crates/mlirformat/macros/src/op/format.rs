@@ -52,6 +52,9 @@ pub fn parse(src: &str) -> Result<Vec<Elem>, String> {
 fn var(s: &str) -> Result<(String, &str), String> {
     let s = s.trim_start().strip_prefix('$').ok_or_else(|| format!("format: expected `$name` at `{s}`"))?;
     let end = s.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).unwrap_or(s.len());
+    if end == 0 {
+        return Err(format!("format: `$` without a name at `${s}`"));
+    }
     Ok((s[..end].to_string(), &s[end..]))
 }
 
@@ -1046,13 +1049,21 @@ impl Gen<'_> {
 mod tests {
     use super::*;
 
+    fn lit(s: &str) -> Elem {
+        Elem::Lit(s.into())
+    }
+
+    fn var(s: &str) -> Elem {
+        Elem::Var(s.into())
+    }
+
     #[test]
     fn addi() {
         let f = parse("$lhs `,` $rhs (`overflow` `` $overflowFlags^)? attr-dict `:` type($result)").unwrap();
         assert_eq!(f.len(), 7);
-        assert_eq!(f[0], Elem::Var("lhs".into()));
-        assert_eq!(f[1], Elem::Lit(",".into()));
-        assert!(matches!(&f[3], Elem::Group { anchor, elems } if anchor == "overflowFlags" && elems.len() == 3));
+        assert_eq!(f[0], var("lhs"));
+        assert_eq!(f[1], lit(","));
+        assert_eq!(f[3], Elem::Group { anchor: "overflowFlags".into(), elems: vec![lit("overflow"), lit(""), var("overflowFlags")] });
         assert_eq!(f[4], Elem::AttrDict(false));
         assert_eq!(f[6], Elem::TypeOf("result".into(), false));
     }
@@ -1065,5 +1076,178 @@ mod tests {
         assert_eq!(f[2], Elem::TypeOf("t".into(), true));
         assert!(matches!(&f[3], Elem::OiList(cs) if cs.len() == 2));
         assert!(parse("$a (`x` $b)").is_err());
+    }
+
+    #[test]
+    fn empty_and_whitespace() {
+        assert_eq!(parse("").unwrap(), vec![]);
+        assert_eq!(parse("   ").unwrap(), vec![]);
+        // 空字面量只控制空格，`\n` 换行，`` ` ` `` 是空格字面量
+        assert_eq!(parse("`` `\\n` ` `").unwrap(), vec![lit(""), lit("\\n"), lit(" ")]);
+    }
+
+    #[test]
+    fn literals_keep_punctuation() {
+        let f = parse("`(` `->` `[` `]` `)` `<` `>` `{` `}` `=` `:` `,`").unwrap();
+        let want: Vec<Elem> = ["(", "->", "[", "]", ")", "<", ">", "{", "}", "=", ":", ","].iter().map(|s| lit(s)).collect();
+        assert_eq!(f, want);
+        assert_eq!(parse("`to` `step`").unwrap(), vec![lit("to"), lit("step")]);
+    }
+
+    #[test]
+    fn variables() {
+        assert_eq!(parse("$a $b_c $operandSegmentSizes $x1").unwrap(), vec![var("a"), var("b_c"), var("operandSegmentSizes"), var("x1")]);
+        // 变量后紧跟的字面量
+        assert_eq!(parse("$a`,`$b").unwrap(), vec![var("a"), lit(","), var("b")]);
+        // 组外的锚点 `^` 被吃掉
+        assert_eq!(parse("$a^").unwrap(), vec![var("a")]);
+    }
+
+    #[test]
+    fn type_directives() {
+        assert_eq!(parse("type($a)").unwrap(), vec![Elem::TypeOf("a".into(), false)]);
+        assert_eq!(parse("type($a, $b)").unwrap(), vec![Elem::TypeList(vec!["a".into(), "b".into()])]);
+        assert_eq!(parse("type( $a ,$b , $c )").unwrap(), vec![Elem::TypeList(vec!["a".into(), "b".into(), "c".into()])]);
+        assert_eq!(parse("qualified(type($a))").unwrap(), vec![Elem::TypeOf("a".into(), true)]);
+        assert_eq!(parse("qualified($a)").unwrap(), vec![Elem::QVar("a".into())]);
+        assert_eq!(parse("functional-type(operands, results)").is_err(), true);
+        assert_eq!(parse("functional-type($a, $b)").unwrap(), vec![Elem::FnType(vec!["a".into()], vec!["b".into()])]);
+        // 一边可以是空的
+        assert_eq!(parse("functional-type(, $b)").unwrap(), vec![Elem::FnType(vec![], vec!["b".into()])]);
+    }
+
+    #[test]
+    fn dicts() {
+        assert_eq!(parse("attr-dict").unwrap(), vec![Elem::AttrDict(false)]);
+        assert_eq!(parse("attr-dict-with-keyword").unwrap(), vec![Elem::AttrDict(true)]);
+        assert_eq!(parse("prop-dict attr-dict").unwrap(), vec![Elem::PropDict, Elem::AttrDict(false)]);
+    }
+
+    #[test]
+    fn builtins() {
+        assert_eq!(parse("index_list($dynamic, $static)").unwrap(), vec![Elem::IndexList("dynamic".into(), "static".into())]);
+        assert_eq!(parse("index_list( $d ,$s )").unwrap(), vec![Elem::IndexList("d".into(), "s".into())]);
+        assert_eq!(parse("async($asyncToken, $asyncDependencies)").unwrap(), vec![Elem::Async("asyncToken".into(), "asyncDependencies".into())]);
+        assert!(parse("index_list($d)").is_err());
+        assert!(parse("async($t, $d").is_err());
+    }
+
+    #[test]
+    fn ref_unwraps() {
+        assert_eq!(parse("ref($a)").unwrap(), vec![var("a")]);
+        assert_eq!(parse("ref(type($a))").unwrap(), vec![Elem::TypeOf("a".into(), false)]);
+        assert!(parse("ref($a $b)").is_err());
+    }
+
+    #[test]
+    fn group_anchors() {
+        // 锚点在 type(..) 上
+        let f = parse("(`:` type($a)^)?").unwrap();
+        assert_eq!(f, vec![Elem::Group { anchor: "a".into(), elems: vec![lit(":"), Elem::TypeOf("a".into(), false)] }]);
+        // 锚点不必是第一个变量
+        let f = parse("(`(` $ops^ `:` type($ops) `)`)?").unwrap();
+        assert!(matches!(&f[0], Elem::Group { anchor, elems } if anchor == "ops" && elems.len() == 5));
+        let f = parse("(`x` $a `y` $b^)?").unwrap();
+        assert!(matches!(&f[0], Elem::Group { anchor, .. } if anchor == "b"));
+        // 字面量里的 `^` 不是锚点
+        assert!(parse("(`^` $a)?").is_err());
+    }
+
+    #[test]
+    fn nested_groups() {
+        let f = parse("(`ins` `(` $inputs^ (`:` type($inputs)^)? `)`)? $tail").unwrap();
+        assert_eq!(f.len(), 2);
+        let Elem::Group { anchor, elems } = &f[0] else { panic!("{f:?}") };
+        assert_eq!(anchor, "inputs");
+        assert_eq!(elems.len(), 5);
+        assert!(matches!(&elems[3], Elem::Group { anchor, .. } if anchor == "inputs"));
+        assert_eq!(f[1], var("tail"));
+    }
+
+    #[test]
+    fn alternatives() {
+        let f = parse("($a^ `x`):(`none`)? attr-dict").unwrap();
+        assert_eq!(f[0], Elem::Either { anchor: "a".into(), then: vec![var("a"), lit("x")], other: vec![lit("none")] });
+        assert_eq!(f[1], Elem::AttrDict(false));
+        // 空格：`) : (`
+        let f = parse("($a^) : (`n`)?").unwrap();
+        assert!(matches!(&f[0], Elem::Either { .. }));
+        assert!(parse("($a^):(`n`)").is_err());
+    }
+
+    #[test]
+    fn oilist_clauses() {
+        let f = parse("oilist(`lb` $lb | `ub` $ub `:` type($ub) | `step` $step) attr-dict").unwrap();
+        let Elem::OiList(cs) = &f[0] else { panic!("{f:?}") };
+        let anchors: Vec<&str> = cs.iter().map(|c| match c {
+            Elem::Group { anchor, .. } => anchor.as_str(),
+            e => panic!("{e:?}"),
+        }).collect();
+        assert_eq!(anchors, ["lb", "ub", "step"]);
+        assert_eq!(f[1], Elem::AttrDict(false));
+        assert!(parse("oilist (`a` $a)").is_ok());
+        assert!(parse("oilist(`a` | `b` $b)").is_err(), "每个子句都要有变量");
+        assert!(parse("oilist(`a` $a").is_err());
+    }
+
+    #[test]
+    fn custom_args() {
+        let f = parse("custom<Dims>($a, ref($b), type($c), \"x, y\", `kw`)^ attr-dict").unwrap();
+        let Elem::Custom { name, args } = &f[0] else { panic!("{f:?}") };
+        assert_eq!(name, "Dims");
+        // 引号里的逗号不切开，原样传
+        assert_eq!(args, &vec![var("a"), var("b"), Elem::TypeOf("c".into(), false), lit("x, y"), lit("kw")]);
+        assert_eq!(f[1], Elem::AttrDict(false));
+        // 嵌套括号、尖括号里的逗号不切开
+        let f = parse("custom<F>(type($a, $b), qualified(type($c)))").unwrap();
+        assert!(matches!(&f[0], Elem::Custom { args, .. } if args.len() == 2));
+        assert!(parse("custom<F>").is_err());
+        assert!(parse("custom<F>($a").is_err());
+        assert!(parse("custom<F($a)").is_err());
+        assert!(parse("custom<F>($a $b)").is_err());
+    }
+
+    #[test]
+    fn errors() {
+        for bad in ["$", "`abc", "(`x` $a^)", "(`x` $a^", "type($a", "type(a)", "foo", "$a )", "$a |", "qualified($a $b)"] {
+            assert!(parse(bad).is_err(), "`{bad}` 应当报错");
+        }
+    }
+
+    #[test]
+    fn names_in_order() {
+        let f = parse("$a (`x` $b^ ($c^)?)? custom<F>($d) oilist(`e` $e) ($f^):($g)? index_list($h, $i) async($j, $k) type($z) attr-dict").unwrap();
+        // type(..) 只是类型，不算出现变量
+        assert_eq!(names(&f), ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k"]);
+    }
+
+    #[test]
+    fn helpers() {
+        assert_eq!(close_paren("a, (b), `)` c) d"), Some(13));
+        assert_eq!(close_paren("(a"), None);
+        assert_eq!(pieces("$a, type($b, $c), \"x,y\", `,`"), vec!["$a", " type($b, $c)", " \"x,y\"", " `,`"]);
+        assert_eq!(pieces(""), Vec::<&str>::new());
+        assert_eq!(anchor("`x` $a^ `)`"), Some("a".into()));
+        assert_eq!(anchor("`x` type($t)^)"), Some("t".into()));
+        assert_eq!(anchor("($a^) $b"), None, "内层组的锚点不算");
+        assert_eq!(anchor("`x` $a) $b^"), None, "组结束后的不算");
+    }
+
+    #[test]
+    fn spacing_rules() {
+        // 多字符字面量与 `->` 前总有空格
+        assert!(space_before("to", true));
+        assert!(space_before("->", false));
+        // 标点之后：`)`、`>`、`]`、`}`、`,` 前不空格
+        for c in [")", ">", "]", "}", ","] {
+            assert!(!space_before(c, true), "{c}");
+        }
+        assert!(space_before("(", true));
+        // 非标点之后：括号类与逗号前都不空格
+        for c in ["<", ">", "(", ")", "{", "}", "[", "]", ","] {
+            assert!(!space_before(c, false), "{c}");
+        }
+        assert!(space_before(":", false));
+        assert!(space_before("=", true));
     }
 }

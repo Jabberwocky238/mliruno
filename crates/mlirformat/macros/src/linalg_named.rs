@@ -323,3 +323,113 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
         }
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 表达式写回文本，便于比较
+    fn show(e: &Expr) -> String {
+        match e {
+            Expr::Arg(n) => format!("arg{n}"),
+            Expr::Call(f, xs) => format!("{f}({})", xs.iter().map(show).collect::<Vec<_>>().join(", ")),
+        }
+    }
+
+    fn one(text: &str) -> Result<String, String> {
+        let mut s = text;
+        let e = expr(&mut s)?;
+        if !s.trim().is_empty() {
+            return Err(format!("rest `{s}`"));
+        }
+        Ok(show(&e))
+    }
+
+    fn args(t: TokenStream) -> syn::Result<Args> {
+        Parser::parse2(Args::parse, t)
+    }
+
+    #[test]
+    fn body_exprs() {
+        assert_eq!(one("arg0").unwrap(), "arg0");
+        assert_eq!(one("arg12").unwrap(), "arg12");
+        assert_eq!(one("add(arg2, mul(cast(arg0, arg2), cast(arg1, arg2)))").unwrap(), "add(arg2, mul(cast(arg0, arg2), cast(arg1, arg2)))");
+        // 空白随意
+        assert_eq!(one("  max_signed (  arg2 ,cast_signed( arg0,arg2 ) ) ").unwrap(), "max_signed(arg2, cast_signed(arg0, arg2))");
+        // `arg` 后不是数字时是函数名
+        assert!(one("argx").is_err());
+        assert!(one("arg").is_err());
+    }
+
+    #[test]
+    fn body_errors() {
+        for bad in ["", "(arg0)", "add(arg0, arg1", "add arg0", "add(arg0,)", "add(, arg0)", "add(arg0 arg1)", "@"] {
+            assert!(one(bad).is_err(), "`{bad}` 应当报错");
+        }
+    }
+
+    #[test]
+    fn body_codegen() {
+        let ok = |t: &str| {
+            let mut s = t;
+            codegen(&expr(&mut s).unwrap())
+        };
+        let code = ok("add(arg2, mul(cast(arg0, arg2), cast_unsigned(arg1, arg2)))").unwrap().to_string();
+        assert!(code.contains("binary"));
+        assert!(code.contains("\"add\"") && code.contains("\"mul\""));
+        assert!(code.contains("__unsigned"), "cast 看属性");
+        assert!(code.contains("true"), "cast_unsigned 固定无符号");
+        for op in BINARY {
+            assert!(ok(&format!("{op}(arg0, arg1)")).is_ok(), "{op}");
+        }
+        assert!(ok("exp(arg0)").is_err(), "不认识的运算");
+        assert!(ok("add(arg0)").is_err(), "参数个数");
+        assert!(ok("add(arg0, arg1, arg2)").is_err());
+        assert!(ok("cast(arg0, add(arg0, arg1))").is_err(), "cast 的目标要是块参数");
+    }
+
+    #[test]
+    fn options() {
+        let a = args(quote!("linalg.matmul", maps = ["(d0) -> (d0)", "(d0) -> ()"], body = "arg0", attrs(cast))).unwrap();
+        assert_eq!(a.name.value(), "linalg.matmul");
+        assert_eq!(a.maps.len(), 2);
+        assert!(!a.maps_required && a.memo.is_empty() && a.binds.is_empty());
+        assert_eq!(a.attrs.len(), 1);
+
+        let a = args(quote!("linalg.contract", maps_required, body = "arg0")).unwrap();
+        assert!(a.maps_required);
+
+        let a = args(quote!(
+            "linalg.conv_1d_nwc_wcf",
+            memo = ["(d0, d1)[s0, s1, s2] -> (d0 * s1 + d1 * s2)"],
+            binds(s1 = strides[0], s2 = dilations[0]),
+            body = "arg0",
+            attrs(dilations, strides),
+        ))
+        .unwrap();
+        let binds: Vec<(u32, String, usize)> = a.binds.iter().map(|(s, n, i)| (*s, n.to_string(), *i)).collect();
+        assert_eq!(binds, [(1, "strides".into(), 0), (2, "dilations".into(), 0)]);
+    }
+
+    #[test]
+    fn option_errors() {
+        assert!(args(quote!("linalg.x")).is_err(), "缺 body");
+        assert!(args(quote!("linalg.x", body = "arg0", bogus)).is_err(), "未知选项");
+        assert!(args(quote!("linalg.x", body = "arg0", binds(x1 = strides[0]), attrs(strides))).is_err(), "符号要写成 sN");
+        assert!(args(quote!("linalg.x", body = "arg0", binds(s1 = strides[0]))).is_err(), "绑定的属性要在 attrs 里");
+        assert!(args(quote!("linalg.x", body = "arg0", binds(s1 = strides), attrs(strides))).is_err(), "要写下标");
+        assert!(args(quote!(body = "arg0")).is_err(), "第一个参数是 op 名");
+    }
+
+    #[test]
+    fn expand_checks() {
+        let item = quote!(pub struct M;);
+        assert!(expand(quote!("linalg.m", maps = ["(d0) -> (d0)"], body = "arg0"), item.clone()).is_ok());
+        assert!(expand(quote!("linalg.m", maps = ["(d0 -> d0"], body = "arg0"), item.clone()).is_err(), "map 写错");
+        assert!(expand(quote!("linalg.m", memo = ["nonsense"], body = "arg0"), item.clone()).is_err(), "memo 写错");
+        assert!(expand(quote!("linalg.m", body = "add(arg0"), item.clone()).is_err(), "body 写错");
+        assert!(expand(quote!("linalg.m", body = "arg0 arg1"), item.clone()).is_err(), "body 多余内容");
+        assert!(expand(quote!("linalg.m", body = "arg0, arg1"), item.clone()).is_ok(), "多个输出");
+        assert!(expand(quote!("linalg.m", body = "arg0"), quote!(pub struct M { x: u8 })).is_err(), "要空结构体");
+    }
+}
