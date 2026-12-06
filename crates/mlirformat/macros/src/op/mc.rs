@@ -236,7 +236,7 @@ pub fn expand(s: &Schema, lit: &LitStr) -> syn::Result<TokenStream> {
                 )
             }
         };
-        enc.extend(quote!(let #v = out.field(#value, #lo, #hi, #signed, #op, #name)?;));
+        enc.extend(quote!(let #v = { let __b: i64 = #value; out.field(__b, #lo, #hi, #signed, #op, #name)? };));
     }
     let mut place = TokenStream::new();
     for sl in &spec.slices {

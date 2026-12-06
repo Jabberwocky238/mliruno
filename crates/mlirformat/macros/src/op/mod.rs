@@ -390,8 +390,19 @@ fn try_from(s: &Schema) -> syn::Result<TokenStream> {
         let fs: Vec<&Field> = s.fields.iter().filter(|f| pred(&f.role)).collect();
         let arities: Vec<u8> = fs.iter().map(|f| f.arity.code()).collect();
         let ranges = format_ident!("__{}", kind);
+        // Operation 自带的分组个数对得上时用它（读机器码 / 汇编后补进 successor 分组的块参数只更新它）；否则按分段属性分
+        let part = format_ident!("{}", match kind { "operands" => "Operands", "results" => "Results", "regions" => "Regions", _ => "Successors" });
+        let n = fs.len();
         let setup = quote! {
-            let #ranges = ::mlirformat::split_groups(#list.len(), &[#(#arities),*], ::mlirformat::op_prop(op, #seg).as_ref()).ok_or(())?;
+            let #ranges = {
+                let __g = op.group_sizes(::mlircontext::Part::#part);
+                if __g.len() == #n {
+                    let mut __at = 0usize;
+                    __g.iter().map(|&k| { let r = (__at, __at + k as usize); __at = r.1; r }).collect::<::std::vec::Vec<_>>()
+                } else {
+                    ::mlirformat::split_groups(#list.len(), &[#(#arities),*], ::mlirformat::op_prop(op, #seg).as_ref()).ok_or(())?
+                }
+            };
         };
         let inits = fs
             .iter()
