@@ -571,28 +571,32 @@ fn try_from(s: &Schema) -> syn::Result<TokenStream> {
         // Operation 自带的分组个数对得上时用它（读机器码 / 汇编后补进 successor 分组的块参数只更新它）；否则按分段属性分
         let part = format_ident!("{}", match kind { "operands" => "Operands", "results" => "Results", "regions" => "Regions", _ => "Successors" });
         let n = fs.len();
-        let setup = quote! {
-            let #ranges = {
-                let __g = op.group_sizes(::mlircontext::Part::#part);
-                if __g.len() == #n {
-                    let mut __at = 0usize;
-                    __g.iter().map(|&k| { let r = (__at, __at + k as usize); __at = r.1; r }).collect::<::std::vec::Vec<_>>()
-                } else {
-                    ::mlircontext::Operation::split_groups(#list.len(), &[#(#arities),*], op.prop_or_attr(#seg).as_ref()).ok_or(())?
+        // 都是单个：第 k 个字段就在第 k 位，只核对个数，不分组
+        let single = fs.iter().all(|f| f.arity == Arity::One);
+        let setup = if n == 0 {
+            TokenStream::new()
+        } else if single {
+            quote! {
+                if #list.len() != #n {
+                    return ::core::result::Result::Err(());
                 }
-            };
+            }
+        } else {
+            quote!(let #ranges = op.groups(::mlircontext::Part::#part, &[#(#arities),*], #seg).ok_or(())?;)
         };
         let inits = fs
             .iter()
             .enumerate()
             .map(|(k, f)| {
                 let (id, ty) = (&f.ident, &f.ty);
+                // 单个字段的位置：都是单个时就是 k，否则取分组区间的起点
+                let at = if single { quote!(#k) } else { quote!(#ranges[#k].0) };
                 let take = match (kind, f.arity) {
-                    ("results", Arity::One) if f.reg => quote!(<#ty as ::mlirformat::Reg>::from_type(&#list[#ranges[#k].0])?),
-                    ("results", Arity::One) => quote!(::mlircontext::IntoStatic::into_static(#list[#ranges[#k].0].clone())),
+                    ("results", Arity::One) if f.reg => quote!(<#ty as ::mlirformat::Reg>::from_type(&#list[#at])?),
+                    ("results", Arity::One) => quote!(::mlircontext::IntoStatic::into_static(#list[#at].clone())),
                     ("results", Arity::Optional) => quote!((#ranges[#k].0..#ranges[#k].1).next().map(|i| ::mlircontext::IntoStatic::into_static(#list[i].clone()))),
                     ("results", Arity::Variadic) => quote!(#list[#ranges[#k].0..#ranges[#k].1].iter().map(|t| ::mlircontext::IntoStatic::into_static(t.clone())).collect()),
-                    (_, Arity::One) => quote!(#list[#ranges[#k].0]),
+                    (_, Arity::One) => quote!(#list[#at]),
                     (_, Arity::Optional) => quote!(#list[#ranges[#k].0..#ranges[#k].1].first().copied()),
                     (_, Arity::Variadic) => quote!(#list[#ranges[#k].0..#ranges[#k].1].to_vec()),
                 };

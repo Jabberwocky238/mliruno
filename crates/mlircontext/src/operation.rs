@@ -206,6 +206,33 @@ impl<'a> Operation<'a> {
         )
     }
 
+    /// `part` 按各组个数（同 [`split_groups`](Self::split_groups)）分成区间：自带的分组个数对得上时用它
+    /// （读汇编 / 机器码后补进的分组只更新它），否则按分段属性 `segments`（`operandSegmentSizes` 等）分。
+    /// 给 `#[mlir::op]` 生成的 `TryFrom` 用，免得每个 op 内联一遍。
+    pub fn groups(&self, part: Part, arities: &[u8], segments: &str) -> Option<Vec<(usize, usize)>> {
+        let g = self.group_sizes(part);
+        if g.len() == arities.len() {
+            let mut at = 0usize;
+            return Some(
+                g.iter()
+                    .map(|&k| {
+                        let r = (at, at + k as usize);
+                        at = r.1;
+                        r
+                    })
+                    .collect(),
+            );
+        }
+        let n = match part {
+            Part::Operands => self.operands().len(),
+            Part::Results => self.result_types().len(),
+            Part::Successors => self.successors().len(),
+            Part::Regions => self.regions().len(),
+        };
+        let unit = Attribute::Unit;
+        Self::split_groups(n, arities, self.prop_or_attr_ref(segments, &unit))
+    }
+
     #[inline]
     pub fn attr(&self, name: &str) -> Option<&NamedAttr<'a>> {
         self.attrs.iter().find(|a| *a.name == *name)
