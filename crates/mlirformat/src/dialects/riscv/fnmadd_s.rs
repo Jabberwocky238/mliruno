@@ -1,100 +1,34 @@
 //! `riscv.fnmadd_s`：FNMADD.S，`fnmadd.s rd, rs1, rs2, rs3, rm`。
-//!
-//! 编码与共用实现见 `frtype.rs`。
 
-use alloc::string::String;
+use mlircontext::ValueId;
 
-use mlircontext::{Context, Op, Operation, OperationState, ValueId};
-
-use super::frtype::{Alias, Fields, Form};
 use super::reg::Fpr;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
+use super::rm::Rm;
+use crate::mlir;
 
 /// FNMADD.S：单精度乘加（−rs1×rs2−rs3，只舍入一次）
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[mlir::op(
+    "riscv.fnmadd_s",
+    format = "$rs1 `,` $rs2 `,` $rs3 (`[` `rm` `=` $rm^ `]`)? attr-dict `:` type($rs1) `,` type($rs2) `,` type($rs3) `->` type($rd)",
+    asmfmt = "`fnmadd.s` $rd `,` $rs1 `,` $rs2 `,` $rs3 (`,` $rm^)?",
+    mcfmt = "rs3:5 00 rs2:5 rs1:5 rm:3 rd:5 1001111",
+    results(rd)
+)]
+#[derive(PartialEq)]
 pub struct FnmaddS {
     /// 源 rs1（浮点寄存器）
+    #[slot(Fpr)]
     pub rs1: ValueId,
     /// 源 rs2（浮点寄存器）
+    #[slot(Fpr)]
     pub rs2: ValueId,
     /// 源 rs3（浮点寄存器）
+    #[slot(Fpr)]
     pub rs3: ValueId,
     /// 结果 rd 的浮点寄存器
     pub rd: Fpr,
     /// 舍入模式（0 rne，1 rtz，2 rdn，3 rup，4 rmm，7 dyn；缺省 dyn）
-    pub rm: u8,
-}
-
-const FORM: Form = Form { op: "riscv.fnmadd_s", mnemonic: "fnmadd.s", bits: 0x0000_004F, srcs: 3, src_fp: true, rm: Some(7), alias: Alias::None };
-
-impl From<Fields<Fpr>> for FnmaddS {
-    fn from(f: Fields<Fpr>) -> Self {
-        Self { rs1: f.rs[0], rs2: f.rs[1], rs3: f.rs[2], rd: f.rd, rm: f.rm }
-    }
-}
-
-impl FnmaddS {
-    fn fields(&self) -> Fields<Fpr> {
-        Fields { rs: [self.rs1, self.rs2, self.rs3], rd: self.rd, rm: self.rm }
-    }
-}
-
-impl<'a> Op<'a> for FnmaddS {
-    const NAME: &str = "fnmadd_s";
-    const DIALECT: &str = "riscv";
-
-    fn state(&self) -> OperationState<'a> {
-        FORM.state(&self.fields())
-    }
-}
-
-impl<'a> TryFrom<&Operation<'a>> for FnmaddS {
-    type Error = ();
-
-    fn try_from(op: &Operation<'a>) -> Result<Self, ()> {
-        FORM.try_from(op).map(Self::from)
-    }
-}
-
-impl<'a> IRParse<'a> for FnmaddS {
-    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        FORM.ir_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl IRPrint for FnmaddS {
-    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        FORM.ir_print(&self.fields(), ssa, p)
-    }
-}
-
-impl<'a> AsmParse<'a> for FnmaddS {
-    const MNEMONICS: &'static [&'static str] = &["fnmadd.s"];
-
-    fn asm_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
-        FORM.asm_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl AsmPrint for FnmaddS {
-    fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
-        FORM.asm_print(&self.fields(), ssa)
-    }
-}
-
-impl<'a> MCParse<'a> for FnmaddS {
-    const MATCH: &'static [(u64, u64)] = &[FORM.pattern()];
-
-    fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
-        FORM.mc_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl MCPrint for FnmaddS {
-    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
-        out.u32_le(FORM.mc_print(&self.fields(), ssa)?);
-        Ok(())
-    }
+    pub rm: Rm<7>,
 }
 
 #[cfg(test)]

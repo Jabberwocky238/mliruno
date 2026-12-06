@@ -28,7 +28,6 @@ use crate::{AsmCursor, Cursor, McCursor, ParseError, PrintError, Printer, SsaCfg
 /// 别名
 #[derive(Debug, Clone, Copy)]
 pub(super) enum Alias {
-    None,
     /// 两源相同时打印成 `mnemonic rd, rs`（读入亦然）
     Same(&'static str),
     /// 只读入：`mnemonic rd, a, b` 即本 op 的 `rd, b, a`

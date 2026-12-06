@@ -741,8 +741,8 @@ impl McBits for FpSize {
         self.ftype().map(i64::from)
     }
 
-    fn from_bits(v: i64) -> Self {
-        Self::from_ftype(v as u32).unwrap_or(Self::B)
+    fn from_bits(v: i64) -> Option<Self> {
+        Self::from_ftype(v as u32)
     }
 }
 

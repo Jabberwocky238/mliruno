@@ -68,7 +68,8 @@ pub trait McBits: Sized {
     /// 要编进去的数；`None`：是符号，位填 0、经 [`McBits::target`] 登记 fixup
     fn to_bits(&self) -> Option<i64>;
 
-    fn from_bits(v: i64) -> Self;
+    /// 解码出的数还原成字段；不合法的值（保留编码）为 `None`
+    fn from_bits(v: i64) -> Option<Self>;
 
     /// 符号目标与加数（[`McBits::to_bits`] 为 `None` 时）
     fn target(&self) -> Option<(Target, i64)> {
@@ -81,7 +82,7 @@ pub trait McBits: Sized {
     }
 
     /// 解码：覆盖到位 `hi` 的原始位 `raw` 还原成字段
-    fn from_raw(raw: u64, hi: u32) -> Self {
+    fn from_raw(raw: u64, hi: u32) -> Option<Self> {
         Self::from_bits(if Self::SIGNED { sext(raw, hi) } else { raw as i64 })
     }
 }
@@ -112,8 +113,8 @@ macro_rules! int_value {
                 Some(*self as i64)
             }
 
-            fn from_bits(v: i64) -> Self {
-                v as $t
+            fn from_bits(v: i64) -> Option<Self> {
+                Some(v as $t)
             }
         }
 
@@ -166,8 +167,8 @@ impl McBits for bool {
         Some(i64::from(*self))
     }
 
-    fn from_bits(v: i64) -> Self {
-        v != 0
+    fn from_bits(v: i64) -> Option<Self> {
+        Some(v != 0)
     }
 }
 
@@ -200,8 +201,8 @@ impl<const N: u32> McBits for UImm<N> {
         Some(i64::from(self.0))
     }
 
-    fn from_bits(v: i64) -> Self {
-        Self(v as u32)
+    fn from_bits(v: i64) -> Option<Self> {
+        Some(Self(v as u32))
     }
 }
 

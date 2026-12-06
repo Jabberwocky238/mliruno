@@ -180,12 +180,15 @@ impl Gen<'_> {
                 }
                 Elem::Group { anchor: a, elems } => {
                     let f = self.field(a)?;
-                    let id = &f.ident;
-                    if !Self::is_bool(f) {
-                        return Err((self.err)(format!("asmfmt 可选组的锚点 `${a}` 须为 bool 字段")));
-                    }
+                    let (id, ty) = (&f.ident, &f.ty);
                     let body = self.print(elems, Some(a))?;
-                    quote!(if self.#id { #body })
+                    if Self::is_bool(f) {
+                        quote!(if self.#id { #body })
+                    } else {
+                        // 非 bool 锚点同 format：属性不取缺省值时才写出这一组
+                        let sp = super::spec(f);
+                        quote!(if <#ty as ::mlirformat::PropValue>::present(&self.#id, &#sp) { #body })
+                    }
                 }
                 _ => return Err((self.err)("asmfmt 只能有字面量、`$f` 与可选组".into())),
             });
@@ -236,11 +239,14 @@ impl Gen<'_> {
                     let Some((Elem::Lit(first), rest)) = elems.split_first() else {
                         return Err((self.err)("asmfmt 可选组须以字面量开头".into()));
                     };
-                    let id = &self.field(a)?.ident;
+                    let f = self.field(a)?;
+                    let id = &f.ident;
                     let body = self.parse(rest, Some(a))?;
+                    // 没写这一组：bool 锚点为假，其余锚点保持缺省值（`Default`）
+                    let set = if Self::is_bool(f) { quote!(__op.#id = true;) } else { quote!() };
                     quote! {
                         if p.lit(#first) {
-                            __op.#id = true;
+                            #set
                             #body
                         }
                     }

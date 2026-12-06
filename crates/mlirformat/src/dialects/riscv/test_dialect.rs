@@ -255,7 +255,7 @@ fn fp_atomic() {
     let ops: Vec<_> = ssa.block_ops(entry).collect();
     // 数据流：fadd.s 两个源都是 flw 的结果；fcvt.w.d 的结果（通用寄存器）进 fcvt.d.w
     let fadd = ssa.get::<FaddS>(ops[2]).unwrap();
-    assert_eq!((fadd.rs1, fadd.rs2, fadd.rm), (ssa.result(ops[0], 0), ssa.result(ops[0], 0), 7));
+    assert_eq!((fadd.rs1, fadd.rs2, fadd.rm), (ssa.result(ops[0], 0), ssa.result(ops[0], 0), Rm(7)));
     assert_eq!(ssa.get::<FcvtDW>(ops[7]).unwrap().rs1, ssa.result(ops[6], 0));
     let flt = ssa.get::<FltD>(ops[10]).unwrap();
     assert_eq!((flt.rs1, flt.rs2), (ssa.result(ops[4], 0), ssa.result(ops[5], 0)));

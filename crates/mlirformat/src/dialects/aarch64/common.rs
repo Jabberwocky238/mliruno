@@ -443,8 +443,8 @@ impl crate::McBits for Cond {
         Some(i64::from(self.0))
     }
 
-    fn from_bits(v: i64) -> Self {
-        Self((v & 15) as u8)
+    fn from_bits(v: i64) -> Option<Self> {
+        Some(Self((v & 15) as u8))
     }
 }
 

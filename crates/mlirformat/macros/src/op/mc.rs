@@ -287,11 +287,20 @@ pub fn expand(s: &Schema, lit: &LitStr) -> syn::Result<TokenStream> {
         match (kind(s, f, &err)?, &it.member) {
             (Kind::RegOperand(_) | Kind::RegResult, None) => dec.extend(quote!(#target = p.reg(#target, #r)?;)),
             (Kind::Successor, None) => dec.extend(quote!(__op.#id = p.target_raw(ssa, #r, #hi)?;)),
-            (_, Some(m)) => {
-                let m = quote::format_ident!("{m}");
-                members.extend(quote!(#target.#m = ::mlirformat::McBits::from_raw(#r, #hi);));
+            (_, member) => {
+                let msg = format!("{}: `{}` 的编码不合法", s.op, it.field);
+                let v = quote!(match ::mlirformat::McBits::from_raw(#r, #hi) {
+                    ::core::option::Option::Some(v) => v,
+                    ::core::option::Option::None => return p.err(#msg),
+                });
+                match member {
+                    Some(m) => {
+                        let m = quote::format_ident!("{m}");
+                        members.extend(quote!(#target.#m = #v;));
+                    }
+                    None => dec.extend(quote!(__op.#id = #v;)),
+                }
             }
-            (_, None) => dec.extend(quote!(__op.#id = ::mlirformat::McBits::from_raw(#r, #hi);)),
         }
     }
     dec.extend(members);
