@@ -8,6 +8,7 @@ use mlircontext::{Context, Op, Operation, OperationState, ValueId};
 
 use super::addsub_imm::{Fields, Form};
 use super::reg::Gpr;
+use super::symbol::Lo12;
 use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McOut, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, ParseError, PrintError, Printer, SsaCfg};
 
 /// SUB (immediate)
@@ -35,7 +36,7 @@ impl From<Fields> for SubImm {
         Self {
             rn: f.rn,
             rd: f.rd,
-            imm12: f.imm12,
+            imm12: f.imm.imm().unwrap_or(0) as u16,
             lsl12: f.lsl12,
         }
     }
@@ -46,7 +47,7 @@ impl SubImm {
         Fields {
             rn: self.rn,
             rd: self.rd,
-            imm12: self.imm12,
+            imm: Lo12::Imm(self.imm12.into()),
             lsl12: self.lsl12,
         }
     }
@@ -105,8 +106,7 @@ impl<'a> MCParse<'a> for SubImm {
 
 impl MCPrint for SubImm {
     fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
-        out.bytes(&FORM.mc_print(&self.fields(), ssa)?);
-        Ok(())
+        FORM.mc_print(&self.fields(), ssa, out)
     }
 }
 
@@ -123,6 +123,6 @@ mod tests {
 
     #[test]
     fn rejects() {
-        rejects_asm::<SubImm>(&["sub x0, xzr, #1", "mov sp, x1", "sub x0, x1, #4096"]);
+        rejects_asm::<SubImm>(&["sub x0, xzr, #1", "mov sp, x1", "sub x0, x1, #4096", "sub x0, x1, :lo12:foo"]);
     }
 }

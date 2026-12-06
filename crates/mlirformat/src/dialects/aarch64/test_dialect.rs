@@ -122,7 +122,7 @@ fn register_allocation() {
         AddImm {
             rn: x1,
             rd: Gpr { wide: true, num: None },
-            imm12: 16,
+            imm: Lo12::Imm(16),
             ..AddImm::default()
         }
         .state(),

@@ -8,7 +8,9 @@
 //! - Rn 的编号 31 是 SP；Rd 的编号 31 在不设标志（S=0）时是 SP，设标志（S=1）时是零寄存器。
 //! - 设标志的形式多一个结果：条件标志 `!aarch64.nzcv`。
 //! - 别名：`add` 立即数 0、未移位且涉及 SP 时为 `mov`；`adds`/`subs` 写零寄存器时为 `cmn`/`cmp`。
-//! - IR 文字：` %n, 16[, lsl 12] : <rn 类型> -> <rd 类型>[, !aarch64.nzcv]`
+//! - `add` 的立即数可以是 `:lo12:` 符号（[`Lo12`]，SPEC 6.9）：imm12 填 0、不移位，登记 fixup `add_lo12`。
+//!   其余三个成员只收数（同 llvm-mc）。
+//! - IR 文字：` %n, 16[, lsl 12] : <rn 类型> -> <rd 类型>[, !aarch64.nzcv]`；符号写 ` %n, @foo+16 : ..`
 
 use alloc::format;
 use alloc::string::String;
@@ -17,9 +19,11 @@ use alloc::vec::Vec;
 
 use mlircontext::{OperationState, Type, ValueId};
 
+use super::branch::ADD_LO12;
 use super::common::{asm_gpr, asm_lsl12, flag, flag_attr, gpr_read, int, int_attr, name, phys};
 use super::reg::{Gpr, NZCV_UNIT, Nzcv, R31};
-use crate::{AsmCursor, Cursor, McCursor, ParseError, PrintError, Printer, SsaCfg};
+use super::symbol::{Lo12, Symbol};
+use crate::{AsmCursor, Cursor, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg, Target};
 
 /// 一族中的一个成员
 #[derive(Debug, Clone, Copy)]
@@ -35,11 +39,12 @@ pub(super) struct Form {
 }
 
 /// 各成员共有的字段
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct Fields {
     pub(super) rn: ValueId,
     pub(super) rd: Gpr,
-    pub(super) imm12: u16,
+    /// 0..=4095，或 `:lo12:` 符号（只有 `add`）
+    pub(super) imm: Lo12,
     pub(super) lsl12: bool,
 }
 
@@ -60,8 +65,27 @@ impl Form {
         if self.flags { R31::Zr } else { R31::Sp }
     }
 
+    /// 能收 `:lo12:` 符号（`add`）
+    const fn lo12(&self) -> bool {
+        !self.sub && !self.flags
+    }
+
+    /// 编码进 imm12 的数（符号为 0）；不合法时报错
+    fn imm12(&self, f: &Fields) -> Result<u32, &'static str> {
+        match &f.imm {
+            &Lo12::Imm(v) if (0..=0xFFF).contains(&v) => Ok(v as u32),
+            Lo12::Imm(_) => Err("imm 超出 0..=4095"),
+            Lo12::Symbol(_) if !self.lo12() => Err("只有 add 能写 :lo12: 符号"),
+            Lo12::Symbol(_) if f.lsl12 => Err(":lo12: 符号不能再移位"),
+            Lo12::Symbol(_) => Ok(0),
+        }
+    }
+
     pub(super) fn state<'a>(&self, f: &Fields) -> OperationState<'a> {
-        let mut attrs = vec![int("imm", f.imm12.into())];
+        let mut attrs = match &f.imm {
+            &Lo12::Imm(v) => vec![int("imm", v)],
+            Lo12::Symbol(s) => s.attrs(),
+        };
         if f.lsl12 {
             attrs.push(flag("lsl12"));
         }
@@ -85,25 +109,19 @@ impl Form {
             }
             _ => return Err(()),
         };
-        let imm12 = u16::try_from(int_attr(op, "imm")?).map_err(|_| ())?;
-        if imm12 > 0xFFF {
-            return Err(());
-        }
-        Ok(Fields {
-            rn,
-            rd,
-            imm12,
-            lsl12: flag_attr(op, "lsl12")?,
-        })
+        let imm = match Symbol::from_attrs(op)? {
+            Some(s) => Lo12::Symbol(s),
+            None => Lo12::Imm(int_attr(op, "imm")?),
+        };
+        let f = Fields { rn, rd, imm, lsl12: flag_attr(op, "lsl12")? };
+        self.imm12(&f).map_err(|_| ())?;
+        Ok(f)
     }
 
     pub(super) fn ir_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Fields, ParseError> {
         let rn = p.value(ssa)?;
         p.expect(",")?;
-        let imm12: u16 = p.number()?;
-        if imm12 > 0xFFF {
-            return p.err("imm 超出 0..=4095");
-        }
+        let imm = if p.at(b'@') { Lo12::Symbol(Symbol::ir_parse(p)?) } else { Lo12::Imm(p.number()?) };
         let lsl12 = if p.eat(",") {
             if !p.eat_kw("lsl") || p.number::<u32>()? != 12 {
                 return p.err("移位只能是 lsl 12");
@@ -126,13 +144,19 @@ impl Form {
                 return p.err("第二个结果必须是 !aarch64.nzcv");
             }
         }
-        Ok(Fields { rn, rd, imm12, lsl12 })
+        let f = Fields { rn, rd, imm, lsl12 };
+        self.imm12(&f).or_else(|e| p.err(e))?;
+        Ok(f)
     }
 
     pub(super) fn ir_print(&self, f: &Fields, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
         let shift = if f.lsl12 { ", lsl 12" } else { "" };
         let nzcv = if self.flags { format!(", {}", Type::from(Nzcv)) } else { String::new() };
-        format!(" {}, {}{shift} : {} -> {}{nzcv}", p.value(f.rn), f.imm12, ssa.value_type(f.rn), Type::from(f.rd))
+        let imm = match &f.imm {
+            Lo12::Imm(v) => format!("{v}"),
+            Lo12::Symbol(s) => s.ir(),
+        };
+        format!(" {}, {imm}{shift} : {} -> {}{nzcv}", p.value(f.rn), ssa.value_type(f.rn), Type::from(f.rd))
     }
 
     /// 读入后登记寄存器：读 Rn，写 Rd（与标志）
@@ -154,7 +178,7 @@ impl Form {
             ("cmn", false, true) | ("cmp", true, true) => Some("cmp"),
             _ => return p.err(format!("不是 {}", self.mnemonic)),
         };
-        let (rd, rn, imm12, lsl12) = match alias {
+        let (rd, rn, imm, lsl12) = match alias {
             Some("mov") => {
                 let rd = asm_gpr(p, R31::Sp)?;
                 p.expect(",")?;
@@ -162,13 +186,13 @@ impl Form {
                 if rd.num != Some(31) && rn.num != Some(31) {
                     return p.err("mov 不涉及 SP，不是 add_imm");
                 }
-                (rd, rn, 0, false)
+                (rd, rn, Lo12::Imm(0), false)
             }
             Some(_) => {
                 // cmp / cmn：Rd 为零寄存器
                 let rn = asm_gpr(p, R31::Sp)?;
                 p.expect(",")?;
-                let imm = imm12(p)?;
+                let imm = asm_imm(p)?;
                 let lsl12 = asm_lsl12(p)?;
                 (Gpr { wide: rn.wide, num: Some(31) }, rn, imm, lsl12)
             }
@@ -177,20 +201,22 @@ impl Form {
                 p.expect(",")?;
                 let rn = asm_gpr(p, R31::Sp)?;
                 p.expect(",")?;
-                let imm = imm12(p)?;
+                let imm = asm_imm(p)?;
                 (rd, rn, imm, asm_lsl12(p)?)
             }
         };
         if rd.wide != rn.wide {
             return p.err("寄存器位宽不一致");
         }
+        let mut f = Fields { rd, imm, lsl12, ..Fields::default() };
+        self.imm12(&f).or_else(|e| p.err(e))?;
         p.end_line()?;
         let mut defs = Vec::new();
-        let rn = self.regs(ssa, rd, rn, |ssa, u, t| p.read_reg(ssa, u, t), |u| defs.push(u));
+        f.rn = self.regs(ssa, rd, rn, |ssa, u, t| p.read_reg(ssa, u, t), |u| defs.push(u));
         for u in defs {
             p.def_reg(u);
         }
-        Ok(Fields { rn, rd, imm12, lsl12 })
+        Ok(f)
     }
 
     pub(super) fn asm_print(&self, f: &Fields, ssa: &SsaCfg<'_>) -> Result<String, PrintError> {
@@ -198,12 +224,16 @@ impl Form {
         let n = name(rn, R31::Sp, self.op)?;
         let d = name(f.rd, self.rd31(), self.op)?;
         let shift = if f.lsl12 { ", lsl #12" } else { "" };
-        let imm = f.imm12;
+        self.imm12(f).map_err(|e| PrintError::new(format!("{}: {e}", self.op)))?;
+        let imm = match &f.imm {
+            Lo12::Imm(v) => format!("#{v}"),
+            Lo12::Symbol(s) => Lo12::asm_symbol(s),
+        };
         Ok(match (self.sub, self.flags) {
-            (false, false) if imm == 0 && !f.lsl12 && (f.rd.num == Some(31) || rn.num == Some(31)) => format!("mov {d}, {n}"),
-            (false, true) if f.rd.num == Some(31) => format!("cmn {n}, #{imm}{shift}"),
-            (true, true) if f.rd.num == Some(31) => format!("cmp {n}, #{imm}{shift}"),
-            _ => format!("{} {d}, {n}, #{imm}{shift}", self.mnemonic),
+            (false, false) if f.imm == Lo12::Imm(0) && !f.lsl12 && (f.rd.num == Some(31) || rn.num == Some(31)) => format!("mov {d}, {n}"),
+            (false, true) if f.rd.num == Some(31) => format!("cmn {n}, {imm}{shift}"),
+            (true, true) if f.rd.num == Some(31) => format!("cmp {n}, {imm}{shift}"),
+            _ => format!("{} {d}, {n}, {imm}{shift}", self.mnemonic),
         })
     }
 
@@ -224,26 +254,30 @@ impl Form {
         Ok(Fields {
             rn,
             rd,
-            imm12: ((word >> 10) & 0xFFF) as u16,
+            imm: Lo12::Imm(i64::from((word >> 10) & 0xFFF)),
             lsl12: (word >> 22) & 1 != 0,
         })
     }
 
-    pub(super) fn mc_print(&self, f: &Fields, ssa: &SsaCfg<'_>) -> Result<Vec<u8>, PrintError> {
+    pub(super) fn mc_print(&self, f: &Fields, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
         let rn = gpr_read(ssa, f.rn, f.rd.wide, self.op)?;
-        if f.imm12 > 0xFFF {
-            return Err(PrintError::new(format!("{}: imm 超出 0..=4095", self.op)));
+        let imm12 = self.imm12(f).map_err(|e| PrintError::new(format!("{}: {e}", self.op)))?;
+        out.u32_le((f.rd.wide as u32) << 31 | self.bits() | (f.lsl12 as u32) << 22 | imm12 << 10 | phys(rn, self.op)? << 5 | phys(f.rd, self.op)?);
+        if let Lo12::Symbol(s) = &f.imm {
+            out.fixup(0, ADD_LO12, Target::Symbol(s.name.clone()), s.addend);
         }
-        let word = (f.rd.wide as u32) << 31 | self.bits() | (f.lsl12 as u32) << 22 | (f.imm12 as u32) << 10 | phys(rn, self.op)? << 5 | phys(f.rd, self.op)?;
-        Ok(word.to_le_bytes().to_vec())
+        Ok(())
     }
 }
 
-/// 汇编里的 `#imm`，0..=4095
-fn imm12(p: &mut AsmCursor<'_>) -> Result<u16, ParseError> {
+/// 汇编里的 `#imm`（0..=4095）或 `:lo12:sym`
+fn asm_imm(p: &mut AsmCursor<'_>) -> Result<Lo12, ParseError> {
+    if let Some(s) = Lo12::asm_parse_symbol(p)? {
+        return Ok(Lo12::Symbol(s));
+    }
     let imm = p.imm()?;
     if !(0..=0xFFF).contains(&imm) {
         return p.err("imm 超出 0..=4095");
     }
-    Ok(imm as u16)
+    Ok(Lo12::Imm(imm))
 }

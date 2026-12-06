@@ -8,17 +8,18 @@ use mlircontext::{Context, Op, Operation, OperationState, ValueId};
 
 use super::addsub_imm::{Fields, Form};
 use super::reg::Gpr;
+use super::symbol::Lo12;
 use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McOut, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, ParseError, PrintError, Printer, SsaCfg};
 
 /// ADD (immediate)
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AddImm {
     /// 操作数 Rn（编号 31 为 SP），寄存器在它的类型上
     pub rn: ValueId,
     /// 结果 Rd 的寄存器（编号 31 为 SP）
     pub rd: Gpr,
-    /// 12 位无符号立即数
-    pub imm12: u16,
+    /// 12 位无符号立即数，或 `:lo12:` 符号（编码填 0，登记 fixup `add_lo12`）
+    pub imm: Lo12,
     /// 立即数左移 12 位
     pub lsl12: bool,
 }
@@ -35,7 +36,7 @@ impl From<Fields> for AddImm {
         Self {
             rn: f.rn,
             rd: f.rd,
-            imm12: f.imm12,
+            imm: f.imm,
             lsl12: f.lsl12,
         }
     }
@@ -46,7 +47,7 @@ impl AddImm {
         Fields {
             rn: self.rn,
             rd: self.rd,
-            imm12: self.imm12,
+            imm: self.imm.clone(),
             lsl12: self.lsl12,
         }
     }
@@ -105,8 +106,7 @@ impl<'a> MCParse<'a> for AddImm {
 
 impl MCPrint for AddImm {
     fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
-        out.bytes(&FORM.mc_print(&self.fields(), ssa)?);
-        Ok(())
+        FORM.mc_print(&self.fields(), ssa, out)
     }
 }
 
@@ -128,6 +128,6 @@ mod tests {
 
     #[test]
     fn rejects() {
-        rejects_asm::<AddImm>(&["add x0, w1, #1", "add x0, x1, #4096", "add x0, xzr, #1", "mov x0, x1", "sub x0, x1, #1", "add x0, x1, #1, lsl #3"]);
+        rejects_asm::<AddImm>(&["add x0, w1, #1", "add x0, x1, #4096", "add x0, xzr, #1", "mov x0, x1", "sub x0, x1, #1", "add x0, x1, #1, lsl #3", "add x0, x1, :lo12:foo, lsl #12", "add x0, x1, :lo12:"]);
     }
 }
