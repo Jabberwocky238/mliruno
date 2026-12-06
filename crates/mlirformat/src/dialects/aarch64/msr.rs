@@ -14,7 +14,7 @@ use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint,
 pub struct Msr {
     /// 写入的值（x，编号 31 为零寄存器）
     pub rt: ValueId,
-    /// 15 位系统寄存器编号（o0:op1:CRn:CRm:op2）
+    /// 16 位系统寄存器编号（op0:op1:CRn:CRm:op2）
     pub sysreg: u16,
 }
 
@@ -104,6 +104,19 @@ mod tests {
             ("msr S2_1_C3_C4_5, x7", 0xD511_34A7),
             ("msr TPIDR_EL0, xzr", 0xD51B_D05F),
         ]);
+    }
+
+    /// op0 为 0 / 1 的通用写法只能汇编（同 llvm-mc），不反汇编成 msr
+    #[test]
+    fn low_op0() {
+        let ctx = mlircontext::Context::new();
+        let mut ssa = crate::SsaCfg::new();
+        let top = ssa.top();
+        let mut p = AsmCursor::new("msr S0_0_C0_C0_0, x0", top);
+        let t = Msr::asm_parse(&ctx, &mut ssa, &mut p).unwrap();
+        assert_eq!(super::super::test_util::mc(&t, &ctx, &ssa).unwrap(), 0xD500_0000u32.to_le_bytes());
+        let mut p = McCursor::new(&[0, 0, 0, 0xD5], top);
+        assert!(Msr::mc_parse(&ctx, &mut ssa, &mut p).is_err());
     }
 
     #[test]

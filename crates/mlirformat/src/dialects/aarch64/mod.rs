@@ -191,6 +191,7 @@ mod subs_shift;
 mod svc;
 mod symbol;
 mod sysreg;
+mod sysreg_table;
 mod system;
 mod tbnz;
 mod tbz;

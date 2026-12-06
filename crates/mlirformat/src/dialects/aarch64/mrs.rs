@@ -17,7 +17,7 @@ pub struct Mrs {
     pub rd: Gpr,
     /// 读 `NZCV` 时的条件标志（其他系统寄存器不用）
     pub flags: ValueId,
-    /// 15 位系统寄存器编号（o0:op1:CRn:CRm:op2）
+    /// 16 位系统寄存器编号（op0:op1:CRn:CRm:op2）
     pub sysreg: u16,
 }
 
@@ -111,11 +111,12 @@ mod tests {
             ("mrs x9, CTR_EL0", 0xD53B_0029),
             ("mrs x10, DCZID_EL0", 0xD53B_00EA),
             ("mrs x11, CNTFRQ_EL0", 0xD53B_E00B),
+            ("mrs x1, ICC_APR_EL1", 0xD539_C001),
         ]);
     }
 
     #[test]
     fn rejects() {
-        rejects_asm::<Mrs>(&["mrs w0, nzcv", "mrs x0, foo", "mrs x0, s1_0_c0_c0_0"]);
+        rejects_asm::<Mrs>(&["mrs w0, nzcv", "mrs x0, foo", "mrs x0, s4_0_c0_c0_0"]);
     }
 }
