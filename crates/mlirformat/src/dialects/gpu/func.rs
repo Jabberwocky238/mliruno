@@ -26,7 +26,7 @@ pub struct Func {
 const KNOWN: [&str; 3] = ["known_block_size", "known_cluster_size", "known_grid_size"];
 
 /// `workgroup(%a : t {attrs}, ..)` / `private(..)`：没有该关键字时为空
-fn parse_attributions<'a>(p: &mut Cursor<'_, 'a>, kw: &str) -> Result<(Vec<(Str<'a>, Type<'a>, Option<Str<'a>>)>, Vec<Vec<NamedAttr<'static>>>), ParseError> {
+fn parse_attributions<'a>(p: &mut Cursor<'_, 'a>, kw: &str) -> Result<(Vec<EntryArg<'a>>, Vec<Vec<NamedAttr<'static>>>), ParseError> {
     let (mut args, mut dicts) = (Vec::new(), Vec::new());
     if !p.eat_kw(kw) {
         return Ok((args, dicts));

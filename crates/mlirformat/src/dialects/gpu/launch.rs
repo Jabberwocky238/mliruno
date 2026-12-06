@@ -84,7 +84,7 @@ fn print_assignment(p: &Printer<'_>, ids: &[ValueId], sizes: &[ValueId], operand
 }
 
 /// `workgroup(%a : t, ..)` / `private(..)`
-fn parse_attributions<'a>(p: &mut Cursor<'_, 'a>, kw: &str) -> Result<Vec<(Str<'a>, Type<'a>, Option<Str<'a>>)>, ParseError> {
+fn parse_attributions<'a>(p: &mut Cursor<'_, 'a>, kw: &str) -> Result<Vec<EntryArg<'a>>, ParseError> {
     let mut args = Vec::new();
     if !p.eat_kw(kw) {
         return Ok(args);
@@ -164,7 +164,7 @@ impl<'a> IRParse<'a> for LaunchOp {
             names.extend(sizes);
             (f.cluster_size_x, f.cluster_size_y, f.cluster_size_z) = (vec![x], vec![y], vec![z]);
         }
-        let mut args: Vec<(Str<'a>, Type<'a>, Option<Str<'a>>)> = names.into_iter().map(|n| (n, Type::Index, None)).collect();
+        let mut args: Vec<EntryArg<'a>> = names.into_iter().map(|n| (n, Type::Index, None)).collect();
         let workgroup = parse_attributions(p, "workgroup")?;
         let private = parse_attributions(p, "private")?;
         f.workgroup_attributions = (!workgroup.is_empty()).then(|| Attribute::Int { lit: Str::from(format!("{}", workgroup.len())), ty: Some(Type::int(64)) });

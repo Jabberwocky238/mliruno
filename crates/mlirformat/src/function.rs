@@ -7,9 +7,12 @@ use mlircontext::{Attribute, BlockId, IntoStatic, NamedAttr, Str, Type};
 
 use crate::{Cursor, ParseError, Printer, SsaCfg};
 
+/// 在 region 之前写出的一个入口块参数：名字、类型、位置
+pub(crate) type EntryArg<'a> = (Str<'a>, Type<'a>, Option<Str<'a>>);
+
 /// 读到的参数：带名字的（region 之前写出的入口块参数）、各参数类型、各参数的属性
 pub(crate) struct Args<'a> {
-    pub named: Vec<(Str<'a>, Type<'a>, Option<Str<'a>>)>,
+    pub named: Vec<EntryArg<'a>>,
     pub types: Vec<Type<'static>>,
     pub attrs: Vec<Vec<NamedAttr<'static>>>,
 }
