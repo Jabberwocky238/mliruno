@@ -1,0 +1,47 @@
+use super::*;
+
+/// `module [@name] [attributes {..}] { .. }`：单个块、没有终结符
+#[mlir::op("builtin.module", default_dialect = "builtin", traits(IsIsolatedFromAbove, NoTerminator, SingleBlock, SymbolTable))]
+pub struct ModuleOp {
+    pub sym_name: Option<String>,
+    pub sym_visibility: Option<String>,
+    pub body: RegionId,
+}
+
+impl<'a> IRParse<'a> for ModuleOp {
+    fn ir_parse(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+        p.ws();
+        let sym_name = if p.peek() == Some(b'@') { Some(String::from(symbol_name(p.symbol()?))) } else { None };
+        let (mut attrs, mut sym_visibility) = (Vec::new(), None);
+        for a in p.opt_attributes()? {
+            match (&*a.name, &a.value) {
+                ("sym_visibility", Some(Attribute::Str { lit, .. })) => sym_visibility = Some(String::from(&**lit)),
+                _ => attrs.push(a.into_static()),
+            }
+        }
+        let body = p.region(ctx, ssa)?;
+        if ssa.blocks(body).is_empty() {
+            ssa.add_block(body);
+        }
+        Ok(ModuleOp { sym_name, sym_visibility, body, attrs })
+    }
+}
+
+impl IRPrint for ModuleOp {
+    fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
+        let mut out = String::new();
+        if let Some(n) = &self.sym_name {
+            out.push(' ');
+            out.push_str(&symbol_text(n));
+        }
+        let mut attrs = self.attrs.clone();
+        if let Some(v) = &self.sym_visibility {
+            attrs.push(named("sym_visibility", Attribute::Str { lit: v.clone().into(), ty: None }));
+            attrs.sort_by(|a, b| a.name.cmp(&b.name));
+        }
+        out.push_str(&p.attributes(&attrs, &[]));
+        out.push(' ');
+        out.push_str(&p.region(ctx, ssa, self.body, false));
+        out
+    }
+}

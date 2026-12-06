@@ -297,10 +297,34 @@ pub fn expand(s: &Schema, lit: &LitStr) -> syn::Result<TokenStream> {
         .collect();
     let typed = g.typed();
     let infer = g.infer();
+    let results: Vec<&Field> = s.fields.iter().filter(|f| matches!(f.role, Role::Result { .. })).collect();
     let names_fn = if s.has_names {
         quote! {
             fn result_names(&self, ssa: &::mlirformat::SsaCfg<'_>) -> ::std::vec::Vec<::core::option::Option<::std::string::String>> {
                 self.__result_names(ssa)
+            }
+        }
+    } else if results.len() >= 2 {
+        // MLIR 的 ODS 生成器：多个结果分组时，每个非空分组的第一个值用该结果的名字（`%sum, %overflow`）
+        let pushes: Vec<TokenStream> = results
+            .iter()
+            .map(|f| {
+                let (id, name) = (&f.ident, &f.name);
+                match f.arity {
+                    Arity::One => quote!(v.push(::core::option::Option::Some(::std::string::String::from(#name)));),
+                    _ => quote! {
+                        for k in 0..self.#id.len() {
+                            v.push(if k == 0 { ::core::option::Option::Some(::std::string::String::from(#name)) } else { ::core::option::Option::None });
+                        }
+                    },
+                }
+            })
+            .collect();
+        quote! {
+            fn result_names(&self, ssa: &::mlirformat::SsaCfg<'_>) -> ::std::vec::Vec<::core::option::Option<::std::string::String>> {
+                let mut v = ::std::vec::Vec::new();
+                #(#pushes)*
+                v
             }
         }
     } else {

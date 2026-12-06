@@ -157,6 +157,108 @@ impl PropValue for Option<Attribute<'static>> {
     }
 }
 
+/// 字符串属性：custom 形式写 `"text"`（内容保持转义原样）
+impl PropValue for String {
+    fn from_attr(a: Option<&Attribute<'_>>, _: &PropSpec) -> Result<Self, ()> {
+        match a {
+            Some(Attribute::Str { lit, .. }) => Ok(String::from(&**lit)),
+            _ => Err(()),
+        }
+    }
+
+    fn to_attr(&self, _: &PropSpec) -> Option<Attribute<'static>> {
+        Some(Attribute::Str { lit: Str::from(self.clone()), ty: None })
+    }
+
+    fn parse(p: &mut Cursor<'_, '_>, _: &PropSpec) -> Result<Self, ParseError> {
+        p.string().map(String::from)
+    }
+
+    fn print(&self, _: &PropSpec) -> String {
+        format!("\"{self}\"")
+    }
+
+    fn present(&self, _: &PropSpec) -> bool {
+        true
+    }
+
+    fn absent(_: &PropSpec) -> Self {
+        String::new()
+    }
+
+    fn ahead(p: &mut Cursor<'_, '_>, _: &PropSpec) -> bool {
+        p.ws();
+        p.peek() == Some(b'"')
+    }
+}
+
+impl PropValue for Option<String> {
+    fn from_attr(a: Option<&Attribute<'_>>, spec: &PropSpec) -> Result<Self, ()> {
+        match a {
+            None => Ok(None),
+            a => <String as PropValue>::from_attr(a, spec).map(Some),
+        }
+    }
+
+    fn to_attr(&self, spec: &PropSpec) -> Option<Attribute<'static>> {
+        self.as_ref().and_then(|s| s.to_attr(spec))
+    }
+
+    fn parse(p: &mut Cursor<'_, '_>, spec: &PropSpec) -> Result<Self, ParseError> {
+        <String as PropValue>::parse(p, spec).map(Some)
+    }
+
+    fn print(&self, spec: &PropSpec) -> String {
+        self.as_ref().map_or_else(String::new, |s| s.print(spec))
+    }
+
+    fn present(&self, _: &PropSpec) -> bool {
+        self.is_some()
+    }
+
+    fn absent(_: &PropSpec) -> Self {
+        None
+    }
+
+    fn ahead(p: &mut Cursor<'_, '_>, spec: &PropSpec) -> bool {
+        <String as PropValue>::ahead(p, spec)
+    }
+}
+
+/// 类型属性（`function_type = (i32) -> i32`）
+impl PropValue for Type<'static> {
+    fn from_attr(a: Option<&Attribute<'_>>, _: &PropSpec) -> Result<Self, ()> {
+        match a {
+            Some(Attribute::Type(t)) => Ok(t.clone().into_static()),
+            _ => Err(()),
+        }
+    }
+
+    fn to_attr(&self, _: &PropSpec) -> Option<Attribute<'static>> {
+        Some(Attribute::Type(self.clone()))
+    }
+
+    fn parse(p: &mut Cursor<'_, '_>, _: &PropSpec) -> Result<Self, ParseError> {
+        Ok(p.ty()?.into_static())
+    }
+
+    fn print(&self, _: &PropSpec) -> String {
+        format!("{self}")
+    }
+
+    fn present(&self, _: &PropSpec) -> bool {
+        true
+    }
+
+    fn absent(_: &PropSpec) -> Self {
+        Type::NoneType
+    }
+
+    fn ahead(_: &mut Cursor<'_, '_>, _: &PropSpec) -> bool {
+        true
+    }
+}
+
 /// unit 属性：出现即为真
 impl PropValue for bool {
     fn from_attr(a: Option<&Attribute<'_>>, _: &PropSpec) -> Result<Self, ()> {
@@ -303,11 +405,11 @@ impl<E: Cases> PropValue for Option<E> {
     }
 }
 
-/// `i1`，形状与 `t` 相同（`vector<4xi32>` 得 `vector<4xi1>`）：比较 op 的结果类型
+/// `i1`，形状（及张量编码）与 `t` 相同（`vector<4xi32>` 得 `vector<4xi1>`）：比较 op 的结果类型
 pub fn i1_like(t: &Type<'_>) -> Type<'static> {
     let i1 = Type::Integer { signedness: Signedness::Signless, width: 1 };
     match t {
-        Type::Shaped(s) => Type::Shaped(Box::new(Shaped { kind: s.kind, shape: s.shape.clone(), elem: Box::new(i1), extras: Vec::new() })),
+        Type::Shaped(s) => Type::Shaped(Box::new(Shaped { kind: s.kind, shape: s.shape.clone(), elem: Box::new(i1), extras: s.extras.iter().cloned().map(IntoStatic::into_static).collect() })),
         _ => i1,
     }
 }
@@ -390,4 +492,16 @@ pub fn segment_sizes(name: &'static str, sizes: &[usize]) -> mlircontext::NamedA
 pub fn join_types(ts: &[Type<'_>]) -> String {
     let parts: Vec<String> = ts.iter().map(|t| format!("{t}")).collect();
     parts.join(", ")
+}
+
+/// 符号名在文本里的写法：合法标识符写 `@name`，否则写 `@"name"`（MLIR 的 `isBareIdentifier`）
+pub fn symbol_text(name: &str) -> String {
+    let mut cs = name.chars();
+    let bare = cs.next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_') && cs.all(|c| c.is_ascii_alphanumeric() || "_$.".contains(c));
+    if bare { format!("@{name}") } else { format!("@\"{name}\"") }
+}
+
+/// 读到的符号（`@name` 或 `@"name"`）的名字本身：去掉引号，转义保持原样
+pub fn symbol_name(raw: &str) -> &str {
+    raw.strip_prefix('"').and_then(|r| r.strip_suffix('"')).unwrap_or(raw)
 }

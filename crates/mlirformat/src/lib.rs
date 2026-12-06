@@ -19,7 +19,7 @@ pub use asm::{parse_asm, print_asm, Asm, AsmCursor, AsmParse, AsmPrint};
 pub use error::{ParseError, PrintError};
 pub use ir::{IR, IRParse, IRPrint};
 pub use mlirformat_macros as mlir;
-pub use prop::{attr_type, i1_like, join_types, named, op_prop, props_dict, segment_sizes, split_groups, Cases, PropSpec, PropValue};
+pub use prop::{attr_type, i1_like, join_types, named, op_prop, props_dict, segment_sizes, split_groups, symbol_name, symbol_text, Cases, PropSpec, PropValue};
 pub use mc::{parse_mc, print_mc, McCursor, MC, MCParse, MCPrint};
 pub use registry::{Dialect, Dialects, OpTable, RegisteredAsm, RegisteredMc, RegisteredOp};
 pub use ssacfg::{At, BlockOps, Def, Mapping, Preorder, Resource, SsaError, Use, SsaCfg};

@@ -21,19 +21,35 @@ use crate::{Dialects, SsaCfg};
 pub fn print(dialects: &Dialects, ctx: &Context, ssa: &SsaCfg<'_>, generic: bool) -> String {
     let names = Names::new(dialects, ssa, generic);
     let p = Printer { names: &names, dialects, indent: 0, generic, ns: "" };
-    let mut out = String::new();
-    for (name, value) in ssa.aliases() {
-        let _ = writeln!(out, "{name} = {value}");
-    }
+    let mut body = String::new();
     for o in ssa.block_ops(ssa.top()) {
-        out.push_str(&p.op(ctx, ssa, o));
+        body.push_str(&p.op(ctx, ssa, o));
     }
+    // 只打印用到的别名（正文或其后用到的别名里引用了它），如 mlir-opt
+    let aliases = ssa.aliases();
+    let mut used = vec![false; aliases.len()];
+    for i in (0..aliases.len()).rev() {
+        let name = &*aliases[i].0;
+        used[i] = mentions(&body, name) || (i + 1..aliases.len()).any(|j| used[j] && mentions(&aliases[j].1, name));
+    }
+    let mut out = String::new();
+    for ((name, value), u) in aliases.iter().zip(used) {
+        if u {
+            let _ = writeln!(out, "{name} = {value}");
+        }
+    }
+    out.push_str(&body);
     for r in ssa.resources() {
         if r.dialect.is_empty() && r.key.is_empty() {
             let _ = write!(out, "\n{{-#{}#-}}\n", r.value);
         }
     }
     out
+}
+
+/// `text` 中是否出现别名 `name`（后面不再跟名字字符）
+fn mentions(text: &str, name: &str) -> bool {
+    text.match_indices(name).any(|(i, _)| !text[i + name.len()..].starts_with(|c: char| c.is_ascii_alphanumeric() || "_$.-".contains(c)))
 }
 
 /// `name` 作值名时按 MLIR 的 `sanitizeIdentifier` 处理：开头是数字加 `_`，字母、数字、`$._-` 之外的字符变 `_`（连续的合成一个）

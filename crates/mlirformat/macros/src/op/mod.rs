@@ -376,7 +376,7 @@ fn try_from(s: &Schema) -> syn::Result<TokenStream> {
 /// `Op`：名字、特性常量与写回 `state()`
 fn op_impl(s: &Schema, args: &Args, dialect: &str, short: &str) -> TokenStream {
     let ident = &s.ident;
-    let isolated = args.traits.iter().any(|t| t == "IsolatedFromAbove");
+    let isolated = args.traits.iter().any(|t| t == "IsolatedFromAbove" || t == "IsIsolatedFromAbove");
     let default_dialect = args.default_dialect.as_ref().map_or_else(String::new, LitStr::value);
     let push = |kind: &str, f: &Field| -> TokenStream {
         let id = &f.ident;

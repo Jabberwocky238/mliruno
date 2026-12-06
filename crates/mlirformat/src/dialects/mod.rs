@@ -2,3 +2,5 @@
 
 pub mod aarch64;
 pub mod arith;
+pub mod builtin;
+pub mod func;

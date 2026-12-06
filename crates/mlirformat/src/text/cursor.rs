@@ -816,6 +816,20 @@ impl<'s, 'a> Cursor<'s, 'a> {
         Ok(b)
     }
 
+    /// 值的名字 `%x`（只读名字，不查作用域）：在 region 之前写出的入口块参数用
+    pub fn value_name(&mut self) -> R<Str<'a>> {
+        self.sigil('%').map(Str::from)
+    }
+
+    /// 正在读的 op 的一个空 region（文本里没有写，如没有函数体的 `func.func` 声明）
+    pub fn empty_region(&mut self, ssa: &mut SsaCfg<'a>) -> RegionId {
+        let r = ssa.create_region();
+        if let Some(f) = self.frames.last_mut() {
+            f.regions.push(r);
+        }
+        r
+    }
+
     /// 正在读的 op 的一个 region：`{ ^bb0(..): .. }`
     pub fn region(&mut self, ctx: &Context, ssa: &mut SsaCfg<'a>) -> R<RegionId> {
         self.region_with_entry(ctx, ssa, Vec::new())
