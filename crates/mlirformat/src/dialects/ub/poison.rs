@@ -5,7 +5,6 @@ use super::*;
 #[mlir::op(
     "ub.poison",
     format = "attr-dict (`<` $value^ `>`)? `:` type($result)",
-    results(result),
     traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike, NoMemoryEffect)
 )]
 pub struct PoisonOp {
