@@ -134,3 +134,24 @@ const FUNC: &str = r#"module {
   func.func private @cdecl(memref<*xf32>, i64) -> (i32, i32) attributes {llvm.emit_c_interface}
   func.func private @va(i32) attributes {func.varargs = true}
 }"#;
+
+/// 指针位宽：`convert-func-to-llvm` 取模块上 `llvm.data_layout` 的 `p:32`（无秩描述符复制时 2·4 + (1+2·rank)·8 字节）；
+/// `dlti.dl_spec` 不影响它（同 mlir-opt）
+#[test]
+fn pointer_width_from_llvm_data_layout() {
+    let body = r#"{
+  func.func private @g(memref<*xf32>) -> memref<*xf32>
+  func.func @f(%u: memref<*xf32>) -> memref<*xf32> {
+    %r = call @g(%u) : (memref<*xf32>) -> memref<*xf32>
+    return %r : memref<*xf32>
+  }
+}"#;
+    let size = |out: &str, n: i64| out.matches(&alloc::format!("llvm.mlir.constant({n} : index) : i64")).count();
+    let out = lower(&alloc::format!("module attributes {{llvm.data_layout = \"e-p:32:32-i64:64\"}} {body}"));
+    assert_eq!(size(&out, 4), 2, "调用结果、返回值各复制一次，指针 4 字节
+{out}");
+    let out = lower(&alloc::format!("module attributes {{dlti.dl_spec = #dlti.dl_spec<!llvm.ptr = dense<32> : vector<4xi64>>}} {body}"));
+    assert_eq!(size(&out, 4), 0, "dl_spec 不改指针位宽
+{out}");
+}
+

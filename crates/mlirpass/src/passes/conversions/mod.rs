@@ -56,25 +56,41 @@ pub struct LlvmTypes {
 
 impl Default for LlvmTypes {
     fn default() -> Self {
-        Self { index: 64, pointer: 64 }
+        Self::new(64)
     }
 }
 
+/// 数据布局里没有指针项时的指针位宽（同 MLIR 的缺省数据布局）
+const DEFAULT_POINTER_BITS: u32 = 64;
+
 impl LlvmTypes {
-    /// `index` 转成 `bits` 位整数
+    /// `index` 转成 `bits` 位整数；指针位宽取自数据布局（见 [`LlvmTypes::pointer_bits`]）
     pub fn new(bits: u32) -> Self {
-        Self { index: bits, pointer: 64 }
+        Self { index: bits, pointer: 0 }
     }
 
-    /// 指针位宽（MLIR 取自数据布局，缺省 64）：只用来算无秩描述符背后那块内存的字节数
+    /// 直接指定指针位宽。不指定时同 MLIR：`convert-func-to-llvm` 取模块上 `llvm.data_layout`（LLVM 数据布局字符串，
+    /// 如 `e-p:32:32`）里地址空间 0 指针的位宽，`finalize-memref-to-llvm` 一律 64。只用来算无秩描述符背后那块内存的字节数
     pub fn pointer_bits(mut self, bits: u32) -> Self {
         self.pointer = bits;
         self
     }
 
+    /// 指针位宽没指定时，取 `module` 上 `llvm.data_layout` 给的（同 MLIR `ConvertFuncToLLVMPass`）
+    pub(super) fn llvm_data_layout(mut self, ssa: &SsaCfg<'_>, module: OpId) -> Self {
+        if self.pointer == 0 {
+            let dl = ssa.op(module).attrs().iter().find(|a| a.name == "llvm.data_layout").and_then(|a| a.value.as_ref());
+            if let Some(Attribute::Str { lit, .. }) = dl {
+                self.pointer = dl_pointer_bits(lit).unwrap_or(0);
+            }
+        }
+        self
+    }
+
     /// 指针的字节数
     pub fn pointer_bytes(&self) -> i64 {
-        i64::from(self.pointer.div_ceil(8))
+        let bits = if self.pointer == 0 { DEFAULT_POINTER_BITS } else { self.pointer };
+        i64::from(bits.div_ceil(8))
     }
 
     /// `index` 的字节数
@@ -284,7 +300,18 @@ impl Cast {
     }
 }
 
-/// 在模块（`root`）开头补上还没有的运行时函数声明（`malloc` / `free` / `memrefCopy`，签名同 MLIR）
+/// LLVM 数据布局字符串里地址空间 0 指针的位宽：`-` 分隔的各项中 `p:<size>:…` 或 `p0:<size>:…`
+fn dl_pointer_bits(dl: &str) -> Option<u32> {
+    dl.split('-').find_map(|item| {
+        let rest = item.strip_prefix('p')?;
+        let (space, rest) = rest.split_once(':')?;
+        if !(space.is_empty() || space == "0") {
+            return None;
+        }
+        rest.split(':').next()?.parse().ok()
+    })
+}
+
 pub(super) fn declare_runtime(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, t: &LlvmTypes, needed: &alloc::collections::BTreeSet<&'static str>) {
     use mlirformat::dialects::llvm;
     let Some(&r) = ssa.regions(root).first() else { return };

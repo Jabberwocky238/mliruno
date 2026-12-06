@@ -59,10 +59,13 @@ impl Pass for FuncToLlvm {
     }
 
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+        // 指针位宽取模块上的 `llvm.data_layout`（同 MLIR `ConvertFuncToLLVMPass`）
+        let me = Self { types: self.types.llvm_data_layout(ssa, op), ..*self };
+        let this = &me;
         if ssa.get::<func::FuncOp>(op).is_some() {
-            return Err(PassError::new(self.name(), "须跑在模块上（要把 func.func 换成 llvm.func）"));
+            return Err(PassError::new(this.name(), "须跑在模块上（要把 func.func 换成 llvm.func）"));
         }
-        let name = self.name();
+        let name = this.name();
         // 调用处要知道被调函数是否 bare-ptr：先记下模块里带 `llvm.bareptr` 的函数（任务里只看得到自己的函数）
         let mut bare_fns: Vec<String> = Vec::new();
         for &r in ssa.regions(op) {
@@ -77,13 +80,13 @@ impl Pass for FuncToLlvm {
             }
         }
         let needed = Split::run_with(name, cx, ssa, op, exec, &|ssa: &mut SsaCfg<'a>, root: OpId, skip: &[OpId], kids: Vec<Needed>| {
-            let mut need = self.work(name, cx, ssa, root, skip, &bare_fns)?;
+            let mut need = this.work(name, cx, ssa, root, skip, &bare_fns)?;
             for k in kids {
                 need.extend(k);
             }
             Ok(need)
         })?;
-        super::declare_runtime(cx, ssa, op, &self.types, &needed);
+        super::declare_runtime(cx, ssa, op, &this.types, &needed);
         Ok(())
     }
 }
