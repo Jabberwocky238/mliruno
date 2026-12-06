@@ -302,6 +302,137 @@ impl From<Fpr> for Type<'_> {
     }
 }
 
+/// 访存数据寄存器的种类：通用 `w` / `x`，或浮点 / SIMD `b` / `h` / `s` / `d` / `q`
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum DataKind {
+    /// 32 位通用寄存器
+    W,
+    /// 64 位通用寄存器
+    #[default]
+    X,
+    /// 浮点 / SIMD 寄存器
+    Fp(FpSize),
+}
+
+impl DataKind {
+    /// 访问字节数的 log2（`q` 为 4）
+    pub(super) const fn scale(self) -> u32 {
+        match self {
+            Self::W => 2,
+            Self::X => 3,
+            Self::Fp(FpSize::B) => 0,
+            Self::Fp(FpSize::H) => 1,
+            Self::Fp(FpSize::S) => 2,
+            Self::Fp(FpSize::D) => 3,
+            Self::Fp(FpSize::Q) => 4,
+        }
+    }
+
+    /// 位数
+    pub(super) const fn bits(self) -> u32 {
+        8 << self.scale()
+    }
+
+    pub(super) const fn is_fp(self) -> bool {
+        matches!(self, Self::Fp(_))
+    }
+
+    /// 由（是否浮点，位数）取回
+    pub(super) fn from_bits(fp: bool, bits: u32) -> Option<Self> {
+        match (fp, bits) {
+            (false, 32) => Some(Self::W),
+            (false, 64) => Some(Self::X),
+            (false, _) => None,
+            (true, b) => FpSize::from_bits(b).map(Self::Fp),
+        }
+    }
+}
+
+/// 访存的数据寄存器：通用寄存器（编号 31 为零寄存器）或浮点 / SIMD 寄存器
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DataReg {
+    Gpr(Gpr),
+    Fpr(Fpr),
+}
+
+impl Default for DataReg {
+    fn default() -> Self {
+        Self::Gpr(Gpr::default())
+    }
+}
+
+impl DataReg {
+    /// 种类与宽度
+    pub(super) const fn kind(&self) -> DataKind {
+        match self {
+            Self::Gpr(g) if g.wide => DataKind::X,
+            Self::Gpr(_) => DataKind::W,
+            Self::Fpr(f) => DataKind::Fp(f.size),
+        }
+    }
+
+    /// 编号；`None` 为虚拟寄存器
+    pub(super) const fn num(&self) -> Option<u8> {
+        match self {
+            Self::Gpr(g) => g.num,
+            Self::Fpr(f) => f.num,
+        }
+    }
+
+    /// 按 `kind` 的种类与宽度、`num` 的编号拼出
+    pub(super) const fn with(kind: DataKind, num: Option<u8>) -> Self {
+        match kind {
+            DataKind::W => Self::Gpr(Gpr { wide: false, num }),
+            DataKind::X => Self::Gpr(Gpr { wide: true, num }),
+            DataKind::Fp(size) => Self::Fpr(Fpr { size, num }),
+        }
+    }
+
+    pub(super) fn unit(&self) -> u32 {
+        match self {
+            Self::Gpr(g) => g.unit(R31::Zr),
+            Self::Fpr(f) => f.unit(),
+        }
+    }
+
+    pub(super) fn def_unit(&self) -> Option<u32> {
+        match self {
+            Self::Gpr(g) => g.def_unit(R31::Zr),
+            Self::Fpr(f) => Some(f.unit()),
+        }
+    }
+
+    /// 汇编名；虚拟寄存器返回 `None`
+    pub(super) fn asm_name(&self) -> Option<String> {
+        match self {
+            Self::Gpr(g) => g.asm_name(R31::Zr),
+            Self::Fpr(f) => f.asm_name(),
+        }
+    }
+
+    /// 从汇编名读入：先认通用寄存器，再认浮点 / SIMD 寄存器
+    pub(super) fn from_asm(s: &str) -> Option<Self> {
+        Gpr::from_asm(s, R31::Zr).map(Self::Gpr).or_else(|| Fpr::from_asm(s).map(Self::Fpr))
+    }
+}
+
+impl TryFrom<&Type<'_>> for DataReg {
+    type Error = ();
+
+    fn try_from(t: &Type<'_>) -> Result<Self, ()> {
+        Gpr::try_from(t).map(Self::Gpr).or_else(|()| Fpr::try_from(t).map(Self::Fpr))
+    }
+}
+
+impl From<DataReg> for Type<'_> {
+    fn from(r: DataReg) -> Self {
+        match r {
+            DataReg::Gpr(g) => g.into(),
+            DataReg::Fpr(f) => f.into(),
+        }
+    }
+}
+
 /// 条件标志 NZCV：`adds`/`subs` 等产出，`b.cond`/`csel` 等读入；在 SSA 里是一个类型为 `!aarch64.nzcv` 的值。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Nzcv;

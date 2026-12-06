@@ -1,4 +1,4 @@
-//! `aarch64.ldrsw_post`：字取数（符号扩展到 64 位）（后变址），`ldrsw <Rt>, [<Xn|SP>], #simm9`。
+//! `aarch64.ldrsw_post`：LDRSW（后变址），取字（符号扩展到 64 位），`ldrsw <Rt>, [<Xn|SP>], #imm`。
 //!
 //! 编码与共用实现见 `ldst_imm.rs`。
 
@@ -6,52 +6,37 @@ use alloc::string::String;
 
 use mlircontext::{Context, Op, Operation, OperationState, ValueId};
 
-use super::ldst_imm::{Fields, Form, Mode, Variant};
+use super::ldst_imm::{Fields, Form};
+use super::ldst_imm::{Access, Mode};
+use super::reg::{DataKind, DataReg};
+use super::symbol::Lo12;
 use super::reg::Gpr;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McOut, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, ParseError, PrintError, Printer, SsaCfg};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
 
-/// LDRSW（后变址）
+/// LDRSW（后变址）：取字（符号扩展到 64 位）
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct LdrswPost {
+    /// 取到的 Rt（通用寄存器编号 31 为零寄存器）
+    pub rt: DataReg,
     /// 基址 Rn（编号 31 为 SP）
     pub rn: ValueId,
-    /// 取到的 Rt 的寄存器（X；编号 31 为零寄存器）
-    pub rt: Gpr,
-    /// 回写后基址的寄存器（与 Rn 同一寄存器）
+    /// 回写后的基址寄存器
     pub wb: Gpr,
     /// 字节偏移
     pub offset: i64,
 }
 
-const FORM: Form = Form {
-    op: "aarch64.ldrsw_post",
-    mnemonic: "ldrsw",
-    unscaled: "ldursw",
-    store: false,
-    variants: &[Variant { size: 2, opc: 2, wide: true }],
-    mode: Mode::Post,
-};
+const FORM: Form = Form { op: "aarch64.ldrsw_post", mnemonic: "ldrsw", unscaled: "ldursw", store: false, variants: &[Access { size: 2, opc: 2, kind: DataKind::X }], mode: Mode::Post };
 
 impl From<Fields> for LdrswPost {
     fn from(f: Fields) -> Self {
-        Self {
-            rn: f.rn,
-            rt: f.rt,
-            wb: f.wb,
-            offset: f.offset,
-        }
+        Self { rt: f.rt, rn: f.rn, wb: f.wb, offset: f.offset.imm().unwrap_or(0) }
     }
 }
 
 impl LdrswPost {
     fn fields(&self) -> Fields {
-        Fields {
-            rn: self.rn,
-            rt: self.rt,
-            wb: self.wb,
-            offset: self.offset,
-            ..Fields::default()
-        }
+        Fields { rt: self.rt, rn: self.rn, wb: self.wb, offset: Lo12::Imm(self.offset), ..Fields::default() }
     }
 }
 
@@ -108,8 +93,7 @@ impl<'a> MCParse<'a> for LdrswPost {
 
 impl MCPrint for LdrswPost {
     fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
-        out.bytes(&FORM.mc_print(&self.fields(), ssa)?);
-        Ok(())
+        FORM.mc_print(&self.fields(), ssa, out)
     }
 }
 
@@ -121,7 +105,9 @@ mod tests {
     /// 参考编码来自 llvm-mc -triple=aarch64 -show-encoding
     #[test]
     fn encodings() {
-        check_asm_mc::<LdrswPost>(&[("ldrsw x7, [x8], #4", 0xB880_4507)]);
+        check_asm_mc::<LdrswPost>(&[
+            ("ldrsw x7, [x8], #4", 0xB880_4507),
+        ]);
     }
 
     #[test]

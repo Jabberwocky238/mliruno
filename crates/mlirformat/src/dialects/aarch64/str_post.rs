@@ -1,4 +1,4 @@
-//! `aarch64.str_post`：存数（后变址），`str <Rt>, [<Xn|SP>], #simm9`。
+//! `aarch64.str_post`：STR（后变址），存数，`str <Rt>, [<Xn|SP>], #imm`。
 //!
 //! 编码与共用实现见 `ldst_imm.rs`。
 
@@ -6,56 +6,39 @@ use alloc::string::String;
 
 use mlircontext::{Context, Op, Operation, OperationState, ValueId};
 
-use super::ldst_imm::{Fields, Form, Mode, Variant};
+use super::ldst_imm::{Fields, Form};
+use super::ldst_imm::{Access, Mode};
+use super::reg::{DataKind, FpSize};
+use super::symbol::Lo12;
 use super::reg::Gpr;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McOut, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, ParseError, PrintError, Printer, SsaCfg};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
 
-/// STR（后变址）
+/// STR（后变址）：存数
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct StrPost {
-    /// 存入的数据 Rt（编号 31 为零寄存器），按 W/X 读
-    pub rt: ValueId,
-    /// 数据为 X（否则 W）
-    pub wide: bool,
+    /// 存入的数据（读宽由本 op 定）
+    pub data: ValueId,
+    /// 数据寄存器的种类与宽度
+    pub kind: DataKind,
     /// 基址 Rn（编号 31 为 SP）
     pub rn: ValueId,
-    /// 回写后基址的寄存器（与 Rn 同一寄存器）
+    /// 回写后的基址寄存器
     pub wb: Gpr,
     /// 字节偏移
     pub offset: i64,
 }
 
-const FORM: Form = Form {
-    op: "aarch64.str_post",
-    mnemonic: "str",
-    unscaled: "stur",
-    store: true,
-    variants: &[Variant { size: 2, opc: 0, wide: false }, Variant { size: 3, opc: 0, wide: true }],
-    mode: Mode::Post,
-};
+const FORM: Form = Form { op: "aarch64.str_post", mnemonic: "str", unscaled: "stur", store: true, variants: &[Access { size: 2, opc: 0, kind: DataKind::W }, Access { size: 3, opc: 0, kind: DataKind::X }, Access { size: 0, opc: 0, kind: DataKind::Fp(FpSize::B) }, Access { size: 1, opc: 0, kind: DataKind::Fp(FpSize::H) }, Access { size: 2, opc: 0, kind: DataKind::Fp(FpSize::S) }, Access { size: 3, opc: 0, kind: DataKind::Fp(FpSize::D) }, Access { size: 0, opc: 2, kind: DataKind::Fp(FpSize::Q) }], mode: Mode::Post };
 
 impl From<Fields> for StrPost {
     fn from(f: Fields) -> Self {
-        Self {
-            rt: f.data,
-            wide: f.wide,
-            rn: f.rn,
-            wb: f.wb,
-            offset: f.offset,
-        }
+        Self { data: f.data, kind: f.kind, rn: f.rn, wb: f.wb, offset: f.offset.imm().unwrap_or(0) }
     }
 }
 
 impl StrPost {
     fn fields(&self) -> Fields {
-        Fields {
-            data: self.rt,
-            wide: self.wide,
-            rn: self.rn,
-            wb: self.wb,
-            offset: self.offset,
-            ..Fields::default()
-        }
+        Fields { data: self.data, kind: self.kind, rn: self.rn, wb: self.wb, offset: Lo12::Imm(self.offset), ..Fields::default() }
     }
 }
 
@@ -103,7 +86,7 @@ impl AsmPrint for StrPost {
 }
 
 impl<'a> MCParse<'a> for StrPost {
-    const MATCH: &'static [(u64, u64)] = &[FORM.pattern(0), FORM.pattern(1)];
+    const MATCH: &'static [(u64, u64)] = &[FORM.pattern(0), FORM.pattern(1), FORM.pattern(2), FORM.pattern(3), FORM.pattern(4), FORM.pattern(5), FORM.pattern(6)];
 
     fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
         FORM.mc_parse(ssa, p).map(Self::from)
@@ -112,8 +95,7 @@ impl<'a> MCParse<'a> for StrPost {
 
 impl MCPrint for StrPost {
     fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
-        out.bytes(&FORM.mc_print(&self.fields(), ssa)?);
-        Ok(())
+        FORM.mc_print(&self.fields(), ssa, out)
     }
 }
 
@@ -125,11 +107,15 @@ mod tests {
     /// 参考编码来自 llvm-mc -triple=aarch64 -show-encoding
     #[test]
     fn encodings() {
-        check_asm_mc::<StrPost>(&[("str w3, [x4], #-256", 0xB810_0483)]);
+        check_asm_mc::<StrPost>(&[
+            ("str w3, [x4], #-256", 0xB810_0483),
+            ("str q0, [x1], #16", 0x3C81_0420),
+            ("str s0, [x1], #-4", 0xBC1F_C420),
+        ]);
     }
 
     #[test]
     fn rejects() {
-        rejects_asm::<StrPost>(&["str x0, [x1], #-257", "str x0, [x1, #1]", "str x1, [x1], #8"]);
+        rejects_asm::<StrPost>(&["str x1, [x1], #8", "str d0, [w1]", "str q0, [x1], #256"]);
     }
 }

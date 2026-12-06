@@ -163,3 +163,51 @@ impl PcRel {
         Ok(Self::Offset(if neg { -v } else { v }))
     }
 }
+
+/// 低 12 位的立即数字段：数，或 `:lo12:` 符号（写符号时编码填 0，登记 fixup，由 mlirtarget 回填）。
+///
+/// 用在 `add`（立即数）与无符号偏移的访存（SPEC 6.9）。机器码读回只会得到数。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Lo12 {
+    /// 已知的数（访存为字节偏移，`add` 为加数）
+    Imm(i64),
+    /// `:lo12:foo+8`
+    Symbol(Symbol),
+}
+
+impl Default for Lo12 {
+    fn default() -> Self {
+        Self::Imm(0)
+    }
+}
+
+impl Lo12 {
+    /// 已知的数；符号为 `None`
+    pub(super) const fn imm(&self) -> Option<i64> {
+        match self {
+            Self::Imm(v) => Some(*v),
+            Self::Symbol(_) => None,
+        }
+    }
+
+    pub(super) const fn symbol(&self) -> Option<&Symbol> {
+        match self {
+            Self::Imm(_) => None,
+            Self::Symbol(s) => Some(s),
+        }
+    }
+
+    /// 汇编：`:lo12:foo+8`；数的写法由各 op 自己打印
+    pub(super) fn asm_symbol(s: &Symbol) -> String {
+        format!(":lo12:{}", s.asm())
+    }
+
+    /// 汇编里读 `:lo12:foo+8`；不是 `:lo12:` 时返回 `None`，游标不动
+    pub(super) fn asm_parse_symbol(p: &mut AsmCursor<'_>) -> Result<Option<Symbol>, ParseError> {
+        p.ws();
+        if !p.eat(":lo12:") {
+            return Ok(None);
+        }
+        Symbol::asm_parse(p).map(Some)
+    }
+}

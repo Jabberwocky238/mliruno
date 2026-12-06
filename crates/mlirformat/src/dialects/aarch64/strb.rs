@@ -1,4 +1,4 @@
-//! `aarch64.strb`：字节存数（无符号偏移），`strb <Rt>, [<Xn|SP>{, #imm}]`。
+//! `aarch64.strb`：STRB（偏移），存字节，`strb <Rt>, [<Xn|SP>{, #imm | , :lo12:sym}]`，不缩放时 `sturb`。
 //!
 //! 编码与共用实现见 `ldst_imm.rs`。
 
@@ -6,47 +6,38 @@ use alloc::string::String;
 
 use mlircontext::{Context, Op, Operation, OperationState, ValueId};
 
-use super::ldst_imm::{Fields, Form, Mode, Variant};
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McOut, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, ParseError, PrintError, Printer, SsaCfg};
+use super::ldst_imm::{Fields, Form};
+use super::ldst_imm::{Access, Mode};
+use super::reg::DataKind;
+use super::symbol::Lo12;
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
 
-/// STRB（无符号偏移）
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+/// STRB（偏移）：存字节
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Strb {
-    /// 存入的数据 Rt（编号 31 为零寄存器），按 W 读
-    pub rt: ValueId,
+    /// 存入的数据（读宽由本 op 定）
+    pub data: ValueId,
+    /// 数据寄存器的种类与宽度
+    pub kind: DataKind,
     /// 基址 Rn（编号 31 为 SP）
     pub rn: ValueId,
-    /// 字节偏移
-    pub offset: i64,
+    /// 字节偏移，或 `:lo12:` 符号
+    pub offset: Lo12,
+    /// 偏移也能缩放时强制用不缩放编码（`ldur` 一类）
+    pub unscaled: bool,
 }
 
-const FORM: Form = Form {
-    op: "aarch64.strb",
-    mnemonic: "strb",
-    unscaled: "sturb",
-    store: true,
-    variants: &[Variant { size: 0, opc: 0, wide: false }],
-    mode: Mode::Uimm,
-};
+const FORM: Form = Form { op: "aarch64.strb", mnemonic: "strb", unscaled: "sturb", store: true, variants: &[Access { size: 0, opc: 0, kind: DataKind::W }], mode: Mode::Offset };
 
 impl From<Fields> for Strb {
     fn from(f: Fields) -> Self {
-        Self {
-            rt: f.data,
-            rn: f.rn,
-            offset: f.offset,
-        }
+        Self { data: f.data, kind: f.kind, rn: f.rn, offset: f.offset, unscaled: f.unscaled }
     }
 }
 
 impl Strb {
     fn fields(&self) -> Fields {
-        Fields {
-            data: self.rt,
-            rn: self.rn,
-            offset: self.offset,
-            ..Fields::default()
-        }
+        Fields { data: self.data, kind: self.kind, rn: self.rn, offset: self.offset.clone(), unscaled: self.unscaled, ..Fields::default() }
     }
 }
 
@@ -80,7 +71,7 @@ impl IRPrint for Strb {
 }
 
 impl<'a> AsmParse<'a> for Strb {
-    const MNEMONICS: &'static [&'static str] = &["strb"];
+    const MNEMONICS: &'static [&'static str] = &["strb", "sturb"];
 
     fn asm_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
         FORM.asm_parse(ssa, p).map(Self::from)
@@ -94,7 +85,7 @@ impl AsmPrint for Strb {
 }
 
 impl<'a> MCParse<'a> for Strb {
-    const MATCH: &'static [(u64, u64)] = &[FORM.pattern(0)];
+    const MATCH: &'static [(u64, u64)] = &[FORM.pattern(0), FORM.pattern(1)];
 
     fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
         FORM.mc_parse(ssa, p).map(Self::from)
@@ -103,8 +94,7 @@ impl<'a> MCParse<'a> for Strb {
 
 impl MCPrint for Strb {
     fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
-        out.bytes(&FORM.mc_print(&self.fields(), ssa)?);
-        Ok(())
+        FORM.mc_print(&self.fields(), ssa, out)
     }
 }
 
@@ -116,11 +106,14 @@ mod tests {
     /// 参考编码来自 llvm-mc -triple=aarch64 -show-encoding
     #[test]
     fn encodings() {
-        check_asm_mc::<Strb>(&[("strb w8, [x9, #4095]", 0x393F_FD28)]);
+        check_asm_mc::<Strb>(&[
+            ("strb w8, [x9, #4095]", 0x393F_FD28),
+            ("sturb w14, [x15]", 0x3800_01EE),
+        ]);
     }
 
     #[test]
     fn rejects() {
-        rejects_asm::<Strb>(&["strb w0, [x1, #-1]", "strb w0, [w1]", "strb w0, [x1, #8]!", "strb x0, [x1]"]);
+        rejects_asm::<Strb>(&["strb w0, [x1, #-257]", "strb w0, [w1]", "strb w0, [x1, #8]!", "sturb w0, [x1, #256]", "sturb w0, [x1], #1", "sturb w0, [x1, :lo12:foo]", "strb w0, [x1, :lo12:]", "strb x0, [x1]", "sturb x0, [x1]"]);
     }
 }

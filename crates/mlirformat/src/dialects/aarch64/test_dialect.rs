@@ -421,3 +421,45 @@ fn fp_round_trip() {
     parse_mc(&ds, "aarch64", &ctx, &mut ssa, r, &mc).unwrap();
     assert_eq!(print_asm(&ds, &ctx, &ssa, r).unwrap(), src);
 }
+
+/// 访存合并（SPEC 6.9 op 的划分）：缩放 / 不缩放同一 op，`ldur` 写了可缩放的偏移记 `unscaled`；
+/// 通用与浮点数据寄存器同一 op；`:lo12:` 符号是偏移字段，`q` 寄存器用 `ldst128_lo12`
+#[test]
+fn ldst_merged() {
+    use crate::{Fixups, Target, parse};
+
+    let src = "ldur x0, [x1, #8]\nldr x2, [x1, #-8]\nldr q0, [x1, :lo12:foo]\nstr d1, [sp, :lo12:bar+8]\nldrb w3, [x1, :lo12:foo]\nstur s2, [x1, #4]\n";
+    let printed = "ldur x0, [x1, #8]\nldur x2, [x1, #-8]\nldr q0, [x1, :lo12:foo]\nstr d1, [sp, :lo12:bar+8]\nldrb w3, [x1, :lo12:foo]\nstur s2, [x1, #4]\n";
+    let ctx = Context::new();
+    let ds = dialects();
+    let mut ssa = SsaCfg::new();
+    let r = in_func(&mut ssa, |s, r| {
+        parse_asm(&ds, "aarch64", &ctx, s, r, src).unwrap();
+    });
+    let ops: Vec<_> = ssa.block_ops(ssa.blocks(r)[0]).collect();
+    assert_eq!(ssa.get::<Ldr>(ops[0]).map(|o| (o.offset.clone(), o.unscaled)), Some((Lo12::Imm(8), true)));
+    assert_eq!(ssa.get::<Ldr>(ops[1]).map(|o| o.unscaled), Some(false));
+    assert_eq!(print_asm(&ds, &ctx, &ssa, r).unwrap(), printed);
+
+    let (bytes, fixups) = print_mc(&ds, &ctx, &ssa, r).unwrap().into_parts();
+    let got: Vec<_> = fixups.iter().map(|f| (Aarch64Fixups.name(f.kind).unwrap(), f.target.clone(), f.addend)).collect();
+    assert_eq!(
+        got,
+        [("ldst128_lo12", Target::Symbol("foo".into()), 0), ("ldst64_lo12", Target::Symbol("bar".into()), 8), ("ldst8_lo12", Target::Symbol("foo".into()), 0)]
+    );
+
+    let ir = print(&ds, &ctx, &ssa, false);
+    assert!(ir.contains("unscaled = 1") && ir.contains("@bar+8") && ir.contains("fp = 1"), "{ir}");
+    let back = parse(&ds, &ctx, &ir).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    assert_eq!(print(&ds, &ctx, &back, false), ir);
+    assert_eq!(print_mc(&ds, &ctx, &back, func_body(&back)).unwrap().into_parts().0, bytes);
+
+    // 机器码读回：符号变成 0 偏移，`ldur x0, [x1, #8]` 仍是 ldur
+    let mut ssa = SsaCfg::new();
+    let r = ssa.create_region();
+    parse_mc(&ds, "aarch64", &ctx, &mut ssa, r, &bytes).unwrap();
+    assert_eq!(
+        print_asm(&ds, &ctx, &ssa, r).unwrap(),
+        "ldur x0, [x1, #8]\nldur x2, [x1, #-8]\nldr q0, [x1]\nstr d1, [sp]\nldrb w3, [x1]\nstur s2, [x1, #4]\n"
+    );
+}

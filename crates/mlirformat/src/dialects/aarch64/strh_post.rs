@@ -1,4 +1,4 @@
-//! `aarch64.strh_post`：半字存数（后变址），`strh <Rt>, [<Xn|SP>], #simm9`。
+//! `aarch64.strh_post`：STRH（后变址），存半字，`strh <Rt>, [<Xn|SP>], #imm`。
 //!
 //! 编码与共用实现见 `ldst_imm.rs`。
 
@@ -6,52 +6,39 @@ use alloc::string::String;
 
 use mlircontext::{Context, Op, Operation, OperationState, ValueId};
 
-use super::ldst_imm::{Fields, Form, Mode, Variant};
+use super::ldst_imm::{Fields, Form};
+use super::ldst_imm::{Access, Mode};
+use super::reg::DataKind;
+use super::symbol::Lo12;
 use super::reg::Gpr;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McOut, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, ParseError, PrintError, Printer, SsaCfg};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
 
-/// STRH（后变址）
+/// STRH（后变址）：存半字
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct StrhPost {
-    /// 存入的数据 Rt（编号 31 为零寄存器），按 W 读
-    pub rt: ValueId,
+    /// 存入的数据（读宽由本 op 定）
+    pub data: ValueId,
+    /// 数据寄存器的种类与宽度
+    pub kind: DataKind,
     /// 基址 Rn（编号 31 为 SP）
     pub rn: ValueId,
-    /// 回写后基址的寄存器（与 Rn 同一寄存器）
+    /// 回写后的基址寄存器
     pub wb: Gpr,
     /// 字节偏移
     pub offset: i64,
 }
 
-const FORM: Form = Form {
-    op: "aarch64.strh_post",
-    mnemonic: "strh",
-    unscaled: "sturh",
-    store: true,
-    variants: &[Variant { size: 1, opc: 0, wide: false }],
-    mode: Mode::Post,
-};
+const FORM: Form = Form { op: "aarch64.strh_post", mnemonic: "strh", unscaled: "sturh", store: true, variants: &[Access { size: 1, opc: 0, kind: DataKind::W }], mode: Mode::Post };
 
 impl From<Fields> for StrhPost {
     fn from(f: Fields) -> Self {
-        Self {
-            rt: f.data,
-            rn: f.rn,
-            wb: f.wb,
-            offset: f.offset,
-        }
+        Self { data: f.data, kind: f.kind, rn: f.rn, wb: f.wb, offset: f.offset.imm().unwrap_or(0) }
     }
 }
 
 impl StrhPost {
     fn fields(&self) -> Fields {
-        Fields {
-            data: self.rt,
-            rn: self.rn,
-            wb: self.wb,
-            offset: self.offset,
-            ..Fields::default()
-        }
+        Fields { data: self.data, kind: self.kind, rn: self.rn, wb: self.wb, offset: Lo12::Imm(self.offset), ..Fields::default() }
     }
 }
 
@@ -108,8 +95,7 @@ impl<'a> MCParse<'a> for StrhPost {
 
 impl MCPrint for StrhPost {
     fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
-        out.bytes(&FORM.mc_print(&self.fields(), ssa)?);
-        Ok(())
+        FORM.mc_print(&self.fields(), ssa, out)
     }
 }
 
@@ -121,7 +107,9 @@ mod tests {
     /// 参考编码来自 llvm-mc -triple=aarch64 -show-encoding
     #[test]
     fn encodings() {
-        check_asm_mc::<StrhPost>(&[("strh w0, [x1], #-2", 0x781F_E420)]);
+        check_asm_mc::<StrhPost>(&[
+            ("strh w0, [x1], #-2", 0x781F_E420),
+        ]);
     }
 
     #[test]

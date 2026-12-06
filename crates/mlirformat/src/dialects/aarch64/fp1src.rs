@@ -98,7 +98,7 @@ impl Form {
     }
 
     /// 由属性值（按 [`Self::attrs`] 的次序）取回（源宽度，舍入方式）
-    fn from_attrs(&self, rd: Fpr, attrs: &[i128]) -> Result<(FpSize, Round), &'static str> {
+    fn parse_attrs(&self, rd: Fpr, attrs: &[i128]) -> Result<(FpSize, Round), &'static str> {
         if self.convert {
             let s = u32::try_from(attrs[0]).ok().and_then(FpSize::from_bits).ok_or("from 只能是 16 / 32 / 64")?;
             Ok((s, Round::default()))
@@ -137,7 +137,7 @@ impl Form {
         let &[rn] = op.operands() else { return Err(()) };
         let rd = fpr_result(op.result_types())?;
         let attrs = self.attr_names().iter().map(|n| int_attr(op, n).map(i128::from)).collect::<Result<Vec<_>, ()>>()?;
-        let (from, round) = self.from_attrs(rd, &attrs).map_err(|_| ())?;
+        let (from, round) = self.parse_attrs(rd, &attrs).map_err(|_| ())?;
         let f = Fields { rn, rd, from, round };
         self.check(&f).map_err(|_| ())?;
         Ok(f)
@@ -146,7 +146,7 @@ impl Form {
     pub(super) fn ir_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Fields, ParseError> {
         let IrParts { operands, attrs, results } = ir_parse(ssa, p, 1, self.attr_names())?;
         let Ok(rd) = fpr_result(&results) else { return p.err("结果必须是 !aarch64.h / s / d") };
-        let (from, round) = self.from_attrs(rd, &attrs).or_else(|e| p.err(e))?;
+        let (from, round) = self.parse_attrs(rd, &attrs).or_else(|e| p.err(e))?;
         let f = Fields { rn: operands[0], rd, from, round };
         self.check(&f).or_else(|e| p.err(e))?;
         Ok(f)

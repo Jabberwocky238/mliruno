@@ -37,7 +37,7 @@ impl From<Fields> for FcvtInt {
 
 impl FcvtInt {
     fn fields(&self) -> Fields {
-        Fields { rn: self.rn, rd: self.rd, from: self.from, round: self.round, signed: self.signed, ..Fields::default() }
+        Fields { rn: self.rn, rd: self.rd, from: self.from, round: self.round, signed: self.signed }
     }
 }
 

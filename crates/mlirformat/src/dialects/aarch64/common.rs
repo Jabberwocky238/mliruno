@@ -6,7 +6,8 @@ use alloc::vec::Vec;
 
 use mlircontext::{Attribute, NamedAttr, Operation, Str, Type, ValueId};
 
-use super::reg::{FpSize, Fpr, Gpr, R31};
+use super::reg::{DataKind, DataReg, FpSize, Fpr, Gpr, R31};
+use super::symbol::Symbol;
 use crate::{AsmCursor, Cursor, ParseError, PrintError, Printer, SsaCfg};
 
 /// 整数属性 `name`
@@ -155,10 +156,19 @@ pub(super) fn asm_imm_width(p: &mut AsmCursor<'_>, wide: bool) -> Result<u64, Pa
 
 /// IR 文字统一形式：` %a, %b [k = v, ..] : ta, tb -> tr, ..`（没有 operand 时为 ` [..] : -> tr`）
 pub(super) fn ir_print(ssa: &SsaCfg<'_>, p: &Printer<'_>, operands: &[ValueId], attrs: &[(&str, i128)], results: &[Type<'_>]) -> String {
+    ir_print_sym(ssa, p, operands, None, attrs, results)
+}
+
+/// 同 [`ir_print`]，operand 之后可跟一个符号：` %a, @foo+8 [k = v] : ta -> tr`
+pub(super) fn ir_print_sym(ssa: &SsaCfg<'_>, p: &Printer<'_>, operands: &[ValueId], sym: Option<&Symbol>, attrs: &[(&str, i128)], results: &[Type<'_>]) -> String {
     let mut out = String::new();
     for (i, v) in operands.iter().enumerate() {
         out.push_str(if i == 0 { " " } else { ", " });
         out.push_str(&p.value(*v));
+    }
+    if let Some(s) = sym {
+        out.push_str(if operands.is_empty() { " " } else { ", " });
+        out.push_str(&s.ir());
     }
     if !attrs.is_empty() {
         out.push_str(" [");
@@ -235,6 +245,85 @@ pub(super) fn ir_parse<'a>(ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>, operand
         p.types()?
     };
     Ok(IrParts { operands: vs, attrs: values, results })
+}
+
+/// [`ir_parse_opt`] 读出的各部分：`attrs` 与给定的名字一一对应，没写的为 `None`
+pub(super) struct IrOpt<'a> {
+    pub(super) operands: Vec<ValueId>,
+    pub(super) symbol: Option<Symbol>,
+    pub(super) attrs: Vec<Option<i128>>,
+    pub(super) results: Vec<Type<'a>>,
+}
+
+/// 读 [`ir_print_sym`] 的形式：`operands` 个 operand、可选的 `, @sym`、可省略的属性（只认 `names` 里的，次序不限）
+pub(super) fn ir_parse_opt<'a>(ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>, operands: usize, names: &[&str]) -> Result<IrOpt<'a>, ParseError> {
+    let mut vs = Vec::with_capacity(operands);
+    for i in 0..operands {
+        if i > 0 {
+            p.expect(",")?;
+        }
+        vs.push(p.value(ssa)?);
+    }
+    let symbol = if (operands == 0 && p.at(b'@')) || (operands > 0 && p.eat(",")) { Some(Symbol::ir_parse(p)?) } else { None };
+    let mut attrs = alloc::vec![None; names.len()];
+    if p.eat("[") {
+        loop {
+            let k = p.ident()?;
+            let Some(i) = names.iter().position(|n| *n == k) else { return p.err(format!("未知属性 `{k}`")) };
+            if attrs[i].is_some() {
+                return p.err(format!("属性 `{k}` 重复"));
+            }
+            p.expect("=")?;
+            let neg = p.eat("-");
+            let v = p.number::<i128>()?;
+            attrs[i] = Some(if neg { -v } else { v });
+            if !p.eat(",") {
+                break;
+            }
+        }
+        p.expect("]")?;
+    }
+    p.expect(":")?;
+    for (i, &v) in vs.iter().enumerate() {
+        if i > 0 {
+            p.expect(",")?;
+        }
+        let t = p.ty()?;
+        p.typed(ssa, v, t);
+    }
+    p.expect("->")?;
+    let results = if p.eat("(") {
+        p.expect(")")?;
+        Vec::new()
+    } else {
+        p.types()?
+    };
+    Ok(IrOpt { operands: vs, symbol, attrs, results })
+}
+
+/// 值 `v` 的访存数据寄存器，按 `kind` 读（编号取自值的类型，种类须一致，宽度由 op 决定）
+pub(super) fn data_read(ssa: &SsaCfg<'_>, v: ValueId, kind: DataKind, op: &str) -> Result<DataReg, PrintError> {
+    let r = DataReg::try_from(ssa.value_type(v) as &Type<'_>).map_err(|()| PrintError::new(format!("{op}: 数据不是寄存器")))?;
+    if r.kind().is_fp() != kind.is_fp() {
+        return Err(PrintError::new(format!("{op}: 数据寄存器的种类（通用 / 浮点）与 op 不符")));
+    }
+    Ok(DataReg::with(kind, r.num()))
+}
+
+/// 数据寄存器的物理编号；虚拟寄存器报错
+pub(super) fn dphys(r: DataReg, op: &str) -> Result<u32, PrintError> {
+    r.num().map(u32::from).ok_or_else(|| PrintError::new(format!("{op}: 虚拟寄存器尚未分配")))
+}
+
+/// 数据寄存器的汇编名；虚拟寄存器报错
+pub(super) fn dname(r: DataReg, op: &str) -> Result<String, PrintError> {
+    r.asm_name().ok_or_else(|| PrintError::new(format!("{op}: 虚拟寄存器尚未分配")))
+}
+
+/// 汇编里读一个数据寄存器名（通用或浮点 / SIMD）
+pub(super) fn asm_data(p: &mut AsmCursor<'_>) -> Result<DataReg, ParseError> {
+    let w = p.word()?;
+    DataReg::from_asm(w).map_or_else(|| p.err(format!("寄存器 `{w}` 无效")), Ok)
 }
 
 /// 期待的结果类型：一个通用寄存器（`flags` 时再跟一个 NZCV）

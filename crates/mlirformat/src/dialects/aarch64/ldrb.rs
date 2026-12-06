@@ -1,4 +1,4 @@
-//! `aarch64.ldrb`：字节取数（零扩展）（无符号偏移），`ldrb <Rt>, [<Xn|SP>{, #imm}]`。
+//! `aarch64.ldrb`：LDRB（偏移），取字节（零扩展），`ldrb <Rt>, [<Xn|SP>{, #imm | , :lo12:sym}]`，不缩放时 `ldurb`。
 //!
 //! 编码与共用实现见 `ldst_imm.rs`。
 
@@ -6,44 +6,36 @@ use alloc::string::String;
 
 use mlircontext::{Context, Op, Operation, OperationState, ValueId};
 
-use super::ldst_imm::{Fields, Form, Mode, Variant};
-use super::reg::Gpr;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McOut, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, ParseError, PrintError, Printer, SsaCfg};
+use super::ldst_imm::{Fields, Form};
+use super::ldst_imm::{Access, Mode};
+use super::reg::{DataKind, DataReg};
+use super::symbol::Lo12;
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
 
-/// LDRB（无符号偏移）
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+/// LDRB（偏移）：取字节（零扩展）
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Ldrb {
+    /// 取到的 Rt（通用寄存器编号 31 为零寄存器）
+    pub rt: DataReg,
     /// 基址 Rn（编号 31 为 SP）
     pub rn: ValueId,
-    /// 取到的 Rt 的寄存器（W；编号 31 为零寄存器）
-    pub rt: Gpr,
-    /// 字节偏移
-    pub offset: i64,
+    /// 字节偏移，或 `:lo12:` 符号
+    pub offset: Lo12,
+    /// 偏移也能缩放时强制用不缩放编码（`ldur` 一类）
+    pub unscaled: bool,
 }
 
-const FORM: Form = Form {
-    op: "aarch64.ldrb",
-    mnemonic: "ldrb",
-    unscaled: "ldurb",
-    store: false,
-    variants: &[Variant { size: 0, opc: 1, wide: false }],
-    mode: Mode::Uimm,
-};
+const FORM: Form = Form { op: "aarch64.ldrb", mnemonic: "ldrb", unscaled: "ldurb", store: false, variants: &[Access { size: 0, opc: 1, kind: DataKind::W }], mode: Mode::Offset };
 
 impl From<Fields> for Ldrb {
     fn from(f: Fields) -> Self {
-        Self { rn: f.rn, rt: f.rt, offset: f.offset }
+        Self { rt: f.rt, rn: f.rn, offset: f.offset, unscaled: f.unscaled }
     }
 }
 
 impl Ldrb {
     fn fields(&self) -> Fields {
-        Fields {
-            rn: self.rn,
-            rt: self.rt,
-            offset: self.offset,
-            ..Fields::default()
-        }
+        Fields { rt: self.rt, rn: self.rn, offset: self.offset.clone(), unscaled: self.unscaled, ..Fields::default() }
     }
 }
 
@@ -77,7 +69,7 @@ impl IRPrint for Ldrb {
 }
 
 impl<'a> AsmParse<'a> for Ldrb {
-    const MNEMONICS: &'static [&'static str] = &["ldrb"];
+    const MNEMONICS: &'static [&'static str] = &["ldrb", "ldurb"];
 
     fn asm_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
         FORM.asm_parse(ssa, p).map(Self::from)
@@ -91,7 +83,7 @@ impl AsmPrint for Ldrb {
 }
 
 impl<'a> MCParse<'a> for Ldrb {
-    const MATCH: &'static [(u64, u64)] = &[FORM.pattern(0)];
+    const MATCH: &'static [(u64, u64)] = &[FORM.pattern(0), FORM.pattern(1)];
 
     fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
         FORM.mc_parse(ssa, p).map(Self::from)
@@ -100,8 +92,7 @@ impl<'a> MCParse<'a> for Ldrb {
 
 impl MCPrint for Ldrb {
     fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
-        out.bytes(&FORM.mc_print(&self.fields(), ssa)?);
-        Ok(())
+        FORM.mc_print(&self.fields(), ssa, out)
     }
 }
 
@@ -113,11 +104,14 @@ mod tests {
     /// 参考编码来自 llvm-mc -triple=aarch64 -show-encoding
     #[test]
     fn encodings() {
-        check_asm_mc::<Ldrb>(&[("ldrb w10, [x11, #1]", 0x3940_056A)]);
+        check_asm_mc::<Ldrb>(&[
+            ("ldrb w10, [x11, #1]", 0x3940_056A),
+            ("ldurb w4, [x5, #255]", 0x384F_F0A4),
+        ]);
     }
 
     #[test]
     fn rejects() {
-        rejects_asm::<Ldrb>(&["ldrb w0, [x1, #-1]", "ldrb w0, [w1]", "ldrb w0, [x1, #8]!", "ldrb x0, [x1]"]);
+        rejects_asm::<Ldrb>(&["ldrb w0, [x1, #-257]", "ldrb w0, [w1]", "ldrb w0, [x1, #8]!", "ldurb w0, [x1, #256]", "ldurb w0, [x1], #1", "ldurb w0, [x1, :lo12:foo]", "ldrb w0, [x1, :lo12:]", "ldrb x0, [x1]", "ldurb x0, [x1]"]);
     }
 }

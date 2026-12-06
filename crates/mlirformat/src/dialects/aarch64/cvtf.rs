@@ -33,7 +33,7 @@ impl From<Fields> for Cvtf {
 
 impl Cvtf {
     fn fields(&self) -> Fields {
-        Fields { rn: self.rn, rd: self.rd, wide: self.wide, signed: self.signed, ..Fields::default() }
+        Fields { rn: self.rn, rd: self.rd, wide: self.wide, signed: self.signed }
     }
 }
 
