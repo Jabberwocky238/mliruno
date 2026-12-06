@@ -487,6 +487,54 @@ fn implicit_operands() {
     assert!(ds.parse(&ctx, &bad, &moremath::ThreadSingle).is_err());
 }
 
+/// RV32（`Riscv::rv32` + C / Zba / Zbb / Zbs 的 RV32 注册）：整段汇编编码逐字节同 llvm-mc
+/// （-triple=riscv32 -mattr=+c,+f,+zba,+zbb,+zbs -show-encoding）；机器码读回得到压缩 op；
+/// RV64 独有的 op 读不进；`jal foo` 压成 `c.jal`，fixup `rvc_jump`
+#[test]
+fn rv32() {
+    let asm = "slli a0, a0, 31\nsrli s0, s0, 3\nsrai a1, a1, 7\nslli a0, a1, 31\nflw fa0, 8(a1)\nfsw fa0, 8(sp)\nflw fa1, 4(sp)\nlw a0, 4(a1)\nsw a0, 4(sp)\njal 2046\njal t0, 8\naddi a0, a0, 1\nsh1add a0, a1, a2\nrev8 a0, a1\nzext.h a0, a1\nrori a0, a1, 31\nbseti a0, a1, 31\nbexti a0, a1, 3\ncsrr a0, mstatus\n";
+    let expect: &[u8] = &[0x7E, 0x05, 0x0D, 0x80, 0x9D, 0x85, 0x13, 0x95, 0xF5, 0x01, 0x88, 0x65, 0x2A, 0xE4, 0x92, 0x65, 0xC8, 0x41, 0x2A, 0xC2, 0xFD, 0x2F, 0xEF, 0x02, 0x80, 0x00, 0x05, 0x05, 0x33, 0xA5, 0xC5, 0x20, 0x13, 0xD5, 0x85, 0x69, 0x33, 0xC5, 0x05, 0x08, 0x13, 0xD5, 0xF5, 0x61, 0x13, 0x95, 0xF5, 0x29, 0x13, 0xD5, 0x35, 0x48, 0x73, 0x25, 0x00, 0x30];
+    let ctx = Context::new();
+    let mut rv = Riscv::rv32();
+    rv.register_c_rv32().register_zba_rv32().register_zbb_rv32().register_zbs_rv32();
+    let ds = dialects_with(rv);
+    let mut ssa = SsaCfg::new();
+    let r = in_func(&mut ssa, |s, r| {
+        ds.parse_asm("riscv", &ctx, s, r, asm).unwrap();
+    });
+    assert_eq!(mc_bytes(&ds, &ctx, &ssa, r), expect);
+    assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), asm);
+
+    let ir = ds.print(&ctx, &ssa, false, &moremath::ThreadSingle);
+    let back = ds.parse(&ctx, &ir, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    assert_eq!(mc_bytes(&ds, &ctx, &back, func_body(&back)), expect);
+
+    // 机器码读回：16 位的是各自的压缩 op（c.jal 与 RV64 的 c.addiw、c.flw 与 c.ld 同编码）
+    let casm = "c.slli a0, 31\nc.srli s0, 3\nc.srai a1, 7\nslli a0, a1, 31\nc.flw fa0, 8(a1)\nc.fswsp fa0, 8(sp)\nc.flwsp fa1, 4(sp)\nc.lw a0, 4(a1)\nc.swsp a0, 4(sp)\nc.jal 2046\njal t0, 8\nc.addi a0, 1\nsh1add a0, a1, a2\nrev8 a0, a1\nzext.h a0, a1\nrori a0, a1, 31\nbseti a0, a1, 31\nbexti a0, a1, 3\ncsrr a0, mstatus\n";
+    let mut m = SsaCfg::new();
+    let mr = m.create_region();
+    ds.parse_mc("riscv", &ctx, &mut m, mr, expect).unwrap();
+    assert_eq!(ds.print_asm(&ctx, &m, mr).unwrap(), casm);
+    assert_eq!(mc_bytes(&ds, &ctx, &m, mr), expect);
+
+    // RV64 独有的读不进；移位量 32 以上不行
+    for bad in ["ld a0, 0(a1)\n", "addiw a0, a0, 1\n", "slli a0, a1, 32\n", "add.uw a0, a1, a2\n", "c.addiw a0, 1\n"] {
+        let mut f = SsaCfg::new();
+        let fr = f.create_region();
+        assert!(ds.parse_asm("riscv", &ctx, &mut f, fr, bad).is_err(), "{bad}");
+    }
+
+    // 符号目标：同 llvm-mc 压成 c.jal，fixup rvc_jump
+    let mut f = SsaCfg::new();
+    let fr = in_func(&mut f, |s, r| {
+        ds.parse_asm("riscv", &ctx, s, r, "jal foo\n").unwrap();
+    });
+    let (bytes, fixups) = ds.print_mc(&ctx, &f, fr).unwrap().into_parts();
+    assert_eq!(bytes, [0x01, 0x20]);
+    let got: Vec<_> = fixups.iter().map(|x| (x.insn, crate::Fixups::name(&RiscvFixups, x.kind).unwrap(), x.target.clone())).collect();
+    assert_eq!(got, [(0, "rvc_jump", Target::Symbol("foo".into()))]);
+}
+
 /// 立即数可带正号（同 llvm-mc）：`+4(x3)`、`+0x3`
 #[test]
 fn plus_sign() {

@@ -22,7 +22,7 @@ pub struct Slli {
     pub shamt: u8,
 }
 
-const FORM: Form = Form { op: "riscv.slli", mnemonic: "slli", funct3: 1, arith: false, word: false, rvc: &[Rvc::Slli] };
+const FORM: Form = Form { op: "riscv.slli", mnemonic: "slli", funct3: 1, arith: false, rv32: false, rvc: &[Rvc::Slli] };
 
 impl From<Fields> for Slli {
     fn from(f: Fields) -> Self {

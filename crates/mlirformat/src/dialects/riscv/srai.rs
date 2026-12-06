@@ -22,7 +22,7 @@ pub struct Srai {
     pub shamt: u8,
 }
 
-const FORM: Form = Form { op: "riscv.srai", mnemonic: "srai", funct3: 5, arith: true, word: false, rvc: &[Rvc::Srai] };
+const FORM: Form = Form { op: "riscv.srai", mnemonic: "srai", funct3: 5, arith: true, rv32: false, rvc: &[Rvc::Srai] };
 
 impl From<Fields> for Srai {
     fn from(f: Fields) -> Self {

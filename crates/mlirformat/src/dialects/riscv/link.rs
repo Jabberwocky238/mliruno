@@ -2,6 +2,7 @@
 //!
 //! ```text
 //! jal    imm[20|10:1|11|19:12] rd 1101111                  rd ≠ x0（rd = x0 是块跳转 `j`，见 `jump.rs`）
+//! c.jal  001 imm[11|4|9:8|10|6|7|3:1|5] 01                 16 位（C 扩展，只在 RV32），链接寄存器为 ra，±2KB
 //! jalr   imm[11:0] rs1 000 rd 1100111                       rd ≠ x0
 //! jr     imm[11:0] rs1 000 00000 1100111                    jalr x0：间接跳转，终结 op，没有 successor
 //! call   auipc ra, 0 ; jalr ra, 0(ra)                       8 字节，fixup `call`（登记在 auipc 上）；只从汇编 / IR 来
@@ -12,7 +13,8 @@
 //! - 汇编（按 llvm-mc）：rd 为 `ra` 时省略（`jalr` 偏移是符号时不省）：`jal foo`、`jalr a0`、`jalr 4(a0)`；否则 `jal t0, foo`、`jalr t0, a0`、`jalr t0, 8(a0)`；
 //!   `jr a0`、`jr 4(a0)`、`ret`（`jr ra`）。`call foo` / `tail foo` 读回机器码得到 `auipc` + `jalr` / `jr` 两个 op。
 //! - IR 文字：`jal` ` @foo : -> !riscv.x<1>` / ` [offset = 8] : -> ..`；`jalr` ` %rs1 [offset = 4] : !riscv.x<10> -> !riscv.x<1>`；
-//! - 压缩编码（C 扩展，见 `rvc.rs`；对应的压缩 op 注册了才压）：偏移为 0 的 `jr` → `c.jr`、`jalr ra` → `c.jalr`。
+//! - 压缩编码（C 扩展，见 `rvc.rs`；对应的压缩 op 注册了才压）：偏移为 0 的 `jr` → `c.jr`、`jalr ra` → `c.jalr`；
+//!   RV32 上 `jal ra` → `c.jal`（同 llvm-mc：偏移放得进就压，目标是符号时也压，fixup `rvc_jump`）。
 //!   `jr` ` %rs1 [offset = 0] : !riscv.x<1> -> ()`；`call` ` @foo : -> !riscv.x<1>`；`tail` ` @foo : -> ()`
 //! - 隐式读写（同 LLVM MIR 的 `implicit $x10` / `implicit-def $x10`）：返回值、调用参数、调用破坏的寄存器。
 //!   隐式读是 operand 的最后一组，IR 写作 ` implicit(%a0, %a1)`（类型列在最后）；隐式写是结果的最后一组，类型须为物理寄存器
@@ -26,9 +28,9 @@ use alloc::vec::Vec;
 use mlircontext::{Operation, OperationState, Part, Type, ValueId};
 
 use super::common::{IrParts, IrRef, asm_gpr, enc_i, gpr_of, imm_i, ir_parse, ir_print_lo, name, phys, rd_of, rs1_of};
-use super::fixups::{CALL, JAL, check_offset, dec_j, enc_j};
+use super::fixups::{CALL, JAL, RVC_JUMP, check_offset, dec_j, enc_j};
 use super::reg::{AnyReg, Gpr};
-use super::rvc::{self, Ops, Rvc};
+use super::rvc::{self, L_J, Ops, Rvc};
 use super::symbol::{Lo12, PcRel, Symbol};
 use crate::{AsmCursor, AsmPrinter, Cursor, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg, Target};
 
@@ -36,6 +38,8 @@ use crate::{AsmCursor, AsmPrinter, Cursor, McCursor, McOut, ParseError, PrintErr
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Kind {
     Jal,
+    /// `c.jal`（RV32）
+    CJal,
     Jalr,
     Jr,
     Call,
@@ -75,12 +79,22 @@ const JALR_RA: u32 = 0x0000_80E7;
 const AUIPC_T1: u32 = 0x0000_0317;
 /// `jalr zero, 0(t1)`
 const JR_T1: u32 = 0x0003_0067;
+/// `c.jal` 的固定位（掩码，值）
+const C_JAL: (u16, u16) = (0xE003, 0x2001);
+/// `c.jal` 的 op 名
+const C_JAL_OP: &str = "riscv.c_jal";
+
+/// `c.jal` 的位移放得进（±2KB，偶数）
+fn c_jal_fits(off: i64) -> bool {
+    rvc::gather(L_J, rvc::scatter(L_J, off), true) == off
+}
 
 impl Form {
     /// （掩码，固定位）
     const fn mask_bits(&self) -> (u32, u32) {
         match self.kind {
             Kind::Jal => (0x7F, 0x6F),
+            Kind::CJal => (C_JAL.0 as u32, C_JAL.1 as u32),
             Kind::Jalr => (0x707F, 0x67),
             Kind::Jr => (0x7FFF, 0x67),
             Kind::Call | Kind::Tail => (0, 0),
@@ -91,6 +105,7 @@ impl Form {
     pub(super) const fn patterns(&self) -> &'static [(u64, u64)] {
         match self.kind {
             Kind::Jal => &[(0x7F, 0x6F)],
+            Kind::CJal => &[(C_JAL.0 as u64, C_JAL.1 as u64)],
             Kind::Jalr => &[(0x707F, 0x67)],
             Kind::Jr => &[(0x7FFF, 0x67)],
             Kind::Call | Kind::Tail => &[],
@@ -187,7 +202,7 @@ impl Form {
             }
             f.target = match (symbol, attrs[0]) {
                 (Some(s), None) => PcRel::Symbol(s),
-                (None, Some(v)) if self.kind == Kind::Jal => PcRel::Offset(v),
+                (None, Some(v)) if matches!(self.kind, Kind::Jal | Kind::CJal) => PcRel::Offset(v),
                 _ => return p.err(if self.pseudo() { "应为一个符号" } else { "应为 `offset` 或一个符号" }),
             };
         }
@@ -262,6 +277,15 @@ impl Form {
                 }
                 None
             }
+            (Kind::CJal, "c.jal") => {
+                f.target = PcRel::asm_parse(p)?;
+                if let PcRel::Offset(o) = f.target
+                    && !c_jal_fits(o)
+                {
+                    return p.err("c.jal 的位移超出 ±2KB 或不是偶数");
+                }
+                None
+            }
             (Kind::Call, "call") | (Kind::Tail, "tail") => {
                 f.target = PcRel::Symbol(Symbol::asm_parse(p)?);
                 None
@@ -311,6 +335,7 @@ impl Form {
         };
         Ok(match self.kind {
             Kind::Jal => format!("jal {rd}{}", self.jal_target(f)?),
+            Kind::CJal => format!("c.jal {}", self.jal_target(f)?),
             Kind::Call => format!("call {}", f.target.asm()),
             Kind::Tail => format!("tail {}", f.target.asm()),
             Kind::Jalr => format!("jalr {rd}{}", base(f)?),
@@ -321,15 +346,45 @@ impl Form {
 
     fn jal_target(&self, f: &Fields) -> Result<String, PrintError> {
         if let PcRel::Offset(o) = f.target {
-            check_offset(o, 21).map_err(|e| PrintError::new(format!("{}: {e}", self.op)))?;
+            if self.kind == Kind::CJal {
+                if !c_jal_fits(o) {
+                    return Err(PrintError::new(format!("{}: 位移 {o} 超出 ±2KB 或不是偶数", self.op)));
+                }
+            } else {
+                check_offset(o, 21).map_err(|e| PrintError::new(format!("{}: {e}", self.op)))?;
+            }
         }
         Ok(f.target.asm())
+    }
+
+    /// `c.jal` 的 16 位字与 fixup（目标是符号时）
+    fn c_jal(&self, f: &Fields, out: &mut McOut) -> Result<(), PrintError> {
+        match &f.target {
+            PcRel::Offset(o) => {
+                self.jal_target(f)?;
+                out.u16_le(C_JAL.1 | rvc::scatter(L_J, *o));
+            }
+            PcRel::Symbol(s) => {
+                out.u16_le(C_JAL.1);
+                out.fixup(0, RVC_JUMP, Target::Symbol(s.name.clone()), s.addend);
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn mc_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Fields, ParseError> {
         let (mask, bits) = self.mask_bits();
         if self.pseudo() {
             return p.err("call / tail 读回机器码是 auipc + jalr / jr");
+        }
+        if self.kind == Kind::CJal {
+            let w = p.peek_u64_le() as u16;
+            if w & C_JAL.0 != C_JAL.1 || p.peek_bytes().len() < 2 {
+                return p.err("不是 c.jal 的编码");
+            }
+            p.advance(2);
+            p.def_reg(Gpr::RA.def_unit());
+            return Ok(Fields { rd: Gpr::RA, target: PcRel::Offset(rvc::gather(L_J, w, true)), ..Fields::default() });
         }
         let Some(w) = p.peek_u32_le() else { return p.err("不足 4 字节") };
         if w & mask != bits {
@@ -373,10 +428,20 @@ impl Form {
                 out.u32_le(JR_T1);
                 out.fixup(0, CALL, Target::Symbol(s.name.clone()), s.addend);
             }
+            Kind::CJal => {
+                if f.rd != Gpr::RA {
+                    return Err(PrintError::new(format!("{}: 链接寄存器只能是 ra", self.op)));
+                }
+                self.c_jal(f, out)?;
+            }
             Kind::Jal => {
                 let rd = phys(f.rd, self.op)?;
                 if rd == 0 {
                     return Err(PrintError::new(format!("{}: rd 不能是 x0", self.op)));
+                }
+                // 注册了 c.jal（RV32 的 C 扩展）：链接寄存器为 ra、偏移放得进或是符号就压
+                if f.rd == Gpr::RA && out.has_op(C_JAL_OP) && !matches!(f.target, PcRel::Offset(o) if !c_jal_fits(o)) {
+                    return self.c_jal(f, out);
                 }
                 match &f.target {
                     PcRel::Offset(o) => {

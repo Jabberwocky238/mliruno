@@ -1,9 +1,10 @@
-//! 立即数移位一族的共用实现：`slli`、`srli`、`srai`（移位量 6 位），`slliw`、`srliw`、`sraiw`（5 位）。不是 op。
+//! 立即数移位一族的共用实现：`slli`、`srli`、`srai`（移位量 6 位），RV32 的 `slli_rv32`、`srli_rv32`、`srai_rv32`
+//! （5 位，其余编码相同）。不是 op。
 //!
 //! ```text
 //! 31    26 25  20 19 15 14  12 11  7 6      0
 //!   funct6  shamt   rs1  funct3   rd   0010011      funct6：000000 逻辑，010000 算术
-//!  funct7   shamt   rs1  funct3   rd   0011011      `*w`：shamt 5 位
+//!  funct7   shamt   rs1  funct3   rd   0010011      RV32：shamt 5 位
 //! ```
 //!
 //! - IR 文字：` %rs1 [shamt = 3] : !riscv.x<11> -> !riscv.x<10>`
@@ -27,8 +28,8 @@ pub(super) struct Form {
     pub(super) funct3: u32,
     /// 算术右移
     pub(super) arith: bool,
-    /// `*w`：移位量 5 位、opcode 0011011
-    pub(super) word: bool,
+    /// RV32：移位量 5 位（opcode 不变）
+    pub(super) rv32: bool,
     /// 压缩形式（`slli` → `c.slli`，`srli` / `srai` → `c.srli` / `c.srai`；移位量不为 0）
     pub(super) rvc: &'static [Rvc],
 }
@@ -43,16 +44,16 @@ pub(super) struct Fields {
 
 impl Form {
     const fn bits(&self) -> u32 {
-        (self.arith as u32) << 30 | self.funct3 << 12 | if self.word { 0x1B } else { 0x13 }
+        (self.arith as u32) << 30 | self.funct3 << 12 | 0x13
     }
 
     const fn mask(&self) -> u32 {
-        if self.word { 0xFE00_707F } else { 0xFC00_707F }
+        if self.rv32 { 0xFE00_707F } else { 0xFC00_707F }
     }
 
     /// 移位量的上界（不含）
     const fn limit(&self) -> u8 {
-        if self.word { 32 } else { 64 }
+        if self.rv32 { 32 } else { 64 }
     }
 
     pub(super) const fn pattern(&self) -> (u64, u64) {

@@ -8,6 +8,7 @@ use mlircontext::{Context, Op, Operation, OperationState, ValueId};
 
 use super::ldst::{Fields, Form};
 use super::reg::Fpr;
+use super::rvc::Rvc;
 use super::symbol::Lo12;
 use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
 
@@ -22,7 +23,7 @@ pub struct Flw {
     pub offset: Lo12,
 }
 
-const FORM: Form = Form { op: "riscv.flw", mnemonic: "flw", funct3: 2, store: false, fp: true, rvc: &[] };
+const FORM: Form = Form { op: "riscv.flw", mnemonic: "flw", funct3: 2, store: false, fp: true, rvc: &[Rvc::Flw, Rvc::Flwsp] };
 
 impl From<Fields<Fpr>> for Flw {
     fn from(f: Fields<Fpr>) -> Self {
@@ -95,7 +96,7 @@ impl MCPrint for Flw {
 
 #[cfg(test)]
 mod tests {
-    use super::super::test_util::{check_asm_mc, rejects_asm};
+    use super::super::test_util::{check_asm_mc, check_rvc_rv32, rejects_asm};
     use super::*;
 
     /// 参考编码来自 llvm-mc -triple=riscv64 -mattr=+m,+a,+f,+d -show-encoding
@@ -111,5 +112,17 @@ mod tests {
     #[test]
     fn rejects() {
         rejects_asm::<Flw>(&["flw a0, 8(a1)", "flw fa0, 2048(a1)"]);
+    }
+
+    /// C 扩展（RV32）：参考编码来自 llvm-mc -triple=riscv32 -mattr=+c,+f -show-encoding
+    #[test]
+    fn compressed_rv32() {
+        check_rvc_rv32::<Flw>(&[
+            ("flw fa0, 8(a1)", &[0x88, 0x65]),
+            ("flw fa0, 8(sp)", &[0x22, 0x65]),
+            ("flw fa0, 124(a1)", &[0xE8, 0x7D]),
+            ("flw fa0, 128(a1)", &[0x07, 0xA5, 0x05, 0x08]),
+            ("flw ft0, 8(a1)", &[0x07, 0xA0, 0x85, 0x00]),
+        ]);
     }
 }

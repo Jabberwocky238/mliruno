@@ -98,7 +98,7 @@ impl MCPrint for Jal {
 
 #[cfg(test)]
 mod tests {
-    use super::super::test_util::{check_asm_mc, rejects_asm};
+    use super::super::test_util::{check_asm_mc, check_rvc_rv32, rejects_asm};
     use super::*;
 
     /// 参考编码来自 llvm-mc -triple=riscv64 -mattr=+m -show-encoding
@@ -113,5 +113,15 @@ mod tests {
     #[test]
     fn rejects() {
         rejects_asm::<Jal>(&["jal zero, 16", "jal ra, 3"]);
+    }
+
+    /// C 扩展（RV32）：参考编码来自 llvm-mc -triple=riscv32 -mattr=+c,+f -show-encoding
+    #[test]
+    fn compressed_rv32() {
+        check_rvc_rv32::<Jal>(&[
+            ("jal 2046", &[0xFD, 0x2F]),
+            ("jal 2048", &[0xEF, 0x00, 0x10, 0x00]),
+            ("jal t0, 8", &[0xEF, 0x02, 0x80, 0x00]),
+        ]);
     }
 }

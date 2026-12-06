@@ -51,6 +51,15 @@ pub(super) enum Rvc {
     Fsdsp,
     Swsp,
     Sdsp,
+    // 以下只在 RV32（与上面 RV64 的某些形式同编码）
+    Flw,
+    Fsw,
+    Flwsp,
+    Fswsp,
+    /// 移位量 5 位（RV32：shamt[5] 须为 0）
+    Slli32,
+    Srli32,
+    Srai32,
 }
 
 /// 展开后的操作数（物理编号；用不到的为 0）
@@ -87,6 +96,8 @@ const L_ADDI4SPN: Layout = &[(5, 4, 11), (9, 6, 7), (2, 2, 6), (3, 3, 5)];
 const L_D: Layout = &[(5, 3, 10), (7, 6, 5)];
 const L_W: Layout = &[(5, 3, 10), (2, 2, 6), (6, 6, 5)];
 const L_CI: Layout = &[(5, 5, 12), (4, 0, 2)];
+/// RV32 的 5 位移位量（位 12 固定为 0）
+const L_SH5: Layout = &[(4, 0, 2)];
 const L_ADDI16SP: Layout = &[(9, 9, 12), (4, 4, 6), (6, 6, 5), (8, 7, 3), (5, 5, 2)];
 const L_DSP: Layout = &[(5, 5, 12), (4, 3, 5), (8, 6, 2)];
 const L_WSP: Layout = &[(5, 5, 12), (4, 2, 4), (7, 6, 2)];
@@ -181,12 +192,21 @@ impl Rvc {
             Self::Fsdsp => "c.fsdsp",
             Self::Swsp => "c.swsp",
             Self::Sdsp => "c.sdsp",
+            Self::Flw => "c.flw",
+            Self::Fsw => "c.fsw",
+            Self::Flwsp => "c.flwsp",
+            Self::Fswsp => "c.fswsp",
+            Self::Slli32 => "c.slli",
+            Self::Srli32 => "c.srli",
+            Self::Srai32 => "c.srai",
         }
     }
 
     /// 这种形式的 op 的完整名（`c.addi` → `riscv.c_addi`）
+    /// RV32 的移位与 RV64 同助记符，op 名加 `_rv32`
     pub(super) fn op_name(self) -> String {
-        format!("riscv.{}", self.mnemonic().replace('.', "_"))
+        let suffix = if matches!(self, Self::Slli32 | Self::Srli32 | Self::Srai32) { "_rv32" } else { "" };
+        format!("riscv.{}{suffix}", self.mnemonic().replace('.', "_"))
     }
 
     /// 固定位（掩码，值）
@@ -226,6 +246,13 @@ impl Rvc {
             Self::Fsdsp => (0xE003, 0xA002),
             Self::Swsp => (0xE003, 0xC002),
             Self::Sdsp => (0xE003, 0xE002),
+            Self::Flw => (0xE003, 0x6000),
+            Self::Fsw => (0xE003, 0xE000),
+            Self::Flwsp => (0xE003, 0x6002),
+            Self::Fswsp => (0xE003, 0xE002),
+            Self::Slli32 => (0xF003, 0x0002),
+            Self::Srli32 => (0xFC03, 0x8001),
+            Self::Srai32 => (0xFC03, 0x8401),
         }
     }
 
@@ -240,14 +267,15 @@ impl Rvc {
         match self {
             Self::Addi4spn => (L_ADDI4SPN, false),
             Self::Fld | Self::Ld | Self::Fsd | Self::Sd => (L_D, false),
-            Self::Lw | Self::Sw => (L_W, false),
+            Self::Lw | Self::Sw | Self::Flw | Self::Fsw => (L_W, false),
+            Self::Slli32 | Self::Srli32 | Self::Srai32 => (L_SH5, false),
             Self::Nop | Self::Addi | Self::Addiw | Self::Li | Self::Andi | Self::Lui => (L_CI, true),
             Self::Srli | Self::Srai | Self::Slli => (L_CI, false),
             Self::Addi16sp => (L_ADDI16SP, true),
             Self::Fldsp | Self::Ldsp => (L_DSP, false),
-            Self::Lwsp => (L_WSP, false),
+            Self::Lwsp | Self::Flwsp => (L_WSP, false),
             Self::Fsdsp | Self::Sdsp => (L_SDSP, false),
-            Self::Swsp => (L_SWSP, false),
+            Self::Swsp | Self::Fswsp => (L_SWSP, false),
             _ => (&[], false),
         }
     }
@@ -259,15 +287,15 @@ impl Rvc {
 
     /// 立即数不能为 0
     const fn nonzero_imm(self) -> bool {
-        matches!(self, Self::Addi4spn | Self::Addi | Self::Addi16sp | Self::Lui | Self::Srli | Self::Srai | Self::Slli)
+        matches!(self, Self::Addi4spn | Self::Addi | Self::Addi16sp | Self::Lui | Self::Srli | Self::Srai | Self::Slli | Self::Slli32 | Self::Srli32 | Self::Srai32)
     }
 
     pub(super) const fn shape(self) -> Shape {
         match self {
             Self::Nop | Self::Ebreak => Shape::None,
             Self::Addi4spn => Shape::RdSpImm,
-            Self::Fld | Self::Lw | Self::Ld | Self::Fldsp | Self::Lwsp | Self::Ldsp => Shape::Load,
-            Self::Fsd | Self::Sw | Self::Sd | Self::Fsdsp | Self::Swsp | Self::Sdsp => Shape::Store,
+            Self::Fld | Self::Lw | Self::Ld | Self::Fldsp | Self::Lwsp | Self::Ldsp | Self::Flw | Self::Flwsp => Shape::Load,
+            Self::Fsd | Self::Sw | Self::Sd | Self::Fsdsp | Self::Swsp | Self::Sdsp | Self::Fsw | Self::Fswsp => Shape::Store,
             Self::Sub | Self::Xor | Self::Or | Self::And | Self::Subw | Self::Addw | Self::Mv | Self::Add => Shape::RdRs2,
             Self::Jr | Self::Jalr => Shape::Rs1,
             _ => Shape::RdImm,
@@ -276,7 +304,7 @@ impl Rvc {
 
     /// 数据寄存器（取数的 rd、存数的 rs2）是浮点寄存器
     pub(super) const fn fp_data(self) -> bool {
-        matches!(self, Self::Fld | Self::Fsd | Self::Fldsp | Self::Fsdsp)
+        matches!(self, Self::Fld | Self::Fsd | Self::Fldsp | Self::Fsdsp | Self::Flw | Self::Fsw | Self::Flwsp | Self::Fswsp)
     }
 
     /// 编成 16 位；编不出（寄存器、立即数不合）返回 `None`
@@ -287,25 +315,25 @@ impl Rvc {
         }
         let regs = match self {
             Self::Addi4spn => (o.rs1 == SP).then_some(creg(o.rd)? << 2)?,
-            Self::Fld | Self::Lw | Self::Ld => creg(o.rs1)? << 7 | creg(o.rd)? << 2,
-            Self::Fsd | Self::Sw | Self::Sd => creg(o.rs1)? << 7 | creg(o.rs2)? << 2,
+            Self::Fld | Self::Lw | Self::Ld | Self::Flw => creg(o.rs1)? << 7 | creg(o.rd)? << 2,
+            Self::Fsd | Self::Sw | Self::Sd | Self::Fsw => creg(o.rs1)? << 7 | creg(o.rs2)? << 2,
             Self::Nop => (o.rd == 0 && o.rs1 == 0 && o.imm == 0).then_some(0)?,
-            Self::Addi | Self::Addiw | Self::Slli => (o.rd != 0 && o.rd == o.rs1).then_some(u16::from(o.rd) << 7)?,
+            Self::Addi | Self::Addiw | Self::Slli | Self::Slli32 => (o.rd != 0 && o.rd == o.rs1).then_some(u16::from(o.rd) << 7)?,
             Self::Li => (o.rd != 0 && o.rs1 == 0).then_some(u16::from(o.rd) << 7)?,
             Self::Addi16sp => (o.rd == SP && o.rs1 == SP).then_some(0)?,
             Self::Lui => (o.rd != 0 && o.rd != SP).then_some(u16::from(o.rd) << 7)?,
-            Self::Srli | Self::Srai | Self::Andi => (o.rd == o.rs1).then_some(creg(o.rd)? << 7)?,
+            Self::Srli | Self::Srai | Self::Andi | Self::Srli32 | Self::Srai32 => (o.rd == o.rs1).then_some(creg(o.rd)? << 7)?,
             Self::Sub | Self::Xor | Self::Or | Self::And | Self::Subw | Self::Addw => {
                 (o.rd == o.rs1).then_some(creg(o.rd)? << 7 | creg(o.rs2)? << 2)?
             }
-            Self::Fldsp => (o.rs1 == SP).then_some(u16::from(o.rd) << 7)?,
+            Self::Fldsp | Self::Flwsp => (o.rs1 == SP).then_some(u16::from(o.rd) << 7)?,
             Self::Lwsp | Self::Ldsp => (o.rs1 == SP && o.rd != 0).then_some(u16::from(o.rd) << 7)?,
             Self::Jr => (o.rs1 != 0 && o.rd == 0 && o.imm == 0).then_some(u16::from(o.rs1) << 7)?,
             Self::Jalr => (o.rs1 != 0 && o.rd == 1 && o.imm == 0).then_some(u16::from(o.rs1) << 7)?,
             Self::Mv => (o.rd != 0 && o.rs1 == 0 && o.rs2 != 0).then_some(u16::from(o.rd) << 7 | u16::from(o.rs2) << 2)?,
             Self::Add => (o.rd != 0 && o.rd == o.rs1 && o.rs2 != 0).then_some(u16::from(o.rd) << 7 | u16::from(o.rs2) << 2)?,
             Self::Ebreak => 0,
-            Self::Fsdsp | Self::Swsp | Self::Sdsp => (o.rs1 == SP).then_some(u16::from(o.rs2) << 2)?,
+            Self::Fsdsp | Self::Swsp | Self::Sdsp | Self::Fswsp => (o.rs1 == SP).then_some(u16::from(o.rs2) << 2)?,
         };
         Some(self.fixed().1 | regs | scatter(layout, o.imm))
     }
@@ -324,20 +352,20 @@ impl Rvc {
         let c_lo = ((w >> 2) & 7) as u8 + 8;
         let o = match self {
             Self::Addi4spn => Ops { rd: c_lo, rs1: SP, imm, ..Ops::default() },
-            Self::Fld | Self::Lw | Self::Ld => Ops { rd: c_lo, rs1: c_hi, imm, ..Ops::default() },
-            Self::Fsd | Self::Sw | Self::Sd => Ops { rs1: c_hi, rs2: c_lo, imm, ..Ops::default() },
+            Self::Fld | Self::Lw | Self::Ld | Self::Flw => Ops { rd: c_lo, rs1: c_hi, imm, ..Ops::default() },
+            Self::Fsd | Self::Sw | Self::Sd | Self::Fsw => Ops { rs1: c_hi, rs2: c_lo, imm, ..Ops::default() },
             Self::Nop | Self::Ebreak => Ops::default(),
-            Self::Addi | Self::Addiw | Self::Slli => Ops { rd: r_hi, rs1: r_hi, imm, ..Ops::default() },
+            Self::Addi | Self::Addiw | Self::Slli | Self::Slli32 => Ops { rd: r_hi, rs1: r_hi, imm, ..Ops::default() },
             Self::Li | Self::Lui => Ops { rd: r_hi, imm, ..Ops::default() },
             Self::Addi16sp => Ops { rd: SP, rs1: SP, imm, ..Ops::default() },
-            Self::Srli | Self::Srai | Self::Andi => Ops { rd: c_hi, rs1: c_hi, imm, ..Ops::default() },
+            Self::Srli | Self::Srai | Self::Andi | Self::Srli32 | Self::Srai32 => Ops { rd: c_hi, rs1: c_hi, imm, ..Ops::default() },
             Self::Sub | Self::Xor | Self::Or | Self::And | Self::Subw | Self::Addw => Ops { rd: c_hi, rs1: c_hi, rs2: c_lo, imm: 0 },
-            Self::Fldsp | Self::Lwsp | Self::Ldsp => Ops { rd: r_hi, rs1: SP, imm, ..Ops::default() },
+            Self::Fldsp | Self::Lwsp | Self::Ldsp | Self::Flwsp => Ops { rd: r_hi, rs1: SP, imm, ..Ops::default() },
             Self::Jr => Ops { rs1: r_hi, ..Ops::default() },
             Self::Jalr => Ops { rd: 1, rs1: r_hi, ..Ops::default() },
             Self::Mv => Ops { rd: r_hi, rs2: r_lo, ..Ops::default() },
             Self::Add => Ops { rd: r_hi, rs1: r_hi, rs2: r_lo, imm: 0 },
-            Self::Fsdsp | Self::Swsp | Self::Sdsp => Ops { rs1: SP, rs2: r_lo, imm, ..Ops::default() },
+            Self::Fsdsp | Self::Swsp | Self::Sdsp | Self::Fswsp => Ops { rs1: SP, rs2: r_lo, imm, ..Ops::default() },
         };
         // 保留 / 提示编码：重新编码不得回原字
         (self.encode(&o) == Some(w)).then_some(o)

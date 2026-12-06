@@ -65,10 +65,23 @@ pub(super) fn c_dialects() -> crate::Dialects {
     ds
 }
 
+/// RV32 且注册了 C 扩展的方言集合
+pub(super) fn c_dialects_rv32() -> crate::Dialects {
+    let mut r = super::Riscv::rv32();
+    r.register_c_rv32();
+    let mut ds = crate::Dialects::new();
+    ds.add(r);
+    ds
+}
+
 /// 注册了 C 扩展时的单条编码
 pub(super) fn mc_c<T: MCPrint>(t: &T, ctx: &Context, ssa: &SsaCfg<'_>) -> Result<alloc::vec::Vec<u8>, PrintError> {
-    let ds = c_dialects();
-    let mut out = McOut::with_dialects(&ds);
+    mc_in(&c_dialects(), t, ctx, ssa)
+}
+
+/// 在方言集合 `ds` 里的单条编码
+fn mc_in<T: MCPrint>(ds: &crate::Dialects, t: &T, ctx: &Context, ssa: &SsaCfg<'_>) -> Result<alloc::vec::Vec<u8>, PrintError> {
+    let mut out = McOut::with_dialects(ds);
     t.mc_print(ctx, ssa, &mut out)?;
     Ok(out.into_parts().0)
 }
@@ -79,13 +92,28 @@ pub(super) fn check_rvc<T>(cases: &[(&str, &[u8])])
 where
     T: for<'a> AsmParse<'a> + MCPrint,
 {
+    check_rvc_in::<T>(&c_dialects(), cases);
+}
+
+/// 同 [`check_rvc`]，RV32（`Riscv::rv32` + `register_c_rv32`）
+pub(super) fn check_rvc_rv32<T>(cases: &[(&str, &[u8])])
+where
+    T: for<'a> AsmParse<'a> + MCPrint,
+{
+    check_rvc_in::<T>(&c_dialects_rv32(), cases);
+}
+
+fn check_rvc_in<T>(ds: &crate::Dialects, cases: &[(&str, &[u8])])
+where
+    T: for<'a> AsmParse<'a> + MCPrint,
+{
     let ctx = Context::new();
     for &(asm, bytes) in cases {
         let mut ssa = SsaCfg::new();
         let top = ssa.top();
         let mut p = AsmCursor::new(asm, top);
         let t = T::asm_parse(&ctx, &mut ssa, &mut p).unwrap_or_else(|e| panic!("读 `{asm}`：{e}"));
-        assert_eq!(mc_c(&t, &ctx, &ssa).unwrap(), bytes, "`{asm}` 的编码（注册了 C）");
+        assert_eq!(mc_in(ds, &t, &ctx, &ssa).unwrap(), bytes, "`{asm}` 的编码（注册了 C）");
         assert_eq!(mc(&t, &ctx, &ssa).unwrap().len(), 4, "`{asm}` 没注册 C 时应为 4 字节");
     }
 }
