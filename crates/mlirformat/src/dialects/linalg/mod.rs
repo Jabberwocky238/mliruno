@@ -24,6 +24,7 @@ pub enum WinogradConv2DFmr {
 mod builder;
 mod named;
 
+mod contract;
 mod reduce;
 mod map;
 mod unpack;
@@ -82,3 +83,4 @@ pub use pack::PackOp;
 pub use unpack::UnPackOp;
 pub use map::Map;
 pub use reduce::Reduce;
+pub use contract::Contract;

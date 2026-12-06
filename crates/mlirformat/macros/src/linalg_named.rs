@@ -25,6 +25,8 @@ struct Args {
     maps: Vec<LitStr>,
     /// 校验时缓存在 op 上的 indexing maps（`linalg.memoized_indexing_maps`）：读入时补上，custom 形式不打印
     memo: Vec<LitStr>,
+    /// `maps_required`：有 `indexing_maps` 属性但没有缺省值，文本里必须写、打印时总写（如 `linalg.contract`）
+    maps_required: bool,
     body: LitStr,
     attrs: Vec<Ident>,
 }
@@ -32,7 +34,7 @@ struct Args {
 impl Parse for Args {
     fn parse(input: ParseStream) -> syn::Result<Self> {
         let name: LitStr = input.parse()?;
-        let (mut maps, mut memo, mut body, mut attrs) = (Vec::new(), Vec::new(), None, Vec::new());
+        let (mut maps, mut memo, mut body, mut attrs, mut maps_required) = (Vec::new(), Vec::new(), None, Vec::new(), false);
         while input.parse::<Option<Token![,]>>()?.is_some() && !input.is_empty() {
             let key: Ident = input.parse()?;
             match key.to_string().as_str() {
@@ -43,6 +45,7 @@ impl Parse for Args {
                     let list = Punctuated::<LitStr, Token![,]>::parse_terminated(&c)?.into_iter().collect();
                     if key == "maps" { maps = list } else { memo = list }
                 }
+                "maps_required" => maps_required = true,
                 "body" => {
                     input.parse::<Token![=]>()?;
                     body = Some(input.parse()?);
@@ -52,11 +55,11 @@ impl Parse for Args {
                     syn::parenthesized!(c in input);
                     attrs = Punctuated::<Ident, Token![,]>::parse_terminated(&c)?.into_iter().collect();
                 }
-                _ => return Err(Error::new(key.span(), "expected `maps = [..]`, `memo = [..]`, `body = \"..\"` or `attrs(..)`")),
+                _ => return Err(Error::new(key.span(), "expected `maps = [..]`, `maps_required`, `memo = [..]`, `body = \"..\"` or `attrs(..)`")),
             }
         }
         let body = body.ok_or_else(|| Error::new(name.span(), "命名 op 需要 `body = \"..\"`"))?;
-        Ok(Self { name, maps, memo, body, attrs })
+        Ok(Self { name, maps, memo, maps_required, body, attrs })
     }
 }
 
@@ -133,7 +136,7 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
         let results = map.results.iter().map(tokens);
         defaults.push(quote!(::mlircontext::AffineMap { dims: #dims, syms: #syms, results: ::std::vec![#(#results),*] }));
     }
-    let has_maps = !defaults.is_empty();
+    let has_maps = !defaults.is_empty() || args.maps_required;
     let mut memo = Vec::new();
     for m in &args.memo {
         let map = AffineMap::parse(&m.value()).ok_or_else(|| Error::new(m.span(), format!("不是合法的 affine map：`{}`", m.value())))?;
@@ -176,7 +179,7 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
         quote!()
     };
     let defaults_fn = format_ident!("__{}_default_maps", ident.to_string().to_lowercase());
-    let defaults_def = if has_maps {
+    let defaults_def = if !defaults.is_empty() {
         quote! {
             #[doc(hidden)]
             fn #defaults_fn() -> ::std::vec::Vec<::mlircontext::AffineMap> {
@@ -186,8 +189,16 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
     } else {
         quote!()
     };
-    let maps_init = if has_maps { quote!(indexing_maps: __n.maps.take().or_else(|| ::core::option::Option::Some(::mlirformat::dialects::linalg::maps_attr(&#defaults_fn()))),) } else { quote!() };
-    let maps_shown = if has_maps {
+    let maps_init = if args.maps_required {
+        quote!(indexing_maps: ::core::option::Option::Some(__n.maps.take().ok_or_else(|| ::mlirformat::ParseError::new(p.pos(), ::std::format!("{}: needs indexing_maps", #name)))?),)
+    } else if has_maps {
+        quote!(indexing_maps: __n.maps.take().or_else(|| ::core::option::Option::Some(::mlirformat::dialects::linalg::maps_attr(&#defaults_fn()))),)
+    } else {
+        quote!()
+    };
+    let maps_shown = if args.maps_required {
+        quote!(self.indexing_maps.as_ref())
+    } else if has_maps {
         quote!(self.indexing_maps.as_ref().filter(|m| !::mlirformat::dialects::linalg::is_default_maps(m, &#defaults_fn())))
     } else {
         quote!(::core::option::Option::None)

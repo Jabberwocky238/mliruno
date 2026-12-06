@@ -159,6 +159,7 @@ fn registered() -> (Dialects, Vec<&'static str>) {
     l.register_op::<linalg::Copy>();
     l.register_op::<linalg::Yield>();
     l.register_op::<linalg::Generic>();
+    l.register_op::<linalg::Contract>();
     l.register_op::<linalg::Map>();
     l.register_op::<linalg::Reduce>();
     l.register_op::<linalg::PackOp>();

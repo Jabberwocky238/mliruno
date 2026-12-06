@@ -1,20 +1,10 @@
 use super::*;
 
-// TODO: 旧版为手写 custom 形式（Parse/Print），需手写 IRParse / IRPrint
-#[mlir::op(
+/// 一般的张量缩并：`indexing_maps` 必须写出（没有缺省值），函数体同 matmul（类型不同时按 `cast` 属性转换）
+#[mlir::linalg_named(
     "linalg.contract",
-    results(result_tensors),
-    traits(AttrSizedOperandSegments, ConditionallySpeculatable, HasRecursiveMemoryEffects, LinalgOp, SingleBlock)
+    maps_required,
+    body = "add(arg2, mul(cast(arg0, arg2), cast(arg1, arg2)))",
+    attrs(cast)
 )]
-pub struct Contract {
-    #[slot(inputs_ty)]
-    pub inputs: Vec<ValueId>,
-    #[slot(outputs_ty)]
-    pub outputs: Vec<ValueId>,
-    pub indexing_maps: Option<Attribute<'static>>,
-    pub cast: Option<Attribute<'static>>,
-    pub region: RegionId,
-    pub inputs_ty: Vec<Type<'static>>,
-    pub outputs_ty: Vec<Type<'static>>,
-    pub result_tensors: Vec<Type<'static>>,
-}
+pub struct Contract;
