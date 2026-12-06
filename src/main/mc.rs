@@ -84,6 +84,12 @@ impl Arch {
                 if has("zfh") {
                     if rv32 { rv.register_zfh_rv32() } else { rv.register_zfh() };
                 }
+                if has("zfa") {
+                    if rv32 { rv.register_zfa_rv32() } else { rv.register_zfa() };
+                    if has("zfh") {
+                        rv.register_zfa_h();
+                    }
+                }
                 d.add(rv);
                 ("riscv", "#")
             }
