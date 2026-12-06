@@ -71,8 +71,8 @@ impl<'a> AsmParse<'a> for Call {
 }
 
 impl AsmPrint for Call {
-    fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
-        FORM.asm_print(&self.fields(), ssa)
+    fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &AsmPrinter) -> Result<String, PrintError> {
+        FORM.asm_print(&self.fields(), ssa, p)
     }
 }
 

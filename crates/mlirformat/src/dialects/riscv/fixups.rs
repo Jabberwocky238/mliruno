@@ -17,6 +17,10 @@ pub(super) const JAL: FixupKind = FixupKind(2);
 pub(super) const CALL: FixupKind = FixupKind(3);
 /// `auipc` 的 `%pcrel_hi(foo)`
 pub(super) const PCREL_HI20: FixupKind = FixupKind(4);
+/// I 型立即数的 `%pcrel_lo(..)`：目标是配对的 `auipc`（取它那处 `pcrel_hi20` 的值的低 12 位）
+pub(super) const PCREL_LO12_I: FixupKind = FixupKind(5);
+/// S 型立即数的 `%pcrel_lo(..)`
+pub(super) const PCREL_LO12_S: FixupKind = FixupKind(6);
 /// `lui` 的 `%hi(foo)`
 pub(super) const HI20: FixupKind = FixupKind(7);
 /// I 型立即数的 `%lo(foo)`（`addi`、取数、`jalr`）

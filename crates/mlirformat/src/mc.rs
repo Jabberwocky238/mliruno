@@ -239,7 +239,7 @@ pub fn parse_mc<'a>(dialects: &Dialects, ns: &str, ctx: &Context, ssa: &mut SsaC
 }
 
 /// region `region` 编成机器码（SPEC 6.9）：各 op 依次编码，按长度定出块的地址，
-/// 目标是块的 fixup 由方言回填（越界报错），目标是符号的留在返回的 [`McOut`] 里。
+/// 目标是块的 fixup 由方言回填（越界报错），目标是符号的留在返回的 [`McOut`] 里，目标是 op 的换成它的偏移后留下。
 pub fn print_mc(dialects: &Dialects, ctx: &Context, ssa: &SsaCfg<'_>, region: RegionId) -> Result<McOut, PrintError> {
     let blocks = ssa.blocks(region);
     let mut out = McOut::new();
@@ -271,5 +271,6 @@ pub fn print_mc(dialects: &Dialects, ctx: &Context, ssa: &SsaCfg<'_>, region: Re
         fx.apply(f, to as i64 + f.addend, insn).map_err(|e| PrintError::new(alloc::format!("`{}`：{e}", &**op.name())))?;
         Ok(true)
     })?;
+    out.place_ops()?;
     Ok(out)
 }

@@ -1,7 +1,9 @@
 //! 符号引用（SPEC 6.9）：[`Symbol`]（名字 + addend），立即数字段"数或符号"的 [`Lo12`] / [`Hi20`]，
 //! 跳转目标 [`PcRel`]（符号或已知偏移），以及它们在汇编、IR 文字、属性里的读写。不是 op。
 //!
-//! - 汇编：`foo`、`foo+16`；`%lo(foo+8)`、`%hi(foo)`、`%pcrel_hi(foo)`；已知偏移就是数。
+//! - 汇编：`foo`、`foo+16`；`%lo(foo+8)`、`%hi(foo)`、`%pcrel_hi(foo)`、`%pcrel_lo(.Lpcrel_hi0)`；已知偏移就是数。
+//! - `%pcrel_lo` 同 LLVM（`setPreInstrSymbol`）：引用配对的 `auipc` 这条指令（汇编里是挂在它前面的指令标签，
+//!   不开块）；IR 里是配对 `auipc` 的结果值（多一个 operand，写作 `pcrel_lo(%v)`），fixup 目标是那条 op。
 //! - IR 文字：`@foo`、`@foo+16`（operand 之后）；已知偏移是属性 `offset`。
 //! - 属性：`symbol = @foo`、`addend = 16`（为 0 时省略）；数为各 op 自己的属性（`imm`、`offset`）。
 
@@ -9,10 +11,11 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, NamedAttr, Operation, Str};
+use mlircontext::{Attribute, NamedAttr, Operation, Str, ValueId};
 
-use super::common::{asm_int, int, int_attr};
-use crate::{AsmCursor, Cursor, ParseError};
+use super::common::{IrRef, asm_int, int, int_attr};
+use super::fixups::{LO12_I, LO12_S, PCREL_LO12_I, PCREL_LO12_S};
+use crate::{AsmCursor, AsmPrinter, Cursor, McOut, ParseError, PrintError, SsaCfg, Target};
 
 /// 符号 + addend
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -99,7 +102,7 @@ impl Symbol {
     }
 }
 
-/// 低 12 位的立即数字段：数，或 `%lo(..)` 符号（写符号时编码填 0，登记 fixup，由 mlirtarget 回填）。
+/// 低 12 位的立即数字段：数，`%lo(..)` 符号，或 `%pcrel_lo(..)`（写符号时编码填 0，登记 fixup，由 mlirtarget 回填）。
 ///
 /// 用在 `addi`、取数 / 存数的偏移、`jalr` 的偏移。机器码读回只会得到数。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -108,6 +111,8 @@ pub enum Lo12 {
     Imm(i64),
     /// `%lo(foo+8)`
     Symbol(Symbol),
+    /// `%pcrel_lo(..)`：配对 `auipc` 的结果值（op 多一个 operand）
+    PcrelLo(ValueId),
 }
 
 impl Default for Lo12 {
@@ -121,29 +126,105 @@ impl Lo12 {
     pub(super) const fn imm(&self) -> Option<i64> {
         match self {
             Self::Imm(v) => Some(*v),
-            Self::Symbol(_) => None,
+            _ => None,
         }
     }
 
-    pub(super) const fn symbol(&self) -> Option<&Symbol> {
+    /// 配对 `auipc` 的结果值（op 的最后一个 operand）
+    pub(super) const fn pair(&self) -> Option<ValueId> {
         match self {
-            Self::Imm(_) => None,
-            Self::Symbol(s) => Some(s),
+            Self::PcrelLo(v) => Some(*v),
+            _ => None,
         }
     }
 
-    /// 汇编：数或 `%lo(foo+8)`
-    pub(super) fn asm(&self) -> String {
+    /// IR 文字里 operand 之后的引用
+    pub(super) const fn ir_ref(&self) -> IrRef<'_> {
         match self {
+            Self::Imm(_) => IrRef::None,
+            Self::Symbol(s) => IrRef::Symbol(s),
+            Self::PcrelLo(v) => IrRef::PcrelLo(*v),
+        }
+    }
+
+    /// 属性：数为 `<imm_name> = v`，符号为 `symbol` / `addend`，`%pcrel_lo` 没有（是 operand）
+    pub(super) fn attrs<'a>(&self, imm_name: &'static str) -> Vec<NamedAttr<'a>> {
+        match self {
+            Self::Imm(v) => alloc::vec![int(imm_name, *v)],
+            Self::Symbol(s) => s.attrs(),
+            Self::PcrelLo(_) => Vec::new(),
+        }
+    }
+
+    /// 从 op 取回：`pair` 为多出的那个 operand（有则是 `%pcrel_lo`）
+    pub(super) fn from_op(op: &Operation<'_>, imm_name: &str, pair: Option<ValueId>) -> Result<Self, ()> {
+        Ok(match (pair, Symbol::from_attrs(op)?) {
+            (Some(v), None) => Self::PcrelLo(v),
+            (None, Some(s)) => Self::Symbol(s),
+            (None, None) => Self::Imm(int_attr(op, imm_name)?),
+            (Some(_), Some(_)) => return Err(()),
+        })
+    }
+
+    /// IR 文字读出的各部分合成；不合法为 `None`
+    pub(super) fn from_ir(symbol: Option<Symbol>, pcrel: Option<ValueId>, imm: Option<i64>) -> Option<Self> {
+        match (symbol, pcrel, imm) {
+            (Some(s), None, None) => Some(Self::Symbol(s)),
+            (None, Some(v), None) => Some(Self::PcrelLo(v)),
+            (None, None, Some(v)) if (-2048..2048).contains(&v) => Some(Self::Imm(v)),
+            _ => None,
+        }
+    }
+
+    /// 汇编：数、`%lo(foo+8)` 或 `%pcrel_lo(.Lpcrel_hi0)`（给配对的 `auipc` 要一个指令标签）
+    pub(super) fn asm(&self, ssa: &SsaCfg<'_>, pr: &AsmPrinter) -> Result<String, PrintError> {
+        Ok(match self {
             Self::Imm(v) => format!("{v}"),
             Self::Symbol(s) => format!("%lo({})", s.asm()),
+            Self::PcrelLo(v) => format!("%pcrel_lo({})", pr.insn_label(Self::auipc(ssa, *v)?, "pcrel_hi")),
+        })
+    }
+
+    /// 配对值的定义 op，须为 `riscv.auipc`
+    fn auipc(ssa: &SsaCfg<'_>, v: ValueId) -> Result<mlircontext::OpId, PrintError> {
+        match ssa.defining_op(v) {
+            Some(op) if &**ssa.op(op).name() == "riscv.auipc" => Ok(op),
+            _ => Err(PrintError::new("%pcrel_lo 配对的值不是 auipc 的结果")),
         }
     }
 
-    /// 汇编里读数或 `%lo(..)`；数须在 12 位有符号范围内
-    pub(super) fn asm_parse(p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
+    /// 编进指令的 12 位数（符号为 0）
+    pub(super) fn field(&self, op: &str) -> Result<i64, PrintError> {
+        match self {
+            Self::Imm(v) if (-2048..2048).contains(v) => Ok(*v),
+            Self::Imm(v) => Err(PrintError::new(format!("{op}: 立即数 {v} 超出 12 位"))),
+            _ => Ok(0),
+        }
+    }
+
+    /// 登记符号的 fixup（`store`：S 型立即数）；数什么也不做
+    pub(super) fn fixup(&self, ssa: &SsaCfg<'_>, out: &mut McOut, store: bool) -> Result<(), PrintError> {
+        match self {
+            Self::Imm(_) => {}
+            Self::Symbol(s) => out.fixup(0, if store { LO12_S } else { LO12_I }, Target::Symbol(s.name.clone()), s.addend),
+            Self::PcrelLo(v) => out.fixup(0, if store { PCREL_LO12_S } else { PCREL_LO12_I }, Target::Op(Self::auipc(ssa, *v)?), 0),
+        }
+        Ok(())
+    }
+
+    /// 汇编里读数、`%lo(..)` 或 `%pcrel_lo(<指令标签>)`（标签须标在一条 `auipc` 上）；数须在 12 位有符号范围内
+    pub(super) fn asm_parse(ssa: &SsaCfg<'_>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
         if let Some(s) = Symbol::asm_parse_modified(p, "lo")? {
             return Ok(Self::Symbol(s));
+        }
+        p.ws();
+        if p.eat("%pcrel_lo(") {
+            let op = p.insn_label()?;
+            p.expect(")")?;
+            if &**ssa.op(op).name() != "riscv.auipc" {
+                return p.err("%pcrel_lo 的标签应标在 auipc 上");
+            }
+            return Ok(Self::PcrelLo(ssa.result(op, 0)));
         }
         let v = asm_int(p)?;
         if !(-2048..2048).contains(&v) {

@@ -18,12 +18,11 @@ use alloc::vec::Vec;
 
 use mlircontext::{Operation, OperationState, Type, ValueId};
 
-use super::common::{IrParts, asm_gpr, asm_int, enc_i, gpr_of, gpr_result, imm_i, int, int_attr, ir_parse, ir_print, name, phys, rd_of, rs1_of};
+use super::common::{IrParts, asm_gpr, asm_int, enc_i, gpr_of, gpr_result, imm_i, ir_parse, ir_print_lo, name, phys, rd_of, rs1_of};
 use super::reg::Gpr;
-use super::symbol::{Lo12, Symbol};
-use super::fixups::LO12_I;
+use super::symbol::Lo12;
 use super::rvc::{self, Ops, Rvc};
-use crate::{AsmCursor, Cursor, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg, Target};
+use crate::{AsmCursor, AsmPrinter, Cursor, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
 
 /// 别名
 #[derive(Debug, Clone, Copy)]
@@ -81,11 +80,11 @@ impl Form {
     }
 
     pub(super) fn state<'a>(&self, f: &Fields) -> OperationState<'a> {
-        let s = OperationState::default().operand(f.rs1).result(f.rd.into());
-        let mut attrs = match &f.imm {
-            Lo12::Imm(v) => alloc::vec![int("imm", *v)],
-            Lo12::Symbol(sym) => sym.attrs(),
-        };
+        let mut s = OperationState::default().operand(f.rs1).result(f.rd.into());
+        if let Some(v) = f.imm.pair() {
+            s = s.operand(v);
+        }
+        let mut attrs = f.imm.attrs("imm");
         attrs.extend(rvc::c_attr(f.c));
         OperationState { attrs, ..s }
     }
@@ -94,23 +93,22 @@ impl Form {
         if &**op.name() != self.op {
             return Err(());
         }
-        let &[rs1] = op.operands() else { return Err(()) };
-        let imm = match Symbol::from_attrs(op)? {
-            Some(s) => Lo12::Symbol(s),
-            None => Lo12::Imm(int_attr(op, "imm")?),
+        let (rs1, pair) = match *op.operands() {
+            [rs1] => (rs1, None),
+            [rs1, pair] => (rs1, Some(pair)),
+            _ => return Err(()),
         };
+        let imm = Lo12::from_op(op, "imm", pair)?;
         Ok(Fields { rs1, rd: gpr_result(op.result_types())?, imm, c: rvc::c_from_attrs(op)? })
     }
 
     pub(super) fn ir_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Fields, ParseError> {
-        let IrParts { operands, symbol, attrs, results } = ir_parse(ssa, p, 1, &["imm", "c"])?;
+        let IrParts { operands, symbol, pcrel, attrs, results } = ir_parse(ssa, p, 1, &["imm", "c"])?;
         let Ok(rd) = gpr_result(&results) else {
             return p.err("结果必须是 !riscv.x");
         };
-        let imm = match (symbol, attrs[0]) {
-            (Some(s), None) => Lo12::Symbol(s),
-            (None, Some(v)) if (-2048..2048).contains(&v) => Lo12::Imm(v),
-            _ => return p.err("应为 12 位有符号的 `imm` 或一个符号"),
+        let Some(imm) = Lo12::from_ir(symbol, pcrel, attrs[0]) else {
+            return p.err("应为 12 位有符号的 `imm`、一个符号或 `pcrel_lo(..)`");
         };
         let c = rvc::c_from_ir(attrs[1]).or_else(|e| p.err(e))?;
         Ok(Fields { rs1: operands[0], rd, imm, c })
@@ -118,7 +116,7 @@ impl Form {
 
     pub(super) fn ir_print(&self, f: &Fields, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
         let attrs: Vec<(&str, i64)> = f.imm.imm().map(|v| ("imm", v)).into_iter().chain(rvc::c_ir(f.c)).collect();
-        ir_print(ssa, p, &[f.rs1], f.imm.symbol(), &attrs, &[Type::from(f.rd)])
+        ir_print_lo(ssa, p, &[f.rs1], f.imm.ir_ref(), &attrs, &[Type::from(f.rd)])
     }
 
     pub(super) fn asm_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Fields, ParseError> {
@@ -135,7 +133,7 @@ impl Form {
             p.expect(",")?;
             let rs1 = asm_gpr(p)?;
             p.expect(",")?;
-            (rd, rs1, Lo12::asm_parse(p)?)
+            (rd, rs1, Lo12::asm_parse(ssa, p)?)
         } else {
             let alias = self.aliases.iter().find(|a| match a {
                 Alias::Nop => m == "nop",
@@ -167,7 +165,7 @@ impl Form {
         Ok(Fields { rs1: v, rd, imm, c: None })
     }
 
-    pub(super) fn asm_print(&self, f: &Fields, ssa: &SsaCfg<'_>) -> Result<String, PrintError> {
+    pub(super) fn asm_print(&self, f: &Fields, ssa: &SsaCfg<'_>, pr: &AsmPrinter) -> Result<String, PrintError> {
         let rs1 = gpr_of(ssa, f.rs1, self.op)?;
         if f.c == Some(true) {
             return rvc::asm_text(self.op, &self.cands(phys(f.rd, self.op)? as u8, phys(rs1, self.op)? as u8, &f.imm));
@@ -183,7 +181,7 @@ impl Form {
                 }
             }
         }
-        Ok(format!("{} {rd}, {}, {}", self.mnemonic, name(rs1, self.op)?, f.imm.asm()))
+        Ok(format!("{} {rd}, {}, {}", self.mnemonic, name(rs1, self.op)?, f.imm.asm(ssa, pr)?))
     }
 
     pub(super) fn mc_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Fields, ParseError> {
@@ -213,20 +211,13 @@ impl Form {
 
     pub(super) fn mc_print(&self, f: &Fields, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
         let rs1 = gpr_of(ssa, f.rs1, self.op)?;
-        let imm = match &f.imm {
-            Lo12::Imm(v) if (-2048..2048).contains(v) => *v,
-            Lo12::Imm(v) => return Err(PrintError::new(format!("{}: 立即数 {v} 超出 12 位", self.op))),
-            Lo12::Symbol(_) => 0,
-        };
+        let imm = f.imm.field(self.op)?;
         let (rd, rs1) = (phys(f.rd, self.op)?, phys(rs1, self.op)?);
         if let Some(h) = rvc::choose(f.c, out.features(), self.op, &self.cands(rd as u8, rs1 as u8, &f.imm))? {
             out.u16_le(h);
             return Ok(());
         }
         out.u32_le(self.bits() | enc_i(imm) | rs1 << 15 | rd << 7);
-        if let Lo12::Symbol(s) = &f.imm {
-            out.fixup(0, LO12_I, Target::Symbol(s.name.clone()), s.addend);
-        }
-        Ok(())
+        f.imm.fixup(ssa, out, false)
     }
 }

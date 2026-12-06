@@ -108,10 +108,10 @@ fn round_trip() {
     assert_eq!(mc_bytes(&ds, &ctx, &ssa, r), expect);
     assert_eq!(print_asm(&ds, &ctx, &ssa, r).unwrap(), src);
 
-    let ir = print(&ds, &ctx, &ssa, false);
+    let ir = print(&ds, &ctx, &ssa, false, &moremath::ThreadSingle);
     assert!(ir.contains("riscv.addi %") && ir.contains("[imm = -16] : !riscv.x<7> -> !riscv.x<8>"), "{ir}");
     let back = parse(&ds, &ctx, &ir).unwrap_or_else(|e| panic!("{e}\n{ir}"));
-    assert_eq!(print(&ds, &ctx, &back, false), ir);
+    assert_eq!(print(&ds, &ctx, &back, false, &moremath::ThreadSingle), ir);
     let br = func_body(&back);
     assert_eq!(mc_bytes(&ds, &ctx, &back, br), expect);
     assert_eq!(print_asm(&ds, &ctx, &back, br).unwrap(), src);
@@ -159,9 +159,9 @@ fn branches() {
          .LBB3:\nbgeu a0, a1, .LBB5\n.LBB4:\nmv a0, a1\ncall foo\njalr a2\nj .LBB5\n.LBB5:\nret\n"
     );
 
-    let ir = print(&ds, &ctx, &ssa, false);
+    let ir = print(&ds, &ctx, &ssa, false, &moremath::ThreadSingle);
     let back = parse(&ds, &ctx, &ir).unwrap_or_else(|e| panic!("{e}\n{ir}"));
-    assert_eq!(print(&ds, &ctx, &back, false), ir);
+    assert_eq!(print(&ds, &ctx, &back, false, &moremath::ThreadSingle), ir);
     assert_eq!(print_mc(&ds, &ctx, &back, func_body(&back)).unwrap().into_parts().0, expect);
 
     // 机器码读回：call 拆成 auipc + jalr
@@ -218,10 +218,10 @@ fn symbols() {
     let printed = src;
     assert_eq!(print_asm(&ds, &ctx, &ssa, r).unwrap(), printed);
 
-    let ir = print(&ds, &ctx, &ssa, false);
+    let ir = print(&ds, &ctx, &ssa, false, &moremath::ThreadSingle);
     assert!(ir.contains("riscv.lui @foo : -> !riscv.x<10>"), "{ir}");
     let back = parse(&ds, &ctx, &ir).unwrap_or_else(|e| panic!("{e}\n{ir}"));
-    assert_eq!(print(&ds, &ctx, &back, false), ir);
+    assert_eq!(print(&ds, &ctx, &back, false, &moremath::ThreadSingle), ir);
     assert_eq!(print_asm(&ds, &ctx, &back, func_body(&back)).unwrap(), printed);
 
     // 机器码读回只能得到数
@@ -262,11 +262,11 @@ fn fp_atomic() {
     assert_eq!(mc_bytes(&ds, &ctx, &ssa, r), expect);
     assert_eq!(print_asm(&ds, &ctx, &ssa, r).unwrap(), printed);
 
-    let ir = print(&ds, &ctx, &ssa, false);
+    let ir = print(&ds, &ctx, &ssa, false, &moremath::ThreadSingle);
     assert!(ir.contains("[rm = 1] : !riscv.f<11>, !riscv.f<11> -> !riscv.f<13>"), "{ir}");
     assert!(ir.contains("riscv.lr_d %") && ir.contains("[aq = 1] : !riscv.x<10> -> !riscv.x<16>"), "{ir}");
     let back = parse(&ds, &ctx, &ir).unwrap_or_else(|e| panic!("{e}\n{ir}"));
-    assert_eq!(print(&ds, &ctx, &back, false), ir);
+    assert_eq!(print(&ds, &ctx, &back, false, &moremath::ThreadSingle), ir);
     let br = func_body(&back);
     assert_eq!(mc_bytes(&ds, &ctx, &back, br), expect);
 
@@ -300,10 +300,10 @@ fn tail_call() {
     assert_eq!(crate::Fixups::name(&RiscvFixups, fixups[0].kind), Some("call"));
     assert_eq!(print_asm(&ds, &ctx, &ssa, r).unwrap(), src);
 
-    let ir = print(&ds, &ctx, &ssa, false);
+    let ir = print(&ds, &ctx, &ssa, false, &moremath::ThreadSingle);
     assert!(ir.contains("riscv.tail @foo : -> ()"), "{ir}");
     let back = parse(&ds, &ctx, &ir).unwrap_or_else(|e| panic!("{e}\n{ir}"));
-    assert_eq!(print(&ds, &ctx, &back, false), ir);
+    assert_eq!(print(&ds, &ctx, &back, false, &moremath::ThreadSingle), ir);
 
     // 机器码读回：两条指令
     let mut m = SsaCfg::new();
@@ -339,9 +339,9 @@ fn compressed() {
                .LBB2:\naddi a0, a1, 100\nc.j .LBB3\n.LBB3:\nret\n";
     assert_eq!(print_asm(&ds, &ctx, &ssa, r).unwrap(), asm);
 
-    let ir = print(&ds, &ctx, &ssa, false);
+    let ir = print(&ds, &ctx, &ssa, false, &moremath::ThreadSingle);
     let back = parse(&ds, &ctx, &ir).unwrap_or_else(|e| panic!("{e}\n{ir}"));
-    assert_eq!(print(&ds, &ctx, &back, false), ir);
+    assert_eq!(print(&ds, &ctx, &back, false, &moremath::ThreadSingle), ir);
     assert_eq!(mc_bytes(&ds, &ctx, &back, func_body(&back)), expect);
 
     // 机器码读回：16 / 32 位混排
@@ -366,4 +366,60 @@ fn compressed() {
         parse_asm(&ds, "riscv", &ctx, s, r, &far).unwrap();
     });
     assert!(print_mc(&ds, &ctx, &f, fr).is_err());
+}
+
+/// `%pcrel_lo` 同 LLVM：引用挂在配对 `auipc` 前的指令标签（不开块）；IR 里是 auipc 的结果值；
+/// fixup 目标换算成 auipc 的偏移（mlirtarget 在那里生成局部标签）。
+/// 参考：llvm-mc -mattr=+m,-relax -filetype=obj（重定位 PCREL_LO12_I/S 指向 .Lpcrel_hiN = auipc 所在偏移）
+#[test]
+fn pcrel_lo() {
+    let src = ".Lpcrel_hi0:\n\tauipc a0, %pcrel_hi(g)\n\taddi a0, a0, %pcrel_lo(.Lpcrel_hi0)\n.Lpcrel_hi1:\n\tauipc a1, %pcrel_hi(h+8)\n\
+               \tld a2, %pcrel_lo(.Lpcrel_hi1)(a1)\n\tsd a2, %pcrel_lo(.Lpcrel_hi1)(a1)\n\tret\n";
+    let expect = words(&[0x0000_0517, 0x0005_0513, 0x0000_0597, 0x0005_B603, 0x00C5_B023, 0x0000_8067]);
+    let ctx = Context::new();
+    let ds = dialects();
+    let mut ssa = SsaCfg::new();
+    let r = in_func(&mut ssa, |s, r| {
+        parse_asm(&ds, "riscv", &ctx, s, r, src).unwrap();
+    });
+    assert_eq!(ssa.blocks(r).len(), 1, "指令标签不开块");
+    let ops: Vec<_> = ssa.block_ops(ssa.blocks(r)[0]).collect();
+    let addi = ssa.get::<Addi>(ops[1]).unwrap();
+    assert_eq!(addi.imm, Lo12::PcrelLo(ssa.result(ops[0], 0)));
+
+    let check_mc = |ssa: &SsaCfg<'_>, r: RegionId| {
+        let (bytes, fixups) = print_mc(&ds, &ctx, ssa, r).unwrap().into_parts();
+        assert_eq!(bytes, expect);
+        let got: Vec<_> = fixups.iter().map(|f| (f.insn, crate::Fixups::name(&RiscvFixups, f.kind).unwrap(), f.target.clone(), f.addend)).collect();
+        assert_eq!(
+            got,
+            [
+                (0, "pcrel_hi20", Target::Symbol("g".into()), 0),
+                (4, "pcrel_lo12_i", Target::Here(0), 0),
+                (8, "pcrel_hi20", Target::Symbol("h".into()), 8),
+                (12, "pcrel_lo12_i", Target::Here(8), 0),
+                (16, "pcrel_lo12_s", Target::Here(8), 0),
+            ]
+        );
+    };
+    check_mc(&ssa, r);
+    assert_eq!(print_asm(&ds, &ctx, &ssa, r).unwrap(), src.replace('\t', ""));
+
+    let ir = print(&ds, &ctx, &ssa, false, &moremath::ThreadSingle);
+    assert!(ir.contains("pcrel_lo("), "{ir}");
+    let back = parse(&ds, &ctx, &ir).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    assert_eq!(print(&ds, &ctx, &back, false, &moremath::ThreadSingle), ir);
+    check_mc(&back, func_body(&back));
+
+    // 标签要先定义、标在 auipc 上；指令标签不能作跳转目标
+    for bad in [
+        "\taddi a0, a0, %pcrel_lo(.L0)\n.L0:\n\tauipc a0, %pcrel_hi(g)\n",
+        ".L0:\n\tlui a0, %hi(g)\n\taddi a0, a0, %pcrel_lo(.L0)\n",
+        ".L0:\n\tauipc a0, %pcrel_hi(g)\n\taddi a0, a0, %pcrel_lo(.L0)\n\tj .L0\n",
+        "\tauipc a0, %pcrel_hi(g)\n\taddi a0, a0, %pcrel_lo(.L0)\n.L0:\n",
+    ] {
+        let mut s = SsaCfg::new();
+        let r = s.create_region();
+        assert!(parse_asm(&ds, "riscv", &ctx, &mut s, r, bad).is_err(), "{bad}");
+    }
 }

@@ -5,6 +5,7 @@
 //! 寄存器单元的编号由方言决定（例如 aarch64 的 x0..x30 为 0..30）。
 
 use alloc::collections::BTreeMap;
+use core::cell::RefCell;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -38,10 +39,12 @@ pub trait Asm<'a>: AsmParse<'a> + AsmPrint {}
 
 impl<'a, T: AsmParse<'a> + AsmPrint> Asm<'a> for T {}
 
-/// 打印汇编时的环境：块的标签名。
+/// 打印汇编时的环境：块的标签名；以及打印中按需生成的指令标签（被引用的 op 前面打印 `.L<前缀><序号>:`）。
 #[derive(Debug, Default)]
 pub struct AsmPrinter {
     labels: BTreeMap<BlockId, String>,
+    /// 被引用的 op → (前缀, 标签名)
+    insn_labels: RefCell<BTreeMap<OpId, (&'static str, String)>>,
 }
 
 impl AsmPrinter {
@@ -54,6 +57,19 @@ impl AsmPrinter {
     pub fn label(&self, b: BlockId) -> Result<&str, PrintError> {
         self.labels.get(&b).map(String::as_str).ok_or_else(|| PrintError::new("跳转目标不是本段的块"))
     }
+
+    /// 指令 `op` 的标签名（如 RISC-V `%pcrel_lo(.Lpcrel_hi0)` 引用配对的 `auipc`）：第一次要时按前缀编号生成
+    /// `.L<prefix><n>`，整段打印时印在 `op` 前面。单条打印时没有地方印标签，照样给名字。
+    pub fn insn_label(&self, op: OpId, prefix: &'static str) -> String {
+        let mut m = self.insn_labels.borrow_mut();
+        if let Some((_, name)) = m.get(&op) {
+            return name.clone();
+        }
+        let n = m.values().filter(|(p, _)| *p == prefix).count();
+        let name = alloc::format!(".L{prefix}{n}");
+        m.insert(op, (prefix, name.clone()));
+        name
+    }
 }
 
 /// 读汇编文本的游标：文本位置 + 寄存器状态。
@@ -64,12 +80,16 @@ pub struct AsmCursor<'s> {
     flow: Flow,
     /// 标签名 → 块；值为 `true` 表示已定义
     labels: BTreeMap<&'s str, (BlockId, bool)>,
+    /// 指令标签（在 `%xxx(..)` 里引用的标签，不开块）→ 它所标的 op（还没定义为 `None`）
+    insn_labels: BTreeMap<&'s str, Option<OpId>>,
+    /// 刚读到、等下一条指令的指令标签
+    pending: Option<&'s str>,
 }
 
 impl<'s> AsmCursor<'s> {
     /// 读 `src`，指令落在块 `block`
     pub fn new(src: &'s str, block: BlockId) -> Self {
-        Self { src, pos: 0, flow: Flow::new(block, None), labels: BTreeMap::new() }
+        Self { src, pos: 0, flow: Flow::new(block, None), labels: BTreeMap::new(), insn_labels: BTreeMap::new(), pending: None }
     }
 
     pub fn pos(&self) -> usize {
@@ -202,7 +222,41 @@ impl<'s> AsmCursor<'s> {
     /// 跳转目标：读一个标签名，返回它的块（允许先引用后定义）
     pub fn label(&mut self, ssa: &mut SsaCfg<'_>) -> Result<BlockId, ParseError> {
         let name = self.word()?;
+        if self.insn_labels.contains_key(name) {
+            return self.err(alloc::format!("`{name}` 是指令标签，不能作跳转目标"));
+        }
         Ok(self.labels.entry(name).or_insert_with(|| (ssa.create_block(), false)).0)
+    }
+
+    /// 读一个指令标签名，返回它所标的 op（须先定义后引用）
+    pub fn insn_label(&mut self) -> Result<OpId, ParseError> {
+        let start = self.pos;
+        let name = self.word()?;
+        match self.insn_labels.get(name) {
+            Some(Some(op)) => Ok(*op),
+            Some(None) => Err(ParseError::new(start, alloc::format!("指令标签 `{name}` 须先定义后引用"))),
+            None => Err(ParseError::new(start, alloc::format!("`{name}` 不是指令标签"))),
+        }
+    }
+
+    /// 找出在 `%xxx(..)` 修饰符里引用的标签名：它们是指令标签
+    fn scan_insn_labels(src: &'s str) -> BTreeMap<&'s str, Option<OpId>> {
+        let mut m = BTreeMap::new();
+        let ident = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '.' || c == '$';
+        let mut rest = src;
+        while let Some(i) = rest.find('%') {
+            rest = &rest[i + 1..];
+            let modifier = rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_alphanumeric() || c == '_').len();
+            if modifier == 0 || !rest[modifier..].starts_with('(') {
+                continue;
+            }
+            let arg = rest[modifier + 1..].trim_start();
+            let n = arg.len() - arg.trim_start_matches(ident).len();
+            if n > 0 {
+                m.insert(&arg[..n], None);
+            }
+        }
+        m
     }
 
     /// 落空目标：布局上的下一块
@@ -233,11 +287,22 @@ pub fn parse_asm<'a>(dialects: &Dialects, ns: &str, ctx: &Context, ssa: &mut Ssa
         Some(&b) => b,
         None => ssa.add_block(region),
     };
-    let mut p = AsmCursor { src, pos: 0, flow: Flow::new(entry, Some(region)), labels: BTreeMap::new() };
+    let insn_labels = AsmCursor::scan_insn_labels(src);
+    let mut p = AsmCursor { src, pos: 0, flow: Flow::new(entry, Some(region)), labels: BTreeMap::new(), insn_labels, pending: None };
     let mut ops = Vec::new();
     while p.next_line() {
         let start = p.pos();
         if let Some(name) = p.label_def() {
+            if let Some(slot) = p.insn_labels.get(name) {
+                if slot.is_some() || p.pending.is_some() {
+                    return Err(ParseError::new(start, alloc::format!("指令标签 `{name}` 重复定义或后面没有指令")));
+                }
+                p.pending = Some(name);
+                continue;
+            }
+            if p.pending.is_some() {
+                return Err(ParseError::new(start, "指令标签后面没有指令"));
+            }
             let (b, defined) = p.labels.entry(name).or_insert_with(|| (ssa.create_block(), false));
             if *defined {
                 return Err(ParseError::new(start, alloc::format!("标签 `{name}` 重复定义")));
@@ -269,7 +334,13 @@ pub fn parse_asm<'a>(dialects: &Dialects, ns: &str, ctx: &Context, ssa: &mut Ssa
         };
         ssa.insert(op, At::End(p.flow.block()));
         p.commit(ssa, op);
+        if let Some(name) = p.pending.take() {
+            p.insn_labels.insert(name, Some(op));
+        }
         ops.push(op);
+    }
+    if p.pending.is_some() {
+        return Err(ParseError::new(p.pos, "指令标签后面没有指令"));
     }
     if let Some((name, _)) = p.labels.iter().find(|(_, (_, d))| !d) {
         return Err(ParseError::new(p.pos, alloc::format!("标签 `{name}` 没有定义")));
@@ -286,24 +357,41 @@ pub fn print_asm(dialects: &Dialects, ctx: &Context, ssa: &SsaCfg<'_>, region: R
     for (i, &b) in blocks.iter().enumerate().skip(1) {
         printer.labels.insert(b, alloc::format!(".LBB{i}"));
     }
-    let mut out = String::new();
+    // 先逐行打印（打印中可能要指令标签，引用可在被引用的 op 之前），再拼上标签
+    let mut lines: Vec<(Option<BlockId>, Option<OpId>, String)> = Vec::new();
     for (i, &b) in blocks.iter().enumerate() {
-        if i > 0 {
-            out.push_str(printer.label(b)?);
-            out.push_str(":\n");
-        }
+        let mut head = (i > 0).then_some(b);
         for op in ssa.block_ops(b) {
             let o = ssa.op(op);
             let asm = dialects
                 .kind_of_op(o)
                 .and_then(|k| dialects.asm(k))
                 .ok_or_else(|| PrintError::new(alloc::format!("`{}` 没有汇编形式", &**o.name())))?;
-            let line = asm.print(o, ctx, ssa, &printer)?;
-            if !line.is_empty() {
-                out.push_str(&line);
-                out.push('\n');
-            }
+            lines.push((head.take(), Some(op), asm.print(o, ctx, ssa, &printer)?));
         }
+        if let Some(b) = head {
+            lines.push((Some(b), None, String::new()));
+        }
+    }
+    let insn_labels = printer.insn_labels.take();
+    if insn_labels.keys().any(|op| !lines.iter().any(|(_, o, l)| *o == Some(*op) && !l.is_empty())) {
+        return Err(PrintError::new("指令标签指向的 op 不在本段"));
+    }
+    let mut out = String::new();
+    for (head, op, line) in lines {
+        if let Some(b) = head {
+            out.push_str(printer.label(b)?);
+            out.push_str(":\n");
+        }
+        if line.is_empty() {
+            continue;
+        }
+        if let Some((_, name)) = op.and_then(|op| insn_labels.get(&op)) {
+            out.push_str(name);
+            out.push_str(":\n");
+        }
+        out.push_str(&line);
+        out.push('\n');
     }
     Ok(out)
 }

@@ -1,6 +1,7 @@
 //! 机器码输出与 fixup（SPEC 6.9）：op 编码时不知道任何地址，地址字段先填 0，登记一条 [`Fixup`]；
 //! 整段编码（[`print_mc`](crate::print_mc)）排好布局后，目标是块的 fixup 由方言的 [`Fixups`] 回填，
-//! 目标是符号的留在 [`McOut`] 里交给 mlirtarget 成为重定位。
+//! 目标是符号的留在 [`McOut`] 里交给 mlirtarget 成为重定位。目标是某条 op（[`Target::Op`]，如 RISC-V
+//! `%pcrel_lo` 指向配对的 `auipc`）的，整段编码后换成那条指令在输出里的偏移（[`Target::Here`]），也交给 mlirtarget。
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -20,6 +21,10 @@ pub enum Target {
     Block(BlockId),
     /// 符号（不带 `@`）
     Symbol(String),
+    /// 同一 region 里某条 op 的开头（op 编码时登记）
+    Op(OpId),
+    /// 本段输出里的字节偏移（整段编码时由 [`Target::Op`] 换算而来；mlirtarget 在那里生成局部标签）
+    Here(usize),
 }
 
 /// 一处待回填的地址字段。
@@ -59,6 +64,8 @@ pub struct McOut {
     falls_to: Option<BlockId>,
     /// 当前指令所属方言的机器码选项
     features: u64,
+    /// 各 op 的开头（整段编码时登记，换算 [`Target::Op`] 用）
+    starts: Vec<(OpId, usize)>,
 }
 
 impl McOut {
@@ -119,6 +126,7 @@ impl McOut {
     pub(crate) fn begin(&mut self, op: OpId, features: u64) {
         self.insn = self.bytes.len();
         self.op = Some(op);
+        self.starts.push((op, self.insn));
         self.falls_to = None;
         self.features = features;
     }
@@ -139,6 +147,21 @@ impl McOut {
             let insn = &mut self.bytes[f.insn..f.insn + f.len];
             if !apply(&f, insn)? {
                 self.fixups.push(f);
+            }
+        }
+        Ok(())
+    }
+
+    /// 把目标是 op 的 fixup 换成那条 op 的输出偏移；op 不在本段时报错
+    pub(crate) fn place_ops(&mut self) -> Result<(), PrintError> {
+        if !self.fixups.iter().any(|f| matches!(f.target, Target::Op(_))) {
+            return Ok(());
+        }
+        let starts: alloc::collections::BTreeMap<OpId, usize> = self.starts.iter().copied().collect();
+        for f in &mut self.fixups {
+            if let Target::Op(op) = f.target {
+                let &at = starts.get(&op).ok_or_else(|| PrintError::new("fixup 指向的 op 不在本段"))?;
+                f.target = Target::Here(at);
             }
         }
         Ok(())

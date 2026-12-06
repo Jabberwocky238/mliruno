@@ -21,12 +21,11 @@ use alloc::vec::Vec;
 
 use mlircontext::{Operation, OperationState, ValueId};
 
-use super::fixups::{LO12_I, LO12_S};
-use super::common::{IrParts, asm_gpr, asm_reg, enc_i, enc_s, gpr_of, imm_i, imm_s, int, int_attr, ir_parse, ir_print, name, phys, reg_name, reg_of, reg_phys, reg_result};
+use super::common::{IrParts, asm_gpr, asm_reg, enc_i, enc_s, gpr_of, imm_i, imm_s, ir_parse, ir_print_lo, name, phys, reg_name, reg_of, reg_phys, reg_result};
 use super::reg::{Gpr, Reg};
 use super::rvc::{self, Ops, Rvc};
-use super::symbol::{Lo12, Symbol};
-use crate::{AsmCursor, Cursor, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg, Target};
+use super::symbol::Lo12;
+use crate::{AsmCursor, AsmPrinter, Cursor, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
 
 /// 一族中的一个成员
 #[derive(Debug, Clone, Copy)]
@@ -67,10 +66,7 @@ impl Form {
     }
 
     fn attrs<'a, R>(f: &Fields<R>) -> Vec<mlircontext::NamedAttr<'a>> {
-        let mut a = match &f.offset {
-            Lo12::Imm(v) => alloc::vec![int("offset", *v)],
-            Lo12::Symbol(s) => s.attrs(),
-        };
+        let mut a = f.offset.attrs("offset");
         a.extend(rvc::c_attr(f.c));
         a
     }
@@ -102,11 +98,14 @@ impl Form {
     }
 
     pub(super) fn state<'a, R: Reg>(&self, f: &Fields<R>) -> OperationState<'a> {
-        let s = if self.store {
+        let mut s = if self.store {
             OperationState::default().operand(f.data).operand(f.rs1)
         } else {
             OperationState::default().operand(f.rs1).result(f.rd.ty())
         };
+        if let Some(v) = f.offset.pair() {
+            s = s.operand(v);
+        }
         OperationState { attrs: Self::attrs(f), ..s }
     }
 
@@ -114,28 +113,30 @@ impl Form {
         if &**op.name() != self.op {
             return Err(());
         }
-        let offset = match Symbol::from_attrs(op)? {
-            Some(s) => Lo12::Symbol(s),
-            None => Lo12::Imm(int_attr(op, "offset")?),
+        // 有 `%pcrel_lo` 时多一个 operand（配对 `auipc` 的结果），在最后
+        let n = if self.store { 2 } else { 1 };
+        let (operands, pair) = match op.operands().len() - n {
+            0 => (op.operands(), None),
+            1 => (&op.operands()[..n], op.operands().last().copied()),
+            _ => return Err(()),
         };
+        let offset = Lo12::from_op(op, "offset", pair)?;
         if self.store {
-            let &[data, rs1] = op.operands() else { return Err(()) };
+            let &[data, rs1] = operands else { return Err(()) };
             if !op.results().is_empty() {
                 return Err(());
             }
             Ok(Fields { data, rs1, offset, c: rvc::c_from_attrs(op)?, ..Fields::default() })
         } else {
-            let &[rs1] = op.operands() else { return Err(()) };
+            let &[rs1] = operands else { return Err(()) };
             Ok(Fields { rs1, rd: reg_result(op.result_types())?, offset, c: rvc::c_from_attrs(op)?, ..Fields::default() })
         }
     }
 
     pub(super) fn ir_parse<'a, R: Reg>(&self, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Fields<R>, ParseError> {
-        let IrParts { operands, symbol, attrs, results } = ir_parse(ssa, p, if self.store { 2 } else { 1 }, &["offset", "c"])?;
-        let offset = match (symbol, attrs[0]) {
-            (Some(s), None) => Lo12::Symbol(s),
-            (None, Some(v)) if (-2048..2048).contains(&v) => Lo12::Imm(v),
-            _ => return p.err("应为 12 位有符号的 `offset` 或一个符号"),
+        let IrParts { operands, symbol, pcrel, attrs, results } = ir_parse(ssa, p, if self.store { 2 } else { 1 }, &["offset", "c"])?;
+        let Some(offset) = Lo12::from_ir(symbol, pcrel, attrs[0]) else {
+            return p.err("应为 12 位有符号的 `offset`、一个符号或 `pcrel_lo(..)`");
         };
         let c = rvc::c_from_ir(attrs[1]).or_else(|e| p.err(e))?;
         if self.store {
@@ -154,9 +155,9 @@ impl Form {
     pub(super) fn ir_print<R: Reg>(&self, f: &Fields<R>, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
         let attrs: Vec<(&str, i64)> = f.offset.imm().map(|v| ("offset", v)).into_iter().chain(rvc::c_ir(f.c)).collect();
         if self.store {
-            ir_print(ssa, p, &[f.data, f.rs1], f.offset.symbol(), &attrs, &[])
+            ir_print_lo(ssa, p, &[f.data, f.rs1], f.offset.ir_ref(), &attrs, &[])
         } else {
-            ir_print(ssa, p, &[f.rs1], f.offset.symbol(), &attrs, &[f.rd.ty()])
+            ir_print_lo(ssa, p, &[f.rs1], f.offset.ir_ref(), &attrs, &[f.rd.ty()])
         }
     }
 
@@ -171,7 +172,7 @@ impl Form {
             }
             let r: R = asm_reg(p)?;
             p.expect(",")?;
-            let offset = Lo12::asm_parse(p)?;
+            let offset = Lo12::asm_parse(ssa, p)?;
             p.expect("(")?;
             let base = asm_gpr(p)?;
             p.expect(")")?;
@@ -185,14 +186,14 @@ impl Form {
         Ok(f)
     }
 
-    pub(super) fn asm_print<R: Reg>(&self, f: &Fields<R>, ssa: &SsaCfg<'_>) -> Result<String, PrintError> {
+    pub(super) fn asm_print<R: Reg>(&self, f: &Fields<R>, ssa: &SsaCfg<'_>, pr: &AsmPrinter) -> Result<String, PrintError> {
         if f.c == Some(true) {
             let (data, base) = self.nums(f, ssa)?;
             return rvc::asm_text(self.op, &self.cands(data as u8, base as u8, &f.offset));
         }
         let base = gpr_of(ssa, f.rs1, self.op)?;
         let r: R = if self.store { reg_of(ssa, f.data, self.op)? } else { f.rd };
-        Ok(format!("{} {}, {}({})", self.mnemonic, reg_name(r, self.op)?, f.offset.asm(), name(base, self.op)?))
+        Ok(format!("{} {}, {}({})", self.mnemonic, reg_name(r, self.op)?, f.offset.asm(ssa, pr)?, name(base, self.op)?))
     }
 
     pub(super) fn mc_parse<'a, R: Reg>(&self, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Fields<R>, ParseError> {
@@ -230,20 +231,13 @@ impl Form {
             out.u16_le(h);
             return Ok(());
         }
-        let imm = match &f.offset {
-            Lo12::Imm(v) if (-2048..2048).contains(v) => *v,
-            Lo12::Imm(v) => return Err(PrintError::new(format!("{}: 偏移 {v} 超出 12 位", self.op))),
-            Lo12::Symbol(_) => 0,
-        };
+        let imm = f.offset.field(self.op)?;
         let word = if self.store {
             self.bits() | enc_s(imm) | data << 20 | base << 15
         } else {
             self.bits() | enc_i(imm) | base << 15 | data << 7
         };
         out.u32_le(word);
-        if let Lo12::Symbol(s) = &f.offset {
-            out.fixup(0, if self.store { LO12_S } else { LO12_I }, Target::Symbol(s.name.clone()), s.addend);
-        }
-        Ok(())
+        f.offset.fixup(ssa, out, self.store)
     }
 }

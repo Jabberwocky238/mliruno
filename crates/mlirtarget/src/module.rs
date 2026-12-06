@@ -36,8 +36,14 @@ struct Encoded {
     name: String,
     binding: Binding,
     bytes: Vec<u8>,
-    /// （指令偏移，指令长度，字段偏移，fixup 名字，目标符号，addend）
-    relocs: Vec<(u64, u32, u32, &'static str, String, i64)>,
+    /// （指令偏移，指令长度，字段偏移，fixup 名字，目标，addend）
+    relocs: Vec<(u64, u32, u32, &'static str, Dest, i64)>,
+}
+
+/// 重定位目标（放进节之前）：符号名，或本函数内的字节偏移（如 RISC-V `%pcrel_lo` 指向配对的 `auipc`）
+enum Dest {
+    Symbol(String),
+    Here(u64),
 }
 
 /// 模块的输入：方言、上下文、IR 与模块体
@@ -135,8 +141,10 @@ fn encode(input: Input<'_, '_>, f: &FuncOp) -> Result<Encoded, TargetError> {
     let (bytes, fixups) = print_mc(dialects, ctx, ssa, f.body).map_err(|e| TargetError::new(format!("@{}：{e}", f.sym_name)))?.into_parts();
     let mut relocs = Vec::with_capacity(fixups.len());
     for x in fixups {
-        let Target::Symbol(name) = &x.target else {
-            return Err(TargetError::new(format!("@{}：跳转到块的 fixup 没有回填", f.sym_name)));
+        let dest = match &x.target {
+            Target::Symbol(name) => Dest::Symbol(String::from(&**name)),
+            Target::Here(at) => Dest::Here(*at as u64),
+            _ => return Err(TargetError::new(format!("@{}：跳转到块的 fixup 没有回填", f.sym_name))),
         };
         let op = x.op.ok_or_else(|| TargetError::new("fixup 不知道是哪个 op 登记的"))?;
         let ns = ssa.op(op).dialect();
@@ -144,7 +152,7 @@ fn encode(input: Input<'_, '_>, f: &FuncOp) -> Result<Encoded, TargetError> {
             .fixups(ns)
             .and_then(|fx| fx.name(x.kind))
             .ok_or_else(|| TargetError::new(format!("方言 {ns} 没有给 fixup 种类 {} 起名字", x.kind.0)))?;
-        relocs.push((x.insn as u64, x.len as u32, x.at as u32, fixup, String::from(&**name), x.addend));
+        relocs.push((x.insn as u64, x.len as u32, x.at as u32, fixup, dest, x.addend));
     }
     let binding = if f.sym_visibility.as_deref() == Some("private") { Binding::Local } else { Binding::Global };
     Ok(Encoded { name: String::from(&*f.sym_name), binding, bytes, relocs })
@@ -155,7 +163,10 @@ fn put(obj: &mut Object, text: SectionId, e: Encoded, place: &mut impl FnMut(&mu
     let base = place(obj, &e.bytes)?;
     obj.define(&e.name, text, base, e.bytes.len() as u64, e.binding, SymbolKind::Func);
     for (insn, len, at, fixup, target, addend) in e.relocs {
-        let target = RelocTarget::Symbol(obj.symbol(&target));
+        let target = match target {
+            Dest::Symbol(name) => RelocTarget::Symbol(obj.symbol(&name)),
+            Dest::Here(at) => RelocTarget::Here(text, base + at),
+        };
         obj.add_reloc(text, Reloc { insn: base + insn, len, at, fixup, target, addend });
     }
     Ok(())

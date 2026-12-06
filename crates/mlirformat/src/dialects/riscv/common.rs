@@ -144,15 +144,37 @@ pub(super) const fn rs2_of(w: u32) -> Gpr {
 
 /// IR 文字统一形式：` %a, %b, @foo+8 [k = v, ..] : ta, tb -> tr, ..`（没有 operand 时为 ` [..] : -> tr`）
 pub(super) fn ir_print(ssa: &SsaCfg<'_>, p: &Printer<'_>, operands: &[ValueId], sym: Option<&Symbol>, attrs: &[(&str, i64)], results: &[Type<'_>]) -> String {
+    ir_print_lo(ssa, p, operands, sym.map_or(IrRef::None, IrRef::Symbol), attrs, results)
+}
+
+/// operand 之后的引用：无、符号 `@foo`、`pcrel_lo(%v)`（配对 `auipc` 的结果，类型列在 operand 类型之后）
+#[derive(Debug, Clone, Copy)]
+pub(super) enum IrRef<'s> {
+    None,
+    Symbol(&'s Symbol),
+    PcrelLo(ValueId),
+}
+
+/// 同 [`ir_print`]，引用可以是 `pcrel_lo(%v)`
+pub(super) fn ir_print_lo(ssa: &SsaCfg<'_>, p: &Printer<'_>, operands: &[ValueId], r: IrRef<'_>, attrs: &[(&str, i64)], results: &[Type<'_>]) -> String {
     let mut out = String::new();
     for (i, v) in operands.iter().enumerate() {
         out.push_str(if i == 0 { " " } else { ", " });
         out.push_str(&p.value(*v));
     }
-    if let Some(s) = sym {
-        out.push_str(if operands.is_empty() { " " } else { ", " });
-        out.push_str(&s.ir());
-    }
+    let sep = if operands.is_empty() { " " } else { ", " };
+    let pair = match r {
+        IrRef::None => None,
+        IrRef::Symbol(s) => {
+            out.push_str(sep);
+            out.push_str(&s.ir());
+            None
+        }
+        IrRef::PcrelLo(v) => {
+            out.push_str(&format!("{sep}pcrel_lo({})", p.value(v)));
+            Some(v)
+        }
+    };
     if !attrs.is_empty() {
         out.push_str(" [");
         for (i, (k, v)) in attrs.iter().enumerate() {
@@ -164,7 +186,7 @@ pub(super) fn ir_print(ssa: &SsaCfg<'_>, p: &Printer<'_>, operands: &[ValueId], 
         out.push(']');
     }
     out.push_str(" :");
-    for (i, v) in operands.iter().enumerate() {
+    for (i, v) in operands.iter().chain(&pair).enumerate() {
         out.push_str(if i == 0 { " " } else { ", " });
         out.push_str(&format!("{}", ssa.value_type(*v)));
     }
@@ -183,11 +205,14 @@ pub(super) fn ir_print(ssa: &SsaCfg<'_>, p: &Printer<'_>, operands: &[ValueId], 
 pub(super) struct IrParts<'a> {
     pub(super) operands: Vec<ValueId>,
     pub(super) symbol: Option<Symbol>,
+    /// `pcrel_lo(%v)` 的 `%v`
+    pub(super) pcrel: Option<ValueId>,
     pub(super) attrs: Vec<Option<i64>>,
     pub(super) results: Vec<Type<'a>>,
 }
 
-/// 读 [`ir_print`] 的形式：`operands` 个 operand、可选的 `, @sym`、可省略的属性（只认 `names` 里的，次序不限）
+/// 读 [`ir_print`] / [`ir_print_lo`] 的形式：`operands` 个 operand、可选的 `, @sym` 或 `, pcrel_lo(%v)`、
+/// 可省略的属性（只认 `names` 里的，次序不限）
 pub(super) fn ir_parse<'a>(ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>, operands: usize, names: &[&str]) -> Result<IrParts<'a>, ParseError> {
     let mut vs = Vec::with_capacity(operands);
     for i in 0..operands {
@@ -196,7 +221,16 @@ pub(super) fn ir_parse<'a>(ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>, operand
         }
         vs.push(p.value(ssa)?);
     }
-    let symbol = if (operands == 0 && p.at(b'@')) || (operands > 0 && p.eat(",")) { Some(Symbol::ir_parse(p)?) } else { None };
+    let (mut symbol, mut pcrel) = (None, None);
+    if (operands == 0 && (p.at(b'@') || p.at(b'p'))) || (operands > 0 && p.eat(",")) {
+        if p.eat("pcrel_lo") {
+            p.expect("(")?;
+            pcrel = Some(p.value(ssa)?);
+            p.expect(")")?;
+        } else {
+            symbol = Some(Symbol::ir_parse(p)?);
+        }
+    }
     let mut attrs = alloc::vec![None; names.len()];
     if p.eat("[") {
         loop {
@@ -216,7 +250,7 @@ pub(super) fn ir_parse<'a>(ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>, operand
         p.expect("]")?;
     }
     p.expect(":")?;
-    for (i, &v) in vs.iter().enumerate() {
+    for (i, &v) in vs.iter().chain(&pcrel).enumerate() {
         if i > 0 {
             p.expect(",")?;
         }
@@ -230,5 +264,5 @@ pub(super) fn ir_parse<'a>(ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>, operand
     } else {
         p.types()?
     };
-    Ok(IrParts { operands: vs, symbol, attrs, results })
+    Ok(IrParts { operands: vs, symbol, pcrel, attrs, results })
 }

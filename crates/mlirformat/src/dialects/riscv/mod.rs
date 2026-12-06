@@ -4,11 +4,13 @@
 //! - 汇编按 GNU / LLVM 写法与别名（`li`、`mv`、`neg`、`beqz`、`ret` …），寄存器打印 ABI 名；立即数不带 `#`。
 //! - 只是参数不同的合成一个 op：条件跳转 `bcond`（属性 `cond`）。块跳转 `j` 与调用 `jal`、间接跳转 `jr` 与调用 `jalr`
 //!   语义不同（终结 op 与否），分开。
-//! - 立即数字段"数或符号"：`%lo(..)`（[`Lo12`]）、`%hi(..)` / `%pcrel_hi(..)`（[`Hi20`]）；`jal` / `call` 的目标是 [`PcRel`]。
+//! - 立即数字段"数或符号"：`%lo(..)` / `%pcrel_lo(..)`（[`Lo12`]）、`%hi(..)` / `%pcrel_hi(..)`（[`Hi20`]）；`jal` / `call` 的目标是 [`PcRel`]。
 //! - fixup 名字按 mlirtarget 预定（[`RiscvFixups`]）。
 //! - A 扩展：定序位 `aq` / `rl` 是属性；F / D 扩展：浮点寄存器 [`Fpr`]（`!riscv.f<n>`），舍入模式是属性 `rm`，
 //!   单 / 双精度分开成 op（同 `add` / `addw`）。
-//! - 尚未做：浮点状态（`fflags` / `frm`）建模、`%pcrel_lo`（要指向配对的 `auipc`，等 fixup 目标支持"某条指令"）、多条指令的 `li` / `la`。
+//! - `%pcrel_lo(.Lpcrel_hiN)` 同 LLVM：引用挂在配对 `auipc` 前的指令标签（不开块）；IR 里是 `auipc` 的结果值，
+//!   fixup 目标是那条 op（[`Target::Op`](crate::Target::Op)，整段编码后换成偏移）。
+//! - 尚未做：浮点状态（`fflags` / `frm`）建模、多条指令的 `li` / `la`。
 
 mod add;
 mod addi;
