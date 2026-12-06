@@ -263,6 +263,8 @@ fn field_of(f: &syn::Field, results: &[Ident], fresh: bool, fixed: &mut Vec<(Ide
         }
         let Some(marker) = MARKERS.into_iter().find(|m| a.path().is_ident(m)) else { continue };
         let (mut var, mut infer, mut pname, mut dialect, mut default, mut int, mut symbol, mut dense) = (None, None, None, None, None, None, false, None);
+        // `#[dtype(reg = Gpr)]`：寄存器 operand（新写法），寄存器类型
+        let mut reg_class: Option<Ident> = None;
         if !matches!(a.meta, Meta::Path(_)) {
             a.parse_nested_meta(|m| {
                 let key = m.path.get_ident().map(Ident::to_string).unwrap_or_default();
@@ -270,6 +272,7 @@ fn field_of(f: &syn::Field, results: &[Ident], fresh: bool, fixed: &mut Vec<(Ide
                 match (marker, key.as_str()) {
                     (_, "name") => pname = Some(value(&m)?),
                     ("slot", _) => var = m.path.get_ident().cloned(),
+                    ("dtype", "reg") => reg_class = Some(m.value()?.parse()?),
                     ("dtype", "is") => {
                         let v = m.value()?;
                         let t = if v.peek(LitStr) { v.parse::<LitStr>()?.value() } else { v.parse::<Ident>()?.to_string() };
@@ -307,6 +310,18 @@ fn field_of(f: &syn::Field, results: &[Ident], fresh: bool, fixed: &mut Vec<(Ide
         if let Some(n) = pname.clone() {
             name = n;
         }
+        if let Some(cls) = reg_class {
+            if !fresh || last_segment(arity_of(&f.ty).1).as_deref() != Some("ValueId") {
+                return Err(Error::new_spanned(a, "`#[dtype(reg = ..)]` 只用于新写法的 operand（ValueId 字段）"));
+            }
+            if infer.is_some() {
+                return Err(Error::new_spanned(a, "寄存器 operand 的类型就是寄存器类型，不再带别的规则"));
+            }
+            if role.replace(Role::Operand { var: Some(cls) }).is_some() {
+                return Err(Error::new_spanned(a, "一个字段只能有一个角色"));
+            }
+            continue;
+        }
         let r = match marker {
             "slot" => Role::Operand { var },
             "dtype" => Role::Result { infer },
@@ -321,6 +336,12 @@ fn field_of(f: &syn::Field, results: &[Ident], fresh: bool, fixed: &mut Vec<(Ide
     let (arity, inner) = arity_of(&f.ty);
     // 新写法：`ValueId` 字段就是 operand，其上的 `#[dtype(..)]` 是它类型的规则（MLIR 的 `Variadic<Index>:$x` 之类）
     if fresh && last_segment(inner).as_deref() == Some("ValueId") {
+        if let Some(Role::Operand { var: Some(cls) }) = &role {
+            if arity_of(&f.ty).0 != Arity::One {
+                return Err(Error::new_spanned(&ident, "寄存器 operand 只能是单个"));
+            }
+            return Ok(Field { ident, name, ty: f.ty.clone(), role: Role::Operand { var: Some(cls.clone()) }, arity: Arity::One, reg: false, virt: false });
+        }
         if let Some(Role::Result { infer: Some(rule) }) = &role {
             fixed.push((ident.clone(), rule.clone()));
         } else if role.is_some() {
@@ -365,8 +386,9 @@ fn field_of(f: &syn::Field, results: &[Ident], fresh: bool, fixed: &mut Vec<(Ide
 /// operand 上的 `#[dtype]` 规则归到它所在组的类型变量；规则里引用的 operand 换成它的类型变量
 fn type_groups(args: &Args, fields: &mut Vec<Field>, fixed: &mut Vec<(Ident, Infer)>) -> syn::Result<()> {
     let has = |t: &str| args.traits.iter().any(|x| x == t);
-    let operands: Vec<Ident> = fields.iter().filter(|f| matches!(f.role, Role::Operand { .. })).map(|f| f.ident.clone()).collect();
-    let results: Vec<Ident> = fields.iter().filter(|f| matches!(f.role, Role::Result { .. })).map(|f| f.ident.clone()).collect();
+    // 寄存器 operand 的类型就是寄存器类型，不进类型组
+    let operands: Vec<Ident> = fields.iter().filter(|f| matches!(f.role, Role::Operand { var: None })).map(|f| f.ident.clone()).collect();
+    let results: Vec<Ident> = fields.iter().filter(|f| matches!(f.role, Role::Result { .. }) && !f.reg).map(|f| f.ident.clone()).collect();
     let mut groups: Vec<Vec<Ident>> = Vec::new();
     if has("SameOperandsAndResultType") {
         groups.push(operands.iter().chain(&results).cloned().collect());
@@ -480,7 +502,12 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
         None => named
             .named
             .iter()
-            .filter(|f| last_segment(arity_of(&f.ty).1).as_deref() == Some("Type") && !f.attrs.iter().any(|a| a.path().is_ident("attr")))
+            .filter(|f| {
+                let t = last_segment(arity_of(&f.ty).1);
+                let has = |m: &str| f.attrs.iter().any(|a| a.path().is_ident(m));
+                // `Type` 字段；或带 `#[dtype]` 的寄存器类型字段（`#[dtype] pub rd: Gpr`）
+                (t.as_deref() == Some("Type") && !has("attr")) || (has("dtype") && !matches!(t.as_deref(), Some("Type" | "ValueId")))
+            })
             .filter_map(|f| f.ident.clone())
             .collect(),
     };

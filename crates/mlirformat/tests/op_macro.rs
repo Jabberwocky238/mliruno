@@ -1,13 +1,13 @@
-//! `#[mlir::op]` 代码生成的冒烟测试：一个与 `arith.addi` 同形状的 op、一个带枚举与推导结果类型的 op。
+//! `#[mlir::op]` 代码生成的冒烟测试：一个与 `arith.addi` 同形状的 op、一个带枚举与推导结果类型的 op、
+//! 一个寄存器 op（`#[dtype(reg = ..)]` operand、`#[dtype]` 寄存器结果）。
 
 use mlircontext::{Attribute, Context, Traits, Type, ValueId};
+use mlirformat::dialects::aarch64::Gpr;
 use mlirformat::{mlir, Dialect, Dialects, OpTable};
 
-#[mlir::op("t.addi", format = "$lhs `,` $rhs (`overflow` `` $overflowFlags^)? attr-dict `:` type($result)", results(result), traits(IsCommutative, SameOperandsAndResultType))]
+#[mlir::op("t.addi", format = "$lhs `,` $rhs (`overflow` `` $overflowFlags^)? attr-dict `:` type($result)", traits(IsCommutative, SameOperandsAndResultType))]
 pub struct AddI {
-    #[slot(result)]
     pub lhs: ValueId,
-    #[slot(result)]
     pub rhs: ValueId,
     #[attr(name = "overflowFlags", dialect = "t.overflow", default = "<none>")]
     pub overflow_flags: Option<Attribute<'static>>,
@@ -22,28 +22,33 @@ pub enum Pred {
     slt,
 }
 
-#[mlir::op("t.cmpi", format = "$predicate `,` $lhs `,` $rhs attr-dict `:` type($lhs)", results(result))]
+#[mlir::op("t.cmpi", format = "$predicate `,` $lhs `,` $rhs attr-dict `:` type($lhs)", traits(AllTypesMatch(lhs, rhs)))]
 pub struct CmpI {
     pub predicate: Pred,
-    #[slot(ty)]
     pub lhs: ValueId,
-    #[slot(ty)]
     pub rhs: ValueId,
-    pub ty: Type<'static>,
-    #[dtype(i1 = ty)]
+    #[dtype(i1 = lhs)]
     pub result: Type<'static>,
 }
 
-#[mlir::op("t.arg", format = "attr-dict `:` type($result)", results(result))]
+#[mlir::op("t.arg", format = "attr-dict `:` type($result)")]
 pub struct Arg {
     pub result: Type<'static>,
 }
 
 #[mlir::op("t.ret", format = "attr-dict ($operands^ `:` type($operands))?")]
 pub struct Ret {
-    #[slot(types)]
     pub operands: Vec<ValueId>,
-    pub types: Vec<Type<'static>>,
+}
+
+#[mlir::op("t.madd", format = "$rn `,` $rm attr-dict `:` type($rn) `,` type($rm) `->` type($rd)")]
+pub struct Madd {
+    #[dtype(reg = Gpr)]
+    pub rn: ValueId,
+    #[dtype(reg = Gpr)]
+    pub rm: ValueId,
+    #[dtype]
+    pub rd: Gpr,
 }
 
 #[derive(Default)]
@@ -69,6 +74,7 @@ fn dialects() -> Dialects {
     t.register_op::<CmpI>();
     t.register_op::<Arg>();
     t.register_op::<Ret>();
+    t.register_op::<Madd>();
     let mut d = Dialects::new();
     d.add(t);
     d
@@ -96,6 +102,14 @@ fn cmpi() {
     round_trip(
         "%0 = t.arg : vector<4xi32>\n%1 = t.cmpi slt, %0, %0 : vector<4xi32>\nt.ret\n",
         "%0 = \"t.arg\"() : () -> vector<4xi32>\n%1 = \"t.cmpi\"(%0, %0) <{predicate = 2 : i64}> : (vector<4xi32>, vector<4xi32>) -> vector<4xi1>\n\"t.ret\"() : () -> ()\n",
+    );
+}
+
+#[test]
+fn register_op() {
+    round_trip(
+        "%0 = t.arg : !aarch64.x<0>\n%1 = t.madd %0, %0 : !aarch64.x<0>, !aarch64.x<0> -> !aarch64.x<2>\nt.ret %1 : !aarch64.x<2>\n",
+        "%0 = \"t.arg\"() : () -> !aarch64.x<0>\n%1 = \"t.madd\"(%0, %0) : (!aarch64.x<0>, !aarch64.x<0>) -> !aarch64.x<2>\n\"t.ret\"(%1) : (!aarch64.x<2>) -> ()\n",
     );
 }
 
