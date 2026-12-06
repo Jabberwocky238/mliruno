@@ -1,7 +1,7 @@
 //! 行为"折叠"：op 能不能直接算成常量、或已有的值。
 //!
 //! - [`Fold`]：按具体 op 实现；常量操作数的值作为参数传入。`ConstantLike` 的 op 也实现它，返回自己的值，
-//!   常量操作数的值就是这样取到的。
+//!   常量操作数的值就是这样取到的。也可以原地改写（[`Fold::fold_in_place`]，MLIR 里 fold 返回自己的结果的情形）。
 //! - [`Materialize`]：把折叠得到的值做成常量 op，按具体的常量 op 实现，按方言登记（MLIR 的 `materializeConstant`）。
 //! - 按 trait 的通用规则（[`FoldTable::fold`] 里，op 自己的实现折不动时）：
 //!   - `IsIdempotent`：`f(x, x) → x`，`f(f(x)) → f(x)`；
@@ -44,6 +44,14 @@ pub enum FoldOutcome {
 pub trait Fold<'a>: Op<'a> {
     /// `consts[i]`：第 i 个操作数是常量时它的值。折不动返回 `None`
     fn fold(&self, ssa: &SsaCfg<'a>, op: OpId, consts: &[Option<Attribute<'static>>]) -> Option<Vec<Folded>>;
+
+    /// 原地改写：返回改写后的 op（同名、结果与 region 分组不变），由调用方写回；`fold` 折不动时才问。没有改动返回 `None`
+    fn fold_in_place(&self, _ssa: &SsaCfg<'a>, _op: OpId, _consts: &[Option<Attribute<'static>>]) -> Option<Self>
+    where
+        Self: Sized,
+    {
+        None
+    }
 }
 
 /// 行为"物化常量"：按具体的常量 op 实现
@@ -54,6 +62,9 @@ pub trait Materialize<'a>: Op<'a> + Sized {
 
 trait FoldHandler: Send + Sync {
     fn fold(&self, ssa: &SsaCfg<'_>, op: OpId, consts: &[Option<Attribute<'static>>]) -> Option<Vec<Folded>>;
+
+    /// 原地改写并写回；有改动返回 `true`
+    fn in_place(&self, ssa: &mut SsaCfg<'_>, op: OpId, consts: &[Option<Attribute<'static>>]) -> bool;
 }
 
 trait MaterializeHandler: Send + Sync {
@@ -66,6 +77,13 @@ struct Typed<T>(PhantomData<fn() -> T>);
 impl<T: for<'a> Fold<'a>> FoldHandler for Typed<T> {
     fn fold(&self, ssa: &SsaCfg<'_>, op: OpId, consts: &[Option<Attribute<'static>>]) -> Option<Vec<Folded>> {
         ssa.get::<T>(op)?.fold(ssa, op, consts)
+    }
+
+    fn in_place(&self, ssa: &mut SsaCfg<'_>, op: OpId, consts: &[Option<Attribute<'static>>]) -> bool {
+        let Some(new) = ssa.get::<T>(op).and_then(|t| t.fold_in_place(ssa, op, consts)) else {
+            return false;
+        };
+        ssa.update(op, &new).is_ok()
     }
 }
 
@@ -132,10 +150,13 @@ impl FoldTable {
     /// 折叠 `op`：先用 op 自己的实现，再用按 trait 的通用规则
     pub fn fold(&self, ctx: &Context, ssa: &mut SsaCfg<'_>, op: OpId) -> FoldOutcome {
         let consts: Vec<Option<Attribute<'static>>> = ssa.operands(op).iter().map(|&v| ssa.defining_op(v).and_then(|d| self.constant_value(ctx, ssa, d))).collect();
-        if let Some(h) = self.folds.get(&**ssa.op(op).name())
-            && let Some(r) = h.fold(ssa, op, &consts)
-        {
-            return FoldOutcome::Replace(r);
+        if let Some(h) = self.folds.get(&**ssa.op(op).name()) {
+            if let Some(r) = h.fold(ssa, op, &consts) {
+                return FoldOutcome::Replace(r);
+            }
+            if h.in_place(ssa, op, &consts) {
+                return FoldOutcome::InPlace;
+            }
         }
         if let Some(v) = idempotent(ctx, ssa, op) {
             return FoldOutcome::Replace(alloc::vec![Folded::Value(v)]);
