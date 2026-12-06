@@ -1,0 +1,113 @@
+//! `riscv.xor`：XOR，`xor rd, rs1, rs2`。
+//!
+//! 编码与共用实现见 `rtype.rs`。
+
+use alloc::string::String;
+
+use mlircontext::{Context, Op, Operation, OperationState, ValueId};
+
+use super::rtype::{Fields, Form};
+use super::reg::Gpr;
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
+
+/// XOR：按位异或
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Xor {
+    /// 源寄存器 rs1
+    pub rs1: ValueId,
+    /// 源寄存器 rs2
+    pub rs2: ValueId,
+    /// 结果 rd 的寄存器
+    pub rd: Gpr,
+}
+
+const FORM: Form = Form { op: "riscv.xor", mnemonic: "xor", aliases: &[], funct7: 0x0, funct3: 4, word: false };
+
+impl From<Fields> for Xor {
+    fn from(f: Fields) -> Self {
+        Self { rs1: f.rs1, rs2: f.rs2, rd: f.rd }
+    }
+}
+
+impl Xor {
+    fn fields(&self) -> Fields {
+        Fields { rs1: self.rs1, rs2: self.rs2, rd: self.rd }
+    }
+}
+
+impl<'a> Op<'a> for Xor {
+    const NAME: &str = "xor";
+    const DIALECT: &str = "riscv";
+
+    fn state(&self) -> OperationState<'a> {
+        FORM.state(&self.fields())
+    }
+}
+
+impl<'a> TryFrom<&Operation<'a>> for Xor {
+    type Error = ();
+
+    fn try_from(op: &Operation<'a>) -> Result<Self, ()> {
+        FORM.try_from(op).map(Self::from)
+    }
+}
+
+impl<'a> IRParse<'a> for Xor {
+    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+        FORM.ir_parse(ssa, p).map(Self::from)
+    }
+}
+
+impl IRPrint for Xor {
+    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
+        FORM.ir_print(&self.fields(), ssa, p)
+    }
+}
+
+impl<'a> AsmParse<'a> for Xor {
+    const MNEMONICS: &'static [&'static str] = &["xor"];
+
+    fn asm_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
+        FORM.asm_parse(ssa, p).map(Self::from)
+    }
+}
+
+impl AsmPrint for Xor {
+    fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
+        FORM.asm_print(&self.fields(), ssa)
+    }
+}
+
+impl<'a> MCParse<'a> for Xor {
+    const MATCH: &'static [(u64, u64)] = &[FORM.pattern()];
+
+    fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
+        FORM.mc_parse(ssa, p).map(Self::from)
+    }
+}
+
+impl MCPrint for Xor {
+    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+        out.u32_le(FORM.mc_print(&self.fields(), ssa)?);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::test_util::{check_asm_mc, rejects_asm};
+    use super::*;
+
+    /// 参考编码来自 llvm-mc -triple=riscv64 -mattr=+m -show-encoding
+    #[test]
+    fn encodings() {
+        check_asm_mc::<Xor>(&[
+            ("xor a0, a1, a2", 0x00C5_C533),
+        ]);
+    }
+
+    #[test]
+    fn rejects() {
+        rejects_asm::<Xor>(&["xor a0, a1", "xor a0, a1, 3"]);
+    }
+}

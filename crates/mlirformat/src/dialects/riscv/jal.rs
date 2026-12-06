@@ -1,0 +1,112 @@
+//! `riscv.jal`：JAL：跳转并链接（调用），`jal rd, foo`。
+//!
+//! 编码与共用实现见 `link.rs`。
+
+use alloc::string::String;
+
+use mlircontext::{Context, Op, Operation, OperationState};
+
+use super::link::{Fields, Form, Kind};
+use super::reg::Gpr;
+use super::symbol::PcRel;
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
+
+/// JAL：跳转并链接
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Jal {
+    /// 链接寄存器（不为 x0）
+    pub rd: Gpr,
+    /// 目标：符号或已知偏移
+    pub target: PcRel,
+}
+
+const FORM: Form = Form { op: "riscv.jal", kind: Kind::Jal };
+
+impl From<Fields> for Jal {
+    fn from(f: Fields) -> Self {
+        Self { rd: f.rd, target: f.target }
+    }
+}
+
+impl Jal {
+    fn fields(&self) -> Fields {
+        Fields { rd: self.rd, target: self.target.clone(), ..Fields::default() }
+    }
+}
+
+impl<'a> Op<'a> for Jal {
+    const NAME: &str = "jal";
+    const DIALECT: &str = "riscv";
+
+    fn state(&self) -> OperationState<'a> {
+        FORM.state(&self.fields())
+    }
+}
+
+impl<'a> TryFrom<&Operation<'a>> for Jal {
+    type Error = ();
+
+    fn try_from(op: &Operation<'a>) -> Result<Self, ()> {
+        FORM.try_from(op).map(Self::from)
+    }
+}
+
+impl<'a> IRParse<'a> for Jal {
+    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+        FORM.ir_parse(ssa, p).map(Self::from)
+    }
+}
+
+impl IRPrint for Jal {
+    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
+        FORM.ir_print(&self.fields(), ssa, p)
+    }
+}
+
+impl<'a> AsmParse<'a> for Jal {
+    const MNEMONICS: &'static [&'static str] = &["jal"];
+
+    fn asm_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
+        FORM.asm_parse(ssa, p).map(Self::from)
+    }
+}
+
+impl AsmPrint for Jal {
+    fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
+        FORM.asm_print(&self.fields(), ssa)
+    }
+}
+
+impl<'a> MCParse<'a> for Jal {
+    const MATCH: &'static [(u64, u64)] = FORM.patterns();
+
+    fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
+        FORM.mc_parse(ssa, p).map(Self::from)
+    }
+}
+
+impl MCPrint for Jal {
+    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+        FORM.mc_print(&self.fields(), ssa, out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::test_util::{check_asm_mc, rejects_asm};
+    use super::*;
+
+    /// 参考编码来自 llvm-mc -triple=riscv64 -mattr=+m -show-encoding
+    #[test]
+    fn encodings() {
+        check_asm_mc::<Jal>(&[
+            ("jal 2048", 0x0010_00EF),
+            ("jal t0, -8", 0xFF9F_F2EF),
+        ]);
+    }
+
+    #[test]
+    fn rejects() {
+        rejects_asm::<Jal>(&["jal zero, 16", "jal ra, 3"]);
+    }
+}
