@@ -120,10 +120,7 @@ impl Fixups for Aarch64Fixups {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Kind {
     Fallthrough,
-    B,
     BCond,
-    /// `cbnz` 为 `true`
-    Cbz(bool),
     /// `tbnz` 为 `true`
     Tbz(bool),
 }
@@ -163,9 +160,7 @@ impl Form {
     const fn mask_bits(&self) -> (u32, u32) {
         match self.kind {
             Kind::Fallthrough => (0, 0),
-            Kind::B => (0xFC00_0000, 0x1400_0000),
             Kind::BCond => (0xFF00_0010, 0x5400_0000),
-            Kind::Cbz(nz) => (0x7F00_0000, 0x3400_0000 | (nz as u32) << 24),
             Kind::Tbz(nz) => (0x7F00_0000, 0x3600_0000 | (nz as u32) << 24),
         }
     }
@@ -177,7 +172,7 @@ impl Form {
 
     /// 有落空目标
     const fn conditional(&self) -> bool {
-        matches!(self.kind, Kind::BCond | Kind::Cbz(_) | Kind::Tbz(_))
+        matches!(self.kind, Kind::BCond | Kind::Tbz(_))
     }
 
     /// 跳转之外的 operand（`rt` 或 `flags`）
@@ -188,7 +183,6 @@ impl Form {
     fn attr(&self, f: &Fields) -> Option<(&'static str, i128)> {
         match self.kind {
             Kind::BCond => Some(("cond", f.cond.into())),
-            Kind::Cbz(_) => Some(("sf", i128::from(f.wide))),
             Kind::Tbz(_) => Some(("bit", f.bit.into())),
             _ => None,
         }
@@ -197,11 +191,6 @@ impl Form {
     fn set_attr(&self, f: &mut Fields, v: i128) -> Result<(), &'static str> {
         match self.kind {
             Kind::BCond => f.cond = u8::try_from(v).ok().filter(|c| *c < 16).ok_or("条件无效")?,
-            Kind::Cbz(_) => f.wide = match v {
-                0 => false,
-                1 => true,
-                _ => return Err("sf 只能是 0 / 1"),
-            },
             Kind::Tbz(_) => f.bit = u8::try_from(v).ok().filter(|b| *b < 64).ok_or("测试位应在 0..64")?,
             _ => {}
         }
@@ -361,18 +350,11 @@ impl Form {
         let mut f = Fields::default();
         match self.kind {
             Kind::Fallthrough => return p.err("fallthrough 不出现在汇编里"),
-            Kind::B if m == "b" => {}
             Kind::BCond => {
                 let Some(c) = m.strip_prefix("b.") else { return p.err("不是 b.cond") };
                 let mut sub = AsmCursor::new(c, f.dest);
                 f.cond = asm_cond(&mut sub).or_else(|_| p.err(format!("条件 `{c}` 无效")))?;
                 f.flags = read_nzcv(ssa, &mut |ssa, u, t| p.read_reg(ssa, u, t));
-            }
-            Kind::Cbz(nz) if m == if nz { "cbnz" } else { "cbz" } => {
-                let rt = asm_gpr(p, R31::Zr)?;
-                p.expect(",")?;
-                f.wide = rt.wide;
-                f.rt = p.read_reg(ssa, rt.unit(R31::Zr), rt.into());
             }
             Kind::Tbz(nz) if m == if nz { "tbnz" } else { "tbz" } => {
                 let rt = asm_gpr(p, R31::Zr)?;
@@ -399,12 +381,10 @@ impl Form {
         let to = || pr.label(f.dest);
         Ok(match self.kind {
             Kind::Fallthrough => String::new(),
-            Kind::B => format!("b {}", to()?),
             Kind::BCond => {
                 Nzcv::try_from(ssa.value_type(f.flags) as &Type<'_>).map_err(|()| PrintError::new(format!("{}: 操作数不是 !aarch64.nzcv", self.op)))?;
                 format!("b.{} {}", cond_name(f.cond), to()?)
             }
-            Kind::Cbz(nz) => format!("{} {}, {}", if nz { "cbnz" } else { "cbz" }, name(self.tested(f, ssa)?, R31::Zr, self.op)?, to()?),
             Kind::Tbz(nz) => format!("{} {}, #{}, {}", if nz { "tbnz" } else { "tbz" }, name(self.tested(f, ssa)?, R31::Zr, self.op)?, f.bit, to()?),
         })
     }
@@ -421,16 +401,9 @@ impl Form {
         p.advance(4);
         let mut f = Fields::default();
         let off = match self.kind {
-            Kind::B => decode_offset(word & 0x03FF_FFFF, 26),
             Kind::BCond => {
                 f.cond = (word & 15) as u8;
                 f.flags = read_nzcv(ssa, &mut |ssa, u, t| p.read_reg(ssa, u, t));
-                decode_offset(word >> 5 & 0x7_FFFF, 19)
-            }
-            Kind::Cbz(_) => {
-                f.wide = word >> 31 != 0;
-                let rt = Gpr { wide: f.wide, num: Some((word & 31) as u8) };
-                f.rt = p.read_reg(ssa, rt.unit(R31::Zr), rt.into());
                 decode_offset(word >> 5 & 0x7_FFFF, 19)
             }
             Kind::Tbz(_) => {
@@ -455,12 +428,10 @@ impl Form {
                 out.falls_to(f.dest);
                 return Ok(());
             }
-            Kind::B => (bits, BRANCH26),
             Kind::BCond => {
                 Nzcv::try_from(ssa.value_type(f.flags) as &Type<'_>).map_err(|()| PrintError::new(format!("{}: 操作数不是 !aarch64.nzcv", self.op)))?;
                 (bits | u32::from(f.cond), COND_BR19)
             }
-            Kind::Cbz(_) => (bits | (f.wide as u32) << 31 | phys(self.tested(f, ssa)?, self.op)?, COND_BR19),
             Kind::Tbz(_) => {
                 let b = u32::from(f.bit);
                 (bits | (b >> 5) << 31 | (b & 31) << 19 | phys(self.tested(f, ssa)?, self.op)?, TEST_BR14)

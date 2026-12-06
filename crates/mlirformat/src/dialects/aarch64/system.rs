@@ -14,13 +14,10 @@
 
 use alloc::format;
 use alloc::string::String;
-use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Operation, OperationState};
 
-use super::common::{IrParts, int, int_attr, ir_parse, ir_print};
-use crate::{AsmCursor, Cursor, McCursor, ParseError, PrintError, Printer, SsaCfg};
+use crate::{AsmCursor, ParseError, PrintError, SsaCfg};
 
 /// 一族中的成员
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,7 +27,6 @@ pub(super) enum Kind {
     Barrier(u32),
     /// 异常类的固定位
     Exception(u32),
-    Udf,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -58,35 +54,12 @@ const BARRIERS: [(u16, &str); 12] =
 const DSB_ALIASES: [(u16, &str); 2] = [(0, "ssbb"), (4, "pssbb")];
 
 impl Form {
-    /// （掩码，固定位）
-    const fn mask_bits(&self) -> (u32, u32) {
-        match self.kind {
-            Kind::Hint => (0xFFFF_F01F, 0xD503_201F),
-            Kind::Barrier(op2) => (0xFFFF_F0FF, 0xD503_301F | op2 << 5),
-            Kind::Exception(b) => (0xFFE0_001F, b),
-            Kind::Udf => (0xFFFF_0000, 0),
-        }
-    }
-
-    pub(super) const fn pattern(&self) -> (u64, u64) {
-        let (m, b) = self.mask_bits();
-        (m as u64, b as u64)
-    }
-
     /// 立即数上限（不含）
     const fn limit(&self) -> u32 {
         match self.kind {
             Kind::Hint => 128,
             Kind::Barrier(_) => 16,
             _ => 1 << 16,
-        }
-    }
-
-    const fn shift(&self) -> u32 {
-        match self.kind {
-            Kind::Hint | Kind::Exception(_) => 5,
-            Kind::Barrier(_) => 8,
-            Kind::Udf => 0,
         }
     }
 
@@ -101,34 +74,6 @@ impl Form {
             (Kind::Barrier(_), "dsb") => DSB_ALIASES.to_vec(),
             _ => Vec::new(),
         }
-    }
-
-    pub(super) fn state<'a>(&self, f: &Fields) -> OperationState<'a> {
-        OperationState { attrs: vec![int("imm", f.imm.into())], ..OperationState::default() }
-    }
-
-    pub(super) fn try_from(&self, op: &Operation<'_>) -> Result<Fields, ()> {
-        if &**op.name() != self.op || !op.operands().is_empty() || !op.results().is_empty() {
-            return Err(());
-        }
-        let f = Fields { imm: u16::try_from(int_attr(op, "imm")?).map_err(|_| ())? };
-        self.check(&f).map_err(|_| ())?;
-        Ok(f)
-    }
-
-    pub(super) fn ir_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Fields, ParseError> {
-        let IrParts { attrs, results, .. } = ir_parse(ssa, p, 0, &["imm"])?;
-        if !results.is_empty() {
-            return p.err("没有结果");
-        }
-        let Ok(imm) = u16::try_from(attrs[0]) else { return p.err("立即数超出范围") };
-        let f = Fields { imm };
-        self.check(&f).or_else(|e| p.err(e))?;
-        Ok(f)
-    }
-
-    pub(super) fn ir_print(&self, f: &Fields, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        ir_print(ssa, p, &[], &[("imm", f.imm.into())], &[])
     }
 
     pub(super) fn asm_parse<'a>(&self, _ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Fields, ParseError> {
@@ -179,19 +124,4 @@ impl Form {
         })
     }
 
-    pub(super) fn mc_parse<'a>(&self, _ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Fields, ParseError> {
-        let (mask, bits) = self.mask_bits();
-        let Some(word) = p.peek_u32_le() else { return p.err("不足 4 字节") };
-        if word & mask != bits {
-            return p.err(format!("不是 {} 的编码", self.mnemonic));
-        }
-        p.advance(4);
-        Ok(Fields { imm: ((word >> self.shift()) & (self.limit() - 1)) as u16 })
-    }
-
-    pub(super) fn mc_print(&self, f: &Fields, _ssa: &SsaCfg<'_>) -> Result<Vec<u8>, PrintError> {
-        self.check(f).map_err(|e| PrintError::new(format!("{}: {e}", self.op)))?;
-        let (_, bits) = self.mask_bits();
-        Ok((bits | u32::from(f.imm) << self.shift()).to_le_bytes().to_vec())
-    }
 }

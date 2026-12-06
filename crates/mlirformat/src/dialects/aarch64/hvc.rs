@@ -1,17 +1,20 @@
 //! `aarch64.hvc`：HVC，`hvc #imm16`。
-//!
-//! 编码与共用实现见 `system.rs`。
 
 use alloc::string::String;
 
-use mlircontext::{Context, Op, Operation, OperationState};
+use mlircontext::Context;
 
 use super::system::{Fields, Form};
 use super::system::Kind;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, ParseError, PrintError, SsaCfg, mlir};
 
 /// HVC
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[mlir::op(
+    "aarch64.hvc",
+    format = "$imm attr-dict",
+    mcfmt = "11010100 000 imm:16 000 10"
+)]
+#[derive(PartialEq)]
 pub struct Hvc {
     /// 16 位立即数
     pub imm: u16,
@@ -21,42 +24,13 @@ const FORM: Form = Form { op: "aarch64.hvc", mnemonic: "hvc", kind: Kind::Except
 
 impl From<Fields> for Hvc {
     fn from(f: Fields) -> Self {
-        Self { imm: f.imm }
+        Self { imm: f.imm, ..Self::default() }
     }
 }
 
 impl Hvc {
     fn fields(&self) -> Fields {
         Fields { imm: self.imm }
-    }
-}
-
-impl<'a> Op<'a> for Hvc {
-    const NAME: &str = "hvc";
-    const DIALECT: &str = "aarch64";
-
-    fn state(&self) -> OperationState<'a> {
-        FORM.state(&self.fields())
-    }
-}
-
-impl<'a> TryFrom<&Operation<'a>> for Hvc {
-    type Error = ();
-
-    fn try_from(op: &Operation<'a>) -> Result<Self, ()> {
-        FORM.try_from(op).map(Self::from)
-    }
-}
-
-impl<'a> IRParse<'a> for Hvc {
-    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        FORM.ir_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl IRPrint for Hvc {
-    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        FORM.ir_print(&self.fields(), ssa, p)
     }
 }
 
@@ -71,21 +45,6 @@ impl<'a> AsmParse<'a> for Hvc {
 impl AsmPrint for Hvc {
     fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
         FORM.asm_print(&self.fields(), ssa)
-    }
-}
-
-impl<'a> MCParse<'a> for Hvc {
-    const MATCH: &'static [(u64, u64)] = &[FORM.pattern()];
-
-    fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
-        FORM.mc_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl MCPrint for Hvc {
-    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
-        out.bytes(&FORM.mc_print(&self.fields(), ssa)?);
-        Ok(())
     }
 }
 
