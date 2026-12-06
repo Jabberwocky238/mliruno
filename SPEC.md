@@ -178,6 +178,14 @@ mliruno 中**所有** IR 分析与操作变换都基于 `SsaCfg` 进行。
 - 并行基础：每个 `SsaCfg` 在自己的段里分配新 id；`fork` / `absorb`、`lend` / `unlend` 让 IR 分开构建、
   分开修改（可在不同线程），合回时 id 不变。
 
+#### 别名（照 mlir-opt）
+
+- 解析：别名定义（`#map = ..`、`!t = ..`）只在读入时有效，引用处展开成定义（方言 body、`loc(..)` 里的文字引用也展开），
+  `SsaCfg` 中不保留别名。
+- 打印：照 MLIR `AliasInitializer` 重新取别名：可取别名的属性（`affine_map`、`affine_set`、`#sparse_tensor.encoding`、
+  若干 `#llvm.*`、作为属性值的 `loc(..)`）按（嵌套深度、基础名、首次出现）排序，同名依次编号 `map`、`map1`、..，
+  定义写在最前。mlir-opt 不统计别名的位置（如 custom 形式下带函数体的 `func.func` 的参数属性）由 `Printer::unvisited` 标出。
+
 #### 方言与 op：运行时注册
 
 - **`Operation` 是通用结构，存放所有 op 的通用数据**；写入和写出 `SsaCfg`（解析 / 打印）的过程都只操作 `Operation`。

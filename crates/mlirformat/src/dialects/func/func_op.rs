@@ -140,7 +140,8 @@ impl IRPrint for FuncOp {
             .map(|(i, t)| {
                 let d = dict_text(dict_at(&self.arg_attrs, i));
                 match entry.and_then(|b| ssa.args(b).get(i).copied()) {
-                    Some(v) => format!("{}: {t}{d}", p.value(v)),
+                    // 带函数体时参数属性按 region 参数打印：mlir-opt 不统计其中的别名
+                    Some(v) => format!("{}: {t}{}", p.value(v), p.unvisited(&d)),
                     None => format!("{t}{d}"),
                 }
             })

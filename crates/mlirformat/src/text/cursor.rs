@@ -65,6 +65,8 @@ pub struct Cursor<'s, 'a> {
     frames: Vec<Frame<'s>>,
     /// 各层 region 中 op 的默认方言
     namespaces: Vec<&'s str>,
+    /// 文本里定义的别名：名字（带 `#` / `!`）→ 定义在源文本中的区间。引用处展开成定义，IR 里不保留别名
+    aliases: BTreeMap<&'a str, (usize, usize)>,
 }
 
 #[inline]
@@ -89,7 +91,7 @@ fn closer(c: u8) -> u8 {
 
 impl<'s, 'a> Cursor<'s, 'a> {
     fn new(dialects: &'s Dialects, src: &'a str) -> Self {
-        Self { src, pos: 0, dialects, scopes: vec![Scope::default()], frames: Vec::new(), namespaces: Vec::new() }
+        Self { src, pos: 0, dialects, scopes: vec![Scope::default()], frames: Vec::new(), namespaces: Vec::new(), aliases: BTreeMap::new() }
     }
 
     // ---- 基础读取 ----
@@ -282,7 +284,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
         let save = self.pos;
         if self.eat_kw("loc") && self.peek() == Some(b'(') {
             let g = self.group()?;
-            return Ok(Some(Str::from(&g[1..g.len() - 1])));
+            return Ok(Some(self.expand(&g[1..g.len() - 1])));
         }
         self.pos = save;
         Ok(None)
@@ -297,20 +299,78 @@ impl<'s, 'a> Cursor<'s, 'a> {
         Ok(None)
     }
 
+    /// 在别名定义处（`def` 区间）读一个值，再回到原处
+    fn at_alias<T>(&mut self, def: (usize, usize), f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        let save = self.pos;
+        self.pos = def.0;
+        let v = f(self);
+        self.pos = save;
+        v
+    }
+
+    /// 按原文保存的文本（方言属性 / 类型的 body、`loc(..)`）里的别名引用展开成定义；没有引用时原样借用
+    fn expand(&self, text: &'a str) -> Str<'a> {
+        if self.aliases.is_empty() || !text.contains(['#', '!']) {
+            return Str::from(text);
+        }
+        let b = text.as_bytes();
+        let (mut out, mut from, mut i, mut changed) = (String::new(), 0, 0, false);
+        while i < b.len() {
+            match b[i] {
+                b'"' => {
+                    i += 1;
+                    while i < b.len() && b[i] != b'"' {
+                        i += if b[i] == b'\\' { 2 } else { 1 };
+                    }
+                    i += 1;
+                }
+                b'#' | b'!' => {
+                    let end = i + 1 + text[i + 1..].bytes().take_while(|c| is_suffix(*c)).count();
+                    match self.aliases.get(&text[i..end]) {
+                        Some(&(s, e)) if end > i + 1 && !text[end..].starts_with('<') => {
+                            out.push_str(&text[from..i]);
+                            // 位置别名的定义带 `loc(..)` 外壳；在 `loc(..)` / `fused[..]` 里引用时只取里面
+                            let def = &self.src[s..e];
+                            let def = def.strip_prefix("loc(").and_then(|d| d.strip_suffix(')')).unwrap_or(def);
+                            out.push_str(&self.expand(def));
+                            from = end;
+                            changed = true;
+                        }
+                        _ => {}
+                    }
+                    i = end;
+                }
+                _ => i += 1,
+            }
+        }
+        if !changed {
+            return Str::from(text);
+        }
+        out.push_str(&text[from..]);
+        Str::from(out)
+    }
+
     // ---- 类型 ----
 
     /// 方言类型 / 属性（或别名引用）：`!name<body>`、`#name<body>`，body 按原文保存
     fn extended(&mut self, sigil: char) -> R<Extended<'a>> {
         let name = self.sigil(sigil)?;
         let body = (self.peek() == Some(b'<')).then(|| self.group()).transpose()?;
-        Ok(Extended { name: name.into(), body: body.map(Str::from), params: Vec::new() })
+        Ok(Extended { name: name.into(), body: body.map(|b| self.expand(b)), params: Vec::new() })
     }
 
     pub fn ty(&mut self) -> R<Type<'a>> {
         self.ws();
         match self.peek() {
             Some(b'(') => self.fn_ty().map(|f| Type::Function(f.into())),
-            Some(b'!') => self.extended('!').map(|e| Type::Extended(Box::new(e))),
+            Some(b'!') => {
+                let start = self.pos;
+                let e = self.extended('!')?;
+                if e.body.is_none() && let Some(def) = self.aliases.get(&self.src[start..self.pos]).copied() {
+                    return self.at_alias(def, Self::ty);
+                }
+                Ok(Type::Extended(Box::new(e)))
+            }
             _ => self.keyword_ty(),
         }
     }
@@ -417,7 +477,11 @@ impl<'s, 'a> Cursor<'s, 'a> {
             b'"' => Attribute::Str { lit: self.string()?.into(), ty: self.opt_ty()? },
             b'@' => Attribute::SymbolRef(self.symbol_ref()?),
             b'#' => {
+                let start = self.pos;
                 let ext = self.extended('#')?;
+                if ext.body.is_none() && let Some(def) = self.aliases.get(&self.src[start..self.pos]).copied() {
+                    return self.at_alias(def, Self::attr);
+                }
                 Attribute::Extended { ext: Box::new(ext), ty: self.opt_ty()? }
             }
             b'-' | b'+' | b'0'..=b'9' => self.number_attr()?,
@@ -451,7 +515,10 @@ impl<'s, 'a> Cursor<'s, 'a> {
             {
                 let body: Str<'a> = match name {
                     "affine_map" | "affine_set" => self.group()?.into(),
-                    _ => self.groups()?.into(),
+                    _ => {
+                        let g = self.groups()?;
+                        self.expand(g)
+                    }
                 };
                 let typed = matches!(name, "dense" | "dense_resource" | "sparse" | "opaque");
                 let ty = if typed { self.opt_ty()? } else { None };
@@ -538,8 +605,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
                     } else {
                         self.ty()?;
                     }
-                    let value = self.since(at);
-                    ssa.add_alias(name.into(), value.into());
+                    self.aliases.insert(name, (at, self.pos));
                 }
                 Some(b'{') if self.rest().starts_with("{-#") => {
                     self.pos += 3;

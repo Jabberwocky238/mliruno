@@ -12,11 +12,11 @@ pub struct FuncDialect;
 mod call;
 mod call_indirect;
 mod constant;
-mod func;
+mod func_op;
 mod return_;
 
 pub use call::Call;
 pub use call_indirect::CallIndirect;
 pub use constant::Constant;
-pub use func::FuncOp;
+pub use func_op::FuncOp;
 pub use return_::Return;

@@ -264,8 +264,6 @@ pub struct SsaCfg<'a> {
     /// The ops lent out ([`lend`](Self::lend)), and where they were
     lent: Vec<(OpId, Links)>,
     resources: Vec<Resource<'a>>,
-    /// 文本里定义的别名（`#map = ...`、`!t = ...`），按出现顺序：名字（带 `#` / `!`）与原文
-    aliases: Vec<(Str<'a>, Str<'a>)>,
 }
 
 impl fmt::Debug for SsaCfg<'_> {
@@ -288,7 +286,7 @@ impl<'a> SsaCfg<'a> {
 
     fn in_segment(segs: Arc<AtomicU32>) -> Self {
         let seg = segs.fetch_add(1, Ordering::Relaxed);
-        let mut s = SsaCfg { ops: Slab::default(), values: Slab::default(), blocks: Slab::default(), regions: Slab::default(), seg, segs, top: BlockId::at(seg, 0), lent: Vec::new(), resources: Vec::new(), aliases: Vec::new() };
+        let mut s = SsaCfg { ops: Slab::default(), values: Slab::default(), blocks: Slab::default(), regions: Slab::default(), seg, segs, top: BlockId::at(seg, 0), lent: Vec::new(), resources: Vec::new() };
         s.top = s.new_block(None);
         s
     }
@@ -1305,17 +1303,6 @@ impl<'a> SsaCfg<'a> {
         for r in rs {
             self.set_resource(r);
         }
-    }
-
-    // ---- aliases ----
-
-    /// 文本里定义的别名，按出现顺序：名字（带 `#` / `!`）与原文
-    pub fn aliases(&self) -> &[(Str<'a>, Str<'a>)] {
-        &self.aliases
-    }
-
-    pub fn add_alias(&mut self, name: Str<'a>, value: Str<'a>) {
-        self.aliases.push((name, value));
     }
 
     // ---- the whole ----

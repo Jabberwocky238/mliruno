@@ -16,8 +16,6 @@ const STACK: usize = 64 << 20;
 
 /// 已知差异：（文件，块号，原因）。修好后从这里删掉。
 const KNOWN: &[(&str, usize, &str)] = &[
-    // 别名目前按原文保存、不展开；mlir-opt 的 custom 形式在 func.func 参数属性里把 `#map` 展开成原文
-    ("Bufferization__Transforms__one-shot-module-bufferize.mlir", 18, "别名展开"),
 ];
 
 /// 已注册的上游方言

@@ -25,20 +25,7 @@ pub fn print(dialects: &Dialects, ctx: &Context, ssa: &SsaCfg<'_>, generic: bool
     for o in ssa.block_ops(ssa.top()) {
         body.push_str(&p.op(ctx, ssa, o));
     }
-    // 只打印用到的别名（正文或其后用到的别名里引用了它），如 mlir-opt
-    let aliases = ssa.aliases();
-    let mut used = vec![false; aliases.len()];
-    for i in (0..aliases.len()).rev() {
-        let name = &*aliases[i].0;
-        used[i] = mentions(&body, name) || (i + 1..aliases.len()).any(|j| used[j] && mentions(&aliases[j].1, name));
-    }
-    let mut out = String::new();
-    for ((name, value), u) in aliases.iter().zip(used) {
-        if u {
-            let _ = writeln!(out, "{name} = {value}");
-        }
-    }
-    out.push_str(&body);
+    let mut out = realias(&body);
     for r in ssa.resources() {
         if r.dialect.is_empty() && r.key.is_empty() {
             let _ = write!(out, "\n{{-#{}#-}}\n", r.value);
@@ -47,9 +34,192 @@ pub fn print(dialects: &Dialects, ctx: &Context, ssa: &SsaCfg<'_>, generic: bool
     out
 }
 
-/// `text` 中是否出现别名 `name`（后面不再跟名字字符）
-fn mentions(text: &str, name: &str) -> bool {
-    text.match_indices(name).any(|(i, _)| !text[i + name.len()..].starts_with(|c: char| c.is_ascii_alphanumeric() || "_$.-".contains(c)))
+/// 不计入别名统计的区间的起止标记（打印器内部用，最后去掉）
+const UNVISITED_START: char = '\u{1}';
+const UNVISITED_END: char = '\u{2}';
+
+/// mlir-opt 给出别名的属性（MLIR 的 `AliasInitializer` 与上游方言的别名接口）：开头的文字与别名的基础名
+const ALIASED: &[(&str, &str)] = &[
+    ("affine_map<", "map"),
+    // 作为属性值的位置（`test.loc = loc(..)`）；op 末尾的 `loc(..)` 不取别名，见 `aliased_at`
+    ("loc(", "loc"),
+    ("affine_set<", "set"),
+    ("#sparse_tensor.encoding<", "sparse"),
+    ("#llvm.loop_vectorize<", "loop_vectorize"),
+    ("#llvm.loop_interleave<", "loop_interleave"),
+    ("#llvm.loop_unroll<", "loop_unroll"),
+    ("#llvm.loop_unroll_and_jam<", "loop_unroll_and_jam"),
+    ("#llvm.loop_licm<", "loop_licm"),
+    ("#llvm.loop_distribute<", "loop_distribute"),
+    ("#llvm.loop_pipeline<", "loop_pipeline"),
+    ("#llvm.loop_peeled<", "loop_peeled"),
+    ("#llvm.loop_unswitch<", "loop_unswitch"),
+    ("#llvm.loop_annotation<", "loop_annotation"),
+    ("#llvm.di_null_type", "di_null_type"),
+    ("#llvm.di_basic_type<", "di_basic_type"),
+    ("#llvm.di_compile_unit<", "di_compile_unit"),
+    ("#llvm.di_composite_type<", "di_composite_type"),
+    ("#llvm.di_derived_type<", "di_derived_type"),
+    ("#llvm.di_file<", "di_file"),
+    ("#llvm.di_global_variable_expression<", "di_global_variable_expression"),
+    ("#llvm.di_global_variable<", "di_global_variable"),
+    ("#llvm.di_lexical_block<", "di_lexical_block"),
+    ("#llvm.di_lexical_block_file<", "di_lexical_block_file"),
+    ("#llvm.di_local_variable<", "di_local_variable"),
+    ("#llvm.di_subprogram<", "di_subprogram"),
+    ("#llvm.di_module<", "di_module"),
+    ("#llvm.di_namespace<", "di_namespace"),
+    ("#llvm.di_imported_entity<", "di_imported_entity"),
+    ("#llvm.di_common_block<", "di_common_block"),
+    ("#llvm.di_subroutine_type<", "di_subroutine_type"),
+    ("#llvm.di_label<", "di_label"),
+    ("#llvm.di_string_type<", "di_string_type"),
+    ("#llvm.alias_scope_domain<", "alias_scope_domain"),
+    ("#llvm.alias_scope<", "alias_scope"),
+    ("#llvm.access_group<", "access_group"),
+    ("#llvm.tbaa_root<", "tbaa_root"),
+    ("#llvm.tbaa_root", "tbaa_root"),
+    ("#llvm.tbaa_type_desc<", "tbaa_type_desc"),
+    ("#llvm.tbaa_tag<", "tbaa_tag"),
+    ("#llvm.mmra_tag<", "mmra_tag"),
+];
+
+/// `b[i..]` 处可取别名的片段：（结束位置，基础名）
+fn aliased_at(text: &str, i: usize) -> Option<(usize, &'static str)> {
+    let rest = &text[i..];
+    let (prefix, base) = ALIASED.iter().find(|(p, _)| rest.starts_with(p))?;
+    if i > 0 && text[..i].ends_with(|c: char| c.is_ascii_alphanumeric() || "_.$#".contains(c)) {
+        return None;
+    }
+    if *prefix == "loc(" && !text[..i].trim_end().ends_with(['=', '[', ',']) {
+        return None;
+    }
+    if !prefix.ends_with(['<', '(']) {
+        // 无参数的形式（`#llvm.di_null_type`）：后面不能再接名字字符或 `<`
+        let after = &rest[prefix.len()..];
+        return (!after.starts_with(|c: char| c.is_ascii_alphanumeric() || "_.$<".contains(c))).then_some((i + prefix.len(), base));
+    }
+    let b = text.as_bytes();
+    let (mut j, mut depth) = (i + prefix.len() - 1, 0i32);
+    while j < b.len() {
+        match b[j] {
+            b'"' => {
+                j += 1;
+                while j < b.len() && b[j] != b'"' {
+                    j += if b[j] == b'\\' { 2 } else { 1 };
+                }
+            }
+            b'-' if b.get(j + 1) == Some(&b'>') => j += 1,
+            b'<' | b'(' | b'[' | b'{' => depth += 1,
+            b'>' | b')' | b']' | b'}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some((j + 1, base));
+                }
+            }
+            _ => {}
+        }
+        j += 1;
+    }
+    None
+}
+
+/// 文本中可取别名的片段（含嵌套的），按出现顺序：（起，止，基础名，是否计入统计）
+fn aliased_spans(text: &str) -> Vec<(usize, usize, &'static str, bool)> {
+    let b = text.as_bytes();
+    let (mut out, mut i, mut visited) = (Vec::new(), 0, true);
+    while i < b.len() {
+        match b[i] {
+            b'"' => {
+                i += 1;
+                while i < b.len() && b[i] != b'"' {
+                    i += if b[i] == b'\\' { 2 } else { 1 };
+                }
+                i += 1;
+                continue;
+            }
+            1 => visited = false,
+            2 => visited = true,
+            _ => {
+                if let Some((end, base)) = aliased_at(text, i) {
+                    out.push((i, end, base, visited));
+                }
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
+/// 照 mlir-opt 重新取别名：统计可取别名的片段（不计标记区间内的），按（嵌套深度、基础名、首次出现）排序，
+/// 同名依次编号 `map`、`map1`、..；正文与定义中的片段换成别名，定义写在最前。
+fn realias(body: &str) -> String {
+    let spans = aliased_spans(body);
+    // 去重：每段文字的首次（计入统计的）出现
+    let mut order: Vec<(&str, &'static str)> = Vec::new();
+    for &(s, e, base, visited) in &spans {
+        let t = &body[s..e];
+        if visited && !order.iter().any(|(x, _)| *x == t) {
+            order.push((t, base));
+        }
+    }
+    let clean = |t: &str| t.replace([UNVISITED_START, UNVISITED_END], "");
+    if order.is_empty() {
+        return clean(body);
+    }
+    // 嵌套深度：里面有其它可取别名的片段时比它们深一层
+    let depth_of = |t: &str| -> usize {
+        fn go(t: &str, top: bool) -> usize {
+            let inner = aliased_spans(t);
+            inner.iter().filter(|(s, e, ..)| !(top && *s == 0 && *e == t.len())).map(|(s, e, ..)| 1 + go(&t[*s..*e], true)).max().unwrap_or(0)
+        }
+        go(t, true)
+    };
+    let mut ranked: Vec<(usize, &'static str, usize, &str)> = order.iter().enumerate().map(|(k, (t, base))| (depth_of(t), *base, k, *t)).collect();
+    ranked.sort();
+    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut names: Vec<(&str, String)> = Vec::new();
+    for (_, base, _, t) in &ranked {
+        let n = counts.entry(base).or_insert(0);
+        let name = if *n == 0 { format!("#{base}") } else { format!("#{base}{n}") };
+        *n += 1;
+        names.push((t, name));
+    }
+    // 替换：最外层先匹配；整段 `skip` 处不换（定义自身）
+    let replace = |text: &str, skip: bool| -> String {
+        let mut out = String::new();
+        let (b, mut i) = (text.as_bytes(), 0);
+        while i < b.len() {
+            if b[i] == b'"' {
+                let start = i;
+                i += 1;
+                while i < b.len() && b[i] != b'"' {
+                    i += if b[i] == b'\\' { 2 } else { 1 };
+                }
+                i = (i + 1).min(b.len());
+                out.push_str(&text[start..i]);
+                continue;
+            }
+            if !(skip && i == 0)
+                && let Some((end, _)) = aliased_at(text, i)
+                && let Some((_, name)) = names.iter().find(|(t, _)| clean(&text[i..end]) == *t || &text[i..end] == *t)
+            {
+                out.push_str(name);
+                i = end;
+                continue;
+            }
+            let ch = text[i..].chars().next().unwrap_or(' ');
+            out.push(ch);
+            i += ch.len_utf8();
+        }
+        out
+    };
+    let mut out = String::new();
+    for (t, name) in &names {
+        let _ = writeln!(out, "{name} = {}", clean(&replace(t, true)));
+    }
+    out.push_str(&clean(&replace(body, false)));
+    out
 }
 
 /// `name` 作值名时按 MLIR 的 `sanitizeIdentifier` 处理：开头是数字加 `_`，字母、数字、`$._-` 之外的字符变 `_`（连续的合成一个）
@@ -280,6 +450,15 @@ impl<'p> Printer<'p> {
     }
 
     /// 同 [`attr_dict`](Self::attr_dict)，前面带 ` attributes`
+    /// 包住一段不计入别名统计的文字（mlir-opt 打印 region 参数的属性时不统计别名，如带函数体的 `func.func` 的参数属性）；
+    /// 其中的片段若在别处计入了统计，仍会换成别名
+    pub fn unvisited(&self, text: &str) -> String {
+        if self.generic || text.is_empty() {
+            return String::from(text);
+        }
+        format!("{UNVISITED_START}{text}{UNVISITED_END}")
+    }
+
     pub fn attributes(&self, attrs: &[NamedAttr<'_>], elided: &[&str]) -> String {
         let d = self.attr_dict(attrs, elided);
         if d.is_empty() { d } else { format!(" attributes{d}") }
