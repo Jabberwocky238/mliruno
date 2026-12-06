@@ -42,6 +42,9 @@ pub(super) const fn ldst_lo12(size: u32) -> FixupKind {
     FixupKind(7 + size as u16)
 }
 
+/// 字面量取数（`ldr x0, foo`）：imm19，位 5，字节偏移右移 2
+pub(super) const LD_LO19: FixupKind = FixupKind(11);
+
 /// aarch64 的 fixup 回填：PC 为本指令开头，位移以 4 字节为单位。
 #[derive(Debug, Default)]
 pub struct Aarch64Fixups;
@@ -50,7 +53,7 @@ pub struct Aarch64Fixups;
 fn field_of(kind: FixupKind) -> Option<(u32, u32)> {
     match kind {
         BRANCH26 => Some((26, 0)),
-        COND_BR19 => Some((19, 5)),
+        COND_BR19 | LD_LO19 => Some((19, 5)),
         TEST_BR14 => Some((14, 5)),
         _ => None,
     }
@@ -89,6 +92,7 @@ impl Aarch64Fixups {
             8 => "ldst16_lo12",
             9 => "ldst32_lo12",
             10 => "ldst64_lo12",
+            11 => "ld_lo19",
             _ => return None,
         })
     }

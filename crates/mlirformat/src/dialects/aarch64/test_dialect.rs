@@ -364,3 +364,23 @@ fn nzcv_sysreg() {
     parse_mc(&ds, "aarch64", &ctx, &mut back, br, &mc).unwrap();
     assert_eq!(print_asm(&ds, &ctx, &back, br).unwrap(), src);
 }
+
+/// 字面量取数 / 预取的符号目标：每条一个 `ld_lo19` fixup（objdump：R_AARCH64_LD_PREL_LO19 foo、bar+0x8、foo、foo）
+#[test]
+fn literal_symbols() {
+    use crate::Target;
+
+    let src = "ldr x0, foo\nldr w1, bar+8\nldrsw x2, foo\nprfm pldl1keep, foo\n";
+    let words: [u32; 4] = [0x5800_0000, 0x1800_0001, 0x9800_0002, 0xD800_0000];
+    let ctx = Context::new();
+    let ds = dialects();
+    let mut ssa = SsaCfg::new();
+    let r = ssa.create_region();
+    parse_asm(&ds, "aarch64", &ctx, &mut ssa, r, src).unwrap();
+    let (bytes, fixups) = print_mc(&ds, &ctx, &ssa, r).unwrap().into_parts();
+    assert_eq!(bytes, words.iter().flat_map(|w| w.to_le_bytes()).collect::<Vec<_>>());
+    let got: Vec<_> = fixups.iter().map(|f| (Aarch64Fixups::name(f.kind).unwrap(), f.target.clone(), f.addend)).collect();
+    let sym = |s: &str| Target::Symbol(s.into());
+    assert_eq!(got, [("ld_lo19", sym("foo"), 0), ("ld_lo19", sym("bar"), 8), ("ld_lo19", sym("foo"), 0), ("ld_lo19", sym("foo"), 0)]);
+    assert_eq!(print_asm(&ds, &ctx, &ssa, r).unwrap(), src);
+}
