@@ -224,7 +224,7 @@ impl<'x, 's, 'a> Desc<'x, 's, 'a> {
     /// 新描述符：分配 / 对齐指针、偏移、各维大小与步长
     fn build(&mut self, rank: usize, allocated: ValueId, aligned: ValueId, offset: ValueId, sizes: &[ValueId], strides: &[ValueId]) -> ValueId {
         let ty = self.t.descriptor(rank);
-        let mut d = self.b.value(&llvm::UndefOp { res: ty, ..Default::default() }, self.at);
+        let mut d = self.b.value(&llvm::PoisonOp { res: ty, ..Default::default() }, self.at);
         d = self.set(d, &[0], allocated);
         d = self.set(d, &[1], aligned);
         d = self.set(d, &[2], offset);

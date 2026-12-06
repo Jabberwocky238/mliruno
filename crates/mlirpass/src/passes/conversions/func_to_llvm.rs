@@ -106,14 +106,14 @@ impl FuncToLlvm {
         out
     }
 
-    /// 多个值打包成结构体（`undef` + 逐个 `insertvalue`）；一个原样，没有为 `None`
+    /// 多个值打包成结构体（`poison` + 逐个 `insertvalue`）；一个原样，没有为 `None`
     fn pack(&self, b: &mut Build<'_, '_>, vals: &[ValueId], at: At) -> Option<ValueId> {
         let tys: Vec<Type<'static>> = vals.iter().map(|&v| b.ty(v)).collect();
         let res = self.types.packed(&tys)?;
         if let [v] = vals {
             return Some(*v);
         }
-        let mut acc = b.value(&llvm::UndefOp { res: res.clone(), ..Default::default() }, at);
+        let mut acc = b.value(&llvm::PoisonOp { res: res.clone(), ..Default::default() }, at);
         for (i, &v) in vals.iter().enumerate() {
             acc = b.value(&llvm::InsertValueOp { container: acc, value: v, position: position(&[i as i64]), res: res.clone(), ..Default::default() }, at);
         }
@@ -135,8 +135,8 @@ impl FuncToLlvm {
             let news: Vec<ValueId> = fields.iter().enumerate().map(|(k, t)| b.ssa.insert_arg(entry, i + 1 + k, t.clone(), None)).collect();
             let desc_ty = self.types.descriptor(rank);
             let at = At::Start(entry);
-            let mut acc = b.value(&llvm::UndefOp { res: desc_ty.clone(), ..Default::default() }, at);
-            let mut last = b.ssa.defining_op(acc).expect("刚建的 undef");
+            let mut acc = b.value(&llvm::PoisonOp { res: desc_ty.clone(), ..Default::default() }, at);
+            let mut last = b.ssa.defining_op(acc).expect("刚建的 poison");
             for (k, &v) in news.iter().enumerate() {
                 let pos: Vec<i64> = match k {
                     0..=2 => alloc::vec![k as i64],

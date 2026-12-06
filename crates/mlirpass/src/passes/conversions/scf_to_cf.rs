@@ -1,21 +1,25 @@
 //! `ScfToCf`：scf 的结构化控制流 → cf 的块与跳转（对应 MLIR 的 `-convert-scf-to-cf`）。
 //!
-//! 每个 scf op 把它所在的块从自己这里切开（后半截叫 `cont`，scf op 的结果成为 `cont` 的块参数），
-//! region 里的块挪到 `cont` 之前，`scf.yield` / `scf.condition` 换成跳转：
-//! - `scf.for`：加一个条件块 `cond(iv, iter..)`：`iv < ub` 进循环体，否则带着迭代值去 `cont`；
-//!   循环体的 `scf.yield` 换成 `iv + step` 后跳回 `cond`。比较按 `unsignedCmp` 选有符号 / 无符号。
-//! - `scf.if`：`cf.cond_br` 到 then / else 的入口（没有 else 时直接到 `cont`），两边的 yield 跳到 `cont`。
-//! - `scf.while`：先跳到 before 的入口；`scf.condition` 换成 `cf.cond_br` 到 after 的入口或 `cont`；
-//!   after 的 yield 跳回 before 的入口。
-//! - `scf.execute_region`：跳到入口，yield 跳到 `cont`。
-//! - `scf.index_switch`：操作数 `index_cast` 成 `i32` 后 `cf.switch`。
-//! - `scf.parallel`（没有归约时）：先换成嵌套的 `scf.for`，再按上面转。
+//! 规则与块的摆法同 MLIR `populateSCFToControlFlowConversionPatterns`：
+//! - `scf.for`：所在块从它这里切开（后半截 `end`）；循环体入口块当条件块 `cond(iv, iter..)`，体从它的第一个 op
+//!   切出去；末块的 `scf.yield` 换成 `iv + step` 后跳回 `cond`；`cond` 里 `cmpi slt/ult iv, ub`（按 `unsignedCmp`），
+//!   `cf.cond_br` 到体或 `end`；结果就是 `cond` 的迭代参数。
+//! - `scf.if`：有结果时另建 `continue(结果..)` 块再跳到后半截；两边的 yield 跳到 `continue`，没有 else 时假分支
+//!   直接到 `continue`。
+//! - `scf.while`：先跳 before 入口；`scf.condition` 换成 `cf.cond_br` 到 after（带参数）或后半截（不带）；after 的
+//!   yield 跳回 before；结果就是 condition 的参数。after 只是原样转发参数时（do-while，优先）不要 after，
+//!   condition 直接跳回 before。
+//! - `scf.execute_region`：跳入口，yield 跳到后半截（结果成后半截的块参数）。
+//! - `scf.index_switch`：操作数 `index_cast` 成 `i64` 后 `cf.switch`（分支值 `i64`）。
+//! - `scf.parallel`：换成嵌套的 `scf.for`（外层是第一维），`scf.reduce` 的各归约体内联进最内层，结果经迭代值
+//!   逐层带出，再按上面转。
+//! - `scf.forall`（没有 `shared_outs`）：先换成 `scf.parallel`（静态边界建 `arith.constant`）。
 //!
-//! 有归约的 `scf.parallel` 与 `scf.forall` 不转，留下报错。
+//! 任务拆分：隔离的子 op（函数）各自一个任务，经 `exec` 并行（[`Split`]）。
 
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, BlockId, OpId, Type, ValueId};
+use mlircontext::{Attribute, BlockId, OpId, Str, Type, ValueId};
 use mlirformat::dialects::{arith, cf, scf};
 use mlirformat::{At, Exec, SsaCfg};
 
@@ -58,15 +62,17 @@ impl ScfToCf {
             } else if let Some(i) = b.ssa.get::<scf::If>(o) {
                 lower_if(&mut b, o, &i);
             } else if let Some(w) = b.ssa.get::<scf::While>(o) {
-                lower_while(&mut b, o, &w);
+                if !lower_do_while(&mut b, o, &w) {
+                    lower_while(&mut b, o, &w);
+                }
             } else if let Some(e) = b.ssa.get::<scf::ExecuteRegion>(o) {
                 lower_execute_region(&mut b, o, &e);
             } else if let Some(s) = b.ssa.get::<scf::IndexSwitch>(o) {
                 lower_index_switch(&mut b, o, &s);
             } else if let Some(p) = b.ssa.get::<scf::ParallelOp>(o) {
-                if p.init_vals.is_empty() {
-                    work.extend(parallel_to_for(&mut b, o, &p));
-                }
+                work.extend(parallel_to_for(&mut b, o, &p));
+            } else if let Some(f) = b.ssa.get::<scf::ForallOp>(o) {
+                work.extend(forall_to_parallel(&mut b, o, &f));
             }
         }
         if let Some(o) = Split::ops_within(ssa, root, skip).into_iter().find(|&o| ssa.name(o).starts_with("scf.")) {
@@ -109,82 +115,120 @@ fn yields_to(b: &mut Build<'_, '_>, blocks: &[BlockId], dest: BlockId) {
     }
 }
 
-fn lower_for(b: &mut Build<'_, '_>, op: OpId, f: &scf::For) {
-    let pre = b.ssa.parent_block(op).expect("op 在块里");
-    let region = b.ssa.block_parent(pre).expect("块在 region 里");
-    let cont = b.split_at(op);
-    let body = b.move_region_before(f.region, cont);
-    let entry = body[0];
-    let index = b.index_of(entry);
-    let cond = b.ssa.insert_block(region, index);
-    let bound_ty = b.ty(f.lower_bound);
-    let iv = b.ssa.add_arg(cond, bound_ty.clone(), None);
-    let iters: Vec<ValueId> = f.init_args.iter().map(|&v| {
-        let ty = b.ty(v);
-        b.ssa.add_arg(cond, ty, None)
-    }).collect();
-    // 循环体的 yield：iv + step，跳回 cond
-    let body_iv = b.ssa.args(entry)[0];
-    for &blk in &body {
-        let Some(t) = b.ssa.last_op(blk) else { continue };
-        if b.ssa.get::<scf::YieldOp>(t).is_none() {
-            continue;
-        }
-        let next = b.value(&arith::AddI { lhs: body_iv, rhs: f.step, result: bound_ty.clone(), ..Default::default() }, At::Before(t));
-        let mut args = alloc::vec![next];
-        args.extend_from_slice(b.ssa.operands(t));
-        br(b, cond, args, At::Before(t));
-        b.ssa.erase(t);
+/// 从 `op` 起拆出后半个块（`op` 在新块开头，结果不动）
+fn split(b: &mut Build<'_, '_>, op: OpId) -> BlockId {
+    b.ssa.split_block(op)
+}
+
+/// `op` 的各结果换成 `with` 后删掉 `op`
+fn replace(b: &mut Build<'_, '_>, op: OpId, with: &[ValueId]) {
+    for (r, &v) in b.ssa.results(op).to_vec().into_iter().zip(with) {
+        b.ssa.replace_all_uses(r, v);
     }
-    // cond：iv < ub ? 循环体 : cont
-    let predicate = if f.unsigned_cmp { arith::CmpIPredicate::ult } else { arith::CmpIPredicate::slt };
-    let c = b.value(&arith::CmpI { predicate, lhs: iv, rhs: f.upper_bound, result: Type::I1, ..Default::default() }, At::End(cond));
-    let mut into = alloc::vec![iv];
-    into.extend_from_slice(&iters);
-    cond_br(b, c, entry, into, cont, iters, At::End(cond));
+    b.ssa.erase(op);
+}
+
+fn lower_for(b: &mut Build<'_, '_>, op: OpId, f: &scf::For) {
+    let init = b.ssa.parent_block(op).expect("op 在块里");
+    let end = split(b, op);
+    let cond = b.ssa.blocks(f.region)[0];
+    let first = b.ssa.first_op(cond).expect("循环体以 scf.yield 结尾");
+    let first_body = b.ssa.split_block(first);
+    let last_body = *b.ssa.blocks(f.region).last().expect("循环体有块");
+    let iv = b.ssa.args(cond)[0];
+    // 末块：iv + step，跳回 cond
+    let t = b.ssa.last_op(last_body).expect("循环体以 scf.yield 结尾");
+    let bound_ty = b.ty(iv);
+    let stepped = b.value(&arith::AddI { lhs: iv, rhs: f.step, result: bound_ty, ..Default::default() }, At::Before(t));
+    let mut carried = alloc::vec![stepped];
+    carried.extend_from_slice(b.ssa.operands(t));
+    br(b, cond, carried, At::Before(t));
+    b.ssa.erase(t);
+    b.move_region_before(f.region, end);
     // 前半块跳进 cond
     let mut start = alloc::vec![f.lower_bound];
     start.extend_from_slice(&f.init_args);
-    br(b, cond, start, At::End(pre));
-    b.ssa.erase(op);
+    br(b, cond, start, At::End(init));
+    // cond：iv < ub ? 体 : end
+    let predicate = if f.unsigned_cmp { arith::CmpIPredicate::ult } else { arith::CmpIPredicate::slt };
+    let c = b.value(&arith::CmpI { predicate, lhs: iv, rhs: f.upper_bound, result: Type::I1, ..Default::default() }, At::End(cond));
+    cond_br(b, c, first_body, Vec::new(), end, Vec::new(), At::End(cond));
+    let iters = b.ssa.args(cond)[1..].to_vec();
+    replace(b, op, &iters);
 }
 
 fn lower_if(b: &mut Build<'_, '_>, op: OpId, i: &scf::If) {
     let pre = b.ssa.parent_block(op).expect("op 在块里");
-    let cont = b.split_at(op);
+    let remaining = split(b, op);
+    let results = b.ssa.results(op).to_vec();
+    let cont = if results.is_empty() {
+        remaining
+    } else {
+        let region = b.ssa.block_parent(remaining).expect("块在 region 里");
+        let k = b.index_of(remaining);
+        let c = b.ssa.insert_block(region, k);
+        for &r in &results {
+            let ty = b.ty(r);
+            b.ssa.add_arg(c, ty, None);
+        }
+        br(b, remaining, Vec::new(), At::End(c));
+        c
+    };
     let then = b.move_region_before(i.then_region, cont);
-    let els = b.move_region_before(i.else_region, cont);
     yields_to(b, &then, cont);
+    let els = b.move_region_before(i.else_region, cont);
     yields_to(b, &els, cont);
-    let t = then.first().copied().unwrap_or(cont);
+    let t = then[0];
     let e = els.first().copied().unwrap_or(cont);
     cond_br(b, i.condition, t, Vec::new(), e, Vec::new(), At::End(pre));
-    b.ssa.erase(op);
+    let args = b.ssa.args(cont).to_vec();
+    replace(b, op, &args);
 }
 
 fn lower_while(b: &mut Build<'_, '_>, op: OpId, w: &scf::While) {
     let pre = b.ssa.parent_block(op).expect("op 在块里");
-    let cont = b.split_at(op);
-    let before = b.move_region_before(w.before, cont);
+    let cont = split(b, op);
     let after = b.move_region_before(w.after, cont);
+    let before = b.move_region_before(w.before, after[0]);
     let (head, body) = (before[0], after[0]);
-    for &blk in &before {
-        let Some(t) = b.ssa.last_op(blk) else { continue };
-        let Some(c) = b.ssa.get::<scf::ConditionOp>(t) else { continue };
-        cond_br(b, c.condition, body, c.args.clone(), cont, c.args.clone(), At::Before(t));
-        b.ssa.erase(t);
-    }
-    yields_to(b, &after, head);
     br(b, head, w.inits.clone(), At::End(pre));
-    b.ssa.erase(op);
+    let last = *before.last().expect("before 有块");
+    let t = b.ssa.last_op(last).expect("before 以 scf.condition 结尾");
+    let c = b.ssa.get::<scf::ConditionOp>(t).expect("before 以 scf.condition 结尾");
+    cond_br(b, c.condition, body, c.args.clone(), cont, Vec::new(), At::Before(t));
+    b.ssa.erase(t);
+    yields_to(b, &after, head);
+    replace(b, op, &c.args);
+}
+
+/// do-while：after 只有一个原样转发块参数的 `scf.yield` 时，不要 after，condition 直接跳回 before
+fn lower_do_while(b: &mut Build<'_, '_>, op: OpId, w: &scf::While) -> bool {
+    let after = b.ssa.blocks(w.after).to_vec();
+    let [blk] = after[..] else { return false };
+    let Some(y) = b.ssa.first_op(blk) else { return false };
+    if b.ssa.last_op(blk) != Some(y) || b.ssa.get::<scf::YieldOp>(y).is_none() || b.ssa.operands(y) != b.ssa.args(blk) {
+        return false;
+    }
+    let pre = b.ssa.parent_block(op).expect("op 在块里");
+    let cont = split(b, op);
+    let before = b.move_region_before(w.before, cont);
+    let head = before[0];
+    br(b, head, w.inits.clone(), At::End(pre));
+    let last = *before.last().expect("before 有块");
+    let t = b.ssa.last_op(last).expect("before 以 scf.condition 结尾");
+    let c = b.ssa.get::<scf::ConditionOp>(t).expect("before 以 scf.condition 结尾");
+    cond_br(b, c.condition, head, c.args.clone(), cont, Vec::new(), At::Before(t));
+    b.ssa.erase(t);
+    replace(b, op, &c.args);
+    true
 }
 
 fn lower_execute_region(b: &mut Build<'_, '_>, op: OpId, e: &scf::ExecuteRegion) {
     let pre = b.ssa.parent_block(op).expect("op 在块里");
     let cont = b.split_at(op);
     let blocks = b.move_region_before(e.region, cont);
-    yields_to(b, &blocks, cont);
     br(b, blocks[0], Vec::new(), At::End(pre));
+    yields_to(b, &blocks, cont);
     b.ssa.erase(op);
 }
 
@@ -199,15 +243,16 @@ fn lower_index_switch(b: &mut Build<'_, '_>, op: OpId, s: &scf::IndexSwitch) {
     }
     let default = b.move_region_before(s.default_region, cont);
     yields_to(b, &default, cont);
-    let flag_ty = Type::int(32);
-    let flag = b.value(&arith::IndexCast { input: s.arg, out: flag_ty.clone(), ..Default::default() }, At::End(pre));
+    // 同 MLIR：转成 i64，免得大的分支值被截断
+    let flag_ty = Type::int(64);
+    let flag = b.value(&arith::IndexCast { input: s.arg, out: flag_ty, ..Default::default() }, At::End(pre));
     let values: Vec<i64> = s.cases.dense_values().unwrap_or_default();
     let case_values = (!values.is_empty()).then(|| {
         let vs: Vec<alloc::string::String> = values.iter().map(|v| alloc::format!("{v}")).collect();
         Attribute::Builtin {
             name: "dense".into(),
             body: alloc::format!("<[{}]>", vs.join(", ")).into(),
-            ty: Some(mlirformat::fixed_type(&alloc::format!("vector<{}xi32>", vs.len()))),
+            ty: Some(mlirformat::fixed_type(&alloc::format!("vector<{}xi64>", vs.len()))),
         }
     });
     let sizes = alloc::vec![0usize; dests.len()];
@@ -225,18 +270,28 @@ fn lower_index_switch(b: &mut Build<'_, '_>, op: OpId, s: &scf::IndexSwitch) {
     b.ssa.erase(op);
 }
 
-/// 没有归约的 `scf.parallel` → 嵌套的 `scf.for`（外层是第一维）；返回新建的 `scf.for`
+/// `scf.parallel` → 嵌套的 `scf.for`（外层是第一维，同 MLIR `ParallelLowering`）：迭代值是归约的初值，
+/// `scf.reduce` 的各归约体（参数：迭代值、本次的值）内联进最内层，它们的 `scf.reduce.return` 值由 yield 带出；
+/// 返回新建的 `scf.for`
 fn parallel_to_for(b: &mut Build<'_, '_>, op: OpId, p: &scf::ParallelOp) -> Vec<OpId> {
     let body = b.ssa.blocks(p.region)[0];
+    let Some(term) = b.ssa.last_op(body) else { return Vec::new() };
+    let Some(red) = b.ssa.get::<scf::ReduceOp>(term) else { return Vec::new() };
+    let mut iter_args = p.init_vals.clone();
+    let mut loop_results = iter_args.clone();
+    let mut ivs = Vec::with_capacity(p.lower_bound.len());
     let mut made = Vec::with_capacity(p.lower_bound.len());
     let mut at = At::Before(op);
-    let mut ivs = Vec::with_capacity(p.lower_bound.len());
+    let mut outer: Option<BlockId> = None;
     for d in 0..p.lower_bound.len() {
+        let tys: Vec<Type<'static>> = iter_args.iter().map(|&v| b.ty(v)).collect();
         let f = b.op(
             &scf::For {
                 lower_bound: p.lower_bound[d],
                 upper_bound: p.upper_bound[d],
                 step: p.step[d],
+                init_args: iter_args.clone(),
+                results: tys.clone(),
                 ..Default::default()
             },
             at,
@@ -244,21 +299,80 @@ fn parallel_to_for(b: &mut Build<'_, '_>, op: OpId, p: &scf::ParallelOp) -> Vec<
         let r = b.ssa.region(f, 0);
         let blk = b.ssa.add_block(r);
         ivs.push(b.ssa.add_arg(blk, Type::Index, None));
-        b.op(&scf::YieldOp::default(), At::End(blk));
-        at = At::Before(b.ssa.last_op(blk).expect("刚加的 yield"));
+        let iters: Vec<ValueId> = tys.into_iter().map(|t| b.ssa.add_arg(blk, t, None)).collect();
+        let results = b.ssa.results(f).to_vec();
+        match outer {
+            None => loop_results = results,
+            // 外层循环把内层的结果 yield 出去
+            Some(o) => {
+                b.op(&scf::YieldOp { results, ..Default::default() }, At::End(o));
+            }
+        }
         made.push(f);
+        outer = Some(blk);
+        at = At::End(blk);
+        iter_args = iters;
     }
-    // 循环体的 op 挪进最内层，块参数换成各层的 iv；结尾的 scf.reduce（没有操作数）删掉
+    let inner = outer.expect("至少一维");
+    // 各归约体内联到 scf.reduce 之前
+    let mut yields = Vec::with_capacity(red.reductions.len());
+    for (i, &rr) in red.reductions.iter().enumerate() {
+        let rb = b.ssa.blocks(rr)[0];
+        let ret = b.ssa.last_op(rb).expect("归约体以 scf.reduce.return 结尾");
+        yields.push(b.ssa.operands(ret)[0]);
+        b.ssa.erase(ret);
+        let args = b.ssa.args(rb).to_vec();
+        b.ssa.replace_all_uses(args[0], iter_args[i]);
+        b.ssa.replace_all_uses(args[1], red.operands[i]);
+        for o in b.ssa.block_ops(rb).collect::<Vec<_>>() {
+            b.ssa.move_op(o, At::Before(term));
+        }
+    }
+    b.ssa.erase(term);
+    // 循环体挪进最内层，块参数换成各层的 iv
     for (&a, &iv) in b.ssa.args(body).to_vec().iter().zip(&ivs) {
         b.ssa.replace_all_uses(a, iv);
     }
     for o in b.ssa.block_ops(body).collect::<Vec<_>>() {
-        if b.ssa.name(o) == "scf.reduce" {
-            b.ssa.erase(o);
-            continue;
-        }
-        b.ssa.move_op(o, at);
+        b.ssa.move_op(o, At::End(inner));
+    }
+    b.op(&scf::YieldOp { results: yields, ..Default::default() }, At::End(inner));
+    replace(b, op, &loop_results);
+    made
+}
+
+/// 没有 `shared_outs` 的 `scf.forall` → `scf.parallel`（同 MLIR `forallToParallelLoop`）；返回新建的 `scf.parallel`
+fn forall_to_parallel(b: &mut Build<'_, '_>, op: OpId, f: &scf::ForallOp) -> Vec<OpId> {
+    if !f.outputs.is_empty() {
+        return Vec::new();
+    }
+    let at = At::Before(op);
+    let lower_bound = mixed(b, &f.static_lower_bound, &f.dynamic_lower_bound, at);
+    let upper_bound = mixed(b, &f.static_upper_bound, &f.dynamic_upper_bound, at);
+    let step = mixed(b, &f.static_step, &f.dynamic_step, at);
+    let p = b.op(&scf::ParallelOp { lower_bound, upper_bound, step, ..Default::default() }, at);
+    let r = b.ssa.region(p, 0);
+    b.ssa.splice_region(f.region, r, 0);
+    let body = b.ssa.blocks(r)[0];
+    if let Some(t) = b.ssa.last_op(body) {
+        b.op(&scf::ReduceOp::default(), At::Before(t));
+        b.ssa.erase(t);
     }
     b.ssa.erase(op);
-    made
+    alloc::vec![p]
+}
+
+/// 静态 / 动态混合的边界：静态的建 `arith.constant`（`i64::MIN` 表示取下一个动态值）
+fn mixed(b: &mut Build<'_, '_>, statics: &Attribute<'_>, dynamic: &[ValueId], at: At) -> Vec<ValueId> {
+    let mut dyn_it = dynamic.iter();
+    let mut out = Vec::new();
+    for v in statics.dense_values().unwrap_or_default() {
+        if v == i64::MIN {
+            out.extend(dyn_it.next().copied());
+        } else {
+            let value = Attribute::Int { lit: Str::from(alloc::format!("{v}")), ty: Some(Type::Index) };
+            out.push(b.value(&arith::Constant { value, result: Type::Index, ..Default::default() }, at));
+        }
+    }
+    out
 }

@@ -55,12 +55,13 @@ pub(super) fn register(t: &mut RuleTable, ty: LlvmTypes) {
     t.add(AndI(ty)).add(OrI(ty)).add(XOrI(ty)).add(ShLI(ty)).add(ShRSI(ty)).add(ShRUI(ty));
     t.add(MaxSI(ty)).add(MaxUI(ty)).add(MinSI(ty)).add(MinUI(ty));
     t.add(AddF(ty)).add(SubF(ty)).add(MulF(ty)).add(DivF(ty)).add(RemF(ty)).add(NegF(ty));
+    t.add(ConstrainedAddF(ty)).add(ConstrainedSubF(ty)).add(ConstrainedMulF(ty)).add(ConstrainedDivF(ty));
     t.add(MaximumF(ty)).add(MinimumF(ty)).add(MaxNumF(ty)).add(MinNumF(ty));
-    t.add(ExtSI(ty)).add(ExtUI(ty)).add(TruncI(ty)).add(ExtF(ty)).add(TruncF(ty));
+    t.add(ExtSI(ty)).add(ExtUI(ty)).add(TruncI(ty)).add(ExtF(ty)).add(TruncF(ty)).add(ConstrainedTruncF(ty)).add(ConvertF(ty));
     t.add(SIToFP(ty)).add(UIToFP(ty)).add(FPToSI(ty)).add(FPToUI(ty)).add(Bitcast(ty));
     t.add(IndexCast(ty)).add(IndexCastUI(ty));
     t.add(CmpI(ty)).add(CmpF(ty)).add(Select(ty));
-    t.add(AddUIExtended(ty)).add(MulSIExtended(ty)).add(MulUIExtended(ty));
+    t.add(AddUIExtended(ty)).add(SubUIExtended(ty)).add(MulSIExtended(ty)).add(MulUIExtended(ty));
 }
 
 // ---- 共用 ----
@@ -797,4 +798,122 @@ pub(super) fn llvm_struct(fields: &[Type<'static>]) -> Type<'static> {
         body: Some(Str::from(alloc::format!("<({})>", body.join(", ")))),
         params: Vec::new(),
     }))
+}
+
+// ---- 带舍入模式的浮点运算（同 MLIR 的 Constrained*OpLowering）----
+
+/// `arith` 舍入模式 → `llvm` 舍入模式（同 MLIR `convertArithRoundingModeToLLVM`）
+pub(super) fn llvm_rounding(m: arith::RoundingMode) -> llvm::RoundingMode {
+    match m {
+        arith::RoundingMode::downward => llvm::RoundingMode::Downward,
+        arith::RoundingMode::to_nearest_away => llvm::RoundingMode::Tonearestaway,
+        arith::RoundingMode::to_nearest_even => llvm::RoundingMode::Tonearest,
+        arith::RoundingMode::toward_zero => llvm::RoundingMode::Towardzero,
+        arith::RoundingMode::upward => llvm::RoundingMode::Upward,
+    }
+}
+
+/// arith.addf（带舍入模式）→ llvm.intr.experimental.constrained.fadd（不带 fastmath，异常行为 `ignore`）
+struct ConstrainedAddF(LlvmTypes);
+
+impl<'a> Rule<'a> for ConstrainedAddF {
+    type Root = arith::AddF;
+
+    fn rewrite(&self, r: &arith::AddF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Some(m) = r.roundingmode else { return false };
+        let Some((arg_0, arg_1, res)) = binary(rw, &self.0, r.lhs, r.rhs, &r.result, op) else { return false };
+        let (roundingmode, fp_exception_behavior) = (llvm_rounding(m), llvm::FPExceptionBehavior::Ignore);
+        Cast::replace_with(rw, op, &llvm::ConstrainedFAddIntr { arg_0, arg_1, roundingmode, fp_exception_behavior, res, ..Default::default() })
+    }
+}
+
+/// arith.subf（带舍入模式）→ llvm.intr.experimental.constrained.fsub
+struct ConstrainedSubF(LlvmTypes);
+
+impl<'a> Rule<'a> for ConstrainedSubF {
+    type Root = arith::SubF;
+
+    fn rewrite(&self, r: &arith::SubF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Some(m) = r.roundingmode else { return false };
+        let Some((arg_0, arg_1, res)) = binary(rw, &self.0, r.lhs, r.rhs, &r.result, op) else { return false };
+        let (roundingmode, fp_exception_behavior) = (llvm_rounding(m), llvm::FPExceptionBehavior::Ignore);
+        Cast::replace_with(rw, op, &llvm::ConstrainedFSubIntr { arg_0, arg_1, roundingmode, fp_exception_behavior, res, ..Default::default() })
+    }
+}
+
+/// arith.mulf（带舍入模式）→ llvm.intr.experimental.constrained.fmul
+struct ConstrainedMulF(LlvmTypes);
+
+impl<'a> Rule<'a> for ConstrainedMulF {
+    type Root = arith::MulF;
+
+    fn rewrite(&self, r: &arith::MulF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Some(m) = r.roundingmode else { return false };
+        let Some((arg_0, arg_1, res)) = binary(rw, &self.0, r.lhs, r.rhs, &r.result, op) else { return false };
+        let (roundingmode, fp_exception_behavior) = (llvm_rounding(m), llvm::FPExceptionBehavior::Ignore);
+        Cast::replace_with(rw, op, &llvm::ConstrainedFMulIntr { arg_0, arg_1, roundingmode, fp_exception_behavior, res, ..Default::default() })
+    }
+}
+
+/// arith.divf（带舍入模式）→ llvm.intr.experimental.constrained.fdiv
+struct ConstrainedDivF(LlvmTypes);
+
+impl<'a> Rule<'a> for ConstrainedDivF {
+    type Root = arith::DivF;
+
+    fn rewrite(&self, r: &arith::DivF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Some(m) = r.roundingmode else { return false };
+        let Some((arg_0, arg_1, res)) = binary(rw, &self.0, r.lhs, r.rhs, &r.result, op) else { return false };
+        let (roundingmode, fp_exception_behavior) = (llvm_rounding(m), llvm::FPExceptionBehavior::Ignore);
+        Cast::replace_with(rw, op, &llvm::ConstrainedFDivIntr { arg_0, arg_1, roundingmode, fp_exception_behavior, res, ..Default::default() })
+    }
+}
+
+/// arith.truncf（带舍入模式）→ llvm.intr.experimental.constrained.fptrunc
+struct ConstrainedTruncF(LlvmTypes);
+
+impl<'a> Rule<'a> for ConstrainedTruncF {
+    type Root = arith::TruncF;
+
+    fn rewrite(&self, r: &arith::TruncF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Some(m) = r.roundingmode else { return false };
+        let Some((arg_0, _, res)) = unary(rw, &self.0, r.input, &r.out, op) else { return false };
+        let (roundingmode, fp_exception_behavior) = (llvm_rounding(m), llvm::FPExceptionBehavior::Ignore);
+        Cast::replace_with(rw, op, &llvm::ConstrainedFPTruncIntr { arg_0, roundingmode, fp_exception_behavior, res, ..Default::default() })
+    }
+}
+
+/// arith.convertf（只有 bf16 ↔ f16）→ 先 `llvm.fpext` 到 f32 再 `llvm.fptrunc`（同 MLIR `ConvertFOpLowering`）
+struct ConvertF(LlvmTypes);
+
+impl<'a> Rule<'a> for ConvertF {
+    type Root = arith::ConvertF;
+
+    fn rewrite(&self, r: &arith::ConvertF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Some((arg, _, res)) = unary(rw, &self.0, r.input, &r.out, op) else { return false };
+        let f32_ty = match &res {
+            Type::Shaped(_) => mlircontext::IntoStatic::into_static(res.with_element(Type::Float(mlircontext::FloatKind::F32))),
+            _ => Type::Float(mlircontext::FloatKind::F32),
+        };
+        let ext = Cast::make(rw, op, &llvm::FPExtOp { arg, res: f32_ty, ..Default::default() });
+        Cast::replace_with(rw, op, &llvm::FPTruncOp { arg: ext, res, ..Default::default() })
+    }
+}
+
+/// arith.subui_extended → llvm.intr.usub.with.overflow + 两个 extractvalue（标量与一维向量）
+struct SubUIExtended(LlvmTypes);
+
+impl<'a> Rule<'a> for SubUIExtended {
+    type Root = arith::SubUIExtended;
+
+    fn rewrite(&self, r: &arith::SubUIExtended, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Some((operand0, operand1, diff)) = binary(rw, &self.0, r.lhs, r.rhs, &r.diff, op) else { return false };
+        let borrow = self.0.convert(&r.borrow);
+        let pair = llvm_struct(&[diff.clone(), borrow.clone()]);
+        let s = Cast::make(rw, op, &llvm::USubWithOverflowOp { operand0, operand1, res: pair, ..Default::default() });
+        let d = Cast::make(rw, op, &llvm::ExtractValueOp { container: s, position: position(0), res: diff, ..Default::default() });
+        let b = Cast::make(rw, op, &llvm::ExtractValueOp { container: s, position: position(1), res: borrow, ..Default::default() });
+        Cast::replace(rw, op, &[d, b]);
+        true
+    }
 }

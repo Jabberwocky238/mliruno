@@ -13,7 +13,7 @@
 //! 任务拆分：隔离的子 op（函数）各自一个任务，经 `exec` 并行（[`super::Split`]）。
 
 use mlircontext::{Attribute, OpId, ShapedKind, Str, Type, ValueId};
-use mlirformat::dialects::{arith, llvm, math};
+use mlirformat::dialects::{llvm, math};
 use mlirformat::{Exec, SsaCfg};
 
 use super::{Cast, Lowering, LlvmTypes, rename_flags};
@@ -449,13 +449,7 @@ impl<'a> Rule<'a> for ConstrainedFma {
     fn rewrite(&self, r: &math::FmaOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(mode) = r.roundingmode else { return false };
         let Some(([arg_0, arg_1, arg_2], res)) = args(rw, &self.0, [r.a, r.b, r.c], &r.result, op) else { return false };
-        let roundingmode = match mode {
-            arith::RoundingMode::downward => llvm::RoundingMode::Downward,
-            arith::RoundingMode::to_nearest_away => llvm::RoundingMode::Tonearestaway,
-            arith::RoundingMode::to_nearest_even => llvm::RoundingMode::Tonearest,
-            arith::RoundingMode::toward_zero => llvm::RoundingMode::Towardzero,
-            arith::RoundingMode::upward => llvm::RoundingMode::Upward,
-        };
+        let roundingmode = super::arith_to_llvm::llvm_rounding(mode);
         let fp_exception_behavior = llvm::FPExceptionBehavior::Ignore;
         Cast::replace_with(rw, op, &llvm::ConstrainedFMAIntr { arg_0, arg_1, arg_2, roundingmode, fp_exception_behavior, res, ..Default::default() })
     }

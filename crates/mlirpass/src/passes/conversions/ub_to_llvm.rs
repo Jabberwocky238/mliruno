@@ -1,5 +1,5 @@
 //! `UbToLlvm`：ub 方言 → llvm 方言（对应 MLIR 的 `-convert-ub-to-llvm`）：`ub.poison` → `llvm.mlir.poison`（类型按
-//! [`LlvmTypes`] 转）。任务拆分：隔离的子 op（函数）各自一个任务，经 `exec` 并行（[`super::Split`]）。
+//! [`LlvmTypes`] 转），`ub.unreachable` → `llvm.unreachable`。任务拆分：隔离的子 op（函数）各自一个任务，经 `exec` 并行（[`super::Split`]）。
 
 use mlircontext::OpId;
 use mlirformat::dialects::{llvm, ub};
@@ -23,7 +23,7 @@ impl UbToLlvm {
     /// 按 `types` 转换类型（`index` 的位宽）
     pub fn new(types: LlvmTypes) -> Self {
         let mut rules = RuleTable::new();
-        rules.add(Poison(types));
+        rules.add(Poison(types)).add(Unreachable);
         Self { lowering: Lowering::new(rules, &["ub"]) }
     }
 
@@ -51,5 +51,18 @@ impl<'a> Rule<'a> for Poison {
 
     fn rewrite(&self, r: &ub::PoisonOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         Cast::replace_with(rw, op, &llvm::PoisonOp { res: self.0.convert(&r.result), ..Default::default() })
+    }
+}
+
+/// ub.unreachable → llvm.unreachable
+struct Unreachable;
+
+impl<'a> Rule<'a> for Unreachable {
+    type Root = ub::UnreachableOp;
+
+    fn rewrite(&self, _: &ub::UnreachableOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        rw.create(&llvm::UnreachableOp::default(), op);
+        rw.replace(op, &[]);
+        true
     }
 }
