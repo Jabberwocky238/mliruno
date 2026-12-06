@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use mlircontext::Context;
-use mlirformat::dialects::{arith, builtin, cf, func, gpu, linalg, llvm, scf, sparse_tensor};
+use mlirformat::dialects::{arith, builtin, cf, func, gpu, linalg, llvm, math, scf, sparse_tensor};
 use mlirformat::{Dialect, Dialects};
 
 const STACK: usize = 64 << 20;
@@ -247,10 +247,58 @@ fn registered() -> (Dialects, Vec<&'static str>) {
     s.register_op::<scf::ReduceReturnOp>();
     s.register_op::<scf::While>();
     s.register_op::<scf::YieldOp>();
+    let mut m = math::MathDialect::default();
+    m.register_op::<math::AbsF>();
+    m.register_op::<math::AbsIOp>();
+    m.register_op::<math::AcosOp>();
+    m.register_op::<math::AcoshOp>();
+    m.register_op::<math::AsinOp>();
+    m.register_op::<math::AsinhOp>();
+    m.register_op::<math::AtanOp>();
+    m.register_op::<math::Atan2Op>();
+    m.register_op::<math::AtanhOp>();
+    m.register_op::<math::CbrtOp>();
+    m.register_op::<math::CeilOp>();
+    m.register_op::<math::ClampFOp>();
+    m.register_op::<math::CopySignOp>();
+    m.register_op::<math::CosOp>();
+    m.register_op::<math::CoshOp>();
+    m.register_op::<math::CountLeadingZerosOp>();
+    m.register_op::<math::CtPopOp>();
+    m.register_op::<math::CountTrailingZerosOp>();
+    m.register_op::<math::ErfOp>();
+    m.register_op::<math::ErfcOp>();
+    m.register_op::<math::ExpOp>();
+    m.register_op::<math::Exp2Op>();
+    m.register_op::<math::ExpM1Op>();
+    m.register_op::<math::FloorOp>();
+    m.register_op::<math::FmaOp>();
+    m.register_op::<math::FPowIOp>();
+    m.register_op::<math::IPowIOp>();
+    m.register_op::<math::IsFiniteOp>();
+    m.register_op::<math::IsInfOp>();
+    m.register_op::<math::IsNaNOp>();
+    m.register_op::<math::IsNormalOp>();
+    m.register_op::<math::LogOp>();
+    m.register_op::<math::Log10Op>();
+    m.register_op::<math::Log1pOp>();
+    m.register_op::<math::Log2Op>();
+    m.register_op::<math::PowFOp>();
+    m.register_op::<math::RoundOp>();
+    m.register_op::<math::RoundEvenOp>();
+    m.register_op::<math::RsqrtOp>();
+    m.register_op::<math::SinOp>();
+    m.register_op::<math::SincosOp>();
+    m.register_op::<math::SinhOp>();
+    m.register_op::<math::SqrtOp>();
+    m.register_op::<math::TanOp>();
+    m.register_op::<math::TanhOp>();
+    m.register_op::<math::TruncOp>();
     let mut d = Dialects::new();
     d.add(b);
     d.add(c);
     d.add(s);
+    d.add(m);
     d.add(l);
     d.add(g);
     d.add(f);
@@ -258,7 +306,7 @@ fn registered() -> (Dialects, Vec<&'static str>) {
     // 只带别名规则（op 尚未搬入）
     d.add(sparse_tensor::SparseTensorDialect::default());
     d.add(llvm::LlvmDialect::default());
-    (d, vec!["builtin", "func", "arith", "cf", "gpu", "linalg", "scf"])
+    (d, vec!["builtin", "func", "arith", "cf", "gpu", "linalg", "math", "scf"])
 }
 
 fn dir(kind: &str) -> PathBuf {

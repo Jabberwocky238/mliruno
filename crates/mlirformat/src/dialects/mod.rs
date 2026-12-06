@@ -10,3 +10,4 @@ pub mod sparse_tensor;
 pub mod llvm;
 pub mod gpu;
 pub mod linalg;
+pub mod math;
