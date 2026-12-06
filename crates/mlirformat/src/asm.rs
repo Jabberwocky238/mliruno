@@ -1,16 +1,17 @@
 use mlircontext::Context;
-use moremath::Executor;
 
 use crate::ParseError;
 
 /// 汇编 / 压缩指令模式的解析。
-pub trait AsmParse: Sized {
-    fn asm_parse<E: Executor>(ctx: &Context, src: &str, exec: &E) -> Result<Self, ParseError>;
+pub trait AsmParse {
+    fn asm_parse(ctx: &Context, src: &str) -> Result<Self, ParseError>
+    where
+        Self: Sized;
 }
 
-/// 汇编 / 压缩指令模式的打印。
+/// 汇编 / 压缩指令模式的打印。可做成 `dyn`。
 pub trait AsmPrint {
-    fn asm_print<E: Executor>(&self, ctx: &Context, exec: &E) -> String;
+    fn asm_print(&self, ctx: &Context) -> String;
 }
 
 /// 汇编 / 压缩指令模式的聚合 trait：同时实现 [`AsmParse`] 与 [`AsmPrint`] 的任意类型。

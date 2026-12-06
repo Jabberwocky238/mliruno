@@ -21,7 +21,7 @@ mod values;
 pub use context::Context;
 pub use data::{Attribute, BlockId, Dim, Extended, FloatKind, FunctionType, Id, NamedAttr, OpId, RegionId, Shaped, ShapedKind, Signedness, Str, Type, ValueId};
 pub use diag::{Diagnostic, Diagnostics, Severity};
-pub use dialect::{Dialect, OpTable};
+pub use dialect::Dialect;
 pub use op::Op;
 pub use operation::{Ids, Operation, Part};
 pub use traits::{AttrTrait, TypeTrait};

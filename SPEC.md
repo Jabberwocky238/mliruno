@@ -64,7 +64,7 @@
   `RegionId`）、`Str`、原始类型枚举 `Type`、原始属性枚举 `Attribute`、`NamedAttr`、常量、affine 等。
   结构化的类型 / 属性分别实现 `TypeTrait` / `AttrTrait`（trait 名带 `Trait` 后缀，避免与原始枚举 `Type` 重名）。
 - `Op` trait 带两个静态字符串：`NAME`（op 名，不含方言前缀）与 `DIALECT`（所属方言命名空间）。
-- `Dialect` 注册 op 后负责**快速索引**：按完整 op 名匹配方言前缀，再按 op 名在索引里查找。
+- `Dialect` trait 只带方言级信息（`NAMESPACE`）；op 注册表与查找在 mlirformat（见 6.3）。
 - 命名按 Rust 习惯：trait 用大驼峰，方法用蛇形（`register_op`）。
 
 ## 6. mlirformat
@@ -96,14 +96,16 @@ pub trait IR: IRParse + IRPrint {}
 impl<T: IRParse + IRPrint> IR for T {}
 ```
 
-签名采用返回值式；三种模式会被同一类型同时实现，方法名带模式前缀以免调用歧义；都接收 `Context` 与 `Executor`：
+签名采用返回值式；三种模式会被同一类型同时实现，方法名带模式前缀以免调用歧义；都接收 `Context`。
+格式 trait **不带 `Executor` 泛型**，以便做成 `dyn`（打印 trait 可直接 `dyn`；解析是构造函数，标 `where Self: Sized`）。
+并行放在 `SSACFG` 层的入口函数：它接收 `Executor`，把 op 分批并行，每个 op 调用已注册的单 op 格式实现。
 
 ```rust
-pub trait IRParse: Sized {
-    fn ir_parse<E: Executor>(ctx: &Context, src: &str, exec: &E) -> Result<Self, ParseError>;
+pub trait IRParse {
+    fn ir_parse(ctx: &Context, src: &str) -> Result<Self, ParseError> where Self: Sized;
 }
 pub trait IRPrint {
-    fn ir_print<E: Executor>(&self, ctx: &Context, exec: &E) -> String;
+    fn ir_print(&self, ctx: &Context) -> String;
 }
 // AsmParse / AsmPrint：asm_parse(&str) / asm_print -> String
 // MCParse  / MCPrint ：mc_parse(&[u8])  / mc_print  -> Vec<u8>
@@ -136,6 +138,7 @@ mliruno 中**所有** IR 分析与操作变换都基于 `SSACFG` 进行。
 
 #### 方言与 op：运行时注册
 
+- 注册表在 mlirformat：`DialectRegistry`（`Dialect` 的扩展 trait）提供 `register_op` / `lookup`，`OpTable` 按 op 名存 `Box<dyn RegisteredOp>`，取出直接可用（打印等）；`lookup` 按完整 op 名匹配方言前缀后快速查找。
 - 方言通过**运行时**的 `register_op` 操作注册 op，而不是编译期固定。注册的是**类型**：`dialect.register_op::<AddOp>()`。
 - 方言实现 dialect trait；op trait 只能注册给 dialect trait（op 只能注册到某个方言里，不存在脱离方言的注册）。
 - **operation 是 op 的原始状态，没有类型可言**：`SSACFG` 中存放的是无类型的 operation。
