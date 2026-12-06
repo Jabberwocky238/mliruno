@@ -17,7 +17,7 @@ pub use behaviors::{Behaviors, Branch, BranchCx, BranchTable, Effect, EffectKind
 pub(crate) use behaviors::Change;
 pub use error::PassError;
 pub use pass::{Pass, PassCx};
-pub use passes::{AffineToScf, ArithToLlvm, CfToLlvm, IndexToLlvm, UbToLlvm, LlvmTypes, ReconcileUnrealizedCasts, ScfToCf, Canonicalize, CommonSubexpressionElimination, DeadCodeElimination, PassManager, RegionSimplify};
+pub use passes::{AffineToScf, ArithToLlvm, CfToLlvm, FuncToLlvm, IndexToLlvm, MathToLibm, MathToLlvm, UbToLlvm, LlvmTypes, ReconcileUnrealizedCasts, ScfToCf, Canonicalize, CommonSubexpressionElimination, DeadCodeElimination, PassManager, RegionSimplify};
 
 /// 编译期断言：嵌套并行要把借出的 `SsaCfg` 交给别的线程（Send），并在各线程共享 `Context` / `Dialects`（Sync）
 const _: () = {

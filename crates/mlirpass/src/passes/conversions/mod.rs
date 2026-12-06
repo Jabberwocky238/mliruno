@@ -11,12 +11,15 @@
 mod affine_to_scf;
 mod arith_to_llvm;
 mod cf_to_llvm;
+mod func_to_llvm;
 mod index_to_llvm;
+mod math_to_libm;
+mod math_to_llvm;
 mod reconcile;
 mod scf_to_cf;
 mod ub_to_llvm;
 
-use alloc::string::String;
+use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use mlircontext::{Attribute, BlockId, Extended, IntoStatic, Op, OpId, ShapedKind, Str, Traits, Type, ValueId};
@@ -28,7 +31,10 @@ use crate::{Behaviors, PassCx, PassError, Rewriter, RuleTable};
 pub use affine_to_scf::AffineToScf;
 pub use arith_to_llvm::ArithToLlvm;
 pub use cf_to_llvm::CfToLlvm;
+pub use func_to_llvm::FuncToLlvm;
 pub use index_to_llvm::IndexToLlvm;
+pub use math_to_libm::MathToLibm;
+pub use math_to_llvm::MathToLlvm;
 pub use reconcile::ReconcileUnrealizedCasts;
 pub use scf_to_cf::ScfToCf;
 pub use ub_to_llvm::UbToLlvm;
@@ -61,8 +67,62 @@ impl LlvmTypes {
         Type::int(self.index)
     }
 
+    /// `!llvm.ptr`
+    pub fn ptr(&self) -> Type<'static> {
+        mlirformat::fixed_type("!llvm.ptr")
+    }
+
+    /// 有秩 memref 的秩；不是有秩 memref 为 `None`
+    pub fn memref_rank(&self, ty: &Type<'_>) -> Option<usize> {
+        match ty {
+            Type::Shaped(s) if s.kind == ShapedKind::MemRef => s.shape.as_ref().map(Vec::len),
+            _ => None,
+        }
+    }
+
+    /// 秩为 `rank` 的 memref 描述符：`!llvm.struct<(ptr, ptr, iN, array<R x iN>, array<R x iN>)>`
+    /// （分配的指针、对齐的指针、偏移、各维大小、各维步长；秩 0 没有后两项）
+    pub fn descriptor(&self, rank: usize) -> Type<'static> {
+        let i = self.index;
+        let text = if rank == 0 {
+            alloc::format!("!llvm.struct<(ptr, ptr, i{i})>")
+        } else {
+            alloc::format!("!llvm.struct<(ptr, ptr, i{i}, array<{rank} x i{i}>, array<{rank} x i{i}>)>")
+        };
+        mlirformat::fixed_type(&text)
+    }
+
+    /// 描述符展开成标量时各项的类型（函数签名里 memref 参数这样传）
+    pub fn descriptor_fields(&self, rank: usize) -> Vec<Type<'static>> {
+        let mut v = alloc::vec![self.ptr(), self.ptr(), self.index()];
+        v.extend((0..2 * rank).map(|_| self.index()));
+        v
+    }
+
+    /// `!llvm.func<ret (args..)>`：没有结果为 `void`，多个结果打包成结构体
+    pub fn func_type(&self, inputs: &[Type<'static>], results: &[Type<'static>]) -> Type<'static> {
+        let args: Vec<String> = inputs.iter().map(alloc::string::ToString::to_string).collect();
+        let ret = self.packed(results).map_or_else(|| String::from("void"), |t| t.to_string());
+        mlirformat::fixed_type(&alloc::format!("!llvm.func<{ret} ({})>", args.join(", ")))
+    }
+
+    /// 多个值打包成的类型：没有为 `None`，一个就是它，多个为结构体
+    pub fn packed(&self, tys: &[Type<'static>]) -> Option<Type<'static>> {
+        match tys {
+            [] => None,
+            [t] => Some(t.clone()),
+            _ => {
+                let fields: Vec<String> = tys.iter().map(alloc::string::ToString::to_string).collect();
+                Some(mlirformat::fixed_type(&alloc::format!("!llvm.struct<({})>", fields.join(", "))))
+            }
+        }
+    }
+
     /// 转换后的类型；不需要转的原样返回
     pub fn convert(&self, ty: &Type<'_>) -> Type<'static> {
+        if let Some(rank) = self.memref_rank(ty) {
+            return self.descriptor(rank);
+        }
         match ty {
             Type::Index => self.index(),
             Type::Integer { width, .. } => Type::int(*width),
@@ -99,11 +159,9 @@ impl Cast {
         {
             return input;
         }
-        let from = rw.ssa().value_type(v).clone().into_static();
         let c = rw.create(
             &UnrealizedConversionCast {
                 inputs: alloc::vec![v],
-                input_types: alloc::vec![from],
                 outputs: alloc::vec![to.clone()],
                 ..Default::default()
             },
@@ -116,11 +174,6 @@ impl Cast {
     pub(super) fn operand(rw: &mut Rewriter<'_, '_>, types: &LlvmTypes, v: ValueId, before: OpId) -> ValueId {
         let to = types.convert(rw.ssa().value_type(v));
         Self::to(rw, v, &to, before)
-    }
-
-    /// 同上，一组
-    pub(super) fn operands(rw: &mut Rewriter<'_, '_>, types: &LlvmTypes, vs: &[ValueId], before: OpId) -> Vec<ValueId> {
-        vs.iter().map(|&v| Self::operand(rw, types, v, before)).collect()
     }
 
     /// 用 `with`（转换后的值）替换 `root` 的各结果并删掉 `root`：类型不同的转回原类型再给还没转换的使用者
@@ -217,6 +270,9 @@ impl Lowering {
 /// 一个转换任务：在 `ssa` 里 `root` 内部做转换；`skip` 里的 op 自己要处理，但它们的内部已由别的任务处理过
 pub(super) type Work<'f, 'a> = dyn Fn(&mut SsaCfg<'a>, OpId, &[OpId]) -> Result<(), PassError> + Sync + 'f;
 
+/// 带产出的转换任务：另收到各子任务的产出（同 [`Work`]），交回自己的产出
+pub(super) type WorkWith<'f, 'a, T> = dyn Fn(&mut SsaCfg<'a>, OpId, &[OpId], Vec<T>) -> Result<T, PassError> + Sync + 'f;
+
 /// 转换的任务拆分：`root` 的直接子 op 中隔离的（`IsIsolatedFromAbove`，如 `func.func`）各自借出成独立的 IR，
 /// 一个子 op 一个任务交给 `exec` 并行（子 op 里还有隔离的 op 就再拆）；全部归还后，再在原地处理剩下的部分
 /// （隔离子 op 本身与它们之外的 op）。执行器单线程或可拆的不到两个时不借出，原地一次做完。
@@ -224,6 +280,11 @@ pub(super) struct Split;
 
 impl Split {
     pub(super) fn run<'a>(pass: &str, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, exec: &dyn Exec, work: &Work<'_, 'a>) -> Result<(), PassError> {
+        Self::run_with(pass, cx, ssa, root, exec, &|ssa: &mut SsaCfg<'a>, root: OpId, skip: &[OpId], _: Vec<()>| work(ssa, root, skip))
+    }
+
+    /// 同 [`Split::run`]，各任务有产出：子任务的产出交给外层任务，外层的产出返回
+    pub(super) fn run_with<'a, T: Send>(pass: &str, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, exec: &dyn Exec, work: &WorkWith<'_, 'a, T>) -> Result<T, PassError> {
         let mut units = Vec::new();
         for &r in ssa.regions(root) {
             for &b in ssa.blocks(r) {
@@ -231,22 +292,21 @@ impl Split {
             }
         }
         if units.len() < 2 || exec.threads() <= 1 {
-            return work(ssa, root, &[]);
+            return work(ssa, root, &[], Vec::new());
         }
         let mut lent: Vec<(OpId, SsaCfg<'a>)> = Vec::with_capacity(units.len());
         for &op in &units {
-            match ssa.lend(op) {
-                Ok(child) => lent.push((op, child)),
-                Err(_) => continue,
+            if let Ok(child) = ssa.lend(op) {
+                lent.push((op, child));
             }
         }
-        let mut results: Vec<Result<(), PassError>> = (0..lent.len()).map(|_| Ok(())).collect();
+        let mut results: Vec<Option<Result<T, PassError>>> = (0..lent.len()).map(|_| None).collect();
         let tasks: Vec<Task<'_>> = lent
             .iter_mut()
             .zip(results.iter_mut())
             .map(|((op, child), out)| {
                 let op = *op;
-                alloc::boxed::Box::new(move || *out = Self::run(pass, cx, child, op, exec, work)) as Task<'_>
+                alloc::boxed::Box::new(move || *out = Some(Self::run_with(pass, cx, child, op, exec, work))) as Task<'_>
             })
             .collect();
         exec.run(tasks);
@@ -254,8 +314,8 @@ impl Split {
         for (_, child) in lent {
             ssa.unlend(child).map_err(|e| PassError::new(pass, alloc::format!("归还借出的 op 失败：{e:?}")))?;
         }
-        results.into_iter().collect::<Result<(), PassError>>()?;
-        work(ssa, root, &done)
+        let outs = results.into_iter().map(|r| r.expect("任务都跑完了")).collect::<Result<Vec<T>, PassError>>()?;
+        work(ssa, root, &done, outs)
     }
 
     /// `root` 内部的 op，先序；`skip` 里的 op 本身算在内，它们内部的不算
