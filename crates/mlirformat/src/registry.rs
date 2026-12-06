@@ -122,6 +122,16 @@ where
     }
 
     fn result_names(&self, op: &Operation<'_>, ssa: &SsaCfg<'_>) -> Vec<Option<String>> {
+        // 不起自己的名字的 op（绝大多数）不必为此转成结构体；debug 构建下照样转一次，核对常量没有漏设
+        if !<T as Op<'_>>::CUSTOM_RESULT_NAMES {
+            debug_assert!(
+                T::try_from(op).map(|t| t.result_names(ssa)).unwrap_or_default().iter().all(Option::is_none),
+                "{}.{} 覆盖了 result_names，但 Op::CUSTOM_RESULT_NAMES 为 false",
+                <T as Op<'_>>::DIALECT,
+                <T as Op<'_>>::NAME
+            );
+            return Vec::new();
+        }
         T::try_from(op).map(|t| t.result_names(ssa)).unwrap_or_default()
     }
 
