@@ -13,7 +13,7 @@ use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint,
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Ecall {}
 
-const FORM: Form = Form { op: "riscv.ecall", mnemonic: "ecall", bits: 0x73, fence: false };
+const FORM: Form = Form { op: "riscv.ecall", mnemonic: "ecall", bits: 0x73, fence: false, rvc: &[] };
 
 impl From<Fields> for Ecall {
     fn from(_: Fields) -> Self {
@@ -80,8 +80,7 @@ impl<'a> MCParse<'a> for Ecall {
 
 impl MCPrint for Ecall {
     fn mc_print(&self, _ctx: &Context, _ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
-        out.u32_le(FORM.mc_print(&Fields::default())?);
-        Ok(())
+        FORM.mc_print(&Fields::default(), out)
     }
 }
 

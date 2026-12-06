@@ -7,23 +7,27 @@ use alloc::string::String;
 use mlircontext::{Context, Op, Operation, OperationState};
 
 use super::system::{Fields, Form};
+use super::rvc::Rvc;
 use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
 
 /// EBREAK：断点
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Ebreak {}
+pub struct Ebreak {
+    /// 压缩编码：`None` 随方言（开了 C 就压），`Some(false)` 不压，`Some(true)` 必须压（`c.ebreak`）
+    pub c: Option<bool>,
+}
 
-const FORM: Form = Form { op: "riscv.ebreak", mnemonic: "ebreak", bits: 0x0010_0073, fence: false };
+const FORM: Form = Form { op: "riscv.ebreak", mnemonic: "ebreak", bits: 0x0010_0073, fence: false, rvc: &[Rvc::Ebreak] };
 
 impl From<Fields> for Ebreak {
-    fn from(_: Fields) -> Self {
-        Self {}
+    fn from(f: Fields) -> Self {
+        Self { c: f.c }
     }
 }
 
 impl Ebreak {
     fn fields(&self) -> Fields {
-        Fields::default()
+        Fields { c: self.c, ..Fields::default() }
     }
 }
 
@@ -57,7 +61,7 @@ impl IRPrint for Ebreak {
 }
 
 impl<'a> AsmParse<'a> for Ebreak {
-    const MNEMONICS: &'static [&'static str] = &["ebreak"];
+    const MNEMONICS: &'static [&'static str] = &["ebreak", "c.ebreak"];
 
     fn asm_parse(_ctx: &Context, _ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
         FORM.asm_parse(p).map(Self::from)
@@ -66,12 +70,12 @@ impl<'a> AsmParse<'a> for Ebreak {
 
 impl AsmPrint for Ebreak {
     fn asm_print(&self, _ctx: &Context, _ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
-        FORM.asm_print(&Fields::default())
+        FORM.asm_print(&self.fields())
     }
 }
 
 impl<'a> MCParse<'a> for Ebreak {
-    const MATCH: &'static [(u64, u64)] = &[FORM.pattern()];
+    const MATCH: &'static [(u64, u64)] = &[FORM.pattern(), Rvc::Ebreak.pattern()];
 
     fn mc_parse(_ctx: &Context, _ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
         FORM.mc_parse(p).map(Self::from)
@@ -80,14 +84,13 @@ impl<'a> MCParse<'a> for Ebreak {
 
 impl MCPrint for Ebreak {
     fn mc_print(&self, _ctx: &Context, _ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
-        out.u32_le(FORM.mc_print(&Fields::default())?);
-        Ok(())
+        FORM.mc_print(&self.fields(), out)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::test_util::check_asm_mc;
+    use super::super::test_util::{check_asm_mc, check_rvc};
     use super::*;
 
     /// 参考编码来自 llvm-mc -triple=riscv64 -mattr=+m -show-encoding
@@ -95,6 +98,15 @@ mod tests {
     fn encodings() {
         check_asm_mc::<Ebreak>(&[
             ("ebreak", 0x0010_0073),
+        ]);
+    }
+
+    /// C 扩展：参考编码来自 llvm-mc -triple=riscv64 -mattr=+m,+a,+f,+d,+c -show-encoding
+    #[test]
+    fn compressed() {
+        check_rvc::<Ebreak>(&[
+            ("ebreak", &[0x02, 0x90], "ebreak"),
+            ("c.ebreak", &[0x02, 0x90], "ebreak"),
         ]);
     }
 }

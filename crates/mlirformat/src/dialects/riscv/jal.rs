@@ -20,7 +20,7 @@ pub struct Jal {
     pub target: PcRel,
 }
 
-const FORM: Form = Form { op: "riscv.jal", kind: Kind::Jal };
+const FORM: Form = Form { op: "riscv.jal", kind: Kind::Jal, rvc: &[] };
 
 impl From<Fields> for Jal {
     fn from(f: Fields) -> Self {

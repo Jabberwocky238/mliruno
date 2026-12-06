@@ -17,7 +17,7 @@ pub struct Tail {
     pub target: Symbol,
 }
 
-const FORM: Form = Form { op: "riscv.tail", kind: Kind::Tail };
+const FORM: Form = Form { op: "riscv.tail", kind: Kind::Tail, rvc: &[] };
 
 impl From<Fields> for Tail {
     fn from(f: Fields) -> Self {

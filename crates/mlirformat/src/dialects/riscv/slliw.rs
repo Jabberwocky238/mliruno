@@ -19,19 +19,21 @@ pub struct Slliw {
     pub rd: Gpr,
     /// 移位量
     pub shamt: u8,
+    /// 压缩编码：`None` 随方言（开了 C 且编得出就压），`Some(false)` 不压，`Some(true)` 必须压（汇编写成 `c.` 形式）
+    pub c: Option<bool>,
 }
 
-const FORM: Form = Form { op: "riscv.slliw", mnemonic: "slliw", funct3: 1, arith: false, word: true };
+const FORM: Form = Form { op: "riscv.slliw", mnemonic: "slliw", funct3: 1, arith: false, word: true, rvc: &[] };
 
 impl From<Fields> for Slliw {
     fn from(f: Fields) -> Self {
-        Self { rs1: f.rs1, rd: f.rd, shamt: f.shamt }
+        Self { rs1: f.rs1, rd: f.rd, shamt: f.shamt, c: f.c }
     }
 }
 
 impl Slliw {
     fn fields(&self) -> Fields {
-        Fields { rs1: self.rs1, rd: self.rd, shamt: self.shamt }
+        Fields { rs1: self.rs1, rd: self.rd, shamt: self.shamt, c: self.c }
     }
 }
 
@@ -88,8 +90,7 @@ impl<'a> MCParse<'a> for Slliw {
 
 impl MCPrint for Slliw {
     fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
-        out.u32_le(FORM.mc_print(&self.fields(), ssa)?);
-        Ok(())
+        FORM.mc_print(&self.fields(), ssa, out)
     }
 }
 

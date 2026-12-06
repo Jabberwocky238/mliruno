@@ -2,7 +2,7 @@
 //!
 //! 名字按 mlirtarget 预定的（`mlirtarget/src/elf/riscv.rs`）：`branch`、`jal`、`call`、`pcrel_hi20`、`pcrel_lo12_i`、
 //! `pcrel_lo12_s`、`hi20`、`lo12_i`、`lo12_s`、`got_hi20`、`rvc_branch`、`rvc_jump`。
-//! 回填只用于目标是块的跳转（`branch`、`jal`、`call`）：PC 为本指令开头，位移以字节计、须为偶数。
+//! 回填只用于目标是块的跳转（`branch`、`jal`、`call`、`rvc_branch`、`rvc_jump`）：PC 为本指令开头，位移以字节计、须为偶数。
 
 use alloc::format;
 use alloc::string::String;
@@ -23,6 +23,10 @@ pub(super) const HI20: FixupKind = FixupKind(7);
 pub(super) const LO12_I: FixupKind = FixupKind(8);
 /// S 型立即数的 `%lo(foo)`（存数）
 pub(super) const LO12_S: FixupKind = FixupKind(9);
+/// `c.beqz` / `c.bnez`：9 位位移
+pub(super) const RVC_BRANCH: FixupKind = FixupKind(11);
+/// `c.j`：12 位位移
+pub(super) const RVC_JUMP: FixupKind = FixupKind(12);
 
 /// riscv 的 fixup 回填
 #[derive(Debug, Default)]
@@ -99,6 +103,13 @@ impl Fixups for RiscvFixups {
                 let b = insn.get_mut(..4).ok_or_else(|| PrintError::new("riscv 指令应为 4 字节"))?;
                 let w = word(b) | enc(off);
                 b.copy_from_slice(&w.to_le_bytes());
+            }
+            RVC_BRANCH | RVC_JUMP => {
+                let (bits, layout) = if f.kind == RVC_BRANCH { (9, super::rvc::L_B) } else { (12, super::rvc::L_J) };
+                check_offset(off, bits).map_err(PrintError::new)?;
+                let b = insn.get_mut(..2).ok_or_else(|| PrintError::new("压缩指令应为 2 字节"))?;
+                let h = u16::from_le_bytes([b[0], b[1]]) | super::rvc::scatter(layout, off);
+                b.copy_from_slice(&h.to_le_bytes());
             }
             CALL => {
                 if insn.len() != 8 {

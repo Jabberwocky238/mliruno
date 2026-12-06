@@ -8,7 +8,7 @@
 //! - fixup 名字按 mlirtarget 预定（[`RiscvFixups`]）。
 //! - A 扩展：定序位 `aq` / `rl` 是属性；F / D 扩展：浮点寄存器 [`Fpr`]（`!riscv.f<n>`），舍入模式是属性 `rm`，
 //!   单 / 双精度分开成 op（同 `add` / `addw`）。
-//! - 尚未做：C 扩展、浮点状态（`fflags` / `frm`）建模、`%pcrel_lo`（要指向配对的 `auipc`，等 fixup 目标支持"某条指令"）、多条指令的 `li` / `la`。
+//! - 尚未做：浮点状态（`fflags` / `frm`）建模、`%pcrel_lo`（要指向配对的 `auipc`，等 fixup 目标支持"某条指令"）、多条指令的 `li` / `la`。
 
 mod add;
 mod addi;
@@ -37,6 +37,8 @@ mod and;
 mod andi;
 mod auipc;
 mod bcond;
+mod c_bcond;
+mod c_j;
 mod call;
 mod common;
 mod div;
@@ -143,6 +145,7 @@ mod remu;
 mod remuw;
 mod remw;
 mod rtype;
+mod rvc;
 mod sb;
 mod sc_d;
 mod sc_w;
@@ -208,6 +211,8 @@ pub use and::And;
 pub use andi::Andi;
 pub use auipc::Auipc;
 pub use bcond::Bcond;
+pub use c_bcond::CBcond;
+pub use c_j::CJ;
 pub use call::Call;
 pub use div::Div;
 pub use divu::Divu;
@@ -340,6 +345,15 @@ pub use xori::Xori;
 #[derive(Debug)]
 pub struct Riscv {
     ops: OpTable,
+    /// 机器码选项（[`Dialect::features`]）
+    features: u64,
+}
+
+impl Riscv {
+    /// 开 C 扩展：没有选项 `c` 的 op 编得出就压缩编码，机器码里的 16 位指令可读
+    pub fn with_c(self) -> Self {
+        Self { features: self.features | rvc::C, ..self }
+    }
 }
 
 impl Dialect for Riscv {
@@ -356,11 +370,15 @@ impl Dialect for Riscv {
     fn fixups(&self) -> Option<alloc::boxed::Box<dyn crate::Fixups>> {
         Some(alloc::boxed::Box::new(RiscvFixups))
     }
+
+    fn features(&self) -> u64 {
+        self.features
+    }
 }
 
 impl Default for Riscv {
     fn default() -> Self {
-        let mut d = Self { ops: OpTable::new() };
+        let mut d = Self { ops: OpTable::new(), features: 0 };
         d.register_op::<Add>();
         d.register_asm::<Add>();
         d.register_mc::<Add>();
@@ -532,6 +550,12 @@ impl Default for Riscv {
         d.register_op::<Bcond>();
         d.register_asm::<Bcond>();
         d.register_mc::<Bcond>();
+        d.register_op::<CJ>();
+        d.register_asm::<CJ>();
+        d.register_mc::<CJ>();
+        d.register_op::<CBcond>();
+        d.register_asm::<CBcond>();
+        d.register_mc::<CBcond>();
         d.register_op::<Jal>();
         d.register_asm::<Jal>();
         d.register_mc::<Jal>();

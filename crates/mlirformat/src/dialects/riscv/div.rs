@@ -19,19 +19,21 @@ pub struct Div {
     pub rs2: ValueId,
     /// 结果 rd 的寄存器
     pub rd: Gpr,
+    /// 压缩编码：`None` 随方言（开了 C 且编得出就压），`Some(false)` 不压，`Some(true)` 必须压（汇编写成 `c.` 形式）
+    pub c: Option<bool>,
 }
 
-const FORM: Form = Form { op: "riscv.div", mnemonic: "div", aliases: &[], funct7: 0x1, funct3: 4, word: false };
+const FORM: Form = Form { op: "riscv.div", mnemonic: "div", aliases: &[], funct7: 0x1, funct3: 4, word: false, rvc: &[] };
 
 impl From<Fields> for Div {
     fn from(f: Fields) -> Self {
-        Self { rs1: f.rs1, rs2: f.rs2, rd: f.rd }
+        Self { rs1: f.rs1, rs2: f.rs2, rd: f.rd, c: f.c }
     }
 }
 
 impl Div {
     fn fields(&self) -> Fields {
-        Fields { rs1: self.rs1, rs2: self.rs2, rd: self.rd }
+        Fields { rs1: self.rs1, rs2: self.rs2, rd: self.rd, c: self.c }
     }
 }
 
@@ -88,8 +90,7 @@ impl<'a> MCParse<'a> for Div {
 
 impl MCPrint for Div {
     fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
-        out.u32_le(FORM.mc_print(&self.fields(), ssa)?);
-        Ok(())
+        FORM.mc_print(&self.fields(), ssa, out)
     }
 }
 

@@ -18,7 +18,7 @@ pub struct Fence {
     pub succ: u8,
 }
 
-const FORM: Form = Form { op: "riscv.fence", mnemonic: "fence", bits: 0x0F, fence: true };
+const FORM: Form = Form { op: "riscv.fence", mnemonic: "fence", bits: 0x0F, fence: true, rvc: &[] };
 
 impl From<Fields> for Fence {
     fn from(f: Fields) -> Self {
@@ -28,7 +28,7 @@ impl From<Fields> for Fence {
 
 impl Fence {
     fn fields(&self) -> Fields {
-        Fields { pred: self.pred, succ: self.succ }
+        Fields { pred: self.pred, succ: self.succ, c: None }
     }
 }
 
@@ -85,8 +85,7 @@ impl<'a> MCParse<'a> for Fence {
 
 impl MCPrint for Fence {
     fn mc_print(&self, _ctx: &Context, _ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
-        out.u32_le(FORM.mc_print(&self.fields())?);
-        Ok(())
+        FORM.mc_print(&self.fields(), out)
     }
 }
 

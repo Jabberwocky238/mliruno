@@ -19,19 +19,21 @@ pub struct Auipc {
     pub rd: Gpr,
     /// 20 位立即数，或符号
     pub imm: Hi20,
+    /// 压缩编码：`None` 随方言（开了 C 且编得出就压），`Some(false)` 不压，`Some(true)` 必须压（汇编写成 `c.` 形式）
+    pub c: Option<bool>,
 }
 
-const FORM: Form = Form { op: "riscv.auipc", mnemonic: "auipc", modifier: "pcrel_hi", fixup: PCREL_HI20, opcode: 0x17 };
+const FORM: Form = Form { op: "riscv.auipc", mnemonic: "auipc", modifier: "pcrel_hi", fixup: PCREL_HI20, opcode: 0x17, rvc: &[] };
 
 impl From<Fields> for Auipc {
     fn from(f: Fields) -> Self {
-        Self { rd: f.rd, imm: f.imm }
+        Self { rd: f.rd, imm: f.imm, c: f.c }
     }
 }
 
 impl Auipc {
     fn fields(&self) -> Fields {
-        Fields { rd: self.rd, imm: self.imm.clone() }
+        Fields { rd: self.rd, imm: self.imm.clone(), c: self.c }
     }
 }
 

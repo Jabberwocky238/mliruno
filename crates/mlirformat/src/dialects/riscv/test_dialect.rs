@@ -11,8 +11,13 @@ use crate::{At, Dialects, SsaCfg, Target, parse, parse_asm, parse_mc, print, pri
 
 /// riscv 方言（加上装函数体用的 func 方言）
 fn dialects() -> Dialects {
+    dialects_with(Riscv::default())
+}
+
+/// 给定配置的 riscv 方言（加上 func 方言）
+fn dialects_with(rv: Riscv) -> Dialects {
     let mut d = Dialects::new();
-    d.add(Riscv::default());
+    d.add(rv);
     let mut f = FuncDialect::default();
     f.register_op::<FuncOp>();
     d.add(f);
@@ -66,7 +71,10 @@ fn registered() {
     // jalr 与 jr 同一编码族：rd 为 x0 的掩码更细，先试 jr
     let (jr, jalr) = (ds.kind_of("riscv.jr").unwrap(), ds.kind_of("riscv.jalr").unwrap());
     assert_eq!(ds.by_word("riscv", 0x0000_8067).collect::<Vec<_>>(), [jr, jalr]);
-    assert_eq!(ds.by_word("riscv", 0x0000_0001).count(), 0); // 压缩指令（C 扩展）还没有
+    // 压缩指令（C 扩展）：c.nop 落到 addi，c.j / c.beqz 是单独的 op
+    assert!(ds.by_word("riscv", 0x0001).all(|x| x == k));
+    assert_eq!(ds.by_word("riscv", 0xA001).collect::<Vec<_>>(), [ds.kind_of("riscv.c_j").unwrap()]);
+    assert_eq!(ds.by_word("riscv", 0xC001).collect::<Vec<_>>(), [ds.kind_of("riscv.c_bcond").unwrap()]);
     // fsgnj.s 与它的别名 fmv.s 同一个 op；fgt.s 读成 flt.s
     assert_eq!(ds.by_mnemonic("riscv", "fmv.s"), [ds.kind_of("riscv.fsgnj_s").unwrap()]);
     assert_eq!(ds.by_mnemonic("riscv", "fgt.s"), [ds.kind_of("riscv.flt_s").unwrap()]);
@@ -306,4 +314,56 @@ fn tail_call() {
     let mut bad = SsaCfg::new();
     let br = bad.create_region();
     assert!(parse_asm(&ds, "riscv", &ctx, &mut bad, br, "tail 16\n").is_err());
+}
+
+/// C 扩展：方言开了 C 时能压缩的自动压缩，16 / 32 位混排读回；压缩跳转是单独的 op。
+/// 参考：llvm-mc -mattr=+m,+a,+f,+d,+c,-relax -filetype=obj
+#[test]
+fn compressed() {
+    let src = "\tc.beqz a0, .Ldone\n.Lloop:\n\taddi a0, a0, -1\n\tadd a1, a1, a2\n\tc.bnez a0, .Lloop\n\
+               .Ldone:\n\taddi a0, a1, 100\n\tc.j .Lend\n.Lend:\n\tret\n";
+    let expect: &[u8] = &[0x01, 0xC5, 0x7D, 0x15, 0xB2, 0x95, 0x75, 0xFD, 0x13, 0x85, 0x45, 0x06, 0x09, 0xA0, 0x82, 0x80];
+    let ctx = Context::new();
+    let ds = dialects_with(Riscv::default().with_c());
+    let mut ssa = SsaCfg::new();
+    let r = in_func(&mut ssa, |s, r| {
+        parse_asm(&ds, "riscv", &ctx, s, r, src).unwrap();
+    });
+    let blocks = ssa.blocks(r).to_vec();
+    assert_eq!(blocks.len(), 4);
+    let beqz = ssa.get::<CBcond>(ssa.last_op(blocks[0]).unwrap()).unwrap();
+    assert_eq!((beqz.cond, beqz.dest, beqz.fall), (0, blocks[2], blocks[1]));
+    assert_eq!(mc_bytes(&ds, &ctx, &ssa, r), expect);
+
+    let asm = "c.beqz a0, .LBB2\n.LBB1:\naddi a0, a0, -1\nadd a1, a1, a2\nc.bnez a0, .LBB1\n\
+               .LBB2:\naddi a0, a1, 100\nc.j .LBB3\n.LBB3:\nret\n";
+    assert_eq!(print_asm(&ds, &ctx, &ssa, r).unwrap(), asm);
+
+    let ir = print(&ds, &ctx, &ssa, false);
+    let back = parse(&ds, &ctx, &ir).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    assert_eq!(print(&ds, &ctx, &back, false), ir);
+    assert_eq!(mc_bytes(&ds, &ctx, &back, func_body(&back)), expect);
+
+    // 机器码读回：16 / 32 位混排
+    let mut m = SsaCfg::new();
+    let mr = m.create_region();
+    parse_mc(&ds, "riscv", &ctx, &mut m, mr, expect).unwrap();
+    assert_eq!(m.blocks(mr).len(), 4);
+    assert_eq!(print_asm(&ds, &ctx, &m, mr).unwrap(), asm);
+    assert_eq!(mc_bytes(&ds, &ctx, &m, mr), expect);
+
+    // 方言不开 C：压缩跳转编不出，16 位机器码读不进
+    let plain = dialects();
+    assert!(print_mc(&plain, &ctx, &ssa, r).is_err());
+    let mut m = SsaCfg::new();
+    let mr = m.create_region();
+    assert!(parse_mc(&plain, "riscv", &ctx, &mut m, mr, expect).is_err());
+
+    // 射程：c.beqz ±256B，超出报错
+    let far = alloc::format!("\tc.beqz a0, .Lfar\n{}.Lfar:\n\tret\n", "\taddi a0, a1, 100\n".repeat(64));
+    let mut f = SsaCfg::new();
+    let fr = in_func(&mut f, |s, r| {
+        parse_asm(&ds, "riscv", &ctx, s, r, &far).unwrap();
+    });
+    assert!(print_mc(&ds, &ctx, &f, fr).is_err());
 }

@@ -8,6 +8,7 @@ use mlircontext::{Context, Op, Operation, OperationState, Traits, ValueId};
 
 use super::link::{Fields, Form, Kind};
 use super::symbol::Lo12;
+use super::rvc::Rvc;
 use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
 
 /// JR：间接跳转
@@ -17,19 +18,21 @@ pub struct Jr {
     pub rs1: ValueId,
     /// 12 位有符号偏移，或 `%lo(..)` 符号
     pub offset: Lo12,
+    /// 压缩编码：`None` 随方言（开了 C 且编得出就压），`Some(false)` 不压，`Some(true)` 必须压（汇编写成 `c.` 形式）
+    pub c: Option<bool>,
 }
 
-const FORM: Form = Form { op: "riscv.jr", kind: Kind::Jr };
+const FORM: Form = Form { op: "riscv.jr", kind: Kind::Jr, rvc: &[Rvc::Jr] };
 
 impl From<Fields> for Jr {
     fn from(f: Fields) -> Self {
-        Self { rs1: f.rs1, offset: f.offset }
+        Self { rs1: f.rs1, offset: f.offset, c: f.c }
     }
 }
 
 impl Jr {
     fn fields(&self) -> Fields {
-        Fields { rs1: self.rs1, offset: self.offset.clone(), ..Fields::default() }
+        Fields { rs1: self.rs1, offset: self.offset.clone(), c: self.c, ..Fields::default() }
     }
 }
 
@@ -65,7 +68,7 @@ impl IRPrint for Jr {
 }
 
 impl<'a> AsmParse<'a> for Jr {
-    const MNEMONICS: &'static [&'static str] = &["jr", "ret", "jalr"];
+    const MNEMONICS: &'static [&'static str] = &["jr", "ret", "jalr", "c.jr"];
 
     fn asm_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
         FORM.asm_parse(ssa, p).map(Self::from)
@@ -79,7 +82,7 @@ impl AsmPrint for Jr {
 }
 
 impl<'a> MCParse<'a> for Jr {
-    const MATCH: &'static [(u64, u64)] = FORM.patterns();
+    const MATCH: &'static [(u64, u64)] = &[FORM.patterns()[0], Rvc::Jr.pattern()];
 
     fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
         FORM.mc_parse(ssa, p).map(Self::from)
@@ -94,7 +97,7 @@ impl MCPrint for Jr {
 
 #[cfg(test)]
 mod tests {
-    use super::super::test_util::{check_asm_mc, rejects_asm};
+    use super::super::test_util::{check_asm_mc, check_rvc, rejects_asm};
     use super::*;
 
     /// 参考编码来自 llvm-mc -triple=riscv64 -mattr=+m -show-encoding
@@ -111,5 +114,15 @@ mod tests {
     #[test]
     fn rejects() {
         rejects_asm::<Jr>(&["jalr ra, 0(a0)"]);
+    }
+
+    /// C 扩展：参考编码来自 llvm-mc -triple=riscv64 -mattr=+m,+a,+f,+d,+c -show-encoding
+    #[test]
+    fn compressed() {
+        check_rvc::<Jr>(&[
+            ("jr a0", &[0x02, 0x85], "jr a0"),
+            ("ret", &[0x82, 0x80], "ret"),
+            ("c.jr a1", &[0x82, 0x85], "jr a1"),
+        ]);
     }
 }

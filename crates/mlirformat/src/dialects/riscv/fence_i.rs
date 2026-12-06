@@ -13,7 +13,7 @@ use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint,
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct FenceI {}
 
-const FORM: Form = Form { op: "riscv.fence_i", mnemonic: "fence.i", bits: 0x100F, fence: false };
+const FORM: Form = Form { op: "riscv.fence_i", mnemonic: "fence.i", bits: 0x100F, fence: false, rvc: &[] };
 
 impl From<Fields> for FenceI {
     fn from(_: Fields) -> Self {
@@ -80,8 +80,7 @@ impl<'a> MCParse<'a> for FenceI {
 
 impl MCPrint for FenceI {
     fn mc_print(&self, _ctx: &Context, _ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
-        out.u32_le(FORM.mc_print(&Fields::default())?);
-        Ok(())
+        FORM.mc_print(&Fields::default(), out)
     }
 }
 

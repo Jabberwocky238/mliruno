@@ -20,19 +20,21 @@ pub struct Sltiu {
     pub rd: Gpr,
     /// 12 位有符号立即数，或 `%lo(..)` 符号
     pub imm: Lo12,
+    /// 压缩编码：`None` 随方言（开了 C 且编得出就压），`Some(false)` 不压，`Some(true)` 必须压（汇编写成 `c.` 形式）
+    pub c: Option<bool>,
 }
 
-const FORM: Form = Form { op: "riscv.sltiu", mnemonic: "sltiu", aliases: &[Alias::Imm("seqz", 1)], funct3: 3, word: false };
+const FORM: Form = Form { op: "riscv.sltiu", mnemonic: "sltiu", aliases: &[Alias::Imm("seqz", 1)], funct3: 3, word: false, rvc: &[] };
 
 impl From<Fields> for Sltiu {
     fn from(f: Fields) -> Self {
-        Self { rs1: f.rs1, rd: f.rd, imm: f.imm }
+        Self { rs1: f.rs1, rd: f.rd, imm: f.imm, c: f.c }
     }
 }
 
 impl Sltiu {
     fn fields(&self) -> Fields {
-        Fields { rs1: self.rs1, rd: self.rd, imm: self.imm.clone() }
+        Fields { rs1: self.rs1, rd: self.rd, imm: self.imm.clone(), c: self.c }
     }
 }
 

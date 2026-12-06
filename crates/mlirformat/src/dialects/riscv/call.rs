@@ -18,7 +18,7 @@ pub struct Call {
     pub target: Symbol,
 }
 
-const FORM: Form = Form { op: "riscv.call", kind: Kind::Call };
+const FORM: Form = Form { op: "riscv.call", kind: Kind::Call, rvc: &[] };
 
 impl From<Fields> for Call {
     fn from(f: Fields) -> Self {

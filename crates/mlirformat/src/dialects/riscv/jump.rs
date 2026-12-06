@@ -1,9 +1,14 @@
-//! 块跳转一族的共用实现：`fallthrough`（伪 op）、`j`、`bcond`（`beq` … `bgeu`）。不是 op。
+//! 块跳转一族的共用实现：`fallthrough`（伪 op）、`j`、`bcond`（`beq` … `bgeu`），压缩的 `c_j`、`c_bcond`（`c.beqz` / `c.bnez`）。不是 op。
 //!
 //! ```text
 //! j      imm[20|10:1|11|19:12] 00000 1101111                    （jal x0）
 //! bcond  imm[12|10:5] rs2 rs1 funct3 imm[4:1|11] 1100011         funct3：000 eq，001 ne，100 lt，101 ge，110 ltu，111 geu
+//! c.j    101 imm[11|4|9:8|10|6|7|3:1|5] 01                        16 位，±2KB，fixup `rvc_jump`
+//! c.beqz 110 imm[8|4:3] rs1' imm[7:6|2:1|5] 01                     16 位，±256B，与 0 比较，fixup `rvc_branch`（c.bnez：111）
 //! ```
+//!
+//! - 压缩跳转射程不同，是单独的 op（同 x86 的 rel8 / rel32，SPEC 6.9），只在方言开了 C 扩展时编得出 / 读得进；
+//!   `c_bcond` 只有一个源（与 0 比较），`cond` 为 0（eq）或 1（ne）。
 //!
 //! - 目标块一律经 fixup（SPEC 6.9）：字段先填 0，[`RiscvFixups`](super::fixups::RiscvFixups) 在布局后回填。
 //! - `bcond` 的条件是属性 `cond`（值即 funct3，同 aarch64 `b.cond`）；它有两个 successor：跳转目标、落空目标
@@ -21,8 +26,9 @@ use alloc::vec::Vec;
 use mlircontext::{BlockId, Operation, OperationState, Part, ValueId};
 
 use super::common::{asm_gpr, gpr_of, int, int_attr, name, phys, rs1_of, rs2_of};
-use super::fixups::{BRANCH, JAL, dec_b, dec_j};
+use super::fixups::{BRANCH, JAL, RVC_BRANCH, RVC_JUMP, dec_b, dec_j};
 use super::reg::Gpr;
+use super::rvc::{self, L_B, L_J};
 use crate::{AsmCursor, AsmPrinter, Cursor, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg, Target};
 
 /// 一族中的成员
@@ -31,6 +37,8 @@ pub(super) enum Kind {
     Fallthrough,
     J,
     Bcond,
+    CJ,
+    CBcond,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -92,6 +100,8 @@ impl Form {
             Kind::Fallthrough => (0, 0),
             Kind::J => (0xFFF, 0x6F),
             Kind::Bcond => (0x7F, 0x63),
+            Kind::CJ => (0xE003, 0xA001),
+            Kind::CBcond => (0xC003, 0xC001),
         }
     }
 
@@ -101,13 +111,30 @@ impl Form {
     }
 
     const fn conditional(&self) -> bool {
-        matches!(self.kind, Kind::Bcond)
+        matches!(self.kind, Kind::Bcond | Kind::CBcond)
+    }
+
+    /// 源寄存器个数
+    const fn srcs(&self) -> usize {
+        match self.kind {
+            Kind::Bcond => 2,
+            Kind::CBcond => 1,
+            _ => 0,
+        }
+    }
+
+    /// 条件是否有效
+    fn cond_ok(&self, c: i64) -> Option<u8> {
+        if self.kind == Kind::CBcond { u8::try_from(c).ok().filter(|c| *c < 2) } else { valid_cond(c) }
     }
 
     pub(super) fn state<'a>(&self, f: &Fields) -> OperationState<'a> {
         let mut s = OperationState::default();
         if self.conditional() {
-            s = OperationState { attrs: vec![int("cond", f.cond.into())], ..s }.operand(f.rs1).operand(f.rs2);
+            s = OperationState { attrs: vec![int("cond", f.cond.into())], ..s }.operand(f.rs1);
+        }
+        if self.srcs() == 2 {
+            s = s.operand(f.rs2);
         }
         s = s.operands(f.dest_args.iter().copied()).successor(f.dest);
         if self.conditional() {
@@ -121,15 +148,19 @@ impl Form {
             return Err(());
         }
         let n = if self.conditional() { 2 } else { 1 };
-        let src = if self.conditional() { 2 } else { 0 };
+        let src = self.srcs();
         if op.group_sizes(Part::Operands).len() != src + n || op.successors().len() != n {
             return Err(());
         }
         let mut f = Fields::default();
         if self.conditional() {
-            let (&[rs1], &[rs2]) = (op.operand_group(0), op.operand_group(1)) else { return Err(()) };
-            (f.rs1, f.rs2) = (rs1, rs2);
-            f.cond = valid_cond(int_attr(op, "cond")?).ok_or(())?;
+            let &[rs1] = op.operand_group(0) else { return Err(()) };
+            f.rs1 = rs1;
+            if src == 2 {
+                let &[rs2] = op.operand_group(1) else { return Err(()) };
+                f.rs2 = rs2;
+            }
+            f.cond = self.cond_ok(int_attr(op, "cond")?).ok_or(())?;
         }
         f.dest = op.successors()[0];
         f.dest_args = op.operand_group(src).to_vec();
@@ -145,16 +176,19 @@ impl Form {
         let mut values = Vec::new();
         if self.conditional() {
             f.rs1 = p.value(ssa)?;
-            p.expect(",")?;
-            f.rs2 = p.value(ssa)?;
-            values.extend([f.rs1, f.rs2]);
+            values.push(f.rs1);
+            if self.srcs() == 2 {
+                p.expect(",")?;
+                f.rs2 = p.value(ssa)?;
+                values.push(f.rs2);
+            }
             p.expect("[")?;
             if !p.eat_kw("cond") {
                 return p.err("应为属性 `cond`");
             }
             p.expect("=")?;
             let c = p.number::<i64>()?;
-            let Some(c) = valid_cond(c) else { return p.err("条件无效") };
+            let Some(c) = self.cond_ok(c) else { return p.err("条件无效") };
             f.cond = c;
             p.expect("]")?;
         }
@@ -198,9 +232,12 @@ impl Form {
     pub(super) fn ir_print(&self, f: &Fields, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
         let mut out = String::new();
         let mut values = Vec::new();
-        if self.conditional() {
+        if self.srcs() == 2 {
             out.push_str(&format!(" {}, {} [cond = {}]", p.value(f.rs1), p.value(f.rs2), f.cond));
             values.extend([f.rs1, f.rs2]);
+        } else if self.conditional() {
+            out.push_str(&format!(" {} [cond = {}]", p.value(f.rs1), f.cond));
+            values.push(f.rs1);
         }
         let mut succ = vec![(f.dest, &f.dest_args)];
         if self.conditional() {
@@ -229,6 +266,13 @@ impl Form {
         match self.kind {
             Kind::Fallthrough => return p.err("fallthrough 不出现在汇编里"),
             Kind::J if m == "j" => {}
+            Kind::CJ if m == "c.j" => {}
+            Kind::CBcond if m == "c.beqz" || m == "c.bnez" => {
+                let a = asm_gpr(p)?;
+                p.expect(",")?;
+                f.cond = u8::from(m == "c.bnez");
+                f.rs1 = p.read_reg(ssa, a.unit(), a.into());
+            }
             Kind::Bcond => {
                 let Some((cond, swap, single)) = parse_mnemonic(m) else { return p.err(format!("不是 {}", self.op)) };
                 let a = asm_gpr(p)?;
@@ -260,6 +304,11 @@ impl Form {
         Ok(match self.kind {
             Kind::Fallthrough => String::new(),
             Kind::J => format!("j {}", pr.label(f.dest)?),
+            Kind::CJ => format!("c.j {}", pr.label(f.dest)?),
+            Kind::CBcond => {
+                let m = if f.cond == 0 { "c.beqz" } else { "c.bnez" };
+                format!("{m} {}, {}", name(gpr_of(ssa, f.rs1, self.op)?, self.op)?, pr.label(f.dest)?)
+            }
             Kind::Bcond => {
                 let (rs1, rs2) = (gpr_of(ssa, f.rs1, self.op)?, gpr_of(ssa, f.rs2, self.op)?);
                 let c = CONDS[usize::from(f.cond & 7)].ok_or_else(|| PrintError::new(format!("{}: 条件无效", self.op)))?;
@@ -278,6 +327,30 @@ impl Form {
         let (mask, bits) = self.mask_bits();
         if self.kind == Kind::Fallthrough {
             return p.err("fallthrough 没有编码");
+        }
+        if matches!(self.kind, Kind::CJ | Kind::CBcond) {
+            let w = p.peek_u64_le() as u16;
+            if u32::from(w) & mask != bits || p.peek_bytes().len() < 2 {
+                return p.err(format!("不是 {} 的编码", self.op));
+            }
+            if !rvc::has_c(p.features()) {
+                return p.err("压缩指令：方言没开 C 扩展");
+            }
+            p.advance(2);
+            let mut f = Fields::default();
+            let off = if self.kind == Kind::CJ {
+                rvc::gather(L_J, w, true)
+            } else {
+                f.cond = ((w >> 13) & 1) as u8;
+                let rs1 = Gpr::x(((w >> 7) & 7) as u8 + 8);
+                f.rs1 = p.read_reg(ssa, rs1.unit(), rs1.into());
+                rvc::gather(L_B, w, true)
+            };
+            f.dest = p.target(ssa, off)?;
+            if self.conditional() {
+                f.fall = p.target(ssa, 2)?;
+            }
+            return Ok(f);
         }
         let Some(w) = p.peek_u32_le() else { return p.err("不足 4 字节") };
         if w & mask != bits {
@@ -309,6 +382,28 @@ impl Form {
         let (word, kind) = match self.kind {
             Kind::Fallthrough => {
                 out.falls_to(f.dest);
+                return Ok(());
+            }
+            Kind::CJ | Kind::CBcond => {
+                if !rvc::has_c(out.features()) {
+                    return Err(PrintError::new(format!("{}: 方言没开 C 扩展", self.op)));
+                }
+                let mut h = bits as u16;
+                if self.kind == Kind::CBcond {
+                    if f.cond > 1 {
+                        return Err(PrintError::new(format!("{}: 条件只能是 eq / ne", self.op)));
+                    }
+                    let rs1 = phys(gpr_of(ssa, f.rs1, self.op)?, self.op)?;
+                    if !(8..16).contains(&rs1) {
+                        return Err(PrintError::new(format!("{}: 寄存器须为 x8..x15", self.op)));
+                    }
+                    h |= u16::from(f.cond) << 13 | ((rs1 - 8) as u16) << 7;
+                }
+                out.u16_le(h);
+                out.fixup(0, if self.kind == Kind::CJ { RVC_JUMP } else { RVC_BRANCH }, Target::Block(f.dest), 0);
+                if self.conditional() {
+                    out.falls_to(f.fall);
+                }
                 return Ok(());
             }
             Kind::J => (bits, JAL),
