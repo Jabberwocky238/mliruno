@@ -18,7 +18,7 @@ pub struct UnPackOp {
     pub dest: ValueId,
     #[slot(inner_tiles_ty)]
     pub inner_tiles: Vec<ValueId>,
-    #[attr(dense = "i64", default = "{}", optional)]
+    #[attr(dense = "i64")]
     pub outer_dims_perm: Option<Attribute<'static>>,
     #[attr(dense = "i64")]
     pub inner_dims_pos: Attribute<'static>,

@@ -22,6 +22,8 @@ pub enum Elem {
     FnType(Vec<String>, Vec<String>),
     /// `operands`：全部 operand 平铺、逗号分隔（读入时展开成各 operand 字段名，见 `whole`）
     Operands(Vec<String>),
+    /// `regions`：全部 region，逗号分隔（读入时展开成各 region 字段名，见 `whole`）
+    Regions(Vec<String>),
     /// `attr-dict`（假）/ `attr-dict-with-keyword`（真）
     AttrDict(bool),
     /// `prop-dict`
@@ -105,6 +107,9 @@ fn list(mut rest: &str) -> Result<(Vec<Elem>, &str), String> {
             _ if rest.starts_with("operands") && !rest["operands".len()..].starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_') => {
                 (Elem::Operands(Vec::new()), &rest["operands".len()..])
             }
+            _ if rest.starts_with("regions") && !rest["regions".len()..].starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_') => {
+                (Elem::Regions(Vec::new()), &rest["regions".len()..])
+            }
             _ if rest.starts_with("attr-dict-with-keyword") => (Elem::AttrDict(true), &rest["attr-dict-with-keyword".len()..]),
             _ if rest.starts_with("attr-dict") => (Elem::AttrDict(false), &rest["attr-dict".len()..]),
             _ if rest.starts_with("prop-dict") => (Elem::PropDict, &rest["prop-dict".len()..]),
@@ -139,6 +144,11 @@ fn list(mut rest: &str) -> Result<(Vec<Elem>, &str), String> {
                 };
                 let tail = close(tail, ')')?;
                 (elem, tail.strip_prefix('^').unwrap_or(tail))
+            }
+            // `type(operands)` / `type(results)`：全部 operand / 结果的类型，留到 `whole` 按字段展开
+            _ if let Some(kw) = ["operands", "results"].into_iter().find(|kw| rest["type(".len().min(rest.len())..].trim_start().starts_with(kw) && rest.starts_with("type(")) => {
+                let tail = close(&rest["type(".len()..].trim_start()[kw.len()..], ')')?;
+                (Elem::TypeList(vec![kw.to_string()]), tail.strip_prefix('^').unwrap_or(tail))
             }
             _ if rest.starts_with("type(") => {
                 let (name, mut tail) = var(&rest["type(".len()..])?;
@@ -293,7 +303,7 @@ fn collect(elems: &[Elem], out: &mut Vec<String>) {
     for e in elems {
         match e {
             Elem::Var(n) | Elem::QVar(n) => out.push(n.clone()),
-            Elem::Operands(ns) => out.extend(ns.iter().cloned()),
+            Elem::Operands(ns) | Elem::Regions(ns) => out.extend(ns.iter().cloned()),
             Elem::Async(a, b) | Elem::IndexList(a, b, _) => out.extend([a.clone(), b.clone()]),
             Elem::Group { elems, .. } | Elem::Custom { args: elems, .. } | Elem::OiList(elems) => collect(elems, out),
             Elem::Either { then, other, .. } => {
@@ -328,8 +338,13 @@ fn whole(elems: &mut [Elem], s: &Schema) {
                 all(ins, "operands", |r| matches!(r, Role::Operand { .. }));
                 all(outs, "results", |r| matches!(r, Role::Result { .. }));
             }
+            Elem::TypeList(ns) => {
+                all(ns, "operands", |r| matches!(r, Role::Operand { .. }));
+                all(ns, "results", |r| matches!(r, Role::Result { .. }));
+            }
             Elem::Operands(ns) => *ns = s.fields.iter().filter(|f| matches!(f.role, Role::Operand { .. })).map(|f| f.name.clone()).collect(),
-            Elem::Group { elems, .. } => whole(elems, s),
+            Elem::Regions(ns) => *ns = s.fields.iter().filter(|f| matches!(f.role, Role::Region)).map(|f| f.name.clone()).collect(),
+            Elem::Group { elems, .. } | Elem::OiList(elems) => whole(elems, s),
             Elem::Either { then, other, .. } => {
                 whole(then, s);
                 whole(other, s);
@@ -467,6 +482,44 @@ impl Gen<'_> {
                         return p.err("cannot split the operand list among its groups");
                     };
                     #(#assigns)*
+                }
+            }
+            // 全部 region：逗号分隔读完，单个的字段各取一个，变长的字段拿走其余的
+            Elem::Regions(ns) => {
+                let fs: Vec<&Field> = ns.iter().map(|n| self.field(n)).collect::<syn::Result<_>>()?;
+                let fixed = fs.iter().filter(|f| f.arity == Arity::One).count();
+                let assigns = fs.iter().map(|f| {
+                    let id = &f.ident;
+                    match f.arity {
+                        Arity::One => quote! {
+                            __op.#id = __rs.get(__at).copied().unwrap_or_default();
+                            __at += 1;
+                        },
+                        _ => quote! {
+                            __op.#id = __rs.iter().skip(__at).take(__rest).copied().collect();
+                            __at += __rest;
+                        },
+                    }
+                });
+                quote! {
+                    let mut __rs = ::std::vec::Vec::new();
+                    loop {
+                        p.ws();
+                        if p.peek() != ::core::option::Option::Some(b'{') {
+                            break;
+                        }
+                        __rs.push(p.region(ctx, ssa)?);
+                        if !p.eat(",") {
+                            break;
+                        }
+                    }
+                    if __rs.len() < #fixed {
+                        return p.err("expected a region");
+                    }
+                    let __rest = __rs.len() - #fixed;
+                    let mut __at = 0usize;
+                    #(#assigns)*
+                    let _ = (__at, __rest);
                 }
             }
             Elem::TypeList(ns) => {
@@ -759,7 +812,32 @@ impl Gen<'_> {
     /// 一边有多个分组（`functional-type($source $shape, $result)`）：按顺序分，单个分组各取一个，
     /// 至多一个变长分组拿走其余的；可选分组无法分辨，不支持
     fn assign_types_split(&self, ns: &[String], list: TokenStream) -> syn::Result<TokenStream> {
-        let targets: Vec<&Field> = ns.iter().map(|n| self.type_target(self.field(n)?)).collect::<syn::Result<_>>()?;
+        let fields: Vec<&Field> = ns.iter().map(|n| self.field(n)).collect::<syn::Result<_>>()?;
+        // 全是 operand：它们已先读到，各组的个数已知（MLIR 同），可选、变长分组都能分
+        if fields.iter().all(|f| matches!(f.role, Role::Operand { .. })) {
+            let mut out = quote! {
+                let __list = &#list;
+                let mut __at = 0usize;
+            };
+            for f in fields {
+                let (oid, t) = (&f.ident, self.type_target(f)?);
+                let id = &t.ident;
+                let n = match f.arity {
+                    Arity::One => quote!(1usize),
+                    Arity::Optional => quote!(usize::from(__op.#oid.is_some())),
+                    Arity::Variadic => quote!(__op.#oid.len()),
+                };
+                let take = quote!(__list.iter().skip(__at).take(__n).cloned().map(::mlircontext::IntoStatic::into_static));
+                out.extend(match t.arity {
+                    Arity::Variadic => quote! { let __n = #n; __op.#id = #take.collect(); __at += __n; },
+                    Arity::Optional => quote! { let __n = #n; __op.#id = #take.next(); __at += __n; },
+                    Arity::One => quote! { let __n = #n; if let ::core::option::Option::Some(t) = #take.next() { __op.#id = t; } __at += __n; },
+                });
+            }
+            out.extend(quote!(let _ = __at;));
+            return Ok(quote!({ #out }));
+        }
+        let targets: Vec<&Field> = fields.iter().map(|f| self.type_target(f)).collect::<syn::Result<_>>()?;
         if targets.iter().any(|t| matches!(t.arity, Arity::Optional)) {
             return Err((self.err)("functional-type 一边有多个分组时不能有可选分组".into()));
         }
@@ -987,6 +1065,26 @@ impl Gen<'_> {
                     let mut __vs: ::std::vec::Vec<::mlircontext::ValueId> = ::std::vec::Vec::new();
                     #(#pushes)*
                     out.push_str(&p.values(&__vs));
+                }
+            }
+            Elem::Regions(ns) => {
+                let lead = Self::lead(st);
+                let pushes = ns.iter().map(|n| {
+                    let f = self.field(n)?;
+                    let id = &f.ident;
+                    Ok(match f.arity {
+                        Arity::One => quote!(__rs.push(self.#id);),
+                        _ => quote!(__rs.extend(self.#id.iter().copied());),
+                    })
+                }).collect::<syn::Result<Vec<_>>>()?;
+                quote! {
+                    #lead
+                    let mut __rs: ::std::vec::Vec<::mlircontext::RegionId> = ::std::vec::Vec::new();
+                    #(#pushes)*
+                    for (k, r) in __rs.iter().enumerate() {
+                        if k > 0 { out.push_str(", "); }
+                        out.push_str(&p.region(ctx, ssa, *r, true));
+                    }
                 }
             }
             Elem::TypeOf(n, _) => {
@@ -1246,6 +1344,9 @@ mod tests {
         assert_eq!(parse("functional-type(, $b)").unwrap(), vec![Elem::FnType(vec![], vec!["b".into()])]);
         assert_eq!(parse("functional-type(operands, results)").unwrap(), vec![Elem::FnType(vec!["operands".into()], vec!["results".into()])]);
         assert_eq!(parse("operands attr-dict").unwrap(), vec![Elem::Operands(vec![]), Elem::AttrDict(false)]);
+        assert_eq!(parse("attr-dict-with-keyword regions").unwrap(), vec![Elem::AttrDict(true), Elem::Regions(vec![])]);
+        assert_eq!(parse("`->` type(results)").unwrap(), vec![Elem::Lit("->".into()), Elem::TypeList(vec!["results".into()])]);
+        assert_eq!(parse("qualified(type(operands))").unwrap(), vec![Elem::TypeList(vec!["operands".into()])]);
     }
 
     #[test]

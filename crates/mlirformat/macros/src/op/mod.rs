@@ -269,7 +269,7 @@ fn field_of(f: &syn::Field, results: &[Ident], fixed: &mut Vec<(Ident, Infer)>) 
         let r = match marker {
             "slot" => Role::Operand { var: var.ok_or_else(|| Error::new_spanned(a, "`#[slot(T)]` 需要类型变量"))? },
             "dtype" => Role::Result { infer },
-            "attr" => Role::Prop { name: name.clone(), dialect, default: if dense.is_some() { None } else { default }, int, symbol, dense },
+            "attr" => Role::Prop { name: name.clone(), dialect, default, int, symbol, dense },
             "region" => Role::Region,
             _ => Role::Successor,
         };

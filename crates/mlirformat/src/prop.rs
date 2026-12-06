@@ -444,6 +444,12 @@ fn enum_attr<E: Cases>(e: E, spec: &PropSpec) -> Attribute<'static> {
     Attribute::Int { lit: Str::from(format!("{}", e.index())), ty }
 }
 
+/// 关键字的写法：不是合法标识符（`vector-transfer`）时加引号（MLIR 的 `printKeywordOrString`）
+fn show_word(w: &str) -> String {
+    let bare = w.bytes().next().is_some_and(|c| c.is_ascii_alphabetic() || c == b'_') && w.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'$' | b'.'));
+    if bare { String::from(w) } else { format!("\"{w}\"") }
+}
+
 fn parse_word<E: Cases>(p: &mut Cursor<'_, '_>) -> Result<E, ParseError> {
     p.ws();
     if p.peek() == Some(b'"') {
@@ -456,7 +462,9 @@ fn parse_word<E: Cases>(p: &mut Cursor<'_, '_>) -> Result<E, ParseError> {
 
 fn word_ahead<E: Cases>(p: &mut Cursor<'_, '_>) -> bool {
     let at = p.pos();
-    let hit = p.ident().is_ok_and(|w| E::from_word(w).is_some());
+    p.ws();
+    let w = if p.peek() == Some(b'"') { p.string() } else { p.ident() };
+    let hit = w.is_ok_and(|w| E::from_word(w).is_some());
     p.seek(at);
     hit
 }
@@ -479,15 +487,16 @@ impl<E: Cases + Default> PropValue for E {
     }
 
     fn print(&self, _: &PropSpec) -> String {
-        String::from(self.word())
+        show_word(self.word())
     }
 
-    fn present(&self, _: &PropSpec) -> bool {
-        true
+    /// 有缺省值时，等于缺省值不算出现（MLIR 的 `genNonDefaultValueCheck`）
+    fn present(&self, spec: &PropSpec) -> bool {
+        spec.default.and_then(E::from_word).is_none_or(|d| d.index() != self.index())
     }
 
-    fn absent(_: &PropSpec) -> Self {
-        E::default()
+    fn absent(spec: &PropSpec) -> Self {
+        spec.default.and_then(E::from_word).unwrap_or_default()
     }
 
     fn ahead(p: &mut Cursor<'_, '_>, _: &PropSpec) -> bool {
@@ -512,7 +521,7 @@ impl<E: Cases> PropValue for Option<E> {
     }
 
     fn print(&self, _: &PropSpec) -> String {
-        self.map_or_else(String::new, |e| String::from(e.word()))
+        self.map_or_else(String::new, |e| show_word(e.word()))
     }
 
     fn present(&self, _: &PropSpec) -> bool {
