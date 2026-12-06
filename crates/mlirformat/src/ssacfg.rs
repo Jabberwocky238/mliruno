@@ -192,6 +192,8 @@ pub enum SsaError {
     NotLendable { op: OpId, why: &'static str },
     /// The SSA given back to [`SsaCfg::unlend`] holds no op lent from this one
     NotLent,
+    /// An op struct written back ([`SsaCfg::update`] / [`SsaCfg::rewrite`]) does not fit the op
+    Mismatch { op: OpId, why: &'static str },
 }
 
 impl fmt::Display for SsaError {
@@ -199,6 +201,7 @@ impl fmt::Display for SsaError {
         match self {
             SsaError::NotLendable { why, .. } => write!(f, "the op cannot be lent: {why}"),
             SsaError::NotLent => f.write_str("no op lent from this IR"),
+            SsaError::Mismatch { why, .. } => write!(f, "the op struct does not fit the op: {why}"),
         }
     }
 }
@@ -846,6 +849,110 @@ impl<'a> SsaCfg<'a> {
         self.erase(op);
     }
 
+    /// Writes op struct `new` back into `op` in place (SPEC 6.3): its operands (with their uses),
+    /// successors (with their predecessors), properties, attributes and result types (through
+    /// [`set_value_type`](Self::set_value_type)) become `new`'s; the location stays unless `new`
+    /// gives one. The op, its results and its regions keep their ids, and its kind stays.
+    ///
+    /// For an op of the same name only, with the same result groups and region groups; to turn
+    /// it into another op, [`rewrite`](Self::rewrite) it.
+    pub fn update<T: Op<'a>>(&mut self, op: OpId, new: &T) -> Result<(), SsaError> {
+        let mismatch = |why| Err(SsaError::Mismatch { op, why });
+        let st = new.state();
+        {
+            let o = &self.node(op).op;
+            if !is_named::<T>(o.name()) {
+                return mismatch("another op: rewrite it instead");
+            }
+            if !same_sizes(o.group_sizes(Part::Results), st.results.iter().map(Vec::len)) {
+                return mismatch("its results are grouped otherwise: rewrite it instead");
+            }
+            if o.group_sizes(Part::Regions) != st.regions.as_slice() {
+                return mismatch("its regions are grouped otherwise");
+            }
+        }
+        // operands and their uses
+        self.drop_uses_of_operands(op);
+        let operands: Ids<ValueId> = st.operands.iter().flatten().copied().collect();
+        for (i, v) in operands.iter().enumerate() {
+            self.value_mut(*v).uses.push(Use { op, index: i as u32 });
+        }
+        // successors and their predecessors
+        let old: Vec<BlockId> = self.node(op).op.successors().to_vec();
+        for (i, b) in old.into_iter().enumerate() {
+            let u = Use { op, index: i as u32 };
+            let p = &mut self.block_mut(b).preds;
+            if let Some(at) = p.iter().position(|x| *x == u) {
+                p.remove(at);
+            }
+        }
+        let successors: Ids<BlockId> = st.successors.iter().flatten().copied().collect();
+        for (i, b) in successors.iter().enumerate() {
+            self.block_mut(*b).preds.push(Use { op, index: i as u32 });
+        }
+        let n = &mut self.node_mut(op).op;
+        *n.operands_mut() = operands;
+        let sizes = n.group_sizes_mut(Part::Operands);
+        sizes.clear();
+        sizes.extend(st.operands.iter().map(|g| g.len() as u32));
+        *n.successors_mut() = successors;
+        let sizes = n.group_sizes_mut(Part::Successors);
+        sizes.clear();
+        sizes.extend(st.successors.iter().map(|g| g.len() as u32));
+        *n.props_mut() = st.props;
+        *n.attrs_mut() = st.attrs;
+        if st.loc.is_some() {
+            n.set_loc(st.loc);
+        }
+        // result types, in place
+        let results: Vec<ValueId> = self.node(op).op.results().to_vec();
+        for (v, ty) in results.into_iter().zip(st.results.into_iter().flatten()) {
+            self.set_value_type(v, ty);
+        }
+        Ok(())
+    }
+
+    /// Turns `op` into the op struct `new` describes (SPEC 6.3): a new op takes its place, the
+    /// blocks of each of its regions move into the matching region of the new op, each use of its
+    /// results becomes a use of the new op's matching result, and `op` is erased. The location
+    /// stays unless `new` gives one; the kind stays if the name does. Gives the new op.
+    ///
+    /// The region groups and the number of results must match; whether the result types fit is
+    /// the caller's to see to.
+    pub fn rewrite<T: Op<'a>>(&mut self, op: OpId, new: &T) -> Result<OpId, SsaError> {
+        let mismatch = |why| Err(SsaError::Mismatch { op, why });
+        let mut st = new.state();
+        let (old_regions, old_results, kind, loc) = {
+            let o = &self.node(op).op;
+            if o.group_sizes(Part::Regions) != st.regions.as_slice() {
+                return mismatch("its regions are grouped otherwise");
+            }
+            if o.results().len() != st.results.iter().map(Vec::len).sum::<usize>() {
+                return mismatch("it has another number of results");
+            }
+            let kind = if is_named::<T>(o.name()) { o.kind() } else { None };
+            (o.regions().to_vec(), o.results().to_vec(), kind, o.loc().cloned())
+        };
+        if st.loc.is_none() {
+            st.loc = loc;
+        }
+        if st.kind.is_none() {
+            st.kind = kind;
+        }
+        let made = self.create(alloc::format!("{}.{}", T::DIALECT, T::NAME), st);
+        self.insert(made, At::Before(op));
+        let new_regions: Vec<RegionId> = self.node(made).op.regions().to_vec();
+        for (from, to) in old_regions.into_iter().zip(new_regions) {
+            self.splice_region(from, to, 0);
+        }
+        let new_results: Vec<ValueId> = self.node(made).op.results().to_vec();
+        for (r, w) in old_results.into_iter().zip(new_results) {
+            self.replace_all_uses(r, w);
+        }
+        self.erase(op);
+        Ok(made)
+    }
+
     // ---- blocks and regions ----
 
     #[inline]
@@ -1417,5 +1524,140 @@ impl Iterator for Preorder<'_, '_> {
         }
         self.stack[at..].reverse();
         Some(o)
+    }
+}
+
+
+/// `name` is `T`'s full name, `dialect.name`
+fn is_named<'a, T: Op<'a>>(name: &str) -> bool {
+    name.len() == T::DIALECT.len() + 1 + T::NAME.len() && name.starts_with(T::DIALECT) && name.ends_with(T::NAME) && name.as_bytes()[T::DIALECT.len()] == b'.'
+}
+
+/// The group sizes `have` are `want`
+fn same_sizes(have: &[u32], want: impl ExactSizeIterator<Item = usize>) -> bool {
+    have.len() == want.len() && have.iter().zip(want).all(|(&h, w)| h as usize == w)
+}
+
+#[cfg(test)]
+mod tests {
+    use mlircontext::Context;
+
+    use super::*;
+    use crate::dialects::{arith, func};
+    use crate::{Dialect, Dialects, parse, print};
+
+    fn dialects() -> Dialects {
+        let mut f = func::FuncDialect::default();
+        f.register_op::<func::FuncOp>();
+        f.register_op::<func::Return>();
+        let mut a = arith::ArithDialect::default();
+        a.register_op::<arith::AddI>();
+        a.register_op::<arith::SubI>();
+        a.register_op::<arith::ExtSI>();
+        let mut d = Dialects::new();
+        d.add(f);
+        d.add(a);
+        d
+    }
+
+    const SRC: &str = "func.func @f(%arg0: i32, %arg1: i32) -> i32 {
+  %0 = arith.addi %arg0, %arg1 : i32
+  %1 = arith.addi %0, %0 : i32
+  return %1 : i32
+}
+";
+
+    /// 第一条 addi
+    fn first_add(ssa: &SsaCfg<'_>) -> OpId {
+        let f = ssa.first_op(ssa.top()).unwrap();
+        ssa.preorder(f).find(|&o| ssa.is::<arith::AddI>(o)).unwrap()
+    }
+
+    #[test]
+    fn update_swaps_operands_in_place() {
+        let (ctx, ds) = (Context::new(), dialects());
+        let mut ssa = parse(&ds, &ctx, SRC).unwrap();
+        let add = first_add(&ssa);
+        let result = ssa.result(add, 0);
+        let mut t = ssa.get::<arith::AddI>(add).unwrap();
+        let (a, b) = (t.lhs, t.rhs);
+        (t.lhs, t.rhs) = (b, a);
+        ssa.update(add, &t).unwrap();
+        // 同一个 op、同一个结果值；use 链跟着换
+        assert_eq!(ssa.operands(add), &[b, a]);
+        assert_eq!(ssa.result(add, 0), result);
+        assert_eq!(ssa.uses(a), &[Use { op: add, index: 1 }]);
+        assert_eq!(ssa.uses(b), &[Use { op: add, index: 0 }]);
+        assert_eq!(ssa.uses(result).len(), 2);
+        assert!(print(&ds, &ctx, &ssa, false).contains("%0 = arith.addi %arg1, %arg0 : i32"));
+    }
+
+    #[test]
+    fn update_changes_result_type() {
+        let (ctx, ds) = (Context::new(), dialects());
+        let mut ssa = parse(&ds, &ctx, SRC).unwrap();
+        let add = first_add(&ssa);
+        let mut t = ssa.get::<arith::AddI>(add).unwrap();
+        t.result = Type::Integer { width: 64, signedness: mlircontext::Signedness::Signless };
+        ssa.update(add, &t).unwrap();
+        assert_eq!(ssa.value_type(ssa.result(add, 0)), &t.result);
+        assert_eq!(ssa.op(add).result_types(), core::slice::from_ref(&t.result));
+        let now = ssa.get::<arith::AddI>(add).unwrap();
+        assert_eq!((now.lhs, now.rhs, &now.result), (t.lhs, t.rhs, &t.result));
+    }
+
+    #[test]
+    fn update_refuses_another_op() {
+        let (ctx, ds) = (Context::new(), dialects());
+        let mut ssa = parse(&ds, &ctx, SRC).unwrap();
+        let add = first_add(&ssa);
+        let t = ssa.get::<arith::AddI>(add).unwrap();
+        let sub = arith::SubI { lhs: t.lhs, rhs: t.rhs, result: t.result.clone(), ..Default::default() };
+        assert!(matches!(ssa.update(add, &sub), Err(SsaError::Mismatch { .. })));
+        // 没有改动
+        let now = ssa.get::<arith::AddI>(add).unwrap();
+        assert_eq!((now.lhs, now.rhs, &now.result), (t.lhs, t.rhs, &t.result));
+    }
+
+    #[test]
+    fn rewrite_into_another_op() {
+        let (ctx, ds) = (Context::new(), dialects());
+        let mut ssa = parse(&ds, &ctx, SRC).unwrap();
+        let add = first_add(&ssa);
+        let t = ssa.get::<arith::AddI>(add).unwrap();
+        let sub = arith::SubI { lhs: t.lhs, rhs: t.rhs, result: t.result.clone(), ..Default::default() };
+        let made = ssa.rewrite(add, &sub).unwrap();
+        assert!(!ssa.contains(add));
+        assert!(ssa.is::<arith::SubI>(made));
+        // 原结果的两处使用都改到新结果上
+        assert_eq!(ssa.uses(ssa.result(made, 0)).len(), 2);
+        assert_eq!(
+            print(&ds, &ctx, &ssa, false),
+            "func.func @f(%arg0: i32, %arg1: i32) -> i32 {\n  %0 = arith.subi %arg0, %arg1 : i32\n  %1 = arith.addi %0, %0 : i32\n  return %1 : i32\n}\n"
+        );
+    }
+
+    #[test]
+    fn rewrite_moves_regions() {
+        let (ctx, ds) = (Context::new(), dialects());
+        let mut ssa = parse(&ds, &ctx, SRC).unwrap();
+        let f = ssa.first_op(ssa.top()).unwrap();
+        let inside: Vec<OpId> = ssa.preorder(f).skip(1).collect();
+        let mut t = ssa.get::<func::FuncOp>(f).unwrap();
+        t.sym_name = "g".into();
+        let made = ssa.rewrite(f, &t).unwrap();
+        // 函数体的块整体搬到新 op，里面的 op 不变
+        assert_eq!(ssa.preorder(made).skip(1).collect::<Vec<_>>(), inside);
+        assert_eq!(print(&ds, &ctx, &ssa, false), SRC.replace("@f", "@g"));
+    }
+
+    #[test]
+    fn rewrite_refuses_other_result_count() {
+        let (ctx, ds) = (Context::new(), dialects());
+        let mut ssa = parse(&ds, &ctx, SRC).unwrap();
+        let f = ssa.first_op(ssa.top()).unwrap();
+        let ret = ssa.preorder(f).last().unwrap();
+        let t = ssa.get::<arith::AddI>(first_add(&ssa)).unwrap();
+        assert!(matches!(ssa.rewrite(ret, &t), Err(SsaError::Mismatch { .. })));
     }
 }
