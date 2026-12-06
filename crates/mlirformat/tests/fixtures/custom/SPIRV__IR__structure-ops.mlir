@@ -20,7 +20,13 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
 module {
   func.func @const() {
@@ -45,23 +51,77 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
 module {
   spirv.module Logical GLSL450 {
@@ -83,10 +143,25 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
 module {
   spirv.module Logical GLSL450 {
@@ -106,6 +181,9 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
 module {
   spirv.module Logical GLSL450 {
@@ -121,9 +199,21 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
 module {
   spirv.func @foo() "None"
@@ -146,10 +236,25 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
 module {
   spirv.module Logical GLSL450 {
@@ -210,12 +315,33 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
 module {
   spirv.module Logical GLSL450 {
@@ -225,7 +351,13 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
 module {
   spirv.module Logical GLSL450 {
@@ -235,7 +367,13 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
 module {
   spirv.module Logical GLSL450 {
@@ -256,13 +394,37 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
 module {
   spirv.module Logical GLSL450 {
@@ -315,8 +477,17 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
 module {
   spirv.module Logical GLSL450 {
@@ -327,10 +498,25 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
 module {
   spirv.module Logical GLSL450 {
@@ -342,7 +528,13 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
 module {
   spirv.module Logical GLSL450 {
@@ -354,7 +546,13 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
 module {
   spirv.module Logical GLSL450 {
@@ -366,7 +564,13 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
 module {
   spirv.module Logical GLSL450 {
@@ -389,14 +593,41 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
 module {
   spirv.module Logical GLSL450 {
@@ -422,6 +653,18 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+

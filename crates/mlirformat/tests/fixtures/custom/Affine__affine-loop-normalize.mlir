@@ -34,47 +34,6 @@ module {
 }
 
 // -----
-module {
-  func.func @simple_loop_nest() {
-    affine.for %arg0 = 2 to 32 step 2 {
-      affine.for %arg1 = 0 to 32 step 3 {
-        "test.foo"(%arg0, %arg1) : (index, index) -> ()
-      }
-    }
-    return
-  }
-}
-
-// -----
-module {
-  func.func @loop_with_unknown_upper_bound(%arg0: memref<?x?xf32>, %arg1: index) {
-    %c0 = arith.constant 0 : index
-    %dim = memref.dim %arg0, %c0 : memref<?x?xf32>
-    affine.for %arg2 = 2 to %dim step 32 {
-      affine.for %arg3 = 0 to %arg1 step 2 {
-        "test.foo"(%arg2, %arg3) : (index, index) -> ()
-      }
-    }
-    return
-  }
-}
-
-// -----
-#map = affine_map<(d0) -> (d0, 512)>
-module {
-  func.func @loop_with_multiple_upper_bounds(%arg0: memref<?x?xf32>, %arg1: index) {
-    %c0 = arith.constant 0 : index
-    %dim = memref.dim %arg0, %c0 : memref<?x?xf32>
-    affine.for %arg2 = 2 to %dim step 32 {
-      affine.for %arg3 = 2 to min #map(%arg1) {
-        "test.foo"(%arg2, %arg3) : (index, index) -> ()
-      }
-    }
-    return
-  }
-}
-
-// -----
 #map = affine_map<(d0) -> (d0)>
 #map1 = affine_map<(d0)[s0] -> (d0 + 32, s0)>
 module {
@@ -114,50 +73,6 @@ module {
     scf.for %arg0 = %c0 to %c1 step %c1 {
       affine.for %arg1 = %c0 to %c1 {
       }
-    }
-    return
-  }
-}
-
-// -----
-#map = affine_map<()[s0, s1] -> (s0)>
-module {
-  func.func @upper_bound_by_symbol(%arg0: index, %arg1: index) {
-    affine.for %arg2 = 0 to #map()[%arg0, %arg1] step 4 {
-      "test.foo"(%arg2) : (index) -> ()
-    }
-    return
-  }
-}
-
-// -----
-#map = affine_map<()[s0, s1] -> (s0)>
-module {
-  func.func @lower_bound_by_symbol(%arg0: index, %arg1: index) {
-    affine.for %arg2 = #map()[%arg0, %arg1] to 10 step 4 {
-      "test.foo"(%arg2) : (index) -> ()
-    }
-    return
-  }
-}
-
-// -----
-#map = affine_map<(d0, d1) -> (d0)>
-module {
-  func.func @upper_bound_by_dim(%arg0: index, %arg1: index) {
-    affine.for %arg2 = 0 to #map(%arg0, %arg1) step 4 {
-      "test.foo"(%arg2) : (index) -> ()
-    }
-    return
-  }
-}
-
-// -----
-#map = affine_map<(d0, d1) -> (d0)>
-module {
-  func.func @upper_bound_by_dim(%arg0: index, %arg1: index) {
-    affine.for %arg2 = #map(%arg0, %arg1) to 10 step 4 {
-      "test.foo"(%arg2) : (index) -> ()
     }
     return
   }

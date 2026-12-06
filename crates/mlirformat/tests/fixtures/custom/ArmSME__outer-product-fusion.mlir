@@ -513,26 +513,6 @@ module {
 
 // -----
 module {
-  func.func @outerproduct_widening_4way__missing_acc(%arg0: vector<[4]xi8>, %arg1: vector<[4]xi8>, %arg2: vector<[4]xi8>, %arg3: vector<[4]xi8>, %arg4: vector<[4]xi8>, %arg5: vector<[4]xi8>, %arg6: vector<[4]xi8>, %arg7: vector<[4]xi8>) -> vector<[4]x[4]xi32> {
-    %0 = arith.extsi %arg0 : vector<[4]xi8> to vector<[4]xi32>
-    %1 = arith.extsi %arg1 : vector<[4]xi8> to vector<[4]xi32>
-    %2 = arith.extsi %arg2 : vector<[4]xi8> to vector<[4]xi32>
-    %3 = arith.extsi %arg3 : vector<[4]xi8> to vector<[4]xi32>
-    %4 = arith.extsi %arg4 : vector<[4]xi8> to vector<[4]xi32>
-    %5 = arith.extsi %arg5 : vector<[4]xi8> to vector<[4]xi32>
-    %6 = arith.extsi %arg6 : vector<[4]xi8> to vector<[4]xi32>
-    %7 = arith.extsi %arg7 : vector<[4]xi8> to vector<[4]xi32>
-    %8 = arm_sme.outerproduct %0, %1 : vector<[4]xi32>, vector<[4]xi32>
-    %9 = arm_sme.outerproduct %2, %3 acc(%8) : vector<[4]xi32>, vector<[4]xi32>
-    %10 = arm_sme.outerproduct %4, %5 acc(%9) : vector<[4]xi32>, vector<[4]xi32>
-    %11 = arm_sme.outerproduct %6, %7 : vector<[4]xi32>, vector<[4]xi32>
-    "test.some_use"(%10) : (vector<[4]x[4]xi32>) -> ()
-    return %11 : vector<[4]x[4]xi32>
-  }
-}
-
-// -----
-module {
   func.func @outerproduct_widening_2way__bad_combining_kind(%arg0: vector<[4]xf16>, %arg1: vector<[4]xf16>, %arg2: vector<[4]xf16>, %arg3: vector<[4]xf16>) -> vector<[4]x[4]xf32> {
     %0 = arith.extf %arg0 : vector<[4]xf16> to vector<[4]xf32>
     %1 = arith.extf %arg1 : vector<[4]xf16> to vector<[4]xf32>
@@ -557,41 +537,6 @@ module {
     %7 = arith.extsi %arg7 : vector<[4]xi8> to vector<[4]xi32>
     %8 = arm_sme.outerproduct %0, %1 kind<sub> : vector<[4]xi32>, vector<[4]xi32>
     %9 = arm_sme.outerproduct %2, %3 acc(%8) : vector<[4]xi32>, vector<[4]xi32>
-    %10 = arm_sme.outerproduct %4, %5 acc(%9) : vector<[4]xi32>, vector<[4]xi32>
-    %11 = arm_sme.outerproduct %6, %7 acc(%10) : vector<[4]xi32>, vector<[4]xi32>
-    return %11 : vector<[4]x[4]xi32>
-  }
-}
-
-// -----
-module {
-  func.func @outerproduct_widening_2way__cant_erase(%arg0: vector<[4]xf16>, %arg1: vector<[4]xf16>, %arg2: vector<[4]xf16>, %arg3: vector<[4]xf16>) -> vector<[4]x[4]xf32> {
-    %0 = arith.extf %arg0 : vector<[4]xf16> to vector<[4]xf32>
-    %1 = arith.extf %arg1 : vector<[4]xf16> to vector<[4]xf32>
-    %2 = arith.extf %arg2 : vector<[4]xf16> to vector<[4]xf32>
-    %3 = arith.extf %arg3 : vector<[4]xf16> to vector<[4]xf32>
-    %cst = arith.constant dense<1.000000e+00> : vector<[4]x[4]xf32>
-    %4 = arm_sme.outerproduct %0, %1 acc(%cst) : vector<[4]xf32>, vector<[4]xf32>
-    "test.some_use"(%4) : (vector<[4]x[4]xf32>) -> ()
-    %5 = arm_sme.outerproduct %2, %3 acc(%4) : vector<[4]xf32>, vector<[4]xf32>
-    return %5 : vector<[4]x[4]xf32>
-  }
-}
-
-// -----
-module {
-  func.func @outerproduct_widening_4way__multi_use_cant_erase(%arg0: vector<[4]xi8>, %arg1: vector<[4]xi8>, %arg2: vector<[4]xi8>, %arg3: vector<[4]xi8>, %arg4: vector<[4]xi8>, %arg5: vector<[4]xi8>, %arg6: vector<[4]xi8>, %arg7: vector<[4]xi8>) -> vector<[4]x[4]xi32> {
-    %0 = arith.extsi %arg0 : vector<[4]xi8> to vector<[4]xi32>
-    %1 = arith.extsi %arg1 : vector<[4]xi8> to vector<[4]xi32>
-    %2 = arith.extsi %arg2 : vector<[4]xi8> to vector<[4]xi32>
-    %3 = arith.extsi %arg3 : vector<[4]xi8> to vector<[4]xi32>
-    %4 = arith.extsi %arg4 : vector<[4]xi8> to vector<[4]xi32>
-    %5 = arith.extsi %arg5 : vector<[4]xi8> to vector<[4]xi32>
-    %6 = arith.extsi %arg6 : vector<[4]xi8> to vector<[4]xi32>
-    %7 = arith.extsi %arg7 : vector<[4]xi8> to vector<[4]xi32>
-    %8 = arm_sme.outerproduct %0, %1 : vector<[4]xi32>, vector<[4]xi32>
-    %9 = arm_sme.outerproduct %2, %3 acc(%8) : vector<[4]xi32>, vector<[4]xi32>
-    "test.some_use"(%9) : (vector<[4]x[4]xi32>) -> ()
     %10 = arm_sme.outerproduct %4, %5 acc(%9) : vector<[4]xi32>, vector<[4]xi32>
     %11 = arm_sme.outerproduct %6, %7 acc(%10) : vector<[4]xi32>, vector<[4]xi32>
     return %11 : vector<[4]x[4]xi32>

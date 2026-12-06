@@ -1192,21 +1192,6 @@ module {
 
 // -----
 module {
-  func.func @transfer_folding_1(%arg0: tensor<2x3x4xf32>, %arg1: tensor<2x3x4xf32>) -> (tensor<2x3x4xf32>, tensor<2x3x4xf32>, tensor<2x3x4xf32>) {
-    %c0 = arith.constant 0 : index
-    %cst = arith.constant 0.000000e+00 : f32
-    %0 = vector.transfer_read %arg0[%c0, %c0, %c0], %cst {in_bounds = [true, true, true]} : tensor<2x3x4xf32>, vector<2x3x4xf32>
-    %1 = vector.transfer_write %0, %arg1[%c0, %c0, %c0] {in_bounds = [true, true, true]} : vector<2x3x4xf32>, tensor<2x3x4xf32>
-    %2 = "test.constant"() <{value = dense<6.000000e+00> : tensor<2x3x4xf32>}> : () -> tensor<2x3x4xf32>
-    %3 = vector.transfer_write %0, %2[%c0, %c0, %c0] {in_bounds = [true, true, true]} : vector<2x3x4xf32>, tensor<2x3x4xf32>
-    %4 = "some_op_that_may_have_side_effects"() : () -> tensor<2x3x4xf32>
-    %5 = vector.transfer_write %0, %arg0[%c0, %c0, %c0] {in_bounds = [true, true, true]} : vector<2x3x4xf32>, tensor<2x3x4xf32>
-    return %1, %3, %5 : tensor<2x3x4xf32>, tensor<2x3x4xf32>, tensor<2x3x4xf32>
-  }
-}
-
-// -----
-module {
   func.func @negative_transfer_folding_masked_read(%arg0: tensor<2x3x4xf32>, %arg1: tensor<2x3x4xf32>, %arg2: vector<2x3x4xi1>) -> tensor<2x3x4xf32> {
     %c0 = arith.constant 0 : index
     %cst = arith.constant 0.000000e+00 : f32

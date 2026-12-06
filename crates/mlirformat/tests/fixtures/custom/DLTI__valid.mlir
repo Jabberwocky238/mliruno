@@ -49,15 +49,3 @@ module attributes {dlti.target_system_spec = #dlti.target_system_spec<"CPU" = #d
 module attributes {dlti.target_system_spec = #dlti.target_system_spec<"CPU" = #dlti.target_device_spec<"L1_cache_size_in_bytes" = 4096 : ui32>, "GPU" = #dlti.target_device_spec<"max_vector_op_width" = 128 : i64>>} {
 }
 
-// -----
-module {
-  "test.op_with_dlti_map"() ({
-  }) {dlti.map = #dlti.map<"dlti.unknown_id" = 42 : i64>} : () -> ()
-}
-
-// -----
-module {
-  "test.op_with_dlti_map"() ({
-  }) {dlti.map = #dlti.map<i32 = 42 : i64>} : () -> ()
-}
-

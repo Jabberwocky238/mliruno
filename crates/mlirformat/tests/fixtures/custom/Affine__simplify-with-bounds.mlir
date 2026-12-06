@@ -120,20 +120,3 @@ module {
   }
 }
 
-// -----
-#map = affine_map<(d0, d1, d2) -> (d0, d1, d2)>
-module {
-  func.func @simplify_loop_bound() -> index {
-    %c0 = arith.constant 0 : index
-    %c1 = arith.constant 1 : index
-    %0 = test.value_with_bounds {max = 1 : index, min = 0 : index}
-    %1 = test.value_with_bounds {max = 3 : index, min = 2 : index}
-    %2 = test.value_with_bounds {max = 3 : index, min = 2 : index}
-    %3 = affine.for %arg0 = max #map(%0, %1, %2) to min #map(%0, %1, %2) step 2 iter_args(%arg1 = %c0) -> (index) {
-      %4 = arith.addi %arg1, %c1 : index
-      affine.yield %4 : index
-    }
-    return %3 : index
-  }
-}
-

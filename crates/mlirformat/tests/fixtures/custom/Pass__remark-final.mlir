@@ -1,4 +1,0 @@
-module @foo {
-  "test.op"() : () -> ()
-}
-

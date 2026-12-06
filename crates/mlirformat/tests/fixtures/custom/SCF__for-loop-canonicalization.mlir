@@ -287,24 +287,6 @@ module {
 }
 
 // -----
-#map = affine_map<(d0)[s0] -> (-(d0 * (5 ceildiv s0)) + 5, 3)>
-module {
-  func.func @regression_multiplication_with_sym(%arg0: memref<i64>) {
-    %c0 = arith.constant 0 : index
-    %c1 = arith.constant 1 : index
-    %c2 = arith.constant 2 : index
-    %c4 = arith.constant 4 : index
-    %0 = "test.dummy"() : () -> index
-    scf.for %arg1 = %c0 to %0 step %c1 {
-      %1 = affine.min #map(%arg1)[%0]
-      %2 = arith.index_cast %1 : index to i64
-      memref.store %2, %arg0[] : memref<i64>
-    }
-    return
-  }
-}
-
-// -----
 #map = affine_map<(d0, d1, d2) -> (d0 floordiv 64)>
 #map1 = affine_map<(d0, d1, d2) -> (d2 * 64 - 2, 5, (d1 mod 4) floordiv 8)>
 module {

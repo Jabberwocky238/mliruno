@@ -38,10 +38,11 @@
 - 兼容方式：所有解析、翻译、pass 的接口都接收一个执行器参数（泛型 `Executor`），库内不自行选择执行器。
   直接在原签名上加执行器参数，不另开 `_in` 之类的并行版本。
 - 只有入口（如命令行工具的 `main`）才选择具体的 `ThreadSingle` / `ThreadMulti`。
-- 例外（用户批准）：mlirformat 的六个格式 trait 不带 `Executor`，以便做成 `dyn`；格式层的并行放在 `SSACFG` 层的入口函数，由它接收 `Executor`（见 6.2）。
+- 例外（用户批准）：mlirformat 的六个格式 trait 不带 `Executor`，以便做成 `dyn`；格式层的并行放在 `SsaCfg` 层的入口函数，由它接收 `Executor`（见 6.2）。
 - 全仓库使用 **std**，不再支持 `no_std`。
 - **禁止使用锁**（`Mutex`、`RwLock` 等）。
 - 原子操作（`AtomicUsize` 等）**尽可能不用**；确有需要时逐个特殊处理，先与用户讨论再加。
+  - 特批：`SsaCfg` 的 id 段分配计数器（`Arc<AtomicU32>`，`fork` / `lend` 分出的 IR 各取不重叠的段）保留。
 - **禁止读取环境变量**。
 - 允许 `unsafe`；目标是**极致速度**。
 
@@ -100,29 +101,39 @@ impl<T: IRParse + IRPrint> IR for T {}
 
 签名采用返回值式；三种模式会被同一类型同时实现，方法名带模式前缀以免调用歧义；都接收 `Context`。
 格式 trait **不带 `Executor` 泛型**，以便做成 `dyn`（打印 trait 可直接 `dyn`；解析是构造函数，标 `where Self: Sized`）。
-并行放在 `SSACFG` 层的入口函数：它接收 `Executor`，把 op 分批并行，每个 op 调用已注册的单 op 格式实现。
+并行放在 `SsaCfg` 层的入口函数：它接收 `Executor`，把 op 分批并行，每个 op 调用已注册的单 op 格式实现。
+
+IR 文字模式（用户 2026-12-06 定：传 `ctx` + `ssa` + 游标）：
 
 ```rust
-pub trait IRParse {
-    fn ir_parse(ctx: &Context, src: &str) -> Result<Self, ParseError> where Self: Sized;
+pub trait IRParse<'a> {
+    fn ir_parse(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> where Self: Sized;
 }
 pub trait IRPrint {
-    fn ir_print(&self, ctx: &Context) -> String;
+    fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String;
+    fn result_names(&self, ssa: &SsaCfg<'_>) -> Vec<Option<String>> { Vec::new() } // getAsmResultNames
 }
-// AsmParse / AsmPrint：asm_parse(&str) / asm_print -> String
-// MCParse  / MCPrint ：mc_parse(&[u8])  / mc_print  -> Vec<u8>
 ```
+
+- `Cursor`：文本位置、名字作用域（`%x` → `ValueId`、先用后定义的占位）、正在读的 op 的 region 帧；`SsaCfg` 不存名字。
+- `Printer`：值 / 块的名字（照 MLIR `SSANameState`）、region 打印、缩进。
+- op 读写的是 op 名之后的 custom 形式。
+- 入口：`mlirformat::parse(&Dialects, &Context, src)`、`mlirformat::print(&Dialects, &Context, &SsaCfg, generic)`。
+- **解析必须落到具体 op 结构体**：custom 形式经结构体 `IRParse` 读出再经 `Op::state` 写回；通用格式读成 `Operation` 后也必须能
+  `TryFrom` 成已注册结构体。未注册的 op 是解析错误。
+
+Asm / MC 模式的签名由 mlirtarget 会话与用户确定（见下）。
 
 `mc_print` 的签名**暂未定死**：mlirtarget 只做容器（布局、符号、重定位、文件头），单条指令编码交给 `MCPrint` / `AsmPrint`，
 所以遇到符号 / 标签引用时，`mc_print` 需要产出位置无关的字节外加一组 fixup（偏移、符号、种类），由 mlirtarget 布局后回填。
 具体签名与 mlirtarget 一起和用户确定。
 
-### 6.3 SSACFG
+### 6.3 SsaCfg
 
-mlirformat 还提供结构体 `SSACFG`，它定义了整个编译器的基调：
-mliruno 中**所有** IR 分析与操作变换都基于 `SSACFG` 进行。
+mlirformat 还提供结构体 `SsaCfg`，它定义了整个编译器的基调：
+mliruno 中**所有** IR 分析与操作变换都基于 `SsaCfg` 进行。
 
-`SSACFG` 借鉴 MLIR 原有的分层，包含以下概念：
+`SsaCfg` 借鉴 MLIR 原有的分层，包含以下概念：
 
 - operation
 - dialect
@@ -139,24 +150,26 @@ mliruno 中**所有** IR 分析与操作变换都基于 `SSACFG` 进行。
   加上它在 block 中的前后链接。
 - 新 op 由 `create(name, OperationState)` 建立；结构化 op 用 `get::<T>()`（经 `TryFrom<&Operation>`）取得，
   `is::<T>()` 按 `T::DIALECT.T::NAME` 比对。
-- 并行基础：每个 `SSACFG` 在自己的段里分配新 id；`fork` / `absorb`、`lend` / `unlend` 让 IR 分开构建、
+- 并行基础：每个 `SsaCfg` 在自己的段里分配新 id；`fork` / `absorb`、`lend` / `unlend` 让 IR 分开构建、
   分开修改（可在不同线程），合回时 id 不变。
 
 #### 方言与 op：运行时注册
 
-- **`Operation` 是通用结构，存放所有 op 的通用数据**；写入和写出 `SSACFG`（解析 / 打印）的过程都只操作 `Operation`。
+- **`Operation` 是通用结构，存放所有 op 的通用数据**；写入和写出 `SsaCfg`（解析 / 打印）的过程都只操作 `Operation`。
   结构化的 op 结构体服务于后续的 mlirpass。
 - 注册表在 mlirformat：`DialectRegistry`（`Dialect` 的扩展 trait）提供 `register_op` / `lookup`，`OpTable` 按 op 名存
   `Box<dyn RegisteredOp>`，取出直接可用；`lookup` 按完整 op 名匹配方言前缀后快速查找。
 - 方言通过**运行时**的 `register_op` 操作注册 op，而不是编译期固定。注册的是**类型**：`dialect.register_op::<AddOp>()`。
 - 方言实现 dialect trait；op trait 只能注册给 dialect trait（op 只能注册到某个方言里，不存在脱离方言的注册）。
-- **operation 是 op 的原始状态，没有类型可言**：`SSACFG` 中存放的是无类型的 operation。
+- **operation 是 op 的原始状态，没有类型可言**：`SsaCfg` 中存放的是无类型的 operation。
   `Operation` 定义在 mlircontext；`Op` trait 以 `for<'o> TryFrom<&'o Operation>` 为超 trait，编译期强制。
+- 注册进方言的 op 结构体**不带生命周期参数**（类型、属性存 `'static`），同一张注册表可用于任意来源的文本。
+- `Operation` 也存结果类型（`result_types()`，与 `SsaCfg` 值表同步），`TryFrom<&Operation>` 无需 `SsaCfg` 即可读到。
 - 所有结构化的 op 类型结构体都实现 op trait，并且**必须实现 `TryFrom<&Operation>`**：
   从借用的 operation 转换成具体 op 结构体，不匹配则转换失败。
 - `register_op` 注册给方言的内容是 **op 结构体本身**。op 结构体 `#[derive(Default)]`，内部字段 `pub`，
   通过 `Default` 加字段赋值来构造、修改和拷贝。
-- 结构化 op 修改后如何写回 `SSACFG`：待定，在实现过程中确定。
+- 结构化 op 修改后如何写回 `SsaCfg`：待定，在实现过程中确定。
 
 
 ### 6.4 不含 verify
@@ -172,9 +185,34 @@ mliruno 体系下 IR 的范围比 MLIR 大得多：机器码本身、平台特�
 **IR 本身就是汇编**，所以 IR 除了 `IR`（IR 文字模式）之外，还要实现 `Asm`（汇编 / 压缩指令模式）
 和 `MC`（机器码 / 字节码模式）。
 
+### 6.6 方言的代码组织
+
+- 所有方言（包括 aarch64 等目标方言）都放在 **mlirformat**。
+- **一个方言一个文件夹**，**一个 op 一个文件**。
+- **上游 MLIR 方言**（builtin、func、arith、linalg、gpu 等，自旧 mliruno 搬入）用 `#[mlir::op]` / `#[mlir::dialect]` 宏定义：
+  按格式字符串生成解析 / 打印逻辑的 op 宏是本库的核心；每个 op 仍一个文件，宏调用逐个手写（不套 `macro_rules!`）。
+- aarch64 等**目标方言**的 op 一律**手写**；生成工具（如从 Arm 官方 A64 ISA XML 生成）只可作辅助参考，不直接生成 op 代码。
+- 单元测试写在对应 op 的文件里（`#[cfg(test)] mod tests`）。
+- **导出路径**：`mlirformat::dialects::<方言>::<Op>`，例如 `mlirformat::dialects::aarch64::AddImm`。
+  这是全局"禁止 `pub mod`"规则的**特批例外**，只限方言层：`lib.rs` 里 `pub mod dialects;`，
+  `dialects/mod.rs` 里每个方言 `pub mod <方言>;`。方言文件夹内部（各 op 文件）仍用私有 `mod` + `pub use`。
+
+### 6.7 aarch64 方言（进行中）
+
+- op 按**编码形式**划分，不按助记符：如 `aarch64.add_imm`、`aarch64.add_sreg`、`aarch64.add_ereg`；
+  32 / 64 位（`sf` 位）不拆成两个 op，也不设属性：直接取自寄存器类型（`!aarch64.x` / `!aarch64.w`）。别名（`mov`→`orr`、`cmp`→`subs` 等）只在 `AsmParse` / `AsmPrint` 处理。
+- **寄存器放在值的类型上**：分配前是虚拟寄存器 `!aarch64.x` / `!aarch64.w` / `!aarch64.v` 等，分配后是物理寄存器
+  `!aarch64.x<5>`（即 x5）。op 本身不变，寄存器分配 pass 只改值的类型；编码时遇到虚拟寄存器报错。
+- 汇编语法按 **GNU / LLVM** 写法（`add x0, x1, #16`），别名规则也照它。
+- 每个 op 编码为一个 32 位字。函数内跳转（目标是 successor 块）在编码时直接用块偏移表算出位移，不需要 fixup；
+  只有跨函数 / 跨节的符号引用（`bl @foo`、`adrp` 等）产出重定位（`R_AARCH64_*`）。
+- 第一批：`add`/`sub`（立即数、移位寄存器）、`and`/`orr`/`eor`、`movz`/`movk`、`madd`、
+  `ldr`/`str`、`ldp`/`stp`、`b`、`bl`、`b.cond`、`cbz`/`cbnz`、`ret`、`br`/`blr`、`subs`/`adds`、`adrp`/`adr`。
+  浮点、NEON、SVE 第二批。
+
 ## 7. mlirpass
 
-mlirpass 负责 **IR 变换**，包括任意形态的变换（在 6.5 所述的整个 IR 范围内，基于 `SSACFG` 进行）。
+mlirpass 负责 **IR 变换**，包括任意形态的变换（在 6.5 所述的整个 IR 范围内，基于 `SsaCfg` 进行）。
 
 ### 7.1 Pass
 

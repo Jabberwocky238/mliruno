@@ -6,7 +6,13 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
 module {
   func.func @group_non_uniform_ballot_find_lsb(%arg0: vector<4xi32>) -> i32 {
@@ -16,7 +22,13 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
 module {
   func.func @group_non_uniform_ballot_find_msb(%arg0: vector<4xi32>) -> i32 {
@@ -26,7 +38,13 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
 module {
   func.func @group_non_uniform_broadcast_scalar(%arg0: f32) -> f32 {
@@ -46,9 +64,21 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
 module {
 }
@@ -70,8 +100,17 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
 module {
   func.func @group_non_uniform_elect() -> i1 {
@@ -81,6 +120,9 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
 module {
   func.func @group_non_uniform_fadd_reduce(%arg0: f32) -> f32 {
@@ -104,6 +146,9 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
 module {
   func.func @group_non_uniform_fmax_reduce(%arg0: f32) -> f32 {
@@ -113,6 +158,9 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
 module {
   func.func @group_non_uniform_fmin_reduce(%arg0: f32) -> f32 {
@@ -135,9 +183,21 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
 module {
   func.func @group_non_uniform_imul_reduce(%arg0: i32) -> i32 {
@@ -180,9 +240,21 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
 module {
   func.func @group_non_uniform_shuffle1(%arg0: f32, %arg1: i32) -> f32 {
@@ -196,9 +268,21 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
 module {
   func.func @group_non_uniform_shuffle1(%arg0: f32, %arg1: i32) -> f32 {
@@ -212,9 +296,21 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
 module {
   func.func @group_non_uniform_shuffle1(%arg0: f32, %arg1: i32) -> f32 {
@@ -228,9 +324,21 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
 module {
   func.func @group_non_uniform_umax_reduce(%arg0: i32) -> i32 {
@@ -256,6 +364,9 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
 module {
   func.func @group_non_uniform_bitwise_or(%arg0: i32) -> i32 {
@@ -265,6 +376,9 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
 module {
   func.func @group_non_uniform_bitwise_xor(%arg0: i32) -> i32 {
@@ -274,6 +388,9 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
 module {
   func.func @group_non_uniform_logical_and(%arg0: i1) -> i1 {
@@ -283,6 +400,9 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
 module {
   func.func @group_non_uniform_logical_or(%arg0: i1) -> i1 {
@@ -292,6 +412,9 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
 module {
   func.func @group_non_uniform_logical_xor(%arg0: i1) -> i1 {
@@ -301,6 +424,9 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
 module {
   func.func @group_non_uniform_rotate_khr(%arg0: f32, %arg1: i32) -> f32 {
@@ -319,10 +445,25 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
 module {
   func.func @group_non_uniform_all(%arg0: i1) -> i1 {
@@ -332,6 +473,9 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
 module {
   func.func @group_non_uniform_any(%arg0: i1) -> i1 {
@@ -341,6 +485,9 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
 module {
   func.func @group_non_uniform_all_equal(%arg0: f32) -> i1 {
@@ -358,6 +505,9 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
 module {
   func.func @group_non_uniform_quad_swap(%arg0: f32) -> f32 {
@@ -377,8 +527,17 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
 module {
   func.func @group_non_uniform_ballot_bit_count(%arg0: vector<4xi32>) -> i32 {
@@ -388,8 +547,26 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+

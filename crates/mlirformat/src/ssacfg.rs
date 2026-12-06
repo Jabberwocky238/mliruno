@@ -1,11 +1,11 @@
-//! [`SSACFG`]：唯一的 IR，读写皆基于它，带 use-def（借鉴旧 mliruno mlircontext 的 `SSA`）。
+//! [`SsaCfg`]：唯一的 IR，读写皆基于它，带 use-def（借鉴旧 mliruno mlircontext 的 `SSA`）。
 //!
 //! 值记录定义处与全部使用；op 在 block 中有序，block 在 region 中，region 挂在 op 上。
 //! op 以无类型的 [`Operation`] 存放；结构化 op 通过 `TryFrom<&Operation>` 取得。
 //!
-//! id 按段分配（[`Id`]）：每个 `SSACFG` 在自己的段里分配新 id，分开构建或修改的部分
-//! （[`fork`](SSACFG::fork)、[`lend`](SSACFG::lend)）合回时（[`absorb`](SSACFG::absorb)、
-//! [`unlend`](SSACFG::unlend)）id 不变：这是并行的基础。
+//! id 按段分配（[`Id`]）：每个 `SsaCfg` 在自己的段里分配新 id，分开构建或修改的部分
+//! （[`fork`](SsaCfg::fork)、[`lend`](SsaCfg::lend)）合回时（[`absorb`](SsaCfg::absorb)、
+//! [`unlend`](SsaCfg::unlend)）id 不变：这是并行的基础。
 
 use alloc::collections::BTreeMap;
 use alloc::string::String;
@@ -17,7 +17,7 @@ use core::ops::Range;
 use core::sync::atomic::{AtomicU32, Ordering};
 
 
-use mlircontext::{BlockId, Id, Ids, NamedAttr, Op, OpId, Operation, Part, RegionId, Str, Type, ValueId};
+use mlircontext::{BlockId, Id, Ids, NamedAttr, Op, OpId, Operation, OperationState, Part, RegionId, Str, Type, ValueId};
 
 
 // ---- storage by segment ----
@@ -139,7 +139,7 @@ pub enum Def {
     Result(OpId, u32),
     Arg(BlockId, u32),
     /// Used before it is defined (a reader meeting `%x` before the op that makes it): a
-    /// placeholder until [`SSACFG::define`] puts the real value in its place
+    /// placeholder until [`SsaCfg::define`] puts the real value in its place
     Forward,
 }
 
@@ -184,85 +184,13 @@ pub enum At {
     After(OpId),
 }
 
-/// What an op is made with besides its struct (MLIR's `OperationState`): a group of each of its
-/// operands, result types, successors and regions (how many), its discardable attributes and its
-/// location
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct OperationState<'a> {
-    pub operands: Vec<Vec<ValueId>>,
-    pub results: Vec<Vec<Type<'a>>>,
-    pub successors: Vec<Vec<BlockId>>,
-    pub regions: Vec<u32>,
-    /// properties（通用格式里的 `<{...}>`）
-    pub props: Option<mlircontext::Attribute<'a>>,
-    pub attrs: Vec<NamedAttr<'a>>,
-    pub loc: Option<Str<'a>>,
-}
-
-impl<'a> OperationState<'a> {
-    /// A group of one operand
-    pub fn operand(mut self, v: ValueId) -> Self {
-        self.operands.push(alloc::vec![v]);
-        self
-    }
-
-    /// A group of operands (an optional or variadic one)
-    pub fn operands(mut self, vs: impl IntoIterator<Item = ValueId>) -> Self {
-        self.operands.push(vs.into_iter().collect());
-        self
-    }
-
-    /// A group of one result
-    pub fn result(mut self, t: Type<'a>) -> Self {
-        self.results.push(alloc::vec![t]);
-        self
-    }
-
-    pub fn results(mut self, ts: impl IntoIterator<Item = Type<'a>>) -> Self {
-        self.results.push(ts.into_iter().collect());
-        self
-    }
-
-    pub fn successor(mut self, b: BlockId) -> Self {
-        self.successors.push(alloc::vec![b]);
-        self
-    }
-
-    pub fn successors(mut self, bs: impl IntoIterator<Item = BlockId>) -> Self {
-        self.successors.push(bs.into_iter().collect());
-        self
-    }
-
-    /// A group of one region, empty
-    pub fn region(mut self) -> Self {
-        self.regions.push(1);
-        self
-    }
-
-    /// A group of `n` regions, empty
-    pub fn regions(mut self, n: u32) -> Self {
-        self.regions.push(n);
-        self
-    }
-
-    pub fn attr(mut self, a: NamedAttr<'a>) -> Self {
-        self.attrs.push(a);
-        self
-    }
-
-    pub fn loc(mut self, l: Str<'a>) -> Self {
-        self.loc = Some(l);
-        self
-    }
-}
-
 /// Why an op cannot be made, or an op cannot be lent
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SsaError {
-    /// An op lent ([`SSACFG::lend`]) is in a block, has no operand, result or successor, and
+    /// An op lent ([`SsaCfg::lend`]) is in a block, has no operand, result or successor, and
     /// nothing in its regions uses a value from outside
     NotLendable { op: OpId, why: &'static str },
-    /// The SSA given back to [`SSACFG::unlend`] holds no op lent from this one
+    /// The SSA given back to [`SsaCfg::unlend`] holds no op lent from this one
     NotLent,
 }
 
@@ -284,7 +212,7 @@ pub struct Resource<'a> {
     pub value: Str<'a>,
 }
 
-/// What a clone made of each value, block and op: [`SSACFG::clone_op`] maps the values it is given
+/// What a clone made of each value, block and op: [`SsaCfg::clone_op`] maps the values it is given
 /// here, and adds what it makes
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Mapping {
@@ -322,7 +250,7 @@ impl Mapping {
 
 /// The IR: ops of the op set `O` in blocks and regions, with use-def. See the [module](self).
 #[derive(Clone)]
-pub struct SSACFG<'a> {
+pub struct SsaCfg<'a> {
     ops: Slab<OpId, OpNode<'a>>,
     values: Slab<ValueId, ValueData<'a>>,
     blocks: Slab<BlockId, BlockData<'a>>,
@@ -340,19 +268,19 @@ pub struct SSACFG<'a> {
     aliases: Vec<(Str<'a>, Str<'a>)>,
 }
 
-impl fmt::Debug for SSACFG<'_> {
+impl fmt::Debug for SsaCfg<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("SSA").field("seg", &self.seg).field("top", &self.top).finish_non_exhaustive()
     }
 }
 
-impl Default for SSACFG<'_> {
+impl Default for SsaCfg<'_> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl<'a> SSACFG<'a> {
+impl<'a> SsaCfg<'a> {
     /// An empty IR: a top block with no op
     pub fn new() -> Self {
         Self::in_segment(Arc::new(AtomicU32::new(0)))
@@ -360,7 +288,7 @@ impl<'a> SSACFG<'a> {
 
     fn in_segment(segs: Arc<AtomicU32>) -> Self {
         let seg = segs.fetch_add(1, Ordering::Relaxed);
-        let mut s = SSACFG { ops: Slab::default(), values: Slab::default(), blocks: Slab::default(), regions: Slab::default(), seg, segs, top: BlockId::at(seg, 0), lent: Vec::new(), resources: Vec::new(), aliases: Vec::new() };
+        let mut s = SsaCfg { ops: Slab::default(), values: Slab::default(), blocks: Slab::default(), regions: Slab::default(), seg, segs, top: BlockId::at(seg, 0), lent: Vec::new(), resources: Vec::new(), aliases: Vec::new() };
         s.top = s.new_block(None);
         s
     }
@@ -387,7 +315,9 @@ impl<'a> SSACFG<'a> {
         op.group_sizes_mut(Part::Results).extend(new.results.iter().map(|g| g.len() as u32));
         op.group_sizes_mut(Part::Successors).extend(new.successors.iter().map(|g| g.len() as u32));
         op.group_sizes_mut(Part::Regions).extend(new.regions.iter().copied());
-        let results: Ids<ValueId> = new.results.into_iter().flatten().enumerate().map(|(i, ty)| self.new_value(ty, Def::Result(id, i as u32), None)).collect();
+        let types: Vec<Type<'a>> = new.results.into_iter().flatten().collect();
+        let results: Ids<ValueId> = types.iter().enumerate().map(|(i, ty)| self.new_value(ty.clone(), Def::Result(id, i as u32), None)).collect();
+        *op.result_types_mut() = types;
         let operands: Ids<ValueId> = new.operands.into_iter().flatten().collect();
         for (i, v) in operands.iter().enumerate() {
             self.value_mut(*v).uses.push(Use { op: id, index: i as u32 });
@@ -782,6 +712,12 @@ impl<'a> SSACFG<'a> {
 
     #[inline]
     pub fn set_value_type(&mut self, v: ValueId, ty: Type<'a>) {
+        if let Def::Result(op, i) = self.def(v)
+            && let Some(n) = self.ops.get_mut(op)
+            && let Some(t) = n.op.result_types_mut().get_mut(i as usize)
+        {
+            *t = ty.clone();
+        }
         self.value_mut(v).ty = ty;
     }
 
@@ -1246,9 +1182,9 @@ impl<'a> SSACFG<'a> {
     /// # Panics
     ///
     /// If `other` was not forked from this IR's family: their ids could meet
-    pub fn absorb(&mut self, other: SSACFG<'a>, at: BlockId) {
+    pub fn absorb(&mut self, other: SsaCfg<'a>, at: BlockId) {
         assert!(Arc::ptr_eq(&self.segs, &other.segs), "absorbing an IR not forked from this one");
-        let SSACFG { ops, values, blocks, regions, top, resources, .. } = other;
+        let SsaCfg { ops, values, blocks, regions, top, resources, .. } = other;
         self.ops.absorb(ops, OpId::at);
         self.values.absorb(values, ValueId::at);
         self.blocks.absorb(blocks, BlockId::at);
@@ -1265,7 +1201,7 @@ impl<'a> SSACFG<'a> {
     ///
     /// `op` is in a block, has no operand, result or successor, and nothing in its regions
     /// uses a value from outside them (it is isolated from above).
-    pub fn lend(&mut self, op: OpId) -> Result<SSACFG<'a>, SsaError> {
+    pub fn lend(&mut self, op: OpId) -> Result<SsaCfg<'a>, SsaError> {
         let n = self.node(op);
         let not = |why| Err(SsaError::NotLendable { op, why });
         if n.links.parent.is_none() {
@@ -1322,14 +1258,14 @@ impl<'a> SSACFG<'a> {
 
     /// Takes back an IR [`lend`](Self::lend) made: its op goes back to its place, with all that
     /// was done to it
-    pub fn unlend(&mut self, child: SSACFG<'a>) -> Result<(), SsaError> {
+    pub fn unlend(&mut self, child: SsaCfg<'a>) -> Result<(), SsaError> {
         let op = child.first_op(child.top).ok_or(SsaError::NotLent)?;
         let at = self.lent.iter().position(|(o, _)| *o == op).ok_or(SsaError::NotLent)?;
         if child.block_len(child.top) != 1 {
             return Err(SsaError::NotLent);
         }
         let (_, links) = self.lent.remove(at);
-        let SSACFG { ops, values, blocks, regions, top, resources, .. } = child;
+        let SsaCfg { ops, values, blocks, regions, top, resources, .. } = child;
         self.ops.absorb(ops, OpId::at);
         self.values.absorb(values, ValueId::at);
         self.blocks.absorb(blocks, BlockId::at);
@@ -1459,7 +1395,7 @@ impl<'a> SSACFG<'a> {
 
 /// The ops of a block, in order
 pub struct BlockOps<'s, 'a> {
-    ssa: &'s SSACFG<'a>,
+    ssa: &'s SsaCfg<'a>,
     at: Option<OpId>,
 }
 
@@ -1476,7 +1412,7 @@ impl Iterator for BlockOps<'_, '_> {
 
 /// An op and the ops in its regions, each before those inside it
 pub struct Preorder<'s, 'a> {
-    ssa: &'s SSACFG<'a>,
+    ssa: &'s SsaCfg<'a>,
     stack: Vec<OpId>,
 }
 

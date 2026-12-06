@@ -287,15 +287,6 @@ module @test_module {
 }
 
 // -----
-module {
-  "test.some_op_with_region"() ({
-  ^bb0(%arg0: f64):
-    %0 = math.atan %arg0 : f64
-    "test.possible_terminator"() : () -> ()
-  }) : () -> ()
-}
-
-// -----
 module @test_module {
   func.func @math_sin_vector_0d(%arg0: vector<f16>) -> vector<f16> {
     %0 = math.sin %arg0 : vector<f16>

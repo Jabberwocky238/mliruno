@@ -1,8 +1,9 @@
+use alloc::vec;
 use alloc::vec::Vec;
 
 use smallvec::SmallVec;
 
-use crate::{Attribute, BlockId, NamedAttr, RegionId, Str, ValueId};
+use crate::{Attribute, BlockId, NamedAttr, RegionId, Str, Type, ValueId};
 
 /// 几个 id，内联存放。
 pub type Ids<T> = SmallVec<[T; 2]>;
@@ -27,17 +28,19 @@ impl Part {
     }
 }
 
-/// op 的原始状态：没有类型可言。`SSACFG` 中存放的就是它；
+/// op 的原始状态：没有类型可言。`SsaCfg` 中存放的就是它；
 /// 结构化的 op 结构体通过 `TryFrom<&Operation>` 从它转换而来。
 ///
 /// operand / result / successor / region 各自平铺存放，分组大小另存（`sizes`）。
-/// 改动这些 id 要经 `SSACFG`，才能维持 use-def。
+/// 改动这些 id 要经 `SsaCfg`，才能维持 use-def。
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Operation<'a> {
     /// 完整 op 名（`dialect.op`）
     name: Str<'a>,
     operands: Ids<ValueId>,
     results: Ids<ValueId>,
+    /// 各结果的类型（与 `SsaCfg` 值表中的类型同步）
+    result_types: Vec<Type<'a>>,
     successors: Ids<BlockId>,
     regions: Ids<RegionId>,
     /// 各分组的大小：operands、results、successors、regions 四类各一列
@@ -70,6 +73,11 @@ impl<'a> Operation<'a> {
 
     pub fn results(&self) -> &[ValueId] {
         &self.results
+    }
+
+    /// 各结果的类型
+    pub fn result_types(&self) -> &[Type<'a>] {
+        &self.result_types
     }
 
     pub fn successors(&self) -> &[BlockId] {
@@ -133,7 +141,7 @@ impl<'a> Operation<'a> {
         &self.regions[self.group_range(Part::Regions, g)]
     }
 
-    // ---- 底层改动：只给 SSACFG 用，它负责同步 use-def ----
+    // ---- 底层改动：只给 SsaCfg 用，它负责同步 use-def ----
 
     pub fn operands_mut(&mut self) -> &mut Ids<ValueId> {
         &mut self.operands
@@ -141,6 +149,10 @@ impl<'a> Operation<'a> {
 
     pub fn results_mut(&mut self) -> &mut Ids<ValueId> {
         &mut self.results
+    }
+
+    pub fn result_types_mut(&mut self) -> &mut Vec<Type<'a>> {
+        &mut self.result_types
     }
 
     pub fn successors_mut(&mut self) -> &mut Ids<BlockId> {
@@ -165,5 +177,77 @@ impl<'a> Operation<'a> {
 
     pub fn set_loc(&mut self, loc: Option<Str<'a>>) {
         self.loc = loc;
+    }
+}
+
+/// What an op is made with besides its struct (MLIR's `OperationState`): a group of each of its
+/// operands, result types, successors and regions (how many), its discardable attributes and its
+/// location
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct OperationState<'a> {
+    pub operands: Vec<Vec<ValueId>>,
+    pub results: Vec<Vec<Type<'a>>>,
+    pub successors: Vec<Vec<BlockId>>,
+    pub regions: Vec<u32>,
+    /// properties（通用格式里的 `<{...}>`）
+    pub props: Option<Attribute<'a>>,
+    pub attrs: Vec<NamedAttr<'a>>,
+    pub loc: Option<Str<'a>>,
+}
+
+impl<'a> OperationState<'a> {
+    /// A group of one operand
+    pub fn operand(mut self, v: ValueId) -> Self {
+        self.operands.push(vec![v]);
+        self
+    }
+
+    /// A group of operands (an optional or variadic one)
+    pub fn operands(mut self, vs: impl IntoIterator<Item = ValueId>) -> Self {
+        self.operands.push(vs.into_iter().collect());
+        self
+    }
+
+    /// A group of one result
+    pub fn result(mut self, t: Type<'a>) -> Self {
+        self.results.push(vec![t]);
+        self
+    }
+
+    pub fn results(mut self, ts: impl IntoIterator<Item = Type<'a>>) -> Self {
+        self.results.push(ts.into_iter().collect());
+        self
+    }
+
+    pub fn successor(mut self, b: BlockId) -> Self {
+        self.successors.push(vec![b]);
+        self
+    }
+
+    pub fn successors(mut self, bs: impl IntoIterator<Item = BlockId>) -> Self {
+        self.successors.push(bs.into_iter().collect());
+        self
+    }
+
+    /// A group of one region, empty
+    pub fn region(mut self) -> Self {
+        self.regions.push(1);
+        self
+    }
+
+    /// A group of `n` regions, empty
+    pub fn regions(mut self, n: u32) -> Self {
+        self.regions.push(n);
+        self
+    }
+
+    pub fn attr(mut self, a: NamedAttr<'a>) -> Self {
+        self.attrs.push(a);
+        self
+    }
+
+    pub fn loc(mut self, l: Str<'a>) -> Self {
+        self.loc = Some(l);
+        self
     }
 }

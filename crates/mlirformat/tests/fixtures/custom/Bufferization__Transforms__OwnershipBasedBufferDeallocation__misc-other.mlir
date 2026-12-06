@@ -23,18 +23,3 @@ module {
   }
 }
 
-// -----
-module {
-  func.func @func_with_multi_block_memref_liveness() {
-    %alloc = memref.alloc() : memref<3x3xf32>
-    cf.br ^bb1
-  ^bb1:  // pred: ^bb0
-    %alloc_0 = memref.alloc() : memref<4x4xf32>
-    cf.br ^bb2
-  ^bb2:  // pred: ^bb1
-    "test.read_buffer"(%alloc) : (memref<3x3xf32>) -> ()
-    "test.read_buffer"(%alloc_0) : (memref<4x4xf32>) -> ()
-    return
-  }
-}
-

@@ -161,75 +161,6 @@ module {
 
 // -----
 module {
-  func.func @scf_while(%arg0: tensor<?xi1>, %arg1: index) -> tensor<?xi1> {
-    %0:2 = scf.while (%arg2 = %arg0, %arg3 = %arg1) : (tensor<?xi1>, index) -> (tensor<?xi1>, index) {
-      %extracted = tensor.extract %arg2[%arg1] : tensor<?xi1>
-      scf.condition(%extracted) %arg2, %arg1 : tensor<?xi1>, index
-    } do {
-    ^bb0(%arg2: tensor<?xi1>, %arg3: index):
-      %1 = "dummy.some_op"() : () -> index
-      %2 = "dummy.another_op"() : () -> i1
-      %inserted = tensor.insert %2 into %arg2[%1] : tensor<?xi1>
-      scf.yield %inserted, %arg3 : tensor<?xi1>, index
-    }
-    return %0#0 : tensor<?xi1>
-  }
-}
-
-// -----
-module {
-  func.func @scf_while_non_equiv_condition(%arg0: tensor<5xi1>, %arg1: tensor<5xi1>, %arg2: index) -> (tensor<5xi1>, tensor<5xi1>) {
-    %0:2 = scf.while (%arg3 = %arg0, %arg4 = %arg1) : (tensor<5xi1>, tensor<5xi1>) -> (tensor<5xi1>, tensor<5xi1>) {
-      %extracted = tensor.extract %arg3[%arg2] : tensor<5xi1>
-      scf.condition(%extracted) %arg4, %arg3 : tensor<5xi1>, tensor<5xi1>
-    } do {
-    ^bb0(%arg3: tensor<5xi1>, %arg4: tensor<5xi1>):
-      %1 = "dummy.some_op"() : () -> index
-      %2 = "dummy.another_op"() : () -> i1
-      %inserted = tensor.insert %2 into %arg3[%1] : tensor<5xi1>
-      scf.yield %inserted, %arg4 : tensor<5xi1>, tensor<5xi1>
-    }
-    return %0#0, %0#1 : tensor<5xi1>, tensor<5xi1>
-  }
-}
-
-// -----
-module {
-  func.func @scf_while_non_equiv_condition_and_body(%arg0: tensor<5xi1>, %arg1: tensor<5xi1>, %arg2: index) -> (tensor<5xi1>, tensor<5xi1>) {
-    %0:2 = scf.while (%arg3 = %arg0, %arg4 = %arg1) : (tensor<5xi1>, tensor<5xi1>) -> (tensor<5xi1>, tensor<5xi1>) {
-      %extracted = tensor.extract %arg3[%arg2] : tensor<5xi1>
-      scf.condition(%extracted) %arg4, %arg3 : tensor<5xi1>, tensor<5xi1>
-    } do {
-    ^bb0(%arg3: tensor<5xi1>, %arg4: tensor<5xi1>):
-      %1 = "dummy.some_op"() : () -> index
-      %2 = "dummy.another_op"() : () -> i1
-      %inserted = tensor.insert %2 into %arg3[%1] : tensor<5xi1>
-      scf.yield %arg4, %inserted : tensor<5xi1>, tensor<5xi1>
-    }
-    return %0#0, %0#1 : tensor<5xi1>, tensor<5xi1>
-  }
-}
-
-// -----
-module {
-  func.func @scf_while_iter_arg_result_mismatch(%arg0: tensor<5xi1>, %arg1: tensor<5xi1>, %arg2: index) {
-    scf.while (%arg3 = %arg1) : (tensor<5xi1>) -> () {
-      %extracted = tensor.extract %arg0[%arg2] : tensor<5xi1>
-      %extracted_0 = tensor.extract %arg3[%arg2] : tensor<5xi1>
-      "dummy.use"(%extracted_0) : (i1) -> ()
-      scf.condition(%extracted)
-    } do {
-      %0 = "dummy.some_op"() : () -> index
-      %1 = "dummy.another_op"() : () -> i1
-      %inserted = tensor.insert %1 into %arg0[%0] : tensor<5xi1>
-      scf.yield %inserted : tensor<5xi1>
-    }
-    return
-  }
-}
-
-// -----
-module {
   func.func private @parallel_insert_slice_no_conflict(%arg0: index, %arg1: index, %arg2: tensor<?xf32> {bufferization.writable = true}, %arg3: tensor<?xf32> {bufferization.writable = true}) -> (tensor<?xf32>, f32) {
     %cst = arith.constant 4.200000e+01 : f32
     %c0 = arith.constant 0 : index
@@ -392,49 +323,6 @@ module {
       scf.yield %inserted : tensor<?xf32>
     }
     return %0 : tensor<?xf32>
-  }
-}
-
-// -----
-module {
-  func.func @scf_for_buffer_type_mismatch(%arg0: index, %arg1: index) -> f32 {
-    %c0 = arith.constant 0 : index
-    %c1 = arith.constant 1 : index
-    %c10 = arith.constant 10 : index
-    %0 = bufferization.alloc_tensor(%arg0) : tensor<?xf32>
-    %extracted_slice = tensor.extract_slice %0[1] [%arg1] [1] : tensor<?xf32> to tensor<?xf32>
-    %1 = scf.for %arg2 = %c0 to %c10 step %c1 iter_args(%arg3 = %extracted_slice) -> (tensor<?xf32>) {
-      %2 = "test.dummy"() : () -> index
-      %extracted_slice_0 = tensor.extract_slice %arg3[1] [%2] [1] : tensor<?xf32> to tensor<?xf32>
-      scf.yield %extracted_slice_0 : tensor<?xf32>
-    }
-    %extracted = tensor.extract %1[%c1] : tensor<?xf32>
-    return %extracted : f32
-  }
-}
-
-// -----
-module {
-  func.func @scf_while_buffer_type_mismatch(%arg0: index, %arg1: index) -> f32 {
-    %c0 = arith.constant 0 : index
-    %c1 = arith.constant 1 : index
-    %c10 = arith.constant 10 : index
-    %cst = arith.constant 5.500000e+00 : f32
-    %0 = bufferization.alloc_tensor(%arg0) : tensor<?xf32>
-    %extracted_slice = tensor.extract_slice %0[1] [%arg1] [1] : tensor<?xf32> to tensor<?xf32>
-    %1 = scf.while (%arg2 = %extracted_slice) : (tensor<?xf32>) -> tensor<?xf32> {
-      %2 = "test.condition"() : () -> i1
-      %3 = "test.dummy"() : () -> index
-      %extracted_slice_0 = tensor.extract_slice %arg2[1] [%3] [1] : tensor<?xf32> to tensor<?xf32>
-      scf.condition(%2) %extracted_slice_0 : tensor<?xf32>
-    } do {
-    ^bb0(%arg2: tensor<?xf32>):
-      %2 = "test.dummy"() : () -> index
-      %inserted = tensor.insert %cst into %arg2[%2] : tensor<?xf32>
-      scf.yield %inserted : tensor<?xf32>
-    }
-    %extracted = tensor.extract %1[%c1] : tensor<?xf32>
-    return %extracted : f32
   }
 }
 

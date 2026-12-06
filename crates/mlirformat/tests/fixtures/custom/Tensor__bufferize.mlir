@@ -122,18 +122,6 @@ module {
 
 // -----
 module {
-  func.func @tensor.generate_unknown_ops_in_body(%arg0: index) -> tensor<?xindex> {
-    %generated = tensor.generate %arg0 {
-    ^bb0(%arg1: index):
-      %0 = "test.source"() : () -> index
-      tensor.yield %0 : index
-    } : tensor<?xindex>
-    return %generated : tensor<?xindex>
-  }
-}
-
-// -----
-module {
   func.func @tensor.extract_slice(%arg0: tensor<?x?xf32>, %arg1: index, %arg2: index) -> tensor<?x10xf32> {
     %extracted_slice = tensor.extract_slice %arg0[5, %arg2] [%arg1, 10] [1, 1] : tensor<?x?xf32> to tensor<?x10xf32>
     return %extracted_slice : tensor<?x10xf32>
@@ -303,14 +291,6 @@ module {
   func.func @tensor.splat(%arg0: f32) -> tensor<10x2x4xf32> {
     %splat = tensor.splat %arg0 : tensor<10x2x4xf32>
     return %splat : tensor<10x2x4xf32>
-  }
-}
-
-// -----
-module {
-  func.func @tensor.splat_other(%arg0: !test.memref_element) -> tensor<10x2x4x!test.memref_element> {
-    %splat = tensor.splat %arg0 : tensor<10x2x4x!test.memref_element>
-    return %splat : tensor<10x2x4x!test.memref_element>
   }
 }
 

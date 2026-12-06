@@ -44,24 +44,6 @@ module {
 
 // -----
 module {
-  func.func @matmul_tile_size_dynamic_dynamic(%arg0: tensor<?x?xf32>, %arg1: tensor<?x?xf32>, %arg2: tensor<?x?xf32>) -> tensor<?x?xf32> {
-    %0 = "test.dummy"() : () -> index
-    %1 = "test.dummy"() : () -> index
-    %2 = linalg.matmul ins(%arg0, %arg1 : tensor<?x?xf32>, tensor<?x?xf32>) outs(%arg2 : tensor<?x?xf32>) -> tensor<?x?xf32>
-    return %2 : tensor<?x?xf32>
-  }
-  module attributes {transform.with_named_sequence} {
-    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
-      %0 = transform.structured.match ops{["linalg.matmul"]} in %arg0 : (!transform.any_op) -> !transform.any_op
-      %1 = transform.structured.match ops{["test.dummy"]} in %arg0 : (!transform.any_op) -> !transform.any_op
-      %tiled_op, %forall_op = transform.structured.tile_using_forall %0 tile_sizes *(%1) : (!transform.any_op, !transform.any_op) -> (!transform.any_op, !transform.any_op)
-      transform.yield 
-    }
-  }
-}
-
-// -----
-module {
   func.func @matmul_static(%arg0: tensor<100x200xf32>, %arg1: tensor<200x300xf32>, %arg2: tensor<100x300xf32>) -> tensor<100x300xf32> {
     %0 = linalg.matmul ins(%arg0, %arg1 : tensor<100x200xf32>, tensor<200x300xf32>) outs(%arg2 : tensor<100x300xf32>) -> tensor<100x300xf32>
     return %0 : tensor<100x300xf32>
@@ -121,23 +103,6 @@ module {
     transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
       %0 = transform.structured.match ops{["linalg.generic"]} in %arg0 : (!transform.any_op) -> !transform.any_op
       %tiled_op, %forall_op = transform.structured.tile_using_forall %0 num_threads [2](mapping = [#gpu.thread<x>]) : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
-      transform.yield 
-    }
-  }
-}
-
-// -----
-module {
-  func.func @matmul_tile_size_dynamic_dynamic(%arg0: tensor<?x?xf32>, %arg1: tensor<?x?xf32>, %arg2: tensor<?x?xf32>) -> tensor<?x?xf32> {
-    %0 = "test.dummy"() : () -> index
-    %1 = linalg.matmul ins(%arg0, %arg1 : tensor<?x?xf32>, tensor<?x?xf32>) outs(%arg2 : tensor<?x?xf32>) -> tensor<?x?xf32>
-    return %1 : tensor<?x?xf32>
-  }
-  module attributes {transform.with_named_sequence} {
-    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
-      %0 = transform.structured.match ops{["linalg.matmul"]} in %arg0 : (!transform.any_op) -> !transform.any_op
-      %1 = transform.structured.match ops{["test.dummy"]} in %arg0 : (!transform.any_op) -> !transform.any_op
-      %tiled_op, %forall_op = transform.structured.tile_using_forall %0 tile_sizes [%1, 20] : (!transform.any_op, !transform.any_op) -> (!transform.any_op, !transform.any_op)
       transform.yield 
     }
   }

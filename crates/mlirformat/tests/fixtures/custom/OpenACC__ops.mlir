@@ -97,88 +97,6 @@ module {
 
 // -----
 module {
-  func.func @testloopop(%arg0: memref<10xf32>) {
-    %c1_i64 = arith.constant 1 : i64
-    %c128_i32 = arith.constant 128 : i32
-    %c8 = arith.constant 8 : index
-    %c0 = arith.constant 0 : index
-    %c10 = arith.constant 10 : index
-    %c1 = arith.constant 1 : index
-    acc.loop gang worker vector control(%arg1 : index) = (%c0 : index) to (%c10 : index)  step (%c1 : index) {
-      "test.openacc_dummy_op"() : () -> ()
-      acc.yield
-    } attributes {inclusiveUpperbound = array<i1: true>, independent = [#acc.device_type<none>]}
-    acc.loop gang({num=%c1_i64 : i64}) control(%arg1 : index) = (%c0 : index) to (%c10 : index)  step (%c1 : index) {
-      "test.openacc_dummy_op"() : () -> ()
-      acc.yield
-    } attributes {inclusiveUpperbound = array<i1: true>, independent = [#acc.device_type<none>]}
-    acc.loop gang({static=%c1_i64 : i64}) control(%arg1 : index) = (%c0 : index) to (%c10 : index)  step (%c1 : index) {
-      "test.openacc_dummy_op"() : () -> ()
-      acc.yield
-    } attributes {inclusiveUpperbound = array<i1: true>, independent = [#acc.device_type<none>]}
-    acc.loop worker(%c1_i64 : i64) control(%arg1 : index) = (%c0 : index) to (%c10 : index)  step (%c1 : index) {
-      "test.openacc_dummy_op"() : () -> ()
-      acc.yield
-    } attributes {inclusiveUpperbound = array<i1: true>, independent = [#acc.device_type<none>]}
-    acc.loop worker(%c128_i32 : i32) control(%arg1 : index) = (%c0 : index) to (%c10 : index)  step (%c1 : index) {
-      "test.openacc_dummy_op"() : () -> ()
-      acc.yield
-    } attributes {inclusiveUpperbound = array<i1: true>, independent = [#acc.device_type<none>]}
-    acc.loop worker(%c8 : index) control(%arg1 : index) = (%c0 : index) to (%c10 : index)  step (%c1 : index) {
-      "test.openacc_dummy_op"() : () -> ()
-      acc.yield
-    } attributes {inclusiveUpperbound = array<i1: true>, independent = [#acc.device_type<none>]}
-    acc.loop vector(%c1_i64 : i64) control(%arg1 : index) = (%c0 : index) to (%c10 : index)  step (%c1 : index) {
-      "test.openacc_dummy_op"() : () -> ()
-      acc.yield
-    } attributes {inclusiveUpperbound = array<i1: true>, independent = [#acc.device_type<none>]}
-    acc.loop vector(%c128_i32 : i32) control(%arg1 : index) = (%c0 : index) to (%c10 : index)  step (%c1 : index) {
-      "test.openacc_dummy_op"() : () -> ()
-      acc.yield
-    } attributes {inclusiveUpperbound = array<i1: true>, independent = [#acc.device_type<none>]}
-    acc.loop vector(%c8 : index) control(%arg1 : index) = (%c0 : index) to (%c10 : index)  step (%c1 : index) {
-      "test.openacc_dummy_op"() : () -> ()
-      acc.yield
-    } attributes {inclusiveUpperbound = array<i1: true>, independent = [#acc.device_type<none>]}
-    acc.loop gang({num=%c1_i64 : i64}) worker vector control(%arg1 : index) = (%c0 : index) to (%c10 : index)  step (%c1 : index) {
-      "test.openacc_dummy_op"() : () -> ()
-      acc.yield
-    } attributes {inclusiveUpperbound = array<i1: true>, independent = [#acc.device_type<none>]}
-    acc.loop gang({num=%c1_i64 : i64, static=%c1_i64 : i64}) worker(%c1_i64 : i64) vector(%c1_i64 : i64) control(%arg1 : index) = (%c0 : index) to (%c10 : index)  step (%c1 : index) {
-      "test.openacc_dummy_op"() : () -> ()
-      acc.yield
-    } attributes {inclusiveUpperbound = array<i1: true>, independent = [#acc.device_type<none>]}
-    acc.loop gang({num=%c128_i32 : i32, static=%c8 : index}) control(%arg1 : index) = (%c0 : index) to (%c10 : index)  step (%c1 : index) {
-      "test.openacc_dummy_op"() : () -> ()
-      acc.yield
-    } attributes {inclusiveUpperbound = array<i1: true>, independent = [#acc.device_type<none>]}
-    acc.loop tile({%c1_i64 : i64, %c1_i64 : i64}) control(%arg1 : index) = (%c0 : index) to (%c10 : index)  step (%c1 : index) {
-      "test.openacc_dummy_op"() : () -> ()
-      acc.yield
-    } attributes {inclusiveUpperbound = array<i1: true>, independent = [#acc.device_type<none>]}
-    acc.loop tile({%c128_i32 : i32, %c128_i32 : i32}) control(%arg1 : index) = (%c0 : index) to (%c10 : index)  step (%c1 : index) {
-      "test.openacc_dummy_op"() : () -> ()
-      acc.yield
-    } attributes {inclusiveUpperbound = array<i1: true>, independent = [#acc.device_type<none>]}
-    acc.loop gang({static=%c1_i64 : i64, num=%c1_i64 : i64}) control(%arg1 : index) = (%c0 : index) to (%c10 : index)  step (%c1 : index) {
-      "test.openacc_dummy_op"() : () -> ()
-      acc.yield
-    } attributes {inclusiveUpperbound = array<i1: true>, independent = [#acc.device_type<none>]}
-    acc.loop gang({dim=%c1_i64 : i64, static=%c1_i64 : i64}) control(%arg1 : index) = (%c0 : index) to (%c10 : index)  step (%c1 : index) {
-      "test.openacc_dummy_op"() : () -> ()
-      acc.yield
-    } attributes {inclusiveUpperbound = array<i1: true>, independent = [#acc.device_type<none>]}
-    %0 = acc.cache varPtr(%arg0 : memref<10xf32>) varType(tensor<10xf32>) -> memref<10xf32>
-    acc.loop cache(%0 : memref<10xf32>) control(%arg1 : index) = (%c0 : index) to (%c10 : index)  step (%c1 : index) {
-      "test.openacc_dummy_op"() : () -> ()
-      acc.yield
-    } attributes {inclusiveUpperbound = array<i1: true>, independent = [#acc.device_type<none>]}
-    return
-  }
-}
-
-// -----
-module {
   func.func @acc_loop_multiple_block() {
     %c0 = arith.constant 0 : index
     %c10 = arith.constant 10 : index
@@ -201,33 +119,6 @@ module {
       } attributes {inclusiveUpperbound = array<i1: true>, independent = [#acc.device_type<none>]}
       acc.yield
     }
-    return
-  }
-}
-
-// -----
-module {
-  acc.firstprivate.recipe @firstprivatization_memref_10xf32 : memref<10xf32> init {
-  ^bb0(%arg0: memref<10xf32>):
-    %alloca = memref.alloca() : memref<10xf32>
-    acc.yield %alloca : memref<10xf32>
-  } copy {
-  ^bb0(%arg0: memref<10xf32>, %arg1: memref<10xf32>):
-    memref.copy %arg0, %arg1 : memref<10xf32> to memref<10xf32>
-    acc.terminator
-  } destroy {
-  ^bb0(%arg0: memref<10xf32>):
-    acc.terminator
-  }
-  func.func @testloopfirstprivate(%arg0: memref<10xf32>, %arg1: memref<10xf32>) {
-    %c0 = arith.constant 0 : index
-    %c10 = arith.constant 10 : index
-    %c1 = arith.constant 1 : index
-    %0 = acc.firstprivate varPtr(%arg0 : memref<10xf32>) varType(tensor<10xf32>) recipe(@firstprivatization_memref_10xf32) -> memref<10xf32>
-    acc.loop firstprivate(%0 : memref<10xf32>) control(%arg2 : index) = (%c0 : index) to (%c10 : index)  step (%c1 : index) {
-      "test.openacc_dummy_op"() : () -> ()
-      acc.yield
-    } attributes {inclusiveUpperbound = array<i1: true>, independent = [#acc.device_type<none>]}
     return
   }
 }
@@ -1056,14 +947,6 @@ module {
     return
   }
   func.func @device_func_vector() attributes {acc.specialized_routine = #acc.specialized_routine<@routine_vector, <vector>, "host_func_vector">} {
-    return
-  }
-}
-
-// -----
-module {
-  func.func @acc_func() {
-    "test.openacc_dummy_op"() {acc.declare_action = #acc.declare_action<postAlloc = @_QMacc_declareFacc_declare_allocateEa_acc_declare_update_desc_post_alloc>} : () -> ()
     return
   }
 }

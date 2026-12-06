@@ -14,7 +14,13 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
 module {
   spirv.func @bf16_to_f32(%arg0: i16) "None" {
@@ -32,7 +38,13 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
 module {
   spirv.func @f32_to_tf32(%arg0: f32) "None" {
@@ -50,7 +62,13 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
 module {
   spirv.func @split_barrier() "None" {
@@ -77,9 +95,21 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
 module {
   spirv.func @masked_scatter(%arg0: vector<4x!spirv.ptr<f32, CrossWorkgroup>>, %arg1: i32, %arg2: vector<4xi1>, %arg3: vector<4xf32>) "None" {
@@ -89,7 +119,13 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
 module {
   spirv.module Logical GLSL450 requires #spirv.vce<v1.0, [CacheControlsINTEL], [SPV_INTEL_cache_controls]> {

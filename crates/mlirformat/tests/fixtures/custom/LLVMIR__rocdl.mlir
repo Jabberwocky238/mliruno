@@ -774,6 +774,9 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
 module {
   gpu.module @module_oob_modes {
@@ -782,6 +785,9 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
 module {
   gpu.module @module_1 [#rocdl.target<O = 1, abi = "500", flags = {daz, fast, unsafe_math}, link = ["my_device_lib.bc"]>] {

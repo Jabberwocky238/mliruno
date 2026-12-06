@@ -311,17 +311,6 @@ module {
 
 // -----
 module {
-  func.func @to_buffer_op_unsupported(%arg0: tensor<?xf32> {bufferization.writable = true}, %arg1: index, %arg2: index, %arg3: index, %arg4: vector<5xf32>) -> vector<5xf32> {
-    %0 = bufferization.to_buffer %arg0 : tensor<?xf32> to memref<?xf32>
-    "test.foo"(%0) : (memref<?xf32>) -> ()
-    %cst = arith.constant 0.000000e+00 : f32
-    %1 = vector.transfer_read %arg0[%arg3], %cst : tensor<?xf32>, vector<5xf32>
-    return %1 : vector<5xf32>
-  }
-}
-
-// -----
-module {
   func.func @br_in_func(%arg0: tensor<5xf32>) -> tensor<5xf32> {
     cf.br ^bb1(%arg0 : tensor<5xf32>)
   ^bb1(%0: tensor<5xf32>):  // pred: ^bb0

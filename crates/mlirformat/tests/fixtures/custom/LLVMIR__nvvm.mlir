@@ -199,6 +199,9 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
 module {
   llvm.func private @mbarrier_init_generic(%arg0: !llvm.ptr) {
@@ -321,5 +324,14 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+

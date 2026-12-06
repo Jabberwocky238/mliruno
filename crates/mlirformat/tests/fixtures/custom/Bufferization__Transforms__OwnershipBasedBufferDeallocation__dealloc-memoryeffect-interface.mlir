@@ -1,36 +1,4 @@
 module {
-  func.func @redundantOperations(%arg0: memref<2xf32>) {
-    %alloc = memref.alloc() : memref<2xf32>
-    test.buffer_based in(%arg0 : memref<2xf32>) out(%alloc : memref<2xf32>)
-    %alloc_0 = memref.alloc() : memref<2xf32>
-    test.buffer_based in(%alloc : memref<2xf32>) out(%alloc_0 : memref<2xf32>)
-    return
-  }
-}
-
-// -----
-module {
-  func.func @allocaIsNotDeallocated(%arg0: memref<2xf32>) {
-    %alloc = memref.alloc() : memref<2xf32>
-    test.buffer_based in(%arg0 : memref<2xf32>) out(%alloc : memref<2xf32>)
-    %alloca = memref.alloca() : memref<2xf32>
-    test.buffer_based in(%alloc : memref<2xf32>) out(%alloca : memref<2xf32>)
-    return
-  }
-}
-
-// -----
-module {
-  func.func @inserting_missing_dealloc_simple(%arg0: memref<2xf32>, %arg1: memref<2xf32>) {
-    %alloc = memref.alloc() : memref<2xf32>
-    test.buffer_based in(%arg0 : memref<2xf32>) out(%alloc : memref<2xf32>)
-    test.copy(%alloc, %arg1) : (memref<2xf32>, memref<2xf32>)
-    return
-  }
-}
-
-// -----
-module {
   func.func @alloca_ownership_indicator_is_false() {
     %alloca = memref.alloca() : memref<2xf32>
     cf.br ^bb1(%alloca : memref<2xf32>)
@@ -68,22 +36,6 @@ module {
     %1 = memref.load %0[%arg2] : memref<5xf32>
     memref.dealloc %alloc {bufferization.manual_deallocation} : memref<5xf32>
     return %1 : f32
-  }
-}
-
-// -----
-module {
-  func.func private @properly_creates_deallocations_in_execute_region(%arg0: memref<1x16x252x380xui8>) -> memref<1x250x378x16xui8> {
-    %alloc = memref.alloc() {alignment = 64 : i64} : memref<1x250x378x16xui8>
-    scf.execute_region no_inline {
-      %subview = memref.subview %arg0[0, 0, 0, 0] [1, 16, 65, 380] [1, 1, 1, 1] : memref<1x16x252x380xui8> to memref<1x16x65x380xui8, strided<[1532160, 95760, 380, 1]>>
-      %alloc_0 = memref.alloc() {alignment = 64 : i64} : memref<1x63x378x16xui8>
-      test.buffer_based in(%subview : memref<1x16x65x380xui8, strided<[1532160, 95760, 380, 1]>>) out(%alloc_0 : memref<1x63x378x16xui8>)
-      %subview_1 = memref.subview %alloc[0, 0, 0, 0] [1, 63, 378, 16] [1, 1, 1, 1] : memref<1x250x378x16xui8> to memref<1x63x378x16xui8, strided<[1512000, 6048, 16, 1]>>
-      test.copy(%alloc_0, %subview_1) : (memref<1x63x378x16xui8>, memref<1x63x378x16xui8, strided<[1512000, 6048, 16, 1]>>)
-      scf.yield
-    }
-    return %alloc : memref<1x250x378x16xui8>
   }
 }
 

@@ -102,16 +102,3 @@ module {
   }
 }
 
-// -----
-module {
-  func.func private @test_alloc_with_multiple_results() {
-    %index, %memref = test.alloc_with_multiple_results : index, memref<64xf32>
-    %expand_shape = memref.expand_shape %memref [[0, 1]] output_shape [8, 8] : memref<64xf32> into memref<8x8xf32>
-    %index_0, %memref_1 = test.alloc_with_multiple_results : index, memref<64xf32>
-    %expand_shape_2 = memref.expand_shape %memref_1 [[0, 1]] output_shape [8, 8] : memref<64xf32> into memref<8x8xf32>
-    memref.dealloc %memref : memref<64xf32>
-    memref.dealloc %memref_1 : memref<64xf32>
-    return
-  }
-}
-

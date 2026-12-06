@@ -38,26 +38,6 @@ module {
 
 // -----
 module {
-  func.func @tile_dominance(%arg0: vector<[4]x[4]xf32>) {
-    cf.br ^bb1
-  ^bb1:  // 2 preds: ^bb0, ^bb4
-    "test.some_use"(%arg0) : (vector<[4]x[4]xf32>) -> ()
-    return
-  ^bb2:  // no predecessors
-    %0 = arm_sme.get_tile : vector<[4]x[4]xf32>
-    cf.br ^bb3
-  ^bb3:  // pred: ^bb2
-    "test.some_use"(%0) : (vector<[4]x[4]xf32>) -> ()
-    return
-  ^bb4:  // no predecessors
-    cf.br ^bb1
-  ^bb5:  // no predecessors
-    return
-  }
-}
-
-// -----
-module {
   func.func @cond_branch_true_and_false_tile_args(%arg0: i1, %arg1: vector<[4]x[4]xf32>) {
     cf.cond_br %arg0, ^bb1(%arg1 : vector<[4]x[4]xf32>), ^bb2(%arg1 : vector<[4]x[4]xf32>)
   ^bb1(%0: vector<[4]x[4]xf32>):  // pred: ^bb0

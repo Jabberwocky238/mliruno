@@ -211,31 +211,6 @@ module {
 
 // -----
 module {
-  llvm.func @static_alloca() -> f32 {
-    %0 = llvm.mlir.constant(4 : i32) : i32
-    %1 = llvm.alloca %0 x f32 : (i32) -> !llvm.ptr
-    %2 = llvm.load %1 : !llvm.ptr -> f32
-    llvm.return %2 : f32
-  }
-  llvm.func @test_inline(%arg0: i1) {
-    "test.one_region_op"() ({
-      %0 = llvm.call @static_alloca() : () -> f32
-      test.region_yield %0 : f32
-    }) : () -> ()
-    test.isolated_regions {
-      %0 = llvm.call @static_alloca() : () -> f32
-      test.region_yield %0 : f32
-    }
-    test.alloca_scope_region {
-      %0 = llvm.call @static_alloca() : () -> f32
-      test.region_yield %0 : f32
-    }
-    llvm.return
-  }
-}
-
-// -----
-module {
   llvm.func @alloca_with_lifetime(%arg0: i1) -> f32 {
     %0 = llvm.mlir.constant(4 : i32) : i32
     %1 = llvm.alloca %0 x f32 : (i32) -> !llvm.ptr
@@ -380,21 +355,6 @@ module {
 
 // -----
 module {
-  llvm.func @byval_in_parallel(%arg0: !llvm.ptr {llvm.byval = f32}) {
-    llvm.return
-  }
-  llvm.func @test_byval_in_parallel_region(%arg0: !llvm.ptr) {
-    %c0 = arith.constant 0 : index
-    test.alloca_scope_region {
-      llvm.call @byval_in_parallel(%arg0) : (!llvm.ptr) -> ()
-      test.region_yield %c0 : index
-    }
-    llvm.return
-  }
-}
-
-// -----
-module {
   llvm.func @ignored_attrs(%arg0: !llvm.ptr {llvm.alignstack = 32 : i64, llvm.inreg, llvm.nocapture, llvm.nofree, llvm.nonnull, llvm.noundef, llvm.preallocated = i32, llvm.returned, llvm.writeonly}, %arg1: i32 {llvm.zeroext}) -> (!llvm.ptr {llvm.inreg, llvm.nonnull, llvm.noundef}) {
     llvm.return %arg0 : !llvm.ptr
   }
@@ -494,17 +454,6 @@ module {
   func.func @llvm_ret(%arg0: i32) -> i32 {
     %0 = call @func(%arg0) : (i32) -> i32
     return %0 : i32
-  }
-}
-
-// -----
-module {
-  llvm.func @callee_malformed_terminator() -> i64 attributes {llvm.emit_c_interface} {
-    "test.foo"() : () -> ()
-  }
-  llvm.func @caller_malformed_terminator() -> i64 attributes {llvm.emit_c_interface} {
-    %0 = llvm.call @callee_malformed_terminator() : () -> i64
-    llvm.return %0 : i64
   }
 }
 

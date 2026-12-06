@@ -6,6 +6,9 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
 module {
   func.func @fdiv_scalar(%arg0: f32) -> f32 {
@@ -15,6 +18,9 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
 module {
   func.func @fmod_scalar(%arg0: f32) -> f32 {
@@ -24,6 +30,9 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
 module {
   func.func @fmul_scalar(%arg0: f32) -> f32 {
@@ -37,9 +46,21 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
 module {
   func.func @fnegate_scalar(%arg0: f32) -> f32 {
@@ -49,6 +70,9 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
 module {
   func.func @frem_scalar(%arg0: f32) -> f32 {
@@ -58,6 +82,9 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
 module {
   func.func @fsub_scalar(%arg0: f32) -> f32 {
@@ -67,6 +94,9 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
 module {
   func.func @iadd_scalar(%arg0: i32) -> i32 {
@@ -104,9 +134,21 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
 module {
   func.func @isub_borrow_scalar(%arg0: i32) -> !spirv.struct<(i32, i32)> {
@@ -120,9 +162,21 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
 module {
   func.func @dot(%arg0: vector<4xf32>, %arg1: vector<4xf32>) -> f32 {
@@ -140,9 +194,21 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
 module {
   func.func @smul_extended_scalar(%arg0: i32) -> !spirv.struct<(i32, i32)> {
@@ -156,9 +222,21 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
 module {
   func.func @umul_extended_scalar(%arg0: i32) -> !spirv.struct<(i32, i32)> {
@@ -172,9 +250,21 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
 module {
   func.func @sdiv_scalar(%arg0: i32) -> i32 {
@@ -232,5 +322,14 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+

@@ -68,17 +68,6 @@ module {
 
 // -----
 module {
-  func.func private @private(%arg0: i32, %arg1: i32) {
-    return
-  }
-  func.func @test_4_type_1.d(%arg0: i32, %arg1: i32, %arg2: i32, %arg3: memref<i32>) {
-    test.call_on_device @private(%arg0, %arg1), %arg2 {tag = "call"} : (i32, i32, i32) -> ()
-    return
-  }
-}
-
-// -----
-module {
   func.func @test_5_type_2() -> f32 {
     %cst = arith.constant {tag = "zero"} 0.000000e+00 : f32
     return %cst : f32

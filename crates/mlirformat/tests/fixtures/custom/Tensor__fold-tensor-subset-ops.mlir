@@ -194,21 +194,6 @@ module {
 
 // -----
 module {
-  func.func @parallel_insert_slice_of_insert_slice_dynamic(%arg0: tensor<12x34xf32>, %arg1: index, %arg2: index, %arg3: index, %arg4: index) -> tensor<12x34xf32> {
-    %0 = scf.forall (%arg5, %arg6) in (27, 8) shared_outs(%arg7 = %arg0) -> (tensor<12x34xf32>) {
-      %1 = "make_me_a_tensor"() : () -> tensor<?x?xf32>
-      %2 = "make_me_another_tensor"() : () -> tensor<?x?xf32>
-      %inserted_slice = tensor.insert_slice %1 into %2[%arg2, 0] [%arg3, %arg4] [1, 1] : tensor<?x?xf32> into tensor<?x?xf32>
-      scf.forall.in_parallel {
-        tensor.parallel_insert_slice %inserted_slice into %arg7[%arg1, %arg2] [%arg3, %arg4] [1, 1] : tensor<?x?xf32> into tensor<12x34xf32>
-      }
-    }
-    return %0 : tensor<12x34xf32>
-  }
-}
-
-// -----
-module {
   func.func @extract_slice_same_rank(%arg0: tensor<?x?x?x?xf32>, %arg1: index, %arg2: index, %arg3: index, %arg4: index) -> tensor<8x16x32x?xf32> {
     %extracted_slice = tensor.extract_slice %arg0[0, 1, 2, %arg1] [128, 128, 128, %arg3] [1, 1, 1, 1] : tensor<?x?x?x?xf32> to tensor<128x128x128x?xf32>
     %extracted_slice_0 = tensor.extract_slice %extracted_slice[7, 8, 9, %arg2] [8, 16, 32, %arg4] [1, 1, 1, 1] : tensor<128x128x128x?xf32> to tensor<8x16x32x?xf32>

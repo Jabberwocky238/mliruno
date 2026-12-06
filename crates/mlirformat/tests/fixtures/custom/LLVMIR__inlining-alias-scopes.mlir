@@ -1,76 +1,3 @@
-#alias_scope_domain = #llvm.alias_scope_domain<id = distinct[0]<>, description = "foo">
-#alias_scope = #llvm.alias_scope<id = distinct[1]<>, domain = #alias_scope_domain, description = "foo load">
-#alias_scope1 = #llvm.alias_scope<id = distinct[2]<>, domain = #alias_scope_domain, description = "foo store">
-module {
-  llvm.func @foo(%arg0: !llvm.ptr, %arg1: !llvm.ptr) {
-    %0 = llvm.mlir.constant(5 : i64) : i64
-    llvm.intr.experimental.noalias.scope.decl #alias_scope
-    %1 = llvm.load %arg1 {alias_scopes = [#alias_scope], alignment = 4 : i64, noalias_scopes = [#alias_scope1]} : !llvm.ptr -> f32
-    "test.one_region_op"() ({
-      %2 = llvm.getelementptr inbounds %arg0[%0] : (!llvm.ptr, i64) -> !llvm.ptr, f32
-      llvm.store %1, %2 {alias_scopes = [#alias_scope1], alignment = 4 : i64, noalias_scopes = [#alias_scope]} : f32, !llvm.ptr
-      "test.terminator"() : () -> ()
-    }) : () -> ()
-    llvm.return
-  }
-  llvm.func @clone_alias_scopes(%arg0: !llvm.ptr, %arg1: !llvm.ptr) {
-    llvm.call @foo(%arg0, %arg1) : (!llvm.ptr, !llvm.ptr) -> ()
-    llvm.return
-  }
-}
-
-// -----
-#alias_scope_domain = #llvm.alias_scope_domain<id = distinct[0]<>, description = "hello2">
-#alias_scope_domain1 = #llvm.alias_scope_domain<id = distinct[1]<>, description = "hello">
-#alias_scope = #llvm.alias_scope<id = distinct[2]<>, domain = #alias_scope_domain, description = "hello2: %a">
-#alias_scope1 = #llvm.alias_scope<id = distinct[3]<>, domain = #alias_scope_domain, description = "hello2: %b">
-#alias_scope2 = #llvm.alias_scope<id = distinct[4]<>, domain = #alias_scope_domain1, description = "hello: %a">
-module {
-  llvm.func @callee_with_metadata(%arg0: !llvm.ptr, %arg1: !llvm.ptr, %arg2: !llvm.ptr) {
-    %0 = llvm.mlir.constant(5 : i64) : i64
-    %1 = llvm.mlir.constant(8 : i64) : i64
-    %2 = llvm.mlir.constant(7 : i64) : i64
-    %3 = llvm.load %arg2 {alignment = 4 : i64, noalias_scopes = [#alias_scope, #alias_scope1]} : !llvm.ptr -> f32
-    %4 = llvm.getelementptr inbounds %arg0[%0] : (!llvm.ptr, i64) -> !llvm.ptr, f32
-    llvm.store %3, %4 {alias_scopes = [#alias_scope], alignment = 4 : i64, noalias_scopes = [#alias_scope1]} : f32, !llvm.ptr
-    %5 = llvm.getelementptr inbounds %arg1[%1] : (!llvm.ptr, i64) -> !llvm.ptr, f32
-    llvm.store %3, %5 {alias_scopes = [#alias_scope1], alignment = 4 : i64, noalias_scopes = [#alias_scope]} : f32, !llvm.ptr
-    "test.one_region_op"() ({
-      %6 = llvm.load %arg2 {alignment = 4 : i64} : !llvm.ptr -> f32
-      %7 = llvm.getelementptr inbounds %arg0[%2] : (!llvm.ptr, i64) -> !llvm.ptr, f32
-      llvm.store %6, %7 {alignment = 4 : i64} : f32, !llvm.ptr
-      "test.terminator"() : () -> ()
-    }) : () -> ()
-    llvm.return
-  }
-  llvm.func @callee_without_metadata(%arg0: !llvm.ptr, %arg1: !llvm.ptr, %arg2: !llvm.ptr) {
-    %0 = llvm.mlir.constant(5 : i64) : i64
-    %1 = llvm.mlir.constant(8 : i64) : i64
-    %2 = llvm.mlir.constant(7 : i64) : i64
-    %3 = llvm.load %arg2 {alignment = 4 : i64} : !llvm.ptr -> f32
-    %4 = llvm.getelementptr inbounds %arg0[%0] : (!llvm.ptr, i64) -> !llvm.ptr, f32
-    llvm.store %3, %4 {alignment = 4 : i64} : f32, !llvm.ptr
-    %5 = llvm.getelementptr inbounds %arg1[%1] : (!llvm.ptr, i64) -> !llvm.ptr, f32
-    llvm.store %3, %5 {alignment = 4 : i64} : f32, !llvm.ptr
-    "test.one_region_op"() ({
-      %6 = llvm.load %arg2 {alignment = 4 : i64} : !llvm.ptr -> f32
-      %7 = llvm.getelementptr inbounds %arg0[%2] : (!llvm.ptr, i64) -> !llvm.ptr, f32
-      llvm.store %6, %7 {alignment = 4 : i64} : f32, !llvm.ptr
-      "test.terminator"() : () -> ()
-    }) : () -> ()
-    llvm.return
-  }
-  llvm.func @caller(%arg0: !llvm.ptr, %arg1: !llvm.ptr, %arg2: !llvm.ptr) {
-    %0 = llvm.load %arg2 {alias_scopes = [#alias_scope2], alignment = 8 : i64} : !llvm.ptr -> !llvm.ptr
-    llvm.call @callee_with_metadata(%arg0, %arg1, %0) {noalias_scopes = [#alias_scope2]} : (!llvm.ptr, !llvm.ptr, !llvm.ptr) -> ()
-    llvm.call @callee_with_metadata(%arg1, %arg1, %arg0) {alias_scopes = [#alias_scope2]} : (!llvm.ptr, !llvm.ptr, !llvm.ptr) -> ()
-    llvm.call @callee_without_metadata(%arg0, %arg1, %0) {noalias_scopes = [#alias_scope2]} : (!llvm.ptr, !llvm.ptr, !llvm.ptr) -> ()
-    llvm.call @callee_without_metadata(%arg1, %arg1, %arg0) {alias_scopes = [#alias_scope2]} : (!llvm.ptr, !llvm.ptr, !llvm.ptr) -> ()
-    llvm.return
-  }
-}
-
-// -----
 module {
   llvm.func @foo(%arg0: !llvm.ptr {llvm.noalias}, %arg1: !llvm.ptr {llvm.noalias}) {
     %0 = llvm.mlir.constant(5 : i64) : i64
@@ -135,47 +62,6 @@ module {
 // -----
 module {
   llvm.func @random() -> i1
-  llvm.func @region_branch(%arg0: !llvm.ptr {llvm.noalias}, %arg1: !llvm.ptr {llvm.noalias}) {
-    %0 = llvm.mlir.constant(5 : i64) : i32
-    %1 = test.region_if %arg0: !llvm.ptr -> !llvm.ptr then {
-    ^bb0(%arg2: !llvm.ptr):
-      test.region_if_yield %arg0 : !llvm.ptr
-    } else {
-    ^bb0(%arg2: !llvm.ptr):
-      test.region_if_yield %arg0 : !llvm.ptr
-    } join {
-    ^bb0(%arg2: !llvm.ptr):
-      llvm.store %0, %arg2 : i32, !llvm.ptr
-      test.region_if_yield %arg0 : !llvm.ptr
-    }
-    llvm.return
-  }
-  llvm.func @region_branch_inlining(%arg0: !llvm.ptr, %arg1: !llvm.ptr, %arg2: !llvm.ptr) {
-    llvm.call @region_branch(%arg0, %arg2) : (!llvm.ptr, !llvm.ptr) -> ()
-    llvm.return
-  }
-}
-
-// -----
-module {
-  llvm.func @missing_region_branch(%arg0: !llvm.ptr {llvm.noalias}, %arg1: !llvm.ptr {llvm.noalias}) {
-    %0 = llvm.mlir.constant(5 : i64) : i32
-    "test.one_region_op"() ({
-    ^bb0(%arg2: !llvm.ptr):
-      llvm.store %0, %arg2 : i32, !llvm.ptr
-      "test.terminator"() : () -> ()
-    }) : () -> ()
-    llvm.return
-  }
-  llvm.func @missing_region_branch_inlining(%arg0: !llvm.ptr, %arg1: !llvm.ptr, %arg2: !llvm.ptr) {
-    llvm.call @missing_region_branch(%arg0, %arg2) : (!llvm.ptr, !llvm.ptr) -> ()
-    llvm.return
-  }
-}
-
-// -----
-module {
-  llvm.func @random() -> i1
   llvm.func @block_arg(%arg0: !llvm.ptr {llvm.noalias}, %arg1: !llvm.ptr {llvm.noalias}) {
     %0 = llvm.mlir.constant(5 : i64) : i32
     %1 = llvm.mlir.constant(1 : i64) : i64
@@ -228,23 +114,6 @@ module {
   }
   llvm.func @bar(%arg0: !llvm.ptr, %arg1: !llvm.ptr, %arg2: !llvm.ptr) {
     llvm.call @supported_operations(%arg0, %arg2) : (!llvm.ptr, !llvm.ptr) -> ()
-    llvm.return
-  }
-}
-
-// -----
-module {
-  llvm.func @foo(i32)
-  llvm.func @region(%arg0: !llvm.ptr {llvm.noalias}) {
-    "test.one_region_op"() ({
-      %0 = llvm.load %arg0 : !llvm.ptr -> i32
-      llvm.call @foo(%0) : (i32) -> ()
-      "test.terminator"() : () -> ()
-    }) : () -> ()
-    llvm.return
-  }
-  llvm.func @noalias_with_region(%arg0: !llvm.ptr) {
-    llvm.call @region(%arg0) : (!llvm.ptr) -> ()
     llvm.return
   }
 }

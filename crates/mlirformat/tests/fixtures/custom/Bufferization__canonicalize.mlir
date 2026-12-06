@@ -63,16 +63,6 @@ module {
 
 // -----
 module {
-  func.func @clone_before_dealloc(%arg0: memref<?xf32>) -> memref<?xf32> {
-    %0 = bufferization.clone %arg0 : memref<?xf32> to memref<?xf32>
-    "use"(%0) : (memref<?xf32>) -> ()
-    memref.dealloc %0 : memref<?xf32>
-    return %arg0 : memref<?xf32>
-  }
-}
-
-// -----
-module {
   func.func @clone_after_cast(%arg0: memref<?xf32>) -> memref<32xf32> {
     %cast = memref.cast %arg0 : memref<?xf32> to memref<32xf32>
     %0 = bufferization.clone %cast : memref<32xf32> to memref<32xf32>
@@ -95,56 +85,6 @@ module {
     %0 = bufferization.clone %arg0 : memref<32xf32, strided<[2]>> to memref<32xf32>
     memref.dealloc %arg0 : memref<32xf32, strided<[2]>>
     return %0 : memref<32xf32>
-  }
-}
-
-// -----
-module {
-  func.func @alias_is_freed(%arg0: memref<?xf32>) {
-    %cast = memref.cast %arg0 : memref<?xf32> to memref<32xf32>
-    %0 = bufferization.clone %cast : memref<32xf32> to memref<32xf32>
-    memref.dealloc %arg0 : memref<?xf32>
-    "use"(%0) : (memref<32xf32>) -> ()
-    memref.dealloc %0 : memref<32xf32>
-    return
-  }
-}
-
-// -----
-module {
-  func.func @clone_multiple_dealloc_of_source(%arg0: memref<?xf32>) -> memref<?xf32> {
-    %0 = bufferization.clone %arg0 : memref<?xf32> to memref<?xf32>
-    "if_else"() ({
-      memref.dealloc %arg0 : memref<?xf32>
-    }, {
-      memref.dealloc %arg0 : memref<?xf32>
-    }) : () -> ()
-    return %0 : memref<?xf32>
-  }
-}
-
-// -----
-module {
-  func.func @clone_multiple_dealloc_of_clone(%arg0: memref<?xf32>) -> memref<?xf32> {
-    %0 = bufferization.clone %arg0 : memref<?xf32> to memref<?xf32>
-    "use"(%0) : (memref<?xf32>) -> ()
-    "if_else"() ({
-      memref.dealloc %0 : memref<?xf32>
-    }, {
-      memref.dealloc %0 : memref<?xf32>
-    }) : () -> ()
-    return %arg0 : memref<?xf32>
-  }
-}
-
-// -----
-module {
-  func.func @clone_and_realloc(%arg0: memref<?xf32>) {
-    %0 = bufferization.clone %arg0 : memref<?xf32> to memref<32xf32>
-    "use"(%0) : (memref<32xf32>) -> ()
-    %1 = memref.realloc %0 : memref<32xf32> to memref<64xf32>
-    memref.dealloc %1 : memref<64xf32>
-    return
   }
 }
 

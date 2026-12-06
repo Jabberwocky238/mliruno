@@ -479,37 +479,6 @@ module {
 
 // -----
 module {
-  func.func @nested_isolated_region() {
-    builtin.module {
-      func.func @isolated_op() {
-        %c1_i32 = arith.constant 1 : i32
-        %0 = arith.addi %c1_i32, %c1_i32 : i32
-        "foo.yield"(%0) : (i32) -> ()
-      }
-    }
-    "foo.unknown_region"() ({
-      %c1_i32 = arith.constant 1 : i32
-      %0 = arith.addi %c1_i32, %c1_i32 : i32
-      "foo.yield"(%0) : (i32) -> ()
-    }) : () -> ()
-    return
-  }
-}
-
-// -----
-module {
-  func.func @custom_insertion_position() {
-    "test.one_region_op"() ({
-      %c1_i32 = arith.constant 1 : i32
-      %0 = arith.addi %c1_i32, %c1_i32 : i32
-      "foo.yield"(%0) : (i32) -> ()
-    }) : () -> ()
-    return
-  }
-}
-
-// -----
-module {
   func.func @subview_scalar_fold(%arg0: memref<f32>) -> memref<f32> {
     %subview = memref.subview %arg0[] [] [] : memref<f32> to memref<f32>
     return %subview : memref<f32>

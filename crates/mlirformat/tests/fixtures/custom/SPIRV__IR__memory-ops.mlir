@@ -31,16 +31,49 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
 module {
   func.func @simple_load() {
@@ -95,17 +128,53 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
 module {
   spirv.module Logical GLSL450 {
@@ -150,14 +219,41 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
 module {
   spirv.module Logical GLSL450 {
@@ -221,7 +317,13 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
 module {
   func.func @variable_ptr_array_physical_buffer() {
@@ -232,17 +334,53 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
 module {
   func.func @copy_memory_print_maa() {

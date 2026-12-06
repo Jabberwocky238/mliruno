@@ -132,23 +132,6 @@ module {
 
 // -----
 module {
-  func.func @matmul_dynamic_pack_size(%arg0: tensor<?x?xf32>, %arg1: tensor<?x?xf32>, %arg2: tensor<?x?xf32>) -> tensor<?x?xf32> {
-    %0 = "some_tile_size"() : () -> index
-    %1 = linalg.matmul ins(%arg0, %arg1 : tensor<?x?xf32>, tensor<?x?xf32>) outs(%arg2 : tensor<?x?xf32>) -> tensor<?x?xf32>
-    return %1 : tensor<?x?xf32>
-  }
-  module attributes {transform.with_named_sequence} {
-    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
-      %0 = transform.structured.match ops{["linalg.matmul"]} in %arg0 : (!transform.any_op) -> !transform.any_op
-      %1 = transform.structured.match ops{["some_tile_size"]} in %arg0 : (!transform.any_op) -> !transform.any_op
-      %2 = transform.structured.pack %0 packed_sizes = [0, %1, %1] : (!transform.any_op, !transform.any_op, !transform.any_op) -> !transform.op<"linalg.generic">
-      transform.yield 
-    }
-  }
-}
-
-// -----
-module {
   func.func @no_padding_on_packs(%arg0: tensor<32x32xf32>, %arg1: tensor<32x32xf32>, %arg2: tensor<32x32xf32>) -> tensor<32x32xf32> {
     %0 = linalg.matmul ins(%arg0, %arg1 : tensor<32x32xf32>, tensor<32x32xf32>) outs(%arg2 : tensor<32x32xf32>) -> tensor<32x32xf32>
     return %0 : tensor<32x32xf32>

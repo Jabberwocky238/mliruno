@@ -47,24 +47,3 @@ module {
   }
 }
 
-// -----
-module {
-  func.func @parallel_insert_slice_to_copy(%arg0: tensor<?x?xf32>, %arg1: index, %arg2: index) {
-    %0 = scf.forall (%arg3, %arg4) in (27, 8) shared_outs(%arg5 = %arg0) -> (tensor<?x?xf32>) {
-      %1 = "make_me_a_tensor"() : () -> tensor<?x?xf32>
-      scf.forall.in_parallel {
-        tensor.parallel_insert_slice %1 into %arg5[0, 0] [%arg1, %arg2] [1, 1] : tensor<?x?xf32> into tensor<?x?xf32>
-      }
-    }
-    return
-  }
-  module attributes {transform.with_named_sequence} {
-    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
-      %0 = transform.structured.match ops{["tensor.parallel_insert_slice"]} in %arg0 : (!transform.any_op) -> !transform.any_op
-      %1 = transform.structured.insert_slice_to_copy %0 : (!transform.any_op) -> !transform.any_op
-      %2 = transform.cast %1 : !transform.any_op to !transform.op<"linalg.copy">
-      transform.yield 
-    }
-  }
-}
-

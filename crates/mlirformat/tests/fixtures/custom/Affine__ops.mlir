@@ -1,19 +1,3 @@
-#set = affine_set<() : (0 == 0)>
-module {
-  func.func @empty() {
-    affine.for %arg0 = 0 to 10 {
-    } {some_attr = true}
-    affine.if #set() {
-    } {some_attr = true}
-    affine.if #set() {
-    } else {
-      "foo"() : () -> ()
-    } {some_attr = true}
-    return
-  }
-}
-
-// -----
 module {
   func.func @affine.yield() {
     affine.for %arg0 = 0 to 10 {
@@ -42,59 +26,6 @@ module {
     %3 = affine.max #map3()
     return
   }
-}
-
-// -----
-module {
-  func.func @valid_symbols(%arg0: index, %arg1: index, %arg2: index) {
-    %c1 = arith.constant 1 : index
-    %c0 = arith.constant 0 : index
-    %alloc = memref.alloc(%arg0, %arg1) : memref<?x?xf32>
-    affine.for %arg3 = 0 to %arg2 step 768 {
-      %dim = memref.dim %alloc, %c1 : memref<?x?xf32>
-      affine.for %arg4 = 0 to %dim step 264 {
-        %dim_0 = memref.dim %alloc, %c0 : memref<?x?xf32>
-        %subview = memref.subview %alloc[%c0, %c0] [%dim_0, %arg4] [%c1, %c1] : memref<?x?xf32> to memref<?x?xf32, strided<[?, ?], offset: ?>>
-        %dim_1 = memref.dim %subview, %c0 : memref<?x?xf32, strided<[?, ?], offset: ?>>
-        affine.for %arg5 = 0 to %dim_1 step 768 {
-          "foo"() : () -> ()
-        }
-      }
-    }
-    return
-  }
-}
-
-// -----
-module {
-  func.func @valid_symbol_affine_scope(%arg0: index, %arg1: memref<?xf32>) {
-    test.affine_scope {
-      %c1 = arith.constant 1 : index
-      %0 = arith.subi %arg0, %c1 : index
-      affine.for %arg2 = %0 to %arg0 {
-        %1 = arith.subi %0, %arg2 : index
-        test.affine_scope {
-          affine.for %arg3 = %1 to %arg0 {
-            %2 = affine.load %arg1[%arg0 - 1] : memref<?xf32>
-            affine.store %2, %arg1[%arg0 - 1] : memref<?xf32>
-          }
-          "terminate"() : () -> ()
-        }
-      }
-      "terminate"() : () -> ()
-    }
-    return
-  }
-}
-
-// -----
-module {
-  %0 = "test.foo"() : () -> index
-  "test.func"() ({
-  ^bb0(%arg0: memref<?xf32>):
-    %1 = affine.load %arg0[%0] : memref<?xf32>
-    "terminate"() : () -> ()
-  }) : () -> ()
 }
 
 // -----

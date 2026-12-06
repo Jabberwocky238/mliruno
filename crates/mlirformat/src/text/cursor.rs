@@ -1,0 +1,913 @@
+//! 读 IR 文字到 [`SsaCfg`]：解析游标 [`Cursor`]。
+//!
+//! 每个 op 都必须落到已注册的 op 结构体：custom 形式经结构体的 [`IRParse`](crate::IRParse) 读出、
+//! 再经 `Op::state` 写回成 `Operation`；通用格式读成 `Operation` 后也必须能转成已注册的结构体，否则是解析错误。
+//!
+//! 基础读取与类型 / 属性的解析借鉴旧 mliruno mlirformat 的 `parse.rs`。别名定义、`{-# .. #-}`、`loc(..)`、
+//! 方言类型 / 属性的 body 都按原文保存，打印时原样写回。
+
+use alloc::boxed::Box;
+use alloc::collections::BTreeMap;
+use alloc::format;
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
+
+use mlircontext::{Attribute, BlockId, Dim, Extended, FloatKind, FunctionType, NamedAttr, OpId, RegionId, Shaped, ShapedKind, Signedness, Str, Type, ValueId};
+use smallvec::SmallVec;
+
+use mlircontext::{Context, OperationState};
+
+use crate::{At, Def, Dialects, ParseError, Resource, SsaCfg};
+
+type R<T> = Result<T, ParseError>;
+
+/// 读入一个 region 时可见的名字：它的值、块标签，以及先用后定义的值。
+#[derive(Default)]
+struct Scope<'a> {
+    /// `%x`（多结果为一组：`%x#1`）
+    values: BTreeMap<Str<'a>, SmallVec<[ValueId; 1]>>,
+    /// 定义之前就用到的 `%x#k`：它的占位值
+    forward: Vec<(Str<'a>, u32, ValueId)>,
+    /// region 的 `^bb`，首次出现时建立（后继可能先于块本身出现）
+    blocks: BTreeMap<Str<'a>, BlockId>,
+    /// 隔离的 region（custom 形式下 `IsolatedFromAbove` 的 op）：看不到外层的名字
+    isolated: bool,
+}
+
+/// 读整段文本（一个模块，或隐式模块里的若干 op）；所有 op 都必须属于 `dialects` 中已注册的方言。
+pub fn parse<'a>(dialects: &Dialects, ctx: &Context, src: &'a str) -> Result<SsaCfg<'a>, ParseError> {
+    let mut ssa = SsaCfg::new();
+    let mut p = Cursor::new(dialects, src);
+    p.module(ctx, &mut ssa)?;
+    p.ws();
+    if p.pos != src.len() {
+        return p.err("unexpected trailing input");
+    }
+    p.close_scope(&mut ssa)?;
+    Ok(ssa)
+}
+
+/// 正在读的 op 的状态：它读到的 region（建 op 后接到它身上）、其中 op 的默认方言、region 是否隔离
+struct Frame<'s> {
+    regions: Vec<RegionId>,
+    default_dialect: &'s str,
+    isolated: bool,
+    results: usize,
+}
+
+/// 解析游标：文本位置、名字作用域、正在读的 op。op 的 [`IRParse`](crate::IRParse) 用它读自己的 custom 形式。
+pub struct Cursor<'s, 'a> {
+    src: &'a str,
+    pos: usize,
+    dialects: &'s Dialects,
+    scopes: Vec<Scope<'a>>,
+    frames: Vec<Frame<'s>>,
+    /// 各层 region 中 op 的默认方言
+    namespaces: Vec<&'s str>,
+}
+
+#[inline]
+fn is_id(c: u8) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, b'_' | b'$' | b'.')
+}
+
+#[inline]
+fn is_suffix(c: u8) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, b'_' | b'$' | b'.' | b'-')
+}
+
+#[inline]
+fn closer(c: u8) -> u8 {
+    match c {
+        b'<' => b'>',
+        b'(' => b')',
+        b'[' => b']',
+        _ => b'}',
+    }
+}
+
+impl<'s, 'a> Cursor<'s, 'a> {
+    fn new(dialects: &'s Dialects, src: &'a str) -> Self {
+        Self { src, pos: 0, dialects, scopes: vec![Scope::default()], frames: Vec::new(), namespaces: Vec::new() }
+    }
+
+    // ---- 基础读取 ----
+
+    #[inline]
+    pub fn err<T>(&self, msg: impl Into<String>) -> R<T> {
+        Err(ParseError::new(self.pos, msg))
+    }
+
+    #[inline]
+    pub fn peek(&self) -> Option<u8> {
+        self.src.as_bytes().get(self.pos).copied()
+    }
+
+    #[inline]
+    fn peek_at(&self, k: usize) -> Option<u8> {
+        self.src.as_bytes().get(self.pos + k).copied()
+    }
+
+    #[inline]
+    fn rest(&self) -> &'a str {
+        &self.src[self.pos..]
+    }
+
+    #[inline]
+    fn since(&self, start: usize) -> &'a str {
+        &self.src[start..self.pos]
+    }
+
+    pub fn ws(&mut self) {
+        loop {
+            match self.peek() {
+                Some(c) if c.is_ascii_whitespace() => self.pos += 1,
+                Some(b'/') if self.peek_at(1) == Some(b'/') => {
+                    self.pos = self.rest().find('\n').map_or(self.src.len(), |i| self.pos + i);
+                }
+                _ => break,
+            }
+        }
+    }
+
+    pub fn eat(&mut self, s: &str) -> bool {
+        self.ws();
+        let hit = self.rest().starts_with(s);
+        if hit {
+            self.pos += s.len();
+        }
+        hit
+    }
+
+    pub fn eat_kw(&mut self, kw: &str) -> bool {
+        self.ws();
+        let hit = self.rest().starts_with(kw) && !self.rest().as_bytes().get(kw.len()).is_some_and(|&c| is_suffix(c));
+        if hit {
+            self.pos += kw.len();
+        }
+        hit
+    }
+
+    pub fn expect(&mut self, s: &str) -> R<()> {
+        if self.eat(s) { Ok(()) } else { self.err(format!("expected `{s}`")) }
+    }
+
+    #[inline]
+    pub fn at(&mut self, c: u8) -> bool {
+        self.ws();
+        // `{-#` 开始文件元数据，不是 region 或字典
+        self.peek() == Some(c) && !(c == b'{' && self.rest().starts_with("{-#"))
+    }
+
+    fn take_while(&mut self, f: impl Fn(u8) -> bool) -> &'a str {
+        let start = self.pos;
+        while self.peek().is_some_and(&f) {
+            self.pos += 1;
+        }
+        self.since(start)
+    }
+
+    fn nonempty(&mut self, what: &str, f: impl Fn(u8) -> bool) -> R<&'a str> {
+        match self.take_while(f) {
+            "" => self.err(format!("expected {what}")),
+            s => Ok(s),
+        }
+    }
+
+    pub fn number<T: core::str::FromStr>(&mut self) -> R<T> {
+        self.ws();
+        let s = self.nonempty("integer", |c| c.is_ascii_digit())?;
+        s.parse().or_else(|_| self.err("integer out of range"))
+    }
+
+    pub fn ident(&mut self) -> R<&'a str> {
+        self.ws();
+        match self.peek() {
+            Some(c) if c.is_ascii_alphabetic() || c == b'_' => Ok(self.take_while(is_id)),
+            _ => self.err("expected identifier"),
+        }
+    }
+
+    fn sigil(&mut self, c: char) -> R<&'a str> {
+        self.expect(c.encode_utf8(&mut [0; 4]))?;
+        if self.peek() == Some(b'"') {
+            return self.skip_string();
+        }
+        self.nonempty("name", is_suffix)
+    }
+
+    fn skip_string(&mut self) -> R<&'a str> {
+        let start = self.pos;
+        self.pos += 1;
+        loop {
+            match self.peek() {
+                None => return self.err("unterminated string"),
+                Some(b'\\') => self.pos += 2,
+                Some(b'"') => break self.pos += 1,
+                _ => self.pos += 1,
+            }
+        }
+        Ok(self.since(start))
+    }
+
+    /// 字符串字面量，不含引号（转义保持原样）
+    pub fn string(&mut self) -> R<&'a str> {
+        if !self.at(b'"') {
+            return self.err("expected string");
+        }
+        self.skip_string().map(|s| &s[1..s.len() - 1])
+    }
+
+    /// 一个配平的括号组 `<..>` / `(..)` / `[..]` / `{..}`，按原文返回
+    fn group(&mut self) -> R<&'a str> {
+        let start = self.pos;
+        let mut stack = Vec::new();
+        loop {
+            let Some(c) = self.peek() else { return self.err("unbalanced group") };
+            match c {
+                b'"' => drop(self.skip_string()?),
+                b'-' if self.peek_at(1) == Some(b'>') => self.pos += 2,
+                b'<' if self.peek_at(1) == Some(b'=') => self.pos += 2,
+                b'<' | b'(' | b'[' | b'{' => {
+                    stack.push(closer(c));
+                    self.pos += 1;
+                }
+                b'>' | b')' | b']' | b'}' if stack.last() == Some(&c) => {
+                    stack.pop();
+                    self.pos += 1;
+                    if stack.is_empty() {
+                        return Ok(self.since(start));
+                    }
+                }
+                b'>' => self.pos += 1,
+                b')' | b']' | b'}' => return self.err("mismatched delimiter"),
+                _ => self.pos += 1,
+            }
+        }
+    }
+
+    fn at_group(&mut self) -> bool {
+        self.ws();
+        matches!(self.peek(), Some(b'<' | b'(' | b'['))
+    }
+
+    fn groups(&mut self) -> R<&'a str> {
+        let start = self.pos;
+        while matches!(self.peek(), Some(b'<' | b'(' | b'[' | b'{')) {
+            self.group()?;
+        }
+        Ok(self.since(start))
+    }
+
+    pub fn list<T>(&mut self, close: &str, mut f: impl FnMut(&mut Self) -> R<T>) -> R<Vec<T>> {
+        let mut out = Vec::new();
+        if self.eat(close) {
+            return Ok(out);
+        }
+        loop {
+            out.push(f(self)?);
+            if !self.eat(",") {
+                self.expect(close)?;
+                return Ok(out);
+            }
+        }
+    }
+
+    pub fn opt_list<T>(&mut self, open: &str, close: &str, f: impl FnMut(&mut Self) -> R<T>) -> R<Vec<T>> {
+        if self.eat(open) { self.list(close, f) } else { Ok(Vec::new()) }
+    }
+
+    pub fn opt_loc(&mut self) -> R<Option<Str<'a>>> {
+        let save = self.pos;
+        if self.eat_kw("loc") && self.peek() == Some(b'(') {
+            let g = self.group()?;
+            return Ok(Some(Str::from(&g[1..g.len() - 1])));
+        }
+        self.pos = save;
+        Ok(None)
+    }
+
+    fn opt_ty(&mut self) -> R<Option<Type<'a>>> {
+        let save = self.pos;
+        if self.eat(":") && self.peek() != Some(b':') {
+            return self.ty().map(Some);
+        }
+        self.pos = save;
+        Ok(None)
+    }
+
+    // ---- 类型 ----
+
+    /// 方言类型 / 属性（或别名引用）：`!name<body>`、`#name<body>`，body 按原文保存
+    fn extended(&mut self, sigil: char) -> R<Extended<'a>> {
+        let name = self.sigil(sigil)?;
+        let body = (self.peek() == Some(b'<')).then(|| self.group()).transpose()?;
+        Ok(Extended { name: name.into(), body: body.map(Str::from), params: Vec::new() })
+    }
+
+    pub fn ty(&mut self) -> R<Type<'a>> {
+        self.ws();
+        match self.peek() {
+            Some(b'(') => self.fn_ty().map(|f| Type::Function(f.into())),
+            Some(b'!') => self.extended('!').map(|e| Type::Extended(Box::new(e))),
+            _ => self.keyword_ty(),
+        }
+    }
+
+    fn keyword_ty(&mut self) -> R<Type<'a>> {
+        let start = self.pos;
+        let id = self.ident()?;
+        Ok(match id {
+            "index" => Type::Index,
+            "none" => Type::NoneType,
+            "token" => Type::Token,
+            "complex" => {
+                self.expect("<")?;
+                let t = self.ty()?;
+                self.expect(">")?;
+                Type::Complex(Box::new(t))
+            }
+            "tuple" => {
+                self.expect("<")?;
+                Type::Tuple(self.list(">", Self::ty)?.into())
+            }
+            _ => {
+                if let Ok(kind) = ShapedKind::try_from(id) {
+                    return self.shaped(kind).map(|s| Type::Shaped(s.into()));
+                }
+                if let Ok(k) = FloatKind::try_from(id) {
+                    return Ok(Type::Float(k));
+                }
+                let split = id.find(|c: char| c.is_ascii_digit()).unwrap_or(id.len());
+                match (Signedness::try_from(&id[..split]), id[split..].parse()) {
+                    (Ok(signedness), Ok(width)) => Type::Integer { signedness, width },
+                    _ => {
+                        self.pos = start;
+                        return self.err(format!("unknown type `{id}`"));
+                    }
+                }
+            }
+        })
+    }
+
+    fn shaped(&mut self, kind: ShapedKind) -> R<Shaped<'a>> {
+        self.expect("<")?;
+        let shape = if self.eat("*") {
+            self.expect("x")?;
+            None
+        } else {
+            Some(self.dims()?)
+        };
+        let elem = Box::new(self.ty()?);
+        let mut extras = Vec::new();
+        while self.eat(",") {
+            extras.push(self.attr()?);
+        }
+        self.expect(">")?;
+        Ok(Shaped { kind, shape, elem, extras })
+    }
+
+    fn dims(&mut self) -> R<Vec<Dim>> {
+        let mut dims = Vec::new();
+        loop {
+            self.ws();
+            let save = self.pos;
+            let dim = match self.peek() {
+                Some(b'?') => {
+                    self.pos += 1;
+                    Dim::Dynamic
+                }
+                Some(b'[') => {
+                    self.pos += 1;
+                    let n = self.number()?;
+                    self.expect("]")?;
+                    Dim::Scalable(n)
+                }
+                Some(c) if c.is_ascii_digit() => Dim::Static(self.number()?),
+                _ => return Ok(dims),
+            };
+            if !self.eat("x") {
+                self.pos = save;
+                return Ok(dims);
+            }
+            dims.push(dim);
+        }
+    }
+
+    pub fn fn_ty(&mut self) -> R<FunctionType<'a>> {
+        self.expect("(")?;
+        let inputs = self.list(")", Self::ty)?;
+        self.expect("->")?;
+        let results = if self.eat("(") { self.list(")", Self::ty)? } else { vec![self.ty()?] };
+        Ok(FunctionType { inputs, results })
+    }
+
+    // ---- 属性 ----
+
+    pub fn attr(&mut self) -> R<Attribute<'a>> {
+        self.ws();
+        let Some(c) = self.peek() else { return self.err("expected attribute") };
+        Ok(match c {
+            b'[' => {
+                self.pos += 1;
+                Attribute::Array(self.list("]", Self::attr)?)
+            }
+            b'{' => Attribute::Dict(self.dict()?),
+            b'"' => Attribute::Str { lit: self.string()?.into(), ty: self.opt_ty()? },
+            b'@' => Attribute::SymbolRef(self.symbol_ref()?),
+            b'#' => {
+                let ext = self.extended('#')?;
+                Attribute::Extended { ext: Box::new(ext), ty: self.opt_ty()? }
+            }
+            b'-' | b'+' | b'0'..=b'9' => self.number_attr()?,
+            b'!' | b'(' => Attribute::Type(self.ty()?),
+            _ => self.keyword_attr()?,
+        })
+    }
+
+    fn keyword_attr(&mut self) -> R<Attribute<'a>> {
+        let start = self.pos;
+        Ok(match self.ident()? {
+            "true" => Attribute::Bool(true),
+            "false" => Attribute::Bool(false),
+            "unit" => Attribute::Unit,
+            "array" if self.peek() == Some(b'<') => {
+                self.pos += 1;
+                let ty = self.ty()?;
+                let values = if self.eat(":") {
+                    self.list(">", |p| {
+                        p.ws();
+                        p.nonempty("array element", |c| is_id(c) || matches!(c, b'-' | b'+')).map(Str::from)
+                    })?
+                } else {
+                    self.expect(">")?;
+                    Vec::new()
+                };
+                Attribute::DenseArray { ty, values: values.into() }
+            }
+            name @ ("dense" | "dense_resource" | "sparse" | "opaque" | "affine_map" | "affine_set" | "strided" | "distinct" | "loc")
+                if self.at_group() =>
+            {
+                let body: Str<'a> = match name {
+                    "affine_map" | "affine_set" => self.group()?.into(),
+                    _ => self.groups()?.into(),
+                };
+                let typed = matches!(name, "dense" | "dense_resource" | "sparse" | "opaque");
+                let ty = if typed { self.opt_ty()? } else { None };
+                Attribute::Builtin { name: name.into(), body, ty }
+            }
+            _ => {
+                self.pos = start;
+                Attribute::Type(self.ty()?)
+            }
+        })
+    }
+
+    fn number_attr(&mut self) -> R<Attribute<'a>> {
+        let start = self.pos;
+        if matches!(self.peek(), Some(b'-' | b'+')) {
+            self.pos += 1;
+        }
+        let float = if self.rest().starts_with("0x") {
+            self.pos += 2;
+            self.nonempty("hex digits", |c| c.is_ascii_hexdigit())?;
+            false
+        } else {
+            self.nonempty("digits", |c| c.is_ascii_digit())?;
+            let float = self.peek() == Some(b'.');
+            if float {
+                self.pos += 1;
+                self.take_while(|c| c.is_ascii_digit());
+                if matches!(self.peek(), Some(b'e' | b'E')) {
+                    self.pos += 1;
+                    if matches!(self.peek(), Some(b'-' | b'+')) {
+                        self.pos += 1;
+                    }
+                    self.nonempty("exponent", |c| c.is_ascii_digit())?;
+                }
+            }
+            float
+        };
+        let lit = Str::from(self.since(start));
+        let ty = self.opt_ty()?;
+        Ok(if float { Attribute::Float { lit, ty } } else { Attribute::Int { lit, ty } })
+    }
+
+    pub fn symbol(&mut self) -> R<&'a str> {
+        self.expect("@")?;
+        if self.peek() == Some(b'"') { self.skip_string() } else { self.nonempty("symbol", is_suffix) }
+    }
+
+    fn symbol_ref(&mut self) -> R<Vec<Str<'a>>> {
+        let mut out = vec![self.symbol()?.into()];
+        while self.rest().starts_with("::") {
+            self.pos += 2;
+            out.push(self.symbol()?.into());
+        }
+        Ok(out)
+    }
+
+    pub fn dict(&mut self) -> R<Vec<NamedAttr<'a>>> {
+        self.expect("{")?;
+        self.list("}", |p| {
+            p.ws();
+            let name = if p.peek() == Some(b'"') { p.skip_string()? } else { p.ident()? };
+            let value = if p.eat("=") { Some(p.attr()?) } else { None };
+            Ok(NamedAttr { name: name.into(), value })
+        })
+    }
+
+    // ---- 模块、op、region、block ----
+
+    /// 别名、元数据与顶层 op（放进 SsaCfg 的顶层 block）
+    fn module(&mut self, ctx: &Context, ssa: &mut SsaCfg<'a>) -> R<()> {
+        loop {
+            self.ws();
+            match self.peek() {
+                None => return Ok(()),
+                Some(c @ (b'#' | b'!')) => {
+                    let start = self.pos;
+                    self.sigil(char::from(c))?;
+                    let name = self.since(start);
+                    self.expect("=")?;
+                    self.ws();
+                    let at = self.pos;
+                    if c == b'#' {
+                        self.attr()?;
+                    } else {
+                        self.ty()?;
+                    }
+                    let value = self.since(at);
+                    ssa.add_alias(name.into(), value.into());
+                }
+                Some(b'{') if self.rest().starts_with("{-#") => {
+                    self.pos += 3;
+                    let Some(end) = self.rest().find("#-}") else {
+                        return self.err("unterminated `{-#`");
+                    };
+                    let body = Str::from(&self.rest()[..end]);
+                    self.pos += end + 3;
+                    ssa.set_resource(Resource { dialect: Str::from(""), key: Str::from(""), value: body });
+                }
+                Some(_) => {
+                    let op = self.op(ctx, ssa)?;
+                    let top = ssa.top();
+                    ssa.insert(op, At::End(top));
+                }
+            }
+        }
+    }
+
+    /// 一个 op（建在 SsaCfg 中、不在任何 block 里），结果按书写的名字定义
+    fn op(&mut self, ctx: &Context, ssa: &mut SsaCfg<'a>) -> R<OpId> {
+        let mut results = SmallVec::<[(Str<'a>, u32); 2]>::new();
+        if self.at(b'%') {
+            loop {
+                let name: Str<'a> = self.sigil('%')?.into();
+                let count = if self.peek() == Some(b':') && self.peek_at(1).is_some_and(|c| c.is_ascii_digit()) {
+                    self.pos += 1;
+                    self.number()?
+                } else {
+                    1
+                };
+                results.push((name, count));
+                if !self.eat(",") {
+                    break;
+                }
+            }
+            self.expect("=")?;
+        }
+        let named: u32 = results.iter().map(|r| r.1).sum();
+        let id = if self.at(b'"') { self.generic(ctx, ssa)? } else { self.custom(ctx, ssa, named as usize)? };
+        let n = ssa.results(id).len();
+        if named != 0 && named as usize != n {
+            return self.err(format!("`{}`: {named} result names, {n} results", ssa.name(id)));
+        }
+        let values = ssa.results(id).to_vec();
+        let mut at = 0usize;
+        for (name, count) in results {
+            let k = count as usize;
+            self.define(ssa, name, &values[at..at + k])?;
+            at += k;
+        }
+        Ok(id)
+    }
+
+    /// 通用格式 `"name"(..)`：读成 `Operation`，再确认它能转成已注册的 op 结构体
+    fn generic(&mut self, ctx: &Context, ssa: &mut SsaCfg<'a>) -> R<OpId> {
+        let name: &'a str = self.string()?;
+        let Some(entry) = self.dialects.lookup(name) else {
+            return self.err(format!("unregistered op `{name}`"));
+        };
+        self.expect("(")?;
+        let operands = self.list(")", |p| p.value(ssa))?;
+        let successors = self.opt_list("[", "]", |p| p.successor(ssa))?;
+        let props = if self.eat("<") {
+            let a = self.attr()?;
+            self.expect(">")?;
+            Some(a)
+        } else {
+            None
+        };
+        // 通用格式的 region 不隔离名字
+        self.frames.push(Frame { regions: Vec::new(), default_dialect: "", isolated: false, results: 0 });
+        let read = if self.at(b'(') && self.rest()[1..].trim_start().starts_with('{') {
+            self.expect("(").and_then(|()| self.list(")", |p| p.region(ctx, ssa)))
+        } else {
+            Ok(Vec::new())
+        };
+        self.frames.pop();
+        let regions = read?;
+        let attrs = if self.at(b'{') { self.dict()? } else { Vec::new() };
+        self.expect(":")?;
+        let ty = self.fn_ty()?;
+        let loc = self.opt_loc()?;
+        if operands.len() != ty.inputs.len() {
+            return self.err(format!("`{name}`: {} operands, {} operand types", operands.len(), ty.inputs.len()));
+        }
+        for (v, t) in operands.iter().zip(&ty.inputs) {
+            self.typed(ssa, *v, t.clone());
+        }
+        let state = OperationState { operands: vec![operands], results: vec![ty.results], successors: vec![successors], regions: vec![regions.len() as u32], props, attrs, loc };
+        let id = Self::build(ssa, Str::from(name), state, regions);
+        if !entry.accepts(ssa.op(id)) {
+            return self.err(format!("`{name}`: not a valid `{name}`"));
+        }
+        let _ = ctx;
+        Ok(id)
+    }
+
+    /// custom 形式：按 op 名找到已注册的结构体，由它的 `IRParse` 读出，再写回成 op
+    fn custom(&mut self, ctx: &Context, ssa: &mut SsaCfg<'a>, results: usize) -> R<OpId> {
+        let start = self.pos;
+        let word = self.ident()?;
+        let ns = self.namespaces.last().copied().unwrap_or("");
+        let full: String = if word.contains('.') && self.dialects.lookup(word).is_some() {
+            String::from(word)
+        } else if !ns.is_empty() && self.dialects.lookup(&format!("{ns}.{word}")).is_some() {
+            format!("{ns}.{word}")
+        } else if self.dialects.lookup(&format!("builtin.{word}")).is_some() {
+            format!("builtin.{word}")
+        } else {
+            self.pos = start;
+            return self.err(format!("unregistered op `{word}`"));
+        };
+        let dialects: &'s Dialects = self.dialects;
+        let entry = dialects.lookup(&full).expect("found above");
+        self.frames.push(Frame { regions: Vec::new(), default_dialect: entry.default_dialect(), isolated: entry.isolated(), results });
+        let read = entry.parse(ctx, ssa, self);
+        let frame = self.frames.pop().expect("a frame");
+        let mut state = read?;
+        if state.loc.is_none() {
+            state.loc = self.opt_loc()?;
+        }
+        Ok(Self::build(ssa, Str::from(full), state, frame.regions))
+    }
+
+    /// 按 `state` 建 op，把读到的 region 接上
+    fn build(ssa: &mut SsaCfg<'a>, name: Str<'a>, state: OperationState<'a>, regions: Vec<RegionId>) -> OpId {
+        let id = ssa.create(name, state);
+        for (into, read) in ssa.regions(id).to_vec().into_iter().zip(regions) {
+            ssa.splice_region(read, into, 0);
+            ssa.drop_region(read);
+        }
+        id
+    }
+
+    /// 在当前作用域定义 `%name`，并把之前的占位替换成它
+    fn define(&mut self, ssa: &mut SsaCfg<'a>, name: Str<'a>, values: &[ValueId]) -> R<()> {
+        let scope = self.scopes.last_mut().expect("a scope");
+        if scope.values.contains_key(&name) {
+            return self.err(format!("redefinition of SSA value '%{name}'"));
+        }
+        let mut placed = Vec::new();
+        scope.forward.retain(|(n, k, ph)| {
+            let hit = *n == name && (*k as usize) < values.len();
+            if hit {
+                placed.push((*ph, values[*k as usize]));
+            }
+            !hit
+        });
+        scope.values.insert(name, values.iter().copied().collect());
+        for (ph, v) in placed {
+            ssa.define(ph, v);
+        }
+        Ok(())
+    }
+
+    // ---- 给 op 的 IRParse 用 ----
+
+    /// 正在读的 op 写了几个结果名（`%a, %b:2 = ` 为 3；没写为 0）
+    pub fn result_count(&self) -> usize {
+        self.frames.last().map_or(0, |f| f.results)
+    }
+
+    /// 值的使用 `%x` / `%x#1`：作用域里的值，否则是占位，等定义时替换
+    pub fn value(&mut self, ssa: &mut SsaCfg<'a>) -> R<ValueId> {
+        let name: Str<'a> = self.sigil('%')?.into();
+        let index = if self.peek() == Some(b'#') {
+            self.pos += 1;
+            self.number()?
+        } else {
+            0
+        };
+        for scope in self.scopes.iter().rev() {
+            if let Some(v) = scope.values.get(&name).and_then(|pack| pack.get(index as usize)) {
+                return Ok(*v);
+            }
+            if let Some((_, _, ph)) = scope.forward.iter().find(|(n, k, _)| *n == name && *k == index) {
+                return Ok(*ph);
+            }
+            if scope.isolated {
+                break;
+            }
+        }
+        let ph = ssa.forward(Type::NoneType);
+        self.scopes.last_mut().expect("a scope").forward.push((name, index, ph));
+        Ok(ph)
+    }
+
+    /// 以逗号分隔的值，有几个读几个（可以为零个）
+    pub fn values(&mut self, ssa: &mut SsaCfg<'a>) -> R<Vec<ValueId>> {
+        let mut out = Vec::new();
+        while self.at(b'%') {
+            out.push(self.value(ssa)?);
+            if !self.eat(",") {
+                break;
+            }
+        }
+        Ok(out)
+    }
+
+    /// 占位值还没有类型时，取使用处读到的类型
+    pub fn typed(&mut self, ssa: &mut SsaCfg<'a>, v: ValueId, ty: Type<'a>) {
+        if matches!(ssa.def(v), Def::Forward) {
+            ssa.set_value_type(v, ty);
+        }
+    }
+
+    /// 以逗号分隔的类型，至少一个
+    pub fn types(&mut self) -> R<Vec<Type<'a>>> {
+        let mut out = vec![self.ty()?];
+        while self.eat(",") {
+            out.push(self.ty()?);
+        }
+        Ok(out)
+    }
+
+    /// `->` 之后的类型：单个直接写，否则带括号
+    pub fn arrow_types(&mut self) -> R<Vec<Type<'a>>> {
+        if !self.eat("(") {
+            return Ok(vec![self.ty()?]);
+        }
+        self.list(")", Self::ty)
+    }
+
+    /// 可选的属性字典 `{..}`
+    pub fn opt_dict(&mut self) -> R<Vec<NamedAttr<'a>>> {
+        if self.at(b'{') { self.dict() } else { Ok(Vec::new()) }
+    }
+
+    /// 可选的 `attributes {..}`
+    pub fn opt_attributes(&mut self) -> R<Vec<NamedAttr<'a>>> {
+        if self.eat_kw("attributes") { self.dict() } else { Ok(Vec::new()) }
+    }
+
+    /// 块的使用 `^bb1`：当前 region 中该标签的块，块未读到时先建立
+    pub fn successor(&mut self, ssa: &mut SsaCfg<'a>) -> R<BlockId> {
+        let name: Str<'a> = self.sigil('^')?.into();
+        let scope = self.scopes.last_mut().expect("a scope");
+        if let Some(b) = scope.blocks.get(&name) {
+            return Ok(*b);
+        }
+        let b = ssa.create_block();
+        self.scopes.last_mut().expect("a scope").blocks.insert(name, b);
+        Ok(b)
+    }
+
+    /// 正在读的 op 的一个 region：`{ ^bb0(..): .. }`
+    pub fn region(&mut self, ctx: &Context, ssa: &mut SsaCfg<'a>) -> R<RegionId> {
+        self.region_with_entry(ctx, ssa, Vec::new())
+    }
+
+    /// 正在读的 op 的一个 region，入口块参数已在 region 之前写出（`func.func @f(%arg0: i32)`）：
+    /// 建入口块并按 `args` 定义这些名字；region 里标签之前的 op 进入口块
+    pub fn region_with_entry(&mut self, ctx: &Context, ssa: &mut SsaCfg<'a>, args: Vec<(Str<'a>, Type<'a>, Option<Str<'a>>)>) -> R<RegionId> {
+        self.expect("{")?;
+        let r = ssa.create_region();
+        let (isolated, ns) = self.frames.last().map_or((false, ""), |f| (f.isolated, f.default_dialect));
+        self.scopes.push(Scope { isolated, ..Scope::default() });
+        self.namespaces.push(ns);
+        let read = self.region_body(ctx, ssa, r, args);
+        self.namespaces.pop();
+        read?;
+        self.close_scope(ssa)?;
+        if let Some(f) = self.frames.last_mut() {
+            f.regions.push(r);
+        }
+        Ok(r)
+    }
+
+    fn region_body(&mut self, ctx: &Context, ssa: &mut SsaCfg<'a>, r: RegionId, args: Vec<(Str<'a>, Type<'a>, Option<Str<'a>>)>) -> R<()> {
+        if !args.is_empty() {
+            let b = ssa.add_block(r);
+            for (name, ty, loc) in args {
+                let v = ssa.add_arg(b, ty, loc);
+                self.define(ssa, name, &[v])?;
+            }
+            self.ops_into(ctx, ssa, b)?;
+        }
+        loop {
+            self.ws();
+            if self.eat("}") {
+                return Ok(());
+            }
+            if self.peek().is_none() {
+                return self.err("unterminated region");
+            }
+            self.block(ctx, ssa, r)?;
+        }
+    }
+
+    /// 关闭当前 region 的作用域：未定义的使用交给外层（隔离的 region 除外），最外层则报错
+    fn close_scope(&mut self, ssa: &mut SsaCfg<'a>) -> R<()> {
+        let scope = self.scopes.pop().expect("a scope");
+        if let Some((label, _)) = scope.blocks.iter().find(|(_, b)| ssa.block_parent(**b).is_none()) {
+            return self.err(format!("reference to an undefined block '^{label}'"));
+        }
+        match self.scopes.last_mut() {
+            Some(outer) if !scope.isolated => {
+                for (name, k, ph) in scope.forward {
+                    if let Some(v) = outer.values.get(&name).and_then(|pack| pack.get(k as usize)) {
+                        let v = *v;
+                        ssa.define(ph, v);
+                        continue;
+                    }
+                    match outer.forward.iter().find(|(n, i, _)| *n == name && *i == k) {
+                        Some((_, _, other)) => {
+                            let other = *other;
+                            ssa.define(ph, other);
+                        }
+                        None => outer.forward.push((name, k, ph)),
+                    }
+                }
+                Ok(())
+            }
+            _ => match scope.forward.first() {
+                Some((name, ..)) => self.err(format!("use of undeclared SSA value name '%{name}'")),
+                None => Ok(()),
+            },
+        }
+    }
+
+    fn block(&mut self, ctx: &Context, ssa: &mut SsaCfg<'a>, r: RegionId) -> R<BlockId> {
+        let b = if self.at(b'^') {
+            let label: Str<'a> = self.sigil('^')?.into();
+            let scope = self.scopes.last_mut().expect("a scope");
+            let b = match scope.blocks.get(&label) {
+                Some(&b) if ssa.block_parent(b).is_some() => return self.err(format!("redefinition of block '^{label}'")),
+                Some(&b) => b,
+                None => {
+                    let b = ssa.create_block();
+                    self.scopes.last_mut().expect("a scope").blocks.insert(label, b);
+                    b
+                }
+            };
+            let n = ssa.blocks(r).len();
+            ssa.move_block(b, r, n);
+            if self.eat("(") && !self.eat(")") {
+                loop {
+                    let name: Str<'a> = self.sigil('%')?.into();
+                    self.expect(":")?;
+                    let ty = self.ty()?;
+                    let loc = self.opt_loc()?;
+                    let v = ssa.add_arg(b, ty, loc);
+                    self.define(ssa, name, &[v])?;
+                    if !self.eat(",") {
+                        break;
+                    }
+                }
+                self.expect(")")?;
+            }
+            self.expect(":")?;
+            b
+        } else {
+            ssa.add_block(r)
+        };
+        self.ops_into(ctx, ssa, b)?;
+        Ok(b)
+    }
+
+    /// block 的 op，直到下一个标签或 region 的 `}`
+    fn ops_into(&mut self, ctx: &Context, ssa: &mut SsaCfg<'a>, b: BlockId) -> R<()> {
+        loop {
+            self.ws();
+            if matches!(self.peek(), None | Some(b'}' | b'^')) {
+                return Ok(());
+            }
+            let op = self.op(ctx, ssa)?;
+            ssa.insert(op, At::End(b));
+        }
+    }
+}

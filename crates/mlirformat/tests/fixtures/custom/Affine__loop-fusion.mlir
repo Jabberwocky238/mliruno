@@ -340,118 +340,6 @@ module {
 }
 
 // -----
-module {
-  func.func @permute_and_fuse() {
-    %alloc = memref.alloc() : memref<10x20x30xf32>
-    %cst = arith.constant 7.000000e+00 : f32
-    affine.for %arg0 = 0 to 10 {
-      affine.for %arg1 = 0 to 20 {
-        affine.for %arg2 = 0 to 30 {
-          affine.store %cst, %alloc[%arg0, %arg1, %arg2] : memref<10x20x30xf32>
-        }
-      }
-    }
-    affine.for %arg0 = 0 to 30 {
-      affine.for %arg1 = 0 to 10 {
-        affine.for %arg2 = 0 to 20 {
-          %0 = affine.load %alloc[%arg1, %arg2, %arg0] : memref<10x20x30xf32>
-          "foo"(%0) : (f32) -> ()
-        }
-      }
-    }
-    return
-  }
-}
-
-// -----
-module {
-  func.func @fuse_reshape_64_16_4(%arg0: memref<64xf32>) {
-    %alloc = memref.alloc() : memref<16x4xf32>
-    affine.for %arg1 = 0 to 64 {
-      %0 = affine.load %arg0[%arg1] : memref<64xf32>
-      affine.store %0, %alloc[%arg1 floordiv 4, %arg1 mod 4] : memref<16x4xf32>
-    }
-    affine.for %arg1 = 0 to 16 {
-      affine.for %arg2 = 0 to 4 {
-        %0 = affine.load %alloc[%arg1, %arg2] : memref<16x4xf32>
-        "foo"(%0) : (f32) -> ()
-      }
-    }
-    return
-  }
-}
-
-// -----
-module {
-  func.func @fuse_reshape_16_4_64() {
-    %alloc = memref.alloc() : memref<16x4xf32>
-    %alloc_0 = memref.alloc() : memref<64xf32>
-    affine.for %arg0 = 0 to 16 {
-      affine.for %arg1 = 0 to 4 {
-        %0 = affine.load %alloc[%arg0, %arg1] : memref<16x4xf32>
-        affine.store %0, %alloc_0[%arg0 * 4 + %arg1] : memref<64xf32>
-      }
-    }
-    affine.for %arg0 = 0 to 64 {
-      %0 = affine.load %alloc_0[%arg0] : memref<64xf32>
-      "foo"(%0) : (f32) -> ()
-    }
-    return
-  }
-}
-
-// -----
-#map = affine_map<(d0, d1) -> (d0 * 9 + d1)>
-#map1 = affine_map<(d0) -> (d0 floordiv 288)>
-#map2 = affine_map<(d0) -> ((d0 mod 288) floordiv 144)>
-#map3 = affine_map<(d0) -> ((d0 mod 144) floordiv 48)>
-#map4 = affine_map<(d0) -> ((d0 mod 48) floordiv 16)>
-#map5 = affine_map<(d0) -> (d0 mod 16)>
-#map6 = affine_map<(d0) -> (0)>
-module {
-  func.func @R6_to_R2_reshape_square() -> memref<64x9xi32> {
-    %alloc = memref.alloc() : memref<2x2x3x3x16x1xi32>
-    %alloc_0 = memref.alloc() : memref<64x9xi32>
-    %alloc_1 = memref.alloc() : memref<64x9xi32>
-    affine.for %arg0 = 0 to 2 {
-      affine.for %arg1 = 0 to 2 {
-        affine.for %arg2 = 0 to 3 {
-          affine.for %arg3 = 0 to 3 {
-            affine.for %arg4 = 0 to 16 {
-              affine.for %arg5 = 0 to 1 {
-                %0 = "foo"(%arg0, %arg1, %arg2, %arg3, %arg4, %arg5) : (index, index, index, index, index, index) -> i32
-                affine.store %0, %alloc[%arg0, %arg1, %arg2, %arg3, %arg4, %arg5] : memref<2x2x3x3x16x1xi32>
-              }
-            }
-          }
-        }
-      }
-    }
-    affine.for %arg0 = 0 to 64 {
-      affine.for %arg1 = 0 to 9 {
-        %0 = affine.apply #map(%arg0, %arg1)
-        %1 = affine.apply #map1(%0)
-        %2 = affine.apply #map2(%0)
-        %3 = affine.apply #map3(%0)
-        %4 = affine.apply #map4(%0)
-        %5 = affine.apply #map5(%0)
-        %6 = affine.apply #map6(%0)
-        %7 = affine.load %alloc[%1, %2, %3, %4, %5, %6] : memref<2x2x3x3x16x1xi32>
-        affine.store %7, %alloc_0[%arg0, %arg1] : memref<64x9xi32>
-      }
-    }
-    affine.for %arg0 = 0 to 64 {
-      affine.for %arg1 = 0 to 9 {
-        %0 = affine.load %alloc_0[%arg0, %arg1] : memref<64x9xi32>
-        %1 = arith.muli %0, %0 : i32
-        affine.store %1, %alloc_1[%arg0, %arg1] : memref<64x9xi32>
-      }
-    }
-    return %alloc_1 : memref<64x9xi32>
-  }
-}
-
-// -----
 #map = affine_map<(d0) -> (d0 + 5)>
 module {
   func.func @fuse_symbolic_bounds(%arg0: index, %arg1: index) {
@@ -467,56 +355,6 @@ module {
     affine.for %arg2 = 0 to %arg0 {
       affine.for %arg3 = 0 to %arg1 {
         %1 = affine.load %alloc[%arg2, %arg3 + symbol(%c5)] : memref<?x?xf32>
-      }
-    }
-    return
-  }
-}
-
-// -----
-module {
-  func.func @should_fuse_reduction_at_depth_of_one() {
-    %alloc = memref.alloc() : memref<10x100xf32>
-    %alloc_0 = memref.alloc() : memref<10xf32>
-    affine.for %arg0 = 0 to 10 {
-      affine.for %arg1 = 0 to 100 {
-        %0 = affine.load %alloc_0[%arg0] : memref<10xf32>
-        %1 = affine.load %alloc[%arg0, %arg1] : memref<10x100xf32>
-        %2 = "maxf"(%0, %1) : (f32, f32) -> f32
-        affine.store %2, %alloc_0[%arg0] : memref<10xf32>
-      }
-    }
-    affine.for %arg0 = 0 to 10 {
-      affine.for %arg1 = 0 to 100 {
-        %0 = affine.load %alloc_0[%arg0] : memref<10xf32>
-        %1 = affine.load %alloc[%arg0, %arg1] : memref<10x100xf32>
-        %2 = arith.subf %1, %0 : f32
-        affine.store %2, %alloc_0[%arg0] : memref<10xf32>
-      }
-    }
-    return
-  }
-}
-
-// -----
-module {
-  func.func @should_fuse_at_src_depth1_and_dst_depth1() {
-    %alloc = memref.alloc() : memref<100x16xf32>
-    %alloc_0 = memref.alloc() : memref<100x16xf32>
-    affine.for %arg0 = 0 to 100 {
-      affine.for %arg1 = 0 to 16 {
-        %0 = affine.load %alloc[%arg0, %arg1] : memref<100x16xf32>
-        "op0"(%0) : (f32) -> ()
-      }
-      affine.for %arg1 = 0 to 16 {
-        %0 = "op1"() : () -> f32
-        affine.store %0, %alloc_0[%arg0, %arg1] : memref<100x16xf32>
-      }
-    }
-    affine.for %arg0 = 0 to 100 {
-      affine.for %arg1 = 0 to 16 {
-        %0 = affine.load %alloc_0[%arg0, %arg1] : memref<100x16xf32>
-        "op2"(%0) : (f32) -> ()
       }
     }
     return
@@ -744,32 +582,6 @@ module {
       %0 = affine.load %alloc[%arg0] : memref<10xf32>
     }
     return %alloc : memref<10xf32>
-  }
-}
-
-// -----
-#map = affine_map<(d0, d1) -> (d0 * 3 + d1)>
-#map1 = affine_map<(d0) -> (d0 floordiv 48)>
-module {
-  func.func @R3_to_R2_reshape() {
-    %alloc = memref.alloc() : memref<2x3x16xi32>
-    %c0 = arith.constant 0 : index
-    affine.for %arg0 = 0 to 2 {
-      affine.for %arg1 = 0 to 3 {
-        affine.for %arg2 = 0 to 16 {
-          %0 = "foo"(%arg0, %arg1, %arg2) : (index, index, index) -> i32
-          affine.store %0, %alloc[%arg0, %arg1, %arg2] : memref<2x3x16xi32>
-        }
-      }
-    }
-    affine.for %arg0 = 0 to 32 {
-      affine.for %arg1 = 0 to 3 {
-        %0 = affine.apply #map(%arg0, %arg1)
-        %1 = affine.apply #map1(%0)
-        %2 = affine.load %alloc[%1, %arg1, %c0] : memref<2x3x16xi32>
-      }
-    }
-    return
   }
 }
 

@@ -1,54 +1,6 @@
 module {
-  func.func @construct_ranked_memref_descriptor(%arg0: !llvm.ptr, %arg1: !llvm.ptr, %arg2: i64, %arg3: i64, %arg4: i64, %arg5: i64, %arg6: i64) attributes {is_legal} {
-    %0 = "test.direct_replacement"(%arg0, %arg1, %arg2, %arg3, %arg4, %arg5, %arg6) : (!llvm.ptr, !llvm.ptr, i64, i64, i64, i64, i64) -> memref<5x4xf32>
-    "test.legal_op"(%0) : (memref<5x4xf32>) -> ()
-    return
-  }
-}
-
-// -----
-module {
-  func.func @invalid_ranked_memref_descriptor(%arg0: i1) attributes {is_legal} {
-    %0 = "test.direct_replacement"(%arg0) : (i1) -> memref<5x4xf32>
-    "test.legal_op"(%0) : (memref<5x4xf32>) -> ()
-    return
-  }
-}
-
-// -----
-module {
-  func.func @construct_unranked_memref_descriptor(%arg0: i64, %arg1: !llvm.ptr) attributes {is_legal} {
-    %0 = "test.direct_replacement"(%arg0, %arg1) : (i64, !llvm.ptr) -> memref<*xf32>
-    "test.legal_op"(%0) : (memref<*xf32>) -> ()
-    return
-  }
-}
-
-// -----
-module {
-  func.func @invalid_unranked_memref_descriptor(%arg0: i1) attributes {is_legal} {
-    %0 = "test.direct_replacement"(%arg0) : (i1) -> memref<*xf32>
-    "test.legal_op"(%0) : (memref<*xf32>) -> ()
-    return
-  }
-}
-
-// -----
-module {
   func.func @simple_func_conversion(%arg0: i64) -> i64 {
     return %arg0 : i64
-  }
-}
-
-// -----
-module {
-  func.func @one_to_n_argument_conversion(%arg0: i17) {
-    "test.legal_op"(%arg0) : (i17) -> ()
-    return
-  }
-  func.func @caller(%arg0: i17) {
-    call @one_to_n_argument_conversion(%arg0) : (i17) -> ()
-    return
   }
 }
 

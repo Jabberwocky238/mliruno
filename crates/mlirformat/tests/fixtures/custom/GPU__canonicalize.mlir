@@ -234,61 +234,6 @@ module {
 
 // -----
 module {
-  func.func @make_reduce_uniform() {
-    %0:6 = "test.test1"() : () -> (index, index, index, index, index, index)
-    gpu.launch blocks(%arg0, %arg1, %arg2) in (%arg6 = %0#0, %arg7 = %0#1, %arg8 = %0#2) threads(%arg3, %arg4, %arg5) in (%arg9 = %0#3, %arg10 = %0#4, %arg11 = %0#5) {
-      %1 = "test.test2"() : () -> i32
-      %2 = gpu.all_reduce add %1 {
-      } : (i32) -> i32
-      "test.test3"(%2) : (i32) -> ()
-      gpu.terminator
-    }
-    return
-  }
-}
-
-// -----
-module {
-  func.func @make_subgroup_reduce_uniform() {
-    %0:6 = "test.test1"() : () -> (index, index, index, index, index, index)
-    gpu.launch blocks(%arg0, %arg1, %arg2) in (%arg6 = %0#0, %arg7 = %0#1, %arg8 = %0#2) threads(%arg3, %arg4, %arg5) in (%arg9 = %0#3, %arg10 = %0#4, %arg11 = %0#5) {
-      %1 = "test.test2"() : () -> i32
-      %2 = gpu.subgroup_reduce add %1 : (i32) -> i32
-      "test.test3"(%2) : (i32) -> ()
-      gpu.terminator
-    }
-    return
-  }
-}
-
-// -----
-module {
-  func.func @subgroup_reduce_cluster_size_1() {
-    %0:6 = "test.test1"() : () -> (index, index, index, index, index, index)
-    gpu.launch blocks(%arg0, %arg1, %arg2) in (%arg6 = %0#0, %arg7 = %0#1, %arg8 = %0#2) threads(%arg3, %arg4, %arg5) in (%arg9 = %0#3, %arg10 = %0#4, %arg11 = %0#5) {
-      %1 = "test.test2"() : () -> i32
-      %2 = gpu.subgroup_reduce add %1 cluster(size = 1) : (i32) -> i32
-      "test.test3"(%2) : (i32) -> ()
-      gpu.terminator
-    }
-    return
-  }
-}
-
-// -----
-module {
-  func.func @gpu_launch_without_side_effects() {
-    %0:6 = "test.test1"() : () -> (index, index, index, index, index, index)
-    gpu.launch blocks(%arg0, %arg1, %arg2) in (%arg6 = %0#0, %arg7 = %0#1, %arg8 = %0#2) threads(%arg3, %arg4, %arg5) in (%arg9 = %0#3, %arg10 = %0#4, %arg11 = %0#5) {
-      %1 = arith.addi %arg0, %arg1 : index
-      gpu.terminator
-    }
-    return
-  }
-}
-
-// -----
-module {
   func.func @broadcast_of_broadcast1(%arg0: f32, %arg1: i32) -> f32 {
     %0 = gpu.subgroup_broadcast %arg0, first_active_lane : f32
     %1 = gpu.subgroup_broadcast %0, specific_lane %arg1 : f32

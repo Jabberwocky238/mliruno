@@ -9,15 +9,3 @@ module {
   }
 }
 
-// -----
-#sparse = #sparse_tensor.encoding<{ map = (d0, d1) -> (d0 : dense, d1 : compressed) }>
-module {
-  func.func @sparse_iterate_canonicalize(%arg0: tensor<?x?xf64, #sparse>) {
-    %0 = sparse_tensor.extract_iteration_space %arg0 lvls = 0 to 2 : tensor<?x?xf64, #sparse> -> !sparse_tensor.iter_space<#sparse, lvls = 0 to 2>
-    sparse_tensor.iterate %arg3 in %0 at(%arg1, %arg2) : !sparse_tensor.iter_space<#sparse, lvls = 0 to 2>  {
-      "test.op"(%arg2) : (index) -> ()
-    }
-    return
-  }
-}
-

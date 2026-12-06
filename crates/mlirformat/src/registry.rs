@@ -1,13 +1,17 @@
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
+use alloc::string::String;
+use alloc::vec::Vec;
 use core::marker::PhantomData;
 
-use mlircontext::{Dialect, Op, Operation};
+use mlircontext::{Context, Dialect, Op, Operation, OperationState};
+
+use crate::{Cursor, IRParse, IRPrint, ParseError, Printer, SsaCfg};
 
 /// 注册进方言的一个 op 类型，以 `Box<dyn RegisteredOp>` 存放，取出直接可用。
 ///
-/// SSACFG 的读入 / 写出只操作通用的 [`Operation`]；结构化 op 结构体服务于 mlirpass，
-/// 这里只记录它的名字，并能判断某个 `Operation` 是否可转成它。
+/// 解析经 op 结构体的 [`IRParse`] 完成（格式由它确认），再经 [`Op::state`] 写回成通用的 [`Operation`]；
+/// 打印先 `TryFrom<&Operation>` 取得结构体，再经 [`IRPrint`]。
 pub trait RegisteredOp: Send + Sync {
     /// op 名，不含方言前缀
     fn name(&self) -> &str;
@@ -15,8 +19,23 @@ pub trait RegisteredOp: Send + Sync {
     /// 所属方言命名空间
     fn dialect(&self) -> &str;
 
-    /// 原始 `op` 能否转成此 op 结构体（`TryFrom<&Operation>` 成功）。
+    /// region 是否与外部隔离
+    fn isolated(&self) -> bool;
+
+    /// region 内 op 的默认方言
+    fn default_dialect(&self) -> &str;
+
+    /// 原始 `op` 能否转成此 op 结构体
     fn accepts(&self, op: &Operation<'_>) -> bool;
+
+    /// 经结构体的 [`IRParse`] 读 custom 形式，写回成建 op 所需的状态
+    fn parse<'a>(&self, ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<OperationState<'a>, ParseError>;
+
+    /// 经结构体的 [`IRPrint`] 打印 custom 形式；`op` 不是此结构体时为 `None`
+    fn print(&self, op: &Operation<'_>, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> Option<String>;
+
+    /// 结构体给出的结果名字
+    fn result_names(&self, op: &Operation<'_>, ssa: &SsaCfg<'_>) -> Vec<Option<String>>;
 }
 
 /// op 类型 `T` 的 [`RegisteredOp`] 实现
@@ -24,7 +43,7 @@ struct Registered<T>(PhantomData<fn() -> T>);
 
 impl<T> RegisteredOp for Registered<T>
 where
-    T: for<'a> Op<'a>,
+    T: for<'a> Op<'a> + for<'a> IRParse<'a> + IRPrint,
 {
     fn name(&self) -> &str {
         <T as Op<'_>>::NAME
@@ -34,8 +53,29 @@ where
         <T as Op<'_>>::DIALECT
     }
 
+    fn isolated(&self) -> bool {
+        <T as Op<'_>>::ISOLATED_FROM_ABOVE
+    }
+
+    fn default_dialect(&self) -> &str {
+        <T as Op<'_>>::DEFAULT_DIALECT
+    }
+
     fn accepts(&self, op: &Operation<'_>) -> bool {
         T::try_from(op).is_ok()
+    }
+
+    fn parse<'a>(&self, ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<OperationState<'a>, ParseError> {
+        let t = <T as IRParse<'a>>::ir_parse(ctx, ssa, p)?;
+        Ok(<T as Op<'a>>::state(&t))
+    }
+
+    fn print(&self, op: &Operation<'_>, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> Option<String> {
+        T::try_from(op).ok().map(|t| t.ir_print(ctx, ssa, p))
+    }
+
+    fn result_names(&self, op: &Operation<'_>, ssa: &SsaCfg<'_>) -> Vec<Option<String>> {
+        T::try_from(op).map(|t| t.result_names(ssa)).unwrap_or_default()
     }
 }
 
@@ -72,6 +112,8 @@ impl core::fmt::Debug for OpTable {
 
 /// 方言的 op 注册与查找：`dialect.register_op::<AddOp>()`；
 /// 注册后按完整 op 名（`dialect.op`）匹配前缀、快速查找。
+///
+/// 注册的 op 结构体不带生命周期参数（数据为 `'static`），以便同一张表用于任意来源的文本。
 pub trait DialectRegistry: Dialect {
     fn ops(&self) -> &OpTable;
 
@@ -84,7 +126,7 @@ pub trait DialectRegistry: Dialect {
     /// `T::DIALECT` 不是本方言时。
     fn register_op<T>(&mut self)
     where
-        T: for<'a> Op<'a> + 'static,
+        T: for<'a> Op<'a> + for<'a> IRParse<'a> + IRPrint + 'static,
     {
         let (name, dialect) = (<T as Op<'_>>::NAME, <T as Op<'_>>::DIALECT);
         assert_eq!(dialect, Self::NAMESPACE, "op {dialect}.{name} 不属于方言 {}", Self::NAMESPACE);
@@ -99,5 +141,29 @@ pub trait DialectRegistry: Dialect {
     /// 按完整 op 名查找已注册的 op。
     fn lookup(&self, name: &str) -> Option<&dyn RegisteredOp> {
         self.ops().get(Self::strip_prefix(name)?)
+    }
+}
+
+/// 解析与打印时可用的全部方言：按命名空间索引各方言的 op 表。
+#[derive(Debug, Default)]
+pub struct Dialects {
+    tables: BTreeMap<&'static str, OpTable>,
+}
+
+impl Dialects {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// 加入方言 `d`（取走它已注册的 op）。
+    pub fn add<D: DialectRegistry>(&mut self, mut d: D) {
+        let ops = core::mem::take(d.ops_mut());
+        self.tables.insert(D::NAMESPACE, ops);
+    }
+
+    /// 按完整 op 名（`dialect.op`）查找：先按第一个 `.` 前的命名空间定位方言，再在其表中查 op 名。
+    pub fn lookup(&self, name: &str) -> Option<&dyn RegisteredOp> {
+        let (ns, op) = name.split_once('.')?;
+        self.tables.get(ns)?.get(op)
     }
 }

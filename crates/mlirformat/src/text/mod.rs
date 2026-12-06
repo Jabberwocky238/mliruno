@@ -1,7 +1,7 @@
-//! IR 文字：通用格式的解析与打印。
+//! IR 文字：解析游标与打印器。
 
-mod parse;
-mod print;
+mod cursor;
+mod printer;
 
-pub use parse::parse;
-pub use print::print;
+pub use cursor::{parse, Cursor};
+pub use printer::{print, Printer};

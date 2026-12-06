@@ -10,10 +10,25 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
 module {
   func.func @fmaxmin(%arg0: f32, %arg1: f32) {
@@ -41,6 +56,9 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
 module {
   func.func @inversesqrt(%arg0: f32) {
@@ -162,6 +180,9 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
 module {
   func.func @pow(%arg0: f32, %arg1: f32) {
@@ -303,9 +324,21 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
 module {
   func.func @ldexp(%arg0: f32, %arg1: i32) {
@@ -323,8 +356,17 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
 module {
   func.func @fmix(%arg0: f32, %arg1: f32, %arg2: f32) {
@@ -358,6 +400,9 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
 module {
   func.func @findsmsb_scalar(%arg0: i32) {
@@ -371,6 +416,9 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
 module {
   func.func @findumsb(%arg0: i32) {
@@ -384,6 +432,9 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
 module {
   func.func @distance_scalar(%arg0: f32, %arg1: f32) {
@@ -397,9 +448,21 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
 module {
   func.func @cross(%arg0: vector<3xf32>, %arg1: vector<3xf32>) {
@@ -409,6 +472,9 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
 module {
   func.func @normalize_scalar(%arg0: f32) {
@@ -422,6 +488,9 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
 module {
   func.func @reflect_scalar(%arg0: f32, %arg1: f32) {
@@ -435,6 +504,9 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
 module {
   func.func @step_scalar(%arg0: f32, %arg1: f32) {
@@ -448,6 +520,9 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
 module {
   func.func @smoothstep_scalar(%arg0: f32, %arg1: f32, %arg2: f32) {
@@ -473,6 +548,9 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
 module {
   func.func @log2(%arg0: f32) {
@@ -486,6 +564,9 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
 module {
   func.func @tanh(%arg0: f32) {
@@ -499,6 +580,9 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
 module {
   func.func @exp2(%arg0: f32) {
@@ -512,6 +596,9 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
 module {
   func.func @pack_half_2x16(%arg0: vector<2xf32>) {
@@ -521,10 +608,25 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
 module {
   func.func @unpack_half_2x16(%arg0: i32) {
@@ -534,10 +636,25 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
 module {
   func.func @pack_snorm_4x8(%arg0: vector<4xf32>) {
@@ -547,10 +664,25 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
 module {
   func.func @unpack_snorm_4x8(%arg0: i32) {
@@ -560,10 +692,25 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
 module {
   func.func @length(%arg0: f32) {
@@ -577,11 +724,29 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
 module {
   func.func @radians(%arg0: f32) {
@@ -595,6 +760,9 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
 module {
   func.func @degrees(%arg0: f32) {
@@ -608,6 +776,9 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
 module {
   func.func @nmax(%arg0: f32, %arg1: f32) {

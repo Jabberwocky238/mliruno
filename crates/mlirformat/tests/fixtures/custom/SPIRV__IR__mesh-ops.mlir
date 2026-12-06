@@ -8,6 +8,9 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
 module {
   func.func @set_mesh_outputs(%arg0: i32, %arg1: i32) {

@@ -7,7 +7,13 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
 module {
   func.func @assume_true(%arg0: i1) {
@@ -17,6 +23,9 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
 module {
   func.func @expect_scalar_int(%arg0: i32, %arg1: i32) -> i32 {
@@ -50,4 +59,10 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+

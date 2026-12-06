@@ -14,6 +14,9 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
 module {
   func.func @bit_field_s_extract_vec(%arg0: vector<3xi32>, %arg1: i8, %arg2: i8) -> vector<3xi32> {
@@ -27,6 +30,9 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
 module {
   func.func @bitreverse(%arg0: i32) -> i32 {
@@ -68,6 +74,9 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
 module {
   func.func @bitwise_xor_scalar(%arg0: i32) -> i32 {
@@ -83,6 +92,9 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
 module {
   func.func @bitwise_and_scalar(%arg0: i32) -> i32 {
@@ -140,6 +152,9 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
 module {
   func.func @not(%arg0: i32) -> i32 {
@@ -157,6 +172,9 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
 module {
   func.func @shift_right_arithmetic(%arg0: vector<4xi32>, %arg1: vector<4xi8>) -> vector<4xi32> {

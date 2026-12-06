@@ -17,7 +17,13 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
 module {
   func.func @cond_branch() {
@@ -60,10 +66,25 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
 module {
   spirv.module Logical GLSL450 {
@@ -101,12 +122,33 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
 module {
   func.func @loop(%arg0: i32) {
@@ -152,12 +194,33 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
 module {
   func.func @loop_yield(%arg0: i32) {
@@ -183,11 +246,29 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
 module {
   func.func @in_selection(%arg0: i1) {
@@ -220,8 +301,17 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
 module {
   func.func @ret_val() -> i32 {
@@ -262,9 +352,21 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
 module {
   func.func @selection(%arg0: i1) {
@@ -354,7 +456,13 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
 module {
   func.func @selection_yield(%arg0: i1) {
@@ -381,7 +489,13 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
 module {
   func.func @unreachable_no_pred() {
@@ -399,6 +513,9 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
 module {
   func.func @kill() {
@@ -454,7 +571,7 @@ module {
       default: ^bb1]
   ^bb1:  // pred: ^bb0
     spirv.Branch ^bb3
-  ^bb2:  // pred: ^bb0
+  ^bb2:  // no predecessors
     spirv.Branch ^bb3
   ^bb3:  // 2 preds: ^bb1, ^bb2
     spirv.Return
@@ -462,8 +579,26 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+

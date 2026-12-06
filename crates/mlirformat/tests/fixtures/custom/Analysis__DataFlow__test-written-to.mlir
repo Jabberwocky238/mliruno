@@ -219,18 +219,6 @@ module {
 
 // -----
 module {
-  func.func private @callee(%arg0: i32, %arg1: i32) -> i32 {
-    return %arg0 : i32
-  }
-  func.func @test_call_on_device(%arg0: i32, %arg1: i32, %arg2: i32, %arg3: memref<i32>) {
-    %0 = test.call_on_device @callee(%arg0, %arg1), %arg2 {tag = "a"} : (i32, i32, i32) -> i32
-    memref.store %0, %arg3[] {tag_name = "b"} : memref<i32>
-    return
-  }
-}
-
-// -----
-module {
   func.func private @external_callee(i32) -> i32
   func.func @test_external_callee(%arg0: i32, %arg1: memref<i32>) {
     %0 = arith.addi %arg0, %arg0 {tag = "add_external"} : i32

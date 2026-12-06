@@ -2,34 +2,6 @@ module {
 }
 
 // -----
-module {
-  func.func @loop_tiling_3d(%arg0: index, %arg1: index, %arg2: index) {
-    affine.for %arg3 = 0 to 256 {
-      affine.for %arg4 = 0 to 512 {
-        affine.for %arg5 = 0 to 1024 {
-          "test.foo"(%arg3, %arg4, %arg5) : (index, index, index) -> ()
-        }
-      }
-    }
-    return
-  }
-}
-
-// -----
-module {
-  func.func @loop_tiling_non_unit_step(%arg0: index, %arg1: index, %arg2: index) {
-    affine.for %arg3 = 0 to 256 step 4 {
-      affine.for %arg4 = 0 to 512 step 3 {
-        affine.for %arg5 = 0 to 1024 step 2 {
-          "test.foo"(%arg3, %arg4, %arg5) : (index, index, index) -> ()
-        }
-      }
-    }
-    return
-  }
-}
-
-// -----
 #map = affine_map<()[s0, s1] -> (s0, 4096 floordiv s1)>
 module {
   func.func @tile_loop_with_div_in_upper_bound(%arg0: index, %arg1: memref<?xi32>, %arg2: index, %arg3: index) {
@@ -50,21 +22,6 @@ module {
     %dim = memref.dim %arg1, %c0 : memref<?xi32>
     affine.for %arg4 = 0 to min #map()[%dim, %arg3] step 4 {
       %0 = arith.addi %arg4, %arg4 : index
-    }
-    return
-  }
-}
-
-// -----
-#map = affine_map<()[s0] -> (s0 + 16)>
-module {
-  func.func @tile_loop_with_non_zero_lb(%arg0: index, %arg1: index, %arg2: index, %arg3: index) {
-    affine.for %arg4 = 8 to 256 {
-      affine.for %arg5 = 8 to #map()[%arg3] {
-        affine.for %arg6 = 8 to #map()[%arg3] step 4 {
-          "test.foo"(%arg4, %arg5, %arg6) : (index, index, index) -> ()
-        }
-      }
     }
     return
   }
@@ -120,34 +77,6 @@ module {
     %dim = memref.dim %arg1, %c0 : memref<?xf32>
     affine.for %arg3 = 0 to #map()[%dim, %arg2] {
       %0 = affine.load %arg1[%arg3] : memref<?xf32>
-    }
-    return
-  }
-}
-
-// -----
-#map = affine_map<(d0)[s0] -> (d0 + s0 + 2)>
-#map1 = affine_map<(d0)[s0] -> (d0 + s0 + 4)>
-module {
-  func.func @tile_using_upper_bounds_in_dimensions_and_symbols(%arg0: index, %arg1: index, %arg2: index, %arg3: index, %arg4: index) {
-    affine.for %arg5 = 0 to #map(%arg2)[%arg4] {
-      affine.for %arg6 = 0 to #map1(%arg3)[%arg4] {
-        "test.foo"() : () -> ()
-      }
-    }
-    return
-  }
-}
-
-// -----
-#map = affine_map<(d0)[s0] -> (d0 + s0 + 2)>
-#map1 = affine_map<(d0)[s0] -> (d0 + s0 + 4)>
-module {
-  func.func @tile_using_upper_bounds_in_dimensions_and_symbols_non_unit_steps(%arg0: index, %arg1: index, %arg2: index, %arg3: index, %arg4: index) {
-    affine.for %arg5 = 0 to #map(%arg2)[%arg4] step 2 {
-      affine.for %arg6 = 0 to #map1(%arg3)[%arg4] step 4 {
-        "test.foo"() : () -> ()
-      }
     }
     return
   }

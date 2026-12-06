@@ -30,15 +30,45 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
 module {
   func.func @convert_f_to_s_scalar(%arg0: f32) -> i32 {
@@ -200,6 +230,9 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
 module {
   func.func @f_convert_bf16_to_f32_scalar(%arg0: bf16) -> f32 {
@@ -249,8 +282,17 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
 module {
   func.func @genericcasttoptr1(%arg0: !spirv.ptr<vector<2xi32>, Generic>) {
@@ -260,8 +302,17 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
 module {
   func.func @genericcasttoptrexplicit1(%arg0: !spirv.ptr<vector<2xi32>, Generic>) {
@@ -271,8 +322,17 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
 module {
   spirv.module Physical64 OpenCL requires #spirv.vce<v1.0, [Kernel, Addresses], []> {
@@ -302,7 +362,13 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
 module {
   spirv.module Physical64 OpenCL requires #spirv.vce<v1.0, [Kernel, Addresses], []> {
@@ -332,5 +398,14 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+

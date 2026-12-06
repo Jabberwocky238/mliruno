@@ -66,33 +66,6 @@ module {
 }
 
 // -----
-#map = affine_map<(d0, d1) -> (d0, d1)>
-#map1 = affine_map<(d0, d1) -> (d1, d0)>
-module {
-  func.func @mixed_redundant_non_redundant(%arg0: tensor<?x?xf32>) -> tensor<?x?xf32> {
-    %0 = linalg.generic {indexing_maps = [#map, #map1, #map, #map], iterator_types = ["parallel", "parallel"]} ins(%arg0, %arg0, %arg0 : tensor<?x?xf32>, tensor<?x?xf32>, tensor<?x?xf32>) outs(%arg0 : tensor<?x?xf32>) {
-    ^bb0(%in: f32, %in_0: f32, %in_1: f32, %out: f32):
-      %1 = "test.elementwise_mappable"(%in, %in_0, %in_1) : (f32, f32, f32) -> f32
-      linalg.yield %1 : f32
-    } -> tensor<?x?xf32>
-    return %0 : tensor<?x?xf32>
-  }
-}
-
-// -----
-#map = affine_map<(d0) -> (d0)>
-module {
-  func.func @multiple_different_redundant_args(%arg0: tensor<?xf32>, %arg1: tensor<?xf32>) -> tensor<?xf32> {
-    %0 = linalg.generic {indexing_maps = [#map, #map, #map, #map, #map], iterator_types = ["parallel"]} ins(%arg0, %arg1, %arg0, %arg1 : tensor<?xf32>, tensor<?xf32>, tensor<?xf32>, tensor<?xf32>) outs(%arg0 : tensor<?xf32>) {
-    ^bb0(%in: f32, %in_0: f32, %in_1: f32, %in_2: f32, %out: f32):
-      %1 = "test.elementwise_mappable"(%in, %in_0, %in_1, %in_2) : (f32, f32, f32, f32) -> f32
-      linalg.yield %1 : f32
-    } -> tensor<?xf32>
-    return %0 : tensor<?xf32>
-  }
-}
-
-// -----
 #map = affine_map<(d0, d1, d2) -> (d0, d1, d2)>
 #map1 = affine_map<(d0, d1, d2) -> (d0, d2, d1)>
 #map2 = affine_map<(d0, d1, d2) -> (d1, d2, d0)>

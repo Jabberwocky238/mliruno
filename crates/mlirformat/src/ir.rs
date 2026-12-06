@@ -1,20 +1,33 @@
+use alloc::string::String;
+use alloc::vec::Vec;
+
 use mlircontext::Context;
 
-use crate::ParseError;
+use crate::{Cursor, ParseError, Printer, SsaCfg};
 
-/// IR 文字模式的解析。
-pub trait IRParse {
-    fn ir_parse(ctx: &Context, src: &str) -> Result<Self, ParseError>
+/// IR 文字模式的解析：从游标读出本结构体（op 读的是名字之后的 custom 形式）。
+///
+/// 读到的值、region、块参数通过 `ssa` 建立；名字作用域与文本位置在游标里。
+pub trait IRParse<'a> {
+    fn ir_parse(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError>
     where
         Self: Sized;
 }
 
 /// IR 文字模式的打印。可做成 `dyn`。
+///
+/// op 打印的是名字之后的 custom 形式（含开头的空格，没有内容则为空串）；值的名字、region 由打印器给出。
 pub trait IRPrint {
-    fn ir_print(&self, ctx: &Context) -> String;
+    fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String;
+
+    /// custom 形式下结果的名字（MLIR 的 `getAsmResultNames`）：每个结果一项，`None` 用编号。
+    fn result_names(&self, ssa: &SsaCfg<'_>) -> Vec<Option<String>> {
+        let _ = ssa;
+        Vec::new()
+    }
 }
 
 /// IR 文字模式的聚合 trait：同时实现 [`IRParse`] 与 [`IRPrint`] 的任意类型。
-pub trait IR: IRParse + IRPrint {}
+pub trait IR<'a>: IRParse<'a> + IRPrint {}
 
-impl<T: IRParse + IRPrint> IR for T {}
+impl<'a, T: IRParse<'a> + IRPrint> IR<'a> for T {}

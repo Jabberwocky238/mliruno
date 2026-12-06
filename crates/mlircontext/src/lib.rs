@@ -21,6 +21,6 @@ pub use data::{Attribute, BlockId, Dim, Extended, FloatKind, FunctionType, Id, N
 pub use diag::{Diagnostic, Diagnostics, Severity};
 pub use dialect::Dialect;
 pub use op::Op;
-pub use operation::{Ids, Operation, Part};
+pub use operation::{Ids, Operation, OperationState, Part};
 pub use traits::{AttrTrait, TypeTrait};
 pub use values::{AffineBin, AffineExpr, AffineMap, ApFloat, ApInt, Const, Error, IntegerSet, IntoStatic, Loc, Reborrow, Scalar, Sep, Signature, StridedLayout, Untyped, WideFloat, UNKNOWN_LOC};

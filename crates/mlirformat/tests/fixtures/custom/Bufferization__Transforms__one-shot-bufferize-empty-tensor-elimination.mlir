@@ -159,19 +159,6 @@ module {
 
 // -----
 module {
-  func.func @regression_multiple_insertion_points(%arg0: tensor<?x?xf32>) -> tensor<?x?xf32> {
-    %0 = tensor.empty() : tensor<2x5xf32>
-    %cst = arith.constant 5.500000e+00 : f32
-    %1 = "test.foo"() : () -> index
-    %2 = "test.bar"() : () -> index
-    %3 = linalg.fill ins(%cst : f32) outs(%0 : tensor<2x5xf32>) -> tensor<2x5xf32>
-    %inserted_slice = tensor.insert_slice %3 into %arg0[%1, %2] [2, 5] [1, 1] : tensor<2x5xf32> into tensor<?x?xf32>
-    return %inserted_slice : tensor<?x?xf32>
-  }
-}
-
-// -----
-module {
   func.func @materialize_in_destination(%arg0: tensor<5xf32>, %arg1: f32) -> tensor<5xf32> {
     %0 = tensor.empty() : tensor<5xf32>
     %1 = linalg.fill ins(%arg1 : f32) outs(%0 : tensor<5xf32>) -> tensor<5xf32>

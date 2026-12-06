@@ -6,8 +6,17 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
 module {
   func.func @atomic_compare_exchange(%arg0: !spirv.ptr<i32, Workgroup>, %arg1: i32, %arg2: i32) -> i32 {
@@ -17,8 +26,17 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
 module {
   func.func @atomic_compare_exchange_weak(%arg0: !spirv.ptr<i32, Workgroup>, %arg1: i32, %arg2: i32) -> i32 {
@@ -28,8 +46,17 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
 module {
   func.func @atomic_exchange(%arg0: !spirv.ptr<i32, Workgroup>, %arg1: i32) -> i32 {
@@ -39,9 +66,21 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
 module {
   func.func @atomic_iadd(%arg0: !spirv.ptr<i32, StorageBuffer>, %arg1: i32) -> i32 {
@@ -79,6 +118,9 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
 module {
   func.func @atomic_or(%arg0: !spirv.ptr<i32, StorageBuffer>, %arg1: i32) -> i32 {
@@ -112,6 +154,9 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
 module {
   func.func @atomic_umax(%arg0: !spirv.ptr<i32, StorageBuffer>, %arg1: i32) -> i32 {
@@ -137,6 +182,18 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+

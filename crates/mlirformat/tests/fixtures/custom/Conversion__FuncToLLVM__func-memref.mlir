@@ -38,12 +38,6 @@ module {
 
 // -----
 module {
-  func.func private @unsupported_memref_element_type() -> memref<42x!test.memref_element>
-  func.func private @unsupported_unranked_memref_element_type() -> memref<*x!test.memref_element>
-}
-
-// -----
-module {
   func.func private @goo(f32) -> f32
   func.func @check_scalar_func_call(%arg0: f32) {
     %0 = call @goo(%arg0) : (f32) -> f32

@@ -1,0 +1,386 @@
+//! 把 [`SsaCfg`] 打印成 IR 文字：打印器 [`Printer`]。
+//!
+//! custom 形式由每个 op 结构体的 [`IRPrint`](crate::IRPrint) 打印（经注册表 `TryFrom<&Operation>` 取得结构体）；
+//! 通用格式与 `mlir-opt --mlir-print-op-generic` 逐字节一致。值与块的命名照 MLIR 的 `SSANameState`
+//! （借鉴旧 mliruno mlirformat 的 `Canon`）。
+
+use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::format;
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
+use core::fmt::Write;
+
+use mlircontext::{BlockId, Context, NamedAttr, OpId, RegionId, Sep, Signature, ValueId};
+
+use crate::{Dialects, SsaCfg};
+
+/// 把整个 IR 打印出来：`generic` 为真时用通用格式，否则用各 op 的 custom 形式。
+///
+/// custom 形式下 op 必须已注册且能转成其结构体；否则该 op 退回通用格式。
+pub fn print(dialects: &Dialects, ctx: &Context, ssa: &SsaCfg<'_>, generic: bool) -> String {
+    let names = Names::new(dialects, ssa, generic);
+    let p = Printer { names: &names, dialects, indent: 0, generic, ns: "" };
+    let mut out = String::new();
+    for (name, value) in ssa.aliases() {
+        let _ = writeln!(out, "{name} = {value}");
+    }
+    for o in ssa.block_ops(ssa.top()) {
+        out.push_str(&p.op(ctx, ssa, o));
+    }
+    for r in ssa.resources() {
+        if r.dialect.is_empty() && r.key.is_empty() {
+            let _ = write!(out, "\n{{-#{}#-}}\n", r.value);
+        }
+    }
+    out
+}
+
+/// `name` 作值名时按 MLIR 的 `sanitizeIdentifier` 处理：开头是数字加 `_`，字母、数字、`$._-` 之外的字符变 `_`（连续的合成一个）
+fn sanitize(name: &str) -> String {
+    let mut out = String::new();
+    if name.starts_with(|c: char| c.is_ascii_digit()) {
+        out.push('_');
+    }
+    for c in name.chars() {
+        if c.is_ascii_alphanumeric() || "$._-".contains(c) {
+            out.push(c);
+        } else if !out.ends_with('_') {
+            out.push('_');
+        }
+    }
+    out
+}
+
+/// 值与块的名字（MLIR 的 `SSANameState`）：region 在父 region 编完号后编号；通用格式下计数器一路递增，
+/// custom 形式下每个 region 从压栈时的计数器开始；名字在本 region 及外层中唯一。
+struct Names {
+    /// 每个值的名字（不含 `%`），以及它在结果组中的位置（`%x#1`）
+    values: BTreeMap<ValueId, (String, Option<u32>)>,
+    /// op 的结果组：按第一个结果索引，每组的名字与个数
+    groups: BTreeMap<ValueId, Vec<(String, u32)>>,
+    labels: BTreeMap<BlockId, String>,
+    /// 块的前驱注释：`  // pred: ^bb0`
+    preds: BTreeMap<BlockId, String>,
+    next_value: u32,
+    next_arg: u32,
+    next_conflict: u32,
+    used: BTreeSet<String>,
+    /// `used` 中的名字按加入顺序，离开 region 时撤销
+    taken: Vec<String>,
+}
+
+impl Names {
+    fn new(dialects: &Dialects, ssa: &SsaCfg<'_>, generic: bool) -> Self {
+        let mut c = Names {
+            values: BTreeMap::new(),
+            groups: BTreeMap::new(),
+            labels: BTreeMap::new(),
+            preds: BTreeMap::new(),
+            next_value: 0,
+            next_arg: 0,
+            next_conflict: 0,
+            used: BTreeSet::new(),
+            taken: Vec::new(),
+        };
+        let top: Vec<OpId> = ssa.block_ops(ssa.top()).collect();
+        // （region；压栈时的计数器；父作用域的深度）；scopes：每个作用域在 `taken` 中的起点
+        let mut stack: Vec<(RegionId, (u32, u32, u32), usize)> = Vec::new();
+        let mut scopes: Vec<usize> = vec![0];
+        for &op in &top {
+            c.op(dialects, ssa, op, generic);
+        }
+        for &op in &top {
+            for r in ssa.regions(op) {
+                stack.push((*r, (0, 0, 0), 0));
+            }
+        }
+        while let Some((r, counters, parent)) = stack.pop() {
+            if !generic {
+                (c.next_value, c.next_arg, c.next_conflict) = counters;
+            }
+            while scopes.len() > parent + 1 {
+                let mark = scopes.pop().unwrap_or(0);
+                for name in c.taken.drain(mark..) {
+                    c.used.remove(&name);
+                }
+            }
+            scopes.push(c.taken.len());
+            let depth = scopes.len() - 1;
+            let ops = c.region(dialects, ssa, r, generic);
+            let now = (c.next_value, c.next_arg, c.next_conflict);
+            for &op in &ops {
+                for r in ssa.regions(op) {
+                    stack.push((*r, now, depth));
+                }
+            }
+        }
+        c
+    }
+
+    /// 给 `r` 的块、块参数、op 结果编号；返回其中的 op，供处理它们的 region
+    fn region(&mut self, dialects: &Dialects, ssa: &SsaCfg<'_>, r: RegionId, generic: bool) -> Vec<OpId> {
+        let blocks = ssa.blocks(r);
+        let mut preds: BTreeMap<BlockId, Vec<usize>> = BTreeMap::new();
+        let mut ops = Vec::new();
+        for (k, b) in blocks.iter().enumerate() {
+            self.labels.insert(*b, format!("bb{k}"));
+            for a in ssa.args(*b) {
+                let name = if k == 0 {
+                    let name = format!("arg{}", self.next_arg);
+                    self.next_arg += 1;
+                    self.unique(name)
+                } else {
+                    self.number()
+                };
+                self.values.insert(*a, (name, None));
+            }
+            for op in ssa.block_ops(*b) {
+                self.op(dialects, ssa, op, generic);
+                for s in ssa.successors(op) {
+                    preds.entry(*s).or_default().push(k);
+                }
+                ops.push(op);
+            }
+        }
+        for (k, b) in blocks.iter().enumerate() {
+            let mut from = preds.remove(b).unwrap_or_default();
+            from.sort_unstable();
+            let text = match from.as_slice() {
+                [] if k == 0 => String::new(),
+                [] => String::from("  // no predecessors"),
+                [p] => format!("  // pred: ^bb{p}"),
+                many => format!("  // {} preds: {}", many.len(), many.iter().map(|p| format!("^bb{p}")).collect::<Vec<_>>().join(", ")),
+            };
+            self.preds.insert(*b, text);
+        }
+        ops
+    }
+
+    /// 给 `op` 的结果命名：custom 形式下用结构体给出的名字（`getAsmResultNames`），否则第一个结果编号、其余同组
+    fn op(&mut self, dialects: &Dialects, ssa: &SsaCfg<'_>, op: OpId, generic: bool) {
+        let results = ssa.results(op);
+        let n = results.len();
+        if n == 0 {
+            return;
+        }
+        let own = if generic { Vec::new() } else { dialects.lookup(ssa.name(op)).map(|e| e.result_names(ssa.op(op), ssa)).unwrap_or_default() };
+        let mut starts = vec![0usize];
+        let mut heads: Vec<Option<String>> = vec![None; n];
+        for (k, name) in own.into_iter().enumerate().take(n) {
+            let Some(name) = name else { continue };
+            heads[k] = Some(if name.is_empty() { self.number() } else { self.unique(sanitize(&name)) });
+            if k > 0 {
+                starts.push(k);
+            }
+        }
+        if heads[0].is_none() {
+            heads[0] = Some(self.number());
+        }
+        let mut groups = Vec::new();
+        for (g, s) in starts.iter().enumerate() {
+            let end = starts.get(g + 1).copied().unwrap_or(n);
+            let head = heads[*s].clone().unwrap_or_default();
+            for (k, v) in results.iter().enumerate().take(end).skip(*s) {
+                let index = (n > 1 && end - s != 1).then(|| (k - s) as u32);
+                self.values.insert(*v, (head.clone(), index));
+            }
+            groups.push((head, (end - s) as u32));
+        }
+        self.groups.insert(results[0], groups);
+    }
+
+    fn number(&mut self) -> String {
+        let n = self.next_value;
+        self.next_value += 1;
+        format!("{n}")
+    }
+
+    /// `name`，已被占用时为 `name_<k>`（MLIR 的 `uniqueValueName`）
+    fn unique(&mut self, name: String) -> String {
+        let name = if self.used.contains(&name) {
+            loop {
+                let probe = format!("{name}_{}", self.next_conflict);
+                self.next_conflict += 1;
+                if !self.used.contains(&probe) {
+                    break probe;
+                }
+            }
+        } else {
+            name
+        };
+        self.used.insert(name.clone());
+        self.taken.push(name.clone());
+        name
+    }
+}
+
+/// 打印器：op 的 [`IRPrint`](crate::IRPrint) 用它取值的名字、打印 region。
+pub struct Printer<'p> {
+    names: &'p Names,
+    dialects: &'p Dialects,
+    /// 当前 op 所在的缩进
+    indent: usize,
+    generic: bool,
+    /// 当前 op 的 region 中 op 的默认方言
+    ns: &'p str,
+}
+
+impl<'p> Printer<'p> {
+    fn pad(&self, out: &mut String, indent: usize) {
+        for _ in 0..indent {
+            out.push(' ');
+        }
+    }
+
+    /// 值的名字：`%0`、`%arg1`、`%c0_i32`、`%5#1`
+    pub fn value(&self, v: ValueId) -> String {
+        match self.names.values.get(&v) {
+            Some((name, Some(k))) => format!("%{name}#{k}"),
+            Some((name, None)) => format!("%{name}"),
+            None => String::from("%<<UNKNOWN SSA VALUE>>"),
+        }
+    }
+
+    /// 以 `, ` 分隔的值
+    pub fn values(&self, vs: &[ValueId]) -> String {
+        let parts: Vec<String> = vs.iter().map(|v| self.value(*v)).collect();
+        parts.join(", ")
+    }
+
+    /// 块的标签：`^bb1`
+    pub fn label(&self, b: BlockId) -> String {
+        format!("^{}", self.names.labels.get(&b).map_or("INVALIDBLOCK", |s| s))
+    }
+
+    /// 属性字典 ` {a = 1, b}`（去掉 `elided` 中的名字；没有剩余则为空串）
+    pub fn attr_dict(&self, attrs: &[NamedAttr<'_>], elided: &[&str]) -> String {
+        let kept: Vec<&NamedAttr<'_>> = attrs.iter().filter(|a| !elided.contains(&&*a.name)).collect();
+        if kept.is_empty() {
+            return String::new();
+        }
+        let parts: Vec<String> = kept.iter().map(|a| format!("{a}")).collect();
+        format!(" {{{}}}", parts.join(", "))
+    }
+
+    /// 同 [`attr_dict`](Self::attr_dict)，前面带 ` attributes`
+    pub fn attributes(&self, attrs: &[NamedAttr<'_>], elided: &[&str]) -> String {
+        let d = self.attr_dict(attrs, elided);
+        if d.is_empty() { d } else { format!(" attributes{d}") }
+    }
+
+    /// 一个 region：`{\n..\n<缩进>}`。`entry_args` 为假时不打印入口块的参数与标签（参数已写在 region 之前）
+    pub fn region(&self, ctx: &Context, ssa: &SsaCfg<'_>, r: RegionId, entry_args: bool) -> String {
+        let mut out = String::from("{\n");
+        let inner = Printer { names: self.names, dialects: self.dialects, indent: self.indent + 2, generic: self.generic, ns: self.ns };
+        for (k, b) in ssa.blocks(r).iter().enumerate() {
+            let args = ssa.args(*b);
+            let empty = ssa.block_len(*b) == 0;
+            let header = if k > 0 {
+                true
+            } else if self.generic {
+                !args.is_empty() || empty
+            } else {
+                entry_args && !args.is_empty()
+            };
+            if header {
+                self.pad(&mut out, self.indent);
+                out.push_str(&self.label(*b));
+                if !args.is_empty() {
+                    let parts: Vec<String> = args
+                        .iter()
+                        .map(|a| {
+                            let mut s = format!("{}: {}", self.value(*a), ssa.value_type(*a));
+                            if let Some(loc) = ssa.value_loc(*a) {
+                                let _ = write!(s, " loc({loc})");
+                            }
+                            s
+                        })
+                        .collect();
+                    let _ = write!(out, "({})", parts.join(", "));
+                }
+                out.push(':');
+                if let Some(p) = self.names.preds.get(b) {
+                    out.push_str(p);
+                }
+                out.push('\n');
+            }
+            for o in ssa.block_ops(*b) {
+                out.push_str(&inner.op(ctx, ssa, o));
+            }
+        }
+        self.pad(&mut out, self.indent);
+        out.push('}');
+        out
+    }
+
+    /// 一个 op 的整行（含缩进与换行）
+    fn op(&self, ctx: &Context, ssa: &SsaCfg<'_>, op: OpId) -> String {
+        let mut out = String::new();
+        self.pad(&mut out, self.indent);
+        let o = ssa.op(op);
+        if let Some(groups) = o.results().first().and_then(|v| self.names.groups.get(v)) {
+            for (i, (name, count)) in groups.iter().enumerate() {
+                let _ = write!(out, "{}%{name}", if i > 0 { ", " } else { "" });
+                if *count > 1 {
+                    let _ = write!(out, ":{count}");
+                }
+            }
+            out.push_str(" = ");
+        }
+        let entry = if self.generic { None } else { self.dialects.lookup(o.name()) };
+        let custom = entry.and_then(|e| {
+            let inner = Printer { names: self.names, dialects: self.dialects, indent: self.indent, generic: false, ns: e.default_dialect() };
+            e.print(o, ctx, ssa, &inner).map(|body| (e, body))
+        });
+        match custom {
+            Some((e, body)) => {
+                let name = o.name();
+                let short = match name.split_once('.') {
+                    Some((d, rest)) if !self.ns.is_empty() && d == self.ns => rest,
+                    Some(("builtin", rest)) if e.name() == "module" => rest,
+                    _ => name,
+                };
+                out.push_str(short);
+                out.push_str(&body);
+            }
+            None => self.generic_body(ctx, ssa, op, &mut out),
+        }
+        out.push('\n');
+        out
+    }
+
+    /// 通用格式：`"name"(operands)[succ] <{props}> (regions) {attrs} : (types) -> types`
+    fn generic_body(&self, ctx: &Context, ssa: &SsaCfg<'_>, op: OpId, out: &mut String) {
+        let o = ssa.op(op);
+        let _ = write!(out, "\"{}\"({})", o.name(), self.values(o.operands()));
+        if !o.successors().is_empty() {
+            let succ: Vec<String> = o.successors().iter().map(|b| self.label(*b)).collect();
+            let _ = write!(out, "[{}]", succ.join(", "));
+        }
+        if let Some(props) = o.props() {
+            let _ = write!(out, " <{props}>");
+        }
+        if !o.regions().is_empty() {
+            // 通用格式里的 op 不给 region 默认方言
+            let inner = Printer { names: self.names, dialects: self.dialects, indent: self.indent, generic: self.generic, ns: "" };
+            out.push_str(" (");
+            for (i, r) in o.regions().iter().enumerate() {
+                if i > 0 {
+                    out.push_str(", ");
+                }
+                out.push_str(&inner.region(ctx, ssa, *r, true));
+            }
+            out.push(')');
+        }
+        if !o.attrs().is_empty() {
+            let _ = write!(out, " {{{}}}", Sep(o.attrs(), ", "));
+        }
+        let inputs: Vec<_> = o.operands().iter().map(|v| ssa.value_type(*v).clone()).collect();
+        let results: Vec<_> = o.results().iter().map(|v| ssa.value_type(*v).clone()).collect();
+        let _ = write!(out, " : {}", Signature(&inputs, &results));
+        if let Some(loc) = o.loc() {
+            let _ = write!(out, " loc({loc})");
+        }
+    }
+}

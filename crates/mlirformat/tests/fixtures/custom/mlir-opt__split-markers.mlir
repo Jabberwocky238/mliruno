@@ -5,3 +5,6 @@ module {
 }
 
 // -----
+module {
+}
+

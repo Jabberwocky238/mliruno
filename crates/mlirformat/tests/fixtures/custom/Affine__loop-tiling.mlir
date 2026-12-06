@@ -1,23 +1,3 @@
-module {
-  func.func @loop_tiling() {
-    affine.for %arg0 = 0 to 256 {
-      affine.for %arg1 = 0 to 512 {
-        affine.for %arg2 = 0 to 1024 {
-          "test.foo"(%arg0, %arg1, %arg2) : (index, index, index) -> ()
-        }
-      }
-    }
-    affine.for %arg0 = 0 to 50 {
-      "test.bar"(%arg0, %arg0) : (index, index) -> ()
-    }
-    affine.for %arg0 = 0 to 21 {
-      "test.foobar"(%arg0) : (index) -> ()
-    }
-    return
-  }
-}
-
-// -----
 #map = affine_map<()[s0] -> (0, s0)>
 #map1 = affine_map<()[s0, s1] -> (s0, 4096 floordiv s1)>
 module {
@@ -97,21 +77,6 @@ module {
 }
 
 // -----
-#map = affine_map<(d0) -> (d0)>
-#map1 = affine_map<(d0) -> (d0 + 2)>
-#map2 = affine_map<(d0) -> (d0 + 4)>
-module {
-  func.func @tile_size_larger_than_trip_count_symbolic_bound(%arg0: index, %arg1: index) {
-    affine.for %arg2 = #map(%arg0) to #map1(%arg0) {
-      affine.for %arg3 = #map(%arg1) to #map2(%arg1) {
-        "test.foo"() : () -> ()
-      }
-    }
-    return
-  }
-}
-
-// -----
 module {
   func.func @trip_count_one(%arg0: memref<196608x1xf32>, %arg1: memref<196608x1xf32>) -> memref<196608x1xf32> {
     affine.for %arg2 = 0 to 196608 {
@@ -121,43 +86,6 @@ module {
       }
     }
     return %arg1 : memref<196608x1xf32>
-  }
-}
-
-// -----
-module {
-  func.func @separate_full_tile_2d(%arg0: index, %arg1: index) {
-    affine.for %arg2 = 0 to %arg0 {
-      affine.for %arg3 = 0 to %arg1 {
-        "test.foo"() : () -> ()
-      }
-    }
-    return
-  }
-}
-
-// -----
-#map = affine_map<(d0)[s0] -> (d0, s0)>
-module {
-  func.func @non_hyperrectangular_loop() {
-    %c128 = arith.constant 128 : index
-    affine.for %arg0 = 0 to %c128 {
-      affine.for %arg1 = 0 to min #map(%arg0)[%c128] {
-        "test.foo"() : () -> ()
-      }
-    }
-    return
-  }
-}
-
-// -----
-module {
-  func.func @yield_values(%arg0: index) {
-    %0 = affine.for %arg1 = 0 to 10 iter_args(%arg2 = %arg0) -> (index) {
-      "test.foo"() : () -> ()
-      affine.yield %arg2 : index
-    }
-    return
   }
 }
 

@@ -23,18 +23,6 @@ module {
 
 // -----
 module {
-  func.func @master_block_arg() {
-    omp.master {
-    ^bb0(%arg0: index, %arg1: index):
-      "test.payload"(%arg0, %arg1) : (index, index) -> ()
-      omp.terminator
-    }
-    return
-  }
-}
-
-// -----
-module {
   func.func @branch_loop() {
     %c0 = arith.constant 0 : index
     %c0_0 = arith.constant 0 : index
@@ -50,22 +38,6 @@ module {
       omp.barrier
       omp.taskwait
       omp.taskyield
-      omp.terminator
-    }
-    return
-  }
-}
-
-// -----
-module {
-  func.func @wsloop(%arg0: index, %arg1: index, %arg2: index, %arg3: index, %arg4: index, %arg5: index) {
-    omp.parallel {
-      omp.wsloop {
-        omp.loop_nest (%arg6, %arg7) : index = (%arg0, %arg1) to (%arg2, %arg3) step (%arg4, %arg5) {
-          "test.payload"(%arg6, %arg7) : (index, index) -> ()
-          omp.yield
-        }
-      }
       omp.terminator
     }
     return
@@ -403,25 +375,6 @@ module {
         omp.yield
       }
     }
-    return
-  }
-}
-
-// -----
-module {
-  func.func @omp_taskloop(%arg0: index, %arg1: memref<i32>) {
-    omp.parallel {
-      omp.taskloop.context allocate(%arg1 : memref<i32> -> %arg1 : memref<i32>) {
-        omp.taskloop.wrapper {
-          omp.loop_nest (%arg2) : index = (%arg0) to (%arg0) step (%arg0) {
-            "test.payload"(%arg2) : (index) -> ()
-            omp.yield
-          }
-        }
-        omp.terminator
-      } {omp.combined}
-      omp.terminator
-    } {omp.combined}
     return
   }
 }

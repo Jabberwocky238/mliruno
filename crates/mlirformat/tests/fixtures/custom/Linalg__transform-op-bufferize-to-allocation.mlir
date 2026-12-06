@@ -82,24 +82,6 @@ module {
 
 // -----
 module {
-  func.func @scf_for_destination(%arg0: tensor<?x10xindex>, %arg1: index, %arg2: index, %arg3: index) -> tensor<?x10xindex> {
-    %0 = scf.for %arg4 = %arg1 to %arg2 step %arg3 iter_args(%arg5 = %arg0) -> (tensor<?x10xindex>) {
-      %1 = "test.foo"(%arg5) : (tensor<?x10xindex>) -> tensor<?x10xindex>
-      scf.yield %1 : tensor<?x10xindex>
-    }
-    return %0 : tensor<?x10xindex>
-  }
-  module attributes {transform.with_named_sequence} {
-    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
-      %0 = transform.structured.match ops{["scf.for"]} in %arg0 : (!transform.any_op) -> !transform.any_op
-      %allocated_buffer, %new_ops = transform.structured.bufferize_to_allocation %0 {bufferize_destination_only, emit_dealloc, memory_space = 4 : i64} : !transform.any_op
-      transform.yield 
-    }
-  }
-}
-
-// -----
-module {
   func.func @tensor_insert_destination_no_dealloc(%arg0: tensor<?x10xindex>, %arg1: index, %arg2: index) -> tensor<?x10xindex> {
     %inserted = tensor.insert %arg2 into %arg0[%arg1, %arg1] : tensor<?x10xindex>
     return %inserted : tensor<?x10xindex>

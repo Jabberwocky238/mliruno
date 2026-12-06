@@ -45,22 +45,6 @@ module {
 
 // -----
 module {
-  func.func @unconverted_op_result() -> tuple<i1, i32> {
-    %0 = "test.source"() : () -> tuple<i1, i32>
-    return %0 : tuple<i1, i32>
-  }
-}
-
-// -----
-module {
-  func.func @nested_unconverted_op_result(%arg0: tuple<i1, tuple<i32>>) -> tuple<i1, tuple<i32>> {
-    %0 = "test.op"(%arg0) : (tuple<i1, tuple<i32>>) -> tuple<i1, tuple<i32>>
-    return %0 : tuple<i1, tuple<i32>>
-  }
-}
-
-// -----
-module {
   func.func private @callee(tuple<>, i1, tuple<i2>, i3, tuple<i4, i5>, i6) -> (tuple<>, i1, tuple<i2>, i3, tuple<i4, i5>, i6)
   func.func @caller(%arg0: tuple<>, %arg1: i1, %arg2: tuple<i2>, %arg3: i3, %arg4: tuple<i4, i5>, %arg5: i6) -> (tuple<>, i1, tuple<i2>, i3, tuple<i4, i5>, i6) {
     %0:6 = call @callee(%arg0, %arg1, %arg2, %arg3, %arg4, %arg5) : (tuple<>, i1, tuple<i2>, i3, tuple<i4, i5>, i6) -> (tuple<>, i1, tuple<i2>, i3, tuple<i4, i5>, i6)

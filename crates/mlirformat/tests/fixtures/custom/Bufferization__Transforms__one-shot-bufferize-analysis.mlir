@@ -1,38 +1,4 @@
 module {
-  func.func @unknown_op_aliasing(%arg0: f32, %arg1: f32, %arg2: index) -> f32 {
-    %0 = tensor.empty() : tensor<10xf32>
-    %1 = linalg.fill ins(%arg0 : f32) outs(%0 : tensor<10xf32>) -> tensor<10xf32>
-    %2 = "dummy.dummy_op"(%1) : (tensor<10xf32>) -> tensor<10xf32>
-    %3 = linalg.fill ins(%arg1 : f32) outs(%1 : tensor<10xf32>) -> tensor<10xf32>
-    %extracted = tensor.extract %2[%arg2] : tensor<10xf32>
-    return %extracted : f32
-  }
-}
-
-// -----
-module {
-  func.func @unknown_op_bbarg_aliasing() {
-    %0 = tensor.empty() : tensor<7xf32>
-    "dummy.dummy_op"(%0) ({
-    ^bb0(%arg0: tensor<7xf32>):
-    }) : (tensor<7xf32>) -> ()
-    return
-  }
-}
-
-// -----
-module {
-  func.func @unknown_op_writing(%arg0: f32, %arg1: f32, %arg2: index) -> f32 {
-    %0 = tensor.empty() : tensor<10xf32>
-    %1 = linalg.fill ins(%arg0 : f32) outs(%0 : tensor<10xf32>) -> tensor<10xf32>
-    "dummy.dummy_op"(%1) : (tensor<10xf32>) -> ()
-    %extracted = tensor.extract %1[%arg2] : tensor<10xf32>
-    return %extracted : f32
-  }
-}
-
-// -----
-module {
   func.func @read_of_undef_is_not_a_conflict(%arg0: f32, %arg1: index) -> f32 {
     %0 = tensor.empty() : tensor<10xf32>
     %inserted = tensor.insert %arg0 into %0[%arg1] : tensor<10xf32>
@@ -74,31 +40,6 @@ module {
     %0 = bufferization.to_buffer %generated read_only : tensor<5xf32> to memref<5xf32>
     %extracted = tensor.extract %generated[%arg0] : tensor<5xf32>
     return %extracted : f32
-  }
-}
-
-// -----
-module {
-  func.func @bbarg_of_unknown_op(%arg0: f32) {
-    %0 = tensor.empty() : tensor<10xf32>
-    %1 = linalg.fill ins(%arg0 : f32) outs(%0 : tensor<10xf32>) -> tensor<10xf32>
-    "dummy.dummy_op"(%1) ({
-    ^bb0(%arg1: tensor<10xf32>):
-    }) : (tensor<10xf32>) -> ()
-    return
-  }
-}
-
-// -----
-module {
-  func.func @bbarg_of_unknown_op_2(%arg0: f32) {
-    %0 = tensor.empty() : tensor<10xf32>
-    %1 = linalg.fill ins(%arg0 : f32) outs(%0 : tensor<10xf32>) -> tensor<10xf32>
-    "dummy.dummy_op"(%1) ({
-    ^bb0(%arg1: tensor<10xf32>):
-      "dummy.another_op"(%arg1) : (tensor<10xf32>) -> ()
-    }) : (tensor<10xf32>) -> ()
-    return
   }
 }
 

@@ -7,20 +7,10 @@ module attributes {foo.attr = true} {
 
 // -----
 module {
-  %0 = "foo.result_op"() : () -> i32
 }
 
 // -----
 module {
-}
-
-// -----
-module {
-}
-
-// -----
-module {
-  %0 = "op"() : () -> i32
 }
 
 // -----

@@ -1,8 +1,3 @@
-module {
-  "test.symbol"() <{sym_name = "foo"}> : () -> ()
-}
-
-// -----
 module attributes {test.discardable_mod_attr = true} {
 }
 

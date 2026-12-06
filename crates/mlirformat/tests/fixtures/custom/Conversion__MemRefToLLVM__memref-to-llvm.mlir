@@ -177,32 +177,6 @@ module {
 
 // -----
 module {
-  llvm.func @generic_atomic_rmw() {
-    %0 = "test.foo"() : () -> memref<10xi32>
-    %1 = "test.foo"() : () -> index
-    %2 = memref.generic_atomic_rmw %0[%1] : memref<10xi32> {
-    ^bb0(%arg0: i32):
-      memref.atomic_yield %arg0 : i32
-    }
-    llvm.return
-  }
-}
-
-// -----
-module {
-  llvm.func @generic_atomic_rmw_f16() {
-    %0 = "test.foo"() : () -> memref<10xf16>
-    %1 = "test.foo"() : () -> index
-    %2 = memref.generic_atomic_rmw %0[%1] : memref<10xf16> {
-    ^bb0(%arg0: f16):
-      memref.atomic_yield %arg0 : f16
-    }
-    llvm.return
-  }
-}
-
-// -----
-module {
   llvm.func @generic_atomic_rmw_in_alloca_scope() {
     %c1 = arith.constant 1 : index
     %alloc = memref.alloc() : memref<2x3xi32>

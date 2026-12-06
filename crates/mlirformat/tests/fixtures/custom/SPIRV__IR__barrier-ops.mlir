@@ -6,6 +6,9 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
 module {
   func.func @memory_barrier_0() {
@@ -23,6 +26,9 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
 module {
   func.func @named_barrier_initialize(%arg0: i32) {
@@ -41,3 +47,6 @@ module {
 }
 
 // -----
+module {
+}
+

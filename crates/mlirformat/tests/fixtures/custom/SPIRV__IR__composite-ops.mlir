@@ -22,13 +22,37 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
 module {
   func.func @composite_extract_array(%arg0: !spirv.array<4 x f32>) -> f32 {
@@ -54,17 +78,53 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
 module {
   func.func @composite_insert_array(%arg0: !spirv.array<4 x f32>, %arg1: f32) -> !spirv.array<4 x f32> {
@@ -82,9 +142,21 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
+module {
+}
+
 // -----
 module {
   func.func @vector_dynamic_extract(%arg0: vector<4xf32>, %arg1: i32) -> f32 {
@@ -142,4 +214,10 @@ module {
 }
 
 // -----
+module {
+}
+
 // -----
+module {
+}
+

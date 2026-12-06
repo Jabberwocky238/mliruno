@@ -96,19 +96,6 @@ module {
 
 // -----
 module {
-  func.func private @clean_func_op_remove_arguments(%arg0: memref<i32>, %arg1: i32) -> (i32, i32) {
-    %c0_i32 = arith.constant 0 : i32
-    %0 = arith.addi %arg1, %arg1 : i32
-    return %c0_i32, %arg1 : i32, i32
-  }
-  func.func @main(%arg0: memref<i32>, %arg1: i32, %arg2: i32) -> (i32, memref<i32>) {
-    %0:2 = test.call_on_device @clean_func_op_remove_arguments(%arg0, %arg1), %arg2 : (memref<i32>, i32, i32) -> (i32, i32)
-    return %0#0, %arg0 : i32, memref<i32>
-  }
-}
-
-// -----
-module {
   func.func private @clean_func_op_remove_return_values(%arg0: memref<i32>) -> (i32, i32) {
     %c0_i32 = arith.constant 0 : i32
     memref.store %c0_i32, %arg0[] : memref<i32>
@@ -490,27 +477,6 @@ module {
       scf.yield %1 : i32
     }
     return %0#0 : i32
-  }
-}
-
-// -----
-module {
-  func.func @replace_dead_operation_results_with_poison(%arg0: vector<1xindex>) -> vector<1xindex> {
-    %0 = scf.while (%arg1 = %arg0) : (vector<1xindex>) -> vector<1xindex> {
-      %true = arith.constant true
-      scf.condition(%true) %arg1 : vector<1xindex>
-    } do {
-    ^bb0(%arg1: vector<1xindex>):
-      scf.yield %arg1 : vector<1xindex>
-    }
-    %1 = scf.while (%arg1 = %0) : (vector<1xindex>) -> vector<1xindex> {
-      %2:3 = "test.three"(%0) : (vector<1xindex>) -> (i1, i32, vector<1xindex>)
-      scf.condition(%2#0) %2#2 : vector<1xindex>
-    } do {
-    ^bb0(%arg1: vector<1xindex>):
-      scf.yield %arg1 : vector<1xindex>
-    }
-    return %1 : vector<1xindex>
   }
 }
 

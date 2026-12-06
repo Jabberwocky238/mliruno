@@ -342,79 +342,6 @@ module {
 
 // -----
 module {
-  func.func @f(%arg0: !shape.shape) {
-    %0 = shape.cstr_eq %arg0, %arg0, %arg0 : !shape.shape, !shape.shape, !shape.shape
-    "consume.witness"(%0) : (!shape.witness) -> ()
-    return
-  }
-}
-
-// -----
-module {
-  func.func @f() {
-    %0 = shape.const_shape [0, 1] : !shape.shape
-    %1 = shape.const_shape [0, 1] : !shape.shape
-    %2 = shape.const_shape [0, 1] : !shape.shape
-    %3 = shape.cstr_eq %0, %1, %2 : !shape.shape, !shape.shape, !shape.shape
-    "consume.witness"(%3) : (!shape.witness) -> ()
-    return
-  }
-}
-
-// -----
-module {
-  func.func @f() {
-    %0 = shape.const_shape [0, 1] : !shape.shape
-    %1 = shape.const_shape [3, 1] : !shape.shape
-    %2 = shape.cstr_eq %0, %1 : !shape.shape, !shape.shape
-    "consume.witness"(%2) : (!shape.witness) -> ()
-    return
-  }
-}
-
-// -----
-module {
-  func.func @f(%arg0: !shape.shape, %arg1: !shape.shape) {
-    %0 = shape.cstr_eq %arg0, %arg1 : !shape.shape, !shape.shape
-    "consume.witness"(%0) : (!shape.witness) -> ()
-    return
-  }
-}
-
-// -----
-module {
-  func.func @cstr_require_fold() {
-    %true = arith.constant true
-    %0 = shape.cstr_require %true, "msg"
-    "consume.witness"(%0) : (!shape.witness) -> ()
-    return
-  }
-}
-
-// -----
-module {
-  func.func @cstr_require_no_fold(%arg0: i1) {
-    %0 = shape.cstr_require %arg0, "msg"
-    "consume.witness"(%0) : (!shape.witness) -> ()
-    return
-  }
-}
-
-// -----
-module {
-  func.func @f() {
-    %0 = "test.source"() : () -> !shape.witness
-    %1 = "test.source"() : () -> !shape.witness
-    %2 = "test.source"() : () -> !shape.witness
-    %3 = shape.assuming_all %0, %1
-    %4 = shape.assuming_all %3, %2
-    "consume.witness"(%4) : (!shape.witness) -> ()
-    return
-  }
-}
-
-// -----
-module {
   func.func @assuming_all_to_cstr_eq(%arg0: !shape.shape, %arg1: tensor<?xindex>, %arg2: tensor<3xindex>) -> !shape.witness {
     %0 = shape.cstr_eq %arg0, %arg1 : !shape.shape, tensor<?xindex>
     %1 = shape.cstr_eq %arg1, %arg2 : tensor<?xindex>, tensor<3xindex>
@@ -444,52 +371,6 @@ module {
 
 // -----
 module {
-  func.func @f() {
-    %0 = shape.const_witness true
-    %1 = shape.const_witness true
-    %2 = shape.const_witness true
-    %3 = shape.assuming_all %0, %1, %2
-    "consume.witness"(%3) : (!shape.witness) -> ()
-    return
-  }
-}
-
-// -----
-module {
-  func.func @f() {
-    %0 = shape.const_witness true
-    %1 = "test.source"() : () -> !shape.witness
-    %2 = "test.source"() : () -> !shape.witness
-    %3 = shape.assuming_all %0, %1, %2
-    "consume.witness"(%3) : (!shape.witness) -> ()
-    return
-  }
-}
-
-// -----
-module {
-  func.func @f(%arg0: !shape.shape, %arg1: !shape.shape, %arg2: !shape.shape) {
-    %0 = shape.cstr_broadcastable %arg0, %arg1 : !shape.shape, !shape.shape
-    %1 = shape.cstr_broadcastable %arg0, %arg1, %arg2 : !shape.shape, !shape.shape, !shape.shape
-    %2 = shape.assuming_all %0, %1
-    "consume.witness"(%2) : (!shape.witness) -> ()
-    return
-  }
-}
-
-// -----
-module {
-  func.func @f(%arg0: !shape.shape, %arg1: !shape.shape, %arg2: !shape.shape) {
-    %0 = shape.cstr_broadcastable %arg0, %arg1 : !shape.shape, !shape.shape
-    %1 = shape.cstr_broadcastable %arg1, %arg2 : !shape.shape, !shape.shape
-    %2 = shape.assuming_all %0, %1
-    "consume.witness"(%2) : (!shape.witness) -> ()
-    return
-  }
-}
-
-// -----
-module {
   func.func @f(%arg0: !shape.shape) -> !shape.shape {
     %0 = shape.const_shape [2, 3, 4] : !shape.shape
     %1 = shape.any %0, %arg0 : !shape.shape, !shape.shape -> !shape.shape
@@ -511,174 +392,6 @@ module {
   func.func @f(%arg0: !shape.shape, %arg1: !shape.shape) -> !shape.shape {
     %0 = shape.any %arg0, %arg1 : !shape.shape, !shape.shape -> !shape.shape
     return %0 : !shape.shape
-  }
-}
-
-// -----
-module {
-  func.func @f() {
-    %0 = shape.const_witness true
-    %1 = shape.assuming %0 -> (index) {
-      %2 = "test.source"() : () -> index
-      shape.assuming_yield %2 : index
-    }
-    "test.sink"(%1) : (index) -> ()
-    return
-  }
-}
-
-// -----
-module {
-  func.func @f() {
-    %0 = "test.source"() : () -> !shape.witness
-    %1 = shape.assuming %0 -> (index) {
-      %2 = "test.source"() : () -> index
-      shape.assuming_yield %2 : index
-    }
-    "test.sink"(%1) : (index) -> ()
-    return
-  }
-}
-
-// -----
-module {
-  func.func @unused_assuming_results() {
-    %0 = "test.source"() : () -> !shape.witness
-    %1:2 = shape.assuming %0 -> (f32, f32) {
-      %2 = "produce.redundant"() : () -> f32
-      %3 = "produce.meaningful"() : () -> f32
-      shape.assuming_yield %2, %3 : f32, f32
-    }
-    "use"(%1#1) : (f32) -> ()
-    return
-  }
-}
-
-// -----
-module {
-  func.func @f() {
-    %0 = shape.const_shape [3, 1] : !shape.shape
-    %1 = shape.const_shape [1, 5] : !shape.shape
-    %2 = shape.cstr_broadcastable %0, %1 : !shape.shape, !shape.shape
-    "consume.witness"(%2) : (!shape.witness) -> ()
-    return
-  }
-}
-
-// -----
-module {
-  func.func @f(%arg0: tensor<?xindex>, %arg1: tensor<?xindex>, %arg2: tensor<0xindex>) {
-    %0 = shape.const_shape [] : !shape.shape
-    %1 = shape.cstr_broadcastable %arg0, %arg1, %0, %arg2 : tensor<?xindex>, tensor<?xindex>, !shape.shape, tensor<0xindex>
-    "consume.witness"(%1) : (!shape.witness) -> ()
-    return
-  }
-}
-
-// -----
-module {
-  func.func @static_non_broadcastable() {
-    %0 = shape.const_shape [1, 3] : !shape.shape
-    %1 = shape.const_shape [1, 5] : !shape.shape
-    %2 = shape.cstr_broadcastable %0, %1 : !shape.shape, !shape.shape
-    "consume.witness"(%2) : (!shape.witness) -> ()
-    return
-  }
-}
-
-// -----
-module {
-  func.func @f(%arg0: !shape.shape) {
-    %0 = shape.const_shape [1, 3] : !shape.shape
-    %1 = shape.cstr_broadcastable %arg0, %0 : !shape.shape, !shape.shape
-    "consume.witness"(%1) : (!shape.witness) -> ()
-    return
-  }
-}
-
-// -----
-module {
-  func.func @f(%arg0: !shape.shape) {
-    %0 = shape.cstr_broadcastable %arg0, %arg0 : !shape.shape, !shape.shape
-    "consume.witness"(%0) : (!shape.witness) -> ()
-    return
-  }
-}
-
-// -----
-module {
-  func.func @broadcastable_on_extent_tensors(%arg0: tensor<?xindex>) {
-    %0 = shape.cstr_broadcastable %arg0, %arg0 : tensor<?xindex>, tensor<?xindex>
-    "consume.witness"(%0) : (!shape.witness) -> ()
-    return
-  }
-}
-
-// -----
-module {
-  func.func @f() {
-    %0 = shape.const_shape [8, 1] : !shape.shape
-    %1 = shape.const_shape [1, 8] : !shape.shape
-    %2 = shape.const_shape [1, 1] : !shape.shape
-    %3 = shape.cstr_broadcastable %0, %1, %2 : !shape.shape, !shape.shape, !shape.shape
-    "consume.witness"(%3) : (!shape.witness) -> ()
-    return
-  }
-}
-
-// -----
-module {
-  func.func @f() {
-    %0 = shape.const_shape [8, 1] : !shape.shape
-    %1 = shape.const_shape [1, -9223372036854775808] : !shape.shape
-    %2 = shape.cstr_broadcastable %0, %0, %1 : !shape.shape, !shape.shape, !shape.shape
-    "consume.witness"(%2) : (!shape.witness) -> ()
-    return
-  }
-}
-
-// -----
-module {
-  func.func @f() {
-    %0 = shape.const_shape [8, 1] : !shape.shape
-    %1 = shape.const_shape [1, 8] : !shape.shape
-    %2 = shape.const_shape [1, -9223372036854775808] : !shape.shape
-    %3 = shape.cstr_broadcastable %0, %1, %2 : !shape.shape, !shape.shape, !shape.shape
-    "consume.witness"(%3) : (!shape.witness) -> ()
-    return
-  }
-}
-
-// -----
-module {
-  func.func @f() {
-    %0 = shape.const_shape [8, 1] : !shape.shape
-    %1 = shape.const_shape [1, -9223372036854775808] : !shape.shape
-    %2 = shape.const_shape [8, -9223372036854775808] : !shape.shape
-    %3 = shape.cstr_broadcastable %0, %1, %2 : !shape.shape, !shape.shape, !shape.shape
-    "consume.witness"(%3) : (!shape.witness) -> ()
-    return
-  }
-}
-
-// -----
-module {
-  func.func @f(%arg0: !shape.shape) {
-    %0 = shape.const_shape [] : !shape.shape
-    %1 = shape.cstr_broadcastable %0, %0, %arg0 : !shape.shape, !shape.shape, !shape.shape
-    "consume.witness"(%1) : (!shape.witness) -> ()
-    return
-  }
-}
-
-// -----
-module {
-  func.func @f(%arg0: !shape.shape) {
-    %0 = shape.const_shape [] : !shape.shape
-    %1 = shape.const_shape [2] : !shape.shape
-    %2 = shape.cstr_broadcastable %0, %1, %arg0 : !shape.shape, !shape.shape, !shape.shape
-    "consume.witness"(%2) : (!shape.witness) -> ()
-    return
   }
 }
 
@@ -758,39 +471,6 @@ module {
     %0 = shape.size_to_index %arg0 : !shape.size
     %1 = shape.index_to_size %0
     return %1 : !shape.size
-  }
-}
-
-// -----
-module {
-  func.func @cstr_broadcastable_scalar(%arg0: tensor<?xf32>) {
-    %0 = shape.const_shape [] : !shape.shape
-    %1 = shape.shape_of %arg0 : tensor<?xf32> -> tensor<?xindex>
-    %2 = shape.cstr_broadcastable %0, %1 : !shape.shape, tensor<?xindex>
-    "consume.witness"(%2) : (!shape.witness) -> ()
-    return
-  }
-}
-
-// -----
-module {
-  func.func @cstr_broadcastable_unknown(%arg0: tensor<?xf32>, %arg1: tensor<?xf32>) {
-    %0 = shape.shape_of %arg0 : tensor<?xf32> -> tensor<?xindex>
-    %1 = shape.shape_of %arg1 : tensor<?xf32> -> tensor<?xindex>
-    %2 = shape.cstr_broadcastable %0, %1 : tensor<?xindex>, tensor<?xindex>
-    "consume.witness"(%2) : (!shape.witness) -> ()
-    return
-  }
-}
-
-// -----
-module {
-  func.func @cstr_broadcastable_scalar_unranked(%arg0: tensor<*xf32>, %arg1: tensor<index>) {
-    %0 = shape.shape_of %arg1 : tensor<index> -> tensor<?xindex>
-    %1 = shape.shape_of %arg0 : tensor<*xf32> -> tensor<?xindex>
-    %2 = shape.cstr_broadcastable %0, %1 : tensor<?xindex>, tensor<?xindex>
-    "consume.witness"(%2) : (!shape.witness) -> ()
-    return
   }
 }
 
@@ -943,16 +623,6 @@ module {
 
 // -----
 module {
-  func.func @fold_assuming_all_single_element(%arg0: tensor<?xindex>) {
-    %0 = "test.source"() : () -> !shape.witness
-    %1 = shape.assuming_all %0
-    "consume.witness"(%1) : (!shape.witness) -> ()
-    return
-  }
-}
-
-// -----
-module {
   func.func @fold_tensor.cast_of_const_shape_returned(%arg0: i1) -> tensor<1xindex> {
     %0 = shape.const_shape [2] : tensor<1xindex>
     %cast = tensor.cast %0 : tensor<1xindex> to tensor<1xindex>
@@ -1006,15 +676,6 @@ module {
   func.func @broadcast_on_duplicate_shapes(%arg0: !shape.shape, %arg1: !shape.shape) -> !shape.shape {
     %0 = shape.broadcast %arg0, %arg1, %arg0, %arg0, %arg0, %arg1 : !shape.shape, !shape.shape, !shape.shape, !shape.shape, !shape.shape, !shape.shape -> !shape.shape
     return %0 : !shape.shape
-  }
-}
-
-// -----
-module {
-  func.func @broadcast_on_single_operand(%arg0: tensor<?xindex>) {
-    %0 = shape.broadcast %arg0 : tensor<?xindex> -> tensor<?xindex>
-    "use"(%0) : (tensor<?xindex>) -> ()
-    return
   }
 }
 
@@ -1137,16 +798,6 @@ module {
   func.func @min_same_arg(%arg0: !shape.shape) -> !shape.shape {
     %0 = shape.min %arg0, %arg0 : !shape.shape, !shape.shape -> !shape.shape
     return %0 : !shape.shape
-  }
-}
-
-// -----
-module {
-  func.func @cstr_broadcastable_folding(%arg0: tensor<?x4xf32>) {
-    %0 = shape.shape_of %arg0 : tensor<?x4xf32> -> tensor<2xindex>
-    %1 = shape.const_shape [4] : tensor<1xindex>
-    %2 = shape.cstr_broadcastable %0, %1 : tensor<2xindex>, tensor<1xindex>
-    "use"(%2) : (!shape.witness) -> ()
   }
 }
 

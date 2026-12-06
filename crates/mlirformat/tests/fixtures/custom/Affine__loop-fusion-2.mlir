@@ -3,40 +3,6 @@ module {
 
 // -----
 module {
-  func.func @should_fuse_at_depth_above_loop_carried_dependence(%arg0: memref<64x4xf32>, %arg1: memref<64x4xf32>) {
-    %alloc = memref.alloc() : memref<64x4xf32>
-    %cst = arith.constant 0.000000e+00 : f32
-    affine.for %arg2 = 0 to 64 {
-      affine.for %arg3 = 0 to 4 {
-        affine.store %cst, %alloc[%arg2, %arg3] : memref<64x4xf32>
-      }
-    }
-    affine.for %arg2 = 0 to 4 {
-      affine.for %arg3 = 0 to 4 {
-        affine.for %arg4 = 0 to 16 {
-          %0 = affine.load %arg1[%arg3 * 16 - %arg4 + 15, %arg2] : memref<64x4xf32>
-          "op0"(%0) : (f32) -> ()
-        }
-        affine.for %arg4 = 0 to 4 {
-          affine.for %arg5 = 0 to 16 {
-            %0 = affine.load %arg0[%arg4 * 16 - %arg5 + 15, %arg3] : memref<64x4xf32>
-            "op1"(%0) : (f32) -> ()
-          }
-          affine.for %arg5 = 0 to 16 {
-            %0 = "op2"() : () -> f32
-            %1 = affine.load %alloc[%arg4 * 16 + %arg5, %arg2] : memref<64x4xf32>
-            %2 = arith.addf %1, %0 : f32
-            affine.store %2, %alloc[%arg4 * 16 + %arg5, %arg2] : memref<64x4xf32>
-          }
-        }
-      }
-    }
-    return
-  }
-}
-
-// -----
-module {
   func.func @should_fuse_only_two_loops_and_remove_producer() {
     %alloc = memref.alloc() : memref<10xf32>
     %alloc_0 = memref.alloc() : memref<10xf32>
@@ -111,33 +77,6 @@ module {
       affine.store %0, %arg0[%arg1] : memref<10xf32>
     }
     return %arg0 : memref<10xf32>
-  }
-}
-
-// -----
-module {
-  func.func @slice_tile(%arg0: memref<128x8xf32>, %arg1: memref<32x8xf32>, %arg2: f32) -> memref<32x8xf32> {
-    affine.for %arg3 = 0 to 32 {
-      affine.for %arg4 = 0 to 8 {
-        affine.store %arg2, %arg1[%arg3, %arg4] : memref<32x8xf32>
-      }
-    }
-    affine.for %arg3 = 0 to 2 {
-      affine.for %arg4 = 0 to 8 {
-        affine.for %arg5 = 0 to 8 {
-          affine.for %arg6 = 0 to 16 {
-            %0 = affine.load %arg0[%arg5 * 16 + %arg6, %arg4] : memref<128x8xf32>
-            %1 = "foo"(%0) : (f32) -> f32
-          }
-          affine.for %arg6 = 0 to 16 {
-            %0 = affine.load %arg1[%arg3 * 16 + %arg6, %arg4] : memref<32x8xf32>
-            %1 = arith.addf %0, %0 : f32
-            affine.store %1, %arg1[%arg3 * 16 + %arg6, %arg4] : memref<32x8xf32>
-          }
-        }
-      }
-    }
-    return %arg1 : memref<32x8xf32>
   }
 }
 
@@ -245,26 +184,6 @@ module {
         %3 = affine.load %alloc_3[%arg1] : memref<10xf32>
         %4 = arith.addf %2, %3 : f32
         affine.store %4, %alloc_3[%arg1] : memref<10xf32>
-      }
-    }
-    return
-  }
-}
-
-// -----
-module {
-  func.func @should_not_slice_past_slice_barrier() {
-    %alloc = memref.alloc() : memref<100x16xf32>
-    affine.for %arg0 = 0 to 100 {
-      affine.for %arg1 = 0 to 16 {
-        %0 = "op1"() : () -> f32
-        affine.store %0, %alloc[%arg0, %arg1] : memref<100x16xf32>
-      } {slice_fusion_barrier = true}
-    }
-    affine.for %arg0 = 0 to 100 {
-      affine.for %arg1 = 0 to 16 {
-        %0 = affine.load %alloc[%arg0, %arg1] : memref<100x16xf32>
-        "op2"(%0) : (f32) -> ()
       }
     }
     return
