@@ -4,7 +4,7 @@ use super::*;
     "arith.andi",
     format = "$lhs `,` $rhs attr-dict `:` type($result)",
     results(result),
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, IsCommutative, IsIdempotent, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, IsCommutative, IsIdempotent, NoMemoryEffect, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable)
 )]
 pub struct AndI {
     #[slot(result)]

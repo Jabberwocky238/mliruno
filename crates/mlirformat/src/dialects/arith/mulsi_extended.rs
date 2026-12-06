@@ -7,7 +7,7 @@ use super::*;
         low,
         high
     ),
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, IsCommutative, Scalarizable, Tensorizable, Vectorizable)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, IsCommutative, NoMemoryEffect, Scalarizable, Tensorizable, Vectorizable)
 )]
 pub struct MulSIExtended {
     #[slot(low)]

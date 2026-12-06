@@ -4,7 +4,7 @@ use super::*;
     "gpu.subgroup_broadcast",
     format = "$src `,` $broadcast_type ($lane^)? attr-dict `:` type($result)",
     results(result),
-    traits(ConditionallySpeculatable, Elementwise, Scalarizable, Tensorizable, Vectorizable)
+    traits(ConditionallySpeculatable, Elementwise, NoMemoryEffect, Scalarizable, Tensorizable, Vectorizable)
 )]
 pub struct SubgroupBroadcastOp {
     #[slot(result)]

@@ -33,6 +33,7 @@ impl Traits {
     pub const MEM_REFS_NORMALIZABLE: &str = "MemRefsNormalizable";
     pub const NVVM_REQUIRES_SM: &str = "NVVMRequiresSM";
     pub const NAVIGATION_TRANSFORM_OP_TRAIT: &str = "NavigationTransformOpTrait";
+    pub const NO_MEMORY_EFFECT: &str = "NoMemoryEffect";
     pub const NO_REGION_ARGUMENTS: &str = "NoRegionArguments";
     pub const NO_TERMINATOR: &str = "NoTerminator";
     pub const PARAM_PRODUCER_TRANSFORM_OP_TRAIT: &str = "ParamProducerTransformOpTrait";

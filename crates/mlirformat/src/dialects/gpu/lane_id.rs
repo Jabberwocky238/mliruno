@@ -4,7 +4,7 @@ use super::*;
     "gpu.lane_id",
     format = "(`upper_bound` $upper_bound^)? attr-dict",
     results(result),
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
 )]
 pub struct LaneIdOp {
     #[attr(int = "index")]

@@ -4,7 +4,7 @@ use super::*;
     "arith.remui",
     format = "$lhs `,` $rhs attr-dict `:` type($result)",
     results(result),
-    traits(ConditionallySpeculatable, Elementwise, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable)
+    traits(ConditionallySpeculatable, Elementwise, NoMemoryEffect, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable)
 )]
 pub struct RemUI {
     #[slot(result)]

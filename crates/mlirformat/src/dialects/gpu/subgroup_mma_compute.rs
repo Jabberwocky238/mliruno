@@ -4,7 +4,7 @@ use super::*;
     "gpu.subgroup_mma_compute",
     format = "$opA`,` $opB`,` $opC attr-dict `:` type($opA)`,` type($opB) `->` type($res)",
     results(res),
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
 )]
 pub struct SubgroupMmaComputeOp {
     #[slot(op_a_ty, name = "opA")]

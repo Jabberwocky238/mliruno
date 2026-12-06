@@ -4,7 +4,7 @@ use super::*;
     "gpu.subgroup_mma_elementwise",
     format = "$opType $args attr-dict `:` functional-type($args, $res)",
     results(res),
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
 )]
 pub struct SubgroupMmaElementwiseOp {
     #[slot(args_ty)]

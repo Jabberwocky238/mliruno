@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "arith.select",
     results(result),
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, Scalarizable, Tensorizable, Vectorizable)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, NoMemoryEffect, Scalarizable, Tensorizable, Vectorizable)
 )]
 pub struct Select {
     #[slot(condition_ty)]

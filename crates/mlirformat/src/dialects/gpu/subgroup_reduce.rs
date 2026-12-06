@@ -4,7 +4,7 @@ use super::*;
     "gpu.subgroup_reduce",
     format = "` ` (`` $op^)? $value (`uniform` $uniform^)? (`cluster` `(` `size` `=` $cluster_size^ (`,` `stride` `=` $cluster_stride^)? `)`)? attr-dict `:` functional-type($value, $result)",
     results(result),
-    traits(SameOperandsAndResultType)
+    traits(NoMemoryEffect, SameOperandsAndResultType)
 )]
 pub struct SubgroupReduceOp {
     #[slot(result)]

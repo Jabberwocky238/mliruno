@@ -4,7 +4,7 @@ use super::*;
     "arith.extsi",
     format = "$in attr-dict `:` type($in) `to` type($out)",
     results(out),
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultShape, Scalarizable, Tensorizable, Vectorizable)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, NoMemoryEffect, SameOperandsAndResultShape, Scalarizable, Tensorizable, Vectorizable)
 )]
 pub struct ExtSI {
     #[slot(in_ty, name = "in")]

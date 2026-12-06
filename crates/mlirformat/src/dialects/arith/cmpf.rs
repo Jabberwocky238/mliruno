@@ -4,7 +4,7 @@ use super::*;
     "arith.cmpf",
     format = "$predicate `,` $lhs `,` $rhs (`fastmath` `` $fastmath^)? attr-dict `:` type($lhs)",
     results(result),
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameTypeOperands, Scalarizable, Tensorizable, Vectorizable)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, NoMemoryEffect, SameTypeOperands, Scalarizable, Tensorizable, Vectorizable)
 )]
 pub struct CmpF {
     pub predicate: CmpFPredicate,

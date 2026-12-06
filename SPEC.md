@@ -462,6 +462,25 @@ pm.run(PassCx::new(&ctx, &dialects), &mut ssa, &ThreadMulti::default())?;
   被并行处理的 op 必须与外界隔离（没有 operand / result / successor，内部不引用外部的值，同 MLIR 的 `IsolatedFromAbove`），
   否则报错。只有一个 op 或执行器单线程时不借出，原地依次运行（借出 / 归还有 O(函数大小) 的开销）。
 
+### 7.2 行为（用户 2026-12-06 定）
+
+- **trait 位只回答"有没有"**（`traits(..)`，`Context::has_trait`），不承载行为。不照搬 MLIR 的 interface，不用 dyn_cast 式分派。
+- **行为在 mlirpass 里定义和实现**，按行为组织，不按 op 组织：
+  - 每个行为是一个 Rust trait（如 `Effects`），按具体 op 结构体实现；op 结构体（mlirformat）不知道自己有哪些行为。
+  - 每个行为一张注册表（完整 op 名 → 该 op 的实现）。注册时就知道具体类型 `T`，查询时取出 `T` 再调 `T` 的实现，没有向下转型。
+  - 注册表**由用到它的 pass 结构体自己保存**（如 `Dce { effects: EffectsTable }`）；外部扩展往 pass 实例的表里登记更多 op（`dce.effects_mut().add::<MyOp>()`）。
+  - 上游方言的实现按方言分文件，各有一个登记函数；表的 `upstream()` 把它们都登记进去。
+- 查询顺序：先看 trait 位（如 `NoMemoryEffect` → 没有副作用，`HasRecursiveMemoryEffects` → 合并内部 op），再查表，都没有就按最坏情况。
+
+```
+mlirpass/src/
+  behaviors/<行为>/{mod.rs, <方言>.rs}     行为的定义、注册表、按方言的实现与登记函数
+  passes/manager.rs                         PassManager 结构体
+  passes/transforms/{dce,cse,canonicalize}.rs   通用变换，只调用行为
+  passes/conversions/<源>_to_<目标>.rs      方言转换（如 arith_to_llvm）
+  passes/dialects/<方言>/...                方言专属的 pass
+```
+
 ## 8. mlirtarget
 
 mlirtarget 负责**输出**：通过 trait 和目标约束条件，把 IR 输出为目标内容，例如：

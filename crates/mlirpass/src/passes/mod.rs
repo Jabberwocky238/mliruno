@@ -1,0 +1,11 @@
+//! 各个 pass 与管线：
+//! - `manager.rs`：`PassManager`（按顺序跑一串 pass，嵌套管线按 op 并行）；
+//! - `transforms/`：通用变换（对应 MLIR `mlir/lib/Transforms`）；
+//! - `conversions/`：方言转换（对应 MLIR `mlir/lib/Conversion`），一个转换一个文件，如 `arith_to_llvm.rs`；
+//! - `dialects/<方言>/`：方言专属的 pass。
+
+mod manager;
+mod transforms;
+
+pub use manager::PassManager;
+pub use transforms::Dce;

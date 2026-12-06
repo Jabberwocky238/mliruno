@@ -7,7 +7,7 @@ use super::*;
         rotate_result,
         valid
     ),
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
 )]
 pub struct RotateOp {
     #[slot(rotate_result)]

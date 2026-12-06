@@ -4,7 +4,7 @@ use super::*;
     "gpu.subgroup_size",
     format = "(`upper_bound` $upper_bound^)? attr-dict `:` type($result)",
     results(result),
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
 )]
 pub struct SubgroupSizeOp {
     #[attr(int = "index")]

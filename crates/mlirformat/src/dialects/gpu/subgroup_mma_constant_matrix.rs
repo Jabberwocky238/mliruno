@@ -4,7 +4,7 @@ use super::*;
     "gpu.subgroup_mma_constant_matrix",
     format = "$value attr-dict `:` type($res)",
     results(res),
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
 )]
 pub struct SubgroupMmaConstantMatrixOp {
     #[slot(value_ty)]

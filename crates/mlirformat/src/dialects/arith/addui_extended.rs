@@ -7,7 +7,7 @@ use super::*;
         sum,
         overflow
     ),
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, IsCommutative, Scalarizable, Tensorizable, Vectorizable)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, IsCommutative, NoMemoryEffect, Scalarizable, Tensorizable, Vectorizable)
 )]
 pub struct AddUIExtended {
     #[slot(sum)]

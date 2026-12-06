@@ -6,15 +6,19 @@
 //!   successor，内部不引用外部的值），同 MLIR 的 `IsolatedFromAbove`。
 //! - 执行器：入口传任意 `moremath::Executor`（`ThreadSingle` / `ThreadMulti`），库内经 [`Exec`] 以 dyn 形式传递。
 
+extern crate alloc;
+
+mod behaviors;
 mod error;
 mod exec;
-mod manager;
 mod pass;
+mod passes;
 
+pub use behaviors::{Effect, EffectKind, Effects, EffectsTable};
 pub use error::PassError;
 pub use exec::{Exec, Task};
-pub use manager::PassManager;
 pub use pass::{Pass, PassCx};
+pub use passes::{Dce, PassManager};
 
 /// 编译期断言：嵌套并行要把借出的 `SsaCfg` 交给别的线程（Send），并在各线程共享 `Context` / `Dialects`（Sync）
 const _: () = {

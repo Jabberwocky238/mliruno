@@ -5,7 +5,7 @@ use super::*;
     asm_names = names,
     format = "attr-dict $value",
     results(result),
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike, NoMemoryEffect)
 )]
 pub struct Constant {
     pub value: Attribute<'static>,

@@ -4,7 +4,7 @@ use super::*;
     "arith.cmpi",
     format = "$predicate `,` $lhs `,` $rhs attr-dict `:` type($lhs)",
     results(result),
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameTypeOperands, Scalarizable, Tensorizable, Vectorizable)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, NoMemoryEffect, SameTypeOperands, Scalarizable, Tensorizable, Vectorizable)
 )]
 pub struct CmpI {
     pub predicate: CmpIPredicate,

@@ -4,7 +4,7 @@ use super::*;
     "gpu.subgroup_mma_insert_thread_local",
     format = "$value`,` $matrix`[`$indices`]` attr-dict `:` type($value)`,` type($matrix) `->` type($res)",
     results(res),
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
 )]
 pub struct SubgroupMmaInsertThreadLocalOp {
     #[slot(value_ty)]

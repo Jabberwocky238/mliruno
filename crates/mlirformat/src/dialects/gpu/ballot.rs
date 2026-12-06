@@ -3,7 +3,8 @@ use super::*;
 #[mlir::op(
     "gpu.ballot",
     format = "$predicate attr-dict `:` type($result)",
-    results(result)
+    results(result),
+    traits(NoMemoryEffect)
 )]
 pub struct BallotOp {
     #[slot(predicate_ty)]
