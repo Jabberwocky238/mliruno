@@ -11,21 +11,21 @@ use crate::mlir;
     "riscv.fmsub_d",
     format = "$rs1 `,` $rs2 `,` $rs3 (`[` `rm` `=` $rm^ `]`)? attr-dict `:` type($rs1) `,` type($rs2) `,` type($rs3) `->` type($rd)",
     asmfmt = "`fmsub.d` $rd `,` $rs1 `,` $rs2 `,` $rs3 (`,` $rm^)?",
-    mcfmt = "rs3:5 01 rs2:5 rs1:5 rm:3 rd:5 1000111",
-    results(rd)
+    mcfmt = "rs3:5 01 rs2:5 rs1:5 rm:3 rd:5 1000111"
 )]
 #[derive(PartialEq)]
 pub struct FmsubD {
     /// 源 rs1（浮点寄存器）
-    #[slot(Fpr)]
+    #[dtype(reg = Fpr)]
     pub rs1: ValueId,
     /// 源 rs2（浮点寄存器）
-    #[slot(Fpr)]
+    #[dtype(reg = Fpr)]
     pub rs2: ValueId,
     /// 源 rs3（浮点寄存器）
-    #[slot(Fpr)]
+    #[dtype(reg = Fpr)]
     pub rs3: ValueId,
     /// 结果 rd 的浮点寄存器
+    #[dtype]
     pub rd: Fpr,
     /// 舍入模式（0 rne，1 rtz，2 rdn，3 rup，4 rmm，7 dyn；缺省 dyn）
     pub rm: Rm<7>,

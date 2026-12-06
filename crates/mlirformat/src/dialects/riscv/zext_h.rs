@@ -10,15 +10,15 @@ use crate::mlir;
     "riscv.zext_h",
     format = "$rs1 attr-dict `:` type($rs1) `->` type($rd)",
     asmfmt = "`zext.h` $rd `,` $rs1",
-    mcfmt = "0000100 00000 rs1:5 100 rd:5 0111011",
-    results(rd)
+    mcfmt = "0000100 00000 rs1:5 100 rd:5 0111011"
 )]
 #[derive(PartialEq)]
 pub struct ZextH {
     /// 源寄存器 rs1
-    #[slot(Gpr)]
+    #[dtype(reg = Gpr)]
     pub rs1: ValueId,
     /// 结果 rd 的寄存器
+    #[dtype]
     pub rd: Gpr,
 }
 

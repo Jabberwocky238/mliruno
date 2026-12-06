@@ -10,15 +10,15 @@ use crate::{UImm, mlir};
     "riscv.rori",
     format = "$rs1 `,` $shamt attr-dict `:` type($rs1) `->` type($rd)",
     asmfmt = "`rori` $rd `,` $rs1 `,` $shamt",
-    mcfmt = "011000 shamt:6 rs1:5 101 rd:5 0010011",
-    results(rd)
+    mcfmt = "011000 shamt:6 rs1:5 101 rd:5 0010011"
 )]
 #[derive(PartialEq)]
 pub struct Rori {
     /// 源寄存器 rs1
-    #[slot(Gpr)]
+    #[dtype(reg = Gpr)]
     pub rs1: ValueId,
     /// 结果 rd 的寄存器
+    #[dtype]
     pub rd: Gpr,
     /// 移位量 / 位号
     pub shamt: UImm<6>,

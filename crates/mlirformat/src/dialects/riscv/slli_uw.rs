@@ -10,15 +10,15 @@ use crate::{UImm, mlir};
     "riscv.slli_uw",
     format = "$rs1 `,` $shamt attr-dict `:` type($rs1) `->` type($rd)",
     asmfmt = "`slli.uw` $rd `,` $rs1 `,` $shamt",
-    mcfmt = "000010 shamt:6 rs1:5 001 rd:5 0011011",
-    results(rd)
+    mcfmt = "000010 shamt:6 rs1:5 001 rd:5 0011011"
 )]
 #[derive(PartialEq)]
 pub struct SlliUw {
     /// 源寄存器 rs1
-    #[slot(Gpr)]
+    #[dtype(reg = Gpr)]
     pub rs1: ValueId,
     /// 结果 rd 的寄存器
+    #[dtype]
     pub rd: Gpr,
     /// 移位量 / 位号
     pub shamt: UImm<6>,

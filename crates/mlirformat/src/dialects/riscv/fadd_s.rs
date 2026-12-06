@@ -11,18 +11,18 @@ use crate::mlir;
     "riscv.fadd_s",
     format = "$rs1 `,` $rs2 (`[` `rm` `=` $rm^ `]`)? attr-dict `:` type($rs1) `,` type($rs2) `->` type($rd)",
     asmfmt = "`fadd.s` $rd `,` $rs1 `,` $rs2 (`,` $rm^)?",
-    mcfmt = "0000000 rs2:5 rs1:5 rm:3 rd:5 1010011",
-    results(rd)
+    mcfmt = "0000000 rs2:5 rs1:5 rm:3 rd:5 1010011"
 )]
 #[derive(PartialEq)]
 pub struct FaddS {
     /// 源 rs1（浮点寄存器）
-    #[slot(Fpr)]
+    #[dtype(reg = Fpr)]
     pub rs1: ValueId,
     /// 源 rs2（浮点寄存器）
-    #[slot(Fpr)]
+    #[dtype(reg = Fpr)]
     pub rs2: ValueId,
     /// 结果 rd 的浮点寄存器
+    #[dtype]
     pub rd: Fpr,
     /// 舍入模式（0 rne，1 rtz，2 rdn，3 rup，4 rmm，7 dyn；缺省 dyn）
     pub rm: Rm<7>,

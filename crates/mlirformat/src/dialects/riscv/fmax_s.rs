@@ -10,18 +10,18 @@ use crate::mlir;
     "riscv.fmax_s",
     format = "$rs1 `,` $rs2 attr-dict `:` type($rs1) `,` type($rs2) `->` type($rd)",
     asmfmt = "`fmax.s` $rd `,` $rs1 `,` $rs2",
-    mcfmt = "0010100 rs2:5 rs1:5 001 rd:5 1010011",
-    results(rd)
+    mcfmt = "0010100 rs2:5 rs1:5 001 rd:5 1010011"
 )]
 #[derive(PartialEq)]
 pub struct FmaxS {
     /// 源 rs1（浮点寄存器）
-    #[slot(Fpr)]
+    #[dtype(reg = Fpr)]
     pub rs1: ValueId,
     /// 源 rs2（浮点寄存器）
-    #[slot(Fpr)]
+    #[dtype(reg = Fpr)]
     pub rs2: ValueId,
     /// 结果 rd 的浮点寄存器
+    #[dtype]
     pub rd: Fpr,
 }
 

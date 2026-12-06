@@ -11,15 +11,15 @@ use crate::mlir;
     "riscv.fcvt_lu_s",
     format = "$rs1 (`[` `rm` `=` $rm^ `]`)? attr-dict `:` type($rs1) `->` type($rd)",
     asmfmt = "`fcvt.lu.s` $rd `,` $rs1 (`,` $rm^)?",
-    mcfmt = "1100000 00011 rs1:5 rm:3 rd:5 1010011",
-    results(rd)
+    mcfmt = "1100000 00011 rs1:5 rm:3 rd:5 1010011"
 )]
 #[derive(PartialEq)]
 pub struct FcvtLuS {
     /// 源 rs1（浮点寄存器）
-    #[slot(Fpr)]
+    #[dtype(reg = Fpr)]
     pub rs1: ValueId,
     /// 结果 rd 的通用寄存器
+    #[dtype]
     pub rd: Gpr,
     /// 舍入模式（0 rne，1 rtz，2 rdn，3 rup，4 rmm，7 dyn；缺省 dyn）
     pub rm: Rm<7>,

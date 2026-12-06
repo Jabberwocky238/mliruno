@@ -10,15 +10,15 @@ use crate::mlir;
     "riscv.orc_b",
     format = "$rs1 attr-dict `:` type($rs1) `->` type($rd)",
     asmfmt = "`orc.b` $rd `,` $rs1",
-    mcfmt = "0010100 00111 rs1:5 101 rd:5 0010011",
-    results(rd)
+    mcfmt = "0010100 00111 rs1:5 101 rd:5 0010011"
 )]
 #[derive(PartialEq)]
 pub struct OrcB {
     /// 源寄存器 rs1
-    #[slot(Gpr)]
+    #[dtype(reg = Gpr)]
     pub rs1: ValueId,
     /// 结果 rd 的寄存器
+    #[dtype]
     pub rd: Gpr,
 }
 

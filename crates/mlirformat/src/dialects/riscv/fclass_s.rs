@@ -10,15 +10,15 @@ use crate::mlir;
     "riscv.fclass_s",
     format = "$rs1 attr-dict `:` type($rs1) `->` type($rd)",
     asmfmt = "`fclass.s` $rd `,` $rs1",
-    mcfmt = "1110000 00000 rs1:5 001 rd:5 1010011",
-    results(rd)
+    mcfmt = "1110000 00000 rs1:5 001 rd:5 1010011"
 )]
 #[derive(PartialEq)]
 pub struct FclassS {
     /// 源 rs1（浮点寄存器）
-    #[slot(Fpr)]
+    #[dtype(reg = Fpr)]
     pub rs1: ValueId,
     /// 结果 rd 的通用寄存器
+    #[dtype]
     pub rd: Gpr,
 }
 

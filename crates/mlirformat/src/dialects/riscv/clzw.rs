@@ -10,15 +10,15 @@ use crate::mlir;
     "riscv.clzw",
     format = "$rs1 attr-dict `:` type($rs1) `->` type($rd)",
     asmfmt = "`clzw` $rd `,` $rs1",
-    mcfmt = "0110000 00000 rs1:5 001 rd:5 0011011",
-    results(rd)
+    mcfmt = "0110000 00000 rs1:5 001 rd:5 0011011"
 )]
 #[derive(PartialEq)]
 pub struct Clzw {
     /// 源寄存器 rs1
-    #[slot(Gpr)]
+    #[dtype(reg = Gpr)]
     pub rs1: ValueId,
     /// 结果 rd 的寄存器
+    #[dtype]
     pub rd: Gpr,
 }
 

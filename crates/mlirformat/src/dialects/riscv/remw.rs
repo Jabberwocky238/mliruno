@@ -10,18 +10,18 @@ use crate::mlir;
     "riscv.remw",
     format = "$rs1 `,` $rs2 attr-dict `:` type($rs1) `,` type($rs2) `->` type($rd)",
     asmfmt = "`remw` $rd `,` $rs1 `,` $rs2",
-    mcfmt = "0000001 rs2:5 rs1:5 110 rd:5 0111011",
-    results(rd)
+    mcfmt = "0000001 rs2:5 rs1:5 110 rd:5 0111011"
 )]
 #[derive(PartialEq)]
 pub struct Remw {
     /// 源寄存器 rs1
-    #[slot(Gpr)]
+    #[dtype(reg = Gpr)]
     pub rs1: ValueId,
     /// 源寄存器 rs2
-    #[slot(Gpr)]
+    #[dtype(reg = Gpr)]
     pub rs2: ValueId,
     /// 结果 rd 的寄存器
+    #[dtype]
     pub rd: Gpr,
 }
 

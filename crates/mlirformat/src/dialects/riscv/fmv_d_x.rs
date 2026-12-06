@@ -10,15 +10,15 @@ use crate::mlir;
     "riscv.fmv_d_x",
     format = "$rs1 attr-dict `:` type($rs1) `->` type($rd)",
     asmfmt = "`fmv.d.x` $rd `,` $rs1",
-    mcfmt = "1111001 00000 rs1:5 000 rd:5 1010011",
-    results(rd)
+    mcfmt = "1111001 00000 rs1:5 000 rd:5 1010011"
 )]
 #[derive(PartialEq)]
 pub struct FmvDX {
     /// 源 rs1（通用寄存器）
-    #[slot(Gpr)]
+    #[dtype(reg = Gpr)]
     pub rs1: ValueId,
     /// 结果 rd 的浮点寄存器
+    #[dtype]
     pub rd: Fpr,
 }
 
