@@ -1,12 +1,12 @@
-//! SYS / SYSL 的共用部分：14 位操作编号 `sysop`（op1:CRn:CRm:op2）的读写、别名查表。不是 op。
+//! SYS / SYSL / SYSP 的共用部分：14 位操作编号 `sysop`（op1:CRn:CRm:op2）的读写、别名查表。不是 op。
 //!
-//! 别名（`at`、`dc`、`ic`、`tlbi`、`plbi`、`gic`、`gsb`、`cfp`/`dvp`/`cosp`/`cpp`；SYSL 的 `gicr`）的表见 `sysop_table.rs`（取自 LLVM），
+//! 别名（`at`、`dc`、`ic`、`tlbi`、`plbi`、`gic`、`gsb`、`cfp`/`dvp`/`cosp`/`cpp`；SYSL 的 `gicr`；SYSP 的 `tlbip`）的表见 `sysop_table.rs`（取自 LLVM），
 //! 按 CRn / CRm 选表的规则同 llvm-mc 的 `printSysAlias`。扩展特性不区分：表里有的都认、都按别名打印。
 
 use alloc::format;
 use alloc::string::String;
 
-use super::sysop_table::{AT, DC, GIC, GICR, GSB, IC, PLBI, REG_NONE, REG_OPTIONAL, REG_REQUIRED, TLBI};
+use super::sysop_table::{AT, DC, GIC, GICR, GSB, IC, PLBI, REG_NONE, REG_OPTIONAL, REG_REQUIRED, TLBI, TLBIP};
 use crate::{AsmCursor, ParseError};
 
 /// `cfp`/`dvp`/`cosp`/`cpp rctx`：op1 = 3、CRn = 7、CRm = 3，op2 依次为 4..7
@@ -129,4 +129,22 @@ pub(super) const fn reg_ok(reg_use: u8, has: bool) -> bool {
         REG_OPTIONAL => true,
         _ => has,
     }
+}
+
+/// SYSP 别名 `tlbip` 的操作名
+pub(super) fn parse_tlbip(p: &mut AsmCursor<'_>) -> Result<u16, ParseError> {
+    let w = p.word()?;
+    match TLBIP.iter().find(|(n, _, _)| n.eq_ignore_ascii_case(w)) {
+        Some(&(_, e, _)) => Ok(e),
+        None => p.err(format!("tlbip 没有操作 `{w}`")),
+    }
+}
+
+/// SYSP 编号的别名操作名（`tlbip`，CRn 为 8 / 9）
+pub(super) fn tlbip_name(e: u16) -> Option<&'static str> {
+    let (_, cn, _, _) = split(e);
+    if cn != 8 && cn != 9 {
+        return None;
+    }
+    TLBIP.iter().find(|x| x.1 == e).map(|x| x.0)
 }

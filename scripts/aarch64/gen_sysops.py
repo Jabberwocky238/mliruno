@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""从 LLVM 生成的 AArch64GenSystemOperands.inc 抽出 SYS / SYSL 的别名表（at、dc、ic、tlbi、plbi、gic、gsb、gicr），
+"""从 LLVM 生成的 AArch64GenSystemOperands.inc 抽出 SYS / SYSL / SYSP 的别名表（at、dc、ic、tlbi、plbi、gic、gsb、gicr、tlbip），
 写成 crates/mlirformat/src/dialects/aarch64/sysop_table.rs。
 
 用法：gen_sysops.py [AArch64GenSystemOperands.inc 路径]
@@ -21,6 +21,7 @@ TABLES = [
     ("GICTable", "GIC", "gic", "bool"),
     ("GSBTable", "GSB", "gsb", "none"),
     ("GICRTable", "GICR", "gicr", "required"),
+    ("TLBIPTable", "TLBIP", "tlbip", "reguse"),
 ]
 REG = {"none": 0, "optional": 1, "required": 2}
 
@@ -48,7 +49,7 @@ def rows(table, how):
 
 
 with open(OUT, "w") as f:
-    f.write("//! SYS / SYSL 的别名表（由 scripts/aarch64/gen_sysops.py 从 LLVM 的 AArch64GenSystemOperands.inc 生成，勿手改）。\n//!\n")
+    f.write("//! SYS / SYSL / SYSP 的别名表（由 scripts/aarch64/gen_sysops.py 从 LLVM 的 AArch64GenSystemOperands.inc 生成，勿手改）。\n//!\n")
     f.write("//! 每项（名字，14 位编号 op1:CRn:CRm:op2，寄存器用法）；寄存器用法：[`REG_NONE`] 不带、[`REG_OPTIONAL`] 可带、[`REG_REQUIRED`] 必带。\n\n")
     f.write("/// 不带寄存器\npub(super) const REG_NONE: u8 = 0;\n/// 可带寄存器（缺省 xzr）\npub(super) const REG_OPTIONAL: u8 = 1;\n/// 必带寄存器\npub(super) const REG_REQUIRED: u8 = 2;\n")
     for table, const, mnem, how in TABLES:
