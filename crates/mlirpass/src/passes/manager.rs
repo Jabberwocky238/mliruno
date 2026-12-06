@@ -106,25 +106,31 @@ pub(super) fn run_each<'a>(pass: &dyn Pass, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>
     if ops.len() <= 1 || exec.threads() <= 1 {
         return ops.into_iter().try_for_each(|op| pass.run(cx, ssa, op, exec));
     }
-    let mut lent: Vec<(OpId, SsaCfg<'a>)> = Vec::with_capacity(ops.len());
-    for &op in &ops {
-        match ssa.lend(op) {
-            Ok(child) => lent.push((op, child)),
-            Err(e) => {
-                give_back(ssa, lent);
-                return Err(PassError::new(pass.name(), format!("{} 不能并行处理：{e}", ssa.op(op).name())));
+    // 分批借出：同一时刻只有一批 op 同时存在于子 IR 中（父 IR 的槽位不释放，全部一次借出会让它们的内存翻倍）；
+    // 每批是线程数的若干倍，批内仍按 op 并行
+    let batch = exec.threads() * 8;
+    for chunk in ops.chunks(batch) {
+        let mut lent: Vec<(OpId, SsaCfg<'a>)> = Vec::with_capacity(chunk.len());
+        for &op in chunk {
+            match ssa.lend(op) {
+                Ok(child) => lent.push((op, child)),
+                Err(e) => {
+                    give_back(ssa, lent);
+                    return Err(PassError::new(pass.name(), format!("{} 不能并行处理：{e}", ssa.op(op).name())));
+                }
             }
         }
+        let mut results: Vec<Result<(), PassError>> = (0..lent.len()).map(|_| Ok(())).collect();
+        exec.split(|s| {
+            for ((op, child), out) in lent.iter_mut().zip(results.iter_mut()) {
+                let op = *op;
+                s.spawn(move || *out = pass.run(cx, child, op, exec));
+            }
+        });
+        give_back(ssa, lent);
+        results.into_iter().collect::<Result<(), PassError>>()?;
     }
-    let mut results: Vec<Result<(), PassError>> = (0..lent.len()).map(|_| Ok(())).collect();
-    exec.split(|s| {
-        for ((op, child), out) in lent.iter_mut().zip(results.iter_mut()) {
-            let op = *op;
-            s.spawn(move || *out = pass.run(cx, child, op, exec));
-        }
-    });
-    give_back(ssa, lent);
-    results.into_iter().collect()
+    Ok(())
 }
 
 /// 归还借出的 IR（按借出顺序）
