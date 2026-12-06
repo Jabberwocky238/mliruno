@@ -265,7 +265,6 @@ impl<'a> Rule<'a> for CondBranchIdenticalSuccessors {
                 continue;
             }
             let result = rw.ssa().value_type(t).clone().into_static();
-            let condition_ty = rw.ssa().value_type(r.condition).clone().into_static();
             let s = rw.create(
                 &arith::Select {
                     condition: r.condition,
@@ -466,7 +465,6 @@ fn make_switch(ssa: &SsaCfg<'_>, flag: ValueId, default_destination: BlockId, de
         default_destination,
         case_values,
         case_operand_segments: mlirformat::segment_sizes("case_operand_segments", &sizes).value.expect("a dense array"),
-        flag_ty,
         ..Default::default()
     };
     for c in cases {

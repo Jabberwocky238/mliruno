@@ -130,11 +130,9 @@ fn region_contains(ssa: &SsaCfg<'_>, outer: RegionId, mut r: RegionId) -> bool {
 
 /// 新建 `scf.yield values`
 fn create_yield(rw: &mut Rewriter<'_, '_>, values: Vec<ValueId>, at: At) -> OpId {
-    let results_ty = values.iter().map(|&v| rw.ssa().value_type(v).clone().into_static()).collect();
     rw.create_at(
         &scf::YieldOp {
             results: values,
-            results_ty,
             ..Default::default()
         },
         at,
@@ -146,7 +144,6 @@ fn create_if(rw: &mut Rewriter<'_, '_>, condition: ValueId, results: Vec<Type<'s
     rw.create(
         &scf::If {
             condition,
-            condition_ty: Type::I1,
             results,
             ..Default::default()
         },
@@ -681,9 +678,7 @@ impl<'a> Rule<'a> for WhileOpAlignBeforeArgs {
         rw.create(
             &scf::ConditionOp {
                 condition: cond.condition,
-                condition_ty: Type::I1,
                 args: before_args.clone(),
-                args_ty: before_args.iter().map(|&v| rw.ssa().value_type(v).clone().into_static()).collect(),
                 ..Default::default()
             },
             term,
@@ -698,7 +693,6 @@ impl<'a> Rule<'a> for WhileOpAlignBeforeArgs {
         let new_loop = rw.create(
             &scf::While {
                 inits: r.inits.clone(),
-                inits_ty: r.inits_ty.clone(),
                 results: types.clone(),
                 ..Default::default()
             },
@@ -775,7 +769,6 @@ impl<'a> Rule<'a> for WhileMoveIfDown {
         let new_loop = rw.create(
             &scf::While {
                 inits: r.inits.clone(),
-                inits_ty: r.inits_ty.clone(),
                 results: types,
                 ..Default::default()
             },
