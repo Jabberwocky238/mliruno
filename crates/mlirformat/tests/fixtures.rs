@@ -380,6 +380,7 @@ fn registered() -> (Dialects, Vec<&'static str>) {
     te.register_op::<tensor::YieldOp>();
     ve.register_op::<vector::TransferReadOp>();
     ve.register_op::<vector::TransferWriteOp>();
+    ve.register_op::<vector::ContractionOp>();
     let mut d = Dialects::new();
     d.add(b);
     d.add(c);
