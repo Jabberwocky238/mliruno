@@ -35,6 +35,9 @@ pub trait RegisteredOp: Send + Sync {
     /// region 内 op 的默认方言
     fn default_dialect(&self) -> &str;
 
+    /// op 的 trait 名（`Op::TRAITS`）
+    fn traits(&self) -> &'static [&'static str];
+
     /// 原始 `op` 能否转成此 op 结构体
     fn accepts(&self, op: &Operation<'_>) -> bool;
 
@@ -93,6 +96,10 @@ where
 
     fn default_dialect(&self) -> &str {
         <T as Op<'_>>::DEFAULT_DIALECT
+    }
+
+    fn traits(&self) -> &'static [&'static str] {
+        <T as Op<'_>>::TRAITS
     }
 
     fn accepts(&self, op: &Operation<'_>) -> bool {
@@ -370,6 +377,13 @@ impl Dialects {
     }
 
     /// 完整 op 名（`dialect.op`）的编号
+    /// 把已登记的每个 op 的 trait 记进 `ctx` 的位图表（按 op 编号）：之后 `ctx.has_trait(op, Traits::X)` 可查
+    pub fn declare_traits(&self, ctx: &mut Context) {
+        for (k, kind) in self.kinds.iter().enumerate() {
+            ctx.declare_op(k as u32, kind.entry.ir.traits());
+        }
+    }
+
     pub fn kind_of(&self, name: &str) -> Option<u32> {
         self.by_name.get(name).copied()
     }

@@ -1,9 +1,9 @@
 //! `#[mlir::op]` 代码生成的冒烟测试：一个与 `arith.addi` 同形状的 op、一个带枚举与推导结果类型的 op。
 
-use mlircontext::{Attribute, Context, Type, ValueId};
+use mlircontext::{Attribute, Context, Traits, Type, ValueId};
 use mlirformat::{mlir, Dialect, Dialects, OpTable};
 
-#[mlir::op("t.addi", format = "$lhs `,` $rhs (`overflow` `` $overflowFlags^)? attr-dict `:` type($result)", results(result))]
+#[mlir::op("t.addi", format = "$lhs `,` $rhs (`overflow` `` $overflowFlags^)? attr-dict `:` type($result)", results(result), traits(IsCommutative, SameOperandsAndResultType))]
 pub struct AddI {
     #[slot(result)]
     pub lhs: ValueId,
@@ -97,4 +97,17 @@ fn cmpi() {
         "%0 = t.arg : vector<4xi32>\n%1 = t.cmpi slt, %0, %0 : vector<4xi32>\nt.ret\n",
         "%0 = \"t.arg\"() : () -> vector<4xi32>\n%1 = \"t.cmpi\"(%0, %0) <{predicate = 2 : i64}> : (vector<4xi32>, vector<4xi32>) -> vector<4xi1>\n\"t.ret\"() : () -> ()\n",
     );
+}
+
+#[test]
+fn traits_bitmap() {
+    let d = dialects();
+    let mut ctx = Context::new();
+    d.declare_traits(&mut ctx);
+    let ir = mlirformat::parse(&d, &ctx, "%0 = t.arg : i32\n%1 = t.addi %0, %0 : i32\n").unwrap();
+    let ops: Vec<_> = ir.block_ops(ir.top()).collect();
+    assert!(!ctx.has_trait(ir.op(ops[0]), Traits::IS_COMMUTATIVE));
+    assert!(ctx.has_trait(ir.op(ops[1]), Traits::IS_COMMUTATIVE));
+    assert!(ctx.has_trait(ir.op(ops[1]), Traits::SAME_OPERANDS_AND_RESULT_TYPE));
+    assert!(!ctx.has_trait(ir.op(ops[1]), Traits::IS_TERMINATOR));
 }

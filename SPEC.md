@@ -265,6 +265,10 @@ pub struct AddI {
   结构体不带生命周期（见 6.3）。
 - 宏还生成：`Op` 的 `NAME` / `DIALECT` / `state()`、`TryFrom<&Operation>`（按字段的个数把平铺的 operand / result 分组，
   必要时读 `operandSegmentSizes` / `resultSegmentSizes`）、`ISOLATED_FROM_ABOVE` / `DEFAULT_DIALECT`、`result_names`。
+- **traits 是位图**（用户 2026-12-06 定）：不再对应一堆 Rust trait。trait 名是 `mlircontext::Traits` 上的字符串常量
+  （`Traits::IS_TERMINATOR = "IsTerminator"`，编译期常量、不是全局变量）；`traits(IsTerminator, ..)` 生成 `Op::TRAITS`，
+  写错名字编译不过。`Context` 维护位图表：每个 trait 名一个位、每个 op 编号一张位图（`Dialects::declare_traits(&mut ctx)` 灌入），
+  `ctx.has_trait(op, Traits::X)` 查表。
 - custom 形式与通用格式（generic）的区别**模糊掉**（用户 2026-12-06）：实现上合并，通用格式就是“没写 `format` 时的格式”；
   仍保留 `print(.., generic)` 开关，以对齐 `mlir-opt --mlir-print-op-generic`。
 - `asmfmt` / `mc` 的字符串语法由 mlirtarget（aarch64）会话起草，用户确定。

@@ -1,12 +1,60 @@
+use alloc::collections::BTreeMap;
+use alloc::vec::Vec;
+
+use crate::Operation;
+
 /// 编译上下文，对应 MLIR 的 `MLIRContext`。
 ///
 /// 相对单例：一次编译建一个，显式传递 / 借用，用来避免重复构建、让类型与属性在其内唯一可匹配。
 /// 不是进程级全局对象。
+///
+/// 维护 op trait 的位图表：每个 trait 名（[`Traits`](crate::Traits) 的常量）分一个位，每个 op 编号
+/// （注册时分配的稠密编号）一张位图；[`has_trait`](Self::has_trait) 查表即得。
 #[derive(Debug, Default)]
-pub struct Context {}
+pub struct Context {
+    /// trait 名 → 位号
+    bits: BTreeMap<&'static str, u32>,
+    /// op 编号 → 位图
+    ops: Vec<Vec<u64>>,
+}
 
 impl Context {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// trait `name` 的位号（第一次见到时分配）
+    pub fn trait_bit(&mut self, name: &'static str) -> u32 {
+        let next = self.bits.len() as u32;
+        *self.bits.entry(name).or_insert(next)
+    }
+
+    /// 记下编号为 `kind` 的 op 有哪些 trait（覆盖之前的记录）
+    pub fn declare_op(&mut self, kind: u32, traits: &[&'static str]) {
+        let k = kind as usize;
+        if self.ops.len() <= k {
+            self.ops.resize_with(k + 1, Vec::new);
+        }
+        let mut map = Vec::new();
+        for t in traits {
+            let b = self.trait_bit(t) as usize;
+            if map.len() <= b / 64 {
+                map.resize(b / 64 + 1, 0u64);
+            }
+            map[b / 64] |= 1 << (b % 64);
+        }
+        self.ops[k] = map;
+    }
+
+    /// 编号为 `kind` 的 op 是否有 trait `name`
+    pub fn kind_has_trait(&self, kind: u32, name: &str) -> bool {
+        let (Some(&b), Some(map)) = (self.bits.get(name), self.ops.get(kind as usize)) else { return false };
+        let b = b as usize;
+        map.get(b / 64).is_some_and(|w| w >> (b % 64) & 1 == 1)
+    }
+
+    /// `op` 是否有 trait `name`（按它注册时的编号查位图；未登记的 op 没有任何 trait）
+    pub fn has_trait(&self, op: &Operation<'_>, name: &str) -> bool {
+        op.kind().is_some_and(|k| self.kind_has_trait(k, name))
     }
 }

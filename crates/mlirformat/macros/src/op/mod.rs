@@ -176,6 +176,23 @@ fn arity_of(ty: &Type) -> (Arity, &Type) {
     }
 }
 
+/// `IsTerminator` → `IS_TERMINATOR`（与 mlircontext::Traits 的常量名一致）
+fn screaming(name: &str) -> String {
+    let cs: Vec<char> = name.chars().collect();
+    let mut out = String::new();
+    for (i, c) in cs.iter().enumerate() {
+        if i > 0 && c.is_ascii_uppercase() {
+            let prev = cs[i - 1];
+            let next_lower = cs.get(i + 1).is_some_and(|n| n.is_ascii_lowercase());
+            if prev.is_ascii_lowercase() || prev.is_ascii_digit() || (prev.is_ascii_uppercase() && next_lower) {
+                out.push('_');
+            }
+        }
+        out.push(c.to_ascii_uppercase());
+    }
+    out
+}
+
 const MARKERS: [&str; 5] = ["slot", "dtype", "attr", "region", "successor"];
 
 fn field_of(f: &syn::Field, results: &[Ident]) -> syn::Result<Field> {
@@ -376,7 +393,9 @@ fn try_from(s: &Schema) -> syn::Result<TokenStream> {
 /// `Op`：名字、特性常量与写回 `state()`
 fn op_impl(s: &Schema, args: &Args, dialect: &str, short: &str) -> TokenStream {
     let ident = &s.ident;
-    let isolated = args.traits.iter().any(|t| t == "IsolatedFromAbove" || t == "IsIsolatedFromAbove");
+    let isolated = args.traits.iter().any(|t| t == "IsIsolatedFromAbove");
+    // trait 名引用 mlircontext::Traits 的常量：写错名字直接编译不过
+    let traits: Vec<Ident> = args.traits.iter().map(|t| Ident::new(&screaming(&t.to_string()), t.span())).collect();
     let default_dialect = args.default_dialect.as_ref().map_or_else(String::new, LitStr::value);
     let push = |kind: &str, f: &Field| -> TokenStream {
         let id = &f.ident;
@@ -427,6 +446,7 @@ fn op_impl(s: &Schema, args: &Args, dialect: &str, short: &str) -> TokenStream {
             const DIALECT: &str = #dialect;
             const ISOLATED_FROM_ABOVE: bool = #isolated;
             const DEFAULT_DIALECT: &str = #default_dialect;
+            const TRAITS: &[&str] = &[#(::mlircontext::Traits::#traits),*];
 
             fn state(&self) -> ::mlircontext::OperationState<'a> {
                 let mut s = ::mlircontext::OperationState::default();

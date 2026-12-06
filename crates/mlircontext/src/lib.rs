@@ -10,6 +10,7 @@ mod data;
 mod diag;
 mod op;
 mod operation;
+mod trait_names;
 mod traits;
 // borrowed from the old mliruno mlircontext as they are
 #[allow(clippy::should_implement_trait, clippy::needless_range_loop, clippy::result_unit_err, clippy::manual_div_ceil)]
@@ -20,5 +21,6 @@ pub use data::{Attribute, BlockId, Dim, Extended, FloatKind, FunctionType, Id, N
 pub use diag::{Diagnostic, Diagnostics, Severity};
 pub use op::Op;
 pub use operation::{Ids, Operation, OperationState, Part};
+pub use trait_names::Traits;
 pub use traits::{AttrTrait, TypeTrait};
 pub use values::{AffineBin, AffineExpr, AffineMap, ApFloat, ApInt, Const, Error, IntegerSet, IntoStatic, Loc, Reborrow, Scalar, Sep, Signature, StridedLayout, Untyped, WideFloat, UNKNOWN_LOC};
