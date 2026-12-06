@@ -1,7 +1,7 @@
 //! SsaCfg 冒烟测试：建 op、按类型取回、方言前缀索引、custom 形式经结构体读写。
 
-use mlircontext::{Context, Dialect, IntoStatic, Op, Operation, OperationState, Type, ValueId};
-use mlirformat::{At, Cursor, DialectRegistry, Dialects, IRParse, IRPrint, OpTable, ParseError, Printer, SsaCfg};
+use mlircontext::{Context, IntoStatic, Op, Operation, OperationState, Type, ValueId};
+use mlirformat::{At, Cursor, Dialect, Dialects, IRParse, IRPrint, OpTable, ParseError, Printer, SsaCfg};
 
 /// `test.add %a, %b : t`
 #[derive(Debug, Default)]
@@ -96,9 +96,7 @@ struct TestDialect {
 
 impl Dialect for TestDialect {
     const NAMESPACE: &str = "test";
-}
 
-impl DialectRegistry for TestDialect {
     fn ops(&self) -> &OpTable {
         &self.ops
     }

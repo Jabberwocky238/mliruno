@@ -62,12 +62,11 @@
 - 提供 `Context` 结构体，对应 MLIR 的 `MLIRContext`：持有已注册的方言、op，以及类型、属性等需要唯一化的对象。
 - `Context` **不是全局单例，而是相对单例**：只为避免重复构建、让同一对象（类型、属性等）在一个 `Context`
   内唯一可匹配。它是普通值，显式创建并传递 / 借用，不做成 `static`（全局规则禁止全局变量）。
-- 提供基础 trait：`Op`、`Dialect`、`TypeTrait`、`AttrTrait` 等。op trait 与 dialect trait 都定义在 mlircontext。
+- 提供基础 trait：`Op`、`TypeTrait`、`AttrTrait` 等。op trait 定义在 mlircontext；dialect trait 在 mlirformat（见 6.3）。
 - IR 的原始数据也在 mlircontext（借鉴旧 mlircontext 的 `data.rs` / `values/`）：id（`OpId`、`ValueId`、`BlockId`、
   `RegionId`）、`Str`、原始类型枚举 `Type`、原始属性枚举 `Attribute`、`NamedAttr`、常量、affine 等。
   结构化的类型 / 属性分别实现 `TypeTrait` / `AttrTrait`（trait 名带 `Trait` 后缀，避免与原始枚举 `Type` 重名）。
 - `Op` trait 带两个静态字符串：`NAME`（op 名，不含方言前缀）与 `DIALECT`（所属方言命名空间）。
-- `Dialect` trait 只带方言级信息（`NAMESPACE`）；op 注册表与查找在 mlirformat（见 6.3）。
 - 命名按 Rust 习惯：trait 用大驼峰，方法用蛇形（`register_op`）。
 
 ## 6. mlirformat
@@ -183,7 +182,7 @@ mliruno 中**所有** IR 分析与操作变换都基于 `SsaCfg` 进行。
 
 - **`Operation` 是通用结构，存放所有 op 的通用数据**；写入和写出 `SsaCfg`（解析 / 打印）的过程都只操作 `Operation`。
   结构化的 op 结构体服务于后续的 mlirpass。
-- 注册表在 mlirformat：`DialectRegistry`（`Dialect` 的扩展 trait）提供 `register_op` / `lookup`，`OpTable` 按 op 名存
+- `Dialect` trait 在 mlirformat（用户 2026-12-06 定，与原 `DialectRegistry` 合并）：带 `NAMESPACE`，提供 `register_op` / `lookup`，`OpTable` 按 op 名存
   `Box<dyn RegisteredOp>`，取出直接可用；`lookup` 按完整 op 名匹配方言前缀后快速查找。
 - 方言通过**运行时**的 `register_op` 操作注册 op，而不是编译期固定。注册的是**类型**：`dialect.register_op::<AddOp>()`。
 - 方言实现 dialect trait；op trait 只能注册给 dialect trait（op 只能注册到某个方言里，不存在脱离方言的注册）。

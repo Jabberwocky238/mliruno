@@ -14,9 +14,7 @@ mod subs_imm;
 #[cfg(test)]
 mod test_util;
 
-use mlircontext::Dialect;
-
-use crate::{DialectRegistry, OpTable};
+use crate::{Dialect, OpTable};
 
 pub use add_imm::AddImm;
 pub use adds_imm::AddsImm;
@@ -32,9 +30,7 @@ pub struct Aarch64 {
 
 impl Dialect for Aarch64 {
     const NAMESPACE: &str = "aarch64";
-}
 
-impl DialectRegistry for Aarch64 {
     fn ops(&self) -> &OpTable {
         &self.ops
     }

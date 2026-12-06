@@ -1,4 +1,4 @@
-//! mliruno 上下文：`Context`（相对单例）、`Operation`，以及 `Op` / `Dialect` / `TypeTrait` / `AttrTrait`
+//! mliruno 上下文：`Context`（相对单例）、`Operation`，以及 `Op` / `TypeTrait` / `AttrTrait`
 //! 等基础 trait；IR 的原始数据（id、字符串、类型、属性、常量等）也在这里。
 
 extern crate alloc;
@@ -8,7 +8,6 @@ mod context;
 #[allow(clippy::try_from_instead_of_from_str)]
 mod data;
 mod diag;
-mod dialect;
 mod op;
 mod operation;
 mod traits;
@@ -19,7 +18,6 @@ mod values;
 pub use context::Context;
 pub use data::{Attribute, BlockId, Dim, Extended, FloatKind, FunctionType, Id, NamedAttr, OpId, RegionId, Shaped, ShapedKind, Signedness, Str, Type, ValueId};
 pub use diag::{Diagnostic, Diagnostics, Severity};
-pub use dialect::Dialect;
 pub use op::Op;
 pub use operation::{Ids, Operation, OperationState, Part};
 pub use traits::{AttrTrait, TypeTrait};

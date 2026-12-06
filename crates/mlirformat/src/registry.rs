@@ -1,4 +1,4 @@
-//! op 注册表：方言注册 op（[`DialectRegistry`]），汇总成解析 / 打印用的 [`Dialects`]。
+//! op 注册表：方言（[`Dialect`]）注册 op，汇总成解析 / 打印用的 [`Dialects`]。
 //!
 //! 查找都不走字符串比较链：
 //! - 每个 op 在 [`Dialects`] 中有稠密编号；建 op 时写进 `Operation::kind`，打印 / 读写时按下标直接取实现。
@@ -13,7 +13,7 @@ use alloc::vec::Vec;
 use core::marker::PhantomData;
 use std::collections::HashMap;
 
-use mlircontext::{Context, Dialect, Op, Operation, OperationState};
+use mlircontext::{Context, Op, Operation, OperationState};
 use smallvec::SmallVec;
 
 use crate::{AsmCursor, AsmParse, AsmPrint, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, ParseError, PrintError, Printer, SsaCfg};
@@ -198,13 +198,16 @@ impl core::fmt::Debug for OpTable {
     }
 }
 
-/// 方言的 op 注册与查找：`dialect.register_op::<AddOp>()`；
+/// 方言：命名空间与它的 op 注册表。op 只能注册到方言里：`dialect.register_op::<AddOp>()`；
 /// 注册后按完整 op 名（`dialect.op`）匹配前缀查找。
 ///
 /// 注册的 op 结构体不带生命周期参数（数据为 `'static`），以便同一张表用于任意来源的文本。
 /// 按能力分开登记：[`register_op`](Self::register_op) 是 IR 文字（必需），
 /// [`register_asm`](Self::register_asm) / [`register_mc`](Self::register_mc) 分别加上汇编 / 机器码。
-pub trait DialectRegistry: Dialect {
+pub trait Dialect {
+    /// 方言命名空间，即 op 名中 `.` 之前的部分。
+    const NAMESPACE: &str;
+
     fn ops(&self) -> &OpTable;
 
     fn ops_mut(&mut self) -> &mut OpTable;
@@ -341,7 +344,7 @@ impl Dialects {
     }
 
     /// 加入方言 `d`（取走它已注册的 op）。同名 op 以后加入的为准。
-    pub fn add<D: DialectRegistry>(&mut self, mut d: D) {
+    pub fn add<D: Dialect>(&mut self, mut d: D) {
         let table = core::mem::take(d.ops_mut());
         let mut patterns = Vec::new();
         let machine = self.machines.entry(D::NAMESPACE).or_default();

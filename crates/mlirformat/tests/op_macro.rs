@@ -1,7 +1,7 @@
 //! `#[mlir::op]` 代码生成的冒烟测试：一个与 `arith.addi` 同形状的 op、一个带枚举与推导结果类型的 op。
 
-use mlircontext::{Attribute, Context, Dialect, Type, ValueId};
-use mlirformat::{mlir, DialectRegistry, Dialects, OpTable};
+use mlircontext::{Attribute, Context, Type, ValueId};
+use mlirformat::{mlir, Dialect, Dialects, OpTable};
 
 #[mlir::op("t.addi", format = "$lhs `,` $rhs (`overflow` `` $overflowFlags^)? attr-dict `:` type($result)", results(result))]
 pub struct AddI {
@@ -53,9 +53,7 @@ struct T {
 
 impl Dialect for T {
     const NAMESPACE: &str = "t";
-}
 
-impl DialectRegistry for T {
     fn ops(&self) -> &OpTable {
         &self.ops
     }

@@ -2,7 +2,7 @@
 //!
 //! * `#[op("ns.name", format = "..", asmfmt = "..", mc = "..", ..)]`：op；三段格式字符串在编译期生成
 //!   IRParse/IRPrint、AsmParse/AsmPrint、MCParse/MCPrint，不写就不实现。
-//! * `#[dialect("ns", ops = [..])]`：方言。
+//! * `#[dialect("ns")]`：方言（op 表与 `mlirformat::Dialect`）；注册哪些 op 由使用者负责。
 //! * `#[derive(Cases)]`：枚举属性的取值表。
 
 use proc_macro::TokenStream;

@@ -1,0 +1,15 @@
+use super::*;
+
+#[mlir::op(
+    "arith.minsi",
+    format = "$lhs `,` $rhs attr-dict `:` type($result)",
+    results(result),
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, IsCommutative, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable)
+)]
+pub struct MinSI {
+    #[slot(result)]
+    pub lhs: ValueId,
+    #[slot(result)]
+    pub rhs: ValueId,
+    pub result: Type<'static>,
+}
