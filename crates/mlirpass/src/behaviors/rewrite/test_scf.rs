@@ -59,6 +59,7 @@ fn setup() -> (Context, Dialects) {
     t.register_op::<tensor::EmptyOp>();
     t.register_op::<tensor::ExtractOp>();
     t.register_op::<tensor::ExtractSliceOp>();
+    t.register_op::<tensor::InsertSliceOp>();
     t.register_op::<tensor::ParallelInsertSliceOp>();
     let mut u = ub::UbDialect::default();
     u.register_op::<ub::UnreachableOp>();

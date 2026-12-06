@@ -12,6 +12,7 @@ use super::{Rewriter, Rule, RuleTable};
 
 pub(super) fn register(t: &mut RuleTable) {
     t.add(ChainedTensorCast);
+    t.add(ReplaceEmptyTensorStaticShapeDims);
     t.add(ExtractSliceConstantArgumentFolder);
     t.add(InsertSliceConstantArgumentFolder);
     t.add(ParallelInsertSliceConstantArgumentFolder);
@@ -40,7 +41,9 @@ impl Slice {
             Bound::Value(_) => DYNAMIC,
         };
         for (i, &dim) in shape.iter().enumerate() {
-            let (Some(o), Some(s), Some(t)) = (self.offsets.get(i).map(st), self.sizes.get(i).map(st), self.strides.get(i).map(st)) else { continue };
+            let (Some(o), Some(s), Some(t)) = (self.offsets.get(i).map(st), self.sizes.get(i).map(st), self.strides.get(i).map(st)) else {
+                continue;
+            };
             if dim == DYNAMIC || o == DYNAMIC {
                 continue;
             }
@@ -105,7 +108,8 @@ impl<'a> Rule<'a> for ExtractSliceConstantArgumentFolder {
         if !s.fold(rw, false) {
             return false;
         }
-        let Some(src_shape) = tensor_shape(&r.source_ty) else { return false };
+        let source_ty = rw.ssa().value_type(r.source).clone().into_static();
+        let Some(src_shape) = tensor_shape(&source_ty) else { return false };
         if !s.in_bounds(&src_shape) {
             return false;
         }
@@ -124,7 +128,7 @@ impl<'a> Rule<'a> for ExtractSliceConstantArgumentFolder {
         }
         let full = s.static_sizes();
         let shape: Vec<i64> = full.iter().zip(&dropped).filter(|(_, d)| !**d).map(|(x, _)| *x).collect();
-        let Some(ty) = tensor_like(&r.source_ty, &shape, true) else { return false };
+        let Some(ty) = tensor_like(&source_ty, &shape, true) else { return false };
 
         let (offsets, static_offsets) = split(&s.offsets);
         let (sizes, static_sizes) = split(&s.sizes);
@@ -138,8 +142,11 @@ impl<'a> Rule<'a> for ExtractSliceConstantArgumentFolder {
                 static_offsets,
                 static_sizes,
                 static_strides,
-                source_ty: r.source_ty.clone(),
+                source_ty,
                 result: ty.clone(),
+                offsets_ty: Type::Index,
+                sizes_ty: Type::Index,
+                strides_ty: Type::Index,
                 ..Default::default()
             },
             op,
@@ -177,12 +184,7 @@ fn canonical_source_type(rank: usize, dest: &Type<'static>, sizes: &[i64]) -> Op
 
 /// `tensor.insert_slice` / `tensor.parallel_insert_slice` 共用：并好的切片参数与（必要时 cast 过的）源
 fn fold_insert(rw: &mut Rewriter<'_, '_>, s: &mut Slice, source: ValueId, dest_ty: &Type<'static>, cast_before: OpId) -> Option<ValueId> {
-    if !s.fold(rw, true) {
-        std::eprintln!("DBG nofold");
-        return None;
-    }
-    if !s.in_bounds(&tensor_shape(dest_ty)?) {
-        std::eprintln!("DBG oob");
+    if !s.fold(rw, true) || !s.in_bounds(&tensor_shape(dest_ty)?) {
         return None;
     }
     let src_ty = rw.ssa().value_type(source).clone().into_static();
@@ -219,6 +221,9 @@ impl<'a> Rule<'a> for InsertSliceConstantArgumentFolder {
                 static_strides,
                 source_ty: rw.ssa().value_type(source).clone().into_static(),
                 result: r.result.clone(),
+                offsets_ty: Type::Index,
+                sizes_ty: Type::Index,
+                strides_ty: Type::Index,
                 ..Default::default()
             },
             op,
@@ -241,9 +246,9 @@ impl<'a> Rule<'a> for ParallelInsertSliceConstantArgumentFolder {
             sizes: mixed(&r.static_sizes, &r.sizes),
             strides: mixed(&r.static_strides, &r.strides),
         };
-        std::eprintln!("DBG pis offsets={:?} static={:?}", s.offsets, r.static_offsets);
         let at = rw.ssa().parent_op(op).filter(|&p| rw.ssa().is::<mlirformat::dialects::scf::InParallelOp>(p)).unwrap_or(op);
-        let Some(source) = fold_insert(rw, &mut s, r.source, &r.dest_ty, at) else { return false };
+        let dest_ty = rw.ssa().value_type(r.dest).clone().into_static();
+        let Some(source) = fold_insert(rw, &mut s, r.source, &dest_ty, at) else { return false };
         let (offsets, static_offsets) = split(&s.offsets);
         let (sizes, static_sizes) = split(&s.sizes);
         let (strides, static_strides) = split(&s.strides);
@@ -258,7 +263,10 @@ impl<'a> Rule<'a> for ParallelInsertSliceConstantArgumentFolder {
                 static_sizes,
                 static_strides,
                 source_ty: rw.ssa().value_type(source).clone().into_static(),
-                dest_ty: r.dest_ty.clone(),
+                dest_ty,
+                offsets_ty: Type::Index,
+                sizes_ty: Type::Index,
+                strides_ty: Type::Index,
                 ..Default::default()
             },
             op,
@@ -283,6 +291,46 @@ fn join_shapes(a: &[i64], b: &[i64]) -> Option<Vec<i64>> {
         .collect()
 }
 
+/// `tensor.empty` 的常量动态大小并进类型，再 cast 回原类型（MLIR 的 `ReplaceEmptyTensorStaticShapeDims`）
+struct ReplaceEmptyTensorStaticShapeDims;
+
+impl<'a> Rule<'a> for ReplaceEmptyTensorStaticShapeDims {
+    type Root = tensor::EmptyOp;
+
+    fn rewrite(&self, r: &tensor::EmptyOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Some(mut shape) = tensor_shape(&r.result) else { return false };
+        let mut dynamic = Vec::new();
+        let mut sizes = r.dynamic_sizes.iter();
+        let mut changed = false;
+        for d in shape.iter_mut().filter(|d| **d == DYNAMIC) {
+            let Some(&v) = sizes.next() else { return false };
+            match super::bounds::const_int(rw, v) {
+                Some(k) if k >= 0 => {
+                    *d = k;
+                    changed = true;
+                }
+                _ => dynamic.push(v),
+            }
+        }
+        if !changed {
+            return false;
+        }
+        let Some(ty) = tensor_like(&r.result, &shape, true) else { return false };
+        let n = rw.create(
+            &tensor::EmptyOp {
+                dynamic_sizes: dynamic,
+                result: ty.clone(),
+                ..Default::default()
+            },
+            op,
+        );
+        let v = rw.ssa().result(n, 0);
+        let v = cast(rw, v, r.result.clone(), op);
+        rw.replace(op, &[v]);
+        true
+    }
+}
+
 /// `cast(cast(x))` 在不丢运行时检查时合成一个 cast（MLIR 的 `ChainedTensorCast`）
 struct ChainedTensorCast;
 
@@ -292,7 +340,9 @@ impl<'a> Rule<'a> for ChainedTensorCast {
     fn rewrite(&self, r: &tensor::CastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(inner) = rw.def::<tensor::CastOp>(r.source) else { return false };
         let src_ty = rw.ssa().value_type(inner.source).clone().into_static();
-        let (Some(src), Some(mid), Some(res)) = (tensor_shape(&src_ty), tensor_shape(&inner.dest), tensor_shape(&r.dest)) else { return false };
+        let (Some(src), Some(mid), Some(res)) = (tensor_shape(&src_ty), tensor_shape(&inner.dest), tensor_shape(&r.dest)) else {
+            return false;
+        };
         let Some(first) = join_shapes(&src, &mid).and_then(|j| join_shapes(&j, &res)) else { return false };
         if join_shapes(&src, &res) != Some(first) {
             return false;

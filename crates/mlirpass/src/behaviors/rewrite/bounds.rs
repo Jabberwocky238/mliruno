@@ -32,7 +32,17 @@ pub(super) fn bound_int(rw: &Rewriter<'_, '_>, b: Bound) -> Option<i64> {
 /// 静态数组与动态值合成一列界（MLIR 的 `getMixedValues`）
 pub(super) fn mixed(stat: &Attribute<'_>, dynamic: &[ValueId]) -> Vec<Bound> {
     let mut d = dynamic.iter();
-    stat.dense_values().unwrap_or_default().into_iter().map(|x| if x == DYNAMIC { Bound::Value(*d.next().expect("动态值个数与静态数组一致")) } else { Bound::Index(x) }).collect()
+    stat.dense_values()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|x| {
+            if x == DYNAMIC {
+                Bound::Value(*d.next().expect("动态值个数与静态数组一致"))
+            } else {
+                Bound::Index(x)
+            }
+        })
+        .collect()
 }
 
 /// 一列界拆回动态值与静态数组（MLIR 的 `dispatchIndexOpFoldResults`）

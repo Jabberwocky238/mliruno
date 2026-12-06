@@ -49,7 +49,11 @@ fn yielding_ops(ssa: &SsaCfg<'_>, body: BlockId) -> (Option<OpId>, Vec<OpId>) {
 
 /// 写到共享输出块参数 `arg` 的并行合并 op（MLIR 的 `getCombiningOps`）
 fn combining_ops(ssa: &SsaCfg<'_>, body: BlockId, arg: ValueId) -> Vec<OpId> {
-    yielding_ops(ssa, body).1.into_iter().filter(|&o| ssa.is::<tensor::ParallelInsertSliceOp>(o) && ssa.operand(o, 1) == arg).collect()
+    yielding_ops(ssa, body)
+        .1
+        .into_iter()
+        .filter(|&o| ssa.is::<tensor::ParallelInsertSliceOp>(o) && ssa.operand(o, 1) == arg)
+        .collect()
 }
 
 fn type_of(ssa: &SsaCfg<'_>, v: ValueId) -> Type<'static> {
@@ -309,8 +313,11 @@ fn promote(rw: &mut Rewriter<'_, '_>, r: &scf::ForallOp, op: OpId, p: &Parts) {
                 static_offsets: s.static_offsets,
                 static_sizes: s.static_sizes,
                 static_strides: s.static_strides,
-                source_ty: s.source_ty,
-                result: s.dest_ty,
+                source_ty: type_of(rw.ssa(), s.source),
+                result: type_of(rw.ssa(), s.dest),
+                offsets_ty: Type::Index,
+                sizes_ty: Type::Index,
+                strides_ty: Type::Index,
                 ..Default::default()
             },
             At::After(at),

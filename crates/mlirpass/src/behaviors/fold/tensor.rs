@@ -39,7 +39,7 @@ impl<'a> Fold<'a> for tensor::DimOp {
         }
         // 不降秩的 tensor.extract_slice 的动态大小
         if let Some(s) = ssa.get::<tensor::ExtractSliceOp>(def) {
-            let src_rank = s.source_ty.shape()?.len();
+            let src_rank = ssa.value_type(s.source).shape()?.len();
             let sizes = s.static_sizes.dense_values()?;
             if s.result.shape()?.len() == src_rank && sizes.get(i) == Some(&i64::MIN) {
                 let k = sizes[..i].iter().filter(|&&x| x == i64::MIN).count();
