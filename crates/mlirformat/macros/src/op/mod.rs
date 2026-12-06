@@ -87,6 +87,8 @@ pub enum Infer {
     Of(Ident),
     /// `is = index` / `is = "!gpu.async.token"`：固定类型
     Is(String),
+    /// `el = x`：`x` 的元素类型（`vector<4xf32>` 得 `f32`；不是带形状的类型时为它本身）
+    El(Ident),
 }
 
 /// 字段的角色
@@ -99,7 +101,7 @@ pub enum Role {
     /// 只在 custom 形式里出现的类型变量（operand 的类型）；`TryFrom` 得到的是默认值
     TypeVar,
     /// 属性 / property
-    Prop { name: String, dialect: Option<String>, default: Option<String>, int: Option<String> },
+    Prop { name: String, dialect: Option<String>, default: Option<String>, int: Option<String>, symbol: bool },
     Region,
     Successor,
 }
@@ -121,8 +123,10 @@ pub struct Schema {
     pub fields: Vec<Field>,
     /// 是否给出了结果名（`asm_name` / `asm_names`）：IRPrint 的 `result_names` 转给生成的 `__result_names`
     pub has_names: bool,
-    /// 固定类型的类型变量（`#[dtype(is = ..)]`，不在 results 中）
-    pub fixed: Vec<(Ident, String)>,
+    /// 带推导规则的类型变量（`#[dtype(is = ..)]`、`#[dtype(el = ..)]` 等，不在 results 中）
+    pub fixed: Vec<(Ident, Infer)>,
+    /// region 只有一个块（`SingleBlock` / `NoTerminator` / `SingleBlockImplicitTerminator`）：读到空 region 时补一个空块
+    pub single_block: bool,
 }
 
 impl Schema {
@@ -146,13 +150,18 @@ impl Schema {
 
 /// 属性字段的 `PropSpec` 常量表达式
 pub fn spec(f: &Field) -> TokenStream {
-    let Role::Prop { name, dialect, default, int } = &f.role else { return quote!() };
+    spec_with(f, false)
+}
+
+/// 同 [`spec`]，`bare`：格式里它后面紧跟 `:`
+pub fn spec_with(f: &Field, bare: bool) -> TokenStream {
+    let Role::Prop { name, dialect, default, int, symbol } = &f.role else { return quote!() };
     let opt = |s: &Option<String>| match s {
         Some(s) => quote!(::core::option::Option::Some(#s)),
         None => quote!(::core::option::Option::None),
     };
     let (d, df, i) = (opt(dialect), opt(default), opt(int));
-    quote!(::mlirformat::PropSpec { name: #name, dialect: #d, default: #df, int: #i })
+    quote!(::mlirformat::PropSpec { name: #name, dialect: #d, default: #df, int: #i, symbol: #symbol, bare: #bare })
 }
 
 fn last_segment(ty: &Type) -> Option<String> {
@@ -199,13 +208,13 @@ fn screaming(name: &str) -> String {
 
 const MARKERS: [&str; 5] = ["slot", "dtype", "attr", "region", "successor"];
 
-fn field_of(f: &syn::Field, results: &[Ident], fixed: &mut Vec<(Ident, String)>) -> syn::Result<Field> {
+fn field_of(f: &syn::Field, results: &[Ident], fixed: &mut Vec<(Ident, Infer)>) -> syn::Result<Field> {
     let ident = f.ident.clone().ok_or_else(|| Error::new_spanned(f, "#[mlir::op] 需要具名字段"))?;
     let mut name = ident.to_string().trim_start_matches("r#").to_string();
     let mut role = None;
     for a in &f.attrs {
         let Some(marker) = MARKERS.into_iter().find(|m| a.path().is_ident(m)) else { continue };
-        let (mut var, mut infer, mut pname, mut dialect, mut default, mut int) = (None, None, None, None, None, None);
+        let (mut var, mut infer, mut pname, mut dialect, mut default, mut int, mut symbol) = (None, None, None, None, None, None, false);
         if !matches!(a.meta, Meta::Path(_)) {
             a.parse_nested_meta(|m| {
                 let key = m.path.get_ident().map(Ident::to_string).unwrap_or_default();
@@ -218,17 +227,19 @@ fn field_of(f: &syn::Field, results: &[Ident], fixed: &mut Vec<(Ident, String)>)
                         let t = if v.peek(LitStr) { v.parse::<LitStr>()?.value() } else { v.parse::<Ident>()?.to_string() };
                         infer = Some(Infer::Is(t));
                     }
-                    ("dtype", "i1" | "eq" | "of") => {
+                    ("dtype", "i1" | "eq" | "of" | "el") => {
                         let x: Ident = m.value()?.parse()?;
                         infer = Some(match key.as_str() {
                             "i1" => Infer::I1(x),
                             "eq" => Infer::Eq(x),
+                            "el" => Infer::El(x),
                             _ => Infer::Of(x),
                         });
                     }
                     ("attr", "dialect") => dialect = Some(value(&m)?),
                     ("attr", "default") => default = Some(value(&m)?),
                     ("attr", "int") => int = Some(value(&m)?),
+                    ("attr", "symbol") => symbol = true,
                     _ => return Err(m.error(format!("`#[{marker}(..)]` 不支持 `{key}`"))),
                 }
                 Ok(())
@@ -240,7 +251,7 @@ fn field_of(f: &syn::Field, results: &[Ident], fixed: &mut Vec<(Ident, String)>)
         let r = match marker {
             "slot" => Role::Operand { var: var.ok_or_else(|| Error::new_spanned(a, "`#[slot(T)]` 需要类型变量"))? },
             "dtype" => Role::Result { infer },
-            "attr" => Role::Prop { name: name.clone(), dialect, default, int },
+            "attr" => Role::Prop { name: name.clone(), dialect, default, int, symbol },
             "region" => Role::Region,
             _ => Role::Successor,
         };
@@ -251,16 +262,13 @@ fn field_of(f: &syn::Field, results: &[Ident], fixed: &mut Vec<(Ident, String)>)
     let (arity, inner) = arity_of(&f.ty);
     let role = match role {
         Some(Role::Result { infer }) if !results.contains(&ident) => {
-            // `#[dtype]` 但不在 results(..) 里：类型变量；只有固定类型（`is`）对它有意义
-            match infer {
-                Some(Infer::Is(t)) => {
-                    fixed.push((ident.clone(), t));
-                    Role::TypeVar
-                }
-                _ => Role::TypeVar,
+            // `#[dtype]` 但不在 results(..) 里：类型变量，推导规则读完后应用
+            if let Some(rule) = infer {
+                fixed.push((ident.clone(), rule));
             }
+            Role::TypeVar
         }
-        Some(Role::Prop { dialect, default, int, .. }) => Role::Prop { name: name.clone(), dialect, default, int },
+        Some(Role::Prop { dialect, default, int, symbol, .. }) => Role::Prop { name: name.clone(), dialect, default, int, symbol },
         Some(r) => r,
         None => match last_segment(inner).as_deref() {
             Some("Type") if results.contains(&ident) => Role::Result { infer: None },
@@ -268,7 +276,7 @@ fn field_of(f: &syn::Field, results: &[Ident], fixed: &mut Vec<(Ident, String)>)
             Some("RegionId") => Role::Region,
             Some("BlockId") => Role::Successor,
             Some("ValueId") => return Err(Error::new_spanned(&ident, "operand 需要 #[slot(T)] 标出类型变量")),
-            _ => Role::Prop { name: name.clone(), dialect: None, default: None, int: None },
+            _ => Role::Prop { name: name.clone(), dialect: None, default: None, int: None, symbol: false },
         },
     };
     let role = match role {
@@ -307,7 +315,8 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
     let op = args.name.value();
     let Some((dialect, short)) = op.split_once('.') else { return Err(Error::new(args.name.span(), "op 名须为 `方言.名字`")) };
     let has_names = args.asm_name.is_some() || args.asm_names.is_some();
-    let schema = Schema { ident: item.ident.clone(), op: op.clone(), fields, has_names, fixed };
+    let single_block = args.traits.iter().any(|t| t == "SingleBlock" || t == "NoTerminator" || t == "SingleBlockImplicitTerminator");
+    let schema = Schema { ident: item.ident.clone(), op: op.clone(), fields, has_names, fixed, single_block };
 
     let try_from = try_from(&schema)?;
     let op_impl = op_impl(&schema, &args, dialect, short);

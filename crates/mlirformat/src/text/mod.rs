@@ -3,5 +3,5 @@
 mod cursor;
 mod printer;
 
-pub use cursor::{parse, parse_type, Cursor};
+pub use cursor::{parse, parse_attr, parse_type, Cursor};
 pub use printer::{print, Printer};

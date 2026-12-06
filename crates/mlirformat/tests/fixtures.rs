@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use mlircontext::Context;
-use mlirformat::dialects::{arith, builtin, func, llvm, sparse_tensor};
+use mlirformat::dialects::{arith, builtin, func, gpu, llvm, sparse_tensor};
 use mlirformat::{Dialect, Dialects};
 
 const STACK: usize = 64 << 20;
@@ -84,28 +84,93 @@ fn registered() -> (Dialects, Vec<&'static str>) {
     a.register_op::<arith::TruncI>();
     a.register_op::<arith::UIToFP>();
     a.register_op::<arith::XOrI>();
+    // gpu.func / launch / launch_func / warp_execute_on_lane_0 待手写，暂不注册
+    let mut g = gpu::GpuDialect::default();
+    g.register_op::<gpu::AllReduceOp>();
+    g.register_op::<gpu::BallotOp>();
+    g.register_op::<gpu::BarrierOp>();
+    g.register_op::<gpu::BinaryOp>();
+    g.register_op::<gpu::BlockDimOp>();
+    g.register_op::<gpu::BlockIdOp>();
+    g.register_op::<gpu::ClusterBlockIdOp>();
+    g.register_op::<gpu::ClusterDimOp>();
+    g.register_op::<gpu::ClusterDimBlocksOp>();
+    g.register_op::<gpu::ClusterIdOp>();
+    g.register_op::<gpu::Create2To4SpMatOp>();
+    g.register_op::<gpu::CreateBsrOp>();
+    g.register_op::<gpu::CreateCooOp>();
+    g.register_op::<gpu::CreateCooAoSOp>();
+    g.register_op::<gpu::CreateCscOp>();
+    g.register_op::<gpu::CreateCsrOp>();
+    g.register_op::<gpu::CreateDnTensorOp>();
+    g.register_op::<gpu::DeallocOp>();
+    g.register_op::<gpu::DestroyDnTensorOp>();
+    g.register_op::<gpu::DestroySpMatOp>();
+    g.register_op::<gpu::DynamicSharedMemoryOp>();
+    g.register_op::<gpu::GlobalIdOp>();
+    g.register_op::<gpu::GridDimOp>();
+    g.register_op::<gpu::HostRegisterOp>();
+    g.register_op::<gpu::HostUnregisterOp>();
+    g.register_op::<gpu::InitializeNamedBarrierOp>();
+    g.register_op::<gpu::LaneIdOp>();
+    g.register_op::<gpu::MemcpyOp>();
+    g.register_op::<gpu::MemsetOp>();
+    g.register_op::<gpu::GPUModuleOp>();
+    g.register_op::<gpu::NumSubgroupsOp>();
+    g.register_op::<gpu::AllocOp>();
+    g.register_op::<gpu::PrintfOp>();
+    g.register_op::<gpu::ReturnOp>();
+    g.register_op::<gpu::RotateOp>();
+    g.register_op::<gpu::SDDMMOp>();
+    g.register_op::<gpu::SDDMMBufferSizeOp>();
+    g.register_op::<gpu::SetCsrPointersOp>();
+    g.register_op::<gpu::SetDefaultDeviceOp>();
+    g.register_op::<gpu::ShuffleOp>();
+    g.register_op::<gpu::SpGEMMCopyOp>();
+    g.register_op::<gpu::SpGEMMCreateDescrOp>();
+    g.register_op::<gpu::SpGEMMDestroyDescrOp>();
+    g.register_op::<gpu::SpGEMMWorkEstimationOrComputeOp>();
+    g.register_op::<gpu::SpMatGetSizeOp>();
+    g.register_op::<gpu::SpMMOp>();
+    g.register_op::<gpu::SpMMBufferSizeOp>();
+    g.register_op::<gpu::SpMVOp>();
+    g.register_op::<gpu::SpMVBufferSizeOp>();
+    g.register_op::<gpu::SubgroupBroadcastOp>();
+    g.register_op::<gpu::SubgroupIdOp>();
+    g.register_op::<gpu::SubgroupMmaComputeOp>();
+    g.register_op::<gpu::SubgroupMmaConstantMatrixOp>();
+    g.register_op::<gpu::SubgroupMmaElementwiseOp>();
+    g.register_op::<gpu::SubgroupMmaExtractThreadLocalOp>();
+    g.register_op::<gpu::SubgroupMmaInsertThreadLocalOp>();
+    g.register_op::<gpu::SubgroupMmaLoadMatrixOp>();
+    g.register_op::<gpu::SubgroupMmaStoreMatrixOp>();
+    g.register_op::<gpu::SubgroupReduceOp>();
+    g.register_op::<gpu::SubgroupSizeOp>();
+    g.register_op::<gpu::TerminatorOp>();
+    g.register_op::<gpu::ThreadIdOp>();
+    g.register_op::<gpu::WaitOp>();
+    g.register_op::<gpu::YieldOp>();
     let mut d = Dialects::new();
     d.add(b);
+    d.add(g);
     d.add(f);
     d.add(a);
     // 只带别名规则（op 尚未搬入）
     d.add(sparse_tensor::SparseTensorDialect::default());
     d.add(llvm::LlvmDialect::default());
-    (d, vec!["builtin", "func", "arith"])
+    (d, vec!["builtin", "func", "arith", "gpu"])
 }
 
 fn dir(kind: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(kind)
 }
 
-/// 块中所有 op 是否都属于 `namespaces`（按通用格式里的 `"dialect.op"(` 判断）
-fn covered(generic: &str, namespaces: &[&str]) -> bool {
+/// 块中所有 op 是否都已注册（按通用格式里的 `"dialect.op"(` 判断）
+fn covered(generic: &str, d: &Dialects) -> bool {
     let mut any = false;
     for (i, _) in generic.match_indices("\"(") {
         let start = generic[..i].rfind('"').map_or(0, |q| q + 1);
-        let name = &generic[start..i];
-        let Some((ns, _)) = name.split_once('.') else { return false };
-        if !namespaces.contains(&ns) {
+        if d.kind_of(&generic[start..i]).is_none() {
             return false;
         }
         any = true;
@@ -174,7 +239,7 @@ fn round_trip() {
                             let custom = fs::read_to_string(dir("custom").join(path.file_name().unwrap())).unwrap_or_default();
                             let customs: Vec<&str> = custom.split("// -----\n").collect();
                             for (i, chunk) in generic.split("// -----\n").enumerate() {
-                                if !covered(chunk, &namespaces) {
+                                if !covered(chunk, &dialects) {
                                     continue;
                                 }
                                 let file = path.file_name().unwrap().to_string_lossy();

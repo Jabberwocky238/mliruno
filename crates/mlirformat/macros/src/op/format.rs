@@ -281,7 +281,7 @@ use proc_macro2::TokenStream;
 use quote::quote;
 use syn::{Error, LitStr};
 
-use super::{spec, Arity, Field, Infer, Role, Schema};
+use super::{spec, spec_with, Arity, Field, Infer, Role, Schema};
 
 /// 生成 `IRParse` 与 `IRPrint`
 pub fn expand(s: &Schema, lit: &LitStr) -> syn::Result<TokenStream> {
@@ -292,7 +292,7 @@ pub fn expand(s: &Schema, lit: &LitStr) -> syn::Result<TokenStream> {
             return Err(err(format!("format 中的 `${n}` 不是字段")));
         }
     }
-    let g = Gen { s, err: &err, mentioned: names(&elems) };
+    let g = Gen { s, err: &err, mentioned: names(&elems), elems: elems.clone() };
     let parse_body = g.parse_elems(&elems, None)?;
     let mut st = Space { space: true, punct: false };
     let print_body = g.print_elems(&elems, &mut st)?;
@@ -387,6 +387,8 @@ struct Gen<'s> {
     err: &'s dyn Fn(String) -> Error,
     /// format 中出现过的变量名（attr-dict 里不再打印这些属性）
     mentioned: Vec<String>,
+    /// 格式元素
+    elems: Vec<Elem>,
 }
 
 fn is_bool(ty: &syn::Type) -> bool {
@@ -493,7 +495,30 @@ impl Gen<'_> {
             }
             Elem::PropDict => return Err((self.err)("`prop-dict` 尚未支持".into())),
             Elem::Custom { name, .. } => return Err((self.err)(format!("`custom<{name}>` 尚未支持"))),
-            Elem::OiList(_) => return Err((self.err)("`oilist` 尚未支持".into())),
+            Elem::OiList(clauses) => {
+                // 子句次序任意、各至多一次：反复找下一个出现的子句
+                let mut arms = Vec::new();
+                for (k, c) in clauses.iter().enumerate() {
+                    let Elem::Group { elems, .. } = c else { continue };
+                    let ahead = self.ahead(elems)?;
+                    let body = self.parse_elems(elems, None)?;
+                    arms.push(quote! {
+                        if !__seen[#k] && #ahead {
+                            __seen[#k] = true;
+                            #body
+                            continue;
+                        }
+                    });
+                }
+                let n = clauses.len();
+                quote! {
+                    let mut __seen = [false; #n];
+                    loop {
+                        #(#arms)*
+                        break;
+                    }
+                }
+            }
         })
     }
 
@@ -521,9 +546,20 @@ impl Gen<'_> {
                 }
             }
             (Role::Prop { .. }, _) => {
-                let (ty, sp) = (&f.ty, spec(f));
+                // 后面（隔着 attr-dict / 空白）紧跟 `:`：裸读，不吞掉那个 `:`
+                let bare = {
+                    let mut it = next.into_iter();
+                    matches!(it.next(), Some(Elem::Lit(l)) if l == ":")
+                } || self.followed_by_colon(&f.name);
+                let (ty, sp) = (&f.ty, spec_with(f, bare));
                 quote!(__op.#id = <#ty as ::mlirformat::PropValue>::parse(p, &#sp)?;)
             }
+            (Role::Region, Arity::One) if self.s.single_block => quote! {
+                __op.#id = p.region(ctx, ssa)?;
+                if ssa.blocks(__op.#id).is_empty() {
+                    ssa.add_block(__op.#id);
+                }
+            },
             (Role::Region, Arity::One) => quote!(__op.#id = p.region(ctx, ssa)?;),
             (Role::Region, _) => quote! {
                 loop {
@@ -561,6 +597,21 @@ impl Gen<'_> {
     fn parse_type(&self, f: &Field) -> syn::Result<TokenStream> {
         let target = self.type_target(f)?;
         let id = &target.ident;
+        // 变长 operand 共用一个类型变量：文本里每个 operand 各写一次类型，按个数读，取第一个
+        if let (Role::Operand { .. }, Arity::Variadic, Arity::One) = (&f.role, f.arity, target.arity) {
+            let oid = &f.ident;
+            return Ok(quote! {
+                for k in 0..__op.#oid.len() {
+                    if k > 0 {
+                        p.expect(",")?;
+                    }
+                    let t = ::mlircontext::IntoStatic::into_static(p.ty()?);
+                    if k == 0 {
+                        __op.#id = t;
+                    }
+                }
+            });
+        }
         Ok(match target.arity {
             Arity::One => quote!(__op.#id = ::mlircontext::IntoStatic::into_static(p.ty()?);),
             Arity::Optional => quote!(__op.#id = ::core::option::Option::Some(::mlircontext::IntoStatic::into_static(p.ty()?));),
@@ -619,9 +670,29 @@ impl Gen<'_> {
         })
     }
 
-    /// 可选组是否出现：看组内第一个实际元素
+    /// 变量 `name` 在格式中（展平后）之后、跳过 attr-dict 与空白，是否紧跟 `:`
+    fn followed_by_colon(&self, name: &str) -> bool {
+        fn flat<'e>(elems: &'e [Elem], out: &mut Vec<&'e Elem>) {
+            for e in elems {
+                match e {
+                    Elem::Group { elems, .. } => flat(elems, out),
+                    Elem::Either { then, other, .. } => {
+                        flat(then, out);
+                        flat(other, out);
+                    }
+                    e => out.push(e),
+                }
+            }
+        }
+        let mut all = Vec::new();
+        flat(&self.elems, &mut all);
+        let mut after = all.into_iter().skip_while(|e| !matches!(e, Elem::Var(n) | Elem::QVar(n) if n == name)).skip(1);
+        after.find(|e| !matches!(e, Elem::AttrDict(_)) && !matches!(e, Elem::Lit(l) if l.trim().is_empty())).is_some_and(|e| matches!(e, Elem::Lit(l) if l == ":"))
+    }
+
+    /// 可选组是否出现：看组内第一个实际元素（跳过空白字面量）
     fn ahead(&self, elems: &[Elem]) -> syn::Result<TokenStream> {
-        let first = elems.iter().find(|e| !matches!(e, Elem::Lit(l) if l.is_empty() || l == "\\n"));
+        let first = elems.iter().find(|e| !matches!(e, Elem::Lit(l) if l.trim().is_empty() || l == "\\n"));
         Ok(match first {
             Some(Elem::Lit(l)) => quote!(p.at_lit(#l)),
             Some(Elem::Var(n) | Elem::QVar(n)) => {
@@ -668,31 +739,18 @@ impl Gen<'_> {
         out
     }
 
-    /// 读完后：按推导规则补结果类型
-    fn infer(&self) -> TokenStream {
-        let mut out = TokenStream::new();
-        for f in &self.s.fields {
-            let Role::Result { infer: Some(rule) } = &f.role else { continue };
-            let id = &f.ident;
-            out.extend(match rule {
-                Infer::I1(x) => quote!(__op.#id = ::mlirformat::i1_like(&__op.#x);),
-                Infer::Eq(x) => quote!(__op.#id = ::core::clone::Clone::clone(&__op.#x);),
-                Infer::Of(x) => quote!(__op.#id = ::mlirformat::attr_type(&__op.#x).unwrap_or_default();),
-                Infer::Is(t) => match f.arity {
-                    Arity::One => quote!(__op.#id = ::mlirformat::fixed_type(#t);),
-                    Arity::Optional => quote!(if __op.#id.is_some() { __op.#id = ::core::option::Option::Some(::mlirformat::fixed_type(#t)); }),
-                    Arity::Variadic => quote!(for t in __op.#id.iter_mut() { *t = ::mlirformat::fixed_type(#t); }),
-                },
-            });
-        }
-        // 固定类型的类型变量：单个直接设；变长的按用它的 operand 个数补齐
-        for (var, t) in &self.s.fixed {
-            let Some(v) = self.s.by_ident(var) else { continue };
-            out.extend(match v.arity {
-                Arity::One => quote!(__op.#var = ::mlirformat::fixed_type(#t);),
-                Arity::Optional => quote!(__op.#var = ::core::option::Option::Some(::mlirformat::fixed_type(#t));),
-                Arity::Variadic => {
-                    let users = self.s.operands_of(var);
+    /// 一条推导规则对字段 `f` 的赋值
+    fn apply(&self, f: &Field, rule: &Infer) -> TokenStream {
+        let id = &f.ident;
+        let one = |e: TokenStream| match f.arity {
+            Arity::One => quote!(__op.#id = #e;),
+            Arity::Optional => quote!(if __op.#id.is_some() { __op.#id = ::core::option::Option::Some(#e); }),
+            Arity::Variadic => {
+                // 变长的类型变量：按用它的 operand 个数补齐；变长的结果：逐个改写
+                let users = self.s.operands_of(id);
+                if users.is_empty() {
+                    quote!(for t in __op.#id.iter_mut() { *t = #e; })
+                } else {
                     let count = users.iter().map(|u| {
                         let uid = &u.ident;
                         match u.arity {
@@ -700,9 +758,31 @@ impl Gen<'_> {
                             _ => quote!(__op.#uid.iter().count()),
                         }
                     });
-                    quote!(__op.#var = ::std::vec![::mlirformat::fixed_type(#t); 0 #(+ #count)*];)
+                    quote!(__op.#id = ::std::vec![#e; 0 #(+ #count)*];)
                 }
-            });
+            }
+        };
+        match rule {
+            Infer::I1(x) => one(quote!(::mlirformat::i1_like(&__op.#x))),
+            Infer::Eq(x) => one(quote!(::core::clone::Clone::clone(&__op.#x))),
+            Infer::Of(x) => one(quote!(::mlirformat::attr_type(&__op.#x).unwrap_or_default())),
+            Infer::Is(t) => one(quote!(::mlirformat::fixed_type(#t))),
+            Infer::El(x) => one(quote!(::mlirformat::element_type(&__op.#x))),
+        }
+    }
+
+    /// 读完后：按推导规则补结果类型，再补类型变量
+    fn infer(&self) -> TokenStream {
+        let mut out = TokenStream::new();
+        for f in &self.s.fields {
+            if let Role::Result { infer: Some(rule) } = &f.role {
+                out.extend(self.apply(f, rule));
+            }
+        }
+        for (var, rule) in &self.s.fixed {
+            if let Some(v) = self.s.by_ident(var) {
+                out.extend(self.apply(v, rule));
+            }
         }
         out
     }
@@ -858,7 +938,16 @@ impl Gen<'_> {
             }
             Elem::PropDict => return Err((self.err)("`prop-dict` 尚未支持".into())),
             Elem::Custom { name, .. } => return Err((self.err)(format!("`custom<{name}>` 尚未支持"))),
-            Elem::OiList(_) => return Err((self.err)("`oilist` 尚未支持".into())),
+            Elem::OiList(clauses) => {
+                let mut out = TokenStream::new();
+                for c in clauses {
+                    let Elem::Group { anchor, elems } = c else { continue };
+                    let cond = self.present(self.field(anchor)?)?;
+                    let body = self.print_elems(elems, st)?;
+                    out.extend(quote!(if #cond { #body }));
+                }
+                out
+            }
         })
     }
 

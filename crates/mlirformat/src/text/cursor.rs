@@ -48,6 +48,18 @@ pub fn parse<'a>(dialects: &Dialects, ctx: &Context, src: &'a str) -> Result<Ssa
     Ok(ssa)
 }
 
+/// 单独读一个属性（缺省值的文字等）
+pub fn parse_attr(text: &str) -> Result<Attribute<'static>, ParseError> {
+    let d = Dialects::new();
+    let mut p = Cursor::new(&d, text);
+    let a = p.attr()?.into_static();
+    p.ws();
+    if p.pos != text.len() {
+        return p.err("unexpected trailing input");
+    }
+    Ok(a)
+}
+
 /// 单独读一个类型（固定类型的文字等）
 pub fn parse_type(text: &str) -> Result<Type<'static>, ParseError> {
     let d = Dialects::new();
@@ -79,6 +91,8 @@ pub struct Cursor<'s, 'a> {
     namespaces: Vec<&'s str>,
     /// 文本里定义的别名：名字（带 `#` / `!`）→ 定义在源文本中的区间。引用处展开成定义，IR 里不保留别名
     aliases: BTreeMap<&'a str, (usize, usize)>,
+    /// 读属性时不读其后的 `: type`（格式里属性后紧跟 `:` 时）
+    bare: bool,
 }
 
 #[inline]
@@ -103,7 +117,7 @@ fn closer(c: u8) -> u8 {
 
 impl<'s, 'a> Cursor<'s, 'a> {
     fn new(dialects: &'s Dialects, src: &'a str) -> Self {
-        Self { src, pos: 0, dialects, scopes: vec![Scope::default()], frames: Vec::new(), namespaces: Vec::new(), aliases: BTreeMap::new() }
+        Self { src, pos: 0, dialects, scopes: vec![Scope::default()], frames: Vec::new(), namespaces: Vec::new(), aliases: BTreeMap::new(), bare: false }
     }
 
     // ---- 基础读取 ----
@@ -477,7 +491,23 @@ impl<'s, 'a> Cursor<'s, 'a> {
 
     // ---- 属性 ----
 
+    /// 不读其后 `: type` 的属性（格式里属性后紧跟 `:`，那个 `:` 属于格式）
+    pub fn attr_bare(&mut self) -> R<Attribute<'a>> {
+        let saved = core::mem::replace(&mut self.bare, true);
+        let a = self.attr();
+        self.bare = saved;
+        a
+    }
+
     pub fn attr(&mut self) -> R<Attribute<'a>> {
+        // 只有最外层属性受 `bare` 约束：嵌套的（数组元素、字典值）照常读类型
+        let bare = core::mem::replace(&mut self.bare, false);
+        let a = self.attr_inner(bare);
+        self.bare = bare;
+        a
+    }
+
+    fn attr_inner(&mut self, bare: bool) -> R<Attribute<'a>> {
         self.ws();
         let Some(c) = self.peek() else { return self.err("expected attribute") };
         Ok(match c {
@@ -486,7 +516,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
                 Attribute::Array(self.list("]", Self::attr)?)
             }
             b'{' => Attribute::Dict(self.dict()?),
-            b'"' => Attribute::Str { lit: self.string()?.into(), ty: self.opt_ty()? },
+            b'"' => Attribute::Str { lit: self.string()?.into(), ty: if bare { None } else { self.opt_ty()? } },
             b'@' => Attribute::SymbolRef(self.symbol_ref()?),
             b'#' => {
                 let start = self.pos;
@@ -494,15 +524,15 @@ impl<'s, 'a> Cursor<'s, 'a> {
                 if ext.body.is_none() && let Some(def) = self.aliases.get(&self.src[start..self.pos]).copied() {
                     return self.at_alias(def, Self::attr);
                 }
-                Attribute::Extended { ext: Box::new(ext), ty: self.opt_ty()? }
+                Attribute::Extended { ext: Box::new(ext), ty: if bare { None } else { self.opt_ty()? } }
             }
-            b'-' | b'+' | b'0'..=b'9' => self.number_attr()?,
+            b'-' | b'+' | b'0'..=b'9' => self.number_attr(bare)?,
             b'!' | b'(' => Attribute::Type(self.ty()?),
-            _ => self.keyword_attr()?,
+            _ => self.keyword_attr(bare)?,
         })
     }
 
-    fn keyword_attr(&mut self) -> R<Attribute<'a>> {
+    fn keyword_attr(&mut self, bare: bool) -> R<Attribute<'a>> {
         let start = self.pos;
         Ok(match self.ident()? {
             "true" => Attribute::Bool(true),
@@ -533,7 +563,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
                     }
                 };
                 let typed = matches!(name, "dense" | "dense_resource" | "sparse" | "opaque");
-                let ty = if typed { self.opt_ty()? } else { None };
+                let ty = if typed && !bare { self.opt_ty()? } else { None };
                 Attribute::Builtin { name: name.into(), body, ty }
             }
             _ => {
@@ -543,7 +573,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
         })
     }
 
-    fn number_attr(&mut self) -> R<Attribute<'a>> {
+    fn number_attr(&mut self, bare: bool) -> R<Attribute<'a>> {
         let start = self.pos;
         if matches!(self.peek(), Some(b'-' | b'+')) {
             self.pos += 1;
@@ -569,7 +599,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
             float
         };
         let lit = Str::from(self.since(start));
-        let ty = self.opt_ty()?;
+        let ty = if bare { None } else { self.opt_ty()? };
         Ok(if float { Attribute::Float { lit, ty } } else { Attribute::Int { lit, ty } })
     }
 

@@ -23,13 +23,25 @@ pub struct PropSpec {
     pub default: Option<&'static str>,
     /// 枚举 / 整数属性在通用格式里的整数类型（`i32`、`i64`）
     pub int: Option<&'static str>,
+    /// 符号名：custom 形式写 `@name`，通用格式里是字符串
+    pub symbol: bool,
+    /// 格式里它后面紧跟 `:`：读时不读属性自带的 `: type`（那个 `:` 属于格式）
+    pub bare: bool,
 }
 
 impl PropSpec {
     /// 缺省值对应的属性
     pub fn default_attr(&self) -> Option<Attribute<'static>> {
         let d = self.default?;
+        // 完整写出的属性（`#gpu.select_object`）
+        if d.starts_with('#') {
+            return crate::text::parse_attr(d).ok();
+        }
         Some(match self.dialect {
+            // 方言枚举属性：`#gpu<mat_transpose_mode NON_TRANSPOSE>`
+            Some(ns) if let Some((name, mnemonic)) = ns.split_once('<') => {
+                Attribute::Extended { ext: Box::new(Extended { name: Str::from(name), body: Some(Str::from(format!("<{mnemonic} {d}>"))), params: Vec::new() }), ty: None }
+            }
             Some(ns) => Attribute::Extended { ext: Box::new(Extended { name: Str::from(ns), body: Some(Str::from(d)), params: Vec::new() }), ty: None },
             None => Attribute::Int { lit: Str::from(d), ty: self.int_type() },
         })
@@ -37,6 +49,9 @@ impl PropSpec {
 
     fn int_type(&self) -> Option<Type<'static>> {
         let t = self.int?;
+        if t == "index" {
+            return Some(Type::Index);
+        }
         let w: u32 = t.strip_prefix('i')?.parse().ok()?;
         Some(Type::Integer { signedness: Signedness::Signless, width: w })
     }
@@ -67,17 +82,29 @@ pub trait PropValue: Sized {
     fn ahead(p: &mut Cursor<'_, '_>, spec: &PropSpec) -> bool;
 }
 
-/// 方言属性在 custom 形式里只写 `<..>` 的部分；完整写法 `#ns<..>` 也接受
+/// 方言属性在 custom 形式里只写 `<..>` 的部分；完整写法 `#ns<..>` 也接受。
+/// 方言枚举属性（`ns = "gpu<all_reduce_op"`，即 `#gpu<all_reduce_op add>`）只写取值的关键字（`add`）。
 fn parse_dialect_attr(p: &mut Cursor<'_, '_>, ns: &str) -> Result<Attribute<'static>, ParseError> {
     p.ws();
     if p.peek() == Some(b'#') {
         return Ok(p.attr()?.into_static());
+    }
+    if let Some((name, mnemonic)) = ns.split_once('<') {
+        let word = p.ident()?;
+        return Ok(Attribute::Extended { ext: Box::new(Extended { name: Str::from(String::from(name)), body: Some(Str::from(format!("<{mnemonic} {word}>"))), params: Vec::new() }), ty: None });
     }
     let body = p.group_text()?;
     Ok(Attribute::Extended { ext: Box::new(Extended { name: Str::from(String::from(ns)), body: Some(Str::from(String::from(body))), params: Vec::new() }), ty: None })
 }
 
 fn print_dialect_attr(a: &Attribute<'_>, ns: &str) -> String {
+    if let Some((name, mnemonic)) = ns.split_once('<')
+        && let Attribute::Extended { ext, ty: None } = a
+        && &*ext.name == name
+        && let Some(word) = ext.body.as_deref().and_then(|b| b.strip_prefix('<')?.strip_prefix(mnemonic)?.strip_prefix(' ')?.strip_suffix('>'))
+    {
+        return String::from(word);
+    }
     match a {
         Attribute::Extended { ext, ty: None } if &*ext.name == ns => ext.body.as_deref().map_or_else(String::new, String::from),
         a => format!("{a}"),
@@ -97,16 +124,34 @@ impl PropValue for Attribute<'static> {
     }
 
     fn parse(p: &mut Cursor<'_, '_>, spec: &PropSpec) -> Result<Self, ParseError> {
+        if spec.symbol {
+            p.ws();
+            let name = symbol_name(p.symbol()?);
+            return Ok(Attribute::Str { lit: Str::from(String::from(name)), ty: None });
+        }
         match spec.dialect {
             Some(ns) => parse_dialect_attr(p, ns),
-            None => Ok(p.attr()?.into_static()),
+            None => {
+                // 带整数类型的属性（`#[attr(int = "i32")]`）：custom 形式只写数字
+                let a = if spec.bare { p.attr_bare()? } else { p.attr()? }.into_static();
+                Ok(match (a, spec.int_type()) {
+                    (Attribute::Int { lit, ty: None }, Some(t)) => Attribute::Int { lit, ty: Some(t) },
+                    (a, _) => a,
+                })
+            }
         }
     }
 
     fn print(&self, spec: &PropSpec) -> String {
-        match spec.dialect {
-            Some(ns) => print_dialect_attr(self, ns),
-            None => format!("{self}"),
+        if spec.symbol
+            && let Attribute::Str { lit, .. } = self
+        {
+            return symbol_text(lit);
+        }
+        match (spec.dialect, self) {
+            (Some(ns), _) => print_dialect_attr(self, ns),
+            (None, Attribute::Int { lit, ty: Some(t) }) if spec.int_type().as_ref() == Some(t) => String::from(&**lit),
+            (None, _) => format!("{self}"),
         }
     }
 
@@ -121,8 +166,19 @@ impl PropValue for Attribute<'static> {
     fn ahead(p: &mut Cursor<'_, '_>, spec: &PropSpec) -> bool {
         p.ws();
         match spec.dialect {
+            Some(ns) if ns.contains('<') => p.peek().is_some_and(|c| c.is_ascii_alphabetic() || c == b'#'),
             Some(_) => matches!(p.peek(), Some(b'<' | b'#')),
-            None => p.peek().is_some_and(|c| !matches!(c, b':' | b',' | b')' | b'}' | b']' | b'>')),
+            // 属性的开头（MLIR 的 `parseOptionalAttribute`）：不把 region 的 `{`、`attributes` 之类的关键字当成属性
+            None => match p.peek() {
+                Some(b'[' | b'#' | b'"' | b'@' | b'!' | b'-' | b'+' | b'0'..=b'9') => true,
+                Some(c) if c.is_ascii_alphabetic() => {
+                    let at = p.pos();
+                    let w = p.ident().unwrap_or("");
+                    p.seek(at);
+                    matches!(w, "true" | "false" | "unit" | "dense" | "dense_resource" | "sparse" | "opaque" | "array" | "affine_map" | "affine_set" | "strided" | "distinct" | "loc")
+                }
+                _ => false,
+            },
         }
     }
 }
@@ -509,4 +565,12 @@ pub fn symbol_name(raw: &str) -> &str {
 /// 固定类型（`#[dtype(is = "..")]` 的文字）读成类型；读不出时为 `none`
 pub fn fixed_type(text: &str) -> Type<'static> {
     crate::text::parse_type(text).unwrap_or(Type::NoneType)
+}
+
+/// 元素类型：带形状的类型取其元素类型，否则为它本身
+pub fn element_type(t: &Type<'_>) -> Type<'static> {
+    match t {
+        Type::Shaped(s) => (*s.elem).clone().into_static(),
+        t => t.clone().into_static(),
+    }
 }
