@@ -1,0 +1,46 @@
+//! `riscv.froundnx_h`：FROUNDNX.H（Zfa 扩展），`froundnx.h rd, rs1, rm`。
+
+use mlircontext::ValueId;
+
+use super::reg::Fpr;
+use super::rm::Rm;
+use crate::mlir;
+
+/// FROUNDNX.H：半精度取整为整数值（报不精确）
+#[mlir::op(
+    "riscv.froundnx_h",
+    format = "$rs1 (`[` `rm` `=` $rm^ `]`)? attr-dict `:` type($rs1) `->` type($rd)",
+    asmfmt = "`froundnx.h` $rd `,` $rs1 (`,` $rm^)?",
+    mcfmt = "0100010 00101 rs1:5 rm:3 rd:5 1010011"
+)]
+#[derive(PartialEq)]
+pub struct FroundnxH {
+    /// 源 rs1（浮点寄存器）
+    #[dtype(reg = Fpr)]
+    pub rs1: ValueId,
+    /// 结果 rd 的浮点寄存器
+    #[dtype]
+    pub rd: Fpr,
+    /// 舍入模式（0 rne，1 rtz，2 rdn，3 rup，4 rmm，7 dyn；缺省 dyn）
+    pub rm: Rm<7>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::test_util::{check_asm_mc, rejects_asm};
+    use super::*;
+
+    /// 参考编码来自 llvm-mc -triple=riscv64 -mattr=+zfa,+zfh,+d -show-encoding
+    #[test]
+    fn encodings() {
+        check_asm_mc::<FroundnxH>(&[
+            ("froundnx.h fa0, fa1", 0x4455_F553),
+            ("froundnx.h fa0, fa1, rup", 0x4455_B553),
+        ]);
+    }
+
+    #[test]
+    fn rejects() {
+        rejects_asm::<FroundnxH>(&["froundnx.h fa0, a1"]);
+    }
+}
