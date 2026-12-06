@@ -375,7 +375,8 @@ impl PropValue for bool {
     }
 }
 
-/// 枚举属性：custom 形式写关键字，通用格式写整数（`2 : i64`）。`#[derive(mlir::Cases)]` 生成。
+/// 枚举属性：custom 形式写关键字，通用格式写整数（`2 : i64`），
+/// 或方言枚举属性（`#[attr(dialect = "index<cmp_predicate")]`：`#index<cmp_predicate slt>`）。`#[derive(mlir::Cases)]` 生成。
 pub trait Cases: Copy + Sized {
     /// 每个取值的关键字与整数
     const CASES: &'static [(&'static str, i64)];
@@ -401,7 +402,28 @@ fn int_of(a: &Attribute<'_>) -> Option<i64> {
     }
 }
 
+/// 方言枚举属性的方言名与助记符：`dialect = "index<cmp_predicate"` 得 `("index", "cmp_predicate")`
+fn enum_dialect(spec: &PropSpec) -> Option<(&'static str, &'static str)> {
+    spec.dialect?.split_once('<')
+}
+
+/// 读枚举：方言枚举属性（`#index<cmp_predicate slt>`）取关键字，否则取整数
+fn enum_of<E: Cases>(a: &Attribute<'_>, spec: &PropSpec) -> Option<E> {
+    match (enum_dialect(spec), a) {
+        (Some((ns, mn)), Attribute::Extended { ext, ty: None }) if &*ext.name == ns => {
+            let w = ext.body.as_deref()?.strip_prefix('<')?.strip_suffix('>')?.strip_prefix(mn)?.trim();
+            E::from_word(w)
+        }
+        (Some(_), _) => None,
+        (None, a) => int_of(a).and_then(E::from_index),
+    }
+}
+
 fn enum_attr<E: Cases>(e: E, spec: &PropSpec) -> Attribute<'static> {
+    if let Some((ns, mn)) = enum_dialect(spec) {
+        let body = Some(Str::from(format!("<{mn} {}>", e.word())));
+        return Attribute::Extended { ext: Box::new(Extended { name: Str::from(ns), body, params: Vec::new() }), ty: None };
+    }
     let ty = spec.int_type().or(Some(Type::Integer { signedness: Signedness::Signless, width: 64 }));
     Attribute::Int { lit: Str::from(format!("{}", e.index())), ty }
 }
@@ -424,8 +446,8 @@ fn word_ahead<E: Cases>(p: &mut Cursor<'_, '_>) -> bool {
 }
 
 impl<E: Cases + Default> PropValue for E {
-    fn from_attr(a: Option<&Attribute<'_>>, _: &PropSpec) -> Result<Self, ()> {
-        a.and_then(int_of).and_then(E::from_index).ok_or(())
+    fn from_attr(a: Option<&Attribute<'_>>, spec: &PropSpec) -> Result<Self, ()> {
+        a.and_then(|a| enum_of(a, spec)).ok_or(())
     }
 
     fn to_attr(&self, spec: &PropSpec) -> Option<Attribute<'static>> {
@@ -454,10 +476,10 @@ impl<E: Cases + Default> PropValue for E {
 }
 
 impl<E: Cases> PropValue for Option<E> {
-    fn from_attr(a: Option<&Attribute<'_>>, _: &PropSpec) -> Result<Self, ()> {
+    fn from_attr(a: Option<&Attribute<'_>>, spec: &PropSpec) -> Result<Self, ()> {
         match a {
             None => Ok(None),
-            Some(a) => int_of(a).and_then(E::from_index).map(Some).ok_or(()),
+            Some(a) => enum_of(a, spec).map(Some).ok_or(()),
         }
     }
 

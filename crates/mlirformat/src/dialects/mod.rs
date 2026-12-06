@@ -10,6 +10,7 @@ pub mod func;
 pub mod sparse_tensor;
 pub mod llvm;
 pub mod gpu;
+pub mod index;
 pub mod linalg;
 pub mod math;
 pub mod memref;

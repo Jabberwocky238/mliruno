@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use mlircontext::Context;
-use mlirformat::dialects::{arith, builtin, cf, complex, func, gpu, linalg, llvm, math, memref, scf, sparse_tensor, tensor, ub, vector};
+use mlirformat::dialects::{arith, builtin, cf, complex, func, gpu, index, linalg, llvm, math, memref, scf, sparse_tensor, tensor, ub, vector};
 use mlirformat::{Dialect, Dialects};
 
 const STACK: usize = 64 << 20;
@@ -422,7 +422,35 @@ fn registered() -> (Dialects, Vec<&'static str>) {
     let mut u = ub::UbDialect::default();
     u.register_op::<ub::PoisonOp>();
     u.register_op::<ub::UnreachableOp>();
+    let mut ix = index::IndexDialect::default();
+    ix.register_op::<index::AddOp>();
+    ix.register_op::<index::AndOp>();
+    ix.register_op::<index::BoolConstantOp>();
+    ix.register_op::<index::CastSOp>();
+    ix.register_op::<index::CastUOp>();
+    ix.register_op::<index::CeilDivSOp>();
+    ix.register_op::<index::CeilDivUOp>();
+    ix.register_op::<index::CmpOp>();
+    ix.register_op::<index::ConstantOp>();
+    ix.register_op::<index::DivSOp>();
+    ix.register_op::<index::DivUOp>();
+    ix.register_op::<index::FloorDivSOp>();
+    ix.register_op::<index::MaxSOp>();
+    ix.register_op::<index::MaxUOp>();
+    ix.register_op::<index::MinSOp>();
+    ix.register_op::<index::MinUOp>();
+    ix.register_op::<index::MulOp>();
+    ix.register_op::<index::OrOp>();
+    ix.register_op::<index::RemSOp>();
+    ix.register_op::<index::RemUOp>();
+    ix.register_op::<index::ShlOp>();
+    ix.register_op::<index::ShrSOp>();
+    ix.register_op::<index::ShrUOp>();
+    ix.register_op::<index::SizeOfOp>();
+    ix.register_op::<index::SubOp>();
+    ix.register_op::<index::XOrOp>();
     let mut d = Dialects::new();
+    d.add(ix);
     d.add(u);
     d.add(cx);
     d.add(b);
@@ -439,7 +467,7 @@ fn registered() -> (Dialects, Vec<&'static str>) {
     // 只带别名规则（op 尚未搬入）
     d.add(sparse_tensor::SparseTensorDialect::default());
     d.add(llvm::LlvmDialect::default());
-    (d, vec!["builtin", "func", "arith", "cf", "complex", "gpu", "linalg", "math", "memref", "scf", "tensor", "ub", "vector"])
+    (d, vec!["builtin", "func", "arith", "cf", "complex", "gpu", "index", "linalg", "math", "memref", "scf", "tensor", "ub", "vector"])
 }
 
 fn dir(kind: &str) -> PathBuf {
