@@ -31,6 +31,17 @@ pub(super) const COND_BR19: FixupKind = FixupKind(2);
 /// `tbz` / `tbnz`：imm14，位 5
 pub(super) const TEST_BR14: FixupKind = FixupKind(3);
 
+/// `adr`：imm21（immlo 位 29，immhi 位 5），字节偏移
+pub(super) const ADR_LO21: FixupKind = FixupKind(4);
+/// `adrp`：imm21，按 4KB 页
+pub(super) const ADRP_PAGE21: FixupKind = FixupKind(5);
+/// `add` 的 `:lo12:`：imm12，位 10，不缩放
+pub(super) const ADD_LO12: FixupKind = FixupKind(6);
+/// 访存的 `:lo12:`：imm12，位 10，按访问字节数 `1 << size` 缩放；`size` 为 0..=3
+pub(super) const fn ldst_lo12(size: u32) -> FixupKind {
+    FixupKind(7 + size as u16)
+}
+
 /// aarch64 的 fixup 回填：PC 为本指令开头，位移以 4 字节为单位。
 #[derive(Debug, Default)]
 pub struct Aarch64Fixups;
@@ -62,6 +73,25 @@ pub(super) fn encode_offset(off: i64, bits: u32) -> Result<u32, String> {
 pub(super) fn decode_offset(field: u32, bits: u32) -> i64 {
     let shift = 32 - bits;
     i64::from(((field << shift) as i32) >> shift) << 2
+}
+
+impl Aarch64Fixups {
+    /// fixup 种类的名字（与输出格式无关；mlirtarget 据此映射重定位类型，如 ELF 的 `R_AARCH64_CALL26`）
+    pub fn name(kind: FixupKind) -> Option<&'static str> {
+        Some(match kind.0 {
+            1 => "branch26",
+            2 => "cond_br19",
+            3 => "test_br14",
+            4 => "adr_lo21",
+            5 => "adrp_page21",
+            6 => "add_lo12",
+            7 => "ldst8_lo12",
+            8 => "ldst16_lo12",
+            9 => "ldst32_lo12",
+            10 => "ldst64_lo12",
+            _ => return None,
+        })
+    }
 }
 
 impl Fixups for Aarch64Fixups {

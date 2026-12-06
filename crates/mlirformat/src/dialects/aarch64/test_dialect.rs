@@ -292,3 +292,54 @@ fn branch_errors() {
     ssa.move_block(b1, r, usize::MAX);
     assert!(print_mc(&ds, &ctx, &ssa, r).is_err());
 }
+
+/// 符号引用：`adrp` / `adr` / `:lo12:`。字段为 0，每条登记一个 fixup（种类、addend 与 llvm-mc 目标文件的重定位一一对应）。
+/// 参考编码来自 llvm-mc -filetype=obj + objdump -dr
+#[test]
+fn symbols() {
+    use crate::{Target, parse};
+
+    let src = "adrp x0, foo+16\nadr x1, bar\nadd x0, x0, :lo12:foo+16\nadd w2, w3, :lo12:foo\nadd sp, x1, :lo12:foo\n\
+               ldr x0, [x0, :lo12:foo]\nldr w1, [x2, :lo12:foo]\nldrb w1, [sp, :lo12:foo]\nldrsb x1, [x2, :lo12:foo]\n\
+               ldrh w1, [x2, :lo12:foo]\nldrsh w1, [x2, :lo12:foo]\nldrsw x1, [x2, :lo12:foo]\nstr x1, [x2, :lo12:foo]\n\
+               strb w1, [x2, :lo12:foo]\nstrh wzr, [x2, :lo12:foo]\nstr w1, [x2, :lo12:foo]\n";
+    let words: [u32; 16] = [
+        0x9000_0000, 0x1000_0001, 0x9100_0000, 0x1100_0062, 0x9100_003F, 0xF940_0000, 0xB940_0041, 0x3940_03E1,
+        0x3980_0041, 0x7940_0041, 0x79C0_0041, 0xB980_0041, 0xF900_0041, 0x3900_0041, 0x7900_005F, 0xB900_0041,
+    ];
+    // 每条的（fixup 种类，符号，addend）；objdump：ADR_PREL_PG_HI21 foo+0x10、ADR_PREL_LO21 bar、ADD_ABS_LO12_NC、LDST{64,32,8,8,16,16,32,64,8,16,32}_ABS_LO12_NC
+    let kinds = [
+        "adrp_page21", "adr_lo21", "add_lo12", "add_lo12", "add_lo12", "ldst64_lo12", "ldst32_lo12", "ldst8_lo12",
+        "ldst8_lo12", "ldst16_lo12", "ldst16_lo12", "ldst32_lo12", "ldst64_lo12", "ldst8_lo12", "ldst16_lo12", "ldst32_lo12",
+    ];
+    let expect: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+    let ctx = Context::new();
+    let ds = dialects();
+    let mut ssa = SsaCfg::new();
+    let r = in_func(&mut ssa, |s, r| {
+        parse_asm(&ds, "aarch64", &ctx, s, r, src).unwrap();
+    });
+    let (bytes, fixups) = print_mc(&ds, &ctx, &ssa, r).unwrap().into_parts();
+    assert_eq!(bytes, expect);
+    assert_eq!(fixups.len(), 16);
+    for (i, f) in fixups.iter().enumerate() {
+        assert_eq!(f.insn, 4 * i, "{f:?}");
+        assert_eq!(Aarch64Fixups::name(f.kind), Some(kinds[i]), "{f:?}");
+        let sym = if i == 1 { "bar" } else { "foo" };
+        assert_eq!(f.target, Target::Symbol(sym.into()));
+        assert_eq!(f.addend, if i == 0 || i == 2 { 16 } else { 0 });
+    }
+    assert_eq!(print_asm(&ds, &ctx, &ssa, r).unwrap(), src);
+
+    let ir = print(&ds, &ctx, &ssa, false);
+    assert!(ir.contains("aarch64.adrp @foo+16 : -> !aarch64.x<0>"), "{ir}");
+    let back = parse(&ds, &ctx, &ir).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    assert_eq!(print(&ds, &ctx, &back, false), ir);
+    assert_eq!(print_asm(&ds, &ctx, &back, func_body(&back)).unwrap(), src);
+
+    // 机器码读回只能得到数值形式（不知道符号）
+    let mut m = SsaCfg::new();
+    let mr = m.create_region();
+    parse_mc(&ds, "aarch64", &ctx, &mut m, mr, &expect[..12]).unwrap();
+    assert_eq!(print_asm(&ds, &ctx, &m, mr).unwrap(), "adrp x0, #0\nadr x1, #0\nadd x0, x0, #0\n");
+}

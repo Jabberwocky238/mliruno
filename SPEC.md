@@ -415,7 +415,11 @@ pub struct AddImm { #[slot] pub rn: ValueId, #[dtype] pub rd: Gpr, #[attr] pub i
 
 **符号**
 
-- op 字段存符号属性 `@foo` 加 addend，汇编打印 `foo+8`；aarch64 `:lo12:foo` 让 `add_imm`、`ldst_imm` 的偏移可以是"立即数或符号"。
+- op 字段存符号属性 `symbol = @foo` 加 `addend`（为 0 省略），汇编打印 `foo+8`，IR 写 `@foo+8`；PC 相对目标（`bl`、`adr`、`adrp`）
+  是"符号或已知偏移"（`PcRel`）：反汇编不知道符号，得到已知偏移，直接编码。
+- aarch64 的 `:lo12:foo` 做成**独立 op**（`add_lo12`、`ldr_lo12` … 共 10 个）：编码与数值形式相同，但字段是符号而不是数，
+  分开后数值 op 结构体保持 `Copy`；机器码只会读成数值形式，这些 op 没有解码模式。
+- fixup 种类的名字由方言给出（aarch64：`Aarch64Fixups::name`，如 `branch26`、`adrp_page21`、`ldst64_lo12`），mlirtarget 据此映射重定位类型。
 - 局部块地址当值用（`adr` 到标签、跳转表）暂不做，以后照 `llvm.blockaddress` 补。
 
 **x86 预定**

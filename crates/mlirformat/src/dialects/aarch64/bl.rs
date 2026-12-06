@@ -7,37 +7,22 @@
 //! - 目标是符号时字段先填 0，登记 fixup（`Branch26`，目标为符号），由 mlirtarget 成为重定位（SPEC 6.9）；
 //!   反汇编得到的是相对偏移（不知道符号），直接编进字段。
 //! - 写 x30（结果类型 `!aarch64.x<30>`）。不是终结 op。
-//! - IR 文字：` @foo : -> !aarch64.x<30>` / ` +8 : -> !aarch64.x<30>`
+//! - IR 文字：` @foo : -> !aarch64.x<30>` / ` +8 : -> !aarch64.x<30>`；目标见 `symbol.rs`
 
 use alloc::format;
-use alloc::string::{String, ToString};
+use alloc::string::String;
 
-use mlircontext::{Attribute, Context, Op, Operation, OperationState, Str};
+use mlircontext::{Context, Op, Operation, OperationState};
 
 use super::branch::{BRANCH26, decode_offset, encode_offset};
-use super::common::{int, int_attr};
+use super::symbol::PcRel;
 use super::reg::Gpr;
 use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg, Target};
-
-/// 调用目标
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Callee {
-    /// 符号（不带 `@`）
-    Symbol(String),
-    /// 相对本指令的字节偏移
-    Offset(i64),
-}
-
-impl Default for Callee {
-    fn default() -> Self {
-        Self::Offset(0)
-    }
-}
 
 /// BL
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Bl {
-    pub callee: Callee,
+    pub callee: PcRel,
 }
 
 const OP: &str = "aarch64.bl";
@@ -51,11 +36,7 @@ impl<'a> Op<'a> for Bl {
     const DIALECT: &str = "aarch64";
 
     fn state(&self) -> OperationState<'a> {
-        let attr = match &self.callee {
-            Callee::Symbol(s) => mlircontext::NamedAttr { name: Str::from("callee"), value: Some(Attribute::SymbolRef(alloc::vec![Str::from(s.clone())])) },
-            Callee::Offset(o) => int("offset", *o),
-        };
-        OperationState { attrs: alloc::vec![attr], ..OperationState::default() }.result(LR.into())
+        OperationState { attrs: self.callee.attrs(), ..OperationState::default() }.result(LR.into())
     }
 }
 
@@ -70,26 +51,14 @@ impl<'a> TryFrom<&Operation<'a>> for Bl {
         if Gpr::try_from(t) != Ok(LR) {
             return Err(());
         }
-        let callee = match op.attr("callee").and_then(|a| a.value.as_ref()) {
-            Some(Attribute::SymbolRef(s)) if s.len() == 1 => Callee::Symbol(s[0].to_string()),
-            _ => Callee::Offset(int_attr(op, "offset")?),
-        };
+        let callee = PcRel::from_attrs(op)?;
         Ok(Self { callee })
     }
 }
 
 impl<'a> IRParse<'a> for Bl {
     fn ir_parse(_ctx: &Context, _ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        let callee = if p.at(b'@') {
-            Callee::Symbol(p.symbol()?.to_string())
-        } else {
-            let neg = p.eat("-");
-            if !neg {
-                p.expect("+")?;
-            }
-            let v = p.number::<i64>()?;
-            Callee::Offset(if neg { -v } else { v })
-        };
+        let callee = PcRel::ir_parse(p)?;
         p.expect(":")?;
         p.expect("->")?;
         if Gpr::try_from(&p.ty()?) != Ok(LR) {
@@ -101,10 +70,7 @@ impl<'a> IRParse<'a> for Bl {
 
 impl IRPrint for Bl {
     fn ir_print(&self, _ctx: &Context, _ssa: &SsaCfg<'_>, _p: &Printer<'_>) -> String {
-        let c = match &self.callee {
-            Callee::Symbol(s) => format!("@{s}"),
-            Callee::Offset(o) => format!("{o:+}"),
-        };
+        let c = self.callee.ir();
         format!(" {c} : -> {}", mlircontext::Type::from(LR))
     }
 }
@@ -116,15 +82,8 @@ impl<'a> AsmParse<'a> for Bl {
         if p.word()? != "bl" {
             return p.err("不是 bl");
         }
-        p.ws();
-        let save = p.pos();
-        let callee = if p.eat("#") {
-            p.reset(save);
-            Callee::Offset(p.imm()?)
-        } else {
-            Callee::Symbol(p.word()?.to_string())
-        };
-        if let Callee::Offset(o) = callee {
+        let callee = PcRel::asm_parse(p)?;
+        if let PcRel::Offset(o) = callee {
             encode_offset(o, 26).or_else(|e| p.err(e))?;
         }
         p.end_line()?;
@@ -135,10 +94,7 @@ impl<'a> AsmParse<'a> for Bl {
 
 impl AsmPrint for Bl {
     fn asm_print(&self, _ctx: &Context, _ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
-        Ok(match &self.callee {
-            Callee::Symbol(s) => format!("bl {s}"),
-            Callee::Offset(o) => format!("bl #{o}"),
-        })
+        Ok(format!("bl {}", self.callee.asm()))
     }
 }
 
@@ -152,18 +108,18 @@ impl<'a> MCParse<'a> for Bl {
         }
         p.advance(4);
         p.def_reg(Some(30));
-        Ok(Self { callee: Callee::Offset(decode_offset(word & 0x03FF_FFFF, 26)) })
+        Ok(Self { callee: PcRel::Offset(decode_offset(word & 0x03FF_FFFF, 26)) })
     }
 }
 
 impl MCPrint for Bl {
     fn mc_print(&self, _ctx: &Context, _ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
         match &self.callee {
-            Callee::Symbol(s) => {
+            PcRel::Symbol(s) => {
                 out.u32_le(BITS);
-                out.fixup(0, BRANCH26, Target::Symbol(s.clone()), 0);
+                out.fixup(0, BRANCH26, Target::Symbol(s.name.clone()), s.addend);
             }
-            Callee::Offset(o) => out.u32_le(BITS | encode_offset(*o, 26).map_err(|e| PrintError::new(format!("{OP}: {e}")))?),
+            PcRel::Offset(o) => out.u32_le(BITS | encode_offset(*o, 26).map_err(|e| PrintError::new(format!("{OP}: {e}")))?),
         }
         Ok(())
     }
@@ -188,10 +144,12 @@ mod tests {
     /// 目标是符号：字段为 0，登记一条 fixup
     #[test]
     fn symbol_fixup() {
+        use super::super::symbol::Symbol;
+
         let ctx = Context::new();
         let ssa = SsaCfg::new();
         let mut out = McOut::new();
-        Bl { callee: Callee::Symbol("foo".into()) }.mc_print(&ctx, &ssa, &mut out).unwrap();
+        Bl { callee: PcRel::Symbol(Symbol { name: "foo".into(), addend: 0 }) }.mc_print(&ctx, &ssa, &mut out).unwrap();
         assert_eq!(out.as_bytes(), BITS.to_le_bytes());
         assert_eq!(out.fixups()[0].target, Target::Symbol("foo".into()));
         assert_eq!(out.fixups()[0].kind, BRANCH26);

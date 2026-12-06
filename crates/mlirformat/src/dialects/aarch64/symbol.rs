@@ -1,0 +1,165 @@
+//! 符号引用（SPEC 6.9）：[`Symbol`]（名字 + addend）与 PC 相对目标 [`PcRel`]（符号或已知偏移），
+//! 以及它们在汇编、IR 文字、属性里的读写。不是 op。
+//!
+//! - 汇编：`foo`、`foo+16`、`foo-8`；`:lo12:foo+16`；已知偏移 `#8`。
+//! - IR 文字：`@foo`、`@foo+16`；已知偏移 `+8` / `-8`。
+//! - 属性：`symbol = @foo`、`addend = 16`（为 0 时省略）；已知偏移 `offset = 8`。
+
+use alloc::format;
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+
+use mlircontext::{Attribute, NamedAttr, Operation, Str};
+
+use super::common::{int, int_attr};
+use crate::{AsmCursor, Cursor, ParseError};
+
+/// 符号 + addend
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Symbol {
+    /// 符号名（不带 `@`）
+    pub name: String,
+    pub addend: i64,
+}
+
+/// PC 相对的目标：符号（经 fixup 由 mlirtarget 回填），或已知的字节偏移（反汇编得到，直接编码）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PcRel {
+    Symbol(Symbol),
+    Offset(i64),
+}
+
+impl Default for PcRel {
+    fn default() -> Self {
+        Self::Offset(0)
+    }
+}
+
+impl Symbol {
+    /// 汇编写法：`foo`、`foo+16`、`foo-8`
+    pub(super) fn asm(&self) -> String {
+        match self.addend {
+            0 => self.name.clone(),
+            a => format!("{}{a:+}", self.name),
+        }
+    }
+
+    /// IR 写法：`@foo`、`@foo+16`
+    pub(super) fn ir(&self) -> String {
+        format!("@{}", self.asm())
+    }
+
+    pub(super) fn attrs<'a>(&self) -> Vec<NamedAttr<'a>> {
+        let mut a = alloc::vec![NamedAttr { name: Str::from("symbol"), value: Some(Attribute::SymbolRef(alloc::vec![Str::from(self.name.clone())])) }];
+        if self.addend != 0 {
+            a.push(int("addend", self.addend));
+        }
+        a
+    }
+
+    /// 从属性取回；没有 `symbol` 属性时为 `None`
+    pub(super) fn from_attrs(op: &Operation<'_>) -> Result<Option<Self>, ()> {
+        match op.attr("symbol").and_then(|a| a.value.as_ref()) {
+            Some(Attribute::SymbolRef(s)) if s.len() == 1 => {
+                let addend = if op.attr("addend").is_some() { int_attr(op, "addend")? } else { 0 };
+                Ok(Some(Self { name: s[0].to_string(), addend }))
+            }
+            Some(_) => Err(()),
+            None => Ok(None),
+        }
+    }
+
+    /// 读汇编 `foo`、`foo+16`、`foo-8`
+    pub(super) fn asm_parse(p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
+        let name = p.word()?.to_string();
+        if name.starts_with(|c: char| c.is_ascii_digit()) {
+            return p.err("符号名不能以数字开头");
+        }
+        let addend = if p.eat("+") {
+            addend(p)?
+        } else if p.eat("-") {
+            -addend(p)?
+        } else {
+            0
+        };
+        Ok(Self { name, addend })
+    }
+
+    /// 读 IR `@foo`、`@foo+16`
+    pub(super) fn ir_parse(p: &mut Cursor<'_, '_>) -> Result<Self, ParseError> {
+        let name = p.symbol()?.to_string();
+        let addend = if p.eat("+") {
+            p.number::<i64>()?
+        } else if p.eat("-") {
+            -p.number::<i64>()?
+        } else {
+            0
+        };
+        Ok(Self { name, addend })
+    }
+}
+
+/// 汇编里 `+` / `-` 之后的十进制或 `0x` 数
+fn addend(p: &mut AsmCursor<'_>) -> Result<i64, ParseError> {
+    let w = p.word()?;
+    let v = match w.strip_prefix("0x").or_else(|| w.strip_prefix("0X")) {
+        Some(h) => i64::from_str_radix(h, 16),
+        None => w.parse(),
+    };
+    v.or_else(|_| p.err(format!("addend `{w}` 无效")))
+}
+
+impl PcRel {
+    pub(super) fn attrs<'a>(&self) -> Vec<NamedAttr<'a>> {
+        match self {
+            Self::Symbol(s) => s.attrs(),
+            Self::Offset(o) => alloc::vec![int("offset", *o)],
+        }
+    }
+
+    pub(super) fn from_attrs(op: &Operation<'_>) -> Result<Self, ()> {
+        match Symbol::from_attrs(op)? {
+            Some(s) => Ok(Self::Symbol(s)),
+            None => Ok(Self::Offset(int_attr(op, "offset")?)),
+        }
+    }
+
+    /// 汇编：`foo+16` 或 `#8`
+    pub(super) fn asm(&self) -> String {
+        match self {
+            Self::Symbol(s) => s.asm(),
+            Self::Offset(o) => format!("#{o}"),
+        }
+    }
+
+    pub(super) fn asm_parse(p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
+        p.ws();
+        let save = p.pos();
+        if p.eat("#") {
+            p.reset(save);
+            Ok(Self::Offset(p.imm()?))
+        } else {
+            Symbol::asm_parse(p).map(Self::Symbol)
+        }
+    }
+
+    /// IR：`@foo+16` 或 `+8`
+    pub(super) fn ir(&self) -> String {
+        match self {
+            Self::Symbol(s) => s.ir(),
+            Self::Offset(o) => format!("{o:+}"),
+        }
+    }
+
+    pub(super) fn ir_parse(p: &mut Cursor<'_, '_>) -> Result<Self, ParseError> {
+        if p.at(b'@') {
+            return Symbol::ir_parse(p).map(Self::Symbol);
+        }
+        let neg = p.eat("-");
+        if !neg {
+            p.expect("+")?;
+        }
+        let v = p.number::<i64>()?;
+        Ok(Self::Offset(if neg { -v } else { v }))
+    }
+}
