@@ -3,7 +3,7 @@
 //!
 //! 没做的部分：`load` 读 splat 常量全局（要查模块的符号表，拆分任务里看不到）、`extract_strided_metadata` 把静态的
 //! 偏移 / 大小 / 步长结果换成常量（替换部分结果的用处，不是 fold 能表达的）、`transpose` 合并两个置换、
-//! `expand_shape` / `collapse_shape`（转 llvm 前已展开）、`dma_*`。
+//! `expand_shape` / `collapse_shape` 折常量（memref 没有常量）、`dma_*`。
 
 use alloc::vec::Vec;
 
@@ -19,6 +19,9 @@ pub(super) fn register(t: &mut FoldTable) {
         .add::<memref::CopyOp>()
         .add::<memref::DeallocOp>()
         .add::<memref::DimOp>()
+        .add::<memref::ExpandShapeOp>()
+        .add::<memref::CollapseShapeOp>()
+        .add::<memref::SubViewOp>()
         .add::<memref::ExtractStridedMetadataOp>()
         .add::<memref::LoadOp>()
         .add::<memref::MemorySpaceCastOp>()
@@ -198,6 +201,75 @@ impl<'a> Fold<'a> for memref::ExtractStridedMetadataOp {
     fn fold_in_place(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Self> {
         let c = ssa.get::<memref::CastOp>(ssa.defining_op(self.source)?)?;
         ranked(ssa.value_type(c.source)).then(|| Self { source: c.source, ..self.clone() })
+    }
+}
+
+impl<'a> Fold<'a> for memref::ExpandShapeOp {
+    /// MLIR `foldReshapeOp`：类型不变 → 源；`expand(collapse(x))` 且结果类型同 `x` → `x`
+    fn fold(&self, ssa: &SsaCfg<'a>, op: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+        let res = ssa.value_type(ssa.result(op, 0));
+        if ssa.value_type(self.src) == res {
+            return Some(alloc::vec![Folded::Value(self.src)]);
+        }
+        let inv = ssa.get::<memref::CollapseShapeOp>(ssa.defining_op(self.src)?)?;
+        (ssa.value_type(inv.src) == res).then(|| alloc::vec![Folded::Value(inv.src)])
+    }
+}
+
+impl<'a> Fold<'a> for memref::CollapseShapeOp {
+    /// MLIR `foldReshapeOp`：类型不变 → 源；`collapse(expand(x))` 且结果类型同 `x` → `x`
+    fn fold(&self, ssa: &SsaCfg<'a>, op: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+        let res = ssa.value_type(ssa.result(op, 0));
+        if ssa.value_type(self.src) == res {
+            return Some(alloc::vec![Folded::Value(self.src)]);
+        }
+        let inv = ssa.get::<memref::ExpandShapeOp>(ssa.defining_op(self.src)?)?;
+        (ssa.value_type(inv.src) == res).then(|| alloc::vec![Folded::Value(inv.src)])
+    }
+}
+
+/// 静态 / 动态混写的一维（`static_sizes` 里 `Dim::DYNAMIC` 处依次取动态值），比较同 MLIR 的 `OpFoldResult`：
+/// 静态比数，动态比是不是同一个值
+#[derive(PartialEq, Eq)]
+enum Mixed {
+    Static(i64),
+    Value(ValueId),
+}
+
+fn mixed(statics: &Attribute<'_>, dynamic: &[ValueId]) -> Option<Vec<Mixed>> {
+    let mut it = dynamic.iter();
+    statics.dense_values()?.into_iter().map(|s| if s == Dim::DYNAMIC { it.next().map(|&v| Mixed::Value(v)) } else { Some(Mixed::Static(s)) }).collect()
+}
+
+impl<'a> Fold<'a> for memref::SubViewOp {
+    /// 类型不变、静态形状、布局不是动态的 strided → 源；`subview(subview(x))` 外层偏移全 0、步长全 1、大小同内层、
+    /// 类型不变 → 内层
+    fn fold(&self, ssa: &SsaCfg<'a>, op: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+        let res = ssa.value_type(ssa.result(op, 0));
+        let same = ssa.value_type(self.source) == res;
+        let Type::Shaped(s) = res else { return None };
+        let static_shape = s.shape.as_ref()?.iter().all(|d| matches!(d, Dim::Static(_)));
+        let static_layout = s.strided().is_none_or(|l| l.offset != Dim::DYNAMIC && l.strides.iter().all(|&x| x != Dim::DYNAMIC));
+        if same && static_shape && static_layout {
+            return Some(alloc::vec![Folded::Value(self.source)]);
+        }
+        let inner = ssa.get::<memref::SubViewOp>(ssa.defining_op(self.source)?)?;
+        // 动态的偏移 / 步长按常量操作数认（同 MLIR `isZeroInteger` / `isOneInteger`）；操作数次序：源、偏移、大小、步长
+        let all = |statics: &Attribute<'_>, first: usize, want: i64| -> Option<bool> {
+            let mut k = first;
+            Some(statics.dense_values()?.into_iter().all(|x| {
+                if x == Dim::DYNAMIC {
+                    k += 1;
+                    int_at(c, k - 1) == Some(want)
+                } else {
+                    x == want
+                }
+            }))
+        };
+        let zero_offsets = all(&self.static_offsets, 1, 0)?;
+        let unit_strides = all(&self.static_strides, 1 + self.offsets.len() + self.sizes.len(), 1)?;
+        let same_sizes = mixed(&self.static_sizes, &self.sizes)? == mixed(&inner.static_sizes, &inner.sizes)?;
+        (zero_offsets && unit_strides && same_sizes && same).then(|| alloc::vec![Folded::Value(self.source)])
     }
 }
 
