@@ -84,7 +84,7 @@ impl<'a> Materialize<'a> for arith::Constant {
 // ---- 常量的取用与构造 ----
 
 /// 第 `i` 个操作数的常量值
-fn konst(c: &[Option<Attribute<'static>>], i: usize) -> Option<Const<'static>> {
+pub(super) fn konst(c: &[Option<Attribute<'static>>], i: usize) -> Option<Const<'static>> {
     Const::try_from(c.get(i)?.as_ref()?).ok()
 }
 
@@ -114,16 +114,16 @@ fn one(f: Folded) -> Option<Vec<Folded>> {
     Some(vec![f])
 }
 
-fn value(v: ValueId) -> Option<Vec<Folded>> {
+pub(super) fn value(v: ValueId) -> Option<Vec<Folded>> {
     one(Folded::Value(v))
 }
 
-fn attr(k: Const<'static>) -> Option<Vec<Folded>> {
+pub(super) fn attr(k: Const<'static>) -> Option<Vec<Folded>> {
     one(Folded::Attr(k.into()))
 }
 
 /// 类型为 `ty`、每个元素都是 `v` 的常量；动态形状做不出（MLIR 的 `getZeroAttr` / `getBoolAttribute`）
-fn filled(v: Scalar, ty: &Type<'static>) -> Option<Vec<Folded>> {
+pub(super) fn filled(v: Scalar, ty: &Type<'static>) -> Option<Vec<Folded>> {
     let shaped = ty.shaped().is_some();
     if shaped && ty.element_count().is_none() {
         return None;
@@ -145,12 +145,12 @@ fn is_poison(c: &[Option<Attribute<'static>>], i: usize) -> bool {
 }
 
 /// 前 `n` 个操作数里第一个 poison（MLIR `constFold*Op` 直接返回 poison 操作数）
-fn poisoned(c: &[Option<Attribute<'static>>], n: usize) -> Option<Vec<Folded>> {
+pub(super) fn poisoned(c: &[Option<Attribute<'static>>], n: usize) -> Option<Vec<Folded>> {
     (0..n).find(|&i| is_poison(c, i)).and_then(|_| one(Folded::Attr(poison())))
 }
 
 /// 两个操作数都是常量时逐元素算，结果类型 `out`；任一元素算不出就不折叠；有 poison 操作数则结果是 poison
-fn binary(c: &[Option<Attribute<'static>>], out: &Type<'static>, f: impl Fn(Scalar, Scalar) -> Option<Scalar>) -> Option<Vec<Folded>> {
+pub(super) fn binary(c: &[Option<Attribute<'static>>], out: &Type<'static>, f: impl Fn(Scalar, Scalar) -> Option<Scalar>) -> Option<Vec<Folded>> {
     if let Some(p) = poisoned(c, 2) {
         return Some(p);
     }
@@ -171,7 +171,7 @@ fn binary(c: &[Option<Attribute<'static>>], out: &Type<'static>, f: impl Fn(Scal
 }
 
 /// 唯一的操作数是常量时逐元素算，结果类型 `out`；操作数是 poison 则结果是 poison
-fn unary(c: &[Option<Attribute<'static>>], out: &Type<'static>, f: impl Fn(Scalar) -> Option<Scalar>) -> Option<Vec<Folded>> {
+pub(super) fn unary(c: &[Option<Attribute<'static>>], out: &Type<'static>, f: impl Fn(Scalar) -> Option<Scalar>) -> Option<Vec<Folded>> {
     if let Some(p) = poisoned(c, 1) {
         return Some(p);
     }
@@ -187,11 +187,11 @@ fn floats(f: impl Fn(ApFloat, ApFloat) -> Option<ApFloat>) -> impl Fn(Scalar, Sc
 }
 
 /// 整数元素的位宽（`index` 为 64）
-fn int_width(ty: &Type<'_>) -> Option<u32> {
+pub(super) fn int_width(ty: &Type<'_>) -> Option<u32> {
     ty.element_type().int_width().map(|(w, _)| w)
 }
 
-fn float_kind(ty: &Type<'_>) -> Option<FloatKind> {
+pub(super) fn float_kind(ty: &Type<'_>) -> Option<FloatKind> {
     match ty.element_type() {
         Type::Float(k) if ApFloat::supported(*k) => Some(*k),
         _ => None,
@@ -199,7 +199,7 @@ fn float_kind(ty: &Type<'_>) -> Option<FloatKind> {
 }
 
 /// `v` 由 op `T` 定义时取出它
-fn def<'a, T: Fold<'a>>(ssa: &SsaCfg<'a>, v: ValueId) -> Option<T> {
+pub(super) fn def<'a, T: Fold<'a>>(ssa: &SsaCfg<'a>, v: ValueId) -> Option<T> {
     ssa.get::<T>(ssa.defining_op(v)?)
 }
 
@@ -619,7 +619,7 @@ fn cmpi(p: CmpIPredicate, a: ApInt, b: ApInt) -> bool {
     }
 }
 
-fn bool_scalar(b: bool) -> Scalar {
+pub(super) fn bool_scalar(b: bool) -> Scalar {
     Scalar::Int(ApInt::new(1, i128::from(b)))
 }
 
@@ -1327,7 +1327,7 @@ impl<'a> Fold<'a> for arith::ConvertF {
 }
 
 /// 最小的正规格数；格式不在表里返回 `None`
-fn min_normal(kind: FloatKind) -> Option<f64> {
+pub(super) fn min_normal(kind: FloatKind) -> Option<f64> {
     Some(match kind {
         FloatKind::F16 => 2f64.powi(-14),
         FloatKind::BF16 | FloatKind::TF32 | FloatKind::F32 => 2f64.powi(-126),

@@ -8,10 +8,16 @@
 //!   - `IsCommutative`：常量操作数挪到最后（原地修改）。
 
 mod arith;
+mod builtin;
 mod complex;
+mod math;
 mod tensor;
 #[cfg(test)]
 mod test_arith;
+#[cfg(test)]
+mod test_builtin;
+#[cfg(test)]
+mod test_math;
 mod ub;
 
 pub(in crate::behaviors) use arith::{float_to_int, has_flags, int_to_float};
@@ -120,8 +126,10 @@ impl FoldTable {
     pub fn upstream() -> Self {
         let mut t = Self::new();
         ub::register(&mut t);
+        builtin::register(&mut t);
         complex::register(&mut t);
         arith::register(&mut t);
+        math::register(&mut t);
         tensor::register(&mut t);
         t
     }
