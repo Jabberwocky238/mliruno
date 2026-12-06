@@ -642,6 +642,7 @@ fn generic_only(s: &Schema) -> TokenStream {
 fn op_impl(s: &Schema, args: &Args, dialect: &str, short: &str) -> TokenStream {
     let ident = &s.ident;
     let isolated = args.traits.iter().any(|t| t == "IsIsolatedFromAbove");
+    let has_names = s.has_names;
     // trait 名引用 mlircontext::Traits 的常量：写错名字直接编译不过
     let traits: Vec<Ident> = args.traits.iter().map(|t| Ident::new(&screaming(&t.to_string()), t.span())).collect();
     let default_dialect = args.default_dialect.as_ref().map_or_else(String::new, LitStr::value);
@@ -706,6 +707,8 @@ fn op_impl(s: &Schema, args: &Args, dialect: &str, short: &str) -> TokenStream {
             const ISOLATED_FROM_ABOVE: bool = #isolated;
             const DEFAULT_DIALECT: &str = #default_dialect;
             const TRAITS: &[&str] = &[#(::mlircontext::Traits::#traits),*];
+            // 生成了 `__result_names` 的 op 才会自己起结果名（手写 IRPrint 的 `result_names` 也只转调它）
+            const CUSTOM_RESULT_NAMES: bool = #has_names;
 
             fn state(&self) -> ::mlircontext::OperationState<'a> {
                 let mut s = ::mlircontext::OperationState::default();
