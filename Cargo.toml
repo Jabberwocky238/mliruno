@@ -1,0 +1,35 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/moremath",
+    "crates/moremath/macros",
+    "crates/mlircontext",
+    "crates/mlirformat",
+    "crates/mlirpass",
+    "crates/mlirtarget",
+]
+
+[package]
+name = "mliruno"
+version = "0.2.0"
+edition = "2024"
+description = "mliruno 聚合导出包"
+license = "MIT"
+
+# crate 之间一律精确版本依赖（=x.y.z），不写 path / workspace。
+[dependencies]
+moremath = "=0.2.3"
+mlircontext = "=0.2.0"
+mlirformat = "=0.14.0"
+mlirpass = "=0.17.0"
+mlirtarget = "=0.2.0"
+
+# 这些名字在 crates.io 上已有旧版；本地开发时把它们解析到 crates/ 下的新代码。
+# 依赖声明本身仍是版本号，这里只是工作区级别的替换。
+[patch.crates-io]
+moremath = { path = "crates/moremath" }
+moremath-macros = { path = "crates/moremath/macros" }
+mlircontext = { path = "crates/mlircontext" }
+mlirformat = { path = "crates/mlirformat" }
+mlirpass = { path = "crates/mlirpass" }
+mlirtarget = { path = "crates/mlirtarget" }

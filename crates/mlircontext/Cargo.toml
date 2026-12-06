@@ -1,0 +1,9 @@
+[package]
+name = "mlircontext"
+version = "0.2.0"
+edition = "2024"
+description = "mliruno 上下文：Context（相对单例）与 Op / Dialect / Type / Attr 等基础 trait"
+license = "MIT"
+
+[dependencies]
+moremath = "=0.2.3"
