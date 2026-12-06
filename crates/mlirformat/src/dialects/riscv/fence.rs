@@ -28,7 +28,7 @@ impl From<Fields> for Fence {
 
 impl Fence {
     fn fields(&self) -> Fields {
-        Fields { pred: self.pred, succ: self.succ, c: None }
+        Fields { pred: self.pred, succ: self.succ }
     }
 }
 

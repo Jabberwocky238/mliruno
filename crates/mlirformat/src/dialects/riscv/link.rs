@@ -12,7 +12,7 @@
 //! - 汇编（按 llvm-mc）：rd 为 `ra` 时省略（`jalr` 偏移是符号时不省）：`jal foo`、`jalr a0`、`jalr 4(a0)`；否则 `jal t0, foo`、`jalr t0, a0`、`jalr t0, 8(a0)`；
 //!   `jr a0`、`jr 4(a0)`、`ret`（`jr ra`）。`call foo` / `tail foo` 读回机器码得到 `auipc` + `jalr` / `jr` 两个 op。
 //! - IR 文字：`jal` ` @foo : -> !riscv.x<1>` / ` [offset = 8] : -> ..`；`jalr` ` %rs1 [offset = 4] : !riscv.x<10> -> !riscv.x<1>`；
-//! - 压缩编码（C 扩展，见 `rvc.rs`）：偏移为 0 的 `jr` → `c.jr`、`jalr ra` → `c.jalr`。
+//! - 压缩编码（C 扩展，见 `rvc.rs`；对应的压缩 op 注册了才压）：偏移为 0 的 `jr` → `c.jr`、`jalr ra` → `c.jalr`。
 //!   `jr` ` %rs1 [offset = 0] : !riscv.x<1> -> ()`；`call` ` @foo : -> !riscv.x<1>`；`tail` ` @foo : -> ()`
 //! - 隐式读写（同 LLVM MIR 的 `implicit $x10` / `implicit-def $x10`）：返回值、调用参数、调用破坏的寄存器。
 //!   隐式读是 operand 的最后一组，IR 写作 ` implicit(%a0, %a1)`（类型列在最后）；隐式写是结果的最后一组，类型须为物理寄存器
@@ -61,8 +61,6 @@ pub(super) struct Fields {
     pub(super) target: PcRel,
     /// `jalr` / `jr` 的偏移
     pub(super) offset: Lo12,
-    /// 压缩编码：`None` 随方言，`Some(false)` 不压，`Some(true)` 必须压
-    pub(super) c: Option<bool>,
     /// 隐式读
     pub(super) implicit_uses: Vec<ValueId>,
     /// 隐式写（物理寄存器）
@@ -137,7 +135,7 @@ impl Form {
         } else {
             f.target.attrs()
         };
-        OperationState { attrs: attrs.into_iter().chain(rvc::c_attr(f.c)).collect(), ..s }
+        OperationState { attrs: attrs.into_iter().collect(), ..s }
     }
 
     pub(super) fn try_from(&self, op: &Operation<'_>) -> Result<Fields, ()> {
@@ -171,12 +169,11 @@ impl Form {
             }
             f.rd = Gpr::try_from(&op.result_types()[r.start])?;
         }
-        f.c = rvc::c_from_attrs(op)?;
         Ok(f)
     }
 
     pub(super) fn ir_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Fields, ParseError> {
-        let IrParts { operands, symbol, pcrel, implicit, attrs, results } = ir_parse(ssa, p, usize::from(self.has_base()), &["offset", "c"])?;
+        let IrParts { operands, symbol, pcrel, implicit, attrs, results } = ir_parse(ssa, p, usize::from(self.has_base()), &["offset"])?;
         let mut f = Fields { implicit_uses: implicit, ..Fields::default() };
         if self.has_base() {
             f.rs1 = operands[0];
@@ -204,7 +201,6 @@ impl Form {
             return p.err("隐式写的结果须为物理寄存器");
         };
         f.implicit_defs = defs;
-        f.c = rvc::c_from_ir(attrs[1]).or_else(|e| p.err(e))?;
         Ok(f)
     }
 
@@ -213,7 +209,7 @@ impl Form {
         results.extend(f.implicit_defs.iter().map(|&r| Type::from(r)));
         let uses = &f.implicit_uses;
         if self.has_base() {
-            let attrs: Vec<(&str, i64)> = f.offset.imm().map(|v| ("offset", v)).into_iter().chain(rvc::c_ir(f.c)).collect();
+            let attrs: Vec<(&str, i64)> = f.offset.imm().map(|v| ("offset", v)).into_iter().collect();
             ir_print_lo(ssa, p, &[f.rs1], f.offset.ir_ref(), uses, &attrs, &results)
         } else {
             match &f.target {
@@ -247,16 +243,6 @@ impl Form {
 
     pub(super) fn asm_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Fields, ParseError> {
         let m = p.word()?;
-        if let Some(r) = rvc::by_mnemonic(self.rvc, m) {
-            let o = r.asm_parse(p)?;
-            let rs = Gpr::x(o.rs1);
-            let mut f = Fields { rs1: p.read_reg(ssa, rs.unit(), rs.into()), offset: Lo12::Imm(0), c: Some(true), ..Fields::default() };
-            if self.links() {
-                f.rd = Gpr::x(o.rd);
-                p.def_reg(f.rd.def_unit());
-            }
-            return Ok(f);
-        }
         let mut f = Fields { rd: Gpr::RA, ..Fields::default() };
         let base = match (self.kind, m) {
             (Kind::Jal, "jal") => {
@@ -314,10 +300,6 @@ impl Form {
     }
 
     pub(super) fn asm_print(&self, f: &Fields, ssa: &SsaCfg<'_>, pr: &AsmPrinter) -> Result<String, PrintError> {
-        if f.c == Some(true) {
-            let rs1 = phys(gpr_of(ssa, f.rs1, self.op)?, self.op)? as u8;
-            return rvc::asm_text(self.op, &self.cands(self.rd_num(f)?, rs1, &f.offset));
-        }
         // rd 为 ra 时省略（偏移是 `%lo` 符号时不省，同 llvm-mc）
         let rd = if !self.links() || (f.rd == Gpr::RA && matches!(f.offset, Lo12::Imm(_))) { String::new() } else { format!("{}, ", name(f.rd, self.op)?) };
         let base = |f: &Fields| -> Result<String, PrintError> {
@@ -349,24 +331,6 @@ impl Form {
         if self.pseudo() {
             return p.err("call / tail 读回机器码是 auipc + jalr / jr");
         }
-        let word = p.peek_u64_le();
-        if rvc::is_compressed(word) {
-            if !rvc::has_c(p.features()) {
-                return p.err("压缩指令：方言没开 C 扩展");
-            }
-            let w = word as u16;
-            let Some((_, o)) = rvc::decode_any(self.rvc, w) else { return p.err(format!("不是 {} 的压缩编码", self.op)) };
-            p.advance(2);
-            let rs = Gpr::x(o.rs1);
-            let mut f = Fields { rs1: p.read_reg(ssa, rs.unit(), rs.into()), offset: Lo12::Imm(0), ..Fields::default() };
-            let auto = self.cands(o.rd, o.rs1, &f.offset).iter().find_map(|(r, o)| r.encode(o));
-            f.c = rvc::c_of(auto, Some(w));
-            if self.links() {
-                f.rd = Gpr::x(o.rd);
-                p.def_reg(f.rd.def_unit());
-            }
-            return Ok(f);
-        }
         let Some(w) = p.peek_u32_le() else { return p.err("不足 4 字节") };
         if w & mask != bits {
             return p.err(format!("不是 {} 的编码", self.op));
@@ -383,11 +347,6 @@ impl Form {
             let rs = rs1_of(w);
             f.rs1 = p.read_reg(ssa, rs.unit(), rs.into());
             f.offset = Lo12::Imm(imm_i(w));
-            let rd = if self.links() { rd.num.unwrap_or(0) } else { 0 };
-            if rvc::has_c(p.features()) {
-                let auto = self.cands(rd, rs.num.unwrap_or(0), &f.offset).iter().find_map(|(r, o)| r.encode(o));
-                f.c = rvc::c_of(auto, None);
-            }
         }
         if self.links() {
             f.rd = rd;
@@ -432,7 +391,7 @@ impl Form {
             }
             Kind::Jalr | Kind::Jr => {
                 let rs1 = phys(gpr_of(ssa, f.rs1, self.op)?, self.op)?;
-                if let Some(h) = rvc::choose(f.c, out.features(), self.op, &self.cands(self.rd_num(f)?, rs1 as u8, &f.offset))? {
+                if let Some(h) = rvc::choose(out, &self.cands(self.rd_num(f)?, rs1 as u8, &f.offset)) {
                     out.u16_le(h);
                     return Ok(());
                 }

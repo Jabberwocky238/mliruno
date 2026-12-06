@@ -20,21 +20,19 @@ pub struct Xor {
     pub rs2: ValueId,
     /// 结果 rd 的寄存器
     pub rd: Gpr,
-    /// 压缩编码：`None` 随方言（开了 C 且编得出就压），`Some(false)` 不压，`Some(true)` 必须压（汇编写成 `c.` 形式）
-    pub c: Option<bool>,
 }
 
 const FORM: Form = Form { op: "riscv.xor", mnemonic: "xor", aliases: &[], funct7: 0x0, funct3: 4, word: false, rvc: &[Rvc::Xor] };
 
 impl From<Fields> for Xor {
     fn from(f: Fields) -> Self {
-        Self { rs1: f.rs1, rs2: f.rs2, rd: f.rd, c: f.c }
+        Self { rs1: f.rs1, rs2: f.rs2, rd: f.rd }
     }
 }
 
 impl Xor {
     fn fields(&self) -> Fields {
-        Fields { rs1: self.rs1, rs2: self.rs2, rd: self.rd, c: self.c }
+        Fields { rs1: self.rs1, rs2: self.rs2, rd: self.rd }
     }
 }
 
@@ -68,7 +66,7 @@ impl IRPrint for Xor {
 }
 
 impl<'a> AsmParse<'a> for Xor {
-    const MNEMONICS: &'static [&'static str] = &["xor", "c.xor"];
+    const MNEMONICS: &'static [&'static str] = &["xor"];
 
     fn asm_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
         FORM.asm_parse(ssa, p).map(Self::from)
@@ -82,7 +80,7 @@ impl AsmPrint for Xor {
 }
 
 impl<'a> MCParse<'a> for Xor {
-    const MATCH: &'static [(u64, u64)] = &[FORM.pattern(), Rvc::Xor.pattern()];
+    const MATCH: &'static [(u64, u64)] = &[FORM.pattern()];
 
     fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
         FORM.mc_parse(ssa, p).map(Self::from)
@@ -117,8 +115,8 @@ mod tests {
     #[test]
     fn compressed() {
         check_rvc::<Xor>(&[
-            ("xor a0, a1, a0", &[0x2D, 0x8D], "xor a0, a0, a1"),
-            ("xor a0, a0, a6", &[0x33, 0x45, 0x05, 0x01], "xor a0, a0, a6"),
+            ("xor a0, a1, a0", &[0x2D, 0x8D]),
+            ("xor a0, a0, a6", &[0x33, 0x45, 0x05, 0x01]),
         ]);
     }
 }

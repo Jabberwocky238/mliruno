@@ -20,21 +20,19 @@ pub struct Lhu {
     pub rd: Gpr,
     /// 12 位有符号偏移，或 `%lo(..)` 符号
     pub offset: Lo12,
-    /// 压缩编码：`None` 随方言（开了 C 且编得出就压），`Some(false)` 不压，`Some(true)` 必须压（汇编写成 `c.` 形式）
-    pub c: Option<bool>,
 }
 
 const FORM: Form = Form { op: "riscv.lhu", mnemonic: "lhu", funct3: 5, store: false, fp: false, rvc: &[] };
 
 impl From<Fields> for Lhu {
     fn from(f: Fields) -> Self {
-        Self { rs1: f.rs1, rd: f.rd, offset: f.offset, c: f.c }
+        Self { rs1: f.rs1, rd: f.rd, offset: f.offset }
     }
 }
 
 impl Lhu {
     fn fields(&self) -> Fields {
-        Fields { rs1: self.rs1, rd: self.rd, offset: self.offset.clone(), c: self.c, ..Fields::default() }
+        Fields { rs1: self.rs1, rd: self.rd, offset: self.offset.clone(), ..Fields::default() }
     }
 }
 

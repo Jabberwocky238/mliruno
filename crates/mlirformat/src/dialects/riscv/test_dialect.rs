@@ -11,7 +11,16 @@ use crate::{At, Dialects, SsaCfg, Target};
 
 /// riscv 方言（加上装函数体用的 func 方言）
 fn dialects() -> Dialects {
-    dialects_with(Riscv::default())
+    let mut rv = Riscv::default();
+    rv.register_zba().register_zbb().register_zbs().register_zicond();
+    dialects_with(rv)
+}
+
+/// 注册了 C 扩展的方言
+fn dialects_c() -> Dialects {
+    let mut rv = Riscv::default();
+    rv.register_c();
+    dialects_with(rv)
 }
 
 /// 给定配置的 riscv 方言（加上 func 方言）
@@ -71,10 +80,14 @@ fn registered() {
     // jalr 与 jr 同一编码族：rd 为 x0 的掩码更细，先试 jr
     let (jr, jalr) = (ds.kind_of("riscv.jr").unwrap(), ds.kind_of("riscv.jalr").unwrap());
     assert_eq!(ds.by_word("riscv", 0x0000_8067).collect::<Vec<_>>(), [jr, jalr]);
-    // 压缩指令（C 扩展）：c.nop 落到 addi，c.j / c.beqz 是单独的 op
-    assert!(ds.by_word("riscv", 0x0001).all(|x| x == k));
-    assert_eq!(ds.by_word("riscv", 0xA001).collect::<Vec<_>>(), [ds.kind_of("riscv.c_j").unwrap()]);
-    assert_eq!(ds.by_word("riscv", 0xC001).collect::<Vec<_>>(), [ds.kind_of("riscv.c_bcond").unwrap()]);
+    // 压缩指令：C 扩展没注册时 16 位编码找不到 op；注册了各是单独的 op
+    assert_eq!(ds.by_word("riscv", 0x0001).count(), 0);
+    assert!(ds.kind_of("riscv.c_j").is_none());
+    let c = dialects_c();
+    // c.nop 的编码也落在 c.addi 的掩码里（rd = 0 是 HINT，c.addi 读时拒绝），c.nop 先试
+    assert_eq!(c.by_word("riscv", 0x0001).next(), c.kind_of("riscv.c_nop"));
+    assert_eq!(c.by_word("riscv", 0xA001).collect::<Vec<_>>(), [c.kind_of("riscv.c_j").unwrap()]);
+    assert_eq!(c.by_word("riscv", 0xC001).collect::<Vec<_>>(), [c.kind_of("riscv.c_bcond").unwrap()]);
     // fsgnj.s 与它的别名 fmv.s 同一个 op；fgt.s 读成 flt.s
     assert_eq!(ds.by_mnemonic("riscv", "fmv.s"), [ds.kind_of("riscv.fsgnj_s").unwrap()]);
     assert_eq!(ds.by_mnemonic("riscv", "fgt.s"), [ds.kind_of("riscv.flt_s").unwrap()]);
@@ -324,7 +337,7 @@ fn compressed() {
                .Ldone:\n\taddi a0, a1, 100\n\tc.j .Lend\n.Lend:\n\tret\n";
     let expect: &[u8] = &[0x01, 0xC5, 0x7D, 0x15, 0xB2, 0x95, 0x75, 0xFD, 0x13, 0x85, 0x45, 0x06, 0x09, 0xA0, 0x82, 0x80];
     let ctx = Context::new();
-    let ds = dialects_with(Riscv::default().with_c());
+    let ds = dialects_c();
     let mut ssa = SsaCfg::new();
     let r = in_func(&mut ssa, |s, r| {
         ds.parse_asm("riscv", &ctx, s, r, src).unwrap();
@@ -349,10 +362,13 @@ fn compressed() {
     let mr = m.create_region();
     ds.parse_mc("riscv", &ctx, &mut m, mr, expect).unwrap();
     assert_eq!(m.blocks(mr).len(), 4);
-    assert_eq!(ds.print_asm(&ctx, &m, mr).unwrap(), asm);
+    // 16 位的读成各自的压缩 op
+    let casm = "c.beqz a0, .LBB2\n.LBB1:\nc.addi a0, -1\nc.add a1, a2\nc.bnez a0, .LBB1\n\
+                .LBB2:\naddi a0, a1, 100\nc.j .LBB3\n.LBB3:\nc.jr ra\n";
+    assert_eq!(ds.print_asm(&ctx, &m, mr).unwrap(), casm);
     assert_eq!(mc_bytes(&ds, &ctx, &m, mr), expect);
 
-    // 方言不开 C：压缩跳转编不出，16 位机器码读不进
+    // 没注册 C：压缩跳转编不出，16 位机器码读不进
     let plain = dialects();
     assert!(plain.print_mc(&ctx, &ssa, r).is_err());
     let mut m = SsaCfg::new();

@@ -21,21 +21,19 @@ pub struct Fld {
     pub rd: Fpr,
     /// 12 位有符号偏移，或 `%lo(..)` 符号
     pub offset: Lo12,
-    /// 压缩编码：`None` 随方言（开了 C 且编得出就压），`Some(false)` 不压，`Some(true)` 必须压（汇编写成 `c.` 形式）
-    pub c: Option<bool>,
 }
 
 const FORM: Form = Form { op: "riscv.fld", mnemonic: "fld", funct3: 3, store: false, fp: true, rvc: &[Rvc::Fld, Rvc::Fldsp] };
 
 impl From<Fields<Fpr>> for Fld {
     fn from(f: Fields<Fpr>) -> Self {
-        Self { rs1: f.rs1, rd: f.rd, offset: f.offset, c: f.c }
+        Self { rs1: f.rs1, rd: f.rd, offset: f.offset }
     }
 }
 
 impl Fld {
     fn fields(&self) -> Fields<Fpr> {
-        Fields { rs1: self.rs1, rd: self.rd, offset: self.offset.clone(), c: self.c, ..Fields::default() }
+        Fields { rs1: self.rs1, rd: self.rd, offset: self.offset.clone(), ..Fields::default() }
     }
 }
 
@@ -69,7 +67,7 @@ impl IRPrint for Fld {
 }
 
 impl<'a> AsmParse<'a> for Fld {
-    const MNEMONICS: &'static [&'static str] = &["fld", "c.fld", "c.fldsp"];
+    const MNEMONICS: &'static [&'static str] = &["fld"];
 
     fn asm_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
         FORM.asm_parse(ssa, p).map(Self::from)
@@ -83,7 +81,7 @@ impl AsmPrint for Fld {
 }
 
 impl<'a> MCParse<'a> for Fld {
-    const MATCH: &'static [(u64, u64)] = &[FORM.pattern(), Rvc::Fld.pattern(), Rvc::Fldsp.pattern()];
+    const MATCH: &'static [(u64, u64)] = &[FORM.pattern()];
 
     fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
         FORM.mc_parse(ssa, p).map(Self::from)
@@ -120,12 +118,10 @@ mod tests {
     #[test]
     fn compressed() {
         check_rvc::<Fld>(&[
-            ("fld fa0, 0(a1)", &[0x88, 0x21], "fld fa0, 0(a1)"),
-            ("fld fa0, 8(sp)", &[0x22, 0x25], "fld fa0, 8(sp)"),
-            ("fld ft0, 0(a1)", &[0x07, 0xB0, 0x05, 0x00], "fld ft0, 0(a1)"),
-            ("fld fs0, 16(a5)", &[0x80, 0x2B], "fld fs0, 16(a5)"),
-            ("c.fld fa0, 8(a1)", &[0x88, 0x25], "fld fa0, 8(a1)"),
-            ("c.fldsp fa0, 16(sp)", &[0x42, 0x25], "fld fa0, 16(sp)"),
+            ("fld fa0, 0(a1)", &[0x88, 0x21]),
+            ("fld fa0, 8(sp)", &[0x22, 0x25]),
+            ("fld ft0, 0(a1)", &[0x07, 0xB0, 0x05, 0x00]),
+            ("fld fs0, 16(a5)", &[0x80, 0x2B]),
         ]);
     }
 }

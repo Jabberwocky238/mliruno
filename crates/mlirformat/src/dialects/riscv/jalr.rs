@@ -22,8 +22,6 @@ pub struct Jalr {
     pub rd: Gpr,
     /// 12 位有符号偏移，或 `%lo(..)` 符号
     pub offset: Lo12,
-    /// 压缩编码：`None` 随方言（开了 C 且编得出就压），`Some(false)` 不压，`Some(true)` 必须压（汇编写成 `c.` 形式）
-    pub c: Option<bool>,
     /// 隐式读（返回值、调用参数，同 LLVM MIR 的 `implicit $x10`）；汇编不打印
     pub implicit_uses: Vec<ValueId>,
     /// 隐式写（物理寄存器：调用返回值、调用破坏的寄存器）；汇编不打印
@@ -34,13 +32,13 @@ const FORM: Form = Form { op: "riscv.jalr", kind: Kind::Jalr, rvc: &[Rvc::Jalr] 
 
 impl From<Fields> for Jalr {
     fn from(f: Fields) -> Self {
-        Self { rs1: f.rs1, rd: f.rd, offset: f.offset, c: f.c, implicit_uses: f.implicit_uses, implicit_defs: f.implicit_defs }
+        Self { rs1: f.rs1, rd: f.rd, offset: f.offset, implicit_uses: f.implicit_uses, implicit_defs: f.implicit_defs }
     }
 }
 
 impl Jalr {
     fn fields(&self) -> Fields {
-        Fields { rs1: self.rs1, rd: self.rd, offset: self.offset.clone(), c: self.c, implicit_uses: self.implicit_uses.clone(), implicit_defs: self.implicit_defs.clone(), ..Fields::default() }
+        Fields { rs1: self.rs1, rd: self.rd, offset: self.offset.clone(), implicit_uses: self.implicit_uses.clone(), implicit_defs: self.implicit_defs.clone(), ..Fields::default() }
     }
 }
 
@@ -74,7 +72,7 @@ impl IRPrint for Jalr {
 }
 
 impl<'a> AsmParse<'a> for Jalr {
-    const MNEMONICS: &'static [&'static str] = &["jalr", "c.jalr"];
+    const MNEMONICS: &'static [&'static str] = &["jalr"];
 
     fn asm_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
         FORM.asm_parse(ssa, p).map(Self::from)
@@ -88,7 +86,7 @@ impl AsmPrint for Jalr {
 }
 
 impl<'a> MCParse<'a> for Jalr {
-    const MATCH: &'static [(u64, u64)] = &[FORM.patterns()[0], Rvc::Jalr.pattern()];
+    const MATCH: &'static [(u64, u64)] = &[FORM.patterns()[0]];
 
     fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
         FORM.mc_parse(ssa, p).map(Self::from)
@@ -127,9 +125,8 @@ mod tests {
     #[test]
     fn compressed() {
         check_rvc::<Jalr>(&[
-            ("jalr a0", &[0x02, 0x95], "jalr a0"),
-            ("jalr t1", &[0x02, 0x93], "jalr t1"),
-            ("c.jalr a1", &[0x82, 0x95], "jalr a1"),
+            ("jalr a0", &[0x02, 0x95]),
+            ("jalr t1", &[0x02, 0x93]),
         ]);
     }
 }

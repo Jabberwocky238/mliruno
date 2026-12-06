@@ -1,30 +1,18 @@
 //! 压缩指令（C 扩展，RV64C）的编码表与读写。不是 op。
 //!
-//! 压缩编码只是编码不同（SPEC 6.9）：每种 16 位形式（[`Rvc`]）展开成一条普通指令，归到那个 op，
-//! 用 op 的选项 `c` 记下怎么编：
+//! 每种 16 位形式（[`Rvc`]）是一个单独的 op（`riscv.c_addi` 等，共用实现见 `cform.rs`）；C 扩展启用与否就看
+//! 这些 op 有没有注册（[`Riscv::register_c`](super::Riscv::register_c)）。
 //!
-//! - 没有 `c`：随方言——方言开了 C（[`C`]）且编得出就压（优先次序与 llvm-mc 相同），否则 4 字节；
-//! - `c = 0`：不压；`c = 1`：必须压（汇编写成 `c.addi` 一类；编不出或方言没开 C 时报错）。
-//!
-//! 读机器码时 16 位字需要方言开 C；读出的 op 只在"随方言"编出的字节与原文不同时才记 `c`，保证逐字节读回。
-//! 压缩跳转 `c.j` / `c.beqz` / `c.bnez` 射程不同，是单独的 op（`c_j`、`c_bcond`），不在这里的表里。
+//! 基础 op 编码时，能编成哪种压缩形式、且那种形式的 op 已注册，就编成 16 位（优先次序与 llvm-mc 相同，同 LLVM
+//! 发射时的 `compressInst`），否则 4 字节。读机器码时 16 位字只由已注册的压缩 op 读入。
+//! 压缩跳转 `c.j` / `c.beqz` / `c.bnez` 射程不同，也是单独的 op（`c_j`、`c_bcond`），不在这里的表里。
 
 use alloc::format;
 use alloc::string::String;
 
-use mlircontext::{NamedAttr, Operation};
-
-use super::common::{asm_int, int, int_attr};
+use super::common::asm_int;
 use super::reg::{Fpr, Gpr, Reg};
-use crate::{AsmCursor, ParseError, PrintError};
-
-/// 方言机器码选项（[`Dialect::features`](crate::Dialect::features)）里的 C 扩展位
-pub(super) const C: u64 = 1;
-
-/// 方言开了 C
-pub(super) const fn has_c(features: u64) -> bool {
-    features & C != 0
-}
+use crate::{AsmCursor, McOut, ParseError, PrintError};
 
 /// 机器码开头是 16 位压缩指令（最低两位不是 11）
 pub(super) const fn is_compressed(word: u64) -> bool {
@@ -201,6 +189,11 @@ impl Rvc {
         }
     }
 
+    /// 这种形式的 op 的完整名（`c.addi` → `riscv.c_addi`）
+    pub(super) fn op_name(self) -> String {
+        format!("riscv.{}", self.mnemonic().replace('.', "_"))
+    }
+
     /// 固定位（掩码，值）
     const fn fixed(self) -> (u16, u16) {
         match self {
@@ -262,6 +255,11 @@ impl Rvc {
             Self::Swsp => (L_SWSP, false),
             _ => (&[], false),
         }
+    }
+
+    /// 汇编里写立即数（`c.nop` 的立即数固定为 0，不算）
+    pub(super) fn has_imm(self) -> bool {
+        self != Self::Nop && !self.layout().0.is_empty()
     }
 
     /// 立即数不能为 0
@@ -427,76 +425,10 @@ fn fpr_num(p: &mut AsmCursor<'_>) -> Result<u8, ParseError> {
     Ok(r.num.unwrap_or(0))
 }
 
-/// 选编码：`cands` 为（形式，展开）按优先次序；返回要用的 16 位字（`None`：用 4 字节）
-pub(super) fn choose(c: Option<bool>, features: u64, op: &str, cands: &[(Rvc, Ops)]) -> Result<Option<u16>, PrintError> {
-    let first = || cands.iter().find_map(|(r, o)| r.encode(o));
-    match c {
-        Some(false) => Ok(None),
-        None if has_c(features) => Ok(first()),
-        None => Ok(None),
-        Some(true) if !has_c(features) => Err(PrintError::new(format!("{op}: 要求压缩编码，但方言没开 C 扩展"))),
-        Some(true) => first().map(Some).ok_or_else(|| PrintError::new(format!("{op}: 这些操作数编不成压缩指令"))),
-    }
-}
-
-/// 读机器码时定 `c`：`auto` 是"随方言"会编出的 16 位字，`got` 是实际读到的（`None`：读到 4 字节）
-pub(super) fn c_of(auto: Option<u16>, got: Option<u16>) -> Option<bool> {
-    match (auto, got) {
-        (a, Some(g)) if a == Some(g) => None,
-        (_, Some(_)) => Some(true),
-        (Some(_), None) => Some(false),
-        (None, None) => None,
-    }
-}
-
-/// 16 位字按 `rvcs` 依次试，第一个读得通的形式与展开
-pub(super) fn decode_any(rvcs: &[Rvc], w: u16) -> Option<(Rvc, Ops)> {
-    rvcs.iter().find_map(|&r| r.decode(w).map(|o| (r, o)))
-}
-
-/// 汇编助记符 `m` 是 `rvcs` 里哪一种压缩形式
-pub(super) fn by_mnemonic(rvcs: &[Rvc], m: &str) -> Option<Rvc> {
-    rvcs.iter().copied().find(|r| r.mnemonic() == m)
-}
-
-/// `c = 1` 时汇编的写法：候选里第一个编得出的（不看方言）
-pub(super) fn asm_text(op: &str, cands: &[(Rvc, Ops)]) -> Result<String, PrintError> {
-    match cands.iter().find(|(r, o)| r.encode(o).is_some()) {
-        Some((r, o)) => r.asm_print(o),
-        None => Err(PrintError::new(format!("{op}: 这些操作数编不成压缩指令"))),
-    }
-}
-
-/// op 的属性 `c`（没有为 `None`）
-pub(super) fn c_from_attrs(op: &Operation<'_>) -> Result<Option<bool>, ()> {
-    if op.attr("c").is_none() {
-        return Ok(None);
-    }
-    match int_attr(op, "c")? {
-        0 => Ok(Some(false)),
-        1 => Ok(Some(true)),
-        _ => Err(()),
-    }
-}
-
-/// 属性 `c`（`None` 不写）
-pub(super) fn c_attr<'a>(c: Option<bool>) -> Option<NamedAttr<'a>> {
-    c.map(|c| int("c", i64::from(c)))
-}
-
-/// IR 文字里的 `c = ..`
-pub(super) fn c_ir(c: Option<bool>) -> Option<(&'static str, i64)> {
-    c.map(|c| ("c", i64::from(c)))
-}
-
-/// IR 文字读到的 `c`
-pub(super) fn c_from_ir(v: Option<i64>) -> Result<Option<bool>, String> {
-    match v {
-        None => Ok(None),
-        Some(0) => Ok(Some(false)),
-        Some(1) => Ok(Some(true)),
-        Some(v) => Err(format!("`c` 只能是 0 或 1，不是 {v}")),
-    }
+/// 基础 op 的编码选压缩形式：`cands` 为（形式，展开）按优先次序，取第一个 op 已注册且编得出的 16 位字
+/// （`None`：用 4 字节）
+pub(super) fn choose(out: &McOut<'_>, cands: &[(Rvc, Ops)]) -> Option<u16> {
+    cands.iter().filter(|(r, _)| out.has_op(&r.op_name())).find_map(|(r, o)| r.encode(o))
 }
 
 #[cfg(test)]

@@ -20,21 +20,19 @@ pub struct Slli {
     pub rd: Gpr,
     /// 移位量
     pub shamt: u8,
-    /// 压缩编码：`None` 随方言（开了 C 且编得出就压），`Some(false)` 不压，`Some(true)` 必须压（汇编写成 `c.` 形式）
-    pub c: Option<bool>,
 }
 
 const FORM: Form = Form { op: "riscv.slli", mnemonic: "slli", funct3: 1, arith: false, word: false, rvc: &[Rvc::Slli] };
 
 impl From<Fields> for Slli {
     fn from(f: Fields) -> Self {
-        Self { rs1: f.rs1, rd: f.rd, shamt: f.shamt, c: f.c }
+        Self { rs1: f.rs1, rd: f.rd, shamt: f.shamt }
     }
 }
 
 impl Slli {
     fn fields(&self) -> Fields {
-        Fields { rs1: self.rs1, rd: self.rd, shamt: self.shamt, c: self.c }
+        Fields { rs1: self.rs1, rd: self.rd, shamt: self.shamt }
     }
 }
 
@@ -68,7 +66,7 @@ impl IRPrint for Slli {
 }
 
 impl<'a> AsmParse<'a> for Slli {
-    const MNEMONICS: &'static [&'static str] = &["slli", "c.slli"];
+    const MNEMONICS: &'static [&'static str] = &["slli"];
 
     fn asm_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
         FORM.asm_parse(ssa, p).map(Self::from)
@@ -82,7 +80,7 @@ impl AsmPrint for Slli {
 }
 
 impl<'a> MCParse<'a> for Slli {
-    const MATCH: &'static [(u64, u64)] = &[FORM.pattern(), Rvc::Slli.pattern()];
+    const MATCH: &'static [(u64, u64)] = &[FORM.pattern()];
 
     fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
         FORM.mc_parse(ssa, p).map(Self::from)
@@ -117,10 +115,9 @@ mod tests {
     #[test]
     fn compressed() {
         check_rvc::<Slli>(&[
-            ("slli a0, a0, 3", &[0x0E, 0x05], "slli a0, a0, 3"),
-            ("slli a0, a0, 63", &[0x7E, 0x15], "slli a0, a0, 63"),
-            ("slli a0, a1, 3", &[0x13, 0x95, 0x35, 0x00], "slli a0, a1, 3"),
-            ("c.slli t0, 1", &[0x86, 0x02], "slli t0, t0, 1"),
+            ("slli a0, a0, 3", &[0x0E, 0x05]),
+            ("slli a0, a0, 63", &[0x7E, 0x15]),
+            ("slli a0, a1, 3", &[0x13, 0x95, 0x35, 0x00]),
         ]);
     }
 }

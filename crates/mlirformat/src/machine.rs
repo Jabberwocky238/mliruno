@@ -305,7 +305,7 @@ impl McCursor<'_> {
     }
 }
 
-impl McOut {
+impl McOut<'_> {
     /// 字段 `field` 的值 `v` 编进覆盖位 `lo..=hi`：低于 `lo` 的位须为 0，按有无符号检查范围；返回补码（只取 `lo..=hi` 用）
     pub fn field(&self, v: i64, lo: u32, hi: u32, signed: bool, op: &str, field: &str) -> Result<u64, PrintError> {
         let ok = if signed {

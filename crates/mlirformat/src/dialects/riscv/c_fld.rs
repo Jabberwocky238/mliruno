@@ -1,0 +1,106 @@
+//! `riscv.c_fld`：C.FLD（C 扩展），`c.fld fa0, 8(a1)`。注册了它，C 扩展里这种形式就算启用。
+//!
+//! 编码与共用实现见 `cform.rs`、`rvc.rs`。
+
+use alloc::string::String;
+
+use mlircontext::{Context, Op, Operation, OperationState, ValueId};
+
+use super::cform::{Fields, Form};
+use super::reg::{AnyReg, Fpr};
+use super::rvc::Rvc;
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
+
+/// C.FLD：取双精度，`fld rd', imm(rs1')`
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CFld {
+    /// 基址 rs1
+    pub rs1: ValueId,
+    /// 结果 rd 的浮点寄存器
+    pub rd: Fpr,
+    /// 偏移
+    pub imm: i64,
+}
+
+const FORM: Form = Form { op: "riscv.c_fld", rvc: Rvc::Fld };
+
+impl From<Fields> for CFld {
+    fn from(f: Fields) -> Self {
+        Self { rs1: f.srcs.first().copied().unwrap_or_default(), rd: match f.rd { Some(AnyReg::F(r)) => r, _ => Fpr::default() }, imm: f.imm }
+    }
+}
+
+impl CFld {
+    fn fields(&self) -> Fields {
+        Fields { srcs: alloc::vec![self.rs1], rd: Some(AnyReg::F(self.rd)), imm: self.imm }
+    }
+}
+
+impl<'a> Op<'a> for CFld {
+    const NAME: &str = "c_fld";
+    const DIALECT: &str = "riscv";
+
+    fn state(&self) -> OperationState<'a> {
+        FORM.state(&self.fields())
+    }
+}
+
+impl<'a> TryFrom<&Operation<'a>> for CFld {
+    type Error = ();
+
+    fn try_from(op: &Operation<'a>) -> Result<Self, ()> {
+        FORM.try_from(op).map(Self::from)
+    }
+}
+
+impl<'a> IRParse<'a> for CFld {
+    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+        FORM.ir_parse(ssa, p).map(Self::from)
+    }
+}
+
+impl IRPrint for CFld {
+    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
+        FORM.ir_print(&self.fields(), ssa, p)
+    }
+}
+
+impl<'a> AsmParse<'a> for CFld {
+    const MNEMONICS: &'static [&'static str] = &["c.fld"];
+
+    fn asm_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
+        FORM.asm_parse(ssa, p).map(Self::from)
+    }
+}
+
+impl AsmPrint for CFld {
+    fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
+        FORM.asm_print(&self.fields(), ssa)
+    }
+}
+
+impl<'a> MCParse<'a> for CFld {
+    const MATCH: &'static [(u64, u64)] = &[FORM.pattern()];
+
+    fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
+        FORM.mc_parse(ssa, p).map(Self::from)
+    }
+}
+
+impl MCPrint for CFld {
+    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+        FORM.mc_print(&self.fields(), ssa, out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::test_util::check_c;
+    use super::*;
+
+    /// 参考编码来自 llvm-mc -triple=riscv64 -mattr=+c,+d -show-encoding
+    #[test]
+    fn encodings() {
+        check_c::<CFld>(&[("c.fld fa0, 8(a1)", &[0x88, 0x25])]);
+    }
+}

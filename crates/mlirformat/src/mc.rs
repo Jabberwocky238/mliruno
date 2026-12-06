@@ -58,25 +58,14 @@ pub struct McCursor<'s> {
     insn: usize,
     flow: Flow,
     targets: Targets,
-    /// 方言的机器码选项
-    features: u64,
 }
 
 impl<'s> McCursor<'s> {
     /// 读 `src` 里的单条指令，落在块 `block`
     pub fn new(src: &'s [u8], block: BlockId) -> Self {
-        Self { src, pos: 0, insn: 0, flow: Flow::new(block, None), targets: Targets::Alone(BTreeMap::new()), features: 0 }
+        Self { src, pos: 0, insn: 0, flow: Flow::new(block, None), targets: Targets::Alone(BTreeMap::new()) }
     }
 
-    /// 机器码选项设为 `features`（[`Dialect::features`](crate::Dialect::features)；单条读入用）
-    pub fn with_features(self, features: u64) -> Self {
-        Self { features, ..self }
-    }
-
-    /// 所读方言的机器码选项
-    pub fn features(&self) -> u64 {
-        self.features
-    }
 
     pub fn pos(&self) -> usize {
         self.pos
@@ -193,8 +182,7 @@ impl Dialects {
         let mut scratch = ssa.fork();
         let sr = scratch.create_region();
         let sb = scratch.add_block(sr);
-        let features = self.features(ns);
-        let mut p = McCursor { src, pos: 0, insn: 0, flow: Flow::new(sb, None), targets: Targets::Scan(Vec::new()), features };
+        let mut p = McCursor { src, pos: 0, insn: 0, flow: Flow::new(sb, None), targets: Targets::Scan(Vec::new()) };
         let mut starts = BTreeSet::new();
         let mut cuts = BTreeSet::new();
         while !p.done() {
@@ -218,7 +206,7 @@ impl Dialects {
         };
         let mut blocks: BTreeMap<usize, BlockId> = cuts.iter().map(|&c| (c, ssa.create_block())).collect();
         blocks.insert(0, entry);
-        let mut p = McCursor { src, pos: 0, insn: 0, flow: Flow::new(entry, Some(region)), targets: Targets::Placed(blocks.clone()), features };
+        let mut p = McCursor { src, pos: 0, insn: 0, flow: Flow::new(entry, Some(region)), targets: Targets::Placed(blocks.clone()) };
         let mut ops = Vec::new();
         while !p.done() {
             let start = p.pos();
@@ -243,9 +231,9 @@ impl Dialects {
 impl Dialects {
     /// region `region` 编成机器码（SPEC 6.9）：各 op 依次编码，按长度定出块的地址，
     /// 目标是块的 fixup 由方言回填（越界报错），目标是符号的留在返回的 [`McOut`] 里，目标是 op 的换成它的偏移后留下。
-    pub fn print_mc(&self, ctx: &Context, ssa: &SsaCfg<'_>, region: RegionId) -> Result<McOut, PrintError> {
+    pub fn print_mc<'d>(&'d self, ctx: &Context, ssa: &SsaCfg<'_>, region: RegionId) -> Result<McOut<'d>, PrintError> {
         let blocks = ssa.blocks(region);
-        let mut out = McOut::new();
+        let mut out = McOut::with_dialects(self);
         let mut addr = BTreeMap::new();
         for (i, &b) in blocks.iter().enumerate() {
             addr.insert(b, out.len());
@@ -256,7 +244,7 @@ impl Dialects {
                     .kind_of_op(o)
                     .and_then(|k| self.mc(k))
                     .ok_or_else(|| PrintError::new(alloc::format!("`{}` 没有机器码形式", &**o.name())))?;
-                out.begin(op, self.features(o.dialect()));
+                out.begin(op);
                 mc.print(o, ctx, ssa, &mut out)?;
                 falls = out.end();
             }

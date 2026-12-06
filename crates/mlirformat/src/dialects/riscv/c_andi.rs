@@ -1,0 +1,114 @@
+//! `riscv.c_andi`：C.ANDI（C 扩展），`c.andi a0, 7`。注册了它，C 扩展里这种形式就算启用。
+//!
+//! 编码与共用实现见 `cform.rs`、`rvc.rs`。
+
+use alloc::string::String;
+
+use mlircontext::{Context, Op, Operation, OperationState, ValueId};
+
+use super::cform::{Fields, Form};
+use super::reg::{AnyReg, Gpr};
+use super::rvc::Rvc;
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
+
+/// C.ANDI：与立即数，`andi rd', rd', imm`
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CAndi {
+    /// 源寄存器 rs1
+    pub rs1: ValueId,
+    /// 结果 rd 的寄存器
+    pub rd: Gpr,
+    /// 立即数
+    pub imm: i64,
+}
+
+const FORM: Form = Form { op: "riscv.c_andi", rvc: Rvc::Andi };
+
+/// 结果寄存器（通用）
+fn gpr(r: Option<AnyReg>) -> Gpr {
+    match r {
+        Some(AnyReg::X(g)) => g,
+        _ => Gpr::default(),
+    }
+}
+
+impl From<Fields> for CAndi {
+    fn from(f: Fields) -> Self {
+        Self { rs1: f.srcs.first().copied().unwrap_or_default(), rd: gpr(f.rd), imm: f.imm }
+    }
+}
+
+impl CAndi {
+    fn fields(&self) -> Fields {
+        Fields { srcs: alloc::vec![self.rs1], rd: Some(AnyReg::X(self.rd)), imm: self.imm }
+    }
+}
+
+impl<'a> Op<'a> for CAndi {
+    const NAME: &str = "c_andi";
+    const DIALECT: &str = "riscv";
+
+    fn state(&self) -> OperationState<'a> {
+        FORM.state(&self.fields())
+    }
+}
+
+impl<'a> TryFrom<&Operation<'a>> for CAndi {
+    type Error = ();
+
+    fn try_from(op: &Operation<'a>) -> Result<Self, ()> {
+        FORM.try_from(op).map(Self::from)
+    }
+}
+
+impl<'a> IRParse<'a> for CAndi {
+    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+        FORM.ir_parse(ssa, p).map(Self::from)
+    }
+}
+
+impl IRPrint for CAndi {
+    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
+        FORM.ir_print(&self.fields(), ssa, p)
+    }
+}
+
+impl<'a> AsmParse<'a> for CAndi {
+    const MNEMONICS: &'static [&'static str] = &["c.andi"];
+
+    fn asm_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
+        FORM.asm_parse(ssa, p).map(Self::from)
+    }
+}
+
+impl AsmPrint for CAndi {
+    fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
+        FORM.asm_print(&self.fields(), ssa)
+    }
+}
+
+impl<'a> MCParse<'a> for CAndi {
+    const MATCH: &'static [(u64, u64)] = &[FORM.pattern()];
+
+    fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
+        FORM.mc_parse(ssa, p).map(Self::from)
+    }
+}
+
+impl MCPrint for CAndi {
+    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+        FORM.mc_print(&self.fields(), ssa, out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::test_util::check_c;
+    use super::*;
+
+    /// 参考编码来自 llvm-mc -triple=riscv64 -mattr=+c,+d -show-encoding
+    #[test]
+    fn encodings() {
+        check_c::<CAndi>(&[("c.andi a0, 7", &[0x1D, 0x89])]);
+    }
+}

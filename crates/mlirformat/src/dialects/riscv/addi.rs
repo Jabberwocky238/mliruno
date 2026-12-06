@@ -21,21 +21,19 @@ pub struct Addi {
     pub rd: Gpr,
     /// 12 位有符号立即数，或 `%lo(..)` 符号
     pub imm: Lo12,
-    /// 压缩编码：`None` 随方言（开了 C 且编得出就压），`Some(false)` 不压，`Some(true)` 必须压（汇编写成 `c.` 形式）
-    pub c: Option<bool>,
 }
 
 const FORM: Form = Form { op: "riscv.addi", mnemonic: "addi", aliases: &[Alias::Nop, Alias::Li, Alias::Imm("mv", 0)], funct3: 0, word: false, rvc: &[Rvc::Nop, Rvc::Addi, Rvc::Li, Rvc::Addi16sp, Rvc::Addi4spn] };
 
 impl From<Fields> for Addi {
     fn from(f: Fields) -> Self {
-        Self { rs1: f.rs1, rd: f.rd, imm: f.imm, c: f.c }
+        Self { rs1: f.rs1, rd: f.rd, imm: f.imm }
     }
 }
 
 impl Addi {
     fn fields(&self) -> Fields {
-        Fields { rs1: self.rs1, rd: self.rd, imm: self.imm.clone(), c: self.c }
+        Fields { rs1: self.rs1, rd: self.rd, imm: self.imm.clone() }
     }
 }
 
@@ -69,7 +67,7 @@ impl IRPrint for Addi {
 }
 
 impl<'a> AsmParse<'a> for Addi {
-    const MNEMONICS: &'static [&'static str] = &["addi", "nop", "li", "mv", "c.nop", "c.addi", "c.li", "c.addi16sp", "c.addi4spn"];
+    const MNEMONICS: &'static [&'static str] = &["addi", "nop", "li", "mv"];
 
     fn asm_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
         FORM.asm_parse(ssa, p).map(Self::from)
@@ -83,7 +81,7 @@ impl AsmPrint for Addi {
 }
 
 impl<'a> MCParse<'a> for Addi {
-    const MATCH: &'static [(u64, u64)] = &[FORM.pattern(), Rvc::Nop.pattern(), Rvc::Addi.pattern(), Rvc::Li.pattern(), Rvc::Addi16sp.pattern(), Rvc::Addi4spn.pattern()];
+    const MATCH: &'static [(u64, u64)] = &[FORM.pattern()];
 
     fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
         FORM.mc_parse(ssa, p).map(Self::from)
@@ -134,19 +132,14 @@ mod tests {
     #[test]
     fn compressed() {
         check_rvc::<Addi>(&[
-            ("addi a0, a0, 1", &[0x05, 0x05], "addi a0, a0, 1"),
-            ("addi sp, sp, 16", &[0x41, 0x01], "addi sp, sp, 16"),
-            ("addi sp, sp, -512", &[0x01, 0x71], "addi sp, sp, -512"),
-            ("addi a0, sp, 16", &[0x08, 0x08], "addi a0, sp, 16"),
-            ("addi a0, zero, 5", &[0x15, 0x45], "li a0, 5"),
-            ("addi zero, zero, 0", &[0x01, 0x00], "nop"),
-            ("addi a0, a1, 1", &[0x13, 0x85, 0x15, 0x00], "addi a0, a1, 1"),
-            ("addi a0, a0, 100", &[0x13, 0x05, 0x45, 0x06], "addi a0, a0, 100"),
-            ("c.addi a0, 1", &[0x05, 0x05], "addi a0, a0, 1"),
-            ("c.li a0, -3", &[0x75, 0x55], "li a0, -3"),
-            ("c.addi16sp sp, 32", &[0x05, 0x61], "addi sp, sp, 32"),
-            ("c.addi4spn a0, sp, 8", &[0x28, 0x00], "addi a0, sp, 8"),
-            ("c.nop", &[0x01, 0x00], "nop"),
+            ("addi a0, a0, 1", &[0x05, 0x05]),
+            ("addi sp, sp, 16", &[0x41, 0x01]),
+            ("addi sp, sp, -512", &[0x01, 0x71]),
+            ("addi a0, sp, 16", &[0x08, 0x08]),
+            ("addi a0, zero, 5", &[0x15, 0x45]),
+            ("addi zero, zero, 0", &[0x01, 0x00]),
+            ("addi a0, a1, 1", &[0x13, 0x85, 0x15, 0x00]),
+            ("addi a0, a0, 100", &[0x13, 0x05, 0x45, 0x06]),
         ]);
     }
 }

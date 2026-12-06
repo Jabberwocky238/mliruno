@@ -21,21 +21,19 @@ pub struct Lw {
     pub rd: Gpr,
     /// 12 位有符号偏移，或 `%lo(..)` 符号
     pub offset: Lo12,
-    /// 压缩编码：`None` 随方言（开了 C 且编得出就压），`Some(false)` 不压，`Some(true)` 必须压（汇编写成 `c.` 形式）
-    pub c: Option<bool>,
 }
 
 const FORM: Form = Form { op: "riscv.lw", mnemonic: "lw", funct3: 2, store: false, fp: false, rvc: &[Rvc::Lw, Rvc::Lwsp] };
 
 impl From<Fields> for Lw {
     fn from(f: Fields) -> Self {
-        Self { rs1: f.rs1, rd: f.rd, offset: f.offset, c: f.c }
+        Self { rs1: f.rs1, rd: f.rd, offset: f.offset }
     }
 }
 
 impl Lw {
     fn fields(&self) -> Fields {
-        Fields { rs1: self.rs1, rd: self.rd, offset: self.offset.clone(), c: self.c, ..Fields::default() }
+        Fields { rs1: self.rs1, rd: self.rd, offset: self.offset.clone(), ..Fields::default() }
     }
 }
 
@@ -69,7 +67,7 @@ impl IRPrint for Lw {
 }
 
 impl<'a> AsmParse<'a> for Lw {
-    const MNEMONICS: &'static [&'static str] = &["lw", "c.lw", "c.lwsp"];
+    const MNEMONICS: &'static [&'static str] = &["lw"];
 
     fn asm_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
         FORM.asm_parse(ssa, p).map(Self::from)
@@ -83,7 +81,7 @@ impl AsmPrint for Lw {
 }
 
 impl<'a> MCParse<'a> for Lw {
-    const MATCH: &'static [(u64, u64)] = &[FORM.pattern(), Rvc::Lw.pattern(), Rvc::Lwsp.pattern()];
+    const MATCH: &'static [(u64, u64)] = &[FORM.pattern()];
 
     fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
         FORM.mc_parse(ssa, p).map(Self::from)
@@ -118,15 +116,13 @@ mod tests {
     #[test]
     fn compressed() {
         check_rvc::<Lw>(&[
-            ("lw a0, 0(a1)", &[0x88, 0x41], "lw a0, 0(a1)"),
-            ("lw a0, 124(a1)", &[0xE8, 0x5D], "lw a0, 124(a1)"),
-            ("lw a0, 4(sp)", &[0x12, 0x45], "lw a0, 4(sp)"),
-            ("lw ra, 252(sp)", &[0xFE, 0x50], "lw ra, 252(sp)"),
-            ("lw a0, 2(a1)", &[0x03, 0xA5, 0x25, 0x00], "lw a0, 2(a1)"),
-            ("lw a0, 128(a1)", &[0x03, 0xA5, 0x05, 0x08], "lw a0, 128(a1)"),
-            ("lw t0, 0(a1)", &[0x83, 0xA2, 0x05, 0x00], "lw t0, 0(a1)"),
-            ("c.lw a0, 4(a1)", &[0xC8, 0x41], "lw a0, 4(a1)"),
-            ("c.lwsp ra, 8(sp)", &[0xA2, 0x40], "lw ra, 8(sp)"),
+            ("lw a0, 0(a1)", &[0x88, 0x41]),
+            ("lw a0, 124(a1)", &[0xE8, 0x5D]),
+            ("lw a0, 4(sp)", &[0x12, 0x45]),
+            ("lw ra, 252(sp)", &[0xFE, 0x50]),
+            ("lw a0, 2(a1)", &[0x03, 0xA5, 0x25, 0x00]),
+            ("lw a0, 128(a1)", &[0x03, 0xA5, 0x05, 0x08]),
+            ("lw t0, 0(a1)", &[0x83, 0xA2, 0x05, 0x00]),
         ]);
     }
 }

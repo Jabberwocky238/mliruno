@@ -12,22 +12,19 @@ use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint,
 
 /// EBREAK：断点
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Ebreak {
-    /// 压缩编码：`None` 随方言（开了 C 就压），`Some(false)` 不压，`Some(true)` 必须压（`c.ebreak`）
-    pub c: Option<bool>,
-}
+pub struct Ebreak {}
 
 const FORM: Form = Form { op: "riscv.ebreak", mnemonic: "ebreak", bits: 0x0010_0073, fence: false, rvc: &[Rvc::Ebreak] };
 
 impl From<Fields> for Ebreak {
-    fn from(f: Fields) -> Self {
-        Self { c: f.c }
+    fn from(_: Fields) -> Self {
+        Self {}
     }
 }
 
 impl Ebreak {
     fn fields(&self) -> Fields {
-        Fields { c: self.c, ..Fields::default() }
+        Fields::default()
     }
 }
 
@@ -61,7 +58,7 @@ impl IRPrint for Ebreak {
 }
 
 impl<'a> AsmParse<'a> for Ebreak {
-    const MNEMONICS: &'static [&'static str] = &["ebreak", "c.ebreak"];
+    const MNEMONICS: &'static [&'static str] = &["ebreak"];
 
     fn asm_parse(_ctx: &Context, _ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
         FORM.asm_parse(p).map(Self::from)
@@ -75,7 +72,7 @@ impl AsmPrint for Ebreak {
 }
 
 impl<'a> MCParse<'a> for Ebreak {
-    const MATCH: &'static [(u64, u64)] = &[FORM.pattern(), Rvc::Ebreak.pattern()];
+    const MATCH: &'static [(u64, u64)] = &[FORM.pattern()];
 
     fn mc_parse(_ctx: &Context, _ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
         FORM.mc_parse(p).map(Self::from)
@@ -105,8 +102,7 @@ mod tests {
     #[test]
     fn compressed() {
         check_rvc::<Ebreak>(&[
-            ("ebreak", &[0x02, 0x90], "ebreak"),
-            ("c.ebreak", &[0x02, 0x90], "ebreak"),
+            ("ebreak", &[0x02, 0x90]),
         ]);
     }
 }

@@ -19,21 +19,19 @@ pub struct Slt {
     pub rs2: ValueId,
     /// 结果 rd 的寄存器
     pub rd: Gpr,
-    /// 压缩编码：`None` 随方言（开了 C 且编得出就压），`Some(false)` 不压，`Some(true)` 必须压（汇编写成 `c.` 形式）
-    pub c: Option<bool>,
 }
 
 const FORM: Form = Form { op: "riscv.slt", mnemonic: "slt", aliases: &[Alias { rs1: false, mnemonic: "sltz" }, Alias { rs1: true, mnemonic: "sgtz" }], funct7: 0x0, funct3: 2, word: false, rvc: &[] };
 
 impl From<Fields> for Slt {
     fn from(f: Fields) -> Self {
-        Self { rs1: f.rs1, rs2: f.rs2, rd: f.rd, c: f.c }
+        Self { rs1: f.rs1, rs2: f.rs2, rd: f.rd }
     }
 }
 
 impl Slt {
     fn fields(&self) -> Fields {
-        Fields { rs1: self.rs1, rs2: self.rs2, rd: self.rd, c: self.c }
+        Fields { rs1: self.rs1, rs2: self.rs2, rd: self.rd }
     }
 }
 

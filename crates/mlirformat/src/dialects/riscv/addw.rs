@@ -20,21 +20,19 @@ pub struct Addw {
     pub rs2: ValueId,
     /// 结果 rd 的寄存器
     pub rd: Gpr,
-    /// 压缩编码：`None` 随方言（开了 C 且编得出就压），`Some(false)` 不压，`Some(true)` 必须压（汇编写成 `c.` 形式）
-    pub c: Option<bool>,
 }
 
 const FORM: Form = Form { op: "riscv.addw", mnemonic: "addw", aliases: &[], funct7: 0x0, funct3: 0, word: true, rvc: &[Rvc::Addw] };
 
 impl From<Fields> for Addw {
     fn from(f: Fields) -> Self {
-        Self { rs1: f.rs1, rs2: f.rs2, rd: f.rd, c: f.c }
+        Self { rs1: f.rs1, rs2: f.rs2, rd: f.rd }
     }
 }
 
 impl Addw {
     fn fields(&self) -> Fields {
-        Fields { rs1: self.rs1, rs2: self.rs2, rd: self.rd, c: self.c }
+        Fields { rs1: self.rs1, rs2: self.rs2, rd: self.rd }
     }
 }
 
@@ -68,7 +66,7 @@ impl IRPrint for Addw {
 }
 
 impl<'a> AsmParse<'a> for Addw {
-    const MNEMONICS: &'static [&'static str] = &["addw", "c.addw"];
+    const MNEMONICS: &'static [&'static str] = &["addw"];
 
     fn asm_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
         FORM.asm_parse(ssa, p).map(Self::from)
@@ -82,7 +80,7 @@ impl AsmPrint for Addw {
 }
 
 impl<'a> MCParse<'a> for Addw {
-    const MATCH: &'static [(u64, u64)] = &[FORM.pattern(), Rvc::Addw.pattern()];
+    const MATCH: &'static [(u64, u64)] = &[FORM.pattern()];
 
     fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
         FORM.mc_parse(ssa, p).map(Self::from)
@@ -117,7 +115,7 @@ mod tests {
     #[test]
     fn compressed() {
         check_rvc::<Addw>(&[
-            ("addw a0, a1, a0", &[0x2D, 0x9D], "addw a0, a0, a1"),
+            ("addw a0, a1, a0", &[0x2D, 0x9D]),
         ]);
     }
 }

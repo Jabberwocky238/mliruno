@@ -1,0 +1,114 @@
+//! `riscv.c_add`：C.ADD（C 扩展），`c.add a0, a1`。注册了它，C 扩展里这种形式就算启用。
+//!
+//! 编码与共用实现见 `cform.rs`、`rvc.rs`。
+
+use alloc::string::String;
+
+use mlircontext::{Context, Op, Operation, OperationState, ValueId};
+
+use super::cform::{Fields, Form};
+use super::reg::{AnyReg, Gpr};
+use super::rvc::Rvc;
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
+
+/// C.ADD：加，`add rd, rd, rs2`
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CAdd {
+    /// 源寄存器 rs1（与 rd 相同）
+    pub rs1: ValueId,
+    /// 源寄存器 rs2
+    pub rs2: ValueId,
+    /// 结果 rd 的寄存器
+    pub rd: Gpr,
+}
+
+const FORM: Form = Form { op: "riscv.c_add", rvc: Rvc::Add };
+
+/// 结果寄存器（通用）
+fn gpr(r: Option<AnyReg>) -> Gpr {
+    match r {
+        Some(AnyReg::X(g)) => g,
+        _ => Gpr::default(),
+    }
+}
+
+impl From<Fields> for CAdd {
+    fn from(f: Fields) -> Self {
+        Self { rs1: f.srcs.first().copied().unwrap_or_default(), rs2: f.srcs.get(1).copied().unwrap_or_default(), rd: gpr(f.rd) }
+    }
+}
+
+impl CAdd {
+    fn fields(&self) -> Fields {
+        Fields { srcs: alloc::vec![self.rs1, self.rs2], rd: Some(AnyReg::X(self.rd)), imm: 0 }
+    }
+}
+
+impl<'a> Op<'a> for CAdd {
+    const NAME: &str = "c_add";
+    const DIALECT: &str = "riscv";
+
+    fn state(&self) -> OperationState<'a> {
+        FORM.state(&self.fields())
+    }
+}
+
+impl<'a> TryFrom<&Operation<'a>> for CAdd {
+    type Error = ();
+
+    fn try_from(op: &Operation<'a>) -> Result<Self, ()> {
+        FORM.try_from(op).map(Self::from)
+    }
+}
+
+impl<'a> IRParse<'a> for CAdd {
+    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+        FORM.ir_parse(ssa, p).map(Self::from)
+    }
+}
+
+impl IRPrint for CAdd {
+    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
+        FORM.ir_print(&self.fields(), ssa, p)
+    }
+}
+
+impl<'a> AsmParse<'a> for CAdd {
+    const MNEMONICS: &'static [&'static str] = &["c.add"];
+
+    fn asm_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
+        FORM.asm_parse(ssa, p).map(Self::from)
+    }
+}
+
+impl AsmPrint for CAdd {
+    fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
+        FORM.asm_print(&self.fields(), ssa)
+    }
+}
+
+impl<'a> MCParse<'a> for CAdd {
+    const MATCH: &'static [(u64, u64)] = &[FORM.pattern()];
+
+    fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
+        FORM.mc_parse(ssa, p).map(Self::from)
+    }
+}
+
+impl MCPrint for CAdd {
+    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+        FORM.mc_print(&self.fields(), ssa, out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::test_util::check_c;
+    use super::*;
+
+    /// 参考编码来自 llvm-mc -triple=riscv64 -mattr=+c,+d -show-encoding
+    #[test]
+    fn encodings() {
+        check_c::<CAdd>(&[("c.add a0, a1", &[0x2E, 0x95])]);
+    }
+}

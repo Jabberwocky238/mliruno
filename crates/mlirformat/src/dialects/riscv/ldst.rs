@@ -11,7 +11,7 @@
 //!
 //! - 偏移是 12 位有符号数，或 `%lo(foo)` 符号（[`Lo12`]；取数 fixup `lo12_i`，存数 `lo12_s`）。
 //! - 汇编：`ld ra, 8(sp)`、`sw a0, %lo(foo)(a1)`。
-//! - 压缩编码（C 扩展，见 `rvc.rs`）：`lw` / `ld` / `fld` → `c.lw` … 或以 sp 为基址的 `c.lwsp` …，存数同。符号偏移不压。
+//! - 压缩编码（C 扩展，见 `rvc.rs`；对应的压缩 op 注册了才压）：`lw` / `ld` / `fld` → `c.lw` … 或以 sp 为基址的 `c.lwsp` …，存数同。符号偏移不压。
 //! - IR 文字：取数 ` %rs1 [offset = 8] : !riscv.x<2> -> !riscv.x<1>`；
 //!   存数 ` %rs2, %rs1 [offset = 8] : !riscv.x<1>, !riscv.x<2> -> ()`（数据在前，基址在后）；符号写在 operand 之后：`, @foo`
 
@@ -50,8 +50,6 @@ pub(super) struct Fields<R = Gpr> {
     /// 取数的结果
     pub(super) rd: R,
     pub(super) offset: Lo12,
-    /// 压缩编码：`None` 随方言，`Some(false)` 不压，`Some(true)` 必须压
-    pub(super) c: Option<bool>,
 }
 
 const MASK: u32 = 0x0000_707F;
@@ -66,9 +64,7 @@ impl Form {
     }
 
     fn attrs<'a, R>(f: &Fields<R>) -> Vec<mlircontext::NamedAttr<'a>> {
-        let mut a = f.offset.attrs("offset");
-        a.extend(rvc::c_attr(f.c));
-        a
+        f.offset.attrs("offset")
     }
 
     /// 压缩候选：数据寄存器 `data`（取数为 rd，存数为 rs2）、基址 `base`
@@ -85,8 +81,8 @@ impl Form {
     }
 
     /// 读到的数据寄存器 `data`、基址 `base` 建成字段（读寄存器、登记写）
-    fn build<'a, R: Reg>(&self, ssa: &mut SsaCfg<'a>, read: &mut dyn FnMut(&mut SsaCfg<'a>, u32, mlircontext::Type<'a>) -> ValueId, data: R, base: Gpr, offset: Lo12, c: Option<bool>) -> Fields<R> {
-        let mut f = Fields { offset, c, ..Fields::default() };
+    fn build<'a, R: Reg>(&self, ssa: &mut SsaCfg<'a>, read: &mut dyn FnMut(&mut SsaCfg<'a>, u32, mlircontext::Type<'a>) -> ValueId, data: R, base: Gpr, offset: Lo12) -> Fields<R> {
+        let mut f = Fields { offset, ..Fields::default() };
         if self.store {
             f.data = read(ssa, data.unit(), data.ty());
             f.rs1 = read(ssa, base.unit(), base.into());
@@ -126,34 +122,33 @@ impl Form {
             if !op.results().is_empty() {
                 return Err(());
             }
-            Ok(Fields { data, rs1, offset, c: rvc::c_from_attrs(op)?, ..Fields::default() })
+            Ok(Fields { data, rs1, offset, ..Fields::default() })
         } else {
             let &[rs1] = operands else { return Err(()) };
-            Ok(Fields { rs1, rd: reg_result(op.result_types())?, offset, c: rvc::c_from_attrs(op)?, ..Fields::default() })
+            Ok(Fields { rs1, rd: reg_result(op.result_types())?, offset, ..Fields::default() })
         }
     }
 
     pub(super) fn ir_parse<'a, R: Reg>(&self, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Fields<R>, ParseError> {
-        let IrParts { operands, symbol, pcrel, attrs, results, .. } = ir_parse(ssa, p, if self.store { 2 } else { 1 }, &["offset", "c"])?;
+        let IrParts { operands, symbol, pcrel, attrs, results, .. } = ir_parse(ssa, p, if self.store { 2 } else { 1 }, &["offset"])?;
         let Some(offset) = Lo12::from_ir(symbol, pcrel, attrs[0]) else {
             return p.err("应为 12 位有符号的 `offset`、一个符号或 `pcrel_lo(..)`");
         };
-        let c = rvc::c_from_ir(attrs[1]).or_else(|e| p.err(e))?;
         if self.store {
             if !results.is_empty() {
                 return p.err("存数没有结果");
             }
-            Ok(Fields { data: operands[0], rs1: operands[1], offset, c, ..Fields::default() })
+            Ok(Fields { data: operands[0], rs1: operands[1], offset, ..Fields::default() })
         } else {
             let Ok(rd) = reg_result(&results) else {
                 return p.err(format!("结果必须是 !{}", R::TYPE));
             };
-            Ok(Fields { rs1: operands[0], rd, offset, c, ..Fields::default() })
+            Ok(Fields { rs1: operands[0], rd, offset, ..Fields::default() })
         }
     }
 
     pub(super) fn ir_print<R: Reg>(&self, f: &Fields<R>, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let attrs: Vec<(&str, i64)> = f.offset.imm().map(|v| ("offset", v)).into_iter().chain(rvc::c_ir(f.c)).collect();
+        let attrs: Vec<(&str, i64)> = f.offset.imm().map(|v| ("offset", v)).into_iter().collect();
         if self.store {
             ir_print_lo(ssa, p, &[f.data, f.rs1], f.offset.ir_ref(), &[], &attrs, &[])
         } else {
@@ -163,23 +158,17 @@ impl Form {
 
     pub(super) fn asm_parse<'a, R: Reg>(&self, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Fields<R>, ParseError> {
         let m = p.word()?;
-        let (data, base, offset, c) = if let Some(r) = rvc::by_mnemonic(self.rvc, m) {
-            let o = r.asm_parse(p)?;
-            (R::phys(if self.store { o.rs2 } else { o.rd }), Gpr::x(o.rs1), Lo12::Imm(o.imm), Some(true))
-        } else {
-            if m != self.mnemonic {
-                return p.err(format!("不是 {}", self.mnemonic));
-            }
-            let r: R = asm_reg(p)?;
-            p.expect(",")?;
-            let offset = Lo12::asm_parse(ssa, p)?;
-            p.expect("(")?;
-            let base = asm_gpr(p)?;
-            p.expect(")")?;
-            p.end_line()?;
-            (r, base, offset, None)
-        };
-        let f = self.build(ssa, &mut |s, u, t| p.read_reg(s, u, t), data, base, offset, c);
+        if m != self.mnemonic {
+            return p.err(format!("不是 {}", self.mnemonic));
+        }
+        let data: R = asm_reg(p)?;
+        p.expect(",")?;
+        let offset = Lo12::asm_parse(ssa, p)?;
+        p.expect("(")?;
+        let base = asm_gpr(p)?;
+        p.expect(")")?;
+        p.end_line()?;
+        let f = self.build(ssa, &mut |s, u, t| p.read_reg(s, u, t), data, base, offset);
         if !self.store {
             p.def_reg(data.def_unit());
         }
@@ -187,38 +176,22 @@ impl Form {
     }
 
     pub(super) fn asm_print<R: Reg>(&self, f: &Fields<R>, ssa: &SsaCfg<'_>, pr: &AsmPrinter) -> Result<String, PrintError> {
-        if f.c == Some(true) {
-            let (data, base) = self.nums(f, ssa)?;
-            return rvc::asm_text(self.op, &self.cands(data as u8, base as u8, &f.offset));
-        }
         let base = gpr_of(ssa, f.rs1, self.op)?;
         let r: R = if self.store { reg_of(ssa, f.data, self.op)? } else { f.rd };
         Ok(format!("{} {}, {}({})", self.mnemonic, reg_name(r, self.op)?, f.offset.asm(ssa, pr)?, name(base, self.op)?))
     }
 
     pub(super) fn mc_parse<'a, R: Reg>(&self, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Fields<R>, ParseError> {
-        let word = p.peek_u64_le();
-        let (data, base, offset, got) = if rvc::is_compressed(word) {
-            if !rvc::has_c(p.features()) {
-                return p.err("压缩指令：方言没开 C 扩展");
-            }
-            let w = word as u16;
-            let Some((_, o)) = rvc::decode_any(self.rvc, w) else { return p.err(format!("不是 {} 的压缩编码", self.mnemonic)) };
-            p.advance(2);
-            (if self.store { o.rs2 } else { o.rd }, o.rs1, Lo12::Imm(o.imm), Some(w))
-        } else {
-            let Some(w) = p.peek_u32_le() else { return p.err("不足 4 字节") };
-            if w & MASK != self.bits() {
-                return p.err(format!("不是 {} 的编码", self.mnemonic));
-            }
-            p.advance(4);
-            let data = if self.store { (w >> 20) & 31 } else { (w >> 7) & 31 };
-            let imm = if self.store { imm_s(w) } else { imm_i(w) };
-            (data as u8, ((w >> 15) & 31) as u8, Lo12::Imm(imm), None)
-        };
-        let auto = if rvc::has_c(p.features()) { self.cands(data, base, &offset).iter().find_map(|(r, o)| r.encode(o)) } else { None };
+        let Some(w) = p.peek_u32_le() else { return p.err("不足 4 字节") };
+        if w & MASK != self.bits() {
+            return p.err(format!("不是 {} 的编码", self.mnemonic));
+        }
+        p.advance(4);
+        let data = if self.store { (w >> 20) & 31 } else { (w >> 7) & 31 };
+        let imm = if self.store { imm_s(w) } else { imm_i(w) };
+        let (data, base, offset) = (data as u8, ((w >> 15) & 31) as u8, Lo12::Imm(imm));
         let data = R::phys(data);
-        let f = self.build(ssa, &mut |s, u, t| p.read_reg(s, u, t), data, Gpr::x(base), offset, rvc::c_of(auto, got));
+        let f = self.build(ssa, &mut |s, u, t| p.read_reg(s, u, t), data, Gpr::x(base), offset);
         if !self.store {
             p.def_reg(data.def_unit());
         }
@@ -227,7 +200,7 @@ impl Form {
 
     pub(super) fn mc_print<R: Reg>(&self, f: &Fields<R>, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
         let (data, base) = self.nums(f, ssa)?;
-        if let Some(h) = rvc::choose(f.c, out.features(), self.op, &self.cands(data as u8, base as u8, &f.offset))? {
+        if let Some(h) = rvc::choose(out, &self.cands(data as u8, base as u8, &f.offset)) {
             out.u16_le(h);
             return Ok(());
         }

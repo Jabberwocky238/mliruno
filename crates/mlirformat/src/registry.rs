@@ -251,12 +251,6 @@ pub trait Dialect {
         None
     }
 
-    /// 本方言的机器码选项（各位的含义由方言自己定，如 riscv 的 C 扩展），读写机器码时经
-    /// [`McCursor::features`](crate::McCursor::features) / [`McOut::features`](crate::McOut::features) 交给 op。默认 0。
-    fn features(&self) -> u64 {
-        0
-    }
-
     /// 注册 op 类型 `T`（重复注册覆盖原项，汇编 / 机器码登记一并清掉）。
     ///
     /// # Panics
@@ -413,8 +407,6 @@ struct Machine {
     mnemonics: HashMap<&'static str, SmallVec<[u32; 4]>>,
     decoder: Decoder,
     fixups: Option<Box<dyn Fixups>>,
-    /// [`Dialect::features`]
-    features: u64,
 }
 
 impl core::fmt::Debug for dyn Fixups {
@@ -454,7 +446,6 @@ impl Dialects {
         if fixups.is_some() {
             machine.fixups = fixups;
         }
-        machine.features = d.features();
         for entry in table.entries {
             let name = alloc::format!("{}.{}", D::NAMESPACE, entry.ir.name());
             let kind = self.kinds.len() as u32;
@@ -531,9 +522,9 @@ impl Dialects {
         self.machines.get(ns)?.fixups.as_deref()
     }
 
-    /// 方言 `ns` 的机器码选项（[`Dialect::features`]；没有这个方言时为 0）
-    pub fn features(&self, ns: &str) -> u64 {
-        self.machines.get(ns).map_or(0, |m| m.features)
+    /// 完整名为 `name` 的 op 已注册（扩展是否启用就看它的 op 有没有注册）
+    pub fn has_op(&self, name: &str) -> bool {
+        self.by_name.contains_key(name)
     }
 
     /// 方言 `ns` 中助记符 `m` 的候选 op（注册次序）

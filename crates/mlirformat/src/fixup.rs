@@ -54,7 +54,7 @@ pub trait Fixups: Send + Sync {
 
 /// 机器码输出：字节 + fixup。op 的 [`MCPrint`](crate::MCPrint) 往里写一条指令。
 #[derive(Debug, Default)]
-pub struct McOut {
+pub struct McOut<'d> {
     bytes: Vec<u8>,
     fixups: Vec<Fixup>,
     /// 当前指令的开头与 op
@@ -62,25 +62,26 @@ pub struct McOut {
     op: Option<OpId>,
     /// 当前指令声明的落空目标
     falls_to: Option<BlockId>,
-    /// 当前指令所属方言的机器码选项
-    features: u64,
+    /// 编码所用的方言集合：op 据此查别的 op 是否注册（如 riscv 的压缩形式）
+    dialects: Option<&'d crate::Dialects>,
     /// 各 op 的开头（整段编码时登记，换算 [`Target::Op`] 用）
     starts: Vec<(OpId, usize)>,
 }
 
-impl McOut {
+impl<'d> McOut<'d> {
+    /// 不知道方言集合：[`McOut::has_op`] 一律为 `false`
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// 单条编码用：机器码选项为 `features`（[`Dialect::features`](crate::Dialect::features)）
-    pub fn with_features(features: u64) -> Self {
-        Self { features, ..Self::default() }
+    /// 按方言集合 `ds` 编码
+    pub fn with_dialects(ds: &'d crate::Dialects) -> Self {
+        Self { dialects: Some(ds), ..Self::default() }
     }
 
-    /// 当前指令所属方言的机器码选项
-    pub fn features(&self) -> u64 {
-        self.features
+    /// 完整名为 `name` 的 op 已注册（扩展是否启用就看它的 op 有没有注册）
+    pub fn has_op(&self, name: &str) -> bool {
+        self.dialects.is_some_and(|d| d.has_op(name))
     }
 
     /// 写字节
@@ -122,13 +123,12 @@ impl McOut {
         (self.bytes, self.fixups)
     }
 
-    /// 开始编一条指令（op `op`，所属方言的机器码选项 `features`）
-    pub(crate) fn begin(&mut self, op: OpId, features: u64) {
+    /// 开始编一条指令（op `op`）
+    pub(crate) fn begin(&mut self, op: OpId) {
         self.insn = self.bytes.len();
         self.op = Some(op);
         self.starts.push((op, self.insn));
         self.falls_to = None;
-        self.features = features;
     }
 
     /// 一条指令编完：补上本条 fixup 的指令长度，交回它声明的落空目标

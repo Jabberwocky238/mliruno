@@ -20,21 +20,19 @@ pub struct Flw {
     pub rd: Fpr,
     /// 12 位有符号偏移，或 `%lo(..)` 符号
     pub offset: Lo12,
-    /// 压缩编码：`None` 随方言（开了 C 且编得出就压），`Some(false)` 不压，`Some(true)` 必须压（汇编写成 `c.` 形式）
-    pub c: Option<bool>,
 }
 
 const FORM: Form = Form { op: "riscv.flw", mnemonic: "flw", funct3: 2, store: false, fp: true, rvc: &[] };
 
 impl From<Fields<Fpr>> for Flw {
     fn from(f: Fields<Fpr>) -> Self {
-        Self { rs1: f.rs1, rd: f.rd, offset: f.offset, c: f.c }
+        Self { rs1: f.rs1, rd: f.rd, offset: f.offset }
     }
 }
 
 impl Flw {
     fn fields(&self) -> Fields<Fpr> {
-        Fields { rs1: self.rs1, rd: self.rd, offset: self.offset.clone(), c: self.c, ..Fields::default() }
+        Fields { rs1: self.rs1, rd: self.rd, offset: self.offset.clone(), ..Fields::default() }
     }
 }
 

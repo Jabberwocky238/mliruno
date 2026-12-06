@@ -37,8 +37,6 @@ pub(super) struct Form {
 pub(super) struct Fields {
     pub(super) pred: u8,
     pub(super) succ: u8,
-    /// 压缩编码：`None` 随方言，`Some(false)` 不压，`Some(true)` 必须压
-    pub(super) c: Option<bool>,
 }
 
 /// `iorw` 的字母，从高位到低位
@@ -84,8 +82,7 @@ impl Form {
     }
 
     pub(super) fn state<'a>(&self, f: &Fields) -> OperationState<'a> {
-        let mut attrs = if self.fence { alloc::vec![int("pred", f.pred.into()), int("succ", f.succ.into())] } else { Vec::new() };
-        attrs.extend(rvc::c_attr(f.c));
+        let attrs = if self.fence { alloc::vec![int("pred", f.pred.into()), int("succ", f.succ.into())] } else { Vec::new() };
         OperationState { attrs, ..OperationState::default() }
     }
 
@@ -93,43 +90,36 @@ impl Form {
         if &**op.name() != self.op || !op.operands().is_empty() || !op.results().is_empty() {
             return Err(());
         }
-        let c = rvc::c_from_attrs(op)?;
         if !self.fence {
-            return Ok(Fields { c, ..Fields::default() });
+            return Ok(Fields::default());
         }
         let get = |k| u8::try_from(int_attr(op, k)?).ok().filter(|v| *v < 16).ok_or(());
-        Ok(Fields { pred: get("pred")?, succ: get("succ")?, c })
+        Ok(Fields { pred: get("pred")?, succ: get("succ")? })
     }
 
     pub(super) fn ir_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Fields, ParseError> {
-        let names: &[&str] = if self.fence { &["pred", "succ", "c"] } else { &["c"] };
+        let names: &[&str] = if self.fence { &["pred", "succ"] } else { &[] };
         let IrParts { attrs, results, .. } = ir_parse(ssa, p, 0, names)?;
         if !results.is_empty() {
             return p.err("没有结果");
         }
-        let c = rvc::c_from_ir(attrs[names.len() - 1]).or_else(|e| p.err(e))?;
         if !self.fence {
-            return Ok(Fields { c, ..Fields::default() });
+            return Ok(Fields::default());
         }
         let get = |v: Option<i64>| v.and_then(|v| u8::try_from(v).ok()).filter(|v| *v < 16);
         match (get(attrs[0]), get(attrs[1])) {
-            (Some(pred), Some(succ)) => Ok(Fields { pred, succ, c }),
+            (Some(pred), Some(succ)) => Ok(Fields { pred, succ }),
             _ => p.err("应为 `pred`、`succ`（0..16）"),
         }
     }
 
     pub(super) fn ir_print(&self, f: &Fields, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let mut attrs: Vec<(&str, i64)> = if self.fence { alloc::vec![("pred", f.pred.into()), ("succ", f.succ.into())] } else { Vec::new() };
-        attrs.extend(rvc::c_ir(f.c));
+        let attrs: Vec<(&str, i64)> = if self.fence { alloc::vec![("pred", f.pred.into()), ("succ", f.succ.into())] } else { Vec::new() };
         ir_print(ssa, p, &[], None, &attrs, &[])
     }
 
     pub(super) fn asm_parse(&self, p: &mut AsmCursor<'_>) -> Result<Fields, ParseError> {
         let m = p.word()?;
-        if let Some(r) = rvc::by_mnemonic(self.rvc, m) {
-            r.asm_parse(p)?;
-            return Ok(Fields { c: Some(true), ..Fields::default() });
-        }
         if m != self.mnemonic {
             return p.err(format!("不是 {}", self.mnemonic));
         }
@@ -138,7 +128,7 @@ impl Form {
             p.ws();
             let save = p.pos();
             if p.end_line().is_ok() {
-                f = Fields { pred: 15, succ: 15, c: None };
+                f = Fields { pred: 15, succ: 15 };
             } else {
                 p.reset(save);
                 f.pred = parse_set(p)?;
@@ -151,9 +141,6 @@ impl Form {
     }
 
     pub(super) fn asm_print(&self, f: &Fields) -> Result<String, PrintError> {
-        if f.c == Some(true) {
-            return rvc::asm_text(self.op, &self.cands());
-        }
         Ok(if self.fence && (f.pred, f.succ) != (15, 15) {
             format!("{} {}, {}", self.mnemonic, set_name(f.pred), set_name(f.succ))
         } else {
@@ -162,33 +149,19 @@ impl Form {
     }
 
     pub(super) fn mc_parse(&self, p: &mut McCursor<'_>) -> Result<Fields, ParseError> {
-        let word = p.peek_u64_le();
-        let auto = if rvc::has_c(p.features()) { self.cands().iter().find_map(|(r, o)| r.encode(o)) } else { None };
-        if rvc::is_compressed(word) {
-            if !rvc::has_c(p.features()) {
-                return p.err("压缩指令：方言没开 C 扩展");
-            }
-            let w = word as u16;
-            if rvc::decode_any(self.rvc, w).is_none() {
-                return p.err(format!("不是 {} 的压缩编码", self.mnemonic));
-            }
-            p.advance(2);
-            return Ok(Fields { c: rvc::c_of(auto, Some(w)), ..Fields::default() });
-        }
         let Some(w) = p.peek_u32_le() else { return p.err("不足 4 字节") };
         if w & self.mask() != self.bits {
             return p.err(format!("不是 {} 的编码", self.mnemonic));
         }
         p.advance(4);
-        let c = rvc::c_of(auto, None);
-        Ok(if self.fence { Fields { pred: ((w >> 24) & 15) as u8, succ: ((w >> 20) & 15) as u8, c } } else { Fields { c, ..Fields::default() } })
+        Ok(if self.fence { Fields { pred: ((w >> 24) & 15) as u8, succ: ((w >> 20) & 15) as u8 } } else { Fields::default() })
     }
 
     pub(super) fn mc_print(&self, f: &Fields, out: &mut McOut) -> Result<(), PrintError> {
         if f.pred > 15 || f.succ > 15 {
             return Err(PrintError::new(format!("{}: pred / succ 超出 4 位", self.op)));
         }
-        match rvc::choose(f.c, out.features(), self.op, &self.cands())? {
+        match rvc::choose(out, &self.cands()) {
             Some(h) => out.u16_le(h),
             None => out.u32_le(self.bits | u32::from(f.pred) << 24 | u32::from(f.succ) << 20),
         }

@@ -20,8 +20,6 @@ pub struct Jr {
     pub rs1: ValueId,
     /// 12 位有符号偏移，或 `%lo(..)` 符号
     pub offset: Lo12,
-    /// 压缩编码：`None` 随方言（开了 C 且编得出就压），`Some(false)` 不压，`Some(true)` 必须压（汇编写成 `c.` 形式）
-    pub c: Option<bool>,
     /// 隐式读（返回值、调用参数，同 LLVM MIR 的 `implicit $x10`）；汇编不打印
     pub implicit_uses: Vec<ValueId>,
     /// 隐式写（物理寄存器：调用返回值、调用破坏的寄存器）；汇编不打印
@@ -32,13 +30,13 @@ const FORM: Form = Form { op: "riscv.jr", kind: Kind::Jr, rvc: &[Rvc::Jr] };
 
 impl From<Fields> for Jr {
     fn from(f: Fields) -> Self {
-        Self { rs1: f.rs1, offset: f.offset, c: f.c, implicit_uses: f.implicit_uses, implicit_defs: f.implicit_defs }
+        Self { rs1: f.rs1, offset: f.offset, implicit_uses: f.implicit_uses, implicit_defs: f.implicit_defs }
     }
 }
 
 impl Jr {
     fn fields(&self) -> Fields {
-        Fields { rs1: self.rs1, offset: self.offset.clone(), c: self.c, implicit_uses: self.implicit_uses.clone(), implicit_defs: self.implicit_defs.clone(), ..Fields::default() }
+        Fields { rs1: self.rs1, offset: self.offset.clone(), implicit_uses: self.implicit_uses.clone(), implicit_defs: self.implicit_defs.clone(), ..Fields::default() }
     }
 }
 
@@ -74,7 +72,7 @@ impl IRPrint for Jr {
 }
 
 impl<'a> AsmParse<'a> for Jr {
-    const MNEMONICS: &'static [&'static str] = &["jr", "ret", "jalr", "c.jr"];
+    const MNEMONICS: &'static [&'static str] = &["jr", "ret", "jalr"];
 
     fn asm_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
         FORM.asm_parse(ssa, p).map(Self::from)
@@ -88,7 +86,7 @@ impl AsmPrint for Jr {
 }
 
 impl<'a> MCParse<'a> for Jr {
-    const MATCH: &'static [(u64, u64)] = &[FORM.patterns()[0], Rvc::Jr.pattern()];
+    const MATCH: &'static [(u64, u64)] = &[FORM.patterns()[0]];
 
     fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
         FORM.mc_parse(ssa, p).map(Self::from)
@@ -126,9 +124,8 @@ mod tests {
     #[test]
     fn compressed() {
         check_rvc::<Jr>(&[
-            ("jr a0", &[0x02, 0x85], "jr a0"),
-            ("ret", &[0x82, 0x80], "ret"),
-            ("c.jr a1", &[0x82, 0x85], "jr a1"),
+            ("jr a0", &[0x02, 0x85]),
+            ("ret", &[0x82, 0x80]),
         ]);
     }
 }

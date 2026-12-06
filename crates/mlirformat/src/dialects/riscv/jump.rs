@@ -7,7 +7,7 @@
 //! c.beqz 110 imm[8|4:3] rs1' imm[7:6|2:1|5] 01                     16 位，±256B，与 0 比较，fixup `rvc_branch`（c.bnez：111）
 //! ```
 //!
-//! - 压缩跳转射程不同，是单独的 op（同 x86 的 rel8 / rel32，SPEC 6.9），只在方言开了 C 扩展时编得出 / 读得进；
+//! - 压缩跳转射程不同，是单独的 op（同 x86 的 rel8 / rel32，SPEC 6.9），注册了（`Riscv::register_c`）才读得进；
 //!   `c_bcond` 只有一个源（与 0 比较），`cond` 为 0（eq）或 1（ne）。
 //!
 //! - 目标块一律经 fixup（SPEC 6.9）：字段先填 0，[`RiscvFixups`](super::fixups::RiscvFixups) 在布局后回填。
@@ -333,9 +333,6 @@ impl Form {
             if u32::from(w) & mask != bits || p.peek_bytes().len() < 2 {
                 return p.err(format!("不是 {} 的编码", self.op));
             }
-            if !rvc::has_c(p.features()) {
-                return p.err("压缩指令：方言没开 C 扩展");
-            }
             p.advance(2);
             let mut f = Fields::default();
             let off = if self.kind == Kind::CJ {
@@ -385,9 +382,6 @@ impl Form {
                 return Ok(());
             }
             Kind::CJ | Kind::CBcond => {
-                if !rvc::has_c(out.features()) {
-                    return Err(PrintError::new(format!("{}: 方言没开 C 扩展", self.op)));
-                }
                 let mut h = bits as u16;
                 if self.kind == Kind::CBcond {
                     if f.cond > 1 {

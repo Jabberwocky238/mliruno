@@ -21,21 +21,19 @@ pub struct Addiw {
     pub rd: Gpr,
     /// 12 位有符号立即数，或 `%lo(..)` 符号
     pub imm: Lo12,
-    /// 压缩编码：`None` 随方言（开了 C 且编得出就压），`Some(false)` 不压，`Some(true)` 必须压（汇编写成 `c.` 形式）
-    pub c: Option<bool>,
 }
 
 const FORM: Form = Form { op: "riscv.addiw", mnemonic: "addiw", aliases: &[Alias::Imm("sext.w", 0)], funct3: 0, word: true, rvc: &[Rvc::Addiw] };
 
 impl From<Fields> for Addiw {
     fn from(f: Fields) -> Self {
-        Self { rs1: f.rs1, rd: f.rd, imm: f.imm, c: f.c }
+        Self { rs1: f.rs1, rd: f.rd, imm: f.imm }
     }
 }
 
 impl Addiw {
     fn fields(&self) -> Fields {
-        Fields { rs1: self.rs1, rd: self.rd, imm: self.imm.clone(), c: self.c }
+        Fields { rs1: self.rs1, rd: self.rd, imm: self.imm.clone() }
     }
 }
 
@@ -69,7 +67,7 @@ impl IRPrint for Addiw {
 }
 
 impl<'a> AsmParse<'a> for Addiw {
-    const MNEMONICS: &'static [&'static str] = &["addiw", "sext.w", "c.addiw"];
+    const MNEMONICS: &'static [&'static str] = &["addiw", "sext.w"];
 
     fn asm_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
         FORM.asm_parse(ssa, p).map(Self::from)
@@ -83,7 +81,7 @@ impl AsmPrint for Addiw {
 }
 
 impl<'a> MCParse<'a> for Addiw {
-    const MATCH: &'static [(u64, u64)] = &[FORM.pattern(), Rvc::Addiw.pattern()];
+    const MATCH: &'static [(u64, u64)] = &[FORM.pattern()];
 
     fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
         FORM.mc_parse(ssa, p).map(Self::from)
@@ -119,11 +117,10 @@ mod tests {
     #[test]
     fn compressed() {
         check_rvc::<Addiw>(&[
-            ("addiw a0, a0, 1", &[0x05, 0x25], "addiw a0, a0, 1"),
-            ("addiw a0, a0, 0", &[0x01, 0x25], "sext.w a0, a0"),
-            ("addiw a0, a1, 0", &[0x1B, 0x85, 0x05, 0x00], "sext.w a0, a1"),
-            ("addiw a0, a1, 3", &[0x1B, 0x85, 0x35, 0x00], "addiw a0, a1, 3"),
-            ("c.addiw a0, -1", &[0x7D, 0x35], "addiw a0, a0, -1"),
+            ("addiw a0, a0, 1", &[0x05, 0x25]),
+            ("addiw a0, a0, 0", &[0x01, 0x25]),
+            ("addiw a0, a1, 0", &[0x1B, 0x85, 0x05, 0x00]),
+            ("addiw a0, a1, 3", &[0x1B, 0x85, 0x35, 0x00]),
         ]);
     }
 }
