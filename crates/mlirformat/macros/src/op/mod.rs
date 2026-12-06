@@ -1,7 +1,7 @@
 //! `#[mlir::op]`：组装 op 宏。
 //!
 //! 本文件负责宏参数、结构体字段的建模、`TryFrom<&Operation>`、`Op`（含 `state()`）与 `result_names`；
-//! 三段格式分别交给 [`format`]（IR 文字 → IRParse/IRPrint）、[`asmfmt`]（汇编）、[`mc`]（机器码），不写就不生成。
+//! 三段格式分别交给 [`format`]（IR 文字 → IRParse/IRPrint）、[`asmfmt`]（汇编）、[`mc`]（`mcfmt`，机器码），不写就不生成。
 
 mod asmfmt;
 mod format;
@@ -13,12 +13,12 @@ use syn::parse::{Parse, ParseStream, Parser};
 use syn::punctuated::Punctuated;
 use syn::{Error, Fields, Ident, ItemStruct, LitStr, Meta, Token, Type};
 
-/// 宏参数：`#[mlir::op("ns.name", format = "..", asmfmt = "..", mc = "..", results(..), traits(..), ..)]`
+/// 宏参数：`#[mlir::op("ns.name", format = "..", asmfmt = "..", mcfmt = "..", results(..), traits(..), ..)]`
 pub struct Args {
     name: LitStr,
     format: Option<LitStr>,
     asmfmt: Option<LitStr>,
-    mc: Option<LitStr>,
+    mcfmt: Option<LitStr>,
     results: Vec<Ident>,
     traits: Vec<Ident>,
     default_dialect: Option<LitStr>,
@@ -30,7 +30,7 @@ pub struct Args {
 
 impl Parse for Args {
     fn parse(input: ParseStream) -> syn::Result<Self> {
-        let mut a = Self { name: input.parse()?, format: None, asmfmt: None, mc: None, results: Vec::new(), traits: Vec::new(), default_dialect: None, asm_name: None, asm_names: None, generic_only: false };
+        let mut a = Self { name: input.parse()?, format: None, asmfmt: None, mcfmt: None, results: Vec::new(), traits: Vec::new(), default_dialect: None, asm_name: None, asm_names: None, generic_only: false };
         while input.parse::<Option<Token![,]>>()?.is_some() && !input.is_empty() {
             let key: Ident = input.parse()?;
             let lit = |input: ParseStream| -> syn::Result<LitStr> {
@@ -40,7 +40,7 @@ impl Parse for Args {
             match key.to_string().as_str() {
                 "format" => a.format = Some(lit(input)?),
                 "asmfmt" => a.asmfmt = Some(lit(input)?),
-                "mc" => a.mc = Some(lit(input)?),
+                "mcfmt" => a.mcfmt = Some(lit(input)?),
                 "default_dialect" => a.default_dialect = Some(lit(input)?),
                 "asm_name" => a.asm_name = Some(lit(input)?),
                 "generic_only" => a.generic_only = true,
@@ -54,7 +54,7 @@ impl Parse for Args {
                     let list: Vec<Ident> = Punctuated::<Ident, Token![,]>::parse_terminated(&c)?.into_iter().collect();
                     if key == "results" { a.results = list } else { a.traits = list }
                 }
-                _ => return Err(Error::new(key.span(), "expected `format`, `asmfmt`, `mc`, `results(..)`, `traits(..)`, `default_dialect`, `asm_name`, `asm_names` or `generic_only`")),
+                _ => return Err(Error::new(key.span(), "expected `format`, `asmfmt`, `mcfmt`, `results(..)`, `traits(..)`, `default_dialect`, `asm_name`, `asm_names` or `generic_only`")),
             }
         }
         Ok(a)
@@ -101,8 +101,9 @@ pub enum Infer {
 /// 字段的角色
 #[derive(Clone)]
 pub enum Role {
-    /// operand：`#[slot(T)]`，`T` 是决定它类型的类型变量
-    Operand { var: Ident },
+    /// operand：`#[slot(T)]`，`T` 是决定它类型的类型变量字段；`T` 不是字段时是寄存器类型（SPEC 6.8.1），
+    /// `#[slot]`（`None`）类型任意。后两种没有类型变量，`type($x)` 直接读写值的类型
+    Operand { var: Option<Ident> },
     /// 结果类型（列在 `results(..)` 中）
     Result { infer: Option<Infer> },
     /// 只在 custom 形式里出现的类型变量（operand 的类型）；`TryFrom` 得到的是默认值
@@ -121,6 +122,8 @@ pub struct Field {
     pub ty: Type,
     pub role: Role,
     pub arity: Arity,
+    /// 寄存器类型的结果（字段类型不是 `Type`，经 `mlirformat::Reg` 与 `Type` 互转）
+    pub reg: bool,
 }
 
 /// op 的全部静态信息，交给各段格式的生成器
@@ -147,7 +150,7 @@ impl Schema {
 
     /// 类型变量 `var` 的 operand 字段
     pub fn operands_of(&self, var: &Ident) -> Vec<&Field> {
-        self.fields.iter().filter(|f| matches!(&f.role, Role::Operand { var: v } if v == var)).collect()
+        self.fields.iter().filter(|f| matches!(&f.role, Role::Operand { var: Some(v) } if v == var)).collect()
     }
 
     pub fn props(&self) -> impl Iterator<Item = &Field> {
@@ -267,7 +270,7 @@ fn field_of(f: &syn::Field, results: &[Ident], fixed: &mut Vec<(Ident, Infer)>) 
             name = n;
         }
         let r = match marker {
-            "slot" => Role::Operand { var: var.ok_or_else(|| Error::new_spanned(a, "`#[slot(T)]` 需要类型变量"))? },
+            "slot" => Role::Operand { var },
             "dtype" => Role::Result { infer },
             "attr" => Role::Prop { name: name.clone(), dialect, default, int, symbol, dense },
             "region" => Role::Region,
@@ -303,7 +306,11 @@ fn field_of(f: &syn::Field, results: &[Ident], fixed: &mut Vec<(Ident, Infer)>) 
     };
     // 属性字段的个数由它自己的 PropValue 决定，不按 Option / Vec 拆
     let arity = if matches!(role, Role::Prop { .. }) { Arity::One } else { arity };
-    Ok(Field { ident, name, ty: f.ty.clone(), role, arity })
+    let reg = matches!(role, Role::Result { .. }) && last_segment(inner).as_deref() != Some("Type");
+    if reg && arity != Arity::One {
+        return Err(Error::new_spanned(&ident, "寄存器类型的结果只能是单个"));
+    }
+    Ok(Field { ident, name, ty: f.ty.clone(), role, arity, reg })
 }
 
 pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> {
@@ -345,11 +352,15 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
         (None, true) => generic_only(&schema),
         (None, false) => quote!(),
     };
+    let ties = match &args.mcfmt {
+        Some(f) => mc::ties(f)?,
+        None => Vec::new(),
+    };
     let asm = match &args.asmfmt {
-        Some(f) => asmfmt::expand(&schema, f)?,
+        Some(f) => asmfmt::expand(&schema, f, &ties)?,
         None => quote!(),
     };
-    let mc = match &args.mc {
+    let mc = match &args.mcfmt {
         Some(f) => mc::expand(&schema, f)?,
         None => quote!(),
     };
@@ -380,8 +391,9 @@ fn try_from(s: &Schema) -> syn::Result<TokenStream> {
             .iter()
             .enumerate()
             .map(|(k, f)| {
-                let id = &f.ident;
+                let (id, ty) = (&f.ident, &f.ty);
                 let take = match (kind, f.arity) {
+                    ("results", Arity::One) if f.reg => quote!(<#ty as ::mlirformat::Reg>::from_type(&#list[#ranges[#k].0])?),
                     ("results", Arity::One) => quote!(::mlircontext::IntoStatic::into_static(#list[#ranges[#k].0].clone())),
                     ("results", Arity::Optional) => quote!((#ranges[#k].0..#ranges[#k].1).next().map(|i| ::mlircontext::IntoStatic::into_static(#list[i].clone()))),
                     ("results", Arity::Variadic) => quote!(#list[#ranges[#k].0..#ranges[#k].1].iter().map(|t| ::mlircontext::IntoStatic::into_static(t.clone())).collect()),
@@ -472,6 +484,7 @@ fn op_impl(s: &Schema, args: &Args, dialect: &str, short: &str) -> TokenStream {
             ("regions", Arity::One) => quote!(s.regions.push(1);),
             ("regions", Arity::Optional) => quote!(s.regions.push(self.#id.is_some() as u32);),
             ("regions", Arity::Variadic) => quote!(s.regions.push(self.#id.len() as u32);),
+            ("results", Arity::One) if f.reg => quote!(s.results.push(::std::vec![::mlirformat::Reg::to_type(self.#id)]);),
             (_, Arity::One) => quote!(s.#field.push(::std::vec![::core::clone::Clone::clone(&self.#id)]);),
             (_, Arity::Optional) => quote!(s.#field.push(self.#id.iter().cloned().collect());),
             (_, Arity::Variadic) => quote!(s.#field.push(self.#id.iter().cloned().collect());),

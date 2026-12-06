@@ -734,6 +734,35 @@ impl Gen<'_> {
 
     /// `type($x)`：读到的类型放进 `x` 的类型变量（operand）或 `x` 本身（结果 / 类型变量）
     fn parse_type(&self, f: &Field) -> syn::Result<TokenStream> {
+        // 没有类型变量的 operand（`#[slot]` / `#[slot(寄存器类型)]`，SPEC 6.8.1）：读到的类型直接给值
+        if let Role::Operand { var } = &f.role
+            && var.as_ref().is_none_or(|v| self.s.by_ident(v).is_none())
+        {
+            let oid = &f.ident;
+            return Ok(match f.arity {
+                Arity::One => quote!({ let t = p.ty()?; p.typed(ssa, __op.#oid, t); }),
+                Arity::Optional => quote!(if let ::core::option::Option::Some(v) = __op.#oid { let t = p.ty()?; p.typed(ssa, v, t); }),
+                Arity::Variadic => quote! {
+                    for k in 0..__op.#oid.len() {
+                        if k > 0 {
+                            p.expect(",")?;
+                        }
+                        let t = p.ty()?;
+                        p.typed(ssa, __op.#oid[k], t);
+                    }
+                },
+            });
+        }
+        // 寄存器类型的结果：经 `Reg` 就地转换
+        if f.reg {
+            let (id, ty, msg) = (&f.ident, &f.ty, format!("`${}` 的类型不是寄存器", f.name));
+            return Ok(quote! {
+                __op.#id = match <#ty as ::mlirformat::Reg>::from_type(&p.ty()?) {
+                    ::core::result::Result::Ok(r) => r,
+                    ::core::result::Result::Err(()) => return p.err(#msg),
+                };
+            });
+        }
         let target = self.type_target(f)?;
         let id = &target.ident;
         // 变长 operand 共用一个类型变量：文本里每个 operand 各写一次类型，按个数读，取第一个
@@ -786,7 +815,8 @@ impl Gen<'_> {
     /// 类型的去处：operand 的类型变量字段，或结果 / 类型变量字段本身
     fn type_target<'f>(&'f self, f: &'f Field) -> syn::Result<&'f Field> {
         match &f.role {
-            Role::Operand { var } => self.s.by_ident(var).ok_or_else(|| (self.err)(format!("`#[slot({var})]`: 没有字段 `{var}`"))),
+            Role::Operand { var: Some(var) } => self.s.by_ident(var).ok_or_else(|| (self.err)(format!("`#[slot({var})]`: 没有字段 `{var}`"))),
+            Role::Operand { var: None } => Err((self.err)(format!("`${}` 的类型只能用 `type(${})` 单独读写", f.name, f.name))),
             Role::Result { .. } | Role::TypeVar => Ok(f),
             _ => Err((self.err)(format!("`type(${})`: 不是 operand 或类型", f.name))),
         }
@@ -913,7 +943,7 @@ impl Gen<'_> {
     fn typed(&self) -> TokenStream {
         let mut out = TokenStream::new();
         for f in &self.s.fields {
-            let Role::Operand { var } = &f.role else { continue };
+            let Role::Operand { var: Some(var) } = &f.role else { continue };
             let Some(v) = self.s.by_ident(var) else { continue };
             let (id, vid) = (&f.ident, &v.ident);
             out.extend(match (f.arity, v.arity) {
@@ -1246,6 +1276,7 @@ impl Gen<'_> {
         Ok(match (&f.role, f.arity) {
             (Role::Operand { .. }, Arity::One) => quote!(::std::vec![::core::clone::Clone::clone(ssa.value_type(self.#id))]),
             (Role::Operand { .. }, _) => quote!(self.#id.iter().map(|v| ::core::clone::Clone::clone(ssa.value_type(*v))).collect::<::std::vec::Vec<_>>()),
+            (Role::Result { .. }, Arity::One) if f.reg => quote!(::std::vec![::mlirformat::Reg::to_type(self.#id)]),
             (Role::Result { .. }, Arity::One) => quote!(::std::vec![::core::clone::Clone::clone(&self.#id)]),
             (Role::Result { .. }, _) => quote!(self.#id.iter().cloned().collect::<::std::vec::Vec<_>>()),
             // 只在 custom 形式里出现的类型变量：取用它的第一个 operand 的类型

@@ -11,6 +11,8 @@ use alloc::vec;
 
 use mlircontext::{Attribute, Extended, Str, Type, TypeTrait};
 
+use crate::{McBits, Reg};
+
 /// 零寄存器的单元（读到时作为常量 0 的 live-in）
 pub(super) const ZR_UNIT: u32 = 32;
 /// 条件标志 NZCV 的单元
@@ -457,6 +459,177 @@ impl From<Nzcv> for Type<'_> {
             body: None,
             params: vec![],
         }))
+    }
+}
+
+/// 通用寄存器，编号 31 为栈指针 `sp` / `wsp`（SPEC 6.8.1：编号 31 的含义放在类型上）。
+/// 值的类型与 [`Gpr`] 相同（`!aarch64.x<31>`），区别只在汇编名与寄存器单元。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct GprSp {
+    /// `true`：64 位 `x` / `sp`；`false`：32 位 `w` / `wsp`
+    pub wide: bool,
+    /// 物理编号 0..=31（31 为 SP）；`None`：虚拟寄存器
+    pub num: Option<u8>,
+}
+
+impl From<GprSp> for Gpr {
+    fn from(r: GprSp) -> Self {
+        Self { wide: r.wide, num: r.num }
+    }
+}
+
+impl From<Gpr> for GprSp {
+    fn from(r: Gpr) -> Self {
+        Self { wide: r.wide, num: r.num }
+    }
+}
+
+impl Reg for Gpr {
+    fn from_type(t: &Type<'_>) -> Result<Self, ()> {
+        Self::try_from(t)
+    }
+
+    fn to_type(self) -> Type<'static> {
+        self.into()
+    }
+
+    fn asm_name(&self) -> Option<String> {
+        Gpr::asm_name(self, R31::Zr)
+    }
+
+    fn from_asm(s: &str) -> Option<Self> {
+        Gpr::from_asm(s, R31::Zr)
+    }
+
+    fn num(&self) -> Option<u32> {
+        self.num.map(u32::from)
+    }
+
+    fn with_num(self, n: u32) -> Option<Self> {
+        (n <= 31).then_some(Self { num: Some(n as u8), ..self })
+    }
+
+    fn unit(&self) -> u32 {
+        Gpr::unit(self, R31::Zr)
+    }
+
+    fn def_unit(&self) -> Option<u32> {
+        Gpr::def_unit(self, R31::Zr)
+    }
+}
+
+impl Reg for GprSp {
+    fn from_type(t: &Type<'_>) -> Result<Self, ()> {
+        Gpr::try_from(t).map(Self::from)
+    }
+
+    fn to_type(self) -> Type<'static> {
+        Gpr::from(self).into()
+    }
+
+    fn asm_name(&self) -> Option<String> {
+        Gpr::from(*self).asm_name(R31::Sp)
+    }
+
+    fn from_asm(s: &str) -> Option<Self> {
+        Gpr::from_asm(s, R31::Sp).map(Self::from)
+    }
+
+    fn num(&self) -> Option<u32> {
+        self.num.map(u32::from)
+    }
+
+    fn with_num(self, n: u32) -> Option<Self> {
+        (n <= 31).then_some(Self { num: Some(n as u8), ..self })
+    }
+
+    fn unit(&self) -> u32 {
+        Gpr::from(*self).unit(R31::Sp)
+    }
+
+    fn def_unit(&self) -> Option<u32> {
+        Gpr::from(*self).def_unit(R31::Sp)
+    }
+}
+
+impl Reg for Fpr {
+    fn from_type(t: &Type<'_>) -> Result<Self, ()> {
+        Self::try_from(t)
+    }
+
+    fn to_type(self) -> Type<'static> {
+        self.into()
+    }
+
+    fn asm_name(&self) -> Option<String> {
+        Fpr::asm_name(self)
+    }
+
+    fn from_asm(s: &str) -> Option<Self> {
+        Fpr::from_asm(s)
+    }
+
+    fn num(&self) -> Option<u32> {
+        self.num.map(u32::from)
+    }
+
+    fn with_num(self, n: u32) -> Option<Self> {
+        (n <= 31).then_some(Self { num: Some(n as u8), ..self })
+    }
+
+    fn unit(&self) -> u32 {
+        Fpr::unit(self)
+    }
+
+    fn def_unit(&self) -> Option<u32> {
+        Some(Fpr::unit(self))
+    }
+}
+
+/// 标量浮点指令的 ftype 字段（`s` 00，`d` 01，`h` 11）
+impl McBits for FpSize {
+    const SIGNED: bool = false;
+
+    fn to_bits(&self) -> Option<i64> {
+        self.ftype().map(i64::from)
+    }
+
+    fn from_bits(v: i64) -> Self {
+        Self::from_ftype(v as u32).unwrap_or(Self::B)
+    }
+}
+
+impl Reg for Nzcv {
+    fn from_type(t: &Type<'_>) -> Result<Self, ()> {
+        Self::try_from(t)
+    }
+
+    fn to_type(self) -> Type<'static> {
+        self.into()
+    }
+
+    fn asm_name(&self) -> Option<String> {
+        None
+    }
+
+    fn from_asm(_: &str) -> Option<Self> {
+        None
+    }
+
+    fn num(&self) -> Option<u32> {
+        None
+    }
+
+    fn with_num(self, _: u32) -> Option<Self> {
+        None
+    }
+
+    fn unit(&self) -> u32 {
+        NZCV_UNIT
+    }
+
+    fn def_unit(&self) -> Option<u32> {
+        Some(NZCV_UNIT)
     }
 }
 
