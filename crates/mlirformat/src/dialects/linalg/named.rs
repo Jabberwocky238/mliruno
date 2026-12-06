@@ -79,7 +79,8 @@ pub fn print(p: &Printer<'_>, ssa: &SsaCfg<'_>, maps: Option<&Attribute<'static>
     if let Some(m) = maps {
         out.push_str(&format!(" indexing_maps = {m}"));
     }
-    let mut all: Vec<NamedAttr<'static>> = props.iter().chain(attrs).cloned().collect();
+    // 校验时缓存的 maps 不打印（同 MLIR）
+    let mut all: Vec<NamedAttr<'static>> = props.iter().chain(attrs).filter(|a| &*a.name != "linalg.memoized_indexing_maps").cloned().collect();
     all.sort_by(|a, b| a.name.cmp(&b.name));
     out.push_str(&p.attr_dict(&all, &[]));
     out.push_str(&print_operands(p, ssa, "ins", inputs));

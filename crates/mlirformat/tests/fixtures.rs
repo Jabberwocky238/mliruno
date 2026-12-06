@@ -158,6 +158,17 @@ fn registered() -> (Dialects, Vec<&'static str>) {
     l.register_op::<linalg::Fill>();
     l.register_op::<linalg::Copy>();
     l.register_op::<linalg::Yield>();
+    l.register_op::<linalg::BatchMatmul>();
+    l.register_op::<linalg::BatchReduceMatmul>();
+    l.register_op::<linalg::BatchMatvec>();
+    l.register_op::<linalg::BatchVecmat>();
+    l.register_op::<linalg::BatchMmt4D>();
+    l.register_op::<linalg::Mmt4D>();
+    l.register_op::<linalg::Matvec>();
+    l.register_op::<linalg::Vecmat>();
+    l.register_op::<linalg::Dot>();
+    l.register_op::<linalg::QuantizedMatmul>();
+    l.register_op::<linalg::QuantizedBatchMatmul>();
     let mut d = Dialects::new();
     d.add(b);
     d.add(l);

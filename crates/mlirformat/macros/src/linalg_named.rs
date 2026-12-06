@@ -23,6 +23,8 @@ use crate::affine_expr::tokens;
 struct Args {
     name: LitStr,
     maps: Vec<LitStr>,
+    /// 校验时缓存在 op 上的 indexing maps（`linalg.memoized_indexing_maps`）：读入时补上，custom 形式不打印
+    memo: Vec<LitStr>,
     body: LitStr,
     attrs: Vec<Ident>,
 }
@@ -30,15 +32,16 @@ struct Args {
 impl Parse for Args {
     fn parse(input: ParseStream) -> syn::Result<Self> {
         let name: LitStr = input.parse()?;
-        let (mut maps, mut body, mut attrs) = (Vec::new(), None, Vec::new());
+        let (mut maps, mut memo, mut body, mut attrs) = (Vec::new(), Vec::new(), None, Vec::new());
         while input.parse::<Option<Token![,]>>()?.is_some() && !input.is_empty() {
             let key: Ident = input.parse()?;
             match key.to_string().as_str() {
-                "maps" => {
+                "maps" | "memo" => {
                     input.parse::<Token![=]>()?;
                     let c;
                     syn::bracketed!(c in input);
-                    maps = Punctuated::<LitStr, Token![,]>::parse_terminated(&c)?.into_iter().collect();
+                    let list = Punctuated::<LitStr, Token![,]>::parse_terminated(&c)?.into_iter().collect();
+                    if key == "maps" { maps = list } else { memo = list }
                 }
                 "body" => {
                     input.parse::<Token![=]>()?;
@@ -49,11 +52,11 @@ impl Parse for Args {
                     syn::parenthesized!(c in input);
                     attrs = Punctuated::<Ident, Token![,]>::parse_terminated(&c)?.into_iter().collect();
                 }
-                _ => return Err(Error::new(key.span(), "expected `maps = [..]`, `body = \"..\"` or `attrs(..)`")),
+                _ => return Err(Error::new(key.span(), "expected `maps = [..]`, `memo = [..]`, `body = \"..\"` or `attrs(..)`")),
             }
         }
         let body = body.ok_or_else(|| Error::new(name.span(), "命名 op 需要 `body = \"..\"`"))?;
-        Ok(Self { name, maps, body, attrs })
+        Ok(Self { name, maps, memo, body, attrs })
     }
 }
 
@@ -131,6 +134,23 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
         defaults.push(quote!(::mlircontext::AffineMap { dims: #dims, syms: #syms, results: ::std::vec![#(#results),*] }));
     }
     let has_maps = !defaults.is_empty();
+    let mut memo = Vec::new();
+    for m in &args.memo {
+        let map = AffineMap::parse(&m.value()).ok_or_else(|| Error::new(m.span(), format!("不是合法的 affine map：`{}`", m.value())))?;
+        let (dims, syms) = (map.dims, map.syms);
+        let results = map.results.iter().map(tokens);
+        memo.push(quote!(::mlircontext::AffineMap { dims: #dims, syms: #syms, results: ::std::vec![#(#results),*] }));
+    }
+    let memo_add = if memo.is_empty() {
+        quote!()
+    } else {
+        quote! {
+            if !__n.attrs.iter().any(|a| &*a.name == "linalg.memoized_indexing_maps") {
+                __n.attrs.push(::mlirformat::named("linalg.memoized_indexing_maps", ::mlirformat::dialects::linalg::maps_attr(&[#(#memo),*])));
+                __n.attrs.sort_by(|a, b| a.name.cmp(&b.name));
+            }
+        }
+    };
     // 函数体：编译期翻译
     let text = args.body.value();
     let mut s = text.as_str();
@@ -228,6 +248,7 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
             fn ir_parse(ctx: &::mlircontext::Context, ssa: &mut ::mlirformat::SsaCfg<'a>, p: &mut ::mlirformat::Cursor<'_, 'a>) -> ::core::result::Result<Self, ::mlirformat::ParseError> {
                 let _ = ctx;
                 let mut __n = ::mlirformat::dialects::linalg::parse_named(p, ssa)?;
+                #memo_add
                 #(#prop_takes)*
                 #unsigned
                 let mut __b = ::mlirformat::dialects::linalg::RegionBuilder::new(p, ssa, &__n.operand_types());

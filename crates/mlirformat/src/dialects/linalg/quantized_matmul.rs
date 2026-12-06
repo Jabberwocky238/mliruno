@@ -1,17 +1,9 @@
 use super::*;
 
-// TODO: 旧版为手写 custom 形式（Parse/Print），需手写 IRParse / IRPrint
-#[mlir::op(
+/// 量化矩阵乘：先减零点再乘加
+#[mlir::linalg_named(
     "linalg.quantized_matmul",
-    results(result_tensors)
+    memo = ["(d0, d1, d2) -> (d0, d2)", "(d0, d1, d2) -> (d2, d1)", "(d0, d1, d2) -> ()", "(d0, d1, d2) -> ()", "(d0, d1, d2) -> (d0, d1)"],
+    body = "add(arg4, mul(sub(cast_signed(arg0, arg4), cast_signed(arg2, arg4)), sub(cast_signed(arg1, arg4), cast_signed(arg3, arg4))))"
 )]
-pub struct QuantizedMatmul {
-    #[slot(inputs_ty)]
-    pub inputs: Vec<ValueId>,
-    #[slot(outputs_ty)]
-    pub outputs: Vec<ValueId>,
-    pub region: RegionId,
-    pub inputs_ty: Vec<Type<'static>>,
-    pub outputs_ty: Vec<Type<'static>>,
-    pub result_tensors: Vec<Type<'static>>,
-}
+pub struct QuantizedMatmul;

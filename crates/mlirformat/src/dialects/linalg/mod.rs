@@ -13,15 +13,37 @@ pub struct LinalgDialect;
 mod builder;
 mod named;
 
+mod batch_matmul;
+mod batch_matvec;
+mod batch_mmt4d;
+mod batch_reduce_matmul;
+mod batch_vecmat;
 mod copy;
+mod dot;
 mod fill;
 mod matmul;
+mod matvec;
+mod mmt4d;
+mod quantized_batch_matmul;
+mod quantized_matmul;
+mod vecmat;
 mod yield_;
 
 pub use builder::{RegionBuilder, Typed};
 pub use named::{is_default_maps, maps_attr, parse as parse_named, print as print_named, Named};
 
+pub use batch_matmul::BatchMatmul;
+pub use batch_matvec::BatchMatvec;
+pub use batch_mmt4d::BatchMmt4D;
+pub use batch_reduce_matmul::BatchReduceMatmul;
+pub use batch_vecmat::BatchVecmat;
 pub use copy::Copy;
+pub use dot::Dot;
 pub use fill::Fill;
 pub use matmul::Matmul;
+pub use matvec::Matvec;
+pub use mmt4d::Mmt4D;
+pub use quantized_batch_matmul::QuantizedBatchMatmul;
+pub use quantized_matmul::QuantizedMatmul;
+pub use vecmat::Vecmat;
 pub use yield_::Yield;

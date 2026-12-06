@@ -1,17 +1,9 @@
 use super::*;
 
-// TODO: 旧版为手写 custom 形式（Parse/Print），需手写 IRParse / IRPrint
-#[mlir::op(
+/// 向量点积
+#[mlir::linalg_named(
     "linalg.dot",
-    results(result_tensors)
+    memo = ["(d0) -> (d0)", "(d0) -> (d0)", "(d0) -> ()"],
+    body = "add(arg2, mul(cast_signed(arg0, arg2), cast_signed(arg1, arg2)))"
 )]
-pub struct Dot {
-    #[slot(inputs_ty)]
-    pub inputs: Vec<ValueId>,
-    #[slot(outputs_ty)]
-    pub outputs: Vec<ValueId>,
-    pub region: RegionId,
-    pub inputs_ty: Vec<Type<'static>>,
-    pub outputs_ty: Vec<Type<'static>>,
-    pub result_tensors: Vec<Type<'static>>,
-}
+pub struct Dot;
