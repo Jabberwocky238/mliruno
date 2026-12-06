@@ -112,7 +112,13 @@ impl EffectsTable {
     /// `op` 删掉也不影响程序（MLIR 的 `isOpTriviallyDead`）：不是终结符、结果都没人用，
     /// 副作用已知且只有读、或分配自己的结果
     pub fn trivially_dead(&self, ctx: &Context, ssa: &SsaCfg<'_>, op: OpId) -> bool {
-        if ctx.has_trait(ssa.op(op), Traits::IS_TERMINATOR) || ssa.results(op).iter().any(|&v| ssa.has_uses(v)) {
+        !ssa.results(op).iter().any(|&v| ssa.has_uses(v)) && self.would_be_trivially_dead(ctx, ssa, op)
+    }
+
+    /// 结果都没人用时 `op` 就可以删（MLIR 的 `wouldOpBeTriviallyDead`）：不是终结符，
+    /// 副作用已知且只有读、或分配自己的结果
+    pub fn would_be_trivially_dead(&self, ctx: &Context, ssa: &SsaCfg<'_>, op: OpId) -> bool {
+        if ctx.has_trait(ssa.op(op), Traits::IS_TERMINATOR) {
             return false;
         }
         let Some(effects) = self.of(ctx, ssa, op) else { return false };

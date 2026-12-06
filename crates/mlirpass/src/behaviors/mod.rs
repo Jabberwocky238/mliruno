@@ -5,10 +5,12 @@
 //! - 上游方言的实现按方言分文件，各有一个登记函数；表的 `upstream()` 把它们都登记进去。
 //! - trait 位（`traits(..)`）只回答"有没有"，例如 `NoMemoryEffect`：带这个位的 op 不必再写实现。
 
+mod branch;
 mod effects;
 mod fold;
 mod rewrite;
 
+pub use branch::{Branch, BranchTable};
 pub use effects::{Effect, EffectKind, Effects, EffectsTable};
 pub use fold::{Fold, FoldOutcome, FoldTable, Folded, Materialize};
 pub(crate) use rewrite::Change;

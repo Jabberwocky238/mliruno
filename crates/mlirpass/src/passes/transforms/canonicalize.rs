@@ -9,13 +9,18 @@
 //!    以它为根的改写规则（查 pass 保存的 [`RuleTable`]）。
 //! 3. 所有改动都经 [`Rewriter`] 做并记账，之后按记录的先后入表：新建的 op；被改的 op（含被替换的值的使用者）；
 //!    删掉的 op 的操作数中剩余使用不超过两个的，其定义 op。
+//!
+//! 工作表开始前先删不可达块（不可达的代码里可以有 `%a = arith.addi %a, %a` 这类 IR，规则对它不安全）；工作表
+//! 清空后做区域化简（见 [`RegionSimplify`]，默认同 mlir-opt 的 `Normal`）。改写前驱操作数用 pass 保存的
+//! [`BranchTable`]。
 
 use std::collections::HashMap;
 
 use mlircontext::{Attribute, BlockId, Context, OpId, Traits, Type};
 use mlirformat::{At, Dialects, SsaCfg};
 
-use crate::{Change, EffectsTable, Exec, FoldOutcome, FoldTable, Folded, Pass, PassCx, PassError, Rewriter, RuleTable};
+use super::simplify_regions::{Simplifier, erase_unreachable_blocks};
+use crate::{BranchTable, Change, EffectsTable, RegionSimplify, Exec, FoldOutcome, FoldTable, Folded, Pass, PassCx, PassError, Rewriter, RuleTable};
 
 /// 最多跑几轮
 const MAX_ITERATIONS: usize = 10;
@@ -25,6 +30,8 @@ pub struct Canonicalize {
     effects: EffectsTable,
     fold: FoldTable,
     rules: RuleTable,
+    branch: BranchTable,
+    simplify: RegionSimplify,
 }
 
 impl Default for Canonicalize {
@@ -33,6 +40,8 @@ impl Default for Canonicalize {
             effects: EffectsTable::upstream(),
             fold: FoldTable::upstream(),
             rules: RuleTable::upstream(),
+            branch: BranchTable::upstream(),
+            simplify: RegionSimplify::default(),
         }
     }
 }
@@ -56,6 +65,17 @@ impl Canonicalize {
     /// 改写规则表：外部扩展在这里登记自己的规则
     pub fn rules_mut(&mut self) -> &mut RuleTable {
         &mut self.rules
+    }
+
+    /// 分支表：外部扩展在这里登记自己的分支 op
+    pub fn branch_mut(&mut self) -> &mut BranchTable {
+        &mut self.branch
+    }
+
+    /// 区域化简做到哪一步
+    pub fn region_simplify(mut self, level: RegionSimplify) -> Self {
+        self.simplify = level;
+        self
     }
 }
 
@@ -152,7 +172,8 @@ impl<'a> Driver<'_, 'a> {
             }
         }
         self.work.reverse();
-        let mut changed = false;
+        let regions = ssa.regions(self.root).to_vec();
+        let mut changed = erase_unreachable_blocks(ssa, &regions);
         while let Some(o) = self.work.pop() {
             if !ssa.contains(o) {
                 continue;
@@ -187,6 +208,12 @@ impl<'a> Driver<'_, 'a> {
                 changed = true;
             }
         }
+        let s = Simplifier {
+            ctx: self.ctx,
+            effects: &self.pass.effects,
+            branch: &self.pass.branch,
+        };
+        changed |= s.simplify(ssa, &regions, self.pass.simplify == RegionSimplify::Aggressive);
         changed
     }
 

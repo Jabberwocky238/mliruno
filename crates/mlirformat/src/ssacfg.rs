@@ -421,7 +421,12 @@ impl<'a> SsaCfg<'a> {
         self.detach(op);
         let ops = self.preorder(op).collect::<Vec<_>>();
         self.drop_uses(&ops);
-        for &o in &ops {
+        self.take_ops(&ops);
+    }
+
+    /// Takes away `ops` (an op and what is in its regions, detached, its uses dropped)
+    fn take_ops(&mut self, ops: &[OpId]) {
+        for &o in ops {
             let n = self.ops.take(o).expect("an erased op");
             for v in n.op.results().iter().copied() {
                 let d = self.values.take(v).expect("an erased value");
@@ -1207,6 +1212,57 @@ impl<'a> SsaCfg<'a> {
         for v in bd.args {
             let d = self.values.take(v).expect("a block argument");
             assert!(d.uses.is_empty(), "erasing a block argument still used");
+        }
+    }
+
+    /// Erases the blocks `bs` and their ops together: they may use each other's values and be
+    /// each other's successors (as unreachable blocks may), but nothing else may
+    ///
+    /// # Panics
+    ///
+    /// If a value they define is used, or one of them is a successor, outside them
+    pub fn erase_blocks(&mut self, bs: &[BlockId]) {
+        let mut all = Vec::new();
+        for &b in bs {
+            for o in self.block_ops(b).collect::<Vec<_>>() {
+                all.extend(self.preorder(o));
+            }
+        }
+        self.drop_uses(&all);
+        for &b in bs {
+            for o in self.block_ops(b).collect::<Vec<_>>() {
+                self.detach(o);
+                let ops = self.preorder(o).collect::<Vec<_>>();
+                self.take_ops(&ops);
+            }
+            if let Some(r) = self.block_parent(b) {
+                self.region_mut(r).blocks.retain(|x| *x != b);
+            }
+            let bd = self.blocks.take(b).expect("a block");
+            assert!(bd.preds.is_empty(), "erasing a block still a successor");
+            for v in bd.args {
+                let d = self.values.take(v).expect("a block argument");
+                assert!(d.uses.is_empty(), "erasing a block argument still used");
+            }
+        }
+    }
+
+    /// Erases the ops `ops` (and what is in their regions) together: they may use each other's
+    /// results, but nothing else may
+    ///
+    /// # Panics
+    ///
+    /// As [`erase`](Self::erase), for uses outside them
+    pub fn erase_ops(&mut self, ops: &[OpId]) {
+        let mut all = Vec::new();
+        for &o in ops {
+            all.extend(self.preorder(o));
+        }
+        self.drop_uses(&all);
+        for &o in ops {
+            self.detach(o);
+            let inner = self.preorder(o).collect::<Vec<_>>();
+            self.take_ops(&inner);
         }
     }
 
