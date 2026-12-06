@@ -13,14 +13,12 @@ use syn::parse::{Parse, ParseStream, Parser};
 use syn::punctuated::Punctuated;
 use syn::{Error, Fields, Ident, ItemStruct, LitStr, Meta, Token, Type};
 
-/// 宏参数：`#[mlir::op("ns.name", format = "..", asmfmt = "..", mcfmt = "..", results(..), traits(..), ..)]`
+/// 宏参数：`#[mlir::op("ns.name", format = "..", asmfmt = "..", mcfmt = "..", traits(..), ..)]`
 pub struct Args {
     name: LitStr,
     format: Option<LitStr>,
     asmfmt: Option<LitStr>,
     mcfmt: Option<LitStr>,
-    /// 老写法：列出哪些 `Type` 字段是结果（其余是类型变量）。新写法不写：`Type` 字段都是结果
-    results: Option<Vec<Ident>>,
     traits: Vec<Ident>,
     /// 带参数的 trait：`AllTypesMatch(a, b, ..)`（MLIR 的 `AllTypesMatch<["a", "b"]>`），各组字段类型相同
     matches: Vec<Vec<Ident>>,
@@ -35,7 +33,7 @@ pub struct Args {
 
 impl Parse for Args {
     fn parse(input: ParseStream) -> syn::Result<Self> {
-        let mut a = Self { name: input.parse()?, format: None, asmfmt: None, mcfmt: None, results: None, traits: Vec::new(), matches: Vec::new(), default_dialect: None, terminator: None, asm_name: None, asm_names: None, generic_only: false };
+        let mut a = Self { name: input.parse()?, format: None, asmfmt: None, mcfmt: None, traits: Vec::new(), matches: Vec::new(), default_dialect: None, terminator: None, asm_name: None, asm_names: None, generic_only: false };
         while input.parse::<Option<Token![,]>>()?.is_some() && !input.is_empty() {
             let key: Ident = input.parse()?;
             let lit = |input: ParseStream| -> syn::Result<LitStr> {
@@ -53,11 +51,6 @@ impl Parse for Args {
                 "asm_names" => {
                     input.parse::<Token![=]>()?;
                     a.asm_names = Some(input.parse()?);
-                }
-                "results" => {
-                    let c;
-                    syn::parenthesized!(c in input);
-                    a.results = Some(Punctuated::<Ident, Token![,]>::parse_terminated(&c)?.into_iter().collect());
                 }
                 "traits" => {
                     let c;
@@ -81,7 +74,7 @@ impl Parse for Args {
                         }
                     }
                 }
-                _ => return Err(Error::new(key.span(), "expected `format`, `asmfmt`, `mcfmt`, `results(..)`, `traits(..)`, `default_dialect`, `terminator`, `asm_name`, `asm_names` or `generic_only`")),
+                _ => return Err(Error::new(key.span(), "expected `format`, `asmfmt`, `mcfmt`, `traits(..)`, `default_dialect`, `terminator`, `asm_name`, `asm_names` or `generic_only`")),
             }
         }
         Ok(a)
@@ -128,12 +121,12 @@ pub enum Infer {
 /// 字段的角色
 #[derive(Clone)]
 pub enum Role {
-    /// operand：`#[slot(T)]`，`T` 是决定它类型的类型变量字段；`T` 不是字段时是寄存器类型（SPEC 6.8.1），
-    /// `#[slot]`（`None`）类型任意。后两种没有类型变量，`type($x)` 直接读写值的类型
+    /// operand：`var` 是决定它类型的类型变量（宏按 traits 合成，或是同组的结果）；不是字段时是寄存器类型
+    /// （`#[dtype(reg = Gpr)]`，SPEC 6.8.1），此时 `type($x)` 直接读写值的类型
     Operand { var: Option<Ident> },
-    /// 结果类型（列在 `results(..)` 中）
+    /// 结果类型：没有 `#[attr]` 的 `Type` 字段，或带 `#[dtype]` 的寄存器类型字段
     Result { infer: Option<Infer> },
-    /// 只在 custom 形式里出现的类型变量（operand 的类型）；`TryFrom` 得到的是默认值
+    /// 宏按 traits 合成的类型变量（operand 的类型）：不是结构体字段，读 custom 形式时是局部变量
     TypeVar,
     /// 属性 / property
     Prop { name: String, dialect: Option<String>, default: Option<String>, int: Option<String>, symbol: bool, dense: Option<String> },
@@ -151,8 +144,6 @@ pub struct Field {
     pub arity: Arity,
     /// 寄存器类型的结果（字段类型不是 `Type`，经 `mlirformat::Reg` 与 `Type` 互转）
     pub reg: bool,
-    /// 宏合成的类型变量（新写法）：不是结构体字段，读的时候是局部变量
-    pub virt: bool,
 }
 
 /// op 的全部静态信息，交给各段格式的生成器
@@ -247,9 +238,9 @@ fn screaming(name: &str) -> String {
     out
 }
 
-const MARKERS: [&str; 6] = ["slot", "dtype", "attr", "region", "successor", "name"];
+const MARKERS: [&str; 5] = ["dtype", "attr", "region", "successor", "name"];
 
-fn field_of(f: &syn::Field, results: &[Ident], fresh: bool, fixed: &mut Vec<(Ident, Infer)>) -> syn::Result<Field> {
+fn field_of(f: &syn::Field, results: &[Ident], fixed: &mut Vec<(Ident, Infer)>) -> syn::Result<Field> {
     let ident = f.ident.clone().ok_or_else(|| Error::new_spanned(f, "#[mlir::op] 需要具名字段"))?;
     let mut name = ident.to_string().trim_start_matches("r#").to_string();
     let mut role = None;
@@ -262,8 +253,8 @@ fn field_of(f: &syn::Field, results: &[Ident], fresh: bool, fixed: &mut Vec<(Ide
             continue;
         }
         let Some(marker) = MARKERS.into_iter().find(|m| a.path().is_ident(m)) else { continue };
-        let (mut var, mut infer, mut pname, mut dialect, mut default, mut int, mut symbol, mut dense) = (None, None, None, None, None, None, false, None);
-        // `#[dtype(reg = Gpr)]`：寄存器 operand（新写法），寄存器类型
+        let (mut infer, mut pname, mut dialect, mut default, mut int, mut symbol, mut dense) = (None, None, None, None, None, false, None);
+        // `#[dtype(reg = Gpr)]`：寄存器 operand，寄存器类型
         let mut reg_class: Option<Ident> = None;
         if !matches!(a.meta, Meta::Path(_)) {
             a.parse_nested_meta(|m| {
@@ -271,7 +262,6 @@ fn field_of(f: &syn::Field, results: &[Ident], fresh: bool, fixed: &mut Vec<(Ide
                 let value = |m: &syn::meta::ParseNestedMeta| m.value().and_then(|v| v.parse::<LitStr>()).map(|s| s.value());
                 match (marker, key.as_str()) {
                     (_, "name") => pname = Some(value(&m)?),
-                    ("slot", _) => var = m.path.get_ident().cloned(),
                     ("dtype", "reg") => reg_class = Some(m.value()?.parse()?),
                     ("dtype", "is") => {
                         let v = m.value()?;
@@ -311,8 +301,8 @@ fn field_of(f: &syn::Field, results: &[Ident], fresh: bool, fixed: &mut Vec<(Ide
             name = n;
         }
         if let Some(cls) = reg_class {
-            if !fresh || last_segment(arity_of(&f.ty).1).as_deref() != Some("ValueId") {
-                return Err(Error::new_spanned(a, "`#[dtype(reg = ..)]` 只用于新写法的 operand（ValueId 字段）"));
+            if last_segment(arity_of(&f.ty).1).as_deref() != Some("ValueId") {
+                return Err(Error::new_spanned(a, "`#[dtype(reg = ..)]` 只用于 operand（ValueId 字段）"));
             }
             if infer.is_some() {
                 return Err(Error::new_spanned(a, "寄存器 operand 的类型就是寄存器类型，不再带别的规则"));
@@ -323,7 +313,6 @@ fn field_of(f: &syn::Field, results: &[Ident], fresh: bool, fixed: &mut Vec<(Ide
             continue;
         }
         let r = match marker {
-            "slot" => Role::Operand { var },
             "dtype" => Role::Result { infer },
             "attr" => Role::Prop { name: name.clone(), dialect, default, int, symbol, dense },
             "region" => Role::Region,
@@ -334,43 +323,31 @@ fn field_of(f: &syn::Field, results: &[Ident], fresh: bool, fixed: &mut Vec<(Ide
         }
     }
     let (arity, inner) = arity_of(&f.ty);
-    // 新写法：`ValueId` 字段就是 operand，其上的 `#[dtype(..)]` 是它类型的规则（MLIR 的 `Variadic<Index>:$x` 之类）
-    if fresh && last_segment(inner).as_deref() == Some("ValueId") {
+    // `ValueId` 字段就是 operand，其上的 `#[dtype(..)]` 是它类型的规则（MLIR 的 `Variadic<Index>:$x` 之类）
+    if last_segment(inner).as_deref() == Some("ValueId") {
         if let Some(Role::Operand { var: Some(cls) }) = &role {
             if arity_of(&f.ty).0 != Arity::One {
                 return Err(Error::new_spanned(&ident, "寄存器 operand 只能是单个"));
             }
-            return Ok(Field { ident, name, ty: f.ty.clone(), role: Role::Operand { var: Some(cls.clone()) }, arity: Arity::One, reg: false, virt: false });
+            return Ok(Field { ident, name, ty: f.ty.clone(), role: Role::Operand { var: Some(cls.clone()) }, arity: Arity::One, reg: false });
         }
         if let Some(Role::Result { infer: Some(rule) }) = &role {
             fixed.push((ident.clone(), rule.clone()));
         } else if role.is_some() {
             return Err(Error::new_spanned(&ident, "operand 只能带 #[dtype(..)]"));
         }
-        return Ok(Field { ident, name, ty: f.ty.clone(), role: Role::Operand { var: None }, arity, reg: false, virt: false });
+        return Ok(Field { ident, name, ty: f.ty.clone(), role: Role::Operand { var: None }, arity, reg: false });
     }
+    // 结果：`Type` 字段（没有 `#[attr]`）与带 `#[dtype]` 的寄存器类型字段（`results` 由 expand 算好）
     let role = match role {
-        Some(Role::Result { infer }) if !results.contains(&ident) => {
-            // `#[dtype]` 但不在 results(..) 里：类型变量，推导规则读完后应用
-            if let Some(rule) = infer {
-                fixed.push((ident.clone(), rule));
-            }
-            Role::TypeVar
-        }
         Some(Role::Prop { dialect, default, int, symbol, dense, .. }) => Role::Prop { name: name.clone(), dialect, default, int, symbol, dense },
         Some(r) => r,
+        None if results.contains(&ident) => Role::Result { infer: None },
         None => match last_segment(inner).as_deref() {
-            Some("Type") if results.contains(&ident) => Role::Result { infer: None },
-            Some("Type") => Role::TypeVar,
             Some("RegionId") => Role::Region,
             Some("BlockId") => Role::Successor,
-            Some("ValueId") => return Err(Error::new_spanned(&ident, "operand 需要 #[slot(T)] 标出类型变量")),
             _ => Role::Prop { name: name.clone(), dialect: None, default: None, int: None, symbol: false, dense: None },
         },
-    };
-    let role = match role {
-        Role::Prop { .. } | Role::TypeVar if results.contains(&ident) => Role::Result { infer: None },
-        r => r,
     };
     // 属性字段的个数由它自己的 PropValue 决定，不按 Option / Vec 拆
     let arity = if matches!(role, Role::Prop { .. }) { Arity::One } else { arity };
@@ -378,10 +355,10 @@ fn field_of(f: &syn::Field, results: &[Ident], fresh: bool, fixed: &mut Vec<(Ide
     if reg && arity != Arity::One {
         return Err(Error::new_spanned(&ident, "寄存器类型的结果只能是单个"));
     }
-    Ok(Field { ident, name, ty: f.ty.clone(), role, arity, reg, virt: false })
+    Ok(Field { ident, name, ty: f.ty.clone(), role, arity, reg })
 }
 
-/// 新写法：按 traits 把 operand 与结果分成“类型相同”的组（MLIR 的 `SameOperandsAndResultType`、`SameTypeOperands`、
+/// 按 traits 把 operand 与结果分成“类型相同”的组（MLIR 的 `SameOperandsAndResultType`、`SameTypeOperands`、
 /// `AllTypesMatch`），每组一个类型变量：组里有结果时就是那个结果，否则宏合成一个（读时的局部变量）。
 /// operand 上的 `#[dtype]` 规则归到它所在组的类型变量；规则里引用的 operand 换成它的类型变量
 fn type_groups(args: &Args, fields: &mut Vec<Field>, fixed: &mut Vec<(Ident, Infer)>) -> syn::Result<()> {
@@ -454,7 +431,7 @@ fn type_groups(args: &Args, fields: &mut Vec<Field>, fixed: &mut Vec<(Ident, Inf
                     Arity::Optional => syn::parse_quote!(::core::option::Option<::mlircontext::Type<'static>>),
                     Arity::Variadic => syn::parse_quote!(::std::vec::Vec<::mlircontext::Type<'static>>),
                 };
-                fields.push(Field { ident: var.clone(), name: var.to_string(), ty, role: Role::TypeVar, arity, reg: false, virt: true });
+                fields.push(Field { ident: var.clone(), name: var.to_string(), ty, role: Role::TypeVar, arity, reg: false });
                 var
             }
         };
@@ -494,34 +471,20 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
     }
     let Fields::Named(named) = &mut item.fields else { return Err(Error::new_spanned(&item, "#[mlir::op] 需要具名字段的结构体")) };
     let mut fixed = Vec::new();
-    // 新写法：不写 `results(..)`、不用 `#[slot]`。`Type` 字段都是结果，operand 的类型由 traits 与 `#[dtype]` 决定
-    let fresh = args.results.is_none() && !named.named.iter().any(|f| f.attrs.iter().any(|a| a.path().is_ident("slot")));
-    let results: Vec<Ident> = match &args.results {
-        Some(r) => r.clone(),
-        None if !fresh => Vec::new(),
-        None => named
-            .named
-            .iter()
-            .filter(|f| {
-                let t = last_segment(arity_of(&f.ty).1);
-                let has = |m: &str| f.attrs.iter().any(|a| a.path().is_ident(m));
-                // `Type` 字段；或带 `#[dtype]` 的寄存器类型字段（`#[dtype] pub rd: Gpr`）
-                (t.as_deref() == Some("Type") && !has("attr")) || (has("dtype") && !matches!(t.as_deref(), Some("Type" | "ValueId")))
-            })
-            .filter_map(|f| f.ident.clone())
-            .collect(),
-    };
-    let mut fields = named.named.iter().map(|f| field_of(f, &results, fresh, &mut fixed)).collect::<syn::Result<Vec<_>>>()?;
-    for r in args.results.iter().flatten() {
-        if !fields.iter().any(|f| f.ident == *r) {
-            return Err(Error::new(r.span(), format!("results(..) 中的 `{r}` 不是字段")));
-        }
-    }
-    if fresh {
-        type_groups(&args, &mut fields, &mut fixed)?;
-    } else if let Some(m) = args.matches.first() {
-        return Err(Error::new(m[0].span(), "`AllTypesMatch(..)` 只用于新写法（不写 results(..)、不用 #[slot]）"));
-    }
+    // `Type` 字段都是结果，operand 的类型由 traits 与 `#[dtype]` 决定
+    let results: Vec<Ident> = named
+        .named
+        .iter()
+        .filter(|f| {
+            let t = last_segment(arity_of(&f.ty).1);
+            let has = |m: &str| f.attrs.iter().any(|a| a.path().is_ident(m));
+            // `Type` 字段；或带 `#[dtype]` 的寄存器类型字段（`#[dtype] pub rd: Gpr`）
+            (t.as_deref() == Some("Type") && !has("attr")) || (has("dtype") && !matches!(t.as_deref(), Some("Type" | "ValueId")))
+        })
+        .filter_map(|f| f.ident.clone())
+        .collect();
+    let mut fields = named.named.iter().map(|f| field_of(f, &results, &mut fixed)).collect::<syn::Result<Vec<_>>>()?;
+    type_groups(&args, &mut fields, &mut fixed)?;
     for f in named.named.iter_mut() {
         f.attrs.retain(|a| !MARKERS.iter().any(|m| a.path().is_ident(m)));
     }
@@ -627,7 +590,6 @@ fn try_from(s: &Schema) -> syn::Result<TokenStream> {
             quote!(#id: <#ty as ::mlirformat::PropValue>::from_attr(op.prop_or_attr(#name).as_ref(), &#sp)?)
         })
         .collect();
-    let vars: Vec<&Ident> = s.fields.iter().filter(|f| matches!(f.role, Role::TypeVar) && !f.virt).map(|f| &f.ident).collect();
     Ok(quote! {
         impl ::core::convert::TryFrom<&::mlircontext::Operation<'_>> for #ident {
             type Error = ();
@@ -646,7 +608,6 @@ fn try_from(s: &Schema) -> syn::Result<TokenStream> {
                     #(#reg_inits,)*
                     #(#suc_inits,)*
                     #(#prop_inits,)*
-                    #(#vars: ::core::default::Default::default(),)*
                     attrs: op.attrs().iter().filter(|a| ![#(#prop_names),*].contains(&&*a.name)).map(|a| ::mlircontext::IntoStatic::into_static(a.clone())).collect(),
                 })
             }

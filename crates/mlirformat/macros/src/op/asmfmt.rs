@@ -14,7 +14,7 @@ use super::{Arity, Field, Role, Schema};
 
 /// 字段在汇编 / 机器码里的种类
 pub enum Kind<'s> {
-    /// 寄存器 operand：寄存器类型（`#[slot(R)]` 的 `R`）
+    /// 寄存器 operand：寄存器类型（`#[dtype(reg = R)]` 的 `R`）
     RegOperand(&'s syn::Ident),
     /// 寄存器结果
     RegResult,

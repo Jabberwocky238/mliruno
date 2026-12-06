@@ -382,7 +382,7 @@ pub fn expand(s: &Schema, lit: &LitStr) -> syn::Result<TokenStream> {
     let virt_init: Vec<TokenStream> = s
         .fields
         .iter()
-        .filter(|f| f.virt)
+        .filter(|f| matches!(f.role, Role::TypeVar))
         .map(|f| {
             let (id, ty) = (&f.ident, &f.ty);
             quote!(let mut #id: #ty = ::core::default::Default::default();)
@@ -457,7 +457,7 @@ impl Gen<'_> {
     /// 读的时候字段 `id` 所在的位置：结构体字段是 `__op.id`，宏合成的类型变量是同名局部变量
     fn at(&self, id: &syn::Ident) -> TokenStream {
         match self.s.by_ident(id) {
-            Some(f) if f.virt => quote!(#id),
+            Some(f) if matches!(f.role, Role::TypeVar) => quote!(#id),
             _ => quote!(__op.#id),
         }
     }
@@ -783,7 +783,7 @@ impl Gen<'_> {
 
     /// `type($x)`：读到的类型放进 `x` 的类型变量（operand）或 `x` 本身（结果 / 类型变量）
     fn parse_type(&self, f: &Field) -> syn::Result<TokenStream> {
-        // 没有类型变量的 operand（`#[slot]` / `#[slot(寄存器类型)]`，SPEC 6.8.1）：读到的类型直接给值
+        // 寄存器 operand（`#[dtype(reg = ..)]`，SPEC 6.8.1）没有类型变量：读到的类型直接给值
         if let Role::Operand { var } = &f.role
             && var.as_ref().is_none_or(|v| self.s.by_ident(v).is_none())
         {
@@ -864,7 +864,7 @@ impl Gen<'_> {
     /// 类型的去处：operand 的类型变量字段，或结果 / 类型变量字段本身
     fn type_target<'f>(&'f self, f: &'f Field) -> syn::Result<&'f Field> {
         match &f.role {
-            Role::Operand { var: Some(var) } => self.s.by_ident(var).ok_or_else(|| (self.err)(format!("`#[slot({var})]`: 没有字段 `{var}`"))),
+            Role::Operand { var: Some(var) } => self.s.by_ident(var).ok_or_else(|| (self.err)(format!("`${}`: 寄存器 operand 的类型不能放进类型列表", f.name))),
             Role::Operand { var: None } => Err((self.err)(format!("`${}` 的类型只能用 `type(${})` 单独读写", f.name, f.name))),
             Role::Result { .. } | Role::TypeVar => Ok(f),
             _ => Err((self.err)(format!("`type(${})`: 不是 operand 或类型", f.name))),
