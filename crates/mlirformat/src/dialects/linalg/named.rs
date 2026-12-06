@@ -117,3 +117,63 @@ pub fn maps_attr(defaults: &[AffineMap]) -> Attribute<'static> {
 pub fn tensor_results(outs: &[Type<'static>]) -> Vec<Type<'static>> {
     outs.iter().filter(|t| matches!(t, Type::Shaped(s) if s.kind == mlircontext::ShapedKind::Tensor)).cloned().collect()
 }
+
+/// 短形式 `{ arith.addf {attrs} }` 能否表示函数体 `r`：只有一个块，块里恰是“payload op + linalg.yield 它的结果”，
+/// payload 的 operand 依次是块参数（`init_first`：init 在前，如 reduce；否则只用输入，如 map）。能则返回 payload op。
+pub fn short_payload(ssa: &SsaCfg<'_>, r: mlircontext::RegionId, init_first: bool) -> Option<mlircontext::OpId> {
+    let [b] = ssa.blocks(r) else { return None };
+    let ops: Vec<mlircontext::OpId> = ssa.block_ops(*b).collect();
+    let [payload, y] = ops[..] else { return None };
+    let args = ssa.args(*b);
+    let operands = ssa.op(payload).operands();
+    let fits = if init_first {
+        // (init, in..)
+        operands.len() == args.len() && operands.first() == args.last() && operands[1..].iter().zip(&args[..args.len() - 1]).all(|(o, a)| o == a)
+    } else {
+        // (in..)，init 不用
+        !operands.is_empty() && operands.len() + 1 == args.len() && operands.iter().zip(args).all(|(o, a)| o == a)
+    };
+    let results = ssa.op(payload).results();
+    let yields = ssa.name(y) == "linalg.yield" && results.len() == 1 && ssa.op(y).operands() == results;
+    (fits && yields).then_some(payload)
+}
+
+/// ` { arith.addf {attrs} }`：payload 的属性中缺省值（`#arith.fastmath<none>` 等）不写
+pub fn print_short(p: &Printer<'_>, ssa: &SsaCfg<'_>, payload: mlircontext::OpId) -> String {
+    let op = ssa.op(payload);
+    let props: Vec<NamedAttr<'static>> = match op.props() {
+        Some(Attribute::Dict(d)) => d.iter().cloned().map(IntoStatic::into_static).collect(),
+        _ => Vec::new(),
+    };
+    let mut all: Vec<NamedAttr<'static>> = props
+        .into_iter()
+        .filter(|a| !a.value.as_ref().is_some_and(|v| matches!(format!("{v}").as_str(), "#arith.fastmath<none>" | "#arith.overflow<none>")))
+        .collect();
+    all.extend(op.attrs().iter().cloned().map(IntoStatic::into_static));
+    all.sort_by(|a, b| a.name.cmp(&b.name));
+    format!(" {{ {}{} }}", op.name(), p.attr_dict(&all, &[]))
+}
+
+/// 短形式 `{ name {attrs} }`；没有时为 `None`
+#[allow(clippy::type_complexity)]
+pub fn parse_short<'a>(p: &mut Cursor<'_, 'a>) -> Result<Option<(String, Vec<NamedAttr<'a>>)>, ParseError> {
+    if !p.eat("{") {
+        return Ok(None);
+    }
+    let name = String::from(p.ident()?);
+    let attrs = p.opt_dict()?;
+    p.expect("}")?;
+    Ok(Some((name, attrs)))
+}
+
+/// 长形式 `(%a: t, ..) { .. }`：入口块参数写在 region 之前
+pub fn parse_long<'a>(ctx: &mlircontext::Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<mlircontext::RegionId, ParseError> {
+    p.expect("(")?;
+    let args = p.list(")", |p| {
+        let name = p.value_name()?;
+        p.expect(":")?;
+        let ty = p.ty()?;
+        Ok((name, ty, None))
+    })?;
+    p.region_with_entry(ctx, ssa, args)
+}

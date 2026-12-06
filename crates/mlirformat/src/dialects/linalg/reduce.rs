@@ -1,12 +1,9 @@
 use super::*;
 
-// TODO: 旧版为手写 custom 形式（Parse/Print），需手写 IRParse / IRPrint
-#[mlir::op(
-    "linalg.reduce",
-    asm_name = "reduced",
-    results(result),
-    traits(ConditionallySpeculatable, HasRecursiveMemoryEffects, LinalgOp, SingleBlock)
-)]
+/// `linalg.reduce [{ payload }] ins(..) outs(..) dimensions = [..] {attrs} [(%in: t, .., %init: t, ..) { .. }]`
+///
+/// operand 前一半是输入、后一半是 init；短形式 `{ arith.addf }` 的 op 以 `(init, in)` 为 operand；入口参数名 `%in` / `%init`。
+#[mlir::op("linalg.reduce", results(result), asm_name = "reduced")]
 pub struct Reduce {
     #[slot(operands_ty)]
     pub operands: Vec<ValueId>,
@@ -14,4 +11,64 @@ pub struct Reduce {
     pub combiner: RegionId,
     pub operands_ty: Vec<Type<'static>>,
     pub result: Vec<Type<'static>>,
+}
+
+impl<'a> IRParse<'a> for Reduce {
+    fn ir_parse(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+        let short = parse_short(p)?;
+        let (mut operands, mut operands_ty, inits, inits_ty) = parse_ins_outs(p, ssa)?;
+        p.expect_lit("dimensions")?;
+        p.expect("=")?;
+        p.expect("[")?;
+        let values = p.list("]", |p| {
+            let neg = p.eat("-");
+            let n: u64 = p.number()?;
+            Ok(Str::from(if neg { format!("-{n}") } else { format!("{n}") }))
+        })?;
+        let mut r = Reduce { dimensions: Attribute::DenseArray { ty: Type::int(64), values: values.into() }, result: tensor_results(&inits_ty), ..Default::default() };
+        r.attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
+        operands.extend(inits);
+        operands_ty.extend(inits_ty);
+        r.combiner = match short {
+            Some((name, attrs)) => {
+                let mut b = RegionBuilder::new(p, ssa, &operands_ty);
+                let n = operands.len();
+                let order: Vec<usize> = std::iter::once(n - 1).chain(0..n - 1).collect();
+                let Some(v) = b.payload(p, ssa, &name, attrs, &order) else { return p.err(format!("linalg.reduce: cannot build `{name}`")) };
+                b.finish(p, ssa, &[v])
+            }
+            None => parse_long(ctx, ssa, p)?,
+        };
+        (r.operands, r.operands_ty) = (operands, operands_ty);
+        Ok(r)
+    }
+}
+
+impl IRPrint for Reduce {
+    fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
+        let half = self.operands.len() / 2;
+        let short = short_payload(ssa, self.combiner, true);
+        let mut out = short.map(|op| print_short(p, ssa, op)).unwrap_or_default();
+        out.push_str(&print_named(p, ssa, None, &[], &[], &self.operands[..half], &self.operands[half..], &[]));
+        let dims = match &self.dimensions {
+            Attribute::DenseArray { values, .. } => values.iter().map(|v| String::from(&**v)).collect::<Vec<_>>().join(", "),
+            _ => String::new(),
+        };
+        out.push_str(&format!(" dimensions = [{dims}] "));
+        out.push_str(&p.attr_dict(&self.attrs, &[]));
+        if short.is_none() {
+            out.push_str(&p.region_with_signature(ctx, ssa, self.combiner));
+        }
+        out
+    }
+
+    fn result_names(&self, ssa: &SsaCfg<'_>) -> Vec<Option<String>> {
+        self.__result_names(ssa)
+    }
+
+    fn arg_names(&self, ssa: &SsaCfg<'_>, _: usize) -> Vec<Option<String>> {
+        let args = ssa.blocks(self.combiner).first().map_or(0, |b| ssa.args(*b).len());
+        let half = self.operands.len() / 2;
+        (0..args).map(|i| Some(String::from(if i < half { "in" } else { "init" }))).collect()
+    }
 }

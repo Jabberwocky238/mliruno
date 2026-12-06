@@ -24,6 +24,8 @@ pub enum WinogradConv2DFmr {
 mod builder;
 mod named;
 
+mod reduce;
+mod map;
 mod unpack;
 mod pack;
 mod broadcast;
@@ -51,7 +53,7 @@ mod winograd_output_transform;
 mod yield_;
 
 pub use builder::{RegionBuilder, Typed};
-pub use named::{is_default_maps, maps_attr, parse as parse_named, parse_ins_outs, print as print_named, tensor_results, Named};
+pub use named::{is_default_maps, maps_attr, parse as parse_named, parse_ins_outs, parse_long, parse_short, print as print_named, print_short, short_payload, tensor_results, Named};
 
 pub use batch_matmul::BatchMatmul;
 pub use batch_matvec::BatchMatvec;
@@ -78,3 +80,5 @@ pub use transpose::Transpose;
 pub use broadcast::Broadcast;
 pub use pack::PackOp;
 pub use unpack::UnPackOp;
+pub use map::Map;
+pub use reduce::Reduce;

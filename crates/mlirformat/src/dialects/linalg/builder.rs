@@ -132,6 +132,14 @@ impl RegionBuilder {
         (made.unwrap_or(lhs), result)
     }
 
+    /// 短形式的函数体：按 op 名 `name` 对块参数 `operands`（下标）建一个 op，结果类型为最后一个块参数的类型
+    pub fn payload<'a>(&mut self, p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>, name: &str, attrs: Vec<mlircontext::NamedAttr<'a>>, operands: &[usize]) -> Option<Typed> {
+        let ty = self.args.last()?.1.clone();
+        let vs: Vec<ValueId> = operands.iter().map(|i| self.args[*i].0).collect();
+        let v = p.emit_by_name(ssa, self.block, name, &vs, &[ty.clone()], attrs)?;
+        Some((v, ty))
+    }
+
     /// 以 `linalg.yield` 结束函数体
     pub fn finish<'a>(self, p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>, values: &[Typed]) -> RegionId {
         let y = super::Yield { values: values.iter().map(|v| v.0).collect(), types: values.iter().map(|v| v.1.clone()).collect(), ..Default::default() };
