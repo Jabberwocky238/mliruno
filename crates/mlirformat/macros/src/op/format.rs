@@ -32,6 +32,9 @@ pub enum Elem {
     Custom { name: String, args: Vec<Elem> },
     /// `oilist(a | b | ..)`：几个子句，次序任意、各至多一次
     OiList(Vec<Elem>),
+    /// `async($token, $deps)`：gpu 的异步前缀 `async [%d0, ..]`（令牌结果存在时写 `async`，有依赖时写 `[..]`），
+    /// 空格与 mlir-opt 一致（两者都没有时什么都不写，前面的空格照样补）
+    Async(String, String),
 }
 
 /// 解析整个格式字符串
@@ -93,6 +96,12 @@ fn list(mut rest: &str) -> Result<(Vec<Elem>, &str), String> {
             _ if rest.starts_with("attr-dict-with-keyword") => (Elem::AttrDict(true), &rest["attr-dict-with-keyword".len()..]),
             _ if rest.starts_with("attr-dict") => (Elem::AttrDict(false), &rest["attr-dict".len()..]),
             _ if rest.starts_with("prop-dict") => (Elem::PropDict, &rest["prop-dict".len()..]),
+            _ if rest.starts_with("async(") => {
+                let (tok, tail) = var(&rest["async(".len()..])?;
+                let tail = close(tail, ',')?;
+                let (deps, tail) = var(tail)?;
+                (Elem::Async(tok, deps), close(tail, ')')?)
+            }
             _ if rest.starts_with("ref(") => {
                 let (mut inner, tail) = list(&rest["ref(".len()..])?;
                 let (Some(elem), true) = (inner.pop(), inner.is_empty()) else { return Err("format: `ref(...)` takes one element".into()) };
@@ -254,6 +263,7 @@ fn collect(elems: &[Elem], out: &mut Vec<String>) {
     for e in elems {
         match e {
             Elem::Var(n) | Elem::QVar(n) => out.push(n.clone()),
+            Elem::Async(a, b) => out.extend([a.clone(), b.clone()]),
             Elem::Group { elems, .. } | Elem::Custom { args: elems, .. } | Elem::OiList(elems) => collect(elems, out),
             Elem::Either { then, other, .. } => {
                 collect(then, out);
@@ -401,7 +411,7 @@ impl Gen<'_> {
 
     fn parse_elem(&self, e: &Elem, next: Option<&Elem>) -> syn::Result<TokenStream> {
         Ok(match e {
-            Elem::Lit(l) if l.is_empty() || l == "\\n" => quote!(),
+            Elem::Lit(l) if l.trim().is_empty() || l == "\\n" => quote!(),
             Elem::Lit(l) => quote!(p.expect_lit(#l)?;),
             Elem::Var(n) | Elem::QVar(n) => self.parse_var(self.field(n)?, next)?,
             Elem::TypeOf(n, _) => self.parse_type(self.field(n)?)?,
@@ -469,6 +479,18 @@ impl Gen<'_> {
                     if #ahead { #a } else { #b }
                 }
             }
+            Elem::Async(tok, deps) => {
+                let set = self.parse_var(self.field(tok)?, None)?;
+                let d = &self.field(deps)?.ident;
+                quote! {
+                    if p.eat_kw("async") {
+                        #set
+                    }
+                    if p.eat("[") {
+                        __op.#d = p.list("]", |p| p.value(ssa))?;
+                    }
+                }
+            }
             Elem::PropDict => return Err((self.err)("`prop-dict` 尚未支持".into())),
             Elem::Custom { name, .. } => return Err((self.err)(format!("`custom<{name}>` 尚未支持"))),
             Elem::OiList(_) => return Err((self.err)("`oilist` 尚未支持".into())),
@@ -528,6 +550,9 @@ impl Gen<'_> {
                     }
                 }
             },
+            // 可有可无的结果作可选组的锚点：读到即“存在”，类型由 `#[dtype(is = ..)]` 补
+            (Role::Result { .. }, Arity::Optional) => quote!(__op.#id = ::core::option::Option::Some(::core::default::Default::default());),
+            (Role::Result { .. }, Arity::Variadic) => quote!(__op.#id.push(::core::default::Default::default());),
             _ => return Err((self.err)(format!("`${}` 不能直接出现在 format 中（用 type(${})）", f.name, f.name))),
         })
     }
@@ -653,6 +678,30 @@ impl Gen<'_> {
                 Infer::I1(x) => quote!(__op.#id = ::mlirformat::i1_like(&__op.#x);),
                 Infer::Eq(x) => quote!(__op.#id = ::core::clone::Clone::clone(&__op.#x);),
                 Infer::Of(x) => quote!(__op.#id = ::mlirformat::attr_type(&__op.#x).unwrap_or_default();),
+                Infer::Is(t) => match f.arity {
+                    Arity::One => quote!(__op.#id = ::mlirformat::fixed_type(#t);),
+                    Arity::Optional => quote!(if __op.#id.is_some() { __op.#id = ::core::option::Option::Some(::mlirformat::fixed_type(#t)); }),
+                    Arity::Variadic => quote!(for t in __op.#id.iter_mut() { *t = ::mlirformat::fixed_type(#t); }),
+                },
+            });
+        }
+        // 固定类型的类型变量：单个直接设；变长的按用它的 operand 个数补齐
+        for (var, t) in &self.s.fixed {
+            let Some(v) = self.s.by_ident(var) else { continue };
+            out.extend(match v.arity {
+                Arity::One => quote!(__op.#var = ::mlirformat::fixed_type(#t);),
+                Arity::Optional => quote!(__op.#var = ::core::option::Option::Some(::mlirformat::fixed_type(#t));),
+                Arity::Variadic => {
+                    let users = self.s.operands_of(var);
+                    let count = users.iter().map(|u| {
+                        let uid = &u.ident;
+                        match u.arity {
+                            Arity::One => quote!(1usize),
+                            _ => quote!(__op.#uid.iter().count()),
+                        }
+                    });
+                    quote!(__op.#var = ::std::vec![::mlirformat::fixed_type(#t); 0 #(+ #count)*];)
+                }
             });
         }
         out
@@ -683,6 +732,11 @@ impl Gen<'_> {
                 st.punct = true;
                 quote!()
             }
+            // 空白字面量（`` ` ` ``）：原样打印，取消下一个元素前的空格
+            Elem::Lit(l) if !l.is_empty() && l.trim().is_empty() => {
+                st.space = false;
+                quote!(out.push_str(#l);)
+            }
             Elem::Lit(l) if l == "\\n" => {
                 st.space = false;
                 quote!(out.push('\n');)
@@ -696,8 +750,8 @@ impl Gen<'_> {
             }
             Elem::Var(n) | Elem::QVar(n) => {
                 let f = self.field(n)?;
-                // unit 属性（`bool`）不打印、也不加空格：它只作为可选组的锚点
-                if matches!(f.role, Role::Prop { .. }) && is_bool(&f.ty) {
+                // unit 属性（`bool`）与作锚点的结果不打印、也不加空格：它们只作为可选组的锚点
+                if (matches!(f.role, Role::Prop { .. }) && is_bool(&f.ty)) || matches!(f.role, Role::Result { .. }) {
                     return Ok(quote!());
                 }
                 let lead = Self::lead(st);
@@ -780,6 +834,26 @@ impl Gen<'_> {
                 let b = self.print_elems(other, &mut st2)?;
                 quote! {
                     if #cond { #a } else { #b }
+                }
+            }
+            Elem::Async(tok, deps) => {
+                let lead = Self::lead(st);
+                let has = self.present(self.field(tok)?)?;
+                let d = &self.field(deps)?.ident;
+                quote! {
+                    #lead
+                    let __tok = #has;
+                    if __tok {
+                        out.push_str("async");
+                    }
+                    if !self.#d.is_empty() {
+                        if __tok {
+                            out.push(' ');
+                        }
+                        out.push('[');
+                        out.push_str(&p.values(&self.#d));
+                        out.push(']');
+                    }
                 }
             }
             Elem::PropDict => return Err((self.err)("`prop-dict` 尚未支持".into())),

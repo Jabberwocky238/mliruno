@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use mlircontext::Context;
-use mlirformat::dialects::{arith, builtin, func};
+use mlirformat::dialects::{arith, builtin, func, llvm, sparse_tensor};
 use mlirformat::{Dialect, Dialects};
 
 const STACK: usize = 64 << 20;
@@ -88,6 +88,9 @@ fn registered() -> (Dialects, Vec<&'static str>) {
     d.add(b);
     d.add(f);
     d.add(a);
+    // 只带别名规则（op 尚未搬入）
+    d.add(sparse_tensor::SparseTensorDialect::default());
+    d.add(llvm::LlvmDialect::default());
     (d, vec!["builtin", "func", "arith"])
 }
 

@@ -217,6 +217,15 @@ pub trait Dialect {
 
     fn ops(&self) -> &OpTable;
 
+    /// 本方言给出别名的属性（MLIR 的 `OpAsmDialectInterface::getAlias`）：属性文字的开头与别名的基础名，
+    /// 如 builtin 的 `("affine_map<", "map")`。默认没有。
+    fn aliases() -> &'static [(&'static str, &'static str)]
+    where
+        Self: Sized,
+    {
+        &[]
+    }
+
     fn ops_mut(&mut self) -> &mut OpTable;
 
     /// 注册 op 类型 `T`（重复注册覆盖原项，汇编 / 机器码登记一并清掉）。
@@ -335,6 +344,8 @@ struct Machine {
 #[derive(Default)]
 pub struct Dialects {
     kinds: Vec<Kind>,
+    /// 各方言给出的别名规则（属性文字的开头，基础名）
+    aliases: Vec<(&'static str, &'static str)>,
     by_name: HashMap<String, u32>,
     machines: HashMap<&'static str, Machine>,
 }
@@ -352,6 +363,7 @@ impl Dialects {
 
     /// 加入方言 `d`（取走它已注册的 op）。同名 op 以后加入的为准。
     pub fn add<D: Dialect>(&mut self, mut d: D) {
+        self.aliases.extend_from_slice(D::aliases());
         let table = core::mem::take(d.ops_mut());
         let mut patterns = Vec::new();
         let machine = self.machines.entry(D::NAMESPACE).or_default();
@@ -377,6 +389,11 @@ impl Dialects {
     }
 
     /// 完整 op 名（`dialect.op`）的编号
+    /// 各方言给出的别名规则（打印时照此取别名）
+    pub fn aliases(&self) -> &[(&'static str, &'static str)] {
+        &self.aliases
+    }
+
     /// 把已登记的每个 op 的 trait 记进 `ctx` 的位图表（按 op 编号）：之后 `ctx.has_trait(op, Traits::X)` 可查
     pub fn declare_traits(&self, ctx: &mut Context) {
         for (k, kind) in self.kinds.iter().enumerate() {

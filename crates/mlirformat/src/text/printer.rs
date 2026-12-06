@@ -25,7 +25,7 @@ pub fn print(dialects: &Dialects, ctx: &Context, ssa: &SsaCfg<'_>, generic: bool
     for o in ssa.block_ops(ssa.top()) {
         body.push_str(&p.op(ctx, ssa, o));
     }
-    let mut out = realias(&body);
+    let mut out = realias(dialects.aliases(), &body);
     for r in ssa.resources() {
         if r.dialect.is_empty() && r.key.is_empty() {
             let _ = write!(out, "\n{{-#{}#-}}\n", r.value);
@@ -38,56 +38,10 @@ pub fn print(dialects: &Dialects, ctx: &Context, ssa: &SsaCfg<'_>, generic: bool
 const UNVISITED_START: char = '\u{1}';
 const UNVISITED_END: char = '\u{2}';
 
-/// mlir-opt 给出别名的属性（MLIR 的 `AliasInitializer` 与上游方言的别名接口）：开头的文字与别名的基础名
-const ALIASED: &[(&str, &str)] = &[
-    ("affine_map<", "map"),
-    // 作为属性值的位置（`test.loc = loc(..)`）；op 末尾的 `loc(..)` 不取别名，见 `aliased_at`
-    ("loc(", "loc"),
-    ("affine_set<", "set"),
-    ("#sparse_tensor.encoding<", "sparse"),
-    ("#llvm.loop_vectorize<", "loop_vectorize"),
-    ("#llvm.loop_interleave<", "loop_interleave"),
-    ("#llvm.loop_unroll<", "loop_unroll"),
-    ("#llvm.loop_unroll_and_jam<", "loop_unroll_and_jam"),
-    ("#llvm.loop_licm<", "loop_licm"),
-    ("#llvm.loop_distribute<", "loop_distribute"),
-    ("#llvm.loop_pipeline<", "loop_pipeline"),
-    ("#llvm.loop_peeled<", "loop_peeled"),
-    ("#llvm.loop_unswitch<", "loop_unswitch"),
-    ("#llvm.loop_annotation<", "loop_annotation"),
-    ("#llvm.di_null_type", "di_null_type"),
-    ("#llvm.di_basic_type<", "di_basic_type"),
-    ("#llvm.di_compile_unit<", "di_compile_unit"),
-    ("#llvm.di_composite_type<", "di_composite_type"),
-    ("#llvm.di_derived_type<", "di_derived_type"),
-    ("#llvm.di_file<", "di_file"),
-    ("#llvm.di_global_variable_expression<", "di_global_variable_expression"),
-    ("#llvm.di_global_variable<", "di_global_variable"),
-    ("#llvm.di_lexical_block<", "di_lexical_block"),
-    ("#llvm.di_lexical_block_file<", "di_lexical_block_file"),
-    ("#llvm.di_local_variable<", "di_local_variable"),
-    ("#llvm.di_subprogram<", "di_subprogram"),
-    ("#llvm.di_module<", "di_module"),
-    ("#llvm.di_namespace<", "di_namespace"),
-    ("#llvm.di_imported_entity<", "di_imported_entity"),
-    ("#llvm.di_common_block<", "di_common_block"),
-    ("#llvm.di_subroutine_type<", "di_subroutine_type"),
-    ("#llvm.di_label<", "di_label"),
-    ("#llvm.di_string_type<", "di_string_type"),
-    ("#llvm.alias_scope_domain<", "alias_scope_domain"),
-    ("#llvm.alias_scope<", "alias_scope"),
-    ("#llvm.access_group<", "access_group"),
-    ("#llvm.tbaa_root<", "tbaa_root"),
-    ("#llvm.tbaa_root", "tbaa_root"),
-    ("#llvm.tbaa_type_desc<", "tbaa_type_desc"),
-    ("#llvm.tbaa_tag<", "tbaa_tag"),
-    ("#llvm.mmra_tag<", "mmra_tag"),
-];
-
-/// `b[i..]` 处可取别名的片段：（结束位置，基础名）
-fn aliased_at(text: &str, i: usize) -> Option<(usize, &'static str)> {
+/// `text[i..]` 处可取别名的片段（按方言给出的规则 `rules`）：（结束位置，基础名）
+fn aliased_at(rules: &[(&'static str, &'static str)], text: &str, i: usize) -> Option<(usize, &'static str)> {
     let rest = &text[i..];
-    let (prefix, base) = ALIASED.iter().find(|(p, _)| rest.starts_with(p))?;
+    let (prefix, base) = rules.iter().find(|(p, _)| rest.starts_with(p))?;
     if i > 0 && text[..i].ends_with(|c: char| c.is_ascii_alphanumeric() || "_.$#".contains(c)) {
         return None;
     }
@@ -125,7 +79,7 @@ fn aliased_at(text: &str, i: usize) -> Option<(usize, &'static str)> {
 }
 
 /// 文本中可取别名的片段（含嵌套的），按出现顺序：（起，止，基础名，是否计入统计）
-fn aliased_spans(text: &str) -> Vec<(usize, usize, &'static str, bool)> {
+fn aliased_spans(rules: &[(&'static str, &'static str)], text: &str) -> Vec<(usize, usize, &'static str, bool)> {
     let b = text.as_bytes();
     let (mut out, mut i, mut visited) = (Vec::new(), 0, true);
     while i < b.len() {
@@ -141,7 +95,7 @@ fn aliased_spans(text: &str) -> Vec<(usize, usize, &'static str, bool)> {
             1 => visited = false,
             2 => visited = true,
             _ => {
-                if let Some((end, base)) = aliased_at(text, i) {
+                if let Some((end, base)) = aliased_at(rules, text, i) {
                     out.push((i, end, base, visited));
                 }
             }
@@ -153,8 +107,8 @@ fn aliased_spans(text: &str) -> Vec<(usize, usize, &'static str, bool)> {
 
 /// 照 mlir-opt 重新取别名：统计可取别名的片段（不计标记区间内的），按（嵌套深度、基础名、首次出现）排序，
 /// 同名依次编号 `map`、`map1`、..；正文与定义中的片段换成别名，定义写在最前。
-fn realias(body: &str) -> String {
-    let spans = aliased_spans(body);
+fn realias(rules: &[(&'static str, &'static str)], body: &str) -> String {
+    let spans = aliased_spans(rules, body);
     // 去重：每段文字的首次（计入统计的）出现
     let mut order: Vec<(&str, &'static str)> = Vec::new();
     for &(s, e, base, visited) in &spans {
@@ -169,11 +123,11 @@ fn realias(body: &str) -> String {
     }
     // 嵌套深度：里面有其它可取别名的片段时比它们深一层
     let depth_of = |t: &str| -> usize {
-        fn go(t: &str, top: bool) -> usize {
-            let inner = aliased_spans(t);
-            inner.iter().filter(|(s, e, ..)| !(top && *s == 0 && *e == t.len())).map(|(s, e, ..)| 1 + go(&t[*s..*e], true)).max().unwrap_or(0)
+        fn go(rules: &[(&'static str, &'static str)], t: &str) -> usize {
+            let inner = aliased_spans(rules, t);
+            inner.iter().filter(|(s, e, ..)| !(*s == 0 && *e == t.len())).map(|(s, e, ..)| 1 + go(rules, &t[*s..*e])).max().unwrap_or(0)
         }
-        go(t, true)
+        go(rules, t)
     };
     let mut ranked: Vec<(usize, &'static str, usize, &str)> = order.iter().enumerate().map(|(k, (t, base))| (depth_of(t), *base, k, *t)).collect();
     ranked.sort();
@@ -201,7 +155,7 @@ fn realias(body: &str) -> String {
                 continue;
             }
             if !(skip && i == 0)
-                && let Some((end, _)) = aliased_at(text, i)
+                && let Some((end, _)) = aliased_at(rules, text, i)
                 && let Some((_, name)) = names.iter().find(|(t, _)| clean(&text[i..end]) == *t || &text[i..end] == *t)
             {
                 out.push_str(name);

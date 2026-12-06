@@ -505,3 +505,8 @@ pub fn symbol_text(name: &str) -> String {
 pub fn symbol_name(raw: &str) -> &str {
     raw.strip_prefix('"').and_then(|r| r.strip_suffix('"')).unwrap_or(raw)
 }
+
+/// 固定类型（`#[dtype(is = "..")]` 的文字）读成类型；读不出时为 `none`
+pub fn fixed_type(text: &str) -> Type<'static> {
+    crate::text::parse_type(text).unwrap_or(Type::NoneType)
+}

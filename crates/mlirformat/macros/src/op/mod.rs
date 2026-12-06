@@ -85,6 +85,8 @@ pub enum Infer {
     Eq(Ident),
     /// `of = x`：属性 `x` 自带的类型
     Of(Ident),
+    /// `is = index` / `is = "!gpu.async.token"`：固定类型
+    Is(String),
 }
 
 /// 字段的角色
@@ -119,6 +121,8 @@ pub struct Schema {
     pub fields: Vec<Field>,
     /// 是否给出了结果名（`asm_name` / `asm_names`）：IRPrint 的 `result_names` 转给生成的 `__result_names`
     pub has_names: bool,
+    /// 固定类型的类型变量（`#[dtype(is = ..)]`，不在 results 中）
+    pub fixed: Vec<(Ident, String)>,
 }
 
 impl Schema {
@@ -195,7 +199,7 @@ fn screaming(name: &str) -> String {
 
 const MARKERS: [&str; 5] = ["slot", "dtype", "attr", "region", "successor"];
 
-fn field_of(f: &syn::Field, results: &[Ident]) -> syn::Result<Field> {
+fn field_of(f: &syn::Field, results: &[Ident], fixed: &mut Vec<(Ident, String)>) -> syn::Result<Field> {
     let ident = f.ident.clone().ok_or_else(|| Error::new_spanned(f, "#[mlir::op] 需要具名字段"))?;
     let mut name = ident.to_string().trim_start_matches("r#").to_string();
     let mut role = None;
@@ -209,6 +213,11 @@ fn field_of(f: &syn::Field, results: &[Ident]) -> syn::Result<Field> {
                 match (marker, key.as_str()) {
                     (_, "name") => pname = Some(value(&m)?),
                     ("slot", _) => var = m.path.get_ident().cloned(),
+                    ("dtype", "is") => {
+                        let v = m.value()?;
+                        let t = if v.peek(LitStr) { v.parse::<LitStr>()?.value() } else { v.parse::<Ident>()?.to_string() };
+                        infer = Some(Infer::Is(t));
+                    }
                     ("dtype", "i1" | "eq" | "of") => {
                         let x: Ident = m.value()?.parse()?;
                         infer = Some(match key.as_str() {
@@ -242,9 +251,14 @@ fn field_of(f: &syn::Field, results: &[Ident]) -> syn::Result<Field> {
     let (arity, inner) = arity_of(&f.ty);
     let role = match role {
         Some(Role::Result { infer }) if !results.contains(&ident) => {
-            // `#[dtype]` 但不在 results(..) 里：仍是类型变量（推导规则只对结果有意义）
-            let _ = infer;
-            Role::TypeVar
+            // `#[dtype]` 但不在 results(..) 里：类型变量；只有固定类型（`is`）对它有意义
+            match infer {
+                Some(Infer::Is(t)) => {
+                    fixed.push((ident.clone(), t));
+                    Role::TypeVar
+                }
+                _ => Role::TypeVar,
+            }
         }
         Some(Role::Prop { dialect, default, int, .. }) => Role::Prop { name: name.clone(), dialect, default, int },
         Some(r) => r,
@@ -273,7 +287,8 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
         return Err(Error::new_spanned(&item.generics, "注册的 op 结构体不带生命周期或泛型参数（数据用 'static）"));
     }
     let Fields::Named(named) = &mut item.fields else { return Err(Error::new_spanned(&item, "#[mlir::op] 需要具名字段的结构体")) };
-    let fields = named.named.iter().map(|f| field_of(f, &args.results)).collect::<syn::Result<Vec<_>>>()?;
+    let mut fixed = Vec::new();
+    let fields = named.named.iter().map(|f| field_of(f, &args.results, &mut fixed)).collect::<syn::Result<Vec<_>>>()?;
     for r in &args.results {
         if !fields.iter().any(|f| f.ident == *r) {
             return Err(Error::new(r.span(), format!("results(..) 中的 `{r}` 不是字段")));
@@ -292,7 +307,7 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
     let op = args.name.value();
     let Some((dialect, short)) = op.split_once('.') else { return Err(Error::new(args.name.span(), "op 名须为 `方言.名字`")) };
     let has_names = args.asm_name.is_some() || args.asm_names.is_some();
-    let schema = Schema { ident: item.ident.clone(), op: op.clone(), fields, has_names };
+    let schema = Schema { ident: item.ident.clone(), op: op.clone(), fields, has_names, fixed };
 
     let try_from = try_from(&schema)?;
     let op_impl = op_impl(&schema, &args, dialect, short);

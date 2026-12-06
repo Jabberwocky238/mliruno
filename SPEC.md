@@ -182,8 +182,9 @@ mliruno 中**所有** IR 分析与操作变换都基于 `SsaCfg` 进行。
 
 - 解析：别名定义（`#map = ..`、`!t = ..`）只在读入时有效，引用处展开成定义（方言 body、`loc(..)` 里的文字引用也展开），
   `SsaCfg` 中不保留别名。
-- 打印：照 MLIR `AliasInitializer` 重新取别名：可取别名的属性（`affine_map`、`affine_set`、`#sparse_tensor.encoding`、
-  若干 `#llvm.*`、作为属性值的 `loc(..)`）按（嵌套深度、基础名、首次出现）排序，同名依次编号 `map`、`map1`、..，
+- 打印：照 MLIR `AliasInitializer` 重新取别名。哪些属性取别名由**方言提供**（`Dialect::aliases()`，同 MLIR 的
+  `OpAsmDialectInterface::getAlias`；`#[mlir::dialect("ns", aliases = [..])]`），不用全局表：builtin 给 `affine_map`、`affine_set`、
+  属性值 `loc(..)`，sparse_tensor 给 `#sparse_tensor.encoding`，llvm 给若干 `#llvm.*`。可取别名的属性按（嵌套深度、基础名、首次出现）排序，同名依次编号 `map`、`map1`、..，
   定义写在最前。mlir-opt 不统计别名的位置（如 custom 形式下带函数体的 `func.func` 的参数属性）由 `Printer::unvisited` 标出。
 
 #### 方言与 op：运行时注册
@@ -277,6 +278,8 @@ pub struct AddI {
   （`Traits::IS_TERMINATOR = "IsTerminator"`，编译期常量、不是全局变量）；`traits(IsTerminator, ..)` 生成 `Op::TRAITS`，
   写错名字编译不过。`Context` 维护位图表：每个 trait 名一个位、每个 op 编号一张位图（`Dialects::declare_traits(&mut ctx)` 灌入），
   `ctx.has_trait(op, Traits::X)` 查表。
+- **尽量不用 `custom<..>`**（用户 2026-12-06）：能用标准元素表达的一律改写；格式语言为此提供：可有可无的结果作可选组锚点、
+  空白字面量 `` ` ` ``、固定类型 `#[dtype(is = ..)]`、内建 `async($token, $deps)`（gpu 的异步前缀，空格与 mlir-opt 逐字节一致）。
 - custom 形式与通用格式（generic）的区别**模糊掉**（用户 2026-12-06）：实现上合并，通用格式就是“没写 `format` 时的格式”；
   仍保留 `print(.., generic)` 开关，以对齐 `mlir-opt --mlir-print-op-generic`。
 - `asmfmt` / `mc` 的字符串语法由 mlirtarget（aarch64）会话起草，用户确定。

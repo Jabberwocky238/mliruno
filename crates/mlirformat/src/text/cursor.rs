@@ -13,7 +13,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, BlockId, Dim, Extended, FloatKind, FunctionType, NamedAttr, OpId, RegionId, Shaped, ShapedKind, Signedness, Str, Type, ValueId};
+use mlircontext::{Attribute, IntoStatic, BlockId, Dim, Extended, FloatKind, FunctionType, NamedAttr, OpId, RegionId, Shaped, ShapedKind, Signedness, Str, Type, ValueId};
 use smallvec::SmallVec;
 
 use mlircontext::{Context, OperationState};
@@ -46,6 +46,18 @@ pub fn parse<'a>(dialects: &Dialects, ctx: &Context, src: &'a str) -> Result<Ssa
     }
     p.close_scope(&mut ssa)?;
     Ok(ssa)
+}
+
+/// 单独读一个类型（固定类型的文字等）
+pub fn parse_type(text: &str) -> Result<Type<'static>, ParseError> {
+    let d = Dialects::new();
+    let mut p = Cursor::new(&d, text);
+    let t = p.ty()?.into_static();
+    p.ws();
+    if p.pos != text.len() {
+        return p.err("unexpected trailing input");
+    }
+    Ok(t)
 }
 
 /// 正在读的 op 的状态：它读到的 region（建 op 后接到它身上）、其中 op 的默认方言、region 是否隔离
