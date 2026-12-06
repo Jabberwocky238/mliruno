@@ -83,7 +83,7 @@ impl AsmPrint for PrfmReg {
 }
 
 impl<'a> MCParse<'a> for PrfmReg {
-    const MATCH: &'static [(u64, u64)] = &[FORM.pattern()];
+    const MATCH: &'static [(u64, u64)] = &[FORM.pattern(0)];
 
     fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
         FORM.mc_parse(ssa, p).map(Self::from)
@@ -92,8 +92,7 @@ impl<'a> MCParse<'a> for PrfmReg {
 
 impl MCPrint for PrfmReg {
     fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
-        out.bytes(&FORM.mc_print(&self.fields(), ssa)?);
-        Ok(())
+        FORM.mc_print(&self.fields(), ssa, out)
     }
 }
 

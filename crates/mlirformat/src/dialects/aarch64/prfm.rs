@@ -7,31 +7,34 @@ use alloc::string::String;
 use mlircontext::{Context, Op, Operation, OperationState, ValueId};
 
 use super::prefetch::{Fields, Form};
+use super::symbol::Lo12;
 use super::prefetch::Mode;
 use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
 
 /// PRFM (immediate)
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Prfm {
     /// 基址 Rn（编号 31 为 SP）
     pub rn: ValueId,
     /// 预取操作（0..32）
     pub prfop: u8,
-    /// 字节偏移
-    pub offset: i64,
+    /// 字节偏移，或 `:lo12:` 符号
+    pub offset: Lo12,
+    /// 偏移也能缩放时强制用不缩放编码（`prfum`）
+    pub unscaled: bool,
 }
 
-const FORM: Form = Form { op: "aarch64.prfm", mode: Mode::Uimm };
+const FORM: Form = Form { op: "aarch64.prfm", mode: Mode::Offset };
 
 impl From<Fields> for Prfm {
     fn from(f: Fields) -> Self {
-        Self { rn: f.rn, prfop: f.prfop, offset: f.offset }
+        Self { rn: f.rn, prfop: f.prfop, offset: f.offset, unscaled: f.unscaled }
     }
 }
 
 impl Prfm {
     fn fields(&self) -> Fields {
-        Fields { rn: self.rn, prfop: self.prfop, offset: self.offset, ..Fields::default() }
+        Fields { rn: self.rn, prfop: self.prfop, offset: self.offset.clone(), unscaled: self.unscaled, ..Fields::default() }
     }
 }
 
@@ -65,7 +68,7 @@ impl IRPrint for Prfm {
 }
 
 impl<'a> AsmParse<'a> for Prfm {
-    const MNEMONICS: &'static [&'static str] = &["prfm"];
+    const MNEMONICS: &'static [&'static str] = &["prfm", "prfum"];
 
     fn asm_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
         FORM.asm_parse(ssa, p).map(Self::from)
@@ -79,7 +82,7 @@ impl AsmPrint for Prfm {
 }
 
 impl<'a> MCParse<'a> for Prfm {
-    const MATCH: &'static [(u64, u64)] = &[FORM.pattern()];
+    const MATCH: &'static [(u64, u64)] = &[FORM.pattern(0), FORM.pattern(1)];
 
     fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
         FORM.mc_parse(ssa, p).map(Self::from)
@@ -88,8 +91,7 @@ impl<'a> MCParse<'a> for Prfm {
 
 impl MCPrint for Prfm {
     fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
-        out.bytes(&FORM.mc_print(&self.fields(), ssa)?);
-        Ok(())
+        FORM.mc_print(&self.fields(), ssa, out)
     }
 }
 
@@ -108,11 +110,13 @@ mod tests {
             ("prfm plil1strm, [x2]", 0xF980_0049),
             ("prfm pldslckeep, [x3]", 0xF980_0066),
             ("prfm #31, [x3, #16]", 0xF980_087F),
+            ("prfum pldl1keep, [x0, #-8]", 0xF89F_8000),
+            ("prfum pstl1keep, [x0, #255]", 0xF88F_F010),
         ]);
     }
 
     #[test]
     fn rejects() {
-        rejects_asm::<Prfm>(&["prfm pldl1keep, [x0, #-8]", "prfm #32, [x0]", "prfm foo, [x0]", "prfm pldl1keep, [w0]"]);
+        rejects_asm::<Prfm>(&["prfm pldl1keep, [x0, #-257]", "prfum pldl1keep, [x0, #256]", "prfum pldl1keep, [x0, :lo12:foo]", "prfm #32, [x0]", "prfm foo, [x0]", "prfm pldl1keep, [w0]"]);
     }
 }
