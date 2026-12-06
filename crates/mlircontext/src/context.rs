@@ -1,7 +1,7 @@
-use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
-use crate::Operation;
+use crate::trait_names::{known_bit, KNOWN_BITS};
+use crate::{IdMap, Operation};
 
 /// 编译上下文，对应 MLIR 的 `MLIRContext`。
 ///
@@ -12,20 +12,24 @@ use crate::Operation;
 /// （注册时分配的稠密编号）一张位图；[`has_trait`](Self::has_trait) 查表即得。
 #[derive(Debug, Default)]
 pub struct Context {
-    /// trait 名 → 位号
-    bits: BTreeMap<&'static str, u32>,
+    /// [`Traits`](crate::Traits) 之外的 trait 名 → 位号（`Traits` 里的名字位号固定，见 `known_bit`）
+    bits: IdMap<&'static str, u32>,
     /// op 编号 → 位图
     ops: Vec<Vec<u64>>,
 }
 
 impl Context {
+    #[inline]
     pub fn new() -> Self {
         Self::default()
     }
 
     /// trait `name` 的位号（第一次见到时分配）
     pub fn trait_bit(&mut self, name: &'static str) -> u32 {
-        let next = self.bits.len() as u32;
+        if let Some(b) = known_bit(name) {
+            return b;
+        }
+        let next = KNOWN_BITS + self.bits.len() as u32;
         *self.bits.entry(name).or_insert(next)
     }
 
@@ -47,13 +51,15 @@ impl Context {
     }
 
     /// 编号为 `kind` 的 op 是否有 trait `name`
+    #[inline]
     pub fn kind_has_trait(&self, kind: u32, name: &str) -> bool {
-        let (Some(&b), Some(map)) = (self.bits.get(name), self.ops.get(kind as usize)) else { return false };
+        let (Some(b), Some(map)) = (known_bit(name).or_else(|| self.bits.get(name).copied()), self.ops.get(kind as usize)) else { return false };
         let b = b as usize;
         map.get(b / 64).is_some_and(|w| w >> (b % 64) & 1 == 1)
     }
 
     /// `op` 是否有 trait `name`（按它注册时的编号查位图；未登记的 op 没有任何 trait）
+    #[inline]
     pub fn has_trait(&self, op: &Operation<'_>, name: &str) -> bool {
         op.kind().is_some_and(|k| self.kind_has_trait(k, name))
     }

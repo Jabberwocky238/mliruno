@@ -40,6 +40,7 @@ struct Slab<K, T> {
 }
 
 impl<K, T> Default for Slab<K, T> {
+    #[inline]
     fn default() -> Self {
         Self { rows: Vec::new(), index: Vec::new(), _k: PhantomData }
     }
@@ -105,6 +106,7 @@ impl<K: Id, T> Slab<K, T> {
     }
 
     /// The index the next item of `seg` takes
+    #[inline]
     fn next(&self, seg: u32) -> u32 {
         self.row(seg).map_or(0, |r| r.base + r.items.len() as u32)
     }
@@ -126,6 +128,7 @@ impl<K: Id, T> Slab<K, T> {
         r.items[at] = Some(v);
     }
 
+    #[inline]
     fn take(&mut self, k: K) -> Option<T> {
         let i = self.find(k.seg())?;
         let r = &mut self.rows[i];
@@ -133,6 +136,7 @@ impl<K: Id, T> Slab<K, T> {
     }
 
     /// Every item, with the segment and index of its id
+    #[inline]
     fn entries(&self) -> impl Iterator<Item = ((u32, u32), &T)> {
         self.rows.iter().flat_map(|r| r.items.iter().enumerate().filter_map(move |(i, x)| Some(((r.seg, r.base + i as u32), x.as_ref()?))))
     }
@@ -262,27 +266,33 @@ pub struct Mapping {
 }
 
 impl Mapping {
+    #[inline]
     pub fn new() -> Self {
         Self::default()
     }
 
+    #[inline]
     pub fn map_value(&mut self, from: ValueId, to: ValueId) {
         self.values.insert(from, to);
     }
 
+    #[inline]
     pub fn map_block(&mut self, from: BlockId, to: BlockId) {
         self.blocks.insert(from, to);
     }
 
     /// What `v` maps to, `v` itself where nothing
+    #[inline]
     pub fn value(&self, v: ValueId) -> ValueId {
         self.values.get(&v).copied().unwrap_or(v)
     }
 
+    #[inline]
     pub fn block(&self, b: BlockId) -> BlockId {
         self.blocks.get(&b).copied().unwrap_or(b)
     }
 
+    #[inline]
     pub fn op(&self, o: OpId) -> Option<OpId> {
         self.ops.get(&o).copied()
     }
@@ -307,12 +317,14 @@ pub struct SsaCfg<'a> {
 }
 
 impl fmt::Debug for SsaCfg<'_> {
+    #[inline]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("SSA").field("seg", &self.seg).field("top", &self.top).finish_non_exhaustive()
     }
 }
 
 impl Default for SsaCfg<'_> {
+    #[inline]
     fn default() -> Self {
         Self::new()
     }
@@ -320,6 +332,7 @@ impl Default for SsaCfg<'_> {
 
 impl<'a> SsaCfg<'a> {
     /// An empty IR: a top block with no op
+    #[inline]
     pub fn new() -> Self {
         Self::in_segment(Arc::new(AtomicU32::new(0)))
     }
@@ -339,6 +352,7 @@ impl<'a> SsaCfg<'a> {
 
     /// An empty IR whose ids are apart from this one's: what it builds comes back by
     /// [`absorb`](Self::absorb)
+    #[inline]
     pub fn fork(&self) -> Self {
         Self::in_segment(self.segs.clone())
     }
@@ -399,12 +413,14 @@ impl<'a> SsaCfg<'a> {
         id
     }
 
+    #[inline]
     fn new_value(&mut self, ty: Type<'a>, def: Def, loc: Option<Str<'a>>) -> ValueId {
         let v = ValueId::at(self.seg, self.values.next(self.seg));
         self.values.put(v, ValueData { ty, def, uses: Ids::new(), loc });
         v
     }
 
+    #[inline]
     fn new_block(&mut self, parent: Option<RegionId>) -> BlockId {
         let b = BlockId::at(self.seg, self.blocks.next(self.seg));
         self.blocks.put(b, BlockData { parent, ..BlockData::default() });
@@ -459,6 +475,7 @@ impl<'a> SsaCfg<'a> {
     }
 
     /// Moves `op` to `at`
+    #[inline]
     pub fn move_op(&mut self, op: OpId, at: At) {
         self.detach(op);
         self.insert(op, at);
@@ -577,6 +594,7 @@ impl<'a> SsaCfg<'a> {
     }
 
     /// `op` 是否为 `T`（按完整 op 名 `T::DIALECT.T::NAME` 比对）
+    #[inline]
     pub fn is<T: Op<'a>>(&self, op: OpId) -> bool {
         self.name(op).strip_prefix(T::DIALECT).and_then(|r| r.strip_prefix('.')) == Some(T::NAME)
     }
@@ -683,11 +701,13 @@ impl<'a> SsaCfg<'a> {
     }
 
     /// The op whose region `op` is in
+    #[inline]
     pub fn parent_op(&self, op: OpId) -> Option<OpId> {
         self.block_parent_op(self.parent_block(op)?)
     }
 
     /// The op whose region block `b` is in
+    #[inline]
     pub fn block_parent_op(&self, b: BlockId) -> Option<OpId> {
         self.region_parent(self.block_parent(b)?)
     }
@@ -703,6 +723,7 @@ impl<'a> SsaCfg<'a> {
     }
 
     /// The ops `op` is inside, nearest first
+    #[inline]
     pub fn ancestors(&self, op: OpId) -> impl Iterator<Item = OpId> + '_ {
         core::iter::successors(self.parent_op(op), move |o| self.parent_op(*o))
     }
@@ -720,11 +741,13 @@ impl<'a> SsaCfg<'a> {
     }
 
     /// `op` and every op in its regions, each before those inside it
+    #[inline]
     pub fn preorder(&self, op: OpId) -> Preorder<'_, 'a> {
         Preorder { ssa: self, stack: alloc::vec![op] }
     }
 
     /// `op` and every op in its regions, each after those inside it
+    #[inline]
     pub fn postorder(&self, op: OpId) -> Vec<OpId> {
         let mut out = Vec::new();
         self.post(op, &mut out);
@@ -806,6 +829,7 @@ impl<'a> SsaCfg<'a> {
     }
 
     /// A placeholder value of type `ty`, to use before its definition is read
+    #[inline]
     pub fn forward(&mut self, ty: Type<'a>) -> ValueId {
         self.new_value(ty, Def::Forward, None)
     }
@@ -816,6 +840,7 @@ impl<'a> SsaCfg<'a> {
     /// # Panics
     ///
     /// If `forward` is not a placeholder
+    #[inline]
     pub fn define(&mut self, forward: ValueId, value: ValueId) {
         assert_eq!(self.def(forward), Def::Forward, "defining a value that is not a placeholder");
         self.replace_all_uses(forward, value);
@@ -823,6 +848,7 @@ impl<'a> SsaCfg<'a> {
     }
 
     /// The placeholders not yet defined
+    #[inline]
     pub fn undefined(&self) -> impl Iterator<Item = ValueId> + '_ {
         self.values.entries().filter(|(_, d)| d.def == Def::Forward).map(|((s, i), _)| ValueId::at(s, i))
     }
@@ -944,6 +970,7 @@ impl<'a> SsaCfg<'a> {
     }
 
     /// Makes every use of `old` a use of `new`
+    #[inline]
     pub fn replace_all_uses(&mut self, old: ValueId, new: ValueId) {
         self.replace_uses_if(old, new, |_| true);
     }
@@ -1168,12 +1195,14 @@ impl<'a> SsaCfg<'a> {
     }
 
     /// The ops of `b`, in order
+    #[inline]
     pub fn block_ops(&self, b: BlockId) -> BlockOps<'_, 'a> {
         BlockOps { ssa: self, at: self.block(b).first }
     }
 
     /// A new block in no region: a successor met before its block is read; it goes into a region
     /// by [`move_block`](Self::move_block)
+    #[inline]
     pub fn create_block(&mut self) -> BlockId {
         self.new_block(None)
     }
@@ -1181,6 +1210,7 @@ impl<'a> SsaCfg<'a> {
     /// A new region on no op: a reader reads an op's regions before it makes the op; their
     /// blocks go to the op's by [`splice_region`](Self::splice_region), and the region by
     /// [`drop_region`](Self::drop_region)
+    #[inline]
     pub fn create_region(&mut self) -> RegionId {
         let r = RegionId::at(self.seg, self.regions.next(self.seg));
         self.regions.put(r, RegionData { blocks: Ids::new(), parent: None });
@@ -1192,6 +1222,7 @@ impl<'a> SsaCfg<'a> {
     /// # Panics
     ///
     /// If `r` is on an op or has blocks
+    #[inline]
     pub fn drop_region(&mut self, r: RegionId) {
         let d = self.region_data(r);
         assert!(d.parent.is_none() && d.blocks.is_empty(), "dropping a region on an op, or with blocks");
@@ -1199,12 +1230,14 @@ impl<'a> SsaCfg<'a> {
     }
 
     /// A new block at the end of `r`
+    #[inline]
     pub fn add_block(&mut self, r: RegionId) -> BlockId {
         let n = self.blocks(r).len();
         self.insert_block(r, n)
     }
 
     /// A new block, the `index`th of `r`
+    #[inline]
     pub fn insert_block(&mut self, r: RegionId, index: usize) -> BlockId {
         let b = self.new_block(Some(r));
         self.region_mut(r).blocks.insert(index, b);
@@ -1212,6 +1245,7 @@ impl<'a> SsaCfg<'a> {
     }
 
     /// A new argument of `b`, its last
+    #[inline]
     pub fn add_arg(&mut self, b: BlockId, ty: Type<'a>, loc: Option<Str<'a>>) -> ValueId {
         let i = self.args(b).len();
         self.insert_arg(b, i, ty, loc)
@@ -1562,17 +1596,20 @@ impl<'a> SsaCfg<'a> {
     }
 
     /// Whether `op` is lent out
+    #[inline]
     pub fn is_lent(&self, op: OpId) -> bool {
         self.lent.iter().any(|(o, _)| *o == op)
     }
 
     // ---- resources ----
 
+    #[inline]
     pub fn resources(&self) -> &[Resource<'a>] {
         &self.resources
     }
 
     /// The resource `key` of `dialect`
+    #[inline]
     pub fn resource(&self, dialect: &str, key: &str) -> Option<&Resource<'a>> {
         self.resources.iter().find(|r| r.dialect == dialect && r.key == key)
     }
@@ -1585,6 +1622,7 @@ impl<'a> SsaCfg<'a> {
         }
     }
 
+    #[inline]
     fn add_resources(&mut self, rs: Vec<Resource<'a>>) {
         for r in rs {
             self.set_resource(r);
@@ -1594,21 +1632,25 @@ impl<'a> SsaCfg<'a> {
     // ---- the whole ----
 
     /// Every op here, by id
+    #[inline]
     pub fn all_ops(&self) -> impl Iterator<Item = OpId> + '_ {
         self.ops.entries().map(|((s, i), _)| OpId::at(s, i))
     }
 
     /// Every value here, by id
+    #[inline]
     pub fn all_values(&self) -> impl Iterator<Item = ValueId> + '_ {
         self.values.entries().map(|((s, i), _)| ValueId::at(s, i))
     }
 
     /// Every block here (the top block among them), by id
+    #[inline]
     pub fn all_blocks(&self) -> impl Iterator<Item = BlockId> + '_ {
         self.blocks.entries().map(|((s, i), _)| BlockId::at(s, i))
     }
 
     /// Every region here, by id
+    #[inline]
     pub fn all_regions(&self) -> impl Iterator<Item = RegionId> + '_ {
         self.regions.entries().map(|((s, i), _)| RegionId::at(s, i))
     }
@@ -1662,6 +1704,7 @@ impl<'a> SsaCfg<'a> {
         }
     }
 
+    #[inline]
     fn block_index(&self, b: BlockId) -> usize {
         self.block_parent(b).and_then(|r| self.blocks(r).iter().position(|x| *x == b)).unwrap_or(0)
     }
@@ -1746,6 +1789,7 @@ mod tests {
 ";
 
     /// 第一条 addi
+    #[inline]
     fn first_add(ssa: &SsaCfg<'_>) -> OpId {
         let f = ssa.first_op(ssa.top()).unwrap();
         ssa.preorder(f).find(|&o| ssa.is::<arith::AddI>(o)).unwrap()

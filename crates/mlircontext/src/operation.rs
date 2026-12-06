@@ -83,42 +83,51 @@ impl PartialEq for Operation<'_> {
 }
 
 impl<'a> Operation<'a> {
+    #[inline]
     pub fn new(name: impl Into<Str<'a>>) -> Self {
         Self { name: name.into(), ..Self::default() }
     }
 
     /// 完整 op 名（`dialect.op`）。
+    #[inline]
     pub fn name(&self) -> &Str<'a> {
         &self.name
     }
 
     /// 方言前缀（第一个 `.` 之前）。
+    #[inline]
     pub fn dialect(&self) -> &str {
         self.name.split_once('.').map_or(&*self.name, |(d, _)| d)
     }
 
+    #[inline]
     pub fn operands(&self) -> &[ValueId] {
         &self.operands
     }
 
+    #[inline]
     pub fn results(&self) -> &[ValueId] {
         &self.results
     }
 
     /// 各结果的类型
+    #[inline]
     pub fn result_types(&self) -> &[Type<'a>] {
         &self.result_types
     }
 
+    #[inline]
     pub fn successors(&self) -> &[BlockId] {
         self.extra.as_deref().map_or(&[], |e| &e.successors)
     }
 
+    #[inline]
     pub fn regions(&self) -> &[RegionId] {
         self.extra.as_deref().map_or(&[], |e| &e.regions)
     }
 
     /// properties（通用格式里的 `<{...}>`）
+    #[inline]
     pub fn props(&self) -> Option<&Attribute<'a>> {
         self.props.as_ref()
     }
@@ -131,11 +140,13 @@ impl<'a> Operation<'a> {
         }
     }
 
+    #[inline]
     pub fn attrs(&self) -> &[NamedAttr<'a>] {
         &self.attrs
     }
 
     /// 属性 `name`：先找 properties，再找可丢弃属性；unit 属性得 `Attribute::Unit`
+    #[inline]
     pub fn prop_or_attr(&self, name: &str) -> Option<Attribute<'a>> {
         let a = self.prop(name).or_else(|| self.attr(name))?;
         Some(a.value.clone().unwrap_or(Attribute::Unit))
@@ -189,15 +200,18 @@ impl<'a> Operation<'a> {
         )
     }
 
+    #[inline]
     pub fn attr(&self, name: &str) -> Option<&NamedAttr<'a>> {
         self.attrs.iter().find(|a| *a.name == *name)
     }
 
+    #[inline]
     pub fn loc(&self) -> Option<&Str<'a>> {
         self.loc.as_ref()
     }
 
     /// `part` 的分组大小在 `sizes` 中的位置
+    #[inline]
     fn span(&self, part: Part) -> core::ops::Range<usize> {
         let slot = part.slot();
         let start: usize = self.groups[..slot].iter().map(|&n| n as usize).sum();
@@ -205,56 +219,68 @@ impl<'a> Operation<'a> {
     }
 
     /// `part` 各分组的大小。
+    #[inline]
     pub fn group_sizes(&self, part: Part) -> &[u32] {
         &self.sizes[self.span(part)]
     }
 
     /// `part` 第 `g` 组在平铺列表中的位置。
+    #[inline]
     pub fn group_range(&self, part: Part, g: usize) -> core::ops::Range<usize> {
         let sizes = self.group_sizes(part);
         let start = sizes[..g].iter().sum::<u32>() as usize;
         start..start + sizes[g] as usize
     }
 
+    #[inline]
     pub fn operand_group(&self, g: usize) -> &[ValueId] {
         &self.operands[self.group_range(Part::Operands, g)]
     }
 
+    #[inline]
     pub fn result_group(&self, g: usize) -> &[ValueId] {
         &self.results[self.group_range(Part::Results, g)]
     }
 
+    #[inline]
     pub fn successor_group(&self, g: usize) -> &[BlockId] {
         &self.successors()[self.group_range(Part::Successors, g)]
     }
 
+    #[inline]
     pub fn region_group(&self, g: usize) -> &[RegionId] {
         &self.regions()[self.group_range(Part::Regions, g)]
     }
 
     // ---- 底层改动：只给 SsaCfg 用，它负责同步 use-def ----
 
+    #[inline]
     pub fn operands_mut(&mut self) -> &mut Ids<ValueId> {
         &mut self.operands
     }
 
+    #[inline]
     pub fn results_mut(&mut self) -> &mut Ids<ValueId> {
         &mut self.results
     }
 
+    #[inline]
     pub fn result_types_mut(&mut self) -> &mut SmallVec<[Type<'a>; 1]> {
         &mut self.result_types
     }
 
+    #[inline]
     pub fn successors_mut(&mut self) -> &mut Ids<BlockId> {
         &mut self.extra.get_or_insert_with(Box::default).successors
     }
 
+    #[inline]
     pub fn regions_mut(&mut self) -> &mut Ids<RegionId> {
         &mut self.extra.get_or_insert_with(Box::default).regions
     }
 
     /// 改 `part` 已有各组的大小（组数不变；要换组用 [`set_group_sizes`](Self::set_group_sizes)）
+    #[inline]
     pub fn group_sizes_mut(&mut self, part: Part) -> &mut [u32] {
         let r = self.span(part);
         &mut self.sizes[r]
@@ -270,23 +296,28 @@ impl<'a> Operation<'a> {
         self.sizes.extend(tail);
     }
 
+    #[inline]
     pub fn props_mut(&mut self) -> &mut Option<Attribute<'a>> {
         &mut self.props
     }
 
+    #[inline]
     pub fn attrs_mut(&mut self) -> &mut Vec<NamedAttr<'a>> {
         &mut self.attrs
     }
 
+    #[inline]
     pub fn set_loc(&mut self, loc: Option<Str<'a>>) {
         self.loc = loc;
     }
 
     /// 注册表给的稠密编号
+    #[inline]
     pub fn kind(&self) -> Option<u32> {
         self.kind
     }
 
+    #[inline]
     pub fn set_kind(&mut self, kind: Option<u32>) {
         self.kind = kind;
     }
@@ -311,55 +342,65 @@ pub struct OperationState<'a> {
 
 impl<'a> OperationState<'a> {
     /// A group of one operand
+    #[inline]
     pub fn operand(mut self, v: ValueId) -> Self {
         self.operands.push(vec![v]);
         self
     }
 
     /// A group of operands (an optional or variadic one)
+    #[inline]
     pub fn operands(mut self, vs: impl IntoIterator<Item = ValueId>) -> Self {
         self.operands.push(vs.into_iter().collect());
         self
     }
 
     /// A group of one result
+    #[inline]
     pub fn result(mut self, t: Type<'a>) -> Self {
         self.results.push(vec![t]);
         self
     }
 
+    #[inline]
     pub fn results(mut self, ts: impl IntoIterator<Item = Type<'a>>) -> Self {
         self.results.push(ts.into_iter().collect());
         self
     }
 
+    #[inline]
     pub fn successor(mut self, b: BlockId) -> Self {
         self.successors.push(vec![b]);
         self
     }
 
+    #[inline]
     pub fn successors(mut self, bs: impl IntoIterator<Item = BlockId>) -> Self {
         self.successors.push(bs.into_iter().collect());
         self
     }
 
     /// A group of one region, empty
+    #[inline]
     pub fn region(mut self) -> Self {
         self.regions.push(1);
         self
     }
 
     /// A group of `n` regions, empty
+    #[inline]
     pub fn regions(mut self, n: u32) -> Self {
         self.regions.push(n);
         self
     }
 
+    #[inline]
     pub fn attr(mut self, a: NamedAttr<'a>) -> Self {
         self.attrs.push(a);
         self
     }
 
+    #[inline]
     pub fn loc(mut self, l: Str<'a>) -> Self {
         self.loc = Some(l);
         self

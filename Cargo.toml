@@ -50,3 +50,10 @@ mlirformat = { path = "crates/mlirformat" }
 mlirformat-macros = { path = "crates/mlirformat/macros" }
 mlirpass = { path = "crates/mlirpass" }
 mlirtarget = { path = "crates/mlirtarget" }
+
+# 发布 / 跑分用（cargo build --profile dist）：fat LTO + 单个代码生成单元，跨 crate 内联；
+# 日常 release 构建不受影响（LTO 让构建慢好几倍）
+[profile.dist]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
