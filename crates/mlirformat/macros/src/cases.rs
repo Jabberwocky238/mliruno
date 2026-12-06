@@ -1,0 +1,68 @@
+//! `#[derive(mlir::Cases)]`：枚举属性的取值表（关键字与整数），实现 `mlirformat::Cases` 与 `Default`（第一个取值）。
+//!
+//! 关键字默认是变体名，`#[case = "false"]` 改写；整数默认按声明顺序从 0 起，显式判别值（`= 4`）优先。
+
+use proc_macro2::TokenStream;
+use quote::quote;
+use syn::{Data, DeriveInput, Error, Expr, ExprLit, Fields, Lit, Meta};
+
+pub fn expand(item: TokenStream) -> syn::Result<TokenStream> {
+    let input: DeriveInput = syn::parse2(item)?;
+    let Data::Enum(e) = &input.data else { return Err(Error::new_spanned(&input, "`Cases` 只用于枚举")) };
+    let name = &input.ident;
+    let (mut words, mut values, mut idents) = (Vec::new(), Vec::new(), Vec::new());
+    let mut next: i64 = 0;
+    for v in &e.variants {
+        if !matches!(v.fields, Fields::Unit) {
+            return Err(Error::new_spanned(v, "`Cases` 的变体不能带字段"));
+        }
+        if let Some((_, d)) = &v.discriminant {
+            next = match d {
+                Expr::Lit(ExprLit { lit: Lit::Int(i), .. }) => i.base10_parse()?,
+                Expr::Unary(u) if matches!(u.op, syn::UnOp::Neg(_)) => match &*u.expr {
+                    Expr::Lit(ExprLit { lit: Lit::Int(i), .. }) => -i.base10_parse::<i64>()?,
+                    _ => return Err(Error::new_spanned(d, "判别值须为整数")),
+                },
+                _ => return Err(Error::new_spanned(d, "判别值须为整数")),
+            };
+        }
+        let mut word = v.ident.to_string();
+        for a in &v.attrs {
+            if a.path().is_ident("case")
+                && let Meta::NameValue(nv) = &a.meta
+                && let Expr::Lit(ExprLit { lit: Lit::Str(s), .. }) = &nv.value
+            {
+                word = s.value();
+            }
+        }
+        words.push(word);
+        values.push(next);
+        idents.push(&v.ident);
+        next += 1;
+    }
+    let first = idents.first().ok_or_else(|| Error::new_spanned(&input, "`Cases` 至少要有一个变体"))?;
+    Ok(quote! {
+        impl ::core::default::Default for #name {
+            fn default() -> Self {
+                Self::#first
+            }
+        }
+
+        impl ::mlirformat::Cases for #name {
+            const CASES: &'static [(&'static str, i64)] = &[#((#words, #values)),*];
+
+            fn index(self) -> i64 {
+                match self {
+                    #(Self::#idents => #values,)*
+                }
+            }
+
+            fn from_index(i: i64) -> ::core::option::Option<Self> {
+                match i {
+                    #(#values => ::core::option::Option::Some(Self::#idents),)*
+                    _ => ::core::option::Option::None,
+                }
+            }
+        }
+    })
+}

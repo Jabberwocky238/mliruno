@@ -3,11 +3,12 @@
 //! * `#[op("ns.name", format = "..", asmfmt = "..", mc = "..", ..)]`：op；三段格式字符串在编译期生成
 //!   IRParse/IRPrint、AsmParse/AsmPrint、MCParse/MCPrint，不写就不实现。
 //! * `#[dialect("ns", ops = [..])]`：方言。
+//! * `#[derive(Cases)]`：枚举属性的取值表。
 
 use proc_macro::TokenStream;
 
+mod cases;
 mod dialect;
-mod format;
 mod op;
 
 #[proc_macro_attribute]
@@ -18,4 +19,9 @@ pub fn op(args: TokenStream, item: TokenStream) -> TokenStream {
 #[proc_macro_attribute]
 pub fn dialect(args: TokenStream, item: TokenStream) -> TokenStream {
     dialect::expand(args.into(), item.into()).unwrap_or_else(syn::Error::into_compile_error).into()
+}
+
+#[proc_macro_derive(Cases, attributes(case))]
+pub fn cases(item: TokenStream) -> TokenStream {
+    cases::expand(item.into()).unwrap_or_else(syn::Error::into_compile_error).into()
 }

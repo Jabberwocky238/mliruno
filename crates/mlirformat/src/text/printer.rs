@@ -164,7 +164,7 @@ impl Names {
         if n == 0 {
             return;
         }
-        let own = if generic { Vec::new() } else { dialects.lookup(ssa.name(op)).map(|e| e.result_names(ssa.op(op), ssa)).unwrap_or_default() };
+        let own = if generic { Vec::new() } else { dialects.entry(ssa.op(op)).map(|e| e.result_names(ssa.op(op), ssa)).unwrap_or_default() };
         let mut starts = vec![0usize];
         let mut heads: Vec<Option<String>> = vec![None; n];
         for (k, name) in own.into_iter().enumerate().take(n) {
@@ -328,7 +328,7 @@ impl<'p> Printer<'p> {
             }
             out.push_str(" = ");
         }
-        let entry = if self.generic { None } else { self.dialects.lookup(o.name()) };
+        let entry = if self.generic { None } else { self.dialects.entry(o) };
         let custom = entry.and_then(|e| {
             let inner = Printer { names: self.names, dialects: self.dialects, indent: self.indent, generic: false, ns: e.default_dialect() };
             e.print(o, ctx, ssa, &inner).map(|body| (e, body))

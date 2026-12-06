@@ -17,6 +17,7 @@ name = "mlirformat"
 version = "0.14.0"
 dependencies = [
  "mlircontext",
+ "mlirformat-macros",
  "moremath",
  "smallvec",
 ]

@@ -10,6 +10,13 @@ use alloc::vec;
 
 use mlircontext::{Attribute, Extended, Str, Type, TypeTrait};
 
+/// 零寄存器的单元（读到时作为常量 0 的 live-in）
+pub(super) const ZR_UNIT: u32 = 32;
+/// 条件标志 NZCV 的单元
+pub(super) const NZCV_UNIT: u32 = 33;
+
+/// 条件标志类型名
+const NZCV: &str = "aarch64.nzcv";
 /// 64 位通用寄存器类型名
 const X: &str = "aarch64.x";
 /// 32 位通用寄存器类型名
@@ -44,6 +51,24 @@ impl Gpr {
     /// 32 位物理寄存器 `w<n>`
     pub const fn w(n: u8) -> Self {
         Self { wide: false, num: Some(n) }
+    }
+
+    /// 读寄存器时的单元（解析时跟踪"寄存器 → 当前值"用）：x<n> 与 w<n> 同一单元 n；
+    /// 编号 31 按 `r31` 为 SP（单元 31）或零寄存器（单元 [`ZR_UNIT`]）。虚拟寄存器返回不与物理寄存器冲突的值。
+    pub(super) fn unit(&self, r31: R31) -> u32 {
+        match (self.num, r31) {
+            (None, _) => u32::MAX,
+            (Some(31), R31::Zr) => ZR_UNIT,
+            (Some(n), _) => u32::from(n),
+        }
+    }
+
+    /// 写寄存器时的单元：写零寄存器等于丢弃（`None`）
+    pub(super) fn def_unit(&self, r31: R31) -> Option<u32> {
+        match (self.num, r31) {
+            (Some(31), R31::Zr) => None,
+            _ => Some(self.unit(r31)),
+        }
     }
 
     /// 汇编里的名字；编号 31 按 `r31` 解释。虚拟寄存器返回 `None`。
@@ -112,6 +137,29 @@ impl From<Gpr> for Type<'_> {
             None => vec![],
         };
         Type::Extended(Box::new(Extended { name: Str::from(if r.wide { X } else { W }), body: None, params }))
+    }
+}
+
+/// 条件标志 NZCV：`adds`/`subs` 等产出，`b.cond`/`csel` 等读入；在 SSA 里是一个类型为 `!aarch64.nzcv` 的值。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Nzcv;
+
+impl TypeTrait for Nzcv {}
+
+impl TryFrom<&Type<'_>> for Nzcv {
+    type Error = ();
+
+    fn try_from(t: &Type<'_>) -> Result<Self, ()> {
+        match t {
+            Type::Extended(e) if &*e.name == NZCV && e.params.is_empty() => Ok(Nzcv),
+            _ => Err(()),
+        }
+    }
+}
+
+impl From<Nzcv> for Type<'_> {
+    fn from(_: Nzcv) -> Self {
+        Type::Extended(Box::new(Extended { name: Str::from(NZCV), body: None, params: vec![] }))
     }
 }
 

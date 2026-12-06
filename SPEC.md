@@ -122,11 +122,37 @@ pub trait IRPrint {
 - **解析必须落到具体 op 结构体**：custom 形式经结构体 `IRParse` 读出再经 `Op::state` 写回；通用格式读成 `Operation` 后也必须能
   `TryFrom` 成已注册结构体。未注册的 op 是解析错误。
 
-Asm / MC 模式的签名由 mlirtarget 会话与用户确定（见下）。
+Asm / MC 模式（用户 2026-12-06 定：打印传 `ssa` 视图并返回 `Result`；解析与 IR 侧同构，传 `ssa` + 游标）：
 
-`mc_print` 的签名**暂未定死**：mlirtarget 只做容器（布局、符号、重定位、文件头），单条指令编码交给 `MCPrint` / `AsmPrint`，
-所以遇到符号 / 标签引用时，`mc_print` 需要产出位置无关的字节外加一组 fixup（偏移、符号、种类），由 mlirtarget 布局后回填。
-具体签名与 mlirtarget 一起和用户确定。
+```rust
+pub trait AsmParse<'a> {
+    fn asm_parse(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> where Self: Sized;
+}
+pub trait AsmPrint {
+    fn asm_print(&self, ctx: &Context, ssa: &SsaCfg<'_>) -> Result<String, PrintError>;
+}
+pub trait MCParse<'a> {
+    fn mc_parse(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> where Self: Sized;
+}
+pub trait MCPrint {
+    fn mc_print(&self, ctx: &Context, ssa: &SsaCfg<'_>) -> Result<Vec<u8>, PrintError>;
+}
+// 聚合：Asm<'a> = AsmParse<'a> + AsmPrint，MC<'a> = MCParse<'a> + MCPrint
+```
+
+- 打印一条指令（汇编不含换行）。寄存器未分配、位宽不一致、立即数越界等返回 `PrintError`。
+- 解析一条指令（汇编含助记符）；不是本 op 的写法时返回错误，调用方回退游标位置再试别的 op。
+- `AsmCursor` / `McCursor`：文本 / 字节位置，加上"寄存器单元 → 当前值"：读寄存器取当前值，没有则作为目标块的参数
+  引入（live-in）；op 建好后调 `commit`，其结果成为所写寄存器的新当前值。寄存器单元编号由方言决定。
+- 符号 / 标签引用的 fixup（mlirtarget 布局后回填）还未加入签名，做到分支、`bl`、`adrp` 时再定。
+- 整段读写入口：`mlirformat::{parse_asm, print_asm, parse_mc, print_mc}(&Dialects, ns, ..)`。
+- **查找要高效**（用户 2026-12-06）：
+  - 每个注册的 op 在 `Dialects` 中有稠密编号，建 op 时写进 `Operation::kind`；打印时按编号直接取实现（核对名字，对不上再按名字查）。
+  - 完整 op 名 → 编号：哈希表。
+  - 汇编：`AsmParse::MNEMONICS` 声明助记符（含别名），每个方言一张"助记符 → 候选 op"哈希表，读到助记符后只试候选。
+  - 机器码：`MCParse::MATCH` 声明 `(掩码, 固定位)`，每个方言一张判定表：取各模式共有且有区分度的固定位（至多 8 位）作桶号，
+    桶内掩码细的在前，一个字只比较桶内几项。
+  - 按能力分开登记：`register_op`（IR，必需）、`register_asm`、`register_mc`。
 
 ### 6.3 SsaCfg
 
@@ -243,6 +269,75 @@ pub struct AddI {
 - custom 形式与通用格式（generic）的区别**模糊掉**（用户 2026-12-06）：实现上合并，通用格式就是“没写 `format` 时的格式”；
   仍保留 `print(.., generic)` 开关，以对齐 `mlir-opt --mlir-print-op-generic`。
 - `asmfmt` / `mc` 的字符串语法由 mlirtarget（aarch64）会话起草，用户确定。
+
+#### 6.8.1 `asmfmt` / `mc` 语法（提案，待用户确定）
+
+**共同约定**
+
+- `$x` 指结构体字段 `x`。字段是 operand（`ValueId`）时，寄存器取自该值的类型；字段是结果类型（如 `Gpr`）时，寄存器就是这个类型。
+- 解析汇编 / 机器码时，operand 寄存器经游标 `read_reg` 连到当前值，结果寄存器经 `def_reg` 登记（见 6.2）。
+
+**`asmfmt`：汇编格式**，元素沿用 `format` 的写法：
+
+| 元素 | 含义 |
+|---|---|
+| `` `add` ``、`` `,` ``、`` `#` ``、`` `[` `` | 字面量（第一个字面量是助记符） |
+| `$rd`、`$rn` | 寄存器，按类型打印 `x0` / `w0` |
+| `$rn:sp`、`$rn:zr` | 编号 31 的含义：`sp`/`wsp` 或 `xzr`/`wzr`（默认 `zr`） |
+| `$imm12` | 整数字段，打印十进制；读入接受十进制 / `0x` |
+| `$imm:scale(8)` | 汇编里写字节偏移，字段存 `偏移 / 8`（`ldr x3, [x4, #24]` 存 3） |
+| `( .. $flag^)?` | 可选组，锚点为 bool / Option 字段 |
+| `$dest` | successor 块：打印标签 / 相对偏移 |
+| `$callee` | 符号引用：打印 `foo` |
+
+**别名**：另写 `asm_alias`，打印时取第一个条件成立的别名，否则用 `asmfmt`；读入时各种写法都试：
+
+```rust
+asm_alias("`mov` $rd:sp `,` $rn:sp",
+          when = "self.imm12 == 0 && !self.lsl12 && (rd == 31 || rn == 31)",  // 打印条件（rd/rn 为寄存器编号）
+          set  = "imm12 = 0, lsl12 = false")                                   // 读入时补上省略的字段
+```
+
+**`mc`：机器码格式**，由高位到低位写一串位段，总宽即指令宽度（aarch64 为 32，小端存放）：
+
+| 元素 | 含义 |
+|---|---|
+| `0`、`1`、`100010` | 固定位，解码时作为匹配掩码 |
+| `imm12:12` | 字段占 12 位；寄存器字段取寄存器编号 |
+| `{rd.wide,rn.wide}:1` | 一位绑定多个量：打印时要求它们相等，读入时同时赋值（aarch64 的 `sf`） |
+| `imm16:16 hw:2` | 位段可以和字段同名，也可以用 `{表达式}` 引用派生量 |
+| `{dest}:26 @pcrel(>>2)` | successor 块：按块偏移表算出相对位移、右移 2 后写入，不产生 fixup |
+| `{callee}:26 @reloc(CALL26)` | 符号引用：先填 0，产出一条重定位 fixup（`R_AARCH64_CALL26`），由 mlirtarget 回填 |
+
+**示例**
+
+```rust
+#[mlir::op("aarch64.add_imm",
+    format = "$rn `,` $imm12 (`,` `lsl` `12` $lsl12^)? `:` type($rn) `->` type($rd)",
+    asmfmt = "`add` $rd:sp `,` $rn:sp `,` `#` $imm12 (`,` `lsl` `#12` $lsl12^)?",
+    asm_alias("`mov` $rd:sp `,` $rn:sp", when = "self.imm12 == 0 && !self.lsl12 && (rd == 31 || rn == 31)",
+              set = "imm12 = 0, lsl12 = false"),
+    mc = "{rd.wide,rn.wide}:1 0 0 100010 lsl12:1 imm12:12 rn:5 rd:5")]
+pub struct AddImm { #[slot] pub rn: ValueId, #[dtype] pub rd: Gpr, #[attr] pub imm12: u16, #[attr] pub lsl12: bool }
+
+// b <label>                     mc: 0x14000040 = b #256
+#[mlir::op("aarch64.b", asmfmt = "`b` $dest", mc = "000101 {dest}:26 @pcrel(>>2)")]
+
+// bl <symbol>                   mc: 100101 + fixup_aarch64_pcrel_call26
+#[mlir::op("aarch64.bl", asmfmt = "`bl` $callee", mc = "100101 {callee}:26 @reloc(CALL26)")]
+
+// ldr x3, [x4, #24]             mc: 0xF9400C83
+#[mlir::op("aarch64.ldr_uimm",
+    asmfmt = "`ldr` $rt `,` `[` $rn:sp (`,` `#` $imm12:scale(8) $imm12^)? `]`",
+    mc = "1 {rt.wide}:1 111001 01 imm12:12 rn:5 rt:5")]   // 缩放系数随 rt.wide（4 / 8）变化，还需要一种写法
+```
+
+**待定**
+
+1. `when` / `set` 里写 Rust 表达式，还是只允许简单的比较？
+2. `ldr` 这类缩放随位宽变化的情况（`scale(4|8)` 随 `rt.wide` 而定），用 `{表达式}` 还是 `custom<..>` 交给手写函数？
+3. 遇到 `@reloc` 时 `mc_print` 怎么返回 fixup：需要给 `MCPrint` 再加一个输出参数。
+4. 按用户的意见，aarch64 目前仍然手写。以上语法先用于上游方言以外、能用宏描述的目标方言，是否让 aarch64 也改用宏，另行定夺。
 
 ## 7. mlirpass
 

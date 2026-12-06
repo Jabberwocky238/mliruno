@@ -1,0 +1,466 @@
+//! `#[mlir::op]`：组装 op 宏。
+//!
+//! 本文件负责宏参数、结构体字段的建模、`TryFrom<&Operation>`、`Op`（含 `state()`）与 `result_names`；
+//! 三段格式分别交给 [`format`]（IR 文字 → IRParse/IRPrint）、[`asmfmt`]（汇编）、[`mc`]（机器码），不写就不生成。
+
+mod asmfmt;
+mod format;
+mod mc;
+
+use proc_macro2::{Span, TokenStream};
+use quote::{format_ident, quote};
+use syn::parse::{Parse, ParseStream, Parser};
+use syn::punctuated::Punctuated;
+use syn::{Error, Fields, Ident, ItemStruct, LitStr, Meta, Token, Type};
+
+/// 宏参数：`#[mlir::op("ns.name", format = "..", asmfmt = "..", mc = "..", results(..), traits(..), ..)]`
+pub struct Args {
+    name: LitStr,
+    format: Option<LitStr>,
+    asmfmt: Option<LitStr>,
+    mc: Option<LitStr>,
+    results: Vec<Ident>,
+    traits: Vec<Ident>,
+    default_dialect: Option<LitStr>,
+    asm_name: Option<LitStr>,
+    asm_names: Option<syn::Path>,
+}
+
+impl Parse for Args {
+    fn parse(input: ParseStream) -> syn::Result<Self> {
+        let mut a = Self { name: input.parse()?, format: None, asmfmt: None, mc: None, results: Vec::new(), traits: Vec::new(), default_dialect: None, asm_name: None, asm_names: None };
+        while input.parse::<Option<Token![,]>>()?.is_some() && !input.is_empty() {
+            let key: Ident = input.parse()?;
+            let lit = |input: ParseStream| -> syn::Result<LitStr> {
+                input.parse::<Token![=]>()?;
+                input.parse()
+            };
+            match key.to_string().as_str() {
+                "format" => a.format = Some(lit(input)?),
+                "asmfmt" => a.asmfmt = Some(lit(input)?),
+                "mc" => a.mc = Some(lit(input)?),
+                "default_dialect" => a.default_dialect = Some(lit(input)?),
+                "asm_name" => a.asm_name = Some(lit(input)?),
+                "asm_names" => {
+                    input.parse::<Token![=]>()?;
+                    a.asm_names = Some(input.parse()?);
+                }
+                "results" | "traits" => {
+                    let c;
+                    syn::parenthesized!(c in input);
+                    let list: Vec<Ident> = Punctuated::<Ident, Token![,]>::parse_terminated(&c)?.into_iter().collect();
+                    if key == "results" { a.results = list } else { a.traits = list }
+                }
+                _ => return Err(Error::new(key.span(), "expected `format`, `asmfmt`, `mc`, `results(..)`, `traits(..)`, `default_dialect`, `asm_name` or `asm_names`")),
+            }
+        }
+        Ok(a)
+    }
+}
+
+/// 一组值的个数
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Arity {
+    One,
+    Optional,
+    Variadic,
+}
+
+impl Arity {
+    fn code(self) -> u8 {
+        match self {
+            Arity::One => 0,
+            Arity::Optional => 1,
+            Arity::Variadic => 2,
+        }
+    }
+}
+
+/// 结果类型的推导规则（`#[dtype(..)]`）
+#[derive(Clone)]
+pub enum Infer {
+    /// `i1 = x`：形状同 `x` 的 i1
+    I1(Ident),
+    /// `eq = x`：同 `x`
+    Eq(Ident),
+    /// `of = x`：属性 `x` 自带的类型
+    Of(Ident),
+}
+
+/// 字段的角色
+#[derive(Clone)]
+pub enum Role {
+    /// operand：`#[slot(T)]`，`T` 是决定它类型的类型变量
+    Operand { var: Ident },
+    /// 结果类型（列在 `results(..)` 中）
+    Result { infer: Option<Infer> },
+    /// 只在 custom 形式里出现的类型变量（operand 的类型）；`TryFrom` 得到的是默认值
+    TypeVar,
+    /// 属性 / property
+    Prop { name: String, dialect: Option<String>, default: Option<String>, int: Option<String> },
+    Region,
+    Successor,
+}
+
+#[derive(Clone)]
+pub struct Field {
+    pub ident: Ident,
+    /// 在格式里的名字（`$name`）
+    pub name: String,
+    pub ty: Type,
+    pub role: Role,
+    pub arity: Arity,
+}
+
+/// op 的全部静态信息，交给各段格式的生成器
+pub struct Schema {
+    pub ident: Ident,
+    pub op: String,
+    pub fields: Vec<Field>,
+    /// 是否给出了结果名（`asm_name` / `asm_names`）：IRPrint 的 `result_names` 转给生成的 `__result_names`
+    pub has_names: bool,
+}
+
+impl Schema {
+    pub fn field(&self, name: &str) -> Option<&Field> {
+        self.fields.iter().find(|f| f.name == name)
+    }
+
+    pub fn by_ident(&self, id: &Ident) -> Option<&Field> {
+        self.fields.iter().find(|f| f.ident == *id)
+    }
+
+    /// 类型变量 `var` 的 operand 字段
+    pub fn operands_of(&self, var: &Ident) -> Vec<&Field> {
+        self.fields.iter().filter(|f| matches!(&f.role, Role::Operand { var: v } if v == var)).collect()
+    }
+
+    pub fn props(&self) -> impl Iterator<Item = &Field> {
+        self.fields.iter().filter(|f| matches!(f.role, Role::Prop { .. }))
+    }
+}
+
+/// 属性字段的 `PropSpec` 常量表达式
+pub fn spec(f: &Field) -> TokenStream {
+    let Role::Prop { name, dialect, default, int } = &f.role else { return quote!() };
+    let opt = |s: &Option<String>| match s {
+        Some(s) => quote!(::core::option::Option::Some(#s)),
+        None => quote!(::core::option::Option::None),
+    };
+    let (d, df, i) = (opt(dialect), opt(default), opt(int));
+    quote!(::mlirformat::PropSpec { name: #name, dialect: #d, default: #df, int: #i })
+}
+
+fn last_segment(ty: &Type) -> Option<String> {
+    match ty {
+        Type::Path(p) => p.path.segments.last().map(|s| s.ident.to_string()),
+        _ => None,
+    }
+}
+
+fn wrapped<'t>(ty: &'t Type, w: &str) -> Option<&'t Type> {
+    let Type::Path(p) = ty else { return None };
+    let seg = p.path.segments.last().filter(|s| s.ident == w)?;
+    let syn::PathArguments::AngleBracketed(args) = &seg.arguments else { return None };
+    args.args.iter().find_map(|a| if let syn::GenericArgument::Type(t) = a { Some(t) } else { None })
+}
+
+/// `Vec<X>` / `Option<X>` / `X` 的个数与里面的 `X`
+fn arity_of(ty: &Type) -> (Arity, &Type) {
+    if let Some(t) = wrapped(ty, "Vec") {
+        (Arity::Variadic, t)
+    } else if let Some(t) = wrapped(ty, "Option") {
+        (Arity::Optional, t)
+    } else {
+        (Arity::One, ty)
+    }
+}
+
+const MARKERS: [&str; 5] = ["slot", "dtype", "attr", "region", "successor"];
+
+fn field_of(f: &syn::Field, results: &[Ident]) -> syn::Result<Field> {
+    let ident = f.ident.clone().ok_or_else(|| Error::new_spanned(f, "#[mlir::op] 需要具名字段"))?;
+    let mut name = ident.to_string().trim_start_matches("r#").to_string();
+    let mut role = None;
+    for a in &f.attrs {
+        let Some(marker) = MARKERS.into_iter().find(|m| a.path().is_ident(m)) else { continue };
+        let (mut var, mut infer, mut pname, mut dialect, mut default, mut int) = (None, None, None, None, None, None);
+        if !matches!(a.meta, Meta::Path(_)) {
+            a.parse_nested_meta(|m| {
+                let key = m.path.get_ident().map(Ident::to_string).unwrap_or_default();
+                let value = |m: &syn::meta::ParseNestedMeta| m.value().and_then(|v| v.parse::<LitStr>()).map(|s| s.value());
+                match (marker, key.as_str()) {
+                    (_, "name") => pname = Some(value(&m)?),
+                    ("slot", _) => var = m.path.get_ident().cloned(),
+                    ("dtype", "i1" | "eq" | "of") => {
+                        let x: Ident = m.value()?.parse()?;
+                        infer = Some(match key.as_str() {
+                            "i1" => Infer::I1(x),
+                            "eq" => Infer::Eq(x),
+                            _ => Infer::Of(x),
+                        });
+                    }
+                    ("attr", "dialect") => dialect = Some(value(&m)?),
+                    ("attr", "default") => default = Some(value(&m)?),
+                    ("attr", "int") => int = Some(value(&m)?),
+                    _ => return Err(m.error(format!("`#[{marker}(..)]` 不支持 `{key}`"))),
+                }
+                Ok(())
+            })?;
+        }
+        if let Some(n) = pname.clone() {
+            name = n;
+        }
+        let r = match marker {
+            "slot" => Role::Operand { var: var.ok_or_else(|| Error::new_spanned(a, "`#[slot(T)]` 需要类型变量"))? },
+            "dtype" => Role::Result { infer },
+            "attr" => Role::Prop { name: name.clone(), dialect, default, int },
+            "region" => Role::Region,
+            _ => Role::Successor,
+        };
+        if role.replace(r).is_some() {
+            return Err(Error::new_spanned(a, "一个字段只能有一个角色"));
+        }
+    }
+    let (arity, inner) = arity_of(&f.ty);
+    let role = match role {
+        Some(Role::Result { infer }) if !results.contains(&ident) => {
+            // `#[dtype]` 但不在 results(..) 里：仍是类型变量（推导规则只对结果有意义）
+            let _ = infer;
+            Role::TypeVar
+        }
+        Some(Role::Prop { dialect, default, int, .. }) => Role::Prop { name: name.clone(), dialect, default, int },
+        Some(r) => r,
+        None => match last_segment(inner).as_deref() {
+            Some("Type") if results.contains(&ident) => Role::Result { infer: None },
+            Some("Type") => Role::TypeVar,
+            Some("RegionId") => Role::Region,
+            Some("BlockId") => Role::Successor,
+            Some("ValueId") => return Err(Error::new_spanned(&ident, "operand 需要 #[slot(T)] 标出类型变量")),
+            _ => Role::Prop { name: name.clone(), dialect: None, default: None, int: None },
+        },
+    };
+    let role = match role {
+        Role::Prop { .. } | Role::TypeVar if results.contains(&ident) => Role::Result { infer: None },
+        r => r,
+    };
+    // 属性字段的个数由它自己的 PropValue 决定，不按 Option / Vec 拆
+    let arity = if matches!(role, Role::Prop { .. }) { Arity::One } else { arity };
+    Ok(Field { ident, name, ty: f.ty.clone(), role, arity })
+}
+
+pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> {
+    let args: Args = Parser::parse2(Args::parse, args)?;
+    let mut item: ItemStruct = syn::parse2(item)?;
+    if !item.generics.params.is_empty() {
+        return Err(Error::new_spanned(&item.generics, "注册的 op 结构体不带生命周期或泛型参数（数据用 'static）"));
+    }
+    let Fields::Named(named) = &mut item.fields else { return Err(Error::new_spanned(&item, "#[mlir::op] 需要具名字段的结构体")) };
+    let fields = named.named.iter().map(|f| field_of(f, &args.results)).collect::<syn::Result<Vec<_>>>()?;
+    for r in &args.results {
+        if !fields.iter().any(|f| f.ident == *r) {
+            return Err(Error::new(r.span(), format!("results(..) 中的 `{r}` 不是字段")));
+        }
+    }
+    for f in named.named.iter_mut() {
+        f.attrs.retain(|a| !MARKERS.iter().any(|m| a.path().is_ident(m)));
+    }
+    if fields.iter().any(|f| f.ident == "attrs") {
+        return Err(Error::new(Span::call_site(), "字段名 `attrs` 留给可丢弃属性"));
+    }
+    named.named.push(syn::Field::parse_named.parse2(quote! {
+        /// 可丢弃属性（通用格式里的 `{..}`、custom 形式的 attr-dict）
+        pub attrs: ::std::vec::Vec<::mlircontext::NamedAttr<'static>>
+    })?);
+    let op = args.name.value();
+    let Some((dialect, short)) = op.split_once('.') else { return Err(Error::new(args.name.span(), "op 名须为 `方言.名字`")) };
+    let has_names = args.asm_name.is_some() || args.asm_names.is_some();
+    let schema = Schema { ident: item.ident.clone(), op: op.clone(), fields, has_names };
+
+    let try_from = try_from(&schema)?;
+    let op_impl = op_impl(&schema, &args, dialect, short);
+    let ir = match &args.format {
+        Some(f) => format::expand(&schema, f)?,
+        None => quote!(),
+    };
+    let asm = match &args.asmfmt {
+        Some(f) => asmfmt::expand(&schema, f)?,
+        None => quote!(),
+    };
+    let mc = match &args.mc {
+        Some(f) => mc::expand(&schema, f)?,
+        None => quote!(),
+    };
+    let names = result_names(&schema, &args);
+    Ok(quote! {
+        #[derive(Debug, Clone, Default)]
+        #item
+        #try_from
+        #op_impl
+        #ir
+        #names
+        #asm
+        #mc
+    })
+}
+
+/// `TryFrom<&Operation>`：按字段的个数把平铺的 operand / 结果类型 / region / successor 分组，属性按名字取
+fn try_from(s: &Schema) -> syn::Result<TokenStream> {
+    let (ident, op) = (&s.ident, &s.op);
+    let group = |kind: &str, list: TokenStream, pred: &dyn Fn(&Role) -> bool, seg: &str| -> (TokenStream, Vec<TokenStream>) {
+        let fs: Vec<&Field> = s.fields.iter().filter(|f| pred(&f.role)).collect();
+        let arities: Vec<u8> = fs.iter().map(|f| f.arity.code()).collect();
+        let ranges = format_ident!("__{}", kind);
+        let setup = quote! {
+            let #ranges = ::mlirformat::split_groups(#list.len(), &[#(#arities),*], ::mlirformat::op_prop(op, #seg).as_ref()).ok_or(())?;
+        };
+        let inits = fs
+            .iter()
+            .enumerate()
+            .map(|(k, f)| {
+                let id = &f.ident;
+                let take = match (kind, f.arity) {
+                    ("results", Arity::One) => quote!(::mlircontext::IntoStatic::into_static(#list[#ranges[#k].0].clone())),
+                    ("results", Arity::Optional) => quote!((#ranges[#k].0..#ranges[#k].1).next().map(|i| ::mlircontext::IntoStatic::into_static(#list[i].clone()))),
+                    ("results", Arity::Variadic) => quote!(#list[#ranges[#k].0..#ranges[#k].1].iter().map(|t| ::mlircontext::IntoStatic::into_static(t.clone())).collect()),
+                    (_, Arity::One) => quote!(#list[#ranges[#k].0]),
+                    (_, Arity::Optional) => quote!(#list[#ranges[#k].0..#ranges[#k].1].first().copied()),
+                    (_, Arity::Variadic) => quote!(#list[#ranges[#k].0..#ranges[#k].1].to_vec()),
+                };
+                quote!(#id: #take)
+            })
+            .collect();
+        (setup, inits)
+    };
+    let (op_setup, op_inits) = group("operands", quote!(op.operands()), &|r| matches!(r, Role::Operand { .. }), "operandSegmentSizes");
+    let (res_setup, res_inits) = group("results", quote!(op.result_types()), &|r| matches!(r, Role::Result { .. }), "resultSegmentSizes");
+    let (reg_setup, reg_inits) = group("regions", quote!(op.regions()), &|r| matches!(r, Role::Region), "");
+    let (suc_setup, suc_inits) = group("successors", quote!(op.successors()), &|r| matches!(r, Role::Successor), "");
+    let mut prop_names = Vec::new();
+    let prop_inits: Vec<TokenStream> = s
+        .props()
+        .map(|f| {
+            let (id, ty, sp) = (&f.ident, &f.ty, spec(f));
+            let Role::Prop { name, .. } = &f.role else { unreachable!() };
+            prop_names.push(name.clone());
+            quote!(#id: <#ty as ::mlirformat::PropValue>::from_attr(::mlirformat::op_prop(op, #name).as_ref(), &#sp)?)
+        })
+        .collect();
+    let vars: Vec<&Ident> = s.fields.iter().filter(|f| matches!(f.role, Role::TypeVar)).map(|f| &f.ident).collect();
+    Ok(quote! {
+        impl ::core::convert::TryFrom<&::mlircontext::Operation<'_>> for #ident {
+            type Error = ();
+
+            fn try_from(op: &::mlircontext::Operation<'_>) -> ::core::result::Result<Self, ()> {
+                if &**op.name() != #op {
+                    return ::core::result::Result::Err(());
+                }
+                #op_setup
+                #res_setup
+                #reg_setup
+                #suc_setup
+                ::core::result::Result::Ok(Self {
+                    #(#op_inits,)*
+                    #(#res_inits,)*
+                    #(#reg_inits,)*
+                    #(#suc_inits,)*
+                    #(#prop_inits,)*
+                    #(#vars: ::core::default::Default::default(),)*
+                    attrs: op.attrs().iter().filter(|a| ![#(#prop_names),*].contains(&&*a.name)).map(|a| ::mlircontext::IntoStatic::into_static(a.clone())).collect(),
+                })
+            }
+        }
+    })
+}
+
+/// `Op`：名字、特性常量与写回 `state()`
+fn op_impl(s: &Schema, args: &Args, dialect: &str, short: &str) -> TokenStream {
+    let ident = &s.ident;
+    let isolated = args.traits.iter().any(|t| t == "IsolatedFromAbove");
+    let default_dialect = args.default_dialect.as_ref().map_or_else(String::new, LitStr::value);
+    let push = |kind: &str, f: &Field| -> TokenStream {
+        let id = &f.ident;
+        let field = format_ident!("{}", kind);
+        match (kind, f.arity) {
+            ("regions", Arity::One) => quote!(s.regions.push(1);),
+            ("regions", Arity::Optional) => quote!(s.regions.push(self.#id.is_some() as u32);),
+            ("regions", Arity::Variadic) => quote!(s.regions.push(self.#id.len() as u32);),
+            (_, Arity::One) => quote!(s.#field.push(::std::vec![::core::clone::Clone::clone(&self.#id)]);),
+            (_, Arity::Optional) => quote!(s.#field.push(self.#id.iter().cloned().collect());),
+            (_, Arity::Variadic) => quote!(s.#field.push(self.#id.iter().cloned().collect());),
+        }
+    };
+    let operands: Vec<TokenStream> = s.fields.iter().filter(|f| matches!(f.role, Role::Operand { .. })).map(|f| push("operands", f)).collect();
+    let results: Vec<TokenStream> = s.fields.iter().filter(|f| matches!(f.role, Role::Result { .. })).map(|f| push("results", f)).collect();
+    let regions: Vec<TokenStream> = s.fields.iter().filter(|f| matches!(f.role, Role::Region)).map(|f| push("regions", f)).collect();
+    let successors: Vec<TokenStream> = s.fields.iter().filter(|f| matches!(f.role, Role::Successor)).map(|f| push("successors", f)).collect();
+    let segs = |pred: &dyn Fn(&Role) -> bool, name: &str| -> TokenStream {
+        let fs: Vec<&Field> = s.fields.iter().filter(|f| pred(&f.role)).collect();
+        if fs.iter().filter(|f| f.arity != Arity::One).count() < 2 {
+            return quote!();
+        }
+        let sizes = fs.iter().map(|f| {
+            let id = &f.ident;
+            match f.arity {
+                Arity::One => quote!(1usize),
+                _ => quote!(self.#id.iter().count()),
+            }
+        });
+        quote!(props.push(::mlirformat::segment_sizes(#name, &[#(#sizes),*]));)
+    };
+    let op_segs = segs(&|r| matches!(r, Role::Operand { .. }), "operandSegmentSizes");
+    let res_segs = segs(&|r| matches!(r, Role::Result { .. }), "resultSegmentSizes");
+    let props: Vec<TokenStream> = s
+        .props()
+        .map(|f| {
+            let (id, ty, sp) = (&f.ident, &f.ty, spec(f));
+            quote! {
+                if let ::core::option::Option::Some(a) = <#ty as ::mlirformat::PropValue>::to_attr(&self.#id, &#sp) {
+                    props.push(::mlirformat::named(#sp.name, a));
+                }
+            }
+        })
+        .collect();
+    quote! {
+        impl<'a> ::mlircontext::Op<'a> for #ident {
+            const NAME: &str = #short;
+            const DIALECT: &str = #dialect;
+            const ISOLATED_FROM_ABOVE: bool = #isolated;
+            const DEFAULT_DIALECT: &str = #default_dialect;
+
+            fn state(&self) -> ::mlircontext::OperationState<'a> {
+                let mut s = ::mlircontext::OperationState::default();
+                #(#operands)*
+                #(#results)*
+                #(#successors)*
+                #(#regions)*
+                let mut props: ::std::vec::Vec<::mlircontext::NamedAttr<'a>> = ::std::vec::Vec::new();
+                #(#props)*
+                #op_segs
+                #res_segs
+                s.props = ::mlirformat::props_dict(props);
+                s.attrs = self.attrs.clone();
+                s
+            }
+        }
+    }
+}
+
+/// custom 形式下结果的名字：`asm_name = ".."` 或 `asm_names = f`（`fn f(op: &Self, ssa: &SsaCfg) -> Vec<Option<String>>`）
+fn result_names(s: &Schema, args: &Args) -> TokenStream {
+    let ident = &s.ident;
+    let body = match (&args.asm_name, &args.asm_names) {
+        (_, Some(f)) => quote!(#f(self, ssa)),
+        (Some(n), None) => quote!(::std::vec![::core::option::Option::Some(::std::string::String::from(#n))]),
+        (None, None) => return quote!(),
+    };
+    quote! {
+        impl #ident {
+            #[doc(hidden)]
+            pub fn __result_names(&self, ssa: &::mlirformat::SsaCfg<'_>) -> ::std::vec::Vec<::core::option::Option<::std::string::String>> {
+                let _ = ssa;
+                #body
+            }
+        }
+    }
+}

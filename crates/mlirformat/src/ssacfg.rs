@@ -340,6 +340,7 @@ impl<'a> SsaCfg<'a> {
         *op.props_mut() = new.props;
         *op.attrs_mut() = new.attrs;
         op.set_loc(new.loc);
+        op.set_kind(new.kind);
         self.ops.put(id, OpNode { op, links: Links::default() });
         id
     }
@@ -1126,7 +1127,7 @@ impl<'a> SsaCfg<'a> {
     fn clone_tree(&mut self, op: OpId, map: &mut Mapping) -> OpId {
         let n = self.node(op);
         let o = &n.op;
-        let mut new = OperationState { props: o.props().cloned(), attrs: o.attrs().to_vec(), loc: o.loc().cloned(), ..OperationState::default() };
+        let mut new = OperationState { props: o.props().cloned(), attrs: o.attrs().to_vec(), loc: o.loc().cloned(), kind: o.kind(), ..OperationState::default() };
         let mut at = 0;
         for &size in o.group_sizes(Part::Operands) {
             let size = size as usize;

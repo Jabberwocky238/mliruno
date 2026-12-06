@@ -50,6 +50,8 @@ pub struct Operation<'a> {
     /// 可丢弃属性（通用格式里的 `{...}`）
     attrs: Vec<NamedAttr<'a>>,
     loc: Option<Str<'a>>,
+    /// 注册表给的稠密编号（`Dialects` 中该 op 的下标），打印 / 读写时直接按它取实现；`None` 为尚未登记
+    kind: Option<u32>,
 }
 
 impl<'a> Operation<'a> {
@@ -178,6 +180,15 @@ impl<'a> Operation<'a> {
     pub fn set_loc(&mut self, loc: Option<Str<'a>>) {
         self.loc = loc;
     }
+
+    /// 注册表给的稠密编号
+    pub fn kind(&self) -> Option<u32> {
+        self.kind
+    }
+
+    pub fn set_kind(&mut self, kind: Option<u32>) {
+        self.kind = kind;
+    }
 }
 
 /// What an op is made with besides its struct (MLIR's `OperationState`): a group of each of its
@@ -193,6 +204,8 @@ pub struct OperationState<'a> {
     pub props: Option<Attribute<'a>>,
     pub attrs: Vec<NamedAttr<'a>>,
     pub loc: Option<Str<'a>>,
+    /// 注册表给的稠密编号（见 [`Operation::kind`]）
+    pub kind: Option<u32>,
 }
 
 impl<'a> OperationState<'a> {

@@ -8,4 +8,5 @@ license = "MIT"
 [dependencies]
 smallvec = { version = "1.15", features = ["union", "const_generics"] }
 mlircontext = "=0.2.0"
+mlirformat-macros = "=0.14.0"
 moremath = { version = "=0.2.3", features = ["alloc"] }

@@ -1,6 +1,8 @@
 //! mliruno 格式层：MC / Asm / IR 三种模式的解析与打印，以及 `SsaCfg`。
 
 extern crate alloc;
+// 宏生成的代码写 `::mlirformat::..`，本 crate 内的方言也用同一路径
+extern crate self as mlirformat;
 
 mod asm;
 // 方言层特批用 pub mod：路径为 mlirformat::dialects::<方言>::<Op>（SPEC 6.6）
@@ -8,14 +10,17 @@ pub mod dialects;
 mod error;
 mod ir;
 mod mc;
+mod prop;
 mod registry;
 mod ssacfg;
 mod text;
 
-pub use asm::{Asm, AsmParse, AsmPrint};
-pub use error::ParseError;
+pub use asm::{parse_asm, print_asm, Asm, AsmCursor, AsmParse, AsmPrint};
+pub use error::{ParseError, PrintError};
 pub use ir::{IR, IRParse, IRPrint};
-pub use mc::{MC, MCParse, MCPrint};
-pub use registry::{DialectRegistry, Dialects, OpTable, RegisteredOp};
+pub use mlirformat_macros as mlir;
+pub use prop::{attr_type, i1_like, join_types, named, op_prop, props_dict, segment_sizes, split_groups, Cases, PropSpec, PropValue};
+pub use mc::{parse_mc, print_mc, McCursor, MC, MCParse, MCPrint};
+pub use registry::{DialectRegistry, Dialects, OpTable, RegisteredAsm, RegisteredMc, RegisteredOp};
 pub use ssacfg::{At, BlockOps, Def, Mapping, Preorder, Resource, SsaError, Use, SsaCfg};
 pub use text::{parse, print, Cursor, Printer};

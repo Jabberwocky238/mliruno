@@ -1,14 +1,24 @@
+//! op 注册表：方言注册 op（[`DialectRegistry`]），汇总成解析 / 打印用的 [`Dialects`]。
+//!
+//! 查找都不走字符串比较链：
+//! - 每个 op 在 [`Dialects`] 中有稠密编号；建 op 时写进 `Operation::kind`，打印 / 读写时按下标直接取实现。
+//! - 完整 op 名 → 编号：哈希表。
+//! - 汇编：每个方言一张"助记符 → 候选 op"哈希表。
+//! - 机器码：每个方言一张按固定位分桶的判定表，一个字只比较桶内的几项。
+
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::marker::PhantomData;
+use std::collections::HashMap;
 
 use mlircontext::{Context, Dialect, Op, Operation, OperationState};
+use smallvec::SmallVec;
 
-use crate::{Cursor, IRParse, IRPrint, ParseError, Printer, SsaCfg};
+use crate::{AsmCursor, AsmParse, AsmPrint, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, ParseError, PrintError, Printer, SsaCfg};
 
-/// 注册进方言的一个 op 类型，以 `Box<dyn RegisteredOp>` 存放，取出直接可用。
+/// 注册进方言的一个 op 类型（IR 文字模式），以 `Box<dyn RegisteredOp>` 存放，取出直接可用。
 ///
 /// 解析经 op 结构体的 [`IRParse`] 完成（格式由它确认），再经 [`Op::state`] 写回成通用的 [`Operation`]；
 /// 打印先 `TryFrom<&Operation>` 取得结构体，再经 [`IRPrint`]。
@@ -38,7 +48,31 @@ pub trait RegisteredOp: Send + Sync {
     fn result_names(&self, op: &Operation<'_>, ssa: &SsaCfg<'_>) -> Vec<Option<String>>;
 }
 
-/// op 类型 `T` 的 [`RegisteredOp`] 实现
+/// op 的汇编读写（实现了 [`AsmParse`] / [`AsmPrint`] 的 op 才有）
+pub trait RegisteredAsm: Send + Sync {
+    /// 本 op 可能的助记符（含别名）
+    fn mnemonics(&self) -> &'static [&'static str];
+
+    /// 读一条指令，写回成建 op 所需的状态
+    fn parse<'a>(&self, ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<OperationState<'a>, ParseError>;
+
+    /// 打印一条指令
+    fn print(&self, op: &Operation<'_>, ctx: &Context, ssa: &SsaCfg<'_>) -> Result<String, PrintError>;
+}
+
+/// op 的机器码读写（实现了 [`MCParse`] / [`MCPrint`] 的 op 才有）
+pub trait RegisteredMc: Send + Sync {
+    /// 匹配模式：`(掩码, 固定位)`，对开头至多 8 字节按小端读成的 `u64`
+    fn patterns(&self) -> &'static [(u64, u64)];
+
+    /// 读一条指令，写回成建 op 所需的状态
+    fn parse<'a>(&self, ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<OperationState<'a>, ParseError>;
+
+    /// 打印一条指令的字节
+    fn print(&self, op: &Operation<'_>, ctx: &Context, ssa: &SsaCfg<'_>) -> Result<Vec<u8>, PrintError>;
+}
+
+/// op 类型 `T` 的各项实现
 struct Registered<T>(PhantomData<fn() -> T>);
 
 impl<T> RegisteredOp for Registered<T>
@@ -79,10 +113,59 @@ where
     }
 }
 
-/// 方言已注册的 op：按 op 名（不含方言前缀）索引。
+/// `op` 转不成结构体：IR 不合法
+fn invalid(op: &Operation<'_>) -> PrintError {
+    PrintError::new(alloc::format!("`{}` 的属性或类型不合法", &**op.name()))
+}
+
+impl<T> RegisteredAsm for Registered<T>
+where
+    T: for<'a> Op<'a> + for<'a> AsmParse<'a> + AsmPrint,
+{
+    fn mnemonics(&self) -> &'static [&'static str] {
+        <T as AsmParse<'_>>::MNEMONICS
+    }
+
+    fn parse<'a>(&self, ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<OperationState<'a>, ParseError> {
+        let t = <T as AsmParse<'a>>::asm_parse(ctx, ssa, p)?;
+        Ok(<T as Op<'a>>::state(&t))
+    }
+
+    fn print(&self, op: &Operation<'_>, ctx: &Context, ssa: &SsaCfg<'_>) -> Result<String, PrintError> {
+        T::try_from(op).map_err(|_| invalid(op))?.asm_print(ctx, ssa)
+    }
+}
+
+impl<T> RegisteredMc for Registered<T>
+where
+    T: for<'a> Op<'a> + for<'a> MCParse<'a> + MCPrint,
+{
+    fn patterns(&self) -> &'static [(u64, u64)] {
+        <T as MCParse<'_>>::MATCH
+    }
+
+    fn parse<'a>(&self, ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<OperationState<'a>, ParseError> {
+        let t = <T as MCParse<'a>>::mc_parse(ctx, ssa, p)?;
+        Ok(<T as Op<'a>>::state(&t))
+    }
+
+    fn print(&self, op: &Operation<'_>, ctx: &Context, ssa: &SsaCfg<'_>) -> Result<Vec<u8>, PrintError> {
+        T::try_from(op).map_err(|_| invalid(op))?.mc_print(ctx, ssa)
+    }
+}
+
+/// 一个已注册的 op：IR 读写必有，汇编 / 机器码读写可选
+struct OpEntry {
+    ir: Box<dyn RegisteredOp>,
+    asm: Option<Box<dyn RegisteredAsm>>,
+    mc: Option<Box<dyn RegisteredMc>>,
+}
+
+/// 方言已注册的 op：按 op 名（不含方言前缀）索引，保持注册次序。
 #[derive(Default)]
 pub struct OpTable {
-    index: BTreeMap<&'static str, Box<dyn RegisteredOp>>,
+    index: BTreeMap<&'static str, usize>,
+    entries: Vec<OpEntry>,
 }
 
 impl OpTable {
@@ -92,7 +175,7 @@ impl OpTable {
 
     /// op 名（不含前缀）对应的已注册 op。
     pub fn get(&self, name: &str) -> Option<&dyn RegisteredOp> {
-        self.index.get(name).map(|b| &**b)
+        self.index.get(name).map(|&i| &*self.entries[i].ir)
     }
 
     pub fn len(&self) -> usize {
@@ -101,6 +184,11 @@ impl OpTable {
 
     pub fn is_empty(&self) -> bool {
         self.index.is_empty()
+    }
+
+    fn entry_mut(&mut self, name: &str) -> &mut OpEntry {
+        let i = *self.index.get(name).unwrap_or_else(|| panic!("op `{name}` 须先 register_op 再登记汇编 / 机器码"));
+        &mut self.entries[i]
     }
 }
 
@@ -111,15 +199,17 @@ impl core::fmt::Debug for OpTable {
 }
 
 /// 方言的 op 注册与查找：`dialect.register_op::<AddOp>()`；
-/// 注册后按完整 op 名（`dialect.op`）匹配前缀、快速查找。
+/// 注册后按完整 op 名（`dialect.op`）匹配前缀查找。
 ///
 /// 注册的 op 结构体不带生命周期参数（数据为 `'static`），以便同一张表用于任意来源的文本。
+/// 按能力分开登记：[`register_op`](Self::register_op) 是 IR 文字（必需），
+/// [`register_asm`](Self::register_asm) / [`register_mc`](Self::register_mc) 分别加上汇编 / 机器码。
 pub trait DialectRegistry: Dialect {
     fn ops(&self) -> &OpTable;
 
     fn ops_mut(&mut self) -> &mut OpTable;
 
-    /// 注册 op 类型 `T`（重复注册覆盖原项）。
+    /// 注册 op 类型 `T`（重复注册覆盖原项，汇编 / 机器码登记一并清掉）。
     ///
     /// # Panics
     ///
@@ -130,7 +220,39 @@ pub trait DialectRegistry: Dialect {
     {
         let (name, dialect) = (<T as Op<'_>>::NAME, <T as Op<'_>>::DIALECT);
         assert_eq!(dialect, Self::NAMESPACE, "op {dialect}.{name} 不属于方言 {}", Self::NAMESPACE);
-        self.ops_mut().index.insert(name, Box::new(Registered::<T>(PhantomData)));
+        let entry = OpEntry { ir: Box::new(Registered::<T>(PhantomData)), asm: None, mc: None };
+        let table = self.ops_mut();
+        match table.index.get(name) {
+            Some(&i) => table.entries[i] = entry,
+            None => {
+                table.index.insert(name, table.entries.len());
+                table.entries.push(entry);
+            }
+        }
+    }
+
+    /// 给已注册的 op `T` 加上汇编读写。
+    ///
+    /// # Panics
+    ///
+    /// `T` 尚未 [`register_op`](Self::register_op) 时。
+    fn register_asm<T>(&mut self)
+    where
+        T: for<'a> Op<'a> + for<'a> AsmParse<'a> + AsmPrint + 'static,
+    {
+        self.ops_mut().entry_mut(<T as Op<'_>>::NAME).asm = Some(Box::new(Registered::<T>(PhantomData)));
+    }
+
+    /// 给已注册的 op `T` 加上机器码读写。
+    ///
+    /// # Panics
+    ///
+    /// `T` 尚未 [`register_op`](Self::register_op) 时。
+    fn register_mc<T>(&mut self)
+    where
+        T: for<'a> Op<'a> + for<'a> MCParse<'a> + MCPrint + 'static,
+    {
+        self.ops_mut().entry_mut(<T as Op<'_>>::NAME).mc = Some(Box::new(Registered::<T>(PhantomData)));
     }
 
     /// 完整 op 名是否带本方言前缀；带则返回去掉前缀后的 op 名。
@@ -144,10 +266,73 @@ pub trait DialectRegistry: Dialect {
     }
 }
 
-/// 解析与打印时可用的全部方言：按命名空间索引各方言的 op 表。
+/// [`Dialects`] 中的一个 op：完整名字 + 各项实现
+struct Kind {
+    name: String,
+    entry: OpEntry,
+}
+
+/// 机器码判定表：取各模式共有的若干固定位作桶号，桶内按掩码由细到粗排列。
 #[derive(Debug, Default)]
+struct Decoder {
+    /// 作桶号的位（由低到高拼成下标）
+    select: Vec<u8>,
+    buckets: Vec<Vec<(u64, u64, u32)>>,
+}
+
+impl Decoder {
+    /// 桶号最多用几位
+    const MAX_SELECT: usize = 8;
+
+    fn build(patterns: &[(u64, u64, u32)]) -> Self {
+        // 所有模式都固定、且并非处处相同的位，才能分桶
+        let common = patterns.iter().fold(u64::MAX, |m, &(mask, _, _)| m & mask);
+        let differ = patterns.iter().fold(0u64, |d, &(_, bits, _)| d | (bits ^ patterns[0].1)) & common;
+        let select: Vec<u8> = (0..64u8).rev().filter(|&b| differ >> b & 1 != 0).take(Self::MAX_SELECT).collect();
+        let mut buckets = vec![Vec::new(); 1 << select.len()];
+        for &(mask, bits, kind) in patterns {
+            buckets[Self::index(&select, bits)].push((mask, bits, kind));
+        }
+        for b in &mut buckets {
+            b.sort_by_key(|&(mask, _, kind)| (core::cmp::Reverse(mask.count_ones()), kind));
+        }
+        Self { select, buckets }
+    }
+
+    fn index(select: &[u8], word: u64) -> usize {
+        select.iter().enumerate().fold(0, |i, (k, &b)| i | ((word >> b & 1) as usize) << k)
+    }
+
+    /// 与 `word` 匹配的 op，按优先次序
+    fn candidates(&self, word: u64) -> impl Iterator<Item = u32> + '_ {
+        self.buckets
+            .get(Self::index(&self.select, word))
+            .into_iter()
+            .flatten()
+            .filter(move |&&(mask, bits, _)| word & mask == bits)
+            .map(|&(_, _, kind)| kind)
+    }
+}
+
+/// 一个方言的汇编 / 机器码查找表
+#[derive(Debug, Default)]
+struct Machine {
+    mnemonics: HashMap<&'static str, SmallVec<[u32; 4]>>,
+    decoder: Decoder,
+}
+
+/// 解析与打印时可用的全部方言。
+#[derive(Default)]
 pub struct Dialects {
-    tables: BTreeMap<&'static str, OpTable>,
+    kinds: Vec<Kind>,
+    by_name: HashMap<String, u32>,
+    machines: HashMap<&'static str, Machine>,
+}
+
+impl core::fmt::Debug for Dialects {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_list().entries(self.kinds.iter().map(|k| &k.name)).finish()
+    }
 }
 
 impl Dialects {
@@ -155,15 +340,93 @@ impl Dialects {
         Self::default()
     }
 
-    /// 加入方言 `d`（取走它已注册的 op）。
+    /// 加入方言 `d`（取走它已注册的 op）。同名 op 以后加入的为准。
     pub fn add<D: DialectRegistry>(&mut self, mut d: D) {
-        let ops = core::mem::take(d.ops_mut());
-        self.tables.insert(D::NAMESPACE, ops);
+        let table = core::mem::take(d.ops_mut());
+        let mut patterns = Vec::new();
+        let machine = self.machines.entry(D::NAMESPACE).or_default();
+        for entry in table.entries {
+            let name = alloc::format!("{}.{}", D::NAMESPACE, entry.ir.name());
+            let kind = self.kinds.len() as u32;
+            if let Some(asm) = &entry.asm {
+                for &m in asm.mnemonics() {
+                    machine.mnemonics.entry(m).or_default().push(kind);
+                }
+            }
+            if let Some(mc) = &entry.mc {
+                patterns.extend(mc.patterns().iter().map(|&(mask, bits)| (mask, bits, kind)));
+            }
+            self.by_name.insert(name.clone(), kind);
+            self.kinds.push(Kind { name, entry });
+        }
+        if !patterns.is_empty() {
+            // 同一方言多次加入时连同旧的模式一起重建
+            patterns.extend(machine.decoder.buckets.iter().flatten().copied());
+            machine.decoder = Decoder::build(&patterns);
+        }
     }
 
-    /// 按完整 op 名（`dialect.op`）查找：先按第一个 `.` 前的命名空间定位方言，再在其表中查 op 名。
+    /// 完整 op 名（`dialect.op`）的编号
+    pub fn kind_of(&self, name: &str) -> Option<u32> {
+        self.by_name.get(name).copied()
+    }
+
+    /// 编号 `kind` 的完整 op 名
+    pub fn name_of(&self, kind: u32) -> &str {
+        &self.kinds[kind as usize].name
+    }
+
+    /// 按完整 op 名查找
     pub fn lookup(&self, name: &str) -> Option<&dyn RegisteredOp> {
-        let (ns, op) = name.split_once('.')?;
-        self.tables.get(ns)?.get(op)
+        self.kind_of(name).map(|k| &*self.kinds[k as usize].entry.ir)
+    }
+
+    /// `op` 的编号：优先用它记下的编号（名字核对一致才用），否则按名字查
+    pub fn kind_of_op(&self, op: &Operation<'_>) -> Option<u32> {
+        match op.kind() {
+            Some(k) if self.kinds.get(k as usize).is_some_and(|e| e.name == **op.name()) => Some(k),
+            _ => self.kind_of(op.name()),
+        }
+    }
+
+    /// `op` 的 IR 读写实现
+    pub fn entry(&self, op: &Operation<'_>) -> Option<&dyn RegisteredOp> {
+        self.kind_of_op(op).map(|k| &*self.kinds[k as usize].entry.ir)
+    }
+
+    /// 编号 `kind` 的汇编读写实现
+    pub fn asm(&self, kind: u32) -> Option<&dyn RegisteredAsm> {
+        self.kinds.get(kind as usize)?.entry.asm.as_deref()
+    }
+
+    /// 编号 `kind` 的机器码读写实现
+    pub fn mc(&self, kind: u32) -> Option<&dyn RegisteredMc> {
+        self.kinds.get(kind as usize)?.entry.mc.as_deref()
+    }
+
+    /// 方言 `ns` 中助记符 `m` 的候选 op（注册次序）
+    pub fn by_mnemonic(&self, ns: &str, m: &str) -> &[u32] {
+        self.machines.get(ns).and_then(|t| t.mnemonics.get(m)).map_or(&[], |v| v.as_slice())
+    }
+
+    /// 方言 `ns` 中与机器码字 `word`（开头至多 8 字节的小端值）匹配的 op，按优先次序
+    pub fn by_word(&self, ns: &str, word: u64) -> impl Iterator<Item = u32> + '_ {
+        self.machines.get(ns).into_iter().flat_map(move |t| t.decoder.candidates(word))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decoder_buckets() {
+        // 三个 32 位模式：bits[31:28] 各不同
+        let pats = [(0xF000_0000, 0x1000_0000, 0), (0xF000_0000, 0x2000_0000, 1), (0xFF00_0000, 0x1100_0000, 2)];
+        let d = Decoder::build(&pats);
+        assert!(!d.select.is_empty());
+        assert_eq!(d.candidates(0x1100_0001).collect::<Vec<_>>(), [2, 0]); // 掩码细的在前
+        assert_eq!(d.candidates(0x2345_6789).collect::<Vec<_>>(), [1]);
+        assert_eq!(d.candidates(0x3000_0000).count(), 0);
     }
 }

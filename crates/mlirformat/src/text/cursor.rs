@@ -597,9 +597,10 @@ impl<'s, 'a> Cursor<'s, 'a> {
     /// 通用格式 `"name"(..)`：读成 `Operation`，再确认它能转成已注册的 op 结构体
     fn generic(&mut self, ctx: &Context, ssa: &mut SsaCfg<'a>) -> R<OpId> {
         let name: &'a str = self.string()?;
-        let Some(entry) = self.dialects.lookup(name) else {
+        let Some(kind) = self.dialects.kind_of(name) else {
             return self.err(format!("unregistered op `{name}`"));
         };
+        let entry = self.dialects.lookup(name).expect("found above");
         self.expect("(")?;
         let operands = self.list(")", |p| p.value(ssa))?;
         let successors = self.opt_list("[", "]", |p| p.successor(ssa))?;
@@ -629,7 +630,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
         for (v, t) in operands.iter().zip(&ty.inputs) {
             self.typed(ssa, *v, t.clone());
         }
-        let state = OperationState { operands: vec![operands], results: vec![ty.results], successors: vec![successors], regions: vec![regions.len() as u32], props, attrs, loc };
+        let state = OperationState { operands: vec![operands], results: vec![ty.results], successors: vec![successors], regions: vec![regions.len() as u32], props, attrs, loc, kind: Some(kind) };
         let id = Self::build(ssa, Str::from(name), state, regions);
         if !entry.accepts(ssa.op(id)) {
             return self.err(format!("`{name}`: not a valid `{name}`"));
@@ -643,17 +644,15 @@ impl<'s, 'a> Cursor<'s, 'a> {
         let start = self.pos;
         let word = self.ident()?;
         let ns = self.namespaces.last().copied().unwrap_or("");
-        let full: String = if word.contains('.') && self.dialects.lookup(word).is_some() {
-            String::from(word)
-        } else if !ns.is_empty() && self.dialects.lookup(&format!("{ns}.{word}")).is_some() {
-            format!("{ns}.{word}")
-        } else if self.dialects.lookup(&format!("builtin.{word}")).is_some() {
-            format!("builtin.{word}")
-        } else {
+        let dialects: &'s Dialects = self.dialects;
+        let kind = if word.contains('.') { dialects.kind_of(word) } else { None }
+            .or_else(|| if ns.is_empty() { None } else { dialects.kind_of(&format!("{ns}.{word}")) })
+            .or_else(|| dialects.kind_of(&format!("builtin.{word}")));
+        let Some(kind) = kind else {
             self.pos = start;
             return self.err(format!("unregistered op `{word}`"));
         };
-        let dialects: &'s Dialects = self.dialects;
+        let full = String::from(dialects.name_of(kind));
         let entry = dialects.lookup(&full).expect("found above");
         self.frames.push(Frame { regions: Vec::new(), default_dialect: entry.default_dialect(), isolated: entry.isolated(), results });
         let read = entry.parse(ctx, ssa, self);
@@ -662,6 +661,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
         if state.loc.is_none() {
             state.loc = self.opt_loc()?;
         }
+        state.kind = Some(kind);
         Ok(Self::build(ssa, Str::from(full), state, frame.regions))
     }
 
@@ -697,6 +697,36 @@ impl<'s, 'a> Cursor<'s, 'a> {
     }
 
     // ---- 给 op 的 IRParse 用 ----
+
+    /// 当前位置（字节偏移），与 [`seek`](Self::seek) 配合回退
+    pub fn pos(&self) -> usize {
+        self.pos
+    }
+
+    pub fn seek(&mut self, pos: usize) {
+        self.pos = pos;
+    }
+
+    /// 一个配平的括号组（`<..>` 等），按原文返回
+    pub fn group_text(&mut self) -> R<&'a str> {
+        self.ws();
+        self.group()
+    }
+
+    /// 下一个字面量是否为 `s`（不消耗）
+    pub fn at_lit(&mut self, s: &str) -> bool {
+        let at = self.pos;
+        let hit = if s.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') { self.eat_kw(s) } else { self.eat(s) };
+        self.pos = at;
+        hit
+    }
+
+    /// 读字面量 `s`：关键字按整词匹配
+    pub fn expect_lit(&mut self, s: &str) -> R<()> {
+        let hit = if s.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') { self.eat_kw(s) } else { self.eat(s) };
+        if hit { Ok(()) } else { self.err(format!("expected `{s}`")) }
+    }
+
 
     /// 正在读的 op 写了几个结果名（`%a, %b:2 = ` 为 3；没写为 0）
     pub fn result_count(&self) -> usize {

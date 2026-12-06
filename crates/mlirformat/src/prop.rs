@@ -1,0 +1,393 @@
+//! `#[mlir::op]` 生成的代码所用的运行时支持：属性字段的读写（[`PropValue`]）、枚举属性（[`Cases`]）、类型推导。
+//!
+//! 宏把每个属性字段的标记（`#[attr(name = .., dialect = .., default = .., int = ..)]`）编译成一个 [`PropSpec`] 常量，
+//! 读写时连同字段的值一起交给 [`PropValue`]。
+
+use alloc::boxed::Box;
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use mlircontext::{Attribute, Extended, IntoStatic, Shaped, Signedness, Str, Type};
+
+use crate::{Cursor, ParseError};
+
+/// 一个属性字段的静态描述
+#[derive(Debug, Clone, Copy)]
+pub struct PropSpec {
+    /// 属性名（通用格式里的名字）
+    pub name: &'static str,
+    /// 方言属性（`arith.fastmath`）：custom 形式只写 `<..>` 部分
+    pub dialect: Option<&'static str>,
+    /// 缺省值：方言属性写 `<..>` 部分，整数写数字
+    pub default: Option<&'static str>,
+    /// 枚举 / 整数属性在通用格式里的整数类型（`i32`、`i64`）
+    pub int: Option<&'static str>,
+}
+
+impl PropSpec {
+    /// 缺省值对应的属性
+    pub fn default_attr(&self) -> Option<Attribute<'static>> {
+        let d = self.default?;
+        Some(match self.dialect {
+            Some(ns) => Attribute::Extended { ext: Box::new(Extended { name: Str::from(ns), body: Some(Str::from(d)), params: Vec::new() }), ty: None },
+            None => Attribute::Int { lit: Str::from(d), ty: self.int_type() },
+        })
+    }
+
+    fn int_type(&self) -> Option<Type<'static>> {
+        let t = self.int?;
+        let w: u32 = t.strip_prefix('i')?.parse().ok()?;
+        Some(Type::Integer { signedness: Signedness::Signless, width: w })
+    }
+}
+
+/// 属性字段的值：从 `Operation` 读、写回、custom 形式的读与写、是否“出现”（可选组的锚点）
+#[allow(clippy::result_unit_err)]
+pub trait PropValue: Sized {
+    /// 从 op 的属性读（`None`：op 没有这个属性）；值不合法时为 `Err`
+    fn from_attr(a: Option<&Attribute<'_>>, spec: &PropSpec) -> Result<Self, ()>;
+
+    /// 写回成属性；`None` 表示不写
+    fn to_attr(&self, spec: &PropSpec) -> Option<Attribute<'static>>;
+
+    /// custom 形式读
+    fn parse(p: &mut Cursor<'_, '_>, spec: &PropSpec) -> Result<Self, ParseError>;
+
+    /// custom 形式写
+    fn print(&self, spec: &PropSpec) -> String;
+
+    /// 作为可选组锚点时是否出现
+    fn present(&self, spec: &PropSpec) -> bool;
+
+    /// 可选组缺席时的值
+    fn absent(spec: &PropSpec) -> Self;
+
+    /// custom 形式下当前位置是否像是这个属性（可选组的判断）
+    fn ahead(p: &mut Cursor<'_, '_>, spec: &PropSpec) -> bool;
+}
+
+/// 方言属性在 custom 形式里只写 `<..>` 的部分；完整写法 `#ns<..>` 也接受
+fn parse_dialect_attr(p: &mut Cursor<'_, '_>, ns: &str) -> Result<Attribute<'static>, ParseError> {
+    p.ws();
+    if p.peek() == Some(b'#') {
+        return Ok(p.attr()?.into_static());
+    }
+    let body = p.group_text()?;
+    Ok(Attribute::Extended { ext: Box::new(Extended { name: Str::from(String::from(ns)), body: Some(Str::from(String::from(body))), params: Vec::new() }), ty: None })
+}
+
+fn print_dialect_attr(a: &Attribute<'_>, ns: &str) -> String {
+    match a {
+        Attribute::Extended { ext, ty: None } if &*ext.name == ns => ext.body.as_deref().map_or_else(String::new, String::from),
+        a => format!("{a}"),
+    }
+}
+
+impl PropValue for Attribute<'static> {
+    fn from_attr(a: Option<&Attribute<'_>>, spec: &PropSpec) -> Result<Self, ()> {
+        match a {
+            Some(a) => Ok(a.clone().into_static()),
+            None => spec.default_attr().ok_or(()),
+        }
+    }
+
+    fn to_attr(&self, _: &PropSpec) -> Option<Attribute<'static>> {
+        Some(self.clone())
+    }
+
+    fn parse(p: &mut Cursor<'_, '_>, spec: &PropSpec) -> Result<Self, ParseError> {
+        match spec.dialect {
+            Some(ns) => parse_dialect_attr(p, ns),
+            None => Ok(p.attr()?.into_static()),
+        }
+    }
+
+    fn print(&self, spec: &PropSpec) -> String {
+        match spec.dialect {
+            Some(ns) => print_dialect_attr(self, ns),
+            None => format!("{self}"),
+        }
+    }
+
+    fn present(&self, spec: &PropSpec) -> bool {
+        spec.default_attr().as_ref() != Some(self)
+    }
+
+    fn absent(spec: &PropSpec) -> Self {
+        spec.default_attr().unwrap_or(Attribute::Unit)
+    }
+
+    fn ahead(p: &mut Cursor<'_, '_>, spec: &PropSpec) -> bool {
+        p.ws();
+        match spec.dialect {
+            Some(_) => matches!(p.peek(), Some(b'<' | b'#')),
+            None => p.peek().is_some_and(|c| !matches!(c, b':' | b',' | b')' | b'}' | b']' | b'>')),
+        }
+    }
+}
+
+impl PropValue for Option<Attribute<'static>> {
+    fn from_attr(a: Option<&Attribute<'_>>, spec: &PropSpec) -> Result<Self, ()> {
+        Ok(a.map(|a| a.clone().into_static()).or_else(|| spec.default_attr()))
+    }
+
+    fn to_attr(&self, spec: &PropSpec) -> Option<Attribute<'static>> {
+        self.clone().or_else(|| spec.default_attr())
+    }
+
+    fn parse(p: &mut Cursor<'_, '_>, spec: &PropSpec) -> Result<Self, ParseError> {
+        <Attribute<'static> as PropValue>::parse(p, spec).map(Some)
+    }
+
+    fn print(&self, spec: &PropSpec) -> String {
+        self.as_ref().map_or_else(String::new, |a| <Attribute<'static> as PropValue>::print(a, spec))
+    }
+
+    fn present(&self, spec: &PropSpec) -> bool {
+        self.as_ref().is_some_and(|a| spec.default_attr().as_ref() != Some(a))
+    }
+
+    fn absent(spec: &PropSpec) -> Self {
+        spec.default_attr()
+    }
+
+    fn ahead(p: &mut Cursor<'_, '_>, spec: &PropSpec) -> bool {
+        <Attribute<'static> as PropValue>::ahead(p, spec)
+    }
+}
+
+/// unit 属性：出现即为真
+impl PropValue for bool {
+    fn from_attr(a: Option<&Attribute<'_>>, _: &PropSpec) -> Result<Self, ()> {
+        match a {
+            None | Some(Attribute::Bool(false)) => Ok(false),
+            Some(Attribute::Unit | Attribute::Bool(true)) => Ok(true),
+            Some(_) => Err(()),
+        }
+    }
+
+    fn to_attr(&self, _: &PropSpec) -> Option<Attribute<'static>> {
+        self.then_some(Attribute::Unit)
+    }
+
+    fn parse(_: &mut Cursor<'_, '_>, _: &PropSpec) -> Result<Self, ParseError> {
+        Ok(true)
+    }
+
+    fn print(&self, _: &PropSpec) -> String {
+        String::new()
+    }
+
+    fn present(&self, _: &PropSpec) -> bool {
+        *self
+    }
+
+    fn absent(_: &PropSpec) -> Self {
+        false
+    }
+
+    fn ahead(_: &mut Cursor<'_, '_>, _: &PropSpec) -> bool {
+        false
+    }
+}
+
+/// 枚举属性：custom 形式写关键字，通用格式写整数（`2 : i64`）。`#[derive(mlir::Cases)]` 生成。
+pub trait Cases: Copy + Sized {
+    /// 每个取值的关键字与整数
+    const CASES: &'static [(&'static str, i64)];
+
+    fn index(self) -> i64;
+
+    fn from_index(i: i64) -> Option<Self>;
+
+    fn word(self) -> &'static str {
+        let i = self.index();
+        Self::CASES.iter().find(|(_, v)| *v == i).map_or("", |(w, _)| w)
+    }
+
+    fn from_word(w: &str) -> Option<Self> {
+        Self::CASES.iter().find(|(k, _)| *k == w).and_then(|(_, v)| Self::from_index(*v))
+    }
+}
+
+fn int_of(a: &Attribute<'_>) -> Option<i64> {
+    match a {
+        Attribute::Int { lit, .. } => lit.trim().parse().ok(),
+        _ => None,
+    }
+}
+
+fn enum_attr<E: Cases>(e: E, spec: &PropSpec) -> Attribute<'static> {
+    let ty = spec.int_type().or(Some(Type::Integer { signedness: Signedness::Signless, width: 64 }));
+    Attribute::Int { lit: Str::from(format!("{}", e.index())), ty }
+}
+
+fn parse_word<E: Cases>(p: &mut Cursor<'_, '_>) -> Result<E, ParseError> {
+    p.ws();
+    if p.peek() == Some(b'"') {
+        let w = p.string()?;
+        return E::from_word(w).ok_or_else(|| ParseError::new(0, format!("`{w}` is not a case")));
+    }
+    let w = p.ident()?;
+    E::from_word(w).map_or_else(|| p.err(format!("`{w}` is not a case")), Ok)
+}
+
+fn word_ahead<E: Cases>(p: &mut Cursor<'_, '_>) -> bool {
+    let at = p.pos();
+    let hit = p.ident().is_ok_and(|w| E::from_word(w).is_some());
+    p.seek(at);
+    hit
+}
+
+impl<E: Cases + Default> PropValue for E {
+    fn from_attr(a: Option<&Attribute<'_>>, _: &PropSpec) -> Result<Self, ()> {
+        a.and_then(int_of).and_then(E::from_index).ok_or(())
+    }
+
+    fn to_attr(&self, spec: &PropSpec) -> Option<Attribute<'static>> {
+        Some(enum_attr(*self, spec))
+    }
+
+    fn parse(p: &mut Cursor<'_, '_>, _: &PropSpec) -> Result<Self, ParseError> {
+        parse_word(p)
+    }
+
+    fn print(&self, _: &PropSpec) -> String {
+        String::from(self.word())
+    }
+
+    fn present(&self, _: &PropSpec) -> bool {
+        true
+    }
+
+    fn absent(_: &PropSpec) -> Self {
+        E::default()
+    }
+
+    fn ahead(p: &mut Cursor<'_, '_>, _: &PropSpec) -> bool {
+        word_ahead::<E>(p)
+    }
+}
+
+impl<E: Cases> PropValue for Option<E> {
+    fn from_attr(a: Option<&Attribute<'_>>, _: &PropSpec) -> Result<Self, ()> {
+        match a {
+            None => Ok(None),
+            Some(a) => int_of(a).and_then(E::from_index).map(Some).ok_or(()),
+        }
+    }
+
+    fn to_attr(&self, spec: &PropSpec) -> Option<Attribute<'static>> {
+        self.map(|e| enum_attr(e, spec))
+    }
+
+    fn parse(p: &mut Cursor<'_, '_>, _: &PropSpec) -> Result<Self, ParseError> {
+        parse_word(p).map(Some)
+    }
+
+    fn print(&self, _: &PropSpec) -> String {
+        self.map_or_else(String::new, |e| String::from(e.word()))
+    }
+
+    fn present(&self, _: &PropSpec) -> bool {
+        self.is_some()
+    }
+
+    fn absent(_: &PropSpec) -> Self {
+        None
+    }
+
+    fn ahead(p: &mut Cursor<'_, '_>, _: &PropSpec) -> bool {
+        word_ahead::<E>(p)
+    }
+}
+
+/// `i1`，形状与 `t` 相同（`vector<4xi32>` 得 `vector<4xi1>`）：比较 op 的结果类型
+pub fn i1_like(t: &Type<'_>) -> Type<'static> {
+    let i1 = Type::Integer { signedness: Signedness::Signless, width: 1 };
+    match t {
+        Type::Shaped(s) => Type::Shaped(Box::new(Shaped { kind: s.kind, shape: s.shape.clone(), elem: Box::new(i1), extras: Vec::new() })),
+        _ => i1,
+    }
+}
+
+/// 属性自带的类型（`0 : i32` 的 `i32`；`dense<..> : tensor<..>` 的张量类型）
+pub fn attr_type(a: &Attribute<'_>) -> Option<Type<'static>> {
+    match a {
+        Attribute::Int { ty, .. } | Attribute::Float { ty, .. } | Attribute::Str { ty, .. } | Attribute::Builtin { ty, .. } | Attribute::Extended { ty, .. } => ty.clone().map(IntoStatic::into_static),
+        Attribute::Bool(_) => Some(Type::Integer { signedness: Signedness::Signless, width: 1 }),
+        _ => None,
+    }
+}
+
+/// 把 `n` 个值按各组个数（0：恰一个；1：零或一个；2：任意个）分成区间；多于一个可变组时按 `segments`
+/// （`operandSegmentSizes` 等）分。分不出时为 `None`。
+pub fn split_groups(n: usize, arities: &[u8], segments: Option<&Attribute<'_>>) -> Option<Vec<(usize, usize)>> {
+    let variable = arities.iter().filter(|a| **a != 0).count();
+    let sizes: Vec<usize> = if variable > 1 {
+        match segments {
+            Some(Attribute::DenseArray { values, .. }) => values.iter().map(|v| v.trim().parse().ok()).collect::<Option<Vec<usize>>>()?,
+            _ => return None,
+        }
+    } else {
+        let fixed = arities.iter().filter(|a| **a == 0).count();
+        let rest = n.checked_sub(fixed)?;
+        arities
+            .iter()
+            .map(|a| match a {
+                0 => Some(1),
+                1 if rest <= 1 => Some(rest),
+                1 => None,
+                _ => Some(rest),
+            })
+            .collect::<Option<Vec<usize>>>()?
+    };
+    if sizes.len() != arities.len() || sizes.iter().sum::<usize>() != n {
+        return None;
+    }
+    let mut at = 0;
+    Some(
+        sizes
+            .into_iter()
+            .map(|k| {
+                let r = (at, at + k);
+                at += k;
+                r
+            })
+            .collect(),
+    )
+}
+
+/// op 的属性 `name`：先找 properties，再找可丢弃属性；unit 属性得 `Attribute::Unit`
+pub fn op_prop(op: &mlircontext::Operation<'_>, name: &str) -> Option<Attribute<'static>> {
+    let a = op.prop(name).or_else(|| op.attr(name))?;
+    Some(a.value.clone().map_or(Attribute::Unit, IntoStatic::into_static))
+}
+
+/// `name = a`；unit 属性只写名字
+pub fn named<'a>(name: &'static str, a: Attribute<'a>) -> mlircontext::NamedAttr<'a> {
+    let value = if matches!(a, Attribute::Unit) { None } else { Some(a) };
+    mlircontext::NamedAttr { name: Str::from(name), value }
+}
+
+/// properties 字典：按名字排序（MLIR 的字典有序）；为空则没有
+pub fn props_dict(mut props: Vec<mlircontext::NamedAttr<'_>>) -> Option<Attribute<'_>> {
+    if props.is_empty() {
+        return None;
+    }
+    props.sort_by(|a, b| a.name.cmp(&b.name));
+    Some(Attribute::Dict(props))
+}
+
+/// `operandSegmentSizes = array<i32: ..>`
+pub fn segment_sizes(name: &'static str, sizes: &[usize]) -> mlircontext::NamedAttr<'static> {
+    let values: Vec<Str<'static>> = sizes.iter().map(|n| Str::from(format!("{n}"))).collect();
+    named(name, Attribute::DenseArray { ty: Type::Integer { signedness: Signedness::Signless, width: 32 }, values: values.into() })
+}
+
+/// 以 `, ` 分隔的类型
+pub fn join_types(ts: &[Type<'_>]) -> String {
+    let parts: Vec<String> = ts.iter().map(|t| format!("{t}")).collect();
+    parts.join(", ")
+}

@@ -1,0 +1,855 @@
+//! `format = ".."` 段：IR 文字格式（MLIR 声明式 assembly format 语法）在编译期解析成元素序列，
+//! 再生成该 op 的 `IRParse` / `IRPrint` 代码。
+//!
+//! 语法借鉴旧 mliruno mlirformat 的 `Elem::list`：字面量 `` `kw` ``、变量 `$x`、`type($x)`、`qualified(..)`、
+//! `functional-type(..)`、`attr-dict`、`attr-dict-with-keyword`、`prop-dict`、可选组 `(..)?`（锚点 `^`）、
+//! 二选一 `(..):(..)?`、`custom<Name>(..)`、`ref(..)`、`oilist(..)`。
+
+/// 一个格式元素
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Elem {
+    /// `` `kw` ``、`` `,` ``；`` `` `` 为空（只控制空格），`` `\n` `` 换行
+    Lit(String),
+    /// `$x`
+    Var(String),
+    /// `qualified($x)`
+    QVar(String),
+    /// `type($x)`；`qualified(type($x))` 时第二项为真
+    TypeOf(String, bool),
+    /// `type($a, $b)`：几个分组的类型合成一个列表
+    TypeList(Vec<String>),
+    /// `functional-type($a, $b)`
+    FnType(Vec<String>, Vec<String>),
+    /// `attr-dict`（假）/ `attr-dict-with-keyword`（真）
+    AttrDict(bool),
+    /// `prop-dict`
+    PropDict,
+    /// `( .. )?`：锚点变量出现时整组出现
+    Group { anchor: String, elems: Vec<Elem> },
+    /// `( then ):( other )?`
+    Either { anchor: String, then: Vec<Elem>, other: Vec<Elem> },
+    /// `custom<Name>(args)`：由手写的读写函数处理
+    Custom { name: String, args: Vec<Elem> },
+    /// `oilist(a | b | ..)`：几个子句，次序任意、各至多一次
+    OiList(Vec<Elem>),
+}
+
+/// 解析整个格式字符串
+pub fn parse(src: &str) -> Result<Vec<Elem>, String> {
+    let (elems, rest) = list(src)?;
+    if !rest.trim().is_empty() {
+        return Err(format!("format: unexpected `{rest}`"));
+    }
+    Ok(elems)
+}
+
+fn var(s: &str) -> Result<(String, &str), String> {
+    let s = s.trim_start().strip_prefix('$').ok_or_else(|| format!("format: expected `$name` at `{s}`"))?;
+    let end = s.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).unwrap_or(s.len());
+    Ok((s[..end].to_string(), &s[end..]))
+}
+
+fn close(s: &str, c: char) -> Result<&str, String> {
+    s.trim_start().strip_prefix(c).ok_or_else(|| format!("format: expected `{c}`"))
+}
+
+fn list(mut rest: &str) -> Result<(Vec<Elem>, &str), String> {
+    let mut out = Vec::new();
+    loop {
+        rest = rest.trim_start();
+        if let Some(after) = rest.strip_prefix("custom<") {
+            let (elem, tail) = custom(after)?;
+            out.push(elem);
+            rest = tail.strip_prefix('^').unwrap_or(tail);
+            continue;
+        }
+        if let Some(after) = rest.strip_prefix("oilist(").or_else(|| rest.strip_prefix("oilist (")) {
+            let (elem, tail) = oilist(after)?;
+            out.push(elem);
+            rest = tail;
+            continue;
+        }
+        let (elem, tail) = match rest.chars().next() {
+            None | Some(')') | Some('|') => return Ok((out, rest)),
+            Some('`') => {
+                let end = rest[1..].find('`').ok_or("format: unterminated literal")?;
+                (Elem::Lit(rest[1..=end].to_string()), &rest[end + 2..])
+            }
+            Some('$') => {
+                let (name, tail) = var(rest)?;
+                (Elem::Var(name), tail.strip_prefix('^').unwrap_or(tail))
+            }
+            Some('(') => {
+                let (elems, tail) = list(&rest[1..])?;
+                let a = anchor(&rest[1..]).ok_or("format: a group needs an anchor `$x^`")?;
+                let after_close = tail.strip_prefix(')').map(str::trim_start);
+                if let Some(other) = after_close.and_then(|t| t.strip_prefix(':')).map(str::trim_start).and_then(|t| t.strip_prefix('(')) {
+                    let (other, tail) = list(other)?;
+                    (Elem::Either { anchor: a, then: elems, other }, tail.strip_prefix(")?").ok_or("format: an alternative must end with `)?`")?)
+                } else {
+                    (Elem::Group { anchor: a, elems }, tail.strip_prefix(")?").ok_or("format: a group must end with `)?`")?)
+                }
+            }
+            _ if rest.starts_with("attr-dict-with-keyword") => (Elem::AttrDict(true), &rest["attr-dict-with-keyword".len()..]),
+            _ if rest.starts_with("attr-dict") => (Elem::AttrDict(false), &rest["attr-dict".len()..]),
+            _ if rest.starts_with("prop-dict") => (Elem::PropDict, &rest["prop-dict".len()..]),
+            _ if rest.starts_with("ref(") => {
+                let (mut inner, tail) = list(&rest["ref(".len()..])?;
+                let (Some(elem), true) = (inner.pop(), inner.is_empty()) else { return Err("format: `ref(...)` takes one element".into()) };
+                (elem, close(tail, ')')?)
+            }
+            _ if rest.starts_with("qualified(") => {
+                let (mut inner, tail) = list(&rest["qualified(".len()..])?;
+                let (Some(elem), true) = (inner.pop(), inner.is_empty()) else { return Err("format: `qualified(...)` takes one element".into()) };
+                let elem = match elem {
+                    Elem::TypeOf(n, _) => Elem::TypeOf(n, true),
+                    Elem::Var(n) => Elem::QVar(n),
+                    e => e,
+                };
+                let tail = close(tail, ')')?;
+                (elem, tail.strip_prefix('^').unwrap_or(tail))
+            }
+            _ if rest.starts_with("type(") => {
+                let (name, mut tail) = var(&rest["type(".len()..])?;
+                let mut names = vec![name];
+                while let Some(more) = tail.trim_start().strip_prefix(',') {
+                    let (n, t) = var(more)?;
+                    names.push(n);
+                    tail = t;
+                }
+                let tail = close(tail, ')')?;
+                let elem = if names.len() == 1 { Elem::TypeOf(names.pop().unwrap_or_default(), false) } else { Elem::TypeList(names) };
+                (elem, tail.strip_prefix('^').unwrap_or(tail))
+            }
+            _ if rest.starts_with("functional-type(") => {
+                let (a, tail) = side(&rest["functional-type(".len()..], ',')?;
+                let (b, tail) = side(close(tail, ',')?, ')')?;
+                (Elem::FnType(a, b), close(tail, ')')?)
+            }
+            _ => return Err(format!("format: unexpected `{rest}`")),
+        };
+        out.push(elem);
+        rest = tail;
+    }
+}
+
+/// `functional-type` 的一边：变量列表，直到 `end`（可以为空）
+fn side(mut s: &str, end: char) -> Result<(Vec<String>, &str), String> {
+    let mut names = Vec::new();
+    if s.trim_start().starts_with(end) {
+        return Ok((names, s.trim_start()));
+    }
+    loop {
+        let (n, tail) = var(s)?;
+        names.push(n);
+        s = tail.trim_start();
+        if s.starts_with(end) {
+            return Ok((names, s));
+        }
+    }
+}
+
+fn oilist(mut rest: &str) -> Result<(Elem, &str), String> {
+    let mut clauses = Vec::new();
+    loop {
+        let (elems, tail) = list(rest)?;
+        let a = names(&elems).into_iter().next().ok_or("format: oilist: a clause without a variable")?;
+        clauses.push(Elem::Group { anchor: a, elems });
+        let tail = tail.trim_start();
+        match tail.strip_prefix('|') {
+            Some(next) => rest = next,
+            None => return Ok((Elem::OiList(clauses), tail.strip_prefix(')').ok_or("format: oilist: expected `)`")?)),
+        }
+    }
+}
+
+fn custom(after: &str) -> Result<(Elem, &str), String> {
+    let (name, tail) = after.split_once('>').ok_or("format: `custom<` without its `>`")?;
+    let tail = tail.trim_start().strip_prefix('(').ok_or_else(|| format!("format: `custom<{name}>` without `(`"))?;
+    let end = close_paren(tail).ok_or_else(|| format!("format: `custom<{name}>(` without `)`"))?;
+    let mut args = Vec::new();
+    for piece in pieces(&tail[..end]) {
+        // 原样传给手写函数的文本（`"{}"`、分隔符）
+        if let Some(text) = piece.trim().strip_prefix('"').and_then(|t| t.strip_suffix('"')) {
+            args.push(Elem::Lit(text.to_string()));
+            continue;
+        }
+        let (mut elems, rest) = list(piece)?;
+        match (elems.pop(), elems.is_empty() && rest.trim().is_empty()) {
+            (Some(e), true) => args.push(e),
+            _ => return Err(format!("format: `custom<{name}>`: `{piece}` is not one element")),
+        }
+    }
+    Ok((Elem::Custom { name: name.to_string(), args }, &tail[end + 1..]))
+}
+
+/// 同层的第一个 `)`
+fn close_paren(s: &str) -> Option<usize> {
+    let (mut depth, mut lit) = (0i32, false);
+    for (i, c) in s.char_indices() {
+        match c {
+            '`' => lit = !lit,
+            _ if lit => {}
+            '(' => depth += 1,
+            ')' if depth == 0 => return Some(i),
+            ')' => depth -= 1,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// 按同层逗号切开 `custom<..>(..)` 的参数
+fn pieces(s: &str) -> Vec<&str> {
+    let (mut depth, mut lit, mut quoted, mut from) = (0i32, false, false, 0);
+    let mut out = Vec::new();
+    for (i, c) in s.char_indices() {
+        match c {
+            '`' if !quoted => lit = !lit,
+            '"' if !lit => quoted = !quoted,
+            _ if lit || quoted => {}
+            '(' | '<' => depth += 1,
+            ')' | '>' => depth -= 1,
+            ',' if depth == 0 => {
+                out.push(&s[from..i]);
+                from = i + 1;
+            }
+            _ => {}
+        }
+    }
+    if !s[from..].trim().is_empty() {
+        out.push(&s[from..]);
+    }
+    out
+}
+
+/// 可选组的锚点：组内同层 `^` 之前的变量（`type($x)^` 为 `x`）
+fn anchor(group: &str) -> Option<String> {
+    let (mut depth, mut quoted) = (0usize, false);
+    for (i, c) in group.char_indices() {
+        match c {
+            '`' => quoted = !quoted,
+            _ if quoted => {}
+            '(' => depth += 1,
+            ')' if depth == 0 => return None,
+            ')' => depth -= 1,
+            '^' if depth == 0 => {
+                let pre = group[..i].trim_end_matches(')');
+                return pre.rfind('$').map(|s| pre[s + 1..].to_string());
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// `elems` 中（含嵌套）出现的变量名
+pub fn names(elems: &[Elem]) -> Vec<String> {
+    let mut out = Vec::new();
+    collect(elems, &mut out);
+    out
+}
+
+fn collect(elems: &[Elem], out: &mut Vec<String>) {
+    for e in elems {
+        match e {
+            Elem::Var(n) | Elem::QVar(n) => out.push(n.clone()),
+            Elem::Group { elems, .. } | Elem::Custom { args: elems, .. } | Elem::OiList(elems) => collect(elems, out),
+            Elem::Either { then, other, .. } => {
+                collect(then, out);
+                collect(other, out);
+            }
+            _ => {}
+        }
+    }
+}
+
+
+// ---- 代码生成 ----
+
+use proc_macro2::TokenStream;
+use quote::quote;
+use syn::{Error, LitStr};
+
+use super::{spec, Arity, Field, Infer, Role, Schema};
+
+/// 生成 `IRParse` 与 `IRPrint`
+pub fn expand(s: &Schema, lit: &LitStr) -> syn::Result<TokenStream> {
+    let err = |m: String| Error::new(lit.span(), format!("{}: {m}", s.op));
+    let elems = parse(&lit.value()).map_err(err)?;
+    for n in names(&elems) {
+        if s.field(&n).is_none() {
+            return Err(err(format!("format 中的 `${n}` 不是字段")));
+        }
+    }
+    let g = Gen { s, err: &err, mentioned: names(&elems) };
+    let parse_body = g.parse_elems(&elems, None)?;
+    let mut st = Space { space: true, punct: false };
+    let print_body = g.print_elems(&elems, &mut st)?;
+    let ident = &s.ident;
+    // 先把每个属性置为“缺席”时的值（含缺省值），读到的再覆盖
+    let prop_init: Vec<TokenStream> = s
+        .props()
+        .map(|f| {
+            let (id, ty, sp) = (&f.ident, &f.ty, spec(f));
+            quote!(__op.#id = <#ty as ::mlirformat::PropValue>::absent(&#sp);)
+        })
+        .collect();
+    let typed = g.typed();
+    let infer = g.infer();
+    let names_fn = if s.has_names {
+        quote! {
+            fn result_names(&self, ssa: &::mlirformat::SsaCfg<'_>) -> ::std::vec::Vec<::core::option::Option<::std::string::String>> {
+                self.__result_names(ssa)
+            }
+        }
+    } else {
+        quote!()
+    };
+    Ok(quote! {
+        impl<'a> ::mlirformat::IRParse<'a> for #ident {
+            #[allow(unused_variables, unused_mut)]
+            fn ir_parse(ctx: &::mlircontext::Context, ssa: &mut ::mlirformat::SsaCfg<'a>, p: &mut ::mlirformat::Cursor<'_, 'a>) -> ::core::result::Result<Self, ::mlirformat::ParseError> {
+                let mut __op = <Self as ::core::default::Default>::default();
+                #(#prop_init)*
+                #parse_body
+                #infer
+                #typed
+                ::core::result::Result::Ok(__op)
+            }
+        }
+
+        impl ::mlirformat::IRPrint for #ident {
+            #[allow(unused_variables, unused_mut)]
+            fn ir_print(&self, ctx: &::mlircontext::Context, ssa: &::mlirformat::SsaCfg<'_>, p: &::mlirformat::Printer<'_>) -> ::std::string::String {
+                let mut out = ::std::string::String::new();
+                #print_body
+                out
+            }
+
+            #names_fn
+        }
+    })
+}
+
+/// 打印时的空格状态（MLIR OpFormatGen 的 `shouldEmitSpace` / `lastWasPunctuation`），在编译期跟踪
+#[derive(Clone, Copy)]
+struct Space {
+    space: bool,
+    punct: bool,
+}
+
+/// MLIR 的 `shouldEmitSpaceBefore`
+fn space_before(value: &str, last_punct: bool) -> bool {
+    if value.len() != 1 && value != "->" {
+        return true;
+    }
+    let c = value.chars().next().unwrap_or(' ');
+    if last_punct { !">)}],".contains(c) } else { !"<>(){}[],".contains(c) }
+}
+
+struct Gen<'s> {
+    s: &'s Schema,
+    err: &'s dyn Fn(String) -> Error,
+    /// format 中出现过的变量名（attr-dict 里不再打印这些属性）
+    mentioned: Vec<String>,
+}
+
+fn is_bool(ty: &syn::Type) -> bool {
+    matches!(ty, syn::Type::Path(p) if p.path.is_ident("bool"))
+}
+
+impl Gen<'_> {
+    fn field(&self, n: &str) -> syn::Result<&Field> {
+        self.s.field(n).ok_or_else(|| (self.err)(format!("`${n}` 不是字段")))
+    }
+
+    // ---- 解析 ----
+
+    fn parse_elems(&self, elems: &[Elem], after: Option<&Elem>) -> syn::Result<TokenStream> {
+        let mut out = TokenStream::new();
+        for (i, e) in elems.iter().enumerate() {
+            let next = elems.get(i + 1).or(after);
+            out.extend(self.parse_elem(e, next)?);
+        }
+        Ok(out)
+    }
+
+    fn parse_elem(&self, e: &Elem, next: Option<&Elem>) -> syn::Result<TokenStream> {
+        Ok(match e {
+            Elem::Lit(l) if l.is_empty() || l == "\\n" => quote!(),
+            Elem::Lit(l) => quote!(p.expect_lit(#l)?;),
+            Elem::Var(n) | Elem::QVar(n) => self.parse_var(self.field(n)?, next)?,
+            Elem::TypeOf(n, _) => self.parse_type(self.field(n)?)?,
+            Elem::TypeList(ns) => {
+                // 几个分组的类型合成一个列表：只支持各组都是单个值
+                let mut out = quote!();
+                for (k, n) in ns.iter().enumerate() {
+                    if k > 0 {
+                        out.extend(quote!(p.expect(",")?;));
+                    }
+                    out.extend(self.parse_type(self.field(n)?)?);
+                }
+                out
+            }
+            Elem::FnType(ins, outs) => {
+                let assign_in = self.assign_types(ins, quote!(__fn.inputs))?;
+                let assign_out = self.assign_types(outs, quote!(__fn.results))?;
+                quote! {
+                    let __fn = p.fn_ty()?;
+                    #assign_in
+                    #assign_out
+                }
+            }
+            Elem::AttrDict(kw) => {
+                let read = if *kw { quote!(p.opt_attributes()?) } else { quote!(p.opt_dict()?) };
+                let arms: Vec<TokenStream> = self
+                    .s
+                    .props()
+                    .map(|f| {
+                        let (id, ty, sp) = (&f.ident, &f.ty, spec(f));
+                        let Role::Prop { name, .. } = &f.role else { unreachable!() };
+                        quote! {
+                            #name => {
+                                let v = __a.value.clone().unwrap_or(::mlircontext::Attribute::Unit);
+                                __op.#id = <#ty as ::mlirformat::PropValue>::from_attr(::core::option::Option::Some(&v), &#sp)
+                                    .map_err(|()| ::mlirformat::ParseError::new(p.pos(), ::std::format!("bad attribute `{}`", #name)))?;
+                            }
+                        }
+                    })
+                    .collect();
+                quote! {
+                    for __a in #read {
+                        match &*__a.name {
+                            #(#arms)*
+                            _ => __op.attrs.push(::mlircontext::IntoStatic::into_static(__a)),
+                        }
+                    }
+                }
+            }
+            Elem::Group { anchor, elems } => {
+                let ahead = self.ahead(elems)?;
+                let then = self.parse_elems(elems, next)?;
+                let _ = anchor;
+                quote! {
+                    if #ahead {
+                        #then
+                    }
+                }
+            }
+            Elem::Either { then, other, .. } => {
+                let ahead = self.ahead(then)?;
+                let a = self.parse_elems(then, next)?;
+                let b = self.parse_elems(other, next)?;
+                quote! {
+                    if #ahead { #a } else { #b }
+                }
+            }
+            Elem::PropDict => return Err((self.err)("`prop-dict` 尚未支持".into())),
+            Elem::Custom { name, .. } => return Err((self.err)(format!("`custom<{name}>` 尚未支持"))),
+            Elem::OiList(_) => return Err((self.err)("`oilist` 尚未支持".into())),
+        })
+    }
+
+    fn parse_var(&self, f: &Field, next: Option<&Elem>) -> syn::Result<TokenStream> {
+        let id = &f.ident;
+        Ok(match (&f.role, f.arity) {
+            (Role::Operand { .. }, Arity::One) => quote!(__op.#id = p.value(ssa)?;),
+            (Role::Operand { .. }, Arity::Optional) => quote! {
+                p.ws();
+                if p.peek() == ::core::option::Option::Some(b'%') {
+                    __op.#id = ::core::option::Option::Some(p.value(ssa)?);
+                }
+            },
+            // 变长 operand：读到不再是 `%` 为止；后面紧跟 `,` 字面量时只读一个（MLIR 的行为）
+            (Role::Operand { .. }, Arity::Variadic) => {
+                if matches!(next, Some(Elem::Lit(l)) if l == ",") {
+                    quote! {
+                        p.ws();
+                        if p.peek() == ::core::option::Option::Some(b'%') {
+                            __op.#id.push(p.value(ssa)?);
+                        }
+                    }
+                } else {
+                    quote!(__op.#id = p.values(ssa)?;)
+                }
+            }
+            (Role::Prop { .. }, _) => {
+                let (ty, sp) = (&f.ty, spec(f));
+                quote!(__op.#id = <#ty as ::mlirformat::PropValue>::parse(p, &#sp)?;)
+            }
+            (Role::Region, Arity::One) => quote!(__op.#id = p.region(ctx, ssa)?;),
+            (Role::Region, _) => quote! {
+                loop {
+                    p.ws();
+                    if p.peek() != ::core::option::Option::Some(b'{') {
+                        break;
+                    }
+                    __op.#id.push(p.region(ctx, ssa)?);
+                    if !p.eat(",") {
+                        break;
+                    }
+                }
+            },
+            (Role::Successor, Arity::One) => quote!(__op.#id = p.successor(ssa)?;),
+            (Role::Successor, _) => quote! {
+                loop {
+                    p.ws();
+                    if p.peek() != ::core::option::Option::Some(b'^') {
+                        break;
+                    }
+                    __op.#id.push(p.successor(ssa)?);
+                    if !p.eat(",") {
+                        break;
+                    }
+                }
+            },
+            _ => return Err((self.err)(format!("`${}` 不能直接出现在 format 中（用 type(${})）", f.name, f.name))),
+        })
+    }
+
+    /// `type($x)`：读到的类型放进 `x` 的类型变量（operand）或 `x` 本身（结果 / 类型变量）
+    fn parse_type(&self, f: &Field) -> syn::Result<TokenStream> {
+        let target = self.type_target(f)?;
+        let id = &target.ident;
+        Ok(match target.arity {
+            Arity::One => quote!(__op.#id = ::mlircontext::IntoStatic::into_static(p.ty()?);),
+            Arity::Optional => quote!(__op.#id = ::core::option::Option::Some(::mlircontext::IntoStatic::into_static(p.ty()?));),
+            Arity::Variadic => {
+                // 变长：个数跟着对应 operand 的个数（operand 已先读到时）；否则读逗号分隔的列表
+                let count = match &f.role {
+                    Role::Operand { .. } => {
+                        let oid = &f.ident;
+                        quote!(::core::option::Option::Some(__op.#oid.len()))
+                    }
+                    _ => quote!(::core::option::Option::None),
+                };
+                quote! {
+                    __op.#id = match #count {
+                        ::core::option::Option::Some(0) => ::std::vec::Vec::new(),
+                        ::core::option::Option::Some(n) => {
+                            let mut v = ::std::vec::Vec::with_capacity(n);
+                            for k in 0..n {
+                                if k > 0 {
+                                    p.expect(",")?;
+                                }
+                                v.push(::mlircontext::IntoStatic::into_static(p.ty()?));
+                            }
+                            v
+                        }
+                        ::core::option::Option::None => p.types()?.into_iter().map(::mlircontext::IntoStatic::into_static).collect(),
+                    };
+                }
+            }
+        })
+    }
+
+    /// 类型的去处：operand 的类型变量字段，或结果 / 类型变量字段本身
+    fn type_target<'f>(&'f self, f: &'f Field) -> syn::Result<&'f Field> {
+        match &f.role {
+            Role::Operand { var } => self.s.by_ident(var).ok_or_else(|| (self.err)(format!("`#[slot({var})]`: 没有字段 `{var}`"))),
+            Role::Result { .. } | Role::TypeVar => Ok(f),
+            _ => Err((self.err)(format!("`type(${})`: 不是 operand 或类型", f.name))),
+        }
+    }
+
+    /// `functional-type` 一边读到的类型分给几个分组
+    fn assign_types(&self, ns: &[String], list: TokenStream) -> syn::Result<TokenStream> {
+        if ns.is_empty() {
+            return Ok(quote!());
+        }
+        if ns.len() > 1 {
+            return Err((self.err)("functional-type 的一边只支持一个分组".into()));
+        }
+        let target = self.type_target(self.field(&ns[0])?)?;
+        let id = &target.ident;
+        Ok(match target.arity {
+            Arity::Variadic => quote!(__op.#id = #list.iter().cloned().map(::mlircontext::IntoStatic::into_static).collect();),
+            Arity::Optional => quote!(__op.#id = #list.first().cloned().map(::mlircontext::IntoStatic::into_static);),
+            Arity::One => quote!(__op.#id = #list.first().cloned().map(::mlircontext::IntoStatic::into_static).unwrap_or_default();),
+        })
+    }
+
+    /// 可选组是否出现：看组内第一个实际元素
+    fn ahead(&self, elems: &[Elem]) -> syn::Result<TokenStream> {
+        let first = elems.iter().find(|e| !matches!(e, Elem::Lit(l) if l.is_empty() || l == "\\n"));
+        Ok(match first {
+            Some(Elem::Lit(l)) => quote!(p.at_lit(#l)),
+            Some(Elem::Var(n) | Elem::QVar(n)) => {
+                let f = self.field(n)?;
+                match &f.role {
+                    Role::Operand { .. } => quote!({ p.ws(); p.peek() == ::core::option::Option::Some(b'%') }),
+                    Role::Prop { .. } => {
+                        let (ty, sp) = (&f.ty, spec(f));
+                        quote!(<#ty as ::mlirformat::PropValue>::ahead(p, &#sp))
+                    }
+                    Role::Region => quote!({ p.ws(); p.peek() == ::core::option::Option::Some(b'{') }),
+                    Role::Successor => quote!({ p.ws(); p.peek() == ::core::option::Option::Some(b'^') }),
+                    _ => return Err((self.err)(format!("可选组不能以 `${n}` 开头"))),
+                }
+            }
+            _ => return Err((self.err)("可选组的第一个元素须为字面量或变量".into())),
+        })
+    }
+
+    /// 读完后：operand（可能是先用后定义的占位）取它类型变量的类型
+    fn typed(&self) -> TokenStream {
+        let mut out = TokenStream::new();
+        for f in &self.s.fields {
+            let Role::Operand { var } = &f.role else { continue };
+            let Some(v) = self.s.by_ident(var) else { continue };
+            let (id, vid) = (&f.ident, &v.ident);
+            out.extend(match (f.arity, v.arity) {
+                (Arity::One, Arity::One) => quote!(p.typed(ssa, __op.#id, ::core::clone::Clone::clone(&__op.#vid));),
+                (Arity::Optional, Arity::One) => quote! {
+                    if let ::core::option::Option::Some(x) = __op.#id { p.typed(ssa, x, ::core::clone::Clone::clone(&__op.#vid)); }
+                },
+                (Arity::Variadic, Arity::One) => quote! {
+                    for x in __op.#id.clone() { p.typed(ssa, x, ::core::clone::Clone::clone(&__op.#vid)); }
+                },
+                (_, Arity::Variadic) => quote! {
+                    for (x, t) in __op.#id.iter().copied().zip(__op.#vid.clone()) { p.typed(ssa, x, t); }
+                },
+                (Arity::One, Arity::Optional) => quote! {
+                    if let ::core::option::Option::Some(t) = __op.#vid.clone() { p.typed(ssa, __op.#id, t); }
+                },
+                (_, Arity::Optional) => quote!(),
+            });
+        }
+        out
+    }
+
+    /// 读完后：按推导规则补结果类型
+    fn infer(&self) -> TokenStream {
+        let mut out = TokenStream::new();
+        for f in &self.s.fields {
+            let Role::Result { infer: Some(rule) } = &f.role else { continue };
+            let id = &f.ident;
+            out.extend(match rule {
+                Infer::I1(x) => quote!(__op.#id = ::mlirformat::i1_like(&__op.#x);),
+                Infer::Eq(x) => quote!(__op.#id = ::core::clone::Clone::clone(&__op.#x);),
+                Infer::Of(x) => quote!(__op.#id = ::mlirformat::attr_type(&__op.#x).unwrap_or_default();),
+            });
+        }
+        out
+    }
+
+    // ---- 打印 ----
+
+    fn print_elems(&self, elems: &[Elem], st: &mut Space) -> syn::Result<TokenStream> {
+        let mut out = TokenStream::new();
+        for e in elems {
+            out.extend(self.print_elem(e, st)?);
+        }
+        Ok(out)
+    }
+
+    /// 变量 / 指令前的空格（MLIR：`shouldEmitSpace || !lastWasPunctuation` 时加）
+    fn lead(st: &mut Space) -> TokenStream {
+        let t = if st.space || !st.punct { quote!(out.push(' ');) } else { quote!() };
+        st.punct = false;
+        st.space = true;
+        t
+    }
+
+    fn print_elem(&self, e: &Elem, st: &mut Space) -> syn::Result<TokenStream> {
+        Ok(match e {
+            Elem::Lit(l) if l.is_empty() => {
+                st.space = false;
+                st.punct = true;
+                quote!()
+            }
+            Elem::Lit(l) if l == "\\n" => {
+                st.space = false;
+                quote!(out.push('\n');)
+            }
+            Elem::Lit(l) => {
+                let sp = if st.space && space_before(l, st.punct) { quote!(out.push(' ');) } else { quote!() };
+                let c = l.chars().next().unwrap_or(' ');
+                st.space = l.len() != 1 || !"<({[".contains(c);
+                st.punct = c != '_' && !c.is_ascii_alphabetic();
+                quote!(#sp out.push_str(#l);)
+            }
+            Elem::Var(n) | Elem::QVar(n) => {
+                let f = self.field(n)?;
+                // unit 属性（`bool`）不打印、也不加空格：它只作为可选组的锚点
+                if matches!(f.role, Role::Prop { .. }) && is_bool(&f.ty) {
+                    return Ok(quote!());
+                }
+                let lead = Self::lead(st);
+                let body = self.print_var(f)?;
+                quote!(#lead #body)
+            }
+            Elem::TypeOf(n, _) => {
+                let lead = Self::lead(st);
+                let ts = self.types_of(self.field(n)?)?;
+                quote! {
+                    #lead
+                    out.push_str(&::mlirformat::join_types(&#ts));
+                }
+            }
+            Elem::TypeList(ns) => {
+                let lead = Self::lead(st);
+                let mut parts = Vec::new();
+                for n in ns {
+                    parts.push(self.types_of(self.field(n)?)?);
+                }
+                quote! {
+                    #lead
+                    let mut __ts = ::std::vec::Vec::new();
+                    #(__ts.extend(#parts);)*
+                    out.push_str(&::mlirformat::join_types(&__ts));
+                }
+            }
+            Elem::FnType(ins, outs) => {
+                let lead = Self::lead(st);
+                let a: Vec<TokenStream> = ins.iter().map(|n| self.types_of(self.field(n)?)).collect::<syn::Result<_>>()?;
+                let b: Vec<TokenStream> = outs.iter().map(|n| self.types_of(self.field(n)?)).collect::<syn::Result<_>>()?;
+                quote! {
+                    #lead
+                    let mut __ins = ::std::vec::Vec::new();
+                    #(__ins.extend(#a);)*
+                    let mut __outs = ::std::vec::Vec::new();
+                    #(__outs.extend(#b);)*
+                    out.push_str(&::std::format!("{}", ::mlircontext::Signature(&__ins, &__outs)));
+                }
+            }
+            Elem::AttrDict(kw) => {
+                st.punct = false;
+                let elided = &self.mentioned;
+                let extra: Vec<TokenStream> = self
+                    .s
+                    .props()
+                    .filter(|f| !elided.contains(&f.name))
+                    .map(|f| {
+                        let (id, ty, sp) = (&f.ident, &f.ty, spec(f));
+                        quote! {
+                            if <#ty as ::mlirformat::PropValue>::present(&self.#id, &#sp)
+                                && let ::core::option::Option::Some(a) = <#ty as ::mlirformat::PropValue>::to_attr(&self.#id, &#sp)
+                            {
+                                __all.push(::mlirformat::named(#sp.name, a));
+                            }
+                        }
+                    })
+                    .collect();
+                let call = if *kw { quote!(p.attributes(&__all, &[])) } else { quote!(p.attr_dict(&__all, &[])) };
+                quote! {
+                    let mut __all: ::std::vec::Vec<::mlircontext::NamedAttr<'static>> = self.attrs.clone();
+                    #(#extra)*
+                    __all.sort_by(|a, b| a.name.cmp(&b.name));
+                    out.push_str(&#call);
+                }
+            }
+            Elem::Group { anchor, elems } => {
+                let cond = self.present(self.field(anchor)?)?;
+                let body = self.print_elems(elems, st)?;
+                quote! {
+                    if #cond {
+                        #body
+                    }
+                }
+            }
+            Elem::Either { anchor, then, other } => {
+                let cond = self.present(self.field(anchor)?)?;
+                let mut st2 = *st;
+                let a = self.print_elems(then, st)?;
+                let b = self.print_elems(other, &mut st2)?;
+                quote! {
+                    if #cond { #a } else { #b }
+                }
+            }
+            Elem::PropDict => return Err((self.err)("`prop-dict` 尚未支持".into())),
+            Elem::Custom { name, .. } => return Err((self.err)(format!("`custom<{name}>` 尚未支持"))),
+            Elem::OiList(_) => return Err((self.err)("`oilist` 尚未支持".into())),
+        })
+    }
+
+    fn print_var(&self, f: &Field) -> syn::Result<TokenStream> {
+        let id = &f.ident;
+        Ok(match (&f.role, f.arity) {
+            (Role::Operand { .. }, Arity::One) => quote!(out.push_str(&p.value(self.#id));),
+            (Role::Operand { .. }, Arity::Optional) => quote! {
+                if let ::core::option::Option::Some(v) = self.#id { out.push_str(&p.value(v)); }
+            },
+            (Role::Operand { .. }, Arity::Variadic) => quote!(out.push_str(&p.values(&self.#id));),
+            (Role::Prop { .. }, _) => {
+                let (ty, sp) = (&f.ty, spec(f));
+                quote!(out.push_str(&<#ty as ::mlirformat::PropValue>::print(&self.#id, &#sp));)
+            }
+            (Role::Region, Arity::One) => quote!(out.push_str(&p.region(ctx, ssa, self.#id, true));),
+            (Role::Region, _) => quote! {
+                for (k, r) in self.#id.iter().enumerate() {
+                    if k > 0 { out.push_str(", "); }
+                    out.push_str(&p.region(ctx, ssa, *r, true));
+                }
+            },
+            (Role::Successor, Arity::One) => quote!(out.push_str(&p.label(self.#id));),
+            (Role::Successor, _) => quote! {
+                for (k, b) in self.#id.iter().enumerate() {
+                    if k > 0 { out.push_str(", "); }
+                    out.push_str(&p.label(*b));
+                }
+            },
+            _ => return Err((self.err)(format!("`${}` 不能直接打印", f.name))),
+        })
+    }
+
+    /// `type($x)` 打印的类型列表（`Vec<Type>` 表达式）：operand 取自 SsaCfg，结果 / 类型变量取自字段
+    fn types_of(&self, f: &Field) -> syn::Result<TokenStream> {
+        let id = &f.ident;
+        Ok(match (&f.role, f.arity) {
+            (Role::Operand { .. }, Arity::One) => quote!(::std::vec![::core::clone::Clone::clone(ssa.value_type(self.#id))]),
+            (Role::Operand { .. }, _) => quote!(self.#id.iter().map(|v| ::core::clone::Clone::clone(ssa.value_type(*v))).collect::<::std::vec::Vec<_>>()),
+            (Role::Result { .. }, Arity::One) => quote!(::std::vec![::core::clone::Clone::clone(&self.#id)]),
+            (Role::Result { .. }, _) => quote!(self.#id.iter().cloned().collect::<::std::vec::Vec<_>>()),
+            // 只在 custom 形式里出现的类型变量：取用它的第一个 operand 的类型
+            (Role::TypeVar, _) => {
+                let users = self.s.operands_of(id);
+                let Some(u) = users.first() else { return Err((self.err)(format!("类型变量 `{}` 没有 operand 使用", f.name))) };
+                self.types_of(u)?
+            }
+            _ => return Err((self.err)(format!("`type(${})`: 不是 operand 或类型", f.name))),
+        })
+    }
+
+    /// 可选组锚点是否出现
+    fn present(&self, f: &Field) -> syn::Result<TokenStream> {
+        let id = &f.ident;
+        Ok(match (&f.role, f.arity) {
+            (Role::Prop { .. }, _) => {
+                let (ty, sp) = (&f.ty, spec(f));
+                quote!(<#ty as ::mlirformat::PropValue>::present(&self.#id, &#sp))
+            }
+            (_, Arity::Optional) => quote!(self.#id.is_some()),
+            (_, Arity::Variadic) => quote!(!self.#id.is_empty()),
+            (Role::Region, Arity::One) => quote!(!ssa.blocks(self.#id).is_empty()),
+            (_, Arity::One) => quote!(true),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn addi() {
+        let f = parse("$lhs `,` $rhs (`overflow` `` $overflowFlags^)? attr-dict `:` type($result)").unwrap();
+        assert_eq!(f.len(), 7);
+        assert_eq!(f[0], Elem::Var("lhs".into()));
+        assert_eq!(f[1], Elem::Lit(",".into()));
+        assert!(matches!(&f[3], Elem::Group { anchor, elems } if anchor == "overflowFlags" && elems.len() == 3));
+        assert_eq!(f[4], Elem::AttrDict(false));
+        assert_eq!(f[6], Elem::TypeOf("result".into(), false));
+    }
+
+    #[test]
+    fn directives() {
+        let f = parse("custom<Foo>($a, type($b), \"{}\") functional-type($x, $y) qualified(type($t)) oilist(`a` $a | `b` $b)").unwrap();
+        assert!(matches!(&f[0], Elem::Custom { name, args } if name == "Foo" && args.len() == 3));
+        assert_eq!(f[1], Elem::FnType(vec!["x".into()], vec!["y".into()]));
+        assert_eq!(f[2], Elem::TypeOf("t".into(), true));
+        assert!(matches!(&f[3], Elem::OiList(cs) if cs.len() == 2));
+        assert!(parse("$a (`x` $b)").is_err());
+    }
+}
