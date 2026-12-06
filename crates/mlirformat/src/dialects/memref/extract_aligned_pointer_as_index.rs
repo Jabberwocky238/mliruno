@@ -4,7 +4,7 @@ use super::*;
     "memref.extract_aligned_pointer_as_index",
     asm_name = "intptr",
     format = "$source `:` type($source) `->` qualified(type($aligned_pointer)) attr-dict",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
 )]
 pub struct ExtractAlignedPointerAsIndexOp {
     pub source: ValueId,

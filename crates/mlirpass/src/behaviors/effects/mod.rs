@@ -6,6 +6,7 @@
 //! 3. 都没有：`None`，调用方按最坏情况（什么都可能读写）处理。
 
 mod gpu;
+mod memref;
 
 use alloc::boxed::Box;
 use alloc::string::String;
@@ -87,6 +88,7 @@ impl EffectsTable {
     pub fn upstream() -> Self {
         let mut t = Self::new();
         gpu::register(&mut t);
+        memref::register(&mut t);
         t
     }
 

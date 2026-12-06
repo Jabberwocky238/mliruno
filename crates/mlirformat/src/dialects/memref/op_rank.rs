@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "memref.rank",
     format = "$memref attr-dict `:` type($memref)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
 )]
 pub struct RankOp {
     pub memref: ValueId,

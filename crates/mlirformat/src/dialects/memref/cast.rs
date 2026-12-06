@@ -4,7 +4,7 @@ use super::*;
     "memref.cast",
     asm_name = "cast",
     format = "$source attr-dict `:` type($source) `to` type($dest)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, MemRefsNormalizable, SameOperandsAndResultShape)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, MemRefsNormalizable, NoMemoryEffect, SameOperandsAndResultShape)
 )]
 pub struct CastOp {
     pub source: ValueId,

@@ -4,7 +4,7 @@ use super::*;
     "memref.collapse_shape",
     asm_name = "collapse_shape",
     format = "$src $reassociation attr-dict `:` type($src) `into` type($result)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
 )]
 pub struct CollapseShapeOp {
     pub src: ValueId,

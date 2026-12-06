@@ -4,7 +4,7 @@ use super::*;
     "memref.subview",
     asm_name = "subview",
     format = "$source `` index_list($offsets, $static_offsets) index_list($sizes, $static_sizes) index_list($strides, $static_strides) attr-dict `:` type($source) `to` type($result)",
-    traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable)
+    traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable, NoMemoryEffect)
 )]
 pub struct SubViewOp {
     pub source: ValueId,

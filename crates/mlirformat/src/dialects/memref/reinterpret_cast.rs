@@ -4,7 +4,7 @@ use super::*;
     "memref.reinterpret_cast",
     asm_name = "reinterpret_cast",
     format = "$source `to` `offset` `` `:` index_list($offsets, $static_offsets) `` `,` `sizes` `` `:` index_list($sizes, $static_sizes) `` `,` `strides` `` `:` index_list($strides, $static_strides) attr-dict `:` type($source) `to` type($result)",
-    traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable, MemRefsNormalizable)
+    traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable, MemRefsNormalizable, NoMemoryEffect)
 )]
 pub struct ReinterpretCastOp {
     pub source: ValueId,

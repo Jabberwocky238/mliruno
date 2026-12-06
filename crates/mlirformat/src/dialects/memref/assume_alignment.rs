@@ -4,7 +4,7 @@ use super::*;
     "memref.assume_alignment",
     asm_name = "assume_align",
     format = "$memref `,` $alignment attr-dict `:` type($memref)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, SameOperandsAndResultType)
 )]
 pub struct AssumeAlignmentOp {
     pub memref: ValueId,

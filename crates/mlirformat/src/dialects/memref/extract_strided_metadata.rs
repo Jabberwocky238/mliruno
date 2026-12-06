@@ -4,7 +4,7 @@ use super::*;
     "memref.extract_strided_metadata",
     asm_names = names,
     format = "$source `:` type($source) `->` type($base_buffer, $offset, $sizes, $strides) attr-dict",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameVariadicResultSize)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, SameVariadicResultSize)
 )]
 pub struct ExtractStridedMetadataOp {
     pub source: ValueId,
