@@ -539,6 +539,15 @@ impl<'p> Printer<'p> {
             }
             out.push_str(" = ");
         }
+        out.push_str(&self.op_inline(ctx, ssa, op));
+        out.push('\n');
+        out
+    }
+
+    /// 一个 op 本身（不含缩进、结果名与换行），如 `vector.mask` 在 `{ .. }` 里就地写出被遮罩的 op
+    pub fn op_inline(&self, ctx: &Context, ssa: &SsaCfg<'_>, op: OpId) -> String {
+        let mut out = String::new();
+        let o = ssa.op(op);
         let entry = if self.generic { None } else { self.dialects.entry(o) };
         let custom = entry.and_then(|e| {
             let inner = Printer { names: self.names, dialects: self.dialects, indent: self.indent, generic: false, ns: e.default_dialect() };
@@ -557,7 +566,6 @@ impl<'p> Printer<'p> {
             }
             None => self.generic_body(ctx, ssa, op, &mut out),
         }
-        out.push('\n');
         out
     }
 
