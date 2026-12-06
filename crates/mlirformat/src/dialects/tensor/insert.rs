@@ -4,19 +4,13 @@ use super::*;
     "tensor.insert",
     asm_name = "inserted",
     format = "$scalar `into` $dest `[` $indices `]` attr-dict `:` type($dest)",
-    results(result),
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, AllTypesMatch(dest, result))
 )]
 pub struct InsertOp {
-    #[slot(scalar_ty)]
-    pub scalar: ValueId,
-    #[slot(result)]
-    pub dest: ValueId,
-    #[slot(indices_ty)]
-    pub indices: Vec<ValueId>,
     #[dtype(el = result)]
-    pub scalar_ty: Type<'static>,
+    pub scalar: ValueId,
+    pub dest: ValueId,
     #[dtype(is = index)]
-    pub indices_ty: Type<'static>,
+    pub indices: Vec<ValueId>,
     pub result: Type<'static>,
 }

@@ -6,15 +6,13 @@ use super::*;
     traits(AttrSizedOperandSegments)
 )]
 pub struct ParallelInsertSliceOp {
-    #[slot(source_ty)]
     pub source: ValueId,
-    #[slot(dest_ty)]
     pub dest: ValueId,
-    #[slot(offsets_ty)]
+    #[dtype(is = index)]
     pub offsets: Vec<ValueId>,
-    #[slot(sizes_ty)]
+    #[dtype(is = index)]
     pub sizes: Vec<ValueId>,
-    #[slot(strides_ty)]
+    #[dtype(is = index)]
     pub strides: Vec<ValueId>,
     #[attr(dense = "i64")]
     pub static_offsets: Attribute<'static>,
@@ -22,12 +20,4 @@ pub struct ParallelInsertSliceOp {
     pub static_sizes: Attribute<'static>,
     #[attr(dense = "i64")]
     pub static_strides: Attribute<'static>,
-    pub source_ty: Type<'static>,
-    pub dest_ty: Type<'static>,
-    #[dtype(is = index)]
-    pub offsets_ty: Type<'static>,
-    #[dtype(is = index)]
-    pub sizes_ty: Type<'static>,
-    #[dtype(is = index)]
-    pub strides_ty: Type<'static>,
 }
