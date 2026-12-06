@@ -20,6 +20,30 @@ fn setup() -> (Context, Dialects) {
     a.register_op::<arith::XOrI>();
     a.register_op::<arith::CmpI>();
     a.register_op::<arith::Constant>();
+    a.register_op::<arith::AddUIExtended>();
+    a.register_op::<arith::SubUIExtended>();
+    a.register_op::<arith::MulSIExtended>();
+    a.register_op::<arith::MulUIExtended>();
+    a.register_op::<arith::ExtSI>();
+    a.register_op::<arith::ExtUI>();
+    a.register_op::<arith::TruncI>();
+    a.register_op::<arith::SIToFP>();
+    a.register_op::<arith::UIToFP>();
+    a.register_op::<arith::IndexCast>();
+    a.register_op::<arith::IndexCastUI>();
+    a.register_op::<arith::Bitcast>();
+    a.register_op::<arith::TruncF>();
+    a.register_op::<arith::ShRSI>();
+    a.register_op::<arith::ShRUI>();
+    a.register_op::<arith::SubF>();
+    a.register_op::<arith::MulF>();
+    a.register_op::<arith::DivF>();
+    a.register_op::<arith::NegF>();
+    a.register_op::<arith::Select>();
+    a.register_op::<arith::MaxSI>();
+    a.register_op::<arith::MinSI>();
+    a.register_op::<arith::MaxUI>();
+    a.register_op::<arith::MinUI>();
     let mut d = Dialects::new();
     d.add(f);
     d.add(a);
@@ -203,6 +227,202 @@ fn vector_sub() {
   %cst = arith.constant dense<0> : vector<4xi32>
   %0 = arith.subi %cst, %arg1 : vector<4xi32>
   return %0 : vector<4xi32>
+}
+",
+    );
+}
+
+#[test]
+fn extended() {
+    check(
+        "func.func @f(%arg0: i32, %arg1: i32) -> (i32, i32, i32, i32, i32, i32) {
+  %c1_i32 = arith.constant 1 : i32
+  %sum, %overflow = arith.addui_extended %arg0, %arg1 : i32, i1
+  %diff, %borrow = arith.subui_extended %arg0, %arg1 : i32, i1
+  %low, %high = arith.mulsi_extended %arg0, %arg1 : i32
+  %low_0, %high_1 = arith.mulsi_extended %arg0, %c1_i32 : i32
+  %low_2, %high_3 = arith.mului_extended %arg0, %arg1 : i32
+  return %sum, %diff, %low, %low_0, %high_1, %low_2 : i32, i32, i32, i32, i32, i32
+}
+",
+        "func.func @f(%arg0: i32, %arg1: i32) -> (i32, i32, i32, i32, i32, i32) {
+  %c0_i32 = arith.constant 0 : i32
+  %0 = arith.addi %arg0, %arg1 : i32
+  %1 = arith.subi %arg0, %arg1 : i32
+  %2 = arith.muli %arg0, %arg1 : i32
+  %3 = arith.cmpi slt, %arg0, %c0_i32 : i32
+  %4 = arith.extsi %3 : i1 to i32
+  %5 = arith.muli %arg0, %arg1 : i32
+  return %0, %1, %2, %arg0, %4, %5 : i32, i32, i32, i32, i32, i32
+}
+",
+    );
+}
+
+#[test]
+fn bitwise_ext() {
+    check(
+        "func.func @f(%arg0: i8, %arg1: i8, %arg2: i16) -> (i32, i32, i32, i32, i32, i32, i32) {
+  %0 = arith.extui %arg0 nneg : i8 to i32
+  %1 = arith.extui %arg1 : i8 to i32
+  %2 = arith.andi %0, %1 : i32
+  %3 = arith.ori %0, %1 : i32
+  %4 = arith.xori %0, %1 : i32
+  %5 = arith.extsi %arg0 : i8 to i32
+  %6 = arith.extsi %arg1 : i8 to i32
+  %7 = arith.andi %5, %6 : i32
+  %8 = arith.ori %5, %6 : i32
+  %9 = arith.xori %5, %6 : i32
+  %10 = arith.extsi %arg2 : i16 to i32
+  %11 = arith.andi %5, %10 : i32
+  return %2, %3, %4, %7, %8, %9, %11 : i32, i32, i32, i32, i32, i32, i32
+}
+",
+        "func.func @f(%arg0: i8, %arg1: i8, %arg2: i16) -> (i32, i32, i32, i32, i32, i32, i32) {
+  %0 = arith.andi %arg0, %arg1 : i8
+  %1 = arith.extui %0 nneg : i8 to i32
+  %2 = arith.ori %arg0, %arg1 : i8
+  %3 = arith.extui %2 : i8 to i32
+  %4 = arith.xori %arg0, %arg1 : i8
+  %5 = arith.extui %4 : i8 to i32
+  %6 = arith.extsi %arg0 : i8 to i32
+  %7 = arith.andi %arg0, %arg1 : i8
+  %8 = arith.extsi %7 : i8 to i32
+  %9 = arith.ori %arg0, %arg1 : i8
+  %10 = arith.extsi %9 : i8 to i32
+  %11 = arith.xori %arg0, %arg1 : i8
+  %12 = arith.extsi %11 : i8 to i32
+  %13 = arith.extsi %arg2 : i16 to i32
+  %14 = arith.andi %6, %13 : i32
+  return %1, %3, %5, %8, %10, %12, %14 : i32, i32, i32, i32, i32, i32, i32
+}
+",
+    );
+}
+
+#[test]
+fn cast_chains() {
+    check(
+        "func.func @f(%arg0: i8, %arg1: i32, %arg2: i64) -> (i64, i16, i16, f32, f32, f32, index, index, i32, f32, i16) {
+  %0 = arith.extui %arg0 : i8 to i16
+  %1 = arith.extsi %0 : i16 to i64
+  %2 = arith.extsi %arg0 : i8 to i32
+  %3 = arith.trunci %2 : i32 to i16
+  %4 = arith.extui %arg0 nneg : i8 to i32
+  %5 = arith.trunci %4 : i32 to i16
+  %6 = arith.sitofp %2 : i32 to f32
+  %7 = arith.extui %arg0 : i8 to i32
+  %8 = arith.sitofp %7 : i32 to f32
+  %9 = arith.uitofp %4 : i32 to f32
+  %10 = arith.index_cast %2 : i32 to index
+  %11 = arith.index_castui %4 : i32 to index
+  %12 = arith.bitcast %arg1 : i32 to f32
+  %13 = arith.bitcast %12 : f32 to i32
+  %14 = arith.sitofp %arg1 : i32 to f64
+  %15 = arith.truncf %14 : f64 to f32
+  %c32_i64 = arith.constant 32 : i64
+  %16 = arith.shrsi %arg2, %c32_i64 : i64
+  %17 = arith.trunci %16 : i64 to i32
+  %c48_i64 = arith.constant 48 : i64
+  %18 = arith.shrsi %arg2, %c48_i64 : i64
+  %19 = arith.trunci %18 : i64 to i16
+  return %1, %3, %5, %6, %8, %9, %10, %11, %13, %15, %19 : i64, i16, i16, f32, f32, f32, index, index, i32, f32, i16
+}
+",
+        "func.func @f(%arg0: i8, %arg1: i32, %arg2: i64) -> (i64, i16, i16, f32, f32, f32, index, index, i32, f32, i16) {
+  %c48_i64 = arith.constant 48 : i64
+  %0 = arith.extui %arg0 : i8 to i64
+  %1 = arith.extsi %arg0 : i8 to i16
+  %2 = arith.extui %arg0 nneg : i8 to i16
+  %3 = arith.sitofp %arg0 : i8 to f32
+  %4 = arith.uitofp %arg0 : i8 to f32
+  %5 = arith.uitofp %arg0 nneg : i8 to f32
+  %6 = arith.index_cast %arg0 : i8 to index
+  %7 = arith.index_castui %arg0 nneg : i8 to index
+  %8 = arith.sitofp %arg1 : i32 to f32
+  %9 = arith.shrui %arg2, %c48_i64 : i64
+  %10 = arith.trunci %9 : i64 to i16
+  return %0, %1, %2, %3, %4, %5, %6, %7, %arg1, %8, %10 : i64, i16, i16, f32, f32, f32, index, index, i32, f32, i16
+}
+",
+    );
+}
+
+#[test]
+fn cmp_float() {
+    check(
+        "func.func @f(%arg0: i8, %arg1: i8, %arg2: f32, %arg3: f32) -> (i1, i1, i1, f32, f32, f32) {
+  %0 = arith.extsi %arg0 : i8 to i32
+  %1 = arith.extsi %arg1 : i8 to i32
+  %2 = arith.cmpi eq, %0, %1 : i32
+  %3 = arith.cmpi slt, %0, %1 : i32
+  %4 = arith.extui %arg0 : i8 to i32
+  %5 = arith.extui %arg1 : i8 to i32
+  %6 = arith.cmpi ne, %4, %5 : i32
+  %cst = arith.constant -0.000000e+00 : f32
+  %7 = arith.subf %cst, %arg2 fastmath<nnan> : f32
+  %8 = arith.negf %arg2 : f32
+  %9 = arith.negf %arg3 : f32
+  %10 = arith.mulf %8, %9 : f32
+  %11 = arith.divf %8, %9 : f32
+  return %2, %3, %6, %7, %10, %11 : i1, i1, i1, f32, f32, f32
+}
+",
+        "func.func @f(%arg0: i8, %arg1: i8, %arg2: f32, %arg3: f32) -> (i1, i1, i1, f32, f32, f32) {
+  %0 = arith.extsi %arg0 : i8 to i32
+  %1 = arith.extsi %arg1 : i8 to i32
+  %2 = arith.cmpi eq, %arg0, %arg1 : i8
+  %3 = arith.cmpi slt, %0, %1 : i32
+  %4 = arith.cmpi ne, %arg0, %arg1 : i8
+  %5 = arith.negf %arg2 fastmath<nnan> : f32
+  %6 = arith.mulf %arg2, %arg3 : f32
+  %7 = arith.divf %arg2, %arg3 : f32
+  return %2, %3, %4, %5, %6, %7 : i1, i1, i1, f32, f32, f32
+}
+",
+    );
+}
+
+#[test]
+fn selects() {
+    check(
+        "func.func @f(%arg0: i1, %arg1: i1, %arg2: i32, %arg3: i32, %arg4: i32) -> (i32, i32, i32, i1, i32, i32, i32, i32, i32, i32) {
+  %true = arith.constant true
+  %false = arith.constant false
+  %c1_i32 = arith.constant 1 : i32
+  %c0_i32 = arith.constant 0 : i32
+  %0 = arith.select %arg0, %arg3, %arg4 : i32
+  %1 = arith.select %arg0, %arg2, %0 : i32
+  %2 = arith.select %arg0, %arg2, %arg3 : i32
+  %3 = arith.select %arg0, %2, %arg4 : i32
+  %4 = arith.xori %arg0, %true : i1
+  %5 = arith.select %4, %arg2, %arg3 : i32
+  %6 = arith.select %arg1, %false, %true : i1
+  %7 = arith.cmpi slt, %arg2, %arg3 : i32
+  %8 = arith.select %7, %arg2, %arg3 : i32
+  %9 = arith.select %7, %arg3, %arg2 : i32
+  %10 = arith.cmpi uge, %arg2, %arg3 : i32
+  %11 = arith.select %10, %arg2, %arg3 : i32
+  %12 = arith.select %10, %arg3, %arg2 : i32
+  %13 = arith.select %arg1, %c1_i32, %c0_i32 : i32
+  %14 = arith.select %arg1, %c0_i32, %c1_i32 : i32
+  return %1, %3, %5, %6, %8, %9, %11, %12, %13, %14 : i32, i32, i32, i1, i32, i32, i32, i32, i32, i32
+}
+",
+        "func.func @f(%arg0: i1, %arg1: i1, %arg2: i32, %arg3: i32, %arg4: i32) -> (i32, i32, i32, i1, i32, i32, i32, i32, i32, i32) {
+  %true = arith.constant true
+  %0 = arith.select %arg0, %arg2, %arg4 : i32
+  %1 = arith.select %arg0, %arg2, %arg4 : i32
+  %2 = arith.select %arg0, %arg3, %arg2 : i32
+  %3 = arith.xori %arg1, %true : i1
+  %4 = arith.minsi %arg2, %arg3 : i32
+  %5 = arith.maxsi %arg2, %arg3 : i32
+  %6 = arith.maxui %arg2, %arg3 : i32
+  %7 = arith.minui %arg2, %arg3 : i32
+  %8 = arith.extui %arg1 : i1 to i32
+  %9 = arith.xori %arg1, %true : i1
+  %10 = arith.extui %9 : i1 to i32
+  return %0, %1, %2, %3, %4, %5, %6, %7, %8, %10 : i32, i32, i32, i1, i32, i32, i32, i32, i32, i32
 }
 ",
     );

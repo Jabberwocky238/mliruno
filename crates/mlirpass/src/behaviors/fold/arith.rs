@@ -7,7 +7,8 @@
 //! - 浮点算术只在默认舍入（RNE）下折叠；f80 / f128 不折叠；
 //! - `truncf` 的源是 NaN 时不折叠；
 //! - 匹配"另一个 op 的操作数是常量"（如 `andi(x, xori(x, -1))`）只认 `arith.constant`；
-//! - `select` 的 `ub.poison` 规则不做。
+//! - `select` 的 `ub.poison` 规则不做；
+//! - `bitcast` 不折 dense 元素常量。
 
 use alloc::vec;
 use alloc::vec::Vec;
@@ -51,6 +52,7 @@ pub(super) fn register(t: &mut FoldTable) {
         .add::<arith::FPToUI>()
         .add::<arith::ExtF>()
         .add::<arith::TruncF>();
+    t.add::<arith::Bitcast>();
     t.materialize_with::<arith::Constant>("arith");
 }
 
@@ -1174,5 +1176,33 @@ impl<'a> Fold<'a> for arith::TruncF {
         let (src, mid) = (float_kind(ssa.value_type(e.input))?, float_kind(&e.out)?);
         let wider = ssa.value_type(e.input).bit_width()? > self.out.bit_width()?;
         (representable_by(src, mid) && wider).then(|| Self { input: e.input, ..self.clone() })
+    }
+}
+
+// ---- bitcast ----
+
+impl<'a> Fold<'a> for arith::Bitcast {
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<Attribute<'static>>]) -> Option<Vec<Folded>> {
+        // 标量常量按位重解释
+        if let Some(k) = konst(c, 0)
+            && !k.elements
+            && self.out.shaped().is_none()
+        {
+            let bits = match k.values[0] {
+                Scalar::Int(i) => i.bits(),
+                Scalar::Float(f) => u128::from(f.bits),
+                _ => return None,
+            };
+            let v = match &self.out {
+                Type::Float(kind) => Scalar::Float(ApFloat::from_bits(*kind, u64::try_from(bits).ok()?)?),
+                t => Scalar::Int(ApInt::from_bits(t.int_width()?.0, bits)),
+            };
+            return attr(Const::scalar(v, self.out.clone()));
+        }
+        // 输入输出类型相同（MLIR 在 CastOpInterface 一层折掉）
+        if *ssa.value_type(self.input) == self.out {
+            return value(self.input);
+        }
+        None
     }
 }

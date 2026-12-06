@@ -21,6 +21,7 @@ pub(super) fn register(t: &mut RuleTable) {
         .add(AddISubConstantLhs)
         .add(AddIMulNegativeOneRhs)
         .add(AddIMulNegativeOneLhs);
+    t.add(AddUIExtendedToAddI).add(SubUIExtendedToSubI);
     t.add(SubIRhsAddConstant)
         .add(SubILhsAddConstant)
         .add(SubIRhsSubConstantRhs)
@@ -29,9 +30,39 @@ pub(super) fn register(t: &mut RuleTable) {
         .add(SubILhsSubConstantLhs)
         .add(SubISubILhsRhsLhs);
     t.add(MulIMulIConstant);
-    t.add(AndIAndIConstant);
-    t.add(OrIOrIConstant);
-    t.add(XOrIXOrIConstant).add(XOrINotCmpI);
+    t.add(MulSIExtendedToMulI).add(MulSIExtendedRhsOne).add(MulUIExtendedToMulI);
+    t.add(XOrIXOrIConstant).add(XOrINotCmpI).add(XOrIOfExtUI).add(XOrIOfExtSI);
+    t.add(SubFOfNegZero).add(MulFOfNegF).add(DivFOfNegF);
+    t.add(ExtSIOfExtUI);
+    t.add(TruncIExtSIToExtSI).add(TruncIExtUIToExtUI).add(TruncIShrSIToTrunciShrUI);
+    t.add(TruncFSIToFPToSIToFP).add(TruncFUIToFPToUIToFP);
+    t.add(AndIAndIConstant).add(AndOfExtUI).add(AndOfExtSI);
+    t.add(OrIOrIConstant).add(OrOfExtUI).add(OrOfExtSI);
+    t.add(UIToFPOfExtUI);
+    t.add(SIToFPOfExtSI).add(SIToFPOfExtUI);
+    t.add(IndexCastOfExtSI);
+    t.add(IndexCastUIOfExtUI);
+    t.add(BitcastOfBitcast);
+    t.add(CmpIExtSI).add(CmpIExtUI);
+    t.add(RedundantSelectFalse).add(RedundantSelectTrue).add(SelectNotCond).add(SelectI1ToNot);
+    // select(cmpi p, a, b) 变 max / min：顺序照 MLIR 的登记（SelectCmpISgeToMaxSI, SelectCmpISgeToMinSI, ..）
+    use CmpIPredicate::*;
+    use MinMax::*;
+    for (pred, to_max, to_min) in [
+        (sge, false, true),
+        (sgt, false, true),
+        (sle, true, false),
+        (slt, true, false),
+        (uge, false, true),
+        (ugt, false, true),
+        (ule, true, false),
+        (ult, true, false),
+    ] {
+        let (max, min) = if matches!(pred, sge | sgt | sle | slt) { (MaxSI, MinSI) } else { (MaxUI, MinUI) };
+        t.add(SelectCmpIToMinMax { pred, swapped: to_max, op: max });
+        t.add(SelectCmpIToMinMax { pred, swapped: to_min, op: min });
+    }
+    t.add(SelectToExtUI);
 }
 
 // ---- 共用 ----
@@ -500,5 +531,1052 @@ impl<'a> Rule<'a> for XOrINotCmpI {
         let v = rw.ssa().result(n, 0);
         rw.replace(op, &[v]);
         true
+    }
+}
+
+// ---- 第二批：共用 ----
+
+/// 值的类型（'static 副本）
+fn ty_of(rw: &Rewriter<'_, '_>, v: ValueId) -> Type<'static> {
+    mlircontext::IntoStatic::into_static(rw.ssa().value_type(v).clone())
+}
+
+/// 标量或元素的位宽（`getScalarOrElementWidth`）
+fn elem_width(rw: &Rewriter<'_, '_>, v: ValueId) -> u32 {
+    rw.ssa().value_type(v).bit_width().unwrap_or(0)
+}
+
+/// 两个值类型相同（DRR 的 `TypesMatch`）
+fn same_type(rw: &Rewriter<'_, '_>, a: ValueId, b: ValueId) -> bool {
+    rw.ssa().value_type(a) == rw.ssa().value_type(b)
+}
+
+/// `v` 是常量时的值（标量或 splat 取那个元素）
+fn splat_of(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<Scalar> {
+    let k = Const::try_from(&rw.constant(v)?).ok()?;
+    let first = *k.values.first()?;
+    k.values.iter().all(|x| *x == first).then_some(first)
+}
+
+/// 新建 op 并用它的结果替换根（单结果）
+fn replace_with<T>(rw: &mut Rewriter<'_, '_>, root: OpId, t: &T) -> bool
+where
+    for<'b> T: mlircontext::Op<'b>,
+{
+    let n = rw.create(t, root);
+    let v = rw.ssa().result(n, 0);
+    rw.replace(root, &[v]);
+    true
+}
+
+/// 新建 op（插在根之前），返回它的结果
+fn make<T>(rw: &mut Rewriter<'_, '_>, root: OpId, t: &T) -> ValueId
+where
+    for<'b> T: mlircontext::Op<'b>,
+{
+    let n = rw.create(t, root);
+    rw.ssa().result(n, 0)
+}
+
+/// 舍入方式没写（DRR 的 "default rounding mode"）
+fn default_rounding(rm: Option<arith::RoundingMode>) -> bool {
+    rm.is_none()
+}
+
+// ---- *_extended ----
+
+/// addui_extended(x, y) → [addi(x, y), x]：进位结果没人用
+struct AddUIExtendedToAddI;
+
+impl<'a> Rule<'a> for AddUIExtendedToAddI {
+    type Root = arith::AddUIExtended;
+
+    fn rewrite(&self, r: &arith::AddUIExtended, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if !rw.ssa().uses(rw.ssa().result(op, 1)).is_empty() {
+            return false;
+        }
+        let v = make(
+            rw,
+            op,
+            &arith::AddI {
+                lhs: r.lhs,
+                rhs: r.rhs,
+                overflow_flags: overflow(&[]),
+                result: r.sum.clone(),
+                ..Default::default()
+            },
+        );
+        rw.replace(op, &[v, r.lhs]);
+        true
+    }
+}
+
+/// subui_extended(x, y) → [subi(x, y), x]：借位结果没人用
+struct SubUIExtendedToSubI;
+
+impl<'a> Rule<'a> for SubUIExtendedToSubI {
+    type Root = arith::SubUIExtended;
+
+    fn rewrite(&self, r: &arith::SubUIExtended, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if !rw.ssa().uses(rw.ssa().result(op, 1)).is_empty() {
+            return false;
+        }
+        let v = make(
+            rw,
+            op,
+            &arith::SubI {
+                lhs: r.lhs,
+                rhs: r.rhs,
+                overflow_flags: overflow(&[]),
+                result: r.diff.clone(),
+                ..Default::default()
+            },
+        );
+        rw.replace(op, &[v, r.lhs]);
+        true
+    }
+}
+
+/// mulsi_extended(x, y) → [muli(x, y), x]：高半部分没人用
+struct MulSIExtendedToMulI;
+
+impl<'a> Rule<'a> for MulSIExtendedToMulI {
+    type Root = arith::MulSIExtended;
+
+    fn rewrite(&self, r: &arith::MulSIExtended, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if !rw.ssa().uses(rw.ssa().result(op, 1)).is_empty() {
+            return false;
+        }
+        let v = make(
+            rw,
+            op,
+            &arith::MulI {
+                lhs: r.lhs,
+                rhs: r.rhs,
+                overflow_flags: overflow(&[]),
+                result: r.low.clone(),
+                ..Default::default()
+            },
+        );
+        rw.replace(op, &[v, r.lhs]);
+        true
+    }
+}
+
+/// mulsi_extended(x, 1) → [x, extsi(cmpi slt, x, 0)]
+struct MulSIExtendedRhsOne;
+
+impl<'a> Rule<'a> for MulSIExtendedRhsOne {
+    type Root = arith::MulSIExtended;
+
+    fn rewrite(&self, r: &arith::MulSIExtended, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        // 值为 1 且严格为正（i1 的 1 是 -1，不算）
+        let Some(one) = splat_of(rw, r.rhs).and_then(Scalar::int) else { return false };
+        if !(one.is_one() && one.width > 1) {
+            return false;
+        }
+        let ty = ty_of(rw, r.lhs);
+        let shaped = ty.shaped().is_some();
+        let Some(z) = Scalar::zero(ty.element_type()) else { return false };
+        if shaped && ty.element_count().is_none() {
+            return false;
+        }
+        let zero = constant(
+            rw,
+            Const {
+                ty: ty.clone(),
+                values: alloc::vec![z],
+                elements: shaped,
+            },
+            op,
+        );
+        let i1 = ty.with_element(Type::I1);
+        let cmp = make(
+            rw,
+            op,
+            &arith::CmpI {
+                predicate: CmpIPredicate::slt,
+                lhs: r.lhs,
+                rhs: zero,
+                ty: ty.clone(),
+                result: i1.clone(),
+                ..Default::default()
+            },
+        );
+        let high = make(
+            rw,
+            op,
+            &arith::ExtSI {
+                input: cmp,
+                in_ty: i1,
+                out: r.high.clone(),
+                ..Default::default()
+            },
+        );
+        rw.replace(op, &[r.lhs, high]);
+        true
+    }
+}
+
+/// mului_extended(x, y) → [muli(x, y), x]：高半部分没人用
+struct MulUIExtendedToMulI;
+
+impl<'a> Rule<'a> for MulUIExtendedToMulI {
+    type Root = arith::MulUIExtended;
+
+    fn rewrite(&self, r: &arith::MulUIExtended, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if !rw.ssa().uses(rw.ssa().result(op, 1)).is_empty() {
+            return false;
+        }
+        let v = make(
+            rw,
+            op,
+            &arith::MulI {
+                lhs: r.lhs,
+                rhs: r.rhs,
+                overflow_flags: overflow(&[]),
+                result: r.low.clone(),
+                ..Default::default()
+            },
+        );
+        rw.replace(op, &[v, r.lhs]);
+        true
+    }
+}
+
+// ---- 位运算与扩展 ----
+
+/// 两边都是 extui / extsi 时取出被扩展的值与 nneg：(x, y, nneg_x, nneg_y)
+fn both_extui(rw: &Rewriter<'_, '_>, a: ValueId, b: ValueId) -> Option<(ValueId, ValueId, bool, bool)> {
+    let (ea, eb) = (rw.def::<arith::ExtUI>(a)?, rw.def::<arith::ExtUI>(b)?);
+    same_type(rw, ea.input, eb.input).then_some((ea.input, eb.input, ea.non_neg, eb.non_neg))
+}
+
+fn both_extsi(rw: &Rewriter<'_, '_>, a: ValueId, b: ValueId) -> Option<(ValueId, ValueId)> {
+    let (ea, eb) = (rw.def::<arith::ExtSI>(a)?, rw.def::<arith::ExtSI>(b)?);
+    same_type(rw, ea.input, eb.input).then_some((ea.input, eb.input))
+}
+
+/// 位运算种类：在窄类型上新建同种运算
+#[derive(Clone, Copy)]
+enum Bitwise {
+    And,
+    Or,
+    Xor,
+}
+
+fn bitwise(rw: &mut Rewriter<'_, '_>, root: OpId, k: Bitwise, x: ValueId, y: ValueId) -> ValueId {
+    let result = ty_of(rw, x);
+    match k {
+        Bitwise::And => make(
+            rw,
+            root,
+            &arith::AndI {
+                lhs: x,
+                rhs: y,
+                result,
+                ..Default::default()
+            },
+        ),
+        Bitwise::Or => make(
+            rw,
+            root,
+            &arith::OrI {
+                lhs: x,
+                rhs: y,
+                result,
+                ..Default::default()
+            },
+        ),
+        Bitwise::Xor => make(
+            rw,
+            root,
+            &arith::XOrI {
+                lhs: x,
+                rhs: y,
+                result,
+                ..Default::default()
+            },
+        ),
+    }
+}
+
+/// op(extui(x), extui(y)) → extui(op(x, y))；nneg 由 `nneg` 合并
+fn of_extui(rw: &mut Rewriter<'_, '_>, root: OpId, k: Bitwise, lhs: ValueId, rhs: ValueId, out: &Type<'static>, nneg: fn(bool, bool) -> bool) -> bool {
+    let Some((x, y, n1, n2)) = both_extui(rw, lhs, rhs) else { return false };
+    let v = bitwise(rw, root, k, x, y);
+    let in_ty = ty_of(rw, v);
+    replace_with(
+        rw,
+        root,
+        &arith::ExtUI {
+            input: v,
+            non_neg: nneg(n1, n2),
+            in_ty,
+            out: out.clone(),
+            ..Default::default()
+        },
+    )
+}
+
+/// op(extsi(x), extsi(y)) → extsi(op(x, y))
+fn of_extsi(rw: &mut Rewriter<'_, '_>, root: OpId, k: Bitwise, lhs: ValueId, rhs: ValueId, out: &Type<'static>) -> bool {
+    let Some((x, y)) = both_extsi(rw, lhs, rhs) else { return false };
+    let v = bitwise(rw, root, k, x, y);
+    let in_ty = ty_of(rw, v);
+    replace_with(
+        rw,
+        root,
+        &arith::ExtSI {
+            input: v,
+            in_ty,
+            out: out.clone(),
+            ..Default::default()
+        },
+    )
+}
+
+/// andi(extui(x), extui(y)) → extui(andi(x, y))：任一边 nneg，结果就 nneg
+struct AndOfExtUI;
+
+impl<'a> Rule<'a> for AndOfExtUI {
+    type Root = arith::AndI;
+    const BENEFIT: u16 = 3;
+
+    fn rewrite(&self, r: &arith::AndI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        of_extui(rw, op, Bitwise::And, r.lhs, r.rhs, &r.result, |a, b| a || b)
+    }
+}
+
+/// andi(extsi(x), extsi(y)) → extsi(andi(x, y))
+struct AndOfExtSI;
+
+impl<'a> Rule<'a> for AndOfExtSI {
+    type Root = arith::AndI;
+    const BENEFIT: u16 = 3;
+
+    fn rewrite(&self, r: &arith::AndI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        of_extsi(rw, op, Bitwise::And, r.lhs, r.rhs, &r.result)
+    }
+}
+
+/// ori(extui(x), extui(y)) → extui(ori(x, y))：两边都 nneg，结果才 nneg
+struct OrOfExtUI;
+
+impl<'a> Rule<'a> for OrOfExtUI {
+    type Root = arith::OrI;
+    const BENEFIT: u16 = 3;
+
+    fn rewrite(&self, r: &arith::OrI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        of_extui(rw, op, Bitwise::Or, r.lhs, r.rhs, &r.result, |a, b| a && b)
+    }
+}
+
+/// ori(extsi(x), extsi(y)) → extsi(ori(x, y))
+struct OrOfExtSI;
+
+impl<'a> Rule<'a> for OrOfExtSI {
+    type Root = arith::OrI;
+    const BENEFIT: u16 = 3;
+
+    fn rewrite(&self, r: &arith::OrI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        of_extsi(rw, op, Bitwise::Or, r.lhs, r.rhs, &r.result)
+    }
+}
+
+/// xori(extui(x), extui(y)) → extui(xori(x, y))：两边都 nneg，结果才 nneg
+struct XOrIOfExtUI;
+
+impl<'a> Rule<'a> for XOrIOfExtUI {
+    type Root = arith::XOrI;
+    const BENEFIT: u16 = 3;
+
+    fn rewrite(&self, r: &arith::XOrI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        of_extui(rw, op, Bitwise::Xor, r.lhs, r.rhs, &r.result, |a, b| a && b)
+    }
+}
+
+/// xori(extsi(x), extsi(y)) → extsi(xori(x, y))
+struct XOrIOfExtSI;
+
+impl<'a> Rule<'a> for XOrIOfExtSI {
+    type Root = arith::XOrI;
+    const BENEFIT: u16 = 3;
+
+    fn rewrite(&self, r: &arith::XOrI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        of_extsi(rw, op, Bitwise::Xor, r.lhs, r.rhs, &r.result)
+    }
+}
+
+// ---- 扩展、截断、转换的组合 ----
+
+/// extsi(extui(x)) → extui(x)
+struct ExtSIOfExtUI;
+
+impl<'a> Rule<'a> for ExtSIOfExtUI {
+    type Root = arith::ExtSI;
+    const BENEFIT: u16 = 2;
+
+    fn rewrite(&self, r: &arith::ExtSI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Some(e) = rw.def::<arith::ExtUI>(r.input) else { return false };
+        let in_ty = ty_of(rw, e.input);
+        replace_with(
+            rw,
+            op,
+            &arith::ExtUI {
+                input: e.input,
+                non_neg: e.non_neg,
+                in_ty,
+                out: r.out.clone(),
+                ..Default::default()
+            },
+        )
+    }
+}
+
+/// trunci(extsi(x)) → extsi(x)：只截掉了扩展出来的位
+struct TruncIExtSIToExtSI;
+
+impl<'a> Rule<'a> for TruncIExtSIToExtSI {
+    type Root = arith::TruncI;
+    const BENEFIT: u16 = 2;
+
+    fn rewrite(&self, r: &arith::TruncI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Some(e) = rw.def::<arith::ExtSI>(r.input) else { return false };
+        let (w_ext, w_tr, w_x) = (elem_width(rw, r.input), elem_width(rw, rw.ssa().result(op, 0)), elem_width(rw, e.input));
+        if !(w_ext > w_tr && w_tr > 0 && w_tr > w_x && w_x > 0) {
+            return false;
+        }
+        let in_ty = ty_of(rw, e.input);
+        replace_with(
+            rw,
+            op,
+            &arith::ExtSI {
+                input: e.input,
+                in_ty,
+                out: r.out.clone(),
+                ..Default::default()
+            },
+        )
+    }
+}
+
+/// trunci(extui(x)) → extui(x)：只截掉了扩展出来的位
+struct TruncIExtUIToExtUI;
+
+impl<'a> Rule<'a> for TruncIExtUIToExtUI {
+    type Root = arith::TruncI;
+    const BENEFIT: u16 = 2;
+
+    fn rewrite(&self, r: &arith::TruncI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Some(e) = rw.def::<arith::ExtUI>(r.input) else { return false };
+        let (w_ext, w_tr, w_x) = (elem_width(rw, r.input), elem_width(rw, rw.ssa().result(op, 0)), elem_width(rw, e.input));
+        if !(w_ext > w_tr && w_tr > 0 && w_tr > w_x && w_x > 0) {
+            return false;
+        }
+        let in_ty = ty_of(rw, e.input);
+        replace_with(
+            rw,
+            op,
+            &arith::ExtUI {
+                input: e.input,
+                non_neg: e.non_neg,
+                in_ty,
+                out: r.out.clone(),
+                ..Default::default()
+            },
+        )
+    }
+}
+
+/// trunci(shrsi(x, c)) → trunci(shrui(x, c))：移位量恰好等于截掉的位数
+struct TruncIShrSIToTrunciShrUI;
+
+impl<'a> Rule<'a> for TruncIShrSIToTrunciShrUI {
+    type Root = arith::TruncI;
+    const BENEFIT: u16 = 2;
+
+    fn rewrite(&self, r: &arith::TruncI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Some(sh) = rw.def::<arith::ShRSI>(r.input) else { return false };
+        let Some(c) = rw.constant(sh.rhs) else { return false };
+        let Some(amount) = splat_of(rw, sh.rhs).and_then(Scalar::int) else { return false };
+        let diff = elem_width(rw, sh.lhs).wrapping_sub(elem_width(rw, rw.ssa().result(op, 0)));
+        if amount.unsigned() != u128::from(diff) {
+            return false;
+        }
+        // 移位量照原样再建一个常量
+        let Ok(k) = Const::try_from(&c) else { return false };
+        let c = constant(rw, k, op);
+        let result = ty_of(rw, sh.lhs);
+        let shr = make(
+            rw,
+            op,
+            &arith::ShRUI {
+                lhs: sh.lhs,
+                rhs: c,
+                is_exact: sh.is_exact,
+                result,
+                ..Default::default()
+            },
+        );
+        let in_ty = ty_of(rw, shr);
+        replace_with(
+            rw,
+            op,
+            &arith::TruncI {
+                input: shr,
+                overflow_flags: r.overflow_flags.clone(),
+                in_ty,
+                out: r.out.clone(),
+                ..Default::default()
+            },
+        )
+    }
+}
+
+/// truncf(sitofp(x)) → sitofp(x)：默认舍入
+struct TruncFSIToFPToSIToFP;
+
+impl<'a> Rule<'a> for TruncFSIToFPToSIToFP {
+    type Root = arith::TruncF;
+    const BENEFIT: u16 = 2;
+
+    fn rewrite(&self, r: &arith::TruncF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Some(f) = rw.def::<arith::SIToFP>(r.input) else { return false };
+        if !default_rounding(r.roundingmode) {
+            return false;
+        }
+        let in_ty = ty_of(rw, f.input);
+        replace_with(
+            rw,
+            op,
+            &arith::SIToFP {
+                input: f.input,
+                in_ty,
+                out: r.out.clone(),
+                ..Default::default()
+            },
+        )
+    }
+}
+
+/// truncf(uitofp(x)) → uitofp(x)：默认舍入
+struct TruncFUIToFPToUIToFP;
+
+impl<'a> Rule<'a> for TruncFUIToFPToUIToFP {
+    type Root = arith::TruncF;
+    const BENEFIT: u16 = 2;
+
+    fn rewrite(&self, r: &arith::TruncF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Some(f) = rw.def::<arith::UIToFP>(r.input) else { return false };
+        if !default_rounding(r.roundingmode) {
+            return false;
+        }
+        let in_ty = ty_of(rw, f.input);
+        replace_with(
+            rw,
+            op,
+            &arith::UIToFP {
+                input: f.input,
+                non_neg: f.non_neg,
+                in_ty,
+                out: r.out.clone(),
+                ..Default::default()
+            },
+        )
+    }
+}
+
+/// sitofp(extsi(x)) → sitofp(x)
+struct SIToFPOfExtSI;
+
+impl<'a> Rule<'a> for SIToFPOfExtSI {
+    type Root = arith::SIToFP;
+    const BENEFIT: u16 = 2;
+
+    fn rewrite(&self, r: &arith::SIToFP, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Some(e) = rw.def::<arith::ExtSI>(r.input) else { return false };
+        let in_ty = ty_of(rw, e.input);
+        replace_with(
+            rw,
+            op,
+            &arith::SIToFP {
+                input: e.input,
+                in_ty,
+                out: r.out.clone(),
+                ..Default::default()
+            },
+        )
+    }
+}
+
+/// sitofp(extui(x)) → uitofp(x)
+struct SIToFPOfExtUI;
+
+impl<'a> Rule<'a> for SIToFPOfExtUI {
+    type Root = arith::SIToFP;
+    const BENEFIT: u16 = 2;
+
+    fn rewrite(&self, r: &arith::SIToFP, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Some(e) = rw.def::<arith::ExtUI>(r.input) else { return false };
+        let in_ty = ty_of(rw, e.input);
+        replace_with(
+            rw,
+            op,
+            &arith::UIToFP {
+                input: e.input,
+                non_neg: e.non_neg,
+                in_ty,
+                out: r.out.clone(),
+                ..Default::default()
+            },
+        )
+    }
+}
+
+/// uitofp(extui(x)) → uitofp(x)（nneg 取 extui 的）
+struct UIToFPOfExtUI;
+
+impl<'a> Rule<'a> for UIToFPOfExtUI {
+    type Root = arith::UIToFP;
+    const BENEFIT: u16 = 2;
+
+    fn rewrite(&self, r: &arith::UIToFP, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Some(e) = rw.def::<arith::ExtUI>(r.input) else { return false };
+        let in_ty = ty_of(rw, e.input);
+        replace_with(
+            rw,
+            op,
+            &arith::UIToFP {
+                input: e.input,
+                non_neg: e.non_neg,
+                in_ty,
+                out: r.out.clone(),
+                ..Default::default()
+            },
+        )
+    }
+}
+
+/// index_cast(extsi(x)) → index_cast(x)
+struct IndexCastOfExtSI;
+
+impl<'a> Rule<'a> for IndexCastOfExtSI {
+    type Root = arith::IndexCast;
+    const BENEFIT: u16 = 2;
+
+    fn rewrite(&self, r: &arith::IndexCast, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Some(e) = rw.def::<arith::ExtSI>(r.input) else { return false };
+        let in_ty = ty_of(rw, e.input);
+        replace_with(
+            rw,
+            op,
+            &arith::IndexCast {
+                input: e.input,
+                in_ty,
+                out: r.out.clone(),
+                ..Default::default()
+            },
+        )
+    }
+}
+
+/// index_castui(extui(x)) → index_castui(x)（nneg 取 extui 的）
+struct IndexCastUIOfExtUI;
+
+impl<'a> Rule<'a> for IndexCastUIOfExtUI {
+    type Root = arith::IndexCastUI;
+    const BENEFIT: u16 = 2;
+
+    fn rewrite(&self, r: &arith::IndexCastUI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Some(e) = rw.def::<arith::ExtUI>(r.input) else { return false };
+        let in_ty = ty_of(rw, e.input);
+        replace_with(
+            rw,
+            op,
+            &arith::IndexCastUI {
+                input: e.input,
+                non_neg: e.non_neg,
+                in_ty,
+                out: r.out.clone(),
+                ..Default::default()
+            },
+        )
+    }
+}
+
+/// bitcast(bitcast(x)) → bitcast(x)
+struct BitcastOfBitcast;
+
+impl<'a> Rule<'a> for BitcastOfBitcast {
+    type Root = arith::Bitcast;
+    const BENEFIT: u16 = 2;
+
+    fn rewrite(&self, r: &arith::Bitcast, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Some(b) = rw.def::<arith::Bitcast>(r.input) else { return false };
+        let in_ty = ty_of(rw, b.input);
+        replace_with(
+            rw,
+            op,
+            &arith::Bitcast {
+                input: b.input,
+                in_ty,
+                out: r.out.clone(),
+                ..Default::default()
+            },
+        )
+    }
+}
+
+// ---- 比较 ----
+
+/// cmpi(eq / ne, ext a, ext b) → cmpi(eq / ne, a, b)（同种扩展、a 与 b 同类型）
+fn cmpi_of_ext(rw: &mut Rewriter<'_, '_>, r: &arith::CmpI, op: OpId, ab: Option<(ValueId, ValueId)>) -> bool {
+    let Some((a, b)) = ab else { return false };
+    if !matches!(r.predicate, CmpIPredicate::eq | CmpIPredicate::ne) || !same_type(rw, a, b) {
+        return false;
+    }
+    let ty = ty_of(rw, a);
+    replace_with(
+        rw,
+        op,
+        &arith::CmpI {
+            predicate: r.predicate,
+            lhs: a,
+            rhs: b,
+            ty,
+            result: r.result.clone(),
+            ..Default::default()
+        },
+    )
+}
+
+struct CmpIExtSI;
+
+impl<'a> Rule<'a> for CmpIExtSI {
+    type Root = arith::CmpI;
+    const BENEFIT: u16 = 3;
+
+    fn rewrite(&self, r: &arith::CmpI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ab = rw.def::<arith::ExtSI>(r.lhs).zip(rw.def::<arith::ExtSI>(r.rhs)).map(|(a, b)| (a.input, b.input));
+        cmpi_of_ext(rw, r, op, ab)
+    }
+}
+
+struct CmpIExtUI;
+
+impl<'a> Rule<'a> for CmpIExtUI {
+    type Root = arith::CmpI;
+    const BENEFIT: u16 = 3;
+
+    fn rewrite(&self, r: &arith::CmpI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ab = rw.def::<arith::ExtUI>(r.lhs).zip(rw.def::<arith::ExtUI>(r.rhs)).map(|(a, b)| (a.input, b.input));
+        cmpi_of_ext(rw, r, op, ab)
+    }
+}
+
+// ---- 浮点取负 ----
+
+/// subf(-0.0, x) → negf(x)：默认舍入
+struct SubFOfNegZero;
+
+impl<'a> Rule<'a> for SubFOfNegZero {
+    type Root = arith::SubF;
+
+    fn rewrite(&self, r: &arith::SubF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let neg_zero = splat_of(rw, r.lhs).and_then(Scalar::float).is_some_and(|f| f.is_zero() && f.is_negative());
+        if !neg_zero || !default_rounding(r.roundingmode) {
+            return false;
+        }
+        replace_with(
+            rw,
+            op,
+            &arith::NegF {
+                operand: r.rhs,
+                fastmath: r.fastmath.clone(),
+                result: r.result.clone(),
+                ..Default::default()
+            },
+        )
+    }
+}
+
+/// mulf(negf(x), negf(y)) → mulf(x, y)：默认舍入
+struct MulFOfNegF;
+
+impl<'a> Rule<'a> for MulFOfNegF {
+    type Root = arith::MulF;
+    const BENEFIT: u16 = 3;
+
+    fn rewrite(&self, r: &arith::MulF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let (Some(a), Some(b)) = (rw.def::<arith::NegF>(r.lhs), rw.def::<arith::NegF>(r.rhs)) else {
+            return false;
+        };
+        if !same_type(rw, a.operand, b.operand) || !default_rounding(r.roundingmode) {
+            return false;
+        }
+        replace_with(
+            rw,
+            op,
+            &arith::MulF {
+                lhs: a.operand,
+                rhs: b.operand,
+                fastmath: r.fastmath.clone(),
+                roundingmode: r.roundingmode,
+                result: r.result.clone(),
+                ..Default::default()
+            },
+        )
+    }
+}
+
+/// divf(negf(x), negf(y)) → divf(x, y)：默认舍入
+struct DivFOfNegF;
+
+impl<'a> Rule<'a> for DivFOfNegF {
+    type Root = arith::DivF;
+    const BENEFIT: u16 = 3;
+
+    fn rewrite(&self, r: &arith::DivF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let (Some(a), Some(b)) = (rw.def::<arith::NegF>(r.lhs), rw.def::<arith::NegF>(r.rhs)) else {
+            return false;
+        };
+        if !same_type(rw, a.operand, b.operand) || !default_rounding(r.roundingmode) {
+            return false;
+        }
+        replace_with(
+            rw,
+            op,
+            &arith::DivF {
+                lhs: a.operand,
+                rhs: b.operand,
+                fastmath: r.fastmath.clone(),
+                roundingmode: r.roundingmode,
+                result: r.result.clone(),
+                ..Default::default()
+            },
+        )
+    }
+}
+
+// ---- select ----
+
+/// 新建 select（条件类型取条件值的）并替换根
+fn replace_with_select(rw: &mut Rewriter<'_, '_>, root: OpId, condition: ValueId, t: ValueId, f: ValueId, result: &Type<'static>) -> bool {
+    let condition_ty = ty_of(rw, condition);
+    replace_with(
+        rw,
+        root,
+        &arith::Select {
+            condition,
+            true_value: t,
+            false_value: f,
+            condition_ty,
+            result: result.clone(),
+            ..Default::default()
+        },
+    )
+}
+
+/// select(p, a, select(p, b, c)) → select(p, a, c)
+struct RedundantSelectFalse;
+
+impl<'a> Rule<'a> for RedundantSelectFalse {
+    type Root = arith::Select;
+    const BENEFIT: u16 = 2;
+
+    fn rewrite(&self, r: &arith::Select, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Some(inner) = rw.def::<arith::Select>(r.false_value) else { return false };
+        if inner.condition != r.condition {
+            return false;
+        }
+        replace_with_select(rw, op, r.condition, r.true_value, inner.false_value, &r.result)
+    }
+}
+
+/// select(p, select(p, a, b), c) → select(p, a, c)
+struct RedundantSelectTrue;
+
+impl<'a> Rule<'a> for RedundantSelectTrue {
+    type Root = arith::Select;
+    const BENEFIT: u16 = 2;
+
+    fn rewrite(&self, r: &arith::Select, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Some(inner) = rw.def::<arith::Select>(r.true_value) else { return false };
+        if inner.condition != r.condition {
+            return false;
+        }
+        replace_with_select(rw, op, r.condition, inner.true_value, r.false_value, &r.result)
+    }
+}
+
+/// select(xori(p, -1), a, b) → select(p, b, a)
+struct SelectNotCond;
+
+impl<'a> Rule<'a> for SelectNotCond {
+    type Root = arith::Select;
+    const BENEFIT: u16 = 2;
+
+    fn rewrite(&self, r: &arith::Select, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Some(x) = rw.def::<arith::XOrI>(r.condition) else { return false };
+        // DRR 先要求是整数标量常量，再要求全 1
+        if int_const(rw, x.rhs).is_none() || !is_all_ones(rw, x.rhs) {
+            return false;
+        }
+        replace_with_select(rw, op, x.lhs, r.false_value, r.true_value, &r.result)
+    }
+}
+
+/// select(p, false, true) → xori(p, true)
+struct SelectI1ToNot;
+
+impl<'a> Rule<'a> for SelectI1ToNot {
+    type Root = arith::Select;
+
+    fn rewrite(&self, r: &arith::Select, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let i1 = Type::I1;
+        let (Some(t), Some(f)) = (int_const_of(rw, r.true_value, &i1), int_const_of(rw, r.false_value, &i1)) else {
+            return false;
+        };
+        if !(t.is_zero() && f.is_one()) {
+            return false;
+        }
+        let one = int_constant(rw, ApInt::new(1, 1), &i1, op);
+        let result = ty_of(rw, r.condition);
+        replace_with(
+            rw,
+            op,
+            &arith::XOrI {
+                lhs: r.condition,
+                rhs: one,
+                result,
+                ..Default::default()
+            },
+        )
+    }
+}
+
+/// 整数最大最小 op 的种类
+#[derive(Clone, Copy)]
+enum MinMax {
+    MaxSI,
+    MinSI,
+    MaxUI,
+    MinUI,
+}
+
+/// select(cmpi p, a, b), a, b → max/min(a, b)；`swapped`：两支是 (b, a)
+struct SelectCmpIToMinMax {
+    pred: CmpIPredicate,
+    swapped: bool,
+    op: MinMax,
+}
+
+impl<'a> Rule<'a> for SelectCmpIToMinMax {
+    type Root = arith::Select;
+    const BENEFIT: u16 = 2;
+
+    fn rewrite(&self, r: &arith::Select, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Some(cmp) = rw.def::<arith::CmpI>(r.condition) else { return false };
+        let (a, b) = (cmp.lhs, cmp.rhs);
+        let branches = if self.swapped { (b, a) } else { (a, b) };
+        if cmp.predicate != self.pred || (r.true_value, r.false_value) != branches {
+            return false;
+        }
+        let result = r.result.clone();
+        match self.op {
+            MinMax::MaxSI => replace_with(
+                rw,
+                op,
+                &arith::MaxSI {
+                    lhs: a,
+                    rhs: b,
+                    result,
+                    ..Default::default()
+                },
+            ),
+            MinMax::MinSI => replace_with(
+                rw,
+                op,
+                &arith::MinSI {
+                    lhs: a,
+                    rhs: b,
+                    result,
+                    ..Default::default()
+                },
+            ),
+            MinMax::MaxUI => replace_with(
+                rw,
+                op,
+                &arith::MaxUI {
+                    lhs: a,
+                    rhs: b,
+                    result,
+                    ..Default::default()
+                },
+            ),
+            MinMax::MinUI => replace_with(
+                rw,
+                op,
+                &arith::MinUI {
+                    lhs: a,
+                    rhs: b,
+                    result,
+                    ..Default::default()
+                },
+            ),
+        }
+    }
+}
+
+/// select(p, 1, 0) → extui(p)；select(p, 0, 1) → extui(xori(p, true))：结果是 i1 以外的整数标量
+struct SelectToExtUI;
+
+impl<'a> Rule<'a> for SelectToExtUI {
+    type Root = arith::Select;
+
+    fn rewrite(&self, r: &arith::Select, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if !matches!(r.result, Type::Integer { width, .. } if width != 1) {
+            return false;
+        }
+        let int = |rw: &Rewriter<'_, '_>, v| splat_of(rw, v).and_then(Scalar::int);
+        let (t, f) = (int(rw, r.true_value), int(rw, r.false_value));
+        let cond_ty = ty_of(rw, r.condition);
+        if t.is_some_and(ApInt::is_one) && f.is_some_and(ApInt::is_zero) {
+            return replace_with(
+                rw,
+                op,
+                &arith::ExtUI {
+                    input: r.condition,
+                    in_ty: cond_ty,
+                    out: r.result.clone(),
+                    ..Default::default()
+                },
+            );
+        }
+        if t.is_some_and(ApInt::is_zero) && f.is_some_and(ApInt::is_one) {
+            let one = int_constant(rw, ApInt::new(1, 1), &cond_ty, op);
+            let not = make(
+                rw,
+                op,
+                &arith::XOrI {
+                    lhs: r.condition,
+                    rhs: one,
+                    result: cond_ty.clone(),
+                    ..Default::default()
+                },
+            );
+            return replace_with(
+                rw,
+                op,
+                &arith::ExtUI {
+                    input: not,
+                    in_ty: cond_ty,
+                    out: r.result.clone(),
+                    ..Default::default()
+                },
+            );
+        }
+        false
     }
 }

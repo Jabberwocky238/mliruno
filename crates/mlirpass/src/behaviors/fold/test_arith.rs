@@ -57,6 +57,7 @@ fn setup() -> (Context, Dialects) {
     a.register_op::<arith::FPToUI>();
     a.register_op::<arith::ExtF>();
     a.register_op::<arith::TruncF>();
+    a.register_op::<arith::Bitcast>();
     let mut d = Dialects::new();
     d.add(f);
     d.add(a);
@@ -586,6 +587,31 @@ fn float_casts() {
   %3 = arith.extf %arg0 : f16 to f64
   %4 = arith.truncf %3 : f64 to f32
   return %cst_5, %cst_6, %c-2_i32, %0, %1, %cst_1, %cst_0, %2, %arg0, %4, %cst : f32, f32, i32, i8, i32, f64, f32, f16, f16, f32, f32
+}
+",
+    );
+}
+
+#[test]
+fn bitcast() {
+    check(
+        "func.func @f(%arg0: f32) -> (f32, i32, f32, i16) {
+  %c1065353216_i32 = arith.constant 1065353216 : i32
+  %cst = arith.constant -2.000000e+00 : f32
+  %cst_0 = arith.constant 1.500000e+00 : f16
+  %0 = arith.bitcast %c1065353216_i32 : i32 to f32
+  %1 = arith.bitcast %cst : f32 to i32
+  %2 = arith.bitcast %arg0 : f32 to i32
+  %3 = arith.bitcast %2 : i32 to f32
+  %4 = arith.bitcast %cst_0 : f16 to i16
+  return %0, %1, %3, %4 : f32, i32, f32, i16
+}
+",
+        "func.func @f(%arg0: f32) -> (f32, i32, f32, i16) {
+  %cst = arith.constant 1.000000e+00 : f32
+  %c-1073741824_i32 = arith.constant -1073741824 : i32
+  %c15872_i16 = arith.constant 15872 : i16
+  return %cst, %c-1073741824_i32, %arg0, %c15872_i16 : f32, i32, f32, i16
 }
 ",
     );
