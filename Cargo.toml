@@ -5,6 +5,7 @@ members = [
     "crates/moremath/macros",
     "crates/mlircontext",
     "crates/mlirformat",
+    "crates/mlirformat/macros",
     "crates/mlirpass",
     "crates/mlirtarget",
 ]
@@ -31,5 +32,6 @@ moremath = { path = "crates/moremath" }
 moremath-macros = { path = "crates/moremath/macros" }
 mlircontext = { path = "crates/mlircontext" }
 mlirformat = { path = "crates/mlirformat" }
+mlirformat-macros = { path = "crates/mlirformat/macros" }
 mlirpass = { path = "crates/mlirpass" }
 mlirtarget = { path = "crates/mlirtarget" }

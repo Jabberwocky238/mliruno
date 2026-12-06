@@ -210,6 +210,40 @@ mliruno 体系下 IR 的范围比 MLIR 大得多：机器码本身、平台特�
   `ldr`/`str`、`ldp`/`stp`、`b`、`bl`、`b.cond`、`cbz`/`cbnz`、`ret`、`br`/`blr`、`subs`/`adds`、`adrp`/`adr`。
   浮点、NEON、SVE 第二批。
 
+### 6.8 op 宏 `#[mlir::op]`（设计中）
+
+op 宏是本库的核心：**在编译期**解析格式字符串，直接生成该 op 的读写代码（类似 MLIR 的 tblgen），不在运行时解释格式。
+宏与 `#[mlir::dialect]` 放在 mlirformat 自己的宏子 crate `mlirformat-macros`，经 mlirformat 导出、只经 mlirformat 引用。
+
+三个核心部分，**不写就不实现**对应的 trait：
+
+| 参数 | 定义 | 生成 |
+|---|---|---|
+| `format = "..."` | IR 文字格式（MLIR 声明式 assembly format 语法） | `IRParse` / `IRPrint` |
+| `asmfmt = "..."` | 汇编格式 | `AsmParse` / `AsmPrint` |
+| `mc = "..."` | 机器码格式 | `MCParse` / `MCPrint` |
+
+```rust
+#[mlir::op("arith.addi",
+    format = "$lhs `,` $rhs (`overflow` `` $overflowFlags^)? attr-dict `:` type($result)",
+    traits(..), default_dialect = "..", asm_name = "..")]
+pub struct AddI {
+    #[slot(result)] pub lhs: ValueId,
+    #[slot(result)] pub rhs: ValueId,
+    #[attr(name = "overflowFlags", dialect = "arith.overflow", default = "<none>")]
+    pub overflow_flags: Option<Attribute<'static>>,
+    pub result: Type<'static>,
+}
+```
+
+- 结构体字段标记沿用旧 mliruno：`#[slot]` operand、`#[dtype]` 结果类型、`#[attr]` 属性 / property、`#[region]`、`#[successor]`；
+  结构体不带生命周期（见 6.3）。
+- 宏还生成：`Op` 的 `NAME` / `DIALECT` / `state()`、`TryFrom<&Operation>`（按字段的个数把平铺的 operand / result 分组，
+  必要时读 `operandSegmentSizes` / `resultSegmentSizes`）、`ISOLATED_FROM_ABOVE` / `DEFAULT_DIALECT`、`result_names`。
+- custom 形式与通用格式（generic）的区别**模糊掉**（用户 2026-12-06）：实现上合并，通用格式就是“没写 `format` 时的格式”；
+  仍保留 `print(.., generic)` 开关，以对齐 `mlir-opt --mlir-print-op-generic`。
+- `asmfmt` / `mc` 的字符串语法由 mlirtarget（aarch64）会话起草，用户确定。
+
 ## 7. mlirpass
 
 mlirpass 负责 **IR 变换**，包括任意形态的变换（在 6.5 所述的整个 IR 范围内，基于 `SsaCfg` 进行）。
