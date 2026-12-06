@@ -5,18 +5,13 @@ use super::*;
 /// region 只写被遮罩的那个 op（就地写在一行里），隐式的 `vector.yield` 交出它的结果。
 #[mlir::op(
     "vector.mask",
-    results(results),
     traits(HasRecursiveMemoryEffects, NoRegionArguments, SingleBlock)
 )]
 pub struct MaskOp {
-    #[slot(mask_ty)]
     pub mask: ValueId,
-    #[slot(passthru_ty)]
     pub passthru: Vec<ValueId>,
     #[region(name = "maskRegion")]
     pub mask_region: RegionId,
-    pub mask_ty: Type<'static>,
-    pub passthru_ty: Vec<Type<'static>>,
     pub results: Vec<Type<'static>>,
 }
 
@@ -42,15 +37,14 @@ impl<'a> IRParse<'a> for MaskOp {
         }
         op.attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
         p.expect(":")?;
-        op.mask_ty = p.ty()?.into_static();
+        let mask_ty = p.ty()?.into_static();
         if p.eat("->") {
             op.results = p.arrow_types()?.into_iter().map(IntoStatic::into_static).collect();
         }
-        p.typed(ssa, op.mask, op.mask_ty.clone());
+        p.typed(ssa, op.mask, mask_ty.clone());
         if let Some(&v) = op.passthru.first() {
             let Some(t) = op.results.first().cloned() else { return p.err("expects a result if passthru operand is provided") };
             p.typed(ssa, v, t.clone());
-            op.passthru_ty.push(t);
         }
         Ok(op)
     }

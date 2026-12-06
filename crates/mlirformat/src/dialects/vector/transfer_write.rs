@@ -5,25 +5,17 @@ use super::*;
 /// 写到 tensor 时结果是写后的 tensor；其余同 `vector.transfer_read`。
 #[mlir::op(
     "vector.transfer_write",
-    results(result),
     traits(AttrSizedOperandSegments, ConditionallySpeculatable)
 )]
 pub struct TransferWriteOp {
-    #[slot(value_to_store_ty, name = "valueToStore")]
+    #[name = "valueToStore"]
     pub value_to_store: ValueId,
-    #[slot(base_ty)]
     pub base: ValueId,
-    #[slot(indices_ty)]
+    #[dtype(is = index)]
     pub indices: Vec<ValueId>,
-    #[slot(mask_ty)]
     pub mask: Vec<ValueId>,
     pub permutation_map: Attribute<'static>,
     pub in_bounds: Attribute<'static>,
-    pub value_to_store_ty: Type<'static>,
-    pub base_ty: Type<'static>,
-    #[dtype(is = index)]
-    pub indices_ty: Type<'static>,
-    pub mask_ty: Vec<Type<'static>>,
     pub result: Vec<Type<'static>>,
 }
 
@@ -39,23 +31,21 @@ impl<'a> IRParse<'a> for TransferWriteOp {
         }
         op.attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
         p.expect(":")?;
-        op.value_to_store_ty = p.ty()?.into_static();
+        let value_to_store_ty = p.ty()?.into_static();
         p.expect(",")?;
-        op.base_ty = p.ty()?.into_static();
+        let base_ty = p.ty()?.into_static();
         let mask_ty;
-        (op.permutation_map, op.in_bounds, mask_ty) = super::transfer::props(p, &mut op.attrs, &op.base_ty, &op.value_to_store_ty)?;
-        op.indices_ty = Type::Index;
-        if matches!(op.base_ty.shaped(), Some(s) if s.kind == mlircontext::ShapedKind::Tensor) {
-            op.result.push(op.base_ty.clone());
+        (op.permutation_map, op.in_bounds, mask_ty) = super::transfer::props(p, &mut op.attrs, &base_ty, &value_to_store_ty)?;
+        if matches!(base_ty.shaped(), Some(s) if s.kind == mlircontext::ShapedKind::Tensor) {
+            op.result.push(base_ty.clone());
         }
-        p.typed(ssa, op.value_to_store, op.value_to_store_ty.clone());
-        p.typed(ssa, op.base, op.base_ty.clone());
+        p.typed(ssa, op.value_to_store, value_to_store_ty.clone());
+        p.typed(ssa, op.base, base_ty.clone());
         for v in &op.indices {
             p.typed(ssa, *v, Type::Index);
         }
         for v in &op.mask {
             p.typed(ssa, *v, mask_ty.clone());
-            op.mask_ty.push(mask_ty.clone());
         }
         Ok(op)
     }

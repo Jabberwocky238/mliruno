@@ -7,18 +7,13 @@ use mlircontext::{Dim, Shaped, ShapedKind, Str};
 /// 结果类型照 MLIR 的 `ShuffleOp::inferReturnTypes`：首维是 mask 的长度（至少 1），其余维同 `%v1`。
 #[mlir::op(
     "vector.shuffle",
-    results(vector),
     traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable)
 )]
 pub struct Shuffle {
-    #[slot(v1_ty)]
     pub v1: ValueId,
-    #[slot(v2_ty)]
     pub v2: ValueId,
     #[attr(dense = "i64")]
     pub mask: Attribute<'static>,
-    pub v1_ty: Type<'static>,
-    pub v2_ty: Type<'static>,
     pub vector: Type<'static>,
 }
 
@@ -45,13 +40,13 @@ impl<'a> IRParse<'a> for Shuffle {
         op.mask = Attribute::DenseArray { ty: Type::int(64), values: values.into_boxed_slice() };
         op.attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
         p.expect(":")?;
-        op.v1_ty = p.ty()?.into_static();
+        let v1_ty = p.ty()?.into_static();
         p.expect(",")?;
-        op.v2_ty = p.ty()?.into_static();
-        let Some(t) = result_type(&op.v1_ty, n) else { return p.err("expected vector type") };
+        let v2_ty = p.ty()?.into_static();
+        let Some(t) = result_type(&v1_ty, n) else { return p.err("expected vector type") };
         op.vector = t;
-        p.typed(ssa, op.v1, op.v1_ty.clone());
-        p.typed(ssa, op.v2, op.v2_ty.clone());
+        p.typed(ssa, op.v1, v1_ty.clone());
+        p.typed(ssa, op.v2, v2_ty.clone());
         Ok(op)
     }
 }

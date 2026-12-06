@@ -9,15 +9,11 @@ use mlircontext::{Extended, NamedAttr, Str};
 /// `fastmath` 为 `none` 时不写。
 #[mlir::op(
     "vector.contract",
-    results(result),
     traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable)
 )]
 pub struct ContractionOp {
-    #[slot(lhs_ty)]
     pub lhs: ValueId,
-    #[slot(rhs_ty)]
     pub rhs: ValueId,
-    #[slot(acc_ty)]
     pub acc: ValueId,
     pub indexing_maps: Attribute<'static>,
     pub iterator_types: Attribute<'static>,
@@ -25,9 +21,6 @@ pub struct ContractionOp {
     pub kind: Option<Attribute<'static>>,
     #[attr(dialect = "arith.fastmath", default = "<none>")]
     pub fastmath: Option<Attribute<'static>>,
-    pub lhs_ty: Type<'static>,
-    pub rhs_ty: Type<'static>,
-    pub acc_ty: Type<'static>,
     pub result: Type<'static>,
 }
 
@@ -79,13 +72,11 @@ impl<'a> IRParse<'a> for ContractionOp {
         // MLIR 读一列类型，取前两个
         let types = p.types()?;
         let [lhs_ty, rhs_ty, ..] = &types[..] else { return p.err("expected `,`") };
-        (op.lhs_ty, op.rhs_ty) = (lhs_ty.clone().into_static(), rhs_ty.clone().into_static());
         p.expect_lit("into")?;
         op.result = p.ty()?.into_static();
-        op.acc_ty = op.result.clone();
-        p.typed(ssa, op.lhs, op.lhs_ty.clone());
-        p.typed(ssa, op.rhs, op.rhs_ty.clone());
-        p.typed(ssa, op.acc, op.acc_ty.clone());
+        p.typed(ssa, op.lhs, lhs_ty.clone());
+        p.typed(ssa, op.rhs, rhs_ty.clone());
+        p.typed(ssa, op.acc, op.result.clone());
         Ok(op)
     }
 }

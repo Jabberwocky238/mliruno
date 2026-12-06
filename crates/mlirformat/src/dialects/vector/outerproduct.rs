@@ -8,21 +8,14 @@ use mlircontext::{NamedAttr, Shaped, ShapedKind, Str};
 /// 结果是 `lhs` 首维 × `rhs` 首维（`rhs` 是标量时只有一维）。
 #[mlir::op(
     "vector.outerproduct",
-    results(result),
     traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable)
 )]
 pub struct OuterProductOp {
-    #[slot(lhs_ty)]
     pub lhs: ValueId,
-    #[slot(rhs_ty)]
     pub rhs: ValueId,
-    #[slot(acc_ty)]
     pub acc: Vec<ValueId>,
     #[attr(dialect = "vector.kind", default = "<add>")]
     pub kind: Option<Attribute<'static>>,
-    pub lhs_ty: Type<'static>,
-    pub rhs_ty: Type<'static>,
-    pub acc_ty: Vec<Type<'static>>,
     pub result: Type<'static>,
 }
 
@@ -54,16 +47,15 @@ impl<'a> IRParse<'a> for OuterProductOp {
             op.kind = Some(Attribute::dialect_with("vector.kind", "add"));
         }
         p.expect(":")?;
-        op.lhs_ty = p.ty()?.into_static();
+        let lhs_ty = p.ty()?.into_static();
         p.expect(",")?;
-        op.rhs_ty = p.ty()?.into_static();
-        let Some(t) = result_type(&op.lhs_ty, &op.rhs_ty) else { return p.err("expected vector type for operand #1") };
+        let rhs_ty = p.ty()?.into_static();
+        let Some(t) = result_type(&lhs_ty, &rhs_ty) else { return p.err("expected vector type for operand #1") };
         op.result = t;
-        p.typed(ssa, op.lhs, op.lhs_ty.clone());
-        p.typed(ssa, op.rhs, op.rhs_ty.clone());
+        p.typed(ssa, op.lhs, lhs_ty.clone());
+        p.typed(ssa, op.rhs, rhs_ty.clone());
         for v in &op.acc {
             p.typed(ssa, *v, op.result.clone());
-            op.acc_ty.push(op.result.clone());
         }
         Ok(op)
     }

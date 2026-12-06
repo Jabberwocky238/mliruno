@@ -6,7 +6,5 @@ use super::*;
     traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator, NoMemoryEffect, ReturnLike)
 )]
 pub struct YieldOp {
-    #[slot(operands_ty)]
     pub operands: Vec<ValueId>,
-    pub operands_ty: Vec<Type<'static>>,
 }

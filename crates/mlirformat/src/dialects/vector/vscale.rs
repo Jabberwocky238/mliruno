@@ -4,7 +4,6 @@ use super::*;
     "vector.vscale",
     asm_name = "vscale",
     format = "attr-dict",
-    results(res),
     traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable)
 )]
 pub struct VectorScaleOp {
