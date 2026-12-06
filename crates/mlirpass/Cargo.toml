@@ -1,6 +1,6 @@
 [package]
 name = "mlirpass"
-version = "0.18.0"
+version = "0.19.0"
 edition = "2024"
 description = "mliruno IR 变换：Pass / PassManager，按 op 嵌套原生并行"
 license = "MIT"
