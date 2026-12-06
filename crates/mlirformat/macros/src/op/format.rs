@@ -18,7 +18,7 @@ pub enum Elem {
     TypeOf(String, bool),
     /// `type($a, $b)`：几个分组的类型合成一个列表
     TypeList(Vec<String>),
-    /// `functional-type($a, $b)`
+    /// `functional-type($a, $b)`；一边写 `operands` / `results` 时为全部 operand / 结果（读入时展开成字段名）
     FnType(Vec<String>, Vec<String>),
     /// `attr-dict`（假）/ `attr-dict-with-keyword`（真）
     AttrDict(bool),
@@ -160,6 +160,14 @@ fn side(mut s: &str, end: char) -> Result<(Vec<String>, &str), String> {
     if s.trim_start().starts_with(end) {
         return Ok((names, s.trim_start()));
     }
+    // `operands` / `results`：整个 op 的全部 operand / 结果，留到 `expand` 按字段展开
+    for kw in ["operands", "results"] {
+        if let Some(tail) = s.trim_start().strip_prefix(kw)
+            && tail.trim_start().starts_with(end)
+        {
+            return Ok((vec![kw.to_string()], tail.trim_start()));
+        }
+    }
     loop {
         let (n, tail) = var(s)?;
         names.push(n);
@@ -296,9 +304,33 @@ use syn::{Error, LitStr};
 use super::{spec, spec_with, Arity, Field, Infer, Role, Schema};
 
 /// 生成 `IRParse` 与 `IRPrint`
+/// `functional-type(operands, results)`：`operands` / `results` 换成全部 operand / 结果字段（声明次序）
+fn whole(elems: &mut [Elem], s: &Schema) {
+    let all = |side: &mut Vec<String>, kw: &str, pick: fn(&Role) -> bool| {
+        if side.len() == 1 && side[0] == kw {
+            *side = s.fields.iter().filter(|f| pick(&f.role)).map(|f| f.name.clone()).collect();
+        }
+    };
+    for e in elems {
+        match e {
+            Elem::FnType(ins, outs) => {
+                all(ins, "operands", |r| matches!(r, Role::Operand { .. }));
+                all(outs, "results", |r| matches!(r, Role::Result { .. }));
+            }
+            Elem::Group { elems, .. } => whole(elems, s),
+            Elem::Either { then, other, .. } => {
+                whole(then, s);
+                whole(other, s);
+            }
+            _ => {}
+        }
+    }
+}
+
 pub fn expand(s: &Schema, lit: &LitStr) -> syn::Result<TokenStream> {
     let err = |m: String| Error::new(lit.span(), format!("{}: {m}", s.op));
-    let elems = parse(&lit.value()).map_err(err)?;
+    let mut elems = parse(&lit.value()).map_err(err)?;
+    whole(&mut elems, s);
     for n in names(&elems) {
         if s.field(&n).is_none() {
             return Err(err(format!("format 中的 `${n}` 不是字段")));
@@ -1182,10 +1214,10 @@ mod tests {
         assert_eq!(parse("type( $a ,$b , $c )").unwrap(), vec![Elem::TypeList(vec!["a".into(), "b".into(), "c".into()])]);
         assert_eq!(parse("qualified(type($a))").unwrap(), vec![Elem::TypeOf("a".into(), true)]);
         assert_eq!(parse("qualified($a)").unwrap(), vec![Elem::QVar("a".into())]);
-        assert_eq!(parse("functional-type(operands, results)").is_err(), true);
         assert_eq!(parse("functional-type($a, $b)").unwrap(), vec![Elem::FnType(vec!["a".into()], vec!["b".into()])]);
         // 一边可以是空的
         assert_eq!(parse("functional-type(, $b)").unwrap(), vec![Elem::FnType(vec![], vec!["b".into()])]);
+        assert_eq!(parse("functional-type(operands, results)").unwrap(), vec![Elem::FnType(vec!["operands".into()], vec!["results".into()])]);
     }
 
     #[test]

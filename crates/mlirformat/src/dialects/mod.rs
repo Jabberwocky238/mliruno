@@ -2,6 +2,7 @@
 
 pub mod aarch64;
 pub mod arith;
+pub mod bufferization;
 pub mod builtin;
 pub mod scf;
 pub mod cf;
@@ -14,6 +15,7 @@ pub mod index;
 pub mod linalg;
 pub mod math;
 pub mod memref;
+pub mod riscv;
 pub mod tensor;
 pub mod ub;
 pub mod vector;

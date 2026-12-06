@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use mlircontext::Context;
-use mlirformat::dialects::{arith, builtin, cf, complex, func, gpu, index, linalg, llvm, math, memref, scf, sparse_tensor, tensor, ub, vector};
+use mlirformat::dialects::{arith, bufferization, builtin, cf, complex, func, gpu, index, linalg, llvm, math, memref, scf, sparse_tensor, tensor, ub, vector};
 use mlirformat::{Dialect, Dialects};
 
 const STACK: usize = 64 << 20;
@@ -449,7 +449,16 @@ fn registered() -> (Dialects, Vec<&'static str>) {
     ix.register_op::<index::SizeOfOp>();
     ix.register_op::<index::SubOp>();
     ix.register_op::<index::XOrOp>();
+    let mut bz = bufferization::BufferizationDialect::default();
+    bz.register_op::<bufferization::AllocTensorOp>();
+    bz.register_op::<bufferization::CloneOp>();
+    bz.register_op::<bufferization::DeallocOp>();
+    bz.register_op::<bufferization::DeallocTensorOp>();
+    bz.register_op::<bufferization::MaterializeInDestinationOp>();
+    bz.register_op::<bufferization::ToBufferOp>();
+    bz.register_op::<bufferization::ToTensorOp>();
     let mut d = Dialects::new();
+    d.add(bz);
     d.add(ix);
     d.add(u);
     d.add(cx);
@@ -467,7 +476,7 @@ fn registered() -> (Dialects, Vec<&'static str>) {
     // 只带别名规则（op 尚未搬入）
     d.add(sparse_tensor::SparseTensorDialect::default());
     d.add(llvm::LlvmDialect::default());
-    (d, vec!["builtin", "func", "arith", "cf", "complex", "gpu", "index", "linalg", "math", "memref", "scf", "tensor", "ub", "vector"])
+    (d, vec!["bufferization", "builtin", "func", "arith", "cf", "complex", "gpu", "index", "linalg", "math", "memref", "scf", "tensor", "ub", "vector"])
 }
 
 fn dir(kind: &str) -> PathBuf {
