@@ -151,6 +151,13 @@ impl<'a> Operation<'a> {
         Some(a.value.clone().unwrap_or(Attribute::Unit))
     }
 
+    /// 同 [`prop_or_attr`](Self::prop_or_attr)，但借用不克隆；unit 属性得 `unit`（调用方给一个 `Attribute::Unit`）
+    #[inline]
+    pub fn prop_or_attr_ref<'s>(&'s self, name: &str, unit: &'s Attribute<'a>) -> Option<&'s Attribute<'a>> {
+        let a = self.prop(name).or_else(|| self.attr(name))?;
+        Some(a.value.as_ref().unwrap_or(unit))
+    }
+
     /// 把 `n` 个值按各组个数（0：恰一个；1：零或一个；2：任意个）分成区间；多于一个可变组时按 `segments`
     /// （`operandSegmentSizes` 等）分；没有 `segments` 而可变组都是任意个时，各组平分剩下的值
     /// （MLIR 的 `SameVariadicOperandSize` / `SameVariadicResultSize`，如 `memref.extract_strided_metadata`）。

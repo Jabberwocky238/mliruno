@@ -21,6 +21,8 @@ pub struct PropSpec {
     pub dialect: Option<&'static str>,
     /// 缺省值：方言属性写 `<..>` 部分（枚举可只写关键字），整数写数字
     pub default: Option<&'static str>,
+    /// 方言属性缺省值的完整 `<..>` 体（宏按 `dialect` 与 `default` 预先拼好）
+    pub default_body: Option<&'static str>,
     /// 枚举 / 整数属性在通用格式里的整数类型（`i32`、`i64`）
     pub int: Option<&'static str>,
     /// 符号名：custom 形式写 `@name`，通用格式里是字符串
@@ -29,6 +31,15 @@ pub struct PropSpec {
     pub bare: bool,
     /// 整数数组属性（`dense = "i64"`）：custom 形式写 `[1, 0]`，通用格式是 `array<i64: 1, 0>`
     pub dense: Option<&'static str>,
+}
+
+/// 方言属性缺省值的 `<..>` 体：宏在编译期按同样规则拼好放进 `default_body`，这里只给手写的 `PropSpec` 兜底
+fn dialect_body(ns: &str, d: &str) -> String {
+    match ns.split_once('<') {
+        Some((_, mnemonic)) => format!("<{mnemonic} {d}>"),
+        None if d.starts_with('<') => String::from(d),
+        None => format!("<{d}>"),
+    }
 }
 
 impl PropSpec {
@@ -40,14 +51,15 @@ impl PropSpec {
             return crate::text::parse_attr(d).ok();
         }
         Some(match self.dialect {
-            // 方言枚举属性：`#gpu<mat_transpose_mode NON_TRANSPOSE>`
-            Some(ns) if let Some((name, mnemonic)) = ns.split_once('<') => {
-                Attribute::Extended { ext: Box::new(Extended { name: Str::from(name), body: Some(Str::from(format!("<{mnemonic} {d}>"))), params: Vec::new() }), ty: None }
-            }
-            // `<none>`（`#arith.fastmath<none>`），或枚举的关键字 `PROPAGATE`（`#tosa.nan_mode<PROPAGATE>`）
+            // 方言枚举属性 `#gpu<mat_transpose_mode NON_TRANSPOSE>`（名字取 `<` 之前），`<none>`（`#arith.fastmath<none>`），
+            // 或枚举的关键字 `PROPAGATE`（`#tosa.nan_mode<PROPAGATE>`）：体由宏预先拼好
             Some(ns) => {
-                let body = if d.starts_with('<') { Str::from(d) } else { Str::from(format!("<{d}>")) };
-                Attribute::Extended { ext: Box::new(Extended { name: Str::from(ns), body: Some(body), params: Vec::new() }), ty: None }
+                let name = ns.split_once('<').map_or(ns, |(n, _)| n);
+                let body = match self.default_body {
+                    Some(b) => Str::from(b),
+                    None => Str::from(dialect_body(ns, d)),
+                };
+                Attribute::Extended { ext: Box::new(Extended { name: Str::from(name), body: Some(body), params: Vec::new() }), ty: None }
             }
             None => Attribute::Int { lit: Str::from(d), ty: self.int_type() },
         })

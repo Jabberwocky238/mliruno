@@ -144,6 +144,9 @@ pub struct Field {
     pub arity: Arity,
     /// 寄存器类型的结果（字段类型不是 `Type`，经 `mlirformat::Reg` 与 `Type` 互转）
     pub reg: bool,
+    /// 条件隐式寄存器 operand（`#[dtype(reg = R, when = f)]`，字段为 `Option<ValueId>`）：字段 `f` 的
+    /// `mlirformat::ImpliesReg` 为真时才有，读汇编 / 机器码时接上寄存器 `R` 的当前值；不出现在 asmfmt / mcfmt 里
+    pub when: Option<Ident>,
 }
 
 /// op 的全部静态信息，交给各段格式的生成器
@@ -192,8 +195,17 @@ pub fn spec_with(f: &Field, bare: bool) -> TokenStream {
         Some(s) => quote!(::core::option::Option::Some(#s)),
         None => quote!(::core::option::Option::None),
     };
-    let (d, df, i, de) = (opt(dialect), opt(default), opt(int), opt(dense));
-    quote!(::mlirformat::PropSpec { name: #name, dialect: #d, default: #df, int: #i, symbol: #symbol, bare: #bare, dense: #de })
+    // 方言属性缺省值的 `<..>` 体在编译期拼好，`default_attr` 直接借用、不再 format!
+    let body = match (dialect, default) {
+        (Some(ns), Some(d)) if !d.starts_with('#') => Some(match ns.split_once('<') {
+            Some((_, mnemonic)) => format!("<{mnemonic} {d}>"),
+            None if d.starts_with('<') => d.clone(),
+            None => format!("<{d}>"),
+        }),
+        _ => None,
+    };
+    let (d, df, i, de, db) = (opt(dialect), opt(default), opt(int), opt(dense), opt(&body));
+    quote!(::mlirformat::PropSpec { name: #name, dialect: #d, default: #df, default_body: #db, int: #i, symbol: #symbol, bare: #bare, dense: #de })
 }
 
 fn last_segment(ty: &Type) -> Option<String> {
@@ -256,6 +268,7 @@ fn field_of(f: &syn::Field, results: &[Ident], fixed: &mut Vec<(Ident, Infer)>) 
         let (mut infer, mut pname, mut dialect, mut default, mut int, mut symbol, mut dense) = (None, None, None, None, None, false, None);
         // `#[dtype(reg = Gpr)]`：寄存器 operand，寄存器类型
         let mut reg_class: Option<Ident> = None;
+        let mut when: Option<Ident> = None;
         if !matches!(a.meta, Meta::Path(_)) {
             a.parse_nested_meta(|m| {
                 let key = m.path.get_ident().map(Ident::to_string).unwrap_or_default();
@@ -263,6 +276,7 @@ fn field_of(f: &syn::Field, results: &[Ident], fixed: &mut Vec<(Ident, Infer)>) 
                 match (marker, key.as_str()) {
                     (_, "name") => pname = Some(value(&m)?),
                     ("dtype", "reg") => reg_class = Some(m.value()?.parse()?),
+                    ("dtype", "when") => when = Some(m.value()?.parse()?),
                     ("dtype", "is") => {
                         let v = m.value()?;
                         let t = if v.peek(LitStr) { v.parse::<LitStr>()?.value() } else { v.parse::<Ident>()?.to_string() };
@@ -307,10 +321,21 @@ fn field_of(f: &syn::Field, results: &[Ident], fixed: &mut Vec<(Ident, Infer)>) 
             if infer.is_some() {
                 return Err(Error::new_spanned(a, "寄存器 operand 的类型就是寄存器类型，不再带别的规则"));
             }
-            if role.replace(Role::Operand { var: Some(cls) }).is_some() {
+            let optional = arity_of(&f.ty).0 == Arity::Optional;
+            if optional != when.is_some() {
+                return Err(Error::new_spanned(a, "寄存器 operand 为 `Option<ValueId>` 时须带 `when = 字段`（条件隐式 operand），反之亦然"));
+            }
+            let r = Role::Operand { var: Some(cls) };
+            if role.replace(r.clone()).is_some() {
                 return Err(Error::new_spanned(a, "一个字段只能有一个角色"));
             }
+            if when.is_some() {
+                return Ok(Field { ident, name, ty: f.ty.clone(), role: r, arity: Arity::Optional, reg: false, when });
+            }
             continue;
+        }
+        if when.is_some() {
+            return Err(Error::new_spanned(a, "`when` 只用于寄存器 operand（`#[dtype(reg = .., when = ..)]`）"));
         }
         let r = match marker {
             "dtype" => Role::Result { infer },
@@ -329,14 +354,14 @@ fn field_of(f: &syn::Field, results: &[Ident], fixed: &mut Vec<(Ident, Infer)>) 
             if arity_of(&f.ty).0 != Arity::One {
                 return Err(Error::new_spanned(&ident, "寄存器 operand 只能是单个"));
             }
-            return Ok(Field { ident, name, ty: f.ty.clone(), role: Role::Operand { var: Some(cls.clone()) }, arity: Arity::One, reg: false });
+            return Ok(Field { ident, name, ty: f.ty.clone(), role: Role::Operand { var: Some(cls.clone()) }, arity: Arity::One, reg: false, when: None });
         }
         if let Some(Role::Result { infer: Some(rule) }) = &role {
             fixed.push((ident.clone(), rule.clone()));
         } else if role.is_some() {
             return Err(Error::new_spanned(&ident, "operand 只能带 #[dtype(..)]"));
         }
-        return Ok(Field { ident, name, ty: f.ty.clone(), role: Role::Operand { var: None }, arity, reg: false });
+        return Ok(Field { ident, name, ty: f.ty.clone(), role: Role::Operand { var: None }, arity, reg: false, when: None });
     }
     // 结果：`Type` 字段（没有 `#[attr]`）与带 `#[dtype]` 的寄存器类型字段（`results` 由 expand 算好）
     let role = match role {
@@ -355,7 +380,7 @@ fn field_of(f: &syn::Field, results: &[Ident], fixed: &mut Vec<(Ident, Infer)>) 
     if reg && arity != Arity::One {
         return Err(Error::new_spanned(&ident, "寄存器类型的结果只能是单个"));
     }
-    Ok(Field { ident, name, ty: f.ty.clone(), role, arity, reg })
+    Ok(Field { ident, name, ty: f.ty.clone(), role, arity, reg, when: None })
 }
 
 /// 按 traits 把 operand 与结果分成“类型相同”的组（MLIR 的 `SameOperandsAndResultType`、`SameTypeOperands`、
@@ -431,7 +456,7 @@ fn type_groups(args: &Args, fields: &mut Vec<Field>, fixed: &mut Vec<(Ident, Inf
                     Arity::Optional => syn::parse_quote!(::core::option::Option<::mlircontext::Type<'static>>),
                     Arity::Variadic => syn::parse_quote!(::std::vec::Vec<::mlircontext::Type<'static>>),
                 };
-                fields.push(Field { ident: var.clone(), name: var.to_string(), ty, role: Role::TypeVar, arity, reg: false });
+                fields.push(Field { ident: var.clone(), name: var.to_string(), ty, role: Role::TypeVar, arity, reg: false, when: None });
                 var
             }
         };
@@ -587,7 +612,7 @@ fn try_from(s: &Schema) -> syn::Result<TokenStream> {
             let (id, ty, sp) = (&f.ident, &f.ty, spec(f));
             let Role::Prop { name, .. } = &f.role else { unreachable!() };
             prop_names.push(name.clone());
-            quote!(#id: <#ty as ::mlirformat::PropValue>::from_attr(op.prop_or_attr(#name).as_ref(), &#sp)?)
+            quote!(#id: <#ty as ::mlirformat::PropValue>::from_attr(op.prop_or_attr_ref(#name, &__unit), &#sp)?)
         })
         .collect();
     Ok(quote! {
@@ -598,6 +623,8 @@ fn try_from(s: &Schema) -> syn::Result<TokenStream> {
                 if &**op.name() != #op {
                     return ::core::result::Result::Err(());
                 }
+                // unit 属性借用它，不必逐个克隆属性
+                let __unit = ::mlircontext::Attribute::Unit;
                 #op_setup
                 #res_setup
                 #reg_setup
