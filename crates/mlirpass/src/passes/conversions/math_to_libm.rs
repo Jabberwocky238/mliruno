@@ -1,7 +1,9 @@
 //! `MathToLibm`：math op → libm 调用（对应 MLIR 的 `-convert-math-to-libm`）。
 //!
-//! 标量 `f32` / `f64` 的 math op 换成 `func.call @<名字>`（`f32` 用带 `f` 后缀的名字，如 `sinf`），模块里补上
-//! `func.func private` 声明（已有同名符号则不补）。向量与其他浮点类型不转（留下报错）。
+//! 同 MLIR `populateMathToLibmConversionPatterns`：标量 `f32` / `f64` 的 math op 换成 `func.call @<名字>`（`f32` 用带
+//! `f` 后缀的名字，如 `sinf`），模块里补上带 `llvm.readnone` 的 `func.func private` 声明（已有同名符号则不补）；
+//! `f16` / `bf16` 先 `arith.extf` 到 `f32` 调用再 `arith.truncf` 回去；向量逐元素 `vector.extract` 后调用再
+//! `vector.insert` 进全 0 的向量。跑完还剩 math op 就报错（同 MLIR：math 方言整个非法）。
 //!
 //! 任务拆分：每个函数一个任务，经 `exec` 并行（[`Split::run_with`]）；各任务交回自己用到的 libm 函数，
 //! 外层合并后统一往模块里加声明——任务之间不共享可变状态，不用锁。
@@ -10,8 +12,8 @@ use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, FloatKind, FunctionType, OpId, Str, Type};
-use mlirformat::dialects::func;
+use mlircontext::{Attribute, Dim, FloatKind, FunctionType, IntoStatic, NamedAttr, OpId, ShapedKind, Str, Type, ValueId};
+use mlirformat::dialects::{arith, func, vector};
 use mlirformat::{At, Exec, SsaCfg};
 
 use super::{Build, Split};
@@ -39,7 +41,6 @@ const TABLE: &[(&str, &str)] = &[
     ("math.atanh", "atanh"),
     ("math.cbrt", "cbrt"),
     ("math.ceil", "ceil"),
-    ("math.copysign", "copysign"),
     ("math.cos", "cos"),
     ("math.cosh", "cosh"),
     ("math.erf", "erf"),
@@ -56,6 +57,7 @@ const TABLE: &[(&str, &str)] = &[
     ("math.powf", "pow"),
     ("math.round", "round"),
     ("math.roundeven", "roundeven"),
+    ("math.rsqrt", "rsqrt"),
     ("math.sin", "sin"),
     ("math.sinh", "sinh"),
     ("math.sqrt", "sqrt"),
@@ -82,8 +84,8 @@ impl Pass for MathToLibm {
             Ok(need)
         })?;
         Self::declare(cx, ssa, op, needed);
-        if let Some(o) = Split::ops_within(ssa, op, &[]).into_iter().find(|&o| TABLE.iter().any(|(n, _)| ssa.name(o) == *n)) {
-            return Err(PassError::new(name, alloc::format!("`{}` 没能转换（只转标量 f32 / f64）", ssa.name(o))));
+        if let Some(o) = Split::ops_within(ssa, op, &[]).into_iter().find(|&o| ssa.name(o).starts_with("math.")) {
+            return Err(PassError::new(name, alloc::format!("`{}` 没能转换", ssa.name(o))));
         }
         Ok(())
     }
@@ -99,27 +101,45 @@ impl MathToLibm {
             let Some(&(_, base)) = TABLE.iter().find(|(n, _)| b.ssa.name(o) == *n) else { continue };
             let [res] = b.ssa.results(o) else { continue };
             let ty = b.ty(*res);
-            let name = match ty {
-                Type::Float(FloatKind::F64) => String::from(base),
-                Type::Float(FloatKind::F32) => alloc::format!("{base}f"),
-                _ => continue,
-            };
             let operands = b.ssa.operands(o).to_vec();
             if operands.iter().any(|&v| *b.ssa.value_type(v) != ty) {
                 continue;
             }
-            let call = b.op(
-                &func::Call {
-                    callee: Attribute::SymbolRef(alloc::vec![Str::from(name.clone())]),
-                    operands: operands.clone(),
-                    results: alloc::vec![ty.clone()],
-                    ..Default::default()
+            let at = At::Before(o);
+            let v = match &ty {
+                // VecOpToScalarOp：逐元素拆开
+                Type::Shaped(sh) if sh.kind == ShapedKind::Vector => {
+                    let Some(shape) = sh.shape.as_ref().and_then(|d| d.iter().map(|x| if let Dim::Static(n) = x { Some(*n) } else { None }).collect::<Option<Vec<i64>>>()) else { continue };
+                    let elem = (*sh.elem).clone().into_static();
+                    if !matches!(elem, Type::Float(FloatKind::F16 | FloatKind::BF16 | FloatKind::F32 | FloatKind::F64)) {
+                        continue;
+                    }
+                    let zero = Attribute::Builtin { name: Str::from("dense"), body: Str::from("<0.000000e+00>"), ty: Some(ty.clone()) };
+                    let mut acc = b.value(&arith::Constant { value: zero, result: ty.clone(), ..Default::default() }, at);
+                    let n: i64 = shape.iter().product();
+                    for lin in 0..n {
+                        let mut pos = alloc::vec![0i64; shape.len()];
+                        let mut r = lin;
+                        for d in (0..shape.len()).rev() {
+                            pos[d] = r % shape[d];
+                            r /= shape[d];
+                        }
+                        let static_position = Attribute::DenseArray { ty: Type::int(64), values: pos.iter().map(|p| Str::from(alloc::format!("{p}"))).collect() };
+                        let scalars: Vec<ValueId> = operands
+                            .iter()
+                            .map(|&v| b.value(&vector::ExtractOp { source: v, static_position: static_position.clone(), result: elem.clone(), ..Default::default() }, at))
+                            .collect();
+                        let Some(x) = scalar(&mut b, base, &elem, &scalars, at, &mut need) else { break };
+                        acc = b.value(&vector::InsertOp { value_to_store: x, dest: acc, static_position, result: ty.clone(), ..Default::default() }, at);
+                    }
+                    acc
+                }
+                _ => match scalar(&mut b, base, &ty, &operands, at, &mut need) {
+                    Some(v) => v,
+                    None => continue,
                 },
-                At::Before(o),
-            );
-            let v = b.ssa.result(call, 0);
+            };
             b.ssa.replace_op(o, &[v]);
-            need.insert(name, FunctionType { inputs: alloc::vec![ty.clone(); operands.len()], results: alloc::vec![ty] });
         }
         need
     }
@@ -139,10 +159,40 @@ impl MathToLibm {
                     sym_name: name,
                     function_type: Type::Function(alloc::boxed::Box::new(sig)),
                     sym_visibility: Some(String::from("private")),
+                    attrs: alloc::vec![NamedAttr { name: Str::from("llvm.readnone"), value: Some(Attribute::Unit) }],
                     ..Default::default()
                 },
                 At::Start(top),
             );
         }
     }
+}
+
+/// 标量调用（ScalarOpToLibmCall）；`f16` / `bf16` 先提升到 `f32`（PromoteOpToF32）；其他类型为 `None`
+fn scalar(b: &mut Build<'_, '_>, base: &str, ty: &Type<'static>, operands: &[ValueId], at: At, need: &mut Needed) -> Option<ValueId> {
+    match ty {
+        Type::Float(FloatKind::F64) => Some(call(b, String::from(base), ty, operands, at, need)),
+        Type::Float(FloatKind::F32) => Some(call(b, alloc::format!("{base}f"), ty, operands, at, need)),
+        Type::Float(FloatKind::F16 | FloatKind::BF16) => {
+            let f32 = Type::Float(FloatKind::F32);
+            let ext: Vec<ValueId> = operands.iter().map(|&v| b.value(&arith::ExtF { input: v, out: f32.clone(), ..Default::default() }, at)).collect();
+            let r = call(b, alloc::format!("{base}f"), &f32, &ext, at, need);
+            Some(b.value(&arith::TruncF { input: r, out: ty.clone(), ..Default::default() }, at))
+        }
+        _ => None,
+    }
+}
+
+fn call(b: &mut Build<'_, '_>, name: String, ty: &Type<'static>, operands: &[ValueId], at: At, need: &mut Needed) -> ValueId {
+    let c = b.op(
+        &func::Call {
+            callee: Attribute::SymbolRef(alloc::vec![Str::from(name.clone())]),
+            operands: operands.to_vec(),
+            results: alloc::vec![ty.clone()],
+            ..Default::default()
+        },
+        at,
+    );
+    need.insert(name, FunctionType { inputs: alloc::vec![ty.clone(); operands.len()], results: alloc::vec![ty.clone()] });
+    b.ssa.result(c, 0)
 }

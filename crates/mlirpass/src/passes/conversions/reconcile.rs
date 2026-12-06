@@ -1,20 +1,22 @@
 //! `ReconcileUnrealizedCasts`：消掉转换留下的 `builtin.unrealized_conversion_cast`（对应 MLIR 的
-//! `-reconcile-unrealized-casts`）。
+//! `-reconcile-unrealized-casts`，算法同 `reconcileUnrealizedCasts`）。
 //!
-//! 反复做到不再变化：没人用的转换删掉；`B = cast(A)` 后紧跟 `A' = cast(B)` 且 `A'` 的类型与 `A` 相同时，`A'` 的使用
-//! 改用 `A`。最后还剩转换（两边的类型确实不同）就报错：说明有转换没做完。
+//! 1. 每个转换沿着它的输入往回走转换链（上一个转换的输出正好是这一个的输入），走到某个转换的输入类型与它的结果
+//!    类型相同时，它的使用改用那些输入；
+//! 2. 有非转换使用者的转换是活的，活转换的输入转换也是活的；
+//! 3. 其余转换全部删掉。活的留下（同 MLIR：这里不报错，留给之后的翻译）。
+//!
+//! 任务拆分：隔离的子 op（函数）各自一个任务，经 `exec` 并行（[`Split`]）。
 
-use alloc::string::ToString;
 use alloc::vec::Vec;
 
-use mlircontext::OpId;
-use mlirformat::dialects::builtin::UnrealizedConversionCast;
+use mlircontext::{OpId, Type};
 use mlirformat::{Exec, SsaCfg};
 
 use super::Split;
 use crate::{Pass, PassCx, PassError};
 
-/// 消掉成对的 `builtin.unrealized_conversion_cast`
+/// 消掉 `builtin.unrealized_conversion_cast`
 #[derive(Debug, Default, Clone, Copy)]
 pub struct ReconcileUnrealizedCasts;
 
@@ -33,60 +35,77 @@ impl Pass for ReconcileUnrealizedCasts {
 
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
         let name = self.name();
-        Split::run(name, cx, ssa, op, exec, &|ssa: &mut SsaCfg<'a>, root: OpId, skip: &[OpId]| Self::work(name, ssa, root, skip))
+        Split::run(name, cx, ssa, op, exec, &|ssa: &mut SsaCfg<'a>, root: OpId, skip: &[OpId]| {
+            Self::work(ssa, root, skip);
+            Ok(())
+        })
     }
 }
 
 impl ReconcileUnrealizedCasts {
-    /// 一个任务：`root` 内部（`skip` 的内部除外）的转换反复消到不再变化，还剩就报错
-    fn work(pass: &str, ssa: &mut SsaCfg<'_>, root: OpId, skip: &[OpId]) -> Result<(), PassError> {
-        let mut changed = true;
-        while changed {
-            changed = false;
-            let casts: Vec<OpId> = Split::ops_within(ssa, root, skip).into_iter().filter(|&o| ssa.name(o) == NAME).collect();
-            for c in casts {
-                if !ssa.contains(c) {
+    /// 一个任务：`root` 内部（`skip` 的内部除外）的转换
+    fn work(ssa: &mut SsaCfg<'_>, root: OpId, skip: &[OpId]) {
+        let casts: Vec<OpId> = Split::ops_within(ssa, root, skip).into_iter().filter(|&o| ssa.name(o) == NAME).collect();
+        let is_cast = |ssa: &SsaCfg<'_>, o: OpId| ssa.contains(o) && ssa.name(o) == NAME;
+        // 1. 沿转换链找类型对得上的输入
+        for &c in casts.iter().rev() {
+            let results: Vec<Type<'static>> = ssa.results(c).iter().map(|&v| mlircontext::IntoStatic::into_static(ssa.value_type(v).clone())).collect();
+            let mut next = Some(c);
+            while let Some(n) = next {
+                let inputs = ssa.operands(n).to_vec();
+                if inputs.len() == results.len() && inputs.iter().zip(&results).all(|(&v, t)| ssa.value_type(v) == t) {
+                    if inputs.iter().any(|&v| ssa.defining_op(v) == Some(c)) {
+                        break;
+                    }
+                    for (r, v) in ssa.results(c).to_vec().into_iter().zip(inputs) {
+                        ssa.replace_all_uses(r, v);
+                    }
+                    break;
+                }
+                // 上一个转换：它的输出正好是这一个的输入
+                next = inputs.first().and_then(|&v| ssa.defining_op(v)).filter(|&d| is_cast(ssa, d) && ssa.results(d) == &inputs[..]);
+            }
+        }
+        // 2. 标活
+        let mut live: Vec<OpId> = Vec::new();
+        for &c in &casts {
+            if live.contains(&c) {
+                continue;
+            }
+            let has_other_user = ssa.results(c).iter().any(|&r| ssa.uses(r).iter().any(|u| !is_cast(ssa, u.op)));
+            if !has_other_user {
+                continue;
+            }
+            let mut stack = alloc::vec![c];
+            while let Some(o) = stack.pop() {
+                if live.contains(&o) {
                     continue;
                 }
-                changed |= Self::fold_users(ssa, c);
-                if ssa.results(c).iter().all(|&r| !ssa.has_uses(r)) {
-                    ssa.erase(c);
-                    changed = true;
+                live.push(o);
+                for &v in ssa.operands(o) {
+                    if let Some(d) = ssa.defining_op(v)
+                        && is_cast(ssa, d)
+                    {
+                        stack.push(d);
+                    }
                 }
             }
         }
-        if let Some(c) = Split::ops_within(ssa, root, skip).into_iter().find(|&o| ssa.name(o) == NAME) {
-            let cast = ssa.get::<UnrealizedConversionCast>(c);
-            let what = cast.map_or_else(alloc::string::String::new, |c| {
-                let from: Vec<_> = c.inputs.iter().map(|&v| ssa.value_type(v).to_string()).collect();
-                let to: Vec<_> = c.outputs.iter().map(alloc::string::ToString::to_string).collect();
-                alloc::format!("（{} → {}）", from.join(", "), to.join(", "))
+        // 3. 其余删掉（先删没有使用的，直到删完）
+        let mut dead: Vec<OpId> = casts.into_iter().filter(|c| !live.contains(c)).collect();
+        while !dead.is_empty() {
+            let before = dead.len();
+            dead.retain(|&c| {
+                if ssa.results(c).iter().any(|&r| ssa.has_uses(r)) {
+                    return true;
+                }
+                ssa.erase(c);
+                false
             });
-            return Err(PassError::new(pass, alloc::format!("还剩消不掉的 {NAME}{what}")));
-        }
-        Ok(())
-    }
-}
-
-impl ReconcileUnrealizedCasts {
-    /// `c` 的使用者里，把结果原样转回 `c` 输入类型的转换换成 `c` 的输入
-    fn fold_users(ssa: &mut SsaCfg<'_>, c: OpId) -> bool {
-        let inputs = ssa.operands(c).to_vec();
-        let outputs = ssa.results(c).to_vec();
-        let in_types: Vec<_> = inputs.iter().map(|&v| ssa.value_type(v).clone()).collect();
-        let users: Vec<OpId> = outputs.iter().flat_map(|&r| ssa.uses(r).iter().map(|u| u.op)).collect();
-        let mut changed = false;
-        for u in users {
-            if u == c || !ssa.contains(u) || ssa.name(u) != NAME || ssa.operands(u) != &outputs[..] {
-                continue;
+            // 剩下的都还被（活的）别的 op 用着：SSA 里转换之间不会成环，不会走到这里
+            if dead.len() == before {
+                break;
             }
-            let back: Vec<_> = ssa.results(u).iter().map(|&v| ssa.value_type(v).clone()).collect();
-            if back != in_types {
-                continue;
-            }
-            ssa.replace_op(u, &inputs);
-            changed = true;
         }
-        changed
     }
 }
