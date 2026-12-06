@@ -101,40 +101,75 @@ impl Pass for Nest {
     }
 }
 
-/// 在每个 `ops` 上运行 `pass`：只有一个 op 或执行器单线程时原地依次运行；否则各自借出成独立的 IR 并行运行，再归还
+/// 在每个 `ops` 上运行 `pass`：只有一个 op 或执行器单线程时原地依次运行；否则各自借出成独立的 IR 并行运行，再归还。
+///
+/// 分批借出（每批是线程数的若干倍）：同一时刻只有少数 op 在子 IR 中（父 IR 的槽位不释放，全部一次借出会让内存翻倍）。
+/// 借出、归还要独占父 IR，只能一个线程做：每一轮里并行跑这一批的同时，另一个任务归还上一批、借出下一批，
+/// 借还不占关键路径
 pub(super) fn run_each<'a>(pass: &dyn Pass, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, ops: Vec<OpId>, exec: &dyn Exec) -> Result<(), PassError> {
     if ops.len() <= 1 || exec.threads() <= 1 {
         return ops.into_iter().try_for_each(|op| pass.run(cx, ssa, op, exec));
     }
-    // 分批借出：同一时刻只有一批 op 同时存在于子 IR 中（父 IR 的槽位不释放，全部一次借出会让它们的内存翻倍）；
-    // 每批是线程数的若干倍，批内仍按 op 并行
-    let batch = exec.threads() * 8;
-    for chunk in ops.chunks(batch) {
-        let mut lent: Vec<(OpId, SsaCfg<'a>)> = Vec::with_capacity(chunk.len());
-        for &op in chunk {
-            match ssa.lend(op) {
-                Ok(child) => lent.push((op, child)),
-                Err(e) => {
-                    give_back(ssa, lent);
-                    return Err(PassError::new(pass.name(), format!("{} 不能并行处理：{e}", ssa.op(op).name())));
+    let chunks: Vec<&[OpId]> = ops.chunks(exec.threads() * 8).collect();
+    let mut cur = lend_all(pass, ssa, chunks[0])?;
+    let mut prev: Lent<'a> = Vec::new();
+    for k in 0..chunks.len() {
+        let mut results: Vec<Result<(), PassError>> = (0..cur.len()).map(|_| Ok(())).collect();
+        let mut next: Result<Lent<'a>, PassError> = Ok(Vec::new());
+        let upcoming = chunks.get(k + 1).copied();
+        {
+            let (parent, done, next) = (&mut *ssa, &mut prev, &mut next);
+            exec.split(|s| {
+                for ((op, child), out) in cur.iter_mut().zip(results.iter_mut()) {
+                    let op = *op;
+                    s.spawn(move || *out = pass.run(cx, child, op, exec));
                 }
+                s.spawn(move || {
+                    give_back(parent, core::mem::take(done));
+                    if let Some(c) = upcoming {
+                        *next = lend_all(pass, parent, c);
+                    }
+                });
+            });
+        }
+        prev = core::mem::replace(&mut cur, Vec::new());
+        let ran: Result<(), PassError> = results.into_iter().collect();
+        match (ran, next) {
+            (Ok(()), Ok(n)) => cur = n,
+            (ran, next) => {
+                give_back(ssa, prev);
+                if let Ok(n) = next {
+                    give_back(ssa, n);
+                    return ran;
+                }
+                return ran.and(next.map(drop));
             }
         }
-        let mut results: Vec<Result<(), PassError>> = (0..lent.len()).map(|_| Ok(())).collect();
-        exec.split(|s| {
-            for ((op, child), out) in lent.iter_mut().zip(results.iter_mut()) {
-                let op = *op;
-                s.spawn(move || *out = pass.run(cx, child, op, exec));
-            }
-        });
-        give_back(ssa, lent);
-        results.into_iter().collect::<Result<(), PassError>>()?;
     }
+    give_back(ssa, prev);
     Ok(())
 }
 
+/// 借出的 IR：（op，它的子 IR）
+type Lent<'a> = Vec<(OpId, SsaCfg<'a>)>;
+
+/// 借出 `ops`；有一个借不出就归还已借出的，报错
+fn lend_all<'a>(pass: &dyn Pass, ssa: &mut SsaCfg<'a>, ops: &[OpId]) -> Result<Lent<'a>, PassError> {
+    let mut lent: Lent<'a> = Vec::with_capacity(ops.len());
+    for &op in ops {
+        match ssa.lend(op) {
+            Ok(child) => lent.push((op, child)),
+            Err(e) => {
+                give_back(ssa, lent);
+                return Err(PassError::new(pass.name(), format!("{} 不能并行处理：{e}", ssa.op(op).name())));
+            }
+        }
+    }
+    Ok(lent)
+}
+
 /// 归还借出的 IR（按借出顺序）
-fn give_back<'a>(ssa: &mut SsaCfg<'a>, lent: Vec<(OpId, SsaCfg<'a>)>) {
+fn give_back<'a>(ssa: &mut SsaCfg<'a>, lent: Lent<'a>) {
     for (_, child) in lent {
         ssa.unlend(child).expect("归还借出的 op");
     }

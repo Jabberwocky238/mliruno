@@ -16,7 +16,7 @@ use core::marker::PhantomData;
 use core::ops::Range;
 use core::sync::atomic::{AtomicU32, Ordering};
 
-use mlircontext::{Attribute, BlockId, Id, Ids, NamedAttr, Op, OpId, Operation, OperationState, Part, RegionId, Str, Type, ValueId};
+use mlircontext::{Attribute, BlockId, Id, IdSet, Ids, NamedAttr, Op, OpId, Operation, OperationState, Part, RegionId, Str, Type, ValueId};
 use smallvec::SmallVec;
 
 // ---- storage by segment ----
@@ -33,27 +33,60 @@ struct Row<T> {
 struct Slab<K, T> {
     /// Sorted by segment
     rows: Vec<Row<T>>,
+    /// 段号 → `rows` 下标 + 1（0 为没有这一段）：段多时（并行读入、归还借出的 IR 之后）查行是 O(1)；
+    /// 段少时为空，线性找
+    index: Vec<u32>,
     _k: PhantomData<K>,
 }
 
 impl<K, T> Default for Slab<K, T> {
     fn default() -> Self {
-        Self { rows: Vec::new(), _k: PhantomData }
+        Self { rows: Vec::new(), index: Vec::new(), _k: PhantomData }
     }
 }
 
+/// 不超过这么多段时线性找行，不建索引
+const LINEAR_ROWS: usize = 4;
+
 impl<K: Id, T> Slab<K, T> {
+    /// 段 `seg` 的行在 `rows` 中的下标
+    #[inline]
+    fn find(&self, seg: u32) -> Option<usize> {
+        if self.rows.len() <= LINEAR_ROWS {
+            self.rows.iter().position(|r| r.seg == seg)
+        } else {
+            self.index.get(seg as usize).and_then(|&i| i.checked_sub(1)).map(|i| i as usize)
+        }
+    }
+
+    /// 插入一行（按段号保持有序），并维护索引：新段多是最大的段号，追加在末尾时只设一项；
+    /// 插在中间时更新其后各行的表项；行数刚超过 [`LINEAR_ROWS`] 时整个建起来
+    fn insert_row(&mut self, row: Row<T>) -> usize {
+        let at = self.rows.partition_point(|r| r.seg < row.seg);
+        self.rows.insert(at, row);
+        if self.rows.len() <= LINEAR_ROWS {
+            return at;
+        }
+        let from = if self.rows.len() == LINEAR_ROWS + 1 { 0 } else { at };
+        let max = self.rows.last().map_or(0, |r| r.seg as usize);
+        if self.index.len() <= max {
+            self.index.resize(max + 1, 0);
+        }
+        for (i, r) in self.rows.iter().enumerate().skip(from) {
+            self.index[r.seg as usize] = i as u32 + 1;
+        }
+        at
+    }
+
+    #[inline]
     fn row(&self, seg: u32) -> Option<&Row<T>> {
-        self.rows.binary_search_by_key(&seg, |r| r.seg).ok().map(|i| &self.rows[i])
+        self.find(seg).map(|i| &self.rows[i])
     }
 
     fn row_mut(&mut self, seg: u32) -> &mut Row<T> {
-        let i = match self.rows.binary_search_by_key(&seg, |r| r.seg) {
-            Ok(i) => i,
-            Err(i) => {
-                self.rows.insert(i, Row { seg, base: 0, items: Vec::new() });
-                i
-            }
+        let i = match self.find(seg) {
+            Some(i) => i,
+            None => self.insert_row(Row { seg, base: 0, items: Vec::new() }),
         };
         &mut self.rows[i]
     }
@@ -66,7 +99,7 @@ impl<K: Id, T> Slab<K, T> {
 
     #[inline]
     fn get_mut(&mut self, k: K) -> Option<&mut T> {
-        let i = self.rows.binary_search_by_key(&k.seg(), |r| r.seg).ok()?;
+        let i = self.find(k.seg())?;
         let r = &mut self.rows[i];
         r.items.get_mut(k.index().checked_sub(r.base)? as usize)?.as_mut()
     }
@@ -94,7 +127,7 @@ impl<K: Id, T> Slab<K, T> {
     }
 
     fn take(&mut self, k: K) -> Option<T> {
-        let i = self.rows.binary_search_by_key(&k.seg(), |r| r.seg).ok()?;
+        let i = self.find(k.seg())?;
         let r = &mut self.rows[i];
         r.items.get_mut(k.index().checked_sub(r.base)? as usize)?.take()
     }
@@ -108,8 +141,8 @@ impl<K: Id, T> Slab<K, T> {
     fn absorb(&mut self, other: Slab<K, T>, id: impl Fn(u32, u32) -> K) {
         for r in other.rows {
             // 本 IR 还没有这一段：整行搬过来（并行读入时各段都是新的，免得逐项搬）
-            if let Err(at) = self.rows.binary_search_by_key(&r.seg, |x| x.seg) {
-                self.rows.insert(at, r);
+            if self.find(r.seg).is_none() {
+                self.insert_row(r);
                 continue;
             }
             for (i, x) in r.items.into_iter().enumerate() {
@@ -1466,10 +1499,7 @@ impl<'a> SsaCfg<'a> {
             return not("it has operands, results or successors");
         }
         let ops: Vec<OpId> = self.preorder(op).collect();
-        let mut inside = alloc::collections::BTreeSet::new();
-        for &o in &ops {
-            inside.insert(o);
-        }
+        let inside: IdSet<OpId> = ops.iter().copied().collect();
         for &o in &ops {
             for &v in self.operands(o) {
                 let owner = match self.def(v) {
