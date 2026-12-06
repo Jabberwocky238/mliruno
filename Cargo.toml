@@ -17,13 +17,24 @@ edition = "2024"
 description = "mliruno 聚合导出包"
 license = "MIT"
 
+# 命令行工具：src/main/ 下每个文件一个
+[[bin]]
+name = "readelf"
+path = "src/main/readelf.rs"
+
+[[bin]]
+name = "opt"
+path = "src/main/opt.rs"
+
 # crate 之间一律精确版本依赖（=x.y.z），不写 path / workspace。
 [dependencies]
-moremath = "=0.2.3"
+moremath = { version = "=0.2.3", features = ["std"] }
 mlircontext = "=0.2.0"
 mlirformat = "=0.14.0"
 mlirpass = "=0.17.0"
 mlirtarget = "=0.2.0"
+# 命令行工具（src/main/）的参数解析
+clap = { version = "4.6", features = ["derive"] }
 
 # 这些名字在 crates.io 上已有旧版；本地开发时把它们解析到 crates/ 下的新代码。
 # 依赖声明本身仍是版本号，这里只是工作区级别的替换。

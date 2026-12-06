@@ -15,16 +15,31 @@ use std::io::{Cursor, Seek, Write};
 
 use super::LinkArch;
 use super::arch::RelocValue;
-use super::input::{
-    ElfFile, Rel, SHF_ALLOC, SHF_TLS, SHN_ABS, SHN_COMMON, SHT_NOBITS, STB_GLOBAL, STB_LOCAL, STB_WEAK, STT_SECTION, STT_TLS, archive_members,
-};
-use crate::{Object, TargetError};
+use super::input::archive_members;
+use crate::elf::{SHF_ALLOC, SHF_TLS, SHN_ABS, SHN_COMMON, SHT_NOBITS, STB_GLOBAL, STB_LOCAL, STB_WEAK, STT_SECTION, STT_TLS};
+use crate::{ElfFile, ElfRel as Rel, Object, TargetError};
 
 const SHF_WRITE: u64 = 0x1;
 const SHF_EXECINSTR: u64 = 0x4;
 const SHT_PROGBITS: u32 = 1;
 const SHT_SYMTAB: u32 = 2;
 const SHT_STRTAB: u32 = 3;
+
+/// 读一个输入目标文件：必须是小端、`ET_REL`、机器号 `machine`、位宽 `class64`
+fn input_object(name: &str, bytes: Vec<u8>, machine: u16, class64: bool) -> Result<ElfFile, TargetError> {
+    let f = ElfFile::parse(name, bytes)?;
+    let h = f.header();
+    let why = if h.class64 != class64 || h.big_endian {
+        "位宽或字节序与目标不符（只支持小端）"
+    } else if h.kind != 1 {
+        "不是可重定位目标文件（ET_REL）"
+    } else if h.machine != machine {
+        "机器号与目标不符"
+    } else {
+        return Ok(f);
+    };
+    Err(TargetError::new(format!("{name}：{why}")))
+}
 
 /// 静态链接器：保存一种架构与全部输入
 pub struct Linker {
@@ -160,7 +175,7 @@ impl Linker {
 
     /// 加一个 ELF 可重定位目标文件
     pub fn add_elf(&mut self, name: &str, bytes: Vec<u8>) -> Result<&mut Self, TargetError> {
-        let f = ElfFile::parse(name.into(), bytes, self.arch.machine(), self.arch.class64())?;
+        let f = input_object(name, bytes, self.arch.machine(), self.arch.class64())?;
         self.objects.push(f);
         Ok(self)
     }
@@ -168,7 +183,7 @@ impl Linker {
     /// 加一个 ar 静态库（成员按需载入）
     pub fn add_archive(&mut self, name: &str, bytes: &[u8]) -> Result<&mut Self, TargetError> {
         let (m, c64) = (self.arch.machine(), self.arch.class64());
-        let members = archive_members(name, bytes)?.into_iter().map(|(n, b)| ElfFile::parse(n, b, m, c64)).collect::<Result<_, _>>()?;
+        let members = archive_members(name, bytes)?.into_iter().map(|(n, b)| input_object(&n, b, m, c64)).collect::<Result<_, _>>()?;
         self.archives.push(members);
         Ok(self)
     }
@@ -228,12 +243,12 @@ impl<'l> Session<'l> {
         let fi = self.files.len();
         self.files.push(f);
         // 同签名的 COMDAT 节组只留第一个
-        for (sig, members) in &f.groups {
+        for (sig, members) in f.groups() {
             if !self.comdats.insert(sig.clone()) {
                 self.discarded.extend(members.iter().map(|&m| (fi, m)));
             }
         }
-        for (si, s) in f.symbols.iter().enumerate() {
+        for (si, s) in f.symbols().iter().enumerate() {
             if s.bind == STB_LOCAL || s.name.is_empty() {
                 continue;
             }
@@ -265,7 +280,7 @@ impl<'l> Session<'l> {
                     self.globals.insert(s.name.clone(), new);
                 }
                 Some(&Def::Sym { file, weak: false, .. }) if !weak => {
-                    return Err(TargetError::new(format!("符号 `{}` 重复定义：{} 与 {}", s.name, self.files[file].name, f.name)));
+                    return Err(TargetError::new(format!("符号 `{}` 重复定义：{} 与 {}", s.name, self.files[file].name(), f.name())));
                 }
                 _ => {}
             }
@@ -285,7 +300,7 @@ impl<'l> Session<'l> {
                     if loaded[ai][mi] {
                         continue;
                     }
-                    let wanted = m.symbols.iter().any(|s| {
+                    let wanted = m.symbols().iter().any(|s| {
                         s.bind != STB_LOCAL
                             && s.defined()
                             && s.shndx != SHN_COMMON
@@ -319,12 +334,12 @@ impl<'l> Session<'l> {
         };
         // 合并节
         for (fi, f) in self.files.iter().enumerate() {
-            for (si, s) in f.sections.iter().enumerate() {
+            for (si, s) in f.sections().iter().enumerate() {
                 if s.flags & SHF_ALLOC == 0 || self.discarded.contains(&(fi, si)) {
                     continue;
                 }
                 if s.flags & SHF_TLS != 0 {
-                    return Err(TargetError::new(format!("{}：线程局部存储节 {} 暂不支持", f.name, s.name)));
+                    return Err(TargetError::new(format!("{}：线程局部存储节 {} 暂不支持", f.name(), s.name)));
                 }
                 let o = get_out(&mut outs, out_name(&s.name), s.kind, s.flags);
                 let out = &mut outs[o];
@@ -332,9 +347,9 @@ impl<'l> Session<'l> {
                     out.nobits = false;
                     out.kind = if out.kind == SHT_NOBITS { SHT_PROGBITS } else { out.kind };
                 }
-                let at = out.size.next_multiple_of(s.align);
+                let at = out.size.next_multiple_of(s.align.max(1));
                 out.size = at + s.size;
-                out.align = out.align.max(s.align);
+                out.align = out.align.max(s.align.max(1));
                 place.insert((fi, si), (o, at));
             }
         }
@@ -414,7 +429,7 @@ impl<'l> Session<'l> {
         for (name, def) in &self.globals {
             let (addr, info) = match *def {
                 Def::Sym { file, sym, .. } => {
-                    let s = &self.files[file].symbols[sym];
+                    let s = &self.files[file].symbols()[sym];
                     if s.kind == STT_TLS {
                         return Err(TargetError::new(format!("线程局部符号 `{name}` 暂不支持")));
                     }
@@ -465,21 +480,21 @@ impl<'l> Session<'l> {
         let mut missing: Vec<(&String, usize)> = self.refs.iter().filter(|(n, r)| r.0 && !symbols.contains_key(*n)).map(|(n, r)| (n, r.1)).collect();
         if !missing.is_empty() {
             missing.sort();
-            let list: Vec<String> = missing.iter().take(10).map(|(n, f)| format!("`{n}`（{}）", self.files[*f].name)).collect();
+            let list: Vec<String> = missing.iter().take(10).map(|(n, f)| format!("`{n}`（{}）", self.files[*f].name())).collect();
             return Err(TargetError::new(format!("未定义的符号：{}", list.join("、"))));
         }
         Ok(Image { outs, place, symbols, symbol_info, got, segments, headers })
     }
 
     fn got_key(&self, fi: usize, r: &Rel) -> GotKey {
-        let s = &self.files[fi].symbols[r.sym as usize];
+        let s = &self.files[fi].symbols()[r.sym as usize];
         if s.bind == STB_LOCAL { GotKey::Local(fi, r.sym) } else { GotKey::Global(s.name.clone()) }
     }
 
     /// 符号的地址，以及它是不是未定义的弱符号
     fn symbol_value(&self, img: &Image, fi: usize, idx: u32) -> Result<(u64, bool), TargetError> {
         let f = self.files[fi];
-        let s = f.symbols.get(idx as usize).ok_or_else(|| TargetError::new(format!("{}：重定位的符号下标越界", f.name)))?;
+        let s = f.symbols().get(idx as usize).ok_or_else(|| TargetError::new(format!("{}：重定位的符号下标越界", f.name())))?;
         if s.bind == STB_LOCAL {
             if !s.defined() {
                 return Ok((0, false));
@@ -488,8 +503,8 @@ impl<'l> Session<'l> {
                 return Ok((s.value, false));
             }
             let &(o, at) = img.place.get(&(fi, s.shndx as usize)).ok_or_else(|| {
-                let what = if s.kind == STT_SECTION { f.sections.get(s.shndx as usize).map_or("?", |x| x.name.as_str()) } else { s.name.as_str() };
-                TargetError::new(format!("{}：重定位引用了被丢弃的节里的 `{what}`", f.name))
+                let what = if s.kind == STT_SECTION { f.sections().get(s.shndx as usize).map_or("?", |x| x.name.as_str()) } else { s.name.as_str() };
+                TargetError::new(format!("{}：重定位引用了被丢弃的节里的 `{what}`", f.name()))
             })?;
             return Ok((img.outs[o].addr + at + s.value, false));
         }
@@ -514,8 +529,8 @@ impl<'l> Session<'l> {
             let bytes = self.files[fi].bytes(si);
             if !img.outs[o].nobits {
                 let at = at as usize;
-                if self.files[fi].sections[si].kind == SHT_NOBITS {
-                    bufs[o][at..at + self.files[fi].sections[si].size as usize].fill(0);
+                if self.files[fi].sections()[si].kind == SHT_NOBITS {
+                    bufs[o][at..at + self.files[fi].sections()[si].size as usize].fill(0);
                 } else {
                     bufs[o][at..at + bytes.len()].copy_from_slice(bytes);
                 }
@@ -561,14 +576,14 @@ impl<'l> Session<'l> {
             for r in &rels {
                 let mut v = value(r)?;
                 if a.is_lo_part(r.r_type) {
-                    v.hi = *his.get(&v.symbol).ok_or_else(|| TargetError::new(format!("{}：{} 偏移 {:#x} 的低位重定位找不到配对的高位部分", f.name, f.sections[si].name, r.offset)))?;
+                    v.hi = *his.get(&v.symbol).ok_or_else(|| TargetError::new(format!("{}：{} 偏移 {:#x} 的低位重定位找不到配对的高位部分", f.name(), f.sections()[si].name, r.offset)))?;
                 }
                 if img.outs[o].nobits {
-                    return Err(TargetError::new(format!("{}：重定位作用在不占文件字节的节 {} 上", f.name, f.sections[si].name)));
+                    return Err(TargetError::new(format!("{}：重定位作用在不占文件字节的节 {} 上", f.name(), f.sections()[si].name)));
                 }
                 a.apply(r.r_type, &v, &mut bufs[o], (at + r.offset) as usize).map_err(|e| {
-                    let sym = f.symbols.get(r.sym as usize).map_or("", |s| s.name.as_str());
-                    TargetError::new(format!("{}：{} 偏移 {:#x}（符号 `{sym}`）：{e}", f.name, f.sections[si].name, r.offset))
+                    let sym = f.symbols().get(r.sym as usize).map_or("", |s| s.name.as_str());
+                    TargetError::new(format!("{}：{} 偏移 {:#x}（符号 `{sym}`）：{e}", f.name(), f.sections()[si].name, r.offset))
                 })?;
             }
         }

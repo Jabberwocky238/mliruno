@@ -15,7 +15,7 @@ mod module;
 mod object;
 
 pub use data::{DataReloc, DataTable, Global, GlobalData, Init};
-pub use elf::{Aarch64, ElfArch, ElfReloc, ElfWriter, I386, Riscv, X86_64};
+pub use elf::{Aarch64, ElfArch, ElfFile, ElfHeader, ElfRel, ElfReloc, ElfSection, ElfSegment, ElfSymbol, ElfWriter, I386, Riscv, X86_64, reloc_name};
 pub use error::TargetError;
 pub use link::{LinkArch, Linker, RelocValue};
 pub use module::ObjectBuilder;

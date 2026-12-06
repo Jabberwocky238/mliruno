@@ -16,9 +16,9 @@ pub struct X86_64;
 pub struct I386;
 
 /// (名字, 类型, 字段字节数, PC 相对)
-type Row = (&'static str, u32, u8, bool);
+pub(super) type Row = (&'static str, u32, u8, bool);
 
-const X86_64_RELOCS: &[Row] = &[
+pub(super) const X86_64_RELOCS: &[Row] = &[
     ("abs64", 1, 8, false),   // R_X86_64_64
     ("rel32", 2, 4, true),    // R_X86_64_PC32
     ("plt32", 4, 4, true),    // R_X86_64_PLT32
@@ -29,7 +29,7 @@ const X86_64_RELOCS: &[Row] = &[
     ("rex_gotpcrelx", 42, 4, true), // R_X86_64_REX_GOTPCRELX
 ];
 
-const I386_RELOCS: &[Row] = &[
+pub(super) const I386_RELOCS: &[Row] = &[
     ("abs32", 1, 4, false), // R_386_32
     ("rel32", 2, 4, true),  // R_386_PC32
     ("plt32", 4, 4, true),  // R_386_PLT32

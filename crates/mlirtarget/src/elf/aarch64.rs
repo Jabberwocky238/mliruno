@@ -23,7 +23,7 @@ impl Aarch64 {
 }
 
 /// fixup 名字 → `R_AARCH64_*`
-const RELOCS: &[(&str, u32)] = &[
+pub(super) const RELOCS: &[(&str, u32)] = &[
     ("abs64", 257),        // R_AARCH64_ABS64（数据）
     ("abs32", 258),        // R_AARCH64_ABS32（数据）
     ("ld_lo19", 273),      // R_AARCH64_LD_PREL_LO19

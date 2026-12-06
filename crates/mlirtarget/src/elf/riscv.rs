@@ -75,7 +75,7 @@ impl Riscv {
 }
 
 /// fixup 名字 → `R_RISCV_*`
-const RELOCS: &[(&str, u32)] = &[
+pub(super) const RELOCS: &[(&str, u32)] = &[
     ("abs32", 1),         // R_RISCV_32（数据）
     ("abs64", 2),         // R_RISCV_64（数据）
     ("branch", 16),       // R_RISCV_BRANCH
@@ -92,7 +92,7 @@ const RELOCS: &[(&str, u32)] = &[
     ("rvc_jump", 45),     // R_RISCV_RVC_JUMP
 ];
 
-const R_RISCV_RELAX: u32 = 51;
+pub(super) const R_RISCV_RELAX: u32 = 51;
 
 /// 可松弛的重定位类型
 fn relaxable(t: u32) -> bool {
