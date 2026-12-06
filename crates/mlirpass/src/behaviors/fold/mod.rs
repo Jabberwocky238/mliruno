@@ -28,7 +28,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::marker::PhantomData;
 
-use mlircontext::{Attribute, Context, IdMap, Op, OpId, OperationState, Traits, Type, ValueId};
+use mlircontext::{Attribute, Context, IdMap, IntoStatic, Op, OpId, OperationState, Traits, Type, ValueId};
 use mlirformat::SsaCfg;
 
 /// 一个结果折叠成什么
@@ -74,8 +74,8 @@ pub trait Materialize<'a>: Op<'a> + Sized {
 trait FoldHandler: Send + Sync {
     fn fold(&self, ssa: &SsaCfg<'_>, op: OpId, consts: &[Option<Attribute<'static>>]) -> Option<Vec<Folded>>;
 
-    /// 原地改写并写回；有改动返回 `true`
-    fn in_place(&self, ssa: &mut SsaCfg<'_>, op: OpId, consts: &[Option<Attribute<'static>>]) -> bool;
+    /// 先 [`Fold::fold`]，折不动再原地改写并写回（op 只转换成结构体一次）
+    fn fold_or_in_place(&self, ssa: &mut SsaCfg<'_>, op: OpId, consts: &[Option<Attribute<'static>>]) -> FoldOutcome;
 }
 
 trait MaterializeHandler: Send + Sync {
@@ -90,11 +90,15 @@ impl<T: for<'a> Fold<'a>> FoldHandler for Typed<T> {
         ssa.get::<T>(op)?.fold(ssa, op, consts)
     }
 
-    fn in_place(&self, ssa: &mut SsaCfg<'_>, op: OpId, consts: &[Option<Attribute<'static>>]) -> bool {
-        let Some(new) = ssa.get::<T>(op).and_then(|t| t.fold_in_place(ssa, op, consts)) else {
-            return false;
-        };
-        ssa.update(op, &new).is_ok()
+    fn fold_or_in_place(&self, ssa: &mut SsaCfg<'_>, op: OpId, consts: &[Option<Attribute<'static>>]) -> FoldOutcome {
+        let Some(t) = ssa.get::<T>(op) else { return FoldOutcome::None };
+        if let Some(r) = t.fold(ssa, op, consts) {
+            return FoldOutcome::Replace(r);
+        }
+        match t.fold_in_place(ssa, op, consts) {
+            Some(new) if ssa.update(op, &new).is_ok() => FoldOutcome::InPlace,
+            _ => FoldOutcome::None,
+        }
     }
 }
 
@@ -152,7 +156,12 @@ impl FoldTable {
         if !ctx.has_trait(o, Traits::CONSTANT_LIKE) || !o.operands().is_empty() {
             return None;
         }
-        match self.folds.get(&**o.name())?.fold(ssa, op, &[])?.as_mut_slice() {
+        let h = self.folds.get(&**o.name())?;
+        // 快路：常量 op 的值就是它的 `value` 属性（arith / complex.constant、写了值的 ub.poison），不转换成结构体
+        if let Some(v) = o.prop("value").or_else(|| o.attr("value")).and_then(|a| a.value.as_ref()) {
+            return Some(v.clone().into_static());
+        }
+        match h.fold(ssa, op, &[])?.as_mut_slice() {
             [Folded::Attr(a)] => Some(core::mem::replace(a, Attribute::Unit)),
             _ => None,
         }
@@ -165,13 +174,17 @@ impl FoldTable {
 
     /// 折叠 `op`：先用 op 自己的实现，再用按 trait 的通用规则
     pub fn fold(&self, ctx: &Context, ssa: &mut SsaCfg<'_>, op: OpId) -> FoldOutcome {
-        let consts: Vec<Option<Attribute<'static>>> = ssa.operands(op).iter().map(|&v| ssa.defining_op(v).and_then(|d| self.constant_value(ctx, ssa, d))).collect();
-        if let Some(h) = self.folds.get(&**ssa.op(op).name()) {
-            if let Some(r) = h.fold(ssa, op, &consts) {
-                return FoldOutcome::Replace(r);
-            }
-            if h.in_place(ssa, op, &consts) {
-                return FoldOutcome::InPlace;
+        let h = self.folds.get(&**ssa.op(op).name());
+        // 常量操作数的值只在用得到时取（op 自己的折叠、`IsCommutative`）
+        let consts: Vec<Option<Attribute<'static>>> = if h.is_some() || ctx.has_trait(ssa.op(op), Traits::IS_COMMUTATIVE) {
+            ssa.operands(op).iter().map(|&v| ssa.defining_op(v).and_then(|d| self.constant_value(ctx, ssa, d))).collect()
+        } else {
+            Vec::new()
+        };
+        if let Some(h) = h {
+            match h.fold_or_in_place(ssa, op, &consts) {
+                FoldOutcome::None => {}
+                r => return r,
             }
         }
         if let Some(v) = idempotent(ctx, ssa, op) {
