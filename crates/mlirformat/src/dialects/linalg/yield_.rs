@@ -1,12 +1,13 @@
 use super::*;
 
-// TODO: 旧版为手写 custom 形式（Parse/Print），需手写 IRParse / IRPrint
+/// linalg op 函数体的终结符：`linalg.yield %a, %b : f32, f32`
 #[mlir::op(
     "linalg.yield",
+    format = "attr-dict ($values^ `:` type($values))?",
     traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator, ReturnLike)
 )]
 pub struct Yield {
-    #[slot(values_ty)]
+    #[slot(types)]
     pub values: Vec<ValueId>,
-    pub values_ty: Vec<Type<'static>>,
+    pub types: Vec<Type<'static>>,
 }

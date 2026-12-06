@@ -929,6 +929,17 @@ impl<'s, 'a> Cursor<'s, 'a> {
         self.sigil('%').map(Str::from)
     }
 
+    /// 在块 `b` 末尾按 op 结构体 `op` 建一个 op（带注册编号），返回它的第一个结果（没有结果时为 `None`）。
+    /// 用于读入时造出文本里省略的部分（如 linalg 命名 op 的函数体）。
+    pub fn emit<T: mlircontext::Op<'a>>(&mut self, ssa: &mut SsaCfg<'a>, b: BlockId, op: &T) -> Option<ValueId> {
+        let name = format!("{}.{}", T::DIALECT, T::NAME);
+        let mut state = op.state();
+        state.kind = self.dialects.kind_of(&name);
+        let id = ssa.create(Str::from(name), state);
+        ssa.insert(id, At::End(b));
+        ssa.results(id).first().copied()
+    }
+
     /// 隐式终结符：region 最后一个块不以 `terminator` 结尾时补一个（不带 operand）；region 没有块时先补一个块
     pub fn close_region(&mut self, ssa: &mut SsaCfg<'a>, r: RegionId, terminator: &'static str) {
         let last = match ssa.blocks(r).last() {

@@ -1,0 +1,259 @@
+//! `#[mlir::linalg_named("linalg.matmul", maps = [..], body = "..", attrs(cast))]`：linalg 命名 op 专用宏。
+//!
+//! 命名 op（matmul、fill、copy、conv、pooling ..）的文本只写 `ins(..) outs(..)`，函数体按定义与元素类型造出。
+//! 这只是 linalg 的特殊情况，不扩展标准 `#[mlir::op]`：本宏把空结构体展开成带 `#[mlir::op]` 的结构体
+//! （`TryFrom` / `state()` 由标准宏生成），再生成命名 op 的 `IRParse` / `IRPrint`。
+//!
+//! - `maps = ["(d0, d1, d2) -> (d0, d2)", ..]`：缺省 `indexing_maps`，编译期解析；打印时等于缺省值则省略。
+//! - `body = "add(arg2, mul(cast(arg0, arg2), cast(arg1, arg2)))"`：函数体，编译期翻译成 `RegionBuilder` 调用。
+//!   `argN` 是第 N 个块参数（`ins` 再 `outs` 的元素类型）；`cast(x, argN)` 转成 argN 的类型（有无符号看 `cast` 属性），
+//!   `cast_signed` / `cast_unsigned` 固定；`add`、`sub`、`mul`、`div`、`div_unsigned`、`max_signed`、`min_signed`、
+//!   `max_unsigned`、`min_unsigned` 是二元运算。多个输出用逗号分隔。
+//! - `attrs(cast, ..)`：命名 op 自己的 property，custom 形式写在 attr-dict 里。
+
+use mlircontext::AffineMap;
+use proc_macro2::TokenStream;
+use quote::{format_ident, quote};
+use syn::parse::{Parse, ParseStream, Parser};
+use syn::punctuated::Punctuated;
+use syn::{Error, Fields, Ident, ItemStruct, LitStr, Token};
+
+use crate::affine_expr::tokens;
+
+struct Args {
+    name: LitStr,
+    maps: Vec<LitStr>,
+    body: LitStr,
+    attrs: Vec<Ident>,
+}
+
+impl Parse for Args {
+    fn parse(input: ParseStream) -> syn::Result<Self> {
+        let name: LitStr = input.parse()?;
+        let (mut maps, mut body, mut attrs) = (Vec::new(), None, Vec::new());
+        while input.parse::<Option<Token![,]>>()?.is_some() && !input.is_empty() {
+            let key: Ident = input.parse()?;
+            match key.to_string().as_str() {
+                "maps" => {
+                    input.parse::<Token![=]>()?;
+                    let c;
+                    syn::bracketed!(c in input);
+                    maps = Punctuated::<LitStr, Token![,]>::parse_terminated(&c)?.into_iter().collect();
+                }
+                "body" => {
+                    input.parse::<Token![=]>()?;
+                    body = Some(input.parse()?);
+                }
+                "attrs" => {
+                    let c;
+                    syn::parenthesized!(c in input);
+                    attrs = Punctuated::<Ident, Token![,]>::parse_terminated(&c)?.into_iter().collect();
+                }
+                _ => return Err(Error::new(key.span(), "expected `maps = [..]`, `body = \"..\"` or `attrs(..)`")),
+            }
+        }
+        let body = body.ok_or_else(|| Error::new(name.span(), "命名 op 需要 `body = \"..\"`"))?;
+        Ok(Self { name, maps, body, attrs })
+    }
+}
+
+/// 函数体表达式
+enum Expr {
+    Arg(usize),
+    Call(String, Vec<Expr>),
+}
+
+/// 读一个表达式：`argN` 或 `name(e, ..)`
+fn expr(s: &mut &str) -> Result<Expr, String> {
+    *s = s.trim_start();
+    let end = s.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).unwrap_or(s.len());
+    if end == 0 {
+        return Err(format!("body: 在 `{s}` 处需要名字"));
+    }
+    let word = &s[..end];
+    *s = s[end..].trim_start();
+    if let Some(n) = word.strip_prefix("arg").and_then(|n| n.parse().ok()) {
+        return Ok(Expr::Arg(n));
+    }
+    let rest = s.strip_prefix('(').ok_or_else(|| format!("body: `{word}` 后需要 `(`"))?;
+    *s = rest;
+    let mut args = Vec::new();
+    loop {
+        args.push(expr(s)?);
+        *s = s.trim_start();
+        if let Some(r) = s.strip_prefix(',') {
+            *s = r;
+            continue;
+        }
+        *s = s.strip_prefix(')').ok_or("body: 需要 `)`")?;
+        return Ok(Expr::Call(word.to_string(), args));
+    }
+}
+
+const BINARY: [&str; 9] = ["add", "sub", "mul", "div", "div_unsigned", "max_signed", "min_signed", "max_unsigned", "min_unsigned"];
+
+/// 表达式翻译成构造代码（求值得 `Typed`）
+fn codegen(e: &Expr) -> Result<TokenStream, String> {
+    Ok(match e {
+        Expr::Arg(n) => quote!(__b.arg(#n)),
+        Expr::Call(f, args) => match (f.as_str(), args.as_slice()) {
+            ("cast" | "cast_signed" | "cast_unsigned", [x, Expr::Arg(to)]) => {
+                let x = codegen(x)?;
+                let unsigned = match f.as_str() {
+                    "cast" => quote!(__unsigned),
+                    "cast_unsigned" => quote!(true),
+                    _ => quote!(false),
+                };
+                quote!({ let __x = #x; __b.cast(p, ssa, __x, #to, #unsigned) })
+            }
+            (op, [l, r]) if BINARY.contains(&op) => {
+                let (l, r) = (codegen(l)?, codegen(r)?);
+                quote!({ let __l = #l; let __r = #r; __b.binary(p, ssa, #op, __l, __r) })
+            }
+            (op, _) => return Err(format!("body: 不认识的运算 `{op}`（或参数个数不对）")),
+        },
+    })
+}
+
+pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> {
+    let args: Args = Parser::parse2(Args::parse, args)?;
+    let item: ItemStruct = syn::parse2(item)?;
+    if !matches!(item.fields, Fields::Unit) {
+        return Err(Error::new_spanned(&item, "#[mlir::linalg_named] 放在空结构体上（字段由宏生成）"));
+    }
+    let (vis, ident, attrs_outer, name) = (&item.vis, &item.ident, &item.attrs, &args.name);
+    // 缺省 indexing_maps：编译期解析
+    let mut defaults = Vec::new();
+    for m in &args.maps {
+        let map = AffineMap::parse(&m.value()).ok_or_else(|| Error::new(m.span(), format!("不是合法的 affine map：`{}`", m.value())))?;
+        let (dims, syms) = (map.dims, map.syms);
+        let results = map.results.iter().map(tokens);
+        defaults.push(quote!(::mlircontext::AffineMap { dims: #dims, syms: #syms, results: ::std::vec![#(#results),*] }));
+    }
+    let has_maps = !defaults.is_empty();
+    // 函数体：编译期翻译
+    let text = args.body.value();
+    let mut s = text.as_str();
+    let mut yields = Vec::new();
+    loop {
+        let e = expr(&mut s).map_err(|m| Error::new(args.body.span(), m))?;
+        yields.push(codegen(&e).map_err(|m| Error::new(args.body.span(), m))?);
+        s = s.trim_start();
+        match s.strip_prefix(',') {
+            Some(r) => s = r,
+            None if s.is_empty() => break,
+            None => return Err(Error::new(args.body.span(), format!("body: 多余的 `{s}`"))),
+        }
+    }
+    let props = &args.attrs;
+    let prop_names: Vec<String> = props.iter().map(Ident::to_string).collect();
+    let maps_field = if has_maps {
+        quote! {
+            #[attr(name = "indexing_maps")]
+            pub indexing_maps: ::core::option::Option<::mlircontext::Attribute<'static>>,
+        }
+    } else {
+        quote!()
+    };
+    let defaults_fn = format_ident!("__{}_default_maps", ident.to_string().to_lowercase());
+    let defaults_def = if has_maps {
+        quote! {
+            #[doc(hidden)]
+            fn #defaults_fn() -> ::std::vec::Vec<::mlircontext::AffineMap> {
+                ::std::vec![#(#defaults),*]
+            }
+        }
+    } else {
+        quote!()
+    };
+    let maps_init = if has_maps { quote!(indexing_maps: __n.maps.take().or_else(|| ::core::option::Option::Some(::mlirformat::dialects::linalg::maps_attr(&#defaults_fn()))),) } else { quote!() };
+    let maps_shown = if has_maps {
+        quote!(self.indexing_maps.as_ref().filter(|m| !::mlirformat::dialects::linalg::is_default_maps(m, &#defaults_fn())))
+    } else {
+        quote!(::core::option::Option::None)
+    };
+    let unsigned = if prop_names.iter().any(|n| n == "cast") {
+        quote!(let __unsigned = ::core::matches!(&__cast_attr, ::core::option::Option::Some(a) if ::std::format!("{a}").contains("cast_unsigned"));)
+    } else {
+        quote!(let __unsigned = false;)
+    };
+    let prop_takes = props.iter().map(|p| {
+        let n = p.to_string();
+        if n == "cast" {
+            quote!(let __cast_attr = __n.take(#n);)
+        } else {
+            let v = format_ident!("__prop_{}", p);
+            quote!(let #v = __n.take(#n);)
+        }
+    });
+    let prop_inits = props.iter().map(|p| {
+        if *p == "cast" {
+            quote!(#p: __cast_attr.clone(),)
+        } else {
+            let v = format_ident!("__prop_{}", p);
+            quote!(#p: #v,)
+        }
+    });
+    let prop_prints = props.iter().map(|p| {
+        let n = p.to_string();
+        quote! {
+            if let ::core::option::Option::Some(a) = &self.#p {
+                __props.push(::mlirformat::named(#n, a.clone()));
+            }
+        }
+    });
+    Ok(quote! {
+        #(#attrs_outer)*
+        #[::mlirformat::mlir::op(#name, results(result_tensors))]
+        #vis struct #ident {
+            #[slot(inputs_ty)]
+            pub inputs: ::std::vec::Vec<::mlircontext::ValueId>,
+            #[slot(outputs_ty)]
+            pub outputs: ::std::vec::Vec<::mlircontext::ValueId>,
+            #maps_field
+            #(
+                #[attr(name = #prop_names)]
+                pub #props: ::core::option::Option<::mlircontext::Attribute<'static>>,
+            )*
+            #[region]
+            pub region: ::mlircontext::RegionId,
+            pub inputs_ty: ::std::vec::Vec<::mlircontext::Type<'static>>,
+            pub outputs_ty: ::std::vec::Vec<::mlircontext::Type<'static>>,
+            pub result_tensors: ::std::vec::Vec<::mlircontext::Type<'static>>,
+        }
+
+        #defaults_def
+
+        impl<'a> ::mlirformat::IRParse<'a> for #ident {
+            fn ir_parse(ctx: &::mlircontext::Context, ssa: &mut ::mlirformat::SsaCfg<'a>, p: &mut ::mlirformat::Cursor<'_, 'a>) -> ::core::result::Result<Self, ::mlirformat::ParseError> {
+                let _ = ctx;
+                let mut __n = ::mlirformat::dialects::linalg::parse_named(p, ssa)?;
+                #(#prop_takes)*
+                #unsigned
+                let mut __b = ::mlirformat::dialects::linalg::RegionBuilder::new(p, ssa, &__n.operand_types());
+                let __yields = ::std::vec![#(#yields),*];
+                let region = __b.finish(p, ssa, &__yields);
+                ::core::result::Result::Ok(Self {
+                    #maps_init
+                    #(#prop_inits)*
+                    region,
+                    inputs: __n.inputs,
+                    outputs: __n.outputs,
+                    inputs_ty: __n.inputs_ty,
+                    outputs_ty: __n.outputs_ty,
+                    result_tensors: __n.results,
+                    attrs: __n.attrs,
+                })
+            }
+        }
+
+        impl ::mlirformat::IRPrint for #ident {
+            fn ir_print(&self, ctx: &::mlircontext::Context, ssa: &::mlirformat::SsaCfg<'_>, p: &::mlirformat::Printer<'_>) -> ::std::string::String {
+                let _ = ctx;
+                let mut __props: ::std::vec::Vec<::mlircontext::NamedAttr<'static>> = ::std::vec::Vec::new();
+                #(#prop_prints)*
+                ::mlirformat::dialects::linalg::print_named(p, ssa, #maps_shown, &__props, &self.attrs, &self.inputs, &self.outputs, &self.result_tensors)
+            }
+        }
+    })
+}
