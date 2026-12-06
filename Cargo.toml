@@ -26,6 +26,10 @@ path = "src/main/readelf.rs"
 name = "opt"
 path = "src/main/opt.rs"
 
+[[bin]]
+name = "mc"
+path = "src/main/mc.rs"
+
 # crate 之间一律精确版本依赖（=x.y.z），不写 path / workspace。
 [dependencies]
 moremath = { version = "=0.2.3", features = ["std"] }
