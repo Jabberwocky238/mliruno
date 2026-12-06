@@ -276,7 +276,7 @@ pub(super) fn dense(width: u32, vs: &[i64]) -> Attribute<'static> {
 /// 整数数组属性的 custom 形式 `[1, 0]`（`width` 位）
 pub(super) fn read_ints(p: &mut Cursor<'_, '_>, width: u32) -> Result<Attribute<'static>, ParseError> {
     p.expect("[")?;
-    let vs: Vec<i64> = p.list("]", |p| p.number())?;
+    let vs: Vec<i64> = p.list("]", signed)?;
     Ok(dense(width, &vs))
 }
 
@@ -343,7 +343,7 @@ pub(super) fn read_index_list<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>) 
             out.values.push(p.value(ssa)?);
             out.ints.push(i64::MIN);
         } else {
-            out.ints.push(p.number()?);
+            out.ints.push(signed(p)?);
         }
         if scalable {
             p.expect("]")?;
@@ -401,9 +401,9 @@ pub(super) fn read_match_dims(p: &mut Cursor<'_, '_>) -> Result<(Vec<i64>, bool,
     if inverted {
         p.expect("(")?;
     }
-    let mut vs = vec![p.number()?];
+    let mut vs = vec![signed(p)?];
     while p.eat(",") {
-        vs.push(p.number()?);
+        vs.push(signed(p)?);
     }
     if inverted {
         p.expect(")")?;
@@ -465,4 +465,11 @@ pub(super) fn show_list(p: &Printer<'_>, values: &[ValueId], a: Option<&Attribut
 /// `[%a, 4]` 部分 + match dims
 pub(super) fn show_dims(list: &Attribute<'_>, inverted: bool, all: bool) -> String {
     format!("[{}]", show_match_dims(&ints(Some(list)), inverted, all))
+}
+
+/// 整数，可带负号（MLIR 的 `parseInteger`）
+pub(super) fn signed(p: &mut Cursor<'_, '_>) -> Result<i64, ParseError> {
+    let neg = p.eat("-");
+    let n: i64 = p.number()?;
+    Ok(if neg { -n } else { n })
 }

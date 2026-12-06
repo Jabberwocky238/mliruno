@@ -41,7 +41,7 @@ impl<'a> IRParse<'a> for SetAnchorLayoutOp {
         let target = p.value(ssa)?;
         if p.eat_kw("index") {
             p.expect("=")?;
-            let n: i64 = p.number()?;
+            let n = syntax::signed(p)?;
             f.attr("index", syntax::int(64, n));
         }
         if !p.eat_kw("sg_layout") {

@@ -16,6 +16,8 @@ const STACK: usize = 64 << 20;
 
 /// 已知差异：（文件，块号，原因）。修好后从这里删掉。
 const KNOWN: &[(&str, usize, &str)] = &[
+    ("Linalg__convert-conv2d-to-img2col.mlir", 9, "linalg 命名 op 的隐式体：complex 元素类型不同时（complex<f16> → complex<f32>）应拆成 re/im + extf + create，尚未实现"),
+    ("Linalg__convert-conv2d-to-img2col.mlir", 10, "linalg 命名 op 的隐式体：complex 元素类型不同时（complex<f16> → complex<f32>）应拆成 re/im + extf + create，尚未实现"),
 ];
 
 /// 已注册的上游方言

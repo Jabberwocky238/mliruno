@@ -231,6 +231,7 @@ impl TransformDialect {
         d.register_op::<MatchParamCmpIOp>();
         d.register_op::<MergeHandlesOp>();
         d.register_op::<NamedSequenceOp>();
+        d.register_op::<TuneAlternativesOp>();
         d.register_op::<NumAssociationsOp>();
         d.register_op::<ParamConstantOp>();
         d.register_op::<PayloadOp>();

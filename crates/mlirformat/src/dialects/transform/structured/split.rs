@@ -34,7 +34,7 @@ impl<'a> IRParse<'a> for SplitOp {
         }
         let dynamic = if p.at(b'%') { Some(p.value(ssa)?) } else { None };
         if dynamic.is_none() {
-            let n: i64 = p.number()?;
+            let n = syntax::signed(p)?;
             f.attr("static_chunk_sizes", syntax::int(64, n));
         } else {
             f.attr("static_chunk_sizes", syntax::int(64, i64::MIN));

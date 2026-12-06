@@ -2,7 +2,6 @@ use super::*;
 
 #[mlir::op(
     "transform.foreach",
-    default_dialect = "transform",
     terminator = "transform.yield",
     format = "$targets oilist(`with_zip_shortest` $with_zip_shortest) `:` type($targets) (`->` type($results)^)? $body attr-dict",
     results(results),

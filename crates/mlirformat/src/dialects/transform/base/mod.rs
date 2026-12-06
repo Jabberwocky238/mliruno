@@ -91,6 +91,7 @@ pub use select::SelectOp;
 pub use sequence::SequenceOp;
 pub use smt_constrain_params::ConstrainParamsOp;
 pub use split_handle::SplitHandleOp;
+pub use tune_alternatives::TuneAlternativesOp;
 pub use tune_knob::KnobOp;
 pub use verify::VerifyOp;
 pub use with_pdl_patterns::WithPDLPatternsOp;
