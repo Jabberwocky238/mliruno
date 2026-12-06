@@ -860,6 +860,7 @@ impl Gen<'_> {
             Infer::Is(t) => one(quote!(::mlirformat::fixed_type(#t))),
             Infer::El(x) => one(quote!(::mlirformat::element_type(&__op.#x))),
             Infer::Tensor(x) => quote!(__op.#id = ::mlirformat::tensor_result(&__op.#x).into_iter().collect();),
+            Infer::Map(x, f) => one(quote!(#f(&__op.#x))),
         }
     }
 

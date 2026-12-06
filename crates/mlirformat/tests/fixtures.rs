@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use mlircontext::Context;
-use mlirformat::dialects::{arith, builtin, cf, func, gpu, linalg, llvm, math, memref, scf, sparse_tensor, tensor, vector};
+use mlirformat::dialects::{arith, builtin, cf, complex, func, gpu, linalg, llvm, math, memref, scf, sparse_tensor, tensor, vector};
 use mlirformat::{Dialect, Dialects};
 
 const STACK: usize = 64 << 20;
@@ -389,7 +389,38 @@ fn registered() -> (Dialects, Vec<&'static str>) {
     mr.register_op::<memref::GenericAtomicRMWOp>();
     mr.register_op::<memref::PrefetchOp>();
     mr.register_op::<memref::TransposeOp>();
+    let mut cx = complex::ComplexDialect::default();
+    cx.register_op::<complex::AbsOp>();
+    cx.register_op::<complex::AddOp>();
+    cx.register_op::<complex::AngleOp>();
+    cx.register_op::<complex::Atan2Op>();
+    cx.register_op::<complex::BitcastOp>();
+    cx.register_op::<complex::ConjOp>();
+    cx.register_op::<complex::ConstantOp>();
+    cx.register_op::<complex::CosOp>();
+    cx.register_op::<complex::CreateOp>();
+    cx.register_op::<complex::DivOp>();
+    cx.register_op::<complex::EqualOp>();
+    cx.register_op::<complex::ExpOp>();
+    cx.register_op::<complex::Expm1Op>();
+    cx.register_op::<complex::ImOp>();
+    cx.register_op::<complex::LogOp>();
+    cx.register_op::<complex::Log1pOp>();
+    cx.register_op::<complex::MulOp>();
+    cx.register_op::<complex::NegOp>();
+    cx.register_op::<complex::NotEqualOp>();
+    cx.register_op::<complex::PowOp>();
+    cx.register_op::<complex::PowiOp>();
+    cx.register_op::<complex::ReOp>();
+    cx.register_op::<complex::RsqrtOp>();
+    cx.register_op::<complex::SignOp>();
+    cx.register_op::<complex::SinOp>();
+    cx.register_op::<complex::SqrtOp>();
+    cx.register_op::<complex::SubOp>();
+    cx.register_op::<complex::TanOp>();
+    cx.register_op::<complex::TanhOp>();
     let mut d = Dialects::new();
+    d.add(cx);
     d.add(b);
     d.add(c);
     d.add(s);
@@ -404,7 +435,7 @@ fn registered() -> (Dialects, Vec<&'static str>) {
     // 只带别名规则（op 尚未搬入）
     d.add(sparse_tensor::SparseTensorDialect::default());
     d.add(llvm::LlvmDialect::default());
-    (d, vec!["builtin", "func", "arith", "cf", "gpu", "linalg", "math", "memref", "scf", "tensor", "vector"])
+    (d, vec!["builtin", "func", "arith", "cf", "complex", "gpu", "linalg", "math", "memref", "scf", "tensor", "vector"])
 }
 
 fn dir(kind: &str) -> PathBuf {

@@ -5,7 +5,7 @@
 
 use mlircontext::{BlockId, RegionId, ShapedKind, Type, ValueId};
 
-use crate::dialects::{arith, math};
+use crate::dialects::{arith, complex, math};
 use crate::{Cursor, SsaCfg};
 
 /// 一个值和它的类型
@@ -28,6 +28,10 @@ fn element(t: &Type<'static>) -> Type<'static> {
 
 fn float(t: &Type<'_>) -> bool {
     matches!(t, Type::Float(_))
+}
+
+fn complex(t: &Type<'_>) -> bool {
+    matches!(t, Type::Complex(_))
 }
 
 fn int(t: &Type<'_>) -> bool {
@@ -102,12 +106,18 @@ impl RegionBuilder {
         (made.unwrap_or(input), to)
     }
 
-    /// 二元运算 `name`（MLIR opdsl 的 `BinaryFn`），按元素类型选 op；`i1` 的加 / 乘为 `ori` / `andi`
+    /// 二元运算 `name`（MLIR opdsl 的 `BinaryFn`），按元素类型选 op；`i1` 的加 / 乘为 `ori` / `andi`，
+    /// 复数的加减乘除用 complex 方言
     pub fn binary<'a>(&mut self, p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>, name: &str, l: Typed, r: Typed) -> Typed {
         let (lhs, rhs, result) = (l.0, r.0, l.1.clone());
         let b = self.block;
         let f = float(&result);
+        let c = complex(&result);
         let made = match name {
+            "add" if c => p.emit(ssa, b, &complex::AddOp { lhs, rhs, result: result.clone(), ..Default::default() }),
+            "sub" if c => p.emit(ssa, b, &complex::SubOp { lhs, rhs, result: result.clone(), ..Default::default() }),
+            "mul" if c => p.emit(ssa, b, &complex::MulOp { lhs, rhs, result: result.clone(), ..Default::default() }),
+            "div" if c => p.emit(ssa, b, &complex::DivOp { lhs, rhs, result: result.clone(), ..Default::default() }),
             "add" if i1(&result) => p.emit(ssa, b, &arith::OrI { lhs, rhs, result: result.clone(), ..Default::default() }),
             "add" if f => p.emit(ssa, b, &arith::AddF { lhs, rhs, result: result.clone(), ..Default::default() }),
             "add" => p.emit(ssa, b, &arith::AddI { lhs, rhs, result: result.clone(), ..Default::default() }),

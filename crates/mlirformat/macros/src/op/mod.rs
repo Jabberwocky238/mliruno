@@ -91,6 +91,8 @@ pub enum Infer {
     El(Ident),
     /// `tensor = x`：`x` 是张量类型时结果就是它，否则没有结果（目标风格 op 的结果）
     Tensor(Ident),
+    /// `map(x, f)`：`f(&x)`，`f: fn(&Type) -> Type<'static>`（MLIR 的 `TypesMatchWith` 带变换）
+    Map(Ident, syn::Path),
 }
 
 /// 字段的角色
@@ -228,6 +230,13 @@ fn field_of(f: &syn::Field, results: &[Ident], fixed: &mut Vec<(Ident, Infer)>) 
                         let v = m.value()?;
                         let t = if v.peek(LitStr) { v.parse::<LitStr>()?.value() } else { v.parse::<Ident>()?.to_string() };
                         infer = Some(Infer::Is(t));
+                    }
+                    ("dtype", "map") => {
+                        let body;
+                        syn::parenthesized!(body in m.input);
+                        let x: Ident = body.parse()?;
+                        body.parse::<syn::Token![,]>()?;
+                        infer = Some(Infer::Map(x, body.parse()?));
                     }
                     ("dtype", "i1" | "eq" | "of" | "el" | "tensor") => {
                         let x: Ident = m.value()?.parse()?;
