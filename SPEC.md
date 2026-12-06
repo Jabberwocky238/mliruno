@@ -516,6 +516,24 @@ mlirtarget 负责**输出**：通过 trait 和目标约束条件，把 IR 输出
 - 依赖 moremath 新增的**按顺序回调 / 流式执行接口**（见第 9 节），做到编完一块写一块，不必把整个输出留在内存。
 - 切块粒度：**按函数切**，每个函数是一个任务；函数内部还可以再派发子任务（moremath 的概念，见第 9 节）。
 
+### 8.2 目标文件（用户 2026-12-06 定；已实现 ELF）
+
+- 三层：
+  - `Object`：与文件格式无关的模型——节（代码 / 数据 / 只读 / bss）、符号（局部 / 全局 / 弱，函数 / 对象 / 无类型）、重定位。
+    重定位用方言给出的 **fixup 名字**描述（`Fixups::name`），目标是符号，或"某节某处"（写出时生成局部标签，如 RISC-V `pcrel_lo12`）。
+  - `object_from_module`：模块里每个有函数体的 `func.func` 用 `print_mc` 编码进 `.text`，成为函数符号；只有声明的成为未定义符号；
+    `sym_visibility = "private"` 为局部。指向符号的 fixup 一律成为重定位（第一版不在本文件内解析）。
+  - 写出器：ELF（`ElfWriter`），以后 Mach-O / COFF 并列。
+- 架构差异经 `ElfArch` 给出：机器号、32/64 位、字节序、`e_flags`、RELA / REL、函数对齐与填充、fixup → 重定位的映射。
+  映射负责 r_offset（aarch64 / RISC-V 为指令起点，x86 为地址字段）与 addend（x86 PC 相对减去字段到指令末尾的距离）；
+  一处 fixup 可映射成多条（RISC-V 开松弛时附带 `R_RISCV_RELAX`）；REL 格式（i386）把 addend 写进节内容。
+- 已有：`Aarch64`（含 aarch64_be）、`X86_64`、`I386`、`Riscv`（rv32 / rv64，`e_flags` 的 C / 浮点 ABI / RVE，松弛开关）。
+  x86、RISC-V 的 fixup 名字由 mlirtarget 预定（见各文件），以后的方言照此命名。
+- glibc 与 musl 的目标文件相同（`ELFOSABI_NONE`），区别在链接阶段（crt、动态链接器路径、静态链接），属于以后的可执行文件输出。
+- 文件布局：文件头占位 → 各节 → 重定位节 → `.symtab` / `.strtab` / `.shstrtab` → 节头表 → 回头改写文件头（输出端 `Write + Seek`）。
+  另带空的 `.note.GNU-stack`。暂不生成映射符号（aarch64 `$x`、RISC-V `$x<isa>`）。
+- 验证：同一段汇编由 llvm-mc 生成参考 `.o`，对照符号、重定位（类型 / 偏移 / addend）与代码字节。
+
 ## 9. moremath
 
 moremath 就是现有的 moremath（`~/mliruno-bak/crates/moremath`，0.2.3：bf16 / f16 / tf32 / u1 / u4 / i4

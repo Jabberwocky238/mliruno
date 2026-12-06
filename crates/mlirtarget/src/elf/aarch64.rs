@@ -1,0 +1,69 @@
+//! AArch64（`EM_AARCH64`）。fixup 名字由 mlirformat 的 aarch64 方言给出；PC 基准是指令起点，r_offset 为指令偏移。
+
+use super::arch::lookup;
+use super::{ElfArch, ElfReloc};
+use crate::{Reloc, TargetError};
+
+/// AArch64（小端；`big_endian` 为 aarch64_be）
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Aarch64 {
+    big_endian: bool,
+}
+
+impl Aarch64 {
+    /// 小端 AArch64
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// 大端 AArch64（aarch64_be）
+    pub fn big_endian() -> Self {
+        Self { big_endian: true }
+    }
+}
+
+/// fixup 名字 → `R_AARCH64_*`
+const RELOCS: &[(&str, u32)] = &[
+    ("ld_lo19", 273),      // R_AARCH64_LD_PREL_LO19
+    ("adr_lo21", 274),     // R_AARCH64_ADR_PREL_LO21
+    ("adrp_page21", 275),  // R_AARCH64_ADR_PREL_PG_HI21
+    ("add_lo12", 277),     // R_AARCH64_ADD_ABS_LO12_NC
+    ("ldst8_lo12", 278),   // R_AARCH64_LDST8_ABS_LO12_NC
+    ("test_br14", 279),    // R_AARCH64_TSTBR14
+    ("cond_br19", 280),    // R_AARCH64_CONDBR19
+    ("branch26", 282),     // R_AARCH64_JUMP26
+    ("call26", 283),       // R_AARCH64_CALL26
+    ("ldst16_lo12", 284),  // R_AARCH64_LDST16_ABS_LO12_NC
+    ("ldst32_lo12", 285),  // R_AARCH64_LDST32_ABS_LO12_NC
+    ("ldst64_lo12", 286),  // R_AARCH64_LDST64_ABS_LO12_NC
+    ("ldst128_lo12", 299), // R_AARCH64_LDST128_ABS_LO12_NC
+];
+
+impl ElfArch for Aarch64 {
+    fn machine(&self) -> u16 {
+        183
+    }
+
+    fn class64(&self) -> bool {
+        true
+    }
+
+    fn big_endian(&self) -> bool {
+        self.big_endian
+    }
+
+    fn function_align(&self) -> u64 {
+        4
+    }
+
+    fn relocs(&self, r: &Reloc) -> Result<Vec<ElfReloc>, TargetError> {
+        let r_type = lookup("aarch64", RELOCS, r)?;
+        Ok(vec![ElfReloc {
+            offset: r.insn,
+            r_type,
+            addend: r.addend,
+            symbol: true,
+            size: 4,
+        }])
+    }
+}

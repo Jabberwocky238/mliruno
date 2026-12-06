@@ -1,0 +1,98 @@
+//! x86-64（`EM_X86_64`，RELA）与 i386（`EM_386`，REL）。
+//!
+//! fixup 名字（x86 方言照此命名）：`rel8`、`rel32`（PC 相对）、`plt32`（调用 / 跳到符号）、`abs32`、`abs32s`（符号扩展）、`abs64`。
+//! PC 相对的基准是指令末尾，所以 addend 再减去地址字段到指令末尾的距离；r_offset 是地址字段本身的偏移。
+
+use super::arch::lookup;
+use super::{ElfArch, ElfReloc};
+use crate::{Reloc, TargetError};
+
+/// x86-64
+#[derive(Debug, Clone, Copy, Default)]
+pub struct X86_64;
+
+/// i386
+#[derive(Debug, Clone, Copy, Default)]
+pub struct I386;
+
+/// (名字, 类型, 字段字节数, PC 相对)
+type Row = (&'static str, u32, u8, bool);
+
+const X86_64_RELOCS: &[Row] = &[
+    ("abs64", 1, 8, false),   // R_X86_64_64
+    ("rel32", 2, 4, true),    // R_X86_64_PC32
+    ("plt32", 4, 4, true),    // R_X86_64_PLT32
+    ("abs32", 10, 4, false),  // R_X86_64_32
+    ("abs32s", 11, 4, false), // R_X86_64_32S
+    ("rel8", 15, 1, true),    // R_X86_64_PC8
+];
+
+const I386_RELOCS: &[Row] = &[
+    ("abs32", 1, 4, false), // R_386_32
+    ("rel32", 2, 4, true),  // R_386_PC32
+    ("plt32", 4, 4, true),  // R_386_PLT32
+    ("rel8", 23, 1, true),  // R_386_PC8
+];
+
+fn x86(arch: &str, table: &[Row], r: &Reloc) -> Result<Vec<ElfReloc>, TargetError> {
+    let names: Vec<(&str, u32)> = table.iter().map(|&(n, t, _, _)| (n, t)).collect();
+    let r_type = lookup(arch, &names, r)?;
+    let &(_, _, size, pc) = table.iter().find(|row| row.1 == r_type).expect("查到的类型");
+    // PC 相对：链接器算的是 S + A - P（P 为字段地址），而 CPU 的基准是指令末尾
+    let addend = if pc { r.addend - i64::from(r.len - r.at) } else { r.addend };
+    Ok(vec![ElfReloc {
+        offset: r.insn + u64::from(r.at),
+        r_type,
+        addend,
+        symbol: true,
+        size,
+    }])
+}
+
+impl ElfArch for X86_64 {
+    fn machine(&self) -> u16 {
+        62
+    }
+
+    fn class64(&self) -> bool {
+        true
+    }
+
+    fn function_align(&self) -> u64 {
+        16
+    }
+
+    fn code_fill(&self) -> u8 {
+        0x90 // nop
+    }
+
+    fn relocs(&self, r: &Reloc) -> Result<Vec<ElfReloc>, TargetError> {
+        x86("x86-64", X86_64_RELOCS, r)
+    }
+}
+
+impl ElfArch for I386 {
+    fn machine(&self) -> u16 {
+        3
+    }
+
+    fn class64(&self) -> bool {
+        false
+    }
+
+    fn rela(&self) -> bool {
+        false
+    }
+
+    fn function_align(&self) -> u64 {
+        16
+    }
+
+    fn code_fill(&self) -> u8 {
+        0x90
+    }
+
+    fn relocs(&self, r: &Reloc) -> Result<Vec<ElfReloc>, TargetError> {
+        x86("i386", I386_RELOCS, r)
+    }
+}

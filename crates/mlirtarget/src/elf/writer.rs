@@ -1,0 +1,389 @@
+//! 把 [`Object`] 写成 ELF 可重定位目标文件（`ET_REL`）。
+//!
+//! 文件布局：文件头（先写占位）→ 各节内容 → 重定位节 → `.symtab` → `.strtab` → `.shstrtab` → 节头表；
+//! 最后回头改写文件头（输出端要能 `Seek`，SPEC 8.1）。
+//!
+//! 节头顺序：空节、`Object` 的各节、各节的重定位节、`.note.GNU-stack`、`.symtab`、`.strtab`、`.shstrtab`。
+//! 符号顺序：空符号、局部符号（含为 `RelocTarget::Here` 生成的标签）、全局 / 弱符号；`.symtab` 的 `sh_info`
+//! 是第一个非局部符号的下标。
+
+use std::io::{Seek, SeekFrom, Write};
+
+use super::{ElfArch, ElfReloc};
+use crate::TargetError;
+use crate::object::{Binding, Object, RelocTarget, SectionKind, SymbolKind};
+
+const SHT_PROGBITS: u32 = 1;
+const SHT_SYMTAB: u32 = 2;
+const SHT_STRTAB: u32 = 3;
+const SHT_RELA: u32 = 4;
+const SHT_NOBITS: u32 = 8;
+const SHT_REL: u32 = 9;
+const SHF_WRITE: u64 = 0x1;
+const SHF_ALLOC: u64 = 0x2;
+const SHF_EXECINSTR: u64 = 0x4;
+const SHF_INFO_LINK: u64 = 0x40;
+
+/// ELF 目标文件写出器：保存一种架构
+pub struct ElfWriter {
+    arch: Box<dyn ElfArch>,
+}
+
+/// 一个节头
+#[derive(Default, Clone)]
+struct Header {
+    name: u32,
+    kind: u32,
+    flags: u64,
+    offset: u64,
+    size: u64,
+    link: u32,
+    info: u32,
+    align: u64,
+    entsize: u64,
+}
+
+/// 按位宽、字节序编码
+struct Enc {
+    c64: bool,
+    be: bool,
+}
+
+impl Enc {
+    fn u16(&self, b: &mut Vec<u8>, v: u16) {
+        b.extend_from_slice(&if self.be { v.to_be_bytes() } else { v.to_le_bytes() });
+    }
+
+    fn u32(&self, b: &mut Vec<u8>, v: u32) {
+        b.extend_from_slice(&if self.be { v.to_be_bytes() } else { v.to_le_bytes() });
+    }
+
+    fn u64(&self, b: &mut Vec<u8>, v: u64) {
+        b.extend_from_slice(&if self.be { v.to_be_bytes() } else { v.to_le_bytes() });
+    }
+
+    /// 地址宽度的字段
+    fn word(&self, b: &mut Vec<u8>, v: u64) {
+        if self.c64 { self.u64(b, v) } else { self.u32(b, v as u32) }
+    }
+
+    /// 把 `v` 的低 `size` 字节写进 `at`（REL 的隐式 addend）
+    fn patch(&self, data: &mut [u8], at: usize, size: u8, v: i64) {
+        let bytes = if self.be { (v as u64).to_be_bytes() } else { (v as u64).to_le_bytes() };
+        let n = size as usize;
+        let src = if self.be { &bytes[8 - n..] } else { &bytes[..n] };
+        data[at..at + n].copy_from_slice(src);
+    }
+}
+
+/// 字符串表
+#[derive(Default)]
+struct Strtab {
+    bytes: Vec<u8>,
+}
+
+impl Strtab {
+    fn new() -> Self {
+        Self { bytes: vec![0] }
+    }
+
+    fn add(&mut self, s: &str) -> u32 {
+        if s.is_empty() {
+            return 0;
+        }
+        let at = self.bytes.len() as u32;
+        self.bytes.extend_from_slice(s.as_bytes());
+        self.bytes.push(0);
+        at
+    }
+}
+
+/// 一个要写进 `.symtab` 的符号
+struct Sym {
+    name: String,
+    /// 节头下标（0 为未定义）
+    shndx: u16,
+    value: u64,
+    size: u64,
+    bind: u8,
+    kind: u8,
+}
+
+impl ElfWriter {
+    pub fn new(arch: impl ElfArch + 'static) -> Self {
+        Self { arch: Box::new(arch) }
+    }
+
+    pub fn arch(&self) -> &dyn ElfArch {
+        &*self.arch
+    }
+
+    /// 把 `obj` 写成 ELF 目标文件
+    pub fn write<W: Write + Seek>(&self, obj: &Object, out: &mut W) -> Result<(), TargetError> {
+        let a = &*self.arch;
+        let enc = Enc { c64: a.class64(), be: a.big_endian() };
+        let (word, eh) = if enc.c64 { (8u64, 64u64) } else { (4, 52) };
+
+        // ---- 各节的 ELF 重定位，顺带收集要生成的局部标签 ----
+        let mut labels: Vec<(usize, u64)> = Vec::new();
+        let mut relocs: Vec<Vec<(ElfReloc, RelocTarget)>> = Vec::with_capacity(obj.sections.len());
+        for s in &obj.sections {
+            let mut rs = Vec::new();
+            for r in &s.relocs {
+                if let RelocTarget::Here(sec, off) = r.target
+                    && !labels.contains(&(sec.index(), off))
+                {
+                    labels.push((sec.index(), off));
+                }
+                for e in a.relocs(r)? {
+                    rs.push((e, r.target));
+                }
+            }
+            relocs.push(rs);
+        }
+
+        // ---- 节头下标 ----
+        let n = obj.sections.len();
+        let shndx_of = |i: usize| (1 + i) as u16;
+        let with_relocs: Vec<usize> = (0..n).filter(|&i| !relocs[i].is_empty()).collect();
+        let note_idx = 1 + n + with_relocs.len();
+        let symtab_idx = note_idx + 1;
+        let strtab_idx = symtab_idx + 1;
+        let shstrtab_idx = strtab_idx + 1;
+
+        // ---- 符号：局部在前 ----
+        let mut syms = vec![Sym {
+            name: String::new(),
+            shndx: 0,
+            value: 0,
+            size: 0,
+            bind: 0,
+            kind: 0,
+        }];
+        let mut label_index = Vec::with_capacity(labels.len());
+        for (k, &(sec, off)) in labels.iter().enumerate() {
+            label_index.push(syms.len());
+            syms.push(Sym {
+                name: alloc::format!(".Ltmp{k}"),
+                shndx: shndx_of(sec),
+                value: off,
+                size: 0,
+                bind: 0,
+                kind: 0,
+            });
+        }
+        let mut symbol_index = vec![0usize; obj.symbols.len()];
+        for pass_local in [true, false] {
+            for (i, s) in obj.symbols.iter().enumerate() {
+                if (s.binding == Binding::Local) != pass_local {
+                    continue;
+                }
+                symbol_index[i] = syms.len();
+                let bind = match s.binding {
+                    Binding::Local => 0,
+                    Binding::Global => 1,
+                    Binding::Weak => 2,
+                };
+                let kind = match s.kind {
+                    SymbolKind::NoType => 0,
+                    SymbolKind::Object => 1,
+                    SymbolKind::Func => 2,
+                };
+                syms.push(Sym {
+                    name: s.name.clone(),
+                    shndx: s.section.map_or(0, |x| shndx_of(x.index())),
+                    value: s.value,
+                    size: s.size,
+                    bind,
+                    kind,
+                });
+            }
+        }
+        let first_global = syms.iter().position(|s| s.bind != 0 && !s.name.is_empty()).unwrap_or(syms.len()) as u32;
+        let target_index = |t: RelocTarget| match t {
+            RelocTarget::Symbol(id) => symbol_index[id.index()],
+            RelocTarget::Here(sec, off) => label_index[labels.iter().position(|&l| l == (sec.index(), off)).expect("已收集的标签")],
+        };
+
+        // ---- 写：文件头占位 ----
+        let mut pos = 0u64;
+        let emit = |out: &mut W, bytes: &[u8], align: u64, pos: &mut u64| -> Result<u64, TargetError> {
+            let at = pos.next_multiple_of(align.max(1));
+            out.write_all(&vec![0u8; (at - *pos) as usize])?;
+            out.write_all(bytes)?;
+            *pos = at + bytes.len() as u64;
+            Ok(at)
+        };
+        emit(out, &vec![0u8; eh as usize], 1, &mut pos)?;
+
+        let mut shstr = Strtab::new();
+        let mut headers = vec![Header::default()];
+
+        // 各节内容（REL 时把 addend 写进节内容）
+        for (i, s) in obj.sections.iter().enumerate() {
+            let (kind, flags) = match s.kind {
+                SectionKind::Text => (SHT_PROGBITS, SHF_ALLOC | SHF_EXECINSTR),
+                SectionKind::Data => (SHT_PROGBITS, SHF_ALLOC | SHF_WRITE),
+                SectionKind::ReadOnly => (SHT_PROGBITS, SHF_ALLOC),
+                SectionKind::Bss => (SHT_NOBITS, SHF_ALLOC | SHF_WRITE),
+            };
+            let (offset, size) = if s.kind == SectionKind::Bss {
+                (pos.next_multiple_of(s.align), s.size)
+            } else if a.rela() {
+                (emit(out, &s.data, s.align, &mut pos)?, s.data.len() as u64)
+            } else {
+                let mut data = s.data.clone();
+                for (e, _) in &relocs[i] {
+                    if e.size > 0 {
+                        enc.patch(&mut data, e.offset as usize, e.size, e.addend);
+                    }
+                }
+                (emit(out, &data, s.align, &mut pos)?, data.len() as u64)
+            };
+            headers.push(Header {
+                name: shstr.add(&s.name),
+                kind,
+                flags,
+                offset,
+                size,
+                align: s.align,
+                ..Header::default()
+            });
+        }
+
+        // 重定位节
+        let (rel_kind, rel_prefix, entsize) = if a.rela() {
+            (SHT_RELA, ".rela", if enc.c64 { 24 } else { 12 })
+        } else {
+            (SHT_REL, ".rel", if enc.c64 { 16 } else { 8 })
+        };
+        for &i in &with_relocs {
+            let mut b = Vec::new();
+            for &(e, t) in &relocs[i] {
+                let sym = if e.symbol { target_index(t) as u64 } else { 0 };
+                enc.word(&mut b, e.offset);
+                if enc.c64 {
+                    enc.u64(&mut b, sym << 32 | u64::from(e.r_type));
+                } else {
+                    enc.u32(&mut b, (sym as u32) << 8 | (e.r_type & 0xFF));
+                }
+                if a.rela() {
+                    enc.word(&mut b, e.addend as u64);
+                }
+            }
+            let offset = emit(out, &b, word, &mut pos)?;
+            let name = shstr.add(&alloc::format!("{rel_prefix}{}", obj.sections[i].name));
+            headers.push(Header {
+                name,
+                kind: rel_kind,
+                flags: SHF_INFO_LINK,
+                offset,
+                size: b.len() as u64,
+                link: symtab_idx as u32,
+                info: shndx_of(i) as u32,
+                align: word,
+                entsize,
+            });
+        }
+
+        // .note.GNU-stack：声明不需要可执行栈
+        headers.push(Header {
+            name: shstr.add(".note.GNU-stack"),
+            kind: SHT_PROGBITS,
+            offset: pos,
+            align: 1,
+            ..Header::default()
+        });
+
+        // .symtab / .strtab
+        let mut strtab = Strtab::new();
+        let mut b = Vec::new();
+        for s in &syms {
+            let name = strtab.add(&s.name);
+            let info = s.bind << 4 | s.kind;
+            if enc.c64 {
+                enc.u32(&mut b, name);
+                b.extend_from_slice(&[info, 0]);
+                enc.u16(&mut b, s.shndx);
+                enc.u64(&mut b, s.value);
+                enc.u64(&mut b, s.size);
+            } else {
+                enc.u32(&mut b, name);
+                enc.u32(&mut b, s.value as u32);
+                enc.u32(&mut b, s.size as u32);
+                b.extend_from_slice(&[info, 0]);
+                enc.u16(&mut b, s.shndx);
+            }
+        }
+        let offset = emit(out, &b, word, &mut pos)?;
+        headers.push(Header {
+            name: shstr.add(".symtab"),
+            kind: SHT_SYMTAB,
+            offset,
+            size: b.len() as u64,
+            link: strtab_idx as u32,
+            info: first_global,
+            align: word,
+            entsize: if enc.c64 { 24 } else { 16 },
+            ..Header::default()
+        });
+        let offset = emit(out, &strtab.bytes, 1, &mut pos)?;
+        headers.push(Header {
+            name: shstr.add(".strtab"),
+            kind: SHT_STRTAB,
+            offset,
+            size: strtab.bytes.len() as u64,
+            align: 1,
+            ..Header::default()
+        });
+        let name = shstr.add(".shstrtab");
+        let offset = emit(out, &shstr.bytes, 1, &mut pos)?;
+        headers.push(Header {
+            name,
+            kind: SHT_STRTAB,
+            offset,
+            size: shstr.bytes.len() as u64,
+            align: 1,
+            ..Header::default()
+        });
+        debug_assert_eq!(headers.len(), shstrtab_idx + 1);
+
+        // 节头表
+        let mut b = Vec::new();
+        for h in &headers {
+            enc.u32(&mut b, h.name);
+            enc.u32(&mut b, h.kind);
+            enc.word(&mut b, h.flags);
+            enc.word(&mut b, 0); // sh_addr
+            enc.word(&mut b, h.offset);
+            enc.word(&mut b, h.size);
+            enc.u32(&mut b, h.link);
+            enc.u32(&mut b, h.info);
+            enc.word(&mut b, h.align);
+            enc.word(&mut b, h.entsize);
+        }
+        let shoff = emit(out, &b, word, &mut pos)?;
+
+        // ---- 回头改写文件头 ----
+        let mut h = vec![0x7F, b'E', b'L', b'F', if enc.c64 { 2 } else { 1 }, if enc.be { 2 } else { 1 }, 1, a.os_abi()];
+        h.resize(16, 0);
+        enc.u16(&mut h, 1); // ET_REL
+        enc.u16(&mut h, a.machine());
+        enc.u32(&mut h, 1); // EV_CURRENT
+        enc.word(&mut h, 0); // e_entry
+        enc.word(&mut h, 0); // e_phoff
+        enc.word(&mut h, shoff);
+        enc.u32(&mut h, a.flags());
+        enc.u16(&mut h, eh as u16);
+        enc.u16(&mut h, 0); // e_phentsize
+        enc.u16(&mut h, 0); // e_phnum
+        enc.u16(&mut h, if enc.c64 { 64 } else { 40 });
+        enc.u16(&mut h, headers.len() as u16);
+        enc.u16(&mut h, shstrtab_idx as u16);
+        debug_assert_eq!(h.len() as u64, eh);
+        out.seek(SeekFrom::Start(0))?;
+        out.write_all(&h)?;
+        out.seek(SeekFrom::Start(pos))?;
+        Ok(())
+    }
+}

@@ -1,0 +1,58 @@
+//! 架构在 ELF 里的差异
+
+use crate::{Reloc, TargetError};
+
+/// 一条 ELF 重定位（由一处 fixup 映射而来；一处 fixup 可以映射成多条，如 RISC-V 附带 `R_RISCV_RELAX`）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ElfReloc {
+    /// 在节里的字节偏移（`r_offset`）
+    pub offset: u64,
+    /// 重定位类型（`R_*`）
+    pub r_type: u32,
+    pub addend: i64,
+    /// 是否引用 fixup 的目标符号；`false` 时符号下标为 0（如 `R_RISCV_RELAX`）
+    pub symbol: bool,
+    /// 地址字段的字节数：REL 格式（没有 addend 字段）把 addend 写进节内容时用
+    pub size: u8,
+}
+
+/// 一种架构在 ELF 里的差异。Linux 上 glibc 与 musl 的目标文件相同（`ELFOSABI_NONE`），区别在链接阶段。
+pub trait ElfArch: Send + Sync {
+    /// `e_machine`
+    fn machine(&self) -> u16;
+    /// 64 位（ELFCLASS64）
+    fn class64(&self) -> bool;
+    /// 大端
+    fn big_endian(&self) -> bool {
+        false
+    }
+    /// `e_flags`
+    fn flags(&self) -> u32 {
+        0
+    }
+    /// `EI_OSABI`
+    fn os_abi(&self) -> u8 {
+        0
+    }
+    /// 重定位带 addend 字段（RELA）；否则用 REL，addend 写进节内容
+    fn rela(&self) -> bool {
+        true
+    }
+    /// 函数在代码节里的对齐
+    fn function_align(&self) -> u64;
+    /// 代码节对齐时填充的字节
+    fn code_fill(&self) -> u8 {
+        0
+    }
+    /// 一处 fixup 映射成的 ELF 重定位；不认识的 fixup 报错
+    fn relocs(&self, r: &Reloc) -> Result<Vec<ElfReloc>, TargetError>;
+}
+
+/// 按名字查表；查不到时报错
+pub(super) fn lookup(arch: &str, table: &[(&str, u32)], r: &Reloc) -> Result<u32, TargetError> {
+    table
+        .iter()
+        .find(|(n, _)| *n == r.fixup)
+        .map(|(_, t)| *t)
+        .ok_or_else(|| TargetError::new(alloc::format!("{arch}：不认识的 fixup `{}`", r.fixup)))
+}

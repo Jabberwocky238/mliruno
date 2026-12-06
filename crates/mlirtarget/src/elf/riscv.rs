@@ -1,0 +1,113 @@
+//! RISC-V（`EM_RISCV`，RELA）。r_offset 为指令偏移。
+//!
+//! fixup 名字（riscv 方言照此命名）：`branch`、`jal`、`call`（`auipc`+`jalr` 一对，登记在 `auipc` 上）、
+//! `pcrel_hi20`、`pcrel_lo12_i`、`pcrel_lo12_s`（目标是配对 `auipc` 的位置，即 [`RelocTarget::Here`](crate::RelocTarget)）、
+//! `hi20`、`lo12_i`、`lo12_s`、`got_hi20`、`rvc_branch`、`rvc_jump`。
+//! 开启松弛（linker relaxation）时，可松弛的重定位后面再跟一条 `R_RISCV_RELAX`。
+
+use super::arch::lookup;
+use super::{ElfArch, ElfReloc};
+use crate::{Reloc, TargetError};
+
+/// RISC-V
+#[derive(Debug, Clone, Copy)]
+pub struct Riscv {
+    xlen64: bool,
+    flags: u32,
+    relax: bool,
+}
+
+impl Riscv {
+    /// `e_flags`：带压缩指令（C 扩展）
+    pub const RVC: u32 = 0x1;
+    /// `e_flags`：浮点 ABI 为单精度
+    pub const FLOAT_ABI_SINGLE: u32 = 0x2;
+    /// `e_flags`：浮点 ABI 为双精度
+    pub const FLOAT_ABI_DOUBLE: u32 = 0x4;
+    /// `e_flags`：浮点 ABI 为四精度
+    pub const FLOAT_ABI_QUAD: u32 = 0x6;
+    /// `e_flags`：RVE
+    pub const RVE: u32 = 0x8;
+
+    /// RV64，`flags` 为上面各常量之或；默认不松弛
+    pub fn rv64(flags: u32) -> Self {
+        Self { xlen64: true, flags, relax: false }
+    }
+
+    /// RV32
+    pub fn rv32(flags: u32) -> Self {
+        Self { xlen64: false, flags, relax: false }
+    }
+
+    /// RV64GC（lp64d）
+    pub fn rv64gc() -> Self {
+        Self::rv64(Self::RVC | Self::FLOAT_ABI_DOUBLE)
+    }
+
+    /// 开 / 关链接器松弛（附带 `R_RISCV_RELAX`）
+    pub fn relax(self, relax: bool) -> Self {
+        Self { relax, ..self }
+    }
+}
+
+/// fixup 名字 → `R_RISCV_*`
+const RELOCS: &[(&str, u32)] = &[
+    ("branch", 16),       // R_RISCV_BRANCH
+    ("jal", 17),          // R_RISCV_JAL
+    ("call", 19),         // R_RISCV_CALL_PLT
+    ("got_hi20", 20),     // R_RISCV_GOT_HI20
+    ("pcrel_hi20", 23),   // R_RISCV_PCREL_HI20
+    ("pcrel_lo12_i", 24), // R_RISCV_PCREL_LO12_I
+    ("pcrel_lo12_s", 25), // R_RISCV_PCREL_LO12_S
+    ("hi20", 26),         // R_RISCV_HI20
+    ("lo12_i", 27),       // R_RISCV_LO12_I
+    ("lo12_s", 28),       // R_RISCV_LO12_S
+    ("rvc_branch", 44),   // R_RISCV_RVC_BRANCH
+    ("rvc_jump", 45),     // R_RISCV_RVC_JUMP
+];
+
+const R_RISCV_RELAX: u32 = 51;
+
+/// 可松弛的重定位类型
+fn relaxable(t: u32) -> bool {
+    matches!(t, 19 | 20 | 23 | 24 | 25 | 26 | 27 | 28)
+}
+
+impl ElfArch for Riscv {
+    fn machine(&self) -> u16 {
+        243
+    }
+
+    fn class64(&self) -> bool {
+        self.xlen64
+    }
+
+    fn flags(&self) -> u32 {
+        self.flags
+    }
+
+    fn function_align(&self) -> u64 {
+        if self.flags & Self::RVC != 0 { 2 } else { 4 }
+    }
+
+    fn relocs(&self, r: &Reloc) -> Result<Vec<ElfReloc>, TargetError> {
+        let r_type = lookup("riscv", RELOCS, r)?;
+        let mut out = vec![ElfReloc {
+            offset: r.insn,
+            r_type,
+            addend: r.addend,
+            symbol: true,
+            size: 4,
+        }];
+        if self.relax && relaxable(r_type) {
+            out.push(ElfReloc {
+                offset: r.insn,
+                r_type: R_RISCV_RELAX,
+                addend: 0,
+                symbol: false,
+                size: 0,
+            });
+        }
+        Ok(out)
+    }
+}
