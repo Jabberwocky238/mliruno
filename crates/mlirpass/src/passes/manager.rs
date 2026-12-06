@@ -8,7 +8,7 @@ use crate::{Exec, Pass, PassCx, PassError, Task};
 /// 一串 pass，依次跑在同一个 op 上；它自身也是 [`Pass`]。
 ///
 /// ```ignore
-/// let pm = PassManager::new().nest("func.func", PassManager::new().add(Canonicalize).add(Cse));
+/// let pm = PassManager::new().nest("func.func", PassManager::new().add(Canonicalize).add(CommonSubexpressionElimination));
 /// pm.run(PassCx::new(&ctx, &dialects), &mut ssa, &ThreadMulti::default())?;
 /// ```
 #[derive(Default)]

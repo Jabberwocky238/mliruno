@@ -109,6 +109,20 @@ impl EffectsTable {
         self.of(ctx, ssa, op).is_some_and(|e| e.is_empty())
     }
 
+    /// `op` 删掉也不影响程序（MLIR 的 `isOpTriviallyDead`）：不是终结符、结果都没人用，
+    /// 副作用已知且只有读、或分配自己的结果
+    pub fn trivially_dead(&self, ctx: &Context, ssa: &SsaCfg<'_>, op: OpId) -> bool {
+        if ctx.has_trait(ssa.op(op), Traits::IS_TERMINATOR) || ssa.results(op).iter().any(|&v| ssa.has_uses(v)) {
+            return false;
+        }
+        let Some(effects) = self.of(ctx, ssa, op) else { return false };
+        effects.iter().all(|e| match e.kind {
+            EffectKind::Read => true,
+            EffectKind::Alloc => e.on.is_some_and(|v| ssa.defining_op(v) == Some(op)),
+            EffectKind::Write | EffectKind::Free => false,
+        })
+    }
+
     fn collect(&self, ctx: &Context, ssa: &SsaCfg<'_>, op: OpId, out: &mut Vec<Effect>) -> bool {
         let o = ssa.op(op);
         if ctx.has_trait(o, Traits::HAS_RECURSIVE_MEMORY_EFFECTS) {

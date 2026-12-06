@@ -1,27 +1,27 @@
-//! `Dce`：删掉 op 内部所有 trivially dead 的 op（MLIR 的 `isOpTriviallyDead`）：不是终结符、结果都没人用，
+//! `DeadCodeElimination`：删掉 op 内部所有 trivially dead 的 op（MLIR 的 `isOpTriviallyDead`）：不是终结符、结果都没人用，
 //! 副作用已知且只有读、或分配自己的结果。副作用查 pass 自己保存的 [`EffectsTable`]，外部扩展往里登记更多 op。
 //!
 //! 工作表算法：先把内部所有 op 放进表，删掉一个 op 后，它（及其内部 op）用到的、定义在它外面的值的定义 op
 //! 重新入表，所以一条只供死代码使用的链一次就删干净。
 
-use mlircontext::{Context, OpId, Traits};
+use mlircontext::OpId;
 use mlirformat::SsaCfg;
 
-use crate::{EffectKind, EffectsTable, Exec, Pass, PassCx, PassError};
+use crate::{EffectsTable, Exec, Pass, PassCx, PassError};
 
 /// 删除死代码
-pub struct Dce {
+pub struct DeadCodeElimination {
     effects: EffectsTable,
 }
 
-impl Default for Dce {
+impl Default for DeadCodeElimination {
     fn default() -> Self {
         Self { effects: EffectsTable::upstream() }
     }
 }
 
-impl Dce {
-    /// 登记了上游方言副作用的 DCE
+impl DeadCodeElimination {
+    /// 登记了上游方言副作用的死代码消除
     pub fn new() -> Self {
         Self::default()
     }
@@ -30,22 +30,9 @@ impl Dce {
     pub fn effects_mut(&mut self) -> &mut EffectsTable {
         &mut self.effects
     }
-
-    /// `op` 删掉也不影响程序
-    fn trivially_dead(&self, ctx: &Context, ssa: &SsaCfg<'_>, op: OpId) -> bool {
-        if ctx.has_trait(ssa.op(op), Traits::IS_TERMINATOR) || ssa.results(op).iter().any(|&v| ssa.has_uses(v)) {
-            return false;
-        }
-        let Some(effects) = self.effects.of(ctx, ssa, op) else { return false };
-        effects.iter().all(|e| match e.kind {
-            EffectKind::Read => true,
-            EffectKind::Alloc => e.on.is_some_and(|v| ssa.defining_op(v) == Some(op)),
-            EffectKind::Write | EffectKind::Free => false,
-        })
-    }
 }
 
-impl Pass for Dce {
+impl Pass for DeadCodeElimination {
     fn name(&self) -> &str {
         "dce"
     }
@@ -54,7 +41,7 @@ impl Pass for Dce {
         // 先序收集后从尾部弹出：块内自下而上，使用者先于定义者被看到
         let mut work: Vec<OpId> = ssa.preorder(op).skip(1).collect();
         while let Some(o) = work.pop() {
-            if !ssa.contains(o) || !self.trivially_dead(cx.ctx(), ssa, o) {
+            if !ssa.contains(o) || !self.effects.trivially_dead(cx.ctx(), ssa, o) {
                 continue;
             }
             let inner: Vec<OpId> = ssa.preorder(o).collect();
@@ -105,7 +92,10 @@ mod tests {
     fn run(src: &str) -> String {
         let (ctx, ds) = setup();
         let mut ssa = parse(&ds, &ctx, src).unwrap();
-        PassManager::on("func.func").add(Dce::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &ThreadSingle).unwrap();
+        PassManager::on("func.func")
+            .add(DeadCodeElimination::new())
+            .run(PassCx::new(&ctx, &ds), &mut ssa, &ThreadSingle)
+            .unwrap();
         print(&ds, &ctx, &ssa, false)
     }
 
