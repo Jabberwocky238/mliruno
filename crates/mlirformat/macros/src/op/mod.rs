@@ -24,11 +24,13 @@ pub struct Args {
     default_dialect: Option<LitStr>,
     asm_name: Option<LitStr>,
     asm_names: Option<syn::Path>,
+    /// `generic_only`：没有 custom 形式（MLIR 里没有 assembly format 的 op），custom 输出里也写通用格式
+    generic_only: bool,
 }
 
 impl Parse for Args {
     fn parse(input: ParseStream) -> syn::Result<Self> {
-        let mut a = Self { name: input.parse()?, format: None, asmfmt: None, mc: None, results: Vec::new(), traits: Vec::new(), default_dialect: None, asm_name: None, asm_names: None };
+        let mut a = Self { name: input.parse()?, format: None, asmfmt: None, mc: None, results: Vec::new(), traits: Vec::new(), default_dialect: None, asm_name: None, asm_names: None, generic_only: false };
         while input.parse::<Option<Token![,]>>()?.is_some() && !input.is_empty() {
             let key: Ident = input.parse()?;
             let lit = |input: ParseStream| -> syn::Result<LitStr> {
@@ -41,6 +43,7 @@ impl Parse for Args {
                 "mc" => a.mc = Some(lit(input)?),
                 "default_dialect" => a.default_dialect = Some(lit(input)?),
                 "asm_name" => a.asm_name = Some(lit(input)?),
+                "generic_only" => a.generic_only = true,
                 "asm_names" => {
                     input.parse::<Token![=]>()?;
                     a.asm_names = Some(input.parse()?);
@@ -51,7 +54,7 @@ impl Parse for Args {
                     let list: Vec<Ident> = Punctuated::<Ident, Token![,]>::parse_terminated(&c)?.into_iter().collect();
                     if key == "results" { a.results = list } else { a.traits = list }
                 }
-                _ => return Err(Error::new(key.span(), "expected `format`, `asmfmt`, `mc`, `results(..)`, `traits(..)`, `default_dialect`, `asm_name` or `asm_names`")),
+                _ => return Err(Error::new(key.span(), "expected `format`, `asmfmt`, `mc`, `results(..)`, `traits(..)`, `default_dialect`, `asm_name`, `asm_names` or `generic_only`")),
             }
         }
         Ok(a)
@@ -125,7 +128,7 @@ pub struct Schema {
     pub ident: Ident,
     pub op: String,
     pub fields: Vec<Field>,
-    /// 是否给出了结果名（`asm_name` / `asm_names`）：IRPrint 的 `result_names` 转给生成的 `__result_names`
+    /// 是否生成了 `__result_names`（给了 `asm_name` / `asm_names`，或有多个结果）：生成的 IRPrint 的 `result_names` 转给它
     pub has_names: bool,
     /// 带推导规则的类型变量（`#[dtype(is = ..)]`、`#[dtype(el = ..)]` 等，不在 results 中）
     pub fixed: Vec<(Ident, Infer)>,
@@ -329,15 +332,18 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
     })?);
     let op = args.name.value();
     let Some((dialect, short)) = op.split_once('.') else { return Err(Error::new(args.name.span(), "op 名须为 `方言.名字`")) };
-    let has_names = args.asm_name.is_some() || args.asm_names.is_some();
+    // 给了结果名，或有多个结果（MLIR 的 ODS 生成器此时总会生成 `getAsmResultNames`，与格式是否声明式无关）
+    let has_names = args.asm_name.is_some() || args.asm_names.is_some() || fields.iter().filter(|f| matches!(f.role, Role::Result { .. })).count() >= 2;
     let single_block = args.traits.iter().any(|t| t == "SingleBlock" || t == "NoTerminator" || t == "SingleBlockImplicitTerminator");
     let schema = Schema { ident: item.ident.clone(), op: op.clone(), fields, has_names, fixed, single_block };
 
     let try_from = try_from(&schema)?;
     let op_impl = op_impl(&schema, &args, dialect, short);
-    let ir = match &args.format {
-        Some(f) => format::expand(&schema, f)?,
-        None => quote!(),
+    let ir = match (&args.format, args.generic_only) {
+        (Some(f), false) => format::expand(&schema, f)?,
+        (Some(f), true) => return Err(Error::new(f.span(), "`generic_only` 的 op 没有 format")),
+        (None, true) => generic_only(&schema),
+        (None, false) => quote!(),
     };
     let asm = match &args.asmfmt {
         Some(f) => asmfmt::expand(&schema, f)?,
@@ -429,6 +435,29 @@ fn try_from(s: &Schema) -> syn::Result<TokenStream> {
     })
 }
 
+/// `generic_only`：custom 形式不可读；打印时让打印器改写通用格式
+fn generic_only(s: &Schema) -> TokenStream {
+    let (ident, op) = (&s.ident, &s.op);
+    let msg = format!("`{op}` has no custom assembly form");
+    quote! {
+        impl<'a> ::mlirformat::IRParse<'a> for #ident {
+            fn ir_parse(_: &::mlircontext::Context, _: &mut ::mlirformat::SsaCfg<'a>, p: &mut ::mlirformat::Cursor<'_, 'a>) -> ::core::result::Result<Self, ::mlirformat::ParseError> {
+                p.err(#msg)
+            }
+        }
+
+        impl ::mlirformat::IRPrint for #ident {
+            fn ir_print(&self, _: &::mlircontext::Context, _: &::mlirformat::SsaCfg<'_>, _: &::mlirformat::Printer<'_>) -> ::std::string::String {
+                ::std::string::String::new()
+            }
+
+            fn custom(&self) -> bool {
+                false
+            }
+        }
+    }
+}
+
 /// `Op`：名字、特性常量与写回 `state()`
 fn op_impl(s: &Schema, args: &Args, dialect: &str, short: &str) -> TokenStream {
     let ident = &s.ident;
@@ -508,13 +537,39 @@ fn op_impl(s: &Schema, args: &Args, dialect: &str, short: &str) -> TokenStream {
     }
 }
 
-/// custom 形式下结果的名字：`asm_name = ".."` 或 `asm_names = f`（`fn f(op: &Self, ssa: &SsaCfg) -> Vec<Option<String>>`）
+/// custom 形式下结果的名字：`asm_name = ".."`、`asm_names = f`（`fn f(op: &Self, ssa: &SsaCfg) -> Vec<Option<String>>`），
+/// 或多个结果时的缺省名字；手写 IRPrint 的 op 在 `result_names` 里转调 `__result_names`
 fn result_names(s: &Schema, args: &Args) -> TokenStream {
     let ident = &s.ident;
     let body = match (&args.asm_name, &args.asm_names) {
         (_, Some(f)) => quote!(#f(self, ssa)),
         (Some(n), None) => quote!(::std::vec![::core::option::Option::Some(::std::string::String::from(#n))]),
-        (None, None) => return quote!(),
+        (None, None) => {
+            let results: Vec<&Field> = s.fields.iter().filter(|f| matches!(f.role, Role::Result { .. })).collect();
+            if results.len() < 2 {
+                return quote!();
+            }
+            // MLIR 的 ODS 生成器：多个结果分组时，每个非空分组的第一个值用该结果的名字（`%sum, %overflow`）
+            let pushes: Vec<TokenStream> = results
+                .iter()
+                .map(|f| {
+                    let (id, name) = (&f.ident, &f.name);
+                    match f.arity {
+                        Arity::One => quote!(v.push(::core::option::Option::Some(::std::string::String::from(#name)));),
+                        _ => quote! {
+                            for k in 0..self.#id.len() {
+                                v.push(if k == 0 { ::core::option::Option::Some(::std::string::String::from(#name)) } else { ::core::option::Option::None });
+                            }
+                        },
+                    }
+                })
+                .collect();
+            quote! {
+                let mut v = ::std::vec::Vec::new();
+                #(#pushes)*
+                v
+            }
+        }
     };
     quote! {
         impl #ident {

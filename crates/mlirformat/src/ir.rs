@@ -20,6 +20,11 @@ pub trait IRParse<'a> {
 pub trait IRPrint {
     fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String;
 
+    /// 有没有 custom 形式；没有时（`#[mlir::op(.., generic_only)]`）custom 输出里也写通用格式
+    fn custom(&self) -> bool {
+        true
+    }
+
     /// custom 形式下结果的名字（MLIR 的 `getAsmResultNames`）：每个结果一项，`None` 用编号。
     fn result_names(&self, ssa: &SsaCfg<'_>) -> Vec<Option<String>> {
         let _ = ssa;

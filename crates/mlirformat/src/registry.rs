@@ -118,7 +118,7 @@ where
     }
 
     fn print(&self, op: &Operation<'_>, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> Option<String> {
-        T::try_from(op).ok().map(|t| t.ir_print(ctx, ssa, p))
+        T::try_from(op).ok().filter(IRPrint::custom).map(|t| t.ir_print(ctx, ssa, p))
     }
 
     fn result_names(&self, op: &Operation<'_>, ssa: &SsaCfg<'_>) -> Vec<Option<String>> {

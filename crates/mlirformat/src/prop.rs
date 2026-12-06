@@ -19,7 +19,7 @@ pub struct PropSpec {
     pub name: &'static str,
     /// 方言属性（`arith.fastmath`）：custom 形式只写 `<..>` 部分
     pub dialect: Option<&'static str>,
-    /// 缺省值：方言属性写 `<..>` 部分，整数写数字
+    /// 缺省值：方言属性写 `<..>` 部分（枚举可只写关键字），整数写数字
     pub default: Option<&'static str>,
     /// 枚举 / 整数属性在通用格式里的整数类型（`i32`、`i64`）
     pub int: Option<&'static str>,
@@ -35,8 +35,8 @@ impl PropSpec {
     /// 缺省值对应的属性
     pub fn default_attr(&self) -> Option<Attribute<'static>> {
         let d = self.default?;
-        // 完整写出的属性（`#gpu.select_object`）
-        if d.starts_with('#') {
+        // 完整写出的属性（`#gpu.select_object`、`false`）：既不是方言属性的 `<..>` 部分、也不是带整数类型的数字
+        if d.starts_with('#') || (self.dialect.is_none() && self.int.is_none()) {
             return crate::text::parse_attr(d).ok();
         }
         Some(match self.dialect {
@@ -44,7 +44,11 @@ impl PropSpec {
             Some(ns) if let Some((name, mnemonic)) = ns.split_once('<') => {
                 Attribute::Extended { ext: Box::new(Extended { name: Str::from(name), body: Some(Str::from(format!("<{mnemonic} {d}>"))), params: Vec::new() }), ty: None }
             }
-            Some(ns) => Attribute::Extended { ext: Box::new(Extended { name: Str::from(ns), body: Some(Str::from(d)), params: Vec::new() }), ty: None },
+            // `<none>`（`#arith.fastmath<none>`），或枚举的关键字 `PROPAGATE`（`#tosa.nan_mode<PROPAGATE>`）
+            Some(ns) => {
+                let body = if d.starts_with('<') { Str::from(d) } else { Str::from(format!("<{d}>")) };
+                Attribute::Extended { ext: Box::new(Extended { name: Str::from(ns), body: Some(body), params: Vec::new() }), ty: None }
+            }
             None => Attribute::Int { lit: Str::from(d), ty: self.int_type() },
         })
     }
@@ -408,16 +412,22 @@ fn int_of(a: &Attribute<'_>) -> Option<i64> {
     }
 }
 
-/// 方言枚举属性的方言名与助记符：`dialect = "index<cmp_predicate"` 得 `("index", "cmp_predicate")`
-fn enum_dialect(spec: &PropSpec) -> Option<(&'static str, &'static str)> {
-    spec.dialect?.split_once('<')
+/// 方言枚举属性的属性名与它 `<..>` 里关键字前的助记符：
+/// `dialect = "index<cmp_predicate"` 得 `("index", "cmp_predicate ")`（`#index<cmp_predicate slt>`），
+/// `dialect = "tosa.nan_mode"` 得 `("tosa.nan_mode", "")`（`#tosa.nan_mode<PROPAGATE>`）
+fn enum_dialect(spec: &PropSpec) -> Option<(&'static str, String)> {
+    let d = spec.dialect?;
+    Some(match d.split_once('<') {
+        Some((ns, mn)) => (ns, format!("{mn} ")),
+        None => (d, String::new()),
+    })
 }
 
-/// 读枚举：方言枚举属性（`#index<cmp_predicate slt>`）取关键字，否则取整数
+/// 读枚举：方言枚举属性取关键字，否则取整数
 fn enum_of<E: Cases>(a: &Attribute<'_>, spec: &PropSpec) -> Option<E> {
     match (enum_dialect(spec), a) {
         (Some((ns, mn)), Attribute::Extended { ext, ty: None }) if &*ext.name == ns => {
-            let w = ext.body.as_deref()?.strip_prefix('<')?.strip_suffix('>')?.strip_prefix(mn)?.trim();
+            let w = ext.body.as_deref()?.strip_prefix('<')?.strip_suffix('>')?.strip_prefix(mn.as_str())?.trim();
             E::from_word(w)
         }
         (Some(_), _) => None,
@@ -427,7 +437,7 @@ fn enum_of<E: Cases>(a: &Attribute<'_>, spec: &PropSpec) -> Option<E> {
 
 fn enum_attr<E: Cases>(e: E, spec: &PropSpec) -> Attribute<'static> {
     if let Some((ns, mn)) = enum_dialect(spec) {
-        let body = Some(Str::from(format!("<{mn} {}>", e.word())));
+        let body = Some(Str::from(format!("<{mn}{}>", e.word())));
         return Attribute::Extended { ext: Box::new(Extended { name: Str::from(ns), body, params: Vec::new() }), ty: None };
     }
     let ty = spec.int_type().or(Some(Type::Integer { signedness: Signedness::Signless, width: 64 }));
@@ -452,8 +462,12 @@ fn word_ahead<E: Cases>(p: &mut Cursor<'_, '_>) -> bool {
 }
 
 impl<E: Cases + Default> PropValue for E {
+    /// 没有这个属性时取缺省值（`#[attr(default = "PROPAGATE")]`，MLIR 的 `DefaultValuedAttr`）
     fn from_attr(a: Option<&Attribute<'_>>, spec: &PropSpec) -> Result<Self, ()> {
-        a.and_then(|a| enum_of(a, spec)).ok_or(())
+        match a {
+            Some(a) => enum_of(a, spec).ok_or(()),
+            None => spec.default.and_then(E::from_word).ok_or(()),
+        }
     }
 
     fn to_attr(&self, spec: &PropSpec) -> Option<Attribute<'static>> {

@@ -19,5 +19,6 @@ pub mod memref;
 pub mod riscv;
 pub mod x86;
 pub mod tensor;
+pub mod tosa;
 pub mod ub;
 pub mod vector;

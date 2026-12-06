@@ -20,6 +20,8 @@ pub enum Elem {
     TypeList(Vec<String>),
     /// `functional-type($a, $b)`；一边写 `operands` / `results` 时为全部 operand / 结果（读入时展开成字段名）
     FnType(Vec<String>, Vec<String>),
+    /// `operands`：全部 operand 平铺、逗号分隔（读入时展开成各 operand 字段名，见 `whole`）
+    Operands(Vec<String>),
     /// `attr-dict`（假）/ `attr-dict-with-keyword`（真）
     AttrDict(bool),
     /// `prop-dict`
@@ -99,6 +101,9 @@ fn list(mut rest: &str) -> Result<(Vec<Elem>, &str), String> {
                 } else {
                     (Elem::Group { anchor: a, elems }, tail.strip_prefix(")?").ok_or("format: a group must end with `)?`")?)
                 }
+            }
+            _ if rest.starts_with("operands") && !rest["operands".len()..].starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_') => {
+                (Elem::Operands(Vec::new()), &rest["operands".len()..])
             }
             _ if rest.starts_with("attr-dict-with-keyword") => (Elem::AttrDict(true), &rest["attr-dict-with-keyword".len()..]),
             _ if rest.starts_with("attr-dict") => (Elem::AttrDict(false), &rest["attr-dict".len()..]),
@@ -288,6 +293,7 @@ fn collect(elems: &[Elem], out: &mut Vec<String>) {
     for e in elems {
         match e {
             Elem::Var(n) | Elem::QVar(n) => out.push(n.clone()),
+            Elem::Operands(ns) => out.extend(ns.iter().cloned()),
             Elem::Async(a, b) | Elem::IndexList(a, b, _) => out.extend([a.clone(), b.clone()]),
             Elem::Group { elems, .. } | Elem::Custom { args: elems, .. } | Elem::OiList(elems) => collect(elems, out),
             Elem::Either { then, other, .. } => {
@@ -322,6 +328,7 @@ fn whole(elems: &mut [Elem], s: &Schema) {
                 all(ins, "operands", |r| matches!(r, Role::Operand { .. }));
                 all(outs, "results", |r| matches!(r, Role::Result { .. }));
             }
+            Elem::Operands(ns) => *ns = s.fields.iter().filter(|f| matches!(f.role, Role::Operand { .. })).map(|f| f.name.clone()).collect(),
             Elem::Group { elems, .. } => whole(elems, s),
             Elem::Either { then, other, .. } => {
                 whole(then, s);
@@ -356,34 +363,10 @@ pub fn expand(s: &Schema, lit: &LitStr) -> syn::Result<TokenStream> {
         .collect();
     let typed = g.typed();
     let infer = g.infer();
-    let results: Vec<&Field> = s.fields.iter().filter(|f| matches!(f.role, Role::Result { .. })).collect();
     let names_fn = if s.has_names {
         quote! {
             fn result_names(&self, ssa: &::mlirformat::SsaCfg<'_>) -> ::std::vec::Vec<::core::option::Option<::std::string::String>> {
                 self.__result_names(ssa)
-            }
-        }
-    } else if results.len() >= 2 {
-        // MLIR 的 ODS 生成器：多个结果分组时，每个非空分组的第一个值用该结果的名字（`%sum, %overflow`）
-        let pushes: Vec<TokenStream> = results
-            .iter()
-            .map(|f| {
-                let (id, name) = (&f.ident, &f.name);
-                match f.arity {
-                    Arity::One => quote!(v.push(::core::option::Option::Some(::std::string::String::from(#name)));),
-                    _ => quote! {
-                        for k in 0..self.#id.len() {
-                            v.push(if k == 0 { ::core::option::Option::Some(::std::string::String::from(#name)) } else { ::core::option::Option::None });
-                        }
-                    },
-                }
-            })
-            .collect();
-        quote! {
-            fn result_names(&self, ssa: &::mlirformat::SsaCfg<'_>) -> ::std::vec::Vec<::core::option::Option<::std::string::String>> {
-                let mut v = ::std::vec::Vec::new();
-                #(#pushes)*
-                v
             }
         }
     } else {
@@ -466,6 +449,26 @@ impl Gen<'_> {
             Elem::Lit(l) => quote!(p.expect_lit(#l)?;),
             Elem::Var(n) | Elem::QVar(n) => self.parse_var(self.field(n)?, next)?,
             Elem::TypeOf(n, _) => self.parse_type(self.field(n)?)?,
+            // 全部 operand：整列读完再按各字段的个数分（可变组平分）
+            Elem::Operands(ns) => {
+                let fs: Vec<&Field> = ns.iter().map(|n| self.field(n)).collect::<syn::Result<_>>()?;
+                let arities = fs.iter().map(|f| f.arity.code());
+                let assigns = fs.iter().enumerate().map(|(k, f)| {
+                    let id = &f.ident;
+                    match f.arity {
+                        Arity::One => quote!(__op.#id = __vs[__r[#k].0];),
+                        Arity::Optional => quote!(__op.#id = __vs[__r[#k].0..__r[#k].1].first().copied();),
+                        Arity::Variadic => quote!(__op.#id = __vs[__r[#k].0..__r[#k].1].to_vec();),
+                    }
+                });
+                quote! {
+                    let __vs = p.values(ssa)?;
+                    let ::core::option::Option::Some(__r) = ::mlirformat::split_groups(__vs.len(), &[#(#arities),*], ::core::option::Option::None) else {
+                        return p.err("cannot split the operand list among its groups");
+                    };
+                    #(#assigns)*
+                }
+            }
             Elem::TypeList(ns) => {
                 // 几个分组的类型合成一个列表：各组都是单个值时逐个读；有可变组时整列读完再按
                 // `split_groups` 分（可变组平分，同 MLIR 的 `SameVariadicResultSize`）
@@ -969,6 +972,23 @@ impl Gen<'_> {
                 let body = self.print_var(f)?;
                 quote!(#lead #body)
             }
+            Elem::Operands(ns) => {
+                let lead = Self::lead(st);
+                let pushes = ns.iter().map(|n| {
+                    let f = self.field(n)?;
+                    let id = &f.ident;
+                    Ok(match f.arity {
+                        Arity::One => quote!(__vs.push(self.#id);),
+                        _ => quote!(__vs.extend(self.#id.iter().copied());),
+                    })
+                }).collect::<syn::Result<Vec<_>>>()?;
+                quote! {
+                    #lead
+                    let mut __vs: ::std::vec::Vec<::mlircontext::ValueId> = ::std::vec::Vec::new();
+                    #(#pushes)*
+                    out.push_str(&p.values(&__vs));
+                }
+            }
             Elem::TypeOf(n, _) => {
                 let lead = Self::lead(st);
                 let ts = self.types_of(self.field(n)?)?;
@@ -1225,6 +1245,7 @@ mod tests {
         // 一边可以是空的
         assert_eq!(parse("functional-type(, $b)").unwrap(), vec![Elem::FnType(vec![], vec!["b".into()])]);
         assert_eq!(parse("functional-type(operands, results)").unwrap(), vec![Elem::FnType(vec!["operands".into()], vec!["results".into()])]);
+        assert_eq!(parse("operands attr-dict").unwrap(), vec![Elem::Operands(vec![]), Elem::AttrDict(false)]);
     }
 
     #[test]
