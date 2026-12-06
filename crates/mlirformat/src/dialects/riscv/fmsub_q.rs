@@ -1,0 +1,52 @@
+//! `riscv.fmsub_q`：FMSUB.Q（Q 扩展），`fmsub.q rd, rs1, rs2, rs3, rm`。
+
+use mlircontext::ValueId;
+
+use super::reg::Fpr;
+use super::rm::Rm;
+use crate::mlir;
+
+/// FMSUB.Q：四精度乘加（rs1×rs2−rs3，只舍入一次）
+#[mlir::op(
+    "riscv.fmsub_q",
+    format = "$rs1 `,` $rs2 `,` $rs3 (`[` `rm` `=` $rm^ `]`)? attr-dict `:` type($rs1) `,` type($rs2) `,` type($rs3) `->` type($rd)",
+    asmfmt = "`fmsub.q` $rd `,` $rs1 `,` $rs2 `,` $rs3 (`,` $rm^)?",
+    mcfmt = "rs3:5 11 rs2:5 rs1:5 rm:3 rd:5 1000111"
+)]
+#[derive(PartialEq)]
+pub struct FmsubQ {
+    /// 源 rs1（浮点寄存器）
+    #[dtype(reg = Fpr)]
+    pub rs1: ValueId,
+    /// 源 rs2（浮点寄存器）
+    #[dtype(reg = Fpr)]
+    pub rs2: ValueId,
+    /// 源 rs3（浮点寄存器）
+    #[dtype(reg = Fpr)]
+    pub rs3: ValueId,
+    /// 结果 rd 的浮点寄存器
+    #[dtype]
+    pub rd: Fpr,
+    /// 舍入模式（0 rne，1 rtz，2 rdn，3 rup，4 rmm，7 dyn；缺省 dyn）
+    pub rm: Rm<7>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::test_util::{check_asm_mc, rejects_asm};
+    use super::*;
+
+    /// 参考编码来自 llvm-mc -triple=riscv64 -mattr=+q,+zfa -show-encoding
+    #[test]
+    fn encodings() {
+        check_asm_mc::<FmsubQ>(&[
+            ("fmsub.q fa0, fa1, fa2, fa3", 0x6EC5_F547),
+            ("fmsub.q ft0, ft1, ft2, ft3, rne", 0x1E20_8047),
+        ]);
+    }
+
+    #[test]
+    fn rejects() {
+        rejects_asm::<FmsubQ>(&["fmsub.q fa0, fa1, fa2"]);
+    }
+}

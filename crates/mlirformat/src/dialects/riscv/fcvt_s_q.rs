@@ -1,0 +1,46 @@
+//! `riscv.fcvt_s_q`：FCVT.S.Q（Q 扩展），`fcvt.s.q rd, rs1, rm`。
+
+use mlircontext::ValueId;
+
+use super::reg::Fpr;
+use super::rm::Rm;
+use crate::mlir;
+
+/// FCVT.S.Q：四精度转单精度
+#[mlir::op(
+    "riscv.fcvt_s_q",
+    format = "$rs1 (`[` `rm` `=` $rm^ `]`)? attr-dict `:` type($rs1) `->` type($rd)",
+    asmfmt = "`fcvt.s.q` $rd `,` $rs1 (`,` $rm^)?",
+    mcfmt = "0100000 00011 rs1:5 rm:3 rd:5 1010011"
+)]
+#[derive(PartialEq)]
+pub struct FcvtSQ {
+    /// 源 rs1（浮点寄存器）
+    #[dtype(reg = Fpr)]
+    pub rs1: ValueId,
+    /// 结果 rd 的浮点寄存器
+    #[dtype]
+    pub rd: Fpr,
+    /// 舍入模式（0 rne，1 rtz，2 rdn，3 rup，4 rmm，7 dyn；缺省 dyn）
+    pub rm: Rm<7>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::test_util::{check_asm_mc, rejects_asm};
+    use super::*;
+
+    /// 参考编码来自 llvm-mc -triple=riscv64 -mattr=+q,+zfa -show-encoding
+    #[test]
+    fn encodings() {
+        check_asm_mc::<FcvtSQ>(&[
+            ("fcvt.s.q fa0, fa1", 0x4035_F553),
+            ("fcvt.s.q fa0, fa1, rtz", 0x4035_9553),
+        ]);
+    }
+
+    #[test]
+    fn rejects() {
+        rejects_asm::<FcvtSQ>(&["fcvt.s.q a0, fa1"]);
+    }
+}

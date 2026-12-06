@@ -1,0 +1,51 @@
+//! `riscv.fmul_q`：FMUL.Q（Q 扩展），`fmul.q rd, rs1, rs2, rm`。
+
+use mlircontext::ValueId;
+
+use super::reg::Fpr;
+use super::rm::Rm;
+use crate::mlir;
+
+/// FMUL.Q：四精度乘
+#[mlir::op(
+    "riscv.fmul_q",
+    format = "$rs1 `,` $rs2 (`[` `rm` `=` $rm^ `]`)? attr-dict `:` type($rs1) `,` type($rs2) `->` type($rd)",
+    asmfmt = "`fmul.q` $rd `,` $rs1 `,` $rs2 (`,` $rm^)?",
+    mcfmt = "0001011 rs2:5 rs1:5 rm:3 rd:5 1010011"
+)]
+#[derive(PartialEq)]
+pub struct FmulQ {
+    /// 源 rs1（浮点寄存器）
+    #[dtype(reg = Fpr)]
+    pub rs1: ValueId,
+    /// 源 rs2（浮点寄存器）
+    #[dtype(reg = Fpr)]
+    pub rs2: ValueId,
+    /// 结果 rd 的浮点寄存器
+    #[dtype]
+    pub rd: Fpr,
+    /// 舍入模式（0 rne，1 rtz，2 rdn，3 rup，4 rmm，7 dyn；缺省 dyn）
+    pub rm: Rm<7>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::test_util::{check_asm_mc, rejects_asm};
+    use super::*;
+
+    /// 参考编码来自 llvm-mc -triple=riscv64 -mattr=+q,+zfa -show-encoding
+    #[test]
+    fn encodings() {
+        check_asm_mc::<FmulQ>(&[
+            ("fmul.q fa0, fa1, fa2", 0x16C5_F553),
+            ("fmul.q ft0, ft1, ft2, rne", 0x1620_8053),
+            ("fmul.q fs0, fs1, fs2, rtz", 0x1724_9453),
+            ("fmul.q fa0, fa1, fa2, rmm", 0x16C5_C553),
+        ]);
+    }
+
+    #[test]
+    fn rejects() {
+        rejects_asm::<FmulQ>(&["fmul.q fa0, fa1", "fmul.q fa0, fa1, a2", "fmul.q fa0, fa1, fa2, xyz"]);
+    }
+}

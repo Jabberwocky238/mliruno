@@ -1,0 +1,115 @@
+//! `riscv.fsq`：FSQ（Q 扩展），`fsq rs2, offset(rs1)`（数据在浮点寄存器）。
+//!
+//! 编码与共用实现见 `ldst.rs`。
+
+use alloc::string::String;
+
+use mlircontext::{Context, Op, Operation, OperationState, ValueId};
+
+use super::ldst::{Fields, Form};
+use super::reg::Fpr;
+use super::symbol::Lo12;
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
+
+/// FSQ：存四精度
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Fsq {
+    /// 存的数据 rs2（浮点寄存器）
+    pub data: ValueId,
+    /// 基址 rs1
+    pub rs1: ValueId,
+    /// 12 位有符号偏移，或 `%lo(..)` 符号
+    pub offset: Lo12,
+}
+
+const FORM: Form = Form { op: "riscv.fsq", mnemonic: "fsq", funct3: 4, store: true, fp: true, rvc: &[] };
+
+impl From<Fields<Fpr>> for Fsq {
+    fn from(f: Fields<Fpr>) -> Self {
+        Self { data: f.data, rs1: f.rs1, offset: f.offset }
+    }
+}
+
+impl Fsq {
+    fn fields(&self) -> Fields<Fpr> {
+        Fields { data: self.data, rs1: self.rs1, offset: self.offset.clone(), ..Fields::default() }
+    }
+}
+
+impl<'a> Op<'a> for Fsq {
+    const NAME: &str = "fsq";
+    const DIALECT: &str = "riscv";
+
+    fn state(&self) -> OperationState<'a> {
+        FORM.state(&self.fields())
+    }
+}
+
+impl<'a> TryFrom<&Operation<'a>> for Fsq {
+    type Error = ();
+
+    fn try_from(op: &Operation<'a>) -> Result<Self, ()> {
+        FORM.try_from(op).map(Self::from)
+    }
+}
+
+impl<'a> IRParse<'a> for Fsq {
+    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+        FORM.ir_parse(ssa, p).map(Self::from)
+    }
+}
+
+impl IRPrint for Fsq {
+    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
+        FORM.ir_print(&self.fields(), ssa, p)
+    }
+}
+
+impl<'a> AsmParse<'a> for Fsq {
+    const MNEMONICS: &'static [&'static str] = &["fsq"];
+
+    fn asm_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
+        FORM.asm_parse(ssa, p).map(Self::from)
+    }
+}
+
+impl AsmPrint for Fsq {
+    fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &AsmPrinter) -> Result<String, PrintError> {
+        FORM.asm_print(&self.fields(), ssa, p)
+    }
+}
+
+impl<'a> MCParse<'a> for Fsq {
+    const MATCH: &'static [(u64, u64)] = &[FORM.pattern()];
+
+    fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
+        FORM.mc_parse(ssa, p).map(Self::from)
+    }
+}
+
+impl MCPrint for Fsq {
+    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+        FORM.mc_print(&self.fields(), ssa, out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::test_util::{check_asm_mc, rejects_asm};
+    use super::*;
+
+    /// 参考编码来自 llvm-mc -triple=riscv64 -mattr=+q -show-encoding
+    #[test]
+    fn encodings() {
+        check_asm_mc::<Fsq>(&[
+            ("fsq fa0, 8(a1)", 0x00A5_C427),
+            ("fsq fa0, -2048(a1)", 0x80A5_C027),
+            ("fsq ft0, 0(sp)", 0x0001_4027),
+        ]);
+    }
+
+    #[test]
+    fn rejects() {
+        rejects_asm::<Fsq>(&["fsq fa0, 2048(a1)", "fsq a0, 0(a1)"]);
+    }
+}

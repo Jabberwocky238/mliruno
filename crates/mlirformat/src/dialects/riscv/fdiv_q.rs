@@ -1,0 +1,51 @@
+//! `riscv.fdiv_q`：FDIV.Q（Q 扩展），`fdiv.q rd, rs1, rs2, rm`。
+
+use mlircontext::ValueId;
+
+use super::reg::Fpr;
+use super::rm::Rm;
+use crate::mlir;
+
+/// FDIV.Q：四精度除
+#[mlir::op(
+    "riscv.fdiv_q",
+    format = "$rs1 `,` $rs2 (`[` `rm` `=` $rm^ `]`)? attr-dict `:` type($rs1) `,` type($rs2) `->` type($rd)",
+    asmfmt = "`fdiv.q` $rd `,` $rs1 `,` $rs2 (`,` $rm^)?",
+    mcfmt = "0001111 rs2:5 rs1:5 rm:3 rd:5 1010011"
+)]
+#[derive(PartialEq)]
+pub struct FdivQ {
+    /// 源 rs1（浮点寄存器）
+    #[dtype(reg = Fpr)]
+    pub rs1: ValueId,
+    /// 源 rs2（浮点寄存器）
+    #[dtype(reg = Fpr)]
+    pub rs2: ValueId,
+    /// 结果 rd 的浮点寄存器
+    #[dtype]
+    pub rd: Fpr,
+    /// 舍入模式（0 rne，1 rtz，2 rdn，3 rup，4 rmm，7 dyn；缺省 dyn）
+    pub rm: Rm<7>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::test_util::{check_asm_mc, rejects_asm};
+    use super::*;
+
+    /// 参考编码来自 llvm-mc -triple=riscv64 -mattr=+q,+zfa -show-encoding
+    #[test]
+    fn encodings() {
+        check_asm_mc::<FdivQ>(&[
+            ("fdiv.q fa0, fa1, fa2", 0x1EC5_F553),
+            ("fdiv.q ft0, ft1, ft2, rne", 0x1E20_8053),
+            ("fdiv.q fs0, fs1, fs2, rtz", 0x1F24_9453),
+            ("fdiv.q fa0, fa1, fa2, rmm", 0x1EC5_C553),
+        ]);
+    }
+
+    #[test]
+    fn rejects() {
+        rejects_asm::<FdivQ>(&["fdiv.q fa0, fa1", "fdiv.q fa0, fa1, a2", "fdiv.q fa0, fa1, fa2, xyz"]);
+    }
+}
