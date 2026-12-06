@@ -1,6 +1,10 @@
 use super::*;
 
-// TODO: 旧版为手写 custom 形式（Parse/Print），需手写 IRParse / IRPrint
+use mlircontext::Str;
+
+/// `memref.transpose %in (d0, d1) -> (d1, d0) {attrs} : memref<..> to memref<..>`
+///
+/// 置换写成裸的 affine map（不带 `affine_map<..>`）。
 #[mlir::op(
     "memref.transpose",
     asm_name = "transpose",
@@ -13,4 +17,43 @@ pub struct TransposeOp {
     pub permutation: Attribute<'static>,
     pub in_ty: Type<'static>,
     pub result: Type<'static>,
+}
+
+impl<'a> IRParse<'a> for TransposeOp {
+    fn ir_parse(_: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+        let mut op = TransposeOp { in_: p.value(ssa)?, ..Default::default() };
+        let mut map = String::from(p.group_text()?);
+        p.ws();
+        if p.peek() == Some(b'[') {
+            map.push_str(p.group_text()?);
+        }
+        p.expect("->")?;
+        map.push_str(" -> ");
+        map.push_str(p.group_text()?);
+        op.permutation = Attribute::Builtin { name: Str::from("affine_map"), body: Str::from(format!("<{map}>")), ty: None };
+        op.attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
+        p.expect(":")?;
+        op.in_ty = p.ty()?.into_static();
+        p.expect_lit("to")?;
+        op.result = p.ty()?.into_static();
+        p.typed(ssa, op.in_, op.in_ty.clone());
+        Ok(op)
+    }
+}
+
+impl IRPrint for TransposeOp {
+    fn ir_print(&self, _: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
+        let map = match &self.permutation {
+            Attribute::Builtin { body, .. } => body.trim_start_matches('<').trim_end_matches('>').to_string(),
+            a => format!("{a}"),
+        };
+        let mut out = format!(" {} {map}", p.value(self.in_));
+        out.push_str(&p.attr_dict(&self.attrs, &[]));
+        out.push_str(&format!(" : {} to {}", ssa.value_type(self.in_), self.result));
+        out
+    }
+
+    fn result_names(&self, ssa: &SsaCfg<'_>) -> Vec<Option<String>> {
+        self.__result_names(ssa)
+    }
 }

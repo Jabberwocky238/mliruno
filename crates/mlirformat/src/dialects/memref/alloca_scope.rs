@@ -1,6 +1,8 @@
 use super::*;
 
-// TODO: 旧版为手写 custom 形式（Parse/Print），需手写 IRParse / IRPrint
+/// `memref.alloca_scope  [-> (t, ..)] { .. } {attrs}`
+///
+/// 照 MLIR 的 `AllocaScopeOp::print`：名字后两个空格；没有结果时省掉隐式的 `memref.alloca_scope.return`。
 #[mlir::op(
     "memref.alloca_scope",
     results(results),
@@ -10,4 +12,33 @@ pub struct AllocaScopeOp {
     #[region(name = "bodyRegion")]
     pub body_region: RegionId,
     pub results: Vec<Type<'static>>,
+}
+
+impl<'a> IRParse<'a> for AllocaScopeOp {
+    fn ir_parse(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+        let mut op = AllocaScopeOp::default();
+        if p.eat("->") {
+            op.results = p.arrow_types()?.into_iter().map(IntoStatic::into_static).collect();
+        }
+        op.body_region = p.region(ctx, ssa)?;
+        p.close_region(ssa, op.body_region, "memref.alloca_scope.return");
+        op.attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
+        Ok(op)
+    }
+}
+
+impl IRPrint for AllocaScopeOp {
+    fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
+        let mut out = String::from(" ");
+        let region = if self.results.is_empty() {
+            p.region_eliding(ctx, ssa, self.body_region, false, "memref.alloca_scope.return")
+        } else {
+            out.push_str(&format!(" -> ({})", crate::join_types(&self.results)));
+            p.region(ctx, ssa, self.body_region, false)
+        };
+        out.push(' ');
+        out.push_str(&region);
+        out.push_str(&p.attr_dict(&self.attrs, &[]));
+        out
+    }
 }

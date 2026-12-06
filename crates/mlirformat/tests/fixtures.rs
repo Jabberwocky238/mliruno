@@ -384,6 +384,11 @@ fn registered() -> (Dialects, Vec<&'static str>) {
     ve.register_op::<vector::MaskOp>();
     ve.register_op::<vector::Shuffle>();
     ve.register_op::<vector::OuterProductOp>();
+    mr.register_op::<memref::AllocaScopeOp>();
+    mr.register_op::<memref::DmaStartOp>();
+    mr.register_op::<memref::GenericAtomicRMWOp>();
+    mr.register_op::<memref::PrefetchOp>();
+    mr.register_op::<memref::TransposeOp>();
     let mut d = Dialects::new();
     d.add(b);
     d.add(c);
