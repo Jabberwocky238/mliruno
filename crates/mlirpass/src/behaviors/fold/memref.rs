@@ -179,8 +179,11 @@ impl<'a> Fold<'a> for memref::DimOp {
         Some(alloc::vec![Folded::Value(size)])
     }
 
-    /// `dim(cast(x))` → `dim(x)`
-    fn fold_in_place(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Self> {
+    /// `dim(cast(x))` → `dim(x)`：同 MLIR，只在下标为常量、源有秩时
+    fn fold_in_place(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Self> {
+        let index = int_at(c, 1)?;
+        let rank = ssa.value_type(self.source).shape().filter(|_| ranked(ssa.value_type(self.source)))?.len();
+        usize::try_from(index).ok().filter(|&i| i < rank)?;
         let source = cast_source(ssa, self.source)?;
         Some(Self { source, result: Type::Index, ..self.clone() })
     }

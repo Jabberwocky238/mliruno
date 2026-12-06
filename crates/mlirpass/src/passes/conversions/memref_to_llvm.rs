@@ -519,13 +519,16 @@ impl MemRefToLlvm {
     fn work(&self, cx: PassCx<'_>, behaviors: &Behaviors, ssa: &mut SsaCfg<'_>, root: OpId, skip: &[OpId]) -> Needed {
         let mut need = Needed::new();
         let ops: Vec<OpId> = Split::ops_within(ssa, root, skip).into_iter().filter(|&o| ssa.name(o).starts_with("memref.")).collect();
+        // 同 MLIR 转换驱动：先折叠（全部 memref op 扫一遍，见 `fold_first`）；折出的常量（`arith.constant`）这个 pass
+        // 转不了，那样的折叠不做
+        for &o in &ops {
+            if ssa.contains(o) {
+                super::fold_first(cx, behaviors, ssa, o, &|_: &str| false);
+            }
+        }
         let mut b = Build::new(ssa, cx.dialects());
         for o in ops {
             if !b.ssa.contains(o) {
-                continue;
-            }
-            // 同 MLIR 转换驱动：先折叠；折出的常量（`arith.constant`）这个 pass 转不了，那样的折叠不做
-            if super::fold_first(cx, behaviors, b.ssa, o, &mut |_: &mut SsaCfg<'_>, _: OpId| false) {
                 continue;
             }
             let mut d = Desc { b: &mut b, t: self.types, at: At::Before(o) };
@@ -733,12 +736,25 @@ impl MemRefToLlvm {
             return Some(false);
         }
         if let Some(x) = d.b.ssa.get::<memref::ReinterpretCastOp>(o) {
+            // 同 MLIR `convertSourceMemRefToDescriptor` 的建 op 顺序：动态值（适配器里已转好）→ poison → 两个指针 →
+            // 偏移 → 各维交替大小、步长，常量在用到时才建
             let out = Layout::of(&t, &x.result)?;
+            let offsets = Lazy::new(d, &x.static_offsets, &x.offsets);
+            let sizes = Lazy::new(d, &x.static_sizes, &x.sizes);
+            let strides = Lazy::new(d, &x.static_strides, &x.strides);
+            let ty = t.descriptor_in(out.sizes.len(), out.space);
+            let mut v = d.b.value(&llvm::PoisonOp { res: ty, ..Default::default() }, d.at);
             let (allocated, aligned) = d.two_pointers(x.source)?;
-            let offset = mixed(d, &x.static_offsets, &x.offsets).into_iter().next()?;
-            let sizes = mixed(d, &x.static_sizes, &x.sizes);
-            let strides = mixed(d, &x.static_strides, &x.strides);
-            let v = d.build(out.sizes.len(), out.space, allocated, aligned, offset, &sizes, &strides);
+            v = d.set(v, &[0], allocated);
+            v = d.set(v, &[1], aligned);
+            let off = offsets.get(d, 0)?;
+            v = d.set(v, &[2], off);
+            for i in 0..out.sizes.len() {
+                let s = sizes.get(d, i)?;
+                v = d.set(v, &[3, i as i64], s);
+                let s = strides.get(d, i)?;
+                v = d.set(v, &[4, i as i64], s);
+            }
             self.finish(d, o, v);
             return Some(false);
         }
@@ -1108,22 +1124,26 @@ fn const_index(ssa: &SsaCfg<'_>, v: ValueId) -> Option<usize> {
     }
 }
 
-/// 静态 / 动态混合的列表（静态部分里 `Dim::DYNAMIC` 处依次取动态值）
-fn mixed(d: &mut Desc<'_, '_, '_>, statics: &Attribute<'_>, dynamic: &[ValueId]) -> Vec<ValueId> {
-    let mut dyn_it = dynamic.iter();
-    statics
-        .dense_values()
-        .unwrap_or_default()
-        .into_iter()
-        .map(|s| {
-            if s == Dim::DYNAMIC {
-                let v = *dyn_it.next().expect("动态值个数对得上");
-                d.idx(v)
-            } else {
-                d.int(s)
-            }
-        })
-        .collect()
+/// 静态 / 动态混写的一列值（`static_sizes` + `sizes` 等）：动态值先转好，静态值用到时才建常量
+struct Lazy {
+    statics: Vec<i64>,
+    dynamic: Vec<Option<ValueId>>,
+}
+
+impl Lazy {
+    fn new(d: &mut Desc<'_, '_, '_>, statics: &Attribute<'_>, dynamic: &[ValueId]) -> Self {
+        let statics = statics.dense_values().unwrap_or_default();
+        let mut dyn_it = dynamic.iter();
+        let dynamic = statics.iter().map(|&s| if s == Dim::DYNAMIC { dyn_it.next().map(|&v| d.idx(v)) } else { None }).collect();
+        Lazy { statics, dynamic }
+    }
+
+    fn get(&self, d: &mut Desc<'_, '_, '_>, i: usize) -> Option<ValueId> {
+        match self.dynamic.get(i)? {
+            Some(v) => Some(*v),
+            None => Some(d.int(self.statics[i])),
+        }
+    }
 }
 
 /// `memref.alloca_scope` → 块（同 MLIR `AllocaScopeOpLowering`）：进入前 `llvm.intr.stacksave`，`alloca_scope.return`

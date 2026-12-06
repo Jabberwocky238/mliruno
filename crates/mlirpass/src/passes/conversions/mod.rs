@@ -345,21 +345,18 @@ impl Lowering {
     }
 
     /// 对 `root` 内部的每个 op 试一次规则（隔离的子 op 各自一个任务，经 `exec` 并行）；完了还有源方言的 op 就报错。
-    /// 源方言的 op 先试折叠（[`fold_first`]），折出的常量 op 也用规则转换
+    /// 源方言的 op 先试折叠（[`fold_first`]）
     pub(super) fn run<'a>(&self, pass: &str, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, exec: &dyn Exec) -> Result<(), PassError> {
         Split::run(pass, cx, ssa, root, exec, &|ssa: &mut SsaCfg<'a>, root: OpId, skip: &[OpId]| {
+            // 先折叠全部源 op（见 [`fold_first`]），再逐个套规则（新物化的常量也在内）
+            for o in Split::ops_within(ssa, root, skip) {
+                if ssa.contains(o) && self.is_source(ssa.name(o)) {
+                    fold_first(cx, &self.behaviors, ssa, o, &|name: &str| self.is_source(name));
+                }
+            }
             for o in Split::ops_within(ssa, root, skip) {
                 if !ssa.contains(o) {
                     continue;
-                }
-                if self.is_source(ssa.name(o)) {
-                    let mut convert = |ssa: &mut SsaCfg<'a>, c: OpId| {
-                        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
-                        self.rules.apply(c, &mut rw)
-                    };
-                    if fold_first(cx, &self.behaviors, ssa, o, &mut convert) {
-                        continue;
-                    }
                 }
                 let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
                 self.rules.apply(o, &mut rw);
@@ -386,13 +383,14 @@ impl Lowering {
 }
 
 /// 同 MLIR 转换驱动的 `legalizeWithFold`（`DialectConversionFoldingMode::BeforePatterns`）：要转换的 op 先试折叠。
-/// - 原地改写了：再折（同 MLIR 改写后重新合法化），直到折不动；op 留给转换规则；
+/// - 原地改写了：再折，直到折不动；op 留给转换规则；
 /// - 折成已有的值：直接替换、删掉 op；
-/// - 折成常量：按方言物化成常量 op 插在 op 之前，再交给 `convert` 转换；有一个转不了就撤销物化、不折
-///   （同 MLIR：新常量合法化失败则回滚折叠）。
+/// - 折成常量：按方言物化成常量 op 插在 op 之前；物化出的 op 本转换转不了（`convertible` 为假）就不折
+///   （同 MLIR：新常量合法化失败则回滚折叠）。转得了的常量与其它源 op 一起由转换规则转换。
 ///
-/// 返回 `true` 表示 op 已被折掉。常量 op 本身不折。
-pub(super) fn fold_first<'a>(cx: PassCx<'_>, behaviors: &Behaviors, ssa: &mut SsaCfg<'a>, o: OpId, convert: &mut dyn FnMut(&mut SsaCfg<'a>, OpId) -> bool) -> bool {
+/// MLIR 的转换驱动替换 op 时并不立刻删除，后面的 op 折叠时还能看到原来的定义（如 `memref.cast`）；这里的转换是立刻
+/// 替换的，所以调用方要先对全部源 op 扫一遍 [`fold_first`]，再开始转换。返回 `true` 表示 op 已被折掉。常量 op 本身不折。
+pub(super) fn fold_first(cx: PassCx<'_>, behaviors: &Behaviors, ssa: &mut SsaCfg<'_>, o: OpId, convertible: &dyn Fn(&str) -> bool) -> bool {
     use crate::behaviors::{FoldOutcome, Folded};
     // 原地改写最多连着做几次（防止两条改写来回改）
     const MAX_IN_PLACE: usize = 16;
@@ -413,7 +411,8 @@ pub(super) fn fold_first<'a>(cx: PassCx<'_>, behaviors: &Behaviors, ssa: &mut Ss
                 Folded::Value(v) => with.push(v),
                 Folded::Attr(a) => {
                     let ty = ssa.value_type(ssa.result(o, i)).clone();
-                    let Some((name, mut st)) = behaviors.fold().materialize(&dialect, &a, &ty) else {
+                    let state = behaviors.fold().materialize(&dialect, &a, &ty).filter(|(name, _)| convertible(name));
+                    let Some((name, mut st)) = state else {
                         for c in made {
                             ssa.erase(c);
                         }
@@ -427,36 +426,7 @@ pub(super) fn fold_first<'a>(cx: PassCx<'_>, behaviors: &Behaviors, ssa: &mut Ss
                 }
             }
         }
-        if made.is_empty() {
-            ssa.replace_op(o, &with);
-            return true;
-        }
-        // 新常量要转换：先挂在一个临时的 `unrealized_conversion_cast` 上（让规则看到使用者），逐个转；都转好了就用临时 op
-        // 的操作数（转换后的值）替换 `o`；有一个转不了就整体撤销
-        let tys: Vec<Type<'a>> = with.iter().map(|&v| ssa.value_type(v).clone()).collect();
-        let mut st = UnrealizedConversionCast { inputs: with.iter().map(|&v| v).collect(), outputs: tys.iter().map(|t| t.clone().into_static()).collect(), ..Default::default() }.state();
-        st.kind = cx.dialects().kind_of("builtin.unrealized_conversion_cast");
-        let holder = ssa.create(String::from("builtin.unrealized_conversion_cast"), st);
-        ssa.insert(holder, At::Before(o));
-        let ok = made.iter().all(|&c| convert(ssa, c));
-        let held = ssa.operands(holder).to_vec();
-        ssa.erase(holder);
-        if !ok {
-            // 删掉没人用的物化 / 转换结果（常量本身，或转换出的值及其来源链）
-            for v in held {
-                let mut cur = Some(v);
-                while let Some(x) = cur {
-                    let Some(d) = ssa.defining_op(x) else { break };
-                    if ssa.results(d).iter().any(|&r| ssa.has_uses(r)) {
-                        break;
-                    }
-                    cur = ssa.operands(d).first().copied();
-                    ssa.erase(d);
-                }
-            }
-            return false;
-        }
-        ssa.replace_op(o, &held);
+        ssa.replace_op(o, &with);
         return true;
     }
     false
