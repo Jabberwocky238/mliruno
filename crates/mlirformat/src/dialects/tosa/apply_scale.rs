@@ -3,21 +3,14 @@ use super::*;
 /// MLIR 手写的格式：操作数、属性表（枚举属性写裸关键字）、`:` 函数类型
 #[mlir::op(
     "tosa.apply_scale",
-    results(output),
     traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, NoMemoryEffect, Scalarizable, Tensorizable, TosaResolvableShapeOperands, Vectorizable)
 )]
 pub struct ApplyScaleOp {
-    #[slot(value_ty)]
     pub value: ValueId,
-    #[slot(multiplier_ty)]
     pub multiplier: ValueId,
-    #[slot(shift_ty)]
     pub shift: ValueId,
     #[attr(dialect = "tosa.rounding_mode")]
     pub rounding_mode: RoundingMode,
-    pub value_ty: Type<'static>,
-    pub multiplier_ty: Type<'static>,
-    pub shift_ty: Type<'static>,
     pub output: Type<'static>,
 }
 

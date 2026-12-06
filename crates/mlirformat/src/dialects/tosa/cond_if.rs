@@ -6,20 +6,15 @@ use super::*;
 /// 写时取 then region 入口块参数的名字。没有输入时 `-> ..` 照常写（MLIR 的 `printArrowTypeList`）。
 #[mlir::op(
     "tosa.cond_if",
-    results(output_list),
     traits(HasRecursiveMemoryEffects, SingleBlock, TosaResolvableShapeOperands)
 )]
 pub struct IfOp {
-    #[slot(condition_ty)]
     pub condition: ValueId,
-    #[slot(input_list_ty)]
     pub input_list: Vec<ValueId>,
     #[region]
     pub then_graph: RegionId,
     #[region]
     pub else_graph: RegionId,
-    pub condition_ty: Type<'static>,
-    pub input_list_ty: Vec<Type<'static>>,
     pub output_list: Vec<Type<'static>>,
 }
 
@@ -34,7 +29,6 @@ impl<'a> IRParse<'a> for IfOp {
         }
         let cond = p.ty()?;
         p.typed(ssa, op.condition, cond.clone());
-        op.condition_ty = cond.into_static();
         if list {
             let fty = p.fn_ty()?;
             if fty.inputs.len() != assigns.len() {
@@ -43,7 +37,6 @@ impl<'a> IRParse<'a> for IfOp {
             for ((_, v), t) in assigns.into_iter().zip(&fty.inputs) {
                 p.typed(ssa, v, t.clone());
                 op.input_list.push(v);
-                op.input_list_ty.push(t.clone().into_static());
             }
             op.output_list = fty.results.into_iter().map(IntoStatic::into_static).collect();
         } else if p.eat("->") {

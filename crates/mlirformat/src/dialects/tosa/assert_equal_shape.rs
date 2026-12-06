@@ -6,11 +6,7 @@ use super::*;
     traits(TosaResolvableShapeOperands, TosaShapeOperator, TosaShapeOperatorWithSameRanks)
 )]
 pub struct AssertEqualShapeOp {
-    #[slot(input1_ty)]
     pub input1: ValueId,
-    #[slot(input2_ty)]
     pub input2: ValueId,
     pub allow_broadcast: Attribute<'static>,
-    pub input1_ty: Type<'static>,
-    pub input2_ty: Type<'static>,
 }

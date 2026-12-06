@@ -8,7 +8,5 @@ use super::*;
 pub struct VariableWriteOp {
     #[attr(symbol)]
     pub name: Attribute<'static>,
-    #[slot(input1_ty)]
     pub input1: ValueId,
-    pub input1_ty: Type<'static>,
 }

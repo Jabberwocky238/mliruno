@@ -3,7 +3,6 @@ use super::*;
 #[mlir::op(
     "tosa.variable_read",
     format = "$name attr-dict `:` type($output1)",
-    results(output1),
     traits(TosaResolvableShapeOperands)
 )]
 pub struct VariableReadOp {

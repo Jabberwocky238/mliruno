@@ -3,15 +3,12 @@ use super::*;
 /// MLIR 手写的格式：操作数、属性表（枚举属性写裸关键字）、`:` 函数类型
 #[mlir::op(
     "tosa.cast_to_block_scaled",
-    results(output_data, output_scale),
     traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, TosaResolvableShapeOperands)
 )]
 pub struct CastToBlockScaledOp {
-    #[slot(input_data_ty)]
     pub input_data: ValueId,
     #[attr(dialect = "tosa.block_size")]
     pub block_size: BlockSize,
-    pub input_data_ty: Type<'static>,
     pub output_data: Type<'static>,
     pub output_scale: Type<'static>,
 }

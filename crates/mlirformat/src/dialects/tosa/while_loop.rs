@@ -5,17 +5,14 @@ use super::*;
 /// 同 `scf.while`：cond region 的入口参数写在初始化列表里，body region 的入口参数照常写在块标签上。
 #[mlir::op(
     "tosa.while_loop",
-    results(output_list),
     traits(HasRecursiveMemoryEffects, SingleBlock, TosaResolvableShapeOperands)
 )]
 pub struct WhileOp {
-    #[slot(input_list_ty)]
     pub input_list: Vec<ValueId>,
     #[region]
     pub cond_graph: RegionId,
     #[region]
     pub body_graph: RegionId,
-    pub input_list_ty: Vec<Type<'static>>,
     pub output_list: Vec<Type<'static>>,
 }
 
@@ -33,7 +30,6 @@ impl<'a> IRParse<'a> for WhileOp {
         for ((name, v), t) in assigns.into_iter().zip(fty.inputs.iter()) {
             p.typed(ssa, v, t.clone());
             op.input_list.push(v);
-            op.input_list_ty.push(t.clone().into_static());
             args.push((name, t.clone(), None));
         }
         op.output_list = fty.results.iter().cloned().map(IntoStatic::into_static).collect();

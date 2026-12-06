@@ -3,17 +3,14 @@ use super::*;
 /// MLIR 手写的格式：操作数、属性表（枚举属性写裸关键字，`nan_mode = PROPAGATE` 省略）、`:` 函数类型
 #[mlir::op(
     "tosa.clamp",
-    results(output),
     traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, ResultsBroadcastableShape, SameOperandsAndResultElementType, SameOperandsAndResultRank, SameOperandsAndResultShape, TosaElementwiseOperator, TosaResolvableShapeOperands)
 )]
 pub struct ClampOp {
-    #[slot(input_ty)]
     pub input: ValueId,
     pub min_val: Attribute<'static>,
     pub max_val: Attribute<'static>,
     #[attr(dialect = "tosa.nan_mode", default = "PROPAGATE")]
     pub nan_mode: NanPropagationMode,
-    pub input_ty: Type<'static>,
     pub output: Type<'static>,
 }
 

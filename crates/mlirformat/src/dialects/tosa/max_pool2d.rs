@@ -3,18 +3,15 @@ use super::*;
 /// MLIR 手写的格式：操作数、属性表（枚举属性写裸关键字，`nan_mode = PROPAGATE` 省略）、`:` 函数类型
 #[mlir::op(
     "tosa.max_pool2d",
-    results(output),
     traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, TosaResolvableShapeOperands)
 )]
 pub struct MaxPool2dOp {
-    #[slot(input_ty)]
     pub input: ValueId,
     pub kernel: Attribute<'static>,
     pub stride: Attribute<'static>,
     pub pad: Attribute<'static>,
     #[attr(dialect = "tosa.nan_mode", default = "PROPAGATE")]
     pub nan_mode: NanPropagationMode,
-    pub input_ty: Type<'static>,
     pub output: Type<'static>,
 }
 
