@@ -10,6 +10,69 @@ use crate::{mlir, Cursor, IRParse, IRPrint, ParseError, Printer, SsaCfg};
 #[mlir::dialect("arith")]
 pub struct ArithDialect;
 
+impl ArithDialect {
+    /// 注册了本方言全部 op 的方言（`dialect!(Arith)` 转调这里）；`default()` 是空表。
+    pub fn all() -> Self {
+        use crate::Dialect as _;
+        let mut d = Self::default();
+        d.register_op::<AddF>();
+        d.register_op::<AddI>();
+        d.register_op::<AddUIExtended>();
+        d.register_op::<AndI>();
+        d.register_op::<Bitcast>();
+        d.register_op::<CeilDivSI>();
+        d.register_op::<CeilDivUI>();
+        d.register_op::<CmpF>();
+        d.register_op::<CmpI>();
+        d.register_op::<Constant>();
+        d.register_op::<ConvertF>();
+        d.register_op::<DivF>();
+        d.register_op::<DivSI>();
+        d.register_op::<DivUI>();
+        d.register_op::<ExtF>();
+        d.register_op::<ExtSI>();
+        d.register_op::<ExtUI>();
+        d.register_op::<FloorDivSI>();
+        d.register_op::<FlushDenormals>();
+        d.register_op::<FPToSI>();
+        d.register_op::<FPToUI>();
+        d.register_op::<IndexCast>();
+        d.register_op::<IndexCastUI>();
+        d.register_op::<MaximumF>();
+        d.register_op::<MaxNumF>();
+        d.register_op::<MaxSI>();
+        d.register_op::<MaxUI>();
+        d.register_op::<MinimumF>();
+        d.register_op::<MinNumF>();
+        d.register_op::<MinSI>();
+        d.register_op::<MinUI>();
+        d.register_op::<MulF>();
+        d.register_op::<MulI>();
+        d.register_op::<MulSIExtended>();
+        d.register_op::<MulUIExtended>();
+        d.register_op::<NegF>();
+        d.register_op::<OrI>();
+        d.register_op::<RemF>();
+        d.register_op::<RemSI>();
+        d.register_op::<RemUI>();
+        d.register_op::<ScalingExtF>();
+        d.register_op::<ScalingTruncF>();
+        d.register_op::<Select>();
+        d.register_op::<ShLI>();
+        d.register_op::<ShRSI>();
+        d.register_op::<ShRUI>();
+        d.register_op::<SIToFP>();
+        d.register_op::<SubF>();
+        d.register_op::<SubI>();
+        d.register_op::<SubUIExtended>();
+        d.register_op::<TruncF>();
+        d.register_op::<TruncI>();
+        d.register_op::<UIToFP>();
+        d.register_op::<XOrI>();
+        d
+    }
+}
+
 /// 浮点舍入方式（`arith.roundingmode`）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, mlir::Cases)]
 #[allow(non_camel_case_types)]

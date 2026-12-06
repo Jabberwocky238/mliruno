@@ -14,6 +14,83 @@ use crate::{fixed_type, join_types, mlir, named, symbol_name, symbol_text, Curso
 #[mlir::dialect("gpu")]
 pub struct GpuDialect;
 
+impl GpuDialect {
+    /// 注册了本方言全部 op 的方言（`dialect!(Gpu)` 转调这里）；`default()` 是空表。
+    pub fn all() -> Self {
+        use crate::Dialect as _;
+        let mut d = Self::default();
+        d.register_op::<AllReduceOp>();
+        d.register_op::<BallotOp>();
+        d.register_op::<BarrierOp>();
+        d.register_op::<BinaryOp>();
+        d.register_op::<BlockDimOp>();
+        d.register_op::<BlockIdOp>();
+        d.register_op::<ClusterBlockIdOp>();
+        d.register_op::<ClusterDimOp>();
+        d.register_op::<ClusterDimBlocksOp>();
+        d.register_op::<ClusterIdOp>();
+        d.register_op::<Create2To4SpMatOp>();
+        d.register_op::<CreateBsrOp>();
+        d.register_op::<CreateCooOp>();
+        d.register_op::<CreateCooAoSOp>();
+        d.register_op::<CreateCscOp>();
+        d.register_op::<CreateCsrOp>();
+        d.register_op::<CreateDnTensorOp>();
+        d.register_op::<DeallocOp>();
+        d.register_op::<DestroyDnTensorOp>();
+        d.register_op::<DestroySpMatOp>();
+        d.register_op::<DynamicSharedMemoryOp>();
+        d.register_op::<Func>();
+        d.register_op::<GlobalIdOp>();
+        d.register_op::<GridDimOp>();
+        d.register_op::<HostRegisterOp>();
+        d.register_op::<HostUnregisterOp>();
+        d.register_op::<InitializeNamedBarrierOp>();
+        d.register_op::<LaneIdOp>();
+        d.register_op::<LaunchOp>();
+        d.register_op::<LaunchFunc>();
+        d.register_op::<MemcpyOp>();
+        d.register_op::<MemsetOp>();
+        d.register_op::<GPUModuleOp>();
+        d.register_op::<NumSubgroupsOp>();
+        d.register_op::<AllocOp>();
+        d.register_op::<PrintfOp>();
+        d.register_op::<ReturnOp>();
+        d.register_op::<RotateOp>();
+        d.register_op::<SDDMMOp>();
+        d.register_op::<SDDMMBufferSizeOp>();
+        d.register_op::<SetCsrPointersOp>();
+        d.register_op::<SetDefaultDeviceOp>();
+        d.register_op::<ShuffleOp>();
+        d.register_op::<SpGEMMCopyOp>();
+        d.register_op::<SpGEMMCreateDescrOp>();
+        d.register_op::<SpGEMMDestroyDescrOp>();
+        d.register_op::<SpGEMMWorkEstimationOrComputeOp>();
+        d.register_op::<SpMatGetSizeOp>();
+        d.register_op::<SpMMOp>();
+        d.register_op::<SpMMBufferSizeOp>();
+        d.register_op::<SpMVOp>();
+        d.register_op::<SpMVBufferSizeOp>();
+        d.register_op::<SubgroupBroadcastOp>();
+        d.register_op::<SubgroupIdOp>();
+        d.register_op::<SubgroupMmaComputeOp>();
+        d.register_op::<SubgroupMmaConstantMatrixOp>();
+        d.register_op::<SubgroupMmaElementwiseOp>();
+        d.register_op::<SubgroupMmaExtractThreadLocalOp>();
+        d.register_op::<SubgroupMmaInsertThreadLocalOp>();
+        d.register_op::<SubgroupMmaLoadMatrixOp>();
+        d.register_op::<SubgroupMmaStoreMatrixOp>();
+        d.register_op::<SubgroupReduceOp>();
+        d.register_op::<SubgroupSizeOp>();
+        d.register_op::<TerminatorOp>();
+        d.register_op::<ThreadIdOp>();
+        d.register_op::<WaitOp>();
+        d.register_op::<WarpExecuteOnLane0Op>();
+        d.register_op::<YieldOp>();
+        d
+    }
+}
+
 /// MLIR 的 `GPU_IndexOp::getAsmResultNames`：op 名去掉 `gpu.`，加 `_` 与维度（`%thread_id_x`）
 fn index_names(name: &str, dimension: &Attribute<'_>) -> Vec<Option<String>> {
     let dim = format!("{dimension}");

@@ -320,45 +320,90 @@ struct Kind {
     entry: OpEntry,
 }
 
-/// 机器码判定表：取各模式共有的若干固定位作桶号，桶内按掩码由细到粗排列。
-#[derive(Debug, Default)]
+/// 机器码判定表（判定树）：每个结点取其中各模式共有、且并非处处相同的若干固定位作桶号，
+/// 桶里模式仍多就在桶内按同样规则再分（16 / 32 位混排的指令集第一层只能按长度位分）；
+/// 叶子里按掩码由细到粗排列。每个模式只落在一个叶子里。
+#[derive(Debug)]
 struct Decoder {
-    /// 作桶号的位（由低到高拼成下标）
-    select: Vec<u8>,
-    buckets: Vec<Vec<(u64, u64, u32)>>,
+    /// 结点，`nodes[0]` 是根
+    nodes: Vec<Node>,
+}
+
+/// 判定树的结点
+#[derive(Debug)]
+enum Node {
+    /// 按 `select` 位（由低到高拼成下标）分到子结点（`nodes` 里的下标）
+    Split { select: Vec<u8>, children: Vec<usize> },
+    /// 逐个比对
+    Leaf(Vec<(u64, u64, u32)>),
+}
+
+impl Default for Decoder {
+    fn default() -> Self {
+        Self { nodes: vec![Node::Leaf(Vec::new())] }
+    }
 }
 
 impl Decoder {
-    /// 桶号最多用几位
+    /// 一层桶号最多用几位
     const MAX_SELECT: usize = 8;
+    /// 不超过这么多模式就不再分
+    const LEAF: usize = 4;
 
     fn build(patterns: &[(u64, u64, u32)]) -> Self {
+        let mut d = Self { nodes: Vec::new() };
+        d.add(patterns.to_vec());
+        d
+    }
+
+    /// 为 `patterns` 建子树，返回其根的下标
+    fn add(&mut self, mut patterns: Vec<(u64, u64, u32)>) -> usize {
+        let at = self.nodes.len();
         // 所有模式都固定、且并非处处相同的位，才能分桶
         let common = patterns.iter().fold(u64::MAX, |m, &(mask, _, _)| m & mask);
-        let differ = patterns.iter().fold(0u64, |d, &(_, bits, _)| d | (bits ^ patterns[0].1)) & common;
+        let first = patterns.first().map_or(0, |p| p.1);
+        let differ = patterns.iter().fold(0u64, |d, &(_, bits, _)| d | (bits ^ first)) & common;
+        if patterns.len() <= Self::LEAF || differ == 0 {
+            patterns.sort_by_key(|&(mask, _, kind)| (core::cmp::Reverse(mask.count_ones()), kind));
+            self.nodes.push(Node::Leaf(patterns));
+            return at;
+        }
         let select: Vec<u8> = (0..64u8).rev().filter(|&b| differ >> b & 1 != 0).take(Self::MAX_SELECT).collect();
-        let mut buckets = vec![Vec::new(); 1 << select.len()];
-        for &(mask, bits, kind) in patterns {
-            buckets[Self::index(&select, bits)].push((mask, bits, kind));
+        let mut groups = vec![Vec::new(); 1 << select.len()];
+        for p in patterns {
+            groups[Self::index(&select, p.1)].push(p);
         }
-        for b in &mut buckets {
-            b.sort_by_key(|&(mask, _, kind)| (core::cmp::Reverse(mask.count_ones()), kind));
+        self.nodes.push(Node::Split { select, children: Vec::new() });
+        let children: Vec<usize> = groups.into_iter().map(|g| self.add(g)).collect();
+        if let Node::Split { children: c, .. } = &mut self.nodes[at] {
+            *c = children;
         }
-        Self { select, buckets }
+        at
     }
 
     fn index(select: &[u8], word: u64) -> usize {
         select.iter().enumerate().fold(0, |i, (k, &b)| i | ((word >> b & 1) as usize) << k)
     }
 
+    /// `word` 落到的叶子
+    fn leaf(&self, word: u64) -> &[(u64, u64, u32)] {
+        let mut n = 0;
+        loop {
+            match &self.nodes[n] {
+                Node::Split { select, children } => n = children[Self::index(select, word)],
+                Node::Leaf(v) => return v,
+            }
+        }
+    }
+
+    /// 全部模式
+    fn patterns(&self) -> impl Iterator<Item = (u64, u64, u32)> + '_ {
+        self.nodes.iter().filter_map(|n| if let Node::Leaf(v) = n { Some(v) } else { None }).flatten().copied()
+    }
+
     /// 与 `word` 匹配的 op，按优先次序
     fn candidates(&self, word: u64) -> impl Iterator<Item = u32> + '_ {
-        self.buckets
-            .get(Self::index(&self.select, word))
-            .into_iter()
-            .flatten()
-            .filter(move |&&(mask, bits, _)| word & mask == bits)
-            .map(|&(_, _, kind)| kind)
+        self.leaf(word).iter().filter(move |&&(mask, bits, _)| word & mask == bits).map(|&(_, _, kind)| kind)
     }
 }
 
@@ -426,7 +471,7 @@ impl Dialects {
         }
         if !patterns.is_empty() {
             // 同一方言多次加入时连同旧的模式一起重建
-            patterns.extend(machine.decoder.buckets.iter().flatten().copied());
+            patterns.extend(machine.decoder.patterns());
             machine.decoder = Decoder::build(&patterns);
         }
     }
@@ -511,9 +556,22 @@ mod tests {
         // 三个 32 位模式：bits[31:28] 各不同
         let pats = [(0xF000_0000, 0x1000_0000, 0), (0xF000_0000, 0x2000_0000, 1), (0xFF00_0000, 0x1100_0000, 2)];
         let d = Decoder::build(&pats);
-        assert!(!d.select.is_empty());
         assert_eq!(d.candidates(0x1100_0001).collect::<Vec<_>>(), [2, 0]); // 掩码细的在前
         assert_eq!(d.candidates(0x2345_6789).collect::<Vec<_>>(), [1]);
         assert_eq!(d.candidates(0x3000_0000).count(), 0);
+    }
+
+    #[test]
+    fn decoder_nested() {
+        // 16 / 32 位混排：共有位只有最低 2 位，32 位一支（低 2 位 11）要在桶内再按 opcode 分
+        let mut pats: Vec<(u64, u64, u32)> = (0..32u32).map(|i| (0x7F, u64::from(i << 2 | 3), i)).collect();
+        pats.extend([(0xE003, 0x0001, 100), (0xE003, 0x4001, 101), (0xFFFF, 0x0001, 102)]);
+        let d = Decoder::build(&pats);
+        assert!(d.leaf(0x0000_0013).len() <= Decoder::LEAF);
+        assert_eq!(d.candidates(0x0050_0513).collect::<Vec<_>>(), [4]);
+        assert_eq!(d.candidates(0x0001).collect::<Vec<_>>(), [102, 100]);
+        assert_eq!(d.candidates(0x4501).collect::<Vec<_>>(), [101]);
+        assert_eq!(d.patterns().count(), pats.len());
+        assert_eq!(Decoder::default().candidates(0).count(), 0);
     }
 }

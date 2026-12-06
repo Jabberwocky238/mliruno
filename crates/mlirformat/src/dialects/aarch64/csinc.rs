@@ -1,28 +1,37 @@
 //! `aarch64.csinc`：CSINC（条件选择加一），`csinc <Rd>, <Rn>, <Rm>, <cond>`；别名 `cset`、`cinc`。
-//!
-//! 编码与共用实现见 `condsel.rs`。
 
 use alloc::string::String;
 
-use mlircontext::{Context, Op, Operation, OperationState, ValueId};
+use mlircontext::{Context, ValueId};
 
 use super::condsel::{Fields, Form};
 use super::reg::Gpr;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McOut, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, ParseError, PrintError, Printer, SsaCfg};
+use super::reg::Nzcv;
+use super::common::Cond;
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, ParseError, PrintError, SsaCfg, mlir};
 
 /// CSINC：条件选择加一
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[mlir::op(
+    "aarch64.csinc",
+    format = "$rn `,` $rm `,` $flags `[` `cond` `=` $cond `]` attr-dict `:` type($rn) `,` type($rm) `,` type($flags) `->` type($rd)",
+    mcfmt = "{rd.wide,rn.wide,rm.wide}:1 0 0 11010100 rm:5 cond:4 0 1 rn:5 rd:5",
+    results(rd)
+)]
+#[derive(PartialEq)]
 pub struct Csinc {
     /// 条件成立时取的 Rn（编号 31 为零寄存器）
+    #[slot(Gpr)]
     pub rn: ValueId,
     /// 条件不成立时取的 Rm（编号 31 为零寄存器），先变换
+    #[slot(Gpr)]
     pub rm: ValueId,
     /// 读入的条件标志（`!aarch64.nzcv`）
+    #[slot(Nzcv)]
     pub flags: ValueId,
     /// 结果 Rd 的寄存器（编号 31 为零寄存器）
     pub rd: Gpr,
     /// 条件编码 0..=15
-    pub cond: u8,
+    pub cond: Cond,
 }
 
 const FORM: Form = Form {
@@ -38,7 +47,7 @@ impl From<Fields> for Csinc {
             rm: f.rm,
             flags: f.flags,
             rd: f.rd,
-            cond: f.cond,
+            cond: Cond(f.cond), ..Self::default()
         }
     }
 }
@@ -50,37 +59,8 @@ impl Csinc {
             rm: self.rm,
             flags: self.flags,
             rd: self.rd,
-            cond: self.cond,
+            cond: self.cond.0,
         }
-    }
-}
-
-impl<'a> Op<'a> for Csinc {
-    const NAME: &str = "csinc";
-    const DIALECT: &str = "aarch64";
-
-    fn state(&self) -> OperationState<'a> {
-        FORM.state(&self.fields())
-    }
-}
-
-impl<'a> TryFrom<&Operation<'a>> for Csinc {
-    type Error = ();
-
-    fn try_from(op: &Operation<'a>) -> Result<Self, ()> {
-        FORM.try_from(op).map(Self::from)
-    }
-}
-
-impl<'a> IRParse<'a> for Csinc {
-    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        FORM.ir_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl IRPrint for Csinc {
-    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        FORM.ir_print(&self.fields(), ssa, p)
     }
 }
 
@@ -95,21 +75,6 @@ impl<'a> AsmParse<'a> for Csinc {
 impl AsmPrint for Csinc {
     fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
         FORM.asm_print(&self.fields(), ssa)
-    }
-}
-
-impl<'a> MCParse<'a> for Csinc {
-    const MATCH: &'static [(u64, u64)] = &[FORM.pattern()];
-
-    fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
-        FORM.mc_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl MCPrint for Csinc {
-    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
-        out.bytes(&FORM.mc_print(&self.fields(), ssa)?);
-        Ok(())
     }
 }
 

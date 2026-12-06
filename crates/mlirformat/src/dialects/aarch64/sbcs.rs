@@ -1,26 +1,36 @@
 //! `aarch64.sbcs`：SBCS（带进位减，设标志），`sbcs <Rd>, <Rn>, <Rm>`；别名 `ngcs`（Rn 为零寄存器）。
-//!
-//! 编码与共用实现见 `carry.rs`。
 
 use alloc::string::String;
 
-use mlircontext::{Context, Op, Operation, OperationState, ValueId};
+use mlircontext::{Context, ValueId};
 
 use super::carry::{Fields, Form};
 use super::reg::Gpr;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McOut, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, ParseError, PrintError, Printer, SsaCfg};
+use super::reg::Nzcv;
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, ParseError, PrintError, SsaCfg, mlir};
 
 /// SBCS
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[mlir::op(
+    "aarch64.sbcs",
+    format = "$rn `,` $rm `,` $carry attr-dict `:` type($rn) `,` type($rm) `,` type($carry) `->` type($rd) `,` type($nzcv)",
+    mcfmt = "{rd.wide,rn.wide,rm.wide}:1 1 1 11010000 rm:5 000000 rn:5 rd:5",
+    results(rd, nzcv)
+)]
+#[derive(PartialEq)]
 pub struct Sbcs {
     /// 操作数 Rn（编号 31 为零寄存器）
+    #[slot(Gpr)]
     pub rn: ValueId,
     /// 操作数 Rm（编号 31 为零寄存器）
+    #[slot(Gpr)]
     pub rm: ValueId,
     /// 读入的条件标志（取进位 C）
+    #[slot(Nzcv)]
     pub carry: ValueId,
     /// 结果 Rd 的寄存器（编号 31 为零寄存器）
     pub rd: Gpr,
+    /// 条件标志结果
+    pub nzcv: Nzcv,
 }
 
 const FORM: Form = Form {
@@ -36,7 +46,7 @@ impl From<Fields> for Sbcs {
             rn: f.rn,
             rm: f.rm,
             carry: f.carry,
-            rd: f.rd,
+            rd: f.rd, ..Self::default()
         }
     }
 }
@@ -52,35 +62,6 @@ impl Sbcs {
     }
 }
 
-impl<'a> Op<'a> for Sbcs {
-    const NAME: &str = "sbcs";
-    const DIALECT: &str = "aarch64";
-
-    fn state(&self) -> OperationState<'a> {
-        FORM.state(&self.fields())
-    }
-}
-
-impl<'a> TryFrom<&Operation<'a>> for Sbcs {
-    type Error = ();
-
-    fn try_from(op: &Operation<'a>) -> Result<Self, ()> {
-        FORM.try_from(op).map(Self::from)
-    }
-}
-
-impl<'a> IRParse<'a> for Sbcs {
-    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        FORM.ir_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl IRPrint for Sbcs {
-    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        FORM.ir_print(&self.fields(), ssa, p)
-    }
-}
-
 impl<'a> AsmParse<'a> for Sbcs {
     const MNEMONICS: &'static [&'static str] = &["sbcs", "ngcs"];
 
@@ -92,21 +73,6 @@ impl<'a> AsmParse<'a> for Sbcs {
 impl AsmPrint for Sbcs {
     fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
         FORM.asm_print(&self.fields(), ssa)
-    }
-}
-
-impl<'a> MCParse<'a> for Sbcs {
-    const MATCH: &'static [(u64, u64)] = &[FORM.pattern()];
-
-    fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
-        FORM.mc_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl MCPrint for Sbcs {
-    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
-        out.bytes(&FORM.mc_print(&self.fields(), ssa)?);
-        Ok(())
     }
 }
 

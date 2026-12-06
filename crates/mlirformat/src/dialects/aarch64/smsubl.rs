@@ -1,26 +1,34 @@
 //! `aarch64.smsubl`：SMSUBL（有符号长乘减），`smsubl <Rd>, <Rn>, <Rm>, <Ra>`；别名 `smnegl`（Ra 为零寄存器）。
-//!
-//! 编码与共用实现见 `threesrc.rs`。
 
 use alloc::string::String;
 
-use mlircontext::{Context, Op, Operation, OperationState, ValueId};
+use mlircontext::{Context, ValueId};
 
 use super::reg::Gpr;
 use super::threesrc::{Fields, Form};
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McOut, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, ParseError, PrintError, Printer, SsaCfg};
+use super::reg::{GprW, GprX};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, ParseError, PrintError, SsaCfg, mlir};
 
 /// SMSUBL：有符号长乘减
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[mlir::op(
+    "aarch64.smsubl",
+    format = "$rn `,` $rm `,` $ra attr-dict `:` type($rn) `,` type($rm) `,` type($ra) `->` type($rd)",
+    mcfmt = "1 0011011 001 rm:5 1 ra:5 rn:5 rd:5",
+    results(rd)
+)]
+#[derive(PartialEq)]
 pub struct Smsubl {
     /// 被乘数 Rn（W）
+    #[slot(GprW)]
     pub rn: ValueId,
     /// 乘数 Rm（W）
+    #[slot(GprW)]
     pub rm: ValueId,
     /// 累加数 Ra（编号 31 为零寄存器）
+    #[slot(GprX)]
     pub ra: ValueId,
     /// 结果 Rd 的寄存器（只有 X）
-    pub rd: Gpr,
+    pub rd: GprX,
 }
 
 const FORM: Form = Form {
@@ -37,7 +45,7 @@ impl From<Fields> for Smsubl {
             rn: f.rn,
             rm: f.rm,
             ra: f.ra,
-            rd: f.rd,
+            rd: f.rd.into(), ..Self::default()
         }
     }
 }
@@ -48,37 +56,8 @@ impl Smsubl {
             rn: self.rn,
             rm: self.rm,
             ra: self.ra,
-            rd: self.rd,
+            rd: self.rd.into(),
         }
-    }
-}
-
-impl<'a> Op<'a> for Smsubl {
-    const NAME: &str = "smsubl";
-    const DIALECT: &str = "aarch64";
-
-    fn state(&self) -> OperationState<'a> {
-        FORM.state(&self.fields())
-    }
-}
-
-impl<'a> TryFrom<&Operation<'a>> for Smsubl {
-    type Error = ();
-
-    fn try_from(op: &Operation<'a>) -> Result<Self, ()> {
-        FORM.try_from(op).map(Self::from)
-    }
-}
-
-impl<'a> IRParse<'a> for Smsubl {
-    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        FORM.ir_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl IRPrint for Smsubl {
-    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        FORM.ir_print(&self.fields(), ssa, p)
     }
 }
 
@@ -93,21 +72,6 @@ impl<'a> AsmParse<'a> for Smsubl {
 impl AsmPrint for Smsubl {
     fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
         FORM.asm_print(&self.fields(), ssa)
-    }
-}
-
-impl<'a> MCParse<'a> for Smsubl {
-    const MATCH: &'static [(u64, u64)] = &[FORM.pattern()];
-
-    fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
-        FORM.mc_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl MCPrint for Smsubl {
-    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
-        out.bytes(&FORM.mc_print(&self.fields(), ssa)?);
-        Ok(())
     }
 }
 

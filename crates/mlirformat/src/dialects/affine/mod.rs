@@ -12,6 +12,31 @@ use syntax::{map_of, read_bound, read_call, read_exprs, read_grouped, show_arrow
 #[mlir::dialect("affine")]
 pub struct AffineDialect;
 
+impl AffineDialect {
+    /// 注册了本方言全部 op 的方言（`dialect!(Affine)` 转调这里）；`default()` 是空表。
+    pub fn all() -> Self {
+        use crate::Dialect as _;
+        let mut d = Self::default();
+        d.register_op::<ApplyOp>();
+        d.register_op::<DelinearizeIndexOp>();
+        d.register_op::<DmaStartOp>();
+        d.register_op::<DmaWaitOp>();
+        d.register_op::<ForOp>();
+        d.register_op::<IfOp>();
+        d.register_op::<LinearizeIndexOp>();
+        d.register_op::<LoadOp>();
+        d.register_op::<MaxOp>();
+        d.register_op::<MinOp>();
+        d.register_op::<ParallelOp>();
+        d.register_op::<PrefetchOp>();
+        d.register_op::<StoreOp>();
+        d.register_op::<VectorLoadOp>();
+        d.register_op::<VectorStoreOp>();
+        d.register_op::<YieldOp>();
+        d
+    }
+}
+
 mod syntax;
 
 /// 映射的操作数个数（维度加符号）

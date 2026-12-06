@@ -552,6 +552,101 @@ impl Reg for GprSp {
     }
 }
 
+/// 按固定位宽读写的通用寄存器（编号 31 为零寄存器）：`GprW` 读成 `w<n>`、`GprX` 读成 `x<n>`，与值类型上写的宽度无关
+/// （读宽由 op 决定，SPEC 6.7）。用于位宽固定的操作数，如 `smaddl` 的 Rn/Rm（W）与 Rd/Ra（X）。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct GprW {
+    /// 物理编号 0..=31；`None`：虚拟寄存器
+    pub num: Option<u8>,
+}
+
+/// 见 [`GprW`]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct GprX {
+    /// 物理编号 0..=31；`None`：虚拟寄存器
+    pub num: Option<u8>,
+}
+
+impl From<GprX> for Gpr {
+    fn from(r: GprX) -> Self {
+        Self { wide: true, num: r.num }
+    }
+}
+
+impl From<Gpr> for GprX {
+    fn from(r: Gpr) -> Self {
+        Self { num: r.num }
+    }
+}
+
+impl Reg for GprW {
+    fn from_type(t: &Type<'_>) -> Result<Self, ()> {
+        Gpr::try_from(t).map(|g| Self { num: g.num })
+    }
+
+    fn to_type(self) -> Type<'static> {
+        Gpr { wide: false, num: self.num }.into()
+    }
+
+    fn asm_name(&self) -> Option<String> {
+        Gpr { wide: false, num: self.num }.asm_name(R31::Zr)
+    }
+
+    fn from_asm(s: &str) -> Option<Self> {
+        Gpr::from_asm(s, R31::Zr).filter(|g| !g.wide).map(|g| Self { num: g.num })
+    }
+
+    fn num(&self) -> Option<u32> {
+        self.num.map(u32::from)
+    }
+
+    fn with_num(self, n: u32) -> Option<Self> {
+        (n <= 31).then_some(Self { num: Some(n as u8) })
+    }
+
+    fn unit(&self) -> u32 {
+        Gpr { wide: false, num: self.num }.unit(R31::Zr)
+    }
+
+    fn def_unit(&self) -> Option<u32> {
+        Gpr { wide: false, num: self.num }.def_unit(R31::Zr)
+    }
+}
+
+impl Reg for GprX {
+    fn from_type(t: &Type<'_>) -> Result<Self, ()> {
+        Gpr::try_from(t).map(|g| Self { num: g.num })
+    }
+
+    fn to_type(self) -> Type<'static> {
+        Gpr { wide: true, num: self.num }.into()
+    }
+
+    fn asm_name(&self) -> Option<String> {
+        Gpr { wide: true, num: self.num }.asm_name(R31::Zr)
+    }
+
+    fn from_asm(s: &str) -> Option<Self> {
+        Gpr::from_asm(s, R31::Zr).filter(|g| g.wide).map(|g| Self { num: g.num })
+    }
+
+    fn num(&self) -> Option<u32> {
+        self.num.map(u32::from)
+    }
+
+    fn with_num(self, n: u32) -> Option<Self> {
+        (n <= 31).then_some(Self { num: Some(n as u8) })
+    }
+
+    fn unit(&self) -> u32 {
+        Gpr { wide: true, num: self.num }.unit(R31::Zr)
+    }
+
+    fn def_unit(&self) -> Option<u32> {
+        Gpr { wide: true, num: self.num }.def_unit(R31::Zr)
+    }
+}
+
 impl Reg for Fpr {
     fn from_type(t: &Type<'_>) -> Result<Self, ()> {
         Self::try_from(t)

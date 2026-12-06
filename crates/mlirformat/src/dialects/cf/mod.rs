@@ -10,6 +10,19 @@ use crate::{mlir, Cursor, IRParse, IRPrint, ParseError, Printer, SsaCfg};
 #[mlir::dialect("cf")]
 pub struct CfDialect;
 
+impl CfDialect {
+    /// 注册了本方言全部 op 的方言（`dialect!(Cf)` 转调这里）；`default()` 是空表。
+    pub fn all() -> Self {
+        use crate::Dialect as _;
+        let mut d = Self::default();
+        d.register_op::<Assert>();
+        d.register_op::<Br>();
+        d.register_op::<CondBr>();
+        d.register_op::<Switch>();
+        d
+    }
+}
+
 mod assert;
 mod br;
 mod cond_br;

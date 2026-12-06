@@ -1,0 +1,28 @@
+//! memref 方言的变换 op（`transform.memref.*` 与 `transform.apply_patterns.memref.*` 等）
+
+#[allow(unused_imports)]
+use super::*;
+
+mod alloca_to_global;
+mod apply_conversion_patterns_memref_memref_to_llvm_type_converter;
+mod apply_patterns_memref_alloc_to_alloca;
+mod apply_patterns_memref_expand_ops;
+mod apply_patterns_memref_expand_strided_metadata;
+mod apply_patterns_memref_extract_address_computations;
+mod apply_patterns_memref_fold_memref_alias_ops;
+mod apply_patterns_memref_resolve_ranked_shaped_type_result_dims;
+mod erase_dead_alloc_and_stores;
+mod make_loop_independent;
+mod multibuffer;
+
+pub use alloca_to_global::MemRefAllocaToGlobalOp;
+pub use apply_conversion_patterns_memref_memref_to_llvm_type_converter::MemrefToLLVMTypeConverterOp;
+pub use apply_patterns_memref_alloc_to_alloca::ApplyAllocToAllocaOp;
+pub use apply_patterns_memref_expand_ops::ApplyExpandOpsPatternsOp;
+pub use apply_patterns_memref_expand_strided_metadata::ApplyExpandStridedMetadataPatternsOp;
+pub use apply_patterns_memref_extract_address_computations::ApplyExtractAddressComputationsPatternsOp;
+pub use apply_patterns_memref_fold_memref_alias_ops::ApplyFoldMemrefAliasOpsPatternsOp;
+pub use apply_patterns_memref_resolve_ranked_shaped_type_result_dims::ApplyResolveRankedShapedTypeResultDimsPatternsOp;
+pub use erase_dead_alloc_and_stores::MemRefEraseDeadAllocAndStoresOp;
+pub use make_loop_independent::MemRefMakeLoopIndependentOp;
+pub use multibuffer::MemRefMultiBufferOp;

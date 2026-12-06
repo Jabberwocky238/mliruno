@@ -10,6 +10,112 @@ use crate::{join_types, mlir, Cursor, IRParse, IRPrint, ParseError, Printer, Ssa
 #[mlir::dialect("linalg")]
 pub struct LinalgDialect;
 
+impl LinalgDialect {
+    /// 注册了本方言全部 op 的方言（`dialect!(Linalg)` 转调这里）；`default()` 是空表。
+    pub fn all() -> Self {
+        use crate::Dialect as _;
+        let mut d = Self::default();
+        d.register_op::<Abs>();
+        d.register_op::<Add>();
+        d.register_op::<BatchMatmul>();
+        d.register_op::<BatchMatvec>();
+        d.register_op::<BatchMmt4D>();
+        d.register_op::<BatchReduceMatmul>();
+        d.register_op::<BatchVecmat>();
+        d.register_op::<Broadcast>();
+        d.register_op::<Ceil>();
+        d.register_op::<Contract>();
+        d.register_op::<Conv1d>();
+        d.register_op::<Conv1dNcwFcw>();
+        d.register_op::<Conv1dNwcWcf>();
+        d.register_op::<Conv2d>();
+        d.register_op::<Conv2dNchwFchw>();
+        d.register_op::<Conv2dNchwFchwQ>();
+        d.register_op::<Conv2dNgchwFgchw>();
+        d.register_op::<Conv2dNgchwGfchw>();
+        d.register_op::<Conv2dNgchwGfchwQ>();
+        d.register_op::<Conv2dNhwcFhwc>();
+        d.register_op::<Conv2dNhwcFhwcQ>();
+        d.register_op::<Conv2dNhwcHwcf>();
+        d.register_op::<Conv2dNhwcHwcfQ>();
+        d.register_op::<Conv2dNhwgcGfhwc>();
+        d.register_op::<Conv2dNhwgcGfhwcQ>();
+        d.register_op::<Conv3d>();
+        d.register_op::<Conv3dNcdhwFcdhw>();
+        d.register_op::<Conv3dNdhwcDhwcf>();
+        d.register_op::<Conv3dNdhwcDhwcfQ>();
+        d.register_op::<Copy>();
+        d.register_op::<DepthwiseConv1dNcwCw>();
+        d.register_op::<DepthwiseConv1dNwcWc>();
+        d.register_op::<DepthwiseConv1dNwcWcm>();
+        d.register_op::<DepthwiseConv2dNchwChw>();
+        d.register_op::<DepthwiseConv2dNhwcHwc>();
+        d.register_op::<DepthwiseConv2dNhwcHwcQ>();
+        d.register_op::<DepthwiseConv2dNhwcHwcm>();
+        d.register_op::<DepthwiseConv2dNhwcHwcmQ>();
+        d.register_op::<DepthwiseConv3dNcdhwCdhw>();
+        d.register_op::<DepthwiseConv3dNdhwcDhwc>();
+        d.register_op::<DepthwiseConv3dNdhwcDhwcm>();
+        d.register_op::<Div>();
+        d.register_op::<DivUnsigned>();
+        d.register_op::<Dot>();
+        d.register_op::<Erf>();
+        d.register_op::<Exp>();
+        d.register_op::<Fill>();
+        d.register_op::<Floor>();
+        d.register_op::<Generic>();
+        d.register_op::<IndexOp>();
+        d.register_op::<Log>();
+        d.register_op::<Map>();
+        d.register_op::<Matmul>();
+        d.register_op::<Matvec>();
+        d.register_op::<Max>();
+        d.register_op::<Min>();
+        d.register_op::<Mmt4D>();
+        d.register_op::<Mul>();
+        d.register_op::<Negf>();
+        d.register_op::<PackOp>();
+        d.register_op::<PoolingNchwMax>();
+        d.register_op::<PoolingNchwSum>();
+        d.register_op::<PoolingNcwMax>();
+        d.register_op::<PoolingNcwSum>();
+        d.register_op::<PoolingNdhwcMax>();
+        d.register_op::<PoolingNdhwcMin>();
+        d.register_op::<PoolingNdhwcSum>();
+        d.register_op::<PoolingNhwcMax>();
+        d.register_op::<PoolingNhwcMaxUnsigned>();
+        d.register_op::<PoolingNhwcMin>();
+        d.register_op::<PoolingNhwcMinUnsigned>();
+        d.register_op::<PoolingNhwcSum>();
+        d.register_op::<PoolingNwcMax>();
+        d.register_op::<PoolingNwcMaxUnsigned>();
+        d.register_op::<PoolingNwcMin>();
+        d.register_op::<PoolingNwcMinUnsigned>();
+        d.register_op::<PoolingNwcSum>();
+        d.register_op::<Powf>();
+        d.register_op::<QuantizedBatchMatmul>();
+        d.register_op::<QuantizedMatmul>();
+        d.register_op::<Reciprocal>();
+        d.register_op::<Reduce>();
+        d.register_op::<Round>();
+        d.register_op::<Rsqrt>();
+        d.register_op::<Select>();
+        d.register_op::<SoftmaxOp>();
+        d.register_op::<Sqrt>();
+        d.register_op::<Square>();
+        d.register_op::<Sub>();
+        d.register_op::<Tanh>();
+        d.register_op::<Transpose>();
+        d.register_op::<UnPackOp>();
+        d.register_op::<Vecmat>();
+        d.register_op::<WinogradFilterTransformOp>();
+        d.register_op::<WinogradInputTransformOp>();
+        d.register_op::<WinogradOutputTransformOp>();
+        d.register_op::<Yield>();
+        d
+    }
+}
+
 /// Winograd 卷积的分块方式（`F_2_3` 等）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, mlir::Cases)]
 pub enum WinogradConv2DFmr {

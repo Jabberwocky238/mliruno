@@ -7,6 +7,8 @@ extern crate self as mlirformat;
 mod asm;
 // 方言层特批用 pub mod：路径为 mlirformat::dialects::<方言>::<Op>（SPEC 6.6）
 pub mod dialects;
+// 便利宏 dialect!(Scf)（#[macro_export]，路径 mlirformat::dialect!）
+mod dialect_macro;
 mod error;
 mod fixup;
 mod flow;

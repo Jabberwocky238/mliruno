@@ -10,6 +10,27 @@ use crate::{mlir, Cursor, IRParse, IRPrint, ParseError, Printer, SsaCfg};
 #[mlir::dialect("scf")]
 pub struct ScfDialect;
 
+impl ScfDialect {
+    /// 注册了本方言全部 op 的方言（`dialect!(Scf)` 转调这里）；`default()` 是空表。
+    pub fn all() -> Self {
+        use crate::Dialect as _;
+        let mut d = Self::default();
+        d.register_op::<ConditionOp>();
+        d.register_op::<ExecuteRegion>();
+        d.register_op::<For>();
+        d.register_op::<ForallOp>();
+        d.register_op::<InParallelOp>();
+        d.register_op::<If>();
+        d.register_op::<IndexSwitch>();
+        d.register_op::<ParallelOp>();
+        d.register_op::<ReduceOp>();
+        d.register_op::<ReduceReturnOp>();
+        d.register_op::<While>();
+        d.register_op::<YieldOp>();
+        d
+    }
+}
+
 mod condition;
 mod forall;
 mod forall_in_parallel;

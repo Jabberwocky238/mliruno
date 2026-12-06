@@ -1,0 +1,26 @@
+//! gpu 方言的变换 op（`transform.gpu.*` 与 `transform.apply_patterns.gpu.*` 等）
+
+#[allow(unused_imports)]
+use super::*;
+
+mod apply_conversion_patterns_gpu_gpu_subgroup_reduce_to_nvvm;
+mod apply_conversion_patterns_gpu_gpu_to_nvvm;
+mod apply_conversion_patterns_gpu_gpu_to_rocdl;
+mod apply_conversion_patterns_gpu_gpu_wmma_to_nvvm;
+mod apply_patterns_gpu_eliminate_barriers;
+mod apply_patterns_gpu_gpu_rewrite_patterns;
+mod apply_patterns_gpu_gpu_shuffle_to_amdgpu;
+mod apply_patterns_gpu_unroll_vectors_subgroup_mma;
+mod map_forall_to_blocks;
+mod map_nested_forall_to_threads;
+
+pub use apply_conversion_patterns_gpu_gpu_subgroup_reduce_to_nvvm::ApplyGPUSubgroupReduceToNVVMConversionPatternsOp;
+pub use apply_conversion_patterns_gpu_gpu_to_nvvm::ApplyGPUToNVVMConversionPatternsOp;
+pub use apply_conversion_patterns_gpu_gpu_to_rocdl::ApplyGPUToROCDLConversionPatternsOp;
+pub use apply_conversion_patterns_gpu_gpu_wmma_to_nvvm::ApplyGPUWwmaToNVVMConversionPatternsOp;
+pub use apply_patterns_gpu_eliminate_barriers::EliminateBarriersOp;
+pub use apply_patterns_gpu_gpu_rewrite_patterns::ApplyGPURewritePatternsOp;
+pub use apply_patterns_gpu_gpu_shuffle_to_amdgpu::ApplyGPUPromoteShuffleToAMDGPUPatternsOp;
+pub use apply_patterns_gpu_unroll_vectors_subgroup_mma::ApplyUnrollVectorsSubgroupMmaOp;
+pub use map_forall_to_blocks::MapForallToBlocks;
+pub use map_nested_forall_to_threads::MapNestedForallToThreads;

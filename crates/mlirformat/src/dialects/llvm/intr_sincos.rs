@@ -1,0 +1,16 @@
+use super::*;
+
+#[mlir::op(
+    "llvm.intr.sincos",
+    format = "`(` $val `)` attr-dict `:` functional-type($val, $res)",
+    results(res),
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable)
+)]
+pub struct SincosOp {
+    #[slot(val_ty)]
+    pub val: ValueId,
+    #[attr(name = "fastmathFlags", dialect = "llvm.fastmath", default = "<none>")]
+    pub fastmath_flags: Option<Attribute<'static>>,
+    pub val_ty: Type<'static>,
+    pub res: Type<'static>,
+}

@@ -8,6 +8,44 @@ use crate::mlir;
 #[mlir::dialect("complex")]
 pub struct ComplexDialect;
 
+impl ComplexDialect {
+    /// 注册了本方言全部 op 的方言（`dialect!(Complex)` 转调这里）；`default()` 是空表。
+    pub fn all() -> Self {
+        use crate::Dialect as _;
+        let mut d = Self::default();
+        d.register_op::<AbsOp>();
+        d.register_op::<AddOp>();
+        d.register_op::<AngleOp>();
+        d.register_op::<Atan2Op>();
+        d.register_op::<BitcastOp>();
+        d.register_op::<ConjOp>();
+        d.register_op::<ConstantOp>();
+        d.register_op::<CosOp>();
+        d.register_op::<CreateOp>();
+        d.register_op::<DivOp>();
+        d.register_op::<EqualOp>();
+        d.register_op::<ExpOp>();
+        d.register_op::<Expm1Op>();
+        d.register_op::<ImOp>();
+        d.register_op::<LogOp>();
+        d.register_op::<Log1pOp>();
+        d.register_op::<MulOp>();
+        d.register_op::<NegOp>();
+        d.register_op::<NotEqualOp>();
+        d.register_op::<PowOp>();
+        d.register_op::<PowiOp>();
+        d.register_op::<ReOp>();
+        d.register_op::<RsqrtOp>();
+        d.register_op::<SignOp>();
+        d.register_op::<SinOp>();
+        d.register_op::<SqrtOp>();
+        d.register_op::<SubOp>();
+        d.register_op::<TanOp>();
+        d.register_op::<TanhOp>();
+        d
+    }
+}
+
 /// `complex<T>` 的实部、虚部类型 `T`（MLIR 的 `ComplexType::getElementType`）；不是复数类型时为它本身
 fn part_type(t: &Type<'_>) -> Type<'static> {
     match t {

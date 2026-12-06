@@ -13,6 +13,117 @@ use crate::{mlir, Cursor, IRParse, IRPrint, ParseError, Printer, SsaCfg};
 #[mlir::dialect("tosa")]
 pub struct TosaDialect;
 
+impl TosaDialect {
+    /// 注册了本方言全部 op 的方言（`dialect!(Tosa)` 转调这里）；`default()` 是空表。
+    pub fn all() -> Self {
+        use crate::Dialect as _;
+        let mut d = Self::default();
+        d.register_op::<AbsOp>();
+        d.register_op::<AddOp>();
+        d.register_op::<AddShapeOp>();
+        d.register_op::<ApplyScaleOp>();
+        d.register_op::<ArgmaxOp>();
+        d.register_op::<ArithmeticRightShiftOp>();
+        d.register_op::<AssertEqualShapeOp>();
+        d.register_op::<AvgPool2dOp>();
+        d.register_op::<AvgPool2dAdaptiveOp>();
+        d.register_op::<BitwiseAndOp>();
+        d.register_op::<BitwiseNotOp>();
+        d.register_op::<BitwiseOrOp>();
+        d.register_op::<BitwiseXorOp>();
+        d.register_op::<CastOp>();
+        d.register_op::<CastFromBlockScaledOp>();
+        d.register_op::<CastToBlockScaledOp>();
+        d.register_op::<CeilOp>();
+        d.register_op::<ClampOp>();
+        d.register_op::<ClzOp>();
+        d.register_op::<ConcatOp>();
+        d.register_op::<ConcatShapeOp>();
+        d.register_op::<IfOp>();
+        d.register_op::<ConstOp>();
+        d.register_op::<ConstShapeOp>();
+        d.register_op::<Conv2dOp>();
+        d.register_op::<Conv2dBlockScaledOp>();
+        d.register_op::<Conv3dOp>();
+        d.register_op::<CosOp>();
+        d.register_op::<CustomOp>();
+        d.register_op::<DepthwiseConv2dOp>();
+        d.register_op::<DimOp>();
+        d.register_op::<DivCeilShapeOp>();
+        d.register_op::<DivFloorShapeOp>();
+        d.register_op::<EqualOp>();
+        d.register_op::<ErfOp>();
+        d.register_op::<ExpOp>();
+        d.register_op::<Exp2ShapeOp>();
+        d.register_op::<Fft2dOp>();
+        d.register_op::<FloorOp>();
+        d.register_op::<GatherOp>();
+        d.register_op::<GreaterOp>();
+        d.register_op::<GreaterEqualOp>();
+        d.register_op::<IdentityOp>();
+        d.register_op::<IntdivOp>();
+        d.register_op::<LogOp>();
+        d.register_op::<Log2CeilShapeOp>();
+        d.register_op::<Log2FloorShapeOp>();
+        d.register_op::<LogicalAndOp>();
+        d.register_op::<LogicalLeftShiftOp>();
+        d.register_op::<LogicalNotOp>();
+        d.register_op::<LogicalOrOp>();
+        d.register_op::<LogicalRightShiftOp>();
+        d.register_op::<LogicalXorOp>();
+        d.register_op::<MatmulOp>();
+        d.register_op::<MatmulTOp>();
+        d.register_op::<MatmulTBlockScaledOp>();
+        d.register_op::<MaxPool2dOp>();
+        d.register_op::<MaxPool2dAdaptiveOp>();
+        d.register_op::<MaxShapeOp>();
+        d.register_op::<MaximumOp>();
+        d.register_op::<MinShapeOp>();
+        d.register_op::<MinimumOp>();
+        d.register_op::<ModShapeOp>();
+        d.register_op::<MulOp>();
+        d.register_op::<MulShapeOp>();
+        d.register_op::<NegateOp>();
+        d.register_op::<PadOp>();
+        d.register_op::<PowOp>();
+        d.register_op::<ReciprocalOp>();
+        d.register_op::<ReduceAllOp>();
+        d.register_op::<ReduceAnyOp>();
+        d.register_op::<ReduceMaxOp>();
+        d.register_op::<ReduceMinOp>();
+        d.register_op::<ReduceProductOp>();
+        d.register_op::<ReduceSumOp>();
+        d.register_op::<RescaleOp>();
+        d.register_op::<ReshapeOp>();
+        d.register_op::<ReshapeBlockScaledOp>();
+        d.register_op::<ResizeOp>();
+        d.register_op::<ReverseOp>();
+        d.register_op::<Rfft2dOp>();
+        d.register_op::<RowGatherOp>();
+        d.register_op::<RowGatherBlockScaledOp>();
+        d.register_op::<RsqrtOp>();
+        d.register_op::<ScatterOp>();
+        d.register_op::<SelectOp>();
+        d.register_op::<SigmoidOp>();
+        d.register_op::<SinOp>();
+        d.register_op::<SliceOp>();
+        d.register_op::<SliceShapeOp>();
+        d.register_op::<SubOp>();
+        d.register_op::<SubShapeOp>();
+        d.register_op::<TableOp>();
+        d.register_op::<TanhOp>();
+        d.register_op::<TileOp>();
+        d.register_op::<TransposeOp>();
+        d.register_op::<TransposeConv2dOp>();
+        d.register_op::<VariableOp>();
+        d.register_op::<VariableReadOp>();
+        d.register_op::<VariableWriteOp>();
+        d.register_op::<WhileOp>();
+        d.register_op::<YieldOp>();
+        d
+    }
+}
+
 /// NaN 的传播方式（`#tosa.nan_mode<PROPAGATE>`）；缺省 `PROPAGATE`
 #[derive(Debug, Clone, Copy, PartialEq, Eq, mlir::Cases)]
 #[allow(non_camel_case_types, clippy::upper_case_acronyms)]

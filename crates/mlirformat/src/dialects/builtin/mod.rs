@@ -9,6 +9,17 @@ use crate::{mlir, named, symbol_name, symbol_text, Cursor, IRParse, IRPrint, Par
 #[mlir::dialect("builtin", aliases = [("affine_map<", "map"), ("affine_set<", "set"), ("loc(", "loc")])]
 pub struct BuiltinDialect;
 
+impl BuiltinDialect {
+    /// 注册了本方言全部 op 的方言（`dialect!(Builtin)` 转调这里）；`default()` 是空表。
+    pub fn all() -> Self {
+        use crate::Dialect as _;
+        let mut d = Self::default();
+        d.register_op::<ModuleOp>();
+        d.register_op::<UnrealizedConversionCast>();
+        d
+    }
+}
+
 mod module;
 mod unrealized_conversion_cast;
 

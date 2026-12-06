@@ -1,0 +1,18 @@
+//! x86 方言的变换 op（`transform.x86.*` 与 `transform.apply_patterns.x86.*` 等）
+
+#[allow(unused_imports)]
+use super::*;
+
+mod apply_patterns_x86_shuffle_vector_fma_ops;
+mod apply_patterns_x86_sink_vector_producer_ops;
+mod apply_patterns_x86_vector_contract_bf16_to_fma;
+mod apply_patterns_x86_vector_contract_to_amx_dot_product;
+mod apply_patterns_x86_vector_contract_to_fma;
+mod apply_patterns_x86_vector_contract_to_packed_type_dot_product;
+
+pub use apply_patterns_x86_shuffle_vector_fma_ops::ApplyShuffleVectorFMAOpsPatternsOp;
+pub use apply_patterns_x86_sink_vector_producer_ops::ApplySinkVectorProducerOpsPatternsOp;
+pub use apply_patterns_x86_vector_contract_bf16_to_fma::ApplyVectorContractBF16ToFMAPatternsOp;
+pub use apply_patterns_x86_vector_contract_to_amx_dot_product::ApplyVectorContractToAMXDotProductPatternsOp;
+pub use apply_patterns_x86_vector_contract_to_fma::ApplyVectorContractToFMAPatternsOp;
+pub use apply_patterns_x86_vector_contract_to_packed_type_dot_product::ApplyVectorContractToPackedTypeDotProductPatternsOp;

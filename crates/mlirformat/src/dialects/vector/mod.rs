@@ -10,6 +10,54 @@ use crate::{mlir, Cursor, IRParse, IRPrint, ParseError, Printer, SsaCfg};
 #[mlir::dialect("vector")]
 pub struct VectorDialect;
 
+impl VectorDialect {
+    /// 注册了本方言全部 op 的方言（`dialect!(Vector)` 转调这里）；`default()` 是空表。
+    pub fn all() -> Self {
+        use crate::Dialect as _;
+        let mut d = Self::default();
+        d.register_op::<BitCastOp>();
+        d.register_op::<BroadcastOp>();
+        d.register_op::<CompressStoreOp>();
+        d.register_op::<ConstantMaskOp>();
+        d.register_op::<ContractionOp>();
+        d.register_op::<CreateMaskOp>();
+        d.register_op::<DeinterleaveOp>();
+        d.register_op::<ExpandLoadOp>();
+        d.register_op::<ExtractOp>();
+        d.register_op::<ExtractStridedSliceOp>();
+        d.register_op::<FMAOp>();
+        d.register_op::<FromElementsOp>();
+        d.register_op::<GatherOp>();
+        d.register_op::<InsertOp>();
+        d.register_op::<InsertStridedSliceOp>();
+        d.register_op::<InterleaveOp>();
+        d.register_op::<LoadOp>();
+        d.register_op::<MaskOp>();
+        d.register_op::<MaskedLoadOp>();
+        d.register_op::<MaskedStoreOp>();
+        d.register_op::<MultiDimReductionOp>();
+        d.register_op::<OuterProductOp>();
+        d.register_op::<PrintOp>();
+        d.register_op::<ReductionOp>();
+        d.register_op::<ScalableExtractOp>();
+        d.register_op::<ScalableInsertOp>();
+        d.register_op::<ScanOp>();
+        d.register_op::<ScatterOp>();
+        d.register_op::<ShapeCastOp>();
+        d.register_op::<Shuffle>();
+        d.register_op::<StepOp>();
+        d.register_op::<StoreOp>();
+        d.register_op::<ToElementsOp>();
+        d.register_op::<TransferReadOp>();
+        d.register_op::<TransferWriteOp>();
+        d.register_op::<TransposeOp>();
+        d.register_op::<TypeCastOp>();
+        d.register_op::<VectorScaleOp>();
+        d.register_op::<YieldOp>();
+        d
+    }
+}
+
 mod bitcast;
 mod broadcast;
 mod compressstore;

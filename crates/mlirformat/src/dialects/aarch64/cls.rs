@@ -1,99 +1,25 @@
 //! `aarch64.cls`：CLS（前导符号位计数），`cls <Rd>, <Rn>`。
-//!
-//! 编码与共用实现见 `onesrc.rs`。
 
-use alloc::string::String;
+use mlircontext::ValueId;
 
-use mlircontext::{Context, Op, Operation, OperationState, ValueId};
-
-use super::onesrc::{Fields, Form};
 use super::reg::Gpr;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McOut, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, ParseError, PrintError, Printer, SsaCfg};
+use crate::mlir;
 
 /// CLS：前导符号位计数
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[mlir::op(
+    "aarch64.cls",
+    format = "$rn attr-dict `:` type($rn) `->` type($rd)",
+    asmfmt = "`cls` $rd `,` $rn",
+    mcfmt = "{rd.wide,rn.wide}:1 1011010110 00000 000101 rn:5 rd:5",
+    results(rd)
+)]
+#[derive(PartialEq)]
 pub struct Cls {
     /// 操作数 Rn（编号 31 为零寄存器）
+    #[slot(Gpr)]
     pub rn: ValueId,
     /// 结果 Rd 的寄存器（编号 31 为零寄存器）
     pub rd: Gpr,
-}
-
-const FORM: Form = Form {
-    op: "aarch64.cls",
-    mnemonic: "cls",
-    w: Some(5),
-    x: Some(5),
-};
-
-impl From<Fields> for Cls {
-    fn from(f: Fields) -> Self {
-        Self { rn: f.rn, rd: f.rd }
-    }
-}
-
-impl Cls {
-    fn fields(&self) -> Fields {
-        Fields { rn: self.rn, rd: self.rd }
-    }
-}
-
-impl<'a> Op<'a> for Cls {
-    const NAME: &str = "cls";
-    const DIALECT: &str = "aarch64";
-
-    fn state(&self) -> OperationState<'a> {
-        FORM.state(&self.fields())
-    }
-}
-
-impl<'a> TryFrom<&Operation<'a>> for Cls {
-    type Error = ();
-
-    fn try_from(op: &Operation<'a>) -> Result<Self, ()> {
-        FORM.try_from(op).map(Self::from)
-    }
-}
-
-impl<'a> IRParse<'a> for Cls {
-    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        FORM.ir_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl IRPrint for Cls {
-    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        FORM.ir_print(&self.fields(), ssa, p)
-    }
-}
-
-impl<'a> AsmParse<'a> for Cls {
-    const MNEMONICS: &'static [&'static str] = &["cls"];
-
-    fn asm_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
-        FORM.asm_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl AsmPrint for Cls {
-    fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
-        FORM.asm_print(&self.fields(), ssa)
-    }
-}
-
-impl<'a> MCParse<'a> for Cls {
-    const MATCH: &'static [(u64, u64)] = &[FORM.pattern(false), FORM.pattern(true)];
-
-    fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
-        FORM.mc_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl MCPrint for Cls {
-    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
-        out.bytes(&FORM.mc_print(&self.fields(), ssa)?);
-        Ok(())
-    }
 }
 
 #[cfg(test)]

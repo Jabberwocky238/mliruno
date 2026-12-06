@@ -1,0 +1,77 @@
+use super::*;
+
+use super::super::syntax;
+
+/// MLIR 的格式：`$target (`pad_to_multiple_of` custom<DynamicIndexList>($pad_to_multiple_of, $static_pad_to_multiple_of)^)? (`use_prescribed_tensor_shapes` $use_prescribed_tensor_shapes^)? attr-dict `:` functional-type(operands, results)`
+#[mlir::op(
+    "transform.structured.pad",
+    results(padded, pad, copy),
+    traits(FunctionalStyleTransformOpTrait, ReportTrackingListenerFailuresOpTrait)
+)]
+pub struct PadOp {
+    #[slot(target_ty)]
+    pub target: ValueId,
+    #[attr(default = "[]")]
+    pub padding_values: Option<Attribute<'static>>,
+    #[attr(default = "[]")]
+    pub padding_dimensions: Option<Attribute<'static>>,
+    #[slot(pad_to_multiple_of_ty)]
+    pub pad_to_multiple_of: Vec<ValueId>,
+    #[attr(dense = "i64")]
+    pub static_pad_to_multiple_of: Option<Attribute<'static>>,
+    #[attr(default = "[]")]
+    pub nofold_flags: Option<Attribute<'static>>,
+    #[attr(default = "[]")]
+    pub transpose_paddings: Option<Attribute<'static>>,
+    #[attr(default = r#""bufferization.materialize_in_destination""#)]
+    pub copy_back_op: Option<Attribute<'static>>,
+    #[attr]
+    pub use_prescribed_tensor_shapes: bool,
+    pub target_ty: Type<'static>,
+    pub pad_to_multiple_of_ty: Vec<Type<'static>>,
+    pub padded: Type<'static>,
+    pub pad: Type<'static>,
+    pub copy: Type<'static>,
+}
+
+impl<'a> IRParse<'a> for PadOp {
+    #[allow(unused_variables)]
+    fn ir_parse(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+        let mut f = syntax::Form::new("transform.structured.pad", false);
+        let target = p.value(ssa)?;
+        let mut sizes = Vec::new();
+        if p.eat_kw("pad_to_multiple_of") {
+            sizes = f.index_list(p, ssa, "static_pad_to_multiple_of")?;
+        }
+        if p.eat_kw("use_prescribed_tensor_shapes") {
+            f.attr("use_prescribed_tensor_shapes", Attribute::Unit);
+        }
+        f.operand(target);
+        f.operands(&sizes);
+        f.read_dict(p)?;
+        f.read_fn(p, ssa)?;
+        f.finish(p)
+    }
+}
+
+impl IRPrint for PadOp {
+    #[allow(unused_variables)]
+    fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
+        let s = self.state();
+        let mut out = format!(" {}", p.value(self.target));
+        if self.static_pad_to_multiple_of.is_some() {
+            out.push_str(&format!(" pad_to_multiple_of {}", syntax::show_list(p, &self.pad_to_multiple_of, self.static_pad_to_multiple_of.as_ref())));
+        }
+        if self.use_prescribed_tensor_shapes {
+            out.push_str(" use_prescribed_tensor_shapes");
+        }
+        let defaults = [("padding_values", "[]"), ("padding_dimensions", "[]"), ("nofold_flags", "[]"), ("transpose_paddings", "[]"), ("copy_back_op", "\"bufferization.materialize_in_destination\"")];
+        out.push_str(&syntax::dict(p, &s, &["static_pad_to_multiple_of", "use_prescribed_tensor_shapes"], &defaults, false));
+        out.push_str(&syntax::show_fn(ssa, &s));
+        out
+    }
+
+    fn result_names(&self, ssa: &SsaCfg<'_>) -> Vec<Option<String>> {
+        self.__result_names(ssa)
+    }
+}

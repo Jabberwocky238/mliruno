@@ -11,6 +11,20 @@ use crate::{mlir, named, symbol_name, symbol_text, Cursor, IRParse, IRPrint, Par
 #[mlir::dialect("func")]
 pub struct FuncDialect;
 
+impl FuncDialect {
+    /// 注册了本方言全部 op 的方言（`dialect!(Func)` 转调这里）；`default()` 是空表。
+    pub fn all() -> Self {
+        use crate::Dialect as _;
+        let mut d = Self::default();
+        d.register_op::<Call>();
+        d.register_op::<CallIndirect>();
+        d.register_op::<Constant>();
+        d.register_op::<FuncOp>();
+        d.register_op::<Return>();
+        d
+    }
+}
+
 mod call;
 mod call_indirect;
 mod constant;

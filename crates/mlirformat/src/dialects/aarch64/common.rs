@@ -422,6 +422,63 @@ pub(super) fn asm_cond(p: &mut AsmCursor<'_>) -> Result<u8, ParseError> {
     }
 }
 
+/// 条件码：`eq` `ne` `hs`(`cs`) `lo`(`cc`) … `al` `nv`，编码 0..=15。汇编写名字，IR 与机器码写数。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Cond(pub u8);
+
+impl crate::AsmValue for Cond {
+    fn asm_print(&self) -> Result<String, PrintError> {
+        Ok(String::from(cond_name(self.0)))
+    }
+
+    fn asm_parse(p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
+        asm_cond(p).map(Self)
+    }
+}
+
+impl crate::McBits for Cond {
+    const SIGNED: bool = false;
+
+    fn to_bits(&self) -> Option<i64> {
+        Some(i64::from(self.0))
+    }
+
+    fn from_bits(v: i64) -> Self {
+        Self((v & 15) as u8)
+    }
+}
+
+impl crate::PropValue for Cond {
+    fn from_attr(a: Option<&mlircontext::Attribute<'_>>, spec: &crate::PropSpec) -> Result<Self, ()> {
+        <u8 as crate::PropValue>::from_attr(a, spec).and_then(|c| if c < 16 { Ok(Self(c)) } else { Err(()) })
+    }
+
+    fn to_attr(&self, spec: &crate::PropSpec) -> Option<mlircontext::Attribute<'static>> {
+        <u8 as crate::PropValue>::to_attr(&self.0, spec)
+    }
+
+    fn parse(p: &mut crate::Cursor<'_, '_>, spec: &crate::PropSpec) -> Result<Self, ParseError> {
+        let c = <u8 as crate::PropValue>::parse(p, spec)?;
+        if c < 16 { Ok(Self(c)) } else { p.err("条件应在 0..16") }
+    }
+
+    fn print(&self, spec: &crate::PropSpec) -> String {
+        <u8 as crate::PropValue>::print(&self.0, spec)
+    }
+
+    fn present(&self, _: &crate::PropSpec) -> bool {
+        true
+    }
+
+    fn absent(_: &crate::PropSpec) -> Self {
+        Self(0)
+    }
+
+    fn ahead(p: &mut crate::Cursor<'_, '_>, spec: &crate::PropSpec) -> bool {
+        <u8 as crate::PropValue>::ahead(p, spec)
+    }
+}
+
 /// 条件名
 pub(super) fn cond_name(c: u8) -> &'static str {
     CONDS[usize::from(c & 15)]

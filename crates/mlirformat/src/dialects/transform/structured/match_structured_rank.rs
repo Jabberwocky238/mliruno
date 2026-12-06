@@ -1,0 +1,28 @@
+use super::*;
+
+use super::super::syntax;
+
+/// MLIR 的格式：`$operand_handle attr-dict `:` custom<SemiFunctionType>(type($operand_handle), type($rank), "false")`
+#[mlir::op(
+    "transform.match.structured.rank",
+    results(rank),
+    traits(SingleOpMatcherOpTrait)
+)]
+pub struct MatchStructuredRankOp {
+    #[slot(operand_handle_ty)]
+    pub operand_handle: ValueId,
+    pub operand_handle_ty: Type<'static>,
+    pub rank: Type<'static>,
+}
+
+impl<'a> IRParse<'a> for MatchStructuredRankOp {
+    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+        syntax::parse_semi_op(p, ssa, "transform.match.structured.rank", false)
+    }
+}
+
+impl IRPrint for MatchStructuredRankOp {
+    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
+        syntax::print_semi_op(p, ssa, &self.state(), &[])
+    }
+}

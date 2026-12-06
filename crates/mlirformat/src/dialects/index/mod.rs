@@ -8,6 +8,41 @@ use crate::{mlir, SsaCfg};
 #[mlir::dialect("index")]
 pub struct IndexDialect;
 
+impl IndexDialect {
+    /// 注册了本方言全部 op 的方言（`dialect!(Index)` 转调这里）；`default()` 是空表。
+    pub fn all() -> Self {
+        use crate::Dialect as _;
+        let mut d = Self::default();
+        d.register_op::<AddOp>();
+        d.register_op::<AndOp>();
+        d.register_op::<BoolConstantOp>();
+        d.register_op::<CastSOp>();
+        d.register_op::<CastUOp>();
+        d.register_op::<CeilDivSOp>();
+        d.register_op::<CeilDivUOp>();
+        d.register_op::<CmpOp>();
+        d.register_op::<ConstantOp>();
+        d.register_op::<DivSOp>();
+        d.register_op::<DivUOp>();
+        d.register_op::<FloorDivSOp>();
+        d.register_op::<MaxSOp>();
+        d.register_op::<MaxUOp>();
+        d.register_op::<MinSOp>();
+        d.register_op::<MinUOp>();
+        d.register_op::<MulOp>();
+        d.register_op::<OrOp>();
+        d.register_op::<RemSOp>();
+        d.register_op::<RemUOp>();
+        d.register_op::<ShlOp>();
+        d.register_op::<ShrSOp>();
+        d.register_op::<ShrUOp>();
+        d.register_op::<SizeOfOp>();
+        d.register_op::<SubOp>();
+        d.register_op::<XOrOp>();
+        d
+    }
+}
+
 /// `index.cmp` 的谓词（`#index<cmp_predicate slt>`）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, mlir::Cases)]
 #[allow(non_camel_case_types)]

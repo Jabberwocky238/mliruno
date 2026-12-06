@@ -10,6 +10,36 @@ use crate::{mlir, Cursor, IRParse, IRPrint, ParseError, Printer, SsaCfg};
 #[mlir::dialect("tensor")]
 pub struct TensorDialect;
 
+impl TensorDialect {
+    /// 注册了本方言全部 op 的方言（`dialect!(Tensor)` 转调这里）；`default()` 是空表。
+    pub fn all() -> Self {
+        use crate::Dialect as _;
+        let mut d = Self::default();
+        d.register_op::<BitcastOp>();
+        d.register_op::<CastOp>();
+        d.register_op::<CollapseShapeOp>();
+        d.register_op::<ConcatOp>();
+        d.register_op::<DimOp>();
+        d.register_op::<EmptyOp>();
+        d.register_op::<ExpandShapeOp>();
+        d.register_op::<ExtractOp>();
+        d.register_op::<ExtractSliceOp>();
+        d.register_op::<FromElementsOp>();
+        d.register_op::<GatherOp>();
+        d.register_op::<GenerateOp>();
+        d.register_op::<InsertOp>();
+        d.register_op::<InsertSliceOp>();
+        d.register_op::<PadOp>();
+        d.register_op::<ParallelInsertSliceOp>();
+        d.register_op::<RankOp>();
+        d.register_op::<ReshapeOp>();
+        d.register_op::<ScatterOp>();
+        d.register_op::<SplatOp>();
+        d.register_op::<YieldOp>();
+        d
+    }
+}
+
 mod bitcast;
 mod cast;
 mod collapse_shape;

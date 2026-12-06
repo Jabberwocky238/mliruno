@@ -8,6 +8,17 @@ use crate::mlir;
 #[mlir::dialect("ub")]
 pub struct UbDialect;
 
+impl UbDialect {
+    /// 注册了本方言全部 op 的方言（`dialect!(Ub)` 转调这里）；`default()` 是空表。
+    pub fn all() -> Self {
+        use crate::Dialect as _;
+        let mut d = Self::default();
+        d.register_op::<PoisonOp>();
+        d.register_op::<UnreachableOp>();
+        d
+    }
+}
+
 mod poison;
 mod unreachable;
 

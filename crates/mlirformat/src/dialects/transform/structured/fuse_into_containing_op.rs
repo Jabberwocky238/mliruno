@@ -1,0 +1,53 @@
+use super::*;
+
+use super::super::syntax;
+
+/// MLIR 的格式：`$producer_op `into` $containing_op (`inner_tile_alignments` `=` custom<InnerTileAlignmentArray>($inner_tile_alignments)^)? attr-dict `:` functional-type(operands, results)`
+#[mlir::op(
+    "transform.structured.fuse_into_containing_op",
+    results(fused_op, new_containing_op),
+    traits(ReportTrackingListenerFailuresOpTrait)
+)]
+pub struct FuseIntoContainingOp {
+    #[slot(producer_op_ty)]
+    pub producer_op: ValueId,
+    #[slot(containing_op_ty)]
+    pub containing_op: ValueId,
+    #[attr(dense = "i64")]
+    pub inner_tile_alignments: Option<Attribute<'static>>,
+    pub producer_op_ty: Type<'static>,
+    pub containing_op_ty: Type<'static>,
+    pub fused_op: Type<'static>,
+    pub new_containing_op: Type<'static>,
+}
+
+impl<'a> IRParse<'a> for FuseIntoContainingOp {
+    #[allow(unused_variables)]
+    fn ir_parse(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+        let mut f = syntax::Form::new("transform.structured.fuse_into_containing_op", false);
+        let producer = p.value(ssa)?;
+        if !p.eat_kw("into") {
+            return p.err("expected `into`");
+        }
+        let containing = p.value(ssa)?;
+        f.operand(producer);
+        f.operand(containing);
+        f.alignments(p)?;
+        f.read_dict(p)?;
+        f.read_fn(p, ssa)?;
+        f.finish(p)
+    }
+}
+
+impl IRPrint for FuseIntoContainingOp {
+    #[allow(unused_variables)]
+    fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
+        let s = self.state();
+        let d = syntax::dict(p, &s, &["inner_tile_alignments"], &[], false);
+        format!(" {} into {}{}{d}{}", p.value(self.producer_op), p.value(self.containing_op), syntax::show_opt_alignments(&self.inner_tile_alignments), syntax::show_fn(ssa, &s))
+    }
+
+    fn result_names(&self, ssa: &SsaCfg<'_>) -> Vec<Option<String>> {
+        self.__result_names(ssa)
+    }
+}
