@@ -67,6 +67,18 @@ impl Dialects {
     }
 }
 
+/// `{a}.{b}` 拼在 `buf` 里（放不下返回 `None`，这样的名字不会是已注册的 op）
+fn join_name<'b>(buf: &'b mut [u8; 128], a: &str, b: &str) -> Option<&'b str> {
+    let n = a.len() + 1 + b.len();
+    if n > buf.len() {
+        return None;
+    }
+    buf[..a.len()].copy_from_slice(a.as_bytes());
+    buf[a.len()] = b'.';
+    buf[a.len() + 1..n].copy_from_slice(b.as_bytes());
+    core::str::from_utf8(&buf[..n]).ok()
+}
+
 /// 先跳过、稍后并行读入的 region：读入后接到 `target` 上
 struct Deferred<'s, 'a> {
     target: RegionId,
@@ -805,15 +817,18 @@ impl<'s, 'a> Cursor<'s, 'a> {
         let word = self.ident()?;
         let ns = self.namespaces.last().copied().unwrap_or("");
         let dialects: &'s Dialects = self.dialects;
+        // 省掉方言前缀的名字在栈上拼成全名再查，免得每个 op 分配一次
+        let mut buf = [0u8; 128];
         let kind = if word.contains('.') { dialects.kind_of(word) } else { None }
-            .or_else(|| if ns.is_empty() { None } else { dialects.kind_of(&format!("{ns}.{word}")) })
-            .or_else(|| dialects.kind_of(&format!("builtin.{word}")));
+            .or_else(|| if ns.is_empty() { None } else { join_name(&mut buf, ns, word).and_then(|n| dialects.kind_of(n)) })
+            .or_else(|| join_name(&mut buf, "builtin", word).and_then(|n| dialects.kind_of(n)));
         let Some(kind) = kind else {
             self.pos = start;
             return self.err(format!("unregistered op `{word}`"));
         };
-        let full = String::from(dialects.name_of(kind));
-        let entry = dialects.lookup(&full).expect("found above");
+        // 写全了名字时直接借用源文本，否则才复制一份全名
+        let full: Str<'a> = if dialects.name_of(kind) == word { Str::Borrowed(word) } else { Str::from(String::from(dialects.name_of(kind))) };
+        let entry = dialects.op(kind).expect("found above");
         // 只推迟函数一类：单块 / 隐式终结符 / 符号表（模块一类的容器）的解析器读完 region 会看它的内容（补块、补终结符），不能推迟
         let deferrable = self.defer && entry.isolated() && !entry.traits().iter().any(|t| matches!(*t, "SingleBlock" | "SingleBlockImplicitTerminator" | "SymbolTable"));
         self.frames.push(Frame { regions: Vec::new(), default_dialect: entry.default_dialect(), isolated: entry.isolated(), results, deferrable });
@@ -824,7 +839,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
             state.loc = self.opt_loc()?;
         }
         state.kind = Some(kind);
-        Ok(self.build(ssa, Str::from(full), state, frame.regions))
+        Ok(self.build(ssa, full, state, frame.regions))
     }
 
     /// 按 `state` 建 op，把读到的 region 接上（跳过的 region 改记成接到 op 自己的 region 上）

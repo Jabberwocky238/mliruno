@@ -6,9 +6,8 @@
 //!   中间没有写的前一个相同 op 合并；其余不合并。
 //! - 与 MLIR 一样，顺带删掉遇到的 trivially dead 的 op。
 
-use std::collections::HashMap;
 
-use mlircontext::{Context, OpId, RegionId, Traits, ValueId};
+use mlircontext::{Context, IdMap, OpId, RegionId, Traits, ValueId};
 use mlirformat::{Exec, SsaCfg};
 
 use crate::{EffectKind, EffectsTable, Pass, PassCx, PassError};
@@ -54,7 +53,7 @@ impl Pass for CommonSubexpressionElimination {
 /// 分作用域的表：键（op 编号、操作数）→ 先出现的 op；`log` 记录插入顺序，退出作用域时撤销
 #[derive(Default)]
 struct Table {
-    map: HashMap<(u32, Vec<ValueId>), Vec<OpId>>,
+    map: IdMap<(u32, Vec<ValueId>), Vec<OpId>>,
     log: Vec<(u32, Vec<ValueId>)>,
 }
 

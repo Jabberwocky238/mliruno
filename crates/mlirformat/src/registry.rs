@@ -489,6 +489,11 @@ impl Dialects {
         &self.kinds[kind as usize].name
     }
 
+    /// 编号 `kind` 的 op（解析时已知编号，免得再按名字查一遍）
+    pub(crate) fn op(&self, kind: u32) -> Option<&dyn OpUNO> {
+        self.kinds.get(kind as usize).map(|k| &*k.entry.ir)
+    }
+
     /// 按完整 op 名查找
     pub fn lookup(&self, name: &str) -> Option<&dyn OpUNO> {
         self.kind_of(name).map(|k| &*self.kinds[k as usize].entry.ir)

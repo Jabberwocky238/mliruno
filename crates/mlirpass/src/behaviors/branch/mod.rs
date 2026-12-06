@@ -5,12 +5,11 @@
 mod cf;
 
 use alloc::boxed::Box;
-use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::marker::PhantomData;
 
-use mlircontext::{Op, OpId, ValueId};
+use mlircontext::{IdMap, Op, OpId, ValueId};
 use mlirformat::SsaCfg;
 
 /// 行为"分支"：按具体 op 实现；后继按 op 的后继平铺后的序号
@@ -45,7 +44,7 @@ impl<T: for<'a> Branch<'a>> Handler for Typed<T> {
 /// "分支"的注册表：完整 op 名 → 实现。由用到它的 pass 保存
 #[derive(Default)]
 pub struct BranchTable {
-    by_name: BTreeMap<String, Box<dyn Handler>>,
+    by_name: IdMap<String, Box<dyn Handler>>,
 }
 
 impl BranchTable {

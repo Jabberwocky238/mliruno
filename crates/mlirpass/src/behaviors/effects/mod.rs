@@ -8,12 +8,11 @@
 mod gpu;
 
 use alloc::boxed::Box;
-use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::marker::PhantomData;
 
-use mlircontext::{Context, Op, OpId, Traits, ValueId};
+use mlircontext::{Context, IdMap, Op, OpId, Traits, ValueId};
 use mlirformat::SsaCfg;
 
 /// 副作用的种类
@@ -75,7 +74,7 @@ impl<T: for<'a> Effects<'a>> Handler for Typed<T> {
 /// "副作用"的注册表：完整 op 名 → 实现。由用到它的 pass 保存。
 #[derive(Default)]
 pub struct EffectsTable {
-    by_name: BTreeMap<String, Box<dyn Handler>>,
+    by_name: IdMap<String, Box<dyn Handler>>,
 }
 
 impl EffectsTable {

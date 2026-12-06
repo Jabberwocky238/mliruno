@@ -13,7 +13,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use mlircontext::{BlockId, Context, OpId, Part, RegionId, Traits, ValueId};
+use mlircontext::{BlockId, Context, IdMap, IdSet, OpId, Part, RegionId, Traits, ValueId};
 use mlirformat::{Def, SsaCfg};
 
 use crate::{Behaviors, BranchTable};
@@ -32,7 +32,7 @@ pub(super) struct Simplifier<'p> {
     pub(super) ctx: &'p Context,
     pub(super) behaviors: &'p Behaviors,
     /// 不进入这些 op 的 region（已各自化简到不动点的隔离 op）
-    pub(super) skip: &'p HashSet<OpId>,
+    pub(super) skip: &'p IdSet<OpId>,
 }
 
 /// 块的终结符的后继
@@ -41,7 +41,7 @@ fn successors(ssa: &SsaCfg<'_>, b: BlockId) -> Vec<BlockId> {
 }
 
 /// op 的各 region（`skip` 中的 op 不进入）
-fn nested(ssa: &SsaCfg<'_>, o: OpId, skip: &HashSet<OpId>) -> Vec<RegionId> {
+fn nested(ssa: &SsaCfg<'_>, o: OpId, skip: &IdSet<OpId>) -> Vec<RegionId> {
     if skip.contains(&o) {
         return Vec::new();
     }
@@ -90,7 +90,7 @@ fn insert(work: &mut Vec<RegionId>, r: RegionId) {
 }
 
 /// 删不可达块；删了返回 `true`
-pub(super) fn erase_unreachable_blocks(ssa: &mut SsaCfg<'_>, regions: &[RegionId], skip: &HashSet<OpId>) -> bool {
+pub(super) fn erase_unreachable_blocks(ssa: &mut SsaCfg<'_>, regions: &[RegionId], skip: &IdSet<OpId>) -> bool {
     let mut work = regions.to_vec();
     let mut erased = false;
     while let Some(r) = work.pop() {
@@ -132,8 +132,8 @@ pub(super) fn erase_unreachable_blocks(ssa: &mut SsaCfg<'_>, regions: &[RegionId
 /// 已证明活着的值与 op（结果按 op 算）
 #[derive(Default)]
 struct Live {
-    values: HashSet<ValueId>,
-    ops: HashSet<OpId>,
+    values: IdSet<ValueId>,
+    ops: IdSet<OpId>,
     changed: bool,
 }
 
@@ -451,13 +451,13 @@ impl Simplifier<'_> {
 struct Equivalence {
     block: BlockId,
     /// 有结果的 op → 它第一个结果的序号（块参数在前）
-    order: HashMap<OpId, usize>,
+    order: IdMap<OpId, usize>,
 }
 
 impl Equivalence {
     fn new(ssa: &SsaCfg<'_>, block: BlockId) -> Self {
         let mut at = ssa.args(block).len();
-        let mut order = HashMap::new();
+        let mut order = IdMap::default();
         for o in ssa.block_ops(block) {
             let n = ssa.results(o).len();
             if n > 0 {
@@ -627,7 +627,7 @@ impl Cluster {
 fn prune_redundant_arguments(ssa: &mut SsaCfg<'_>, lists: Vec<Vec<ValueId>>, old: usize, block: BlockId) -> Vec<Vec<ValueId>> {
     let Some(first) = lists.first() else { return lists };
     let n = first.len();
-    let mut first_at: HashMap<ValueId, usize> = HashMap::new();
+    let mut first_at: IdMap<ValueId, usize> = IdMap::default();
     for (j, &v) in first.iter().enumerate() {
         first_at.entry(v).or_insert(j);
     }

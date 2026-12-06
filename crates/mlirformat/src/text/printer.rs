@@ -6,15 +6,13 @@
 
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
-use core::hash::{BuildHasherDefault, Hasher};
-use std::collections::{HashMap, HashSet};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt::Write;
 
-use mlircontext::{Attribute, BlockId, Context, NamedAttr, OpId, RegionId, Sep, Signature, ValueId};
+use mlircontext::{Attribute, BlockId, Context, IdMap, IdSet, NamedAttr, OpId, RegionId, Sep, Signature, ValueId};
 
 use crate::{Dialects, Exec, SsaCfg};
 
@@ -30,7 +28,7 @@ impl Dialects {
         let p = Printer { names: &names, local: None, dialects: self, indent: 0, generic, ns: "", exec, par };
         let mut body = String::new();
         p.ops(ctx, ssa, ssa.top(), None, &mut body);
-        let mut out = realias(self.aliases(), &body);
+        let mut out = realias(self.aliases(), body);
         for r in ssa.resources() {
             if r.dialect.is_empty() && r.key.is_empty() {
                 let _ = write!(out, "\n{{-#{}#-}}\n", r.value);
@@ -156,8 +154,13 @@ fn aliased_spans(rules: &[(&'static str, &'static str)], text: &str) -> Vec<(usi
 
 /// 照 mlir-opt 重新取别名：统计可取别名的片段（不计标记区间内的），按（嵌套深度、基础名、首次出现）排序，
 /// 同名依次编号 `map`、`map1`、..；正文与定义中的片段换成别名，定义写在最前。
-fn realias(rules: &[(&'static str, &'static str)], body: &str) -> String {
-    let spans = aliased_spans(rules, body);
+fn realias(rules: &[(&'static str, &'static str)], body: String) -> String {
+    let spans = aliased_spans(rules, &body);
+    // 没有可取别名的片段、也没有内部标记时原样交回，免得把整个输出再复制一遍
+    if spans.is_empty() && !body.as_bytes().iter().any(|&c| (1..=4).contains(&c)) {
+        return body;
+    }
+    let body = body.as_str();
     // 去重：每段文字的首次（计入统计的）出现
     let mut order: Vec<(&str, &'static str)> = Vec::new();
     for &(s, e, base, visited) in &spans {
@@ -240,61 +243,24 @@ fn sanitize(name: &str) -> String {
     out
 }
 
-/// 打印器内部的查找表：键是 id 或短名字，不需要抗碰撞，用乘法散列（同 rustc 的 FxHasher）代替 SipHash
-#[derive(Default)]
-struct FastHasher(u64);
-
-impl Hasher for FastHasher {
-    #[inline]
-    fn write(&mut self, bytes: &[u8]) {
-        for chunk in bytes.chunks(8) {
-            let mut word = [0u8; 8];
-            word[..chunk.len()].copy_from_slice(chunk);
-            self.write_u64(u64::from_le_bytes(word));
-        }
-    }
-
-    #[inline]
-    fn write_u32(&mut self, n: u32) {
-        self.write_u64(u64::from(n));
-    }
-
-    #[inline]
-    fn write_u64(&mut self, n: u64) {
-        self.0 = (self.0.rotate_left(5) ^ n).wrapping_mul(0x51_7c_c1_b7_27_22_0a_95);
-    }
-
-    #[inline]
-    fn write_usize(&mut self, n: usize) {
-        self.write_u64(n as u64);
-    }
-
-    #[inline]
-    fn finish(&self) -> u64 {
-        self.0
-    }
-}
-
-type FastMap<K, V> = HashMap<K, V, BuildHasherDefault<FastHasher>>;
-
 /// 值与块的名字（MLIR 的 `SSANameState`）：region 在父 region 编完号后编号；通用格式下计数器一路递增，
 /// custom 形式下每个 region 从压栈时的计数器开始；名字在本 region 及外层中唯一。
 struct Names {
     /// 每个值的名字（不含 `%`），以及它在结果组中的位置（`%x#1`）
-    values: FastMap<ValueId, (String, Option<u32>)>,
+    values: IdMap<ValueId, (String, Option<u32>)>,
     /// op 的结果组：按第一个结果索引，每组的名字与个数
-    groups: FastMap<ValueId, Vec<(String, u32)>>,
-    labels: FastMap<BlockId, String>,
+    groups: IdMap<ValueId, Vec<(String, u32)>>,
+    labels: IdMap<BlockId, String>,
     /// 块的前驱注释：`  // pred: ^bb0`
-    preds: FastMap<BlockId, String>,
+    preds: IdMap<BlockId, String>,
     next_value: u32,
     next_arg: u32,
     next_conflict: u32,
-    used: HashSet<String, BuildHasherDefault<FastHasher>>,
+    used: IdSet<String>,
     /// `used` 中的名字按加入顺序，离开 region 时撤销
     taken: Vec<String>,
     /// 推迟到分段并行打印时再命名的块
-    deferred: FastMap<BlockId, Seed>,
+    deferred: IdMap<BlockId, Seed>,
 }
 
 /// 等待命名的 region：（region；入口块参数的名字；压栈时的计数器；父作用域的深度）
@@ -317,16 +283,16 @@ fn arg_names(dialects: &Dialects, ssa: &SsaCfg<'_>, generic: bool, op: OpId, i: 
 impl Names {
     fn empty() -> Self {
         Names {
-            values: FastMap::default(),
-            groups: FastMap::default(),
-            labels: FastMap::default(),
-            preds: FastMap::default(),
+            values: IdMap::default(),
+            groups: IdMap::default(),
+            labels: IdMap::default(),
+            preds: IdMap::default(),
             next_value: 0,
             next_arg: 0,
             next_conflict: 0,
-            used: HashSet::default(),
+            used: IdSet::default(),
             taken: Vec::new(),
-            deferred: FastMap::default(),
+            deferred: IdMap::default(),
         }
     }
 
@@ -404,7 +370,7 @@ impl Names {
     /// 给 `r` 的块、块参数、op 结果编号
     fn region(&mut self, dialects: &Dialects, ssa: &SsaCfg<'_>, r: RegionId, generic: bool, arg_names: &[Option<String>]) {
         let blocks = ssa.blocks(r);
-        let mut preds: FastMap<BlockId, Vec<usize>> = FastMap::default();
+        let mut preds: IdMap<BlockId, Vec<usize>> = IdMap::default();
         for (k, b) in blocks.iter().enumerate() {
             self.labels.insert(*b, format!("bb{k}"));
             for (j, a) in ssa.args(*b).iter().enumerate() {

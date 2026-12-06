@@ -16,7 +16,8 @@ use core::marker::PhantomData;
 use core::ops::Range;
 use core::sync::atomic::{AtomicU32, Ordering};
 
-use mlircontext::{BlockId, Id, Ids, NamedAttr, Op, OpId, Operation, OperationState, Part, RegionId, Str, Type, ValueId};
+use mlircontext::{Attribute, BlockId, Id, Ids, NamedAttr, Op, OpId, Operation, OperationState, Part, RegionId, Str, Type, ValueId};
+use smallvec::SmallVec;
 
 // ---- storage by segment ----
 
@@ -315,11 +316,15 @@ impl<'a> SsaCfg<'a> {
     pub fn create(&mut self, name: impl Into<Str<'a>>, new: OperationState<'a>) -> OpId {
         let id = OpId::at(self.seg, self.ops.next(self.seg));
         let mut op = Operation::new(name);
-        op.group_sizes_mut(Part::Operands).extend(new.operands.iter().map(|g| g.len() as u32));
-        op.group_sizes_mut(Part::Results).extend(new.results.iter().map(|g| g.len() as u32));
-        op.group_sizes_mut(Part::Successors).extend(new.successors.iter().map(|g| g.len() as u32));
-        op.group_sizes_mut(Part::Regions).extend(new.regions.iter().copied());
-        let types: Vec<Type<'a>> = new.results.into_iter().flatten().collect();
+        op.set_group_sizes(Part::Operands, new.operands.iter().map(|g| g.len() as u32));
+        op.set_group_sizes(Part::Results, new.results.iter().map(|g| g.len() as u32));
+        op.set_group_sizes(Part::Successors, new.successors.iter().map(|g| g.len() as u32));
+        op.set_group_sizes(Part::Regions, new.regions.iter().copied());
+        // 按确切个数分配（从 flatten 收集会先按 4 个的容量分配）
+        let mut types: SmallVec<[Type<'a>; 1]> = SmallVec::with_capacity(new.results.iter().map(Vec::len).sum());
+        for g in new.results {
+            types.extend(g);
+        }
         let results: Ids<ValueId> = types.iter().enumerate().map(|(i, ty)| self.new_value(ty.clone(), Def::Result(id, i as u32), None)).collect();
         *op.result_types_mut() = types;
         let operands: Ids<ValueId> = new.operands.into_iter().flatten().collect();
@@ -341,8 +346,15 @@ impl<'a> SsaCfg<'a> {
         *op.results_mut() = results;
         *op.successors_mut() = successors;
         *op.regions_mut() = regions;
-        *op.props_mut() = new.props;
-        *op.attrs_mut() = new.attrs;
+        // 属性字典常是逐项 push 出来的（容量 4 起步）：收紧到实际大小，每个 op 省下几百字节
+        let mut props = new.props;
+        if let Some(Attribute::Dict(d)) = &mut props {
+            d.shrink_to_fit();
+        }
+        let mut attrs = new.attrs;
+        attrs.shrink_to_fit();
+        *op.props_mut() = props;
+        *op.attrs_mut() = attrs;
         op.set_loc(new.loc);
         op.set_kind(new.kind);
         self.ops.put(id, OpNode { op, links: Links::default() });
@@ -969,14 +981,14 @@ impl<'a> SsaCfg<'a> {
         }
         let n = &mut self.node_mut(op).op;
         *n.operands_mut() = operands;
-        let sizes = n.group_sizes_mut(Part::Operands);
-        sizes.clear();
-        sizes.extend(st.operands.iter().map(|g| g.len() as u32));
+        n.set_group_sizes(Part::Operands, st.operands.iter().map(|g| g.len() as u32));
         *n.successors_mut() = successors;
-        let sizes = n.group_sizes_mut(Part::Successors);
-        sizes.clear();
-        sizes.extend(st.successors.iter().map(|g| g.len() as u32));
-        *n.props_mut() = st.props;
+        n.set_group_sizes(Part::Successors, st.successors.iter().map(|g| g.len() as u32));
+        let mut props = st.props;
+        if let Some(Attribute::Dict(d)) = &mut props {
+            d.shrink_to_fit();
+        }
+        *n.props_mut() = props;
         *n.attrs_mut() = st.attrs;
         if st.loc.is_some() {
             n.set_loc(st.loc);

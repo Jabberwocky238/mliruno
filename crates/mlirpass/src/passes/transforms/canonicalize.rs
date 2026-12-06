@@ -14,9 +14,9 @@
 //! 清空后做区域化简（见 [`RegionSimplify`]，默认同 mlir-opt 的 `Normal`）。改写前驱操作数用 pass 保存的
 //! [`BranchTable`]。
 
-use std::collections::{HashMap, HashSet};
 
-use mlircontext::{Attribute, BlockId, Context, OpId, Traits, Type};
+
+use mlircontext::{Attribute, BlockId, Context, IdMap, IdSet, OpId, Traits, Type};
 use mlirformat::{At, Dialects, Exec, SsaCfg};
 
 use super::simplify_regions::{Simplifier, erase_unreachable_blocks};
@@ -74,7 +74,7 @@ impl Pass for Canonicalize {
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
         // 多线程时，直接子 op 中隔离的（函数一类）先各自借出、并行规范化；它们互不影响（常量只在各自的隔离作用域里合并，
         // 改写只碰本函数里的 op），之后在这里跑的驱动不再进入它们
-        let mut skip = HashSet::new();
+        let mut skip = IdSet::default();
         if exec.threads() > 1 {
             let children = isolated_children(cx.ctx(), ssa, op);
             if children.len() > 1 {
@@ -115,7 +115,7 @@ fn isolated_children(ctx: &Context, ssa: &SsaCfg<'_>, root: OpId) -> Vec<OpId> {
 }
 
 /// `o` 之下的 op 按前序依次放进 `out`（不含 `o` 自身）；`skip` 中的 op 本身放进去，但不进入它的 region
-fn preorder_skipping(ssa: &SsaCfg<'_>, o: OpId, skip: &HashSet<OpId>, out: &mut Vec<OpId>) {
+fn preorder_skipping(ssa: &SsaCfg<'_>, o: OpId, skip: &IdSet<OpId>, out: &mut Vec<OpId>) {
     for &r in ssa.regions(o) {
         for &b in ssa.blocks(r) {
             for c in ssa.block_ops(b) {
@@ -132,7 +132,7 @@ fn preorder_skipping(ssa: &SsaCfg<'_>, o: OpId, skip: &HashSet<OpId>, out: &mut 
 #[derive(Default)]
 struct Worklist {
     list: Vec<Option<OpId>>,
-    at: HashMap<OpId, usize>,
+    at: IdMap<OpId, usize>,
 }
 
 impl Worklist {
@@ -177,8 +177,8 @@ impl Worklist {
 /// 本轮登记的常量：按所在入口块分桶（值、类型、常量 op，保持登记次序），另记全部已登记的常量 op
 #[derive(Default)]
 struct Known<'a> {
-    by_block: HashMap<BlockId, Vec<(Attribute<'static>, Type<'a>, OpId)>>,
-    ops: HashSet<OpId>,
+    by_block: IdMap<BlockId, Vec<(Attribute<'static>, Type<'a>, OpId)>>,
+    ops: IdSet<OpId>,
 }
 
 impl Known<'_> {
@@ -196,7 +196,7 @@ struct Driver<'p, 'a> {
     work: Worklist,
     known: Known<'a>,
     /// 已经各自规范化过的隔离子 op：不进入它们
-    skip: HashSet<OpId>,
+    skip: IdSet<OpId>,
 }
 
 impl<'a> Driver<'_, 'a> {
@@ -308,20 +308,22 @@ impl<'a> Driver<'_, 'a> {
             self.work.push(o);
             return;
         }
-        let mut chain = vec![o];
+        // 先确认外层链能走到 pass 所在的 op（走不到就不入表），再从 `o` 起依次入表；不分配
         let mut cur = o;
         loop {
             match ssa.parent_op(cur) {
                 Some(p) if p == self.root => break,
-                Some(p) => {
-                    chain.push(p);
-                    cur = p;
-                }
+                Some(p) => cur = p,
                 None => return,
             }
         }
-        for x in chain {
-            self.work.push(x);
+        let mut cur = o;
+        while cur != self.root {
+            self.work.push(cur);
+            match ssa.parent_op(cur) {
+                Some(p) => cur = p,
+                None => break,
+            }
         }
     }
 

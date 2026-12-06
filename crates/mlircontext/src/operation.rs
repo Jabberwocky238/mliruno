@@ -39,12 +39,14 @@ pub struct Operation<'a> {
     name: Str<'a>,
     operands: Ids<ValueId>,
     results: Ids<ValueId>,
-    /// 各结果的类型（与 `SsaCfg` 值表中的类型同步）
-    result_types: Vec<Type<'a>>,
+    /// 各结果的类型（与 `SsaCfg` 值表中的类型同步）；单结果的 op 不另外分配
+    result_types: SmallVec<[Type<'a>; 1]>,
     successors: Ids<BlockId>,
     regions: Ids<RegionId>,
-    /// 各分组的大小：operands、results、successors、regions 四类各一列
-    sizes: [SmallVec<[u32; 2]>; 4],
+    /// 各分组的大小：operands、results、successors、regions 四类依次平铺（每类几组见 `groups`）
+    sizes: SmallVec<[u32; 6]>,
+    /// 四类各有几组
+    groups: [u16; 4],
     /// properties（通用格式里的 `<{...}>`）
     props: Option<Attribute<'a>>,
     /// 可丢弃属性（通用格式里的 `{...}`）
@@ -169,9 +171,16 @@ impl<'a> Operation<'a> {
         self.loc.as_ref()
     }
 
+    /// `part` 的分组大小在 `sizes` 中的位置
+    fn span(&self, part: Part) -> core::ops::Range<usize> {
+        let slot = part.slot();
+        let start: usize = self.groups[..slot].iter().map(|&n| n as usize).sum();
+        start..start + self.groups[slot] as usize
+    }
+
     /// `part` 各分组的大小。
     pub fn group_sizes(&self, part: Part) -> &[u32] {
-        &self.sizes[part.slot()]
+        &self.sizes[self.span(part)]
     }
 
     /// `part` 第 `g` 组在平铺列表中的位置。
@@ -207,7 +216,7 @@ impl<'a> Operation<'a> {
         &mut self.results
     }
 
-    pub fn result_types_mut(&mut self) -> &mut Vec<Type<'a>> {
+    pub fn result_types_mut(&mut self) -> &mut SmallVec<[Type<'a>; 1]> {
         &mut self.result_types
     }
 
@@ -219,8 +228,20 @@ impl<'a> Operation<'a> {
         &mut self.regions
     }
 
-    pub fn group_sizes_mut(&mut self, part: Part) -> &mut SmallVec<[u32; 2]> {
-        &mut self.sizes[part.slot()]
+    /// 改 `part` 已有各组的大小（组数不变；要换组用 [`set_group_sizes`](Self::set_group_sizes)）
+    pub fn group_sizes_mut(&mut self, part: Part) -> &mut [u32] {
+        let r = self.span(part);
+        &mut self.sizes[r]
+    }
+
+    /// `part` 的分组整个换成 `sizes`
+    pub fn set_group_sizes(&mut self, part: Part, sizes: impl IntoIterator<Item = u32>) {
+        let r = self.span(part);
+        let tail: SmallVec<[u32; 6]> = self.sizes.drain(r.start..).skip(r.len()).collect();
+        let before = self.sizes.len();
+        self.sizes.extend(sizes);
+        self.groups[part.slot()] = u16::try_from(self.sizes.len() - before).expect("分组太多");
+        self.sizes.extend(tail);
     }
 
     pub fn props_mut(&mut self) -> &mut Option<Attribute<'a>> {

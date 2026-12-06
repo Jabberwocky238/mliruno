@@ -8,6 +8,7 @@ mod context;
 #[allow(clippy::try_from_instead_of_from_str)]
 mod data;
 mod diag;
+mod hash;
 mod op;
 mod operation;
 mod trait_names;
@@ -19,6 +20,7 @@ mod values;
 pub use context::Context;
 pub use data::{Attribute, BlockId, Dim, Extended, FloatKind, FunctionType, Id, NamedAttr, OpId, RegionId, Shaped, ShapedKind, Signedness, Str, Type, ValueId};
 pub use diag::{Diagnostic, Diagnostics, Severity};
+pub use hash::{IdHasher, IdMap, IdSet};
 pub use op::Op;
 pub use operation::{Ids, Operation, OperationState, Part};
 pub use trait_names::Traits;
