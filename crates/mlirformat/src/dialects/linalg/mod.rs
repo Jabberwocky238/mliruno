@@ -24,6 +24,8 @@ pub enum WinogradConv2DFmr {
 mod builder;
 mod named;
 
+mod unpack;
+mod pack;
 mod broadcast;
 mod transpose;
 mod batch_matmul;
@@ -74,3 +76,5 @@ pub use winograd_output_transform::WinogradOutputTransformOp;
 pub use yield_::Yield;
 pub use transpose::Transpose;
 pub use broadcast::Broadcast;
+pub use pack::PackOp;
+pub use unpack::UnPackOp;

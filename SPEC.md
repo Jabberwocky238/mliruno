@@ -296,6 +296,8 @@ pub struct AddI {
   `ctx.has_trait(op, Traits::X)` 查表。
 - **尽量不用 `custom<..>`**（用户 2026-12-06）：能用标准元素表达的一律改写；格式语言为此提供：可有可无的结果作可选组锚点、
   空白字面量 `` ` ` ``、固定类型 `#[dtype(is = ..)]`、内建 `async($token, $deps)`（gpu 的异步前缀，空格与 mlir-opt 逐字节一致）。
+  内建 `index_list($dynamic, $static)`（用户 2026-12-06 定，所有方言共用）：动态值与静态整数混排的 `[%a, 4, %b]`
+  （MLIR 的 `DynamicIndexList`），静态数组里 `i64::MIN` 处依次取动态值；读写函数 `mlirformat::{parse_index_list, print_index_list}`。
 - custom 形式与通用格式（generic）的区别**模糊掉**（用户 2026-12-06）：实现上合并，通用格式就是“没写 `format` 时的格式”；
   仍保留 `print(.., generic)` 开关，以对齐 `mlir-opt --mlir-print-op-generic`。
 - `asmfmt` / `mc` 的字符串语法由 mlirtarget（aarch64）会话起草，用户确定。

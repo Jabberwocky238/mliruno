@@ -89,6 +89,8 @@ pub enum Infer {
     Is(String),
     /// `el = x`：`x` 的元素类型（`vector<4xf32>` 得 `f32`；不是带形状的类型时为它本身）
     El(Ident),
+    /// `tensor = x`：`x` 是张量类型时结果就是它，否则没有结果（目标风格 op 的结果）
+    Tensor(Ident),
 }
 
 /// 字段的角色
@@ -101,7 +103,7 @@ pub enum Role {
     /// 只在 custom 形式里出现的类型变量（operand 的类型）；`TryFrom` 得到的是默认值
     TypeVar,
     /// 属性 / property
-    Prop { name: String, dialect: Option<String>, default: Option<String>, int: Option<String>, symbol: bool },
+    Prop { name: String, dialect: Option<String>, default: Option<String>, int: Option<String>, symbol: bool, dense: Option<String> },
     Region,
     Successor,
 }
@@ -155,13 +157,13 @@ pub fn spec(f: &Field) -> TokenStream {
 
 /// 同 [`spec`]，`bare`：格式里它后面紧跟 `:`
 pub fn spec_with(f: &Field, bare: bool) -> TokenStream {
-    let Role::Prop { name, dialect, default, int, symbol } = &f.role else { return quote!() };
+    let Role::Prop { name, dialect, default, int, symbol, dense } = &f.role else { return quote!() };
     let opt = |s: &Option<String>| match s {
         Some(s) => quote!(::core::option::Option::Some(#s)),
         None => quote!(::core::option::Option::None),
     };
-    let (d, df, i) = (opt(dialect), opt(default), opt(int));
-    quote!(::mlirformat::PropSpec { name: #name, dialect: #d, default: #df, int: #i, symbol: #symbol, bare: #bare })
+    let (d, df, i, de) = (opt(dialect), opt(default), opt(int), opt(dense));
+    quote!(::mlirformat::PropSpec { name: #name, dialect: #d, default: #df, int: #i, symbol: #symbol, bare: #bare, dense: #de })
 }
 
 fn last_segment(ty: &Type) -> Option<String> {
@@ -214,7 +216,7 @@ fn field_of(f: &syn::Field, results: &[Ident], fixed: &mut Vec<(Ident, Infer)>) 
     let mut role = None;
     for a in &f.attrs {
         let Some(marker) = MARKERS.into_iter().find(|m| a.path().is_ident(m)) else { continue };
-        let (mut var, mut infer, mut pname, mut dialect, mut default, mut int, mut symbol) = (None, None, None, None, None, None, false);
+        let (mut var, mut infer, mut pname, mut dialect, mut default, mut int, mut symbol, mut dense) = (None, None, None, None, None, None, false, None);
         if !matches!(a.meta, Meta::Path(_)) {
             a.parse_nested_meta(|m| {
                 let key = m.path.get_ident().map(Ident::to_string).unwrap_or_default();
@@ -227,12 +229,13 @@ fn field_of(f: &syn::Field, results: &[Ident], fixed: &mut Vec<(Ident, Infer)>) 
                         let t = if v.peek(LitStr) { v.parse::<LitStr>()?.value() } else { v.parse::<Ident>()?.to_string() };
                         infer = Some(Infer::Is(t));
                     }
-                    ("dtype", "i1" | "eq" | "of" | "el") => {
+                    ("dtype", "i1" | "eq" | "of" | "el" | "tensor") => {
                         let x: Ident = m.value()?.parse()?;
                         infer = Some(match key.as_str() {
                             "i1" => Infer::I1(x),
                             "eq" => Infer::Eq(x),
                             "el" => Infer::El(x),
+                            "tensor" => Infer::Tensor(x),
                             _ => Infer::Of(x),
                         });
                     }
@@ -240,6 +243,9 @@ fn field_of(f: &syn::Field, results: &[Ident], fixed: &mut Vec<(Ident, Infer)>) 
                     ("attr", "default") => default = Some(value(&m)?),
                     ("attr", "int") => int = Some(value(&m)?),
                     ("attr", "symbol") => symbol = true,
+                    ("attr", "dense") => dense = Some(value(&m)?),
+                    // 字段已是 `Option`
+                    ("attr", "optional") => {}
                     _ => return Err(m.error(format!("`#[{marker}(..)]` 不支持 `{key}`"))),
                 }
                 Ok(())
@@ -251,7 +257,7 @@ fn field_of(f: &syn::Field, results: &[Ident], fixed: &mut Vec<(Ident, Infer)>) 
         let r = match marker {
             "slot" => Role::Operand { var: var.ok_or_else(|| Error::new_spanned(a, "`#[slot(T)]` 需要类型变量"))? },
             "dtype" => Role::Result { infer },
-            "attr" => Role::Prop { name: name.clone(), dialect, default, int, symbol },
+            "attr" => Role::Prop { name: name.clone(), dialect, default: if dense.is_some() { None } else { default }, int, symbol, dense },
             "region" => Role::Region,
             _ => Role::Successor,
         };
@@ -268,7 +274,7 @@ fn field_of(f: &syn::Field, results: &[Ident], fixed: &mut Vec<(Ident, Infer)>) 
             }
             Role::TypeVar
         }
-        Some(Role::Prop { dialect, default, int, symbol, .. }) => Role::Prop { name: name.clone(), dialect, default, int, symbol },
+        Some(Role::Prop { dialect, default, int, symbol, dense, .. }) => Role::Prop { name: name.clone(), dialect, default, int, symbol, dense },
         Some(r) => r,
         None => match last_segment(inner).as_deref() {
             Some("Type") if results.contains(&ident) => Role::Result { infer: None },
@@ -276,7 +282,7 @@ fn field_of(f: &syn::Field, results: &[Ident], fixed: &mut Vec<(Ident, Infer)>) 
             Some("RegionId") => Role::Region,
             Some("BlockId") => Role::Successor,
             Some("ValueId") => return Err(Error::new_spanned(&ident, "operand 需要 #[slot(T)] 标出类型变量")),
-            _ => Role::Prop { name: name.clone(), dialect: None, default: None, int: None, symbol: false },
+            _ => Role::Prop { name: name.clone(), dialect: None, default: None, int: None, symbol: false, dense: None },
         },
     };
     let role = match role {

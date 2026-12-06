@@ -27,6 +27,8 @@ pub struct PropSpec {
     pub symbol: bool,
     /// 格式里它后面紧跟 `:`：读时不读属性自带的 `: type`（那个 `:` 属于格式）
     pub bare: bool,
+    /// 整数数组属性（`dense = "i64"`）：custom 形式写 `[1, 0]`，通用格式是 `array<i64: 1, 0>`
+    pub dense: Option<&'static str>,
 }
 
 impl PropSpec {
@@ -82,6 +84,18 @@ pub trait PropValue: Sized {
     fn ahead(p: &mut Cursor<'_, '_>, spec: &PropSpec) -> bool;
 }
 
+/// 整数数组 `[1, -2]` 读成 `array<iN: 1, -2>`（`el` 为 `i64` 等）
+fn parse_dense(p: &mut Cursor<'_, '_>, el: &str) -> Result<Attribute<'static>, ParseError> {
+    let width: u32 = el.strip_prefix('i').and_then(|w| w.parse().ok()).unwrap_or(64);
+    p.expect("[")?;
+    let values = p.list("]", |p| {
+        let neg = p.eat("-");
+        let n: u64 = p.number()?;
+        Ok(Str::from(if neg { format!("-{n}") } else { format!("{n}") }))
+    })?;
+    Ok(Attribute::DenseArray { ty: Type::Integer { signedness: Signedness::Signless, width }, values: values.into() })
+}
+
 /// 方言属性在 custom 形式里只写 `<..>` 的部分；完整写法 `#ns<..>` 也接受。
 /// 方言枚举属性（`ns = "gpu<all_reduce_op"`，即 `#gpu<all_reduce_op add>`）只写取值的关键字（`add`）。
 fn parse_dialect_attr(p: &mut Cursor<'_, '_>, ns: &str) -> Result<Attribute<'static>, ParseError> {
@@ -124,6 +138,9 @@ impl PropValue for Attribute<'static> {
     }
 
     fn parse(p: &mut Cursor<'_, '_>, spec: &PropSpec) -> Result<Self, ParseError> {
+        if let Some(el) = spec.dense {
+            return parse_dense(p, el);
+        }
         if spec.symbol {
             p.ws();
             let name = symbol_name(p.symbol()?);
@@ -143,6 +160,11 @@ impl PropValue for Attribute<'static> {
     }
 
     fn print(&self, spec: &PropSpec) -> String {
+        if spec.dense.is_some()
+            && let Attribute::DenseArray { values, .. } = self
+        {
+            return format!("[{}]", values.iter().map(|v| String::from(&**v)).collect::<Vec<_>>().join(", "));
+        }
         if spec.symbol
             && let Attribute::Str { lit, .. } = self
         {
@@ -165,6 +187,9 @@ impl PropValue for Attribute<'static> {
 
     fn ahead(p: &mut Cursor<'_, '_>, spec: &PropSpec) -> bool {
         p.ws();
+        if spec.dense.is_some() {
+            return p.peek() == Some(b'[');
+        }
         match spec.dialect {
             Some(ns) if ns.contains('<') => p.peek().is_some_and(|c| c.is_ascii_alphabetic() || c == b'#'),
             Some(_) => matches!(p.peek(), Some(b'<' | b'#')),
@@ -573,4 +598,43 @@ pub fn element_type(t: &Type<'_>) -> Type<'static> {
         Type::Shaped(s) => (*s.elem).clone().into_static(),
         t => t.clone().into_static(),
     }
+}
+
+/// 目标风格 op 的结果：`t` 是张量类型时就是它，否则没有
+pub fn tensor_result(t: &Type<'_>) -> Option<Type<'static>> {
+    matches!(t, Type::Shaped(s) if s.kind == mlircontext::ShapedKind::Tensor).then(|| t.clone().into_static())
+}
+
+/// MLIR 的 `ShapedType::kDynamic`：静态数组里表示“这一项是动态值”
+const DYNAMIC: i64 = i64::MIN;
+
+/// `index_list`：`[%a, 4, %b]` 读成动态值与静态数组（动态处为 `i64::MIN`）；动态值的类型由格式的类型变量给出
+pub fn parse_index_list<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut crate::SsaCfg<'a>) -> Result<(Vec<mlircontext::ValueId>, Attribute<'static>), ParseError> {
+    let mut dynamic = Vec::new();
+    p.expect("[")?;
+    let values = p.list("]", |p| {
+        p.ws();
+        if p.peek() == Some(b'%') {
+            dynamic.push(p.value(ssa)?);
+            return Ok(Str::from(format!("{DYNAMIC}")));
+        }
+        let neg = p.eat("-");
+        let n: u64 = p.number()?;
+        Ok(Str::from(if neg { format!("-{n}") } else { format!("{n}") }))
+    })?;
+    Ok((dynamic, Attribute::DenseArray { ty: Type::Integer { signedness: Signedness::Signless, width: 64 }, values: values.into() }))
+}
+
+/// `index_list` 的打印：静态数组的 `i64::MIN` 处依次写动态值
+pub fn print_index_list(p: &crate::Printer<'_>, dynamic: &[mlircontext::ValueId], statics: &Attribute<'_>) -> String {
+    let Attribute::DenseArray { values, .. } = statics else { return String::from("[]") };
+    let mut d = dynamic.iter();
+    let parts: Vec<String> = values
+        .iter()
+        .map(|v| match v.trim().parse::<i64>() {
+            Ok(DYNAMIC) => d.next().map_or_else(|| String::from("?"), |x| p.value(*x)),
+            _ => String::from(&**v),
+        })
+        .collect();
+    format!("[{}]", parts.join(", "))
 }

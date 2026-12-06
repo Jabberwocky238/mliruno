@@ -32,6 +32,9 @@ pub enum Elem {
     Custom { name: String, args: Vec<Elem> },
     /// `oilist(a | b | ..)`：几个子句，次序任意、各至多一次
     OiList(Vec<Elem>),
+    /// `index_list($dynamic, $static)`：动态值与静态整数混排的列表 `[%a, 4, %b]`（MLIR 的 `DynamicIndexList`），
+    /// 静态数组里的 `i64::MIN` 处依次取动态值；所有方言共用
+    IndexList(String, String),
     /// `async($token, $deps)`：gpu 的异步前缀 `async [%d0, ..]`（令牌结果存在时写 `async`，有依赖时写 `[..]`），
     /// 空格与 mlir-opt 一致（两者都没有时什么都不写，前面的空格照样补）
     Async(String, String),
@@ -96,6 +99,12 @@ fn list(mut rest: &str) -> Result<(Vec<Elem>, &str), String> {
             _ if rest.starts_with("attr-dict-with-keyword") => (Elem::AttrDict(true), &rest["attr-dict-with-keyword".len()..]),
             _ if rest.starts_with("attr-dict") => (Elem::AttrDict(false), &rest["attr-dict".len()..]),
             _ if rest.starts_with("prop-dict") => (Elem::PropDict, &rest["prop-dict".len()..]),
+            _ if rest.starts_with("index_list(") => {
+                let (d, tail) = var(&rest["index_list(".len()..])?;
+                let tail = close(tail, ',')?;
+                let (st, tail) = var(tail)?;
+                (Elem::IndexList(d, st), close(tail, ')')?)
+            }
             _ if rest.starts_with("async(") => {
                 let (tok, tail) = var(&rest["async(".len()..])?;
                 let tail = close(tail, ',')?;
@@ -263,7 +272,7 @@ fn collect(elems: &[Elem], out: &mut Vec<String>) {
     for e in elems {
         match e {
             Elem::Var(n) | Elem::QVar(n) => out.push(n.clone()),
-            Elem::Async(a, b) => out.extend([a.clone(), b.clone()]),
+            Elem::Async(a, b) | Elem::IndexList(a, b) => out.extend([a.clone(), b.clone()]),
             Elem::Group { elems, .. } | Elem::Custom { args: elems, .. } | Elem::OiList(elems) => collect(elems, out),
             Elem::Either { then, other, .. } => {
                 collect(then, out);
@@ -479,6 +488,14 @@ impl Gen<'_> {
                 let b = self.parse_elems(other, next)?;
                 quote! {
                     if #ahead { #a } else { #b }
+                }
+            }
+            Elem::IndexList(d, st) => {
+                let (d, st) = (&self.field(d)?.ident, &self.field(st)?.ident);
+                quote! {
+                    let (__d, __s) = ::mlirformat::parse_index_list(p, ssa)?;
+                    __op.#d = __d;
+                    __op.#st = __s;
                 }
             }
             Elem::Async(tok, deps) => {
@@ -768,6 +785,7 @@ impl Gen<'_> {
             Infer::Of(x) => one(quote!(::mlirformat::attr_type(&__op.#x).unwrap_or_default())),
             Infer::Is(t) => one(quote!(::mlirformat::fixed_type(#t))),
             Infer::El(x) => one(quote!(::mlirformat::element_type(&__op.#x))),
+            Infer::Tensor(x) => quote!(__op.#id = ::mlirformat::tensor_result(&__op.#x).into_iter().collect();),
         }
     }
 
@@ -890,7 +908,8 @@ impl Gen<'_> {
                         }
                     })
                     .collect();
-                let call = if *kw { quote!(p.attributes(&__all, &[])) } else { quote!(p.attr_dict(&__all, &[])) };
+                // 分组大小永远不在 attr-dict 里打印（MLIR 同）
+                let call = if *kw { quote!(p.attributes(&__all, &["operandSegmentSizes", "resultSegmentSizes"])) } else { quote!(p.attr_dict(&__all, &["operandSegmentSizes", "resultSegmentSizes"])) };
                 quote! {
                     let mut __all: ::std::vec::Vec<::mlircontext::NamedAttr<'static>> = self.attrs.clone();
                     #(#extra)*
@@ -914,6 +933,14 @@ impl Gen<'_> {
                 let b = self.print_elems(other, &mut st2)?;
                 quote! {
                     if #cond { #a } else { #b }
+                }
+            }
+            Elem::IndexList(d, s_) => {
+                let lead = Self::lead(st);
+                let (d, s_) = (&self.field(d)?.ident, &self.field(s_)?.ident);
+                quote! {
+                    #lead
+                    out.push_str(&::mlirformat::print_index_list(p, &self.#d, &self.#s_));
                 }
             }
             Elem::Async(tok, deps) => {
