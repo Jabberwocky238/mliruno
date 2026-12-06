@@ -10,6 +10,7 @@
 use mlircontext::{Context, IdMap, OpId, RegionId, Traits, ValueId};
 use mlirformat::{Exec, SsaCfg};
 
+use super::dominance::Dominators;
 use crate::{EffectKind, EffectsTable, Pass, PassCx, PassError};
 
 /// 公共子表达式消除
@@ -110,7 +111,7 @@ impl Walk<'_> {
             .iter()
             .map(|&b| ssa.last_op(b).map_or_else(Vec::new, |o| ssa.successors(o).iter().filter_map(|&s| index(s)).collect()))
             .collect();
-        let dominator = immediate_dominators(&succs);
+        let dominator = Dominators::new(&succs).idom;
         let mut children = vec![Vec::new(); blocks.len()];
         for (i, d) in dominator.iter().enumerate() {
             if let Some(d) = *d
@@ -205,68 +206,6 @@ impl Walk<'_> {
 fn same(ssa: &SsaCfg<'_>, a: OpId, b: OpId) -> bool {
     let (x, y) = (ssa.op(a), ssa.op(b));
     x.attrs() == y.attrs() && x.props() == y.props() && x.result_types() == y.result_types()
-}
-
-/// 各节点的直接支配者（节点 0 为入口，指向自己；不可达的为 `None`）。Cooper–Harvey–Kennedy 迭代算法
-fn immediate_dominators(succs: &[Vec<usize>]) -> Vec<Option<usize>> {
-    let n = succs.len();
-    // 逆后序
-    let mut order = Vec::with_capacity(n);
-    let mut seen = vec![false; n];
-    let mut stack = vec![(0usize, 0usize)];
-    seen[0] = true;
-    while let Some((v, i)) = stack.pop() {
-        if let Some(&s) = succs[v].get(i) {
-            stack.push((v, i + 1));
-            if !seen[s] {
-                seen[s] = true;
-                stack.push((s, 0));
-            }
-        } else {
-            order.push(v);
-        }
-    }
-    order.reverse();
-    let mut rpo = vec![usize::MAX; n];
-    for (i, &v) in order.iter().enumerate() {
-        rpo[v] = i;
-    }
-    let mut preds = vec![Vec::new(); n];
-    for (v, ss) in succs.iter().enumerate() {
-        for &s in ss {
-            preds[s].push(v);
-        }
-    }
-    let mut idom: Vec<Option<usize>> = vec![None; n];
-    idom[0] = Some(0);
-    let intersect = |idom: &[Option<usize>], mut a: usize, mut b: usize| {
-        while a != b {
-            while rpo[a] > rpo[b] {
-                a = idom[a].expect("processed");
-            }
-            while rpo[b] > rpo[a] {
-                b = idom[b].expect("processed");
-            }
-        }
-        a
-    };
-    let mut changed = true;
-    while changed {
-        changed = false;
-        for &v in order.iter().skip(1) {
-            let mut new = None;
-            for &p in &preds[v] {
-                if idom[p].is_some() {
-                    new = Some(new.map_or(p, |q| intersect(&idom, p, q)));
-                }
-            }
-            if new != idom[v] {
-                idom[v] = new;
-                changed = true;
-            }
-        }
-    }
-    idom
 }
 
 #[cfg(test)]
@@ -369,9 +308,9 @@ func.func @f() -> i32 {
     #[test]
     fn dominators() {
         let succs = vec![vec![1, 2], vec![3], vec![3], vec![], vec![3]];
-        assert_eq!(immediate_dominators(&succs), vec![Some(0), Some(0), Some(0), Some(0), None]);
+        assert_eq!(Dominators::new(&succs).idom, vec![Some(0), Some(0), Some(0), Some(0), None]);
         // 循环：0 → 1 → 2 → 1，2 → 3
         let succs = vec![vec![1], vec![2], vec![1, 3], vec![]];
-        assert_eq!(immediate_dominators(&succs), vec![Some(0), Some(0), Some(1), Some(2)]);
+        assert_eq!(Dominators::new(&succs).idom, vec![Some(0), Some(0), Some(1), Some(2)]);
     }
 }

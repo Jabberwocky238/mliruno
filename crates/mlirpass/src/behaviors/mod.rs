@@ -8,6 +8,7 @@
 mod branch;
 mod effects;
 mod fold;
+mod promote;
 mod region_branch;
 mod rewrite;
 
@@ -15,6 +16,7 @@ pub use branch::{Branch, BranchTable};
 pub use effects::{Effect, EffectKind, Effects, EffectsTable};
 pub use region_branch::{BranchCx, Point, RegionBranch, RegionBranchTable, RegionTerminator, Successor};
 pub use fold::{Fold, FoldOutcome, FoldTable, Folded, Materialize};
+pub use promote::{Access, Allocation, PromoteTable, SlotAccess};
 pub(crate) use rewrite::Change;
 pub use rewrite::{Rewriter, Rule, RuleTable};
 

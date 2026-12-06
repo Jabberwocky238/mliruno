@@ -14,7 +14,7 @@ use clap::{ArgMatches, CommandFactory, FromArgMatches, Parser};
 use mliruno::context::Context;
 use mliruno::format::{dialect, Dialects, Exec};
 use mliruno::moremath::{ThreadMulti, ThreadSingle};
-use mliruno::pass::{Canonicalize, CommonSubexpressionElimination, DeadCodeElimination, Pass, PassCx, PassManager, RegionSimplify};
+use mliruno::pass::{Canonicalize, CommonSubexpressionElimination, DeadCodeElimination, Mem2Reg, Pass, PassCx, PassManager, RegionSimplify};
 
 const SPLIT_MARKER: &str = "// -----";
 
@@ -39,6 +39,9 @@ struct Cli {
     /// 死代码消除
     #[arg(long, value_name = "选项", num_args = 0..=1, require_equals = true, default_missing_value = "", action = clap::ArgAction::Append)]
     dce: Vec<String>,
+    /// 内存槽提升为 SSA 值
+    #[arg(long, value_name = "选项", num_args = 0..=1, require_equals = true, default_missing_value = "", action = clap::ArgAction::Append)]
+    mem2reg: Vec<String>,
     /// 用通用格式打印
     #[arg(long = "mlir-print-op-generic")]
     generic: bool,
@@ -54,7 +57,7 @@ struct Cli {
 }
 
 /// 可以单独作为选项给出的 pass（也是 clap 的参数名）
-const PASSES: [&str; 3] = ["canonicalize", "cse", "dce"];
+const PASSES: [&str; 4] = ["canonicalize", "cse", "dce", "mem2reg"];
 
 /// 整理好的选项
 struct Options {
@@ -115,6 +118,7 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
         }
         "cse" => no_opts(&kv).map(|()| Box::new(CommonSubexpressionElimination::new()) as Box<dyn Pass>),
         "dce" => no_opts(&kv).map(|()| Box::new(DeadCodeElimination::new()) as Box<dyn Pass>),
+        "mem2reg" => no_opts(&kv).map(|()| Box::new(Mem2Reg::new()) as Box<dyn Pass>),
         _ => Err(format!("未知 pass {name}")),
     }
 }
