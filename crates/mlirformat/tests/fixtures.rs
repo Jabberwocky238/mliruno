@@ -584,6 +584,7 @@ fn registered() -> (Dialects, Vec<&'static str>) {
     to.register_op::<tosa::YieldOp>();
     let mut tr = transform::TransformDialect::default();
     tr.register_op::<transform::NamedSequenceOp>();
+    tr.register_op::<transform::TuneAlternativesOp>();
     tr.register_op::<transform::GeneralizeOp>();
     tr.register_op::<transform::ScalarizeOp>();
     tr.register_op::<transform::SpecializeOp>();

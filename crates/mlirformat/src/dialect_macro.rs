@@ -44,6 +44,9 @@ macro_rules! dialect {
     (Linalg) => {
         $crate::dialects::linalg::LinalgDialect::all()
     };
+    (Llvm) => {
+        $crate::dialects::llvm::LlvmDialect::all()
+    };
     (Math) => {
         $crate::dialects::math::MathDialect::all()
     };
@@ -61,6 +64,9 @@ macro_rules! dialect {
     };
     (Tosa) => {
         $crate::dialects::tosa::TosaDialect::all()
+    };
+    (Transform) => {
+        $crate::dialects::transform::TransformDialect::all()
     };
     (Ub) => {
         $crate::dialects::ub::UbDialect::all()
@@ -103,6 +109,8 @@ mod tests {
         assert_eq!(dialect!(Tosa).ops().len(), 102);
         assert_eq!(dialect!(Ub).ops().len(), 2);
         assert_eq!(dialect!(Vector).ops().len(), 39);
+        assert_eq!(dialect!(Llvm).ops().len(), 270);
+        assert_eq!(dialect!(Transform).ops().len(), 233);
         assert!(!dialect!(Aarch64).ops().is_empty());
         assert!(!dialect!(Riscv).ops().is_empty());
         assert!(!dialect!(X86).ops().is_empty());

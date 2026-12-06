@@ -12,7 +12,7 @@ pub struct InterchangeOp {
     #[slot(target_ty)]
     pub target: ValueId,
     #[attr(dense = "i64")]
-    pub iterator_interchange: Attribute<'static>,
+    pub iterator_interchange: Option<Attribute<'static>>,
     pub target_ty: Type<'static>,
     pub transformed: Type<'static>,
 }
@@ -27,8 +27,6 @@ impl<'a> IRParse<'a> for InterchangeOp {
             p.expect("=")?;
             let a = syntax::read_ints(p, 64)?;
             f.attr("iterator_interchange", a);
-        } else {
-            f.attr("iterator_interchange", syntax::dense_i64(&[]));
         }
         f.read_dict(p)?;
         p.expect(":")?;
@@ -43,7 +41,10 @@ impl IRPrint for InterchangeOp {
     #[allow(unused_variables)]
     fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
         let s = self.state();
-        let ic = if syntax::ints(Some(&self.iterator_interchange)).is_empty() { String::new() } else { format!(" iterator_interchange = {}", syntax::show_ints(&self.iterator_interchange)) };
+        let ic = match &self.iterator_interchange {
+            Some(a) if !syntax::ints(Some(a)).is_empty() => format!(" iterator_interchange = {}", syntax::show_ints(a)),
+            _ => String::new(),
+        };
         let d = syntax::dict(p, &s, &["iterator_interchange"], &[], false);
         format!(" {}{ic}{d} : {}", p.value(self.target), syntax::show_semi(ssa.value_type(self.target), core::slice::from_ref(&self.transformed)))
     }

@@ -10,6 +10,8 @@
 
 mod scf;
 
+pub(crate) use self::scf::{Bound, trip_count};
+
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::string::String;

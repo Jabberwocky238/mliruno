@@ -559,7 +559,8 @@ impl<'p> Printer<'p> {
             Some((e, body)) => {
                 let name = o.name();
                 let short = match name.split_once('.') {
-                    Some((d, rest)) if !self.ns.is_empty() && d == self.ns => rest,
+                    // 同 MLIR 的 `OpState::printOpName`：只省掉一级（`transform.structured.match` 照写全名）
+                    Some((d, rest)) if !self.ns.is_empty() && d == self.ns && !rest.contains('.') => rest,
                     Some(("builtin", rest)) if e.name() == "module" => rest,
                     _ => name,
                 };

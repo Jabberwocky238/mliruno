@@ -2,6 +2,7 @@ use super::*;
 
 #[mlir::op(
     "transform.alternatives",
+    terminator = "transform.yield",
     format = "($scope^ `:` type($scope))? (`->` type($results)^)? attr-dict-with-keyword regions",
     results(results),
     traits(IsIsolatedFromAbove, PossibleTopLevelTransformOpTrait, SingleBlock)

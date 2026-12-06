@@ -5,6 +5,7 @@ use super::super::syntax;
 /// MLIR 的格式：`custom<SequenceOpOperands>($root, type($root), $extra_bindings, type($extra_bindings)) (`->` type($results)^)? `failures` `(` $failure_propagation_mode `)` attr-dict-with-keyword regions`
 #[mlir::op(
     "transform.sequence",
+    default_dialect = "transform",
     results(results),
     traits(AttrSizedOperandSegments, PossibleTopLevelTransformOpTrait, SingleBlock)
 )]
@@ -66,6 +67,7 @@ impl<'a> IRParse<'a> for SequenceOp {
         let a = p.opt_attributes()?;
         f.attrs(a);
         let r = p.region(ctx, ssa)?;
+        p.close_region(ssa, r, "transform.yield");
         f.region(r);
         f.opt_operand(root);
         f.operands(&extras);
@@ -94,7 +96,7 @@ impl IRPrint for SequenceOp {
         out.push_str(&format!(" failures({})", crate::Cases::word(self.failure_propagation_mode)));
         out.push_str(&syntax::dict(p, &s, &["failure_propagation_mode"], &[], true));
         out.push(' ');
-        out.push_str(&p.region(ctx, ssa, self.body, true));
+        out.push_str(&p.region_eliding(ctx, ssa, self.body, true, "transform.yield"));
         out
     }
 }

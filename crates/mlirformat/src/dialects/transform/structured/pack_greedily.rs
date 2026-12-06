@@ -13,11 +13,11 @@ pub struct PackGreedilyOp {
     pub target: ValueId,
     #[slot(matmul_packed_sizes_ty)]
     pub matmul_packed_sizes: Vec<ValueId>,
-    #[attr(dense = "i64")]
+    #[attr(dense = "i64", default = "array<i64>")]
     pub static_matmul_packed_sizes: Attribute<'static>,
-    #[attr(dense = "i64")]
+    #[attr(dense = "i64", default = "array<i64>")]
     pub matmul_padded_sizes_next_multiple_of: Attribute<'static>,
-    #[attr(dense = "i64")]
+    #[attr(dense = "i64", default = "array<i64>")]
     pub matmul_inner_dims_order: Attribute<'static>,
     pub target_ty: Type<'static>,
     pub matmul_packed_sizes_ty: Vec<Type<'static>>,

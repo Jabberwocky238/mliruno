@@ -443,6 +443,26 @@ fn is_bool(ty: &syn::Type) -> bool {
 }
 
 impl Gen<'_> {
+    /// 刚读完、放在 `list` 末尾的 region：有隐式终结符时补上
+    fn close_last(&self, list: TokenStream) -> TokenStream {
+        match &self.s.terminator {
+            Some(t) => quote! {
+                if let ::core::option::Option::Some(&__r) = #list.last() {
+                    p.close_region(ssa, __r, #t);
+                }
+            },
+            None => quote!(),
+        }
+    }
+
+    /// 写一个 region（入口块参数照写）；有隐式终结符时省掉不带 operand 的终结符
+    fn show_region(&self, r: TokenStream) -> TokenStream {
+        match &self.s.terminator {
+            Some(t) => quote!(p.region_eliding(ctx, ssa, #r, true, #t)),
+            None => quote!(p.region(ctx, ssa, #r, true)),
+        }
+    }
+
     fn field(&self, n: &str) -> syn::Result<&Field> {
         self.s.field(n).ok_or_else(|| (self.err)(format!("`${n}` 不是字段")))
     }
@@ -501,6 +521,7 @@ impl Gen<'_> {
                         },
                     }
                 });
+                let close_last = self.close_last(quote!(__rs));
                 quote! {
                     let mut __rs = ::std::vec::Vec::new();
                     loop {
@@ -509,6 +530,7 @@ impl Gen<'_> {
                             break;
                         }
                         __rs.push(p.region(ctx, ssa)?);
+                        #close_last
                         if !p.eat(",") {
                             break;
                         }
@@ -693,6 +715,10 @@ impl Gen<'_> {
                 let (ty, sp) = (&f.ty, spec_with(f, bare));
                 quote!(__op.#id = <#ty as ::mlirformat::PropValue>::parse(p, &#sp)?;)
             }
+            (Role::Region, Arity::One) if let Some(t) = &self.s.terminator => quote! {
+                __op.#id = p.region(ctx, ssa)?;
+                p.close_region(ssa, __op.#id, #t);
+            },
             (Role::Region, Arity::One) if self.s.single_block => quote! {
                 __op.#id = p.region(ctx, ssa)?;
                 if ssa.blocks(__op.#id).is_empty() {
@@ -700,18 +726,22 @@ impl Gen<'_> {
                 }
             },
             (Role::Region, Arity::One) => quote!(__op.#id = p.region(ctx, ssa)?;),
-            (Role::Region, _) => quote! {
-                loop {
-                    p.ws();
-                    if p.peek() != ::core::option::Option::Some(b'{') {
-                        break;
-                    }
-                    __op.#id.push(p.region(ctx, ssa)?);
-                    if !p.eat(",") {
-                        break;
+            (Role::Region, _) => {
+                let close_last = self.close_last(quote!(__op.#id));
+                quote! {
+                    loop {
+                        p.ws();
+                        if p.peek() != ::core::option::Option::Some(b'{') {
+                            break;
+                        }
+                        __op.#id.push(p.region(ctx, ssa)?);
+                        #close_last
+                        if !p.eat(",") {
+                            break;
+                        }
                     }
                 }
-            },
+            }
             (Role::Successor, Arity::One) => quote!(__op.#id = p.successor(ssa)?;),
             (Role::Successor, _) => quote! {
                 loop {
@@ -1107,13 +1137,14 @@ impl Gen<'_> {
                         _ => quote!(__rs.extend(self.#id.iter().copied());),
                     })
                 }).collect::<syn::Result<Vec<_>>>()?;
+                let show = self.show_region(quote!(*r));
                 quote! {
                     #lead
                     let mut __rs: ::std::vec::Vec<::mlircontext::RegionId> = ::std::vec::Vec::new();
                     #(#pushes)*
                     for (k, r) in __rs.iter().enumerate() {
                         if k > 0 { out.push_str(", "); }
-                        out.push_str(&p.region(ctx, ssa, *r, true));
+                        out.push_str(&#show);
                     }
                 }
             }
@@ -1252,13 +1283,19 @@ impl Gen<'_> {
                 let (ty, sp) = (&f.ty, spec(f));
                 quote!(out.push_str(&<#ty as ::mlirformat::PropValue>::print(&self.#id, &#sp));)
             }
-            (Role::Region, Arity::One) => quote!(out.push_str(&p.region(ctx, ssa, self.#id, true));),
-            (Role::Region, _) => quote! {
-                for (k, r) in self.#id.iter().enumerate() {
-                    if k > 0 { out.push_str(", "); }
-                    out.push_str(&p.region(ctx, ssa, *r, true));
+            (Role::Region, Arity::One) => {
+                let show = self.show_region(quote!(self.#id));
+                quote!(out.push_str(&#show);)
+            }
+            (Role::Region, _) => {
+                let show = self.show_region(quote!(*r));
+                quote! {
+                    for (k, r) in self.#id.iter().enumerate() {
+                        if k > 0 { out.push_str(", "); }
+                        out.push_str(&#show);
+                    }
                 }
-            },
+            }
             (Role::Successor, Arity::One) => quote!(out.push_str(&p.label(self.#id));),
             (Role::Successor, _) => quote! {
                 for (k, b) in self.#id.iter().enumerate() {

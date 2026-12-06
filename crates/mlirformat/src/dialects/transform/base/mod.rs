@@ -44,6 +44,7 @@ mod select;
 mod sequence;
 mod smt_constrain_params;
 mod split_handle;
+mod tune_alternatives;
 mod tune_knob;
 mod verify;
 mod with_pdl_patterns;

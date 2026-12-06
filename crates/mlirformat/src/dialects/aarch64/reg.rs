@@ -11,7 +11,7 @@ use alloc::vec;
 
 use mlircontext::{Attribute, Extended, Str, Type, TypeTrait};
 
-use crate::{McBits, Reg};
+use crate::{Cursor, McBits, ParseError, PropSpec, PropValue, Reg};
 
 /// 零寄存器的单元（读到时作为常量 0 的 live-in）
 pub(super) const ZR_UNIT: u32 = 32;
@@ -681,6 +681,58 @@ impl Reg for Fpr {
     }
 }
 
+/// 标量浮点寄存器：只有 `h` / `s` / `d` 三种宽度（标量浮点运算的操作数）；其余同 [`Fpr`]。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FloatReg {
+    pub size: FpSize,
+    /// 物理编号 0..=31；`None`：虚拟寄存器
+    pub num: Option<u8>,
+}
+
+impl FloatReg {
+    fn fpr(self) -> Fpr {
+        Fpr { size: self.size, num: self.num }
+    }
+
+    fn of(r: Fpr) -> Option<Self> {
+        r.size.ftype().map(|_| Self { size: r.size, num: r.num })
+    }
+}
+
+impl Reg for FloatReg {
+    fn from_type(t: &Type<'_>) -> Result<Self, ()> {
+        Fpr::try_from(t).ok().and_then(Self::of).ok_or(())
+    }
+
+    fn to_type(self) -> Type<'static> {
+        self.fpr().into()
+    }
+
+    fn asm_name(&self) -> Option<String> {
+        self.fpr().asm_name()
+    }
+
+    fn from_asm(s: &str) -> Option<Self> {
+        Fpr::from_asm(s).and_then(Self::of)
+    }
+
+    fn num(&self) -> Option<u32> {
+        self.num.map(u32::from)
+    }
+
+    fn with_num(self, n: u32) -> Option<Self> {
+        (n <= 31).then_some(Self { num: Some(n as u8), ..self })
+    }
+
+    fn unit(&self) -> u32 {
+        self.fpr().unit()
+    }
+
+    fn def_unit(&self) -> Option<u32> {
+        Some(self.fpr().unit())
+    }
+}
+
 /// 标量浮点指令的 ftype 字段（`s` 00，`d` 01，`h` 11）
 impl McBits for FpSize {
     const SIGNED: bool = false;
@@ -691,6 +743,38 @@ impl McBits for FpSize {
 
     fn from_bits(v: i64) -> Self {
         Self::from_ftype(v as u32).unwrap_or(Self::B)
+    }
+}
+
+/// IR 里写位数（`[size = 64]`）
+impl PropValue for FpSize {
+    fn from_attr(a: Option<&Attribute<'_>>, spec: &PropSpec) -> Result<Self, ()> {
+        u32::from_attr(a, spec).and_then(|b| Self::from_bits(b).ok_or(()))
+    }
+
+    fn to_attr(&self, spec: &PropSpec) -> Option<Attribute<'static>> {
+        self.bits().to_attr(spec)
+    }
+
+    fn parse(p: &mut Cursor<'_, '_>, spec: &PropSpec) -> Result<Self, ParseError> {
+        let b = u32::parse(p, spec)?;
+        Self::from_bits(b).map_or_else(|| p.err(format!("{b} 不是浮点宽度")), Ok)
+    }
+
+    fn print(&self, spec: &PropSpec) -> String {
+        self.bits().print(spec)
+    }
+
+    fn present(&self, _: &PropSpec) -> bool {
+        true
+    }
+
+    fn absent(_: &PropSpec) -> Self {
+        Self::S
+    }
+
+    fn ahead(p: &mut Cursor<'_, '_>, spec: &PropSpec) -> bool {
+        u32::ahead(p, spec)
     }
 }
 

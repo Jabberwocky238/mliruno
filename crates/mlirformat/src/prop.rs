@@ -58,8 +58,14 @@ impl PropSpec {
         if t == "index" {
             return Some(Type::Index);
         }
-        let w: u32 = t.strip_prefix('i')?.parse().ok()?;
-        Some(Type::Integer { signedness: Signedness::Signless, width: w })
+        let (signedness, w) = if let Some(w) = t.strip_prefix("ui") {
+            (Signedness::Unsigned, w)
+        } else if let Some(w) = t.strip_prefix("si") {
+            (Signedness::Signed, w)
+        } else {
+            (Signedness::Signless, t.strip_prefix('i')?)
+        };
+        Some(Type::Integer { signedness, width: w.parse().ok()? })
     }
 }
 

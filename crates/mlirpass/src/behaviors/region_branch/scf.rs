@@ -4,7 +4,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::ops::Range;
 
-use mlircontext::{Const, OpId, ValueId};
+use mlircontext::{Attribute, Const, OpId, Type, ValueId};
 use mlirformat::SsaCfg;
 use mlirformat::dialects::{arith, scf};
 
@@ -29,25 +29,43 @@ fn bool_const(a: Option<mlircontext::Attribute<'static>>) -> Option<bool> {
     Some(!k.values[0].int()?.is_zero())
 }
 
-/// 标量整数常量的位模式（`m_ConstantInt`）
-fn int_const(cx: &BranchCx<'_, '_>, v: ValueId) -> Option<u128> {
-    let k = Const::try_from(&cx.constant(v)?).ok()?;
-    k.ty.element_type().int_width()?;
-    Some(k.values.first()?.int()?.unsigned())
+/// 循环界：SSA 值，或静态写在属性里的 `index`（MLIR 的 `OpFoldResult`）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Bound {
+    Value(ValueId),
+    Index(i64),
 }
 
-/// `scf.for` 的静态迭代次数（MLIR 的 `constantTripCount`，带 `computeUbMinusLb`）
+/// `scf.for` 的静态迭代次数
 pub(crate) fn static_trip_count(cx: &BranchCx<'_, '_>, f: &scf::For) -> Option<u128> {
-    let ssa = cx.ssa();
-    let (lb, ub, step) = (f.lower_bound, f.upper_bound, f.step);
-    let signed = !f.unsigned_cmp;
-    if ssa.value_type(lb) != ssa.value_type(ub) {
+    let konst = |v: ValueId| cx.constant(v);
+    trip_count(cx.ssa(), &konst, Bound::Value(f.lower_bound), Bound::Value(f.upper_bound), Bound::Value(f.step), !f.unsigned_cmp)
+}
+
+/// 静态迭代次数（MLIR 的 `constantTripCount`，带 `computeUbMinusLb`）；`konst` 给出常量值
+pub(crate) fn trip_count(ssa: &SsaCfg<'_>, konst: &dyn Fn(ValueId) -> Option<Attribute<'static>>, lb: Bound, ub: Bound, step: Bound, signed: bool) -> Option<u128> {
+    // 位宽与是否 index：静态界是 index
+    let kind = |b: Bound| match b {
+        Bound::Index(_) => (64, true),
+        Bound::Value(v) => match ssa.value_type(v) {
+            Type::Index => (64, true),
+            t => (t.int_width().map_or(64, |x| x.0), false),
+        },
+    };
+    if kind(lb) != kind(ub) {
         return None;
     }
-    let w = ssa.value_type(lb).int_width().map_or(64, |x| x.0);
+    let w = kind(lb).0;
     let mask = if w >= 128 { u128::MAX } else { (1u128 << w) - 1 };
     let sext = |x: u128| -> i128 { if w >= 128 { x as i128 } else { ((x << (128 - w)) as i128) >> (128 - w) } };
-    let int = |v: ValueId| int_const(cx, v).map(|x| x & mask);
+    let int = |b: Bound| match b {
+        Bound::Index(i) => Some(i as u128 & mask),
+        Bound::Value(v) => {
+            let k = Const::try_from(&konst(v)?).ok()?;
+            k.ty.element_type().int_width()?;
+            Some(k.values.first()?.int()?.unsigned() & mask)
+        }
+    };
     if lb == ub {
         return Some(0);
     }
@@ -68,12 +86,13 @@ pub(crate) fn static_trip_count(cx: &BranchCx<'_, '_>, f: &scf::For) -> Option<u
         if int(ub).is_some() {
             return None;
         }
+        let (Bound::Value(lb), Bound::Value(ub)) = (lb, ub) else { return None };
         // ub = addi lb, c（带 nsw / nuw）
         let add = ssa.defining_op(ub).and_then(|d| ssa.get::<arith::AddI>(d))?;
         if !has_flags(&add.overflow_flags, if signed { &["nsw"] } else { &["nuw"] }) || add.lhs != lb {
             return None;
         }
-        let k = Const::try_from(&cx.constant(add.rhs)?).ok()?;
+        let k = Const::try_from(&konst(add.rhs)?).ok()?;
         let d = k.values.first()?.int()?;
         let dw = d.width;
         let dm = if dw >= 128 { u128::MAX } else { (1u128 << dw) - 1 };

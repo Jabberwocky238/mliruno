@@ -1,100 +1,35 @@
 //! `aarch64.fcsel`：FCSEL，浮点条件选择，`fcsel <Rd>, <Rn>, <Rm>, <cond>`。
-//!
-//! 编码与共用实现见 `fpcsel.rs`。
 
-use alloc::string::String;
+use mlircontext::ValueId;
 
-use mlircontext::{Context, Op, Operation, OperationState, ValueId};
-
-use super::fpcsel::{Fields, Form};
-use super::reg::Fpr;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
+use super::reg::FloatReg;
+use super::reg::Nzcv;
+use super::common::Cond;
+use crate::mlir;
 
 /// FCSEL：浮点条件选择
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[mlir::op(
+    "aarch64.fcsel",
+    format = "$rn `,` $rm `,` $flags `[` `cond` `=` $cond `]` attr-dict `:` type($rn) `,` type($rm) `,` type($flags) `->` type($rd)",
+    asmfmt = "`fcsel` $rd `,` $rn `,` $rm `,` $cond",
+    mcfmt = "00011110 {rd.size,rn.size,rm.size}:2 1 rm:5 cond:4 11 rn:5 rd:5",
+    results(rd)
+)]
+#[derive(PartialEq)]
 pub struct Fcsel {
     /// 条件成立时取的 Rn
+    #[slot(FloatReg)]
     pub rn: ValueId,
     /// 条件不成立时取的 Rm
+    #[slot(FloatReg)]
     pub rm: ValueId,
     /// 读入的条件标志（`!aarch64.nzcv`）
+    #[slot(Nzcv)]
     pub flags: ValueId,
     /// 结果 Rd 的寄存器（宽度 h / s / d）
-    pub rd: Fpr,
+    pub rd: FloatReg,
     /// 条件编码 0..=15
-    pub cond: u8,
-}
-
-const FORM: Form = Form { op: "aarch64.fcsel", mnemonic: "fcsel" };
-
-impl From<Fields> for Fcsel {
-    fn from(f: Fields) -> Self {
-        Self { rn: f.rn, rm: f.rm, flags: f.flags, rd: f.rd, cond: f.cond }
-    }
-}
-
-impl Fcsel {
-    fn fields(&self) -> Fields {
-        Fields { rn: self.rn, rm: self.rm, flags: self.flags, rd: self.rd, cond: self.cond }
-    }
-}
-
-impl<'a> Op<'a> for Fcsel {
-    const NAME: &str = "fcsel";
-    const DIALECT: &str = "aarch64";
-
-    fn state(&self) -> OperationState<'a> {
-        FORM.state(&self.fields())
-    }
-}
-
-impl<'a> TryFrom<&Operation<'a>> for Fcsel {
-    type Error = ();
-
-    fn try_from(op: &Operation<'a>) -> Result<Self, ()> {
-        FORM.try_from(op).map(Self::from)
-    }
-}
-
-impl<'a> IRParse<'a> for Fcsel {
-    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        FORM.ir_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl IRPrint for Fcsel {
-    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        FORM.ir_print(&self.fields(), ssa, p)
-    }
-}
-
-impl<'a> AsmParse<'a> for Fcsel {
-    const MNEMONICS: &'static [&'static str] = &["fcsel"];
-
-    fn asm_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
-        FORM.asm_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl AsmPrint for Fcsel {
-    fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
-        FORM.asm_print(&self.fields(), ssa)
-    }
-}
-
-impl<'a> MCParse<'a> for Fcsel {
-    const MATCH: &'static [(u64, u64)] = &[FORM.pattern()];
-
-    fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
-        FORM.mc_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl MCPrint for Fcsel {
-    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
-        out.bytes(&FORM.mc_print(&self.fields(), ssa)?);
-        Ok(())
-    }
+    pub cond: Cond,
 }
 
 #[cfg(test)]

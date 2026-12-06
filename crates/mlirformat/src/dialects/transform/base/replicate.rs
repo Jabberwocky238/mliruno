@@ -12,5 +12,6 @@ pub struct ReplicateOp {
     pub handles: Vec<ValueId>,
     pub pattern_ty: Type<'static>,
     pub handles_ty: Vec<Type<'static>>,
+    #[dtype(eq = handles_ty)]
     pub replicated: Vec<Type<'static>>,
 }

@@ -22,6 +22,8 @@ pub struct Args {
     results: Vec<Ident>,
     traits: Vec<Ident>,
     default_dialect: Option<LitStr>,
+    /// `terminator = ".."`：MLIR 的 `SingleBlockImplicitTerminator<"..">`，读时补上、写时省掉不带 operand 的终结符
+    terminator: Option<LitStr>,
     asm_name: Option<LitStr>,
     asm_names: Option<syn::Path>,
     /// `generic_only`：没有 custom 形式（MLIR 里没有 assembly format 的 op），custom 输出里也写通用格式
@@ -30,7 +32,7 @@ pub struct Args {
 
 impl Parse for Args {
     fn parse(input: ParseStream) -> syn::Result<Self> {
-        let mut a = Self { name: input.parse()?, format: None, asmfmt: None, mcfmt: None, results: Vec::new(), traits: Vec::new(), default_dialect: None, asm_name: None, asm_names: None, generic_only: false };
+        let mut a = Self { name: input.parse()?, format: None, asmfmt: None, mcfmt: None, results: Vec::new(), traits: Vec::new(), default_dialect: None, terminator: None, asm_name: None, asm_names: None, generic_only: false };
         while input.parse::<Option<Token![,]>>()?.is_some() && !input.is_empty() {
             let key: Ident = input.parse()?;
             let lit = |input: ParseStream| -> syn::Result<LitStr> {
@@ -42,6 +44,7 @@ impl Parse for Args {
                 "asmfmt" => a.asmfmt = Some(lit(input)?),
                 "mcfmt" => a.mcfmt = Some(lit(input)?),
                 "default_dialect" => a.default_dialect = Some(lit(input)?),
+                "terminator" => a.terminator = Some(lit(input)?),
                 "asm_name" => a.asm_name = Some(lit(input)?),
                 "generic_only" => a.generic_only = true,
                 "asm_names" => {
@@ -54,7 +57,7 @@ impl Parse for Args {
                     let list: Vec<Ident> = Punctuated::<Ident, Token![,]>::parse_terminated(&c)?.into_iter().collect();
                     if key == "results" { a.results = list } else { a.traits = list }
                 }
-                _ => return Err(Error::new(key.span(), "expected `format`, `asmfmt`, `mcfmt`, `results(..)`, `traits(..)`, `default_dialect`, `asm_name`, `asm_names` or `generic_only`")),
+                _ => return Err(Error::new(key.span(), "expected `format`, `asmfmt`, `mcfmt`, `results(..)`, `traits(..)`, `default_dialect`, `terminator`, `asm_name`, `asm_names` or `generic_only`")),
             }
         }
         Ok(a)
@@ -137,6 +140,8 @@ pub struct Schema {
     pub fixed: Vec<(Ident, Infer)>,
     /// region 只有一个块（`SingleBlock` / `NoTerminator` / `SingleBlockImplicitTerminator`）：读到空 region 时补一个空块
     pub single_block: bool,
+    /// 隐式终结符（`terminator = ".."`）
+    pub terminator: Option<String>,
 }
 
 impl Schema {
@@ -342,7 +347,8 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
     // 给了结果名，或有多个结果（MLIR 的 ODS 生成器此时总会生成 `getAsmResultNames`，与格式是否声明式无关）
     let has_names = args.asm_name.is_some() || args.asm_names.is_some() || fields.iter().filter(|f| matches!(f.role, Role::Result { .. })).count() >= 2;
     let single_block = args.traits.iter().any(|t| t == "SingleBlock" || t == "NoTerminator" || t == "SingleBlockImplicitTerminator");
-    let schema = Schema { ident: item.ident.clone(), op: op.clone(), fields, has_names, fixed, single_block };
+    let terminator = args.terminator.as_ref().map(LitStr::value);
+    let schema = Schema { ident: item.ident.clone(), op: op.clone(), fields, has_names, fixed, single_block, terminator };
 
     let try_from = try_from(&schema)?;
     let op_impl = op_impl(&schema, &args, dialect, short);

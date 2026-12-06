@@ -8,8 +8,6 @@ pub struct SparseTensorDialect;
 impl SparseTensorDialect {
     /// 注册了本方言全部 op 的方言（`dialect!(SparseTensor)` 转调这里）；`default()` 是空表。
     pub fn all() -> Self {
-        use crate::Dialect as _;
-        let mut d = Self::default();
-        d
+        Self::default()
     }
 }

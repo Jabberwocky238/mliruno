@@ -19,6 +19,8 @@ pub struct BufferizeToAllocationOp {
     #[attr]
     pub emit_dealloc: bool,
     pub target_ty: Type<'static>,
+    #[dtype(is = "!transform.any_value")]
     pub allocated_buffer: Type<'static>,
+    #[dtype(is = "!transform.any_op")]
     pub new_ops: Type<'static>,
 }

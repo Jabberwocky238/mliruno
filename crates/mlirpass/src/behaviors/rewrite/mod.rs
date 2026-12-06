@@ -22,7 +22,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use mlircontext::{Attribute, BlockId, Context, Op, OpId, OperationState, RegionId, Type, ValueId};
-use mlirformat::{At, Dialects, SsaCfg};
+use mlirformat::{At, Dialects, Mapping, SsaCfg};
 
 use crate::Behaviors;
 
@@ -138,6 +138,38 @@ impl<'s, 'a> Rewriter<'s, 'a> {
     /// 从 `op` 起（含）把所在块的后半截切成新块，返回新块（MLIR 的 `splitBlock`：挪动的 op 不再看）
     pub fn split_block(&mut self, op: OpId) -> BlockId {
         self.ssa.split_block(op)
+    }
+
+    /// 在 `at` 处克隆 `op`（连同 region），操作数按 `map` 换，克隆出的东西记进 `map`；克隆出的每个 op 都算新插入
+    pub fn clone(&mut self, op: OpId, map: &mut Mapping, at: At) -> OpId {
+        let c = self.ssa.clone_op(op, map);
+        self.ssa.insert(c, at);
+        let all: Vec<OpId> = self.ssa.preorder(c).collect();
+        self.log.extend(all.into_iter().map(Change::Inserted));
+        c
+    }
+
+    /// 把 region `src` 的块克隆到 `dst` 末尾（MLIR 的 `cloneRegionBefore`）：`map` 里已有映射的块参数不再新建
+    pub fn clone_region(&mut self, src: RegionId, dst: RegionId, map: &mut Mapping) {
+        let blocks = self.ssa.blocks(src).to_vec();
+        let mut made = Vec::with_capacity(blocks.len());
+        for &b in &blocks {
+            let nb = self.ssa.add_block(dst);
+            map.map_block(b, nb);
+            for a in self.ssa.args(b).to_vec() {
+                if map.value(a) == a {
+                    let ty = self.ssa.value_type(a).clone();
+                    let na = self.ssa.add_arg(nb, ty, None);
+                    map.map_value(a, na);
+                }
+            }
+            made.push(nb);
+        }
+        for (&b, &nb) in blocks.iter().zip(&made) {
+            for o in self.ssa.block_ops(b).collect::<Vec<_>>() {
+                self.clone(o, map, At::End(nb));
+            }
+        }
     }
 
     /// 给块 `b` 末尾加一个类型为 `ty` 的参数

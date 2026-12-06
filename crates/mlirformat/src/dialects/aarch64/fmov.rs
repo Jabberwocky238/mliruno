@@ -1,94 +1,25 @@
 //! `aarch64.fmov`：FMOV，`fmov <Rd>, <Rn>`（标量 h / s / d）。
-//!
-//! 编码与共用实现见 `fp1src.rs`。
 
-use alloc::string::String;
+use mlircontext::ValueId;
 
-use mlircontext::{Context, Op, Operation, OperationState, ValueId};
-
-use super::fp1src::{Fields, Form};
-use super::reg::Fpr;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
+use super::reg::FloatReg;
+use crate::mlir;
 
 /// FMOV：浮点寄存器间复制
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[mlir::op(
+    "aarch64.fmov",
+    format = "$rn attr-dict `:` type($rn) `->` type($rd)",
+    asmfmt = "`fmov` $rd `,` $rn",
+    mcfmt = "00011110 {rd.size,rn.size}:2 1 000000 10000 rn:5 rd:5",
+    results(rd)
+)]
+#[derive(PartialEq)]
 pub struct Fmov {
     /// 源 Rn
+    #[slot(FloatReg)]
     pub rn: ValueId,
     /// 结果 Rd 的寄存器（宽度 h / s / d，与源同宽）
-    pub rd: Fpr,
-}
-
-const FORM: Form = Form { op: "aarch64.fmov", mnemonic: "fmov", opcode: 0, convert: false, frint: false };
-
-impl From<Fields> for Fmov {
-    fn from(f: Fields) -> Self {
-        Self { rn: f.rn, rd: f.rd }
-    }
-}
-
-impl Fmov {
-    fn fields(&self) -> Fields {
-        Fields { rn: self.rn, rd: self.rd, ..Fields::default() }
-    }
-}
-
-impl<'a> Op<'a> for Fmov {
-    const NAME: &str = "fmov";
-    const DIALECT: &str = "aarch64";
-
-    fn state(&self) -> OperationState<'a> {
-        FORM.state(&self.fields())
-    }
-}
-
-impl<'a> TryFrom<&Operation<'a>> for Fmov {
-    type Error = ();
-
-    fn try_from(op: &Operation<'a>) -> Result<Self, ()> {
-        FORM.try_from(op).map(Self::from)
-    }
-}
-
-impl<'a> IRParse<'a> for Fmov {
-    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        FORM.ir_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl IRPrint for Fmov {
-    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        FORM.ir_print(&self.fields(), ssa, p)
-    }
-}
-
-impl<'a> AsmParse<'a> for Fmov {
-    const MNEMONICS: &'static [&'static str] = &["fmov"];
-
-    fn asm_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
-        FORM.asm_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl AsmPrint for Fmov {
-    fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
-        FORM.asm_print(&self.fields(), ssa)
-    }
-}
-
-impl<'a> MCParse<'a> for Fmov {
-    const MATCH: &'static [(u64, u64)] = &[FORM.pattern()];
-
-    fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
-        FORM.mc_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl MCPrint for Fmov {
-    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
-        out.bytes(&FORM.mc_print(&self.fields(), ssa)?);
-        Ok(())
-    }
+    pub rd: FloatReg,
 }
 
 #[cfg(test)]
