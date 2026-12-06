@@ -394,15 +394,16 @@ fn fp_round_trip() {
     let src = "fadd d0, d1, d2\nfmul d3, d0, d1\nfmadd d4, d3, d0, d2\nfcmp d4, d3\nfcsel d5, d4, d3, gt\n\
                fcmpe d5, #0.0\nfcsel d6, d5, d4, mi\nfcvt s7, d6\nfsqrt s8, s7\nfcvt h9, s8\nfabs h10, h9\n\
                fcvt d11, h10\nfneg d12, d11\nfrintm d13, d12\nfmov d14, d13\nfnmsub d15, d14, d13, d12\nfdiv s16, s15, s14\n\
-               scvtf d17, x0\nfcvtzs w1, d17\nfmov w2, s16\nfmov d18, x2\nucvtf h19, w1\nfcvtau x3, h19\n";
+               scvtf d17, x0\nfcvtzs w1, d17\nfmov w2, s16\nfmov d18, x2\nucvtf h19, w1\nfcvtau x3, h19\n\
+               str d18, [sp, #-16]!\nldr q20, [sp], #16\nldur h21, [x3, #-2]\nstr s16, [x3, #8]\nldr b22, [x3, #4095]\n";
     let ctx = Context::new();
     let ds = dialects();
     let mut ssa = SsaCfg::new();
     let r = in_func(&mut ssa, |s, r| {
         parse_asm(&ds, "aarch64", &ctx, s, r, src).unwrap();
     });
-    // 入口 live-in：d1、d2、x0（fdiv 按 s 读的 v15、v14 由 fnmsub、fmov 按 d 写过，块内已定义；fcvtzs 写的 w1 与 d1 不同单元）
-    assert_eq!(ssa.args(ssa.blocks(r)[0]).len(), 3);
+    // 入口 live-in：d1、d2、x0、sp（fdiv 按 s 读的 v15、v14 由 fnmsub、fmov 按 d 写过，块内已定义；fcvtzs 写的 w1 与 d1 不同单元）
+    assert_eq!(ssa.args(ssa.blocks(r)[0]).len(), 4);
     let asm = print_asm(&ds, &ctx, &ssa, r).unwrap();
     assert_eq!(asm, src);
     let mc = mc_bytes(&ds, &ctx, &ssa, r);
