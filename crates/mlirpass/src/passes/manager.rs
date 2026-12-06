@@ -1,6 +1,6 @@
 //! `PassManager`：按顺序运行一串 pass；嵌套的管线按 op 并行。
 
-use mlircontext::OpId;
+use mlircontext::{Context, OpId, Traits};
 use mlirformat::SsaCfg;
 
 use mlirformat::Exec;
@@ -148,6 +148,20 @@ pub(super) fn run_each<'a>(pass: &dyn Pass, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>
     }
     give_back(ssa, prev);
     Ok(())
+}
+
+/// `root` 的 region 里可以借出单独处理的 op：隔离，且没有 operand、结果、后继
+pub(super) fn isolated_children(ctx: &Context, ssa: &SsaCfg<'_>, root: OpId) -> Vec<OpId> {
+    let mut out = Vec::new();
+    for &r in ssa.regions(root) {
+        for &b in ssa.blocks(r) {
+            out.extend(ssa.block_ops(b).filter(|&o| {
+                let op = ssa.op(o);
+                ctx.has_trait(op, Traits::IS_ISOLATED_FROM_ABOVE) && op.operands().is_empty() && op.results().is_empty() && op.successors().is_empty()
+            }));
+        }
+    }
+    out
 }
 
 /// 借出的 IR：（op，它的子 IR）

@@ -7,10 +7,11 @@
 //! - 与 MLIR 一样，顺带删掉遇到的 trivially dead 的 op。
 
 
-use mlircontext::{Context, IdMap, OpId, RegionId, Traits, ValueId};
+use mlircontext::{Context, IdMap, IdSet, OpId, RegionId, Traits, ValueId};
 use mlirformat::{Exec, SsaCfg};
 
 use super::dominance::Dominators;
+use crate::passes::manager::{isolated_children, run_each};
 use crate::{EffectKind, EffectsTable, Pass, PassCx, PassError};
 
 /// 公共子表达式消除
@@ -41,10 +42,21 @@ impl Pass for CommonSubexpressionElimination {
         "cse"
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+        // 多线程时，直接子 op 中隔离的（函数一类）先各自借出并行处理：进入隔离的 op 本来就换新表，互不影响；
+        // 之后这里的遍历仍按原顺序判断它们是否 trivially dead，但不再进入
+        let mut skip = IdSet::default();
+        if exec.threads() > 1 {
+            let children = isolated_children(cx.ctx(), ssa, op);
+            if children.len() > 1 {
+                run_each(self, cx, ssa, children.clone(), exec)?;
+                skip.extend(children);
+            }
+        }
         let mut w = Walk {
             effects: &self.effects,
             ctx: cx.ctx(),
+            skip: &skip,
         };
         w.regions(ssa, op, &mut Table::default());
         Ok(())
@@ -84,6 +96,8 @@ impl Table {
 struct Walk<'t> {
     effects: &'t EffectsTable,
     ctx: &'t Context,
+    /// 已经各自处理过的隔离子 op：不再进入
+    skip: &'t IdSet<OpId>,
 }
 
 impl Walk<'_> {
@@ -143,6 +157,9 @@ impl Walk<'_> {
                 continue;
             }
             if !ssa.regions(o).is_empty() {
+                if self.skip.contains(&o) {
+                    continue;
+                }
                 if self.ctx.has_trait(ssa.op(o), Traits::IS_ISOLATED_FROM_ABOVE) {
                     self.regions(ssa, o, &mut Table::default());
                 } else {

@@ -20,7 +20,7 @@ use mlircontext::{Attribute, BlockId, Context, IdMap, IdSet, OpId, Traits, Type}
 use mlirformat::{At, Dialects, Exec, SsaCfg};
 
 use super::simplify_regions::{Simplifier, erase_unreachable_blocks};
-use crate::passes::manager::run_each;
+use crate::passes::manager::{isolated_children, run_each};
 use crate::{Behaviors, Change, FoldOutcome, Folded, RegionSimplify, Pass, PassCx, PassError, Rewriter, RuleTable};
 
 /// 最多跑几轮
@@ -98,20 +98,6 @@ impl Pass for Canonicalize {
         }
         Ok(())
     }
-}
-
-/// `root` 的 region 里可以借出单独处理的 op：隔离，且没有 operand、结果、后继
-fn isolated_children(ctx: &Context, ssa: &SsaCfg<'_>, root: OpId) -> Vec<OpId> {
-    let mut out = Vec::new();
-    for &r in ssa.regions(root) {
-        for &b in ssa.blocks(r) {
-            out.extend(ssa.block_ops(b).filter(|&o| {
-                let op = ssa.op(o);
-                ctx.has_trait(op, Traits::IS_ISOLATED_FROM_ABOVE) && op.operands().is_empty() && op.results().is_empty() && op.successors().is_empty()
-            }));
-        }
-    }
-    out
 }
 
 /// `o` 之下的 op 按前序依次放进 `out`（不含 `o` 自身）；`skip` 中的 op 本身放进去，但不进入它的 region
