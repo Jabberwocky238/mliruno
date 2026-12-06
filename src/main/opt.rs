@@ -289,9 +289,8 @@ fn process(o: &Options, dialects: &Dialects, ctx: &Context, exec: &dyn Exec, nam
     let t = std::time::Instant::now();
     let out = dialects.print(ctx, &ssa, o.generic, exec);
     report("print", t);
-    let t = std::time::Instant::now();
-    drop(ssa);
-    report("drop", t);
+    // 进程随后就结束：不逐个释放 IR（同 LLVM 工具缺省的 -disable-free），省下几十毫秒
+    core::mem::forget(ssa);
     Ok(out)
 }
 

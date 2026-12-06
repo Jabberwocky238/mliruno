@@ -4,7 +4,6 @@
 //! 通用格式与 `mlir-opt --mlir-print-op-generic` 逐字节一致。值与块的命名照 MLIR 的 `SSANameState`
 //! （借鉴旧 mliruno mlirformat 的 `Canon`）。
 
-use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::String;
@@ -28,7 +27,7 @@ impl Dialects {
         let p = Printer { names: &names, local: None, dialects: self, indent: 0, generic, ns: "", exec, par };
         let mut body = String::new();
         p.ops(ctx, ssa, ssa.top(), None, &mut body);
-        let mut out = realias(self.aliases(), body);
+        let mut out = realias(self.aliases(), body, exec);
         for r in ssa.resources() {
             if r.dialect.is_empty() && r.key.is_empty() {
                 let _ = write!(out, "\n{{-#{}#-}}\n", r.value);
@@ -119,7 +118,13 @@ fn aliased_at(rules: &[(&'static str, &'static str)], text: &str, i: usize) -> O
 
 /// 文本中可取别名的片段（含嵌套的），按出现顺序：（起，止，基础名，是否计入统计）
 fn aliased_spans(rules: &[(&'static str, &'static str)], text: &str) -> Vec<(usize, usize, &'static str, bool)> {
-    let b = text.as_bytes();
+    aliased_spans_in(rules, text, 0, text.len())
+}
+
+/// 同 [`aliased_spans`]，但只找从 `[from, to)` 中开始的片段（片段可以延伸到 `to` 之后）；`from` 须是行首或 0：
+/// 片段与标记、引号都不跨行，行首的扫描状态总是“在引号外、计入统计”
+fn aliased_spans_in(rules: &[(&'static str, &'static str)], text: &str, from: usize, to: usize) -> Vec<(usize, usize, &'static str, bool)> {
+    let b = &text.as_bytes()[..to];
     // 各规则的首字节：其它字节处不可能开始一个片段，不必调 `aliased_at`
     let mut first = [false; 256];
     for (p, _) in rules {
@@ -127,7 +132,7 @@ fn aliased_spans(rules: &[(&'static str, &'static str)], text: &str) -> Vec<(usi
             first[c as usize] = true;
         }
     }
-    let (mut out, mut i, mut visited) = (Vec::new(), 0, true);
+    let (mut out, mut i, mut visited) = (Vec::new(), from, true);
     while i < b.len() {
         match b[i] {
             b'"' => {
@@ -152,10 +157,39 @@ fn aliased_spans(rules: &[(&'static str, &'static str)], text: &str) -> Vec<(usi
     out
 }
 
+/// 同 [`aliased_spans`]；输出大且执行器多线程时在换行处切段并行扫描，再按顺序拼接
+fn aliased_spans_par(rules: &[(&'static str, &'static str)], text: &str, exec: &dyn Exec) -> Vec<(usize, usize, &'static str, bool)> {
+    const MIN: usize = 1 << 20;
+    let threads = exec.threads();
+    if threads <= 1 || text.len() < MIN || rules.is_empty() {
+        return aliased_spans(rules, text);
+    }
+    // 段的起点：大致等分后挪到下一个行首
+    let n = threads * 4;
+    let mut starts = vec![0usize];
+    for k in 1..n {
+        let at = text.len() * k / n;
+        if let Some(nl) = text.as_bytes()[at..].iter().position(|&c| c == b'\n') {
+            let s = at + nl + 1;
+            if s > *starts.last().unwrap_or(&0) && s < text.len() {
+                starts.push(s);
+            }
+        }
+    }
+    let mut parts: Vec<Vec<(usize, usize, &'static str, bool)>> = starts.iter().map(|_| Vec::new()).collect();
+    exec.split(|s| {
+        for (k, part) in parts.iter_mut().enumerate() {
+            let (from, to) = (starts[k], starts.get(k + 1).copied().unwrap_or(text.len()));
+            s.spawn(move || *part = aliased_spans_in(rules, text, from, to));
+        }
+    });
+    parts.concat()
+}
+
 /// 照 mlir-opt 重新取别名：统计可取别名的片段（不计标记区间内的），按（嵌套深度、基础名、首次出现）排序，
 /// 同名依次编号 `map`、`map1`、..；正文与定义中的片段换成别名，定义写在最前。
-fn realias(rules: &[(&'static str, &'static str)], body: String) -> String {
-    let spans = aliased_spans(rules, &body);
+fn realias(rules: &[(&'static str, &'static str)], body: String, exec: &dyn Exec) -> String {
+    let spans = aliased_spans_par(rules, &body, exec);
     // 没有可取别名的片段、也没有内部标记时原样交回，免得把整个输出再复制一遍
     if spans.is_empty() && !body.as_bytes().iter().any(|&c| (1..=4).contains(&c)) {
         return body;
