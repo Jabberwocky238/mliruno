@@ -58,12 +58,24 @@ pub struct McCursor<'s> {
     insn: usize,
     flow: Flow,
     targets: Targets,
+    /// 方言的机器码选项
+    features: u64,
 }
 
 impl<'s> McCursor<'s> {
     /// 读 `src` 里的单条指令，落在块 `block`
     pub fn new(src: &'s [u8], block: BlockId) -> Self {
-        Self { src, pos: 0, insn: 0, flow: Flow::new(block, None), targets: Targets::Alone(BTreeMap::new()) }
+        Self { src, pos: 0, insn: 0, flow: Flow::new(block, None), targets: Targets::Alone(BTreeMap::new()), features: 0 }
+    }
+
+    /// 机器码选项设为 `features`（[`Dialect::features`](crate::Dialect::features)；单条读入用）
+    pub fn with_features(self, features: u64) -> Self {
+        Self { features, ..self }
+    }
+
+    /// 所读方言的机器码选项
+    pub fn features(&self) -> u64 {
+        self.features
     }
 
     pub fn pos(&self) -> usize {
@@ -180,7 +192,8 @@ pub fn parse_mc<'a>(dialects: &Dialects, ns: &str, ctx: &Context, ssa: &mut SsaC
     let mut scratch = ssa.fork();
     let sr = scratch.create_region();
     let sb = scratch.add_block(sr);
-    let mut p = McCursor { src, pos: 0, insn: 0, flow: Flow::new(sb, None), targets: Targets::Scan(Vec::new()) };
+    let features = dialects.features(ns);
+    let mut p = McCursor { src, pos: 0, insn: 0, flow: Flow::new(sb, None), targets: Targets::Scan(Vec::new()), features };
     let mut starts = BTreeSet::new();
     let mut cuts = BTreeSet::new();
     while !p.done() {
@@ -204,7 +217,7 @@ pub fn parse_mc<'a>(dialects: &Dialects, ns: &str, ctx: &Context, ssa: &mut SsaC
     };
     let mut blocks: BTreeMap<usize, BlockId> = cuts.iter().map(|&c| (c, ssa.create_block())).collect();
     blocks.insert(0, entry);
-    let mut p = McCursor { src, pos: 0, insn: 0, flow: Flow::new(entry, Some(region)), targets: Targets::Placed(blocks.clone()) };
+    let mut p = McCursor { src, pos: 0, insn: 0, flow: Flow::new(entry, Some(region)), targets: Targets::Placed(blocks.clone()), features };
     let mut ops = Vec::new();
     while !p.done() {
         let start = p.pos();
@@ -240,7 +253,7 @@ pub fn print_mc(dialects: &Dialects, ctx: &Context, ssa: &SsaCfg<'_>, region: Re
                 .kind_of_op(o)
                 .and_then(|k| dialects.mc(k))
                 .ok_or_else(|| PrintError::new(alloc::format!("`{}` 没有机器码形式", &**o.name())))?;
-            out.begin(op);
+            out.begin(op, dialects.features(o.dialect()));
             mc.print(o, ctx, ssa, &mut out)?;
             falls = out.end();
         }

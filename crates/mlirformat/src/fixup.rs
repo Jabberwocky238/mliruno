@@ -57,11 +57,23 @@ pub struct McOut {
     op: Option<OpId>,
     /// 当前指令声明的落空目标
     falls_to: Option<BlockId>,
+    /// 当前指令所属方言的机器码选项
+    features: u64,
 }
 
 impl McOut {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// 单条编码用：机器码选项为 `features`（[`Dialect::features`](crate::Dialect::features)）
+    pub fn with_features(features: u64) -> Self {
+        Self { features, ..Self::default() }
+    }
+
+    /// 当前指令所属方言的机器码选项
+    pub fn features(&self) -> u64 {
+        self.features
     }
 
     /// 写字节
@@ -71,6 +83,11 @@ impl McOut {
 
     /// 写一个小端 32 位字
     pub fn u32_le(&mut self, w: u32) {
+        self.bytes(&w.to_le_bytes());
+    }
+
+    /// 写一个小端 16 位字
+    pub fn u16_le(&mut self, w: u16) {
         self.bytes(&w.to_le_bytes());
     }
 
@@ -98,11 +115,12 @@ impl McOut {
         (self.bytes, self.fixups)
     }
 
-    /// 开始编一条指令（op `op`）
-    pub(crate) fn begin(&mut self, op: OpId) {
+    /// 开始编一条指令（op `op`，所属方言的机器码选项 `features`）
+    pub(crate) fn begin(&mut self, op: OpId, features: u64) {
         self.insn = self.bytes.len();
         self.op = Some(op);
         self.falls_to = None;
+        self.features = features;
     }
 
     /// 一条指令编完：补上本条 fixup 的指令长度，交回它声明的落空目标
