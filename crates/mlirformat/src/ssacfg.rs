@@ -814,6 +814,75 @@ impl<'a> SsaCfg<'a> {
         n.group_sizes_mut(Part::Operands)[g] = vs.len() as u32;
     }
 
+    /// Erases the operands of `op` at positions `idxs` (each shrinks its group); the others keep
+    /// their order
+    pub fn erase_operands(&mut self, op: OpId, idxs: &[usize]) {
+        let all: Vec<ValueId> = self.node(op).op.operands().to_vec();
+        let sizes: Vec<u32> = self.node(op).op.group_sizes(Part::Operands).to_vec();
+        let mut shrink = alloc::vec![0u32; sizes.len()];
+        for &i in idxs {
+            let mut at = 0usize;
+            for (g, &n) in sizes.iter().enumerate() {
+                if i < at + n as usize {
+                    shrink[g] += 1;
+                    break;
+                }
+                at += n as usize;
+            }
+        }
+        let next: Vec<ValueId> = all.iter().enumerate().filter(|(i, _)| !idxs.contains(i)).map(|(_, &v)| v).collect();
+        self.drop_uses_of_operands(op);
+        for (i, v) in next.iter().enumerate() {
+            self.value_mut(*v).uses.push(Use { op, index: i as u32 });
+        }
+        let n = &mut self.node_mut(op).op;
+        *n.operands_mut() = next.into_iter().collect();
+        for (g, k) in n.group_sizes_mut(Part::Operands).iter_mut().zip(shrink) {
+            *g -= k;
+        }
+    }
+
+    /// Erases the results of `op` at positions `idxs` (each shrinks its group); the others keep
+    /// their ids and order
+    ///
+    /// # Panics
+    ///
+    /// If one of them is used
+    pub fn erase_results(&mut self, op: OpId, idxs: &[usize]) {
+        let sizes: Vec<u32> = self.node(op).op.group_sizes(Part::Results).to_vec();
+        let mut shrink = alloc::vec![0u32; sizes.len()];
+        let mut sorted = idxs.to_vec();
+        sorted.sort_unstable();
+        sorted.dedup();
+        for &i in &sorted {
+            let mut at = 0usize;
+            for (g, &n) in sizes.iter().enumerate() {
+                if i < at + n as usize {
+                    shrink[g] += 1;
+                    break;
+                }
+                at += n as usize;
+            }
+        }
+        for &i in sorted.iter().rev() {
+            let n = &mut self.node_mut(op).op;
+            let v = n.results_mut().remove(i);
+            if i < n.result_types().len() {
+                n.result_types_mut().remove(i);
+            }
+            let d = self.values.take(v).expect("a result");
+            assert!(d.uses.is_empty(), "erasing a result still used");
+        }
+        let n = &mut self.node_mut(op).op;
+        for (g, k) in n.group_sizes_mut(Part::Results).iter_mut().zip(shrink) {
+            *g -= k;
+        }
+        let results: Vec<ValueId> = self.node(op).op.results().to_vec();
+        for (k, v) in results.into_iter().enumerate() {
+            self.value_mut(v).def = Def::Result(op, k as u32);
+        }
+    }
+
     fn drop_uses_of_operands(&mut self, op: OpId) {
         let operands = self.node(op).op.operands().to_vec();
         for (i, v) in operands.into_iter().enumerate() {

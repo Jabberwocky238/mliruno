@@ -1,0 +1,284 @@
+//! 行为"region 分支"：带 region 的 op 里控制流在 op 与各 region 之间怎么走、带哪些值（MLIR 的
+//! `RegionBranchOpInterface` 与 `RegionBranchTerminatorOpInterface`）。
+//!
+//! - 起点 [`Point`]：进入 op 时（`Parent`），或某个 region 里的终结符。
+//! - 去向 [`Successor`]：第 i 个 region 的入口块，或回到 op 之后（`Parent`）。
+//! - 去向的"后继输入"：入口块参数或 op 结果中的一段；起点传过去的"后继操作数"：op 或终结符操作数中的一段，
+//!   与后继输入一一对应。不是后继输入的块参数 / 结果（如 `scf.for` 的归纳变量）语义由 op 自己定。
+//!
+//! 只有在 [`RegionBranchTable`] 登记了的 op、终结符才参与；查不到的按最坏情况，相关规则不做。
+
+mod scf;
+
+use alloc::boxed::Box;
+use alloc::collections::BTreeMap;
+use alloc::string::String;
+use alloc::vec::Vec;
+use core::marker::PhantomData;
+use core::ops::Range;
+
+use mlircontext::{Attribute, Op, OpId, ValueId};
+use mlirformat::SsaCfg;
+
+/// 区域间控制流的起点
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Point {
+    /// 进入 op 时
+    Parent,
+    /// 某个 region 里的终结符
+    Terminator(OpId),
+}
+
+/// 区域间控制流的去向
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Successor {
+    /// op 的第 i 个 region（的入口块）
+    Region(usize),
+    /// 回到 op 之后
+    Parent,
+}
+
+/// 查询去向时可用的信息
+pub struct BranchCx<'c, 'a> {
+    ssa: &'c SsaCfg<'a>,
+    konst: &'c dyn Fn(ValueId) -> Option<Attribute<'static>>,
+    operand_consts: bool,
+}
+
+impl<'c, 'a> BranchCx<'c, 'a> {
+    /// `operand_consts`：可以按起点（op 或终结符）操作数的常量值缩小去向（MLIR 的 `getEntrySuccessorRegions` /
+    /// 终结符的 `getSuccessorRegions(operands)`）；否则只能用 op 本身的性质（MLIR 的 `getSuccessorRegions`）
+    pub(crate) fn new(ssa: &'c SsaCfg<'a>, konst: &'c dyn Fn(ValueId) -> Option<Attribute<'static>>, operand_consts: bool) -> Self {
+        Self { ssa, konst, operand_consts }
+    }
+
+    pub fn ssa(&self) -> &SsaCfg<'a> {
+        self.ssa
+    }
+
+    /// `v` 由常量 op 定义时它的值（`m_Constant`；op 本身的性质，如静态迭代次数，可以随时用）
+    pub fn constant(&self, v: ValueId) -> Option<Attribute<'static>> {
+        (self.konst)(v)
+    }
+
+    /// 起点的操作数 `v` 的常量值；只在可以按操作数缩小去向时有
+    pub fn operand_constant(&self, v: ValueId) -> Option<Attribute<'static>> {
+        if self.operand_consts { (self.konst)(v) } else { None }
+    }
+}
+
+/// 行为"region 分支"：按带 region 的 op 实现
+pub trait RegionBranch<'a>: Op<'a> {
+    /// 从 `from` 出发可能的去向（按 MLIR 中的顺序）
+    fn successors(&self, cx: &BranchCx<'_, 'a>, op: OpId, from: Point) -> Vec<Successor>;
+
+    /// 进入 `to` 时 op 传过去的操作数（op 操作数中的位置）
+    fn entry_operands(&self, _to: Successor) -> Range<usize> {
+        0..0
+    }
+
+    /// `to` 的后继输入：入口块参数（`Region`）或 op 结果（`Parent`）中的位置
+    fn inputs(&self, ssa: &SsaCfg<'a>, op: OpId, to: Successor) -> Range<usize>;
+
+    /// 能否把 op 内联到外面（只有一条无环路径时）
+    fn inlinable(&self) -> bool {
+        true
+    }
+
+    /// 内联时，不是后继输入的块参数 / 结果 `v` 换成什么；不知道就不内联
+    fn non_input_replacement(&self, _ssa: &SsaCfg<'a>, _op: OpId, _v: ValueId) -> Option<ValueId> {
+        None
+    }
+}
+
+/// 行为"region 分支终结符"：按终结符实现
+pub trait RegionTerminator<'a>: Op<'a> {
+    /// 去 `to` 时传过去的操作数（终结符操作数中的位置）
+    fn successor_operands(&self, to: Successor) -> Range<usize>;
+}
+
+trait OpHandler: Send + Sync {
+    fn successors(&self, cx: &BranchCx<'_, '_>, op: OpId, from: Point) -> Option<Vec<Successor>>;
+    fn entry_operands(&self, ssa: &SsaCfg<'_>, op: OpId, to: Successor) -> Option<Range<usize>>;
+    fn inputs(&self, ssa: &SsaCfg<'_>, op: OpId, to: Successor) -> Option<Range<usize>>;
+    fn inlinable(&self, ssa: &SsaCfg<'_>, op: OpId) -> bool;
+    fn non_input_replacement(&self, ssa: &SsaCfg<'_>, op: OpId, v: ValueId) -> Option<ValueId>;
+}
+
+trait TerminatorHandler: Send + Sync {
+    fn successor_operands(&self, ssa: &SsaCfg<'_>, op: OpId, to: Successor) -> Option<Range<usize>>;
+}
+
+struct TypedOp<T>(PhantomData<fn() -> T>);
+
+impl<T: for<'a> RegionBranch<'a>> OpHandler for TypedOp<T> {
+    fn successors(&self, cx: &BranchCx<'_, '_>, op: OpId, from: Point) -> Option<Vec<Successor>> {
+        Some(cx.ssa.get::<T>(op)?.successors(cx, op, from))
+    }
+
+    fn entry_operands(&self, ssa: &SsaCfg<'_>, op: OpId, to: Successor) -> Option<Range<usize>> {
+        Some(ssa.get::<T>(op)?.entry_operands(to))
+    }
+
+    fn inputs(&self, ssa: &SsaCfg<'_>, op: OpId, to: Successor) -> Option<Range<usize>> {
+        Some(ssa.get::<T>(op)?.inputs(ssa, op, to))
+    }
+
+    fn inlinable(&self, ssa: &SsaCfg<'_>, op: OpId) -> bool {
+        ssa.get::<T>(op).is_some_and(|t| t.inlinable())
+    }
+
+    fn non_input_replacement(&self, ssa: &SsaCfg<'_>, op: OpId, v: ValueId) -> Option<ValueId> {
+        ssa.get::<T>(op)?.non_input_replacement(ssa, op, v)
+    }
+}
+
+struct TypedTerminator<T>(PhantomData<fn() -> T>);
+
+impl<T: for<'a> RegionTerminator<'a>> TerminatorHandler for TypedTerminator<T> {
+    fn successor_operands(&self, ssa: &SsaCfg<'_>, op: OpId, to: Successor) -> Option<Range<usize>> {
+        Some(ssa.get::<T>(op)?.successor_operands(to))
+    }
+}
+
+/// 后继操作数：（所属 op，操作数位置）
+pub(crate) type Operand = (OpId, usize);
+
+/// "region 分支"的注册表：完整 op 名 → 实现（op 与终结符各一张）。由用到它的 pass 保存
+#[derive(Default)]
+pub struct RegionBranchTable {
+    ops: BTreeMap<String, Box<dyn OpHandler>>,
+    terminators: BTreeMap<String, Box<dyn TerminatorHandler>>,
+}
+
+fn name_of<'a, T: Op<'a>>() -> String {
+    alloc::format!("{}.{}", T::DIALECT, T::NAME)
+}
+
+impl RegionBranchTable {
+    /// 空表
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// 登记了上游方言全部实现的表
+    pub fn upstream() -> Self {
+        let mut t = Self::new();
+        scf::register(&mut t);
+        t
+    }
+
+    /// 登记带 region 的 op `T`（同名的旧登记被替换）
+    pub fn add_op<T: for<'a> RegionBranch<'a> + 'static>(&mut self) -> &mut Self {
+        self.ops.insert(name_of::<T>(), Box::new(TypedOp::<T>(PhantomData)));
+        self
+    }
+
+    /// 登记终结符 `T`（同名的旧登记被替换）
+    pub fn add_terminator<T: for<'a> RegionTerminator<'a> + 'static>(&mut self) -> &mut Self {
+        self.terminators.insert(name_of::<T>(), Box::new(TypedTerminator::<T>(PhantomData)));
+        self
+    }
+
+    fn op_handler(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<&dyn OpHandler> {
+        self.ops.get(&**ssa.op(op).name()).map(|h| &**h)
+    }
+
+    fn terminator_handler(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<&dyn TerminatorHandler> {
+        self.terminators.get(&**ssa.op(op).name()).map(|h| &**h)
+    }
+
+    /// 从 `from` 出发的去向
+    pub(crate) fn successors(&self, cx: &BranchCx<'_, '_>, op: OpId, from: Point) -> Option<Vec<Successor>> {
+        self.op_handler(cx.ssa, op)?.successors(cx, op, from)
+    }
+
+    /// `to` 的后继输入（值）
+    pub(crate) fn inputs(&self, ssa: &SsaCfg<'_>, op: OpId, to: Successor) -> Option<Vec<ValueId>> {
+        let r = self.op_handler(ssa, op)?.inputs(ssa, op, to)?;
+        Some(match to {
+            Successor::Region(i) => {
+                let region = *ssa.regions(op).get(i)?;
+                match ssa.blocks(region).first() {
+                    Some(&b) => ssa.args(b).get(r)?.to_vec(),
+                    None => Vec::new(),
+                }
+            }
+            Successor::Parent => ssa.results(op).get(r)?.to_vec(),
+        })
+    }
+
+    /// `to` 的后继输入的位置
+    pub(crate) fn input_range(&self, ssa: &SsaCfg<'_>, op: OpId, to: Successor) -> Option<Range<usize>> {
+        self.op_handler(ssa, op)?.inputs(ssa, op, to)
+    }
+
+    /// 从 `from` 去 `to` 时传过去的操作数（所属 op 与位置）
+    pub(crate) fn successor_operands(&self, ssa: &SsaCfg<'_>, op: OpId, from: Point, to: Successor) -> Option<(OpId, Range<usize>)> {
+        match from {
+            Point::Parent => Some((op, self.op_handler(ssa, op)?.entry_operands(ssa, op, to)?)),
+            Point::Terminator(t) => Some((t, self.terminator_handler(ssa, t)?.successor_operands(ssa, t, to)?)),
+        }
+    }
+
+    pub(crate) fn inlinable(&self, ssa: &SsaCfg<'_>, op: OpId) -> bool {
+        self.op_handler(ssa, op).is_some_and(|h| h.inlinable(ssa, op))
+    }
+
+    pub(crate) fn non_input_replacement(&self, ssa: &SsaCfg<'_>, op: OpId, v: ValueId) -> Option<ValueId> {
+        self.op_handler(ssa, op)?.non_input_replacement(ssa, op, v)
+    }
+
+    /// `t` 是登记了的终结符
+    pub(crate) fn is_terminator(&self, ssa: &SsaCfg<'_>, t: OpId) -> bool {
+        self.terminator_handler(ssa, t).is_some()
+    }
+
+    /// 全部起点：`Parent`，以及各 region 各块末尾登记了的终结符（MLIR 的 `getAllRegionBranchPoints`）
+    pub(crate) fn points(&self, ssa: &SsaCfg<'_>, op: OpId) -> Vec<Point> {
+        let mut out = alloc::vec![Point::Parent];
+        for &r in ssa.regions(op) {
+            for &b in ssa.blocks(r) {
+                if let Some(t) = ssa.last_op(b)
+                    && self.is_terminator(ssa, t)
+                {
+                    out.push(Point::Terminator(t));
+                }
+            }
+        }
+        out
+    }
+
+    /// 后继操作数 → 它流向的后继输入（全部起点；按起点、去向的先后，MLIR 的 `getSuccessorOperandInputMapping`）
+    pub(crate) fn operand_inputs(&self, cx: &BranchCx<'_, '_>, op: OpId) -> Option<Vec<(Operand, Vec<ValueId>)>> {
+        let ssa = cx.ssa;
+        let mut out: Vec<(Operand, Vec<ValueId>)> = Vec::new();
+        for from in self.points(ssa, op) {
+            for to in self.successors(cx, op, from)? {
+                let (owner, range) = self.successor_operands(ssa, op, from, to)?;
+                let inputs = self.inputs(ssa, op, to)?;
+                for (k, input) in range.zip(inputs) {
+                    match out.iter_mut().find(|e| e.0 == (owner, k)) {
+                        Some(e) => e.1.push(input),
+                        None => out.push(((owner, k), alloc::vec![input])),
+                    }
+                }
+            }
+        }
+        Some(out)
+    }
+}
+
+/// 后继输入 → 流向它的后继操作数（`operand_inputs` 倒过来，键按第一次出现的先后）
+pub(crate) fn invert(map: &[(Operand, Vec<ValueId>)]) -> Vec<(ValueId, Vec<Operand>)> {
+    let mut out: Vec<(ValueId, Vec<Operand>)> = Vec::new();
+    for (operand, inputs) in map {
+        for &v in inputs {
+            match out.iter_mut().find(|e| e.0 == v) {
+                Some(e) => e.1.push(*operand),
+                None => out.push((v, alloc::vec![*operand])),
+            }
+        }
+    }
+    out
+}

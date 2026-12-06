@@ -16,7 +16,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use mlircontext::{BlockId, Context, OpId, Part, RegionId, Traits, ValueId};
 use mlirformat::{Def, SsaCfg};
 
-use crate::{BranchTable, EffectsTable};
+use crate::{Behaviors, BranchTable};
 
 /// 区域化简做到哪一步（MLIR 的 `GreedySimplifyRegionLevel`，不含 `Disabled`）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -30,8 +30,7 @@ pub enum RegionSimplify {
 
 pub(super) struct Simplifier<'p> {
     pub(super) ctx: &'p Context,
-    pub(super) effects: &'p EffectsTable,
-    pub(super) branch: &'p BranchTable,
+    pub(super) behaviors: &'p Behaviors,
 }
 
 /// 块的终结符的后继
@@ -230,7 +229,7 @@ impl Simplifier<'_> {
         if self.ctx.has_trait(ssa.op(o), Traits::IS_TERMINATOR) {
             // 终结符总是活的；不知道它传给后继什么时，后继的块参数都算活
             live.op(o);
-            if !self.branch.is_branch(ssa, o) {
+            if !self.behaviors.branch().is_branch(ssa, o) {
                 for s in ssa.successors(o).to_vec() {
                     for &a in ssa.args(s) {
                         live.value(ssa, a);
@@ -242,7 +241,7 @@ impl Simplifier<'_> {
         if live.ops.contains(&o) {
             return;
         }
-        if !self.effects.would_be_trivially_dead(self.ctx, ssa, o) {
+        if !self.behaviors.effects().would_be_trivially_dead(self.ctx, ssa, o) {
             live.op(o);
             return;
         }
@@ -264,12 +263,12 @@ impl Simplifier<'_> {
     /// `u` 对 `v` 的使用里，有几处不是传给死块参数的
     fn live_uses_in(&self, ssa: &SsaCfg<'_>, v: ValueId, u: OpId, live: &Live) -> usize {
         let all = ssa.operands(u).iter().filter(|&&x| x == v).count();
-        if !self.ctx.has_trait(ssa.op(u), Traits::IS_TERMINATOR) || !self.branch.is_branch(ssa, u) {
+        if !self.ctx.has_trait(ssa.op(u), Traits::IS_TERMINATOR) || !self.behaviors.branch().is_branch(ssa, u) {
             return all;
         }
         let mut dead = 0;
         for (i, &s) in ssa.successors(u).iter().enumerate() {
-            let Some(vs) = self.branch.operands(ssa, u, i) else { continue };
+            let Some(vs) = self.behaviors.branch().operands(ssa, u, i) else { continue };
             for (k, &x) in vs.iter().enumerate() {
                 if x == v && ssa.args(s).get(k).is_some_and(|&a| !live.has(ssa, a)) {
                     dead += 1;
@@ -303,16 +302,16 @@ impl Simplifier<'_> {
     }
 
     fn erase_successor_operands(&self, ssa: &mut SsaCfg<'_>, t: OpId, live: &Live) {
-        if !self.branch.is_branch(ssa, t) {
+        if !self.behaviors.branch().is_branch(ssa, t) {
             return;
         }
         let succs = ssa.successors(t).to_vec();
         for (i, &s) in succs.iter().enumerate().rev() {
-            let Some(vs) = self.branch.operands(ssa, t, i) else { continue };
+            let Some(vs) = self.behaviors.branch().operands(ssa, t, i) else { continue };
             let args = ssa.args(s);
             let kept: Vec<ValueId> = vs.iter().enumerate().filter(|&(k, _)| args.get(k).is_none_or(|&a| live.has(ssa, a))).map(|(_, &v)| v).collect();
             if kept.len() != vs.len() {
-                self.branch.set_operands(ssa, t, i, kept);
+                self.behaviors.branch().set_operands(ssa, t, i, kept);
             }
         }
     }
@@ -373,7 +372,7 @@ impl Simplifier<'_> {
                 }
             }
             for c in clusters {
-                merged |= c.merge(ssa, self.branch);
+                merged |= c.merge(ssa, self.behaviors.branch());
             }
         }
         merged
@@ -408,7 +407,7 @@ impl Simplifier<'_> {
             let mut common = None;
             let mut same = true;
             for u in &preds {
-                let v = self.branch.operands(ssa, u.op, u.index as usize).and_then(|vs| vs.get(i).copied());
+                let v = self.behaviors.branch().operands(ssa, u.op, u.index as usize).and_then(|vs| vs.get(i).copied());
                 let Some(v) = v else {
                     same = false;
                     break;
@@ -433,9 +432,9 @@ impl Simplifier<'_> {
         for &i in erase.iter().rev() {
             ssa.erase_arg(b, i);
             for u in &preds {
-                if let Some(mut vs) = self.branch.operands(ssa, u.op, u.index as usize) {
+                if let Some(mut vs) = self.behaviors.branch().operands(ssa, u.op, u.index as usize) {
                     vs.remove(i);
-                    self.branch.set_operands(ssa, u.op, u.index as usize, vs);
+                    self.behaviors.branch().set_operands(ssa, u.op, u.index as usize, vs);
                 }
             }
         }

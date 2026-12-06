@@ -7,20 +7,24 @@
 
 mod arith;
 mod cf;
+mod region_branch;
+mod scf;
 #[cfg(test)]
 mod test_arith;
 #[cfg(test)]
 mod test_cf;
+#[cfg(test)]
+mod test_scf;
 
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, BlockId, Context, Op, OpId, OperationState, ValueId};
+use mlircontext::{Attribute, BlockId, Context, Op, OpId, OperationState, RegionId, Type, ValueId};
 use mlirformat::{At, Dialects, SsaCfg};
 
-use crate::{BranchTable, FoldTable};
+use crate::Behaviors;
 
 /// 一条改写规则：根是 `Root` 类型的 op
 pub trait Rule<'a>: Send + Sync {
@@ -49,19 +53,17 @@ pub struct Rewriter<'s, 'a> {
     ssa: &'s mut SsaCfg<'a>,
     ctx: &'s Context,
     dialects: &'s Dialects,
-    fold: &'s FoldTable,
-    branch: &'s BranchTable,
+    behaviors: &'s Behaviors,
     log: Vec<Change>,
 }
 
 impl<'s, 'a> Rewriter<'s, 'a> {
-    pub(crate) fn new(ssa: &'s mut SsaCfg<'a>, ctx: &'s Context, dialects: &'s Dialects, fold: &'s FoldTable, branch: &'s BranchTable) -> Self {
+    pub(crate) fn new(ssa: &'s mut SsaCfg<'a>, ctx: &'s Context, dialects: &'s Dialects, behaviors: &'s Behaviors) -> Self {
         Self {
             ssa,
             ctx,
             dialects,
-            fold,
-            branch,
+            behaviors,
             log: Vec::new(),
         }
     }
@@ -82,26 +84,71 @@ impl<'s, 'a> Rewriter<'s, 'a> {
 
     /// `v` 由常量 op（`ConstantLike`）定义时它的值（MLIR 的 `m_Constant`）
     pub fn constant(&self, v: ValueId) -> Option<Attribute<'static>> {
-        self.fold.constant_value(self.ctx, self.ssa, self.ssa.defining_op(v)?)
+        self.behaviors.fold().constant_value(self.ctx, self.ssa, self.ssa.defining_op(v)?)
     }
 
     /// 终结符 `op` 传给第 `i` 个后继的操作数（分支行为）；不知道时为 `None`
     pub fn successor_operands(&self, op: OpId, i: usize) -> Option<Vec<ValueId>> {
-        self.branch.operands(self.ssa, op, i)
+        self.behaviors.branch().operands(self.ssa, op, i)
+    }
+
+    /// 各行为表
+    pub fn behaviors(&self) -> &'s Behaviors {
+        self.behaviors
     }
 
     /// 在 `before` 之前新建 op `t`，返回它
     pub fn create<T: Op<'a>>(&mut self, t: &T, before: OpId) -> OpId {
-        self.create_state(alloc::format!("{}.{}", T::DIALECT, T::NAME), t.state(), before)
+        self.create_at(t, At::Before(before))
     }
 
-    /// 在 `before` 之前按完整 op 名与状态新建 op（登记的 op 编号由名字查出）
-    pub(crate) fn create_state(&mut self, name: String, mut st: OperationState<'a>, before: OpId) -> OpId {
+    /// 在 `at` 处新建 op `t`，返回它（op 的 region 是新建的空 region）
+    pub fn create_at<T: Op<'a>>(&mut self, t: &T, at: At) -> OpId {
+        self.create_state(alloc::format!("{}.{}", T::DIALECT, T::NAME), t.state(), at)
+    }
+
+    /// 在 `at` 处按完整 op 名与状态新建 op（登记的 op 编号由名字查出）
+    pub(crate) fn create_state(&mut self, name: String, mut st: OperationState<'a>, at: At) -> OpId {
         st.kind = self.dialects.kind_of(&name);
         let op = self.ssa.create(name, st);
-        self.ssa.insert(op, At::Before(before));
+        self.ssa.insert(op, at);
         self.log.push(Change::Inserted(op));
         op
+    }
+
+    /// 在 region `r` 末尾新建一个没有参数的空块
+    pub fn add_block(&mut self, r: RegionId) -> BlockId {
+        self.ssa.add_block(r)
+    }
+
+    /// 把 region `src` 的块全部挪到 `dst` 开头（MLIR 的 `inlineRegionBefore`：挪块不让里面的 op 再看）
+    pub fn inline_region(&mut self, src: RegionId, dst: RegionId) {
+        self.ssa.splice_region(src, dst, 0);
+    }
+
+    /// 把 region `src` 的块依次挪到块 `before` 之前（同一 region 里）
+    pub fn inline_region_before(&mut self, src: RegionId, before: BlockId) {
+        let r = self.ssa.block_parent(before).expect("块在 region 里");
+        for b in self.ssa.blocks(src).to_vec() {
+            let index = self.ssa.blocks(r).iter().position(|&x| x == before).expect("块在它的 region 里");
+            self.ssa.move_block(b, r, index);
+        }
+    }
+
+    /// 从 `op` 起（含）把所在块的后半截切成新块，返回新块（MLIR 的 `splitBlock`：挪动的 op 不再看）
+    pub fn split_block(&mut self, op: OpId) -> BlockId {
+        self.ssa.split_block(op)
+    }
+
+    /// 给块 `b` 末尾加一个类型为 `ty` 的参数
+    pub fn add_arg(&mut self, b: BlockId, ty: Type<'a>) -> ValueId {
+        self.ssa.add_arg(b, ty, None)
+    }
+
+    /// 把 `op` 第 `g` 组操作数整组换成 `vs`
+    pub fn set_operand_group(&mut self, op: OpId, g: usize, vs: &[ValueId]) {
+        self.ssa.set_operand_group(op, g, vs);
+        self.log.push(Change::Modified(op));
     }
 
     /// 把 op `t`（与 `op` 同名、分组不变）原地写回 `op`
@@ -130,6 +177,64 @@ impl<'s, 'a> Rewriter<'s, 'a> {
             self.log.push(Change::Inserted(o));
         }
         self.ssa.erase_block(src);
+    }
+
+    /// 删掉 `op` 在 `idxs` 处的操作数（原地修改）
+    pub fn erase_operands(&mut self, op: OpId, idxs: &[usize]) {
+        self.ssa.erase_operands(op, idxs);
+        self.log.push(Change::Modified(op));
+    }
+
+    /// 删掉块 `b` 在 `idxs` 处的参数（须已没有使用；算作修改块所在的 op）
+    pub fn erase_block_args(&mut self, b: BlockId, idxs: &[usize]) {
+        let mut idxs = idxs.to_vec();
+        idxs.sort_unstable();
+        for &i in idxs.iter().rev() {
+            self.ssa.erase_arg(b, i);
+        }
+        if let Some(p) = self.ssa.block_parent_op(b) {
+            self.log.push(Change::Modified(p));
+        }
+    }
+
+    /// 删掉 `op` 在 `idxs` 处的结果（须已没有使用）。MLIR 的 `eraseOpResults` 是新建一个少了这些结果的 op、
+    /// 搬过 region 再替换旧 op；这里原地删，记账照它：旧 op 删除、新 op 插入、留下的结果的使用者修改、
+    /// 操作数的定义 op 再看
+    pub fn erase_results(&mut self, op: OpId, idxs: &[usize]) {
+        self.ssa.erase_results(op, idxs);
+        let revisit: Vec<OpId> = self
+            .ssa
+            .operands(op)
+            .iter()
+            .filter(|&&v| self.ssa.uses(v).iter().all(|u| u.op == op))
+            .filter_map(|&v| self.ssa.defining_op(v))
+            .collect();
+        self.log.push(Change::Erased { ops: alloc::vec![op], revisit: Vec::new() });
+        self.log.push(Change::Inserted(op));
+        let users: Vec<OpId> = self.ssa.results(op).iter().flat_map(|&v| self.ssa.uses(v).iter().map(|u| u.op)).collect();
+        self.log.extend(users.into_iter().map(Change::Modified));
+        self.log.push(Change::Erased { ops: Vec::new(), revisit });
+    }
+
+    /// 把块 `src` 的 op 依次挪到 `before` 之前（各算新插入）：`src` 的块参数改用 `args`，再删掉 `src`
+    pub fn inline_block_before(&mut self, src: BlockId, before: OpId, args: &[ValueId]) {
+        for (a, &v) in self.ssa.args(src).to_vec().into_iter().zip(args) {
+            self.replace_all_uses(a, v);
+        }
+        for o in self.ssa.block_ops(src).collect::<Vec<_>>() {
+            self.ssa.move_op(o, At::Before(before));
+            self.log.push(Change::Inserted(o));
+        }
+        self.ssa.erase_block(src);
+    }
+
+    /// 交换两个 region 的块
+    pub fn swap_regions(&mut self, a: RegionId, b: RegionId) {
+        let tmp = self.ssa.create_region();
+        self.ssa.splice_region(a, tmp, 0);
+        self.ssa.splice_region(b, a, 0);
+        self.ssa.splice_region(tmp, b, 0);
+        self.ssa.drop_region(tmp);
     }
 
     /// `old` 的使用全部改成 `new`；每个使用者算作修改
@@ -210,6 +315,7 @@ impl RuleTable {
         let mut t = Self::new();
         arith::register(&mut t);
         cf::register(&mut t);
+        scf::register(&mut t);
         t
     }
 

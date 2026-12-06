@@ -489,7 +489,7 @@ impl<'a> Rule<'a> for XOrIXOrIConstant {
 }
 
 /// 取反的比较谓词（MLIR 的 `invertPredicate`）
-fn invert(p: CmpIPredicate) -> CmpIPredicate {
+pub(super) fn invert(p: CmpIPredicate) -> CmpIPredicate {
     use CmpIPredicate::*;
     match p {
         eq => ne,

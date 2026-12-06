@@ -14,7 +14,7 @@ mod exec;
 mod pass;
 mod passes;
 
-pub use behaviors::{Branch, BranchTable, Effect, EffectKind, Effects, EffectsTable, Fold, FoldOutcome, FoldTable, Folded, Materialize, Rewriter, Rule, RuleTable};
+pub use behaviors::{Behaviors, Branch, BranchCx, BranchTable, Effect, EffectKind, Effects, EffectsTable, Fold, FoldOutcome, FoldTable, Folded, Materialize, Point, RegionBranch, RegionBranchTable, RegionTerminator, Rewriter, Rule, RuleTable, Successor};
 pub(crate) use behaviors::Change;
 pub use error::PassError;
 pub use exec::{Exec, Task};

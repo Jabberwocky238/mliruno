@@ -20,27 +20,23 @@ use mlircontext::{Attribute, BlockId, Context, OpId, Traits, Type};
 use mlirformat::{At, Dialects, SsaCfg};
 
 use super::simplify_regions::{Simplifier, erase_unreachable_blocks};
-use crate::{BranchTable, Change, EffectsTable, RegionSimplify, Exec, FoldOutcome, FoldTable, Folded, Pass, PassCx, PassError, Rewriter, RuleTable};
+use crate::{Behaviors, Change, Exec, FoldOutcome, Folded, RegionSimplify, Pass, PassCx, PassError, Rewriter, RuleTable};
 
 /// 最多跑几轮
 const MAX_ITERATIONS: usize = 10;
 
 /// 规范化
 pub struct Canonicalize {
-    effects: EffectsTable,
-    fold: FoldTable,
+    behaviors: Behaviors,
     rules: RuleTable,
-    branch: BranchTable,
     simplify: RegionSimplify,
 }
 
 impl Default for Canonicalize {
     fn default() -> Self {
         Self {
-            effects: EffectsTable::upstream(),
-            fold: FoldTable::upstream(),
+            behaviors: Behaviors::upstream(),
             rules: RuleTable::upstream(),
-            branch: BranchTable::upstream(),
             simplify: RegionSimplify::default(),
         }
     }
@@ -52,24 +48,14 @@ impl Canonicalize {
         Self::default()
     }
 
-    /// 副作用表：外部扩展在这里登记自己的 op
-    pub fn effects_mut(&mut self) -> &mut EffectsTable {
-        &mut self.effects
-    }
-
-    /// 折叠表：外部扩展在这里登记自己的 op 与常量
-    pub fn fold_mut(&mut self) -> &mut FoldTable {
-        &mut self.fold
+    /// 各行为表（副作用、折叠、分支、region 分支）：外部扩展在这里登记自己的 op
+    pub fn behaviors_mut(&mut self) -> &mut Behaviors {
+        &mut self.behaviors
     }
 
     /// 改写规则表：外部扩展在这里登记自己的规则
     pub fn rules_mut(&mut self) -> &mut RuleTable {
         &mut self.rules
-    }
-
-    /// 分支表：外部扩展在这里登记自己的分支 op
-    pub fn branch_mut(&mut self) -> &mut BranchTable {
-        &mut self.branch
     }
 
     /// 区域化简做到哪一步
@@ -178,14 +164,14 @@ impl<'a> Driver<'_, 'a> {
             if !ssa.contains(o) {
                 continue;
             }
-            if self.pass.effects.trivially_dead(self.ctx, ssa, o) {
+            if self.pass.behaviors.effects().trivially_dead(self.ctx, ssa, o) {
                 self.erase(ssa, o);
                 changed = true;
                 continue;
             }
             // 常量不折叠（否则会无休止地折叠、物化），但照样试改写规则
             if !self.ctx.has_trait(ssa.op(o), Traits::CONSTANT_LIKE) {
-                match self.pass.fold.fold(self.ctx, ssa, o) {
+                match self.pass.behaviors.fold().fold(self.ctx, ssa, o) {
                     FoldOutcome::None => {}
                     FoldOutcome::InPlace => {
                         self.work.push(o);
@@ -201,7 +187,7 @@ impl<'a> Driver<'_, 'a> {
                 }
             }
             let pass = self.pass;
-            let mut rw = Rewriter::new(ssa, self.ctx, self.dialects, &pass.fold, &pass.branch);
+            let mut rw = Rewriter::new(ssa, self.ctx, self.dialects, &pass.behaviors);
             if pass.rules.apply(o, &mut rw) {
                 let log = rw.into_log();
                 self.apply(ssa, log);
@@ -210,8 +196,7 @@ impl<'a> Driver<'_, 'a> {
         }
         let s = Simplifier {
             ctx: self.ctx,
-            effects: &self.pass.effects,
-            branch: &self.pass.branch,
+            behaviors: &self.pass.behaviors,
         };
         changed |= s.simplify(ssa, &regions, self.pass.simplify == RegionSimplify::Aggressive);
         changed
@@ -222,7 +207,7 @@ impl<'a> Driver<'_, 'a> {
         if !self.ctx.has_trait(ssa.op(o), Traits::CONSTANT_LIKE) {
             return true;
         }
-        let (Some(a), Some(block)) = (self.pass.fold.constant_value(self.ctx, ssa, o), self.insertion_block(ssa, o)) else {
+        let (Some(a), Some(block)) = (self.pass.behaviors.fold().constant_value(self.ctx, ssa, o), self.insertion_block(ssa, o)) else {
             return true;
         };
         let ty = ssa.value_type(ssa.result(o, 0)).clone();
@@ -283,7 +268,7 @@ impl<'a> Driver<'_, 'a> {
     /// 删掉 `o`
     fn erase(&mut self, ssa: &mut SsaCfg<'a>, o: OpId) {
         let pass = self.pass;
-        let mut rw = Rewriter::new(ssa, self.ctx, self.dialects, &pass.fold, &pass.branch);
+        let mut rw = Rewriter::new(ssa, self.ctx, self.dialects, &pass.behaviors);
         rw.erase(o);
         let log = rw.into_log();
         self.apply(ssa, log);
@@ -292,7 +277,7 @@ impl<'a> Driver<'_, 'a> {
     /// `o` 的各结果改用 `with`
     fn replace_uses(&mut self, ssa: &mut SsaCfg<'a>, o: OpId, with: &[mlircontext::ValueId]) {
         let pass = self.pass;
-        let mut rw = Rewriter::new(ssa, self.ctx, self.dialects, &pass.fold, &pass.branch);
+        let mut rw = Rewriter::new(ssa, self.ctx, self.dialects, &pass.behaviors);
         for (old, &new) in rw.ssa().results(o).to_vec().into_iter().zip(with) {
             rw.replace_all_uses(old, new);
         }
@@ -304,7 +289,7 @@ impl<'a> Driver<'_, 'a> {
     fn replace(&mut self, ssa: &mut SsaCfg<'a>, o: OpId, rs: Vec<Folded>) -> bool {
         let pass = self.pass;
         let dialect = ssa.name(o).split('.').next().unwrap_or("").to_owned();
-        let mut rw = Rewriter::new(ssa, self.ctx, self.dialects, &pass.fold, &pass.branch);
+        let mut rw = Rewriter::new(ssa, self.ctx, self.dialects, &pass.behaviors);
         let mut with = Vec::with_capacity(rs.len());
         let mut made = Vec::new();
         for (i, r) in rs.into_iter().enumerate() {
@@ -312,7 +297,7 @@ impl<'a> Driver<'_, 'a> {
                 Folded::Value(v) => with.push(v),
                 Folded::Attr(a) => {
                     let ty = rw.ssa().value_type(rw.ssa().result(o, i)).clone();
-                    let materialized = pass.fold.materialize(&dialect, &a, &ty).map(|(name, st)| rw.create_state(name, st, o));
+                    let materialized = pass.behaviors.fold().materialize(&dialect, &a, &ty).map(|(name, st)| rw.create_state(name, st, mlirformat::At::Before(o)));
                     // 物化出的必须是认得出的常量，否则它会被再次折叠、再次物化，永不停止
                     let Some(c) = materialized.filter(|&c| self.ctx.has_trait(rw.ssa().op(c), Traits::CONSTANT_LIKE)) else {
                         if let Some(c) = materialized {

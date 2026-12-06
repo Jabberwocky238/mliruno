@@ -8,10 +8,70 @@
 mod branch;
 mod effects;
 mod fold;
+mod region_branch;
 mod rewrite;
 
 pub use branch::{Branch, BranchTable};
 pub use effects::{Effect, EffectKind, Effects, EffectsTable};
+pub use region_branch::{BranchCx, Point, RegionBranch, RegionBranchTable, RegionTerminator, Successor};
 pub use fold::{Fold, FoldOutcome, FoldTable, Folded, Materialize};
 pub(crate) use rewrite::Change;
 pub use rewrite::{Rewriter, Rule, RuleTable};
+
+/// 一个 pass 用到的全部行为表：由 pass 保存一份，外部扩展往里登记；改写时整份交给 [`Rewriter`]
+#[derive(Default)]
+pub struct Behaviors {
+    effects: EffectsTable,
+    fold: FoldTable,
+    branch: BranchTable,
+    region: RegionBranchTable,
+}
+
+impl Behaviors {
+    /// 空表
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// 登记了上游方言全部实现的各表
+    pub fn upstream() -> Self {
+        Self {
+            effects: EffectsTable::upstream(),
+            fold: FoldTable::upstream(),
+            branch: BranchTable::upstream(),
+            region: RegionBranchTable::upstream(),
+        }
+    }
+
+    pub fn effects(&self) -> &EffectsTable {
+        &self.effects
+    }
+
+    pub fn effects_mut(&mut self) -> &mut EffectsTable {
+        &mut self.effects
+    }
+
+    pub fn fold(&self) -> &FoldTable {
+        &self.fold
+    }
+
+    pub fn fold_mut(&mut self) -> &mut FoldTable {
+        &mut self.fold
+    }
+
+    pub fn branch(&self) -> &BranchTable {
+        &self.branch
+    }
+
+    pub fn branch_mut(&mut self) -> &mut BranchTable {
+        &mut self.branch
+    }
+
+    pub fn region(&self) -> &RegionBranchTable {
+        &self.region
+    }
+
+    pub fn region_mut(&mut self) -> &mut RegionBranchTable {
+        &mut self.region
+    }
+}

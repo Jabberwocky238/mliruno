@@ -7,7 +7,7 @@ use mlircontext::Signedness;
 /// 分支的值记在 `case_values`（`dense<[..]> : vector<Nxt>`，没有分支时不存）。
 #[mlir::op(
     "cf.switch",
-    traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable, IsTerminator)
+    traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable, IsTerminator, NoMemoryEffect)
 )]
 pub struct Switch {
     #[slot(flag_ty)]

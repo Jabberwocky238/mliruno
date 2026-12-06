@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "scf.condition",
     format = "`(` $condition `)` attr-dict ($args^ `:` type($args))?",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator, NoMemoryEffect)
 )]
 pub struct ConditionOp {
     #[slot(condition_ty)]
