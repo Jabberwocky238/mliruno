@@ -189,7 +189,7 @@ impl RegionBuilder {
 
     /// 以 `linalg.yield` 结束函数体
     pub fn finish<'a>(self, p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>, values: &[Typed]) -> RegionId {
-        let y = super::Yield { values: values.iter().map(|v| v.0).collect(), types: values.iter().map(|v| v.1.clone()).collect(), ..Default::default() };
+        let y = super::Yield { values: values.iter().map(|v| v.0).collect(), ..Default::default() };
         p.emit(ssa, self.block, &y);
         self.region
     }

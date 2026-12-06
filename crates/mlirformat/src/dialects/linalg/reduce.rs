@@ -3,13 +3,11 @@ use super::*;
 /// `linalg.reduce [{ payload }] ins(..) outs(..) dimensions = [..] {attrs} [(%in: t, .., %init: t, ..) { .. }]`
 ///
 /// operand 前一半是输入、后一半是 init；短形式 `{ arith.addf }` 的 op 以 `(init, in)` 为 operand；入口参数名 `%in` / `%init`。
-#[mlir::op("linalg.reduce", results(result), asm_name = "reduced")]
+#[mlir::op("linalg.reduce", asm_name = "reduced")]
 pub struct Reduce {
-    #[slot(operands_ty)]
     pub operands: Vec<ValueId>,
     pub dimensions: Attribute<'static>,
     pub combiner: RegionId,
-    pub operands_ty: Vec<Type<'static>>,
     pub result: Vec<Type<'static>>,
 }
 
@@ -39,7 +37,7 @@ impl<'a> IRParse<'a> for Reduce {
             }
             None => parse_long(ctx, ssa, p)?,
         };
-        (r.operands, r.operands_ty) = (operands, operands_ty);
+        r.operands = operands;
         Ok(r)
     }
 }

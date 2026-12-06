@@ -1,17 +1,13 @@
 use super::*;
 
 /// `linalg.transpose ins(%x : t) outs(%y : u) permutation = [..] {attrs}`：函数体只是把输入原样交出（文本里不写），按 `permutation` 转置
-#[mlir::op("linalg.transpose", results(result), asm_name = "transposed")]
+#[mlir::op("linalg.transpose", asm_name = "transposed")]
 pub struct Transpose {
-    #[slot(input_ty)]
     pub input: ValueId,
-    #[slot(init_ty)]
     pub init: ValueId,
     #[attr(name = "permutation")]
     pub permutation: Attribute<'static>,
     pub region: RegionId,
-    pub input_ty: Type<'static>,
-    pub init_ty: Type<'static>,
     pub result: Vec<Type<'static>>,
 }
 
@@ -33,8 +29,6 @@ impl<'a> IRParse<'a> for Transpose {
             input: *input,
             init: *init,
             permutation: Attribute::DenseArray { ty: Type::int(64), values: values.into() },
-            input_ty: input_ty.clone(),
-            init_ty: init_ty.clone(),
             result: tensor_results(&outs_ty),
             ..Default::default()
         };

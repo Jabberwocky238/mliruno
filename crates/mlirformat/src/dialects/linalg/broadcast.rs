@@ -1,17 +1,13 @@
 use super::*;
 
 /// `linalg.broadcast ins(%x : t) outs(%y : u) dimensions = [..] {attrs}`：函数体只是把输入原样交出（文本里不写），沿 `dimensions` 广播
-#[mlir::op("linalg.broadcast", results(result), asm_name = "broadcasted")]
+#[mlir::op("linalg.broadcast", asm_name = "broadcasted")]
 pub struct Broadcast {
-    #[slot(input_ty)]
     pub input: ValueId,
-    #[slot(init_ty)]
     pub init: ValueId,
     #[attr(name = "dimensions")]
     pub dimensions: Attribute<'static>,
     pub region: RegionId,
-    pub input_ty: Type<'static>,
-    pub init_ty: Type<'static>,
     pub result: Vec<Type<'static>>,
 }
 
@@ -33,8 +29,6 @@ impl<'a> IRParse<'a> for Broadcast {
             input: *input,
             init: *init,
             dimensions: Attribute::DenseArray { ty: Type::int(64), values: values.into() },
-            input_ty: input_ty.clone(),
-            init_ty: init_ty.clone(),
             result: tensor_results(&outs_ty),
             ..Default::default()
         };

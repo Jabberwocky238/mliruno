@@ -3,15 +3,11 @@ use super::*;
 /// `linalg.map [{ payload }] ins(..) outs(%init : t) {attrs} [(%in: t, .., %init: t) { .. }]`
 ///
 /// 函数体只有一个 op 时写短形式 `{ arith.addf }`（读入时按名字造出 op），否则写长形式；入口参数名 `%in` / `%init`。
-#[mlir::op("linalg.map", results(result), asm_name = "mapped")]
+#[mlir::op("linalg.map", asm_name = "mapped")]
 pub struct Map {
-    #[slot(inputs_ty)]
     pub inputs: Vec<ValueId>,
-    #[slot(init_ty)]
     pub init: ValueId,
     pub mapper: RegionId,
-    pub inputs_ty: Vec<Type<'static>>,
-    pub init_ty: Type<'static>,
     pub result: Vec<Type<'static>>,
 }
 
@@ -20,11 +16,11 @@ impl<'a> IRParse<'a> for Map {
         let short = parse_short(p)?;
         let (inputs, inputs_ty, outs, outs_ty) = parse_ins_outs(p, ssa)?;
         let ([init], [init_ty]) = (&outs[..], &outs_ty[..]) else { return p.err("linalg.map: one init") };
-        let mut m = Map { inputs, inputs_ty, init: *init, init_ty: init_ty.clone(), result: tensor_results(&outs_ty), ..Default::default() };
+        let mut m = Map { inputs, init: *init, result: tensor_results(&outs_ty), ..Default::default() };
         m.attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
         m.mapper = match short {
             Some((name, attrs)) => {
-                let types: Vec<Type<'static>> = m.inputs_ty.iter().chain([&m.init_ty]).cloned().collect();
+                let types: Vec<Type<'static>> = inputs_ty.iter().chain([init_ty]).cloned().collect();
                 let mut b = RegionBuilder::new(p, ssa, &types);
                 let operands: Vec<usize> = (0..m.inputs.len()).collect();
                 let Some(v) = b.payload(p, ssa, &name, attrs, &operands) else { return p.err(format!("linalg.map: cannot build `{name}`")) };

@@ -7,7 +7,5 @@ use super::*;
     traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator, NoMemoryEffect, ReturnLike)
 )]
 pub struct Yield {
-    #[slot(types)]
     pub values: Vec<ValueId>,
-    pub types: Vec<Type<'static>>,
 }

@@ -4,19 +4,15 @@ use super::*;
 ///
 /// `iterator_types` 在 custom 形式里写成字符串，通用格式里是 `#linalg.iterator_type<..>`；
 /// 函数体入口参数名为 `%in` / `%out`（MLIR 的 `getAsmBlockArgumentNames`）。
-#[mlir::op("linalg.generic", results(result_tensors))]
+#[mlir::op("linalg.generic")]
 pub struct Generic {
-    #[slot(inputs_ty)]
     pub inputs: Vec<ValueId>,
-    #[slot(outputs_ty)]
     pub outputs: Vec<ValueId>,
     pub indexing_maps: Attribute<'static>,
     pub iterator_types: Attribute<'static>,
     pub doc: Option<Attribute<'static>>,
     pub library_call: Option<Attribute<'static>>,
     pub region: RegionId,
-    pub inputs_ty: Vec<Type<'static>>,
-    pub outputs_ty: Vec<Type<'static>>,
     pub result_tensors: Vec<Type<'static>>,
 }
 
@@ -64,7 +60,7 @@ impl<'a> IRParse<'a> for Generic {
         };
         (g.indexing_maps, g.iterator_types) = (maps, iters);
         g.attrs.extend(p.opt_dict()?.into_iter().map(IntoStatic::into_static));
-        (g.inputs, g.inputs_ty, g.outputs, g.outputs_ty) = parse_ins_outs(p, ssa)?;
+        (g.inputs, _, g.outputs, _) = parse_ins_outs(p, ssa)?;
         if p.eat_kw("attrs") {
             p.expect("=")?;
             g.attrs.extend(p.opt_dict()?.into_iter().map(IntoStatic::into_static));
