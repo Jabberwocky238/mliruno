@@ -13,7 +13,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, IntoStatic, BlockId, Dim, Extended, FloatKind, FunctionType, NamedAttr, OpId, RegionId, Shaped, ShapedKind, Signedness, Str, Type, ValueId};
+use mlircontext::{Attribute, IdMap, IntoStatic, BlockId, Dim, Extended, FloatKind, FunctionType, NamedAttr, OpId, RegionId, Shaped, ShapedKind, Signedness, Str, Type, ValueId};
 use smallvec::SmallVec;
 
 use mlircontext::{Context, OperationState};
@@ -26,7 +26,7 @@ type R<T> = Result<T, ParseError>;
 #[derive(Default)]
 struct Scope<'a> {
     /// `%x`（多结果为一组：`%x#1`）
-    values: BTreeMap<Str<'a>, SmallVec<[ValueId; 1]>>,
+    values: IdMap<Str<'a>, SmallVec<[ValueId; 1]>>,
     /// 定义之前就用到的 `%x#k`：它的占位值
     forward: Vec<(Str<'a>, u32, ValueId)>,
     /// region 的 `^bb`，首次出现时建立（后继可能先于块本身出现）
@@ -65,6 +65,15 @@ impl Dialects {
         }
         Ok(ssa)
     }
+}
+
+/// `w` 的 8 个字节里有没有 `"` `/` `{` `}`（SWAR：某字节等于 `c` 时 `(x - 0x01..) & !x & 0x80..` 在该字节置高位）
+#[inline]
+fn has_any(w: u64) -> bool {
+    const LO: u64 = 0x0101_0101_0101_0101;
+    const HI: u64 = 0x8080_8080_8080_8080;
+    let zero = |x: u64| x.wrapping_sub(LO) & !x & HI;
+    (zero(w ^ (LO * u64::from(b'"'))) | zero(w ^ (LO * u64::from(b'/'))) | zero(w ^ (LO * u64::from(b'{'))) | zero(w ^ (LO * u64::from(b'}')))) != 0
 }
 
 /// `{a}.{b}` 拼在 `buf` 里（放不下返回 `None`，这样的名字不会是已注册的 op）
@@ -855,11 +864,19 @@ impl<'s, 'a> Cursor<'s, 'a> {
         id
     }
 
-    /// 跳过 region 的其余部分（`{` 已读）：只数花括号，跳过字符串与行注释
+    /// 跳过 region 的其余部分（`{` 已读）：只数花括号，跳过字符串与行注释。
+    /// 一次看 8 个字节（SWAR），其中没有 `"` `/` `{` `}` 就整块跳过
     fn skip_region(&mut self) -> R<()> {
         let b = self.src.as_bytes();
         let mut depth = 1usize;
         while let Some(&c) = b.get(self.pos) {
+            if let Some(chunk) = b.get(self.pos..self.pos + 8) {
+                let w = u64::from_le_bytes(chunk.try_into().expect("8 bytes"));
+                if !has_any(w) {
+                    self.pos += 8;
+                    continue;
+                }
+            }
             match c {
                 b'"' => {
                     self.skip_string()?;

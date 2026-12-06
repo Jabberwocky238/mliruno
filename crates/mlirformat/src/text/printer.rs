@@ -13,6 +13,8 @@ use core::fmt::Write;
 
 use mlircontext::{Attribute, BlockId, Context, IdMap, IdSet, NamedAttr, OpId, RegionId, Sep, Signature, ValueId};
 
+use smallvec::SmallVec;
+
 use crate::{Dialects, Exec, SsaCfg};
 
 impl Dialects {
@@ -261,6 +263,21 @@ fn realias(rules: &[(&'static str, &'static str)], body: String, exec: &dyn Exec
     out
 }
 
+/// 十进制写 `n`（不经格式化机制）
+fn push_u32(out: &mut String, mut n: u32) {
+    let mut buf = [0u8; 10];
+    let mut i = buf.len();
+    loop {
+        i -= 1;
+        buf[i] = b'0' + (n % 10) as u8;
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    out.push_str(core::str::from_utf8(&buf[i..]).unwrap_or(""));
+}
+
 /// `name` 作值名时按 MLIR 的 `sanitizeIdentifier` 处理：开头是数字加 `_`，字母、数字、`$._-` 之外的字符变 `_`（连续的合成一个）
 fn sanitize(name: &str) -> String {
     let mut out = String::new();
@@ -281,9 +298,9 @@ fn sanitize(name: &str) -> String {
 /// custom 形式下每个 region 从压栈时的计数器开始；名字在本 region 及外层中唯一。
 struct Names {
     /// 每个值的名字（不含 `%`），以及它在结果组中的位置（`%x#1`）
-    values: IdMap<ValueId, (String, Option<u32>)>,
-    /// op 的结果组：按第一个结果索引，每组的名字与个数
-    groups: IdMap<ValueId, Vec<(String, u32)>>,
+    values: IdMap<ValueId, (Name, Option<u32>)>,
+    /// op 的结果组：按第一个结果索引，每组的名字与个数（多数只有一组，不另外分配）
+    groups: IdMap<ValueId, SmallVec<[(Name, u32); 1]>>,
     labels: IdMap<BlockId, String>,
     /// 块的前驱注释：`  // pred: ^bb0`
     preds: IdMap<BlockId, String>,
@@ -295,6 +312,22 @@ struct Names {
     taken: Vec<String>,
     /// 推迟到分段并行打印时再命名的块
     deferred: IdMap<BlockId, Seed>,
+}
+
+/// 值的名字（不含 `%`）：多数是编号，不分配
+#[derive(Debug, Clone)]
+enum Name {
+    Num(u32),
+    Text(String),
+}
+
+impl Name {
+    fn push(&self, out: &mut String) {
+        match self {
+            Name::Num(n) => push_u32(out, *n),
+            Name::Text(s) => out.push_str(s),
+        }
+    }
 }
 
 /// 等待命名的 region：（region；入口块参数的名字；压栈时的计数器；父作用域的深度）
@@ -410,11 +443,11 @@ impl Names {
             for (j, a) in ssa.args(*b).iter().enumerate() {
                 let own = if k == 0 { arg_names.get(j).cloned().flatten() } else { None };
                 let name = if let Some(own) = own {
-                    if own.is_empty() { self.number() } else { self.unique(sanitize(&own)) }
+                    if own.is_empty() { self.number() } else { Name::Text(self.unique(sanitize(&own))) }
                 } else if k == 0 {
                     let name = format!("arg{}", self.next_arg);
                     self.next_arg += 1;
-                    self.unique(name)
+                    Name::Text(self.unique(name))
                 } else {
                     self.number()
                 };
@@ -448,11 +481,22 @@ impl Names {
             return;
         }
         let own = if generic { Vec::new() } else { dialects.entry(ssa.op(op)).map(|e| e.result_names(ssa.op(op), ssa)).unwrap_or_default() };
+        // 常见情形：没有自定义名字，全部结果一组、编号（不建临时表）
+        if own.iter().all(Option::is_none) {
+            let head = self.number();
+            for (k, v) in results.iter().enumerate() {
+                self.values.insert(*v, (head.clone(), (n > 1).then_some(k as u32)));
+            }
+            let mut g = SmallVec::new();
+            g.push((head, n as u32));
+            self.groups.insert(results[0], g);
+            return;
+        }
         let mut starts = vec![0usize];
-        let mut heads: Vec<Option<String>> = vec![None; n];
+        let mut heads: Vec<Option<Name>> = vec![None; n];
         for (k, name) in own.into_iter().enumerate().take(n) {
             let Some(name) = name else { continue };
-            heads[k] = Some(if name.is_empty() { self.number() } else { self.unique(sanitize(&name)) });
+            heads[k] = Some(if name.is_empty() { self.number() } else { Name::Text(self.unique(sanitize(&name))) });
             if k > 0 {
                 starts.push(k);
             }
@@ -460,10 +504,10 @@ impl Names {
         if heads[0].is_none() {
             heads[0] = Some(self.number());
         }
-        let mut groups = Vec::new();
+        let mut groups = SmallVec::new();
         for (g, s) in starts.iter().enumerate() {
             let end = starts.get(g + 1).copied().unwrap_or(n);
-            let head = heads[*s].clone().unwrap_or_default();
+            let head = heads[*s].clone().unwrap_or(Name::Num(0));
             for (k, v) in results.iter().enumerate().take(end).skip(*s) {
                 let index = (n > 1 && end - s != 1).then(|| (k - s) as u32);
                 self.values.insert(*v, (head.clone(), index));
@@ -473,10 +517,10 @@ impl Names {
         self.groups.insert(results[0], groups);
     }
 
-    fn number(&mut self) -> String {
+    fn number(&mut self) -> Name {
         let n = self.next_value;
         self.next_value += 1;
-        format!("{n}")
+        Name::Num(n)
     }
 
     /// `name`，已被占用时为 `name_<k>`（MLIR 的 `uniqueValueName`）
@@ -520,8 +564,12 @@ const PAR_MIN_OPS: usize = 64;
 
 impl<'p> Printer<'p> {
     fn pad(&self, out: &mut String, indent: usize) {
-        for _ in 0..indent {
-            out.push(' ');
+        const SPACES: &str = "                                                                ";
+        let mut n = indent;
+        while n > 0 {
+            let k = n.min(SPACES.len());
+            out.push_str(&SPACES[..k]);
+            n -= k;
         }
     }
 
@@ -534,32 +582,62 @@ impl<'p> Printer<'p> {
 
     /// 值的名字：`%0`、`%arg1`、`%c0_i32`、`%5#1`
     pub fn value(&self, v: ValueId) -> String {
+        let mut out = String::with_capacity(8);
+        self.push_value(&mut out, v);
+        out
+    }
+
+    /// 把值的名字写进 `out`（不另外分配）
+    fn push_value(&self, out: &mut String, v: ValueId) {
         match self.local.and_then(|l| l.values.get(&v)).or_else(|| self.names.values.get(&v)) {
-            Some((name, Some(k))) => format!("%{name}#{k}"),
-            Some((name, None)) => format!("%{name}"),
-            None => String::from("%<<UNKNOWN SSA VALUE>>"),
+            Some((name, k)) => {
+                out.push('%');
+                name.push(out);
+                if let Some(k) = k {
+                    out.push('#');
+                    push_u32(out, *k);
+                }
+            }
+            None => out.push_str("%<<UNKNOWN SSA VALUE>>"),
         }
     }
 
     /// 以 `, ` 分隔的值
     pub fn values(&self, vs: &[ValueId]) -> String {
-        let parts: Vec<String> = vs.iter().map(|v| self.value(*v)).collect();
-        parts.join(", ")
+        let mut out = String::with_capacity(vs.len() * 6);
+        for (i, v) in vs.iter().enumerate() {
+            if i > 0 {
+                out.push_str(", ");
+            }
+            self.push_value(&mut out, *v);
+        }
+        out
     }
 
     /// 块的标签：`^bb1`
     pub fn label(&self, b: BlockId) -> String {
-        format!("^{}", self.local.and_then(|l| l.labels.get(&b)).or_else(|| self.names.labels.get(&b)).map_or("INVALIDBLOCK", |s| s))
+        let name = self.local.and_then(|l| l.labels.get(&b)).or_else(|| self.names.labels.get(&b)).map_or("INVALIDBLOCK", |s| s);
+        let mut out = String::with_capacity(name.len() + 1);
+        out.push('^');
+        out.push_str(name);
+        out
     }
 
     /// 属性字典 ` {a = 1, b}`（去掉 `elided` 中的名字；没有剩余则为空串）
     pub fn attr_dict(&self, attrs: &[NamedAttr<'_>], elided: &[&str]) -> String {
-        let kept: Vec<&NamedAttr<'_>> = attrs.iter().filter(|a| !elided.contains(&&*a.name)).collect();
-        if kept.is_empty() {
+        let mut kept = attrs.iter().filter(|a| !elided.contains(&&*a.name)).peekable();
+        if kept.peek().is_none() {
             return String::new();
         }
-        let parts: Vec<String> = kept.iter().map(|a| format!("{a}")).collect();
-        format!(" {{{}}}", parts.join(", "))
+        let mut out = String::from(" {");
+        for (i, a) in kept.enumerate() {
+            if i > 0 {
+                out.push_str(", ");
+            }
+            let _ = write!(out, "{a}");
+        }
+        out.push('}');
+        out
     }
 
     /// 同 [`attr_dict`](Self::attr_dict)，前面带 ` attributes`
@@ -650,7 +728,7 @@ impl<'p> Printer<'p> {
         if !self.par || threads <= 1 || ssa.block_len(b) < PAR_MIN_OPS {
             for o in ssa.block_ops(b) {
                 if Some(o) != skip {
-                    out.push_str(&self.op(ctx, ssa, o));
+                    self.op_into(ctx, ssa, o, out);
                 }
             }
             return;
@@ -669,7 +747,7 @@ impl<'p> Printer<'p> {
                     let local = seed.map(|seed| Names::local(serial.dialects, ssa, serial.generic, os, seed));
                     let p = Printer { local: local.as_ref().or(serial.local), ..*serial };
                     for &o in os {
-                        part.push_str(&p.op(ctx, ssa, o));
+                        p.op_into(ctx, ssa, o, part);
                     }
                 });
             }
@@ -680,28 +758,36 @@ impl<'p> Printer<'p> {
         }
     }
 
-    /// 一个 op 的整行（含缩进与换行）
-    fn op(&self, ctx: &Context, ssa: &SsaCfg<'_>, op: OpId) -> String {
-        let mut out = String::new();
-        self.pad(&mut out, self.indent);
+    /// 一个 op 的整行（含缩进与换行），直接写进 `out`
+    fn op_into(&self, ctx: &Context, ssa: &SsaCfg<'_>, op: OpId, out: &mut String) {
+        self.pad(out, self.indent);
         let o = ssa.op(op);
         if let Some(groups) = o.results().first().and_then(|v| self.local.and_then(|l| l.groups.get(v)).or_else(|| self.names.groups.get(v))) {
             for (i, (name, count)) in groups.iter().enumerate() {
-                let _ = write!(out, "{}%{name}", if i > 0 { ", " } else { "" });
+                if i > 0 {
+                    out.push_str(", ");
+                }
+                out.push('%');
+                name.push(out);
                 if *count > 1 {
                     let _ = write!(out, ":{count}");
                 }
             }
             out.push_str(" = ");
         }
-        out.push_str(&self.op_inline(ctx, ssa, op));
+        self.op_inline_into(ctx, ssa, op, out);
         out.push('\n');
-        out
     }
 
     /// 一个 op 本身（不含缩进、结果名与换行），如 `vector.mask` 在 `{ .. }` 里就地写出被遮罩的 op
     pub fn op_inline(&self, ctx: &Context, ssa: &SsaCfg<'_>, op: OpId) -> String {
         let mut out = String::new();
+        self.op_inline_into(ctx, ssa, op, &mut out);
+        out
+    }
+
+    /// 同 [`op_inline`](Self::op_inline)，直接写进 `out`
+    fn op_inline_into(&self, ctx: &Context, ssa: &SsaCfg<'_>, op: OpId, out: &mut String) {
         let o = ssa.op(op);
         let entry = if self.generic { None } else { self.dialects.entry(o) };
         let custom = entry.and_then(|e| {
@@ -720,9 +806,8 @@ impl<'p> Printer<'p> {
                 out.push_str(short);
                 out.push_str(&body);
             }
-            None => self.generic_body(ctx, ssa, op, &mut out),
+            None => self.generic_body(ctx, ssa, op, out),
         }
-        out
     }
 
     /// 通用格式：`"name"(operands)[succ] <{props}> (regions) {attrs} : (types) -> types`
