@@ -9,8 +9,8 @@ use core::fmt;
 use crate::Attribute;
 use text::{Cmp, Expr, Map, Op, Set};
 
-/// The text of an affine map or integer set as written, read on the way to an `AffineMap` /
-/// `IntegerSet` (never kept: those are the IR's one representation)
+/// The text of an affine map or affine set as written, read on the way to an `AffineMap` /
+/// `AffineSet` (never kept: those are the IR's one representation)
 mod text {
     use crate::Error;
     use alloc::boxed::Box;
@@ -1335,13 +1335,13 @@ impl fmt::Display for AffineMap {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct IntegerSet {
+pub struct AffineSet {
     pub dims: u32,
     pub syms: u32,
     pub constraints: Vec<(AffineExpr, bool)>,
 }
 
-impl fmt::Display for IntegerSet {
+impl fmt::Display for AffineSet {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let dims: Vec<String> = (0..self.dims).map(|i| format!("d{i}")).collect();
         write!(f, "({})", dims.join(", "))?;
@@ -1350,7 +1350,7 @@ impl fmt::Display for IntegerSet {
             write!(f, "[{}]", syms.join(", "))?;
         }
         let cs: Vec<String> = self.constraints.iter().map(|(e, eq)| format!("{e} {}", if *eq { "== 0" } else { ">= 0" })).collect();
-        // (MLIR's IntegerSet::print: no constraints as the one that always holds)
+        // (MLIR's AffineSet::print: no constraints as the one that always holds)
         if cs.is_empty() {
             return f.write_str(" : (0 == 0)");
         }
@@ -1537,7 +1537,7 @@ impl TryFrom<&Map<'_>> for AffineMap {
     }
 }
 
-impl TryFrom<&Set<'_>> for IntegerSet {
+impl TryFrom<&Set<'_>> for AffineSet {
     type Error = ();
 
     #[inline]
@@ -1611,7 +1611,7 @@ impl AffineMap {
     }
 }
 
-impl IntegerSet {
+impl AffineSet {
     #[inline]
     pub fn parse(text: &str) -> Option<Self> {
         let s = Set::try_from(AffineMap::unbracket(text)).ok()?;
@@ -1631,12 +1631,12 @@ impl TryFrom<&Attribute<'_>> for AffineMap {
     }
 }
 
-impl TryFrom<&Attribute<'_>> for IntegerSet {
+impl TryFrom<&Attribute<'_>> for AffineSet {
     type Error = ();
 
     fn try_from(a: &Attribute<'_>) -> Result<Self, ()> {
         match a {
-            Attribute::Builtin { name, body, .. } if name == "affine_set" => IntegerSet::parse(body).ok_or(()),
+            Attribute::Builtin { name, body, .. } if name == "affine_set" => AffineSet::parse(body).ok_or(()),
             _ => Err(()),
         }
     }
@@ -1649,9 +1649,9 @@ impl From<&AffineMap> for Attribute<'_> {
     }
 }
 
-impl From<&IntegerSet> for Attribute<'_> {
+impl From<&AffineSet> for Attribute<'_> {
     #[inline]
-    fn from(s: &IntegerSet) -> Self {
+    fn from(s: &AffineSet) -> Self {
         Attribute::Builtin { name: Str::Borrowed("affine_set"), body: Str::Owned(format!("<{s}>")), ty: None }
     }
 }
@@ -1660,4 +1660,4 @@ impl From<&IntegerSet> for Attribute<'_> {
 impl crate::AttrTrait for AffineMap {}
 
 /// `affine_set<..>` 属性的结构化形式
-impl crate::AttrTrait for IntegerSet {}
+impl crate::AttrTrait for AffineSet {}

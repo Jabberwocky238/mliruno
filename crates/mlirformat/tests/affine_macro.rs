@@ -1,6 +1,6 @@
 //! `mlir::affine_map!` / `mlir::affine_set!`：编译期解析的常量与运行时解析一致，并能与 `Attribute` 互转。
 
-use mlircontext::{AffineMap, Attribute, IntegerSet};
+use mlircontext::{AffineMap, Attribute, AffineSet};
 use mlirformat::mlir;
 
 #[test]
@@ -23,7 +23,7 @@ fn affine_map_matches_parse() {
 fn affine_set_matches_parse() {
     let text = "(d0)[s0] : (d0 - s0 >= 0, d0 - 10 == 0)";
     let s = mlir::affine_set!("(d0)[s0] : (d0 - s0 >= 0, d0 - 10 == 0)");
-    assert_eq!(Some(&s), IntegerSet::parse(text).as_ref());
+    assert_eq!(Some(&s), AffineSet::parse(text).as_ref());
     let a = Attribute::from(&s);
-    assert_eq!(IntegerSet::try_from(&a), Ok(s));
+    assert_eq!(AffineSet::try_from(&a), Ok(s));
 }

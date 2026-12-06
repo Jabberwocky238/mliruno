@@ -208,8 +208,8 @@ mliruno 中**所有** IR 分析与操作变换都基于 `SsaCfg` 进行。
 
 #### affine map / affine set
 
-- affine map、integer set 是多方言共用的内建属性（linalg 的 `indexing_maps`、vector 的 `permutation_map`、memref 布局、affine 方言）。
-  结构化形式在 mlircontext：`AffineMap`、`IntegerSet`（实现 `AttrTrait`，与 `Attribute` 经 `TryFrom` / `From` 互转）。
+- affine map、affine set 是多方言共用的内建属性（linalg 的 `indexing_maps`、vector 的 `permutation_map`、memref 布局、affine 方言）。
+  结构化形式在 mlircontext：`AffineMap`、`AffineSet`（实现 `AttrTrait`，与 `Attribute` 经 `TryFrom` / `From` 互转）。
 - 常量用宏写：`mlir::affine_map!("(d0, d1) -> (d1)")`、`mlir::affine_set!("(d0)[s0] : (d0 - s0 >= 0)")`，
   编译期解析（复用 mlircontext 的解析器），生成直接构造的代码；写错编译不过，运行时不解析。
 

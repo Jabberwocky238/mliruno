@@ -8,7 +8,7 @@ mod owned;
 mod text;
 mod types;
 
-pub use affine::{AffineExpr, AffineMap, Bin as AffineBin, IntegerSet};
+pub use affine::{AffineExpr, AffineMap, Bin as AffineBin, AffineSet};
 pub use constant::{Const, Scalar};
 pub use layout::StridedLayout;
 pub use loc::{Loc, UNKNOWN_LOC};
