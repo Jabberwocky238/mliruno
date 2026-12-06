@@ -8,4 +8,8 @@ license = "MIT"
 [dependencies]
 mlirformat = "=0.14.0"
 mlircontext = "=0.2.0"
-moremath = "=0.2.3"
+moremath = { version = "=0.2.3", features = ["alloc"] }
+
+[dev-dependencies]
+# 测试里用线程池 ThreadMulti
+moremath = { version = "=0.2.3", features = ["std"] }

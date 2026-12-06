@@ -375,6 +375,32 @@ mlirpass 负责 **IR 变换**，包括任意形态的变换（在 6.5 所述的�
 - `Pass` 的执行要支持**原生并行**：按第 3 节，接口接收 `Executor`，由入口决定单线程或多线程。
 - 并行方式是**按 op 嵌套并行**（类似 MLIR 的嵌套 pass 管线）：pass 锚定在某类 op 上，对每个这类 op 的实例并行执行。
 
+接口（用户 2026-12-06 定：dyn + 执行器适配）：
+
+```rust
+pub trait Pass: Send + Sync {
+    fn name(&self) -> &str;
+    fn anchor(&self) -> Option<&str> { None }          // 只能跑在这个完整名字的 op 上，如 "func.func"
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError>;
+}
+pub trait Exec: Sync { fn threads(&self) -> usize; fn run<'t>(&self, tasks: Vec<Task<'t>>); }
+impl<E: moremath::Executor + Sync> Exec for E { .. }   // 任意执行器自动可用
+pub type Task<'t> = Box<dyn FnOnce() + Send + 't>;
+
+let pm = PassManager::on("func.func").add(Canonicalize).add(Cse);   // 或 PassManager::new().nest("func.func", ..)
+pm.run(PassCx::new(&ctx, &dialects), &mut ssa, &ThreadMulti::default())?;
+```
+
+- `Executor::execute` 是泛型方法，不能 dyn；pass 之间改传 `&dyn Exec`，入口仍只选 `ThreadSingle` / `ThreadMulti`。
+  每个 op 每个 pass 一次虚调用、每个任务一次 `Box`，相对 pass 本身的工作量可忽略。任务可以再调 `exec.run`（嵌套并行）。
+- `PassCx`：只读环境，`Context` 与 `Dialects`。`PassManager` 存 `Vec<Box<dyn Pass>>`，可在运行时按名字组装流水线。
+- `PassManager` 按顺序在同一个 op 上跑各 pass；pass 的锚点与当前 op 对不上时报错，不静默跳过。
+- `nest(anchor, inner)`：对当前 op 的**直接子 op** 中名为 `anchor` 的每一个运行 `inner`。入口 `run` 把顶层块看作根，
+  对其中符合本管线锚点的每个 op 运行。
+- 并行方式：这些 op 各自 `SsaCfg::lend` 借出成独立的 IR，交给执行器并行处理，完成后 `unlend` 归还，id 不变。
+  被并行处理的 op 必须与外界隔离（没有 operand / result / successor，内部不引用外部的值，同 MLIR 的 `IsolatedFromAbove`），
+  否则报错。只有一个 op 或执行器单线程时不借出，原地依次运行（借出 / 归还有 O(函数大小) 的开销）。
+
 ## 8. mlirtarget
 
 mlirtarget 负责**输出**：通过 trait 和目标约束条件，把 IR 输出为目标内容，例如：
