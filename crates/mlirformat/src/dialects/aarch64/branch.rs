@@ -86,7 +86,6 @@ pub(super) fn decode_offset(field: u32, bits: u32) -> i64 {
     i64::from(((field << shift) as i32) >> shift) << 2
 }
 
-
 impl Fixups for Aarch64Fixups {
     fn name(&self, kind: FixupKind) -> Option<&'static str> {
         Some(match kind.0 {
