@@ -37,7 +37,6 @@ pub struct LaunchFunc {
     pub kernel: Attribute<'static>,
     pub cooperative: bool,
     #[name = "asyncToken"]
-    #[dtype]
     pub async_token: Vec<Type<'static>>,
 }
 

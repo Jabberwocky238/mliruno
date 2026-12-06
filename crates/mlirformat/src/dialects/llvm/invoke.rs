@@ -25,10 +25,8 @@ pub struct InvokeOp {
     pub op_bundle_sizes: Attribute<'static>,
     pub op_bundle_tags: Option<Attribute<'static>>,
     #[name = "normalDest"]
-    #[successor]
     pub normal_dest: BlockId,
     #[name = "unwindDest"]
-    #[successor]
     pub unwind_dest: BlockId,
     pub result: Vec<Type<'static>>,
 }

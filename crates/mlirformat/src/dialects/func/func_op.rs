@@ -11,7 +11,6 @@ pub struct FuncOp {
     pub sym_visibility: Option<String>,
     pub arg_attrs: Option<Attribute<'static>>,
     pub res_attrs: Option<Attribute<'static>>,
-    #[attr]
     pub no_inline: bool,
     pub body: RegionId,
 }

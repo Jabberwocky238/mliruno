@@ -10,6 +10,5 @@ pub struct BrOp {
     pub dest_operands: Vec<ValueId>,
     #[attr(dialect = "llvm.loop_annotation")]
     pub loop_annotation: Option<Attribute<'static>>,
-    #[successor]
     pub dest: BlockId,
 }

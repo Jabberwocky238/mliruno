@@ -9,7 +9,6 @@ pub struct AShrOp {
     pub lhs: ValueId,
     pub rhs: ValueId,
     #[name = "isExact"]
-    #[attr]
     pub is_exact: bool,
     pub res: Type<'static>,
 }

@@ -26,7 +26,6 @@ pub struct SpMMOp {
     #[attr(dialect = "gpu<mat_transpose_mode", default = "NON_TRANSPOSE")]
     pub mode_b: Option<Attribute<'static>>,
     #[name = "computeType"]
-    #[attr]
     pub compute_type: Attribute<'static>,
     #[name = "asyncToken"]
     #[dtype(is = "!gpu.async.token")]

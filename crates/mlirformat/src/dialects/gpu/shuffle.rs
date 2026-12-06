@@ -14,7 +14,6 @@ pub struct ShuffleOp {
     #[attr(dialect = "gpu<shuffle_mode")]
     pub mode: Attribute<'static>,
     #[name = "shuffleResult"]
-    #[dtype]
     pub shuffle_result: Type<'static>,
     #[dtype(is = i1)]
     pub valid: Type<'static>,

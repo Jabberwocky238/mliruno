@@ -15,7 +15,6 @@ pub struct NamedSequenceOp {
     pub sym_visibility: Option<String>,
     pub arg_attrs: Option<Attribute<'static>>,
     pub res_attrs: Option<Attribute<'static>>,
-    #[region]
     pub body: RegionId,
 }
 

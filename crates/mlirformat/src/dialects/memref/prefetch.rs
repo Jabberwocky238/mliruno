@@ -9,13 +9,11 @@ pub struct PrefetchOp {
     #[dtype(is = index)]
     pub indices: Vec<ValueId>,
     #[name = "isWrite"]
-    #[attr]
     pub is_write: Attribute<'static>,
     #[name = "localityHint"]
     #[attr(int = "i32")]
     pub locality_hint: Attribute<'static>,
     #[name = "isDataCache"]
-    #[attr]
     pub is_data_cache: Attribute<'static>,
 }
 

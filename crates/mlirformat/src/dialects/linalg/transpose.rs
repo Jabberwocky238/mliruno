@@ -6,7 +6,6 @@ pub struct Transpose {
     pub input: ValueId,
     pub init: ValueId,
     #[name = "permutation"]
-    #[attr]
     pub permutation: Attribute<'static>,
     pub region: RegionId,
     pub result: Vec<Type<'static>>,

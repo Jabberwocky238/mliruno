@@ -22,7 +22,6 @@ pub struct PadOp {
     pub transpose_paddings: Option<Attribute<'static>>,
     #[attr(default = r#""bufferization.materialize_in_destination""#)]
     pub copy_back_op: Option<Attribute<'static>>,
-    #[attr]
     pub use_prescribed_tensor_shapes: bool,
     pub padded: Type<'static>,
     pub pad: Type<'static>,

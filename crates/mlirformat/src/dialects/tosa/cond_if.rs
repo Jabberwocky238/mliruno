@@ -11,9 +11,7 @@ use super::*;
 pub struct IfOp {
     pub condition: ValueId,
     pub input_list: Vec<ValueId>,
-    #[region]
     pub then_graph: RegionId,
-    #[region]
     pub else_graph: RegionId,
     pub output_list: Vec<Type<'static>>,
 }

@@ -30,7 +30,6 @@ pub struct SpGEMMWorkEstimationOrComputeOp {
     #[attr(dialect = "gpu<mat_transpose_mode", default = "NON_TRANSPOSE")]
     pub mode_b: Option<Attribute<'static>>,
     #[name = "computeType"]
-    #[attr]
     pub compute_type: Attribute<'static>,
     #[attr(dialect = "gpu<spgemm_work_estimation_or_compute_kind")]
     pub kind: Attribute<'static>,

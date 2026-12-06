@@ -7,9 +7,7 @@ use super::*;
 )]
 pub struct ExecuteRegion {
     #[name = "no_inline"]
-    #[attr]
     pub no_inline: bool,
-    #[region]
     pub region: RegionId,
     pub result: Vec<Type<'static>>,
 }

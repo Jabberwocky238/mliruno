@@ -9,9 +9,7 @@ use super::*;
 )]
 pub struct While {
     pub inits: Vec<ValueId>,
-    #[region]
     pub before: RegionId,
-    #[region]
     pub after: RegionId,
     pub results: Vec<Type<'static>>,
 }

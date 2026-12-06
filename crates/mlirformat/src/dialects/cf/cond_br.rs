@@ -11,12 +11,10 @@ pub struct CondBr {
     #[attr(dense = "i32")]
     pub branch_weights: Option<Attribute<'static>>,
     #[name = "trueDest"]
-    #[successor]
     pub true_dest: BlockId,
     #[name = "trueDestOperands"]
     pub true_dest_operands: Vec<ValueId>,
     #[name = "falseDest"]
-    #[successor]
     pub false_dest: BlockId,
     #[name = "falseDestOperands"]
     pub false_dest_operands: Vec<ValueId>,

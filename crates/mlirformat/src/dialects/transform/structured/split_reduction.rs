@@ -11,11 +11,8 @@ pub struct SplitReductionOp {
     pub split_factor: Option<Attribute<'static>>,
     #[attr(int = "i64", default = "0")]
     pub insert_split_dimension: Option<Attribute<'static>>,
-    #[attr]
     pub inner_parallel: bool,
-    #[attr]
     pub use_scaling_algorithm: bool,
-    #[attr]
     pub use_alloc: bool,
     pub init_or_alloc_op: Type<'static>,
     pub fill_op: Type<'static>,

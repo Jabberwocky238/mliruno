@@ -12,7 +12,6 @@ pub struct StoreOp {
     pub volatile_: bool,
     pub nontemporal: bool,
     #[name = "invariantGroup"]
-    #[attr]
     pub invariant_group: bool,
     #[attr(int = "i64", default = "0")]
     pub ordering: Option<AtomicOrdering>,

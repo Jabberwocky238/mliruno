@@ -11,13 +11,9 @@ pub struct MatchStructuredDimOp {
     pub operand_handle: ValueId,
     #[attr(dense = "i64")]
     pub raw_dim_list: Attribute<'static>,
-    #[attr]
     pub is_inverted: bool,
-    #[attr]
     pub is_all: bool,
-    #[attr]
     pub parallel: bool,
-    #[attr]
     pub reduction: bool,
     pub result: Option<Type<'static>>,
 }

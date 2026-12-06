@@ -12,7 +12,6 @@ pub struct GlobalOp {
     #[attr]
     pub type_: Type<'static>,
     pub initial_value: Option<Attribute<'static>>,
-    #[attr]
     pub constant: bool,
     #[attr(int = "i64")]
     pub alignment: Option<Attribute<'static>>,

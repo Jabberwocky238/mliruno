@@ -7,9 +7,7 @@ use super::*;
 )]
 pub struct ToTensorOp {
     pub buffer: ValueId,
-    #[attr]
     pub restrict: bool,
-    #[attr]
     pub writable: bool,
     pub result: Type<'static>,
 }

@@ -7,12 +7,9 @@ use super::*;
 )]
 pub struct GetParentOp {
     pub target: ValueId,
-    #[attr]
     pub isolated_from_above: bool,
-    #[attr]
     pub allow_empty_results: bool,
     pub op_name: Option<Attribute<'static>>,
-    #[attr]
     pub deduplicate: bool,
     #[attr(int = "i64", default = "1")]
     pub nth_parent: Option<Attribute<'static>>,

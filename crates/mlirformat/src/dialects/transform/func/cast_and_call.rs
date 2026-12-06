@@ -7,13 +7,11 @@ use super::*;
 )]
 pub struct CastAndCallOp {
     pub insertion_point: ValueId,
-    #[attr]
     pub insert_after: bool,
     pub inputs: Option<ValueId>,
     pub outputs: Option<ValueId>,
     pub function_name: Option<Attribute<'static>>,
     pub function: Option<ValueId>,
-    #[region]
     pub conversions: RegionId,
     pub result: Type<'static>,
 }

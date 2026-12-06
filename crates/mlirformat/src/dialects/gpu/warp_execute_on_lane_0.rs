@@ -14,7 +14,6 @@ pub struct WarpExecuteOnLane0Op {
     #[attr(int = "i64")]
     pub warp_size: Attribute<'static>,
     #[name = "warpRegion"]
-    #[region]
     pub warp_region: RegionId,
     pub results: Vec<Type<'static>>,
 }

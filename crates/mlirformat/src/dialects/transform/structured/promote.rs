@@ -13,11 +13,8 @@ pub struct PromoteOp {
     pub operands_to_promote: Option<Attribute<'static>>,
     #[attr(default = "[]")]
     pub use_full_tile_buffers: Option<Attribute<'static>>,
-    #[attr]
     pub use_full_tiles_by_default: bool,
-    #[attr]
     pub use_original_subview_size: bool,
-    #[attr]
     pub use_alloca: bool,
     pub memory_space: Option<Attribute<'static>>,
     pub mapping: Option<Attribute<'static>>,

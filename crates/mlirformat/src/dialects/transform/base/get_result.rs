@@ -11,9 +11,7 @@ pub struct GetResultOp {
     pub target: ValueId,
     #[attr(dense = "i64")]
     pub raw_position_list: Attribute<'static>,
-    #[attr]
     pub is_inverted: bool,
-    #[attr]
     pub is_all: bool,
     pub result: Type<'static>,
 }

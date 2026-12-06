@@ -9,9 +9,7 @@ pub struct MatchStructuredResultOp {
     pub operand_handle: ValueId,
     #[attr(int = "i64")]
     pub position: Attribute<'static>,
-    #[attr]
     pub any: bool,
-    #[attr]
     pub single: bool,
     pub result: Type<'static>,
 }

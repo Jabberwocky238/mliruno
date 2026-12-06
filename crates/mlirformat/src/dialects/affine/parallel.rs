@@ -14,22 +14,17 @@ use crate::Cases;
 pub struct ParallelOp {
     pub reductions: Attribute<'static>,
     #[name = "lowerBoundsMap"]
-    #[attr]
     pub lower_bounds_map: Attribute<'static>,
     #[name = "lowerBoundsGroups"]
-    #[attr]
     pub lower_bounds_groups: Attribute<'static>,
     #[name = "upperBoundsMap"]
-    #[attr]
     pub upper_bounds_map: Attribute<'static>,
     #[name = "upperBoundsGroups"]
-    #[attr]
     pub upper_bounds_groups: Attribute<'static>,
     pub steps: Attribute<'static>,
     #[name = "mapOperands"]
     #[dtype(is = index)]
     pub map_operands: Vec<ValueId>,
-    #[region]
     pub region: RegionId,
     pub results: Vec<Type<'static>>,
 }

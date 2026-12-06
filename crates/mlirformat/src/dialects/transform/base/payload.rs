@@ -7,6 +7,5 @@ use super::*;
 )]
 pub struct PayloadOp {
     pub normal_forms: Attribute<'static>,
-    #[region]
     pub body: RegionId,
 }

@@ -27,9 +27,7 @@ pub struct ForallOp {
     #[attr(dense = "i64")]
     pub static_step: Attribute<'static>,
     #[name = "mapping"]
-    #[attr]
     pub mapping: Option<Attribute<'static>>,
-    #[region]
     pub region: RegionId,
     pub results: Vec<Type<'static>>,
 }

@@ -9,9 +9,7 @@ use super::*;
 )]
 pub struct WhileOp {
     pub input_list: Vec<ValueId>,
-    #[region]
     pub cond_graph: RegionId,
-    #[region]
     pub body_graph: RegionId,
     pub output_list: Vec<Type<'static>>,
 }

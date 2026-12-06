@@ -8,7 +8,6 @@ use super::*;
 )]
 pub struct AlternativesOp {
     pub scope: Option<ValueId>,
-    #[region]
     pub alternatives: Vec<RegionId>,
     pub results: Vec<Type<'static>>,
 }

@@ -11,7 +11,6 @@ pub struct MatchStructuredOp {
     pub current: ValueId,
     #[attr(int = "i32")]
     pub failure_propagation_mode: Option<FailurePropagationMode>,
-    #[region]
     pub body_region: RegionId,
     pub outputs: Vec<Type<'static>>,
 }

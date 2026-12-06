@@ -6,7 +6,6 @@ use super::*;
     traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, HasOnlyGraphRegion, IsTerminator, NoMemoryEffect, NoTerminator, ReturnLike, SingleBlock)
 )]
 pub struct InParallelOp {
-    #[region]
     pub region: RegionId,
 }
 

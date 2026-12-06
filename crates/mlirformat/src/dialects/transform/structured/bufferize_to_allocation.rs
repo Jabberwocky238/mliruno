@@ -12,9 +12,7 @@ pub struct BufferizeToAllocationOp {
     pub memcpy_op: Option<Attribute<'static>>,
     #[attr(default = r#""memref.alloc""#)]
     pub alloc_op: Option<Attribute<'static>>,
-    #[attr]
     pub bufferize_destination_only: bool,
-    #[attr]
     pub emit_dealloc: bool,
     #[dtype(is = "!transform.any_value")]
     pub allocated_buffer: Type<'static>,

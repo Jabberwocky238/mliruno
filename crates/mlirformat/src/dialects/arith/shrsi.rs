@@ -9,7 +9,6 @@ pub struct ShRSI {
     pub lhs: ValueId,
     pub rhs: ValueId,
     #[name = "isExact"]
-    #[attr]
     pub is_exact: bool,
     pub result: Type<'static>,
 }

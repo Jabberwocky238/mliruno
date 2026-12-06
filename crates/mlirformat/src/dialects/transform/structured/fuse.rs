@@ -18,9 +18,7 @@ pub struct FuseOp {
     pub static_tile_interchange: Option<Attribute<'static>>,
     #[attr(dense = "i64")]
     pub inner_tile_alignments: Option<Attribute<'static>>,
-    #[attr]
     pub apply_cleanup: bool,
-    #[attr]
     pub use_forall: bool,
     pub transformed: Type<'static>,
     pub loops: Vec<Type<'static>>,

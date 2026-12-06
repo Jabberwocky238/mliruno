@@ -8,9 +8,7 @@ use super::*;
 pub struct MaterializeInDestinationOp {
     pub source: ValueId,
     pub dest: ValueId,
-    #[attr]
     pub restrict: bool,
-    #[attr]
     pub writable: bool,
     pub result: Option<Type<'static>>,
 }

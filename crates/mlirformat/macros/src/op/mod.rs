@@ -304,8 +304,6 @@ fn field_of(f: &syn::Field, results: &[Ident], fixed: &mut Vec<(Ident, Infer)>) 
                     ("attr", "int") => int = Some(value(&m)?),
                     ("attr", "symbol") => symbol = true,
                     ("attr", "dense") => dense = Some(value(&m)?),
-                    // 字段已是 `Option`
-                    ("attr", "optional") => {}
                     _ => return Err(m.error(format!("`#[{marker}(..)]` 不支持 `{key}`"))),
                 }
                 Ok(())

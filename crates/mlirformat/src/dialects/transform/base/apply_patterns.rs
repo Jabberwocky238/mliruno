@@ -7,12 +7,10 @@ use super::*;
 )]
 pub struct ApplyPatternsOp {
     pub target: ValueId,
-    #[attr]
     pub apply_cse: bool,
     #[attr(int = "i64", default = "-1")]
     pub max_iterations: Option<Attribute<'static>>,
     #[attr(int = "i64", default = "-1")]
     pub max_num_rewrites: Option<Attribute<'static>>,
-    #[region]
     pub patterns: RegionId,
 }

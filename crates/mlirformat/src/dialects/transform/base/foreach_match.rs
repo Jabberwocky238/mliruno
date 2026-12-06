@@ -10,9 +10,7 @@ use super::super::syntax;
 pub struct ForeachMatchOp {
     pub root: ValueId,
     pub forwarded_inputs: Vec<ValueId>,
-    #[attr]
     pub restrict_root: bool,
-    #[attr]
     pub flatten_results: bool,
     pub matchers: Attribute<'static>,
     pub actions: Attribute<'static>,

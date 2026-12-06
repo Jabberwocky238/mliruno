@@ -16,9 +16,7 @@ pub struct For {
     #[name = "initArgs"]
     pub init_args: Vec<ValueId>,
     #[name = "unsignedCmp"]
-    #[attr]
     pub unsigned_cmp: bool,
-    #[region]
     pub region: RegionId,
     pub results: Vec<Type<'static>>,
 }

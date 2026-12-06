@@ -16,9 +16,7 @@ pub struct SwitchOp {
     #[attr(dense = "i32")]
     pub branch_weights: Option<Attribute<'static>>,
     #[name = "defaultDestination"]
-    #[successor]
     pub default_destination: BlockId,
     #[name = "caseDestinations"]
-    #[successor]
     pub case_destinations: Vec<BlockId>,
 }

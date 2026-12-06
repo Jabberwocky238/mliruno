@@ -9,6 +9,5 @@ pub struct PrintOp {
     #[attr(dialect = "vector.punctuation", default = "<newline>")]
     pub punctuation: Option<Attribute<'static>>,
     #[name = "stringLiteral"]
-    #[attr]
     pub string_literal: Option<Attribute<'static>>,
 }

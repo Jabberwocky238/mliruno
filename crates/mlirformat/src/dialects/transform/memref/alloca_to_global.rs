@@ -7,7 +7,6 @@ use super::*;
 pub struct MemRefAllocaToGlobalOp {
     pub alloca: ValueId,
     #[name = "getGlobal"]
-    #[dtype]
     pub get_global: Type<'static>,
     pub global: Type<'static>,
 }

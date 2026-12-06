@@ -11,7 +11,6 @@ pub struct TuneAlternativesOp {
     pub name: Attribute<'static>,
     pub selected_region_attr: Option<Attribute<'static>>,
     pub selected_region_param: Option<ValueId>,
-    #[region]
     pub alternatives: Vec<RegionId>,
     pub results: Vec<Type<'static>>,
 }

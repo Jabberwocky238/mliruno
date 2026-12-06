@@ -7,6 +7,5 @@ use super::*;
 )]
 pub struct TakeAssumedBranchOp {
     pub target: ValueId,
-    #[attr]
     pub take_else_branch: bool,
 }

@@ -14,7 +14,6 @@ pub struct PadTilingInterfaceOp {
     pub padding_sizes: Vec<ValueId>,
     #[attr(dense = "i64")]
     pub static_padding_sizes: Option<Attribute<'static>>,
-    #[attr]
     pub pad_to_multiple_of: bool,
     pub padded: Type<'static>,
     pub pad: Type<'static>,

@@ -9,7 +9,6 @@ use super::*;
 )]
 pub struct AllocaScopeOp {
     #[name = "bodyRegion"]
-    #[region]
     pub body_region: RegionId,
     pub results: Vec<Type<'static>>,
 }

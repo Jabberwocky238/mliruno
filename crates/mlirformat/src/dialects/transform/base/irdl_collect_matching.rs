@@ -7,7 +7,6 @@ use super::*;
 )]
 pub struct IRDLCollectMatchingOp {
     pub root: ValueId,
-    #[region]
     pub body: RegionId,
     pub matched: Type<'static>,
 }

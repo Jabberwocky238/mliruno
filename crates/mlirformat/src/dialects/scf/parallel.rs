@@ -14,7 +14,6 @@ pub struct ParallelOp {
     pub step: Vec<ValueId>,
     #[name = "initVals"]
     pub init_vals: Vec<ValueId>,
-    #[region]
     pub region: RegionId,
     pub results: Vec<Type<'static>>,
 }

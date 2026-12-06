@@ -19,7 +19,6 @@ pub struct LLVMFuncOp {
     pub convergent: bool,
     pub personality: Option<Attribute<'static>>,
     #[name = "garbageCollector"]
-    #[attr]
     pub garbage_collector: Option<Attribute<'static>>,
     pub passthrough: Option<Attribute<'static>>,
     pub arg_attrs: Option<Attribute<'static>>,

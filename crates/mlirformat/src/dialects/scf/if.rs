@@ -9,10 +9,8 @@ pub struct If {
     #[dtype(is = i1)]
     pub condition: ValueId,
     #[name = "thenRegion"]
-    #[region]
     pub then_region: RegionId,
     #[name = "elseRegion"]
-    #[region]
     pub else_region: RegionId,
     pub results: Vec<Type<'static>>,
 }

@@ -8,9 +8,7 @@ use super::*;
 )]
 pub struct ForeachOp {
     pub targets: Vec<ValueId>,
-    #[attr]
     pub with_zip_shortest: bool,
-    #[region]
     pub body: RegionId,
     pub results: Vec<Type<'static>>,
 }

@@ -9,11 +9,11 @@ pub struct LoadOp {
     pub memref: ValueId,
     #[dtype(is = index)]
     pub indices: Vec<ValueId>,
-    #[attr(default = "false", optional)]
+    #[attr(default = "false")]
     pub nontemporal: Option<Attribute<'static>>,
     #[attr(int = "i64")]
     pub alignment: Option<Attribute<'static>>,
-    #[attr(default = "false", optional)]
+    #[attr(default = "false")]
     pub invariant: Option<Attribute<'static>>,
     #[dtype(el = memref)]
     pub result: Type<'static>,

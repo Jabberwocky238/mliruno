@@ -5,6 +5,5 @@ use super::*;
     format = "(`aggressive` $aggressive^)? attr-dict"
 )]
 pub struct ApplyRewriteTensorOpsAsConstantPatternsOp {
-    #[attr]
     pub aggressive: bool,
 }

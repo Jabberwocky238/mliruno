@@ -7,7 +7,6 @@ use super::*;
 )]
 pub struct ConstrainParamsOp {
     pub params: Vec<ValueId>,
-    #[region]
     pub body: RegionId,
     pub results: Vec<Type<'static>>,
 }

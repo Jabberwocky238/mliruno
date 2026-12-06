@@ -9,7 +9,6 @@ pub struct MapForallToBlocks {
     pub target: ValueId,
     #[attr(dense = "i64")]
     pub grid_dims: Option<Attribute<'static>>,
-    #[attr]
     pub generate_gpu_launch: bool,
     pub result: Type<'static>,
 }

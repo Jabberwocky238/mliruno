@@ -7,7 +7,6 @@ use super::*;
 )]
 pub struct HoistRedundantVectorTransfersOp {
     pub target: ValueId,
-    #[attr]
     pub verify_non_zero_trip: bool,
     pub transformed: Type<'static>,
 }

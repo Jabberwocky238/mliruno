@@ -10,16 +10,12 @@ use super::common::{int_attr, parse_common, print_common, str_len, take, with_pr
 pub struct GlobalOp {
     #[attr]
     pub global_type: Type<'static>,
-    #[attr]
     pub constant: bool,
     pub sym_name: String,
     #[attr(dialect = "llvm.linkage")]
     pub linkage: Attribute<'static>,
-    #[attr]
     pub dso_local: bool,
-    #[attr]
     pub thread_local_: bool,
-    #[attr]
     pub externally_initialized: bool,
     pub value: Option<Attribute<'static>>,
     #[attr(int = "i64")]

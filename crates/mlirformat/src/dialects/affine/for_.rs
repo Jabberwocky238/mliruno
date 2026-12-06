@@ -15,14 +15,11 @@ pub struct ForOp {
     pub upper_bound_operands: Vec<ValueId>,
     pub inits: Vec<ValueId>,
     #[name = "lowerBoundMap"]
-    #[attr]
     pub lower_bound_map: Attribute<'static>,
     #[name = "upperBoundMap"]
-    #[attr]
     pub upper_bound_map: Attribute<'static>,
     #[attr(int = "index")]
     pub step: Attribute<'static>,
-    #[region]
     pub region: RegionId,
     pub results: Vec<Type<'static>>,
 }

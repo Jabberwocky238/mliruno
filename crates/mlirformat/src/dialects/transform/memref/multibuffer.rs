@@ -9,7 +9,6 @@ pub struct MemRefMultiBufferOp {
     pub target: ValueId,
     #[attr(int = "i64")]
     pub factor: Attribute<'static>,
-    #[attr]
     pub skip_analysis: bool,
     pub transformed: Type<'static>,
 }

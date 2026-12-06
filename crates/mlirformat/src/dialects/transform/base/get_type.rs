@@ -6,7 +6,6 @@ use super::*;
 )]
 pub struct GetTypeOp {
     pub value: ValueId,
-    #[attr]
     pub elemental: bool,
     pub type_param: Type<'static>,
 }

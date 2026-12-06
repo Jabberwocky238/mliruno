@@ -9,7 +9,6 @@ use super::super::syntax;
 )]
 pub struct ReplaceOp {
     pub target: ValueId,
-    #[region]
     pub body_region: RegionId,
     pub replacement: Type<'static>,
 }

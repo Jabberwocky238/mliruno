@@ -7,7 +7,6 @@ use super::*;
 )]
 pub struct MergeHandlesOp {
     pub handles: Vec<ValueId>,
-    #[attr]
     pub deduplicate: bool,
     pub result: Type<'static>,
 }

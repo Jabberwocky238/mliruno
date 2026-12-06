@@ -7,7 +7,6 @@ use super::*;
 )]
 pub struct ToBufferOp {
     pub tensor: ValueId,
-    #[attr]
     pub read_only: bool,
     pub buffer: Type<'static>,
 }

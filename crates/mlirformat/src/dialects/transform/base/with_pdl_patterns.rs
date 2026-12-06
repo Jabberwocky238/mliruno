@@ -8,6 +8,5 @@ use super::*;
 )]
 pub struct WithPDLPatternsOp {
     pub root: Option<ValueId>,
-    #[region]
     pub body: RegionId,
 }

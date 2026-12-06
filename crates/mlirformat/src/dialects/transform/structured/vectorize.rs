@@ -12,11 +12,8 @@ pub struct VectorizeOp {
     pub vector_sizes: Vec<ValueId>,
     #[attr(dense = "i64")]
     pub static_vector_sizes: Option<Attribute<'static>>,
-    #[attr]
     pub vectorize_nd_extract: bool,
-    #[attr]
     pub assume_dynamic_dims_match_vec_sizes: bool,
-    #[attr]
     pub create_named_contraction: bool,
     #[attr(dense = "i1")]
     pub scalable_sizes: Option<Attribute<'static>>,

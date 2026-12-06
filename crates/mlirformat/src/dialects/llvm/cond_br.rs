@@ -17,9 +17,7 @@ pub struct CondBrOp {
     #[attr(dialect = "llvm.loop_annotation")]
     pub loop_annotation: Option<Attribute<'static>>,
     #[name = "trueDest"]
-    #[successor]
     pub true_dest: BlockId,
     #[name = "falseDest"]
-    #[successor]
     pub false_dest: BlockId,
 }

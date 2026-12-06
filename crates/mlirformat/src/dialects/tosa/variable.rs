@@ -12,7 +12,6 @@ pub struct VariableOp {
     pub sym_name: Attribute<'static>,
     pub var_shape: Attribute<'static>,
     #[name = "type"]
-    #[attr]
     pub type_: Attribute<'static>,
     pub initial_value: Option<Attribute<'static>>,
 }

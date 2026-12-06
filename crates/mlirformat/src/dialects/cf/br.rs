@@ -6,7 +6,6 @@ use super::*;
     traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator, NoMemoryEffect)
 )]
 pub struct Br {
-    #[successor]
     pub dest: BlockId,
     #[name = "destOperands"]
     pub dest_operands: Vec<ValueId>,

@@ -10,10 +10,8 @@ pub struct IfOp {
     pub operands: Vec<ValueId>,
     pub condition: Attribute<'static>,
     #[name = "thenRegion"]
-    #[region]
     pub then_region: RegionId,
     #[name = "elseRegion"]
-    #[region]
     pub else_region: RegionId,
     pub results: Vec<Type<'static>>,
 }

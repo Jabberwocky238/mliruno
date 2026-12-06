@@ -11,13 +11,9 @@ pub struct MatchStructuredInitOp {
     pub operand_handle: ValueId,
     #[attr(dense = "i64")]
     pub raw_position_list: Attribute<'static>,
-    #[attr]
     pub is_inverted: bool,
-    #[attr]
     pub is_all: bool,
-    #[attr]
     pub permutation: bool,
-    #[attr]
     pub projected_permutation: bool,
     pub result: Option<Type<'static>>,
 }

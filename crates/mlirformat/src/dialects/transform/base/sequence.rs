@@ -13,7 +13,6 @@ pub struct SequenceOp {
     pub failure_propagation_mode: FailurePropagationMode,
     pub root: Option<ValueId>,
     pub extra_bindings: Vec<ValueId>,
-    #[region]
     pub body: RegionId,
     pub results: Vec<Type<'static>>,
 }
