@@ -1,96 +1,28 @@
 //! `riscv.fmax_s`：FMAX.S，`fmax.s rd, rs1, rs2`。
-//!
-//! 编码与共用实现见 `frtype.rs`。
 
-use alloc::string::String;
+use mlircontext::ValueId;
 
-use mlircontext::{Context, Op, Operation, OperationState, ValueId};
-
-use super::frtype::{Alias, Fields, Form};
 use super::reg::Fpr;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
+use crate::mlir;
 
 /// FMAX.S：单精度取大
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[mlir::op(
+    "riscv.fmax_s",
+    format = "$rs1 `,` $rs2 attr-dict `:` type($rs1) `,` type($rs2) `->` type($rd)",
+    asmfmt = "`fmax.s` $rd `,` $rs1 `,` $rs2",
+    mcfmt = "0010100 rs2:5 rs1:5 001 rd:5 1010011",
+    results(rd)
+)]
+#[derive(PartialEq)]
 pub struct FmaxS {
     /// 源 rs1（浮点寄存器）
+    #[slot(Fpr)]
     pub rs1: ValueId,
     /// 源 rs2（浮点寄存器）
+    #[slot(Fpr)]
     pub rs2: ValueId,
     /// 结果 rd 的浮点寄存器
     pub rd: Fpr,
-}
-
-const FORM: Form = Form { op: "riscv.fmax_s", mnemonic: "fmax.s", bits: 0x2800_1053, srcs: 2, src_fp: true, rm: None, alias: Alias::None };
-
-impl From<Fields<Fpr>> for FmaxS {
-    fn from(f: Fields<Fpr>) -> Self {
-        Self { rs1: f.rs[0], rs2: f.rs[1], rd: f.rd }
-    }
-}
-
-impl FmaxS {
-    fn fields(&self) -> Fields<Fpr> {
-        Fields { rs: [self.rs1, self.rs2, ValueId::default()], rd: self.rd, rm: 0 }
-    }
-}
-
-impl<'a> Op<'a> for FmaxS {
-    const NAME: &str = "fmax_s";
-    const DIALECT: &str = "riscv";
-
-    fn state(&self) -> OperationState<'a> {
-        FORM.state(&self.fields())
-    }
-}
-
-impl<'a> TryFrom<&Operation<'a>> for FmaxS {
-    type Error = ();
-
-    fn try_from(op: &Operation<'a>) -> Result<Self, ()> {
-        FORM.try_from(op).map(Self::from)
-    }
-}
-
-impl<'a> IRParse<'a> for FmaxS {
-    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        FORM.ir_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl IRPrint for FmaxS {
-    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        FORM.ir_print(&self.fields(), ssa, p)
-    }
-}
-
-impl<'a> AsmParse<'a> for FmaxS {
-    const MNEMONICS: &'static [&'static str] = &["fmax.s"];
-
-    fn asm_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
-        FORM.asm_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl AsmPrint for FmaxS {
-    fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
-        FORM.asm_print(&self.fields(), ssa)
-    }
-}
-
-impl<'a> MCParse<'a> for FmaxS {
-    const MATCH: &'static [(u64, u64)] = &[FORM.pattern()];
-
-    fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
-        FORM.mc_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl MCPrint for FmaxS {
-    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
-        out.u32_le(FORM.mc_print(&self.fields(), ssa)?);
-        Ok(())
-    }
 }
 
 #[cfg(test)]
