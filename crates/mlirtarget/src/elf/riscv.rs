@@ -4,17 +4,22 @@
 //! `pcrel_hi20`、`pcrel_lo12_i`、`pcrel_lo12_s`（目标是配对 `auipc` 的位置，即 [`RelocTarget::Here`](crate::RelocTarget)）、
 //! `hi20`、`lo12_i`、`lo12_s`、`got_hi20`、`rvc_branch`、`rvc_jump`。
 //! 开启松弛（linker relaxation）时，可松弛的重定位后面再跟一条 `R_RISCV_RELAX`。
+//!
+//! 映射符号：代码节 `$x<ISA 串>`（与 LLVM 相同，如 `$xrv64i2p1_c2p0_zca1p0`），数据节 `$d`。ISA 串缺省只由 `e_flags`
+//! 推出基础指令集与 C 扩展；其余扩展用 [`Riscv::isa`] 指定。
 
 use super::arch::lookup;
 use super::{ElfArch, ElfReloc};
-use crate::{Reloc, TargetError};
+use crate::{Reloc, SectionKind, TargetError};
 
 /// RISC-V
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct Riscv {
     xlen64: bool,
     flags: u32,
     relax: bool,
+    /// 映射符号里的 ISA 串；`None` 由 `e_flags` 推出
+    isa: Option<String>,
 }
 
 impl Riscv {
@@ -31,17 +36,36 @@ impl Riscv {
 
     /// RV64，`flags` 为上面各常量之或；默认不松弛
     pub fn rv64(flags: u32) -> Self {
-        Self { xlen64: true, flags, relax: false }
+        Self { xlen64: true, flags, relax: false, isa: None }
     }
 
     /// RV32
     pub fn rv32(flags: u32) -> Self {
-        Self { xlen64: false, flags, relax: false }
+        Self { xlen64: false, flags, relax: false, isa: None }
     }
 
-    /// RV64GC（lp64d）
+    /// RV64GC（lp64d）；ISA 串同 LLVM 的 `-march=rv64gc`
     pub fn rv64gc() -> Self {
         Self::rv64(Self::RVC | Self::FLOAT_ABI_DOUBLE)
+            .isa("rv64i2p1_m2p0_a2p1_f2p2_d2p2_c2p0_zicsr2p0_zifencei2p0_zmmul1p0_zaamo1p0_zalrsc1p0_zca1p0_zcd1p0")
+    }
+
+    /// 指定映射符号里的 ISA 串（LLVM 的写法，如 `rv64i2p1_m2p0_c2p0_zca1p0`）
+    pub fn isa(self, isa: impl Into<String>) -> Self {
+        Self { isa: Some(isa.into()), ..self }
+    }
+
+    /// 映射符号里的 ISA 串
+    fn isa_string(&self) -> String {
+        if let Some(s) = &self.isa {
+            return s.clone();
+        }
+        let base = if self.flags & Self::RVE != 0 { "e2p0" } else { "i2p1" };
+        let mut s = format!("rv{}{base}", if self.xlen64 { 64 } else { 32 });
+        if self.flags & Self::RVC != 0 {
+            s.push_str("_c2p0_zca1p0");
+        }
+        s
     }
 
     /// 开 / 关链接器松弛（附带 `R_RISCV_RELAX`）
@@ -90,6 +114,10 @@ impl ElfArch for Riscv {
 
     fn function_align(&self) -> u64 {
         if self.flags & Self::RVC != 0 { 2 } else { 4 }
+    }
+
+    fn mapping_symbol(&self, kind: SectionKind) -> Option<String> {
+        Some(if kind == SectionKind::Text { format!("$x{}", self.isa_string()) } else { "$d".into() })
     }
 
     fn relocs(&self, r: &Reloc) -> Result<Vec<ElfReloc>, TargetError> {

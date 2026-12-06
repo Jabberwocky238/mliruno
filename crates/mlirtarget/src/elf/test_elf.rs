@@ -121,7 +121,8 @@ fn reloc(insn: u64, len: u32, at: u32, fixup: &'static str, target: RelocTarget,
 
 /// 局部符号都排在全局符号前面，`sh_info` 指向第一个全局符号
 fn check_order(e: &Elf) {
-    let first = e.symbols.iter().position(|s| s.1 != 0).map_or(e.symbols.len(), |i| i + 1);
+    // 下标含空符号；没有全局符号时为符号总数
+    let first = e.symbols.iter().position(|s| s.1 != 0).map_or(e.symbols.len() + 1, |i| i + 1);
     assert_eq!(e.first_global as usize, first);
     assert!(e.symbols[first - 1..].iter().all(|s| s.1 != 0));
 }
@@ -263,7 +264,7 @@ fn riscv32_class() {
     o.define("f", t, 0, 4, Binding::Global, SymbolKind::Func);
     let e = write(Riscv::rv32(0), &o, "riscv32");
     assert!(!e.class64);
-    assert_eq!(e.symbols, [("f".to_string(), 1, 2, ".text".to_string(), 0, 4)]);
+    assert_eq!(e.symbols, [("$xrv32i2p1".to_string(), 0, 0, ".text".to_string(), 0, 0), ("f".to_string(), 1, 2, ".text".to_string(), 0, 4)]);
 }
 
 /// 不认识的 fixup 报错
@@ -275,4 +276,31 @@ fn unknown_fixup() {
     let s = o.symbol("x");
     o.add_reloc(t, reloc(0, 4, 0, "nope", RelocTarget::Symbol(s), 0));
     assert!(ElfWriter::new(Aarch64::new()).write(&o, &mut Cursor::new(Vec::new())).is_err());
+}
+
+/// 映射符号：与 llvm-mc 相同——aarch64 代码 `$x`、数据（含 .bss）`$d`；RISC-V 代码 `$x<ISA 串>`；x86 没有；空节不生成
+#[test]
+fn mapping_symbols() {
+    let build = || {
+        let mut o = Object::new();
+        let t = o.add_section(".text", SectionKind::Text, 4);
+        o.append(t, &[0xC0, 0x03, 0x5F, 0xD6], 4, 0);
+        let d = o.add_section(".data", SectionKind::Data, 4);
+        o.append(d, &[1, 0, 0, 0], 4, 0);
+        let b = o.add_section(".bss", SectionKind::Bss, 4);
+        o.reserve(b, 4, 4);
+        o.add_section(".rodata", SectionKind::ReadOnly, 1);
+        o
+    };
+    let maps = |e: &Elf| -> Vec<(String, String)> { e.symbols.iter().filter(|s| s.0.starts_with('$')).map(|s| (s.0.clone(), s.3.clone())).collect() };
+    let pairs = |v: &[(&str, &str)]| -> Vec<(String, String)> { v.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect() };
+    let e = write(Aarch64::new(), &build(), "map_aarch64");
+    assert_eq!(maps(&e), pairs(&[("$x", ".text"), ("$d", ".data"), ("$d", ".bss")]));
+    assert!(e.symbols.iter().filter(|s| s.0.starts_with('$')).all(|s| s.1 == 0 && s.2 == 0 && s.4 == 0));
+    check_order(&e);
+    let e = write(Riscv::rv64(Riscv::RVC), &build(), "map_rv64c");
+    assert_eq!(maps(&e)[0], ("$xrv64i2p1_c2p0_zca1p0".to_string(), ".text".to_string()));
+    let e = write(Riscv::rv64gc(), &build(), "map_rv64gc");
+    assert_eq!(maps(&e)[0].0, "$xrv64i2p1_m2p0_a2p1_f2p2_d2p2_c2p0_zicsr2p0_zifencei2p0_zmmul1p0_zaamo1p0_zalrsc1p0_zca1p0_zcd1p0");
+    assert!(maps(&write(X86_64, &build(), "map_x86_64")).is_empty());
 }

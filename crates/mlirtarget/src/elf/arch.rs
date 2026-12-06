@@ -1,6 +1,6 @@
 //! 架构在 ELF 里的差异
 
-use crate::{Layout, Reloc, TargetError};
+use crate::{Layout, Reloc, SectionKind, TargetError};
 
 /// 一条 ELF 重定位（由一处 fixup 映射而来；一处 fixup 可以映射成多条，如 RISC-V 附带 `R_RISCV_RELAX`）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,6 +43,11 @@ pub trait ElfArch: Send + Sync {
     /// 代码节对齐时填充的字节
     fn code_fill(&self) -> u8 {
         0
+    }
+    /// 节起点的映射符号（aarch64 / RISC-V 的 `$x` / `$d`，供反汇编器区分代码与数据）；`None` 为不生成
+    fn mapping_symbol(&self, kind: SectionKind) -> Option<String> {
+        let _ = kind;
+        None
     }
     /// 数据布局与代码排布
     fn layout(&self) -> Layout {

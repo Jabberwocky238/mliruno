@@ -7,7 +7,7 @@
 //! 其余（数据节、重定位、符号表、节头表）照常写在后面。REL 格式要写进 `.text` 的 addend 回头 seek 去改。
 //!
 //! 节头顺序：空节、`Object` 的各节、各节的重定位节、`.note.GNU-stack`、`.symtab`、`.strtab`、`.shstrtab`。
-//! 符号顺序：空符号、局部符号（含为 `RelocTarget::Here` 生成的标签）、全局 / 弱符号；`.symtab` 的 `sh_info`
+//! 符号顺序：空符号、为 `RelocTarget::Here` 生成的标签、映射符号（`ElfArch::mapping_symbol`）、局部符号、全局 / 弱符号；`.symtab` 的 `sh_info`
 //! 是第一个非局部符号的下标。
 
 use std::io::{Seek, SeekFrom, Write};
@@ -219,6 +219,16 @@ impl ElfWriter {
                 bind: 0,
                 kind: 0,
             });
+        }
+        // 映射符号：每个非空的节起点一个（局部、无类型）
+        for (i, sec) in obj.sections.iter().enumerate() {
+            let size = if sec.kind == SectionKind::Bss || sec.streamed.is_some() { sec.size } else { sec.data.len() as u64 };
+            if size == 0 {
+                continue;
+            }
+            if let Some(name) = a.mapping_symbol(sec.kind) {
+                syms.push(Sym { name, shndx: shndx_of(i), value: 0, size: 0, bind: 0, kind: 0 });
+            }
         }
         let mut symbol_index = vec![0usize; obj.symbols.len()];
         for pass_local in [true, false] {

@@ -540,7 +540,9 @@ mlirtarget 负责**输出**：通过 trait 和目标约束条件，把 IR 输出
   x86、RISC-V 的 fixup 名字由 mlirtarget 预定（见各文件），以后的方言照此命名。
 - glibc 与 musl 的目标文件相同（`ELFOSABI_NONE`），区别在链接阶段（crt、动态链接器路径、静态链接）。可执行文件目前交给外部链接器（ld.lld）。
 - 文件布局：文件头占位 → 各节 → 重定位节 → `.symtab` / `.strtab` / `.shstrtab` → 节头表 → 回头改写文件头（输出端 `Write + Seek`）。
-  另带空的 `.note.GNU-stack`。暂不生成映射符号（aarch64 `$x`、RISC-V `$x<isa>`）。
+  另带空的 `.note.GNU-stack`。
+- 映射符号（`ElfArch::mapping_symbol`，与 llvm-mc 相同）：每个非空节起点一个局部无类型符号——aarch64 代码 `$x`、数据（含 `.bss`）`$d`；
+  RISC-V 代码 `$x<ISA 串>`（缺省由 `e_flags` 推出，`Riscv::isa` 指定，`rv64gc()` 同 LLVM `-march=rv64gc`）、数据 `$d`；x86 不生成。
 - 验证：
   - 同一段汇编由 llvm-mc 生成参考 `.o`，对照符号、重定位（类型 / 偏移 / addend）与代码字节。
   - `scripts/link-check.sh`：`test_link` 写出的 aarch64 / x86_64 / i386 / riscv64 目标文件用 ld.lld 静态链接（裸 `_start`，以及与 musl 的

@@ -2,7 +2,7 @@
 
 use super::arch::lookup;
 use super::{ElfArch, ElfReloc};
-use crate::{Reloc, TargetError};
+use crate::{Reloc, SectionKind, TargetError};
 
 /// AArch64（小端；`big_endian` 为 aarch64_be）
 #[derive(Debug, Clone, Copy, Default)]
@@ -56,6 +56,11 @@ impl ElfArch for Aarch64 {
 
     fn function_align(&self) -> u64 {
         4
+    }
+
+    /// 代码节 `$x`、数据节 `$d`（AAELF64 的映射符号）
+    fn mapping_symbol(&self, kind: SectionKind) -> Option<String> {
+        Some(if kind == SectionKind::Text { "$x" } else { "$d" }.into())
     }
 
     fn relocs(&self, r: &Reloc) -> Result<Vec<ElfReloc>, TargetError> {
