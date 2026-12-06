@@ -4,6 +4,8 @@
 use mlircontext::{Attribute, Context, FunctionType, IntoStatic, NamedAttr, RegionId, Signature, Type, ValueId};
 
 #[allow(unused_imports)]
+use crate::function::{parse_args, parse_results, per_value, print_args, print_results};
+#[allow(unused_imports)]
 use crate::{mlir, named, symbol_name, symbol_text, Cursor, IRParse, IRPrint, ParseError, Printer, SsaCfg};
 
 #[mlir::dialect("func")]

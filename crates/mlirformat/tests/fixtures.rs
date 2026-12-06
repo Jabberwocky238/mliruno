@@ -84,8 +84,9 @@ fn registered() -> (Dialects, Vec<&'static str>) {
     a.register_op::<arith::TruncI>();
     a.register_op::<arith::UIToFP>();
     a.register_op::<arith::XOrI>();
-    // gpu.func / launch / launch_func / warp_execute_on_lane_0 待手写，暂不注册
+    // gpu.launch / launch_func / warp_execute_on_lane_0 待手写，暂不注册
     let mut g = gpu::GpuDialect::default();
+    g.register_op::<gpu::Func>();
     g.register_op::<gpu::AllReduceOp>();
     g.register_op::<gpu::BallotOp>();
     g.register_op::<gpu::BarrierOp>();

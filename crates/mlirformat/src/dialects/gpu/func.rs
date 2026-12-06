@@ -1,6 +1,8 @@
 use super::*;
 
-// TODO: 旧版为手写 custom 形式（Parse/Print），需手写 IRParse / IRPrint
+/// `gpu.func @name(%arg0: t, ..) [-> ..] [workgroup(%a : t, ..)] [private(%b : t, ..)] [kernel] [attributes {..}] { .. }`
+///
+/// `sym_name` 是可丢弃属性；workgroup / private 附属内存是入口块里排在参数之后的块参数。
 #[mlir::op(
     "gpu.func",
     traits(AffineScope, AutomaticAllocationScope, IsIsolatedFromAbove)
@@ -18,4 +20,114 @@ pub struct Func {
     pub workgroup_attributions: Option<Attribute<'static>>,
     pub kernel: bool,
     pub body: RegionId,
+}
+
+/// custom 形式里写进 `attributes {..}` 的 properties
+const KNOWN: [&str; 3] = ["known_block_size", "known_cluster_size", "known_grid_size"];
+
+/// `workgroup(%a : t {attrs}, ..)` / `private(..)`：没有该关键字时为空
+fn parse_attributions<'a>(p: &mut Cursor<'_, 'a>, kw: &str) -> Result<(Vec<(Str<'a>, Type<'a>, Option<Str<'a>>)>, Vec<Vec<NamedAttr<'static>>>), ParseError> {
+    let (mut args, mut dicts) = (Vec::new(), Vec::new());
+    if !p.eat_kw(kw) {
+        return Ok((args, dicts));
+    }
+    p.expect("(")?;
+    if !p.eat(")") {
+        loop {
+            let name = p.value_name()?;
+            p.expect(":")?;
+            let ty = p.ty()?;
+            dicts.push(p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect());
+            let loc = p.opt_loc()?;
+            args.push((name, ty, loc));
+            if !p.eat(",") {
+                break;
+            }
+        }
+        p.expect(")")?;
+    }
+    Ok((args, dicts))
+}
+
+fn print_attributions(p: &Printer<'_>, ssa: &SsaCfg<'_>, kw: &str, args: &[ValueId], dicts: &Option<Attribute<'static>>) -> String {
+    if args.is_empty() {
+        return String::new();
+    }
+    let parts: Vec<String> = args.iter().enumerate().map(|(i, v)| format!("{} : {}{}", p.value(*v), ssa.value_type(*v), dict_text(dict_at(dicts, i)))).collect();
+    format!(" {kw}({})", parts.join(", "))
+}
+
+impl<'a> IRParse<'a> for Func {
+    fn ir_parse(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+        p.ws();
+        let sym_name = String::from(symbol_name(p.symbol()?));
+        let args = parse_args(p)?;
+        let (results, res_dicts) = parse_results(p)?;
+        let (workgroup, workgroup_dicts) = parse_attributions(p, "workgroup")?;
+        let (private, private_dicts) = parse_attributions(p, "private")?;
+        let kernel = p.eat_kw("kernel");
+        let mut f = Func { kernel, ..Default::default() };
+        for a in p.opt_attributes()? {
+            let v = a.value.clone().map(IntoStatic::into_static);
+            match &*a.name {
+                "known_block_size" => f.known_block_size = v,
+                "known_grid_size" => f.known_grid_size = v,
+                "known_cluster_size" => f.known_cluster_size = v,
+                _ => f.attrs.push(a.into_static()),
+            }
+        }
+        f.attrs.push(named("sym_name", Attribute::Str { lit: Str::from(sym_name), ty: None }));
+        f.attrs.sort_by(|a, b| a.name.cmp(&b.name));
+        let count = workgroup.len();
+        let mut entry = args.named;
+        entry.extend(workgroup);
+        entry.extend(private);
+        f.body = p.region_with_entry(ctx, ssa, entry)?;
+        f.function_type = Type::Function(Box::new(FunctionType { inputs: args.types, results }));
+        f.arg_attrs = per_value(args.attrs);
+        f.res_attrs = per_value(res_dicts);
+        f.workgroup_attrib_attrs = per_value(workgroup_dicts);
+        f.private_attrib_attrs = per_value(private_dicts);
+        f.workgroup_attributions = (count != 0).then(|| Attribute::Int { lit: Str::from(format!("{count}")), ty: Some(Type::int(64)) });
+        Ok(f)
+    }
+}
+
+impl IRPrint for Func {
+    fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
+        let (inputs, results) = match &self.function_type {
+            Type::Function(f) => (&f.inputs[..], &f.results[..]),
+            _ => (&[][..], &[][..]),
+        };
+        let name = match self.attrs.iter().find(|a| &*a.name == "sym_name").and_then(|a| a.value.as_ref()) {
+            Some(Attribute::Str { lit, .. }) => String::from(&**lit),
+            _ => String::new(),
+        };
+        let entry = ssa.blocks(self.body).first().copied();
+        let mut out = format!(" {}", symbol_text(&name));
+        out.push_str(&print_args(p, ssa, entry, inputs, &self.arg_attrs));
+        out.push_str(&print_results(results, &self.res_attrs));
+        let extra: Vec<ValueId> = entry.map(|b| ssa.args(b).iter().skip(inputs.len()).copied().collect()).unwrap_or_default();
+        let workgroups = match &self.workgroup_attributions {
+            Some(Attribute::Int { lit, .. }) => lit.trim().parse().unwrap_or(0),
+            _ => 0,
+        };
+        let (workgroup, private) = extra.split_at(workgroups.min(extra.len()));
+        out.push_str(&print_attributions(p, ssa, "workgroup", workgroup, &self.workgroup_attrib_attrs));
+        out.push_str(&print_attributions(p, ssa, "private", private, &self.private_attrib_attrs));
+        if self.kernel {
+            out.push_str(" kernel");
+        }
+        let mut attrs: Vec<NamedAttr<'static>> = self.attrs.iter().filter(|a| &*a.name != "sym_name").cloned().collect();
+        for (k, v) in KNOWN.iter().zip([&self.known_block_size, &self.known_cluster_size, &self.known_grid_size]) {
+            if let Some(v) = v {
+                attrs.push(named(k, v.clone()));
+            }
+        }
+        attrs.sort_by(|a, b| a.name.cmp(&b.name));
+        out.push_str(&p.attributes(&attrs, &[]));
+        out.push(' ');
+        out.push_str(&p.region(ctx, ssa, self.body, false));
+        out
+    }
 }
