@@ -15,8 +15,10 @@ pub struct SwitchOp {
     pub case_operand_segments: Attribute<'static>,
     #[attr(dense = "i32")]
     pub branch_weights: Option<Attribute<'static>>,
-    #[successor(name = "defaultDestination")]
+    #[name = "defaultDestination"]
+    #[successor]
     pub default_destination: BlockId,
-    #[successor(name = "caseDestinations")]
+    #[name = "caseDestinations"]
+    #[successor]
     pub case_destinations: Vec<BlockId>,
 }

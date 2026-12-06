@@ -11,7 +11,8 @@ pub struct LoadOp {
     pub volatile_: bool,
     pub nontemporal: bool,
     pub invariant: bool,
-    #[attr(name = "invariantGroup")]
+    #[name = "invariantGroup"]
+    #[attr]
     pub invariant_group: bool,
     #[attr(int = "i64", default = "0")]
     pub ordering: Option<AtomicOrdering>,

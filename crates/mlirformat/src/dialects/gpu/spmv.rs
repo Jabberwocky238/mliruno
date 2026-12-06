@@ -18,10 +18,13 @@ pub struct SpMVOp {
     #[dtype(is = "!gpu.sparse.dntensor_handle")]
     pub dn_y: ValueId,
     pub buffer: ValueId,
-    #[attr(name = "modeA", dialect = "gpu<mat_transpose_mode", default = "NON_TRANSPOSE")]
+    #[name = "modeA"]
+    #[attr(dialect = "gpu<mat_transpose_mode", default = "NON_TRANSPOSE")]
     pub mode_a: Option<Attribute<'static>>,
-    #[attr(name = "computeType")]
+    #[name = "computeType"]
+    #[attr]
     pub compute_type: Attribute<'static>,
-    #[dtype(name = "asyncToken", is = "!gpu.async.token")]
+    #[name = "asyncToken"]
+    #[dtype(is = "!gpu.async.token")]
     pub async_token: Vec<Type<'static>>,
 }

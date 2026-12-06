@@ -17,13 +17,17 @@ pub struct ForallOp {
     #[name = "dynamicStep"]
     pub dynamic_step: Vec<ValueId>,
     pub outputs: Vec<ValueId>,
-    #[attr(name = "staticLowerBound", dense = "i64")]
+    #[name = "staticLowerBound"]
+    #[attr(dense = "i64")]
     pub static_lower_bound: Attribute<'static>,
-    #[attr(name = "staticUpperBound", dense = "i64")]
+    #[name = "staticUpperBound"]
+    #[attr(dense = "i64")]
     pub static_upper_bound: Attribute<'static>,
-    #[attr(name = "staticStep", dense = "i64")]
+    #[name = "staticStep"]
+    #[attr(dense = "i64")]
     pub static_step: Attribute<'static>,
-    #[attr(name = "mapping")]
+    #[name = "mapping"]
+    #[attr]
     pub mapping: Option<Attribute<'static>>,
     #[region]
     pub region: RegionId,

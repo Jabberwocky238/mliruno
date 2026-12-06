@@ -7,8 +7,10 @@ use super::*;
 )]
 pub struct DbgValueOp {
     pub value: ValueId,
-    #[attr(name = "varInfo", dialect = "llvm.di_local_variable")]
+    #[name = "varInfo"]
+    #[attr(dialect = "llvm.di_local_variable")]
     pub var_info: Attribute<'static>,
-    #[attr(name = "locationExpr", dialect = "llvm.di_expression", default = "<>")]
+    #[name = "locationExpr"]
+    #[attr(dialect = "llvm.di_expression", default = "<>")]
     pub location_expr: Option<Attribute<'static>>,
 }

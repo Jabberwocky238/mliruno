@@ -7,7 +7,8 @@ use super::*;
 )]
 pub struct ConstrainedFPExtIntr {
     pub arg_0: ValueId,
-    #[attr(name = "fpExceptionBehavior", int = "i64")]
+    #[name = "fpExceptionBehavior"]
+    #[attr(int = "i64")]
     pub fp_exception_behavior: FPExceptionBehavior,
     pub res: Type<'static>,
 }

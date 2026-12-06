@@ -6,7 +6,8 @@ use super::*;
     traits(HasRecursiveMemoryEffects)
 )]
 pub struct ExecuteRegion {
-    #[attr(name = "no_inline")]
+    #[name = "no_inline"]
+    #[attr]
     pub no_inline: bool,
     #[region]
     pub region: RegionId,

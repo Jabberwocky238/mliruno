@@ -8,7 +8,8 @@ pub struct MatrixColumnMajorStoreOp {
     pub matrix: ValueId,
     pub data: ValueId,
     pub stride: ValueId,
-    #[attr(name = "isVolatile", int = "i1")]
+    #[name = "isVolatile"]
+    #[attr(int = "i1")]
     pub is_volatile: Attribute<'static>,
     #[attr(int = "i32")]
     pub rows: Attribute<'static>,

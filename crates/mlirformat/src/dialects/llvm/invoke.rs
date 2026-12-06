@@ -18,14 +18,17 @@ pub struct InvokeOp {
     pub res_attrs: Option<Attribute<'static>>,
     #[attr(dense = "i32")]
     pub branch_weights: Option<Attribute<'static>>,
-    #[attr(name = "CConv", dialect = "llvm.cconv", default = "<ccc>")]
+    #[name = "CConv"]
+    #[attr(dialect = "llvm.cconv", default = "<ccc>")]
     pub c_conv: Option<Attribute<'static>>,
     #[attr(dense = "i32")]
     pub op_bundle_sizes: Attribute<'static>,
     pub op_bundle_tags: Option<Attribute<'static>>,
-    #[successor(name = "normalDest")]
+    #[name = "normalDest"]
+    #[successor]
     pub normal_dest: BlockId,
-    #[successor(name = "unwindDest")]
+    #[name = "unwindDest"]
+    #[successor]
     pub unwind_dest: BlockId,
     pub result: Vec<Type<'static>>,
 }

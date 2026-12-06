@@ -217,7 +217,6 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
     let prop_names: Vec<String> = props.iter().map(Ident::to_string).collect();
     let maps_field = if has_maps {
         quote! {
-            #[attr(name = "indexing_maps")]
             pub indexing_maps: ::core::option::Option<::mlircontext::Attribute<'static>>,
         }
     } else {
@@ -286,7 +285,6 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
             pub outputs: ::std::vec::Vec<::mlircontext::ValueId>,
             #maps_field
             #(
-                #[attr(name = #prop_names)]
                 pub #props: ::core::option::Option<::mlircontext::Attribute<'static>>,
             )*
             #[region]

@@ -8,9 +8,11 @@ use super::*;
 pub struct If {
     #[dtype(is = i1)]
     pub condition: ValueId,
-    #[region(name = "thenRegion")]
+    #[name = "thenRegion"]
+    #[region]
     pub then_region: RegionId,
-    #[region(name = "elseRegion")]
+    #[name = "elseRegion"]
+    #[region]
     pub else_region: RegionId,
     pub results: Vec<Type<'static>>,
 }

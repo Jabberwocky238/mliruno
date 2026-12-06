@@ -15,7 +15,8 @@ pub struct For {
     pub step: ValueId,
     #[name = "initArgs"]
     pub init_args: Vec<ValueId>,
-    #[attr(name = "unsignedCmp")]
+    #[name = "unsignedCmp"]
+    #[attr]
     pub unsigned_cmp: bool,
     #[region]
     pub region: RegionId,

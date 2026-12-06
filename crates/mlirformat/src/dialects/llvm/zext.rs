@@ -7,7 +7,8 @@ use super::*;
 )]
 pub struct ZExtOp {
     pub arg: ValueId,
-    #[attr(name = "nonNeg")]
+    #[name = "nonNeg"]
+    #[attr]
     pub non_neg: bool,
     pub res: Type<'static>,
 }

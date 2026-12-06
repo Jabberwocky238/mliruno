@@ -5,7 +5,8 @@ use super::*;
 pub struct Transpose {
     pub input: ValueId,
     pub init: ValueId,
-    #[attr(name = "permutation")]
+    #[name = "permutation"]
+    #[attr]
     pub permutation: Attribute<'static>,
     pub region: RegionId,
     pub result: Vec<Type<'static>>,

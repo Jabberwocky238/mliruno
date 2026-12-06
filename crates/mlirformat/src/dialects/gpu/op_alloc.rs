@@ -15,9 +15,11 @@ pub struct AllocOp {
     #[name = "symbolOperands"]
     #[dtype(is = index)]
     pub symbol_operands: Vec<ValueId>,
-    #[attr(name = "hostShared")]
+    #[name = "hostShared"]
+    #[attr]
     pub host_shared: bool,
     pub memref: Type<'static>,
-    #[dtype(name = "asyncToken", is = "!gpu.async.token")]
+    #[name = "asyncToken"]
+    #[dtype(is = "!gpu.async.token")]
     pub async_token: Vec<Type<'static>>,
 }

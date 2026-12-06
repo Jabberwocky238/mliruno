@@ -9,7 +9,8 @@ pub struct SubgroupMmaLoadMatrixOp {
     pub src_memref: ValueId,
     #[dtype(is = index)]
     pub indices: Vec<ValueId>,
-    #[attr(name = "leadDimension", int = "index")]
+    #[name = "leadDimension"]
+    #[attr(int = "index")]
     pub lead_dimension: Attribute<'static>,
     pub transpose: bool,
     pub res: Type<'static>,

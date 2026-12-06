@@ -8,11 +8,14 @@ pub struct PrefetchOp {
     pub memref: ValueId,
     #[dtype(is = index)]
     pub indices: Vec<ValueId>,
-    #[attr(name = "isWrite")]
+    #[name = "isWrite"]
+    #[attr]
     pub is_write: Attribute<'static>,
-    #[attr(name = "localityHint", int = "i32")]
+    #[name = "localityHint"]
+    #[attr(int = "i32")]
     pub locality_hint: Attribute<'static>,
-    #[attr(name = "isDataCache")]
+    #[name = "isDataCache"]
+    #[attr]
     pub is_data_cache: Attribute<'static>,
 }
 

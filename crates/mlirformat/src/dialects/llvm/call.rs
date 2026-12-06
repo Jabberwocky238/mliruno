@@ -10,11 +10,14 @@ pub struct CallOp {
     pub op_bundle_operands: Vec<ValueId>,
     pub var_callee_type: Option<Attribute<'static>>,
     pub callee: Option<Attribute<'static>>,
-    #[attr(name = "fastmathFlags", dialect = "llvm.fastmath", default = "<none>")]
+    #[name = "fastmathFlags"]
+    #[attr(dialect = "llvm.fastmath", default = "<none>")]
     pub fastmath_flags: Option<Attribute<'static>>,
-    #[attr(name = "CConv", dialect = "llvm.cconv", default = "<ccc>")]
+    #[name = "CConv"]
+    #[attr(dialect = "llvm.cconv", default = "<ccc>")]
     pub c_conv: Option<Attribute<'static>>,
-    #[attr(name = "TailCallKind", dialect = "llvm.tailcallkind", default = "<none>")]
+    #[name = "TailCallKind"]
+    #[attr(dialect = "llvm.tailcallkind", default = "<none>")]
     pub tail_call_kind: Option<Attribute<'static>>,
     #[attr(dialect = "llvm.memory_effects")]
     pub memory_effects: Option<Attribute<'static>>,

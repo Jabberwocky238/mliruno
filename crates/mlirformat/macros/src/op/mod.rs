@@ -265,7 +265,7 @@ fn field_of(f: &syn::Field, results: &[Ident], fixed: &mut Vec<(Ident, Infer)>) 
             continue;
         }
         let Some(marker) = MARKERS.into_iter().find(|m| a.path().is_ident(m)) else { continue };
-        let (mut infer, mut pname, mut dialect, mut default, mut int, mut symbol, mut dense) = (None, None, None, None, None, false, None);
+        let (mut infer, mut dialect, mut default, mut int, mut symbol, mut dense) = (None, None, None, None, false, None);
         // `#[dtype(reg = Gpr)]`：寄存器 operand，寄存器类型
         let mut reg_class: Option<Ident> = None;
         let mut when: Option<Ident> = None;
@@ -274,7 +274,7 @@ fn field_of(f: &syn::Field, results: &[Ident], fixed: &mut Vec<(Ident, Infer)>) 
                 let key = m.path.get_ident().map(Ident::to_string).unwrap_or_default();
                 let value = |m: &syn::meta::ParseNestedMeta| m.value().and_then(|v| v.parse::<LitStr>()).map(|s| s.value());
                 match (marker, key.as_str()) {
-                    (_, "name") => pname = Some(value(&m)?),
+                    (_, "name") => return Err(m.error("名字写成字段上的 `#[name = \"..\"]`")),
                     ("dtype", "reg") => reg_class = Some(m.value()?.parse()?),
                     ("dtype", "when") => when = Some(m.value()?.parse()?),
                     ("dtype", "is") => {
@@ -310,9 +310,6 @@ fn field_of(f: &syn::Field, results: &[Ident], fixed: &mut Vec<(Ident, Infer)>) 
                 }
                 Ok(())
             })?;
-        }
-        if let Some(n) = pname.clone() {
-            name = n;
         }
         if let Some(cls) = reg_class {
             if last_segment(arity_of(&f.ty).1).as_deref() != Some("ValueId") {

@@ -16,6 +16,7 @@ pub struct SpMatGetSizeOp {
     pub cols: Type<'static>,
     #[dtype(is = index)]
     pub nnz: Type<'static>,
-    #[dtype(name = "asyncToken", is = "!gpu.async.token")]
+    #[name = "asyncToken"]
+    #[dtype(is = "!gpu.async.token")]
     pub async_token: Vec<Type<'static>>,
 }

@@ -6,6 +6,7 @@ use super::*;
     traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
 )]
 pub struct DynamicSharedMemoryOp {
-    #[dtype(name = "resultMemref")]
+    #[name = "resultMemref"]
+    #[dtype]
     pub result_memref: Type<'static>,
 }

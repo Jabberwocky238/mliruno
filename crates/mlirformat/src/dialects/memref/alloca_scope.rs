@@ -8,7 +8,8 @@ use super::*;
     traits(AutomaticAllocationScope, HasRecursiveMemoryEffects, NoRegionArguments, SingleBlock)
 )]
 pub struct AllocaScopeOp {
-    #[region(name = "bodyRegion")]
+    #[name = "bodyRegion"]
+    #[region]
     pub body_region: RegionId,
     pub results: Vec<Type<'static>>,
 }

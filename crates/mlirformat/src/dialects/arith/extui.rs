@@ -8,7 +8,8 @@ use super::*;
 pub struct ExtUI {
     #[name = "in"]
     pub input: ValueId,
-    #[attr(name = "nonNeg")]
+    #[name = "nonNeg"]
+    #[attr]
     pub non_neg: bool,
     pub out: Type<'static>,
 }

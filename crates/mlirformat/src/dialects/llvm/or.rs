@@ -8,7 +8,8 @@ use super::*;
 pub struct OrOp {
     pub lhs: ValueId,
     pub rhs: ValueId,
-    #[attr(name = "isDisjoint")]
+    #[name = "isDisjoint"]
+    #[attr]
     pub is_disjoint: bool,
     pub res: Type<'static>,
 }

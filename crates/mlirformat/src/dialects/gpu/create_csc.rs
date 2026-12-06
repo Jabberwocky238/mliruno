@@ -21,6 +21,7 @@ pub struct CreateCscOp {
     pub values: ValueId,
     #[dtype(is = "!gpu.sparse.spmat_handle")]
     pub spmat: Type<'static>,
-    #[dtype(name = "asyncToken", is = "!gpu.async.token")]
+    #[name = "asyncToken"]
+    #[dtype(is = "!gpu.async.token")]
     pub async_token: Vec<Type<'static>>,
 }

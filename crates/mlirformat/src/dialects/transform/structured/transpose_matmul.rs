@@ -7,7 +7,8 @@ use super::*;
 )]
 pub struct TransposeMatmulOp {
     pub target: ValueId,
-    #[attr(name = "inputToTranspose", int = "i32", default = "lhs")]
+    #[name = "inputToTranspose"]
+    #[attr(int = "i32", default = "lhs")]
     pub input_to_transpose: TransposeMatmulInput,
     pub transformed: Type<'static>,
 }

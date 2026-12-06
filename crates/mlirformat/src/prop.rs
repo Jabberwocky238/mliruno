@@ -1,6 +1,6 @@
 //! `#[mlir::op]` 生成的代码所用的运行时支持：属性字段的读写（[`PropValue`]）、枚举属性（[`Cases`]）、类型推导。
 //!
-//! 宏把每个属性字段的标记（`#[attr(name = .., dialect = .., default = .., int = ..)]`）编译成一个 [`PropSpec`] 常量，
+//! 宏把每个属性字段的标记（`#[name = ..]`、`#[attr(dialect = .., default = .., int = ..)]`）编译成一个 [`PropSpec`] 常量，
 //! 读写时连同字段的值一起交给 [`PropValue`]。
 
 use alloc::boxed::Box;

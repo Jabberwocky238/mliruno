@@ -15,9 +15,11 @@ pub struct Switch {
     pub default_operands: Vec<ValueId>,
     #[name = "caseOperands"]
     pub case_operands: Vec<ValueId>,
-    #[successor(name = "defaultDestination")]
+    #[name = "defaultDestination"]
+    #[successor]
     pub default_destination: BlockId,
-    #[successor(name = "caseDestinations")]
+    #[name = "caseDestinations"]
+    #[successor]
     pub case_destinations: Vec<BlockId>,
     pub case_values: Option<Attribute<'static>>,
     pub case_operand_segments: Attribute<'static>,

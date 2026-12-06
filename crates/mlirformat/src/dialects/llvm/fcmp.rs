@@ -10,7 +10,8 @@ pub struct FCmpOp {
     pub rhs: ValueId,
     #[attr(int = "i64")]
     pub predicate: FCmpPredicate,
-    #[attr(name = "fastmathFlags", dialect = "llvm.fastmath", default = "<none>")]
+    #[name = "fastmathFlags"]
+    #[attr(dialect = "llvm.fastmath", default = "<none>")]
     pub fastmath_flags: Option<Attribute<'static>>,
     #[dtype(i1 = lhs)]
     pub res: Type<'static>,

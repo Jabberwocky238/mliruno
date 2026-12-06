@@ -5,7 +5,8 @@ use super::*;
 pub struct Broadcast {
     pub input: ValueId,
     pub init: ValueId,
-    #[attr(name = "dimensions")]
+    #[name = "dimensions"]
+    #[attr]
     pub dimensions: Attribute<'static>,
     pub region: RegionId,
     pub result: Vec<Type<'static>>,

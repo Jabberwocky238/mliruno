@@ -13,10 +13,13 @@ pub struct Create2To4SpMatOp {
     #[dtype(is = index)]
     pub cols: ValueId,
     pub memref: ValueId,
-    #[attr(name = "pruneFlag", dialect = "gpu<prune_2to4_spmat_flag", default = "PRUNE_AND_CHECK")]
+    #[name = "pruneFlag"]
+    #[attr(dialect = "gpu<prune_2to4_spmat_flag", default = "PRUNE_AND_CHECK")]
     pub prune_flag: Option<Attribute<'static>>,
-    #[dtype(name = "spMat", is = "!gpu.sparse.spmat_handle")]
+    #[name = "spMat"]
+    #[dtype(is = "!gpu.sparse.spmat_handle")]
     pub sp_mat: Type<'static>,
-    #[dtype(name = "asyncToken", is = "!gpu.async.token")]
+    #[name = "asyncToken"]
+    #[dtype(is = "!gpu.async.token")]
     pub async_token: Vec<Type<'static>>,
 }

@@ -9,9 +9,11 @@ pub struct IfOp {
     #[dtype(is = index)]
     pub operands: Vec<ValueId>,
     pub condition: Attribute<'static>,
-    #[region(name = "thenRegion")]
+    #[name = "thenRegion"]
+    #[region]
     pub then_region: RegionId,
-    #[region(name = "elseRegion")]
+    #[name = "elseRegion"]
+    #[region]
     pub else_region: RegionId,
     pub results: Vec<Type<'static>>,
 }

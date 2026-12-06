@@ -13,13 +13,17 @@ use crate::Cases;
 )]
 pub struct ParallelOp {
     pub reductions: Attribute<'static>,
-    #[attr(name = "lowerBoundsMap")]
+    #[name = "lowerBoundsMap"]
+    #[attr]
     pub lower_bounds_map: Attribute<'static>,
-    #[attr(name = "lowerBoundsGroups")]
+    #[name = "lowerBoundsGroups"]
+    #[attr]
     pub lower_bounds_groups: Attribute<'static>,
-    #[attr(name = "upperBoundsMap")]
+    #[name = "upperBoundsMap"]
+    #[attr]
     pub upper_bounds_map: Attribute<'static>,
-    #[attr(name = "upperBoundsGroups")]
+    #[name = "upperBoundsGroups"]
+    #[attr]
     pub upper_bounds_groups: Attribute<'static>,
     pub steps: Attribute<'static>,
     #[name = "mapOperands"]

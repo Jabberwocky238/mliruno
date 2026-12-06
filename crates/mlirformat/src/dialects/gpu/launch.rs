@@ -39,7 +39,8 @@ pub struct LaunchOp {
     #[attr(int = "i64")]
     pub workgroup_attributions: Option<Attribute<'static>>,
     pub body: RegionId,
-    #[dtype(name = "asyncToken")]
+    #[name = "asyncToken"]
+    #[dtype]
     pub async_token: Vec<Type<'static>>,
 }
 

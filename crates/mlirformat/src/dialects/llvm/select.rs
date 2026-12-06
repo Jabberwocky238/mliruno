@@ -11,7 +11,8 @@ pub struct SelectOp {
     pub true_value: ValueId,
     #[name = "falseValue"]
     pub false_value: ValueId,
-    #[attr(name = "fastmathFlags", dialect = "llvm.fastmath", default = "<none>")]
+    #[name = "fastmathFlags"]
+    #[attr(dialect = "llvm.fastmath", default = "<none>")]
     pub fastmath_flags: Option<Attribute<'static>>,
     pub res: Type<'static>,
 }

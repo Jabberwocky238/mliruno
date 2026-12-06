@@ -9,7 +9,8 @@ use super::*;
 pub struct MulI {
     pub lhs: ValueId,
     pub rhs: ValueId,
-    #[attr(name = "overflowFlags", dialect = "arith.overflow", default = "<none>")]
+    #[name = "overflowFlags"]
+    #[attr(dialect = "arith.overflow", default = "<none>")]
     pub overflow_flags: Option<Attribute<'static>>,
     pub result: Type<'static>,
 }

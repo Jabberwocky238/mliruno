@@ -8,7 +8,8 @@ pub struct MemsetOp {
     #[dtype(is = i8)]
     pub val: ValueId,
     pub len: ValueId,
-    #[attr(name = "isVolatile", int = "i1")]
+    #[name = "isVolatile"]
+    #[attr(int = "i1")]
     pub is_volatile: Attribute<'static>,
     pub access_groups: Option<Attribute<'static>>,
     pub alias_scopes: Option<Attribute<'static>>,

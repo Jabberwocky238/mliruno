@@ -8,7 +8,8 @@ use super::*;
 pub struct UDivOp {
     pub lhs: ValueId,
     pub rhs: ValueId,
-    #[attr(name = "isExact")]
+    #[name = "isExact"]
+    #[attr]
     pub is_exact: bool,
     pub res: Type<'static>,
 }

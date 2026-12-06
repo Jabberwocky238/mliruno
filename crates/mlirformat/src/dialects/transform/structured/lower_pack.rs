@@ -7,7 +7,8 @@ use super::*;
 )]
 pub struct LowerPackOp {
     pub target: ValueId,
-    #[attr(name = "lowerPadLikeWithInsertSlice", default = "true")]
+    #[name = "lowerPadLikeWithInsertSlice"]
+    #[attr(default = "true")]
     pub lower_pad_like_with_insert_slice: Option<Attribute<'static>>,
     pub pad_op: Type<'static>,
     pub expand_shape_op: Type<'static>,

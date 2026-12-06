@@ -10,7 +10,8 @@ use super::*;
 pub struct MaskOp {
     pub mask: ValueId,
     pub passthru: Vec<ValueId>,
-    #[region(name = "maskRegion")]
+    #[name = "maskRegion"]
+    #[region]
     pub mask_region: RegionId,
     pub results: Vec<Type<'static>>,
 }

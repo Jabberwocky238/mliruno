@@ -10,9 +10,11 @@ pub struct IndexSwitch {
     pub arg: ValueId,
     #[attr(dense = "i64")]
     pub cases: Attribute<'static>,
-    #[region(name = "defaultRegion")]
+    #[name = "defaultRegion"]
+    #[region]
     pub default_region: RegionId,
-    #[region(name = "caseRegions")]
+    #[name = "caseRegions"]
+    #[region]
     pub case_regions: Vec<RegionId>,
     pub results: Vec<Type<'static>>,
 }

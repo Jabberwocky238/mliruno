@@ -8,7 +8,8 @@ use super::*;
 pub struct TruncI {
     #[name = "in"]
     pub input: ValueId,
-    #[attr(dialect = "arith.overflow", default = "<none>", name = "overflowFlags")]
+    #[name = "overflowFlags"]
+    #[attr(dialect = "arith.overflow", default = "<none>")]
     pub overflow_flags: Option<Attribute<'static>>,
     pub out: Type<'static>,
 }

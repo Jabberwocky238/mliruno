@@ -11,7 +11,8 @@ pub struct StoreOp {
     pub alignment: Option<Attribute<'static>>,
     pub volatile_: bool,
     pub nontemporal: bool,
-    #[attr(name = "invariantGroup")]
+    #[name = "invariantGroup"]
+    #[attr]
     pub invariant_group: bool,
     #[attr(int = "i64", default = "0")]
     pub ordering: Option<AtomicOrdering>,

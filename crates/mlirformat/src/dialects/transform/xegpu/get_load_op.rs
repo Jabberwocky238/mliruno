@@ -7,6 +7,7 @@ use super::*;
 )]
 pub struct GetLoadOp {
     pub target: ValueId,
-    #[dtype(name = "loadNdHandle")]
+    #[name = "loadNdHandle"]
+    #[dtype]
     pub load_nd_handle: Type<'static>,
 }

@@ -9,8 +9,10 @@ pub struct GPUModuleOp {
     #[attr(symbol)]
     pub sym_name: Attribute<'static>,
     pub targets: Option<Attribute<'static>>,
-    #[attr(name = "offloadingHandler")]
+    #[name = "offloadingHandler"]
+    #[attr]
     pub offloading_handler: Option<Attribute<'static>>,
-    #[region(name = "bodyRegion")]
+    #[name = "bodyRegion"]
+    #[region]
     pub body_region: RegionId,
 }

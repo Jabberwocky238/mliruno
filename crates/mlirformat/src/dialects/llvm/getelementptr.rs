@@ -9,10 +9,12 @@ pub struct GEPOp {
     pub base: ValueId,
     #[name = "dynamicIndices"]
     pub dynamic_indices: Vec<ValueId>,
-    #[attr(name = "rawConstantIndices", dense = "i32")]
+    #[name = "rawConstantIndices"]
+    #[attr(dense = "i32")]
     pub raw_constant_indices: Attribute<'static>,
     pub elem_type: Attribute<'static>,
-    #[attr(name = "noWrapFlags", int = "i32", default = "0")]
+    #[name = "noWrapFlags"]
+    #[attr(int = "i32", default = "0")]
     pub no_wrap_flags: Option<Attribute<'static>>,
     pub res: Type<'static>,
 }

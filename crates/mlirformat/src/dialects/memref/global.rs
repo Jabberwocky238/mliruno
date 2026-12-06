@@ -8,7 +8,8 @@ use super::*;
 pub struct GlobalOp {
     pub sym_name: String,
     pub sym_visibility: Option<String>,
-    #[attr(name = "type")]
+    #[name = "type"]
+    #[attr]
     pub type_: Type<'static>,
     pub initial_value: Option<Attribute<'static>>,
     #[attr]

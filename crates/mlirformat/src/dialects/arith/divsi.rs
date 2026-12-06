@@ -8,7 +8,8 @@ use super::*;
 pub struct DivSI {
     pub lhs: ValueId,
     pub rhs: ValueId,
-    #[attr(name = "isExact")]
+    #[name = "isExact"]
+    #[attr]
     pub is_exact: bool,
     pub result: Type<'static>,
 }

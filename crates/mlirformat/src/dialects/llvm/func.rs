@@ -12,12 +12,14 @@ pub struct LLVMFuncOp {
     #[attr(dialect = "llvm.linkage", default = "<external>")]
     pub linkage: Option<Attribute<'static>>,
     pub dso_local: bool,
-    #[attr(name = "CConv", dialect = "llvm.cconv", default = "<ccc>")]
+    #[name = "CConv"]
+    #[attr(dialect = "llvm.cconv", default = "<ccc>")]
     pub c_conv: Option<Attribute<'static>>,
     pub comdat: Option<Attribute<'static>>,
     pub convergent: bool,
     pub personality: Option<Attribute<'static>>,
-    #[attr(name = "garbageCollector")]
+    #[name = "garbageCollector"]
+    #[attr]
     pub garbage_collector: Option<Attribute<'static>>,
     pub passthrough: Option<Attribute<'static>>,
     pub arg_attrs: Option<Attribute<'static>>,

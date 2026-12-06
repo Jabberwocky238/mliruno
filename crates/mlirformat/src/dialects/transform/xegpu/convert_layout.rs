@@ -31,7 +31,8 @@ pub struct ConvertLayoutOp {
     pub static_target_inst_data: Option<Attribute<'static>>,
     #[attr(dense = "i32")]
     pub target_order: Option<Attribute<'static>>,
-    #[dtype(name = "newConvertOp")]
+    #[name = "newConvertOp"]
+    #[dtype]
     pub new_convert_op: Type<'static>,
 }
 

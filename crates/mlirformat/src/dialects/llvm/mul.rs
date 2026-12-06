@@ -8,7 +8,8 @@ use super::*;
 pub struct MulOp {
     pub lhs: ValueId,
     pub rhs: ValueId,
-    #[attr(name = "overflowFlags", dialect = "llvm.overflow", default = "<none>")]
+    #[name = "overflowFlags"]
+    #[attr(dialect = "llvm.overflow", default = "<none>")]
     pub overflow_flags: Option<Attribute<'static>>,
     pub res: Type<'static>,
 }

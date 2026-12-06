@@ -16,8 +16,10 @@ pub struct CondBrOp {
     pub branch_weights: Option<Attribute<'static>>,
     #[attr(dialect = "llvm.loop_annotation")]
     pub loop_annotation: Option<Attribute<'static>>,
-    #[successor(name = "trueDest")]
+    #[name = "trueDest"]
+    #[successor]
     pub true_dest: BlockId,
-    #[successor(name = "falseDest")]
+    #[name = "falseDest"]
+    #[successor]
     pub false_dest: BlockId,
 }

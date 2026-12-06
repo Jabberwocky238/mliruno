@@ -8,7 +8,8 @@ use super::*;
 pub struct MaxNumOp {
     pub a: ValueId,
     pub b: ValueId,
-    #[attr(name = "fastmathFlags", dialect = "llvm.fastmath", default = "<none>")]
+    #[name = "fastmathFlags"]
+    #[attr(dialect = "llvm.fastmath", default = "<none>")]
     pub fastmath_flags: Option<Attribute<'static>>,
     pub res: Type<'static>,
 }
