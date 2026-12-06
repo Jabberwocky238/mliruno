@@ -62,7 +62,7 @@ pub(super) fn register(t: &mut FoldTable) {
 }
 
 impl<'a> Fold<'a> for arith::Constant {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, _: &[Option<Attribute<'static>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, _: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         Some(vec![Folded::Attr(self.value.clone())])
     }
 }
@@ -84,8 +84,8 @@ impl<'a> Materialize<'a> for arith::Constant {
 // ---- 常量的取用与构造 ----
 
 /// 第 `i` 个操作数的常量值
-pub(super) fn konst(c: &[Option<Attribute<'static>>], i: usize) -> Option<Const<'static>> {
-    Const::try_from(c.get(i)?.as_ref()?).ok()
+pub(super) fn konst<'c>(c: &[Option<&Attribute<'c>>], i: usize) -> Option<Const<'c>> {
+    Const::try_from((*c.get(i)?)?).ok()
 }
 
 /// 常量的值都相同时取出它（标量、splat）
@@ -95,12 +95,12 @@ fn splat(k: &Const<'_>) -> Option<Scalar> {
 }
 
 /// 第 `i` 个操作数是整数常量（标量或 splat）时的值：MLIR 的 `m_ConstantInt`
-fn int_at(c: &[Option<Attribute<'static>>], i: usize) -> Option<ApInt> {
+fn int_at(c: &[Option<&Attribute<'_>>], i: usize) -> Option<ApInt> {
     splat(&konst(c, i)?)?.int()
 }
 
 /// 第 `i` 个操作数是浮点常量（标量或 splat）时的值
-fn float_at(c: &[Option<Attribute<'static>>], i: usize) -> Option<ApFloat> {
+fn float_at(c: &[Option<&Attribute<'_>>], i: usize) -> Option<ApFloat> {
     splat(&konst(c, i)?)?.float()
 }
 
@@ -118,8 +118,8 @@ pub(super) fn value(v: ValueId) -> Option<Vec<Folded>> {
     one(Folded::Value(v))
 }
 
-pub(super) fn attr(k: Const<'static>) -> Option<Vec<Folded>> {
-    one(Folded::Attr(k.into()))
+pub(super) fn attr(k: Const<'_>) -> Option<Vec<Folded>> {
+    one(Folded::Attr(Attribute::from(k).into_static()))
 }
 
 /// 类型为 `ty`、每个元素都是 `v` 的常量；动态形状做不出（MLIR 的 `getZeroAttr` / `getBoolAttribute`）
@@ -140,17 +140,17 @@ fn zero(ty: &Type<'static>) -> Option<Vec<Folded>> {
 }
 
 /// 第 `i` 个操作数整个是 poison
-fn is_poison(c: &[Option<Attribute<'static>>], i: usize) -> bool {
-    c.get(i).and_then(Option::as_ref).is_some_and(Attribute::is_poison)
+fn is_poison(c: &[Option<&Attribute<'_>>], i: usize) -> bool {
+    c.get(i).copied().flatten().is_some_and(Attribute::is_poison)
 }
 
 /// 前 `n` 个操作数里第一个 poison（MLIR `constFold*Op` 直接返回 poison 操作数）
-pub(super) fn poisoned(c: &[Option<Attribute<'static>>], n: usize) -> Option<Vec<Folded>> {
+pub(super) fn poisoned(c: &[Option<&Attribute<'_>>], n: usize) -> Option<Vec<Folded>> {
     (0..n).find(|&i| is_poison(c, i)).and_then(|_| one(Folded::Attr(poison())))
 }
 
 /// 两个操作数都是常量时逐元素算，结果类型 `out`；任一元素算不出就不折叠；有 poison 操作数则结果是 poison
-pub(super) fn binary(c: &[Option<Attribute<'static>>], out: &Type<'static>, f: impl Fn(Scalar, Scalar) -> Option<Scalar>) -> Option<Vec<Folded>> {
+pub(super) fn binary(c: &[Option<&Attribute<'_>>], out: &Type<'static>, f: impl Fn(Scalar, Scalar) -> Option<Scalar>) -> Option<Vec<Folded>> {
     if let Some(p) = poisoned(c, 2) {
         return Some(p);
     }
@@ -171,7 +171,7 @@ pub(super) fn binary(c: &[Option<Attribute<'static>>], out: &Type<'static>, f: i
 }
 
 /// 唯一的操作数是常量时逐元素算，结果类型 `out`；操作数是 poison 则结果是 poison
-pub(super) fn unary(c: &[Option<Attribute<'static>>], out: &Type<'static>, f: impl Fn(Scalar) -> Option<Scalar>) -> Option<Vec<Folded>> {
+pub(super) fn unary(c: &[Option<&Attribute<'_>>], out: &Type<'static>, f: impl Fn(Scalar) -> Option<Scalar>) -> Option<Vec<Folded>> {
     if let Some(p) = poisoned(c, 1) {
         return Some(p);
     }
@@ -219,7 +219,7 @@ pub(in crate::behaviors) fn has_flags(a: &Option<Attribute<'_>>, want: &[&str]) 
 // ---- 加减乘 ----
 
 impl<'a> Fold<'a> for arith::AddI {
-    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<Attribute<'static>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         if int_at(c, 1).is_some_and(ApInt::is_zero) {
             return value(self.lhs);
         }
@@ -239,7 +239,7 @@ impl<'a> Fold<'a> for arith::AddI {
 }
 
 impl<'a> Fold<'a> for arith::SubI {
-    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<Attribute<'static>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         if self.lhs == self.rhs
             && let Some(z) = zero(&self.result)
         {
@@ -268,7 +268,7 @@ impl<'a> Fold<'a> for arith::SubI {
 }
 
 impl<'a> Fold<'a> for arith::MulI {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<Attribute<'static>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         match int_at(c, 1) {
             Some(b) if b.is_zero() => return value(self.rhs),
             Some(b) if b.is_one() => return value(self.lhs),
@@ -308,7 +308,7 @@ fn sneg(x: ApInt) -> Option<ApInt> {
 }
 
 impl<'a> Fold<'a> for arith::DivUI {
-    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<Attribute<'static>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         if int_at(c, 1).is_some_and(ApInt::is_one) {
             return value(self.lhs);
         }
@@ -320,7 +320,7 @@ impl<'a> Fold<'a> for arith::DivUI {
 }
 
 impl<'a> Fold<'a> for arith::DivSI {
-    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<Attribute<'static>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         if int_at(c, 1).is_some_and(ApInt::is_one) {
             return value(self.lhs);
         }
@@ -332,7 +332,7 @@ impl<'a> Fold<'a> for arith::DivSI {
 }
 
 impl<'a> Fold<'a> for arith::CeilDivUI {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<Attribute<'static>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         if int_at(c, 1).is_some_and(ApInt::is_one) {
             return value(self.lhs);
         }
@@ -352,7 +352,7 @@ impl<'a> Fold<'a> for arith::CeilDivUI {
 }
 
 impl<'a> Fold<'a> for arith::CeilDivSI {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<Attribute<'static>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         if int_at(c, 1).is_some_and(ApInt::is_one) {
             return value(self.lhs);
         }
@@ -387,7 +387,7 @@ impl<'a> Fold<'a> for arith::CeilDivSI {
 }
 
 impl<'a> Fold<'a> for arith::FloorDivSI {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<Attribute<'static>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         if int_at(c, 1).is_some_and(ApInt::is_one) {
             return value(self.lhs);
         }
@@ -403,7 +403,7 @@ impl<'a> Fold<'a> for arith::FloorDivSI {
 }
 
 impl<'a> Fold<'a> for arith::RemUI {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<Attribute<'static>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         if int_at(c, 1).is_some_and(ApInt::is_one) {
             return zero(&self.result);
         }
@@ -412,7 +412,7 @@ impl<'a> Fold<'a> for arith::RemUI {
 }
 
 impl<'a> Fold<'a> for arith::RemSI {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<Attribute<'static>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         if int_at(c, 1).is_some_and(ApInt::is_one) {
             return zero(&self.result);
         }
@@ -429,7 +429,7 @@ fn not_of(ssa: &SsaCfg<'_>, v: ValueId) -> Option<(ValueId, ValueId)> {
 }
 
 impl<'a> Fold<'a> for arith::AndI {
-    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<Attribute<'static>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         match int_at(c, 1) {
             Some(b) if b.is_zero() => return value(self.rhs),
             Some(b) if b.is_all_ones() => return value(self.lhs),
@@ -452,10 +452,10 @@ impl<'a> Fold<'a> for arith::AndI {
 }
 
 impl<'a> Fold<'a> for arith::OrI {
-    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<Attribute<'static>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         match int_at(c, 1) {
             Some(b) if b.is_zero() => return value(self.lhs),
-            Some(b) if b.is_all_ones() => return one(Folded::Attr(c[1].clone()?)),
+            Some(b) if b.is_all_ones() => return one(Folded::Attr(c[1]?.clone().into_static())),
             _ => {}
         }
         // x | ~x → -1（取 xori 的那个 -1）
@@ -474,7 +474,7 @@ impl<'a> Fold<'a> for arith::OrI {
 }
 
 impl<'a> Fold<'a> for arith::XOrI {
-    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<Attribute<'static>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         if int_at(c, 1).is_some_and(ApInt::is_zero) {
             return value(self.lhs);
         }
@@ -503,7 +503,7 @@ impl<'a> Fold<'a> for arith::XOrI {
 }
 
 /// 移位：移 0 位 → x；移位量不小于位宽时结果是 poison，不折叠
-fn shift(lhs: ValueId, out: &Type<'static>, c: &[Option<Attribute<'static>>], f: fn(ApInt, u32) -> ApInt) -> Option<Vec<Folded>> {
+fn shift(lhs: ValueId, out: &Type<'static>, c: &[Option<&Attribute<'_>>], f: fn(ApInt, u32) -> ApInt) -> Option<Vec<Folded>> {
     if int_at(c, 1).is_some_and(ApInt::is_zero) {
         return value(lhs);
     }
@@ -511,19 +511,19 @@ fn shift(lhs: ValueId, out: &Type<'static>, c: &[Option<Attribute<'static>>], f:
 }
 
 impl<'a> Fold<'a> for arith::ShLI {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<Attribute<'static>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         shift(self.lhs, &self.result, c, ApInt::shl)
     }
 }
 
 impl<'a> Fold<'a> for arith::ShRUI {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<Attribute<'static>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         shift(self.lhs, &self.result, c, ApInt::lshr)
     }
 }
 
 impl<'a> Fold<'a> for arith::ShRSI {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<Attribute<'static>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         shift(self.lhs, &self.result, c, ApInt::ashr)
     }
 }
@@ -539,7 +539,7 @@ struct MinMax {
 }
 
 impl MinMax {
-    fn fold(&self, lhs: ValueId, rhs: ValueId, out: &Type<'static>, c: &[Option<Attribute<'static>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, lhs: ValueId, rhs: ValueId, out: &Type<'static>, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         if lhs == rhs {
             return value(rhs);
         }
@@ -557,7 +557,7 @@ fn is_smax(x: ApInt) -> bool {
 }
 
 impl<'a> Fold<'a> for arith::MaxSI {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<Attribute<'static>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         MinMax {
             absorb: is_smax,
             ident: ApInt::is_signed_min,
@@ -568,7 +568,7 @@ impl<'a> Fold<'a> for arith::MaxSI {
 }
 
 impl<'a> Fold<'a> for arith::MinSI {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<Attribute<'static>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         MinMax {
             absorb: ApInt::is_signed_min,
             ident: is_smax,
@@ -579,7 +579,7 @@ impl<'a> Fold<'a> for arith::MinSI {
 }
 
 impl<'a> Fold<'a> for arith::MaxUI {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<Attribute<'static>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         MinMax {
             absorb: ApInt::is_all_ones,
             ident: ApInt::is_zero,
@@ -590,7 +590,7 @@ impl<'a> Fold<'a> for arith::MaxUI {
 }
 
 impl<'a> Fold<'a> for arith::MinUI {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<Attribute<'static>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         MinMax {
             absorb: ApInt::is_zero,
             ident: ApInt::is_all_ones,
@@ -628,7 +628,7 @@ fn is_i1(ty: &Type<'_>) -> bool {
 }
 
 impl<'a> Fold<'a> for arith::CmpI {
-    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<Attribute<'static>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         use CmpIPredicate::*;
         // 与自己比：eq / sle / sge / ule / uge 为真，其余为假
         if self.lhs == self.rhs {
@@ -658,7 +658,7 @@ impl<'a> Fold<'a> for arith::CmpI {
     }
 
     /// 常量挪到右边，谓词随之对调（不是取反）
-    fn fold_in_place(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<Attribute<'static>>]) -> Option<Self> {
+    fn fold_in_place(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Self> {
         use CmpIPredicate::*;
         if c.first()?.is_none() || c.get(1)?.is_some() {
             return None;
@@ -684,7 +684,7 @@ impl<'a> Fold<'a> for arith::CmpI {
 }
 
 impl<'a> Fold<'a> for arith::Select {
-    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<Attribute<'static>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         let (t, f) = (self.true_value, self.false_value);
         if t == f {
             return value(t);
@@ -735,26 +735,26 @@ impl<'a> Fold<'a> for arith::Select {
 // ---- 整数扩展、截断、index 转换 ----
 
 impl<'a> Fold<'a> for arith::ExtSI {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<Attribute<'static>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         let w = int_width(&self.out)?;
         unary(c, &self.out, |s| Some(Scalar::Int(s.int()?.sext(w))))
     }
 
     /// extsi(extsi(x)) → extsi(x)
-    fn fold_in_place(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<Attribute<'static>>]) -> Option<Self> {
+    fn fold_in_place(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Self> {
         let inner = def::<arith::ExtSI>(ssa, self.input)?;
         Some(Self { input: inner.input, ..self.clone() })
     }
 }
 
 impl<'a> Fold<'a> for arith::ExtUI {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<Attribute<'static>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         let w = int_width(&self.out)?;
         unary(c, &self.out, |s| Some(Scalar::Int(s.int()?.zext(w))))
     }
 
     /// extui(extui(x)) → extui(x)
-    fn fold_in_place(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<Attribute<'static>>]) -> Option<Self> {
+    fn fold_in_place(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Self> {
         let inner = def::<arith::ExtUI>(ssa, self.input)?;
         Some(Self { input: inner.input, ..self.clone() })
     }
@@ -766,7 +766,7 @@ fn ext_source(ssa: &SsaCfg<'_>, v: ValueId) -> Option<ValueId> {
 }
 
 impl<'a> Fold<'a> for arith::TruncI {
-    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<Attribute<'static>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         // trunci(ext(x)) → x（x 的元素类型就是结果的）
         if let Some(x) = ext_source(ssa, self.input)
             && ssa.value_type(x).element_type() == self.out.element_type()
@@ -778,7 +778,7 @@ impl<'a> Fold<'a> for arith::TruncI {
     }
 
     /// trunci(ext(x)) → trunci(x)（x 比结果宽）；trunci(trunci(x)) → trunci(x)
-    fn fold_in_place(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<Attribute<'static>>]) -> Option<Self> {
+    fn fold_in_place(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Self> {
         if let Some(x) = ext_source(ssa, self.input) {
             return (int_width(ssa.value_type(x))? > int_width(&self.out)?).then(|| Self { input: x, ..self.clone() });
         }
@@ -803,7 +803,7 @@ fn cast_round_trip(ssa: &SsaCfg<'_>, mid: ValueId, inner_input: ValueId, out: &T
 }
 
 impl<'a> Fold<'a> for arith::IndexCast {
-    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<Attribute<'static>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         let w = cast_width(&self.out);
         if let Some(r) = unary(c, &self.out, |s| {
             let a = s.int()?;
@@ -817,7 +817,7 @@ impl<'a> Fold<'a> for arith::IndexCast {
 }
 
 impl<'a> Fold<'a> for arith::IndexCastUI {
-    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<Attribute<'static>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         let w = cast_width(&self.out);
         if let Some(r) = unary(c, &self.out, |s| {
             let a = s.int()?;
@@ -960,7 +960,7 @@ fn is_one(x: ApFloat) -> bool {
 }
 
 /// 浮点二元算术：右边满足 `ident` → x；否则两边常量按舍入方式 `rm` 算
-fn float_arith(lhs: ValueId, out: &Type<'static>, rm: Option<RoundingMode>, c: &[Option<Attribute<'static>>], ident: fn(ApFloat) -> bool, op: FloatOp) -> Option<Vec<Folded>> {
+fn float_arith(lhs: ValueId, out: &Type<'static>, rm: Option<RoundingMode>, c: &[Option<&Attribute<'_>>], ident: fn(ApFloat) -> bool, op: FloatOp) -> Option<Vec<Folded>> {
     if float_at(c, 1).is_some_and(ident) {
         return value(lhs);
     }
@@ -968,21 +968,21 @@ fn float_arith(lhs: ValueId, out: &Type<'static>, rm: Option<RoundingMode>, c: &
 }
 
 impl<'a> Fold<'a> for arith::AddF {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<Attribute<'static>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         // x + -0.0 → x
         float_arith(self.lhs, &self.result, self.roundingmode, c, is_neg_zero, FloatOp::Add)
     }
 }
 
 impl<'a> Fold<'a> for arith::SubF {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<Attribute<'static>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         // x - +0.0 → x
         float_arith(self.lhs, &self.result, self.roundingmode, c, is_pos_zero, FloatOp::Sub)
     }
 }
 
 impl<'a> Fold<'a> for arith::MulF {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<Attribute<'static>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         // x * 1.0 → x；nnan + nsz 下 x * ±0.0 → 右边
         if float_at(c, 1).is_some_and(is_one) {
             return value(self.lhs);
@@ -995,21 +995,21 @@ impl<'a> Fold<'a> for arith::MulF {
 }
 
 impl<'a> Fold<'a> for arith::DivF {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<Attribute<'static>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         // x / 1.0 → x
         float_arith(self.lhs, &self.result, self.roundingmode, c, is_one, FloatOp::Div)
     }
 }
 
 impl<'a> Fold<'a> for arith::RemF {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<Attribute<'static>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         // fmod：结果精确，与舍入方式无关
         binary(c, &self.result, floats(|a, b| Some(a.binary(b, |x, y| x % y, |x, y| x % y))))
     }
 }
 
 impl<'a> Fold<'a> for arith::NegF {
-    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<Attribute<'static>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         // negf(negf(x)) → x
         if let Some(inner) = def::<arith::NegF>(ssa, self.operand) {
             return value(inner.operand);
@@ -1118,7 +1118,7 @@ fn minimum(a: ApFloat, b: ApFloat) -> ApFloat {
 }
 
 /// 浮点最大最小：x 与自己 → x；右边满足 `ident` → x；否则两边常量用 `f` 算
-fn float_minmax(lhs: ValueId, rhs: ValueId, out: &Type<'static>, c: &[Option<Attribute<'static>>], ident: fn(ApFloat) -> bool, f: fn(ApFloat, ApFloat) -> ApFloat) -> Option<Vec<Folded>> {
+fn float_minmax(lhs: ValueId, rhs: ValueId, out: &Type<'static>, c: &[Option<&Attribute<'_>>], ident: fn(ApFloat) -> bool, f: fn(ApFloat, ApFloat) -> ApFloat) -> Option<Vec<Folded>> {
     if lhs == rhs {
         return value(rhs);
     }
@@ -1129,26 +1129,26 @@ fn float_minmax(lhs: ValueId, rhs: ValueId, out: &Type<'static>, c: &[Option<Att
 }
 
 impl<'a> Fold<'a> for arith::MaxNumF {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<Attribute<'static>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         float_minmax(self.lhs, self.rhs, &self.result, c, ApFloat::is_nan, maxnum)
     }
 }
 
 impl<'a> Fold<'a> for arith::MinNumF {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<Attribute<'static>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         float_minmax(self.lhs, self.rhs, &self.result, c, ApFloat::is_nan, minnum)
     }
 }
 
 impl<'a> Fold<'a> for arith::MaximumF {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<Attribute<'static>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         // maximumf(x, -inf) → x
         float_minmax(self.lhs, self.rhs, &self.result, c, |x| x.is_inf() && x.is_negative(), maximum)
     }
 }
 
 impl<'a> Fold<'a> for arith::MinimumF {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<Attribute<'static>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         // minimumf(x, +inf) → x
         float_minmax(self.lhs, self.rhs, &self.result, c, |x| x.is_inf() && !x.is_negative(), minimum)
     }
@@ -1181,7 +1181,7 @@ fn cmpf(p: CmpFPredicate, a: ApFloat, b: ApFloat) -> bool {
 }
 
 impl<'a> Fold<'a> for arith::CmpF {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<Attribute<'static>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         // 只折标量；一边是 NaN 时两边都当 NaN
         let scalar = |i| konst(c, i).filter(|k| !k.elements).and_then(|k| k.values[0].float());
         let (mut a, mut b) = (scalar(0), scalar(1));
@@ -1232,7 +1232,7 @@ fn libm_trunc(v: f64) -> f64 {
 }
 
 impl<'a> Fold<'a> for arith::SIToFP {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<Attribute<'static>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         let kind = float_kind(&self.out)?;
         unary(c, &self.out, |s| {
             let a = s.int()?;
@@ -1243,21 +1243,21 @@ impl<'a> Fold<'a> for arith::SIToFP {
 }
 
 impl<'a> Fold<'a> for arith::UIToFP {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<Attribute<'static>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         let kind = float_kind(&self.out)?;
         unary(c, &self.out, |s| Some(Scalar::Float(int_to_float(false, s.int()?.unsigned(), kind)?)))
     }
 }
 
 impl<'a> Fold<'a> for arith::FPToSI {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<Attribute<'static>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         let w = int_width(&self.out)?;
         unary(c, &self.out, |s| Some(Scalar::Int(float_to_int(s.float()?, w, true)?)))
     }
 }
 
 impl<'a> Fold<'a> for arith::FPToUI {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<Attribute<'static>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         let w = int_width(&self.out)?;
         unary(c, &self.out, |s| Some(Scalar::Int(float_to_int(s.float()?, w, false)?)))
     }
@@ -1270,7 +1270,7 @@ fn convert_exact(x: ApFloat, kind: FloatKind) -> Option<ApFloat> {
 }
 
 impl<'a> Fold<'a> for arith::ExtF {
-    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<Attribute<'static>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         // extf(truncf(x)) → x：x 与结果同类型，且两个 op 都带 contract
         if let Some(t) = def::<arith::TruncF>(ssa, self.input)
             && *ssa.value_type(t.input) == self.out
@@ -1291,7 +1291,7 @@ fn representable_by(a: FloatKind, b: FloatKind) -> bool {
 }
 
 impl<'a> Fold<'a> for arith::TruncF {
-    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<Attribute<'static>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         // truncf(extf(x)) → x：x 的元素类型就是结果的
         if let Some(e) = def::<arith::ExtF>(ssa, self.input)
             && let (Some(src), Some(mid)) = (float_kind(ssa.value_type(e.input)), float_kind(&e.out))
@@ -1310,7 +1310,7 @@ impl<'a> Fold<'a> for arith::TruncF {
     }
 
     /// truncf(extf(x)) → truncf(x)：x 比结果宽
-    fn fold_in_place(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<Attribute<'static>>]) -> Option<Self> {
+    fn fold_in_place(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Self> {
         let e = def::<arith::ExtF>(ssa, self.input)?;
         let (src, mid) = (float_kind(ssa.value_type(e.input))?, float_kind(&e.out)?);
         let wider = ssa.value_type(e.input).bit_width()? > self.out.bit_width()?;
@@ -1320,7 +1320,7 @@ impl<'a> Fold<'a> for arith::TruncF {
 
 impl<'a> Fold<'a> for arith::ConvertF {
     /// 只折精确的转换（MLIR 的 `convertFloatValue` 丢信息就失败，所以舍入方式不起作用）
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<Attribute<'static>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         let kind = float_kind(&self.out)?;
         unary(c, &self.out, |s| Some(Scalar::Float(convert_exact(s.float()?, kind)?)))
     }
@@ -1337,7 +1337,7 @@ pub(super) fn min_normal(kind: FloatKind) -> Option<f64> {
 }
 
 impl<'a> Fold<'a> for arith::FlushDenormals {
-    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<Attribute<'static>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         // flush_denormals(flush_denormals(x)) → flush_denormals(x)
         if def::<arith::FlushDenormals>(ssa, self.operand).is_some() {
             return value(self.operand);
@@ -1369,7 +1369,7 @@ fn bitcast_scalar(s: Scalar, out: &Type<'_>) -> Option<Scalar> {
 }
 
 impl<'a> Fold<'a> for arith::Bitcast {
-    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<Attribute<'static>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         // 输入输出类型相同（MLIR 在 CastOpInterface 一层折掉）
         if *ssa.value_type(self.input) == self.out {
             return value(self.input);

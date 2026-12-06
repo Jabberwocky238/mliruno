@@ -14,7 +14,7 @@ pub(super) fn register(t: &mut FoldTable) {
 
 impl<'a> Fold<'a> for builtin::UnrealizedConversionCast {
     /// 输入输出类型相同 → 输入；cast(cast(x))，内层的结果正好是外层的全部输入、内层的输入类型正好是外层的输出类型 → x
-    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<Attribute<'static>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         let same = |vs: &[ValueId]| vs.len() == self.outputs.len() && vs.iter().zip(&self.outputs).all(|(&v, t)| ssa.value_type(v) == t);
         if same(&self.inputs) {
             return Some(self.inputs.iter().map(|&v| Folded::Value(v)).collect());

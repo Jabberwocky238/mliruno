@@ -28,7 +28,7 @@ pub(super) fn poison() -> Attribute<'static> {
 }
 
 impl<'a> Fold<'a> for ub::PoisonOp {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, _: &[Option<Attribute<'static>>]) -> Option<Vec<Folded>> {
+    fn fold(&self, _: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         Some(vec![Folded::Attr(self.value.clone().unwrap_or_else(poison))])
     }
 }

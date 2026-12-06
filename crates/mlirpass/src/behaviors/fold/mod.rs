@@ -23,6 +23,7 @@ mod ub;
 pub(in crate::behaviors) use arith::{float_to_int, has_flags, int_to_float};
 use ub::poison;
 
+use alloc::borrow::Cow;
 use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -53,11 +54,11 @@ pub enum FoldOutcome {
 
 /// 行为"折叠"：按具体 op 实现
 pub trait Fold<'a>: Op<'a> {
-    /// `consts[i]`：第 i 个操作数是常量时它的值。折不动返回 `None`
-    fn fold(&self, ssa: &SsaCfg<'a>, op: OpId, consts: &[Option<Attribute<'static>>]) -> Option<Vec<Folded>>;
+    /// `consts[i]`：第 i 个操作数是常量时它的值（借自 IR，折出的常量要 `into_static`）。折不动返回 `None`
+    fn fold(&self, ssa: &SsaCfg<'a>, op: OpId, consts: &[Option<&Attribute<'a>>]) -> Option<Vec<Folded>>;
 
     /// 原地改写：返回改写后的 op（同名、结果与 region 分组不变），由调用方写回；`fold` 折不动时才问。没有改动返回 `None`
-    fn fold_in_place(&self, _ssa: &SsaCfg<'a>, _op: OpId, _consts: &[Option<Attribute<'static>>]) -> Option<Self>
+    fn fold_in_place(&self, _ssa: &SsaCfg<'a>, _op: OpId, _consts: &[Option<&Attribute<'a>>]) -> Option<Self>
     where
         Self: Sized,
     {
@@ -72,10 +73,11 @@ pub trait Materialize<'a>: Op<'a> + Sized {
 }
 
 trait FoldHandler: Send + Sync {
-    fn fold(&self, ssa: &SsaCfg<'_>, op: OpId, consts: &[Option<Attribute<'static>>]) -> Option<Vec<Folded>>;
+    /// 没有常量操作数时折叠（常量 op 取自己的值）
+    fn fold_alone(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<Vec<Folded>>;
 
-    /// 先 [`Fold::fold`]，折不动再原地改写并写回（op 只转换成结构体一次）
-    fn fold_or_in_place(&self, ssa: &mut SsaCfg<'_>, op: OpId, consts: &[Option<Attribute<'static>>]) -> FoldOutcome;
+    /// 先 [`Fold::fold`]，折不动再原地改写并写回（op 只转换成结构体一次）；常量操作数的值从 `table` 取，借自 IR
+    fn fold_or_in_place(&self, table: &FoldTable, ctx: &Context, ssa: &mut SsaCfg<'_>, op: OpId) -> FoldOutcome;
 }
 
 trait MaterializeHandler: Send + Sync {
@@ -86,16 +88,22 @@ trait MaterializeHandler: Send + Sync {
 struct Typed<T>(PhantomData<fn() -> T>);
 
 impl<T: for<'a> Fold<'a>> FoldHandler for Typed<T> {
-    fn fold(&self, ssa: &SsaCfg<'_>, op: OpId, consts: &[Option<Attribute<'static>>]) -> Option<Vec<Folded>> {
-        ssa.get::<T>(op)?.fold(ssa, op, consts)
+    fn fold_alone(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<Vec<Folded>> {
+        ssa.get::<T>(op)?.fold(ssa, op, &[])
     }
 
-    fn fold_or_in_place(&self, ssa: &mut SsaCfg<'_>, op: OpId, consts: &[Option<Attribute<'static>>]) -> FoldOutcome {
+    fn fold_or_in_place(&self, table: &FoldTable, ctx: &Context, ssa: &mut SsaCfg<'_>, op: OpId) -> FoldOutcome {
         let Some(t) = ssa.get::<T>(op) else { return FoldOutcome::None };
-        if let Some(r) = t.fold(ssa, op, consts) {
-            return FoldOutcome::Replace(r);
-        }
-        match t.fold_in_place(ssa, op, consts) {
+        let new = {
+            let ssa = &*ssa;
+            let held: Vec<Option<Cow<'_, Attribute<'_>>>> = ssa.operands(op).iter().map(|&v| ssa.defining_op(v).and_then(|d| table.constant_ref(ctx, ssa, d))).collect();
+            let consts: Vec<Option<&Attribute<'_>>> = held.iter().map(|c| c.as_deref()).collect();
+            if let Some(r) = t.fold(ssa, op, &consts) {
+                return FoldOutcome::Replace(r);
+            }
+            t.fold_in_place(ssa, op, &consts)
+        };
+        match new {
             Some(new) if ssa.update(op, &new).is_ok() => FoldOutcome::InPlace,
             _ => FoldOutcome::None,
         }
@@ -152,17 +160,22 @@ impl FoldTable {
 
     /// `ConstantLike` 的 op `op` 的值
     pub fn constant_value(&self, ctx: &Context, ssa: &SsaCfg<'_>, op: OpId) -> Option<Attribute<'static>> {
+        self.constant_ref(ctx, ssa, op).map(|c| c.into_owned().into_static())
+    }
+
+    /// 同 [`Self::constant_value`]，尽量借用 IR 里的属性：常量 op 的值就是它的 `value` 属性时（arith / complex.constant、
+    /// 写了值的 ub.poison）不复制、也不转换成结构体；否则用它的折叠算出来
+    fn constant_ref<'s, 'a>(&self, ctx: &Context, ssa: &'s SsaCfg<'a>, op: OpId) -> Option<Cow<'s, Attribute<'a>>> {
         let o = ssa.op(op);
         if !ctx.has_trait(o, Traits::CONSTANT_LIKE) || !o.operands().is_empty() {
             return None;
         }
         let h = self.folds.get(&**o.name())?;
-        // 快路：常量 op 的值就是它的 `value` 属性（arith / complex.constant、写了值的 ub.poison），不转换成结构体
         if let Some(v) = o.prop("value").or_else(|| o.attr("value")).and_then(|a| a.value.as_ref()) {
-            return Some(v.clone().into_static());
+            return Some(Cow::Borrowed(v));
         }
-        match h.fold(ssa, op, &[])?.as_mut_slice() {
-            [Folded::Attr(a)] => Some(core::mem::replace(a, Attribute::Unit)),
+        match h.fold_alone(ssa, op)?.as_mut_slice() {
+            [Folded::Attr(a)] => Some(Cow::Owned(core::mem::replace(a, Attribute::Unit))),
             _ => None,
         }
     }
@@ -174,15 +187,8 @@ impl FoldTable {
 
     /// 折叠 `op`：先用 op 自己的实现，再用按 trait 的通用规则
     pub fn fold(&self, ctx: &Context, ssa: &mut SsaCfg<'_>, op: OpId) -> FoldOutcome {
-        let h = self.folds.get(&**ssa.op(op).name());
-        // 常量操作数的值只在用得到时取（op 自己的折叠、`IsCommutative`）
-        let consts: Vec<Option<Attribute<'static>>> = if h.is_some() || ctx.has_trait(ssa.op(op), Traits::IS_COMMUTATIVE) {
-            ssa.operands(op).iter().map(|&v| ssa.defining_op(v).and_then(|d| self.constant_value(ctx, ssa, d))).collect()
-        } else {
-            Vec::new()
-        };
-        if let Some(h) = h {
-            match h.fold_or_in_place(ssa, op, &consts) {
+        if let Some(h) = self.folds.get(&**ssa.op(op).name()) {
+            match h.fold_or_in_place(self, ctx, ssa, op) {
                 FoldOutcome::None => {}
                 r => return r,
             }
@@ -190,7 +196,7 @@ impl FoldTable {
         if let Some(v) = idempotent(ctx, ssa, op) {
             return FoldOutcome::Replace(alloc::vec![Folded::Value(v)]);
         }
-        if commutative(ctx, ssa, op, &consts) {
+        if commutative(self, ctx, ssa, op) {
             return FoldOutcome::InPlace;
         }
         FoldOutcome::None
@@ -215,13 +221,14 @@ fn idempotent(ctx: &Context, ssa: &SsaCfg<'_>, op: OpId) -> Option<ValueId> {
 }
 
 /// `IsCommutative`：把常量操作数稳定地挪到最后；有改动返回 `true`
-fn commutative(ctx: &Context, ssa: &mut SsaCfg<'_>, op: OpId, consts: &[Option<Attribute<'static>>]) -> bool {
+fn commutative(table: &FoldTable, ctx: &Context, ssa: &mut SsaCfg<'_>, op: OpId) -> bool {
     if !ctx.has_trait(ssa.op(op), Traits::IS_COMMUTATIVE) {
         return false;
     }
     let vs = ssa.operands(op).to_vec();
+    let is_const: Vec<bool> = vs.iter().map(|&v| ssa.defining_op(v).is_some_and(|d| table.constant_ref(ctx, ssa, d).is_some())).collect();
     let mut order: Vec<usize> = (0..vs.len()).collect();
-    order.sort_by_key(|&i| consts[i].is_some());
+    order.sort_by_key(|&i| is_const[i]);
     if order.iter().enumerate().all(|(i, &j)| i == j) {
         return false;
     }
