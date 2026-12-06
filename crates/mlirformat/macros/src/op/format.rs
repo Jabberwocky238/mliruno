@@ -378,6 +378,16 @@ pub fn expand(s: &Schema, lit: &LitStr) -> syn::Result<TokenStream> {
         .collect();
     let typed = g.typed();
     let infer = g.infer();
+    // 宏合成的类型变量：读时的局部变量
+    let virt_init: Vec<TokenStream> = s
+        .fields
+        .iter()
+        .filter(|f| f.virt)
+        .map(|f| {
+            let (id, ty) = (&f.ident, &f.ty);
+            quote!(let mut #id: #ty = ::core::default::Default::default();)
+        })
+        .collect();
     let names_fn = if s.has_names {
         quote! {
             fn result_names(&self, ssa: &::mlirformat::SsaCfg<'_>) -> ::std::vec::Vec<::core::option::Option<::std::string::String>> {
@@ -392,6 +402,7 @@ pub fn expand(s: &Schema, lit: &LitStr) -> syn::Result<TokenStream> {
             #[allow(unused_variables, unused_mut)]
             fn ir_parse(ctx: &::mlircontext::Context, ssa: &mut ::mlirformat::SsaCfg<'a>, p: &mut ::mlirformat::Cursor<'_, 'a>) -> ::core::result::Result<Self, ::mlirformat::ParseError> {
                 let mut __op = <Self as ::core::default::Default>::default();
+                #(#virt_init)*
                 #(#prop_init)*
                 #parse_body
                 #infer
@@ -443,6 +454,14 @@ fn is_bool(ty: &syn::Type) -> bool {
 }
 
 impl Gen<'_> {
+    /// 读的时候字段 `id` 所在的位置：结构体字段是 `__op.id`，宏合成的类型变量是同名局部变量
+    fn at(&self, id: &syn::Ident) -> TokenStream {
+        match self.s.by_ident(id) {
+            Some(f) if f.virt => quote!(#id),
+            _ => quote!(__op.#id),
+        }
+    }
+
     /// 刚读完、放在 `list` 末尾的 region：有隐式终结符时补上
     fn close_last(&self, list: TokenStream) -> TokenStream {
         match &self.s.terminator {
@@ -555,12 +574,12 @@ impl Gen<'_> {
                         Arity::Variadic => 2,
                     });
                     let assigns = targets.iter().enumerate().map(|(k, t)| {
-                        let id = &t.ident;
+                        let id = self.at(&t.ident);
                         let take = quote!(__ts[__r[#k].0..__r[#k].1].iter().cloned().map(::mlircontext::IntoStatic::into_static));
                         match t.arity {
-                            Arity::Variadic => quote!(__op.#id = #take.collect();),
-                            Arity::Optional => quote!(__op.#id = #take.next();),
-                            Arity::One => quote!(__op.#id = #take.next().unwrap_or_default();),
+                            Arity::Variadic => quote!(#id = #take.collect();),
+                            Arity::Optional => quote!(#id = #take.next();),
+                            Arity::One => quote!(#id = #take.next().unwrap_or_default();),
                         }
                     });
                     return Ok(quote! {
@@ -794,7 +813,7 @@ impl Gen<'_> {
             });
         }
         let target = self.type_target(f)?;
-        let id = &target.ident;
+        let id = self.at(&target.ident);
         // 变长 operand 共用一个类型变量：文本里每个 operand 各写一次类型，按个数读，取第一个
         if let (Role::Operand { .. }, Arity::Variadic, Arity::One) = (&f.role, f.arity, target.arity) {
             let oid = &f.ident;
@@ -805,14 +824,14 @@ impl Gen<'_> {
                     }
                     let t = ::mlircontext::IntoStatic::into_static(p.ty()?);
                     if k == 0 {
-                        __op.#id = t;
+                        #id = t;
                     }
                 }
             });
         }
         Ok(match target.arity {
-            Arity::One => quote!(__op.#id = ::mlircontext::IntoStatic::into_static(p.ty()?);),
-            Arity::Optional => quote!(__op.#id = ::core::option::Option::Some(::mlircontext::IntoStatic::into_static(p.ty()?));),
+            Arity::One => quote!(#id = ::mlircontext::IntoStatic::into_static(p.ty()?);),
+            Arity::Optional => quote!(#id = ::core::option::Option::Some(::mlircontext::IntoStatic::into_static(p.ty()?));),
             Arity::Variadic => {
                 // 变长：个数跟着对应 operand 的个数（operand 已先读到时）；否则读逗号分隔的列表
                 let count = match &f.role {
@@ -823,7 +842,7 @@ impl Gen<'_> {
                     _ => quote!(::core::option::Option::None),
                 };
                 quote! {
-                    __op.#id = match #count {
+                    #id = match #count {
                         ::core::option::Option::Some(0) => ::std::vec::Vec::new(),
                         ::core::option::Option::Some(n) => {
                             let mut v = ::std::vec::Vec::with_capacity(n);
@@ -861,11 +880,11 @@ impl Gen<'_> {
             return self.assign_types_split(ns, list);
         }
         let target = self.type_target(self.field(&ns[0])?)?;
-        let id = &target.ident;
+        let id = self.at(&target.ident);
         Ok(match target.arity {
-            Arity::Variadic => quote!(__op.#id = #list.iter().cloned().map(::mlircontext::IntoStatic::into_static).collect();),
-            Arity::Optional => quote!(__op.#id = #list.first().cloned().map(::mlircontext::IntoStatic::into_static);),
-            Arity::One => quote!(__op.#id = #list.first().cloned().map(::mlircontext::IntoStatic::into_static).unwrap_or_default();),
+            Arity::Variadic => quote!(#id = #list.iter().cloned().map(::mlircontext::IntoStatic::into_static).collect();),
+            Arity::Optional => quote!(#id = #list.first().cloned().map(::mlircontext::IntoStatic::into_static);),
+            Arity::One => quote!(#id = #list.first().cloned().map(::mlircontext::IntoStatic::into_static).unwrap_or_default();),
         })
     }
 
@@ -881,7 +900,7 @@ impl Gen<'_> {
             };
             for f in fields {
                 let (oid, t) = (&f.ident, self.type_target(f)?);
-                let id = &t.ident;
+                let id = self.at(&t.ident);
                 let n = match f.arity {
                     Arity::One => quote!(1usize),
                     Arity::Optional => quote!(usize::from(__op.#oid.is_some())),
@@ -889,9 +908,9 @@ impl Gen<'_> {
                 };
                 let take = quote!(__list.iter().skip(__at).take(__n).cloned().map(::mlircontext::IntoStatic::into_static));
                 out.extend(match t.arity {
-                    Arity::Variadic => quote! { let __n = #n; __op.#id = #take.collect(); __at += __n; },
-                    Arity::Optional => quote! { let __n = #n; __op.#id = #take.next(); __at += __n; },
-                    Arity::One => quote! { let __n = #n; if let ::core::option::Option::Some(t) = #take.next() { __op.#id = t; } __at += __n; },
+                    Arity::Variadic => quote! { let __n = #n; #id = #take.collect(); __at += __n; },
+                    Arity::Optional => quote! { let __n = #n; #id = #take.next(); __at += __n; },
+                    Arity::One => quote! { let __n = #n; if let ::core::option::Option::Some(t) = #take.next() { #id = t; } __at += __n; },
                 });
             }
             out.extend(quote!(let _ = __at;));
@@ -911,14 +930,14 @@ impl Gen<'_> {
             let mut __at = 0usize;
         };
         for t in targets {
-            let id = &t.ident;
+            let id = self.at(&t.ident);
             out.extend(match t.arity {
                 Arity::Variadic => quote! {
-                    __op.#id = __list.iter().skip(__at).take(__rest).cloned().map(::mlircontext::IntoStatic::into_static).collect();
+                    #id = __list.iter().skip(__at).take(__rest).cloned().map(::mlircontext::IntoStatic::into_static).collect();
                     __at += __rest;
                 },
                 _ => quote! {
-                    __op.#id = __list.get(__at).cloned().map(::mlircontext::IntoStatic::into_static).unwrap_or_default();
+                    #id = __list.get(__at).cloned().map(::mlircontext::IntoStatic::into_static).unwrap_or_default();
                     __at += 1;
                 },
             });
@@ -975,20 +994,20 @@ impl Gen<'_> {
         for f in &self.s.fields {
             let Role::Operand { var: Some(var) } = &f.role else { continue };
             let Some(v) = self.s.by_ident(var) else { continue };
-            let (id, vid) = (&f.ident, &v.ident);
+            let (id, vid) = (&f.ident, self.at(&v.ident));
             out.extend(match (f.arity, v.arity) {
-                (Arity::One, Arity::One) => quote!(p.typed(ssa, __op.#id, ::core::clone::Clone::clone(&__op.#vid));),
+                (Arity::One, Arity::One) => quote!(p.typed(ssa, __op.#id, ::core::clone::Clone::clone(&#vid));),
                 (Arity::Optional, Arity::One) => quote! {
-                    if let ::core::option::Option::Some(x) = __op.#id { p.typed(ssa, x, ::core::clone::Clone::clone(&__op.#vid)); }
+                    if let ::core::option::Option::Some(x) = __op.#id { p.typed(ssa, x, ::core::clone::Clone::clone(&#vid)); }
                 },
                 (Arity::Variadic, Arity::One) => quote! {
-                    for x in __op.#id.clone() { p.typed(ssa, x, ::core::clone::Clone::clone(&__op.#vid)); }
+                    for x in __op.#id.clone() { p.typed(ssa, x, ::core::clone::Clone::clone(&#vid)); }
                 },
                 (_, Arity::Variadic) => quote! {
-                    for (x, t) in __op.#id.iter().copied().zip(__op.#vid.clone()) { p.typed(ssa, x, t); }
+                    for (x, t) in __op.#id.iter().copied().zip(#vid.clone()) { p.typed(ssa, x, t); }
                 },
                 (Arity::One, Arity::Optional) => quote! {
-                    if let ::core::option::Option::Some(t) = __op.#vid.clone() { p.typed(ssa, __op.#id, t); }
+                    if let ::core::option::Option::Some(t) = #vid.clone() { p.typed(ssa, __op.#id, t); }
                 },
                 (_, Arity::Optional) => quote!(),
             });
@@ -998,10 +1017,10 @@ impl Gen<'_> {
 
     /// 一条推导规则对字段 `f` 的赋值
     fn apply(&self, f: &Field, rule: &Infer) -> TokenStream {
-        let id = &f.ident;
+        let (id, me) = (&f.ident, self.at(&f.ident));
         let one = |e: TokenStream| match f.arity {
-            Arity::One => quote!(__op.#id = #e;),
-            Arity::Optional => quote!(if __op.#id.is_some() { __op.#id = ::core::option::Option::Some(#e); }),
+            Arity::One => quote!(#me = #e;),
+            Arity::Optional => quote!(if #me.is_some() { #me = ::core::option::Option::Some(#e); }),
             Arity::Variadic => {
                 // 变长的类型变量：按用它的 operand 个数补齐；变长的结果：逐个改写
                 let users = self.s.operands_of(id);
@@ -1009,13 +1028,13 @@ impl Gen<'_> {
                     // 变长结果、个数不由文本给出（如 `vector.to_elements`）：按写了几个结果名补齐
                     let fixed = self.s.fields.iter().filter(|r| r.ident != *id && matches!(r.role, Role::Result { .. })).count();
                     quote! {
-                        if __op.#id.is_empty() {
-                            __op.#id = ::std::vec![::mlircontext::Type::default(); p.result_count().saturating_sub(#fixed)];
+                        if #me.is_empty() {
+                            #me = ::std::vec![::mlircontext::Type::default(); p.result_count().saturating_sub(#fixed)];
                         }
-                        for t in __op.#id.iter_mut() { *t = #e; }
+                        for t in #me.iter_mut() { *t = #e; }
                     }
                 } else if users.is_empty() {
-                    quote!(for t in __op.#id.iter_mut() { *t = #e; })
+                    quote!(for t in #me.iter_mut() { *t = #e; })
                 } else {
                     let count = users.iter().map(|u| {
                         let uid = &u.ident;
@@ -1024,22 +1043,42 @@ impl Gen<'_> {
                             _ => quote!(__op.#uid.iter().count()),
                         }
                     });
-                    quote!(__op.#id = ::std::vec![#e; 0 #(+ #count)*];)
+                    quote!(#me = ::std::vec![#e; 0 #(+ #count)*];)
                 }
             }
         };
+        let x_at = |x: &syn::Ident| self.at(x);
         match rule {
-            Infer::I1(x) => one(quote!(::mlirformat::i1_like(&__op.#x))),
+            Infer::I1(x) => {
+                let x = x_at(x);
+                one(quote!(::mlirformat::i1_like(&#x)))
+            }
             // 变长对变长：整列照抄（如 `memref.distinct_objects` 的结果类型即操作数类型）
             Infer::Eq(x) if f.arity == Arity::Variadic && self.s.by_ident(x).is_some_and(|v| v.arity == Arity::Variadic) => {
-                quote!(__op.#id = ::core::clone::Clone::clone(&__op.#x);)
+                let x = x_at(x);
+                quote!(#me = ::core::clone::Clone::clone(&#x);)
             }
-            Infer::Eq(x) => one(quote!(::core::clone::Clone::clone(&__op.#x))),
-            Infer::Of(x) => one(quote!(::mlirformat::attr_type(&__op.#x).unwrap_or_default())),
+            Infer::Eq(x) => {
+                let x = x_at(x);
+                one(quote!(::core::clone::Clone::clone(&#x)))
+            }
+            Infer::Of(x) => {
+                let x = x_at(x);
+                one(quote!(::mlirformat::attr_type(&#x).unwrap_or_default()))
+            }
             Infer::Is(t) => one(quote!(::mlirformat::fixed_type(#t))),
-            Infer::El(x) => one(quote!(::mlirformat::element_type(&__op.#x))),
-            Infer::Tensor(x) => quote!(__op.#id = ::mlirformat::tensor_result(&__op.#x).into_iter().collect();),
-            Infer::Map(x, f) => one(quote!(#f(&__op.#x))),
+            Infer::El(x) => {
+                let x = x_at(x);
+                one(quote!(::mlirformat::element_type(&#x)))
+            }
+            Infer::Tensor(x) => {
+                let x = x_at(x);
+                quote!(#me = ::mlirformat::tensor_result(&#x).into_iter().collect();)
+            }
+            Infer::Map(x, f) => {
+                let x = x_at(x);
+                one(quote!(#f(&#x)))
+            }
         }
     }
 
