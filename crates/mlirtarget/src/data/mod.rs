@@ -1,0 +1,108 @@
+//! 行为"全局数据"：模块里定义全局变量 / 常量的 op（`memref.global` 等）在目标文件里成为什么。
+//!
+//! 和 mlirpass 的行为一样：按具体 op 实现 Rust trait [`GlobalData`]，注册表 [`DataTable`] 由用到它的
+//! [`ObjectBuilder`](crate::ObjectBuilder) 保存，外部可以再登记自己方言的 op。
+
+mod encode;
+mod memref;
+#[cfg(test)]
+mod test_data;
+
+use alloc::boxed::Box;
+use alloc::collections::BTreeMap;
+use alloc::string::String;
+use alloc::vec::Vec;
+use core::marker::PhantomData;
+
+use mlircontext::{Op, OpId};
+use mlirformat::SsaCfg;
+
+use crate::{Binding, Layout, TargetError};
+
+pub(crate) use encode::{elem_size, encode_dense};
+
+/// 全局数据的初值
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Init {
+    /// 只有声明，定义在别处：未定义符号
+    External,
+    /// 全零，`size` 字节（可写的放 `.bss`）
+    Zero(u64),
+    /// 这些字节；`relocs` 是其中要由链接器填的地址
+    Bytes { bytes: Vec<u8>, relocs: Vec<DataReloc> },
+}
+
+/// 数据里的一处地址：`offset` 处放符号 `symbol` 的地址加 `addend`，宽度为 [`Layout::ptr_bytes`]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DataReloc {
+    pub offset: u64,
+    pub symbol: String,
+    pub addend: i64,
+}
+
+/// 一个全局变量 / 常量
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Global {
+    pub name: String,
+    pub binding: Binding,
+    pub init: Init,
+    /// 对齐（字节）
+    pub align: u64,
+    /// 只读：放 `.rodata`
+    pub read_only: bool,
+    /// 指定的节名；`None` 按种类放 `.data` / `.rodata` / `.bss`
+    pub section: Option<String>,
+}
+
+/// 行为"全局数据"：按具体 op 实现
+pub trait GlobalData<'a>: Op<'a> {
+    /// `self`（位于 `op`）定义的全局数据
+    fn global(&self, ssa: &SsaCfg<'a>, op: OpId, layout: &Layout) -> Result<Global, TargetError>;
+}
+
+/// 表里的一项：知道具体类型 `T`，取出结构体后调 `T::global`
+trait Handler: Send + Sync {
+    /// `op` 不是登记时的类型时返回 `None`
+    fn global(&self, ssa: &SsaCfg<'_>, op: OpId, layout: &Layout) -> Option<Result<Global, TargetError>>;
+}
+
+struct Typed<T>(PhantomData<fn() -> T>);
+
+impl<T: for<'a> GlobalData<'a>> Handler for Typed<T> {
+    fn global(&self, ssa: &SsaCfg<'_>, op: OpId, layout: &Layout) -> Option<Result<Global, TargetError>> {
+        let t = ssa.get::<T>(op)?;
+        Some(t.global(ssa, op, layout))
+    }
+}
+
+/// "全局数据"的注册表：完整 op 名 → 实现
+#[derive(Default)]
+pub struct DataTable {
+    by_name: BTreeMap<String, Box<dyn Handler>>,
+}
+
+impl DataTable {
+    /// 空表
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// 登记了上游方言全部实现的表
+    pub fn upstream() -> Self {
+        let mut t = Self::new();
+        t.add::<mlirformat::dialects::memref::GlobalOp>();
+        t
+    }
+
+    /// 登记 `T`（同名的旧登记被替换）
+    pub fn add<T: for<'a> GlobalData<'a> + 'static>(&mut self) -> &mut Self {
+        let name = alloc::format!("{}.{}", <T as Op<'static>>::DIALECT, <T as Op<'static>>::NAME);
+        self.by_name.insert(name, Box::new(Typed::<T>(PhantomData)));
+        self
+    }
+
+    /// `op` 定义的全局数据；不是登记过的 op 时返回 `None`
+    pub fn global(&self, ssa: &SsaCfg<'_>, op: OpId, layout: &Layout) -> Option<Result<Global, TargetError>> {
+        self.by_name.get(&**ssa.op(op).name())?.global(ssa, op, layout)
+    }
+}

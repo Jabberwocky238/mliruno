@@ -8,6 +8,8 @@ mod x86;
 
 #[cfg(test)]
 mod test_elf;
+#[cfg(test)]
+mod test_link;
 
 pub use aarch64::Aarch64;
 pub use arch::{ElfArch, ElfReloc};

@@ -1,4 +1,4 @@
-//! AArch64（`EM_AARCH64`）。fixup 名字由 mlirformat 的 aarch64 方言给出；PC 基准是指令起点，r_offset 为指令偏移。
+//! AArch64（`EM_AARCH64`）。fixup 名字由 mlirformat 的 aarch64 方言给出；PC 基准是指令起点，r_offset 为指令偏移；`abs64` / `abs32` 用于数据节。
 
 use super::arch::lookup;
 use super::{ElfArch, ElfReloc};
@@ -24,6 +24,8 @@ impl Aarch64 {
 
 /// fixup 名字 → `R_AARCH64_*`
 const RELOCS: &[(&str, u32)] = &[
+    ("abs64", 257),        // R_AARCH64_ABS64（数据）
+    ("abs32", 258),        // R_AARCH64_ABS32（数据）
     ("ld_lo19", 273),      // R_AARCH64_LD_PREL_LO19
     ("adr_lo21", 274),     // R_AARCH64_ADR_PREL_LO21
     ("adrp_page21", 275),  // R_AARCH64_ADR_PREL_PG_HI21
@@ -63,7 +65,7 @@ impl ElfArch for Aarch64 {
             r_type,
             addend: r.addend,
             symbol: true,
-            size: 4,
+            size: if r.fixup == "abs64" { 8 } else { 4 },
         }])
     }
 }

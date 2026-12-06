@@ -1,0 +1,81 @@
+//! 全局数据：`memref.global` 经 [`ObjectBuilder`] 进各数据节；字节与 LLVM 对同样初值的编码一致。
+
+use mlircontext::Context;
+use mlirformat::dialects::memref::{GlobalOp, MemrefDialect};
+use mlirformat::{Dialect, Dialects, parse};
+
+use crate::{Binding, Layout, ObjectBuilder, SectionKind, SymbolKind};
+
+const LE64: Layout = Layout { ptr_bytes: 8, big_endian: false, code_align: 4, code_fill: 0 };
+
+fn build(src: &str, layout: &Layout) -> crate::Object {
+    let mut ds = Dialects::new();
+    let mut m = MemrefDialect::default();
+    m.register_op::<GlobalOp>();
+    ds.add(m);
+    let ctx = Context::new();
+    let ssa = parse(&ds, &ctx, src).unwrap();
+    ObjectBuilder::new().build(&ds, &ctx, &ssa, ssa.top(), layout).unwrap()
+}
+
+fn sym<'o>(o: &'o crate::Object, name: &str) -> &'o crate::object::Symbol {
+    o.symbols.iter().find(|s| s.name == name).unwrap()
+}
+
+#[test]
+fn sections_and_symbols() {
+    let o = build(
+        r#"memref.global constant @c : memref<3xi32> = dense<[1, -2, 0x10]>
+memref.global "private" @z : memref<4xi64> = dense<0>
+memref.global @u : memref<2xf32> = uninitialized
+memref.global @d : memref<2xi16> = dense<[7, 8]>
+memref.global @ext : memref<8xi8>
+memref.global @s : memref<2x2xf64> = dense<1.5> {alignment = 64 : i64}
+"#,
+        &LE64,
+    );
+    let names: Vec<_> = o.sections.iter().map(|s| (s.name.as_str(), s.kind)).collect();
+    assert_eq!(names, [(".text", SectionKind::Text), (".rodata", SectionKind::ReadOnly), (".bss", SectionKind::Bss), (".data", SectionKind::Data)]);
+    let ro = &o.sections[1];
+    assert_eq!(ro.data[..12], [1, 0, 0, 0, 0xFE, 0xFF, 0xFF, 0xFF, 0x10, 0, 0, 0]);
+    let c = sym(&o, "c");
+    assert_eq!((c.value, c.size, c.binding, c.kind), (0, 12, Binding::Global, SymbolKind::Object));
+    // z：可写全零进 .bss，局部；32 字节按 16 对齐。u：8 字节按元素 4 对齐
+    let z = sym(&o, "z");
+    assert_eq!((z.value, z.size, z.binding), (0, 32, Binding::Local));
+    assert_eq!((sym(&o, "u").value, o.sections[2].size, o.sections[2].align), (32, 40, 16));
+    assert_eq!(o.sections[3].data[..4], [7, 0, 8, 0]);
+    assert!(sym(&o, "ext").section.is_none());
+    // s 不是 constant，非零：进 .data，按 64 对齐
+    let s = sym(&o, "s");
+    assert_eq!((s.value, s.size), (64, 32));
+    assert_eq!(o.sections[3].align, 64);
+    assert_eq!(o.sections[3].data[64..72], 1.5f64.to_le_bytes());
+}
+
+#[test]
+fn floats_and_endianness() {
+    let be = Layout { big_endian: true, ..LE64 };
+    let src = r#"memref.global constant @h : memref<3xf16> = dense<[1.0, -2.0, 65504.0]>
+memref.global constant @b : memref<1xbf16> = dense<3.140625>
+memref.global constant @x : memref<2xi16> = dense<"0x01000200">
+memref.global constant @i : memref<1xindex> = dense<5>
+"#;
+    let o = build(src, &LE64);
+    assert_eq!(o.sections[1].data, [0x00, 0x3C, 0x00, 0xC0, 0xFF, 0x7B, 0x49, 0x40, 1, 0, 2, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0]);
+    let o = build(src, &be);
+    assert_eq!(o.sections[1].data, [0x3C, 0x00, 0xC0, 0x00, 0x7B, 0xFF, 0x40, 0x49, 0, 1, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5]);
+}
+
+#[test]
+fn bad_globals() {
+    let mut ds = Dialects::new();
+    let mut m = MemrefDialect::default();
+    m.register_op::<GlobalOp>();
+    ds.add(m);
+    let ctx = Context::new();
+    for src in ["memref.global @a : memref<?xi32> = uninitialized", "memref.global @a : memref<3xi32> = dense<[1, 2]>"] {
+        let ssa = parse(&ds, &ctx, src).unwrap();
+        assert!(ObjectBuilder::new().build(&ds, &ctx, &ssa, ssa.top(), &LE64).is_err(), "{src}");
+    }
+}

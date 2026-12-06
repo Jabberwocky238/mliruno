@@ -52,6 +52,8 @@ impl Riscv {
 
 /// fixup 名字 → `R_RISCV_*`
 const RELOCS: &[(&str, u32)] = &[
+    ("abs32", 1),         // R_RISCV_32（数据）
+    ("abs64", 2),         // R_RISCV_64（数据）
     ("branch", 16),       // R_RISCV_BRANCH
     ("jal", 17),          // R_RISCV_JAL
     ("call", 19),         // R_RISCV_CALL_PLT

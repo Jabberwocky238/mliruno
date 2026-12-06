@@ -521,18 +521,27 @@ mlirtarget 负责**输出**：通过 trait 和目标约束条件，把 IR 输出
 - 三层：
   - `Object`：与文件格式无关的模型——节（代码 / 数据 / 只读 / bss）、符号（局部 / 全局 / 弱，函数 / 对象 / 无类型）、重定位。
     重定位用方言给出的 **fixup 名字**描述（`Fixups::name`），目标是符号，或"某节某处"（写出时生成局部标签，如 RISC-V `pcrel_lo12`）。
-  - `object_from_module`：模块里每个有函数体的 `func.func` 用 `print_mc` 编码进 `.text`，成为函数符号；只有声明的成为未定义符号；
+  - `ObjectBuilder`：模块 → `Object`。每个有函数体的 `func.func` 用 `print_mc` 编码进 `.text`，成为函数符号；只有声明的成为未定义符号；
     `sym_visibility = "private"` 为局部。指向符号的 fixup 一律成为重定位（第一版不在本文件内解析）。
+    定义全局数据的 op 经行为 `GlobalData`（按具体 op 实现的 Rust trait，注册表 `DataTable` 归 `ObjectBuilder` 保存，外部可再登记）
+    给出 `Global`：名字、绑定、初值（外部声明 / 全零 / 字节 + 其中的地址）、对齐、只读、可选节名。
+    只读进 `.rodata`，可写全零进 `.bss`，其余进 `.data`（与 LLVM 一致：常量不进 `.bss`）；数据里的地址成为 `abs64` / `abs32` 重定位。
+    已实现 `memref.global`（`dense<..>` 的整数 / index / f16 / bf16 / f32 / f64，十六进制块，splat；对齐缺省为元素大小，超过 16 字节提到 16）。
+    模块里其他 op 报错。
+  - `Layout`：指针字节数、字节序、函数对齐与填充，由 `ElfArch::layout` 给出。
   - 写出器：ELF（`ElfWriter`），以后 Mach-O / COFF 并列。
 - 架构差异经 `ElfArch` 给出：机器号、32/64 位、字节序、`e_flags`、RELA / REL、函数对齐与填充、fixup → 重定位的映射。
   映射负责 r_offset（aarch64 / RISC-V 为指令起点，x86 为地址字段）与 addend（x86 PC 相对减去字段到指令末尾的距离）；
   一处 fixup 可映射成多条（RISC-V 开松弛时附带 `R_RISCV_RELAX`）；REL 格式（i386）把 addend 写进节内容。
 - 已有：`Aarch64`（含 aarch64_be）、`X86_64`、`I386`、`Riscv`（rv32 / rv64，`e_flags` 的 C / 浮点 ABI / RVE，松弛开关）。
   x86、RISC-V 的 fixup 名字由 mlirtarget 预定（见各文件），以后的方言照此命名。
-- glibc 与 musl 的目标文件相同（`ELFOSABI_NONE`），区别在链接阶段（crt、动态链接器路径、静态链接），属于以后的可执行文件输出。
+- glibc 与 musl 的目标文件相同（`ELFOSABI_NONE`），区别在链接阶段（crt、动态链接器路径、静态链接）。可执行文件目前交给外部链接器（ld.lld）。
 - 文件布局：文件头占位 → 各节 → 重定位节 → `.symtab` / `.strtab` / `.shstrtab` → 节头表 → 回头改写文件头（输出端 `Write + Seek`）。
   另带空的 `.note.GNU-stack`。暂不生成映射符号（aarch64 `$x`、RISC-V `$x<isa>`）。
-- 验证：同一段汇编由 llvm-mc 生成参考 `.o`，对照符号、重定位（类型 / 偏移 / addend）与代码字节。
+- 验证：
+  - 同一段汇编由 llvm-mc 生成参考 `.o`，对照符号、重定位（类型 / 偏移 / addend）与代码字节。
+  - `scripts/link-check.sh`：`test_link` 写出的 aarch64 / x86_64 / i386 / riscv64 目标文件用 ld.lld 静态链接（裸 `_start`，以及与 musl 的
+    `crt1.o crti.o libc.a crtn.o` 链接的 `main`），在 docker 镜像 `mliruno-cross` 里用 qemu-user 运行，期望打印 "hi"、退出码 42。
 
 ## 9. moremath
 

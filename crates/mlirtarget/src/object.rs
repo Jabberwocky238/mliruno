@@ -16,6 +16,18 @@ pub enum SectionKind {
     Bss,
 }
 
+/// 目标机器的数据布局与代码排布：编码全局数据、排列函数时用。由具体格式的架构给出（[`ElfArch::layout`](crate::ElfArch::layout)）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Layout {
+    /// 指针（与 `index`）的字节数
+    pub ptr_bytes: u8,
+    pub big_endian: bool,
+    /// 函数在代码节里的对齐
+    pub code_align: u64,
+    /// 代码对齐时的填充字节
+    pub code_fill: u8,
+}
+
 /// 节在 [`Object`] 里的编号
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SectionId(usize);
