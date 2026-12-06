@@ -8,6 +8,5 @@ use super::*;
 pub struct MatchParamCmpIOp {
     pub param: ValueId,
     pub reference: ValueId,
-    #[attr(int = "i32")]
     pub predicate: MatchCmpIPredicate,
 }

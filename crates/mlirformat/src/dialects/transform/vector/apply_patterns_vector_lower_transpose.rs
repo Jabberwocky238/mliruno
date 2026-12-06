@@ -5,7 +5,7 @@ use super::*;
     format = "oilist ( `lowering_strategy` `=` $lowering_strategy | `avx2_lowering_strategy` `=` $avx2_lowering_strategy ) attr-dict"
 )]
 pub struct ApplyLowerTransposePatternsOp {
-    #[attr(int = "i32", default = "eltwise")]
+    #[attr(default = "eltwise")]
     pub lowering_strategy: VectorTransposeLowering,
     #[attr(default = "false")]
     pub avx2_lowering_strategy: Option<Attribute<'static>>,

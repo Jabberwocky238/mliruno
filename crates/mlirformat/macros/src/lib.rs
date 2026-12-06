@@ -27,7 +27,7 @@ pub fn dialect(args: TokenStream, item: TokenStream) -> TokenStream {
     dialect::expand(args.into(), item.into()).unwrap_or_else(syn::Error::into_compile_error).into()
 }
 
-#[proc_macro_derive(Cases, attributes(case))]
+#[proc_macro_derive(Cases, attributes(case, cases))]
 pub fn cases(item: TokenStream) -> TokenStream {
     cases::expand(item.into()).unwrap_or_else(syn::Error::into_compile_error).into()
 }

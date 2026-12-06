@@ -45,6 +45,7 @@ impl IndexDialect {
 
 /// `index.cmp` 的谓词（`#index<cmp_predicate slt>`）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, mlir::Cases)]
+#[cases(dialect = "index<cmp_predicate")]
 #[allow(non_camel_case_types)]
 pub enum IndexCmpPredicate {
     eq = 0,

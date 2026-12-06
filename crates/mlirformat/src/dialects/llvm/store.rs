@@ -13,7 +13,7 @@ pub struct StoreOp {
     pub nontemporal: bool,
     #[name = "invariantGroup"]
     pub invariant_group: bool,
-    #[attr(int = "i64", default = "0")]
+    #[attr(default = "0")]
     pub ordering: Option<AtomicOrdering>,
     pub syncscope: Option<Attribute<'static>>,
     pub access_groups: Option<Attribute<'static>>,

@@ -10,7 +10,7 @@ pub struct PipelineSharedMemoryCopiesOp {
     #[attr(int = "i64")]
     pub depth: Attribute<'static>,
     pub peel_epilogue: bool,
-    #[attr(int = "i32", default = "suppress")]
+    #[attr(default = "suppress")]
     pub failure_propagation_mode: FailurePropagationMode,
     pub result: Type<'static>,
 }

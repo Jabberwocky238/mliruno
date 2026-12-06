@@ -75,6 +75,7 @@ impl ArithDialect {
 
 /// 浮点舍入方式（`arith.roundingmode`）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, mlir::Cases)]
+#[cases(int = "i32")]
 #[allow(non_camel_case_types)]
 pub enum RoundingMode {
     to_nearest_even,

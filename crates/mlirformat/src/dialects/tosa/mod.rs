@@ -126,6 +126,7 @@ impl TosaDialect {
 
 /// NaN 的传播方式（`#tosa.nan_mode<PROPAGATE>`）；缺省 `PROPAGATE`
 #[derive(Debug, Clone, Copy, PartialEq, Eq, mlir::Cases)]
+#[cases(dialect = "tosa.nan_mode")]
 #[allow(non_camel_case_types, clippy::upper_case_acronyms)]
 pub enum NanPropagationMode {
     PROPAGATE = 1,
@@ -134,6 +135,7 @@ pub enum NanPropagationMode {
 
 /// `rescale` / `apply_scale` 的舍入方式（`#tosa.rounding_mode<DOUBLE_ROUND>`）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, mlir::Cases)]
+#[cases(dialect = "tosa.rounding_mode")]
 #[allow(non_camel_case_types, clippy::upper_case_acronyms)]
 pub enum RoundingMode {
     SINGLE_ROUND = 1,
@@ -143,6 +145,7 @@ pub enum RoundingMode {
 
 /// `resize` 的插值方式（`#tosa.resize_mode<BILINEAR>`）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, mlir::Cases)]
+#[cases(dialect = "tosa.resize_mode")]
 #[allow(non_camel_case_types, clippy::upper_case_acronyms)]
 pub enum ResizeMode {
     NEAREST_NEIGHBOR = 1,
@@ -151,6 +154,7 @@ pub enum ResizeMode {
 
 /// 块缩放格式的块大小（`#tosa.block_size<BLOCK_SIZE_32>`）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, mlir::Cases)]
+#[cases(dialect = "tosa.block_size")]
 #[allow(non_camel_case_types, clippy::upper_case_acronyms)]
 pub enum BlockSize {
     BLOCK_SIZE_1 = 1,

@@ -27,7 +27,7 @@ pub struct LLVMFuncOp {
     pub function_entry_count: Option<Attribute<'static>>,
     #[attr(dialect = "llvm.memory_effects")]
     pub memory_effects: Option<Attribute<'static>>,
-    #[attr(int = "i64", default = "0")]
+    #[attr(default = "0")]
     pub visibility_: Option<Visibility>,
     pub arm_streaming: bool,
     pub arm_locally_streaming: bool,
@@ -38,7 +38,6 @@ pub struct LLVMFuncOp {
     pub arm_inout_za: bool,
     pub arm_preserves_za: bool,
     pub section: Option<Attribute<'static>>,
-    #[attr(int = "i64")]
     pub unnamed_addr: Option<UnnamedAddr>,
     #[attr(int = "i64")]
     pub alignment: Option<Attribute<'static>>,

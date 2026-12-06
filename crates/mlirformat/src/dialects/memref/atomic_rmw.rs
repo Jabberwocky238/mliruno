@@ -10,7 +10,6 @@ pub struct AtomicRMWOp {
     pub memref: ValueId,
     #[dtype(is = index)]
     pub indices: Vec<ValueId>,
-    #[attr(int = "i64")]
     pub kind: AtomicRMWKind,
     #[dtype(el = memref)]
     pub result: Type<'static>,

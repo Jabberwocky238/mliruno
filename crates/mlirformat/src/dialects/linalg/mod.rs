@@ -118,6 +118,7 @@ impl LinalgDialect {
 
 /// Winograd 卷积的分块方式（`F_2_3` 等）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, mlir::Cases)]
+#[cases(int = "i32")]
 pub enum WinogradConv2DFmr {
     #[case = "F_2_3"]
     F23,

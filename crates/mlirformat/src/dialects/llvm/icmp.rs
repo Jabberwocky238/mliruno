@@ -8,7 +8,6 @@ use super::*;
 pub struct ICmpOp {
     pub lhs: ValueId,
     pub rhs: ValueId,
-    #[attr(int = "i64")]
     pub predicate: ICmpPredicate,
     #[dtype(i1 = lhs)]
     pub res: Type<'static>,

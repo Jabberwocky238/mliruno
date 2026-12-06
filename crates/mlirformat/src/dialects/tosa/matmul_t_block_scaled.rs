@@ -10,7 +10,6 @@ pub struct MatmulTBlockScaledOp {
     pub a_scale: ValueId,
     pub b_data: ValueId,
     pub b_scale: ValueId,
-    #[attr(dialect = "tosa.block_size")]
     pub block_size: BlockSize,
     pub output_data: Type<'static>,
 }

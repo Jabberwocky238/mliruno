@@ -7,7 +7,6 @@ use super::*;
 )]
 pub struct WinogradConv2DOp {
     pub target: ValueId,
-    #[attr(int = "i32")]
     pub fmr: WinogradConv2DFmr,
     pub transformed: Type<'static>,
 }

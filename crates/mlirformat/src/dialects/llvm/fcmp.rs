@@ -8,7 +8,6 @@ use super::*;
 pub struct FCmpOp {
     pub lhs: ValueId,
     pub rhs: ValueId,
-    #[attr(int = "i64")]
     pub predicate: FCmpPredicate,
     #[name = "fastmathFlags"]
     #[attr(dialect = "llvm.fastmath", default = "<none>")]

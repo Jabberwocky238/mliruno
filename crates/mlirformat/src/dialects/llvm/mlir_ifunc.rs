@@ -15,8 +15,8 @@ pub struct IFuncOp {
     pub dso_local: bool,
     #[attr(int = "i32", default = "0")]
     pub address_space: Option<Attribute<'static>>,
-    #[attr(int = "i64", default = "0")]
+    #[attr(default = "0")]
     pub unnamed_addr: Option<UnnamedAddr>,
-    #[attr(int = "i64", default = "0")]
+    #[attr(default = "0")]
     pub visibility_: Option<Visibility>,
 }

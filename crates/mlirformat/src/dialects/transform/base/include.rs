@@ -6,7 +6,6 @@ use super::*;
 )]
 pub struct IncludeOp {
     pub target: Attribute<'static>,
-    #[attr(int = "i32")]
     pub failure_propagation_mode: FailurePropagationMode,
     pub operands: Vec<ValueId>,
     pub arg_attrs: Option<Attribute<'static>>,

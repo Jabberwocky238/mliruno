@@ -9,9 +9,7 @@ pub struct AtomicCmpXchgOp {
     pub ptr: ValueId,
     pub cmp: ValueId,
     pub val: ValueId,
-    #[attr(int = "i64")]
     pub success_ordering: AtomicOrdering,
-    #[attr(int = "i64")]
     pub failure_ordering: AtomicOrdering,
     pub syncscope: Option<Attribute<'static>>,
     #[attr(int = "i64")]

@@ -8,7 +8,6 @@ use super::*;
 pub struct MatchOp {
     pub target: ValueId,
     pub ops: Option<Attribute<'static>>,
-    #[attr(int = "i32")]
     pub interface: Option<MatchInterfaceEnum>,
     pub op_attrs: Option<Attribute<'static>>,
     pub filter_result_type: Option<Attribute<'static>>,

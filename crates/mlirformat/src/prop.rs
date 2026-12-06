@@ -66,7 +66,11 @@ impl PropSpec {
     }
 
     fn int_type(&self) -> Option<Type<'static>> {
-        let t = self.int?;
+        Self::int_type_of(self.int?)
+    }
+
+    /// `i32`、`ui8`、`index` 等写法对应的类型
+    fn int_type_of(t: &str) -> Option<Type<'static>> {
         if t == "index" {
             return Some(Type::Index);
         }
@@ -408,6 +412,10 @@ impl PropValue for bool {
 pub trait Cases: Copy + Sized {
     /// 每个取值的关键字与整数
     const CASES: &'static [(&'static str, i64)];
+    /// 作属性时是方言枚举属性（`#[cases(dialect = "tosa.nan_mode")]`）；字段上的 `dialect` 优先
+    const DIALECT: Option<&'static str> = None;
+    /// 作属性时的整数类型（`#[cases(int = "i32")]`）；字段上的 `int` 优先
+    const INT: Option<&'static str> = None;
 
     fn index(self) -> i64;
 
@@ -433,8 +441,8 @@ fn int_of(a: &Attribute<'_>) -> Option<i64> {
 /// 方言枚举属性的属性名与它 `<..>` 里关键字前的助记符：
 /// `dialect = "index<cmp_predicate"` 得 `("index", "cmp_predicate ")`（`#index<cmp_predicate slt>`），
 /// `dialect = "tosa.nan_mode"` 得 `("tosa.nan_mode", "")`（`#tosa.nan_mode<PROPAGATE>`）
-fn enum_dialect(spec: &PropSpec) -> Option<(&'static str, String)> {
-    let d = spec.dialect?;
+fn enum_dialect<E: Cases>(spec: &PropSpec) -> Option<(&'static str, String)> {
+    let d = spec.dialect.or(E::DIALECT)?;
     Some(match d.split_once('<') {
         Some((ns, mn)) => (ns, format!("{mn} ")),
         None => (d, String::new()),
@@ -443,7 +451,7 @@ fn enum_dialect(spec: &PropSpec) -> Option<(&'static str, String)> {
 
 /// 读枚举：方言枚举属性取关键字，否则取整数
 fn enum_of<E: Cases>(a: &Attribute<'_>, spec: &PropSpec) -> Option<E> {
-    match (enum_dialect(spec), a) {
+    match (enum_dialect::<E>(spec), a) {
         (Some((ns, mn)), Attribute::Extended { ext, ty: None }) if &*ext.name == ns => {
             let w = ext.body.as_deref()?.strip_prefix('<')?.strip_suffix('>')?.strip_prefix(mn.as_str())?.trim();
             E::from_word(w)
@@ -454,11 +462,11 @@ fn enum_of<E: Cases>(a: &Attribute<'_>, spec: &PropSpec) -> Option<E> {
 }
 
 fn enum_attr<E: Cases>(e: E, spec: &PropSpec) -> Attribute<'static> {
-    if let Some((ns, mn)) = enum_dialect(spec) {
+    if let Some((ns, mn)) = enum_dialect::<E>(spec) {
         let body = Some(Str::from(format!("<{mn}{}>", e.word())));
         return Attribute::Extended { ext: Box::new(Extended { name: Str::from(ns), body, params: Vec::new() }), ty: None };
     }
-    let ty = spec.int_type().or(Some(Type::Integer { signedness: Signedness::Signless, width: 64 }));
+    let ty = spec.int.or(E::INT).and_then(PropSpec::int_type_of).or(Some(Type::Integer { signedness: Signedness::Signless, width: 64 }));
     Attribute::Int { lit: Str::from(format!("{}", e.index())), ty }
 }
 

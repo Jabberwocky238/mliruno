@@ -3,6 +3,7 @@
 use crate::mlir;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, mlir::Cases)]
+#[cases(int = "i64")]
 pub enum AsmDialect {
     #[case = "att"]
     Att,
@@ -11,6 +12,7 @@ pub enum AsmDialect {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, mlir::Cases)]
+#[cases(int = "i64")]
 pub enum AtomicBinOp {
     #[case = "xchg"]
     Xchg,
@@ -61,6 +63,7 @@ pub enum AtomicBinOp {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, mlir::Cases)]
+#[cases(int = "i64")]
 pub enum AtomicOrdering {
     #[case = "not_atomic"]
     NotAtomic,
@@ -79,6 +82,7 @@ pub enum AtomicOrdering {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, mlir::Cases)]
+#[cases(int = "i64")]
 pub enum Comdat {
     #[case = "any"]
     Any,
@@ -93,6 +97,7 @@ pub enum Comdat {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, mlir::Cases)]
+#[cases(int = "i64")]
 pub enum FCmpPredicate {
     #[case = "_false"]
     False,
@@ -129,6 +134,7 @@ pub enum FCmpPredicate {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, mlir::Cases)]
+#[cases(int = "i64")]
 pub enum FPExceptionBehavior {
     #[case = "ignore"]
     Ignore,
@@ -139,6 +145,7 @@ pub enum FPExceptionBehavior {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, mlir::Cases)]
+#[cases(int = "i64")]
 pub enum ICmpPredicate {
     #[case = "eq"]
     Eq,
@@ -163,6 +170,7 @@ pub enum ICmpPredicate {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, mlir::Cases)]
+#[cases(int = "i64")]
 pub enum RoundingMode {
     #[case = "towardzero"]
     Towardzero,
@@ -179,6 +187,7 @@ pub enum RoundingMode {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, mlir::Cases)]
+#[cases(int = "i64")]
 pub enum UnnamedAddr {
     #[case = ""]
     None,
@@ -189,6 +198,7 @@ pub enum UnnamedAddr {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, mlir::Cases)]
+#[cases(int = "i64")]
 pub enum Visibility {
     #[case = ""]
     Default,

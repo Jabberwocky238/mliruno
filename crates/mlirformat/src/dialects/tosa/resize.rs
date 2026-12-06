@@ -10,7 +10,6 @@ pub struct ResizeOp {
     pub scale: ValueId,
     pub offset: ValueId,
     pub border: ValueId,
-    #[attr(dialect = "tosa.resize_mode")]
     pub mode: ResizeMode,
     pub output: Type<'static>,
 }

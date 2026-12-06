@@ -12,7 +12,6 @@ pub struct RescaleOp {
     pub input_zp: ValueId,
     pub output_zp: ValueId,
     pub scale32: Attribute<'static>,
-    #[attr(dialect = "tosa.rounding_mode")]
     pub rounding_mode: RoundingMode,
     pub per_channel: Attribute<'static>,
     pub input_unsigned: Attribute<'static>,

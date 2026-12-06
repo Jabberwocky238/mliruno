@@ -9,7 +9,6 @@ pub struct ApplyScaleOp {
     pub value: ValueId,
     pub multiplier: ValueId,
     pub shift: ValueId,
-    #[attr(dialect = "tosa.rounding_mode")]
     pub rounding_mode: RoundingMode,
     pub output: Type<'static>,
 }

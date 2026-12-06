@@ -7,7 +7,6 @@ use super::*;
 )]
 pub struct OneShotBufferizeOp {
     pub target: ValueId,
-    #[attr(int = "i32")]
     pub function_boundary_type_conversion: Option<LayoutMapOption>,
     #[attr(default = "false")]
     pub allow_return_allocs_from_loops: Option<Attribute<'static>>,

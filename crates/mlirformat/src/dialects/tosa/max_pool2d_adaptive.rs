@@ -10,7 +10,7 @@ pub struct MaxPool2dAdaptiveOp {
     pub kernel: ValueId,
     pub stride: ValueId,
     pub pad: ValueId,
-    #[attr(dialect = "tosa.nan_mode", default = "PROPAGATE")]
+    #[attr(default = "PROPAGATE")]
     pub nan_mode: NanPropagationMode,
     pub output: Type<'static>,
 }

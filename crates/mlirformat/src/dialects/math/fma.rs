@@ -11,7 +11,6 @@ pub struct FmaOp {
     pub c: ValueId,
     #[attr(dialect = "arith.fastmath", default = "<none>")]
     pub fastmath: Option<Attribute<'static>>,
-    #[attr(int = "i32")]
     pub roundingmode: Option<crate::dialects::arith::RoundingMode>,
     pub result: Type<'static>,
 }

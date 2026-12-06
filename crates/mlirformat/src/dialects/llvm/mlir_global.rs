@@ -22,12 +22,11 @@ pub struct GlobalOp {
     pub alignment: Option<Attribute<'static>>,
     #[attr(int = "i32", default = "0")]
     pub addr_space: Option<Attribute<'static>>,
-    #[attr(int = "i64")]
     pub unnamed_addr: Option<UnnamedAddr>,
     pub section: Option<Attribute<'static>>,
     pub comdat: Option<Attribute<'static>>,
     pub dbg_exprs: Option<Attribute<'static>>,
-    #[attr(int = "i64", default = "0")]
+    #[attr(default = "0")]
     pub visibility_: Option<Visibility>,
     pub target_specific_attrs: Option<Attribute<'static>>,
     pub initializer: RegionId,

@@ -8,7 +8,7 @@ use super::*;
 pub struct TransposeMatmulOp {
     pub target: ValueId,
     #[name = "inputToTranspose"]
-    #[attr(int = "i32", default = "lhs")]
+    #[attr(default = "lhs")]
     pub input_to_transpose: TransposeMatmulInput,
     pub transformed: Type<'static>,
 }

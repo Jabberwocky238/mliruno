@@ -8,7 +8,6 @@ use super::*;
 pub struct TruncF {
     #[name = "in"]
     pub input: ValueId,
-    #[attr(int = "i32")]
     pub roundingmode: Option<RoundingMode>,
     #[attr(dialect = "arith.fastmath")]
     pub fastmath: Option<Attribute<'static>>,

@@ -5,6 +5,6 @@ use super::*;
     format = "(`lowering_strategy` `=` $lowering_strategy^)? attr-dict"
 )]
 pub struct ApplyLowerContractionPatternsOp {
-    #[attr(int = "i32", default = "outerproduct")]
+    #[attr(default = "outerproduct")]
     pub lowering_strategy: VectorContractLowering,
 }

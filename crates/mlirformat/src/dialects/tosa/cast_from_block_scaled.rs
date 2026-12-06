@@ -8,7 +8,6 @@ use super::*;
 pub struct CastFromBlockScaledOp {
     pub input_data: ValueId,
     pub input_scale: ValueId,
-    #[attr(dialect = "tosa.block_size")]
     pub block_size: BlockSize,
     pub output_data: Type<'static>,
 }

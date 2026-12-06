@@ -14,7 +14,6 @@ pub struct Conv2dBlockScaledOp {
     pub pad: ValueId,
     pub stride: ValueId,
     pub dilation: ValueId,
-    #[attr(dialect = "tosa.block_size")]
     pub block_size: BlockSize,
     pub output: Type<'static>,
 }

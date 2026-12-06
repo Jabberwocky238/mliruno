@@ -12,9 +12,8 @@ pub struct AliasOp {
     pub linkage: Attribute<'static>,
     pub dso_local: bool,
     pub thread_local_: bool,
-    #[attr(int = "i64")]
     pub unnamed_addr: Option<UnnamedAddr>,
-    #[attr(int = "i64", default = "0")]
+    #[attr(default = "0")]
     pub visibility_: Option<Visibility>,
     pub initializer: RegionId,
 }

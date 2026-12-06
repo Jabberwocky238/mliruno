@@ -7,6 +7,5 @@ use super::*;
 pub struct ComdatSelectorOp {
     #[attr(symbol)]
     pub sym_name: Attribute<'static>,
-    #[attr(int = "i64")]
     pub comdat: Comdat,
 }

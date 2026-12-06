@@ -9,7 +9,6 @@ pub struct ScalingTruncF {
     #[name = "in"]
     pub input: ValueId,
     pub scale: ValueId,
-    #[attr(int = "i32")]
     pub roundingmode: Option<RoundingMode>,
     #[attr(dialect = "arith.fastmath")]
     pub fastmath: Option<Attribute<'static>>,

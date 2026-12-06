@@ -12,7 +12,6 @@ pub struct InlineAsmOp {
     pub is_align_stack: bool,
     #[attr(dialect = "llvm.tailcallkind", default = "<none>")]
     pub tail_call_kind: Option<Attribute<'static>>,
-    #[attr(int = "i64")]
     pub asm_dialect: Option<AsmDialect>,
     pub operand_attrs: Option<Attribute<'static>>,
     pub res: Vec<Type<'static>>,

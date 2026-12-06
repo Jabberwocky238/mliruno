@@ -7,10 +7,8 @@ use super::*;
 )]
 pub struct ConstrainedSIToFP {
     pub arg_0: ValueId,
-    #[attr(int = "i64")]
     pub roundingmode: RoundingMode,
     #[name = "fpExceptionBehavior"]
-    #[attr(int = "i64")]
     pub fp_exception_behavior: FPExceptionBehavior,
     pub res: Type<'static>,
 }

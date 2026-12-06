@@ -10,7 +10,7 @@ pub struct MaxPool2dOp {
     pub kernel: Attribute<'static>,
     pub stride: Attribute<'static>,
     pub pad: Attribute<'static>,
-    #[attr(dialect = "tosa.nan_mode", default = "PROPAGATE")]
+    #[attr(default = "PROPAGATE")]
     pub nan_mode: NanPropagationMode,
     pub output: Type<'static>,
 }

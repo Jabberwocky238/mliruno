@@ -8,7 +8,7 @@ use super::*;
 pub struct ReduceMinOp {
     pub input: ValueId,
     pub axis: Attribute<'static>,
-    #[attr(dialect = "tosa.nan_mode", default = "PROPAGATE")]
+    #[attr(default = "PROPAGATE")]
     pub nan_mode: NanPropagationMode,
     pub output: Type<'static>,
 }

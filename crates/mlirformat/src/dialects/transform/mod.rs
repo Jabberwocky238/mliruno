@@ -257,6 +257,7 @@ impl TransformDialect {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, mlir::Cases)]
+#[cases(int = "i32")]
 #[allow(non_camel_case_types)]
 pub enum LayoutMapOption {
     InferLayoutMap = 0,
@@ -265,6 +266,7 @@ pub enum LayoutMapOption {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, mlir::Cases)]
+#[cases(int = "i32")]
 #[allow(non_camel_case_types)]
 pub enum FailurePropagationMode {
     #[case = "propagate"]
@@ -274,6 +276,7 @@ pub enum FailurePropagationMode {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, mlir::Cases)]
+#[cases(int = "i32")]
 #[allow(non_camel_case_types)]
 pub enum MatchInterfaceEnum {
     LinalgOp = 0,
@@ -282,6 +285,7 @@ pub enum MatchInterfaceEnum {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, mlir::Cases)]
+#[cases(int = "i32")]
 #[allow(non_camel_case_types)]
 pub enum TransposeMatmulInput {
     lhs = 0,
@@ -289,6 +293,7 @@ pub enum TransposeMatmulInput {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, mlir::Cases)]
+#[cases(int = "i32")]
 #[allow(non_camel_case_types)]
 pub enum WinogradConv2DFmr {
     F_2_3 = 0,
@@ -297,6 +302,7 @@ pub enum WinogradConv2DFmr {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, mlir::Cases)]
+#[cases(int = "i32")]
 #[allow(non_camel_case_types)]
 pub enum MatchCmpIPredicate {
     eq = 0,
@@ -308,6 +314,7 @@ pub enum MatchCmpIPredicate {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, mlir::Cases)]
+#[cases(int = "i32")]
 #[allow(non_camel_case_types)]
 pub enum VectorContractLowering {
     #[case = "dot"]
@@ -321,6 +328,7 @@ pub enum VectorContractLowering {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, mlir::Cases)]
+#[cases(int = "i32")]
 #[allow(non_camel_case_types)]
 pub enum VectorTransposeLowering {
     #[case = "eltwise"]
@@ -334,6 +342,7 @@ pub enum VectorTransposeLowering {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, mlir::Cases)]
+#[cases(int = "i32")]
 #[allow(non_camel_case_types)]
 pub enum VectorMultiReductionLowering {
     #[case = "innerparallel"]
@@ -343,6 +352,7 @@ pub enum VectorMultiReductionLowering {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, mlir::Cases)]
+#[cases(int = "i32")]
 #[allow(non_camel_case_types)]
 pub enum VectorTransferSplit {
     #[case = "none"]

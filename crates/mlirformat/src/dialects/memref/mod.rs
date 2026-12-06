@@ -53,6 +53,7 @@ impl MemrefDialect {
 
 /// `memref.atomic_rmw` 的运算（MLIR 的 `arith::AtomicRMWKind`）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, mlir::Cases)]
+#[cases(int = "i64")]
 #[allow(non_camel_case_types)]
 pub enum AtomicRMWKind {
     addf,

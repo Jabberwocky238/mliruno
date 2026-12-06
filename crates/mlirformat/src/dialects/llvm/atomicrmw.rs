@@ -8,9 +8,7 @@ use super::*;
 pub struct AtomicRMWOp {
     pub ptr: ValueId,
     pub val: ValueId,
-    #[attr(int = "i64")]
     pub bin_op: AtomicBinOp,
-    #[attr(int = "i64")]
     pub ordering: AtomicOrdering,
     pub syncscope: Option<Attribute<'static>>,
     #[attr(int = "i64")]

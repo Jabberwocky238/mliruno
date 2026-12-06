@@ -7,7 +7,6 @@ use super::*;
 pub struct WinogradInputTransformOp {
     pub input: ValueId,
     pub output: ValueId,
-    #[attr(int = "i32")]
     pub fmr: WinogradConv2DFmr,
     pub result: Type<'static>,
 }

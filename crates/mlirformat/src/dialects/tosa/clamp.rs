@@ -9,7 +9,7 @@ pub struct ClampOp {
     pub input: ValueId,
     pub min_val: Attribute<'static>,
     pub max_val: Attribute<'static>,
-    #[attr(dialect = "tosa.nan_mode", default = "PROPAGATE")]
+    #[attr(default = "PROPAGATE")]
     pub nan_mode: NanPropagationMode,
     pub output: Type<'static>,
 }

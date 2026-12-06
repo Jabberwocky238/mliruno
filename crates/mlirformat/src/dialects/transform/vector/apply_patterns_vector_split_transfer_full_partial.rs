@@ -5,6 +5,6 @@ use super::*;
     format = "(`split_transfer_strategy` `=` $split_transfer_strategy^)? attr-dict"
 )]
 pub struct ApplySplitTransferFullPartialPatternsOp {
-    #[attr(int = "i32", default = "linalg-copy")]
+    #[attr(default = "linalg-copy")]
     pub split_transfer_strategy: VectorTransferSplit,
 }

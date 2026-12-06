@@ -1,6 +1,8 @@
 //! `#[derive(mlir::Cases)]`：枚举属性的取值表（关键字与整数），实现 `mlirformat::Cases` 与 `Default`（第一个取值）。
 //!
 //! 关键字默认是变体名，`#[case = "false"]` 改写；整数默认按声明顺序从 0 起，显式判别值（`= 4`）优先。
+//! 枚举上的 `#[cases(dialect = "tosa.nan_mode")]` / `#[cases(int = "i32")]` 是它作属性时的存法
+//! （方言属性 / 整数属性的类型），用到它的字段就不必各写一遍。
 
 use proc_macro2::TokenStream;
 use quote::quote;
@@ -10,6 +12,25 @@ pub fn expand(item: TokenStream) -> syn::Result<TokenStream> {
     let input: DeriveInput = syn::parse2(item)?;
     let Data::Enum(e) = &input.data else { return Err(Error::new_spanned(&input, "`Cases` 只用于枚举")) };
     let name = &input.ident;
+    let (mut dialect, mut int) = (None, None);
+    for a in input.attrs.iter().filter(|a| a.path().is_ident("cases")) {
+        a.parse_nested_meta(|m| {
+            let v: syn::LitStr = m.value()?.parse()?;
+            if m.path.is_ident("dialect") {
+                dialect = Some(v.value());
+            } else if m.path.is_ident("int") {
+                int = Some(v.value());
+            } else {
+                return Err(m.error("`#[cases(..)]` 只有 `dialect`、`int`"));
+            }
+            Ok(())
+        })?;
+    }
+    let opt = |s: &Option<String>| match s {
+        Some(s) => quote!(::core::option::Option::Some(#s)),
+        None => quote!(::core::option::Option::None),
+    };
+    let (dialect, int) = (opt(&dialect), opt(&int));
     let (mut words, mut values, mut idents) = (Vec::new(), Vec::new(), Vec::new());
     let mut next: i64 = 0;
     for v in &e.variants {
@@ -50,6 +71,8 @@ pub fn expand(item: TokenStream) -> syn::Result<TokenStream> {
 
         impl ::mlirformat::Cases for #name {
             const CASES: &'static [(&'static str, i64)] = &[#((#words, #values)),*];
+            const DIALECT: ::core::option::Option<&'static str> = #dialect;
+            const INT: ::core::option::Option<&'static str> = #int;
 
             fn index(self) -> i64 {
                 match self {

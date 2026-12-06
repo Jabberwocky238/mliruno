@@ -9,7 +9,6 @@ use super::super::syntax;
     traits(AttrSizedOperandSegments, PossibleTopLevelTransformOpTrait, SingleBlock)
 )]
 pub struct SequenceOp {
-    #[attr(int = "i32")]
     pub failure_propagation_mode: FailurePropagationMode,
     pub root: Option<ValueId>,
     pub extra_bindings: Vec<ValueId>,

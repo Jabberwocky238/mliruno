@@ -5,6 +5,6 @@ use super::*;
     format = "(`lowering_strategy` `=` $lowering_strategy^)? attr-dict"
 )]
 pub struct ApplyReorderMultiReductionPatternsOp {
-    #[attr(int = "i32", default = "innerparallel")]
+    #[attr(default = "innerparallel")]
     pub lowering_strategy: VectorMultiReductionLowering,
 }

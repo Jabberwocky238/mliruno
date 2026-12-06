@@ -8,7 +8,7 @@ use super::*;
 pub struct MaximumOp {
     pub input1: ValueId,
     pub input2: ValueId,
-    #[attr(dialect = "tosa.nan_mode", default = "PROPAGATE")]
+    #[attr(default = "PROPAGATE")]
     pub nan_mode: NanPropagationMode,
     pub output: Type<'static>,
 }
