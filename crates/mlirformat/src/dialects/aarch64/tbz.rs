@@ -1,0 +1,101 @@
+//! `aarch64.tbz`：TBZ，`tbz <R><t>, #<bit>, <label>`。
+//!
+//! 编码与共用实现见 `branch.rs`。
+
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use mlircontext::{Context, Op, Operation, OperationState, BlockId, Traits, ValueId};
+
+use super::branch::{Fields, Form, Kind};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
+
+/// TBZ
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Tbz {
+    /// 测试的寄存器
+    pub rt: ValueId,
+    /// 测试的位（0..64；≥ 32 时按 x 寄存器）
+    pub bit: u8,
+    /// 跳转目标
+    pub dest: BlockId,
+    /// 跳转目标的块参数
+    pub dest_args: Vec<ValueId>,
+    /// 落空目标（布局上的下一块）
+    pub fall: BlockId,
+    /// 落空目标的块参数
+    pub fall_args: Vec<ValueId>,
+}
+
+const FORM: Form = Form { op: "aarch64.tbz", kind: Kind::Tbz(false) };
+
+impl From<Fields> for Tbz {
+    fn from(f: Fields) -> Self {
+        Self { rt: f.rt, bit: f.bit, dest: f.dest, dest_args: f.dest_args, fall: f.fall, fall_args: f.fall_args }
+    }
+}
+
+impl Tbz {
+    fn fields(&self) -> Fields {
+        Fields { rt: self.rt, bit: self.bit, dest: self.dest, dest_args: self.dest_args.clone(), fall: self.fall, fall_args: self.fall_args.clone(), ..Fields::default() }
+    }
+}
+
+impl<'a> Op<'a> for Tbz {
+    const NAME: &str = "tbz";
+    const DIALECT: &str = "aarch64";
+
+    const TRAITS: &[&str] = &[Traits::IS_TERMINATOR];
+
+    fn state(&self) -> OperationState<'a> {
+        FORM.state(&self.fields())
+    }
+}
+
+impl<'a> TryFrom<&Operation<'a>> for Tbz {
+    type Error = ();
+
+    fn try_from(op: &Operation<'a>) -> Result<Self, ()> {
+        FORM.try_from(op).map(Self::from)
+    }
+}
+
+impl<'a> IRParse<'a> for Tbz {
+    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+        FORM.ir_parse(ssa, p).map(Self::from)
+    }
+}
+
+impl IRPrint for Tbz {
+    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
+        FORM.ir_print(&self.fields(), ssa, p)
+    }
+}
+
+impl<'a> AsmParse<'a> for Tbz {
+    const MNEMONICS: &'static [&'static str] = &["tbz"];
+
+    fn asm_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
+        FORM.asm_parse(ssa, p).map(Self::from)
+    }
+}
+
+impl AsmPrint for Tbz {
+    fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &AsmPrinter) -> Result<String, PrintError> {
+        FORM.asm_print(&self.fields(), ssa, p)
+    }
+}
+
+impl<'a> MCParse<'a> for Tbz {
+    const MATCH: &'static [(u64, u64)] = &[FORM.pattern()];
+
+    fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
+        FORM.mc_parse(ssa, p).map(Self::from)
+    }
+}
+
+impl MCPrint for Tbz {
+    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+        FORM.mc_print(&self.fields(), ssa, out)
+    }
+}

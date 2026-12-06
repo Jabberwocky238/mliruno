@@ -145,6 +145,9 @@ pub(super) fn ir_print(ssa: &SsaCfg<'_>, p: &Printer<'_>, operands: &[ValueId], 
         out.push_str(&format!("{}", ssa.value_type(*v)));
     }
     out.push_str(" ->");
+    if results.is_empty() {
+        out.push_str(" ()");
+    }
     for (i, t) in results.iter().enumerate() {
         out.push_str(if i == 0 { " " } else { ", " });
         out.push_str(&format!("{t}"));
@@ -194,7 +197,12 @@ pub(super) fn ir_parse<'a>(ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>, operand
         p.typed(ssa, v, t);
     }
     p.expect("->")?;
-    let results = p.types()?;
+    let results = if p.eat("(") {
+        p.expect(")")?;
+        Vec::new()
+    } else {
+        p.types()?
+    };
     Ok(IrParts { operands: vs, attrs: values, results })
 }
 

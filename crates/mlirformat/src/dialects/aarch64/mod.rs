@@ -20,11 +20,20 @@ mod and_shift;
 mod ands_imm;
 mod ands_shift;
 mod asrv;
+mod b;
+mod b_cond;
 mod bfm;
 mod bic_shift;
 mod bics_shift;
 mod bitfield;
+mod bl;
+mod blr;
+mod br;
+mod branch;
+mod branch_reg;
 mod carry;
+mod cbnz;
+mod cbz;
 mod ccmn_imm;
 mod ccmn_reg;
 mod ccmp_imm;
@@ -42,6 +51,7 @@ mod eon_shift;
 mod eor_imm;
 mod eor_shift;
 mod extr;
+mod fallthrough;
 mod ldnp;
 mod ldp;
 mod ldp_post;
@@ -98,6 +108,7 @@ mod orr_imm;
 mod orr_shift;
 mod rbit;
 mod reg;
+mod ret;
 mod rev;
 mod rev16;
 mod rev32;
@@ -134,6 +145,8 @@ mod sub_shift;
 mod subs_ext;
 mod subs_imm;
 mod subs_shift;
+mod tbnz;
+mod tbz;
 mod threesrc;
 mod twosrc;
 mod ubfm;
@@ -162,9 +175,17 @@ pub use and_shift::AndShift;
 pub use ands_imm::AndsImm;
 pub use ands_shift::AndsShift;
 pub use asrv::Asrv;
+pub use b::B;
+pub use b_cond::BCond;
 pub use bfm::Bfm;
 pub use bic_shift::BicShift;
 pub use bics_shift::BicsShift;
+pub use bl::{Bl, Callee};
+pub use branch::Aarch64Fixups;
+pub use blr::Blr;
+pub use br::Br;
+pub use cbnz::Cbnz;
+pub use cbz::Cbz;
 pub use ccmn_imm::CcmnImm;
 pub use ccmn_reg::CcmnReg;
 pub use ccmp_imm::CcmpImm;
@@ -179,6 +200,7 @@ pub use eon_shift::EonShift;
 pub use eor_imm::EorImm;
 pub use eor_shift::EorShift;
 pub use extr::Extr;
+pub use fallthrough::Fallthrough;
 pub use ldnp::Ldnp;
 pub use ldp::Ldp;
 pub use ldp_post::LdpPost;
@@ -228,6 +250,7 @@ pub use orr_imm::OrrImm;
 pub use orr_shift::OrrShift;
 pub use rbit::Rbit;
 pub use reg::{Gpr, Nzcv};
+pub use ret::Ret;
 pub use rev16::Rev16;
 pub use rev32::Rev32;
 pub use rev::Rev;
@@ -264,6 +287,8 @@ pub use sub_shift::SubShift;
 pub use subs_ext::SubsExt;
 pub use subs_imm::SubsImm;
 pub use subs_shift::SubsShift;
+pub use tbnz::Tbnz;
+pub use tbz::Tbz;
 pub use ubfm::Ubfm;
 pub use udiv::Udiv;
 pub use umaddl::Umaddl;
@@ -285,6 +310,10 @@ impl Dialect for Aarch64 {
 
     fn ops_mut(&mut self) -> &mut OpTable {
         &mut self.ops
+    }
+
+    fn fixups(&self) -> Option<alloc::boxed::Box<dyn crate::Fixups>> {
+        Some(alloc::boxed::Box::new(Aarch64Fixups))
     }
 }
 
@@ -648,6 +677,39 @@ impl Default for Aarch64 {
         d.register_op::<Ldnp>();
         d.register_asm::<Ldnp>();
         d.register_mc::<Ldnp>();
+        d.register_op::<Fallthrough>();
+        d.register_asm::<Fallthrough>();
+        d.register_mc::<Fallthrough>();
+        d.register_op::<B>();
+        d.register_asm::<B>();
+        d.register_mc::<B>();
+        d.register_op::<BCond>();
+        d.register_asm::<BCond>();
+        d.register_mc::<BCond>();
+        d.register_op::<Cbz>();
+        d.register_asm::<Cbz>();
+        d.register_mc::<Cbz>();
+        d.register_op::<Cbnz>();
+        d.register_asm::<Cbnz>();
+        d.register_mc::<Cbnz>();
+        d.register_op::<Tbz>();
+        d.register_asm::<Tbz>();
+        d.register_mc::<Tbz>();
+        d.register_op::<Tbnz>();
+        d.register_asm::<Tbnz>();
+        d.register_mc::<Tbnz>();
+        d.register_op::<Br>();
+        d.register_asm::<Br>();
+        d.register_mc::<Br>();
+        d.register_op::<Blr>();
+        d.register_asm::<Blr>();
+        d.register_mc::<Blr>();
+        d.register_op::<Ret>();
+        d.register_asm::<Ret>();
+        d.register_mc::<Ret>();
+        d.register_op::<Bl>();
+        d.register_asm::<Bl>();
+        d.register_mc::<Bl>();
         d
     }
 }

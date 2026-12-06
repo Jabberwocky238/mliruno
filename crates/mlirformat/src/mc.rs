@@ -212,7 +212,7 @@ pub fn parse_mc<'a>(dialects: &Dialects, ns: &str, ctx: &Context, ssa: &mut SsaC
     }
     // 跳到末尾的目标：末尾一个空块
     if let Some(&b) = blocks.get(&src.len())
-        && src.len() != 0
+        && !src.is_empty()
     {
         p.flow.enter(ssa, dialects, ns, b).map_err(|e| ParseError::new(src.len(), e))?;
     }

@@ -1,5 +1,6 @@
 //! aarch64 方言整体（mod.rs） 的单元测试。
 
+use alloc::string::String;
 use alloc::vec::Vec;
 
 use mlircontext::{Context, FunctionType, IntoStatic, Op, RegionId, Type};
@@ -208,4 +209,86 @@ fn ir_round_trip() {
     let br = func_body(&back);
     assert_eq!(mc_bytes(&ds, &ctx, &back, br), mc);
     assert_eq!(print_asm(&ds, &ctx, &back, br).unwrap(), print_asm(&ds, &ctx, &ssa, r).unwrap());
+}
+
+/// 多块：标签、条件跳转的落空、块尾补 `fallthrough`、寄存器沿边传播成块参数；`bl foo` 留下符号 fixup。
+/// 参考编码来自 llvm-mc -filetype=obj + objdump -dr
+#[test]
+fn branches() {
+    use crate::{Target, parse};
+
+    let src = "\tcbz x0, .Ldone\n.Lloop:\n\tsub x0, x0, #1\n\tadd x1, x1, #2\n\ttbnz w1, #3, .Lloop\n\tcbnz x0, .Lloop\n\
+               .Ldone:\n\tb.ne .Lend\n\tmov x0, x1\n\tbl foo\n\tblr x2\n.Lend:\n\tret\n";
+    let words: [u32; 10] = [0xB400_00A0, 0xD100_0400, 0x9100_0821, 0x371F_FFC1, 0xB5FF_FFA0, 0x5400_0081, 0xAA01_03E0, 0x9400_0000, 0xD63F_0040, 0xD65F_03C0];
+    let expect: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+    let ctx = Context::new();
+    let ds = dialects();
+    let mut ssa = SsaCfg::new();
+    let r = in_func(&mut ssa, |s, r| {
+        parse_asm(&ds, "aarch64", &ctx, s, r, src).unwrap();
+    });
+    // tbnz、b.ne 之后各开一块：6 块；mov/bl/blr 所在块尾补了 fallthrough
+    let blocks = ssa.blocks(r).to_vec();
+    assert_eq!(blocks.len(), 6);
+    assert!(ssa.get::<Fallthrough>(ssa.last_op(blocks[4]).unwrap()).is_some());
+    // 入口的 live-in：x0、x1、x2、nzcv、mov（orr）读的零寄存器，以及 ret 读的 x30（经 .Ldone 一路传上来）
+    assert_eq!(ssa.args(blocks[0]).len(), 6);
+    // 循环头的 x0、x1 来自两个前驱：入口（落空）与循环自身（tbnz / cbnz）
+    let cbz = ssa.get::<Cbz>(ssa.last_op(blocks[0]).unwrap()).unwrap();
+    assert_eq!((cbz.dest, cbz.fall), (blocks[3], blocks[1]));
+    assert_eq!(cbz.fall_args.len(), ssa.args(blocks[1]).len());
+
+    let (bytes, fixups) = print_mc(&ds, &ctx, &ssa, r).unwrap().into_parts();
+    assert_eq!(bytes, expect);
+    assert_eq!(fixups.len(), 1);
+    assert_eq!((fixups[0].insn, &fixups[0].target), (0x1C, &Target::Symbol("foo".into())));
+
+    let asm = print_asm(&ds, &ctx, &ssa, r).unwrap();
+    assert_eq!(
+        asm,
+        "cbz x0, .LBB3\n.LBB1:\nsub x0, x0, #1\nadd x1, x1, #2\ntbnz w1, #3, .LBB1\n.LBB2:\ncbnz x0, .LBB1\n\
+         .LBB3:\nb.ne .LBB5\n.LBB4:\nmov x0, x1\nbl foo\nblr x2\n.LBB5:\nret\n"
+    );
+
+    // IR 文字往返：successor 带块参数
+    let ir = print(&ds, &ctx, &ssa, false);
+    assert!(ir.contains("aarch64.cbz"), "{ir}");
+    let back = parse(&ds, &ctx, &ir).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    assert_eq!(print(&ds, &ctx, &back, false), ir);
+    assert_eq!(print_mc(&ds, &ctx, &back, func_body(&back)).unwrap().into_parts().0, expect);
+
+    // 机器码读回：块结构相同；bl 不知道符号，读成相对偏移
+    let mut m = SsaCfg::new();
+    let mr = m.create_region();
+    parse_mc(&ds, "aarch64", &ctx, &mut m, mr, &expect).unwrap();
+    assert_eq!(m.blocks(mr).len(), 6);
+    assert_eq!(print_asm(&ds, &ctx, &m, mr).unwrap(), asm.replace("bl foo", "bl #0"));
+    assert_eq!(mc_bytes(&ds, &ctx, &m, mr), expect);
+}
+
+/// 跳转越界、落空目标不是下一块都编不出来
+#[test]
+fn branch_errors() {
+    let ctx = Context::new();
+    let ds = dialects();
+    let mut ssa = SsaCfg::new();
+    let r = ssa.create_region();
+    assert!(parse_asm(&ds, "aarch64", &ctx, &mut ssa, r, "b .Lnowhere\n").is_err());
+    // tbz 只能跳 ±32KB：中间垫 8192 条指令
+    let mut src = String::from("tbz x0, #40, .Lfar\n");
+    for _ in 0..8192 {
+        src.push_str("add x1, x1, #1\n");
+    }
+    src.push_str(".Lfar:\nret\n");
+    let mut ssa = SsaCfg::new();
+    let r = ssa.create_region();
+    parse_asm(&ds, "aarch64", &ctx, &mut ssa, r, &src).unwrap();
+    assert!(print_mc(&ds, &ctx, &ssa, r).is_err());
+    // 把落空目标移到最后：不再是下一块
+    let mut ssa = SsaCfg::new();
+    let r = ssa.create_region();
+    parse_asm(&ds, "aarch64", &ctx, &mut ssa, r, "cbz x0, .L1\nadd x1, x1, #1\n.L1:\nret\n").unwrap();
+    let b1 = ssa.blocks(r)[1];
+    ssa.move_block(b1, r, usize::MAX);
+    assert!(print_mc(&ds, &ctx, &ssa, r).is_err());
 }
