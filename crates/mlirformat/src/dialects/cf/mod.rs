@@ -19,3 +19,6 @@ pub use assert::Assert;
 pub use br::Br;
 pub use cond_br::CondBr;
 pub use switch::Switch;
+
+#[cfg(test)]
+mod test_dialect;

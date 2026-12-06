@@ -55,3 +55,6 @@ fn print_assignments(p: &Printer<'_>, prefix: &str, inner: &[ValueId], outer: &[
     let parts: Vec<String> = inner.iter().zip(outer).map(|(i, o)| format!("{} = {}", p.value(*i), p.value(*o))).collect();
     format!("{prefix}({})", parts.join(", "))
 }
+
+#[cfg(test)]
+mod test_dialect;
