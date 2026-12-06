@@ -50,7 +50,7 @@ impl IRPrint for IndexSwitch {
         let mut out = format!(" {}", p.value(self.arg));
         out.push_str(&p.attr_dict(&self.attrs, &[]));
         if !self.results.is_empty() {
-            out.push_str(&format!(" -> {}", crate::join_types(&self.results)));
+            out.push_str(&format!(" -> {}", mlircontext::Type::join(&self.results)));
         }
         out.push(' ');
         let values = self.cases.dense_values().unwrap_or_default();

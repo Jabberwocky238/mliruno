@@ -70,7 +70,7 @@ impl IRPrint for For {
         out.push_str(&super::print_assignments(p, " iter_args", entry.get(1..).unwrap_or(&[]), &self.init_args));
         if !self.init_args.is_empty() {
             let ts: Vec<Type<'_>> = self.init_args.iter().map(|v| ssa.value_type(*v).clone()).collect();
-            out.push_str(&format!(" -> ({})", crate::join_types(&ts)));
+            out.push_str(&format!(" -> ({})", mlircontext::Type::join(&ts)));
         }
         out.push(' ');
         let ty = ssa.value_type(self.lower_bound);

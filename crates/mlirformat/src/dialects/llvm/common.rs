@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 use mlircontext::{Attribute, Extended, NamedAttr, Str, Type};
 
 use super::{UnnamedAddr, Visibility};
-use crate::{Cases, Cursor, ParseError, named};
+use crate::{Cases, Cursor, ParseError};
 
 /// `#llvm.linkage<..>` 的取值
 const LINKAGES: [&str; 11] = ["private", "internal", "available_externally", "linkonce", "weak", "common", "appending", "extern_weak", "linkonce_odr", "weak_odr", "external"];
@@ -111,7 +111,7 @@ pub(super) fn with_props(attrs: &[NamedAttr<'static>], props: &[(&'static str, O
     let mut all = attrs.to_vec();
     for (n, v) in props {
         if let Some(v) = v {
-            all.push(named(n, v.clone()));
+            all.push(mlircontext::NamedAttr::of(n, v.clone()));
         }
     }
     all.sort_by(|a, b| a.name.cmp(&b.name));

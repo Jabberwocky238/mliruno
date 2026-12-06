@@ -63,7 +63,7 @@ impl<'a> Form<'a> {
     }
 
     pub(super) fn attr(&mut self, name: &'static str, a: Attribute<'a>) {
-        self.op.attrs_mut().push(crate::named(name, a));
+        self.op.attrs_mut().push(mlircontext::NamedAttr::of(name, a));
     }
 
     /// attr-dict 里读到的属性
@@ -162,7 +162,7 @@ impl<'a> Form<'a> {
         if self.segmented {
             // 分组大小放进 properties（`TryFrom` 从那里读，不会混进可丢弃属性）
             let sizes: Vec<usize> = self.groups.iter().map(|n| *n as usize).collect();
-            *self.op.props_mut() = Some(Attribute::Dict(vec![crate::segment_sizes("operandSegmentSizes", &sizes)]));
+            *self.op.props_mut() = Some(Attribute::Dict(vec![mlircontext::NamedAttr::of("operandSegmentSizes", mlircontext::Attribute::dense_i32(&sizes))]));
         }
         let name = self.op.name().clone();
         T::try_from(&self.op).map_or_else(|_| p.err(format!("`{}`: invalid attributes or types", &*name)), Ok)
@@ -214,7 +214,7 @@ pub(super) fn show_semi(arg: &Type<'_>, results: &[Type<'_>]) -> String {
     match results {
         [] => format!("{arg}"),
         [r] => format!("({arg}) -> {r}"),
-        rs => format!("({arg}) -> ({})", crate::join_types(rs)),
+        rs => format!("({arg}) -> ({})", mlircontext::Type::join(rs)),
     }
 }
 
@@ -224,14 +224,14 @@ pub(super) fn show_fn(ssa: &SsaCfg<'_>, s: &OperationState<'_>) -> String {
     let outs: Vec<Type<'_>> = s.results.concat();
     let outs = match &outs[..] {
         [t] if !matches!(t, Type::Function(_)) => format!("{t}"),
-        ts => format!("({})", crate::join_types(ts)),
+        ts => format!("({})", mlircontext::Type::join(ts)),
     };
-    format!(" : ({}) -> {outs}", crate::join_types(&ins))
+    format!(" : ({}) -> {outs}", mlircontext::Type::join(&ins))
 }
 
 /// ` : t, u`：全部 operand 的类型（`type(operands)`）
 pub(super) fn show_operand_types(ssa: &SsaCfg<'_>, s: &OperationState<'_>) -> String {
-    format!(" : {}", crate::join_types(&types_of(ssa, &s.operands.concat())))
+    format!(" : {}", mlircontext::Type::join(&types_of(ssa, &s.operands.concat())))
 }
 
 // ---- `$target attr-dict : custom<SemiFunctionType>(..)` ----
@@ -260,7 +260,6 @@ pub(super) fn print_semi_op(p: &Printer<'_>, ssa: &SsaCfg<'_>, s: &OperationStat
 }
 
 // ---- 整数数组 ----
-
 
 /// `array<i64: ..>`
 pub(super) fn dense_i64(vs: &[i64]) -> Attribute<'static> {

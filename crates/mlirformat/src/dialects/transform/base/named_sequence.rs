@@ -3,7 +3,6 @@ use super::*;
 use mlircontext::{FunctionType, NamedAttr};
 
 use crate::function::{parse_args, parse_results, per_value, print_args, print_results};
-use crate::{symbol_name, symbol_text};
 
 /// `transform.named_sequence [private] @name(%arg0: t {attrs}, ..) [-> (r, ..)] [attributes {..}] [{ body }]`
 ///
@@ -30,7 +29,7 @@ impl<'a> IRParse<'a> for NamedSequenceOp {
             }
         }
         p.ws();
-        let sym_name = String::from(symbol_name(p.symbol()?));
+        let sym_name = String::from(p.symbol_name()?);
         let args = parse_args(p)?;
         let (results, out_attrs) = parse_results(p)?;
         let attrs: Vec<NamedAttr<'static>> = p.opt_attributes()?.into_iter().map(IntoStatic::into_static).collect();
@@ -59,7 +58,7 @@ impl IRPrint for NamedSequenceOp {
             out.push_str(v);
             out.push(' ');
         }
-        out.push_str(&symbol_text(&self.sym_name));
+        out.push_str(&crate::Printer::symbol_text(&self.sym_name));
         let entry = ssa.blocks(self.body).first().copied();
         out.push_str(&print_args(p, ssa, entry, inputs, &self.arg_attrs));
         out.push_str(&print_results(results, &self.res_attrs));

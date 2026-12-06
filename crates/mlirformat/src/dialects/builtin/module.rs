@@ -11,7 +11,7 @@ pub struct ModuleOp {
 impl<'a> IRParse<'a> for ModuleOp {
     fn ir_parse(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
         p.ws();
-        let sym_name = if p.peek() == Some(b'@') { Some(String::from(symbol_name(p.symbol()?))) } else { None };
+        let sym_name = if p.peek() == Some(b'@') { Some(String::from(p.symbol_name()?)) } else { None };
         let (mut attrs, mut sym_visibility) = (Vec::new(), None);
         for a in p.opt_attributes()? {
             match (&*a.name, &a.value) {
@@ -32,11 +32,11 @@ impl IRPrint for ModuleOp {
         let mut out = String::new();
         if let Some(n) = &self.sym_name {
             out.push(' ');
-            out.push_str(&symbol_text(n));
+            out.push_str(&crate::Printer::symbol_text(n));
         }
         let mut attrs = self.attrs.clone();
         if let Some(v) = &self.sym_visibility {
-            attrs.push(named("sym_visibility", Attribute::Str { lit: v.clone().into(), ty: None }));
+            attrs.push(mlircontext::NamedAttr::of("sym_visibility", Attribute::Str { lit: v.clone().into(), ty: None }));
             attrs.sort_by(|a, b| a.name.cmp(&b.name));
         }
         out.push_str(&p.attributes(&attrs, &[]));

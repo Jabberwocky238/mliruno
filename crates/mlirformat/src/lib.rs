@@ -28,7 +28,7 @@ pub use exec::{Exec, Task};
 pub use fixup::{Fixup, FixupKind, Fixups, McOut, Target};
 pub use ir::{IR, IRParse, IRPrint};
 pub use mlirformat_macros as mlir;
-pub use prop::{attr_type, element_type, fixed_type, i1_like, join_types, named, op_prop, parse_index_list, parse_index_list_in, print_index_list, print_index_list_in, props_dict, segment_sizes, split_groups, symbol_name, symbol_text, tensor_result, Cases, PropSpec, PropValue};
+pub use prop::{Cases, PropSpec, PropValue};
 pub use machine::{AsmValue, McBits, Reg, UImm};
 pub use mc::{parse_mc, print_mc, McCursor, MC, MCParse, MCPrint};
 pub use registry::{Dialect, Dialects, OpTable, AsmUNO, McUNO, OpUNO};

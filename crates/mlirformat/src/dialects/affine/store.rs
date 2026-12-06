@@ -26,7 +26,7 @@ impl<'a> IRParse<'a> for StoreOp {
         let attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
         p.expect(":")?;
         let memref_ty = p.ty()?.into_static();
-        let value_ty = crate::element_type(&memref_ty);
+        let value_ty = mlircontext::IntoStatic::into_static(memref_ty.element_type().clone());
         p.typed(ssa, memref, memref_ty.clone());
         p.typed(ssa, value, value_ty.clone());
         Ok(StoreOp { value, memref, indices, map, value_ty, memref_ty, index_ty: Type::Index, attrs })

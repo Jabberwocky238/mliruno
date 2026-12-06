@@ -70,7 +70,7 @@ fn triple<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>) -> Result<[ValueId; 
 
 impl<'a> IRParse<'a> for LaunchFunc {
     fn ir_parse(_: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        let token = fixed_type("!gpu.async.token");
+        let token = crate::Cursor::fixed_type("!gpu.async.token");
         let mut f = LaunchFunc::default();
         if p.eat_kw("async") {
             f.async_token.push(token.clone());

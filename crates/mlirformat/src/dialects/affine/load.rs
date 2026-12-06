@@ -23,7 +23,7 @@ impl<'a> IRParse<'a> for LoadOp {
         p.expect(":")?;
         let memref_ty = p.ty()?.into_static();
         p.typed(ssa, memref, memref_ty.clone());
-        let result = crate::element_type(&memref_ty);
+        let result = mlircontext::IntoStatic::into_static(memref_ty.element_type().clone());
         Ok(LoadOp { memref, indices, map, memref_ty, index_ty: Type::Index, result, attrs })
     }
 }

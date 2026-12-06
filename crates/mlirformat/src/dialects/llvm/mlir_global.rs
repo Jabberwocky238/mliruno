@@ -41,7 +41,7 @@ impl<'a> IRParse<'a> for GlobalOp {
     fn ir_parse(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
         let c = parse_common(p, true)?;
         p.ws();
-        let sym_name = String::from(symbol_name(p.symbol()?));
+        let sym_name = String::from(p.symbol_name()?);
         p.expect("(")?;
         let value = if p.eat(")") {
             None
@@ -119,7 +119,7 @@ impl IRPrint for GlobalOp {
         if self.constant {
             out.push_str("constant ");
         }
-        out.push_str(&symbol_text(&self.sym_name));
+        out.push_str(&crate::Printer::symbol_text(&self.sym_name));
         out.push('(');
         if let Some(v) = &self.value {
             out.push_str(&alloc::format!("{v}"));

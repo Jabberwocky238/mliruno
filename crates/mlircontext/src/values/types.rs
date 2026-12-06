@@ -200,6 +200,24 @@ impl<'a> Attribute<'a> {
         }
     }
 
+    /// 属性自带的类型（`0 : i32` 的 `i32`；`dense<..> : tensor<..>` 的张量类型；`true` 为 `i1`）
+    pub fn own_type(&self) -> Option<Type<'a>> {
+        match self {
+            Attribute::Int { ty, .. } | Attribute::Float { ty, .. } | Attribute::Str { ty, .. } | Attribute::Builtin { ty, .. } | Attribute::Extended { ty, .. } => ty.clone(),
+            Attribute::Bool(_) => Some(Type::I1),
+            _ => None,
+        }
+    }
+
+    /// 按名字排序的字典（MLIR 的字典有序，如 properties）；为空则没有
+    pub fn sorted_dict(mut xs: Vec<crate::NamedAttr<'a>>) -> Option<Attribute<'a>> {
+        if xs.is_empty() {
+            return None;
+        }
+        xs.sort_by(|a, b| a.name.cmp(&b.name));
+        Some(Attribute::Dict(xs))
+    }
+
     pub fn dicts(ds: Vec<Vec<crate::NamedAttr<'a>>>) -> Option<Attribute<'a>> {
         ds.iter().any(|d| !d.is_empty()).then(|| Attribute::Array(ds.into_iter().map(Attribute::Dict).collect()))
     }
@@ -273,6 +291,17 @@ impl Attribute<'_> {
 }
 
 impl<'a> Type<'a> {
+    /// 张量类型时为它本身，否则没有（目标风格 op 的结果）
+    pub fn as_tensor(&self) -> Option<&Type<'a>> {
+        matches!(self, Type::Shaped(s) if s.kind == crate::ShapedKind::Tensor).then_some(self)
+    }
+
+    /// 以 `, ` 分隔的类型
+    pub fn join(ts: &[Type<'_>]) -> String {
+        let parts: Vec<String> = ts.iter().map(|t| format!("{t}")).collect();
+        parts.join(", ")
+    }
+
     pub fn i1_like(&self) -> Type<'a> {
         match self {
             Type::Shaped(s) => Type::Shaped(alloc::boxed::Box::new(Shaped { kind: s.kind, shape: s.shape.clone(), elem: Box::new(Type::I1), extras: s.extras.clone() })),

@@ -50,10 +50,10 @@ impl IRPrint for WhileOp {
         let entry = ssa.blocks(self.cond_graph).first().map(|b| ssa.args(*b).to_vec()).unwrap_or_default();
         let mut out = crate::dialects::scf::print_assignments(p, " ", &entry, &self.input_list);
         let ins: Vec<Type<'_>> = self.input_list.iter().map(|v| ssa.value_type(*v).clone()).collect();
-        out.push_str(&format!(" : ({}) -> ", crate::join_types(&ins)));
+        out.push_str(&format!(" : ({}) -> ", mlircontext::Type::join(&ins)));
         match &self.output_list[..] {
             [t] if !matches!(t, Type::Function(_)) => out.push_str(&format!("{t}")),
-            ts => out.push_str(&format!("({})", crate::join_types(ts))),
+            ts => out.push_str(&format!("({})", mlircontext::Type::join(ts))),
         }
         out.push(' ');
         out.push_str(&p.region(ctx, ssa, self.cond_graph, false));

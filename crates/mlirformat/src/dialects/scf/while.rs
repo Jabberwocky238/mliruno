@@ -46,10 +46,10 @@ impl IRPrint for While {
         let entry = ssa.blocks(self.before).first().map(|b| ssa.args(*b).to_vec()).unwrap_or_default();
         let mut out = super::print_assignments(p, " ", &entry, &self.inits);
         let ins: Vec<Type<'_>> = self.inits.iter().map(|v| ssa.value_type(*v).clone()).collect();
-        out.push_str(&format!(" : ({}) -> ", crate::join_types(&ins)));
+        out.push_str(&format!(" : ({}) -> ", mlircontext::Type::join(&ins)));
         match &self.results[..] {
             [t] if !matches!(t, Type::Function(_)) => out.push_str(&format!("{t}")),
-            ts => out.push_str(&format!("({})", crate::join_types(ts))),
+            ts => out.push_str(&format!("({})", mlircontext::Type::join(ts))),
         }
         out.push(' ');
         out.push_str(&p.region(ctx, ssa, self.before, false));

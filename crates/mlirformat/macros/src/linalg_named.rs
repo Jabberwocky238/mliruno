@@ -194,7 +194,7 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
         quote! {
             if !__n.attrs.iter().any(|a| &*a.name == "linalg.memoized_indexing_maps") {
                 let __syms: ::std::vec::Vec<::mlircontext::AffineExpr> = ::std::vec![#(#sym_exprs),*];
-                __n.attrs.push(::mlirformat::named("linalg.memoized_indexing_maps", ::mlirformat::dialects::linalg::memo_maps(&[#(#memo),*], &__syms)));
+                __n.attrs.push(::mlircontext::NamedAttr::of("linalg.memoized_indexing_maps", ::mlirformat::dialects::linalg::memo_maps(&[#(#memo),*], &__syms)));
                 __n.attrs.sort_by(|a, b| a.name.cmp(&b.name));
             }
         }
@@ -274,7 +274,7 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
         let n = p.to_string();
         quote! {
             if let ::core::option::Option::Some(a) = &self.#p {
-                __props.push(::mlirformat::named(#n, a.clone()));
+                __props.push(::mlircontext::NamedAttr::of(#n, a.clone()));
             }
         }
     });

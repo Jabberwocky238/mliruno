@@ -70,7 +70,7 @@ impl IRPrint for MaskOp {
         out.push_str(&p.attr_dict(&self.attrs, &[]));
         out.push_str(&format!(" : {}", ssa.value_type(self.mask)));
         if !self.results.is_empty() {
-            out.push_str(&format!(" -> {}", crate::join_types(&self.results)));
+            out.push_str(&format!(" -> {}", mlircontext::Type::join(&self.results)));
         }
         out
     }

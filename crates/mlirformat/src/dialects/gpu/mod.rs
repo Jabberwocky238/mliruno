@@ -9,7 +9,7 @@ use mlircontext::Str;
 #[allow(unused_imports)]
 use crate::function::{EntryArg, dict_at, dict_text, parse_args, parse_results, per_value, print_args, print_results};
 #[allow(unused_imports)]
-use crate::{fixed_type, join_types, mlir, named, symbol_name, symbol_text, Cursor, IRParse, IRPrint, ParseError, Printer, SsaCfg};
+use crate::{mlir, Cursor, IRParse, IRPrint, ParseError, Printer, SsaCfg};
 
 #[mlir::dialect("gpu")]
 pub struct GpuDialect;

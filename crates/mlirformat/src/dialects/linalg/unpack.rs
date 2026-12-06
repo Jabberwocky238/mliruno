@@ -63,7 +63,7 @@ impl<'a> IRParse<'a> for UnPackOp {
         op.inner_dims_pos = dense(p)?;
         p.expect_lit("inner_tiles")?;
         p.expect("=")?;
-        (op.inner_tiles, op.static_inner_tiles) = crate::parse_index_list(p, ssa)?;
+        (op.inner_tiles, op.static_inner_tiles) = p.index_list(ssa, "[", "]")?;
         p.expect_lit("into")?;
         op.dest = p.value(ssa)?;
         op.attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
@@ -76,9 +76,9 @@ impl<'a> IRParse<'a> for UnPackOp {
         for v in &op.inner_tiles {
             p.typed(ssa, *v, Type::Index);
         }
-        op.result = crate::tensor_result(&op.dest_ty).into_iter().collect();
+        op.result = op.dest_ty.as_tensor().cloned().map(mlircontext::IntoStatic::into_static).into_iter().collect();
         if !op.attrs.iter().any(|a| &*a.name == "operandSegmentSizes") {
-            op.attrs.push(crate::segment_sizes("operandSegmentSizes", &[1, 1, 0, op.inner_tiles.len()]));
+            op.attrs.push(mlircontext::NamedAttr::of("operandSegmentSizes", mlircontext::Attribute::dense_i32(&[1, 1, 0, op.inner_tiles.len()])));
             op.attrs.sort_by(|a, b| a.name.cmp(&b.name));
         }
         Ok(op)
@@ -92,7 +92,7 @@ impl IRPrint for UnPackOp {
             out.push_str(&format!(" outer_dims_perm = {}", dense_text(perm)));
         }
         out.push_str(&format!(" inner_dims_pos = {}", dense_text(&self.inner_dims_pos)));
-        out.push_str(&format!(" inner_tiles = {}", crate::print_index_list(p, &self.inner_tiles, &self.static_inner_tiles)));
+        out.push_str(&format!(" inner_tiles = {}", p.index_list(&self.inner_tiles, &self.static_inner_tiles, "[", "]")));
         out.push_str(&format!(" into {}", p.value(self.dest)));
         out.push_str(&p.attr_dict(&self.attrs, &["operandSegmentSizes"]));
         out.push_str(&format!(" : {} -> {}", ssa.value_type(self.source), ssa.value_type(self.dest)));

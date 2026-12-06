@@ -102,7 +102,7 @@ impl IRPrint for Generic {
         match &self.result_tensors[..] {
             [] => {}
             [t] => out.push_str(&format!(" -> {t}")),
-            ts => out.push_str(&format!(" -> ({})", join_types(ts))),
+            ts => out.push_str(&format!(" -> ({})", mlircontext::Type::join(ts))),
         }
         out
     }

@@ -455,7 +455,7 @@ fn make_switch(ssa: &SsaCfg<'_>, flag: ValueId, default_destination: BlockId, de
         Attribute::Builtin {
             name: "dense".into(),
             body: body.into(),
-            ty: Some(mlirformat::fixed_type(&alloc::format!("vector<{}x{}>", vs.len(), flag_ty))),
+            ty: Some(mlirformat::Cursor::fixed_type(&alloc::format!("vector<{}x{}>", vs.len(), flag_ty))),
         }
     });
     let sizes: Vec<usize> = cases.iter().map(|c| c.operands.len()).collect();
@@ -464,7 +464,7 @@ fn make_switch(ssa: &SsaCfg<'_>, flag: ValueId, default_destination: BlockId, de
         default_operands,
         default_destination,
         case_values,
-        case_operand_segments: mlirformat::segment_sizes("case_operand_segments", &sizes).value.expect("a dense array"),
+        case_operand_segments: mlircontext::NamedAttr::of("case_operand_segments", mlircontext::Attribute::dense_i32(&sizes)).value.expect("a dense array"),
         ..Default::default()
     };
     for c in cases {

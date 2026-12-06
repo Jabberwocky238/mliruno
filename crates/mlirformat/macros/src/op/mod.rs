@@ -563,7 +563,7 @@ fn try_from(s: &Schema) -> syn::Result<TokenStream> {
                     let mut __at = 0usize;
                     __g.iter().map(|&k| { let r = (__at, __at + k as usize); __at = r.1; r }).collect::<::std::vec::Vec<_>>()
                 } else {
-                    ::mlirformat::split_groups(#list.len(), &[#(#arities),*], ::mlirformat::op_prop(op, #seg).as_ref()).ok_or(())?
+                    ::mlircontext::Operation::split_groups(#list.len(), &[#(#arities),*], op.prop_or_attr(#seg).as_ref()).ok_or(())?
                 }
             };
         };
@@ -597,7 +597,7 @@ fn try_from(s: &Schema) -> syn::Result<TokenStream> {
             let (id, ty, sp) = (&f.ident, &f.ty, spec(f));
             let Role::Prop { name, .. } = &f.role else { unreachable!() };
             prop_names.push(name.clone());
-            quote!(#id: <#ty as ::mlirformat::PropValue>::from_attr(::mlirformat::op_prop(op, #name).as_ref(), &#sp)?)
+            quote!(#id: <#ty as ::mlirformat::PropValue>::from_attr(op.prop_or_attr(#name).as_ref(), &#sp)?)
         })
         .collect();
     let vars: Vec<&Ident> = s.fields.iter().filter(|f| matches!(f.role, Role::TypeVar) && !f.virt).map(|f| &f.ident).collect();
@@ -689,7 +689,7 @@ fn op_impl(s: &Schema, args: &Args, dialect: &str, short: &str) -> TokenStream {
                 _ => quote!(self.#id.iter().count()),
             }
         });
-        quote!(props.push(::mlirformat::segment_sizes(#name, &[#(#sizes),*]));)
+        quote!(props.push(::mlircontext::NamedAttr::of(#name, ::mlircontext::Attribute::dense_i32::<usize>(&[#(#sizes),*])));)
     };
     let op_segs = segs(&|r| matches!(r, Role::Operand { .. }), "operandSegmentSizes");
     let res_segs = segs(&|r| matches!(r, Role::Result { .. }), "resultSegmentSizes");
@@ -699,7 +699,7 @@ fn op_impl(s: &Schema, args: &Args, dialect: &str, short: &str) -> TokenStream {
             let (id, ty, sp) = (&f.ident, &f.ty, spec(f));
             quote! {
                 if let ::core::option::Option::Some(a) = <#ty as ::mlirformat::PropValue>::to_attr(&self.#id, &#sp) {
-                    props.push(::mlirformat::named(#sp.name, a));
+                    props.push(::mlircontext::NamedAttr::of(#sp.name, a));
                 }
             }
         })
@@ -722,7 +722,7 @@ fn op_impl(s: &Schema, args: &Args, dialect: &str, short: &str) -> TokenStream {
                 #(#props)*
                 #op_segs
                 #res_segs
-                s.props = ::mlirformat::props_dict(props);
+                s.props = ::mlircontext::Attribute::sorted_dict(props);
                 s.attrs = self.attrs.clone();
                 s
             }

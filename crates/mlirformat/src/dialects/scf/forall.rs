@@ -58,16 +58,16 @@ impl<'a> IRParse<'a> for ForallOp {
         p.expect("(")?;
         let ivs = p.list(")", |p| p.value_name())?;
         if p.eat_kw("in") {
-            (op.dynamic_upper_bound, op.static_upper_bound) = crate::parse_index_list_in(p, ssa, "(", ")")?;
+            (op.dynamic_upper_bound, op.static_upper_bound) = p.index_list(ssa, "(", ")")?;
             op.static_lower_bound = filled(ivs.len(), 0);
             op.static_step = filled(ivs.len(), 1);
         } else {
             p.expect("=")?;
-            (op.dynamic_lower_bound, op.static_lower_bound) = crate::parse_index_list_in(p, ssa, "(", ")")?;
+            (op.dynamic_lower_bound, op.static_lower_bound) = p.index_list(ssa, "(", ")")?;
             p.expect_lit("to")?;
-            (op.dynamic_upper_bound, op.static_upper_bound) = crate::parse_index_list_in(p, ssa, "(", ")")?;
+            (op.dynamic_upper_bound, op.static_upper_bound) = p.index_list(ssa, "(", ")")?;
             p.expect_lit("step")?;
-            (op.dynamic_step, op.static_step) = crate::parse_index_list_in(p, ssa, "(", ")")?;
+            (op.dynamic_step, op.static_step) = p.index_list(ssa, "(", ")")?;
         }
         for v in op.dynamic_lower_bound.iter().chain(&op.dynamic_upper_bound).chain(&op.dynamic_step) {
             p.typed(ssa, *v, Type::Index);
@@ -102,7 +102,7 @@ impl IRPrint for ForallOp {
         let n = self.static_upper_bound.dense_values().map_or(0, |v| v.len());
         let (ivs, outs) = entry.split_at(n.min(entry.len()));
         let mut out = format!(" ({}", p.values(ivs));
-        let list = |d: &[ValueId], s: &Attribute<'static>| crate::print_index_list_in(p, d, s, "(", ")");
+        let list = |d: &[ValueId], s: &Attribute<'static>| p.index_list(d, s, "(", ")");
         if all_const(ssa, &self.static_lower_bound, &self.dynamic_lower_bound, 0) && all_const(ssa, &self.static_step, &self.dynamic_step, 1) {
             out.push_str(&format!(") in {}", list(&self.dynamic_upper_bound, &self.static_upper_bound)));
         } else {
@@ -116,7 +116,7 @@ impl IRPrint for ForallOp {
         out.push_str(&super::print_assignments(p, " shared_outs", outs, &self.outputs));
         out.push(' ');
         if !outs.is_empty() {
-            out.push_str(&format!("-> ({}) ", crate::join_types(&self.results)));
+            out.push_str(&format!("-> ({}) ", mlircontext::Type::join(&self.results)));
         }
         if self.results.is_empty() {
             out.push_str(&p.region_eliding(ctx, ssa, self.region, false, "scf.forall.in_parallel"));
@@ -125,7 +125,7 @@ impl IRPrint for ForallOp {
         }
         let mut attrs = self.attrs.clone();
         if let Some(m) = &self.mapping {
-            attrs.push(crate::named("mapping", m.clone()));
+            attrs.push(mlircontext::NamedAttr::of("mapping", m.clone()));
             attrs.sort_by(|a, b| a.name.cmp(&b.name));
         }
         out.push_str(&p.attr_dict(&attrs, &["operandSegmentSizes"]));

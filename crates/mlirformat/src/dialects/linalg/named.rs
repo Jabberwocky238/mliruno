@@ -3,7 +3,7 @@
 
 use mlircontext::{AffineMap, Attribute, IntoStatic, NamedAttr, Type, ValueId};
 
-use crate::{join_types, Cursor, ParseError, Printer, SsaCfg};
+use crate::{Cursor, ParseError, Printer, SsaCfg};
 
 /// 读到的命名 op 的各部分
 pub struct Named {
@@ -77,7 +77,7 @@ fn print_operands(p: &Printer<'_>, ssa: &SsaCfg<'_>, kw: &str, vs: &[ValueId]) -
         return String::new();
     }
     let ts: Vec<Type<'_>> = vs.iter().map(|v| ssa.value_type(*v).clone()).collect();
-    format!(" {kw}({} : {})", p.values(vs), join_types(&ts))
+    format!(" {kw}({} : {})", p.values(vs), mlircontext::Type::join(&ts))
 }
 
 /// 打印：`maps` 只在与缺省值不同时写出；`props` 是命名 op 自己写进 attr-dict 的 property（如 `cast`）
@@ -95,7 +95,7 @@ pub fn print(p: &Printer<'_>, ssa: &SsaCfg<'_>, maps: Option<&Attribute<'static>
     match results {
         [] => {}
         [t] => out.push_str(&format!(" -> {t}")),
-        ts => out.push_str(&format!(" -> ({})", join_types(ts))),
+        ts => out.push_str(&format!(" -> ({})", mlircontext::Type::join(ts))),
     }
     out
 }

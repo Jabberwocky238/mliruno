@@ -47,7 +47,7 @@ fn print_successor(p: &Printer<'_>, ssa: &SsaCfg<'_>, b: BlockId, vs: &[ValueId]
         return p.label(b);
     }
     let ts: Vec<Type<'_>> = vs.iter().map(|v| ssa.value_type(*v).clone()).collect();
-    format!("{}({} : {})", p.label(b), p.values(vs), crate::join_types(&ts))
+    format!("{}({} : {})", p.label(b), p.values(vs), mlircontext::Type::join(&ts))
 }
 
 /// 分支值截断到 `ty` 的位宽后的位模式（`ty` 不是整数时按 64 位）
@@ -117,7 +117,7 @@ impl<'a> IRParse<'a> for Switch {
             op.case_operands.extend(vs);
         }
         p.expect("]")?;
-        op.case_operand_segments = crate::segment_sizes("case_operand_segments", &segments).value.expect("array");
+        op.case_operand_segments = mlircontext::NamedAttr::of("case_operand_segments", mlircontext::Attribute::dense_i32(&segments)).value.expect("array");
         if !values.is_empty() {
             let body = if values.iter().all(|v| *v == values[0]) { format!("<{}>", values[0]) } else { format!("<[{}]>", values.join(", ")) };
             let ty = crate::text::parse_type(&format!("vector<{}x{}>", values.len(), flag_ty))?;

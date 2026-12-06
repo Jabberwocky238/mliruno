@@ -26,7 +26,7 @@ impl<'a> IRParse<'a> for FuncOp {
             }
         }
         p.ws();
-        let sym_name = String::from(symbol_name(p.symbol()?));
+        let sym_name = String::from(p.symbol_name()?);
         let args = parse_args(p)?;
         let (results, out_attrs) = parse_results(p)?;
         let mut attrs: Vec<NamedAttr<'static>> = Vec::new();
@@ -64,13 +64,13 @@ impl IRPrint for FuncOp {
             out.push_str(v);
             out.push(' ');
         }
-        out.push_str(&symbol_text(&self.sym_name));
+        out.push_str(&crate::Printer::symbol_text(&self.sym_name));
         let entry = ssa.blocks(self.body).first().copied();
         out.push_str(&print_args(p, ssa, entry, inputs, &self.arg_attrs));
         out.push_str(&print_results(results, &self.res_attrs));
         let mut attrs = self.attrs.clone();
         if self.no_inline {
-            attrs.push(named("no_inline", Attribute::Unit));
+            attrs.push(mlircontext::NamedAttr::of("no_inline", Attribute::Unit));
             attrs.sort_by(|a, b| a.name.cmp(&b.name));
         }
         out.push_str(&p.attributes(&attrs, &[]));

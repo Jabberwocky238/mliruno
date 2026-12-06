@@ -5,7 +5,7 @@
 use mlircontext::{Attribute, Context, Extended, IntoStatic, NamedAttr, RegionId, Str, Type, ValueId};
 
 #[allow(unused_imports)]
-use crate::{join_types, mlir, Cursor, IRParse, IRPrint, ParseError, Printer, SsaCfg};
+use crate::{mlir, Cursor, IRParse, IRPrint, ParseError, Printer, SsaCfg};
 
 #[mlir::dialect("linalg")]
 pub struct LinalgDialect;

@@ -41,7 +41,7 @@ impl IRPrint for If {
         let mut out = format!(" {}", p.value(self.condition));
         let region = |r| if self.results.is_empty() { p.region_eliding(ctx, ssa, r, false, "scf.yield") } else { p.region(ctx, ssa, r, false) };
         if !self.results.is_empty() {
-            out.push_str(&format!(" -> ({})", crate::join_types(&self.results)));
+            out.push_str(&format!(" -> ({})", mlircontext::Type::join(&self.results)));
         }
         out.push(' ');
         out.push_str(&region(self.then_region));

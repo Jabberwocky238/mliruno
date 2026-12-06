@@ -227,6 +227,6 @@ pub(super) fn show_arrow(types: &[Type<'static>]) -> String {
     match types {
         [] => String::new(),
         [t] if !matches!(t, Type::Function(_)) => format!(" -> {t}"),
-        ts => format!(" -> ({})", crate::join_types(ts)),
+        ts => format!(" -> ({})", mlircontext::Type::join(ts)),
     }
 }

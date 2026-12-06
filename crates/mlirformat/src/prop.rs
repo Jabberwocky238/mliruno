@@ -8,7 +8,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Extended, IntoStatic, Shaped, Signedness, Str, Type};
+use mlircontext::{Attribute, Extended, IntoStatic, Signedness, Str, Type};
 
 use crate::{Cursor, ParseError};
 
@@ -153,7 +153,7 @@ impl PropValue for Attribute<'static> {
         }
         if spec.symbol {
             p.ws();
-            let name = symbol_name(p.symbol()?);
+            let name = p.symbol_name()?;
             return Ok(Attribute::Str { lit: Str::from(String::from(name)), ty: None });
         }
         match spec.dialect {
@@ -178,7 +178,7 @@ impl PropValue for Attribute<'static> {
         if spec.symbol
             && let Attribute::Str { lit, .. } = self
         {
-            return symbol_text(lit);
+            return crate::Printer::symbol_text(lit);
         }
         match (spec.dialect, self) {
             (Some(ns), _) => print_dialect_attr(self, ns),
@@ -543,175 +543,59 @@ impl<E: Cases> PropValue for Option<E> {
     }
 }
 
-/// `i1`，形状（及张量编码）与 `t` 相同（`vector<4xi32>` 得 `vector<4xi1>`）：比较 op 的结果类型
-pub fn i1_like(t: &Type<'_>) -> Type<'static> {
-    let i1 = Type::Integer { signedness: Signedness::Signless, width: 1 };
-    match t {
-        Type::Shaped(s) => Type::Shaped(Box::new(Shaped { kind: s.kind, shape: s.shape.clone(), elem: Box::new(i1), extras: s.extras.iter().cloned().map(IntoStatic::into_static).collect() })),
-        _ => i1,
-    }
-}
-
-/// 属性自带的类型（`0 : i32` 的 `i32`；`dense<..> : tensor<..>` 的张量类型）
-pub fn attr_type(a: &Attribute<'_>) -> Option<Type<'static>> {
-    match a {
-        Attribute::Int { ty, .. } | Attribute::Float { ty, .. } | Attribute::Str { ty, .. } | Attribute::Builtin { ty, .. } | Attribute::Extended { ty, .. } => ty.clone().map(IntoStatic::into_static),
-        Attribute::Bool(_) => Some(Type::Integer { signedness: Signedness::Signless, width: 1 }),
-        _ => None,
-    }
-}
-
-/// 把 `n` 个值按各组个数（0：恰一个；1：零或一个；2：任意个）分成区间；多于一个可变组时按 `segments`
-/// （`operandSegmentSizes` 等）分；没有 `segments` 而可变组都是任意个时，各组平分剩下的值
-/// （MLIR 的 `SameVariadicOperandSize` / `SameVariadicResultSize`，如 `memref.extract_strided_metadata`）。
-/// 分不出时为 `None`。
-pub fn split_groups(n: usize, arities: &[u8], segments: Option<&Attribute<'_>>) -> Option<Vec<(usize, usize)>> {
-    let variable = arities.iter().filter(|a| **a != 0).count();
-    let sizes: Vec<usize> = if variable > 1 {
-        match segments {
-            Some(Attribute::DenseArray { values, .. }) => values.iter().map(|v| v.trim().parse().ok()).collect::<Option<Vec<usize>>>()?,
-            Some(_) => return None,
-            None if arities.iter().all(|a| *a != 1) => {
-                let rest = n.checked_sub(arities.len() - variable)?;
-                if rest % variable != 0 {
-                    return None;
-                }
-                arities.iter().map(|a| if *a == 0 { 1 } else { rest / variable }).collect()
-            }
-            None => return None,
-        }
-    } else {
-        let fixed = arities.iter().filter(|a| **a == 0).count();
-        let rest = n.checked_sub(fixed)?;
-        arities
-            .iter()
-            .map(|a| match a {
-                0 => Some(1),
-                1 if rest <= 1 => Some(rest),
-                1 => None,
-                _ => Some(rest),
-            })
-            .collect::<Option<Vec<usize>>>()?
-    };
-    if sizes.len() != arities.len() || sizes.iter().sum::<usize>() != n {
-        return None;
-    }
-    let mut at = 0;
-    Some(
-        sizes
-            .into_iter()
-            .map(|k| {
-                let r = (at, at + k);
-                at += k;
-                r
-            })
-            .collect(),
-    )
-}
-
-/// op 的属性 `name`：先找 properties，再找可丢弃属性；unit 属性得 `Attribute::Unit`
-pub fn op_prop(op: &mlircontext::Operation<'_>, name: &str) -> Option<Attribute<'static>> {
-    let a = op.prop(name).or_else(|| op.attr(name))?;
-    Some(a.value.clone().map_or(Attribute::Unit, IntoStatic::into_static))
-}
-
-/// `name = a`；unit 属性只写名字
-pub fn named<'a>(name: &'static str, a: Attribute<'a>) -> mlircontext::NamedAttr<'a> {
-    let value = if matches!(a, Attribute::Unit) { None } else { Some(a) };
-    mlircontext::NamedAttr { name: Str::from(name), value }
-}
-
-/// properties 字典：按名字排序（MLIR 的字典有序）；为空则没有
-pub fn props_dict(mut props: Vec<mlircontext::NamedAttr<'_>>) -> Option<Attribute<'_>> {
-    if props.is_empty() {
-        return None;
-    }
-    props.sort_by(|a, b| a.name.cmp(&b.name));
-    Some(Attribute::Dict(props))
-}
-
-/// `operandSegmentSizes = array<i32: ..>`
-pub fn segment_sizes(name: &'static str, sizes: &[usize]) -> mlircontext::NamedAttr<'static> {
-    let values: Vec<Str<'static>> = sizes.iter().map(|n| Str::from(format!("{n}"))).collect();
-    named(name, Attribute::DenseArray { ty: Type::Integer { signedness: Signedness::Signless, width: 32 }, values: values.into() })
-}
-
-/// 以 `, ` 分隔的类型
-pub fn join_types(ts: &[Type<'_>]) -> String {
-    let parts: Vec<String> = ts.iter().map(|t| format!("{t}")).collect();
-    parts.join(", ")
-}
-
-/// 符号名在文本里的写法：合法标识符写 `@name`，否则写 `@"name"`（MLIR 的 `isBareIdentifier`）
-pub fn symbol_text(name: &str) -> String {
-    let mut cs = name.chars();
-    let bare = cs.next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_') && cs.all(|c| c.is_ascii_alphanumeric() || "_$.".contains(c));
-    if bare { format!("@{name}") } else { format!("@\"{name}\"") }
-}
-
-/// 读到的符号（`@name` 或 `@"name"`）的名字本身：去掉引号，转义保持原样
-pub fn symbol_name(raw: &str) -> &str {
-    raw.strip_prefix('"').and_then(|r| r.strip_suffix('"')).unwrap_or(raw)
-}
-
-/// 固定类型（`#[dtype(is = "..")]` 的文字）读成类型；读不出时为 `none`
-pub fn fixed_type(text: &str) -> Type<'static> {
-    crate::text::parse_type(text).unwrap_or(Type::NoneType)
-}
-
-/// 元素类型：带形状的类型取其元素类型，否则为它本身
-pub fn element_type(t: &Type<'_>) -> Type<'static> {
-    match t {
-        Type::Shaped(s) => (*s.elem).clone().into_static(),
-        t => t.clone().into_static(),
-    }
-}
-
-/// 目标风格 op 的结果：`t` 是张量类型时就是它，否则没有
-pub fn tensor_result(t: &Type<'_>) -> Option<Type<'static>> {
-    matches!(t, Type::Shaped(s) if s.kind == mlircontext::ShapedKind::Tensor).then(|| t.clone().into_static())
-}
-
 /// MLIR 的 `ShapedType::kDynamic`：静态数组里表示“这一项是动态值”
 const DYNAMIC: i64 = i64::MIN;
 
-/// `index_list`：`[%a, 4, %b]` 读成动态值与静态数组（动态处为 `i64::MIN`）；动态值的类型由格式的类型变量给出
-pub fn parse_index_list<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut crate::SsaCfg<'a>) -> Result<(Vec<mlircontext::ValueId>, Attribute<'static>), ParseError> {
-    parse_index_list_in(p, ssa, "[", "]")
+impl<'a> Cursor<'_, 'a> {
+    /// 固定类型（`#[dtype(is = "..")]` 的文字）读成类型；读不出时为 `none`
+    pub fn fixed_type(text: &str) -> Type<'static> {
+        crate::text::parse_type(text).unwrap_or(Type::NoneType)
+    }
+
+    /// 读一个符号（`@name` 或 `@"name"`），得名字本身：去掉引号，转义保持原样
+    pub fn symbol_name(&mut self) -> Result<&'a str, ParseError> {
+        let raw = self.symbol()?;
+        Ok(raw.strip_prefix('"').and_then(|r| r.strip_suffix('"')).unwrap_or(raw))
+    }
+
+    /// `index_list`：`[%a, 4, %b]`（括号为 `open` / `close`，如 `scf.forall` 的 `(%a, 4)`）读成动态值与静态数组
+    /// （动态处为 `i64::MIN`）；动态值的类型由格式的类型变量给出
+    pub fn index_list(&mut self, ssa: &mut crate::SsaCfg<'a>, open: &str, close: &str) -> Result<(Vec<mlircontext::ValueId>, Attribute<'static>), ParseError> {
+        let mut dynamic = Vec::new();
+        self.expect(open)?;
+        let values = self.list(close, |p| {
+            p.ws();
+            if p.peek() == Some(b'%') {
+                dynamic.push(p.value(ssa)?);
+                return Ok(Str::from(format!("{DYNAMIC}")));
+            }
+            let neg = p.eat("-");
+            let n: u64 = p.number()?;
+            Ok(Str::from(if neg { format!("-{n}") } else { format!("{n}") }))
+        })?;
+        Ok((dynamic, Attribute::DenseArray { ty: Type::Integer { signedness: Signedness::Signless, width: 64 }, values: values.into() }))
+    }
 }
 
-/// 同 [`parse_index_list`]，括号为 `open` / `close`（`scf.forall` 的 `(%a, 4)`）
-pub fn parse_index_list_in<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut crate::SsaCfg<'a>, open: &str, close: &str) -> Result<(Vec<mlircontext::ValueId>, Attribute<'static>), ParseError> {
-    let mut dynamic = Vec::new();
-    p.expect(open)?;
-    let values = p.list(close, |p| {
-        p.ws();
-        if p.peek() == Some(b'%') {
-            dynamic.push(p.value(ssa)?);
-            return Ok(Str::from(format!("{DYNAMIC}")));
-        }
-        let neg = p.eat("-");
-        let n: u64 = p.number()?;
-        Ok(Str::from(if neg { format!("-{n}") } else { format!("{n}") }))
-    })?;
-    Ok((dynamic, Attribute::DenseArray { ty: Type::Integer { signedness: Signedness::Signless, width: 64 }, values: values.into() }))
-}
+impl crate::Printer<'_> {
+    /// 符号名在文本里的写法：合法标识符写 `@name`，否则写 `@"name"`（MLIR 的 `isBareIdentifier`）
+    pub fn symbol_text(name: &str) -> String {
+        let mut cs = name.chars();
+        let bare = cs.next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_') && cs.all(|c| c.is_ascii_alphanumeric() || "_$.".contains(c));
+        if bare { format!("@{name}") } else { format!("@\"{name}\"") }
+    }
 
-/// `index_list` 的打印：静态数组的 `i64::MIN` 处依次写动态值
-pub fn print_index_list(p: &crate::Printer<'_>, dynamic: &[mlircontext::ValueId], statics: &Attribute<'_>) -> String {
-    print_index_list_in(p, dynamic, statics, "[", "]")
-}
-
-/// 同 [`print_index_list`]，括号为 `open` / `close`
-pub fn print_index_list_in(p: &crate::Printer<'_>, dynamic: &[mlircontext::ValueId], statics: &Attribute<'_>, open: &str, close: &str) -> String {
-    let Attribute::DenseArray { values, .. } = statics else { return format!("{open}{close}") };
-    let mut d = dynamic.iter();
-    let parts: Vec<String> = values
-        .iter()
-        .map(|v| match v.trim().parse::<i64>() {
-            Ok(DYNAMIC) => d.next().map_or_else(|| String::from("?"), |x| p.value(*x)),
-            _ => String::from(&**v),
-        })
-        .collect();
-    format!("{open}{}{close}", parts.join(", "))
+    /// `index_list` 的打印（括号为 `open` / `close`）：静态数组的 `i64::MIN` 处依次写动态值
+    pub fn index_list(&self, dynamic: &[mlircontext::ValueId], statics: &Attribute<'_>, open: &str, close: &str) -> String {
+        let Attribute::DenseArray { values, .. } = statics else { return format!("{open}{close}") };
+        let mut d = dynamic.iter();
+        let parts: Vec<String> = values
+            .iter()
+            .map(|v| match v.trim().parse::<i64>() {
+                Ok(DYNAMIC) => d.next().map_or_else(|| String::from("?"), |x| self.value(*x)),
+                _ => String::from(&**v),
+            })
+            .collect();
+        format!("{open}{}{close}", parts.join(", "))
+    }
 }

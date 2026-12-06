@@ -517,7 +517,7 @@ impl Gen<'_> {
                 });
                 quote! {
                     let __vs = p.values(ssa)?;
-                    let ::core::option::Option::Some(__r) = ::mlirformat::split_groups(__vs.len(), &[#(#arities),*], ::core::option::Option::None) else {
+                    let ::core::option::Option::Some(__r) = ::mlircontext::Operation::split_groups(__vs.len(), &[#(#arities),*], ::core::option::Option::None) else {
                         return p.err("cannot split the operand list among its groups");
                     };
                     #(#assigns)*
@@ -584,7 +584,7 @@ impl Gen<'_> {
                     });
                     return Ok(quote! {
                         let __ts = p.types()?;
-                        let ::core::option::Option::Some(__r) = ::mlirformat::split_groups(__ts.len(), &[#(#arities),*], ::core::option::Option::None) else {
+                        let ::core::option::Option::Some(__r) = ::mlircontext::Operation::split_groups(__ts.len(), &[#(#arities),*], ::core::option::Option::None) else {
                             return p.err("cannot split the type list among its groups");
                         };
                         #(#assigns)*
@@ -656,7 +656,7 @@ impl Gen<'_> {
                 let (d, st) = (&self.field(d)?.ident, &self.field(st)?.ident);
                 let (open, shut) = if *paren { ("(", ")") } else { ("[", "]") };
                 quote! {
-                    let (__d, __s) = ::mlirformat::parse_index_list_in(p, ssa, #open, #shut)?;
+                    let (__d, __s) = p.index_list(ssa, #open, #shut)?;
                     __op.#d = __d;
                     __op.#st = __s;
                 }
@@ -1051,7 +1051,7 @@ impl Gen<'_> {
         match rule {
             Infer::I1(x) => {
                 let x = x_at(x);
-                one(quote!(::mlirformat::i1_like(&#x)))
+                one(quote!(::mlircontext::IntoStatic::into_static((#x).i1_like())))
             }
             // 变长对变长：整列照抄（如 `memref.distinct_objects` 的结果类型即操作数类型）
             Infer::Eq(x) if f.arity == Arity::Variadic && self.s.by_ident(x).is_some_and(|v| v.arity == Arity::Variadic) => {
@@ -1064,16 +1064,16 @@ impl Gen<'_> {
             }
             Infer::Of(x) => {
                 let x = x_at(x);
-                one(quote!(::mlirformat::attr_type(&#x).unwrap_or_default()))
+                one(quote!((#x).own_type().map(::mlircontext::IntoStatic::into_static).unwrap_or_default()))
             }
-            Infer::Is(t) => one(quote!(::mlirformat::fixed_type(#t))),
+            Infer::Is(t) => one(quote!(::mlirformat::Cursor::fixed_type(#t))),
             Infer::El(x) => {
                 let x = x_at(x);
-                one(quote!(::mlirformat::element_type(&#x)))
+                one(quote!(::mlircontext::IntoStatic::into_static((#x).element_type().clone())))
             }
             Infer::Tensor(x) => {
                 let x = x_at(x);
-                quote!(#me = ::mlirformat::tensor_result(&#x).into_iter().collect();)
+                quote!(#me = (#x).as_tensor().cloned().map(::mlircontext::IntoStatic::into_static).into_iter().collect();)
             }
             Infer::Map(x, f) => {
                 let x = x_at(x);
@@ -1192,7 +1192,7 @@ impl Gen<'_> {
                 let ts = self.types_of(self.field(n)?)?;
                 quote! {
                     #lead
-                    out.push_str(&::mlirformat::join_types(&#ts));
+                    out.push_str(&::mlircontext::Type::join(&#ts));
                 }
             }
             Elem::TypeList(ns) => {
@@ -1205,7 +1205,7 @@ impl Gen<'_> {
                     #lead
                     let mut __ts = ::std::vec::Vec::new();
                     #(__ts.extend(#parts);)*
-                    out.push_str(&::mlirformat::join_types(&__ts));
+                    out.push_str(&::mlircontext::Type::join(&__ts));
                 }
             }
             Elem::FnType(ins, outs) => {
@@ -1234,7 +1234,7 @@ impl Gen<'_> {
                             if <#ty as ::mlirformat::PropValue>::present(&self.#id, &#sp)
                                 && let ::core::option::Option::Some(a) = <#ty as ::mlirformat::PropValue>::to_attr(&self.#id, &#sp)
                             {
-                                __all.push(::mlirformat::named(#sp.name, a));
+                                __all.push(::mlircontext::NamedAttr::of(#sp.name, a));
                             }
                         }
                     })
@@ -1272,7 +1272,7 @@ impl Gen<'_> {
                 let (open, shut) = if *paren { ("(", ")") } else { ("[", "]") };
                 quote! {
                     #lead
-                    out.push_str(&::mlirformat::print_index_list_in(p, &self.#d, &self.#s_, #open, #shut));
+                    out.push_str(&p.index_list(&self.#d, &self.#s_, #open, #shut));
                 }
             }
             Elem::Async(tok, deps) => {

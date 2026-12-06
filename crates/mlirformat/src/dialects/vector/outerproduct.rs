@@ -76,7 +76,7 @@ impl IRPrint for OuterProductOp {
             out.push_str(&format!(", {}", p.value(acc)));
             let mut attrs = self.attrs.clone();
             if let Some(k) = &self.kind {
-                attrs.push(crate::named("kind", k.clone()));
+                attrs.push(mlircontext::NamedAttr::of("kind", k.clone()));
                 attrs.sort_by(|a, b| a.name.cmp(&b.name));
             }
             out.push_str(&p.attr_dict(&attrs, &[]));

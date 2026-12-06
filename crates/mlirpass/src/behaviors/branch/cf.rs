@@ -59,6 +59,6 @@ impl<'a> Branch<'a> for cf::Switch {
         let r = case_range(self, i - 1);
         sizes[i - 1] = vs.len();
         self.case_operands.splice(r, vs);
-        self.case_operand_segments = mlirformat::segment_sizes("case_operand_segments", &sizes).value.expect("a dense array");
+        self.case_operand_segments = mlircontext::NamedAttr::of("case_operand_segments", mlircontext::Attribute::dense_i32(&sizes)).value.expect("a dense array");
     }
 }

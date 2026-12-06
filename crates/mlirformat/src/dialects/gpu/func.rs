@@ -60,7 +60,7 @@ fn print_attributions(p: &Printer<'_>, ssa: &SsaCfg<'_>, kw: &str, args: &[Value
 impl<'a> IRParse<'a> for Func {
     fn ir_parse(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
         p.ws();
-        let sym_name = String::from(symbol_name(p.symbol()?));
+        let sym_name = String::from(p.symbol_name()?);
         let args = parse_args(p)?;
         let (results, res_dicts) = parse_results(p)?;
         let (workgroup, workgroup_dicts) = parse_attributions(p, "workgroup")?;
@@ -76,7 +76,7 @@ impl<'a> IRParse<'a> for Func {
                 _ => f.attrs.push(a.into_static()),
             }
         }
-        f.attrs.push(named("sym_name", Attribute::Str { lit: Str::from(sym_name), ty: None }));
+        f.attrs.push(mlircontext::NamedAttr::of("sym_name", Attribute::Str { lit: Str::from(sym_name), ty: None }));
         f.attrs.sort_by(|a, b| a.name.cmp(&b.name));
         let count = workgroup.len();
         let mut entry = args.named;
@@ -104,7 +104,7 @@ impl IRPrint for Func {
             _ => String::new(),
         };
         let entry = ssa.blocks(self.body).first().copied();
-        let mut out = format!(" {}", symbol_text(&name));
+        let mut out = format!(" {}", crate::Printer::symbol_text(&name));
         out.push_str(&print_args(p, ssa, entry, inputs, &self.arg_attrs));
         out.push_str(&print_results(results, &self.res_attrs));
         let extra: Vec<ValueId> = entry.map(|b| ssa.args(b).iter().skip(inputs.len()).copied().collect()).unwrap_or_default();
@@ -121,7 +121,7 @@ impl IRPrint for Func {
         let mut attrs: Vec<NamedAttr<'static>> = self.attrs.iter().filter(|a| &*a.name != "sym_name").cloned().collect();
         for (k, v) in KNOWN.iter().zip([&self.known_block_size, &self.known_cluster_size, &self.known_grid_size]) {
             if let Some(v) = v {
-                attrs.push(named(k, v.clone()));
+                attrs.push(mlircontext::NamedAttr::of(k, v.clone()));
             }
         }
         attrs.sort_by(|a, b| a.name.cmp(&b.name));

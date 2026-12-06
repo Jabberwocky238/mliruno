@@ -70,7 +70,7 @@ impl<'a> IRParse<'a> for VariableOp {
 
 impl IRPrint for VariableOp {
     fn ir_print(&self, _: &Context, _: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let name = if let Attribute::Str { lit, .. } = &self.sym_name { crate::symbol_text(lit) } else { format!("{}", self.sym_name) };
+        let name = if let Attribute::Str { lit, .. } = &self.sym_name { crate::Printer::symbol_text(lit) } else { format!("{}", self.sym_name) };
         let mut out = format!(" {name}{}", p.attr_dict(&self.attrs, &[]));
         let typed = matches!(&self.initial_value, Some(Attribute::Int { ty: Some(_), .. } | Attribute::Float { ty: Some(_), .. } | Attribute::Str { ty: Some(_), .. } | Attribute::Builtin { ty: Some(_), .. } | Attribute::Extended { ty: Some(_), .. }));
         if !typed {

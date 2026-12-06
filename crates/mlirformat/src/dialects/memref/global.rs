@@ -1,7 +1,5 @@
 use super::*;
 
-use crate::{symbol_name, symbol_text};
-
 /// `memref.global ["private"] [constant] @name : memref<..> [= uninitialized | = dense<..>] {attrs}`
 ///
 /// 初值在 custom 形式里不带类型，类型是 memref 对应的 tensor（MLIR 的 `getTensorTypeFromMemRefType`）；
@@ -33,7 +31,7 @@ impl<'a> IRParse<'a> for GlobalOp {
         let sym_visibility = if p.peek() == Some(b'"') { Some(String::from(p.string()?)) } else { None };
         let constant = p.eat_kw("constant");
         p.ws();
-        let sym_name = String::from(symbol_name(p.symbol()?));
+        let sym_name = String::from(p.symbol_name()?);
         p.expect(":")?;
         let type_ = p.ty()?.into_static();
         let mut initial_value = None;
@@ -69,7 +67,7 @@ impl IRPrint for GlobalOp {
         if self.constant {
             out.push_str(" constant");
         }
-        out.push_str(&format!(" {} : {}", symbol_text(&self.sym_name), self.type_));
+        out.push_str(&format!(" {} : {}", crate::Printer::symbol_text(&self.sym_name), self.type_));
         match &self.initial_value {
             None => {}
             Some(Attribute::Unit) => out.push_str(" = uninitialized"),
@@ -77,7 +75,7 @@ impl IRPrint for GlobalOp {
         }
         let mut attrs = self.attrs.clone();
         if let Some(a) = &self.alignment {
-            attrs.push(crate::named("alignment", a.clone()));
+            attrs.push(mlircontext::NamedAttr::of("alignment", a.clone()));
             attrs.sort_by(|a, b| a.name.cmp(&b.name));
         }
         out.push_str(&p.attr_dict(&attrs, &[]));

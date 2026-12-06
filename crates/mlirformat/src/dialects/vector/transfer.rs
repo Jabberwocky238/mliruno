@@ -61,10 +61,10 @@ pub(super) fn shown(attrs: &[NamedAttr<'static>], map: &Attribute<'static>, boun
     let mut out = attrs.to_vec();
     let identity = AffineMap::try_from(map).ok().zip(minor_identity(source, vector)).is_some_and(|(a, b)| a == b);
     if !identity {
-        out.push(crate::named("permutation_map", map.clone()));
+        out.push(mlircontext::NamedAttr::of("permutation_map", map.clone()));
     }
     if !matches!(bounds, Attribute::Array(xs) if xs.iter().all(|x| *x == Attribute::Bool(false))) {
-        out.push(crate::named("in_bounds", bounds.clone()));
+        out.push(mlircontext::NamedAttr::of("in_bounds", bounds.clone()));
     }
     out.sort_by(|a, b| a.name.cmp(&b.name));
     out

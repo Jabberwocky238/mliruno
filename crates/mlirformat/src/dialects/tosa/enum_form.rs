@@ -102,10 +102,10 @@ pub(super) fn print(p: &Printer<'_>, ssa: &SsaCfg<'_>, s: &OperationState<'_>, n
     }
     let ins: Vec<Type<'_>> = operands.iter().map(|v| ssa.value_type(*v).clone()).collect();
     let results: Vec<Type<'_>> = s.results.concat();
-    out.push_str(&format!(" : ({}) -> ", crate::join_types(&ins)));
+    out.push_str(&format!(" : ({}) -> ", mlircontext::Type::join(&ins)));
     match &results[..] {
         [t] if !matches!(t, Type::Function(_)) => out.push_str(&format!("{t}")),
-        ts => out.push_str(&format!("({})", crate::join_types(ts))),
+        ts => out.push_str(&format!("({})", mlircontext::Type::join(ts))),
     }
     out
 }

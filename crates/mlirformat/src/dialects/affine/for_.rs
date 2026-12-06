@@ -90,7 +90,7 @@ impl IRPrint for ForOp {
         }
         out.push_str(&crate::dialects::scf::print_assignments(p, " iter_args", entry.get(1..).unwrap_or(&[]), &self.inits));
         if !self.inits.is_empty() {
-            out.push_str(&format!(" -> ({})", crate::join_types(&self.results)));
+            out.push_str(&format!(" -> ({})", mlircontext::Type::join(&self.results)));
         }
         out.push(' ');
         if self.inits.is_empty() {
