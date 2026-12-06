@@ -1,17 +1,5 @@
 use super::*;
 
-// TODO: 旧版为手写 custom 形式（Parse/Print），需手写 IRParse / IRPrint
-#[mlir::op(
-    "linalg.erf",
-    results(result_tensors)
-)]
-pub struct Erf {
-    #[slot(inputs_ty)]
-    pub inputs: Vec<ValueId>,
-    #[slot(outputs_ty)]
-    pub outputs: Vec<ValueId>,
-    pub region: RegionId,
-    pub inputs_ty: Vec<Type<'static>>,
-    pub outputs_ty: Vec<Type<'static>>,
-    pub result_tensors: Vec<Type<'static>>,
-}
+/// 逐元素误差函数
+#[mlir::linalg_named("linalg.erf", body = "erf(arg0)")]
+pub struct Erf;

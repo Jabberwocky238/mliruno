@@ -5,7 +5,7 @@
 
 use mlircontext::{BlockId, RegionId, ShapedKind, Type, ValueId};
 
-use crate::dialects::arith;
+use crate::dialects::{arith, math};
 use crate::{Cursor, SsaCfg};
 
 /// 一个值和它的类型
@@ -127,9 +127,46 @@ impl RegionBuilder {
             "min_signed" => p.emit(ssa, b, &arith::MinSI { lhs, rhs, result: result.clone(), ..Default::default() }),
             "min_unsigned" if f => p.emit(ssa, b, &arith::MinimumF { lhs, rhs, result: result.clone(), ..Default::default() }),
             "min_unsigned" => p.emit(ssa, b, &arith::MinUI { lhs, rhs, result: result.clone(), ..Default::default() }),
+            "powf" if f => p.emit(ssa, b, &math::PowFOp { lhs, rhs, result: result.clone(), ..Default::default() }),
             _ => None,
         };
         (made.unwrap_or(lhs), result)
+    }
+
+    /// 一元运算 `name`（MLIR opdsl 的 `UnaryFn`）：多数是 math 的同名 op；`negf` 用 arith，
+    /// `reciprocal` 是 `1.0 / x`，`square` 是 `x * x`
+    pub fn unary<'a>(&mut self, p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>, name: &str, x: Typed) -> Typed {
+        let (operand, result) = (x.0, x.1.clone());
+        let b = self.block;
+        let r = result.clone();
+        let made = match name {
+            "exp" => p.emit(ssa, b, &math::ExpOp { operand, result: r, ..Default::default() }),
+            "log" => p.emit(ssa, b, &math::LogOp { operand, result: r, ..Default::default() }),
+            "abs" => p.emit(ssa, b, &math::AbsF { operand, result: r, ..Default::default() }),
+            "ceil" => p.emit(ssa, b, &math::CeilOp { operand, result: r, ..Default::default() }),
+            "floor" => p.emit(ssa, b, &math::FloorOp { operand, result: r, ..Default::default() }),
+            "round" => p.emit(ssa, b, &math::RoundOp { operand, result: r, ..Default::default() }),
+            "sqrt" => p.emit(ssa, b, &math::SqrtOp { operand, result: r, ..Default::default() }),
+            "rsqrt" => p.emit(ssa, b, &math::RsqrtOp { operand, result: r, ..Default::default() }),
+            "tanh" => p.emit(ssa, b, &math::TanhOp { operand, result: r, ..Default::default() }),
+            "erf" => p.emit(ssa, b, &math::ErfOp { operand, result: r, ..Default::default() }),
+            "negf" => p.emit(ssa, b, &arith::NegF { operand, result: r, ..Default::default() }),
+            "square" => return self.binary(p, ssa, "mul", x.clone(), x),
+            "reciprocal" => {
+                let one = mlircontext::Attribute::Float { lit: "1.000000e+00".into(), ty: Some(result.clone()) };
+                let Some(c) = p.emit(ssa, b, &arith::Constant { value: one, result: r, ..Default::default() }) else { return x };
+                return self.binary(p, ssa, "div", (c, result), x);
+            }
+            _ => None,
+        };
+        (made.unwrap_or(operand), result)
+    }
+
+    /// `select(c, a, b)`：`arith.select`
+    pub fn select<'a>(&mut self, p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>, c: Typed, t: Typed, f: Typed) -> Typed {
+        let result = t.1.clone();
+        let op = arith::Select { condition: c.0, true_value: t.0, false_value: f.0, condition_ty: c.1, result: result.clone(), ..Default::default() };
+        (p.emit(ssa, self.block, &op).unwrap_or(t.0), result)
     }
 
     /// 短形式的函数体：按 op 名 `name` 对块参数 `operands`（下标）建一个 op，结果类型为最后一个块参数的类型

@@ -8,7 +8,8 @@
 //! - `body = "add(arg2, mul(cast(arg0, arg2), cast(arg1, arg2)))"`：函数体，编译期翻译成 `RegionBuilder` 调用。
 //!   `argN` 是第 N 个块参数（`ins` 再 `outs` 的元素类型）；`cast(x, argN)` 转成 argN 的类型（有无符号看 `cast` 属性），
 //!   `cast_signed` / `cast_unsigned` 固定；`add`、`sub`、`mul`、`div`、`div_unsigned`、`max_signed`、`min_signed`、
-//!   `max_unsigned`、`min_unsigned` 是二元运算。多个输出用逗号分隔。
+//!   `max_unsigned`、`min_unsigned`、`powf` 是二元运算；`exp`、`log`、`abs`、`negf`、`reciprocal`、`square` 等是一元运算；
+//!   `select(c, a, b)` 三元。多个输出用逗号分隔。
 //! - `memo = [..]`：校验时缓存在 op 上的 `linalg.memoized_indexing_maps`，读入时补上。
 //! - `binds(s2 = strides[0], ..)`：`memo` 里的符号绑定到属性（`strides` / `dilations`）的第几个值（属性缺省时为 1），
 //!   代入后化简，缓存的 maps 不再带符号（conv / pooling 用）。
@@ -121,7 +122,9 @@ fn expr(s: &mut &str) -> Result<Expr, String> {
     }
 }
 
-const BINARY: [&str; 9] = ["add", "sub", "mul", "div", "div_unsigned", "max_signed", "min_signed", "max_unsigned", "min_unsigned"];
+const BINARY: [&str; 10] = ["add", "sub", "mul", "div", "div_unsigned", "max_signed", "min_signed", "max_unsigned", "min_unsigned", "powf"];
+
+const UNARY: [&str; 13] = ["exp", "log", "abs", "ceil", "floor", "negf", "reciprocal", "round", "sqrt", "rsqrt", "square", "tanh", "erf"];
 
 /// 表达式翻译成构造代码（求值得 `Typed`）
 fn codegen(e: &Expr) -> Result<TokenStream, String> {
@@ -136,6 +139,14 @@ fn codegen(e: &Expr) -> Result<TokenStream, String> {
                     _ => quote!(false),
                 };
                 quote!({ let __x = #x; __b.cast(p, ssa, __x, #to, #unsigned) })
+            }
+            (op, [x]) if UNARY.contains(&op) => {
+                let x = codegen(x)?;
+                quote!({ let __x = #x; __b.unary(p, ssa, #op, __x) })
+            }
+            ("select", [c, t, f]) => {
+                let (c, t, f) = (codegen(c)?, codegen(t)?, codegen(f)?);
+                quote!({ let __c = #c; let __t = #t; let __f = #f; __b.select(p, ssa, __c, __t, __f) })
             }
             (op, [l, r]) if BINARY.contains(&op) => {
                 let (l, r) = (codegen(l)?, codegen(r)?);
@@ -382,7 +393,13 @@ mod tests {
         for op in BINARY {
             assert!(ok(&format!("{op}(arg0, arg1)")).is_ok(), "{op}");
         }
-        assert!(ok("exp(arg0)").is_err(), "不认识的运算");
+        for op in UNARY {
+            assert!(ok(&format!("{op}(arg0)")).is_ok(), "{op}");
+        }
+        assert!(ok("select(arg0, arg1, arg2)").is_ok());
+        assert!(ok("select(arg0, arg1)").is_err());
+        assert!(ok("exp(arg0, arg1)").is_err(), "一元运算两个参数");
+        assert!(ok("sin(arg0)").is_err(), "不认识的运算");
         assert!(ok("add(arg0)").is_err(), "参数个数");
         assert!(ok("add(arg0, arg1, arg2)").is_err());
         assert!(ok("cast(arg0, add(arg0, arg1))").is_err(), "cast 的目标要是块参数");
