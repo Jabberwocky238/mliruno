@@ -17,4 +17,7 @@ pub use aarch64::Aarch64;
 pub use arch::{ElfArch, ElfReloc};
 pub use riscv::Riscv;
 pub use writer::ElfWriter;
+pub(crate) use writer::write_object;
+#[cfg(test)]
+pub(crate) use test_link::program;
 pub use x86::{I386, X86_64};

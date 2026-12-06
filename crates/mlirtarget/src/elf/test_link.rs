@@ -98,16 +98,13 @@ fn aarch64_object(data: &str, name: &str, src: &str) -> Object {
     ObjectBuilder::new().build(&moremath::ThreadSingle, &ds, &ctx, &ssa, top, &Aarch64::new().layout()).unwrap()
 }
 
-#[test]
-fn aarch64_main() {
+fn build_aarch64_main() -> Object {
     let src = "stp x29, x30, [sp, #-16]!\nadrp x0, msg\nadd x0, x0, :lo12:msg\nbl puts\n\
                adrp x8, code\nldr w0, [x8, :lo12:code]\nldp x29, x30, [sp], #16\nret\n";
-    let o = aarch64_object(MAIN_DATA, "main", src);
-    emit(Aarch64::new(), &o, "main_aarch64");
+    aarch64_object(MAIN_DATA, "main", src)
 }
 
-#[test]
-fn x86_64_main() {
+fn build_x86_64_main() -> Object {
     let arch = X86_64;
     let mut o = data_only(&arch.layout(), MAIN_DATA);
     #[rustfmt::skip]
@@ -124,11 +121,10 @@ fn x86_64_main() {
     o.add_reloc(t, Reloc { insn: 1, len: 7, at: 3, fixup: "rel32", target: m, addend: 0 });
     o.add_reloc(t, Reloc { insn: 8, len: 5, at: 1, fixup: "plt32", target: p, addend: 0 });
     o.add_reloc(t, Reloc { insn: 13, len: 6, at: 2, fixup: "rel32", target: c, addend: 0 });
-    emit(arch, &o, "main_x86_64");
+    o
 }
 
-#[test]
-fn i386_main() {
+fn build_i386_main() -> Object {
     let arch = I386;
     let mut o = data_only(&arch.layout(), MAIN_DATA);
     #[rustfmt::skip]
@@ -145,11 +141,10 @@ fn i386_main() {
     o.add_reloc(t, Reloc { insn: 3, len: 5, at: 1, fixup: "abs32", target: m, addend: 0 });
     o.add_reloc(t, Reloc { insn: 8, len: 5, at: 1, fixup: "plt32", target: p, addend: 0 });
     o.add_reloc(t, Reloc { insn: 16, len: 5, at: 1, fixup: "abs32", target: c, addend: 0 });
-    emit(arch, &o, "main_i386");
+    o
 }
 
-#[test]
-fn riscv64_main() {
+fn build_riscv64_main() -> Object {
     let arch = Riscv::rv64(Riscv::FLOAT_ABI_DOUBLE);
     let mut o = data_only(&arch.layout(), MAIN_DATA);
     #[rustfmt::skip]
@@ -173,20 +168,18 @@ fn riscv64_main() {
     o.add_reloc(t, r(16, 8, "call", p));
     o.add_reloc(t, r(24, 4, "pcrel_hi20", c));
     o.add_reloc(t, r(28, 4, "pcrel_lo12_i", RelocTarget::Here(t, 24)));
-    emit(arch, &o, "main_riscv64");
+    o
 }
 
-#[test]
-fn aarch64_program() {
+fn build_aarch64_program() -> Object {
     let src = "movz x0, #1\nadrp x1, ptr\nldr x1, [x1, :lo12:ptr]\nmovz x2, #3\nmovz x8, #64\nsvc #0\n\
                adrp x3, code\nadd x3, x3, :lo12:code\nldr w0, [x3]\nmovz x8, #93\nsvc #0\n";
     let mut o = aarch64_object(DATA, "_start", src);
     add_ptr(&mut o, 8);
-    emit(Aarch64::new(), &o, "aarch64");
+    o
 }
 
-#[test]
-fn x86_64_program() {
+fn build_x86_64_program() -> Object {
     let arch = X86_64;
     let mut o = data_only(&arch.layout(), DATA);
     add_ptr(&mut o, 8);
@@ -205,11 +198,10 @@ fn x86_64_program() {
     let (p, c) = (sym(&mut o, "ptr"), sym(&mut o, "code"));
     o.add_reloc(t, Reloc { insn: 10, len: 7, at: 3, fixup: "rel32", target: p, addend: 0 });
     o.add_reloc(t, Reloc { insn: 24, len: 6, at: 2, fixup: "rel32", target: c, addend: 0 });
-    emit(arch, &o, "x86_64");
+    o
 }
 
-#[test]
-fn i386_program() {
+fn build_i386_program() -> Object {
     let arch = I386;
     let mut o = data_only(&arch.layout(), DATA);
     add_ptr(&mut o, 4);
@@ -228,12 +220,10 @@ fn i386_program() {
     let (p, c) = (sym(&mut o, "ptr"), sym(&mut o, "code"));
     o.add_reloc(t, Reloc { insn: 10, len: 6, at: 2, fixup: "abs32", target: p, addend: 0 });
     o.add_reloc(t, Reloc { insn: 23, len: 6, at: 2, fixup: "abs32", target: c, addend: 0 });
-    let bytes = emit(arch, &o, "i386");
-    assert!(bytes.windows(9).any(|w| w == b".rel.data"));
+    o
 }
 
-#[test]
-fn riscv64_program() {
+fn build_riscv64_program() -> Object {
     let arch = Riscv::rv64(0);
     let mut o = data_only(&arch.layout(), DATA);
     add_ptr(&mut o, 8);
@@ -257,7 +247,47 @@ fn riscv64_program() {
     o.add_reloc(t, r(8, "pcrel_lo12_i", RelocTarget::Here(t, 4)));
     o.add_reloc(t, r(24, "pcrel_hi20", c));
     o.add_reloc(t, r(28, "pcrel_lo12_i", RelocTarget::Here(t, 24)));
-    emit(arch, &o, "riscv64");
+    o
+}
+
+/// 链接验证用的程序：`arch` 为 aarch64 / x86_64 / i386 / riscv64；`main` 为 C 的 `main`，否则裸 `_start`
+pub(crate) fn program(arch: &str, main: bool) -> Object {
+    match (arch, main) {
+        ("aarch64", false) => build_aarch64_program(),
+        ("aarch64", true) => build_aarch64_main(),
+        ("x86_64", false) => build_x86_64_program(),
+        ("x86_64", true) => build_x86_64_main(),
+        ("i386", false) => build_i386_program(),
+        ("i386", true) => build_i386_main(),
+        ("riscv64", false) => build_riscv64_program(),
+        ("riscv64", true) => build_riscv64_main(),
+        _ => panic!("没有 {arch} 的程序"),
+    }
+}
+
+#[test]
+fn aarch64_programs() {
+    emit(Aarch64::new(), &program("aarch64", false), "aarch64");
+    emit(Aarch64::new(), &program("aarch64", true), "main_aarch64");
+}
+
+#[test]
+fn x86_64_programs() {
+    emit(X86_64, &program("x86_64", false), "x86_64");
+    emit(X86_64, &program("x86_64", true), "main_x86_64");
+}
+
+#[test]
+fn i386_programs() {
+    let bytes = emit(I386, &program("i386", false), "i386");
+    assert!(bytes.windows(9).any(|w| w == b".rel.data"));
+    emit(I386, &program("i386", true), "main_i386");
+}
+
+#[test]
+fn riscv64_programs() {
+    emit(Riscv::rv64(0), &program("riscv64", false), "riscv64");
+    emit(Riscv::rv64(Riscv::FLOAT_ABI_DOUBLE), &program("riscv64", true), "main_riscv64");
 }
 
 /// 只有数据的目标文件也能写（节种类齐全）

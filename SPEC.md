@@ -538,7 +538,7 @@ mlirtarget 负责**输出**：通过 trait 和目标约束条件，把 IR 输出
   一处 fixup 可映射成多条（RISC-V 开松弛时附带 `R_RISCV_RELAX`）；REL 格式（i386）把 addend 写进节内容。
 - 已有：`Aarch64`（含 aarch64_be）、`X86_64`、`I386`、`Riscv`（rv32 / rv64，`e_flags` 的 C / 浮点 ABI / RVE，松弛开关）。
   x86、RISC-V 的 fixup 名字由 mlirtarget 预定（见各文件），以后的方言照此命名。
-- glibc 与 musl 的目标文件相同（`ELFOSABI_NONE`），区别在链接阶段（crt、动态链接器路径、静态链接）。可执行文件目前交给外部链接器（ld.lld）。
+- glibc 与 musl 的目标文件相同（`ELFOSABI_NONE`），区别在链接阶段（crt、动态链接器路径、静态链接）。可执行文件由 `Linker`（8.3）或外部链接器生成。
 - 文件布局：文件头占位 → 各节 → 重定位节 → `.symtab` / `.strtab` / `.shstrtab` → 节头表 → 回头改写文件头（输出端 `Write + Seek`）。
   另带空的 `.note.GNU-stack`。
 - 映射符号（`ElfArch::mapping_symbol`，与 llvm-mc 相同）：每个非空节起点一个局部无类型符号——aarch64 代码 `$x`、数据（含 `.bss`）`$d`；
@@ -547,6 +547,23 @@ mlirtarget 负责**输出**：通过 trait 和目标约束条件，把 IR 输出
   - 同一段汇编由 llvm-mc 生成参考 `.o`，对照符号、重定位（类型 / 偏移 / addend）与代码字节。
   - `scripts/link-check.sh`：`test_link` 写出的 aarch64 / x86_64 / i386 / riscv64 目标文件用 ld.lld 静态链接（裸 `_start`，以及与 musl 的
     `crt1.o crti.o libc.a crtn.o` 链接的 `main`），在 docker 镜像 `mliruno-cross` 里用 qemu-user 运行，期望打印 "hi"、退出码 42。
+
+### 8.3 静态链接（用户 2026-12-06 定：mlirtarget 自带 `Linker` 结构体）
+
+- `Linker::new(arch)`：保存一种架构（`LinkArch: ElfArch`，四种架构都已实现）与全部输入：`add_object`（本仓库的 `Object`，按同一架构写成 ELF 再读入）、
+  `add_elf`（ELF 可重定位文件）、`add_archive`（GNU ar 静态库，含长名字表）；`entry`（缺省 `_start`）、`base_address`；`link(out)` 写出。
+- 输出：静态 `ET_EXEC`（不做 PIE、动态链接、TLS、链接器松弛）。三个 `PT_LOAD`：只读（含文件头与程序头，供 musl 经 `AT_PHDR` 读取）、可执行、可写（`.bss` 在末尾），
+  段按页对齐（aarch64 64KiB，其余 4KiB），另有 `PT_GNU_STACK`；带节头表与全局符号的 `.symtab`。
+- 符号解析：目标文件全部载入；静态库成员按需拉取（定义了仍未定义的强引用符号就载入，反复直到不变，与库的先后无关）。
+  强定义覆盖弱定义与 COMMON，两个强定义报错，未定义的弱符号为 0（对它的跳转在 aarch64 上跳到下一条）。同签名的 COMDAT 节组只留第一个。
+- 节：只要 `SHF_ALLOC` 的节，按名字归并（`.text.*` → `.text` 等）；COMMON 进 `.bss`；GOT 重定位用到的符号各占 `.got` 一槽，槽里放绝对地址（不做 GOT 松弛）。
+  链接器提供的符号（被引用而没有定义时）：`__{preinit,init,fini}_array_{start,end}`、`_GLOBAL_OFFSET_TABLE_`、`__global_pointer$`、`__ehdr_start`、
+  `__executable_start`、`_etext`、`_edata`、`__bss_start`、`_end` 等。
+- `LinkArch`：页大小、缺省装载地址、哪些重定位用 GOT、REL 的隐式 addend、配对的高 / 低位部分（RISC-V `pcrel_hi20` / `pcrel_lo12`），以及
+  `apply`（算值、查范围、填进指令 / 数据）。已覆盖 musl 静态链接用到的全部类型（aarch64 含 GOT 与 MOVW，x86-64 含 GOTPCREL，
+  i386 含 GOTOFF / GOTPC / GOT32X，RISC-V 含 CALL / BRANCH / RVC / ADD / SUB / SET）。
+- 验证：`scripts/link-check.sh` 同时跑 ld.lld 与 `Linker` 的产物（裸 `_start`、与 musl 的 `crt1.o crti.o libc.a crtn.o` 链接的 `main`），
+  四架构在 qemu-user 里运行，aarch64 另在真内核上直接跑；单元测试读回可执行文件核对重定位填写的值与符号解析。
 
 ## 9. moremath
 

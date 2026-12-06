@@ -133,9 +133,7 @@ impl ElfWriter {
 
     /// 把 `obj` 写成 ELF 目标文件
     pub fn write<W: Write + Seek>(&self, obj: &Object, out: &mut W) -> Result<(), TargetError> {
-        let eh = self.header_size();
-        out.write_all(&vec![0u8; eh as usize])?;
-        self.finish(obj, out, eh)
+        write_object(&*self.arch, obj, out)
     }
 
     /// 把模块（块 `body`）流式写成 ELF 目标文件：`exec` 并行编码各函数，编好一个就按顺序写进文件里的 `.text`
@@ -163,12 +161,20 @@ impl ElfWriter {
             pos += pad + bytes.len() as u64;
             Ok(())
         })?;
-        self.finish(&obj, out, pos)
+        finish(&*self.arch, &obj, out, pos)
     }
+}
 
-    /// 文件头占位（与流式写出的节）已写到 `pos`：写其余部分，最后回头改写文件头
-    fn finish<W: Write + Seek>(&self, obj: &Object, out: &mut W, mut pos: u64) -> Result<(), TargetError> {
-        let a = &*self.arch;
+/// 按架构 `a` 把 `obj` 写成 ELF 目标文件（链接器把 [`Object`] 转成输入时也用）
+pub(crate) fn write_object<W: Write + Seek>(a: &dyn ElfArch, obj: &Object, out: &mut W) -> Result<(), TargetError> {
+    let eh = if a.class64() { 64 } else { 52 };
+    out.write_all(&vec![0u8; eh as usize])?;
+    finish(a, obj, out, eh)
+}
+
+/// 文件头占位（与流式写出的节）已写到 `pos`：写其余部分，最后回头改写文件头
+fn finish<W: Write + Seek>(a: &dyn ElfArch, obj: &Object, out: &mut W, mut pos: u64) -> Result<(), TargetError> {
+    {
         let enc = Enc { c64: a.class64(), be: a.big_endian() };
         let (word, eh) = if enc.c64 { (8u64, 64u64) } else { (4, 52) };
 

@@ -1,0 +1,710 @@
+//! 静态链接器：把目标文件（[`Object`] 或 ELF `.o`）与 ar 静态库链接成静态的 ELF 可执行文件（`ET_EXEC`，不做 PIE、不做动态链接）。
+//!
+//! 1. 解析符号：先载入全部目标文件；静态库按需拉取——某成员定义了一个仍未定义、且被强引用的符号就载入它，反复直到不再变化
+//!    （与库的先后无关，同 lld）。强定义覆盖弱定义与 COMMON；两个强定义报错；未定义的弱符号为 0。
+//!    同签名的 COMDAT 节组只保留先载入的一个，其余组的成员节丢弃，定义在其中的符号当作引用。
+//! 2. 合并节：只要有 `SHF_ALLOC` 的节（调试信息等丢弃）。按名字归并（`.text.*` → `.text` 等），按权限分三个段：
+//!    只读（含文件头与程序头）、可执行、可写（`.bss` 等放最后）。COMMON 符号放进 `.bss`；GOT 重定位用到的符号各占 `.got` 一槽，
+//!    槽里是符号的绝对地址（静态链接，不做 GOT 松弛）。
+//! 3. 定地址：段按页对齐（虚拟地址与文件偏移同余）；补上链接器提供的符号（`__init_array_start`、`_GLOBAL_OFFSET_TABLE_`、
+//!    `__global_pointer$`、`_end` 等，只在被引用而又没有定义时）。
+//! 4. 套用重定位（[`LinkArch::apply`]），写出：文件头、程序头（三个 `PT_LOAD` 与 `PT_GNU_STACK`）、各节、`.symtab`、节头表。
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::io::{Cursor, Seek, Write};
+
+use super::LinkArch;
+use super::arch::RelocValue;
+use super::input::{
+    ElfFile, Rel, SHF_ALLOC, SHF_TLS, SHN_ABS, SHN_COMMON, SHT_NOBITS, STB_GLOBAL, STB_LOCAL, STB_WEAK, STT_SECTION, STT_TLS, archive_members,
+};
+use crate::{Object, TargetError};
+
+const SHF_WRITE: u64 = 0x1;
+const SHF_EXECINSTR: u64 = 0x4;
+const SHT_PROGBITS: u32 = 1;
+const SHT_SYMTAB: u32 = 2;
+const SHT_STRTAB: u32 = 3;
+
+/// 静态链接器：保存一种架构与全部输入
+pub struct Linker {
+    arch: Box<dyn LinkArch>,
+    objects: Vec<ElfFile>,
+    archives: Vec<Vec<ElfFile>>,
+    entry: String,
+    base: Option<u64>,
+}
+
+/// 全局符号的定义
+#[derive(Debug, Clone, Copy)]
+enum Def {
+    /// 第 `file` 个已载入文件的第 `sym` 个符号
+    Sym { file: usize, sym: usize, weak: bool },
+    /// COMMON：大小、对齐
+    Common { size: u64, align: u64 },
+}
+
+/// GOT 槽的主人
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum GotKey {
+    Global(String),
+    Local(usize, u32),
+}
+
+/// 一个输出节
+#[derive(Debug)]
+struct OutSec {
+    name: String,
+    kind: u32,
+    flags: u64,
+    align: u64,
+    size: u64,
+    /// 文件里不占字节（只在可写段末尾）
+    nobits: bool,
+    addr: u64,
+    offset: u64,
+    /// 0 只读、1 可执行、2 可写
+    seg: usize,
+}
+
+impl OutSec {
+    fn new(name: &str, kind: u32, flags: u64) -> Self {
+        let seg = if flags & SHF_EXECINSTR != 0 {
+            1
+        } else if flags & SHF_WRITE != 0 {
+            2
+        } else {
+            0
+        };
+        Self { name: name.into(), kind, flags, align: 1, size: 0, nobits: kind == SHT_NOBITS && seg == 2, addr: 0, offset: 0, seg }
+    }
+
+    /// 段内的先后
+    fn rank(&self) -> u32 {
+        let n = self.name.as_str();
+        match self.seg {
+            0 => u32::from(n != ".rodata"),
+            1 => match n {
+                ".init" => 0,
+                ".text" => 1,
+                ".fini" => 2,
+                _ => 3,
+            },
+            _ => match (n, self.nobits) {
+                (".preinit_array", _) => 0,
+                (".init_array", _) => 1,
+                (".fini_array", _) => 2,
+                (".data.rel.ro", _) => 3,
+                (".got", _) => 4,
+                (".data", _) => 5,
+                (".sdata", _) => 6,
+                (_, false) => 7,
+                (".sbss", true) => 8,
+                (".bss", true) => 9,
+                (_, true) => 10,
+            },
+        }
+    }
+}
+
+/// 输入节归入哪个输出节
+fn out_name(name: &str) -> &str {
+    let prefixed = |p: &str| name == p || name.starts_with(&format!("{p}."));
+    for p in [".text", ".rodata", ".data.rel.ro", ".data", ".bss", ".sdata", ".sbss", ".init_array", ".fini_array", ".preinit_array"] {
+        if prefixed(p) {
+            return p;
+        }
+    }
+    if prefixed(".srodata") {
+        return ".rodata";
+    }
+    name
+}
+
+/// 输出的一个节头
+struct Shdr {
+    name: u64,
+    kind: u32,
+    flags: u64,
+    addr: u64,
+    offset: u64,
+    size: u64,
+    link: u32,
+    info: u32,
+    align: u64,
+    entsize: u64,
+}
+
+impl Shdr {
+    fn new(name: u64, kind: u32, offset: u64, size: u64) -> Self {
+        Self { name, kind, flags: 0, addr: 0, offset, size, link: 0, info: 0, align: 1, entsize: 0 }
+    }
+}
+
+fn le(b: &mut Vec<u8>, v: u64, n: usize) {
+    b.extend_from_slice(&v.to_le_bytes()[..n]);
+}
+
+impl Linker {
+    /// 链接到架构 `arch`；入口缺省为 `_start`
+    pub fn new(arch: impl LinkArch + 'static) -> Self {
+        Self { arch: Box::new(arch), objects: Vec::new(), archives: Vec::new(), entry: "_start".into(), base: None }
+    }
+
+    /// 加一个本仓库的目标文件（按同一架构写成 ELF 再读入）
+    pub fn add_object(&mut self, name: &str, obj: &Object) -> Result<&mut Self, TargetError> {
+        let mut buf = Cursor::new(Vec::new());
+        crate::elf::write_object(&*self.arch, obj, &mut buf)?;
+        self.add_elf(name, buf.into_inner())
+    }
+
+    /// 加一个 ELF 可重定位目标文件
+    pub fn add_elf(&mut self, name: &str, bytes: Vec<u8>) -> Result<&mut Self, TargetError> {
+        let f = ElfFile::parse(name.into(), bytes, self.arch.machine(), self.arch.class64())?;
+        self.objects.push(f);
+        Ok(self)
+    }
+
+    /// 加一个 ar 静态库（成员按需载入）
+    pub fn add_archive(&mut self, name: &str, bytes: &[u8]) -> Result<&mut Self, TargetError> {
+        let (m, c64) = (self.arch.machine(), self.arch.class64());
+        let members = archive_members(name, bytes)?.into_iter().map(|(n, b)| ElfFile::parse(n, b, m, c64)).collect::<Result<_, _>>()?;
+        self.archives.push(members);
+        Ok(self)
+    }
+
+    /// 入口符号
+    pub fn entry(&mut self, name: &str) -> &mut Self {
+        self.entry = name.into();
+        self
+    }
+
+    /// 装载地址（缺省 [`LinkArch::base_address`]）
+    pub fn base_address(&mut self, addr: u64) -> &mut Self {
+        self.base = Some(addr);
+        self
+    }
+
+    /// 链接，写出可执行文件
+    pub fn link<W: Write + Seek>(&self, out: &mut W) -> Result<(), TargetError> {
+        let mut s = Session { arch: &*self.arch, files: Vec::new(), globals: HashMap::new(), refs: HashMap::new(), comdats: HashSet::new(), discarded: HashSet::new() };
+        s.resolve(&self.objects, &self.archives)?;
+        let image = s.layout(self.base.unwrap_or_else(|| self.arch.base_address()))?;
+        let entry = *image.symbols.get(&self.entry).ok_or_else(|| TargetError::new(format!("没有入口符号 `{}`", self.entry)))?;
+        s.write(&image, entry, out)
+    }
+}
+
+/// 一次链接的状态
+struct Session<'l> {
+    arch: &'l dyn LinkArch,
+    files: Vec<&'l ElfFile>,
+    globals: HashMap<String, Def>,
+    /// 被引用的全局名字 → 是否有强引用（以及第一个引用它的文件）
+    refs: HashMap<String, (bool, usize)>,
+    /// 已保留的 COMDAT 节组签名
+    comdats: HashSet<String>,
+    /// 丢弃的节（重复的 COMDAT 节组成员）
+    discarded: HashSet<(usize, usize)>,
+}
+
+/// 定好地址的映像
+struct Image {
+    outs: Vec<OutSec>,
+    /// （文件, 节）→（输出节, 偏移）
+    place: HashMap<(usize, usize), (usize, u64)>,
+    /// 全局符号的地址（含链接器提供的）
+    symbols: HashMap<String, u64>,
+    /// 全局符号所在的输出节（`None` 为绝对）、类型、大小
+    symbol_info: HashMap<String, (Option<usize>, u8, u64)>,
+    got: Option<(usize, HashMap<GotKey, usize>)>,
+    /// 段：（起始偏移, 起始地址, 文件内结束偏移, 内存结束地址）
+    segments: [Option<(u64, u64, u64, u64)>; 3],
+    headers: u64,
+}
+
+impl<'l> Session<'l> {
+    fn add(&mut self, f: &'l ElfFile) -> Result<(), TargetError> {
+        let fi = self.files.len();
+        self.files.push(f);
+        // 同签名的 COMDAT 节组只留第一个
+        for (sig, members) in &f.groups {
+            if !self.comdats.insert(sig.clone()) {
+                self.discarded.extend(members.iter().map(|&m| (fi, m)));
+            }
+        }
+        for (si, s) in f.symbols.iter().enumerate() {
+            if s.bind == STB_LOCAL || s.name.is_empty() {
+                continue;
+            }
+            // 定义在丢弃的节里：当作引用
+            if !s.defined() || self.discarded.contains(&(fi, s.shndx as usize)) {
+                let e = self.refs.entry(s.name.clone()).or_insert((false, fi));
+                e.0 |= s.bind == STB_GLOBAL;
+                continue;
+            }
+            if s.shndx == SHN_COMMON {
+                match self.globals.get(&s.name) {
+                    Some(Def::Sym { .. }) => {}
+                    Some(&Def::Common { size, align }) => {
+                        self.globals.insert(s.name.clone(), Def::Common { size: size.max(s.size), align: align.max(s.value) });
+                    }
+                    None => {
+                        self.globals.insert(s.name.clone(), Def::Common { size: s.size, align: s.value.max(1) });
+                    }
+                }
+                continue;
+            }
+            let weak = s.bind == STB_WEAK;
+            let new = Def::Sym { file: fi, sym: si, weak };
+            match self.globals.get(&s.name) {
+                None | Some(Def::Common { .. }) => {
+                    self.globals.insert(s.name.clone(), new);
+                }
+                Some(Def::Sym { weak: true, .. }) if !weak => {
+                    self.globals.insert(s.name.clone(), new);
+                }
+                Some(&Def::Sym { file, weak: false, .. }) if !weak => {
+                    return Err(TargetError::new(format!("符号 `{}` 重复定义：{} 与 {}", s.name, self.files[file].name, f.name)));
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    fn resolve(&mut self, objects: &'l [ElfFile], archives: &'l [Vec<ElfFile>]) -> Result<(), TargetError> {
+        for f in objects {
+            self.add(f)?;
+        }
+        let mut loaded: Vec<Vec<bool>> = archives.iter().map(|a| vec![false; a.len()]).collect();
+        loop {
+            let mut changed = false;
+            for (ai, members) in archives.iter().enumerate() {
+                for (mi, m) in members.iter().enumerate() {
+                    if loaded[ai][mi] {
+                        continue;
+                    }
+                    let wanted = m.symbols.iter().any(|s| {
+                        s.bind != STB_LOCAL
+                            && s.defined()
+                            && s.shndx != SHN_COMMON
+                            && self.refs.get(&s.name).is_some_and(|r| r.0)
+                            && !matches!(self.globals.get(&s.name), Some(Def::Sym { .. }))
+                    });
+                    if wanted {
+                        loaded[ai][mi] = true;
+                        changed = true;
+                        self.add(m)?;
+                    }
+                }
+            }
+            if !changed {
+                return Ok(());
+            }
+        }
+    }
+
+    fn layout(&self, base: u64) -> Result<Image, TargetError> {
+        let a = self.arch;
+        let word = if a.class64() { 8 } else { 4 };
+        let mut outs: Vec<OutSec> = Vec::new();
+        let mut by_name: HashMap<String, usize> = HashMap::new();
+        let mut place = HashMap::new();
+        let mut get_out = |outs: &mut Vec<OutSec>, name: &str, kind: u32, flags: u64| -> usize {
+            *by_name.entry(name.into()).or_insert_with(|| {
+                outs.push(OutSec::new(name, kind, flags));
+                outs.len() - 1
+            })
+        };
+        // 合并节
+        for (fi, f) in self.files.iter().enumerate() {
+            for (si, s) in f.sections.iter().enumerate() {
+                if s.flags & SHF_ALLOC == 0 || self.discarded.contains(&(fi, si)) {
+                    continue;
+                }
+                if s.flags & SHF_TLS != 0 {
+                    return Err(TargetError::new(format!("{}：线程局部存储节 {} 暂不支持", f.name, s.name)));
+                }
+                let o = get_out(&mut outs, out_name(&s.name), s.kind, s.flags);
+                let out = &mut outs[o];
+                if s.kind != SHT_NOBITS {
+                    out.nobits = false;
+                    out.kind = if out.kind == SHT_NOBITS { SHT_PROGBITS } else { out.kind };
+                }
+                let at = out.size.next_multiple_of(s.align);
+                out.size = at + s.size;
+                out.align = out.align.max(s.align);
+                place.insert((fi, si), (o, at));
+            }
+        }
+        // COMMON 进 .bss
+        let mut commons = HashMap::new();
+        let mut names: Vec<&String> = self.globals.keys().collect();
+        names.sort();
+        for name in names {
+            if let Def::Common { size, align } = self.globals[name] {
+                let o = get_out(&mut outs, ".bss", SHT_NOBITS, SHF_ALLOC | SHF_WRITE);
+                let out = &mut outs[o];
+                let at = out.size.next_multiple_of(align);
+                out.size = at + size;
+                out.align = out.align.max(align);
+                commons.insert(name.clone(), (o, at, size));
+            }
+        }
+        // GOT：槽 0 留空，其余每个用到 GOT 的符号一槽
+        let mut slots: HashMap<GotKey, usize> = HashMap::new();
+        for (&(fi, si), _) in place.iter().collect::<BTreeMap<_, _>>() {
+            for r in self.files[fi].relocs(si)? {
+                if a.uses_got(r.r_type) {
+                    let key = self.got_key(fi, &r);
+                    let n = slots.len() + 1;
+                    slots.entry(key).or_insert(n);
+                }
+            }
+        }
+        let got = if !slots.is_empty() || self.refs.contains_key("_GLOBAL_OFFSET_TABLE_") {
+            let o = get_out(&mut outs, ".got", SHT_PROGBITS, SHF_ALLOC | SHF_WRITE);
+            outs[o].size = (slots.len() as u64 + 1) * word;
+            outs[o].align = word;
+            Some((o, slots))
+        } else {
+            None
+        };
+        // 定地址
+        let mut order: Vec<usize> = (0..outs.len()).collect();
+        order.sort_by_key(|&i| (outs[i].seg, outs[i].rank(), i));
+        let present: [bool; 3] = core::array::from_fn(|seg| order.iter().any(|&i| outs[i].seg == seg));
+        let phnum = 1 + (0..3).filter(|&g| g == 0 || present[g]).count() as u64;
+        let headers = if a.class64() { 64 + phnum * 56 } else { 52 + phnum * 32 };
+        let page = a.page_size();
+        let (mut off, mut addr) = (headers, base + headers);
+        let mut segments = [None; 3];
+        for (seg, slot) in segments.iter_mut().enumerate() {
+            if seg != 0 && !present[seg] {
+                continue;
+            }
+            if seg != 0 {
+                addr = addr.next_multiple_of(page) + off % page;
+            }
+            let start = if seg == 0 { (0, base) } else { (off, addr) };
+            let in_seg: Vec<usize> = order.iter().copied().filter(|&i| outs[i].seg == seg).collect();
+            for i in in_seg {
+                let s = &mut outs[i];
+                if s.align > page {
+                    return Err(TargetError::new(format!("节 {} 要求按 {} 对齐，超过页大小", s.name, s.align)));
+                }
+                let pad = addr.next_multiple_of(s.align) - addr;
+                addr += pad;
+                if !s.nobits {
+                    off += pad;
+                }
+                s.addr = addr;
+                s.offset = off;
+                addr += s.size;
+                if !s.nobits {
+                    off += s.size;
+                }
+            }
+            *slot = Some((start.0, start.1, off, addr));
+        }
+        // 全局符号的地址
+        let mut symbols = HashMap::new();
+        let mut symbol_info = HashMap::new();
+        for (name, def) in &self.globals {
+            let (addr, info) = match *def {
+                Def::Sym { file, sym, .. } => {
+                    let s = &self.files[file].symbols[sym];
+                    if s.kind == STT_TLS {
+                        return Err(TargetError::new(format!("线程局部符号 `{name}` 暂不支持")));
+                    }
+                    if s.shndx == SHN_ABS {
+                        (s.value, (None, s.kind, s.size))
+                    } else {
+                        let &(o, at) = place.get(&(file, s.shndx as usize)).ok_or_else(|| TargetError::new(format!("符号 `{name}` 所在的节被丢弃")))?;
+                        (outs[o].addr + at + s.value, (Some(o), s.kind, s.size))
+                    }
+                }
+                Def::Common { .. } => {
+                    let (o, at, size) = commons[name];
+                    (outs[o].addr + at, (Some(o), 1, size))
+                }
+            };
+            symbols.insert(name.clone(), addr);
+            symbol_info.insert(name.clone(), info);
+        }
+        // 链接器提供的符号
+        let find = |n: &str| outs.iter().position(|s| s.name == n);
+        let bounds = |n: &str| find(n).map(|o| (outs[o].addr, outs[o].addr + outs[o].size));
+        let rw_start = segments[2].map_or(base + headers, |s| s.1);
+        let mut provide: Vec<(&str, u64)> = Vec::new();
+        for p in ["preinit_array", "init_array", "fini_array"] {
+            let (s, e) = bounds(&format!(".{p}")).unwrap_or((rw_start, rw_start));
+            provide.push((if p == "preinit_array" { "__preinit_array_start" } else if p == "init_array" { "__init_array_start" } else { "__fini_array_start" }, s));
+            provide.push((if p == "preinit_array" { "__preinit_array_end" } else if p == "init_array" { "__init_array_end" } else { "__fini_array_end" }, e));
+        }
+        if let Some((o, _)) = &got {
+            provide.push(("_GLOBAL_OFFSET_TABLE_", outs[*o].addr));
+        }
+        provide.push(("__global_pointer$", bounds(".sdata").map_or(rw_start, |b| b.0) + 0x800));
+        provide.push(("__ehdr_start", base));
+        provide.push(("__executable_start", base));
+        let text_end = segments[1].map_or(base + headers, |s| s.3);
+        let (data_end, end) = segments[2].map_or((rw_start, rw_start), |s| (s.1 + (s.2 - s.0), s.3));
+        for (n, v) in [("_etext", text_end), ("etext", text_end), ("_edata", data_end), ("edata", data_end), ("_end", end), ("end", end)] {
+            provide.push((n, v));
+        }
+        provide.push(("__bss_start", bounds(".bss").map_or(data_end, |b| b.0)));
+        for (n, v) in provide {
+            if self.refs.contains_key(n) && !symbols.contains_key(n) {
+                symbols.insert(n.into(), v);
+                symbol_info.insert(n.into(), (None, 0, 0));
+            }
+        }
+        // 仍未定义的强引用
+        let mut missing: Vec<(&String, usize)> = self.refs.iter().filter(|(n, r)| r.0 && !symbols.contains_key(*n)).map(|(n, r)| (n, r.1)).collect();
+        if !missing.is_empty() {
+            missing.sort();
+            let list: Vec<String> = missing.iter().take(10).map(|(n, f)| format!("`{n}`（{}）", self.files[*f].name)).collect();
+            return Err(TargetError::new(format!("未定义的符号：{}", list.join("、"))));
+        }
+        Ok(Image { outs, place, symbols, symbol_info, got, segments, headers })
+    }
+
+    fn got_key(&self, fi: usize, r: &Rel) -> GotKey {
+        let s = &self.files[fi].symbols[r.sym as usize];
+        if s.bind == STB_LOCAL { GotKey::Local(fi, r.sym) } else { GotKey::Global(s.name.clone()) }
+    }
+
+    /// 符号的地址，以及它是不是未定义的弱符号
+    fn symbol_value(&self, img: &Image, fi: usize, idx: u32) -> Result<(u64, bool), TargetError> {
+        let f = self.files[fi];
+        let s = f.symbols.get(idx as usize).ok_or_else(|| TargetError::new(format!("{}：重定位的符号下标越界", f.name)))?;
+        if s.bind == STB_LOCAL {
+            if !s.defined() {
+                return Ok((0, false));
+            }
+            if s.shndx == SHN_ABS {
+                return Ok((s.value, false));
+            }
+            let &(o, at) = img.place.get(&(fi, s.shndx as usize)).ok_or_else(|| {
+                let what = if s.kind == STT_SECTION { f.sections.get(s.shndx as usize).map_or("?", |x| x.name.as_str()) } else { s.name.as_str() };
+                TargetError::new(format!("{}：重定位引用了被丢弃的节里的 `{what}`", f.name))
+            })?;
+            return Ok((img.outs[o].addr + at + s.value, false));
+        }
+        match img.symbols.get(&s.name) {
+            Some(&v) => Ok((v, false)),
+            None if s.bind == STB_WEAK || !s.defined() => Ok((0, true)),
+            None => Err(TargetError::new(format!("未定义的符号 `{}`", s.name))),
+        }
+    }
+
+    /// 各输出节的内容（`.bss` 等为空），重定位已套用
+    fn contents(&self, img: &Image) -> Result<Vec<Vec<u8>>, TargetError> {
+        let a = self.arch;
+        let word = if a.class64() { 8 } else { 4 };
+        let mut bufs: Vec<Vec<u8>> = img
+            .outs
+            .iter()
+            .map(|s| if s.nobits { Vec::new() } else { vec![if s.seg == 1 { a.code_fill() } else { 0 }; s.size as usize] })
+            .collect();
+        let placed: BTreeMap<_, _> = img.place.iter().map(|(k, v)| (*k, *v)).collect();
+        for (&(fi, si), &(o, at)) in &placed {
+            let bytes = self.files[fi].bytes(si);
+            if !img.outs[o].nobits {
+                let at = at as usize;
+                if self.files[fi].sections[si].kind == SHT_NOBITS {
+                    bufs[o][at..at + self.files[fi].sections[si].size as usize].fill(0);
+                } else {
+                    bufs[o][at..at + bytes.len()].copy_from_slice(bytes);
+                }
+            }
+        }
+        // GOT 槽
+        let got_base = img.got.as_ref().map_or(0, |(o, _)| img.outs[*o].addr);
+        if let Some((o, slots)) = &img.got {
+            for (key, &n) in slots {
+                let v = match key {
+                    GotKey::Global(name) => img.symbols.get(name).copied().unwrap_or(0),
+                    GotKey::Local(fi, idx) => self.symbol_value(img, *fi, *idx)?.0,
+                };
+                bufs[*o][n * word..(n + 1) * word].copy_from_slice(&v.to_le_bytes()[..word]);
+            }
+        }
+        // 重定位
+        for (&(fi, si), &(o, at)) in &placed {
+            let f = self.files[fi];
+            let rels = f.relocs(si)?;
+            if rels.is_empty() {
+                continue;
+            }
+            let sec_addr = img.outs[o].addr + at;
+            let value = |r: &Rel| -> Result<RelocValue, TargetError> {
+                let (symbol, undefined_weak) = self.symbol_value(img, fi, r.sym)?;
+                let addend = r.addend.unwrap_or_else(|| a.implicit_addend(r.r_type, f.bytes(si), r.offset as usize));
+                let got_slot = if a.uses_got(r.r_type) {
+                    let (_, slots) = img.got.as_ref().expect("有 GOT 重定位就有 .got");
+                    got_base + slots[&self.got_key(fi, r)] as u64 * word as u64
+                } else {
+                    0
+                };
+                Ok(RelocValue { place: sec_addr + r.offset, symbol, addend, got_slot, got: got_base, undefined_weak, hi: 0 })
+            };
+            let mut his: HashMap<u64, i64> = HashMap::new();
+            for r in &rels {
+                let v = value(r)?;
+                if let Some(h) = a.hi_value(r.r_type, &v) {
+                    his.insert(v.place, h);
+                }
+            }
+            for r in &rels {
+                let mut v = value(r)?;
+                if a.is_lo_part(r.r_type) {
+                    v.hi = *his.get(&v.symbol).ok_or_else(|| TargetError::new(format!("{}：{} 偏移 {:#x} 的低位重定位找不到配对的高位部分", f.name, f.sections[si].name, r.offset)))?;
+                }
+                if img.outs[o].nobits {
+                    return Err(TargetError::new(format!("{}：重定位作用在不占文件字节的节 {} 上", f.name, f.sections[si].name)));
+                }
+                a.apply(r.r_type, &v, &mut bufs[o], (at + r.offset) as usize).map_err(|e| {
+                    let sym = f.symbols.get(r.sym as usize).map_or("", |s| s.name.as_str());
+                    TargetError::new(format!("{}：{} 偏移 {:#x}（符号 `{sym}`）：{e}", f.name, f.sections[si].name, r.offset))
+                })?;
+            }
+        }
+        Ok(bufs)
+    }
+
+    fn write<W: Write + Seek>(&self, img: &Image, entry: u64, out: &mut W) -> Result<(), TargetError> {
+        let a = self.arch;
+        let c64 = a.class64();
+        let w = if c64 { 8 } else { 4 };
+        let bufs = self.contents(img)?;
+        let mut order: Vec<usize> = (0..img.outs.len()).collect();
+        order.sort_by_key(|&i| (img.outs[i].addr, i));
+        let shndx_of: HashMap<usize, usize> = order.iter().enumerate().map(|(k, &i)| (i, k + 1)).collect();
+
+        // 节内容
+        let mut file = vec![0u8; img.headers as usize];
+        for &i in &order {
+            let s = &img.outs[i];
+            if s.nobits {
+                continue;
+            }
+            file.resize(s.offset as usize, 0);
+            file.extend_from_slice(&bufs[i]);
+        }
+
+        // .symtab / .strtab / .shstrtab
+        let mut strtab = vec![0u8];
+        let mut symtab = vec![0u8; if c64 { 24 } else { 16 }];
+        let mut names: Vec<&String> = img.symbols.keys().collect();
+        names.sort();
+        for n in names {
+            let (sec, kind, size) = img.symbol_info[n];
+            let name = strtab.len() as u64;
+            strtab.extend_from_slice(n.as_bytes());
+            strtab.push(0);
+            let shndx = sec.map_or(u64::from(SHN_ABS), |o| shndx_of[&o] as u64);
+            let info = u64::from(STB_GLOBAL << 4 | (kind & 0xF));
+            if c64 {
+                le(&mut symtab, name, 4);
+                le(&mut symtab, info, 1);
+                le(&mut symtab, 0, 1);
+                le(&mut symtab, shndx, 2);
+                le(&mut symtab, img.symbols[n], 8);
+                le(&mut symtab, size, 8);
+            } else {
+                le(&mut symtab, name, 4);
+                le(&mut symtab, img.symbols[n], 4);
+                le(&mut symtab, size, 4);
+                le(&mut symtab, info, 1);
+                le(&mut symtab, 0, 1);
+                le(&mut symtab, shndx, 2);
+            }
+        }
+        let mut shstr = vec![0u8];
+        let mut add_name = |s: &str| {
+            let at = shstr.len() as u64;
+            shstr.extend_from_slice(s.as_bytes());
+            shstr.push(0);
+            at
+        };
+        let mut shdrs = vec![Shdr::new(0, 0, 0, 0)];
+        for &i in &order {
+            let s = &img.outs[i];
+            let kind = if s.nobits { SHT_NOBITS } else { s.kind };
+            let flags = s.flags & (SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR);
+            shdrs.push(Shdr { flags, addr: s.addr, align: s.align, ..Shdr::new(add_name(&s.name), kind, s.offset, s.size) });
+        }
+        let symtab_idx = shdrs.len() as u32;
+        file.resize(file.len().next_multiple_of(w), 0);
+        let (offset, size) = (file.len() as u64, symtab.len() as u64);
+        shdrs.push(Shdr { link: symtab_idx + 1, info: 1, align: w as u64, entsize: if c64 { 24 } else { 16 }, ..Shdr::new(add_name(".symtab"), SHT_SYMTAB, offset, size) });
+        file.extend_from_slice(&symtab);
+        shdrs.push(Shdr::new(add_name(".strtab"), SHT_STRTAB, file.len() as u64, strtab.len() as u64));
+        file.extend_from_slice(&strtab);
+        let shstr_name = add_name(".shstrtab");
+        shdrs.push(Shdr::new(shstr_name, SHT_STRTAB, file.len() as u64, shstr.len() as u64));
+        file.extend_from_slice(&shstr);
+        file.resize(file.len().next_multiple_of(w), 0);
+        let shoff = file.len() as u64;
+        for h in &shdrs {
+            le(&mut file, h.name, 4);
+            le(&mut file, u64::from(h.kind), 4);
+            le(&mut file, h.flags, w);
+            le(&mut file, h.addr, w);
+            le(&mut file, h.offset, w);
+            le(&mut file, h.size, w);
+            le(&mut file, u64::from(h.link), 4);
+            le(&mut file, u64::from(h.info), 4);
+            le(&mut file, h.align, w);
+            le(&mut file, h.entsize, w);
+        }
+
+        // 文件头与程序头
+        let mut phdrs: Vec<(u32, u32, u64, u64, u64, u64, u64)> = Vec::new();
+        for (seg, s) in img.segments.iter().enumerate() {
+            if let Some((off, addr, end_off, end_addr)) = *s {
+                let flags = [4, 5, 6][seg];
+                phdrs.push((1, flags, off, addr, end_off - off, end_addr - addr, a.page_size()));
+            }
+        }
+        phdrs.push((0x6474_E551, 6, 0, 0, 0, 0, 16)); // PT_GNU_STACK：栈不可执行
+        let mut h = vec![0x7F, b'E', b'L', b'F', if c64 { 2 } else { 1 }, 1, 1, a.os_abi()];
+        h.resize(16, 0);
+        le(&mut h, 2, 2); // ET_EXEC
+        le(&mut h, u64::from(a.machine()), 2);
+        le(&mut h, 1, 4);
+        le(&mut h, entry, w);
+        le(&mut h, if c64 { 64 } else { 52 }, w);
+        le(&mut h, shoff, w);
+        le(&mut h, u64::from(a.flags()), 4);
+        le(&mut h, if c64 { 64 } else { 52 }, 2);
+        le(&mut h, if c64 { 56 } else { 32 }, 2);
+        le(&mut h, phdrs.len() as u64, 2);
+        le(&mut h, if c64 { 64 } else { 40 }, 2);
+        le(&mut h, shdrs.len() as u64, 2);
+        le(&mut h, shdrs.len() as u64 - 1, 2);
+        for p in &phdrs {
+            if c64 {
+                le(&mut h, u64::from(p.0), 4);
+                le(&mut h, u64::from(p.1), 4);
+                for v in [p.2, p.3, p.3, p.4, p.5, p.6] {
+                    le(&mut h, v, 8);
+                }
+            } else {
+                le(&mut h, u64::from(p.0), 4);
+                for v in [p.2, p.3, p.3, p.4, p.5] {
+                    le(&mut h, v, 4);
+                }
+                le(&mut h, u64::from(p.1), 4);
+                le(&mut h, p.6, 4);
+            }
+        }
+        debug_assert_eq!(h.len() as u64, img.headers);
+        file[..h.len()].copy_from_slice(&h);
+        out.write_all(&file)?;
+        Ok(())
+    }
+}

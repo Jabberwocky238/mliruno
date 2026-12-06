@@ -25,6 +25,8 @@ const X86_64_RELOCS: &[Row] = &[
     ("abs32", 10, 4, false),  // R_X86_64_32
     ("abs32s", 11, 4, false), // R_X86_64_32S
     ("rel8", 15, 1, true),    // R_X86_64_PC8
+    ("gotpcrel", 9, 4, true),       // R_X86_64_GOTPCREL
+    ("rex_gotpcrelx", 42, 4, true), // R_X86_64_REX_GOTPCRELX
 ];
 
 const I386_RELOCS: &[Row] = &[
