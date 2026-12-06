@@ -101,6 +101,11 @@ impl<'s> McCursor<'s> {
         Some(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
     }
 
+    /// 看一眼当前位置起的全部剩余字节（不前进；x86 这类变长指令用）
+    pub fn peek_bytes(&self) -> &'s [u8] {
+        &self.src[self.pos.min(self.src.len())..]
+    }
+
     /// 前进 `n` 字节
     pub fn advance(&mut self, n: usize) {
         self.pos += n;

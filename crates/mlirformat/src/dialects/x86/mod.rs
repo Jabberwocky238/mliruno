@@ -1,0 +1,396 @@
+//! x86 方言（x86-64，SPEC 6.9 x86 预定）：一个 op 一个文件，一种语义 + 一种操作数形式一个 op。
+//!
+//! - 汇编语法：Intel（`add rax, qword ptr [rcx + 8]`），打印与 llvm-mc `-output-asm-variant=1` 一致。
+//! - 寄存器放在值的类型上（[`Gpr`]：`!x86.r8` … `!x86.r64<n>`）；`al`/`ax`/`eax`/`rax` 同一单元，读的位宽由 op 决定，
+//!   op 的位宽取自结果寄存器的类型（没有结果寄存器时用属性 `size`）。写 8 / 16 位只改低位：op 把旧值读入合并。
+//! - 条件标志是值（[`Eflags`]）：算术 op 多一个 `!x86.eflags` 结果，`adc` / `sbb` / `jcc` 读它。
+//! - 同一运算的不同操作数形式（寄存器 / 立即数 / 内存）operand 个数或种类不同，分开（`add_rr`、`add_ri`、`add_rm`、`add_mr`、`add_mi`）；
+//!   只是编码不同（`83` 与 `81`、短形式、方向位、位移长度、多余的 SIB）合并，用属性记下，机器码逐字节读回。
+//! - 远近跳转是不同 op（`jmp_rel8` / `jmp_rel32`，`jcc_rel8` / `jcc_rel32`）；fixup 名字按 mlirtarget 预定（[`X86Fixups`]）。
+//! - 机器码读入：MATCH 按前缀组合（无 / 66 / REX / 66+REX）各列一条模式；读出后重新编码须逐字节一致，否则不认
+//!   （多余前缀、`ah` 一类寄存器都在这里挡下）。
+//! - 尚未做：`ah`/`ch`/`dh`/`bh`、移位、乘除、inc/dec/neg/not、movzx/movsx、setcc/cmovcc、SSE / AVX、立即数里的符号。
+
+mod adc_mi;
+mod adc_mr;
+mod adc_ri;
+mod adc_rm;
+mod adc_rr;
+mod add_mi;
+mod add_mr;
+mod add_ri;
+mod add_rm;
+mod add_rr;
+mod alu;
+mod and_mi;
+mod and_mr;
+mod and_ri;
+mod and_rm;
+mod and_rr;
+mod call;
+mod call_r;
+mod cmp_mi;
+mod cmp_mr;
+mod cmp_ri;
+mod cmp_rm;
+mod cmp_rr;
+mod common;
+mod ctrl;
+mod enc;
+mod fallthrough;
+mod fixups;
+mod hlt;
+mod int3;
+mod jcc_rel32;
+mod jcc_rel8;
+mod jmp_r;
+mod jmp_rel32;
+mod jmp_rel8;
+mod jump;
+mod lea;
+mod mem;
+mod misc;
+mod mov;
+mod mov_mi;
+mod mov_mr;
+mod mov_ri;
+mod mov_rm;
+mod mov_rr;
+mod nop;
+mod or_mi;
+mod or_mr;
+mod or_ri;
+mod or_rm;
+mod or_rr;
+mod pop;
+mod push;
+mod reg;
+mod ret;
+mod sbb_mi;
+mod sbb_mr;
+mod sbb_ri;
+mod sbb_rm;
+mod sbb_rr;
+mod stack;
+mod sub_mi;
+mod sub_mr;
+mod sub_ri;
+mod sub_rm;
+mod sub_rr;
+mod symbol;
+mod syscall;
+mod test_mi;
+mod test_mr;
+mod test_ri;
+mod test_rr;
+mod ud2;
+mod xor_mi;
+mod xor_mr;
+mod xor_ri;
+mod xor_rm;
+mod xor_rr;
+
+#[cfg(test)]
+mod test_dialect;
+#[cfg(test)]
+mod test_util;
+
+use crate::{Dialect, OpTable};
+
+pub use adc_mi::AdcMi;
+pub use adc_mr::AdcMr;
+pub use adc_ri::AdcRi;
+pub use adc_rm::AdcRm;
+pub use adc_rr::AdcRr;
+pub use add_mi::AddMi;
+pub use add_mr::AddMr;
+pub use add_ri::AddRi;
+pub use add_rm::AddRm;
+pub use add_rr::AddRr;
+pub use and_mi::AndMi;
+pub use and_mr::AndMr;
+pub use and_ri::AndRi;
+pub use and_rm::AndRm;
+pub use and_rr::AndRr;
+pub use call::Call;
+pub use call_r::CallR;
+pub use cmp_mi::CmpMi;
+pub use cmp_mr::CmpMr;
+pub use cmp_ri::CmpRi;
+pub use cmp_rm::CmpRm;
+pub use cmp_rr::CmpRr;
+pub use fallthrough::Fallthrough;
+pub use fixups::X86Fixups;
+pub use hlt::Hlt;
+pub use int3::Int3;
+pub use jcc_rel32::JccRel32;
+pub use jcc_rel8::JccRel8;
+pub use jmp_r::JmpR;
+pub use jmp_rel32::JmpRel32;
+pub use jmp_rel8::JmpRel8;
+pub use lea::Lea;
+pub use mem::{Disp, Mem};
+pub use mov_mi::MovMi;
+pub use mov_mr::MovMr;
+pub use mov_ri::MovRi;
+pub use mov_rm::MovRm;
+pub use mov_rr::MovRr;
+pub use nop::Nop;
+pub use or_mi::OrMi;
+pub use or_mr::OrMr;
+pub use or_ri::OrRi;
+pub use or_rm::OrRm;
+pub use or_rr::OrRr;
+pub use pop::Pop;
+pub use push::Push;
+pub use reg::{Eflags, Gpr, Size};
+pub use ret::Ret;
+pub use sbb_mi::SbbMi;
+pub use sbb_mr::SbbMr;
+pub use sbb_ri::SbbRi;
+pub use sbb_rm::SbbRm;
+pub use sbb_rr::SbbRr;
+pub use sub_mi::SubMi;
+pub use sub_mr::SubMr;
+pub use sub_ri::SubRi;
+pub use sub_rm::SubRm;
+pub use sub_rr::SubRr;
+pub use symbol::{PcRel, Symbol};
+pub use syscall::Syscall;
+pub use test_mi::TestMi;
+pub use test_mr::TestMr;
+pub use test_ri::TestRi;
+pub use test_rr::TestRr;
+pub use ud2::Ud2;
+pub use xor_mi::XorMi;
+pub use xor_mr::XorMr;
+pub use xor_ri::XorRi;
+pub use xor_rm::XorRm;
+pub use xor_rr::XorRr;
+
+/// x86 方言：注册了本方言全部 op 的注册表。
+#[derive(Debug)]
+pub struct X86 {
+    ops: OpTable,
+}
+
+impl Dialect for X86 {
+    const NAMESPACE: &str = "x86";
+
+    fn ops(&self) -> &OpTable {
+        &self.ops
+    }
+
+    fn ops_mut(&mut self) -> &mut OpTable {
+        &mut self.ops
+    }
+
+    fn fixups(&self) -> Option<alloc::boxed::Box<dyn crate::Fixups>> {
+        Some(alloc::boxed::Box::new(X86Fixups))
+    }
+}
+
+impl Default for X86 {
+    fn default() -> Self {
+        let mut d = Self { ops: OpTable::new() };
+        d.register_op::<AddRr>();
+        d.register_asm::<AddRr>();
+        d.register_mc::<AddRr>();
+        d.register_op::<AddRi>();
+        d.register_asm::<AddRi>();
+        d.register_mc::<AddRi>();
+        d.register_op::<AddRm>();
+        d.register_asm::<AddRm>();
+        d.register_mc::<AddRm>();
+        d.register_op::<AddMr>();
+        d.register_asm::<AddMr>();
+        d.register_mc::<AddMr>();
+        d.register_op::<AddMi>();
+        d.register_asm::<AddMi>();
+        d.register_mc::<AddMi>();
+        d.register_op::<OrRr>();
+        d.register_asm::<OrRr>();
+        d.register_mc::<OrRr>();
+        d.register_op::<OrRi>();
+        d.register_asm::<OrRi>();
+        d.register_mc::<OrRi>();
+        d.register_op::<OrRm>();
+        d.register_asm::<OrRm>();
+        d.register_mc::<OrRm>();
+        d.register_op::<OrMr>();
+        d.register_asm::<OrMr>();
+        d.register_mc::<OrMr>();
+        d.register_op::<OrMi>();
+        d.register_asm::<OrMi>();
+        d.register_mc::<OrMi>();
+        d.register_op::<AdcRr>();
+        d.register_asm::<AdcRr>();
+        d.register_mc::<AdcRr>();
+        d.register_op::<AdcRi>();
+        d.register_asm::<AdcRi>();
+        d.register_mc::<AdcRi>();
+        d.register_op::<AdcRm>();
+        d.register_asm::<AdcRm>();
+        d.register_mc::<AdcRm>();
+        d.register_op::<AdcMr>();
+        d.register_asm::<AdcMr>();
+        d.register_mc::<AdcMr>();
+        d.register_op::<AdcMi>();
+        d.register_asm::<AdcMi>();
+        d.register_mc::<AdcMi>();
+        d.register_op::<SbbRr>();
+        d.register_asm::<SbbRr>();
+        d.register_mc::<SbbRr>();
+        d.register_op::<SbbRi>();
+        d.register_asm::<SbbRi>();
+        d.register_mc::<SbbRi>();
+        d.register_op::<SbbRm>();
+        d.register_asm::<SbbRm>();
+        d.register_mc::<SbbRm>();
+        d.register_op::<SbbMr>();
+        d.register_asm::<SbbMr>();
+        d.register_mc::<SbbMr>();
+        d.register_op::<SbbMi>();
+        d.register_asm::<SbbMi>();
+        d.register_mc::<SbbMi>();
+        d.register_op::<AndRr>();
+        d.register_asm::<AndRr>();
+        d.register_mc::<AndRr>();
+        d.register_op::<AndRi>();
+        d.register_asm::<AndRi>();
+        d.register_mc::<AndRi>();
+        d.register_op::<AndRm>();
+        d.register_asm::<AndRm>();
+        d.register_mc::<AndRm>();
+        d.register_op::<AndMr>();
+        d.register_asm::<AndMr>();
+        d.register_mc::<AndMr>();
+        d.register_op::<AndMi>();
+        d.register_asm::<AndMi>();
+        d.register_mc::<AndMi>();
+        d.register_op::<SubRr>();
+        d.register_asm::<SubRr>();
+        d.register_mc::<SubRr>();
+        d.register_op::<SubRi>();
+        d.register_asm::<SubRi>();
+        d.register_mc::<SubRi>();
+        d.register_op::<SubRm>();
+        d.register_asm::<SubRm>();
+        d.register_mc::<SubRm>();
+        d.register_op::<SubMr>();
+        d.register_asm::<SubMr>();
+        d.register_mc::<SubMr>();
+        d.register_op::<SubMi>();
+        d.register_asm::<SubMi>();
+        d.register_mc::<SubMi>();
+        d.register_op::<XorRr>();
+        d.register_asm::<XorRr>();
+        d.register_mc::<XorRr>();
+        d.register_op::<XorRi>();
+        d.register_asm::<XorRi>();
+        d.register_mc::<XorRi>();
+        d.register_op::<XorRm>();
+        d.register_asm::<XorRm>();
+        d.register_mc::<XorRm>();
+        d.register_op::<XorMr>();
+        d.register_asm::<XorMr>();
+        d.register_mc::<XorMr>();
+        d.register_op::<XorMi>();
+        d.register_asm::<XorMi>();
+        d.register_mc::<XorMi>();
+        d.register_op::<CmpRr>();
+        d.register_asm::<CmpRr>();
+        d.register_mc::<CmpRr>();
+        d.register_op::<CmpRi>();
+        d.register_asm::<CmpRi>();
+        d.register_mc::<CmpRi>();
+        d.register_op::<CmpRm>();
+        d.register_asm::<CmpRm>();
+        d.register_mc::<CmpRm>();
+        d.register_op::<CmpMr>();
+        d.register_asm::<CmpMr>();
+        d.register_mc::<CmpMr>();
+        d.register_op::<CmpMi>();
+        d.register_asm::<CmpMi>();
+        d.register_mc::<CmpMi>();
+        d.register_op::<TestRr>();
+        d.register_asm::<TestRr>();
+        d.register_mc::<TestRr>();
+        d.register_op::<TestRi>();
+        d.register_asm::<TestRi>();
+        d.register_mc::<TestRi>();
+        d.register_op::<TestMr>();
+        d.register_asm::<TestMr>();
+        d.register_mc::<TestMr>();
+        d.register_op::<TestMi>();
+        d.register_asm::<TestMi>();
+        d.register_mc::<TestMi>();
+        d.register_op::<MovRr>();
+        d.register_asm::<MovRr>();
+        d.register_mc::<MovRr>();
+        d.register_op::<MovRi>();
+        d.register_asm::<MovRi>();
+        d.register_mc::<MovRi>();
+        d.register_op::<MovRm>();
+        d.register_asm::<MovRm>();
+        d.register_mc::<MovRm>();
+        d.register_op::<MovMr>();
+        d.register_asm::<MovMr>();
+        d.register_mc::<MovMr>();
+        d.register_op::<MovMi>();
+        d.register_asm::<MovMi>();
+        d.register_mc::<MovMi>();
+        d.register_op::<Lea>();
+        d.register_asm::<Lea>();
+        d.register_mc::<Lea>();
+        d.register_op::<Fallthrough>();
+        d.register_asm::<Fallthrough>();
+        d.register_mc::<Fallthrough>();
+        d.register_op::<JmpRel8>();
+        d.register_asm::<JmpRel8>();
+        d.register_mc::<JmpRel8>();
+        d.register_op::<JccRel8>();
+        d.register_asm::<JccRel8>();
+        d.register_mc::<JccRel8>();
+        d.register_op::<JmpRel32>();
+        d.register_asm::<JmpRel32>();
+        d.register_mc::<JmpRel32>();
+        d.register_op::<JccRel32>();
+        d.register_asm::<JccRel32>();
+        d.register_mc::<JccRel32>();
+        d.register_op::<Call>();
+        d.register_asm::<Call>();
+        d.register_mc::<Call>();
+        d.register_op::<CallR>();
+        d.register_asm::<CallR>();
+        d.register_mc::<CallR>();
+        d.register_op::<JmpR>();
+        d.register_asm::<JmpR>();
+        d.register_mc::<JmpR>();
+        d.register_op::<Ret>();
+        d.register_asm::<Ret>();
+        d.register_mc::<Ret>();
+        d.register_op::<Push>();
+        d.register_asm::<Push>();
+        d.register_mc::<Push>();
+        d.register_op::<Pop>();
+        d.register_asm::<Pop>();
+        d.register_mc::<Pop>();
+        d.register_op::<Nop>();
+        d.register_asm::<Nop>();
+        d.register_mc::<Nop>();
+        d.register_op::<Int3>();
+        d.register_asm::<Int3>();
+        d.register_mc::<Int3>();
+        d.register_op::<Ud2>();
+        d.register_asm::<Ud2>();
+        d.register_mc::<Ud2>();
+        d.register_op::<Hlt>();
+        d.register_asm::<Hlt>();
+        d.register_mc::<Hlt>();
+        d.register_op::<Syscall>();
+        d.register_asm::<Syscall>();
+        d.register_mc::<Syscall>();
+        d
+    }
+}

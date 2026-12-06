@@ -1,0 +1,238 @@
+//! x86 方言整体（mod.rs）的单元测试。参考编码来自 llvm-mc -triple=x86_64（Intel 语法）。
+
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use mlircontext::{Context, FunctionType, IntoStatic, Op, RegionId, Type};
+
+use super::*;
+use crate::dialects::func::{FuncDialect, FuncOp};
+use crate::{At, Dialects, SsaCfg, Target, parse, parse_asm, parse_mc, print, print_asm, print_mc};
+
+/// x86 方言（加上装函数体用的 func 方言）
+fn dialects() -> Dialects {
+    let mut d = Dialects::new();
+    d.add(X86::default());
+    let mut f = FuncDialect::default();
+    f.register_op::<FuncOp>();
+    d.add(f);
+    d
+}
+
+/// 整段编码的字节（不许剩 fixup）
+fn mc_bytes(ds: &Dialects, ctx: &Context, ssa: &SsaCfg<'_>, r: RegionId) -> Vec<u8> {
+    let out = print_mc(ds, ctx, ssa, r).unwrap();
+    assert!(out.fixups().is_empty(), "{:?}", out.fixups());
+    out.into_parts().0
+}
+
+/// 用 `fill` 填一个 `func.func @f` 的函数体：先在草稿里填一遍，得到入口块的 live-in 类型作为函数签名
+fn in_func(ssa: &mut SsaCfg<'static>, fill: impl Fn(&mut SsaCfg<'static>, RegionId)) -> RegionId {
+    let mut draft = SsaCfg::new();
+    let dr = draft.create_region();
+    fill(&mut draft, dr);
+    let inputs = draft.args(draft.blocks(dr)[0]).iter().map(|&v| draft.value_type(v).clone().into_static()).collect();
+    let func = FuncOp {
+        sym_name: "f".into(),
+        function_type: Type::Function(alloc::boxed::Box::new(FunctionType { inputs, results: Vec::new() })),
+        ..FuncOp::default()
+    };
+    let top = ssa.top();
+    let op = ssa.create("func.func", func.state());
+    ssa.insert(op, At::End(top));
+    let r = ssa.region(op, 0);
+    fill(ssa, r);
+    r
+}
+
+/// IR 文字里第一个 func.func 的函数体
+fn func_body(ssa: &SsaCfg<'_>) -> RegionId {
+    ssa.region(ssa.first_op(ssa.top()).unwrap(), 0)
+}
+
+#[test]
+fn registered() {
+    let ds = dialects();
+    let (ri, mi) = (ds.kind_of("x86.add_ri").unwrap(), ds.kind_of("x86.add_mi").unwrap());
+    assert!(ds.by_mnemonic("x86", "add").contains(&ri));
+    // `48 83 C0 01`：83 /0 的 r/m 是寄存器还是内存要看 ModRM，两个都是候选
+    let word = u64::from_le_bytes([0x48, 0x83, 0xC0, 0x01, 0, 0, 0, 0]);
+    let cands: Vec<_> = ds.by_word("x86", word).collect();
+    assert!(cands.contains(&ri) && cands.contains(&mi), "{cands:?}");
+}
+
+/// 汇编 → SsaCfg → 机器码（与 llvm-mc 逐字节一致）/ 汇编 / IR 文字 → 读回
+#[test]
+fn round_trip() {
+    let src = "add rax, rcx\nsub ecx, edx\nand dx, si\nxor sil, dil\ncmp r8, r9\ntest r10d, r11d\nadd rax, 1\nadc rcx, 1000\n\
+               sub eax, 100000\nor byte ptr [rdi + 4*rsi + 8], 1\nadd rdx, qword ptr [rsp + 16]\nmov qword ptr [rbp - 8], rdx\n\
+               mov rax, rbx\nmov r12d, 5\nmovabs rcx, 81985529216486895\nmov eax, dword ptr [rip + 16]\nlea rsi, [rdi + 2*rcx]\n\
+               push rbx\npop r15\nnop\nint3\nud2\nhlt\nsyscall\ncall rax\nret\n";
+    let expect: Vec<u8> = [
+        &[0x48, 0x01, 0xC8][..],
+        &[0x29, 0xD1],
+        &[0x66, 0x21, 0xF2],
+        &[0x40, 0x30, 0xFE],
+        &[0x4D, 0x39, 0xC8],
+        &[0x45, 0x85, 0xDA],
+        &[0x48, 0x83, 0xC0, 0x01],
+        &[0x48, 0x81, 0xD1, 0xE8, 0x03, 0x00, 0x00],
+        &[0x2D, 0xA0, 0x86, 0x01, 0x00],
+        &[0x80, 0x4C, 0xB7, 0x08, 0x01],
+        &[0x48, 0x03, 0x54, 0x24, 0x10],
+        &[0x48, 0x89, 0x55, 0xF8],
+        &[0x48, 0x89, 0xD8],
+        &[0x41, 0xBC, 0x05, 0x00, 0x00, 0x00],
+        &[0x48, 0xB9, 0xEF, 0xCD, 0xAB, 0x89, 0x67, 0x45, 0x23, 0x01],
+        &[0x8B, 0x05, 0x10, 0x00, 0x00, 0x00],
+        &[0x48, 0x8D, 0x34, 0x4F],
+        &[0x53],
+        &[0x41, 0x5F],
+        &[0x90],
+        &[0xCC],
+        &[0x0F, 0x0B],
+        &[0xF4],
+        &[0x0F, 0x05],
+        &[0xFF, 0xD0],
+        &[0xC3],
+    ]
+    .concat();
+    let ctx = Context::new();
+    let ds = dialects();
+    let mut ssa = SsaCfg::new();
+    let r = in_func(&mut ssa, |s, r| {
+        parse_asm(&ds, "x86", &ctx, s, r, src).unwrap();
+    });
+    let entry = ssa.blocks(r)[0];
+    let ops: Vec<_> = ssa.block_ops(entry).collect();
+    // 数据流：sub ecx 读的 ecx 是 add 之前的入口值，adc 读的条件标志是 add rax, 1 的
+    assert_eq!(ssa.get::<AdcRi>(ops[7]).unwrap().flags, ssa.result(ops[6], 1));
+    assert_eq!(mc_bytes(&ds, &ctx, &ssa, r), expect);
+    assert_eq!(print_asm(&ds, &ctx, &ssa, r).unwrap(), src);
+
+    let ir = print(&ds, &ctx, &ssa, false);
+    assert!(ir.contains("x86.add_ri %") && ir.contains("!x86.eflags"), "{ir}");
+    let back = parse(&ds, &ctx, &ir).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    assert_eq!(print(&ds, &ctx, &back, false), ir);
+    let br = func_body(&back);
+    assert_eq!(mc_bytes(&ds, &ctx, &back, br), expect);
+    assert_eq!(print_asm(&ds, &ctx, &back, br).unwrap(), src);
+
+    // 机器码读回：同样的汇编与字节
+    let mut m = SsaCfg::new();
+    let mr = in_func(&mut m, |s, r| {
+        parse_mc(&ds, "x86", &ctx, s, r, &expect).unwrap();
+    });
+    assert_eq!(print_asm(&ds, &ctx, &m, mr).unwrap(), src);
+    assert_eq!(mc_bytes(&ds, &ctx, &m, mr), expect);
+}
+
+#[test]
+fn branches() {
+    let src = "\ttest eax, eax\n\tje short .Ldone\n.Lloop:\n\tsub eax, 1\n\tadd ecx, 2\n\tcmp ecx, edx\n\tjl short .Lloop\n\tjne .Lloop\n\
+               .Ldone:\n\tjae short .Lend\n\tmov eax, ecx\n\tcall foo\n\tcall rdx\n\tjmp .Lend\n.Lend:\n\tret\n";
+    let expect: Vec<u8> = [
+        &[0x85, 0xC0][..],
+        &[0x74, 0x10],
+        &[0x83, 0xE8, 0x01],
+        &[0x83, 0xC1, 0x02],
+        &[0x39, 0xD1],
+        &[0x7C, 0xF6],
+        &[0x0F, 0x85, 0xF0, 0xFF, 0xFF, 0xFF],
+        &[0x73, 0x0E],
+        &[0x89, 0xC8],
+        &[0xE8, 0x00, 0x00, 0x00, 0x00],
+        &[0xFF, 0xD2],
+        &[0xE9, 0x00, 0x00, 0x00, 0x00],
+        &[0xC3],
+    ]
+    .concat();
+    let ctx = Context::new();
+    let ds = dialects();
+    let mut ssa = SsaCfg::new();
+    let r = in_func(&mut ssa, |s, r| {
+        parse_asm(&ds, "x86", &ctx, s, r, src).unwrap();
+    });
+    // 入口、.Lloop、jne、.Ldone、mov…jmp、.Lend 共 6 块
+    let blocks = ssa.blocks(r).to_vec();
+    assert_eq!(blocks.len(), 6);
+    let je = ssa.get::<JccRel8>(ssa.last_op(blocks[0]).unwrap()).unwrap();
+    assert_eq!((je.cond, je.dest, je.fall), (4, blocks[3], blocks[1]));
+
+    let (bytes, fixups) = print_mc(&ds, &ctx, &ssa, r).unwrap().into_parts();
+    assert_eq!(bytes, expect);
+    assert_eq!(fixups.len(), 1);
+    assert_eq!((fixups[0].insn, fixups[0].len, fixups[0].at, &fixups[0].target), (24, 5, 1, &Target::Symbol("foo".into())));
+    assert_eq!(crate::Fixups::name(&X86Fixups, fixups[0].kind), Some("plt32"));
+
+    let asm = print_asm(&ds, &ctx, &ssa, r).unwrap();
+    assert_eq!(
+        asm,
+        "test eax, eax\nje short .LBB3\n.LBB1:\nsub eax, 1\nadd ecx, 2\ncmp ecx, edx\njl short .LBB1\n.LBB2:\njne .LBB1\n\
+         .LBB3:\njae short .LBB5\n.LBB4:\nmov eax, ecx\ncall foo\ncall rdx\njmp .LBB5\n.LBB5:\nret\n"
+    );
+
+    let ir = print(&ds, &ctx, &ssa, false);
+    let back = parse(&ds, &ctx, &ir).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    assert_eq!(print(&ds, &ctx, &back, false), ir);
+    assert_eq!(print_mc(&ds, &ctx, &back, func_body(&back)).unwrap().into_parts().0, expect);
+
+    // 机器码读回：call foo 只剩位移 0
+    let mut m = SsaCfg::new();
+    let mr = m.create_region();
+    parse_mc(&ds, "x86", &ctx, &mut m, mr, &expect).unwrap();
+    assert_eq!(m.blocks(mr).len(), 6);
+    assert_eq!(print_asm(&ds, &ctx, &m, mr).unwrap(), asm.replace("call foo", "call 0"));
+    assert_eq!(mc_bytes(&ds, &ctx, &m, mr), expect);
+}
+
+#[test]
+fn branch_errors() {
+    let ctx = Context::new();
+    let ds = dialects();
+    // rel8 越界：只有 -128..=127
+    let mut src = String::from("je short .Lfar\n");
+    for _ in 0..200 {
+        src.push_str("nop\n");
+    }
+    src.push_str(".Lfar:\nret\n");
+    let mut ssa = SsaCfg::new();
+    let r = ssa.create_region();
+    parse_asm(&ds, "x86", &ctx, &mut ssa, r, &src).unwrap();
+    assert!(print_mc(&ds, &ctx, &ssa, r).is_err());
+}
+
+#[test]
+fn symbols() {
+    let src = "call foo\nmov eax, dword ptr [rip + bar]\nlea rdi, [rip + bar+8]\nmov dword ptr [rcx + baz], edx\nadd qword ptr [rip + bar], 1\n";
+    let expect: Vec<u8> = [
+        &[0xE8, 0, 0, 0, 0][..],
+        &[0x8B, 0x05, 0, 0, 0, 0],
+        &[0x48, 0x8D, 0x3D, 0, 0, 0, 0],
+        &[0x89, 0x91, 0, 0, 0, 0],
+        &[0x48, 0x83, 0x05, 0, 0, 0, 0, 0x01],
+    ]
+    .concat();
+    // （指令开头，字段在指令内的位置，种类，符号，加数）
+    let want = [(0, 1, "plt32", "foo", 0), (5, 2, "rel32", "bar", 0), (11, 3, "rel32", "bar", 8), (18, 2, "abs32s", "baz", 0), (24, 3, "rel32", "bar", 0)];
+    let ctx = Context::new();
+    let ds = dialects();
+    let mut ssa = SsaCfg::new();
+    let r = in_func(&mut ssa, |s, r| {
+        parse_asm(&ds, "x86", &ctx, s, r, src).unwrap();
+    });
+    let (bytes, fixups) = print_mc(&ds, &ctx, &ssa, r).unwrap().into_parts();
+    assert_eq!(bytes, expect);
+    assert_eq!(fixups.len(), want.len());
+    for (f, &(insn, at, kind, sym, addend)) in fixups.iter().zip(&want) {
+        assert_eq!((f.insn, f.at, f.addend), (insn, at, addend), "{f:?}");
+        assert_eq!(crate::Fixups::name(&X86Fixups, f.kind), Some(kind), "{f:?}");
+        assert_eq!(f.target, Target::Symbol(sym.into()));
+    }
+    assert_eq!(print_asm(&ds, &ctx, &ssa, r).unwrap(), src);
+
+    let ir = print(&ds, &ctx, &ssa, false);
+    let back = parse(&ds, &ctx, &ir).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    assert_eq!(print(&ds, &ctx, &back, false), ir);
+    assert_eq!(print_asm(&ds, &ctx, &back, func_body(&back)).unwrap(), src);
+}

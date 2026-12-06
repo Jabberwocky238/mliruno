@@ -17,6 +17,7 @@ pub mod linalg;
 pub mod math;
 pub mod memref;
 pub mod riscv;
+pub mod x86;
 pub mod tensor;
 pub mod ub;
 pub mod vector;
