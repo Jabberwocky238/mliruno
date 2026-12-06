@@ -13,19 +13,22 @@ mod scf;
 mod scf_forall;
 mod scf_parallel;
 mod tensor;
+mod tensor_pad;
+mod tensor_reshape;
 #[cfg(test)]
 mod test_arith;
 #[cfg(test)]
 mod test_cf;
 #[cfg(test)]
 mod test_scf;
+#[cfg(test)]
+mod test_tensor;
 
 use alloc::boxed::Box;
-use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, BlockId, Context, Op, OpId, OperationState, RegionId, Type, ValueId};
+use mlircontext::{Attribute, BlockId, Context, IdMap, Op, OpId, OperationState, RegionId, Type, ValueId};
 use mlirformat::{At, Dialects, Mapping, SsaCfg};
 
 use crate::Behaviors;
@@ -337,7 +340,7 @@ impl<R: for<'a> Rule<'a>> RuleHandler for Typed<R> {
 /// 改写规则表：完整根 op 名 → 规则（按优先级从大到小）。由用到它的 pass 保存
 #[derive(Default)]
 pub struct RuleTable {
-    rules: BTreeMap<String, Vec<Box<dyn RuleHandler>>>,
+    rules: IdMap<String, Vec<Box<dyn RuleHandler>>>,
 }
 
 impl RuleTable {
@@ -355,6 +358,8 @@ impl RuleTable {
         scf_forall::register(&mut t);
         scf_parallel::register(&mut t);
         tensor::register(&mut t);
+        tensor_reshape::register(&mut t);
+        tensor_pad::register(&mut t);
         t
     }
 

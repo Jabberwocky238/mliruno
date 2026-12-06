@@ -113,7 +113,7 @@ fn int_constant(rw: &mut Rewriter<'_, '_>, v: ApInt, ty: &Type<'static>, before:
 }
 
 /// 溢出标志属性 `overflow<..>`（空为 `none`）
-fn overflow(flags: &[&str]) -> Option<Attribute<'static>> {
+pub(super) fn overflow(flags: &[&str]) -> Option<Attribute<'static>> {
     let body = if flags.is_empty() { String::from("<none>") } else { alloc::format!("<{}>", flags.join(", ")) };
     Some(Attribute::Extended {
         ext: Box::new(Extended {

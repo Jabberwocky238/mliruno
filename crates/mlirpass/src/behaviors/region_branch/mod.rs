@@ -13,13 +13,12 @@ mod scf;
 pub(crate) use self::scf::{Bound, trip_count};
 
 use alloc::boxed::Box;
-use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::marker::PhantomData;
 use core::ops::Range;
 
-use mlircontext::{Attribute, Op, OpId, ValueId};
+use mlircontext::{Attribute, IdMap, Op, OpId, ValueId};
 use mlirformat::SsaCfg;
 
 /// 区域间控制流的起点
@@ -149,8 +148,8 @@ pub(crate) type Operand = (OpId, usize);
 /// "region 分支"的注册表：完整 op 名 → 实现（op 与终结符各一张）。由用到它的 pass 保存
 #[derive(Default)]
 pub struct RegionBranchTable {
-    ops: BTreeMap<String, Box<dyn OpHandler>>,
-    terminators: BTreeMap<String, Box<dyn TerminatorHandler>>,
+    ops: IdMap<String, Box<dyn OpHandler>>,
+    terminators: IdMap<String, Box<dyn TerminatorHandler>>,
 }
 
 fn name_of<'a, T: Op<'a>>() -> String {

@@ -15,12 +15,11 @@ mod test_arith;
 pub(in crate::behaviors) use arith::{float_to_int, has_flags, int_to_float};
 
 use alloc::boxed::Box;
-use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::marker::PhantomData;
 
-use mlircontext::{Attribute, Context, Op, OpId, OperationState, Traits, Type, ValueId};
+use mlircontext::{Attribute, Context, IdMap, Op, OpId, OperationState, Traits, Type, ValueId};
 use mlirformat::SsaCfg;
 
 /// 一个结果折叠成什么
@@ -104,8 +103,8 @@ fn full_name<T: for<'a> Op<'a>>() -> String {
 /// "折叠"的注册表：完整 op 名 → 折叠实现；方言名 → 物化常量的实现。由用到它的 pass 保存
 #[derive(Default)]
 pub struct FoldTable {
-    folds: BTreeMap<String, Box<dyn FoldHandler>>,
-    constants: BTreeMap<String, Box<dyn MaterializeHandler>>,
+    folds: IdMap<String, Box<dyn FoldHandler>>,
+    constants: IdMap<String, Box<dyn MaterializeHandler>>,
 }
 
 impl FoldTable {
