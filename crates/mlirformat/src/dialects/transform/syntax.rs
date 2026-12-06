@@ -220,8 +220,8 @@ pub(super) fn show_semi(arg: &Type<'_>, results: &[Type<'_>]) -> String {
 
 /// ` : (a, ..) -> r`：全部 operand 与结果的类型（`functional-type(operands, results)`；单个非函数结果不加括号）
 pub(super) fn show_fn(ssa: &SsaCfg<'_>, s: &OperationState<'_>) -> String {
-    let ins = types_of(ssa, &s.operands.concat());
-    let outs: Vec<Type<'_>> = s.results.concat();
+    let ins = types_of(ssa, &s.operands.to_vec());
+    let outs: Vec<Type<'_>> = s.results.to_vec();
     let outs = match &outs[..] {
         [t] if !matches!(t, Type::Function(_)) => format!("{t}"),
         ts => format!("({})", mlircontext::Type::join(ts)),
@@ -231,7 +231,7 @@ pub(super) fn show_fn(ssa: &SsaCfg<'_>, s: &OperationState<'_>) -> String {
 
 /// ` : t, u`：全部 operand 的类型（`type(operands)`）
 pub(super) fn show_operand_types(ssa: &SsaCfg<'_>, s: &OperationState<'_>) -> String {
-    format!(" : {}", mlircontext::Type::join(&types_of(ssa, &s.operands.concat())))
+    format!(" : {}", mlircontext::Type::join(&types_of(ssa, &s.operands.to_vec())))
 }
 
 // ---- `$target attr-dict : custom<SemiFunctionType>(..)` ----
@@ -254,8 +254,8 @@ where
 
 /// 写 ` %target {attrs} : semi`；`defaults` 同 [`dict`]
 pub(super) fn print_semi_op(p: &Printer<'_>, ssa: &SsaCfg<'_>, s: &OperationState<'_>, defaults: &[(&str, &str)]) -> String {
-    let target = s.operands.concat()[0];
-    let results: Vec<Type<'_>> = s.results.concat();
+    let target = s.operands.to_vec()[0];
+    let results: Vec<Type<'_>> = s.results.to_vec();
     format!(" {}{} : {}", p.value(target), dict(p, s, &[], defaults, false), show_semi(ssa.value_type(target), &results))
 }
 

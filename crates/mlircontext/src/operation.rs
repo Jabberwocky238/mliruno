@@ -1,5 +1,4 @@
 use alloc::boxed::Box;
-use alloc::vec;
 use alloc::vec::Vec;
 
 use smallvec::SmallVec;
@@ -330,14 +329,25 @@ impl<'a> Operation<'a> {
     }
 }
 
-/// What an op is made with besides its struct (MLIR's `OperationState`): a group of each of its
-/// operands, result types, successors and regions (how many), its discardable attributes and its
-/// location
+/// What an op is made with besides its struct (MLIR's `OperationState`): its operands, result types,
+/// successors (each laid end to end, with the size of each group) and regions (how many in each
+/// group), its discardable attributes and its location
+///
+/// 扁平存放（同 [`Operation`]）：建 op 时直接搬进去，不为每组另分配。
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct OperationState<'a> {
-    pub operands: Vec<Vec<ValueId>>,
-    pub results: Vec<Vec<Type<'a>>>,
-    pub successors: Vec<Vec<BlockId>>,
+    /// 全部 operand，各组首尾相接
+    pub operands: Ids<ValueId>,
+    /// 各组 operand 的个数
+    pub operand_groups: SmallVec<[u32; 4]>,
+    /// 全部结果类型，各组首尾相接
+    pub results: SmallVec<[Type<'a>; 1]>,
+    /// 各组结果的个数
+    pub result_groups: SmallVec<[u32; 2]>,
+    /// 全部后继，各组首尾相接
+    pub successors: Ids<BlockId>,
+    /// 各组后继的个数
+    pub successor_groups: SmallVec<[u32; 2]>,
     pub regions: Vec<u32>,
     /// properties（通用格式里的 `<{...}>`）
     pub props: Option<Attribute<'a>>,
@@ -351,40 +361,61 @@ impl<'a> OperationState<'a> {
     /// A group of one operand
     #[inline]
     pub fn operand(mut self, v: ValueId) -> Self {
-        self.operands.push(vec![v]);
+        self.operands.push(v);
+        self.operand_groups.push(1);
         self
     }
 
     /// A group of operands (an optional or variadic one)
     #[inline]
     pub fn operands(mut self, vs: impl IntoIterator<Item = ValueId>) -> Self {
-        self.operands.push(vs.into_iter().collect());
+        let n = self.operands.len();
+        self.operands.extend(vs);
+        self.operand_groups.push((self.operands.len() - n) as u32);
         self
     }
 
     /// A group of one result
     #[inline]
     pub fn result(mut self, t: Type<'a>) -> Self {
-        self.results.push(vec![t]);
+        self.results.push(t);
+        self.result_groups.push(1);
         self
     }
 
     #[inline]
     pub fn results(mut self, ts: impl IntoIterator<Item = Type<'a>>) -> Self {
-        self.results.push(ts.into_iter().collect());
+        let n = self.results.len();
+        self.results.extend(ts);
+        self.result_groups.push((self.results.len() - n) as u32);
         self
     }
 
     #[inline]
     pub fn successor(mut self, b: BlockId) -> Self {
-        self.successors.push(vec![b]);
+        self.successors.push(b);
+        self.successor_groups.push(1);
         self
     }
 
     #[inline]
     pub fn successors(mut self, bs: impl IntoIterator<Item = BlockId>) -> Self {
-        self.successors.push(bs.into_iter().collect());
+        let n = self.successors.len();
+        self.successors.extend(bs);
+        self.successor_groups.push((self.successors.len() - n) as u32);
         self
+    }
+
+    /// 第 `i` 组 operand
+    pub fn operand_group(&self, i: usize) -> &[ValueId] {
+        let start: u32 = self.operand_groups[..i].iter().sum();
+        &self.operands[start as usize..(start + self.operand_groups[i]) as usize]
+    }
+
+    /// 第 `i` 组结果类型
+    pub fn result_group(&self, i: usize) -> &[Type<'a>] {
+        let start: u32 = self.result_groups[..i].iter().sum();
+        &self.results[start as usize..(start + self.result_groups[i]) as usize]
     }
 
     /// A group of one region, empty

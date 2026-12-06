@@ -811,7 +811,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
         for (v, t) in operands.iter().zip(&ty.inputs) {
             self.typed(ssa, *v, t.clone());
         }
-        let state = OperationState { operands: vec![operands], results: vec![ty.results], successors: vec![successors], regions: vec![regions.len() as u32], props, attrs, loc, kind: Some(kind) };
+        let state = OperationState { props, attrs, loc, kind: Some(kind), ..OperationState::default() }.operands(operands).results(ty.results).successors(successors).regions(regions.len() as u32);
         let id = self.build(ssa, Str::from(name), state, regions);
         if !entry.accepts(ssa.op(id)) {
             return self.err(format!("`{name}`: not a valid `{name}`"));

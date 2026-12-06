@@ -41,7 +41,7 @@ impl IRPrint for MultiTileSizesOp {
     fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
         let s = self.state();
         let d = syntax::dict(p, &s, &[], &[("divisor", "1 : i64")], false);
-        let r = s.results.concat();
+        let r = s.results.to_vec();
         format!(" {}{d} : ({}) -> {}", p.value(self.target), ssa.value_type(self.target), r[0])
     }
 

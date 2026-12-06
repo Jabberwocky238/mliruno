@@ -85,7 +85,7 @@ fn is_default_nan(a: &NamedAttr<'_>) -> bool {
 
 /// 写；`nan` 时省掉 `nan_mode = PROPAGATE`
 pub(super) fn print(p: &Printer<'_>, ssa: &SsaCfg<'_>, s: &OperationState<'_>, nan: bool) -> String {
-    let operands: Vec<ValueId> = s.operands.concat();
+    let operands: Vec<ValueId> = s.operands.to_vec();
     let mut attrs: Vec<NamedAttr<'_>> = match &s.props {
         Some(Attribute::Dict(d)) => d.to_vec(),
         _ => Vec::new(),
@@ -101,7 +101,7 @@ pub(super) fn print(p: &Printer<'_>, ssa: &SsaCfg<'_>, s: &OperationState<'_>, n
         out.push_str(&format!(" {{{}}}", parts.join(", ")));
     }
     let ins: Vec<Type<'_>> = operands.iter().map(|v| ssa.value_type(*v).clone()).collect();
-    let results: Vec<Type<'_>> = s.results.concat();
+    let results: Vec<Type<'_>> = s.results.to_vec();
     out.push_str(&format!(" : ({}) -> ", mlircontext::Type::join(&ins)));
     match &results[..] {
         [t] if !matches!(t, Type::Function(_)) => out.push_str(&format!("{t}")),

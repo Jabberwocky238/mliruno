@@ -109,7 +109,7 @@ impl Flow {
         if !self.ends_with_terminator(ssa, dialects) {
             let name = alloc::format!("{ns}.fallthrough");
             let kind = dialects.kind_of(&name).ok_or_else(|| alloc::format!("方言 {ns} 没有 `{name}`，块不能落空"))?;
-            let state = OperationState { operands: alloc::vec![Vec::new()], successors: alloc::vec![alloc::vec![b]], kind: Some(kind), ..OperationState::default() };
+            let state = OperationState { kind: Some(kind), ..OperationState::default() }.operands([]).successor(b);
             let op = ssa.create(name, state);
             ssa.insert(op, At::End(self.block));
         }

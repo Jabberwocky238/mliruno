@@ -648,14 +648,19 @@ fn op_impl(s: &Schema, args: &Args, dialect: &str, short: &str) -> TokenStream {
     let push = |kind: &str, f: &Field| -> TokenStream {
         let id = &f.ident;
         let field = format_ident!("{}", kind);
+        let groups = format_ident!("{}_groups", kind.trim_end_matches('s'));
         match (kind, f.arity) {
             ("regions", Arity::One) => quote!(s.regions.push(1);),
             ("regions", Arity::Optional) => quote!(s.regions.push(self.#id.is_some() as u32);),
             ("regions", Arity::Variadic) => quote!(s.regions.push(self.#id.len() as u32);),
-            ("results", Arity::One) if f.reg => quote!(s.results.push(::std::vec![::mlirformat::Reg::to_type(self.#id)]);),
-            (_, Arity::One) => quote!(s.#field.push(::std::vec![::core::clone::Clone::clone(&self.#id)]);),
-            (_, Arity::Optional) => quote!(s.#field.push(self.#id.iter().cloned().collect());),
-            (_, Arity::Variadic) => quote!(s.#field.push(self.#id.iter().cloned().collect());),
+            // 扁平存放：值接在 `s.<部分>` 后面，组的个数记进 `s.<部分>_groups`（见 OperationState）
+            ("results", Arity::One) if f.reg => quote!(s.results.push(::mlirformat::Reg::to_type(self.#id)); s.result_groups.push(1);),
+            (_, Arity::One) => quote!(s.#field.push(::core::clone::Clone::clone(&self.#id)); s.#groups.push(1);),
+            (_, Arity::Optional | Arity::Variadic) => quote! {
+                let n = s.#field.len();
+                s.#field.extend(self.#id.iter().cloned());
+                s.#groups.push((s.#field.len() - n) as u32);
+            },
         }
     };
     let operands: Vec<TokenStream> = s.fields.iter().filter(|f| matches!(f.role, Role::Operand { .. })).map(|f| push("operands", f)).collect();
@@ -680,6 +685,8 @@ fn op_impl(s: &Schema, args: &Args, dialect: &str, short: &str) -> TokenStream {
         quote!(props.push(::mlircontext::NamedAttr::of(#name, ::mlircontext::Attribute::dense_i32::<usize>(&[#(#sizes),*])));)
     };
     let op_segs = segs(&|r| matches!(r, Role::Operand { .. }), "operandSegmentSizes");
+    // 属性字典按字段数预分配（加上可能的两个分段属性），省掉逐项 push 的扩容
+    let n_props = s.props().count();
     let res_segs = segs(&|r| matches!(r, Role::Result { .. }), "resultSegmentSizes");
     let props: Vec<TokenStream> = s
         .props()
@@ -706,7 +713,7 @@ fn op_impl(s: &Schema, args: &Args, dialect: &str, short: &str) -> TokenStream {
                 #(#results)*
                 #(#successors)*
                 #(#regions)*
-                let mut props: ::std::vec::Vec<::mlircontext::NamedAttr<'a>> = ::std::vec::Vec::new();
+                let mut props: ::std::vec::Vec<::mlircontext::NamedAttr<'a>> = ::std::vec::Vec::with_capacity(#n_props + 2);
                 #(#props)*
                 #op_segs
                 #res_segs

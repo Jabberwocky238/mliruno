@@ -17,7 +17,6 @@ use core::ops::Range;
 use core::sync::atomic::{AtomicU32, Ordering};
 
 use mlircontext::{Attribute, BlockId, Id, IdSet, Ids, NamedAttr, Op, OpId, Operation, OperationState, Part, RegionId, Str, Type, ValueId};
-use smallvec::SmallVec;
 
 // ---- storage by segment ----
 
@@ -363,22 +362,18 @@ impl<'a> SsaCfg<'a> {
     pub fn create(&mut self, name: impl Into<Str<'a>>, new: OperationState<'a>) -> OpId {
         let id = OpId::at(self.seg, self.ops.next(self.seg));
         let mut op = Operation::new(name);
-        op.set_group_sizes(Part::Operands, new.operands.iter().map(|g| g.len() as u32));
-        op.set_group_sizes(Part::Results, new.results.iter().map(|g| g.len() as u32));
-        op.set_group_sizes(Part::Successors, new.successors.iter().map(|g| g.len() as u32));
+        op.set_group_sizes(Part::Operands, new.operand_groups.iter().copied());
+        op.set_group_sizes(Part::Results, new.result_groups.iter().copied());
+        op.set_group_sizes(Part::Successors, new.successor_groups.iter().copied());
         op.set_group_sizes(Part::Regions, new.regions.iter().copied());
-        // 按确切个数分配（从 flatten 收集会先按 4 个的容量分配）
-        let mut types: SmallVec<[Type<'a>; 1]> = SmallVec::with_capacity(new.results.iter().map(Vec::len).sum());
-        for g in new.results {
-            types.extend(g);
-        }
+        let types = new.results;
         let results: Ids<ValueId> = types.iter().enumerate().map(|(i, ty)| self.new_value(ty.clone(), Def::Result(id, i as u32), None)).collect();
         *op.result_types_mut() = types;
-        let operands: Ids<ValueId> = new.operands.into_iter().flatten().collect();
+        let operands = new.operands;
         for (i, v) in operands.iter().enumerate() {
             self.value_mut(*v).uses.push(Use { op: id, index: i as u32 });
         }
-        let successors: Ids<BlockId> = new.successors.into_iter().flatten().collect();
+        let successors = new.successors;
         for (i, b) in successors.iter().enumerate() {
             self.block_mut(*b).preds.push(Use { op: id, index: i as u32 });
         }
@@ -1018,7 +1013,7 @@ impl<'a> SsaCfg<'a> {
             if !is_named::<T>(o.name()) {
                 return mismatch("another op: rewrite it instead");
             }
-            if !same_sizes(o.group_sizes(Part::Results), st.results.iter().map(Vec::len)) {
+            if o.group_sizes(Part::Results) != st.result_groups.as_slice() {
                 return mismatch("its results are grouped otherwise: rewrite it instead");
             }
             if o.group_sizes(Part::Regions) != st.regions.as_slice() {
@@ -1027,7 +1022,7 @@ impl<'a> SsaCfg<'a> {
         }
         // operands and their uses
         self.drop_uses_of_operands(op);
-        let operands: Ids<ValueId> = st.operands.iter().flatten().copied().collect();
+        let operands: Ids<ValueId> = st.operands;
         for (i, v) in operands.iter().enumerate() {
             self.value_mut(*v).uses.push(Use { op, index: i as u32 });
         }
@@ -1040,17 +1035,17 @@ impl<'a> SsaCfg<'a> {
                 p.remove(at);
             }
         }
-        let successors: Ids<BlockId> = st.successors.iter().flatten().copied().collect();
+        let successors: Ids<BlockId> = st.successors;
         for (i, b) in successors.iter().enumerate() {
             self.block_mut(*b).preds.push(Use { op, index: i as u32 });
         }
         let n = &mut self.node_mut(op).op;
         *n.operands_mut() = operands;
-        n.set_group_sizes(Part::Operands, st.operands.iter().map(|g| g.len() as u32));
+        n.set_group_sizes(Part::Operands, st.operand_groups.iter().copied());
         if !successors.is_empty() || !n.successors().is_empty() {
             *n.successors_mut() = successors;
         }
-        n.set_group_sizes(Part::Successors, st.successors.iter().map(|g| g.len() as u32));
+        n.set_group_sizes(Part::Successors, st.successor_groups.iter().copied());
         let mut props = st.props;
         if let Some(Attribute::Dict(d)) = &mut props {
             d.shrink_to_fit();
@@ -1062,7 +1057,7 @@ impl<'a> SsaCfg<'a> {
         }
         // result types, in place
         let results: Vec<ValueId> = self.node(op).op.results().to_vec();
-        for (v, ty) in results.into_iter().zip(st.results.into_iter().flatten()) {
+        for (v, ty) in results.into_iter().zip(st.results) {
             self.set_value_type(v, ty);
         }
         Ok(())
@@ -1085,7 +1080,7 @@ impl<'a> SsaCfg<'a> {
             if o.group_sizes(Part::Regions) != st.regions.as_slice() {
                 return mismatch("its regions are grouped otherwise");
             }
-            if o.results().len() != st.results.iter().map(Vec::len).sum::<usize>() {
+            if o.results().len() != st.results.len() {
                 return mismatch("it has another number of results");
             }
             let kind = kind.or_else(|| if is_named::<T>(o.name()) { o.kind() } else { None });
@@ -1449,24 +1444,12 @@ impl<'a> SsaCfg<'a> {
         let n = self.node(op);
         let o = &n.op;
         let mut new = OperationState { props: o.props().cloned(), attrs: o.attrs().to_vec(), loc: o.loc().cloned(), kind: o.kind(), ..OperationState::default() };
-        let mut at = 0;
-        for &size in o.group_sizes(Part::Operands) {
-            let size = size as usize;
-            new.operands.push(o.operands()[at..at + size].iter().map(|v| map.value(*v)).collect());
-            at += size;
-        }
-        at = 0;
-        for &size in o.group_sizes(Part::Results) {
-            let size = size as usize;
-            new.results.push(o.results()[at..at + size].iter().map(|v| self.value_type(*v).clone()).collect());
-            at += size;
-        }
-        at = 0;
-        for &size in o.group_sizes(Part::Successors) {
-            let size = size as usize;
-            new.successors.push(o.successors()[at..at + size].iter().map(|b| map.block(*b)).collect());
-            at += size;
-        }
+        new.operands = o.operands().iter().map(|v| map.value(*v)).collect();
+        new.operand_groups = o.group_sizes(Part::Operands).iter().copied().collect();
+        new.results = o.results().iter().map(|v| self.value_type(*v).clone()).collect();
+        new.result_groups = o.group_sizes(Part::Results).iter().copied().collect();
+        new.successors = o.successors().iter().map(|b| map.block(*b)).collect();
+        new.successor_groups = o.group_sizes(Part::Successors).iter().copied().collect();
         new.regions = o.group_sizes(Part::Regions).to_vec();
         let (name, old_results, old_regions) = (o.name().clone(), o.results().to_vec(), o.regions().to_vec());
         let made = self.create(name, new);
@@ -1752,11 +1735,6 @@ impl Iterator for Preorder<'_, '_> {
 /// `name` is `T`'s full name, `dialect.name`
 fn is_named<'a, T: Op<'a>>(name: &str) -> bool {
     name.len() == T::DIALECT.len() + 1 + T::NAME.len() && name.starts_with(T::DIALECT) && name.ends_with(T::NAME) && name.as_bytes()[T::DIALECT.len()] == b'.'
-}
-
-/// The group sizes `have` are `want`
-fn same_sizes(have: &[u32], want: impl ExactSizeIterator<Item = usize>) -> bool {
-    have.len() == want.len() && have.iter().zip(want).all(|(&h, w)| h as usize == w)
 }
 
 #[cfg(test)]
