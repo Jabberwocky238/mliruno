@@ -241,7 +241,11 @@ impl<const N: u32> PropValue for UImm<N> {
 impl AsmCursor<'_> {
     /// 读一个整数（十进制或 `0x`，可带 `-`），不含前面的 `#`
     pub fn int(&mut self) -> Result<i128, ParseError> {
+        // 同 llvm-mc，可带正号：`+4`
         let neg = self.eat("-");
+        if !neg {
+            self.eat("+");
+        }
         let w = self.word()?;
         let v = match w.strip_prefix("0x").or_else(|| w.strip_prefix("0X")) {
             Some(h) => i128::from_str_radix(h, 16),

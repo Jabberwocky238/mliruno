@@ -89,7 +89,11 @@ pub(super) fn gpr_result(types: &[Type<'_>]) -> Result<Gpr, ()> {
 
 /// 汇编里的整数（riscv 不带 `#`）：十进制或 `0x` 十六进制，可带负号
 pub(super) fn asm_int(p: &mut AsmCursor<'_>) -> Result<i64, ParseError> {
+    // 同 llvm-mc，可带正号：`+4`
     let neg = p.eat("-");
+    if !neg {
+        p.eat("+");
+    }
     let w = p.word()?;
     let v = match w.strip_prefix("0x").or_else(|| w.strip_prefix("0X")) {
         Some(h) => i64::from_str_radix(h, 16),

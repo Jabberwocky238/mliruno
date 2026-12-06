@@ -223,7 +223,7 @@ impl Form {
     fn at_offset(p: &mut AsmCursor<'_>) -> bool {
         p.ws();
         let save = p.pos();
-        let yes = p.eat("-") || p.eat("%") || p.word().is_ok_and(|w| w.starts_with(|c: char| c.is_ascii_digit()));
+        let yes = p.eat("-") || p.eat("+") || p.eat("%") || p.word().is_ok_and(|w| w.starts_with(|c: char| c.is_ascii_digit()));
         p.reset(save);
         yes
     }

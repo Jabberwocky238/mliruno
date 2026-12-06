@@ -323,7 +323,7 @@ impl PcRel {
     pub(super) fn asm_parse(p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
         p.ws();
         let save = p.pos();
-        if p.eat("-") || p.word().is_ok_and(|w| w.starts_with(|c: char| c.is_ascii_digit())) {
+        if p.eat("-") || p.eat("+") || p.word().is_ok_and(|w| w.starts_with(|c: char| c.is_ascii_digit())) {
             p.reset(save);
             Ok(Self::Offset(asm_int(p)?))
         } else {

@@ -487,6 +487,21 @@ fn implicit_operands() {
     assert!(ds.parse(&ctx, &bad, &moremath::ThreadSingle).is_err());
 }
 
+/// 立即数可带正号（同 llvm-mc）：`+4(x3)`、`+0x3`
+#[test]
+fn plus_sign() {
+    let src = "lwu x2, +4(x3)\naddi a0, a1, +5\nslli a0, a1, +3\nlui a0, +1\nsrli a0, a1, +0x3\n";
+    let expect: &[u8] = &[0x03, 0xE1, 0x41, 0x00, 0x13, 0x85, 0x55, 0x00, 0x13, 0x95, 0x35, 0x00, 0x37, 0x15, 0x00, 0x00, 0x13, 0xD5, 0x35, 0x00];
+    let ctx = Context::new();
+    let ds = dialects();
+    let mut ssa = SsaCfg::new();
+    let r = in_func(&mut ssa, |s, r| {
+        ds.parse_asm("riscv", &ctx, s, r, src).unwrap();
+    });
+    assert_eq!(mc_bytes(&ds, &ctx, &ssa, r), expect);
+    assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), "lwu sp, 4(gp)\naddi a0, a1, 5\nslli a0, a1, 3\nlui a0, 1\nsrli a0, a1, 3\n");
+}
+
 /// Zicsr：整段汇编（含别名）经方言往返，编码逐字节同 llvm-mc（-triple=riscv64 -mattr=+f -show-encoding）
 #[test]
 fn zicsr() {
