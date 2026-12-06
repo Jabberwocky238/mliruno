@@ -2,7 +2,7 @@ use alloc::vec::Vec;
 
 use smallvec::SmallVec;
 
-use crate::{BlockId, NamedAttr, RegionId, Str, ValueId};
+use crate::{Attribute, BlockId, NamedAttr, RegionId, Str, ValueId};
 
 /// 几个 id，内联存放。
 pub type Ids<T> = SmallVec<[T; 2]>;
@@ -42,6 +42,9 @@ pub struct Operation<'a> {
     regions: Ids<RegionId>,
     /// 各分组的大小：operands、results、successors、regions 四类各一列
     sizes: [SmallVec<[u32; 2]>; 4],
+    /// properties（通用格式里的 `<{...}>`）
+    props: Option<Attribute<'a>>,
+    /// 可丢弃属性（通用格式里的 `{...}`）
     attrs: Vec<NamedAttr<'a>>,
     loc: Option<Str<'a>>,
 }
@@ -75,6 +78,19 @@ impl<'a> Operation<'a> {
 
     pub fn regions(&self) -> &[RegionId] {
         &self.regions
+    }
+
+    /// properties（通用格式里的 `<{...}>`）
+    pub fn props(&self) -> Option<&Attribute<'a>> {
+        self.props.as_ref()
+    }
+
+    /// properties 中名为 `name` 的一项（properties 是字典时）
+    pub fn prop(&self, name: &str) -> Option<&NamedAttr<'a>> {
+        match &self.props {
+            Some(Attribute::Dict(d)) => d.iter().find(|a| *a.name == *name),
+            _ => None,
+        }
     }
 
     pub fn attrs(&self) -> &[NamedAttr<'a>] {
@@ -137,6 +153,10 @@ impl<'a> Operation<'a> {
 
     pub fn group_sizes_mut(&mut self, part: Part) -> &mut SmallVec<[u32; 2]> {
         &mut self.sizes[part.slot()]
+    }
+
+    pub fn props_mut(&mut self) -> &mut Option<Attribute<'a>> {
+        &mut self.props
     }
 
     pub fn attrs_mut(&mut self) -> &mut Vec<NamedAttr<'a>> {

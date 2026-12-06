@@ -193,6 +193,8 @@ pub struct OperationState<'a> {
     pub results: Vec<Vec<Type<'a>>>,
     pub successors: Vec<Vec<BlockId>>,
     pub regions: Vec<u32>,
+    /// properties（通用格式里的 `<{...}>`）
+    pub props: Option<mlircontext::Attribute<'a>>,
     pub attrs: Vec<NamedAttr<'a>>,
     pub loc: Option<Str<'a>>,
 }
@@ -334,6 +336,8 @@ pub struct SSACFG<'a> {
     /// The ops lent out ([`lend`](Self::lend)), and where they were
     lent: Vec<(OpId, Links)>,
     resources: Vec<Resource<'a>>,
+    /// 文本里定义的别名（`#map = ...`、`!t = ...`），按出现顺序：名字（带 `#` / `!`）与原文
+    aliases: Vec<(Str<'a>, Str<'a>)>,
 }
 
 impl fmt::Debug for SSACFG<'_> {
@@ -356,7 +360,7 @@ impl<'a> SSACFG<'a> {
 
     fn in_segment(segs: Arc<AtomicU32>) -> Self {
         let seg = segs.fetch_add(1, Ordering::Relaxed);
-        let mut s = SSACFG { ops: Slab::default(), values: Slab::default(), blocks: Slab::default(), regions: Slab::default(), seg, segs, top: BlockId::at(seg, 0), lent: Vec::new(), resources: Vec::new() };
+        let mut s = SSACFG { ops: Slab::default(), values: Slab::default(), blocks: Slab::default(), regions: Slab::default(), seg, segs, top: BlockId::at(seg, 0), lent: Vec::new(), resources: Vec::new(), aliases: Vec::new() };
         s.top = s.new_block(None);
         s
     }
@@ -403,6 +407,7 @@ impl<'a> SSACFG<'a> {
         *op.results_mut() = results;
         *op.successors_mut() = successors;
         *op.regions_mut() = regions;
+        *op.props_mut() = new.props;
         *op.attrs_mut() = new.attrs;
         op.set_loc(new.loc);
         self.ops.put(id, OpNode { op, links: Links::default() });
@@ -1185,7 +1190,7 @@ impl<'a> SSACFG<'a> {
     fn clone_tree(&mut self, op: OpId, map: &mut Mapping) -> OpId {
         let n = self.node(op);
         let o = &n.op;
-        let mut new = OperationState { attrs: o.attrs().to_vec(), loc: o.loc().cloned(), ..OperationState::default() };
+        let mut new = OperationState { props: o.props().cloned(), attrs: o.attrs().to_vec(), loc: o.loc().cloned(), ..OperationState::default() };
         let mut at = 0;
         for &size in o.group_sizes(Part::Operands) {
             let size = size as usize;
@@ -1363,6 +1368,17 @@ impl<'a> SSACFG<'a> {
         for r in rs {
             self.set_resource(r);
         }
+    }
+
+    // ---- aliases ----
+
+    /// 文本里定义的别名，按出现顺序：名字（带 `#` / `!`）与原文
+    pub fn aliases(&self) -> &[(Str<'a>, Str<'a>)] {
+        &self.aliases
+    }
+
+    pub fn add_alias(&mut self, name: Str<'a>, value: Str<'a>) {
+        self.aliases.push((name, value));
     }
 
     // ---- the whole ----
