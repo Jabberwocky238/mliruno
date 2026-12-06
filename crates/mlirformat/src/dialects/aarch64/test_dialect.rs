@@ -63,7 +63,7 @@ fn registered() {
         assert!(movs.contains(&ds.kind_of(n).unwrap()), "{n}");
     }
     assert_eq!(ds.by_word("aarch64", 0x9100_4020).collect::<alloc::vec::Vec<_>>(), [k]);
-    assert_eq!(ds.by_word("aarch64", 0x1E22_2820).count(), 0); // fadd 还没有
+    assert_eq!(ds.by_word("aarch64", 0x4EA2_8420).count(), 0); // 向量 add 还没有
 }
 
 /// 玩法演示：汇编 → SsaCfg（IR）→ 机器码 / 汇编 / IR 文字；机器码 → SsaCfg。
@@ -172,7 +172,7 @@ fn unknown_instructions() {
     let mut ssa = SsaCfg::new();
     let r = ssa.create_region();
     assert!(parse_asm(&ds, "aarch64", &ctx, &mut ssa, r, "frob x0").is_err());
-    assert!(parse_mc(&ds, "aarch64", &ctx, &mut ssa, r, &0x1E22_2820u32.to_le_bytes()).is_err()); // fadd 还没有
+    assert!(parse_mc(&ds, "aarch64", &ctx, &mut ssa, r, &0x4EA2_8420u32.to_le_bytes()).is_err()); // 向量 add 还没有
 }
 
 /// 每个 op 各一条：汇编 → 包进 `func.func`（读到的未定义寄存器成为函数参数）→ IR 文字 → 读回 → 机器码、IR 都不变
@@ -382,5 +382,40 @@ fn literal_symbols() {
     let got: Vec<_> = fixups.iter().map(|f| (Aarch64Fixups::name(f.kind).unwrap(), f.target.clone(), f.addend)).collect();
     let sym = |s: &str| Target::Symbol(s.into());
     assert_eq!(got, [("ld_lo19", sym("foo"), 0), ("ld_lo19", sym("bar"), 8), ("ld_lo19", sym("foo"), 0), ("ld_lo19", sym("foo"), 0)]);
+    assert_eq!(print_asm(&ds, &ctx, &ssa, r).unwrap(), src);
+}
+
+/// 标量浮点：fcmp 写 NZCV、fcsel 读 NZCV，fcvt 跨宽度，同一个 v 寄存器先按 d 写再按 s 读（宽度由读它的 op 决定）。
+/// 汇编 → IR 文字 → 读回 → 机器码、汇编不变；机器码读回后打印的汇编也不变
+#[test]
+fn fp_round_trip() {
+    use crate::parse;
+
+    let src = "fadd d0, d1, d2\nfmul d3, d0, d1\nfmadd d4, d3, d0, d2\nfcmp d4, d3\nfcsel d5, d4, d3, gt\n\
+               fcmpe d5, #0.0\nfcsel d6, d5, d4, mi\nfcvt s7, d6\nfsqrt s8, s7\nfcvt h9, s8\nfabs h10, h9\n\
+               fcvt d11, h10\nfneg d12, d11\nfrintm d13, d12\nfmov d14, d13\nfnmsub d15, d14, d13, d12\nfdiv s16, s15, s14\n";
+    let ctx = Context::new();
+    let ds = dialects();
+    let mut ssa = SsaCfg::new();
+    let r = in_func(&mut ssa, |s, r| {
+        parse_asm(&ds, "aarch64", &ctx, s, r, src).unwrap();
+    });
+    // 入口 live-in：d1、d2，以及 fdiv 按 s 读的 v15、v14（由 fnmsub、fmov 按 d 写，块内已定义，不算）
+    assert_eq!(ssa.args(ssa.blocks(r)[0]).len(), 2);
+    let asm = print_asm(&ds, &ctx, &ssa, r).unwrap();
+    assert_eq!(asm, src);
+    let mc = mc_bytes(&ds, &ctx, &ssa, r);
+
+    let ir = print(&ds, &ctx, &ssa, false);
+    assert!(ir.contains("aarch64.fcsel") && ir.contains("!aarch64.nzcv"), "{ir}");
+    let back = parse(&ds, &ctx, &ir).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    assert_eq!(print(&ds, &ctx, &back, false), ir);
+    let br = func_body(&back);
+    assert_eq!(mc_bytes(&ds, &ctx, &back, br), mc);
+    assert_eq!(print_asm(&ds, &ctx, &back, br).unwrap(), src);
+
+    let mut ssa = SsaCfg::new();
+    let r = ssa.create_region();
+    parse_mc(&ds, "aarch64", &ctx, &mut ssa, r, &mc).unwrap();
     assert_eq!(print_asm(&ds, &ctx, &ssa, r).unwrap(), src);
 }

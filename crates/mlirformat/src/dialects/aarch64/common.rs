@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{Attribute, NamedAttr, Operation, Str, Type, ValueId};
 
-use super::reg::{Gpr, R31};
+use super::reg::{FpSize, Fpr, Gpr, R31};
 use crate::{AsmCursor, Cursor, ParseError, PrintError, Printer, SsaCfg};
 
 /// 整数属性 `name`
@@ -66,6 +66,37 @@ pub(super) fn gpr_read(ssa: &SsaCfg<'_>, v: ValueId, wide: bool, op: &str) -> Re
 pub(super) fn asm_gpr(p: &mut AsmCursor<'_>, r31: R31) -> Result<Gpr, ParseError> {
     let w = p.word()?;
     Gpr::from_asm(w, r31).map_or_else(|| p.err(format!("寄存器 `{w}` 无效")), Ok)
+}
+
+/// 值 `v` 的浮点 / SIMD 寄存器，按 `size` 读（编号取自值的类型，宽度由 op 决定）
+pub(super) fn fpr_read(ssa: &SsaCfg<'_>, v: ValueId, size: FpSize, op: &str) -> Result<Fpr, PrintError> {
+    Fpr::try_from(ssa.value_type(v) as &Type<'_>)
+        .map(|r| Fpr { size, num: r.num })
+        .map_err(|()| PrintError::new(format!("{op}: 操作数不是浮点 / SIMD 寄存器")))
+}
+
+/// 浮点寄存器的物理编号；虚拟寄存器报错
+pub(super) fn fphys(r: Fpr, op: &str) -> Result<u32, PrintError> {
+    r.num.map(u32::from).ok_or_else(|| PrintError::new(format!("{op}: 虚拟寄存器尚未分配")))
+}
+
+/// 浮点寄存器的汇编名；虚拟寄存器报错
+pub(super) fn fname(r: Fpr, op: &str) -> Result<String, PrintError> {
+    r.asm_name().ok_or_else(|| PrintError::new(format!("{op}: 虚拟寄存器尚未分配")))
+}
+
+/// 汇编里读一个浮点 / SIMD 寄存器名
+pub(super) fn asm_fpr(p: &mut AsmCursor<'_>) -> Result<Fpr, ParseError> {
+    let w = p.word()?;
+    Fpr::from_asm(w).map_or_else(|| p.err(format!("寄存器 `{w}` 无效")), Ok)
+}
+
+/// 期待的结果类型：一个浮点 / SIMD 寄存器
+pub(super) fn fpr_result(types: &[Type<'_>]) -> Result<Fpr, ()> {
+    match types {
+        [rd] => Fpr::try_from(rd),
+        _ => Err(()),
+    }
 }
 
 /// 汇编里读 `, lsl #0|12`（没有则为不移位）
