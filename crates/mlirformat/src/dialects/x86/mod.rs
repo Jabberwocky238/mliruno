@@ -103,6 +103,8 @@ mod test_mr;
 mod test_ri;
 mod test_rr;
 mod ud2;
+mod vex;
+mod vreg;
 mod xor_mi;
 mod xor_mr;
 mod xor_ri;
@@ -149,6 +151,7 @@ pub use avx_cvt_odd_to_f32::CvtPackedOddIndexedToF32Op;
 pub use avx_dot::DotOp;
 pub use avx_dot_i8::DotInt8Op;
 pub use avx_rsqrt::RsqrtOp;
+pub use vreg::{Kreg, Tmm, VecWidth, Vreg};
 pub use adc_mr::AdcMr;
 pub use adc_ri::AdcRi;
 pub use adc_rm::AdcRm;
@@ -247,11 +250,21 @@ impl X86 {
         self.register_op::<TileLoadOp>();
         self.register_op::<TileMulFOp>();
         self.register_op::<TileMulIOp>();
+        self.register_asm::<TileMulIOp>();
+        self.register_mc::<TileMulIOp>();
         self.register_op::<TileStoreOp>();
         self.register_op::<TileZeroOp>();
+        self.register_asm::<TileZeroOp>();
+        self.register_mc::<TileZeroOp>();
         self.register_op::<AVX10DotInt8Op>();
+        self.register_asm::<AVX10DotInt8Op>();
+        self.register_mc::<AVX10DotInt8Op>();
         self.register_op::<CvtPackedF32ToBF16Op>();
+        self.register_asm::<CvtPackedF32ToBF16Op>();
+        self.register_mc::<CvtPackedF32ToBF16Op>();
         self.register_op::<DotBF16Op>();
+        self.register_asm::<DotBF16Op>();
+        self.register_mc::<DotBF16Op>();
         self.register_op::<MaskCompressOp>();
         self.register_op::<MaskRndScaleOp>();
         self.register_op::<MaskScaleFOp>();
@@ -260,8 +273,14 @@ impl X86 {
         self.register_op::<CvtPackedEvenIndexedToF32Op>();
         self.register_op::<CvtPackedOddIndexedToF32Op>();
         self.register_op::<DotOp>();
+        self.register_asm::<DotOp>();
+        self.register_mc::<DotOp>();
         self.register_op::<DotInt8Op>();
+        self.register_asm::<DotInt8Op>();
+        self.register_mc::<DotInt8Op>();
         self.register_op::<RsqrtOp>();
+        self.register_asm::<RsqrtOp>();
+        self.register_mc::<RsqrtOp>();
         self
     }
 }

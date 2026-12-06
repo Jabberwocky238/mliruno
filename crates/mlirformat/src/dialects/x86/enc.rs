@@ -9,7 +9,8 @@ use alloc::vec::Vec;
 use super::fixups::{ABS32S, REL32};
 use super::mem::Disp;
 use super::reg::Size;
-use crate::{McOut, PrintError, Target};
+use super::symbol::Symbol;
+use crate::{FixupKind, McOut, PrintError, Target};
 
 /// 编码用的内存操作数（寄存器已换成物理编号）
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -135,51 +136,10 @@ impl Enc<'_> {
         if let Some(r) = self.plus {
             *b.last_mut().expect("opcode 不能为空") += r & 7;
         }
-        let mut fixup = None;
-        match self.modrm {
-            None => {}
-            Some((reg, Rm::Reg(r))) => b.push(0xC0 | (reg & 7) << 3 | (r & 7)),
-            Some((reg, Rm::Mem(m))) => {
-                let len = if m.disp_len != 0 { m.disp_len } else { canonical_disp_len(m.base, m.rip, &m.disp) };
-                let v = match &m.disp {
-                    Disp::Imm(v) => *v,
-                    Disp::Symbol(_) => 0,
-                };
-                if (len == 1 && i8::try_from(v).is_err()) || i32::try_from(v).is_err() {
-                    return Err(PrintError::new(format!("{op}: 位移 {v} 超出 {} 字节", len)));
-                }
-                if m.rip {
-                    b.push((reg & 7) << 3 | 5);
-                } else {
-                    let need_sib = m.index.is_some() || m.base.is_none_or(|b| b & 7 == 4) || m.sib;
-                    let md = match (m.base, len) {
-                        (None, _) => 0,
-                        (_, 0) => 0,
-                        (_, 1) => 1,
-                        _ => 2,
-                    };
-                    if m.base.is_none() && len != 4 {
-                        return Err(PrintError::new(format!("{op}: 没有基址时位移须是 4 字节")));
-                    }
-                    if m.base.is_some_and(|b| b & 7 == 5) && len == 0 {
-                        return Err(PrintError::new(format!("{op}: rbp / r13 作基址时位移不能省")));
-                    }
-                    b.push(md << 6 | (reg & 7) << 3 | if need_sib { 4 } else { m.base.unwrap_or(0) & 7 });
-                    if need_sib {
-                        let ss = m.scale.trailing_zeros() as u8;
-                        b.push(ss << 6 | (m.index.unwrap_or(4) & 7) << 3 | m.base.map_or(5, |b| b & 7));
-                    }
-                }
-                if let Disp::Symbol(s) = &m.disp {
-                    fixup = Some((b.len(), if m.rip { REL32 } else { ABS32S }, s));
-                }
-                match len {
-                    0 => {}
-                    1 => b.push(v as u8),
-                    _ => b.extend_from_slice(&(v as u32).to_le_bytes()),
-                }
-            }
-        }
+        let fixup = match self.modrm {
+            None => None,
+            Some((reg, rm)) => write_modrm(&mut b, reg, rm, op)?,
+        };
         self.imm.write(&mut b);
         out.bytes(&b);
         if let Some((at, kind, s)) = fixup {
@@ -187,6 +147,58 @@ impl Enc<'_> {
         }
         Ok(())
     }
+}
+
+/// 写 ModRM（及 SIB、位移）：`reg` 为 reg 字段（只取低 3 位）。返回位移里符号要登记的 fixup（字节位置、种类、符号）。
+/// 传统编码与 VEX / EVEX 共用。
+pub(super) fn write_modrm<'m>(b: &mut Vec<u8>, reg: u8, rm: &'m Rm, op: &str) -> Result<Option<(usize, FixupKind, &'m Symbol)>, PrintError> {
+    let m = match rm {
+        Rm::Reg(r) => {
+            b.push(0xC0 | (reg & 7) << 3 | (r & 7));
+            return Ok(None);
+        }
+        Rm::Mem(m) => m,
+    };
+    let len = if m.disp_len != 0 { m.disp_len } else { canonical_disp_len(m.base, m.rip, &m.disp) };
+    let v = match &m.disp {
+        Disp::Imm(v) => *v,
+        Disp::Symbol(_) => 0,
+    };
+    if (len == 1 && i8::try_from(v).is_err()) || i32::try_from(v).is_err() {
+        return Err(PrintError::new(format!("{op}: 位移 {v} 超出 {} 字节", len)));
+    }
+    if m.rip {
+        b.push((reg & 7) << 3 | 5);
+    } else {
+        let need_sib = m.index.is_some() || m.base.is_none_or(|b| b & 7 == 4) || m.sib;
+        let md = match (m.base, len) {
+            (None, _) => 0,
+            (_, 0) => 0,
+            (_, 1) => 1,
+            _ => 2,
+        };
+        if m.base.is_none() && len != 4 {
+            return Err(PrintError::new(format!("{op}: 没有基址时位移须是 4 字节")));
+        }
+        if m.base.is_some_and(|b| b & 7 == 5) && len == 0 {
+            return Err(PrintError::new(format!("{op}: rbp / r13 作基址时位移不能省")));
+        }
+        b.push(md << 6 | (reg & 7) << 3 | if need_sib { 4 } else { m.base.unwrap_or(0) & 7 });
+        if need_sib {
+            let ss = m.scale.trailing_zeros() as u8;
+            b.push(ss << 6 | (m.index.unwrap_or(4) & 7) << 3 | m.base.map_or(5, |b| b & 7));
+        }
+    }
+    let fixup = match &m.disp {
+        Disp::Symbol(s) => Some((b.len(), if m.rip { REL32 } else { ABS32S }, s)),
+        Disp::Imm(_) => None,
+    };
+    match len {
+        0 => {}
+        1 => b.push(v as u8),
+        _ => b.extend_from_slice(&(v as u32).to_le_bytes()),
+    }
+    Ok(fixup)
 }
 
 /// 读到的前缀：66、REX，以及前缀的字节数
