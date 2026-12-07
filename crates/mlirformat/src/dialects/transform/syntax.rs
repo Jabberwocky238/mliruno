@@ -162,7 +162,7 @@ impl<'a> Form<'a> {
         if self.segmented {
             // 分组大小放进 properties（`TryFrom` 从那里读，不会混进可丢弃属性）
             let sizes: Vec<usize> = self.groups.iter().map(|n| *n as usize).collect();
-            *self.op.props_mut() = Some(Attribute::Dict(vec![mlircontext::NamedAttr::of("operandSegmentSizes", mlircontext::Attribute::dense_i32(&sizes))]));
+            *self.op.props_mut() = vec![mlircontext::NamedAttr::of("operandSegmentSizes", mlircontext::Attribute::dense_i32(&sizes))];
         }
         let name = self.op.name().clone();
         T::try_from(&self.op).map_or_else(|_| p.err(format!("`{}`: invalid attributes or types", &*name)), Ok)
@@ -172,10 +172,7 @@ impl<'a> Form<'a> {
 /// attr-dict：properties 与可丢弃属性合起来按名字排序，去掉 `elided`（格式里已写出的）、分组大小，
 /// 以及等于缺省值的（`defaults`：名字与缺省值的文字）；`kw` 时前面写 ` attributes`
 pub(super) fn dict(p: &Printer<'_>, s: &OperationState<'_>, elided: &[&str], defaults: &[(&str, &str)], kw: bool) -> String {
-    let mut all: Vec<NamedAttr<'_>> = match &s.props {
-        Some(Attribute::Dict(d)) => d.to_vec(),
-        _ => Vec::new(),
-    };
+    let mut all: Vec<NamedAttr<'_>> = s.props.clone();
     all.extend(s.attrs.iter().cloned());
     all.sort_by(|a, b| a.name.cmp(&b.name));
     all.retain(|a| {

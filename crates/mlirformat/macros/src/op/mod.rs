@@ -834,7 +834,8 @@ fn op_impl(s: &Schema, args: &Args, dialect: &str, short: &str) -> TokenStream {
                 #(#props)*
                 #op_segs
                 #res_segs
-                s.props = ::mliruno::context::Attribute::sorted_dict(props);
+                props.sort_by(|a, b| a.name.cmp(&b.name));
+                s.props = props;
                 s.attrs = self.attrs.clone();
                 s
             }

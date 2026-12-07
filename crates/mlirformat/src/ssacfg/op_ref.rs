@@ -3,7 +3,7 @@
 use alloc::vec::Vec;
 use core::ops::Range;
 
-use mlircontext::{Attribute, BlockId, Ids, NamedAttr, Op, OpId, Operation, Part, RegionId, Str, ValueId};
+use mlircontext::{BlockId, Ids, NamedAttr, Op, OpId, Operation, Part, RegionId, Str, ValueId};
 
 use super::at::At;
 use super::def::Def;
@@ -506,9 +506,7 @@ impl<'s, 'a> OpRef<&'s mut SsaCfg<'a>> {
         }
         n.set_group_sizes(Part::Successors, st.successor_groups.iter().copied());
         let mut props = st.props;
-        if let Some(Attribute::Dict(d)) = &mut props {
-            d.shrink_to_fit();
-        }
+        props.shrink_to_fit();
         *n.props_mut() = props;
         n.set_attrs(st.attrs);
         if st.loc.is_some() {

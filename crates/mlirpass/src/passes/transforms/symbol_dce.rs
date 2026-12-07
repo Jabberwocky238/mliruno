@@ -144,8 +144,10 @@ impl Dce<'_> {
 /// `o` 及其内部（不进入嵌套符号表）的属性里引用的符号路径（MLIR `SymbolTable::getSymbolUses`）
 fn symbol_uses(ctx: &Context, ssa: &SsaCfg<'_>, o: OpId, out: &mut Vec<Vec<alloc::string::String>>) {
     let op = ssa.op(o).data();
-    if let Some(p) = op.props() {
-        attr_refs(p, out);
+    for p in op.props() {
+        if let Some(v) = &p.value {
+            attr_refs(v, out);
+        }
     }
     for a in op.attrs() {
         if let Some(v) = &a.value {
@@ -158,8 +160,10 @@ fn symbol_uses(ctx: &Context, ssa: &SsaCfg<'_>, o: OpId, out: &mut Vec<Vec<alloc
                 if ctx.has_trait(ssa.op(x).data(), Traits::SYMBOL_TABLE) {
                     // 嵌套符号表本身的属性算，里面的不算
                     let xo = ssa.op(x).data();
-                    if let Some(p) = xo.props() {
-                        attr_refs(p, out);
+                    for p in xo.props() {
+                        if let Some(v) = &p.value {
+                            attr_refs(v, out);
+                        }
                     }
                     for a in xo.attrs() {
                         if let Some(v) = &a.value {

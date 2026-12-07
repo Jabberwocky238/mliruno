@@ -416,8 +416,10 @@ fn table_callables(symbols: &Table<dyn SymbolOp>, ssa: &SsaCfg<'_>, table: OpId,
             continue;
         }
         let op = ssa.op(o).data();
-        if let Some(p) = op.props() {
-            attr_refs(p, &mut refs);
+        for p in op.props() {
+            if let Some(v) = &p.value {
+                attr_refs(v, &mut refs);
+            }
         }
         for a in op.attrs() {
             if let Some(v) = &a.value {

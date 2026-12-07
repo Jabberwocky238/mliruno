@@ -215,9 +215,7 @@ impl<'a> SsaCfg<'a> {
         }
         // 属性字典常是逐项 push 出来的（容量 4 起步）：收紧到实际大小，每个 op 省下几百字节
         let mut props = new.props;
-        if let Some(Attribute::Dict(d)) = &mut props {
-            d.shrink_to_fit();
-        }
+        props.shrink_to_fit();
         let mut attrs = new.attrs;
         attrs.shrink_to_fit();
         *op.props_mut() = props;
@@ -368,8 +366,7 @@ impl<'a> SsaCfg<'a> {
     /// 如读汇编 / 机器码后才补进的 successor operand），通用格式据此写出
     fn sync_operand_segments(n: &mut Operation<'a>) {
         let sizes: Vec<u32> = n.group_sizes(Part::Operands).to_vec();
-        if let Some(Attribute::Dict(d)) = n.props_mut()
-            && let Some(a) = d.iter_mut().find(|a| &*a.name == "operandSegmentSizes")
+        if let Some(a) = n.props_mut().iter_mut().find(|a| &*a.name == "operandSegmentSizes")
             && matches!(&a.value, Some(Attribute::DenseArray { values, .. }) if values.len() == sizes.len())
         {
             a.value = Some(Attribute::dense_i32(&sizes));
@@ -497,7 +494,7 @@ impl<'a> SsaCfg<'a> {
     fn clone_tree(&mut self, op: OpId, map: &mut Mapping) -> OpId {
         let n = self.node(op);
         let o = &n.op;
-        let mut new = OperationState { props: o.props().cloned(), attrs: o.attrs().to_vec(), loc: o.loc().cloned(), kind: o.kind(), ..OperationState::default() };
+        let mut new = OperationState { props: o.props().to_vec(), attrs: o.attrs().to_vec(), loc: o.loc().cloned(), kind: o.kind(), ..OperationState::default() };
         new.operands = o.operands().iter().map(|v| map.value(*v)).collect();
         new.operand_groups = o.group_sizes(Part::Operands).iter().copied().collect();
         new.results = o.results().iter().map(|v| self.value(*v).ty().clone()).collect();

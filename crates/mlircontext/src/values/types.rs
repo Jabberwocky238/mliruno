@@ -210,14 +210,6 @@ impl<'a> Attribute<'a> {
     }
 
     /// 按名字排序的字典（MLIR 的字典有序，如 properties）；为空则没有
-    pub fn sorted_dict(mut xs: Vec<crate::NamedAttr<'a>>) -> Option<Attribute<'a>> {
-        if xs.is_empty() {
-            return None;
-        }
-        xs.sort_by(|a, b| a.name.cmp(&b.name));
-        Some(Attribute::Dict(xs))
-    }
-
     pub fn dicts(ds: Vec<Vec<crate::NamedAttr<'a>>>) -> Option<Attribute<'a>> {
         ds.iter().any(|d| !d.is_empty()).then(|| Attribute::Array(ds.into_iter().map(Attribute::Dict).collect()))
     }

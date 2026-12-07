@@ -46,10 +46,7 @@ fn all_const(ssa: &SsaCfg<'_>, statics: &Attribute<'_>, dynamic: &[ValueId], wan
         let Some(x) = d.next() else { return false };
         let Some(o) = ssa.value(*x).defining_op() else { return false };
         let op = ssa.op(o).data();
-        let value = match op.props() {
-            Some(Attribute::Dict(ps)) => ps.iter().find(|a| &*a.name == "value").and_then(|a| a.value.clone()),
-            _ => None,
-        };
+        let value = op.prop("value").and_then(|a| a.value.clone());
         op.name() == "arith.constant" && matches!(value, Some(Attribute::Int { lit, .. }) if lit.parse::<i64>() == Ok(want))
     })
 }

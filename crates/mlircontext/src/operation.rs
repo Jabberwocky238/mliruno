@@ -47,8 +47,8 @@ pub struct Operation<'a> {
     sizes: SmallVec<[u32; 4]>,
     /// 四类各有几组
     groups: [u16; 4],
-    /// properties（通用格式里的 `<{...}>`）
-    props: Option<Attribute<'a>>,
+    /// properties（通用格式里的 `<{...}>`，总是字典：只存各项）
+    props: Vec<NamedAttr<'a>>,
     loc: Option<Str<'a>>,
     /// 注册表给的稠密编号（`Dialects` 中该 op 的下标），打印 / 读写时直接按它取实现；`None` 为尚未登记
     kind: Option<u32>,
@@ -127,16 +127,13 @@ impl<'a> Operation<'a> {
 
     /// properties（通用格式里的 `<{...}>`）
     #[inline]
-    pub fn props(&self) -> Option<&Attribute<'a>> {
-        self.props.as_ref()
+    pub fn props(&self) -> &[NamedAttr<'a>] {
+        &self.props
     }
 
-    /// properties 中名为 `name` 的一项（properties 是字典时）
+    /// properties 中名为 `name` 的一项
     pub fn prop(&self, name: &str) -> Option<&NamedAttr<'a>> {
-        match &self.props {
-            Some(Attribute::Dict(d)) => d.iter().find(|a| *a.name == *name),
-            _ => None,
-        }
+        self.props.iter().find(|a| *a.name == *name)
     }
 
     #[inline]
@@ -339,7 +336,7 @@ impl<'a> Operation<'a> {
     }
 
     #[inline]
-    pub fn props_mut(&mut self) -> &mut Option<Attribute<'a>> {
+    pub fn props_mut(&mut self) -> &mut Vec<NamedAttr<'a>> {
         &mut self.props
     }
 
@@ -395,8 +392,8 @@ pub struct OperationState<'a> {
     /// 各组后继的个数
     pub successor_groups: SmallVec<[u32; 2]>,
     pub regions: Vec<u32>,
-    /// properties（通用格式里的 `<{...}>`）
-    pub props: Option<Attribute<'a>>,
+    /// properties（通用格式里的 `<{...}>` 的各项）
+    pub props: Vec<NamedAttr<'a>>,
     pub attrs: Vec<NamedAttr<'a>>,
     pub loc: Option<Str<'a>>,
     /// 注册表给的稠密编号（见 [`Operation::kind`]）

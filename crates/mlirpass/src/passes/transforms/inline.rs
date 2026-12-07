@@ -243,8 +243,10 @@ impl State {
 fn own_refs(ssa: &SsaCfg<'_>, o: OpId) -> Vec<Vec<String>> {
     let op = ssa.op(o).data();
     let mut out = Vec::new();
-    if let Some(p) = op.props() {
-        attr_refs(p, &mut out);
+    for p in op.props() {
+        if let Some(v) = &p.value {
+            attr_refs(v, &mut out);
+        }
     }
     for a in op.attrs() {
         if let Some(v) = &a.value {

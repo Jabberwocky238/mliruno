@@ -11,7 +11,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt::Write;
 
-use mlircontext::{Attribute, BlockId, Context, IdMap, IdSet, NamedAttr, OpId, RegionId, Sep, Signature, ValueId};
+use mlircontext::{BlockId, Context, IdMap, IdSet, NamedAttr, OpId, RegionId, Sep, Signature, ValueId};
 
 use smallvec::SmallVec;
 
@@ -771,7 +771,7 @@ impl<'p> Printer<'p> {
     pub fn region_eliding(&self, ctx: &Context, ssa: &SsaCfg<'_>, r: RegionId, entry_args: bool, terminator: &str) -> String {
         let elided = ssa.region(r).blocks().last().and_then(|b| ssa.block(*b).last_op()).filter(|o| {
             let op = ssa.op(*o).data();
-            op.name() == terminator && op.operands().is_empty() && op.attrs().is_empty() && op.props().is_none() && op.results().is_empty()
+            op.name() == terminator && op.operands().is_empty() && op.attrs().is_empty() && op.props().is_empty() && op.results().is_empty()
         });
         self.region_skip(ctx, ssa, r, entry_args, elided)
     }
@@ -936,8 +936,8 @@ impl<'p> Printer<'p> {
         // 别名统计照 MLIR 的 `DummyAliasOperationPrinter::printGenericOp`：先 region，再操作数类型、结果类型，
         // 最后全部属性（properties 与可丢弃属性合并、按名字排序）；所以这里写出的属性与类型不计入，
         // 末尾按这个顺序补记一遍
-        if let Some(props) = o.props() {
-            let _ = write!(out, " {UNVISITED_START}<{props}>{UNVISITED_END}");
+        if !o.props().is_empty() {
+            let _ = write!(out, " {UNVISITED_START}<{{{}}}>{UNVISITED_END}", Sep(o.props(), ", "));
         }
         if !o.regions().is_empty() {
             // 通用格式里的 op 不给 region 默认方言
@@ -958,9 +958,7 @@ impl<'p> Printer<'p> {
         let results: Vec<_> = o.results().iter().map(|v| ssa.value(*v).ty().clone()).collect();
         let _ = write!(out, " : {UNVISITED_START}{}{UNVISITED_END}", Signature(&inputs, &results));
         let mut all: Vec<&NamedAttr<'_>> = o.attrs().iter().collect();
-        if let Some(Attribute::Dict(props)) = o.props() {
-            all.extend(props.iter());
-        }
+        all.extend(o.props());
         all.sort_by(|a, b| a.name.cmp(&b.name));
         let _ = write!(out, "{VISIT_ONLY_START}{} {}", Sep(&inputs, " "), Sep(&results, " "));
         for a in all {

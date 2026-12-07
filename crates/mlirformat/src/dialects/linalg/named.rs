@@ -197,10 +197,7 @@ pub fn short_payload(ssa: &SsaCfg<'_>, r: mlircontext::RegionId, init_first: boo
 /// `#arith.overflow<none>` 照写）
 pub fn print_short(p: &Printer<'_>, ssa: &SsaCfg<'_>, payload: mlircontext::OpId) -> String {
     let op = ssa.op(payload).data();
-    let props: Vec<NamedAttr<'static>> = match op.props() {
-        Some(Attribute::Dict(d)) => d.iter().cloned().map(IntoStatic::into_static).collect(),
-        _ => Vec::new(),
-    };
+    let props: Vec<NamedAttr<'static>> = op.props().iter().cloned().map(IntoStatic::into_static).collect();
     let mut all: Vec<NamedAttr<'static>> = props
         .into_iter()
         .filter(|a| !a.value.as_ref().is_some_and(|v| format!("{v}") == "#arith.fastmath<none>"))

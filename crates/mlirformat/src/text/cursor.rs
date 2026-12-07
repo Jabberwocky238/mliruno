@@ -851,11 +851,11 @@ impl<'s, 'a> Cursor<'s, 'a> {
         let operands = self.list(")", |p| p.value(ssa))?;
         let successors = self.opt_list("[", "]", |p| p.successor(ssa))?;
         let props = if self.eat("<") {
-            let a = self.attr()?;
+            let d = self.dict()?;
             self.expect(">")?;
-            Some(a)
+            d
         } else {
-            None
+            Vec::new()
         };
         // 通用格式的 region 不隔离名字
         self.frames.push(Frame { regions: Vec::new(), default_dialect: "", isolated: false, results: 0, deferrable: false });

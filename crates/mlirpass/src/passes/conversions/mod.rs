@@ -825,18 +825,13 @@ impl<'s, 'a> Build<'s, 'a> {
         let mut st = t.state();
         st.kind = self.dialects.kind_of(&name);
         if !extra.is_empty() {
-            let props = &mut st.props;
-            let mut list = match props.take() {
-                Some(Attribute::Dict(v)) => v,
-                _ => Vec::new(),
-            };
+            let list = &mut st.props;
             for a in extra {
                 match list.iter_mut().find(|x| x.name == a.name) {
                     Some(x) => *x = a,
                     None => list.push(a),
                 }
             }
-            *props = Some(Attribute::Dict(list));
         }
         let op = self.ssa.create(name, st);
         self.ssa.op_mut(op).insert(at);
