@@ -749,7 +749,7 @@ moremath（`crates/moremath`，0.2.4）：bf16 / f16 / tf32 / u1 / u4 / i4 等�
 |---|---|---|
 | 11.2 拆 `ssacfg/` | jw238-e5 | 完成（5d569745e） |
 | 11.2 Ref 句柄 + mlirformat / mlirtarget / `src/main` / `exts` 调用迁移、删旧方法 | jw238-e5 | Ref 已提交（3453b3805、dffb5a522）；mlirformat / mlirtarget 已迁（b5a7ae84b），`src/main` 已迁（c356ca440），`exts/rustc_codegen_mliruno` 不用 `SsaCfg`；删旧方法等全仓库迁完 |
-| 11.2 mlirpass `behaviors/` 调用迁移 | jw238-cf | 进行中（脚本按 SsaCfg 旧方法的转调体生成映射；等 0.3.1 发布后改） |
+| 11.2 mlirpass `behaviors/` 调用迁移 | jw238-cf | 完成（c0e3fbbea）；bench：`Table` 单项不经 `Vec`（1a191d7dc） |
 | 11.2 mlirpass `passes/` 调用迁移 | jw238-f2 | 完成（1510d08f0、b5a0abc2f、b5b19e3f2、d20599fc7）；inline / sccp / symbol_dce 的符号查找等 e5 的 `SymbolTable`；`conversions/convert_to_llvm.rs`（同事未提交的新文件）未迁 |
 | 11.3 类型视图、`Const` 方法、fold 认常量 | jw238-cf | 完成（a489f9a70；behaviors/ 换视图 42479987a） |
 | 11.3 passes/ 调用换成类型视图 | jw238-f2 | 完成（fd0615584）：`ShapedKind::` 判断与 is_memref / is_kind / shaped_kind / rank 自由函数已换成视图；构造 `Shaped` 处不动 |
