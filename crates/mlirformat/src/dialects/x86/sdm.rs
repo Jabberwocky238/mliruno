@@ -226,7 +226,7 @@ fn usable(r: &Row, a: &Args) -> bool {
     r.size == a.size && r.en.len() == a.ops.len() && r.en.iter().zip(&a.ops).all(|(s, x)| fits(r, *s, x))
 }
 
-/// 编码时取哪一行：强制的那行，或合用的行里最短的（一样长取先写的）
+/// 编码时取哪一行：强制的那行，或合用的行里最短的（一样长取立即数短的，再一样取先写的）
 pub(super) fn choose(rows: &[Row], a: &Args, op: &str) -> Result<usize, PrintError> {
     if let Some(i) = a.row {
         return match rows.get(i) {
@@ -234,14 +234,15 @@ pub(super) fn choose(rows: &[Row], a: &Args, op: &str) -> Result<usize, PrintErr
             _ => Err(PrintError::new(format!("{op}: 编码变体 enc = {} 不适用", i + 1))),
         };
     }
-    let mut best: Option<(usize, usize)> = None;
+    // 先比总长；等长时取立即数更短的行（同 LLVM：`66 83 /0 ib` 优先于 `66 05 iw`）
+    let mut best: Option<(usize, (usize, usize))> = None;
     for (i, r) in rows.iter().enumerate() {
         if !usable(r, a) {
             continue;
         }
-        let n = bytes(r, a, op)?.0.len();
-        if best.is_none_or(|(_, m)| n < m) {
-            best = Some((i, n));
+        let key = (bytes(r, a, op)?.0.len(), r.imm.len());
+        if best.is_none_or(|(_, m)| key < m) {
+            best = Some((i, key));
         }
     }
     best.map(|(i, _)| i).ok_or_else(|| PrintError::new(format!("{op}: 操作数没有合用的编码")))
