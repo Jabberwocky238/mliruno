@@ -17,7 +17,7 @@ pub use behaviors::{Access, Allocation, Behaviors, Branch, BranchCx, BranchTable
 pub(crate) use behaviors::Change;
 pub use error::PassError;
 pub use pass::{Pass, PassCx};
-pub use passes::{AffineToScf, ArithToLlvm, CfToLlvm, ComplexRange, ComplexToLlvm, ExpandStridedMetadata, FuncToLlvm, IndexToLlvm, LlvmToRiscv, MathToLibm, MathToLlvm, MemRefToLlvm, UbToLlvm, LlvmTypes, ReconcileUnrealizedCasts, RequestCWrappers, ScfToCf, Canonicalize, CommonSubexpressionElimination, DeadCodeElimination, GeneralizeTable, Inline, InlineTable, LinalgGeneralize, LinalgMorph, MorphDirections, OpRule, LoopInvariantCodeMotion, Mem2Reg, RiscvRegAlloc, PassManager, Sccp, RegionSimplify, SymbolDce};
+pub use passes::{AffineToScf, ArithToLlvm, CfToLlvm, ComplexRange, ComplexToLlvm, ExpandStridedMetadata, FuncToLlvm, IndexToLlvm, LlvmToRiscv, MathToLibm, MathToLlvm, MemRefToLlvm, UbToLlvm, LlvmTypes, ReconcileUnrealizedCasts, RequestCWrappers, ScfToCf, Canonicalize, CommonSubexpressionElimination, DeadCodeElimination, GeneralizeTable, Inline, InlineTable, LinalgFoldIntoElementwise, LinalgGeneralize, LinalgInlineScalarOperands, LinalgMorph, MorphDirections, OpRule, LoopInvariantCodeMotion, Mem2Reg, RiscvRegAlloc, PassManager, Sccp, RegionSimplify, SymbolDce};
 
 /// 编译期断言：嵌套并行要把借出的 `SsaCfg` 交给别的线程（Send），并在各线程共享 `Context` / `Dialects`（Sync）
 const _: () = {

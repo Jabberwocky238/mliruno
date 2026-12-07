@@ -20,7 +20,7 @@ use mliruno::format::{dialect, At, Dialects, Exec, SsaCfg};
 use mliruno::moremath::{ThreadMulti, ThreadSingle};
 use mliruno::pass::{
     AffineToScf, ArithToLlvm, Canonicalize, CfToLlvm, CommonSubexpressionElimination, ComplexRange, ComplexToLlvm, DeadCodeElimination, ExpandStridedMetadata, Inline, FuncToLlvm, IndexToLlvm, LlvmToRiscv, LoopInvariantCodeMotion, LlvmTypes, Sccp, MathToLibm, MathToLlvm,
-    Mem2Reg, MemRefToLlvm, Pass, PassCx, PassManager, ReconcileUnrealizedCasts, RequestCWrappers, RegionSimplify, LinalgGeneralize, LinalgMorph, MorphDirections, RiscvRegAlloc, ScfToCf, SymbolDce, UbToLlvm,
+    Mem2Reg, MemRefToLlvm, Pass, PassCx, PassManager, ReconcileUnrealizedCasts, RequestCWrappers, RegionSimplify, LinalgFoldIntoElementwise, LinalgGeneralize, LinalgInlineScalarOperands, LinalgMorph, MorphDirections, RiscvRegAlloc, ScfToCf, SymbolDce, UbToLlvm,
 };
 
 const SPLIT_MARKER: &str = "// -----";
@@ -62,7 +62,7 @@ struct Cli {
 
 /// 可以单独作为选项给出的 pass：（名字，说明）。名字也是 clap 的参数名，选项写在 `=` 后（`k=v` 以空格分隔），
 /// 如 `--canonicalize="region-simplify=aggressive"`、`--convert-func-to-llvm="index-bitwidth=32"`
-const PASSES: [(&str, &str); 27] = [
+const PASSES: [(&str, &str); 29] = [
     ("canonicalize", "规范化（选项 region-simplify=normal|aggressive）"),
     ("cse", "公共子表达式消除"),
     ("dce", "死代码消除"),
@@ -89,6 +89,8 @@ const PASSES: [(&str, &str); 27] = [
     ("sccp", "稀疏条件常量传播"),
     ("linalg-generalize-named-ops", "linalg 命名 op 改写成 linalg.generic"),
     ("linalg-specialize-generic-ops", "linalg.generic 认出命名 op 时改写成命名 op"),
+    ("linalg-inline-scalar-operands", "linalg.generic 中常量 map 的输入内联进函数体"),
+    ("linalg-fold-into-elementwise", "linalg.transpose / broadcast 折进使用它的 linalg.elementwise"),
     ("linalg-morph-ops", "linalg op 形态互换（选项 named-to-category、category-to-named、named-to-generic、category-to-generic、generic-to-named、generic-to-category）"),
 ];
 
@@ -228,6 +230,8 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
         "symbol-dce" => no_opts(&kv).map(|()| Box::new(SymbolDce::new()) as Box<dyn Pass>),
         "linalg-generalize-named-ops" => no_opts(&kv).map(|()| Box::new(LinalgGeneralize::new()) as Box<dyn Pass>),
         "linalg-specialize-generic-ops" => no_opts(&kv).map(|()| Box::new(LinalgMorph::specialize()) as Box<dyn Pass>),
+        "linalg-fold-into-elementwise" => no_opts(&kv).map(|()| Box::new(LinalgFoldIntoElementwise::new()) as Box<dyn Pass>),
+        "linalg-inline-scalar-operands" => no_opts(&kv).map(|()| Box::new(LinalgInlineScalarOperands::new()) as Box<dyn Pass>),
         "linalg-morph-ops" => {
             let mut d = MorphDirections::default();
             for (k, v) in &kv {

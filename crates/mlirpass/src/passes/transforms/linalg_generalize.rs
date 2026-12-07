@@ -217,11 +217,16 @@ pub(super) fn iterator(kind: &str) -> Attribute<'static> {
 }
 
 /// 把命名 op `op`（部件 `p`）换成 `linalg.generic`
-pub(super) fn generalize(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId, p: Parts) {
-    let maps = p.maps.unwrap_or_else(|| {
+/// 各操作数的 indexing map：定义里没有 maps 的逐元素 op 按秩取恒等（标量、0 维取空）
+pub(super) fn maps_of(ssa: &SsaCfg<'_>, p: &Parts) -> Vec<AffineMap> {
+    p.maps.clone().unwrap_or_else(|| {
         let n = p.outputs.first().map_or(0, |&o| rank(ssa, o));
         p.inputs.iter().chain(&p.outputs).map(|&v| if rank(ssa, v) == 0 { AffineMap { dims: n, syms: 0, results: Vec::new() } } else { AffineMap::identity(n) }).collect()
-    });
+    })
+}
+
+pub(super) fn generalize(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId, p: Parts) {
+    let maps = maps_of(ssa, &p);
     let dims = maps.first().map_or(0, |m| m.dims);
     let outs = &maps[p.inputs.len().min(maps.len())..];
     let iterators = (0..dims).map(|d| iterator(if outs.iter().any(|m| m.uses_dim(d)) { "parallel" } else { "reduction" })).collect();

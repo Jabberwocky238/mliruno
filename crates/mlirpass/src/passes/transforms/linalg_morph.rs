@@ -149,7 +149,7 @@ fn named_elementwise<'a>(kind: &str, inputs: Vec<ValueId>, outputs: Vec<ValueId>
 }
 
 /// 在 `before` 前建 linalg 的 op `name`（不带方言前缀）
-fn place<'a>(cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, name: &str, mut st: OperationState<'a>, before: OpId) -> OpId {
+pub(super) fn place<'a>(cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, name: &str, mut st: OperationState<'a>, before: OpId) -> OpId {
     let full = format!("linalg.{name}");
     st.kind = cx.dialects().kind_of(&full);
     st.loc = ssa.loc(before).cloned();
@@ -159,7 +159,7 @@ fn place<'a>(cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, name: &str, mut st: Operation
 }
 
 /// `new` 顶替 `old`：结果换过去，删掉 `old`
-fn replace(ssa: &mut SsaCfg<'_>, old: OpId, new: OpId) {
+pub(super) fn replace(ssa: &mut SsaCfg<'_>, old: OpId, new: OpId) {
     let (from, to) = (ssa.results(old).to_vec(), ssa.results(new).to_vec());
     for (o, n) in from.into_iter().zip(to) {
         ssa.replace_all_uses(o, n);
@@ -168,7 +168,7 @@ fn replace(ssa: &mut SsaCfg<'_>, old: OpId, new: OpId) {
 }
 
 /// 把 `from` 的块挪进 `new` 的第一个 region
-fn move_body(ssa: &mut SsaCfg<'_>, from: RegionId, new: OpId) {
+pub(super) fn move_body(ssa: &mut SsaCfg<'_>, from: RegionId, new: OpId) {
     let r = ssa.region(new, 0);
     ssa.splice_region(from, r, 0);
 }
@@ -189,7 +189,7 @@ fn yield_first(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, new: OpId) {
     ssa.insert(y, At::End(b));
 }
 
-fn maps_attr(maps: &[AffineMap]) -> Attribute<'static> {
+pub(super) fn maps_attr(maps: &[AffineMap]) -> Attribute<'static> {
     Attribute::Array(maps.iter().map(Attribute::from).collect())
 }
 
@@ -502,7 +502,7 @@ fn cast_kind(ssa: &SsaCfg<'_>, g: &G) -> Option<bool> {
 }
 
 /// map 的每个结果都是不重复的维（MLIR 的 `isProjectedPermutation`，不允许常量 0）
-fn projected_permutation(m: &AffineMap) -> bool {
+pub(super) fn projected_permutation(m: &AffineMap) -> bool {
     let mut seen = Vec::new();
     m.results.iter().all(|r| match r {
         AffineExpr::Dim(d) if !seen.contains(d) => {
