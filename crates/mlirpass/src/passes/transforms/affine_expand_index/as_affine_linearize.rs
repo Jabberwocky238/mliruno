@@ -7,7 +7,7 @@ use mlircontext::{OpId, VectorType};
 use mlirformat::dialects::affine;
 
 use super::VectorUnroll;
-use crate::passes::affine_apply::{ComposedApply, MapComposer, Ofr};
+use crate::passes::affine_apply::{ComposedApply, Ofr};
 use crate::{Rewriter, Rule};
 
 pub(super) struct LinearizeAsAffine;
@@ -17,7 +17,7 @@ impl<'a> Rule<'a> for LinearizeAsAffine {
 
     fn rewrite(&self, x: &affine::LinearizeIndexOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let statics = x.static_basis.dense_values().unwrap_or_default();
-        let basis = MapComposer::mixed(&statics, &x.dynamic_basis);
+        let basis = Ofr::mixed(&statics, &x.dynamic_basis);
         let r = rw.ssa().op(op).result(0);
         let ty = rw.ssa().value(r).ty().owned();
         let Ok(vty) = VectorType::try_from(&ty) else {

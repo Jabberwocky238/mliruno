@@ -32,12 +32,6 @@ impl<'c, 's, 'a> MapComposer<'c, 's, 'a> {
         }
     }
 
-    /// 上游 `getMixedValues`：静态值（`i64::MIN` 表示动态）与动态值合成一列
-    pub(crate) fn mixed(statics: &[i64], dynamic: &[ValueId]) -> Vec<Ofr> {
-        let mut d = dynamic.iter();
-        statics.iter().map(|&s| if s == i64::MIN { Ofr::V(*d.next().expect("动态值个数对得上")) } else { Ofr::C(s) }).collect()
-    }
-
     /// 上游 `foldAttributesIntoMap`：常量操作数代进映射，返回新映射与剩下的值
     pub(crate) fn fold_attributes(map: &AffineMap, operands: &[Ofr]) -> (AffineMap, Vec<ValueId>) {
         let mut rest = Vec::new();

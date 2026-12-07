@@ -16,15 +16,15 @@
 //!
 //! 任务拆分：隔离的子 op（函数）各自一个任务，经 `exec` 并行（[`Split`]）。
 
-use alloc::boxed::Box;
 use alloc::vec::Vec;
 
-use mlircontext::{AffineExpr, AffineMap, Attribute, Context, Dim, MemRefType, OpId, ShapedKind, ShapedType, Str, Type, ValueId};
+use mlircontext::{AffineExpr, AffineMap, Attribute, Context, Dim, OpId, Str, Type, ValueId};
 use mlirformat::dialects::{affine, arith, memref};
 use mlirformat::{At, Exec, SsaCfg};
 
 use super::{Build, Split};
 use crate::passes::affine_apply::{ComposedApply, MapComposer, Ofr};
+use crate::passes::memref_view::{Reassociation, StridedMetadata, SubViewParts};
 use crate::{Behaviors, Pass, PassCx, PassError};
 
 /// 展开 memref 的跨步元数据
@@ -212,34 +212,17 @@ impl<'a> Ex<'_, '_, 'a> {
     /// 新建源的 `extract_strided_metadata`，返回（op，秩）
     fn extract(&mut self, source: ValueId) -> Option<(OpId, usize)> {
         let ty = self.b.ty(source);
-        let s = MemRefType::try_from(&ty).ok()?.shaped();
-        let rank = s.shape.as_ref()?.len();
-        let base_buffer = Type::Shaped(Box::new(mlircontext::Shaped {
-            kind: ShapedKind::MemRef,
-            shape: Some(Vec::new()),
-            elem: s.elem.clone(),
-            extras: s.memory_space().cloned().into_iter().collect(),
-        }));
-        let o = self.b.op(
-            &memref::ExtractStridedMetadataOp {
-                source,
-                base_buffer,
-                offset: Type::Index,
-                sizes: alloc::vec![Type::Index; rank],
-                strides: alloc::vec![Type::Index; rank],
-                ..Default::default()
-            },
-            self.at,
-        );
+        let (meta, rank) = StridedMetadata::op(source, &ty)?;
+        let o = self.b.op(&meta, self.at);
         self.made.push(o);
         Some((o, rank))
     }
 
     /// `memref.reinterpret_cast` 成 `ty`
     fn reinterpret(&mut self, m: &Strided, ty: &Type<'static>) -> ValueId {
-        let (offsets, static_offsets) = split_mixed(&[m.offset]);
-        let (sizes, static_sizes) = split_mixed(&m.sizes);
-        let (strides, static_strides) = split_mixed(&m.strides);
+        let (offsets, static_offsets) = Ofr::split(&[m.offset]);
+        let (sizes, static_sizes) = Ofr::split(&m.sizes);
+        let (strides, static_strides) = Ofr::split(&m.strides);
         let o = self.b.op(
             &memref::ReinterpretCastOp {
                 source: m.base,
@@ -277,9 +260,8 @@ impl<'a> Ex<'_, '_, 'a> {
     fn subview(&mut self, x: &memref::SubViewOp) -> Option<Strided> {
         let (ex, _, src_strides, src_offset) = self.source_meta(x.source)?;
         let rank = src_strides.len();
-        let sub_offsets = MapComposer::mixed(&x.static_offsets.dense_values().unwrap_or_default(), &x.offsets);
-        let sub_sizes = MapComposer::mixed(&x.static_sizes.dense_values().unwrap_or_default(), &x.sizes);
-        let sub_strides = MapComposer::mixed(&x.static_strides.dense_values().unwrap_or_default(), &x.strides);
+        let parts = SubViewParts::of(x)?;
+        let (sub_offsets, sub_sizes, sub_strides) = (&parts.offsets, &parts.sizes, &parts.strides);
         let mut strides = Vec::with_capacity(rank);
         let mut expr = AffineExpr::Sym(0);
         let mut values = alloc::vec![src_offset];
@@ -292,7 +274,7 @@ impl<'a> Ex<'_, '_, 'a> {
         }
         let offset = self.apply(&expr, &values);
         let res_shape = shape_of(&x.result)?;
-        let dropped = dropped_dims(&sub_sizes, &res_shape);
+        let dropped = parts.dropped_dims();
         let mut sizes = Vec::with_capacity(res_shape.len());
         let mut final_strides = Vec::with_capacity(res_shape.len());
         for i in 0..rank {
@@ -319,8 +301,9 @@ impl<'a> Ex<'_, '_, 'a> {
         if scalar {
             return Some(Strided { base, offset, sizes: alloc::vec![Ofr::C(1); out_rank], strides: alloc::vec![Ofr::C(1); out_rank] });
         }
-        let groups = reassociation(&x.reassociation)?;
-        let out_shape = MapComposer::mixed(&x.static_output_shape.dense_values().unwrap_or_default(), &x.output_shape);
+        let groups = Reassociation::parse(&x.reassociation)?;
+        let groups = groups.groups();
+        let out_shape = Ofr::mixed_attr(&x.static_output_shape, &x.output_shape);
         let mut sizes = Vec::with_capacity(out_rank);
         let mut strides = Vec::with_capacity(out_rank);
         for (g, group) in groups.iter().enumerate() {
@@ -351,7 +334,8 @@ impl<'a> Ex<'_, '_, 'a> {
         let src_shape = shape_of(&src_ty)?;
         let (src_static_strides, _) = strides_offset(&src_ty)?;
         let (out_static_strides, _) = strides_offset(&x.result)?;
-        let groups = reassociation(&x.reassociation)?;
+        let groups = Reassociation::parse(&x.reassociation)?;
+        let groups = groups.groups();
         let mut sizes = Vec::with_capacity(groups.len());
         let mut strides = Vec::with_capacity(groups.len());
         for (g, group) in groups.iter().enumerate() {
@@ -481,10 +465,10 @@ impl<'a> Ex<'_, '_, 'a> {
             let rank = shape_of(&r.result)?.len();
             let (ex, _) = self.extract(r.source)?;
             let mut out = alloc::vec![self.b.ssa.op(ex).result(0)];
-            let off = *MapComposer::mixed(&r.static_offsets.dense_values().unwrap_or_default(), &r.offsets).first()?;
+            let off = *Ofr::mixed_attr(&r.static_offsets, &r.offsets).first()?;
             out.push(self.val(off));
-            let sizes = MapComposer::mixed(&r.static_sizes.dense_values().unwrap_or_default(), &r.sizes);
-            let strides = MapComposer::mixed(&r.static_strides.dense_values().unwrap_or_default(), &r.strides);
+            let sizes = Ofr::mixed_attr(&r.static_sizes, &r.sizes);
+            let strides = Ofr::mixed_attr(&r.static_strides, &r.strides);
             for i in 0..rank {
                 out.push(self.val(*sizes.get(i)?));
             }
@@ -512,22 +496,6 @@ impl<'a> Ex<'_, '_, 'a> {
         }
         None
     }
-}
-
-/// 混合值拆成动态值与静态数组属性
-fn split_mixed(xs: &[Ofr]) -> (Vec<ValueId>, Attribute<'static>) {
-    let mut dynamic = Vec::new();
-    let mut statics = Vec::with_capacity(xs.len());
-    for &x in xs {
-        match x {
-            Ofr::C(c) => statics.push(Str::from(alloc::format!("{c}"))),
-            Ofr::V(v) => {
-                dynamic.push(v);
-                statics.push(Str::from(alloc::format!("{}", Dim::DYNAMIC)));
-            }
-        }
-    }
-    (dynamic, Attribute::DenseArray { ty: Type::int(64), values: statics.into_boxed_slice() })
 }
 
 /// memref 的形状（动态为 `None`）
@@ -560,43 +528,4 @@ fn strides_offset(ty: &Type<'_>) -> Option<(Vec<Option<i64>>, Option<i64>)> {
     let sl = s.strided()?;
     let known = |n: i64| (n != Dim::DYNAMIC).then_some(n);
     Some((sl.strides.iter().map(|&n| known(n)).collect(), known(sl.offset)))
-}
-
-/// 重组分组 `[[0, 1], [2]]`
-fn reassociation(a: &Attribute<'_>) -> Option<Vec<Vec<usize>>> {
-    let Attribute::Array(groups) = a else { return None };
-    groups
-        .iter()
-        .map(|g| match g {
-            Attribute::Array(xs) => xs.iter().map(|x| if let Attribute::Int { lit, .. } = x { lit.trim().parse().ok() } else { None }).collect(),
-            _ => None,
-        })
-        .collect()
-}
-
-/// subview 降掉的维（MLIR `getDroppedDims`）：从左往右与结果形状对齐，对得上就对上，对不上的大小为 1 的维降掉
-fn dropped_dims(sub_sizes: &[Ofr], result: &[Option<i64>]) -> Vec<usize> {
-    if sub_sizes.len() <= result.len() {
-        return Vec::new();
-    }
-    let mut dropped = Vec::new();
-    let mut j = 0usize;
-    for (i, &s) in sub_sizes.iter().enumerate() {
-        let matches = j < result.len()
-            && match (s, result[j]) {
-                (Ofr::C(a), Some(b)) => a == b,
-                (Ofr::V(_), None) => true,
-                _ => false,
-            };
-        // 余下的源维数比结果维数多出的部分只能降
-        let must_drop = sub_sizes.len() - i > result.len() - j.min(result.len()) && s == Ofr::C(1) && !matches;
-        if matches && !(s == Ofr::C(1) && sub_sizes.len() - i > result.len() - j && result[j..].iter().all(|r| *r != Some(1))) {
-            j += 1;
-        } else if s == Ofr::C(1) || must_drop {
-            dropped.push(i);
-        } else {
-            j += 1;
-        }
-    }
-    dropped
 }

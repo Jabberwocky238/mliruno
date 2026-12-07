@@ -7,8 +7,9 @@
 mod affine_apply;
 mod conversions;
 mod manager;
+mod memref_view;
 mod transforms;
 
 pub use conversions::{AffineToScf, ArithToLlvm, CfToLlvm, ComplexRange, ComplexToLlvm, ConvertToLlvm, ExpandStridedMetadata, FuncToLlvm, IndexToLlvm, LlvmToAarch64, LlvmToRiscv, MathToLibm, MathToLlvm, MemRefToLlvm, UbToLlvm, LlvmTypes, ReconcileUnrealizedCasts, RequestCWrappers, ScfToCf, VectorToLlvm, VectorToLlvmOptions};
 pub use manager::PassManager;
-pub use transforms::{AffineLoopInvariantCodeMotion, AffineExpandIndexOps, AffineVectorize, Canonicalize, GeneralizeTable, Inline, LinalgFoldIntoElementwise, LinalgFuseElementwise, LinalgGeneralize, LinalgInlineScalarOperands, LinalgMorph, MorphDirections, InlineTable, OpRule, LoopInvariantCodeMotion, Sccp, SymbolDce, CommonSubexpressionElimination, DeadCodeElimination, Mem2Reg, RegionSimplify, Aarch64RegAlloc, RiscvRegAlloc};
+pub use transforms::{AffineFoldMemRefAliasOps, AffineLoopInvariantCodeMotion, AffineExpandIndexOps, AffineVectorize, Canonicalize, GeneralizeTable, Inline, LinalgFoldIntoElementwise, LinalgFuseElementwise, LinalgGeneralize, LinalgInlineScalarOperands, LinalgMorph, MorphDirections, InlineTable, OpRule, LoopInvariantCodeMotion, Sccp, SymbolDce, CommonSubexpressionElimination, DeadCodeElimination, Mem2Reg, RegionSimplify, Aarch64RegAlloc, RiscvRegAlloc};

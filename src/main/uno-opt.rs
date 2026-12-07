@@ -20,7 +20,7 @@ use mliruno::format::{dialect, At, Dialects, Exec, SsaCfg};
 use mliruno::moremath::{ThreadMulti, ThreadSingle};
 use mliruno::pass::{
     Aarch64RegAlloc, AffineToScf, ArithToLlvm, Canonicalize, CfToLlvm, CommonSubexpressionElimination, ComplexRange, ComplexToLlvm, ConvertToLlvm, DeadCodeElimination, ExpandStridedMetadata, Inline, FuncToLlvm, IndexToLlvm, LlvmToAarch64, LlvmToRiscv, LoopInvariantCodeMotion, LlvmTypes, Sccp, MathToLibm, MathToLlvm,
-    Mem2Reg, MemRefToLlvm, Pass, PassCx, PassManager, ReconcileUnrealizedCasts, RequestCWrappers, RegionSimplify, AffineLoopInvariantCodeMotion, AffineExpandIndexOps, AffineVectorize, LinalgFoldIntoElementwise, LinalgFuseElementwise, LinalgGeneralize, LinalgInlineScalarOperands, LinalgMorph, MorphDirections, RiscvRegAlloc, ScfToCf, SymbolDce, UbToLlvm, VectorToLlvm, VectorToLlvmOptions,
+    Mem2Reg, MemRefToLlvm, Pass, PassCx, PassManager, ReconcileUnrealizedCasts, RequestCWrappers, RegionSimplify, AffineFoldMemRefAliasOps, AffineLoopInvariantCodeMotion, AffineExpandIndexOps, AffineVectorize, LinalgFoldIntoElementwise, LinalgFuseElementwise, LinalgGeneralize, LinalgInlineScalarOperands, LinalgMorph, MorphDirections, RiscvRegAlloc, ScfToCf, SymbolDce, UbToLlvm, VectorToLlvm, VectorToLlvmOptions,
 };
 
 const SPLIT_MARKER: &str = "// -----";
@@ -62,7 +62,7 @@ struct Cli {
 
 /// 可以单独作为选项给出的 pass：（名字，说明）。名字也是 clap 的参数名，选项写在 `=` 后（`k=v` 以空格分隔），
 /// 如 `--canonicalize="region-simplify=aggressive"`、`--convert-func-to-llvm="index-bitwidth=32"`
-const PASSES: [(&str, &str); 38] = [
+const PASSES: [(&str, &str); 39] = [
     ("canonicalize", "规范化（选项 region-simplify=normal|aggressive）"),
     ("cse", "公共子表达式消除"),
     ("dce", "死代码消除"),
@@ -96,6 +96,7 @@ const PASSES: [(&str, &str); 38] = [
     ("affine-expand-index-ops", "affine.delinearize_index / linearize_index 展开成 arith"),
     ("affine-expand-index-ops-as-affine", "affine.delinearize_index / linearize_index 展开成 affine.apply"),
     ("affine-loop-invariant-code-motion", "affine.for 内不变 op 外提"),
+    ("affine-fold-memref-alias-ops", "仿射读写折过 memref 别名 op"),
     ("affine-super-vectorize", "affine 循环超向量化（virtual-vector-size、test-fastest-varying、vectorize-reductions）"),
     ("linalg-inline-scalar-operands", "linalg.generic 中常量 map 的输入内联进函数体"),
     ("linalg-fold-into-elementwise", "linalg.transpose / broadcast 折进使用它的 linalg.elementwise"),
@@ -276,6 +277,7 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
         "affine-expand-index-ops" => no_opts(&kv).map(|()| Box::new(AffineExpandIndexOps::new()) as Box<dyn Pass>),
         "affine-expand-index-ops-as-affine" => no_opts(&kv).map(|()| Box::new(AffineExpandIndexOps::as_affine()) as Box<dyn Pass>),
         "affine-loop-invariant-code-motion" => no_opts(&kv).map(|()| Box::new(AffineLoopInvariantCodeMotion::new()) as Box<dyn Pass>),
+        "affine-fold-memref-alias-ops" => no_opts(&kv).map(|()| Box::new(AffineFoldMemRefAliasOps::new()) as Box<dyn Pass>),
         "affine-super-vectorize" => {
             let ints = |v: &str| v.split(',').filter(|x| !x.is_empty()).map(|x| x.trim().parse::<i64>().map_err(|_| format!("{name} 的选项应是整数列表：{v}"))).collect::<Result<Vec<i64>, String>>();
             let (mut sizes, mut fastest, mut red) = (Vec::new(), Vec::new(), false);

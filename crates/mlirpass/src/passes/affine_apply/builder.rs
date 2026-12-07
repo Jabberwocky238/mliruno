@@ -20,6 +20,15 @@ impl<'r, 's, 'a> ComposedApply<'r, 's, 'a> {
         Self { rw, before }
     }
 
+    pub(crate) fn rw(&mut self) -> &mut Rewriter<'s, 'a> {
+        self.rw
+    }
+
+    /// 插入点：在这个 op 之前
+    pub(crate) fn before(&self) -> OpId {
+        self.before
+    }
+
     pub(crate) fn composer(&self) -> MapComposer<'_, '_, 'a> {
         MapComposer::new(self.rw.ctx(), self.rw.ssa(), self.rw.behaviors())
     }

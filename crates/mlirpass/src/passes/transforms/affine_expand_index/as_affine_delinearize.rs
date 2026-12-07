@@ -7,7 +7,7 @@ use mlircontext::{OpId, ValueId, VectorType};
 use mlirformat::dialects::affine;
 
 use super::VectorUnroll;
-use crate::passes::affine_apply::{ComposedApply, MapComposer, Ofr};
+use crate::passes::affine_apply::{ComposedApply, Ofr};
 use crate::{Rewriter, Rule};
 
 pub(super) struct DelinearizeAsAffine;
@@ -18,9 +18,9 @@ impl DelinearizeAsAffine {
         let statics = x.static_basis.dense_values().unwrap_or_default();
         if x.multi_index.len() == statics.len() {
             let dynamic = if statics[0] == i64::MIN { &x.dynamic_basis[1..] } else { &x.dynamic_basis[..] };
-            return MapComposer::mixed(&statics[1..], dynamic);
+            return Ofr::mixed(&statics[1..], dynamic);
         }
-        MapComposer::mixed(&statics, &x.dynamic_basis)
+        Ofr::mixed(&statics, &x.dynamic_basis)
     }
 }
 

@@ -1,0 +1,23 @@
+//! `affine.store` 的目标是 subview / expand_shape / collapse_shape 时改写源（上游 `AffineStoreOpOf*Folder`）。
+
+use mlircontext::{AffineMap, Attribute, OpId};
+use mlirformat::dialects::affine;
+
+use super::AliasFolder;
+use crate::{Rewriter, Rule};
+
+pub(super) struct StoreOfAlias;
+
+impl<'a> Rule<'a> for StoreOfAlias {
+    type Root = affine::StoreOp;
+
+    fn rewrite(&self, x: &affine::StoreOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let mut f = AliasFolder::new(rw, op);
+        let Some((source, indices)) = f.resolve(x.memref, &x.map, &x.indices) else { return false };
+        let map = Attribute::from(&AffineMap::identity(indices.len() as u32));
+        let new = affine::StoreOp { value: x.value, memref: source, indices, map, ..Default::default() };
+        f.rw().create(&new, op);
+        f.rw().erase(op);
+        true
+    }
+}
