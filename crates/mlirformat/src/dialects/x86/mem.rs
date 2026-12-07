@@ -176,7 +176,17 @@ impl Mem {
                 if !neg && p.eat("*") {
                     p.ws();
                     let at = p.pos();
-                    if let Some(vr) = p.word().ok().and_then(Vreg::from_asm) {
+                    let w2 = p.word().ok();
+                    // `1*eiz`：不带变址的 SIB（倍数只能是 1）
+                    if let Some(z @ ("riz" | "eiz")) = w2 {
+                        if v != 1 || iz.is_some() {
+                            return p.err("riz / eiz 只能写一次，倍数只能是 1");
+                        }
+                        m.sib = true;
+                        iz = Some(z == "eiz");
+                        continue;
+                    }
+                    if let Some(vr) = w2.and_then(Vreg::from_asm) {
                         if vidx.is_some() || index.is_some() {
                             return p.err("变址重复");
                         }
@@ -271,7 +281,8 @@ impl Mem {
             sizes.push(gpr_of(ssa, v, op)?.size);
         }
         Ok(MemPhys {
-            a32: !sizes.is_empty() && (self.a32 || sizes.iter().all(|s| *s == Size::D)),
+            // 没有寄存器时只有 `[eiz]`（带 SIB）算 32 位寻址
+            a32: if sizes.is_empty() { self.a32 && self.sib } else { self.a32 || sizes.iter().all(|s| *s == Size::D) },
             base: reg(self.base)?,
             index,
             scale: self.scale,
@@ -301,7 +312,7 @@ impl Mem {
             None => reg(m.index),
         };
         // 寄存器的当前值可能是别的位宽写的：32 位寻址记下来
-        let gpr = base.is_some() || (index.is_some() && m.vsib == 0);
+        let gpr = base.is_some() || (index.is_some() && m.vsib == 0) || m.sib;
         Self { base, index, scale: m.scale, disp: m.disp, rip: m.rip, disp_len: m.disp_len, sib: m.sib, seg: m.seg, a32: m.a32 && gpr }
     }
 }
@@ -483,6 +494,9 @@ impl MemPhys {
         } else if self.sib && self.base.is_some_and(|b| b & 7 != 4) {
             // 不需要 SIB 却带了：写成 riz / eiz
             parts.push(String::from(if self.a32 { "eiz" } else { "riz" }));
+        } else if self.sib && self.base.is_none() {
+            // 没有寄存器却带 SIB：32 位模式的另一种写法，或 64 位模式的 32 位寻址（`67`）
+            parts.push(String::from("1*eiz"));
         }
         let seg = self.seg.and_then(|s| SEGS.get(usize::from(s))).map_or(String::new(), |s| format!("{s}:"));
         let mut out = format!("{seg}[{}", parts.join(" + "));

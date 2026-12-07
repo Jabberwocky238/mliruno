@@ -29,7 +29,7 @@ X86 = os.path.join(ROOT, "crates/mlirformat/src/dialects/x86")
 
 VREG = {"VR128": 0, "VR128X": 0, "FR32": 0, "FR64": 0, "FR16X": 0, "FR32X": 0, "FR64X": 0, "FR16": 0, "VR256": 1, "VR256X": 1, "VR512": 2}
 # `GR32orGR64`（pextrw 等的目的）：编码不看 W，按 32 位写
-GREG = {"GR8": 8, "GR16": 16, "GR32": 32, "GR64": 64, "GR32orGR64": 32}
+GREG = {"GR8": 8, "GR16": 16, "GR32": 32, "GR64": 64, "GR32orGR64": 32, "GR16orGR32orGR64": 16}
 MEM = {
     "i8mem": 1, "i16mem": 2, "i32mem": 4, "i64mem": 8, "i128mem": 16, "i256mem": 32, "i512mem": 64,
     "f16mem": 2, "f32mem": 4, "f64mem": 8, "f80mem": 10, "f128mem": 16, "f256mem": 32, "f512mem": 64,
@@ -52,7 +52,7 @@ for _n, _names in enumerate([("RAX", "EAX", "AX", "AL"), ("RCX", "ECX", "CX", "C
             IMPLICIT[_r] = ("Opnd::R(%d)" % _bits, _n, _r.lower())
 IMPLICIT["XMM0"] = ("Opnd::V(0)", 0, "xmm0")
 # x87 的控制字 / 状态字（连同寄存器栈）合成一个隐式状态
-X87_REGS = ("FPCW", "FPSW")
+X87_REGS = ("FPCW", "FPSW") + tuple("ST%d" % i for i in range(8))
 IMPLICIT["X87"] = ("Opnd::X87", 0, "x87")
 # 汇编里写死的操作数（与宏的 LITS 一致）
 LITS = ["cl", "xmm0", "1", "al", "ax", "eax", "rax", "dx", "st", "es", "cs", "ss", "ds", "fs", "gs"]
@@ -324,12 +324,24 @@ def row_of(r):
     rc = any(t == "AVX512RC" for t, _ in ins)
     # gather / scatter 的写掩码执行后被改写（`$mask = $mask_wb`）：结果 `mask_out`
     kwb = tied.get("mask") == "mask_wb" and re.fullmatch(r"VK\d+WM", kinds.get("mask_wb", "")) is not None
+    # 结果绑在非首个源上（VEX gather 的 `$mask = $mask_wb`）：编码位置随那个源
+    first_in = ins[0][1] if ins else None
+    late = {b: a for a, b in tied.items() if a != first_in}
     mi = []
     for t, n in outs + ins:
-        if n == "mask" or t == "AVX512RC" or n in tied or (kwb and n == "mask_wb"):
+        if n in late or (kwb and n == "mask_wb") or t == "AVX512RC":
+            continue
+        if n in tied and tied[n] in late and not kwb:
+            mi.append(tied[n])
+            continue
+        # `mask`：EVEX 写掩码（maskmovq 的 `mask` 是普通寄存器）
+        if (n == "mask" and kinds[n].startswith("VK")) or n in tied:
             continue
         mi.append(n)
     form = r["Form"]
+    # MRMX：ModRM.reg 不用（`nop dword ptr [..]` 的 0F 1F），编成 0
+    if form in ("MRMXm", "MRMXr"):
+        form = "MRM0" + form[-1]
     seq = form_slots(form, len(mi), bool(r.get("hasVEX_4V")))
     if seq is None:
         return None

@@ -16,7 +16,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
     generic_only,
     mcfmt = "VEX.128.66.0F38.W1 93 /r | VEX.256.66.0F38.W1 93 /r",
     asmfmt = "vgatherqpd xmm1, vm64x, xmm3 | vgatherqpd ymm1, vm64y, ymm3",
-    op_en = "RVM",
+    op_en = "RMV",
     traits(AttrSizedOperandSegments)
 )]
 #[derive(PartialEq)]
