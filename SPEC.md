@@ -584,16 +584,22 @@ moremath 就是现有的 moremath（`~/mliruno-bak/crates/moremath`，0.2.3：bf
   - rustc 负责解析、类型检查、借用检查、单态化；后端把 MIR 翻成 llvm 方言 IR，用 mliruno 解析校验后输出（`--emit=llvm-ir`）。
   - 该 crate 依赖 nightly（`rustc_private` + rustc-dev 组件），**不进主 workspace**：自带 `[workspace]` 与 `rust-toolchain.toml`，按发布版本依赖 `mliruno`（本地 `[patch.crates-io]` 指向仓库）。它放在 `exts/`，不算 mliruno 的 crate 之一（所以不受"不新增 crate"限制）。
   - ulang 编 `.rs`：调 `rustc -Zcodegen-backend=<该后端 dylib> -Ccodegen-units=1` 得到 llvm 方言；`-S -emit-llvm` 停在这里，
-    否则接着 mem2reg → canonicalize → cse → `convert-llvm-to-riscv` → `riscv-regalloc`，再按 `-S` / `-c` / 链接输出。
-    目前只有 riscv64 有 llvm → 目标机的下降。
+    否则接着 mem2reg → canonicalize → cse → 选指令（`convert-llvm-to-riscv` / `convert-llvm-to-aarch64`）→ 寄存器分配
+    （`riscv-regalloc` / `aarch64-regalloc`），再按 `-S` / `-c` / 链接输出。riscv64、aarch64 有 llvm → 目标机的下降（x86 未做）。
   - 后端只翻译单态化后可达的基本块（同 rustc 的 `mono_reachable`），走不到的块只留 `llvm.unreachable`。
-  - `riscv-regalloc`（mlirpass）是线性扫描：区间取活跃范围的外包；跨调用的值只用 `s*` / `fs*`（序言 / 尾声里保存恢复）；
-    拷贝两端优先同一寄存器；放不下的值溢出到栈槽（用前读进 t0–t2 / ft0–ft2，定义后存回）。块参数在 `j` / `fallthrough`
-    前做并行拷贝（带实参的 `bcond` 边先拆块）；`auipc` 在每个使用者前重算；帧对象经帧指针 s0 访问。
+  - 寄存器分配（mlirpass `transforms/regalloc.rs` 的通用核心 + 各目标的机器描述 `Machine`）是线性扫描：区间取活跃范围的外包；
+    跨调用的值只用被调用者保存的寄存器（序言 / 尾声里保存恢复）；拷贝两端优先同一寄存器；放不下的值溢出到栈槽（用前读进
+    临时寄存器，定义后存回）。块参数在无条件跳转 / 落空前做并行拷贝（带实参的条件跳转边先拆块）；帧对象经帧指针访问。
+    riscv：临时 t0–t2 / ft0–ft2，`auipc` 在每个使用者前重算，帧指针 s0。aarch64：临时 x15–x17 / v29–v31，x14 现算大偏移，
+    x18 保留，帧指针 x29；编号 31 的入口块参数里第一个是进入时的 sp、其余是零寄存器（选指令保证次序）。
+  - 选指令的值约定（两个目标相同）：整数、指针都在 64 位寄存器里，`i8` / `i16` / `i32` 符号扩展，`i1` 为 0 / 1。
   - 调用约定（LP64D）：整数 a0–a7、浮点 fa0–fa7，浮点寄存器用完占剩下的整数寄存器（fmv），再用完按次序上栈（每个 8 字节）。
     调用方选指令时用 `addi sp, sp, 0` 标出"调用时的 sp"并往它上面存实参，寄存器分配把它换成序言后的 sp、在帧底留出实参区；
     被调用方从进入时的 sp（经帧指针）读。
+  - 调用约定（AAPCS64）：整数 x0–x7、浮点 v0–v7，用完的按次序上栈（每个 8 字节）；"调用时的 sp"用 `add sp, sp, #0` 标出。
+    窄整数实参与返回值的高位不定（与 RISC-V 不同），收到时按值的约定扩展。`bl` / `blr` / `ret` 带隐式读写（同 riscv 的 `call` / `jr`）。
   - 全局数据 `llvm.mlir.global` 由 mlirtarget 的 `GlobalData` 输出（`dense` 初值，或 initializer 里的
     constant / addressof / insertvalue 拼成字节与地址重定位）。
   - 语义验证（tests/ 下，各用例与普通 rustc 的结果比对）：`run.sh` 借上游 mlir-translate / llc；`run-riscv.sh` 全走 mliruno
-    （ulang 出 riscv64 `.o`，本机 ld.lld 与 musl 静态链接，docker `mliruno-cross` 里 qemu-riscv64 运行）。
+    （ulang 出 riscv64 `.o`，本机 ld.lld 与 musl 静态链接，docker `mliruno-cross` 里 qemu-riscv64 运行）；`run-aarch64.sh`
+    同样全走 mliruno（ulang 出 aarch64 `.o`，容器里 aarch64-linux-gnu-gcc 与 glibc 静态链接，qemu-aarch64 运行）。

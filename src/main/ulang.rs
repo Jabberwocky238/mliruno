@@ -2,7 +2,7 @@
 //!
 //! | 输入 | 处理 |
 //! | --- | --- |
-//! | `.rs` | rustc 做前端、mliruno 的 rustc 后端（`exts/rustc_codegen_mliruno`）把 MIR 翻成 llvm 方言；再 mem2reg、规范化、CSE、选指令（目前只有 riscv64）、寄存器分配 |
+//! | `.rs` | rustc 做前端、mliruno 的 rustc 后端（`exts/rustc_codegen_mliruno`）把 MIR 翻成 llvm 方言；再 mem2reg、规范化、CSE、选指令（riscv64、aarch64）、寄存器分配 |
 //! | `.mlir` | 读入 IR；须已是目标方言（`func.func` 里是机器指令、`memref.global` 是数据） |
 //! | `.s` | 汇编：非 `.L` 开头的标签开始一个函数，`.globl` 标出全局符号 |
 //! | `.o` / `.a` | 只参与链接 |
@@ -32,7 +32,7 @@ use mliruno::format::dialects::riscv::Riscv as RiscvIsa;
 use mliruno::format::dialects::x86::X86;
 use mliruno::format::{At, Dialect, Dialects, Exec, SsaCfg};
 use mliruno::moremath::ThreadMulti;
-use mliruno::pass::{Canonicalize, CommonSubexpressionElimination, LlvmToRiscv, Mem2Reg, PassCx, PassManager, RiscvRegAlloc};
+use mliruno::pass::{Aarch64RegAlloc, Canonicalize, CommonSubexpressionElimination, LlvmToAarch64, LlvmToRiscv, Mem2Reg, PassCx, PassManager, RiscvRegAlloc};
 use mliruno::target::{Aarch64, ElfArch, ElfWriter, I386, Layout, Linker, Object, ObjectBuilder, Riscv, X86_64};
 
 const HELP: &str = "\
@@ -413,16 +413,13 @@ impl<'d> Driver<'d> {
     /// llvm 方言 → 目标机器指令：mem2reg、规范化、CSE、选指令、寄存器分配；`module` 拆掉，内容放到顶层
     fn lower_llvm<'a>(&self, path: &Path, src: &'a str) -> Result<SsaCfg<'a>, String> {
         let err = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
-        if !matches!(self.arch, Arch::Riscv64 { .. }) {
-            return Err(err(&"llvm 方言目前只能下降到 riscv64（-target riscv64）"));
-        }
+        let pm = PassManager::new().add(Mem2Reg::new()).add(Canonicalize::new()).add(CommonSubexpressionElimination::new());
+        let pm = match self.arch {
+            Arch::Riscv64 { .. } => pm.add(LlvmToRiscv::new()).add(RiscvRegAlloc::new()),
+            Arch::Aarch64 => pm.add(LlvmToAarch64::new()).add(Aarch64RegAlloc::new()),
+            _ => return Err(err(&"llvm 方言目前只能下降到 riscv64、aarch64（-target riscv64 / aarch64）")),
+        };
         let mut ssa = self.dialects.parse(self.ctx, src, self.exec).map_err(|e| err(&e))?;
-        let pm = PassManager::new()
-            .add(Mem2Reg::new())
-            .add(Canonicalize::new())
-            .add(CommonSubexpressionElimination::new())
-            .add(LlvmToRiscv::new())
-            .add(RiscvRegAlloc::new());
         pm.run(PassCx::new(self.ctx, self.dialects), &mut ssa, self.exec).map_err(|e| err(&e))?;
         let top = ssa.top();
         let modules: Vec<_> = ssa.block_ops(top).filter(|&op| &**ssa.op(op).name() == "builtin.module").collect();

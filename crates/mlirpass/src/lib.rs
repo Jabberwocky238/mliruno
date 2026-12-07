@@ -16,10 +16,10 @@ mod passes;
 
 pub use behaviors::{Access, Allocation, Behaviors, Branch, BranchCx, BranchTable, Effect, EffectKind, Effects, EffectsTable, Fold, FoldOutcome, FoldTable, Folded, Materialize, Point, PromoteTable, RegionBranch, RegionBranchTable, RegionTerminator, Rewriter, Rule, RuleTable, SlotAccess, Successor};
 pub(crate) use behaviors::Change;
-pub(crate) use ext::{SsaExt, TypeExt};
+pub(crate) use ext::{OperationExt, SsaExt, TypeExt};
 pub use error::PassError;
 pub use pass::{Pass, PassCx};
-pub use passes::{AffineToScf, ArithToLlvm, CfToLlvm, ComplexRange, ComplexToLlvm, ExpandStridedMetadata, FuncToLlvm, IndexToLlvm, LlvmToRiscv, MathToLibm, MathToLlvm, MemRefToLlvm, UbToLlvm, LlvmTypes, ReconcileUnrealizedCasts, RequestCWrappers, ScfToCf, VectorToLlvm, VectorToLlvmOptions, Canonicalize, CommonSubexpressionElimination, DeadCodeElimination, GeneralizeTable, Inline, InlineTable, LinalgFoldIntoElementwise, LinalgFuseElementwise, LinalgGeneralize, LinalgInlineScalarOperands, LinalgMorph, MorphDirections, OpRule, LoopInvariantCodeMotion, Mem2Reg, RiscvRegAlloc, PassManager, Sccp, RegionSimplify, SymbolDce};
+pub use passes::{AffineToScf, ArithToLlvm, CfToLlvm, ComplexRange, ComplexToLlvm, ExpandStridedMetadata, FuncToLlvm, IndexToLlvm, LlvmToAarch64, LlvmToRiscv, MathToLibm, MathToLlvm, MemRefToLlvm, UbToLlvm, LlvmTypes, ReconcileUnrealizedCasts, RequestCWrappers, ScfToCf, VectorToLlvm, VectorToLlvmOptions, Canonicalize, CommonSubexpressionElimination, DeadCodeElimination, GeneralizeTable, Inline, InlineTable, LinalgFoldIntoElementwise, LinalgFuseElementwise, LinalgGeneralize, LinalgInlineScalarOperands, LinalgMorph, MorphDirections, OpRule, LoopInvariantCodeMotion, Mem2Reg, Aarch64RegAlloc, RiscvRegAlloc, PassManager, Sccp, RegionSimplify, SymbolDce};
 
 /// 编译期断言：嵌套并行要把借出的 `SsaCfg` 交给别的线程（Send），并在各线程共享 `Context` / `Dialects`（Sync）
 const _: () = {

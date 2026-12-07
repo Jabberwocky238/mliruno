@@ -98,6 +98,10 @@ pub(super) trait Machine {
 
     /// `op` 若是寄存器拷贝，它的源
     fn copy_src(ssa: &SsaCfg<'_>, op: OpId) -> Option<ValueId>;
+    /// `op` 的第 0 个结果与第几个 operand 必须同一个寄存器（读改写，如 aarch64 `movk`）
+    fn tied(_ssa: &SsaCfg<'_>, _op: OpId) -> Option<usize> {
+        None
+    }
     fn is_call(ssa: &SsaCfg<'_>, op: OpId) -> bool;
     /// 返回指令：第 0 个 operand 是返回地址
     fn is_ret(ssa: &SsaCfg<'_>, op: OpId) -> bool;
@@ -216,6 +220,7 @@ impl<'s, 'a, M: Machine> Func<'s, 'a, M> {
             }
         }
         self.spill_code()?;
+        self.tie()?;
         self.pass_args()?;
 
         // 帧：溢出槽 + 被调用者保存寄存器 + 调用方的帧指针 + 帧对象
@@ -565,7 +570,7 @@ impl<'s, 'a, M: Machine> Func<'s, 'a, M> {
             // 拷贝两端尽量同一个寄存器：定义它的拷贝的源、拷贝它的目标
             let mut hints: Vec<u8> = Vec::new();
             if let Some(d) = ssa.defining_op(it.v)
-                && let Some(src) = M::copy_src(ssa, d)
+                && let Some(src) = M::copy_src(ssa, d).or_else(|| M::tied(ssa, d).map(|i| ssa.operands(d)[i]))
             {
                 match (locs.get(&src).copied(), M::reg_of(ssa.value_type(src))) {
                     (Some(Loc::Reg(r)), _) | (None, Some((_, Some(r)))) => hints.push(r),
@@ -660,6 +665,30 @@ impl<'s, 'a, M: Machine> Func<'s, 'a, M> {
                 let sp1 = self.sp1;
                 M::store(&mut self.cx, &mut c, r, sp1, s);
             }
+        }
+        Ok(())
+    }
+
+    /// 第 5 步中：读改写 op 的绑定 operand 与结果不在同一寄存器时，op 前把 operand 拷进结果的寄存器。
+    /// 结果的寄存器在 op 处只可能被以这个 op 为最后使用者的 operand 占着，所以别的 operand 不能也在那里
+    fn tie(&mut self) -> Result<(), String> {
+        for o in self.ops() {
+            let Some(i) = M::tied(self.ssa(), o) else { continue };
+            let ssa = self.ssa();
+            let v = ssa.operands(o)[i];
+            let num = |x: ValueId| M::reg_of(ssa.value_type(x)).and_then(|(_, n)| n);
+            let (Some(a), Some(r)) = (num(v), num(ssa.result(o, 0))) else {
+                return Err(format!("`{}` 的绑定 operand 没分到寄存器", ssa.name(o)));
+            };
+            if a == r {
+                continue;
+            }
+            if ssa.operands(o).iter().enumerate().any(|(k, &x)| k != i && num(x) == Some(r)) {
+                return Err(format!("`{}` 的结果寄存器还被别的 operand 占着", ssa.name(o)));
+            }
+            let mut c = Cursor { at: At::Before(o) };
+            let nv = M::mv(&mut self.cx, &mut c, v, r);
+            self.cx.ssa.set_operand(o, i, nv);
         }
         Ok(())
     }

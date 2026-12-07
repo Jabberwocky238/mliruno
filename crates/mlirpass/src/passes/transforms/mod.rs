@@ -1,5 +1,6 @@
 //! 通用变换（不属于某个方言）
 
+mod aarch64_regalloc;
 mod canonicalize;
 mod cse;
 mod dce;
@@ -20,6 +21,7 @@ mod symbol_dce;
 #[cfg(test)]
 mod test_simplify_regions;
 
+pub use aarch64_regalloc::Aarch64RegAlloc;
 pub use canonicalize::Canonicalize;
 pub use cse::CommonSubexpressionElimination;
 pub use dce::DeadCodeElimination;

@@ -19,7 +19,7 @@ use mliruno::format::dialects::builtin;
 use mliruno::format::{dialect, At, Dialects, Exec, SsaCfg};
 use mliruno::moremath::{ThreadMulti, ThreadSingle};
 use mliruno::pass::{
-    AffineToScf, ArithToLlvm, Canonicalize, CfToLlvm, CommonSubexpressionElimination, ComplexRange, ComplexToLlvm, DeadCodeElimination, ExpandStridedMetadata, Inline, FuncToLlvm, IndexToLlvm, LlvmToRiscv, LoopInvariantCodeMotion, LlvmTypes, Sccp, MathToLibm, MathToLlvm,
+    Aarch64RegAlloc, AffineToScf, ArithToLlvm, Canonicalize, CfToLlvm, CommonSubexpressionElimination, ComplexRange, ComplexToLlvm, DeadCodeElimination, ExpandStridedMetadata, Inline, FuncToLlvm, IndexToLlvm, LlvmToAarch64, LlvmToRiscv, LoopInvariantCodeMotion, LlvmTypes, Sccp, MathToLibm, MathToLlvm,
     Mem2Reg, MemRefToLlvm, Pass, PassCx, PassManager, ReconcileUnrealizedCasts, RequestCWrappers, RegionSimplify, LinalgFoldIntoElementwise, LinalgFuseElementwise, LinalgGeneralize, LinalgInlineScalarOperands, LinalgMorph, MorphDirections, RiscvRegAlloc, ScfToCf, SymbolDce, UbToLlvm, VectorToLlvm, VectorToLlvmOptions,
 };
 
@@ -62,12 +62,13 @@ struct Cli {
 
 /// 可以单独作为选项给出的 pass：（名字，说明）。名字也是 clap 的参数名，选项写在 `=` 后（`k=v` 以空格分隔），
 /// 如 `--canonicalize="region-simplify=aggressive"`、`--convert-func-to-llvm="index-bitwidth=32"`
-const PASSES: [(&str, &str); 31] = [
+const PASSES: [(&str, &str); 33] = [
     ("canonicalize", "规范化（选项 region-simplify=normal|aggressive）"),
     ("cse", "公共子表达式消除"),
     ("dce", "死代码消除"),
     ("mem2reg", "内存槽提升为 SSA 值"),
-    ("riscv-regalloc", "riscv 寄存器分配与栈帧（全部溢出）"),
+    ("riscv-regalloc", "riscv 寄存器分配（线性扫描）与栈帧"),
+    ("aarch64-regalloc", "aarch64 寄存器分配（线性扫描）与栈帧"),
     ("convert-arith-to-llvm", "arith → llvm（选项 index-bitwidth=N）"),
     ("convert-cf-to-llvm", "cf → llvm（选项 index-bitwidth=N）"),
     ("convert-complex-to-llvm", "complex → llvm（选项 complex-range=improved|basic|none）"),
@@ -84,6 +85,7 @@ const PASSES: [(&str, &str); 31] = [
     ("reconcile-unrealized-casts", "消掉成对的 unrealized_conversion_cast"),
     ("llvm-request-c-wrappers", "给每个 func.func 加 llvm.emit_c_interface"),
     ("convert-llvm-to-riscv", "llvm → riscv 选指令"),
+    ("convert-llvm-to-aarch64", "llvm → aarch64 选指令"),
     ("symbol-dce", "删掉没人引用的可丢弃符号"),
     ("inline", "内联函数调用（选项 default-pipeline=canonicalize|空、max-iterations=N、inlining-threshold=N）"),
     ("loop-invariant-code-motion", "把循环里与循环无关的纯 op 提到循环前面"),
@@ -192,6 +194,7 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
         "dce" => no_opts(&kv).map(|()| Box::new(DeadCodeElimination::new()) as Box<dyn Pass>),
         "mem2reg" => no_opts(&kv).map(|()| Box::new(Mem2Reg::new()) as Box<dyn Pass>),
         "riscv-regalloc" => no_opts(&kv).map(|()| Box::new(RiscvRegAlloc::new()) as Box<dyn Pass>),
+        "aarch64-regalloc" => no_opts(&kv).map(|()| Box::new(Aarch64RegAlloc::new()) as Box<dyn Pass>),
         "convert-arith-to-llvm" => llvm_types(name, &kv, &[]).map(|(t, _)| Box::new(ArithToLlvm::new(t)) as Box<dyn Pass>),
         "convert-cf-to-llvm" => llvm_types(name, &kv, &[]).map(|(t, _)| Box::new(CfToLlvm::new(t)) as Box<dyn Pass>),
         "convert-complex-to-llvm" => {
@@ -244,6 +247,7 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
         "reconcile-unrealized-casts" => no_opts(&kv).map(|()| Box::new(ReconcileUnrealizedCasts::new()) as Box<dyn Pass>),
         "llvm-request-c-wrappers" => no_opts(&kv).map(|()| Box::new(RequestCWrappers::new()) as Box<dyn Pass>),
         "convert-llvm-to-riscv" => no_opts(&kv).map(|()| Box::new(LlvmToRiscv::new()) as Box<dyn Pass>),
+        "convert-llvm-to-aarch64" => no_opts(&kv).map(|()| Box::new(LlvmToAarch64::new()) as Box<dyn Pass>),
         "symbol-dce" => no_opts(&kv).map(|()| Box::new(SymbolDce::new()) as Box<dyn Pass>),
         "linalg-generalize-named-ops" => no_opts(&kv).map(|()| Box::new(LinalgGeneralize::new()) as Box<dyn Pass>),
         "linalg-specialize-generic-ops" => no_opts(&kv).map(|()| Box::new(LinalgMorph::specialize()) as Box<dyn Pass>),

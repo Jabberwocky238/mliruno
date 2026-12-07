@@ -1,0 +1,239 @@
+//! 访存与地址的选指令规则：`load`、`store`、`getelementptr`、`mlir.addressof`。不是 pass。
+//!
+//! - 取数按位宽：`i1` / `i8` / `i16` / `i32` → `ldrsb` / `ldrsh` / `ldrsw`（符号扩展到 64 位，正合值的约定；`i1` 存的是
+//!   0 / 1），`i64` / `ptr` → `ldr x`；`f32` / `f64` → `ldr s` / `ldr d`。存数 `strb` / `strh` / `str w` / `str x` /
+//!   `str s` / `str d`。原子的（带 `ordering`）不转。
+//! - 地址是"基址 ± 常量"（`add` / `sub` 立即数）时折进访存指令的偏移：放得进按大小缩放的无符号 12 位偏移就用它，
+//!   否则 -256..256 时用不缩放的编码（`ldur` / `stur`，op 按偏移自己挑）。
+//! - `getelementptr` 按 [`Ty`] 的布局算：常量部分合成一个偏移，动态下标按元素大小移位或乘。
+
+use alloc::vec::Vec;
+
+use mlircontext::{Attribute, OpId, ValueId};
+use mlirformat::dialects::aarch64::{self, DataKind, DataReg, FpSize, Fpr, Lo12};
+use mlirformat::dialects::llvm::{self, AtomicOrdering};
+
+use super::super::Cast;
+use super::super::llvm_lower::{Ty, parse_int};
+use super::emit::{Class, Emit, XV};
+use crate::{Rewriter, Rule, RuleTable};
+
+/// 访问 `size` 字节时偏移 `off` 能直接编码：按大小缩放的无符号 12 位，或不缩放的 -256..256（编码由 op 自己挑）
+fn encodable(off: i64, size: i64) -> bool {
+    (off >= 0 && off % size == 0 && off / size < 4096) || (-256..256).contains(&off)
+}
+
+/// 地址拆成（基址，偏移）：基址是 `add` / `sub` 立即数且偏移放得进时折进去
+fn address(e: &Emit<'_, '_, '_>, v: ValueId, size: i64) -> (ValueId, Lo12) {
+    let folded = if let Some(a) = e.rw.def::<aarch64::AddImm>(v)
+        && let Lo12::Imm(k) = a.imm
+        && !a.lsl12
+        && a.rd.num.is_none()
+    {
+        Some((a.rn, k))
+    } else if let Some(a) = e.rw.def::<aarch64::SubImm>(v)
+        && !a.lsl12
+        && a.rd.num.is_none()
+    {
+        Some((a.rn, -i64::from(a.imm12)))
+    } else {
+        None
+    };
+    match folded.filter(|&(_, k)| encodable(k, size)) {
+        Some((b, k)) => (b, Lo12::Imm(k)),
+        None => (v, Lo12::Imm(0)),
+    }
+}
+
+fn atomic(o: Option<AtomicOrdering>) -> bool {
+    !matches!(o, None | Some(AtomicOrdering::NotAtomic))
+}
+
+/// 访问的字节数
+const fn bytes(c: Class) -> Option<i64> {
+    match c {
+        Class::X(1 | 8) => Some(1),
+        Class::X(16) => Some(2),
+        Class::X(32) | Class::F32 => Some(4),
+        Class::X(64) | Class::F64 => Some(8),
+        Class::X(_) => None,
+    }
+}
+
+/// llvm.load
+struct Load;
+
+impl<'a> Rule<'a> for Load {
+    type Root = llvm::LoadOp;
+
+    fn rewrite(&self, r: &llvm::LoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Some(c) = Class::of(&r.res) else { return false };
+        let Some(size) = bytes(c) else { return false };
+        if atomic(r.ordering) {
+            return false;
+        }
+        let mut e = Emit::new(rw, op);
+        let Some(addr) = e.get(r.addr) else { return false };
+        let (rn, offset) = address(&e, addr, size);
+        let unscaled = false;
+        let rt = DataReg::Gpr(XV);
+        let v = match c {
+            Class::X(1 | 8) => e.v(&aarch64::Ldrsb { rt, rn, offset, unscaled }),
+            Class::X(16) => e.v(&aarch64::Ldrsh { rt, rn, offset, unscaled }),
+            Class::X(32) => e.v(&aarch64::Ldrsw { rt, rn, offset, unscaled }),
+            Class::X(_) => e.v(&aarch64::Ldr { rt, rn, offset, unscaled }),
+            Class::F32 => e.v(&aarch64::Ldr { rt: DataReg::Fpr(Fpr { size: FpSize::S, num: None }), rn, offset, unscaled }),
+            Class::F64 => e.v(&aarch64::Ldr { rt: DataReg::Fpr(Fpr { size: FpSize::D, num: None }), rn, offset, unscaled }),
+        };
+        Cast::replace(e.rw, op, &[v]);
+        true
+    }
+}
+
+/// llvm.store
+struct Store;
+
+impl<'a> Rule<'a> for Store {
+    type Root = llvm::StoreOp;
+
+    fn rewrite(&self, r: &llvm::StoreOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Some(c) = Class::of(rw.ssa().value_type(r.value)) else { return false };
+        let Some(size) = bytes(c) else { return false };
+        if atomic(r.ordering) {
+            return false;
+        }
+        let mut e = Emit::new(rw, op);
+        let (Some(data), Some(addr)) = (e.get(r.value), e.get(r.addr)) else { return false };
+        let (rn, offset) = address(&e, addr, size);
+        let unscaled = false;
+        match c {
+            Class::X(1 | 8) => e.op(&aarch64::Strb { data, kind: DataKind::W, rn, offset, unscaled }),
+            Class::X(16) => e.op(&aarch64::Strh { data, kind: DataKind::W, rn, offset, unscaled }),
+            Class::X(32) => e.op(&aarch64::Str { data, kind: DataKind::W, rn, offset, unscaled }),
+            Class::X(_) => e.op(&aarch64::Str { data, kind: DataKind::X, rn, offset, unscaled }),
+            Class::F32 => e.op(&aarch64::Str { data, kind: DataKind::Fp(FpSize::S), rn, offset, unscaled }),
+            Class::F64 => e.op(&aarch64::Str { data, kind: DataKind::Fp(FpSize::D), rn, offset, unscaled }),
+        };
+        e.rw.erase(op);
+        true
+    }
+}
+
+/// `raw_constant_indices` 里表示"这一位用动态下标"的值（同 MLIR `GEPOp::kDynamicIndex`）
+const DYNAMIC: i64 = i32::MIN as i64;
+
+/// llvm.getelementptr
+struct Gep;
+
+impl<'a> Rule<'a> for Gep {
+    type Root = llvm::GEPOp;
+
+    fn rewrite(&self, r: &llvm::GEPOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Attribute::Type(t) = &r.elem_type else { return false };
+        let Some(elem) = Ty::of(t) else { return false };
+        let Attribute::DenseArray { values, .. } = &r.raw_constant_indices else { return false };
+        let Some(raw) = values.iter().map(|v| parse_int(v)).collect::<Option<Vec<i64>>>() else { return false };
+
+        let mut e = Emit::new(rw, op);
+        // 常量偏移，以及（动态下标，元素大小）
+        let mut off: i64 = 0;
+        let mut terms: Vec<(ValueId, i64)> = Vec::new();
+        let mut dynamic = r.dynamic_indices.iter();
+        let mut cur = &elem;
+        for (i, &k) in raw.iter().enumerate() {
+            let idx = if k == DYNAMIC {
+                let Some(&v) = dynamic.next() else { return false };
+                e.const_int(v).map_or(Err(v), Ok)
+            } else {
+                Ok(k)
+            };
+            let (scale, next) = if i == 0 {
+                (cur.size() as i64, cur)
+            } else if let Ty::Struct { .. } = cur {
+                // 结构体字段的下标必须是常量
+                let Ok(k) = idx else { return false };
+                let Some(fo) = cur.field_offset(k as usize) else { return false };
+                off += fo as i64;
+                cur = cur.element(Some(k as usize)).expect("field_offset 已检查");
+                continue;
+            } else {
+                let Some(next) = cur.element(None) else { return false };
+                (next.size() as i64, next)
+            };
+            match idx {
+                Ok(k) => off = off.wrapping_add(k.wrapping_mul(scale)),
+                Err(v) => terms.push((v, scale)),
+            }
+            cur = next;
+        }
+
+        let Some(mut acc) = e.get(r.base) else { return false };
+        for (v, scale) in terms {
+            let Some(x) = e.get(v) else { return false };
+            acc = match scale {
+                0 => continue,
+                s if s > 0 && (s as u64).is_power_of_two() && s < 1 << 6 => e.add_lsl(acc, x, s.trailing_zeros() as u8),
+                s => {
+                    let k = e.li(s);
+                    let z = e.mul(x, k);
+                    e.add(acc, z)
+                }
+            };
+        }
+        if off != 0 {
+            acc = e.add_imm(acc, off);
+        }
+        Cast::replace(e.rw, op, &[acc]);
+        true
+    }
+}
+
+/// llvm.mlir.addressof：`adrp` + `add :lo12:`
+struct AddressOf;
+
+impl<'a> Rule<'a> for AddressOf {
+    type Root = llvm::AddressOfOp;
+
+    fn rewrite(&self, r: &llvm::AddressOfOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Attribute::SymbolRef(path) = &r.global_name else { return false };
+        let Some(name) = path.last() else { return false };
+        let name = alloc::string::String::from(&**name);
+        let mut e = Emit::new(rw, op);
+        let v = e.addr_of(&name);
+        Cast::replace(e.rw, op, &[v]);
+        true
+    }
+}
+
+/// 登记本文件的规则
+pub(super) fn register(t: &mut RuleTable) {
+    t.add(Load).add(Store).add(Gep).add(AddressOf);
+}
+
+/// 帧对象：入口块里元素个数为常量的 `llvm.alloca`，依次放在"进入函数时的 sp"之下（`sp_in - 偏移`，
+/// 按对齐向下排），结果是 `sub rd, sp_in, #偏移`（大偏移先减多再加回，第一条的偏移即最深处）。
+/// 进入函数时 sp 之下的空间归本函数所有；寄存器分配建栈帧时把这片区域算进帧里，并把 sp_in 换成帧指针。
+/// 动态大小、不在入口块里的 alloca 不转（最后报"没能转换"）。
+pub(super) fn frame_objects(rw: &mut Rewriter<'_, '_>, f: OpId) {
+    let ssa = rw.ssa();
+    let entry = ssa.blocks(ssa.region(f, 0))[0];
+    let allocas: Vec<OpId> = ssa.block_ops(entry).filter(|&o| ssa.is::<llvm::AllocaOp>(o)).collect();
+    let mut off = 0u64;
+    for op in allocas {
+        let Some(a) = rw.ssa().get::<llvm::AllocaOp>(op) else { continue };
+        let Attribute::Type(elem) = &a.elem_type else { continue };
+        let Some(t) = Ty::of(elem) else { continue };
+        let mut e = Emit::new(rw, op);
+        let Some(count) = e.const_int(a.array_size) else { continue };
+        let Ok(count) = u64::try_from(count) else { continue };
+        let align = match &a.alignment {
+            Some(Attribute::Int { lit, .. }) => lit.parse::<u64>().unwrap_or(1).max(t.align()),
+            _ => t.align(),
+        }
+        .max(1);
+        off = (off + t.size() * count.max(1)).div_ceil(align) * align;
+        let sp = e.sp();
+        let v = e.add_imm(sp, -(off as i64));
+        Cast::replace(e.rw, op, &[v]);
+    }
+}

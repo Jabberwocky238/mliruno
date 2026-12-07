@@ -23,17 +23,16 @@ mod float;
 mod int;
 mod mem;
 
-use alloc::boxed::Box;
-use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, FunctionType, IntoStatic, OpId, Type, ValueId};
+use mlircontext::{OpId, Type, ValueId};
 use mlirformat::dialects::builtin::UnrealizedConversionCast;
 use mlirformat::dialects::riscv::{self, Fpr, Gpr, Lo12};
-use mlirformat::dialects::{func, llvm};
+use mlirformat::dialects::llvm;
 use mlirformat::{At, Exec, SsaCfg};
 
 use self::emit::Class;
+use super::llvm_lower::header;
 use super::{Build, ReconcileUnrealizedCasts, Split};
 use crate::{Behaviors, Pass, PassCx, PassError, Rewriter, RuleTable};
 
@@ -263,35 +262,6 @@ fn entry_args(pass: &str, b: &mut Build<'_, '_>, entry: mlircontext::BlockId) ->
         }
     }
     Ok(())
-}
-
-/// 函数头：有函数体的 `llvm.func` → `func.func`（签名取入口块参数），声明删掉
-fn header(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId) {
-    let Some(f) = ssa.get::<llvm::LLVMFuncOp>(op) else { return };
-    let Some(&entry) = ssa.blocks(f.body).first() else {
-        ssa.erase(op);
-        return;
-    };
-    let inputs: Vec<Type<'static>> = ssa.args(entry).iter().map(|&a| ssa.value_type(a).clone().into_static()).collect();
-    let sym_name = match &f.sym_name {
-        Attribute::Str { lit, .. } => String::from(&**lit),
-        _ => return,
-    };
-    // 模块内部的（`internal` / `private` 链接）记成 private
-    let local = matches!(&f.linkage, Some(Attribute::Extended { ext, .. }) if ext.body.as_deref().is_some_and(|b| b.contains("internal") || b.contains("private")));
-    let mut b = Build::new(ssa, cx.dialects());
-    let n = b.op(
-        &func::FuncOp {
-            sym_name,
-            function_type: Type::Function(Box::new(FunctionType { inputs, results: Vec::new() })),
-            sym_visibility: local.then(|| String::from("private")),
-            ..Default::default()
-        },
-        At::Before(op),
-    );
-    let r = b.ssa.region(n, 0);
-    b.ssa.splice_region(f.body, r, 0);
-    b.ssa.erase(op);
 }
 
 #[cfg(test)]
