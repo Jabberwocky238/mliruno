@@ -7,6 +7,7 @@
 //!   - `IsIdempotent`：`f(x, x) → x`，`f(f(x)) → f(x)`；
 //!   - `IsCommutative`：常量操作数挪到最后（原地修改）。
 
+mod affine;
 mod arith;
 mod builtin;
 mod complex;
@@ -150,6 +151,7 @@ impl FoldTable {
     pub fn upstream() -> Self {
         let mut t = Self::new();
         ub::register(&mut t);
+        affine::register(&mut t);
         builtin::register(&mut t);
         complex::register(&mut t);
         arith::register(&mut t);
