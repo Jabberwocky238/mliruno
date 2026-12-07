@@ -1,0 +1,43 @@
+//! `x86.movd_gr`：`movd`（通用寄存器、寄存器）。由 `scripts/x86/gen_simd.py` 按 LLVM 的 X86 指令表生成，不要手改。
+
+use alloc::vec;
+
+use mlircontext::ValueId;
+
+use super::super::reg::Gpr;
+use super::super::sdm::{Args, Decoded, SdmInsn, Track};
+use super::super::vinsn::{Role, Vals, args, bind};
+use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
+
+/// `movd`
+#[mlir::op(
+    "x86.movd_gr",
+    generic_only,
+    mcfmt = "66 0F 7E /r",
+    asmfmt = "movd r32, xmm2",
+    op_en = "MR"
+)]
+#[derive(PartialEq)]
+pub struct MovdGr {
+    /// 第 2 个操作数（读）
+    pub src1: ValueId,
+    /// 结果寄存器
+    #[dtype]
+    pub dst: Gpr,
+}
+
+const ROLES: &[Role] = &[Role::Def, Role::Use];
+
+impl<'a> SdmInsn<'a> for MovdGr {
+    fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {
+        let v = Vals { defs: vec![self.dst.to_type()], uses: vec![self.src1], ..Vals::default() };
+        args(ROLES, &v, ssa, "x86.movd_gr")
+    }
+
+    fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {
+        let v = bind(Self::SDM, ROLES, d, ssa, p, "x86.movd_gr")?;
+        let mut u = v.uses.iter().copied();
+        let mut t = v.defs.iter();
+        Ok(Self { src1: u.next().unwrap_or_default(), dst: t.next().and_then(|x| Gpr::from_type(x).ok()).unwrap_or_default(), ..Self::default() })
+    }
+}

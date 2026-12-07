@@ -1,0 +1,202 @@
+//! 行带 SDM Instruction 列的 op（VEX / EVEX / SSE 等向量指令）共用的字段转换。不是 op。
+//!
+//! 这类 op 的编码、汇编都由宏按 `mcfmt` / `asmfmt` 生成（见 `sdm.rs`），op 只实现 [`SdmInsn`]：
+//! 把字段收拢成 [`Vals`] 交给 [`args`]，读入时由 [`bind`] 给出 [`Vals`] 再拆回字段。
+//!
+//! - Op/En 的每个位置有一个角色（[`Role`]）：结果寄存器、读的寄存器、又读又写的寄存器（FMA 与 SSE 的目的）、内存、立即数。
+//! - 字段：结果寄存器（`#[dtype]`，类型即寄存器）、读的寄存器（值）、内存（`base` / `index` / `addr`）、立即数 `imm`、
+//!   写掩码 `mask`（`!x86.k`）、合并掩码时目的寄存器的旧值 `merge`，属性 `zero`（`{z}`）、`bcst`（广播）、
+//!   `rc`（嵌入舍入 / `{sae}`）、`msize`（内存宽度，只在由寄存器定不下来时记）、`enc`（编码变体）。
+//! - 合并掩码（带 `mask`、不带 `zero`）时目的寄存器没被选中的元素保持原值：旧值作为 operand `merge` 读入。
+
+use alloc::format;
+use alloc::vec::Vec;
+
+use mlircontext::{Type, ValueId};
+
+use super::mem::Mem;
+use super::reg::{Gpr, Size};
+use super::sdm::{Arg, Args, Decoded, EncVariant, Ext, Opnd, Rc, Row, Track, choose};
+use super::vreg::{Kreg, VecWidth, Vreg};
+use crate::{ParseError, PrintError, Reg, SsaCfg};
+
+/// Op/En 一个位置上的操作数的角色
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Role {
+    /// 只写的寄存器：结果
+    Def,
+    /// 只读的寄存器
+    Use,
+    /// 又读又写的寄存器：读入的值与结果
+    Tied,
+    /// 内存
+    Mem,
+    /// 立即数
+    Imm,
+}
+
+/// op 字段收拢后的样子（不用的为缺省）
+#[derive(Debug, Clone, Default)]
+pub(super) struct Vals {
+    /// 结果寄存器（`Def` 与 `Tied` 的位置，按顺序）
+    pub(super) defs: Vec<Type<'static>>,
+    /// 读的寄存器（`Use` 与 `Tied` 的位置，按顺序）
+    pub(super) uses: Vec<ValueId>,
+    pub(super) mem: Mem,
+    pub(super) imm: i64,
+    pub(super) mask: Option<ValueId>,
+    pub(super) merge: Option<ValueId>,
+    pub(super) zero: bool,
+    pub(super) bcst: bool,
+    pub(super) rc: Rc,
+    /// 内存宽度（字节；0：由寄存器定）
+    pub(super) msize: u16,
+    pub(super) enc: EncVariant,
+}
+
+/// 寄存器类型的种类与物理编号
+fn class_of(t: &Type<'_>, op: &str) -> Result<(Opnd, u8), PrintError> {
+    let phys = |n: Option<u8>| n.ok_or_else(|| PrintError::new(format!("{op}: 还是虚拟寄存器")));
+    if let Ok(v) = Vreg::from_type(t) {
+        let l = match v.width {
+            VecWidth::X => 0,
+            VecWidth::Y => 1,
+            VecWidth::Z => 2,
+        };
+        return Ok((Opnd::V(l), phys(v.num)?));
+    }
+    if let Ok(k) = Kreg::from_type(t) {
+        return Ok((Opnd::K, phys(k.num)?));
+    }
+    if let Ok(g) = Gpr::from_type(t) {
+        return Ok((Opnd::R(g.size.bits() as u8), phys(g.num)?));
+    }
+    Err(PrintError::new(format!("{op}: 类型 {t} 不是寄存器")))
+}
+
+/// 种类、编号对应的寄存器类型与单元
+fn reg_of(c: Opnd, n: u8) -> Option<(Type<'static>, u32)> {
+    match c {
+        Opnd::V(l) => {
+            let w = match l {
+                0 => VecWidth::X,
+                1 => VecWidth::Y,
+                2 => VecWidth::Z,
+                _ => return None,
+            };
+            let v = Vreg::new(w, n);
+            Some((v.to_type(), v.unit()))
+        }
+        Opnd::K => {
+            let k = Kreg { num: Some(n) };
+            Some((k.to_type(), k.unit()))
+        }
+        Opnd::R(b) => {
+            let g = Gpr::new(Size::from_bits(i64::from(b))?, n);
+            Some((g.to_type(), g.unit()))
+        }
+        _ => None,
+    }
+}
+
+/// 字段换成按 Op/En 排的物理操作数
+pub(super) fn args(roles: &[Role], v: &Vals, ssa: &SsaCfg<'_>, op: &str) -> Result<Args, PrintError> {
+    let (mut defs, mut uses) = (v.defs.iter(), v.uses.iter());
+    let missing = || PrintError::new(format!("{op}: 操作数个数不对"));
+    let mut ops = Vec::with_capacity(roles.len());
+    let mut cls = Vec::with_capacity(roles.len());
+    for role in roles {
+        let (c, x) = match role {
+            Role::Def => {
+                let (c, n) = class_of(defs.next().ok_or_else(missing)?, op)?;
+                (c, Arg::Reg(n))
+            }
+            Role::Use => {
+                let (c, n) = class_of(ssa.value_type(*uses.next().ok_or_else(missing)?), op)?;
+                (c, Arg::Reg(n))
+            }
+            Role::Tied => {
+                let (c, n) = class_of(defs.next().ok_or_else(missing)?, op)?;
+                if class_of(ssa.value_type(*uses.next().ok_or_else(missing)?), op)? != (c, n) {
+                    return Err(PrintError::new(format!("{op}: 又读又写的操作数，读写须是同一寄存器")));
+                }
+                (c, Arg::Reg(n))
+            }
+            Role::Mem => (if v.bcst { Opnd::B(0, 0) } else { Opnd::M(v.msize) }, Arg::Mem(v.mem.phys(ssa, op)?)),
+            Role::Imm => (Opnd::Ib, Arg::Imm(v.imm)),
+        };
+        cls.push(c);
+        ops.push(x);
+    }
+    let mask = match v.mask {
+        Some(k) => match class_of(ssa.value_type(k), op)? {
+            (Opnd::K, n) if n != 0 => n,
+            _ => return Err(PrintError::new(format!("{op}: 写掩码须是 k1..k7"))),
+        },
+        None => 0,
+    };
+    if let Some(m) = v.merge {
+        let same = roles.first() == Some(&Role::Def) && v.defs.first().is_some_and(|d| class_of(d, op).ok() == class_of(ssa.value_type(m), op).ok());
+        if !same || mask == 0 || v.zero {
+            return Err(PrintError::new(format!("{op}: merge 只用于合并掩码，且须是目的寄存器")));
+        }
+    }
+    Ok(Args { ops, row: v.enc.row(), ext: Ext { cls, mask, zero: v.zero, rc: v.rc }, ..Args::default() })
+}
+
+/// 读到的操作数建成字段：读寄存器（合并掩码时另读目的寄存器的旧值）、登记写入
+pub(super) fn bind<'a>(rows: &[Row], roles: &[Role], d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track, op: &str) -> Result<Vals, ParseError> {
+    let mut v = Vals { zero: d.ext.zero, rc: d.ext.rc, enc: EncVariant::of(&d), ..Vals::default() };
+    let mut written = Vec::new();
+    for (i, role) in roles.iter().enumerate() {
+        let (c, x) = (d.ext.cls.get(i).copied(), d.ops.get(i));
+        match (role, x, c) {
+            (Role::Def | Role::Use | Role::Tied, Some(Arg::Reg(n)), Some(c)) => {
+                let Some((ty, unit)) = reg_of(c, *n) else { return p.fail(format!("{op}: 第 {} 个操作数不是寄存器", i + 1)) };
+                if *role != Role::Def {
+                    v.uses.push(p.read_reg(ssa, unit, ty.clone()));
+                }
+                if *role != Role::Use {
+                    v.defs.push(ty);
+                    written.push(unit);
+                }
+            }
+            (Role::Mem, Some(Arg::Mem(m)), Some(c)) => {
+                v.mem = Mem::read(ssa, p, m.clone());
+                v.bcst = matches!(c, Opnd::B(..));
+                if let Opnd::M(n) = c {
+                    v.msize = n;
+                }
+            }
+            (Role::Imm, Some(Arg::Imm(x)), _) => v.imm = *x,
+            _ => return p.fail(format!("{op}: 第 {} 个操作数不合", i + 1)),
+        }
+    }
+    if d.ext.mask != 0 {
+        let k = Kreg { num: Some(d.ext.mask) };
+        v.mask = Some(p.read_reg(ssa, k.unit(), k.to_type()));
+        if !d.ext.zero && roles.first() == Some(&Role::Def)
+            && let (Some(Arg::Reg(n)), Some(c)) = (d.ops.first(), d.ext.cls.first())
+            && let Some((ty, unit)) = reg_of(*c, *n)
+        {
+            v.merge = Some(p.read_reg(ssa, unit, ty));
+        }
+    }
+    // 内存宽度能由寄存器定（不写宽度时编码取同一行）就不记
+    if v.msize != 0 {
+        let mut cls = d.ext.cls.clone();
+        for c in &mut cls {
+            if matches!(c, Opnd::M(_)) {
+                *c = Opnd::M(0);
+            }
+        }
+        let a = Args { size: d.size, ops: d.ops.clone(), ext: Ext { cls, ..d.ext.clone() }, ..Args::default() };
+        if choose(rows, &a, op).is_ok_and(|j| rows[j].ops == rows[d.row].ops) {
+            v.msize = 0;
+        }
+    }
+    for u in written {
+        p.def_reg(Some(u));
+    }
+    Ok(v)
+}

@@ -1,0 +1,54 @@
+//! `x86.vgetexpbf16_rr`：`vgetexpbf16`（寄存器、寄存器）。由 `scripts/x86/gen_simd.py` 按 LLVM 的 X86 指令表生成，不要手改。
+
+use alloc::vec;
+
+use mlircontext::ValueId;
+
+use super::super::vreg::Vreg;
+use super::super::sdm::{Args, Decoded, EncVariant, SdmInsn, Track};
+use super::super::vinsn::{Role, Vals, args, bind};
+use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
+
+/// `vgetexpbf16`
+#[mlir::op(
+    "x86.vgetexpbf16_rr",
+    generic_only,
+    mcfmt = "EVEX.128.MAP6.W0 42 /r | EVEX.256.MAP6.W0 42 /r | EVEX.512.MAP6.W0 42 /r",
+    asmfmt = "vgetexpbf16 xmm1 {k1}{z}, xmm2 | vgetexpbf16 ymm1 {k1}{z}, ymm2 | vgetexpbf16 zmm1 {k1}{z}, zmm2",
+    op_en = "RM",
+    traits(AttrSizedOperandSegments)
+)]
+#[derive(PartialEq)]
+pub struct Vgetexpbf16Rr {
+    /// 第 2 个操作数（读）
+    pub src1: ValueId,
+    /// 写掩码（`!x86.k`）
+    pub mask: Option<ValueId>,
+    /// 合并掩码时目的寄存器的旧值
+    pub merge: Option<ValueId>,
+    /// `{z}`：没选中的元素清零
+    #[attr]
+    pub zero: bool,
+    /// 编码变体（0：最短）
+    #[attr]
+    pub enc: EncVariant,
+    /// 结果寄存器
+    #[dtype]
+    pub dst: Vreg,
+}
+
+const ROLES: &[Role] = &[Role::Def, Role::Use];
+
+impl<'a> SdmInsn<'a> for Vgetexpbf16Rr {
+    fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {
+        let v = Vals { defs: vec![self.dst.to_type()], uses: vec![self.src1], mask: self.mask, merge: self.merge, zero: self.zero, enc: self.enc, ..Vals::default() };
+        args(ROLES, &v, ssa, "x86.vgetexpbf16_rr")
+    }
+
+    fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {
+        let v = bind(Self::SDM, ROLES, d, ssa, p, "x86.vgetexpbf16_rr")?;
+        let mut u = v.uses.iter().copied();
+        let mut t = v.defs.iter();
+        Ok(Self { src1: u.next().unwrap_or_default(), mask: v.mask, merge: v.merge, zero: v.zero, enc: v.enc, dst: t.next().and_then(|x| Vreg::from_type(x).ok()).unwrap_or_default(), ..Self::default() })
+    }
+}

@@ -19,7 +19,7 @@ use super::enc::{MemPhys, Rm, modrm, write_modrm};
 use super::mem::Disp;
 use super::reg::{Gpr, Size};
 use super::vreg::{Elem, Kreg, Tmm, VecWidth, Vreg};
-use crate::{AsmCursor, McCursor, McOut, ParseError, PrintError, Reg, SsaCfg, Target};
+use crate::{AsmCursor, FixupKind, McCursor, McOut, ParseError, PrintError, Reg, SsaCfg, Target};
 
 /// opcode 表（VEX.mmmmm / EVEX.mmm）
 pub(super) const M0F: u8 = 1;
@@ -69,6 +69,16 @@ impl Default for Raw {
 impl Raw {
     /// 写出编码；`op` 用于报错
     pub(super) fn emit(&self, out: &mut McOut, op: &str) -> Result<(), PrintError> {
+        let (b, fixup) = self.encode(op)?;
+        out.bytes(&b);
+        if let Some((at, kind, t, addend)) = fixup {
+            out.fixup(at, kind, t, addend);
+        }
+        Ok(())
+    }
+
+    /// 编码的字节，以及符号位移要登记的 fixup（指令内位置，种类，目标，addend）
+    pub(super) fn encode(&self, op: &str) -> Result<(Vec<u8>, Option<(usize, FixupKind, Target, i64)>), PrintError> {
         let mut b = Vec::with_capacity(16);
         let (r, rr) = (self.reg >> 3 & 1, self.reg >> 4 & 1);
         let (x, bb) = match &self.rm {
@@ -94,15 +104,11 @@ impl Raw {
         }
         b.push(self.opcode);
         let rm = self.compressed();
-        let fixup = write_modrm(&mut b, self.reg, &rm, op)?.map(|(at, kind, s)| (at, kind, s.name.clone(), s.addend));
+        let fixup = write_modrm(&mut b, self.reg, &rm, op)?.map(|(at, kind, s)| (at, kind, Target::Symbol(s.name.clone()), s.addend));
         if let Some(i) = self.imm {
             b.push(i);
         }
-        out.bytes(&b);
-        if let Some((at, kind, name, addend)) = fixup {
-            out.fixup(at, kind, Target::Symbol(name), addend);
-        }
-        Ok(())
+        Ok((b, fixup))
     }
 
     /// EVEX 内存操作数的位移按 disp8*N 改写：能整除且商放得进 1 字节时写成 1 字节的商，否则放得进 1 字节也要写 4 字节

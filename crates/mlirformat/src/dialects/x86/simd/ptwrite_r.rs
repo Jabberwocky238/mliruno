@@ -1,0 +1,41 @@
+//! `x86.ptwrite_r`：`ptwrite`（寄存器）。由 `scripts/x86/gen_simd.py` 按 LLVM 的 X86 指令表生成，不要手改。
+
+use alloc::vec;
+
+use mlircontext::ValueId;
+
+use super::super::sdm::{Args, Decoded, EncVariant, SdmInsn, Track};
+use super::super::vinsn::{Role, Vals, args, bind};
+use crate::{ParseError, PrintError, SsaCfg, mlir};
+
+/// `ptwrite`
+#[mlir::op(
+    "x86.ptwrite_r",
+    generic_only,
+    mcfmt = "F3 REX.W 0F AE /4 | F3 0F AE /4",
+    asmfmt = "ptwrite r64 | ptwrite r32",
+    op_en = "M"
+)]
+#[derive(PartialEq)]
+pub struct PtwriteR {
+    /// 第 1 个操作数（读）
+    pub src1: ValueId,
+    /// 编码变体（0：最短）
+    #[attr]
+    pub enc: EncVariant,
+}
+
+const ROLES: &[Role] = &[Role::Use];
+
+impl<'a> SdmInsn<'a> for PtwriteR {
+    fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {
+        let v = Vals { uses: vec![self.src1], enc: self.enc, ..Vals::default() };
+        args(ROLES, &v, ssa, "x86.ptwrite_r")
+    }
+
+    fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {
+        let v = bind(Self::SDM, ROLES, d, ssa, p, "x86.ptwrite_r")?;
+        let mut u = v.uses.iter().copied();
+        Ok(Self { src1: u.next().unwrap_or_default(), enc: v.enc, ..Self::default() })
+    }
+}

@@ -18,7 +18,8 @@ use super::common::{asm_gpr, asm_int, flag, gpr_of, int, phys};
 use super::enc::MemPhys;
 use super::reg::{Gpr, Size};
 use super::symbol::Symbol;
-use crate::{AsmCursor, Cursor, McCursor, ParseError, PrintError, PropSpec, PropValue, SsaCfg};
+use super::sdm::Track;
+use crate::{AsmCursor, Cursor, ParseError, PrintError, PropSpec, PropValue, SsaCfg};
 
 /// 位移：32 位有符号数，或符号（写符号时字段填 0，登记 fixup）
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,6 +81,12 @@ impl Mem {
 
     /// 汇编里读 `[..]`（宽度关键字由 op 读）
     pub(super) fn asm_parse<'a>(ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
+        let m = Self::asm_phys(p)?;
+        Ok(Self::read(ssa, p, m))
+    }
+
+    /// 汇编里读 `[..]`，基址、变址取物理编号（还没读寄存器的值）
+    pub(super) fn asm_phys(p: &mut AsmCursor<'_>) -> Result<MemPhys, ParseError> {
         p.expect("[")?;
         let mut m = Self::default();
         let (mut base, mut index): (Option<Gpr>, Option<Gpr>) = (None, None);
@@ -149,41 +156,23 @@ impl Mem {
         if let Err(e) = m.check() {
             return p.err(e);
         }
-        if let Some(b) = base {
-            m.base = Some(p.read_reg(ssa, b.unit(), b.into()));
+        if index.is_some_and(|i| i.num == Some(super::reg::RSP)) {
+            return p.err("rsp 不能作变址");
         }
-        if let Some(i) = index {
-            if i.num == Some(super::reg::RSP) {
-                return p.err("rsp 不能作变址");
-            }
-            m.index = Some(p.read_reg(ssa, i.unit(), i.into()));
-        }
-        Ok(m)
+        Ok(MemPhys {
+            base: base.and_then(|b| b.num),
+            index: index.and_then(|i| i.num),
+            scale: m.scale,
+            disp: m.disp,
+            rip: m.rip,
+            disp_len: m.disp_len,
+            sib: m.sib,
+        })
     }
 
     /// 汇编：`[rcx + 4*rdx + 8]`
     pub(super) fn asm_print(&self, ssa: &SsaCfg<'_>, op: &str) -> Result<String, PrintError> {
-        let mut parts: Vec<String> = Vec::new();
-        if self.rip {
-            parts.push(String::from("rip"));
-        }
-        if let Some(b) = self.base {
-            parts.push(String::from(super::common::name(gpr_of(ssa, b, op)?.with(Size::Q), op)?));
-        }
-        if let Some(i) = self.index {
-            let r = super::common::name(gpr_of(ssa, i, op)?.with(Size::Q), op)?;
-            parts.push(if self.scale == 1 { String::from(r) } else { format!("{}*{r}", self.scale) });
-        }
-        let mut out = format!("[{}", parts.join(" + "));
-        match &self.disp {
-            Disp::Symbol(s) => out.push_str(&format!("{}{}", if parts.is_empty() { "" } else { " + " }, s.asm())),
-            Disp::Imm(0) if !parts.is_empty() => {}
-            Disp::Imm(v) if parts.is_empty() => out.push_str(&format!("{v}")),
-            Disp::Imm(v) if *v < 0 => out.push_str(&format!(" - {}", v.unsigned_abs())),
-            Disp::Imm(v) => out.push_str(&format!(" + {v}")),
-        }
-        out.push(']');
-        Ok(out)
+        self.phys(ssa, op).map(|m| m.asm())
     }
 
     /// 编码用：基址、变址换成物理编号
@@ -204,12 +193,12 @@ impl Mem {
         })
     }
 
-    /// 机器码读回：按物理编号读出基址、变址的当前值
-    pub(super) fn read<'a>(ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>, m: MemPhys) -> Self {
+    /// 按物理编号读出基址、变址的当前值（机器码读回；汇编读入也经这里）
+    pub(super) fn read<'a>(ssa: &mut SsaCfg<'a>, p: &mut impl Track, m: MemPhys) -> Self {
         let mut reg = |n: Option<u8>| {
             n.map(|n| {
                 let g = Gpr::q(n);
-                p.read_reg(ssa, g.unit(), g.into())
+                Track::read_reg(p, ssa, g.unit(), g.into())
             })
         };
         let base = reg(m.base);
@@ -360,5 +349,32 @@ mod addr_tests {
             let attr = a.to_attr(&spec);
             assert_eq!(Addr::from_attr(attr.as_ref(), &spec), Ok(a));
         }
+    }
+}
+
+impl MemPhys {
+    /// 汇编：`[rcx + 4*rdx + 8]`、`[rip + foo+8]`、`[16]`
+    pub(super) fn asm(&self) -> String {
+        let reg = |n: u8| Gpr::q(n).asm_name().unwrap_or("?");
+        let mut parts: Vec<String> = Vec::new();
+        if self.rip {
+            parts.push(String::from("rip"));
+        }
+        if let Some(b) = self.base {
+            parts.push(String::from(reg(b)));
+        }
+        if let Some(i) = self.index {
+            parts.push(if self.scale == 1 { String::from(reg(i)) } else { format!("{}*{}", self.scale, reg(i)) });
+        }
+        let mut out = format!("[{}", parts.join(" + "));
+        match &self.disp {
+            Disp::Symbol(s) => out.push_str(&format!("{}{}", if parts.is_empty() { "" } else { " + " }, s.asm())),
+            Disp::Imm(0) if !parts.is_empty() => {}
+            Disp::Imm(v) if parts.is_empty() => out.push_str(&format!("{v}")),
+            Disp::Imm(v) if *v < 0 => out.push_str(&format!(" - {}", v.unsigned_abs())),
+            Disp::Imm(v) => out.push_str(&format!(" + {v}")),
+        }
+        out.push(']');
+        out
     }
 }

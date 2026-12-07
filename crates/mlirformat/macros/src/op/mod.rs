@@ -549,12 +549,15 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
         (Some(f), None) => mc::ties(f)?,
         _ => Vec::new(),
     };
+    // 有 `op_en` 时不带反引号的 `asmfmt` 是 SDM 的 Instruction 列，由 sdm 一起生成
+    let sdm_asm = args.asmfmt.as_ref().filter(|f| args.op_en.is_some() && !f.value().contains('`'));
     let asm = match &args.asmfmt {
+        Some(_) if sdm_asm.is_some() => quote!(),
         Some(f) => asmfmt::expand(&schema, f, &ties)?,
         None => quote!(),
     };
     let mc = match (&args.mcfmt, &args.op_en) {
-        (Some(f), Some(en)) => sdm::expand(&schema, f, en)?,
+        (Some(f), Some(en)) => sdm::expand(&schema, f, en, sdm_asm)?,
         (Some(f), None) => mc::expand(&schema, f)?,
         (None, Some(en)) => return Err(Error::new(en.span(), "`op_en` 要与 SDM 形式的 `mcfmt` 一起写")),
         (None, None) => quote!(),

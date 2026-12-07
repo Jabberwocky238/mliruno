@@ -1,0 +1,650 @@
+#!/usr/bin/env python3
+"""按 LLVM 的 X86 指令表生成 x86 方言的向量机器 op（crates/mlirformat/src/dialects/x86/simd/）。
+
+数据：`llvm-tblgen --dump-json` 读 llvm/lib/Target/X86/X86.td 的全部 X86Inst 记录（编码字段、操作数表、Intel 汇编串）。
+每条记录换成 SDM 写法的一行：Opcode 列（`EVEX.512.0F.W0 58 /r`）与 Instruction 列（`vaddps zmm1 {k1}{z}, zmm2, zmm3 {er}`）；
+同一编码只差掩码 / 舍入 / 广播的几条记录合成一行。一个 op = 一个助记符 + 一种操作数形式（`r` 寄存器、`m` 内存、`i` 立即数），
+比如 `x86.vaddps_rrr`、`x86.vaddps_rrm`；不同宽度、VEX / EVEX 是同一 op 的不同行。
+
+暂不生成：隐式操作数（EFLAGS、XMM0 …）、VSIB、无 ModRM 的、MMX / AMX、8/16 位通用寄存器结果、32 位模式专用的。
+
+用法：scripts/x86/gen_simd.py [--json x86.json] [--only 助记符,...]
+"""
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+LLVM = os.path.expanduser("~/llvm-project")
+OUT = os.path.join(ROOT, "crates/mlirformat/src/dialects/x86/simd")
+X86 = os.path.join(ROOT, "crates/mlirformat/src/dialects/x86")
+
+VREG = {"VR128": 0, "VR128X": 0, "FR32": 0, "FR64": 0, "FR16X": 0, "FR32X": 0, "FR64X": 0, "FR16": 0, "VR256": 1, "VR256X": 1, "VR512": 2}
+GREG = {"GR8": 8, "GR16": 16, "GR32": 32, "GR64": 64}
+MEM = {
+    "i8mem": 1, "i16mem": 2, "i32mem": 4, "i64mem": 8, "i128mem": 16, "i256mem": 32, "i512mem": 64,
+    "f16mem": 2, "f32mem": 4, "f64mem": 8, "f80mem": 10, "f128mem": 16, "f256mem": 32, "f512mem": 64,
+    "shmem": 2, "ssmem": 4, "sdmem": 8, "opaquemem": 0,
+}
+IMM = {"u8imm", "i8imm", "i32u8imm", "i16u8imm", "i64u8imm", "u4imm"}
+PP = {"PS": None, "NoPrfx": None, "PD": "66", "XS": "F3", "XD": "F2"}
+MAP = {"TB": "0F", "T8": "0F38", "TA": "0F3A", "T_MAP5": "MAP5", "T_MAP6": "MAP6"}
+LEGACY_MAP = {"TB": ["0F"], "T8": ["0F", "38"], "TA": ["0F", "3A"]}
+
+
+def tblgen_json():
+    out = os.path.join(tempfile.gettempdir(), "x86-tblgen.json")
+    td = os.path.join(LLVM, "llvm/lib/Target/X86")
+    subprocess.run([os.path.join(LLVM, "build/bin/llvm-tblgen"), "--dump-json", "-I", os.path.join(LLVM, "llvm/include"), "-I", td, os.path.join(td, "X86.td"), "-o", out], check=True)
+    return out
+
+
+def simp(v):
+    if isinstance(v, dict) and v.get("kind") == "def":
+        return v["def"]
+    if isinstance(v, dict) and v.get("kind") == "dag":
+        return [[simp(a), n] for a, n in v["args"]]
+    if isinstance(v, list):
+        return [simp(x) for x in v]
+    return v
+
+
+def load(path):
+    d = json.load(open(path))
+    for name in d["!instanceof"]["X86Inst"]:
+        r = {k: simp(v) for k, v in d[name].items() if not k.startswith("!")}
+        r["name"] = name
+        yield r
+
+
+def intel(asm):
+    """AsmString 的 Intel 写法：（助记符，操作数串）"""
+    out, depth, i, alt = [], 0, 0, None
+    # 顶层 `{att|intel}`：取 `|` 之后
+    s = asm
+    res = ""
+    while i < len(s):
+        c = s[i]
+        if c == "{" and (i == 0 or s[i - 1] != "$"):
+            # 找配对的 `}` 与其中顶层的 `|`
+            j, dep, bar = i + 1, 0, None
+            while j < len(s):
+                if s[j] == "{":
+                    dep += 1
+                elif s[j] == "}":
+                    if dep == 0:
+                        break
+                    dep -= 1
+                elif s[j] == "|" and dep == 0 and bar is None:
+                    bar = j
+                j += 1
+            if bar is None:
+                # 没有 `|`：只有 AT&T 写法有（如 `vcvtpd2ps{x}`）
+                pass
+            else:
+                res += s[bar + 1 : j]
+            i = j + 1
+            continue
+        res += c
+        i += 1
+    res = res.replace("\\t", "\t")
+    parts = res.split(None, 1)
+    return (parts[0].lower() if parts else ""), (parts[1] if len(parts) > 1 else "")
+
+
+def asm_operands(text):
+    """Intel 操作数串 → [(名字, 修饰列表)]；`{${mask}}` → 'mask'，`{z}`、`{1to16}` 记为修饰"""
+    ops = []
+    for part in [p.strip() for p in text.split(",") if p.strip()]:
+        names = re.findall(r"\$\{?([A-Za-z0-9_]+)(?::[a-z]+)?\}?", part)
+        if not names:
+            return None
+        main = names[0]
+        deco = []
+        if "{z}" in part:
+            deco.append("z")
+        m = re.search(r"\{1to(\d+)\}", part)
+        if m:
+            deco.append("1to" + m.group(1))
+        if main == "rc":
+            ops.append(("rc", deco))
+            continue
+        if len(names) > 1 and names[1] != "mask":
+            return None
+        if len(names) > 1:
+            deco.append("mask")
+        ops.append((main, deco))
+    return ops
+
+
+def cls_of(t):
+    """操作数类 → （种类，值）：('V', l) ('K', None) ('R', bits) ('M', bytes) ('I', None)"""
+    if t in VREG:
+        return ("V", VREG[t])
+    if re.fullmatch(r"VK\d+", t):
+        return ("K", None)
+    if t in GREG:
+        return ("R", GREG[t])
+    if t in MEM:
+        return ("M", MEM[t])
+    if t in IMM:
+        return ("I", None)
+    return None
+
+
+def form_slots(form, n, has_v):
+    """按 Form 给 MI 操作数（去掉写掩码、舍入、被绑的源之后）依次分配位置"""
+    m = re.fullmatch(r"MRM([0-7])([rm])", form)
+    if form in ("MRMSrcReg", "MRMSrcMem"):
+        seq = ["R"] + (["V"] if has_v else []) + ["M"]
+    elif form in ("MRMSrcReg4VOp3", "MRMSrcMem4VOp3"):
+        seq = ["R", "M", "V"]
+    elif form in ("MRMSrcRegOp4", "MRMSrcMemOp4"):
+        seq = ["R", "V", "L", "M"]
+    elif form in ("MRMDestReg", "MRMDestMem"):
+        seq = ["M"] + (["V"] if has_v else []) + ["R"]
+    elif m:
+        seq = (["V"] if has_v else []) + ["M"]
+    else:
+        return None
+    return seq
+
+
+def row_of(r):
+    """一条记录 → 行（dict）或 None（不生成）"""
+    if r.get("isPseudo") or r.get("isCodeGenOnly") or r.get("isAsmParserOnly") or not r.get("AsmString"):
+        return None
+    if "Not64BitMode" in (r.get("Predicates") or []):
+        return None
+    if r.get("Defs") or any(u != "MXCSR" for u in (r.get("Uses") or [])):
+        return None
+    enc = r["OpEnc"]
+    if r["OpMap"] not in MAP or (enc == "EncNormal" and r["OpMap"] not in LEGACY_MAP):
+        return None
+    if enc not in ("EncNormal", "EncVEX", "EncEVEX") or r.get("hasEVEX_U") or r.get("hasEVEX_NF") or r.get("OpSize") != "OpSizeFixed" or r.get("AdSize") != "AdSizeX":
+        return None
+    if r.get("explicitOpPrefix") not in (None, "NoExplicitOpPrefix"):
+        return None
+    mn, text = intel(r["AsmString"])
+    if not mn or not re.fullmatch(r"[a-z][a-z0-9]*", mn):
+        return None
+    aops = asm_operands(text)
+    if aops is None:
+        return None
+    outs = r["OutOperandList"] or []
+    ins = r["InOperandList"] or []
+    kinds = {}
+    for t, n in outs + ins:
+        kinds[n] = t
+    tied = {}
+    for c in (r.get("Constraints") or "").split(","):
+        m = re.fullmatch(r"\s*\$(\w+)\s*=\s*\$(\w+)\s*", c)
+        if m:
+            tied[m.group(1)] = m.group(2)
+        elif c.strip():
+            return None
+    rc = any(t == "AVX512RC" for t, _ in ins)
+    mi = []
+    for t, n in outs + ins:
+        if n == "mask" or t == "AVX512RC" or n in tied:
+            continue
+        mi.append(n)
+    form = r["Form"]
+    seq = form_slots(form, len(mi), bool(r.get("hasVEX_4V")))
+    if seq is None:
+        return None
+    # 剩下的：立即数 → I；寄存器（`/is4`，SrcReg 形式第 4 个）→ L
+    slots = {}
+    k = 0
+    for n in mi:
+        c = cls_of(kinds[n])
+        if c is None:
+            return None
+        if k < len(seq):
+            s = seq[k]
+            k += 1
+        elif c[0] == "I":
+            s = "I"
+        elif c[0] == "V" and "L" not in slots.values() and enc == "EncVEX":
+            s = "L"
+        else:
+            return None
+        slots[n] = s
+    if k < len(seq):
+        return None
+    mem_form = form.endswith("m") or "Mem" in form
+    # 汇编顺序
+    names = [n for n, _ in aops if n != "rc"]
+    if sorted(names) != sorted(slots):
+        return None
+    deco = 0
+    ops = []
+    bcst = None
+    for n, dl in aops:
+        if n == "rc":
+            continue
+        kind, val = cls_of(kinds[n])
+        if "mask" in dl:
+            deco |= 1
+        if "z" in dl:
+            deco |= 2
+        b = [x for x in dl if x.startswith("1to")]
+        if kind == "M" and b:
+            bcst = (int(b[0][3:]) * val, val)
+        ops.append((n, kind, val))
+    if r.get("hasEVEX_K"):
+        deco |= 1
+    if r.get("hasEVEX_Z"):
+        deco |= 2
+    if rc:
+        deco |= 4
+    if r.get("hasEVEX_B") and not mem_form and not rc:
+        deco |= 8
+    if r.get("hasEVEX_B") and mem_form and bcst is None:
+        return None
+    # 角色
+    roles = []
+    for n, kind, _ in ops:
+        if kind == "M":
+            roles.append("Mem")
+        elif kind == "I":
+            roles.append("Imm")
+        elif any(o == n for _, o in outs):
+            src = [a for a, b in tied.items() if b == n and a != "src0"]
+            roles.append("Tied" if src else "Def")
+        else:
+            roles.append("Use")
+    # 8 / 16 位通用寄存器结果只写低位：暂不生成
+    if any(role in ("Def", "Tied") and kind == "R" and val in (8, 16) for role, (n, kind, val) in zip(roles, ops)):
+        return None
+    opc = int("".join(str(b) for b in reversed(r["Opcode"])), 2)
+    w = r.get("hasREX_W")
+    if enc == "EncNormal":
+        col = []
+        if PP[r["OpPrefix"]]:
+            col.append(PP[r["OpPrefix"]])
+        if w:
+            col.append("REX.W")
+        col += LEGACY_MAP[r["OpMap"]] + ["%02X" % opc]
+        if "V" in slots.values():
+            return None
+    else:
+        if r.get("ignoresVEX_L"):
+            l = "LIG"
+        elif r.get("hasEVEX_L2"):
+            l = "512"
+        elif r.get("hasVEX_L"):
+            l = "256"
+        else:
+            l = "128"
+        if enc == "EncVEX" and l == "512":
+            return None
+        parts = ["VEX" if enc == "EncVEX" else "EVEX", l]
+        if PP[r["OpPrefix"]]:
+            parts.append(PP[r["OpPrefix"]])
+        parts.append(MAP[r["OpMap"]])
+        parts.append("WIG" if r.get("IgnoresW") and enc == "EncVEX" else ("W1" if w else "W0"))
+        if enc == "EncVEX" and r["OpMap"] in ("T_MAP5", "T_MAP6"):
+            return None
+        col = [".".join(parts), "%02X" % opc]
+    m = re.fullmatch(r"MRM([0-7])[rm]", form)
+    col.append("/" + m.group(1) if m else "/r")
+    if "L" in slots.values():
+        col.append("/is4")
+    elif "I" in slots.values():
+        col.append("ib")
+    op_en = "".join(slots[n] for n, _, _ in ops)
+    return {
+        "name": r["name"],
+        "mn": mn,
+        "esc": enc,
+        "col": " ".join(col),
+        "en": op_en,
+        "ops": ops,
+        "roles": roles,
+        "deco": deco,
+        "bcst": bcst,
+        "mem_form": mem_form,
+        "rev": r["name"].endswith("_REV") or bool(r.get("DisassembleOnly")) or bool(r.get("ForceDisassemble")),
+    }
+
+
+def opnd_text(kind, val, i, bcst):
+    if kind == "V":
+        return ["xmm", "ymm", "zmm"][val] + str(i)
+    if kind == "K":
+        return "k" + str(i)
+    if kind == "R":
+        return "r%d" % val
+    if kind == "I":
+        return "imm8"
+    if kind == "M":
+        if bcst:
+            return "m%d/m%dbcst" % (bcst[0] * 8, bcst[1] * 8)
+        return "m%d" % (val * 8) if val else "m"
+
+
+def merge_rows(rows):
+    """同一编码（Opcode 列、Op/En、寄存器种类）的记录合成一行：修饰取并，广播与整块内存合成 `m512/m32bcst`"""
+    out = {}
+    for x in rows:
+        regs = tuple((k, v) for _, k, v in x["ops"] if k != "M")
+        key = (x["col"], x["en"], regs)
+        y = out.get(key)
+        if y is None:
+            y = dict(x, ops=list(x["ops"]), mem=None, bc=None)
+            out[key] = y
+        y["deco"] |= x["deco"]
+        y["rev"] = y["rev"] and x["rev"]
+        for _, k, v in x["ops"]:
+            if k == "M":
+                if x["bcst"]:
+                    y["bc"] = x["bcst"]
+                else:
+                    y["mem"] = v
+    res = []
+    for y in out.values():
+        if any(k == "M" for _, k, _ in y["ops"]):
+            if y["mem"] is None and y["bc"]:
+                y["mem"] = y["bc"][0]
+            if y["bc"] and y["bc"][0] != y["mem"]:
+                y["bc"] = (y["mem"], y["bc"][1])
+        res.append(y)
+    return res
+
+
+def asm_col(y):
+    parts = []
+    for i, (n, k, v) in enumerate(y["ops"]):
+        if k == "M":
+            t = opnd_text(k, y["mem"], i + 1, y["bc"])
+        else:
+            t = opnd_text(k, v, i + 1, None)
+        if i == 0 and y["deco"] & 1:
+            t += " {k1}"
+            if y["deco"] & 2:
+                t += "{z}"
+        parts.append(t)
+    if y["deco"] & 4:
+        parts[-1] += " {er}"
+    elif y["deco"] & 8:
+        parts[-1] += " {sae}"
+    return y["mn"] + " " + ", ".join(parts)
+
+
+def camel(s):
+    return "".join(p[:1].upper() + p[1:] for p in s.split("_"))
+
+
+def rust_op(name, rows):
+    """一个 op 的源文件"""
+    first = rows[0]
+    roles = first["roles"]
+    kinds = [k for _, k, _ in first["ops"]]
+    ident = camel(name)
+    full = "x86." + name
+    has_mask = any(y["deco"] & 1 for y in rows)
+    has_zero = any(y["deco"] & 2 for y in rows)
+    has_rc = any(y["deco"] & 12 for y in rows)
+    has_mem = "Mem" in roles
+    has_bcst = any(y["bc"] for y in rows)
+    has_imm = "Imm" in roles
+    # 内存宽度由寄存器定不下来：同样的寄存器种类、不同的内存宽度
+    seen = {}
+    ambiguous = False
+    for y in rows:
+        regs = tuple((k, v) for _, k, v in y["ops"] if k != "M")
+        if regs in seen and seen[regs] != y["mem"]:
+            ambiguous = True
+        seen[regs] = y["mem"]
+    defs = []
+    uses = []
+    for i, (role, (n, k, v)) in enumerate(zip(roles, first["ops"])):
+        ty = {"V": "Vreg", "K": "Kreg", "R": "Gpr"}.get(k)
+        if role in ("Def", "Tied"):
+            defs.append(ty)
+        if role in ("Use", "Tied"):
+            uses.append(i)
+    optional = (2 if has_mem else 0) + (2 if has_mask else 0)
+    mcfmt = " | ".join(y["col"] + ("" if y["en"] == first["en"] else " (%s)" % y["en"]) for y in rows)
+    asmfmt = " | ".join(asm_col(y) for y in rows)
+    lines = []
+    lines.append("//! `%s`：`%s`（%s）。由 `scripts/x86/gen_simd.py` 按 LLVM 的 X86 指令表生成，不要手改。" % (full, first["mn"], "、".join({"r": "寄存器", "k": "掩码寄存器", "g": "通用寄存器", "m": "内存", "i": "立即数"}[c] for c in name.rsplit("_", 1)[1])))
+    lines.append("")
+    if defs or uses:
+        lines.append("use alloc::vec;")
+        lines.append("")
+    if uses or has_mem or has_mask:
+        lines.append("use mlircontext::ValueId;")
+        lines.append("")
+    tys = sorted(set(t for t in defs if t))
+    for t in tys:
+        lines.append({"Vreg": "use super::super::vreg::Vreg;", "Kreg": "use super::super::vreg::Kreg;", "Gpr": "use super::super::reg::Gpr;"}[t])
+    if has_mem:
+        lines.append("use super::super::mem::{Addr, Mem};")
+    sdm_items = ["Args", "Decoded", "SdmInsn", "Track"]
+    if len(rows) > 1:
+        sdm_items.insert(2, "EncVariant")
+    if has_rc:
+        sdm_items.insert(3 if len(rows) > 1 else 2, "Rc")
+    lines.append("use super::super::sdm::{%s};" % ", ".join(sorted(sdm_items, key=lambda s: (s[0].islower(), s))))
+    lines.append("use super::super::vinsn::{Role, Vals, args, bind};")
+    crate_items = ["ParseError", "PrintError", "SsaCfg", "mlir"]
+    if defs:
+        crate_items.insert(2, "Reg")
+    lines.append("use crate::{%s};" % ", ".join(crate_items))
+    lines.append("")
+    lines.append("/// `%s`" % first["mn"])
+    lines.append("#[mlir::op(")
+    lines.append('    "%s",' % full)
+    lines.append("    generic_only,")
+    lines.append('    mcfmt = "%s",' % mcfmt)
+    lines.append('    asmfmt = "%s",' % asmfmt)
+    lines.append('    op_en = "%s"%s' % (first["en"], "," if optional >= 2 else ""))
+    if optional >= 2:
+        lines.append("    traits(AttrSizedOperandSegments)")
+    lines.append(")]")
+    lines.append("#[derive(PartialEq)]")
+    lines.append("pub struct %s {" % ident)
+    for j, i in enumerate(uses):
+        lines.append("    /// 第 %d 个操作数（读）" % (i + 1))
+        lines.append("    pub src%d: ValueId," % (j + 1))
+    if has_mem:
+        lines += ["    /// 内存操作数的基址", "    pub base: Option<ValueId>,", "    /// 内存操作数的变址", "    pub index: Option<ValueId>,"]
+    if has_mask:
+        lines += ["    /// 写掩码（`!x86.k`）", "    pub mask: Option<ValueId>,", "    /// 合并掩码时目的寄存器的旧值", "    pub merge: Option<ValueId>,"]
+    if has_mem:
+        lines += ["    /// 内存操作数的倍数、位移等", "    #[attr]", "    pub addr: Addr,"]
+        if has_bcst:
+            lines += ["    /// 内存操作数广播（`{1toN}`）", "    #[attr]", "    pub bcst: bool,"]
+        if ambiguous:
+            lines += ["    /// 内存宽度（字节；0：由寄存器定）", "    #[attr]", "    pub msize: u16,"]
+    if has_imm:
+        lines += ["    /// 立即数", "    #[attr]", "    pub imm: i64,"]
+    if has_zero:
+        lines += ["    /// `{z}`：没选中的元素清零", "    #[attr]", "    pub zero: bool,"]
+    if has_rc:
+        lines += ["    /// 嵌入舍入 / `{sae}`", "    #[attr]", "    pub rc: Rc,"]
+    if len(rows) > 1:
+        lines += ["    /// 编码变体（0：最短）", "    #[attr]", "    pub enc: EncVariant,"]
+    for j, t in enumerate(defs):
+        lines += ["    /// 结果寄存器", "    #[dtype]", "    pub %s: %s," % ("dst" if j == 0 else "dst%d" % (j + 1), t)]
+    lines.append("}")
+    lines.append("")
+    lines.append("const ROLES: &[Role] = &[%s];" % ", ".join("Role::" + r for r in roles))
+    lines.append("")
+    lines.append("impl<'a> SdmInsn<'a> for %s {" % ident)
+    lines.append("    fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {")
+    vals = []
+    if defs:
+        vals.append("defs: vec![%s]" % ", ".join("self.%s.to_type()" % ("dst" if j == 0 else "dst%d" % (j + 1)) for j in range(len(defs))))
+    if uses:
+        vals.append("uses: vec![%s]" % ", ".join("self.src%d" % (j + 1) for j in range(len(uses))))
+    if has_mem:
+        vals.append("mem: Mem::of(self.base, self.index, &self.addr)")
+        if has_bcst:
+            vals.append("bcst: self.bcst")
+        if ambiguous:
+            vals.append("msize: self.msize")
+    if has_imm:
+        vals.append("imm: self.imm")
+    if has_mask:
+        vals += ["mask: self.mask", "merge: self.merge"]
+    if has_zero:
+        vals.append("zero: self.zero")
+    if has_rc:
+        vals.append("rc: self.rc")
+    if len(rows) > 1:
+        vals.append("enc: self.enc")
+    lines.append("        let v = Vals { %s, ..Vals::default() };" % ", ".join(vals))
+    lines.append('        args(ROLES, &v, ssa, "%s")' % full)
+    lines.append("    }")
+    lines.append("")
+    lines.append("    fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {")
+    lines.append('        let v = bind(Self::SDM, ROLES, d, ssa, p, "%s")?;' % full)
+    if uses:
+        lines.append("        let mut u = v.uses.iter().copied();")
+    if defs:
+        lines.append("        let mut t = v.defs.iter();")
+    fields = []
+    for j in range(len(uses)):
+        fields.append("src%d: u.next().unwrap_or_default()" % (j + 1))
+    if has_mem:
+        fields += ["base: v.mem.base", "index: v.mem.index", "addr: v.mem.addr()"]
+        if has_bcst:
+            fields.append("bcst: v.bcst")
+        if ambiguous:
+            fields.append("msize: v.msize")
+    if has_imm:
+        fields.append("imm: v.imm")
+    if has_mask:
+        fields += ["mask: v.mask", "merge: v.merge"]
+    if has_zero:
+        fields.append("zero: v.zero")
+    if has_rc:
+        fields.append("rc: v.rc")
+    if len(rows) > 1:
+        fields.append("enc: v.enc")
+    for j, ty in enumerate(defs):
+        fields.append("%s: t.next().and_then(|x| %s::from_type(x).ok()).unwrap_or_default()" % ("dst" if j == 0 else "dst%d" % (j + 1), ty))
+    lines.append("        Ok(Self { %s, ..Self::default() })" % ", ".join(fields))
+    lines.append("    }")
+    lines.append("}")
+    return "\n".join(lines) + "\n", ident
+
+
+def existing_names():
+    names = set()
+    for f in os.listdir(X86):
+        if f.endswith(".rs"):
+            for m in re.finditer(r'#\[mlir::op\(\s*"x86\.([a-z0-9_.]+)"', open(os.path.join(X86, f)).read()):
+                names.add(m.group(1))
+    return names
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--json")
+    ap.add_argument("--only", help="只生成这些助记符（逗号分隔）")
+    ap.add_argument("--dry", action="store_true")
+    a = ap.parse_args()
+    path = a.json or tblgen_json()
+    only = set(a.only.split(",")) if a.only else None
+    rows = []
+    for r in load(path):
+        x = row_of(r)
+        if x and (only is None or x["mn"] in only):
+            rows.append(x)
+    groups = {}
+    for x in rows:
+        shape = "".join({"Mem": "m", "Imm": "i"}.get(role, "r") for role in x["roles"])
+        groups.setdefault((x["mn"], shape), []).append(x)
+    # 同一位置寄存器种类不一（`vcmpps` 的结果 VEX 为 xmm、EVEX 为 k）：按种类拆开，k 写 `k`、通用寄存器写 `g`
+    split = {}
+    for (mn, shape), xs in groups.items():
+        sigs = {tuple(k for _, k, _ in x["ops"]) for x in xs}
+        if len(sigs) == 1:
+            split[(mn, shape)] = xs
+            continue
+        for x in xs:
+            sig = "".join({"K": "k", "R": "g"}.get(k, c) for c, (_, k, _) in zip(shape, x["ops"]))
+            split.setdefault((mn, sig), []).append(x)
+    groups = split
+    taken = existing_names()
+    ops = {}
+    skipped = []
+    for (mn, shape), xs in sorted(groups.items()):
+        name = "%s_%s" % (mn, shape)
+        if name in taken:
+            skipped.append((name, "与已有 op 重名"))
+            continue
+        merged = merge_rows(xs)
+        if len({tuple(y["roles"]) for y in merged}) != 1:
+            skipped.append((name, "角色不一致"))
+            continue
+        if len({tuple(k for _, k, _ in y["ops"]) for y in merged}) != 1 or any(len({(k, v) for y in merged for _, k, v in [y["ops"][i]] if k != "V"}) > 1 for i in range(len(merged[0]["ops"]))):
+            # 同一位置的种类须一致（向量宽度可变，通用寄存器位宽可变）
+            kinds = [{y["ops"][i][1] for y in merged} for i in range(len(merged[0]["ops"]))]
+            if any(len(k) > 1 for k in kinds):
+                skipped.append((name, "同一位置种类不一致"))
+                continue
+        # 常规写法在前：先 VEX、再 EVEX、传统；同类里 _REV / 只解码的放后
+        order = {"EncNormal": 0, "EncVEX": 1, "EncEVEX": 2}
+        lorder = {"128": 0, "256": 1, "512": 2, "LIG": 0}
+        merged.sort(key=lambda y: (y["rev"], order[y["esc"]], lorder.get(y["col"].split()[0].split(".")[1], 0) if y["esc"] != "EncNormal" else 0))
+        ops[name] = merged
+    print("op: %d，行：%d，跳过：%d" % (len(ops), sum(len(v) for v in ops.values()), len(skipped)), file=sys.stderr)
+    for n, why in skipped[:40]:
+        print("  跳过 %s：%s" % (n, why), file=sys.stderr)
+    if a.dry:
+        return
+    # 先全部生成好再写，中途出错不留半截
+    files = {}
+    idents = []
+    for name, merged in sorted(ops.items()):
+        src, ident = rust_op(name, merged)
+        files[name + ".rs"] = src
+        idents.append((name, ident))
+    mod = [
+        "//! x86 的向量机器 op（SSE / AVX / AVX-512 …）：由 `scripts/x86/gen_simd.py` 按 LLVM 的 X86 指令表生成，不要手改。",
+        "//!",
+        "//! 一个 op = 一个助记符 + 一种操作数形式（`_rrm`：寄存器、寄存器、内存；`i` 立即数）；不同宽度、VEX / EVEX、",
+        "//! 掩码与舍入是同一 op 的不同行 / 属性。编码与汇编都由宏按 SDM 写法生成（`sdm.rs`），字段转换见 `vinsn.rs`。",
+        "",
+    ]
+    for name, _ in idents:
+        mod.append("mod %s;" % name)
+    mod.append("")
+    for name, ident in idents:
+        mod.append("pub use %s::%s;" % (name, ident))
+    mod.append("")
+    mod.append("// 宏生成的代码经 `super::sdm` 找方言共用编码器")
+    mod.append("use super::sdm;")
+    mod.append("use super::X86;")
+    mod.append("use crate::Dialect;")
+    mod.append("")
+    mod.append("/// 注册全部向量机器 op")
+    mod.append("pub(super) fn register(d: &mut X86) {")
+    for _, ident in idents:
+        mod.append("    d.register_op::<%s>();" % ident)
+        mod.append("    d.register_asm::<%s>();" % ident)
+        mod.append("    d.register_mc::<%s>();" % ident)
+    mod.append("}")
+    files["mod.rs"] = "\n".join(mod) + "\n"
+    os.makedirs(OUT, exist_ok=True)
+    for f in os.listdir(OUT):
+        if f.endswith(".rs") and f not in files:
+            os.remove(os.path.join(OUT, f))
+    for f, src in files.items():
+        path = os.path.join(OUT, f)
+        if not os.path.exists(path) or open(path).read() != src:
+            open(path, "w").write(src)
+
+
+if __name__ == "__main__":
+    main()

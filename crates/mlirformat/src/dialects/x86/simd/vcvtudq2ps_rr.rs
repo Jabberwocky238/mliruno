@@ -1,0 +1,57 @@
+//! `x86.vcvtudq2ps_rr`：`vcvtudq2ps`（寄存器、寄存器）。由 `scripts/x86/gen_simd.py` 按 LLVM 的 X86 指令表生成，不要手改。
+
+use alloc::vec;
+
+use mlircontext::ValueId;
+
+use super::super::vreg::Vreg;
+use super::super::sdm::{Args, Decoded, EncVariant, Rc, SdmInsn, Track};
+use super::super::vinsn::{Role, Vals, args, bind};
+use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
+
+/// `vcvtudq2ps`
+#[mlir::op(
+    "x86.vcvtudq2ps_rr",
+    generic_only,
+    mcfmt = "EVEX.128.F2.0F.W0 7A /r | EVEX.256.F2.0F.W0 7A /r | EVEX.512.F2.0F.W0 7A /r",
+    asmfmt = "vcvtudq2ps xmm1 {k1}{z}, xmm2 | vcvtudq2ps ymm1 {k1}{z}, ymm2 | vcvtudq2ps zmm1 {k1}{z}, zmm2 {er}",
+    op_en = "RM",
+    traits(AttrSizedOperandSegments)
+)]
+#[derive(PartialEq)]
+pub struct Vcvtudq2psRr {
+    /// 第 2 个操作数（读）
+    pub src1: ValueId,
+    /// 写掩码（`!x86.k`）
+    pub mask: Option<ValueId>,
+    /// 合并掩码时目的寄存器的旧值
+    pub merge: Option<ValueId>,
+    /// `{z}`：没选中的元素清零
+    #[attr]
+    pub zero: bool,
+    /// 嵌入舍入 / `{sae}`
+    #[attr]
+    pub rc: Rc,
+    /// 编码变体（0：最短）
+    #[attr]
+    pub enc: EncVariant,
+    /// 结果寄存器
+    #[dtype]
+    pub dst: Vreg,
+}
+
+const ROLES: &[Role] = &[Role::Def, Role::Use];
+
+impl<'a> SdmInsn<'a> for Vcvtudq2psRr {
+    fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {
+        let v = Vals { defs: vec![self.dst.to_type()], uses: vec![self.src1], mask: self.mask, merge: self.merge, zero: self.zero, rc: self.rc, enc: self.enc, ..Vals::default() };
+        args(ROLES, &v, ssa, "x86.vcvtudq2ps_rr")
+    }
+
+    fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {
+        let v = bind(Self::SDM, ROLES, d, ssa, p, "x86.vcvtudq2ps_rr")?;
+        let mut u = v.uses.iter().copied();
+        let mut t = v.defs.iter();
+        Ok(Self { src1: u.next().unwrap_or_default(), mask: v.mask, merge: v.merge, zero: v.zero, rc: v.rc, enc: v.enc, dst: t.next().and_then(|x| Vreg::from_type(x).ok()).unwrap_or_default(), ..Self::default() })
+    }
+}

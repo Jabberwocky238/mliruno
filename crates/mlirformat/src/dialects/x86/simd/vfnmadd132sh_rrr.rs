@@ -1,0 +1,58 @@
+//! `x86.vfnmadd132sh_rrr`：`vfnmadd132sh`（寄存器、寄存器、寄存器）。由 `scripts/x86/gen_simd.py` 按 LLVM 的 X86 指令表生成，不要手改。
+
+use alloc::vec;
+
+use mlircontext::ValueId;
+
+use super::super::vreg::Vreg;
+use super::super::sdm::{Args, Decoded, Rc, SdmInsn, Track};
+use super::super::vinsn::{Role, Vals, args, bind};
+use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
+
+/// `vfnmadd132sh`
+#[mlir::op(
+    "x86.vfnmadd132sh_rrr",
+    generic_only,
+    mcfmt = "EVEX.LIG.66.MAP6.W0 9D /r",
+    asmfmt = "vfnmadd132sh xmm1 {k1}{z}, xmm2, xmm3 {er}",
+    op_en = "RVM",
+    traits(AttrSizedOperandSegments)
+)]
+#[derive(PartialEq)]
+pub struct Vfnmadd132shRrr {
+    /// 第 1 个操作数（读）
+    pub src1: ValueId,
+    /// 第 2 个操作数（读）
+    pub src2: ValueId,
+    /// 第 3 个操作数（读）
+    pub src3: ValueId,
+    /// 写掩码（`!x86.k`）
+    pub mask: Option<ValueId>,
+    /// 合并掩码时目的寄存器的旧值
+    pub merge: Option<ValueId>,
+    /// `{z}`：没选中的元素清零
+    #[attr]
+    pub zero: bool,
+    /// 嵌入舍入 / `{sae}`
+    #[attr]
+    pub rc: Rc,
+    /// 结果寄存器
+    #[dtype]
+    pub dst: Vreg,
+}
+
+const ROLES: &[Role] = &[Role::Tied, Role::Use, Role::Use];
+
+impl<'a> SdmInsn<'a> for Vfnmadd132shRrr {
+    fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {
+        let v = Vals { defs: vec![self.dst.to_type()], uses: vec![self.src1, self.src2, self.src3], mask: self.mask, merge: self.merge, zero: self.zero, rc: self.rc, ..Vals::default() };
+        args(ROLES, &v, ssa, "x86.vfnmadd132sh_rrr")
+    }
+
+    fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {
+        let v = bind(Self::SDM, ROLES, d, ssa, p, "x86.vfnmadd132sh_rrr")?;
+        let mut u = v.uses.iter().copied();
+        let mut t = v.defs.iter();
+        Ok(Self { src1: u.next().unwrap_or_default(), src2: u.next().unwrap_or_default(), src3: u.next().unwrap_or_default(), mask: v.mask, merge: v.merge, zero: v.zero, rc: v.rc, dst: t.next().and_then(|x| Vreg::from_type(x).ok()).unwrap_or_default(), ..Self::default() })
+    }
+}

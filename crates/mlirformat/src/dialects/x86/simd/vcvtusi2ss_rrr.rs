@@ -1,0 +1,51 @@
+//! `x86.vcvtusi2ss_rrr`：`vcvtusi2ss`（寄存器、寄存器、寄存器）。由 `scripts/x86/gen_simd.py` 按 LLVM 的 X86 指令表生成，不要手改。
+
+use alloc::vec;
+
+use mlircontext::ValueId;
+
+use super::super::vreg::Vreg;
+use super::super::sdm::{Args, Decoded, EncVariant, Rc, SdmInsn, Track};
+use super::super::vinsn::{Role, Vals, args, bind};
+use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
+
+/// `vcvtusi2ss`
+#[mlir::op(
+    "x86.vcvtusi2ss_rrr",
+    generic_only,
+    mcfmt = "EVEX.LIG.F3.0F.W0 7B /r | EVEX.LIG.F3.0F.W1 7B /r",
+    asmfmt = "vcvtusi2ss xmm1, xmm2, r32 {er} | vcvtusi2ss xmm1, xmm2, r64 {er}",
+    op_en = "RVM"
+)]
+#[derive(PartialEq)]
+pub struct Vcvtusi2ssRrr {
+    /// 第 2 个操作数（读）
+    pub src1: ValueId,
+    /// 第 3 个操作数（读）
+    pub src2: ValueId,
+    /// 嵌入舍入 / `{sae}`
+    #[attr]
+    pub rc: Rc,
+    /// 编码变体（0：最短）
+    #[attr]
+    pub enc: EncVariant,
+    /// 结果寄存器
+    #[dtype]
+    pub dst: Vreg,
+}
+
+const ROLES: &[Role] = &[Role::Def, Role::Use, Role::Use];
+
+impl<'a> SdmInsn<'a> for Vcvtusi2ssRrr {
+    fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {
+        let v = Vals { defs: vec![self.dst.to_type()], uses: vec![self.src1, self.src2], rc: self.rc, enc: self.enc, ..Vals::default() };
+        args(ROLES, &v, ssa, "x86.vcvtusi2ss_rrr")
+    }
+
+    fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {
+        let v = bind(Self::SDM, ROLES, d, ssa, p, "x86.vcvtusi2ss_rrr")?;
+        let mut u = v.uses.iter().copied();
+        let mut t = v.defs.iter();
+        Ok(Self { src1: u.next().unwrap_or_default(), src2: u.next().unwrap_or_default(), rc: v.rc, enc: v.enc, dst: t.next().and_then(|x| Vreg::from_type(x).ok()).unwrap_or_default(), ..Self::default() })
+    }
+}

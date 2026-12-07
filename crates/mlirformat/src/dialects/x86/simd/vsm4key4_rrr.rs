@@ -1,0 +1,48 @@
+//! `x86.vsm4key4_rrr`：`vsm4key4`（寄存器、寄存器、寄存器）。由 `scripts/x86/gen_simd.py` 按 LLVM 的 X86 指令表生成，不要手改。
+
+use alloc::vec;
+
+use mlircontext::ValueId;
+
+use super::super::vreg::Vreg;
+use super::super::sdm::{Args, Decoded, EncVariant, SdmInsn, Track};
+use super::super::vinsn::{Role, Vals, args, bind};
+use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
+
+/// `vsm4key4`
+#[mlir::op(
+    "x86.vsm4key4_rrr",
+    generic_only,
+    mcfmt = "VEX.128.F3.0F38.W0 DA /r | VEX.256.F3.0F38.W0 DA /r | EVEX.128.F3.0F38.W0 DA /r | EVEX.256.F3.0F38.W0 DA /r | EVEX.512.F3.0F38.W0 DA /r",
+    asmfmt = "vsm4key4 xmm1, xmm2, xmm3 | vsm4key4 ymm1, ymm2, ymm3 | vsm4key4 xmm1, xmm2, xmm3 | vsm4key4 ymm1, ymm2, ymm3 | vsm4key4 zmm1, zmm2, zmm3",
+    op_en = "RVM"
+)]
+#[derive(PartialEq)]
+pub struct Vsm4key4Rrr {
+    /// 第 2 个操作数（读）
+    pub src1: ValueId,
+    /// 第 3 个操作数（读）
+    pub src2: ValueId,
+    /// 编码变体（0：最短）
+    #[attr]
+    pub enc: EncVariant,
+    /// 结果寄存器
+    #[dtype]
+    pub dst: Vreg,
+}
+
+const ROLES: &[Role] = &[Role::Def, Role::Use, Role::Use];
+
+impl<'a> SdmInsn<'a> for Vsm4key4Rrr {
+    fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {
+        let v = Vals { defs: vec![self.dst.to_type()], uses: vec![self.src1, self.src2], enc: self.enc, ..Vals::default() };
+        args(ROLES, &v, ssa, "x86.vsm4key4_rrr")
+    }
+
+    fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {
+        let v = bind(Self::SDM, ROLES, d, ssa, p, "x86.vsm4key4_rrr")?;
+        let mut u = v.uses.iter().copied();
+        let mut t = v.defs.iter();
+        Ok(Self { src1: u.next().unwrap_or_default(), src2: u.next().unwrap_or_default(), enc: v.enc, dst: t.next().and_then(|x| Vreg::from_type(x).ok()).unwrap_or_default(), ..Self::default() })
+    }
+}

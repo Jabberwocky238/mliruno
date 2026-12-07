@@ -1,0 +1,54 @@
+//! `x86.vmovsd_mr`：`vmovsd`（内存、寄存器）。由 `scripts/x86/gen_simd.py` 按 LLVM 的 X86 指令表生成，不要手改。
+
+use alloc::vec;
+
+use mlircontext::ValueId;
+
+use super::super::mem::{Addr, Mem};
+use super::super::sdm::{Args, Decoded, EncVariant, SdmInsn, Track};
+use super::super::vinsn::{Role, Vals, args, bind};
+use crate::{ParseError, PrintError, SsaCfg, mlir};
+
+/// `vmovsd`
+#[mlir::op(
+    "x86.vmovsd_mr",
+    generic_only,
+    mcfmt = "VEX.LIG.F2.0F.WIG 11 /r | EVEX.LIG.F2.0F.W1 11 /r",
+    asmfmt = "vmovsd m64, xmm2 | vmovsd m64 {k1}, xmm2",
+    op_en = "MR",
+    traits(AttrSizedOperandSegments)
+)]
+#[derive(PartialEq)]
+pub struct VmovsdMr {
+    /// 第 2 个操作数（读）
+    pub src1: ValueId,
+    /// 内存操作数的基址
+    pub base: Option<ValueId>,
+    /// 内存操作数的变址
+    pub index: Option<ValueId>,
+    /// 写掩码（`!x86.k`）
+    pub mask: Option<ValueId>,
+    /// 合并掩码时目的寄存器的旧值
+    pub merge: Option<ValueId>,
+    /// 内存操作数的倍数、位移等
+    #[attr]
+    pub addr: Addr,
+    /// 编码变体（0：最短）
+    #[attr]
+    pub enc: EncVariant,
+}
+
+const ROLES: &[Role] = &[Role::Mem, Role::Use];
+
+impl<'a> SdmInsn<'a> for VmovsdMr {
+    fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {
+        let v = Vals { uses: vec![self.src1], mem: Mem::of(self.base, self.index, &self.addr), mask: self.mask, merge: self.merge, enc: self.enc, ..Vals::default() };
+        args(ROLES, &v, ssa, "x86.vmovsd_mr")
+    }
+
+    fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {
+        let v = bind(Self::SDM, ROLES, d, ssa, p, "x86.vmovsd_mr")?;
+        let mut u = v.uses.iter().copied();
+        Ok(Self { src1: u.next().unwrap_or_default(), base: v.mem.base, index: v.mem.index, addr: v.mem.addr(), mask: v.mask, merge: v.merge, enc: v.enc, ..Self::default() })
+    }
+}

@@ -1,0 +1,59 @@
+//! `x86.vrangeps_rrri`：`vrangeps`（寄存器、寄存器、寄存器、立即数）。由 `scripts/x86/gen_simd.py` 按 LLVM 的 X86 指令表生成，不要手改。
+
+use alloc::vec;
+
+use mlircontext::ValueId;
+
+use super::super::vreg::Vreg;
+use super::super::sdm::{Args, Decoded, EncVariant, SdmInsn, Track};
+use super::super::vinsn::{Role, Vals, args, bind};
+use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
+
+/// `vrangeps`
+#[mlir::op(
+    "x86.vrangeps_rrri",
+    generic_only,
+    mcfmt = "EVEX.128.66.0F3A.W0 50 /r ib | EVEX.256.66.0F3A.W0 50 /r ib | EVEX.512.66.0F3A.W0 50 /r ib",
+    asmfmt = "vrangeps xmm1 {k1}{z}, xmm2, xmm3, imm8 | vrangeps ymm1 {k1}{z}, ymm2, ymm3, imm8 | vrangeps zmm1 {k1}{z}, zmm2, zmm3, imm8",
+    op_en = "RVMI",
+    traits(AttrSizedOperandSegments)
+)]
+#[derive(PartialEq)]
+pub struct VrangepsRrri {
+    /// 第 2 个操作数（读）
+    pub src1: ValueId,
+    /// 第 3 个操作数（读）
+    pub src2: ValueId,
+    /// 写掩码（`!x86.k`）
+    pub mask: Option<ValueId>,
+    /// 合并掩码时目的寄存器的旧值
+    pub merge: Option<ValueId>,
+    /// 立即数
+    #[attr]
+    pub imm: i64,
+    /// `{z}`：没选中的元素清零
+    #[attr]
+    pub zero: bool,
+    /// 编码变体（0：最短）
+    #[attr]
+    pub enc: EncVariant,
+    /// 结果寄存器
+    #[dtype]
+    pub dst: Vreg,
+}
+
+const ROLES: &[Role] = &[Role::Def, Role::Use, Role::Use, Role::Imm];
+
+impl<'a> SdmInsn<'a> for VrangepsRrri {
+    fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {
+        let v = Vals { defs: vec![self.dst.to_type()], uses: vec![self.src1, self.src2], imm: self.imm, mask: self.mask, merge: self.merge, zero: self.zero, enc: self.enc, ..Vals::default() };
+        args(ROLES, &v, ssa, "x86.vrangeps_rrri")
+    }
+
+    fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {
+        let v = bind(Self::SDM, ROLES, d, ssa, p, "x86.vrangeps_rrri")?;
+        let mut u = v.uses.iter().copied();
+        let mut t = v.defs.iter();
+        Ok(Self { src1: u.next().unwrap_or_default(), src2: u.next().unwrap_or_default(), imm: v.imm, mask: v.mask, merge: v.merge, zero: v.zero, enc: v.enc, dst: t.next().and_then(|x| Vreg::from_type(x).ok()).unwrap_or_default(), ..Self::default() })
+    }
+}

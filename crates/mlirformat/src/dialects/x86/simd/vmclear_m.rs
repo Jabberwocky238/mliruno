@@ -1,0 +1,42 @@
+//! `x86.vmclear_m`：`vmclear`（内存）。由 `scripts/x86/gen_simd.py` 按 LLVM 的 X86 指令表生成，不要手改。
+
+use mlircontext::ValueId;
+
+use super::super::mem::{Addr, Mem};
+use super::super::sdm::{Args, Decoded, SdmInsn, Track};
+use super::super::vinsn::{Role, Vals, args, bind};
+use crate::{ParseError, PrintError, SsaCfg, mlir};
+
+/// `vmclear`
+#[mlir::op(
+    "x86.vmclear_m",
+    generic_only,
+    mcfmt = "66 0F C7 /6",
+    asmfmt = "vmclear m64",
+    op_en = "M",
+    traits(AttrSizedOperandSegments)
+)]
+#[derive(PartialEq)]
+pub struct VmclearM {
+    /// 内存操作数的基址
+    pub base: Option<ValueId>,
+    /// 内存操作数的变址
+    pub index: Option<ValueId>,
+    /// 内存操作数的倍数、位移等
+    #[attr]
+    pub addr: Addr,
+}
+
+const ROLES: &[Role] = &[Role::Mem];
+
+impl<'a> SdmInsn<'a> for VmclearM {
+    fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {
+        let v = Vals { mem: Mem::of(self.base, self.index, &self.addr), ..Vals::default() };
+        args(ROLES, &v, ssa, "x86.vmclear_m")
+    }
+
+    fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {
+        let v = bind(Self::SDM, ROLES, d, ssa, p, "x86.vmclear_m")?;
+        Ok(Self { base: v.mem.base, index: v.mem.index, addr: v.mem.addr(), ..Self::default() })
+    }
+}
