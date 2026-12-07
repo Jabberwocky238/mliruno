@@ -83,12 +83,12 @@ impl ScfToCf {
 }
 
 /// `cf.br dest(args)`，插在 `at`
-fn br(b: &mut Build<'_, '_>, dest: BlockId, args: Vec<ValueId>, at: At) {
-    b.op(&cf::Br { dest, dest_operands: args, ..Default::default() }, at);
+fn br(b: &mut Build<'_, '_>, dest: BlockId, args: Vec<ValueId>, at: At) -> OpId {
+    b.op(&cf::Br { dest, dest_operands: args, ..Default::default() }, at)
 }
 
 /// `cf.cond_br c, t(ta), f(fa)`，插在 `at`
-fn cond_br(b: &mut Build<'_, '_>, condition: ValueId, t: BlockId, ta: Vec<ValueId>, f: BlockId, fa: Vec<ValueId>, at: At) {
+fn cond_br(b: &mut Build<'_, '_>, condition: ValueId, t: BlockId, ta: Vec<ValueId>, f: BlockId, fa: Vec<ValueId>, at: At) -> OpId {
     b.op(
         &cf::CondBr {
             condition,
@@ -99,20 +99,29 @@ fn cond_br(b: &mut Build<'_, '_>, condition: ValueId, t: BlockId, ta: Vec<ValueI
             ..Default::default()
         },
         at,
-    );
+    )
 }
 
-/// `blocks` 里以 `scf.yield` 结尾的块：yield 换成跳到 `dest`（带 yield 的值）
-fn yields_to(b: &mut Build<'_, '_>, blocks: &[BlockId], dest: BlockId) {
+/// 循环 op 上值属于 llvm 方言的属性（`llvm.loop_annotation` 等）挪到回边的跳转上：LLVM 要求循环元数据挂在
+/// latch 的跳转上（同 MLIR `propagateLoopAttrs`）
+fn loop_attrs(b: &mut Build<'_, '_>, scf: OpId, latch: OpId) {
+    let attrs: Vec<_> = b.ssa.attrs(scf).iter().filter(|a| matches!(&a.value, Some(Attribute::Extended { ext, .. }) if ext.name.starts_with("llvm."))).cloned().collect();
+    b.ssa.attrs_mut(latch).extend(attrs);
+}
+
+/// `blocks` 里以 `scf.yield` 结尾的块：yield 换成跳到 `dest`（带 yield 的值）；给出新插的跳转
+fn yields_to(b: &mut Build<'_, '_>, blocks: &[BlockId], dest: BlockId) -> Vec<OpId> {
+    let mut brs = Vec::new();
     for &blk in blocks {
         let Some(t) = b.ssa.last_op(blk) else { continue };
         if b.ssa.get::<scf::YieldOp>(t).is_none() {
             continue;
         }
         let vals = b.ssa.operands(t).to_vec();
-        br(b, dest, vals, At::Before(t));
+        brs.push(br(b, dest, vals, At::Before(t)));
         b.ssa.erase(t);
     }
+    brs
 }
 
 /// 从 `op` 起拆出后半个块（`op` 在新块开头，结果不动）
@@ -142,7 +151,8 @@ fn lower_for(b: &mut Build<'_, '_>, op: OpId, f: &scf::For) {
     let stepped = b.value(&arith::AddI { lhs: iv, rhs: f.step, result: bound_ty, ..Default::default() }, At::Before(t));
     let mut carried = alloc::vec![stepped];
     carried.extend_from_slice(b.ssa.operands(t));
-    br(b, cond, carried, At::Before(t));
+    let latch = br(b, cond, carried, At::Before(t));
+    loop_attrs(b, op, latch);
     b.ssa.erase(t);
     b.move_region_before(f.region, end);
     // 前半块跳进 cond
@@ -197,7 +207,9 @@ fn lower_while(b: &mut Build<'_, '_>, op: OpId, w: &scf::While) {
     let c = b.ssa.get::<scf::ConditionOp>(t).expect("before 以 scf.condition 结尾");
     cond_br(b, c.condition, body, c.args.clone(), cont, Vec::new(), At::Before(t));
     b.ssa.erase(t);
-    yields_to(b, &after, head);
+    for latch in yields_to(b, &after, head) {
+        loop_attrs(b, op, latch);
+    }
     replace(b, op, &c.args);
 }
 
@@ -217,7 +229,8 @@ fn lower_do_while(b: &mut Build<'_, '_>, op: OpId, w: &scf::While) -> bool {
     let last = *before.last().expect("before 有块");
     let t = b.ssa.last_op(last).expect("before 以 scf.condition 结尾");
     let c = b.ssa.get::<scf::ConditionOp>(t).expect("before 以 scf.condition 结尾");
-    cond_br(b, c.condition, head, c.args.clone(), cont, Vec::new(), At::Before(t));
+    let latch = cond_br(b, c.condition, head, c.args.clone(), cont, Vec::new(), At::Before(t));
+    loop_attrs(b, op, latch);
     b.ssa.erase(t);
     replace(b, op, &c.args);
     true

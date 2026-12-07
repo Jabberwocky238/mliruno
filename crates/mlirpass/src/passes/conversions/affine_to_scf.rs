@@ -17,7 +17,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{AffineBin, AffineExpr, AffineMap, AffineSet, Attribute, OpId, RegionId, Str, Type, ValueId};
+use mlircontext::{AffineBin, AffineExpr, AffineMap, AffineSet, Attribute, Extended, OpId, RegionId, Str, Type, ValueId};
 use mlirformat::dialects::{affine, arith, memref, scf, vector};
 use mlirformat::{At, Exec, SsaCfg};
 
@@ -185,6 +185,15 @@ impl<'x, 's, 'a> Expand<'x, 's, 'a> {
         self.b.value(&arith::MulI { lhs, rhs, result: Type::Index, ..Default::default() }, self.at)
     }
 
+    /// 仿射表达式里的乘法带 `overflow<nsw>`（同 MLIR `AffineApplyExpander::visitMulExpr`）
+    fn mul_nsw(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
+        let nsw = Attribute::Extended {
+            ext: alloc::boxed::Box::new(Extended { name: Str::from("arith.overflow"), body: Some(Str::from("<nsw>")), params: Vec::new() }),
+            ty: None,
+        };
+        self.b.value(&arith::MulI { lhs, rhs, overflow_flags: Some(nsw), result: Type::Index, ..Default::default() }, self.at)
+    }
+
     fn div(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         self.b.value(&arith::DivSI { lhs, rhs, result: Type::Index, ..Default::default() }, self.at)
     }
@@ -200,7 +209,7 @@ impl<'x, 's, 'a> Expand<'x, 's, 'a> {
                 let c = self.expr(r);
                 match k {
                     AffineBin::Add => self.add(a, c),
-                    AffineBin::Mul => self.mul(a, c),
+                    AffineBin::Mul => self.mul_nsw(a, c),
                     AffineBin::Mod => {
                         let rem = self.b.value(&arith::RemSI { lhs: a, rhs: c, result: Type::Index, ..Default::default() }, self.at);
                         let zero = self.constant(0);
@@ -294,9 +303,10 @@ fn lower_if(b: &mut Build<'_, '_>, op: OpId, i: &affine::IfOp) {
     let condition = {
         let mut e = Expand::new(b, &i.operands, set.dims, at);
         let mut acc: Option<ValueId> = None;
+        // 0 先建、各约束共用（同 MLIR `AffineIfLowering`）
+        let zero = e.constant(0);
         for (c, eq) in &set.constraints {
             let v = e.expr(c);
-            let zero = e.constant(0);
             let p = if *eq { arith::CmpIPredicate::eq } else { arith::CmpIPredicate::sge };
             let t = e.cmp(p, v, zero);
             acc = Some(match acc {
@@ -320,25 +330,46 @@ fn lower_if(b: &mut Build<'_, '_>, op: OpId, i: &affine::IfOp) {
 }
 
 /// 一维一组的界：`groups[d]` 个表达式取最大（下界）或最小（上界）
-fn bounds(b: &mut Build<'_, '_>, map: &AffineMap, groups: &[i64], operands: &[ValueId], max: bool, at: At) -> Vec<ValueId> {
-    let mut e = Expand::new(b, operands, map.dims, at);
-    let mut out = Vec::with_capacity(groups.len());
-    let mut k = 0usize;
-    for &g in groups {
-        let g = g as usize;
-        out.push(e.fold(&map.results[k..k + g], max));
-        k += g;
+/// 各维的下界（各项最大）与上界（各项最小）；逐维先下界后上界地建（同 MLIR 的建立顺序）
+fn bounds(b: &mut Build<'_, '_>, (lm, lg, lo): (&AffineMap, &[i64], &[ValueId]), (um, ug, up): (&AffineMap, &[i64], &[ValueId]), at: At) -> (Vec<ValueId>, Vec<ValueId>) {
+    let (mut lower, mut upper) = (Vec::with_capacity(lg.len()), Vec::with_capacity(ug.len()));
+    let (mut kl, mut ku) = (0usize, 0usize);
+    for (&gl, &gu) in lg.iter().zip(ug) {
+        let (gl, gu) = (gl as usize, gu as usize);
+        lower.push(Expand::new(b, lo, lm.dims, at).fold(&lm.results[kl..kl + gl], true));
+        upper.push(Expand::new(b, up, um.dims, at).fold(&um.results[ku..ku + gu], false));
+        kl += gl;
+        ku += gu;
     }
-    out
+    (lower, upper)
+}
+
+/// 整数数组属性 `[1, 2]`（`steps`、`reductions`）
+fn ints(a: &Attribute<'_>) -> Vec<i64> {
+    match a {
+        Attribute::Array(xs) => xs.iter().filter_map(|x| if let Attribute::Int { lit, .. } = x { lit.trim().parse().ok() } else { None }).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// 界的分组 `dense<[1, 2]> : tensor<2xi32>` / 等值的 `dense<1> : tensor<Nxi32>`：每组的表达式个数
+fn groups(a: &Attribute<'_>) -> Vec<i64> {
+    let Attribute::Builtin { name, body, ty: Some(t) } = a else { return Vec::new() };
+    let n = t.shape().and_then(|s| s.first()).map_or(0, |d| if let mlircontext::Dim::Static(k) = d { *k as usize } else { 0 });
+    let inner = body.trim().trim_start_matches('<').trim_end_matches('>').trim();
+    if &**name != "dense" || inner.is_empty() {
+        return Vec::new();
+    }
+    match inner.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+        Some(list) => list.split(',').filter_map(|x| x.trim().parse().ok()).collect(),
+        None => alloc::vec![inner.parse().unwrap_or(1); n],
+    }
 }
 
 /// `affine.parallel` → `scf.parallel`（同 MLIR `AffineParallelLowering`）：下界取各项最大、上界取最小，步长建常量；
 /// 有归约时初值是各归约的单位元，`affine.yield` 换成带各归约体（`arith` 运算 + `scf.reduce.return`）的 `scf.reduce`
 fn lower_parallel(b: &mut Build<'_, '_>, op: OpId, p: &affine::ParallelOp) {
-    let kinds: Vec<i64> = match &p.reductions {
-        Attribute::Array(a) => a.iter().filter_map(|x| if let Attribute::Int { lit, .. } = x { lit.trim().parse().ok() } else { None }).collect(),
-        _ => Vec::new(),
-    };
+    let kinds = ints(&p.reductions);
     let results = b.ssa.results(op).to_vec();
     if kinds.len() != results.len() {
         return;
@@ -347,13 +378,12 @@ fn lower_parallel(b: &mut Build<'_, '_>, op: OpId, p: &affine::ParallelOp) {
     let at = At::Before(op);
     let n_lower = (lm.dims + lm.syms) as usize;
     let (lo_ops, up_ops) = p.map_operands.split_at(n_lower.min(p.map_operands.len()));
-    let lg = p.lower_bounds_groups.dense_values().unwrap_or_default();
-    let ug = p.upper_bounds_groups.dense_values().unwrap_or_default();
-    let lower_bound = bounds(b, &lm, &lg, lo_ops, true, at);
-    let upper_bound = bounds(b, &um, &ug, up_ops, false, at);
+    let lg = groups(&p.lower_bounds_groups);
+    let ug = groups(&p.upper_bounds_groups);
+    let (lower_bound, upper_bound) = bounds(b, (&lm, &lg, lo_ops), (&um, &ug, up_ops), at);
     let step = {
         let mut e = Expand::new(b, &[], 0, at);
-        p.steps.dense_values().unwrap_or_default().into_iter().map(|s| e.constant(s)).collect()
+        ints(&p.steps).into_iter().map(|s| e.constant(s)).collect()
     };
     let mut init_vals = Vec::with_capacity(kinds.len());
     for (&k, &r) in kinds.iter().zip(&results) {

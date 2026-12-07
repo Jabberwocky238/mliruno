@@ -27,9 +27,9 @@ mod ub_to_llvm;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, BlockId, Extended, IntoStatic, Op, OpId, ShapedKind, Str, Traits, Type, ValueId};
+use mlircontext::{Attribute, BlockId, Extended, FloatKind, IntoStatic, Op, OpId, ShapedKind, Str, Traits, Type, ValueId};
 use mlirformat::dialects::builtin::UnrealizedConversionCast;
-use mlirformat::{At, Dialects, Exec, SsaCfg};
+use mlirformat::{At, Def, Dialects, Exec, SsaCfg};
 
 use crate::{Behaviors, PassCx, PassError, Rewriter, RuleTable};
 
@@ -218,8 +218,31 @@ impl LlvmTypes {
         match ty {
             Type::Index => self.index(),
             Type::Integer { width, .. } => Type::int(*width),
+            // f4 / f6 / f8 → 同宽整数（同 MLIR `convertFloatType`）
+            Type::Float(k) if !Self::float_native(*k) && Self::float_convertible(*k) => Type::int(Self::float_width(*k)),
             Type::Shaped(s) if s.kind == ShapedKind::Vector => ty.with_element(self.convert(&s.elem)).into_static(),
             _ => ty.clone().into_static(),
+        }
+    }
+
+    /// LLVM 原生的浮点（bf16 / f16 / f32 / f64 / f80 / f128）
+    pub(super) fn float_native(k: FloatKind) -> bool {
+        matches!(k, FloatKind::BF16 | FloatKind::F16 | FloatKind::F32 | FloatKind::F64 | FloatKind::F80 | FloatKind::F128)
+    }
+
+    /// 有转换规则的浮点：原生的，以及转成同宽整数的 f4 / f6 / f8；`tf32` 没有
+    pub(super) fn float_convertible(k: FloatKind) -> bool {
+        k != FloatKind::TF32
+    }
+
+    /// f4 / f6 / f8 的位宽（其余不转成整数，给 0 不会用到）
+    fn float_width(k: FloatKind) -> u32 {
+        use FloatKind as F;
+        match k {
+            F::F4E2M1FN => 4,
+            F::F6E2M3FN | F::F6E3M2FN => 6,
+            F::F8E5M2 | F::F8E4M3 | F::F8E4M3FN | F::F8E5M2FNUZ | F::F8E4M3FNUZ | F::F8E4M3B11FNUZ | F::F8E3M4 | F::F8E8M0FNU => 8,
+            _ => 0,
         }
     }
 
@@ -240,7 +263,8 @@ impl LlvmTypes {
 pub(super) struct Cast;
 
 impl Cast {
-    /// `v` 当作 `to` 类型用：类型相同原样返回；`v` 本身是从 `to` 类型转来的，取转换前的值；否则在 `before` 之前插转换
+    /// `v` 当作 `to` 类型用：类型相同原样返回；`v` 本身是从 `to` 类型转来的，取转换前的值；`v` 已有转成 `to` 的
+    /// 转换就复用；否则紧跟 `v` 的定义插转换（块参数插在块首），同 MLIR 转换驱动物化的位置与缓存
     pub(super) fn to(rw: &mut Rewriter<'_, '_>, v: ValueId, to: &Type<'static>, before: OpId) -> ValueId {
         if *rw.ssa().value_type(v) == *to {
             return v;
@@ -251,13 +275,31 @@ impl Cast {
         {
             return input;
         }
-        let c = rw.create(
+        let at = match rw.ssa().def(v) {
+            Def::Result(d, _) => At::After(d),
+            Def::Arg(b, _) => At::Start(b),
+            Def::Forward => At::Before(before),
+        };
+        // 定义处紧跟着的一串转换里找现成的
+        let mut next = match at {
+            At::After(d) => rw.ssa().next_op(d),
+            At::Start(b) => rw.ssa().first_op(b),
+            _ => None,
+        };
+        while let Some(o) = next {
+            let Some(c) = rw.ssa().get::<UnrealizedConversionCast>(o) else { break };
+            if c.inputs[..] == [v] && c.outputs[..] == [to.clone()] {
+                return rw.ssa().result(o, 0);
+            }
+            next = rw.ssa().next_op(o);
+        }
+        let c = rw.create_at(
             &UnrealizedConversionCast {
                 inputs: alloc::vec![v],
                 outputs: alloc::vec![to.clone()],
                 ..Default::default()
             },
-            before,
+            at,
         );
         rw.ssa().result(c, 0)
     }
@@ -268,11 +310,16 @@ impl Cast {
         Self::to(rw, v, &to, before)
     }
 
-    /// 用 `with`（转换后的值）替换 `root` 的各结果并删掉 `root`：类型不同的转回原类型再给还没转换的使用者
+    /// 用 `with`（转换后的值）替换 `root` 的各结果并删掉 `root`：类型不同的转回原类型再给还没转换的使用者（没有使用者的不转）
     pub(super) fn replace(rw: &mut Rewriter<'_, '_>, root: OpId, with: &[ValueId]) {
         let olds = rw.ssa().results(root).to_vec();
         let mut vs = Vec::with_capacity(with.len());
         for (&old, &new) in olds.iter().zip(with) {
+            // 没有使用者 ⇒ 不用转回原类型（同 MLIR：只给还有使用者的值物化 cast）
+            if !rw.ssa().has_uses(old) {
+                vs.push(new);
+                continue;
+            }
             let ty = rw.ssa().value_type(old).clone().into_static();
             vs.push(Self::to(rw, new, &ty, root));
         }
@@ -360,11 +407,19 @@ pub(super) struct Lowering {
     rules: RuleTable,
     behaviors: Behaviors,
     sources: &'static [&'static str],
+    /// 源方言是非法的（MLIR 里 `addIllegalDialect`）：转完还剩就报错；否则转不了的原样留着（部分转换）
+    illegal: bool,
 }
 
 impl Lowering {
+    /// 源方言非法：转完还剩源方言的 op 就报错
     pub(super) fn new(rules: RuleTable, sources: &'static [&'static str]) -> Self {
-        Self { rules, behaviors: Behaviors::upstream(), sources }
+        Self { rules, behaviors: Behaviors::upstream(), sources, illegal: true }
+    }
+
+    /// 部分转换：转不了的源方言 op 原样留着（同 MLIR 只把 llvm 方言设为合法的 `LLVMConversionTarget`）
+    pub(super) fn partial(rules: RuleTable, sources: &'static [&'static str]) -> Self {
+        Self { illegal: false, ..Self::new(rules, sources) }
     }
 
     pub(super) fn rules_mut(&mut self) -> &mut RuleTable {
@@ -375,6 +430,9 @@ impl Lowering {
     /// 源方言的 op 先试折叠（[`fold_first`]）
     pub(super) fn run<'a>(&self, pass: &str, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, exec: &dyn Exec) -> Result<(), PassError> {
         Split::run(pass, cx, ssa, root, exec, &|ssa: &mut SsaCfg<'a>, root: OpId, skip: &[OpId]| {
+            // 转换前已有的 cast（用户写的）不动
+            let mut before: Vec<OpId> = Split::ops_within(ssa, root, skip).into_iter().filter(|&o| ssa.get::<UnrealizedConversionCast>(o).is_some()).collect();
+            before.sort_unstable();
             // 先折叠全部源 op（见 [`fold_first`]），再逐个套规则（新物化的常量也在内）
             for o in Split::ops_within(ssa, root, skip) {
                 if ssa.contains(o) && self.is_source(ssa.name(o)) {
@@ -388,8 +446,28 @@ impl Lowering {
                 let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
                 self.rules.apply(o, &mut rw);
             }
+            Self::drop_dead_casts(ssa, root, skip, &before);
             self.check(pass, ssa, root, skip)
         })
+    }
+
+    /// 删掉本次转换物化出来、最后没人用的 cast（连锁删）：同 MLIR 转换结束时丢弃没有使用者的物化
+    /// `keep` 已排好序
+    fn drop_dead_casts(ssa: &mut SsaCfg<'_>, root: OpId, skip: &[OpId], keep: &[OpId]) {
+        let mut casts: Vec<OpId> = Split::ops_within(ssa, root, skip).into_iter().filter(|&o| ssa.get::<UnrealizedConversionCast>(o).is_some() && keep.binary_search(&o).is_err()).collect();
+        loop {
+            let before = casts.len();
+            casts.retain(|&o| {
+                if ssa.results(o).iter().any(|&r| ssa.has_uses(r)) {
+                    return true;
+                }
+                ssa.erase(o);
+                false
+            });
+            if casts.len() == before {
+                break;
+            }
+        }
     }
 
     fn is_source(&self, name: &str) -> bool {
@@ -398,6 +476,9 @@ impl Lowering {
     }
 
     fn check(&self, pass: &str, ssa: &SsaCfg<'_>, root: OpId, skip: &[OpId]) -> Result<(), PassError> {
+        if !self.illegal {
+            return Ok(());
+        }
         for o in Split::ops_within(ssa, root, skip) {
             let name = ssa.name(o);
             let ns = name.split_once('.').map_or(name, |(ns, _)| ns);

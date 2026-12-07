@@ -24,7 +24,7 @@ impl UbToLlvm {
     pub fn new(types: LlvmTypes) -> Self {
         let mut rules = RuleTable::new();
         rules.add(Poison(types)).add(Unreachable);
-        Self { lowering: Lowering::new(rules, &["ub"]) }
+        Self { lowering: Lowering::partial(rules, &["ub"]) }
     }
 
     /// 转换规则表：外部扩展在这里登记自己的规则
