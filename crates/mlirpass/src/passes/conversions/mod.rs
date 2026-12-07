@@ -265,13 +265,17 @@ impl LlvmTypes {
         }
     }
 
-    /// 有没有转换规则（同 MLIR 类型转换器给不给结果）：`tf32`（含作元素）没有
+    /// 有没有转换规则（同 MLIR `LLVMTypeConverter` 给不给结果）：`tf32`、tensor、tuple、`none`、token、非 llvm 方言的
+    /// 类型（含作 vector / memref / complex 的元素）没有
     pub(super) fn convertible(&self, ty: &Type<'_>) -> bool {
         match ty {
             Type::Float(k) => Self::float_convertible(*k),
+            Type::Shaped(s) if s.kind == ShapedKind::Tensor => false,
             Type::Shaped(s) => self.convertible(&s.elem),
             Type::Complex(e) => self.convertible(e),
-            _ => true,
+            Type::Tuple(_) | Type::NoneType | Type::Token => false,
+            Type::Extended(e) => e.name.starts_with("llvm."),
+            Type::Integer { .. } | Type::Index | Type::Function(_) => true,
         }
     }
 

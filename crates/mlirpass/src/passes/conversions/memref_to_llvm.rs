@@ -67,9 +67,11 @@ impl Pass for MemRefToLlvm {
         let name = self.name();
         // `index` 位宽没指定时取数据布局里的（同 MLIR `dataLayoutAnalysis.getAtOrAbove(op)`）
         let this = Self { types: self.types.data_layout(ssa, op) };
+        // 各任务可能在拆出去的函数上跑，看不到模块：模块里已有的 `func.func` 名先在这里取好
+        let taken = user_funcs(ssa, op);
         let behaviors = Behaviors::upstream();
         let needed = Split::run_with(name, cx, ssa, op, exec, &|ssa: &mut SsaCfg<'a>, root: OpId, skip: &[OpId], kids: Vec<Needed>| {
-            let mut need = this.work(cx, &behaviors, ssa, root, skip);
+            let mut need = this.work(cx, &behaviors, ssa, root, skip, &taken);
             for k in kids {
                 need.extend(k);
             }
@@ -555,7 +557,7 @@ impl<'x, 's, 'a> Desc<'x, 's, 'a> {
 
 impl MemRefToLlvm {
     /// 一个任务：`root` 内部（`skip` 的内部除外）的 memref op，交回用到的运行时函数
-    fn work(&self, cx: PassCx<'_>, behaviors: &Behaviors, ssa: &mut SsaCfg<'_>, root: OpId, skip: &[OpId]) -> Needed {
+    fn work(&self, cx: PassCx<'_>, behaviors: &Behaviors, ssa: &mut SsaCfg<'_>, root: OpId, skip: &[OpId], taken: &[String]) -> Needed {
         let mut need = Needed::new();
         let before = super::casts_before(ssa, root, skip);
         // 同 MLIR 转换驱动：不合法（llvm 方言、func.func 之外）的 op 都先试折叠（见 `fold_first`）；折出的常量
@@ -572,7 +574,7 @@ impl MemRefToLlvm {
                 continue;
             }
             let mut d = Desc { b: &mut b, t: self.types, at: At::Before(o) };
-            let done = self.one(&mut d, o, &mut need);
+            let done = self.one(&mut d, o, taken, &mut need);
             if done == Some(true) {
                 b.ssa.erase(o);
             }
@@ -582,7 +584,8 @@ impl MemRefToLlvm {
     }
 
     /// 转一个 op：`Some(true)` 已换好、原 op 待删；`Some(false)` 已自己替换掉；`None` 不转
-    fn one(&self, d: &mut Desc<'_, '_, '_>, o: OpId, need: &mut Needed) -> Option<bool> {
+    /// `taken`：模块里已有的 `func.func` 名（见 [`user_funcs`]）
+    fn one(&self, d: &mut Desc<'_, '_, '_>, o: OpId, taken: &[String], need: &mut Needed) -> Option<bool> {
         let t = self.types;
         // 同 MLIR 适配器：先按操作数顺序把要换类型的操作数都转好（转换用不上的，最后当死转换删掉）
         if d.b.ssa.name(o).starts_with("memref.") {
@@ -625,6 +628,9 @@ impl MemRefToLlvm {
             return Some(false);
         }
         if let Some(x) = d.b.ssa.get::<memref::AllocOp>(o) {
+            if taken.iter().any(|n| n == "malloc") {
+                return None;
+            }
             let lay = Layout::of(&t, &x.memref)?;
             if !lay.identity {
                 return None;
@@ -682,6 +688,9 @@ impl MemRefToLlvm {
             return Some(false);
         }
         if let Some(x) = d.b.ssa.get::<memref::DeallocOp>(o) {
+            if taken.iter().any(|n| n == "free") {
+                return None;
+            }
             let p = match d.udesc(x.memref) {
                 // 同 MLIR：无秩经它指向的有秩描述符读分配的指针
                 Some((u, space)) => {
@@ -1493,4 +1502,12 @@ impl MemRefToLlvm {
 /// 可选布尔属性为真（`nontemporal` / `invariant`）
 fn is_true(a: &Option<Attribute<'_>>) -> bool {
     matches!(a, Some(Attribute::Bool(true)) | Some(Attribute::Unit))
+}
+
+/// `root` 所在模块（`root` 本身是模块就是它）里的 `func.func` 名。运行时函数（`malloc` / `free`）与其中之一同名时，
+/// 同 MLIR `lookupOrCreateFn`：这回不转用到它的 op，等那个函数转成 `llvm.func` 后再转
+fn user_funcs(ssa: &SsaCfg<'_>, root: OpId) -> Vec<String> {
+    let m = core::iter::once(root).chain(ssa.ancestors(root)).find(|&p| ssa.name(p) == "builtin.module");
+    let Some(r) = m.and_then(|m| ssa.regions(m).first().copied()) else { return Vec::new() };
+    ssa.blocks(r).iter().flat_map(|&b| ssa.block_ops(b)).filter_map(|f| ssa.get::<mlirformat::dialects::func::FuncOp>(f).map(|f| f.sym_name)).collect()
 }
