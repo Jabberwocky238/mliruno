@@ -6,11 +6,7 @@ use mlircontext::OpId;
 use mlirformat::SsaCfg;
 use mlirformat::dialects::gpu;
 
-use super::{Effect, Effects, EffectsTable};
-
-pub(super) fn register(t: &mut EffectsTable) {
-    t.add::<gpu::AllocOp>().add::<gpu::DeallocOp>().add::<gpu::MemsetOp>().add::<gpu::MemcpyOp>();
-}
+use super::{Effect, Effects};
 
 impl<'a> Effects<'a> for gpu::AllocOp {
     fn effects(&self, ssa: &SsaCfg<'a>, op: OpId, out: &mut Vec<Effect>) {

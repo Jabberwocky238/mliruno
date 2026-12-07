@@ -5,12 +5,12 @@
 
 use mlircontext::{ApFloat, ApInt, Attribute, Const, FloatKind, OpId, Scalar, Type};
 use mlirformat::SsaCfg;
-use mlirformat::dialects::{arith, math, ub};
+use mlirformat::dialects::math;
 
 use alloc::vec::Vec;
 
 use super::arith::{attr, binary, bool_scalar, filled, int_width, konst, min_normal, poisoned, unary};
-use super::{Fold, FoldTable, Folded};
+use super::{Fold,  Folded};
 
 /// C 库的 libm
 mod libm {
@@ -72,23 +72,6 @@ mod libm {
     }
 }
 
-pub(super) fn register(t: &mut FoldTable) {
-    t.add::<math::AbsF>().add::<math::AbsIOp>().add::<math::AcosOp>().add::<math::AcoshOp>();
-    t.add::<math::AsinOp>().add::<math::AsinhOp>().add::<math::Atan2Op>().add::<math::AtanOp>();
-    t.add::<math::AtanhOp>().add::<math::CbrtOp>().add::<math::CeilOp>().add::<math::CopySignOp>();
-    t.add::<math::CosOp>().add::<math::CoshOp>().add::<math::CountLeadingZerosOp>().add::<math::CountTrailingZerosOp>();
-    t.add::<math::CtPopOp>().add::<math::ErfOp>().add::<math::ErfcOp>().add::<math::Exp2Op>();
-    t.add::<math::ExpM1Op>().add::<math::ExpOp>().add::<math::FPowIOp>().add::<math::FloorOp>();
-    t.add::<math::IPowIOp>().add::<math::IsFiniteOp>().add::<math::IsInfOp>().add::<math::IsNaNOp>();
-    t.add::<math::IsNormalOp>().add::<math::Log10Op>().add::<math::Log1pOp>().add::<math::Log2Op>();
-    t.add::<math::LogOp>().add::<math::PowFOp>().add::<math::RoundEvenOp>().add::<math::RoundOp>();
-    t.add::<math::RsqrtOp>().add::<math::SinOp>().add::<math::SincosOp>().add::<math::SinhOp>();
-    t.add::<math::SqrtOp>().add::<math::TanOp>().add::<math::TanhOp>().add::<math::TruncOp>();
-    // `MathDialect::materializeConstant`：poison 物化成 `ub.poison`，其余用 `arith.constant`
-    t.materialize_with::<ub::PoisonOp>("math");
-    t.materialize_with::<arith::Constant>("math");
-}
-
 /// f32 / f64 的一元 libm 函数；`skip` 成立的输入不折叠
 fn libm1(c: &[Option<&Attribute<'_>>], out: &Type<'static>, f64_fn: impl Fn(f64) -> f64, f32_fn: impl Fn(f32) -> f32, skip: impl Fn(ApFloat) -> bool) -> Option<Vec<Folded>> {
     unary(c, out, |s| {
@@ -99,8 +82,7 @@ fn libm1(c: &[Option<&Attribute<'_>>], out: &Type<'static>, f64_fn: impl Fn(f64)
         Some(Scalar::Float(match x.kind {
             FloatKind::F64 => ApFloat::from_f64(FloatKind::F64, f64_fn(x.to_f64()))?,
             FloatKind::F32 => from_f32(f32_fn(x.to_f64() as f32)),
-            _ => return None,
-        }))
+            _ => return None}))
     })
 }
 
@@ -111,8 +93,7 @@ fn libm2(c: &[Option<&Attribute<'_>>], out: &Type<'static>, f64_fn: impl Fn(f64,
         Some(Scalar::Float(match x.kind {
             FloatKind::F64 => ApFloat::from_f64(FloatKind::F64, f64_fn(x.to_f64(), y.to_f64()))?,
             FloatKind::F32 => from_f32(f32_fn(x.to_f64() as f32, y.to_f64() as f32)),
-            _ => return None,
-        }))
+            _ => return None}))
     })
 }
 
@@ -120,8 +101,7 @@ fn libm2(c: &[Option<&Attribute<'_>>], out: &Type<'static>, f64_fn: impl Fn(f64,
 fn from_f32(x: f32) -> ApFloat {
     ApFloat {
         kind: FloatKind::F32,
-        bits: u64::from(x.to_bits()),
-    }
+        bits: u64::from(x.to_bits())}
 }
 
 /// 负数（含 -0）：log / sqrt 一类不折
@@ -290,8 +270,7 @@ impl<'a> Fold<'a> for math::Log1pOp {
     fn fold(&self, _: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         libm1(c, &self.result, libm::log1p, libm::log1pf, |x| match x.kind {
             FloatKind::F32 => (x.to_f64() as f32 + 1.0).is_sign_negative(),
-            _ => (x.to_f64() + 1.0).is_sign_negative(),
-        })
+            _ => (x.to_f64() + 1.0).is_sign_negative()})
     }
 }
 
@@ -328,8 +307,7 @@ impl<'a> Fold<'a> for math::Atan2Op {
             Some(Scalar::Float(match x.kind {
                 FloatKind::F64 => ApFloat::from_f64(FloatKind::F64, libm::atan2(x.to_f64(), y.to_f64()))?,
                 FloatKind::F32 => from_f32(libm::atan2f(x.to_f64() as f32, y.to_f64() as f32)),
-                _ => return None,
-            }))
+                _ => return None}))
         })
     }
 }
@@ -473,8 +451,7 @@ impl<'a> Fold<'a> for math::FPowIOp {
             Some(Scalar::Float(match x.kind {
                 FloatKind::F64 => ApFloat::from_f64(FloatKind::F64, libm::pow(x.to_f64(), e))?,
                 FloatKind::F32 => from_f32(libm::powf(x.to_f64() as f32, e as f32)),
-                _ => return None,
-            }))
+                _ => return None}))
         };
         let values = if a.is_splat() && b.is_splat() {
             alloc::vec![f(a.values[0], b.values[0])?]
@@ -484,8 +461,7 @@ impl<'a> Fold<'a> for math::FPowIOp {
         attr(Const {
             ty: self.result.clone(),
             values,
-            elements: a.elements,
-        })
+            elements: a.elements})
     }
 }
 

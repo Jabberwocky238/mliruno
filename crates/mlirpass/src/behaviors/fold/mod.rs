@@ -34,8 +34,9 @@ use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use super::Typed;
-use mlircontext::{Attribute, Const, Context, IdMap, IntoStatic, Op, OpId, OperationState, Traits, Type, ValueId};
+use super::{Entry, Table, Typed};
+use mlircontext::{Attribute, Const, Context, IntoStatic, Op, OpId, OperationState, Traits, Type, ValueId};
+use mlirformat::dialects;
 use mlirformat::SsaCfg;
 
 /// 一个结果折叠成什么
@@ -78,7 +79,7 @@ pub trait Materialize<'a>: Op<'a> + Sized {
     fn materialize(value: &Attribute<'static>, ty: &Type<'a>) -> Option<Self>;
 }
 
-trait FoldHandler: Send + Sync {
+pub trait FoldHandler: Send + Sync {
     /// 没有常量操作数时折叠（常量 op 取自己的值）
     fn fold_alone(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<Vec<Folded>>;
 
@@ -89,7 +90,7 @@ trait FoldHandler: Send + Sync {
     fn fold_with<'a>(&self, ssa: &SsaCfg<'a>, op: OpId, consts: &[Option<&Attribute<'a>>]) -> Option<Vec<Folded>>;
 }
 
-trait MaterializeHandler: Send + Sync {
+pub trait MaterializeHandler: Send + Sync {
     /// (完整 op 名, 状态)
     fn state<'a>(&self, value: &Attribute<'static>, ty: &Type<'a>) -> Option<(String, OperationState<'a>)>;
 }
@@ -129,10 +130,16 @@ impl<T: for<'a> Materialize<'a>> MaterializeHandler for Typed<T> {
 }
 
 /// "折叠"的注册表：完整 op 名 → 折叠实现；方言名 → 物化常量的实现。由用到它的 pass 保存
+impl<T: for<'a> Fold<'a> + 'static> Entry<T> for dyn FoldHandler {
+    fn entry() -> Box<Self> {
+        Box::new(Typed::<T>::new())
+    }
+}
+
 #[derive(Default)]
 pub struct FoldTable {
-    folds: IdMap<String, Box<dyn FoldHandler>>,
-    constants: IdMap<String, Vec<Box<dyn MaterializeHandler>>>,
+    folds: Table<dyn FoldHandler>,
+    constants: Table<dyn MaterializeHandler>,
 }
 
 impl FoldTable {
@@ -144,29 +151,152 @@ impl FoldTable {
     /// 登记了上游方言全部实现的表
     pub fn upstream() -> Self {
         let mut t = Self::new();
-        ub::register(&mut t);
-        affine::register(&mut t);
-        builtin::register(&mut t);
-        complex::register(&mut t);
-        arith::register(&mut t);
-        index::register(&mut t);
-        llvm::register(&mut t);
-        math::register(&mut t);
-        vector::register(&mut t);
-        memref::register(&mut t);
-        tensor::register(&mut t);
+        t.add::<dialects::ub::PoisonOp>();
+        t.materialize_with::<dialects::ub::PoisonOp>("ub");
+        t.add::<dialects::affine::ApplyOp>();
+        t.materialize_with::<dialects::arith::Constant>("affine");
+        t.add::<dialects::builtin::UnrealizedConversionCast>();
+        t.add::<dialects::complex::ConstantOp>();
+        t.add::<dialects::complex::BitcastOp>().add::<dialects::complex::CreateOp>().add::<dialects::complex::ReOp>().add::<dialects::complex::ImOp>();
+        t.add::<dialects::complex::AddOp>().add::<dialects::complex::SubOp>().add::<dialects::complex::MulOp>().add::<dialects::complex::DivOp>();
+        t.add::<dialects::complex::NegOp>().add::<dialects::complex::LogOp>().add::<dialects::complex::ExpOp>().add::<dialects::complex::ConjOp>();
+        // `ComplexDialect::materializeConstant`：先 `complex.constant`，再 `arith.constant`
+        t.materialize_with::<dialects::complex::ConstantOp>("complex");
+        t.materialize_with::<dialects::arith::Constant>("complex");
+        t.add::<dialects::arith::Constant>();
+        t.add::<dialects::arith::AddI>().add::<dialects::arith::SubI>().add::<dialects::arith::MulI>();
+        t.add::<dialects::arith::DivSI>()
+            .add::<dialects::arith::DivUI>()
+            .add::<dialects::arith::CeilDivSI>()
+            .add::<dialects::arith::CeilDivUI>()
+            .add::<dialects::arith::FloorDivSI>();
+        t.add::<dialects::arith::RemSI>().add::<dialects::arith::RemUI>();
+        t.add::<dialects::arith::AndI>().add::<dialects::arith::OrI>().add::<dialects::arith::XOrI>();
+        t.add::<dialects::arith::ShLI>().add::<dialects::arith::ShRSI>().add::<dialects::arith::ShRUI>();
+        t.add::<dialects::arith::MaxSI>().add::<dialects::arith::MaxUI>().add::<dialects::arith::MinSI>().add::<dialects::arith::MinUI>();
+        t.add::<dialects::arith::CmpI>().add::<dialects::arith::Select>();
+        t.add::<dialects::arith::ExtSI>()
+            .add::<dialects::arith::ExtUI>()
+            .add::<dialects::arith::TruncI>()
+            .add::<dialects::arith::IndexCast>()
+            .add::<dialects::arith::IndexCastUI>();
+        t.add::<dialects::arith::AddF>()
+            .add::<dialects::arith::SubF>()
+            .add::<dialects::arith::MulF>()
+            .add::<dialects::arith::DivF>()
+            .add::<dialects::arith::RemF>()
+            .add::<dialects::arith::NegF>();
+        t.add::<dialects::arith::MaxNumF>().add::<dialects::arith::MinNumF>().add::<dialects::arith::MaximumF>().add::<dialects::arith::MinimumF>();
+        t.add::<dialects::arith::CmpF>();
+        t.add::<dialects::arith::SIToFP>()
+            .add::<dialects::arith::UIToFP>()
+            .add::<dialects::arith::FPToSI>()
+            .add::<dialects::arith::FPToUI>()
+            .add::<dialects::arith::ExtF>()
+            .add::<dialects::arith::TruncF>();
+        t.add::<dialects::arith::ConvertF>().add::<dialects::arith::FlushDenormals>();
+        t.add::<dialects::arith::Bitcast>();
+        // `ArithDialect::materializeConstant`：poison 物化成 `ub.poison`，其余用 `arith.constant`
+        t.materialize_with::<dialects::ub::PoisonOp>("arith");
+        t.materialize_with::<dialects::arith::Constant>("arith");
+        t.add::<dialects::index::ConstantOp>()
+            .add::<dialects::index::BoolConstantOp>()
+            .add::<dialects::index::AddOp>()
+            .add::<dialects::index::SubOp>()
+            .add::<dialects::index::MulOp>()
+            .add::<dialects::index::DivSOp>()
+            .add::<dialects::index::DivUOp>()
+            .add::<dialects::index::CeilDivSOp>()
+            .add::<dialects::index::CeilDivUOp>()
+            .add::<dialects::index::FloorDivSOp>()
+            .add::<dialects::index::RemSOp>()
+            .add::<dialects::index::RemUOp>()
+            .add::<dialects::index::MaxSOp>()
+            .add::<dialects::index::MaxUOp>()
+            .add::<dialects::index::MinSOp>()
+            .add::<dialects::index::MinUOp>()
+            .add::<dialects::index::ShlOp>()
+            .add::<dialects::index::ShrSOp>()
+            .add::<dialects::index::ShrUOp>()
+            .add::<dialects::index::AndOp>()
+            .add::<dialects::index::OrOp>()
+            .add::<dialects::index::XOrOp>()
+            .add::<dialects::index::CastSOp>()
+            .add::<dialects::index::CastUOp>()
+            .add::<dialects::index::CmpOp>();
+        t.materialize_with::<dialects::index::BoolConstantOp>("index");
+        t.materialize_with::<dialects::index::ConstantOp>("index");
+        t.add::<dialects::llvm::ConstantOp>();
+        t.materialize_with::<dialects::llvm::ConstantOp>("llvm");
+        t.add::<dialects::math::AbsF>().add::<dialects::math::AbsIOp>().add::<dialects::math::AcosOp>().add::<dialects::math::AcoshOp>();
+        t.add::<dialects::math::AsinOp>().add::<dialects::math::AsinhOp>().add::<dialects::math::Atan2Op>().add::<dialects::math::AtanOp>();
+        t.add::<dialects::math::AtanhOp>().add::<dialects::math::CbrtOp>().add::<dialects::math::CeilOp>().add::<dialects::math::CopySignOp>();
+        t.add::<dialects::math::CosOp>().add::<dialects::math::CoshOp>().add::<dialects::math::CountLeadingZerosOp>().add::<dialects::math::CountTrailingZerosOp>();
+        t.add::<dialects::math::CtPopOp>().add::<dialects::math::ErfOp>().add::<dialects::math::ErfcOp>().add::<dialects::math::Exp2Op>();
+        t.add::<dialects::math::ExpM1Op>().add::<dialects::math::ExpOp>().add::<dialects::math::FPowIOp>().add::<dialects::math::FloorOp>();
+        t.add::<dialects::math::IPowIOp>().add::<dialects::math::IsFiniteOp>().add::<dialects::math::IsInfOp>().add::<dialects::math::IsNaNOp>();
+        t.add::<dialects::math::IsNormalOp>().add::<dialects::math::Log10Op>().add::<dialects::math::Log1pOp>().add::<dialects::math::Log2Op>();
+        t.add::<dialects::math::LogOp>().add::<dialects::math::PowFOp>().add::<dialects::math::RoundEvenOp>().add::<dialects::math::RoundOp>();
+        t.add::<dialects::math::RsqrtOp>().add::<dialects::math::SinOp>().add::<dialects::math::SincosOp>().add::<dialects::math::SinhOp>();
+        t.add::<dialects::math::SqrtOp>().add::<dialects::math::TanOp>().add::<dialects::math::TanhOp>().add::<dialects::math::TruncOp>();
+        // `MathDialect::materializeConstant`：poison 物化成 `ub.poison`，其余用 `arith.constant`
+        t.materialize_with::<dialects::ub::PoisonOp>("math");
+        t.materialize_with::<dialects::arith::Constant>("math");
+        t.add::<dialects::vector::BroadcastOp>().add::<dialects::vector::ConstantMaskOp>().add::<dialects::vector::InsertOp>().add::<dialects::vector::ExtractOp>();
+        t.add::<dialects::vector::TransposeOp>().add::<dialects::vector::ShapeCastOp>().add::<dialects::vector::ExtractStridedSliceOp>().add::<dialects::vector::InsertStridedSliceOp>().add::<dialects::vector::Shuffle>().add::<dialects::vector::FromElementsOp>().add::<dialects::vector::ToElementsOp>().add::<dialects::vector::MultiDimReductionOp>().add::<dialects::vector::BitCastOp>().add::<dialects::vector::TransferReadOp>().add::<dialects::vector::TransferWriteOp>();
+        // `VectorDialect::materializeConstant`：poison 物化成 `ub.poison`，其余用 `arith.constant`
+        t.materialize_with::<dialects::ub::PoisonOp>("vector");
+        t.materialize_with::<dialects::arith::Constant>("vector");
+        t.add::<dialects::memref::AssumeAlignmentOp>()
+            .add::<dialects::memref::CastOp>()
+            .add::<dialects::memref::CopyOp>()
+            .add::<dialects::memref::DeallocOp>()
+            .add::<dialects::memref::DimOp>()
+            .add::<dialects::memref::ExpandShapeOp>()
+            .add::<dialects::memref::CollapseShapeOp>()
+            .add::<dialects::memref::SubViewOp>()
+            .add::<dialects::memref::ExtractStridedMetadataOp>()
+            .add::<dialects::memref::LoadOp>()
+            .add::<dialects::memref::MemorySpaceCastOp>()
+            .add::<dialects::memref::PrefetchOp>()
+            .add::<dialects::memref::RankOp>()
+            .add::<dialects::memref::ReinterpretCastOp>()
+            .add::<dialects::memref::StoreOp>()
+            .add::<dialects::memref::TransposeOp>()
+            .add::<dialects::memref::ViewOp>()
+            .add::<dialects::memref::AtomicRMWOp>();
+        t.materialize_with::<dialects::arith::Constant>("memref");
+        t.add::<dialects::tensor::DimOp>()
+            .add::<dialects::tensor::BitcastOp>()
+            .add::<dialects::tensor::CastOp>()
+            .add::<dialects::tensor::CollapseShapeOp>()
+            .add::<dialects::tensor::ConcatOp>()
+            .add::<dialects::tensor::ExpandShapeOp>()
+            .add::<dialects::tensor::ExtractOp>()
+            .add::<dialects::tensor::ExtractSliceOp>()
+            .add::<dialects::tensor::InsertSliceOp>()
+            .add::<dialects::tensor::PadOp>()
+            .add::<dialects::tensor::FromElementsOp>()
+            .add::<dialects::tensor::GatherOp>()
+            .add::<dialects::tensor::InsertOp>()
+            .add::<dialects::tensor::RankOp>()
+            .add::<dialects::tensor::ReshapeOp>()
+            .add::<dialects::tensor::SplatOp>();
+        // `TensorDialect::materializeConstant`：先 `arith.constant`，再 `complex.constant`
+        t.materialize_with::<dialects::arith::Constant>("tensor");
+        t.materialize_with::<dialects::complex::ConstantOp>("tensor");
         t
     }
 
     /// 登记 `T` 的折叠（同名的旧登记被替换）
     pub fn add<T: for<'a> Fold<'a> + 'static>(&mut self) -> &mut Self {
-        self.folds.insert(Typed::<T>::name(), Box::new(Typed::<T>::new()));
+        self.folds.add::<T>();
         self
     }
 
     /// 方言 `dialect` 的 op 折叠出的常量可以用 `T` 物化；同一方言登记多个时按登记顺序尝试，第一个做得出的胜出
     pub fn materialize_with<T: for<'a> Materialize<'a> + 'static>(&mut self, dialect: &str) -> &mut Self {
-        self.constants.entry(String::from(dialect)).or_default().push(Box::new(Typed::<T>::new()));
+        self.constants.push(String::from(dialect), Box::new(Typed::<T>::new()));
         self
     }
 
@@ -188,7 +318,7 @@ impl FoldTable {
         if !ctx.has_trait(o, Traits::CONSTANT_LIKE) || !o.operands().is_empty() {
             return None;
         }
-        let h = self.folds.get(&**o.name())?;
+        let h = self.folds.get(o.name())?;
         if let Some(v) = o.prop("value").or_else(|| o.attr("value")).and_then(|a| a.value.as_ref()) {
             return Some(Cow::Borrowed(v));
         }
@@ -200,13 +330,13 @@ impl FoldTable {
 
     /// 常量值 `value`、类型 `ty`、由方言 `dialect` 的 op 折叠而来：做成常量 op 的 (完整 op 名, 状态)
     pub fn materialize<'a>(&self, dialect: &str, value: &Attribute<'static>, ty: &Type<'a>) -> Option<(String, OperationState<'a>)> {
-        self.constants.get(dialect)?.iter().find_map(|h| h.state(value, ty))
+        self.constants.all(dialect).iter().find_map(|h| h.state(value, ty))
     }
 
     /// 按给定的操作数常量值 `consts` 折叠 `op`，不改 IR（MLIR 的 `Operation::fold(operands, results)` 中不原地改写的部分，
     /// 供 sccp 这类用分析出的常量折叠的 pass）：先用 op 自己的实现，再用 `IsIdempotent`
     pub fn fold_with<'a>(&self, ctx: &Context, ssa: &SsaCfg<'a>, op: OpId, consts: &[Option<&Attribute<'a>>]) -> Option<Vec<Folded>> {
-        if let Some(r) = self.folds.get(&**ssa.op(op).name()).and_then(|h| h.fold_with(ssa, op, consts)) {
+        if let Some(r) = self.folds.handler(ssa, op).and_then(|h| h.fold_with(ssa, op, consts)) {
             return Some(r);
         }
         idempotent(ctx, ssa, op).map(|v| alloc::vec![Folded::Value(v)])
@@ -214,7 +344,7 @@ impl FoldTable {
 
     /// 折叠 `op`：先用 op 自己的实现，再用按 trait 的通用规则
     pub fn fold(&self, ctx: &Context, ssa: &mut SsaCfg<'_>, op: OpId) -> FoldOutcome {
-        if let Some(h) = self.folds.get(&**ssa.op(op).name()) {
+        if let Some(h) = self.folds.handler(ssa, op) {
             match h.fold_or_in_place(self, ctx, ssa, op) {
                 FoldOutcome::None => {}
                 r => return r,

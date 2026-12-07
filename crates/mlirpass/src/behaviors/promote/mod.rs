@@ -9,11 +9,11 @@ mod memref;
 mod llvm;
 
 use alloc::boxed::Box;
-use alloc::collections::BTreeMap;
 use alloc::string::String;
 
-use super::Typed;
+use super::{Entry, Table, Typed};
 use mlircontext::{Op, OpId, Type, ValueId};
+use mlirformat::dialects;
 use mlirformat::{At, SsaCfg};
 
 /// 行为"分配一个可提升的槽"：按具体 op 实现
@@ -40,12 +40,12 @@ pub trait SlotAccess<'a>: Op<'a> {
     fn access(&self, ssa: &SsaCfg<'a>, op: OpId, slot: ValueId) -> Option<Access>;
 }
 
-trait AllocHandler: Send + Sync {
+pub trait AllocHandler: Send + Sync {
     fn slot(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<(ValueId, Type<'static>)>;
     fn default_value(&self, ssa: &mut SsaCfg<'_>, op: OpId, at: At, elem: &Type<'static>) -> Option<ValueId>;
 }
 
-trait AccessHandler: Send + Sync {
+pub trait AccessHandler: Send + Sync {
     fn access(&self, ssa: &SsaCfg<'_>, op: OpId, slot: ValueId) -> Option<Access>;
 }
 
@@ -66,10 +66,22 @@ impl<T: for<'a> SlotAccess<'a>> AccessHandler for Typed<T> {
 }
 
 /// "可提升的内存槽"的注册表：分配 op 与访存 op 各一张（完整 op 名 → 实现）。由用到它的 pass 保存
+impl<T: for<'a> Allocation<'a> + 'static> Entry<T> for dyn AllocHandler {
+    fn entry() -> Box<Self> {
+        Box::new(Typed::<T>::new())
+    }
+}
+
+impl<T: for<'a> SlotAccess<'a> + 'static> Entry<T> for dyn AccessHandler {
+    fn entry() -> Box<Self> {
+        Box::new(Typed::<T>::new())
+    }
+}
+
 #[derive(Default)]
 pub struct PromoteTable {
-    allocs: BTreeMap<String, Box<dyn AllocHandler>>,
-    accesses: BTreeMap<String, Box<dyn AccessHandler>>,
+    allocs: Table<dyn AllocHandler>,
+    accesses: Table<dyn AccessHandler>,
 }
 
 impl PromoteTable {
@@ -81,26 +93,26 @@ impl PromoteTable {
     /// 登记了上游方言全部实现的表
     pub fn upstream() -> Self {
         let mut t = Self::new();
-        memref::register(&mut t);
-        llvm::register(&mut t);
+        t.add_allocation::<dialects::memref::AllocaOp>().add_access::<dialects::memref::LoadOp>().add_access::<dialects::memref::StoreOp>();
+        t.add_allocation::<dialects::llvm::AllocaOp>().add_access::<dialects::llvm::LoadOp>().add_access::<dialects::llvm::StoreOp>();
         t
     }
 
     /// 登记分配 op `T`（同名的旧登记被替换）
     pub fn add_allocation<T: for<'a> Allocation<'a> + 'static>(&mut self) -> &mut Self {
-        self.allocs.insert(Typed::<T>::name(), Box::new(Typed::<T>::new()));
+        self.allocs.add::<T>();
         self
     }
 
     /// 登记访存 op `T`（同名的旧登记被替换）
     pub fn add_access<T: for<'a> SlotAccess<'a> + 'static>(&mut self) -> &mut Self {
-        self.accesses.insert(Typed::<T>::name(), Box::new(Typed::<T>::new()));
+        self.accesses.add::<T>();
         self
     }
 
     /// `op` 分出的可提升的槽与元素类型；不是登记的分配 op 或不可提升为 `None`
     pub(crate) fn slot(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<(ValueId, Type<'static>)> {
-        self.allocs.get(&**ssa.op(op).name())?.slot(ssa, op)
+        self.allocs.handler(ssa, op)?.slot(ssa, op)
     }
 
     /// 由分配 op `op` 在 `at` 处建出槽的初值
@@ -111,6 +123,6 @@ impl PromoteTable {
 
     /// `op` 对槽 `slot` 的访问；没登记或不可提升为 `None`
     pub(crate) fn access(&self, ssa: &SsaCfg<'_>, op: OpId, slot: ValueId) -> Option<Access> {
-        self.accesses.get(&**ssa.op(op).name())?.access(ssa, op, slot)
+        self.accesses.handler(ssa, op)?.access(ssa, op, slot)
     }
 }

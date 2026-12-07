@@ -5,14 +5,9 @@ use alloc::vec::Vec;
 
 use mlircontext::{AffineExpr, AffineMap, Attribute, OpId, Type};
 use mlirformat::SsaCfg;
-use mlirformat::dialects::{affine, arith};
+use mlirformat::dialects::affine;
 
-use super::{Fold, FoldTable, Folded};
-
-pub(super) fn register(t: &mut FoldTable) {
-    t.add::<affine::ApplyOp>();
-    t.materialize_with::<arith::Constant>("affine");
-}
+use super::{Fold,  Folded};
 
 /// `AffineApplyOp::fold`：结果就是某个维 / 符号时取对应操作数；操作数都是常量时算出来
 impl<'a> Fold<'a> for affine::ApplyOp {

@@ -6,11 +6,7 @@ use mlircontext::{Attribute, OpId, Type, ValueId};
 use mlirformat::dialects::llvm;
 use mlirformat::{At, SsaCfg};
 
-use super::{Access, Allocation, PromoteTable, SlotAccess};
-
-pub(super) fn register(t: &mut PromoteTable) {
-    t.add_allocation::<llvm::AllocaOp>().add_access::<llvm::LoadOp>().add_access::<llvm::StoreOp>();
-}
+use super::{Access, Allocation,  SlotAccess};
 
 /// 值 `v` 是常量 1（`llvm.mlir.constant(1 : iN)`）
 fn is_one(ssa: &SsaCfg<'_>, v: ValueId) -> bool {
@@ -41,8 +37,7 @@ fn elem_of(ssa: &SsaCfg<'_>, slot: ValueId) -> Option<Type<'static>> {
     let a = ssa.get::<llvm::AllocaOp>(ssa.defining_op(slot)?)?;
     match a.elem_type {
         Attribute::Type(t) => Some(t),
-        _ => None,
-    }
+        _ => None}
 }
 
 impl<'a> SlotAccess<'a> for llvm::LoadOp {

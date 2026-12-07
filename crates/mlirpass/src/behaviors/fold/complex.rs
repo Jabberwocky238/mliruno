@@ -2,22 +2,12 @@
 
 use mlircontext::{ApFloat, Attribute, FloatKind, IntoStatic, OpId, Type, ValueId};
 use mlirformat::SsaCfg;
-use mlirformat::dialects::{arith, complex};
+use mlirformat::dialects::complex;
 
 use alloc::vec;
 use alloc::vec::Vec;
 
-use super::{Fold, FoldTable, Folded, Materialize, has_flags};
-
-pub(super) fn register(t: &mut FoldTable) {
-    t.add::<complex::ConstantOp>();
-    t.add::<complex::BitcastOp>().add::<complex::CreateOp>().add::<complex::ReOp>().add::<complex::ImOp>();
-    t.add::<complex::AddOp>().add::<complex::SubOp>().add::<complex::MulOp>().add::<complex::DivOp>();
-    t.add::<complex::NegOp>().add::<complex::LogOp>().add::<complex::ExpOp>().add::<complex::ConjOp>();
-    // `ComplexDialect::materializeConstant`：先 `complex.constant`，再 `arith.constant`
-    t.materialize_with::<complex::ConstantOp>("complex");
-    t.materialize_with::<arith::Constant>("complex");
-}
+use super::{Fold,  Folded, Materialize, has_flags};
 
 fn value(v: ValueId) -> Option<Vec<Folded>> {
     Some(vec![Folded::Value(v)])
@@ -32,16 +22,14 @@ fn def<'a, T: Fold<'a>>(ssa: &SsaCfg<'a>, v: ValueId) -> Option<T> {
 fn parts<'c, 'x>(a: Option<&'c Attribute<'x>>) -> Option<&'c [Attribute<'x>]> {
     match a? {
         Attribute::Array(xs) if xs.len() == 2 => Some(xs),
-        _ => None,
-    }
+        _ => None}
 }
 
 /// 复数一部分的类型：不带类型的浮点字面量是 f64
 fn part_type(a: &Attribute<'_>) -> Option<Type<'static>> {
     match a {
         Attribute::Float { ty: None, .. } => Some(Type::Float(FloatKind::F64)),
-        a => a.own_type().map(IntoStatic::into_static),
-    }
+        a => a.own_type().map(IntoStatic::into_static)}
 }
 
 /// 浮点字面量的值（只用来判 0 / 1 / NaN）：十进制直接读，十六进制位模式（解析成 `Int` 变体）按类型解释（f80 / f128 读不出）
@@ -52,8 +40,7 @@ fn float(a: &Attribute<'_>) -> Option<f64> {
             let Type::Float(kind) = part_type(a)? else { return None };
             Some(ApFloat::from_bits(kind, u64::from_str_radix(hex, 16).ok()?)?.to_f64())
         }
-        None => lit.parse().ok(),
-    }
+        None => lit.parse().ok()}
 }
 
 /// 复数常量的 (实部, 虚部)

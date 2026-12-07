@@ -15,37 +15,7 @@ use mlirformat::SsaCfg;
 use mlirformat::dialects::index::{self, IndexCmpPredicate};
 
 use super::arith::{attr, def, konst, value};
-use super::{Fold, FoldTable, Folded, Materialize};
-
-pub(super) fn register(t: &mut FoldTable) {
-    t.add::<index::ConstantOp>()
-        .add::<index::BoolConstantOp>()
-        .add::<index::AddOp>()
-        .add::<index::SubOp>()
-        .add::<index::MulOp>()
-        .add::<index::DivSOp>()
-        .add::<index::DivUOp>()
-        .add::<index::CeilDivSOp>()
-        .add::<index::CeilDivUOp>()
-        .add::<index::FloorDivSOp>()
-        .add::<index::RemSOp>()
-        .add::<index::RemUOp>()
-        .add::<index::MaxSOp>()
-        .add::<index::MaxUOp>()
-        .add::<index::MinSOp>()
-        .add::<index::MinUOp>()
-        .add::<index::ShlOp>()
-        .add::<index::ShrSOp>()
-        .add::<index::ShrUOp>()
-        .add::<index::AndOp>()
-        .add::<index::OrOp>()
-        .add::<index::XOrOp>()
-        .add::<index::CastSOp>()
-        .add::<index::CastUOp>()
-        .add::<index::CmpOp>();
-    t.materialize_with::<index::BoolConstantOp>("index");
-    t.materialize_with::<index::ConstantOp>("index");
-}
+use super::{Fold,  Folded, Materialize};
 
 /// 内部按 64 位存的 index 值
 const WIDTH: u32 = 64;
@@ -70,8 +40,7 @@ fn int_attr(v: ApInt, ty: Type<'static>) -> Option<Vec<Folded>> {
     attr(Const {
         ty,
         values: vec![Scalar::Int(v)],
-        elements: false,
-    })
+        elements: false})
 }
 
 fn index_attr(v: ApInt) -> Option<Vec<Folded>> {
@@ -297,8 +266,7 @@ fn ext_or_trunc(v: ApInt, w: u32, signed: bool) -> ApInt {
     match v.width.cmp(&w) {
         Ordering::Less if signed => v.sext(w),
         Ordering::Less => v.zext(w),
-        _ => v.trunc(w),
-    }
+        _ => v.trunc(w)}
 }
 
 fn ext(v: ApInt, w: u32, signed: bool) -> ApInt {
@@ -356,8 +324,7 @@ fn compare(p: IndexCmpPredicate, a: ApInt, b: ApInt) -> bool {
         ult => u == Ordering::Less,
         ule => u != Ordering::Greater,
         ugt => u == Ordering::Greater,
-        uge => u != Ordering::Less,
-    }
+        uge => u != Ordering::Less}
 }
 
 /// 整数区间：有符号、无符号两种解释的上下界（MLIR `ConstantIntRanges`）
@@ -366,8 +333,7 @@ struct Range {
     umin: ApInt,
     umax: ApInt,
     smin: ApInt,
-    smax: ApInt,
-}
+    smax: ApInt}
 
 impl Range {
     fn constant(v: ApInt) -> Self {
@@ -432,8 +398,7 @@ fn invert(p: IndexCmpPredicate) -> IndexCmpPredicate {
         ult => uge,
         uge => ult,
         ule => ugt,
-        ugt => ule,
-    }
+        ugt => ule}
 }
 
 /// `intrange::evaluatePred`
@@ -453,8 +418,7 @@ enum Bounded {
     MinS,
     MinU,
     MaxS,
-    MaxU,
-}
+    MaxU}
 
 fn bounded_range(kind: Bounded, a: ApInt) -> Range {
     let w = a.width;
@@ -462,8 +426,7 @@ fn bounded_range(kind: Bounded, a: ApInt) -> Range {
         Bounded::MinS => Range::signed(ApInt::signed_min(w), a),
         Bounded::MinU => Range::unsigned(ApInt::zero(w), a),
         Bounded::MaxS => Range::signed(a, ApInt::signed_max(w)),
-        Bounded::MaxU => Range::unsigned(a, ApInt::all_ones(w)),
-    }
+        Bounded::MaxU => Range::unsigned(a, ApInt::all_ones(w))}
 }
 
 /// `v` 由 `index.minsi/minu/maxs/maxu` 定义且右操作数是 `index.constant` 时：种类与常量

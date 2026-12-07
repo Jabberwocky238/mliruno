@@ -9,31 +9,9 @@ use alloc::vec::Vec;
 
 use mlircontext::{ApInt, Attribute, Const, Dim, IntoStatic, MemRefType, OpId, ShapedType, Type, ValueId};
 use mlirformat::SsaCfg;
-use mlirformat::dialects::{arith, memref};
+use mlirformat::dialects::memref;
 
-use super::{Fold, FoldTable, Folded};
-
-pub(super) fn register(t: &mut FoldTable) {
-    t.add::<memref::AssumeAlignmentOp>()
-        .add::<memref::CastOp>()
-        .add::<memref::CopyOp>()
-        .add::<memref::DeallocOp>()
-        .add::<memref::DimOp>()
-        .add::<memref::ExpandShapeOp>()
-        .add::<memref::CollapseShapeOp>()
-        .add::<memref::SubViewOp>()
-        .add::<memref::ExtractStridedMetadataOp>()
-        .add::<memref::LoadOp>()
-        .add::<memref::MemorySpaceCastOp>()
-        .add::<memref::PrefetchOp>()
-        .add::<memref::RankOp>()
-        .add::<memref::ReinterpretCastOp>()
-        .add::<memref::StoreOp>()
-        .add::<memref::TransposeOp>()
-        .add::<memref::ViewOp>()
-        .add::<memref::AtomicRMWOp>();
-    t.materialize_with::<arith::Constant>("memref");
-}
+use super::{Fold,  Folded};
 
 /// 第 `i` 个操作数是标量整数常量时的值
 fn int_at(c: &[Option<&Attribute<'_>>], i: usize) -> Option<i64> {
@@ -75,8 +53,7 @@ fn strides_and_offset(ty: &Type<'_>) -> Option<(Vec<i64>, i64)> {
                 strides[i] = acc.unwrap_or(Dim::DYNAMIC);
                 acc = match (acc, &shape[i]) {
                     (Some(a), Dim::Static(n)) => a.checked_mul(*n),
-                    _ => None,
-                };
+                    _ => None};
             }
             Some((strides, 0))
         }
@@ -233,8 +210,7 @@ impl<'a> Fold<'a> for memref::CollapseShapeOp {
 #[derive(PartialEq, Eq)]
 enum Mixed {
     Static(i64),
-    Value(ValueId),
-}
+    Value(ValueId)}
 
 fn mixed(statics: &Attribute<'_>, dynamic: &[ValueId]) -> Option<Vec<Mixed>> {
     let mut it = dynamic.iter();

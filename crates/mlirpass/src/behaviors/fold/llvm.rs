@@ -9,12 +9,7 @@ use mlircontext::{Attribute, IntoStatic, OpId, Type};
 use mlirformat::SsaCfg;
 use mlirformat::dialects::llvm;
 
-use super::{Fold, FoldTable, Folded, Materialize};
-
-pub(super) fn register(t: &mut FoldTable) {
-    t.add::<llvm::ConstantOp>();
-    t.materialize_with::<llvm::ConstantOp>("llvm");
-}
+use super::{Fold,  Folded, Materialize};
 
 impl<'a> Fold<'a> for llvm::ConstantOp {
     fn fold(&self, _: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {

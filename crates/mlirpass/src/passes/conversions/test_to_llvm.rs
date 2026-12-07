@@ -57,8 +57,8 @@ fn memory_space_and_unranked() {
     for name in ["malloc", "free", "memrefCopy"] {
         has(&out, &alloc::format!("sym_name = \"{name}\""));
     }
-    assert_eq!(out.matches(": !llvm.ptr<1> to !llvm.ptr").count(), 4, "有秩、无秩的 memory_space_cast 各两个指针\n{out}");
-    has(&out, ": !llvm.ptr to !llvm.ptr<3>");
+    assert_eq!(out.matches(": (!llvm.ptr<1>) -> !llvm.ptr\n").count(), 4, "有秩、无秩的 memory_space_cast 各两个指针\n{out}");
+    has(&out, ": (!llvm.ptr) -> !llvm.ptr<3>");
     has(&out, "rawConstantIndices = array<i32: 0, 2>");
     has(&out, "rawConstantIndices = array<i32: 0, 3>");
     has(&out, "<{predicate = 5 : i64}>");
@@ -146,7 +146,7 @@ fn pointer_width_from_llvm_data_layout() {
     return %r : memref<*xf32>
   }
 }"#;
-    let size = |out: &str, n: i64| out.matches(&alloc::format!("llvm.mlir.constant({n} : index) : i64")).count();
+    let size = |out: &str, n: i64| out.matches(&alloc::format!("\"llvm.mlir.constant\"() <{{value = {n} : index}}> : () -> i64")).count();
     let out = lower(&alloc::format!("module attributes {{llvm.data_layout = \"e-p:32:32-i64:64\"}} {body}"));
     assert_eq!(size(&out, 4), 2, "调用结果、返回值各复制一次，指针 4 字节
 {out}");
@@ -178,7 +178,7 @@ fn byval_byref_arguments() {
     has(&out, "{llvm.byval = i64, llvm.noundef}");
     has(&out, "{llvm.sret = i64, llvm.inalloca = i64}");
     has(&out, "{llvm.byref = i64}");
-    assert_eq!(out.matches("= llvm.load %arg").count(), 3, "bv 的 %a、idx 的两个参数各读一次\n{out}");
+    assert_eq!(out.matches("= \"llvm.load\"(%arg").count(), 3, "bv 的 %a、idx 的两个参数各读一次\n{out}");
     assert!(!out.contains("= index"), "参数属性里的类型都转掉了\n{out}");
 }
 

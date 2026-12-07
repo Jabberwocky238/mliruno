@@ -6,11 +6,11 @@ mod cf;
 mod llvm;
 
 use alloc::boxed::Box;
-use alloc::string::String;
 use alloc::vec::Vec;
 
-use super::Typed;
-use mlircontext::{Attribute, IdMap, Op, OpId, ValueId};
+use super::{Entry, Table, Typed};
+use mlircontext::{Attribute, Op, OpId, ValueId};
+use mlirformat::dialects;
 use mlirformat::SsaCfg;
 
 /// 行为"分支"：按具体 op 实现；后继按 op 的后继平铺后的序号
@@ -28,7 +28,7 @@ pub trait Branch<'a>: Op<'a> {
 }
 
 /// 表里的一项：知道具体类型 `T`
-trait Handler: Send + Sync {
+pub trait Handler: Send + Sync {
     fn operands(&self, ssa: &SsaCfg<'_>, op: OpId, i: usize) -> Option<Vec<ValueId>>;
     fn set_operands(&self, ssa: &mut SsaCfg<'_>, op: OpId, i: usize, vs: Vec<ValueId>) -> bool;
     fn taken(&self, ssa: &SsaCfg<'_>, op: OpId, konst: &dyn Fn(ValueId) -> Option<Attribute<'static>>) -> Option<usize>;
@@ -53,31 +53,37 @@ impl<T: for<'a> Branch<'a>> Handler for Typed<T> {
 /// "分支"的注册表：完整 op 名 → 实现。由用到它的 pass 保存
 #[derive(Default)]
 pub struct BranchTable {
-    by_name: IdMap<String, Box<dyn Handler>>,
+    table: Table<dyn Handler>,
+}
+
+impl core::ops::Deref for BranchTable {
+    type Target = Table<dyn Handler>;
+
+    fn deref(&self) -> &Table<dyn Handler> {
+        &self.table
+    }
+}
+
+impl core::ops::DerefMut for BranchTable {
+    fn deref_mut(&mut self) -> &mut Table<dyn Handler> {
+        &mut self.table
+    }
+}
+
+impl<T: for<'a> Branch<'a> + 'static> Entry<T> for dyn Handler {
+    fn entry() -> Box<Self> {
+        Box::new(Typed::<T>::new())
+    }
 }
 
 impl BranchTable {
-    /// 空表
-    pub fn new() -> Self {
-        Self::default()
-    }
 
     /// 登记了上游方言全部实现的表
     pub fn upstream() -> Self {
-        let mut t = Self::new();
-        cf::register(&mut t);
-        llvm::register(&mut t);
+        let mut t = Self::default();
+        t.add::<dialects::cf::Br>().add::<dialects::cf::CondBr>().add::<dialects::cf::Switch>();
+        t.add::<dialects::llvm::BrOp>().add::<dialects::llvm::CondBrOp>().add::<dialects::llvm::SwitchOp>();
         t
-    }
-
-    /// 登记 `T`（同名的旧登记被替换）
-    pub fn add<T: for<'a> Branch<'a> + 'static>(&mut self) -> &mut Self {
-        self.by_name.insert(Typed::<T>::name(), Box::new(Typed::<T>::new()));
-        self
-    }
-
-    fn handler(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<&dyn Handler> {
-        self.by_name.get(&**ssa.op(op).name()).map(|h| &**h)
     }
 
     /// `op` 登记了实现
@@ -92,10 +98,9 @@ impl BranchTable {
 
     /// 改写 `op` 传给第 `i` 个后继的操作数；改不了返回 `false`
     pub(crate) fn set_operands(&self, ssa: &mut SsaCfg<'_>, op: OpId, i: usize, vs: Vec<ValueId>) -> bool {
-        match self.by_name.get(&**ssa.op(op).name()) {
+        match self.handler(ssa, op) {
             Some(h) => h.set_operands(ssa, op, i, vs),
-            None => false,
-        }
+            None => false}
     }
 
     /// `op` 按操作数常量值一定走的后继；定不了（或没登记）为 `None`

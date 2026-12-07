@@ -8,14 +8,7 @@ use mlircontext::{MemRefType, OpId};
 use mlirformat::SsaCfg;
 use mlirformat::dialects::vector;
 
-use super::{Effect, Effects, EffectsTable};
-
-pub(super) fn register(t: &mut EffectsTable) {
-    t.add::<vector::TransferReadOp>().add::<vector::TransferWriteOp>();
-    t.add::<vector::LoadOp>().add::<vector::MaskedLoadOp>().add::<vector::GatherOp>().add::<vector::ExpandLoadOp>();
-    t.add::<vector::StoreOp>().add::<vector::MaskedStoreOp>().add::<vector::ScatterOp>().add::<vector::CompressStoreOp>();
-    t.add::<vector::PrintOp>();
-}
+use super::{Effect, Effects};
 
 fn on_memref(ssa: &SsaCfg<'_>, v: mlircontext::ValueId) -> bool {
     MemRefType::try_from(ssa.value_type(v)).is_ok()

@@ -5,11 +5,7 @@ use alloc::vec::Vec;
 use mlircontext::{Attribute, Const, ValueId};
 use mlirformat::dialects::cf;
 
-use super::{Branch, BranchTable};
-
-pub(super) fn register(t: &mut BranchTable) {
-    t.add::<cf::Br>().add::<cf::CondBr>().add::<cf::Switch>();
-}
+use super::Branch;
 
 impl<'a> Branch<'a> for cf::Br {
     fn successor_operands(&self, _: usize) -> &[ValueId] {
@@ -56,8 +52,7 @@ impl<'a> Branch<'a> for cf::Switch {
     fn successor_operands(&self, i: usize) -> &[ValueId] {
         match i {
             0 => &self.default_operands,
-            i => &self.case_operands[case_range(self, i - 1)],
-        }
+            i => &self.case_operands[case_range(self, i - 1)]}
     }
 
     fn set_successor_operands(&mut self, i: usize, vs: Vec<ValueId>) {

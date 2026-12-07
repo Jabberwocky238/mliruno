@@ -5,11 +5,7 @@ use mlircontext::{MemRefType, OpId, ShapedType, Type, ValueId};
 use mlirformat::dialects::{memref, ub};
 use mlirformat::{At, SsaCfg};
 
-use super::{Access, Allocation, PromoteTable, SlotAccess};
-
-pub(super) fn register(t: &mut PromoteTable) {
-    t.add_allocation::<memref::AllocaOp>().add_access::<memref::LoadOp>().add_access::<memref::StoreOp>();
-}
+use super::{Access, Allocation,  SlotAccess};
 
 /// 能放进槽、建得出初值的元素类型
 fn supported(t: &Type<'_>) -> bool {

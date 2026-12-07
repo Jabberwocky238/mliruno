@@ -4,18 +4,10 @@ use alloc::vec::Vec;
 
 use mlircontext::{AffineExpr, AffineMap, Attribute, Const, Dim, OpId, TensorType, Type, ValueId, VectorType};
 use mlirformat::SsaCfg;
-use mlirformat::dialects::{arith, ub, vector};
+use mlirformat::dialects::{arith,  vector};
 
 use super::arith::{attr, bool_scalar, def, filled, konst, poisoned, value};
-use super::{Fold, FoldTable, Folded};
-
-pub(super) fn register(t: &mut FoldTable) {
-    t.add::<vector::BroadcastOp>().add::<vector::ConstantMaskOp>().add::<vector::InsertOp>().add::<vector::ExtractOp>();
-    t.add::<vector::TransposeOp>().add::<vector::ShapeCastOp>().add::<vector::ExtractStridedSliceOp>().add::<vector::InsertStridedSliceOp>().add::<vector::Shuffle>().add::<vector::FromElementsOp>().add::<vector::ToElementsOp>().add::<vector::MultiDimReductionOp>().add::<vector::BitCastOp>().add::<vector::TransferReadOp>().add::<vector::TransferWriteOp>();
-    // `VectorDialect::materializeConstant`：poison 物化成 `ub.poison`，其余用 `arith.constant`
-    t.materialize_with::<ub::PoisonOp>("vector");
-    t.materialize_with::<arith::Constant>("vector");
-}
+use super::{Fold,  Folded};
 
 /// `BroadcastOp::fold`：同类型时就是源；源是 poison 则结果是 poison；源是与结果元素同类型的标量常量、
 /// 或 splat 常量时，结果是 splat 常量
@@ -181,7 +173,6 @@ impl<'a> Fold<'a> for vector::InsertOp {
 fn poisoned_attr() -> Option<Vec<Folded>> {
     Some(alloc::vec![Folded::Attr(super::ub::poison())])
 }
-
 
 /// `v` 由类似 broadcast 的 op 定义时（`broadcast`，或只在前面补 1 的 `shape_cast`，MLIR `isBroadcastLike`）它的输入
 fn broadcast_like_input(ssa: &SsaCfg<'_>, v: ValueId) -> Option<ValueId> {
@@ -412,8 +403,7 @@ fn extract_from_insert_strided_chain<'a>(ssa: &SsaCfg<'a>, e: &vector::ExtractOp
 /// 结果内部被转置过时不折（MLIR `ExtractFromInsertTransposeChainState`）
 enum Chain {
     Value(ValueId),
-    InPlace(vector::ExtractOp),
-}
+    InPlace(vector::ExtractOp)}
 
 fn insert_transpose_chain<'a>(ssa: &SsaCfg<'a>, e: &vector::ExtractOp, stat: &[i64], dynamics: &[ValueId]) -> Option<Chain> {
     if !dynamics.is_empty() || stat.contains(&DYNAMIC) {
@@ -545,8 +535,7 @@ impl<'a> Fold<'a> for vector::Shuffle {
             .map(|&m| match m {
                 POISON_INDEX => fill,
                 m if m < t1[0] => k1.as_ref().map_or(fill, |k| k.at(m as usize)),
-                m => k2.as_ref().map_or(fill, |k| k.at((m - t1[0]) as usize)),
-            })
+                m => k2.as_ref().map_or(fill, |k| k.at((m - t1[0]) as usize))})
             .collect();
         attr(Const { ty: self.vector.clone(), values, elements: true })
     }
@@ -630,8 +619,7 @@ impl<'a> Fold<'a> for vector::FromElementsOp {
             values.push(match (v, width) {
                 (mlircontext::Scalar::Int(x), Some(w)) => mlircontext::Scalar::Int(mlircontext::ApInt::new(w, x.signed())),
                 (mlircontext::Scalar::Float(f), Some(w)) => mlircontext::Scalar::Int(mlircontext::ApInt::new(w, i128::from(f.bits))),
-                (v, _) => v,
-            });
+                (v, _) => v});
         }
         if values.iter().all(|v| *v == values[0]) {
             values.truncate(1);
@@ -848,7 +836,6 @@ impl<'a> Fold<'a> for vector::ExtractStridedSliceOp {
     }
 }
 
-
 /// 遮罩是否全真 / 全假（MLIR `getMaskFormat`：`Some(true)` 全真，`Some(false)` 全假，`None` 不知道）。
 /// 看 i1 的 dense 常量、`constant_mask`，以及有常量界 ≤ 0 的 `create_mask`（全假）
 pub(in crate::behaviors) fn mask_format(ssa: &SsaCfg<'_>, m: ValueId) -> Option<bool> {
@@ -881,8 +868,7 @@ pub(in crate::behaviors) fn mask_format(ssa: &SsaCfg<'_>, m: ValueId) -> Option<
 fn bools(a: &Attribute<'_>) -> Option<Vec<bool>> {
     match a {
         Attribute::Array(xs) => xs.iter().map(|x| if let Attribute::Bool(b) = x { Some(*b) } else { None }).collect(),
-        _ => None,
-    }
+        _ => None}
 }
 
 /// transfer op 共用的原地折叠（MLIR `foldTransferInBoundsAttribute`、`foldTransferFullMask`、`foldSize1TransferPermutationMap`）：
@@ -911,8 +897,7 @@ fn fold_transfer(ssa: &SsaCfg<'_>, base: ValueId, indices: &[ValueId], mask: &[V
                 {
                     let vd = match vshape.get(i) {
                         Some(Dim::Static(n) | Dim::Scalable(n)) => *n,
-                        _ => i64::MAX / 2,
-                    };
+                        _ => i64::MAX / 2};
                     inb = c + vd <= *size;
                 }
                 non_bcast.push(i);

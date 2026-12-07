@@ -18,48 +18,8 @@ use mlircontext::{ApFloat, ApInt, Attribute, Const, FloatKind, IntoStatic, OpId,
 use mlirformat::SsaCfg;
 use mlirformat::dialects::arith::{self, CmpFPredicate, CmpIPredicate, RoundingMode};
 
-use mlirformat::dialects::ub;
 
-use super::{Fold, FoldTable, Folded, Materialize, poison};
-
-pub(super) fn register(t: &mut FoldTable) {
-    t.add::<arith::Constant>();
-    t.add::<arith::AddI>().add::<arith::SubI>().add::<arith::MulI>();
-    t.add::<arith::DivSI>()
-        .add::<arith::DivUI>()
-        .add::<arith::CeilDivSI>()
-        .add::<arith::CeilDivUI>()
-        .add::<arith::FloorDivSI>();
-    t.add::<arith::RemSI>().add::<arith::RemUI>();
-    t.add::<arith::AndI>().add::<arith::OrI>().add::<arith::XOrI>();
-    t.add::<arith::ShLI>().add::<arith::ShRSI>().add::<arith::ShRUI>();
-    t.add::<arith::MaxSI>().add::<arith::MaxUI>().add::<arith::MinSI>().add::<arith::MinUI>();
-    t.add::<arith::CmpI>().add::<arith::Select>();
-    t.add::<arith::ExtSI>()
-        .add::<arith::ExtUI>()
-        .add::<arith::TruncI>()
-        .add::<arith::IndexCast>()
-        .add::<arith::IndexCastUI>();
-    t.add::<arith::AddF>()
-        .add::<arith::SubF>()
-        .add::<arith::MulF>()
-        .add::<arith::DivF>()
-        .add::<arith::RemF>()
-        .add::<arith::NegF>();
-    t.add::<arith::MaxNumF>().add::<arith::MinNumF>().add::<arith::MaximumF>().add::<arith::MinimumF>();
-    t.add::<arith::CmpF>();
-    t.add::<arith::SIToFP>()
-        .add::<arith::UIToFP>()
-        .add::<arith::FPToSI>()
-        .add::<arith::FPToUI>()
-        .add::<arith::ExtF>()
-        .add::<arith::TruncF>();
-    t.add::<arith::ConvertF>().add::<arith::FlushDenormals>();
-    t.add::<arith::Bitcast>();
-    // `ArithDialect::materializeConstant`：poison 物化成 `ub.poison`，其余用 `arith.constant`
-    t.materialize_with::<ub::PoisonOp>("arith");
-    t.materialize_with::<arith::Constant>("arith");
-}
+use super::{Fold,  Folded, Materialize, poison};
 
 impl<'a> Fold<'a> for arith::Constant {
     fn fold(&self, _: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
@@ -131,8 +91,7 @@ pub(super) fn filled(v: Scalar, ty: &Type<'static>) -> Option<Vec<Folded>> {
     attr(Const {
         ty: ty.clone(),
         values: vec![v],
-        elements: shaped,
-    })
+        elements: shaped})
 }
 
 fn zero(ty: &Type<'static>) -> Option<Vec<Folded>> {
@@ -166,8 +125,7 @@ pub(super) fn binary(c: &[Option<&Attribute<'_>>], out: &Type<'static>, f: impl 
     attr(Const {
         ty: out.clone(),
         values,
-        elements: a.elements,
-    })
+        elements: a.elements})
 }
 
 /// 唯一的操作数是常量时逐元素算，结果类型 `out`；操作数是 poison 则结果是 poison
@@ -194,8 +152,7 @@ pub(super) fn int_width(ty: &Type<'_>) -> Option<u32> {
 pub(super) fn float_kind(ty: &Type<'_>) -> Option<FloatKind> {
     match ty.element_type() {
         Type::Float(k) if ApFloat::supported(*k) => Some(*k),
-        _ => None,
-    }
+        _ => None}
 }
 
 /// `v` 由 op `T` 定义时取出它
@@ -210,8 +167,7 @@ pub(in crate::behaviors) fn has_flags(a: &Option<Attribute<'_>>, want: &[&str]) 
         Attribute::Extended { ext, .. } => ext.body.as_deref().unwrap_or(""),
         Attribute::Builtin { body, .. } => body,
         Attribute::Str { lit, .. } => lit,
-        _ => "",
-    };
+        _ => ""};
     let words: Vec<&str> = text.split(|ch: char| !ch.is_ascii_alphanumeric() && ch != '_').filter(|w| !w.is_empty()).collect();
     want.iter().all(|w| words.contains(w) || words.contains(&"fast"))
 }
@@ -379,8 +335,7 @@ impl<'a> Fold<'a> for arith::CeilDivSI {
                     (true, true) => ceil(a, b),
                     (false, false) => ceil(sneg(a)?, sneg(b)?),
                     (false, true) => sneg(sdiv(sneg(a)?, b)?),
-                    (true, false) => sneg(sdiv(a, sneg(b)?)?),
-                }
+                    (true, false) => sneg(sdiv(a, sneg(b)?)?)}
             }),
         )
     }
@@ -535,8 +490,7 @@ struct MinMax {
     absorb: fn(ApInt) -> bool,
     ident: fn(ApInt) -> bool,
     /// a 是否胜出
-    a_wins: fn(ApInt, ApInt) -> bool,
-}
+    a_wins: fn(ApInt, ApInt) -> bool}
 
 impl MinMax {
     fn fold(&self, lhs: ValueId, rhs: ValueId, out: &Type<'static>, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
@@ -561,8 +515,7 @@ impl<'a> Fold<'a> for arith::MaxSI {
         MinMax {
             absorb: is_smax,
             ident: ApInt::is_signed_min,
-            a_wins: |a, b| a.scmp(b) != Ordering::Less,
-        }
+            a_wins: |a, b| a.scmp(b) != Ordering::Less}
         .fold(self.lhs, self.rhs, &self.result, c)
     }
 }
@@ -572,8 +525,7 @@ impl<'a> Fold<'a> for arith::MinSI {
         MinMax {
             absorb: ApInt::is_signed_min,
             ident: is_smax,
-            a_wins: |a, b| a.scmp(b) != Ordering::Greater,
-        }
+            a_wins: |a, b| a.scmp(b) != Ordering::Greater}
         .fold(self.lhs, self.rhs, &self.result, c)
     }
 }
@@ -583,8 +535,7 @@ impl<'a> Fold<'a> for arith::MaxUI {
         MinMax {
             absorb: ApInt::is_all_ones,
             ident: ApInt::is_zero,
-            a_wins: |a, b| a.ucmp(b) != Ordering::Less,
-        }
+            a_wins: |a, b| a.ucmp(b) != Ordering::Less}
         .fold(self.lhs, self.rhs, &self.result, c)
     }
 }
@@ -594,8 +545,7 @@ impl<'a> Fold<'a> for arith::MinUI {
         MinMax {
             absorb: ApInt::is_zero,
             ident: ApInt::is_all_ones,
-            a_wins: |a, b| a.ucmp(b) != Ordering::Greater,
-        }
+            a_wins: |a, b| a.ucmp(b) != Ordering::Greater}
         .fold(self.lhs, self.rhs, &self.result, c)
     }
 }
@@ -615,8 +565,7 @@ fn cmpi(p: CmpIPredicate, a: ApInt, b: ApInt) -> bool {
         ult => u == Ordering::Less,
         ule => u != Ordering::Greater,
         ugt => u == Ordering::Greater,
-        uge => u != Ordering::Less,
-    }
+        uge => u != Ordering::Less}
 }
 
 pub(super) fn bool_scalar(b: bool) -> Scalar {
@@ -672,8 +621,7 @@ impl<'a> Fold<'a> for arith::CmpI {
             ugt => ult,
             ule => uge,
             uge => ule,
-            p @ (eq | ne) => p,
-        };
+            p @ (eq | ne) => p};
         Some(Self {
             predicate,
             lhs: self.rhs,
@@ -791,8 +739,7 @@ impl<'a> Fold<'a> for arith::TruncI {
 fn cast_width(ty: &Type<'_>) -> u32 {
     match ty.element_type() {
         Type::Integer { width, .. } => *width,
-        _ => 64,
-    }
+        _ => 64}
 }
 
 /// index_cast(index_cast(x)) → x：x 与结果同类型，且中间类型不比 x 窄
@@ -838,8 +785,7 @@ enum FloatOp {
     Add,
     Sub,
     Mul,
-    Div,
-}
+    Div}
 
 impl FloatOp {
     /// 就近取偶的结果（宿主的浮点运算）
@@ -848,8 +794,7 @@ impl FloatOp {
             FloatOp::Add => a.add(b),
             FloatOp::Sub => a.sub(b),
             FloatOp::Mul => a.mul(b),
-            FloatOp::Div => a.div(b),
-        }
+            FloatOp::Div => a.div(b)}
     }
 
     /// f64 里的结果 `r`、误差 `e`（真值 = r + e）以及 `e` 的符号；`r` 不是有限值返回 `None`。
@@ -925,8 +870,7 @@ fn round_with(op: FloatOp, a: ApFloat, b: ApFloat, rm: Option<RoundingMode>) -> 
     let qf = q.to_f64();
     let side = match qf.partial_cmp(&r)? {
         Ordering::Equal => e.reverse(),
-        o => o,
-    };
+        o => o};
     let up = || if q.is_inf() && !q.is_negative() { q } else { next_up(q) };
     let down = || if q.is_inf() && q.is_negative() { q } else { next_down(q) };
     Some(match (rm, side) {
@@ -1176,8 +1120,7 @@ fn cmpf(p: CmpFPredicate, a: ApFloat, b: ApFloat) -> bool {
         ule => un || lt || eq,
         une => !eq,
         uno => un,
-        AlwaysTrue => true,
-    }
+        AlwaysTrue => true}
 }
 
 impl<'a> Fold<'a> for arith::CmpF {
@@ -1332,8 +1275,7 @@ pub(super) fn min_normal(kind: FloatKind) -> Option<f64> {
         FloatKind::F16 => 2f64.powi(-14),
         FloatKind::BF16 | FloatKind::TF32 | FloatKind::F32 => 2f64.powi(-126),
         FloatKind::F64 => f64::MIN_POSITIVE,
-        _ => return None,
-    })
+        _ => return None})
 }
 
 impl<'a> Fold<'a> for arith::FlushDenormals {
@@ -1360,12 +1302,10 @@ fn bitcast_scalar(s: Scalar, out: &Type<'_>) -> Option<Scalar> {
     let bits = match s {
         Scalar::Int(i) => i.bits(),
         Scalar::Float(f) => u128::from(f.bits),
-        _ => return None,
-    };
+        _ => return None};
     Some(match out {
         Type::Float(kind) => Scalar::Float(ApFloat::from_bits(*kind, u64::try_from(bits).ok()?)?),
-        t => Scalar::Int(ApInt::from_bits(t.int_width()?.0, bits)),
-    })
+        t => Scalar::Int(ApInt::from_bits(t.int_width()?.0, bits))})
 }
 
 impl<'a> Fold<'a> for arith::Bitcast {

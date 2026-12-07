@@ -4,31 +4,9 @@ use alloc::vec::Vec;
 
 use mlircontext::{ApInt, Attribute, Const, Dim, IntoStatic, OpId, Scalar, Type, ValueId};
 use mlirformat::SsaCfg;
-use mlirformat::dialects::{arith, complex, tensor};
+use mlirformat::dialects::{arith,  tensor};
 
-use super::{Fold, FoldTable, Folded};
-
-pub(super) fn register(t: &mut FoldTable) {
-    t.add::<tensor::DimOp>()
-        .add::<tensor::BitcastOp>()
-        .add::<tensor::CastOp>()
-        .add::<tensor::CollapseShapeOp>()
-        .add::<tensor::ConcatOp>()
-        .add::<tensor::ExpandShapeOp>()
-        .add::<tensor::ExtractOp>()
-        .add::<tensor::ExtractSliceOp>()
-        .add::<tensor::InsertSliceOp>()
-        .add::<tensor::PadOp>()
-        .add::<tensor::FromElementsOp>()
-        .add::<tensor::GatherOp>()
-        .add::<tensor::InsertOp>()
-        .add::<tensor::RankOp>()
-        .add::<tensor::ReshapeOp>()
-        .add::<tensor::SplatOp>();
-    // `TensorDialect::materializeConstant`：先 `arith.constant`，再 `complex.constant`
-    t.materialize_with::<arith::Constant>("tensor");
-    t.materialize_with::<complex::ConstantOp>("tensor");
-}
+use super::{Fold,  Folded};
 
 /// 第 `i` 个操作数是标量整数常量时的值
 fn int_at(c: &[Option<&Attribute<'_>>], i: usize) -> Option<i64> {
@@ -169,8 +147,7 @@ impl<'a> Fold<'a> for tensor::FromElementsOp {
         let k = Const {
             ty: self.result.clone(),
             values: values?,
-            elements: true,
-        };
+            elements: true};
         Some(alloc::vec![Folded::Attr(k.into())])
     }
 }
@@ -259,8 +236,7 @@ impl<'a> Fold<'a> for tensor::ConcatOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         match *self.inputs {
             [x] if *ssa.value_type(x) == self.result => Some(alloc::vec![Folded::Value(x)]),
-            _ => None,
-        }
+            _ => None}
     }
 }
 

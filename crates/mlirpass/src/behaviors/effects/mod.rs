@@ -11,11 +11,11 @@ mod memref;
 mod vector;
 
 use alloc::boxed::Box;
-use alloc::string::String;
 use alloc::vec::Vec;
 
-use super::Typed;
-use mlircontext::{Context, IdMap, Op, OpId, Traits, ValueId};
+use super::{Entry, Table, Typed};
+use mlircontext::{Context, Op, OpId, Traits, ValueId};
+use mlirformat::dialects;
 use mlirformat::SsaCfg;
 
 /// 副作用的种类
@@ -24,15 +24,13 @@ pub enum EffectKind {
     Read,
     Write,
     Alloc,
-    Free,
-}
+    Free}
 
 /// 一项副作用：种类，以及作用在哪个值上（`None` 为不特定的内存）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Effect {
     pub kind: EffectKind,
-    pub on: Option<ValueId>,
-}
+    pub on: Option<ValueId>}
 
 impl Effect {
     pub fn read(v: ValueId) -> Self {
@@ -63,7 +61,7 @@ pub trait Effects<'a>: Op<'a> {
 }
 
 /// 表里的一项：知道具体类型 `T`，取出结构体后调 `T::effects`
-trait Handler: Send + Sync {
+pub trait Handler: Send + Sync {
     /// `op` 不是登记时的类型时返回 `false`
     fn effects(&self, ssa: &SsaCfg<'_>, op: OpId, out: &mut Vec<Effect>) -> bool;
 
@@ -86,29 +84,148 @@ impl<T: for<'a> Effects<'a>> Handler for Typed<T> {
 /// "副作用"的注册表：完整 op 名 → 实现。由用到它的 pass 保存。
 #[derive(Default)]
 pub struct EffectsTable {
-    by_name: IdMap<String, Box<dyn Handler>>,
+    table: Table<dyn Handler>,
+}
+
+impl core::ops::Deref for EffectsTable {
+    type Target = Table<dyn Handler>;
+
+    fn deref(&self) -> &Table<dyn Handler> {
+        &self.table
+    }
+}
+
+impl core::ops::DerefMut for EffectsTable {
+    fn deref_mut(&mut self) -> &mut Table<dyn Handler> {
+        &mut self.table
+    }
+}
+
+impl<T: for<'a> Effects<'a> + 'static> Entry<T> for dyn Handler {
+    fn entry() -> Box<Self> {
+        Box::new(Typed::<T>::new())
+    }
 }
 
 impl EffectsTable {
-    /// 空表
-    pub fn new() -> Self {
-        Self::default()
-    }
 
     /// 登记了上游方言全部实现的表
     pub fn upstream() -> Self {
-        let mut t = Self::new();
-        gpu::register(&mut t);
-        linalg::register(&mut t);
-        memref::register(&mut t);
-        vector::register(&mut t);
+        let mut t = Self::default();
+        t.add::<dialects::gpu::AllocOp>().add::<dialects::gpu::DeallocOp>().add::<dialects::gpu::MemsetOp>().add::<dialects::gpu::MemcpyOp>();
+        t.add::<dialects::linalg::Abs>();
+        t.add::<dialects::linalg::Add>();
+        t.add::<dialects::linalg::BatchMatmul>();
+        t.add::<dialects::linalg::BatchMatvec>();
+        t.add::<dialects::linalg::BatchMmt4D>();
+        t.add::<dialects::linalg::BatchReduceMatmul>();
+        t.add::<dialects::linalg::BatchVecmat>();
+        t.add::<dialects::linalg::Broadcast>();
+        t.add::<dialects::linalg::Ceil>();
+        t.add::<dialects::linalg::Contract>();
+        t.add::<dialects::linalg::Conv1d>();
+        t.add::<dialects::linalg::Conv1dNcwFcw>();
+        t.add::<dialects::linalg::Conv1dNwcWcf>();
+        t.add::<dialects::linalg::Conv2d>();
+        t.add::<dialects::linalg::Conv2dNchwFchw>();
+        t.add::<dialects::linalg::Conv2dNchwFchwQ>();
+        t.add::<dialects::linalg::Conv2dNgchwFgchw>();
+        t.add::<dialects::linalg::Conv2dNgchwGfchw>();
+        t.add::<dialects::linalg::Conv2dNgchwGfchwQ>();
+        t.add::<dialects::linalg::Conv2dNhwcFhwc>();
+        t.add::<dialects::linalg::Conv2dNhwcFhwcQ>();
+        t.add::<dialects::linalg::Conv2dNhwcHwcf>();
+        t.add::<dialects::linalg::Conv2dNhwcHwcfQ>();
+        t.add::<dialects::linalg::Conv2dNhwgcGfhwc>();
+        t.add::<dialects::linalg::Conv2dNhwgcGfhwcQ>();
+        t.add::<dialects::linalg::Conv3d>();
+        t.add::<dialects::linalg::Conv3dNcdhwFcdhw>();
+        t.add::<dialects::linalg::Conv3dNdhwcDhwcf>();
+        t.add::<dialects::linalg::Conv3dNdhwcDhwcfQ>();
+        t.add::<dialects::linalg::Copy>();
+        t.add::<dialects::linalg::DepthwiseConv1dNcwCw>();
+        t.add::<dialects::linalg::DepthwiseConv1dNwcWc>();
+        t.add::<dialects::linalg::DepthwiseConv1dNwcWcm>();
+        t.add::<dialects::linalg::DepthwiseConv2dNchwChw>();
+        t.add::<dialects::linalg::DepthwiseConv2dNhwcHwc>();
+        t.add::<dialects::linalg::DepthwiseConv2dNhwcHwcQ>();
+        t.add::<dialects::linalg::DepthwiseConv2dNhwcHwcm>();
+        t.add::<dialects::linalg::DepthwiseConv2dNhwcHwcmQ>();
+        t.add::<dialects::linalg::DepthwiseConv3dNcdhwCdhw>();
+        t.add::<dialects::linalg::DepthwiseConv3dNdhwcDhwc>();
+        t.add::<dialects::linalg::DepthwiseConv3dNdhwcDhwcm>();
+        t.add::<dialects::linalg::Div>();
+        t.add::<dialects::linalg::Elementwise>();
+        t.add::<dialects::linalg::DivUnsigned>();
+        t.add::<dialects::linalg::Dot>();
+        t.add::<dialects::linalg::Erf>();
+        t.add::<dialects::linalg::Exp>();
+        t.add::<dialects::linalg::Fill>();
+        t.add::<dialects::linalg::Floor>();
+        t.add::<dialects::linalg::Generic>();
+        t.add::<dialects::linalg::Log>();
+        t.add::<dialects::linalg::Map>();
+        t.add::<dialects::linalg::Matmul>();
+        t.add::<dialects::linalg::Matvec>();
+        t.add::<dialects::linalg::Max>();
+        t.add::<dialects::linalg::Min>();
+        t.add::<dialects::linalg::Mmt4D>();
+        t.add::<dialects::linalg::Mul>();
+        t.add::<dialects::linalg::Negf>();
+        t.add::<dialects::linalg::PoolingNchwMax>();
+        t.add::<dialects::linalg::PoolingNchwSum>();
+        t.add::<dialects::linalg::PoolingNcwMax>();
+        t.add::<dialects::linalg::PoolingNcwSum>();
+        t.add::<dialects::linalg::PoolingNdhwcMax>();
+        t.add::<dialects::linalg::PoolingNdhwcMin>();
+        t.add::<dialects::linalg::PoolingNdhwcSum>();
+        t.add::<dialects::linalg::PoolingNhwcMax>();
+        t.add::<dialects::linalg::PoolingNhwcMaxUnsigned>();
+        t.add::<dialects::linalg::PoolingNhwcMin>();
+        t.add::<dialects::linalg::PoolingNhwcMinUnsigned>();
+        t.add::<dialects::linalg::PoolingNhwcSum>();
+        t.add::<dialects::linalg::PoolingNwcMax>();
+        t.add::<dialects::linalg::PoolingNwcMaxUnsigned>();
+        t.add::<dialects::linalg::PoolingNwcMin>();
+        t.add::<dialects::linalg::PoolingNwcMinUnsigned>();
+        t.add::<dialects::linalg::PoolingNwcSum>();
+        t.add::<dialects::linalg::Powf>();
+        t.add::<dialects::linalg::QuantizedBatchMatmul>();
+        t.add::<dialects::linalg::QuantizedMatmul>();
+        t.add::<dialects::linalg::Reciprocal>();
+        t.add::<dialects::linalg::Reduce>();
+        t.add::<dialects::linalg::Round>();
+        t.add::<dialects::linalg::Rsqrt>();
+        t.add::<dialects::linalg::Select>();
+        t.add::<dialects::linalg::SoftmaxOp>();
+        t.add::<dialects::linalg::Sqrt>();
+        t.add::<dialects::linalg::Square>();
+        t.add::<dialects::linalg::Sub>();
+        t.add::<dialects::linalg::Tanh>();
+        t.add::<dialects::linalg::Transpose>();
+        t.add::<dialects::linalg::Vecmat>();
+        t.add::<dialects::linalg::WinogradFilterTransformOp>();
+        t.add::<dialects::linalg::WinogradInputTransformOp>();
+        t.add::<dialects::linalg::WinogradOutputTransformOp>();
+        t.add::<dialects::linalg::Yield>();
+        t.add::<dialects::linalg::PackOp>();
+        t.add::<dialects::linalg::UnPackOp>();
+        t.add::<dialects::memref::AllocOp>()
+            .add::<dialects::memref::AllocaOp>()
+            .add::<dialects::memref::ReallocOp>()
+            .add::<dialects::memref::DeallocOp>()
+            .add::<dialects::memref::LoadOp>()
+            .add::<dialects::memref::StoreOp>()
+            .add::<dialects::memref::CopyOp>()
+            .add::<dialects::memref::PrefetchOp>()
+            .add::<dialects::memref::AtomicRMWOp>()
+            .add::<dialects::memref::GenericAtomicRMWOp>()
+            .add::<dialects::memref::ReshapeOp>();
+        t.add::<dialects::vector::TransferReadOp>().add::<dialects::vector::TransferWriteOp>();
+        t.add::<dialects::vector::LoadOp>().add::<dialects::vector::MaskedLoadOp>().add::<dialects::vector::GatherOp>().add::<dialects::vector::ExpandLoadOp>();
+        t.add::<dialects::vector::StoreOp>().add::<dialects::vector::MaskedStoreOp>().add::<dialects::vector::ScatterOp>().add::<dialects::vector::CompressStoreOp>();
+        t.add::<dialects::vector::PrintOp>();
         t
-    }
-
-    /// 登记 `T`（同名的旧登记被替换）
-    pub fn add<T: for<'a> Effects<'a> + 'static>(&mut self) -> &mut Self {
-        self.by_name.insert(Typed::<T>::name(), Box::new(Typed::<T>::new()));
-        self
     }
 
     /// `op` 的全部副作用（含内部的 op，若有 `HasRecursiveMemoryEffects`）；不知道时返回 `None`
@@ -138,14 +255,13 @@ impl EffectsTable {
         effects.iter().all(|e| match e.kind {
             EffectKind::Read => true,
             EffectKind::Alloc => e.on.is_some_and(|v| ssa.defining_op(v) == Some(op)),
-            EffectKind::Write | EffectKind::Free => false,
-        })
+            EffectKind::Write | EffectKind::Free => false})
     }
 
     fn collect(&self, ctx: &Context, ssa: &SsaCfg<'_>, op: OpId, out: &mut Vec<Effect>) -> bool {
         let o = ssa.op(op);
         // 自身的副作用：NoMemoryEffect 没有；否则取登记的实现（同上游：带递归副作用的 op 也可以有自己的，比如 linalg 读写 memref）
-        let handler = self.by_name.get(&**o.name());
+        let handler = self.get(o.name());
         let own = ctx.has_trait(o, Traits::NO_MEMORY_EFFECT) || handler.is_some_and(|h| h.effects(ssa, op, out));
         if ctx.has_trait(o, Traits::HAS_RECURSIVE_MEMORY_EFFECTS) || handler.is_some_and(|h| h.recursive()) {
             return ssa.regions(op).iter().all(|&r| ssa.blocks(r).iter().all(|&b| ssa.block_ops(b).all(|x| self.collect(ctx, ssa, x, out))));

@@ -19,6 +19,7 @@ pub use fold::{Fold, FoldOutcome, FoldTable, Folded, Materialize};
 pub use promote::{Access, Allocation, PromoteTable, SlotAccess};
 pub(crate) use rewrite::{Change, vector_combine};
 pub use rewrite::{Rewriter, Rule, RuleTable};
+pub(crate) use mlirformat::{Entry, Table, Typed};
 
 /// 一个 pass 用到的全部行为表：由 pass 保存一份，外部扩展往里登记；改写时整份交给 [`Rewriter`]
 #[derive(Default)]
@@ -75,21 +76,5 @@ impl Behaviors {
 
     pub fn region_mut(&mut self) -> &mut RegionBranchTable {
         &mut self.region
-    }
-}
-
-/// 注册表里的一项：只记住具体 op 类型 `T`（不占空间）。各行为的表项 trait（`Handler` 等）分别为它实现：
-/// 从 `SsaCfg` 取出 `T`，再调该行为的方法
-pub(crate) struct Typed<T>(core::marker::PhantomData<fn() -> T>);
-
-impl<T: mlircontext::Op<'static>> Typed<T> {
-    /// 表项
-    pub(crate) fn new() -> Self {
-        Self(core::marker::PhantomData)
-    }
-
-    /// `T` 的完整 op 名（表的键），如 `arith.addi`
-    pub(crate) fn name() -> alloc::string::String {
-        alloc::format!("{}.{}", T::DIALECT, T::NAME)
     }
 }

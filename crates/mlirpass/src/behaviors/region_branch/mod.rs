@@ -14,12 +14,12 @@ mod scf;
 pub(crate) use self::scf::{Bound, trip_count};
 
 use alloc::boxed::Box;
-use alloc::string::String;
 use alloc::vec::Vec;
 use core::ops::Range;
 
-use super::Typed;
-use mlircontext::{Attribute, IdMap, Op, OpId, ValueId};
+use super::{Entry, Table, Typed};
+use mlircontext::{Attribute, Op, OpId, ValueId};
+use mlirformat::dialects;
 use mlirformat::SsaCfg;
 
 /// 区域间控制流的起点
@@ -28,8 +28,7 @@ pub enum Point {
     /// 进入 op 时
     Parent,
     /// 某个 region 里的终结符
-    Terminator(OpId),
-}
+    Terminator(OpId)}
 
 /// 区域间控制流的去向
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,15 +36,13 @@ pub enum Successor {
     /// op 的第 i 个 region（的入口块）
     Region(usize),
     /// 回到 op 之后
-    Parent,
-}
+    Parent}
 
 /// 查询去向时可用的信息
 pub struct BranchCx<'c, 'a> {
     ssa: &'c SsaCfg<'a>,
     konst: &'c dyn Fn(ValueId) -> Option<Attribute<'static>>,
-    operand_consts: bool,
-}
+    operand_consts: bool}
 
 impl<'c, 'a> BranchCx<'c, 'a> {
     /// `operand_consts`：可以按起点（op 或终结符）操作数的常量值缩小去向（MLIR 的 `getEntrySuccessorRegions` /
@@ -99,7 +96,7 @@ pub trait RegionTerminator<'a>: Op<'a> {
     fn successor_operands(&self, to: Successor) -> Range<usize>;
 }
 
-trait OpHandler: Send + Sync {
+pub trait OpHandler: Send + Sync {
     fn successors(&self, cx: &BranchCx<'_, '_>, op: OpId, from: Point) -> Option<Vec<Successor>>;
     fn entry_operands(&self, ssa: &SsaCfg<'_>, op: OpId, to: Successor) -> Option<Range<usize>>;
     fn inputs(&self, ssa: &SsaCfg<'_>, op: OpId, to: Successor) -> Option<Range<usize>>;
@@ -107,7 +104,7 @@ trait OpHandler: Send + Sync {
     fn non_input_replacement(&self, ssa: &SsaCfg<'_>, op: OpId, v: ValueId) -> Option<ValueId>;
 }
 
-trait TerminatorHandler: Send + Sync {
+pub trait TerminatorHandler: Send + Sync {
     fn successor_operands(&self, ssa: &SsaCfg<'_>, op: OpId, to: Successor) -> Option<Range<usize>>;
 }
 
@@ -143,11 +140,22 @@ impl<T: for<'a> RegionTerminator<'a>> TerminatorHandler for Typed<T> {
 pub(crate) type Operand = (OpId, usize);
 
 /// "region 分支"的注册表：完整 op 名 → 实现（op 与终结符各一张）。由用到它的 pass 保存
+impl<T: for<'a> RegionBranch<'a> + 'static> Entry<T> for dyn OpHandler {
+    fn entry() -> Box<Self> {
+        Box::new(Typed::<T>::new())
+    }
+}
+
+impl<T: for<'a> RegionTerminator<'a> + 'static> Entry<T> for dyn TerminatorHandler {
+    fn entry() -> Box<Self> {
+        Box::new(Typed::<T>::new())
+    }
+}
+
 #[derive(Default)]
 pub struct RegionBranchTable {
-    ops: IdMap<String, Box<dyn OpHandler>>,
-    terminators: IdMap<String, Box<dyn TerminatorHandler>>,
-}
+    ops: Table<dyn OpHandler>,
+    terminators: Table<dyn TerminatorHandler>}
 
 impl RegionBranchTable {
     /// 空表
@@ -158,29 +166,35 @@ impl RegionBranchTable {
     /// 登记了上游方言全部实现的表
     pub fn upstream() -> Self {
         let mut t = Self::new();
-        affine::register(&mut t);
-        scf::register(&mut t);
+        t.add_op::<dialects::affine::ForOp>().add_op::<dialects::affine::IfOp>();
+        t.add_terminator::<dialects::affine::YieldOp>();
+        t.add_op::<dialects::scf::For>()
+            .add_op::<dialects::scf::If>()
+            .add_op::<dialects::scf::While>()
+            .add_op::<dialects::scf::ExecuteRegion>()
+            .add_op::<dialects::scf::IndexSwitch>();
+        t.add_terminator::<dialects::scf::YieldOp>().add_terminator::<dialects::scf::ConditionOp>();
         t
     }
 
     /// 登记带 region 的 op `T`（同名的旧登记被替换）
     pub fn add_op<T: for<'a> RegionBranch<'a> + 'static>(&mut self) -> &mut Self {
-        self.ops.insert(Typed::<T>::name(), Box::new(Typed::<T>::new()));
+        self.ops.add::<T>();
         self
     }
 
     /// 登记终结符 `T`（同名的旧登记被替换）
     pub fn add_terminator<T: for<'a> RegionTerminator<'a> + 'static>(&mut self) -> &mut Self {
-        self.terminators.insert(Typed::<T>::name(), Box::new(Typed::<T>::new()));
+        self.terminators.add::<T>();
         self
     }
 
     fn op_handler(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<&dyn OpHandler> {
-        self.ops.get(&**ssa.op(op).name()).map(|h| &**h)
+        self.ops.handler(ssa, op)
     }
 
     fn terminator_handler(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<&dyn TerminatorHandler> {
-        self.terminators.get(&**ssa.op(op).name()).map(|h| &**h)
+        self.terminators.handler(ssa, op)
     }
 
     /// 从 `from` 出发的去向
@@ -196,11 +210,9 @@ impl RegionBranchTable {
                 let region = *ssa.regions(op).get(i)?;
                 match ssa.blocks(region).first() {
                     Some(&b) => ssa.args(b).get(r)?.to_vec(),
-                    None => Vec::new(),
-                }
+                    None => Vec::new()}
             }
-            Successor::Parent => ssa.results(op).get(r)?.to_vec(),
-        })
+            Successor::Parent => ssa.results(op).get(r)?.to_vec()})
     }
 
     /// `to` 的后继输入的位置
@@ -212,8 +224,7 @@ impl RegionBranchTable {
     pub(crate) fn successor_operands(&self, ssa: &SsaCfg<'_>, op: OpId, from: Point, to: Successor) -> Option<(OpId, Range<usize>)> {
         match from {
             Point::Parent => Some((op, self.op_handler(ssa, op)?.entry_operands(ssa, op, to)?)),
-            Point::Terminator(t) => Some((t, self.terminator_handler(ssa, t)?.successor_operands(ssa, t, to)?)),
-        }
+            Point::Terminator(t) => Some((t, self.terminator_handler(ssa, t)?.successor_operands(ssa, t, to)?))}
     }
 
     pub(crate) fn inlinable(&self, ssa: &SsaCfg<'_>, op: OpId) -> bool {
@@ -255,8 +266,7 @@ impl RegionBranchTable {
                 for (k, input) in range.zip(inputs) {
                     match out.iter_mut().find(|e| e.0 == (owner, k)) {
                         Some(e) => e.1.push(input),
-                        None => out.push(((owner, k), alloc::vec![input])),
-                    }
+                        None => out.push(((owner, k), alloc::vec![input]))}
                 }
             }
         }
@@ -271,8 +281,7 @@ pub(crate) fn invert(map: &[(Operand, Vec<ValueId>)]) -> Vec<(ValueId, Vec<Opera
         for &v in inputs {
             match out.iter_mut().find(|e| e.0 == v) {
                 Some(e) => e.1.push(*operand),
-                None => out.push((v, alloc::vec![*operand])),
-            }
+                None => out.push((v, alloc::vec![*operand]))}
         }
     }
     out

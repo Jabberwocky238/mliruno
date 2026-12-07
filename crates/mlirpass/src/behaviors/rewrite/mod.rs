@@ -33,8 +33,8 @@ use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use super::Typed;
-use mlircontext::{Attribute, BlockId, Context, IdMap, Op, OpId, OperationState, RegionId, Type, ValueId};
+use super::{Table, Typed};
+use mlircontext::{Attribute, BlockId, Context, Op, OpId, OperationState, RegionId, Type, ValueId};
 use mlirformat::{At, Dialects, Mapping, SsaCfg};
 
 use crate::Behaviors;
@@ -380,7 +380,7 @@ impl<R: for<'a> Rule<'a>> RuleHandler for R {
 /// 改写规则表：完整根 op 名 → 规则（按优先级从大到小）。由用到它的 pass 保存
 #[derive(Default)]
 pub struct RuleTable {
-    rules: IdMap<String, Vec<Box<dyn RuleHandler>>>,
+    rules: Table<dyn RuleHandler>,
 }
 
 impl RuleTable {
@@ -414,7 +414,7 @@ impl RuleTable {
 
     /// 登记一条规则；同优先级的排在已登记的之后
     pub fn add<R: for<'a> Rule<'a> + 'static>(&mut self, rule: R) -> &mut Self {
-        let list = self.rules.entry(Typed::<<R as Rule<'static>>::Root>::name()).or_default();
+        let list = self.rules.list_mut(Typed::<<R as Rule<'static>>::Root>::name());
         let b = <R as Rule<'static>>::BENEFIT;
         let at = list.iter().position(|h| h.benefit() < b).unwrap_or(list.len());
         list.insert(at, Box::new(rule));
@@ -424,11 +424,10 @@ impl RuleTable {
     /// 依次试以 `op` 为根的规则，第一条成功的生效；有改写返回 `true`
     /// 有以 `name` 为根的规则
     pub(crate) fn covers(&self, name: &str) -> bool {
-        self.rules.contains_key(name)
+        self.rules.contains(name)
     }
 
     pub(crate) fn apply(&self, op: OpId, rw: &mut Rewriter<'_, '_>) -> bool {
-        let Some(list) = self.rules.get(&**rw.ssa().op(op).name()) else { return false };
-        list.iter().any(|h| h.apply(op, rw))
+        self.rules.all(rw.ssa().op(op).name()).iter().any(|h| h.apply(op, rw))
     }
 }

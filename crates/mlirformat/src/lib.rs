@@ -26,7 +26,9 @@ mod registry;
 mod ssacfg;
 mod symbol;
 mod symbol_visibility;
+mod table;
 mod text;
+mod typed;
 
 // 宏的冒烟测试放在 crate 内：生成代码的 `::mliruno::format` 路径只在本 crate（或依赖 mliruno 的使用方）里可解析
 #[cfg(test)]
@@ -48,4 +50,6 @@ pub use registry::{AsmUNO, Dialect, Dialects, McPrefixes, McUNO, OpTable, OpUNO}
 pub use ssacfg::{At, BlockOps, BlockRef, Def, Mapping, OpRef, Preorder, RegionRef, Resource, SsaCfg, SsaError, SymbolTable, Use, ValueRef};
 pub use symbol::Symbol;
 pub use symbol_visibility::SymbolVisibility;
+pub use table::{Entry, Table};
 pub use text::{Cursor, Printer};
+pub use typed::Typed;

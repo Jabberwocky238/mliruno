@@ -8,12 +8,7 @@ use alloc::boxed::Box;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use super::{Fold, FoldTable, Folded, Materialize};
-
-pub(super) fn register(t: &mut FoldTable) {
-    t.add::<ub::PoisonOp>();
-    t.materialize_with::<ub::PoisonOp>("ub");
-}
+use super::{Fold,  Folded, Materialize};
 
 /// 整个值都是 poison：`#ub.poison`
 pub(super) fn poison() -> Attribute<'static> {
@@ -21,10 +16,8 @@ pub(super) fn poison() -> Attribute<'static> {
         ext: Box::new(Extended {
             name: Str::Owned("ub.poison".into()),
             body: None,
-            params: Vec::new(),
-        }),
-        ty: None,
-    }
+            params: Vec::new()}),
+        ty: None}
 }
 
 impl<'a> Fold<'a> for ub::PoisonOp {

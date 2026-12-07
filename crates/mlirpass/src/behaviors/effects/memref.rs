@@ -7,21 +7,7 @@ use mlircontext::OpId;
 use mlirformat::SsaCfg;
 use mlirformat::dialects::memref;
 
-use super::{Effect, Effects, EffectsTable};
-
-pub(super) fn register(t: &mut EffectsTable) {
-    t.add::<memref::AllocOp>()
-        .add::<memref::AllocaOp>()
-        .add::<memref::ReallocOp>()
-        .add::<memref::DeallocOp>()
-        .add::<memref::LoadOp>()
-        .add::<memref::StoreOp>()
-        .add::<memref::CopyOp>()
-        .add::<memref::PrefetchOp>()
-        .add::<memref::AtomicRMWOp>()
-        .add::<memref::GenericAtomicRMWOp>()
-        .add::<memref::ReshapeOp>();
-}
+use super::{Effect, Effects};
 
 impl<'a> Effects<'a> for memref::AllocOp {
     fn effects(&self, ssa: &SsaCfg<'a>, op: OpId, out: &mut Vec<Effect>) {
