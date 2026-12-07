@@ -299,10 +299,14 @@ fn sanitize(name: &str) -> String {
 /// 值与块的名字（MLIR 的 `SSANameState`）：region 在父 region 编完号后编号；通用格式下计数器一路递增，
 /// custom 形式下每个 region 从压栈时的计数器开始；名字在本 region 及外层中唯一。
 struct Names {
-    /// 每个值的名字（不含 `%`），以及它在结果组中的位置（`%x#1`）
-    values: IdMap<ValueId, (Name, Option<u32>)>,
-    /// op 的结果组：按第一个结果索引，每组的名字与个数（多数只有一组，不另外分配）
-    groups: IdMap<ValueId, SmallVec<[(Name, u32); 1]>>,
+    /// 每个值的名字（不含 `%`），以及它在结果组中的位置（`%x#1`，[`NO_INDEX`] 为没有）：按 id 稠密存放，
+    /// 百万级的值时比散列表省得多
+    values: Dense<ValueId, (Name, u32)>,
+    /// op 的结果组：按第一个结果索引，每组的名字与个数。只记多于一组的 op；一组的（绝大多数）由
+    /// 第一个结果的名字与结果个数得出
+    groups: IdMap<ValueId, SmallVec<[(Name, u32); 2]>>,
+    /// [`Name::Text`] 的文字
+    texts: Vec<String>,
     labels: IdMap<BlockId, String>,
     /// 块的前驱注释：`  // pred: ^bb0`
     preds: IdMap<BlockId, String>,
@@ -316,19 +320,65 @@ struct Names {
     deferred: IdMap<BlockId, Seed>,
 }
 
-/// 值的名字（不含 `%`）：多数是编号，不分配
-#[derive(Debug, Clone)]
+/// 值的名字（不含 `%`）：多数是编号；文字名存在所属 [`Names`] 的 `texts` 里，这里只记下标
+#[derive(Debug, Clone, Copy)]
 enum Name {
     Num(u32),
-    Text(String),
+    Text(u32),
 }
 
 impl Name {
-    fn push(&self, out: &mut String) {
+    /// `names`：这个名字所属的命名表
+    fn push(self, names: &Names, out: &mut String) {
         match self {
-            Name::Num(n) => push_u32(out, *n),
-            Name::Text(s) => out.push_str(s),
+            Name::Num(n) => push_u32(out, n),
+            Name::Text(i) => out.push_str(&names.texts[i as usize]),
         }
+    }
+}
+
+/// 值在结果组中没有位置（不写 `#k`）
+const NO_INDEX: u32 = u32::MAX;
+
+/// 以 id 为键的稠密表：每段一行，行内按 id 的下标从 `base` 起连续存放
+struct Dense<K, T> {
+    segs: Vec<(u32, Vec<Option<T>>)>,
+    _k: core::marker::PhantomData<K>,
+}
+
+impl<K, T> Default for Dense<K, T> {
+    fn default() -> Self {
+        Self { segs: Vec::new(), _k: core::marker::PhantomData }
+    }
+}
+
+impl<K: mlircontext::Id, T: Copy> Dense<K, T> {
+    fn get(&self, k: K) -> Option<T> {
+        let (base, row) = self.segs.get(k.seg() as usize)?;
+        let i = k.index().checked_sub(*base)?;
+        row.get(i as usize).copied().flatten()
+    }
+
+    fn insert(&mut self, k: K, v: T) {
+        let (seg, index) = (k.seg() as usize, k.index());
+        if self.segs.len() <= seg {
+            self.segs.resize_with(seg + 1, || (0, Vec::new()));
+        }
+        let (base, row) = &mut self.segs[seg];
+        if row.is_empty() {
+            *base = index;
+        } else if index < *base {
+            // 比已有的都靠前（region 按栈序命名，id 常常递减）：向前至少扩出一倍，摊还 O(1)
+            let to = index.min(base.saturating_sub(row.len() as u32));
+            let shift = (*base - to) as usize;
+            row.splice(0..0, core::iter::repeat_n(None, shift));
+            *base = to;
+        }
+        let i = (index - *base) as usize;
+        if row.len() <= i {
+            row.resize(i + 1, None);
+        }
+        row[i] = Some(v);
     }
 }
 
@@ -352,8 +402,9 @@ fn arg_names(dialects: &Dialects, ssa: &SsaCfg<'_>, generic: bool, op: OpId, i: 
 impl Names {
     fn empty() -> Self {
         Names {
-            values: IdMap::default(),
+            values: Dense::default(),
             groups: IdMap::default(),
+            texts: Vec::new(),
             labels: IdMap::default(),
             preds: IdMap::default(),
             next_value: 0,
@@ -445,15 +496,15 @@ impl Names {
             for (j, a) in ssa.args(*b).iter().enumerate() {
                 let own = if k == 0 { arg_names.get(j).cloned().flatten() } else { None };
                 let name = if let Some(own) = own {
-                    if own.is_empty() { self.number() } else { Name::Text(self.unique(sanitize(&own))) }
+                    if own.is_empty() { self.number() } else { self.text(sanitize(&own)) }
                 } else if k == 0 {
                     let name = format!("arg{}", self.next_arg);
                     self.next_arg += 1;
-                    Name::Text(self.unique(name))
+                    self.text(name)
                 } else {
                     self.number()
                 };
-                self.values.insert(*a, (name, None));
+                self.values.insert(*a, (name, NO_INDEX));
             }
             for op in ssa.block_ops(*b) {
                 self.op(dialects, ssa, op, generic);
@@ -487,18 +538,15 @@ impl Names {
         if own.iter().all(Option::is_none) {
             let head = self.number();
             for (k, v) in results.iter().enumerate() {
-                self.values.insert(*v, (head.clone(), (n > 1).then_some(k as u32)));
+                self.values.insert(*v, (head, if n > 1 { k as u32 } else { NO_INDEX }));
             }
-            let mut g = SmallVec::new();
-            g.push((head, n as u32));
-            self.groups.insert(results[0], g);
             return;
         }
         let mut starts = vec![0usize];
         let mut heads: Vec<Option<Name>> = vec![None; n];
         for (k, name) in own.into_iter().enumerate().take(n) {
             let Some(name) = name else { continue };
-            heads[k] = Some(if name.is_empty() { self.number() } else { Name::Text(self.unique(sanitize(&name))) });
+            heads[k] = Some(if name.is_empty() { self.number() } else { self.text(sanitize(&name)) });
             if k > 0 {
                 starts.push(k);
             }
@@ -509,14 +557,23 @@ impl Names {
         let mut groups = SmallVec::new();
         for (g, s) in starts.iter().enumerate() {
             let end = starts.get(g + 1).copied().unwrap_or(n);
-            let head = heads[*s].clone().unwrap_or(Name::Num(0));
+            let head = heads[*s].unwrap_or(Name::Num(0));
             for (k, v) in results.iter().enumerate().take(end).skip(*s) {
-                let index = (n > 1 && end - s != 1).then(|| (k - s) as u32);
-                self.values.insert(*v, (head.clone(), index));
+                let index = if n > 1 && end - s != 1 { (k - s) as u32 } else { NO_INDEX };
+                self.values.insert(*v, (head, index));
             }
             groups.push((head, (end - s) as u32));
         }
-        self.groups.insert(results[0], groups);
+        if groups.len() > 1 {
+            self.groups.insert(results[0], groups);
+        }
+    }
+
+    /// 取一个不重名的文字名
+    fn text(&mut self, name: String) -> Name {
+        let name = self.unique(name);
+        self.texts.push(name);
+        Name::Text((self.texts.len() - 1) as u32)
     }
 
     fn number(&mut self) -> Name {
@@ -591,17 +648,27 @@ impl<'p> Printer<'p> {
 
     /// 把值的名字写进 `out`（不另外分配）
     fn push_value(&self, out: &mut String, v: ValueId) {
-        match self.local.and_then(|l| l.values.get(&v)).or_else(|| self.names.values.get(&v)) {
-            Some((name, k)) => {
+        match self.name_of(v) {
+            Some((names, (name, k))) => {
                 out.push('%');
-                name.push(out);
-                if let Some(k) = k {
+                name.push(names, out);
+                if k != NO_INDEX {
                     out.push('#');
-                    push_u32(out, *k);
+                    push_u32(out, k);
                 }
             }
             None => out.push_str("%<<UNKNOWN SSA VALUE>>"),
         }
+    }
+
+    /// 值的名字与它所属的命名表：先查这一段自己的，再查全局的
+    fn name_of(&self, v: ValueId) -> Option<(&'p Names, (Name, u32))> {
+        if let Some(l) = self.local {
+            if let Some(e) = l.values.get(v) {
+                return Some((l, e));
+            }
+        }
+        self.names.values.get(v).map(|e| (self.names, e))
     }
 
     /// 以 `, ` 分隔的值
@@ -764,18 +831,32 @@ impl<'p> Printer<'p> {
     fn op_into(&self, ctx: &Context, ssa: &SsaCfg<'_>, op: OpId, out: &mut String) {
         self.pad(out, self.indent);
         let o = ssa.op(op);
-        if let Some(groups) = o.results().first().and_then(|v| self.local.and_then(|l| l.groups.get(v)).or_else(|| self.names.groups.get(v))) {
-            for (i, (name, count)) in groups.iter().enumerate() {
-                if i > 0 {
-                    out.push_str(", ");
+        if let Some(&first) = o.results().first() {
+            let many = self.local.and_then(|l| l.groups.get(&first).map(|g| (l, g))).or_else(|| self.names.groups.get(&first).map(|g| (self.names, g)));
+            let one;
+            let (names, groups): (&Names, &[(Name, u32)]) = match many {
+                Some((names, g)) => (names, g),
+                None => match self.name_of(first) {
+                    Some((names, (head, _))) => {
+                        one = [(head, o.results().len() as u32)];
+                        (names, &one)
+                    }
+                    None => (self.names, &[]),
+                },
+            };
+            if !groups.is_empty() {
+                for (i, (name, count)) in groups.iter().enumerate() {
+                    if i > 0 {
+                        out.push_str(", ");
+                    }
+                    out.push('%');
+                    name.push(names, out);
+                    if *count > 1 {
+                        let _ = write!(out, ":{count}");
+                    }
                 }
-                out.push('%');
-                name.push(out);
-                if *count > 1 {
-                    let _ = write!(out, ":{count}");
-                }
+                out.push_str(" = ");
             }
-            out.push_str(" = ");
         }
         self.op_inline_into(ctx, ssa, op, out);
         out.push('\n');
