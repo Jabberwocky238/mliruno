@@ -8,28 +8,38 @@
 //! [`unlend`](SsaCfg::unlend)）id 不变：这是并行的基础。
 
 mod at;
+mod block_ref;
 mod block_data;
 mod block_ops;
 mod def;
 mod links;
 mod mapping;
 mod op_node;
+mod op_ref;
 mod preorder;
 mod region_data;
+mod region_ref;
 mod resource;
 mod row;
 mod slab;
 mod ssa_error;
+mod symbol_table;
 mod value_data;
+mod value_ref;
 mod value_use;
 
 pub use at::At;
+pub use block_ref::BlockRef;
 pub use block_ops::BlockOps;
 pub use def::Def;
 pub use mapping::Mapping;
+pub use op_ref::OpRef;
 pub use preorder::Preorder;
+pub use region_ref::RegionRef;
 pub use resource::Resource;
 pub use ssa_error::SsaError;
+pub use symbol_table::SymbolTable;
+pub use value_ref::ValueRef;
 pub use value_use::Use;
 
 use alloc::collections::BTreeMap;
@@ -109,6 +119,56 @@ impl<'a> SsaCfg<'a> {
         Self::in_segment(self.segs.clone())
     }
 
+    // ---- handles ----
+
+    /// op 的只读句柄
+    #[inline]
+    pub fn op_ref(&self, op: OpId) -> OpRef<&Self> {
+        OpRef::new(self, op)
+    }
+
+    /// op 的可变句柄
+    #[inline]
+    pub fn op_mut(&mut self, op: OpId) -> OpRef<&mut Self> {
+        OpRef::new(self, op)
+    }
+
+    /// 值的只读句柄
+    #[inline]
+    pub fn value(&self, v: ValueId) -> ValueRef<&Self> {
+        ValueRef::new(self, v)
+    }
+
+    /// 值的可变句柄
+    #[inline]
+    pub fn value_mut(&mut self, v: ValueId) -> ValueRef<&mut Self> {
+        ValueRef::new(self, v)
+    }
+
+    /// 块的只读句柄
+    #[inline]
+    pub fn block(&self, b: BlockId) -> BlockRef<&Self> {
+        BlockRef::new(self, b)
+    }
+
+    /// 块的可变句柄
+    #[inline]
+    pub fn block_mut(&mut self, b: BlockId) -> BlockRef<&mut Self> {
+        BlockRef::new(self, b)
+    }
+
+    /// region 的只读句柄
+    #[inline]
+    pub fn region_ref(&self, r: RegionId) -> RegionRef<&Self> {
+        RegionRef::new(self, r)
+    }
+
+    /// region 的可变句柄
+    #[inline]
+    pub fn region_mut(&mut self, r: RegionId) -> RegionRef<&mut Self> {
+        RegionRef::new(self, r)
+    }
+
     // ---- ops: making, placing, erasing ----
 
     /// 用 `new` 的各分组建一个名为 `name` 的 op（不在任何 block 中），其 region 均为空
@@ -124,11 +184,11 @@ impl<'a> SsaCfg<'a> {
         *op.result_types_mut() = types;
         let operands = new.operands;
         for (i, v) in operands.iter().enumerate() {
-            self.value_mut(*v).uses.push(Use { op: id, index: i as u32 });
+            self.value_data_mut(*v).uses.push(Use { op: id, index: i as u32 });
         }
         let successors = new.successors;
         for (i, b) in successors.iter().enumerate() {
-            self.block_mut(*b).preds.push(Use { op: id, index: i as u32 });
+            self.block_data_mut(*b).preds.push(Use { op: id, index: i as u32 });
         }
         let regions: Ids<RegionId> = (0..new.regions.iter().sum::<u32>())
             .map(|_| {
@@ -175,71 +235,28 @@ impl<'a> SsaCfg<'a> {
         b
     }
 
-    /// Puts `op`, in no block, at `at`
-    ///
-    /// # Panics
-    ///
-    /// If `op` is in a block
+    /// 迁移中：同 [`OpRef::insert`]
+    #[inline]
     pub fn insert(&mut self, op: OpId, at: At) {
-        assert!(self.node(op).links.parent.is_none(), "the op is in a block already");
-        let (block, prev, next) = match at {
-            At::Start(b) => (b, None, self.block_data(b).first),
-            At::End(b) => (b, self.block_data(b).last, None),
-            At::Before(o) => {
-                let l = self.links(o);
-                (l.parent.expect("the op is in no block"), l.prev, Some(o))
-            }
-            At::After(o) => {
-                let l = self.links(o);
-                (l.parent.expect("the op is in no block"), Some(o), l.next)
-            }
-        };
-        self.node_mut(op).links = Links { parent: Some(block), prev, next };
-        match prev {
-            Some(p) => self.set_links(p, |l| l.next = Some(op)),
-            None => self.block_mut(block).first = Some(op),
-        }
-        match next {
-            Some(n) => self.set_links(n, |l| l.prev = Some(op)),
-            None => self.block_mut(block).last = Some(op),
-        }
-        self.block_mut(block).len += 1;
+        self.op_mut(op).insert(at)
     }
 
-    /// Takes `op` out of its block; it stays, to be put elsewhere or erased
+    /// 迁移中：同 [`OpRef::detach`]
+    #[inline]
     pub fn detach(&mut self, op: OpId) {
-        let l = self.links(op);
-        let Some(block) = l.parent else { return };
-        match l.prev {
-            Some(p) => self.set_links(p, |x| x.next = l.next),
-            None => self.block_mut(block).first = l.next,
-        }
-        match l.next {
-            Some(n) => self.set_links(n, |x| x.prev = l.prev),
-            None => self.block_mut(block).last = l.prev,
-        }
-        self.block_mut(block).len -= 1;
-        self.set_links(op, |x| *x = Links::default());
+        self.op_mut(op).detach()
     }
 
-    /// Moves `op` to `at`
+    /// 迁移中：同 [`OpRef::move_to`]
     #[inline]
     pub fn move_op(&mut self, op: OpId, at: At) {
-        self.detach(op);
-        self.insert(op, at);
+        self.op_mut(op).move_to(at)
     }
 
-    /// Erases `op` and everything in its regions
-    ///
-    /// # Panics
-    ///
-    /// If a value it defines (its results, its blocks' arguments, those of the ops inside) is
-    /// still used outside it, or a block of it is still a successor of an op outside it
+    /// 迁移中：同 [`OpRef::erase`]
+    #[inline]
     pub fn erase(&mut self, op: OpId) {
-        self.detach(op);
-        let ops = self.preorder(op).collect::<Vec<_>>();
-        self.drop_uses(&ops);
-        self.take_ops(&ops);
+        self.op_mut(op).erase()
     }
 
     /// Takes away `ops` (an op and what is in its regions, detached, its uses dropped)
@@ -276,7 +293,7 @@ impl<'a> SsaCfg<'a> {
             }
             for (i, b) in successors.into_iter().enumerate() {
                 let u = Use { op: o, index: i as u32 };
-                let p = &mut self.block_mut(b).preds;
+                let p = &mut self.block_data_mut(b).preds;
                 if let Some(at) = p.iter().position(|x| *x == u) {
                     p.remove(at);
                 }
@@ -285,7 +302,7 @@ impl<'a> SsaCfg<'a> {
     }
 
     fn unuse(&mut self, v: ValueId, u: Use) {
-        let uses = &mut self.value_mut(v).uses;
+        let uses = &mut self.value_data_mut(v).uses;
         if let Some(at) = uses.iter().position(|x| *x == u) {
             uses.remove(at);
         }
@@ -329,177 +346,184 @@ impl<'a> SsaCfg<'a> {
         self.ops.get(op).is_some()
     }
 
-    /// `op` 的原始状态
+    /// 迁移中：同 [`OpRef::data`]
     #[inline]
     pub fn op(&self, op: OpId) -> &Operation<'a> {
-        &self.node(op).op
+        self.op_ref(op).data()
     }
 
-    /// `op` 转成结构化 op `T`；不是 `T` 则为 `None`
+    /// 迁移中：同 [`OpRef::get`]
     #[inline]
     pub fn get<T: Op<'a>>(&self, op: OpId) -> Option<T> {
-        T::try_from(&self.node(op).op).ok()
+        self.op_ref(op).get::<T>()
     }
 
-    /// `op` 是否为 `T`（按完整 op 名 `T::DIALECT.T::NAME` 比对）
+    /// 迁移中：同 [`OpRef::is`]
     #[inline]
     pub fn is<T: Op<'a>>(&self, op: OpId) -> bool {
-        self.name(op).strip_prefix(T::DIALECT).and_then(|r| r.strip_prefix('.')) == Some(T::NAME)
+        self.op_ref(op).is::<T>()
     }
 
-    /// 完整 op 名
+    /// 迁移中：同 [`OpRef::name`]
     #[inline]
     pub fn name(&self, op: OpId) -> &str {
-        self.node(op).op.name()
+        self.op_ref(op).name()
     }
 
+    /// 迁移中：同 [`OpRef::operands`]
     #[inline]
     pub fn operands(&self, op: OpId) -> &[ValueId] {
-        self.node(op).op.operands()
+        self.op_ref(op).operands()
     }
 
+    /// 迁移中：同 [`OpRef::operand`]
     #[inline]
     pub fn operand(&self, op: OpId, i: usize) -> ValueId {
-        self.node(op).op.operands()[i]
+        self.op_ref(op).operand(i)
     }
 
+    /// 迁移中：同 [`OpRef::results`]
     #[inline]
     pub fn results(&self, op: OpId) -> &[ValueId] {
-        self.node(op).op.results()
+        self.op_ref(op).results()
     }
 
+    /// 迁移中：同 [`OpRef::result`]
     #[inline]
     pub fn result(&self, op: OpId, i: usize) -> ValueId {
-        self.node(op).op.results()[i]
+        self.op_ref(op).result(i)
     }
 
+    /// 迁移中：同 [`OpRef::successors`]
     #[inline]
     pub fn successors(&self, op: OpId) -> &[BlockId] {
-        self.node(op).op.successors()
+        self.op_ref(op).successors()
     }
 
+    /// 迁移中：同 [`OpRef::regions`]
     #[inline]
     pub fn regions(&self, op: OpId) -> &[RegionId] {
-        self.node(op).op.regions()
+        self.op_ref(op).regions()
     }
 
+    /// 迁移中：同 [`OpRef::region`]
     #[inline]
     pub fn region(&self, op: OpId, i: usize) -> RegionId {
-        self.node(op).op.regions()[i]
+        self.op_ref(op).region(i)
     }
 
-    /// `op` 的 `part` 第 `g` 组在该类平铺列表中的位置
+    /// 迁移中：同 [`OpRef::group_range`]
     #[inline]
     pub fn group_range(&self, op: OpId, part: Part, g: usize) -> Range<usize> {
-        self.node(op).op.group_range(part, g)
+        self.op_ref(op).group_range(part, g)
     }
 
-    /// `op` 的 `part` 各分组的大小
+    /// 迁移中：同 [`OpRef::group_sizes`]
     #[inline]
     pub fn group_sizes(&self, op: OpId, part: Part) -> &[u32] {
-        self.node(op).op.group_sizes(part)
+        self.op_ref(op).group_sizes(part)
     }
 
-    /// Operand group `g` of `op`
+    /// 迁移中：同 [`OpRef::operand_group`]
     #[inline]
     pub fn operand_group(&self, op: OpId, g: usize) -> &[ValueId] {
-        &self.node(op).op.operands()[self.group_range(op, Part::Operands, g)]
+        self.op_ref(op).operand_group(g)
     }
 
+    /// 迁移中：同 [`OpRef::result_group`]
     #[inline]
     pub fn result_group(&self, op: OpId, g: usize) -> &[ValueId] {
-        &self.node(op).op.results()[self.group_range(op, Part::Results, g)]
+        self.op_ref(op).result_group(g)
     }
 
+    /// 迁移中：同 [`OpRef::successor_group`]
     #[inline]
     pub fn successor_group(&self, op: OpId, g: usize) -> &[BlockId] {
-        &self.node(op).op.successors()[self.group_range(op, Part::Successors, g)]
+        self.op_ref(op).successor_group(g)
     }
 
+    /// 迁移中：同 [`OpRef::region_group`]
     #[inline]
     pub fn region_group(&self, op: OpId, g: usize) -> &[RegionId] {
-        &self.node(op).op.regions()[self.group_range(op, Part::Regions, g)]
+        self.op_ref(op).region_group(g)
     }
 
-    /// The discardable attributes of `op`
+    /// 迁移中：同 [`OpRef::attrs`]
     #[inline]
     pub fn attrs(&self, op: OpId) -> &[NamedAttr<'a>] {
-        self.node(op).op.attrs()
+        self.op_ref(op).attrs()
     }
 
+    /// 迁移中：同 [`OpRef::attrs_mut`]
     #[inline]
     pub fn attrs_mut(&mut self, op: OpId) -> &mut Vec<NamedAttr<'a>> {
-        self.node_mut(op).op.attrs_mut()
+        self.op_mut(op).attrs_mut()
     }
 
+    /// 迁移中：同 [`OpRef::loc`]
     #[inline]
     pub fn loc(&self, op: OpId) -> Option<&Str<'a>> {
-        self.node(op).op.loc()
+        self.op_ref(op).loc()
     }
 
+    /// 迁移中：同 [`OpRef::set_loc`]
     #[inline]
     pub fn set_loc(&mut self, op: OpId, loc: Option<Str<'a>>) {
-        self.node_mut(op).op.set_loc(loc);
+        self.op_mut(op).set_loc(loc)
     }
 
-    /// The block `op` is in
+    /// 迁移中：同 [`OpRef::parent_block`]
     #[inline]
     pub fn parent_block(&self, op: OpId) -> Option<BlockId> {
-        self.links(op).parent
+        self.op_ref(op).parent_block()
     }
 
-    /// The op whose region `op` is in
+    /// 迁移中：同 [`OpRef::parent_op`]
     #[inline]
     pub fn parent_op(&self, op: OpId) -> Option<OpId> {
-        self.block_parent_op(self.parent_block(op)?)
+        self.op_ref(op).parent_op()
     }
 
-    /// The op whose region block `b` is in
+    /// 迁移中：同 [`BlockRef::parent_op`]
     #[inline]
     pub fn block_parent_op(&self, b: BlockId) -> Option<OpId> {
-        self.region_parent(self.block_parent(b)?)
+        self.block(b).parent_op()
     }
 
+    /// 迁移中：同 [`OpRef::next`]
     #[inline]
     pub fn next_op(&self, op: OpId) -> Option<OpId> {
-        self.links(op).next
+        self.op_ref(op).next()
     }
 
+    /// 迁移中：同 [`OpRef::prev`]
     #[inline]
     pub fn prev_op(&self, op: OpId) -> Option<OpId> {
-        self.links(op).prev
+        self.op_ref(op).prev()
     }
 
-    /// The ops `op` is inside, nearest first
+    /// 迁移中：同 [`OpRef::ancestors`]
     #[inline]
     pub fn ancestors(&self, op: OpId) -> impl Iterator<Item = OpId> + '_ {
-        core::iter::successors(self.parent_op(op), move |o| self.parent_op(*o))
+        self.op_ref(op).ancestors()
     }
 
-    /// Whether `a` comes before `b`, both in the same block
+    /// 迁移中：同 [`OpRef::is_before`]
+    #[inline]
     pub fn is_before(&self, a: OpId, b: OpId) -> bool {
-        let mut at = self.next_op(a);
-        while let Some(o) = at {
-            if o == b {
-                return true;
-            }
-            at = self.next_op(o);
-        }
-        false
+        self.op_ref(a).is_before(b)
     }
 
-    /// `op` and every op in its regions, each before those inside it
+    /// 迁移中：同 [`OpRef::preorder`]
     #[inline]
     pub fn preorder(&self, op: OpId) -> Preorder<'_, 'a> {
-        Preorder { ssa: self, stack: alloc::vec![op] }
+        self.op_ref(op).preorder()
     }
 
-    /// `op` and every op in its regions, each after those inside it
+    /// 迁移中：同 [`OpRef::postorder`]
     #[inline]
     pub fn postorder(&self, op: OpId) -> Vec<OpId> {
-        let mut out = Vec::new();
-        self.post(op, &mut out);
-        out
+        self.op_ref(op).postorder()
     }
 
     fn post(&self, op: OpId, out: &mut Vec<OpId>) {
@@ -524,7 +548,7 @@ impl<'a> SsaCfg<'a> {
     }
 
     #[inline]
-    fn value_mut(&mut self, v: ValueId) -> &mut ValueData<'a> {
+    fn value_data_mut(&mut self, v: ValueId) -> &mut ValueData<'a> {
         match self.values.get_mut(v) {
             Some(d) => d,
             None => panic!("no value {v:?}"),
@@ -536,44 +560,40 @@ impl<'a> SsaCfg<'a> {
         self.values.get(v).is_some()
     }
 
+    /// 迁移中：同 [`ValueRef::ty`]
     #[inline]
     pub fn value_type(&self, v: ValueId) -> &Type<'a> {
-        &self.value_data(v).ty
+        self.value(v).ty()
     }
 
+    /// 迁移中：同 [`ValueRef::set_ty`]
     #[inline]
     pub fn set_value_type(&mut self, v: ValueId, ty: Type<'a>) {
-        if let Def::Result(op, i) = self.def(v)
-            && let Some(n) = self.ops.get_mut(op)
-            && let Some(t) = n.op.result_types_mut().get_mut(i as usize)
-        {
-            *t = ty.clone();
-        }
-        self.value_mut(v).ty = ty;
+        self.value_mut(v).set_ty(ty)
     }
 
+    /// 迁移中：同 [`ValueRef::loc`]
     #[inline]
     pub fn value_loc(&self, v: ValueId) -> Option<&Str<'a>> {
-        self.value_data(v).loc.as_ref()
+        self.value(v).loc()
     }
 
+    /// 迁移中：同 [`ValueRef::set_loc`]
     #[inline]
     pub fn set_value_loc(&mut self, v: ValueId, loc: Option<Str<'a>>) {
-        self.value_mut(v).loc = loc;
+        self.value_mut(v).set_loc(loc)
     }
 
+    /// 迁移中：同 [`ValueRef::def`]
     #[inline]
     pub fn def(&self, v: ValueId) -> Def {
-        self.value_data(v).def
+        self.value(v).def()
     }
 
-    /// The op whose result `v` is
+    /// 迁移中：同 [`ValueRef::defining_op`]
     #[inline]
     pub fn defining_op(&self, v: ValueId) -> Option<OpId> {
-        match self.def(v) {
-            Def::Result(o, _) => Some(o),
-            Def::Arg(..) | Def::Forward => None,
-        }
+        self.value(v).defining_op()
     }
 
     /// A placeholder value of type `ty`, to use before its definition is read
@@ -582,17 +602,10 @@ impl<'a> SsaCfg<'a> {
         self.new_value(ty, Def::Forward, None)
     }
 
-    /// Puts `value` in the place of placeholder `forward` ([`forward`](Self::forward)): each of its
-    /// uses becomes a use of `value`, and the placeholder goes
-    ///
-    /// # Panics
-    ///
-    /// If `forward` is not a placeholder
+    /// 迁移中：同 [`ValueRef::define`]
     #[inline]
     pub fn define(&mut self, forward: ValueId, value: ValueId) {
-        assert_eq!(self.def(forward), Def::Forward, "defining a value that is not a placeholder");
-        self.replace_all_uses(forward, value);
-        self.values.take(forward);
+        self.value_mut(forward).define(value)
     }
 
     /// The placeholders not yet defined
@@ -601,45 +614,28 @@ impl<'a> SsaCfg<'a> {
         self.values.entries().filter(|(_, d)| d.def == Def::Forward).map(|((s, i), _)| ValueId::at(s, i))
     }
 
-    /// The uses of `v`, in the order they were made
+    /// 迁移中：同 [`ValueRef::uses`]
     #[inline]
     pub fn uses(&self, v: ValueId) -> &[Use] {
-        &self.value_data(v).uses
+        self.value(v).uses()
     }
 
+    /// 迁移中：同 [`ValueRef::has_uses`]
     #[inline]
     pub fn has_uses(&self, v: ValueId) -> bool {
-        !self.uses(v).is_empty()
+        self.value(v).has_uses()
     }
 
-    /// Sets operand `i` of `op` to `v`
+    /// 迁移中：同 [`OpRef::set_operand`]
+    #[inline]
     pub fn set_operand(&mut self, op: OpId, i: usize, v: ValueId) {
-        let old = self.node(op).op.operands()[i];
-        if old == v {
-            return;
-        }
-        let u = Use { op, index: i as u32 };
-        self.unuse(old, u);
-        self.value_mut(v).uses.push(u);
-        self.node_mut(op).op.operands_mut()[i] = v;
+        self.op_mut(op).set_operand(i, v)
     }
 
-    /// Sets operand group `g` of `op` to `vs` (the group may change size)
+    /// 迁移中：同 [`OpRef::set_operand_group`]
+    #[inline]
     pub fn set_operand_group(&mut self, op: OpId, g: usize, vs: &[ValueId]) {
-        let range = self.group_range(op, Part::Operands, g);
-        let all: Vec<ValueId> = self.node(op).op.operands().to_vec();
-        let mut next: Vec<ValueId> = Vec::with_capacity(all.len() - range.len() + vs.len());
-        next.extend_from_slice(&all[..range.start]);
-        next.extend_from_slice(vs);
-        next.extend_from_slice(&all[range.end..]);
-        self.drop_uses_of_operands(op);
-        for (i, v) in next.iter().enumerate() {
-            self.value_mut(*v).uses.push(Use { op, index: i as u32 });
-        }
-        let n = &mut self.node_mut(op).op;
-        *n.operands_mut() = next.into_iter().collect();
-        n.group_sizes_mut(Part::Operands)[g] = vs.len() as u32;
-        Self::sync_operand_segments(n);
+        self.op_mut(op).set_operand_group(g, vs)
     }
 
     /// 分组大小变了之后，同步 properties 里的 `operandSegmentSizes`（有且项数等于分组数时；
@@ -654,74 +650,16 @@ impl<'a> SsaCfg<'a> {
         }
     }
 
-    /// Erases the operands of `op` at positions `idxs` (each shrinks its group); the others keep
-    /// their order
+    /// 迁移中：同 [`OpRef::erase_operands`]
+    #[inline]
     pub fn erase_operands(&mut self, op: OpId, idxs: &[usize]) {
-        let all: Vec<ValueId> = self.node(op).op.operands().to_vec();
-        let sizes: Vec<u32> = self.node(op).op.group_sizes(Part::Operands).to_vec();
-        let mut shrink = alloc::vec![0u32; sizes.len()];
-        for &i in idxs {
-            let mut at = 0usize;
-            for (g, &n) in sizes.iter().enumerate() {
-                if i < at + n as usize {
-                    shrink[g] += 1;
-                    break;
-                }
-                at += n as usize;
-            }
-        }
-        let next: Vec<ValueId> = all.iter().enumerate().filter(|(i, _)| !idxs.contains(i)).map(|(_, &v)| v).collect();
-        self.drop_uses_of_operands(op);
-        for (i, v) in next.iter().enumerate() {
-            self.value_mut(*v).uses.push(Use { op, index: i as u32 });
-        }
-        let n = &mut self.node_mut(op).op;
-        *n.operands_mut() = next.into_iter().collect();
-        for (g, k) in n.group_sizes_mut(Part::Operands).iter_mut().zip(shrink) {
-            *g -= k;
-        }
-        Self::sync_operand_segments(n);
+        self.op_mut(op).erase_operands(idxs)
     }
 
-    /// Erases the results of `op` at positions `idxs` (each shrinks its group); the others keep
-    /// their ids and order
-    ///
-    /// # Panics
-    ///
-    /// If one of them is used
+    /// 迁移中：同 [`OpRef::erase_results`]
+    #[inline]
     pub fn erase_results(&mut self, op: OpId, idxs: &[usize]) {
-        let sizes: Vec<u32> = self.node(op).op.group_sizes(Part::Results).to_vec();
-        let mut shrink = alloc::vec![0u32; sizes.len()];
-        let mut sorted = idxs.to_vec();
-        sorted.sort_unstable();
-        sorted.dedup();
-        for &i in &sorted {
-            let mut at = 0usize;
-            for (g, &n) in sizes.iter().enumerate() {
-                if i < at + n as usize {
-                    shrink[g] += 1;
-                    break;
-                }
-                at += n as usize;
-            }
-        }
-        for &i in sorted.iter().rev() {
-            let n = &mut self.node_mut(op).op;
-            let v = n.results_mut().remove(i);
-            if i < n.result_types().len() {
-                n.result_types_mut().remove(i);
-            }
-            let d = self.values.take(v).expect("a result");
-            assert!(d.uses.is_empty(), "erasing a result still used");
-        }
-        let n = &mut self.node_mut(op).op;
-        for (g, k) in n.group_sizes_mut(Part::Results).iter_mut().zip(shrink) {
-            *g -= k;
-        }
-        let results: Vec<ValueId> = self.node(op).op.results().to_vec();
-        for (k, v) in results.into_iter().enumerate() {
-            self.value_mut(v).def = Def::Result(op, k as u32);
-        }
+        self.op_mut(op).erase_results(idxs)
     }
 
     fn drop_uses_of_operands(&mut self, op: OpId) {
@@ -731,146 +669,34 @@ impl<'a> SsaCfg<'a> {
         }
     }
 
-    /// Makes every use of `old` a use of `new`
+    /// 迁移中：同 [`ValueRef::replace_all_uses`]
     #[inline]
     pub fn replace_all_uses(&mut self, old: ValueId, new: ValueId) {
-        self.replace_uses_if(old, new, |_| true);
+        self.value_mut(old).replace_all_uses(new)
     }
 
-    /// Makes the uses of `old` that `keep` picks uses of `new`
-    pub fn replace_uses_if(&mut self, old: ValueId, new: ValueId, mut pick: impl FnMut(Use) -> bool) {
-        if old == new {
-            return;
-        }
-        let uses = core::mem::take(&mut self.value_mut(old).uses);
-        let mut stay = Ids::new();
-        for u in uses {
-            if pick(u) {
-                self.node_mut(u.op).op.operands_mut()[u.index as usize] = new;
-                self.value_mut(new).uses.push(u);
-            } else {
-                stay.push(u);
-            }
-        }
-        self.value_mut(old).uses = stay;
+    /// 迁移中：同 [`ValueRef::replace_uses_if`]
+    #[inline]
+    pub fn replace_uses_if(&mut self, old: ValueId, new: ValueId, pick: impl FnMut(Use) -> bool) {
+        self.value_mut(old).replace_uses_if(new, pick)
     }
 
-    /// Makes each result of `op` used where the matching value of `with` was, then erases `op`
+    /// 迁移中：同 [`OpRef::replace`]
+    #[inline]
     pub fn replace_op(&mut self, op: OpId, with: &[ValueId]) {
-        let results = self.node(op).op.results().to_vec();
-        assert_eq!(results.len(), with.len(), "replacing an op of {} results with {} values", results.len(), with.len());
-        for (r, w) in results.into_iter().zip(with) {
-            self.replace_all_uses(r, *w);
-        }
-        self.erase(op);
+        self.op_mut(op).replace(with)
     }
 
-    /// Writes op struct `new` back into `op` in place (SPEC 6.3): its operands (with their uses),
-    /// successors (with their predecessors), properties, attributes and result types (through
-    /// [`set_value_type`](Self::set_value_type)) become `new`'s; the location stays unless `new`
-    /// gives one. The op, its results and its regions keep their ids, and its kind stays.
-    ///
-    /// For an op of the same name only, with the same result groups and region groups; to turn
-    /// it into another op, [`rewrite`](Self::rewrite) it.
+    /// 迁移中：同 [`OpRef::update`]
+    #[inline]
     pub fn update<T: Op<'a>>(&mut self, op: OpId, new: &T) -> Result<(), SsaError> {
-        let mismatch = |why| Err(SsaError::Mismatch { op, why });
-        let st = new.state();
-        {
-            let o = &self.node(op).op;
-            if !is_named::<T>(o.name()) {
-                return mismatch("another op: rewrite it instead");
-            }
-            if o.group_sizes(Part::Results) != st.result_groups.as_slice() {
-                return mismatch("its results are grouped otherwise: rewrite it instead");
-            }
-            if o.group_sizes(Part::Regions) != st.regions.as_slice() {
-                return mismatch("its regions are grouped otherwise");
-            }
-        }
-        // operands and their uses
-        self.drop_uses_of_operands(op);
-        let operands: Ids<ValueId> = st.operands;
-        for (i, v) in operands.iter().enumerate() {
-            self.value_mut(*v).uses.push(Use { op, index: i as u32 });
-        }
-        // successors and their predecessors
-        let old: Vec<BlockId> = self.node(op).op.successors().to_vec();
-        for (i, b) in old.into_iter().enumerate() {
-            let u = Use { op, index: i as u32 };
-            let p = &mut self.block_mut(b).preds;
-            if let Some(at) = p.iter().position(|x| *x == u) {
-                p.remove(at);
-            }
-        }
-        let successors: Ids<BlockId> = st.successors;
-        for (i, b) in successors.iter().enumerate() {
-            self.block_mut(*b).preds.push(Use { op, index: i as u32 });
-        }
-        let n = &mut self.node_mut(op).op;
-        *n.operands_mut() = operands;
-        n.set_group_sizes(Part::Operands, st.operand_groups.iter().copied());
-        if !successors.is_empty() || !n.successors().is_empty() {
-            *n.successors_mut() = successors;
-        }
-        n.set_group_sizes(Part::Successors, st.successor_groups.iter().copied());
-        let mut props = st.props;
-        if let Some(Attribute::Dict(d)) = &mut props {
-            d.shrink_to_fit();
-        }
-        *n.props_mut() = props;
-        *n.attrs_mut() = st.attrs;
-        if st.loc.is_some() {
-            n.set_loc(st.loc);
-        }
-        // result types, in place
-        let results: Vec<ValueId> = self.node(op).op.results().to_vec();
-        for (v, ty) in results.into_iter().zip(st.results) {
-            self.set_value_type(v, ty);
-        }
-        Ok(())
+        self.op_mut(op).update::<T>(new)
     }
 
-    /// Turns `op` into the op struct `new` describes (SPEC 6.3): a new op takes its place, the
-    /// blocks of each of its regions move into the matching region of the new op, each use of its
-    /// results becomes a use of the new op's matching result, and `op` is erased. The location
-    /// stays unless `new` gives one. `kind` is the new op's registered number (`Dialects::kind_of`
-    /// of its name), which trait lookups need; without one, the kind stays if the name does.
-    /// Gives the new op.
-    ///
-    /// The region groups and the number of results must match; whether the result types fit is
-    /// the caller's to see to.
+    /// 迁移中：同 [`OpRef::rewrite`]
+    #[inline]
     pub fn rewrite<T: Op<'a>>(&mut self, op: OpId, new: &T, kind: Option<u32>) -> Result<OpId, SsaError> {
-        let mismatch = |why| Err(SsaError::Mismatch { op, why });
-        let mut st = new.state();
-        let (old_regions, old_results, kind, loc) = {
-            let o = &self.node(op).op;
-            if o.group_sizes(Part::Regions) != st.regions.as_slice() {
-                return mismatch("its regions are grouped otherwise");
-            }
-            if o.results().len() != st.results.len() {
-                return mismatch("it has another number of results");
-            }
-            let kind = kind.or_else(|| if is_named::<T>(o.name()) { o.kind() } else { None });
-            (o.regions().to_vec(), o.results().to_vec(), kind, o.loc().cloned())
-        };
-        if st.loc.is_none() {
-            st.loc = loc;
-        }
-        if st.kind.is_none() {
-            st.kind = kind;
-        }
-        let made = self.create(alloc::format!("{}.{}", T::DIALECT, T::NAME), st);
-        self.insert(made, At::Before(op));
-        let new_regions: Vec<RegionId> = self.node(made).op.regions().to_vec();
-        for (from, to) in old_regions.into_iter().zip(new_regions) {
-            self.splice_region(from, to, 0);
-        }
-        let new_results: Vec<ValueId> = self.node(made).op.results().to_vec();
-        for (r, w) in old_results.into_iter().zip(new_results) {
-            self.replace_all_uses(r, w);
-        }
-        self.erase(op);
-        Ok(made)
+        self.op_mut(op).rewrite::<T>(new, kind)
     }
 
     // ---- blocks and regions ----
@@ -884,7 +710,7 @@ impl<'a> SsaCfg<'a> {
     }
 
     #[inline]
-    fn block_mut(&mut self, b: BlockId) -> &mut BlockData<'a> {
+    fn block_data_mut(&mut self, b: BlockId) -> &mut BlockData<'a> {
         match self.blocks.get_mut(b) {
             Some(d) => d,
             None => panic!("no block {b:?}"),
@@ -896,15 +722,16 @@ impl<'a> SsaCfg<'a> {
         self.blocks.get(b).is_some()
     }
 
-    /// The region `b` is in (`None` for the top block)
+    /// 迁移中：同 [`BlockRef::parent`]
     #[inline]
     pub fn block_parent(&self, b: BlockId) -> Option<RegionId> {
-        self.block_data(b).parent
+        self.block(b).parent()
     }
 
+    /// 迁移中：同 [`RegionRef::parent`]
     #[inline]
     pub fn region_parent(&self, r: RegionId) -> Option<OpId> {
-        self.region_data(r).parent
+        self.region_ref(r).parent()
     }
 
     #[inline]
@@ -916,50 +743,53 @@ impl<'a> SsaCfg<'a> {
     }
 
     #[inline]
-    fn region_mut(&mut self, r: RegionId) -> &mut RegionData {
+    fn region_data_mut(&mut self, r: RegionId) -> &mut RegionData {
         match self.regions.get_mut(r) {
             Some(d) => d,
             None => panic!("no region {r:?}"),
         }
     }
 
-    /// The blocks of `r`, in order
+    /// 迁移中：同 [`RegionRef::blocks`]
     #[inline]
     pub fn blocks(&self, r: RegionId) -> &[BlockId] {
-        &self.region_data(r).blocks
+        self.region_ref(r).blocks()
     }
 
+    /// 迁移中：同 [`BlockRef::args`]
     #[inline]
     pub fn args(&self, b: BlockId) -> &[ValueId] {
-        &self.block_data(b).args
+        self.block(b).args()
     }
 
-    /// The uses of `b` as a successor
+    /// 迁移中：同 [`BlockRef::preds`]
     #[inline]
     pub fn preds(&self, b: BlockId) -> &[Use] {
-        &self.block_data(b).preds
+        self.block(b).preds()
     }
 
+    /// 迁移中：同 [`BlockRef::first_op`]
     #[inline]
     pub fn first_op(&self, b: BlockId) -> Option<OpId> {
-        self.block_data(b).first
+        self.block(b).first_op()
     }
 
+    /// 迁移中：同 [`BlockRef::last_op`]
     #[inline]
     pub fn last_op(&self, b: BlockId) -> Option<OpId> {
-        self.block_data(b).last
+        self.block(b).last_op()
     }
 
-    /// How many ops `b` has
+    /// 迁移中：同 [`BlockRef::len`]
     #[inline]
     pub fn block_len(&self, b: BlockId) -> usize {
-        self.block_data(b).len as usize
+        self.block(b).len()
     }
 
-    /// The ops of `b`, in order
+    /// 迁移中：同 [`BlockRef::ops`]
     #[inline]
     pub fn block_ops(&self, b: BlockId) -> BlockOps<'_, 'a> {
-        BlockOps { ssa: self, at: self.block_data(b).first }
+        self.block(b).ops()
     }
 
     /// A new block in no region: a successor met before its block is read; it goes into a region
@@ -979,160 +809,89 @@ impl<'a> SsaCfg<'a> {
         r
     }
 
-    /// Takes away region `r`, on no op and with no block
-    ///
-    /// # Panics
-    ///
-    /// If `r` is on an op or has blocks
+    /// 迁移中：同 [`RegionRef::erase`]
     #[inline]
     pub fn drop_region(&mut self, r: RegionId) {
-        let d = self.region_data(r);
-        assert!(d.parent.is_none() && d.blocks.is_empty(), "dropping a region on an op, or with blocks");
-        self.regions.take(r);
+        self.region_mut(r).erase()
     }
 
-    /// A new block at the end of `r`
+    /// 迁移中：同 [`RegionRef::add_block`]
     #[inline]
     pub fn add_block(&mut self, r: RegionId) -> BlockId {
-        let n = self.blocks(r).len();
-        self.insert_block(r, n)
+        self.region_mut(r).add_block()
     }
 
-    /// A new block, the `index`th of `r`
+    /// 迁移中：同 [`RegionRef::insert_block`]
     #[inline]
     pub fn insert_block(&mut self, r: RegionId, index: usize) -> BlockId {
-        let b = self.new_block(Some(r));
-        self.region_mut(r).blocks.insert(index, b);
-        b
+        self.region_mut(r).insert_block(index)
     }
 
-    /// A new argument of `b`, its last
+    /// 迁移中：同 [`BlockRef::add_arg`]
     #[inline]
     pub fn add_arg(&mut self, b: BlockId, ty: Type<'a>, loc: Option<Str<'a>>) -> ValueId {
-        let i = self.args(b).len();
-        self.insert_arg(b, i, ty, loc)
+        self.block_mut(b).add_arg(ty, loc)
     }
 
-    /// A new argument of `b`, its `i`th
+    /// 迁移中：同 [`BlockRef::insert_arg`]
+    #[inline]
     pub fn insert_arg(&mut self, b: BlockId, i: usize, ty: Type<'a>, loc: Option<Str<'a>>) -> ValueId {
-        let v = self.new_value(ty, Def::Arg(b, i as u32), loc);
-        self.block_mut(b).args.insert(i, v);
-        self.renumber_args(b, i + 1);
-        v
+        self.block_mut(b).insert_arg(i, ty, loc)
     }
 
-    /// Erases argument `i` of `b`
-    ///
-    /// # Panics
-    ///
-    /// If it is used
+    /// 迁移中：同 [`BlockRef::erase_arg`]
+    #[inline]
     pub fn erase_arg(&mut self, b: BlockId, i: usize) {
-        let v = self.block_mut(b).args.remove(i);
-        let d = self.values.take(v).expect("a block argument");
-        assert!(d.uses.is_empty(), "erasing a block argument still used");
-        self.renumber_args(b, i);
+        self.block_mut(b).erase_arg(i)
     }
 
     fn renumber_args(&mut self, b: BlockId, from: usize) {
         let args = self.block_data(b).args.clone();
         for (k, v) in args.into_iter().enumerate().skip(from) {
-            self.value_mut(v).def = Def::Arg(b, k as u32);
+            self.value_data_mut(v).def = Def::Arg(b, k as u32);
         }
     }
 
-    /// Sets successor `i` of `op` to `b`
+    /// 迁移中：同 [`OpRef::set_successor`]
+    #[inline]
     pub fn set_successor(&mut self, op: OpId, i: usize, b: BlockId) {
-        let old = self.node(op).op.successors()[i];
-        if old == b {
-            return;
-        }
-        let u = Use { op, index: i as u32 };
-        let p = &mut self.block_mut(old).preds;
-        if let Some(at) = p.iter().position(|x| *x == u) {
-            p.remove(at);
-        }
-        self.block_mut(b).preds.push(u);
-        self.node_mut(op).op.successors_mut()[i] = b;
+        self.op_mut(op).set_successor(i, b)
     }
 
-    /// Makes every use of `old` as a successor a use of `new`
+    /// 迁移中：同 [`BlockRef::replace_all_uses`]
+    #[inline]
     pub fn replace_all_block_uses(&mut self, old: BlockId, new: BlockId) {
-        let preds = self.block_data(old).preds.clone();
-        for u in preds {
-            self.set_successor(u.op, u.index as usize, new);
-        }
+        self.block_mut(old).replace_all_uses(new)
     }
 
-    /// Moves every op of `from` to `at`, in order
+    /// 迁移中：同 [`BlockRef::splice`]
+    #[inline]
     pub fn splice(&mut self, from: BlockId, at: At) {
-        let ops: Vec<OpId> = self.block_ops(from).collect();
-        let mut at = at;
-        for o in ops {
-            self.detach(o);
-            self.insert(o, at);
-            at = At::After(o);
-        }
+        self.block_mut(from).splice(at)
     }
 
-    /// Splits the block of `op` before it: `op` and the ops after it go to a new block, right
-    /// after it in its region
+    /// 迁移中：同 [`OpRef::split_block`]
+    #[inline]
     pub fn split_block(&mut self, op: OpId) -> BlockId {
-        let b = self.parent_block(op).expect("the op is in no block");
-        let r = self.block_parent(b).expect("the top block cannot be split");
-        let index = self.blocks(r).iter().position(|x| *x == b).expect("a block of its region");
-        let nb = self.insert_block(r, index + 1);
-        let mut at = Some(op);
-        while let Some(o) = at {
-            at = self.next_op(o);
-            self.detach(o);
-            self.insert(o, At::End(nb));
-        }
-        nb
+        self.op_mut(op).split_block()
     }
 
-    /// Moves block `b` (and its ops) to be the `index`th of region `r`
+    /// 迁移中：同 [`BlockRef::move_to`]
+    #[inline]
     pub fn move_block(&mut self, b: BlockId, r: RegionId, index: usize) {
-        if let Some(old) = self.block_parent(b) {
-            self.region_mut(old).blocks.retain(|x| *x != b);
-        }
-        let blocks = &mut self.region_mut(r).blocks;
-        let index = index.min(blocks.len());
-        blocks.insert(index, b);
-        self.block_mut(b).parent = Some(r);
+        self.block_mut(b).move_to(r, index)
     }
 
-    /// Moves every block of `from` into `to`, before its `index`th
+    /// 迁移中：同 [`RegionRef::splice`]
+    #[inline]
     pub fn splice_region(&mut self, from: RegionId, to: RegionId, index: usize) {
-        let blocks = core::mem::take(&mut self.region_mut(from).blocks);
-        for (k, b) in blocks.into_iter().enumerate() {
-            self.move_block(b, to, index + k);
-        }
+        self.region_mut(from).splice(to, index)
     }
 
-    /// Erases block `b` and its ops
-    ///
-    /// # Panics
-    ///
-    /// As [`erase`](Self::erase), and if `b` is still a successor
+    /// 迁移中：同 [`BlockRef::erase`]
+    #[inline]
     pub fn erase_block(&mut self, b: BlockId) {
-        let ops: Vec<OpId> = self.block_ops(b).collect();
-        let mut all = Vec::new();
-        for &o in &ops {
-            all.extend(self.preorder(o));
-        }
-        self.drop_uses(&all);
-        for o in ops.into_iter().rev() {
-            self.erase(o);
-        }
-        if let Some(r) = self.block_parent(b) {
-            self.region_mut(r).blocks.retain(|x| *x != b);
-        }
-        let bd = self.blocks.take(b).expect("a block");
-        assert!(bd.preds.is_empty(), "erasing a block still a successor");
-        for v in bd.args {
-            let d = self.values.take(v).expect("a block argument");
-            assert!(d.uses.is_empty(), "erasing a block argument still used");
-        }
+        self.block_mut(b).erase()
     }
 
     /// Erases the blocks `bs` and their ops together: they may use each other's values and be
@@ -1156,7 +915,7 @@ impl<'a> SsaCfg<'a> {
                 self.take_ops(&ops);
             }
             if let Some(r) = self.block_parent(b) {
-                self.region_mut(r).blocks.retain(|x| *x != b);
+                self.region_data_mut(r).blocks.retain(|x| *x != b);
             }
             let bd = self.blocks.take(b).expect("a block");
             assert!(bd.preds.is_empty(), "erasing a block still a successor");
@@ -1188,23 +947,10 @@ impl<'a> SsaCfg<'a> {
 
     // ---- cloning ----
 
-    /// A copy of `op` and everything in its regions, in no block. Operands are mapped by `map`
-    /// (those it does not map stay); what the copy makes is added to it.
+    /// 迁移中：同 [`OpRef::clone_op`]
+    #[inline]
     pub fn clone_op(&mut self, op: OpId, map: &mut Mapping) -> OpId {
-        let made = self.clone_tree(op, map);
-        // a value defined after its use in the region's block order (a block that dominates
-        // another comes later in the list): map it now that it is made
-        let ops: Vec<OpId> = self.preorder(made).collect();
-        for o in ops {
-            let operands = self.operands(o).to_vec();
-            for (i, v) in operands.into_iter().enumerate() {
-                let m = map.value(v);
-                if m != v {
-                    self.set_operand(o, i, m);
-                }
-            }
-        }
-        made
+        self.op_mut(op).clone_op(map)
     }
 
     fn clone_tree(&mut self, op: OpId, map: &mut Mapping) -> OpId {
@@ -1460,10 +1206,6 @@ impl<'a> SsaCfg<'a> {
     }
 }
 
-/// `name` is `T`'s full name, `dialect.name`
-fn is_named<'a, T: Op<'a>>(name: &str) -> bool {
-    name.len() == T::DIALECT.len() + 1 + T::NAME.len() && name.starts_with(T::DIALECT) && name.ends_with(T::NAME) && name.as_bytes()[T::DIALECT.len()] == b'.'
-}
 
 #[cfg(test)]
 mod tests {

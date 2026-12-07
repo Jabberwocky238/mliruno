@@ -41,5 +41,5 @@ pub use prop::{Cases, PropSpec, PropValue};
 pub use machine::{AsmValue, ImpliesReg, McBits, Reg, UImm};
 pub use mc::{McCursor, MC, MCParse, MCPrint};
 pub use registry::{AsmUNO, Dialect, Dialects, McPrefixes, McUNO, OpTable, OpUNO};
-pub use ssacfg::{At, BlockOps, Def, Mapping, Preorder, Resource, SsaError, Use, SsaCfg};
+pub use ssacfg::{At, BlockOps, BlockRef, Def, Mapping, OpRef, Preorder, RegionRef, Resource, SsaCfg, SsaError, SymbolTable, Use, ValueRef};
 pub use text::{Cursor, Printer};
