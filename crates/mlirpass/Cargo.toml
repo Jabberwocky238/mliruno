@@ -9,6 +9,7 @@ license = "MIT"
 mlirformat = "=0.16.1"
 mlircontext = "=0.4.1"
 moremath = { version = "=0.2.4", features = ["alloc"] }
+regalloc2 = { version = "=0.15.2", default-features = false }
 
 [dev-dependencies]
 # 测试里用线程池 ThreadMulti

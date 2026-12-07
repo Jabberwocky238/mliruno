@@ -2,8 +2,10 @@
 //!
 //! 查询不到实现的终结符按最坏情况处理：传给后继的是什么不知道，也改不了。
 
+mod aarch64;
 mod cf;
 mod llvm;
+mod riscv;
 
 use alloc::boxed::Box;
 use alloc::vec::Vec;
@@ -83,6 +85,15 @@ impl BranchTable {
         let mut t = Self::default();
         t.add::<dialects::cf::Br>().add::<dialects::cf::CondBr>().add::<dialects::cf::Switch>();
         t.add::<dialects::llvm::BrOp>().add::<dialects::llvm::CondBrOp>().add::<dialects::llvm::SwitchOp>();
+        t
+    }
+
+    /// 机器方言（riscv、aarch64）的跳转：寄存器分配用
+    pub(crate) fn machine() -> Self {
+        let mut t = Self::default();
+        t.add::<dialects::riscv::J>().add::<dialects::riscv::Fallthrough>().add::<dialects::riscv::Bcond>();
+        t.add::<dialects::aarch64::B>().add::<dialects::aarch64::Fallthrough>().add::<dialects::aarch64::BCond>();
+        t.add::<dialects::aarch64::Cbz>().add::<dialects::aarch64::Cbnz>();
         t
     }
 

@@ -1,0 +1,317 @@
+//! 一个函数在 regalloc2 眼里的样子（[`Prog`] 实现 [`Function`]）：按块的次序给 op 编号，再加两种伪指令——
+//! 入口块最前面一条定义入口参数（固定在各自的寄存器上），带参数的块最前面一条"用"一下各参数（约束任意），
+//! 从它分到的位置得知参数落在哪。
+//!
+//! 寄存器类型的值是 vreg（不可分配的寄存器的值除外）：物理寄存器的值在定义与每次使用处都固定在那个寄存器，
+//! 虚拟的由分配器挑；读改写 op 的结果复用绑定的 operand；调用破坏可分配的调用者保存寄存器（它自己固定定义的除外）。
+//! 跳转传给后继的实参（行为"分支"）不当 operand，走 regalloc2 的块参数。
+
+use alloc::collections::BTreeMap;
+use alloc::format;
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
+
+use mlircontext::{BlockId, OpId, RegionId, ValueId};
+use mlirformat::SsaCfg;
+use regalloc2::{Block, Function, Inst, InstRange, Operand, PReg, PRegSet, RegClass, VReg};
+
+use super::regalloc::{Isa, RegFile};
+use crate::BranchTable;
+
+/// 指令的一个 operand 对应 IR 里的什么
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Slot {
+    /// 入口伪指令定义的入口参数
+    Arg(ValueId, VReg),
+    /// 块头伪指令"用"的块参数
+    Param(VReg),
+    /// 真指令的第几个 operand
+    Use(usize, VReg),
+    /// 真指令的第几个结果
+    Def(usize, VReg),
+}
+
+/// 一条指令
+struct InstInfo {
+    /// `None` 为伪指令
+    op: Option<OpId>,
+    operands: Vec<Operand>,
+    slots: Vec<Slot>,
+    ret: bool,
+    branch: bool,
+    clobbers: PRegSet,
+}
+
+/// 一个块
+struct BlockInfo {
+    id: BlockId,
+    range: InstRange,
+    succs: Vec<Block>,
+    preds: Vec<Block>,
+    params: Vec<VReg>,
+    /// 传给各后继的实参
+    args: Vec<Vec<VReg>>,
+}
+
+/// 交给 regalloc2 的函数
+pub(super) struct Prog {
+    insts: Vec<InstInfo>,
+    blocks: Vec<BlockInfo>,
+    /// vreg 编号 → 值
+    values: Vec<ValueId>,
+    vregs: BTreeMap<ValueId, VReg>,
+    /// 原来是虚拟寄存器的结果
+    virtual_defs: Vec<ValueId>,
+}
+
+impl Prog {
+    pub(super) fn new<I: Isa>(ssa: &SsaCfg<'_>, region: RegionId, isa: &I, regs: &RegFile, branches: &BranchTable) -> Result<Self, String> {
+        let roles = isa.roles();
+        let ids: Vec<BlockId> = ssa.region(region).blocks().to_vec();
+        let index: BTreeMap<BlockId, usize> = ids.iter().enumerate().map(|(k, &b)| (b, k)).collect();
+        let mut p = Prog { insts: Vec::new(), blocks: Vec::new(), values: Vec::new(), vregs: BTreeMap::new(), virtual_defs: Vec::new() };
+        for (bi, &b) in ids.iter().enumerate() {
+            let start = p.insts.len();
+            let mut params = Vec::new();
+            if bi == 0 {
+                let mut ins = InstInfo { op: None, operands: Vec::new(), slots: Vec::new(), ret: false, branch: false, clobbers: PRegSet::empty() };
+                for &a in ssa.block(b).args() {
+                    match p.track(ssa, isa, regs, a) {
+                        Some((vr, Some(pr))) => {
+                            ins.operands.push(Operand::reg_fixed_def(vr, pr));
+                            ins.slots.push(Slot::Arg(a, vr));
+                        }
+                        Some((_, None)) => return Err(String::from("入口块参数不在物理寄存器里")),
+                        None => {}
+                    }
+                }
+                p.insts.push(ins);
+            } else if !ssa.block(b).args().is_empty() {
+                let mut ins = InstInfo { op: None, operands: Vec::new(), slots: Vec::new(), ret: false, branch: false, clobbers: PRegSet::empty() };
+                for &a in ssa.block(b).args() {
+                    let Some((vr, None)) = p.track(ssa, isa, regs, a) else {
+                        return Err(format!("块参数 {a:?} 不是虚拟寄存器值"));
+                    };
+                    params.push(vr);
+                    ins.operands.push(Operand::any_use(vr));
+                    ins.slots.push(Slot::Param(vr));
+                }
+                p.insts.push(ins);
+            }
+            let ops: Vec<OpId> = ssa.block(b).ops().collect();
+            let Some(&last) = ops.last() else { return Err(format!("块 {bi} 是空的")) };
+            let mut succs = Vec::new();
+            let mut args = Vec::new();
+            for o in ops {
+                let r = ssa.op(o);
+                // 传给后继的实参走块参数，不当 operand
+                let mut passed: Vec<ValueId> = Vec::new();
+                if o == last {
+                    for (i, &s) in r.successors().iter().enumerate() {
+                        succs.push(Block::new(index[&s]));
+                        let a = match branches.operands(ssa, o, i) {
+                            Some(a) => a,
+                            None if ssa.block(s).args().is_empty() => Vec::new(),
+                            None => return Err(format!("`{}` 给后继传参的方式不认识", r.name())),
+                        };
+                        let mut vs = Vec::with_capacity(a.len());
+                        for &v in &a {
+                            vs.push(p.track(ssa, isa, regs, v).ok_or_else(|| format!("传给后继的 {v:?} 不是可分配的寄存器值"))?.0);
+                        }
+                        passed.extend(a);
+                        args.push(vs);
+                    }
+                }
+                let mut ins = InstInfo { op: Some(o), operands: Vec::new(), slots: Vec::new(), ret: false, branch: false, clobbers: PRegSet::empty() };
+                let mut at_operand: BTreeMap<usize, usize> = BTreeMap::new();
+                for (i, &v) in r.operands().iter().enumerate() {
+                    if let Some(k) = passed.iter().position(|&x| x == v) {
+                        passed.swap_remove(k);
+                        continue;
+                    }
+                    let Some((vr, fixed)) = p.track(ssa, isa, regs, v) else { continue };
+                    at_operand.insert(i, ins.operands.len());
+                    ins.operands.push(match fixed {
+                        Some(pr) => Operand::reg_fixed_use(vr, pr),
+                        None => Operand::reg_use(vr),
+                    });
+                    ins.slots.push(Slot::Use(i, vr));
+                }
+                let tied = roles.tied(ssa, o).and_then(|t| at_operand.get(&t).copied());
+                let mut fixed_defs = PRegSet::empty();
+                for (i, &v) in r.results().iter().enumerate() {
+                    let Some((vr, fixed)) = p.track(ssa, isa, regs, v) else { continue };
+                    ins.operands.push(match (fixed, tied) {
+                        (Some(pr), _) => {
+                            fixed_defs.add(pr);
+                            Operand::reg_fixed_def(vr, pr)
+                        }
+                        (None, Some(t)) if i == 0 => Operand::reg_reuse_def(vr, t),
+                        (None, _) => Operand::reg_def(vr),
+                    });
+                    if fixed.is_none() {
+                        p.virtual_defs.push(v);
+                    }
+                    ins.slots.push(Slot::Def(i, vr));
+                }
+                if roles.is_call(ssa, o) {
+                    let mut c = regs.clobbered_by_call();
+                    for r in fixed_defs {
+                        c.remove(r);
+                    }
+                    ins.clobbers = c;
+                }
+                if o == last {
+                    ins.branch = !succs.is_empty();
+                    ins.ret = succs.is_empty();
+                }
+                p.insts.push(ins);
+            }
+            let range = InstRange::new(Inst::new(start), Inst::new(p.insts.len()));
+            p.blocks.push(BlockInfo { id: b, range, succs, preds: Vec::new(), params, args });
+        }
+        for bi in 0..p.blocks.len() {
+            for s in p.blocks[bi].succs.clone() {
+                p.blocks[s.index()].preds.push(Block::new(bi));
+            }
+        }
+        Ok(p)
+    }
+
+    /// 值 `v` 的 vreg 与固定的物理寄存器；不是寄存器、或在不可分配的寄存器里为 `None`
+    fn track<I: Isa>(&mut self, ssa: &SsaCfg<'_>, isa: &I, regs: &RegFile, v: ValueId) -> Option<(VReg, Option<PReg>)> {
+        let (class, num) = isa.reg_of(ssa.value(v).ty())?;
+        if let Some(n) = num
+            && !regs.allocatable(class, n)
+        {
+            return None;
+        }
+        let vr = *self.vregs.entry(v).or_insert_with(|| {
+            self.values.push(v);
+            VReg::new(self.values.len() - 1, class)
+        });
+        Some((vr, num.map(|n| PReg::new(usize::from(n), class))))
+    }
+
+    pub(super) fn num_blocks(&self) -> usize {
+        self.blocks.len()
+    }
+
+    /// 第 `bi` 块
+    pub(super) fn block(&self, bi: usize) -> BlockId {
+        self.blocks[bi].id
+    }
+
+    pub(super) fn preds(&self, bi: usize) -> &[Block] {
+        &self.blocks[bi].preds
+    }
+
+    /// 块的逆后序（从入口块走得到的）
+    pub(super) fn rpo(&self) -> Vec<usize> {
+        let mut seen = vec![false; self.blocks.len()];
+        let mut post = Vec::with_capacity(self.blocks.len());
+        // （块，下一个要看的后继）
+        let mut stack = vec![(0usize, 0usize)];
+        seen[0] = true;
+        while let Some(&mut (b, ref mut k)) = stack.last_mut() {
+            if let Some(&s) = self.blocks[b].succs.get(*k) {
+                *k += 1;
+                if !seen[s.index()] {
+                    seen[s.index()] = true;
+                    stack.push((s.index(), 0));
+                }
+            } else {
+                post.push(b);
+                stack.pop();
+            }
+        }
+        post.reverse();
+        post
+    }
+
+    /// 指令对应的 op（伪指令为 `None`）
+    pub(super) fn op_of(&self, i: Inst) -> Option<OpId> {
+        self.insts[i.index()].op
+    }
+
+    pub(super) fn slots(&self, i: Inst) -> &[Slot] {
+        &self.insts[i.index()].slots
+    }
+
+    pub(super) fn clobbers(&self, i: Inst) -> PRegSet {
+        self.insts[i.index()].clobbers
+    }
+
+    /// vreg 对应的值
+    pub(super) fn value(&self, v: VReg) -> ValueId {
+        self.values[v.vreg()]
+    }
+
+    /// 值对应的 vreg
+    pub(super) fn vreg(&self, v: ValueId) -> Option<VReg> {
+        self.vregs.get(&v).copied()
+    }
+
+    pub(super) fn virtual_defs(&self) -> &[ValueId] {
+        &self.virtual_defs
+    }
+}
+
+impl Function for Prog {
+    fn num_insts(&self) -> usize {
+        self.insts.len()
+    }
+
+    fn num_blocks(&self) -> usize {
+        self.blocks.len()
+    }
+
+    fn entry_block(&self) -> Block {
+        Block::new(0)
+    }
+
+    fn block_insns(&self, block: Block) -> InstRange {
+        self.blocks[block.index()].range
+    }
+
+    fn block_succs(&self, block: Block) -> &[Block] {
+        &self.blocks[block.index()].succs
+    }
+
+    fn block_preds(&self, block: Block) -> &[Block] {
+        &self.blocks[block.index()].preds
+    }
+
+    fn block_params(&self, block: Block) -> &[VReg] {
+        &self.blocks[block.index()].params
+    }
+
+    fn is_ret(&self, insn: Inst) -> bool {
+        self.insts[insn.index()].ret
+    }
+
+    fn is_branch(&self, insn: Inst) -> bool {
+        self.insts[insn.index()].branch
+    }
+
+    fn branch_blockparams(&self, block: Block, _insn: Inst, succ_idx: usize) -> &[VReg] {
+        &self.blocks[block.index()].args[succ_idx]
+    }
+
+    fn inst_operands(&self, insn: Inst) -> &[Operand] {
+        &self.insts[insn.index()].operands
+    }
+
+    fn inst_clobbers(&self, insn: Inst) -> PRegSet {
+        self.insts[insn.index()].clobbers
+    }
+
+    fn num_vregs(&self) -> usize {
+        self.values.len()
+    }
+
+    fn spillslot_size(&self, _regclass: RegClass) -> usize {
+        1
+    }
+}

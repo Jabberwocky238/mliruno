@@ -19,6 +19,7 @@ mod linalg_morph;
 mod sccp;
 mod mem2reg;
 mod regalloc;
+mod regalloc_prog;
 mod riscv_regalloc;
 mod simplify_regions;
 mod symbol_dce;

@@ -643,10 +643,14 @@ moremath（`crates/moremath`，0.2.4）：bf16 / f16 / tf32 / u1 / u4 / i4 等�
     否则接着 mem2reg → canonicalize → cse → 选指令（`convert-llvm-to-riscv` / `convert-llvm-to-aarch64`）→ 寄存器分配
     （`riscv-regalloc` / `aarch64-regalloc`），再按 `-S` / `-c` / 链接输出。riscv64、aarch64 有 llvm → 目标机的下降（x86 未做）。
   - 后端只翻译单态化后可达的基本块（同 rustc 的 `mono_reachable`），走不到的块只留 `llvm.unreachable`。
-  - 寄存器分配（mlirpass `transforms/regalloc.rs` 的通用核心 + 各目标的机器描述 `Machine`；`Machine` 待替换，见 11.5）是线性扫描：区间取活跃范围的外包；
-    跨调用的值只用被调用者保存的寄存器（序言 / 尾声里保存恢复）；拷贝两端优先同一寄存器；放不下的值溢出到栈槽（用前读进
-    临时寄存器，定义后存回）。块参数在无条件跳转 / 落空前做并行拷贝（带实参的条件跳转边先拆块）；帧对象经帧指针访问。
-    riscv：临时 t0–t2 / ft0–ft2，`auipc` 在每个使用者前重算，帧指针 s0。aarch64：临时 x15–x17 / v29–v31，x14 现算大偏移，
+  - 寄存器分配交给 regalloc2（`=0.15.2`，Ion；mlirpass `transforms/regalloc.rs` 是通用部分，`regalloc_prog.rs` 把函数交给
+    regalloc2 的 `Function`）。寄存器类型的值是 vreg；物理寄存器的值（实参、返回值、调用的隐式结果）是固定约束，不可分配的寄存器
+    （零寄存器、sp、帧指针等）的值不参与；读改写 op 的结果复用绑定的 operand；调用破坏可分配的调用者保存寄存器。
+    多后继跳转里带实参的边与关键边先拆块；分配后按 regalloc2 的搬运补拷贝 / 读写栈槽，删掉块参数与跳转实参；
+    用到的被调用者保存寄存器在序言 / 尾声里保存恢复，帧对象经帧指针访问。各目标只给：寄存器表 `RegFile`（数据）、
+    op 角色表 `Roles`（op 结构体实现 `MachineOp`：拷贝、绑定、调用、返回、落空、相对 sp 的偏移，登记即 `add`）、
+    跳转实参用行为"分支"（`BranchTable::machine`），以及发射 `Isa`（寄存器类型、拷贝、读写栈槽、调 sp、无条件跳转）。
+    riscv：`t3` 留给 `auipc` 重算、`t6` 现算大偏移，帧指针 s0，没人用的整数结果写 `x0`。aarch64：x14 现算大偏移，
     x18 保留，帧指针 x29；编号 31 的入口块参数里第一个是进入时的 sp、其余是零寄存器（选指令保证次序）。
   - 选指令的值约定（两个目标相同）：整数、指针都在 64 位寄存器里，`i8` / `i16` / `i32` 符号扩展，`i1` 为 0 / 1。
   - 调用约定（LP64D）：整数 a0–a7、浮点 fa0–fa7，浮点寄存器用完占剩下的整数寄存器（fmv），再用完按次序上栈（每个 8 字节）。
@@ -754,11 +758,13 @@ moremath（`crates/moremath`，0.2.4）：bf16 / f16 / tf32 / u1 / u4 / i4 等�
 
 ### 11.5 寄存器分配：替换 `Machine`
 
-- `transforms/regalloc.rs` 的 `Machine` trait（22 个方法；`Riscv`、`Aarch64` 各实现一遍，连同 `llvm_to_riscv` / `llvm_to_aarch64`
-  整套平行复制）是最该替换的。
-- 方向：评估改用 `regalloc2`（`exts/riscvc` 已用 `=0.15.2`）。寄存器描述归 `MachineEnv` 或从方言寄存器定义推出；
-  指令查询（move、tied、call、ret、跳转参数）从 op 的 traits / 隐式 operand / 分支行为取得；按目标分派的部分做成 table；
-  `Machine` 整个去掉或只剩发射 `mv` / `load` / `store`。方案待用户拍板。
+- 原来 `transforms/regalloc.rs` 的 `Machine` trait（22 个方法；`Riscv`、`Aarch64` 各实现一遍）已替换（用户拍板用 regalloc2）：
+  - 分配：regalloc2 `=0.15.2` 的 Ion（`exts/riscvc` 同版本）。
+  - 寄存器描述：数据 `RegFile`（每类：调用者保存 / 被调用者保存的可分配寄存器、丢弃寄存器、缺省类型；sp / fp / lr 编号）。
+  - 指令查询：op 角色表 `Roles`（`Table<dyn Role>`，op 结构体实现 `MachineOp`）；跳转实参用行为"分支"（`Branch`，riscv / aarch64 的跳转已实现）。
+  - 每个目标剩下的 trait `Isa`：`regs`、`roles` 两张表，`reg_of` / `assign` 两个寄存器类型方法，`prepare`（可选），
+    发射 `mv` / `load` / `store` / `add_const` / `jump`。
+  - 选指令（`llvm_to_riscv` / `llvm_to_aarch64`）的平行复制不在此列。
 
 ### 11.6 删除的东西
 
@@ -777,7 +783,7 @@ moremath（`crates/moremath`，0.2.4）：bf16 / f16 / tf32 / u1 / u4 / i4 等�
 | 11.3 passes/ 调用换成类型视图 | jw238-f2 | 完成（fd0615584）：`ShapedKind::` 判断与 is_memref / is_kind / shaped_kind / rank 自由函数已换成视图；构造 `Shaped` 处不动 |
 | 11.4 泛型 `Table<H>` | jw238-cf | 完成（2bf55c82f）：`Table<H>` / `Entry<T>` / `Typed<T>` 在 mlirformat（e5 的 Symbol 表也要用）；孤儿规则下 mlirpass 各表是包一层 `Table` 的新类型（Deref 到 `Table`，`add::<T>()` 共用）；行为 register 函数已内联进 `upstream()`；`RuleTable` 按值登记规则、保留自己的 `add`；`GeneralizeTable` 已换（e8058b66a）；cse 的 `Table` 是表达式哈希表、不是行为表，不改 |
 | 11.2 `Symbol` trait + 带缓存的 `SymbolTable` | jw238-e5 | `Symbol` / `Linkage`（4dd0995d6）、带缓存的 `SymbolTable` + `SymbolTables` + `Table<dyn SymbolOp>`（c356ca440）已提交；inline / sccp / symbol_dce 改用（d783bfd6a）；mlirtarget 按 `linkage()` 定 ELF 绑定（`Binding::of`：private / internal 局部，linkonce / weak / extern_weak / common 弱）已完成；可合并的（linkonce / weak）单独成节（`.text.<名>` / `.data.<名>` 等）并以符号名为签名写 COMDAT 节组（`SHT_GROUP`，成员带 `SHF_GROUP`），链接器同签名只留一份，完成 |
-| 11.5 regalloc2 方案 | jw238-e5 | 待用户拍板 |
+| 11.5 regalloc2 替换 `Machine` | jw238-e5 | 完成：riscv / aarch64 端到端各 10/10；O0 也用 Ion（Fastalloc 未接） |
 | 11.6 删除 `ext.rs` 与 `Rewriter` 代理 | jw238-cf | 完成（ext.rs 42479987a；const_* a489f9a70；def / constant / successor_operands e8058b66a） |
 
 ### 11.8 规矩
