@@ -1,0 +1,1150 @@
+//! 单个函数：MIR → llvm 方言文本。
+//!
+//! 做法尽量简单、先求对：
+//! - 每个非 ZST 的局部变量在入口块 alloca 一块字节内存（按布局的大小、对齐），读写都走 load/store；
+//!   块之间不传值，所以 MIR 的基本块直接对应 llvm 方言的块、没有块参数。
+//! - 投影按字节偏移 `getelementptr`；聚合值的拷贝用 `llvm.intr.memcpy`。
+//! - 调用约定（只在本后端内部自洽）：ZST 参数不传；标量传一个值；标量对传两个值；
+//!   其余按指针传。返回值：标量直接返回；标量对返回 `!llvm.struct<(a, b)>`；其余经首个指针参数（sret）返回。
+//! - `Assert` 失败直接 `llvm.intr.trap`（相当于 panic=abort 且不打印消息）。
+
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+
+use rustc_abi::{BackendRepr, FieldIdx, Primitive, Scalar, Size, TagEncoding, VariantIdx, Variants};
+use rustc_middle::mir::interpret::{AllocError, AllocId, Scalar as ConstScalar, alloc_range};
+use rustc_middle::mir::ConstValue;
+use rustc_middle::mir::{
+    self, AggregateKind, BasicBlock, BinOp, Body, CastKind, Local, Operand, Place, PlaceElem, ProjectionElem, Rvalue,
+    StatementKind, TerminatorKind, UnOp,
+};
+use rustc_middle::ty::layout::{HasTypingEnv, LayoutOf, TyAndLayout};
+use rustc_middle::ty::{self, Instance, InstanceKind, Ty, TypeFoldable};
+use rustc_span::Span;
+
+use crate::cx::Cx;
+
+/// 遇到还没支持的 MIR 构造：报错位置与说明
+pub(crate) struct Unsupported(pub(crate) Span, pub(crate) String);
+
+type R<T> = Result<T, Unsupported>;
+
+/// 一个值：按布局分成四种
+#[derive(Clone)]
+enum Val {
+    Zst,
+    Imm(String),
+    Pair(String, String),
+    /// 内存里的值（布局既非标量也非标量对），记它的地址
+    Mem(String),
+}
+
+/// 布局的表示方式
+#[derive(Clone, Copy)]
+enum Repr {
+    Zst,
+    Scalar(Scalar),
+    Pair(Scalar, Scalar, Size),
+    Mem,
+}
+
+/// 一个位置：地址（ZST 没有地址）与不定长类型的元数据（切片长度等）
+struct PlaceVal {
+    addr: Option<String>,
+    meta: Option<String>,
+}
+
+/// 外部函数的声明：符号 → 声明文本；同名只留一份，模块里已定义的在组装时剔除
+pub(crate) type Decls = BTreeMap<String, String>;
+
+pub(crate) struct FnCx<'a, 'tcx> {
+    cx: Cx<'tcx>,
+    instance: Instance<'tcx>,
+    mir: &'tcx Body<'tcx>,
+    decls: &'a mut Decls,
+    /// 入口块（alloca 与形参落地）
+    entry: String,
+    /// MIR 基本块
+    body: String,
+    next: usize,
+    locals: Vec<Option<String>>,
+    /// 是否已经要过 trap 块
+    trap: bool,
+    span: Span,
+}
+
+impl<'a, 'tcx> FnCx<'a, 'tcx> {
+    pub(crate) fn new(cx: Cx<'tcx>, instance: Instance<'tcx>, decls: &'a mut Decls) -> Self {
+        let mir = cx.tcx.instance_mir(instance.def);
+        FnCx {
+            cx,
+            instance,
+            mir,
+            decls,
+            entry: String::new(),
+            body: String::new(),
+            next: 0,
+            locals: vec![None; mir.local_decls.len()],
+            trap: false,
+            span: mir.span,
+        }
+    }
+
+    /// 翻译整个函数，返回 `llvm.func` 文本
+    pub(crate) fn translate(mut self, symbol: &str, internal: bool) -> R<String> {
+        if self.mir.spread_arg.is_some() {
+            return self.unsupported("rust-call 调用约定（spread_arg）");
+        }
+        let ret = self.layout(self.local_ty(mir::RETURN_PLACE));
+        let mut params: Vec<(String, String)> = Vec::new();
+        let ret_ty = match self.repr(ret) {
+            Repr::Zst => None,
+            Repr::Scalar(s) => Some(self.imm_ty(s)?),
+            Repr::Pair(a, b, _) => Some(format!("!llvm.struct<({}, {})>", self.imm_ty(a)?, self.imm_ty(b)?)),
+            Repr::Mem => {
+                params.push(("%sret".to_string(), "!llvm.ptr".to_string()));
+                self.locals[mir::RETURN_PLACE.as_usize()] = Some("%sret".into());
+                None
+            }
+        };
+        if ret_ty.is_some() {
+            self.alloca_local(mir::RETURN_PLACE, ret);
+        }
+        for (i, local) in self.mir.args_iter().enumerate() {
+            let l = self.layout(self.local_ty(local));
+            match self.repr(l) {
+                Repr::Zst => {}
+                Repr::Scalar(s) => {
+                    let p = format!("%arg{i}");
+                    params.push((p.clone(), self.imm_ty(s)?));
+                    let addr = self.alloca_local(local, l);
+                    let mut entry = std::mem::take(&mut self.entry);
+                    self.store_scalar_to(&mut entry, &p, &addr, s)?;
+                    self.entry = entry;
+                }
+                Repr::Pair(a, b, off) => {
+                    let (p0, p1) = (format!("%arg{i}a"), format!("%arg{i}b"));
+                    params.push((p0.clone(), self.imm_ty(a)?));
+                    params.push((p1.clone(), self.imm_ty(b)?));
+                    let addr = self.alloca_local(local, l);
+                    let mut entry = std::mem::take(&mut self.entry);
+                    self.store_scalar_to(&mut entry, &p0, &addr, a)?;
+                    let hi = self.gep_to(&mut entry, &addr, off.bytes());
+                    self.store_scalar_to(&mut entry, &p1, &hi, b)?;
+                    self.entry = entry;
+                }
+                Repr::Mem => {
+                    let p = format!("%arg{i}");
+                    params.push((p.clone(), "!llvm.ptr".to_string()));
+                    self.locals[local.as_usize()] = Some(p);
+                }
+            }
+        }
+        for local in self.mir.vars_and_temps_iter() {
+            let l = self.layout(self.local_ty(local));
+            if !l.is_zst() {
+                self.alloca_local(local, l);
+            }
+        }
+        for (bb, data) in self.mir.basic_blocks.iter_enumerated() {
+            let _ = writeln!(self.body, "^bb{}:", bb.as_usize());
+            for stmt in &data.statements {
+                self.span = stmt.source_info.span;
+                self.statement(&stmt.kind)?;
+            }
+            let term = &data.terminator;
+            self.span = term.source_info.span;
+            self.terminator(&term.kind)?;
+        }
+        if self.trap {
+            self.body.push_str("^trap:\n  \"llvm.intr.trap\"() : () -> ()\n  llvm.unreachable\n");
+        }
+
+        let args: Vec<String> = params.iter().map(|(n, t)| format!("{n}: {t}")).collect();
+        let tys: Vec<String> = params.into_iter().map(|(_, t)| t).collect();
+        Ok(format!(
+            "{} ({{\n^entry({}):\n{}  llvm.br ^bb0\n{}}}) : () -> ()\n",
+            func_head(symbol, &tys, ret_ty.as_deref(), internal),
+            args.join(", "),
+            self.entry,
+            self.body
+        ))
+    }
+
+    // ---------- 基础设施 ----------
+
+    fn unsupported<T>(&self, what: impl Into<String>) -> R<T> {
+        Err(Unsupported(self.span, what.into()))
+    }
+
+    fn mono<T: TypeFoldable<ty::TyCtxt<'tcx>> + Copy>(&self, v: T) -> T {
+        self.instance.instantiate_mir_and_normalize_erasing_regions(
+            self.cx.tcx,
+            self.cx.typing_env(),
+            ty::EarlyBinder::bind(self.cx.tcx, v),
+        )
+    }
+
+    fn local_ty(&self, local: Local) -> Ty<'tcx> {
+        self.mono(self.mir.local_decls[local].ty)
+    }
+
+    fn layout(&self, ty: Ty<'tcx>) -> TyAndLayout<'tcx> {
+        self.cx.layout_of(ty)
+    }
+
+    fn repr(&self, l: TyAndLayout<'tcx>) -> Repr {
+        if l.is_zst() {
+            return Repr::Zst;
+        }
+        match l.backend_repr {
+            BackendRepr::Scalar(s) => Repr::Scalar(s),
+            BackendRepr::ScalarPair { a, b, b_offset } => Repr::Pair(a, b, b_offset),
+            _ => Repr::Mem,
+        }
+    }
+
+    fn imm_ty(&self, s: Scalar) -> R<String> {
+        match self.cx.imm_ty(s) {
+            Some(t) => Ok(t),
+            None => self.unsupported("x87 浮点类型"),
+        }
+    }
+
+    fn mem_ty(&self, s: Scalar) -> R<String> {
+        match self.cx.mem_ty(s) {
+            Some(t) => Ok(t),
+            None => self.unsupported("x87 浮点类型"),
+        }
+    }
+
+    fn fresh(&mut self) -> String {
+        self.next += 1;
+        format!("%v{}", self.next)
+    }
+
+    /// 在函数体里发一条带结果的指令，返回结果名
+    fn emit(&mut self, rhs: String) -> String {
+        let v = self.fresh();
+        let _ = writeln!(self.body, "  {v} = {rhs}");
+        v
+    }
+
+    fn emit_void(&mut self, line: String) {
+        let _ = writeln!(self.body, "  {line}");
+    }
+
+    /// 在入口块分配一块内存
+    fn alloca(&mut self, size: u64, align: u64) -> String {
+        let n = self.fresh();
+        let p = self.fresh();
+        let isz = self.cx.isize_ty();
+        let _ = writeln!(self.entry, "  {n} = llvm.mlir.constant({size} : {isz}) : {isz}");
+        let _ = writeln!(self.entry, "  {p} = \"llvm.alloca\"({n}) <{{alignment = {align} : i64, elem_type = i8}}> : ({isz}) -> !llvm.ptr");
+        p
+    }
+
+    fn alloca_local(&mut self, local: Local, l: TyAndLayout<'tcx>) -> String {
+        let p = self.alloca(l.size.bytes().max(1), l.align.bytes());
+        self.locals[local.as_usize()] = Some(p.clone());
+        p
+    }
+
+    fn int_const(&mut self, ty: &str, v: i128) -> String {
+        self.emit(format!("llvm.mlir.constant({v} : {ty}) : {ty}"))
+    }
+
+    fn gep_to(&mut self, out: &mut String, addr: &str, off: u64) -> String {
+        if off == 0 {
+            return addr.to_string();
+        }
+        let v = self.fresh();
+        let _ = writeln!(out, "  {v} = {}", gep_const(addr, off));
+        v
+    }
+
+    fn gep(&mut self, addr: &str, off: u64) -> String {
+        let mut body = std::mem::take(&mut self.body);
+        let v = self.gep_to(&mut body, addr, off);
+        self.body = body;
+        v
+    }
+
+    fn store_scalar_to(&mut self, out: &mut String, v: &str, addr: &str, s: Scalar) -> R<()> {
+        let mt = self.mem_ty(s)?;
+        let v = if matches!(s.primitive(), Primitive::Bool) {
+            let w = self.fresh();
+            let _ = writeln!(out, "  {w} = llvm.zext {v} : i1 to i8");
+            w
+        } else {
+            v.to_string()
+        };
+        let _ = writeln!(out, "  llvm.store {v}, {addr} : {mt}, !llvm.ptr");
+        Ok(())
+    }
+
+    fn store_scalar(&mut self, v: &str, addr: &str, s: Scalar) -> R<()> {
+        let mut body = std::mem::take(&mut self.body);
+        let r = self.store_scalar_to(&mut body, v, addr, s);
+        self.body = body;
+        r
+    }
+
+    fn load_scalar(&mut self, addr: &str, s: Scalar) -> R<String> {
+        let mt = self.mem_ty(s)?;
+        let v = self.emit(format!("llvm.load {addr} : !llvm.ptr -> {mt}"));
+        if matches!(s.primitive(), Primitive::Bool) {
+            Ok(self.emit(format!("llvm.trunc {v} : i8 to i1")))
+        } else {
+            Ok(v)
+        }
+    }
+
+    fn memcpy(&mut self, dst: &str, src: &str, size: u64) {
+        if size == 0 {
+            return;
+        }
+        let isz = self.cx.isize_ty();
+        let n = self.int_const(&isz, size as i128);
+        self.emit_void(format!(
+            "\"llvm.intr.memcpy\"({dst}, {src}, {n}) <{{isVolatile = false}}> : (!llvm.ptr, !llvm.ptr, {isz}) -> ()"
+        ));
+    }
+
+    /// 按布局从地址读出一个值
+    fn load(&mut self, addr: Option<&str>, l: TyAndLayout<'tcx>) -> R<Val> {
+        let Some(addr) = addr else { return Ok(Val::Zst) };
+        Ok(match self.repr(l) {
+            Repr::Zst => Val::Zst,
+            Repr::Scalar(s) => Val::Imm(self.load_scalar(addr, s)?),
+            Repr::Pair(a, b, off) => {
+                let x = self.load_scalar(addr, a)?;
+                let hi = self.gep(addr, off.bytes());
+                let y = self.load_scalar(&hi, b)?;
+                Val::Pair(x, y)
+            }
+            Repr::Mem => Val::Mem(addr.to_string()),
+        })
+    }
+
+    /// 按布局把一个值写到地址
+    fn store(&mut self, v: Val, addr: Option<&str>, l: TyAndLayout<'tcx>) -> R<()> {
+        let Some(addr) = addr else { return Ok(()) };
+        match (v, self.repr(l)) {
+            (Val::Zst, _) | (_, Repr::Zst) => Ok(()),
+            (Val::Imm(x), Repr::Scalar(s)) => self.store_scalar(&x, addr, s),
+            (Val::Pair(x, y), Repr::Pair(a, b, off)) => {
+                self.store_scalar(&x, addr, a)?;
+                let hi = self.gep(addr, off.bytes());
+                self.store_scalar(&y, &hi, b)
+            }
+            (Val::Mem(src), _) => {
+                self.memcpy(addr, &src, l.size.bytes());
+                Ok(())
+            }
+            _ => self.unsupported(format!("值的表示与 `{}` 的布局不符", l.ty)),
+        }
+    }
+
+    fn need_trap(&mut self) -> &'static str {
+        self.trap = true;
+        "^trap"
+    }
+
+    // ---------- 位置 ----------
+
+    fn place(&mut self, place: Place<'tcx>) -> R<(PlaceVal, TyAndLayout<'tcx>)> {
+        let mut pty = mir::PlaceTy::from_ty(self.local_ty(place.local));
+        let mut pv = PlaceVal { addr: self.locals[place.local.as_usize()].clone(), meta: None };
+        for elem in place.projection {
+            let l = self.place_layout(pty);
+            pv = self.project(pv, l, elem)?;
+            let next = pty.projection_ty(self.cx.tcx, elem);
+            pty = mir::PlaceTy { ty: self.mono(next.ty), variant_index: next.variant_index };
+        }
+        let l = self.place_layout(pty);
+        if l.is_zst() {
+            pv.addr = None;
+        }
+        Ok((pv, l))
+    }
+
+    fn place_layout(&self, pty: mir::PlaceTy<'tcx>) -> TyAndLayout<'tcx> {
+        let l = self.layout(pty.ty);
+        match pty.variant_index {
+            Some(v) => l.for_variant(&self.cx, v),
+            None => l,
+        }
+    }
+
+    fn project(&mut self, pv: PlaceVal, l: TyAndLayout<'tcx>, elem: PlaceElem<'tcx>) -> R<PlaceVal> {
+        Ok(match elem {
+            ProjectionElem::Deref => match self.load(pv.addr.as_deref(), l)? {
+                Val::Imm(p) => PlaceVal { addr: Some(p), meta: None },
+                Val::Pair(p, m) => PlaceVal { addr: Some(p), meta: Some(m) },
+                _ => return self.unsupported(format!("解引用 `{}`", l.ty)),
+            },
+            ProjectionElem::Field(f, _) => {
+                let off = l.fields.offset(f.as_usize()).bytes();
+                let addr = pv.addr.map(|a| self.gep(&a, off));
+                PlaceVal { addr, meta: None }
+            }
+            ProjectionElem::Index(i) => {
+                let il = self.layout(self.local_ty(i));
+                let Val::Imm(idx) = self.load(self.locals[i.as_usize()].clone().as_deref(), il)? else {
+                    return self.unsupported("下标不是标量");
+                };
+                self.index(pv, l, &idx)?
+            }
+            ProjectionElem::ConstantIndex { offset, from_end: false, .. } => {
+                let isz = self.cx.isize_ty();
+                let idx = self.int_const(&isz, offset as i128);
+                self.index(pv, l, &idx)?
+            }
+            ProjectionElem::Downcast(..) | ProjectionElem::OpaqueCast(_) | ProjectionElem::UnwrapUnsafeBinder(_) => pv,
+            _ => return self.unsupported(format!("投影 {elem:?}")),
+        })
+    }
+
+    fn index(&mut self, pv: PlaceVal, l: TyAndLayout<'tcx>, idx: &str) -> R<PlaceVal> {
+        let elem = match l.ty.kind() {
+            ty::Array(e, _) | ty::Slice(e) => self.layout(*e),
+            _ => return self.unsupported(format!("对 `{}` 取下标", l.ty)),
+        };
+        let Some(addr) = pv.addr else { return Ok(PlaceVal { addr: None, meta: None }) };
+        let esz = elem.size.bytes();
+        if esz == 0 {
+            return Ok(PlaceVal { addr: Some(addr), meta: None });
+        }
+        let isz = self.cx.isize_ty();
+        let a = self.emit(gep_dyn(&addr, idx, &isz, esz));
+        Ok(PlaceVal { addr: Some(a), meta: None })
+    }
+
+    // ---------- 语句 ----------
+
+    fn statement(&mut self, kind: &StatementKind<'tcx>) -> R<()> {
+        match kind {
+            StatementKind::Assign(b) => {
+                let (dest, rv) = &**b;
+                let (pv, l) = self.place(*dest)?;
+                if let Rvalue::Aggregate(kind, ops) = rv {
+                    return self.aggregate(pv.addr.as_deref(), l, kind, ops);
+                }
+                let v = self.rvalue(rv, l)?;
+                self.store(v, pv.addr.as_deref(), l)
+            }
+            StatementKind::SetDiscriminant { place, variant_index } => {
+                let (pv, l) = self.place(**place)?;
+                self.set_discriminant(pv.addr.as_deref(), l, *variant_index)
+            }
+            StatementKind::Intrinsic(_) => self.unsupported("MIR 内建语句（copy_nonoverlapping / assume）"),
+            _ => Ok(()),
+        }
+    }
+
+    fn aggregate(
+        &mut self,
+        addr: Option<&str>,
+        l: TyAndLayout<'tcx>,
+        kind: &AggregateKind<'tcx>,
+        ops: &rustc_index::IndexSlice<FieldIdx, Operand<'tcx>>,
+    ) -> R<()> {
+        if let AggregateKind::RawPtr(..) = kind {
+            let data = self.operand(&ops[FieldIdx::from_u32(0)])?;
+            let meta = self.operand(&ops[FieldIdx::from_u32(1)])?;
+            let v = match (data, meta) {
+                (Val::Imm(p), Val::Zst) => Val::Imm(p),
+                (Val::Imm(p), Val::Imm(m)) => Val::Pair(p, m),
+                _ => return self.unsupported("裸指针聚合"),
+            };
+            return self.store(v, addr, l);
+        }
+        let Some(addr) = addr else { return Ok(()) };
+        let (vl, variant, active) = match kind {
+            AggregateKind::Adt(_, v, _, _, active) => (l.for_variant(&self.cx, *v), Some(*v), *active),
+            AggregateKind::Array(_) | AggregateKind::Tuple | AggregateKind::Closure(..) => (l, None, None),
+            _ => return self.unsupported("协程聚合"),
+        };
+        for (i, op) in ops.iter_enumerated() {
+            let f = active.unwrap_or(i);
+            let (off, fl) = match kind {
+                AggregateKind::Array(e) => {
+                    let el = self.layout(self.mono(*e));
+                    (el.size.bytes() * i.as_u32() as u64, el)
+                }
+                _ => (vl.fields.offset(f.as_usize()).bytes(), vl.field(&self.cx, f.as_usize())),
+            };
+            let v = self.operand(op)?;
+            let a = self.gep(addr, off);
+            self.store(v, Some(&a), fl)?;
+        }
+        if let Some(v) = variant {
+            self.set_discriminant(Some(addr), l, v)?;
+        }
+        Ok(())
+    }
+
+    fn set_discriminant(&mut self, addr: Option<&str>, l: TyAndLayout<'tcx>, v: VariantIdx) -> R<()> {
+        let Some(addr) = addr else { return Ok(()) };
+        let Variants::Multiple { tag, ref tag_encoding, tag_field, .. } = l.variants else { return Ok(()) };
+        let value: u128 = match *tag_encoding {
+            TagEncoding::Direct => match l.ty.discriminant_for_variant(self.cx.tcx, v) {
+                Some(d) => d.val,
+                None => v.as_u32() as u128,
+            },
+            TagEncoding::Niche { untagged_variant, ref niche_variants, niche_start } => {
+                if v == untagged_variant {
+                    return Ok(());
+                }
+                ((v.as_u32() - niche_variants.start.as_u32()) as u128).wrapping_add(niche_start)
+            }
+        };
+        let off = l.fields.offset(tag_field.as_usize()).bytes();
+        let a = self.gep(addr, off);
+        let c = self.scalar_const(tag, value)?;
+        self.store_scalar(&c, &a, tag)
+    }
+
+    // ---------- 操作数与常量 ----------
+
+    fn operand(&mut self, op: &Operand<'tcx>) -> R<Val> {
+        match op {
+            Operand::Copy(p) | Operand::Move(p) => {
+                let (pv, l) = self.place(*p)?;
+                self.load(pv.addr.as_deref(), l)
+            }
+            Operand::Constant(c) => self.constant(c),
+            Operand::RuntimeChecks(c) => {
+                let on = c.value(self.cx.tcx.sess);
+                Ok(Val::Imm(self.emit(format!("llvm.mlir.constant({on}) : i1"))))
+            }
+        }
+    }
+
+    fn operand_ty(&self, op: &Operand<'tcx>) -> Ty<'tcx> {
+        self.mono(op.ty(self.mir, self.cx.tcx))
+    }
+
+    fn constant(&mut self, c: &mir::ConstOperand<'tcx>) -> R<Val> {
+        let cv = self.mono(c.const_);
+        let ty = cv.ty();
+        let l = self.layout(ty);
+        if l.is_zst() {
+            return Ok(Val::Zst);
+        }
+        let Ok(val) = cv.eval(self.cx.tcx, self.cx.typing_env(), c.span) else {
+            return self.unsupported("求值失败的常量");
+        };
+        match (val, self.repr(l)) {
+            (ConstValue::Scalar(ConstScalar::Int(i)), Repr::Scalar(s)) => {
+                Ok(Val::Imm(self.scalar_const(s, i.to_bits(i.size()))?))
+            }
+            (ConstValue::Indirect { alloc_id, offset }, Repr::Scalar(s)) => {
+                Ok(Val::Imm(self.alloc_scalar(alloc_id, offset, s)?))
+            }
+            (ConstValue::Indirect { alloc_id, offset }, Repr::Pair(a, b, off)) => {
+                let x = self.alloc_scalar(alloc_id, offset, a)?;
+                let y = self.alloc_scalar(alloc_id, offset + off, b)?;
+                Ok(Val::Pair(x, y))
+            }
+            (ConstValue::Scalar(ConstScalar::Ptr(..)), _) => self.unsupported("指针常量（需要全局量）"),
+            _ => self.unsupported(format!("`{ty}` 类型的常量")),
+        }
+    }
+
+    /// 从常量的内存里读一个标量；未初始化的字节（如 `None` 的载荷）给 poison
+    fn alloc_scalar(&mut self, id: AllocId, at: Size, s: Scalar) -> R<String> {
+        let alloc = self.cx.tcx.global_alloc(id).unwrap_memory();
+        let size = s.size(&self.cx);
+        let is_ptr = matches!(s.primitive(), Primitive::Pointer(_));
+        match alloc.inner().read_scalar(&self.cx, alloc_range(at, size), is_ptr) {
+            Ok(ConstScalar::Int(i)) => self.scalar_const(s, i.to_bits(size)),
+            Ok(ConstScalar::Ptr(..)) => self.unsupported("指向全局量的常量"),
+            Err(AllocError::InvalidUninitBytes(_)) => {
+                let t = self.imm_ty(s)?;
+                Ok(self.emit(format!("llvm.mlir.poison : {t}")))
+            }
+            Err(_) => self.unsupported("带指针来源的整数常量"),
+        }
+    }
+
+    /// 标量常量：`bits` 是按标量宽度截断的位模式
+    fn scalar_const(&mut self, s: Scalar, bits: u128) -> R<String> {
+        let t = self.imm_ty(s)?;
+        Ok(match s.primitive() {
+            Primitive::Bool => self.emit(format!("llvm.mlir.constant({}) : i1", bits != 0)),
+            Primitive::Int(i, _) => {
+                let w = i.size().bits() as u32;
+                let v = ((bits << (128 - w)) as i128) >> (128 - w);
+                self.int_const(&t, v)
+            }
+            Primitive::Float(f) => {
+                let digits = (f.size().bits() / 4) as usize;
+                self.emit(format!("llvm.mlir.constant(0x{bits:0digits$X} : {t}) : {t}"))
+            }
+            Primitive::Pointer(_) if bits == 0 => self.emit("llvm.mlir.zero : !llvm.ptr".into()),
+            Primitive::Pointer(_) => {
+                let isz = self.cx.isize_ty();
+                let n = self.int_const(&isz, bits as i128);
+                self.emit(format!("llvm.inttoptr {n} : {isz} to !llvm.ptr"))
+            }
+        })
+    }
+
+    fn imm(&mut self, op: &Operand<'tcx>) -> R<String> {
+        match self.operand(op)? {
+            Val::Imm(v) => Ok(v),
+            _ => self.unsupported(format!("`{}` 不是标量", self.operand_ty(op))),
+        }
+    }
+
+    // ---------- 右值 ----------
+
+    fn rvalue(&mut self, rv: &Rvalue<'tcx>, dest: TyAndLayout<'tcx>) -> R<Val> {
+        match rv {
+            Rvalue::Use(op, _) => self.operand(op),
+            Rvalue::CopyForDeref(p) => {
+                let (pv, l) = self.place(*p)?;
+                self.load(pv.addr.as_deref(), l)
+            }
+            Rvalue::Ref(_, _, p) | Rvalue::RawPtr(_, p) | Rvalue::Reborrow(_, _, p) => {
+                let (pv, _) = self.place(*p)?;
+                let addr = match pv.addr {
+                    Some(a) => a,
+                    // ZST 的地址：任意非空且对齐的指针即可
+                    None => {
+                        let isz = self.cx.isize_ty();
+                        let n = self.int_const(&isz, dest.align.bytes().max(1) as i128);
+                        self.emit(format!("llvm.inttoptr {n} : {isz} to !llvm.ptr"))
+                    }
+                };
+                Ok(match pv.meta {
+                    Some(m) => Val::Pair(addr, m),
+                    None => Val::Imm(addr),
+                })
+            }
+            Rvalue::BinaryOp(op, b) => self.binary(*op, &b.0, &b.1, dest),
+            Rvalue::UnaryOp(op, a) => self.unary(*op, a, dest),
+            Rvalue::Cast(kind, op, ty) => self.cast(*kind, op, self.mono(*ty), dest),
+            Rvalue::Discriminant(p) => self.discriminant(*p, dest),
+            Rvalue::WrapUnsafeBinder(op, _) => self.operand(op),
+            Rvalue::Repeat(..) => self.unsupported("数组重复表达式 [x; N]"),
+            Rvalue::ThreadLocalRef(_) => self.unsupported("线程局部量"),
+            Rvalue::Aggregate(..) => unreachable!("聚合在赋值语句里直接处理"),
+        }
+    }
+
+    fn dest_scalar(&self, dest: TyAndLayout<'tcx>) -> R<Scalar> {
+        match self.repr(dest) {
+            Repr::Scalar(s) => Ok(s),
+            _ => self.unsupported(format!("结果 `{}` 不是标量", dest.ty)),
+        }
+    }
+
+    fn binary(&mut self, op: BinOp, a: &Operand<'tcx>, b: &Operand<'tcx>, dest: TyAndLayout<'tcx>) -> R<Val> {
+        let lty = self.operand_ty(a);
+        let x = self.imm(a)?;
+        let y = self.imm(b)?;
+        let ll = self.layout(lty);
+        let Repr::Scalar(ls) = self.repr(ll) else { return self.unsupported(format!("`{lty}` 上的二元运算")) };
+        let t = self.imm_ty(ls)?;
+        let float = lty.is_floating_point();
+        let signed = lty.is_signed();
+        let pick = |f: &'static str, s: &'static str, u: &'static str| {
+            if float {
+                f
+            } else if signed {
+                s
+            } else {
+                u
+            }
+        };
+        use BinOp::*;
+        let arith = |name: &str| format!("llvm.{name} {x}, {y} : {t}");
+        Ok(Val::Imm(match op {
+            Add | AddUnchecked => self.emit(arith(pick("fadd", "add", "add"))),
+            Sub | SubUnchecked => self.emit(arith(pick("fsub", "sub", "sub"))),
+            Mul | MulUnchecked => self.emit(arith(pick("fmul", "mul", "mul"))),
+            Div => self.emit(arith(pick("fdiv", "sdiv", "udiv"))),
+            Rem => self.emit(arith(pick("frem", "srem", "urem"))),
+            BitXor => self.emit(arith("xor")),
+            BitAnd => self.emit(arith("and")),
+            BitOr => self.emit(arith("or")),
+            Shl | ShlUnchecked | Shr | ShrUnchecked => {
+                let rty = self.operand_ty(b);
+                let rt = self.imm_ty(self.dest_scalar(self.layout(rty))?)?;
+                let y = self.int_resize(&y, &rt, &t, false);
+                let y = if matches!(op, Shl | Shr) {
+                    let bits = ls.size(&self.cx).bits() as i128;
+                    let m = self.int_const(&t, bits - 1);
+                    self.emit(format!("llvm.and {y}, {m} : {t}"))
+                } else {
+                    y
+                };
+                let name = match op {
+                    Shl | ShlUnchecked => "shl",
+                    _ if signed => "ashr",
+                    _ => "lshr",
+                };
+                self.emit(format!("llvm.{name} {x}, {y} : {t}"))
+            }
+            Eq | Ne | Lt | Le | Gt | Ge => {
+                if float {
+                    // FCmpPredicate 的编号：oeq=1 ogt=2 oge=3 olt=4 ole=5 une=13
+                    let p = match op {
+                        Eq => 1,
+                        Ne => 13,
+                        Lt => 4,
+                        Le => 5,
+                        Gt => 2,
+                        _ => 3,
+                    };
+                    self.emit(cmp("fcmp", p, &x, &y, &t))
+                } else {
+                    let p = match (op, signed) {
+                        (Eq, _) => "eq",
+                        (Ne, _) => "ne",
+                        (Lt, true) => "slt",
+                        (Lt, false) => "ult",
+                        (Le, true) => "sle",
+                        (Le, false) => "ule",
+                        (Gt, true) => "sgt",
+                        (Gt, false) => "ugt",
+                        (_, true) => "sge",
+                        (_, false) => "uge",
+                    };
+                    self.emit(cmp("icmp", icmp_pred(p), &x, &y, &t))
+                }
+            }
+            Cmp => {
+                if float {
+                    return self.unsupported("浮点三路比较");
+                }
+                let rt = self.imm_ty(self.dest_scalar(dest)?)?;
+                let name = if signed { "scmp" } else { "ucmp" };
+                self.emit(format!("\"llvm.intr.{name}\"({x}, {y}) : ({t}, {t}) -> {rt}"))
+            }
+            AddWithOverflow | SubWithOverflow | MulWithOverflow => {
+                let name = match op {
+                    AddWithOverflow => "add",
+                    SubWithOverflow => "sub",
+                    _ => "mul",
+                };
+                let sign = if signed { "s" } else { "u" };
+                let st = format!("!llvm.struct<({t}, i1)>");
+                let r = self.emit(format!("\"llvm.intr.{sign}{name}.with.overflow\"({x}, {y}) : ({t}, {t}) -> {st}"));
+                let v = self.emit(extract(&r, 0, &st));
+                let o = self.emit(extract(&r, 1, &st));
+                return Ok(Val::Pair(v, o));
+            }
+            Offset => {
+                let pointee = match lty.kind() {
+                    ty::RawPtr(p, _) | ty::Ref(_, p, _) => self.layout(*p),
+                    _ => return self.unsupported("对非指针做 offset"),
+                };
+                let isz = self.cx.isize_ty();
+                let esz = pointee.size.bytes();
+                self.emit(gep_dyn(&x, &y, &isz, esz))
+            }
+        }))
+    }
+
+    /// 整数改宽度：截断、零扩展或符号扩展
+    fn int_resize(&mut self, v: &str, from: &str, to: &str, signed: bool) -> String {
+        let bits = |t: &str| t.trim_start_matches('i').parse::<u32>().unwrap_or(0);
+        let (f, t) = (bits(from), bits(to));
+        if f == t {
+            v.to_string()
+        } else if f > t {
+            self.emit(format!("llvm.trunc {v} : {from} to {to}"))
+        } else if signed {
+            self.emit(format!("llvm.sext {v} : {from} to {to}"))
+        } else {
+            self.emit(format!("llvm.zext {v} : {from} to {to}"))
+        }
+    }
+
+    fn unary(&mut self, op: UnOp, a: &Operand<'tcx>, dest: TyAndLayout<'tcx>) -> R<Val> {
+        if let UnOp::PtrMetadata = op {
+            return Ok(match self.operand(a)? {
+                Val::Pair(_, m) => Val::Imm(m),
+                _ => Val::Zst,
+            });
+        }
+        let ty = self.operand_ty(a);
+        let x = self.imm(a)?;
+        let t = self.imm_ty(self.dest_scalar(dest)?)?;
+        Ok(Val::Imm(match op {
+            UnOp::Not if ty.is_bool() => {
+                let one = self.emit("llvm.mlir.constant(true) : i1".into());
+                self.emit(format!("llvm.xor {x}, {one} : i1"))
+            }
+            UnOp::Not => {
+                let m = self.int_const(&t, -1);
+                self.emit(format!("llvm.xor {x}, {m} : {t}"))
+            }
+            UnOp::Neg if ty.is_floating_point() => self.emit(format!("llvm.fneg {x} : {t}")),
+            UnOp::Neg => {
+                let z = self.int_const(&t, 0);
+                self.emit(format!("llvm.sub {z}, {x} : {t}"))
+            }
+            UnOp::PtrMetadata => unreachable!(),
+        }))
+    }
+
+    fn cast(&mut self, kind: CastKind, op: &Operand<'tcx>, to: Ty<'tcx>, dest: TyAndLayout<'tcx>) -> R<Val> {
+        let from = self.operand_ty(op);
+        let v = self.operand(op)?;
+        let Val::Imm(x) = v else {
+            return match kind {
+                CastKind::PtrToPtr | CastKind::Transmute | CastKind::Subtype | CastKind::BoxDerefTransmute => {
+                    match (v, self.repr(dest)) {
+                        // 胖指针转瘦指针：丢掉元数据
+                        (Val::Pair(p, _), Repr::Scalar(_)) => Ok(Val::Imm(p)),
+                        (v, _) => Ok(v),
+                    }
+                }
+                _ => self.unsupported(format!("`{from}` 到 `{to}` 的转换 {kind:?}")),
+            };
+        };
+        let ft = self.imm_ty(self.dest_scalar(self.layout(from))?)?;
+        let tt = self.imm_ty(self.dest_scalar(dest)?)?;
+        let conv = |name: &str| format!("llvm.{name} {x} : {ft} to {tt}");
+        Ok(Val::Imm(match kind {
+            CastKind::IntToInt => self.int_resize(&x, &ft, &tt, from.is_signed()),
+            CastKind::FloatToInt => self.emit(conv(if to.is_signed() { "fptosi" } else { "fptoui" })),
+            CastKind::IntToFloat => self.emit(conv(if from.is_signed() { "sitofp" } else { "uitofp" })),
+            CastKind::FloatToFloat => {
+                let (fb, tb) = (self.layout(from).size.bits(), dest.size.bits());
+                if fb < tb {
+                    self.emit(conv("fpext"))
+                } else if fb > tb {
+                    self.emit(conv("fptrunc"))
+                } else {
+                    x
+                }
+            }
+            CastKind::PointerExposeProvenance => self.emit(conv("ptrtoint")),
+            CastKind::PointerWithExposedProvenance => self.emit(conv("inttoptr")),
+            CastKind::PtrToPtr | CastKind::FnPtrToPtr | CastKind::Subtype | CastKind::BoxDerefTransmute => x,
+            CastKind::Transmute if ft == tt => x,
+            CastKind::Transmute if ft == "!llvm.ptr" => self.emit(conv("ptrtoint")),
+            CastKind::Transmute if tt == "!llvm.ptr" => self.emit(conv("inttoptr")),
+            CastKind::Transmute => self.emit(conv("bitcast")),
+            CastKind::PointerCoercion(..) => return self.unsupported(format!("指针强转 `{from}` → `{to}`")),
+        }))
+    }
+
+    fn discriminant(&mut self, p: Place<'tcx>, dest: TyAndLayout<'tcx>) -> R<Val> {
+        let (pv, l) = self.place(p)?;
+        let ds = self.dest_scalar(dest)?;
+        let dt = self.imm_ty(ds)?;
+        let variant_discr = |this: &Self, v: VariantIdx| match l.ty.discriminant_for_variant(this.cx.tcx, v) {
+            Some(d) => d.val,
+            None => v.as_u32() as u128,
+        };
+        match l.variants {
+            Variants::Empty => Ok(Val::Imm(self.emit(format!("llvm.mlir.poison : {dt}")))),
+            Variants::Single { index } => {
+                let d = variant_discr(self, index);
+                Ok(Val::Imm(self.scalar_const(ds, d)?))
+            }
+            Variants::Multiple { tag, ref tag_encoding, tag_field, .. } => {
+                let Some(addr) = pv.addr else { return self.unsupported("ZST 枚举的判别值") };
+                let off = l.fields.offset(tag_field.as_usize()).bytes();
+                let a = self.gep(&addr, off);
+                let tt = self.imm_ty(tag)?;
+                let t = self.load_scalar(&a, tag)?;
+                match *tag_encoding {
+                    TagEncoding::Direct => {
+                        let signed = matches!(tag.primitive(), Primitive::Int(_, true));
+                        Ok(Val::Imm(self.int_resize(&t, &tt, &dt, signed)))
+                    }
+                    TagEncoding::Niche { untagged_variant, ref niche_variants, niche_start } => {
+                        if tt == "!llvm.ptr" {
+                            return self.unsupported("指针型 niche 判别值");
+                        }
+                        let (lo, hi) = (niche_variants.start.as_u32(), niche_variants.last.as_u32());
+                        let start = self.scalar_const(tag, niche_start)?;
+                        let rel = self.emit(format!("llvm.sub {t}, {start} : {tt}"));
+                        let span = self.scalar_const(tag, (hi - lo) as u128)?;
+                        let in_niche = self.emit(cmp("icmp", icmp_pred("ule"), &rel, &span, &tt));
+                        let rel = self.int_resize(&rel, &tt, &dt, false);
+                        let base = self.scalar_const(ds, lo as u128)?;
+                        let niche = self.emit(format!("llvm.add {rel}, {base} : {dt}"));
+                        let untagged = self.scalar_const(ds, untagged_variant.as_u32() as u128)?;
+                        Ok(Val::Imm(
+                            self.emit(format!("llvm.select {in_niche}, {niche}, {untagged} : i1, {dt}")),
+                        ))
+                    }
+                }
+            }
+        }
+    }
+
+    // ---------- 终结指令 ----------
+
+    fn terminator(&mut self, kind: &TerminatorKind<'tcx>) -> R<()> {
+        match kind {
+            TerminatorKind::Goto { target, .. } => self.br(*target),
+            TerminatorKind::FalseEdge { real_target, .. } | TerminatorKind::FalseUnwind { real_target, .. } => {
+                self.br(*real_target)
+            }
+            TerminatorKind::Return => self.ret()?,
+            TerminatorKind::Unreachable
+            | TerminatorKind::UnwindResume
+            | TerminatorKind::UnwindTerminate(_)
+            | TerminatorKind::CoroutineDrop => self.emit_void("llvm.unreachable".into()),
+            TerminatorKind::SwitchInt { discr, targets } => {
+                let ty = self.operand_ty(discr);
+                let d = self.imm(discr)?;
+                if ty.is_bool() {
+                    let t0 = targets.target_for_value(0).as_usize();
+                    let t1 = targets.target_for_value(1).as_usize();
+                    self.emit_void(format!("llvm.cond_br {d}, ^bb{t1}, ^bb{t0}"));
+                } else {
+                    let s = self.dest_scalar(self.layout(ty))?;
+                    let t = self.imm_ty(s)?;
+                    let w = s.size(&self.cx).bits() as u32;
+                    let mut values = Vec::new();
+                    let mut dests = vec![format!("^bb{}", targets.otherwise().as_usize())];
+                    for (v, bb) in targets.iter() {
+                        values.push((((v << (128 - w)) as i128) >> (128 - w)).to_string());
+                        dests.push(format!("^bb{}", bb.as_usize()));
+                    }
+                    let n = values.len();
+                    let segs = vec!["0"; n].join(", ");
+                    let case_values = if n == 0 {
+                        String::new()
+                    } else {
+                        format!("case_values = dense<[{}]> : tensor<{n}x{t}>, ", values.join(", "))
+                    };
+                    self.emit_void(format!(
+                        "\"llvm.switch\"({d})[{}] <{{case_operand_segments = array<i32{}>, {case_values}operandSegmentSizes = array<i32: 1, 0, 0>}}> : ({t}) -> ()",
+                        dests.join(", "),
+                        if n == 0 { String::new() } else { format!(": {segs}") }
+                    ));
+                }
+            }
+            TerminatorKind::Assert { cond, expected, target, .. } => {
+                let c = self.imm(cond)?;
+                let trap = self.need_trap();
+                let t = format!("^bb{}", target.as_usize());
+                let (yes, no) = if *expected { (t, trap.to_string()) } else { (trap.to_string(), t) };
+                self.emit_void(format!("llvm.cond_br {c}, {yes}, {no}"));
+            }
+            TerminatorKind::Drop { place, target, .. } => {
+                let ty = self.mono(place.ty(self.mir, self.cx.tcx).ty);
+                let inst = Instance::resolve_drop_glue(self.cx.tcx, ty);
+                if !matches!(inst.def, InstanceKind::Shim(ty::ShimKind::DropGlue(_, None))) {
+                    let (pv, _) = self.place(*place)?;
+                    let (args, tys) = match (pv.addr, pv.meta) {
+                        (Some(a), Some(m)) => {
+                            let isz = self.cx.isize_ty();
+                            (vec![a, m], vec!["!llvm.ptr".to_string(), isz])
+                        }
+                        (Some(a), None) => (vec![a], vec!["!llvm.ptr".to_string()]),
+                        (None, _) => (vec![], vec![]),
+                    };
+                    let sym = self.cx.tcx.symbol_name(inst).name.to_string();
+                    self.declare(&sym, &tys, None);
+                    self.emit_void(call(&sym, &args, &tys, None));
+                }
+                self.br(*target);
+            }
+            TerminatorKind::Call { func, args, destination, target, .. } => {
+                self.call(func, args, *destination)?;
+                match target {
+                    Some(t) => self.br(*t),
+                    None => self.emit_void("llvm.unreachable".into()),
+                }
+            }
+            TerminatorKind::TailCall { .. } => return self.unsupported("尾调用 become"),
+            TerminatorKind::InlineAsm { .. } => return self.unsupported("内联汇编"),
+            TerminatorKind::Yield { .. } => return self.unsupported("协程 yield"),
+        }
+        Ok(())
+    }
+
+    fn br(&mut self, bb: BasicBlock) {
+        self.emit_void(format!("llvm.br ^bb{}", bb.as_usize()));
+    }
+
+    fn ret(&mut self) -> R<()> {
+        let l = self.layout(self.local_ty(mir::RETURN_PLACE));
+        match self.repr(l) {
+            Repr::Zst | Repr::Mem => self.emit_void("llvm.return".into()),
+            Repr::Scalar(s) => {
+                let addr = self.locals[0].clone().expect("返回值有地址");
+                let v = self.load_scalar(&addr, s)?;
+                let t = self.imm_ty(s)?;
+                self.emit_void(format!("llvm.return {v} : {t}"));
+            }
+            Repr::Pair(..) => {
+                let addr = self.locals[0].clone();
+                let Val::Pair(x, y) = self.load(addr.as_deref(), l)? else { unreachable!() };
+                let st = self.pair_struct(l)?;
+                let u = self.emit(format!("llvm.mlir.undef : {st}"));
+                let u = self.emit(insert(&u, &x, 0, &st));
+                let u = self.emit(insert(&u, &y, 1, &st));
+                self.emit_void(format!("llvm.return {u} : {st}"));
+            }
+        }
+        Ok(())
+    }
+
+    fn pair_struct(&self, l: TyAndLayout<'tcx>) -> R<String> {
+        match self.repr(l) {
+            Repr::Pair(a, b, _) => Ok(format!("!llvm.struct<({}, {})>", self.imm_ty(a)?, self.imm_ty(b)?)),
+            _ => self.unsupported("不是标量对"),
+        }
+    }
+
+    fn declare(&mut self, sym: &str, params: &[String], ret: Option<&str>) {
+        self.decls
+            .entry(sym.to_string())
+            .or_insert_with(|| format!("{} ({{\n}}) : () -> ()\n", func_head(sym, params, ret, false)));
+    }
+
+    fn call(
+        &mut self,
+        func: &Operand<'tcx>,
+        args: &[rustc_span::Spanned<Operand<'tcx>>],
+        dest: Place<'tcx>,
+    ) -> R<()> {
+        let fty = self.operand_ty(func);
+        let ty::FnDef(def_id, gargs) = *fty.kind() else {
+            return self.unsupported("经函数指针的间接调用");
+        };
+        let inst = Instance::expect_resolve(self.cx.tcx, self.cx.typing_env(), def_id, gargs.no_bound_vars().expect("单态化后无绑定变量"), self.span);
+        match inst.def {
+            InstanceKind::Intrinsic(_) => {
+                return self.unsupported(format!("内建函数 `{}`", self.cx.tcx.def_path_str(def_id)));
+            }
+            InstanceKind::Virtual(..) => return self.unsupported("trait 对象的虚调用"),
+            _ => {}
+        }
+        let sym = self.cx.tcx.symbol_name(inst).name.to_string();
+
+        let (dpv, dl) = self.place(dest)?;
+        let mut vals = Vec::new();
+        let mut tys = Vec::new();
+        let ret_ty = match self.repr(dl) {
+            Repr::Zst => None,
+            Repr::Scalar(s) => Some(self.imm_ty(s)?),
+            Repr::Pair(..) => Some(self.pair_struct(dl)?),
+            Repr::Mem => {
+                vals.push(dpv.addr.clone().expect("非 ZST 有地址"));
+                tys.push("!llvm.ptr".to_string());
+                None
+            }
+        };
+        for a in args {
+            let l = self.layout(self.operand_ty(&a.node));
+            match (self.operand(&a.node)?, self.repr(l)) {
+                (Val::Zst, _) | (_, Repr::Zst) => {}
+                (Val::Imm(v), Repr::Scalar(s)) => {
+                    vals.push(v);
+                    tys.push(self.imm_ty(s)?);
+                }
+                (Val::Pair(x, y), Repr::Pair(sa, sb, _)) => {
+                    vals.push(x);
+                    vals.push(y);
+                    tys.push(self.imm_ty(sa)?);
+                    tys.push(self.imm_ty(sb)?);
+                }
+                (Val::Mem(src), _) => {
+                    // 被调用方拥有实参：传一份拷贝
+                    let tmp = self.alloca(l.size.bytes().max(1), l.align.bytes());
+                    self.memcpy(&tmp, &src, l.size.bytes());
+                    vals.push(tmp);
+                    tys.push("!llvm.ptr".to_string());
+                }
+                _ => return self.unsupported(format!("实参 `{}` 的表示与布局不符", l.ty)),
+            }
+        }
+        self.declare(&sym, &tys, ret_ty.as_deref());
+        let call = call(&sym, &vals, &tys, ret_ty.as_deref());
+        match ret_ty {
+            None => self.emit_void(call),
+            Some(rt) => {
+                let r = self.emit(call);
+                let v = if rt.starts_with("!llvm.struct") {
+                    let x = self.emit(extract(&r, 0, &rt));
+                    let y = self.emit(extract(&r, 1, &rt));
+                    Val::Pair(x, y)
+                } else {
+                    Val::Imm(r)
+                };
+                self.store(v, dpv.addr.as_deref(), dl)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// 符号引用：合法的裸标识符直接用，否则加引号
+pub(crate) fn symbol_ref(sym: &str) -> String {
+    let bare = sym.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && sym.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '$' | '.'));
+    if bare {
+        format!("@{sym}")
+    } else {
+        format!("@\"{}\"", sym.replace('\\', "\\\\").replace('"', "\\\""))
+    }
+}
+
+/// `llvm.func` 只有通用形式：`"llvm.func"() <{属性}> (区域) : () -> ()`，这里给出区域之前的部分
+fn func_head(sym: &str, params: &[String], ret: Option<&str>, internal: bool) -> String {
+    let linkage = if internal { ", linkage = #llvm.linkage<internal>" } else { "" };
+    let name = sym.replace('\\', "\\\\").replace('"', "\\\"");
+    format!(
+        "\"llvm.func\"() <{{function_type = !llvm.func<{} ({})>{linkage}, sym_name = \"{name}\"}}>",
+        ret.unwrap_or("void"),
+        params.join(", ")
+    )
+}
+
+// 下面这些 op 在 mliruno 里只有通用形式
+
+fn gep_const(addr: &str, off: u64) -> String {
+    format!("\"llvm.getelementptr\"({addr}) <{{elem_type = i8, rawConstantIndices = array<i32: {off}>}}> : (!llvm.ptr) -> !llvm.ptr")
+}
+
+/// 动态下标：`rawConstantIndices` 里用 i32::MIN 占位
+fn gep_dyn(addr: &str, idx: &str, isz: &str, esz: u64) -> String {
+    format!(
+        "\"llvm.getelementptr\"({addr}, {idx}) <{{elem_type = !llvm.array<{esz} x i8>, rawConstantIndices = array<i32: {}>}}> : (!llvm.ptr, {isz}) -> !llvm.ptr",
+        i32::MIN
+    )
+}
+
+fn icmp_pred(p: &str) -> u32 {
+    ["eq", "ne", "slt", "sle", "sgt", "sge", "ult", "ule", "ugt", "uge"].iter().position(|q| *q == p).unwrap() as u32
+}
+
+fn cmp(op: &str, pred: u32, x: &str, y: &str, t: &str) -> String {
+    format!("\"llvm.{op}\"({x}, {y}) <{{predicate = {pred} : i64}}> : ({t}, {t}) -> i1")
+}
+
+fn extract(s: &str, i: u32, st: &str) -> String {
+    let field = st.trim_start_matches("!llvm.struct<(").trim_end_matches(")>").split(", ").nth(i as usize).unwrap_or("");
+    format!("\"llvm.extractvalue\"({s}) <{{position = array<i64: {i}>}}> : ({st}) -> {field}")
+}
+
+fn insert(s: &str, v: &str, i: u32, st: &str) -> String {
+    let field = st.trim_start_matches("!llvm.struct<(").trim_end_matches(")>").split(", ").nth(i as usize).unwrap_or("");
+    format!("\"llvm.insertvalue\"({s}, {v}) <{{position = array<i64: {i}>}}> : ({st}, {field}) -> {st}")
+}
+
+fn call(sym: &str, args: &[String], tys: &[String], ret: Option<&str>) -> String {
+    format!(
+        "\"llvm.call\"({}) <{{callee = {}, op_bundle_sizes = array<i32>, operandSegmentSizes = array<i32: {}, 0>}}> : ({}) -> {}",
+        args.join(", "),
+        symbol_ref(sym),
+        args.len(),
+        tys.join(", "),
+        ret.map(|r| r.to_string()).unwrap_or("()".into())
+    )
+}

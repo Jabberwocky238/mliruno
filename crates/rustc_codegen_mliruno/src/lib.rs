@@ -1,0 +1,142 @@
+//! rustc 的代码生成后端：把 rustc 的 MIR 翻成 mliruno 的 llvm 方言 IR。
+//!
+//! rustc 负责解析、宏展开、类型检查、借用检查与单态化；这里从每个代码生成单元（CGU）的单态项出发，
+//! 逐个函数把 MIR 翻成 llvm 方言文本，再用 mliruno 解析校验、按各 op 的 custom 形式重新打印。
+//!
+//! 用法：`rustc -Zcodegen-backend=<本 crate 的 dylib> --emit=llvm-ir ...`，
+//! 每个 CGU 得到一个 `.ll` 文件（内容是 mliruno 的 llvm 方言 IR）。
+//! 目标代码还要等 mliruno 的寄存器分配，目前不产出 `.o`。
+#![feature(rustc_private)]
+
+extern crate rustc_abi;
+extern crate rustc_codegen_ssa;
+extern crate rustc_data_structures;
+extern crate rustc_attr_ir;
+extern crate rustc_index;
+extern crate rustc_middle;
+extern crate rustc_session;
+extern crate rustc_span;
+extern crate rustc_target;
+
+// 与宿主 rustc 进程共用一份 rustc 的函数与静态量，避免重复
+#[allow(unused_extern_crates)]
+extern crate rustc_driver;
+
+mod cx;
+mod function;
+mod module;
+
+use std::any::Any;
+use std::sync::Arc;
+
+use rustc_codegen_ssa::back::write::produce_final_output_artifacts;
+use rustc_codegen_ssa::traits::CodegenBackend;
+use rustc_codegen_ssa::{CompiledModule, CompiledModules, CrateInfo, ModuleKind, TargetConfig};
+use rustc_data_structures::unord::UnordSet;
+use rustc_middle::dep_graph::IncrCompSession;
+use rustc_middle::mono::MonoItemPartitions;
+use rustc_middle::ty::TyCtxt;
+use rustc_session::{CodegenBackendInit, EarlySession, Session};
+use rustc_span::Symbol;
+use rustc_target::spec::Arch;
+use rustc_session::config::OutputFilenames;
+use rustc_session::output::OutputType;
+
+/// `codegen_crate` 交给 `join_codegen` 的结果：代码生成是同步做完的
+struct Ongoing {
+    modules: CompiledModules,
+    outputs: Arc<OutputFilenames>,
+}
+
+/// 后端本体：无状态，一次编译一个实例
+struct MlirunoBackend;
+
+impl CodegenBackend for MlirunoBackend {
+    fn name(&self) -> &'static str {
+        "mliruno"
+    }
+
+    fn init(&mut self, sess: &EarlySession) -> (CodegenBackendInit, TargetConfig) {
+        // 目标默认开启的特性（目标描述里的 `+xxx`），外加 -Ctarget-feature 里的 `+xxx`；
+        // aarch64 的 neon 是 ABI 必需的，目标描述里写的是 LLVM 的名字，这里补上 rust 的名字
+        let mut features = UnordSet::default();
+        let explicit = sess.opts.cg.target_feature.clone();
+        for f in sess.target.features.split(',').chain(explicit.split(',')) {
+            if let Some(name) = f.strip_prefix('+') {
+                features.insert(Symbol::intern(name));
+            }
+        }
+        if sess.target.arch == Arch::AArch64 {
+            features.insert(Symbol::intern("neon"));
+            features.insert(Symbol::intern("fp-armv8"));
+        }
+        let config = TargetConfig {
+            rust_target_features: features,
+            has_reliable_f16: false,
+            has_reliable_f16_math: false,
+            has_reliable_f16b: false,
+            has_reliable_f128: false,
+            has_reliable_f128_math: false,
+        };
+        (CodegenBackendInit::default(), config)
+    }
+
+    fn target_cpu(&self, sess: &Session) -> String {
+        match sess.opts.cg.target_cpu {
+            Some(ref name) => name.clone(),
+            None => sess.target.cpu.to_string(),
+        }
+    }
+
+    fn codegen_crate(&self, tcx: TyCtxt<'_>) -> Box<dyn Any> {
+        let MonoItemPartitions { codegen_units, .. } = tcx.collect_and_partition_mono_items(());
+        let outputs = tcx.output_filenames(());
+        let mut modules = Vec::new();
+        for cgu in codegen_units {
+            let name = cgu.name();
+            let Some(text) = module::codegen_cgu(tcx, name) else { continue };
+            let path = outputs.temp_path_for_cgu(OutputType::LlvmAssembly, name.as_str());
+            if let Err(e) = std::fs::write(&path, text) {
+                tcx.dcx().fatal(format!("mliruno: 写 {} 失败: {e}", path.display()));
+            }
+            modules.push(CompiledModule {
+                name: name.to_string(),
+                kind: ModuleKind::Regular,
+                object: None,
+                global_asm_object: None,
+                dwarf_object: None,
+                bytecode: None,
+                assembly: None,
+                llvm_ir: Some(path),
+            });
+        }
+        tcx.dcx().abort_if_errors();
+        Box::new(Ongoing { modules: CompiledModules { modules, allocator_module: None }, outputs: outputs.clone() })
+    }
+
+    fn join_codegen(
+        &self,
+        ongoing_codegen: Box<dyn Any>,
+        sess: &Session,
+        _incr_comp_session: Option<&mut IncrCompSession>,
+        _crate_info: &CrateInfo,
+    ) -> CompiledModules {
+        let ongoing = *ongoing_codegen.downcast::<Ongoing>().expect("codegen_crate 返回的不是 Ongoing");
+        // 把各 CGU 的临时文件按 --emit / -o 复制到最终位置
+        produce_final_output_artifacts(sess, &ongoing.modules, &ongoing.outputs);
+        if !sess.opts.output_types.contains_key(&OutputType::LlvmAssembly) && !sess.opts.cg.save_temps {
+            for m in &ongoing.modules.modules {
+                if let Some(p) = &m.llvm_ir {
+                    let _ = std::fs::remove_file(p);
+                }
+            }
+        }
+        ongoing.modules
+    }
+}
+
+/// rustc 用 `-Zcodegen-backend=<dylib>` 加载后端时找的入口
+#[unsafe(no_mangle)]
+pub fn __rustc_codegen_backend() -> Box<dyn CodegenBackend> {
+    Box::new(MlirunoBackend)
+}

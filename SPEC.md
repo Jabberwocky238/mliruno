@@ -573,3 +573,15 @@ moremath 就是现有的 moremath（`~/mliruno-bak/crates/moremath`，0.2.3：bf
   `Exec`（7.1）是它的 dyn 形式。
 - 已实现：`Executor::execute_ordered(tasks, each)`（缺省实现先收集再回调；`ThreadSingle` 跑一个回调一个；`ThreadMulti` 每个槽位
   一个完成标志，调用线程按顺序等下一个、等的时候先帮自己这批再帮别的批）。子任务用 `split` 嵌套拆分。
+
+## 10. 命令行工具与 ulang（用户 2026-12-06 定）
+
+- 命令行工具在根包 `src/main/`，每个文件一个，名字带 `uno` 前缀：`uno-opt`（对应 mlir-opt）、`uno-mc`（llvm-mc）、`uno-readelf`（llvm-readelf）。
+- `ulang`（`src/main/ulang.rs`）对标 clang 的编译器驱动。
+  - 按扩展名决定从哪步开始：`.s` → 汇编；目标方言 `.mlir` → 直接编码；`.o` / `.a` → 链接。
+  - `-c` / `-S` 决定停在哪步；缺省用 mlirtarget 的 `Linker` 静态链接，不调外部链接器，不自动加 crt / libc。
+- 源语言前端不自己写（C/C++ 前端 cfront 已放弃）：**用 rustc 做前端**，写 rustc 代码生成后端 `crates/rustc_codegen_mliruno`。
+  - rustc 负责解析、类型检查、借用检查、单态化；后端把 MIR 翻成 llvm 方言 IR，用 mliruno 解析校验后输出（`--emit=llvm-ir`）。
+  - 该 crate 依赖 nightly（`rustc_private` + rustc-dev 组件），**不进主 workspace**：自带 `[workspace]` 与 `rust-toolchain.toml`，按发布版本依赖 `mliruno`（本地 `[patch.crates-io]` 指向仓库）。这是"不新增 crate"的例外。
+  - ulang 编 `.rs`：调 `rustc -Zcodegen-backend=<该后端 dylib>`，目前只支持 `-S -emit-llvm`；产出目标文件要等 llvm → 目标机下降有寄存器分配。
+  - 语义用 `crates/rustc_codegen_mliruno/tests/run.sh` 验证：借上游 mlir-translate / llc 编出来与 C 驱动链接运行。

@@ -2,13 +2,16 @@
 //!
 //! | 输入 | 处理 |
 //! | --- | --- |
-//! | `.c` | C 前端（尚未实现，报错） |
+//! | `.rs` | rustc 做前端、mliruno 的 rustc 后端（`crates/rustc_codegen_mliruno`）把 MIR 翻成 llvm 方言；目前只能 `-S -emit-llvm` |
 //! | `.mlir` | 读入 IR；须已是目标方言（`func.func` 里是机器指令、`memref.global` 是数据） |
 //! | `.s` | 汇编：非 `.L` 开头的标签开始一个函数，`.globl` 标出全局符号 |
 //! | `.o` / `.a` | 只参与链接 |
 //!
 //! 缺省链接成静态可执行文件（mlirtarget 自带的 `Linker`，不调外部链接器，也不自动加 crt / libc：
 //! 需要时把 `crt1.o`、`libc.a` 等作为输入或用 `-l` 给出）。`-c` 只生成目标文件，`-S` 只生成汇编。
+//!
+//! `.rs` 按 `--crate-type=lib`、`-Cpanic=abort` 编译；rustc 用 `rustc +nightly`（`ULANG_RUSTC` 可换），
+//! 后端 dylib 依次找 `ULANG_RUSTC_BACKEND`、ulang 所在目录、仓库里 `crates/rustc_codegen_mliruno/target/{release,debug}`。
 //!
 //! 选项照 clang：`-o`、`-c`、`-S`、`-target <三元组>` / `--target=<三元组>`、`-march=`（RISC-V 扩展）、
 //! `-L<目录>`、`-l<名字>`、`-e <入口>`、`-nostdlib`（总是如此，接受后忽略）、`-O<n>`（接受后忽略）、
@@ -34,6 +37,7 @@ const HELP: &str = "\
 
   -c                 只编译 / 汇编，生成 .o
   -S                 只生成汇编 .s
+  -emit-llvm         与 -S 同用：生成 llvm 方言 IR（.ll），目前 .rs 只支持这一种
   -o <文件>          输出文件（缺省：a.out / <输入>.o / <输入>.s）
   -target <三元组>   目标：aarch64、riscv64、riscv32、x86_64、i386（也写 --target=..）
   -march=<isa>       RISC-V 扩展，如 rv64gc、rv64imac_zba_zbb
@@ -41,10 +45,10 @@ const HELP: &str = "\
   -l<名字>           链接 lib<名字>.a
   -e <符号>          入口符号（缺省 _start）
   -nostdlib          （总是如此）
-  -O<n>              （接受，暂不起作用）
+  -O<n>              .rs 交给 rustc -O；其余暂不起作用
   --help             显示帮助
 
-输入：.c（C 前端尚未实现）、.mlir（目标方言 IR）、.s（汇编）、.o、.a";
+输入：.rs（Rust）、.mlir（目标方言 IR）、.s（汇编）、.o、.a";
 
 /// 停在哪一步
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -64,6 +68,10 @@ struct Options {
     /// 输入：文件，或 `-l` 给出的库名（保持命令行顺序）
     inputs: Vec<Input>,
     entry: Option<String>,
+    /// `-emit-llvm`
+    emit_llvm: bool,
+    /// `-O<n>`，n > 0
+    optimize: bool,
 }
 
 enum Input {
@@ -81,6 +89,8 @@ impl Options {
             lib_dirs: Vec::new(),
             inputs: Vec::new(),
             entry: None,
+            emit_llvm: false,
+            optimize: false,
         };
         let mut it = args.iter();
         let value = |it: &mut std::slice::Iter<'_, String>, opt: &str| it.next().cloned().ok_or_else(|| format!("{opt} 缺少参数"));
@@ -89,6 +99,7 @@ impl Options {
                 "--help" | "-help" => return Ok(None),
                 "-c" => o.stop = Stop::Object,
                 "-S" => o.stop = Stop::Asm,
+                "-emit-llvm" => o.emit_llvm = true,
                 "-o" => o.output = Some(value(&mut it, "-o")?),
                 "-target" | "--target" => o.triple = value(&mut it, "-target")?,
                 "-e" => o.entry = Some(value(&mut it, "-e")?),
@@ -100,7 +111,8 @@ impl Options {
                 _ if a.starts_with("-o") && a.len() > 2 => o.output = Some(a[2..].to_string()),
                 _ if a.starts_with("-L") => o.lib_dirs.push(a[2..].into()),
                 _ if a.starts_with("-l") => o.inputs.push(Input::Lib(a[2..].to_string())),
-                _ if a.starts_with("-O") || a.starts_with("-f") || a.starts_with("-W") || a.starts_with("-m") || a.starts_with("-std=") => {}
+                _ if a.starts_with("-O") => o.optimize = a != "-O0",
+                _ if a.starts_with("-f") || a.starts_with("-W") || a.starts_with("-m") || a.starts_with("-std=") => {}
                 _ if a.starts_with('-') && a.len() > 1 => return Err(format!("不认识的选项 `{a}`")),
                 _ => o.inputs.push(Input::File(a.into())),
             }
@@ -388,7 +400,6 @@ impl<'d> Driver<'d> {
         match ext(path) {
             "mlir" => self.dialects.parse(self.ctx, src, self.exec).map_err(|e| format!("{}: {e}", path.display())),
             "s" | "S" | "asm" => self.asm_to_ir(path, src),
-            "c" | "h" | "i" => Err(format!("{}: C 前端尚未实现", path.display())),
             e => Err(format!("{}: 不认识的输入类型 `.{e}`", path.display())),
         }
     }
@@ -459,6 +470,63 @@ fn out_path(o: &Options, input: &Path, suffix: &str, single: bool) -> Result<Pat
     }
 }
 
+/// rustc 的目标三元组（目标文件是 ELF，按 Linux 的三元组）
+fn rustc_target(arch: Arch) -> &'static str {
+    match arch {
+        Arch::Aarch64 => "aarch64-unknown-linux-gnu",
+        Arch::X86_64 => "x86_64-unknown-linux-gnu",
+        Arch::I386 => "i686-unknown-linux-gnu",
+        Arch::Riscv64 { .. } => "riscv64gc-unknown-linux-gnu",
+        Arch::Riscv32 { .. } => "riscv32imac-unknown-none-elf",
+    }
+}
+
+/// 找 rustc 后端的动态库
+fn rustc_backend() -> Result<PathBuf, String> {
+    if let Some(p) = std::env::var_os("ULANG_RUSTC_BACKEND") {
+        return Ok(p.into());
+    }
+    let lib = format!("{}rustc_codegen_mliruno{}", std::env::consts::DLL_PREFIX, std::env::consts::DLL_SUFFIX);
+    let exe = std::env::current_exe().map_err(|e| format!("取不到 ulang 的路径：{e}"))?;
+    let dir = exe.parent().unwrap_or(Path::new("."));
+    let mut candidates = vec![dir.join(&lib)];
+    // 开发时：ulang 在 <仓库>/target/<profile>/，后端在 <仓库>/crates/rustc_codegen_mliruno/target/<profile>/
+    if let Some(repo) = dir.parent().and_then(Path::parent) {
+        for profile in ["release", "debug"] {
+            candidates.push(repo.join("crates/rustc_codegen_mliruno/target").join(profile).join(&lib));
+        }
+    }
+    candidates.iter().find(|p| p.is_file()).cloned().ok_or_else(|| {
+        format!(
+            "找不到 rustc 后端 {lib}（先在 crates/rustc_codegen_mliruno 里 cargo build，或用 ULANG_RUSTC_BACKEND 指定）；找过：{}",
+            candidates.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", ")
+        )
+    })
+}
+
+/// `.rs` → llvm 方言 IR：调 rustc，代码生成交给 mliruno 的 rustc 后端
+fn compile_rust(o: &Options, arch: Arch, input: &Path, out: &Path) -> Result<(), String> {
+    let backend = rustc_backend()?;
+    let mut cmd = match std::env::var_os("ULANG_RUSTC") {
+        Some(rustc) => std::process::Command::new(rustc),
+        None => {
+            let mut c = std::process::Command::new("rustc");
+            c.arg("+nightly");
+            c
+        }
+    };
+    cmd.arg(format!("-Zcodegen-backend={}", backend.display()))
+        .args(["--crate-type=lib", "--edition=2024", "-Cpanic=abort", "--emit=llvm-ir", "--target", rustc_target(arch)])
+        .arg("-o")
+        .arg(out)
+        .arg(input);
+    if o.optimize {
+        cmd.arg("-O");
+    }
+    let status = cmd.status().map_err(|e| format!("启动 rustc 失败：{e}"))?;
+    if status.success() { Ok(()) } else { Err(format!("{}: rustc 失败（{status}）", input.display())) }
+}
+
 fn run(o: &Options) -> Result<(), String> {
     let arch = Arch::new(&o.triple, o.march.as_deref())?;
     let dialects = arch.dialects(o.march.as_deref());
@@ -466,6 +534,28 @@ fn run(o: &Options) -> Result<(), String> {
     dialects.declare_traits(&mut ctx);
     let exec = ThreadMulti::default();
     let drv = Driver { arch, dialects: &dialects, ctx: &ctx, exec: &exec };
+
+    let rust: Vec<&Path> = o
+        .inputs
+        .iter()
+        .filter_map(|i| match i {
+            Input::File(p) if ext(p) == "rs" => Some(p.as_path()),
+            _ => None,
+        })
+        .collect();
+    if !rust.is_empty() {
+        if o.stop != Stop::Asm || !o.emit_llvm || rust.len() != o.inputs.len() {
+            return Err("Rust 源码目前只能单独用 -S -emit-llvm 编译（生成目标代码要等 llvm → 目标机下降有寄存器分配）".to_string());
+        }
+        let single = rust.len() == 1;
+        for path in rust {
+            compile_rust(o, arch, path, &out_path(o, path, "ll", single)?)?;
+        }
+        return Ok(());
+    }
+    if o.emit_llvm {
+        return Err("-emit-llvm 目前只用于 .rs 输入".to_string());
+    }
 
     let sources: Vec<&Path> = o
         .inputs

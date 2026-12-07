@@ -1,0 +1,5 @@
+# rustc_private 需要 nightly 与 rustc-dev 组件；后端接口随 nightly 变化，升级时对照 rust-lang/rust 的
+# compiler/rustc_codegen_ssa/src/traits/backend.rs 与 compiler/rustc_codegen_cranelift
+[toolchain]
+channel = "nightly"
+components = ["rustc-dev", "llvm-tools", "rust-src"]
