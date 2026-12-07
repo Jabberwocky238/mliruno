@@ -72,6 +72,36 @@ fn clean(t: &str) -> String {
     out
 }
 
+/// 同 [`clean`]，原地去掉（输出只会变短）
+fn clean_owned(t: String) -> String {
+    let mut b = t.into_bytes();
+    let (mut w, mut from, mut hidden) = (0, 0, false);
+    for i in 0..b.len() {
+        let c = b[i];
+        if !(1..=4).contains(&c) {
+            continue;
+        }
+        if !hidden {
+            b.copy_within(from..i, w);
+            w += i - from;
+        }
+        match c {
+            3 => hidden = true,
+            4 => hidden = false,
+            _ => {}
+        }
+        from = i + 1;
+    }
+    if !hidden {
+        let n = b.len() - from;
+        b.copy_within(from.., w);
+        w += n;
+    }
+    b.truncate(w);
+    // 去掉的只是单字节的 ASCII 控制符与它们围起的整段，剩下的仍是合法 UTF-8
+    String::from_utf8(b).expect("去掉标记后仍是 UTF-8")
+}
+
 /// `text[i..]` 处可取别名的片段（按方言给出的规则 `rules`）：（结束位置，基础名）
 fn aliased_at(rules: &[(&'static str, &'static str)], text: &str, i: usize) -> Option<(usize, &'static str)> {
     // 先查前一个字符（逐字节等价于原来的按字符判断：非 ASCII 字节不是字母数字），再按首字节筛规则：
@@ -198,7 +228,8 @@ fn realias(rules: &[(&'static str, &'static str)], body: String, exec: &dyn Exec
     if spans.is_empty() && !body.as_bytes().iter().any(|&c| (1..=4).contains(&c)) {
         return body;
     }
-    let body = body.as_str();
+    let owned = body;
+    let body = owned.as_str();
     // 去重：每段文字的首次（计入统计的）出现
     let mut order: Vec<(&str, &'static str)> = Vec::new();
     for &(s, e, base, visited) in &spans {
@@ -208,7 +239,8 @@ fn realias(rules: &[(&'static str, &'static str)], body: String, exec: &dyn Exec
         }
     }
     if order.is_empty() {
-        return clean(body);
+        // 没有要取的别名：原地去掉标记，不复制整个输出
+        return clean_owned(owned);
     }
     // 嵌套深度：里面有其它可取别名的片段时比它们深一层
     let depth_of = |t: &str| -> usize {
