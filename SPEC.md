@@ -256,7 +256,10 @@ mliruno 体系下 IR 的范围比 MLIR 大得多：机器码本身、平台特�
 - **x86**：方言名就叫 `x86`，不拆。A 类（上游的 `x86.avx*` / `x86.amx.*`）与 C 类（机器指令）同在一个方言里，各 op 留着。
 - **arm**：上游 `arm_neon` / `arm_sve` / `arm_sme` 三个方言合并为一个 `arm` 方言（A 类），与机器指令的 `aarch64` 方言（C 类）分开。
 - **spirv**（尚未迁移）：B 类。spirv op 本身就是 SPIR-V 指令，IR 直接序列化为 SPIR-V 二进制；mlirtarget 只做模块头等容器层（见 8.1）。
-- mlirtarget 遇到不能直接输出的 op（A 类，或未分配寄存器的 C 类）报错，不静默跳过。
+- **输出前提：所有 op 都实现了 `McUNO`**（即注册了机器码形式，`Dialects::mc(kind)` 非空）。由**上游**（pass 流水线：转换、选指令、
+  寄存器分配）负责保证，mlirtarget 不做任何转换；A 类 op 没有 `McUNO`，必须在上游换掉。spirv 等 B 类 op 同样实现 `McUNO`
+  （其机器码形式就是 SPIR-V 二进制字）。前提不满足时 mlirtarget 报错并指出 op 名（现由 `print_mc` 报"没有机器码形式"），
+  不静默跳过；未分配寄存器的 C 类 op 有 `McUNO`，由其 `MCPrint` 报错。
 
 ### 6.6 方言的代码组织
 
@@ -559,6 +562,7 @@ mlirtarget 负责**输出**：通过 trait 和目标约束条件，把 IR 输出
 ### 8.1 分工：只做容器
 
 - **单条指令的编码全部交给各 op 自己的 `MCPrint` / `AsmPrint`**，mlirtarget 不参与指令编码。
+- **前提**：交给 mlirtarget 的 IR 里所有 op 都已实现 `McUNO`，由上游保证（见 6.5「目标即方言」）；mlirtarget 不负责下降或补转换。
 - mlirtarget 只做**容器层**：节 / 段布局、符号表、重定位、文件头、模块头、文件组织等指令之上的结构。
 - 容器输出应尽可能做成**流式**，并与并行（第 3 节 execute 架构）配合。
 - 输出端**可回头改写（seek）**：先写占位的文件头，各块编码完成即按顺序写出，最后回头修正文件头等全局字段。
