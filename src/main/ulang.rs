@@ -2,7 +2,7 @@
 //!
 //! | 输入 | 处理 |
 //! | --- | --- |
-//! | `.rs` | rustc 做前端、mliruno 的 rustc 后端（`crates/rustc_codegen_mliruno`）把 MIR 翻成 llvm 方言；再 mem2reg、规范化、CSE、选指令（目前只有 riscv64）、寄存器分配 |
+//! | `.rs` | rustc 做前端、mliruno 的 rustc 后端（`exts/rustc_codegen_mliruno`）把 MIR 翻成 llvm 方言；再 mem2reg、规范化、CSE、选指令（目前只有 riscv64）、寄存器分配 |
 //! | `.mlir` | 读入 IR；须已是目标方言（`func.func` 里是机器指令、`memref.global` 是数据） |
 //! | `.s` | 汇编：非 `.L` 开头的标签开始一个函数，`.globl` 标出全局符号 |
 //! | `.o` / `.a` | 只参与链接 |
@@ -11,7 +11,7 @@
 //! 需要时把 `crt1.o`、`libc.a` 等作为输入或用 `-l` 给出）。`-c` 只生成目标文件，`-S` 只生成汇编。
 //!
 //! `.rs` 按 `--crate-type=lib`、`-Cpanic=abort`、`-Ccodegen-units=1`（一个 `.rs` 一个目标文件）编译；rustc 用 `rustc +nightly`（`ULANG_RUSTC` 可换），
-//! 后端 dylib 依次找 `ULANG_RUSTC_BACKEND`、ulang 所在目录、仓库里 `crates/rustc_codegen_mliruno/target/{release,debug}`。
+//! 后端 dylib 依次找 `ULANG_RUSTC_BACKEND`、ulang 所在目录、仓库里 `exts/rustc_codegen_mliruno/target/{release,debug}`。
 //!
 //! 选项照 clang：`-o`、`-c`、`-S`、`-target <三元组>` / `--target=<三元组>`、`-march=`（RISC-V 扩展）、
 //! `-L<目录>`、`-l<名字>`、`-e <入口>`、`-nostdlib`（总是如此，接受后忽略）、`-O<n>`（接受后忽略）、
@@ -533,15 +533,15 @@ fn rustc_backend() -> Result<PathBuf, String> {
     let exe = std::env::current_exe().map_err(|e| format!("取不到 ulang 的路径：{e}"))?;
     let dir = exe.parent().unwrap_or(Path::new("."));
     let mut candidates = vec![dir.join(&lib)];
-    // 开发时：ulang 在 <仓库>/target/<profile>/，后端在 <仓库>/crates/rustc_codegen_mliruno/target/<profile>/
+    // 开发时：ulang 在 <仓库>/target/<profile>/，后端在 <仓库>/exts/rustc_codegen_mliruno/target/<profile>/
     if let Some(repo) = dir.parent().and_then(Path::parent) {
         for profile in ["release", "debug"] {
-            candidates.push(repo.join("crates/rustc_codegen_mliruno/target").join(profile).join(&lib));
+            candidates.push(repo.join("exts/rustc_codegen_mliruno/target").join(profile).join(&lib));
         }
     }
     candidates.iter().find(|p| p.is_file()).cloned().ok_or_else(|| {
         format!(
-            "找不到 rustc 后端 {lib}（先在 crates/rustc_codegen_mliruno 里 cargo build，或用 ULANG_RUSTC_BACKEND 指定）；找过：{}",
+            "找不到 rustc 后端 {lib}（先在 exts/rustc_codegen_mliruno 里 cargo build，或用 ULANG_RUSTC_BACKEND 指定）；找过：{}",
             candidates.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", ")
         )
     })

@@ -1,5 +1,5 @@
 # rustc 的代码生成后端：rustc 负责解析、类型检查、借用检查直到 MIR，这里把 MIR 翻成 mliruno IR。
-# 用 nightly（rustc_private）编译，所以不进主 workspace（自己的 [workspace]，工具链见 rust-toolchain.toml）。
+# 用 nightly（rustc_private）编译，所以不进主 workspace，也不算 mliruno 的 crate 之一，放在 exts/（自己的 [workspace]，工具链见 rust-toolchain.toml）。
 # 用法：rustc -Zcodegen-backend=<本 crate 的 dylib> ...
 [package]
 name = "rustc_codegen_mliruno"
@@ -20,13 +20,13 @@ mliruno = "=0.3.0"
 # 与主 workspace 相同：本地开发时 mliruno 各包解析到仓库里的代码
 [patch.crates-io]
 mliruno = { path = "../.." }
-moremath = { path = "../moremath" }
-moremath-macros = { path = "../moremath/macros" }
-mlircontext = { path = "../mlircontext" }
-mlirformat = { path = "../mlirformat" }
-mlirformat-macros = { path = "../mlirformat/macros" }
-mlirpass = { path = "../mlirpass" }
-mlirtarget = { path = "../mlirtarget" }
+moremath = { path = "../../crates/moremath" }
+moremath-macros = { path = "../../crates/moremath/macros" }
+mlircontext = { path = "../../crates/mlircontext" }
+mlirformat = { path = "../../crates/mlirformat" }
+mlirformat-macros = { path = "../../crates/mlirformat/macros" }
+mlirpass = { path = "../../crates/mlirpass" }
+mlirtarget = { path = "../../crates/mlirtarget" }
 
 [package.metadata.rust-analyzer]
 rustc_private = true

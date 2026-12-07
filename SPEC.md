@@ -580,9 +580,9 @@ moremath 就是现有的 moremath（`~/mliruno-bak/crates/moremath`，0.2.3：bf
 - `ulang`（`src/main/ulang.rs`）对标 clang 的编译器驱动。
   - 按扩展名决定从哪步开始：`.s` → 汇编；目标方言 `.mlir` → 直接编码；`.o` / `.a` → 链接。
   - `-c` / `-S` 决定停在哪步；缺省用 mlirtarget 的 `Linker` 静态链接，不调外部链接器，不自动加 crt / libc。
-- 源语言前端不自己写（C/C++ 前端 cfront 已放弃）：**用 rustc 做前端**，写 rustc 代码生成后端 `crates/rustc_codegen_mliruno`。
+- 源语言前端不自己写（C/C++ 前端 cfront 已放弃）：**用 rustc 做前端**，写 rustc 代码生成后端 `exts/rustc_codegen_mliruno`。
   - rustc 负责解析、类型检查、借用检查、单态化；后端把 MIR 翻成 llvm 方言 IR，用 mliruno 解析校验后输出（`--emit=llvm-ir`）。
-  - 该 crate 依赖 nightly（`rustc_private` + rustc-dev 组件），**不进主 workspace**：自带 `[workspace]` 与 `rust-toolchain.toml`，按发布版本依赖 `mliruno`（本地 `[patch.crates-io]` 指向仓库）。这是"不新增 crate"的例外。
+  - 该 crate 依赖 nightly（`rustc_private` + rustc-dev 组件），**不进主 workspace**：自带 `[workspace]` 与 `rust-toolchain.toml`，按发布版本依赖 `mliruno`（本地 `[patch.crates-io]` 指向仓库）。它放在 `exts/`，不算 mliruno 的 crate 之一（所以不受"不新增 crate"限制）。
   - ulang 编 `.rs`：调 `rustc -Zcodegen-backend=<该后端 dylib> -Ccodegen-units=1` 得到 llvm 方言；`-S -emit-llvm` 停在这里，
     否则接着 mem2reg → canonicalize → cse → `convert-llvm-to-riscv` → `riscv-regalloc`，再按 `-S` / `-c` / 链接输出。
     目前只有 riscv64 有 llvm → 目标机的下降。
