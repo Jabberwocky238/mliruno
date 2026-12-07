@@ -15,7 +15,7 @@ sysroot=$(rustc +nightly --print sysroot)/lib/rustlib/$(rustc +nightly -vV | sed
 rlibs="$(ls "$sysroot"/libcore-*.rlib) $(ls "$sysroot"/libcompiler_builtins-*.rlib)"
 trap 'rm -rf "$out"' EXIT
 # 每个用例：<名字>.rs 与 <名字>_driver.c。期望输出：同一份 .rs 用普通 rustc（LLVM 后端）编出来跑的结果
-for name in basic globals arith regs; do
+for name in basic globals arith regs args; do
     rustc +nightly -Cpanic=abort -O --emit=obj -o "$out/ref.o" "$here/$name.rs" 2>/dev/null
     cc -w "$here/${name}_driver.c" "$out/ref.o" $rlibs -o "$out/ref"
     expect=$("$out/ref")

@@ -189,43 +189,79 @@ fn dead_code(ssa: &mut SsaCfg<'_>, root: OpId) {
     }
 }
 
-/// 入口块参数按调用约定换成物理寄存器，块开头拷到虚拟寄存器（再转回 llvm 类型给还没转换的使用者）
+/// 入口块参数按调用约定（[`ctrl::assign_args`]）换成物理寄存器，块开头拷到虚拟寄存器（再转回 llvm 类型给还没转换的
+/// 使用者）；放在栈上的从进入时的 `sp` 起读出，参数删掉
 fn entry_args(pass: &str, b: &mut Build<'_, '_>, entry: mlircontext::BlockId) -> Result<(), PassError> {
     let args = b.ssa.args(entry).to_vec();
-    let (mut xi, mut fi) = (0u8, 0u8);
-    let mut regs = Vec::with_capacity(args.len());
+    let mut classes = Vec::with_capacity(args.len());
     for &a in &args {
         let ty = b.ty(a);
-        let reg: Type<'static> = match Class::of(&ty) {
-            Some(Class::X(_)) if xi < 8 => {
-                xi += 1;
-                Gpr::x(9 + xi).into()
-            }
-            Some(Class::F32 | Class::F64) if fi < 8 => {
-                fi += 1;
-                Fpr::f(9 + fi).into()
-            }
-            Some(_) => return Err(PassError::new(pass, "参数超过 8 个寄存器（栈上传参尚未支持）")),
+        match Class::of(&ty) {
+            Some(c) => classes.push(c),
             None => return Err(PassError::new(pass, alloc::format!("参数类型 `{ty}` 放不进寄存器"))),
-        };
-        regs.push((a, ty, reg));
+        }
     }
-    // 倒着插在块开头，拷贝的次序与参数一致
-    for (a, old, reg) in regs.into_iter().rev() {
-        let is_float = matches!(Class::of(&old), Some(Class::F32 | Class::F64));
-        b.ssa.set_value_type(a, reg);
-        let copy: ValueId = if is_float {
-            if matches!(Class::of(&old), Some(Class::F64)) {
-                b.value(&riscv::FsgnjD { rs1: a, rs2: a, rd: Fpr::default() }, At::Start(entry))
-            } else {
-                b.value(&riscv::FsgnjS { rs1: a, rs2: a, rd: Fpr::default() }, At::Start(entry))
+    let locs = ctrl::assign_args(&classes);
+    // 寄存器里的：倒着插在块开头，拷贝的次序与参数一致
+    for ((&a, &c), &l) in args.iter().zip(&classes).zip(&locs).rev() {
+        let old = b.ty(a);
+        let copy: ValueId = match l {
+            ctrl::ArgLoc::X(n) => {
+                b.ssa.set_value_type(a, Gpr::x(n).into());
+                b.value(&riscv::Addi { rs1: a, imm: Lo12::Imm(0), ..Default::default() }, At::Start(entry))
             }
-        } else {
-            b.value(&riscv::Addi { rs1: a, imm: Lo12::Imm(0), ..Default::default() }, At::Start(entry))
+            ctrl::ArgLoc::F(n) => {
+                b.ssa.set_value_type(a, Fpr::f(n).into());
+                if c == Class::F64 {
+                    b.value(&riscv::FsgnjD { rs1: a, rs2: a, rd: Fpr::default() }, At::Start(entry))
+                } else {
+                    b.value(&riscv::FsgnjS { rs1: a, rs2: a, rd: Fpr::default() }, At::Start(entry))
+                }
+            }
+            ctrl::ArgLoc::FInX(n) => {
+                b.ssa.set_value_type(a, Gpr::x(n).into());
+                if c == Class::F64 {
+                    b.value(&riscv::FmvDX { rs1: a, rd: Fpr::default(), ..Default::default() }, At::Start(entry))
+                } else {
+                    b.value(&riscv::FmvWX { rs1: a, rd: Fpr::default(), ..Default::default() }, At::Start(entry))
+                }
+            }
+            ctrl::ArgLoc::Stack(_) => continue,
         };
         let copy_op = b.ssa.defining_op(copy).expect("刚建的拷贝");
         let back = b.value(&UnrealizedConversionCast { inputs: alloc::vec![copy], outputs: alloc::vec![old], ..Default::default() }, At::After(copy_op));
         b.ssa.replace_uses_if(a, back, |u| u.op != copy_op);
+    }
+    // 栈上的：进入时 `sp + 偏移`；读出后参数删掉
+    if locs.iter().any(|l| matches!(l, ctrl::ArgLoc::Stack(_))) {
+        let sp_ty: Type<'static> = Gpr::x(2).into();
+        let sp = b.ssa.add_arg(entry, sp_ty, None);
+        let at = match b.ssa.first_op(entry) {
+            Some(o) => At::Before(o),
+            None => At::End(entry),
+        };
+        for ((&a, &c), &l) in args.iter().zip(&classes).zip(&locs) {
+            let ctrl::ArgLoc::Stack(off) = l else { continue };
+            let old = b.ty(a);
+            let offset = Lo12::Imm(off);
+            let rd = Gpr::default();
+            let v = match c {
+                Class::X(w) if w > 32 => b.value(&riscv::Ld { rs1: sp, rd, offset }, at),
+                Class::X(w) if w > 16 => b.value(&riscv::Lw { rs1: sp, rd, offset }, at),
+                Class::X(w) if w > 8 => b.value(&riscv::Lh { rs1: sp, rd, offset }, at),
+                Class::X(1) => b.value(&riscv::Lbu { rs1: sp, rd, offset }, at),
+                Class::X(_) => b.value(&riscv::Lb { rs1: sp, rd, offset }, at),
+                Class::F32 => b.value(&riscv::Flw { rs1: sp, rd: Fpr::default(), offset }, at),
+                Class::F64 => b.value(&riscv::Fld { rs1: sp, rd: Fpr::default(), offset }, at),
+            };
+            let back = b.value(&UnrealizedConversionCast { inputs: alloc::vec![v], outputs: alloc::vec![old], ..Default::default() }, at);
+            b.ssa.replace_all_uses(a, back);
+        }
+        for (i, l) in locs.iter().enumerate().rev() {
+            if matches!(l, ctrl::ArgLoc::Stack(_)) {
+                b.ssa.erase_arg(entry, i);
+            }
+        }
     }
     Ok(())
 }

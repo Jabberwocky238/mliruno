@@ -109,7 +109,8 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
     pub(super) fn live_in(&mut self, r: Gpr) -> ValueId {
         let entry = self.entry();
         let ty: Type<'static> = r.into();
-        if let Some(&v) = self.rw.ssa().args(entry).iter().find(|&&v| *self.rw.ssa().value_type(v) == ty) {
+        // 按寄存器比（读入的类型与构造的类型表示不同）
+        if let Some(&v) = self.rw.ssa().args(entry).iter().find(|&&v| Gpr::try_from(self.rw.ssa().value_type(v)) == Ok(r)) {
             return v;
         }
         self.rw.add_arg(entry, ty)

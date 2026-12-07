@@ -590,6 +590,9 @@ moremath 就是现有的 moremath（`~/mliruno-bak/crates/moremath`，0.2.3：bf
   - `riscv-regalloc`（mlirpass）是线性扫描：区间取活跃范围的外包；跨调用的值只用 `s*` / `fs*`（序言 / 尾声里保存恢复）；
     拷贝两端优先同一寄存器；放不下的值溢出到栈槽（用前读进 t0–t2 / ft0–ft2，定义后存回）。块参数在 `j` / `fallthrough`
     前做并行拷贝（带实参的 `bcond` 边先拆块）；`auipc` 在每个使用者前重算；帧对象经帧指针 s0 访问。
+  - 调用约定（LP64D）：整数 a0–a7、浮点 fa0–fa7，浮点寄存器用完占剩下的整数寄存器（fmv），再用完按次序上栈（每个 8 字节）。
+    调用方选指令时用 `addi sp, sp, 0` 标出"调用时的 sp"并往它上面存实参，寄存器分配把它换成序言后的 sp、在帧底留出实参区；
+    被调用方从进入时的 sp（经帧指针）读。
   - 全局数据 `llvm.mlir.global` 由 mlirtarget 的 `GlobalData` 输出（`dense` 初值，或 initializer 里的
     constant / addressof / insertvalue 拼成字节与地址重定位）。
   - 语义验证（tests/ 下，各用例与普通 rustc 的结果比对）：`run.sh` 借上游 mlir-translate / llc；`run-riscv.sh` 全走 mliruno

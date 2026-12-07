@@ -15,10 +15,11 @@
 //!    保留不分配：`x0`、`ra`、`sp`、`gp`、`tp`、`t0`–`t3`、`t6`（临时、`auipc`、大偏移地址），有帧对象时的 `s0`；`ft0`–`ft2`。
 //! 5. 分支传参：在 `j` / `fallthrough` 前做并行拷贝（先存进溢出的形参，再寄存器间移动、成环时借 `t0` / `ft0`，
 //!    最后从栈槽读进寄存器），实参换成落在形参寄存器里的值；溢出的形参删掉。
-//! 6. 栈帧（`N` 为 16 的倍数，`sp1 = sp_in - N`）：`[sp1, sp1 + S)` 是溢出槽，之后存用到的被调用者保存寄存器与
+//! 6. 栈帧（`N` 为 16 的倍数，`sp1 = sp_in - N`）：`[sp1, sp1 + O)` 是调用时栈上实参区（选指令用 `addi sp, sp, 0`
+//!    标出"调用时的 sp"），`[sp1 + O, sp1 + S)` 是溢出槽，之后存用到的被调用者保存寄存器与
 //!    调用方的 `s0`，`[sp_in - A, sp_in)` 是选指令放好的帧对象（`sp_in - 偏移`，见 `LlvmToRiscv`）。函数里用到
-//!    `sp_in` 的地方换成帧指针 `s0 = sp_in`；返回（`jr`）前把返回地址拷进 `ra`，恢复被调用者保存寄存器、`s0` 与 `sp`。
-//!    没有帧对象就不用 `s0` 作帧指针。
+//!    `sp_in` 的地方（帧对象、栈上传进来的实参）换成帧指针 `s0 = sp_in`；返回（`jr`）前把返回地址拷进 `ra`，恢复被调用者保存寄存器、`s0` 与 `sp`。
+//!    没用到 `sp_in` 就不用 `s0` 作帧指针。
 //!
 //! 偏移放不进 12 位时，用 `t6` 现算地址。
 
@@ -239,11 +240,12 @@ impl<'s, 'a> Func<'s, 'a> {
     fn run(mut self) -> Result<(), String> {
         let entry = self.ssa.blocks(self.region)[0];
         let sp_in = self.live_in(entry, Class::X, SP);
+        self.outgoing_args(sp_in)?;
         self.rematerialize_auipc();
         self.localize_physical(entry, sp_in);
         let frame = self.frame_extent(sp_in)?;
-        // 帧对象经帧指针访问（先用占位值，序言里定义）
-        let fp = (frame > 0).then(|| {
+        // 帧对象、栈上传进来的实参经帧指针访问（先用占位值，序言里定义）
+        let fp = self.ssa.has_uses(sp_in).then(|| {
             let fp = self.ssa.forward(Gpr::x(FP).into());
             self.ssa.replace_all_uses(sp_in, fp);
             fp
@@ -431,6 +433,32 @@ impl<'s, 'a> Func<'s, 'a> {
             Class::F => self.put(c, &riscv::FsgnjD { rs1: src, rs2: src, rd: Fpr::f(dst) }),
         };
         self.ssa.result(o, 0)
+    }
+
+    /// 调用时栈上的实参：选指令用 `addi sp, sp, 0`（结果是 `sp`）标出"调用时的 sp"，这里换成序言之后的 `sp`，
+    /// 并在槽区最下面留出实参区（取各处最大的偏移）
+    fn outgoing_args(&mut self, sp_in: ValueId) -> Result<(), String> {
+        let marks: Vec<OpId> = self
+            .ssa
+            .uses(sp_in)
+            .iter()
+            .map(|u| u.op)
+            .filter(|&o| {
+                copy_src(self.ssa, o) == Some(sp_in) && reg_of(self.ssa.value_type(self.ssa.result(o, 0))) == Some((Class::X, Some(SP)))
+            })
+            .collect();
+        let mut size = 0i64;
+        for m in marks {
+            let r = self.ssa.result(m, 0);
+            for u in self.ssa.uses(r) {
+                let off = imm_of(self.ssa, u.op).ok_or_else(|| format!("`{}` 用到调用时的 `sp` 的方式不认识", self.ssa.name(u.op)))?;
+                size = size.max(off + 8);
+            }
+            self.ssa.replace_all_uses(r, self.sp1);
+            self.ssa.erase(m);
+        }
+        self.used = self.used.max((size + 15) / 16 * 16);
+        Ok(())
     }
 
     /// 第 1 步：`auipc` 在每个使用者前重算

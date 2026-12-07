@@ -18,7 +18,7 @@ musl=${MUSL_RV64:?请把 MUSL_RV64 设为 riscv64 musl 的目录}
 export ULANG_RUSTC_BACKEND=$(ls "$root"/target/debug/librustc_codegen_mliruno.* | grep -E '\.(dylib|so)$' | head -1)
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
-names="basic globals arith regs"
+names="basic globals arith regs args"
 
 # C 驱动在容器里编，带出 libgcc.a
 mkdir -p "$out/m"

@@ -27,6 +27,48 @@ use crate::{Rewriter, Rule, RuleTable};
 /// 参数 / 返回值寄存器的个数（`a0`–`a7`、`fa0`–`fa7`）
 const ARG_REGS: u8 = 8;
 
+/// 一个实参放在哪（LP64D）
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum ArgLoc {
+    /// 整数寄存器 `x<n>`
+    X(u8),
+    /// 浮点寄存器 `f<n>`
+    F(u8),
+    /// 浮点寄存器用完后，浮点数放进整数寄存器 `x<n>`（按位）
+    FInX(u8),
+    /// 栈上：调用时 `sp` 起的字节偏移（每个 8 字节）
+    Stack(i64),
+}
+
+/// 各实参的位置：整数依次 `a0`–`a7`，浮点依次 `fa0`–`fa7`，浮点寄存器用完后用剩下的整数寄存器，
+/// 都用完的放栈上（按次序，每个占 8 字节）
+pub(super) fn assign_args(cs: &[Class]) -> Vec<ArgLoc> {
+    let (mut xi, mut fi, mut stack) = (0u8, 0u8, 0i64);
+    let mut out = Vec::with_capacity(cs.len());
+    for &c in cs {
+        let l = match c {
+            Class::X(_) if xi < ARG_REGS => {
+                xi += 1;
+                ArgLoc::X(9 + xi)
+            }
+            Class::F32 | Class::F64 if fi < ARG_REGS => {
+                fi += 1;
+                ArgLoc::F(9 + fi)
+            }
+            Class::F32 | Class::F64 if xi < ARG_REGS => {
+                xi += 1;
+                ArgLoc::FInX(9 + xi)
+            }
+            _ => {
+                stack += 8;
+                ArgLoc::Stack(stack - 8)
+            }
+        };
+        out.push(l);
+    }
+    out
+}
+
 /// 块 `b` 在布局上的下一块
 fn next_block(rw: &Rewriter<'_, '_>, b: BlockId) -> Option<BlockId> {
     let ssa = rw.ssa();
@@ -317,22 +359,48 @@ impl<'a> Rule<'a> for Call {
                 None => return false,
             },
         };
-        let mut e = Emit::new(rw, op);
-        let (mut xi, mut fi) = (0u8, 0u8);
-        let mut implicit_uses = Vec::with_capacity(args.len());
+        let mut classes = Vec::with_capacity(args.len());
         for &v in args {
-            let Some(c) = Class::of(e.rw.ssa().value_type(v)) else { return false };
+            let Some(c) = Class::of(rw.ssa().value_type(v)) else { return false };
+            classes.push(c);
+        }
+        let locs = assign_args(&classes);
+        let mut e = Emit::new(rw, op);
+        // 栈上的实参先存（`addi sp, sp, 0` 标出"调用时的 sp"，寄存器分配时换成序言之后的 sp），
+        // 再拷进参数寄存器（拷贝紧挨着调用）
+        let mut regs = Vec::with_capacity(args.len());
+        let mut cur_sp = None;
+        for ((&v, &c), &l) in args.iter().zip(&classes).zip(&locs) {
             let Some(x) = e.get(v) else { return false };
-            let copy = match c {
-                Class::X(_) if xi < ARG_REGS => {
-                    xi += 1;
-                    e.mv_to(x, Gpr::x(9 + xi))
+            match l {
+                ArgLoc::Stack(off) => {
+                    let sp = match cur_sp {
+                        Some(sp) => sp,
+                        None => {
+                            let sp_in = e.live_in(Gpr::x(2));
+                            let sp = e.v(&riscv::Addi { rs1: sp_in, rd: Gpr::x(2), imm: Lo12::Imm(0) });
+                            cur_sp = Some(sp);
+                            sp
+                        }
+                    };
+                    let offset = Lo12::Imm(off);
+                    match c {
+                        Class::X(_) => e.op(&riscv::Sd { data: x, rs1: sp, offset }),
+                        Class::F32 => e.op(&riscv::Fsw { data: x, rs1: sp, offset }),
+                        Class::F64 => e.op(&riscv::Fsd { data: x, rs1: sp, offset }),
+                    };
                 }
-                Class::F32 | Class::F64 if fi < ARG_REGS => {
-                    fi += 1;
-                    e.fmv_to(x, Fpr::f(9 + fi), c == Class::F64)
-                }
-                _ => return false,
+                l => regs.push((x, c, l)),
+            }
+        }
+        let mut implicit_uses = Vec::with_capacity(regs.len());
+        for (x, c, l) in regs {
+            let copy = match l {
+                ArgLoc::X(n) => e.mv_to(x, Gpr::x(n)),
+                ArgLoc::F(n) => e.fmv_to(x, Fpr::f(n), c == Class::F64),
+                ArgLoc::FInX(n) if c == Class::F64 => e.v(&riscv::FmvXD { rs1: x, rd: Gpr::x(n), ..Default::default() }),
+                ArgLoc::FInX(n) => e.v(&riscv::FmvXW { rs1: x, rd: Gpr::x(n), ..Default::default() }),
+                ArgLoc::Stack(_) => unreachable!("栈上的实参已存"),
             };
             implicit_uses.push(copy);
         }
