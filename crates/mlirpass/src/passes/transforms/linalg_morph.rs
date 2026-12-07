@@ -209,8 +209,8 @@ fn named_to_category(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, table: &GeneralizeTab
     let Some(kind) = named_kind(ssa.op_ref(op).name()) else { return };
     let Some(p) = table.parts(ssa, op) else { return };
     let maps = p.maps.unwrap_or_else(|| {
-        let n = p.outputs.first().map_or(0, |&o| rank(ssa, o));
-        p.inputs.iter().chain(&p.outputs).map(|&v| if rank(ssa, v) == 0 { AffineMap { dims: n, syms: 0, results: Vec::new() } } else { AffineMap::identity(n) }).collect()
+        let n = p.outputs.first().map_or(0, |&o| ssa.value(o).ty().shape().map_or(0, |d| d.len() as u32));
+        p.inputs.iter().chain(&p.outputs).map(|&v| if ssa.value(v).ty().shape().map_or(0, |d| d.len() as u32) == 0 { AffineMap { dims: n, syms: 0, results: Vec::new() } } else { AffineMap::identity(n) }).collect()
     });
     let e = linalg::Elementwise { inputs: p.inputs, outputs: p.outputs, kind: kind_attr(kind), indexing_maps: Some(maps_attr(&maps)), result_tensors: p.result_tensors, ..Default::default() };
     let new = place(cx, ssa, "elementwise", e.state(), op);
@@ -239,11 +239,6 @@ fn category_to_named(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId) -> bool {
 }
 
 // ---- generic → 命名 / 类别 ----
-
-/// 值的秩（不是 shaped 类型时为 0）
-fn rank(ssa: &SsaCfg<'_>, v: ValueId) -> u32 {
-    ssa.value(v).ty().dims().map_or(0, |d| d.len() as u32)
-}
 
 /// 要特化的 generic 的各部分
 struct G {

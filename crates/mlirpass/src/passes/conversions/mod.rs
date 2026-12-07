@@ -34,7 +34,7 @@ mod vector_to_llvm;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, BlockId, Extended, FloatKind, IntoStatic, Op, OpId, ShapedKind, Str, Traits, Type, ValueId};
+use mlircontext::{Attribute, BlockId, Extended, FloatKind, IntoStatic, MemRefType, Op, OpId, ShapedKind, ShapedType, Str, TensorType, Traits, Type, ValueId, VectorType};
 use mlirformat::dialects::builtin::UnrealizedConversionCast;
 use mlirformat::{At, Def, Dialects, Exec, SsaCfg};
 
@@ -168,10 +168,7 @@ impl LlvmTypes {
     /// memref（有秩或无秩）的地址空间，同 MLIR `getMemRefAddressSpace`：没写为 0，整数为它的值；
     /// 别的属性或不是 memref 为 `None`（转不了）
     pub fn memref_space(&self, ty: &Type<'_>) -> Option<u32> {
-        let Type::Shaped(s) = ty else { return None };
-        if s.kind != ShapedKind::MemRef {
-            return None;
-        }
+        let s = MemRefType::try_from(ty).ok()?.shaped();
         match s.memory_space() {
             None => Some(0),
             Some(Attribute::Int { lit, ty: None | Some(Type::Index | Type::Integer { signedness: mlircontext::Signedness::Signless, .. }) }) => lit.parse().ok(),
@@ -181,7 +178,7 @@ impl LlvmTypes {
 
     /// 无秩 memref（`memref<*xT>`）
     pub fn is_unranked_memref(&self, ty: &Type<'_>) -> bool {
-        matches!(ty, Type::Shaped(s) if s.kind == ShapedKind::MemRef && s.shape.is_none())
+        MemRefType::try_from(ty).is_ok_and(|m| !m.has_rank())
     }
 
     /// 无秩 memref 的描述符 `!llvm.struct<(iN, ptr)>`：秩与指向有秩描述符的指针（同 MLIR，不随地址空间变）
@@ -200,10 +197,7 @@ impl LlvmTypes {
 
     /// 有秩 memref 的秩；不是有秩 memref 为 `None`
     pub fn memref_rank(&self, ty: &Type<'_>) -> Option<usize> {
-        match ty {
-            Type::Shaped(s) if s.kind == ShapedKind::MemRef => s.shape.as_ref().map(Vec::len),
-            _ => None,
-        }
+        MemRefType::try_from(ty).ok()?.rank()
     }
 
     /// 秩为 `rank` 的 memref 描述符：`!llvm.struct<(ptr, ptr, iN, array<R x iN>, array<R x iN>)>`
@@ -257,9 +251,7 @@ impl LlvmTypes {
 
     /// 转换后的类型；不需要转的原样返回
     pub fn convert(&self, ty: &Type<'_>) -> Type<'static> {
-        if let Type::Shaped(s) = ty
-            && s.kind == ShapedKind::MemRef
-        {
+        if MemRefType::try_from(ty).is_ok() {
             return self.memref_descriptor(ty).unwrap_or_else(|| ty.clone().into_static());
         }
         match ty {
@@ -267,7 +259,7 @@ impl LlvmTypes {
             Type::Integer { width, .. } => Type::int(*width),
             // f4 / f6 / f8 → 同宽整数（同 MLIR `convertFloatType`）
             Type::Float(k) if !Self::float_native(*k) && Self::float_convertible(*k) => Type::int(Self::float_width(*k)),
-            Type::Shaped(s) if s.kind == ShapedKind::Vector => self.vector(s),
+            Type::Shaped(s) if VectorType::try_from(ty).is_ok() => self.vector(s),
             // 函数类型的值是函数指针（同 MLIR `convertFunctionType`）
             Type::Function(_) => self.ptr(),
             // complex<T> → `!llvm.struct<(T, T)>`（同 MLIR `convertComplexType`）
@@ -284,7 +276,7 @@ impl LlvmTypes {
     pub(super) fn convertible(&self, ty: &Type<'_>) -> bool {
         match ty {
             Type::Float(k) => Self::float_convertible(*k),
-            Type::Shaped(s) if s.kind == ShapedKind::Tensor => false,
+            _ if TensorType::try_from(ty).is_ok() => false,
             Type::Shaped(s) => self.convertible(&s.elem),
             Type::Complex(e) => self.convertible(e),
             Type::Tuple(_) | Type::NoneType | Type::Token => false,
@@ -366,9 +358,8 @@ pub(super) fn positions(p: &[i64]) -> Attribute<'static> {
 
 /// n 维（≥ 2）向量；前几维都是固定长度时给出前几维
 pub(super) fn nd_lead(ty: &Type<'_>) -> Option<Vec<i64>> {
-    let Type::Shaped(s) = ty else { return None };
-    let dims = s.shape.as_deref()?;
-    if s.kind != ShapedKind::Vector || dims.len() < 2 {
+    let dims = VectorType::try_from(ty).ok()?.shape()?;
+    if dims.len() < 2 {
         return None;
     }
     dims[..dims.len() - 1].iter().map(|d| if let mlircontext::Dim::Static(n) = d { Some(*n) } else { None }).collect()

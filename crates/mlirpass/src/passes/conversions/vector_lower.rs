@@ -19,7 +19,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{AffineExpr, AffineMap, ApInt, Attribute, Const, Dim, IntoStatic, Op, OpId, Scalar, ShapedKind, Type, ValueId};
+use mlircontext::{AffineExpr, AffineMap, ApInt, Attribute, Const, Dim, IntoStatic, MemRefType, Op, OpId, Scalar, ShapedType, Type, ValueId, VectorType};
 use mlirformat::dialects::{arith, memref, ub, vector};
 
 use super::LlvmTypes;
@@ -52,10 +52,7 @@ fn ty_of(rw: &Rewriter<'_, '_>, v: ValueId) -> Type<'static> {
 
 /// 向量类型的（各维长度，各维是否可伸缩）
 fn shape(ty: &Type<'_>) -> Option<(Vec<i64>, Vec<bool>)> {
-    let s = ty.shaped()?;
-    if s.kind != ShapedKind::Vector {
-        return None;
-    }
+    let s = VectorType::try_from(ty).ok()?.shaped();
     let dims = s.shape.as_ref()?;
     Some((dims.iter().map(i64::from).collect(), dims.iter().map(|d| matches!(d, Dim::Scalable(_))).collect()))
 }
@@ -690,10 +687,6 @@ fn last_dim_unit_stride(ty: &Type<'_>) -> bool {
     Layout::of(&LlvmTypes::default(), ty).is_some_and(|l| l.strides.last().is_none_or(|s| *s == Some(1)))
 }
 
-fn is_memref(ty: &Type<'_>) -> bool {
-    ty.shaped().is_some_and(|s| s.kind == ShapedKind::MemRef)
-}
-
 /// `in_bounds` 各项（广播的维总在界内）有越界的。MLIR `hasOutOfBoundsDim`
 fn out_of_bounds(map: &Attribute<'_>, in_bounds: &Attribute<'_>) -> bool {
     let Ok(m) = AffineMap::try_from(map) else { return true };
@@ -719,7 +712,7 @@ impl<'a> Rule<'a> for TransferReadToLoad {
         let Ok(map) = AffineMap::try_from(&r.permutation_map) else { return false };
         let Some(bdims) = minor_identity_with_broadcast(&map) else { return false };
         let base_ty = ty_of(rw, r.base);
-        if !is_memref(&base_ty) || !last_dim_unit_stride(&base_ty) {
+        if !MemRefType::try_from(&base_ty).is_ok() || !last_dim_unit_stride(&base_ty) {
             return false;
         }
         let mut ud = vd.clone();
@@ -768,7 +761,7 @@ impl<'a> Rule<'a> for TransferWriteToStore {
             return false;
         }
         let base_ty = ty_of(rw, r.base);
-        if !is_memref(&base_ty) || !last_dim_unit_stride(&base_ty) {
+        if !MemRefType::try_from(&base_ty).is_ok() || !last_dim_unit_stride(&base_ty) {
             return false;
         }
         let mel = base_ty.element_type();
@@ -794,7 +787,7 @@ impl<'a> Rule<'a> for TransferWriteToStore {
 /// 越界的一维 transfer 的界内遮罩：`create_mask(dim(base, 末维) - 末维下标)`（与原遮罩 `andi`）。MLIR `MaterializeTransferMask`
 fn transfer_mask(rw: &mut Rewriter<'_, '_>, base: ValueId, indices: &[ValueId], old: Option<ValueId>, vty: &Type<'_>, at: OpId) -> Option<ValueId> {
     let last = indices.len().checked_sub(1)?;
-    if !is_memref(rw.ssa().value(base).ty()) {
+    if !MemRefType::try_from(rw.ssa().value(base).ty()).is_ok() {
         return None;
     }
     let off = indices[last];
@@ -816,7 +809,7 @@ impl<'a> Rule<'a> for MaterializeReadMask {
     type Root = vector::TransferReadOp;
 
     fn rewrite(&self, r: &vector::TransferReadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if !out_of_bounds(&r.permutation_map, &r.in_bounds) || shape(&r.vector).is_none_or(|(d, _)| d.len() > 1) || r.indices.is_empty() || !is_memref(rw.ssa().value(r.base).ty()) {
+        if !out_of_bounds(&r.permutation_map, &r.in_bounds) || shape(&r.vector).is_none_or(|(d, _)| d.len() > 1) || r.indices.is_empty() || !MemRefType::try_from(rw.ssa().value(r.base).ty()).is_ok() {
             return false;
         }
         let Some(mask) = transfer_mask(rw, r.base, &r.indices, r.mask.first().copied(), &r.vector, op) else { return false };
@@ -831,7 +824,7 @@ impl<'a> Rule<'a> for MaterializeWriteMask {
 
     fn rewrite(&self, r: &vector::TransferWriteOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let vty = ty_of(rw, r.value_to_store);
-        if !out_of_bounds(&r.permutation_map, &r.in_bounds) || shape(&vty).is_none_or(|(d, _)| d.len() > 1) || r.indices.is_empty() || !is_memref(rw.ssa().value(r.base).ty()) {
+        if !out_of_bounds(&r.permutation_map, &r.in_bounds) || shape(&vty).is_none_or(|(d, _)| d.len() > 1) || r.indices.is_empty() || !MemRefType::try_from(rw.ssa().value(r.base).ty()).is_ok() {
             return false;
         }
         let Some(mask) = transfer_mask(rw, r.base, &r.indices, r.mask.first().copied(), &vty, op) else { return false };

@@ -203,11 +203,6 @@ impl Pass for LinalgGeneralize {
     }
 }
 
-/// 值的秩（不是 shaped 类型时为 0）
-fn rank(ssa: &SsaCfg<'_>, v: ValueId) -> u32 {
-    ssa.value(v).ty().dims().map_or(0, |d| d.len() as u32)
-}
-
 /// `#linalg.iterator_type<kind>`
 pub(super) fn iterator(kind: &str) -> Attribute<'static> {
     Attribute::Extended { ext: Box::new(Extended { name: Str::from("linalg.iterator_type"), body: Some(Str::from(alloc::format!("<{kind}>"))), params: Vec::new() }), ty: None }
@@ -217,8 +212,8 @@ pub(super) fn iterator(kind: &str) -> Attribute<'static> {
 /// 各操作数的 indexing map：定义里没有 maps 的逐元素 op 按秩取恒等（标量、0 维取空）
 pub(super) fn maps_of(ssa: &SsaCfg<'_>, p: &Parts) -> Vec<AffineMap> {
     p.maps.clone().unwrap_or_else(|| {
-        let n = p.outputs.first().map_or(0, |&o| rank(ssa, o));
-        p.inputs.iter().chain(&p.outputs).map(|&v| if rank(ssa, v) == 0 { AffineMap { dims: n, syms: 0, results: Vec::new() } } else { AffineMap::identity(n) }).collect()
+        let n = p.outputs.first().map_or(0, |&o| ssa.value(o).ty().shape().map_or(0, |d| d.len() as u32));
+        p.inputs.iter().chain(&p.outputs).map(|&v| if ssa.value(v).ty().shape().map_or(0, |d| d.len() as u32) == 0 { AffineMap { dims: n, syms: 0, results: Vec::new() } } else { AffineMap::identity(n) }).collect()
     })
 }
 

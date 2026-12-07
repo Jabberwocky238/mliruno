@@ -12,7 +12,7 @@
 //!
 //! 任务拆分：隔离的子 op（函数）各自一个任务，经 `exec` 并行（[`super::Split`]）。
 
-use mlircontext::{Attribute, OpId, ShapedKind, Str, Type, ValueId};
+use mlircontext::{Attribute, OpId, ShapedType, Str, Type, ValueId, VectorType};
 use mlirformat::dialects::{llvm, math};
 use mlirformat::{Exec, SsaCfg};
 
@@ -75,7 +75,7 @@ fn register(t: &mut RuleTable, ty: LlvmTypes) {
 /// 标量、0 维（转成 `vector<1xT>`）或一维向量
 fn direct(ty: &Type<'_>) -> bool {
     match ty {
-        Type::Shaped(s) => s.kind == ShapedKind::Vector && s.shape.as_ref().is_some_and(|d| d.len() <= 1),
+        Type::Shaped(_) => VectorType::try_from(ty).is_ok_and(|v| v.rank().is_some_and(|n| n <= 1)),
         _ => true,
     }
 }

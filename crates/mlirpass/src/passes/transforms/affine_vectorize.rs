@@ -15,7 +15,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{AffineExpr, AffineMap, ApFloat, ApInt, Attribute, BlockId, Const, Dim, OpId, Scalar, ShapedKind, Str, Type, ValueId};
+use mlircontext::{AffineExpr, AffineMap, ApFloat, ApInt, Attribute, BlockId, Const, Dim, MemRefType, OpId, Scalar, ShapedType, Str, Type, ValueId, VectorType};
 use mlirformat::dialects::{affine, arith, ub, vector};
 use mlirformat::{At, Def, Exec, Mapping, SsaCfg};
 
@@ -215,10 +215,6 @@ fn valid_elem(ty: &Type<'_>) -> bool {
     matches!(ty, Type::Integer { .. } | Type::Index | Type::Float(_))
 }
 
-fn shaped_kind(ty: &Type<'_>) -> Option<ShapedKind> {
-    ty.shaped().map(|s| s.kind)
-}
-
 impl<'r, 's, 'a> Analysis<'r, 's, 'a> {
     fn ssa(&self) -> &'s SsaCfg<'a> {
         self.ssa
@@ -349,9 +345,9 @@ impl<'r, 's, 'a> Analysis<'r, 's, 'a> {
             }
             let bad_operand = ssa.op_ref(o).operands().iter().any(|&v| {
                 let t = ssa.value(v).ty();
-                match shaped_kind(t) {
-                    Some(ShapedKind::MemRef) => !valid_elem(t.element_type()),
-                    _ => !valid_elem(t),
+                match MemRefType::try_from(t) {
+                    Ok(m) => !valid_elem(m.elem()),
+                    Err(()) => !valid_elem(t),
                 }
             });
             if bad_operand || ssa.op_ref(o).results().iter().any(|&v| !valid_elem(ssa.value(v).ty())) {
@@ -365,7 +361,7 @@ impl<'r, 's, 'a> Analysis<'r, 's, 'a> {
             }
             if name == "affine.load" || name == "affine.store" {
                 let Some((memref, ..)) = self.access(o) else { return false };
-                if shaped_kind(ssa.value(memref).ty().element_type()) == Some(ShapedKind::Vector) {
+                if VectorType::try_from(ssa.value(memref).ty().element_type()).is_ok() {
                     return false;
                 }
                 if let Some(d) = dim.as_deref_mut() {
@@ -845,7 +841,7 @@ impl<'v, 's, 'a> Vectorizer<'v, 's, 'a> {
             return Some(x);
         }
         let ssa = self.ssa();
-        if shaped_kind(ssa.value(v).ty()) == Some(ShapedKind::Vector) {
+        if VectorType::try_from(ssa.value(v).ty()).is_ok() {
             return None;
         }
         if let Some(d) = ssa.value(v).defining_op()

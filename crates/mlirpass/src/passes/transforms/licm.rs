@@ -13,7 +13,7 @@
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Const, Context, OpId, RegionId, ShapedKind, Traits, ValueId};
+use mlircontext::{Attribute, Const, Context, MemRefType, OpId, RegionId, Traits, ValueId};
 use mlirformat::{At, Def, Exec, SsaCfg};
 
 use crate::{Behaviors, Pass, PassCx, PassError};
@@ -179,7 +179,7 @@ impl LoopInvariantCodeMotion {
 
 /// 操作数、结果里都没有 memref（上游 `hasPureTensorSemantics`）
 fn tensor_semantics(ssa: &SsaCfg<'_>, o: OpId) -> bool {
-    let memref = |v: &ValueId| matches!(ssa.value(*v).ty().shaped(), Some(s) if s.kind == ShapedKind::MemRef);
+    let memref = |v: &ValueId| MemRefType::try_from(ssa.value(*v).ty()).is_ok();
     !ssa.op_ref(o).operands().iter().any(memref) && !ssa.op_ref(o).results().iter().any(memref)
 }
 

@@ -17,7 +17,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{AffineExpr, AffineMap, Attribute, BlockId, Const, Dim, Op as _, OpId, RegionId, ShapedKind, Type, ValueId};
+use mlircontext::{AffineExpr, AffineMap, Attribute, BlockId, Const, Dim, MemRefType, Op as _, OpId, RegionId, ShapedType, TensorType, Type, ValueId};
 use mlirformat::dialects::{affine, arith, linalg, tensor};
 use mlirformat::{At, Exec, Mapping, SsaCfg};
 
@@ -118,16 +118,12 @@ impl Gen {
 
     /// 纯张量语义：没有 memref 操作数
     fn pure_tensor(&self, ssa: &SsaCfg<'_>) -> bool {
-        self.operands().iter().all(|&v| !is_kind(ssa.value(v).ty(), ShapedKind::MemRef))
+        self.operands().iter().all(|&v| MemRefType::try_from(ssa.value(v).ty()).is_err())
     }
 }
 
-fn is_kind(ty: &Type<'_>, kind: ShapedKind) -> bool {
-    ty.shaped().is_some_and(|s| s.kind == kind)
-}
-
 fn ranked_tensor(ty: &Type<'_>) -> bool {
-    ty.shaped().is_some_and(|s| s.kind == ShapedKind::Tensor && s.shape.is_some())
+    TensorType::try_from(ty).is_ok_and(|t| t.has_rank())
 }
 
 // ---- affine map 小工具（同上游） ----
@@ -182,7 +178,7 @@ fn bounds_computable(maps: &[AffineMap], loops_zero: bool) -> bool {
 
 /// 新建 generic（函数体空着）；可丢弃的属性由调用者决定
 fn create_generic(rw: &mut Rewriter<'_, '_>, inputs: Vec<ValueId>, outputs: Vec<ValueId>, maps: &[AffineMap], iterators: Attribute<'static>, before: OpId) -> OpId {
-    let result_tensors = outputs.iter().map(|&v| rw.ssa().value(v).ty().owned()).filter(|t| is_kind(t, ShapedKind::Tensor)).collect();
+    let result_tensors = outputs.iter().map(|&v| rw.ssa().value(v).ty().owned()).filter(|t| TensorType::try_from(t).is_ok()).collect();
     let g = linalg::Generic { inputs, outputs, indexing_maps: maps_attr(maps), iterator_types: iterators, result_tensors, ..Default::default() };
     rw.create(&g, before)
 }
@@ -505,7 +501,7 @@ impl<'a> Rule<'a> for RemoveOutsDependency {
                 continue;
             }
             let ty = rw.ssa().value(v).ty().owned();
-            let Some(s) = ty.shaped().filter(|s| s.kind == ShapedKind::Tensor && s.shape.is_some()) else { continue };
+            let Some(s) = TensorType::try_from(&ty).ok().filter(|t| t.has_rank()).map(|t| t.shaped()) else { continue };
             // 稀疏张量留给稀疏化
             if !s.extras.is_empty() {
                 continue;
@@ -634,7 +630,7 @@ impl<'a> Rule<'a> for DeduplicateAndRemoveDead {
         let attrs = ssa.op_ref(op).attrs().to_vec();
         let lib = g.library_call.clone();
         let doc = g.doc.clone();
-        let result_tensors: Vec<Type<'static>> = new_outputs.iter().map(|&v| ssa.value(v).ty().owned()).filter(|t| is_kind(t, ShapedKind::Tensor)).collect();
+        let result_tensors: Vec<Type<'static>> = new_outputs.iter().map(|&v| ssa.value(v).ty().owned()).filter(|t| TensorType::try_from(t).is_ok()).collect();
         let (nin, nout) = (new_inputs.len(), new_outputs.len());
         let ng = linalg::Generic { inputs: new_inputs, outputs: new_outputs, indexing_maps: maps_attr(&new_maps), iterator_types: ge.iterators.clone(), doc, library_call: lib, result_tensors, ..Default::default() };
         let mut st = ng.state();
@@ -765,7 +761,7 @@ fn fold_constant_transpose(rw: &mut Rewriter<'_, '_>, op: OpId, input: ValueId, 
     let out_ty = ssa.value(output).ty().owned();
     let in_ty = ssa.value(input).ty().owned();
     let (Some(out_dims), Some(in_dims)) = (out_ty.dims(), in_ty.dims()) else { return false };
-    if out_dims.iter().chain(&in_dims).any(|&d| d < 0) || !is_kind(&out_ty, ShapedKind::Tensor) {
+    if out_dims.iter().chain(&in_dims).any(|&d| d < 0) || TensorType::try_from(&out_ty).is_err() {
         return false;
     }
     if out_ty.element_type() != in_ty.element_type() || !matches!(out_ty.element_type(), Type::Integer { .. } | Type::Index | Type::Float(_)) {
