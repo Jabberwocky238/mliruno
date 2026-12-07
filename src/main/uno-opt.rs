@@ -14,7 +14,10 @@ use clap::{ArgMatches, CommandFactory, FromArgMatches, Parser};
 use mliruno::context::Context;
 use mliruno::format::{dialect, Dialects, Exec};
 use mliruno::moremath::{ThreadMulti, ThreadSingle};
-use mliruno::pass::{Canonicalize, CommonSubexpressionElimination, DeadCodeElimination, Mem2Reg, Pass, PassCx, PassManager, RegionSimplify};
+use mliruno::pass::{
+    AffineToScf, ArithToLlvm, Canonicalize, CfToLlvm, CommonSubexpressionElimination, DeadCodeElimination, ExpandStridedMetadata, FuncToLlvm, IndexToLlvm, LlvmToRiscv, LlvmTypes, MathToLibm, MathToLlvm,
+    Mem2Reg, MemRefToLlvm, Pass, PassCx, PassManager, ReconcileUnrealizedCasts, RegionSimplify, ScfToCf, UbToLlvm,
+};
 
 const SPLIT_MARKER: &str = "// -----";
 
@@ -28,20 +31,8 @@ struct Cli {
     #[arg(short = 'o', value_name = "文件")]
     output: Option<String>,
     /// pass 管线，如 "builtin.module(func.func(canonicalize,cse))"
-    #[arg(long, value_name = "管线", conflicts_with_all = PASSES)]
+    #[arg(long, value_name = "管线")]
     pass_pipeline: Option<String>,
-    /// 规范化；选项写在 `=` 后，如 --canonicalize="region-simplify=aggressive"
-    #[arg(long, value_name = "选项", num_args = 0..=1, require_equals = true, default_missing_value = "", action = clap::ArgAction::Append)]
-    canonicalize: Vec<String>,
-    /// 公共子表达式消除
-    #[arg(long, value_name = "选项", num_args = 0..=1, require_equals = true, default_missing_value = "", action = clap::ArgAction::Append)]
-    cse: Vec<String>,
-    /// 死代码消除
-    #[arg(long, value_name = "选项", num_args = 0..=1, require_equals = true, default_missing_value = "", action = clap::ArgAction::Append)]
-    dce: Vec<String>,
-    /// 内存槽提升为 SSA 值
-    #[arg(long, value_name = "选项", num_args = 0..=1, require_equals = true, default_missing_value = "", action = clap::ArgAction::Append)]
-    mem2reg: Vec<String>,
     /// 用通用格式打印
     #[arg(long = "mlir-print-op-generic")]
     generic: bool,
@@ -56,8 +47,55 @@ struct Cli {
     timing: bool,
 }
 
-/// 可以单独作为选项给出的 pass（也是 clap 的参数名）
-const PASSES: [&str; 4] = ["canonicalize", "cse", "dce", "mem2reg"];
+/// 可以单独作为选项给出的 pass：（名字，说明）。名字也是 clap 的参数名，选项写在 `=` 后（`k=v` 以空格分隔），
+/// 如 `--canonicalize="region-simplify=aggressive"`、`--convert-func-to-llvm="index-bitwidth=32"`
+const PASSES: [(&str, &str); 17] = [
+    ("canonicalize", "规范化（选项 region-simplify=normal|aggressive）"),
+    ("cse", "公共子表达式消除"),
+    ("dce", "死代码消除"),
+    ("mem2reg", "内存槽提升为 SSA 值"),
+    ("convert-arith-to-llvm", "arith → llvm（选项 index-bitwidth=N）"),
+    ("convert-cf-to-llvm", "cf → llvm（选项 index-bitwidth=N）"),
+    ("convert-func-to-llvm", "func → llvm（选项 index-bitwidth=N、use-bare-ptr-memref-call-conv=true|false）"),
+    ("convert-index-to-llvm", "index → llvm（选项 index-bitwidth=N）"),
+    ("convert-math-to-llvm", "math → llvm（选项 approximate-log1p=true|false）"),
+    ("convert-math-to-libm", "math → libm 调用"),
+    ("convert-scf-to-cf", "scf → cf"),
+    ("convert-ub-to-llvm", "ub → llvm（选项 index-bitwidth=N）"),
+    ("expand-strided-metadata", "展开 memref 的 strided 元数据"),
+    ("finalize-memref-to-llvm", "memref → llvm（选项 index-bitwidth=N）"),
+    ("lower-affine", "affine → scf / arith"),
+    ("reconcile-unrealized-casts", "消掉成对的 unrealized_conversion_cast"),
+    ("convert-llvm-to-riscv", "llvm → riscv 选指令"),
+];
+
+/// 各 pass 的名字（`--pass-pipeline` 与它们互斥）
+const PASS_NAMES: [&str; PASSES.len()] = {
+    let mut out = [""; PASSES.len()];
+    let mut i = 0;
+    while i < PASSES.len() {
+        out[i] = PASSES[i].0;
+        i += 1;
+    }
+    out
+};
+
+/// 命令行：`Cli` 加上每个 pass 一个参数
+fn command() -> clap::Command {
+    PASSES.iter().fold(Cli::command(), |c, (name, help)| {
+        c.arg(
+            clap::Arg::new(*name)
+                .long(*name)
+                .help(*help)
+                .value_name("选项")
+                .num_args(0..=1)
+                .require_equals(true)
+                .default_missing_value("")
+                .action(clap::ArgAction::Append)
+                .conflicts_with("pass_pipeline"),
+        )
+    })
+}
 
 /// 整理好的选项
 struct Options {
@@ -76,7 +114,7 @@ impl Options {
     /// 单独给出的 pass 按它们在命令行上的位置排序
     fn new(cli: Cli, m: &ArgMatches) -> Self {
         let mut passes: Vec<(usize, String, String)> = Vec::new();
-        for id in PASSES {
+        for id in PASS_NAMES {
             let (Some(idx), Some(vals)) = (m.indices_of(id), m.get_many::<String>(id)) else { continue };
             passes.extend(idx.zip(vals).map(|(i, v)| (i, id.to_string(), v.trim_matches('"').to_string())));
         }
@@ -119,8 +157,60 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
         "cse" => no_opts(&kv).map(|()| Box::new(CommonSubexpressionElimination::new()) as Box<dyn Pass>),
         "dce" => no_opts(&kv).map(|()| Box::new(DeadCodeElimination::new()) as Box<dyn Pass>),
         "mem2reg" => no_opts(&kv).map(|()| Box::new(Mem2Reg::new()) as Box<dyn Pass>),
+        "convert-arith-to-llvm" => llvm_types(name, &kv, &[]).map(|(t, _)| Box::new(ArithToLlvm::new(t)) as Box<dyn Pass>),
+        "convert-cf-to-llvm" => llvm_types(name, &kv, &[]).map(|(t, _)| Box::new(CfToLlvm::new(t)) as Box<dyn Pass>),
+        "convert-func-to-llvm" => llvm_types(name, &kv, &["use-bare-ptr-memref-call-conv"]).map(|(t, f)| Box::new(FuncToLlvm::new(t).bare_ptr_call_conv(f.contains(&"use-bare-ptr-memref-call-conv"))) as Box<dyn Pass>),
+        "convert-index-to-llvm" => llvm_types(name, &kv, &[]).map(|(t, _)| Box::new(IndexToLlvm::new(t)) as Box<dyn Pass>),
+        "convert-math-to-llvm" => {
+            let mut approximate = true;
+            for (k, v) in kv {
+                match (k, flag(v)) {
+                    ("approximate-log1p", Some(b)) => approximate = b,
+                    _ => return Err(format!("{name} 不认识选项 {k}={v}")),
+                }
+            }
+            Ok(Box::new(MathToLlvm::with_options(LlvmTypes::default(), approximate)))
+        }
+        "convert-math-to-libm" => no_opts(&kv).map(|()| Box::new(MathToLibm::new()) as Box<dyn Pass>),
+        "convert-scf-to-cf" => no_opts(&kv).map(|()| Box::new(ScfToCf::new()) as Box<dyn Pass>),
+        "convert-ub-to-llvm" => llvm_types(name, &kv, &[]).map(|(t, _)| Box::new(UbToLlvm::new(t)) as Box<dyn Pass>),
+        "expand-strided-metadata" => no_opts(&kv).map(|()| Box::new(ExpandStridedMetadata::new()) as Box<dyn Pass>),
+        "finalize-memref-to-llvm" => llvm_types(name, &kv, &[]).map(|(t, _)| Box::new(MemRefToLlvm::new(t)) as Box<dyn Pass>),
+        "lower-affine" => no_opts(&kv).map(|()| Box::new(AffineToScf::new()) as Box<dyn Pass>),
+        "reconcile-unrealized-casts" => no_opts(&kv).map(|()| Box::new(ReconcileUnrealizedCasts::new()) as Box<dyn Pass>),
+        "convert-llvm-to-riscv" => no_opts(&kv).map(|()| Box::new(LlvmToRiscv::new()) as Box<dyn Pass>),
         _ => Err(format!("未知 pass {name}")),
     }
+}
+
+/// `true` / `false`（MLIR 的布尔选项）
+fn flag(v: &str) -> Option<bool> {
+    match v {
+        "true" | "1" => Some(true),
+        "false" | "0" => Some(false),
+        _ => None,
+    }
+}
+
+/// 转到 llvm 的 pass 的选项：`index-bitwidth=N`（缺省 64），以及 `bools` 里列出的布尔选项（返回为真的那些）
+fn llvm_types<'k>(name: &str, kv: &[(&'k str, &str)], bools: &[&'static str]) -> Result<(LlvmTypes, Vec<&'k str>), String> {
+    let mut types = LlvmTypes::default();
+    let mut on = Vec::new();
+    for &(k, v) in kv {
+        if k == "index-bitwidth" {
+            let bits: u32 = v.parse().map_err(|_| format!("{name} 的 index-bitwidth 应是整数：{v}"))?;
+            types = LlvmTypes::new(bits);
+        } else if bools.contains(&k) {
+            match flag(v) {
+                Some(true) => on.push(k),
+                Some(false) => {}
+                None => return Err(format!("{name} 的 {k} 应是 true / false：{v}")),
+            }
+        } else {
+            return Err(format!("{name} 不认识选项 {k}={v}"));
+        }
+    }
+    Ok((types, on))
 }
 
 /// 把 `Box<dyn Pass>` 加进管线
@@ -376,7 +466,7 @@ fn split_chunks(src: &str) -> Vec<&str> {
 
 fn main() -> ExitCode {
     let t_main = std::time::Instant::now();
-    let m = Cli::command().get_matches();
+    let m = command().get_matches();
     let cli = Cli::from_arg_matches(&m).unwrap_or_else(|e| e.exit());
     let o = Options::new(cli, &m);
     if let Err(e) = o.passes.iter().try_for_each(|(n, opts)| pass_by_name(n, opts).map(drop)) {
