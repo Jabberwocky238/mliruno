@@ -49,3 +49,21 @@ impl IRPrint for ModuleOp {
         out
     }
 }
+
+/// 符号：模块名（可以没有）；没有链接属性，按 `external`
+impl crate::Symbol for ModuleOp {
+    #[inline]
+    fn name(&self) -> &str {
+        self.sym_name.as_deref().unwrap_or("")
+    }
+
+    #[inline]
+    fn visibility(&self) -> crate::SymbolVisibility {
+        crate::SymbolVisibility::from_word(self.sym_visibility.as_deref())
+    }
+
+    #[inline]
+    fn linkage(&self) -> crate::Linkage {
+        crate::Linkage::External
+    }
+}

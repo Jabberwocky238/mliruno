@@ -152,3 +152,21 @@ impl IRPrint for GlobalOp {
         out
     }
 }
+
+/// 符号：链接属性取 `linkage` 字段
+impl crate::Symbol for GlobalOp {
+    #[inline]
+    fn name(&self) -> &str {
+        &self.sym_name
+    }
+
+    #[inline]
+    fn visibility(&self) -> crate::SymbolVisibility {
+        crate::SymbolVisibility::Public
+    }
+
+    #[inline]
+    fn linkage(&self) -> crate::Linkage {
+        super::common::dialect_word(&self.linkage, "llvm.linkage").and_then(<crate::Linkage as crate::Cases>::from_word).unwrap_or(crate::Linkage::External)
+    }
+}

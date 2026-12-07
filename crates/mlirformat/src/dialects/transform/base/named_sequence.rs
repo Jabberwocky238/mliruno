@@ -72,3 +72,21 @@ impl IRPrint for NamedSequenceOp {
         out
     }
 }
+
+/// 符号：没有链接属性，按 `external`
+impl crate::Symbol for NamedSequenceOp {
+    #[inline]
+    fn name(&self) -> &str {
+        &self.sym_name
+    }
+
+    #[inline]
+    fn visibility(&self) -> crate::SymbolVisibility {
+        crate::SymbolVisibility::from_word(self.sym_visibility.as_deref())
+    }
+
+    #[inline]
+    fn linkage(&self) -> crate::Linkage {
+        crate::Linkage::External
+    }
+}

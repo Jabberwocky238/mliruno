@@ -18,11 +18,14 @@ mod fixup;
 mod flow;
 mod function;
 mod ir;
+mod linkage;
 mod machine;
 mod mc;
 mod prop;
 mod registry;
 mod ssacfg;
+mod symbol;
+mod symbol_visibility;
 mod text;
 
 // 宏的冒烟测试放在 crate 内：生成代码的 `::mliruno::format` 路径只在本 crate（或依赖 mliruno 的使用方）里可解析
@@ -36,10 +39,13 @@ pub use error::{ParseError, PrintError};
 pub use exec::Exec;
 pub use fixup::{Fixup, FixupKind, Fixups, McOut, Target};
 pub use ir::{IR, IRParse, IRPrint};
+pub use linkage::Linkage;
 pub use mlirformat_macros as mlir;
 pub use prop::{Cases, PropSpec, PropValue};
 pub use machine::{AsmValue, ImpliesReg, McBits, Reg, UImm};
 pub use mc::{McCursor, MC, MCParse, MCPrint};
 pub use registry::{AsmUNO, Dialect, Dialects, McPrefixes, McUNO, OpTable, OpUNO};
 pub use ssacfg::{At, BlockOps, BlockRef, Def, Mapping, OpRef, Preorder, RegionRef, Resource, SsaCfg, SsaError, SymbolTable, Use, ValueRef};
+pub use symbol::Symbol;
+pub use symbol_visibility::SymbolVisibility;
 pub use text::{Cursor, Printer};

@@ -97,3 +97,24 @@ impl IRPrint for IFuncOp {
         out
     }
 }
+
+/// 符号：链接属性取 `linkage` 字段
+impl crate::Symbol for IFuncOp {
+    #[inline]
+    fn name(&self) -> &str {
+        match &self.sym_name {
+            mlircontext::Attribute::Str { lit, .. } => lit,
+            _ => "",
+        }
+    }
+
+    #[inline]
+    fn visibility(&self) -> crate::SymbolVisibility {
+        crate::SymbolVisibility::Public
+    }
+
+    #[inline]
+    fn linkage(&self) -> crate::Linkage {
+        super::common::dialect_word(&self.linkage, "llvm.linkage").and_then(<crate::Linkage as crate::Cases>::from_word).unwrap_or(crate::Linkage::External)
+    }
+}

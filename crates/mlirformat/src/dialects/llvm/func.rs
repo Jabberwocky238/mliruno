@@ -215,3 +215,27 @@ fn vscale_bounds(a: &Attribute<'_>) -> Option<(i64, i64)> {
     };
     Some((num("minRange")?, num("maxRange")?))
 }
+
+/// 符号：链接属性取 `linkage` 字段（缺省 `external`）
+impl crate::Symbol for LLVMFuncOp {
+    #[inline]
+    fn name(&self) -> &str {
+        match &self.sym_name {
+            mlircontext::Attribute::Str { lit, .. } => lit,
+            _ => "",
+        }
+    }
+
+    #[inline]
+    fn visibility(&self) -> crate::SymbolVisibility {
+        crate::SymbolVisibility::from_word(match &self.sym_visibility {
+            Some(mlircontext::Attribute::Str { lit, .. }) => Some(&**lit),
+            _ => None,
+        })
+    }
+
+    #[inline]
+    fn linkage(&self) -> crate::Linkage {
+        self.linkage.as_ref().and_then(|a| super::common::dialect_word(a, "llvm.linkage").and_then(<crate::Linkage as crate::Cases>::from_word)).unwrap_or(crate::Linkage::External)
+    }
+}

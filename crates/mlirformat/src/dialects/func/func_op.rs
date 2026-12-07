@@ -84,3 +84,21 @@ impl IRPrint for FuncOp {
         out
     }
 }
+
+/// 符号：`private` 的函数只在模块内用，链接属性按 `internal`（同 convert-func-to-llvm 之后 ulang 的处理），否则 `external`
+impl crate::Symbol for FuncOp {
+    #[inline]
+    fn name(&self) -> &str {
+        &self.sym_name
+    }
+
+    #[inline]
+    fn visibility(&self) -> crate::SymbolVisibility {
+        crate::SymbolVisibility::from_word(self.sym_visibility.as_deref())
+    }
+
+    #[inline]
+    fn linkage(&self) -> crate::Linkage {
+        if self.visibility() == crate::SymbolVisibility::Private { crate::Linkage::Internal } else { crate::Linkage::External }
+    }
+}

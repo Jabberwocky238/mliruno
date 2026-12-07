@@ -89,3 +89,21 @@ impl IRPrint for GlobalOp {
         out
     }
 }
+
+/// 符号：`private` 的全局量按 `internal`，否则 `external`
+impl crate::Symbol for GlobalOp {
+    #[inline]
+    fn name(&self) -> &str {
+        &self.sym_name
+    }
+
+    #[inline]
+    fn visibility(&self) -> crate::SymbolVisibility {
+        crate::SymbolVisibility::from_word(self.sym_visibility.as_deref())
+    }
+
+    #[inline]
+    fn linkage(&self) -> crate::Linkage {
+        if self.visibility() == crate::SymbolVisibility::Private { crate::Linkage::Internal } else { crate::Linkage::External }
+    }
+}
