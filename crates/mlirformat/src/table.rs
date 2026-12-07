@@ -6,11 +6,11 @@ use alloc::vec::Vec;
 
 use mlircontext::{IdMap, Op, OpId};
 
-use crate::{SsaCfg, Typed};
+use crate::{Entries, SsaCfg, Typed};
 
 /// 一种行为的注册表：每个键可登记多项（按登记顺序）；按 op 查时取第一项
 pub struct Table<H: ?Sized> {
-    by_name: IdMap<String, Vec<Box<H>>>,
+    by_name: IdMap<String, Entries<H>>,
 }
 
 /// 表项类型 `H` 能为具体 op 类型 `T` 做出一项（`H` 是行为的表项 trait，`T` 实现了该行为）
@@ -35,7 +35,7 @@ impl<H: ?Sized> Table<H> {
     where
         H: Entry<T>,
     {
-        self.by_name.insert(Typed::<T>::name(), alloc::vec![H::entry()]);
+        self.by_name.insert(Typed::<T>::name(), Entries::One(H::entry()));
         self
     }
 
@@ -47,7 +47,7 @@ impl<H: ?Sized> Table<H> {
 
     /// 键 `key` 下的项（要按自己的顺序插入时用）
     pub fn list_mut(&mut self, key: String) -> &mut Vec<Box<H>> {
-        self.by_name.entry(key).or_default()
+        self.by_name.entry(key).or_insert(Entries::Many(Vec::new())).list_mut()
     }
 
     /// 键 `key` 下登记过
@@ -59,13 +59,13 @@ impl<H: ?Sized> Table<H> {
     /// 键 `key` 的第一项
     #[inline]
     pub fn get(&self, key: &str) -> Option<&H> {
-        self.by_name.get(key).and_then(|v| v.first()).map(|h| &**h)
+        self.by_name.get(key).and_then(Entries::first)
     }
 
     /// 键 `key` 的全部项
     #[inline]
     pub fn all(&self, key: &str) -> &[Box<H>] {
-        self.by_name.get(key).map_or(&[], |v| v.as_slice())
+        self.by_name.get(key).map_or(&[], Entries::all)
     }
 
     /// `op` 的第一项（按完整 op 名）
