@@ -22,7 +22,7 @@ fn lower(src: &str) -> String {
     let mut ctx = Context::new();
     ds.declare_traits(&mut ctx);
     let mut ssa = ds.parse(&ctx, src, &ThreadSingle).unwrap();
-    let top = ssa.first_op(ssa.top()).unwrap();
+    let top = ssa.block(ssa.top()).first_op().unwrap();
     let cx = PassCx::new(&ctx, &ds);
     let t = LlvmTypes::default();
     MemRefToLlvm::new(t).run(cx, &mut ssa, top, &ThreadSingle).unwrap();

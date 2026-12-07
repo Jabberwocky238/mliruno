@@ -92,7 +92,7 @@ fn binary(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, lhs: ValueId, rhs: ValueId, 
 
 /// 一元转换 op 的操作数转好类型，连同转换后的源类型、目标类型
 fn unary(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, input: ValueId, out: &Type<'_>, op: OpId) -> Option<(ValueId, Type<'static>, Type<'static>)> {
-    let in_ty = rw.ssa().value_type(input).clone();
+    let in_ty = rw.ssa().value(input).ty().clone();
     if !t.direct(out) || !t.direct(&in_ty) {
         return None;
     }
@@ -756,7 +756,7 @@ impl<'a> Rule<'a> for Bitcast {
 /// `index_cast` / `index_castui`：转换后按位宽比较，宽了扩展、窄了截断、一样直接用
 /// memref 之间的转换（`index_cast` / `bitcast`）：两边转成同一个描述符就是原值（同 MLIR：转换后类型相同则直接替换）
 fn same_descriptor(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, input: ValueId, out: &Type<'_>, op: OpId) -> bool {
-    let in_ty = rw.ssa().value_type(input).clone();
+    let in_ty = rw.ssa().value(input).ty().clone();
     let is_memref = |ty: &Type<'_>| matches!(ty, Type::Shaped(s) if s.kind == ShapedKind::MemRef);
     if !is_memref(&in_ty) || !is_memref(out) || t.convert(&in_ty) != t.convert(out) {
         return false;
@@ -828,7 +828,7 @@ impl<'a> Rule<'a> for CmpI {
         }
         use arith::CmpIPredicate as A;
         use llvm::ICmpPredicate as L;
-        let ty = rw.ssa().value_type(r.lhs).clone();
+        let ty = rw.ssa().value(r.lhs).ty().clone();
         let Some((lhs, rhs, _)) = binary(rw, &self.0, r.lhs, r.rhs, &ty, op) else { return false };
         let predicate = match r.predicate {
             A::eq => L::Eq,
@@ -861,7 +861,7 @@ impl<'a> Rule<'a> for CmpF {
         }
         use arith::CmpFPredicate as A;
         use llvm::FCmpPredicate as L;
-        let ty = rw.ssa().value_type(r.lhs).clone();
+        let ty = rw.ssa().value(r.lhs).ty().clone();
         let Some((lhs, rhs, _)) = binary(rw, &self.0, r.lhs, r.rhs, &ty, op) else { return false };
         let predicate = match r.predicate {
             A::AlwaysFalse => L::False,
@@ -895,7 +895,7 @@ impl<'a> Rule<'a> for Select {
         if unroll(rw, &self.0, op) {
             return true;
         }
-        let cond_ty = rw.ssa().value_type(r.condition).clone();
+        let cond_ty = rw.ssa().value(r.condition).ty().clone();
         if !self.0.direct(&cond_ty) {
             return false;
         }

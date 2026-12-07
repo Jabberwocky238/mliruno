@@ -166,7 +166,7 @@ struct Abs(LlvmTypes);
 impl<'a> Rule<'a> for Abs {
     type Root = complex::AbsOp;
     fn rewrite(&self, r: &complex::AbsOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(elem) = (match rw.ssa().value_type(r.complex) {
+        let Some(elem) = (match rw.ssa().value(r.complex).ty() {
             Type::Complex(e) => Some(self.0.convert(e)),
             _ => None,
         }) else {

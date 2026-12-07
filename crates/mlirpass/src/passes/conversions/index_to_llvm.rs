@@ -376,7 +376,7 @@ impl<'a> Rule<'a> for SizeOf {
 /// `casts` / `castu`：`index` 一侧换成整数后按位宽扩展 / 截断
 fn cast(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, input: ValueId, out: &Type<'_>, signed: bool, op: OpId) -> bool {
     let arg = Cast::operand(rw, t, input, op);
-    let arg_ty = rw.ssa().value_type(arg).clone();
+    let arg_ty = rw.ssa().value(arg).ty().clone();
     let res = t.convert(out);
     let (Some(from), Some(to)) = (arg_ty.bit_width(), res.bit_width()) else { return false };
     if from == to {

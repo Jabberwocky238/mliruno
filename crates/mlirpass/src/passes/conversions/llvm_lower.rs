@@ -247,12 +247,12 @@ pub(super) fn struct_fields(rw: &Rewriter<'_, '_>, mut v: ValueId, n: usize) -> 
 
 /// 函数头：有函数体的 `llvm.func` → `func.func`（签名取入口块参数），声明删掉
 pub(super) fn header(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId) {
-    let Some(f) = ssa.get::<llvm::LLVMFuncOp>(op) else { return };
-    let Some(&entry) = ssa.blocks(f.body).first() else {
-        ssa.erase(op);
+    let Some(f) = ssa.op_ref(op).get::<llvm::LLVMFuncOp>() else { return };
+    let Some(&entry) = ssa.region_ref(f.body).blocks().first() else {
+        ssa.op_mut(op).erase();
         return;
     };
-    let inputs: Vec<Type<'static>> = ssa.args(entry).iter().map(|&a| ssa.value_type(a).clone().into_static()).collect();
+    let inputs: Vec<Type<'static>> = ssa.block(entry).args().iter().map(|&a| ssa.value(a).ty().clone().into_static()).collect();
     let sym_name = match &f.sym_name {
         Attribute::Str { lit, .. } => String::from(&**lit),
         _ => return,
@@ -269,9 +269,9 @@ pub(super) fn header(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId) {
         },
         At::Before(op),
     );
-    let r = b.ssa.region(n, 0);
-    b.ssa.splice_region(f.body, r, 0);
-    b.ssa.erase(op);
+    let r = b.ssa.op_ref(n).region(0);
+    b.ssa.region_mut(f.body).splice(r, 0);
+    b.ssa.op_mut(op).erase();
 }
 
 #[cfg(test)]
