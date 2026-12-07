@@ -176,11 +176,12 @@ impl PropValue for Attribute<'static> {
             Some(ns) => parse_dialect_attr(p, ns),
             None => {
                 // 带整数类型的属性（`#[attr(int = "i32")]`）：custom 形式只写数字
-                let a = if spec.bare { p.attr_bare()? } else { p.attr()? }.into_static();
-                Ok(match (a, spec.int_type()) {
-                    (Attribute::Int { lit, ty: None }, Some(t)) => Attribute::Int { lit, ty: Some(t) },
-                    (a, _) => a,
-                })
+                Ok(match spec.int_type() {
+                    Some(t) => p.int_attr(t, spec.bare)?,
+                    None if spec.bare => p.attr_bare()?,
+                    None => p.attr()?,
+                }
+                .into_static())
             }
         }
     }

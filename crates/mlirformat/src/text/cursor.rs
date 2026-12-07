@@ -572,6 +572,17 @@ impl<'s, 'a> Cursor<'s, 'a> {
         a
     }
 
+    /// 带整数类型的属性（`#[attr(int = "index")]`）：不写类型的整数取 `ty`（而不是 i64），再规范写法
+    pub(crate) fn int_attr(&mut self, ty: Type<'a>, bare: bool) -> R<Attribute<'a>> {
+        let at = self.pos;
+        if let Attribute::Int { lit, ty: None } = self.attr_bare()? {
+            let t = if bare { None } else { self.opt_ty()? };
+            return Ok(canonical_number(Attribute::Int { lit, ty: Some(t.unwrap_or(ty)) }));
+        }
+        self.pos = at;
+        if bare { self.attr_bare() } else { self.attr() }
+    }
+
     pub fn attr(&mut self) -> R<Attribute<'a>> {
         // 只有最外层属性受 `bare` 约束：嵌套的（数组元素、字典值）照常读类型
         let bare = core::mem::replace(&mut self.bare, false);
@@ -637,7 +648,21 @@ impl<'s, 'a> Cursor<'s, 'a> {
                 };
                 let typed = matches!(name, "dense" | "dense_resource" | "sparse" | "opaque");
                 let ty = if typed && !bare { self.opt_ty()? } else { None };
-                Attribute::Builtin { name: name.into(), body, ty }
+                let a = Attribute::Builtin { name: name.into(), body, ty };
+                // 同 MLIR：dense 读入后按元素值打印（相同元素合成 splat、浮点 APFloat 写法、多于 100 个元素用十六进制）
+                if name == "dense" && matches!(a, Attribute::Builtin { ty: Some(_), .. }) {
+                    match mlircontext::Const::try_from(&a) {
+                        Ok(c) => c.into(),
+                        Err(()) => a,
+                    }
+                } else if name == "affine_map" {
+                    // 同 MLIR：维度、符号改名 d0.. / s0..，括号按优先级只留必要的
+                    mlircontext::AffineMap::try_from(&a).map_or(a, |m| (&m).into())
+                } else if name == "affine_set" {
+                    mlircontext::AffineSet::try_from(&a).map_or(a, |m| (&m).into())
+                } else {
+                    a
+                }
             }
             _ => {
                 self.pos = start;
