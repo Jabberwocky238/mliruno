@@ -1,9 +1,11 @@
 use super::*;
 
-// TODO: 旧版为手写 custom 形式（Parse/Print），需手写 IRParse / IRPrint
+use super::common::{parse_bundles, parse_call_keywords, parse_call_sig, parse_callee, parse_vararg, print_bundles, print_call_keywords, print_call_sig, print_vararg};
+
+/// `llvm.call cconv? tailcallkind? (@f | %fnptr)(args) vararg(type)? [bundles]? attr-dict : (fnptr-type,)? (arg-types) -> results`。
+/// 手写，照 MLIR `CallOp::parse` / `print`：间接调用时函数指针是 `callee_operands` 的第一个。
 #[mlir::op(
     "llvm.call",
-    generic_only,
     traits(AttrSizedOperandSegments)
 )]
 pub struct CallOp {
@@ -57,4 +59,60 @@ pub struct CallOp {
     pub noalias_scopes: Option<Attribute<'static>>,
     pub tbaa: Option<Attribute<'static>>,
     pub result: Vec<Type<'static>>,
+}
+
+/// attr-dict 里不写的 property（单独写出或由签名表示）
+const CALL_ELIDED: [&str; 8] = ["callee", "TailCallKind", "var_callee_type", "CConv", "op_bundle_sizes", "op_bundle_tags", "arg_attrs", "res_attrs"];
+
+impl<'a> IRParse<'a> for CallOp {
+    fn ir_parse(_: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+        let (c_conv, tail_call_kind) = parse_call_keywords(p, true)?;
+        let (fnptr, callee) = parse_callee(p, ssa)?;
+        p.expect("(")?;
+        let args = p.values(ssa)?;
+        p.expect(")")?;
+        let var_callee_type = parse_vararg(p)?;
+        let bundles = parse_bundles(p, ssa)?;
+        let dict = p.opt_dict()?;
+        let (result, arg_attrs, res_attrs) = parse_call_sig(p, ssa, fnptr, &args)?;
+        let mut op = CallOp {
+            callee_operands: fnptr.into_iter().chain(args).collect(),
+            op_bundle_operands: bundles.operands,
+            var_callee_type,
+            callee,
+            c_conv,
+            tail_call_kind,
+            op_bundle_sizes: bundles.sizes,
+            op_bundle_tags: bundles.tags,
+            arg_attrs,
+            res_attrs,
+            result,
+            ..Default::default()
+        };
+        if let Err(e) = op.__absorb_attrs(dict) {
+            return p.err(e);
+        }
+        Ok(op)
+    }
+}
+
+impl IRPrint for CallOp {
+    fn ir_print(&self, _: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
+        let fnptr = if self.callee.is_none() { self.callee_operands.first().copied() } else { None };
+        let args = &self.callee_operands[usize::from(fnptr.is_some())..];
+        let callee = match (&self.callee, fnptr) {
+            (Some(c), _) => alloc::format!("{c}"),
+            (None, Some(f)) => p.value(f),
+            (None, None) => String::new(),
+        };
+        alloc::format!(
+            " {}{callee}({}){}{}{}{}",
+            print_call_keywords(&self.c_conv, Some(&self.tail_call_kind)),
+            p.values(args),
+            print_vararg(&self.var_callee_type),
+            print_bundles(p, ssa, &self.op_bundle_operands, &self.op_bundle_sizes, &self.op_bundle_tags),
+            p.attr_dict(&self.__attrs_with_props(&CALL_ELIDED), &[]),
+            print_call_sig(ssa, fnptr, args, &self.result, &self.arg_attrs, &self.res_attrs),
+        )
+    }
 }

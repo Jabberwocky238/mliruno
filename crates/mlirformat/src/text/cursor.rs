@@ -1361,7 +1361,7 @@ fn is_canonical_int(lit: &str, signedness: Signedness, width: u32) -> bool {
     (lo..=hi).contains(&v)
 }
 
-/// `#arith.fastmath<..>` / `#llvm.fastmath<..>` 的体按 MLIR 位枚举的打印规范：标志按声明顺序，全有写 `fast`，
+/// `#arith.fastmath<..>` / `#llvm.fastmath<..>` 的体按 MLIR 位枚举的打印规范：标志按声明顺序（分隔符 arith `,`、llvm `, `），全有写 `fast`，
 /// 全无写 `none`。已经规范（或不是这两个属性、写法不认识）时为 `None`
 pub(crate) fn fastmath_body(name: &str, body: &str) -> Option<String> {
     const FLAGS: [&str; 7] = ["reassoc", "nnan", "ninf", "nsz", "arcp", "contract", "afn"];
@@ -1380,7 +1380,8 @@ pub(crate) fn fastmath_body(name: &str, body: &str) -> Option<String> {
     let out = match bits {
         0x7f => String::from("<fast>"),
         0 => String::from("<none>"),
-        _ => format!("<{}>", FLAGS.iter().enumerate().filter(|(i, _)| bits & (1 << i) != 0).map(|(_, f)| *f).collect::<Vec<_>>().join(",")),
+        // 分隔符随方言：arith 写 `,`，llvm 写 `, `
+        _ => format!("<{}>", FLAGS.iter().enumerate().filter(|(i, _)| bits & (1 << i) != 0).map(|(_, f)| *f).collect::<Vec<_>>().join(if name == "llvm.fastmath" { ", " } else { "," })),
     };
     (out != body).then_some(out)
 }

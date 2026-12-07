@@ -1,9 +1,13 @@
 use super::*;
 
-// TODO: 旧版为手写 custom 形式（Parse/Print），需手写 IRParse / IRPrint
+use super::common::{dialect_attr, dialect_word, llvm_func_parts, llvm_func_type, parse_func_keywords};
+use crate::function::parse_args_variadic;
+use crate::Cases;
+
+/// `llvm.func linkage? visibility? unnamed_addr? cconv? @name(args, ...?) -> res? vscale_range(a, b)? comdat(@c)? attributes {..}? body?`。
+/// 手写，照 MLIR `LLVMFuncOp::parse` / `print`：函数类型存成 `!llvm.func<ret (args)>`，没有结果时为 `void`。
 #[mlir::op(
     "llvm.func",
-    generic_only,
     traits(AffineScope, AutomaticAllocationScope, IsIsolatedFromAbove)
 )]
 pub struct LLVMFuncOp {
@@ -92,4 +96,122 @@ pub struct LLVMFuncOp {
     pub uwtable_kind: Option<Attribute<'static>>,
     pub use_sample_profile: Option<Attribute<'static>>,
     pub body: RegionId,
+}
+
+/// `attributes {..}` 里不写的 property（单独写出或由签名表示）
+const FUNC_ELIDED: [&str; 10] = ["sym_name", "function_type", "arg_attrs", "res_attrs", "linkage", "CConv", "visibility_", "comdat", "unnamed_addr", "vscale_range"];
+
+impl<'a> IRParse<'a> for LLVMFuncOp {
+    fn ir_parse(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+        let k = parse_func_keywords(p)?;
+        p.ws();
+        let name = String::from(p.symbol_name()?);
+        let (args, variadic) = parse_args_variadic(p, true)?;
+        let (results, res_attrs) = parse_results(p)?;
+        if results.len() > 1 {
+            return p.err("failed to construct function type: expected zero or one function result");
+        }
+        let function_type = Attribute::Type(llvm_func_type(&args.types, results.first(), variadic));
+        let vscale_range = if p.eat_kw("vscale_range") {
+            p.expect("(")?;
+            let lo: i64 = p.number()?;
+            p.expect(",")?;
+            let hi: i64 = p.number()?;
+            p.expect(")")?;
+            Some(dialect_attr("llvm.vscale_range", &alloc::format!("minRange = {lo} : i32, maxRange = {hi} : i32")))
+        } else {
+            None
+        };
+        let comdat = if p.eat_kw("comdat") {
+            p.expect("(")?;
+            let c = p.attr()?.into_static();
+            p.expect(")")?;
+            Some(c)
+        } else {
+            None
+        };
+        let dict = p.opt_attributes()?;
+        p.ws();
+        let body = if p.peek() == Some(b'{') { p.region_with_entry(ctx, ssa, args.named)? } else { p.empty_region(ssa) };
+        let mut op = LLVMFuncOp {
+            sym_name: Attribute::Str { lit: Str::Owned(name), ty: None },
+            function_type,
+            linkage: Some(k.linkage),
+            c_conv: Some(k.cconv),
+            comdat,
+            arg_attrs: per_value(args.attrs),
+            res_attrs: per_value(res_attrs),
+            visibility_: Some(k.visibility),
+            unnamed_addr: Some(k.unnamed_addr),
+            vscale_range,
+            body,
+            ..Default::default()
+        };
+        if let Err(e) = op.__absorb_attrs(dict) {
+            return p.err(e);
+        }
+        Ok(op)
+    }
+}
+
+impl IRPrint for LLVMFuncOp {
+    fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
+        let mut out = String::from(" ");
+        if let Some(w) = self.linkage.as_ref().and_then(|a| dialect_word(a, "llvm.linkage")).filter(|w| *w != "external") {
+            out.push_str(w);
+            out.push(' ');
+        }
+        for w in [self.visibility_.unwrap_or(Visibility::Default).word(), self.unnamed_addr.unwrap_or(UnnamedAddr::None).word()] {
+            if !w.is_empty() {
+                out.push_str(w);
+                out.push(' ');
+            }
+        }
+        if let Some(w) = self.c_conv.as_ref().and_then(|a| dialect_word(a, "llvm.cconv")).filter(|w| *w != "ccc") {
+            out.push_str(w);
+            out.push(' ');
+        }
+        let name = match &self.sym_name {
+            Attribute::Str { lit, .. } => lit.to_string(),
+            a => alloc::format!("{a}"),
+        };
+        out.push_str(&crate::Printer::symbol_text(&name));
+        let ty = match &self.function_type {
+            Attribute::Type(t) => llvm_func_parts(t),
+            _ => None,
+        };
+        let (inputs, result, variadic) = ty.unwrap_or_default();
+        let entry = ssa.blocks(self.body).first().copied();
+        let mut args = print_args(p, ssa, entry, &inputs, &self.arg_attrs);
+        if variadic {
+            args.pop();
+            args.push_str(if inputs.is_empty() { "...)" } else { ", ...)" });
+        }
+        out.push_str(&args);
+        out.push_str(&print_results(result.as_slice(), &self.res_attrs));
+        if let Some(r) = self.vscale_range.as_ref().and_then(vscale_bounds) {
+            out.push_str(&alloc::format!(" vscale_range({}, {})", r.0, r.1));
+        }
+        if let Some(c) = &self.comdat {
+            out.push_str(&alloc::format!(" comdat({c})"));
+        }
+        out.push_str(&p.attributes(&self.__attrs_with_props(&FUNC_ELIDED), &[]));
+        if entry.is_some() {
+            out.push(' ');
+            out.push_str(&p.region(ctx, ssa, self.body, false));
+        }
+        out
+    }
+}
+
+/// `#llvm.vscale_range<minRange = a : i32, maxRange = b : i32>` 的 `(a, b)`
+fn vscale_bounds(a: &Attribute<'_>) -> Option<(i64, i64)> {
+    let body = dialect_word(a, "llvm.vscale_range")?;
+    let num = |key: &str| -> Option<i64> {
+        let rest = &body[body.find(key)? + key.len()..];
+        let rest = rest.trim_start().strip_prefix('=')?.trim_start();
+        let end = rest.find(|c: char| !c.is_ascii_digit() && c != '-').unwrap_or(rest.len());
+        rest[..end].parse().ok()
+    };
+    Some((num("minRange")?, num("maxRange")?))
 }

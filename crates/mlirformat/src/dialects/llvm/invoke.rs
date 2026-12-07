@@ -1,9 +1,11 @@
 use super::*;
 
-// TODO: 旧版为手写 custom 形式（Parse/Print），需手写 IRParse / IRPrint
+use super::common::{parse_bundles, parse_call_keywords, parse_call_sig, parse_callee, parse_successor, parse_vararg, print_bundles, print_call_keywords, print_call_sig, print_successor, print_vararg};
+
+/// `llvm.invoke cconv? (@f | %fnptr)(args) to ^normal(..) unwind ^unwind(..) vararg(type)? [bundles]? attr-dict : (fnptr-type,)? (arg-types) -> results`。
+/// 手写，照 MLIR `InvokeOp::parse` / `print`：间接调用时函数指针是 `callee_operands` 的第一个。
 #[mlir::op(
     "llvm.invoke",
-    generic_only,
     traits(AttrSizedOperandSegments, IsTerminator)
 )]
 pub struct InvokeOp {
@@ -30,4 +32,73 @@ pub struct InvokeOp {
     #[name = "unwindDest"]
     pub unwind_dest: BlockId,
     pub result: Vec<Type<'static>>,
+}
+
+/// attr-dict 里不写的 property（单独写出或由签名表示）
+const INVOKE_ELIDED: [&str; 7] = ["callee", "CConv", "var_callee_type", "op_bundle_sizes", "op_bundle_tags", "arg_attrs", "res_attrs"];
+
+impl<'a> IRParse<'a> for InvokeOp {
+    fn ir_parse(_: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+        let (c_conv, _) = parse_call_keywords(p, false)?;
+        let (fnptr, callee) = parse_callee(p, ssa)?;
+        p.expect("(")?;
+        let args = p.values(ssa)?;
+        p.expect(")")?;
+        if !p.eat_kw("to") {
+            return p.err("expected 'to'");
+        }
+        let (normal_dest, normal_dest_operands) = parse_successor(p, ssa)?;
+        if !p.eat_kw("unwind") {
+            return p.err("expected 'unwind'");
+        }
+        let (unwind_dest, unwind_dest_operands) = parse_successor(p, ssa)?;
+        let var_callee_type = parse_vararg(p)?;
+        let bundles = parse_bundles(p, ssa)?;
+        let dict = p.opt_dict()?;
+        let (result, arg_attrs, res_attrs) = parse_call_sig(p, ssa, fnptr, &args)?;
+        let mut op = InvokeOp {
+            callee_operands: fnptr.into_iter().chain(args).collect(),
+            normal_dest_operands,
+            unwind_dest_operands,
+            op_bundle_operands: bundles.operands,
+            var_callee_type,
+            callee,
+            arg_attrs,
+            res_attrs,
+            c_conv,
+            op_bundle_sizes: bundles.sizes,
+            op_bundle_tags: bundles.tags,
+            normal_dest,
+            unwind_dest,
+            result,
+            ..Default::default()
+        };
+        if let Err(e) = op.__absorb_attrs(dict) {
+            return p.err(e);
+        }
+        Ok(op)
+    }
+}
+
+impl IRPrint for InvokeOp {
+    fn ir_print(&self, _: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
+        let fnptr = if self.callee.is_none() { self.callee_operands.first().copied() } else { None };
+        let args = &self.callee_operands[usize::from(fnptr.is_some())..];
+        let callee = match (&self.callee, fnptr) {
+            (Some(c), _) => alloc::format!("{c}"),
+            (None, Some(f)) => p.value(f),
+            (None, None) => String::new(),
+        };
+        alloc::format!(
+            " {}{callee}({}) to {} unwind {}{}{}{}{}",
+            print_call_keywords(&self.c_conv, None),
+            p.values(args),
+            print_successor(p, ssa, self.normal_dest, &self.normal_dest_operands),
+            print_successor(p, ssa, self.unwind_dest, &self.unwind_dest_operands),
+            print_vararg(&self.var_callee_type),
+            print_bundles(p, ssa, &self.op_bundle_operands, &self.op_bundle_sizes, &self.op_bundle_tags),
+            p.attr_dict(&self.__attrs_with_props(&INVOKE_ELIDED), &[]),
+            print_call_sig(ssa, fnptr, args, &self.result, &self.arg_attrs, &self.res_attrs),
+        )
+    }
 }

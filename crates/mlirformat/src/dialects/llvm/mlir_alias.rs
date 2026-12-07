@@ -1,9 +1,11 @@
 use super::*;
 
-// TODO: 旧版为手写 custom 形式（Parse/Print），需手写 IRParse / IRPrint
+use super::common::{parse_common, print_common};
+
+/// `llvm.mlir.alias linkage visibility? thread_local? unnamed_addr? @name attr-dict : type { 初值 }`。
+/// 手写，照 MLIR `AliasOp::parse` / `print`。
 #[mlir::op(
     "llvm.mlir.alias",
-    generic_only,
     traits(IsIsolatedFromAbove, SingleBlock)
 )]
 pub struct AliasOp {
@@ -17,4 +19,51 @@ pub struct AliasOp {
     #[attr(default = "0")]
     pub visibility_: Option<Visibility>,
     pub initializer: RegionId,
+}
+
+impl<'a> IRParse<'a> for AliasOp {
+    fn ir_parse(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+        let c = parse_common(p, false)?;
+        p.ws();
+        let name = String::from(p.symbol_name()?);
+        let dict = p.opt_dict()?;
+        p.expect(":")?;
+        let ty = p.ty()?.into_static();
+        let initializer = p.region(ctx, ssa)?;
+        let mut op = AliasOp {
+            alias_type: Attribute::Type(ty),
+            sym_name: Attribute::Str { lit: Str::Owned(name), ty: None },
+            linkage: c.linkage,
+            thread_local_: c.thread_local,
+            unnamed_addr: Some(c.unnamed_addr),
+            visibility_: Some(c.visibility),
+            initializer,
+            ..Default::default()
+        };
+        if let Err(e) = op.__absorb_attrs(dict) {
+            return p.err(e);
+        }
+        Ok(op)
+    }
+}
+
+impl IRPrint for AliasOp {
+    fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
+        let common = print_common(&self.linkage, self.visibility_.unwrap_or(Visibility::Default), self.thread_local_, self.unnamed_addr.unwrap_or(UnnamedAddr::None));
+        let mut out = String::from(" ");
+        out.push_str(&common.unwrap_or_else(|| alloc::format!("{} ", self.linkage)));
+        let name = match &self.sym_name {
+            Attribute::Str { lit, .. } => lit.to_string(),
+            a => alloc::format!("{a}"),
+        };
+        out.push_str(&crate::Printer::symbol_text(&name));
+        out.push_str(&p.attr_dict(&self.__attrs_with_props(&["sym_name", "alias_type", "linkage", "unnamed_addr", "thread_local_", "visibility_"]), &[]));
+        let ty = match &self.alias_type {
+            Attribute::Type(t) => alloc::format!("{t}"),
+            a => alloc::format!("{a}"),
+        };
+        out.push_str(&alloc::format!(" : {ty} "));
+        out.push_str(&p.region(ctx, ssa, self.initializer, false));
+        out
+    }
 }

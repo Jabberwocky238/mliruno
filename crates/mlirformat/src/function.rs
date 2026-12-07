@@ -19,13 +19,23 @@ pub(crate) struct Args<'a> {
 
 /// `(%arg0: t {attrs}, ..)` 或 `(t {attrs}, ..)`
 pub(crate) fn parse_args<'a>(p: &mut Cursor<'_, 'a>) -> Result<Args<'a>, ParseError> {
+    parse_args_variadic(p, false).map(|(a, _)| a)
+}
+
+/// 同 [`parse_args`]，`allow_variadic` 时末尾可以写 `...`（`llvm.func`）：返回参数与是否变参
+pub(crate) fn parse_args_variadic<'a>(p: &mut Cursor<'_, 'a>, allow_variadic: bool) -> Result<(Args<'a>, bool), ParseError> {
     let mut a = Args { named: Vec::new(), types: Vec::new(), attrs: Vec::new() };
+    let mut variadic = false;
     p.expect("(")?;
     if p.eat(")") {
-        return Ok(a);
+        return Ok((a, variadic));
     }
     loop {
         p.ws();
+        if allow_variadic && p.eat("...") {
+            variadic = true;
+            break;
+        }
         if p.peek() == Some(b'%') {
             let name = p.value_name()?;
             p.expect(":")?;
@@ -44,7 +54,7 @@ pub(crate) fn parse_args<'a>(p: &mut Cursor<'_, 'a>) -> Result<Args<'a>, ParseEr
         }
     }
     p.expect(")")?;
-    Ok(a)
+    Ok((a, variadic))
 }
 
 /// `-> t` / `-> (t {attrs}, ..)`；没有 `->` 时没有结果

@@ -546,6 +546,8 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
         (Some(f), false) => format::expand(&schema, f)?,
         (Some(f), true) => return Err(Error::new(f.span(), "`generic_only` 的 op 没有 format")),
         (None, true) => generic_only(&schema),
+        // 机器指令（只有 asmfmt / mcfmt）不读写 IR 的 custom 形式，不生成
+        (None, false) if args.asmfmt.is_none() && args.mcfmt.is_none() => hand_written(&schema),
         (None, false) => quote!(),
     };
     let ties = match (&args.mcfmt, &args.op_en) {
@@ -661,6 +663,56 @@ fn try_from(s: &Schema) -> syn::Result<TokenStream> {
             }
         }
     })
+}
+
+/// 手写 custom 形式（既没有 `format` 也不是 `generic_only`）用的 attr-dict 读写：property 与 attr-dict 之间的换算由宏生成，
+/// 手写代码只管自己格式里单独写出的部分
+fn hand_written(s: &Schema) -> TokenStream {
+    let ident = &s.ident;
+    let (mut arms, mut pushes) = (Vec::new(), Vec::new());
+    for f in s.props() {
+        let (id, ty, sp) = (&f.ident, &f.ty, spec(f));
+        let Role::Prop { name, .. } = &f.role else { unreachable!() };
+        arms.push(quote! {
+            #name => {
+                let v = __a.value.clone().unwrap_or(::mliruno::context::Attribute::Unit);
+                self.#id = <#ty as ::mliruno::format::PropValue>::from_attr(::core::option::Option::Some(&v), &#sp).map_err(|()| ::std::format!("bad attribute `{}`", #name))?;
+            }
+        });
+        pushes.push(quote! {
+            if !elided.contains(&#name)
+                && <#ty as ::mliruno::format::PropValue>::present(&self.#id, &#sp)
+                && let ::core::option::Option::Some(a) = <#ty as ::mliruno::format::PropValue>::to_attr(&self.#id, &#sp)
+            {
+                __all.push(::mliruno::context::NamedAttr::of(#name, a));
+            }
+        });
+    }
+    quote! {
+        impl #ident {
+            /// 读到的 attr-dict：名字是 property 的落到对应字段，其余追加到 `self.attrs`
+            #[doc(hidden)]
+            pub fn __absorb_attrs(&mut self, attrs: ::std::vec::Vec<::mliruno::context::NamedAttr<'_>>) -> ::core::result::Result<(), ::std::string::String> {
+                for __a in attrs {
+                    match &*__a.name {
+                        #(#arms)*
+                        _ => self.attrs.push(::mliruno::context::IntoStatic::into_static(__a)),
+                    }
+                }
+                ::core::result::Result::Ok(())
+            }
+
+            /// 要写进 attr-dict 的属性：`self.attrs` 加上不在 `elided` 里、取值不是缺省值的 property，按名字排序
+            #[doc(hidden)]
+            pub fn __attrs_with_props(&self, elided: &[&str]) -> ::std::vec::Vec<::mliruno::context::NamedAttr<'static>> {
+                let _ = elided;
+                let mut __all: ::std::vec::Vec<::mliruno::context::NamedAttr<'static>> = self.attrs.clone();
+                #(#pushes)*
+                __all.sort_by(|a, b| a.name.cmp(&b.name));
+                __all
+            }
+        }
+    }
 }
 
 /// `generic_only`：custom 形式不可读；打印时让打印器改写通用格式
