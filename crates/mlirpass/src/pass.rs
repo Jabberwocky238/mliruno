@@ -38,6 +38,13 @@ pub trait Pass: Send + Sync {
         None
     }
 
+    /// 要跑在符号表（`builtin.module` 一类）上，如 inline、symbol-dce。输入顶层没有外层 module 时（同 mlir-opt 的
+    /// 隐式 module），入口 [`PassManager::run`](crate::PassManager::run) 临时把顶层的 op 套进一个 `builtin.module`
+    /// 再跑，跑完拆掉
+    fn needs_symbol_table(&self) -> bool {
+        false
+    }
+
     /// 在 `ssa` 中的 `op` 上运行；需要并行时把子任务交给 `exec`
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError>;
 }

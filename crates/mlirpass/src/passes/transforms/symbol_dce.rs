@@ -28,6 +28,10 @@ impl Pass for SymbolDce {
         "symbol-dce"
     }
 
+    fn needs_symbol_table(&self) -> bool {
+        true
+    }
+
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
         let ctx = cx.ctx();
         if !ctx.has_trait(ssa.op(op), Traits::SYMBOL_TABLE) {
@@ -60,7 +64,7 @@ impl Pass for SymbolDce {
 }
 
 /// `op` 的符号名（`sym_name`）
-fn symbol_name<'o>(op: &'o Operation<'_>) -> Option<&'o str> {
+pub(super) fn symbol_name<'o>(op: &'o Operation<'_>) -> Option<&'o str> {
     match &op.prop("sym_name").or_else(|| op.attr("sym_name"))?.value {
         Some(Attribute::Str { lit, .. }) => Some(lit),
         _ => None,
@@ -68,7 +72,7 @@ fn symbol_name<'o>(op: &'o Operation<'_>) -> Option<&'o str> {
 }
 
 /// `op` 的可见性（缺省 `public`）
-fn visibility<'o>(op: &'o Operation<'_>) -> &'o str {
+pub(super) fn visibility<'o>(op: &'o Operation<'_>) -> &'o str {
     match op.prop("sym_visibility").or_else(|| op.attr("sym_visibility")).and_then(|a| a.value.as_ref()) {
         Some(Attribute::Str { lit, .. }) => lit,
         _ => "public",
@@ -157,7 +161,7 @@ fn symbol_uses(ctx: &Context, ssa: &SsaCfg<'_>, o: OpId, out: &mut Vec<Vec<alloc
 }
 
 /// 属性（递归进数组、字典、方言属性的参数）里的符号引用
-fn attr_refs(a: &Attribute<'_>, out: &mut Vec<Vec<alloc::string::String>>) {
+pub(super) fn attr_refs(a: &Attribute<'_>, out: &mut Vec<Vec<alloc::string::String>>) {
     match a {
         Attribute::SymbolRef(path) => out.push(path.iter().map(|s| alloc::string::String::from(&**s)).collect()),
         Attribute::Array(xs) => xs.iter().for_each(|x| attr_refs(x, out)),

@@ -17,7 +17,7 @@ use mliruno::context::Context;
 use mliruno::format::{dialect, Dialects, Exec};
 use mliruno::moremath::{ThreadMulti, ThreadSingle};
 use mliruno::pass::{
-    AffineToScf, ArithToLlvm, Canonicalize, CfToLlvm, CommonSubexpressionElimination, DeadCodeElimination, ExpandStridedMetadata, FuncToLlvm, IndexToLlvm, LlvmToRiscv, LlvmTypes, MathToLibm, MathToLlvm,
+    AffineToScf, ArithToLlvm, Canonicalize, CfToLlvm, CommonSubexpressionElimination, DeadCodeElimination, ExpandStridedMetadata, Inline, FuncToLlvm, IndexToLlvm, LlvmToRiscv, LlvmTypes, MathToLibm, MathToLlvm,
     Mem2Reg, MemRefToLlvm, Pass, PassCx, PassManager, ReconcileUnrealizedCasts, RegionSimplify, ScfToCf, SymbolDce, UbToLlvm,
 };
 
@@ -57,7 +57,7 @@ struct Cli {
 
 /// 可以单独作为选项给出的 pass：（名字，说明）。名字也是 clap 的参数名，选项写在 `=` 后（`k=v` 以空格分隔），
 /// 如 `--canonicalize="region-simplify=aggressive"`、`--convert-func-to-llvm="index-bitwidth=32"`
-const PASSES: [(&str, &str); 18] = [
+const PASSES: [(&str, &str); 19] = [
     ("canonicalize", "规范化（选项 region-simplify=normal|aggressive）"),
     ("cse", "公共子表达式消除"),
     ("dce", "死代码消除"),
@@ -76,6 +76,7 @@ const PASSES: [(&str, &str); 18] = [
     ("reconcile-unrealized-casts", "消掉成对的 unrealized_conversion_cast"),
     ("convert-llvm-to-riscv", "llvm → riscv 选指令"),
     ("symbol-dce", "删掉没人引用的可丢弃符号"),
+    ("inline", "内联函数调用（选项 default-pipeline=canonicalize|空、max-iterations=N、inlining-threshold=N）"),
 ];
 
 /// 各 pass 的名字（`--pass-pipeline` 与它们互斥）
@@ -194,6 +195,23 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
         "reconcile-unrealized-casts" => no_opts(&kv).map(|()| Box::new(ReconcileUnrealizedCasts::new()) as Box<dyn Pass>),
         "convert-llvm-to-riscv" => no_opts(&kv).map(|()| Box::new(LlvmToRiscv::new()) as Box<dyn Pass>),
         "symbol-dce" => no_opts(&kv).map(|()| Box::new(SymbolDce::new()) as Box<dyn Pass>),
+        "inline" => {
+            let mut p = Inline::new();
+            for (k, v) in kv {
+                p = match k {
+                    // 空管线可以写成 `default-pipeline=` 或 `default-pipeline=''`
+                    "default-pipeline" => match v.trim_matches(|c| c == '\'' || c == '"') {
+                        "" => p.canonicalize(false),
+                        "canonicalize" => p.canonicalize(true),
+                        other => return Err(format!("inline 的 default-pipeline 只支持 canonicalize 或空：{other}")),
+                    },
+                    "max-iterations" => p.max_iterations(v.parse().map_err(|_| format!("inline 的 max-iterations 应是整数：{v}"))?),
+                    "inlining-threshold" => p.threshold(Some(v.parse().map_err(|_| format!("inline 的 inlining-threshold 应是整数：{v}"))?)),
+                    _ => return Err(format!("inline 不认识选项 {k}={v}")),
+                };
+            }
+            Ok(Box::new(p))
+        }
         _ => Err(format!("未知 pass {name}")),
     }
 }
@@ -238,6 +256,10 @@ impl Pass for Boxed {
 
     fn anchor(&self) -> Option<&str> {
         self.0.anchor()
+    }
+
+    fn needs_symbol_table(&self) -> bool {
+        self.0.needs_symbol_table()
     }
 
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut mliruno::format::SsaCfg<'a>, op: mliruno::context::OpId, exec: &dyn Exec) -> Result<(), mliruno::pass::PassError> {

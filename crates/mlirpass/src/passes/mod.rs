@@ -10,4 +10,4 @@ mod transforms;
 
 pub use conversions::{AffineToScf, ArithToLlvm, CfToLlvm, ExpandStridedMetadata, FuncToLlvm, IndexToLlvm, LlvmToRiscv, MathToLibm, MathToLlvm, MemRefToLlvm, UbToLlvm, LlvmTypes, ReconcileUnrealizedCasts, ScfToCf};
 pub use manager::PassManager;
-pub use transforms::{Canonicalize, SymbolDce, CommonSubexpressionElimination, DeadCodeElimination, Mem2Reg, RegionSimplify};
+pub use transforms::{Canonicalize, Inline, InlineTable, OpRule, SymbolDce, CommonSubexpressionElimination, DeadCodeElimination, Mem2Reg, RegionSimplify};

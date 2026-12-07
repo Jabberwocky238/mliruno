@@ -1,7 +1,8 @@
 //! `PassManager`：按顺序运行一串 pass；嵌套的管线按 op 并行。
 
-use mlircontext::{Context, OpId, Traits};
-use mlirformat::SsaCfg;
+use mlircontext::{Context, Op, OpId, Traits};
+use mlirformat::dialects::builtin;
+use mlirformat::{At, SsaCfg};
 
 use mlirformat::Exec;
 
@@ -52,8 +53,44 @@ impl PassManager {
 
     /// 入口：把顶层块看作根，对其中名字符合本管线锚点的每个 op 运行本管线（隔离的 op 并行）
     pub fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, exec: &dyn Exec) -> Result<(), PassError> {
-        let ops: Vec<OpId> = ssa.block_ops(ssa.top()).filter(|&o| self.anchor.as_deref().is_none_or(|a| &**ssa.op(o).name() == a)).collect();
+        let top = ssa.top();
+        if self.anchor.is_none() && self.needs_symbol_table() && ssa.block_ops(top).any(|o| !cx.ctx().has_trait(ssa.op(o), Traits::SYMBOL_TABLE)) {
+            return self.run_in_implicit_module(cx, ssa, exec);
+        }
+        let ops: Vec<OpId> = ssa.block_ops(top).filter(|&o| self.anchor.as_deref().is_none_or(|a| &**ssa.op(o).name() == a)).collect();
         run_each(self, cx, ssa, ops, exec)
+    }
+
+    /// 顶层的 op 临时套进一个 `builtin.module`（mlir-opt 的隐式 module），在它上面跑本管线，再把 op 放回顶层
+    fn run_in_implicit_module<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, exec: &dyn Exec) -> Result<(), PassError> {
+        let top = ssa.top();
+        let module = builtin::ModuleOp::default();
+        let name = alloc::format!("{}.{}", <builtin::ModuleOp as Op<'a>>::DIALECT, <builtin::ModuleOp as Op<'a>>::NAME);
+        let mut state = Op::state(&module);
+        state.kind = cx.dialects().kind_of(&name);
+        let m = ssa.create(name, state);
+        let body = ssa.add_block(ssa.regions(m)[0]);
+        ssa.splice(top, At::End(body));
+        ssa.insert(m, At::End(top));
+        let r = self.run_on(cx, ssa, m, exec);
+        if ssa.contains(m) {
+            ssa.splice(body, At::Before(m));
+            ssa.erase(m);
+        }
+        r
+    }
+
+    /// 在 `op` 上依次跑各个 pass（查锚点）
+    fn run_on<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+        for p in &self.passes {
+            if let Some(a) = p.anchor()
+                && &**ssa.op(op).name() != a
+            {
+                return Err(PassError::new(p.name(), format!("只能跑在 {a} 上，当前 op 是 {}", ssa.op(op).name())));
+            }
+            p.run(cx, ssa, op, exec)?;
+        }
+        Ok(())
     }
 }
 
@@ -66,16 +103,12 @@ impl Pass for PassManager {
         self.anchor.as_deref()
     }
 
+    fn needs_symbol_table(&self) -> bool {
+        self.passes.iter().any(|p| p.needs_symbol_table())
+    }
+
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
-        for p in &self.passes {
-            if let Some(a) = p.anchor()
-                && &**ssa.op(op).name() != a
-            {
-                return Err(PassError::new(p.name(), format!("只能跑在 {a} 上，当前 op 是 {}", ssa.op(op).name())));
-            }
-            p.run(cx, ssa, op, exec)?;
-        }
-        Ok(())
+        self.run_on(cx, ssa, op, exec)
     }
 }
 
