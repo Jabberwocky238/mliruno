@@ -233,17 +233,30 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
     }
 
     /// 在入口块分配一块内存
-    fn alloca(&mut self, size: u64, align: u64) -> String {
+    /// 在入口块分配 `count` 个 `elem`
+    fn alloca_of(&mut self, elem: &str, count: u64, align: u64) -> String {
         let n = self.fresh();
         let p = self.fresh();
         let isz = self.cx.isize_ty();
-        let _ = writeln!(self.entry, "  {n} = llvm.mlir.constant({size} : {isz}) : {isz}");
-        let _ = writeln!(self.entry, "  {p} = \"llvm.alloca\"({n}) <{{alignment = {align} : i64, elem_type = i8}}> : ({isz}) -> !llvm.ptr");
+        let _ = writeln!(self.entry, "  {n} = llvm.mlir.constant({count} : {isz}) : {isz}");
+        let _ = writeln!(
+            self.entry,
+            "  {p} = \"llvm.alloca\"({n}) <{{alignment = {align} : i64, elem_type = {elem}}}> : ({isz}) -> !llvm.ptr"
+        );
         p
     }
 
+    /// 在入口块分配一块字节内存
+    fn alloca(&mut self, size: u64, align: u64) -> String {
+        self.alloca_of("i8", size, align)
+    }
+
+    /// 局部变量的内存：标量布局的按它在内存里的类型分配一个元素（mem2reg 能把它提升成 SSA 值），其余按字节
     fn alloca_local(&mut self, local: Local, l: TyAndLayout<'tcx>) -> String {
-        let p = self.alloca(l.size.bytes().max(1), l.align.bytes());
+        let p = match self.repr(l) {
+            Repr::Scalar(s) if let Some(t) = self.cx.mem_ty(s) => self.alloca_of(&t, 1, l.align.bytes()),
+            _ => self.alloca(l.size.bytes().max(1), l.align.bytes()),
+        };
         self.locals[local.as_usize()] = Some(p.clone());
         p
     }
@@ -302,11 +315,13 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
         if size == 0 {
             return;
         }
+        // 调 `memcpy`（同 LLVM 把 llvm.memcpy 下降成库调用；no_std 里由 compiler_builtins 提供）
         let isz = self.cx.isize_ty();
         let n = self.int_const(&isz, size as i128);
-        self.emit_void(format!(
-            "\"llvm.intr.memcpy\"({dst}, {src}, {n}) <{{isVolatile = false}}> : (!llvm.ptr, !llvm.ptr, {isz}) -> ()"
-        ));
+        let tys = ["!llvm.ptr".to_string(), "!llvm.ptr".to_string(), isz];
+        self.declare("memcpy", &tys, Some("!llvm.ptr"));
+        let args = [dst.to_string(), src.to_string(), n];
+        self.emit(call(&Callee::Symbol("memcpy".into()), &args, &tys, Some("!llvm.ptr")));
     }
 
     /// 按布局从地址读出一个值
@@ -733,22 +748,18 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                 if float {
                     return self.unsupported("浮点三路比较");
                 }
+                // (x > y) - (x < y)
                 let rt = self.imm_ty(self.dest_scalar(dest)?)?;
-                let name = if signed { "scmp" } else { "ucmp" };
-                self.emit(format!("\"llvm.intr.{name}\"({x}, {y}) : ({t}, {t}) -> {rt}"))
+                let (gt, lt) = if signed { ("sgt", "slt") } else { ("ugt", "ult") };
+                let g = self.emit(cmp("icmp", icmp_pred(gt), &x, &y, &t));
+                let l = self.emit(cmp("icmp", icmp_pred(lt), &x, &y, &t));
+                let g = self.emit(format!("llvm.zext {g} : i1 to {rt}"));
+                let l = self.emit(format!("llvm.zext {l} : i1 to {rt}"));
+                self.emit(format!("llvm.sub {g}, {l} : {rt}"))
             }
             AddWithOverflow | SubWithOverflow | MulWithOverflow => {
-                let name = match op {
-                    AddWithOverflow => "add",
-                    SubWithOverflow => "sub",
-                    _ => "mul",
-                };
-                let sign = if signed { "s" } else { "u" };
-                let st = format!("!llvm.struct<({t}, i1)>");
-                let r = self.emit(format!("\"llvm.intr.{sign}{name}.with.overflow\"({x}, {y}) : ({t}, {t}) -> {st}"));
-                let v = self.emit(extract(&r, 0, &st));
-                let o = self.emit(extract(&r, 1, &st));
-                return Ok(Val::Pair(v, o));
+                let w = ls.size(&self.cx).bits();
+                return self.with_overflow(op, signed, &x, &y, &t, w);
             }
             Offset => {
                 let pointee = match lty.kind() {
@@ -760,6 +771,70 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                 self.emit(gep_dyn(&x, &y, &isz, esz))
             }
         }))
+    }
+
+    /// 带溢出标志的加减乘：不用 `llvm.intr.*.with.overflow`（选指令不认），用普通运算算出标志
+    fn with_overflow(&mut self, op: BinOp, signed: bool, x: &str, y: &str, t: &str, w: u64) -> R<Val> {
+        let ic = |this: &mut Self, p: &str, a: &str, b: &str, ty: &str| this.emit(cmp("icmp", icmp_pred(p), a, b, ty));
+        let (r, o) = match op {
+            BinOp::AddWithOverflow | BinOp::SubWithOverflow => {
+                let add = matches!(op, BinOp::AddWithOverflow);
+                let r = self.emit(format!("llvm.{} {x}, {y} : {t}", if add { "add" } else { "sub" }));
+                let o = if !signed {
+                    // 无符号：加法结果比 x 小；减法 x < y
+                    if add { ic(self, "ult", &r, x, t) } else { ic(self, "ult", x, y, t) }
+                } else {
+                    // 有符号：加法 ((x^r) & (y^r)) < 0；减法 ((x^y) & (x^r)) < 0
+                    let a = self.emit(format!("llvm.xor {x}, {r} : {t}"));
+                    let b = if add { self.emit(format!("llvm.xor {y}, {r} : {t}")) } else { self.emit(format!("llvm.xor {x}, {y} : {t}")) };
+                    let m = self.emit(format!("llvm.and {a}, {b} : {t}"));
+                    let z = self.int_const(t, 0);
+                    ic(self, "slt", &m, &z, t)
+                };
+                (r, o)
+            }
+            _ if w <= 32 => {
+                // 乘法：在两倍宽度里算，看高半部分
+                let wt = format!("i{}", w * 2);
+                let ext = if signed { "sext" } else { "zext" };
+                let xa = self.emit(format!("llvm.{ext} {x} : {t} to {wt}"));
+                let ya = self.emit(format!("llvm.{ext} {y} : {t} to {wt}"));
+                let p = self.emit(format!("llvm.mul {xa}, {ya} : {wt}"));
+                let r = self.emit(format!("llvm.trunc {p} : {wt} to {t}"));
+                let back = self.emit(format!("llvm.{ext} {r} : {t} to {wt}"));
+                let o = ic(self, "ne", &back, &p, &wt);
+                (r, o)
+            }
+            _ if w <= 64 => {
+                // 64 位乘法：y ≠ 0 时用除法验算 r / y == x；有符号另判 MIN * -1
+                let r = self.emit(format!("llvm.mul {x}, {y} : {t}"));
+                let zero = self.int_const(t, 0);
+                let one = self.int_const(t, 1);
+                let y0 = ic(self, "eq", y, &zero, t);
+                let o = if !signed {
+                    let d = self.emit(format!("llvm.select {y0}, {one}, {y} : i1, {t}"));
+                    let q = self.emit(format!("llvm.udiv {r}, {d} : {t}"));
+                    let ne = ic(self, "ne", &q, x, t);
+                    let nz = ic(self, "ne", y, &zero, t);
+                    self.emit(format!("llvm.and {ne}, {nz} : i1"))
+                } else {
+                    let m1 = self.int_const(t, -1);
+                    let min = self.int_const(t, i64::MIN as i128);
+                    let ym1 = ic(self, "eq", y, &m1, t);
+                    let bad = self.emit(format!("llvm.or {y0}, {ym1} : i1"));
+                    let d = self.emit(format!("llvm.select {bad}, {one}, {y} : i1, {t}"));
+                    let q = self.emit(format!("llvm.sdiv {r}, {d} : {t}"));
+                    let ne = ic(self, "ne", &q, x, t);
+                    let nz = ic(self, "ne", y, &zero, t);
+                    let general = self.emit(format!("llvm.and {ne}, {nz} : i1"));
+                    let xmin = ic(self, "eq", x, &min, t);
+                    self.emit(format!("llvm.select {ym1}, {xmin}, {general} : i1, i1"))
+                };
+                (r, o)
+            }
+            _ => return self.unsupported("128 位带溢出乘法"),
+        };
+        Ok(Val::Pair(r, o))
     }
 
     /// 整数改宽度：截断、零扩展或符号扩展
@@ -935,9 +1010,18 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                         Ok(Val::Imm(self.int_resize(&t, &tt, &dt, signed)))
                     }
                     TagEncoding::Niche { untagged_variant, ref niche_variants, niche_start } => {
-                        if tt == "!llvm.ptr" {
-                            return self.unsupported("指针型 niche 判别值");
-                        }
+                        // 指针型 niche（如 `Option<&T>` 的空指针）按指针宽度的整数比较
+                        let (t, tt, tag) = if tt == "!llvm.ptr" {
+                            let isz = self.cx.isize_ty();
+                            let ti = self.emit(format!("llvm.ptrtoint {t} : !llvm.ptr to {isz}"));
+                            let int = Scalar::Initialized {
+                                value: Primitive::Int(self.cx.tcx.data_layout.ptr_sized_integer(), false),
+                                valid_range: rustc_abi::WrappingRange::full(self.cx.tcx.data_layout.pointer_size()),
+                            };
+                            (ti, isz, int)
+                        } else {
+                            (t, tt, tag)
+                        };
                         let (lo, hi) = (niche_variants.start.as_u32(), niche_variants.last.as_u32());
                         let start = self.scalar_const(tag, niche_start)?;
                         let rel = self.emit(format!("llvm.sub {t}, {start} : {tt}"));

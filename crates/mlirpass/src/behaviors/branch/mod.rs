@@ -3,6 +3,7 @@
 //! 查询不到实现的终结符按最坏情况处理：传给后继的是什么不知道，也改不了。
 
 mod cf;
+mod llvm;
 
 use alloc::boxed::Box;
 use alloc::string::String;
@@ -67,6 +68,7 @@ impl BranchTable {
     pub fn upstream() -> Self {
         let mut t = Self::new();
         cf::register(&mut t);
+        llvm::register(&mut t);
         t
     }
 

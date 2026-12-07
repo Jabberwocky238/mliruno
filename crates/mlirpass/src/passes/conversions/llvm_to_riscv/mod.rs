@@ -7,6 +7,7 @@
 //!      其余块的参数换成虚拟寄存器类型。还没转换的使用者经 `builtin.unrealized_conversion_cast` 拿回 llvm 类型。
 //!    - 对函数体里的 op 逐个试规则（[`RuleTable`]，外部可加）；常量最后做：能折成立即数的用完就没人用了，删掉，
 //!      其余的再 `li`。`x0`、`ra` 用到时作入口块的物理寄存器参数（live-in）。
+//!    - 入口块里常量大小的 `llvm.alloca` 先放进帧里（`sp_in - 偏移`，见 [`mem::frame_objects`]）。
 //!    - 还剩 llvm op 就报错。
 //! 2. 函数头：有函数体的 `llvm.func` 换成 `func.func`（签名 = 入口块参数类型，没有结果：返回值走 `a0` / `fa0`）；
 //!    没有函数体的声明删掉（调用按符号名）。`llvm.mlir.global` 等留着。
@@ -115,6 +116,12 @@ impl LlvmToRiscv {
             }
         }
 
+        // 帧对象（入口块里常量大小的 alloca）先放好，见 [`mem::frame_objects`]
+        {
+            let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
+            mem::frame_objects(&mut rw, f);
+        }
+
         // 先做常量以外的 op，常量最后（见模块文档）
         let ops = Split::ops_within(ssa, f, &[]);
         let (consts, others): (Vec<OpId>, Vec<OpId>) = ops.into_iter().partition(|&o| ssa.get::<llvm::ConstantOp>(o).is_some());
@@ -136,6 +143,20 @@ impl LlvmToRiscv {
             self.rules.apply(o, &mut rw);
         }
 
+        // 返回值 / 调用结果按字段拆开后，拼结构体的 `insertvalue` 链与它的起点没人用了
+        loop {
+            let dead: Vec<OpId> = Split::ops_within(ssa, f, &[])
+                .into_iter()
+                .filter(|&o| matches!(ssa.name(o), "llvm.insertvalue" | "llvm.mlir.undef" | "llvm.mlir.poison"))
+                .filter(|&o| ssa.results(o).iter().all(|&r| !ssa.has_uses(r)))
+                .collect();
+            if dead.is_empty() {
+                break;
+            }
+            for o in dead.into_iter().rev() {
+                ssa.erase(o);
+            }
+        }
         if let Some(o) = Split::ops_within(ssa, f, &[]).into_iter().find(|&o| ssa.name(o).starts_with("llvm.")) {
             return Err(PassError::new(pass, alloc::format!("`{}` 没能转换", ssa.name(o))));
         }

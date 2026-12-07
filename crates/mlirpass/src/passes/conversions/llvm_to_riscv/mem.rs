@@ -180,3 +180,37 @@ impl<'a> Rule<'a> for AddressOf {
 pub(super) fn register(t: &mut RuleTable) {
     t.add(Load).add(Store).add(Gep).add(AddressOf);
 }
+
+/// 帧对象：入口块里元素个数为常量的 `llvm.alloca`，依次放在"进入函数时的 sp"之下（`sp_in - 偏移`，
+/// 按对齐向下排），结果是 `addi rd, sp_in, -偏移`。sp_in 是入口块的物理寄存器参数 `x2`（live-in）。
+/// 进入函数时 sp 之下的空间归本函数所有；寄存器分配建栈帧时把这片区域算进帧里，并把 sp_in 换成新 sp 加帧大小。
+/// 动态大小、不在入口块里的 alloca 不转（最后报"没能转换"）。
+pub(super) fn frame_objects(rw: &mut Rewriter<'_, '_>, f: OpId) {
+    let ssa = rw.ssa();
+    let entry = ssa.blocks(ssa.region(f, 0))[0];
+    let allocas: Vec<OpId> = ssa.block_ops(entry).filter(|&o| ssa.is::<llvm::AllocaOp>(o)).collect();
+    let mut off = 0u64;
+    for op in allocas {
+        let Some(a) = rw.ssa().get::<llvm::AllocaOp>(op) else { continue };
+        let Attribute::Type(elem) = &a.elem_type else { continue };
+        let Some(t) = Ty::of(elem) else { continue };
+        let mut e = Emit::new(rw, op);
+        let Some(count) = e.const_int(a.array_size) else { continue };
+        let Ok(count) = u64::try_from(count) else { continue };
+        let align = match &a.alignment {
+            Some(Attribute::Int { lit, .. }) => lit.parse::<u64>().unwrap_or(1).max(t.align()),
+            _ => t.align(),
+        }
+        .max(1);
+        off = (off + t.size() * count.max(1)).div_ceil(align) * align;
+        let sp = e.live_in(riscv::Gpr::x(2));
+        let neg = -(off as i64);
+        let v = if fits12(neg) {
+            e.addi(sp, neg)
+        } else {
+            let k = e.li(neg);
+            e.add(sp, k)
+        };
+        Cast::replace(e.rw, op, &[v]);
+    }
+}

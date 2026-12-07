@@ -6,6 +6,7 @@
 //! 槽的每个使用者都要登记为访存 op 且用法可提升，槽才会被提升。
 
 mod memref;
+mod llvm;
 
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
@@ -87,6 +88,7 @@ impl PromoteTable {
     pub fn upstream() -> Self {
         let mut t = Self::new();
         memref::register(&mut t);
+        llvm::register(&mut t);
         t
     }
 

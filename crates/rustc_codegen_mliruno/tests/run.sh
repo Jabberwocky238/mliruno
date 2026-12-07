@@ -11,14 +11,13 @@ llc=${LLC:-$HOME/llvm-project/build/bin/llc}
 backend=$(ls "$root"/target/debug/librustc_codegen_mliruno.* | grep -E '\.(dylib|so)$' | head -1)
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
-# 每个用例：<名字>.rs 与 <名字>_driver.c，期望输出写在下面
-expect_basic='flag 1 0
--2147483648 42 9 45 3 7 9 536870912 0 15 0'
-expect_globals='30 50 1 2 14 hm 42 81 15 25'
-for name in basic globals; do
-    eval "expect=\$expect_$name"
+# 每个用例：<名字>.rs 与 <名字>_driver.c。期望输出：同一份 .rs 用普通 rustc（LLVM 后端）编出来跑的结果
+for name in basic globals arith; do
+    rustc +nightly -Cpanic=abort -O --emit=obj -o "$out/ref.o" "$here/$name.rs" 2>/dev/null
+    cc -w "$here/${name}_driver.c" "$out/ref.o" -o "$out/ref"
+    expect=$("$out/ref")
     for opt in "" "-O"; do
-        rustc +nightly -Zcodegen-backend="$backend" -Cpanic=abort $opt --emit=llvm-ir -o "$out/b.mlir" "$here/$name.rs"
+        rustc +nightly -Zcodegen-backend="$backend" -Cpanic=abort $opt --emit=llvm-ir -o "$out/b.mlir" "$here/$name.rs" 2>/dev/null
         "$translate" --mlir-to-llvmir "$out/b.mlir" -o "$out/b.ll"
         "$llc" -filetype=obj "$out/b.ll" -o "$out/b.o"
         cc -w "$here/${name}_driver.c" "$out/b.o" -o "$out/t"

@@ -20,6 +20,7 @@ use mlirformat::dialects::riscv::{self, AnyReg, Fpr, Gpr, Lo12, Symbol};
 
 use super::super::Cast;
 use super::emit::{Class, Emit};
+use super::layout::Ty;
 use super::int::{branch_cond, fused_into_branch};
 use crate::{Rewriter, Rule, RuleTable};
 
@@ -174,7 +175,70 @@ impl<'a> Rule<'a> for Switch {
     }
 }
 
-/// llvm.return：返回值拷到 `a0` / `fa0`，`ret`（`jr ra`，隐式读返回值）
+/// 结构体类型的各字段放在哪类寄存器（只认字段都是标量的结构体）；不是结构体或放不下为 `None`
+fn struct_classes(t: &mlircontext::Type<'_>) -> Option<Vec<Class>> {
+    let Ty::Struct { fields, .. } = Ty::of(t)? else { return None };
+    fields
+        .iter()
+        .map(|f| match f {
+            Ty::Int(w) if *w <= 64 => Some(Class::X(*w)),
+            Ty::Ptr => Some(Class::X(64)),
+            Ty::F32 => Some(Class::F32),
+            Ty::F64 => Some(Class::F64),
+            _ => None,
+        })
+        .collect()
+}
+
+/// 返回值 / 结果寄存器：整数依次 `a0`、`a1`，浮点依次 `fa0`、`fa1`（LP64D 里两个标量的结构体按字段放寄存器）
+fn ret_regs(cs: &[Class]) -> Option<Vec<AnyReg>> {
+    let (mut xi, mut fi) = (0u8, 0u8);
+    cs.iter()
+        .map(|c| match c {
+            Class::X(_) if xi < 2 => {
+                xi += 1;
+                Some(AnyReg::X(Gpr::x(9 + xi)))
+            }
+            Class::F32 | Class::F64 if fi < 2 => {
+                fi += 1;
+                Some(AnyReg::F(Fpr::f(9 + fi)))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// 沿 `insertvalue` 链找出结构体值 `v` 的各字段（链的起点是 undef / poison）；找不全为 `None`
+fn struct_fields(rw: &Rewriter<'_, '_>, mut v: ValueId, n: usize) -> Option<Vec<ValueId>> {
+    let mut fields: Vec<Option<ValueId>> = alloc::vec![None; n];
+    loop {
+        if let Some(ins) = rw.def::<llvm::InsertValueOp>(v) {
+            let pos = ins.position.dense_values()?;
+            let [i] = pos[..] else { return None };
+            let slot = fields.get_mut(usize::try_from(i).ok()?)?;
+            if slot.is_none() {
+                *slot = Some(ins.value);
+            }
+            v = ins.container;
+        } else if rw.def::<llvm::UndefOp>(v).is_some() || rw.def::<llvm::PoisonOp>(v).is_some() {
+            return fields.into_iter().collect();
+        } else {
+            return None;
+        }
+    }
+}
+
+/// 把值 `x`（某类寄存器里）拷到物理寄存器 `r`
+fn copy_to(e: &mut Emit<'_, '_, '_>, x: ValueId, c: Class, r: AnyReg) -> ValueId {
+    match (c, r) {
+        (Class::F32, AnyReg::F(f)) => e.fmv_to(x, f, false),
+        (Class::F64, AnyReg::F(f)) => e.fmv_to(x, f, true),
+        (_, AnyReg::X(g)) => e.mv_to(x, g),
+        (_, AnyReg::F(f)) => e.fmv_to(x, f, true),
+    }
+}
+
+/// llvm.return：返回值拷到 `a0` / `fa0`（两个标量的结构体按字段拷到 `a0`/`a1`、`fa0`/`fa1`），`ret`（`jr ra`，隐式读返回值）
 struct Return;
 
 impl<'a> Rule<'a> for Return {
@@ -185,6 +249,16 @@ impl<'a> Rule<'a> for Return {
         let mut implicit_uses = Vec::new();
         match r.arg[..] {
             [] => {}
+            [v] if Class::of(e.rw.ssa().value_type(v)).is_none() => {
+                let ty = e.rw.ssa().value_type(v).clone();
+                let Some(cs) = struct_classes(&ty) else { return false };
+                let Some(regs) = ret_regs(&cs) else { return false };
+                let Some(fields) = struct_fields(e.rw, v, cs.len()) else { return false };
+                for ((f, c), r) in fields.into_iter().zip(cs).zip(regs) {
+                    let Some(x) = e.get(f) else { return false };
+                    implicit_uses.push(copy_to(&mut e, x, c, r));
+                }
+            }
             [v] => {
                 let Some(c) = Class::of(e.rw.ssa().value_type(v)) else { return false };
                 let Some(x) = e.get(v) else { return false };
@@ -213,13 +287,25 @@ impl<'a> Rule<'a> for Call {
         if r.var_callee_type.is_some() || !r.op_bundle_operands.is_empty() || r.result.len() > 1 {
             return false;
         }
-        let ret = match r.result.first() {
-            None => None,
+        // 结果：一个标量，或两个标量的结构体（只被 `extractvalue` 用）
+        let rets: Vec<Class> = match r.result.first() {
+            None => Vec::new(),
             Some(t) => match Class::of(t) {
-                Some(c) => Some(c),
-                None => return false,
+                Some(c) => alloc::vec![c],
+                None => match struct_classes(t) {
+                    Some(cs) => cs,
+                    None => return false,
+                },
             },
         };
+        let is_struct = r.result.first().is_some_and(|t| Class::of(t).is_none());
+        if is_struct {
+            let res = rw.ssa().result(op, 0);
+            if !rw.ssa().uses(res).iter().all(|u| rw.ssa().is::<llvm::ExtractValueOp>(u.op)) {
+                return false;
+            }
+        }
+        let Some(ret_regs) = ret_regs(&rets) else { return false };
         let (target, args): (Result<String, ValueId>, &[ValueId]) = match &r.callee {
             Some(Attribute::SymbolRef(path)) => match path.last() {
                 Some(name) => (Ok(String::from(&**name)), &r.callee_operands),
@@ -250,11 +336,7 @@ impl<'a> Rule<'a> for Call {
             };
             implicit_uses.push(copy);
         }
-        let implicit_defs: Vec<AnyReg> = match ret {
-            None => Vec::new(),
-            Some(Class::X(_)) => alloc::vec![AnyReg::X(Gpr::x(10))],
-            Some(_) => alloc::vec![AnyReg::F(Fpr::f(10))],
-        };
+        let implicit_defs: Vec<AnyReg> = ret_regs.clone();
         let call = match target {
             Ok(name) => e.op(&riscv::Call { target: Symbol { name: name.into(), addend: 0 }, implicit_uses, implicit_defs }),
             Err(f) => {
@@ -262,18 +344,31 @@ impl<'a> Rule<'a> for Call {
                 e.op(&riscv::Jalr { rs1, rd: Gpr::RA, offset: Lo12::Imm(0), implicit_uses, implicit_defs, ..Default::default() })
             }
         };
-        match ret {
-            None => e.rw.erase(op),
-            Some(c) => {
-                // 结果：`ra`，然后是隐式写的返回值寄存器
-                let phys = e.rw.ssa().result(call, 1);
-                let v = match c {
-                    Class::X(_) => e.mv_to(phys, Gpr::default()),
-                    Class::F32 => e.fmv_to(phys, Fpr::default(), false),
-                    Class::F64 => e.fmv_to(phys, Fpr::default(), true),
-                };
-                Cast::replace(e.rw, op, &[v]);
+        // 结果：`ra`，然后依次是隐式写的返回值寄存器；拷回虚拟寄存器
+        let mut vals = Vec::with_capacity(rets.len());
+        for (i, &c) in rets.iter().enumerate() {
+            let phys = e.rw.ssa().result(call, 1 + i);
+            vals.push(match c {
+                Class::X(_) => e.mv_to(phys, Gpr::default()),
+                Class::F32 => e.fmv_to(phys, Fpr::default(), false),
+                Class::F64 => e.fmv_to(phys, Fpr::default(), true),
+            });
+        }
+        if rets.is_empty() {
+            e.rw.erase(op);
+        } else if !is_struct {
+            Cast::replace(e.rw, op, &[vals[0]]);
+        } else {
+            // 每个 `extractvalue [i]` 换成第 i 个字段
+            let res = e.rw.ssa().result(op, 0);
+            let users: Vec<OpId> = e.rw.ssa().uses(res).iter().map(|u| u.op).collect();
+            for u in users {
+                let Some(x) = e.rw.ssa().get::<llvm::ExtractValueOp>(u) else { continue };
+                let Some(i) = x.position.dense_values().and_then(|p| p.first().copied()) else { continue };
+                let Some(&v) = vals.get(i as usize) else { continue };
+                Cast::replace(e.rw, u, &[v]);
             }
+            e.rw.erase(op);
         }
         true
     }
@@ -292,7 +387,20 @@ impl<'a> Rule<'a> for Unreachable {
     }
 }
 
+/// llvm.intr.trap：`ebreak`（同 `unreachable`）；后面的指令照常转换
+struct Trap;
+
+impl<'a> Rule<'a> for Trap {
+    type Root = llvm::Trap;
+
+    fn rewrite(&self, _: &llvm::Trap, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        rw.create(&riscv::Ebreak::default(), op);
+        rw.erase(op);
+        true
+    }
+}
+
 /// 登记本文件的规则
 pub(super) fn register(t: &mut RuleTable) {
-    t.add(Br).add(CondBr).add(Switch).add(Return).add(Call).add(Unreachable);
+    t.add(Br).add(CondBr).add(Switch).add(Return).add(Call).add(Unreachable).add(Trap);
 }
