@@ -19,11 +19,12 @@
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
-use mlircontext::{AffineExpr, AffineMap, Attribute, Dim, MemRefType, OpId, ShapedKind, ShapedType, Str, Type, ValueId};
+use mlircontext::{AffineExpr, AffineMap, Attribute, Context, Dim, MemRefType, OpId, ShapedKind, ShapedType, Str, Type, ValueId};
 use mlirformat::dialects::{affine, arith, memref};
 use mlirformat::{At, Exec, SsaCfg};
 
 use super::{Build, Split};
+use crate::passes::affine_apply::{ComposedApply, MapComposer, Ofr};
 use crate::{Behaviors, Pass, PassCx, PassError};
 
 /// 展开 memref 的跨步元数据
@@ -62,13 +63,6 @@ impl Pass for ExpandStridedMetadata {
     }
 }
 
-/// 常量或值（MLIR 的 `OpFoldResult`）
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Ofr {
-    C(i64),
-    V(ValueId),
-}
-
 /// 解出的元数据
 struct Strided {
     base: ValueId,
@@ -87,7 +81,7 @@ impl ExpandStridedMetadata {
             if !b.ssa.op(o).exists() || skip.contains(&o) {
                 continue;
             }
-            let mut e = Ex { b: &mut b, at: At::Before(o), made: Vec::new() };
+            let mut e = Ex { b: &mut b, ctx: cx.ctx(), behaviors: &self.behaviors, at: At::Before(o), made: Vec::new() };
             let replaced = e.rewrite(o);
             let made = core::mem::take(&mut e.made);
             if let Some(vals) = replaced {
@@ -117,11 +111,13 @@ impl ExpandStridedMetadata {
 /// 在 `at` 处建 op 的小工具；`made` 记下新建的 op（重新入工作表）
 struct Ex<'x, 's, 'a> {
     b: &'x mut Build<'s, 'a>,
+    ctx: &'x Context,
+    behaviors: &'x Behaviors,
     at: At,
     made: Vec<OpId>,
 }
 
-impl Ex<'_, '_, '_> {
+impl<'a> Ex<'_, '_, 'a> {
     /// 套一条规则；替换了 `o` 时返回替换上的值
     fn rewrite(&mut self, o: OpId) -> Option<Vec<ValueId>> {
         if let Some(x) = self.b.ssa.op(o).get::<memref::SubViewOp>() {
@@ -157,18 +153,12 @@ impl Ex<'_, '_, '_> {
             return None;
         }
         if let Some(x) = self.b.ssa.op(o).get::<affine::ApplyOp>() {
-            // affine.apply 的折叠：合并 / 代入常量后变成常量，或映射变了
+            // 贪心驱动对 affine.apply 的折叠（上游 `AffineApplyOp::fold`）
             let map = AffineMap::try_from(&x.map).ok()?;
-            if map.results.len() != 1 {
-                return None;
-            }
-            let ops: Vec<Ofr> = x.map_operands.iter().map(|&v| self.ofr(v)).collect();
-            let syms: Vec<AffineExpr> = (0..ops.len() as u32).map(AffineExpr::Sym).collect();
-            let (d, s) = syms.split_at(map.dims as usize);
-            let expr = map.results[0].replace(d, s);
-            let (e, _) = self.compose(&expr, &ops);
-            let c = e.as_const()?;
-            let v = self.cst(c);
+            let v = match self.composer().fold(&map, &x.map_operands)? {
+                Ofr::C(c) => self.cst(c),
+                Ofr::V(v) => v,
+            };
             return Some(self.replace(o, &[v]));
         }
         None
@@ -188,10 +178,11 @@ impl Ex<'_, '_, '_> {
 
     /// 值是常量时取常量（MLIR `getAsOpFoldResult`）
     fn ofr(&self, v: ValueId) -> Ofr {
-        match const_of(self.b.ssa, v) {
-            Some(c) => Ofr::C(c),
-            None => Ofr::V(v),
-        }
+        self.composer().ofr(v)
+    }
+
+    fn composer(&self) -> MapComposer<'_, '_, 'a> {
+        MapComposer::new(self.ctx, self.b.ssa, self.behaviors)
     }
 
     /// MLIR `getValueOrCreateConstantIndexOp`
@@ -202,68 +193,13 @@ impl Ex<'_, '_, '_> {
         }
     }
 
-    /// 把各操作数代进 `expr`（符号 i 对应 `vals[i]`）：常量代入，来自 `affine.apply` 的合并进来，其余去重成符号；
-    /// 返回化简后的表达式与它的符号对应的值
-    fn compose(&self, expr: &AffineExpr, vals: &[Ofr]) -> (AffineExpr, Vec<ValueId>) {
-        let mut syms = Vec::new();
-        let repl: Vec<AffineExpr> = vals.iter().map(|&x| self.expr_of(x, &mut syms, 0)).collect();
-        let e = expr.replace(&[], &repl).simplify(0, syms.len() as u32);
-        // 只留下用到的符号
-        let used: Vec<u32> = (0..syms.len() as u32).filter(|&s| e.is_function_of_sym(s)).collect();
-        let renum: Vec<AffineExpr> = (0..syms.len() as u32)
-            .map(|s| match used.iter().position(|&u| u == s) {
-                Some(k) => AffineExpr::Sym(k as u32),
-                None => AffineExpr::Const(0),
-            })
-            .collect();
-        let e = e.replace(&[], &renum).simplify(0, used.len() as u32);
-        (e, used.iter().map(|&s| syms[s as usize]).collect())
-    }
-
-    fn expr_of(&self, x: Ofr, syms: &mut Vec<ValueId>, depth: u32) -> AffineExpr {
-        let v = match x {
-            Ofr::C(c) => return AffineExpr::Const(c),
-            Ofr::V(v) => v,
-        };
-        if let Some(c) = const_of(self.b.ssa, v) {
-            return AffineExpr::Const(c);
-        }
-        if depth < 8
-            && let Some(d) = self.b.ssa.value(v).defining_op()
-            && let Some(ap) = self.b.ssa.op(d).get::<affine::ApplyOp>()
-            && let Ok(map) = AffineMap::try_from(&ap.map)
-            && map.results.len() == 1
-        {
-            let sub: Vec<AffineExpr> = ap.map_operands.iter().map(|&o| self.expr_of(Ofr::V(o), syms, depth + 1)).collect();
-            let (dims, ss) = sub.split_at((map.dims as usize).min(sub.len()));
-            return map.results[0].replace(dims, ss);
-        }
-        let k = match syms.iter().position(|&s| s == v) {
-            Some(k) => k,
-            None => {
-                syms.push(v);
-                syms.len() - 1
-            }
-        };
-        AffineExpr::Sym(k as u32)
-    }
-
     /// MLIR `makeComposedFoldedAffineApply`：`expr` 的符号 i 是 `vals[i]`
     fn apply(&mut self, expr: &AffineExpr, vals: &[Ofr]) -> Ofr {
-        let (e, syms) = self.compose(expr, vals);
-        if let Some(c) = e.as_const() {
-            return Ofr::C(c);
-        }
-        let map = AffineMap { dims: 0, syms: syms.len() as u32, results: alloc::vec![e] };
-        let o = self.b.op(
-            &affine::ApplyOp {
-                map: Attribute::Builtin { name: Str::from("affine_map"), body: Str::from(alloc::format!("<{map}>")), ty: None },
-                map_operands: syms,
-                result: Type::Index,
-                ..Default::default()
-            },
-            self.at,
-        );
+        let (map, syms) = match self.composer().composed(&ComposedApply::infer(expr.clone()), vals) {
+            Ok(r) => return r,
+            Err(x) => x,
+        };
+        let o = self.b.op(&affine::ApplyOp { map: Attribute::from(&map), map_operands: syms, result: Type::Index, ..Default::default() }, self.at);
         self.made.push(o);
         Ofr::V(self.b.ssa.op(o).result(0))
     }
@@ -341,9 +277,9 @@ impl Ex<'_, '_, '_> {
     fn subview(&mut self, x: &memref::SubViewOp) -> Option<Strided> {
         let (ex, _, src_strides, src_offset) = self.source_meta(x.source)?;
         let rank = src_strides.len();
-        let sub_offsets = mixed(&x.static_offsets, &x.offsets);
-        let sub_sizes = mixed(&x.static_sizes, &x.sizes);
-        let sub_strides = mixed(&x.static_strides, &x.strides);
+        let sub_offsets = MapComposer::mixed(&x.static_offsets.dense_values().unwrap_or_default(), &x.offsets);
+        let sub_sizes = MapComposer::mixed(&x.static_sizes.dense_values().unwrap_or_default(), &x.sizes);
+        let sub_strides = MapComposer::mixed(&x.static_strides.dense_values().unwrap_or_default(), &x.strides);
         let mut strides = Vec::with_capacity(rank);
         let mut expr = AffineExpr::Sym(0);
         let mut values = alloc::vec![src_offset];
@@ -384,7 +320,7 @@ impl Ex<'_, '_, '_> {
             return Some(Strided { base, offset, sizes: alloc::vec![Ofr::C(1); out_rank], strides: alloc::vec![Ofr::C(1); out_rank] });
         }
         let groups = reassociation(&x.reassociation)?;
-        let out_shape = mixed(&x.static_output_shape, &x.output_shape);
+        let out_shape = MapComposer::mixed(&x.static_output_shape.dense_values().unwrap_or_default(), &x.output_shape);
         let mut sizes = Vec::with_capacity(out_rank);
         let mut strides = Vec::with_capacity(out_rank);
         for (g, group) in groups.iter().enumerate() {
@@ -545,10 +481,10 @@ impl Ex<'_, '_, '_> {
             let rank = shape_of(&r.result)?.len();
             let (ex, _) = self.extract(r.source)?;
             let mut out = alloc::vec![self.b.ssa.op(ex).result(0)];
-            let off = *mixed(&r.static_offsets, &r.offsets).first()?;
+            let off = *MapComposer::mixed(&r.static_offsets.dense_values().unwrap_or_default(), &r.offsets).first()?;
             out.push(self.val(off));
-            let sizes = mixed(&r.static_sizes, &r.sizes);
-            let strides = mixed(&r.static_strides, &r.strides);
+            let sizes = MapComposer::mixed(&r.static_sizes.dense_values().unwrap_or_default(), &r.sizes);
+            let strides = MapComposer::mixed(&r.static_strides.dense_values().unwrap_or_default(), &r.strides);
             for i in 0..rank {
                 out.push(self.val(*sizes.get(i)?));
             }
@@ -576,27 +512,6 @@ impl Ex<'_, '_, '_> {
         }
         None
     }
-}
-
-/// 常量 `index` / 整数值（`arith.constant` 定义的）
-fn const_of(ssa: &SsaCfg<'_>, v: ValueId) -> Option<i64> {
-    let d = ssa.value(v).defining_op()?;
-    let c = ssa.op(d).get::<arith::Constant>()?;
-    match &c.value {
-        Attribute::Int { lit, .. } => lit.trim().parse().ok(),
-        _ => None,
-    }
-}
-
-/// 静态 / 动态混合（`Dim::DYNAMIC` 处取下一个动态值）
-fn mixed(statics: &Attribute<'_>, dynamic: &[ValueId]) -> Vec<Ofr> {
-    let mut dyn_it = dynamic.iter();
-    statics
-        .dense_values()
-        .unwrap_or_default()
-        .into_iter()
-        .map(|s| if s == Dim::DYNAMIC { Ofr::V(*dyn_it.next().expect("动态值个数对得上")) } else { Ofr::C(s) })
-        .collect()
 }
 
 /// 混合值拆成动态值与静态数组属性

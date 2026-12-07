@@ -238,6 +238,18 @@ impl<'c, 's, 'a> MapComposer<'c, 's, 'a> {
         *operands = result;
     }
 
+    /// 上游 `makeComposedFoldedAffineApply` 中建 op 之前的部分：代入常量、合并、规范化，能折叠时给出结果，
+    /// 否则给出要建的（映射，操作数）；`operands` 多出的部分不用
+    pub(crate) fn composed(&self, map: &AffineMap, operands: &[Ofr]) -> Result<Ofr, (AffineMap, Vec<ValueId>)> {
+        let n = (map.dims + map.syms) as usize;
+        let (mut map, mut values) = Self::fold_attributes(map, &operands[..n]);
+        self.compose(&mut map, &mut values);
+        match self.fold(&map, &values) {
+            Some(r) => Ok(r),
+            None => Err((map, values)),
+        }
+    }
+
     /// 上游 `AffineApplyOp::fold`（单结果映射）：结果就是某个维 / 符号时取该操作数；操作数代入后是常量时取常量
     pub(crate) fn fold(&self, map: &AffineMap, operands: &[ValueId]) -> Option<Ofr> {
         let [expr] = &map.results[..] else { return None };

@@ -35,14 +35,6 @@ impl<'r, 's, 'a> ComposedApply<'r, 's, 'a> {
         AffineMap { dims: nd, syms: ns, results: alloc::vec![expr] }
     }
 
-    /// 合并、规范化后的（映射，操作数）；`operands` 多出的部分不用
-    fn composed(&self, map: &AffineMap, operands: &[Ofr]) -> (AffineMap, Vec<ValueId>) {
-        let n = (map.dims + map.syms) as usize;
-        let (mut map, mut values) = MapComposer::fold_attributes(map, &operands[..n]);
-        self.composer().compose(&mut map, &mut values);
-        (map, values)
-    }
-
     fn create_apply(&mut self, map: AffineMap, operands: Vec<ValueId>) -> ValueId {
         let o = self.rw.create(&affine::ApplyOp { map: Attribute::from(&map), map_operands: operands, result: Type::Index, ..Default::default() }, self.before);
         self.rw.ssa().op(o).result(0)
@@ -50,17 +42,18 @@ impl<'r, 's, 'a> ComposedApply<'r, 's, 'a> {
 
     /// 上游 `makeComposedAffineApply`：总是建 op
     pub(crate) fn apply_op(&mut self, map: &AffineMap, operands: &[Ofr]) -> ValueId {
-        let (map, values) = self.composed(map, operands);
+        let n = (map.dims + map.syms) as usize;
+        let (mut map, mut values) = MapComposer::fold_attributes(map, &operands[..n]);
+        self.composer().compose(&mut map, &mut values);
         self.create_apply(map, values)
     }
 
     /// 上游 `makeComposedFoldedAffineApply`：能折叠时不建 op
     pub(crate) fn apply(&mut self, map: &AffineMap, operands: &[Ofr]) -> Ofr {
-        let (map, values) = self.composed(map, operands);
-        if let Some(r) = self.composer().fold(&map, &values) {
-            return r;
+        match self.composer().composed(map, operands) {
+            Ok(r) => r,
+            Err((map, values)) => Ofr::V(self.create_apply(map, values)),
         }
-        Ofr::V(self.create_apply(map, values))
     }
 
     /// 上游 `getValueOrCreateConstantIndexOp`
