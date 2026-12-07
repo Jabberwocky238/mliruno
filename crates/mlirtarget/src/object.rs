@@ -121,6 +121,8 @@ pub(crate) struct Symbol {
 pub struct Object {
     pub(crate) sections: Vec<Section>,
     pub(crate) symbols: Vec<Symbol>,
+    /// COMDAT 节组：（签名符号名，成员节）；链接时同签名的组只留一个
+    pub(crate) comdats: Vec<(String, Vec<SectionId>)>,
 }
 
 impl Object {
@@ -156,6 +158,11 @@ impl Object {
         let at = sec.size.next_multiple_of(align.max(1));
         sec.size = at + len;
         at
+    }
+
+    /// 登记一个 COMDAT 节组：签名是符号 `signature`（写出前须已定义），成员是节 `members`
+    pub fn add_comdat(&mut self, signature: &str, members: Vec<SectionId>) {
+        self.comdats.push((signature.into(), members));
     }
 
     /// 名为 `name` 的节

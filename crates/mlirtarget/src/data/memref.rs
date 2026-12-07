@@ -13,7 +13,7 @@ use mlirformat::{SsaCfg, Symbol};
 use mlirformat::dialects::memref::GlobalOp;
 
 use super::{Global, GlobalData, Init, elem_size, encode_dense};
-use crate::{Binding, Layout, TargetError};
+use crate::{Layout, TargetError};
 
 impl<'a> GlobalData<'a> for GlobalOp {
     fn global(&self, _: &SsaCfg<'a>, _: OpId, layout: &Layout) -> Result<Global, TargetError> {
@@ -49,7 +49,7 @@ impl<'a> GlobalData<'a> for GlobalOp {
         };
         Ok(Global {
             name: String::from(&*self.sym_name),
-            binding: Binding::of(self.linkage()),
+            linkage: self.linkage(),
             init,
             align,
             read_only: self.constant,

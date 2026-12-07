@@ -304,3 +304,33 @@ fn mapping_symbols() {
     assert_eq!(maps(&e)[0].0, "$xrv64i2p1_m2p0_a2p1_f2p2_d2p2_c2p0_zicsr2p0_zifencei2p0_zmmul1p0_zaamo1p0_zalrsc1p0_zca1p0_zcd1p0");
     assert!(maps(&write(X86_64, &build(), "map_x86_64")).is_empty());
 }
+
+/// COMDAT：`.group` 在成员之前，内容是 GRP_COMDAT + 成员节与它的重定位节；成员带 SHF_GROUP，sh_info 指向签名符号
+#[test]
+fn comdat_group() {
+    let mut o = Object::new();
+    let t = o.add_section(".text", SectionKind::Text, 16);
+    let at = o.append(t, &[0xC3], 16, 0x90);
+    o.define("g", t, at, 1, Binding::Global, SymbolKind::Func);
+    let s = o.add_section(".text.f", SectionKind::Text, 16);
+    o.append(s, &[0xE8, 0, 0, 0, 0, 0xC3], 16, 0x90);
+    o.define("f", s, 0, 6, Binding::Weak, SymbolKind::Func);
+    let target = RelocTarget::Symbol(o.symbol("g"));
+    o.add_reloc(s, reloc(0, 5, 1, "plt32", target, 0));
+    o.add_comdat("f", vec![s]);
+    let mut out = Cursor::new(Vec::new());
+    ElfWriter::new(X86_64).write(&o, &mut out).unwrap();
+    let bytes = out.into_inner();
+    if let Ok(dir) = std::env::var("MLIRTARGET_DUMP") {
+        std::fs::write(format!("{dir}/comdat.o"), &bytes).unwrap();
+    }
+    let f = crate::ElfFile::parse("c.o", bytes).unwrap();
+    let names: Vec<&str> = f.sections().iter().map(|s| s.name.as_str()).collect();
+    let at = |n: &str| names.iter().position(|&x| x == n).unwrap();
+    assert!(at(".group") < at(".text.f"));
+    assert_eq!(f.groups(), [("f".to_string(), vec![at(".text.f"), at(".rela.text.f")])]);
+    for n in [".text.f", ".rela.text.f"] {
+        assert_ne!(f.sections()[at(n)].flags & 0x200, 0, "{n} 带 SHF_GROUP");
+    }
+    assert_eq!(f.sections()[at(".text")].flags & 0x200, 0);
+}

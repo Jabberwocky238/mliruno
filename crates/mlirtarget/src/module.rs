@@ -12,7 +12,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{BlockId, Context};
 use mlirformat::dialects::func::FuncOp;
-use mlirformat::{Dialects, SsaCfg, Symbol, Target};
+use mlirformat::{Dialects, Linkage, SsaCfg, Symbol, Target};
 use moremath::Executor;
 
 use crate::data::{DataTable, Global, Init};
@@ -34,7 +34,7 @@ impl Default for ObjectBuilder {
 /// 一个函数编码的结果（在任务里算出，交回调用线程放置）
 struct Encoded {
     name: String,
-    binding: Binding,
+    linkage: Linkage,
     bytes: Vec<u8>,
     /// （指令偏移，指令长度，字段偏移，fixup 名字，目标，addend）
     relocs: Vec<(u64, u32, u32, &'static str, Dest, i64)>,
@@ -127,7 +127,7 @@ impl ObjectBuilder {
             if first_err.is_some() {
                 return;
             }
-            if let Err(e) = r.and_then(|e| put(obj, text, e, &mut place)) {
+            if let Err(e) = r.and_then(|e| put(obj, text, e, layout, &mut place)) {
                 first_err = Some(e);
             }
         });
@@ -154,14 +154,20 @@ fn encode(input: Input<'_, '_>, f: &FuncOp) -> Result<Encoded, TargetError> {
             .ok_or_else(|| TargetError::new(format!("方言 {ns} 没有给 fixup 种类 {} 起名字", x.kind.0)))?;
         relocs.push((x.insn as u64, x.len as u32, x.at as u32, fixup, dest, x.addend));
     }
-    let binding = Binding::of(f.linkage());
-    Ok(Encoded { name: String::from(&*f.sym_name), binding, bytes, relocs })
+    Ok(Encoded { name: String::from(&*f.sym_name), linkage: f.linkage(), bytes, relocs })
 }
 
-/// 把编码好的函数放进 `text`：定义函数符号、登记重定位
-fn put(obj: &mut Object, text: SectionId, e: Encoded, place: &mut impl FnMut(&mut Object, &[u8]) -> Result<u64, TargetError>) -> Result<(), TargetError> {
-    let base = place(obj, &e.bytes)?;
-    obj.define(&e.name, text, base, e.bytes.len() as u64, e.binding, SymbolKind::Func);
+/// 把编码好的函数放进 `text`：定义函数符号、登记重定位。可合并的（linkonce / weak）单独放进 `.text.<名字>`，
+/// 以函数名为签名成一个 COMDAT 节组
+fn put(obj: &mut Object, text: SectionId, e: Encoded, layout: &Layout, place: &mut impl FnMut(&mut Object, &[u8]) -> Result<u64, TargetError>) -> Result<(), TargetError> {
+    let (text, base) = if e.linkage.is_mergeable() {
+        let s = obj.add_section(format!(".text.{}", e.name), SectionKind::Text, layout.code_align);
+        obj.add_comdat(&e.name, alloc::vec![s]);
+        (s, obj.append(s, &e.bytes, layout.code_align, layout.code_fill))
+    } else {
+        (text, place(obj, &e.bytes)?)
+    };
+    obj.define(&e.name, text, base, e.bytes.len() as u64, Binding::of(e.linkage), SymbolKind::Func);
     for (insn, len, at, fixup, target, addend) in e.relocs {
         let target = match target {
             Dest::Symbol(name) => RelocTarget::Symbol(obj.symbol(&name)),
@@ -183,7 +189,14 @@ fn global(g: Global, obj: &mut Object, layout: &Layout) {
         (Init::Bytes { .. }, false) => (SectionKind::Data, ".data"),
     };
     let name = g.section.as_deref().unwrap_or(default_name);
-    let s = obj.section(name).unwrap_or_else(|| obj.add_section(name, kind, 1));
+    let s = if g.linkage.is_mergeable() {
+        // 可合并的单独成节（`.data.<名字>` 等），以符号名为签名成一个 COMDAT 节组
+        let s = obj.add_section(format!("{name}.{}", g.name), kind, 1);
+        obj.add_comdat(&g.name, alloc::vec![s]);
+        s
+    } else {
+        obj.section(name).unwrap_or_else(|| obj.add_section(name, kind, 1))
+    };
     let (at, size) = match g.init {
         Init::Zero(size) if kind == SectionKind::Bss => (obj.reserve(s, size, g.align), size),
         Init::Zero(size) => (obj.append(s, &alloc::vec![0; size as usize], g.align, 0), size),
@@ -198,5 +211,5 @@ fn global(g: Global, obj: &mut Object, layout: &Layout) {
         }
         Init::External => unreachable!("上面已返回"),
     };
-    obj.define(&g.name, s, at, size, g.binding, SymbolKind::Object);
+    obj.define(&g.name, s, at, size, Binding::of(g.linkage), SymbolKind::Object);
 }

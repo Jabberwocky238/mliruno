@@ -98,4 +98,8 @@ llvm.mlir.global linkonce_odr @o(dense<5> : tensor<1xi32>) : !llvm.array<1 x i32
     let o = ObjectBuilder::new().build(&moremath::ThreadSingle, &ds, &ctx, &ssa, ssa.top(), &LE64).unwrap();
     let b: Vec<_> = ["e", "i", "p", "w", "o"].iter().map(|n| sym(&o, n).binding).collect();
     assert_eq!(b, [Binding::Global, Binding::Local, Binding::Local, Binding::Weak, Binding::Weak]);
+    // 可合并的（weak、linkonce_odr）各自单独成节，以符号名为签名成 COMDAT 节组
+    let groups: Vec<(&str, &str)> = o.comdats.iter().map(|(sig, m)| (sig.as_str(), o.sections[m[0].index()].name.as_str())).collect();
+    assert_eq!(groups, [("w", ".data.w"), ("o", ".data.o")]);
+    assert_eq!(sym(&o, "w").section, Some(o.section(".data.w").unwrap()));
 }

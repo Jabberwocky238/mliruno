@@ -298,3 +298,35 @@ fn got_slots() {
     assert_eq!(rd(e.at(slot, 8), 0, 8), e.sym("f"));
     assert!(X86_64.uses_got(42));
 }
+
+/// 一个目标文件：`_start`（若 `start`）调用 `f`；`f` 单独放在 `.text.f`，以 `f` 为签名的 COMDAT 节组，函数体是 `ret` 前 `body` 个 `nop`
+fn comdat_obj(start: bool, body: usize) -> Object {
+    let mut o = Object::new();
+    if start {
+        let t = o.add_section(".text", SectionKind::Text, 16);
+        let at = o.append(t, &[0xE8, 0, 0, 0, 0, 0xC3], 16, 0x90);
+        o.define("_start", t, at, 6, Binding::Global, SymbolKind::Func);
+        let target = RelocTarget::Symbol(o.symbol("f"));
+        o.add_reloc(t, Reloc { insn: at, len: 5, at: 1, fixup: "plt32", target, addend: 0 });
+    }
+    let s = o.add_section(".text.f", SectionKind::Text, 16);
+    let mut code = vec![0x90; body];
+    code.push(0xC3);
+    let at = o.append(s, &code, 16, 0x90);
+    o.define("f", s, at, code.len() as u64, Binding::Weak, SymbolKind::Func);
+    o.add_comdat("f", vec![s]);
+    o
+}
+
+#[test]
+fn comdat_keeps_first() {
+    // 同签名的节组只留先载入的一个：f 取 a.o 里 1 字节的那份，b.o 的 .text.f 整节丢弃
+    let mut l = Linker::new(X86_64);
+    l.add_object("a.o", &comdat_obj(true, 0)).unwrap();
+    l.add_object("b.o", &comdat_obj(false, 7)).unwrap();
+    let e = link(&l).unwrap();
+    let f = e.sym("f");
+    let rel = e.u32_at(e.entry + 1) as i32 as i64;
+    assert_eq!(e.entry as i64 + 5 + rel, f as i64);
+    assert_eq!(e.u32_at(f) & 0xFF, 0xC3, "f 是 a.o 的那份（第一字节就是 ret）");
+}

@@ -6,7 +6,8 @@
 //! [`ElfWriter::write_module`] 流式写出：`.text` 紧跟文件头，函数并行编码、按顺序编好一个写一个，不在内存里攒整节；
 //! 其余（数据节、重定位、符号表、节头表）照常写在后面。REL 格式要写进 `.text` 的 addend 回头 seek 去改。
 //!
-//! 节头顺序：空节、`Object` 的各节、各节的重定位节、`.note.GNU-stack`、`.symtab`、`.strtab`、`.shstrtab`。
+//! 节头顺序：空节、COMDAT 节组（`.group`，须在成员之前）、`Object` 的各节、各节的重定位节、`.note.GNU-stack`、`.symtab`、`.strtab`、`.shstrtab`。
+//! 节组成员（连同它们的重定位节）带 `SHF_GROUP`。
 //! 符号顺序：空符号、为 `RelocTarget::Here` 生成的标签、映射符号（`ElfArch::mapping_symbol`）、局部符号、全局 / 弱符号；`.symtab` 的 `sh_info`
 //! 是第一个非局部符号的下标。
 
@@ -27,10 +28,13 @@ const SHT_STRTAB: u32 = 3;
 const SHT_RELA: u32 = 4;
 const SHT_NOBITS: u32 = 8;
 const SHT_REL: u32 = 9;
+const SHT_GROUP: u32 = 17;
+const GRP_COMDAT: u32 = 1;
 const SHF_WRITE: u64 = 0x1;
 const SHF_ALLOC: u64 = 0x2;
 const SHF_EXECINSTR: u64 = 0x4;
 const SHF_INFO_LINK: u64 = 0x40;
+const SHF_GROUP: u64 = 0x200;
 
 /// ELF 目标文件写出器：保存一种架构
 pub struct ElfWriter {
@@ -198,9 +202,18 @@ fn finish<W: Write + Seek>(a: &dyn ElfArch, obj: &Object, out: &mut W, mut pos: 
 
         // ---- 节头下标 ----
         let n = obj.sections.len();
-        let shndx_of = |i: usize| (1 + i) as u16;
+        let groups = obj.comdats.len();
+        let shndx_of = |i: usize| (1 + groups + i) as u16;
         let with_relocs: Vec<usize> = (0..n).filter(|&i| !relocs[i].is_empty()).collect();
-        let note_idx = 1 + n + with_relocs.len();
+        // 第 i 节的重定位节的节头下标
+        let rel_shndx = |i: usize| with_relocs.iter().position(|&j| j == i).map(|k| (1 + groups + n + k) as u32);
+        let mut grouped = vec![false; n];
+        for (_, members) in &obj.comdats {
+            for m in members {
+                grouped[m.index()] = true;
+            }
+        }
+        let note_idx = 1 + groups + n + with_relocs.len();
         let symtab_idx = note_idx + 1;
         let strtab_idx = symtab_idx + 1;
         let shstrtab_idx = strtab_idx + 1;
@@ -281,6 +294,31 @@ fn finish<W: Write + Seek>(a: &dyn ElfArch, obj: &Object, out: &mut W, mut pos: 
         let mut shstr = Strtab::new();
         let mut headers = vec![Header::default()];
 
+        // COMDAT 节组：GRP_COMDAT，再是成员（及其重定位节）的节头下标；sh_info 是签名符号
+        for (sig, members) in &obj.comdats {
+            let id = obj.symbols.iter().position(|s| s.name == *sig && s.section.is_some()).ok_or_else(|| TargetError::new(alloc::format!("COMDAT 节组的签名 {sig} 没有定义")))?;
+            let mut b = Vec::new();
+            enc.u32(&mut b, GRP_COMDAT);
+            for m in members {
+                enc.u32(&mut b, u32::from(shndx_of(m.index())));
+                if let Some(r) = rel_shndx(m.index()) {
+                    enc.u32(&mut b, r);
+                }
+            }
+            let offset = emit(out, &b, 4, &mut pos)?;
+            headers.push(Header {
+                name: shstr.add(".group"),
+                kind: SHT_GROUP,
+                offset,
+                size: b.len() as u64,
+                link: symtab_idx as u32,
+                info: symbol_index[id] as u32,
+                align: 4,
+                entsize: 4,
+                ..Header::default()
+            });
+        }
+
         // 各节内容（REL 时把 addend 写进节内容）
         for (i, s) in obj.sections.iter().enumerate() {
             let (kind, flags) = match s.kind {
@@ -319,7 +357,7 @@ fn finish<W: Write + Seek>(a: &dyn ElfArch, obj: &Object, out: &mut W, mut pos: 
             headers.push(Header {
                 name: shstr.add(&s.name),
                 kind,
-                flags,
+                flags: if grouped[i] { flags | SHF_GROUP } else { flags },
                 offset,
                 size,
                 align: s.align,
@@ -352,7 +390,7 @@ fn finish<W: Write + Seek>(a: &dyn ElfArch, obj: &Object, out: &mut W, mut pos: 
             headers.push(Header {
                 name,
                 kind: rel_kind,
-                flags: SHF_INFO_LINK,
+                flags: if grouped[i] { SHF_INFO_LINK | SHF_GROUP } else { SHF_INFO_LINK },
                 offset,
                 size: b.len() as u64,
                 link: symtab_idx as u32,

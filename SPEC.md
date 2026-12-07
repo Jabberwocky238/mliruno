@@ -753,7 +753,7 @@ moremath（`crates/moremath`，0.2.4）：bf16 / f16 / tf32 / u1 / u4 / i4 等�
 | 11.3 类型视图、`Const` 方法、fold 认常量 | jw238-cf | 完成（a489f9a70；behaviors/ 换视图 42479987a） |
 | 11.3 passes/ 调用换成类型视图 | jw238-f2 | 完成（fd0615584）：`ShapedKind::` 判断与 is_memref / is_kind / shaped_kind / rank 自由函数已换成视图；构造 `Shaped` 处不动 |
 | 11.4 泛型 `Table<H>` | jw238-cf | 完成（2bf55c82f）：`Table<H>` / `Entry<T>` / `Typed<T>` 在 mlirformat（e5 的 Symbol 表也要用）；孤儿规则下 mlirpass 各表是包一层 `Table` 的新类型（Deref 到 `Table`，`add::<T>()` 共用）；行为 register 函数已内联进 `upstream()`；`RuleTable` 按值登记规则、保留自己的 `add`；`GeneralizeTable` 已换（e8058b66a）；cse 的 `Table` 是表达式哈希表、不是行为表，不改 |
-| 11.2 `Symbol` trait + 带缓存的 `SymbolTable` | jw238-e5 | `Symbol` / `Linkage`（4dd0995d6）、带缓存的 `SymbolTable` + `SymbolTables` + `Table<dyn SymbolOp>`（c356ca440）已提交；inline / sccp / symbol_dce 改用（d783bfd6a）；mlirtarget 按 `linkage()` 定 ELF 绑定（`Binding::of`：private / internal 局部，linkonce / weak / extern_weak / common 弱）已完成；COMDAT 节组待 ELF writer 支持写 `SHT_GROUP` 后接上 |
+| 11.2 `Symbol` trait + 带缓存的 `SymbolTable` | jw238-e5 | `Symbol` / `Linkage`（4dd0995d6）、带缓存的 `SymbolTable` + `SymbolTables` + `Table<dyn SymbolOp>`（c356ca440）已提交；inline / sccp / symbol_dce 改用（d783bfd6a）；mlirtarget 按 `linkage()` 定 ELF 绑定（`Binding::of`：private / internal 局部，linkonce / weak / extern_weak / common 弱）已完成；可合并的（linkonce / weak）单独成节（`.text.<名>` / `.data.<名>` 等）并以符号名为签名写 COMDAT 节组（`SHT_GROUP`，成员带 `SHF_GROUP`），链接器同签名只留一份，完成 |
 | 11.5 regalloc2 方案 | jw238-e5 | 待用户拍板 |
 | 11.6 删除 `ext.rs` 与 `Rewriter` 代理 | jw238-cf | 完成（ext.rs 42479987a；const_* a489f9a70；def / constant / successor_operands e8058b66a） |
 

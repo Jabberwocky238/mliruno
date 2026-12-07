@@ -18,7 +18,9 @@ use core::marker::PhantomData;
 use mlircontext::{Op, OpId};
 use mlirformat::SsaCfg;
 
-use crate::{Binding, Layout, TargetError};
+use mlirformat::Linkage;
+
+use crate::{Layout, TargetError};
 
 pub(crate) use encode::{elem_size, encode_dense};
 
@@ -45,7 +47,8 @@ pub struct DataReloc {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Global {
     pub name: String,
-    pub binding: Binding,
+    /// 链接属性：决定符号绑定（[`Binding::of`]），可合并的（linkonce / weak）单独成节并放进 COMDAT 节组
+    pub linkage: Linkage,
     pub init: Init,
     /// 对齐（字节）
     pub align: u64,
