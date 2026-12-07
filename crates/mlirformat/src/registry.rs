@@ -12,7 +12,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use std::collections::HashMap;
 
-use mlircontext::{Context, Op, Operation, OperationState};
+use mlircontext::{Context, Op, Operation, OperationState, Slot};
 use smallvec::SmallVec;
 
 use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Fixups, McOut, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, ParseError, PrintError, Printer, SsaCfg};
@@ -37,6 +37,12 @@ pub trait OpUNO: Send + Sync {
 
     /// op 的 trait 名（`Op::TRAITS`）
     fn traits(&self) -> &'static [&'static str];
+
+    /// 槽位表（`Op::SLOTS`）
+    fn slots(&self) -> &'static [Slot];
+
+    /// 字节码里的指令编号（`Op::OPCODE`）
+    fn opcode(&self) -> Option<u32>;
 
     /// 原始 `op` 能否转成此 op 结构体
     fn accepts(&self, op: &Operation<'_>) -> bool;
@@ -106,6 +112,14 @@ where
 
     fn traits(&self) -> &'static [&'static str] {
         <T as Op<'_>>::TRAITS
+    }
+
+    fn slots(&self) -> &'static [Slot] {
+        <T as Op<'_>>::SLOTS
+    }
+
+    fn opcode(&self) -> Option<u32> {
+        <T as Op<'_>>::OPCODE
     }
 
     fn accepts(&self, op: &Operation<'_>) -> bool {
@@ -547,6 +561,11 @@ impl Dialects {
     /// 编号 `kind` 的完整 op 名
     pub fn name_of(&self, kind: u32) -> &str {
         &self.kinds[kind as usize].name
+    }
+
+    /// 注册过的全部 op（按编号）：完整 op 名与它的表项（槽位表、字节码编号等经它取）
+    pub fn ops(&self) -> impl Iterator<Item = (&str, &dyn OpUNO)> + '_ {
+        self.kinds.iter().map(|k| (&*k.name, &*k.entry.ir))
     }
 
     /// 编号 `kind` 的 op（解析时已知编号，免得再按名字查一遍）
