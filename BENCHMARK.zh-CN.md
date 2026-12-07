@@ -1,13 +1,13 @@
-# mliruno opt 基准测试
+# mliruno uno-opt 基准测试
 
 [English](BENCHMARK.md) | 中文
 
-`opt`（`src/main/opt.rs`）对标 `mlir-opt`：读入 IR 文字，跑 pass，再打印。
+`uno-opt`（`src/main/uno-opt.rs`）对标 `mlir-opt`：读入 IR 文字，跑 pass，再打印。
 
 本文分两部分，先看编译结果，再看编译速度：
 
-1. **编译结果的质量**：同一输入、同一 pass，`opt` 的输出要和 `mlir-opt` 等价，不能为了快而少做优化。
-2. **编译速度**：`opt` 自己跑多快、占多少内存。
+1. **编译结果的质量**：同一输入、同一 pass，`uno-opt` 的输出要和 `mlir-opt` 等价，不能为了快而少做优化。
+2. **编译速度**：`uno-opt` 自己跑多快、占多少内存。
 
 测于 2026-12-06，代码版本 `a1b64fbb`。
 
@@ -17,7 +17,7 @@
 |---|---|
 | 机器 | Apple M5 Max，18 核（6 性能核 + 12 能效核），128 GiB 内存 |
 | 系统 | macOS 26.6 |
-| opt | `cargo build --profile dist --bin opt`（release + fat LTO + `codegen-units = 1`） |
+| uno-opt | `cargo build --profile dist --bin uno-opt`（release + fat LTO + `codegen-units = 1`） |
 | mlir-opt | LLVM 23.1.5，Optimized build（`~/llvm-project/build-mlir/bin/mlir-opt`） |
 | 多线程 / 单线程 | 两边都用缺省（多线程）和 `--mlir-disable-threading`（单线程） |
 
@@ -56,9 +56,9 @@ pass 组合：
 
 ### 1. bench 输入：21 / 21 逐字一致
 
-三种规模 × 七种 pass 组合，`opt` 的输出和 `mlir-opt` **逐字一致**（只忽略空行）。剩下的 op 数也完全相同，例如 10000x80：
+三种规模 × 七种 pass 组合，`uno-opt` 的输出和 `mlir-opt` **逐字一致**（只忽略空行）。剩下的 op 数也完全相同，例如 10000x80：
 
-| pass | opt 剩下的 op | mlir-opt 剩下的 op |
+| pass | uno-opt 剩下的 op | mlir-opt 剩下的 op |
 |---|---|---|
 | parse+print | 1,138,572 | 1,138,572 |
 | canonicalize | 180,938 | 180,938 |
@@ -72,35 +72,35 @@ pass 组合：
 
 测这一项时发现并修了一个质量缺口：CSE 原来不把操作数顺序不同的可交换 op（如 `xori a, b` 与 `xori b, a`）当成相同，2000x50 上 canonicalize+cse 比 mlir-opt 多剩 95 个 op。修正后与 MLIR 的 `OperationEquivalence` 一致（`fab47d75`）。
 
-复现：`python3 scripts/bench/quality.py <opt> 200x50,2000x50,10000x80`
+复现：`python3 scripts/bench/quality.py <uno-opt> 200x50,2000x50,10000x80`
 
 ### 2. 全部 fixture：还有差距
 
 fixture 取自 MLIR 上游测试，共 2357 个文件，在 `crates/mlirformat/tests/fixtures/custom/`。逐个文件用 `--split-input-file` 对比两边的输出：
 
-| 模式 | 逐字一致 | 不一致：op 数相同 | 不一致：opt 剩下的更多 | 不一致：opt 剩下的更少 | opt 读不进 |
+| 模式 | 逐字一致 | 不一致：op 数相同 | 不一致：uno-opt 剩下的更多 | 不一致：uno-opt 剩下的更少 | uno-opt 读不进 |
 |---|---|---|---|---|---|
 | 只读入再打印 | **1334** | 2 | — | — | 1021 |
 | canonicalize | **1023** | 50 | 243 | 20 | 1021 |
 | cse | **1224** | 4 | 108 | — | 1021 |
 
-- "opt 读不进"：文件用到了还不支持的方言（spirv、omp、acc 等），或者某些 op 的格式还没做，所以这些文件不参与比较。
-- "opt 剩下的更多"：`opt` 少做了优化，这是要补的缺口。
+- "uno-opt 读不进"：文件用到了还不支持的方言（spirv、omp、acc 等），或者某些 op 的格式还没做，所以这些文件不参与比较。
+- "uno-opt 剩下的更多"：`uno-opt` 少做了优化，这是要补的缺口。
   - canonicalize 的缺口主要在 vector（缺规则最多）、affine、memref、tosa、linalg 的规范化规则，正在逐个方言补。
   - cse 的 108 个是 CSE 自身的缺口，待查。
 - 这些缺口只出现在 bench 输入没有用到的方言上。bench 用到的 func / arith / scf / memref 子集上，结果与 mlir-opt 相同（见上一节）。
 
-复现：`python3 scripts/bench/fixture_quality.py <opt>`
+复现：`python3 scripts/bench/fixture_quality.py <uno-opt>`
 
 ---
 
 ## 二、编译速度
 
-墙钟时间取 5 次中最好的一次；内存是峰值 RSS。"倍数"是 mlir-opt 多线程耗时 ÷ opt 多线程耗时。
+墙钟时间取 5 次中最好的一次；内存是峰值 RSS。"倍数"是 mlir-opt 多线程耗时 ÷ uno-opt 多线程耗时。
 
 ### 10000x80（41.0 MiB）
 
-| pass | opt 多线程 | opt 单线程 | mlir-opt 多线程 | mlir-opt 单线程 | 倍数 |
+| pass | uno-opt 多线程 | uno-opt 单线程 | mlir-opt 多线程 | mlir-opt 单线程 | 倍数 |
 |---|---|---|---|---|---|
 | parse+print | **0.151s** / 895 MiB | 1.329s / 1284 MiB | 1.538s / 431 MiB | 1.711s / 462 MiB | 10.2x |
 | canonicalize | **0.304s** / 830 MiB | 2.002s / 1121 MiB | 1.741s / 444 MiB | 5.510s¹ / 478 MiB | 5.7x |
@@ -110,13 +110,13 @@ fixture 取自 MLIR 上游测试，共 2357 个文件，在 `crates/mlirformat/t
 | f(cse) | **0.272s** / 862 MiB | 1.191s / 1203 MiB | 1.319s / 425 MiB | 1.668s / 458 MiB | 4.9x |
 | f(canon,cse) | **0.301s** / 826 MiB | 1.600s / 1078 MiB | 1.093s / 402 MiB | 1.487s / 437 MiB | 3.6x |
 
-¹ 受机器负载干扰的离群值。作为参考，同一天早些时候负载较低的一轮（opt 为当天 11:58 的 dist 构建，比本轮早几个提交）测得：
-- opt 多线程：cse 0.255s，canon,cse 0.373s；
+¹ 受机器负载干扰的离群值。作为参考，同一天早些时候负载较低的一轮（uno-opt 为当天 11:58 的 dist 构建，比本轮早几个提交）测得：
+- uno-opt 多线程：cse 0.255s，canon,cse 0.373s；
 - mlir-opt：多线程 cse 1.259s，单线程 canonicalize 1.494s、cse 1.399s。
 
 ### 2000x50（5.4 MiB）
 
-| pass | opt 多线程 | opt 单线程 | mlir-opt 多线程 | mlir-opt 单线程 | 倍数 |
+| pass | uno-opt 多线程 | uno-opt 单线程 | mlir-opt 多线程 | mlir-opt 单线程 | 倍数 |
 |---|---|---|---|---|---|
 | parse+print | **0.031s** / 141 MiB | 0.164s / 173 MiB | 0.185s / 77 MiB | 0.206s / 80 MiB | 5.9x |
 | canonicalize | **0.059s** / 193 MiB | 0.278s / 154 MiB | 0.239s / 85 MiB | 0.269s / 91 MiB | 4.0x |
@@ -128,7 +128,7 @@ fixture 取自 MLIR 上游测试，共 2357 个文件，在 `crates/mlirformat/t
 
 ### 200x50（0.5 MiB）
 
-| pass | opt 多线程 | opt 单线程 | mlir-opt 多线程 | mlir-opt 单线程 | 倍数 |
+| pass | uno-opt 多线程 | uno-opt 单线程 | mlir-opt 多线程 | mlir-opt 单线程 | 倍数 |
 |---|---|---|---|---|---|
 | parse+print | **0.015s** | 0.022s | 0.028s | 0.030s | 1.9x |
 | canonicalize | **0.020s** | 0.032s | 0.034s | 0.034s | 1.7x |
@@ -142,17 +142,17 @@ fixture 取自 MLIR 上游测试，共 2357 个文件，在 `crates/mlirformat/t
 
 ### CPU 工作量：退役指令数（10000x80，单位 G = 10⁹ 条）
 
-| 模式 | opt 多线程 | opt 单线程 | mlir-opt 多线程 | mlir-opt 单线程 |
+| 模式 | uno-opt 多线程 | uno-opt 单线程 | mlir-opt 多线程 | mlir-opt 单线程 |
 |---|---|---|---|---|
 | parse+print | 21.33 | 21.22 | 27.68 | 28.91 |
 | canonicalize | 37.49 | 36.61 | 26.00 | 26.90 |
 | cse | 22.42 | 20.94 | 27.51 | 28.45 |
 
-- 只读写、cse：opt 用的指令比 mlir-opt 少。
-- canonicalize：opt 多用约 36%。主要花在把 `Operation` 转成 op 结构体（`TryFrom`）和属性复制上，这是单线程 canonicalize 仍比 mlir-opt 慢的原因。
+- 只读写、cse：uno-opt 用的指令比 mlir-opt 少。
+- canonicalize：uno-opt 多用约 36%。主要花在把 `Operation` 转成 op 结构体（`TryFrom`）和属性复制上，这是单线程 canonicalize 仍比 mlir-opt 慢的原因。
 - 多线程版本的指令数和单线程接近，说明并行几乎没有额外开销。
 
-复现：`/usr/bin/time -l <opt> [pass] <input> -o /dev/null`，看 `instructions retired`。
+复现：`/usr/bin/time -l <uno-opt> [pass] <input> -o /dev/null`，看 `instructions retired`。
 
 ---
 
@@ -166,10 +166,10 @@ fixture 取自 MLIR 上游测试，共 2357 个文件，在 `crates/mlirformat/t
 ## 复现
 
 ```sh
-cargo build --profile dist --bin opt                   # target/dist/opt；bench.py 缺省用它
+cargo build --profile dist --bin uno-opt                   # target/dist/uno-opt；bench.py 缺省用它
 python3 scripts/bench/bench.py --sizes 200x50,2000x50,10000x80 --repeat 5
-python3 scripts/bench/quality.py target/dist/opt 200x50,2000x50,10000x80
-python3 scripts/bench/fixture_quality.py target/dist/opt
+python3 scripts/bench/quality.py target/dist/uno-opt 200x50,2000x50,10000x80
+python3 scripts/bench/fixture_quality.py target/dist/uno-opt
 ```
 
-bench.py 用 `OPT=<路径>` 可以指定别的 opt。mlir-opt 的路径写在各脚本开头。
+bench.py 用 `OPT=<路径>` 可以指定别的 uno-opt。mlir-opt 的路径写在各脚本开头。

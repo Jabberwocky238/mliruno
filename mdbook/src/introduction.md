@@ -22,8 +22,8 @@ dialects, attributes, types — but it is an independent project:
 | `mliruno::target` | `mlirtarget` | object model, ELF writer, static linker |
 | `mliruno::moremath` | `moremath` | extra numeric types (bf16, f16, tf32, i4 …) and the executors |
 
-Three command-line tools ship with the root crate: `opt` (like `mlir-opt`), `mc` (like `llvm-mc`)
-and `readelf` (like `llvm-readelf`).
+Three command-line tools ship with the root crate: `uno-opt` (like `mlir-opt`), `uno-mc` (like `llvm-mc`)
+and `uno-readelf` (like `llvm-readelf`).
 
 ## How to read this book
 

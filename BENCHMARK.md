@@ -1,13 +1,13 @@
-# mliruno opt benchmark
+# mliruno uno-opt benchmark
 
 English | [中文](BENCHMARK.zh-CN.md)
 
-`opt` (`src/main/opt.rs`) is mliruno's counterpart of `mlir-opt`: it reads IR text, runs passes and prints the result.
+`uno-opt` (`src/main/uno-opt.rs`) is mliruno's counterpart of `mlir-opt`: it reads IR text, runs passes and prints the result.
 
 This report has two parts. Look at the compiled output first, then at the compile speed:
 
-1. **Quality of the compiled output**: for the same input and the same passes, the output of `opt` must be equivalent to that of `mlir-opt`. Being fast by optimizing less does not count.
-2. **Compile speed**: how fast `opt` itself runs and how much memory it uses.
+1. **Quality of the compiled output**: for the same input and the same passes, the output of `uno-opt` must be equivalent to that of `mlir-opt`. Being fast by optimizing less does not count.
+2. **Compile speed**: how fast `uno-opt` itself runs and how much memory it uses.
 
 Measured on 2026-12-06 at commit `a1b64fbb`.
 
@@ -17,7 +17,7 @@ Measured on 2026-12-06 at commit `a1b64fbb`.
 |---|---|
 | Machine | Apple M5 Max, 18 cores (6 performance + 12 efficiency), 128 GiB memory |
 | OS | macOS 26.6 |
-| opt | `cargo build --profile dist --bin opt` (release + fat LTO + `codegen-units = 1`) |
+| uno-opt | `cargo build --profile dist --bin uno-opt` (release + fat LTO + `codegen-units = 1`) |
 | mlir-opt | LLVM 23.1.5, optimized build (`~/llvm-project/build-mlir/bin/mlir-opt`) |
 | Multi- / single-threaded | Both tools run with their default (multi-threaded) and with `--mlir-disable-threading` (single-threaded) |
 
@@ -56,9 +56,9 @@ Pass combinations:
 
 ### 1.1 Benchmark inputs: 21 / 21 identical
 
-For all three sizes and all seven pass combinations, the output of `opt` is **identical** to that of `mlir-opt` (blank lines ignored). The number of remaining ops is also exactly the same, for example on 10000x80:
+For all three sizes and all seven pass combinations, the output of `uno-opt` is **identical** to that of `mlir-opt` (blank lines ignored). The number of remaining ops is also exactly the same, for example on 10000x80:
 
-| Pass | Ops left by opt | Ops left by mlir-opt |
+| Pass | Ops left by uno-opt | Ops left by mlir-opt |
 |---|---|---|
 | parse+print | 1,138,572 | 1,138,572 |
 | canonicalize | 180,938 | 180,938 |
@@ -72,35 +72,35 @@ So in the speed comparison of section 2, both tools do the same amount of work.
 
 This check found and fixed one quality gap. CSE did not treat commutative ops whose operands appear in a different order (such as `xori a, b` and `xori b, a`) as the same op. On 2000x50, canonicalize followed by cse left 95 more ops than `mlir-opt`. After the fix, CSE matches MLIR's `OperationEquivalence` (`fab47d75`).
 
-To reproduce: `python3 scripts/bench/quality.py <opt> 200x50,2000x50,10000x80`
+To reproduce: `python3 scripts/bench/quality.py <uno-opt> 200x50,2000x50,10000x80`
 
 ### 1.2 All fixtures: gaps remain
 
 The fixtures come from MLIR's upstream tests: 2357 files in `crates/mlirformat/tests/fixtures/custom/`. Each file is compared with `--split-input-file`:
 
-| Mode | Identical | Different, same op count | Different, opt leaves more ops | Different, opt leaves fewer ops | opt cannot read |
+| Mode | Identical | Different, same op count | Different, uno-opt leaves more ops | Different, uno-opt leaves fewer ops | uno-opt cannot read |
 |---|---|---|---|---|---|
 | parse+print | **1334** | 2 | — | — | 1021 |
 | canonicalize | **1023** | 50 | 243 | 20 | 1021 |
 | cse | **1224** | 4 | 108 | — | 1021 |
 
-- "opt cannot read": the file uses dialects that are not supported yet (spirv, omp, acc and others), or ops whose format is not done yet. These files are left out of the comparison.
-- "opt leaves more ops": `opt` optimizes less, and that is a gap to close.
+- "uno-opt cannot read": the file uses dialects that are not supported yet (spirv, omp, acc and others), or ops whose format is not done yet. These files are left out of the comparison.
+- "uno-opt leaves more ops": `uno-opt` optimizes less, and that is a gap to close.
   - For canonicalize, the gaps are mostly missing canonicalization rules in vector (the largest gap), affine, memref, tosa and linalg. They are being filled in dialect by dialect.
   - The 108 cse files are gaps in CSE itself and still need investigating.
 - These gaps only appear in dialects that the benchmark inputs do not use. On the func / arith / scf / memref subset used by the benchmark, the results are the same as `mlir-opt` (see 1.1).
 
-To reproduce: `python3 scripts/bench/fixture_quality.py <opt>`
+To reproduce: `python3 scripts/bench/fixture_quality.py <uno-opt>`
 
 ---
 
 ## 2. Compile speed
 
-Wall-clock time is the best of 5 runs; memory is peak RSS. "Speedup" is mlir-opt's multi-threaded time ÷ opt's multi-threaded time.
+Wall-clock time is the best of 5 runs; memory is peak RSS. "Speedup" is mlir-opt's multi-threaded time ÷ uno-opt's multi-threaded time.
 
 ### 10000x80 (41.0 MiB)
 
-| Pass | opt multi-threaded | opt single-threaded | mlir-opt multi-threaded | mlir-opt single-threaded | Speedup |
+| Pass | uno-opt multi-threaded | uno-opt single-threaded | mlir-opt multi-threaded | mlir-opt single-threaded | Speedup |
 |---|---|---|---|---|---|
 | parse+print | **0.151s** / 895 MiB | 1.329s / 1284 MiB | 1.538s / 431 MiB | 1.711s / 462 MiB | 10.2x |
 | canonicalize | **0.304s** / 830 MiB | 2.002s / 1121 MiB | 1.741s / 444 MiB | 5.510s¹ / 478 MiB | 5.7x |
@@ -110,13 +110,13 @@ Wall-clock time is the best of 5 runs; memory is peak RSS. "Speedup" is mlir-opt
 | f(cse) | **0.272s** / 862 MiB | 1.191s / 1203 MiB | 1.319s / 425 MiB | 1.668s / 458 MiB | 4.9x |
 | f(canon,cse) | **0.301s** / 826 MiB | 1.600s / 1078 MiB | 1.093s / 402 MiB | 1.487s / 437 MiB | 3.6x |
 
-¹ Outliers caused by machine load. For reference, an earlier run on the same day with lower load (opt from the 11:58 dist build, a few commits before this one) measured:
-- opt multi-threaded: cse 0.255s, canon,cse 0.373s;
+¹ Outliers caused by machine load. For reference, an earlier run on the same day with lower load (uno-opt from the 11:58 dist build, a few commits before this one) measured:
+- uno-opt multi-threaded: cse 0.255s, canon,cse 0.373s;
 - mlir-opt: multi-threaded cse 1.259s; single-threaded canonicalize 1.494s and cse 1.399s.
 
 ### 2000x50 (5.4 MiB)
 
-| Pass | opt multi-threaded | opt single-threaded | mlir-opt multi-threaded | mlir-opt single-threaded | Speedup |
+| Pass | uno-opt multi-threaded | uno-opt single-threaded | mlir-opt multi-threaded | mlir-opt single-threaded | Speedup |
 |---|---|---|---|---|---|
 | parse+print | **0.031s** / 141 MiB | 0.164s / 173 MiB | 0.185s / 77 MiB | 0.206s / 80 MiB | 5.9x |
 | canonicalize | **0.059s** / 193 MiB | 0.278s / 154 MiB | 0.239s / 85 MiB | 0.269s / 91 MiB | 4.0x |
@@ -128,7 +128,7 @@ Wall-clock time is the best of 5 runs; memory is peak RSS. "Speedup" is mlir-opt
 
 ### 200x50 (0.5 MiB)
 
-| Pass | opt multi-threaded | opt single-threaded | mlir-opt multi-threaded | mlir-opt single-threaded | Speedup |
+| Pass | uno-opt multi-threaded | uno-opt single-threaded | mlir-opt multi-threaded | mlir-opt single-threaded | Speedup |
 |---|---|---|---|---|---|
 | parse+print | **0.015s** | 0.022s | 0.028s | 0.030s | 1.9x |
 | canonicalize | **0.020s** | 0.032s | 0.034s | 0.034s | 1.7x |
@@ -142,17 +142,17 @@ At this size both tools use between 24 and 43 MiB.
 
 ### CPU work: retired instructions (10000x80, in G = 10⁹)
 
-| Mode | opt multi-threaded | opt single-threaded | mlir-opt multi-threaded | mlir-opt single-threaded |
+| Mode | uno-opt multi-threaded | uno-opt single-threaded | mlir-opt multi-threaded | mlir-opt single-threaded |
 |---|---|---|---|---|
 | parse+print | 21.33 | 21.22 | 27.68 | 28.91 |
 | canonicalize | 37.49 | 36.61 | 26.00 | 26.90 |
 | cse | 22.42 | 20.94 | 27.51 | 28.45 |
 
-- parse+print and cse: opt retires fewer instructions than mlir-opt.
-- canonicalize: opt retires about 36% more. Most of it goes into converting each `Operation` into its op struct (`TryFrom`) and copying attributes. This is why single-threaded canonicalize is still slower than mlir-opt.
+- parse+print and cse: uno-opt retires fewer instructions than mlir-opt.
+- canonicalize: uno-opt retires about 36% more. Most of it goes into converting each `Operation` into its op struct (`TryFrom`) and copying attributes. This is why single-threaded canonicalize is still slower than mlir-opt.
 - The multi-threaded instruction counts are close to the single-threaded ones, so parallelism adds almost no overhead.
 
-To reproduce: `/usr/bin/time -l <opt> [pass] <input> -o /dev/null` and read `instructions retired`.
+To reproduce: `/usr/bin/time -l <uno-opt> [pass] <input> -o /dev/null` and read `instructions retired`.
 
 ---
 
@@ -166,10 +166,10 @@ To reproduce: `/usr/bin/time -l <opt> [pass] <input> -o /dev/null` and read `ins
 ## Reproducing
 
 ```sh
-cargo build --profile dist --bin opt                   # target/dist/opt; bench.py uses it by default
+cargo build --profile dist --bin uno-opt                   # target/dist/uno-opt; bench.py uses it by default
 python3 scripts/bench/bench.py --sizes 200x50,2000x50,10000x80 --repeat 5
-python3 scripts/bench/quality.py target/dist/opt 200x50,2000x50,10000x80
-python3 scripts/bench/fixture_quality.py target/dist/opt
+python3 scripts/bench/quality.py target/dist/uno-opt 200x50,2000x50,10000x80
+python3 scripts/bench/fixture_quality.py target/dist/uno-opt
 ```
 
-`bench.py` takes `OPT=<path>` to use another opt. The path of mlir-opt is set at the top of each script.
+`bench.py` takes `OPT=<path>` to use another uno-opt. The path of mlir-opt is set at the top of each script.

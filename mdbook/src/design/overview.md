@@ -11,7 +11,7 @@ This part describes each layer of mliruno. The crate graph is strictly layered:
              ┌─┴─┐
       mlirpass   mlirtarget     transforms  |  containers (ELF, linker)
              └─┬─┘
-            mliruno             re-exports only; ships opt / mc / readelf
+            mliruno             re-exports only; ships uno-opt / uno-mc / uno-readelf
 ```
 
 | crate | depends on |

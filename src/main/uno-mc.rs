@@ -1,4 +1,4 @@
-//! `mc`：对应 llvm-mc（机器码层的汇编 / 反汇编）。
+//! `uno-mc`：对应 llvm-mc（机器码层的汇编 / 反汇编）。
 //!
 //! - 缺省：读汇编，逐条读进方言 op 再打印回汇编；`--show-encoding` 时每条后面附上编码（同 llvm-mc 的 `// encoding: [..]`），
 //!   指向符号的 fixup 另起一行注明。
@@ -20,7 +20,7 @@ use mliruno::format::{Dialects, SsaCfg, Target};
 
 /// 命令行（选项名同 llvm-mc）
 #[derive(Parser)]
-#[command(name = "mc", about = "汇编 / 反汇编（对应 llvm-mc）", disable_help_flag = true)]
+#[command(name = "uno-mc", about = "汇编 / 反汇编（对应 llvm-mc）", disable_help_flag = true)]
 struct Cli {
     /// 目标三元组：aarch64、riscv64、riscv32、x86_64（只看架构部分）
     #[arg(long = "triple", visible_alias = "arch", default_value = "aarch64")]
@@ -237,7 +237,7 @@ fn main() -> ExitCode {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::FAILURE,
         Err(e) => {
-            eprintln!("mc: error: {e}");
+            eprintln!("uno-mc: error: {e}");
             ExitCode::FAILURE
         }
     }

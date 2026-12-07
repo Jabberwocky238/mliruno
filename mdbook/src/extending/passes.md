@@ -85,7 +85,7 @@ their structs. Instruction selection for a new ISA (`llvm → myisa`) is written
 
 ## Making the pass available in a tool
 
-`opt` builds pipelines by name. In your own tool, map names to constructors in the same way:
+`uno-opt` builds pipelines by name. In your own tool, map names to constructors in the same way:
 
 ```rust
 fn pass_by_name(name: &str) -> Option<Box<dyn Pass>> {

@@ -77,7 +77,7 @@ exec.split(|s| {
 
 ## 让工具能用你的 pass
 
-`opt` 按名字组装流水线。在你自己的工具里同样把名字映射到构造函数：
+`uno-opt` 按名字组装流水线。在你自己的工具里同样把名字映射到构造函数：
 
 ```rust
 fn pass_by_name(name: &str) -> Option<Box<dyn Pass>> {

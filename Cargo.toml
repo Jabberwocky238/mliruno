@@ -19,16 +19,16 @@ license = "MIT"
 
 # 命令行工具：src/main/ 下每个文件一个
 [[bin]]
-name = "readelf"
-path = "src/main/readelf.rs"
+name = "uno-readelf"
+path = "src/main/uno-readelf.rs"
 
 [[bin]]
-name = "opt"
-path = "src/main/opt.rs"
+name = "uno-opt"
+path = "src/main/uno-opt.rs"
 
 [[bin]]
-name = "mc"
-path = "src/main/mc.rs"
+name = "uno-mc"
+path = "src/main/uno-mc.rs"
 
 # crate 之间一律精确版本依赖（=x.y.z），不写 path / workspace。
 [dependencies]

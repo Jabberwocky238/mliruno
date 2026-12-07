@@ -1,6 +1,6 @@
-//! `readelf`：对应 llvm-readelf（GNU 风格输出）。只读 ELF，不依赖其他成员 crate。
+//! `uno-readelf`：对应 llvm-readelf（GNU 风格输出）。只读 ELF，不依赖其他成员 crate。
 //!
-//! 选项见 `readelf --help`（clap 解析，单字母选项可连写，如 `-hS`）。支持 ELF32 / ELF64、小端 / 大端。
+//! 选项见 `uno-readelf --help`（clap 解析，单字母选项可连写，如 `-hS`）。支持 ELF32 / ELF64、小端 / 大端。
 
 use std::fs;
 use std::process::ExitCode;
@@ -24,7 +24,7 @@ const EM_RISCV: u16 = 243;
 
 /// 命令行（`-h` 是文件头，同 llvm-readelf；帮助只有 `--help`）
 #[derive(Parser)]
-#[command(name = "readelf", about = "显示 ELF 文件的内容（对应 llvm-readelf）", disable_help_flag = true)]
+#[command(name = "uno-readelf", about = "显示 ELF 文件的内容（对应 llvm-readelf）", disable_help_flag = true)]
 #[command(group = clap::ArgGroup::new("what").multiple(true).required(true).args(["file_header", "program_headers", "sections", "symbols", "relocs", "section_groups", "headers", "all", "hex"]))]
 struct Cli {
     /// 文件头
@@ -619,7 +619,7 @@ fn dump(show: &Show, path: &str, many: bool) -> Result<(), String> {
         .filter_map(|h| {
             let i = find_section(&e, h);
             if i.is_none() {
-                eprintln!("readelf: warning: '{path}': could not find section '{h}'");
+                eprintln!("uno-readelf: warning: '{path}': could not find section '{h}'");
             }
             i
         })
@@ -636,7 +636,7 @@ fn main() -> ExitCode {
     let mut code = ExitCode::SUCCESS;
     for f in &cli.files {
         if let Err(e) = dump(&show, f, cli.files.len() > 1) {
-            eprintln!("readelf: error: {e}");
+            eprintln!("uno-readelf: error: {e}");
             code = ExitCode::FAILURE;
         }
     }

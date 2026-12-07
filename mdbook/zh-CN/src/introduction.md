@@ -18,7 +18,7 @@ operation、region、block、方言、属性、类型——但它是独立项目
 | `mliruno::target` | `mlirtarget` | 目标文件模型、ELF 写出、静态链接器 |
 | `mliruno::moremath` | `moremath` | 额外数值类型（bf16、f16、tf32、i4……）与执行器 |
 
-根包附带三个命令行工具：`opt`（对应 `mlir-opt`）、`mc`（对应 `llvm-mc`）、`readelf`（对应 `llvm-readelf`）。
+根包附带三个命令行工具：`uno-opt`（对应 `mlir-opt`）、`uno-mc`（对应 `llvm-mc`）、`uno-readelf`（对应 `llvm-readelf`）。
 
 ## 怎么读这本书
 

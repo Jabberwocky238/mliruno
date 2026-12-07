@@ -1,18 +1,18 @@
 # Command-line Tools
 
-## `opt` — run passes on IR text
+## `uno-opt` — run passes on IR text
 
-`opt` reads IR text, runs a pass pipeline and prints the result (the counterpart of `mlir-opt`).
+`uno-opt` reads IR text, runs a pass pipeline and prints the result (the counterpart of `mlir-opt`).
 
 ```sh
-opt input.mlir --canonicalize --cse              # passes in command-line order
-opt input.mlir --pass-pipeline='builtin.module(func.func(canonicalize,cse))'
-opt input.mlir --canonicalize="region-simplify=aggressive"
-opt input.mlir --mlir-print-op-generic           # print in generic form
-opt input.mlir --split-input-file                # process each `// -----` chunk separately
-opt input.mlir --mlir-disable-threading          # use ThreadSingle (default: thread pool)
-opt input.mlir --mlir-timing                     # per-phase timings on stderr
-cat input.mlir | opt - -o out.mlir
+uno-opt input.mlir --canonicalize --cse              # passes in command-line order
+uno-opt input.mlir --pass-pipeline='builtin.module(func.func(canonicalize,cse))'
+uno-opt input.mlir --canonicalize="region-simplify=aggressive"
+uno-opt input.mlir --mlir-print-op-generic           # print in generic form
+uno-opt input.mlir --split-input-file                # process each `// -----` chunk separately
+uno-opt input.mlir --mlir-disable-threading          # use ThreadSingle (default: thread pool)
+uno-opt input.mlir --mlir-timing                     # per-phase timings on stderr
+cat input.mlir | uno-opt - -o out.mlir
 ```
 
 | option | meaning |
@@ -30,17 +30,17 @@ cat input.mlir | opt - -o out.mlir
 If the input has no outer `module` (top level is `func.func` etc.), `builtin.module(..)` in a
 pipeline refers to the top level.
 
-## `mc` — assemble and disassemble
+## `uno-mc` — assemble and disassemble
 
-`mc` uses the target dialects' `AsmParse`/`AsmPrint` and `MCParse`/`MCPrint`. Option names follow
+`uno-mc` uses the target dialects' `AsmParse`/`AsmPrint` and `MCParse`/`MCPrint`. Option names follow
 `llvm-mc`.
 
 ```sh
-echo 'add x0, x1, #16' | mc --triple=aarch64 --show-encoding
+echo 'add x0, x1, #16' | uno-mc --triple=aarch64 --show-encoding
 #   add x0, x1, #16          // encoding: [0x20,0x40,0x00,0x91]
 
-echo '0x20 0x40 0x00 0x91' | mc --triple=aarch64 --disassemble
-echo 'c.addi a0, 1' | mc --triple=riscv64 --mattr=+c --show-encoding
+echo '0x20 0x40 0x00 0x91' | uno-mc --triple=aarch64 --disassemble
+echo 'c.addi a0, 1' | uno-mc --triple=riscv64 --mattr=+c --show-encoding
 ```
 
 | option | meaning |
@@ -51,16 +51,16 @@ echo 'c.addi a0, 1' | mc --triple=riscv64 --mattr=+c --show-encoding
 | `--disassemble` | input is bytes in text form (`0x20 0x40`, `[0x20,0x40]`, decimal) |
 | `-o <file>` | output file |
 
-## `readelf` — inspect ELF files
+## `uno-readelf` — inspect ELF files
 
 Options follow `llvm-readelf` (`-h` is the file header; help is only `--help`).
 
 ```sh
-readelf -h a.out        # file header
-readelf -S a.o          # section headers
-readelf -s -r a.o       # symbols and relocations
-readelf -a a.out        # -h -l -S -s -r
-readelf -x .text a.o    # hex dump of a section
+uno-readelf -h a.out        # file header
+uno-readelf -S a.o          # section headers
+uno-readelf -s -r a.o       # symbols and relocations
+uno-readelf -a a.out        # -h -l -S -s -r
+uno-readelf -x .text a.o    # hex dump of a section
 ```
 
 | option | meaning |

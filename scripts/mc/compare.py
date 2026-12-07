@@ -17,7 +17,7 @@ x86 的语料是 AT&T 语法，先经 llvm-mc 转成 Intel 写法（mc 的 x86 �
 import argparse, collections, concurrent.futures as cf, glob, json, os, re, shlex, subprocess, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-MC = os.environ.get("MC", os.path.join(ROOT, "target/release/mc"))
+MC = os.environ.get("MC", os.path.join(ROOT, "target/release/uno-mc"))
 LLVM = os.path.expanduser("~/llvm-project")
 LLVM_MC = os.path.join(LLVM, "build/bin/llvm-mc")
 ARCHES = {"aarch64": "AArch64", "riscv": "RISCV", "x86": "X86"}

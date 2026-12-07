@@ -42,7 +42,7 @@ pm.run(PassCx::new(&ctx, &dialects), &mut ssa, &ThreadMulti::default())?;
   references to outside values) — otherwise it is an error.
 - With a single op or a single-threaded executor nothing is lent; passes run in place (lending costs
   O(function size)).
-- Pipelines can be assembled at run time from names (`Vec<Box<dyn Pass>>`), which is what `opt`'s
+- Pipelines can be assembled at run time from names (`Vec<Box<dyn Pass>>`), which is what `uno-opt`'s
   `--pass-pipeline` does.
 
 ## Behaviors

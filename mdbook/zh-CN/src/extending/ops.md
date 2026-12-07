@@ -123,7 +123,7 @@ let mut ctx = Context::new();
 dialects.declare_traits(&mut ctx);
 ```
 
-基于这个 `Dialects` 的 `opt` 式工具就能解析和打印 `mydsp.*`，`ctx.has_trait` 也能回答你的 op 的问题。
+基于这个 `Dialects` 的 `uno-opt` 式工具就能解析和打印 `mydsp.*`，`ctx.has_trait` 也能回答你的 op 的问题。
 
 ## 测试
 

@@ -129,7 +129,7 @@ let mut ctx = Context::new();
 dialects.declare_traits(&mut ctx);
 ```
 
-Now `opt`-style tools built on these `Dialects` parse and print `mydsp.*`, and `ctx.has_trait`
+Now `uno-opt`-style tools built on these `Dialects` parse and print `mydsp.*`, and `ctx.has_trait`
 answers for your ops.
 
 ## Testing

@@ -1,6 +1,6 @@
-//! `opt`：对应 mlir-opt。读入 IR 文字，按管线跑 pass，再打印。
+//! `uno-opt`：对应 mlir-opt。读入 IR 文字，按管线跑 pass，再打印。
 //!
-//! 选项见 `opt --help`（clap 解析）。canonicalize 的选项：`region-simplify=normal|aggressive`。
+//! 选项见 `uno-opt --help`（clap 解析）。canonicalize 的选项：`region-simplify=normal|aggressive`。
 //!
 //! 管线写法同 mlir-opt：`builtin.module(func.func(canonicalize,cse))`，op 名带括号表示嵌套（对这类子 op 并行）。
 //! 输入没有写外层 `module` 时（顶层直接是 `func.func` 等），`builtin.module(..)` 指的就是顶层。
@@ -20,7 +20,7 @@ const SPLIT_MARKER: &str = "// -----";
 
 /// 命令行
 #[derive(Parser)]
-#[command(name = "opt", about = "读入 IR 文字，按管线运行 pass 并打印（对应 mlir-opt）")]
+#[command(name = "uno-opt", about = "读入 IR 文字，按管线运行 pass 并打印（对应 mlir-opt）")]
 struct Cli {
     /// 输入文件（缺省或 `-` 为 stdin）
     input: Option<String>,
@@ -380,7 +380,7 @@ fn main() -> ExitCode {
     let cli = Cli::from_arg_matches(&m).unwrap_or_else(|e| e.exit());
     let o = Options::new(cli, &m);
     if let Err(e) = o.passes.iter().try_for_each(|(n, opts)| pass_by_name(n, opts).map(drop)) {
-        eprintln!("opt: {e}");
+        eprintln!("uno-opt: {e}");
         return ExitCode::FAILURE;
     }
     let r = run(&o);

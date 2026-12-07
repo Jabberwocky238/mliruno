@@ -35,7 +35,7 @@ pm.run(PassCx::new(&ctx, &dialects), &mut ssa, &ThreadMulti::default())?;
 - 这些 op 经 `SsaCfg::lend` 借出成独立 IR，由执行器并行处理，完成后 `unlend` 归还，id 不变。
 - 并行处理的 op 必须与外界隔离（没有 operand、result、successor，不引用外部的值），否则报错。
 - 只有一个 op 或执行器是单线程时不借出，原地运行（借出的开销是 O(函数大小)）。
-- 流水线可以在运行时按名字组装（`Vec<Box<dyn Pass>>`），`opt` 的 `--pass-pipeline` 就是这样做的。
+- 流水线可以在运行时按名字组装（`Vec<Box<dyn Pass>>`），`uno-opt` 的 `--pass-pipeline` 就是这样做的。
 
 ## 行为
 

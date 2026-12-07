@@ -11,7 +11,7 @@
              ┌─┴─┐
       mlirpass   mlirtarget     变换  |  容器（ELF、链接器）
              └─┬─┘
-            mliruno             只做导出；附带 opt / mc / readelf
+            mliruno             只做导出；附带 uno-opt / uno-mc / uno-readelf
 ```
 
 | crate | 依赖 |

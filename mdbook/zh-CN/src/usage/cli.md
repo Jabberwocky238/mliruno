@@ -1,18 +1,18 @@
 # 命令行工具
 
-## `opt`——在 IR 文字上跑 pass
+## `uno-opt`——在 IR 文字上跑 pass
 
-`opt` 读入 IR 文字，按管线运行 pass 后打印（对应 `mlir-opt`）。
+`uno-opt` 读入 IR 文字，按管线运行 pass 后打印（对应 `mlir-opt`）。
 
 ```sh
-opt input.mlir --canonicalize --cse              # 按命令行顺序执行
-opt input.mlir --pass-pipeline='builtin.module(func.func(canonicalize,cse))'
-opt input.mlir --canonicalize="region-simplify=aggressive"
-opt input.mlir --mlir-print-op-generic           # 用通用格式打印
-opt input.mlir --split-input-file                # 按 `// -----` 切段分别处理
-opt input.mlir --mlir-disable-threading          # 用 ThreadSingle（缺省线程池）
-opt input.mlir --mlir-timing                     # 在 stderr 打印各阶段耗时
-cat input.mlir | opt - -o out.mlir
+uno-opt input.mlir --canonicalize --cse              # 按命令行顺序执行
+uno-opt input.mlir --pass-pipeline='builtin.module(func.func(canonicalize,cse))'
+uno-opt input.mlir --canonicalize="region-simplify=aggressive"
+uno-opt input.mlir --mlir-print-op-generic           # 用通用格式打印
+uno-opt input.mlir --split-input-file                # 按 `// -----` 切段分别处理
+uno-opt input.mlir --mlir-disable-threading          # 用 ThreadSingle（缺省线程池）
+uno-opt input.mlir --mlir-timing                     # 在 stderr 打印各阶段耗时
+cat input.mlir | uno-opt - -o out.mlir
 ```
 
 | 选项 | 含义 |
@@ -29,16 +29,16 @@ cat input.mlir | opt - -o out.mlir
 
 输入没有外层 `module`（顶层直接是 `func.func` 等）时，管线里的 `builtin.module(..)` 指顶层。
 
-## `mc`——汇编与反汇编
+## `uno-mc`——汇编与反汇编
 
-`mc` 使用目标方言的 `AsmParse`/`AsmPrint` 与 `MCParse`/`MCPrint`。选项名照 `llvm-mc`。
+`uno-mc` 使用目标方言的 `AsmParse`/`AsmPrint` 与 `MCParse`/`MCPrint`。选项名照 `llvm-mc`。
 
 ```sh
-echo 'add x0, x1, #16' | mc --triple=aarch64 --show-encoding
+echo 'add x0, x1, #16' | uno-mc --triple=aarch64 --show-encoding
 #   add x0, x1, #16          // encoding: [0x20,0x40,0x00,0x91]
 
-echo '0x20 0x40 0x00 0x91' | mc --triple=aarch64 --disassemble
-echo 'c.addi a0, 1' | mc --triple=riscv64 --mattr=+c --show-encoding
+echo '0x20 0x40 0x00 0x91' | uno-mc --triple=aarch64 --disassemble
+echo 'c.addi a0, 1' | uno-mc --triple=riscv64 --mattr=+c --show-encoding
 ```
 
 | 选项 | 含义 |
@@ -49,16 +49,16 @@ echo 'c.addi a0, 1' | mc --triple=riscv64 --mattr=+c --show-encoding
 | `--disassemble` | 输入是文本形式的字节（`0x20 0x40`、`[0x20,0x40]`、十进制） |
 | `-o <文件>` | 输出文件 |
 
-## `readelf`——查看 ELF 文件
+## `uno-readelf`——查看 ELF 文件
 
 选项照 `llvm-readelf`（`-h` 是文件头；帮助只有 `--help`）。
 
 ```sh
-readelf -h a.out        # 文件头
-readelf -S a.o          # 节头表
-readelf -s -r a.o       # 符号与重定位
-readelf -a a.out        # -h -l -S -s -r
-readelf -x .text a.o    # 节的十六进制转储
+uno-readelf -h a.out        # 文件头
+uno-readelf -S a.o          # 节头表
+uno-readelf -s -r a.o       # 符号与重定位
+uno-readelf -a a.out        # -h -l -S -s -r
+uno-readelf -x .text a.o    # 节的十六进制转储
 ```
 
 | 选项 | 含义 |
