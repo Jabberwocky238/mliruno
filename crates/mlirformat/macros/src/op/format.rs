@@ -397,6 +397,14 @@ pub fn expand(s: &Schema, lit: &LitStr) -> syn::Result<TokenStream> {
     } else {
         quote!()
     };
+    let custom_fn = match &s.generic_when {
+        Some(f) => quote! {
+            fn custom(&self, ssa: &::mlirformat::SsaCfg<'_>) -> bool {
+                !#f(self, ssa)
+            }
+        },
+        None => quote!(),
+    };
     Ok(quote! {
         impl<'a> ::mlirformat::IRParse<'a> for #ident {
             #[allow(unused_variables, unused_mut)]
@@ -420,6 +428,7 @@ pub fn expand(s: &Schema, lit: &LitStr) -> syn::Result<TokenStream> {
             }
 
             #names_fn
+            #custom_fn
         }
     })
 }

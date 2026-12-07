@@ -20,8 +20,10 @@ pub trait IRParse<'a> {
 pub trait IRPrint {
     fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String;
 
-    /// 有没有 custom 形式；没有时（`#[mlir::op(.., generic_only)]`）custom 输出里也写通用格式
-    fn custom(&self) -> bool {
+    /// 这个 op 能不能写成 custom 形式；不能时（`#[mlir::op(.., generic_only)]`，或 `generic_when = f` 为真）
+    /// custom 输出里也写通用格式
+    fn custom(&self, ssa: &SsaCfg<'_>) -> bool {
+        let _ = ssa;
         true
     }
 

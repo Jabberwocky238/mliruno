@@ -29,11 +29,14 @@ pub struct Args {
     asm_names: Option<syn::Path>,
     /// `generic_only`：没有 custom 形式（MLIR 里没有 assembly format 的 op），custom 输出里也写通用格式
     generic_only: bool,
+    /// `generic_when = f`（`fn f(&self, ssa: &SsaCfg) -> bool`）：为真时 custom 输出里改写通用格式。
+    /// 双重身份的 op（上游向量 op 分配寄存器之后）custom 格式写不出寄存器结果时用。
+    generic_when: Option<syn::Path>,
 }
 
 impl Parse for Args {
     fn parse(input: ParseStream) -> syn::Result<Self> {
-        let mut a = Self { name: input.parse()?, format: None, asmfmt: None, mcfmt: None, traits: Vec::new(), matches: Vec::new(), default_dialect: None, terminator: None, asm_name: None, asm_names: None, generic_only: false };
+        let mut a = Self { name: input.parse()?, format: None, asmfmt: None, mcfmt: None, traits: Vec::new(), matches: Vec::new(), default_dialect: None, terminator: None, asm_name: None, asm_names: None, generic_only: false, generic_when: None };
         while input.parse::<Option<Token![,]>>()?.is_some() && !input.is_empty() {
             let key: Ident = input.parse()?;
             let lit = |input: ParseStream| -> syn::Result<LitStr> {
@@ -51,6 +54,10 @@ impl Parse for Args {
                 "asm_names" => {
                     input.parse::<Token![=]>()?;
                     a.asm_names = Some(input.parse()?);
+                }
+                "generic_when" => {
+                    input.parse::<Token![=]>()?;
+                    a.generic_when = Some(input.parse()?);
                 }
                 "traits" => {
                     let c;
@@ -74,7 +81,7 @@ impl Parse for Args {
                         }
                     }
                 }
-                _ => return Err(Error::new(key.span(), "expected `format`, `asmfmt`, `mcfmt`, `traits(..)`, `default_dialect`, `terminator`, `asm_name`, `asm_names` or `generic_only`")),
+                _ => return Err(Error::new(key.span(), "expected `format`, `asmfmt`, `mcfmt`, `traits(..)`, `default_dialect`, `terminator`, `asm_name`, `asm_names`, `generic_only` or `generic_when`")),
             }
         }
         Ok(a)
@@ -162,6 +169,8 @@ pub struct Schema {
     pub single_block: bool,
     /// 隐式终结符（`terminator = ".."`）
     pub terminator: Option<String>,
+    /// `generic_when = f`：生成的 IRPrint 的 `custom` 为 `!f(self, ssa)`
+    pub generic_when: Option<syn::Path>,
 }
 
 impl Schema {
@@ -521,7 +530,7 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
     let has_names = args.asm_name.is_some() || args.asm_names.is_some() || fields.iter().filter(|f| matches!(f.role, Role::Result { .. })).count() >= 2;
     let single_block = args.traits.iter().any(|t| t == "SingleBlock" || t == "NoTerminator" || t == "SingleBlockImplicitTerminator");
     let terminator = args.terminator.as_ref().map(LitStr::value);
-    let schema = Schema { ident: item.ident.clone(), op: op.clone(), fields, has_names, fixed, single_block, terminator };
+    let schema = Schema { ident: item.ident.clone(), op: op.clone(), fields, has_names, fixed, single_block, terminator, generic_when: args.generic_when.clone() };
 
     let try_from = try_from(&schema)?;
     let op_impl = op_impl(&schema, &args, dialect, short);
@@ -657,7 +666,7 @@ fn generic_only(s: &Schema) -> TokenStream {
                 ::std::string::String::new()
             }
 
-            fn custom(&self) -> bool {
+            fn custom(&self, _: &::mlirformat::SsaCfg<'_>) -> bool {
                 false
             }
         }
