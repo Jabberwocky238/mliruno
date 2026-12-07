@@ -11,7 +11,7 @@ use super::{Fold, FoldTable, Folded};
 
 pub(super) fn register(t: &mut FoldTable) {
     t.add::<vector::BroadcastOp>().add::<vector::ConstantMaskOp>().add::<vector::InsertOp>().add::<vector::ExtractOp>();
-    t.add::<vector::TransposeOp>().add::<vector::ShapeCastOp>().add::<vector::ExtractStridedSliceOp>();
+    t.add::<vector::TransposeOp>().add::<vector::ShapeCastOp>().add::<vector::ExtractStridedSliceOp>().add::<vector::InsertStridedSliceOp>().add::<vector::Shuffle>();
     // `VectorDialect::materializeConstant`：poison 物化成 `ub.poison`，其余用 `arith.constant`
     t.materialize_with::<ub::PoisonOp>("vector");
     t.materialize_with::<arith::Constant>("vector");
@@ -40,6 +40,20 @@ impl<'a> Fold<'a> for vector::BroadcastOp {
             *k.values.first()?
         };
         filled(v, &self.vector)
+    }
+
+    /// `broadcast(shape_cast(x))` → `broadcast(x)`：`x` 能直接 broadcast 到结果、shape_cast 只在前面增删 1。
+    /// MLIR `foldBroadcastOfShapeCast`
+    fn fold_in_place(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Self> {
+        let sc = ssa.get::<vector::ShapeCastOp>(ssa.defining_op(self.source)?)?;
+        let src = ssa.value_type(sc.source).shape()?;
+        let dst = self.vector.shape()?;
+        if src.len() > dst.len() || src.iter().zip(&dst[dst.len() - src.len()..]).any(|(s, d)| s != d && *s != mlircontext::Dim::Static(1)) {
+            return None;
+        }
+        let (a, b) = (ssa.value_type(sc.source).dims()?, sc.result.dims()?);
+        let n = a.len().min(b.len());
+        (a[a.len() - n..] == b[b.len() - n..]).then(|| Self { source: sc.source, ..self.clone() })
     }
 }
 
@@ -313,7 +327,167 @@ impl<'a> Fold<'a> for vector::ExtractOp {
                 return Some(new);
             }
         }
+        if new.dynamic_position.is_empty() && !stat.contains(&DYNAMIC) {
+            if let Some(n) = extract_from_shuffle(ssa, &new, &stat) {
+                return Some(n);
+            }
+            if let Some(n) = extract_from_extract_strided(ssa, &new, &stat).or_else(|| extract_from_insert_strided_chain(ssa, &new, &stat)) {
+                return Some(n);
+            }
+        }
         changed.then_some(new)
+    }
+}
+
+/// `extract(extract_strided_slice(x))` → `extract(x)`（位置加上切片偏移；结果的维须是切片没动过的维）。
+/// MLIR `foldExtractFromExtractStrided`
+fn extract_from_extract_strided<'a>(ssa: &SsaCfg<'a>, e: &vector::ExtractOp, pos: &[i64]) -> Option<vector::ExtractOp> {
+    let s = ssa.get::<vector::ExtractStridedSliceOp>(ssa.defining_op(e.source)?)?;
+    let (src, dst) = (ssa.value_type(s.source).dims()?, s.result.dims()?);
+    if src.is_empty() || !unit_strides(&s.strides) {
+        return None;
+    }
+    let mut offsets = s.offsets.int_values()?;
+    while let Some(&last) = offsets.last() {
+        let i = offsets.len() - 1;
+        if last != 0 || dst[i] != src[i] {
+            break;
+        }
+        offsets.pop();
+    }
+    let rank = e.result.dims().map_or(0, |d| d.len());
+    if rank + offsets.len() > src.len() || pos.len() < offsets.len() {
+        return None;
+    }
+    let mut p = pos.to_vec();
+    p.iter_mut().zip(&offsets).for_each(|(x, o)| *x += o);
+    Some(vector::ExtractOp { source: s.source, static_position: Attribute::dense_i64(&p), ..e.clone() })
+}
+
+/// `extract(insert_strided_slice 链)`：取的位置落在某次插入的块里（且结果各维整个被插入）时从被插入的值里取，
+/// 不相交就沿链往下找。MLIR `foldExtractStridedOpFromInsertChain`（`ExtractOp` 那个）
+fn extract_from_insert_strided_chain<'a>(ssa: &SsaCfg<'a>, e: &vector::ExtractOp, pos: &[i64]) -> Option<vector::ExtractOp> {
+    let rank = e.result.dims().map_or(0, |d| d.len());
+    let mut ins = ssa.get::<vector::InsertStridedSliceOp>(ssa.defining_op(e.source)?)?;
+    loop {
+        let (src, dst) = (ssa.value_type(ins.value_to_store).dims()?, ins.result.dims()?);
+        if src.is_empty() || dst.is_empty() || rank > src.len() || !unit_strides(&ins.strides) {
+            return None;
+        }
+        let diff = dst.len() - src.len();
+        let offsets = ins.offsets.int_values()?;
+        let mut diffs = Vec::new();
+        let mut disjoint = false;
+        for (d, &p) in pos.iter().enumerate() {
+            let start = *offsets.get(d)?;
+            let size = if d < diff { 1 } else { src[d - diff] };
+            if start <= p && p < start + size {
+                if d >= diff {
+                    diffs.push(p - start);
+                }
+            } else {
+                disjoint = true;
+                break;
+            }
+        }
+        if !disjoint {
+            let sd = src.len() - rank;
+            if (0..rank).any(|i| src[i + sd] != dst[i + sd + diff]) {
+                return None;
+            }
+            return Some(vector::ExtractOp { source: ins.value_to_store, static_position: Attribute::dense_i64(&diffs), ..e.clone() });
+        }
+        ins = ssa.get::<vector::InsertStridedSliceOp>(ssa.defining_op(ins.dest)?)?;
+    }
+}
+
+/// `extract(shuffle(v1, v2))`（1 维）→ 从 `v1` 或 `v2` 里取 mask 指的那个。MLIR `foldExtractFromShuffle`
+fn extract_from_shuffle<'a>(ssa: &SsaCfg<'a>, e: &vector::ExtractOp, pos: &[i64]) -> Option<vector::ExtractOp> {
+    let sh = ssa.get::<vector::Shuffle>(ssa.defining_op(e.source)?)?;
+    if sh.vector.dims()?.len() != 1 {
+        return None;
+    }
+    let n = *ssa.value_type(sh.v1).dims()?.first()?;
+    let idx = *sh.mask.dense_values()?.get(usize::try_from(*pos.first()?).ok()?)?;
+    let (source, p) = if idx < n { (sh.v1, idx) } else { (sh.v2, idx - n) };
+    Some(vector::ExtractOp { source, static_position: Attribute::dense_i64(&[p]), ..e.clone() })
+}
+
+/// 第 `i` 个操作数是 poison
+fn poison_at(c: &[Option<&Attribute<'_>>], i: usize) -> bool {
+    c.get(i).copied().flatten().is_some_and(Attribute::is_poison)
+}
+
+/// `ShuffleOp::fold`：恒等 mask 取 `v1` / `v2`；两边都是 poison 得 poison；两边都是常量（1 维）按 mask 取元素，
+/// poison 下标取第一个非 poison 输入的首元素。poison 操作数改写 mask 在 `fold_in_place`
+impl<'a> Fold<'a> for vector::Shuffle {
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+        let (t1, t2) = (ssa.value_type(self.v1).dims()?, ssa.value_type(self.v2).dims()?);
+        if t1.is_empty() {
+            return None;
+        }
+        let mask = self.mask.dense_values()?;
+        let step = |start: i64, n: i64| mask.len() as i64 == n && mask.iter().enumerate().all(|(i, &m)| m == start + i as i64);
+        if step(0, t1[0]) {
+            return value(self.v1);
+        }
+        if step(t1[0], *t2.first()?) {
+            return value(self.v2);
+        }
+        if fold_in_place_poison_mask(c, &mask, t1[0]).is_some() {
+            return None;
+        }
+        let (p1, p2) = (poison_at(c, 0), poison_at(c, 1));
+        if p1 && p2 {
+            return poisoned_attr();
+        }
+        if t1.len() != 1 {
+            return None;
+        }
+        let k1 = if p1 { None } else { Some(konst(c, 0).filter(|k| k.elements)?) };
+        let k2 = if p2 { None } else { Some(konst(c, 1).filter(|k| k.elements)?) };
+        let fill = k1.as_ref().or(k2.as_ref())?.at(0);
+        let values = mask
+            .iter()
+            .map(|&m| match m {
+                POISON_INDEX => fill,
+                m if m < t1[0] => k1.as_ref().map_or(fill, |k| k.at(m as usize)),
+                m => k2.as_ref().map_or(fill, |k| k.at((m - t1[0]) as usize)),
+            })
+            .collect();
+        attr(Const { ty: self.vector.clone(), values, elements: true })
+    }
+
+    /// 是 poison 的操作数：mask 里指向它的下标改成 poison 下标。MLIR `foldShufflePoisonOperandToMask`
+    fn fold_in_place(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Self> {
+        let n = *ssa.value_type(self.v1).dims()?.first()?;
+        let mask = fold_in_place_poison_mask(c, &self.mask.dense_values()?, n)?;
+        Some(Self { mask: Attribute::dense_i64(&mask), ..self.clone() })
+    }
+}
+
+/// 把 mask 里指向 poison 操作数的下标改成 poison 下标；没有改动时 `None`
+fn fold_in_place_poison_mask(c: &[Option<&Attribute<'_>>], mask: &[i64], n1: i64) -> Option<Vec<i64>> {
+    let (p1, p2) = (poison_at(c, 0), poison_at(c, 1));
+    let mut changed = false;
+    let new = mask
+        .iter()
+        .map(|&m| {
+            if m != POISON_INDEX && ((p1 && m < n1) || (p2 && m >= n1)) {
+                changed = true;
+                POISON_INDEX
+            } else {
+                m
+            }
+        })
+        .collect();
+    changed.then_some(new)
+}
+
+/// `InsertStridedSliceOp::fold`：插入的与目标同类型时就是插入的值
+impl<'a> Fold<'a> for vector::InsertStridedSliceOp {
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+        (ssa.value_type(self.value_to_store) == ssa.value_type(self.dest)).then(|| value(self.value_to_store))?
     }
 }
 
@@ -394,13 +568,89 @@ impl<'a> Fold<'a> for vector::ShapeCastOp {
     }
 }
 
-/// `ExtractStridedSliceOp::fold`：同类型取源；splat 常量（非 splat 常量与插入链待补）
+/// 步长都是 1
+fn unit_strides(strides: &Attribute<'_>) -> bool {
+    strides.int_values().is_some_and(|s| s.iter().all(|&x| x == 1))
+}
+
+/// `ExtractStridedSliceOp::fold`：同类型取源；splat 常量；非 splat 常量（步长全 1）逐元素取出。插入链在 `fold_in_place`
 impl<'a> Fold<'a> for vector::ExtractStridedSliceOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        if *ssa.value_type(self.source) == self.result {
+        let src_ty = ssa.value_type(self.source);
+        if *src_ty == self.result {
             return value(self.source);
         }
-        let k = konst(c, 0).filter(|k| k.elements && k.is_splat())?;
-        filled(k.values[0], &self.result)
+        let k = konst(c, 0).filter(|k| k.elements)?;
+        if k.is_splat() {
+            return filled(k.values[0], &self.result);
+        }
+        if !unit_strides(&self.strides) {
+            return None;
+        }
+        let shape = src_ty.dims()?;
+        let slice = self.result.dims()?;
+        if slice.contains(&0) || k.values.len() as i64 != shape.iter().product::<i64>() {
+            return None;
+        }
+        let mut offsets = self.offsets.int_values()?;
+        offsets.resize(shape.len(), 0);
+        // 按字典序枚举切片里的位置，线性化后取源元素（MLIR `foldExtractStridedSliceNonSplatConstant`）
+        let mut values = Vec::with_capacity(slice.iter().product::<i64>().max(0) as usize);
+        let mut pos = offsets.clone();
+        loop {
+            let lin = pos.iter().zip(&shape).fold(0i64, |acc, (&p, &d)| acc * d + p);
+            values.push(*k.values.get(usize::try_from(lin).ok()?)?);
+            let mut d = slice.len();
+            loop {
+                if d == 0 {
+                    return attr(Const { ty: self.result.clone(), values, elements: true });
+                }
+                d -= 1;
+                pos[d] += 1;
+                if pos[d] < offsets[d] + slice[d] {
+                    break;
+                }
+                pos[d] = offsets[d];
+            }
+        }
+    }
+
+    /// 源来自一串 `insert_strided_slice`：取出的块整个落在某次插入的块里时，直接从被插入的值里取
+    /// （跳过与取出块不相交的插入；部分重叠则不动）。MLIR `foldExtractStridedOpFromInsertChain`
+    fn fold_in_place(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Self> {
+        let rank = ssa.value_type(self.source).dims()?.len();
+        let (offsets, strides, sizes) = (self.offsets.int_values()?, self.strides.int_values()?, self.sizes.int_values()?);
+        let mut ins = ssa.get::<vector::InsertStridedSliceOp>(ssa.defining_op(self.source)?)?;
+        loop {
+            let ins_shape = ssa.value_type(ins.value_to_store).dims()?;
+            if ins_shape.len() != rank {
+                return None;
+            }
+            let (ins_offsets, ins_strides) = (ins.offsets.int_values()?, ins.strides.int_values()?);
+            if offsets.len() > ins_offsets.len() {
+                return None;
+            }
+            let mut diffs = Vec::with_capacity(offsets.len());
+            let mut disjoint = false;
+            for d in 0..offsets.len() {
+                if strides[d] != ins_strides[d] {
+                    return None;
+                }
+                let (start, end) = (ins_offsets[d], ins_offsets[d] + ins_shape[d]);
+                if start <= offsets[d] && offsets[d] < end {
+                    if offsets[d] + sizes[d] > end {
+                        return None;
+                    }
+                    diffs.push(offsets[d] - start);
+                } else {
+                    disjoint = true;
+                    break;
+                }
+            }
+            if !disjoint {
+                return Some(Self { source: ins.value_to_store, offsets: Attribute::int_array(&diffs), ..self.clone() });
+            }
+            ins = ssa.get::<vector::InsertStridedSliceOp>(ssa.defining_op(ins.dest)?)?;
+        }
     }
 }
