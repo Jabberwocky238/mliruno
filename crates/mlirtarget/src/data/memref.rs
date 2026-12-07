@@ -9,7 +9,7 @@ use alloc::format;
 use alloc::string::String;
 
 use mlircontext::{Attribute, Dim, OpId, ShapedKind, Type};
-use mlirformat::SsaCfg;
+use mlirformat::{SsaCfg, Symbol};
 use mlirformat::dialects::memref::GlobalOp;
 
 use super::{Global, GlobalData, Init, elem_size, encode_dense};
@@ -49,7 +49,7 @@ impl<'a> GlobalData<'a> for GlobalOp {
         };
         Ok(Global {
             name: String::from(&*self.sym_name),
-            binding: if self.sym_visibility.as_deref() == Some("private") { Binding::Local } else { Binding::Global },
+            binding: Binding::of(self.linkage()),
             init,
             align,
             read_only: self.constant,

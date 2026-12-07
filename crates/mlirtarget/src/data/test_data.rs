@@ -79,3 +79,23 @@ fn bad_globals() {
         assert!(ObjectBuilder::new().build(&moremath::ThreadSingle, &ds, &ctx, &ssa, ssa.top(), &LE64).is_err(), "{src}");
     }
 }
+
+#[test]
+fn binding_from_linkage() {
+    use mlirformat::dialects::llvm::LlvmDialect;
+    let mut ds = Dialects::new();
+    let mut l = LlvmDialect::default();
+    l.register_op::<mlirformat::dialects::llvm::GlobalOp>();
+    ds.add(l);
+    let ctx = Context::new();
+    let src = r#"llvm.mlir.global external @e(dense<1> : tensor<1xi32>) : !llvm.array<1 x i32>
+llvm.mlir.global internal @i(dense<2> : tensor<1xi32>) : !llvm.array<1 x i32>
+llvm.mlir.global private @p(dense<3> : tensor<1xi32>) : !llvm.array<1 x i32>
+llvm.mlir.global weak @w(dense<4> : tensor<1xi32>) : !llvm.array<1 x i32>
+llvm.mlir.global linkonce_odr @o(dense<5> : tensor<1xi32>) : !llvm.array<1 x i32>
+"#;
+    let ssa = ds.parse(&ctx, src, &moremath::ThreadSingle).unwrap();
+    let o = ObjectBuilder::new().build(&moremath::ThreadSingle, &ds, &ctx, &ssa, ssa.top(), &LE64).unwrap();
+    let b: Vec<_> = ["e", "i", "p", "w", "o"].iter().map(|n| sym(&o, n).binding).collect();
+    assert_eq!(b, [Binding::Global, Binding::Local, Binding::Local, Binding::Weak, Binding::Weak]);
+}

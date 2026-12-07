@@ -13,7 +13,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use mlircontext::{Attribute, Dim, OpId, Type, ValueId};
-use mlirformat::SsaCfg;
+use mlirformat::{SsaCfg, Symbol};
 use mlirformat::dialects::llvm::{AddressOfOp, ConstantOp, GlobalOp, InsertValueOp, ReturnOp};
 
 use super::{DataReloc, Global, GlobalData, Init, encode_dense};
@@ -40,7 +40,6 @@ impl<'a> GlobalData<'a> for GlobalOp {
         } else {
             Init::External
         };
-        let local = matches!(&self.linkage, Attribute::Extended { ext, .. } if ext.body.as_deref().is_some_and(|b| b.contains("internal") || b.contains("private")));
         let align = match &self.alignment {
             Some(Attribute::Int { lit, .. }) => lit.parse().map_err(|_| err("坏的 alignment"))?,
             _ => 1,
@@ -51,7 +50,7 @@ impl<'a> GlobalData<'a> for GlobalOp {
         };
         Ok(Global {
             name: String::from(&*self.sym_name),
-            binding: if local { Binding::Local } else { Binding::Global },
+            binding: Binding::of(self.linkage()),
             init,
             align,
             read_only: self.constant,

@@ -12,7 +12,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{BlockId, Context};
 use mlirformat::dialects::func::FuncOp;
-use mlirformat::{Dialects, SsaCfg, Target};
+use mlirformat::{Dialects, SsaCfg, Symbol, Target};
 use moremath::Executor;
 
 use crate::data::{DataTable, Global, Init};
@@ -154,7 +154,7 @@ fn encode(input: Input<'_, '_>, f: &FuncOp) -> Result<Encoded, TargetError> {
             .ok_or_else(|| TargetError::new(format!("方言 {ns} 没有给 fixup 种类 {} 起名字", x.kind.0)))?;
         relocs.push((x.insn as u64, x.len as u32, x.at as u32, fixup, dest, x.addend));
     }
-    let binding = if f.sym_visibility.as_deref() == Some("private") { Binding::Local } else { Binding::Global };
+    let binding = Binding::of(f.linkage());
     Ok(Encoded { name: String::from(&*f.sym_name), binding, bytes, relocs })
 }
 

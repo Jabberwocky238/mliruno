@@ -3,6 +3,8 @@
 //! 重定位用 fixup 的**名字**描述（方言给出，如 aarch64 的 `call26`、x86 的 `rel32`），
 //! 由具体格式（ELF 的 [`ElfArch`](crate::ElfArch) 等）映射成自己的重定位类型。
 
+use mlirformat::Linkage;
+
 /// 节的种类
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SectionKind {
@@ -42,6 +44,20 @@ pub enum Binding {
     Local,
     Global,
     Weak,
+}
+
+impl Binding {
+    /// 按链接属性定绑定：private / internal 局部，linkonce / weak / extern_weak / common 弱，其余全局
+    #[inline]
+    pub fn of(linkage: Linkage) -> Self {
+        if linkage.is_local() {
+            Binding::Local
+        } else if linkage.is_weak() {
+            Binding::Weak
+        } else {
+            Binding::Global
+        }
+    }
 }
 
 /// 符号的种类
