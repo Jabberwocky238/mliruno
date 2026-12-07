@@ -1,6 +1,6 @@
 [package]
 name = "mlircontext"
-version = "0.4.0"
+version = "0.4.1"
 edition = "2024"
 description = "mliruno 上下文：Context（相对单例）、Operation 与 Op / Dialect / TypeTrait / AttrTrait 等基础 trait"
 license = "MIT"
