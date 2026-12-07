@@ -25,6 +25,7 @@ mod test_math;
 mod ub;
 
 pub(in crate::behaviors) use arith::{float_to_int, has_flags, int_to_float};
+pub(in crate::behaviors) use vector::mask_format;
 use ub::poison;
 
 use alloc::borrow::Cow;

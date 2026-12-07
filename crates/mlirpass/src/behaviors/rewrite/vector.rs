@@ -6,6 +6,7 @@ use mlircontext::{ApInt, Attribute, Const, Dim, IntoStatic, OpId, Scalar, Type, 
 use mlirformat::dialects::{arith, ub, vector};
 
 use super::{Rewriter, Rule, RuleTable};
+use crate::behaviors::fold::mask_format;
 
 pub(super) fn register(t: &mut RuleTable) {
     t.add(CreateMaskFolder)
@@ -1261,34 +1262,6 @@ impl<'a> Rule<'a> for ElideUnitDimsInMultiDimReduction {
     }
 }
 
-/// 遮罩是否全真 / 全假（MLIR `getMaskFormat`：`Some(true)` 全真，`Some(false)` 全假，`None` 不知道）。
-/// 看 i1 的 dense 常量、`constant_mask`，以及有常量界 ≤ 0 的 `create_mask`（全假）
-fn mask_format(rw: &Rewriter<'_, '_>, m: ValueId) -> Option<bool> {
-    if let Some(cm) = rw.def::<vector::ConstantMaskOp>(m) {
-        let (b, shape) = (cm.mask_dim_sizes.dense_values()?, cm.result.dims()?);
-        if b.iter().zip(&shape).all(|(b, d)| b >= d) {
-            return Some(true);
-        }
-        return b.iter().all(|&b| b <= 0).then_some(false);
-    }
-    if let Some(cm) = rw.def::<vector::CreateMaskOp>(m) {
-        return cm.mask_dim_sizes.iter().any(|&v| arith_int(rw, v).is_some_and(|n| n <= 0)).then_some(false);
-    }
-    let c = rw.def::<arith::Constant>(m)?;
-    let k = Const::try_from(&c.value).ok()?;
-    if !k.elements || k.values.is_empty() {
-        return None;
-    }
-    let bits: Vec<bool> = k.values.iter().map(|v| v.int().map(|x| !x.is_zero())).collect::<Option<_>>()?;
-    if bits.iter().all(|&b| b) {
-        Some(true)
-    } else if bits.iter().all(|&b| !b) {
-        Some(false)
-    } else {
-        None
-    }
-}
-
 /// `vector.mask` 的 region 里只有终结符时交出的值
 fn empty_mask_yield(rw: &Rewriter<'_, '_>, r: &vector::MaskOp) -> Option<Vec<ValueId>> {
     let b = *rw.ssa().blocks(r.mask_region).first()?;
@@ -1332,7 +1305,7 @@ impl<'a> Rule<'a> for AllTrueMaskOp {
     type Root = vector::MaskOp;
 
     fn rewrite(&self, r: &vector::MaskOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if mask_format(rw, r.mask) != Some(true) {
+        if mask_format(rw.ssa(), r.mask) != Some(true) {
             return false;
         }
         let Some(&b) = rw.ssa().blocks(r.mask_region).first() else { return false };
@@ -1356,7 +1329,7 @@ impl<'a> Rule<'a> for GatherFolder {
     type Root = vector::GatherOp;
 
     fn rewrite(&self, r: &vector::GatherOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if mask_format(rw, r.mask) != Some(false) {
+        if mask_format(rw.ssa(), r.mask) != Some(false) {
             return false;
         }
         rw.replace(op, &[r.pass_thru]);
@@ -1401,7 +1374,7 @@ impl<'a> Rule<'a> for ScatterFolder {
     type Root = vector::ScatterOp;
 
     fn rewrite(&self, r: &vector::ScatterOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if mask_format(rw, r.mask) != Some(false) {
+        if mask_format(rw.ssa(), r.mask) != Some(false) {
             return false;
         }
         if r.result.is_empty() {
@@ -1458,7 +1431,7 @@ impl<'a> Rule<'a> for MaskedLoadFolder {
     type Root = vector::MaskedLoadOp;
 
     fn rewrite(&self, r: &vector::MaskedLoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        match mask_format(rw, r.mask) {
+        match mask_format(rw.ssa(), r.mask) {
             Some(true) => replace_with(rw, op, &vector::LoadOp { base: r.base, indices: r.indices.clone(), result: r.result.clone(), ..Default::default() }),
             Some(false) => rw.replace(op, &[r.pass_thru]),
             None => return false,
@@ -1474,7 +1447,7 @@ impl<'a> Rule<'a> for ExpandLoadFolder {
     type Root = vector::ExpandLoadOp;
 
     fn rewrite(&self, r: &vector::ExpandLoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        match mask_format(rw, r.mask) {
+        match mask_format(rw.ssa(), r.mask) {
             Some(true) => replace_with(rw, op, &vector::LoadOp { base: r.base, indices: r.indices.clone(), result: r.result.clone(), ..Default::default() }),
             Some(false) => rw.replace(op, &[r.pass_thru]),
             None => return false,
@@ -1490,7 +1463,7 @@ impl<'a> Rule<'a> for MaskedStoreFolder {
     type Root = vector::MaskedStoreOp;
 
     fn rewrite(&self, r: &vector::MaskedStoreOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        match mask_format(rw, r.mask) {
+        match mask_format(rw.ssa(), r.mask) {
             Some(true) => {
                 rw.create(&vector::StoreOp { value_to_store: r.value_to_store, base: r.base, indices: r.indices.clone(), ..Default::default() }, op);
                 rw.erase(op);
@@ -1509,7 +1482,7 @@ impl<'a> Rule<'a> for CompressStoreFolder {
     type Root = vector::CompressStoreOp;
 
     fn rewrite(&self, r: &vector::CompressStoreOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        match mask_format(rw, r.mask) {
+        match mask_format(rw.ssa(), r.mask) {
             Some(true) => {
                 rw.create(&vector::StoreOp { value_to_store: r.value_to_store, base: r.base, indices: r.indices.clone(), ..Default::default() }, op);
                 rw.erase(op);

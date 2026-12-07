@@ -2,7 +2,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Const, OpId, ValueId};
+use mlircontext::{AffineExpr, AffineMap, Attribute, Const, Dim, OpId, Type, ValueId};
 use mlirformat::SsaCfg;
 use mlirformat::dialects::{arith, ub, vector};
 
@@ -11,7 +11,7 @@ use super::{Fold, FoldTable, Folded};
 
 pub(super) fn register(t: &mut FoldTable) {
     t.add::<vector::BroadcastOp>().add::<vector::ConstantMaskOp>().add::<vector::InsertOp>().add::<vector::ExtractOp>();
-    t.add::<vector::TransposeOp>().add::<vector::ShapeCastOp>().add::<vector::ExtractStridedSliceOp>().add::<vector::InsertStridedSliceOp>().add::<vector::Shuffle>().add::<vector::FromElementsOp>().add::<vector::ToElementsOp>().add::<vector::MultiDimReductionOp>().add::<vector::BitCastOp>();
+    t.add::<vector::TransposeOp>().add::<vector::ShapeCastOp>().add::<vector::ExtractStridedSliceOp>().add::<vector::InsertStridedSliceOp>().add::<vector::Shuffle>().add::<vector::FromElementsOp>().add::<vector::ToElementsOp>().add::<vector::MultiDimReductionOp>().add::<vector::BitCastOp>().add::<vector::TransferReadOp>().add::<vector::TransferWriteOp>();
     // `VectorDialect::materializeConstant`：poison 物化成 `ub.poison`，其余用 `arith.constant`
     t.materialize_with::<ub::PoisonOp>("vector");
     t.materialize_with::<arith::Constant>("vector");
@@ -849,5 +849,204 @@ impl<'a> Fold<'a> for vector::ExtractStridedSliceOp {
             }
             ins = ssa.get::<vector::InsertStridedSliceOp>(ssa.defining_op(ins.dest)?)?;
         }
+    }
+}
+
+/// 由 `arith.constant` 定义的整数值
+fn arith_int(ssa: &SsaCfg<'_>, v: ValueId) -> Option<i64> {
+    let c = def::<arith::Constant>(ssa, v)?;
+    i64::try_from(c.value.int().ok()?).ok()
+}
+
+/// 遮罩是否全真 / 全假（MLIR `getMaskFormat`：`Some(true)` 全真，`Some(false)` 全假，`None` 不知道）。
+/// 看 i1 的 dense 常量、`constant_mask`，以及有常量界 ≤ 0 的 `create_mask`（全假）
+pub(in crate::behaviors) fn mask_format(ssa: &SsaCfg<'_>, m: ValueId) -> Option<bool> {
+    if let Some(cm) = def::<vector::ConstantMaskOp>(ssa, m) {
+        let (b, shape) = (cm.mask_dim_sizes.dense_values()?, cm.result.dims()?);
+        if b.iter().zip(&shape).all(|(b, d)| b >= d) {
+            return Some(true);
+        }
+        return b.iter().all(|&b| b <= 0).then_some(false);
+    }
+    if let Some(cm) = ssa.defining_op(m).and_then(|d| ssa.get::<vector::CreateMaskOp>(d)) {
+        return cm.mask_dim_sizes.iter().any(|&v| arith_int(ssa, v).is_some_and(|n| n <= 0)).then_some(false);
+    }
+    let c = def::<arith::Constant>(ssa, m)?;
+    let k = Const::try_from(&c.value).ok()?;
+    if !k.elements || k.values.is_empty() {
+        return None;
+    }
+    let bits: Vec<bool> = k.values.iter().map(|v| v.int().map(|x| !x.is_zero())).collect::<Option<_>>()?;
+    if bits.iter().all(|&b| b) {
+        Some(true)
+    } else if bits.iter().all(|&b| !b) {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+/// 布尔数组属性的值
+fn bools(a: &Attribute<'_>) -> Option<Vec<bool>> {
+    match a {
+        Attribute::Array(xs) => xs.iter().map(|x| if let Attribute::Bool(b) = x { Some(*b) } else { None }).collect(),
+        _ => None,
+    }
+}
+
+/// transfer op 共用的原地折叠（MLIR `foldTransferInBoundsAttribute`、`foldTransferFullMask`、`foldSize1TransferPermutationMap`）：
+/// 返回新的（in_bounds，mask，permutation_map），没有改动时 `None`
+fn fold_transfer(ssa: &SsaCfg<'_>, base: ValueId, indices: &[ValueId], mask: &[ValueId], map_attr: &Attribute<'static>, bounds_attr: &Attribute<'static>, vector: &Type<'_>) -> Option<(Attribute<'static>, Vec<ValueId>, Attribute<'static>)> {
+    let map = AffineMap::try_from(map_attr).ok()?;
+    let bounds = bools(bounds_attr)?;
+    let shaped = ssa.value_type(base).shape()?.to_vec();
+    let vshape = vector.shape()?;
+    let rank = map.results.len();
+    // in_bounds：常量下标 + 向量维长不超出静态维长
+    if rank > 0 {
+        let mut new = Vec::with_capacity(rank);
+        let mut non_bcast = Vec::new();
+        let mut changed = false;
+        for i in 0..rank {
+            if bounds.get(i).copied().unwrap_or(false) {
+                new.push(true);
+                continue;
+            }
+            let mut inb = false;
+            if let AffineExpr::Dim(d) = map.results[i] {
+                let d = d as usize;
+                if let (Some(Dim::Static(size)), Some(&idx)) = (shaped.get(d), indices.get(d))
+                    && let Some(c) = arith_int(ssa, idx)
+                {
+                    let vd = match vshape.get(i) {
+                        Some(Dim::Static(n) | Dim::Scalable(n)) => *n,
+                        _ => i64::MAX / 2,
+                    };
+                    inb = c + vd <= *size;
+                }
+                non_bcast.push(i);
+            }
+            new.push(inb);
+            changed |= inb;
+        }
+        if non_bcast.iter().all(|&i| new[i]) {
+            for (i, e) in map.results.iter().enumerate() {
+                if *e == AffineExpr::Const(0) {
+                    changed |= !new[i];
+                    new[i] = true;
+                }
+            }
+        }
+        if changed {
+            return Some((Attribute::Array(new.into_iter().map(Attribute::Bool).collect()), mask.to_vec(), map_attr.clone()));
+        }
+    }
+    // 遮罩全真：去掉
+    if let Some(&m) = mask.first()
+        && mask_format(ssa, m) == Some(true)
+    {
+        return Some((bounds_attr.clone(), Vec::new(), map_attr.clone()));
+    }
+    // 只有一个元素的 1 维向量：映射换成次恒等
+    if vshape == [Dim::Static(1)] && !shaped.is_empty() {
+        let n = shaped.len() as u32;
+        let minor = AffineMap { dims: n, syms: 0, results: alloc::vec![AffineExpr::Dim(n - 1)] };
+        if map != minor {
+            return Some((bounds_attr.clone(), mask.to_vec(), Attribute::from(&minor)));
+        }
+    }
+    None
+}
+
+/// 有维可能越界（`in_bounds` 不全为真）
+fn out_of_bounds(bounds: &Attribute<'_>) -> bool {
+    bools(bounds).is_none_or(|b| b.iter().any(|&x| !x))
+}
+
+/// 两个 transfer 的下标肯定不相交（只看常量下标，MLIR `isDisjointTransferIndices` 不查值域的部分）
+fn disjoint_indices(ssa: &SsaCfg<'_>, a: &[ValueId], b: &[ValueId], vector: &Type<'_>, base: &Type<'_>) -> bool {
+    let Some(vshape) = vector.dims() else { return false };
+    let Some(lead) = base.dims().map(|d| d.len()).and_then(|n| n.checked_sub(vshape.len())) else { return false };
+    for (i, (&x, &y)) in a.iter().zip(b).enumerate() {
+        let (Some(cx), Some(cy)) = (arith_int(ssa, x), arith_int(ssa, y)) else { continue };
+        if i < lead {
+            if cx != cy {
+                return true;
+            }
+        } else if (cx - cy).abs() >= vshape[i - lead] {
+            return true;
+        }
+    }
+    false
+}
+
+/// `TransferReadOp::fold`：tensor 上读刚写进去的同一块（写不越界、下标/类型/映射相同、都没遮罩）→ 写的值，
+/// 中间不相交的写跳过（MLIR `foldRAW`，遮罩一致的 splat 情形未做）；其余原地折叠见 `fold_transfer`
+impl<'a> Fold<'a> for vector::TransferReadOp {
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+        let base_ty = ssa.value_type(self.base);
+        if base_ty.shaped()?.kind != mlircontext::ShapedKind::Tensor {
+            return None;
+        }
+        let mut w = def::<vector::TransferWriteOp>(ssa, self.base)?;
+        loop {
+            if !out_of_bounds(&w.in_bounds) && w.indices == self.indices && *ssa.value_type(w.value_to_store) == self.vector && w.permutation_map == self.permutation_map && w.mask.is_empty() && self.mask.is_empty() {
+                return value(w.value_to_store);
+            }
+            if *ssa.value_type(w.value_to_store) != self.vector || !disjoint_indices(ssa, &w.indices, &self.indices, &self.vector, base_ty) {
+                return None;
+            }
+            w = def::<vector::TransferWriteOp>(ssa, w.base)?;
+        }
+    }
+
+    fn fold_in_place(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Self> {
+        let (in_bounds, mask, permutation_map) = fold_transfer(ssa, self.base, &self.indices, &self.mask, &self.permutation_map, &self.in_bounds, &self.vector)?;
+        Some(Self { in_bounds, mask, permutation_map, ..self.clone() })
+    }
+}
+
+/// `TransferWriteOp::fold`：把从全零下标读出的整个 tensor 原样写回 → 那个 tensor（MLIR `foldReadInitWrite`）；
+/// 写回刚从同一处读出的值 → 基址（`foldWAR`）；其余原地折叠见 `fold_transfer`
+impl<'a> Fold<'a> for vector::TransferWriteOp {
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+        let base_ty = ssa.value_type(self.base);
+        if base_ty.shaped()?.kind != mlircontext::ShapedKind::Tensor {
+            return None;
+        }
+        let r = def::<vector::TransferReadOp>(ssa, self.value_to_store)?;
+        let vty = ssa.value_type(self.value_to_store);
+        // foldReadInitWrite
+        let minor = |m: &Attribute<'_>, base: &Type<'_>| {
+            let n = base.dims().map_or(0, |d| d.len()) as u32;
+            AffineMap::try_from(m).ok().is_some_and(|m| m.dims == n && m.syms == 0 && m.results.iter().enumerate().all(|(i, e)| *e == AffineExpr::Dim(n - m.results.len() as u32 + i as u32)))
+        };
+        let rank = AffineMap::try_from(&self.permutation_map).ok()?.results.len();
+        if rank > 0
+            && minor(&r.permutation_map, ssa.value_type(r.base))
+            && minor(&self.permutation_map, base_ty)
+            && AffineMap::try_from(&r.permutation_map).ok()?.results.len() == rank
+            && !out_of_bounds(&r.in_bounds)
+            && !out_of_bounds(&self.in_bounds)
+            && r.mask.is_empty()
+            && self.mask.is_empty()
+            && ssa.value_type(r.base) == base_ty
+            && r.vector == *vty
+            && vty.dims() == base_ty.dims()
+            && r.indices.iter().chain(&self.indices).all(|&v| arith_int(ssa, v) == Some(0))
+        {
+            return value(r.base);
+        }
+        // foldWAR
+        if r.base == self.base && r.indices == self.indices && r.permutation_map == self.permutation_map && r.vector == *vty && r.mask.is_empty() && self.mask.is_empty() {
+            return value(r.base);
+        }
+        None
+    }
+
+    fn fold_in_place(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Self> {
+        let vty = ssa.value_type(self.value_to_store).clone();
+        let (in_bounds, mask, permutation_map) = fold_transfer(ssa, self.base, &self.indices, &self.mask, &self.permutation_map, &self.in_bounds, &vty)?;
+        Some(Self { in_bounds, mask, permutation_map, ..self.clone() })
     }
 }
