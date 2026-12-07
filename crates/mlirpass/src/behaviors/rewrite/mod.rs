@@ -9,6 +9,7 @@ mod arith;
 mod bounds;
 mod cf;
 mod complex;
+mod index;
 mod region_branch;
 mod scf;
 mod scf_forall;
@@ -365,6 +366,7 @@ impl RuleTable {
         arith::register(&mut t);
         cf::register(&mut t);
         complex::register(&mut t);
+        index::register(&mut t);
         scf::register(&mut t);
         scf_forall::register(&mut t);
         scf_parallel::register(&mut t);
