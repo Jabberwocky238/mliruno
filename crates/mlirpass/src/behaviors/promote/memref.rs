@@ -1,7 +1,7 @@
 //! memref 方言的槽：只有一个元素、形状静态的 `memref.alloca`（元素为整数 / index / 浮点），由 `memref.load` / `memref.store` 访问。
 //! 初值为 `ub.poison`（同 MLIR 的 `memref::AllocaOp::getDefaultValue`）。
 
-use mlircontext::{OpId, Type, ValueId};
+use mlircontext::{MemRefType, OpId, ShapedType, Type, ValueId};
 use mlirformat::dialects::{memref, ub};
 use mlirformat::{At, SsaCfg};
 
@@ -18,11 +18,11 @@ fn supported(t: &Type<'_>) -> bool {
 
 impl<'a> Allocation<'a> for memref::AllocaOp {
     fn slot(&self, ssa: &SsaCfg<'a>, op: OpId) -> Option<(ValueId, Type<'static>)> {
-        let Type::Shaped(s) = &self.memref else { return None };
-        if s.kind != mlircontext::ShapedKind::MemRef || !self.dynamic_sizes.is_empty() || self.memref.element_count() != Some(1) {
+        let Ok(s) = MemRefType::try_from(&self.memref) else { return None };
+        if !self.dynamic_sizes.is_empty() || self.memref.element_count() != Some(1) {
             return None;
         }
-        let elem = (*s.elem).clone();
+        let elem = s.elem().clone();
         supported(&elem).then(|| (ssa.result(op, 0), elem))
     }
 

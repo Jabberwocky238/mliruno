@@ -2,12 +2,11 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{ApInt, Attribute, Const, Dim, IntoStatic, OpId, Scalar, Type, ValueId};
+use mlircontext::{ApInt, Attribute, Const, Dim, IntoStatic, MemRefType, OpId, Scalar, TensorType, Type, ValueId, VectorType};
 use mlirformat::dialects::{arith, ub, vector};
 
 use super::{Rewriter, Rule, RuleTable};
 use crate::behaviors::fold::mask_format;
-use crate::{SsaExt, TypeExt};
 
 pub(super) fn register(t: &mut RuleTable) {
     t.add(CreateMaskFolder)
@@ -272,7 +271,7 @@ impl<'a> Rule<'a> for ContiguousExtractStridedSliceToExtract {
         let Some((offsets, sizes)) = unit_slice(r) else { return false };
         let src_ty = rw.ssa().value_type(r.source).clone().into_static();
         let Some(shape) = src_ty.dims() else { return false };
-        if src_ty.is_scalable() || shape.is_empty() {
+        if VectorType::try_from(&src_ty).is_ok_and(|v| v.is_scalable()) || shape.is_empty() {
             return false;
         }
         let mut n = sizes.len();
@@ -346,7 +345,7 @@ impl<'a> Rule<'a> for InsertStridedSliceConstantFolder {
     fn rewrite(&self, r: &vector::InsertStridedSliceOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let dest_ty = rw.ssa().value_type(r.dest).clone().into_static();
         let Some(dst_shape) = dest_ty.dims() else { return false };
-        if dest_ty.is_scalable() {
+        if VectorType::try_from(&dest_ty).is_ok_and(|v| v.is_scalable()) {
             return false;
         }
         let total: i64 = dst_shape.iter().product();
@@ -416,7 +415,7 @@ impl<'a> Rule<'a> for ShuffleInterleave {
 
     fn rewrite(&self, r: &vector::Shuffle, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(res) = r.vector.dims() else { return false };
-        if r.vector.is_scalable() || res.len() != 1 {
+        if VectorType::try_from(&r.vector).is_ok_and(|v| v.is_scalable()) || res.len() != 1 {
             return false;
         }
         let (t1, t2) = (rw.ssa().value_type(r.v1), rw.ssa().value_type(r.v2));
@@ -573,13 +572,13 @@ impl<'a> Rule<'a> for ExtractOpFromCreateMask {
         if r.result.shaped().is_none() {
             return false;
         }
-        let mut all_false = mask.mask_dim_sizes.iter().any(|&v| rw.ssa().arith_i64(v).is_some_and(|n| n <= 0));
+        let mut all_false = mask.mask_dim_sizes.iter().any(|&v| rw.ssa().value(v).defining::<arith::Constant>().and_then(|c| c.as_i64()).is_some_and(|n| n <= 0));
         let mut unknown = false;
         for (i, &p) in pos.iter().enumerate() {
             if all_false {
                 break;
             }
-            let Some(bound) = rw.ssa().arith_i64(mask.mask_dim_sizes[i]) else {
+            let Some(bound) = rw.ssa().value(mask.mask_dim_sizes[i]).defining::<arith::Constant>().and_then(|c| c.as_i64()) else {
                 unknown = true;
                 continue;
             };
@@ -698,7 +697,7 @@ impl<'a> Rule<'a> for ExtractFromFromElements {
     fn rewrite(&self, r: &vector::ExtractOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(fe) = rw.def::<vector::FromElementsOp>(r.source) else { return false };
         let (Some(res), Some(input)) = (r.result.dims(), fe.dest.dims()) else { return false };
-        if !r.dynamic_position.is_empty() || r.result.shaped().is_none() || r.result.is_scalable() || fe.dest.is_scalable() {
+        if !r.dynamic_position.is_empty() || r.result.shaped().is_none() || VectorType::try_from(&r.result).is_ok_and(|v| v.is_scalable()) || VectorType::try_from(&fe.dest).is_ok_and(|v| v.is_scalable()) {
             return false;
         }
         let Some(mut first) = r.static_position.dense_values() else { return false };
@@ -872,7 +871,7 @@ impl<'a> Rule<'a> for ShapeCastCreateMaskFolderTrailingOneDim {
             return false;
         }
         if let Some(m) = rw.def::<vector::CreateMaskOp>(r.source) {
-            if m.mask_dim_sizes[keep..].iter().any(|&v| rw.ssa().arith_i64(v) != Some(1)) {
+            if m.mask_dim_sizes[keep..].iter().any(|&v| rw.ssa().value(v).defining::<arith::Constant>().and_then(|c| c.as_i64()) != Some(1)) {
                 return false;
             }
             rw.replace_with(op, &vector::CreateMaskOp { mask_dim_sizes: m.mask_dim_sizes[..keep].to_vec(), result: r.result.clone(), ..Default::default() });
@@ -971,7 +970,7 @@ impl<'a> Rule<'a> for InsertChainFullyInitialized {
 
     fn rewrite(&self, r: &vector::InsertOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(shape) = r.result.dims() else { return false };
-        if r.result.is_scalable() {
+        if VectorType::try_from(&r.result).is_ok_and(|v| v.is_scalable()) {
             return false;
         }
         let res = rw.ssa().result(op, 0);
@@ -1203,7 +1202,7 @@ impl<'a> Rule<'a> for ElideSingleElementReduction {
 
     fn rewrite(&self, r: &vector::ReductionOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(dims) = rw.ssa().value_type(r.vector).dims() else { return false };
-        if dims.first().is_some_and(|&d| d != 1) || rw.ssa().value_type(r.vector).is_scalable() {
+        if dims.first().is_some_and(|&d| d != 1) || VectorType::try_from(rw.ssa().value_type(r.vector)).is_ok_and(|v| v.is_scalable()) {
             return false;
         }
         let Some(kind) = kind_name(&r.kind) else { return false };
@@ -1333,7 +1332,7 @@ impl<'a> Rule<'a> for GatherFolder {
 fn zero_based_contiguous(rw: &Rewriter<'_, '_>, v: ValueId) -> bool {
     let ty = rw.ssa().value_type(v);
     let Some(dims) = ty.dims() else { return false };
-    if dims.len() != 1 || ty.is_scalable() {
+    if dims.len() != 1 || VectorType::try_from(ty).is_ok_and(|v| v.is_scalable()) {
         return false;
     }
     if rw.def::<vector::StepOp>(v).is_some() {
@@ -1351,7 +1350,7 @@ impl<'a> Rule<'a> for FoldContiguousGather {
     type Root = vector::GatherOp;
 
     fn rewrite(&self, r: &vector::GatherOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if !rw.ssa().value_type(r.base).is_memref() || !zero_based_contiguous(rw, r.indices) {
+        if !MemRefType::try_from(rw.ssa().value_type(r.base)).is_ok() || !zero_based_contiguous(rw, r.indices) {
             return false;
         }
         rw.replace_with(op, &vector::MaskedLoadOp { base: r.base, indices: r.offsets.clone(), mask: r.mask, pass_thru: r.pass_thru, result: r.result.clone(), ..Default::default() });
@@ -1385,7 +1384,7 @@ impl<'a> Rule<'a> for FoldContiguousScatter {
     type Root = vector::ScatterOp;
 
     fn rewrite(&self, r: &vector::ScatterOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if !rw.ssa().value_type(r.base).is_memref() || !zero_based_contiguous(rw, r.indices) {
+        if !MemRefType::try_from(rw.ssa().value_type(r.base)).is_ok() || !zero_based_contiguous(rw, r.indices) {
             return false;
         }
         rw.create(&vector::MaskedStoreOp { base: r.base, indices: r.offsets.clone(), mask: r.mask, value_to_store: r.value_to_store, ..Default::default() }, op);
@@ -1532,7 +1531,7 @@ impl<'a> Rule<'a> for FoldWaw {
 
     fn rewrite(&self, r: &vector::TransferWriteOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let base_ty = rw.ssa().value_type(r.base).clone().into_static();
-        if base_ty.shaped().is_none_or(|s| s.kind != mlircontext::ShapedKind::Tensor) {
+        if TensorType::try_from(&base_ty).is_err() {
             return false;
         }
         let vty = rw.ssa().value_type(r.value_to_store).clone().into_static();
@@ -1560,7 +1559,7 @@ fn disjoint_constant_indices(rw: &Rewriter<'_, '_>, a: &[ValueId], b: &[ValueId]
     let Some(vshape) = vector.dims() else { return false };
     let Some(lead) = base.dims().map(|d| d.len()).and_then(|n| n.checked_sub(vshape.len())) else { return false };
     for (i, (&x, &y)) in a.iter().zip(b).enumerate() {
-        let (Some(cx), Some(cy)) = (rw.ssa().arith_i64(x), rw.ssa().arith_i64(y)) else { continue };
+        let (Some(cx), Some(cy)) = (rw.ssa().value(x).defining::<arith::Constant>().and_then(|c| c.as_i64()), rw.ssa().value(y).defining::<arith::Constant>().and_then(|c| c.as_i64())) else { continue };
         if i < lead {
             if cx != cy {
                 return true;

@@ -3,7 +3,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{ApInt, Attribute, Const, OpId, Type, ValueId};
+use mlircontext::{ApInt, Attribute, Const, OpId, ShapedType, TensorType, Type, ValueId};
 use mlirformat::dialects::arith;
 
 use super::super::region_branch::{Bound, trip_count};
@@ -97,11 +97,7 @@ pub(super) fn trips(rw: &Rewriter<'_, '_>, lb: Bound, ub: Bound, step: Bound) ->
 
 /// 有秩 tensor 类型的形状（动态维为 [`DYNAMIC`]）
 pub(super) fn tensor_shape(t: &Type<'_>) -> Option<Vec<i64>> {
-    let s = t.shaped()?;
-    if s.kind != mlircontext::ShapedKind::Tensor {
-        return None;
-    }
-    Some(s.shape.as_ref()?.iter().map(i64::from).collect())
+    TensorType::try_from(t).ok()?.dims()
 }
 
 /// 与 `t` 元素类型、编码相同、形状为 `shape` 的有秩 tensor 类型

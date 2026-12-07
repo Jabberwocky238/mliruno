@@ -7,7 +7,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{ApInt, Attribute, Const, Dim, IntoStatic, OpId, ShapedKind, Type, ValueId};
+use mlircontext::{ApInt, Attribute, Const, Dim, IntoStatic, MemRefType, OpId, ShapedType, Type, ValueId};
 use mlirformat::SsaCfg;
 use mlirformat::dialects::{arith, memref};
 
@@ -50,7 +50,7 @@ fn index_attr(n: i64) -> Folded {
 
 /// 有秩 memref 类型
 fn ranked(ty: &Type<'_>) -> bool {
-    matches!(ty, Type::Shaped(s) if s.kind == ShapedKind::MemRef && s.shape.is_some())
+    MemRefType::try_from(ty).is_ok_and(|m| m.has_rank())
 }
 
 /// MLIR `foldMemRefCast`：`v` 由 `memref.cast` 得来、且 cast 的源不是无秩 memref 时，cast 的源

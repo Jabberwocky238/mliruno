@@ -2,13 +2,12 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{AffineExpr, AffineMap, Attribute, Const, Dim, OpId, Type, ValueId};
+use mlircontext::{AffineExpr, AffineMap, Attribute, Const, Dim, OpId, TensorType, Type, ValueId, VectorType};
 use mlirformat::SsaCfg;
 use mlirformat::dialects::{arith, ub, vector};
 
 use super::arith::{attr, bool_scalar, def, filled, konst, poisoned, value};
 use super::{Fold, FoldTable, Folded};
-use crate::{SsaExt, TypeExt};
 
 pub(super) fn register(t: &mut FoldTable) {
     t.add::<vector::BroadcastOp>().add::<vector::ConstantMaskOp>().add::<vector::InsertOp>().add::<vector::ExtractOp>();
@@ -124,7 +123,7 @@ impl<'a> Fold<'a> for vector::InsertOp {
             return poisoned_attr();
         }
         // `foldDenseElementsAttrDestInsertOp`：目标是 dense 常量、插入的也是常量、位置全静态
-        if !dynamics.is_empty() || stat.contains(&DYNAMIC) || self.result.is_scalable() {
+        if !dynamics.is_empty() || stat.contains(&DYNAMIC) || VectorType::try_from(&self.result).is_ok_and(|v| v.is_scalable()) {
             return None;
         }
         let dest = konst(c, 1).filter(|k| k.elements)?;
@@ -217,7 +216,7 @@ impl<'a> Fold<'a> for vector::ExtractOp {
             if k.is_splat() {
                 return if vector { filled(k.values[0], &self.result) } else { attr(Const { ty: self.result.clone(), values: alloc::vec![k.values[0]], elements: false }) };
             }
-            if src_ty.is_scalable() || !dynamics.is_empty() || stat.contains(&DYNAMIC) {
+            if VectorType::try_from(src_ty).is_ok_and(|v| v.is_scalable()) || !dynamics.is_empty() || stat.contains(&DYNAMIC) {
                 return None;
             }
             let mut start = 0usize;
@@ -251,7 +250,7 @@ impl<'a> Fold<'a> for vector::ExtractOp {
         if dynamics.is_empty()
             && !stat.contains(&DYNAMIC)
             && let Some(fe) = ssa.defining_op(self.source).and_then(|d| ssa.get::<vector::FromElementsOp>(d))
-            && !fe.dest.is_scalable()
+            && !VectorType::try_from(&fe.dest).is_ok_and(|v| v.is_scalable())
             && *fe.dest.element_type() == self.result
         {
             let dims = fe.dest.dims()?;
@@ -861,7 +860,7 @@ pub(in crate::behaviors) fn mask_format(ssa: &SsaCfg<'_>, m: ValueId) -> Option<
         return b.iter().all(|&b| b <= 0).then_some(false);
     }
     if let Some(cm) = ssa.defining_op(m).and_then(|d| ssa.get::<vector::CreateMaskOp>(d)) {
-        return cm.mask_dim_sizes.iter().any(|&v| ssa.arith_i64(v).is_some_and(|n| n <= 0)).then_some(false);
+        return cm.mask_dim_sizes.iter().any(|&v| ssa.value(v).defining::<arith::Constant>().and_then(|c| c.as_i64()).is_some_and(|n| n <= 0)).then_some(false);
     }
     let c = def::<arith::Constant>(ssa, m)?;
     let k = Const::try_from(&c.value).ok()?;
@@ -908,7 +907,7 @@ fn fold_transfer(ssa: &SsaCfg<'_>, base: ValueId, indices: &[ValueId], mask: &[V
             if let AffineExpr::Dim(d) = map.results[i] {
                 let d = d as usize;
                 if let (Some(Dim::Static(size)), Some(&idx)) = (shaped.get(d), indices.get(d))
-                    && let Some(c) = ssa.arith_i64(idx)
+                    && let Some(c) = ssa.value(idx).defining::<arith::Constant>().and_then(|c| c.as_i64())
                 {
                     let vd = match vshape.get(i) {
                         Some(Dim::Static(n) | Dim::Scalable(n)) => *n,
@@ -960,7 +959,7 @@ fn disjoint_indices(ssa: &SsaCfg<'_>, a: &[ValueId], b: &[ValueId], vector: &Typ
     let Some(vshape) = vector.dims() else { return false };
     let Some(lead) = base.dims().map(|d| d.len()).and_then(|n| n.checked_sub(vshape.len())) else { return false };
     for (i, (&x, &y)) in a.iter().zip(b).enumerate() {
-        let (Some(cx), Some(cy)) = (ssa.arith_i64(x), ssa.arith_i64(y)) else { continue };
+        let (Some(cx), Some(cy)) = (ssa.value(x).defining::<arith::Constant>().and_then(|c| c.as_i64()), ssa.value(y).defining::<arith::Constant>().and_then(|c| c.as_i64())) else { continue };
         if i < lead {
             if cx != cy {
                 return true;
@@ -977,9 +976,7 @@ fn disjoint_indices(ssa: &SsaCfg<'_>, a: &[ValueId], b: &[ValueId], vector: &Typ
 impl<'a> Fold<'a> for vector::TransferReadOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         let base_ty = ssa.value_type(self.base);
-        if base_ty.shaped()?.kind != mlircontext::ShapedKind::Tensor {
-            return None;
-        }
+        TensorType::try_from(base_ty).ok()?;
         let mut w = def::<vector::TransferWriteOp>(ssa, self.base)?;
         loop {
             if !out_of_bounds(&w.in_bounds) && w.indices == self.indices && *ssa.value_type(w.value_to_store) == self.vector && w.permutation_map == self.permutation_map && w.mask.is_empty() && self.mask.is_empty() {
@@ -1007,9 +1004,7 @@ impl<'a> Fold<'a> for vector::TransferReadOp {
 impl<'a> Fold<'a> for vector::TransferWriteOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         let base_ty = ssa.value_type(self.base);
-        if base_ty.shaped()?.kind != mlircontext::ShapedKind::Tensor {
-            return None;
-        }
+        TensorType::try_from(base_ty).ok()?;
         let r = def::<vector::TransferReadOp>(ssa, self.value_to_store)?;
         let vty = ssa.value_type(self.value_to_store);
         // foldReadInitWrite
@@ -1029,7 +1024,7 @@ impl<'a> Fold<'a> for vector::TransferWriteOp {
             && ssa.value_type(r.base) == base_ty
             && r.vector == *vty
             && vty.dims() == base_ty.dims()
-            && r.indices.iter().chain(&self.indices).all(|&v| ssa.arith_i64(v) == Some(0))
+            && r.indices.iter().chain(&self.indices).all(|&v| ssa.value(v).defining::<arith::Constant>().and_then(|c| c.as_i64()) == Some(0))
         {
             return value(r.base);
         }

@@ -12,6 +12,13 @@ pub struct Constant {
     pub result: Type<'static>,
 }
 
+impl Constant {
+    /// 标量整数（或 index）常量的值，按有符号放进 `i64`（放不下为 `None`）
+    pub fn as_i64(&self) -> Option<i64> {
+        i64::try_from(self.value.int().ok()?).ok()
+    }
+}
+
 /// MLIR 的 `arith::ConstantOp::getAsmResultNames`：`i1` 为 `%true` / `%false`，其它整数为 `%c<值>_<类型>`
 /// （`index` 不带类型），其余为 `%cst`
 fn names(op: &Constant, _: &SsaCfg<'_>) -> Vec<Option<String>> {

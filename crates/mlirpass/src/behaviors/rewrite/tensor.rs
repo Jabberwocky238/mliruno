@@ -3,7 +3,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{Const, IntoStatic, OpId, Type, ValueId};
+use mlircontext::{Const, IntoStatic, OpId, ShapedType, TensorType, Type, ValueId};
 use mlirformat::dialects::{arith, tensor};
 use mlirformat::{At, Mapping};
 
@@ -345,8 +345,7 @@ fn dropped_dims(reduced: &[i64], sizes: &[Bound]) -> Vec<bool> {
 
 /// tensor 类型的形状：`Some(None)` 是无秩
 fn ranked_or_not(t: &Type<'_>) -> Option<Option<Vec<i64>>> {
-    let s = t.shaped()?;
-    (s.kind == mlircontext::ShapedKind::Tensor).then(|| s.dims())
+    TensorType::try_from(t).ok().map(|s| s.dims())
 }
 
 /// 两个 tensor 形状的合（MLIR 的 `joinShapes`）：无秩的让给另一个

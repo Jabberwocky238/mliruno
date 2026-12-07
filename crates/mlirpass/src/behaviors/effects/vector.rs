@@ -4,7 +4,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{OpId, ShapedKind};
+use mlircontext::{MemRefType, OpId};
 use mlirformat::SsaCfg;
 use mlirformat::dialects::vector;
 
@@ -18,7 +18,7 @@ pub(super) fn register(t: &mut EffectsTable) {
 }
 
 fn on_memref(ssa: &SsaCfg<'_>, v: mlircontext::ValueId) -> bool {
-    matches!(ssa.value_type(v).shaped(), Some(s) if s.kind == ShapedKind::MemRef)
+    MemRefType::try_from(ssa.value_type(v)).is_ok()
 }
 
 impl<'a> Effects<'a> for vector::TransferReadOp {
