@@ -133,6 +133,14 @@ fn pack_order(rank: usize) -> impl Iterator<Item = usize> {
     (0..3).chain((0..rank).flat_map(move |i| [3 + i, 3 + rank + i]))
 }
 
+/// bare-ptr 调用约定能不能处理这个类型：不是 memref 的都行；memref 须有秩且形状、步长、偏移全静态
+fn bare_ok(t: &LlvmTypes, ty: &Type<'_>) -> bool {
+    if t.is_unranked_memref(ty) {
+        return false;
+    }
+    t.memref_rank(ty).is_none() || static_layout(ty).is_some()
+}
+
 /// 类型里静态的各维大小、步长与偏移（同 MLIR `canConvertToBarePtr`：无秩、动态形状 / 步长 / 偏移为 `None`）
 fn static_layout(ty: &Type<'_>) -> Option<(Vec<i64>, Vec<i64>, i64)> {
     let Type::Shaped(s) = ty else { return None };
@@ -175,8 +183,11 @@ impl FuncToLlvm {
     fn work(&self, pass: &str, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, skip: &[OpId], bare_fns: &[String]) -> Result<Needed, PassError> {
         let mut need = Needed::new();
         let ops = Split::ops_within(ssa, root, skip);
-        let mut b = Build::new(ssa, cx.dialects());
-        if let Some(f) = b.ssa.get::<func::FuncOp>(root) {
+        let before = super::casts_before(ssa, root, skip);
+        let mut b = Build::new(ssa, cx.dialects()).keep_old_casts(&before);
+        if let Some(f) = b.ssa.get::<func::FuncOp>(root)
+            && !self.unconvertible(&f)
+        {
             self.entry(pass, &mut b, &f)?;
         }
         for o in ops {
@@ -186,7 +197,7 @@ impl FuncToLlvm {
             let at = At::Before(o);
             if let Some(f) = b.ssa.get::<func::FuncOp>(o) {
                 // 同 MLIR：签名里有转不了的类型（如 tf32）的函数原样留下（部分转换）
-                if f.function_type.function().is_some_and(|sig| !sig.inputs.iter().chain(sig.results.iter()).all(|t| self.types.convertible(t))) {
+                if self.unconvertible(&f) {
                     continue;
                 }
                 if !skip.contains(&o) {
@@ -195,6 +206,9 @@ impl FuncToLlvm {
                 self.header(pass, &mut b, o, &f)?;
             } else if let Some(r) = b.ssa.get::<func::Return>(o) {
                 let bare = self.bare_ptr || self.enclosing_bare(b.ssa, o);
+                if bare && !r.operands.iter().all(|&v| bare_ok(&self.types, &b.ty(v))) {
+                    continue;
+                }
                 let mut vals = Vec::with_capacity(r.operands.len());
                 for &v in &r.operands {
                     let ty = b.ty(v);
@@ -237,6 +251,19 @@ impl FuncToLlvm {
         }
         // 同 MLIR applyPartialConversion：转不了的 func op 原样留下
         Ok(need)
+    }
+
+    /// 签名转不了的函数原样留下（同 MLIR 部分转换）：有没有转换规则的类型（如 tf32），或 bare-ptr 下有动态 / 无秩 memref
+    /// 上游在这里还会报错（无效的 `llvm.linkage`、要 C 接口的可变参数函数），但只是这个函数转不了，不算 pass 失败
+    fn unconvertible(&self, f: &func::FuncOp) -> bool {
+        let Some(sig) = f.function_type.function() else { return false };
+        let bare = self.bare_ptr || has_attr(&f.attrs, BARE_PTR);
+        if sig.inputs.iter().chain(sig.results.iter()).any(|t| !self.types.convertible(t) || (bare && !bare_ok(&self.types, t))) {
+            return true;
+        }
+        let vararg = f.attrs.iter().any(|a| a.name == VARARGS && matches!(a.value, Some(Attribute::Bool(true))));
+        let bad_linkage = f.attrs.iter().any(|a| &*a.name == "llvm.linkage" && !matches!(&a.value, Some(Attribute::Extended { ext, .. }) if &*ext.name == "llvm.linkage"));
+        bad_linkage || (vararg && !bare && has_attr(&f.attrs, EMIT_C_INTERFACE))
     }
 
     /// `o` 所在的函数（`func.func` 或已换成的 `llvm.func`）带 `llvm.bareptr`
@@ -485,9 +512,7 @@ impl FuncToLlvm {
         let results: Vec<Type<'static>> = sig.results.iter().map(|t| self.result_type(pass, t, bare)).collect::<Result<_, _>>()?;
         let function_type = Attribute::Type(func_type(&self.types, &inputs, &results, vararg));
         let emit_c = !bare && has_attr(&f.attrs, EMIT_C_INTERFACE);
-        if emit_c && vararg {
-            return Err(PassError::new(pass, "C interface for variadic functions is not supported yet."));
-        }
+
         // 同 MLIR `lowerDiscardableAttrsForLLVMFunc`：与 llvm.func 自有属性同名的丢掉，`llvm.<自有属性>` 改成自有属性，
         // 其余照搬；带 `llvm.readnone` 的设 memory_effects 全 none
         let mut inherent = Vec::new();
@@ -689,6 +714,10 @@ impl FuncToLlvm {
     fn call(&self, pass: &str, b: &mut Build<'_, '_>, op: OpId, callee: Option<Attribute<'static>>, fptr: Option<ValueId>, operands: &[ValueId], bare: bool, need: &mut Needed) -> Result<(), PassError> {
         let t = self.types;
         let at = At::Before(op);
+        // 同 MLIR：bare-ptr 下实参 / 结果有动态 / 无秩 memref 的调用转不了，原样留下
+        if bare && !operands.iter().map(|&v| b.ty(v)).chain(b.ssa.results(op).iter().map(|&v| b.ty(v))).all(|ty| bare_ok(&t, &ty)) {
+            return Ok(());
+        }
         let mut callee_operands = Vec::new();
         if let Some(p) = fptr {
             let ptr = t.ptr();

@@ -63,7 +63,7 @@ impl CfToLlvm {
         // 不可达块里的不转（同 MLIR：转换驱动只走可达块）
         let mut live = Reachable::default();
         let ops: Vec<OpId> = Split::ops_within(ssa, root, skip).into_iter().filter(|&o| ssa.name(o).starts_with("cf.") && live.has(ssa, o)).collect();
-        let mut b = Build::new(ssa, cx.dialects());
+        let mut b = Build::new(ssa, cx.dialects()).keep_old_casts(&before);
         // 后继块的参数先换类型
         let mut dests: Vec<BlockId> = ops.iter().flat_map(|&o| b.ssa.successors(o).to_vec()).collect();
         dests.sort_unstable();

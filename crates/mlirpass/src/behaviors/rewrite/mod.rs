@@ -67,6 +67,8 @@ pub struct Rewriter<'s, 'a> {
     dialects: &'s Dialects,
     behaviors: &'s Behaviors,
     log: Vec<Change>,
+    /// 转换开始前就有的 `builtin.unrealized_conversion_cast`（升序）：物化时不复用（同 MLIR：转换驱动只复用自己物化的）
+    old_casts: &'s [OpId],
 }
 
 impl<'s, 'a> Rewriter<'s, 'a> {
@@ -77,7 +79,19 @@ impl<'s, 'a> Rewriter<'s, 'a> {
             dialects,
             behaviors,
             log: Vec::new(),
+            old_casts: &[],
         }
+    }
+
+    /// 转换用：`old`（升序）是转换开始前就有的转换，物化时不复用
+    pub(crate) fn keep_old_casts(mut self, old: &'s [OpId]) -> Self {
+        self.old_casts = old;
+        self
+    }
+
+    /// 见 [`Self::keep_old_casts`]
+    pub(crate) fn old_casts(&self) -> &[OpId] {
+        self.old_casts
     }
 
     /// 读 IR

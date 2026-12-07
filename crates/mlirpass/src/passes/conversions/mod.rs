@@ -19,6 +19,7 @@ mod math_to_libm;
 mod math_to_llvm;
 mod memref_to_llvm;
 mod reconcile;
+mod request_c_wrappers;
 mod scf_to_cf;
 #[cfg(test)]
 mod test_to_llvm;
@@ -44,6 +45,7 @@ pub use math_to_libm::MathToLibm;
 pub use math_to_llvm::MathToLlvm;
 pub use memref_to_llvm::MemRefToLlvm;
 pub use reconcile::ReconcileUnrealizedCasts;
+pub use request_c_wrappers::RequestCWrappers;
 pub use scf_to_cf::ScfToCf;
 pub use ub_to_llvm::UbToLlvm;
 
@@ -256,6 +258,8 @@ impl LlvmTypes {
             // f4 / f6 / f8 → 同宽整数（同 MLIR `convertFloatType`）
             Type::Float(k) if !Self::float_native(*k) && Self::float_convertible(*k) => Type::int(Self::float_width(*k)),
             Type::Shaped(s) if s.kind == ShapedKind::Vector => self.vector(s),
+            // 函数类型的值是函数指针（同 MLIR `convertFunctionType`）
+            Type::Function(_) => self.ptr(),
             // complex<T> → `!llvm.struct<(T, T)>`（同 MLIR `convertComplexType`）
             Type::Complex(e) => {
                 let e = self.convert(e);
@@ -436,7 +440,8 @@ pub(super) fn casts_before(ssa: &SsaCfg<'_>, root: OpId, skip: &[OpId]) -> Vec<O
 
 /// 把 `v` 转成 `to` 的物化放在哪（同 MLIR 转换驱动）：紧跟 `v` 的定义（块参数在块首；还没定义的占位值在
 /// `fallback`）。定义处紧跟着的一串转换里已有同样的就给出它（`Ok`），否则给出插入位置（`Err`）
-fn cast_site(ssa: &SsaCfg<'_>, v: ValueId, to: &Type<'static>, fallback: At) -> Result<ValueId, At> {
+/// `old`（升序）里的是转换开始前就有的转换，不复用（同 MLIR：驱动只复用自己物化的）
+fn cast_site(ssa: &SsaCfg<'_>, v: ValueId, to: &Type<'static>, fallback: At, old: &[OpId]) -> Result<ValueId, At> {
     let (at, mut next) = match ssa.def(v) {
         Def::Result(d, _) => (At::After(d), ssa.next_op(d)),
         Def::Arg(b, _) => (At::Start(b), ssa.first_op(b)),
@@ -444,7 +449,7 @@ fn cast_site(ssa: &SsaCfg<'_>, v: ValueId, to: &Type<'static>, fallback: At) -> 
     };
     while let Some(o) = next {
         let Some(c) = ssa.get::<UnrealizedConversionCast>(o) else { break };
-        if c.inputs[..] == [v] && c.outputs[..] == [to.clone()] {
+        if c.inputs[..] == [v] && c.outputs[..] == [to.clone()] && old.binary_search(&o).is_err() {
             return Ok(ssa.result(o, 0));
         }
         next = ssa.next_op(o);
@@ -468,7 +473,7 @@ impl Cast {
         {
             return input;
         }
-        let at = match cast_site(rw.ssa(), v, to, At::Before(before)) {
+        let at = match cast_site(rw.ssa(), v, to, At::Before(before), rw.old_casts()) {
             Ok(c) => return c,
             Err(at) => at,
         };
@@ -623,7 +628,7 @@ impl Lowering {
                 if !ssa.contains(o) {
                     continue;
                 }
-                let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
+                let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors).keep_old_casts(&before);
                 self.rules.apply(o, &mut rw);
                 let made: Vec<OpId> = rw.into_log().into_iter().filter_map(|c| if let crate::Change::Inserted(n) = c { Some(n) } else { None }).collect();
                 work.extend(made.into_iter().rev().filter(|&n| n != o && ssa.contains(n) && self.rules.covers(ssa.name(n))));
@@ -784,11 +789,19 @@ impl Split {
 pub(super) struct Build<'s, 'a> {
     pub(super) ssa: &'s mut SsaCfg<'a>,
     dialects: &'s Dialects,
+    /// 同 [`Rewriter::keep_old_casts`]
+    old_casts: &'s [OpId],
 }
 
 impl<'s, 'a> Build<'s, 'a> {
     pub(super) fn new(ssa: &'s mut SsaCfg<'a>, dialects: &'s Dialects) -> Self {
-        Self { ssa, dialects }
+        Self { ssa, dialects, old_casts: &[] }
+    }
+
+    /// `old`（升序）是转换开始前就有的转换，物化时不复用（同 MLIR：转换驱动只复用自己物化的）
+    pub(super) fn keep_old_casts(mut self, old: &'s [OpId]) -> Self {
+        self.old_casts = old;
+        self
     }
 
     /// 在 `at` 处新建 op `t`（region 是新建的空 region）
@@ -866,7 +879,7 @@ impl<'s, 'a> Build<'s, 'a> {
         {
             return input;
         }
-        let at = match cast_site(self.ssa, v, to, at) {
+        let at = match cast_site(self.ssa, v, to, at, self.old_casts) {
             Ok(c) => return c,
             Err(at) => at,
         };

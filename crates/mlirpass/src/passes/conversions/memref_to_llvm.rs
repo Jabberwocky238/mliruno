@@ -568,7 +568,7 @@ impl MemRefToLlvm {
             }
         }
         let ops: Vec<OpId> = Split::ops_within(ssa, root, skip).into_iter().filter(|&o| ssa.name(o).starts_with("memref.")).collect();
-        let mut b = Build::new(ssa, cx.dialects());
+        let mut b = Build::new(ssa, cx.dialects()).keep_old_casts(&before);
         for o in ops {
             if !b.ssa.contains(o) {
                 continue;
