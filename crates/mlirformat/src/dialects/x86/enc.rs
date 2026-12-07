@@ -201,8 +201,9 @@ pub(super) fn modrm(b: &[u8], rex: u8, bits: u8, vsib: u8) -> Option<(u8, Rm, us
     }
     let m32 = bits != 64;
     let m = *b.first()?;
-    let (md, reg, rm) = (m >> 6, (m >> 3 & 7) | (rex >> 2 & 1) << 3, m & 7);
-    let (rx, rb) = ((rex >> 1 & 1) << 3, (rex & 1) << 3);
+    // rex：低 4 位 W R X B，第 4..6 位 B4 X4 R4（APX）
+    let (md, reg, rm) = (m >> 6, (m >> 3 & 7) | (rex >> 2 & 1) << 3 | (rex >> 6 & 1) << 4, m & 7);
+    let (rx, rb) = ((rex >> 1 & 1) << 3 | (rex >> 5 & 1) << 4, (rex & 1) << 3 | (rex >> 4 & 1) << 4);
     if md == 3 {
         return Some((reg, Rm::Reg(rm | rb), 1));
     }

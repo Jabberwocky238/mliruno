@@ -14,9 +14,10 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.adox_rm",
     generic_only,
-    mcfmt = "F3 0F 38 F6 /r | F3 REX.W 0F 38 F6 /r",
-    asmfmt = "adox r32, m32 | adox r64, m64",
+    mcfmt = "F3 0F 38 F6 /r | F3 REX.W 0F 38 F6 /r | EVEX.128.F3.MAP4.W0 66 /r | EVEX.128.F3.MAP4.W1 66 /r",
+    asmfmt = "adox r32, m32 | adox r64, m64 | adox r32, m32 | adox r64, m64",
     op_en = "RM",
+    disp8n = "1",
     traits(AttrSizedOperandSegments)
 )]
 #[derive(PartialEq)]

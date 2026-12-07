@@ -13,9 +13,10 @@ use crate::{ParseError, PrintError, SsaCfg, mlir};
 #[mlir::op(
     "x86.invpcid_rm",
     generic_only,
-    mcfmt = "66 0F 38 82 /r N.E. | 66 0F 38 82 /r",
-    asmfmt = "invpcid r32, m128 | invpcid r64, m128",
+    mcfmt = "66 0F 38 82 /r N.E. | 66 0F 38 82 /r | EVEX.128.F3.MAP4.W0 F2 /r",
+    asmfmt = "invpcid r32, m128 | invpcid r64, m128 | invpcid r64, m128",
     op_en = "RM",
+    disp8n = "1",
     traits(AttrSizedOperandSegments)
 )]
 #[derive(PartialEq)]

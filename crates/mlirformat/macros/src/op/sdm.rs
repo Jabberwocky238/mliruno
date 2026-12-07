@@ -64,6 +64,9 @@ struct Vx {
     pp: u8,
     map: u8,
     w: Option<bool>,
+    /// APX：EVEX.ND（新目的寄存器在 vvvv）、EVEX.NF（不写标志）
+    nd: bool,
+    nf: bool,
 }
 
 /// Instruction 列的操作数
@@ -102,6 +105,8 @@ const NE64: u8 = 32;
 const FORCE: u8 = 16;
 /// 行首写了 `{alt}`：编码取行时排在后面（与 llvm-mc 取同一种写法）
 const ALT: u8 = 64;
+/// 汇编要写 `{nf}`（同 `sdm::NFASM`）
+const NFASM: u8 = 128;
 
 /// Instruction 列的一行
 struct AsmRow {
@@ -187,7 +192,7 @@ fn vex_spec(t: &str) -> Result<Vx, String> {
         Some("EVEX") => (Esc::Evex, false),
         _ => return Err(format!("mcfmt: `{t}` 应以 VEX / XOP / EVEX 开头")),
     };
-    let mut v = Vx { esc, l: None, pp: 0, map: 0, w: None };
+    let mut v = Vx { esc, l: None, pp: 0, map: 0, w: None, nd: false, nf: false };
     let mut has_l = false;
     for p in parts {
         match p {
@@ -202,6 +207,9 @@ fn vex_spec(t: &str) -> Result<Vx, String> {
             "0F" => v.map = 1,
             "0F38" => v.map = 2,
             "0F3A" => v.map = 3,
+            "MAP4" if esc == Esc::Evex => v.map = 4,
+            "ND" if esc == Esc::Evex => v.nd = true,
+            "NF" if esc == Esc::Evex => v.nf = true,
             "MAP5" => v.map = 5,
             "MAP6" => v.map = 6,
             "08" | "09" | "0A" if xop => v.map = u8::from_str_radix(p, 16).unwrap_or(0),
@@ -274,11 +282,16 @@ fn asm_opnd(t: &str) -> Result<Opnd, String> {
 fn asm_row(src: &str) -> Result<AsmRow, String> {
     let mut src = src.trim();
     let mut deco = 0;
+    // `{nf}`：汇编须写这个伪前缀（不写标志；EVEX.NF 位记在 Opcode 列）
+    if let Some(rest) = src.strip_prefix("{nf}") {
+        src = rest.trim_start();
+        deco |= NFASM;
+    }
     if let Some(rest) = src.strip_prefix("{vex}").or_else(|| src.strip_prefix("{evex}")) {
-        deco = FORCE;
+        deco |= FORCE;
         src = rest.trim_start();
     } else if let Some(rest) = src.strip_prefix("{alt}") {
-        deco = ALT;
+        deco |= ALT;
         src = rest.trim_start();
     }
     let (mut mn, mut rest) = src.split_once(char::is_whitespace).unwrap_or((src, ""));
@@ -337,7 +350,7 @@ fn row(src: &str, default_en: &Option<Vec<Slot>>) -> Result<Row, String> {
     // `B8+ rd` 与 `B8+rd` 同
     let norm = s.replace("+ ", "+");
     let toks: Vec<&str> = norm.split_whitespace().collect();
-    let legacy = Vx { esc: Esc::Legacy, l: None, pp: 0, map: 0, w: None };
+    let legacy = Vx { esc: Esc::Legacy, l: None, pp: 0, map: 0, w: None, nd: false, nf: false };
     let mut r = Row { size, prefix: Vec::new(), w: false, opcode: Vec::new(), plus: Plus::None, reg: RegField::None, imm: Imm::None, en, vx: legacy, is4: false, ne64: false, osz: if matches!(size, 16 | 32) { size } else { 0 } };
     let mut i = 0;
     if toks.first().is_some_and(|t| t.starts_with("VEX.") || t.starts_with("XOP.") || t.starts_with("EVEX.")) {
@@ -604,7 +617,8 @@ fn row_tokens(r: &Row, asm: Option<&AsmRow>, n: u8) -> TokenStream {
                 None => quote!(None),
             };
             let (pp, map) = (r.vx.pp, r.vx.map);
-            quote!(super::sdm::Vx { esc: super::sdm::Esc::#esc, l: #l, pp: #pp, map: #map, w: #w })
+            let (nd, nf) = (r.vx.nd, r.vx.nf);
+            quote!(super::sdm::Vx { esc: super::sdm::Esc::#esc, l: #l, pp: #pp, map: #map, w: #w, nd: #nd, nf: #nf })
         }
     };
     let (mnemonic, deco) = asm.map_or((String::new(), 0), |a| (a.mnemonic.clone(), a.deco));

@@ -13,9 +13,10 @@ use crate::{ParseError, PrintError, SsaCfg, mlir};
 #[mlir::op(
     "x86.aand_mr",
     generic_only,
-    mcfmt = "66 0F 38 FC /r | 66 REX.W 0F 38 FC /r",
-    asmfmt = "aand m32, r32 | aand m64, r64",
+    mcfmt = "66 0F 38 FC /r | 66 REX.W 0F 38 FC /r | EVEX.128.66.MAP4.W0 FC /r | EVEX.128.66.MAP4.W1 FC /r",
+    asmfmt = "aand m32, r32 | aand m64, r64 | aand m32, r32 | aand m64, r64",
     op_en = "MR",
+    disp8n = "1",
     traits(AttrSizedOperandSegments)
 )]
 #[derive(PartialEq)]

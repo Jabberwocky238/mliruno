@@ -118,10 +118,14 @@ pub(super) struct Vx {
     pub(super) map: u8,
     /// `W0` / `W1`；`WIG` 为 `None`（编成 0）
     pub(super) w: Option<bool>,
+    /// APX（EVEX 表 4 等）：EVEX.ND（新目的寄存器在 vvvv，占 EVEX.b 的位）
+    pub(super) nd: bool,
+    /// APX：EVEX.NF（不写标志，占 aaa 的第 2 位；汇编写 `{nf}`）
+    pub(super) nf: bool,
 }
 
 /// 传统编码的行
-pub(super) const LEGACY: Vx = Vx { esc: Esc::Legacy, l: None, pp: 0, map: 0, w: None };
+pub(super) const LEGACY: Vx = Vx { esc: Esc::Legacy, l: None, pp: 0, map: 0, w: None, nd: false, nf: false };
 
 /// Instruction 列里一个操作数的种类（行里写的；实参里另有 [`Opnd::B`]）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -173,6 +177,8 @@ pub(super) const FORCE: u8 = 16;
 pub(super) const NE64: u8 = 32;
 /// Instruction 列行首的 `{alt}`：编码取行时排在后面（llvm-mc 不取的写法，如 64 位模式的 `push imm16`）
 pub(super) const ALT: u8 = 64;
+/// Instruction 列行首的 `{nf}`：汇编须写这个伪前缀（APX 不写标志的形式）
+pub(super) const NFASM: u8 = 128;
 
 /// 比较谓词写进助记符的别名（`vcmpeqps` 即 `vcmpps` 带立即数 0）：行的立即数是谓词
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -292,33 +298,33 @@ impl Rc {
 }
 
 impl crate::PropValue for Rc {
-    fn from_attr(a: Option<&mlircontext::Attribute<'_>>, spec: &crate::PropSpec) -> Result<Self, ()> {
+    fn from_attr(a: Option<&mlircontext::Attribute<'_>>, spec: &mlircontext::Slot) -> Result<Self, ()> {
         u8::from_attr(a, spec).and_then(|v| Self::ALL.get(usize::from(v)).copied().ok_or(()))
     }
 
-    fn to_attr(&self, spec: &crate::PropSpec) -> Option<mlircontext::Attribute<'static>> {
+    fn to_attr(&self, spec: &mlircontext::Slot) -> Option<mlircontext::Attribute<'static>> {
         if *self == Self::None { None } else { (*self as u8).to_attr(spec) }
     }
 
-    fn parse(p: &mut crate::Cursor<'_, '_>, spec: &crate::PropSpec) -> Result<Self, ParseError> {
+    fn parse(p: &mut crate::Cursor<'_, '_>, spec: &mlircontext::Slot) -> Result<Self, ParseError> {
         let at = p.pos();
         let v = u8::parse(p, spec)?;
         Self::ALL.get(usize::from(v)).copied().ok_or_else(|| ParseError::new(at, "rc 应为 0..=5"))
     }
 
-    fn print(&self, spec: &crate::PropSpec) -> String {
+    fn print(&self, spec: &mlircontext::Slot) -> String {
         (*self as u8).print(spec)
     }
 
-    fn present(&self, _: &crate::PropSpec) -> bool {
+    fn present(&self, _: &mlircontext::Slot) -> bool {
         *self != Self::None
     }
 
-    fn absent(_: &crate::PropSpec) -> Self {
+    fn absent(_: &mlircontext::Slot) -> Self {
         Self::None
     }
 
-    fn ahead(p: &mut crate::Cursor<'_, '_>, spec: &crate::PropSpec) -> bool {
+    fn ahead(p: &mut crate::Cursor<'_, '_>, spec: &mlircontext::Slot) -> bool {
         u8::ahead(p, spec)
     }
 }
@@ -541,31 +547,31 @@ impl EncVariant {
 }
 
 impl crate::PropValue for EncVariant {
-    fn from_attr(a: Option<&mlircontext::Attribute<'_>>, spec: &crate::PropSpec) -> Result<Self, ()> {
+    fn from_attr(a: Option<&mlircontext::Attribute<'_>>, spec: &mlircontext::Slot) -> Result<Self, ()> {
         u8::from_attr(a, spec).map(Self)
     }
 
-    fn to_attr(&self, spec: &crate::PropSpec) -> Option<mlircontext::Attribute<'static>> {
+    fn to_attr(&self, spec: &mlircontext::Slot) -> Option<mlircontext::Attribute<'static>> {
         if self.0 == 0 { None } else { self.0.to_attr(spec) }
     }
 
-    fn parse(p: &mut crate::Cursor<'_, '_>, spec: &crate::PropSpec) -> Result<Self, ParseError> {
+    fn parse(p: &mut crate::Cursor<'_, '_>, spec: &mlircontext::Slot) -> Result<Self, ParseError> {
         u8::parse(p, spec).map(Self)
     }
 
-    fn print(&self, spec: &crate::PropSpec) -> alloc::string::String {
+    fn print(&self, spec: &mlircontext::Slot) -> alloc::string::String {
         self.0.print(spec)
     }
 
-    fn present(&self, _: &crate::PropSpec) -> bool {
+    fn present(&self, _: &mlircontext::Slot) -> bool {
         self.0 != 0
     }
 
-    fn absent(_: &crate::PropSpec) -> Self {
+    fn absent(_: &mlircontext::Slot) -> Self {
         Self(0)
     }
 
-    fn ahead(p: &mut crate::Cursor<'_, '_>, spec: &crate::PropSpec) -> bool {
+    fn ahead(p: &mut crate::Cursor<'_, '_>, spec: &mlircontext::Slot) -> bool {
         u8::ahead(p, spec)
     }
 }
@@ -726,8 +732,10 @@ fn bytes(r: &Row, a: &Args, op: &str) -> Result<(Vec<u8>, Vec<Pending>), PrintEr
         }
         return Ok((b, fixup.into_iter().collect()));
     }
-    if a.ops.iter().any(|x| matches!(x, Arg::Reg(16..))) {
-        return Err(PrintError::new(format!("{op}: 传统编码只能用 0..16 号寄存器")));
+    // 16..32 号只能是通用寄存器（APX，经 REX2）；向量寄存器在传统编码里只有 0..16
+    let gpr_at = |i: usize| r.ops.is_empty() || matches!(r.ops.get(i), Some(Opnd::R(_)));
+    if a.ops.iter().enumerate().any(|(i, x)| matches!(x, Arg::Reg(16..)) && !gpr_at(i)) {
+        return Err(PrintError::new(format!("{op}: 传统编码只能用 0..16 号向量寄存器")));
     }
     if r.deco & NE64 != 0 && !a.m32 {
         return Err(PrintError::new(format!("{op}: 这一行只在 32 位模式能编码")));
@@ -798,13 +806,24 @@ fn bytes(r: &Row, a: &Args, op: &str) -> Result<(Vec<u8>, Vec<Pending>), PrintEr
     let byte_reg = |i: usize| if r.ops.is_empty() { a.size == 8 } else { r.ops.get(i) == Some(&Opnd::R(8)) };
     let rex8 = a.ops.iter().zip(r.en).enumerate().any(|(i, (x, s))| byte_reg(i) && matches!((s, x), (Slot::Reg | Slot::Rm | Slot::Opc, Arg::Reg(4..=7))));
     let bits = u8::from(r.w) << 3 | (reg >> 3 & 1) << 2 | (x >> 3 & 1) << 1 | (bb >> 3 & 1);
-    if bits != 0 || rex8 {
+    // APX 的扩展寄存器（16..32 号）：REX2（`D5`，带 R4 / X4 / B4，M0 代替 `0F`）
+    let hi = (reg >> 4 & 1) << 2 | (x >> 4 & 1) << 1 | (bb >> 4 & 1);
+    let mut opcode = r.opcode;
+    if hi != 0 {
+        if a.m32 {
+            return Err(PrintError::new(format!("{op}: 32 位模式没有 r16..r31")));
+        }
+        let Some(m0) = rex2_map(r.opcode) else { return Err(PrintError::new(format!("{op}: 这条指令不能用 REX2（r16..r31）"))) };
+        b.push(0xD5);
+        b.push(m0 << 7 | hi << 4 | bits);
+        opcode = &opcode[usize::from(m0)..];
+    } else if bits != 0 || rex8 {
         if a.m32 {
             return Err(PrintError::new(format!("{op}: 32 位模式没有 REX（spl / bpl / sil / dil）")));
         }
         b.push(0x40 | bits);
     }
-    b.extend_from_slice(r.opcode);
+    b.extend_from_slice(opcode);
     let last = b.len() - 1;
     match r.plus {
         Plus::R => b[last] += opc.ok_or_else(|| PrintError::new(format!("{op}: opcode+r 缺寄存器")))? & 7,
@@ -907,9 +926,10 @@ fn raw(r: &Row, a: &Args, op: &str) -> Result<Raw, PrintError> {
         reg,
         vvvv,
         rm,
-        aaa: a.ext.mask,
+        rm_gpr: at.and_then(|i| r.ops.get(i)).is_some_and(|c| matches!(c, Opnd::R(_))),
+        aaa: a.ext.mask | if r.vx.nf { 4 } else { 0 },
         z: a.ext.zero,
-        b,
+        b: b || r.vx.nd,
         imm,
         n,
         m32: a.m32,
@@ -925,6 +945,17 @@ fn moffs_len(k: ImmKind, a: &Args, m: Option<&Arg>) -> usize {
         _ => a.m16,
     };
     if a16 { 2 } else { k.len() }
+}
+
+/// 能用 REX2 的 opcode：表 0 给 0，表 1（`0F xx`）给 1（REX2.M0）；不能用的（`0F 38` / `0F 3A`，
+/// 表 0 的 40..4F / 70..7F / A0..AF / E0..EF，表 1 的 30..3F / 80..8F）给 `None`
+fn rex2_map(opcode: &[u8]) -> Option<u8> {
+    match opcode {
+        [0x0F, 0x38 | 0x3A, ..] | [0x0F, 0x30..=0x3F | 0x80..=0x8F, ..] => None,
+        [0x0F, ..] => Some(1),
+        [0x40..=0x4F | 0x70..=0x7F | 0xA0..=0xAF | 0xE0..=0xEF, ..] => None,
+        _ => Some(0),
+    }
 }
 
 /// 编码：取一行（见 [`choose`]）写出
@@ -976,26 +1007,39 @@ fn read_row(r: &Row, b: &[u8], mode: &Args, a67: bool) -> Option<(Vec<Arg>, u8, 
     if !b.get(..at)?.iter().eq(pre) {
         return None;
     }
+    // rex：低 4 位 W R X B，第 4..6 位 B4 X4 R4（REX2）
+    let mut opcode = r.opcode;
     let rex = match b.get(at) {
         // 32 位模式里 40..4F 是 inc / dec
         Some(&x) if x & 0xF0 == 0x40 && !m32 => {
             at += 1;
-            x
+            x & 0x0F
+        }
+        // REX2：M0 须与行的表一致（M0 代替 `0F`）
+        Some(0xD5) if !m32 => {
+            let p = *b.get(at + 1)?;
+            let m0 = p >> 7;
+            if rex2_map(r.opcode) != Some(m0) {
+                return None;
+            }
+            opcode = &opcode[usize::from(m0)..];
+            at += 2;
+            p & 0x7F
         }
         _ => 0,
     };
     if (rex & 8 != 0) != r.w {
         return None;
     }
-    let n = r.opcode.len();
+    let n = opcode.len();
     let got = b.get(at..at + n)?;
-    let (head, last) = (&r.opcode[..n - 1], r.opcode[n - 1]);
+    let (head, last) = (&opcode[..n - 1], opcode[n - 1]);
     if got[..n - 1] != *head {
         return None;
     }
     let (low, cc) = match r.plus {
         Plus::None if got[n - 1] == last => (0, 0),
-        Plus::R if got[n - 1] & !7 == last => (got[n - 1] & 7 | (rex & 1) << 3, 0),
+        Plus::R if got[n - 1] & !7 == last => (got[n - 1] & 7 | (rex & 1) << 3 | (rex >> 4 & 1) << 4, 0),
         Plus::Cc if got[n - 1] & !15 == last => (0, got[n - 1] & 15),
         _ => return None,
     };
@@ -1088,6 +1132,14 @@ fn read_vrow(r: &Row, b: &[u8], abits: u8) -> Option<(Vec<Arg>, u8, Ext, usize)>
         && raw.reg != d
     {
         return None;
+    }
+    // APX 的 ND / NF 位须与行一致，读过就清掉（不是舍入 / 广播 / 掩码）
+    if r.vx.nd || r.vx.nf || r.vx.map == 4 {
+        if raw.b != r.vx.nd || (raw.aaa & 4 != 0) != r.vx.nf {
+            return None;
+        }
+        raw.b = false;
+        raw.aaa &= !4;
     }
     let at = r.en.iter().position(|s| *s == Slot::Rm)?;
     let mem = matches!(raw.rm, Rm::Mem(_));
@@ -1407,6 +1459,7 @@ fn asm_deco(p: &mut AsmCursor<'_>, e: &mut Ext, bcst: &mut Option<u16>) -> Resul
 pub(super) fn asm_parse(rows: &[Row], p: &mut AsmCursor<'_>, op: &str) -> Result<Decoded, ParseError> {
     let disp = asm_disp_hint(p);
     let vex3 = p.eat("{vex3}");
+    let nf = p.eat("{nf}");
     let force = if p.eat("{vex}") || vex3 {
         Some(Esc::Vex)
     } else if p.eat("{evex}") {
@@ -1459,9 +1512,11 @@ pub(super) fn asm_parse(rows: &[Row], p: &mut AsmCursor<'_>, op: &str) -> Result
     e.vex3 = vex3;
     let given = ops;
     let mut first: Option<Decoded> = None;
+    // 强制编码方式时：合用的强制行里取最短的（同长取立即数短的，同 [`choose`]）
+    let mut best: Option<((usize, usize), Decoded)> = None;
     // 合用的行里取编码时会取的那行（`push 1000` 不取 `{alt}` 的 16 位行）；不是它就记下读到的第一行
     for (i, r) in rows.iter().enumerate() {
-        if force.is_some_and(|f| r.vx.esc != f) || (force.is_none() && r.deco & FORCE != 0) {
+        if force.is_some_and(|f| r.vx.esc != f) || (force.is_none() && r.deco & FORCE != 0) || (r.deco & NFASM != 0) != nf {
             continue;
         }
         // 谓词写在助记符里：立即数补在 Op/En 的立即数位置
@@ -1490,9 +1545,7 @@ pub(super) fn asm_parse(rows: &[Row], p: &mut AsmCursor<'_>, op: &str) -> Result
             })
             .collect();
         let a = Args { size: r.size, ops: ops.iter().map(|(_, x)| x.clone()).collect(), row: force.map(|_| i), ext: Ext { cls, ..e.clone() }, ..Args::default().in_mode(p.mode()) };
-        if bytes(r, &a, op).is_err() {
-            continue;
-        }
+        let Ok((len, _)) = bytes(r, &a, op).map(|(b, _)| (b.len(), ())) else { continue };
         // 同样的操作数编码时会取别的行（如只差写死的段寄存器 `push cs` / `push ds`）：记下这一行
         let canonical = choose(rows, &Args { row: None, ..a.clone() }, op) == Ok(i);
         // `{alt}` 的行汇编里不取（llvm-mc 也取不到，如 64 位模式的 `push imm16`）：让同助记符的别的 op 读
@@ -1500,12 +1553,19 @@ pub(super) fn asm_parse(rows: &[Row], p: &mut AsmCursor<'_>, op: &str) -> Result
             continue;
         }
         let d = Decoded { row: i, canonical, size: r.size, ops: a.ops, cc: 0, len: 0, ext: a.ext };
-        if canonical || force.is_some() {
+        if force.is_some() {
+            let key = (len, r.imm.len());
+            if best.as_ref().is_none_or(|(k, _)| key < *k) {
+                best = Some((key, d));
+            }
+            continue;
+        }
+        if canonical {
             return Ok(d);
         }
         first.get_or_insert(d);
     }
-    if let Some(d) = first {
+    if let Some(d) = best.map(|(_, d)| d).or(first) {
         return Ok(d);
     }
     p.reset(save);
@@ -1521,15 +1581,19 @@ pub(super) fn asm_print(rows: &[Row], a: &Args, p: &AsmPrinter, op: &str) -> Res
     let i = choose(rows, a, op)?;
     let r = &rows[i];
     // 强制的行与缺省不同时写 `{vex}` / `{evex}`
+    let forced = |esc: Esc| match esc {
+        Esc::Vex => "{vex} ",
+        Esc::Evex => "{evex} ",
+        Esc::Legacy => "",
+    };
     let prefix = match (a.row, choose(rows, &Args { row: None, ..a.clone() }, op)) {
         _ if a.ext.vex3 && r.vx.esc == Esc::Vex => "{vex3} ",
-        (Some(_), Ok(j)) if rows[j].vx.esc != r.vx.esc => match r.vx.esc {
-            Esc::Vex => "{vex} ",
-            Esc::Evex => "{evex} ",
-            Esc::Legacy => "",
-        },
+        (Some(_), Ok(j)) if rows[j].vx.esc != r.vx.esc => forced(r.vx.esc),
+        // 只有强制的行（APX 的 `{evex} add`）
+        (_, Err(_)) if r.deco & FORCE != 0 => forced(r.vx.esc),
         _ => "",
     };
+    let prefix = if r.deco & NFASM != 0 { format!("{{nf}} {prefix}") } else { String::from(prefix) };
     let imm_at = r.en.iter().position(|s| *s == Slot::Imm);
     // 谓词能写进助记符就写进去，不写立即数
     let alias = match imm_at.and_then(|k| a.ops.get(k)) {

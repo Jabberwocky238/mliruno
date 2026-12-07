@@ -13,8 +13,8 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.adcx_rr",
     generic_only,
-    mcfmt = "66 0F 38 F6 /r | 66 REX.W 0F 38 F6 /r",
-    asmfmt = "adcx r32, r32 | adcx r64, r64",
+    mcfmt = "66 0F 38 F6 /r | 66 REX.W 0F 38 F6 /r | EVEX.128.66.MAP4.W0 66 /r | EVEX.128.66.MAP4.W1 66 /r",
+    asmfmt = "adcx r32, r32 | adcx r64, r64 | adcx r32, r32 | adcx r64, r64",
     op_en = "RM"
 )]
 #[derive(PartialEq)]

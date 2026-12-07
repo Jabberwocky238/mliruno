@@ -43,7 +43,7 @@ WIMM = {
     "i16i8imm": (16, "ib"), "i32i8imm": (32, "ib"), "i64i8imm": (64, "ib"),
 }
 PP = {"PS": None, "NoPrfx": None, "PD": "66", "XS": "F3", "XD": "F2"}
-MAP = {"TB": "0F", "T8": "0F38", "TA": "0F3A", "T_MAP5": "MAP5", "T_MAP6": "MAP6", "XOP8": "08", "XOP9": "09", "XOPA": "0A"}
+MAP = {"TB": "0F", "T8": "0F38", "TA": "0F3A", "T_MAP4": "MAP4", "T_MAP5": "MAP5", "T_MAP6": "MAP6", "XOP8": "08", "XOP9": "09", "XOPA": "0A"}
 # 隐式读写的寄存器 → （Opnd 写法，编号，字段名）
 IMPLICIT = {}
 for _n, _names in enumerate([("RAX", "EAX", "AX", "AL"), ("RCX", "ECX", "CX", "CL"), ("RDX", "EDX", "DX", "DL"), ("RBX", "EBX", "BX", "BL"),
@@ -253,7 +253,8 @@ def form_slots(form, n, has_v):
 def row_of(r):
     """一条记录 → 行（dict）或 None（不生成）"""
     # `_REV`（另一个方向的寄存器形式）虽是 isCodeGenOnly，llvm-mc 编码时会换用它省字节（VEX 2 字节前缀）
-    rev = r["name"].endswith("_REV") and r.get("ForceDisassemble")
+    # `cfcmov` 的记录都是 isCodeGenOnly（llvm-mc 经别名用 ForceDisassemble 的那些）
+    rev = (r["name"].endswith("_REV") or r["name"].startswith("CFCMOV")) and r.get("ForceDisassemble")
     if r["name"] in COVERED or r.get("isPseudo") or (r.get("isCodeGenOnly") and not rev) or r.get("isAsmParserOnly") or not r.get("AsmString"):
         return None
     # 64 位模式里不能编码的（`inc eax` 的 40+rd）：行带 `N.E.`，只在 32 位模式用
@@ -289,13 +290,19 @@ def row_of(r):
     xop = enc == "EncXOP"
     if xop:
         enc = "EncVEX"
-    if (xop != r["OpMap"].startswith("XOP")) or enc not in ("EncNormal", "EncVEX", "EncEVEX") or r.get("hasEVEX_U") or r.get("hasEVEX_NF") or r.get("AdSize") not in ("AdSizeX", "AdSize32", "AdSize64"):
+    if (xop != r["OpMap"].startswith("XOP")) or enc not in ("EncNormal", "EncVEX", "EncEVEX") or r.get("hasEVEX_U") or (r.get("hasEVEX_NF") and r["OpMap"] != "T_MAP4") or r.get("AdSize") not in ("AdSizeX", "AdSize32", "AdSize64"):
         return None
     opsize = r.get("OpSize")
     if opsize not in ("OpSizeFixed", "OpSize32", "OpSize16") or (opsize == "OpSize16" and enc != "EncNormal"):
         return None
-    if r.get("explicitOpPrefix") not in (None, "NoExplicitOpPrefix", "ExplicitVEX"):
+    if r.get("explicitOpPrefix") not in (None, "NoExplicitOpPrefix", "ExplicitVEX", "ExplicitEVEX"):
         return None
+    # APX 的 EVEX 表 4（提升的传统指令）：EVEX.b 是 ND（新目的寄存器在 vvvv；`imulzu` / `setzucc` 的 ZU），aaa 第 2 位是 NF
+    map4 = r["OpMap"] == "T_MAP4"
+    nd = map4 and bool(r.get("hasEVEX_B"))
+    nf = map4 and bool(r.get("hasEVEX_NF"))
+    # 汇编写 `{nf}`（不写标志）；`cfcmov` 的 NF 位只是选形式（存 / 取）
+    nf_asm = nf and not r["name"].startswith("CFCMOV")
     mn, text = intel(r["AsmString"])
     if not mn or not re.fullmatch(r"[a-z][a-z0-9]*", mn):
         return None
@@ -343,7 +350,10 @@ def row_of(r):
     # MRMX：ModRM.reg 不用（`nop dword ptr [..]` 的 0F 1F），编成 0
     if form in ("MRMXm", "MRMXr"):
         form = "MRM0" + form[-1]
-    seq = form_slots(form, len(mi), bool(r.get("hasVEX_4V")))
+    seq = form_slots(form, len(mi), bool(r.get("hasVEX_4V")) and not map4)
+    # 表 4 的 vvvv 是 MI 的第一个（新目的寄存器 / `push2` 的第一个）
+    if map4 and seq is not None and r.get("hasVEX_4V"):
+        seq = ["V"] + seq
     if seq is None:
         return None
     # 剩下的：立即数 → I；寄存器（`/is4`，SrcReg 形式第 4 个）→ L
@@ -397,9 +407,9 @@ def row_of(r):
         deco |= 2
     if rc:
         deco |= 4
-    if r.get("hasEVEX_B") and not mem_form and not rc:
+    if r.get("hasEVEX_B") and not mem_form and not rc and not map4:
         deco |= 8
-    if r.get("hasEVEX_B") and mem_form and bcst is None:
+    if r.get("hasEVEX_B") and mem_form and bcst is None and not map4:
         return None
     # 角色
     roles = []
@@ -452,7 +462,7 @@ def row_of(r):
         widths = [v for _, k, v in ops if k == "V"]
         if r.get("ignoresVEX_L"):
             l = "LIG"
-        elif r.get("hasEVEX_B") and not mem_form and widths:
+        elif r.get("hasEVEX_B") and not mem_form and widths and not map4:
             # 嵌入舍入 / {sae} 的寄存器形式：L'L 另作他用，长度按寄存器宽度归到同一行
             l = ["128", "256", "512"][max(widths)]
         elif r.get("hasEVEX_L2"):
@@ -468,6 +478,10 @@ def row_of(r):
             parts.append(PP[r["OpPrefix"]])
         parts.append(MAP[r["OpMap"]])
         parts.append("WIG" if r.get("IgnoresW") and enc == "EncVEX" else ("W1" if w else "W0"))
+        if nd:
+            parts.append("ND")
+        if nf:
+            parts.append("NF")
         if enc == "EncVEX" and r["OpMap"] in ("T_MAP5", "T_MAP6"):
             return None
         col = [".".join(parts), "%02X" % opc]
@@ -525,8 +539,10 @@ def row_of(r):
         "alt": alt,
         "flags": flags,
         "kwb": kwb,
-        "force": r.get("explicitOpPrefix") == "ExplicitVEX",
-        "n": cd8 if enc == "EncEVEX" and mem_form and bcst is None and cd8 and mem_bytes and cd8 != mem_bytes[0] else 0,
+        "force": r.get("explicitOpPrefix") in ("ExplicitVEX", "ExplicitEVEX"),
+        "nf": nf_asm,
+        # 没有 CD8 的 EVEX 行（APX 提升的通用寄存器指令）不压缩：N = 1
+        "n": (cd8 if cd8 and mem_bytes and cd8 != mem_bytes[0] else 0 if cd8 else 1) if enc == "EncEVEX" and mem_form and bcst is None else 0,
         "name": r["name"],
         "mn": mn,
         "esc": enc,
@@ -537,7 +553,7 @@ def row_of(r):
         "deco": deco,
         "bcst": bcst,
         "mem_form": mem_form,
-        "rev": r["name"].endswith("_REV") or bool(r.get("DisassembleOnly")) or bool(r.get("ForceDisassemble")),
+        "rev": r["name"].endswith("_REV") or bool(r.get("DisassembleOnly")) or (bool(r.get("ForceDisassemble")) and not r["name"].startswith("CFCMOV")),
     }
 
 
@@ -615,7 +631,7 @@ def asm_col(y):
         parts[-1] += " {er}"
     elif y["deco"] & 8:
         parts[-1] += " {sae}"
-    return ("{vex} " if y.get("force") else "{alt} " if y.get("alt") else "") + (y["rep"] + " " if y.get("rep") else "") + y.get("asm_mn", y["mn"]) + " " + ", ".join(parts)
+    return ("{nf} " if y.get("nf") else "") + (("{evex} " if y["esc"] == "EncEVEX" else "{vex} ") if y.get("force") else "{alt} " if y.get("alt") else "") + (y["rep"] + " " if y.get("rep") else "") + y.get("asm_mn", y["mn"]) + " " + ", ".join(parts)
 
 
 def camel(s):
@@ -883,7 +899,9 @@ def main():
     groups = {}
     for x in rows:
         shape = "".join({"Mem": "m", "Imm": "i", "Fixed": "f", "St": "s", "Sys(0)": "y", "Sys(1)": "c", "Sys(2)": "d", "Str(0)": "q", "Str(1)": "q"}.get(role, "r") for role in x["roles"])
-        groups.setdefault((x["mn"], shape), []).append(x)
+        # `{nf}` 的（不写标志）与 `{evex}` 强制的提升形式各成一个 op（`add_nf_rr`、`add_evex_rr`）
+        key = x["mn"] + ("_nf" if x.get("nf") else "") + ("_evex" if x["force"] and x["esc"] == "EncEVEX" else "")
+        groups.setdefault((key, shape), []).append(x)
     # 同一位置寄存器种类不一（`vcmpps` 的结果 VEX 为 xmm、EVEX 为 k）：按种类拆开，k 写 `k`、通用寄存器写 `g`
     split = {}
     for (mn, shape), xs in groups.items():
@@ -933,7 +951,7 @@ def main():
         merged.sort(key=lambda y: (y["rev"], order[y["esc"]], lorder.get(y["col"].split()[0].split(".")[1], 0) if y["esc"] != "EncNormal" else 0))
         ops[name] = merged
     print("op: %d，行：%d，跳过：%d" % (len(ops), sum(len(v) for v in ops.values()), len(skipped)), file=sys.stderr)
-    for n, why in skipped[:40]:
+    for n, why in [x for x in skipped if x[1] != "与已有 op 重名"][:40]:
         print("  跳过 %s：%s" % (n, why), file=sys.stderr)
     if a.dry:
         return

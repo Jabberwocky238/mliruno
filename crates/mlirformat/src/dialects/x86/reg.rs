@@ -13,12 +13,13 @@ use alloc::string::String;
 
 use mlircontext::{Attribute, Extended, Str, Type, TypeTrait};
 
-use crate::{Cursor, ParseError, PropSpec, PropValue, Reg};
+use crate::{Cursor, ParseError, PropValue, Reg};
+use mlircontext::Slot;
 
 /// 条件标志 EFLAGS 的单元
-pub(super) const EFLAGS_UNIT: u32 = 16;
+pub(super) const EFLAGS_UNIT: u32 = 88;
 /// x87 状态（寄存器栈、控制字、状态字）的单元
-pub(super) const X87_UNIT: u32 = 17;
+pub(super) const X87_UNIT: u32 = 89;
 /// 栈指针 rsp 的编号
 pub(super) const RSP: u8 = 4;
 
@@ -112,19 +113,27 @@ impl Size {
     }
 }
 
-/// 各位宽的寄存器名，下标即编号
-const NAMES: [[&str; 16]; 4] = [
-    ["al", "cl", "dl", "bl", "spl", "bpl", "sil", "dil", "r8b", "r9b", "r10b", "r11b", "r12b", "r13b", "r14b", "r15b"],
-    ["ax", "cx", "dx", "bx", "sp", "bp", "si", "di", "r8w", "r9w", "r10w", "r11w", "r12w", "r13w", "r14w", "r15w"],
-    ["eax", "ecx", "edx", "ebx", "esp", "ebp", "esi", "edi", "r8d", "r9d", "r10d", "r11d", "r12d", "r13d", "r14d", "r15d"],
-    ["rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"],
+/// 各位宽的寄存器名，下标即编号（16..32 为 APX 的扩展寄存器 r16..r31）
+const NAMES: [[&str; 32]; 4] = [
+    [
+        "al", "cl", "dl", "bl", "spl", "bpl", "sil", "dil", "r8b", "r9b", "r10b", "r11b", "r12b", "r13b", "r14b", "r15b", "r16b", "r17b", "r18b", "r19b", "r20b", "r21b", "r22b", "r23b", "r24b", "r25b", "r26b", "r27b", "r28b", "r29b", "r30b", "r31b",
+    ],
+    [
+        "ax", "cx", "dx", "bx", "sp", "bp", "si", "di", "r8w", "r9w", "r10w", "r11w", "r12w", "r13w", "r14w", "r15w", "r16w", "r17w", "r18w", "r19w", "r20w", "r21w", "r22w", "r23w", "r24w", "r25w", "r26w", "r27w", "r28w", "r29w", "r30w", "r31w",
+    ],
+    [
+        "eax", "ecx", "edx", "ebx", "esp", "ebp", "esi", "edi", "r8d", "r9d", "r10d", "r11d", "r12d", "r13d", "r14d", "r15d", "r16d", "r17d", "r18d", "r19d", "r20d", "r21d", "r22d", "r23d", "r24d", "r25d", "r26d", "r27d", "r28d", "r29d", "r30d", "r31d",
+    ],
+    [
+        "rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15", "r16", "r17", "r18", "r19", "r20", "r21", "r22", "r23", "r24", "r25", "r26", "r27", "r28", "r29", "r30", "r31",
+    ],
 ];
 
 /// 通用寄存器：位宽 + 编号（`None` 为尚未分配的虚拟寄存器）。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Gpr {
     pub size: Size,
-    /// 物理编号 0..16；`None`：虚拟寄存器
+    /// 物理编号 0..32（16..32 要 APX）；`None`：虚拟寄存器
     pub num: Option<u8>,
 }
 
@@ -153,7 +162,7 @@ impl Gpr {
 
     /// 汇编名；虚拟寄存器返回 `None`
     pub(super) fn asm_name(&self) -> Option<&'static str> {
-        self.num.map(|n| NAMES[self.size as usize][usize::from(n & 15)])
+        self.num.map(|n| NAMES[self.size as usize][usize::from(n & 31)])
     }
 
     /// 从汇编名读入（`ah`/`ch`/`dh`/`bh` 不接受）
@@ -175,7 +184,7 @@ impl TryFrom<&Type<'_>> for Gpr {
     fn try_from(t: &Type<'_>) -> Result<Self, ()> {
         let Type::Extended(e) = t else { return Err(()) };
         let size = [Size::B, Size::W, Size::D, Size::Q].into_iter().find(|s| s.type_name() == &*e.name).ok_or(())?;
-        let (num, _) = super::vreg::reg_params(t, size.type_name(), 16)?;
+        let (num, _) = super::vreg::reg_params(t, size.type_name(), 32)?;
         Ok(Self { size, num })
     }
 }
@@ -215,7 +224,7 @@ impl Reg for Gpr {
     }
 
     fn with_num(self, n: u32) -> Option<Self> {
-        u8::try_from(n).ok().filter(|n| *n < 16).map(|n| Self::new(self.size, n))
+        u8::try_from(n).ok().filter(|n| *n < 32).map(|n| Self::new(self.size, n))
     }
 
     fn unit(&self) -> u32 {
@@ -229,32 +238,32 @@ impl Reg for Gpr {
 
 /// 操作位宽作属性（没有结果寄存器的 op，如 `cmp`、写内存）：通用格式里是位数 `size = 64`
 impl PropValue for Size {
-    fn from_attr(a: Option<&Attribute<'_>>, spec: &PropSpec) -> Result<Self, ()> {
+    fn from_attr(a: Option<&Attribute<'_>>, spec: &Slot) -> Result<Self, ()> {
         Self::from_bits(<i64 as PropValue>::from_attr(a, spec)?).ok_or(())
     }
 
-    fn to_attr(&self, spec: &PropSpec) -> Option<Attribute<'static>> {
+    fn to_attr(&self, spec: &Slot) -> Option<Attribute<'static>> {
         i64::from(self.bits()).to_attr(spec)
     }
 
-    fn parse(p: &mut Cursor<'_, '_>, spec: &PropSpec) -> Result<Self, ParseError> {
+    fn parse(p: &mut Cursor<'_, '_>, spec: &Slot) -> Result<Self, ParseError> {
         let v = <i64 as PropValue>::parse(p, spec)?;
         Self::from_bits(v).map_or_else(|| p.err(format!("位宽 {v} 应为 8 / 16 / 32 / 64")), Ok)
     }
 
-    fn print(&self, _: &PropSpec) -> String {
+    fn print(&self, _: &Slot) -> String {
         format!("{}", self.bits())
     }
 
-    fn present(&self, _: &PropSpec) -> bool {
+    fn present(&self, _: &Slot) -> bool {
         true
     }
 
-    fn absent(_: &PropSpec) -> Self {
+    fn absent(_: &Slot) -> Self {
         Self::Q
     }
 
-    fn ahead(p: &mut Cursor<'_, '_>, spec: &PropSpec) -> bool {
+    fn ahead(p: &mut Cursor<'_, '_>, spec: &Slot) -> bool {
         <i64 as PropValue>::ahead(p, spec)
     }
 }

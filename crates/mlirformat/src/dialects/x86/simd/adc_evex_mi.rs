@@ -1,0 +1,60 @@
+//! `x86.adc_evex_mi`：`adc`（内存、立即数）。由 `scripts/x86/gen_simd.py` 按 LLVM 的 X86 指令表生成，不要手改。
+
+use alloc::vec;
+
+use mlircontext::ValueId;
+
+use super::super::reg::{Eflags};
+use super::super::mem::{Addr, Mem};
+use super::super::sdm::{Args, Decoded, EncVariant, SdmInsn, Track};
+use super::super::vinsn::{Flags, Role, Vals, args, bind};
+use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
+
+/// `adc`
+#[mlir::op(
+    "x86.adc_evex_mi",
+    generic_only,
+    mcfmt = "EVEX.128.66.MAP4.W0 83 /2 ib | EVEX.128.66.MAP4.W0 81 /2 iw | EVEX.128.MAP4.W0 83 /2 ib | EVEX.128.MAP4.W0 81 /2 id | EVEX.128.MAP4.W1 81 /2 id | EVEX.128.MAP4.W1 83 /2 ib | EVEX.128.MAP4.W0 80 /2 ib",
+    asmfmt = "{evex} adc m16, imm16 | {evex} adc m16, imm16 | {evex} adc m32, imm32 | {evex} adc m32, imm32 | {evex} adc m64, imm64 | {evex} adc m64, imm64 | {evex} adc m8, imm8",
+    op_en = "MI",
+    disp8n = "1",
+    traits(AttrSizedOperandSegments)
+)]
+#[derive(PartialEq)]
+pub struct AdcEvexMi {
+    /// 读的条件标志
+    pub flags: ValueId,
+    /// 内存操作数的基址
+    pub base: Option<ValueId>,
+    /// 内存操作数的变址
+    pub index: Option<ValueId>,
+    /// 内存操作数的倍数、位移等
+    #[attr]
+    pub addr: Addr,
+    /// 立即数
+    #[attr]
+    pub imm: i64,
+    /// 编码变体（0：最短）
+    #[attr]
+    pub enc: EncVariant,
+    /// 条件标志结果
+    #[dtype]
+    pub eflags: Eflags,
+}
+
+const ROLES: &[Role] = &[Role::Mem, Role::Imm];
+
+const FLAGS: Flags = Flags { read: true, write: true, uses: &[], defs: &[], kwb: false };
+
+impl<'a> SdmInsn<'a> for AdcEvexMi {
+    fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {
+        let v = Vals { defs: vec![self.eflags.to_type()], uses: vec![self.flags], mem: Mem::of(self.base, self.index, &self.addr), imm: self.imm, enc: self.enc, ..Vals::default() };
+        args(ROLES, FLAGS, &v, ssa, "x86.adc_evex_mi")
+    }
+
+    fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {
+        let v = bind(Self::SDM, ROLES, FLAGS, d, ssa, p, "x86.adc_evex_mi")?;
+        let mut u = v.uses.iter().copied();
+        Ok(Self { flags: u.next().unwrap_or_default(), base: v.mem.base, index: v.mem.index, addr: v.mem.addr(), imm: v.imm, enc: v.enc, eflags: Eflags, ..Self::default() })
+    }
+}

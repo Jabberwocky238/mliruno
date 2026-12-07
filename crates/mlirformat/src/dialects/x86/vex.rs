@@ -49,6 +49,8 @@ pub(super) struct Raw {
     /// vvvv（0..32；不用时为 0，编成全 1）
     pub(super) vvvv: u8,
     pub(super) rm: Rm,
+    /// r/m 是通用寄存器（APX：EVEX 里第 4 位在 B4，向量寄存器在 X）
+    pub(super) rm_gpr: bool,
     /// EVEX 掩码寄存器编号（0：不带掩码）
     pub(super) aaa: u8,
     /// EVEX `{z}`：清零而不是合并
@@ -68,7 +70,7 @@ pub(super) struct Raw {
 
 impl Default for Raw {
     fn default() -> Self {
-        Self { evex: false, map: M0F, pp: NP, w: false, l: 0, opcode: 0, reg: 0, vvvv: 0, rm: Rm::Reg(0), aaa: 0, z: false, b: false, imm: None, n: 1, m32: false, m16: false, vex3: false }
+        Self { evex: false, map: M0F, pp: NP, w: false, l: 0, opcode: 0, reg: 0, vvvv: 0, rm: Rm::Reg(0), rm_gpr: false, aaa: 0, z: false, b: false, imm: None, n: 1, m32: false, m16: false, vex3: false }
     }
 }
 
@@ -102,18 +104,23 @@ impl Raw {
             b.push(0x67);
         }
         let (r, rr) = (self.reg >> 3 & 1, self.reg >> 4 & 1);
-        let (x, bb) = match &self.rm {
-            Rm::Reg(m) => (if self.evex { m >> 4 & 1 } else { 0 }, m >> 3 & 1),
-            Rm::Mem(m) => (m.index.unwrap_or(0) >> 3 & 1, m.base.unwrap_or(0) >> 3 & 1),
+        // x / bb：X、B 位；x4 / b4：APX 的 X4、B4（EVEX 才有）
+        let (x, bb, x4, b4) = match &self.rm {
+            Rm::Reg(m) if self.rm_gpr => (0, m >> 3 & 1, 0, m >> 4 & 1),
+            Rm::Reg(m) => (if self.evex { m >> 4 & 1 } else { 0 }, m >> 3 & 1, 0, 0),
+            Rm::Mem(m) => {
+                let idx = m.index.unwrap_or(0);
+                (idx >> 3 & 1, m.base.unwrap_or(0) >> 3 & 1, if m.vsib == 0 { idx >> 4 & 1 } else { 0 }, m.base.unwrap_or(0) >> 4 & 1)
+            }
         };
-        if !self.evex && (self.reg > 15 || self.vvvv > 15 || matches!(self.rm, Rm::Reg(m) if m > 15)) {
+        if !self.evex && (self.reg > 15 || self.vvvv > 15 || matches!(self.rm, Rm::Reg(m) if m > 15) || x4 != 0 || b4 != 0) {
             return Err(PrintError::new(format!("{op}: VEX 只能编 0..16 号寄存器")));
         }
         let vvvv = !self.vvvv & 15;
         if self.evex {
             b.push(0x62);
-            b.push((r ^ 1) << 7 | (x ^ 1) << 6 | (bb ^ 1) << 5 | (rr ^ 1) << 4 | self.map);
-            b.push(u8::from(self.w) << 7 | vvvv << 3 | 4 | self.pp);
+            b.push((r ^ 1) << 7 | (x ^ 1) << 6 | (bb ^ 1) << 5 | (rr ^ 1) << 4 | b4 << 3 | self.map);
+            b.push(u8::from(self.w) << 7 | vvvv << 3 | (x4 ^ 1) << 2 | self.pp);
             // V̄'：vvvv 的第 4 位；VSIB 时是变址的第 4 位
             let vhi = match &self.rm {
                 Rm::Mem(m) if m.vsib != 0 => m.index.unwrap_or(0),
@@ -163,6 +170,8 @@ impl Raw {
 /// 寄存器形式里 r/m 的高位（VEX 的 B，EVEX 的 B 与 X）已并入编号。`abits`：读 ModRM 的地址宽度（64 / 32 / 16）。
 pub(super) fn decode(b: &[u8], imm: bool, n: u8, abits: u8, vsib: u8) -> Option<(Raw, usize)> {
     let mut r = Raw { n, m32: abits != 64, ..Raw::default() };
+    // APX 的 B4、X4（EVEX 才有）
+    let (mut b4, mut x4) = (0, 0);
     // 前缀之后的位置；R̄X̄B̄、R̄'、V̄' 已取反还原
     let (len, rx, xx, bx, rr, vhi) = match *b.first()? {
         0xC5 => {
@@ -190,10 +199,8 @@ pub(super) fn decode(b: &[u8], imm: bool, n: u8, abits: u8, vsib: u8) -> Option<
         }
         0x62 => {
             let (p0, p1, p2) = (*b.get(1)?, *b.get(2)?, *b.get(3)?);
-            if p0 & 8 != 0 || p1 & 4 == 0 {
-                return None;
-            }
             r.evex = true;
+            (b4, x4) = (p0 >> 3 & 1, !p1 >> 2 & 1);
             r.map = p0 & 7;
             r.pp = p1 & 3;
             r.w = p1 >> 7 != 0;
@@ -215,11 +222,18 @@ pub(super) fn decode(b: &[u8], imm: bool, n: u8, abits: u8, vsib: u8) -> Option<
     r.reg = reg | rr << 4;
     r.rm = match rm {
         // EVEX 寄存器形式：X 是 r/m 的第 4 位
-        Rm::Reg(m) => Rm::Reg(m | if r.evex { xx << 4 } else { 0 }),
+        // EVEX 寄存器形式：r/m 的第 4 位，向量寄存器在 X，通用寄存器在 B4（两者不会同时为 1）
+        Rm::Reg(m) => {
+            r.rm_gpr = b4 != 0;
+            Rm::Reg(m | if r.evex { (xx | b4) << 4 } else { 0 })
+        }
         Rm::Mem(mut m) => {
             if vsib != 0 {
                 m.index = m.index.map(|i| i | vhi << 4);
+            } else {
+                m.index = m.index.map(|i| i | x4 << 4);
             }
+            m.base = m.base.map(|i| i | b4 << 4);
             // EVEX 的 1 字节位移是 disp8*N
             if r.evex && b[len + 1] >> 6 == 1
                 && let Disp::Imm(v) = m.disp

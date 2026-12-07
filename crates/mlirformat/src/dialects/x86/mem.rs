@@ -20,7 +20,8 @@ use super::reg::{Gpr, Size};
 use super::symbol::Symbol;
 use super::sdm::Track;
 use super::vreg::{VecWidth, Vreg};
-use crate::{AsmCursor, Cursor, ParseError, PrintError, PropSpec, PropValue, Reg, SsaCfg};
+use crate::{AsmCursor, Cursor, ParseError, PrintError, PropValue, Reg, SsaCfg};
+use mlircontext::Slot;
 
 /// 位移：32 位有符号数，或符号（写符号时字段填 0，登记 fixup）
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -139,7 +140,6 @@ impl Mem {
             p.ws();
             let save = p.pos();
             let w = p.word()?;
-            let apx = w.strip_prefix('r').map(|x| x.trim_end_matches(['b', 'w', 'd'])).and_then(|x| x.parse::<u8>().ok()).is_some_and(|n| n >= 16);
             if (w == "rip" || w == "eip") && !neg {
                 m.rip = true;
                 eip = w == "eip";
@@ -154,8 +154,6 @@ impl Mem {
                     let s = asm_int(p)?;
                     m.scale = valid_scale(s).map_or_else(|| p.err("倍数只能是 1 / 2 / 4 / 8"), Ok)?;
                 }
-            } else if apx {
-                return p.err(format!("不支持 APX 寄存器 `{w}`"));
             } else if let Some(v) = Vreg::from_asm(w) {
                 if neg || vidx.is_some() || index.is_some() {
                     return p.err("向量变址只能有一个，且不能取负");
@@ -458,7 +456,7 @@ impl Addr {
 }
 
 impl PropValue for Addr {
-    fn from_attr(a: Option<&Attribute<'_>>, _: &PropSpec) -> Result<Self, ()> {
+    fn from_attr(a: Option<&Attribute<'_>>, _: &Slot) -> Result<Self, ()> {
         match a {
             None => Ok(Self::default()),
             Some(Attribute::Dict(es)) => Self::from_entries(es),
@@ -466,12 +464,12 @@ impl PropValue for Addr {
         }
     }
 
-    fn to_attr(&self, _: &PropSpec) -> Option<Attribute<'static>> {
+    fn to_attr(&self, _: &Slot) -> Option<Attribute<'static>> {
         let es = self.entries();
         (!es.is_empty()).then_some(Attribute::Dict(es))
     }
 
-    fn parse(p: &mut Cursor<'_, '_>, _: &PropSpec) -> Result<Self, ParseError> {
+    fn parse(p: &mut Cursor<'_, '_>, _: &Slot) -> Result<Self, ParseError> {
         let at = p.pos();
         match p.attr()? {
             Attribute::Dict(es) => Self::from_entries(&es).or_else(|()| Err(ParseError::new(at, "x86 内存操作数属性不合法"))),
@@ -479,19 +477,19 @@ impl PropValue for Addr {
         }
     }
 
-    fn print(&self, spec: &PropSpec) -> String {
+    fn print(&self, spec: &Slot) -> String {
         self.to_attr(spec).map_or_else(|| String::from("{}"), |a| format!("{a}"))
     }
 
-    fn present(&self, _: &PropSpec) -> bool {
+    fn present(&self, _: &Slot) -> bool {
         *self != Self::default()
     }
 
-    fn absent(_: &PropSpec) -> Self {
+    fn absent(_: &Slot) -> Self {
         Self::default()
     }
 
-    fn ahead(p: &mut Cursor<'_, '_>, _: &PropSpec) -> bool {
+    fn ahead(p: &mut Cursor<'_, '_>, _: &Slot) -> bool {
         p.ws();
         p.peek() == Some(b'{')
     }
@@ -503,7 +501,7 @@ mod addr_tests {
 
     #[test]
     fn dict_round_trip() {
-        let spec = PropSpec { name: "addr", dialect: None, default: None, default_body: None, int: None, symbol: false, bare: false, dense: None };
+        let spec = mlircontext::Slot::prop("addr");
         for a in [
             Addr::default(),
             Addr { scale: 4, disp: Disp::Imm(-8), ..Addr::default() },
