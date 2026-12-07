@@ -10,4 +10,4 @@ mod transforms;
 
 pub use conversions::{AffineToScf, ArithToLlvm, CfToLlvm, ComplexRange, ComplexToLlvm, ExpandStridedMetadata, FuncToLlvm, IndexToLlvm, LlvmToAarch64, LlvmToRiscv, MathToLibm, MathToLlvm, MemRefToLlvm, UbToLlvm, LlvmTypes, ReconcileUnrealizedCasts, RequestCWrappers, ScfToCf, VectorToLlvm, VectorToLlvmOptions};
 pub use manager::PassManager;
-pub use transforms::{Canonicalize, GeneralizeTable, Inline, LinalgFoldIntoElementwise, LinalgFuseElementwise, LinalgGeneralize, LinalgInlineScalarOperands, LinalgMorph, MorphDirections, InlineTable, OpRule, LoopInvariantCodeMotion, Sccp, SymbolDce, CommonSubexpressionElimination, DeadCodeElimination, Mem2Reg, RegionSimplify, Aarch64RegAlloc, RiscvRegAlloc};
+pub use transforms::{AffineVectorize, Canonicalize, GeneralizeTable, Inline, LinalgFoldIntoElementwise, LinalgFuseElementwise, LinalgGeneralize, LinalgInlineScalarOperands, LinalgMorph, MorphDirections, InlineTable, OpRule, LoopInvariantCodeMotion, Sccp, SymbolDce, CommonSubexpressionElimination, DeadCodeElimination, Mem2Reg, RegionSimplify, Aarch64RegAlloc, RiscvRegAlloc};
