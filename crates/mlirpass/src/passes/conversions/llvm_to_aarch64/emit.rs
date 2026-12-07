@@ -113,18 +113,18 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
     /// 插一条指令，返回第一个结果
     pub(super) fn v<T: Op<'a>>(&mut self, t: &T) -> ValueId {
         let n = self.rw.create(t, self.at);
-        self.rw.ssa().result(n, 0)
+        self.rw.ssa().op_ref(n).result(0)
     }
 
     /// 插一条设标志的指令，返回标志（第二个结果）
     fn flags<T: Op<'a>>(&mut self, t: &T) -> ValueId {
         let n = self.rw.create(t, self.at);
-        self.rw.ssa().result(n, 1)
+        self.rw.ssa().op_ref(n).result(1)
     }
 
     /// llvm 值 `v` 在寄存器里的值（类型换成虚拟寄存器；`v` 已转换过时取转换后的）
     pub(super) fn get(&mut self, v: ValueId) -> Option<ValueId> {
-        let c = Class::of(self.rw.ssa().value_type(v))?;
+        let c = Class::of(self.rw.ssa().value(v).ty())?;
         Some(Cast::to(self.rw, v, &c.virt(), self.at))
     }
 
@@ -143,8 +143,8 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
     /// 所在函数的入口块（函数头还没换时是 `llvm.func`）
     fn entry(&self) -> mlircontext::BlockId {
         let ssa = self.rw.ssa();
-        let f = ssa.ancestors(self.at).find(|&o| matches!(ssa.name(o), "func.func" | "llvm.func")).expect("转换的 op 在函数里");
-        ssa.blocks(ssa.region(f, 0))[0]
+        let f = ssa.op_ref(self.at).ancestors().find(|&o| matches!(ssa.op_ref(o).name(), "func.func" | "llvm.func")).expect("转换的 op 在函数里");
+        ssa.region_ref(ssa.op_ref(f).region(0)).blocks()[0]
     }
 
     /// 入口块里第 `k` 个（从 0 起）`!aarch64.x<31>` 参数，不够就添
@@ -152,7 +152,7 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
         let entry = self.entry();
         loop {
             let ssa = self.rw.ssa();
-            let found: alloc::vec::Vec<ValueId> = ssa.args(entry).iter().copied().filter(|&v| Gpr::try_from(ssa.value_type(v)) == Ok(Gpr::x(R31))).collect();
+            let found: alloc::vec::Vec<ValueId> = ssa.block(entry).args().iter().copied().filter(|&v| Gpr::try_from(ssa.value(v).ty()) == Ok(Gpr::x(R31))).collect();
             if let Some(&v) = found.get(k) {
                 return v;
             }
@@ -173,7 +173,7 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
     /// 入口块里物理寄存器 `r` 的 live-in（编号不为 31；没有就添一个入口块参数）
     pub(super) fn live_in(&mut self, r: Gpr) -> ValueId {
         let entry = self.entry();
-        if let Some(&v) = self.rw.ssa().args(entry).iter().find(|&&v| Gpr::try_from(self.rw.ssa().value_type(v)) == Ok(r)) {
+        if let Some(&v) = self.rw.ssa().block(entry).args().iter().find(|&&v| Gpr::try_from(self.rw.ssa().value(v).ty()) == Ok(r)) {
             return v;
         }
         self.rw.add_arg(entry, r.into())

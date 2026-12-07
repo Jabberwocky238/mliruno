@@ -157,7 +157,7 @@ impl<'a> Rule<'a> for FCmp {
     type Root = llvm::FCmpOp;
 
     fn rewrite(&self, r: &llvm::FCmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let double = match Class::of(rw.ssa().value_type(r.lhs)) {
+        let double = match Class::of(rw.ssa().value(r.lhs).ty()) {
             Some(Class::F32) => false,
             Some(Class::F64) => true,
             _ => return false,
@@ -190,7 +190,7 @@ impl<'a> Rule<'a> for FCmp {
 
 /// 整数转浮点：`signed` 为 `sitofp`
 fn int_to_fp(rw: &mut Rewriter<'_, '_>, op: OpId, signed: bool, arg: ValueId, res: &mlircontext::Type<'_>) -> bool {
-    let Some(w) = Class::of(rw.ssa().value_type(arg)).and_then(Class::width) else { return false };
+    let Some(w) = Class::of(rw.ssa().value(arg).ty()).and_then(Class::width) else { return false };
     let double = match Class::of(res) {
         Some(Class::F32) => false,
         Some(Class::F64) => true,
@@ -247,7 +247,7 @@ impl<'a> Rule<'a> for UIToFP {
 /// 浮点转整数（向零舍入）：`signed` 为 `fptosi`
 fn fp_to_int(rw: &mut Rewriter<'_, '_>, op: OpId, signed: bool, arg: ValueId, res: &mlircontext::Type<'_>) -> bool {
     let Some(w) = Class::of(res).and_then(Class::width) else { return false };
-    let double = match Class::of(rw.ssa().value_type(arg)) {
+    let double = match Class::of(rw.ssa().value(arg).ty()) {
         Some(Class::F32) => false,
         Some(Class::F64) => true,
         _ => return false,
@@ -305,7 +305,7 @@ impl<'a> Rule<'a> for FPExt {
     type Root = llvm::FPExtOp;
 
     fn rewrite(&self, r: &llvm::FPExtOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if (Class::of(rw.ssa().value_type(r.arg)), Class::of(&r.res)) != (Some(Class::F32), Some(Class::F64)) {
+        if (Class::of(rw.ssa().value(r.arg).ty()), Class::of(&r.res)) != (Some(Class::F32), Some(Class::F64)) {
             return false;
         }
         let mut e = Emit::new(rw, op);
@@ -323,7 +323,7 @@ impl<'a> Rule<'a> for FPTrunc {
     type Root = llvm::FPTruncOp;
 
     fn rewrite(&self, r: &llvm::FPTruncOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if (Class::of(rw.ssa().value_type(r.arg)), Class::of(&r.res)) != (Some(Class::F64), Some(Class::F32)) {
+        if (Class::of(rw.ssa().value(r.arg).ty()), Class::of(&r.res)) != (Some(Class::F64), Some(Class::F32)) {
             return false;
         }
         let mut e = Emit::new(rw, op);
@@ -341,7 +341,7 @@ impl<'a> Rule<'a> for Bitcast {
     type Root = llvm::BitcastOp;
 
     fn rewrite(&self, r: &llvm::BitcastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let (Some(from), Some(to)) = (Class::of(rw.ssa().value_type(r.arg)), Class::of(&r.res)) else { return false };
+        let (Some(from), Some(to)) = (Class::of(rw.ssa().value(r.arg).ty()), Class::of(&r.res)) else { return false };
         let mut e = Emit::new(rw, op);
         let Some(rs1) = e.get(r.arg) else { return false };
         let v = match (from, to) {

@@ -64,7 +64,7 @@ impl<'a> Rule<'a> for Store {
     type Root = llvm::StoreOp;
 
     fn rewrite(&self, r: &llvm::StoreOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(c) = Class::of(rw.ssa().value_type(r.value)) else { return false };
+        let Some(c) = Class::of(rw.ssa().value(r.value).ty()) else { return false };
         if atomic(r.ordering) || matches!(c, Class::X(w) if ![1, 8, 16, 32, 64].contains(&w)) {
             return false;
         }
@@ -187,11 +187,11 @@ pub(super) fn register(t: &mut RuleTable) {
 /// 动态大小、不在入口块里的 alloca 不转（最后报"没能转换"）。
 pub(super) fn frame_objects(rw: &mut Rewriter<'_, '_>, f: OpId) {
     let ssa = rw.ssa();
-    let entry = ssa.blocks(ssa.region(f, 0))[0];
-    let allocas: Vec<OpId> = ssa.block_ops(entry).filter(|&o| ssa.is::<llvm::AllocaOp>(o)).collect();
+    let entry = ssa.region_ref(ssa.op_ref(f).region(0)).blocks()[0];
+    let allocas: Vec<OpId> = ssa.block(entry).ops().filter(|&o| ssa.op_ref(o).is::<llvm::AllocaOp>()).collect();
     let mut off = 0u64;
     for op in allocas {
-        let Some(a) = rw.ssa().get::<llvm::AllocaOp>(op) else { continue };
+        let Some(a) = rw.ssa().op_ref(op).get::<llvm::AllocaOp>() else { continue };
         let Attribute::Type(elem) = &a.elem_type else { continue };
         let Some(t) = Ty::of(elem) else { continue };
         let mut e = Emit::new(rw, op);

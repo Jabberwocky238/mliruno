@@ -61,31 +61,31 @@ const ADDR: u8 = 14;
 
 /// `op` 若是用基址 `rn`、立即数偏移的访存，（基址, 偏移）
 fn mem_offset(ssa: &SsaCfg<'_>, op: OpId) -> Option<(ValueId, Lo12)> {
-    if let Some(a) = ssa.get::<aarch64::Ldr>(op) {
+    if let Some(a) = ssa.op_ref(op).get::<aarch64::Ldr>() {
         return Some((a.rn, a.offset));
     }
-    if let Some(a) = ssa.get::<aarch64::Ldrb>(op) {
+    if let Some(a) = ssa.op_ref(op).get::<aarch64::Ldrb>() {
         return Some((a.rn, a.offset));
     }
-    if let Some(a) = ssa.get::<aarch64::Ldrh>(op) {
+    if let Some(a) = ssa.op_ref(op).get::<aarch64::Ldrh>() {
         return Some((a.rn, a.offset));
     }
-    if let Some(a) = ssa.get::<aarch64::Ldrsb>(op) {
+    if let Some(a) = ssa.op_ref(op).get::<aarch64::Ldrsb>() {
         return Some((a.rn, a.offset));
     }
-    if let Some(a) = ssa.get::<aarch64::Ldrsh>(op) {
+    if let Some(a) = ssa.op_ref(op).get::<aarch64::Ldrsh>() {
         return Some((a.rn, a.offset));
     }
-    if let Some(a) = ssa.get::<aarch64::Ldrsw>(op) {
+    if let Some(a) = ssa.op_ref(op).get::<aarch64::Ldrsw>() {
         return Some((a.rn, a.offset));
     }
-    if let Some(a) = ssa.get::<aarch64::Str>(op) {
+    if let Some(a) = ssa.op_ref(op).get::<aarch64::Str>() {
         return Some((a.rn, a.offset));
     }
-    if let Some(a) = ssa.get::<aarch64::Strb>(op) {
+    if let Some(a) = ssa.op_ref(op).get::<aarch64::Strb>() {
         return Some((a.rn, a.offset));
     }
-    if let Some(a) = ssa.get::<aarch64::Strh>(op) {
+    if let Some(a) = ssa.op_ref(op).get::<aarch64::Strh>() {
         return Some((a.rn, a.offset));
     }
     None
@@ -127,14 +127,14 @@ fn kind_of(t: &Type<'_>) -> DataKind {
 /// 带实参的条件跳转边拆块：`dest` 有实参时拆出放在函数末尾的块（`b` 过去），`fall` 有实参时拆出紧跟本块的块（落空过去）
 fn split_edges(cx: &mut Cx<'_, '_>, region: RegionId, b: BlockId, dest: &mut BlockId, dest_args: &mut Vec<ValueId>, fall: &mut BlockId, fall_args: &mut Vec<ValueId>) {
     if !dest_args.is_empty() {
-        let e = cx.ssa.add_block(region);
+        let e = cx.ssa.region_mut(region).add_block();
         let mut c = Cursor { at: At::End(e) };
         cx.put(&mut c, &aarch64::B { dest: *dest, dest_args: core::mem::take(dest_args), ..Default::default() });
         *dest = e;
     }
     if !fall_args.is_empty() {
-        let at = cx.ssa.blocks(region).iter().position(|&x| x == b).expect("本 region 的块");
-        let e = cx.ssa.insert_block(region, at + 1);
+        let at = cx.ssa.region_ref(region).blocks().iter().position(|&x| x == b).expect("本 region 的块");
+        let e = cx.ssa.region_mut(region).insert_block(at + 1);
         let mut c = Cursor { at: At::End(e) };
         cx.put(&mut c, &aarch64::Fallthrough { dest: *fall, dest_args: core::mem::take(fall_args) });
         *fall = e;
@@ -211,41 +211,41 @@ impl Machine for Aarch64 {
 
     /// `add rd, rn, #0` / `fmov`
     fn copy_src(ssa: &SsaCfg<'_>, op: OpId) -> Option<ValueId> {
-        if let Some(a) = ssa.get::<aarch64::AddImm>(op) {
+        if let Some(a) = ssa.op_ref(op).get::<aarch64::AddImm>() {
             return (a.imm == Lo12::Imm(0) && !a.lsl12).then_some(a.rn);
         }
-        ssa.get::<aarch64::Fmov>(op).map(|a| a.rn)
+        ssa.op_ref(op).get::<aarch64::Fmov>().map(|a| a.rn)
     }
 
     fn tied(ssa: &SsaCfg<'_>, op: OpId) -> Option<usize> {
-        (ssa.is::<aarch64::Movk>(op) || ssa.is::<aarch64::Bfm>(op)).then_some(0)
+        (ssa.op_ref(op).is::<aarch64::Movk>() || ssa.op_ref(op).is::<aarch64::Bfm>()).then_some(0)
     }
 
     fn is_call(ssa: &SsaCfg<'_>, op: OpId) -> bool {
-        matches!(ssa.name(op), "aarch64.bl" | "aarch64.blr")
+        matches!(ssa.op_ref(op).name(), "aarch64.bl" | "aarch64.blr")
     }
 
     fn is_ret(ssa: &SsaCfg<'_>, op: OpId) -> bool {
-        ssa.name(op) == "aarch64.ret"
+        ssa.op_ref(op).name() == "aarch64.ret"
     }
 
     fn jump(ssa: &SsaCfg<'_>, op: OpId) -> Option<(BlockId, Vec<ValueId>)> {
-        match ssa.name(op) {
-            "aarch64.b" => ssa.get::<aarch64::B>(op).map(|j| (j.dest, j.dest_args)),
-            "aarch64.fallthrough" => ssa.get::<aarch64::Fallthrough>(op).map(|j| (j.dest, j.dest_args)),
+        match ssa.op_ref(op).name() {
+            "aarch64.b" => ssa.op_ref(op).get::<aarch64::B>().map(|j| (j.dest, j.dest_args)),
+            "aarch64.fallthrough" => ssa.op_ref(op).get::<aarch64::Fallthrough>().map(|j| (j.dest, j.dest_args)),
             _ => None,
         }
     }
 
     fn set_jump_args(ssa: &mut SsaCfg<'_>, op: OpId, args: Vec<ValueId>) -> Result<(), String> {
-        let r = match ssa.name(op) {
+        let r = match ssa.op_ref(op).name() {
             "aarch64.b" => {
-                let j = ssa.get::<aarch64::B>(op).ok_or("不是 b")?;
-                ssa.update(op, &aarch64::B { dest_args: args, ..j })
+                let j = ssa.op_ref(op).get::<aarch64::B>().ok_or("不是 b")?;
+                ssa.op_mut(op).update(&aarch64::B { dest_args: args, ..j })
             }
             _ => {
-                let j = ssa.get::<aarch64::Fallthrough>(op).ok_or("不是 fallthrough")?;
-                ssa.update(op, &aarch64::Fallthrough { dest: j.dest, dest_args: args })
+                let j = ssa.op_ref(op).get::<aarch64::Fallthrough>().ok_or("不是 fallthrough")?;
+                ssa.op_mut(op).update(&aarch64::Fallthrough { dest: j.dest, dest_args: args })
             }
         };
         r.map_err(|e| format!("{e:?}"))
@@ -253,11 +253,11 @@ impl Machine for Aarch64 {
 
     /// `add` / `sub` 立即数，或访存的立即数偏移
     fn sp_offset(ssa: &SsaCfg<'_>, op: OpId, sp: ValueId) -> Option<i64> {
-        if let Some(a) = ssa.get::<aarch64::AddImm>(op) {
+        if let Some(a) = ssa.op_ref(op).get::<aarch64::AddImm>() {
             let Lo12::Imm(k) = a.imm else { return None };
             return (a.rn == sp).then_some(if a.lsl12 { k << 12 } else { k });
         }
-        if let Some(a) = ssa.get::<aarch64::SubImm>(op) {
+        if let Some(a) = ssa.op_ref(op).get::<aarch64::SubImm>() {
             let k = i64::from(a.imm12);
             return (a.rn == sp).then_some(-(if a.lsl12 { k << 12 } else { k }));
         }
@@ -268,27 +268,27 @@ impl Machine for Aarch64 {
     }
 
     fn split_arg_edges(cx: &mut Cx<'_, '_>, region: RegionId) -> Result<(), String> {
-        for b in cx.ssa.blocks(region).to_vec() {
-            let Some(t) = cx.ssa.block_ops(b).last() else { continue };
-            let name = cx.ssa.name(t);
-            if !cx.ssa.successors(t).iter().any(|&s| !cx.ssa.args(s).is_empty()) || matches!(name, "aarch64.b" | "aarch64.fallthrough") {
+        for b in cx.ssa.region_ref(region).blocks().to_vec() {
+            let Some(t) = cx.ssa.block(b).ops().last() else { continue };
+            let name = cx.ssa.op_ref(t).name();
+            if !cx.ssa.op_ref(t).successors().iter().any(|&s| !cx.ssa.block(s).args().is_empty()) || matches!(name, "aarch64.b" | "aarch64.fallthrough") {
                 continue;
             }
             let r = match name {
                 "aarch64.b_cond" => {
-                    let Some(mut br) = cx.ssa.get::<aarch64::BCond>(t) else { continue };
+                    let Some(mut br) = cx.ssa.op_ref(t).get::<aarch64::BCond>() else { continue };
                     split_edges(cx, region, b, &mut br.dest, &mut br.dest_args, &mut br.fall, &mut br.fall_args);
-                    cx.ssa.update(t, &br)
+                    cx.ssa.op_mut(t).update(&br)
                 }
                 "aarch64.cbz" => {
-                    let Some(mut br) = cx.ssa.get::<aarch64::Cbz>(t) else { continue };
+                    let Some(mut br) = cx.ssa.op_ref(t).get::<aarch64::Cbz>() else { continue };
                     split_edges(cx, region, b, &mut br.dest, &mut br.dest_args, &mut br.fall, &mut br.fall_args);
-                    cx.ssa.update(t, &br)
+                    cx.ssa.op_mut(t).update(&br)
                 }
                 "aarch64.cbnz" => {
-                    let Some(mut br) = cx.ssa.get::<aarch64::Cbnz>(t) else { continue };
+                    let Some(mut br) = cx.ssa.op_ref(t).get::<aarch64::Cbnz>() else { continue };
                     split_edges(cx, region, b, &mut br.dest, &mut br.dest_args, &mut br.fall, &mut br.fall_args);
-                    cx.ssa.update(t, &br)
+                    cx.ssa.op_mut(t).update(&br)
                 }
                 name => return Err(format!("`{name}` 给后继传参，还不支持")),
             };
@@ -298,7 +298,7 @@ impl Machine for Aarch64 {
     }
 
     fn mv(cx: &mut Cx<'_, '_>, c: &mut Cursor, src: ValueId, dst: u8) -> ValueId {
-        let t = cx.ssa.value_type(src).clone().into_static();
+        let t = cx.ssa.value(src).ty().clone().into_static();
         if let Ok(f) = Fpr::try_from(&t) {
             return cx.val(c, &aarch64::Fmov { rn: src, rd: FloatReg { size: f.size, num: Some(dst) }, ..Default::default() });
         }
@@ -307,7 +307,7 @@ impl Machine for Aarch64 {
     }
 
     fn copy_virt(cx: &mut Cx<'_, '_>, c: &mut Cursor, src: ValueId) -> ValueId {
-        let t = cx.ssa.value_type(src).clone().into_static();
+        let t = cx.ssa.value(src).ty().clone().into_static();
         if let Ok(f) = Fpr::try_from(&t) {
             return cx.val(c, &aarch64::Fmov { rn: src, rd: FloatReg { size: f.size, num: None }, ..Default::default() });
         }
@@ -331,7 +331,7 @@ impl Machine for Aarch64 {
     }
 
     fn store(cx: &mut Cx<'_, '_>, c: &mut Cursor, v: ValueId, base: ValueId, off: i64) {
-        let kind = kind_of(cx.ssa.value_type(v));
+        let kind = kind_of(cx.ssa.value(v).ty());
         let size = match kind {
             DataKind::W | DataKind::Fp(FpSize::S) => 4,
             _ => 8,

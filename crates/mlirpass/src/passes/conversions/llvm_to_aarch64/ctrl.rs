@@ -76,8 +76,8 @@ pub(super) fn reg(c: Class, n: u8) -> DataReg {
 /// 块 `b` 在布局上的下一块
 fn next_block(rw: &Rewriter<'_, '_>, b: BlockId) -> Option<BlockId> {
     let ssa = rw.ssa();
-    let r = ssa.block_parent(b)?;
-    let blocks = ssa.blocks(r);
+    let r = ssa.block(b).parent()?;
+    let blocks = ssa.region_ref(r).blocks();
     let i = blocks.iter().position(|&x| x == b)?;
     blocks.get(i + 1).copied()
 }
@@ -142,7 +142,7 @@ impl<'a> Rule<'a> for Br {
     type Root = llvm::BrOp;
 
     fn rewrite(&self, r: &llvm::BrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(from) = rw.ssa().parent_block(op) else { return false };
+        let Some(from) = rw.ssa().op_ref(op).parent_block() else { return false };
         let mut e = Emit::new(rw, op);
         let Some(args) = pass_args(&mut e, &r.dest_operands) else { return false };
         jump(e.rw, from, r.dest, args, At::Before(op));
@@ -158,11 +158,11 @@ impl<'a> Rule<'a> for CondBr {
     type Root = llvm::CondBrOp;
 
     fn rewrite(&self, r: &llvm::CondBrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(from) = rw.ssa().parent_block(op) else { return false };
-        let cmp = rw.ssa().defining_op(r.condition).filter(|&d| fused_into_branch(rw, d) == Some(op));
-        let ic = cmp.and_then(|d| rw.ssa().get::<llvm::ICmpOp>(d));
+        let Some(from) = rw.ssa().op_ref(op).parent_block() else { return false };
+        let cmp = rw.ssa().value(r.condition).defining_op().filter(|&d| fused_into_branch(rw, d) == Some(op));
+        let ic = cmp.and_then(|d| rw.ssa().op_ref(d).get::<llvm::ICmpOp>());
         // 浮点比较里要两个条件的（`one`、`ueq`）不合成
-        let fc = cmp.and_then(|d| rw.ssa().get::<llvm::FCmpOp>(d)).and_then(|c| match fcmp_cond(c.predicate) {
+        let fc = cmp.and_then(|d| rw.ssa().op_ref(d).get::<llvm::FCmpOp>()).and_then(|c| match fcmp_cond(c.predicate) {
             Some((cond, None)) => Some((c, cond)),
             _ => None,
         });
@@ -194,13 +194,13 @@ impl<'a> Rule<'a> for Switch {
     type Root = llvm::SwitchOp;
 
     fn rewrite(&self, r: &llvm::SwitchOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(w) = Class::of(rw.ssa().value_type(r.value)).and_then(Class::width) else { return false };
+        let Some(w) = Class::of(rw.ssa().value(r.value).ty()).and_then(Class::width) else { return false };
         let Some(ks) = case_values(&r.case_values) else { return false };
         let sizes = r.case_operand_segments.dense_values().unwrap_or_default();
         if ks.len() != r.case_destinations.len() {
             return false;
         }
-        let Some(mut from) = rw.ssa().parent_block(op) else { return false };
+        let Some(mut from) = rw.ssa().op_ref(op).parent_block() else { return false };
         let mut e = Emit::new(rw, op);
         let Some(v) = e.get(r.value) else { return false };
         // 先在原块里备好各分支的比较值（放不进立即数的）与块参数
@@ -224,7 +224,7 @@ impl<'a> Rule<'a> for Switch {
                 Err(k) if k >= 0 => e.rw.create_at(&aarch64::SubsImm { rn: v, rd, imm12: k as u16, lsl12: false }, end),
                 Err(k) => e.rw.create_at(&aarch64::AddsImm { rn: v, rd, imm12: (-k) as u16, lsl12: false }, end),
             };
-            let flags = e.rw.ssa().result(cmp, 1);
+            let flags = e.rw.ssa().op_ref(cmp).result(1);
             cond_jump(e.rw, Test::Flags(flags, 0), false, (d, args), (cont, Vec::new()), end);
             from = cont;
         }
@@ -287,7 +287,7 @@ impl<'a> Rule<'a> for Return {
         match r.arg[..] {
             [] => {}
             [v] => {
-                let ty = e.rw.ssa().value_type(v).clone();
+                let ty = e.rw.ssa().value(v).ty().clone();
                 let (cs, fields) = match Class::of(&ty) {
                     Some(c) => (alloc::vec![c], alloc::vec![v]),
                     None => {
@@ -334,8 +334,8 @@ impl<'a> Rule<'a> for Call {
         };
         let is_struct = r.result.first().is_some_and(|t| Class::of(t).is_none());
         if is_struct {
-            let res = rw.ssa().result(op, 0);
-            if !rw.ssa().uses(res).iter().all(|u| rw.ssa().is::<llvm::ExtractValueOp>(u.op)) {
+            let res = rw.ssa().op_ref(op).result(0);
+            if !rw.ssa().value(res).uses().iter().all(|u| rw.ssa().op_ref(u.op).is::<llvm::ExtractValueOp>()) {
                 return false;
             }
         }
@@ -353,7 +353,7 @@ impl<'a> Rule<'a> for Call {
         };
         let mut classes = Vec::with_capacity(args.len());
         for &v in args {
-            let Some(c) = Class::of(rw.ssa().value_type(v)) else { return false };
+            let Some(c) = Class::of(rw.ssa().value(v).ty()) else { return false };
             classes.push(c);
         }
         let locs = assign_args(&classes);
@@ -397,7 +397,7 @@ impl<'a> Rule<'a> for Call {
         // 结果：x30，然后依次是隐式写的返回值寄存器；拷回虚拟寄存器
         let mut vals = Vec::with_capacity(rets.len());
         for (i, &c) in rets.iter().enumerate() {
-            let phys = e.rw.ssa().result(call, 1 + i);
+            let phys = e.rw.ssa().op_ref(call).result(1 + i);
             // AAPCS64 不保证窄整数返回值的高位：按约定扩展（`i1` 取最低位），同时也就拷进了虚拟寄存器
             vals.push(match c {
                 Class::X(1) => e.and_imm(phys, 1),
@@ -412,10 +412,10 @@ impl<'a> Rule<'a> for Call {
             Cast::replace(e.rw, op, &[vals[0]]);
         } else {
             // 每个 `extractvalue [i]` 换成第 i 个字段
-            let res = e.rw.ssa().result(op, 0);
-            let users: Vec<OpId> = e.rw.ssa().uses(res).iter().map(|u| u.op).collect();
+            let res = e.rw.ssa().op_ref(op).result(0);
+            let users: Vec<OpId> = e.rw.ssa().value(res).uses().iter().map(|u| u.op).collect();
             for u in users {
-                let Some(x) = e.rw.ssa().get::<llvm::ExtractValueOp>(u) else { continue };
+                let Some(x) = e.rw.ssa().op_ref(u).get::<llvm::ExtractValueOp>() else { continue };
                 let Some(i) = x.position.dense_values().and_then(|p| p.first().copied()) else { continue };
                 let Some(&v) = vals.get(i as usize) else { continue };
                 Cast::replace(e.rw, u, &[v]);

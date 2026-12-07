@@ -121,7 +121,7 @@ pub(super) fn fcmp_cond(p: FCmpPredicate) -> Option<(u8, Option<u8>)> {
 
 /// `fcmp a, b`，返回标志
 pub(super) fn fcmp(e: &mut Emit<'_, '_, '_>, c: &llvm::FCmpOp) -> Option<ValueId> {
-    let size = Class::of(e.rw.ssa().value_type(c.lhs)).and_then(Class::fp)?;
+    let size = Class::of(e.rw.ssa().value(c.lhs).ty()).and_then(Class::fp)?;
     let (rn, rm) = (e.get(c.lhs)?, e.get(c.rhs)?);
     Some(e.v(&aarch64::Fcmp { rn, rm, size, ..Default::default() }))
 }
@@ -159,7 +159,7 @@ impl<'a> Rule<'a> for FCmp {
 
 /// 整数转浮点：`signed` 为 `sitofp`（一律 64 位形式：值已按约定扩展）
 fn int_to_fp(rw: &mut Rewriter<'_, '_>, op: OpId, signed: bool, arg: ValueId, res: &mlircontext::Type<'_>) -> bool {
-    let Some(w) = Class::of(rw.ssa().value_type(arg)).and_then(Class::width) else { return false };
+    let Some(w) = Class::of(rw.ssa().value(arg).ty()).and_then(Class::width) else { return false };
     let Some(size) = Class::of(res).and_then(Class::fp) else { return false };
     let mut e = Emit::new(rw, op);
     let Some(a) = e.get(arg) else { return false };
@@ -199,7 +199,7 @@ impl<'a> Rule<'a> for UIToFP {
 /// 浮点转整数（向零舍入）：`signed` 为 `fptosi`
 fn fp_to_int(rw: &mut Rewriter<'_, '_>, op: OpId, signed: bool, arg: ValueId, res: &mlircontext::Type<'_>) -> bool {
     let Some(w) = Class::of(res).and_then(Class::width) else { return false };
-    let Some(from) = Class::of(rw.ssa().value_type(arg)).and_then(Class::fp) else { return false };
+    let Some(from) = Class::of(rw.ssa().value(arg).ty()).and_then(Class::fp) else { return false };
     let mut e = Emit::new(rw, op);
     let Some(rn) = e.get(arg) else { return false };
     let v = e.v(&aarch64::FcvtInt { rn, rd: XV, from, round: Round::Z, signed });
@@ -236,7 +236,7 @@ impl<'a> Rule<'a> for FPToUI {
 
 /// 精度转换（`fcvt`）
 fn fp_convert(rw: &mut Rewriter<'_, '_>, op: OpId, arg: ValueId, res: &mlircontext::Type<'_>) -> bool {
-    let (Some(from), Some(to)) = (Class::of(rw.ssa().value_type(arg)).and_then(Class::fp), Class::of(res).and_then(Class::fp)) else { return false };
+    let (Some(from), Some(to)) = (Class::of(rw.ssa().value(arg).ty()).and_then(Class::fp), Class::of(res).and_then(Class::fp)) else { return false };
     if from == to {
         return false;
     }
@@ -276,7 +276,7 @@ impl<'a> Rule<'a> for Bitcast {
     type Root = llvm::BitcastOp;
 
     fn rewrite(&self, r: &llvm::BitcastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let (Some(from), Some(to)) = (Class::of(rw.ssa().value_type(r.arg)), Class::of(&r.res)) else { return false };
+        let (Some(from), Some(to)) = (Class::of(rw.ssa().value(r.arg).ty()), Class::of(&r.res)) else { return false };
         let mut e = Emit::new(rw, op);
         let Some(rn) = e.get(r.arg) else { return false };
         let v = match (from, to) {

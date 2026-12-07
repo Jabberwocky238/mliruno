@@ -32,7 +32,7 @@ pub(super) enum Bin {
 
 /// 二元运算：转换并替换 `op`；类型不支持时返回 `false`
 fn binary(rw: &mut Rewriter<'_, '_>, op: OpId, k: Bin, lhs: ValueId, rhs: ValueId) -> bool {
-    let Some(w) = Class::of(rw.ssa().value_type(lhs)).and_then(Class::width) else { return false };
+    let Some(w) = Class::of(rw.ssa().value(lhs).ty()).and_then(Class::width) else { return false };
     let mut e = Emit::new(rw, op);
     let (Some(a), Some(b)) = (e.get(lhs), e.get(rhs)) else { return false };
     let imm = e.const_int(rhs);
@@ -214,7 +214,7 @@ impl<'a> Rule<'a> for ICmp {
         if fused_into_branch(rw, op).is_some() {
             return false;
         }
-        let Some(w) = Class::of(rw.ssa().value_type(r.lhs)).and_then(Class::width) else { return false };
+        let Some(w) = Class::of(rw.ssa().value(r.lhs).ty()).and_then(Class::width) else { return false };
         let mut e = Emit::new(rw, op);
         let (Some(a), Some(b)) = (e.get(r.lhs), e.get(r.rhs)) else { return false };
         let imm = e.const_int(r.rhs);
@@ -227,10 +227,10 @@ impl<'a> Rule<'a> for ICmp {
 /// `icmp` 的结果只给同一块里紧跟的 `cond_br` 当条件时，返回那个 `cond_br`
 pub(super) fn fused_into_branch(rw: &Rewriter<'_, '_>, icmp: OpId) -> Option<OpId> {
     let ssa = rw.ssa();
-    let v = ssa.result(icmp, 0);
-    let [u] = ssa.uses(v) else { return None };
+    let v = ssa.op_ref(icmp).result(0);
+    let [u] = ssa.value(v).uses() else { return None };
     let user = u.op;
-    (ssa.name(user) == "llvm.cond_br" && ssa.parent_block(user) == ssa.parent_block(icmp) && ssa.operands(user).first() == Some(&v)).then_some(user)
+    (ssa.op_ref(user).name() == "llvm.cond_br" && ssa.op_ref(user).parent_block() == ssa.op_ref(icmp).parent_block() && ssa.op_ref(user).operands().first() == Some(&v)).then_some(user)
 }
 
 /// llvm.select：`b ^ ((a ^ b) & -c)`；浮点先把位搬到通用寄存器（`fmv.x.*`），选完再搬回
@@ -271,7 +271,7 @@ impl<'a> Rule<'a> for ZExt {
     type Root = llvm::ZExtOp;
 
     fn rewrite(&self, r: &llvm::ZExtOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(from) = Class::of(rw.ssa().value_type(r.arg)).and_then(Class::width) else { return false };
+        let Some(from) = Class::of(rw.ssa().value(r.arg).ty()).and_then(Class::width) else { return false };
         if Class::of(&r.res).and_then(Class::width).is_none() {
             return false;
         }
@@ -291,7 +291,7 @@ impl<'a> Rule<'a> for SExt {
     type Root = llvm::SExtOp;
 
     fn rewrite(&self, r: &llvm::SExtOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(from) = Class::of(rw.ssa().value_type(r.arg)).and_then(Class::width) else { return false };
+        let Some(from) = Class::of(rw.ssa().value(r.arg).ty()).and_then(Class::width) else { return false };
         if Class::of(&r.res).and_then(Class::width).is_none() {
             return false;
         }
@@ -311,7 +311,7 @@ impl<'a> Rule<'a> for Trunc {
 
     fn rewrite(&self, r: &llvm::TruncOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(to) = Class::of(&r.res).and_then(Class::width) else { return false };
-        if Class::of(rw.ssa().value_type(r.arg)).and_then(Class::width).is_none() {
+        if Class::of(rw.ssa().value(r.arg).ty()).and_then(Class::width).is_none() {
             return false;
         }
         let mut e = Emit::new(rw, op);
@@ -349,7 +349,7 @@ impl<'a> Rule<'a> for IntToPtr {
     type Root = llvm::IntToPtrOp;
 
     fn rewrite(&self, r: &llvm::IntToPtrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(from) = Class::of(rw.ssa().value_type(r.arg)).and_then(Class::width) else { return false };
+        let Some(from) = Class::of(rw.ssa().value(r.arg).ty()).and_then(Class::width) else { return false };
         let mut e = Emit::new(rw, op);
         let Some(a) = e.get(r.arg) else { return false };
         let v = if from == 1 { a } else { e.zext(a, from) };
@@ -369,7 +369,7 @@ impl<'a> Rule<'a> for Constant {
         if Class::of(&r.res).and_then(Class::width).is_none() {
             return false;
         }
-        let Some(v) = e.const_int(e.rw.ssa().result(op, 0)) else { return false };
+        let Some(v) = e.const_int(e.rw.ssa().op_ref(op).result(0)) else { return false };
         let x = e.li(v);
         Cast::replace(e.rw, op, &[x]);
         true

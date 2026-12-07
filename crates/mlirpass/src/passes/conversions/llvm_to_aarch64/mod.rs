@@ -69,7 +69,7 @@ impl Pass for LlvmToAarch64 {
     }
 
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
-        if ssa.get::<llvm::LLVMFuncOp>(op).is_some() {
+        if ssa.op_ref(op).get::<llvm::LLVMFuncOp>().is_some() {
             return Err(PassError::new(self.name(), "须跑在模块上（要把 llvm.func 换成 func.func）"));
         }
         let name = self.name();
@@ -84,10 +84,10 @@ impl LlvmToAarch64 {
     /// 一个任务：`root` 是函数时只做它的函数体（函数头留给外层）；否则做其中各函数（`skip` 里的函数体已做过）的
     /// 函数体与函数头
     fn work(&self, pass: &str, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, skip: &[OpId]) -> Result<(), PassError> {
-        if ssa.get::<llvm::LLVMFuncOp>(root).is_some() {
+        if ssa.op_ref(root).get::<llvm::LLVMFuncOp>().is_some() {
             return self.body(pass, cx, ssa, root);
         }
-        let funcs: Vec<OpId> = Split::ops_within(ssa, root, skip).into_iter().filter(|&o| ssa.get::<llvm::LLVMFuncOp>(o).is_some()).collect();
+        let funcs: Vec<OpId> = Split::ops_within(ssa, root, skip).into_iter().filter(|&o| ssa.op_ref(o).get::<llvm::LLVMFuncOp>().is_some()).collect();
         for f in funcs {
             if !skip.contains(&f) {
                 self.body(pass, cx, ssa, f)?;
@@ -99,15 +99,15 @@ impl LlvmToAarch64 {
 
     /// 函数 `f` 的函数体
     fn body(&self, pass: &str, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, f: OpId) -> Result<(), PassError> {
-        let region = ssa.region(f, 0);
-        let blocks = ssa.blocks(region).to_vec();
+        let region = ssa.op_ref(f).region(0);
+        let blocks = ssa.region_ref(region).blocks().to_vec();
         let Some((&entry, rest)) = blocks.split_first() else { return Ok(()) };
         let mut b = Build::new(ssa, cx.dialects());
         entry_args(pass, &mut b, entry)?;
         for &blk in rest {
-            for a in b.ssa.args(blk).to_vec() {
-                let Some(c) = Class::of(b.ssa.value_type(a)) else {
-                    return Err(PassError::new(pass, alloc::format!("块参数的类型 `{}` 放不进寄存器", b.ssa.value_type(a))));
+            for a in b.ssa.block(blk).args().to_vec() {
+                let Some(c) = Class::of(b.ssa.value(a).ty()) else {
+                    return Err(PassError::new(pass, alloc::format!("块参数的类型 `{}` 放不进寄存器", b.ssa.value(a).ty())));
                 };
                 b.retype_arg(a, c.virt());
             }
@@ -120,19 +120,19 @@ impl LlvmToAarch64 {
 
         // 先做常量以外的 op，常量最后（见模块文档）
         let ops = Split::ops_within(ssa, f, &[]);
-        let (consts, others): (Vec<OpId>, Vec<OpId>) = ops.into_iter().partition(|&o| ssa.get::<llvm::ConstantOp>(o).is_some());
+        let (consts, others): (Vec<OpId>, Vec<OpId>) = ops.into_iter().partition(|&o| ssa.op_ref(o).get::<llvm::ConstantOp>().is_some());
         for o in others {
-            if ssa.contains(o) {
+            if ssa.op_ref(o).exists() {
                 let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
                 self.rules.apply(o, &mut rw);
             }
         }
         for o in consts {
-            if !ssa.contains(o) {
+            if !ssa.op_ref(o).exists() {
                 continue;
             }
-            if !ssa.has_uses(ssa.result(o, 0)) {
-                ssa.erase(o);
+            if !ssa.value(ssa.op_ref(o).result(0)).has_uses() {
+                ssa.op_mut(o).erase();
                 continue;
             }
             let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
@@ -143,18 +143,18 @@ impl LlvmToAarch64 {
         loop {
             let dead: Vec<OpId> = Split::ops_within(ssa, f, &[])
                 .into_iter()
-                .filter(|&o| matches!(ssa.name(o), "llvm.insertvalue" | "llvm.mlir.undef" | "llvm.mlir.poison"))
-                .filter(|&o| ssa.results(o).iter().all(|&r| !ssa.has_uses(r)))
+                .filter(|&o| matches!(ssa.op_ref(o).name(), "llvm.insertvalue" | "llvm.mlir.undef" | "llvm.mlir.poison"))
+                .filter(|&o| ssa.op_ref(o).results().iter().all(|&r| !ssa.value(r).has_uses()))
                 .collect();
             if dead.is_empty() {
                 break;
             }
             for o in dead.into_iter().rev() {
-                ssa.erase(o);
+                ssa.op_mut(o).erase();
             }
         }
-        if let Some(o) = Split::ops_within(ssa, f, &[]).into_iter().find(|&o| ssa.name(o).starts_with("llvm.")) {
-            return Err(PassError::new(pass, alloc::format!("`{}` 没能转换", ssa.name(o))));
+        if let Some(o) = Split::ops_within(ssa, f, &[]).into_iter().find(|&o| ssa.op_ref(o).name().starts_with("llvm.")) {
+            return Err(PassError::new(pass, alloc::format!("`{}` 没能转换", ssa.op_ref(o).name())));
         }
         Ok(())
     }
@@ -172,15 +172,15 @@ fn dead_code(ssa: &mut SsaCfg<'_>, root: OpId) {
         let dead: Vec<OpId> = Split::ops_within(ssa, root, &[])
             .into_iter()
             .filter(|&o| {
-                let name = ssa.name(o);
-                name.starts_with("aarch64.") && !has_effects(name) && !ssa.results(o).is_empty() && ssa.results(o).iter().all(|&r| !ssa.has_uses(r))
+                let name = ssa.op_ref(o).name();
+                name.starts_with("aarch64.") && !has_effects(name) && !ssa.op_ref(o).results().is_empty() && ssa.op_ref(o).results().iter().all(|&r| !ssa.value(r).has_uses())
             })
             .collect();
         if dead.is_empty() {
             return;
         }
         for o in dead.into_iter().rev() {
-            ssa.erase(o);
+            ssa.op_mut(o).erase();
         }
     }
 }
@@ -188,7 +188,7 @@ fn dead_code(ssa: &mut SsaCfg<'_>, root: OpId) {
 /// 入口块参数按调用约定（[`ctrl::assign_args`]）换成物理寄存器，块开头拷到虚拟寄存器（再转回 llvm 类型给还没转换的
 /// 使用者）；放在栈上的从进入时的 `sp` 起读出，参数删掉
 fn entry_args(pass: &str, b: &mut Build<'_, '_>, entry: mlircontext::BlockId) -> Result<(), PassError> {
-    let args = b.ssa.args(entry).to_vec();
+    let args = b.ssa.block(entry).args().to_vec();
     let mut classes = Vec::with_capacity(args.len());
     for &a in &args {
         let ty = b.ty(a);
@@ -204,7 +204,7 @@ fn entry_args(pass: &str, b: &mut Build<'_, '_>, entry: mlircontext::BlockId) ->
         let copy: ValueId = match l {
             ctrl::ArgLoc::X(n) | ctrl::ArgLoc::F(n) => {
                 let phys = ctrl::reg(c, n);
-                b.ssa.set_value_type(a, phys.into());
+                b.ssa.value_mut(a).set_ty(phys.into());
                 // AAPCS64 不保证窄整数的高位：按约定扩展（`i1` 取最低位），同时也就拷进了虚拟寄存器
                 match (phys, c) {
                     (DataReg::Gpr(_), Class::X(1)) => b.value(&aarch64::AndImm { rn: a, rd: XV, imm: 1 }, At::Start(entry)),
@@ -215,15 +215,15 @@ fn entry_args(pass: &str, b: &mut Build<'_, '_>, entry: mlircontext::BlockId) ->
             }
             ctrl::ArgLoc::Stack(_) => continue,
         };
-        let copy_op = b.ssa.defining_op(copy).expect("刚建的拷贝");
+        let copy_op = b.ssa.value(copy).defining_op().expect("刚建的拷贝");
         let back = b.value(&UnrealizedConversionCast { inputs: alloc::vec![copy], outputs: alloc::vec![old], ..Default::default() }, At::After(copy_op));
-        b.ssa.replace_uses_if(a, back, |u| u.op != copy_op);
+        b.ssa.value_mut(a).replace_uses_if(back, |u| u.op != copy_op);
     }
     // 栈上的：进入时 `sp + 偏移`；读出后参数删掉。入口块此前还没有 `x<31>` 参数，这里添的就是第一个（即 sp）
     if locs.iter().any(|l| matches!(l, ctrl::ArgLoc::Stack(_))) {
         let sp_ty: Type<'static> = Gpr::x(R31).into();
-        let sp = b.ssa.add_arg(entry, sp_ty, None);
-        let at = match b.ssa.first_op(entry) {
+        let sp = b.ssa.block_mut(entry).add_arg(sp_ty, None);
+        let at = match b.ssa.block(entry).first_op() {
             Some(o) => At::Before(o),
             None => At::End(entry),
         };
@@ -244,11 +244,11 @@ fn entry_args(pass: &str, b: &mut Build<'_, '_>, entry: mlircontext::BlockId) ->
                 }
             };
             let back = b.value(&UnrealizedConversionCast { inputs: alloc::vec![v], outputs: alloc::vec![old], ..Default::default() }, at);
-            b.ssa.replace_all_uses(a, back);
+            b.ssa.value_mut(a).replace_all_uses(back);
         }
         for (i, l) in locs.iter().enumerate().rev() {
             if matches!(l, ctrl::ArgLoc::Stack(_)) {
-                b.ssa.erase_arg(entry, i);
+                b.ssa.block_mut(entry).erase_arg(i);
             }
         }
     }

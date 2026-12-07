@@ -53,7 +53,7 @@ impl<'a> Cx<'_, 'a> {
         let mut st = t.state();
         st.kind = self.dialects.kind_of(&name);
         let op = self.ssa.create(name, st);
-        self.ssa.insert(op, c.at);
+        self.ssa.op_mut(op).insert(c.at);
         match c.at {
             At::Before(_) | At::End(_) => {}
             At::Start(_) | At::After(_) => c.at = At::After(op),
@@ -64,7 +64,7 @@ impl<'a> Cx<'_, 'a> {
     /// 在 `c` 处插单结果的 op `t`，返回结果
     pub(super) fn val<T: Op<'a>>(&mut self, c: &mut Cursor, t: &T) -> ValueId {
         let o = self.put(c, t);
-        self.ssa.result(o, 0)
+        self.ssa.op_ref(o).result(0)
     }
 }
 
@@ -131,18 +131,18 @@ pub(super) trait Machine {
 
 /// 跑在 `op` 里每个有函数体的 `func.func` 上；入口块添了 live-in 参数时签名跟着改
 pub(super) fn run<M: Machine>(ssa: &mut SsaCfg<'_>, dialects: &Dialects, op: OpId) -> Result<(), String> {
-    let funcs: Vec<OpId> = ssa.preorder(op).filter(|&o| ssa.name(o) == "func.func").collect();
+    let funcs: Vec<OpId> = ssa.op_ref(op).preorder().filter(|&o| ssa.op_ref(o).name() == "func.func").collect();
     for f in funcs {
-        let r = ssa.region(f, 0);
-        if ssa.blocks(r).is_empty() {
+        let r = ssa.op_ref(f).region(0);
+        if ssa.region_ref(r).blocks().is_empty() {
             continue;
         }
         Func::<M>::new(ssa, dialects, r).run()?;
-        let entry = ssa.blocks(r)[0];
-        let inputs: Vec<Type<'static>> = ssa.args(entry).iter().map(|&a| ssa.value_type(a).clone().into_static()).collect();
-        if let Some(mut func) = ssa.get::<func::FuncOp>(f) {
+        let entry = ssa.region_ref(r).blocks()[0];
+        let inputs: Vec<Type<'static>> = ssa.block(entry).args().iter().map(|&a| ssa.value(a).ty().clone().into_static()).collect();
+        if let Some(mut func) = ssa.op_ref(f).get::<func::FuncOp>() {
             func.function_type = Type::Function(Box::new(FunctionType { inputs, results: Vec::new() }));
-            ssa.update(f, &func).map_err(|e| format!("{e:?}"))?;
+            ssa.op_mut(f).update(&func).map_err(|e| format!("{e:?}"))?;
         }
     }
     Ok(())
@@ -199,24 +199,24 @@ impl<'s, 'a, M: Machine> Func<'s, 'a, M> {
     }
 
     fn run(mut self) -> Result<(), String> {
-        let entry = self.ssa().blocks(self.region)[0];
+        let entry = self.ssa().region_ref(self.region).blocks()[0];
         let sp_in = self.live_in(entry, M::GPR, M::SP);
         self.outgoing_args(sp_in)?;
         M::prepare(&mut self.cx, self.region);
         self.localize_physical(entry, sp_in);
         let frame = self.frame_extent(sp_in)?;
         // 帧对象、栈上传进来的实参经帧指针访问（先用占位值，序言里定义）
-        let fp = self.ssa().has_uses(sp_in).then(|| {
+        let fp = self.ssa().value(sp_in).has_uses().then(|| {
             let fp = self.cx.ssa.forward(M::phys(M::GPR, M::FP));
-            self.cx.ssa.replace_all_uses(sp_in, fp);
+            self.cx.ssa.value_mut(sp_in).replace_all_uses(fp);
             fp
         });
         M::split_arg_edges(&mut self.cx, self.region)?;
         let saved = self.allocate(fp.is_none());
         for (&v, &l) in &self.locs {
             if let Loc::Reg(n) = l {
-                let t = M::assign(self.cx.ssa.value_type(v), n);
-                self.cx.ssa.set_value_type(v, t);
+                let t = M::assign(self.cx.ssa.value(v).ty(), n);
+                self.cx.ssa.value_mut(v).set_ty(t);
             }
         }
         self.spill_code()?;
@@ -232,11 +232,11 @@ impl<'s, 'a, M: Machine> Func<'s, 'a, M> {
         let n = (self.used + frame + 15) / 16 * 16;
         let mut c = Cursor { at: At::Start(entry) };
         if n == 0 {
-            self.cx.ssa.define(self.sp1, sp_in);
+            self.cx.ssa.value_mut(self.sp1).define(sp_in);
             self.sp1 = sp_in;
         } else {
             let sp1 = M::add_const(&mut self.cx, &mut c, sp_in, -n, M::SP);
-            self.cx.ssa.define(self.sp1, sp1);
+            self.cx.ssa.value_mut(self.sp1).define(sp1);
             self.sp1 = sp1;
             for &(class, r, slot) in &saves {
                 let v = self.live_in(entry, class, r);
@@ -246,7 +246,7 @@ impl<'s, 'a, M: Machine> Func<'s, 'a, M> {
                 let fp_in = self.live_in(entry, M::GPR, M::FP);
                 M::store(&mut self.cx, &mut c, fp_in, sp1, slot);
                 let new = M::add_const(&mut self.cx, &mut c, sp1, n, M::FP);
-                self.cx.ssa.define(fp, new);
+                self.cx.ssa.value_mut(fp).define(new);
             }
         }
         self.ret_fixups(n, &saves, fp_slot);
@@ -260,10 +260,10 @@ impl<'s, 'a, M: Machine> Func<'s, 'a, M> {
         let rets: Vec<OpId> = self.ops().into_iter().filter(|&o| M::is_ret(self.ssa(), o)).collect();
         for r in rets {
             let mut c = Cursor { at: At::Before(r) };
-            let target = self.ssa().operand(r, 0);
-            if M::reg_of(self.ssa().value_type(target)) != Some((M::GPR, Some(M::LR))) {
+            let target = self.ssa().op_ref(r).operand(0);
+            if M::reg_of(self.ssa().value(target).ty()) != Some((M::GPR, Some(M::LR))) {
                 let lr = M::mv(&mut self.cx, &mut c, target, M::LR);
-                self.cx.ssa.set_operand(r, 0, lr);
+                self.cx.ssa.op_mut(r).set_operand(0, lr);
             }
             for &(class, reg, slot) in saves {
                 let ty = M::phys(class, reg);
@@ -283,11 +283,11 @@ impl<'s, 'a, M: Machine> Func<'s, 'a, M> {
     fn drop_self_copies(&mut self) {
         for o in self.ops() {
             let Some(src) = M::copy_src(self.ssa(), o) else { continue };
-            let dst = self.ssa().result(o, 0);
-            let (Some(a), Some(b)) = (M::reg_of(self.ssa().value_type(src)), M::reg_of(self.ssa().value_type(dst))) else { continue };
+            let dst = self.ssa().op_ref(o).result(0);
+            let (Some(a), Some(b)) = (M::reg_of(self.ssa().value(src).ty()), M::reg_of(self.ssa().value(dst).ty())) else { continue };
             if a == b && a.1.is_some() && (a.0, a.1) != (M::GPR, Some(M::SP)) {
-                self.cx.ssa.replace_all_uses(dst, src);
-                self.cx.ssa.erase(o);
+                self.cx.ssa.value_mut(dst).replace_all_uses(src);
+                self.cx.ssa.op_mut(o).erase();
             }
         }
     }
@@ -295,15 +295,15 @@ impl<'s, 'a, M: Machine> Func<'s, 'a, M> {
     /// 函数里的 op，按块的次序
     fn ops(&self) -> Vec<OpId> {
         let ssa = self.ssa();
-        ssa.blocks(self.region).iter().flat_map(|&b| ssa.block_ops(b)).collect()
+        ssa.region_ref(self.region).blocks().iter().flat_map(|&b| ssa.block(b).ops()).collect()
     }
 
     /// 入口块里物理寄存器 `class`/`n` 的 live-in（没有就添一个入口块参数；同一寄存器有几个时取第一个）
     fn live_in(&mut self, entry: BlockId, class: M::Class, n: u8) -> ValueId {
-        if let Some(&v) = self.ssa().args(entry).iter().find(|&&v| M::reg_of(self.ssa().value_type(v)) == Some((class, Some(n)))) {
+        if let Some(&v) = self.ssa().block(entry).args().iter().find(|&&v| M::reg_of(self.ssa().value(v).ty()) == Some((class, Some(n)))) {
             return v;
         }
-        self.cx.ssa.add_arg(entry, M::phys(class, n), None)
+        self.cx.ssa.block_mut(entry).add_arg(M::phys(class, n), None)
     }
 
     /// 新的 8 字节槽
@@ -321,18 +321,18 @@ impl<'s, 'a, M: Machine> Func<'s, 'a, M> {
             .uses(sp_in)
             .iter()
             .map(|u| u.op)
-            .filter(|&o| M::copy_src(ssa, o) == Some(sp_in) && M::reg_of(ssa.value_type(ssa.result(o, 0))) == Some((M::GPR, Some(M::SP))))
+            .filter(|&o| M::copy_src(ssa, o) == Some(sp_in) && M::reg_of(ssa.value(ssa.op_ref(o).result(0)).ty()) == Some((M::GPR, Some(M::SP))))
             .collect();
         let mut size = 0i64;
         for m in marks {
-            let r = self.ssa().result(m, 0);
-            for u in self.ssa().uses(r) {
-                let off = M::sp_offset(self.ssa(), u.op, r).ok_or_else(|| format!("`{}` 用到调用时的 `sp` 的方式不认识", self.ssa().name(u.op)))?;
+            let r = self.ssa().op_ref(m).result(0);
+            for u in self.ssa().value(r).uses() {
+                let off = M::sp_offset(self.ssa(), u.op, r).ok_or_else(|| format!("`{}` 用到调用时的 `sp` 的方式不认识", self.ssa().op_ref(u.op).name()))?;
                 size = size.max(off + 8);
             }
             let sp1 = self.sp1;
-            self.cx.ssa.replace_all_uses(r, sp1);
-            self.cx.ssa.erase(m);
+            self.cx.ssa.value_mut(r).replace_all_uses(sp1);
+            self.cx.ssa.op_mut(m).erase();
         }
         self.used = self.used.max((size + 15) / 16 * 16);
         Ok(())
@@ -341,39 +341,39 @@ impl<'s, 'a, M: Machine> Func<'s, 'a, M> {
     /// 第 2 步：活得不够"局部"的物理寄存器值拷进虚拟寄存器
     fn localize_physical(&mut self, entry: BlockId, sp_in: ValueId) {
         let mut defs: Vec<(ValueId, BlockId, Option<OpId>)> = Vec::new();
-        for &a in self.ssa().args(entry) {
+        for &a in self.ssa().block(entry).args() {
             defs.push((a, entry, None));
         }
-        for b in self.ssa().blocks(self.region).to_vec() {
-            for o in self.ssa().block_ops(b) {
-                for &r in self.ssa().results(o) {
+        for b in self.ssa().region_ref(self.region).blocks().to_vec() {
+            for o in self.ssa().block(b).ops() {
+                for &r in self.ssa().op_ref(o).results() {
                     defs.push((r, b, Some(o)));
                 }
             }
         }
         let calls = self.ops().into_iter().any(|o| M::is_call(self.ssa(), o));
         for (v, b, def) in defs {
-            let Some((class, Some(n))) = M::reg_of(self.ssa().value_type(v)) else { continue };
-            if v == sp_in || M::keep_physical(class, n, calls) || !self.ssa().has_uses(v) || self.is_local(v, b, def, class, n) {
+            let Some((class, Some(n))) = M::reg_of(self.ssa().value(v).ty()) else { continue };
+            if v == sp_in || M::keep_physical(class, n, calls) || !self.ssa().value(v).has_uses() || self.is_local(v, b, def, class, n) {
                 continue;
             }
             let mut c = Cursor { at: def.map_or(At::Start(b), At::After) };
             let nv = M::copy_virt(&mut self.cx, &mut c, v);
-            let copy = self.ssa().defining_op(nv).expect("刚建的拷贝");
-            self.cx.ssa.replace_uses_if(v, nv, |u| u.op != copy);
+            let copy = self.ssa().value(nv).defining_op().expect("刚建的拷贝");
+            self.cx.ssa.value_mut(v).replace_uses_if(nv, |u| u.op != copy);
         }
     }
 
     /// 物理寄存器 `class`/`n` 的值 `v`（在块 `b` 里由 `def` 定义，`None` 为块参数）的使用都在 `b` 里、且其间没被覆盖
     fn is_local(&self, v: ValueId, b: BlockId, def: Option<OpId>, class: M::Class, n: u8) -> bool {
         let ssa = self.ssa();
-        let users: Vec<OpId> = ssa.uses(v).iter().map(|u| u.op).collect();
-        if users.iter().any(|&u| ssa.parent_block(u) != Some(b)) {
+        let users: Vec<OpId> = ssa.value(v).uses().iter().map(|u| u.op).collect();
+        if users.iter().any(|&u| ssa.op_ref(u).parent_block() != Some(b)) {
             return false;
         }
         let mut cur = match def {
-            Some(d) => ssa.next_op(d),
-            None => ssa.first_op(b),
+            Some(d) => ssa.op_ref(d).next(),
+            None => ssa.block(b).first_op(),
         };
         let mut left = users.len();
         while let Some(o) = cur {
@@ -384,10 +384,10 @@ impl<'s, 'a, M: Machine> Func<'s, 'a, M> {
             if M::is_call(ssa, o) && M::caller_saved(class, n) {
                 return false;
             }
-            if ssa.results(o).iter().any(|&r| M::reg_of(ssa.value_type(r)) == Some((class, Some(n)))) {
+            if ssa.op_ref(o).results().iter().any(|&r| M::reg_of(ssa.value(r).ty()) == Some((class, Some(n)))) {
                 return false;
             }
-            cur = ssa.next_op(o);
+            cur = ssa.op_ref(o).next();
         }
         false
     }
@@ -395,8 +395,8 @@ impl<'s, 'a, M: Machine> Func<'s, 'a, M> {
     /// 帧对象占的字节数：`sp_in` 的使用者里最深的负偏移
     fn frame_extent(&self, sp_in: ValueId) -> Result<i64, String> {
         let mut deepest = 0i64;
-        for u in self.ssa().uses(sp_in) {
-            let off = M::sp_offset(self.ssa(), u.op, sp_in).ok_or_else(|| format!("`{}` 用到 `sp` 的方式不认识", self.ssa().name(u.op)))?;
+        for u in self.ssa().value(sp_in).uses() {
+            let off = M::sp_offset(self.ssa(), u.op, sp_in).ok_or_else(|| format!("`{}` 用到 `sp` 的方式不认识", self.ssa().op_ref(u.op).name()))?;
             deepest = deepest.min(off);
         }
         Ok(-deepest)
@@ -405,14 +405,14 @@ impl<'s, 'a, M: Machine> Func<'s, 'a, M> {
     /// 第 4 步：线性扫描。结果记进 `locs`；返回用到的被调用者保存寄存器
     fn allocate(&mut self, with_fp: bool) -> BTreeSet<(M::Class, u8)> {
         let ssa = self.ssa();
-        let blocks = ssa.blocks(self.region).to_vec();
+        let blocks = ssa.region_ref(self.region).blocks().to_vec();
         // 编号
         let mut index: BTreeMap<OpId, u32> = BTreeMap::new();
         let mut range: Vec<(u32, u32)> = Vec::with_capacity(blocks.len());
         let mut i = 0u32;
         for &b in &blocks {
             let first = i;
-            for o in ssa.block_ops(b) {
+            for o in ssa.block(b).ops() {
                 index.insert(o, i);
                 i += 1;
             }
@@ -420,14 +420,14 @@ impl<'s, 'a, M: Machine> Func<'s, 'a, M> {
         }
         let bindex: BTreeMap<BlockId, usize> = blocks.iter().enumerate().map(|(k, &b)| (b, k)).collect();
         // 虚拟值
-        let virt = |v: ValueId| matches!(M::reg_of(ssa.value_type(v)), Some((_, None)));
+        let virt = |v: ValueId| matches!(M::reg_of(ssa.value(v).ty()), Some((_, None)));
         let mut vals: Vec<ValueId> = Vec::new();
         for &b in &blocks[1..] {
-            vals.extend(ssa.args(b).iter().copied().filter(|&a| virt(a)));
+            vals.extend(ssa.block(b).args().iter().copied().filter(|&a| virt(a)));
         }
         for &b in &blocks {
-            for o in ssa.block_ops(b) {
-                vals.extend(ssa.results(o).iter().copied().filter(|&r| virt(r)));
+            for o in ssa.block(b).ops() {
+                vals.extend(ssa.op_ref(o).results().iter().copied().filter(|&r| virt(r)));
             }
         }
         let vid: BTreeMap<ValueId, usize> = vals.iter().enumerate().map(|(k, &v)| (v, k)).collect();
@@ -439,27 +439,27 @@ impl<'s, 'a, M: Machine> Func<'s, 'a, M> {
         let mut kill = vec![vec![0u64; words]; blocks.len()];
         let mut succ: Vec<Vec<usize>> = vec![Vec::new(); blocks.len()];
         for (k, &b) in blocks.iter().enumerate() {
-            for a in ssa.args(b) {
+            for a in ssa.block(b).args() {
                 if let Some(&x) = vid.get(a) {
                     set(&mut kill[k], x);
                 }
             }
-            for o in ssa.block_ops(b) {
-                for v in ssa.operands(o) {
+            for o in ssa.block(b).ops() {
+                for v in ssa.op_ref(o).operands() {
                     if let Some(&x) = vid.get(v)
                         && !has(&kill[k], x)
                     {
                         set(&mut gen_[k], x);
                     }
                 }
-                for r in ssa.results(o) {
+                for r in ssa.op_ref(o).results() {
                     if let Some(&x) = vid.get(r) {
                         set(&mut kill[k], x);
                     }
                 }
             }
-            if let Some(t) = ssa.block_ops(b).last() {
-                succ[k] = ssa.successors(t).iter().filter_map(|s| bindex.get(s).copied()).collect();
+            if let Some(t) = ssa.block(b).ops().last() {
+                succ[k] = ssa.op_ref(t).successors().iter().filter_map(|s| bindex.get(s).copied()).collect();
             }
         }
         // 活跃性：迭代到不动点
@@ -496,12 +496,12 @@ impl<'s, 'a, M: Machine> Func<'s, 'a, M> {
         // 物理寄存器值占用的区间：（类, 寄存器, 起, 止）
         let mut fixed: Vec<(M::Class, u8, u32, u32)> = Vec::new();
         let mut fix = |v: ValueId, def: u32| {
-            if let Some((class, Some(n))) = M::reg_of(ssa.value_type(v)) {
-                let last = ssa.uses(v).iter().filter_map(|u| index.get(&u.op)).map(|&i| 2 * i).max().unwrap_or(def).max(def);
+            if let Some((class, Some(n))) = M::reg_of(ssa.value(v).ty()) {
+                let last = ssa.value(v).uses().iter().filter_map(|u| index.get(&u.op)).map(|&i| 2 * i).max().unwrap_or(def).max(def);
                 fixed.push((class, n, def, last));
             }
         };
-        for &a in ssa.args(blocks[0]) {
+        for &a in ssa.block(blocks[0]).args() {
             fix(a, 0);
         }
         for (k, &b) in blocks.iter().enumerate() {
@@ -514,19 +514,19 @@ impl<'s, 'a, M: Machine> Func<'s, 'a, M> {
                     touch(x, to);
                 }
             }
-            for a in ssa.args(b) {
+            for a in ssa.block(b).args() {
                 if let Some(&x) = vid.get(a) {
                     touch(x, from);
                 }
             }
-            for o in ssa.block_ops(b) {
+            for o in ssa.block(b).ops() {
                 let i = index[&o];
-                for v in ssa.operands(o) {
+                for v in ssa.op_ref(o).operands() {
                     if let Some(&x) = vid.get(v) {
                         touch(x, 2 * i);
                     }
                 }
-                for &r in ssa.results(o) {
+                for &r in ssa.op_ref(o).results() {
                     match vid.get(&r) {
                         Some(&x) => touch(x, 2 * i + 1),
                         None => fix(r, 2 * i + 1),
@@ -539,7 +539,7 @@ impl<'s, 'a, M: Machine> Func<'s, 'a, M> {
         }
         let mut intervals: Vec<Interval<M::Class>> = Vec::with_capacity(vals.len());
         for (x, &v) in vals.iter().enumerate() {
-            let (class, _) = M::reg_of(ssa.value_type(v)).expect("虚拟寄存器值");
+            let (class, _) = M::reg_of(ssa.value(v).ty()).expect("虚拟寄存器值");
             let (s, e) = (start[x], end[x].max(start[x]));
             let k = calls.partition_point(|&c| c <= s);
             let cross = calls.get(k).is_some_and(|&c| c < e);
@@ -556,8 +556,8 @@ impl<'s, 'a, M: Machine> Func<'s, 'a, M> {
         let mut spilled: Vec<ValueId> = Vec::new();
         for it in &intervals {
             // 没人用的结果写"丢弃"寄存器
-            if ssa.defining_op(it.v).is_some()
-                && !ssa.has_uses(it.v)
+            if ssa.value(it.v).defining_op().is_some()
+                && !ssa.value(it.v).has_uses()
                 && let Some(z) = M::sink(it.class)
             {
                 locs.insert(it.v, Loc::Reg(z));
@@ -569,18 +569,18 @@ impl<'s, 'a, M: Machine> Func<'s, 'a, M> {
             let is_free = |r: u8| order.contains(&r) && !active.iter().any(|a| a.2 == it.class && a.3 == r) && !blocked(it.class, r, it.start, it.end);
             // 拷贝两端尽量同一个寄存器：定义它的拷贝的源、拷贝它的目标
             let mut hints: Vec<u8> = Vec::new();
-            if let Some(d) = ssa.defining_op(it.v)
-                && let Some(src) = M::copy_src(ssa, d).or_else(|| M::tied(ssa, d).map(|i| ssa.operands(d)[i]))
+            if let Some(d) = ssa.value(it.v).defining_op()
+                && let Some(src) = M::copy_src(ssa, d).or_else(|| M::tied(ssa, d).map(|i| ssa.op_ref(d).operands()[i]))
             {
-                match (locs.get(&src).copied(), M::reg_of(ssa.value_type(src))) {
+                match (locs.get(&src).copied(), M::reg_of(ssa.value(src).ty())) {
                     (Some(Loc::Reg(r)), _) | (None, Some((_, Some(r)))) => hints.push(r),
                     _ => {}
                 }
             }
-            for u in ssa.uses(it.v) {
+            for u in ssa.value(it.v).uses() {
                 if M::copy_src(ssa, u.op).is_some()
-                    && let Some(&r) = ssa.results(u.op).first()
-                    && let Some((_, Some(n))) = M::reg_of(ssa.value_type(r))
+                    && let Some(&r) = ssa.op_ref(u.op).results().first()
+                    && let Some((_, Some(n))) = M::reg_of(ssa.value(r).ty())
                 {
                     hints.push(n);
                 }
@@ -635,33 +635,33 @@ impl<'s, 'a, M: Machine> Func<'s, 'a, M> {
             // 操作数：同一个值只读一次；每类各用自己的临时寄存器
             let mut got: Vec<(ValueId, ValueId)> = Vec::new();
             let mut used: Vec<(M::Class, usize)> = Vec::new();
-            let operands = self.ssa().operands(o).to_vec();
+            let operands = self.ssa().op_ref(o).operands().to_vec();
             let mut c = Cursor { at: At::Before(o) };
             for (i, v) in operands.into_iter().enumerate() {
                 let Some(&Loc::Slot(s)) = self.locs.get(&v) else { continue };
                 let nv = match got.iter().find(|(old, _)| *old == v) {
                     Some(&(_, nv)) => nv,
                     None => {
-                        let (class, _) = M::reg_of(self.ssa().value_type(v)).expect("寄存器值");
-                        let rd = next_scratch::<M>(&mut used, class).ok_or_else(|| format!("`{}` 溢出的操作数太多", self.ssa().name(o)))?;
-                        let ty = self.ssa().value_type(v).clone().into_static();
+                        let (class, _) = M::reg_of(self.ssa().value(v).ty()).expect("寄存器值");
+                        let rd = next_scratch::<M>(&mut used, class).ok_or_else(|| format!("`{}` 溢出的操作数太多", self.ssa().op_ref(o).name()))?;
+                        let ty = self.ssa().value(v).ty().clone().into_static();
                         let sp1 = self.sp1;
                         let nv = M::load(&mut self.cx, &mut c, &ty, sp1, s, Some(rd));
                         got.push((v, nv));
                         nv
                     }
                 };
-                self.cx.ssa.set_operand(o, i, nv);
+                self.cx.ssa.op_mut(o).set_operand(i, nv);
             }
             // 结果：换成临时寄存器，op 后存回
             let mut used: Vec<(M::Class, usize)> = Vec::new();
             let mut c = Cursor { at: At::After(o) };
-            for r in self.ssa().results(o).to_vec() {
+            for r in self.ssa().op_ref(o).results().to_vec() {
                 let Some(&Loc::Slot(s)) = self.locs.get(&r) else { continue };
-                let (class, _) = M::reg_of(self.ssa().value_type(r)).expect("寄存器值");
+                let (class, _) = M::reg_of(self.ssa().value(r).ty()).expect("寄存器值");
                 let n = next_scratch::<M>(&mut used, class).ok_or("溢出的结果太多")?;
-                let t = M::assign(self.ssa().value_type(r), n);
-                self.cx.ssa.set_value_type(r, t);
+                let t = M::assign(self.ssa().value(r).ty(), n);
+                self.cx.ssa.value_mut(r).set_ty(t);
                 let sp1 = self.sp1;
                 M::store(&mut self.cx, &mut c, r, sp1, s);
             }
@@ -675,20 +675,20 @@ impl<'s, 'a, M: Machine> Func<'s, 'a, M> {
         for o in self.ops() {
             let Some(i) = M::tied(self.ssa(), o) else { continue };
             let ssa = self.ssa();
-            let v = ssa.operands(o)[i];
-            let num = |x: ValueId| M::reg_of(ssa.value_type(x)).and_then(|(_, n)| n);
-            let (Some(a), Some(r)) = (num(v), num(ssa.result(o, 0))) else {
-                return Err(format!("`{}` 的绑定 operand 没分到寄存器", ssa.name(o)));
+            let v = ssa.op_ref(o).operands()[i];
+            let num = |x: ValueId| M::reg_of(ssa.value(x).ty()).and_then(|(_, n)| n);
+            let (Some(a), Some(r)) = (num(v), num(ssa.op_ref(o).result(0))) else {
+                return Err(format!("`{}` 的绑定 operand 没分到寄存器", ssa.op_ref(o).name()));
             };
             if a == r {
                 continue;
             }
-            if ssa.operands(o).iter().enumerate().any(|(k, &x)| k != i && num(x) == Some(r)) {
-                return Err(format!("`{}` 的结果寄存器还被别的 operand 占着", ssa.name(o)));
+            if ssa.op_ref(o).operands().iter().enumerate().any(|(k, &x)| k != i && num(x) == Some(r)) {
+                return Err(format!("`{}` 的结果寄存器还被别的 operand 占着", ssa.op_ref(o).name()));
             }
             let mut c = Cursor { at: At::Before(o) };
             let nv = M::mv(&mut self.cx, &mut c, v, r);
-            self.cx.ssa.set_operand(o, i, nv);
+            self.cx.ssa.op_mut(o).set_operand(i, nv);
         }
         Ok(())
     }
@@ -696,8 +696,8 @@ impl<'s, 'a, M: Machine> Func<'s, 'a, M> {
     /// 第 5 步后半：无条件跳转 / 落空前的并行拷贝；溢出的形参删掉
     fn pass_args(&mut self) -> Result<(), String> {
         let mut with_args: BTreeSet<BlockId> = BTreeSet::new();
-        for b in self.ssa().blocks(self.region).to_vec() {
-            let Some(t) = self.ssa().block_ops(b).last() else { continue };
+        for b in self.ssa().region_ref(self.region).blocks().to_vec() {
+            let Some(t) = self.ssa().block(b).ops().last() else { continue };
             let Some((dest, srcs)) = M::jump(self.ssa(), t) else { continue };
             if srcs.is_empty() {
                 continue;
@@ -707,10 +707,10 @@ impl<'s, 'a, M: Machine> Func<'s, 'a, M> {
             M::set_jump_args(self.cx.ssa, t, kept)?;
         }
         for b in with_args {
-            let args = self.ssa().args(b).to_vec();
+            let args = self.ssa().block(b).args().to_vec();
             for (i, a) in args.into_iter().enumerate().rev() {
                 if matches!(self.locs.get(&a), Some(Loc::Slot(_))) {
-                    self.cx.ssa.erase_arg(b, i);
+                    self.cx.ssa.block_mut(b).erase_arg(i);
                 }
             }
         }
@@ -719,7 +719,7 @@ impl<'s, 'a, M: Machine> Func<'s, 'a, M> {
 
     /// 值 `v` 在哪：寄存器（类、编号）或栈槽
     fn place(&self, v: ValueId) -> Result<(M::Class, Loc), String> {
-        let (class, num) = M::reg_of(self.ssa().value_type(v)).ok_or("实参不是寄存器值")?;
+        let (class, num) = M::reg_of(self.ssa().value(v).ty()).ok_or("实参不是寄存器值")?;
         match (self.locs.get(&v), num) {
             (Some(&l), _) => Ok((class, l)),
             (None, Some(n)) => Ok((class, Loc::Reg(n))),
@@ -729,7 +729,7 @@ impl<'s, 'a, M: Machine> Func<'s, 'a, M> {
 
     /// 在分支 `t` 前把实参 `srcs` 并行地放到 `dest` 的形参处；返回留在寄存器里的形参对应的新实参
     fn parallel_copy(&mut self, t: OpId, dest: BlockId, srcs: &[ValueId]) -> Result<Vec<ValueId>, String> {
-        let args = self.ssa().args(dest).to_vec();
+        let args = self.ssa().block(dest).args().to_vec();
         if args.len() != srcs.len() {
             return Err("实参与形参个数不同".into());
         }
@@ -745,7 +745,7 @@ impl<'s, 'a, M: Machine> Func<'s, 'a, M> {
             match (dst, src) {
                 (Loc::Slot(d), Loc::Reg(_)) => M::store(&mut self.cx, &mut c, s, sp1, d),
                 (Loc::Slot(d), Loc::Slot(o)) => {
-                    let ty = self.ssa().value_type(s).clone().into_static();
+                    let ty = self.ssa().value(s).ty().clone().into_static();
                     let v = M::load(&mut self.cx, &mut c, &ty, sp1, o, Some(M::scratch(class)[0]));
                     M::store(&mut self.cx, &mut c, v, sp1, d);
                 }
@@ -774,7 +774,7 @@ impl<'s, 'a, M: Machine> Func<'s, 'a, M> {
             }
         }
         for (k, d, o) in loads {
-            let ty = self.ssa().value_type(args[k]).clone().into_static();
+            let ty = self.ssa().value(args[k]).ty().clone().into_static();
             out[k] = Some(M::load(&mut self.cx, &mut c, &ty, sp1, o, Some(d)));
         }
         Ok(args.iter().zip(out).filter(|(a, _)| matches!(self.locs.get(a), Some(Loc::Reg(_)))).filter_map(|(_, v)| v).collect())
