@@ -268,6 +268,10 @@ op 宏是本库的核心：**在编译期**解析格式字符串，直接生成�
 mlirformat 自身以 `extern crate self as mliruno;` 加根上私有的 `use crate as format;`、`use mlircontext as context;` 让同一路径在本 crate 内可解析（不导出）。
 宏的冒烟测试因此放在 crate 内（`src/test_op_macro.rs` 等），不放 `tests/`。
 
+**参数排版由宏强制**（用户 2026-12-06 定，`macros/src/layout.rs`，不合规即编译错误）：`#[mlir::op(..)]` / `#[mlir::dialect(..)]`
+有两个以上参数时，每个参数单独一行、比 `#` 多缩进 4 格，`)]` 单独一行、与 `#` 对齐；参数里嵌套的括号组（`traits(..)`、
+`aliases = [..]` 等）要么开闭在同一行，要么每项单独一行、多缩进一级、闭括号单独一行；只有一个参数时可以整个写在一行。
+
 三个核心部分，**不写就不实现**对应的 trait：
 
 | 参数 | 定义 | 生成 |
