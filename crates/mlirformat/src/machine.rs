@@ -8,7 +8,7 @@
 use alloc::format;
 use alloc::string::String;
 
-use mlircontext::{Attribute, Str, Type, ValueId};
+use mlircontext::{Attribute, Signedness, Str, Type, ValueId};
 
 use crate::{AsmCursor, AsmPrinter, Cursor, McCursor, McOut, ParseError, PrintError, PropSpec, PropValue, SsaCfg, Target};
 
@@ -140,8 +140,10 @@ macro_rules! int_value {
                 }
             }
 
-            fn to_attr(&self, _: &PropSpec) -> Option<Attribute<'static>> {
-                Some(Attribute::Int { lit: Str::from(format!("{self}")), ty: None })
+            fn to_attr(&self, spec: &PropSpec) -> Option<Attribute<'static>> {
+                // 带上类型（缺省 i64，同读入不带类型的数）：打印后再读回来是同一个属性
+                let ty = spec.int.and_then(PropSpec::int_type_of).or(Some(Type::Integer { signedness: Signedness::Signless, width: 64 }));
+                Some(Attribute::Int { lit: Str::from(format!("{self}")), ty })
             }
 
             fn parse(p: &mut Cursor<'_, '_>, _: &PropSpec) -> Result<Self, ParseError> {

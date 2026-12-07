@@ -70,7 +70,7 @@ impl PropSpec {
     }
 
     /// `i32`、`ui8`、`index` 等写法对应的类型
-    fn int_type_of(t: &str) -> Option<Type<'static>> {
+    pub(crate) fn int_type_of(t: &str) -> Option<Type<'static>> {
         if t == "index" {
             return Some(Type::Index);
         }

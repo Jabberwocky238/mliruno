@@ -5,7 +5,7 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::fmt::{self, Display, Formatter, Write};
 
-use crate::{Attribute, Dim, Extended, FunctionType, NamedAttr, Shaped, ShapedKind, Signedness, Type};
+use crate::{Attribute, Dim, Extended, FloatKind, FunctionType, NamedAttr, Shaped, ShapedKind, Signedness, Type};
 
 // ---- from printer ----
 
@@ -150,7 +150,20 @@ impl Display for Attribute<'_> {
             Self::Int { lit, ty } | Self::Float { lit, ty } => write!(f, "{lit}{}", TySuffix(ty)),
             Self::Str { lit, ty } => write!(f, "\"{lit}\"{}", TySuffix(ty)),
             Self::Type(t) => t.fmt(f),
-            Self::Array(xs) => write!(f, "[{}]", Sep(xs, ", ")),
+            Self::Array(xs) => {
+                f.write_str("[")?;
+                for (i, x) in xs.iter().enumerate() {
+                    if i > 0 {
+                        f.write_str(", ")?;
+                    }
+                    // 同 MLIR：数组元素里 i64 整数、f64 浮点不写类型
+                    match x {
+                        Self::Int { lit, ty: Some(Type::Integer { signedness: Signedness::Signless, width: 64 }) } | Self::Float { lit, ty: Some(Type::Float(FloatKind::F64)) } => f.write_str(lit)?,
+                        x => x.fmt(f)?,
+                    }
+                }
+                f.write_str("]")
+            }
             Self::Dict(xs) => write!(f, "{{{}}}", Sep(xs, ", ")),
             Self::SymbolRef(path) => {
                 for (i, s) in path.iter().enumerate() {

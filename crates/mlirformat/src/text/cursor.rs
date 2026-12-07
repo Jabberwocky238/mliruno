@@ -672,8 +672,16 @@ impl<'s, 'a> Cursor<'s, 'a> {
             float
         };
         let lit = Str::from(self.since(start));
-        let ty = if bare { None } else { self.opt_ty()? };
-        Ok(if float { Attribute::Float { lit, ty } } else { Attribute::Int { lit, ty } })
+        if bare {
+            return Ok(if float { Attribute::Float { lit, ty: None } } else { Attribute::Int { lit, ty: None } });
+        }
+        // 不写类型时同 MLIR：整数 i64、浮点 f64
+        let ty = match self.opt_ty()? {
+            Some(t) => t,
+            None if float => Type::Float(FloatKind::F64),
+            None => Type::Integer { signedness: Signedness::Signless, width: 64 },
+        };
+        Ok(canonical_number(if float { Attribute::Float { lit, ty: Some(ty) } } else { Attribute::Int { lit, ty: Some(ty) } }))
     }
 
     pub fn symbol(&mut self) -> R<&'a str> {
@@ -1288,4 +1296,30 @@ impl<'s, 'a> Cursor<'s, 'a> {
             ssa.insert(op, At::End(b));
         }
     }
+}
+
+/// 带类型的数字面量换成 MLIR 打印的规范写法：整数按位宽回绕成有符号数（`ui` 类型无符号）、`i1` 为 `true` / `false`、
+/// 浮点按 APFloat 的打印规则（`4.300000e+01`，丢精度时全精度或十六进制）。已经规范的十进制整数原样留着（不分配）
+fn canonical_number(a: Attribute<'_>) -> Attribute<'_> {
+    if let Attribute::Int { lit, ty: Some(Type::Integer { signedness, width }) } = &a {
+        if *width > 1 && *width <= 64 && is_canonical_int(lit, *signedness, *width) {
+            return a;
+        }
+    }
+    match mlircontext::Const::try_from(&a) {
+        Ok(c) => c.into(),
+        Err(()) => a,
+    }
+}
+
+/// `lit` 是不带前导零、在类型范围内的十进制整数（规范写法就是它本身）
+fn is_canonical_int(lit: &str, signedness: Signedness, width: u32) -> bool {
+    let digits = lit.strip_prefix('-').unwrap_or(lit);
+    if digits.is_empty() || !digits.bytes().all(|c| c.is_ascii_digit()) || (digits.len() > 1 && digits.starts_with('0')) || lit == "-0" {
+        return false;
+    }
+    let Ok(v) = lit.parse::<i128>() else { return false };
+    let unsigned = signedness == Signedness::Unsigned;
+    let (lo, hi) = if unsigned { (0, (1i128 << width) - 1) } else { (-(1i128 << (width - 1)), (1i128 << (width - 1)) - 1) };
+    (lo..=hi).contains(&v)
 }
