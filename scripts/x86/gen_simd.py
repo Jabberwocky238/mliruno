@@ -101,6 +101,8 @@ def asm_operands(text):
     """Intel 操作数串 → [(名字, 修饰列表)]；`{${mask}}` → 'mask'，`{z}`、`{1to16}` 记为修饰"""
     ops = []
     for part in [p.strip() for p in text.split(",") if p.strip()]:
+        if part == "{sae}":
+            continue
         names = re.findall(r"\$\{?([A-Za-z0-9_]+)(?::[a-z]+)?\}?", part)
         if not names:
             return None
@@ -559,7 +561,7 @@ def rust_op(name, rows):
     lines.append('        let v = bind(Self::SDM, ROLES, FLAGS, d, ssa, p, "%s")?;' % full)
     if ul:
         lines.append("        let mut u = v.uses.iter().copied();")
-    if dl:
+    if defs:
         lines.append("        let mut t = v.defs.iter();")
     fields = []
     for j in range(len(uses)):

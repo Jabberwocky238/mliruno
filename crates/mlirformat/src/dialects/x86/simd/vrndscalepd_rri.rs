@@ -5,7 +5,7 @@ use alloc::vec;
 use mlircontext::ValueId;
 
 use super::super::vreg::Vreg;
-use super::super::sdm::{Args, Decoded, EncVariant, SdmInsn, Track};
+use super::super::sdm::{Args, Decoded, EncVariant, Rc, SdmInsn, Track};
 use super::super::vinsn::{Flags, Role, Vals, args, bind};
 use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 
@@ -14,7 +14,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
     "x86.vrndscalepd_rri",
     generic_only,
     mcfmt = "EVEX.128.66.0F3A.W1 09 /r ib | EVEX.256.66.0F3A.W1 09 /r ib | EVEX.512.66.0F3A.W1 09 /r ib",
-    asmfmt = "vrndscalepd xmm1 {k1}{z}, xmm2, imm8 | vrndscalepd ymm1 {k1}{z}, ymm2, imm8 | vrndscalepd zmm1 {k1}{z}, zmm2, imm8",
+    asmfmt = "vrndscalepd xmm1 {k1}{z}, xmm2, imm8 | vrndscalepd ymm1 {k1}{z}, ymm2, imm8 | vrndscalepd zmm1 {k1}{z}, zmm2, imm8 {sae}",
     op_en = "RMI",
     traits(AttrSizedOperandSegments)
 )]
@@ -32,6 +32,9 @@ pub struct VrndscalepdRri {
     /// `{z}`：没选中的元素清零
     #[attr]
     pub zero: bool,
+    /// 嵌入舍入 / `{sae}`
+    #[attr]
+    pub rc: Rc,
     /// 编码变体（0：最短）
     #[attr]
     pub enc: EncVariant,
@@ -46,7 +49,7 @@ const FLAGS: Flags = Flags { read: false, write: false };
 
 impl<'a> SdmInsn<'a> for VrndscalepdRri {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {
-        let v = Vals { defs: vec![self.dst.to_type()], uses: vec![self.src1], imm: self.imm, mask: self.mask, merge: self.merge, zero: self.zero, enc: self.enc, ..Vals::default() };
+        let v = Vals { defs: vec![self.dst.to_type()], uses: vec![self.src1], imm: self.imm, mask: self.mask, merge: self.merge, zero: self.zero, rc: self.rc, enc: self.enc, ..Vals::default() };
         args(ROLES, FLAGS, &v, ssa, "x86.vrndscalepd_rri")
     }
 
@@ -54,6 +57,6 @@ impl<'a> SdmInsn<'a> for VrndscalepdRri {
         let v = bind(Self::SDM, ROLES, FLAGS, d, ssa, p, "x86.vrndscalepd_rri")?;
         let mut u = v.uses.iter().copied();
         let mut t = v.defs.iter();
-        Ok(Self { src1: u.next().unwrap_or_default(), imm: v.imm, mask: v.mask, merge: v.merge, zero: v.zero, enc: v.enc, dst: t.next().and_then(|x| Vreg::from_type(x).ok()).unwrap_or_default(), ..Self::default() })
+        Ok(Self { src1: u.next().unwrap_or_default(), imm: v.imm, mask: v.mask, merge: v.merge, zero: v.zero, rc: v.rc, enc: v.enc, dst: t.next().and_then(|x| Vreg::from_type(x).ok()).unwrap_or_default(), ..Self::default() })
     }
 }

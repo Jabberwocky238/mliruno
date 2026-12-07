@@ -5,7 +5,7 @@ use alloc::vec;
 use mlircontext::ValueId;
 
 use super::super::vreg::Kreg;
-use super::super::sdm::{Args, Decoded, SdmInsn, Track};
+use super::super::sdm::{Args, Decoded, Rc, SdmInsn, Track};
 use super::super::vinsn::{Flags, Role, Vals, args, bind};
 use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 
@@ -14,7 +14,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
     "x86.vcmpss_krri",
     generic_only,
     mcfmt = "EVEX.LIG.F3.0F.W0 C2 /r ib",
-    asmfmt = "vcmpss k1 {k1}, xmm2, xmm3, imm8",
+    asmfmt = "vcmpss k1 {k1}, xmm2, xmm3, imm8 {sae}",
     op_en = "RVMI",
     traits(AttrSizedOperandSegments)
 )]
@@ -31,6 +31,9 @@ pub struct VcmpssKrri {
     /// 立即数
     #[attr]
     pub imm: i64,
+    /// 嵌入舍入 / `{sae}`
+    #[attr]
+    pub rc: Rc,
     /// 结果寄存器
     #[dtype]
     pub dst: Kreg,
@@ -42,7 +45,7 @@ const FLAGS: Flags = Flags { read: false, write: false };
 
 impl<'a> SdmInsn<'a> for VcmpssKrri {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {
-        let v = Vals { defs: vec![self.dst.to_type()], uses: vec![self.src1, self.src2], imm: self.imm, mask: self.mask, merge: self.merge, ..Vals::default() };
+        let v = Vals { defs: vec![self.dst.to_type()], uses: vec![self.src1, self.src2], imm: self.imm, mask: self.mask, merge: self.merge, rc: self.rc, ..Vals::default() };
         args(ROLES, FLAGS, &v, ssa, "x86.vcmpss_krri")
     }
 
@@ -50,6 +53,6 @@ impl<'a> SdmInsn<'a> for VcmpssKrri {
         let v = bind(Self::SDM, ROLES, FLAGS, d, ssa, p, "x86.vcmpss_krri")?;
         let mut u = v.uses.iter().copied();
         let mut t = v.defs.iter();
-        Ok(Self { src1: u.next().unwrap_or_default(), src2: u.next().unwrap_or_default(), imm: v.imm, mask: v.mask, merge: v.merge, dst: t.next().and_then(|x| Kreg::from_type(x).ok()).unwrap_or_default(), ..Self::default() })
+        Ok(Self { src1: u.next().unwrap_or_default(), src2: u.next().unwrap_or_default(), imm: v.imm, mask: v.mask, merge: v.merge, rc: v.rc, dst: t.next().and_then(|x| Kreg::from_type(x).ok()).unwrap_or_default(), ..Self::default() })
     }
 }

@@ -26,7 +26,7 @@
 //! `MATCH` 在这里按各行的前缀、opcode、`/digit` 算好。
 
 use proc_macro2::TokenStream;
-use quote::quote;
+use quote::{format_ident, quote};
 use syn::{Error, LitStr};
 
 use super::Schema;
@@ -441,6 +441,45 @@ fn patterns(r: &Row, asm: Option<&AsmRow>) -> Vec<(u64, u64)> {
     out
 }
 
+/// SSE / AVX 比较谓词（下标即立即数），与 x86 方言的 `sdm::Cc` 一致
+const FP_CC: [&str; 32] = [
+    "eq", "lt", "le", "unord", "neq", "nlt", "nle", "ord", "eq_uq", "nge", "ngt", "false", "neq_oq", "ge", "gt", "true", "eq_os", "lt_oq",
+    "le_oq", "unord_s", "neq_us", "nlt_uq", "nle_uq", "ord_s", "eq_us", "nge_uq", "ngt_uq", "false_os", "neq_os", "ge_oq", "gt_oq", "true_us",
+];
+/// SSE / AVX 比较谓词的另一种写法（立即数）
+const FP_CC_ALT: [(&str, u8); 14] = [
+    ("eq_oq", 0), ("lt_os", 1), ("le_os", 2), ("unord_q", 3), ("neq_uq", 4), ("nlt_us", 5), ("nle_us", 6), ("ord_q", 7),
+    ("nge_us", 9), ("ngt_us", 10), ("false_oq", 11), ("ge_os", 13), ("gt_os", 14), ("true_uq", 15),
+];
+
+/// 立即数是比较谓词、可写进助记符的行：（`sdm::Cc` 的变体，前缀，各谓词名）。照 LLVM 的 X86AsmParser
+fn cc_alias(r: &Row, mnemonic: &str) -> Option<(&'static str, &'static str, Vec<&'static str>)> {
+    if !r.en.contains(&Slot::Imm) {
+        return None;
+    }
+    let fp = |limit: u8| FP_CC.iter().enumerate().filter(|(i, _)| (*i as u8) < limit).map(|(_, n)| *n).chain(FP_CC_ALT.iter().filter(|(_, v)| *v < limit).map(|(n, _)| *n)).collect::<Vec<_>>();
+    let one = ["b", "w", "d", "q"];
+    let two = ["ub", "uw", "ud", "uq"];
+    if let Some(sfx) = mnemonic.strip_prefix("vcmp") && ["ps", "pd", "ss", "sd", "ph", "sh", "bf16"].contains(&sfx) {
+        return Some(("Avx", "vcmp", fp(32)));
+    }
+    if let Some(sfx) = mnemonic.strip_prefix("cmp") && ["ps", "pd", "ss", "sd"].contains(&sfx) {
+        return Some(("Sse", "cmp", fp(8)));
+    }
+    if let Some(sfx) = mnemonic.strip_prefix("vpcmp") {
+        if one.contains(&sfx) {
+            return Some(("Pcmp", "vpcmp", vec!["lt", "le", "neq", "nlt", "nle"]));
+        }
+        if two.contains(&sfx) {
+            return Some(("Pcmpu", "vpcmp", vec!["eq", "lt", "le", "neq", "nlt", "nle"]));
+        }
+    }
+    if let Some(sfx) = mnemonic.strip_prefix("vpcom") && (one.contains(&sfx) || two.contains(&sfx)) {
+        return Some(("Pcom", "vpcom", vec!["lt", "le", "gt", "ge", "eq", "neq", "false", "true"]));
+    }
+    None
+}
+
 fn row_tokens(r: &Row, asm: Option<&AsmRow>, n: u8) -> TokenStream {
     let (size, w) = (r.size, r.w);
     let (prefix, opcode) = (&r.prefix, &r.opcode);
@@ -490,6 +529,7 @@ fn row_tokens(r: &Row, asm: Option<&AsmRow>, n: u8) -> TokenStream {
         }
     };
     let (mnemonic, deco) = asm.map_or((String::new(), 0), |a| (a.mnemonic.clone(), a.deco));
+    let cc = format_ident!("{}", cc_alias(r, &mnemonic).map_or("None", |c| c.0));
     let ops = asm.map(|a| &a.ops[..]).unwrap_or(&[]).iter().map(|o| match *o {
         Opnd::V(l) => quote!(super::sdm::Opnd::V(#l)),
         Opnd::K => quote!(super::sdm::Opnd::K),
@@ -513,6 +553,7 @@ fn row_tokens(r: &Row, asm: Option<&AsmRow>, n: u8) -> TokenStream {
             ops: &[#(#ops),*],
             deco: #deco,
             n: #n,
+            cc: super::sdm::Cc::#cc,
         }
     }
 }
@@ -579,9 +620,16 @@ pub fn expand(s: &Schema, lit: &LitStr, en: &LitStr, asm: Option<&LitStr>, disp8
         });
     };
     let mut mnemonics: Vec<String> = Vec::new();
-    for a in asm_rows {
-        if !mnemonics.contains(&a.mnemonic) {
-            mnemonics.push(a.mnemonic.clone());
+    for (r, a) in rows.iter().zip(asm_rows) {
+        let mut names = vec![a.mnemonic.clone()];
+        if let Some((_, pre, cc)) = cc_alias(r, &a.mnemonic) {
+            let sfx = &a.mnemonic[pre.len()..];
+            names.extend(cc.iter().map(|c| format!("{pre}{c}{sfx}")));
+        }
+        for m in names {
+            if !mnemonics.contains(&m) {
+                mnemonics.push(m);
+            }
         }
     }
     Ok(quote! {

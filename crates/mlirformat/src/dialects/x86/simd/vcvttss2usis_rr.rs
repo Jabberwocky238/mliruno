@@ -5,7 +5,7 @@ use alloc::vec;
 use mlircontext::ValueId;
 
 use super::super::reg::{Gpr};
-use super::super::sdm::{Args, Decoded, EncVariant, SdmInsn, Track};
+use super::super::sdm::{Args, Decoded, EncVariant, Rc, SdmInsn, Track};
 use super::super::vinsn::{Flags, Role, Vals, args, bind};
 use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 
@@ -14,13 +14,16 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
     "x86.vcvttss2usis_rr",
     generic_only,
     mcfmt = "EVEX.LIG.F3.MAP5.W1 6C /r | EVEX.LIG.F3.MAP5.W0 6C /r",
-    asmfmt = "vcvttss2usis r64, xmm2 | vcvttss2usis r32, xmm2",
+    asmfmt = "vcvttss2usis r64, xmm2 {sae} | vcvttss2usis r32, xmm2 {sae}",
     op_en = "RM"
 )]
 #[derive(PartialEq)]
 pub struct Vcvttss2usisRr {
     /// 第 2 个操作数（读）
     pub src1: ValueId,
+    /// 嵌入舍入 / `{sae}`
+    #[attr]
+    pub rc: Rc,
     /// 编码变体（0：最短）
     #[attr]
     pub enc: EncVariant,
@@ -35,7 +38,7 @@ const FLAGS: Flags = Flags { read: false, write: false };
 
 impl<'a> SdmInsn<'a> for Vcvttss2usisRr {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {
-        let v = Vals { defs: vec![self.dst.to_type()], uses: vec![self.src1], enc: self.enc, ..Vals::default() };
+        let v = Vals { defs: vec![self.dst.to_type()], uses: vec![self.src1], rc: self.rc, enc: self.enc, ..Vals::default() };
         args(ROLES, FLAGS, &v, ssa, "x86.vcvttss2usis_rr")
     }
 
@@ -43,6 +46,6 @@ impl<'a> SdmInsn<'a> for Vcvttss2usisRr {
         let v = bind(Self::SDM, ROLES, FLAGS, d, ssa, p, "x86.vcvttss2usis_rr")?;
         let mut u = v.uses.iter().copied();
         let mut t = v.defs.iter();
-        Ok(Self { src1: u.next().unwrap_or_default(), enc: v.enc, dst: t.next().and_then(|x| Gpr::from_type(x).ok()).unwrap_or_default(), ..Self::default() })
+        Ok(Self { src1: u.next().unwrap_or_default(), rc: v.rc, enc: v.enc, dst: t.next().and_then(|x| Gpr::from_type(x).ok()).unwrap_or_default(), ..Self::default() })
     }
 }

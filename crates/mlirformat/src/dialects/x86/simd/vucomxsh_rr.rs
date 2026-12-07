@@ -5,7 +5,7 @@ use alloc::vec;
 use mlircontext::ValueId;
 
 use super::super::reg::{Eflags};
-use super::super::sdm::{Args, Decoded, SdmInsn, Track};
+use super::super::sdm::{Args, Decoded, Rc, SdmInsn, Track};
 use super::super::vinsn::{Flags, Role, Vals, args, bind};
 use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 
@@ -14,7 +14,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
     "x86.vucomxsh_rr",
     generic_only,
     mcfmt = "EVEX.128.F3.MAP5.W0 2E /r",
-    asmfmt = "vucomxsh xmm1, xmm2",
+    asmfmt = "vucomxsh xmm1, xmm2 {sae}",
     op_en = "RM"
 )]
 #[derive(PartialEq)]
@@ -23,6 +23,9 @@ pub struct VucomxshRr {
     pub src1: ValueId,
     /// 第 2 个操作数（读）
     pub src2: ValueId,
+    /// 嵌入舍入 / `{sae}`
+    #[attr]
+    pub rc: Rc,
     /// 条件标志结果
     #[dtype]
     pub eflags: Eflags,
@@ -34,14 +37,13 @@ const FLAGS: Flags = Flags { read: false, write: true };
 
 impl<'a> SdmInsn<'a> for VucomxshRr {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {
-        let v = Vals { defs: vec![self.eflags.to_type()], uses: vec![self.src1, self.src2], ..Vals::default() };
+        let v = Vals { defs: vec![self.eflags.to_type()], uses: vec![self.src1, self.src2], rc: self.rc, ..Vals::default() };
         args(ROLES, FLAGS, &v, ssa, "x86.vucomxsh_rr")
     }
 
     fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {
         let v = bind(Self::SDM, ROLES, FLAGS, d, ssa, p, "x86.vucomxsh_rr")?;
         let mut u = v.uses.iter().copied();
-        let mut t = v.defs.iter();
-        Ok(Self { src1: u.next().unwrap_or_default(), src2: u.next().unwrap_or_default(), eflags: Eflags, ..Self::default() })
+        Ok(Self { src1: u.next().unwrap_or_default(), src2: u.next().unwrap_or_default(), rc: v.rc, eflags: Eflags, ..Self::default() })
     }
 }

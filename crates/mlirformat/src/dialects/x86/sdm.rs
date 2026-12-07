@@ -146,6 +146,96 @@ pub(super) const SAE: u8 = 8;
 /// 只在汇编写了 `{vex}` / `{evex}` 前缀（记成 `enc`）时用
 pub(super) const FORCE: u8 = 16;
 
+/// 比较谓词写进助记符的别名（`vcmpeqps` 即 `vcmpps` 带立即数 0）：行的立即数是谓词
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum Cc {
+    /// 没有别名
+    #[default]
+    None,
+    /// `cmp<cc>ps` 等（谓词 0..7）
+    Sse,
+    /// `vcmp<cc>ps` 等（谓词 0..31）
+    Avx,
+    /// `vpcmp<cc>{b,w,d,q}`（没有 `eq`：`vpcmpeqd` 是另一条指令）
+    Pcmp,
+    /// `vpcmp<cc>{ub,uw,ud,uq}`
+    Pcmpu,
+    /// `vpcom<cc>{b,w,d,q,ub,uw,ud,uq}`
+    Pcom,
+}
+
+/// SSE / AVX 比较谓词，下标即立即数
+const FP_CC: [&str; 32] = [
+    "eq", "lt", "le", "unord", "neq", "nlt", "nle", "ord", "eq_uq", "nge", "ngt", "false", "neq_oq", "ge", "gt", "true", "eq_os", "lt_oq",
+    "le_oq", "unord_s", "neq_us", "nlt_uq", "nle_uq", "ord_s", "eq_us", "nge_uq", "ngt_uq", "false_os", "neq_os", "ge_oq", "gt_oq", "true_us",
+];
+/// SSE / AVX 比较谓词的另一种写法（只读不写）
+const FP_CC_ALT: [(&str, u8); 14] = [
+    ("eq_oq", 0), ("lt_os", 1), ("le_os", 2), ("unord_q", 3), ("neq_uq", 4), ("nlt_us", 5), ("nle_us", 6), ("ord_q", 7),
+    ("nge_us", 9), ("ngt_us", 10), ("false_oq", 11), ("ge_os", 13), ("gt_os", 14), ("true_uq", 15),
+];
+/// `vpcmp` 的谓词（3、7 没有名字）
+const PCMP_CC: [(&str, u8); 6] = [("eq", 0), ("lt", 1), ("le", 2), ("neq", 4), ("nlt", 5), ("nle", 6)];
+/// `vpcom` 的谓词，下标即立即数
+const PCOM_CC: [&str; 8] = ["lt", "le", "gt", "ge", "eq", "neq", "false", "true"];
+
+impl Cc {
+    /// 谓词插在这个前缀之后
+    fn prefix(self) -> &'static str {
+        match self {
+            Cc::None => "",
+            Cc::Sse => "cmp",
+            Cc::Avx => "vcmp",
+            Cc::Pcmp | Cc::Pcmpu => "vpcmp",
+            Cc::Pcom => "vpcom",
+        }
+    }
+
+    /// 谓词名的值
+    fn value(self, name: &str) -> Option<u8> {
+        match self {
+            Cc::None => None,
+            Cc::Sse | Cc::Avx => {
+                let limit = if self == Cc::Sse { 8 } else { 32 };
+                let v = FP_CC.iter().position(|n| *n == name).map(|v| v as u8).or_else(|| FP_CC_ALT.iter().find(|(n, _)| *n == name).map(|(_, v)| *v))?;
+                (v < limit).then_some(v)
+            }
+            Cc::Pcmp | Cc::Pcmpu => PCMP_CC.iter().find(|(n, v)| *n == name && (*v != 0 || self == Cc::Pcmpu)).map(|(_, v)| *v),
+            Cc::Pcom => PCOM_CC.iter().position(|n| *n == name).map(|v| v as u8),
+        }
+    }
+
+    /// 立即数对应的谓词名（没有为 `None`：照常写立即数）
+    fn name(self, imm: i64) -> Option<&'static str> {
+        let v = u8::try_from(imm).ok()?;
+        match self {
+            Cc::None => None,
+            Cc::Sse => FP_CC.get(usize::from(v)).filter(|_| v < 8).copied(),
+            Cc::Avx => FP_CC.get(usize::from(v)).copied(),
+            Cc::Pcmp | Cc::Pcmpu => PCMP_CC.iter().find(|(_, x)| *x == v && (v != 0 || self == Cc::Pcmpu)).map(|(n, _)| *n),
+            Cc::Pcom => PCOM_CC.get(usize::from(v)).copied(),
+        }
+    }
+
+    /// 助记符 `mn` 是行助记符 `base` 的别名时给出谓词
+    fn alias(self, mn: &str, base: &str) -> Option<u8> {
+        let pre = self.prefix();
+        let suffix = base.strip_prefix(pre)?;
+        let mid = mn.strip_prefix(pre)?.strip_suffix(suffix)?;
+        if pre.is_empty() || mid.is_empty() {
+            return None;
+        }
+        self.value(mid)
+    }
+
+    /// 立即数为 `imm` 时写成的助记符
+    fn spell(self, base: &str, imm: i64) -> Option<String> {
+        let pre = self.prefix();
+        let suffix = base.strip_prefix(pre).filter(|_| !pre.is_empty())?;
+        Some(format!("{pre}{}{suffix}", self.name(imm)?))
+    }
+}
+
 /// EVEX 的嵌入舍入 / 抑制异常：op 的属性 `rc`（0 无，1..4 为 `rn` `rd` `ru` `rz`-sae，5 为 `sae`）
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Rc {
@@ -241,6 +331,8 @@ pub(super) struct Row {
     pub(super) deco: u8,
     /// EVEX disp8*N 的 N（0：按内存宽度 / 广播元素定，见 [`disp_n`]；宏参数 `disp8n`）
     pub(super) n: u8,
+    /// 立即数是比较谓词、可写进助记符（宏按助记符定）
+    pub(super) cc: Cc,
 }
 
 /// 位移的目标
@@ -957,8 +1049,21 @@ pub(super) fn asm_parse(rows: &[Row], p: &mut AsmCursor<'_>, op: &str) -> Result
         p.end_line()?;
     }
     let mem = ops.iter().any(|(_, x)| matches!(x, Arg::Mem(_)));
+    let given = ops;
     for (i, r) in rows.iter().enumerate() {
-        if r.mnemonic != mn || force.is_some_and(|f| r.vx.esc != f) || (force.is_none() && r.deco & FORCE != 0) || r.ops.len() != ops.len() {
+        if force.is_some_and(|f| r.vx.esc != f) || (force.is_none() && r.deco & FORCE != 0) {
+            continue;
+        }
+        // 谓词写在助记符里：立即数补在 Op/En 的立即数位置
+        let mut ops = given.clone();
+        if r.mnemonic != mn {
+            let (Some(v), Some(at)) = (r.cc.alias(mn, r.mnemonic), r.en.iter().position(|s| *s == Slot::Imm)) else { continue };
+            if at > ops.len() {
+                continue;
+            }
+            ops.insert(at, (Opnd::Ib, Arg::Imm(i64::from(v))));
+        }
+        if r.ops.len() != ops.len() {
             continue;
         }
         let ok = ops.iter().zip(r.ops).zip(r.en).all(|(((c, x), rc), s)| class_fits(*rc, *c) && fits(r, *s, x));
@@ -998,10 +1103,18 @@ pub(super) fn asm_print(rows: &[Row], a: &Args, op: &str) -> Result<String, Prin
         _ => "",
     };
     let imm_at = r.en.iter().position(|s| *s == Slot::Imm);
+    // 谓词能写进助记符就写进去，不写立即数
+    let alias = match imm_at.and_then(|k| a.ops.get(k)) {
+        Some(Arg::Imm(v)) => r.cc.spell(r.mnemonic, *v),
+        _ => None,
+    };
     let mut parts: Vec<String> = Vec::new();
     for (k, (c, x)) in r.ops.iter().zip(&a.ops).enumerate() {
         if Some(k) == imm_at && a.ext.rc != Rc::None {
             parts.push(String::from(a.ext.rc.text()));
+        }
+        if Some(k) == imm_at && alias.is_some() {
+            continue;
         }
         let mut t = match (x, c) {
             (Arg::Reg(n), Opnd::V(l)) => format!("{}{n}", ["xmm", "ymm", "zmm"][usize::from(*l).min(2)]),
@@ -1030,7 +1143,7 @@ pub(super) fn asm_print(rows: &[Row], a: &Args, op: &str) -> Result<String, Prin
     if imm_at.is_none() && a.ext.rc != Rc::None {
         parts.push(String::from(a.ext.rc.text()));
     }
-    Ok(format!("{prefix}{} {}", r.mnemonic, parts.join(", ")).trim_end().into())
+    Ok(format!("{prefix}{} {}", alias.as_deref().unwrap_or(r.mnemonic), parts.join(", ")).trim_end().into())
 }
 
 #[cfg(test)]
@@ -1038,7 +1151,7 @@ mod tests {
     use super::*;
 
     const fn row(opcode: &'static [u8], reg: RegField, imm: ImmKind, en: &'static [Slot]) -> Row {
-        Row { size: 32, prefix: &[], w: false, opcode, plus: Plus::None, reg, imm, en, vx: LEGACY, mnemonic: "", ops: &[], deco: 0, n: 0 }
+        Row { size: 32, prefix: &[], w: false, opcode, plus: Plus::None, reg, imm, en, vx: LEGACY, mnemonic: "", ops: &[], deco: 0, n: 0, cc: Cc::None }
     }
 
     const ADD: [Row; 3] = [

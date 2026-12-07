@@ -5,7 +5,7 @@ use alloc::vec;
 use mlircontext::ValueId;
 
 use super::super::reg::{Eflags};
-use super::super::sdm::{Args, Decoded, EncVariant, SdmInsn, Track};
+use super::super::sdm::{Args, Decoded, EncVariant, Rc, SdmInsn, Track};
 use super::super::vinsn::{Flags, Role, Vals, args, bind};
 use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 
@@ -14,7 +14,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
     "x86.vcomiss_rr",
     generic_only,
     mcfmt = "VEX.LIG.0F.WIG 2F /r | EVEX.LIG.0F.W0 2F /r",
-    asmfmt = "vcomiss xmm1, xmm2 | vcomiss xmm1, xmm2",
+    asmfmt = "vcomiss xmm1, xmm2 | vcomiss xmm1, xmm2 {sae}",
     op_en = "RM"
 )]
 #[derive(PartialEq)]
@@ -23,6 +23,9 @@ pub struct VcomissRr {
     pub src1: ValueId,
     /// 第 2 个操作数（读）
     pub src2: ValueId,
+    /// 嵌入舍入 / `{sae}`
+    #[attr]
+    pub rc: Rc,
     /// 编码变体（0：最短）
     #[attr]
     pub enc: EncVariant,
@@ -37,14 +40,13 @@ const FLAGS: Flags = Flags { read: false, write: true };
 
 impl<'a> SdmInsn<'a> for VcomissRr {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {
-        let v = Vals { defs: vec![self.eflags.to_type()], uses: vec![self.src1, self.src2], enc: self.enc, ..Vals::default() };
+        let v = Vals { defs: vec![self.eflags.to_type()], uses: vec![self.src1, self.src2], rc: self.rc, enc: self.enc, ..Vals::default() };
         args(ROLES, FLAGS, &v, ssa, "x86.vcomiss_rr")
     }
 
     fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {
         let v = bind(Self::SDM, ROLES, FLAGS, d, ssa, p, "x86.vcomiss_rr")?;
         let mut u = v.uses.iter().copied();
-        let mut t = v.defs.iter();
-        Ok(Self { src1: u.next().unwrap_or_default(), src2: u.next().unwrap_or_default(), enc: v.enc, eflags: Eflags, ..Self::default() })
+        Ok(Self { src1: u.next().unwrap_or_default(), src2: u.next().unwrap_or_default(), rc: v.rc, enc: v.enc, eflags: Eflags, ..Self::default() })
     }
 }
