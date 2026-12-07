@@ -59,7 +59,8 @@ pub(super) fn register(t: &mut RuleTable) {
         .add(MaskedLoadFolder)
         .add(MaskedStoreFolder)
         .add(ExpandLoadFolder)
-        .add(CompressStoreFolder);
+        .add(CompressStoreFolder)
+        .add(StepCompareFolder);
 }
 
 /// 值 `v` 是整数常量（标量）时的值
@@ -1491,5 +1492,42 @@ impl<'a> Rule<'a> for CompressStoreFolder {
             None => return false,
         }
         true
+    }
+}
+
+/// `cmpi(step, 常量 c)` 结果恒定时 → 全真 / 全假常量（`ult`/`uge`：n ≤ c；`ule`/`ugt`：n-1 ≤ c；`eq`/`ne`：n ≤ c）。
+/// 只看 step 在左边的比较。MLIR `StepCompareFolder`
+struct StepCompareFolder;
+
+impl<'a> Rule<'a> for StepCompareFolder {
+    type Root = vector::StepOp;
+
+    fn rewrite(&self, r: &vector::StepOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        use mlirformat::dialects::arith::CmpIPredicate as P;
+        let Some(n) = r.result.element_count().map(|n| n as i64) else { return false };
+        let step = rw.ssa().result(op, 0);
+        let uses: Vec<_> = rw.ssa().uses(step).to_vec();
+        for u in uses {
+            if u.index != 0 {
+                continue;
+            }
+            let Some(cmp) = rw.ssa().get::<arith::CmpI>(u.op) else { continue };
+            let Some(c) = rw.constant(cmp.rhs).and_then(|a| Const::try_from(&a).ok().filter(|k| k.is_splat()).and_then(|k| k.values[0].int())).and_then(|x| i64::try_from(x.signed()).ok()) else { continue };
+            let splat = match cmp.predicate {
+                P::ult | P::uge if n <= c => cmp.predicate == P::ult,
+                P::ule | P::ugt if n - 1 <= c => cmp.predicate == P::ule,
+                P::eq | P::ne if n <= c => cmp.predicate == P::ne,
+                _ => continue,
+            };
+            if cmp.result.shaped().is_none() {
+                continue;
+            }
+            let k = Const { ty: cmp.result.clone(), values: alloc::vec![Scalar::Int(ApInt::new(1, i128::from(splat)))], elements: true };
+            let o = rw.create_at(&arith::Constant { value: Attribute::from(k).into_static(), result: cmp.result.clone(), ..Default::default() }, mlirformat::At::After(u.op));
+            let v = rw.ssa().result(o, 0);
+            rw.replace(u.op, &[v]);
+            return true;
+        }
+        false
     }
 }
