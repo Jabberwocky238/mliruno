@@ -14,9 +14,9 @@ use alloc::vec::Vec;
 
 use mlircontext::{Attribute, Context, IdMap, IdSet, OpId, RegionId, Traits, Type, ValueId};
 use mlirformat::dialects::{cf, func};
-use mlirformat::{At, Exec, Mapping, SsaCfg};
+use mlirformat::{At, Exec, Mapping, SsaCfg, SymbolOp, SymbolTables, SymbolVisibility, Table};
 
-use super::symbol_dce::{attr_refs, symbol_name, visibility};
+use super::symbol_dce::attr_refs;
 use crate::{Canonicalize, Pass, PassCx, PassError};
 
 /// 方言里的 op 能内联到哪里（MLIR 各方言 `DialectInlinerInterface::isLegalToInline(Operation*, Region*)`）
@@ -72,22 +72,22 @@ impl InlineTable {
         let legal = match self.ops.get(dialect_of(ssa, op)) {
             None => false,
             Some(OpRule::Anywhere) => true,
-            Some(OpRule::AffineScope) => ssa.region_parent(dest).is_some_and(|p| {
-                ctx.has_trait(ssa.op(p), Traits::AFFINE_SCOPE) || matches!(&**ssa.op(p).name(), "affine.for" | "affine.parallel" | "affine.if")
+            Some(OpRule::AffineScope) => ssa.region_ref(dest).parent().is_some_and(|p| {
+                ctx.has_trait(ssa.op_ref(p).data(), Traits::AFFINE_SCOPE) || matches!(&**ssa.op_ref(p).data().name(), "affine.for" | "affine.parallel" | "affine.if")
             }),
         };
-        legal && ssa.regions(op).iter().all(|&r| ssa.blocks(r).iter().all(|&b| ssa.block_ops(b).all(|o| self.op_legal(ctx, ssa, o, dest))))
+        legal && ssa.op_ref(op).regions().iter().all(|&r| ssa.region_ref(r).blocks().iter().all(|&b| ssa.block(b).ops().all(|o| self.op_legal(ctx, ssa, o, dest))))
     }
 
     /// `dest` 能接收内联的函数体
     fn region_legal(&self, ssa: &SsaCfg<'_>, dest: RegionId) -> bool {
-        ssa.region_parent(dest).is_some_and(|p| self.regions.contains(dialect_of(ssa, p)))
+        ssa.region_ref(dest).parent().is_some_and(|p| self.regions.contains(dialect_of(ssa, p)))
     }
 }
 
 /// op 名里的方言部分
 fn dialect_of<'s>(ssa: &'s SsaCfg<'_>, op: OpId) -> &'s str {
-    let name: &str = ssa.op(op).name();
+    let name: &str = ssa.op_ref(op).data().name();
     name.split_once('.').map_or(name, |(d, _)| d)
 }
 
@@ -147,13 +147,13 @@ impl Pass for Inline {
 
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
         let ctx = cx.ctx();
-        if !ctx.has_trait(ssa.op(op), Traits::SYMBOL_TABLE) {
-            return Err(PassError::new(self.name(), alloc::format!("{} 不是符号表，不能跑 inline", ssa.op(op).name())));
+        if !ctx.has_trait(ssa.op_ref(op).data(), Traits::SYMBOL_TABLE) {
+            return Err(PassError::new(self.name(), alloc::format!("{} 不是符号表，不能跑 inline", ssa.op_ref(op).data().name())));
         }
-        let mut st = State { root: op, discardable: IdSet::default(), dead: IdSet::default() };
+        let mut st = State { root: op, discardable: IdSet::default(), dead: IdSet::default(), symbols: Table::symbols(), tables: SymbolTables::new() };
         st.find_discardable(ctx, ssa);
-        let nodes: Vec<OpId> = ssa.preorder(op).filter(|&o| is_node(ssa, o)).collect();
-        for scc in sccs(ctx, ssa, &nodes) {
+        let nodes: Vec<OpId> = ssa.op_ref(op).preorder().filter(|&o| is_node(ssa, o)).collect();
+        for scc in sccs(&mut st, ctx, ssa, &nodes) {
             for _ in 0..self.max_iterations.max(1) {
                 self.optimize(cx, ssa, &scc, &st, exec)?;
                 if !self.inline_scc(cx, ssa, &scc, &mut st) {
@@ -163,8 +163,8 @@ impl Pass for Inline {
         }
         // 最后删掉死了的函数
         for f in st.dead {
-            if ssa.contains(f) {
-                ssa.erase(f);
+            if ssa.op_ref(f).exists() {
+                ssa.op_mut(f).erase();
             }
         }
         Ok(())
@@ -173,7 +173,7 @@ impl Pass for Inline {
 
 /// 调用图的节点：有函数体的 `func.func`
 fn is_node(ssa: &SsaCfg<'_>, o: OpId) -> bool {
-    ssa.get::<func::FuncOp>(o).is_some_and(|f| !ssa.blocks(f.body).is_empty())
+    ssa.op_ref(o).get::<func::FuncOp>().is_some_and(|f| !ssa.region_ref(f.body).blocks().is_empty())
 }
 
 /// 跑一次的状态
@@ -183,22 +183,26 @@ struct State {
     discardable: IdSet<OpId>,
     /// 已死、最后删掉的函数
     dead: IdSet<OpId>,
+    /// 带符号的 op
+    symbols: Table<dyn SymbolOp>,
+    /// 按符号表 op 缓存的"名字 → 符号"（内联只改函数体，不增删符号；死函数最后才删）
+    tables: SymbolTables,
 }
 
 impl State {
     /// 可丢弃：符号表里 `private` 的函数，且不被符号表层的其它（不是函数的）op 引用（MLIR `CGUseList` 的 alwaysLive）
     fn find_discardable(&mut self, ctx: &Context, ssa: &SsaCfg<'_>) {
-        let tables: Vec<OpId> = ssa.preorder(self.root).filter(|&o| ctx.has_trait(ssa.op(o), Traits::SYMBOL_TABLE)).collect();
+        let tables: Vec<OpId> = ssa.op_ref(self.root).preorder().filter(|&o| ctx.has_trait(ssa.op_ref(o).data(), Traits::SYMBOL_TABLE)).collect();
         let mut live: IdSet<String> = IdSet::default();
         for t in tables {
-            for &r in ssa.regions(t).iter().take(1) {
-                for &b in ssa.blocks(r) {
-                    for o in ssa.block_ops(b) {
+            for &r in ssa.op_ref(t).regions().iter().take(1) {
+                for &b in ssa.region_ref(r).blocks() {
+                    for o in ssa.block(b).ops() {
                         if is_node(ssa, o) {
-                            if visibility(ssa.op(o)) == "private" {
+                            if self.symbols.symbol_visibility(ssa.op_ref(o)) == Some(SymbolVisibility::Private) {
                                 self.discardable.insert(o);
                             }
-                        } else if ssa.get::<func::FuncOp>(o).is_none() {
+                        } else if ssa.op_ref(o).get::<func::FuncOp>().is_none() {
                             for path in refs_in(ssa, o) {
                                 if let [name] = path.as_slice() {
                                     live.insert(name.clone());
@@ -209,7 +213,8 @@ impl State {
                 }
             }
         }
-        self.discardable.retain(|&f| symbol_name(ssa.op(f)).is_none_or(|n| !live.contains(n)));
+        let symbols = &self.symbols;
+        self.discardable.retain(|&f| symbols.symbol_name(ssa.op_ref(f)).is_none_or(|n| !live.contains(&n)));
     }
 
     /// 可丢弃的 `f` 还有几处引用（不算已死的函数里的）；不可丢弃时 `None`
@@ -217,21 +222,26 @@ impl State {
         if !self.discardable.contains(&f) {
             return None;
         }
-        let name = symbol_name(ssa.op(f))?;
+        let name = self.symbols.symbol_name(ssa.op_ref(f))?;
         let mut n = 0;
-        for o in ssa.preorder(self.root) {
-            if self.dead.contains(&o) || ssa.ancestors(o).any(|a| self.dead.contains(&a)) {
+        for o in ssa.op_ref(self.root).preorder() {
+            if self.dead.contains(&o) || ssa.op_ref(o).ancestors().any(|a| self.dead.contains(&a)) {
                 continue;
             }
-            n += own_refs(ssa, o).iter().filter(|p| matches!(p.as_slice(), [x] if x == name)).count();
+            n += own_refs(ssa, o).iter().filter(|p| matches!(p.as_slice(), [x] if *x == name)).count();
         }
         Some(n)
+    }
+
+    /// 在离 `at` 最近的符号表里找函数 `name`（按符号表缓存）
+    fn resolve(&mut self, ctx: &Context, ssa: &SsaCfg<'_>, at: OpId, name: &str) -> Option<OpId> {
+        self.tables.lookup_near(ctx, &self.symbols, ssa, at, name)
     }
 }
 
 /// `o` 自己（不含内部 op）的属性里的符号引用
 fn own_refs(ssa: &SsaCfg<'_>, o: OpId) -> Vec<Vec<String>> {
-    let op = ssa.op(o);
+    let op = ssa.op_ref(o).data();
     let mut out = Vec::new();
     if let Some(p) = op.props() {
         attr_refs(p, &mut out);
@@ -246,7 +256,7 @@ fn own_refs(ssa: &SsaCfg<'_>, o: OpId) -> Vec<Vec<String>> {
 
 /// `o` 及其内部的 op 的属性里的符号引用
 fn refs_in(ssa: &SsaCfg<'_>, o: OpId) -> Vec<Vec<String>> {
-    ssa.preorder(o).flat_map(|x| own_refs(ssa, x)).collect()
+    ssa.op_ref(o).preorder().flat_map(|x| own_refs(ssa, x)).collect()
 }
 
 /// 调用的被调者名（只认扁平的 `@f`）
@@ -257,40 +267,33 @@ fn callee_name<'s>(call: &'s func::Call) -> Option<&'s str> {
     }
 }
 
-/// 在离 `at` 最近的符号表里找函数 `name`
-fn resolve(ctx: &Context, ssa: &SsaCfg<'_>, at: OpId, name: &str) -> Option<OpId> {
-    let table = ssa.ancestors(at).find(|&a| ctx.has_trait(ssa.op(a), Traits::SYMBOL_TABLE))?;
-    let r = *ssa.regions(table).first()?;
-    ssa.blocks(r).iter().find_map(|&b| ssa.block_ops(b).find(|&o| symbol_name(ssa.op(o)) == Some(name)))
-}
-
 /// `node` 函数体里（不进入嵌套的函数）的调用：（调用，被调的节点）
-fn calls_in(ctx: &Context, ssa: &SsaCfg<'_>, node: OpId) -> Vec<(OpId, OpId)> {
+fn calls_in(st: &mut State, ctx: &Context, ssa: &SsaCfg<'_>, node: OpId) -> Vec<(OpId, OpId)> {
     let mut out = Vec::new();
     let mut work: Vec<OpId> = Vec::new();
-    for &r in ssa.regions(node) {
-        for &b in ssa.blocks(r) {
-            work.extend(ssa.block_ops(b));
+    for &r in ssa.op_ref(node).regions() {
+        for &b in ssa.region_ref(r).blocks() {
+            work.extend(ssa.block(b).ops());
         }
     }
     // 按程序顺序：栈里倒着放
     work.reverse();
     while let Some(o) = work.pop() {
-        if let Some(c) = ssa.get::<func::Call>(o) {
-            if let Some(t) = callee_name(&c).and_then(|n| resolve(ctx, ssa, o, n)) {
+        if let Some(c) = ssa.op_ref(o).get::<func::Call>() {
+            if let Some(t) = callee_name(&c).and_then(|n| st.resolve(ctx, ssa, o, n)) {
                 if is_node(ssa, t) {
                     out.push((o, t));
                 }
             }
             continue;
         }
-        if ssa.get::<func::FuncOp>(o).is_some() {
+        if ssa.op_ref(o).get::<func::FuncOp>().is_some() {
             continue;
         }
         let mut inner = Vec::new();
-        for &r in ssa.regions(o) {
-            for &b in ssa.blocks(r) {
-                inner.extend(ssa.block_ops(b));
+        for &r in ssa.op_ref(o).regions() {
+            for &b in ssa.region_ref(r).blocks() {
+                inner.extend(ssa.block(b).ops());
             }
         }
         work.extend(inner.into_iter().rev());
@@ -299,8 +302,8 @@ fn calls_in(ctx: &Context, ssa: &SsaCfg<'_>, node: OpId) -> Vec<(OpId, OpId)> {
 }
 
 /// 强连通分量，按被调者在前的顺序（Tarjan；节点按出现顺序出发）
-fn sccs(ctx: &Context, ssa: &SsaCfg<'_>, nodes: &[OpId]) -> Vec<Vec<OpId>> {
-    let edges: IdMap<OpId, Vec<OpId>> = nodes.iter().map(|&n| (n, calls_in(ctx, ssa, n).into_iter().map(|(_, t)| t).collect())).collect();
+fn sccs(st: &mut State, ctx: &Context, ssa: &SsaCfg<'_>, nodes: &[OpId]) -> Vec<Vec<OpId>> {
+    let edges: IdMap<OpId, Vec<OpId>> = nodes.iter().map(|&n| (n, calls_in(st, ctx, ssa, n).into_iter().map(|(_, t)| t).collect())).collect();
     let mut index: IdMap<OpId, (usize, usize)> = IdMap::default();
     let mut on_stack: IdSet<OpId> = IdSet::default();
     let mut stack: Vec<OpId> = Vec::new();
@@ -361,7 +364,7 @@ fn sccs(ctx: &Context, ssa: &SsaCfg<'_>, nodes: &[OpId]) -> Vec<Vec<OpId>> {
 
 /// `op` 内部 op 的个数（不含它自己）
 fn count_ops(ssa: &SsaCfg<'_>, op: OpId) -> usize {
-    ssa.preorder(op).count() - 1
+    ssa.op_ref(op).preorder().count() - 1
 }
 
 impl Inline {
@@ -372,7 +375,7 @@ impl Inline {
         }
         let canon = Canonicalize::new();
         for &f in scc {
-            if st.dead.contains(&f) || !ssa.contains(f) || ssa.preorder(f).skip(1).any(|o| is_node(ssa, o)) {
+            if st.dead.contains(&f) || !ssa.op_ref(f).exists() || ssa.op_ref(f).preorder().skip(1).any(|o| is_node(ssa, o)) {
                 continue;
             }
             canon.run(cx, ssa, f, exec)?;
@@ -386,14 +389,14 @@ impl Inline {
         // （调用，所在节点，被调节点，内联历史）；历史：`history` 中的下标链
         let mut calls: Vec<(OpId, OpId, OpId, Option<usize>)> = Vec::new();
         for &f in scc {
-            if st.dead.contains(&f) || !ssa.contains(f) {
+            if st.dead.contains(&f) || !ssa.op_ref(f).exists() {
                 continue;
             }
             if st.uses(ssa, f) == Some(0) {
                 st.dead.insert(f);
                 continue;
             }
-            calls.extend(calls_in(ctx, ssa, f).into_iter().map(|(c, t)| (c, f, t, None)));
+            calls.extend(calls_in(st, ctx, ssa, f).into_iter().map(|(c, t)| (c, f, t, None)));
         }
         let mut history: Vec<(OpId, Option<usize>)> = Vec::new();
         let mut any = false;
@@ -401,7 +404,7 @@ impl Inline {
         while i < calls.len() {
             let (call, source, target, hist) = calls[i];
             i += 1;
-            if st.dead.contains(&source) || !ssa.contains(call) {
+            if st.dead.contains(&source) || !ssa.op_ref(call).exists() {
                 continue;
             }
             let mut h = hist;
@@ -413,7 +416,7 @@ impl Inline {
                 }
                 h = history[k].1;
             }
-            if seen || !self.should_inline(ctx, ssa, call, source, target) {
+            if seen || !self.should_inline(st, ctx, ssa, call, source, target) {
                 continue;
             }
             let last_use = st.uses(ssa, target) == Some(1);
@@ -423,8 +426,8 @@ impl Inline {
             let id = history.len() - 1;
             // 内联进来的 op 里的调用接着处理（记下来自 target）
             for o in new_ops {
-                if let Some(c) = ssa.get::<func::Call>(o) {
-                    if let Some(t) = callee_name(&c).and_then(|n| resolve(ctx, ssa, o, n)) {
+                if let Some(c) = ssa.op_ref(o).get::<func::Call>() {
+                    if let Some(t) = callee_name(&c).and_then(|n| st.resolve(ctx, ssa, o, n)) {
                         if is_node(ssa, t) {
                             calls.push((o, source, t, Some(id)));
                         }
@@ -439,23 +442,23 @@ impl Inline {
     }
 
     /// MLIR `Inliner::Impl::shouldInline`
-    fn should_inline(&self, ctx: &Context, ssa: &SsaCfg<'_>, call: OpId, source: OpId, target: OpId) -> bool {
-        if ctx.has_trait(ssa.op(call), Traits::IS_TERMINATOR) {
+    fn should_inline(&self, st: &mut State, ctx: &Context, ssa: &SsaCfg<'_>, call: OpId, source: OpId, target: OpId) -> bool {
+        if ctx.has_trait(ssa.op_ref(call).data(), Traits::IS_TERMINATOR) {
             return false;
         }
         // 被调者调用自己或调用者：递归
-        if calls_in(ctx, ssa, target).iter().any(|&(_, t)| t == target || t == source) {
+        if calls_in(st, ctx, ssa, target).iter().any(|&(_, t)| t == target || t == source) {
             return false;
         }
         // 被调者是调用的祖先
-        if ssa.ancestors(call).any(|a| a == target) {
+        if ssa.op_ref(call).ancestors().any(|a| a == target) {
             return false;
         }
-        let Some(body) = ssa.get::<func::FuncOp>(target).map(|f| f.body) else { return false };
-        if ssa.blocks(body).len() > 1 {
-            let Some(parent) = ssa.parent_op(call) else { return false };
-            let same = ssa.op(parent).name() == ssa.op(target).name();
-            if !same && ctx.has_trait(ssa.op(parent), Traits::SINGLE_BLOCK) {
+        let Some(body) = ssa.op_ref(target).get::<func::FuncOp>().map(|f| f.body) else { return false };
+        if ssa.region_ref(body).blocks().len() > 1 {
+            let Some(parent) = ssa.op_ref(call).parent_op() else { return false };
+            let same = ssa.op_ref(parent).data().name() == ssa.op_ref(target).data().name();
+            if !same && ctx.has_trait(ssa.op_ref(parent).data(), Traits::SINGLE_BLOCK) {
                 return false;
             }
         }
@@ -475,87 +478,87 @@ impl Inline {
     /// 不合法时不动 IR、返回 `None`
     fn inline_call<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, call: OpId, target: OpId) -> Option<Vec<OpId>> {
         let ctx = cx.ctx();
-        let c = ssa.get::<func::Call>(call)?;
-        let f = ssa.get::<func::FuncOp>(target)?;
+        let c = ssa.op_ref(call).get::<func::Call>()?;
+        let f = ssa.op_ref(target).get::<func::FuncOp>()?;
         if c.no_inline || f.no_inline {
             return None;
         }
-        let entry = *ssa.blocks(f.body).first()?;
-        let args = ssa.args(entry).to_vec();
-        let operands = ssa.operands(call).to_vec();
-        if args.len() != operands.len() || args.iter().zip(&operands).any(|(a, o)| ssa.value_type(*a) != ssa.value_type(*o)) {
+        let entry = *ssa.region_ref(f.body).blocks().first()?;
+        let args = ssa.block(entry).args().to_vec();
+        let operands = ssa.op_ref(call).operands().to_vec();
+        if args.len() != operands.len() || args.iter().zip(&operands).any(|(a, o)| ssa.value(*a).ty() != ssa.value(*o).ty()) {
             return None;
         }
-        let results = ssa.results(call).to_vec();
-        let dest = ssa.block_parent(ssa.parent_block(call)?)?;
+        let results = ssa.op_ref(call).results().to_vec();
+        let dest = ssa.block(ssa.op_ref(call).parent_block()?).parent()?;
         if !self.table.region_legal(ssa, dest) {
             return None;
         }
-        if !ssa.blocks(f.body).iter().all(|&b| ssa.block_ops(b).all(|o| self.table.op_legal(ctx, ssa, o, dest))) {
+        if !ssa.region_ref(f.body).blocks().iter().all(|&b| ssa.block(b).ops().all(|o| self.table.op_legal(ctx, ssa, o, dest))) {
             return None;
         }
         // 各个返回（以 `func.return` 结尾的块）的值要和调用的结果类型一致
-        for &b in ssa.blocks(f.body) {
-            let Some(ret) = ssa.last_op(b).and_then(|t| ssa.get::<func::Return>(t)) else { continue };
-            if ret.operands.len() != results.len() || ret.operands.iter().zip(&results).any(|(v, r)| ssa.value_type(*v) != ssa.value_type(*r)) {
+        for &b in ssa.region_ref(f.body).blocks() {
+            let Some(ret) = ssa.block(b).last_op().and_then(|t| ssa.op_ref(t).get::<func::Return>()) else { continue };
+            if ret.operands.len() != results.len() || ret.operands.iter().zip(&results).any(|(v, r)| ssa.value(*v).ty() != ssa.value(*r).ty()) {
                 return None;
             }
         }
 
         // 复制整个函数，把它的块挪到调用处：调用所在块从调用处切开，函数体的块放在两半之间
         let mut map = Mapping::new();
-        let copy = ssa.clone_op(target, &mut map);
-        let body = ssa.regions(copy)[0];
-        let blocks = ssa.blocks(body).to_vec();
-        let head = ssa.parent_block(call)?;
-        let post = ssa.split_block(call);
-        let at = ssa.blocks(dest).iter().position(|&b| b == post)?;
+        let copy = ssa.op_mut(target).clone_op(&mut map);
+        let body = ssa.op_ref(copy).regions()[0];
+        let blocks = ssa.region_ref(body).blocks().to_vec();
+        let head = ssa.op_ref(call).parent_block()?;
+        let post = ssa.op_mut(call).split_block();
+        let at = ssa.region_ref(dest).blocks().iter().position(|&b| b == post)?;
         for (k, &b) in blocks.iter().enumerate() {
-            ssa.move_block(b, dest, at + k);
+            ssa.block_mut(b).move_to(dest, at + k);
         }
         let new_entry = blocks[0];
-        for (a, o) in ssa.args(new_entry).to_vec().into_iter().zip(operands) {
-            ssa.replace_all_uses(a, o);
+        for (a, o) in ssa.block(new_entry).args().to_vec().into_iter().zip(operands) {
+            ssa.value_mut(a).replace_all_uses(o);
         }
-        let new_ops: Vec<OpId> = blocks.iter().flat_map(|&b| ssa.block_ops(b).collect::<Vec<_>>()).flat_map(|o| ssa.preorder(o).collect::<Vec<_>>()).collect();
+        let new_ops: Vec<OpId> = blocks.iter().flat_map(|&b| ssa.block(b).ops().collect::<Vec<_>>()).flat_map(|o| ssa.op_ref(o).preorder().collect::<Vec<_>>()).collect();
         if blocks.len() == 1 {
             // 一个块：返回值直接替换调用的结果，块接回调用前后两半
-            let term = ssa.last_op(new_entry)?;
-            let vals = ssa.operands(term).to_vec();
+            let term = ssa.block(new_entry).last_op()?;
+            let vals = ssa.op_ref(term).operands().to_vec();
             for (r, v) in results.iter().zip(vals) {
-                ssa.replace_all_uses(*r, v);
+                ssa.value_mut(*r).replace_all_uses(v);
             }
-            ssa.erase(term);
-            ssa.erase(call);
-            ssa.splice(new_entry, At::End(head));
-            ssa.splice(post, At::End(head));
+            ssa.op_mut(term).erase();
+            ssa.op_mut(call).erase();
+            ssa.block_mut(new_entry).splice(At::End(head));
+            ssa.block_mut(post).splice(At::End(head));
             ssa.erase_blocks(&[new_entry, post]);
         } else {
             // 多个块：后一半带上结果作参数，各个返回改成跳到后一半
-            let tys: Vec<Type<'a>> = results.iter().map(|r| ssa.value_type(*r).clone()).collect();
+            let tys: Vec<Type<'a>> = results.iter().map(|r| ssa.value(*r).ty().clone()).collect();
             for (k, (r, ty)) in results.iter().zip(tys).enumerate() {
-                let loc = ssa.value_loc(*r).cloned();
-                let a = ssa.insert_arg(post, k, ty, loc);
-                ssa.replace_all_uses(*r, a);
+                let loc = ssa.value(*r).loc().cloned();
+                let a = ssa.block_mut(post).insert_arg(k, ty, loc);
+                ssa.value_mut(*r).replace_all_uses(a);
             }
             for &b in &blocks {
-                let Some(term) = ssa.last_op(b).filter(|&t| ssa.get::<func::Return>(t).is_some()) else { continue };
-                let vals: Vec<ValueId> = ssa.operands(term).to_vec();
+                let Some(term) = ssa.block(b).last_op().filter(|&t| ssa.op_ref(t).get::<func::Return>().is_some()) else { continue };
+                let vals: Vec<ValueId> = ssa.op_ref(term).operands().to_vec();
                 let br = cf::Br { dest: post, dest_operands: vals, ..Default::default() };
                 let name = alloc::format!("{}.{}", <cf::Br as mlircontext::Op<'a>>::DIALECT, <cf::Br as mlircontext::Op<'a>>::NAME);
                 let mut state = mlircontext::Op::state(&br);
                 state.kind = cx.dialects().kind_of(&name);
                 let made = ssa.create(name, state);
-                ssa.insert(made, At::Before(term));
-                ssa.erase(term);
+                ssa.op_mut(made).insert(At::Before(term));
+                ssa.op_mut(term).erase();
             }
-            ssa.erase(call);
-            ssa.splice(new_entry, At::End(head));
+            ssa.op_mut(call).erase();
+            ssa.block_mut(new_entry).splice(At::End(head));
             ssa.erase_blocks(&[new_entry]);
         }
         // 复制出来的空函数壳
-        ssa.erase(copy);
-        Some(new_ops.into_iter().filter(|&o| ssa.contains(o)).collect())
+        ssa.op_mut(copy).erase();
+        Some(new_ops.into_iter().filter(|&o| ssa.op_ref(o).exists()).collect())
     }
 }
 

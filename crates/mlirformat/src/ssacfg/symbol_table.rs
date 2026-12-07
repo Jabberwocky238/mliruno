@@ -66,10 +66,10 @@ impl Table<dyn SymbolOp> {
         t
     }
 
-    /// `op` 的符号名；不是登记过的符号 op 为 `None`
+    /// `op` 的符号名；不是登记过的符号 op、或没有名字（匿名 `builtin.module`）为 `None`
     #[inline]
     pub fn symbol_name(&self, op: OpRef<&SsaCfg<'_>>) -> Option<String> {
-        self.get(op.name())?.name(op)
+        self.get(op.name())?.name(op).filter(|n| !n.is_empty())
     }
 
     #[inline]
@@ -98,9 +98,7 @@ impl SymbolTable {
         let &[b] = ssa.region_ref(r).blocks() else { return None };
         let mut names = IdMap::default();
         for o in ssa.block(b).ops() {
-            if let Some(n) = symbols.symbol_name(ssa.op_ref(o))
-                && !n.is_empty()
-            {
+            if let Some(n) = symbols.symbol_name(ssa.op_ref(o)) {
                 names.entry(n).or_insert(o);
             }
         }

@@ -19,9 +19,9 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use mlircontext::{Attribute, BlockId, Context, IdMap, IdSet, OpId, Traits, Type, ValueId};
-use mlirformat::{At, Dialects, Exec, SsaCfg};
+use mlirformat::{At, Dialects, Exec, SsaCfg, SymbolOp, SymbolTables, SymbolVisibility, Table};
 
-use super::symbol_dce::{attr_refs, symbol_name, visibility};
+use super::symbol_dce::attr_refs;
 use crate::{Behaviors, BranchCx, Folded, Pass, PassCx, PassError, Point, Successor};
 
 /// 稀疏条件常量传播
@@ -54,7 +54,7 @@ impl Pass for Sccp {
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
         let ctx = cx.ctx();
         let lat = {
-            let mut s = Solver { ctx, b: &self.behaviors, ssa, lat: IdMap::default(), live: IdSet::default(), work: Vec::new(), known: IdSet::default(), root: None, callers: IdMap::default() };
+            let mut s = Solver { ctx, b: &self.behaviors, ssa, lat: IdMap::default(), live: IdSet::default(), work: Vec::new(), known: IdSet::default(), root: None, callers: IdMap::default(), symbols: Table::symbols(), tables: SymbolTables::new() };
             s.run(op);
             s.lat
         };
@@ -73,7 +73,7 @@ enum Lat {
 }
 
 fn dialect_of(ssa: &SsaCfg<'_>, op: OpId) -> String {
-    let name = ssa.name(op);
+    let name = ssa.op_ref(op).name();
     String::from(name.split_once('.').map_or(name, |(d, _)| d))
 }
 
@@ -90,21 +90,25 @@ struct Solver<'s, 'a> {
     root: Option<OpId>,
     /// 函数 → 活的调用点
     callers: IdMap<OpId, Vec<OpId>>,
+    /// 带符号的 op
+    symbols: Table<dyn SymbolOp>,
+    /// 按符号表 op 缓存的"名字 → 符号"（求解时 IR 不变）
+    tables: SymbolTables,
 }
 
 impl<'s, 'a> Solver<'s, 'a> {
     fn run(&mut self, root: OpId) {
         let ssa = self.ssa;
         self.root = Some(root);
-        self.known = known_callables(self.ctx, ssa, root);
-        for &r in ssa.regions(root) {
-            if let Some(&entry) = ssa.blocks(r).first() {
-                self.over_all(ssa.args(entry));
+        self.known = known_callables(self.ctx, &self.symbols, ssa, root);
+        for &r in ssa.op_ref(root).regions() {
+            if let Some(&entry) = ssa.region_ref(r).blocks().first() {
+                self.over_all(ssa.block(entry).args());
                 self.mark_live(entry);
             }
         }
         while let Some(o) = self.work.pop() {
-            if ssa.contains(o) {
+            if ssa.op_ref(o).exists() {
                 self.visit(o);
             }
         }
@@ -118,12 +122,12 @@ impl<'s, 'a> Solver<'s, 'a> {
     }
 
     fn known(&self, o: OpId) -> bool {
-        self.ssa.operands(o).iter().all(|v| self.lat.contains_key(v))
+        self.ssa.op_ref(o).operands().iter().all(|v| self.lat.contains_key(v))
     }
 
     fn mark_live(&mut self, b: BlockId) {
         if self.live.insert(b) {
-            self.work.extend(self.ssa.block_ops(b));
+            self.work.extend(self.ssa.block(b).ops());
         }
     }
 
@@ -136,8 +140,8 @@ impl<'s, 'a> Solver<'s, 'a> {
             Some(_) => Lat::Over,
         };
         self.lat.insert(v, next);
-        for u in self.ssa.uses(v) {
-            if self.ssa.parent_block(u.op).is_some_and(|b| self.live.contains(&b)) {
+        for u in self.ssa.value(v).uses() {
+            if self.ssa.op_ref(u.op).parent_block().is_some_and(|b| self.live.contains(&b)) {
                 self.work.push(u.op);
             }
         }
@@ -158,32 +162,32 @@ impl<'s, 'a> Solver<'s, 'a> {
 
     fn visit(&mut self, o: OpId) {
         let ssa = self.ssa;
-        if !ssa.successors(o).is_empty() {
+        if !ssa.op_ref(o).successors().is_empty() {
             return self.visit_branch(o);
         }
         if self.known.contains(&o) {
             // 调用点都已知的函数：有活的调用点时才进入
             return;
         }
-        if !ssa.regions(o).is_empty() {
+        if !ssa.op_ref(o).regions().is_empty() {
             return self.visit_region_op(o);
         }
-        match ssa.name(o) {
+        match ssa.op_ref(o).name() {
             "func.call" => return self.visit_call(o),
             "func.return" => return self.visit_return(o),
             _ => {}
         }
-        if let Some(parent) = ssa.parent_op(o)
+        if let Some(parent) = ssa.op_ref(o).parent_op()
             && self.b.region().is_terminator(ssa, o)
         {
             return self.visit_region_terminator(parent, o);
         }
-        if ssa.results(o).is_empty() || !self.known(o) {
+        if ssa.op_ref(o).results().is_empty() || !self.known(o) {
             return;
         }
-        let held: Vec<Option<Attribute<'static>>> = ssa.operands(o).iter().map(|&v| self.konst(v)).collect();
+        let held: Vec<Option<Attribute<'static>>> = ssa.op_ref(o).operands().iter().map(|&v| self.konst(v)).collect();
         let consts: Vec<Option<&Attribute<'_>>> = held.iter().map(Option::as_ref).collect();
-        let results = ssa.results(o);
+        let results = ssa.op_ref(o).results();
         match self.b.fold().fold_with(self.ctx, ssa, o, &consts) {
             Some(rs) if rs.len() == results.len() => {
                 let dialect = dialect_of(ssa, o);
@@ -202,22 +206,22 @@ impl<'s, 'a> Solver<'s, 'a> {
     /// 被调者调用点都已知时，入口块参数并上实参、入口块变活。否则结果不定
     fn visit_call(&mut self, call: OpId) {
         let ssa = self.ssa;
-        let Some(f) = self.callee(call) else { return self.over_all(ssa.results(call)) };
+        let Some(f) = self.callee(call) else { return self.over_all(ssa.op_ref(call).results()) };
         let callers = self.callers.entry(f).or_default();
         if !callers.contains(&call) {
             callers.push(call);
             // 已经看过的 return 要再看一遍，把值传给这个新调用点
-            for &r in ssa.regions(f) {
-                for &b in ssa.blocks(r) {
+            for &r in ssa.op_ref(f).regions() {
+                for &b in ssa.region_ref(r).blocks() {
                     if self.live.contains(&b) {
-                        self.work.extend(ssa.last_op(b));
+                        self.work.extend(ssa.block(b).last_op());
                     }
                 }
             }
         }
         if self.known.contains(&f) {
-            let Some(&entry) = ssa.regions(f).first().and_then(|&r| ssa.blocks(r).first()) else { return };
-            for (&a, &v) in ssa.args(entry).iter().zip(ssa.operands(call)) {
+            let Some(&entry) = ssa.op_ref(f).regions().first().and_then(|&r| ssa.region_ref(r).blocks().first()) else { return };
+            for (&a, &v) in ssa.block(entry).args().iter().zip(ssa.op_ref(call).operands()) {
                 self.copy(a, v);
             }
             self.mark_live(entry);
@@ -227,40 +231,38 @@ impl<'s, 'a> Solver<'s, 'a> {
     /// `func.return`：把操作数并到所在函数各活调用点的结果上
     fn visit_return(&mut self, ret: OpId) {
         let ssa = self.ssa;
-        let Some(f) = ssa.parent_op(ret) else { return };
+        let Some(f) = ssa.op_ref(ret).parent_op() else { return };
         let Some(callers) = self.callers.get(&f).cloned() else { return };
         for c in callers {
-            for (&r, &v) in ssa.results(c).iter().zip(ssa.operands(ret)) {
+            for (&r, &v) in ssa.op_ref(c).results().iter().zip(ssa.op_ref(ret).operands()) {
                 self.copy(r, v);
             }
         }
     }
 
     /// `func.call` 的被调者：本 pass 所在符号表里带函数体的 `func.func`
-    fn callee(&self, call: OpId) -> Option<OpId> {
+    fn callee(&mut self, call: OpId) -> Option<OpId> {
         let ssa = self.ssa;
-        let o = ssa.op(call);
+        let o = ssa.op_ref(call).data();
         let Some(Attribute::SymbolRef(path)) = o.prop("callee").or_else(|| o.attr("callee")).and_then(|a| a.value.as_ref()) else { return None };
         let [name] = path.as_slice() else { return None };
-        let table = ssa.ancestors(call).find(|&p| self.ctx.has_trait(ssa.op(p), Traits::SYMBOL_TABLE))?;
-        let r = *ssa.regions(table).first()?;
-        let f = ssa.blocks(r).iter().find_map(|&b| ssa.block_ops(b).find(|&x| symbol_name(ssa.op(x)) == Some(&**name)))?;
-        let body = ssa.regions(f).first().is_some_and(|&r| !ssa.blocks(r).is_empty());
-        (ssa.name(f) == "func.func" && body && self.in_scope(f)).then_some(f)
+        let f = self.tables.lookup_near(self.ctx, &self.symbols, ssa, call, name)?;
+        let body = ssa.op_ref(f).regions().first().is_some_and(|&r| !ssa.region_ref(r).blocks().is_empty());
+        (ssa.op_ref(f).name() == "func.func" && body && self.in_scope(f)).then_some(f)
     }
 
     /// `op` 在本 pass 范围内（pass 所在 op 之下）
     fn in_scope(&self, op: OpId) -> bool {
-        self.ssa.ancestors(op).any(|p| Some(p) == self.root)
+        self.ssa.op_ref(op).ancestors().any(|p| Some(p) == self.root)
     }
 
     /// 带后继的终结符
     fn visit_branch(&mut self, o: OpId) {
         let ssa = self.ssa;
-        let succs = ssa.successors(o);
+        let succs = ssa.op_ref(o).successors();
         if !self.b.branch().is_branch(ssa, o) {
             for &s in succs {
-                self.over_all(ssa.args(s));
+                self.over_all(ssa.block(s).args());
                 self.mark_live(s);
             }
             return;
@@ -275,7 +277,7 @@ impl<'s, 'a> Solver<'s, 'a> {
         };
         for i in which {
             let dest = succs[i];
-            let args = ssa.args(dest);
+            let args = ssa.block(dest).args();
             match self.b.branch().operands(ssa, o, i) {
                 Some(vs) => {
                     for (k, &a) in args.iter().enumerate() {
@@ -299,13 +301,13 @@ impl<'s, 'a> Solver<'s, 'a> {
             Some(s) => s,
             None => {
                 // 没登记：各 region 入口块活、入口块参数不定，结果不定
-                for &r in ssa.regions(o) {
-                    if let Some(&entry) = ssa.blocks(r).first() {
-                        self.over_all(ssa.args(entry));
+                for &r in ssa.op_ref(o).regions() {
+                    if let Some(&entry) = ssa.region_ref(r).blocks().first() {
+                        self.over_all(ssa.block(entry).args());
                         self.mark_live(entry);
                     }
                 }
-                return self.over_all(ssa.results(o));
+                return self.over_all(ssa.op_ref(o).results());
             }
         };
         if !self.known(o) {
@@ -335,11 +337,11 @@ impl<'s, 'a> Solver<'s, 'a> {
         let rt = self.b.region();
         let targets: &[ValueId] = match to {
             Successor::Region(i) => {
-                let Some(&entry) = ssa.regions(op).get(i).and_then(|&r| ssa.blocks(r).first()) else { return };
+                let Some(&entry) = ssa.op_ref(op).regions().get(i).and_then(|&r| ssa.region_ref(r).blocks().first()) else { return };
                 self.mark_live(entry);
-                ssa.args(entry)
+                ssa.block(entry).args()
             }
-            Successor::Parent => ssa.results(op),
+            Successor::Parent => ssa.op_ref(op).results(),
         };
         let range = rt.input_range(ssa, op, to).unwrap_or(0..0);
         for (k, &v) in targets.iter().enumerate() {
@@ -351,7 +353,7 @@ impl<'s, 'a> Solver<'s, 'a> {
         match rt.successor_operands(ssa, op, from, to) {
             Some((owner, ops)) => {
                 for (k, &input) in ops.zip(inputs) {
-                    self.copy(input, ssa.operand(owner, k));
+                    self.copy(input, ssa.op_ref(owner).operand(k));
                 }
             }
             None => self.over_all(inputs),
@@ -362,44 +364,45 @@ impl<'s, 'a> Solver<'s, 'a> {
 /// 调用点都已知的函数（MLIR `DeadCodeAnalysis::initializeSymbolCallables` + `SymbolTable::walkSymbolTables`）：
 /// 各符号表里带函数体、不是 public 的 `func.func`，所在符号表的符号用处都看得见，且它的符号除了 `func.call` 以外没人引用。
 /// 用处看得见：pass 所在 op 是最外层；或者某层外层（含自身）符号表没有名字或是 private；或者某层外层不是符号表
-fn known_callables(ctx: &Context, ssa: &SsaCfg<'_>, root: OpId) -> IdSet<OpId> {
+fn known_callables(ctx: &Context, symbols: &Table<dyn SymbolOp>, ssa: &SsaCfg<'_>, root: OpId) -> IdSet<OpId> {
     let mut out = IdSet::default();
-    walk_tables(ctx, ssa, root, ssa.parent_op(root).is_none(), &mut out);
+    walk_tables(ctx, symbols, ssa, root, ssa.op_ref(root).parent_op().is_none(), &mut out);
     out
 }
 
-fn walk_tables(ctx: &Context, ssa: &SsaCfg<'_>, op: OpId, mut visible: bool, out: &mut IdSet<OpId>) {
-    let o = ssa.op(op);
+fn walk_tables(ctx: &Context, symbols: &Table<dyn SymbolOp>, ssa: &SsaCfg<'_>, op: OpId, mut visible: bool, out: &mut IdSet<OpId>) {
+    let o = ssa.op_ref(op).data();
     let table = ctx.has_trait(o, Traits::SYMBOL_TABLE);
     if table {
-        visible |= symbol_name(o).is_none() || visibility(o) == "private";
+        let r = ssa.op_ref(op);
+        visible |= symbols.symbol_name(r).is_none() || symbols.symbol_visibility(r) == Some(SymbolVisibility::Private);
     } else {
         visible = true;
     }
-    for &r in ssa.regions(op) {
-        for &b in ssa.blocks(r) {
-            for x in ssa.block_ops(b) {
-                walk_tables(ctx, ssa, x, visible, out);
+    for &r in ssa.op_ref(op).regions() {
+        for &b in ssa.region_ref(r).blocks() {
+            for x in ssa.block(b).ops() {
+                walk_tables(ctx, symbols, ssa, x, visible, out);
             }
         }
     }
     if table && visible {
-        table_callables(ssa, op, out);
+        table_callables(symbols, ssa, op, out);
     }
 }
 
 /// 符号表 `table` 里调用点都已知的函数
-fn table_callables(ssa: &SsaCfg<'_>, table: OpId, out: &mut IdSet<OpId>) {
-    let Some(&r) = ssa.regions(table).first() else { return };
+fn table_callables(symbols: &Table<dyn SymbolOp>, ssa: &SsaCfg<'_>, table: OpId, out: &mut IdSet<OpId>) {
+    let Some(&r) = ssa.op_ref(table).regions().first() else { return };
     let mut by_name: Vec<(String, OpId)> = Vec::new();
-    for &b in ssa.blocks(r) {
-        for f in ssa.block_ops(b) {
-            let op = ssa.op(f);
-            let body = ssa.regions(f).first().is_some_and(|&r| !ssa.blocks(r).is_empty());
-            if &**op.name() == "func.func" && body && visibility(op) != "public"
-                && let Some(n) = symbol_name(op)
+    for &b in ssa.region_ref(r).blocks() {
+        for f in ssa.block(b).ops() {
+            let op = ssa.op_ref(f).data();
+            let body = ssa.op_ref(f).regions().first().is_some_and(|&r| !ssa.region_ref(r).blocks().is_empty());
+            if &**op.name() == "func.func" && body && symbols.symbol_visibility(ssa.op_ref(f)).unwrap_or_default() != SymbolVisibility::Public
+                && let Some(n) = symbols.symbol_name(ssa.op_ref(f))
             {
-                by_name.push((String::from(n), f));
+                by_name.push((n, f));
             }
         }
     }
@@ -408,11 +411,11 @@ fn table_callables(ssa: &SsaCfg<'_>, table: OpId, out: &mut IdSet<OpId>) {
     }
     // 符号表里除调用以外的引用（路径上任何一段同名都算，从严）
     let mut refs = Vec::new();
-    for o in ssa.preorder(table).skip(1) {
-        if ssa.name(o) == "func.call" {
+    for o in ssa.op_ref(table).preorder().skip(1) {
+        if ssa.op_ref(o).name() == "func.call" {
             continue;
         }
-        let op = ssa.op(o);
+        let op = ssa.op_ref(o).data();
         if let Some(p) = op.props() {
             attr_refs(p, &mut refs);
         }
@@ -444,29 +447,29 @@ impl<'s, 'a> Rewrite<'s, 'a> {
     fn run(&mut self, ssa: &mut SsaCfg<'a>, root: OpId) {
         let mut work: Vec<BlockId> = Vec::new();
         let push = |ssa: &SsaCfg<'a>, o: OpId, work: &mut Vec<BlockId>| {
-            for &r in ssa.regions(o) {
-                work.extend(ssa.blocks(r).iter().rev());
+            for &r in ssa.op_ref(o).regions() {
+                work.extend(ssa.region_ref(r).blocks().iter().rev());
             }
         };
         push(ssa, root, &mut work);
         while let Some(b) = work.pop() {
-            let ops: Vec<OpId> = ssa.block_ops(b).collect();
+            let ops: Vec<OpId> = ssa.block(b).ops().collect();
             for o in ops {
-                if !ssa.contains(o) {
+                if !ssa.op_ref(o).exists() {
                     continue;
                 }
-                let results = ssa.results(o).to_vec();
+                let results = ssa.op_ref(o).results().to_vec();
                 let mut all = !results.is_empty();
                 for r in results {
                     all &= self.replace(ssa, r, b);
                 }
                 if all && self.b.effects().would_be_trivially_dead(self.ctx, ssa, o) {
-                    ssa.erase(o);
+                    ssa.op_mut(o).erase();
                     continue;
                 }
                 push(ssa, o, &mut work);
             }
-            for a in ssa.args(b).to_vec() {
+            for a in ssa.block(b).args().to_vec() {
                 self.replace(ssa, a, b);
             }
         }
@@ -475,11 +478,11 @@ impl<'s, 'a> Rewrite<'s, 'a> {
     /// 块 `b` 外面最近的隔离 op（或 pass 所在的 op）第一个 region 的入口块
     fn insertion_block(&self, ssa: &SsaCfg<'_>, mut b: BlockId) -> Option<BlockId> {
         loop {
-            let op = ssa.region_parent(ssa.block_parent(b)?)?;
-            if op == self.root || self.ctx.has_trait(ssa.op(op), Traits::IS_ISOLATED_FROM_ABOVE) {
-                return ssa.blocks(*ssa.regions(op).first()?).first().copied();
+            let op = ssa.region_ref(ssa.block(b).parent()?).parent()?;
+            if op == self.root || self.ctx.has_trait(ssa.op_ref(op).data(), Traits::IS_ISOLATED_FROM_ABOVE) {
+                return ssa.region_ref(*ssa.op_ref(op).regions().first()?).blocks().first().copied();
             }
-            b = ssa.parent_block(op)?;
+            b = ssa.op_ref(op).parent_block()?;
         }
     }
 
@@ -487,7 +490,7 @@ impl<'s, 'a> Rewrite<'s, 'a> {
     fn replace(&mut self, ssa: &mut SsaCfg<'a>, v: ValueId, at: BlockId) -> bool {
         let Some(Lat::Const(a, dialect)) = self.lat.get(&v) else { return false };
         let Some(ib) = self.insertion_block(ssa, at) else { return false };
-        let ty = ssa.value_type(v).clone();
+        let ty = ssa.value(v).ty().clone();
         let made = self.made.entry(ib).or_default();
         let c = match made.iter().find(|m| m.0 == *dialect && m.1 == *a && m.2 == ty) {
             Some(m) => m.3,
@@ -495,18 +498,18 @@ impl<'s, 'a> Rewrite<'s, 'a> {
                 let Some((name, mut st)) = self.b.fold().materialize(dialect, a, &ty) else { return false };
                 st.kind = self.dialects.kind_of(&name);
                 let c = ssa.create(name, st);
-                ssa.insert(c, At::Start(ib));
-                if !self.ctx.has_trait(ssa.op(c), Traits::CONSTANT_LIKE) || ssa.results(c).len() != 1 {
-                    ssa.erase(c);
+                ssa.op_mut(c).insert(At::Start(ib));
+                if !self.ctx.has_trait(ssa.op_ref(c).data(), Traits::CONSTANT_LIKE) || ssa.op_ref(c).results().len() != 1 {
+                    ssa.op_mut(c).erase();
                     return false;
                 }
-                let r = ssa.result(c, 0);
+                let r = ssa.op_ref(c).result(0);
                 made.push((dialect.clone(), a.clone(), ty, r));
                 r
             }
         };
         if c != v {
-            ssa.replace_all_uses(v, c);
+            ssa.value_mut(v).replace_all_uses(c);
         }
         true
     }
