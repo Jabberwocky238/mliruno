@@ -168,3 +168,30 @@ fn conditional_implicit_operand() {
         "%0 = \"t.arg\"() : () -> !aarch64.x<0>\n%1 = \"t.arg\"() : () -> !aarch64.nzcv\n%2 = \"t.fsel\"(%0, %1) <{dynamic}> : (!aarch64.x<0>, !aarch64.nzcv) -> !aarch64.x<2>\n%3 = \"t.fsel\"(%0) : (!aarch64.x<0>) -> !aarch64.x<2>\n\"t.ret\"(%2, %3) : (!aarch64.x<2>, !aarch64.x<2>) -> ()\n",
     );
 }
+
+/// `Op::SLOTS`：每个字段一项、按字段次序；属性槽 `Option` 与单元属性可缺；`OPCODE` 缺省为 `None`
+#[test]
+fn slots() {
+    use mlircontext::{Op, Slot, SlotArity, SlotRole};
+    let s = <crate::dialects::cf::CondBr as Op<'_>>::SLOTS;
+    let got: Vec<(SlotRole, &str, SlotArity)> = s.iter().map(|x| (x.role, x.name, x.arity)).collect();
+    assert_eq!(
+        got,
+        [
+            (SlotRole::Operand, "condition", SlotArity::One),
+            (SlotRole::Prop, "branch_weights", SlotArity::Optional),
+            (SlotRole::Successor, "trueDest", SlotArity::One),
+            (SlotRole::Operand, "trueDestOperands", SlotArity::Variadic),
+            (SlotRole::Successor, "falseDest", SlotArity::One),
+            (SlotRole::Operand, "falseDestOperands", SlotArity::Variadic),
+        ]
+    );
+    assert_eq!(s[1].dense, Some("i32"));
+    assert_eq!(Slot::of(s, SlotRole::Operand).count(), 3);
+    let f = <crate::dialects::scf::For as Op<'_>>::SLOTS;
+    let unsigned = f.iter().find(|x| x.name == "unsignedCmp").expect("unsignedCmp");
+    assert_eq!((unsigned.role, unsigned.arity, unsigned.rust), (SlotRole::Prop, SlotArity::Optional, "bool"));
+    let results = f.iter().find(|x| x.role == SlotRole::Result).expect("results");
+    assert_eq!((results.name, results.arity), ("results", SlotArity::Variadic));
+    assert_eq!(<AddI as Op<'_>>::OPCODE, None);
+}

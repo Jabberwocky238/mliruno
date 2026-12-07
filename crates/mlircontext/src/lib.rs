@@ -11,6 +11,7 @@ mod diag;
 mod hash;
 mod op;
 mod operation;
+mod slot;
 mod trait_names;
 mod traits;
 // borrowed from the old mliruno mlircontext as they are
@@ -23,6 +24,7 @@ pub use diag::{Diagnostic, Diagnostics, Severity};
 pub use hash::{IdHasher, IdMap, IdSet};
 pub use op::Op;
 pub use operation::{Ids, Operation, OperationState, Part};
+pub use slot::{Slot, SlotArity, SlotRole};
 pub use trait_names::Traits;
 pub use traits::{AttrTrait, TypeTrait};
 pub use values::{AffineBin, AffineExpr, AffineMap, ApFloat, ApInt, Const, Error, AffineSet, IntoStatic, Loc, MemRefType, Reborrow, Scalar, Sep, ShapedType, Signature, StridedLayout, TensorType, Untyped, VectorType, WideFloat, UNKNOWN_LOC};

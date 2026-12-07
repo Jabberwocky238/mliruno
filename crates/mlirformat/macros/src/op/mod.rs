@@ -37,11 +37,13 @@ pub struct Args {
     /// `generic_when = f`（`fn f(&self, ssa: &SsaCfg) -> bool`）：为真时 custom 输出里改写通用格式。
     /// 双重身份的 op（上游向量 op 分配寄存器之后）custom 格式写不出寄存器结果时用。
     generic_when: Option<syn::Path>,
+    /// `opcode = N`：字节码里的指令编号（`Op::OPCODE`）
+    opcode: Option<syn::LitInt>,
 }
 
 impl Parse for Args {
     fn parse(input: ParseStream) -> syn::Result<Self> {
-        let mut a = Self { name: input.parse()?, format: None, asmfmt: None, mcfmt: None, op_en: None, disp8n: None, traits: Vec::new(), matches: Vec::new(), default_dialect: None, terminator: None, asm_name: None, asm_names: None, generic_only: false, generic_when: None };
+        let mut a = Self { name: input.parse()?, format: None, asmfmt: None, mcfmt: None, op_en: None, disp8n: None, traits: Vec::new(), matches: Vec::new(), default_dialect: None, terminator: None, asm_name: None, asm_names: None, generic_only: false, generic_when: None, opcode: None };
         while input.parse::<Option<Token![,]>>()?.is_some() && !input.is_empty() {
             let key: Ident = input.parse()?;
             let lit = |input: ParseStream| -> syn::Result<LitStr> {
@@ -58,6 +60,10 @@ impl Parse for Args {
                 "terminator" => a.terminator = Some(lit(input)?),
                 "asm_name" => a.asm_name = Some(lit(input)?),
                 "generic_only" => a.generic_only = true,
+                "opcode" => {
+                    input.parse::<Token![=]>()?;
+                    a.opcode = Some(input.parse()?);
+                }
                 "asm_names" => {
                     input.parse::<Token![=]>()?;
                     a.asm_names = Some(input.parse()?);
@@ -88,7 +94,7 @@ impl Parse for Args {
                         }
                     }
                 }
-                _ => return Err(Error::new(key.span(), "expected `format`, `asmfmt`, `mcfmt`, `op_en`, `disp8n`, `traits(..)`, `default_dialect`, `terminator`, `asm_name`, `asm_names`, `generic_only` or `generic_when`")),
+                _ => return Err(Error::new(key.span(), "expected `format`, `asmfmt`, `mcfmt`, `op_en`, `disp8n`, `traits(..)`, `default_dialect`, `terminator`, `asm_name`, `asm_names`, `generic_only`, `generic_when` or `opcode`")),
             }
         }
         Ok(a)
@@ -800,9 +806,16 @@ fn op_impl(s: &Schema, args: &Args, dialect: &str, short: &str) -> TokenStream {
             }
         })
         .collect();
+    let slots = slots(s);
+    let opcode = match &args.opcode {
+        Some(n) => quote!(::core::option::Option::Some(#n)),
+        None => quote!(::core::option::Option::None),
+    };
     quote! {
         impl<'a> ::mliruno::context::Op<'a> for #ident {
             const NAME: &str = #short;
+            const SLOTS: &'static [::mliruno::context::Slot] = &[#(#slots),*];
+            const OPCODE: ::core::option::Option<u32> = #opcode;
             const DIALECT: &str = #dialect;
             const ISOLATED_FROM_ABOVE: bool = #isolated;
             const DEFAULT_DIALECT: &str = #default_dialect;
@@ -830,6 +843,55 @@ fn op_impl(s: &Schema, args: &Args, dialect: &str, short: &str) -> TokenStream {
 
 /// custom 形式下结果的名字：`asm_name = ".."`、`asm_names = f`（`fn f(op: &Self, ssa: &SsaCfg) -> Vec<Option<String>>`），
 /// 或多个结果时的缺省名字；手写 IRPrint 的 op 在 `result_names` 里转调 `__result_names`
+/// `Op::SLOTS`：每个字段一项（宏按 traits 合成的类型变量不是字段，不列）
+fn slots(s: &Schema) -> Vec<TokenStream> {
+    let opt = |x: &Option<String>| match x {
+        Some(v) => quote!(::core::option::Option::Some(#v)),
+        None => quote!(::core::option::Option::None),
+    };
+    s.fields
+        .iter()
+        .filter_map(|f| {
+            let role = match &f.role {
+                Role::Operand { .. } => quote!(Operand),
+                Role::Result { .. } => quote!(Result),
+                Role::Successor => quote!(Successor),
+                Role::Region => quote!(Region),
+                Role::Prop { .. } => quote!(Prop),
+                Role::TypeVar => return None,
+            };
+            let (arity, inner) = arity_of(&f.ty);
+            let rust = last_segment(inner).unwrap_or_default();
+            // 属性槽：`Option<..>` 与单元属性（`bool`）可缺；其余按字段本身的个数
+            let arity = match (&f.role, arity) {
+                (Role::Prop { .. }, Arity::Optional) => quote!(Optional),
+                (Role::Prop { .. }, _) if rust == "bool" => quote!(Optional),
+                (Role::Prop { .. }, _) => quote!(One),
+                (_, Arity::One) => quote!(One),
+                (_, Arity::Optional) => quote!(Optional),
+                (_, Arity::Variadic) => quote!(Variadic),
+            };
+            let (int, dense, dialect, symbol) = match &f.role {
+                Role::Prop { int, dense, dialect, symbol, .. } => (opt(int), opt(dense), opt(dialect), *symbol),
+                _ => (opt(&None), opt(&None), opt(&None), false),
+            };
+            let name = &f.name;
+            Some(quote! {
+                ::mliruno::context::Slot {
+                    role: ::mliruno::context::SlotRole::#role,
+                    name: #name,
+                    arity: ::mliruno::context::SlotArity::#arity,
+                    int: #int,
+                    dense: #dense,
+                    dialect: #dialect,
+                    symbol: #symbol,
+                    rust: #rust,
+                }
+            })
+        })
+        .collect()
+}
+
 fn result_names(s: &Schema, args: &Args) -> TokenStream {
     let ident = &s.ident;
     let body = match (&args.asm_name, &args.asm_names) {

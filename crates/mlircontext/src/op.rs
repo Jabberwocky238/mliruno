@@ -1,4 +1,4 @@
-use crate::{Operation, OperationState};
+use crate::{Operation, OperationState, Slot};
 
 /// 结构化的 op：一个 `#[derive(Default)]`、字段 `pub` 的结构体，
 /// 必须能从无类型的 [`Operation`] 转换而来（不匹配则失败）。
@@ -16,6 +16,10 @@ pub trait Op<'a>: Default + for<'o> TryFrom<&'o Operation<'a>> {
     /// custom 形式下是否给结果起自己的名字（MLIR 的 `getAsmResultNames`，即 IRPrint 覆盖了 `result_names`）。
     /// 为 `false` 时打印器不必为取名字把 op 转成结构体；覆盖了 `result_names` 的 op 必须设为 `true`。
     const CUSTOM_RESULT_NAMES: bool = false;
+    /// 槽位表：每个字段一项，按字段次序（[`Slot`]）。`#[mlir::op]` 生成；手写的 op 可以不给。
+    const SLOTS: &'static [Slot] = &[];
+    /// 字节码里的指令编号（宏参数 `opcode = N`）：按编号编码的方言（CalVX 的 `.cvxo`）用；没有为 `None`。
+    const OPCODE: Option<u32> = None;
 
     /// 写回：本结构体建成 op 所需的各分组（operand、结果类型、successor、region 个数）、properties 与属性。
     /// 与 `TryFrom<&Operation>` 成对。
