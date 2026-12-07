@@ -53,7 +53,7 @@ fn print_attributions(p: &Printer<'_>, ssa: &SsaCfg<'_>, kw: &str, args: &[Value
     if args.is_empty() {
         return String::new();
     }
-    let parts: Vec<String> = args.iter().enumerate().map(|(i, v)| format!("{} : {}{}", p.value(*v), ssa.value_type(*v), dict_text(dict_at(dicts, i)))).collect();
+    let parts: Vec<String> = args.iter().enumerate().map(|(i, v)| format!("{} : {}{}", p.value(*v), ssa.value(*v).ty(), dict_text(dict_at(dicts, i)))).collect();
     format!(" {kw}({})", parts.join(", "))
 }
 
@@ -103,11 +103,11 @@ impl IRPrint for Func {
             Some(Attribute::Str { lit, .. }) => String::from(&**lit),
             _ => String::new(),
         };
-        let entry = ssa.blocks(self.body).first().copied();
+        let entry = ssa.region_ref(self.body).blocks().first().copied();
         let mut out = format!(" {}", crate::Printer::symbol_text(&name));
         out.push_str(&print_args(p, ssa, entry, inputs, &self.arg_attrs));
         out.push_str(&print_results(results, &self.res_attrs));
-        let extra: Vec<ValueId> = entry.map(|b| ssa.args(b).iter().skip(inputs.len()).copied().collect()).unwrap_or_default();
+        let extra: Vec<ValueId> = entry.map(|b| ssa.block(b).args().iter().skip(inputs.len()).copied().collect()).unwrap_or_default();
         let workgroups = match &self.workgroup_attributions {
             Some(Attribute::Int { lit, .. }) => lit.trim().parse().unwrap_or(0),
             _ => 0,

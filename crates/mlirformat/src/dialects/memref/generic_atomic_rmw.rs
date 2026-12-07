@@ -35,7 +35,7 @@ impl<'a> IRParse<'a> for GenericAtomicRMWOp {
 
 impl IRPrint for GenericAtomicRMWOp {
     fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let mut out = format!(" {}[{}] : {} ", p.value(self.memref), p.values(&self.indices), ssa.value_type(self.memref));
+        let mut out = format!(" {}[{}] : {} ", p.value(self.memref), p.values(&self.indices), ssa.value(self.memref).ty());
         out.push_str(&p.region(ctx, ssa, self.atomic_body, true));
         out.push_str(&p.attr_dict(&self.attrs, &[]));
         out

@@ -34,8 +34,8 @@ fn module<'a>(ds: &Dialects, ctx: &Context, n: usize) -> SsaCfg<'a> {
     for i in 0..n {
         let f = FuncOp { sym_name: format!("f{i}"), sym_visibility: (i % 3 == 0).then(|| "private".into()), ..FuncOp::default() };
         let op = ssa.create("func.func", mlircontext::Op::state(&f));
-        ssa.insert(op, At::End(top));
-        let r = ssa.region(op, 0);
+        ssa.op_mut(op).insert(At::End(top));
+        let r = ssa.op_ref(op).region(0);
         let mut src = String::new();
         for k in 0..(i * 7) % 23 {
             src += &format!("add x{}, x{}, #{}\n", k % 8, (k + 1) % 8, k);
@@ -123,7 +123,7 @@ fn streamed_error_is_reported() {
     let mut ssa = module(&ds, &ctx, 2);
     let top = ssa.top();
     let op = ssa.create("func.return", Default::default());
-    ssa.insert(op, At::End(top));
+    ssa.op_mut(op).insert(At::End(top));
     let pool = ThreadMulti::from(NonZeroUsize::new(2).unwrap());
     let r = ElfWriter::new(Aarch64::new()).write_module(&ObjectBuilder::new(), &pool, &ds, &ctx, &ssa, top, &mut Cursor::new(Vec::new()));
     assert!(r.is_err());

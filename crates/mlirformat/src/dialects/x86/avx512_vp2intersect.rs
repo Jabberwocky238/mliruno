@@ -53,7 +53,7 @@ impl Vp2IntersectOp {
     fn raw(&self, ssa: &SsaCfg<'_>) -> Result<(Raw, &'static str, VecWidth), PrintError> {
         let ((a, an), (b, bn)) = (vreg_of(ssa, self.a, OP)?, vreg_of(ssa, self.b, OP)?);
         let Some(&(_, m, w)) = FORMS.iter().find(|f| Some(f.0) == a.elem) else {
-            return Err(PrintError::new(format!("{OP}: 源 {} 没带 i32 / i64 元素类型", ssa.value_type(self.a))));
+            return Err(PrintError::new(format!("{OP}: 源 {} 没带 i32 / i64 元素类型", ssa.value(self.a).ty())));
         };
         if a.width != b.width {
             return Err(PrintError::new(format!("{OP}: 两个源宽度不同")));

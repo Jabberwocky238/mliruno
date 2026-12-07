@@ -44,8 +44,8 @@ fn all_const(ssa: &SsaCfg<'_>, statics: &Attribute<'_>, dynamic: &[ValueId], wan
             return v == want;
         }
         let Some(x) = d.next() else { return false };
-        let Some(o) = ssa.defining_op(*x) else { return false };
-        let op = ssa.op(o);
+        let Some(o) = ssa.value(*x).defining_op() else { return false };
+        let op = ssa.op_ref(o).data();
         let value = match op.props() {
             Some(Attribute::Dict(ps)) => ps.iter().find(|a| &*a.name == "value").and_then(|a| a.value.clone()),
             _ => None,
@@ -100,7 +100,7 @@ impl<'a> IRParse<'a> for ForallOp {
 
 impl IRPrint for ForallOp {
     fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let entry = ssa.blocks(self.region).first().map(|b| ssa.args(*b).to_vec()).unwrap_or_default();
+        let entry = ssa.region_ref(self.region).blocks().first().map(|b| ssa.block(*b).args().to_vec()).unwrap_or_default();
         let n = self.static_upper_bound.dense_values().map_or(0, |v| v.len());
         let (ivs, outs) = entry.split_at(n.min(entry.len()));
         let mut out = format!(" ({}", p.values(ivs));

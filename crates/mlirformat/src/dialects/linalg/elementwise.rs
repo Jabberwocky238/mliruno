@@ -93,7 +93,7 @@ impl<'a> IRParse<'a> for Elementwise {
 impl IRPrint for Elementwise {
     fn ir_print(&self, _: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
         let n = self.inputs.len() + self.outputs.len();
-        let rank = self.outputs.last().and_then(|&v| ssa.value_type(v).dims()).map_or(0, |d| d.len() as u32);
+        let rank = self.outputs.last().and_then(|&v| ssa.value(v).ty().dims()).map_or(0, |d| d.len() as u32);
         let maps = self.indexing_maps.as_ref().filter(|m| !is_default_maps(m, &Self::default_maps(n, rank)));
         format!(" kind={}{}", self.kind, print_named(p, ssa, maps, &[], &self.attrs, &self.inputs, &self.outputs, &self.result_tensors))
     }

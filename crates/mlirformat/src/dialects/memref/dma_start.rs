@@ -65,7 +65,7 @@ impl<'a> IRParse<'a> for DmaStartOp {
 impl IRPrint for DmaStartOp {
     fn ir_print(&self, _: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
         let vs = &self.operands;
-        let ty = |i: usize| vs.get(i).map(|v| ssa.value_type(*v).clone()).unwrap_or_default();
+        let ty = |i: usize| vs.get(i).map(|v| ssa.value(*v).ty().clone()).unwrap_or_default();
         let src_rank = rank(&ty(0));
         let dst = 1 + src_rank;
         let dst_rank = rank(&ty(dst));

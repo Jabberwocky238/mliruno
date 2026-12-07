@@ -27,6 +27,6 @@ impl<'a> IRParse<'a> for VectorLoadOp {
 impl IRPrint for VectorLoadOp {
     fn ir_print(&self, _: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
         let access = show_access(p, &self.map, &self.indices);
-        format!(" {}{access}{} : {}, {}", p.value(self.memref), p.attr_dict(&self.attrs, &[]), ssa.value_type(self.memref), self.result)
+        format!(" {}{access}{} : {}, {}", p.value(self.memref), p.attr_dict(&self.attrs, &[]), ssa.value(self.memref).ty(), self.result)
     }
 }

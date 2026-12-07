@@ -63,10 +63,10 @@ impl TileMulFOp {
 
     /// 按 `lhs` 的元素类型选指令
     fn form(&self, ssa: &SsaCfg<'_>) -> Result<&'static VForm, PrintError> {
-        match Tmm::from_type(ssa.value_type(self.lhs)).ok().and_then(|t| t.elem) {
+        match Tmm::from_type(ssa.value(self.lhs).ty()).ok().and_then(|t| t.elem) {
             Some(Elem::Bf16) => Ok(&FORMS[0]),
             Some(Elem::F16) => Ok(&FORMS[1]),
-            _ => Err(PrintError::new(format!("x86.amx.tile_mulf: lhs 的类型 {} 不是带 bf16 / f16 元素类型的 tile 寄存器", ssa.value_type(self.lhs)))),
+            _ => Err(PrintError::new(format!("x86.amx.tile_mulf: lhs 的类型 {} 不是带 bf16 / f16 元素类型的 tile 寄存器", ssa.value(self.lhs).ty()))),
         }
     }
 

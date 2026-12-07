@@ -256,7 +256,7 @@ where
 pub(super) fn print_semi_op(p: &Printer<'_>, ssa: &SsaCfg<'_>, s: &OperationState<'_>, defaults: &[(&str, &str)]) -> String {
     let target = s.operands.to_vec()[0];
     let results: Vec<Type<'_>> = s.results.to_vec();
-    format!(" {}{} : {}", p.value(target), dict(p, s, &[], defaults, false), show_semi(ssa.value_type(target), &results))
+    format!(" {}{} : {}", p.value(target), dict(p, s, &[], defaults, false), show_semi(ssa.value(target).ty(), &results))
 }
 
 // ---- 整数数组 ----
@@ -443,7 +443,7 @@ pub(super) fn show_alignments(a: &Attribute<'_>) -> String {
 
 /// 一组 operand 的类型
 pub(super) fn types_of<'s>(ssa: &'s SsaCfg<'_>, vs: &[ValueId]) -> Vec<Type<'s>> {
-    vs.iter().map(|v| ssa.value_type(*v).clone()).collect()
+    vs.iter().map(|v| ssa.value(*v).ty().clone()).collect()
 }
 
 /// ` kw = [..]`：属性有值时

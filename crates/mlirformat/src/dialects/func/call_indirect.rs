@@ -29,7 +29,7 @@ impl<'a> IRParse<'a> for CallIndirect {
 
 impl IRPrint for CallIndirect {
     fn ir_print(&self, _: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let ins: Vec<Type<'_>> = self.callee_operands.iter().map(|v| ssa.value_type(*v).clone()).collect();
+        let ins: Vec<Type<'_>> = self.callee_operands.iter().map(|v| ssa.value(*v).ty().clone()).collect();
         format!(" {}({}){} : {}", p.value(self.callee), p.values(&self.callee_operands), p.attr_dict(&self.attrs, &[]), Signature(&ins, &self.results))
     }
 }

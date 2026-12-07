@@ -49,7 +49,7 @@ impl IRPrint for TransposeOp {
         };
         let mut out = format!(" {} {map}", p.value(self.in_));
         out.push_str(&p.attr_dict(&self.attrs, &[]));
-        out.push_str(&format!(" : {} to {}", ssa.value_type(self.in_), self.result));
+        out.push_str(&format!(" : {} to {}", ssa.value(self.in_).ty(), self.result));
         out
     }
 

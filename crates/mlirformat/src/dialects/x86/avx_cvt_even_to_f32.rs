@@ -60,10 +60,10 @@ impl CvtPackedEvenIndexedToF32Op {
 
     /// 按地址寄存器带的元素类型选指令
     fn form(&self, ssa: &SsaCfg<'_>) -> Result<&'static VForm, PrintError> {
-        match ptr_elem(ssa.value_type(self.a)) {
+        match ptr_elem(ssa.value(self.a).ty()) {
             Some(Elem::Bf16) => Ok(&FORMS[0]),
             Some(Elem::F16) => Ok(&FORMS[1]),
-            _ => Err(PrintError::new(format!("x86.avx.cvt.packed.even.indexed_to_f32: 地址 {} 没带 bf16 / f16 元素类型", ssa.value_type(self.a)))),
+            _ => Err(PrintError::new(format!("x86.avx.cvt.packed.even.indexed_to_f32: 地址 {} 没带 bf16 / f16 元素类型", ssa.value(self.a).ty()))),
         }
     }
 

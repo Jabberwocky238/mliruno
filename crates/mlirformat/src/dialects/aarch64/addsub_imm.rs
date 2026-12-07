@@ -156,7 +156,7 @@ impl Form {
             Lo12::Imm(v) => format!("{v}"),
             Lo12::Symbol(s) => s.ir(),
         };
-        format!(" {}, {imm}{shift} : {} -> {}{nzcv}", p.value(f.rn), ssa.value_type(f.rn), Type::from(f.rd))
+        format!(" {}, {imm}{shift} : {} -> {}{nzcv}", p.value(f.rn), ssa.value(f.rn).ty(), Type::from(f.rd))
     }
 
     /// 读入后登记寄存器：读 Rn，写 Rd（与标志）

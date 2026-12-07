@@ -396,7 +396,7 @@ fn arg_names(dialects: &Dialects, ssa: &SsaCfg<'_>, generic: bool, op: OpId, i: 
     if generic {
         return Vec::new();
     }
-    dialects.entry(ssa.op(op)).map(|e| e.arg_names(ssa.op(op), ssa, i)).unwrap_or_default()
+    dialects.entry(ssa.op_ref(op).data()).map(|e| e.arg_names(ssa.op_ref(op).data(), ssa, i)).unwrap_or_default()
 }
 
 impl Names {
@@ -422,16 +422,16 @@ impl Names {
     fn new(dialects: &Dialects, ssa: &SsaCfg<'_>, generic: bool, par: bool) -> Self {
         let mut c = Names::empty();
         let top = ssa.top();
-        for op in ssa.block_ops(top) {
+        for op in ssa.block(top).ops() {
             c.op(dialects, ssa, op, generic);
         }
         // （region；压栈时的计数器；父作用域的深度）
         let mut stack: Vec<Pending> = Vec::new();
-        if par && ssa.block_len(top) >= PAR_MIN_OPS {
+        if par && ssa.block(top).len() >= PAR_MIN_OPS {
             c.deferred.insert(top, Seed { counters: (0, 0, 0), used: c.taken.clone() });
         } else {
-            for op in ssa.block_ops(top) {
-                for (i, r) in ssa.regions(op).iter().enumerate() {
+            for op in ssa.block(top).ops() {
+                for (i, r) in ssa.op_ref(op).regions().iter().enumerate() {
                     stack.push((*r, arg_names(dialects, ssa, generic, op, i), (0, 0, 0), 0));
                 }
             }
@@ -447,7 +447,7 @@ impl Names {
         c.taken = seed.used.clone();
         let mut stack: Vec<Pending> = Vec::new();
         for &op in ops {
-            for (i, r) in ssa.regions(op).iter().enumerate() {
+            for (i, r) in ssa.op_ref(op).regions().iter().enumerate() {
                 stack.push((*r, arg_names(dialects, ssa, generic, op, i), seed.counters, 0));
             }
         }
@@ -473,13 +473,13 @@ impl Names {
             let depth = scopes.len() - 1;
             self.region(dialects, ssa, r, generic, &names);
             let now = (self.next_value, self.next_arg, self.next_conflict);
-            for &b in ssa.blocks(r) {
-                if par && ssa.block_len(b) >= PAR_MIN_OPS {
+            for &b in ssa.region_ref(r).blocks() {
+                if par && ssa.block(b).len() >= PAR_MIN_OPS {
                     self.deferred.insert(b, Seed { counters: now, used: self.taken.clone() });
                     continue;
                 }
-                for op in ssa.block_ops(b) {
-                    for (i, r) in ssa.regions(op).iter().enumerate() {
+                for op in ssa.block(b).ops() {
+                    for (i, r) in ssa.op_ref(op).regions().iter().enumerate() {
                         stack.push((*r, arg_names(dialects, ssa, generic, op, i), now, depth));
                     }
                 }
@@ -489,11 +489,11 @@ impl Names {
 
     /// 给 `r` 的块、块参数、op 结果编号
     fn region(&mut self, dialects: &Dialects, ssa: &SsaCfg<'_>, r: RegionId, generic: bool, arg_names: &[Option<String>]) {
-        let blocks = ssa.blocks(r);
+        let blocks = ssa.region_ref(r).blocks();
         let mut preds: IdMap<BlockId, Vec<usize>> = IdMap::default();
         for (k, b) in blocks.iter().enumerate() {
             self.labels.insert(*b, format!("bb{k}"));
-            for (j, a) in ssa.args(*b).iter().enumerate() {
+            for (j, a) in ssa.block(*b).args().iter().enumerate() {
                 let own = if k == 0 { arg_names.get(j).cloned().flatten() } else { None };
                 let name = if let Some(own) = own {
                     if own.is_empty() { self.number() } else { self.text(sanitize(&own)) }
@@ -506,9 +506,9 @@ impl Names {
                 };
                 self.values.insert(*a, (name, NO_INDEX));
             }
-            for op in ssa.block_ops(*b) {
+            for op in ssa.block(*b).ops() {
                 self.op(dialects, ssa, op, generic);
-                for s in ssa.successors(op) {
+                for s in ssa.op_ref(op).successors() {
                     preds.entry(*s).or_default().push(k);
                 }
             }
@@ -528,12 +528,12 @@ impl Names {
 
     /// 给 `op` 的结果命名：custom 形式下用结构体给出的名字（`getAsmResultNames`），否则第一个结果编号、其余同组
     fn op(&mut self, dialects: &Dialects, ssa: &SsaCfg<'_>, op: OpId, generic: bool) {
-        let results = ssa.results(op);
+        let results = ssa.op_ref(op).results();
         let n = results.len();
         if n == 0 {
             return;
         }
-        let own = if generic { Vec::new() } else { dialects.entry(ssa.op(op)).map(|e| e.result_names(ssa.op(op), ssa)).unwrap_or_default() };
+        let own = if generic { Vec::new() } else { dialects.entry(ssa.op_ref(op).data()).map(|e| e.result_names(ssa.op_ref(op).data(), ssa)).unwrap_or_default() };
         // 常见情形：没有自定义名字，全部结果一组、编号（不建临时表）
         if own.iter().all(Option::is_none) {
             let head = self.number();
@@ -727,7 +727,7 @@ impl<'p> Printer<'p> {
     /// 换行、缩进一层后写 `(%a: t, ..) { .. }`：入口块参数写在 region 之前（如 linalg.map / reduce 的长形式）
     pub fn region_with_signature(&self, ctx: &Context, ssa: &SsaCfg<'_>, r: RegionId) -> String {
         let inner = Printer { names: self.names, local: self.local, dialects: self.dialects, indent: self.indent + 2, generic: self.generic, ns: self.ns, exec: self.exec, par: self.par };
-        let args: Vec<String> = ssa.blocks(r).first().map(|b| ssa.args(*b).iter().map(|a| format!("{}: {}", self.value(*a), ssa.value_type(*a))).collect()).unwrap_or_default();
+        let args: Vec<String> = ssa.region_ref(r).blocks().first().map(|b| ssa.block(*b).args().iter().map(|a| format!("{}: {}", self.value(*a), ssa.value(*a).ty())).collect()).unwrap_or_default();
         let mut out = String::from("\n");
         self.pad(&mut out, self.indent + 2);
         out.push_str(&format!("({}) ", args.join(", ")));
@@ -737,8 +737,8 @@ impl<'p> Printer<'p> {
 
     /// 同 [`region`](Self::region)，但省略隐式终结符：最后一个块末尾的 `terminator` 不带 operand、属性时不打印
     pub fn region_eliding(&self, ctx: &Context, ssa: &SsaCfg<'_>, r: RegionId, entry_args: bool, terminator: &str) -> String {
-        let elided = ssa.blocks(r).last().and_then(|b| ssa.last_op(*b)).filter(|o| {
-            let op = ssa.op(*o);
+        let elided = ssa.region_ref(r).blocks().last().and_then(|b| ssa.block(*b).last_op()).filter(|o| {
+            let op = ssa.op_ref(*o).data();
             op.name() == terminator && op.operands().is_empty() && op.attrs().is_empty() && op.props().is_none() && op.results().is_empty()
         });
         self.region_skip(ctx, ssa, r, entry_args, elided)
@@ -752,9 +752,9 @@ impl<'p> Printer<'p> {
     fn region_skip(&self, ctx: &Context, ssa: &SsaCfg<'_>, r: RegionId, entry_args: bool, skip: Option<OpId>) -> String {
         let mut out = String::from("{\n");
         let inner = Printer { names: self.names, local: self.local, dialects: self.dialects, indent: self.indent + 2, generic: self.generic, ns: self.ns, exec: self.exec, par: self.par };
-        for (k, b) in ssa.blocks(r).iter().enumerate() {
-            let args = ssa.args(*b);
-            let empty = ssa.block_len(*b) == 0;
+        for (k, b) in ssa.region_ref(r).blocks().iter().enumerate() {
+            let args = ssa.block(*b).args();
+            let empty = ssa.block(*b).len() == 0;
             let header = if k > 0 {
                 true
             } else if self.generic {
@@ -769,8 +769,8 @@ impl<'p> Printer<'p> {
                     let parts: Vec<String> = args
                         .iter()
                         .map(|a| {
-                            let mut s = format!("{}: {}", self.value(*a), ssa.value_type(*a));
-                            if let Some(loc) = ssa.value_loc(*a) {
+                            let mut s = format!("{}: {}", self.value(*a), ssa.value(*a).ty());
+                            if let Some(loc) = ssa.value(*a).loc() {
                                 let _ = write!(s, " loc({loc})");
                             }
                             s
@@ -794,15 +794,15 @@ impl<'p> Printer<'p> {
     /// 块 `b` 中的 op（跳过 `skip`）依次写进 `out`；op 多且执行器多线程时分段并行
     fn ops(&self, ctx: &Context, ssa: &SsaCfg<'_>, b: BlockId, skip: Option<OpId>, out: &mut String) {
         let threads = self.exec.threads();
-        if !self.par || threads <= 1 || ssa.block_len(b) < PAR_MIN_OPS {
-            for o in ssa.block_ops(b) {
+        if !self.par || threads <= 1 || ssa.block(b).len() < PAR_MIN_OPS {
+            for o in ssa.block(b).ops() {
                 if Some(o) != skip {
                     self.op_into(ctx, ssa, o, out);
                 }
             }
             return;
         }
-        let ops: Vec<OpId> = ssa.block_ops(b).filter(|&o| Some(o) != skip).collect();
+        let ops: Vec<OpId> = ssa.block(b).ops().filter(|&o| Some(o) != skip).collect();
         let serial = Printer { par: false, ..*self };
         let serial = &serial;
         // 命名时推迟了这个块：每段先给自己的 op 的 region 命名（并在段内释放）
@@ -830,7 +830,7 @@ impl<'p> Printer<'p> {
     /// 一个 op 的整行（含缩进与换行），直接写进 `out`
     fn op_into(&self, ctx: &Context, ssa: &SsaCfg<'_>, op: OpId, out: &mut String) {
         self.pad(out, self.indent);
-        let o = ssa.op(op);
+        let o = ssa.op_ref(op).data();
         if let Some(&first) = o.results().first() {
             let many = self.local.and_then(|l| l.groups.get(&first).map(|g| (l, g))).or_else(|| self.names.groups.get(&first).map(|g| (self.names, g)));
             let one;
@@ -871,7 +871,7 @@ impl<'p> Printer<'p> {
 
     /// 同 [`op_inline`](Self::op_inline)，直接写进 `out`
     fn op_inline_into(&self, ctx: &Context, ssa: &SsaCfg<'_>, op: OpId, out: &mut String) {
-        let o = ssa.op(op);
+        let o = ssa.op_ref(op).data();
         let entry = if self.generic { None } else { self.dialects.entry(o) };
         let custom = entry.and_then(|e| {
             let inner = Printer { names: self.names, local: self.local, dialects: self.dialects, indent: self.indent, generic: false, ns: e.default_dialect(), exec: self.exec, par: self.par };
@@ -895,7 +895,7 @@ impl<'p> Printer<'p> {
 
     /// 通用格式：`"name"(operands)[succ] <{props}> (regions) {attrs} : (types) -> types`
     fn generic_body(&self, ctx: &Context, ssa: &SsaCfg<'_>, op: OpId, out: &mut String) {
-        let o = ssa.op(op);
+        let o = ssa.op_ref(op).data();
         let _ = write!(out, "\"{}\"({})", o.name(), self.values(o.operands()));
         if !o.successors().is_empty() {
             let succ: Vec<String> = o.successors().iter().map(|b| self.label(*b)).collect();
@@ -922,8 +922,8 @@ impl<'p> Printer<'p> {
         if !o.attrs().is_empty() {
             let _ = write!(out, " {UNVISITED_START}{{{}}}{UNVISITED_END}", Sep(o.attrs(), ", "));
         }
-        let inputs: Vec<_> = o.operands().iter().map(|v| ssa.value_type(*v).clone()).collect();
-        let results: Vec<_> = o.results().iter().map(|v| ssa.value_type(*v).clone()).collect();
+        let inputs: Vec<_> = o.operands().iter().map(|v| ssa.value(*v).ty().clone()).collect();
+        let results: Vec<_> = o.results().iter().map(|v| ssa.value(*v).ty().clone()).collect();
         let _ = write!(out, " : {UNVISITED_START}{}{UNVISITED_END}", Signature(&inputs, &results));
         let mut all: Vec<&NamedAttr<'_>> = o.attrs().iter().collect();
         if let Some(Attribute::Dict(props)) = o.props() {

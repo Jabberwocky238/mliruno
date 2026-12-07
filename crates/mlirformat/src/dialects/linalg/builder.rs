@@ -61,12 +61,12 @@ impl RegionBuilder {
     /// 为正在读的 op 建函数体的 region 与块：块参数是各操作数（`ins` 再 `outs`）的元素类型
     pub fn new<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>, operands: &[Type<'static>]) -> Self {
         let region = p.empty_region(ssa);
-        let block = ssa.add_block(region);
+        let block = ssa.region_mut(region).add_block();
         let args = operands
             .iter()
             .map(|t| {
                 let e = element(t);
-                (ssa.add_arg(block, e.clone(), None), e)
+                (ssa.block_mut(block).add_arg(e.clone(), None), e)
             })
             .collect();
         RegionBuilder { region, block, args }

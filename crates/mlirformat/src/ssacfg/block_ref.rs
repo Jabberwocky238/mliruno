@@ -39,7 +39,7 @@ impl<'s, 'a> BlockRef<&'s SsaCfg<'a>> {
     #[inline]
     pub fn parent_op(self) -> Option<OpId> {
         let b = self.id;
-        self.ssa.region_parent(self.ssa.block_parent(b)?)
+        self.ssa.region_ref(self.ssa.block(b).parent()?).parent()
     }
 
     /// The region `b` is in (`None` for the top block)
@@ -106,8 +106,8 @@ impl<'s, 'a> BlockRef<&'s mut SsaCfg<'a>> {
     #[inline]
     pub fn add_arg(&mut self, ty: Type<'a>, loc: Option<Str<'a>>) -> ValueId {
         let b = self.id;
-        let i = self.ssa.args(b).len();
-        self.ssa.insert_arg(b, i, ty, loc)
+        let i = self.ssa.block(b).args().len();
+        self.ssa.block_mut(b).insert_arg(i, ty, loc)
     }
 
     /// A new argument of `b`, its `i`th
@@ -137,18 +137,18 @@ impl<'s, 'a> BlockRef<&'s mut SsaCfg<'a>> {
         let old = self.id;
         let preds = self.ssa.block_data(old).preds.clone();
         for u in preds {
-            self.ssa.set_successor(u.op, u.index as usize, new);
+            self.ssa.op_mut(u.op).set_successor(u.index as usize, new);
         }
     }
 
     /// Moves every op of `from` to `at`, in order
     pub fn splice(&mut self, at: At) {
         let from = self.id;
-        let ops: Vec<OpId> = self.ssa.block_ops(from).collect();
+        let ops: Vec<OpId> = self.ssa.block(from).ops().collect();
         let mut at = at;
         for o in ops {
-            self.ssa.detach(o);
-            self.ssa.insert(o, at);
+            self.ssa.op_mut(o).detach();
+            self.ssa.op_mut(o).insert(at);
             at = At::After(o);
         }
     }
@@ -156,7 +156,7 @@ impl<'s, 'a> BlockRef<&'s mut SsaCfg<'a>> {
     /// Moves block `b` (and its ops) to be the `index`th of region `r`
     pub fn move_to(&mut self, r: RegionId, index: usize) {
         let b = self.id;
-        if let Some(old) = self.ssa.block_parent(b) {
+        if let Some(old) = self.ssa.block(b).parent() {
             self.ssa.region_data_mut(old).blocks.retain(|x| *x != b);
         }
         let blocks = &mut self.ssa.region_data_mut(r).blocks;
@@ -172,16 +172,16 @@ impl<'s, 'a> BlockRef<&'s mut SsaCfg<'a>> {
     /// As [`erase`](Self::erase), and if `b` is still a successor
     pub fn erase(&mut self) {
         let b = self.id;
-        let ops: Vec<OpId> = self.ssa.block_ops(b).collect();
+        let ops: Vec<OpId> = self.ssa.block(b).ops().collect();
         let mut all = Vec::new();
         for &o in &ops {
-            all.extend(self.ssa.preorder(o));
+            all.extend(self.ssa.op_ref(o).preorder());
         }
         self.ssa.drop_uses(&all);
         for o in ops.into_iter().rev() {
-            self.ssa.erase(o);
+            self.ssa.op_mut(o).erase();
         }
-        if let Some(r) = self.ssa.block_parent(b) {
+        if let Some(r) = self.ssa.block(b).parent() {
             self.ssa.region_data_mut(r).blocks.retain(|x| *x != b);
         }
         let bd = self.ssa.blocks.take(b).expect("a block");
@@ -244,6 +244,6 @@ mod tests {
         let v = ssa.block_mut(entry).add_arg(ty, None);
         assert_eq!(ssa.block(entry).args().len(), 2);
         ssa.block_mut(entry).erase_arg(1);
-        assert!(!ssa.has_value(v));
+        assert!(!ssa.value(v).exists());
     }
 }

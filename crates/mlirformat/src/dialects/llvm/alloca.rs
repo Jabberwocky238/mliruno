@@ -52,7 +52,7 @@ impl IRPrint for AllocaOp {
             if self.inalloca { " inalloca" } else { "" },
             p.value(self.array_size),
             p.attr_dict(&dict, &[]),
-            ssa.value_type(self.array_size),
+            ssa.value(self.array_size).ty(),
             self.res
         )
     }

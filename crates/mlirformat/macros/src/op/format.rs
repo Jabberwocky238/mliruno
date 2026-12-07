@@ -749,8 +749,8 @@ impl Gen<'_> {
             },
             (Role::Region, Arity::One) if self.s.single_block => quote! {
                 __op.#id = p.region(ctx, ssa)?;
-                if ssa.blocks(__op.#id).is_empty() {
-                    ssa.add_block(__op.#id);
+                if ssa.region_ref(__op.#id).blocks().is_empty() {
+                    ssa.region_mut(__op.#id).add_block();
                 }
             },
             (Role::Region, Arity::One) => quote!(__op.#id = p.region(ctx, ssa)?;),
@@ -1359,8 +1359,8 @@ impl Gen<'_> {
     fn types_of(&self, f: &Field) -> syn::Result<TokenStream> {
         let id = &f.ident;
         Ok(match (&f.role, f.arity) {
-            (Role::Operand { .. }, Arity::One) => quote!(::std::vec![::core::clone::Clone::clone(ssa.value_type(self.#id))]),
-            (Role::Operand { .. }, _) => quote!(self.#id.iter().map(|v| ::core::clone::Clone::clone(ssa.value_type(*v))).collect::<::std::vec::Vec<_>>()),
+            (Role::Operand { .. }, Arity::One) => quote!(::std::vec![::core::clone::Clone::clone(ssa.value(self.#id).ty())]),
+            (Role::Operand { .. }, _) => quote!(self.#id.iter().map(|v| ::core::clone::Clone::clone(ssa.value(*v).ty())).collect::<::std::vec::Vec<_>>()),
             (Role::Result { .. }, Arity::One) if f.reg => quote!(::std::vec![::mliruno::format::Reg::to_type(self.#id)]),
             (Role::Result { .. }, Arity::One) => quote!(::std::vec![::core::clone::Clone::clone(&self.#id)]),
             (Role::Result { .. }, _) => quote!(self.#id.iter().cloned().collect::<::std::vec::Vec<_>>()),
@@ -1384,7 +1384,7 @@ impl Gen<'_> {
             }
             (_, Arity::Optional) => quote!(self.#id.is_some()),
             (_, Arity::Variadic) => quote!(!self.#id.is_empty()),
-            (Role::Region, Arity::One) => quote!(!ssa.blocks(self.#id).is_empty()),
+            (Role::Region, Arity::One) => quote!(!ssa.region_ref(self.#id).blocks().is_empty()),
             (_, Arity::One) => quote!(true),
         })
     }

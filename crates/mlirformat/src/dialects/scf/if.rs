@@ -45,7 +45,7 @@ impl IRPrint for If {
         }
         out.push(' ');
         out.push_str(&region(self.then_region));
-        if !ssa.blocks(self.else_region).is_empty() {
+        if !ssa.region_ref(self.else_region).blocks().is_empty() {
             out.push_str(" else ");
             out.push_str(&region(self.else_region));
         }

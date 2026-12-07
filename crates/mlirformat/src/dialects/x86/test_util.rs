@@ -27,8 +27,8 @@ where
         let t = T::asm_parse(&ctx, &mut ssa, &mut p).unwrap_or_else(|e| panic!("读 `{asm}`：{e}"));
         assert_eq!(mc(&t, &ctx, &ssa).unwrap(), bytes, "`{asm}` 的编码");
         let op = ssa.create(alloc::format!("{}.{}", T::DIALECT, T::NAME), t.state());
-        ssa.insert(op, At::End(top));
-        assert_eq!(ssa.get::<T>(op).as_ref(), Some(&t), "`{asm}` 建成 op 后取回");
+        ssa.op_mut(op).insert(At::End(top));
+        assert_eq!(ssa.op_ref(op).get::<T>().as_ref(), Some(&t), "`{asm}` 建成 op 后取回");
 
         let mut ssa = SsaCfg::new();
         let top = ssa.top();

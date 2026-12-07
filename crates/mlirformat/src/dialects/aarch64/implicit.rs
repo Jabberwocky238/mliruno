@@ -106,7 +106,7 @@ impl Implicit {
 
     /// 打印 ` : ta, tb -> tr, td..`
     pub(super) fn ir_print_types(ssa: &SsaCfg<'_>, operands: &[ValueId], uses: &[ValueId], fixed: &[Type<'_>], defs: &[DataReg]) -> String {
-        let ts: Vec<String> = operands.iter().chain(uses).map(|&v| format!("{}", ssa.value_type(v))).collect();
+        let ts: Vec<String> = operands.iter().chain(uses).map(|&v| format!("{}", ssa.value(v).ty())).collect();
         let mut rs: Vec<String> = fixed.iter().map(|t| format!("{t}")).collect();
         rs.extend(defs.iter().map(|&r| format!("{}", Type::from(r))));
         let rs = if rs.is_empty() { String::from("()") } else { rs.join(", ") };

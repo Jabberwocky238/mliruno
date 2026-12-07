@@ -26,6 +26,6 @@ impl<'a> IRParse<'a> for LoadOp {
 
 impl IRPrint for LoadOp {
     fn ir_print(&self, _: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        format!(" {}{}{} : {}", p.value(self.memref), show_access(p, &self.map, &self.indices), p.attr_dict(&self.attrs, &[]), ssa.value_type(self.memref))
+        format!(" {}{}{} : {}", p.value(self.memref), show_access(p, &self.map, &self.indices), p.attr_dict(&self.attrs, &[]), ssa.value(self.memref).ty())
     }
 }

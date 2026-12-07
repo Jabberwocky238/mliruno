@@ -50,7 +50,7 @@ impl<'a> IRParse<'a> for TransferReadOp {
 
 impl IRPrint for TransferReadOp {
     fn ir_print(&self, _: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let (base_ty, vector) = (ssa.value_type(self.base), &self.vector);
+        let (base_ty, vector) = (ssa.value(self.base).ty(), &self.vector);
         let mut out = format!(" {}[{}], {}", p.value(self.base), p.values(&self.indices), p.value(self.padding));
         for v in &self.mask {
             out.push_str(&format!(", {}", p.value(*v)));

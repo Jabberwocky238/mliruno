@@ -42,7 +42,7 @@ impl IRPrint for MultiTileSizesOp {
         let s = self.state();
         let d = syntax::dict(p, &s, &[], &[("divisor", "1 : i64")], false);
         let r = s.results.to_vec();
-        format!(" {}{d} : ({}) -> {}", p.value(self.target), ssa.value_type(self.target), r[0])
+        format!(" {}{d} : ({}) -> {}", p.value(self.target), ssa.value(self.target).ty(), r[0])
     }
 
     fn result_names(&self, ssa: &SsaCfg<'_>) -> Vec<Option<String>> {

@@ -56,6 +56,6 @@ impl IRPrint for PrefetchOp {
             Attribute::Int { lit, .. } => lit.trim().to_string(),
             a => format!("{a}"),
         };
-        format!(" {}{access}, {rw}, locality<{hint}>, {cache}{} : {}", p.value(self.memref), p.attr_dict(&self.attrs, &[]), ssa.value_type(self.memref))
+        format!(" {}{access}, {rw}, locality<{hint}>, {cache}{} : {}", p.value(self.memref), p.attr_dict(&self.attrs, &[]), ssa.value(self.memref).ty())
     }
 }

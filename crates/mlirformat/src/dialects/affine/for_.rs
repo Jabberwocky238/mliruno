@@ -76,7 +76,7 @@ impl<'a> IRParse<'a> for ForOp {
 
 impl IRPrint for ForOp {
     fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let entry = ssa.blocks(self.region).first().map(|b| ssa.args(*b).to_vec()).unwrap_or_default();
+        let entry = ssa.region_ref(self.region).blocks().first().map(|b| ssa.block(*b).args().to_vec()).unwrap_or_default();
         let iv = entry.first().map_or_else(String::new, |v| p.value(*v));
         let lb = show_bound(p, &self.lower_bound_map, &self.lower_bound_operands, "max");
         let ub = show_bound(p, &self.upper_bound_map, &self.upper_bound_operands, "min");

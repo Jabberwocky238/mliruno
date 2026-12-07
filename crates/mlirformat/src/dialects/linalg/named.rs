@@ -76,7 +76,7 @@ fn print_operands(p: &Printer<'_>, ssa: &SsaCfg<'_>, kw: &str, vs: &[ValueId]) -
     if vs.is_empty() {
         return String::new();
     }
-    let ts: Vec<Type<'_>> = vs.iter().map(|v| ssa.value_type(*v).clone()).collect();
+    let ts: Vec<Type<'_>> = vs.iter().map(|v| ssa.value(*v).ty().clone()).collect();
     format!(" {kw}({} : {})", p.values(vs), mlircontext::Type::join(&ts))
 }
 
@@ -176,11 +176,11 @@ pub fn tensor_results(outs: &[Type<'static>]) -> Vec<Type<'static>> {
 /// 短形式 `{ arith.addf {attrs} }` 能否表示函数体 `r`：只有一个块，块里恰是“payload op + linalg.yield 它的结果”，
 /// payload 的 operand 依次是块参数（`init_first`：init 在前，如 reduce；否则只用输入，如 map）。能则返回 payload op。
 pub fn short_payload(ssa: &SsaCfg<'_>, r: mlircontext::RegionId, init_first: bool) -> Option<mlircontext::OpId> {
-    let [b] = ssa.blocks(r) else { return None };
-    let ops: Vec<mlircontext::OpId> = ssa.block_ops(*b).collect();
+    let [b] = ssa.region_ref(r).blocks() else { return None };
+    let ops: Vec<mlircontext::OpId> = ssa.block(*b).ops().collect();
     let [payload, y] = ops[..] else { return None };
-    let args = ssa.args(*b);
-    let operands = ssa.op(payload).operands();
+    let args = ssa.block(*b).args();
+    let operands = ssa.op_ref(payload).data().operands();
     let fits = if init_first {
         // (init, in..)
         operands.len() == args.len() && operands.first() == args.last() && operands[1..].iter().zip(&args[..args.len() - 1]).all(|(o, a)| o == a)
@@ -188,15 +188,15 @@ pub fn short_payload(ssa: &SsaCfg<'_>, r: mlircontext::RegionId, init_first: boo
         // (in..)，init 不用
         !operands.is_empty() && operands.len() + 1 == args.len() && operands.iter().zip(args).all(|(o, a)| o == a)
     };
-    let results = ssa.op(payload).results();
-    let yields = ssa.name(y) == "linalg.yield" && results.len() == 1 && ssa.op(y).operands() == results;
+    let results = ssa.op_ref(payload).data().results();
+    let yields = ssa.op_ref(y).name() == "linalg.yield" && results.len() == 1 && ssa.op_ref(y).data().operands() == results;
     (fits && yields).then_some(payload)
 }
 
 /// ` { arith.addf {attrs} }`：payload 的属性中只省掉 `#arith.fastmath<none>`（同 MLIR 的 `printShortForm`；
 /// `#arith.overflow<none>` 照写）
 pub fn print_short(p: &Printer<'_>, ssa: &SsaCfg<'_>, payload: mlircontext::OpId) -> String {
-    let op = ssa.op(payload);
+    let op = ssa.op_ref(payload).data();
     let props: Vec<NamedAttr<'static>> = match op.props() {
         Some(Attribute::Dict(d)) => d.iter().cloned().map(IntoStatic::into_static).collect(),
         _ => Vec::new(),

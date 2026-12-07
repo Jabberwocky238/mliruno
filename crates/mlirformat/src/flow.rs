@@ -42,7 +42,7 @@ impl Flow {
         if let Some(&v) = self.current.get(&unit) {
             return v;
         }
-        let v = ssa.add_arg(self.block, ty, None);
+        let v = ssa.block_mut(self.block).add_arg(ty, None);
         self.ins.entry(self.block).or_default().push((unit, v));
         self.current.insert(unit, v);
         v
@@ -61,7 +61,7 @@ impl Flow {
     pub(crate) fn commit(&mut self, ssa: &SsaCfg<'_>, op: OpId) {
         for (i, unit) in self.defs.drain(..).enumerate() {
             if let Some(unit) = unit {
-                self.current.insert(unit, ssa.result(op, i));
+                self.current.insert(unit, ssa.op_ref(op).result(i));
             }
         }
     }
@@ -73,8 +73,8 @@ impl Flow {
 
     /// 当前块最后一个 op 是终结 op
     fn ends_with_terminator(&self, ssa: &SsaCfg<'_>, dialects: &Dialects) -> bool {
-        ssa.last_op(self.block)
-            .and_then(|op| dialects.entry(ssa.op(op)))
+        ssa.block(self.block).last_op()
+            .and_then(|op| dialects.entry(ssa.op_ref(op).data()))
             .is_some_and(|e| e.traits().contains(&Traits::IS_TERMINATOR))
     }
 
@@ -95,15 +95,15 @@ impl Flow {
         if let Some(n) = self.next.take()
             && n != b
         {
-            ssa.replace_all_block_uses(n, b);
-            ssa.erase_block(n);
+            ssa.block_mut(n).replace_all_uses(b);
+            ssa.block_mut(n).erase();
         }
         if b == self.block {
             return Ok(b);
         }
-        if ssa.first_op(self.block).is_none() && ssa.args(self.block).is_empty() {
-            ssa.replace_all_block_uses(b, self.block);
-            ssa.erase_block(b);
+        if ssa.block(self.block).first_op().is_none() && ssa.block(self.block).args().is_empty() {
+            ssa.block_mut(b).replace_all_uses(self.block);
+            ssa.block_mut(b).erase();
             return Ok(self.block);
         }
         if !self.ends_with_terminator(ssa, dialects) {
@@ -111,10 +111,10 @@ impl Flow {
             let kind = dialects.kind_of(&name).ok_or_else(|| alloc::format!("方言 {ns} 没有 `{name}`，块不能落空"))?;
             let state = OperationState { kind: Some(kind), ..OperationState::default() }.operands([]).successor(b);
             let op = ssa.create(name, state);
-            ssa.insert(op, At::End(self.block));
+            ssa.op_mut(op).insert(At::End(self.block));
         }
         self.outs.insert(self.block, core::mem::take(&mut self.current));
-        ssa.move_block(b, region, usize::MAX);
+        ssa.block_mut(b).move_to(region, usize::MAX);
         self.block = b;
         Ok(b)
     }
@@ -123,14 +123,14 @@ impl Flow {
     pub(crate) fn finish(mut self, ssa: &mut SsaCfg<'_>, at: usize) -> Result<(), ParseError> {
         let Some(region) = self.region else { return Ok(()) };
         if let Some(n) = self.next.take() {
-            ssa.move_block(n, region, usize::MAX);
+            ssa.block_mut(n).move_to(region, usize::MAX);
         }
         self.outs.insert(self.block, core::mem::take(&mut self.current));
         // 边：（前驱，跳转 op，第几个 successor，目标块）
         let mut edges = Vec::new();
-        for &b in ssa.blocks(region) {
-            for op in ssa.block_ops(b) {
-                for (j, &s) in ssa.successors(op).iter().enumerate() {
+        for &b in ssa.region_ref(region).blocks() {
+            for op in ssa.block(b).ops() {
+                for (j, &s) in ssa.op_ref(op).successors().iter().enumerate() {
                     edges.push((b, op, j, s));
                 }
             }
@@ -143,8 +143,8 @@ impl Flow {
                     if self.outs.get(&p).is_some_and(|o| o.contains_key(&unit)) {
                         continue;
                     }
-                    let ty = ssa.value_type(arg).clone();
-                    let v = ssa.add_arg(p, ty, None);
+                    let ty = ssa.value(arg).ty().clone();
+                    let v = ssa.block_mut(p).add_arg(ty, None);
                     self.ins.entry(p).or_default().push((unit, v));
                     self.outs.entry(p).or_default().insert(unit, v);
                     changed = true;
@@ -157,11 +157,11 @@ impl Flow {
         // successor operand：跳转 op 的最后 n 个 operand 分组依次对应它的 n 个 successor（SPEC 6.9）
         for (p, op, j, s) in edges {
             let vals: Vec<ValueId> = self.ins.get(&s).map_or(Vec::new(), |ins| ins.iter().map(|(u, _)| self.outs[&p][u]).collect());
-            let (groups, n) = (ssa.op(op).group_sizes(Part::Operands).len(), ssa.successors(op).len());
+            let (groups, n) = (ssa.op_ref(op).data().group_sizes(Part::Operands).len(), ssa.op_ref(op).successors().len());
             if groups < n {
-                return Err(ParseError::new(at, alloc::format!("`{}` 缺少 successor operand 分组", &**ssa.op(op).name())));
+                return Err(ParseError::new(at, alloc::format!("`{}` 缺少 successor operand 分组", &**ssa.op_ref(op).data().name())));
             }
-            ssa.set_operand_group(op, groups - n + j, &vals);
+            ssa.op_mut(op).set_operand_group(groups - n + j, &vals);
         }
         Ok(())
     }

@@ -39,7 +39,7 @@ pub trait Reg: Sized + Copy + Default {
 
     /// 值 `v` 的寄存器（取自它的类型）；`op` 用于报错
     fn of_value(ssa: &SsaCfg<'_>, v: ValueId, op: &str) -> Result<Self, PrintError> {
-        Self::from_type(ssa.value_type(v)).map_err(|()| PrintError::new(format!("{op}: 操作数类型 {} 不是该类寄存器", ssa.value_type(v))))
+        Self::from_type(ssa.value(v).ty()).map_err(|()| PrintError::new(format!("{op}: 操作数类型 {} 不是该类寄存器", ssa.value(v).ty())))
     }
 
     /// 汇编名；虚拟寄存器报错

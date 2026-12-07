@@ -63,8 +63,8 @@ impl<'s, 'a> RegionRef<&'s mut SsaCfg<'a>> {
     #[inline]
     pub fn add_block(&mut self) -> BlockId {
         let r = self.id;
-        let n = self.ssa.blocks(r).len();
-        self.ssa.insert_block(r, n)
+        let n = self.ssa.region_ref(r).blocks().len();
+        self.ssa.region_mut(r).insert_block(n)
     }
 
     /// A new block, the `index`th of `r`
@@ -81,7 +81,7 @@ impl<'s, 'a> RegionRef<&'s mut SsaCfg<'a>> {
         let from = self.id;
         let blocks = core::mem::take(&mut self.ssa.region_data_mut(from).blocks);
         for (k, b) in blocks.into_iter().enumerate() {
-            self.ssa.move_block(b, to, index + k);
+            self.ssa.block_mut(b).move_to(to, index + k);
         }
     }
 }

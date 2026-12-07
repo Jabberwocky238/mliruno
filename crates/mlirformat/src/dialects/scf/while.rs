@@ -41,9 +41,9 @@ impl<'a> IRParse<'a> for While {
 
 impl IRPrint for While {
     fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let entry = ssa.blocks(self.before).first().map(|b| ssa.args(*b).to_vec()).unwrap_or_default();
+        let entry = ssa.region_ref(self.before).blocks().first().map(|b| ssa.block(*b).args().to_vec()).unwrap_or_default();
         let mut out = super::print_assignments(p, " ", &entry, &self.inits);
-        let ins: Vec<Type<'_>> = self.inits.iter().map(|v| ssa.value_type(*v).clone()).collect();
+        let ins: Vec<Type<'_>> = self.inits.iter().map(|v| ssa.value(*v).ty().clone()).collect();
         out.push_str(&format!(" : ({}) -> ", mlircontext::Type::join(&ins)));
         match &self.results[..] {
             [t] if !matches!(t, Type::Function(_)) => out.push_str(&format!("{t}")),

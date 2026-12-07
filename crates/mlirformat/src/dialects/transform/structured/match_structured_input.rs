@@ -40,6 +40,6 @@ impl IRPrint for MatchStructuredInputOp {
         let s = self.state();
         let dims = syntax::show_dims(&self.raw_position_list, self.is_inverted, self.is_all);
         let d = syntax::dict(p, &s, &["raw_position_list", "is_inverted", "is_all"], &[], false);
-        format!(" {}{dims}{d} : {}", p.value(self.operand_handle), syntax::show_semi(ssa.value_type(self.operand_handle), self.result.as_slice()))
+        format!(" {}{dims}{d} : {}", p.value(self.operand_handle), syntax::show_semi(ssa.value(self.operand_handle).ty(), self.result.as_slice()))
     }
 }

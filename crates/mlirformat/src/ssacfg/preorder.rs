@@ -17,9 +17,9 @@ impl Iterator for Preorder<'_, '_> {
     fn next(&mut self) -> Option<OpId> {
         let o = self.stack.pop()?;
         let at = self.stack.len();
-        for &r in self.ssa.regions(o) {
-            for &b in self.ssa.blocks(r) {
-                self.stack.extend(self.ssa.block_ops(b));
+        for &r in self.ssa.op_ref(o).regions() {
+            for &b in self.ssa.region_ref(r).blocks() {
+                self.stack.extend(self.ssa.block(b).ops());
             }
         }
         self.stack[at..].reverse();

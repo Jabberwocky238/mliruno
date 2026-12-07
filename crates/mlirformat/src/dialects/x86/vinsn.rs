@@ -157,7 +157,7 @@ fn same_reg(a: (Opnd, u8), b: (Opnd, u8)) -> bool {
 pub(super) fn args(roles: &[Role], flags: Flags, v: &Vals, ssa: &SsaCfg<'_>, op: &str) -> Result<Args, PrintError> {
     if flags.read {
         match v.uses.last() {
-            Some(f) if Eflags::from_type(ssa.value_type(*f)).is_ok() => {}
+            Some(f) if Eflags::from_type(ssa.value(*f).ty()).is_ok() => {}
             _ => return Err(PrintError::new(format!("{op}: 最后一个读的寄存器应为 !x86.eflags"))),
         }
     }
@@ -172,12 +172,12 @@ pub(super) fn args(roles: &[Role], flags: Flags, v: &Vals, ssa: &SsaCfg<'_>, op:
                 (c, Arg::Reg(n))
             }
             Role::Use => {
-                let (c, n) = class_of(ssa.value_type(*uses.next().ok_or_else(missing)?), op)?;
+                let (c, n) = class_of(ssa.value(*uses.next().ok_or_else(missing)?).ty(), op)?;
                 (c, Arg::Reg(n))
             }
             Role::Tied => {
                 let (c, n) = class_of(defs.next().ok_or_else(missing)?, op)?;
-                if !same_reg(class_of(ssa.value_type(*uses.next().ok_or_else(missing)?), op)?, (c, n)) {
+                if !same_reg(class_of(ssa.value(*uses.next().ok_or_else(missing)?).ty(), op)?, (c, n)) {
                     return Err(PrintError::new(format!("{op}: 又读又写的操作数，读写须是同一寄存器")));
                 }
                 (c, Arg::Reg(n))
@@ -198,7 +198,7 @@ pub(super) fn args(roles: &[Role], flags: Flags, v: &Vals, ssa: &SsaCfg<'_>, op:
         ops.push(x);
     }
     for f in flags.uses {
-        if !same_reg(class_of(ssa.value_type(*uses.next().ok_or_else(missing)?), op)?, *f) {
+        if !same_reg(class_of(ssa.value(*uses.next().ok_or_else(missing)?).ty(), op)?, *f) {
             return Err(PrintError::new(format!("{op}: 隐式读的寄存器不对")));
         }
     }
@@ -208,14 +208,14 @@ pub(super) fn args(roles: &[Role], flags: Flags, v: &Vals, ssa: &SsaCfg<'_>, op:
         }
     }
     let mask = match v.mask {
-        Some(k) => match class_of(ssa.value_type(k), op)? {
+        Some(k) => match class_of(ssa.value(k).ty(), op)? {
             (Opnd::K, n) if n != 0 => n,
             _ => return Err(PrintError::new(format!("{op}: 写掩码须是 k1..k7"))),
         },
         None => 0,
     };
     if let Some(m) = v.merge {
-        let same = roles.first() == Some(&Role::Def) && v.defs.first().is_some_and(|d| class_of(d, op).ok() == class_of(ssa.value_type(m), op).ok());
+        let same = roles.first() == Some(&Role::Def) && v.defs.first().is_some_and(|d| class_of(d, op).ok() == class_of(ssa.value(m).ty(), op).ok());
         if !same || mask == 0 || v.zero {
             return Err(PrintError::new(format!("{op}: merge 只用于合并掩码，且须是目的寄存器")));
         }

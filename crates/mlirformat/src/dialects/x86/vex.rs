@@ -268,9 +268,9 @@ pub(super) fn addr_text(base: u8, index: Option<u8>) -> String {
 
 /// 值 `v` 的 64 位通用寄存器的物理编号
 pub(super) fn gpr_num(ssa: &SsaCfg<'_>, v: ValueId, op: &str) -> Result<u8, PrintError> {
-    match Gpr::try_from(ssa.value_type(v)) {
+    match Gpr::try_from(ssa.value(v).ty()) {
         Ok(Gpr { size: Size::Q, num: Some(n) }) => Ok(n),
-        _ => Err(PrintError::new(format!("{op}: 地址 {} 不是已分配的 64 位通用寄存器", ssa.value_type(v)))),
+        _ => Err(PrintError::new(format!("{op}: 地址 {} 不是已分配的 64 位通用寄存器", ssa.value(v).ty()))),
     }
 }
 
@@ -568,17 +568,17 @@ impl VForm {
         };
         for v in self.variants {
             let Ok(d) = num(v.dst, &ops.dst) else { continue };
-            if self.tied && num(v.dst, ssa.value_type(ops.acc))? != d {
+            if self.tied && num(v.dst, ssa.value(ops.acc).ty())? != d {
                 return Err(PrintError::new(format!("{}: 累加的源须与结果同一寄存器", self.op)));
             }
             let vvvv = match v.vvvv {
-                Some(c) => num(c, ssa.value_type(ops.v))?,
+                Some(c) => num(c, ssa.value(ops.v).ty())?,
                 None => 0,
             };
             let (rm, idx) = match v.rm {
                 Some(Class::Mem(..)) => (gpr_num(ssa, ops.rm, self.op)?, None),
                 Some(Class::Sib) => (gpr_num(ssa, ops.rm, self.op)?, Some(gpr_num(ssa, ops.idx, self.op)?)),
-                Some(c) => (num(c, ssa.value_type(ops.rm))?, None),
+                Some(c) => (num(c, ssa.value(ops.rm).ty())?, None),
                 None => (0, None),
             };
             if idx == Some(4) {
@@ -671,7 +671,7 @@ impl VForm {
 
 /// 值 `v` 的物理向量寄存器；`op` 用于报错
 pub(super) fn vreg_of(ssa: &SsaCfg<'_>, v: ValueId, op: &str) -> Result<(Vreg, u8), PrintError> {
-    vreg_ty(ssa.value_type(v), op)
+    vreg_ty(ssa.value(v).ty(), op)
 }
 
 /// 类型 `t` 的物理向量寄存器
@@ -684,9 +684,9 @@ pub(super) fn vreg_ty(t: &Type<'_>, op: &str) -> Result<(Vreg, u8), PrintError> 
 
 /// 值 `v` 的物理掩码寄存器编号
 pub(super) fn kreg_of(ssa: &SsaCfg<'_>, v: ValueId, op: &str) -> Result<u8, PrintError> {
-    match Kreg::from_type(ssa.value_type(v)) {
+    match Kreg::from_type(ssa.value(v).ty()) {
         Ok(Kreg { num: Some(n) }) => Ok(n),
-        _ => Err(PrintError::new(format!("{op}: 掩码 {} 不是已分配的掩码寄存器", ssa.value_type(v)))),
+        _ => Err(PrintError::new(format!("{op}: 掩码 {} 不是已分配的掩码寄存器", ssa.value(v).ty()))),
     }
 }
 

@@ -75,7 +75,7 @@ impl IRPrint for TuneAlternativesOp {
         }
         out.push_str(&syntax::dict(p, &s, &["name", "selected_region_attr"], &[], true));
         if let Some(v) = self.selected_region_param {
-            out.push_str(&format!(" : {}", ssa.value_type(v)));
+            out.push_str(&format!(" : {}", ssa.value(v).ty()));
         }
         if !self.results.is_empty() {
             out.push_str(&format!(" -> {}", mlircontext::Type::join(&self.results)));

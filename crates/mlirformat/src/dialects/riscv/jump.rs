@@ -254,7 +254,7 @@ impl Form {
         out.push_str(" :");
         for (i, v) in values.iter().enumerate() {
             out.push_str(if i == 0 { " " } else { ", " });
-            out.push_str(&format!("{}", ssa.value_type(*v)));
+            out.push_str(&format!("{}", ssa.value(*v).ty()));
         }
         out.push_str(" -> ()");
         out

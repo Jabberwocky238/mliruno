@@ -49,12 +49,12 @@ impl<'a> IRParse<'a> for IfOp {
 
 impl IRPrint for IfOp {
     fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let entry = ssa.blocks(self.then_graph).first().map(|b| ssa.args(*b).to_vec()).unwrap_or_default();
+        let entry = ssa.region_ref(self.then_graph).blocks().first().map(|b| ssa.block(*b).args().to_vec()).unwrap_or_default();
         let mut out = format!(" {}", p.value(self.condition));
         out.push_str(&crate::dialects::scf::print_assignments(p, " ", &entry, &self.input_list));
-        out.push_str(&format!(" : {}", ssa.value_type(self.condition)));
+        out.push_str(&format!(" : {}", ssa.value(self.condition).ty()));
         if !self.input_list.is_empty() {
-            let ins: Vec<Type<'_>> = self.input_list.iter().map(|v| ssa.value_type(*v).clone()).collect();
+            let ins: Vec<Type<'_>> = self.input_list.iter().map(|v| ssa.value(*v).ty().clone()).collect();
             out.push_str(&format!(" ({})", mlircontext::Type::join(&ins)));
         }
         match &self.output_list[..] {
@@ -63,7 +63,7 @@ impl IRPrint for IfOp {
         }
         out.push(' ');
         out.push_str(&p.region(ctx, ssa, self.then_graph, true));
-        if !ssa.blocks(self.else_graph).is_empty() {
+        if !ssa.region_ref(self.else_graph).blocks().is_empty() {
             out.push_str(" else ");
             out.push_str(&p.region(ctx, ssa, self.else_graph, true));
         }

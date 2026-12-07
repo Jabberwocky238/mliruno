@@ -42,7 +42,7 @@ pub(super) struct Fields {
 impl Form {
     fn sources(&self, f: &Fields, ssa: &SsaCfg<'_>) -> Result<(Gpr, Gpr), PrintError> {
         let (rn, rm) = (gpr_read(ssa, f.rn, f.rd.wide, self.op)?, gpr_read(ssa, f.rm, f.rd.wide, self.op)?);
-        Nzcv::try_from(ssa.value_type(f.carry) as &Type<'_>).map_err(|()| PrintError::new(format!("{}: 进位操作数不是 !aarch64.nzcv", self.op)))?;
+        Nzcv::try_from(ssa.value(f.carry).ty() as &Type<'_>).map_err(|()| PrintError::new(format!("{}: 进位操作数不是 !aarch64.nzcv", self.op)))?;
         Ok((rn, rm))
     }
 

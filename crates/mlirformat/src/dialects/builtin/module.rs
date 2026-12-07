@@ -24,8 +24,8 @@ impl<'a> IRParse<'a> for ModuleOp {
             }
         }
         let body = p.region(ctx, ssa)?;
-        if ssa.blocks(body).is_empty() {
-            ssa.add_block(body);
+        if ssa.region_ref(body).blocks().is_empty() {
+            ssa.region_mut(body).add_block();
         }
         Ok(ModuleOp { sym_name, sym_visibility, body, attrs })
     }

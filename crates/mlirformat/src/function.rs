@@ -116,7 +116,7 @@ pub(crate) fn print_args(p: &Printer<'_>, ssa: &SsaCfg<'_>, entry: Option<BlockI
         .enumerate()
         .map(|(i, t)| {
             let d = dict_text(dict_at(arg_attrs, i));
-            match entry.and_then(|b| ssa.args(b).get(i).copied()) {
+            match entry.and_then(|b| ssa.block(b).args().get(i).copied()) {
                 // 带函数体时参数属性按 region 参数打印：mlir-opt 不统计其中的别名
                 Some(v) => format!("{}: {t}{}", p.value(v), p.unvisited(&d)),
                 None => format!("{t}{d}"),

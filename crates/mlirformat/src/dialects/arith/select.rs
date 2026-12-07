@@ -36,7 +36,7 @@ impl IRPrint for Select {
     fn ir_print(&self, _: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
         let mut out = format!(" {}, {}, {}", p.value(self.condition), p.value(self.true_value), p.value(self.false_value));
         out.push_str(&p.attr_dict(&self.attrs, &[]));
-        match ssa.value_type(self.condition) {
+        match ssa.value(self.condition).ty() {
             c if *c == Type::int(1) => out.push_str(&format!(" : {}", self.result)),
             c => out.push_str(&format!(" : {c}, {}", self.result)),
         }

@@ -38,7 +38,7 @@ impl IRPrint for LandingpadOp {
     fn ir_print(&self, _: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
         let mut out = String::from(if self.cleanup { " cleanup " } else { " " });
         for &v in &self.operand {
-            let t = ssa.value_type(v);
+            let t = ssa.value(v).ty();
             let filter = matches!(t, Type::Extended(e) if &*e.name == "llvm.array");
             out.push_str(&alloc::format!("({} {} : {t}) ", if filter { "filter" } else { "catch" }, p.value(v)));
         }

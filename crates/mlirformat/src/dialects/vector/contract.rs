@@ -100,7 +100,7 @@ impl IRPrint for ContractionOp {
         }
         let mut out = format!(" {{{}}} {}, {}, {}", head.join(", "), p.value(self.lhs), p.value(self.rhs), p.value(self.acc));
         out.push_str(&p.attr_dict(&self.attrs, &TRAIT));
-        out.push_str(&format!(" : {}, {} into {}", ssa.value_type(self.lhs), ssa.value_type(self.rhs), self.result));
+        out.push_str(&format!(" : {}, {} into {}", ssa.value(self.lhs).ty(), ssa.value(self.rhs).ty(), self.result));
         out
     }
 }

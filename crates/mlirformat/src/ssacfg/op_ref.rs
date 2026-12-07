@@ -77,7 +77,7 @@ impl<'s, 'a> OpRef<&'s SsaCfg<'a>> {
     #[inline]
     pub fn is<T: Op<'a>>(self) -> bool {
         let op = self.id;
-        self.ssa.name(op).strip_prefix(T::DIALECT).and_then(|r| r.strip_prefix('.')) == Some(T::NAME)
+        self.ssa.op_ref(op).name().strip_prefix(T::DIALECT).and_then(|r| r.strip_prefix('.')) == Some(T::NAME)
     }
 
     /// 完整 op 名
@@ -147,25 +147,25 @@ impl<'s, 'a> OpRef<&'s SsaCfg<'a>> {
     #[inline]
     pub fn operand_group(self, g: usize) -> &'s [ValueId] {
         let op = self.id;
-        &self.ssa.node(op).op.operands()[self.ssa.group_range(op, Part::Operands, g)]
+        &self.ssa.node(op).op.operands()[self.ssa.op_ref(op).group_range(Part::Operands, g)]
     }
 
     #[inline]
     pub fn result_group(self, g: usize) -> &'s [ValueId] {
         let op = self.id;
-        &self.ssa.node(op).op.results()[self.ssa.group_range(op, Part::Results, g)]
+        &self.ssa.node(op).op.results()[self.ssa.op_ref(op).group_range(Part::Results, g)]
     }
 
     #[inline]
     pub fn successor_group(self, g: usize) -> &'s [BlockId] {
         let op = self.id;
-        &self.ssa.node(op).op.successors()[self.ssa.group_range(op, Part::Successors, g)]
+        &self.ssa.node(op).op.successors()[self.ssa.op_ref(op).group_range(Part::Successors, g)]
     }
 
     #[inline]
     pub fn region_group(self, g: usize) -> &'s [RegionId] {
         let op = self.id;
-        &self.ssa.node(op).op.regions()[self.ssa.group_range(op, Part::Regions, g)]
+        &self.ssa.node(op).op.regions()[self.ssa.op_ref(op).group_range(Part::Regions, g)]
     }
 
     /// The discardable attributes of `op`
@@ -192,7 +192,7 @@ impl<'s, 'a> OpRef<&'s SsaCfg<'a>> {
     #[inline]
     pub fn parent_op(self) -> Option<OpId> {
         let op = self.id;
-        self.ssa.block_parent_op(self.ssa.parent_block(op)?)
+        self.ssa.block(self.ssa.op_ref(op).parent_block()?).parent_op()
     }
 
     #[inline]
@@ -211,18 +211,18 @@ impl<'s, 'a> OpRef<&'s SsaCfg<'a>> {
     #[inline]
     pub fn ancestors(self) -> impl Iterator<Item = OpId> + 's {
         let op = self.id;
-        core::iter::successors(self.ssa.parent_op(op), move |o| self.ssa.parent_op(*o))
+        core::iter::successors(self.ssa.op_ref(op).parent_op(), move |o| self.ssa.op_ref(*o).parent_op())
     }
 
     /// Whether `a` comes before `b`, both in the same block
     pub fn is_before(self, b: OpId) -> bool {
         let a = self.id;
-        let mut at = self.ssa.next_op(a);
+        let mut at = self.ssa.op_ref(a).next();
         while let Some(o) = at {
             if o == b {
                 return true;
             }
-            at = self.ssa.next_op(o);
+            at = self.ssa.op_ref(o).next();
         }
         false
     }
@@ -311,8 +311,8 @@ impl<'s, 'a> OpRef<&'s mut SsaCfg<'a>> {
     #[inline]
     pub fn move_to(&mut self, at: At) {
         let op = self.id;
-        self.ssa.detach(op);
-        self.ssa.insert(op, at);
+        self.ssa.op_mut(op).detach();
+        self.ssa.op_mut(op).insert(at);
     }
 
     /// Erases `op` and everything in its regions
@@ -323,8 +323,8 @@ impl<'s, 'a> OpRef<&'s mut SsaCfg<'a>> {
     /// still used outside it, or a block of it is still a successor of an op outside it
     pub fn erase(&mut self) {
         let op = self.id;
-        self.ssa.detach(op);
-        let ops = self.ssa.preorder(op).collect::<Vec<_>>();
+        self.ssa.op_mut(op).detach();
+        let ops = self.ssa.op_ref(op).preorder().collect::<Vec<_>>();
         self.ssa.drop_uses(&ops);
         self.ssa.take_ops(&ops);
     }
@@ -357,7 +357,7 @@ impl<'s, 'a> OpRef<&'s mut SsaCfg<'a>> {
     /// Sets operand group `g` of `op` to `vs` (the group may change size)
     pub fn set_operand_group(&mut self, g: usize, vs: &[ValueId]) {
         let op = self.id;
-        let range = self.ssa.group_range(op, Part::Operands, g);
+        let range = self.ssa.op_ref(op).group_range(Part::Operands, g);
         let all: Vec<ValueId> = self.ssa.node(op).op.operands().to_vec();
         let mut next: Vec<ValueId> = Vec::with_capacity(all.len() - range.len() + vs.len());
         next.extend_from_slice(&all[..range.start]);
@@ -451,9 +451,9 @@ impl<'s, 'a> OpRef<&'s mut SsaCfg<'a>> {
         let results = self.ssa.node(op).op.results().to_vec();
         assert_eq!(results.len(), with.len(), "replacing an op of {} results with {} values", results.len(), with.len());
         for (r, w) in results.into_iter().zip(with) {
-            self.ssa.replace_all_uses(r, *w);
+            self.ssa.value_mut(r).replace_all_uses(*w);
         }
-        self.ssa.erase(op);
+        self.ssa.op_mut(op).erase();
     }
 
     /// Writes op struct `new` back into `op` in place (SPEC 6.3): its operands (with their uses),
@@ -517,7 +517,7 @@ impl<'s, 'a> OpRef<&'s mut SsaCfg<'a>> {
         // result types, in place
         let results: Vec<ValueId> = self.ssa.node(op).op.results().to_vec();
         for (v, ty) in results.into_iter().zip(st.results) {
-            self.ssa.set_value_type(v, ty);
+            self.ssa.value_mut(v).set_ty(ty);
         }
         Ok(())
     }
@@ -553,16 +553,16 @@ impl<'s, 'a> OpRef<&'s mut SsaCfg<'a>> {
             st.kind = kind;
         }
         let made = self.ssa.create(alloc::format!("{}.{}", T::DIALECT, T::NAME), st);
-        self.ssa.insert(made, At::Before(op));
+        self.ssa.op_mut(made).insert(At::Before(op));
         let new_regions: Vec<RegionId> = self.ssa.node(made).op.regions().to_vec();
         for (from, to) in old_regions.into_iter().zip(new_regions) {
-            self.ssa.splice_region(from, to, 0);
+            self.ssa.region_mut(from).splice(to, 0);
         }
         let new_results: Vec<ValueId> = self.ssa.node(made).op.results().to_vec();
         for (r, w) in old_results.into_iter().zip(new_results) {
-            self.ssa.replace_all_uses(r, w);
+            self.ssa.value_mut(r).replace_all_uses(w);
         }
-        self.ssa.erase(op);
+        self.ssa.op_mut(op).erase();
         Ok(made)
     }
 
@@ -586,15 +586,15 @@ impl<'s, 'a> OpRef<&'s mut SsaCfg<'a>> {
     /// after it in its region
     pub fn split_block(&mut self) -> BlockId {
         let op = self.id;
-        let b = self.ssa.parent_block(op).expect("the op is in no block");
-        let r = self.ssa.block_parent(b).expect("the top block cannot be split");
-        let index = self.ssa.blocks(r).iter().position(|x| *x == b).expect("a block of its region");
-        let nb = self.ssa.insert_block(r, index + 1);
+        let b = self.ssa.op_ref(op).parent_block().expect("the op is in no block");
+        let r = self.ssa.block(b).parent().expect("the top block cannot be split");
+        let index = self.ssa.region_ref(r).blocks().iter().position(|x| *x == b).expect("a block of its region");
+        let nb = self.ssa.region_mut(r).insert_block(index + 1);
         let mut at = Some(op);
         while let Some(o) = at {
-            at = self.ssa.next_op(o);
-            self.ssa.detach(o);
-            self.ssa.insert(o, At::End(nb));
+            at = self.ssa.op_ref(o).next();
+            self.ssa.op_mut(o).detach();
+            self.ssa.op_mut(o).insert(At::End(nb));
         }
         nb
     }
@@ -606,13 +606,13 @@ impl<'s, 'a> OpRef<&'s mut SsaCfg<'a>> {
         let made = self.ssa.clone_tree(op, map);
         // a value defined after its use in the region's block order (a block that dominates
         // another comes later in the list): map it now that it is made
-        let ops: Vec<OpId> = self.ssa.preorder(made).collect();
+        let ops: Vec<OpId> = self.ssa.op_ref(made).preorder().collect();
         for o in ops {
-            let operands = self.ssa.operands(o).to_vec();
+            let operands = self.ssa.op_ref(o).operands().to_vec();
             for (i, v) in operands.into_iter().enumerate() {
                 let m = map.value(v);
                 if m != v {
-                    self.ssa.set_operand(o, i, m);
+                    self.ssa.op_mut(o).set_operand(i, m);
                 }
             }
         }
@@ -673,6 +673,6 @@ mod tests {
         ssa.op_mut(ret).set_operand(0, arg);
         assert_eq!(ssa.op_mut(ret).read().operands(), &[arg]);
         ssa.op_mut(add).erase();
-        assert!(!ssa.contains(add));
+        assert!(!ssa.op_ref(add).exists());
     }
 }

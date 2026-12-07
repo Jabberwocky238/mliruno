@@ -30,6 +30,6 @@ impl IRPrint for DmaWaitOp {
         let n = inputs(&self.tag_map);
         let vs = &self.operands;
         let (Some(tag), Some(idx), Some(num)) = (vs.first(), vs.get(1..1 + n), vs.get(1 + n)) else { return String::from(" <<invalid affine.dma_wait>>") };
-        format!(" {}{}, {} : {}", p.value(*tag), show_access(p, &self.tag_map, idx), p.value(*num), ssa.value_type(*tag))
+        format!(" {}{}, {} : {}", p.value(*tag), show_access(p, &self.tag_map, idx), p.value(*num), ssa.value(*tag).ty())
     }
 }

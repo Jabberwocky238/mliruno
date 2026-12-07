@@ -92,8 +92,8 @@ fn aarch64_object(data: &str, name: &str, src: &str) -> Object {
     let top = ssa.top();
     let f = FuncOp { sym_name: name.into(), ..FuncOp::default() };
     let op = ssa.create("func.func", mlircontext::Op::state(&f));
-    ssa.insert(op, At::End(top));
-    let r = ssa.region(op, 0);
+    ssa.op_mut(op).insert(At::End(top));
+    let r = ssa.op_ref(op).region(0);
     ds.parse_asm("aarch64", &ctx, &mut ssa, r, src).unwrap();
     ObjectBuilder::new().build(&moremath::ThreadSingle, &ds, &ctx, &ssa, top, &Aarch64::new().layout()).unwrap()
 }

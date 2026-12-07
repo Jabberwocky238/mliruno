@@ -73,7 +73,7 @@ impl IRPrint for OuterProductOp {
             }
             out.push_str(&p.attr_dict(&attrs, &[]));
         }
-        out.push_str(&format!(" : {}, {}", ssa.value_type(self.lhs), ssa.value_type(self.rhs)));
+        out.push_str(&format!(" : {}, {}", ssa.value(self.lhs).ty(), ssa.value(self.rhs).ty()));
         out
     }
 }

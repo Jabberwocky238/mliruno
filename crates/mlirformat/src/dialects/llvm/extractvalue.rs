@@ -31,6 +31,6 @@ impl<'a> IRParse<'a> for ExtractValueOp {
 impl IRPrint for ExtractValueOp {
     fn ir_print(&self, _: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
         // 末尾的空格同 MLIR：custom<..> 什么也不打印，但前面照样留了空格
-        alloc::format!(" {}{}{} : {} ", p.value(self.container), print_position(&self.position), p.attr_dict(&self.attrs, &[]), ssa.value_type(self.container))
+        alloc::format!(" {}{}{} : {} ", p.value(self.container), print_position(&self.position), p.attr_dict(&self.attrs, &[]), ssa.value(self.container).ty())
     }
 }

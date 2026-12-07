@@ -76,11 +76,11 @@ impl IRPrint for SequenceOp {
         if let Some(r) = self.root {
             out.push_str(&p.value(r));
             if self.extra_bindings.is_empty() {
-                out.push_str(&format!(" : {}", ssa.value_type(r)));
+                out.push_str(&format!(" : {}", ssa.value(r).ty()));
             } else {
                 out.push_str(&format!(", {}", p.values(&self.extra_bindings)));
                 let ts = syntax::types_of(ssa, &self.extra_bindings);
-                out.push_str(&format!(" : ({}, {})", ssa.value_type(r), mlircontext::Type::join(&ts)));
+                out.push_str(&format!(" : ({}, {})", ssa.value(r).ty(), mlircontext::Type::join(&ts)));
             }
         }
         if !self.results.is_empty() {

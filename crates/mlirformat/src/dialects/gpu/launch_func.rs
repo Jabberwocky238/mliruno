@@ -131,7 +131,7 @@ impl IRPrint for LaunchFunc {
             out.push_str(&format!("{}[{}]", if self.async_token.is_empty() { "" } else { " " }, p.values(&self.async_dependencies)));
         }
         if let Some(o) = self.async_object.first() {
-            out.push_str(&format!("<{} : {}>", p.value(*o), ssa.value_type(*o)));
+            out.push_str(&format!("<{} : {}>", p.value(*o), ssa.value(*o).ty()));
         }
         out.push_str(&format!(" {}", self.kernel));
         if let ([x], [y], [z]) = (&self.cluster_size_x[..], &self.cluster_size_y[..], &self.cluster_size_z[..]) {
@@ -140,7 +140,7 @@ impl IRPrint for LaunchFunc {
         out.push_str(&format!(" blocks in ({}, {}, {})", p.value(self.grid_size_x), p.value(self.grid_size_y), p.value(self.grid_size_z)));
         out.push_str(&format!(" threads in ({}, {}, {})", p.value(self.block_size_x), p.value(self.block_size_y), p.value(self.block_size_z)));
         out.push(' ');
-        let index = ssa.value_type(self.grid_size_x);
+        let index = ssa.value(self.grid_size_x).ty();
         if *index != Type::Index {
             out.push_str(&format!(": {index}"));
         }
@@ -152,7 +152,7 @@ impl IRPrint for LaunchFunc {
         }
         out.push(' ');
         if !self.kernel_operands.is_empty() {
-            let parts: Vec<String> = self.kernel_operands.iter().map(|v| format!("{} : {}", p.value(*v), ssa.value_type(*v))).collect();
+            let parts: Vec<String> = self.kernel_operands.iter().map(|v| format!("{} : {}", p.value(*v), ssa.value(*v).ty())).collect();
             out.push_str(&format!("args({})", parts.join(", ")));
         }
         out.push_str(&p.attr_dict(&self.attrs, &[]));

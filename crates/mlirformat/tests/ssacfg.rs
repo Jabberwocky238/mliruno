@@ -120,17 +120,17 @@ fn create_and_get() {
     let mut ir = SsaCfg::new();
     let top = ir.top();
     let c = ir.create("test.arg", OperationState::default().result(Type::int(32)));
-    ir.insert(c, At::End(top));
-    let v = ir.result(c, 0);
+    ir.op_mut(c).insert(At::End(top));
+    let v = ir.op_ref(c).result(0);
     let add = ir.create("test.add", OperationState::default().operand(v).operand(v).result(Type::int(32)));
-    ir.insert(add, At::End(top));
+    ir.op_mut(add).insert(At::End(top));
 
-    assert!(ir.is::<AddOp>(add));
-    assert!(!ir.is::<AddOp>(c));
-    let a = ir.get::<AddOp>(add).unwrap();
+    assert!(ir.op_ref(add).is::<AddOp>());
+    assert!(!ir.op_ref(c).is::<AddOp>());
+    let a = ir.op_ref(add).get::<AddOp>().unwrap();
     assert_eq!((a.lhs, a.rhs, &a.ty), (v, v, &Type::int(32)));
-    assert_eq!(ir.uses(v).len(), 2);
-    assert_eq!(ir.op(add).operand_group(1), &[v]);
+    assert_eq!(ir.value(v).uses().len(), 2);
+    assert_eq!(ir.op_ref(add).data().operand_group(1), &[v]);
 }
 
 #[test]

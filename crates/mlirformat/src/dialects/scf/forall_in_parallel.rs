@@ -12,8 +12,8 @@ pub struct InParallelOp {
 impl<'a> IRParse<'a> for InParallelOp {
     fn ir_parse(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
         let mut op = InParallelOp { region: p.region(ctx, ssa)?, ..Default::default() };
-        if ssa.blocks(op.region).is_empty() {
-            ssa.add_block(op.region);
+        if ssa.region_ref(op.region).blocks().is_empty() {
+            ssa.region_mut(op.region).add_block();
         }
         op.attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
         Ok(op)

@@ -88,7 +88,7 @@ impl IRPrint for UnPackOp {
         out.push_str(&format!(" inner_tiles = {}", p.index_list(&self.inner_tiles, &self.static_inner_tiles, "[", "]")));
         out.push_str(&format!(" into {}", p.value(self.dest)));
         out.push_str(&p.attr_dict(&self.attrs, &["operandSegmentSizes"]));
-        out.push_str(&format!(" : {} -> {}", ssa.value_type(self.source), ssa.value_type(self.dest)));
+        out.push_str(&format!(" : {} -> {}", ssa.value(self.source).ty(), ssa.value(self.dest).ty()));
         out
     }
 

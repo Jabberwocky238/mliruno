@@ -105,7 +105,7 @@ fn print_attributions(p: &Printer<'_>, ssa: &SsaCfg<'_>, kw: &str, args: &[Value
     if args.is_empty() {
         return String::new();
     }
-    let parts: Vec<String> = args.iter().map(|v| format!("{} : {}", p.value(*v), ssa.value_type(*v))).collect();
+    let parts: Vec<String> = args.iter().map(|v| format!("{} : {}", p.value(*v), ssa.value(*v).ty())).collect();
     format!(" {kw}({})", parts.join(", "))
 }
 
@@ -174,7 +174,7 @@ impl IRPrint for LaunchOp {
     fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
         let cluster = self.cluster_size_x.len() == 1 && self.cluster_size_y.len() == 1 && self.cluster_size_z.len() == 1;
         let config = if cluster { 18 } else { 12 };
-        let args: Vec<ValueId> = ssa.blocks(self.body).first().map(|b| ssa.args(*b).to_vec()).unwrap_or_default();
+        let args: Vec<ValueId> = ssa.region_ref(self.body).blocks().first().map(|b| ssa.block(*b).args().to_vec()).unwrap_or_default();
         let mut out = String::new();
         if !self.async_token.is_empty() {
             out.push_str(" async");

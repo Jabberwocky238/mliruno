@@ -46,6 +46,6 @@ impl IRPrint for MatchStructuredOp {
         let s = self.state();
         let mode = self.failure_propagation_mode.map_or_else(String::new, |m| format!(" failures({})", crate::Cases::word(m)));
         let d = syntax::dict(p, &s, &["failure_propagation_mode"], &[], true);
-        format!("{mode} {} : {}{d} {}", p.value(self.current), syntax::show_semi(ssa.value_type(self.current), &self.outputs), p.region_eliding(ctx, ssa, self.body_region, true, "transform.match.structured.yield"))
+        format!("{mode} {} : {}{d} {}", p.value(self.current), syntax::show_semi(ssa.value(self.current).ty(), &self.outputs), p.region_eliding(ctx, ssa, self.body_region, true, "transform.match.structured.yield"))
     }
 }

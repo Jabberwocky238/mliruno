@@ -56,7 +56,7 @@ impl Form {
 
     fn sources(&self, f: &Fields, ssa: &SsaCfg<'_>) -> Result<(Gpr, Gpr), PrintError> {
         let (rn, rm) = (gpr_read(ssa, f.rn, f.rd.wide, self.op)?, gpr_read(ssa, f.rm, f.rd.wide, self.op)?);
-        Nzcv::try_from(ssa.value_type(f.flags) as &Type<'_>).map_err(|()| PrintError::new(format!("{}: 第三个操作数不是 !aarch64.nzcv", self.op)))?;
+        Nzcv::try_from(ssa.value(f.flags).ty() as &Type<'_>).map_err(|()| PrintError::new(format!("{}: 第三个操作数不是 !aarch64.nzcv", self.op)))?;
         Self::check(f).map_err(|e| PrintError::new(format!("{}: {e}", self.op)))?;
         Ok((rn, rm))
     }

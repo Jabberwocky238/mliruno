@@ -63,7 +63,7 @@ impl IRPrint for Broadcast {
 /// generalize 用：输入的 map 是去掉广播维的恒等，输出恒等（MLIR `BroadcastOp::getIndexingMaps`）
 impl NamedStructured for Broadcast {
     fn parts(&self, ssa: &SsaCfg<'_>) -> NamedParts<'_> {
-        let rank = ssa.value_type(self.init).dims().map_or(0, |d| d.len() as u32);
+        let rank = ssa.value(self.init).ty().dims().map_or(0, |d| d.len() as u32);
         let dims = dense_values(&self.dimensions);
         let input = mlircontext::AffineMap { dims: rank, syms: 0, results: (0..rank).filter(|d| !dims.contains(&i64::from(*d))).map(mlircontext::AffineExpr::Dim).collect() };
         let maps = Some(vec![input, mlircontext::AffineMap::identity(rank)]);

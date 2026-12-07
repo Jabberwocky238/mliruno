@@ -43,6 +43,6 @@ impl IRPrint for InterchangeOp {
             _ => String::new(),
         };
         let d = syntax::dict(p, &s, &["iterator_interchange"], &[], false);
-        format!(" {}{ic}{d} : {}", p.value(self.target), syntax::show_semi(ssa.value_type(self.target), core::slice::from_ref(&self.transformed)))
+        format!(" {}{ic}{d} : {}", p.value(self.target), syntax::show_semi(ssa.value(self.target).ty(), core::slice::from_ref(&self.transformed)))
     }
 }

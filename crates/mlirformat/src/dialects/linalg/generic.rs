@@ -91,7 +91,7 @@ impl IRPrint for Generic {
         if !d.is_empty() {
             out.push_str(&format!(" attrs = {d}"));
         }
-        if !ssa.blocks(self.region).is_empty() {
+        if !ssa.region_ref(self.region).blocks().is_empty() {
             out.push(' ');
             out.push_str(&p.region(ctx, ssa, self.region, true));
         }
@@ -104,7 +104,7 @@ impl IRPrint for Generic {
     }
 
     fn arg_names(&self, ssa: &SsaCfg<'_>, _: usize) -> Vec<Option<String>> {
-        let args = ssa.blocks(self.region).first().map_or(0, |b| ssa.args(*b).len());
+        let args = ssa.region_ref(self.region).blocks().first().map_or(0, |b| ssa.block(*b).args().len());
         (0..args).map(|i| Some(String::from(if i < self.inputs.len() { "in" } else { "out" }))).collect()
     }
 }

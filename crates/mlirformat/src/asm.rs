@@ -330,9 +330,9 @@ impl Dialects {
     /// 每条指令按助记符查出候选 op，逐个试，第一个读得通的为准。块内先用后定义的寄存器成为块参数，
     /// 读完后沿各条边传播并填进跳转 op 的 successor operand。
     pub fn parse_asm<'a>(&self, ns: &str, ctx: &Context, ssa: &mut SsaCfg<'a>, region: RegionId, src: &str) -> Result<Vec<OpId>, ParseError> {
-        let entry = match ssa.blocks(region).first() {
+        let entry = match ssa.region_ref(region).blocks().first() {
             Some(&b) => b,
-            None => ssa.add_block(region),
+            None => ssa.region_mut(region).add_block(),
         };
         let insn_labels = AsmCursor::scan_insn_labels(src);
         let fold = src.to_ascii_lowercase();
@@ -385,7 +385,7 @@ impl Dialects {
                 p.reset(start);
                 return Err(last.unwrap_or_else(|| ParseError::new(start, alloc::format!("方言 {ns} 没有助记符 `{mnemonic}`"))));
             };
-            ssa.insert(op, At::End(p.flow.block()));
+            ssa.op_mut(op).insert(At::End(p.flow.block()));
             p.commit(ssa, op);
             if let Some(name) = p.pending.take() {
                 p.insn_labels.insert(name, Some(op));
@@ -407,7 +407,7 @@ impl Dialects {
 impl Dialects {
     /// region `region` 打印成汇编，一条一行；入口块之外的块前面打印标签 `.LBB<序号>:`。
     pub fn print_asm(&self, ctx: &Context, ssa: &SsaCfg<'_>, region: RegionId) -> Result<String, PrintError> {
-        let blocks = ssa.blocks(region);
+        let blocks = ssa.region_ref(region).blocks();
         let mut printer = AsmPrinter::with_dialects(self);
         for (i, &b) in blocks.iter().enumerate().skip(1) {
             printer.labels.insert(b, alloc::format!(".LBB{i}"));
@@ -416,8 +416,8 @@ impl Dialects {
         let mut lines: Vec<(Option<BlockId>, Option<OpId>, String)> = Vec::new();
         for (i, &b) in blocks.iter().enumerate() {
             let mut head = (i > 0).then_some(b);
-            for op in ssa.block_ops(b) {
-                let o = ssa.op(op);
+            for op in ssa.block(b).ops() {
+                let o = ssa.op_ref(op).data();
                 let asm = self
                     .kind_of_op(o)
                     .and_then(|k| self.asm(k))

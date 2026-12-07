@@ -59,7 +59,7 @@ impl IRPrint for Shuffle {
         };
         let mut out = format!(" {}, {} [{}]", p.value(self.v1), p.value(self.v2), mask.join(", "));
         out.push_str(&p.attr_dict(&self.attrs, &[]));
-        out.push_str(&format!(" : {}, {}", ssa.value_type(self.v1), ssa.value_type(self.v2)));
+        out.push_str(&format!(" : {}, {}", ssa.value(self.v1).ty(), ssa.value(self.v2).ty()));
         out
     }
 }

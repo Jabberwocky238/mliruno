@@ -330,7 +330,7 @@ impl Form {
         out.push_str(" :");
         for (i, v) in values.iter().enumerate() {
             out.push_str(if i == 0 { " " } else { ", " });
-            out.push_str(&format!("{}", ssa.value_type(*v)));
+            out.push_str(&format!("{}", ssa.value(*v).ty()));
         }
         out.push_str(" -> ()");
         out
@@ -382,7 +382,7 @@ impl Form {
         Ok(match self.kind {
             Kind::Fallthrough => String::new(),
             Kind::BCond => {
-                Nzcv::try_from(ssa.value_type(f.flags) as &Type<'_>).map_err(|()| PrintError::new(format!("{}: 操作数不是 !aarch64.nzcv", self.op)))?;
+                Nzcv::try_from(ssa.value(f.flags).ty() as &Type<'_>).map_err(|()| PrintError::new(format!("{}: 操作数不是 !aarch64.nzcv", self.op)))?;
                 format!("b.{} {}", cond_name(f.cond), to()?)
             }
             Kind::Tbz(nz) => format!("{} {}, #{}, {}", if nz { "tbnz" } else { "tbz" }, name(self.tested(f, ssa)?, R31::Zr, self.op)?, f.bit, to()?),
@@ -429,7 +429,7 @@ impl Form {
                 return Ok(());
             }
             Kind::BCond => {
-                Nzcv::try_from(ssa.value_type(f.flags) as &Type<'_>).map_err(|()| PrintError::new(format!("{}: 操作数不是 !aarch64.nzcv", self.op)))?;
+                Nzcv::try_from(ssa.value(f.flags).ty() as &Type<'_>).map_err(|()| PrintError::new(format!("{}: 操作数不是 !aarch64.nzcv", self.op)))?;
                 (bits | u32::from(f.cond), COND_BR19)
             }
             Kind::Tbz(_) => {

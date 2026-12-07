@@ -53,7 +53,7 @@ impl<'a> IRParse<'a> for TransferWriteOp {
 
 impl IRPrint for TransferWriteOp {
     fn ir_print(&self, _: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let (vector, base_ty) = (ssa.value_type(self.value_to_store), ssa.value_type(self.base));
+        let (vector, base_ty) = (ssa.value(self.value_to_store).ty(), ssa.value(self.base).ty());
         let mut out = format!(" {}, {}[{}]", p.value(self.value_to_store), p.value(self.base), p.values(&self.indices));
         for v in &self.mask {
             out.push_str(&format!(", {}", p.value(*v)));

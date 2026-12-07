@@ -60,7 +60,7 @@ impl IRPrint for WarpExecuteOnLane0Op {
         };
         let mut out = format!("({})[{size}]", p.value(self.laneid));
         if !self.args.is_empty() {
-            let ts: Vec<Type<'_>> = self.args.iter().map(|v| ssa.value_type(*v).clone()).collect();
+            let ts: Vec<Type<'_>> = self.args.iter().map(|v| ssa.value(*v).ty().clone()).collect();
             out.push_str(&format!(" args({} : {})", p.values(&self.args), mlircontext::Type::join(&ts)));
         }
         if !self.results.is_empty() {

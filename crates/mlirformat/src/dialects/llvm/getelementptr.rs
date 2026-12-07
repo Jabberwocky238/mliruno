@@ -118,7 +118,7 @@ impl IRPrint for GEPOp {
             .into_iter()
             .map(|i| if i == DYNAMIC_INDEX { dynamic.next().map_or_else(String::new, |v| p.value(*v)) } else { alloc::format!("{i}") })
             .collect();
-        let ins: Vec<Type<'_>> = core::iter::once(self.base).chain(self.dynamic_indices.iter().copied()).map(|v| ssa.value_type(v).clone()).collect();
+        let ins: Vec<Type<'_>> = core::iter::once(self.base).chain(self.dynamic_indices.iter().copied()).map(|v| ssa.value(v).ty().clone()).collect();
         let elem = match &self.elem_type {
             Attribute::Type(t) => alloc::format!("{t}"),
             a => alloc::format!("{a}"),

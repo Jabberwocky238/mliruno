@@ -94,7 +94,7 @@ fn case_values(a: Option<&Attribute<'_>>, n: usize) -> Vec<String> {
 
 impl IRPrint for SwitchOp {
     fn ir_print(&self, _: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let mut out = alloc::format!(" {} : {}, {} [", p.value(self.value), ssa.value_type(self.value), print_successor(p, ssa, self.default_destination, &self.default_operands));
+        let mut out = alloc::format!(" {} : {}, {} [", p.value(self.value), ssa.value(self.value).ty(), print_successor(p, ssa, self.default_destination, &self.default_operands));
         out.push_str(&p.newline(0));
         let sizes = super::common::position_of(&self.case_operand_segments);
         let values = case_values(self.case_values.as_ref(), self.case_destinations.len());

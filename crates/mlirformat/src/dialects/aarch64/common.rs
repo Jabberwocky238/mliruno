@@ -45,7 +45,7 @@ pub(super) fn flag<'a>(name: &'static str) -> NamedAttr<'a> {
 
 /// 值 `v` 的通用寄存器（取自它的类型）
 pub(super) fn gpr_of(ssa: &SsaCfg<'_>, v: ValueId, op: &str) -> Result<Gpr, PrintError> {
-    Gpr::try_from(ssa.value_type(v) as &Type<'_>).map_err(|()| PrintError::new(format!("{op}: 操作数不是通用寄存器")))
+    Gpr::try_from(ssa.value(v).ty() as &Type<'_>).map_err(|()| PrintError::new(format!("{op}: 操作数不是通用寄存器")))
 }
 
 /// 物理编号；虚拟寄存器报错
@@ -71,7 +71,7 @@ pub(super) fn asm_gpr(p: &mut AsmCursor<'_>, r31: R31) -> Result<Gpr, ParseError
 
 /// 值 `v` 的浮点 / SIMD 寄存器，按 `size` 读（编号取自值的类型，宽度由 op 决定）
 pub(super) fn fpr_read(ssa: &SsaCfg<'_>, v: ValueId, size: FpSize, op: &str) -> Result<Fpr, PrintError> {
-    Fpr::try_from(ssa.value_type(v) as &Type<'_>)
+    Fpr::try_from(ssa.value(v).ty() as &Type<'_>)
         .map(|r| Fpr { size, num: r.num })
         .map_err(|()| PrintError::new(format!("{op}: 操作数不是浮点 / SIMD 寄存器")))
 }
@@ -183,7 +183,7 @@ pub(super) fn ir_print_sym(ssa: &SsaCfg<'_>, p: &Printer<'_>, operands: &[ValueI
     out.push_str(" :");
     for (i, v) in operands.iter().enumerate() {
         out.push_str(if i == 0 { " " } else { ", " });
-        out.push_str(&format!("{}", ssa.value_type(*v)));
+        out.push_str(&format!("{}", ssa.value(*v).ty()));
     }
     out.push_str(" ->");
     if results.is_empty() {
@@ -303,7 +303,7 @@ pub(super) fn ir_parse_opt<'a>(ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>, ope
 
 /// 值 `v` 的访存数据寄存器，按 `kind` 读（编号取自值的类型，种类须一致，宽度由 op 决定）
 pub(super) fn data_read(ssa: &SsaCfg<'_>, v: ValueId, kind: DataKind, op: &str) -> Result<DataReg, PrintError> {
-    let r = DataReg::try_from(ssa.value_type(v) as &Type<'_>).map_err(|()| PrintError::new(format!("{op}: 数据不是寄存器")))?;
+    let r = DataReg::try_from(ssa.value(v).ty() as &Type<'_>).map_err(|()| PrintError::new(format!("{op}: 数据不是寄存器")))?;
     if r.kind().is_fp() != kind.is_fp() {
         return Err(PrintError::new(format!("{op}: 数据寄存器的种类（通用 / 浮点）与 op 不符")));
     }

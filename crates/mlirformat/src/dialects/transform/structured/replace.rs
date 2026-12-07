@@ -36,6 +36,6 @@ impl IRPrint for ReplaceOp {
     fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
         let s = self.state();
         let d = syntax::dict(p, &s, &[], &[], true);
-        format!(" {}{d} {} : {}", p.value(self.target), p.region(ctx, ssa, self.body_region, true), syntax::show_semi(ssa.value_type(self.target), core::slice::from_ref(&self.replacement)))
+        format!(" {}{d} {} : {}", p.value(self.target), p.region(ctx, ssa, self.body_region, true), syntax::show_semi(ssa.value(self.target).ty(), core::slice::from_ref(&self.replacement)))
     }
 }

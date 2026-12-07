@@ -33,7 +33,7 @@ impl IRPrint for AssumeOp {
             " {}{} : {}{}",
             p.value(self.cond),
             print_bundles(p, ssa, &self.op_bundle_operands, &self.op_bundle_sizes, &self.op_bundle_tags),
-            ssa.value_type(self.cond),
+            ssa.value(self.cond).ty(),
             p.attr_dict(&self.attrs, &[])
         )
     }

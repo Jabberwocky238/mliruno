@@ -31,7 +31,7 @@ pub(super) fn int<'a>(name: &'static str, v: i64) -> NamedAttr<'a> {
 
 /// 值 `v` 的通用寄存器（取自它的类型）
 pub(super) fn gpr_of(ssa: &SsaCfg<'_>, v: ValueId, op: &str) -> Result<Gpr, PrintError> {
-    Gpr::try_from(ssa.value_type(v) as &Type<'_>).map_err(|()| PrintError::new(format!("{op}: 操作数不是 !riscv.x")))
+    Gpr::try_from(ssa.value(v).ty() as &Type<'_>).map_err(|()| PrintError::new(format!("{op}: 操作数不是 !riscv.x")))
 }
 
 /// 物理编号；虚拟寄存器报错
@@ -46,7 +46,7 @@ pub(super) fn name(g: Gpr, op: &str) -> Result<&'static str, PrintError> {
 
 /// 值 `v` 的 `R` 类寄存器（取自它的类型）
 pub(super) fn reg_of<R: Reg>(ssa: &SsaCfg<'_>, v: ValueId, op: &str) -> Result<R, PrintError> {
-    R::from_ty(ssa.value_type(v)).map_err(|()| PrintError::new(format!("{op}: 操作数不是 !{}", R::TYPE)))
+    R::from_ty(ssa.value(v).ty()).map_err(|()| PrintError::new(format!("{op}: 操作数不是 !{}", R::TYPE)))
 }
 
 /// `R` 类寄存器的物理编号；虚拟寄存器报错
@@ -196,7 +196,7 @@ pub(super) fn ir_print_lo(ssa: &SsaCfg<'_>, p: &Printer<'_>, operands: &[ValueId
     out.push_str(" :");
     for (i, v) in operands.iter().chain(&pair).chain(implicit).enumerate() {
         out.push_str(if i == 0 { " " } else { ", " });
-        out.push_str(&format!("{}", ssa.value_type(*v)));
+        out.push_str(&format!("{}", ssa.value(*v).ty()));
     }
     out.push_str(" ->");
     if results.is_empty() {

@@ -25,7 +25,7 @@ pub(super) fn flag<'a>(name: &'static str) -> NamedAttr<'a> {
 
 /// 值 `v` 的通用寄存器（取自它的类型）
 pub(super) fn gpr_of(ssa: &SsaCfg<'_>, v: ValueId, op: &str) -> Result<Gpr, PrintError> {
-    Gpr::try_from(ssa.value_type(v) as &Type<'_>).map_err(|()| PrintError::new(format!("{op}: 操作数不是通用寄存器")))
+    Gpr::try_from(ssa.value(v).ty() as &Type<'_>).map_err(|()| PrintError::new(format!("{op}: 操作数不是通用寄存器")))
 }
 
 /// 按 `size` 读值 `v` 的通用寄存器：编号取自值的类型，读的位宽由 op 决定
@@ -35,7 +35,7 @@ pub(super) fn gpr_read(ssa: &SsaCfg<'_>, v: ValueId, size: Size, op: &str) -> Re
 
 /// 值 `v` 须是条件标志
 pub(super) fn check_flags(ssa: &SsaCfg<'_>, v: ValueId, op: &str) -> Result<(), PrintError> {
-    Eflags::try_from(ssa.value_type(v) as &Type<'_>).map(|_| ()).map_err(|()| PrintError::new(format!("{op}: 操作数不是 !x86.eflags")))
+    Eflags::try_from(ssa.value(v).ty() as &Type<'_>).map(|_| ()).map_err(|()| PrintError::new(format!("{op}: 操作数不是 !x86.eflags")))
 }
 
 /// 物理编号；虚拟寄存器报错

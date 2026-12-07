@@ -40,16 +40,16 @@ const OP: &str = "x86.amx.tile_store";
 impl TileStoreOp {
     /// 寄存器形式（分配寄存器之后）：IR 一律写通用格式。本 op 没有结果，看存的 tile
     fn reg_form(&self, ssa: &SsaCfg<'_>) -> bool {
-        super::vreg::is_reg(ssa.value_type(self.val))
+        super::vreg::is_reg(ssa.value(self.val).ty())
     }
 
     fn raw(&self, ssa: &SsaCfg<'_>) -> Result<Raw, PrintError> {
         let (true, Some(stride)) = (self.indices.is_empty(), self.stride) else {
             return Err(PrintError::new(format!("{OP}: 寄存器形式须没有下标、带步长（地址已算好）")));
         };
-        let t = match Tmm::from_type(ssa.value_type(self.val)) {
+        let t = match Tmm::from_type(ssa.value(self.val).ty()) {
             Ok(Tmm { num: Some(n), .. }) => n,
-            _ => return Err(PrintError::new(format!("{OP}: 寄存器尚未分配（{} 不是已分配的 tile 寄存器）", ssa.value_type(self.val)))),
+            _ => return Err(PrintError::new(format!("{OP}: 寄存器尚未分配（{} 不是已分配的 tile 寄存器）", ssa.value(self.val).ty()))),
         };
         let (base, index) = (gpr_num(ssa, self.base, OP)?, gpr_num(ssa, stride, OP)?);
         Ok(Raw { map: M0F38, pp: PF3, opcode: 0x4B, reg: t, rm: mem(base, Some(index)), ..Raw::default() })

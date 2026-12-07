@@ -135,7 +135,7 @@ pub(super) fn parse_cmp<'a>(ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Res
 
 /// 比较 op 的 ` "pred" %lhs, %rhs attr-dict : type`（`attrs` 已含要写出的 property）
 pub(super) fn print_cmp(ssa: &SsaCfg<'_>, p: &Printer<'_>, pred: &str, lhs: ValueId, rhs: ValueId, attrs: &[NamedAttr<'_>]) -> String {
-    alloc::format!(" \"{pred}\" {}, {}{} : {}", p.value(lhs), p.value(rhs), p.attr_dict(attrs, &[]), ssa.value_type(lhs))
+    alloc::format!(" \"{pred}\" {}, {}{} : {}", p.value(lhs), p.value(rhs), p.attr_dict(attrs, &[]), ssa.value(lhs).ty())
 }
 
 /// `[i, j, ..]`（`llvm.extractvalue` / `llvm.insertvalue` 的位置、`llvm.shufflevector` 的 mask）
@@ -373,7 +373,7 @@ pub(super) fn print_bundles(p: &Printer<'_>, ssa: &SsaCfg<'_>, operands: &[Value
             if vs.is_empty() {
                 return alloc::format!("{tag}()");
             }
-            let ts: Vec<Type<'_>> = vs.iter().map(|v| ssa.value_type(*v).clone()).collect();
+            let ts: Vec<Type<'_>> = vs.iter().map(|v| ssa.value(*v).ty().clone()).collect();
             alloc::format!("{tag}({} : {})", p.values(vs), Type::join(&ts))
         })
         .collect();
@@ -407,9 +407,9 @@ pub(super) fn parse_call_sig<'a>(p: &mut Cursor<'_, 'a>, ssa: &mut SsaCfg<'a>, f
 pub(super) fn print_call_sig(ssa: &SsaCfg<'_>, fnptr: Option<ValueId>, args: &[ValueId], results: &[Type<'_>], arg_attrs: &Option<Attribute<'static>>, res_attrs: &Option<Attribute<'static>>) -> String {
     let mut out = String::from(" : ");
     if let Some(f) = fnptr {
-        out.push_str(&alloc::format!("{}, ", ssa.value_type(f)));
+        out.push_str(&alloc::format!("{}, ", ssa.value(f).ty()));
     }
-    let ins: Vec<String> = args.iter().enumerate().map(|(i, v)| alloc::format!("{}{}", ssa.value_type(*v), crate::function::dict_text(crate::function::dict_at(arg_attrs, i)))).collect();
+    let ins: Vec<String> = args.iter().enumerate().map(|(i, v)| alloc::format!("{}{}", ssa.value(*v).ty(), crate::function::dict_text(crate::function::dict_at(arg_attrs, i)))).collect();
     out.push_str(&alloc::format!("({})", ins.join(", ")));
     let rs = crate::function::print_results(results, res_attrs);
     out.push_str(if rs.is_empty() { " -> ()" } else { &rs });
@@ -440,7 +440,7 @@ pub(super) fn print_successor(p: &Printer<'_>, ssa: &SsaCfg<'_>, b: BlockId, vs:
     if vs.is_empty() {
         return p.label(b);
     }
-    let ts: Vec<Type<'_>> = vs.iter().map(|v| ssa.value_type(*v).clone()).collect();
+    let ts: Vec<Type<'_>> = vs.iter().map(|v| ssa.value(*v).ty().clone()).collect();
     alloc::format!("{}({} : {})", p.label(b), p.values(vs), Type::join(&ts))
 }
 

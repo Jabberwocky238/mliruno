@@ -48,7 +48,7 @@ impl IRPrint for IfOp {
         let mut out = format!(" {}{}{} ", self.condition, show_call(p, &self.operands, dims), show_arrow(&self.results));
         let region = |r| if self.results.is_empty() { p.region_eliding(ctx, ssa, r, false, "affine.yield") } else { p.region(ctx, ssa, r, false) };
         out.push_str(&region(self.then_region));
-        if !ssa.blocks(self.else_region).is_empty() {
+        if !ssa.region_ref(self.else_region).blocks().is_empty() {
             out.push_str(" else ");
             out.push_str(&region(self.else_region));
         }

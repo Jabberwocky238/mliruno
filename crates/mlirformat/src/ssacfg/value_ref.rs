@@ -53,7 +53,7 @@ impl<'s, 'a> ValueRef<&'s SsaCfg<'a>> {
     #[inline]
     pub fn defining_op(self) -> Option<OpId> {
         let v = self.id;
-        match self.ssa.def(v) {
+        match self.ssa.value(v).def() {
             Def::Result(o, _) => Some(o),
             Def::Arg(..) | Def::Forward => None,
         }
@@ -69,7 +69,7 @@ impl<'s, 'a> ValueRef<&'s SsaCfg<'a>> {
     #[inline]
     pub fn has_uses(self) -> bool {
         let v = self.id;
-        !self.ssa.uses(v).is_empty()
+        !self.ssa.value(v).uses().is_empty()
     }
 
     /// 由 op `T` 定义时取出它
@@ -99,7 +99,7 @@ impl<'s, 'a> ValueRef<&'s mut SsaCfg<'a>> {
     #[inline]
     pub fn set_ty(&mut self, ty: Type<'a>) {
         let v = self.id;
-        if let Def::Result(op, i) = self.ssa.def(v)
+        if let Def::Result(op, i) = self.ssa.value(v).def()
             && let Some(n) = self.ssa.ops.get_mut(op)
             && let Some(t) = n.op.result_types_mut().get_mut(i as usize)
         {
@@ -123,8 +123,8 @@ impl<'s, 'a> ValueRef<&'s mut SsaCfg<'a>> {
     #[inline]
     pub fn define(&mut self, value: ValueId) {
         let forward = self.id;
-        assert_eq!(self.ssa.def(forward), Def::Forward, "defining a value that is not a placeholder");
-        self.ssa.replace_all_uses(forward, value);
+        assert_eq!(self.ssa.value(forward).def(), Def::Forward, "defining a value that is not a placeholder");
+        self.ssa.value_mut(forward).replace_all_uses(value);
         self.ssa.values.take(forward);
     }
 
@@ -132,7 +132,7 @@ impl<'s, 'a> ValueRef<&'s mut SsaCfg<'a>> {
     #[inline]
     pub fn replace_all_uses(&mut self, new: ValueId) {
         let old = self.id;
-        self.ssa.replace_uses_if(old, new, |_| true);
+        self.ssa.value_mut(old).replace_uses_if(new, |_| true);
     }
 
     /// Makes the uses of `old` that `keep` picks uses of `new`

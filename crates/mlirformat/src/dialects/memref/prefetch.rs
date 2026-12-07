@@ -70,7 +70,7 @@ impl IRPrint for PrefetchOp {
             if self.is_data_cache == Attribute::Bool(true) { "data" } else { "instr" }
         );
         out.push_str(&p.attr_dict(&self.attrs, &[]));
-        out.push_str(&format!(" : {}", ssa.value_type(self.memref)));
+        out.push_str(&format!(" : {}", ssa.value(self.memref).ty()));
         out
     }
 }

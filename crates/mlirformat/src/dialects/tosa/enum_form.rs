@@ -100,7 +100,7 @@ pub(super) fn print(p: &Printer<'_>, ssa: &SsaCfg<'_>, s: &OperationState<'_>, n
         let parts: Vec<String> = attrs.iter().map(show).collect();
         out.push_str(&format!(" {{{}}}", parts.join(", ")));
     }
-    let ins: Vec<Type<'_>> = operands.iter().map(|v| ssa.value_type(*v).clone()).collect();
+    let ins: Vec<Type<'_>> = operands.iter().map(|v| ssa.value(*v).ty().clone()).collect();
     let results: Vec<Type<'_>> = s.results.to_vec();
     out.push_str(&format!(" : ({}) -> ", mlircontext::Type::join(&ins)));
     match &results[..] {

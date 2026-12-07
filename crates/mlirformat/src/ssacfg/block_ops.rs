@@ -15,7 +15,7 @@ impl Iterator for BlockOps<'_, '_> {
     #[inline]
     fn next(&mut self) -> Option<OpId> {
         let o = self.at?;
-        self.at = self.ssa.next_op(o);
+        self.at = self.ssa.op_ref(o).next();
         Some(o)
     }
 }

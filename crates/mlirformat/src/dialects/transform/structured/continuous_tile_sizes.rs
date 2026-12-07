@@ -39,7 +39,7 @@ impl IRPrint for ContinuousTileSizesOp {
         let s = self.state();
         let d = syntax::dict(p, &s, &[], &[], false);
         let r = s.results.to_vec();
-        format!(" {}{d} : ({}) -> {}", p.value(self.target), ssa.value_type(self.target), r[0])
+        format!(" {}{d} : ({}) -> {}", p.value(self.target), ssa.value(self.target).ty(), r[0])
     }
 
     fn result_names(&self, ssa: &SsaCfg<'_>) -> Vec<Option<String>> {

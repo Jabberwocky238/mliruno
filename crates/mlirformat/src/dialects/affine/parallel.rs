@@ -134,7 +134,7 @@ impl<'a> IRParse<'a> for ParallelOp {
 
 impl IRPrint for ParallelOp {
     fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let ivs = ssa.blocks(self.region).first().map(|b| ssa.args(*b).to_vec()).unwrap_or_default();
+        let ivs = ssa.region_ref(self.region).blocks().first().map(|b| ssa.block(*b).args().to_vec()).unwrap_or_default();
         let lb_inputs = inputs(&self.lower_bounds_map).min(self.map_operands.len());
         let (lb_ops, ub_ops) = self.map_operands.split_at(lb_inputs);
         let lb = show_bounds(p, &self.lower_bounds_map, &self.lower_bounds_groups, lb_ops, "max");

@@ -46,7 +46,7 @@ fn print_successor(p: &Printer<'_>, ssa: &SsaCfg<'_>, b: BlockId, vs: &[ValueId]
     if vs.is_empty() {
         return p.label(b);
     }
-    let ts: Vec<Type<'_>> = vs.iter().map(|v| ssa.value_type(*v).clone()).collect();
+    let ts: Vec<Type<'_>> = vs.iter().map(|v| ssa.value(*v).ty().clone()).collect();
     format!("{}({} : {})", p.label(b), p.values(vs), mlircontext::Type::join(&ts))
 }
 
@@ -130,7 +130,7 @@ impl<'a> IRParse<'a> for Switch {
 
 impl IRPrint for Switch {
     fn ir_print(&self, _: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let mut out = format!(" {} : {}, [", p.value(self.flag), ssa.value_type(self.flag));
+        let mut out = format!(" {} : {}, [", p.value(self.flag), ssa.value(self.flag).ty());
         out.push_str(&p.newline(2));
         out.push_str(&format!("default: {}", print_successor(p, ssa, self.default_destination, &self.default_operands)));
         let sizes = self.case_operand_segments.dense_values().unwrap_or_default();
@@ -140,7 +140,7 @@ impl IRPrint for Switch {
             let n = sizes.get(i).copied().unwrap_or(0) as usize;
             out.push(',');
             out.push_str(&p.newline(2));
-            let v = values.get(i).map_or_else(|| "0".to_string(), |v| shown(v, ssa.value_type(self.flag)));
+            let v = values.get(i).map_or_else(|| "0".to_string(), |v| shown(v, ssa.value(self.flag).ty()));
             out.push_str(&format!("{v}: {}", print_successor(p, ssa, *b, &self.case_operands[at..at + n])));
             at += n;
         }

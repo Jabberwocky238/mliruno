@@ -63,16 +63,16 @@ impl IRPrint for For {
         if self.unsigned_cmp {
             out.push_str(" unsigned");
         }
-        let entry = ssa.blocks(self.region).first().map(|b| ssa.args(*b).to_vec()).unwrap_or_default();
+        let entry = ssa.region_ref(self.region).blocks().first().map(|b| ssa.block(*b).args().to_vec()).unwrap_or_default();
         let iv = entry.first().map_or_else(String::new, |v| p.value(*v));
         out.push_str(&format!(" {iv} = {} to {} step {}", p.value(self.lower_bound), p.value(self.upper_bound), p.value(self.step)));
         out.push_str(&super::print_assignments(p, " iter_args", entry.get(1..).unwrap_or(&[]), &self.init_args));
         if !self.init_args.is_empty() {
-            let ts: Vec<Type<'_>> = self.init_args.iter().map(|v| ssa.value_type(*v).clone()).collect();
+            let ts: Vec<Type<'_>> = self.init_args.iter().map(|v| ssa.value(*v).ty().clone()).collect();
             out.push_str(&format!(" -> ({})", mlircontext::Type::join(&ts)));
         }
         out.push(' ');
-        let ty = ssa.value_type(self.lower_bound);
+        let ty = ssa.value(self.lower_bound).ty();
         if !matches!(ty, Type::Index) {
             out.push_str(&format!(" : {ty} "));
         }

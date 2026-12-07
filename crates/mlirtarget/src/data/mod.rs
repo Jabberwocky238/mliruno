@@ -71,7 +71,7 @@ struct Typed<T>(PhantomData<fn() -> T>);
 
 impl<T: for<'a> GlobalData<'a>> Handler for Typed<T> {
     fn global(&self, ssa: &SsaCfg<'_>, op: OpId, layout: &Layout) -> Option<Result<Global, TargetError>> {
-        let t = ssa.get::<T>(op)?;
+        let t = ssa.op_ref(op).get::<T>()?;
         Some(t.global(ssa, op, layout))
     }
 }
@@ -105,6 +105,6 @@ impl DataTable {
 
     /// `op` 定义的全局数据；不是登记过的 op 时返回 `None`
     pub fn global(&self, ssa: &SsaCfg<'_>, op: OpId, layout: &Layout) -> Option<Result<Global, TargetError>> {
-        self.by_name.get(&**ssa.op(op).name())?.global(ssa, op, layout)
+        self.by_name.get(&**ssa.op_ref(op).data().name())?.global(ssa, op, layout)
     }
 }
