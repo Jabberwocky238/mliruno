@@ -85,7 +85,7 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
 
     /// llvm 值 `v` 若是整数常量，按其位宽规范化后的值
     pub(super) fn const_int(&self, v: ValueId) -> Option<i64> {
-        let c = self.rw.def::<mlirformat::dialects::llvm::ConstantOp>(v)?;
+        let c = self.rw.ssa().value(v).defining::<mlirformat::dialects::llvm::ConstantOp>()?;
         let w = Class::of(&c.res)?.width()?;
         let raw = match &c.value {
             mlircontext::Attribute::Int { lit, .. } => parse_int(lit)?,

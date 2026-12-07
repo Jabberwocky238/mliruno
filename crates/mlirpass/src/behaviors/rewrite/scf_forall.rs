@@ -108,7 +108,7 @@ impl<'a> Rule<'a> for FoldTensorCastOfOutputIntoForallOp {
         let mut casts: Vec<(usize, Type<'static>)> = Vec::new();
         let mut outputs = r.outputs.clone();
         for (i, out) in outputs.iter_mut().enumerate() {
-            let Some(c) = rw.def::<tensor::CastOp>(*out) else { continue };
+            let Some(c) = rw.ssa().value(*out).defining::<tensor::CastOp>() else { continue };
             let src_ty = type_of(rw.ssa(), c.source);
             if !preserves_static_information(&c.dest, &src_ty) {
                 continue;
@@ -148,7 +148,7 @@ impl<'a> Rule<'a> for FoldTensorCastOfOutputIntoForallOp {
                 continue;
             }
             let dest = rw.ssa().operand(y, 1);
-            if let Some(c) = rw.def::<tensor::CastOp>(dest)
+            if let Some(c) = rw.ssa().value(dest).defining::<tensor::CastOp>()
                 && iter_args.contains(&c.source)
             {
                 rw.set_operand(y, 1, c.source);

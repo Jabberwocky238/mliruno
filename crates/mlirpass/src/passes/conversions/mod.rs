@@ -468,7 +468,7 @@ impl Cast {
         if *rw.ssa().value(v).ty() == *to {
             return v;
         }
-        if let Some(c) = rw.def::<UnrealizedConversionCast>(v)
+        if let Some(c) = rw.ssa().value(v).defining::<UnrealizedConversionCast>()
             && let [input] = c.inputs[..]
             && *rw.ssa().value(input).ty() == *to
         {

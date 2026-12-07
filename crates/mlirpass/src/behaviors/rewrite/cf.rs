@@ -112,7 +112,7 @@ fn uniform_block_args(rw: &mut Rewriter<'_, '_>, dest: BlockId) -> bool {
         let mut common: Option<ValueId> = None;
         for u in &preds {
             let succs = rw.ssa().successors(u.op).to_vec();
-            if rw.successor_operands(u.op, 0).is_none() {
+            if rw.behaviors().branch().operands(rw.ssa(), u.op, 0).is_none() {
                 common = None;
                 break;
             }
@@ -120,7 +120,7 @@ fn uniform_block_args(rw: &mut Rewriter<'_, '_>, dest: BlockId) -> bool {
                 if s != dest {
                     continue;
                 }
-                let v = rw.successor_operands(u.op, i).and_then(|vs| vs.get(n).copied());
+                let v = rw.behaviors().branch().operands(rw.ssa(), u.op, i).and_then(|vs| vs.get(n).copied());
                 if common.is_some() && common != v {
                     common = None;
                     break;

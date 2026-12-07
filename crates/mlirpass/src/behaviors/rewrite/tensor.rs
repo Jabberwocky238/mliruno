@@ -363,7 +363,7 @@ impl<'a> Rule<'a> for ChainedTensorCast {
     type Root = tensor::CastOp;
 
     fn rewrite(&self, r: &tensor::CastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(inner) = rw.def::<tensor::CastOp>(r.source) else { return false };
+        let Some(inner) = rw.ssa().value(r.source).defining::<tensor::CastOp>() else { return false };
         let src_ty = rw.ssa().value_type(inner.source).clone().into_static();
         let (Some(src), Some(mid), Some(res)) = (ranked_or_not(&src_ty), ranked_or_not(&inner.dest), ranked_or_not(&r.dest)) else {
             return false;
@@ -879,7 +879,7 @@ fn has_constant_index(rw: &Rewriter<'_, '_>, op: OpId) -> bool {
 
 /// `v` 由可以并进使用者的 `tensor.cast` 得来时，cast 的源（MLIR 的 `canFoldIntoConsumerOp`）
 fn consumer_cast_source(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<ValueId> {
-    let c = rw.def::<tensor::CastOp>(v)?;
+    let c = rw.ssa().value(v).defining::<tensor::CastOp>()?;
     preserves_static_information(&c.dest, rw.ssa().value_type(c.source)).then_some(c.source)
 }
 

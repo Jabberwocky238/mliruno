@@ -305,6 +305,11 @@ impl FoldTable {
         self.constant_ref(ctx, ssa, op).map(|c| c.into_owned().into_static())
     }
 
+    /// 值 `v` 由常量 op（`ConstantLike`）定义时它的值（MLIR 的 `m_Constant`），复制出来
+    pub fn constant_attr(&self, ctx: &Context, ssa: &SsaCfg<'_>, v: ValueId) -> Option<Attribute<'static>> {
+        self.constant_value(ctx, ssa, ssa.defining_op(v)?)
+    }
+
     /// 值 `v` 由常量 op 定义时它的值（MLIR 的 `m_Constant`）；取整数、bool 等用 [`Const`] 的方法
     pub fn constant_of<'a>(&self, ctx: &Context, ssa: &SsaCfg<'a>, v: ValueId) -> Option<Const<'a>> {
         let a = self.constant_ref(ctx, ssa, ssa.defining_op(v)?)?;

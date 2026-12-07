@@ -425,7 +425,7 @@ impl<'a> Rule<'a> for FoldFillWithGeneric {
             if !ge.uses(rw.ssa(), i) {
                 continue;
             }
-            let Some(fill) = rw.def::<linalg::Fill>(v) else { continue };
+            let Some(fill) = rw.ssa().value(v).defining::<linalg::Fill>() else { continue };
             let value = fill.inputs[0];
             let elem = rw.ssa().value(v).ty().element_type().clone();
             // `convertScalarToDtype`：类型相同时原样；其余转换还没做
@@ -450,7 +450,7 @@ impl<'a> Rule<'a> for FoldScalarOrSplatConstant {
             return false;
         }
         for (i, &v) in ge.inputs.iter().enumerate() {
-            let Some(attr) = rw.constant(v) else { continue };
+            let Some(attr) = rw.behaviors().fold().constant_attr(rw.ctx(), rw.ssa(), v) else { continue };
             let Some(scalar) = scalar_of(&attr) else { continue };
             let n = ge.inputs.len();
             let maps: Vec<AffineMap> = (0..ge.maps.len()).filter(|&k| k != i).map(|k| ge.maps[k].clone()).collect();
@@ -506,7 +506,7 @@ impl<'a> Rule<'a> for RemoveOutsDependency {
             if !s.extras.is_empty() {
                 continue;
             }
-            if rw.def::<tensor::EmptyOp>(v).is_some() {
+            if rw.ssa().value(v).defining::<tensor::EmptyOp>().is_some() {
                 continue;
             }
             let shape = s.shape.clone().unwrap_or_default();
@@ -777,7 +777,7 @@ fn fold_constant_transpose(rw: &mut Rewriter<'_, '_>, op: OpId, input: ValueId, 
     if body.len() != 1 || !ssa.op_ref(body[0]).operands().iter().all(|&v| v == args[0]) {
         return false;
     }
-    let Some(attr) = rw.constant(input) else { return false };
+    let Some(attr) = rw.behaviors().fold().constant_attr(rw.ctx(), rw.ssa(), input) else { return false };
     let Ok(c) = Const::try_from(&attr) else { return false };
     if !c.elements {
         return false;

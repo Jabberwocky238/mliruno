@@ -18,7 +18,7 @@ use crate::{Rewriter, Rule, RuleTable};
 
 /// 地址拆成（基址，偏移）：基址是 `addi rs, imm` / `addi rs, %pcrel_lo(..)` 时折进去
 fn address(e: &Emit<'_, '_, '_>, v: ValueId) -> (ValueId, Lo12) {
-    match e.rw.def::<riscv::Addi>(v) {
+    match e.rw.ssa().value(v).defining::<riscv::Addi>() {
         Some(a) if matches!(a.imm, Lo12::Imm(_) | Lo12::PcrelLo(_)) && a.rd.num.is_none() => (a.rs1, a.imm),
         _ => (v, Lo12::Imm(0)),
     }

@@ -25,13 +25,13 @@ fn encodable(off: i64, size: i64) -> bool {
 
 /// 地址拆成（基址，偏移）：基址是 `add` / `sub` 立即数且偏移放得进时折进去
 fn address(e: &Emit<'_, '_, '_>, v: ValueId, size: i64) -> (ValueId, Lo12) {
-    let folded = if let Some(a) = e.rw.def::<aarch64::AddImm>(v)
+    let folded = if let Some(a) = e.rw.ssa().value(v).defining::<aarch64::AddImm>()
         && let Lo12::Imm(k) = a.imm
         && !a.lsl12
         && a.rd.num.is_none()
     {
         Some((a.rn, k))
-    } else if let Some(a) = e.rw.def::<aarch64::SubImm>(v)
+    } else if let Some(a) = e.rw.ssa().value(v).defining::<aarch64::SubImm>()
         && !a.lsl12
         && a.rd.num.is_none()
     {

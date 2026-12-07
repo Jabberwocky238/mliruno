@@ -436,7 +436,7 @@ impl<'a> Rule<'a> for FoldI1Select {
             return false;
         }
         let splat = |v: ValueId| {
-            let c = rw.def::<arith::Constant>(v)?;
+            let c = rw.ssa().value(v).defining::<arith::Constant>()?;
             let k = Const::try_from(&c.value).ok()?;
             (k.elements && k.is_splat()).then(|| k.as_int()).flatten().map(|i| !i.is_zero())
         };

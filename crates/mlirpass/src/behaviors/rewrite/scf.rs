@@ -64,7 +64,7 @@ impl<'a> Rule<'a> for IfNotCondition {
         if rw.ssa().blocks(r.else_region).is_empty() {
             return false;
         }
-        let Some(x) = rw.def::<arith::XOrI>(r.condition) else { return false };
+        let Some(x) = rw.ssa().value(r.condition).defining::<arith::XOrI>() else { return false };
         if !rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), x.rhs).is_some_and(|k| k.is_one()) {
             return false;
         }
@@ -186,14 +186,14 @@ impl<'a> Rule<'a> for CombineIfs {
             next_then = block(ssa, next.then_region);
             next_else = next_else_block;
         }
-        if let Some(x) = rw.def::<arith::XOrI>(next.condition)
+        if let Some(x) = rw.ssa().value(next.condition).defining::<arith::XOrI>()
             && x.lhs == prev.condition
             && rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), x.rhs).is_some_and(|k| k.is_one())
         {
             next_else = block(ssa, next.then_region);
             next_then = next_else_block;
         }
-        if let Some(x) = rw.def::<arith::XOrI>(prev.condition)
+        if let Some(x) = rw.ssa().value(prev.condition).defining::<arith::XOrI>()
             && x.lhs == next.condition
             && rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), x.rhs).is_some_and(|k| k.is_one())
         {
@@ -344,7 +344,7 @@ impl<'a> Rule<'a> for ConditionPropagation {
     type Root = scf::If;
 
     fn rewrite(&self, r: &scf::If, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if rw.constant(r.condition).is_some() {
+        if rw.behaviors().fold().constant_attr(rw.ctx(), rw.ssa(), r.condition).is_some() {
             return false;
         }
         let end = value_region(rw.ssa(), r.condition);
@@ -602,7 +602,7 @@ impl<'a> Rule<'a> for WhileCmpCond {
 
     fn rewrite(&self, r: &scf::While, _: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some((_, _, cond)) = while_parts(rw.ssa(), r) else { return false };
-        let Some(cmp) = rw.def::<arith::CmpI>(cond.condition) else { return false };
+        let Some(cmp) = rw.ssa().value(cond.condition).defining::<arith::CmpI>() else { return false };
         let sides = [cmp.lhs, cmp.rhs];
         let mut changed = false;
         for (a, arg) in cond.args.iter().zip(after_args(rw.ssa(), r)) {
@@ -797,7 +797,7 @@ impl<'a> Rule<'a> for ForOpTensorCastFolder {
     fn rewrite(&self, r: &scf::For, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let results = rw.ssa().results(op).to_vec();
         for (k, (&init, &res)) in r.init_args.iter().zip(&results).enumerate() {
-            let Some(c) = rw.def::<tensor::CastOp>(init) else { continue };
+            let Some(c) = rw.ssa().value(init).defining::<tensor::CastOp>() else { continue };
             let src_ty = rw.ssa().value_type(c.source).clone().into_static();
             if src_ty == c.dest || !super::bounds::preserves_static_information(&c.dest, &src_ty) {
                 continue;

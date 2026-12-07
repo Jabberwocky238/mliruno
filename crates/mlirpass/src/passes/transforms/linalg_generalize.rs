@@ -10,15 +10,14 @@
 //! 哪些 op 是命名 op 由 [`GeneralizeTable`] 按 op 结构体登记（`#[mlir::linalg_named]` 给出 [`NamedStructured`]）。
 
 use alloc::boxed::Box;
-use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{AffineMap, Attribute, Extended, IdMap, Op, OpId, RegionId, Str, Type, ValueId};
+use mlircontext::{AffineMap, Attribute, Extended, Op, OpId, RegionId, Str, Type, ValueId};
 use mlirformat::dialects::linalg::{self, NamedStructured};
 use mlirformat::{At, Exec, SsaCfg};
 
 use super::Canonicalize;
-use crate::behaviors::Typed;
+use mlirformat::{Entry, Table, Typed};
 use crate::{Pass, PassCx, PassError, RuleTable};
 
 /// 命名 op 的部件（取出时拷贝成自有的）
@@ -31,7 +30,7 @@ pub(super) struct Parts {
 }
 
 /// 表里的一项：知道具体类型 `T`，取出结构体后读部件
-trait Handler: Send + Sync {
+pub trait Handler: Send + Sync {
     fn parts(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<Parts>;
 }
 
@@ -46,29 +45,39 @@ impl<T: for<'a> Op<'a> + NamedStructured> Handler for Typed<T> {
 /// 能改写成 `linalg.generic` 的命名 op：完整 op 名 → 实现
 #[derive(Default)]
 pub struct GeneralizeTable {
-    by_name: IdMap<String, Box<dyn Handler>>,
+    table: Table<dyn Handler>,
+}
+
+impl<T: for<'a> Op<'a> + NamedStructured + 'static> Entry<T> for dyn Handler {
+    fn entry() -> Box<Self> {
+        Box::new(Typed::<T>::new())
+    }
+}
+
+impl core::ops::Deref for GeneralizeTable {
+    type Target = Table<dyn Handler>;
+
+    fn deref(&self) -> &Table<dyn Handler> {
+        &self.table
+    }
+}
+
+impl core::ops::DerefMut for GeneralizeTable {
+    fn deref_mut(&mut self) -> &mut Table<dyn Handler> {
+        &mut self.table
+    }
 }
 
 impl GeneralizeTable {
-    /// 空表
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// 登记 `T`（同名的旧登记被替换）
-    pub fn add<T: for<'a> Op<'a> + NamedStructured + 'static>(&mut self) -> &mut Self {
-        self.by_name.insert(Typed::<T>::name(), Box::new(Typed::<T>::new()));
-        self
-    }
 
     /// `op` 是登记过的命名 op 时取出它的部件
     pub(super) fn parts(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<Parts> {
-        self.by_name.get(ssa.op_ref(op).name())?.parts(ssa, op)
+        self.handler(ssa, op)?.parts(ssa, op)
     }
 
     /// 登记了上游 linalg 全部命名 op 的表
     pub fn upstream() -> Self {
-        let mut t = Self::new();
+        let mut t = Self::default();
         t.add::<linalg::Abs>();
         t.add::<linalg::Add>();
         t.add::<linalg::BatchMatmul>();
@@ -194,7 +203,7 @@ impl Pass for LinalgGeneralize {
     }
 
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, exec: &dyn Exec) -> Result<(), PassError> {
-        let work: Vec<OpId> = ssa.op_ref(root).preorder().filter(|&o| o != root && self.table.by_name.get(ssa.op_ref(o).name()).is_some()).collect();
+        let work: Vec<OpId> = ssa.op_ref(root).preorder().filter(|&o| o != root && self.table.handler(ssa, o).is_some()).collect();
         for op in work {
             let Some(parts) = self.table.parts(ssa, op) else { continue };
             generalize(cx, ssa, op, parts);

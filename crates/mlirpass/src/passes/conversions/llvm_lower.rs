@@ -228,7 +228,7 @@ pub(super) fn case_values(a: &Option<Attribute<'_>>) -> Option<Vec<i64>> {
 pub(super) fn struct_fields(rw: &Rewriter<'_, '_>, mut v: ValueId, n: usize) -> Option<Vec<ValueId>> {
     let mut fields: Vec<Option<ValueId>> = alloc::vec![None; n];
     loop {
-        if let Some(ins) = rw.def::<llvm::InsertValueOp>(v) {
+        if let Some(ins) = rw.ssa().value(v).defining::<llvm::InsertValueOp>() {
             let pos = ins.position.dense_values()?;
             let [i] = pos[..] else { return None };
             let slot = fields.get_mut(usize::try_from(i).ok()?)?;
@@ -236,7 +236,7 @@ pub(super) fn struct_fields(rw: &Rewriter<'_, '_>, mut v: ValueId, n: usize) -> 
                 *slot = Some(ins.value);
             }
             v = ins.container;
-        } else if rw.def::<llvm::UndefOp>(v).is_some() || rw.def::<llvm::PoisonOp>(v).is_some() {
+        } else if rw.ssa().value(v).defining::<llvm::UndefOp>().is_some() || rw.ssa().value(v).defining::<llvm::PoisonOp>().is_some() {
             return fields.into_iter().collect();
         } else {
             return None;

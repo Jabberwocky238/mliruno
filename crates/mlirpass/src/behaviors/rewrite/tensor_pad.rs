@@ -30,7 +30,7 @@ fn constant_padding_value(rw: &Rewriter<'_, '_>, p: &tensor::PadOp) -> Option<Va
     let &b = rw.ssa().blocks(p.region).first()?;
     let term = rw.ssa().block_ops(b).last()?;
     let v = rw.ssa().get::<tensor::YieldOp>(term)?.value;
-    if rw.constant(v).is_some() {
+    if rw.behaviors().fold().constant_attr(rw.ctx(), rw.ssa(), v).is_some() {
         return Some(v);
     }
     let inside = match rw.ssa().defining_op(v) {
@@ -114,7 +114,7 @@ impl<'a> Rule<'a> for FoldSourceTensorCast {
     type Root = tensor::PadOp;
 
     fn rewrite(&self, r: &tensor::PadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(c) = rw.def::<tensor::CastOp>(r.source) else { return false };
+        let Some(c) = rw.ssa().value(r.source).defining::<tensor::CastOp>() else { return false };
         let src_ty = rw.ssa().value_type(c.source).clone().into_static();
         if !preserves_static_information(&c.dest, &src_ty) {
             return false;
@@ -180,11 +180,11 @@ impl<'a> Rule<'a> for FoldOrthogonalPaddings {
     type Root = tensor::PadOp;
 
     fn rewrite(&self, r: &tensor::PadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(inner_slice) = rw.def::<tensor::ExtractSliceOp>(r.source) else { return false };
-        let Some(outer_pad) = rw.def::<tensor::PadOp>(inner_slice.source).filter(|p| !p.nofold) else {
+        let Some(inner_slice) = rw.ssa().value(r.source).defining::<tensor::ExtractSliceOp>() else { return false };
+        let Some(outer_pad) = rw.ssa().value(inner_slice.source).defining::<tensor::PadOp>().filter(|p| !p.nofold) else {
             return false;
         };
-        let Some(outer_slice) = rw.def::<tensor::ExtractSliceOp>(outer_pad.source) else { return false };
+        let Some(outer_slice) = rw.ssa().value(outer_pad.source).defining::<tensor::ExtractSliceOp>() else { return false };
         let Some(rank) = tensor_shape(rw.ssa().value_type(r.source)).map(|s| s.len()) else { return false };
         if tensor_shape(rw.ssa().value_type(outer_slice.source)).map(|s| s.len()) != Some(rank) {
             return false;
@@ -198,7 +198,7 @@ impl<'a> Rule<'a> for FoldOrthogonalPaddings {
         let (Some(iv), Some(ov)) = (constant_padding_value(rw, r), constant_padding_value(rw, &outer_pad)) else {
             return false;
         };
-        match (rw.constant(iv), rw.constant(ov)) {
+        match (rw.behaviors().fold().constant_attr(rw.ctx(), rw.ssa(), iv), rw.behaviors().fold().constant_attr(rw.ctx(), rw.ssa(), ov)) {
             (Some(a), Some(b)) if a == b => {}
             _ => return false,
         }
@@ -351,7 +351,7 @@ impl<'a> Rule<'a> for FoldConsecutiveConstantPadding {
         if r.nofold {
             return false;
         }
-        let Some(p) = rw.def::<tensor::PadOp>(r.source).filter(|p| !p.nofold) else { return false };
+        let Some(p) = rw.ssa().value(r.source).defining::<tensor::PadOp>().filter(|p| !p.nofold) else { return false };
         match (constant_padding_value(rw, r), constant_padding_value(rw, &p)) {
             (Some(a), Some(b)) if a == b => {}
             _ => return false,

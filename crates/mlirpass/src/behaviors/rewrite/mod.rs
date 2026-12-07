@@ -34,7 +34,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::{Table, Typed};
-use mlircontext::{Attribute, BlockId, Context, Op, OpId, OperationState, RegionId, Type, ValueId};
+use mlircontext::{BlockId, Context, Op, OpId, OperationState, RegionId, Type, ValueId};
 use mlirformat::{At, Dialects, Mapping, SsaCfg};
 
 use crate::Behaviors;
@@ -104,21 +104,6 @@ impl<'s, 'a> Rewriter<'s, 'a> {
 
     pub fn ctx(&self) -> &Context {
         self.ctx
-    }
-
-    /// `v` 由 op `T` 定义时取出它
-    pub fn def<T: Op<'a>>(&self, v: ValueId) -> Option<T> {
-        self.ssa.get::<T>(self.ssa.defining_op(v)?)
-    }
-
-    /// `v` 由常量 op（`ConstantLike`）定义时它的值（MLIR 的 `m_Constant`）
-    pub fn constant(&self, v: ValueId) -> Option<Attribute<'static>> {
-        self.behaviors.fold().constant_value(self.ctx, self.ssa, self.ssa.defining_op(v)?)
-    }
-
-    /// 终结符 `op` 传给第 `i` 个后继的操作数（分支行为）；不知道时为 `None`
-    pub fn successor_operands(&self, op: OpId, i: usize) -> Option<Vec<ValueId>> {
-        self.behaviors.branch().operands(self.ssa, op, i)
     }
 
     /// 各行为表

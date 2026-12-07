@@ -17,7 +17,7 @@ use crate::BranchCx;
 
 /// 后继操作数 → 后继输入（按 MLIR 的 `getSuccessorRegions`，不看操作数的常量）
 fn mapping(rw: &Rewriter<'_, '_>, op: OpId) -> Option<Vec<(Operand, Vec<ValueId>)>> {
-    let konst = |v| rw.constant(v);
+    let konst = |v| rw.behaviors().fold().constant_attr(rw.ctx(), rw.ssa(), v);
     let cx = BranchCx::new(rw.ssa(), &konst, false);
     rw.behaviors().region().operand_inputs(&cx, op)
 }
@@ -277,7 +277,7 @@ impl<T> InlineRegionBranch<T> {
 fn single_path(rw: &Rewriter<'_, '_>, op: OpId) -> Option<Vec<Successor>> {
     let table = rw.behaviors().region();
     let ssa = rw.ssa();
-    let konst = |v| rw.constant(v);
+    let konst = |v| rw.behaviors().fold().constant_attr(rw.ctx(), rw.ssa(), v);
     let cx = BranchCx::new(ssa, &konst, true);
     let mut visited = HashSet::new();
     let mut path = Vec::new();
