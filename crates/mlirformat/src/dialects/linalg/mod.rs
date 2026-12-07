@@ -57,6 +57,7 @@ impl LinalgDialect {
         d.register_op::<DepthwiseConv3dNdhwcDhwc>();
         d.register_op::<DepthwiseConv3dNdhwcDhwcm>();
         d.register_op::<Div>();
+        d.register_op::<Elementwise>();
         d.register_op::<DivUnsigned>();
         d.register_op::<Dot>();
         d.register_op::<Erf>();
@@ -210,6 +211,7 @@ mod abs;
 mod add;
 mod ceil;
 mod div;
+mod elementwise;
 mod div_unsigned;
 mod erf;
 mod exp;
@@ -230,7 +232,7 @@ mod sub;
 mod tanh;
 
 pub use builder::{RegionBuilder, Typed};
-pub use named::{dense_at, is_default_maps, maps_attr, memo_maps, parse as parse_named, parse_ins_outs, parse_long, parse_short, print as print_named, print_short, short_payload, tensor_results, Named};
+pub use named::{dense_at, is_default_maps, maps_attr, memo_maps, parse as parse_named, parse_ins_outs, parse_long, parse_short, print as print_named, print_short, short_payload, tensor_results, Named, NamedParts, NamedStructured};
 
 pub use batch_matmul::BatchMatmul;
 pub use batch_matvec::BatchMatvec;
@@ -311,6 +313,7 @@ pub use abs::Abs;
 pub use add::Add;
 pub use ceil::Ceil;
 pub use div::Div;
+pub use elementwise::Elementwise;
 pub use div_unsigned::DivUnsigned;
 pub use erf::Erf;
 pub use exp::Exp;

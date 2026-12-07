@@ -52,6 +52,7 @@ pub(super) fn register(t: &mut EffectsTable) {
     t.add::<linalg::DepthwiseConv3dNdhwcDhwc>();
     t.add::<linalg::DepthwiseConv3dNdhwcDhwcm>();
     t.add::<linalg::Div>();
+    t.add::<linalg::Elementwise>();
     t.add::<linalg::DivUnsigned>();
     t.add::<linalg::Dot>();
     t.add::<linalg::Erf>();
@@ -450,6 +451,14 @@ impl<'a> Effects<'a> for linalg::DepthwiseConv3dNdhwcDhwcm {
 }
 
 impl<'a> Effects<'a> for linalg::Div {
+    const RECURSIVE: bool = true;
+
+    fn effects(&self, ssa: &SsaCfg<'a>, op: OpId, out: &mut Vec<Effect>) {
+        structured(ssa, op, out);
+    }
+}
+
+impl<'a> Effects<'a> for linalg::Elementwise {
     const RECURSIVE: bool = true;
 
     fn effects(&self, ssa: &SsaCfg<'a>, op: OpId, out: &mut Vec<Effect>) {

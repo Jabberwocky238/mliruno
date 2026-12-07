@@ -56,3 +56,10 @@ impl IRPrint for Map {
         (0..args).map(|i| Some(String::from(if i < self.inputs.len() { "in" } else { "init" }))).collect()
     }
 }
+
+/// generalize 用：逐元素（maps 按秩取恒等），函数体没有输出的入口参数（改写时补上）
+impl NamedStructured for Map {
+    fn parts(&self) -> NamedParts<'_> {
+        NamedParts { inputs: &self.inputs, outputs: core::slice::from_ref(&self.init), maps: None, region: self.mapper, result_tensors: &self.result }
+    }
+}

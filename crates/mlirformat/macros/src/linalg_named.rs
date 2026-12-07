@@ -183,6 +183,7 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
         defaults.push(quote!(::mliruno::context::AffineMap { dims: #dims, syms: #syms, results: ::std::vec![#(#results),*] }));
     }
     let has_maps = !defaults.is_empty() || args.maps_required;
+    let defaults_fn_ident = format_ident!("__{}_default_maps", ident.to_string().to_lowercase());
     let mut memo = Vec::new();
     for m in &args.memo {
         let map = AffineMap::parse(&m.value()).ok_or_else(|| Error::new(m.span(), format!("不是合法的 affine map：`{}`", m.value())))?;
@@ -191,13 +192,33 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
         memo.push(quote!(::mliruno::context::AffineMap { dims: #dims, syms: #syms, results: ::std::vec![#(#results),*] }));
     }
     let syms = args.memo.first().and_then(|m| AffineMap::parse(&m.value())).map_or(0, |m| m.syms);
-    let sym_exprs = (0..syms).map(|i| match args.binds.iter().find(|b| b.0 == i) {
-        Some((_, a, at)) => {
+    let sym_exprs: Vec<TokenStream> = (0..syms)
+        .map(|i| match args.binds.iter().find(|b| b.0 == i) {
+            Some((_, a, at)) => {
+                let v = if *a == "cast" { format_ident!("__cast_attr") } else { format_ident!("__prop_{}", a) };
+                quote!(::mliruno::context::AffineExpr::Const(::mliruno::format::dialects::linalg::dense_at(#v.as_ref(), #at)))
+            }
+            None => quote!(::mliruno::context::AffineExpr::Sym(#i)),
+        })
+        .collect();
+    // `NamedStructured::parts` 的 maps：写了的（或缺省的）indexing_maps；没有时是校验缓存的 maps（符号代入属性）；
+    // 都没有（逐元素 op）为 `None`
+    let parts_maps = if has_maps {
+        let fallback = if defaults.is_empty() { quote!(::core::option::Option::None) } else { quote!(::core::option::Option::Some(#defaults_fn_ident())) };
+        quote!(self.indexing_maps.as_ref().and_then(::mliruno::format::dialects::linalg::NamedParts::maps_of).or_else(|| #fallback))
+    } else if !memo.is_empty() {
+        let binds = args.attrs.iter().map(|a| {
             let v = if *a == "cast" { format_ident!("__cast_attr") } else { format_ident!("__prop_{}", a) };
-            quote!(::mliruno::context::AffineExpr::Const(::mliruno::format::dialects::linalg::dense_at(#v.as_ref(), #at)))
-        }
-        None => quote!(::mliruno::context::AffineExpr::Sym(#i)),
-    });
+            quote!(let #v = &self.#a;)
+        });
+        quote!({
+            #(#binds)*
+            let __syms: ::std::vec::Vec<::mliruno::context::AffineExpr> = ::std::vec![#(#sym_exprs),*];
+            ::mliruno::format::dialects::linalg::NamedParts::maps_of(&::mliruno::format::dialects::linalg::memo_maps(&[#(#memo),*], &__syms))
+        })
+    } else {
+        quote!(::core::option::Option::None)
+    };
     let memo_add = if memo.is_empty() {
         quote!()
     } else {
@@ -235,7 +256,7 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
     } else {
         quote!()
     };
-    let defaults_fn = format_ident!("__{}_default_maps", ident.to_string().to_lowercase());
+    let defaults_fn = &defaults_fn_ident;
     let defaults_def = if !defaults.is_empty() {
         quote! {
             #[doc(hidden)]
@@ -331,6 +352,18 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
                     result_tensors: __n.results,
                     attrs: __n.attrs,
                 })
+            }
+        }
+
+        impl ::mliruno::format::dialects::linalg::NamedStructured for #ident {
+            fn parts(&self) -> ::mliruno::format::dialects::linalg::NamedParts<'_> {
+                ::mliruno::format::dialects::linalg::NamedParts {
+                    inputs: &self.inputs,
+                    outputs: &self.outputs,
+                    maps: #parts_maps,
+                    region: self.region,
+                    result_tensors: &self.result_tensors,
+                }
             }
         }
 

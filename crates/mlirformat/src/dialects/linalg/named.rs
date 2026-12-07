@@ -100,6 +100,32 @@ pub fn print(p: &Printer<'_>, ssa: &SsaCfg<'_>, maps: Option<&Attribute<'static>
     out
 }
 
+/// 命名 op 的结构化部件（MLIR `LinalgStructuredInterface` 里改写成 `linalg.generic` 要用的部分），由
+/// `#[mlir::linalg_named]` 生成
+pub struct NamedParts<'s> {
+    pub inputs: &'s [ValueId],
+    pub outputs: &'s [ValueId],
+    /// 各操作数（`ins` 再 `outs`）的 indexing map；逐元素 op（定义里没有 maps）为 `None`，按操作数的秩取恒等或空
+    pub maps: Option<Vec<AffineMap>>,
+    pub region: mlircontext::RegionId,
+    pub result_tensors: &'s [Type<'static>],
+}
+
+impl NamedParts<'_> {
+    /// `[affine_map<..>, ..]` 属性里的 maps
+    pub fn maps_of(a: &Attribute<'_>) -> Option<Vec<AffineMap>> {
+        match a {
+            Attribute::Array(xs) => xs.iter().map(|x| AffineMap::try_from(x).ok()).collect(),
+            _ => None,
+        }
+    }
+}
+
+/// 命名 op（matmul、conv、fill ..）：给出结构化部件
+pub trait NamedStructured {
+    fn parts(&self) -> NamedParts<'_>;
+}
+
 /// `[affine_map<..>, ..]` 是否等于缺省的 `defaults`（按结构比较）
 pub fn is_default_maps(maps: &Attribute<'_>, defaults: &[AffineMap]) -> bool {
     match maps {
