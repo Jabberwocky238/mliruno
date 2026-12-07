@@ -685,7 +685,10 @@ moremath（`crates/moremath`，0.2.4）：bf16 / f16 / tf32 / u1 / u4 / i4 等�
 
 - 符号表：`SymbolTable`（一个结构体 + 一个 trait，单独文件），`SymbolTable::try_from(op_ref)?.lookup(name)`；
   "离某 op 最近的符号表"从 `OpRef::ancestors` 找。不往 `SsaCfg` 上加。
-- 符号名、可见性：由带符号的 op 以类型化方式提供，不按属性名在 `Operation` 上查（待定）。
+- 符号名、可见性（用户 2026-12-07 定）：`Symbol` trait（在 mlirformat，mlirpass 与 mlirtarget 都要用），方法 `name()`、`visibility()`，
+  由带符号的 op 结构体（`func.func`、`llvm.func`、`memref.global`、`llvm.mlir.global`、`builtin.module` 等）各自实现，直接返回自己的
+  `sym_name` / `sym_visibility` 字段；有哪些 op 带符号用一张 `Table<dyn Symbol..>` 登记。不按属性名在 `Operation` 上查，
+  `ext.rs` 的 `OperationExt::symbol_name` / `visibility` 删除。
 
 步骤：
 
@@ -738,6 +741,7 @@ moremath（`crates/moremath`，0.2.4）：bf16 / f16 / tf32 / u1 / u4 / i4 等�
 | 11.3 类型视图、`Const` 方法、fold 认常量 | jw238-cf | 进行中 |
 | 11.3 passes/ 调用换成类型视图 | jw238-f2 | 等视图提交 |
 | 11.4 泛型 `Table<H>` | jw238-cf | 进行中 |
+| 11.2 `Symbol` trait + `SymbolTable` | jw238-e5 | 未开始 |
 | 11.5 regalloc2 方案 | jw238-e5 | 待用户拍板 |
 | 11.6 删除 `ext.rs` 与 `Rewriter` 代理 | jw238-cf | 随 11.2 / 11.3 |
 
