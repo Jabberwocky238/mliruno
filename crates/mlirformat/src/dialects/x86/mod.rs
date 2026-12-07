@@ -248,6 +248,8 @@ impl X86 {
     /// 注册上游 MLIR x86 方言的向量 op（`x86.avx*`、`x86.amx.*`）
     pub fn register_vector(&mut self) -> &mut Self {
         self.register_op::<TileLoadOp>();
+        self.register_asm::<TileLoadOp>();
+        self.register_mc::<TileLoadOp>();
         self.register_op::<TileMulFOp>();
         self.register_asm::<TileMulFOp>();
         self.register_mc::<TileMulFOp>();
@@ -272,8 +274,14 @@ impl X86 {
         self.register_op::<MaskScaleFOp>();
         self.register_op::<Vp2IntersectOp>();
         self.register_op::<BcstToPackedF32Op>();
+        self.register_asm::<BcstToPackedF32Op>();
+        self.register_mc::<BcstToPackedF32Op>();
         self.register_op::<CvtPackedEvenIndexedToF32Op>();
+        self.register_asm::<CvtPackedEvenIndexedToF32Op>();
+        self.register_mc::<CvtPackedEvenIndexedToF32Op>();
         self.register_op::<CvtPackedOddIndexedToF32Op>();
+        self.register_asm::<CvtPackedOddIndexedToF32Op>();
+        self.register_mc::<CvtPackedOddIndexedToF32Op>();
         self.register_op::<DotOp>();
         self.register_asm::<DotOp>();
         self.register_mc::<DotOp>();

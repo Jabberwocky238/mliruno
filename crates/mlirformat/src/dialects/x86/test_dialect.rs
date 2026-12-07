@@ -271,7 +271,7 @@ fn vector_dual_identity() {
     assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), src);
 
     let ir = ds.print(&ctx, &ssa, false, &moremath::ThreadSingle);
-    assert!(ir.contains("\"x86.avx.rsqrt\"(%arg0) : (!x86.ymm<1>) -> !x86.ymm<0>") && ir.contains("!x86.tmm<4, bf16>"), "{ir}");
+    assert!(ir.contains("\"x86.avx.rsqrt\"(%arg0) : (!x86.ymm<1, f32>) -> !x86.ymm<0, f32>") && ir.contains("!x86.tmm<4, bf16>"), "{ir}");
     let back = ds.parse(&ctx, &ir, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{e}\n{ir}"));
     assert_eq!(ds.print(&ctx, &back, false, &moremath::ThreadSingle), ir);
     let br = func_body(&back);

@@ -12,7 +12,7 @@ use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCurso
 use mlircontext::Context;
 
 use super::vex::{Class, M0F38, PF2, PF3, VForm, VOps, Variant};
-use super::vreg::{TileElem, Tmm};
+use super::vreg::{Elem, Tmm};
 
 #[mlir::op(
     "x86.amx.tile_mulf",
@@ -34,9 +34,9 @@ pub struct TileMulFOp {
 // tmm1 为累加的 `acc`，tmm2（ModRM.r/m）为 `lhs`，tmm3（VEX.vvvv）为 `rhs`；按 `lhs` 寄存器带的元素类型选指令。
 
 /// bf16、f16
-const FORMS: [VForm; 2] = [form("tdpbf16ps", PF3, TileElem::Bf16), form("tdpfp16ps", PF2, TileElem::F16)];
+const FORMS: [VForm; 2] = [form("tdpbf16ps", PF3, Elem::Bf16), form("tdpfp16ps", PF2, Elem::F16)];
 
-const fn form(mnemonic: &'static str, pp: u8, elem: TileElem) -> VForm {
+const fn form(mnemonic: &'static str, pp: u8, elem: Elem) -> VForm {
     VForm {
         op: "x86.amx.tile_mulf",
         mnemonic,
@@ -49,8 +49,8 @@ const fn form(mnemonic: &'static str, pp: u8, elem: TileElem) -> VForm {
         tied: true,
         rmv: true,
         variants: match elem {
-            TileElem::Bf16 => &[Variant { l: 0, dst: Class::T(Some(TileElem::F32)), vvvv: Some(Class::T(Some(TileElem::Bf16))), rm: Some(Class::T(Some(TileElem::Bf16))) }],
-            _ => &[Variant { l: 0, dst: Class::T(Some(TileElem::F32)), vvvv: Some(Class::T(Some(TileElem::F16))), rm: Some(Class::T(Some(TileElem::F16))) }],
+            Elem::Bf16 => &[Variant { l: 0, dst: Class::T(Some(Elem::F32)), vvvv: Some(Class::T(Some(Elem::Bf16))), rm: Some(Class::T(Some(Elem::Bf16))) }],
+            _ => &[Variant { l: 0, dst: Class::T(Some(Elem::F32)), vvvv: Some(Class::T(Some(Elem::F16))), rm: Some(Class::T(Some(Elem::F16))) }],
         },
     }
 }
@@ -64,14 +64,14 @@ impl TileMulFOp {
     /// 按 `lhs` 的元素类型选指令
     fn form(&self, ssa: &SsaCfg<'_>) -> Result<&'static VForm, PrintError> {
         match Tmm::from_type(ssa.value_type(self.lhs)).ok().and_then(|t| t.elem) {
-            Some(TileElem::Bf16) => Ok(&FORMS[0]),
-            Some(TileElem::F16) => Ok(&FORMS[1]),
+            Some(Elem::Bf16) => Ok(&FORMS[0]),
+            Some(Elem::F16) => Ok(&FORMS[1]),
             _ => Err(PrintError::new(format!("x86.amx.tile_mulf: lhs 的类型 {} 不是带 bf16 / f16 元素类型的 tile 寄存器", ssa.value_type(self.lhs)))),
         }
     }
 
     fn vops(&self) -> VOps {
-        VOps { acc: self.acc, v: self.rhs, rm: self.lhs, dst: self.res.clone() }
+        VOps { acc: self.acc, v: self.rhs, rm: self.lhs, dst: self.res.clone(), ..VOps::default() }
     }
 
     fn from_vops(o: VOps) -> Self {

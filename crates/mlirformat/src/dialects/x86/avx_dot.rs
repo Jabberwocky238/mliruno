@@ -11,7 +11,7 @@ use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCurso
 use mlircontext::Context;
 
 use super::vex::{Class, M0F3A, P66, VForm, VOps, Variant};
-use super::vreg::VecWidth;
+use super::vreg::{Elem, VecWidth};
 
 #[mlir::op(
     "x86.avx.intr.dot",
@@ -39,7 +39,7 @@ const FORM: VForm = VForm {
     imm: Some(0xFF),
     tied: false,
     rmv: false,
-    variants: &[Variant { l: 1, dst: Class::V(VecWidth::Y), vvvv: Some(Class::V(VecWidth::Y)), rm: Some(Class::V(VecWidth::Y)) }],
+    variants: &[Variant { l: 1, dst: Class::V(VecWidth::Y, Some(Elem::F32)), vvvv: Some(Class::V(VecWidth::Y, Some(Elem::F32))), rm: Some(Class::V(VecWidth::Y, Some(Elem::F32))) }],
 };
 
 impl DotOp {

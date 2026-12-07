@@ -11,7 +11,7 @@ use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCurso
 use mlircontext::Context;
 
 use super::vex::{Class, M0F38, NP, P66, PF2, PF3, VForm, VOps, Variant};
-use super::vreg::TileElem;
+use super::vreg::Elem;
 
 #[mlir::op(
     "x86.amx.tile_muli",
@@ -51,7 +51,7 @@ const fn form(mnemonic: &'static str, pp: u8) -> VForm {
         imm: None,
         tied: true,
         rmv: true,
-        variants: &[Variant { l: 0, dst: Class::T(Some(TileElem::I32)), vvvv: Some(Class::T(Some(TileElem::I8))), rm: Some(Class::T(Some(TileElem::I8))) }],
+        variants: &[Variant { l: 0, dst: Class::T(Some(Elem::I32)), vvvv: Some(Class::T(Some(Elem::I8))), rm: Some(Class::T(Some(Elem::I8))) }],
     }
 }
 
@@ -66,7 +66,7 @@ impl TileMulIOp {
     }
 
     fn vops(&self) -> VOps {
-        VOps { acc: self.acc, v: self.rhs, rm: self.lhs, dst: self.res.clone() }
+        VOps { acc: self.acc, v: self.rhs, rm: self.lhs, dst: self.res.clone(), ..VOps::default() }
     }
 
     fn from_vops(o: VOps, i: usize) -> Self {

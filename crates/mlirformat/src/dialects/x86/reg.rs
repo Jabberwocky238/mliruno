@@ -164,26 +164,11 @@ impl Gpr {
 impl TryFrom<&Type<'_>> for Gpr {
     type Error = ();
 
+    /// `!x86.r64`、`!x86.r64<3>`；作地址时可带被指向元素的类型（`!x86.r64<3, bf16>`，见 `vreg::ptr_elem`），这里不管它
     fn try_from(t: &Type<'_>) -> Result<Self, ()> {
         let Type::Extended(e) = t else { return Err(()) };
         let size = [Size::B, Size::W, Size::D, Size::Q].into_iter().find(|s| s.type_name() == &*e.name).ok_or(())?;
-        // 编号或在 params 里（API 构造），或按原文在 body 里（IR 文字读入：`<5>`）
-        let lit = match (e.params.as_slice(), e.body.as_deref()) {
-            ([], None) => None,
-            ([Attribute::Int { lit, .. }], None) => Some(&**lit),
-            ([], Some(b)) => Some(b.strip_prefix('<').and_then(|b| b.strip_suffix('>')).unwrap_or(b).trim()),
-            _ => return Err(()),
-        };
-        let num = match lit {
-            None => None,
-            Some(lit) => {
-                let n: u8 = lit.parse().map_err(|_| ())?;
-                if n > 15 {
-                    return Err(());
-                }
-                Some(n)
-            }
-        };
+        let (num, _) = super::vreg::reg_params(t, size.type_name(), 16)?;
         Ok(Self { size, num })
     }
 }

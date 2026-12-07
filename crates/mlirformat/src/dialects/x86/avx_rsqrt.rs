@@ -11,7 +11,7 @@ use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCurso
 use mlircontext::Context;
 
 use super::vex::{Class, M0F, NP, VForm, VOps, Variant};
-use super::vreg::VecWidth;
+use super::vreg::{Elem, VecWidth};
 
 #[mlir::op(
     "x86.avx.rsqrt",
@@ -38,7 +38,7 @@ const FORM: VForm = VForm {
     imm: None,
     tied: false,
     rmv: false,
-    variants: &[Variant { l: 1, dst: Class::V(VecWidth::Y), vvvv: None, rm: Some(Class::V(VecWidth::Y)) }],
+    variants: &[Variant { l: 1, dst: Class::V(VecWidth::Y, Some(Elem::F32)), vvvv: None, rm: Some(Class::V(VecWidth::Y, Some(Elem::F32))) }],
 };
 
 impl RsqrtOp {

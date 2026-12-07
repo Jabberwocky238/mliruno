@@ -11,7 +11,7 @@ use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCurso
 use mlircontext::Context;
 
 use super::vex::{Class, M0F38, PF3, VForm, VOps, Variant};
-use super::vreg::VecWidth;
+use super::vreg::{Elem, VecWidth};
 
 #[mlir::op(
     "x86.avx512.cvt.packed.f32_to_bf16",
@@ -38,7 +38,7 @@ const FORM: VForm = VForm {
     imm: None,
     tied: false,
     rmv: false,
-    variants: &[Variant { l: 1, dst: Class::V(VecWidth::X), vvvv: None, rm: Some(Class::V(VecWidth::Y)) }, Variant { l: 2, dst: Class::V(VecWidth::Y), vvvv: None, rm: Some(Class::V(VecWidth::Z)) }],
+    variants: &[Variant { l: 1, dst: Class::V(VecWidth::X, Some(Elem::Bf16)), vvvv: None, rm: Some(Class::V(VecWidth::Y, Some(Elem::F32))) }, Variant { l: 2, dst: Class::V(VecWidth::Y, Some(Elem::Bf16)), vvvv: None, rm: Some(Class::V(VecWidth::Z, Some(Elem::F32))) }],
 };
 
 impl CvtPackedF32ToBF16Op {

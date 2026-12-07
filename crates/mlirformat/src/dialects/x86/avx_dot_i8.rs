@@ -11,7 +11,7 @@ use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCurso
 use mlircontext::Context;
 
 use super::vex::{Class, M0F38, PF2, VForm, VOps, Variant};
-use super::vreg::VecWidth;
+use super::vreg::{Elem, VecWidth};
 
 #[mlir::op(
     "x86.avx.dot.i8",
@@ -40,7 +40,7 @@ const FORM: VForm = VForm {
     imm: None,
     tied: true,
     rmv: false,
-    variants: &[Variant { l: 0, dst: Class::V(VecWidth::X), vvvv: Some(Class::V(VecWidth::X)), rm: Some(Class::V(VecWidth::X)) }, Variant { l: 1, dst: Class::V(VecWidth::Y), vvvv: Some(Class::V(VecWidth::Y)), rm: Some(Class::V(VecWidth::Y)) }],
+    variants: &[Variant { l: 0, dst: Class::V(VecWidth::X, Some(Elem::I32)), vvvv: Some(Class::V(VecWidth::X, Some(Elem::I8))), rm: Some(Class::V(VecWidth::X, Some(Elem::I8))) }, Variant { l: 1, dst: Class::V(VecWidth::Y, Some(Elem::I32)), vvvv: Some(Class::V(VecWidth::Y, Some(Elem::I8))), rm: Some(Class::V(VecWidth::Y, Some(Elem::I8))) }],
 };
 
 impl DotInt8Op {
@@ -50,7 +50,7 @@ impl DotInt8Op {
     }
 
     fn vops(&self) -> VOps {
-        VOps { acc: self.w, v: self.a, rm: self.b, dst: self.dst.clone() }
+        VOps { acc: self.w, v: self.a, rm: self.b, dst: self.dst.clone(), ..VOps::default() }
     }
 
     fn from_vops(o: VOps) -> Self {

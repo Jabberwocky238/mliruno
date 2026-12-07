@@ -11,7 +11,7 @@ use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCurso
 use mlircontext::Context;
 
 use super::vex::{Class, M0F38, PF3, VForm, VOps, Variant};
-use super::vreg::VecWidth;
+use super::vreg::{Elem, VecWidth};
 
 #[mlir::op(
     "x86.avx512.dot",
@@ -40,7 +40,7 @@ const FORM: VForm = VForm {
     imm: None,
     tied: true,
     rmv: false,
-    variants: &[Variant { l: 0, dst: Class::V(VecWidth::X), vvvv: Some(Class::V(VecWidth::X)), rm: Some(Class::V(VecWidth::X)) }, Variant { l: 1, dst: Class::V(VecWidth::Y), vvvv: Some(Class::V(VecWidth::Y)), rm: Some(Class::V(VecWidth::Y)) }, Variant { l: 2, dst: Class::V(VecWidth::Z), vvvv: Some(Class::V(VecWidth::Z)), rm: Some(Class::V(VecWidth::Z)) }],
+    variants: &[Variant { l: 0, dst: Class::V(VecWidth::X, Some(Elem::F32)), vvvv: Some(Class::V(VecWidth::X, Some(Elem::Bf16))), rm: Some(Class::V(VecWidth::X, Some(Elem::Bf16))) }, Variant { l: 1, dst: Class::V(VecWidth::Y, Some(Elem::F32)), vvvv: Some(Class::V(VecWidth::Y, Some(Elem::Bf16))), rm: Some(Class::V(VecWidth::Y, Some(Elem::Bf16))) }, Variant { l: 2, dst: Class::V(VecWidth::Z, Some(Elem::F32)), vvvv: Some(Class::V(VecWidth::Z, Some(Elem::Bf16))), rm: Some(Class::V(VecWidth::Z, Some(Elem::Bf16))) }],
 };
 
 impl DotBF16Op {
@@ -50,7 +50,7 @@ impl DotBF16Op {
     }
 
     fn vops(&self) -> VOps {
-        VOps { acc: self.src, v: self.a, rm: self.b, dst: self.dst.clone() }
+        VOps { acc: self.src, v: self.a, rm: self.b, dst: self.dst.clone(), ..VOps::default() }
     }
 
     fn from_vops(o: VOps) -> Self {
