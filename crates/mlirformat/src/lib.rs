@@ -47,7 +47,7 @@ pub use prop::{Cases, PropSpec, PropValue};
 pub use machine::{AsmValue, ImpliesReg, McBits, Reg, UImm};
 pub use mc::{McCursor, MC, MCParse, MCPrint};
 pub use registry::{AsmUNO, Dialect, Dialects, McPrefixes, McUNO, OpTable, OpUNO};
-pub use ssacfg::{At, BlockOps, BlockRef, Def, Mapping, OpRef, Preorder, RegionRef, Resource, SsaCfg, SsaError, SymbolTable, Use, ValueRef};
+pub use ssacfg::{At, BlockOps, BlockRef, Def, Mapping, OpRef, Preorder, RegionRef, Resource, SsaCfg, SsaError, SymbolOp, SymbolTable, SymbolTables, Use, ValueRef};
 pub use symbol::Symbol;
 pub use symbol_visibility::SymbolVisibility;
 pub use table::{Entry, Table};

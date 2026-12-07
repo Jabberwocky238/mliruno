@@ -393,8 +393,8 @@ impl<'d> Driver<'d> {
                 ..FuncOp::default()
             };
             let op = ssa.create("func.func", func.state());
-            ssa.insert(op, At::End(top));
-            let r = ssa.region(op, 0);
+            ssa.op_mut(op).insert(At::End(top));
+            let r = ssa.op_ref(op).region(0);
             self.dialects.parse_asm(ns, self.ctx, &mut ssa, r, &f.body).map_err(|e| format!("{}: 函数 {}: {e}", path.display(), f.name))?;
         }
         Ok(ssa)
@@ -422,12 +422,12 @@ impl<'d> Driver<'d> {
         let mut ssa = self.dialects.parse(self.ctx, src, self.exec).map_err(|e| err(&e))?;
         pm.run(PassCx::new(self.ctx, self.dialects), &mut ssa, self.exec).map_err(|e| err(&e))?;
         let top = ssa.top();
-        let modules: Vec<_> = ssa.block_ops(top).filter(|&op| &**ssa.op(op).name() == "builtin.module").collect();
+        let modules: Vec<_> = ssa.block(top).ops().filter(|&op| ssa.op_ref(op).name() == "builtin.module").collect();
         for m in modules {
-            if let Some(&body) = ssa.regions(m).first().and_then(|&r| ssa.blocks(r).first()) {
-                ssa.splice(body, At::Before(m));
+            if let Some(&body) = ssa.op_ref(m).regions().first().and_then(|&r| ssa.region_ref(r).blocks().first()) {
+                ssa.block_mut(body).splice(At::Before(m));
             }
-            ssa.erase(m);
+            ssa.op_mut(m).erase();
         }
         Ok(ssa)
     }
@@ -436,10 +436,10 @@ impl<'d> Driver<'d> {
     fn emit_asm(&self, path: &Path, ssa: &SsaCfg<'_>) -> Result<String, String> {
         self.ns(path)?;
         let mut out = String::from("\t.text\n");
-        for op in ssa.block_ops(ssa.top()).collect::<Vec<_>>() {
-            let Some(f) = ssa.get::<FuncOp>(op) else { continue };
-            let Some(&r) = ssa.regions(op).first() else { continue };
-            if ssa.blocks(r).is_empty() {
+        for op in ssa.block(ssa.top()).ops().collect::<Vec<_>>() {
+            let Some(f) = ssa.op_ref(op).get::<FuncOp>() else { continue };
+            let Some(&r) = ssa.op_ref(op).regions().first() else { continue };
+            if ssa.region_ref(r).blocks().is_empty() {
                 continue;
             }
             if f.sym_visibility.as_deref() != Some("private") {

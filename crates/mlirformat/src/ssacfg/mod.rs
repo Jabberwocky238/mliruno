@@ -24,6 +24,7 @@ mod row;
 mod slab;
 mod ssa_error;
 mod symbol_table;
+mod symbol_tables;
 mod value_data;
 mod value_ref;
 mod value_use;
@@ -38,7 +39,8 @@ pub use preorder::Preorder;
 pub use region_ref::RegionRef;
 pub use resource::Resource;
 pub use ssa_error::SsaError;
-pub use symbol_table::SymbolTable;
+pub use symbol_table::{SymbolOp, SymbolTable};
+pub use symbol_tables::SymbolTables;
 pub use value_ref::ValueRef;
 pub use value_use::Use;
 

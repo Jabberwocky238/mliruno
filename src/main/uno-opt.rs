@@ -510,11 +510,11 @@ fn process(o: &Options, dialects: &Dialects, ctx: &Context, exec: &dyn Exec, src
         Ok::<(), Failure>(())
     })();
     if let Some(m) = implicit
-        && ssa.contains(m)
+        && ssa.op_ref(m).exists()
     {
-        let body = ssa.blocks(ssa.regions(m)[0])[0];
-        ssa.splice(body, At::Before(m));
-        ssa.erase(m);
+        let body = ssa.region_ref(ssa.op_ref(m).region(0)).blocks()[0];
+        ssa.block_mut(body).splice(At::Before(m));
+        ssa.op_mut(m).erase();
     }
     ran?;
     let t = std::time::Instant::now();
@@ -537,9 +537,9 @@ fn process(o: &Options, dialects: &Dialects, ctx: &Context, exec: &dyn Exec, src
 /// 顶层不是恰好一个 `builtin.module` 时，把顶层的 op 都套进新建的 `builtin.module`（mlir-opt 的隐式 module），返回它
 fn implicit_module(dialects: &Dialects, ssa: &mut SsaCfg<'_>) -> Option<OpId> {
     let top = ssa.top();
-    let mut ops = ssa.block_ops(top);
+    let mut ops = ssa.block(top).ops();
     if let (Some(first), None) = (ops.next(), ops.next())
-        && &**ssa.op(first).name() == "builtin.module"
+        && ssa.op_ref(first).name() == "builtin.module"
     {
         return None;
     }
@@ -548,9 +548,10 @@ fn implicit_module(dialects: &Dialects, ssa: &mut SsaCfg<'_>) -> Option<OpId> {
     let mut state = Op::state(&module);
     state.kind = dialects.kind_of(&name);
     let m = ssa.create(name, state);
-    let body = ssa.add_block(ssa.regions(m)[0]);
-    ssa.splice(top, At::End(body));
-    ssa.insert(m, At::End(top));
+    let r = ssa.op_ref(m).region(0);
+    let body = ssa.region_mut(r).add_block();
+    ssa.block_mut(top).splice(At::End(body));
+    ssa.op_mut(m).insert(At::End(top));
     Some(m)
 }
 
