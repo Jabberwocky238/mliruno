@@ -108,7 +108,7 @@ fixture 取自 MLIR 上游测试，共 2357 个文件，在 `crates/mlirformat/t
 | f(cse) | **0.272s** / 862 MiB | 1.191s / 1203 MiB | 1.319s / 425 MiB | 1.668s / 458 MiB | 4.9x |
 | f(canon,cse) | **0.301s** / 826 MiB | 1.600s / 1078 MiB | 1.093s / 402 MiB | 1.487s / 437 MiB | 3.6x |
 
-¹ 受机器负载干扰的离群值。同一天早些时候负载较低的一轮（opt 为 11:58 的 dist 构建，与本轮只差一处与这些 pass 无关的改动）测得：
+¹ 受机器负载干扰的离群值。作为参考，同一天早些时候负载较低的一轮（opt 为当天 11:58 的 dist 构建，比本轮早几个提交）测得：
 - opt 多线程：cse 0.255s，canon,cse 0.373s；
 - mlir-opt：多线程 cse 1.259s，单线程 canonicalize 1.494s、cse 1.399s。
 
