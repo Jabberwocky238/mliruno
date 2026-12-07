@@ -254,7 +254,10 @@ mliruno 体系下 IR 的范围比 MLIR 大得多：机器码本身、平台特�
 | C. 机器指令 op | x86 机器指令、`aarch64`、`riscv` | asm 与 mc | 寄存器分配（编码时遇虚拟寄存器报错） |
 
 - **x86**：方言名就叫 `x86`，不拆。A 类（上游的 `x86.avx*` / `x86.amx.*`）与 C 类（机器指令）同在一个方言里，各 op 留着。
+  其中 `x86.avx*` / `x86.amx.*` 是双重身份：operand 是向量类型时为 A 类，寄存器分配后（operand 为 x86 寄存器类型）可直接汇编 / 编码。
 - **arm**：上游 `arm_neon` / `arm_sve` / `arm_sme` 三个方言合并为一个 `arm` 方言（A 类），与机器指令的 `aarch64` 方言（C 类）分开。
+  op 名与属性名把上游方言名并进来：`arm_neon.intr.smull` → `arm.neon.intr.smull`、`arm_sve.*` → `arm.sve.*`、`arm_sme.*` → `arm.sme.*`、
+  `#arm_sme.layout<..>` → `#arm.sme.layout<..>`（fixture 读入时同样改名后比对）。上游只为降到 llvm 而设、没有自定义格式的 `*.intr.*` 包装 op 不迁。
 - **spirv**（尚未迁移）：B 类。spirv op 本身就是 SPIR-V 指令，IR 直接序列化为 SPIR-V 二进制；mlirtarget 只做模块头等容器层（见 8.1）。
 - **mlirtarget 有两种输出方案，各有一条前提**，都由**上游**（pass 流水线：转换、选指令、寄存器分配）负责保证，mlirtarget 不做任何转换：
   - **asm**（文本：汇编 `.s`、`.ll`、C 源码等）：IR 里所有 op 都实现了 `AsmUNO`（`Dialects::asm(kind)` 非空）。

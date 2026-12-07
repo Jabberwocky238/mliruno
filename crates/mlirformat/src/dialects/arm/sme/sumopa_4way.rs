@@ -1,0 +1,20 @@
+use super::*;
+
+/// `arm.sme.sumopa_4way`（上游 `arm_sme.sumopa_4way`）：有符号 × 无符号四路外积累加（`sumopa`）
+#[mlir::op(
+    "arm.sme.sumopa_4way",
+    format = "$lhs `,` $rhs oilist( `acc` `` `(` $acc `)` | `masks` `` `(` $lhsMask `,` $rhsMask `)` ) attr-dict `:` type($lhs) `,` type($rhs) `into` type($result)",
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, AttrSizedOperandSegments, AllTypesMatch(lhs, rhs), AllTypesMatch(acc, result))
+)]
+pub struct SmeSumopa4wayOp {
+    pub lhs: ValueId,
+    pub rhs: ValueId,
+    #[name = "lhsMask"]
+    #[dtype(i1 = lhs)]
+    pub lhs_mask: Option<ValueId>,
+    #[name = "rhsMask"]
+    #[dtype(i1 = rhs)]
+    pub rhs_mask: Option<ValueId>,
+    pub acc: Option<ValueId>,
+    pub result: Type<'static>,
+}

@@ -17,6 +17,9 @@ macro_rules! dialect {
     (Affine) => {
         $crate::dialects::affine::AffineDialect::all()
     };
+    (Arm) => {
+        $crate::dialects::arm::ArmDialect::all()
+    };
     (Arith) => {
         $crate::dialects::arith::ArithDialect::all()
     };

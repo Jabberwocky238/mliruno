@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use mlircontext::Context;
-use mlirformat::dialects::{affine, arith, bufferization, builtin, cf, complex, func, gpu, index, linalg, llvm, math, memref, scf, sparse_tensor, tensor, tosa, transform, ub, vector, x86};
+use mlirformat::dialects::{affine, arith, arm, bufferization, builtin, cf, complex, func, gpu, index, linalg, llvm, math, memref, scf, sparse_tensor, tensor, tosa, transform, ub, vector, x86};
 use mlirformat::{Dialect, Dialects};
 
 const STACK: usize = 64 << 20;
@@ -839,10 +839,38 @@ fn registered() -> (Dialects, Vec<&'static str>) {
     d.add(ve);
     d.add(te);
     d.add(x86::X86::default());
+    d.add(arm::ArmDialect::all());
     // 只带别名规则（op 尚未搬入）
     d.add(sparse_tensor::SparseTensorDialect::default());
     d.add(llvm::LlvmDialect::default());
-    (d, vec!["affine", "bufferization", "builtin", "func", "arith", "cf", "complex", "gpu", "index", "linalg", "math", "memref", "scf", "tensor", "tosa", "transform", "ub", "vector", "x86"])
+    (d, vec!["affine", "bufferization", "builtin", "func", "arith", "cf", "complex", "gpu", "index", "linalg", "math", "memref", "scf", "tensor", "tosa", "transform", "ub", "vector", "x86", "arm"])
+}
+
+/// mliruno 把上游的 `arm_neon` / `arm_sve` / `arm_sme` 合并成 `arm` 方言（SPEC 6.5）：fixture 里的 op 名与属性名
+/// `arm_neon.x` → `arm.neon.x`（`arm_sve.`、`arm_sme.` 同理）；前面是字母、数字、`_`、`.` 时不改
+/// （如 `transform.apply_patterns.arm_sve.*`、函数名 `@arm_sme_..`）
+fn arm_rename(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(i) = rest.find("arm_") {
+        let (head, tail) = rest.split_at(i);
+        out.push_str(head);
+        let prev = out.chars().last();
+        let joined = prev.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.');
+        match ["neon.", "sve.", "sme."].iter().find(|k| tail[4..].starts_with(**k)) {
+            Some(k) if !joined => {
+                out.push_str("arm.");
+                out.push_str(k);
+                rest = &tail[4 + k.len()..];
+            }
+            _ => {
+                out.push_str("arm_");
+                rest = &tail[4..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 fn dir(kind: &str) -> PathBuf {
@@ -919,8 +947,8 @@ fn round_trip() {
                     .spawn_scoped(s, || {
                         let (mut total, mut failures) = (0usize, Vec::new());
                         while let Some(path) = files.get(next.fetch_add(1, Ordering::Relaxed)) {
-                            let generic = fs::read_to_string(path).unwrap();
-                            let custom = fs::read_to_string(dir("custom").join(path.file_name().unwrap())).unwrap_or_default();
+                            let generic = arm_rename(&fs::read_to_string(path).unwrap());
+                            let custom = arm_rename(&fs::read_to_string(dir("custom").join(path.file_name().unwrap())).unwrap_or_default());
                             let customs: Vec<&str> = custom.split("// -----\n").collect();
                             for (i, chunk) in generic.split("// -----\n").enumerate() {
                                 if !covered(chunk, &dialects) {
