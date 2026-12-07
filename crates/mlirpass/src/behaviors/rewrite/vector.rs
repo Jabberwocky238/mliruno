@@ -42,7 +42,14 @@ pub(super) fn register(t: &mut RuleTable) {
         .add(FoldShapeCastOfFromElements)
         .add(InsertToBroadcast)
         .add(InsertSplatToSplat)
-        .add(InsertChainFullyInitialized);
+        .add(InsertChainFullyInitialized)
+        .add(FromElementsAsBroadcast)
+        .add(FromElementsToShapeCast)
+        .add(ToElementsOfBroadcast)
+        .add(ElideSingleElementReduction)
+        .add(ElideUnitDimsInMultiDimReduction)
+        .add(EmptyMaskOp)
+        .add(AllTrueMaskOp);
 }
 
 /// 值 `v` 是整数常量（标量）时的值
@@ -1019,6 +1026,298 @@ impl<'a> Rule<'a> for InsertChainFullyInitialized {
             }
         }
         replace_with(rw, op, &vector::FromElementsOp { elements, dest: r.result.clone(), ..Default::default() });
+        true
+    }
+}
+
+/// 元素全相同的 `from_elements` → `broadcast`。MLIR `rewriteFromElementsAsBroadcast`
+struct FromElementsAsBroadcast;
+
+impl<'a> Rule<'a> for FromElementsAsBroadcast {
+    type Root = vector::FromElementsOp;
+
+    fn rewrite(&self, r: &vector::FromElementsOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Some(&first) = r.elements.first() else { return false };
+        if r.elements.iter().any(|&v| v != first) {
+            return false;
+        }
+        replace_with(rw, op, &vector::BroadcastOp { source: first, vector: r.dest.clone(), ..Default::default() });
+        true
+    }
+}
+
+/// 元素按顺序取自同一向量的一段连续后缀 → `shape_cast(extract)`。MLIR `FromElementsToShapeCast`
+struct FromElementsToShapeCast;
+
+impl<'a> Rule<'a> for FromElementsToShapeCast {
+    type Root = vector::FromElementsOp;
+
+    fn rewrite(&self, r: &vector::FromElementsOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let n = r.elements.len() as i64;
+        if n == 1 {
+            return false;
+        }
+        let mut source = None;
+        let mut combined = Vec::new();
+        let mut expected: Vec<i64> = Vec::new();
+        let mut shape = Vec::new();
+        for (i, &el) in r.elements.iter().enumerate() {
+            let Some(e) = rw.def::<vector::ExtractOp>(el) else { return false };
+            if i == 0 {
+                source = Some(e.source);
+            } else if source != Some(e.source) {
+                return false;
+            }
+            let Some(pos) = e.static_position.dense_values() else { return false };
+            if !e.dynamic_position.is_empty() || pos.contains(&i64::MIN) {
+                return false;
+            }
+            if i == 0 {
+                let Some(s) = rw.ssa().value_type(e.source).dims() else { return false };
+                shape = s;
+                let rank = pos.len();
+                let (mut suffix, mut index) = (1i64, rank);
+                while index > 0 && pos[index - 1] == 0 && suffix < n {
+                    suffix *= shape[index - 1];
+                    index -= 1;
+                }
+                if suffix != n {
+                    return false;
+                }
+                expected = pos.clone();
+                combined = pos[..index].to_vec();
+            } else if expected != pos {
+                return false;
+            }
+            for d in (0..expected.len()).rev() {
+                expected[d] += 1;
+                if expected[d] < shape[d] {
+                    break;
+                }
+                expected[d] = 0;
+            }
+        }
+        let Some(source) = source else { return false };
+        let src_ty = rw.ssa().value_type(source).clone().into_static();
+        // `createOrFold`：位置为空时 extract 就是源本身
+        let extracted = if combined.is_empty() {
+            source
+        } else {
+            let k = combined.len();
+            let rest = &shape[k..];
+            let ty = Type::vector(rest, &[], src_ty.element_type().clone());
+            let e = rw.create(&vector::ExtractOp { source, static_position: Attribute::dense_i64(&combined), result: ty, ..Default::default() }, op);
+            rw.ssa().result(e, 0)
+        };
+        replace_with(rw, op, &vector::ShapeCastOp { source: extracted, result: r.dest.clone(), ..Default::default() });
+        true
+    }
+}
+
+/// `to_elements(broadcast(向量 x))` → 由 `to_elements(x)` 的结果按 broadcast 的下标对应取。MLIR `ToElementsOfBroadcast`
+struct ToElementsOfBroadcast;
+
+impl<'a> Rule<'a> for ToElementsOfBroadcast {
+    type Root = vector::ToElementsOp;
+
+    fn rewrite(&self, r: &vector::ToElementsOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Some(b) = rw.def::<vector::BroadcastOp>(r.source) else { return false };
+        let src_ty = rw.ssa().value_type(b.source).clone().into_static();
+        let (Some(src), Some(dst)) = (src_ty.dims(), b.vector.dims()) else { return false };
+        let count: i64 = src.iter().product();
+        let te = rw.create(&vector::ToElementsOp { source: b.source, elements: alloc::vec![src_ty.element_type().clone(); count as usize], ..Default::default() }, op);
+        let (dr, sr) = (dst.len(), src.len());
+        let total: i64 = dst.iter().product();
+        let mut out = Vec::with_capacity(total as usize);
+        for lin in 0..total {
+            let mut idx = alloc::vec![0i64; dr];
+            let mut rest = lin;
+            for d in (0..dr).rev() {
+                idx[d] = rest % dst[d];
+                rest /= dst[d];
+            }
+            let flat = (0..sr).fold(0i64, |acc, k| acc * src[k] + if src[k] == 1 { 0 } else { idx[dr - sr + k] });
+            out.push(rw.ssa().result(te, flat as usize));
+        }
+        rw.replace(op, &out);
+        true
+    }
+}
+
+/// `op` 被 `vector.mask` 包着时（mask op，遮罩）
+fn masking(rw: &Rewriter<'_, '_>, op: OpId) -> Option<(OpId, ValueId)> {
+    let p = rw.ssa().parent_op(op)?;
+    let m = rw.ssa().get::<vector::MaskOp>(p)?;
+    Some((p, m.mask))
+}
+
+/// 在 `before` 前建 `extract v[0, ..]`（取第一个元素，MLIR 只给源的 `ExtractOp::build`）
+fn extract_first(rw: &mut Rewriter<'_, '_>, v: ValueId, before: OpId) -> ValueId {
+    let ty = rw.ssa().value_type(v).clone().into_static();
+    let rank = ty.dims().map_or(0, |d| d.len());
+    let e = rw.create(&vector::ExtractOp { source: v, static_position: Attribute::dense_i64(&alloc::vec![0; rank]), result: ty.element_type().clone(), ..Default::default() }, before);
+    rw.ssa().result(e, 0)
+}
+
+/// 按合并方式 `kind`（`#vector.kind<..>` 的名字）建 `lhs ⊕ rhs`；有遮罩时再 `select(mask, 结果, rhs)`（MLIR `makeArithReduction`）
+fn combine(rw: &mut Rewriter<'_, '_>, kind: &str, lhs: ValueId, rhs: ValueId, fastmath: Option<Attribute<'static>>, mask: Option<ValueId>, before: OpId) -> Option<ValueId> {
+    let ty = rw.ssa().value_type(lhs).clone().into_static();
+    let float = matches!(ty.element_type(), Type::Float(_));
+    let result = ty.clone();
+    let o = match (kind, float) {
+        ("add", false) => rw.create(&arith::AddI { lhs, rhs, result, ..Default::default() }, before),
+        ("add", true) => rw.create(&arith::AddF { lhs, rhs, fastmath, result, ..Default::default() }, before),
+        ("mul", false) => rw.create(&arith::MulI { lhs, rhs, result, ..Default::default() }, before),
+        ("mul", true) => rw.create(&arith::MulF { lhs, rhs, fastmath, result, ..Default::default() }, before),
+        ("and", false) => rw.create(&arith::AndI { lhs, rhs, result, ..Default::default() }, before),
+        ("or", false) => rw.create(&arith::OrI { lhs, rhs, result, ..Default::default() }, before),
+        ("xor", false) => rw.create(&arith::XOrI { lhs, rhs, result, ..Default::default() }, before),
+        ("maxsi", false) => rw.create(&arith::MaxSI { lhs, rhs, result, ..Default::default() }, before),
+        ("minsi", false) => rw.create(&arith::MinSI { lhs, rhs, result, ..Default::default() }, before),
+        ("maxui", false) => rw.create(&arith::MaxUI { lhs, rhs, result, ..Default::default() }, before),
+        ("minui", false) => rw.create(&arith::MinUI { lhs, rhs, result, ..Default::default() }, before),
+        ("maxnumf", true) => rw.create(&arith::MaxNumF { lhs, rhs, fastmath, result, ..Default::default() }, before),
+        ("minnumf", true) => rw.create(&arith::MinNumF { lhs, rhs, fastmath, result, ..Default::default() }, before),
+        ("maximumf", true) => rw.create(&arith::MaximumF { lhs, rhs, fastmath, result, ..Default::default() }, before),
+        ("minimumf", true) => rw.create(&arith::MinimumF { lhs, rhs, fastmath, result, ..Default::default() }, before),
+        _ => return None,
+    };
+    let v = rw.ssa().result(o, 0);
+    let Some(mask) = mask else { return Some(v) };
+    let s = rw.create(&arith::Select { condition: mask, true_value: v, false_value: rhs, result: ty, ..Default::default() }, before);
+    Some(rw.ssa().result(s, 0))
+}
+
+/// 合并方式的名字（`#vector.kind<add>` 的 `add`）
+fn kind_name(k: &Attribute<'_>) -> Option<alloc::string::String> {
+    k.case_of("vector.kind").map(alloc::string::String::from)
+}
+
+/// 只有一个元素的 `reduction` → 取出那个元素（再与 acc 合并）；被遮罩时整个 `vector.mask` 换掉。MLIR `ElideSingleElementReduction`
+struct ElideSingleElementReduction;
+
+impl<'a> Rule<'a> for ElideSingleElementReduction {
+    type Root = vector::ReductionOp;
+
+    fn rewrite(&self, r: &vector::ReductionOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Some(dims) = rw.ssa().value_type(r.vector).dims() else { return false };
+        if dims.first().is_some_and(|&d| d != 1) || is_scalable(rw.ssa().value_type(r.vector)) {
+            return false;
+        }
+        let Some(kind) = kind_name(&r.kind) else { return false };
+        let (root, mask) = masking(rw, op).map_or((op, None), |(m, v)| (m, Some(v)));
+        let mask = mask.map(|m| extract_first(rw, m, root));
+        let mut result = extract_first(rw, r.vector, root);
+        if let Some(&acc) = r.acc.first() {
+            let Some(v) = combine(rw, &kind, result, acc, r.fastmath.clone(), mask, root) else { return false };
+            result = v;
+        }
+        rw.replace(root, &[result]);
+        true
+    }
+}
+
+/// 归约的维都是 1 的 `multi_reduction` → `shape_cast`（或取元素）后与 acc 合并。MLIR `ElideUnitDimsInMultiDimReduction`
+struct ElideUnitDimsInMultiDimReduction;
+
+impl<'a> Rule<'a> for ElideUnitDimsInMultiDimReduction {
+    type Root = vector::MultiDimReductionOp;
+
+    fn rewrite(&self, r: &vector::MultiDimReductionOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let (Some(shape), Some(red)) = (rw.ssa().value_type(r.source).shape().map(<[Dim]>::to_vec), r.reduction_dims.dense_values()) else { return false };
+        if red.iter().any(|&d| shape.get(d as usize) != Some(&Dim::Static(1))) {
+            return false;
+        }
+        let Some(kind) = kind_name(&r.kind) else { return false };
+        let (root, mut mask) = masking(rw, op).map_or((op, None), |(m, v)| (m, Some(v)));
+        let cast = if let Some(dst) = r.dest.shape() {
+            if let Some(m) = mask {
+                let dims: Vec<i64> = dst.iter().map(|d| match d {
+                    Dim::Static(n) | Dim::Scalable(n) => *n,
+                    Dim::Dynamic => Dim::DYNAMIC,
+                }).collect();
+                let scal: Vec<bool> = dst.iter().map(|d| matches!(d, Dim::Scalable(_))).collect();
+                let c = rw.create(&vector::ShapeCastOp { source: m, result: Type::vector(&dims, &scal, Type::I1), ..Default::default() }, root);
+                mask = Some(rw.ssa().result(c, 0));
+            }
+            let c = rw.create(&vector::ShapeCastOp { source: r.source, result: r.dest.clone(), ..Default::default() }, root);
+            rw.ssa().result(c, 0)
+        } else {
+            mask = mask.map(|m| extract_first(rw, m, root));
+            extract_first(rw, r.source, root)
+        };
+        let Some(v) = combine(rw, &kind, r.acc, cast, None, mask, root) else { return false };
+        rw.replace(root, &[v]);
+        true
+    }
+}
+
+/// 遮罩全真（MLIR `getMaskFormat` 的 `AllTrue`）：全 true 的 dense 常量，或各界不小于维长的 `constant_mask`
+fn all_true_mask(rw: &Rewriter<'_, '_>, m: ValueId) -> bool {
+    if let Some(cm) = rw.def::<vector::ConstantMaskOp>(m) {
+        let (Some(b), Some(shape)) = (cm.mask_dim_sizes.dense_values(), cm.result.dims()) else { return false };
+        return b.iter().zip(&shape).all(|(b, d)| b >= d);
+    }
+    let Some(c) = rw.def::<arith::Constant>(m) else { return false };
+    Const::try_from(&c.value).is_ok_and(|k| k.elements && !k.values.is_empty() && k.values.iter().all(|v| v.int().is_some_and(|x| !x.is_zero())))
+}
+
+/// `vector.mask` 的 region 里只有终结符时交出的值
+fn empty_mask_yield(rw: &Rewriter<'_, '_>, r: &vector::MaskOp) -> Option<Vec<ValueId>> {
+    let b = *rw.ssa().blocks(r.mask_region).first()?;
+    let mut ops = rw.ssa().block_ops(b);
+    let y = ops.next()?;
+    if ops.next().is_some() {
+        return None;
+    }
+    Some(rw.ssa().get::<vector::YieldOp>(y)?.operands)
+}
+
+/// 空的 `vector.mask`：没有 passthru 时就是交出的值（MLIR `foldEmptyMaskOp`）；有 passthru、结果形状同遮罩时
+/// → `select(mask, 交出的值, passthru)`（MLIR `CanonializeEmptyMaskOp`）
+struct EmptyMaskOp;
+
+impl<'a> Rule<'a> for EmptyMaskOp {
+    type Root = vector::MaskOp;
+
+    fn rewrite(&self, r: &vector::MaskOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Some(vals) = empty_mask_yield(rw, r) else { return false };
+        let Some(&pass) = r.passthru.first() else {
+            if vals.is_empty() {
+                return false;
+            }
+            rw.replace(op, &vals);
+            return true;
+        };
+        let mask_shape = rw.ssa().value_type(r.mask).dims();
+        if vals.len() != 1 || r.results.iter().any(|t| t.shaped().is_none() || t.dims() != mask_shape) {
+            return false;
+        }
+        replace_with(rw, op, &arith::Select { condition: r.mask, true_value: vals[0], false_value: pass, result: r.results[0].clone(), ..Default::default() });
+        true
+    }
+}
+
+/// 遮罩全真的 `vector.mask` → 被遮罩的 op 搬到外面（MLIR `MaskOp::fold` 的后半）
+struct AllTrueMaskOp;
+
+impl<'a> Rule<'a> for AllTrueMaskOp {
+    type Root = vector::MaskOp;
+
+    fn rewrite(&self, r: &vector::MaskOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if !all_true_mask(rw, r.mask) {
+            return false;
+        }
+        let Some(&b) = rw.ssa().blocks(r.mask_region).first() else { return false };
+        let ops: Vec<OpId> = rw.ssa().block_ops(b).collect();
+        // 被遮罩的 op 是终结符之前唯一的 op
+        if ops.len() != 2 {
+            return false;
+        }
+        let mut map = mlirformat::Mapping::new();
+        let c = rw.clone(ops[0], &mut map, mlirformat::At::Before(op));
+        let res = rw.ssa().results(c).to_vec();
+        rw.replace(op, &res);
         true
     }
 }

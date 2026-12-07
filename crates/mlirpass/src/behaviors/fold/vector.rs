@@ -11,7 +11,7 @@ use super::{Fold, FoldTable, Folded};
 
 pub(super) fn register(t: &mut FoldTable) {
     t.add::<vector::BroadcastOp>().add::<vector::ConstantMaskOp>().add::<vector::InsertOp>().add::<vector::ExtractOp>();
-    t.add::<vector::TransposeOp>().add::<vector::ShapeCastOp>().add::<vector::ExtractStridedSliceOp>().add::<vector::InsertStridedSliceOp>().add::<vector::Shuffle>();
+    t.add::<vector::TransposeOp>().add::<vector::ShapeCastOp>().add::<vector::ExtractStridedSliceOp>().add::<vector::InsertStridedSliceOp>().add::<vector::Shuffle>().add::<vector::FromElementsOp>().add::<vector::ToElementsOp>().add::<vector::MultiDimReductionOp>();
     // `VectorDialect::materializeConstant`：poison 物化成 `ub.poison`，其余用 `arith.constant`
     t.materialize_with::<ub::PoisonOp>("vector");
     t.materialize_with::<arith::Constant>("vector");
@@ -579,6 +579,76 @@ fn fold_in_place_poison_mask(c: &[Option<&Attribute<'_>>], mask: &[i64], n1: i64
         })
         .collect();
     changed.then_some(new)
+}
+
+/// `ToElementsOp::fold`：源是 `from_elements` 取它的元素；源是标量的 `broadcast` 每个都是那个标量。
+/// 源是 `shape_cast` 改拆它的源在 `fold_in_place`
+impl<'a> Fold<'a> for vector::ToElementsOp {
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+        let d = ssa.defining_op(self.source)?;
+        if let Some(fe) = ssa.get::<vector::FromElementsOp>(d) {
+            return Some(fe.elements.iter().map(|&v| Folded::Value(v)).collect());
+        }
+        if ssa.get::<vector::ShapeCastOp>(d).is_some() {
+            return None;
+        }
+        let b = ssa.get::<vector::BroadcastOp>(d)?;
+        if ssa.value_type(b.source).shaped().is_some() {
+            return None;
+        }
+        Some(alloc::vec![Folded::Value(b.source); self.elements.len()])
+    }
+
+    fn fold_in_place(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Self> {
+        let sc = ssa.get::<vector::ShapeCastOp>(ssa.defining_op(self.source)?)?;
+        Some(Self { source: sc.source, ..self.clone() })
+    }
+}
+
+/// `FromElementsOp::fold`：元素正好是同一个 `to_elements` 的全部结果（按序、类型相同）→ 它的源；
+/// 元素都是常量 → dense 常量（整数按目标宽度改写，浮点按位当整数，同 MLIR `convertNumericAttr`）
+impl<'a> Fold<'a> for vector::FromElementsOp {
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+        let first = *self.elements.first()?;
+        if let Some(d) = ssa.defining_op(first)
+            && let Some(te) = ssa.get::<vector::ToElementsOp>(d)
+        {
+            if self.elements.iter().all(|&v| ssa.defining_op(v) == Some(d)) && *ssa.value_type(te.source) == self.dest && self.elements[..] == ssa.results(d)[..] {
+                return value(te.source);
+            }
+            return None;
+        }
+        let elem = self.dest.element_type();
+        let width = elem.int_width().map(|(w, _)| w);
+        let mut values = Vec::with_capacity(self.elements.len());
+        for i in 0..self.elements.len() {
+            let a = c.get(i).copied().flatten()?;
+            if a.is_poison() {
+                return None;
+            }
+            let k = Const::try_from(a).ok()?;
+            if k.elements {
+                return None;
+            }
+            let v = *k.values.first()?;
+            values.push(match (v, width) {
+                (mlircontext::Scalar::Int(x), Some(w)) => mlircontext::Scalar::Int(mlircontext::ApInt::new(w, x.signed())),
+                (mlircontext::Scalar::Float(f), Some(w)) => mlircontext::Scalar::Int(mlircontext::ApInt::new(w, i128::from(f.bits))),
+                (v, _) => v,
+            });
+        }
+        if values.iter().all(|v| *v == values[0]) {
+            values.truncate(1);
+        }
+        attr(Const { ty: self.dest.clone(), values, elements: true })
+    }
+}
+
+/// `MultiDimReductionOp::fold`：没有归约的维时就是源
+impl<'a> Fold<'a> for vector::MultiDimReductionOp {
+    fn fold(&self, _: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+        self.reduction_dims.dense_values()?.is_empty().then(|| value(self.source))?
+    }
 }
 
 /// `InsertStridedSliceOp::fold`：插入的与目标同类型时就是插入的值
