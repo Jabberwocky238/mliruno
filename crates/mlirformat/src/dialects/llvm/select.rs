@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "llvm.select",
     format = "$condition `,` $trueValue `,` $falseValue attr-dict `:` type($condition) `,` type($res)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, AllTypesMatch(true_value, false_value, res))
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, AllTypesMatch(true_value, false_value, res), NoMemoryEffect)
 )]
 pub struct SelectOp {
     pub condition: ValueId,

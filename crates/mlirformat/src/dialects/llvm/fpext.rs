@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "llvm.fpext",
     format = "$arg (`fastmath` `` $fastmathFlags^)? attr-dict `:` type($arg) `to` type($res)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
 )]
 pub struct FPExtOp {
     pub arg: ValueId,

@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "llvm.switch",
     generic_only,
-    traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable, IsTerminator)
+    traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable, IsTerminator, NoMemoryEffect)
 )]
 pub struct SwitchOp {
     pub value: ValueId,

@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "llvm.inttoptr",
     format = "$arg (`dereferenceable` `` $dereferenceable^)? attr-dict `:` type($arg) `to` type($res)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
 )]
 pub struct IntToPtrOp {
     pub arg: ValueId,

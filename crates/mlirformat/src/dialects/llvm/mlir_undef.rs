@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "llvm.mlir.undef",
     format = "attr-dict `:` type($res)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike, NoMemoryEffect)
 )]
 pub struct UndefOp {
     pub res: Type<'static>,

@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "llvm.trunc",
     format = "$arg (`overflow` `` $overflowFlags^)? attr-dict `:` type($arg) `to` type($res)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
 )]
 pub struct TruncOp {
     pub arg: ValueId,

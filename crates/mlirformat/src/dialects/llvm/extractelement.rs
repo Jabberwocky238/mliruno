@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "llvm.extractelement",
     format = "$vector `[` $position `:` type($position) `]` attr-dict `:` type($vector)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
 )]
 pub struct ExtractElementOp {
     pub vector: ValueId,

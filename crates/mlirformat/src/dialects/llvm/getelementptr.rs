@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "llvm.getelementptr",
     generic_only,
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
 )]
 pub struct GEPOp {
     pub base: ValueId,

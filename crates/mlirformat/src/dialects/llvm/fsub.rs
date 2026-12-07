@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "llvm.fsub",
     format = "$lhs `,` $rhs attr-dict `:` type($res)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, SameOperandsAndResultType)
 )]
 pub struct FSubOp {
     pub lhs: ValueId,

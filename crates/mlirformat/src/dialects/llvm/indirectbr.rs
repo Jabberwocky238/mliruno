@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "llvm.indirectbr",
     generic_only,
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator, NoMemoryEffect)
 )]
 pub struct IndirectBrOp {
     pub addr: ValueId,

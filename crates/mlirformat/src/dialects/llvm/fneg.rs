@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "llvm.fneg",
     format = "$operand attr-dict `:` type($res)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, SameOperandsAndResultType)
 )]
 pub struct FNegOp {
     pub operand: ValueId,

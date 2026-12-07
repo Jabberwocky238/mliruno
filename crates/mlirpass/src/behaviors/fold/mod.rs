@@ -10,6 +10,7 @@
 mod arith;
 mod builtin;
 mod complex;
+mod llvm;
 mod math;
 mod vector;
 mod memref;
@@ -143,6 +144,7 @@ impl FoldTable {
         builtin::register(&mut t);
         complex::register(&mut t);
         arith::register(&mut t);
+        llvm::register(&mut t);
         math::register(&mut t);
         vector::register(&mut t);
         memref::register(&mut t);

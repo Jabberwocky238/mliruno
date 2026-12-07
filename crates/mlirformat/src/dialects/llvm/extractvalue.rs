@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "llvm.extractvalue",
     generic_only,
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
 )]
 pub struct ExtractValueOp {
     pub container: ValueId,

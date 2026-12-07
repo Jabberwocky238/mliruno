@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "llvm.insertvalue",
     generic_only,
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, AllTypesMatch(container, res))
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, AllTypesMatch(container, res), NoMemoryEffect)
 )]
 pub struct InsertValueOp {
     pub container: ValueId,

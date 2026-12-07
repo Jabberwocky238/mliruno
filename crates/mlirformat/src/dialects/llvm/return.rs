@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "llvm.return",
     format = "attr-dict ($arg^ `:` type($arg))?",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator, ReturnLike)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator, NoMemoryEffect, ReturnLike)
 )]
 pub struct ReturnOp {
     pub arg: Vec<ValueId>,

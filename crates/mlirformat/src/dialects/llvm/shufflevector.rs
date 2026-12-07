@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "llvm.shufflevector",
     generic_only,
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, AllTypesMatch(v1, v2))
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, AllTypesMatch(v1, v2), NoMemoryEffect)
 )]
 pub struct ShuffleVectorOp {
     pub v1: ValueId,

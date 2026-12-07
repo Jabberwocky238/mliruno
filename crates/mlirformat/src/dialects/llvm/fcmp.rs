@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "llvm.fcmp",
     generic_only,
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameTypeOperands)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, SameTypeOperands)
 )]
 pub struct FCmpOp {
     pub lhs: ValueId,
