@@ -37,7 +37,7 @@ pub(super) struct Simplifier<'p> {
 
 /// 块的终结符的后继
 fn successors(ssa: &SsaCfg<'_>, b: BlockId) -> Vec<BlockId> {
-    ssa.last_op(b).map(|t| ssa.successors(t).to_vec()).unwrap_or_default()
+    ssa.block(b).last_op().map(|t| ssa.op_ref(t).successors().to_vec()).unwrap_or_default()
 }
 
 /// op 的各 region（`skip` 中的 op 不进入）
@@ -45,7 +45,7 @@ fn nested(ssa: &SsaCfg<'_>, o: OpId, skip: &IdSet<OpId>) -> Vec<RegionId> {
     if skip.contains(&o) {
         return Vec::new();
     }
-    ssa.regions(o).to_vec()
+    ssa.op_ref(o).regions().to_vec()
 }
 
 /// 从 `entry` 出发的 CFG 后序（后继按顺序先走第一个；同 `llvm::post_order`）
@@ -70,16 +70,16 @@ fn post_order(ssa: &SsaCfg<'_>, entry: BlockId) -> Vec<BlockId> {
 
 /// 值所在的块
 fn block_of(ssa: &SsaCfg<'_>, v: ValueId) -> Option<BlockId> {
-    match ssa.def(v) {
+    match ssa.value(v).def() {
         Def::Arg(b, _) => Some(b),
-        Def::Result(o, _) => ssa.parent_block(o),
+        Def::Result(o, _) => ssa.op_ref(o).parent_block(),
         Def::Forward => None,
     }
 }
 
 /// 值有不直接在块 `b` 里的使用者（嵌在 `b` 里 op 的 region 中的也算；同 MLIR 的 `isUsedOutsideOfBlock`）
 fn used_outside(ssa: &SsaCfg<'_>, v: ValueId, b: BlockId) -> bool {
-    ssa.uses(v).iter().any(|u| ssa.parent_block(u.op) != Some(b))
+    ssa.value(v).uses().iter().any(|u| ssa.op_ref(u.op).parent_block() != Some(b))
 }
 
 /// 加入（已在就不加），同 `SetVector::insert`
@@ -94,10 +94,10 @@ pub(super) fn erase_unreachable_blocks(ssa: &mut SsaCfg<'_>, regions: &[RegionId
     let mut work = regions.to_vec();
     let mut erased = false;
     while let Some(r) = work.pop() {
-        let blocks = ssa.blocks(r).to_vec();
+        let blocks = ssa.region_ref(r).blocks().to_vec();
         let Some(&entry) = blocks.first() else { continue };
         if blocks.len() == 1 {
-            for o in ssa.block_ops(entry).collect::<Vec<_>>() {
+            for o in ssa.block(entry).ops().collect::<Vec<_>>() {
                 work.extend(nested(ssa, o, skip));
             }
             continue;
@@ -117,7 +117,7 @@ pub(super) fn erase_unreachable_blocks(ssa: &mut SsaCfg<'_>, regions: &[RegionId
                 dead.push(b);
                 continue;
             }
-            for o in ssa.block_ops(b).collect::<Vec<_>>() {
+            for o in ssa.block(b).ops().collect::<Vec<_>>() {
                 work.extend(nested(ssa, o, skip));
             }
         }
@@ -143,14 +143,14 @@ impl Live {
     }
 
     fn value(&mut self, ssa: &SsaCfg<'_>, v: ValueId) {
-        match ssa.def(v) {
+        match ssa.value(v).def() {
             Def::Result(o, _) => self.op(o),
             _ => self.changed |= self.values.insert(v),
         }
     }
 
     fn has(&self, ssa: &SsaCfg<'_>, v: ValueId) -> bool {
-        match ssa.def(v) {
+        match ssa.value(v).def() {
             Def::Result(o, _) => self.ops.contains(&o),
             _ => self.values.contains(&v),
         }
@@ -192,15 +192,15 @@ impl Simplifier<'_> {
         ssa.erase_ops(&dead);
         // 入口块的参数与外面的 op 另有约定，不删
         for (r, blocks) in visited {
-            let entry = ssa.blocks(r).first().copied();
+            let entry = ssa.region_ref(r).blocks().first().copied();
             for b in blocks {
                 if Some(b) == entry {
                     continue;
                 }
-                let args = ssa.args(b).to_vec();
+                let args = ssa.block(b).args().to_vec();
                 for (i, a) in args.into_iter().enumerate().rev() {
                     if !live.has(ssa, a) {
-                        ssa.erase_arg(b, i);
+                        ssa.block_mut(b).erase_arg(i);
                     }
                 }
             }
@@ -209,17 +209,17 @@ impl Simplifier<'_> {
     }
 
     fn propagate_region(&self, ssa: &SsaCfg<'_>, r: RegionId, live: &mut Live) {
-        let Some(&entry) = ssa.blocks(r).first() else { return };
+        let Some(&entry) = ssa.region_ref(r).blocks().first() else { return };
         for b in post_order(ssa, entry) {
             // 先看块里的 op 再看块参数：尽量先看使用再看定义
-            let ops: Vec<OpId> = ssa.block_ops(b).collect();
+            let ops: Vec<OpId> = ssa.block(b).ops().collect();
             for o in ops.into_iter().rev() {
                 self.propagate_op(ssa, o, live);
             }
             if b == entry {
                 continue;
             }
-            for &a in ssa.args(b) {
+            for &a in ssa.block(b).args() {
                 if !live.has(ssa, a) {
                     self.process_value(ssa, a, live);
                 }
@@ -231,12 +231,12 @@ impl Simplifier<'_> {
         for r in nested(ssa, o, self.skip) {
             self.propagate_region(ssa, r, live);
         }
-        if self.ctx.has_trait(ssa.op(o), Traits::IS_TERMINATOR) {
+        if self.ctx.has_trait(ssa.op_ref(o).data(), Traits::IS_TERMINATOR) {
             // 终结符总是活的；不知道它传给后继什么时，后继的块参数都算活
             live.op(o);
             if !self.behaviors.branch().is_branch(ssa, o) {
-                for s in ssa.successors(o).to_vec() {
-                    for &a in ssa.args(s) {
+                for s in ssa.op_ref(o).successors().to_vec() {
+                    for &a in ssa.block(s).args() {
                         live.value(ssa, a);
                     }
                 }
@@ -250,14 +250,14 @@ impl Simplifier<'_> {
             live.op(o);
             return;
         }
-        for &v in ssa.results(o) {
+        for &v in ssa.op_ref(o).results() {
             self.process_value(ssa, v, live);
         }
     }
 
     /// 有活的使用者就活；终结符传给后继的操作数，只在对应的块参数活着时算
     fn process_value(&self, ssa: &SsaCfg<'_>, v: ValueId, live: &mut Live) {
-        let mut users: Vec<OpId> = ssa.uses(v).iter().map(|u| u.op).collect();
+        let mut users: Vec<OpId> = ssa.value(v).uses().iter().map(|u| u.op).collect();
         users.dedup();
         let proved = users.into_iter().any(|u| live.ops.contains(&u) && self.live_uses_in(ssa, v, u, live) > 0);
         if proved {
@@ -267,15 +267,15 @@ impl Simplifier<'_> {
 
     /// `u` 对 `v` 的使用里，有几处不是传给死块参数的
     fn live_uses_in(&self, ssa: &SsaCfg<'_>, v: ValueId, u: OpId, live: &Live) -> usize {
-        let all = ssa.operands(u).iter().filter(|&&x| x == v).count();
-        if !self.ctx.has_trait(ssa.op(u), Traits::IS_TERMINATOR) || !self.behaviors.branch().is_branch(ssa, u) {
+        let all = ssa.op_ref(u).operands().iter().filter(|&&x| x == v).count();
+        if !self.ctx.has_trait(ssa.op_ref(u).data(), Traits::IS_TERMINATOR) || !self.behaviors.branch().is_branch(ssa, u) {
             return all;
         }
         let mut dead = 0;
-        for (i, &s) in ssa.successors(u).iter().enumerate() {
+        for (i, &s) in ssa.op_ref(u).successors().iter().enumerate() {
             let Some(vs) = self.behaviors.branch().operands(ssa, u, i) else { continue };
             for (k, &x) in vs.iter().enumerate() {
-                if x == v && ssa.args(s).get(k).is_some_and(|&a| !live.has(ssa, a)) {
+                if x == v && ssa.block(s).args().get(k).is_some_and(|&a| !live.has(ssa, a)) {
                     dead += 1;
                 }
             }
@@ -285,14 +285,14 @@ impl Simplifier<'_> {
 
     /// 收集 region `r` 里死的 op（活的 op 往里递归），并删掉前驱传给死块参数的操作数
     fn collect_dead(&self, ssa: &mut SsaCfg<'_>, r: RegionId, live: &Live, dead: &mut Vec<OpId>, visited: &mut Vec<(RegionId, Vec<BlockId>)>) {
-        let Some(&entry) = ssa.blocks(r).first() else { return };
-        let single = ssa.blocks(r).len() == 1;
+        let Some(&entry) = ssa.region_ref(r).blocks().first() else { return };
+        let single = ssa.region_ref(r).blocks().len() == 1;
         let order = post_order(ssa, entry);
         for &b in &order {
-            if !single && let Some(t) = ssa.last_op(b) {
+            if !single && let Some(t) = ssa.block(b).last_op() {
                 self.erase_successor_operands(ssa, t, live);
             }
-            let ops: Vec<OpId> = ssa.block_ops(b).collect();
+            let ops: Vec<OpId> = ssa.block(b).ops().collect();
             for o in ops.into_iter().rev() {
                 if !live.ops.contains(&o) {
                     dead.push(o);
@@ -310,10 +310,10 @@ impl Simplifier<'_> {
         if !self.behaviors.branch().is_branch(ssa, t) {
             return;
         }
-        let succs = ssa.successors(t).to_vec();
+        let succs = ssa.op_ref(t).successors().to_vec();
         for (i, &s) in succs.iter().enumerate().rev() {
             let Some(vs) = self.behaviors.branch().operands(ssa, t, i) else { continue };
-            let args = ssa.args(s);
+            let args = ssa.block(s).args();
             let kept: Vec<ValueId> = vs.iter().enumerate().filter(|&(k, _)| args.get(k).is_none_or(|&a| live.has(ssa, a))).map(|(_, &v)| v).collect();
             if kept.len() != vs.len() {
                 self.behaviors.branch().set_operands(ssa, t, i, kept);
@@ -334,8 +334,8 @@ impl Simplifier<'_> {
                 insert(&mut work, r);
                 any = true;
             }
-            for b in ssa.blocks(r).to_vec() {
-                for o in ssa.block_ops(b).collect::<Vec<_>>() {
+            for b in ssa.region_ref(r).blocks().to_vec() {
+                for o in ssa.block(b).ops().collect::<Vec<_>>() {
                     for nr in nested(ssa, o, self.skip) {
                         insert(&mut work, nr);
                     }
@@ -346,7 +346,7 @@ impl Simplifier<'_> {
     }
 
     fn merge_region(&self, ssa: &mut SsaCfg<'_>, r: RegionId) -> bool {
-        let blocks = ssa.blocks(r).to_vec();
+        let blocks = ssa.region_ref(r).blocks().to_vec();
         if blocks.len() <= 1 {
             return false;
         }
@@ -367,8 +367,8 @@ impl Simplifier<'_> {
             let mut clusters: Vec<Cluster> = Vec::new();
             for b in group {
                 // 带非空 region 的 op、块参数在块外有使用的块不合并
-                let has_region = ssa.block_ops(b).any(|o| ssa.regions(o).iter().any(|&nr| !ssa.blocks(nr).is_empty()));
-                if has_region || ssa.args(b).iter().any(|&a| used_outside(ssa, a, b)) {
+                let has_region = ssa.block(b).ops().any(|o| ssa.op_ref(o).regions().iter().any(|&nr| !ssa.region_ref(nr).blocks().is_empty()));
+                if has_region || ssa.block(b).args().iter().any(|&a| used_outside(ssa, a, b)) {
                     continue;
                 }
                 let data = Equivalence::new(ssa, b);
@@ -392,9 +392,9 @@ impl Simplifier<'_> {
         }
         let mut any = false;
         while let Some(r) = work.pop() {
-            for b in ssa.blocks(r).to_vec() {
+            for b in ssa.region_ref(r).blocks().to_vec() {
                 any |= self.drop_block_arguments(ssa, b);
-                for o in ssa.block_ops(b).collect::<Vec<_>>() {
+                for o in ssa.block(b).ops().collect::<Vec<_>>() {
                     for nr in nested(ssa, o, self.skip) {
                         insert(&mut work, nr);
                     }
@@ -405,8 +405,8 @@ impl Simplifier<'_> {
     }
 
     fn drop_block_arguments(&self, ssa: &mut SsaCfg<'_>, b: BlockId) -> bool {
-        let preds = ssa.preds(b).to_vec();
-        let args = ssa.args(b).to_vec();
+        let preds = ssa.block(b).preds().to_vec();
+        let args = ssa.block(b).args().to_vec();
         let mut erase = Vec::new();
         for (i, &a) in args.iter().enumerate() {
             let mut common = None;
@@ -431,11 +431,11 @@ impl Simplifier<'_> {
                 && c != a
             {
                 erase.push(i);
-                ssa.replace_all_uses(a, c);
+                ssa.value_mut(a).replace_all_uses(c);
             }
         }
         for &i in erase.iter().rev() {
-            ssa.erase_arg(b, i);
+            ssa.block_mut(b).erase_arg(i);
             for u in &preds {
                 if let Some(mut vs) = self.behaviors.branch().operands(ssa, u.op, u.index as usize) {
                     vs.remove(i);
@@ -456,10 +456,10 @@ struct Equivalence {
 
 impl Equivalence {
     fn new(ssa: &SsaCfg<'_>, block: BlockId) -> Self {
-        let mut at = ssa.args(block).len();
+        let mut at = ssa.block(block).args().len();
         let mut order = IdMap::default();
-        for o in ssa.block_ops(block) {
-            let n = ssa.results(o).len();
+        for o in ssa.block(block).ops() {
+            let n = ssa.op_ref(o).results().len();
             if n > 0 {
                 order.insert(o, at);
                 at += n;
@@ -469,7 +469,7 @@ impl Equivalence {
     }
 
     fn order_of(&self, ssa: &SsaCfg<'_>, v: ValueId) -> Option<usize> {
-        match ssa.def(v) {
+        match ssa.value(v).def() {
             Def::Arg(_, i) => Some(i as usize),
             Def::Result(o, k) => Some(self.order.get(&o)? + k as usize),
             Def::Forward => None,
@@ -480,7 +480,7 @@ impl Equivalence {
 /// 不看操作数的值，两个 op 等价（MLIR `OperationEquivalence::isEquivalentTo` 配 `ignoreValueEquivalence`、
 /// 忽略位置）
 fn equivalent(ssa: &SsaCfg<'_>, l: OpId, r: OpId) -> bool {
-    let (a, b) = (ssa.op(l), ssa.op(r));
+    let (a, b) = (ssa.op_ref(l).data(), ssa.op_ref(r).data());
     let parts = [Part::Operands, Part::Results, Part::Successors, Part::Regions];
     if a.name() != b.name()
         || a.attrs() != b.attrs()
@@ -493,10 +493,10 @@ fn equivalent(ssa: &SsaCfg<'_>, l: OpId, r: OpId) -> bool {
     {
         return false;
     }
-    if a.operands().iter().zip(b.operands()).any(|(&x, &y)| x != y && ssa.value_type(x) != ssa.value_type(y)) {
+    if a.operands().iter().zip(b.operands()).any(|(&x, &y)| x != y && ssa.value(x).ty() != ssa.value(y).ty()) {
         return false;
     }
-    a.results().iter().zip(b.results()).all(|(&x, &y)| ssa.value_type(x) == ssa.value_type(y))
+    a.results().iter().zip(b.results()).all(|(&x, &y)| ssa.value(x).ty() == ssa.value(y).ty())
 }
 
 /// 要并进同一个块的一组块（MLIR 的 `BlockMergeCluster`）
@@ -519,34 +519,34 @@ impl Cluster {
     /// 块 `data` 与领头块相同就加进来
     fn add(&mut self, ssa: &SsaCfg<'_>, data: &Equivalence) -> bool {
         let (lb, rb) = (self.leader.block, data.block);
-        let types = |b: BlockId| ssa.args(b).iter().map(|&a| ssa.value_type(a).clone()).collect::<Vec<_>>();
+        let types = |b: BlockId| ssa.block(b).args().iter().map(|&a| ssa.value(a).ty().clone()).collect::<Vec<_>>();
         if types(lb) != types(rb) {
             return false;
         }
-        let lops: Vec<OpId> = ssa.block_ops(lb).collect();
-        let rops: Vec<OpId> = ssa.block_ops(rb).collect();
+        let lops: Vec<OpId> = ssa.block(lb).ops().collect();
+        let rops: Vec<OpId> = ssa.block(rb).ops().collect();
         if lops.len() != rops.len() {
             return false;
         }
         // 来自块外、而且是某个直接前驱终结符的结果：它不支配合并后的块，不能当作后继操作数传进来
         let valid_successor_arg = |b: BlockId, v: ValueId| {
-            let Some(d) = ssa.defining_op(v) else { return true };
-            let Some(p) = ssa.parent_block(d) else { return true };
-            if ssa.last_op(p) != Some(d) {
+            let Some(d) = ssa.value(v).defining_op() else { return true };
+            let Some(p) = ssa.op_ref(d).parent_block() else { return true };
+            if ssa.block(p).last_op() != Some(d) {
                 return true;
             }
-            !ssa.preds(b).iter().any(|u| ssa.parent_block(u.op) == Some(p))
+            !ssa.block(b).preds().iter().any(|u| ssa.op_ref(u.op).parent_block() == Some(p))
         };
         let mut mismatched = Vec::new();
         for (i, (&l, &r)) in lops.iter().zip(&rops).enumerate() {
             if !equivalent(ssa, l, r) {
                 return false;
             }
-            for (k, (&x, &y)) in ssa.operands(l).iter().zip(ssa.operands(r)).enumerate() {
+            for (k, (&x, &y)) in ssa.op_ref(l).operands().iter().zip(ssa.op_ref(r).operands()).enumerate() {
                 if x == y {
                     continue;
                 }
-                if ssa.value_type(x) != ssa.value_type(y) {
+                if ssa.value(x).ty() != ssa.value(y).ty() {
                     return false;
                 }
                 let (lin, rin) = (block_of(ssa, x) == Some(lb), block_of(ssa, y) == Some(rb));
@@ -565,7 +565,7 @@ impl Cluster {
                 }
             }
             // 结果在块外有使用的不能合并：合并后的 op 既不是这个也不是那个
-            if ssa.results(r).iter().any(|&v| used_outside(ssa, v, rb)) || ssa.results(l).iter().any(|&v| used_outside(ssa, v, lb)) {
+            if ssa.op_ref(r).results().iter().any(|&v| used_outside(ssa, v, rb)) || ssa.op_ref(l).results().iter().any(|&v| used_outside(ssa, v, lb)) {
                 return false;
             }
         }
@@ -583,29 +583,29 @@ impl Cluster {
         let leader = self.leader.block;
         if !self.operands.is_empty() {
             // 各块的前驱都要能改操作数
-            let able = |b: BlockId| ssa.preds(b).iter().all(|u| branch.is_branch(ssa, u.op));
+            let able = |b: BlockId| ssa.block(b).preds().iter().all(|u| branch.is_branch(ssa, u.op));
             if !able(leader) || !self.blocks.iter().all(|&b| able(b)) {
                 return false;
             }
             let all: Vec<BlockId> = core::iter::once(leader).chain(self.blocks.iter().copied()).collect();
-            let ops: Vec<Vec<OpId>> = all.iter().map(|&b| ssa.block_ops(b).collect()).collect();
+            let ops: Vec<Vec<OpId>> = all.iter().map(|&b| ssa.block(b).ops().collect()).collect();
             let mut new_args: Vec<Vec<ValueId>> = vec![Vec::with_capacity(self.operands.len()); all.len()];
-            let old = ssa.args(leader).len();
+            let old = ssa.block(leader).args().len();
             for &(i, k) in &self.operands {
                 for (c, block_ops) in ops.iter().enumerate() {
-                    let v = ssa.operand(block_ops[i], k);
+                    let v = ssa.op_ref(block_ops[i]).operand(k);
                     new_args[c].push(v);
                     if c == 0 {
-                        let ty = ssa.value_type(v).clone();
-                        let loc = ssa.value_loc(v).cloned();
-                        let a = ssa.add_arg(leader, ty, loc);
-                        ssa.set_operand(block_ops[i], k, a);
+                        let ty = ssa.value(v).ty().clone();
+                        let loc = ssa.value(v).loc().cloned();
+                        let a = ssa.block_mut(leader).add_arg(ty, loc);
+                        ssa.op_mut(block_ops[i]).set_operand(k, a);
                     }
                 }
             }
             let new_args = prune_redundant_arguments(ssa, new_args, old, leader);
             for (c, &b) in all.iter().enumerate() {
-                for u in ssa.preds(b).to_vec() {
+                for u in ssa.block(b).preds().to_vec() {
                     let i = u.index as usize;
                     if let Some(mut vs) = branch.operands(ssa, u.op, i) {
                         vs.extend_from_slice(&new_args[c]);
@@ -615,7 +615,7 @@ impl Cluster {
             }
         }
         for &b in &self.blocks {
-            ssa.replace_all_block_uses(b, leader);
+            ssa.block_mut(b).replace_all_uses(leader);
             ssa.erase_block(b);
         }
         true
@@ -642,13 +642,13 @@ fn prune_redundant_arguments(ssa: &mut SsaCfg<'_>, lists: Vec<Vec<ValueId>>, old
     let mut erase: Vec<usize> = Vec::new();
     for j in 0..n {
         if let Some(&k) = replace.get(&j) {
-            let (from, to) = (ssa.args(block)[old + j], ssa.args(block)[old + k]);
-            ssa.replace_all_uses(from, to);
+            let (from, to) = (ssa.block(block).args()[old + j], ssa.block(block).args()[old + k]);
+            ssa.value_mut(from).replace_all_uses(to);
             erase.push(old + j);
         }
     }
     for &i in erase.iter().rev() {
-        ssa.erase_arg(block, i);
+        ssa.block_mut(block).erase_arg(i);
     }
     pruned
 }

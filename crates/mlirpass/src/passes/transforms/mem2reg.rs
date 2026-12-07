@@ -55,9 +55,9 @@ impl Pass for Mem2Reg {
     }
 
     fn run<'a>(&self, _cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
-        let allocs: Vec<OpId> = ssa.preorder(op).skip(1).filter(|&o| self.promote.slot(ssa, o).is_some()).collect();
+        let allocs: Vec<OpId> = ssa.op_ref(op).preorder().skip(1).filter(|&o| self.promote.slot(ssa, o).is_some()).collect();
         for a in allocs {
-            if ssa.contains(a) {
+            if ssa.op_ref(a).exists() {
                 self.promote_one(ssa, a);
             }
         }
@@ -83,29 +83,29 @@ impl Mem2Reg {
         let Some(plan) = self.plan(ssa, alloc) else { return };
         let Some(init) = self.promote.default_value(ssa, alloc, At::Start(plan.blocks[0]), &plan.elem) else { return };
         self.rewrite(ssa, &plan, init);
-        ssa.erase(plan.alloc);
-        if let Some(d) = ssa.defining_op(init)
-            && !ssa.has_uses(init)
+        ssa.op_mut(plan.alloc).erase();
+        if let Some(d) = ssa.value(init).defining_op()
+            && !ssa.value(init).has_uses()
         {
-            ssa.erase(d);
+            ssa.op_mut(d).erase();
         }
     }
 
     fn plan(&self, ssa: &SsaCfg<'_>, alloc: OpId) -> Option<Plan> {
         let (slot, elem) = self.promote.slot(ssa, alloc)?;
-        let home = ssa.parent_block(alloc)?;
-        let region = ssa.block_parent(home)?;
-        let blocks = ssa.blocks(region).to_vec();
+        let home = ssa.op_ref(alloc).parent_block()?;
+        let region = ssa.block(home).parent()?;
+        let blocks = ssa.region_ref(region).blocks().to_vec();
         let index: BTreeMap<BlockId, usize> = blocks.iter().enumerate().map(|(i, &b)| (b, i)).collect();
         // 使用者都在本 region 的块里、都是可提升的访存
-        for u in ssa.uses(slot) {
-            let b = ssa.parent_block(u.op)?;
+        for u in ssa.value(slot).uses() {
+            let b = ssa.op_ref(u.op).parent_block()?;
             index.get(&b)?;
             self.promote.access(ssa, u.op, slot)?;
         }
         let succs: Vec<Vec<usize>> = blocks
             .iter()
-            .map(|&b| ssa.last_op(b).map_or_else(Vec::new, |t| ssa.successors(t).iter().filter_map(|s| index.get(s).copied()).collect()))
+            .map(|&b| ssa.block(b).last_op().map_or_else(Vec::new, |t| ssa.op_ref(t).successors().iter().filter_map(|s| index.get(s).copied()).collect()))
             .collect();
         let dom = Dominators::new(&succs);
         let n = blocks.len();
@@ -114,8 +114,8 @@ impl Mem2Reg {
         let mut load_first = vec![false; n];
         for (i, &b) in blocks.iter().enumerate() {
             let mut seen = false;
-            for o in ssa.block_ops(b) {
-                let acc = if o == alloc { Some(Access::Store(slot)) } else if ssa.operands(o).contains(&slot) { self.promote.access(ssa, o, slot) } else { None };
+            for o in ssa.block(b).ops() {
+                let acc = if o == alloc { Some(Access::Store(slot)) } else if ssa.op_ref(o).operands().contains(&slot) { self.promote.access(ssa, o, slot) } else { None };
                 let Some(acc) = acc else { continue };
                 if dom.idom[i].is_none() {
                     return None;
@@ -158,7 +158,7 @@ impl Mem2Reg {
             if dom.idom[i].is_none() || !succs[i].iter().any(|&s| phi[s]) {
                 continue;
             }
-            let t = ssa.last_op(b)?;
+            let t = ssa.block(b).last_op()?;
             if !self.branch.is_branch(ssa, t) {
                 return None;
             }
@@ -169,7 +169,7 @@ impl Mem2Reg {
     /// 沿支配树改写：读换成当前值，写更新当前值；`init` 是槽的初值
     fn rewrite(&self, ssa: &mut SsaCfg<'_>, plan: &Plan, init: ValueId) {
         let n = plan.blocks.len();
-        let args: Vec<Option<ValueId>> = (0..n).map(|i| plan.phi[i].then(|| ssa.add_arg(plan.blocks[i], plan.elem.clone(), None))).collect();
+        let args: Vec<Option<ValueId>> = (0..n).map(|i| plan.phi[i].then(|| ssa.block_mut(plan.blocks[i]).add_arg(plan.elem.clone(), None))).collect();
         let dom = Dominators::new(&plan.succs);
         let children = dom.children();
         // （块序号，进入时的当前值）；分配之前没有当前值
@@ -179,30 +179,30 @@ impl Mem2Reg {
             if let Some(a) = args[i] {
                 cur = Some(a);
             }
-            let ops: Vec<OpId> = ssa.block_ops(b).collect();
+            let ops: Vec<OpId> = ssa.block(b).ops().collect();
             for o in ops {
                 if o == plan.alloc {
                     cur = Some(init);
                     continue;
                 }
-                if !ssa.operands(o).contains(&plan.slot) {
+                if !ssa.op_ref(o).operands().contains(&plan.slot) {
                     continue;
                 }
                 match self.promote.access(ssa, o, plan.slot) {
                     Some(Access::Load(r)) => {
-                        ssa.replace_all_uses(r, cur.unwrap_or(init));
-                        ssa.erase(o);
+                        ssa.value_mut(r).replace_all_uses(cur.unwrap_or(init));
+                        ssa.op_mut(o).erase();
                     }
                     Some(Access::Store(v)) => {
                         cur = Some(v);
-                        ssa.erase(o);
+                        ssa.op_mut(o).erase();
                     }
                     None => {}
                 }
             }
             // 后继里加了参数的：分支补上传出的当前值
-            if let Some(t) = ssa.last_op(b) {
-                let targets: Vec<BlockId> = ssa.successors(t).to_vec();
+            if let Some(t) = ssa.block(b).last_op() {
+                let targets: Vec<BlockId> = ssa.op_ref(t).successors().to_vec();
                 for (k, s) in targets.iter().enumerate() {
                     let Some(si) = plan.blocks.iter().position(|x| x == s) else { continue };
                     if !plan.phi[si] {

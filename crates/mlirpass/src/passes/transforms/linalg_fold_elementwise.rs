@@ -40,7 +40,7 @@ impl Pass for LinalgFoldIntoElementwise {
     }
 
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, exec: &dyn Exec) -> Result<(), PassError> {
-        let work: Vec<OpId> = ssa.preorder(root).filter(|&o| o != root && ssa.get::<linalg::Elementwise>(o).is_some()).collect();
+        let work: Vec<OpId> = ssa.op_ref(root).preorder().filter(|&o| o != root && ssa.op_ref(o).get::<linalg::Elementwise>().is_some()).collect();
         for op in work {
             // 折完的新 op 可能还能再折（生产者的输入又是 transpose / broadcast 的结果）
             let mut cur = op;
@@ -55,20 +55,20 @@ impl Pass for LinalgFoldIntoElementwise {
 impl LinalgFoldIntoElementwise {
     /// 折了返回新 op
     fn fold(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId) -> Option<OpId> {
-        let e = ssa.get::<linalg::Elementwise>(op)?;
+        let e = ssa.op_ref(op).get::<linalg::Elementwise>()?;
         let parts = self.table.parts(ssa, op)?;
         let maps = maps_of(ssa, &parts);
         let (mut inputs, mut new_maps, mut changed) = (Vec::new(), Vec::new(), false);
         for (i, &v) in e.inputs.iter().enumerate() {
-            let producer = ssa.defining_op(v).filter(|_| projected_permutation(&maps[i]));
+            let producer = ssa.value(v).defining_op().filter(|_| projected_permutation(&maps[i]));
             // 生产者的输入及其 map
             let from = producer.and_then(|d| {
-                let p = if let Some(t) = ssa.get::<linalg::Transpose>(d) {
+                let p = if let Some(t) = ssa.op_ref(d).get::<linalg::Transpose>() {
                     {
                         let q = t.parts(ssa);
                         q.maps.map(|m| (q.inputs[0], m[0].clone()))
                     }
-                } else if let Some(b) = ssa.get::<linalg::Broadcast>(d) {
+                } else if let Some(b) = ssa.op_ref(d).get::<linalg::Broadcast>() {
                     {
                         let q = b.parts(ssa);
                         q.maps.map(|m| (q.inputs[0], m[0].clone()))

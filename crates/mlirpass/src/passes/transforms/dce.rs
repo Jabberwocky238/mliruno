@@ -39,19 +39,19 @@ impl Pass for DeadCodeElimination {
 
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
         // 先序收集后从尾部弹出：块内自下而上，使用者先于定义者被看到
-        let mut work: Vec<OpId> = ssa.preorder(op).skip(1).collect();
+        let mut work: Vec<OpId> = ssa.op_ref(op).preorder().skip(1).collect();
         while let Some(o) = work.pop() {
-            if !ssa.contains(o) || !self.effects.trivially_dead(cx.ctx(), ssa, o) {
+            if !ssa.op_ref(o).exists() || !self.effects.trivially_dead(cx.ctx(), ssa, o) {
                 continue;
             }
-            let inner: Vec<OpId> = ssa.preorder(o).collect();
+            let inner: Vec<OpId> = ssa.op_ref(o).preorder().collect();
             let defs: Vec<OpId> = inner
                 .iter()
-                .flat_map(|&x| ssa.operands(x).iter().copied())
-                .filter_map(|v| ssa.defining_op(v))
+                .flat_map(|&x| ssa.op_ref(x).operands().iter().copied())
+                .filter_map(|v| ssa.value(v).defining_op())
                 .filter(|d| !inner.contains(d))
                 .collect();
-            ssa.erase(o);
+            ssa.op_mut(o).erase();
             work.extend(defs);
         }
         Ok(())

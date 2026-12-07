@@ -67,12 +67,12 @@ impl Pass for LinalgMorph {
 
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, exec: &dyn Exec) -> Result<(), PassError> {
         let d = self.dirs;
-        let work: Vec<OpId> = ssa.preorder(root).filter(|&o| o != root && ssa.name(o).starts_with("linalg.")).collect();
+        let work: Vec<OpId> = ssa.op_ref(root).preorder().filter(|&o| o != root && ssa.op_ref(o).name().starts_with("linalg.")).collect();
         for op in work {
-            if !ssa.contains(op) {
+            if !ssa.op_ref(op).exists() {
                 continue;
             }
-            let name = String::from(ssa.name(op));
+            let name = String::from(ssa.op_ref(op).name());
             if d.named_to_category && named_kind(&name).is_some() {
                 named_to_category(cx, ssa, &self.table, op);
             } else if d.category_to_named && name == "linalg.elementwise" && category_to_named(cx, ssa, op) {
@@ -152,41 +152,41 @@ fn named_elementwise<'a>(kind: &str, inputs: Vec<ValueId>, outputs: Vec<ValueId>
 pub(super) fn place<'a>(cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, name: &str, mut st: OperationState<'a>, before: OpId) -> OpId {
     let full = format!("linalg.{name}");
     st.kind = cx.dialects().kind_of(&full);
-    st.loc = ssa.loc(before).cloned();
+    st.loc = ssa.op_ref(before).loc().cloned();
     let made = ssa.create(full, st);
-    ssa.insert(made, At::Before(before));
+    ssa.op_mut(made).insert(At::Before(before));
     made
 }
 
 /// `new` 顶替 `old`：结果换过去，删掉 `old`
 pub(super) fn replace(ssa: &mut SsaCfg<'_>, old: OpId, new: OpId) {
-    let (from, to) = (ssa.results(old).to_vec(), ssa.results(new).to_vec());
+    let (from, to) = (ssa.op_ref(old).results().to_vec(), ssa.op_ref(new).results().to_vec());
     for (o, n) in from.into_iter().zip(to) {
-        ssa.replace_all_uses(o, n);
+        ssa.value_mut(o).replace_all_uses(n);
     }
-    ssa.erase(old);
+    ssa.op_mut(old).erase();
 }
 
 /// 把 `from` 的块挪进 `new` 的第一个 region
 pub(super) fn move_body(ssa: &mut SsaCfg<'_>, from: RegionId, new: OpId) {
-    let r = ssa.region(new, 0);
-    ssa.splice_region(from, r, 0);
+    let r = ssa.op_ref(new).region(0);
+    ssa.region_mut(from).splice(r, 0);
 }
 
 /// 给 `new` 造函数体：块参数是各操作数的元素类型，交出第一个参数（copy / fill / broadcast 的函数体）
 fn yield_first(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, new: OpId) {
-    let r = ssa.region(new, 0);
-    let b = ssa.add_block(r);
-    let operands = ssa.operands(new).to_vec();
+    let r = ssa.op_ref(new).region(0);
+    let b = ssa.region_mut(r).add_block();
+    let operands = ssa.op_ref(new).operands().to_vec();
     let mut args = Vec::new();
     for v in operands {
-        let ty = ssa.value_type(v).element_type().clone();
-        args.push(ssa.add_arg(b, ty, None));
+        let ty = ssa.value(v).ty().element_type().clone();
+        args.push(ssa.block_mut(b).add_arg(ty, None));
     }
     let mut st = linalg::Yield { values: args.into_iter().take(1).collect(), ..Default::default() }.state();
     st.kind = cx.dialects().kind_of("linalg.yield");
     let y = ssa.create("linalg.yield", st);
-    ssa.insert(y, At::End(b));
+    ssa.op_mut(y).insert(At::End(b));
 }
 
 pub(super) fn maps_attr(maps: &[AffineMap]) -> Attribute<'static> {
@@ -206,7 +206,7 @@ fn cast_unsigned() -> Attribute<'static> {
 // ---- 命名 ↔ 类别 ----
 
 fn named_to_category(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, table: &GeneralizeTable, op: OpId) {
-    let Some(kind) = named_kind(ssa.name(op)) else { return };
+    let Some(kind) = named_kind(ssa.op_ref(op).name()) else { return };
     let Some(p) = table.parts(ssa, op) else { return };
     let maps = p.maps.unwrap_or_else(|| {
         let n = p.outputs.first().map_or(0, |&o| rank(ssa, o));
@@ -220,7 +220,7 @@ fn named_to_category(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, table: &GeneralizeTab
 
 /// maps 全是恒等时换成命名 op；换了返回 `true`
 fn category_to_named(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId) -> bool {
-    let Some(e) = ssa.get::<linalg::Elementwise>(op) else { return false };
+    let Some(e) = ssa.op_ref(op).get::<linalg::Elementwise>() else { return false };
     let maps = e.indexing_maps.as_ref().and_then(linalg::NamedParts::maps_of).unwrap_or_default();
     if !maps.iter().all(AffineMap::is_identity) {
         return false;
@@ -242,7 +242,7 @@ fn category_to_named(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId) -> bool {
 
 /// 值的秩（不是 shaped 类型时为 0）
 fn rank(ssa: &SsaCfg<'_>, v: ValueId) -> u32 {
-    ssa.value_type(v).dims().map_or(0, |d| d.len() as u32)
+    ssa.value(v).ty().dims().map_or(0, |d| d.len() as u32)
 }
 
 /// 要特化的 generic 的各部分
@@ -261,15 +261,15 @@ struct G {
 
 impl G {
     fn of(ssa: &SsaCfg<'_>, op: OpId) -> Option<Self> {
-        let g = ssa.get::<linalg::Generic>(op)?;
+        let g = ssa.op_ref(op).get::<linalg::Generic>()?;
         let maps = linalg::NamedParts::maps_of(&g.indexing_maps)?;
         let Attribute::Array(iters) = &g.iterator_types else { return None };
         let parallel = iters.iter().all(|i| matches!(i, Attribute::Extended { ext, .. } if ext.body.as_deref() == Some("<parallel>")));
-        let &[block] = ssa.blocks(g.region) else { return None };
+        let &[block] = ssa.region_ref(g.region).blocks() else { return None };
         Some(G {
             op,
-            args: ssa.args(block).to_vec(),
-            body: ssa.block_ops(block).collect(),
+            args: ssa.block(block).args().to_vec(),
+            body: ssa.block(block).ops().collect(),
             inputs: g.inputs,
             outputs: g.outputs,
             maps,
@@ -281,12 +281,12 @@ impl G {
 
     /// 函数体用到了第 `i` 个操作数（块参数）
     fn uses(&self, ssa: &SsaCfg<'_>, i: usize) -> bool {
-        self.args.get(i).is_some_and(|&a| ssa.has_uses(a))
+        self.args.get(i).is_some_and(|&a| ssa.value(a).has_uses())
     }
 
     /// 函数体只有 yield，交出的都是块参数（MLIR 的 `isSingleYieldOp`）
     fn single_yield(&self, ssa: &SsaCfg<'_>) -> bool {
-        self.body.len() == 1 && ssa.operands(self.body[0]).iter().all(|v| self.args.contains(v))
+        self.body.len() == 1 && ssa.op_ref(self.body[0]).operands().iter().all(|v| self.args.contains(v))
     }
 }
 
@@ -312,14 +312,14 @@ fn elementwise(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, g: &G, category: bool) -> b
         return false;
     }
     let (payload, yield_) = (g.body[0], g.body[1]);
-    let operands = ssa.operands(payload).to_vec();
-    if operands.len() < arity || ssa.results(payload).len() != 1 || ssa.operands(yield_) != [ssa.result(payload, 0)] {
+    let operands = ssa.op_ref(payload).operands().to_vec();
+    if operands.len() < arity || ssa.op_ref(payload).results().len() != 1 || ssa.op_ref(yield_).operands() != [ssa.op_ref(payload).result(0)] {
         return false;
     }
     if !(0..arity).all(|i| g.uses(ssa, i)) {
         return false;
     }
-    let name = String::from(ssa.name(payload));
+    let name = String::from(ssa.op_ref(payload).name());
     let unary = arity == 1;
     let swapped = !unary && operands[0] != g.args[0];
     let scalar = if unary && operands.len() == 2 { operands.iter().position(|v| !g.args.contains(v)) } else { None };
@@ -327,7 +327,7 @@ fn elementwise(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, g: &G, category: bool) -> b
     let mut kind: Option<(&str, bool)> = None;
     if unary {
         let lhs_one = || {
-            ssa.defining_op(operands[0]).and_then(|d| ssa.get::<mlirformat::dialects::arith::Constant>(d)).is_some_and(|c| matches!(&c.value, Attribute::Float { lit, .. } if lit.parse::<f64>() == Ok(1.0)))
+            ssa.value(operands[0]).defining_op().and_then(|d| ssa.op_ref(d).get::<mlirformat::dialects::arith::Constant>()).is_some_and(|c| matches!(&c.value, Attribute::Float { lit, .. } if lit.parse::<f64>() == Ok(1.0)))
         };
         kind = match name.as_str() {
             "math.exp" => Some(("exp", true)),
@@ -354,7 +354,7 @@ fn elementwise(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, g: &G, category: bool) -> b
         }
     }
     if kind.is_none() {
-        let all_bool = operands.iter().all(|&v| matches!(ssa.value_type(v), Type::Integer { width: 1, .. }));
+        let all_bool = operands.iter().all(|&v| matches!(ssa.value(v).ty(), Type::Integer { width: 1, .. }));
         kind = match name.as_str() {
             "arith.addi" | "arith.addf" | "complex.add" => Some("add"),
             "arith.ori" if all_bool => Some("add"),
@@ -391,10 +391,10 @@ fn elementwise(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, g: &G, category: bool) -> b
         move_body(ssa, g.region, new);
         if let Some(i) = extra {
             // 外部标量成了第 i 个输入：函数体补对应的块参数并改用它
-            let block = ssa.blocks(ssa.region(new, 0))[0];
-            let ty = ssa.value_type(operands[i]).clone();
-            let arg = ssa.insert_arg(block, i, ty, None);
-            ssa.set_operand(payload, i, arg);
+            let block = ssa.region_ref(ssa.op_ref(new).region(0)).blocks()[0];
+            let ty = ssa.value(operands[i]).ty().clone();
+            let arg = ssa.block_mut(block).insert_arg(i, ty, None);
+            ssa.op_mut(payload).set_operand(i, arg);
         }
         new
     } else {
@@ -405,8 +405,8 @@ fn elementwise(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, g: &G, category: bool) -> b
     };
     if swapped {
         // 输入对调了：块参数随之对调，运算的操作数改回 (arg0, arg1)
-        ssa.set_operand(payload, 0, g.args[0]);
-        ssa.set_operand(payload, 1, g.args[1]);
+        ssa.op_mut(payload).set_operand(0, g.args[0]);
+        ssa.op_mut(payload).set_operand(1, g.args[1]);
     }
     replace(ssa, g.op, made);
     true
@@ -414,11 +414,11 @@ fn elementwise(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, g: &G, category: bool) -> b
 
 /// 只有一个操作数、没有副作用的 op（转换之类）往上跳过
 fn skip_unary(cx: PassCx<'_>, ssa: &SsaCfg<'_>, mut v: ValueId) -> ValueId {
-    while let Some(d) = ssa.defining_op(v) {
-        if ssa.operands(d).len() != 1 || !cx.ctx().has_trait(ssa.op(d), Traits::NO_MEMORY_EFFECT) {
+    while let Some(d) = ssa.value(v).defining_op() {
+        if ssa.op_ref(d).operands().len() != 1 || !cx.ctx().has_trait(ssa.op_ref(d).data(), Traits::NO_MEMORY_EFFECT) {
             break;
         }
-        v = ssa.operand(d, 0);
+        v = ssa.op_ref(d).operand(0);
     }
     v
 }
@@ -429,28 +429,28 @@ fn contraction_body(cx: PassCx<'_>, ssa: &SsaCfg<'_>, g: &G) -> bool {
         return false;
     }
     let Some(&y) = g.body.last() else { return false };
-    let [yielded] = ssa.operands(y) else { return false };
-    let Some(red) = ssa.defining_op(skip_unary(cx, ssa, *yielded)) else { return false };
-    if ssa.results(red).len() != 1 || ssa.operands(red).len() != 2 {
+    let [yielded] = ssa.op_ref(y).operands() else { return false };
+    let Some(red) = ssa.value(skip_unary(cx, ssa, *yielded)).defining_op() else { return false };
+    if ssa.op_ref(red).results().len() != 1 || ssa.op_ref(red).operands().len() != 2 {
         return false;
     }
-    let (l, r) = (skip_unary(cx, ssa, ssa.operand(red, 0)), skip_unary(cx, ssa, ssa.operand(red, 1)));
+    let (l, r) = (skip_unary(cx, ssa, ssa.op_ref(red).operand(0)), skip_unary(cx, ssa, ssa.op_ref(red).operand(1)));
     if l != g.args[2] && r != g.args[2] {
         return false;
     }
-    let contributed = skip_unary(cx, ssa, if matches!(ssa.def(l), Def::Arg(..)) { r } else { l });
-    let Some(mul) = ssa.defining_op(contributed) else { return false };
-    if ssa.results(mul).len() != 1 || ssa.operands(mul).len() != 2 {
+    let contributed = skip_unary(cx, ssa, if matches!(ssa.value(l).def(), Def::Arg(..)) { r } else { l });
+    let Some(mul) = ssa.value(contributed).defining_op() else { return false };
+    if ssa.op_ref(mul).results().len() != 1 || ssa.op_ref(mul).operands().len() != 2 {
         return false;
     }
     let pair = matches!(
-        (ssa.name(mul), ssa.name(red)),
+        (ssa.op_ref(mul).name(), ssa.op_ref(red).name()),
         ("arith.mulf", "arith.addf") | ("arith.muli", "arith.addi") | ("complex.mul", "complex.add")
-    ) || (ssa.name(mul) == "arith.andi" && ssa.name(red) == "arith.ori" && matches!(ssa.value_type(ssa.result(mul, 0)), Type::Integer { width: 1, .. }));
+    ) || (ssa.op_ref(mul).name() == "arith.andi" && ssa.op_ref(red).name() == "arith.ori" && matches!(ssa.value(ssa.op_ref(mul).result(0)).ty(), Type::Integer { width: 1, .. }));
     if !pair {
         return false;
     }
-    let (a, b) = (skip_unary(cx, ssa, ssa.operand(mul, 0)), skip_unary(cx, ssa, ssa.operand(mul, 1)));
+    let (a, b) = (skip_unary(cx, ssa, ssa.op_ref(mul).operand(0)), skip_unary(cx, ssa, ssa.op_ref(mul).operand(1)));
     (a == g.args[0] && b == g.args[1]) || (a == g.args[1] && b == g.args[0])
 }
 
@@ -459,7 +459,7 @@ fn contraction_body(cx: PassCx<'_>, ssa: &SsaCfg<'_>, g: &G) -> bool {
 fn cast_kind(ssa: &SsaCfg<'_>, g: &G) -> Option<bool> {
     let mut kinds = Vec::new();
     for &o in &g.body {
-        let name = ssa.name(o);
+        let name = ssa.op_ref(o).name();
         let is_cast = matches!(
             name,
             "arith.extf" | "arith.extsi" | "arith.extui" | "arith.truncf" | "arith.trunci" | "arith.sitofp" | "arith.uitofp" | "arith.fptosi" | "arith.fptoui" | "arith.index_cast" | "arith.index_castui" | "arith.bitcast"
@@ -472,13 +472,13 @@ fn cast_kind(ssa: &SsaCfg<'_>, g: &G) -> Option<bool> {
         let mut seen = Vec::new();
         let mut reaches_mul = false;
         while let Some(x) = stack.pop() {
-            for &r in ssa.results(x) {
-                for u in ssa.uses(r) {
+            for &r in ssa.op_ref(x).results() {
+                for u in ssa.value(r).uses() {
                     if seen.contains(&u.op) {
                         continue;
                     }
                     seen.push(u.op);
-                    if matches!(ssa.name(u.op), "arith.muli" | "arith.mulf" | "complex.mul") {
+                    if matches!(ssa.op_ref(u.op).name(), "arith.muli" | "arith.mulf" | "complex.mul") {
                         reaches_mul = true;
                     }
                     stack.push(u.op);
@@ -619,7 +619,7 @@ fn unary_parallel(g: &G) -> bool {
 }
 
 fn copy(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, g: &G) -> bool {
-    if !unary_parallel(g) || !g.maps.iter().all(AffineMap::is_identity) || g.body.len() != 1 || ssa.operands(g.body[0]) != [g.args[0]] {
+    if !unary_parallel(g) || !g.maps.iter().all(AffineMap::is_identity) || g.body.len() != 1 || ssa.op_ref(g.body[0]).operands() != [g.args[0]] {
         return false;
     }
     let c = linalg::Copy { inputs: g.inputs.clone(), outputs: g.outputs.clone(), result_tensors: g.results.clone(), ..Default::default() };
@@ -633,11 +633,11 @@ fn fill(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, g: &G) -> bool {
     if !g.parallel || g.outputs.len() != 1 || g.body.len() != 1 {
         return false;
     }
-    let value = match (g.inputs.len(), ssa.operands(g.body[0])) {
+    let value = match (g.inputs.len(), ssa.op_ref(g.body[0]).operands()) {
         // 交出 op 外面的常量
-        (0, &[v]) if !g.uses(ssa, 0) && ssa.defining_op(v).is_some_and(|d| matches!(ssa.name(d), "arith.constant" | "complex.constant") && ssa.parent_op(d) != Some(g.op)) => v,
+        (0, &[v]) if !g.uses(ssa, 0) && ssa.value(v).defining_op().is_some_and(|d| matches!(ssa.op_ref(d).name(), "arith.constant" | "complex.constant") && ssa.op_ref(d).parent_op() != Some(g.op)) => v,
         // 交出标量输入
-        (1, &[v]) if v == g.args[0] && !g.uses(ssa, 1) && ssa.value_type(g.inputs[0]).dims().is_none() => g.inputs[0],
+        (1, &[v]) if v == g.args[0] && !g.uses(ssa, 1) && ssa.value(g.inputs[0]).ty().dims().is_none() => g.inputs[0],
         _ => return false,
     };
     let f = linalg::Fill { inputs: vec![value], outputs: g.outputs.clone(), result_tensors: g.results.clone(), ..Default::default() };
@@ -648,7 +648,7 @@ fn fill(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, g: &G) -> bool {
 }
 
 fn broadcast(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, g: &G) -> bool {
-    if !unary_parallel(g) || !g.single_yield(ssa) || ssa.value_type(g.inputs[0]).dims().is_none() || ssa.value_type(g.outputs[0]).dims().is_none() {
+    if !unary_parallel(g) || !g.single_yield(ssa) || ssa.value(g.inputs[0]).ty().dims().is_none() || ssa.value(g.outputs[0]).ty().dims().is_none() {
         return false;
     }
     let (src, dst) = (&g.maps[0], &g.maps[1]);
