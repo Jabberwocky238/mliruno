@@ -9,7 +9,7 @@ use mlirformat::dialects::{arith, bufferization, memref, tensor};
 use mlirformat::{At, Def, SsaCfg};
 
 use super::memref_cast::MemRefCast;
-use super::{BufferAnalysis, BufferizeOptions, BufferizeTable};
+use super::{BufferAnalysis, BufferizeOptions, BufferizeTable, OneShotState};
 use crate::Rewriter;
 
 /// 缓冲化改写
@@ -17,11 +17,18 @@ pub struct Bufferizer<'r, 's, 'a> {
     rw: Rewriter<'s, 'a>,
     options: &'r BufferizeOptions,
     table: &'r BufferizeTable,
+    state: Option<&'r OneShotState>,
 }
 
 impl<'r, 's, 'a> Bufferizer<'r, 's, 'a> {
     pub fn new(rw: Rewriter<'s, 'a>, options: &'r BufferizeOptions, table: &'r BufferizeTable) -> Self {
-        Self { rw, options, table }
+        Self { rw, options, table, state: None }
+    }
+
+    /// 按原地分析的结果回答查询
+    pub fn with_state(mut self, state: &'r OneShotState) -> Self {
+        self.state = Some(state);
+        self
     }
 
     pub fn ssa(&self) -> &SsaCfg<'a> {
@@ -42,7 +49,11 @@ impl<'r, 's, 'a> Bufferizer<'r, 's, 'a> {
 
     /// 当前 IR 上的查询
     pub fn analysis(&self) -> BufferAnalysis<'_, 'a> {
-        BufferAnalysis::new(self.rw.ssa(), self.options, self.table)
+        let a = BufferAnalysis::new(self.rw.ssa(), self.options, self.table, self.rw.behaviors());
+        match self.state {
+            Some(s) => a.with_state(s),
+            None => a,
+        }
     }
 
     /// 张量值 `v` 缓冲化后的类型
@@ -115,6 +126,27 @@ impl<'r, 's, 'a> Bufferizer<'r, 's, 'a> {
             });
         }
         out
+    }
+
+    /// 在 `before` 前为张量 `v` 新分配一个同形状的张量（`bufferization.alloc_tensor`）；`copy` 时拷贝内容，
+    /// 否则动态维取 `v` 的定义能给出的（`tensor.empty`），给不出时用 `tensor.dim`（上游 `allocateTensorForShapedValue`）
+    pub fn allocate_tensor(&mut self, v: ValueId, copy: bool, before: OpId) -> Result<ValueId, String> {
+        let ty = self.ssa().value(v).ty().owned();
+        if !mlircontext::TensorType::try_from(&ty).is_ok_and(|t| t.has_rank()) {
+            return Err(String::from("copying of unranked tensors is not implemented"));
+        }
+        let mut t = bufferization::AllocTensorOp { result: ty, ..Default::default() };
+        if copy {
+            t.copy = Some(v);
+        } else {
+            t.dynamic_sizes = match self.ssa().value(v).defining::<tensor::EmptyOp>() {
+                Some(e) => e.dynamic_sizes,
+                None => self.dynamic_dims(v, before),
+            };
+            let buffer = self.buffer_type(v)?;
+            t.memory_space = buffer.shaped().and_then(|s| s.memory_space()).map(Attribute::owned);
+        }
+        Ok(self.rw.create_value(&t, before))
     }
 
     /// 新分配 `ty` 类型的缓冲区（上游 `defaultCreateAlloc`）

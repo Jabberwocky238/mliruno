@@ -20,7 +20,7 @@ use mliruno::format::{dialect, At, Dialects, Exec, SsaCfg};
 use mliruno::moremath::{ThreadMulti, ThreadSingle};
 use mliruno::pass::{
     Aarch64RegAlloc, AffineToScf, ArithToLlvm, Canonicalize, CfToLlvm, CommonSubexpressionElimination, ComplexRange, ComplexToLlvm, ConvertToLlvm, DeadCodeElimination, ExpandStridedMetadata, Inline, FuncToLlvm, IndexToLlvm, LlvmToAarch64, LlvmToRiscv, LoopInvariantCodeMotion, LlvmTypes, Sccp, MathToLibm, MathToLlvm,
-    Mem2Reg, MemRefToLlvm, Pass, PassCx, PassManager, ReconcileUnrealizedCasts, RequestCWrappers, RegionSimplify, AffineFoldMemRefAliasOps, BufferizeOptions, LayoutMap, MemorySpace, OneShotBufferize, AffineLoopInvariantCodeMotion, AffineExpandIndexOps, AffineVectorize, LinalgFoldIntoElementwise, LinalgFuseElementwise, LinalgGeneralize, LinalgInlineScalarOperands, LinalgMorph, MorphDirections, RiscvRegAlloc, ScfToCf, SymbolDce, UbToLlvm, VectorToLlvm, VectorToLlvmOptions,
+    Mem2Reg, MemRefToLlvm, Pass, PassCx, PassManager, ReconcileUnrealizedCasts, RequestCWrappers, RegionSimplify, AffineFoldMemRefAliasOps, BufferizeOptions, Heuristic, LayoutMap, MemorySpace, OneShotBufferize, AffineLoopInvariantCodeMotion, AffineExpandIndexOps, AffineVectorize, LinalgFoldIntoElementwise, LinalgFuseElementwise, LinalgGeneralize, LinalgInlineScalarOperands, LinalgMorph, MorphDirections, RiscvRegAlloc, ScfToCf, SymbolDce, UbToLlvm, VectorToLlvm, VectorToLlvmOptions,
 };
 
 const SPLIT_MARKER: &str = "// -----";
@@ -300,6 +300,17 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
                     "buffer-alignment" => o.alignment = v.parse().map_err(|_| format!("buffer-alignment 不是整数：{v}"))?,
                     "must-infer-memory-space" if flag(v) => o.memory_space = MemorySpace::MustInfer,
                     "use-encoding-for-memory-space" if flag(v) => o.memory_space = MemorySpace::Encoding,
+                    "must-infer-memory-space" | "use-encoding-for-memory-space" => {}
+                    "test-analysis-only" => o.test_analysis_only = flag(v),
+                    "check-parallel-regions" => o.check_parallel_regions = flag(v),
+                    "analysis-heuristic" => {
+                        o.heuristic = match v {
+                            "bottom-up" => Heuristic::BottomUp,
+                            "top-down" => Heuristic::TopDown,
+                            "bottom-up-from-terminators" => Heuristic::BottomUpFromTerminators,
+                            _ => return Err(format!("one-shot-bufferize 不支持分析顺序 {v}")),
+                        }
+                    }
                     _ => return Err(format!("one-shot-bufferize 不认识选项 {k}={v}")),
                 }
             }

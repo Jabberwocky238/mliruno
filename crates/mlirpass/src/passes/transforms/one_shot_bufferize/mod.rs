@@ -5,8 +5,10 @@
 //! - `copy-before-write`：不分析，凡是写的张量操作数先拷贝（插 `bufferization.alloc_tensor copy(..)`）。
 //! - 再按后序逐个缓冲化：操作数经 `to_buffer` 取缓冲区，张量结果经 `to_tensor` 包回；途中新建的张量 op 也排进工作表。
 //! - 最后化掉 `to_buffer(to_tensor(x))`，删掉没人用的 `to_tensor`，检查有没有漏掉的 op。
-//! - 暂缺：原地分析（不带 `copy-before-write` 时报错）、函数边界。
+//! - 不带 `copy-before-write` 时先做原地分析（`analyzer`），只给不原地的操作数插拷贝；`test-analysis-only` 只标注结果。
+//! - 暂缺：函数边界。
 
+mod analyzer;
 mod copies;
 
 use alloc::collections::BTreeSet;
@@ -14,12 +16,13 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::OpId;
+use mlircontext::{Attribute, NamedAttr, OpId, Str};
 use mlirformat::dialects::bufferization;
 use mlirformat::{Exec, SsaCfg};
 
 use crate::behaviors::Change;
-use crate::{BufferAnalysis, Behaviors, BufferizeOptions, BufferizeTable, Bufferizer, Pass, PassCx, PassError, Rewriter};
+use crate::{BufferAnalysis, Behaviors, BufferizeOptions, BufferizeTable, Bufferizer, OneShotState, Pass, PassCx, PassError, Rewriter};
+use analyzer::Analyzer;
 use copies::TensorCopies;
 
 /// one-shot-bufferize
@@ -57,13 +60,13 @@ impl Pass for OneShotBufferize {
 
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
         let fail = |m: String| PassError::new(self.name(), m);
-        if !self.options.copy_before_write {
-            return Err(fail(String::from("原地分析尚未实现，只支持 copy-before-write")));
+        if self.options.copy_before_write && self.options.test_analysis_only {
+            return Err(fail(String::from("Invalid option: 'copy-before-write' cannot be used with 'test-analysis-only'")));
         }
         if self.options.function_boundaries {
             return Err(fail(String::from("函数边界尚未实现")));
         }
-        Run { pass: self, cx, erased: BTreeSet::new() }.run(ssa, op).map_err(fail)
+        Run { pass: self, cx, erased: BTreeSet::new(), state: None }.run(ssa, op).map_err(fail)
     }
 }
 
@@ -73,6 +76,8 @@ struct Run<'p, 'c> {
     cx: PassCx<'c>,
     /// 删掉的 op（编号可能被新 op 复用：新建时移出）
     erased: BTreeSet<OpId>,
+    /// 原地分析的结果（插拷贝时用）
+    state: Option<OneShotState>,
 }
 
 impl<'p, 'c> Run<'p, 'c> {
@@ -80,13 +85,16 @@ impl<'p, 'c> Run<'p, 'c> {
     where
         'p: 'r,
     {
-        BufferAnalysis::new(ssa, &self.pass.options, &self.pass.table)
+        BufferAnalysis::new(ssa, &self.pass.options, &self.pass.table, &self.pass.behaviors)
     }
 
     /// 在 `ssa` 上做一步改写，记下删掉、新建的 op；返回新建的 op
     fn step<'a, R>(&mut self, ssa: &mut SsaCfg<'a>, f: impl FnOnce(&mut Bufferizer<'_, '_, 'a>) -> R) -> (R, Vec<OpId>) {
         let rw = Rewriter::new(ssa, self.cx.ctx(), self.cx.dialects(), &self.pass.behaviors);
         let mut b = Bufferizer::new(rw, &self.pass.options, &self.pass.table);
+        if let Some(s) = &self.state {
+            b = b.with_state(s);
+        }
         let out = f(&mut b);
         let mut inserted = Vec::new();
         for c in b.into_rewriter().into_log() {
@@ -103,9 +111,18 @@ impl<'p, 'c> Run<'p, 'c> {
     }
 
     fn run(&mut self, ssa: &mut SsaCfg<'_>, root: OpId) -> Result<(), String> {
-        if self.pass.options.copy_before_write {
-            self.insert_copies(ssa, root)?;
+        if !self.pass.options.copy_before_write {
+            let mut an = Analyzer::new(ssa, self.pass);
+            an.run(root)?;
+            let state = an.into_state();
+            if self.pass.options.test_analysis_only {
+                Self::annotate(ssa, root, &state);
+                return Ok(());
+            }
+            self.state = Some(state);
         }
+        self.insert_copies(ssa, root)?;
+        self.state = None;
         let mut to_buffer: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).is::<bufferization::ToBufferOp>()).collect();
         let mut work: Vec<OpId> = {
             let a = self.analysis(ssa);
@@ -176,6 +193,30 @@ impl<'p, 'c> Run<'p, 'c> {
             return Err(format!("'{}' op was not bufferized", ssa.op(o).name()));
         }
         Ok(())
+    }
+
+    /// 把各张量操作数是否原地标在 op 上：`__inplace_operands_attr__ = ["true" | "false" | "none", ..]`
+    /// （上游 `annotateOpsWithBufferizationMarkers`）
+    fn annotate(ssa: &mut SsaCfg<'_>, root: OpId, state: &OneShotState) {
+        let ops: Vec<OpId> = ssa.op(root).preorder().collect();
+        for o in ops {
+            let operands = ssa.op(o).operands();
+            if !operands.iter().any(|&v| BufferAnalysis::is_tensor(ssa.value(v).ty())) {
+                continue;
+            }
+            let marks: Vec<Attribute<'static>> = operands
+                .iter()
+                .enumerate()
+                .map(|(i, &v)| match (BufferAnalysis::is_tensor(ssa.value(v).ty()), state.in_place(o, i)) {
+                    (false, _) => Attribute::str("none"),
+                    (true, true) => Attribute::str("true"),
+                    (true, false) => Attribute::str("false"),
+                })
+                .collect();
+            let attrs = ssa.op_mut(o).attrs_mut();
+            attrs.retain(|a| a.name != "__inplace_operands_attr__");
+            attrs.push(NamedAttr { name: Str::from("__inplace_operands_attr__"), value: Some(Attribute::Array(marks)) });
+        }
     }
 
     /// 先序遍历（不进入嵌套的模块），给登记过的 op 解决冲突

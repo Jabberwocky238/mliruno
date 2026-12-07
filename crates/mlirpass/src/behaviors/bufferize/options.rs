@@ -27,6 +27,18 @@ pub enum MemorySpace {
     Encoding,
 }
 
+/// 原地分析按什么顺序看 op（上游 `AnalysisHeuristic`）
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Heuristic {
+    /// 后序倒过来
+    #[default]
+    BottomUp,
+    /// 后序
+    TopDown,
+    /// 先从 region 终结符往上
+    BottomUpFromTerminators,
+}
+
 /// one-shot-bufferize 的选项
 #[derive(Debug, Clone)]
 pub struct BufferizeOptions {
@@ -48,6 +60,12 @@ pub struct BufferizeOptions {
     pub allow_return_allocs_from_loops: bool,
     /// 新分配缓冲区的对齐（`buffer-alignment`；0 为不写）
     pub alignment: u64,
+    /// 原地分析的顺序（`analysis-heuristic`）
+    pub heuristic: Heuristic,
+    /// 只分析、把结果标在 op 上（`test-analysis-only`）
+    pub test_analysis_only: bool,
+    /// 检查并行 region 间的冲突（`check-parallel-regions`）
+    pub check_parallel_regions: bool,
 }
 
 impl Default for BufferizeOptions {
@@ -62,6 +80,9 @@ impl Default for BufferizeOptions {
             allow_unknown_ops: false,
             allow_return_allocs_from_loops: false,
             alignment: 64,
+            heuristic: Heuristic::BottomUp,
+            test_analysis_only: false,
+            check_parallel_regions: true,
         }
     }
 }

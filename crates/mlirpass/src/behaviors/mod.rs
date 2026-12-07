@@ -15,7 +15,7 @@ mod rewrite;
 mod speculation;
 
 pub use branch::{Branch, BranchTable};
-pub use bufferize::{Alias, BufferAnalysis, Bufferize, BufferizeOptions, BufferizeTable, Bufferizer, LayoutMap, MemorySpace, Relation};
+pub use bufferize::{Alias, AliasingOperand, BufferAnalysis, Bufferize, BufferizeOptions, BufferizeTable, Bufferizer, Heuristic, LayoutMap, MemorySpace, OneShotState, Relation, Traversal};
 pub use effects::{Effect, EffectKind, Effects, EffectsTable};
 pub use region_branch::{BranchCx, Point, RegionBranch, RegionBranchTable, RegionTerminator, Successor};
 pub use fold::{Fold, FoldOutcome, FoldTable, Folded, Materialize};

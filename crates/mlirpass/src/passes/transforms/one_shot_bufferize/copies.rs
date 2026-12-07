@@ -1,11 +1,10 @@
-//! 给不原地的张量操作数插入拷贝（上游 `insertTensorCopies` 与 `resolveTensorOpOperandConflicts`、
-//! `allocateTensorForShapedValue`）。
+//! 给不原地的张量操作数插入拷贝（上游 `insertTensorCopies` 与 `resolveTensorOpOperandConflicts`）。
 
 use alloc::string::String;
 use alloc::vec::Vec;
 
 use mlircontext::{OpId, ShapedType, TensorType, ValueId};
-use mlirformat::dialects::{bufferization, tensor};
+use mlirformat::dialects::tensor;
 
 use crate::Bufferizer;
 
@@ -50,12 +49,12 @@ impl<'b, 'r, 's, 'a> TensorCopies<'b, 'r, 's, 'a> {
         }
         for (i, copy) in operands {
             let v = self.b.ssa().op(op).operand(i);
-            let new = self.allocate(v, copy, op)?;
+            let new = self.b.allocate_tensor(v, copy, op)?;
             self.b.rw().set_operand(op, i, new);
         }
         for (v, copy) in values {
             let Some(next) = self.b.ssa().op(op).next() else { return Err(String::from("op 后面没有 op")) };
-            let new = self.allocate(v, copy, next)?;
+            let new = self.b.allocate_tensor(v, copy, next)?;
             let made = self.b.ssa().value(new).defining_op();
             let uses = self.b.ssa().value(v).uses().to_vec();
             for u in uses {
@@ -66,19 +65,5 @@ impl<'b, 'r, 's, 'a> TensorCopies<'b, 'r, 's, 'a> {
             }
         }
         Ok(())
-    }
-
-    /// 在 `before` 前为张量 `v` 新分配一个同形状的张量；`copy` 时拷贝内容
-    fn allocate(&mut self, v: ValueId, copy: bool, before: OpId) -> Result<ValueId, String> {
-        let ty = self.b.ssa().value(v).ty().owned();
-        let mut t = bufferization::AllocTensorOp { result: ty.clone(), ..Default::default() };
-        if copy {
-            t.copy = Some(v);
-        } else {
-            t.dynamic_sizes = self.b.dynamic_dims(v, before);
-            let buffer = self.b.buffer_type(v)?;
-            t.memory_space = buffer.shaped().and_then(|s| s.memory_space()).map(mlircontext::Attribute::owned);
-        }
-        Ok(self.b.rw().create_value(&t, before))
     }
 }

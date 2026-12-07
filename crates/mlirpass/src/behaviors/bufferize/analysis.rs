@@ -1,27 +1,42 @@
 //! 缓冲化的查询（上游 `AnalysisState` 与 `BufferizationOptions` 的查询部分）：借着 IR、选项与表。
 //!
-//! 这里只有不做原地分析时的答案（`copy-before-write`）：凡是写的操作数都不原地。
+//! 带着原地分析的结果（[`OneShotState`]）时按分析结果答；不带时（`copy-before-write`）凡是写的操作数都不原地。
 
 use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 
 use mlircontext::{Attribute, Dim, OpId, Shaped, ShapedKind, StridedLayout, TensorType, Type, ValueId};
+use mlirformat::dialects::{bufferization, tensor};
 use mlirformat::{Def, SsaCfg};
-use mlirformat::dialects::bufferization;
 
-use super::{Alias, BufferizeOptions, BufferizeTable, Handler, LayoutMap, MemorySpace, Relation};
+use super::{Alias, AliasingOperand, BufferizeOptions, BufferizeTable, Handler, LayoutMap, MemorySpace, OneShotState, Relation, Traversal};
+use crate::behaviors::{BranchCx, Point, Successor};
+use crate::Behaviors;
 
 /// 缓冲化的查询
 pub struct BufferAnalysis<'r, 'a> {
     ssa: &'r SsaCfg<'a>,
     options: &'r BufferizeOptions,
     table: &'r BufferizeTable,
+    behaviors: &'r Behaviors,
+    state: Option<&'r OneShotState>,
 }
 
 impl<'r, 'a> BufferAnalysis<'r, 'a> {
-    pub fn new(ssa: &'r SsaCfg<'a>, options: &'r BufferizeOptions, table: &'r BufferizeTable) -> Self {
-        Self { ssa, options, table }
+    pub fn new(ssa: &'r SsaCfg<'a>, options: &'r BufferizeOptions, table: &'r BufferizeTable, behaviors: &'r Behaviors) -> Self {
+        Self { ssa, options, table, behaviors, state: None }
+    }
+
+    /// 按原地分析的结果回答
+    pub fn with_state(mut self, state: &'r OneShotState) -> Self {
+        self.state = Some(state);
+        self
+    }
+
+    /// 原地分析的结果（有的话）
+    pub fn state(&self) -> Option<&'r OneShotState> {
+        self.state
     }
 
     pub fn ssa(&self) -> &'r SsaCfg<'a> {
@@ -99,30 +114,216 @@ impl<'r, 'a> BufferAnalysis<'r, 'a> {
         out
     }
 
-    /// 与值 `v` 别名的操作数（op、下标、关系）（上游 `getAliasingOpOperands` 的默认实现）
-    pub fn aliasing_operands(&self, v: ValueId) -> Vec<(OpId, usize, Relation)> {
+    /// 与值 `v`（结果或块参数）别名的操作数（上游 `AnalysisState::getAliasingOpOperands`）
+    pub fn aliasing_operands(&self, v: ValueId) -> Vec<AliasingOperand> {
         let Some(op) = self.owner(v) else { return Vec::new() };
-        if self.handler(op).is_none() {
-            // 上游 `unknownGetAliasingOpOperands`：非入口块的块参数没有；其余与全部张量操作数可能别名
-            if let Def::Arg(b, _) = self.ssa.value(v).def()
-                && self.ssa.block(b).parent().is_some_and(|r| self.ssa.region(r).blocks().first() != Some(&b))
-            {
-                return Vec::new();
+        match self.handler(op) {
+            Some(h) => h.aliasing_operands(self, op, v),
+            None => {
+                // 上游 `unknownGetAliasingOpOperands`：非入口块的块参数没有；其余与全部张量操作数可能别名
+                if let Def::Arg(b, _) = self.ssa.value(v).def()
+                    && self.ssa.block(b).parent().is_some_and(|r| self.ssa.region(r).blocks().first() != Some(&b))
+                {
+                    return Vec::new();
+                }
+                let o = self.ssa.op(op);
+                (0..o.operands().len())
+                    .filter(|&i| Self::is_tensor(self.ssa.value(o.operand(i)).ty()))
+                    .map(|i| AliasingOperand { op, index: i, relation: Relation::Unknown, definite: false })
+                    .collect()
             }
         }
+    }
+
+    /// 上游 `defaultGetAliasingOpOperands`：别名里有 `v` 的张量操作数
+    pub fn default_aliasing_operands(&self, op: OpId, v: ValueId) -> Vec<AliasingOperand> {
         let mut out = Vec::new();
         for (i, &x) in self.ssa.op(op).operands().iter().enumerate() {
             if !Self::is_tensor(self.ssa.value(x).ty()) {
                 continue;
             }
-            out.extend(self.aliases(op, i).iter().filter(|a| a.value == v).map(|a| (op, i, a.relation)));
+            out.extend(self.aliases(op, i).iter().filter(|a| a.value == v).map(|a| AliasingOperand { op, index: i, relation: a.relation, definite: a.definite }));
         }
         out
     }
 
-    /// 第 `i` 个操作数原地缓冲化（不分析时：`to_buffer` 的操作数，以及不写的操作数）
+    /// 第 `i` 个操作数原地缓冲化：有分析结果按结果；否则 `to_buffer` 的操作数与不写的操作数
     pub fn in_place(&self, op: OpId, i: usize) -> bool {
-        self.ssa.op(op).is::<bufferization::ToBufferOp>() || !self.writes(op, i)
+        match self.state {
+            Some(s) => s.in_place(op, i),
+            None => self.ssa.op(op).is::<bufferization::ToBufferOp>() || !self.writes(op, i),
+        }
+    }
+
+    /// 两个值缓冲化后是同一块缓冲区（不分析时不知道）
+    pub fn equivalent(&self, a: ValueId, b: ValueId) -> bool {
+        self.state.is_some_and(|s| s.equivalent(a, b))
+    }
+
+    /// 两个值缓冲化后可能别名（不分析时总是可能）
+    pub fn aliasing(&self, a: ValueId, b: ValueId) -> bool {
+        self.state.is_none_or(|s| s.aliasing(a, b))
+    }
+
+    /// 值 `v` 的缓冲区可以写（上游 `isWritable`；不认识的 op 不可写）
+    pub fn writable(&self, v: ValueId) -> bool {
+        let Some(op) = self.owner(v) else { return false };
+        self.handler(op).is_some_and(|h| h.writable(self, op, v))
+    }
+
+    /// 第 `i` 个操作数必须原地
+    pub fn must_in_place(&self, op: OpId, i: usize) -> bool {
+        self.handler(op).is_some_and(|h| h.must_in_place(self, op, i))
+    }
+
+    /// 值 `v` 缓冲化后是写出来的（上游 `bufferizesToMemoryWrite(Value)`：块参数、不认识的 op 都算）
+    pub fn value_writes(&self, v: ValueId) -> bool {
+        let Def::Result(op, _) = self.ssa.value(v).def() else { return true };
+        self.handler(op).is_none_or(|h| h.result_writes(self, op, v))
+    }
+
+    /// 上游 `defaultResultBufferizesToMemoryWrite`：没有别名操作数（新分配）；别名操作数被写；
+    /// 或沿别名操作数反向能找到 `op` 内部写出的值
+    pub fn default_result_writes(&self, op: OpId, v: ValueId) -> bool {
+        let operands = self.aliasing_operands(v);
+        if operands.is_empty() || operands.iter().any(|a| self.writes(a.op, a.index)) {
+            return true;
+        }
+        let inside = |x: ValueId| {
+            let Some(o) = self.owner(x) else { return false };
+            (o == op || self.ssa.op(o).ancestors().any(|p| p == op)) && self.value_writes(x)
+        };
+        let cfg = Traversal { always_include_leaves: false, ..Traversal::default() };
+        operands.iter().any(|a| !self.find_reverse((a.op, a.index), &inside, cfg, None).is_empty())
+    }
+
+    /// 从操作数 `start` 的值起沿 use-def 链反向找满足 `cond` 的值（上游 `findValueInReverseUseDefChain`）；
+    /// `visited` 给出时记下走过的操作数
+    pub fn find_reverse(&self, start: (OpId, usize), cond: &dyn Fn(ValueId) -> bool, cfg: Traversal, mut visited: Option<&mut Vec<(OpId, usize)>>) -> Vec<ValueId> {
+        let mut seen: Vec<ValueId> = Vec::new();
+        let mut result: Vec<ValueId> = Vec::new();
+        let mut work: Vec<ValueId> = alloc::vec![self.ssa.op(start.0).operand(start.1)];
+        if let Some(v) = visited.as_deref_mut() {
+            v.push(start);
+        }
+        let push = |out: &mut Vec<ValueId>, v: ValueId| {
+            if !out.contains(&v) {
+                out.push(v);
+            }
+        };
+        while let Some(value) = work.pop() {
+            if !cfg.revisit && seen.contains(&value) {
+                if cfg.always_include_leaves {
+                    push(&mut result, value);
+                }
+                continue;
+            }
+            seen.push(value);
+            if cond(value) {
+                push(&mut result, value);
+                continue;
+            }
+            if !cfg.follow_unknown_ops && self.owner(value).and_then(|o| self.handler(o)).is_none() {
+                if cfg.always_include_leaves {
+                    push(&mut result, value);
+                }
+                continue;
+            }
+            let aliases = self.aliasing_operands(value);
+            if aliases.is_empty() {
+                if cfg.always_include_leaves {
+                    push(&mut result, value);
+                }
+                continue;
+            }
+            for a in aliases {
+                let x = self.ssa.op(a.op).operand(a.index);
+                let stop = (cfg.follow_equivalent_only && a.relation != Relation::Equivalent)
+                    || (cfg.follow_in_place_only && !self.in_place(a.op, a.index))
+                    || (cfg.follow_same_type_or_casts_only
+                        && self.ssa.value(x).ty() != self.ssa.value(value).ty()
+                        && self.ssa.value(value).defining::<tensor::CastOp>().is_none());
+                if stop {
+                    if cfg.always_include_leaves {
+                        push(&mut result, value);
+                    }
+                    continue;
+                }
+                if !work.contains(&x) {
+                    work.push(x);
+                }
+                if let Some(v) = visited.as_deref_mut() {
+                    v.push((a.op, a.index));
+                }
+            }
+        }
+        result
+    }
+
+    /// 操作数 `(op, i)` 的值最近的写出来源（上游 `findDefinitions`）
+    pub fn definitions(&self, op: OpId, i: usize) -> Vec<ValueId> {
+        let cfg = Traversal { always_include_leaves: false, ..Traversal::default() };
+        self.find_reverse((op, i), &|v| self.value_writes(v), cfg, None)
+    }
+
+    /// `op` 的第 `from` 个 region 经 region 分支能走到第 `to` 个（上游 `isRegionReachable`）
+    pub fn region_reaches(&self, op: OpId, from: usize, to: usize) -> bool {
+        let none = |_: ValueId| None;
+        let cx = BranchCx::new(self.ssa, &none, false);
+        let table = self.behaviors.region();
+        let regions = self.ssa.op(op).regions();
+        let next = |r: usize| -> Vec<usize> {
+            let mut out = Vec::new();
+            let Some(&rid) = regions.get(r) else { return out };
+            for &b in self.ssa.region(rid).blocks() {
+                let Some(t) = self.ssa.block(b).ops().last() else { continue };
+                if !table.is_terminator(self.ssa, t) {
+                    continue;
+                }
+                for s in table.successors(&cx, op, Point::Terminator(t)).unwrap_or_default() {
+                    if let Successor::Region(j) = s
+                        && !out.contains(&j)
+                    {
+                        out.push(j);
+                    }
+                }
+            }
+            out
+        };
+        let mut seen = Vec::new();
+        let mut work = next(from);
+        while let Some(r) = work.pop() {
+            if r == to {
+                return true;
+            }
+            if seen.contains(&r) {
+                continue;
+            }
+            seen.push(r);
+            work.extend(next(r));
+        }
+        false
+    }
+
+    /// `op` 的第 `i` 个 region 会重复执行（上游 `isRepetitiveRegion`：要求 op 可缓冲化）
+    pub fn repetitive(&self, op: OpId, i: usize) -> bool {
+        self.handler(op).is_some_and(|h| h.repetitive(self, op, i))
+    }
+
+    /// `op` 的第 `i` 个 region 并行执行
+    pub fn parallel(&self, op: OpId, i: usize) -> bool {
+        self.handler(op).is_some_and(|h| h.parallel(self, op, i))
+    }
+
+    /// 结果 `v` 缓冲化成新分配
+    pub fn allocation(&self, v: ValueId) -> bool {
+        let Def::Result(op, _) = self.ssa.value(v).def() else { return false };
+        self.handler(op).is_some_and(|h| h.allocation(self, op, v))
+    }
+
+    /// 第 `i` 个操作数的内容未定义
+    pub fn undefined(&self, op: OpId, i: usize) -> bool {
+        self.state.is_some_and(|s| s.undefined(op, i))
     }
 
     /// 张量 `v` 缓冲化后会被读（经只别名的使用一路找下去）（上游 `isValueRead`）
@@ -143,6 +344,9 @@ impl<'r, 'a> BufferAnalysis<'r, 'a> {
 
     /// 不原地时可以不拷贝内容（上游 `canOmitTensorCopy`）
     pub fn can_omit_copy(&self, op: OpId, i: usize) -> bool {
+        if self.undefined(op, i) {
+            return true;
+        }
         let reads = self.reads(op, i);
         if self.writes(op, i) && !reads {
             return true;
@@ -179,8 +383,10 @@ impl<'r, 'a> BufferAnalysis<'r, 'a> {
         if let Def::Arg(..) = self.ssa.value(v).def() {
             return Ok(self.unknown_type(ty, None));
         }
-        if let Some(&(o, i, Relation::Equivalent)) = self.aliasing_operands(v).first() {
-            return self.buffer_type_in(self.ssa.op(o).operand(i), stack);
+        if let Some(a) = self.aliasing_operands(v).first()
+            && a.relation == Relation::Equivalent
+        {
+            return self.buffer_type_in(self.ssa.op(a.op).operand(a.index), stack);
         }
         let _ = op;
         match self.default_memory_space(ty) {

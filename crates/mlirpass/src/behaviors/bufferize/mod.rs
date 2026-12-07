@@ -9,21 +9,27 @@ mod arith;
 mod bufferization;
 mod bufferizer;
 mod memref_cast;
+mod one_shot;
 mod options;
+mod tensor;
+mod traversal;
+mod value_sets;
 mod vector;
 
 use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Op, OpId, Type, ValueId};
+use mlircontext::{Op, OpId, ShapedType, TensorType, Type, ValueId};
 use mlirformat::dialects;
 
 use super::{Entry, Table, Typed};
 
 pub use analysis::BufferAnalysis;
 pub use bufferizer::Bufferizer;
-pub use options::{BufferizeOptions, LayoutMap, MemorySpace};
+pub use one_shot::OneShotState;
+pub use options::{BufferizeOptions, Heuristic, LayoutMap, MemorySpace};
+pub use traversal::Traversal;
 
 /// 两个值缓冲化后的关系（上游 `BufferRelation`）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,6 +46,15 @@ pub struct Alias {
     pub value: ValueId,
     pub relation: Relation,
     /// 一定别名（否则只是可能）
+    pub definite: bool,
+}
+
+/// 与一个值别名的操作数（上游 `AliasingOpOperand`）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AliasingOperand {
+    pub op: OpId,
+    pub index: usize,
+    pub relation: Relation,
     pub definite: bool,
 }
 
@@ -68,6 +83,51 @@ pub trait Bufferize<'a>: Op<'a> {
 
     /// 改写成缓冲区上的 op（上游 `bufferize`）；出错时返回诊断
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), String>;
+
+    /// 值 `v` 的缓冲区可以写（上游 `isWritable`；默认 op 结果可写、块参数不可写）
+    fn writable(&self, a: &BufferAnalysis<'_, 'a>, _op: OpId, v: ValueId) -> bool {
+        matches!(a.ssa().value(v).def(), mlirformat::Def::Result(..))
+    }
+
+    /// 第 `i` 个操作数必须原地（上游 `mustBufferizeInPlace`；默认无秩张量）
+    fn must_in_place(&self, a: &BufferAnalysis<'_, 'a>, op: OpId, i: usize) -> bool {
+        TensorType::try_from(a.ssa().value(a.ssa().op(op).operand(i)).ty()).is_ok_and(|t| !t.has_rank())
+    }
+
+    /// 读 `read` 与写 `write`（都是（op, 操作数下标））之间肯定不冲突（上游 `isNotConflicting`）
+    fn not_conflicting(&self, _a: &BufferAnalysis<'_, 'a>, _op: OpId, _read: (OpId, usize), _write: (OpId, usize)) -> bool {
+        false
+    }
+
+    /// 对这些操作数只逐元素访问（上游 `bufferizesToElementwiseAccess`）
+    fn elementwise(&self, _a: &BufferAnalysis<'_, 'a>, _op: OpId, _operands: &[usize]) -> bool {
+        false
+    }
+
+    /// 结果 `v` 缓冲化成新分配（上游 `bufferizesToAllocation`）
+    fn allocation(&self, _a: &BufferAnalysis<'_, 'a>, _op: OpId, _v: ValueId) -> bool {
+        false
+    }
+
+    /// 第 `i` 个 region 会重复执行（上游 `isRepetitiveRegion`；默认按 region 分支能否绕回自身）
+    fn repetitive(&self, a: &BufferAnalysis<'_, 'a>, op: OpId, i: usize) -> bool {
+        a.region_reaches(op, i, i)
+    }
+
+    /// 第 `i` 个 region 并行执行（上游 `isParallelRegion`）
+    fn parallel(&self, _a: &BufferAnalysis<'_, 'a>, _op: OpId, _i: usize) -> bool {
+        false
+    }
+
+    /// 结果 `v` 缓冲化后会写（上游 `resultBufferizesToMemoryWrite`）
+    fn result_writes(&self, a: &BufferAnalysis<'_, 'a>, op: OpId, v: ValueId) -> bool {
+        a.default_result_writes(op, v)
+    }
+
+    /// 与值 `v`（结果或块参数）别名的操作数（上游 `getAliasingOpOperands`）
+    fn aliasing_operands(&self, a: &BufferAnalysis<'_, 'a>, op: OpId, v: ValueId) -> Vec<AliasingOperand> {
+        a.default_aliasing_operands(op, v)
+    }
 }
 
 /// 表里的一项：知道具体类型 `T`，取出结构体后调 `T` 的实现
@@ -77,6 +137,15 @@ pub trait Handler: Send + Sync {
     fn aliases(&self, a: &BufferAnalysis<'_, '_>, op: OpId, i: usize) -> Vec<Alias>;
     fn buffer_type(&self, a: &BufferAnalysis<'_, '_>, op: OpId, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Type<'static>, String>;
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, '_>) -> Result<(), String>;
+    fn writable(&self, a: &BufferAnalysis<'_, '_>, op: OpId, v: ValueId) -> bool;
+    fn must_in_place(&self, a: &BufferAnalysis<'_, '_>, op: OpId, i: usize) -> bool;
+    fn not_conflicting(&self, a: &BufferAnalysis<'_, '_>, op: OpId, read: (OpId, usize), write: (OpId, usize)) -> bool;
+    fn elementwise(&self, a: &BufferAnalysis<'_, '_>, op: OpId, operands: &[usize]) -> bool;
+    fn allocation(&self, a: &BufferAnalysis<'_, '_>, op: OpId, v: ValueId) -> bool;
+    fn repetitive(&self, a: &BufferAnalysis<'_, '_>, op: OpId, i: usize) -> bool;
+    fn parallel(&self, a: &BufferAnalysis<'_, '_>, op: OpId, i: usize) -> bool;
+    fn result_writes(&self, a: &BufferAnalysis<'_, '_>, op: OpId, v: ValueId) -> bool;
+    fn aliasing_operands(&self, a: &BufferAnalysis<'_, '_>, op: OpId, v: ValueId) -> Vec<AliasingOperand>;
 }
 
 impl<T: for<'a> Bufferize<'a>> Handler for Typed<T> {
@@ -105,6 +174,45 @@ impl<T: for<'a> Bufferize<'a>> Handler for Typed<T> {
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, '_>) -> Result<(), String> {
         let Some(t) = b.ssa().op(op).get::<T>() else { return Err(String::from("op 结构体与登记的类型不符")) };
         t.bufferize(op, b)
+    }
+
+    fn writable(&self, a: &BufferAnalysis<'_, '_>, op: OpId, v: ValueId) -> bool {
+        a.ssa().op(op).get::<T>().is_some_and(|t| t.writable(a, op, v))
+    }
+
+    fn must_in_place(&self, a: &BufferAnalysis<'_, '_>, op: OpId, i: usize) -> bool {
+        a.ssa().op(op).get::<T>().is_some_and(|t| t.must_in_place(a, op, i))
+    }
+
+    fn not_conflicting(&self, a: &BufferAnalysis<'_, '_>, op: OpId, read: (OpId, usize), write: (OpId, usize)) -> bool {
+        a.ssa().op(op).get::<T>().is_some_and(|t| t.not_conflicting(a, op, read, write))
+    }
+
+    fn elementwise(&self, a: &BufferAnalysis<'_, '_>, op: OpId, operands: &[usize]) -> bool {
+        a.ssa().op(op).get::<T>().is_some_and(|t| t.elementwise(a, op, operands))
+    }
+
+    fn allocation(&self, a: &BufferAnalysis<'_, '_>, op: OpId, v: ValueId) -> bool {
+        a.ssa().op(op).get::<T>().is_some_and(|t| t.allocation(a, op, v))
+    }
+
+    fn repetitive(&self, a: &BufferAnalysis<'_, '_>, op: OpId, i: usize) -> bool {
+        a.ssa().op(op).get::<T>().is_some_and(|t| t.repetitive(a, op, i))
+    }
+
+    fn parallel(&self, a: &BufferAnalysis<'_, '_>, op: OpId, i: usize) -> bool {
+        a.ssa().op(op).get::<T>().is_some_and(|t| t.parallel(a, op, i))
+    }
+
+    fn result_writes(&self, a: &BufferAnalysis<'_, '_>, op: OpId, v: ValueId) -> bool {
+        a.ssa().op(op).get::<T>().is_none_or(|t| t.result_writes(a, op, v))
+    }
+
+    fn aliasing_operands(&self, a: &BufferAnalysis<'_, '_>, op: OpId, v: ValueId) -> Vec<AliasingOperand> {
+        match a.ssa().op(op).get::<T>() {
+            Some(t) => t.aliasing_operands(a, op, v),
+            None => a.default_aliasing_operands(op, v),
+        }
     }
 }
 
@@ -145,6 +253,8 @@ impl BufferizeTable {
         let mut t = Self::default();
         t.add::<dialects::arith::Constant>().add::<dialects::arith::IndexCast>().add::<dialects::arith::Select>();
         t.add::<dialects::bufferization::AllocTensorOp>().add::<dialects::bufferization::ToBufferOp>().add::<dialects::bufferization::ToTensorOp>();
+        t.add::<dialects::tensor::DimOp>().add::<dialects::tensor::RankOp>().add::<dialects::tensor::EmptyOp>();
+        t.add::<dialects::tensor::ExtractOp>().add::<dialects::tensor::FromElementsOp>().add::<dialects::tensor::InsertOp>();
         t.add::<dialects::vector::TransferReadOp>().add::<dialects::vector::TransferWriteOp>();
         t.add::<dialects::vector::GatherOp>().add::<dialects::vector::ScatterOp>();
         t
