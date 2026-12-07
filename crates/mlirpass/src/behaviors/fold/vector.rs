@@ -10,7 +10,7 @@ use super::arith::{attr, bool_scalar, def, filled, konst, poisoned, value};
 use super::{Fold, FoldTable, Folded};
 
 pub(super) fn register(t: &mut FoldTable) {
-    t.add::<vector::BroadcastOp>().add::<vector::ConstantMaskOp>().add::<vector::InsertOp>();
+    t.add::<vector::BroadcastOp>().add::<vector::ConstantMaskOp>().add::<vector::InsertOp>().add::<vector::ExtractOp>();
     // `VectorDialect::materializeConstant`：poison 物化成 `ub.poison`，其余用 `arith.constant`
     t.materialize_with::<ub::PoisonOp>("vector");
     t.materialize_with::<arith::Constant>("vector");
@@ -170,4 +170,148 @@ fn poisoned_attr() -> Option<Vec<Folded>> {
 /// 有可伸缩维
 fn is_scalable(ty: &mlircontext::Type<'_>) -> bool {
     ty.shape().is_some_and(|s| s.iter().any(|d| matches!(d, mlircontext::Dim::Scalable(_))))
+}
+
+/// `v` 由类似 broadcast 的 op 定义时（`broadcast`，或只在前面补 1 的 `shape_cast`，MLIR `isBroadcastLike`）它的输入
+fn broadcast_like_input(ssa: &SsaCfg<'_>, v: ValueId) -> Option<ValueId> {
+    if let Some(b) = def::<vector::BroadcastOp>(ssa, v) {
+        return Some(b.source);
+    }
+    let sc = ssa.get::<vector::ShapeCastOp>(ssa.defining_op(v)?)?;
+    let (src, dst) = (ssa.value_type(sc.source).dims()?, ssa.value_type(v).dims()?);
+    (src.len() <= dst.len() && dst[dst.len() - src.len()..] == src[..]).then_some(sc.source)
+}
+
+/// `ExtractOp::fold`（MLIR 的前几条：同类型、poison 源、poison 下标、dense 常量源、broadcast 的输入、
+/// `from_elements` 的标量）；改写位置的几条在 `fold_in_place`
+impl<'a> Fold<'a> for vector::ExtractOp {
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+        let stat = self.static_position.dense_values()?;
+        let src_ty = ssa.value_type(self.source);
+        if stat.is_empty() && *src_ty == self.result {
+            return value(self.source);
+        }
+        if c.first().copied().flatten().is_some_and(Attribute::is_poison) {
+            return poisoned_attr();
+        }
+        let shape = src_ty.dims()?;
+        let (stat, dynamics) = fold_constant_indices(&stat, &self.dynamic_position, c, 1, &shape).unwrap_or((stat, self.dynamic_position.clone()));
+        if stat.contains(&POISON_INDEX) {
+            return poisoned_attr();
+        }
+        // `foldDenseElementsAttrSrcExtractOp`
+        if let Some(k) = konst(c, 0).filter(|k| k.elements) {
+            let vector = self.result.shaped().is_some();
+            if k.is_splat() {
+                return if vector { filled(k.values[0], &self.result) } else { attr(Const { ty: self.result.clone(), values: alloc::vec![k.values[0]], elements: false }) };
+            }
+            if is_scalable(src_ty) || !dynamics.is_empty() || stat.contains(&DYNAMIC) {
+                return None;
+            }
+            let mut start = 0usize;
+            let mut stride = src_ty.element_count()?;
+            for (i, d) in shape.iter().enumerate() {
+                stride /= usize::try_from(*d).ok()?.max(1);
+                start += usize::try_from(stat.get(i).copied().unwrap_or(0)).ok()? * stride;
+            }
+            if !vector {
+                return attr(Const { ty: self.result.clone(), values: alloc::vec![k.at(start)], elements: false });
+            }
+            let n = self.result.element_count()?;
+            let mut values: Vec<_> = (start..start + n).map(|i| k.at(i)).collect();
+            if values.iter().all(|v| *v == values[0]) {
+                values.truncate(1);
+            }
+            return attr(Const { ty: self.result.clone(), values, elements: true });
+        }
+        // `foldExtractFromBroadcast` 的第一种：取出的就是 broadcast 的输入
+        if def::<vector::ExtractOp>(ssa, self.source).is_none()
+            && let Some(input) = broadcast_like_input(ssa, self.source)
+            && *ssa.value_type(input) == self.result
+        {
+            return value(input);
+        }
+        // `foldScalarExtractFromFromElements`
+        if dynamics.is_empty()
+            && !stat.contains(&DYNAMIC)
+            && let Some(fe) = ssa.defining_op(self.source).and_then(|d| ssa.get::<vector::FromElementsOp>(d))
+            && !is_scalable(&fe.dest)
+            && *fe.dest.element_type() == self.result
+        {
+            let dims = fe.dest.dims()?;
+            let (mut flat, mut stride) = (0i64, 1i64);
+            for i in (0..dims.len()).rev() {
+                flat += stat.get(i)? * stride;
+                stride *= dims[i];
+            }
+            return value(*fe.elements.get(usize::try_from(flat).ok()?)?);
+        }
+        None
+    }
+
+    /// 原地：常量的动态下标并进静态下标；`extract(extract(x))` 合成一次（全静态时）；
+    /// `extract(broadcast(x))` 改从 `x` 取（MLIR `foldExtractFromBroadcast` 的第二种）
+    fn fold_in_place(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Self> {
+        let stat = self.static_position.dense_values()?;
+        let shape = ssa.value_type(self.source).dims()?;
+        let mut new = self.clone();
+        let mut changed = false;
+        if let Some((st, rest)) = fold_constant_indices(&stat, &self.dynamic_position, c, 1, &shape) {
+            new.static_position = Attribute::dense_i64(&st);
+            new.dynamic_position = rest;
+            changed = true;
+        }
+        let stat = new.static_position.dense_values()?;
+        // `foldExtractOpFromExtractChain`
+        if new.dynamic_position.is_empty() && def::<vector::ExtractOp>(ssa, new.source).is_some() {
+            let mut global = stat.clone();
+            let mut src = new.source;
+            let mut ok = true;
+            while let Some(inner) = def::<vector::ExtractOp>(ssa, src) {
+                if !inner.dynamic_position.is_empty() {
+                    ok = false;
+                    break;
+                }
+                let mut pos = inner.static_position.dense_values()?;
+                pos.extend(global);
+                global = pos;
+                src = inner.source;
+            }
+            if ok {
+                new.source = src;
+                new.static_position = Attribute::dense_i64(&global);
+                return Some(new);
+            }
+        }
+        // `foldExtractFromBroadcast` 的第二种：从输入里取（输入维数不少于结果、结果形状是输入形状的后缀）
+        if let Some(input) = broadcast_like_input(ssa, new.source) {
+            let in_ty = ssa.value_type(input);
+            let in_shape = in_ty.dims().unwrap_or_default();
+            let ex_shape = new.result.dims().unwrap_or_default();
+            let (in_rank, ex_rank, bc_rank) = (in_shape.len(), ex_shape.len(), shape.len());
+            if *in_ty != new.result && ex_rank <= in_rank && in_ty.shaped().is_some() && (new.result.shaped().is_none() || in_shape[in_rank - ex_rank..] == ex_shape[..]) {
+                let delta_overall = in_rank - ex_rank;
+                let delta_bc = bc_rank - in_rank;
+                // 原位置（静态与动态混合）→ 新位置；大小为 1 的维取 0
+                let mut dyn_iter = new.dynamic_position.iter();
+                let mixed: Vec<Result<i64, ValueId>> = stat.iter().map(|&p| if p == DYNAMIC { dyn_iter.next().map_or(Ok(0), |v| Err(*v)) } else { Ok(p) }).collect();
+                let mut st = Vec::with_capacity(delta_overall);
+                let mut dy = Vec::new();
+                for (i, &size) in in_shape.iter().take(delta_overall).enumerate() {
+                    match if size == 1 { Ok(0) } else { *mixed.get(i + delta_bc)? } {
+                        Ok(p) => st.push(p),
+                        Err(v) => {
+                            st.push(DYNAMIC);
+                            dy.push(v);
+                        }
+                    }
+                }
+                new.source = input;
+                new.static_position = Attribute::dense_i64(&st);
+                new.dynamic_position = dy;
+                return Some(new);
+            }
+        }
+        changed.then_some(new)
+    }
 }
