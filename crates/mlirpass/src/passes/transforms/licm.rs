@@ -30,6 +30,16 @@ impl Default for LoopInvariantCodeMotion {
 }
 
 impl LoopInvariantCodeMotion {
+    /// 循环 op 的循环 region（上游 `getLoopRegions`）；不是循环为空
+    pub(super) fn loop_regions(ssa: &SsaCfg<'_>, op: OpId) -> Vec<RegionId> {
+        let regions = ssa.op_ref(op).regions();
+        match &**ssa.op_ref(op).data().name() {
+            "scf.for" | "scf.forall" | "scf.parallel" | "affine.for" | "affine.parallel" => regions.iter().take(1).copied().collect(),
+            "scf.while" => regions.iter().take(2).copied().collect(),
+            _ => Vec::new(),
+        }
+    }
+
     pub fn new() -> Self {
         Self::default()
     }
@@ -53,16 +63,6 @@ impl Pass for LoopInvariantCodeMotion {
     }
 }
 
-/// 循环 op 的循环 region（上游 `getLoopRegions`）；不是循环为空
-fn loop_regions(ssa: &SsaCfg<'_>, op: OpId) -> Vec<RegionId> {
-    let regions = ssa.op_ref(op).regions();
-    match &**ssa.op_ref(op).data().name() {
-        "scf.for" | "scf.forall" | "scf.parallel" | "affine.for" | "affine.parallel" => regions.iter().take(1).copied().collect(),
-        "scf.while" => regions.iter().take(2).copied().collect(),
-        _ => Vec::new(),
-    }
-}
-
 /// `op` 之下（含自身）的循环，后序：内层先于外层
 fn post_order_loops(ssa: &SsaCfg<'_>, op: OpId, out: &mut Vec<OpId>) {
     for &r in ssa.op_ref(op).regions() {
@@ -72,7 +72,7 @@ fn post_order_loops(ssa: &SsaCfg<'_>, op: OpId, out: &mut Vec<OpId>) {
             }
         }
     }
-    if !loop_regions(ssa, op).is_empty() {
+    if !LoopInvariantCodeMotion::loop_regions(ssa, op).is_empty() {
         out.push(op);
     }
 }
@@ -106,7 +106,7 @@ fn region_of(ssa: &SsaCfg<'_>, op: OpId) -> Option<RegionId> {
 impl LoopInvariantCodeMotion {
     /// 上游 `moveLoopInvariantCode(LoopLikeOpInterface)`
     fn hoist(&self, ctx: &Context, ssa: &mut SsaCfg<'_>, l: OpId) {
-        for r in loop_regions(ssa, l) {
+        for r in Self::loop_regions(ssa, l) {
             let mut work: VecDeque<OpId> = VecDeque::new();
             for &b in ssa.region_ref(r).blocks() {
                 work.extend(ssa.block(b).ops());

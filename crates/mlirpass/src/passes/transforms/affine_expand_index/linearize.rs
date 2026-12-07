@@ -1,0 +1,57 @@
+//! `affine.linearize_index` → `Σ idx[i] * stride[i]`（上游 `lowerAffineLinearizeIndexOp`）：
+//! 加法按各项在外层循环里不变的层数从多到少排（稳定排序），便于之后外提。
+
+use alloc::vec::Vec;
+
+use mlircontext::{OpId, ValueId};
+use mlirformat::dialects::affine;
+use mlirformat::SsaCfg;
+
+use super::{IndexBuilder, LoopInvariantCodeMotion};
+use crate::{Rewriter, Rule};
+
+pub(super) struct LowerLinearize;
+
+impl<'a> Rule<'a> for LowerLinearize {
+    type Root = affine::LinearizeIndexOp;
+
+    fn rewrite(&self, x: &affine::LinearizeIndexOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let ty = rw.ssa().op_ref(op).result(0);
+        let ty = rw.ssa().value(ty).ty().owned();
+        let mut b = IndexBuilder::new(rw, op, ty);
+        if x.multi_index.is_empty() {
+            let z = b.zero();
+            b.rw().replace(op, &[z]);
+            return true;
+        }
+        let n = x.multi_index.len();
+        let statics = x.static_basis.dense_values().unwrap_or_default();
+        let statics = if n == statics.len() { &statics[1..] } else { &statics[..] };
+        let mut strides = b.strides(&x.dynamic_basis, statics, x.disjoint);
+        for s in &mut strides {
+            *s = b.broadcast(*s);
+        }
+        let mut scaled: Vec<(ValueId, usize)> = Vec::with_capacity(n);
+        for (&stride, &idx) in strides.iter().zip(&x.multi_index) {
+            let v = b.mul(idx, stride, "nsw");
+            scaled.push((v, invariant_loops(b.rw().ssa(), op, idx)));
+        }
+        let last = x.multi_index[n - 1];
+        scaled.push((last, invariant_loops(b.rw().ssa(), op, last)));
+        scaled.sort_by(|l, r| r.1.cmp(&l.1));
+        let mut acc = scaled[0].0;
+        for &(v, _) in &scaled[1..] {
+            acc = b.add(acc, v);
+        }
+        b.rw().replace(op, &[acc]);
+        true
+    }
+}
+
+/// 上游 `numEnclosingInvariantLoops`：从 `user` 往外，`v` 定义在循环外的连续循环层数
+fn invariant_loops(ssa: &SsaCfg<'_>, user: OpId, v: ValueId) -> usize {
+    // `v` 所在位置的祖先 op
+    let owner = ssa.value(v).block().and_then(|b| ssa.block(b).parent_op());
+    let inside = |l: OpId| owner.is_some_and(|o| o == l || ssa.op_ref(o).ancestors().any(|a| a == l));
+    ssa.op_ref(user).ancestors().filter(|&l| !LoopInvariantCodeMotion::loop_regions(ssa, l).is_empty()).take_while(|&l| !inside(l)).count()
+}
