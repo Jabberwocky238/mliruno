@@ -25,4 +25,4 @@ pub use op::Op;
 pub use operation::{Ids, Operation, OperationState, Part};
 pub use trait_names::Traits;
 pub use traits::{AttrTrait, TypeTrait};
-pub use values::{AffineBin, AffineExpr, AffineMap, ApFloat, ApInt, Const, Error, AffineSet, IntoStatic, Loc, Reborrow, Scalar, Sep, Signature, StridedLayout, Untyped, WideFloat, UNKNOWN_LOC};
+pub use values::{AffineBin, AffineExpr, AffineMap, ApFloat, ApInt, Const, Error, AffineSet, IntoStatic, Loc, MemRefType, Reborrow, Scalar, Sep, ShapedType, Signature, StridedLayout, TensorType, Untyped, VectorType, WideFloat, UNKNOWN_LOC};

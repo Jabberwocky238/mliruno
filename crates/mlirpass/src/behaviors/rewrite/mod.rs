@@ -34,7 +34,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::Typed;
-use mlircontext::{ApInt, Attribute, BlockId, Const, Context, IdMap, Op, OpId, OperationState, RegionId, Type, ValueId};
+use mlircontext::{Attribute, BlockId, Context, IdMap, Op, OpId, OperationState, RegionId, Type, ValueId};
 use mlirformat::{At, Dialects, Mapping, SsaCfg};
 
 use crate::Behaviors;
@@ -114,51 +114,6 @@ impl<'s, 'a> Rewriter<'s, 'a> {
     /// `v` 由常量 op（`ConstantLike`）定义时它的值（MLIR 的 `m_Constant`）
     pub fn constant(&self, v: ValueId) -> Option<Attribute<'static>> {
         self.behaviors.fold().constant_value(self.ctx, self.ssa, self.ssa.defining_op(v)?)
-    }
-
-    /// `v` 是标量整数常量时的值（MLIR 的 `m_ConstantInt`；index 不算）
-    pub fn const_int(&self, v: ValueId) -> Option<ApInt> {
-        let k = Const::try_from(&self.constant(v)?).ok()?;
-        if k.elements || k.ty.int_width().is_none() {
-            return None;
-        }
-        k.values.first()?.int()
-    }
-
-    /// `v` 是 index 标量常量时的值（扩成 64 位）
-    pub fn const_index(&self, v: ValueId) -> Option<ApInt> {
-        let k = Const::try_from(&self.constant(v)?).ok()?;
-        if k.elements || k.ty != Type::Index {
-            return None;
-        }
-        let x = k.values.first()?.int()?;
-        Some(if x.width == 64 { x } else { x.sext(64).trunc(64) })
-    }
-
-    /// `v` 是整数或 index 标量常量时的值（按有符号，放不进 i64 为 `None`）
-    pub fn const_i64(&self, v: ValueId) -> Option<i64> {
-        let k = Const::try_from(&self.constant(v)?).ok()?;
-        if k.elements {
-            return None;
-        }
-        i64::try_from(k.values.first()?.int()?.signed()).ok()
-    }
-
-    /// `v` 是 `i1` 标量常量时的值（MLIR 的 `m_Constant(&BoolAttr)`）
-    pub fn const_bool(&self, v: ValueId) -> Option<bool> {
-        let k = Const::try_from(&self.constant(v)?).ok()?;
-        if k.ty != Type::I1 || k.elements {
-            return None;
-        }
-        Some(k.values.first()?.int()?.unsigned() != 0)
-    }
-
-    /// `v` 是整数常量 1（MLIR 的 `m_One`；splat 看它的值）
-    pub fn is_const_one(&self, v: ValueId) -> bool {
-        self.constant(v)
-            .and_then(|a| Const::try_from(&a).ok())
-            .and_then(|k| k.values.first().and_then(|s| s.int()))
-            .is_some_and(|v| v.unsigned() == 1)
     }
 
     /// 终结符 `op` 传给第 `i` 个后继的操作数（分支行为）；不知道时为 `None`

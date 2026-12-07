@@ -196,6 +196,49 @@ impl<'a> Const<'a> {
         self.splat_value()?.float()
     }
 
+    /// 标量整数常量（不是 dense / splat，类型是整数，index 不算）的值（MLIR `m_ConstantInt` 对标量）
+    #[inline]
+    pub fn scalar_int(&self) -> Option<ApInt> {
+        if self.elements || self.ty.int_width().is_none() {
+            return None;
+        }
+        self.values.first()?.int()
+    }
+
+    /// index 标量常量的值（扩成 64 位）
+    #[inline]
+    pub fn scalar_index(&self) -> Option<ApInt> {
+        if self.elements || self.ty != Type::Index {
+            return None;
+        }
+        let x = self.values.first()?.int()?;
+        Some(if x.width == 64 { x } else { x.sext(64).trunc(64) })
+    }
+
+    /// 整数或 index 标量常量的值（按有符号；放不进 i64 为 `None`，MLIR `getConstantIntValue`）
+    #[inline]
+    pub fn scalar_i64(&self) -> Option<i64> {
+        if self.elements {
+            return None;
+        }
+        i64::try_from(self.values.first()?.int()?.signed()).ok()
+    }
+
+    /// `i1` 标量常量的值（MLIR `m_Constant(&BoolAttr)`）
+    #[inline]
+    pub fn scalar_bool(&self) -> Option<bool> {
+        if self.elements || self.ty != Type::I1 {
+            return None;
+        }
+        Some(self.values.first()?.int()?.unsigned() != 0)
+    }
+
+    /// 整数常量 1（标量或 splat，MLIR `m_One`）
+    #[inline]
+    pub fn is_one(&self) -> bool {
+        self.values.first().and_then(|s| s.int()).is_some_and(|v| v.unsigned() == 1)
+    }
+
     #[inline]
     pub fn map(&self, ty: Type<'a>, f: impl Fn(Scalar) -> Option<Scalar>) -> Option<Self> {
         Some(Self { ty, values: self.values.iter().map(|v| f(*v)).collect::<Option<_>>()?, elements: self.elements })

@@ -52,9 +52,9 @@ fn constant(rw: &mut Rewriter<'_, '_>, v: ApInt, before: OpId) -> ValueId {
 
 /// 匹配 `op(op(x, c1), c2)`（内层由 `inner` 取出 `(x, c1)`）：返回 `(x, c)`，`c` 是新建的合并常量
 fn match_constants(rw: &mut Rewriter<'_, '_>, rhs: ValueId, inner: Option<(ValueId, ValueId)>, op: OpId, checked: bool, f: fn(ApInt, ApInt) -> ApInt) -> Option<(ValueId, ValueId)> {
-    let c2 = rw.const_index(rhs)?;
+    let c2 = rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), rhs).and_then(|k| k.scalar_index())?;
     let (x, c1v) = inner?;
-    let c1 = rw.const_index(c1v)?;
+    let c1 = rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), c1v).and_then(|k| k.scalar_index())?;
     let c = combine(c2, c1, checked, f)?;
     Some((x, constant(rw, c, op)))
 }
@@ -226,7 +226,7 @@ impl<'a> Rule<'a> for CmpOfSub {
     type Root = index::CmpOp;
 
     fn rewrite(&self, r: &index::CmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let zero = |v| rw.const_index(v).is_some_and(ApInt::is_zero);
+        let zero = |v| rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), v).and_then(|k| k.scalar_index()).is_some_and(ApInt::is_zero);
         let (rhs_zero, lhs_zero) = (zero(r.rhs), zero(r.lhs));
         if !rhs_zero && !lhs_zero {
             return false;

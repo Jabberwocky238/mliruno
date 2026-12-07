@@ -93,7 +93,7 @@ impl<'a> Rule<'a> for CreateMaskFolder {
         };
         let mut dims = Vec::with_capacity(r.mask_dim_sizes.len());
         for (i, &v) in r.mask_dim_sizes.iter().enumerate() {
-            let Some(n) = rw.const_i64(v) else { return false };
+            let Some(n) = rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), v).and_then(|k| k.scalar_i64()) else { return false };
             let (size, scalable) = match shape.get(i) {
                 Some(Dim::Static(k)) => (*k, false),
                 Some(Dim::Scalable(k)) => (*k, true),

@@ -65,7 +65,7 @@ impl<'a> Rule<'a> for IfNotCondition {
             return false;
         }
         let Some(x) = rw.def::<arith::XOrI>(r.condition) else { return false };
-        if !rw.is_const_one(x.rhs) {
+        if !rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), x.rhs).is_some_and(|k| k.is_one()) {
             return false;
         }
         rw.set_operand(op, 0, x.lhs);
@@ -188,14 +188,14 @@ impl<'a> Rule<'a> for CombineIfs {
         }
         if let Some(x) = rw.def::<arith::XOrI>(next.condition)
             && x.lhs == prev.condition
-            && rw.is_const_one(x.rhs)
+            && rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), x.rhs).is_some_and(|k| k.is_one())
         {
             next_else = block(ssa, next.then_region);
             next_then = next_else_block;
         }
         if let Some(x) = rw.def::<arith::XOrI>(prev.condition)
             && x.lhs == next.condition
-            && rw.is_const_one(x.rhs)
+            && rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), x.rhs).is_some_and(|k| k.is_one())
         {
             next_else = block(ssa, next.then_region);
             next_then = next_else_block;
@@ -480,7 +480,7 @@ impl<'a> Rule<'a> for ReplaceIfYieldWithConditionOrValue {
                 }
                 continue;
             }
-            let (Some(tb), Some(fb)) = (rw.const_bool(t), rw.const_bool(f)) else { continue };
+            let (Some(tb), Some(fb)) = (rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), t).and_then(|k| k.scalar_bool()), rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), f).and_then(|k| k.scalar_bool())) else { continue };
             if !tb && fb && rw.ssa().has_uses(res) {
                 let one = create_bool(rw, true, op);
                 let x = rw.create(

@@ -324,7 +324,7 @@ impl<'a> Rule<'a> for ComposeCollapseOfExpandOp {
                     let Some(&b) = orig.get(i) else { return false };
                     match b {
                         Bound::Index(k) => stat = stat.saturating_mul(k),
-                        Bound::Value(v) => match rw.const_i64(v) {
+                        Bound::Value(v) => match rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), v).and_then(|k| k.scalar_i64()) {
                             Some(k) => stat = stat.saturating_mul(k),
                             None => dynamic.push(v),
                         },
@@ -446,7 +446,7 @@ impl<'a> Rule<'a> for ConvertToStaticExpandShape {
                     dynamic.push(v);
                     continue;
                 }
-                match rw.const_i64(v) {
+                match rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), v).and_then(|k| k.scalar_i64()) {
                     Some(k) => out[o] = k,
                     None => dynamic.push(v),
                 }

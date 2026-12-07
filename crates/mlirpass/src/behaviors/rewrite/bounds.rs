@@ -17,7 +17,7 @@ pub(super) const DYNAMIC: i64 = i64::MIN;
 pub(super) fn bound_int(rw: &Rewriter<'_, '_>, b: Bound) -> Option<i64> {
     match b {
         Bound::Index(i) => Some(i),
-        Bound::Value(v) => rw.const_i64(v),
+        Bound::Value(v) => rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), v).and_then(|k| k.scalar_i64()),
     }
 }
 
@@ -58,7 +58,7 @@ pub(super) fn fold_constants(rw: &Rewriter<'_, '_>, bs: &mut [Bound], non_negati
     let mut changed = false;
     for b in bs {
         let Bound::Value(v) = *b else { continue };
-        let Some(k) = rw.const_i64(v) else { continue };
+        let Some(k) = rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), v).and_then(|k| k.scalar_i64()) else { continue };
         if (non_negative && k < 0) || (non_zero && k == 0) {
             continue;
         }

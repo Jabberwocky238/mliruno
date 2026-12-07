@@ -292,7 +292,7 @@ impl<'a> Rule<'a> for FoldStaticPadding {
             let mut it = dynamic.iter();
             for s in stat.iter_mut().filter(|s| **s == DYNAMIC) {
                 let Some(&v) = it.next() else { break };
-                match rw.const_i64(v) {
+                match rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), v).and_then(|k| k.scalar_i64()) {
                     Some(k) => *s = k,
                     None => rest.push(v),
                 }

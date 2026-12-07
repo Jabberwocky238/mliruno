@@ -35,7 +35,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::Typed;
-use mlircontext::{Attribute, Context, IdMap, IntoStatic, Op, OpId, OperationState, Traits, Type, ValueId};
+use mlircontext::{Attribute, Const, Context, IdMap, IntoStatic, Op, OpId, OperationState, Traits, Type, ValueId};
 use mlirformat::SsaCfg;
 
 /// 一个结果折叠成什么
@@ -173,6 +173,12 @@ impl FoldTable {
     /// `ConstantLike` 的 op `op` 的值
     pub fn constant_value(&self, ctx: &Context, ssa: &SsaCfg<'_>, op: OpId) -> Option<Attribute<'static>> {
         self.constant_ref(ctx, ssa, op).map(|c| c.into_owned().into_static())
+    }
+
+    /// 值 `v` 由常量 op 定义时它的值（MLIR 的 `m_Constant`）；取整数、bool 等用 [`Const`] 的方法
+    pub fn constant_of<'a>(&self, ctx: &Context, ssa: &SsaCfg<'a>, v: ValueId) -> Option<Const<'a>> {
+        let a = self.constant_ref(ctx, ssa, ssa.defining_op(v)?)?;
+        Const::try_from(&*a).ok()
     }
 
     /// 同 [`Self::constant_value`]，尽量借用 IR 里的属性：常量 op 的值就是它的 `value` 属性时（arith / complex.constant、
