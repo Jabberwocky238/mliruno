@@ -1,23 +1,31 @@
 //! `RiscvRegAlloc`：riscv 方言（RV64，LP64D）的寄存器分配与栈帧，跑在 [`LlvmToRiscv`](crate::LlvmToRiscv) 之后。
 //!
-//! 第一版是"全部溢出"：每个虚拟寄存器值（`!riscv.x` / `!riscv.f`）在栈上有一个 8 字节的槽，定义后马上存回，
-//! 每次使用前从槽里读到临时寄存器。慢，但对任意控制流都对，作为以后真正分配的基线。
-//!
 //! 对每个有函数体的 `func.func`：
 //! 1. `auipc` 在每个使用者前重算一份（结果放 `t3`），`%pcrel_lo` 配对的是紧挨着的那份；原来的删掉。
 //! 2. 物理寄存器的值若跨块使用、或定义与使用之间被覆盖（同一寄存器再被定义，或经过调用而寄存器是调用者保存的），
-//!    定义后马上拷进一个虚拟寄存器。`x0` 与进入时的 `sp` 除外。
-//! 3. 非入口块的块参数：每个参数一个"传入槽"，前驱的分支把实参存进传入槽（带实参的 `bcond` 边先拆出一个块），
-//!    块开头从传入槽读出一个新值代替参数（再按普通值溢出）。这样各实参的写入是并行的。
-//! 4. 逐个 op：虚拟操作数从槽读进 `t0`–`t2` / `ft0`–`ft2`，虚拟结果换成 `t0`、`t1` / `ft0`、`ft1`，op 后存回槽。
-//! 5. 栈帧（`N` 为 16 的倍数，`sp1 = sp_in - N`）：`[sp1, sp1 + S)` 是溢出槽，`sp1 + S` 存调用方的 `s0`，
-//!    `[sp_in - A, sp_in)` 是选指令放好的帧对象（`sp_in - 偏移`，见 `LlvmToRiscv`）。函数里用到 `sp_in` 的地方
-//!    换成帧指针 `s0 = sp_in`；返回（`jr`）前恢复 `s0` 与 `sp`。没有帧对象就不用 `s0`。
+//!    定义后马上拷进一个虚拟寄存器。`x0`、进入时的 `sp`、没有调用的函数里的 `ra` 除外。之后物理寄存器的值都是块内的短区间。
+//! 3. 带实参的 `bcond` 边拆出一个块（`j` / 落空），块参数只经 `j` / `fallthrough` 传。
+//! 4. 线性扫描：按块的次序给 op 编号（使用在 `2i`，定义在 `2i+1`），迭代求各块入口 / 出口活跃的虚拟值，
+//!    每个虚拟值的区间取外包（定义、使用、活跃的块边界）。区间按起点排序依次分配：
+//!    - 与物理寄存器值的区间（实参、返回值、调用的隐式定义等）重叠的寄存器不能用；
+//!    - 跨过调用（`call` / `jalr`）的只用被调用者保存的 `s*` / `fs*`，否则先用调用者保存的；
+//!    - 没有空闲寄存器时，溢出活跃区间里终点最远的（比当前的远才换），溢出的值整个生命期在栈槽里：
+//!      用前读进 `t0`–`t2` / `ft0`–`ft2`，定义后从 `t0`、`t1` / `ft0`、`ft1` 存回；
+//!    - 没人用的整数结果直接写 `x0`。
+//!    保留不分配：`x0`、`ra`、`sp`、`gp`、`tp`、`t0`–`t3`、`t6`（临时、`auipc`、大偏移地址），有帧对象时的 `s0`；`ft0`–`ft2`。
+//! 5. 分支传参：在 `j` / `fallthrough` 前做并行拷贝（先存进溢出的形参，再寄存器间移动、成环时借 `t0` / `ft0`，
+//!    最后从栈槽读进寄存器），实参换成落在形参寄存器里的值；溢出的形参删掉。
+//! 6. 栈帧（`N` 为 16 的倍数，`sp1 = sp_in - N`）：`[sp1, sp1 + S)` 是溢出槽，之后存用到的被调用者保存寄存器与
+//!    调用方的 `s0`，`[sp_in - A, sp_in)` 是选指令放好的帧对象（`sp_in - 偏移`，见 `LlvmToRiscv`）。函数里用到
+//!    `sp_in` 的地方换成帧指针 `s0 = sp_in`；返回（`jr`）前把返回地址拷进 `ra`，恢复被调用者保存寄存器、`s0` 与 `sp`。
+//!    没有帧对象就不用 `s0` 作帧指针。
 //!
 //! 偏移放不进 12 位时，用 `t6` 现算地址。
 
 use alloc::boxed::Box;
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::string::String;
+use alloc::vec;
 use alloc::format;
 use alloc::vec::Vec;
 
@@ -28,7 +36,7 @@ use mlirformat::{At, Dialects, Exec, SsaCfg};
 
 use crate::{Pass, PassCx, PassError};
 
-/// riscv 的寄存器分配与栈帧（全部溢出）
+/// riscv 的寄存器分配（线性扫描）与栈帧
 #[derive(Default)]
 pub struct RiscvRegAlloc;
 
@@ -64,7 +72,7 @@ impl Pass for RiscvRegAlloc {
 }
 
 /// 值放在哪类寄存器
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 enum Class {
     X,
     F,
@@ -144,6 +152,66 @@ const ADDR: u8 = 31;
 const XTMP: [u8; 3] = [5, 6, 7];
 const FTMP: [u8; 3] = [0, 1, 2];
 
+
+/// `op` 若是寄存器拷贝（`addi rd, rs, 0` / `fsgnj.d rd, rs, rs`），它的源
+fn copy_src(ssa: &SsaCfg<'_>, op: OpId) -> Option<ValueId> {
+    if let Some(a) = ssa.get::<riscv::Addi>(op) {
+        return matches!(a.imm, Lo12::Imm(0)).then_some(a.rs1);
+    }
+    let a = ssa.get::<riscv::FsgnjD>(op)?;
+    (a.rs1 == a.rs2).then_some(a.rs1)
+}
+
+/// 可分配的寄存器：调用者保存的（先用）与被调用者保存的；`s0` 只在不作帧指针时可用
+fn pool(class: Class, with_s0: bool) -> (Vec<u8>, Vec<u8>) {
+    match class {
+        Class::X => {
+            let caller = vec![10, 11, 12, 13, 14, 15, 16, 17, 29, 30];
+            let mut callee = vec![9, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27];
+            if with_s0 {
+                callee.push(FP);
+            }
+            (caller, callee)
+        }
+        Class::F => (vec![3, 4, 5, 6, 7, 10, 11, 12, 13, 14, 15, 16, 17, 28, 29, 30, 31], vec![8, 9, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27]),
+    }
+}
+
+/// 寄存器类 `class` 的物理寄存器 `n` 的类型
+fn phys(class: Class, n: u8) -> Type<'static> {
+    match class {
+        Class::X => Gpr::x(n).into(),
+        Class::F => Fpr::f(n).into(),
+    }
+}
+
+/// 值放在哪
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Loc {
+    Reg(u8),
+    Slot(i64),
+}
+
+/// 一个虚拟值的区间（外包）
+struct Interval {
+    v: ValueId,
+    class: Class,
+    start: u32,
+    end: u32,
+    /// 区间里有调用
+    cross: bool,
+}
+
+/// 并行拷贝里一次寄存器间的移动
+struct Move {
+    /// 第几个形参
+    k: usize,
+    class: Class,
+    dst: u8,
+    src: ValueId,
+    src_reg: u8,
+}
+
 /// 往 `at` 处依次插 op：`Before` 一直插在那个 op 前，其余插在上一个插入的 op 后
 struct Cursor {
     at: At,
@@ -156,8 +224,8 @@ struct Func<'s, 'a> {
     region: RegionId,
     /// 溢出后 `sp` 的值（先用占位值，帧大小定了再建）
     sp1: ValueId,
-    /// 虚拟值 → 槽（相对 `sp1` 的偏移）
-    slots: BTreeMap<ValueId, i64>,
+    /// 虚拟值放在哪
+    locs: BTreeMap<ValueId, Loc>,
     /// 槽区已用的字节数
     used: i64,
 }
@@ -165,12 +233,12 @@ struct Func<'s, 'a> {
 impl<'s, 'a> Func<'s, 'a> {
     fn new(ssa: &'s mut SsaCfg<'a>, dialects: &'s Dialects, region: RegionId) -> Self {
         let sp1 = ssa.forward(Gpr::x(SP).into());
-        Self { ssa, dialects, region, sp1, slots: BTreeMap::new(), used: 0 }
+        Self { ssa, dialects, region, sp1, locs: BTreeMap::new(), used: 0 }
     }
 
-    fn run(mut self) -> Result<(), alloc::string::String> {
+    fn run(mut self) -> Result<(), String> {
         let entry = self.ssa.blocks(self.region)[0];
-        let sp_in = self.live_in(entry, SP);
+        let sp_in = self.live_in(entry, Class::X, SP);
         self.rematerialize_auipc();
         self.localize_physical(entry, sp_in);
         let frame = self.frame_extent(sp_in)?;
@@ -180,14 +248,32 @@ impl<'s, 'a> Func<'s, 'a> {
             self.ssa.replace_all_uses(sp_in, fp);
             fp
         });
-        self.block_args()?;
-        self.spill_everything()?;
+        self.split_arg_edges()?;
+        let saved = self.allocate(fp.is_none());
+        for (&v, &l) in &self.locs {
+            if let Loc::Reg(n) = l {
+                let (class, _) = reg_of(self.ssa.value_type(v)).expect("虚拟寄存器值");
+                self.ssa.set_value_type(v, phys(class, n));
+            }
+        }
+        self.spill_code()?;
+        self.pass_args()?;
 
-        // 帧：溢出槽 + 调用方的 s0 + 帧对象
-        let save = self.used;
-        let n = (save + 8 + frame + 15) / 16 * 16;
+        // 帧：溢出槽 + 被调用者保存寄存器 + 调用方的 s0 + 帧对象
+        let mut saves: Vec<(Class, u8, i64)> = Vec::new();
+        for (class, n) in saved {
+            saves.push((class, n, self.new_slot()));
+        }
+        let s0_slot = fp.map(|_| self.new_slot());
+        let n = (self.used + frame + 15) / 16 * 16;
         let mut c = Cursor { at: At::Start(entry) };
-        let sp1 = if fits12(-n) {
+        let sp1 = if n == 0 {
+            self.ssa.define(self.sp1, sp_in);
+            self.sp1 = sp_in;
+            self.ret_fixups(n, &saves, s0_slot);
+            self.drop_self_copies();
+            return Ok(());
+        } else if fits12(-n) {
             self.put(&mut c, &riscv::Addi { rs1: sp_in, rd: Gpr::x(SP), imm: Lo12::Imm(-n) })
         } else {
             let k = self.li(&mut c, n);
@@ -196,24 +282,56 @@ impl<'s, 'a> Func<'s, 'a> {
         let sp1 = self.ssa.result(sp1, 0);
         self.ssa.define(self.sp1, sp1);
         self.sp1 = sp1;
-        if let Some(fp) = fp {
-            let s0_in = self.live_in(entry, FP);
-            let (base, off) = self.addr(&mut c, save);
-            self.put(&mut c, &riscv::Sd { data: s0_in, rs1: base, offset: Lo12::Imm(off) });
+        for &(class, r, slot) in &saves {
+            let v = self.live_in(entry, class, r);
+            self.store(&mut c, v, slot)?;
+        }
+        if let (Some(fp), Some(slot)) = (fp, s0_slot) {
+            let s0_in = self.live_in(entry, Class::X, FP);
+            self.store(&mut c, s0_in, slot)?;
             let new = self.offset(&mut c, sp1, n, FP);
             self.ssa.define(fp, new);
         }
-        // 返回前恢复 s0、sp
+        self.ret_fixups(n, &saves, s0_slot);
+        self.drop_self_copies();
+        Ok(())
+    }
+
+    /// 返回前：返回地址拷进 ra（它可能在要恢复的寄存器里），恢复被调用者保存寄存器、s0、sp（帧大小 `n`）
+    fn ret_fixups(&mut self, n: i64, saves: &[(Class, u8, i64)], s0_slot: Option<i64>) {
+        let sp1 = self.sp1;
         let rets: Vec<OpId> = self.ops().into_iter().filter(|&o| self.ssa.name(o) == "riscv.jr").collect();
         for r in rets {
             let mut c = Cursor { at: At::Before(r) };
-            if fp.is_some() {
-                let (base, off) = self.addr(&mut c, save);
-                self.put(&mut c, &riscv::Ld { rs1: base, rd: Gpr::x(FP), offset: Lo12::Imm(off) });
+            let target = self.ssa.operand(r, 0);
+            if reg_of(self.ssa.value_type(target)) != Some((Class::X, Some(1))) {
+                let o = self.put(&mut c, &riscv::Addi { rs1: target, rd: Gpr::RA, imm: Lo12::Imm(0) });
+                let ra = self.ssa.result(o, 0);
+                self.ssa.set_operand(r, 0, ra);
             }
-            self.offset(&mut c, sp1, n, SP);
+            for &(class, reg, slot) in saves {
+                self.load(&mut c, class, slot, Some(reg));
+            }
+            if let Some(slot) = s0_slot {
+                self.load(&mut c, Class::X, slot, Some(FP));
+            }
+            if n != 0 {
+                self.offset(&mut c, sp1, n, SP);
+            }
         }
-        Ok(())
+    }
+
+    /// 源与目标是同一个物理寄存器的拷贝：使用者改用源，拷贝删掉
+    fn drop_self_copies(&mut self) {
+        for o in self.ops() {
+            let Some(src) = copy_src(self.ssa, o) else { continue };
+            let dst = self.ssa.result(o, 0);
+            let (Some(a), Some(b)) = (reg_of(self.ssa.value_type(src)), reg_of(self.ssa.value_type(dst))) else { continue };
+            if a == b && a.1.is_some() {
+                self.ssa.replace_all_uses(dst, src);
+                self.ssa.erase(o);
+            }
+        }
     }
 
     /// 函数里的 op，按块的次序
@@ -235,13 +353,12 @@ impl<'s, 'a> Func<'s, 'a> {
         op
     }
 
-    /// 入口块里物理寄存器 `n` 的 live-in（没有就添一个入口块参数）
-    fn live_in(&mut self, entry: BlockId, n: u8) -> ValueId {
-        let ty: Type<'static> = Gpr::x(n).into();
-        if let Some(&v) = self.ssa.args(entry).iter().find(|&&v| reg_of(self.ssa.value_type(v)) == Some((Class::X, Some(n)))) {
+    /// 入口块里物理寄存器 `class`/`n` 的 live-in（没有就添一个入口块参数）
+    fn live_in(&mut self, entry: BlockId, class: Class, n: u8) -> ValueId {
+        if let Some(&v) = self.ssa.args(entry).iter().find(|&&v| reg_of(self.ssa.value_type(v)) == Some((class, Some(n)))) {
             return v;
         }
-        self.ssa.add_arg(entry, ty, None)
+        self.ssa.add_arg(entry, phys(class, n), None)
     }
 
     /// `t6 = v`（|v| < 2^31）
@@ -284,7 +401,7 @@ impl<'s, 'a> Func<'s, 'a> {
         s
     }
 
-    /// 从槽 `off` 读出类为 `class` 的值到寄存器 `rd`（物理编号；`None` 为虚拟）
+    /// 从槽 `off` 读出类为 `class` 的值到物理寄存器 `rd`
     fn load(&mut self, c: &mut Cursor, class: Class, off: i64, rd: Option<u8>) -> ValueId {
         let (base, off) = self.addr(c, off);
         let o = match class {
@@ -295,7 +412,7 @@ impl<'s, 'a> Func<'s, 'a> {
     }
 
     /// 把 `v` 存进槽 `off`
-    fn store(&mut self, c: &mut Cursor, v: ValueId, off: i64) -> Result<(), alloc::string::String> {
+    fn store(&mut self, c: &mut Cursor, v: ValueId, off: i64) -> Result<(), String> {
         let Some((class, _)) = reg_of(self.ssa.value_type(v)) else {
             return Err(format!("值的类型 `{}` 不是寄存器", self.ssa.value_type(v)));
         };
@@ -305,6 +422,15 @@ impl<'s, 'a> Func<'s, 'a> {
             Class::F => self.put(c, &riscv::Fsd { data: v, rs1: base, offset: Lo12::Imm(off) }),
         };
         Ok(())
+    }
+
+    /// 物理寄存器间的拷贝：`dst = src`
+    fn mv(&mut self, c: &mut Cursor, class: Class, dst: u8, src: ValueId) -> ValueId {
+        let o = match class {
+            Class::X => self.put(c, &riscv::Addi { rs1: src, rd: Gpr::x(dst), imm: Lo12::Imm(0) }),
+            Class::F => self.put(c, &riscv::FsgnjD { rs1: src, rs2: src, rd: Fpr::f(dst) }),
+        };
+        self.ssa.result(o, 0)
     }
 
     /// 第 1 步：`auipc` 在每个使用者前重算
@@ -338,9 +464,11 @@ impl<'s, 'a> Func<'s, 'a> {
                 }
             }
         }
+        // 没有调用时 ra 不会被覆盖（也不参与分配），跨块用也不必拷
+        let calls = self.ops().into_iter().any(|o| matches!(self.ssa.name(o), "riscv.call" | "riscv.jalr"));
         for (v, b, def) in defs {
             let Some((class, Some(n))) = reg_of(self.ssa.value_type(v)) else { continue };
-            if v == sp_in || (class == Class::X && n == 0) || !self.ssa.has_uses(v) || self.is_local(v, b, def, class, n) {
+            if v == sp_in || (class == Class::X && (n == 0 || (n == 1 && !calls))) || !self.ssa.has_uses(v) || self.is_local(v, b, def, class, n) {
                 continue;
             }
             let mut c = Cursor { at: def.map_or(At::Start(b), At::After) };
@@ -382,7 +510,7 @@ impl<'s, 'a> Func<'s, 'a> {
     }
 
     /// 帧对象占的字节数：`sp_in` 的使用者里最深的负偏移（`add` 的常量，或 `addi` / 访存的立即数 / 偏移）
-    fn frame_extent(&self, sp_in: ValueId) -> Result<i64, alloc::string::String> {
+    fn frame_extent(&self, sp_in: ValueId) -> Result<i64, String> {
         let mut deepest = 0i64;
         for u in self.ssa.uses(sp_in) {
             let off = if let Some(a) = self.ssa.get::<riscv::Add>(u.op) {
@@ -421,130 +549,287 @@ impl<'s, 'a> Func<'s, 'a> {
         None
     }
 
-    /// 第 3 步：非入口块的块参数经传入槽传递
-    fn block_args(&mut self) -> Result<(), alloc::string::String> {
-        let blocks = self.ssa.blocks(self.region).to_vec();
-        let mut incoming: BTreeMap<BlockId, Vec<i64>> = BTreeMap::new();
-        for &b in &blocks[1..] {
-            let n = self.ssa.args(b).len();
-            if n > 0 {
-                let s = (0..n).map(|_| self.new_slot()).collect();
-                incoming.insert(b, s);
-            }
-        }
-        if incoming.is_empty() {
-            return Ok(());
-        }
-        // 前驱：实参存进传入槽
-        for &b in &blocks {
+    /// 第 3 步：带实参的 `bcond` 边拆出一个块，实参改由新块的 `j` / `fallthrough` 传
+    fn split_arg_edges(&mut self) -> Result<(), String> {
+        for b in self.ssa.blocks(self.region).to_vec() {
             let Some(t) = self.ssa.block_ops(b).last() else { continue };
             match self.ssa.name(t) {
-                "riscv.j" => {
-                    let Some(mut j) = self.ssa.get::<riscv::J>(t) else { continue };
-                    self.pass_args(At::Before(t), j.dest, &j.dest_args, &incoming)?;
-                    j.dest_args.clear();
-                    self.ssa.update(t, &j).map_err(|e| format!("{e:?}"))?;
-                }
-                "riscv.fallthrough" => {
-                    let Some(mut j) = self.ssa.get::<riscv::Fallthrough>(t) else { continue };
-                    self.pass_args(At::Before(t), j.dest, &j.dest_args, &incoming)?;
-                    j.dest_args.clear();
-                    self.ssa.update(t, &j).map_err(|e| format!("{e:?}"))?;
-                }
+                "riscv.j" | "riscv.fallthrough" => {}
                 "riscv.bcond" => {
                     let Some(mut br) = self.ssa.get::<riscv::Bcond>(t) else { continue };
+                    if br.dest_args.is_empty() && br.fall_args.is_empty() {
+                        continue;
+                    }
                     if !br.dest_args.is_empty() {
                         let e = self.ssa.add_block(self.region);
-                        self.pass_args(At::End(e), br.dest, &br.dest_args, &incoming)?;
                         let mut c = Cursor { at: At::End(e) };
-                        self.put(&mut c, &riscv::J { dest: br.dest, dest_args: Vec::new() });
+                        self.put(&mut c, &riscv::J { dest: br.dest, dest_args: core::mem::take(&mut br.dest_args) });
                         br.dest = e;
-                        br.dest_args.clear();
                     }
                     if !br.fall_args.is_empty() {
                         // 落空的后继须紧跟在后：新块插在本块之后，再落空到原来的后继
                         let at = self.ssa.blocks(self.region).iter().position(|&x| x == b).expect("本 region 的块");
                         let e = self.ssa.insert_block(self.region, at + 1);
-                        self.pass_args(At::End(e), br.fall, &br.fall_args, &incoming)?;
                         let mut c = Cursor { at: At::End(e) };
-                        self.put(&mut c, &riscv::Fallthrough { dest: br.fall, dest_args: Vec::new() });
+                        self.put(&mut c, &riscv::Fallthrough { dest: br.fall, dest_args: core::mem::take(&mut br.fall_args) });
                         br.fall = e;
-                        br.fall_args.clear();
                     }
                     self.ssa.update(t, &br).map_err(|e| format!("{e:?}"))?;
                 }
-                _ => {
-                    if !self.ssa.successors(t).is_empty() && self.ssa.successors(t).iter().any(|s| incoming.contains_key(s)) {
-                        return Err(format!("`{}` 给后继传参，还不支持", self.ssa.name(t)));
+                name => {
+                    if self.ssa.successors(t).iter().any(|&s| !self.ssa.args(s).is_empty()) {
+                        return Err(format!("`{name}` 给后继传参，还不支持"));
                     }
                 }
             }
         }
-        // 块开头从传入槽读出参数
-        for (b, slots) in incoming {
-            let mut c = Cursor { at: At::Start(b) };
-            let args = self.ssa.args(b).to_vec();
-            for (&a, &s) in args.iter().zip(&slots) {
-                let Some((class, _)) = reg_of(self.ssa.value_type(a)) else {
-                    return Err(format!("块参数的类型 `{}` 不是寄存器", self.ssa.value_type(a)));
-                };
-                let v = self.load(&mut c, class, s, None);
-                self.ssa.replace_all_uses(a, v);
-            }
-            for i in (0..args.len()).rev() {
-                self.ssa.erase_arg(b, i);
-            }
-        }
         Ok(())
     }
 
-    /// 在 `at` 处把 `args` 存进 `dest` 的传入槽
-    fn pass_args(&mut self, at: At, dest: BlockId, args: &[ValueId], incoming: &BTreeMap<BlockId, Vec<i64>>) -> Result<(), alloc::string::String> {
-        if args.is_empty() {
-            return Ok(());
+    /// 第 4 步：线性扫描。结果记进 `locs`；返回用到的被调用者保存寄存器
+    fn allocate(&mut self, with_s0: bool) -> BTreeSet<(Class, u8)> {
+        let ssa = &*self.ssa;
+        let blocks = ssa.blocks(self.region).to_vec();
+        // 编号
+        let mut index: BTreeMap<OpId, u32> = BTreeMap::new();
+        let mut range: Vec<(u32, u32)> = Vec::with_capacity(blocks.len());
+        let mut i = 0u32;
+        for &b in &blocks {
+            let first = i;
+            for o in ssa.block_ops(b) {
+                index.insert(o, i);
+                i += 1;
+            }
+            range.push((2 * first, (2 * i).max(2 * first + 1) - 1));
         }
-        let slots = incoming.get(&dest).ok_or("后继没有块参数却收到实参")?.clone();
-        let mut c = Cursor { at };
-        for (&v, s) in args.iter().zip(slots) {
-            self.store(&mut c, v, s)?;
+        let bindex: BTreeMap<BlockId, usize> = blocks.iter().enumerate().map(|(k, &b)| (b, k)).collect();
+        // 虚拟值
+        let virt = |v: ValueId| matches!(reg_of(ssa.value_type(v)), Some((_, None)));
+        let mut vals: Vec<ValueId> = Vec::new();
+        for &b in &blocks[1..] {
+            vals.extend(ssa.args(b).iter().copied().filter(|&a| virt(a)));
         }
-        Ok(())
-    }
-
-    /// 第 4 步：每个虚拟值一个槽；用前读、定义后存
-    fn spill_everything(&mut self) -> Result<(), alloc::string::String> {
-        let ops = self.ops();
-        for &o in &ops {
-            for r in self.ssa.results(o).to_vec() {
-                if let Some((_, None)) = reg_of(self.ssa.value_type(r)) {
-                    let s = self.new_slot();
-                    self.slots.insert(r, s);
+        for &b in &blocks {
+            for o in ssa.block_ops(b) {
+                vals.extend(ssa.results(o).iter().copied().filter(|&r| virt(r)));
+            }
+        }
+        let vid: BTreeMap<ValueId, usize> = vals.iter().enumerate().map(|(k, &v)| (v, k)).collect();
+        let words = vals.len().div_ceil(64).max(1);
+        let set = |s: &mut [u64], k: usize| s[k / 64] |= 1 << (k % 64);
+        let has = |s: &[u64], k: usize| s[k / 64] >> (k % 64) & 1 == 1;
+        // 各块的 gen / kill 与后继
+        let mut gen_ = vec![vec![0u64; words]; blocks.len()];
+        let mut kill = vec![vec![0u64; words]; blocks.len()];
+        let mut succ: Vec<Vec<usize>> = vec![Vec::new(); blocks.len()];
+        for (k, &b) in blocks.iter().enumerate() {
+            for a in ssa.args(b) {
+                if let Some(&x) = vid.get(a) {
+                    set(&mut kill[k], x);
+                }
+            }
+            for o in ssa.block_ops(b) {
+                for v in ssa.operands(o) {
+                    if let Some(&x) = vid.get(v)
+                        && !has(&kill[k], x)
+                    {
+                        set(&mut gen_[k], x);
+                    }
+                }
+                for r in ssa.results(o) {
+                    if let Some(&x) = vid.get(r) {
+                        set(&mut kill[k], x);
+                    }
+                }
+            }
+            if let Some(t) = ssa.block_ops(b).last() {
+                succ[k] = ssa.successors(t).iter().filter_map(|s| bindex.get(s).copied()).collect();
+            }
+        }
+        // 活跃性：迭代到不动点
+        let mut live_in = gen_.clone();
+        let mut live_out = vec![vec![0u64; words]; blocks.len()];
+        loop {
+            let mut changed = false;
+            for k in (0..blocks.len()).rev() {
+                let mut out = vec![0u64; words];
+                for &s in &succ[k] {
+                    for w in 0..words {
+                        out[w] |= live_in[s][w];
+                    }
+                }
+                let inn: Vec<u64> = (0..words).map(|w| gen_[k][w] | (out[w] & !kill[k][w])).collect();
+                if inn != live_in[k] || out != live_out[k] {
+                    changed = true;
+                    live_in[k] = inn;
+                    live_out[k] = out;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        // 区间
+        let mut start = vec![u32::MAX; vals.len()];
+        let mut end = vec![0u32; vals.len()];
+        let mut touch = |x: usize, p: u32| {
+            start[x] = start[x].min(p);
+            end[x] = end[x].max(p);
+        };
+        let mut calls: Vec<u32> = Vec::new();
+        // 物理寄存器值占用的区间：（类, 寄存器, 起, 止）
+        let mut fixed: Vec<(Class, u8, u32, u32)> = Vec::new();
+        let mut fix = |v: ValueId, def: u32| {
+            if let Some((class, Some(n))) = reg_of(ssa.value_type(v)) {
+                let last = ssa.uses(v).iter().filter_map(|u| index.get(&u.op)).map(|&i| 2 * i).max().unwrap_or(def).max(def);
+                fixed.push((class, n, def, last));
+            }
+        };
+        for &a in ssa.args(blocks[0]) {
+            fix(a, 0);
+        }
+        for (k, &b) in blocks.iter().enumerate() {
+            let (from, to) = range[k];
+            for x in 0..vals.len() {
+                if has(&live_in[k], x) {
+                    touch(x, from);
+                }
+                if has(&live_out[k], x) {
+                    touch(x, to);
+                }
+            }
+            for a in ssa.args(b) {
+                if let Some(&x) = vid.get(a) {
+                    touch(x, from);
+                }
+            }
+            for o in ssa.block_ops(b) {
+                let i = index[&o];
+                for v in ssa.operands(o) {
+                    if let Some(&x) = vid.get(v) {
+                        touch(x, 2 * i);
+                    }
+                }
+                for &r in ssa.results(o) {
+                    match vid.get(&r) {
+                        Some(&x) => touch(x, 2 * i + 1),
+                        None => fix(r, 2 * i + 1),
+                    }
+                }
+                if matches!(ssa.name(o), "riscv.call" | "riscv.jalr") {
+                    calls.push(2 * i + 1);
                 }
             }
         }
-        for o in ops {
+        let mut intervals: Vec<Interval> = Vec::with_capacity(vals.len());
+        for (x, &v) in vals.iter().enumerate() {
+            let (class, _) = reg_of(ssa.value_type(v)).expect("虚拟寄存器值");
+            let (s, e) = (start[x], end[x].max(start[x]));
+            let k = calls.partition_point(|&c| c <= s);
+            let cross = calls.get(k).is_some_and(|&c| c < e);
+            intervals.push(Interval { v, class, start: s, end: e, cross });
+        }
+        intervals.sort_by_key(|i| (i.start, i.end));
+
+        // 分配
+        let blocked = |class: Class, r: u8, s: u32, e: u32| fixed.iter().any(|&(c, n, fs, fe)| c == class && n == r && fs <= e && s <= fe);
+        let mut locs: BTreeMap<ValueId, Loc> = BTreeMap::new();
+        let mut saved: BTreeSet<(Class, u8)> = BTreeSet::new();
+        // 活跃区间：（止, 值, 类, 寄存器）
+        let mut active: Vec<(u32, ValueId, Class, u8)> = Vec::new();
+        let mut spilled: Vec<ValueId> = Vec::new();
+        for it in &intervals {
+            // 没人用的整数结果写 x0
+            if it.class == Class::X && ssa.defining_op(it.v).is_some() && !ssa.has_uses(it.v) {
+                locs.insert(it.v, Loc::Reg(0));
+                continue;
+            }
+            active.retain(|a| a.0 >= it.start);
+            let (caller, callee) = pool(it.class, with_s0);
+            let order: Vec<u8> = if it.cross { callee.clone() } else { caller.iter().chain(&callee).copied().collect() };
+            let is_free = |r: u8| order.contains(&r) && !active.iter().any(|a| a.2 == it.class && a.3 == r) && !blocked(it.class, r, it.start, it.end);
+            // 拷贝两端尽量同一个寄存器：定义它的拷贝的源、拷贝它的目标
+            let mut hints: Vec<u8> = Vec::new();
+            if let Some(d) = ssa.defining_op(it.v)
+                && let Some(src) = copy_src(ssa, d)
+            {
+                match (locs.get(&src).copied(), reg_of(ssa.value_type(src))) {
+                    (Some(Loc::Reg(r)), _) | (None, Some((_, Some(r)))) => hints.push(r),
+                    _ => {}
+                }
+            }
+            for u in ssa.uses(it.v) {
+                if copy_src(ssa, u.op).is_some()
+                    && let Some(&r) = ssa.results(u.op).first()
+                    && let Some((_, Some(n))) = reg_of(ssa.value_type(r))
+                {
+                    hints.push(n);
+                }
+            }
+            let free = hints.iter().copied().find(|&r| is_free(r)).or_else(|| order.iter().copied().find(|&r| is_free(r)));
+            let reg = match free {
+                Some(r) => Some(r),
+                None => {
+                    // 溢出终点最远的（寄存器得能给当前区间用）
+                    let victim = active
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, a)| a.2 == it.class && order.contains(&a.3) && !blocked(it.class, a.3, it.start, it.end))
+                        .max_by_key(|(_, a)| a.0)
+                        .map(|(k, a)| (k, *a));
+                    match victim {
+                        Some((k, a)) if a.0 > it.end => {
+                            active.remove(k);
+                            locs.remove(&a.1);
+                            spilled.push(a.1);
+                            Some(a.3)
+                        }
+                        _ => None,
+                    }
+                }
+            };
+            match reg {
+                Some(r) => {
+                    locs.insert(it.v, Loc::Reg(r));
+                    active.push((it.end, it.v, it.class, r));
+                    if callee.contains(&r) {
+                        saved.insert((it.class, r));
+                    }
+                }
+                None => spilled.push(it.v),
+            }
+        }
+        self.locs = locs;
+        for v in spilled {
+            let s = self.new_slot();
+            self.locs.insert(v, Loc::Slot(s));
+        }
+        saved
+    }
+
+    /// 第 5 步前半：溢出的值用前读、定义后存（分支的实参留给 [`Func::pass_args`]）
+    fn spill_code(&mut self) -> Result<(), String> {
+        for o in self.ops() {
+            if matches!(self.ssa.name(o), "riscv.j" | "riscv.fallthrough") {
+                continue;
+            }
             // 操作数：同一个值只读一次
             let mut got: Vec<(ValueId, ValueId)> = Vec::new();
             let (mut xi, mut fi) = (0usize, 0usize);
             let operands = self.ssa.operands(o).to_vec();
             let mut c = Cursor { at: At::Before(o) };
             for (i, v) in operands.into_iter().enumerate() {
-                let Some(&s) = self.slots.get(&v) else {
-                    if let Some((_, None)) = reg_of(self.ssa.value_type(v)) {
-                        return Err(format!("`{}` 用到的虚拟寄存器值没有定义", self.ssa.name(o)));
-                    }
-                    continue;
-                };
+                let Some(&Loc::Slot(s)) = self.locs.get(&v) else { continue };
                 let nv = match got.iter().find(|(old, _)| *old == v) {
                     Some(&(_, nv)) => nv,
                     None => {
-                        let (class, _) = reg_of(self.ssa.value_type(v)).expect("有槽的是寄存器值");
+                        let (class, _) = reg_of(self.ssa.value_type(v)).expect("寄存器值");
                         let rd = match class {
                             Class::X => XTMP.get(xi).copied(),
                             Class::F => FTMP.get(fi).copied(),
                         };
                         let Some(rd) = rd else {
-                            return Err(format!("`{}` 的虚拟寄存器操作数超过 3 个", self.ssa.name(o)));
+                            return Err(format!("`{}` 溢出的操作数超过 3 个", self.ssa.name(o)));
                         };
                         match class {
                             Class::X => xi += 1,
@@ -561,20 +846,120 @@ impl<'s, 'a> Func<'s, 'a> {
             let (mut xi, mut fi) = (0usize, 0usize);
             let mut c = Cursor { at: At::After(o) };
             for r in self.ssa.results(o).to_vec() {
-                let Some(&s) = self.slots.get(&r) else { continue };
-                let (class, _) = reg_of(self.ssa.value_type(r)).expect("有槽的是寄存器值");
-                let ty: Type<'static> = match class {
-                    Class::X => Gpr::x(*XTMP.get(xi).ok_or("虚拟结果太多")?).into(),
-                    Class::F => Fpr::f(*FTMP.get(fi).ok_or("虚拟结果太多")?).into(),
-                };
+                let Some(&Loc::Slot(s)) = self.locs.get(&r) else { continue };
+                let (class, _) = reg_of(self.ssa.value_type(r)).expect("寄存器值");
+                let n = match class {
+                    Class::X => XTMP.get(xi).copied(),
+                    Class::F => FTMP.get(fi).copied(),
+                }
+                .ok_or("溢出的结果太多")?;
                 match class {
                     Class::X => xi += 1,
                     Class::F => fi += 1,
                 }
-                self.ssa.set_value_type(r, ty);
+                self.ssa.set_value_type(r, phys(class, n));
                 self.store(&mut c, r, s)?;
             }
         }
         Ok(())
+    }
+
+    /// 第 5 步后半：`j` / `fallthrough` 前的并行拷贝；溢出的形参删掉
+    fn pass_args(&mut self) -> Result<(), String> {
+        let mut with_args: BTreeSet<BlockId> = BTreeSet::new();
+        for b in self.ssa.blocks(self.region).to_vec() {
+            let Some(t) = self.ssa.block_ops(b).last() else { continue };
+            let (dest, srcs) = match self.ssa.name(t) {
+                "riscv.j" => match self.ssa.get::<riscv::J>(t) {
+                    Some(j) => (j.dest, j.dest_args),
+                    None => continue,
+                },
+                "riscv.fallthrough" => match self.ssa.get::<riscv::Fallthrough>(t) {
+                    Some(j) => (j.dest, j.dest_args),
+                    None => continue,
+                },
+                _ => continue,
+            };
+            if srcs.is_empty() {
+                continue;
+            }
+            with_args.insert(dest);
+            let kept = self.parallel_copy(t, dest, &srcs)?;
+            match self.ssa.name(t) {
+                "riscv.j" => self.ssa.update(t, &riscv::J { dest, dest_args: kept }),
+                _ => self.ssa.update(t, &riscv::Fallthrough { dest, dest_args: kept }),
+            }
+            .map_err(|e| format!("{e:?}"))?;
+        }
+        for b in with_args {
+            let args = self.ssa.args(b).to_vec();
+            for (i, a) in args.into_iter().enumerate().rev() {
+                if matches!(self.locs.get(&a), Some(Loc::Slot(_))) {
+                    self.ssa.erase_arg(b, i);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// 值 `v` 在哪：寄存器（类、编号）或栈槽
+    fn place(&self, v: ValueId) -> Result<(Class, Loc), String> {
+        let (class, num) = reg_of(self.ssa.value_type(v)).ok_or("实参不是寄存器值")?;
+        match (self.locs.get(&v), num) {
+            (Some(&l), _) => Ok((class, l)),
+            (None, Some(n)) => Ok((class, Loc::Reg(n))),
+            (None, None) => Err("实参是没分配的虚拟寄存器值".into()),
+        }
+    }
+
+    /// 在分支 `t` 前把实参 `srcs` 并行地放到 `dest` 的形参处；返回留在寄存器里的形参对应的新实参
+    fn parallel_copy(&mut self, t: OpId, dest: BlockId, srcs: &[ValueId]) -> Result<Vec<ValueId>, String> {
+        let args = self.ssa.args(dest).to_vec();
+        if args.len() != srcs.len() {
+            return Err("实参与形参个数不同".into());
+        }
+        let mut c = Cursor { at: At::Before(t) };
+        let mut out: Vec<Option<ValueId>> = vec![None; args.len()];
+        let mut moves: Vec<Move> = Vec::new();
+        let mut loads: Vec<(usize, Class, u8, i64)> = Vec::new();
+        // 先存进溢出的形参（读的是还没被覆盖的寄存器）
+        for (k, (&a, &s)) in args.iter().zip(srcs).enumerate() {
+            let (class, dst) = self.place(a)?;
+            let (_, src) = self.place(s)?;
+            match (dst, src) {
+                (Loc::Slot(d), Loc::Reg(_)) => self.store(&mut c, s, d)?,
+                (Loc::Slot(d), Loc::Slot(o)) => {
+                    let scratch = if class == Class::X { XTMP[0] } else { FTMP[0] };
+                    let v = self.load(&mut c, class, o, Some(scratch));
+                    self.store(&mut c, v, d)?;
+                }
+                (Loc::Reg(d), Loc::Reg(m)) if d == m => out[k] = Some(s),
+                (Loc::Reg(d), Loc::Reg(m)) => moves.push(Move { k, class, dst: d, src: s, src_reg: m }),
+                (Loc::Reg(d), Loc::Slot(o)) => loads.push((k, class, d, o)),
+            }
+        }
+        // 寄存器间：目标不再被别的移动读时先移；成环时借临时寄存器
+        while !moves.is_empty() {
+            let ready = moves.iter().position(|p| !moves.iter().any(|q| q.class == p.class && q.src_reg == p.dst));
+            match ready {
+                Some(i) => {
+                    let p = moves.remove(i);
+                    out[p.k] = Some(self.mv(&mut c, p.class, p.dst, p.src));
+                }
+                None => {
+                    let (class, reg, src) = (moves[0].class, moves[0].src_reg, moves[0].src);
+                    let scratch = if class == Class::X { XTMP[0] } else { FTMP[0] };
+                    let tmp = self.mv(&mut c, class, scratch, src);
+                    for q in moves.iter_mut().filter(|q| q.class == class && q.src_reg == reg) {
+                        q.src = tmp;
+                        q.src_reg = scratch;
+                    }
+                }
+            }
+        }
+        for (k, class, d, o) in loads {
+            out[k] = Some(self.load(&mut c, class, o, Some(d)));
+        }
+        Ok(args.iter().zip(out).filter(|(a, _)| matches!(self.locs.get(a), Some(Loc::Reg(_)))).filter_map(|(_, v)| v).collect())
     }
 }

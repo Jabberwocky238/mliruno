@@ -10,17 +10,20 @@ llc=${LLC:-$HOME/llvm-project/build/bin/llc}
 (cd "$root" && cargo build -q)
 backend=$(ls "$root"/target/debug/librustc_codegen_mliruno.* | grep -E '\.(dylib|so)$' | head -1)
 out=$(mktemp -d)
+# O0 时 core 里的前置条件检查会调 panic：带上本机的 libcore（与 compiler_builtins）
+sysroot=$(rustc +nightly --print sysroot)/lib/rustlib/$(rustc +nightly -vV | sed -n 's/^host: //p')/lib
+rlibs="$(ls "$sysroot"/libcore-*.rlib) $(ls "$sysroot"/libcompiler_builtins-*.rlib)"
 trap 'rm -rf "$out"' EXIT
 # 每个用例：<名字>.rs 与 <名字>_driver.c。期望输出：同一份 .rs 用普通 rustc（LLVM 后端）编出来跑的结果
-for name in basic globals arith; do
+for name in basic globals arith regs; do
     rustc +nightly -Cpanic=abort -O --emit=obj -o "$out/ref.o" "$here/$name.rs" 2>/dev/null
-    cc -w "$here/${name}_driver.c" "$out/ref.o" -o "$out/ref"
+    cc -w "$here/${name}_driver.c" "$out/ref.o" $rlibs -o "$out/ref"
     expect=$("$out/ref")
     for opt in "" "-O"; do
         rustc +nightly -Zcodegen-backend="$backend" -Cpanic=abort $opt --emit=llvm-ir -o "$out/b.mlir" "$here/$name.rs" 2>/dev/null
         "$translate" --mlir-to-llvmir "$out/b.mlir" -o "$out/b.ll"
         "$llc" -filetype=obj "$out/b.ll" -o "$out/b.o"
-        cc -w "$here/${name}_driver.c" "$out/b.o" -o "$out/t"
+        cc -w "$here/${name}_driver.c" "$out/b.o" $rlibs -o "$out/t"
         got=$("$out/t")
         if [ "$got" != "$expect" ]; then
             echo "FAIL $name (opt='$opt')"; echo "got:"; echo "$got"; echo "expect:"; echo "$expect"; exit 1

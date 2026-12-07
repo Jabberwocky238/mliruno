@@ -18,7 +18,7 @@ musl=${MUSL_RV64:?请把 MUSL_RV64 设为 riscv64 musl 的目录}
 export ULANG_RUSTC_BACKEND=$(ls "$root"/target/debug/librustc_codegen_mliruno.* | grep -E '\.(dylib|so)$' | head -1)
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
-names="basic globals arith"
+names="basic globals arith regs"
 
 # C 驱动在容器里编，带出 libgcc.a
 mkdir -p "$out/m"
@@ -30,7 +30,10 @@ for n in $names; do cp "$here/${n}_driver.c" "$out/"; done
     cp $(riscv64-unknown-elf-gcc -march=rv64gc -mabi=lp64d -print-libgcc-file-name) libgcc.a &&
     tar cf - *_driver.o libgcc.a' | (cd "$out" && tar xf -)
 
-link() { "$lld" -static -o "$1" "$musl/crt1.o" "$musl/crti.o" "$2" "$3" "$musl/libc.a" "$out/libgcc.a" "$musl/crtn.o"; }
+# O0 时 core 里的前置条件检查会调 panic：带上目标的 libcore（与 compiler_builtins）
+sysroot=$(rustc +nightly --print sysroot)/lib/rustlib/riscv64gc-unknown-linux-gnu/lib
+rlibs="$(ls "$sysroot"/libcore-*.rlib) $(ls "$sysroot"/libcompiler_builtins-*.rlib)"
+link() { "$lld" -static -o "$1" "$musl/crt1.o" "$musl/crti.o" "$2" "$3" "$musl/libc.a" $rlibs "$out/libgcc.a" "$musl/crtn.o"; }
 for n in $names; do
     rustc +nightly --target riscv64gc-unknown-linux-gnu --crate-type=lib -Cpanic=abort -O --emit=obj -o "$out/ref_$n.o" "$here/$n.rs" 2>/dev/null
     link "$out/x_ref_$n" "$out/${n}_driver.o" "$out/ref_$n.o"

@@ -587,8 +587,9 @@ moremath 就是现有的 moremath（`~/mliruno-bak/crates/moremath`，0.2.3：bf
     否则接着 mem2reg → canonicalize → cse → `convert-llvm-to-riscv` → `riscv-regalloc`，再按 `-S` / `-c` / 链接输出。
     目前只有 riscv64 有 llvm → 目标机的下降。
   - 后端只翻译单态化后可达的基本块（同 rustc 的 `mono_reachable`），走不到的块只留 `llvm.unreachable`。
-  - `riscv-regalloc`（mlirpass）第一版"全部溢出"：每个虚拟寄存器值一个栈槽，用前读进 t0–t2 / ft0–ft2，定义后存回；
-    非入口块参数经传入槽传递（带实参的 `bcond` 边先拆块）；`auipc` 在每个使用者前重算；帧对象经帧指针 s0 访问。
+  - `riscv-regalloc`（mlirpass）是线性扫描：区间取活跃范围的外包；跨调用的值只用 `s*` / `fs*`（序言 / 尾声里保存恢复）；
+    拷贝两端优先同一寄存器；放不下的值溢出到栈槽（用前读进 t0–t2 / ft0–ft2，定义后存回）。块参数在 `j` / `fallthrough`
+    前做并行拷贝（带实参的 `bcond` 边先拆块）；`auipc` 在每个使用者前重算；帧对象经帧指针 s0 访问。
   - 全局数据 `llvm.mlir.global` 由 mlirtarget 的 `GlobalData` 输出（`dense` 初值，或 initializer 里的
     constant / addressof / insertvalue 拼成字节与地址重定位）。
   - 语义验证（tests/ 下，各用例与普通 rustc 的结果比对）：`run.sh` 借上游 mlir-translate / llc；`run-riscv.sh` 全走 mliruno

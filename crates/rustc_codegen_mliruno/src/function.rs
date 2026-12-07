@@ -14,7 +14,7 @@ use rustc_abi::{BackendRepr, FieldIdx, Primitive, Scalar, Size, TagEncoding, Var
 use rustc_middle::mir::interpret::{AllocError, AllocId, Scalar as ConstScalar, alloc_range};
 use rustc_middle::mir::ConstValue;
 use rustc_middle::mir::{
-    self, AggregateKind, BasicBlock, BinOp, Body, CastKind, Local, Operand, Place, PlaceElem, ProjectionElem, Rvalue,
+    self, AggregateKind, BasicBlock, BinOp, Body, CastKind, Local, NonDivergingIntrinsic, Operand, Place, PlaceElem, ProjectionElem, Rvalue,
     StatementKind, TerminatorKind, UnOp,
 };
 use rustc_middle::ty::layout::{HasTypingEnv, LayoutOf, TyAndLayout};
@@ -321,9 +321,16 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
         if size == 0 {
             return;
         }
-        // 调 `memcpy`（同 LLVM 把 llvm.memcpy 下降成库调用；no_std 里由 compiler_builtins 提供）
         let isz = self.cx.isize_ty();
         let n = self.int_const(&isz, size as i128);
+        self.memcpy_n(dst, src, &n);
+    }
+
+    /// 拷贝 `n`（指针宽度的整数值）个字节：调 `memcpy`（同 LLVM 把 llvm.memcpy 下降成库调用；no_std 里由
+    /// compiler_builtins 提供）
+    fn memcpy_n(&mut self, dst: &str, src: &str, n: &str) {
+        let isz = self.cx.isize_ty();
+        let n = n.to_string();
         let tys = ["!llvm.ptr".to_string(), "!llvm.ptr".to_string(), isz];
         self.declare("memcpy", &tys, Some("!llvm.ptr"));
         let args = [dst.to_string(), src.to_string(), n];
@@ -457,7 +464,19 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                 let (pv, l) = self.place(**place)?;
                 self.set_discriminant(pv.addr.as_deref(), l, *variant_index)
             }
-            StatementKind::Intrinsic(_) => self.unsupported("MIR 内建语句（copy_nonoverlapping / assume）"),
+            StatementKind::Intrinsic(i) => match &**i {
+                NonDivergingIntrinsic::Assume(_) => Ok(()),
+                NonDivergingIntrinsic::CopyNonOverlapping(c) => {
+                    let pointee = self.operand_ty(&c.dst).builtin_deref(true).expect("copy_nonoverlapping 的目标是指针");
+                    let size = self.cx.size_of(pointee);
+                    let (dst, src, count) = (self.imm(&c.dst)?, self.imm(&c.src)?, self.imm(&c.count)?);
+                    let isz = self.cx.isize_ty();
+                    let k = self.int_const(&isz, size as i128);
+                    let n = self.emit(format!("llvm.mul {count}, {k} : {isz}"));
+                    self.memcpy_n(&dst, &src, &n);
+                    Ok(())
+                }
+            },
             _ => Ok(()),
         }
     }
@@ -1199,6 +1218,117 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
         }
     }
 
+    /// 认得的内建函数：算出结果写进 `dest`，返回 `true`；不认得返回 `false`
+    fn intrinsic(&mut self, def_id: rustc_span::def_id::DefId, args: &[rustc_span::Spanned<Operand<'tcx>>], dest: Place<'tcx>) -> R<bool> {
+        let name = self.cx.tcx.item_name(def_id);
+        let int = |me: &mut Self, op: &Operand<'tcx>| -> R<(String, String, u32)> {
+            let l = me.layout(me.operand_ty(op));
+            let Repr::Scalar(s) = me.repr(l) else { return me.unsupported("内建函数的实参不是标量") };
+            let t = me.imm_ty(s)?;
+            let w = t.trim_start_matches('i').parse::<u32>().map_err(|_| ()).or_else(|()| me.unsupported("内建函数的实参不是整数"))?;
+            Ok((me.imm(op)?, t, w))
+        };
+        let v = match name.as_str() {
+            "rotate_left" | "rotate_right" => {
+                let (x, t, w) = int(self, &args[0].node)?;
+                let (n, nt, _) = int(self, &args[1].node)?;
+                let n = self.int_resize(&n, &nt, &t, false);
+                let mask = self.int_const(&t, i128::from(w - 1));
+                let wc = self.int_const(&t, i128::from(w));
+                let a = self.emit(format!("llvm.and {n}, {mask} : {t}"));
+                let wn = self.emit(format!("llvm.sub {wc}, {n} : {t}"));
+                let b = self.emit(format!("llvm.and {wn}, {mask} : {t}"));
+                let (first, second) = if name.as_str() == "rotate_left" { ("shl", "lshr") } else { ("lshr", "shl") };
+                let p = self.emit(format!("llvm.{first} {x}, {a} : {t}"));
+                let q = self.emit(format!("llvm.{second} {x}, {b} : {t}"));
+                self.emit(format!("llvm.or {p}, {q} : {t}"))
+            }
+            // n < 位宽；n = 0 时另一半移出 w 位，拆成先移 1 位再移 w-1-n 位
+            "unchecked_funnel_shl" | "unchecked_funnel_shr" => {
+                let (a, t, w) = int(self, &args[0].node)?;
+                let (b, _, _) = int(self, &args[1].node)?;
+                let (n, nt, _) = int(self, &args[2].node)?;
+                let n = self.int_resize(&n, &nt, &t, false);
+                let one = self.int_const(&t, 1);
+                let wm1 = self.int_const(&t, i128::from(w - 1));
+                let rest = self.emit(format!("llvm.sub {wm1}, {n} : {t}"));
+                let (main, other, near, far) = if name.as_str() == "unchecked_funnel_shl" { (&a, &b, "shl", "lshr") } else { (&b, &a, "lshr", "shl") };
+                let p = self.emit(format!("llvm.{near} {main}, {n} : {t}"));
+                let q = self.emit(format!("llvm.{far} {other}, {one} : {t}"));
+                let q = self.emit(format!("llvm.{far} {q}, {rest} : {t}"));
+                self.emit(format!("llvm.or {p}, {q} : {t}"))
+            }
+            // SWAR 计数，在 64 位里算
+            "ctpop" => {
+                let (x, t, w) = int(self, &args[0].node)?;
+                if w > 64 {
+                    return self.unsupported("128 位的 ctpop");
+                }
+                let v = self.int_resize(&x, &t, "i64", false);
+                let k = |me: &mut Self, c: u64| me.int_const("i64", i128::from(c as i64));
+                let (c1, c2, c4, c8) = (k(self, 1), k(self, 2), k(self, 4), k(self, 56));
+                let (m1, m2, m4, h) = (k(self, 0x5555_5555_5555_5555), k(self, 0x3333_3333_3333_3333), k(self, 0x0f0f_0f0f_0f0f_0f0f), k(self, 0x0101_0101_0101_0101));
+                let a = self.emit(format!("llvm.lshr {v}, {c1} : i64"));
+                let a = self.emit(format!("llvm.and {a}, {m1} : i64"));
+                let v = self.emit(format!("llvm.sub {v}, {a} : i64"));
+                let a = self.emit(format!("llvm.and {v}, {m2} : i64"));
+                let b = self.emit(format!("llvm.lshr {v}, {c2} : i64"));
+                let b = self.emit(format!("llvm.and {b}, {m2} : i64"));
+                let v = self.emit(format!("llvm.add {a}, {b} : i64"));
+                let b = self.emit(format!("llvm.lshr {v}, {c4} : i64"));
+                let v = self.emit(format!("llvm.add {v}, {b} : i64"));
+                let v = self.emit(format!("llvm.and {v}, {m4} : i64"));
+                let v = self.emit(format!("llvm.mul {v}, {h} : i64"));
+                let v = self.emit(format!("llvm.lshr {v}, {c8} : i64"));
+                let (_, dl) = self.place(dest)?;
+                let Repr::Scalar(ds) = self.repr(dl) else { return self.unsupported("ctpop 的结果不是标量") };
+                let dt = self.imm_ty(ds)?;
+                self.int_resize(&v, "i64", &dt, false)
+            }
+            "disjoint_bitor" => {
+                let (a, t, _) = int(self, &args[0].node)?;
+                let (b, _, _) = int(self, &args[1].node)?;
+                self.emit(format!("llvm.or {a}, {b} : {t}"))
+            }
+            // 只是提示：原样返回 / 什么也不做
+            "likely" | "unlikely" => self.imm(&args[0].node)?,
+            "cold_path" | "assume" => return Ok(true),
+            // (src, dst, count)：count 个元素；copy 可以重叠
+            "copy" | "copy_nonoverlapping" | "write_bytes" => {
+                let pointee = self.operand_ty(&args[0].node).builtin_deref(true).expect("指针实参");
+                let size = self.cx.size_of(pointee);
+                let isz = self.cx.isize_ty();
+                let count = self.imm(&args[2].node)?;
+                let k = self.int_const(&isz, size as i128);
+                let n = self.emit(format!("llvm.mul {count}, {k} : {isz}"));
+                let a = self.imm(&args[0].node)?;
+                let b = self.imm(&args[1].node)?;
+                match name.as_str() {
+                    "copy" => self.libcall("memmove", &[(b, "!llvm.ptr".into()), (a, "!llvm.ptr".into()), (n, isz)]),
+                    "copy_nonoverlapping" => self.memcpy_n(&b, &a, &n),
+                    _ => {
+                        // write_bytes(dst, val: u8, count)
+                        let v = self.int_resize(&b, "i8", "i32", false);
+                        self.libcall("memset", &[(a, "!llvm.ptr".into()), (v, "i32".into()), (n, isz)]);
+                    }
+                }
+                return Ok(true);
+            }
+            _ => return Ok(false),
+        };
+        let (dpv, dl) = self.place(dest)?;
+        self.store(Val::Imm(v), dpv.addr.as_deref(), dl)?;
+        Ok(true)
+    }
+
+    /// 调 C 库函数 `name`（返回指针，丢掉）：memmove / memset
+    fn libcall(&mut self, name: &str, args: &[(String, String)]) {
+        let tys: Vec<String> = args.iter().map(|a| a.1.clone()).collect();
+        let vals: Vec<String> = args.iter().map(|a| a.0.clone()).collect();
+        self.declare(name, &tys, Some("!llvm.ptr"));
+        self.emit(call(&Callee::Symbol(name.into()), &vals, &tys, Some("!llvm.ptr")));
+    }
+
     fn call(
         &mut self,
         func: &Operand<'tcx>,
@@ -1214,6 +1344,9 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                 let inst = Instance::expect_resolve(self.cx.tcx, self.cx.typing_env(), def_id, gargs, self.span);
                 match inst.def {
                     InstanceKind::Intrinsic(_) => {
+                        if self.intrinsic(def_id, args, dest)? {
+                            return Ok(());
+                        }
                         return self.unsupported(format!("内建函数 `{}`", self.cx.tcx.def_path_str(def_id)));
                     }
                     InstanceKind::Virtual(_, idx) => {
