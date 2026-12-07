@@ -6,7 +6,7 @@ use mlircontext::ValueId;
 
 use super::super::mem::{Addr, Mem};
 use super::super::sdm::{Args, Decoded, EncVariant, SdmInsn, Track};
-use super::super::vinsn::{Role, Vals, args, bind};
+use super::super::vinsn::{Flags, Role, Vals, args, bind};
 use crate::{ParseError, PrintError, SsaCfg, mlir};
 
 /// `vmovd`
@@ -36,14 +36,16 @@ pub struct VmovdMr {
 
 const ROLES: &[Role] = &[Role::Mem, Role::Use];
 
+const FLAGS: Flags = Flags { read: false, write: false };
+
 impl<'a> SdmInsn<'a> for VmovdMr {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {
         let v = Vals { uses: vec![self.src1], mem: Mem::of(self.base, self.index, &self.addr), enc: self.enc, ..Vals::default() };
-        args(ROLES, &v, ssa, "x86.vmovd_mr")
+        args(ROLES, FLAGS, &v, ssa, "x86.vmovd_mr")
     }
 
     fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {
-        let v = bind(Self::SDM, ROLES, d, ssa, p, "x86.vmovd_mr")?;
+        let v = bind(Self::SDM, ROLES, FLAGS, d, ssa, p, "x86.vmovd_mr")?;
         let mut u = v.uses.iter().copied();
         Ok(Self { src1: u.next().unwrap_or_default(), base: v.mem.base, index: v.mem.index, addr: v.mem.addr(), enc: v.enc, ..Self::default() })
     }

@@ -4,7 +4,7 @@ use mlircontext::ValueId;
 
 use super::super::mem::{Addr, Mem};
 use super::super::sdm::{Args, Decoded, SdmInsn, Track};
-use super::super::vinsn::{Role, Vals, args, bind};
+use super::super::vinsn::{Flags, Role, Vals, args, bind};
 use crate::{ParseError, PrintError, SsaCfg, mlir};
 
 /// `prefetchrst2`
@@ -29,14 +29,16 @@ pub struct Prefetchrst2M {
 
 const ROLES: &[Role] = &[Role::Mem];
 
+const FLAGS: Flags = Flags { read: false, write: false };
+
 impl<'a> SdmInsn<'a> for Prefetchrst2M {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {
         let v = Vals { mem: Mem::of(self.base, self.index, &self.addr), ..Vals::default() };
-        args(ROLES, &v, ssa, "x86.prefetchrst2_m")
+        args(ROLES, FLAGS, &v, ssa, "x86.prefetchrst2_m")
     }
 
     fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {
-        let v = bind(Self::SDM, ROLES, d, ssa, p, "x86.prefetchrst2_m")?;
+        let v = bind(Self::SDM, ROLES, FLAGS, d, ssa, p, "x86.prefetchrst2_m")?;
         Ok(Self { base: v.mem.base, index: v.mem.index, addr: v.mem.addr(), ..Self::default() })
     }
 }

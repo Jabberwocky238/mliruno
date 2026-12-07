@@ -34,7 +34,7 @@ MEM = {
 IMM = {"u8imm", "i8imm", "i32u8imm", "i16u8imm", "i64u8imm", "u4imm"}
 PP = {"PS": None, "NoPrfx": None, "PD": "66", "XS": "F3", "XD": "F2"}
 MAP = {"TB": "0F", "T8": "0F38", "TA": "0F3A", "T_MAP5": "MAP5", "T_MAP6": "MAP6"}
-LEGACY_MAP = {"TB": ["0F"], "T8": ["0F", "38"], "TA": ["0F", "3A"]}
+LEGACY_MAP = {"OB": [], "TB": ["0F"], "T8": ["0F", "38"], "TA": ["0F", "3A"]}
 
 
 def tblgen_json():
@@ -163,12 +163,25 @@ def row_of(r):
         return None
     if "Not64BitMode" in (r.get("Predicates") or []):
         return None
-    if r.get("Defs") or any(u != "MXCSR" for u in (r.get("Uses") or [])):
+    # 控制流（跳转、调用、返回）不在这里
+    if any(r.get(k) for k in ("isBranch", "isCall", "isReturn", "isTerminator", "isBarrier", "isIndirectBranch")):
         return None
+    # 隐式操作数只认条件标志（MXCSR 不跟踪）
+    defs = r.get("Defs") or []
+    uses = [u for u in (r.get("Uses") or []) if u != "MXCSR"]
+    if any(x != "EFLAGS" for x in defs + uses):
+        return None
+    flags = ("EFLAGS" in uses, "EFLAGS" in defs)
     enc = r["OpEnc"]
-    if r["OpMap"] not in MAP or (enc == "EncNormal" and r["OpMap"] not in LEGACY_MAP):
+    if enc == "EncNormal":
+        if r["OpMap"] not in LEGACY_MAP:
+            return None
+    elif r["OpMap"] not in MAP:
         return None
-    if enc not in ("EncNormal", "EncVEX", "EncEVEX") or r.get("hasEVEX_U") or r.get("hasEVEX_NF") or r.get("OpSize") != "OpSizeFixed" or r.get("AdSize") != "AdSizeX":
+    if enc not in ("EncNormal", "EncVEX", "EncEVEX") or r.get("hasEVEX_U") or r.get("hasEVEX_NF") or r.get("AdSize") != "AdSizeX":
+        return None
+    opsize = r.get("OpSize")
+    if opsize not in ("OpSizeFixed", "OpSize32", "OpSize16") or (opsize == "OpSize16" and enc != "EncNormal"):
         return None
     if r.get("explicitOpPrefix") not in (None, "NoExplicitOpPrefix"):
         return None
@@ -190,6 +203,11 @@ def row_of(r):
             tied[m.group(1)] = m.group(2)
         elif c.strip():
             return None
+    # 汇编里写被绑的源（`inc $src1`）而不写结果时，当作结果
+    named = {n for n, _ in aops}
+    for a, b in list(tied.items()):
+        if a in named and b not in named:
+            aops = [(b if n == a else n, dl) for n, dl in aops]
     rc = any(t == "AVX512RC" for t, _ in ins)
     mi = []
     for t, n in outs + ins:
@@ -261,13 +279,14 @@ def row_of(r):
             roles.append("Tied" if src else "Def")
         else:
             roles.append("Use")
-    # 8 / 16 位通用寄存器结果只写低位：暂不生成
-    if any(role in ("Def", "Tied") and kind == "R" and val in (8, 16) for role, (n, kind, val) in zip(roles, ops)):
-        return None
+    # 8 / 16 位通用寄存器结果只写低位：旧值读入合并
+    roles = ["Tied" if role == "Def" and kind == "R" and val in (8, 16) else role for role, (n, kind, val) in zip(roles, ops)]
     opc = int("".join(str(b) for b in reversed(r["Opcode"])), 2)
     w = r.get("hasREX_W")
     if enc == "EncNormal":
         col = []
+        if opsize == "OpSize16":
+            col.append("66")
         if PP[r["OpPrefix"]]:
             col.append(PP[r["OpPrefix"]])
         if w:
@@ -309,6 +328,7 @@ def row_of(r):
     cd8 = int("".join(str(b) for b in reversed(scale)), 2) if scale else 0
     mem_bytes = [v for _, k, v in ops if k == "M"]
     return {
+        "flags": flags,
         "n": cd8 if enc == "EncEVEX" and mem_form and bcst is None and cd8 and mem_bytes and cd8 != mem_bytes[0] else 0,
         "name": r["name"],
         "mn": mn,
@@ -396,6 +416,7 @@ def rust_op(name, rows):
     """一个 op 的源文件"""
     first = rows[0]
     roles = first["roles"]
+    fread, fwrite = first["flags"]
     kinds = [k for _, k, _ in first["ops"]]
     ident = camel(name)
     full = "x86." + name
@@ -428,15 +449,18 @@ def rust_op(name, rows):
     lines = []
     lines.append("//! `%s`：`%s`（%s）。由 `scripts/x86/gen_simd.py` 按 LLVM 的 X86 指令表生成，不要手改。" % (full, first["mn"], "、".join({"r": "寄存器", "k": "掩码寄存器", "g": "通用寄存器", "m": "内存", "i": "立即数"}[c] for c in name.rsplit("_", 1)[1])))
     lines.append("")
-    if defs or uses:
+    if defs or uses or fread or fwrite:
         lines.append("use alloc::vec;")
         lines.append("")
-    if uses or has_mem or has_mask:
+    if uses or has_mem or has_mask or fread:
         lines.append("use mlircontext::ValueId;")
         lines.append("")
-    tys = sorted(set(t for t in defs if t))
+    tys = sorted(set(t for t in defs if t) | ({"Eflags"} if fwrite else set()))
+    if "Gpr" in tys or "Eflags" in tys:
+        lines.append("use super::super::reg::{%s};" % ", ".join(t for t in ("Eflags", "Gpr") if t in tys))
     for t in tys:
-        lines.append({"Vreg": "use super::super::vreg::Vreg;", "Kreg": "use super::super::vreg::Kreg;", "Gpr": "use super::super::reg::Gpr;"}[t])
+        if t in ("Vreg", "Kreg"):
+            lines.append("use super::super::vreg::%s;" % t)
     if has_mem:
         lines.append("use super::super::mem::{Addr, Mem};")
     sdm_items = ["Args", "Decoded", "SdmInsn", "Track"]
@@ -445,9 +469,9 @@ def rust_op(name, rows):
     if has_rc:
         sdm_items.insert(3 if len(rows) > 1 else 2, "Rc")
     lines.append("use super::super::sdm::{%s};" % ", ".join(sorted(sdm_items, key=lambda s: (s[0].islower(), s))))
-    lines.append("use super::super::vinsn::{Role, Vals, args, bind};")
+    lines.append("use super::super::vinsn::{Flags, Role, Vals, args, bind};")
     crate_items = ["ParseError", "PrintError", "SsaCfg", "mlir"]
-    if defs:
+    if defs or fwrite:
         crate_items.insert(2, "Reg")
     lines.append("use crate::{%s};" % ", ".join(crate_items))
     lines.append("")
@@ -470,6 +494,8 @@ def rust_op(name, rows):
     for j, i in enumerate(uses):
         lines.append("    /// 第 %d 个操作数（读）" % (i + 1))
         lines.append("    pub src%d: ValueId," % (j + 1))
+    if fread:
+        lines += ["    /// 读的条件标志", "    pub flags: ValueId,"]
     if has_mem:
         lines += ["    /// 内存操作数的基址", "    pub base: Option<ValueId>,", "    /// 内存操作数的变址", "    pub index: Option<ValueId>,"]
     if has_mask:
@@ -490,17 +516,23 @@ def rust_op(name, rows):
         lines += ["    /// 编码变体（0：最短）", "    #[attr]", "    pub enc: EncVariant,"]
     for j, t in enumerate(defs):
         lines += ["    /// 结果寄存器", "    #[dtype]", "    pub %s: %s," % ("dst" if j == 0 else "dst%d" % (j + 1), t)]
+    if fwrite:
+        lines += ["    /// 条件标志结果", "    #[dtype]", "    pub eflags: Eflags,"]
     lines.append("}")
     lines.append("")
     lines.append("const ROLES: &[Role] = &[%s];" % ", ".join("Role::" + r for r in roles))
     lines.append("")
+    lines.append("const FLAGS: Flags = Flags { read: %s, write: %s };" % ("true" if fread else "false", "true" if fwrite else "false"))
+    lines.append("")
     lines.append("impl<'a> SdmInsn<'a> for %s {" % ident)
     lines.append("    fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {")
     vals = []
-    if defs:
-        vals.append("defs: vec![%s]" % ", ".join("self.%s.to_type()" % ("dst" if j == 0 else "dst%d" % (j + 1)) for j in range(len(defs))))
-    if uses:
-        vals.append("uses: vec![%s]" % ", ".join("self.src%d" % (j + 1) for j in range(len(uses))))
+    dl = ["self.%s.to_type()" % ("dst" if j == 0 else "dst%d" % (j + 1)) for j in range(len(defs))] + (["self.eflags.to_type()"] if fwrite else [])
+    ul = ["self.src%d" % (j + 1) for j in range(len(uses))] + (["self.flags"] if fread else [])
+    if dl:
+        vals.append("defs: vec![%s]" % ", ".join(dl))
+    if ul:
+        vals.append("uses: vec![%s]" % ", ".join(ul))
     if has_mem:
         vals.append("mem: Mem::of(self.base, self.index, &self.addr)")
         if has_bcst:
@@ -518,18 +550,20 @@ def rust_op(name, rows):
     if len(rows) > 1:
         vals.append("enc: self.enc")
     lines.append("        let v = Vals { %s, ..Vals::default() };" % ", ".join(vals))
-    lines.append('        args(ROLES, &v, ssa, "%s")' % full)
+    lines.append('        args(ROLES, FLAGS, &v, ssa, "%s")' % full)
     lines.append("    }")
     lines.append("")
     lines.append("    fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {")
-    lines.append('        let v = bind(Self::SDM, ROLES, d, ssa, p, "%s")?;' % full)
-    if uses:
+    lines.append('        let v = bind(Self::SDM, ROLES, FLAGS, d, ssa, p, "%s")?;' % full)
+    if ul:
         lines.append("        let mut u = v.uses.iter().copied();")
-    if defs:
+    if dl:
         lines.append("        let mut t = v.defs.iter();")
     fields = []
     for j in range(len(uses)):
         fields.append("src%d: u.next().unwrap_or_default()" % (j + 1))
+    if fread:
+        fields.append("flags: u.next().unwrap_or_default()")
     if has_mem:
         fields += ["base: v.mem.base", "index: v.mem.index", "addr: v.mem.addr()"]
         if has_bcst:
@@ -548,6 +582,8 @@ def rust_op(name, rows):
         fields.append("enc: v.enc")
     for j, ty in enumerate(defs):
         fields.append("%s: t.next().and_then(|x| %s::from_type(x).ok()).unwrap_or_default()" % ("dst" if j == 0 else "dst%d" % (j + 1), ty))
+    if fwrite:
+        fields.append("eflags: Eflags")
     lines.append("        Ok(Self { %s, ..Self::default() })" % ", ".join(fields))
     lines.append("    }")
     lines.append("}")
@@ -600,7 +636,7 @@ def main():
             skipped.append((name, "与已有 op 重名"))
             continue
         merged = merge_rows(xs)
-        if len({tuple(y["roles"]) for y in merged}) != 1:
+        if len({tuple(y["roles"]) for y in merged}) != 1 or len({y["flags"] for y in merged}) != 1:
             skipped.append((name, "角色不一致"))
             continue
         if len({tuple(k for _, k, _ in y["ops"]) for y in merged}) != 1 or any(len({(k, v) for y in merged for _, k, v in [y["ops"][i]] if k != "V"}) > 1 for i in range(len(merged[0]["ops"]))):

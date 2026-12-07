@@ -6,7 +6,7 @@ use mlircontext::ValueId;
 
 use super::super::mem::{Addr, Mem};
 use super::super::sdm::{Args, Decoded, SdmInsn, Track};
-use super::super::vinsn::{Role, Vals, args, bind};
+use super::super::vinsn::{Flags, Role, Vals, args, bind};
 use crate::{ParseError, PrintError, SsaCfg, mlir};
 
 /// `vextracti64x4`
@@ -40,14 +40,16 @@ pub struct Vextracti64x4Mri {
 
 const ROLES: &[Role] = &[Role::Mem, Role::Use, Role::Imm];
 
+const FLAGS: Flags = Flags { read: false, write: false };
+
 impl<'a> SdmInsn<'a> for Vextracti64x4Mri {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {
         let v = Vals { uses: vec![self.src1], mem: Mem::of(self.base, self.index, &self.addr), imm: self.imm, mask: self.mask, merge: self.merge, ..Vals::default() };
-        args(ROLES, &v, ssa, "x86.vextracti64x4_mri")
+        args(ROLES, FLAGS, &v, ssa, "x86.vextracti64x4_mri")
     }
 
     fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {
-        let v = bind(Self::SDM, ROLES, d, ssa, p, "x86.vextracti64x4_mri")?;
+        let v = bind(Self::SDM, ROLES, FLAGS, d, ssa, p, "x86.vextracti64x4_mri")?;
         let mut u = v.uses.iter().copied();
         Ok(Self { src1: u.next().unwrap_or_default(), base: v.mem.base, index: v.mem.index, addr: v.mem.addr(), imm: v.imm, mask: v.mask, merge: v.merge, ..Self::default() })
     }

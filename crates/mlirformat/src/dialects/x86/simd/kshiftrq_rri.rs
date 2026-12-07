@@ -6,7 +6,7 @@ use mlircontext::ValueId;
 
 use super::super::vreg::Kreg;
 use super::super::sdm::{Args, Decoded, SdmInsn, Track};
-use super::super::vinsn::{Role, Vals, args, bind};
+use super::super::vinsn::{Flags, Role, Vals, args, bind};
 use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 
 /// `kshiftrq`
@@ -31,14 +31,16 @@ pub struct KshiftrqRri {
 
 const ROLES: &[Role] = &[Role::Def, Role::Use, Role::Imm];
 
+const FLAGS: Flags = Flags { read: false, write: false };
+
 impl<'a> SdmInsn<'a> for KshiftrqRri {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {
         let v = Vals { defs: vec![self.dst.to_type()], uses: vec![self.src1], imm: self.imm, ..Vals::default() };
-        args(ROLES, &v, ssa, "x86.kshiftrq_rri")
+        args(ROLES, FLAGS, &v, ssa, "x86.kshiftrq_rri")
     }
 
     fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {
-        let v = bind(Self::SDM, ROLES, d, ssa, p, "x86.kshiftrq_rri")?;
+        let v = bind(Self::SDM, ROLES, FLAGS, d, ssa, p, "x86.kshiftrq_rri")?;
         let mut u = v.uses.iter().copied();
         let mut t = v.defs.iter();
         Ok(Self { src1: u.next().unwrap_or_default(), imm: v.imm, dst: t.next().and_then(|x| Kreg::from_type(x).ok()).unwrap_or_default(), ..Self::default() })

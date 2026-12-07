@@ -7,7 +7,7 @@ use mlircontext::ValueId;
 use super::super::vreg::Vreg;
 use super::super::mem::{Addr, Mem};
 use super::super::sdm::{Args, Decoded, EncVariant, SdmInsn, Track};
-use super::super::vinsn::{Role, Vals, args, bind};
+use super::super::vinsn::{Flags, Role, Vals, args, bind};
 use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 
 /// `vprord`
@@ -51,14 +51,16 @@ pub struct VprordRmi {
 
 const ROLES: &[Role] = &[Role::Def, Role::Mem, Role::Imm];
 
+const FLAGS: Flags = Flags { read: false, write: false };
+
 impl<'a> SdmInsn<'a> for VprordRmi {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {
         let v = Vals { defs: vec![self.dst.to_type()], mem: Mem::of(self.base, self.index, &self.addr), bcst: self.bcst, imm: self.imm, mask: self.mask, merge: self.merge, zero: self.zero, enc: self.enc, ..Vals::default() };
-        args(ROLES, &v, ssa, "x86.vprord_rmi")
+        args(ROLES, FLAGS, &v, ssa, "x86.vprord_rmi")
     }
 
     fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {
-        let v = bind(Self::SDM, ROLES, d, ssa, p, "x86.vprord_rmi")?;
+        let v = bind(Self::SDM, ROLES, FLAGS, d, ssa, p, "x86.vprord_rmi")?;
         let mut t = v.defs.iter();
         Ok(Self { base: v.mem.base, index: v.mem.index, addr: v.mem.addr(), bcst: v.bcst, imm: v.imm, mask: v.mask, merge: v.merge, zero: v.zero, enc: v.enc, dst: t.next().and_then(|x| Vreg::from_type(x).ok()).unwrap_or_default(), ..Self::default() })
     }

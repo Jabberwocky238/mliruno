@@ -8,6 +8,8 @@
 //!   写掩码 `mask`（`!x86.k`）、合并掩码时目的寄存器的旧值 `merge`，属性 `zero`（`{z}`）、`bcst`（广播）、
 //!   `rc`（嵌入舍入 / `{sae}`）、`msize`（内存或广播的总宽度，只在由寄存器定不下来时记）、`enc`（编码变体）。
 //! - 合并掩码（带 `mask`、不带 `zero`）时目的寄存器没被选中的元素保持原值：旧值作为 operand `merge` 读入。
+//! - 隐式读写条件标志（[`Flags`]）：读的 `!x86.eflags` 是最后一个读的寄存器（字段 `flags`），写的是最后一个结果（`eflags`）。
+//! - 8 / 16 位通用寄存器结果只写低位：生成器把它记成 `Tied`（旧值读入合并）。
 
 use alloc::format;
 use alloc::vec::Vec;
@@ -15,7 +17,7 @@ use alloc::vec::Vec;
 use mlircontext::{Type, ValueId};
 
 use super::mem::Mem;
-use super::reg::{Gpr, Size};
+use super::reg::{EFLAGS_UNIT, Eflags, Gpr, Size};
 use super::sdm::{Arg, Args, Decoded, EncVariant, Ext, Opnd, Rc, Row, Track, choose};
 use super::vreg::{Kreg, VecWidth, Vreg};
 use crate::{ParseError, PrintError, Reg, SsaCfg};
@@ -33,6 +35,13 @@ pub(super) enum Role {
     Mem,
     /// 立即数
     Imm,
+}
+
+/// 隐式读写的条件标志
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct Flags {
+    pub(super) read: bool,
+    pub(super) write: bool,
 }
 
 /// op 字段收拢后的样子（不用的为缺省）
@@ -100,7 +109,13 @@ fn reg_of(c: Opnd, n: u8) -> Option<(Type<'static>, u32)> {
 }
 
 /// 字段换成按 Op/En 排的物理操作数
-pub(super) fn args(roles: &[Role], v: &Vals, ssa: &SsaCfg<'_>, op: &str) -> Result<Args, PrintError> {
+pub(super) fn args(roles: &[Role], flags: Flags, v: &Vals, ssa: &SsaCfg<'_>, op: &str) -> Result<Args, PrintError> {
+    if flags.read {
+        match v.uses.last() {
+            Some(f) if Eflags::from_type(ssa.value_type(*f)).is_ok() => {}
+            _ => return Err(PrintError::new(format!("{op}: 最后一个读的寄存器应为 !x86.eflags"))),
+        }
+    }
     let (mut defs, mut uses) = (v.defs.iter(), v.uses.iter());
     let missing = || PrintError::new(format!("{op}: 操作数个数不对"));
     let mut ops = Vec::with_capacity(roles.len());
@@ -145,7 +160,7 @@ pub(super) fn args(roles: &[Role], v: &Vals, ssa: &SsaCfg<'_>, op: &str) -> Resu
 }
 
 /// 读到的操作数建成字段：读寄存器（合并掩码时另读目的寄存器的旧值）、登记写入
-pub(super) fn bind<'a>(rows: &[Row], roles: &[Role], d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track, op: &str) -> Result<Vals, ParseError> {
+pub(super) fn bind<'a>(rows: &[Row], roles: &[Role], flags: Flags, d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track, op: &str) -> Result<Vals, ParseError> {
     let mut v = Vals { zero: d.ext.zero, rc: d.ext.rc, enc: EncVariant::of(&d), ..Vals::default() };
     let mut written = Vec::new();
     for (i, role) in roles.iter().enumerate() {
@@ -181,6 +196,13 @@ pub(super) fn bind<'a>(rows: &[Row], roles: &[Role], d: Decoded, ssa: &mut SsaCf
         {
             v.merge = Some(p.read_reg(ssa, unit, ty));
         }
+    }
+    if flags.read {
+        v.uses.push(p.read_reg(ssa, EFLAGS_UNIT, Eflags.to_type()));
+    }
+    if flags.write {
+        v.defs.push(Eflags.to_type());
+        written.push(EFLAGS_UNIT);
     }
     // 内存宽度能由寄存器定（不写宽度时编码取同一行）就不记
     if v.msize != 0 {

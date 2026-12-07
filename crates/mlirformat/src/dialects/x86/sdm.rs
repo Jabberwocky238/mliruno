@@ -510,7 +510,9 @@ fn bytes(r: &Row, a: &Args, op: &str) -> Result<(Vec<u8>, Vec<Pending>), PrintEr
         None => (0, opc.unwrap_or(0)),
     };
     // 8 位操作用到 spl / bpl / sil / dil：没有别的位也要 REX
-    let rex8 = a.size == 8 && a.ops.iter().zip(r.en).any(|(x, s)| matches!((s, x), (Slot::Reg | Slot::Rm | Slot::Opc, Arg::Reg(4..=7))));
+    // 带 Instruction 列的行按种类看哪些是 8 位寄存器
+    let byte_reg = |i: usize| if r.ops.is_empty() { a.size == 8 } else { r.ops.get(i) == Some(&Opnd::R(8)) };
+    let rex8 = a.ops.iter().zip(r.en).enumerate().any(|(i, (x, s))| byte_reg(i) && matches!((s, x), (Slot::Reg | Slot::Rm | Slot::Opc, Arg::Reg(4..=7))));
     let bits = u8::from(r.w) << 3 | (reg >> 3 & 1) << 2 | (x >> 3 & 1) << 1 | (bb >> 3 & 1);
     if bits != 0 || rex8 {
         b.push(0x40 | bits);

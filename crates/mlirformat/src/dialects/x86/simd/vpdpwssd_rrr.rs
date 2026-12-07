@@ -6,7 +6,7 @@ use mlircontext::ValueId;
 
 use super::super::vreg::Vreg;
 use super::super::sdm::{Args, Decoded, EncVariant, SdmInsn, Track};
-use super::super::vinsn::{Role, Vals, args, bind};
+use super::super::vinsn::{Flags, Role, Vals, args, bind};
 use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 
 /// `vpdpwssd`
@@ -43,14 +43,16 @@ pub struct VpdpwssdRrr {
 
 const ROLES: &[Role] = &[Role::Tied, Role::Use, Role::Use];
 
+const FLAGS: Flags = Flags { read: false, write: false };
+
 impl<'a> SdmInsn<'a> for VpdpwssdRrr {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {
         let v = Vals { defs: vec![self.dst.to_type()], uses: vec![self.src1, self.src2, self.src3], mask: self.mask, merge: self.merge, zero: self.zero, enc: self.enc, ..Vals::default() };
-        args(ROLES, &v, ssa, "x86.vpdpwssd_rrr")
+        args(ROLES, FLAGS, &v, ssa, "x86.vpdpwssd_rrr")
     }
 
     fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {
-        let v = bind(Self::SDM, ROLES, d, ssa, p, "x86.vpdpwssd_rrr")?;
+        let v = bind(Self::SDM, ROLES, FLAGS, d, ssa, p, "x86.vpdpwssd_rrr")?;
         let mut u = v.uses.iter().copied();
         let mut t = v.defs.iter();
         Ok(Self { src1: u.next().unwrap_or_default(), src2: u.next().unwrap_or_default(), src3: u.next().unwrap_or_default(), mask: v.mask, merge: v.merge, zero: v.zero, enc: v.enc, dst: t.next().and_then(|x| Vreg::from_type(x).ok()).unwrap_or_default(), ..Self::default() })

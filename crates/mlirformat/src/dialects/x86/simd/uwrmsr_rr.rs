@@ -5,7 +5,7 @@ use alloc::vec;
 use mlircontext::ValueId;
 
 use super::super::sdm::{Args, Decoded, SdmInsn, Track};
-use super::super::vinsn::{Role, Vals, args, bind};
+use super::super::vinsn::{Flags, Role, Vals, args, bind};
 use crate::{ParseError, PrintError, SsaCfg, mlir};
 
 /// `uwrmsr`
@@ -26,14 +26,16 @@ pub struct UwrmsrRr {
 
 const ROLES: &[Role] = &[Role::Use, Role::Use];
 
+const FLAGS: Flags = Flags { read: false, write: false };
+
 impl<'a> SdmInsn<'a> for UwrmsrRr {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {
         let v = Vals { uses: vec![self.src1, self.src2], ..Vals::default() };
-        args(ROLES, &v, ssa, "x86.uwrmsr_rr")
+        args(ROLES, FLAGS, &v, ssa, "x86.uwrmsr_rr")
     }
 
     fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {
-        let v = bind(Self::SDM, ROLES, d, ssa, p, "x86.uwrmsr_rr")?;
+        let v = bind(Self::SDM, ROLES, FLAGS, d, ssa, p, "x86.uwrmsr_rr")?;
         let mut u = v.uses.iter().copied();
         Ok(Self { src1: u.next().unwrap_or_default(), src2: u.next().unwrap_or_default(), ..Self::default() })
     }
