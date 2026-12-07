@@ -46,7 +46,7 @@ pub struct Vfnmsub132psRrr {
 
 const ROLES: &[Role] = &[Role::Tied, Role::Use, Role::Use];
 
-const FLAGS: Flags = Flags { read: false, write: false };
+const FLAGS: Flags = Flags { read: false, write: false, uses: &[], defs: &[] };
 
 impl<'a> SdmInsn<'a> for Vfnmsub132psRrr {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {

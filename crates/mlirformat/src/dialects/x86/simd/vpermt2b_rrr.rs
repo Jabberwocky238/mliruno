@@ -43,7 +43,7 @@ pub struct Vpermt2bRrr {
 
 const ROLES: &[Role] = &[Role::Tied, Role::Use, Role::Use];
 
-const FLAGS: Flags = Flags { read: false, write: false };
+const FLAGS: Flags = Flags { read: false, write: false, uses: &[], defs: &[] };
 
 impl<'a> SdmInsn<'a> for Vpermt2bRrr {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {

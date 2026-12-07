@@ -41,6 +41,8 @@ enum Slot {
     Rel,
     V,
     Is4,
+    /// 汇编里写死的操作数（`F`，Instruction 列的 `<cl>` 等）：不编码，隐式读写由 op 自己记
+    Fixed,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -69,7 +71,12 @@ enum Opnd {
     M(u16),
     MB(u16, u8),
     Ib,
+    /// 写死的操作数（[`LITS`] 的下标）
+    Lit(u8),
 }
+
+/// Instruction 列里可写死的操作数（`<cl>`、`<xmm0>`、`<1>` …）
+const LITS: [&str; 9] = ["cl", "xmm0", "1", "al", "ax", "eax", "rax", "dx", "st"];
 
 const MASK: u8 = 1;
 const ZERO: u8 = 2;
@@ -138,6 +145,7 @@ fn op_en(s: &str) -> Result<Vec<Slot>, String> {
                 'V' => Ok(Slot::V),
                 'I' => Ok(Slot::Imm),
                 'L' => Ok(Slot::Is4),
+                'F' => Ok(Slot::Fixed),
                 _ => Err(format!("mcfmt: 不认识的 Op/En `{e}`")),
             })
             .collect::<Result<Vec<_>, _>>()?,
@@ -196,6 +204,10 @@ fn asm_opnd(t: &str) -> Result<Opnd, String> {
     let base = t.trim_end_matches(|c: char| c.is_ascii_digit());
     Ok(match t {
         "imm8" => Opnd::Ib,
+        _ if t.starts_with('<') && t.ends_with('>') => {
+            let lit = &t[1..t.len() - 1];
+            Opnd::Lit(LITS.iter().position(|x| *x == lit).ok_or_else(|| format!("asmfmt: 写死的操作数只能是 {LITS:?} 之一，不是 `{t}`"))? as u8)
+        }
         "m" => Opnd::M(0),
         "r8" | "r16" | "r32" | "r64" => Opnd::R(t[1..].parse().unwrap_or(0)),
         _ if base == "xmm" => Opnd::V(0),
@@ -515,6 +527,7 @@ fn row_tokens(r: &Row, asm: Option<&AsmRow>, n: u8) -> TokenStream {
         Slot::Rel => quote!(super::sdm::Slot::Rel),
         Slot::V => quote!(super::sdm::Slot::V),
         Slot::Is4 => quote!(super::sdm::Slot::Is4),
+        Slot::Fixed => quote!(super::sdm::Slot::Fixed),
     });
     let vx = match r.vx.esc {
         Esc::Legacy => quote!(super::sdm::LEGACY),
@@ -541,6 +554,10 @@ fn row_tokens(r: &Row, asm: Option<&AsmRow>, n: u8) -> TokenStream {
         Opnd::M(n) => quote!(super::sdm::Opnd::M(#n)),
         Opnd::MB(n, e) => quote!(super::sdm::Opnd::MB(#n, #e)),
         Opnd::Ib => quote!(super::sdm::Opnd::Ib),
+        Opnd::Lit(i) => {
+            let s = LITS[usize::from(i)];
+            quote!(super::sdm::Opnd::Lit(#s))
+        }
     });
     quote! {
         super::sdm::Row {

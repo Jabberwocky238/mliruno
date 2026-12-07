@@ -33,7 +33,7 @@ pub struct VmovwMr {
 
 const ROLES: &[Role] = &[Role::Mem, Role::Use];
 
-const FLAGS: Flags = Flags { read: false, write: false };
+const FLAGS: Flags = Flags { read: false, write: false, uses: &[], defs: &[] };
 
 impl<'a> SdmInsn<'a> for VmovwMr {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {

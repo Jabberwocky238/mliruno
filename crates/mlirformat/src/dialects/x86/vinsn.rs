@@ -8,7 +8,9 @@
 //!   写掩码 `mask`（`!x86.k`）、合并掩码时目的寄存器的旧值 `merge`，属性 `zero`（`{z}`）、`bcst`（广播）、
 //!   `rc`（嵌入舍入 / `{sae}`）、`msize`（内存或广播的总宽度，只在由寄存器定不下来时记）、`enc`（编码变体）。
 //! - 合并掩码（带 `mask`、不带 `zero`）时目的寄存器没被选中的元素保持原值：旧值作为 operand `merge` 读入。
-//! - 隐式读写条件标志（[`Flags`]）：读的 `!x86.eflags` 是最后一个读的寄存器（字段 `flags`），写的是最后一个结果（`eflags`）。
+//! - 隐式读写的寄存器（[`Flags`]）：显式操作数之后依次是隐式读的寄存器（字段按寄存器名，如 `eax`）、
+//!   隐式写的（`eax_out`）；条件标志在最后：读的 `!x86.eflags`（字段 `flags`），写的（`eflags`）。
+//! - 汇编里写死的操作数（`shl eax, cl` 的 `cl`）是 Op/En 的 `F` 位置（[`Role::Fixed`]），值由隐式读写记。
 //! - 8 / 16 位通用寄存器结果只写低位：生成器把它记成 `Tied`（旧值读入合并）。
 
 use alloc::format;
@@ -35,13 +37,21 @@ pub(super) enum Role {
     Mem,
     /// 立即数
     Imm,
+    /// 汇编里写死、不编码的操作数（读写记在 [`Flags`] 里）
+    Fixed,
 }
 
-/// 隐式读写的条件标志
+/// 隐式读写的寄存器
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct Flags {
+    /// 读条件标志
     pub(super) read: bool,
+    /// 写条件标志
     pub(super) write: bool,
+    /// 隐式读的寄存器（种类，编号），按字段顺序
+    pub(super) uses: &'static [(Opnd, u8)],
+    /// 隐式写的寄存器
+    pub(super) defs: &'static [(Opnd, u8)],
 }
 
 /// op 字段收拢后的样子（不用的为缺省）
@@ -139,9 +149,20 @@ pub(super) fn args(roles: &[Role], flags: Flags, v: &Vals, ssa: &SsaCfg<'_>, op:
             }
             Role::Mem => (if v.bcst { Opnd::B(v.msize, 0) } else { Opnd::M(v.msize) }, Arg::Mem(v.mem.phys(ssa, op)?)),
             Role::Imm => (Opnd::Ib, Arg::Imm(v.imm)),
+            Role::Fixed => (Opnd::Lit(""), Arg::Imm(0)),
         };
         cls.push(c);
         ops.push(x);
+    }
+    for f in flags.uses {
+        if class_of(ssa.value_type(*uses.next().ok_or_else(missing)?), op)? != *f {
+            return Err(PrintError::new(format!("{op}: 隐式读的寄存器不对")));
+        }
+    }
+    for f in flags.defs {
+        if class_of(defs.next().ok_or_else(missing)?, op)? != *f {
+            return Err(PrintError::new(format!("{op}: 隐式写的寄存器不对")));
+        }
     }
     let mask = match v.mask {
         Some(k) => match class_of(ssa.value_type(k), op)? {
@@ -184,6 +205,7 @@ pub(super) fn bind<'a>(rows: &[Row], roles: &[Role], flags: Flags, d: Decoded, s
                 }
             }
             (Role::Imm, Some(Arg::Imm(x)), _) => v.imm = *x,
+            (Role::Fixed, ..) => {}
             _ => return p.fail(format!("{op}: 第 {} 个操作数不合", i + 1)),
         }
     }
@@ -196,6 +218,15 @@ pub(super) fn bind<'a>(rows: &[Row], roles: &[Role], flags: Flags, d: Decoded, s
         {
             v.merge = Some(p.read_reg(ssa, unit, ty));
         }
+    }
+    for (c, n) in flags.uses {
+        let Some((ty, unit)) = reg_of(*c, *n) else { return p.fail(format!("{op}: 隐式读的寄存器不对")) };
+        v.uses.push(p.read_reg(ssa, unit, ty));
+    }
+    for (c, n) in flags.defs {
+        let Some((ty, unit)) = reg_of(*c, *n) else { return p.fail(format!("{op}: 隐式写的寄存器不对")) };
+        v.defs.push(ty);
+        written.push(unit);
     }
     if flags.read {
         v.uses.push(p.read_reg(ssa, EFLAGS_UNIT, Eflags.to_type()));

@@ -40,7 +40,7 @@ pub struct CmppdRmi {
 
 const ROLES: &[Role] = &[Role::Tied, Role::Mem, Role::Imm];
 
-const FLAGS: Flags = Flags { read: false, write: false };
+const FLAGS: Flags = Flags { read: false, write: false, uses: &[], defs: &[] };
 
 impl<'a> SdmInsn<'a> for CmppdRmi {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {

@@ -89,6 +89,8 @@ pub(super) enum Slot {
     V,
     /// imm8 的高 4 位里的寄存器（`L`，Opcode 列的 `/is4`）
     Is4,
+    /// 汇编里写死的操作数（`F`，Instruction 列的 `<cl>`、`<xmm0>`、`<1>`）：不编码，读写由 op 的隐式操作数记
+    Fixed,
 }
 
 /// 编码方式（Opcode 列的开头）
@@ -133,6 +135,8 @@ pub(super) enum Opnd {
     B(u16, u8),
     /// `imm8`
     Ib,
+    /// 写死的操作数（汇编里的写法）
+    Lit(&'static str),
 }
 
 /// 行的修饰：可带写掩码 `{k1}`
@@ -510,6 +514,7 @@ fn fits(r: &Row, s: Slot, a: &Arg) -> bool {
         (Slot::Rel, Arg::Rel(Rel::Offset(v))) => if r.imm == ImmKind::Cb { i8::try_from(*v).is_ok() } else { i32::try_from(*v).is_ok() },
         (Slot::Rel, Arg::Rel(Rel::Block(_))) => true,
         (Slot::Rel, Arg::Rel(Rel::Symbol(_))) => r.imm == ImmKind::Cd,
+        (Slot::Fixed, _) => true,
         _ => false,
     }
 }
@@ -519,6 +524,7 @@ fn class_fits(r: Opnd, a: Opnd) -> bool {
     match (r, a) {
         (Opnd::M(n) | Opnd::MB(n, _), Opnd::M(m)) => n == m || m == 0,
         (Opnd::MB(n, e), Opnd::B(m, f)) => (n, e) == (m, f) || (f == 0 && (m == 0 || m == n)),
+        (Opnd::Lit(_), _) => true,
         (r, a) => r == a,
     }
 }
@@ -829,6 +835,7 @@ fn read_row(r: &Row, b: &[u8], m32: bool) -> Option<(Vec<Arg>, u8, Ext, usize)> 
                 _ => imm?,
             })),
             Slot::Rel => Some(Arg::Rel(Rel::Offset(imm?))),
+            Slot::Fixed => Some(Arg::Imm(0)),
             Slot::V | Slot::Is4 => None,
         })
         .collect::<Option<Vec<_>>>()?;
@@ -903,6 +910,7 @@ fn read_vrow(r: &Row, b: &[u8], m32: bool) -> Option<(Vec<Arg>, u8, Ext, usize)>
             }),
             Slot::Imm => Some(Arg::Imm(i64::from(if is4 { imm & 15 } else { imm }))),
             Slot::Is4 => Some(Arg::Reg(imm >> 4)),
+            Slot::Fixed => Some(Arg::Imm(0)),
             _ => None,
         })
         .collect::<Option<Vec<_>>>()?;
@@ -941,6 +949,20 @@ pub(super) fn decode(rows: &[Row], p: &McCursor<'_>, op: &str) -> Result<Decoded
         }
     }
     p.err(format!("不是 {op} 的编码"))
+}
+
+/// 行里写死的操作数 `r` 与读到的一致（不是写死的总是一致）
+fn lit_fits(r: Opnd, c: Opnd, x: &Arg) -> bool {
+    let Opnd::Lit(s) = r else { return true };
+    match x {
+        Arg::Imm(v) => s.parse::<i64>().ok() == Some(*v),
+        Arg::Reg(n) => match c {
+            Opnd::R(_) => Gpr::from_asm(s).is_some_and(|g| (Opnd::R(g.size.bits() as u8), g.num) == (c, Some(*n))),
+            Opnd::V(0) => Vreg::from_asm(s).is_some_and(|v| v.num == Some(*n) && v.width.bits() == 128),
+            _ => false,
+        },
+        _ => false,
+    }
 }
 
 /// 汇编里内存宽度关键字（`xmmword ptr`）的字节数
@@ -1103,7 +1125,7 @@ pub(super) fn asm_parse(rows: &[Row], p: &mut AsmCursor<'_>, op: &str) -> Result
         if r.ops.len() != ops.len() {
             continue;
         }
-        let ok = ops.iter().zip(r.ops).zip(r.en).all(|(((c, x), rc), s)| class_fits(*rc, *c) && fits(r, *s, x));
+        let ok = ops.iter().zip(r.ops).zip(r.en).all(|(((c, x), rc), s)| class_fits(*rc, *c) && fits(r, *s, x) && lit_fits(*rc, *c, x));
         if !ok || !deco_fits(r, &e, mem) {
             continue;
         }
@@ -1166,6 +1188,7 @@ pub(super) fn asm_print(rows: &[Row], a: &Args, op: &str) -> Result<String, Prin
                 Some(Opnd::B(..)) => format!("{} ptr {}{{1to{}}}", ptr_name(u16::from(*e)), m.asm(), n / u16::from((*e).max(1))),
                 _ => format!("{} ptr {}", ptr_name(*n), m.asm()),
             },
+            (_, Opnd::Lit(s)) => String::from(*s),
             (Arg::Imm(v), _) => format!("{}", *v as u8),
             _ => return Err(PrintError::new(format!("{op}: 第 {} 个操作数与写法不合", k + 1))),
         };

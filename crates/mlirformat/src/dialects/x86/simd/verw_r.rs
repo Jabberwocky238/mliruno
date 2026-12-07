@@ -28,7 +28,7 @@ pub struct VerwR {
 
 const ROLES: &[Role] = &[Role::Use];
 
-const FLAGS: Flags = Flags { read: false, write: true };
+const FLAGS: Flags = Flags { read: false, write: true, uses: &[], defs: &[] };
 
 impl<'a> SdmInsn<'a> for VerwR {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {

@@ -30,7 +30,7 @@ pub struct Sha1nexteRr {
 
 const ROLES: &[Role] = &[Role::Tied, Role::Use];
 
-const FLAGS: Flags = Flags { read: false, write: false };
+const FLAGS: Flags = Flags { read: false, write: false, uses: &[], defs: &[] };
 
 impl<'a> SdmInsn<'a> for Sha1nexteRr {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {

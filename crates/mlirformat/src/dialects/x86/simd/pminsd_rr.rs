@@ -30,7 +30,7 @@ pub struct PminsdRr {
 
 const ROLES: &[Role] = &[Role::Tied, Role::Use];
 
-const FLAGS: Flags = Flags { read: false, write: false };
+const FLAGS: Flags = Flags { read: false, write: false, uses: &[], defs: &[] };
 
 impl<'a> SdmInsn<'a> for PminsdRr {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {

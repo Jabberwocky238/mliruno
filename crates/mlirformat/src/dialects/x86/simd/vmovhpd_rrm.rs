@@ -40,7 +40,7 @@ pub struct VmovhpdRrm {
 
 const ROLES: &[Role] = &[Role::Def, Role::Use, Role::Mem];
 
-const FLAGS: Flags = Flags { read: false, write: false };
+const FLAGS: Flags = Flags { read: false, write: false, uses: &[], defs: &[] };
 
 impl<'a> SdmInsn<'a> for VmovhpdRrm {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {

@@ -36,7 +36,7 @@ pub struct BzhiRrr {
 
 const ROLES: &[Role] = &[Role::Def, Role::Use, Role::Use];
 
-const FLAGS: Flags = Flags { read: false, write: true };
+const FLAGS: Flags = Flags { read: false, write: true, uses: &[], defs: &[] };
 
 impl<'a> SdmInsn<'a> for BzhiRrr {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {

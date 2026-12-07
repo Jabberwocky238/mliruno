@@ -37,7 +37,7 @@ pub struct PunpcklqdqRm {
 
 const ROLES: &[Role] = &[Role::Tied, Role::Mem];
 
-const FLAGS: Flags = Flags { read: false, write: false };
+const FLAGS: Flags = Flags { read: false, write: false, uses: &[], defs: &[] };
 
 impl<'a> SdmInsn<'a> for PunpcklqdqRm {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {

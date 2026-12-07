@@ -34,7 +34,7 @@ pub struct RolR {
 
 const ROLES: &[Role] = &[Role::Tied];
 
-const FLAGS: Flags = Flags { read: false, write: true };
+const FLAGS: Flags = Flags { read: false, write: true, uses: &[], defs: &[] };
 
 impl<'a> SdmInsn<'a> for RolR {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {
