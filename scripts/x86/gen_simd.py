@@ -83,7 +83,7 @@ def simp(v):
 # 条件码（opcode 低 4 位）的助记符写法，同 LLVM
 CONDS = ["o", "no", "b", "ae", "e", "ne", "be", "a", "s", "ns", "p", "np", "l", "ge", "le", "g"]
 # 带条件码操作数的 Form → 展开后的 Form
-CC_FORMS = {"MRMXrCC": "MRM0r", "MRMXmCC": "MRM0m", "MRMSrcRegCC": "MRMSrcReg", "MRMSrcMemCC": "MRMSrcMem"}
+CC_FORMS = {"MRMXrCC": "MRM0r", "MRMXmCC": "MRM0m", "MRMSrcRegCC": "MRMSrcReg", "MRMSrcMemCC": "MRMSrcMem", "MRMDestMem4VOp3CC": "MRMDestMem4VOp3"}
 
 
 def expand_cc(r):
@@ -222,6 +222,9 @@ def form_slots(form, n, has_v):
         seq = ["R", "M", "V"]
     elif form in ("MRMSrcRegOp4", "MRMSrcMemOp4"):
         seq = ["R", "V", "L", "M"]
+    elif form == "MRMDestMem4VOp3":
+        # cmpccxadd：MI 顺序是结果（ModRM.reg）、内存、vvvv
+        seq = ["R", "M", "V"]
     elif form in ("MRMDestReg", "MRMDestMem"):
         seq = ["M"] + (["V"] if has_v else []) + ["R"]
     elif m:
@@ -262,8 +265,10 @@ def row_of(r):
         defs = ["AX" if x == "AL" else x for x in defs if x != "AH"]
         if "AX" not in defs:
             defs.insert(0, "AX")
-    # MXCSR、方向标志 DF 不跟踪
-    uses = [u for u in (r.get("Uses") or []) if u not in ("MXCSR", "DF")]
+    # MXCSR、方向标志 DF、影子栈指针 SSP 不跟踪
+    untracked = ("MXCSR", "DF", "SSP")
+    uses = [u for u in (r.get("Uses") or []) if u not in untracked]
+    defs = [d for d in defs if d not in untracked]
     # x87 指令都读写 x87 状态（栈）
     if any(x in X87_REGS for x in defs + uses):
         uses = [x for x in uses if x not in X87_REGS] + ["X87"]
@@ -543,7 +548,7 @@ def merge_rows(rows):
     out = {}
     for x in rows:
         regs = tuple((k, v) for _, k, v in x["ops"] if k != "M")
-        key = (x["col"], x["en"], regs)
+        key = (x["col"], x["en"], regs, x.get("asm_mn"))
         y = out.get(key)
         if y is None:
             y = dict(x, ops=list(x["ops"]), mem=None, bc=None)
@@ -585,7 +590,7 @@ def asm_col(y):
         parts[-1] += " {er}"
     elif y["deco"] & 8:
         parts[-1] += " {sae}"
-    return ("{vex} " if y.get("force") else "{alt} " if y.get("alt") else "") + (y["rep"] + " " if y.get("rep") else "") + y["mn"] + " " + ", ".join(parts)
+    return ("{vex} " if y.get("force") else "{alt} " if y.get("alt") else "") + (y["rep"] + " " if y.get("rep") else "") + y.get("asm_mn", y["mn"]) + " " + ", ".join(parts)
 
 
 def camel(s):
@@ -842,6 +847,11 @@ def main():
             if "S" in x["en"]:
                 for pre, b in (("rep", "F3"), ("repne", "F2")):
                     rows.append(dict(x, col=b + " " + x["col"], rep=pre, name=x["name"] + "_" + pre))
+            # 64 位模式里 `pushf` / `popf` 即 `pushfq` / `popfq`（llvm-mc 的别名）；16 位的那条只在 32 位模式
+            if x["mn"] in ("pushfq", "popfq"):
+                rows.append(dict(x, asm_mn=x["mn"][:-1], name=x["name"] + "_alias"))
+            if x["mn"] in ("pushf", "popf"):
+                x["col"] += " N.E."
     groups = {}
     for x in rows:
         shape = "".join({"Mem": "m", "Imm": "i", "Fixed": "f", "St": "s", "Sys(0)": "y", "Sys(1)": "c", "Sys(2)": "d", "Str(0)": "q", "Str(1)": "q"}.get(role, "r") for role in x["roles"])

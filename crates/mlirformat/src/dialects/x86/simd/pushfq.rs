@@ -5,7 +5,7 @@ use alloc::vec;
 use mlircontext::ValueId;
 
 use super::super::reg::{Gpr};
-use super::super::sdm::{Args, Decoded, Opnd, SdmInsn, Track};
+use super::super::sdm::{Args, Decoded, EncVariant, Opnd, SdmInsn, Track};
 use super::super::vinsn::{Flags, Role, Vals, args, bind};
 use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 
@@ -13,8 +13,8 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.pushfq",
     generic_only,
-    mcfmt = "9C",
-    asmfmt = "pushfq ",
+    mcfmt = "9C | 9C",
+    asmfmt = "pushfq  | pushf ",
     op_en = "ZO"
 )]
 #[derive(PartialEq)]
@@ -23,6 +23,9 @@ pub struct Pushfq {
     pub rsp: ValueId,
     /// 读的条件标志
     pub flags: ValueId,
+    /// 编码变体（0：最短）
+    #[attr]
+    pub enc: EncVariant,
     /// 隐式写的 `rsp`
     #[dtype]
     pub rsp_out: Gpr,
@@ -34,7 +37,7 @@ const FLAGS: Flags = Flags { read: true, write: false, uses: &[(Opnd::R(64), 4)]
 
 impl<'a> SdmInsn<'a> for Pushfq {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {
-        let v = Vals { defs: vec![self.rsp_out.to_type()], uses: vec![self.rsp, self.flags], ..Vals::default() };
+        let v = Vals { defs: vec![self.rsp_out.to_type()], uses: vec![self.rsp, self.flags], enc: self.enc, ..Vals::default() };
         args(ROLES, FLAGS, &v, ssa, "x86.pushfq")
     }
 
@@ -42,6 +45,6 @@ impl<'a> SdmInsn<'a> for Pushfq {
         let v = bind(Self::SDM, ROLES, FLAGS, d, ssa, p, "x86.pushfq")?;
         let mut u = v.uses.iter().copied();
         let mut t = v.defs.iter();
-        Ok(Self { rsp: u.next().unwrap_or_default(), flags: u.next().unwrap_or_default(), rsp_out: t.next().and_then(|x| Gpr::from_type(x).ok()).unwrap_or_default(), ..Self::default() })
+        Ok(Self { rsp: u.next().unwrap_or_default(), flags: u.next().unwrap_or_default(), enc: v.enc, rsp_out: t.next().and_then(|x| Gpr::from_type(x).ok()).unwrap_or_default(), ..Self::default() })
     }
 }

@@ -1,0 +1,33 @@
+//! `x86.setssbsy`：`setssbsy`（无操作数）。由 `scripts/x86/gen_simd.py` 按 LLVM 的 X86 指令表生成，不要手改。
+
+use super::super::sdm::{Args, Decoded, SdmInsn, Track};
+use super::super::vinsn::{Flags, Role, Vals, args, bind};
+use crate::{ParseError, PrintError, SsaCfg, mlir};
+
+/// `setssbsy`
+#[mlir::op(
+    "x86.setssbsy",
+    generic_only,
+    mcfmt = "F3 0F 01 E8",
+    asmfmt = "setssbsy ",
+    op_en = "ZO"
+)]
+#[derive(PartialEq)]
+pub struct Setssbsy {
+}
+
+const ROLES: &[Role] = &[];
+
+const FLAGS: Flags = Flags { read: false, write: false, uses: &[], defs: &[], kwb: false };
+
+impl<'a> SdmInsn<'a> for Setssbsy {
+    fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {
+        let v = Vals::default();
+        args(ROLES, FLAGS, &v, ssa, "x86.setssbsy")
+    }
+
+    fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {
+        bind(Self::SDM, ROLES, FLAGS, d, ssa, p, "x86.setssbsy")?;
+        Ok(Self::default())
+    }
+}
