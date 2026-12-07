@@ -21,6 +21,8 @@
   - `mlirpass`
   - `mlirtarget`
   - `moremath`
+- `exts/` 放**不算 mliruno 成员 crate** 的外部扩展，各自独立 workspace：`exts/rustc_codegen_mliruno`（rustc 后端，见第 10 节）、
+  `exts/riscvc`（git submodule，github `Jabberwocky238/riscvc`）。
 
 ## 2. 与 MLIR / LLVM 的关系
 
@@ -35,10 +37,10 @@
 - 所有的解析过程、翻译过程和 pass 都必须兼容 moremath 的 execute 架构
   （`moremath::Execute` 为一个任务，`moremath::Executor` 执行一批任务并按任务顺序返回结果；
   执行器有单线程 `ThreadSingle` 与线程池 `ThreadMulti` 两种实现）。
-- 兼容方式：所有解析、翻译、pass 的接口都接收一个执行器参数（泛型 `Executor`），库内不自行选择执行器。
-  直接在原签名上加执行器参数，不另开 `_in` 之类的并行版本。
+- 兼容方式：所有解析、翻译、pass 的接口都接收执行器参数 `&dyn Exec`（mlirformat 定义，任意 `moremath::Executor` 自动实现，见 7.1），
+  库内不自行选择执行器。直接在原签名上加执行器参数，不另开 `_in` 之类的并行版本。
 - 只有入口（如命令行工具的 `main`）才选择具体的 `ThreadSingle` / `ThreadMulti`。
-- 例外（用户批准）：mlirformat 的六个格式 trait 不带 `Executor`，以便做成 `dyn`；格式层的并行放在 `SsaCfg` 层的入口函数，由它接收 `Executor`（见 6.2）。
+- 例外（用户批准）：mlirformat 的六个格式 trait 不带执行器，以便做成 `dyn`；格式层的并行放在 `SsaCfg` 层的入口函数，由它接收 `&dyn Exec`（见 6.2）。
 - 全仓库使用 **std**，不再支持 `no_std`。
 - **禁止使用锁**（`Mutex`、`RwLock` 等）。
 - 原子操作（`AtomicUsize` 等）**尽可能不用**；确有需要时逐个特殊处理，先与用户讨论再加。
@@ -117,7 +119,7 @@ pub trait IRPrint {
 - `Cursor`：文本位置、名字作用域（`%x` → `ValueId`、先用后定义的占位）、正在读的 op 的 region 帧；`SsaCfg` 不存名字。
 - `Printer`：值 / 块的名字（照 MLIR `SSANameState`）、region 打印、缩进。
 - op 读写的是 op 名之后的 custom 形式。
-- 入口：`mlirformat::parse(&Dialects, &Context, src)`、`mlirformat::print(&Dialects, &Context, &SsaCfg, generic)`。
+- 入口是 `Dialects` 的方法：`dialects.parse(&ctx, src, exec)`、`dialects.print(&ctx, &ssa, generic, exec)`（mlirformat 不导出自由函数）。
 - **解析必须落到具体 op 结构体**：custom 形式经结构体 `IRParse` 读出再经 `Op::state` 写回；通用格式读成 `Operation` 后也必须能
   `TryFrom` 成已注册结构体。未注册的 op 是解析错误。
 
@@ -144,7 +146,7 @@ pub trait MCPrint {
 - `AsmCursor` / `McCursor`：文本 / 字节位置，加上"寄存器单元 → 当前值"：读寄存器取当前值，没有则作为目标块的参数
   引入（live-in）；op 建好后调 `commit`，其结果成为所写寄存器的新当前值。寄存器单元编号由方言决定。
 - 块 / 符号引用一律经 fixup（见 6.9）：`McOut` 收字节与 fixup，`AsmPrinter` 给出块标签名。
-- 整段读写入口：`mlirformat::{parse_asm, print_asm, parse_mc, print_mc}(&Dialects, ns, ..)`，以 region 为单位（见 6.9）。
+- 整段读写入口：`Dialects` 的方法 `parse_asm` / `print_asm` / `parse_mc` / `print_mc`（`parse_*` 带方言名 `ns`），以 region 为单位（见 6.9）。
 - **查找要高效**（用户 2026-12-06）：
   - 每个注册的 op 在 `Dialects` 中有稠密编号，建 op 时写进 `Operation::kind`；打印时按编号直接取实现（核对名字，对不上再按名字查）。
   - 完整 op 名 → 编号：哈希表。
@@ -167,14 +169,23 @@ mliruno 中**所有** IR 分析与操作变换都基于 `SsaCfg` 进行。
 - attribute
 - type
 
-#### 结构（借鉴旧 mlircontext 的 `SSA`）
+#### 结构
 
-- operation / value / block / region 各存一张按段分配 id 的表，互相用 id（`OpId`、`ValueId`、`BlockId`、
-  `RegionId`）引用；value 记录定义处与全部使用（use-def）。
-- op 节点存无类型的 `Operation`（名字、平铺的 operand / result / successor / region、各分组大小、属性、loc）
-  加上它在 block 中的前后链接。
+- 代码在 `mlirformat/src/ssacfg/`，**一个结构体一个文件**（`mod.rs` 只放 `SsaCfg` 本体）。
+- operation / value / block / region 各存一张按段分配 id 的表（`Slab`），互相用 id（`OpId`、`ValueId`、`BlockId`、
+  `RegionId`）引用。
+- **use-def 存在 `SsaCfg` 里、由 `SsaCfg` 维护**：
+  - 每个值（`ValueData`）存 `Def`（`Result(op, i)` / `Arg(block, i)` / 解析时先用后定义的占位 `Forward`）与使用表
+    `uses: [Use { op, index }]`（按使用的先后）。
+  - 每个块（`BlockData`）存前驱表 `preds: [Use]`（哪个终结符的第几个 successor 指向它）。
+  - 所有改 IR 的操作（建 op、改 operand / successor、替换使用、克隆、删除）同步维护这两张表；删除仍被使用的值直接 `assert`。
+- op 节点（`OpNode`）存无类型的 `Operation`（名字、平铺的 operand / result / successor / region、各分组大小、属性、loc）
+  加上它在 block 中的前后链接（`Links`）。
+- **访问一律经句柄（Ref）**（用户 2026-12-07 定，迁移见 11.2）：`ssa.op(id)` / `ssa.value(v)` / `ssa.block(b)` / `ssa.region(r)`
+  返回持有借用的 `OpRef` / `ValueRef` / `BlockRef` / `RegionRef`，查询与修改都是句柄的方法；
+  `SsaCfg` 自身只留整份 IR 层面的操作（新建、整体遍历、`fork` / `absorb`、`lend` / `unlend`、resources）。
 - 新 op 由 `create(name, OperationState)` 建立；结构化 op 用 `get::<T>()`（经 `TryFrom<&Operation>`）取得，
-  `is::<T>()` 按 `T::DIALECT.T::NAME` 比对。
+  `is::<T>()` 按 `T::DIALECT.T::NAME` 比对（迁移后挂在 `OpRef` 上）。
 - 并行基础：每个 `SsaCfg` 在自己的段里分配新 id；`fork` / `absorb`、`lend` / `unlend` 让 IR 分开构建、
   分开修改（可在不同线程），合回时 id 不变。
 
@@ -204,10 +215,10 @@ mliruno 中**所有** IR 分析与操作变换都基于 `SsaCfg` 进行。
   从借用的 operation 转换成具体 op 结构体，不匹配则转换失败。
 - `register_op` 注册给方言的内容是 **op 结构体本身**。op 结构体 `#[derive(Default)]`，内部字段 `pub`，
   通过 `Default` 加字段赋值来构造、修改和拷贝。
-- 结构化 op 修改后写回 `SsaCfg`：
+- 结构化 op 修改后写回 `SsaCfg`（迁移后为 `OpRef` 的方法）：
   - `ssa.update(op, &t)`：原地写回，同名 op。OpId、结果 ValueId、region 都不变；改 operand（同步 use 链）、successor（同步前驱）、属性、props、loc（给了才改）、结果类型（同 `set_value_type`）。名字、结果组数、region 组数对不上返回 `SsaError::Mismatch`，不做任何改动。
   - `ssa.rewrite(op, &t, kind) -> Result<OpId, SsaError>`：换成另一个 op（A→B，也可同名）。`kind` 是新 op 的登记编号（调用方传 `dialects.kind_of(名字)`，trait 位要靠它查）；传 `None` 时同名沿用旧编号。在原 op 前新建，旧 region 按序整体搬过去，旧结果的使用全部改指新结果，删掉旧 op，返回新 OpId。结果个数、region 组数对不上返回 `Mismatch`。
-  - 两者只校验个数：泛型 `T` 里拿不到 region id，region 内容不经结构体改，用 `SsaCfg` 的块/region 接口。
+  - 两者只校验个数：泛型 `T` 里拿不到 region id，region 内容不经结构体改，用 `BlockRef` / `RegionRef` 的接口。
 
 
 #### affine map / affine set
@@ -243,7 +254,7 @@ mliruno 体系下 IR 的范围比 MLIR 大得多：机器码本身、平台特�
   这是全局"禁止 `pub mod`"规则的**特批例外**，只限方言层：`lib.rs` 里 `pub mod dialects;`，
   `dialects/mod.rs` 里每个方言 `pub mod <方言>;`。方言文件夹内部（各 op 文件）仍用私有 `mod` + `pub use`。
 
-### 6.7 aarch64 方言（进行中）
+### 6.7 aarch64 方言
 
 - op 按**编码形式**划分，不按助记符：如 `aarch64.add_imm`、`aarch64.add_sreg`、`aarch64.add_ereg`；
   32 / 64 位（`sf` 位）不拆成两个 op，也不设属性：直接取自结果寄存器的类型（`!aarch64.x` / `!aarch64.w`）；
@@ -256,11 +267,9 @@ mliruno 体系下 IR 的范围比 MLIR 大得多：机器码本身、平台特�
 - 汇编语法按 **GNU / LLVM** 写法（`add x0, x1, #16`），别名规则也照它。
 - 每个 op 编码为一个 32 位字。块 / 符号引用经统一 fixup（见 6.9）：函数内跳转在 `print_mc` 布局后由方言回填，
   符号引用（`bl foo`、`adrp` 等）交给 mlirtarget 成为重定位（`R_AARCH64_*`）。
-- 第一批：`add`/`sub`（立即数、移位寄存器）、`and`/`orr`/`eor`、`movz`/`movk`、`madd`、
-  `ldr`/`str`、`ldp`/`stp`、`b`、`bl`、`b.cond`、`cbz`/`cbnz`、`ret`、`br`/`blr`、`subs`/`adds`、`adrp`/`adr`。
-  浮点、NEON、SVE 第二批。
+- 已有整数、访存、跳转、系统指令与标量浮点；NEON、SVE 未做。
 
-### 6.8 op 宏 `#[mlir::op]`（设计中）
+### 6.8 op 宏 `#[mlir::op]`
 
 op 宏是本库的核心：**在编译期**解析格式字符串，直接生成该 op 的读写代码（类似 MLIR 的 tblgen），不在运行时解释格式。
 宏与 `#[mlir::dialect]` 放在 mlirformat 自己的宏子 crate `mlirformat-macros`，经 mlirformat 导出、只经 mlirformat 引用。
@@ -281,20 +290,28 @@ mlirformat 自身以 `extern crate self as mliruno;` 加根上私有的 `use cra
 | `mcfmt = "..."` | 机器码格式 | `MCParse` / `MCPrint` |
 
 ```rust
-#[mlir::op("arith.addi",
+#[mlir::op(
+    "arith.addi",
     format = "$lhs `,` $rhs (`overflow` `` $overflowFlags^)? attr-dict `:` type($result)",
-    traits(..), default_dialect = "..", asm_name = "..")]
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, IsCommutative, NoMemoryEffect, SameOperandsAndResultType)
+)]
 pub struct AddI {
-    #[slot(result)] pub lhs: ValueId,
-    #[slot(result)] pub rhs: ValueId,
-    #[attr(name = "overflowFlags", dialect = "arith.overflow", default = "<none>")]
+    pub lhs: ValueId,
+    pub rhs: ValueId,
+    #[name = "overflowFlags"]
+    #[attr(dialect = "arith.overflow", default = "<none>")]
     pub overflow_flags: Option<Attribute<'static>>,
     pub result: Type<'static>,
 }
 ```
 
-- 结构体字段标记沿用旧 mliruno：`#[slot]` operand、`#[dtype]` 结果类型、`#[attr]` 属性 / property、`#[region]`、`#[successor]`；
+- 字段的角色按**字段类型**定：`ValueId` / `Vec<ValueId>` 是 operand（组），`Type` / `Vec<Type>` 是结果类型（组），
+  `RegionId` 是 region，`BlockId` 是 successor，其余（`bool`、整数、`Attribute`、`Option<..>` 等）是属性 / property。
   结构体不带生命周期（见 6.3）。
+- 字段标记：`#[name = ".."]` 给出 MLIR 里的名字（缺省同字段名）；`#[attr(..)]` 属性的取值方式（`dialect`、`default`、`int`、`dense` 等）；
+  `#[dtype(is = "..")]` 固定的值类型；`#[dtype(reg = R)]` operand 的寄存器类型；`#[dtype] pub rd: R` 寄存器结果（见 6.8.1）。
+- 类型约束写进 `traits(..)`，如 `AllTypesMatch(lower_bound, upper_bound, step)`。
+- 宏的其他参数：`asm_name` / `asm_names`、`default_dialect`、`generic_only` / `generic_when`、`terminator`、`op_en`（x86 SDM 写法）等。
 - 宏还生成：`Op` 的 `NAME` / `DIALECT` / `state()`、`TryFrom<&Operation>`（按字段的个数把平铺的 operand / result 分组，
   必要时读 `operandSegmentSizes` / `resultSegmentSizes`）、`ISOLATED_FROM_ABOVE` / `DEFAULT_DIALECT`、`result_names`。
 - **traits 是位图**（用户 2026-12-06 定）：不再对应一堆 Rust trait。trait 名是 `mlircontext::Traits` 上的字符串常量
@@ -304,7 +321,7 @@ pub struct AddI {
 - **尽量不用 `custom<..>`**（用户 2026-12-06）：能用标准元素表达的一律改写；格式语言为此提供：可有可无的结果作可选组锚点、
   空白字面量 `` ` ` ``、固定类型 `#[dtype(is = ..)]`、内建 `async($token, $deps)`（gpu 的异步前缀，空格与 mlir-opt 逐字节一致）。
   内建 `index_list($dynamic, $static)`（用户 2026-12-06 定，所有方言共用）：动态值与静态整数混排的 `[%a, 4, %b]`
-  （MLIR 的 `DynamicIndexList`），静态数组里 `i64::MIN` 处依次取动态值；读写函数 `mlirformat::{parse_index_list, print_index_list}`。
+  （MLIR 的 `DynamicIndexList`），静态数组里 `i64::MIN` 处依次取动态值；读写是 `Cursor::index_list` / `Printer::index_list`。
 - custom 形式与通用格式（generic）的区别**模糊掉**（用户 2026-12-06）：实现上合并，通用格式就是“没写 `format` 时的格式”；
   仍保留 `print(.., generic)` 开关，以对齐 `mlir-opt --mlir-print-op-generic`。
 - `asmfmt` / `mcfmt` 的语法见 6.8.1。
@@ -316,9 +333,9 @@ pub struct AddI {
 
 **字段**
 
-- 寄存器 operand：`#[slot(R)] pub rn: ValueId`，`R` 不是本结构体的字段，而是寄存器类型（实现 `mlirformat::Reg`），
-  寄存器取自值的类型；IR 文字里 `type($rn)` 直接读写这个值的类型。`#[slot]` 不带参数：类型任意（如块参数），同样直接读写值的类型。
-- 寄存器结果：列在 `results(..)` 里、字段类型是寄存器类型（`pub rd: Gpr`），经 `Reg` 与 `Type` 互转，就地读写字段，没有中间结构。
+- 寄存器 operand：`#[dtype(reg = R)] pub rn: ValueId`，`R` 是寄存器类型（实现 `mlirformat::Reg`），
+  寄存器取自值的类型；IR 文字里 `type($rn)` 直接读写这个值的类型。不带标记的 `ValueId`：类型任意（如块参数），同样直接读写值的类型。
+- 寄存器结果：`#[dtype] pub rd: Gpr`，字段类型是寄存器类型，经 `Reg` 与 `Type` 互转，就地读写字段，没有中间结构。
 - 编号 31 等"同一编号不同含义"放在类型上：aarch64 `GprSp`（31 = `sp`）与 `Gpr`（31 = `xzr`）是两个类型。
 - 未在 `asmfmt` / `mcfmt` 里出现的寄存器字段（如条件标志 `Nzcv`）照样参与寄存器跟踪：读入时 operand 经 `read_reg`、结果经 `def_reg`。
 
@@ -346,22 +363,37 @@ pub struct AddI {
 **示例**
 
 ```rust
-#[mlir::op("aarch64.b", format = "$dest (`(` $dest_args^ `:` type($dest_args) `)`)? attr-dict",
-    asmfmt = "`b` $dest", mcfmt = "000101 dest[27:2] @fixup(BRANCH26)", traits(IsTerminator))]
-pub struct B { pub dest: BlockId, #[slot] pub dest_args: Vec<ValueId> }
+#[mlir::op(
+    "aarch64.b",
+    format = "$dest (`(` $dest_args^ `:` type($dest_args) `)`)? attr-dict",
+    asmfmt = "`b` $dest",
+    mcfmt = "000101 dest[27:2] @fixup(BRANCH26)",
+    traits(IsTerminator)
+)]
+pub struct B {
+    pub dest: BlockId,
+    pub dest_args: Vec<ValueId>,
+}
 
-#[mlir::op("aarch64.madd",
+#[mlir::op(
+    "aarch64.madd",
     format = "$rn `,` $rm `,` $ra attr-dict `:` type($rn) `,` type($rm) `,` type($ra) `->` type($rd)",
-    asmfmt = "`madd` $rd `,` $rn `,` $rm `,` $ra",
-    mcfmt = "{rd.wide,rn.wide,rm.wide,ra.wide}:1 00 11011 000 rm:5 0 ra:5 rn:5 rd:5", results(rd))]
-pub struct Madd { #[slot(Gpr)] pub rn: ValueId, #[slot(Gpr)] pub rm: ValueId, #[slot(Gpr)] pub ra: ValueId, pub rd: Gpr }
-
-#[mlir::op("riscv.beq", asmfmt = "`beq` $rs1 `,` $rs2 `,` $dest",
-    mcfmt = "dest[12] dest[10:5] rs2:5 rs1:5 000 dest[4:1] dest[11] 1100011 @fixup(BRANCH)", ..)]
+    mcfmt = "{rd.wide,rn.wide,rm.wide,ra.wide}:1 0011011 000 rm:5 0 ra:5 rn:5 rd:5"
+)]
+pub struct Madd {
+    #[dtype(reg = Gpr)]
+    pub rn: ValueId,
+    #[dtype(reg = Gpr)]
+    pub rm: ValueId,
+    #[dtype(reg = Gpr)]
+    pub ra: ValueId,
+    #[dtype]
+    pub rd: Gpr,
+}
 ```
 
 **不进宏、手写的**：别名（`mov` ↔ `add #0`、`neg`、`cmp`）、按值选编码（`ldr` / `ldur`、RVC 压缩）、
-随位宽变化的缩放、不定长编码（x86）。共用片段放方言里的辅助函数。
+随位宽变化的缩放、不定长编码（x86）。共用片段放方言里的共用结构体（一个结构体一个文件，如 aarch64 `threesrc.rs`），不写自由函数。
 
 ### 6.9 地址与控制流（用户 2026-12-06 定）
 
@@ -477,16 +509,20 @@ pm.run(PassCx::new(&ctx, &dialects), &mut ssa, &ThreadMulti::default())?;
 
 - **trait 位只回答"有没有"**（`traits(..)`，`Context::has_trait`），不承载行为。不照搬 MLIR 的 interface，不用 dyn_cast 式分派。
 - **行为在 mlirpass 里定义和实现**，按行为组织，不按 op 组织：
-  - 每个行为是一个 Rust trait（如 `Effects`），按具体 op 结构体实现；op 结构体（mlirformat）不知道自己有哪些行为。
-  - 每个行为一张注册表（完整 op 名 → 该 op 的实现）。注册时就知道具体类型 `T`，查询时取出 `T` 再调 `T` 的实现，没有向下转型。
-  - 注册表**由用到它的 pass 结构体自己保存**（如 `DeadCodeElimination { effects: EffectsTable }`）；外部扩展往 pass 实例的表里登记更多 op（`pass.effects_mut().add::<MyOp>()`）。
-  - 上游方言的实现按方言分文件，各有一个登记函数；表的 `upstream()` 把它们都登记进去。
+  - 每个行为是一个 Rust trait（如 `Effects`、`Fold`、`Branch`、`RegionBranch`、`Allocation`、`Rule`），按具体 op 结构体实现；
+    op 结构体（mlirformat）不知道自己有哪些行为。
+  - **注册表只有一个泛型 `Table<H>`**（用户 2026-12-07 定，迁移见 11.4）：完整 op 名 → 该 op 的实现。注册时就知道具体类型 `T`，
+    查询时取出 `T` 再调 `T` 的实现，没有向下转型。各行为不再各写一个 `XxxTable` 结构体。
+  - **注册只是一个操作**：`table.add::<Op>()`，不为登记写自由函数。外部扩展往表里登记更多 op。
+  - 行为表的归属只有两种：属于某个 **pass**（由 pass 结构体保存），或属于某个 **behavior**（`Behaviors` 组合几张表）。
+    `Rewriter` 等工具类型不转手代理行为查询（如"这个值是不是常量"归 fold 行为）。
 - 命名：结构体用全称（`DeadCodeElimination`、`CommonSubexpressionElimination`），文件名保留缩写（`dce.rs`、`cse.rs`）。
 - 查询顺序：先看 trait 位（如 `NoMemoryEffect` → 没有副作用，`HasRecursiveMemoryEffects` → 合并内部 op），再查表，都没有就按最坏情况。
 
 ```
 mlirpass/src/
-  behaviors/<行为>/{mod.rs, <方言>.rs}     行为的定义、注册表、按方言的实现与登记函数
+  behaviors/table.rs                        泛型注册表 Table<H>
+  behaviors/<行为>/{mod.rs, <方言>.rs}     行为的定义、按方言的实现
   passes/manager.rs                         PassManager 结构体
   passes/transforms/{dce,cse,canonicalize}.rs   通用变换，只调用行为
   passes/conversions/<源>_to_<目标>.rs      方言转换（如 arith_to_llvm）
@@ -525,7 +561,8 @@ mlirtarget 负责**输出**：通过 trait 和目标约束条件，把 IR 输出
     定义全局数据的 op 经行为 `GlobalData`（按具体 op 实现的 Rust trait，注册表 `DataTable` 归 `ObjectBuilder` 保存，外部可再登记）
     给出 `Global`：名字、绑定、初值（外部声明 / 全零 / 字节 + 其中的地址）、对齐、只读、可选节名。
     只读进 `.rodata`，可写全零进 `.bss`，其余进 `.data`（与 LLVM 一致：常量不进 `.bss`）；数据里的地址成为 `abs64` / `abs32` 重定位。
-    已实现 `memref.global`（`dense<..>` 的整数 / index / f16 / bf16 / f32 / f64，十六进制块，splat；对齐缺省为元素大小，超过 16 字节提到 16）。
+    已实现 `memref.global`（`dense<..>` 的整数 / index / f16 / bf16 / f32 / f64，十六进制块，splat；对齐缺省为元素大小，超过 16 字节提到 16）
+    与 `llvm.mlir.global`（`dense` 初值，或 initializer 里的 constant / addressof / insertvalue 拼成字节与地址重定位）。
     模块里其他 op 报错。
   - `Layout`：指针字节数、字节序、函数对齐与填充，由 `ElfArch::layout` 给出。
   - 写出器：ELF（`ElfWriter`），以后 Mach-O / COFF 并列。
@@ -563,15 +600,11 @@ mlirtarget 负责**输出**：通过 trait 和目标约束条件，把 IR 输出
 
 ## 9. moremath
 
-moremath 就是现有的 moremath（`~/mliruno-bak/crates/moremath`，0.2.3：bf16 / f16 / tf32 / u1 / u4 / i4
-等标准库之外的数值类型、位模式、IEEE 舍入与转换），在此基础上沿用。
-- 随全仓库改为 std，不再 `no_std`。
-- `Executor` 还会做较多扩展，首先要新增**按顺序回调 / 流式执行**接口：任务并行执行，结果按任务顺序逐个交给回调，
-  不必等整批完成、也不必一次性收集成 `Vec`。
-- 任务内部可以**再派发新的子任务**，交给执行器调度，避免某个大任务卡死单个线程（例如一个超大函数）。
-- 已实现：`Executor::split(|s| s.spawn(..))`——作用域式拆任务（同 `thread::scope`），任务可借用调用方、可嵌套再拆，返回时全部完成；
+moremath（`crates/moremath`，0.2.4）：bf16 / f16 / tf32 / u1 / u4 / i4 等标准库之外的数值类型、位模式、IEEE 舍入与转换，
+以及执行器 `Executor`（`ThreadSingle` / `ThreadMulti`）。使用 std。
+- `Executor::split(|s| s.spawn(..))`——作用域式拆任务（同 `thread::scope`），任务可借用调用方、可嵌套再拆，返回时全部完成；
   `Exec`（7.1）是它的 dyn 形式。
-- 已实现：`Executor::execute_ordered(tasks, each)`（缺省实现先收集再回调；`ThreadSingle` 跑一个回调一个；`ThreadMulti` 每个槽位
+- `Executor::execute_ordered(tasks, each)`：按顺序回调 / 流式执行，任务并行、结果按任务顺序逐个交给回调（缺省实现先收集再回调；`ThreadSingle` 跑一个回调一个；`ThreadMulti` 每个槽位
   一个完成标志，调用线程按顺序等下一个、等的时候先帮自己这批再帮别的批）。子任务用 `split` 嵌套拆分。
 
 ## 10. 命令行工具与 ulang（用户 2026-12-06 定）
@@ -587,7 +620,7 @@ moremath 就是现有的 moremath（`~/mliruno-bak/crates/moremath`，0.2.3：bf
     否则接着 mem2reg → canonicalize → cse → 选指令（`convert-llvm-to-riscv` / `convert-llvm-to-aarch64`）→ 寄存器分配
     （`riscv-regalloc` / `aarch64-regalloc`），再按 `-S` / `-c` / 链接输出。riscv64、aarch64 有 llvm → 目标机的下降（x86 未做）。
   - 后端只翻译单态化后可达的基本块（同 rustc 的 `mono_reachable`），走不到的块只留 `llvm.unreachable`。
-  - 寄存器分配（mlirpass `transforms/regalloc.rs` 的通用核心 + 各目标的机器描述 `Machine`）是线性扫描：区间取活跃范围的外包；
+  - 寄存器分配（mlirpass `transforms/regalloc.rs` 的通用核心 + 各目标的机器描述 `Machine`；`Machine` 待替换，见 11.5）是线性扫描：区间取活跃范围的外包；
     跨调用的值只用被调用者保存的寄存器（序言 / 尾声里保存恢复）；拷贝两端优先同一寄存器；放不下的值溢出到栈槽（用前读进
     临时寄存器，定义后存回）。块参数在无条件跳转 / 落空前做并行拷贝（带实参的条件跳转边先拆块）；帧对象经帧指针访问。
     riscv：临时 t0–t2 / ft0–ft2，`auipc` 在每个使用者前重算，帧指针 s0。aarch64：临时 x15–x17 / v29–v31，x14 现算大偏移，
@@ -598,8 +631,118 @@ moremath 就是现有的 moremath（`~/mliruno-bak/crates/moremath`，0.2.3：bf
     被调用方从进入时的 sp（经帧指针）读。
   - 调用约定（AAPCS64）：整数 x0–x7、浮点 v0–v7，用完的按次序上栈（每个 8 字节）；"调用时的 sp"用 `add sp, sp, #0` 标出。
     窄整数实参与返回值的高位不定（与 RISC-V 不同），收到时按值的约定扩展。`bl` / `blr` / `ret` 带隐式读写（同 riscv 的 `call` / `jr`）。
-  - 全局数据 `llvm.mlir.global` 由 mlirtarget 的 `GlobalData` 输出（`dense` 初值，或 initializer 里的
-    constant / addressof / insertvalue 拼成字节与地址重定位）。
+  - 全局数据 `llvm.mlir.global` 由 mlirtarget 的 `GlobalData` 输出（见 8.2）。
   - 语义验证（tests/ 下，各用例与普通 rustc 的结果比对）：`run.sh` 借上游 mlir-translate / llc；`run-riscv.sh` 全走 mliruno
     （ulang 出 riscv64 `.o`，本机 ld.lld 与 musl 静态链接，docker `mliruno-cross` 里 qemu-riscv64 运行）；`run-aarch64.sh`
     同样全走 mliruno（ulang 出 aarch64 `.o`，容器里 aarch64-linux-gnu-gcc 与 glibc 静态链接，qemu-aarch64 运行）。
+
+## 11. 重构与迁移计划（用户 2026-12-07 定，进行中）
+
+起因：mlirpass 有约 700 个顶层自由函数，很多在各文件各拷一份；`SsaCfg` 有 100 个公开方法，几乎都是 `xxx(id, ..)`；
+8 个行为表各自重复同一套"表 + Handler + 适配器"；`src/ext.rs` 给外部类型挂扩展 trait 打补丁。本节是整体的搬运计划，
+完成一项更新一项，全部完成后把结论并入前面各节、删掉本节。
+
+### 11.1 原则
+
+- **定义 = 一个结构体 + 一个 trait**；**注册只是一个操作**（`table.add::<T>()`）。
+- **多用 table 和 ref**：按 op / 类型分派的做成注册表 `Table`；查询做成持有借用的 `Ref` 句柄或类型视图。
+- **方法写在定义该类型的 crate 里**（固有方法）。**禁止给外部类型挂扩展 trait**（`TypeExt` / `SsaExt` 这类是打补丁）。
+- **每一种不同的情况，定义一个局部结构体 + 借用生命周期来完成**：一组函数总是传同样的 `(ssa, rw, ty, op, ..)` 时，
+  把这些借用放进一个结构体，函数变成它的方法；不同情况各一个结构体，不合成大而全的工具类型，也不做只装函数的空类型。
+- **每一个特殊结构体、局部结构体都单独一个文件**。
+- 自由函数：**重复的、跨文件用的**一律收成方法；只在一个文件里用的私有辅助函数保留。
+  同名但语义不同的不是重复（如 behaviors 里"读常量"的 `int_const` 与 passes 里"造常量"的 `int_const`）。
+- 行为表的东西"要么是 pass，要么是 behavior"：`Rewriter` 只负责改 IR，不代理行为查询。
+- 建常量用短构造函数还是 `X { .., ..Default::default() }` 不作要求。
+
+### 11.2 `SsaCfg` → `ssacfg/` + Ref 句柄
+
+现状：`ssacfg.rs` 已拆成 `mlirformat/src/ssacfg/`（`slab.rs`、`row.rs`、`links.rs`、`op_node.rs`、`value_data.rs`、`block_data.rs`、
+`region_data.rs`、`def.rs`、`value_use.rs`、`at.rs`、`block_ops.rs`、`preorder.rs`、`mapping.rs`、`resource.rs`、`ssa_error.rs`、`mod.rs`），
+方法仍全部在 `SsaCfg` 上。
+
+目标：
+
+- 四种句柄，各一个结构体、各一个文件：`OpRef`、`ValueRef`、`BlockRef`、`RegionRef`。
+- **查询和修改都在 Ref 上**，不另设 `OpMut` 之类的类型。句柄按借用方式参数化（如 `OpRef<S> { ssa: S, id }`，
+  `S = &SsaCfg` 只读、`S = &mut SsaCfg` 可改；查询写在 `impl<S: Deref<Target = SsaCfg>>`，修改写在 `impl<S: DerefMut>`），
+  读写冲突由借用检查保证，不做运行时检查。具体写法以实现为准，但只有一个 Ref 类型名。
+- 入口：`ssa.op(id)` / `ssa.value(v)` / `ssa.block(b)` / `ssa.region(r)`（只读），可变版本如 `ssa.op_mut(id)`。
+  现有 `ssa.op(id) -> &Operation` 改为 `OpRef` 上的方法（如 `.data()`）。
+- 热点访问保留 `#[inline]`；产物速度不能退（bench：canonicalize 指令数）。
+
+方法去向（旧 `ssa.xxx(id, ..)` → 新）：
+
+| 句柄 | 方法 |
+|---|---|
+| `OpRef` | `contains`、`get::<T>`、`is::<T>`、`name`、`dialect`（新，`.` 之前的方言名）、`operands` / `operand`、`results` / `result`、`successors`、`regions` / `region`、`group_range`、`group_sizes`、`operand_group` / `result_group` / `successor_group` / `region_group`、`attrs` / `attrs_mut`、`loc` / `set_loc`、`parent_block`、`parent_op`、`next_op` / `prev_op`、`ancestors`、`is_before`、`preorder` / `postorder`、`is_lent`；修改：`insert`、`detach`、`move_op`、`erase`、`set_operand`、`set_operand_group`、`erase_operands`、`erase_results`、`set_successor`、`replace_op`、`update`、`rewrite`、`clone_op`、`split_block`（在该 op 处切块） |
+| `ValueRef` | `has_value`、`ty`（原 `value_type`）、`loc`（原 `value_loc`）、`def`、`defining_op`、`defining::<T>`（新，原 `def_of`）、`block`（新，值所在块，原 `block_of`）、`uses`、`has_uses`；修改：`set_ty`、`set_loc`、`define`（填 `Forward` 占位）、`replace_all_uses`、`replace_uses_if` |
+| `BlockRef` | `has_block`、`parent`（原 `block_parent`）、`parent_op`（原 `block_parent_op`）、`args`、`preds`、`first_op` / `last_op`、`len`（原 `block_len`）、`ops`（原 `block_ops`）；修改：`add_arg`、`insert_arg`、`erase_arg`、`replace_all_uses`（原 `replace_all_block_uses`）、`splice`、`move_to`（原 `move_block`）、`erase` |
+| `RegionRef` | `parent`（原 `region_parent`）、`blocks`；修改：`add_block`、`insert_block`、`splice_into`（原 `splice_region`）、`drop` |
+| `SsaCfg`（保留） | `new`、`top`、`fork`、`create`、`create_block`、`create_region`、`forward`、`undefined`、`erase_blocks`、`erase_ops`、`absorb`、`lend`、`unlend`、`resources` / `resource` / `set_resource`、`all_ops` / `all_values` / `all_blocks` / `all_regions`、`sketch` |
+
+新查询的落点：
+
+- 符号表：`SymbolTable`（一个结构体 + 一个 trait，单独文件），`SymbolTable::try_from(op_ref)?.lookup(name)`；
+  "离某 op 最近的符号表"从 `OpRef::ancestors` 找。不往 `SsaCfg` 上加。
+- 符号名、可见性：由带符号的 op 以类型化方式提供，不按属性名在 `Operation` 上查（待定）。
+
+步骤：
+
+1. 加四种 Ref，旧方法暂时保留并转调 Ref（行为一致、不掉速度），提交。
+2. 按目录逐步把调用改成 Ref，每迁完一块提交一次；新写的代码一律用 Ref。
+3. 某个旧方法全仓库没有调用后，从 `SsaCfg` 上删掉；最终 `SsaCfg` 只剩上表"保留"一行。
+
+### 11.3 类型视图与常量
+
+- `MemRefType`、`VectorType`、`TensorType`（mlircontext，一个结构体一个文件）：借用 `&Shaped`，各自实现 `TryFrom<&Type>`
+  （写法同寄存器 `impl TryFrom<&Type<'_>> for Gpr`，对应 MLIR 的 `dyn_cast<MemRefType>`）。共有查询（`rank`、`shape`、`elem`）
+  由一个 trait 给出；`is_scalable` 只在 `VectorType`；memref 的 layout、memory space 在 `MemRefType`。
+- mlirpass 里手写的 `ShapedKind::MemRef / Vector / Tensor` 判断（约 60 处、20 个文件）与 `is_memref` / `is_scalable` / `rank`
+  自由函数全部换成 `XxxType::try_from`。
+- 常量：**"这个值是不是常量"归 fold 行为**（fold 表的 `constant_value`）；**"从常量里取整数 / index / i64 / bool / 是否为 1"
+  是 mlircontext `Const` 的方法**。`Rewriter` 上的 `const_int` / `const_index` / `const_i64` / `const_bool` / `is_const_one` 删除。
+- 具体 op 的含义放在 op 上：如 `arith.constant` 的整数值是 `arith::Constant` 的方法。
+
+### 11.4 行为表 → 泛型 `Table<H>`
+
+- 一个泛型注册表 `Table<H: ?Sized>`（`behaviors/table.rs`）：按完整 op 名存 `Box<H>`，提供 `add` 与查找。
+- `EffectsTable`、`FoldTable`、`BranchTable`、`RegionBranchTable`、`PromoteTable`、`RuleTable`、`InlineTable`、`GeneralizeTable`、
+  cse 的 `Table` 全部换成它的实例；各自重复的 `new` / `add` / `by_name` / 查找删除。
+- 每种行为只留自己的 trait；各行为的私有 `Handler` 镜像 trait 能消就消，需要类型擦除的统一经一个 `Typed<T>` 适配
+  （6 个 `Typed` 已合成一个）。
+- 44 个 `register` 自由函数收成 `table.add::<Op>()`。
+- `Behaviors` 仍是几张 `Table` 的组合。
+
+### 11.5 寄存器分配：替换 `Machine`
+
+- `transforms/regalloc.rs` 的 `Machine` trait（22 个方法；`Riscv`、`Aarch64` 各实现一遍，连同 `llvm_to_riscv` / `llvm_to_aarch64`
+  整套平行复制）是最该替换的。
+- 方向：评估改用 `regalloc2`（`exts/riscvc` 已用 `=0.15.2`）。寄存器描述归 `MachineEnv` 或从方言寄存器定义推出；
+  指令查询（move、tied、call、ret、跳转参数）从 op 的 traits / 隐式 operand / 分支行为取得；按目标分派的部分做成 table；
+  `Machine` 整个去掉或只剩发射 `mv` / `load` / `store`。方案待用户拍板。
+
+### 11.6 删除的东西
+
+- `mlirpass/src/ext.rs`（`TypeExt`、`SsaExt`，以及 `lib.rs` 里的导出）：分别由 11.3 的类型视图、11.2 的 Ref 取代。
+- `Rewriter` 上代理行为查询的方法（`const_*`、`successor_operands`）与重复 `SsaCfg` 的 `def<T>`。
+
+### 11.7 分工与进度
+
+| 项 | 负责 | 状态 |
+|---|---|---|
+| 11.2 拆 `ssacfg/` | jw238-e5 | 已拆文件 |
+| 11.2 Ref 句柄 + mlirformat / mlirtarget / `src/main` / `exts` 调用迁移、删旧方法 | jw238-e5 | 进行中 |
+| 11.2 mlirpass `behaviors/` 调用迁移 | jw238-cf | 等 Ref 提交 |
+| 11.2 mlirpass `passes/` 调用迁移 | jw238-f2 | 等 Ref 提交 |
+| 11.3 类型视图、`Const` 方法、fold 认常量 | jw238-cf | 进行中 |
+| 11.3 passes/ 调用换成类型视图 | jw238-f2 | 等视图提交 |
+| 11.4 泛型 `Table<H>` | jw238-cf | 进行中 |
+| 11.5 regalloc2 方案 | jw238-e5 | 待用户拍板 |
+| 11.6 删除 `ext.rs` 与 `Rewriter` 代理 | jw238-cf | 随 11.2 / 11.3 |
+
+### 11.8 规矩
+
+- 每步只要求 `cargo check` 通过；测试由负责测试的会话跑。迁完一块用 bench 看 canonicalize 指令数，产物速度不能退。
+- 只提交自己的改动（`git commit -- <路径>` 或临时索引），不撤别人的暂存；搬代码用脚本，不手抄。
+- 不加自由函数、不加扩展 trait、不加 `pub mod`；`pub` 取最小可见性。
