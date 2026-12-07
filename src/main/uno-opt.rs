@@ -77,7 +77,7 @@ const PASSES: [(&str, &str); 24] = [
     ("convert-scf-to-cf", "scf → cf"),
     ("convert-ub-to-llvm", "ub → llvm（选项 index-bitwidth=N）"),
     ("expand-strided-metadata", "展开 memref 的 strided 元数据"),
-    ("finalize-memref-to-llvm", "memref → llvm（选项 index-bitwidth=N）"),
+    ("finalize-memref-to-llvm", "memref → llvm（选项 index-bitwidth=N、use-aligned-alloc、use-generic-functions）"),
     ("lower-affine", "affine → scf / arith"),
     ("reconcile-unrealized-casts", "消掉成对的 unrealized_conversion_cast"),
     ("llvm-request-c-wrappers", "给每个 func.func 加 llvm.emit_c_interface"),
@@ -203,7 +203,9 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
         "convert-scf-to-cf" => no_opts(&kv).map(|()| Box::new(ScfToCf::new()) as Box<dyn Pass>),
         "convert-ub-to-llvm" => llvm_types(name, &kv, &[]).map(|(t, _)| Box::new(UbToLlvm::new(t)) as Box<dyn Pass>),
         "expand-strided-metadata" => no_opts(&kv).map(|()| Box::new(ExpandStridedMetadata::new()) as Box<dyn Pass>),
-        "finalize-memref-to-llvm" => llvm_types(name, &kv, &[]).map(|(t, _)| Box::new(MemRefToLlvm::new(t)) as Box<dyn Pass>),
+        "finalize-memref-to-llvm" => llvm_types(name, &kv, &["use-aligned-alloc", "use-generic-functions"]).map(|(t, f)| {
+            Box::new(MemRefToLlvm::new(t).use_aligned_alloc(f.contains(&"use-aligned-alloc")).use_generic_functions(f.contains(&"use-generic-functions"))) as Box<dyn Pass>
+        }),
         "lower-affine" => no_opts(&kv).map(|()| Box::new(AffineToScf::new()) as Box<dyn Pass>),
         "reconcile-unrealized-casts" => no_opts(&kv).map(|()| Box::new(ReconcileUnrealizedCasts::new()) as Box<dyn Pass>),
         "llvm-request-c-wrappers" => no_opts(&kv).map(|()| Box::new(RequestCWrappers::new()) as Box<dyn Pass>),
