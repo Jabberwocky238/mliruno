@@ -58,11 +58,13 @@ pub(super) struct Raw {
     pub(super) imm: Option<u8>,
     /// EVEX 内存操作数 disp8*N 压缩的 N（1：不压缩）
     pub(super) n: u8,
+    /// 32 位模式（只有 0..8 号寄存器，32 位寻址）
+    pub(super) m32: bool,
 }
 
 impl Default for Raw {
     fn default() -> Self {
-        Self { evex: false, map: M0F, pp: NP, w: false, l: 0, opcode: 0, reg: 0, vvvv: 0, rm: Rm::Reg(0), aaa: 0, z: false, b: false, imm: None, n: 1 }
+        Self { evex: false, map: M0F, pp: NP, w: false, l: 0, opcode: 0, reg: 0, vvvv: 0, rm: Rm::Reg(0), aaa: 0, z: false, b: false, imm: None, n: 1, m32: false }
     }
 }
 
@@ -80,6 +82,14 @@ impl Raw {
     /// 编码的字节，以及符号位移要登记的 fixup（指令内位置，种类，目标，addend）
     pub(super) fn encode(&self, op: &str) -> Result<(Vec<u8>, Option<(usize, FixupKind, Target, i64)>), PrintError> {
         let mut b = Vec::with_capacity(16);
+        if self.m32 && (self.reg > 7 || self.vvvv > 7 || matches!(self.rm, Rm::Reg(m) if m > 7)) {
+            return Err(PrintError::new(format!("{op}: 32 位模式只能用 0..8 号寄存器")));
+        }
+        if let Rm::Mem(m) = &self.rm
+            && m.addr32_prefix(self.m32)
+        {
+            b.push(0x67);
+        }
         let (r, rr) = (self.reg >> 3 & 1, self.reg >> 4 & 1);
         let (x, bb) = match &self.rm {
             Rm::Reg(m) => (if self.evex { m >> 4 & 1 } else { 0 }, m >> 3 & 1),
@@ -104,7 +114,7 @@ impl Raw {
         }
         b.push(self.opcode);
         let rm = self.compressed();
-        let fixup = write_modrm(&mut b, self.reg, &rm, op)?.map(|(at, kind, s)| (at, kind, Target::Symbol(s.name.clone()), s.addend));
+        let fixup = write_modrm(&mut b, self.reg, &rm, self.m32, op)?.map(|(at, kind, s)| (at, kind, Target::Symbol(s.name.clone()), s.addend));
         if let Some(i) = self.imm {
             b.push(i);
         }
@@ -132,8 +142,8 @@ impl Raw {
 
 /// 读一条 VEX / EVEX 指令的编码字段与字节数；`imm` 为是否带 imm8，`n` 为 EVEX disp8*N 的 N。
 /// 寄存器形式里 r/m 的高位（VEX 的 B，EVEX 的 B 与 X）已并入编号。
-pub(super) fn decode(b: &[u8], imm: bool, n: u8) -> Option<(Raw, usize)> {
-    let mut r = Raw { n, ..Raw::default() };
+pub(super) fn decode(b: &[u8], imm: bool, n: u8, m32: bool) -> Option<(Raw, usize)> {
+    let mut r = Raw { n, m32, ..Raw::default() };
     // 前缀之后的位置；R̄X̄B̄、R̄'、V̄' 已取反还原
     let (len, rx, xx, bx, rr, vhi) = match *b.first()? {
         0xC5 => {
@@ -174,7 +184,7 @@ pub(super) fn decode(b: &[u8], imm: bool, n: u8) -> Option<(Raw, usize)> {
     r.vvvv |= vhi << 4;
     r.opcode = *b.get(len)?;
     let rex = rx << 2 | xx << 1 | bx;
-    let (reg, rm, mlen) = modrm(b.get(len + 1..)?, rex)?;
+    let (reg, rm, mlen) = modrm(b.get(len + 1..)?, rex, m32)?;
     r.reg = reg | rr << 4;
     r.rm = match rm {
         // EVEX 寄存器形式：X 是 r/m 的第 4 位
@@ -202,7 +212,7 @@ pub(super) fn decode(b: &[u8], imm: bool, n: u8) -> Option<(Raw, usize)> {
 
 /// 内存操作数 `[base]`（`index` 为 `Some`：`[base + index]`，SIB、倍数 1）
 pub(super) fn mem(base: u8, index: Option<u8>) -> Rm {
-    Rm::Mem(MemPhys { base: Some(base), index, scale: 1, disp: Disp::Imm(0), rip: false, disp_len: 0, sib: false })
+    Rm::Mem(MemPhys { base: Some(base), index, scale: 1, disp: Disp::Imm(0), rip: false, disp_len: 0, sib: false, a32: false })
 }
 
 /// 读到的内存操作数是不是 `[base]` / `[base + index]`（无位移、倍数 1），是则给 (base, index)
@@ -603,7 +613,7 @@ impl VForm {
     pub(super) fn mc_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<VOps, ParseError> {
         let b = p.peek_bytes();
         let bad = |p: &McCursor<'_>| p.err(format!("不是 {} 的编码", self.op));
-        let Some((r, n)) = decode(b, self.imm.is_some(), 1) else { return bad(p) };
+        let Some((r, n)) = decode(b, self.imm.is_some(), 1, false) else { return bad(p) };
         if r.evex != self.evex || r.map != self.map || r.pp != self.pp || self.w.is_some_and(|w| w != r.w) || r.opcode != self.opcode || r.imm != self.imm {
             return bad(p);
         }
@@ -715,7 +725,7 @@ pub(super) fn mask_text(k: u8, z: bool) -> String {
 /// 读机器码时的公共核对：解得出、重新编码逐字节一致；给出字段与字节数
 pub(super) fn decode_exact(p: &McCursor<'_>, imm: bool, op: &str) -> Result<(Raw, usize), ParseError> {
     let b = p.peek_bytes();
-    let Some((r, n)) = decode(b, imm, 1) else { return p.err(format!("不是 {op} 的编码")) };
+    let Some((r, n)) = decode(b, imm, 1, false) else { return p.err(format!("不是 {op} 的编码")) };
     let mut again = McOut::new();
     if r.emit(&mut again, op).is_err() || again.as_bytes() != &b[..n] {
         return p.err(format!("{op}：编码不是本方言能逐字节读回的形式"));
@@ -756,7 +766,7 @@ mod tests {
     /// EVEX 内存操作数的 disp8*N（参考：llvm-mc `vdpbf16ps zmm0, zmm1, zmmword ptr [rax + 64]` 等）
     #[test]
     fn disp8n() {
-        let at = |d: i64| Rm::Mem(MemPhys { base: Some(0), index: None, scale: 1, disp: Disp::Imm(d), rip: false, disp_len: 0, sib: false });
+        let at = |d: i64| Rm::Mem(MemPhys { base: Some(0), index: None, scale: 1, disp: Disp::Imm(d), rip: false, disp_len: 0, sib: false, a32: false });
         let r = |d| Raw { evex: true, map: M0F38, pp: PF3, l: 2, opcode: 0x52, vvvv: 1, rm: at(d), n: 64, ..Raw::default() };
         // [rax + 64]：1 字节位移 1
         assert_eq!(bytes(&r(64)), [0x62, 0xF2, 0x76, 0x48, 0x52, 0x40, 0x01]);
@@ -765,7 +775,7 @@ mod tests {
         // 读回
         for d in [64, 32, -8192, 0] {
             let b = bytes(&r(d));
-            let (back, n) = decode(&b, false, 64).unwrap();
+            let (back, n) = decode(&b, false, 64, false).unwrap();
             assert_eq!(n, b.len());
             assert_eq!(bytes(&back), b, "{d}");
         }

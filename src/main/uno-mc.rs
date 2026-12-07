@@ -5,7 +5,7 @@
 //! - `--disassemble`：读文本形式的字节（`0x20 0x40 0x00 0x91`、`[0x20,0x40,..]`，每行一段），反汇编成汇编。
 //! - 标签行原样输出，伪指令（`.` 开头）暂不处理、原样输出。出错报到 stderr（`文件:行:列: error: ..`）后继续下一条，最后退出码为 1。
 //!
-//! 架构由 `--triple` 选（aarch64、riscv64 / riscv32、x86_64）。
+//! 架构由 `--triple` 选（aarch64、riscv64 / riscv32、x86_64、i386 / i686）。
 
 use std::fs;
 use std::io::{self, Read, Write};
@@ -22,7 +22,7 @@ use mliruno::format::{Dialects, SsaCfg, Target};
 #[derive(Parser)]
 #[command(name = "uno-mc", about = "汇编 / 反汇编（对应 llvm-mc）", disable_help_flag = true)]
 struct Cli {
-    /// 目标三元组：aarch64、riscv64、riscv32、x86_64（只看架构部分）
+    /// 目标三元组：aarch64、riscv64、riscv32、x86_64、i386 / i686（只看架构部分）
     #[arg(long = "triple", visible_alias = "arch", default_value = "aarch64")]
     triple: String,
     /// 扩展（`+c,+m`）；只认得的生效，其余忽略
@@ -101,6 +101,10 @@ impl Arch {
             }
             "x86_64" | "x86-64" => {
                 d.add(X86::default());
+                ("x86", "#")
+            }
+            "i386" | "i486" | "i586" | "i686" => {
+                d.add(X86::i386());
                 ("x86", "#")
             }
             _ => return Err(format!("不支持的三元组 `{triple}`")),

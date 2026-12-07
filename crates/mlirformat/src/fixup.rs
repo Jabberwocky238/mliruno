@@ -79,6 +79,11 @@ impl<'d> McOut<'d> {
         Self { dialects: Some(ds), ..Self::default() }
     }
 
+    /// 方言 `ns` 的机器模式（[`Dialect::mode`](crate::Dialect::mode)；不知道方言集合时为 0）
+    pub fn mode(&self, ns: &str) -> u32 {
+        self.dialects.map_or(0, |d| d.mode(ns))
+    }
+
     /// 完整名为 `name` 的 op 已注册（扩展是否启用就看它的 op 有没有注册）
     pub fn has_op(&self, name: &str) -> bool {
         self.dialects.is_some_and(|d| d.has_op(name))

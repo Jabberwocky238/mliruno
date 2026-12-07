@@ -1,6 +1,7 @@
 //! 编码与解码的零件：ModRM / SIB / 位移、立即数（传统编码与 VEX / EVEX 共用；整条传统指令见 `sdm.rs`）。不是 op。
 //!
-//! 只做 64 位寻址（不出 67 前缀）。
+//! 64 位模式里基址、变址为 32 位寄存器时出 `67` 前缀；32 位模式（`X86::i386`）只用 32 位寻址，没有 rip 相对，
+//! `[disp32]` 不带 SIB。不做 16 位寻址。
 
 use alloc::format;
 use alloc::vec::Vec;
@@ -20,6 +21,15 @@ pub(super) struct MemPhys {
     pub(super) rip: bool,
     pub(super) disp_len: u8,
     pub(super) sib: bool,
+    /// 基址、变址是 32 位寄存器（没有基址、变址时为 `false`）
+    pub(super) a32: bool,
+}
+
+impl MemPhys {
+    /// 64 位模式里要 `67` 前缀（32 位寻址）
+    pub(super) fn addr32_prefix(&self, m32: bool) -> bool {
+        self.a32 && !m32
+    }
 }
 
 /// ModRM 的 r/m：寄存器或内存
@@ -42,7 +52,8 @@ fn canonical_disp_len(base: Option<u8>, rip: bool, disp: &Disp) -> u8 {
 
 /// 写 ModRM（及 SIB、位移）：`reg` 为 reg 字段（只取低 3 位）。返回位移里符号要登记的 fixup（字节位置、种类、符号）。
 /// 传统编码与 VEX / EVEX 共用。
-pub(super) fn write_modrm<'m>(b: &mut Vec<u8>, reg: u8, rm: &'m Rm, op: &str) -> Result<Option<(usize, FixupKind, &'m Symbol)>, PrintError> {
+/// `m32`：32 位模式。
+pub(super) fn write_modrm<'m>(b: &mut Vec<u8>, reg: u8, rm: &'m Rm, m32: bool, op: &str) -> Result<Option<(usize, FixupKind, &'m Symbol)>, PrintError> {
     let m = match rm {
         Rm::Reg(r) => {
             b.push(0xC0 | (reg & 7) << 3 | (r & 7));
@@ -58,7 +69,17 @@ pub(super) fn write_modrm<'m>(b: &mut Vec<u8>, reg: u8, rm: &'m Rm, op: &str) ->
     if (len == 1 && i8::try_from(v).is_err()) || i32::try_from(v).is_err() {
         return Err(PrintError::new(format!("{op}: 位移 {v} 超出 {} 字节", len)));
     }
-    if m.rip {
+    let regs = m.base.is_some() || m.index.is_some();
+    if m32 && (m.rip || (regs && !m.a32) || m.base.is_some_and(|r| r > 7) || m.index.is_some_and(|r| r > 7)) {
+        return Err(PrintError::new(format!("{op}: 32 位模式只能用 eax..edi 寻址，没有 rip 相对")));
+    }
+    if m.rip && m.a32 {
+        return Err(PrintError::new(format!("{op}: 不支持 eip 相对")));
+    }
+    if m32 && !regs && !m.sib {
+        // 32 位模式的 [disp32]：mod 00、r/m 101，不带 SIB
+        b.push((reg & 7) << 3 | 5);
+    } else if m.rip {
         b.push((reg & 7) << 3 | 5);
     } else {
         let need_sib = m.index.is_some() || m.base.is_none_or(|b| b & 7 == 4) || m.sib;
@@ -92,8 +113,8 @@ pub(super) fn write_modrm<'m>(b: &mut Vec<u8>, reg: u8, rm: &'m Rm, op: &str) ->
     Ok(fixup)
 }
 
-/// 读 ModRM（及 SIB、位移）：返回 reg 字段（含 REX.R）、r/m、字节数
-pub(super) fn modrm(b: &[u8], rex: u8) -> Option<(u8, Rm, usize)> {
+/// 读 ModRM（及 SIB、位移）：返回 reg 字段（含 REX.R）、r/m、字节数。`m32`：32 位模式（32 位寻址）
+pub(super) fn modrm(b: &[u8], rex: u8, m32: bool) -> Option<(u8, Rm, usize)> {
     let m = *b.first()?;
     let (md, reg, rm) = (m >> 6, (m >> 3 & 7) | (rex >> 2 & 1) << 3, m & 7);
     let (rx, rb) = ((rex >> 1 & 1) << 3, (rex & 1) << 3);
@@ -101,7 +122,7 @@ pub(super) fn modrm(b: &[u8], rex: u8) -> Option<(u8, Rm, usize)> {
         return Some((reg, Rm::Reg(rm | rb), 1));
     }
     let mut len = 1;
-    let mut mp = MemPhys { base: None, index: None, scale: 1, disp: Disp::Imm(0), rip: false, disp_len: 0, sib: false };
+    let mut mp = MemPhys { base: None, index: None, scale: 1, disp: Disp::Imm(0), rip: false, disp_len: 0, sib: false, a32: false };
     let mut dlen = match md {
         1 => 1,
         2 => 4,
@@ -123,10 +144,11 @@ pub(super) fn modrm(b: &[u8], rex: u8) -> Option<(u8, Rm, usize)> {
             if s >> 6 != 0 {
                 return None;
             }
-            mp.sib = mp.base.is_some_and(|b| b & 7 != 4);
+            // 32 位模式的 [disp32] 本不用 SIB
+            mp.sib = mp.base.is_some_and(|b| b & 7 != 4) || (m32 && mp.base.is_none());
         }
     } else if rm == 5 && md == 0 {
-        mp.rip = true;
+        mp.rip = !m32;
         dlen = 4;
     } else {
         mp.base = Some(rm | rb);
@@ -138,6 +160,7 @@ pub(super) fn modrm(b: &[u8], rex: u8) -> Option<(u8, Rm, usize)> {
     };
     len += dlen as usize;
     mp.disp = Disp::Imm(v);
+    mp.a32 = m32 && (mp.base.is_some() || mp.index.is_some());
     if dlen != canonical_disp_len(mp.base, mp.rip, &mp.disp) {
         mp.disp_len = dlen;
     }

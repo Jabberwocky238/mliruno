@@ -99,6 +99,6 @@ mod tests {
 
     #[test]
     fn rejects() {
-        rejects_asm::<SubRm>(&["sub rax, dword ptr [rcx]", "sub rax, [ecx]"]);
+        rejects_asm::<SubRm>(&["sub rax, dword ptr [rcx]", "sub rax, [cx]"]);
     }
 }

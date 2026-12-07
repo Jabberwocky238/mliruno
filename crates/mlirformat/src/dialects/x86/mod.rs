@@ -232,6 +232,8 @@ pub use xor_rr::XorRr;
 #[derive(Debug)]
 pub struct X86 {
     ops: OpTable,
+    /// 机器模式（[`Dialect::mode`]）：0 为 64 位，[`sdm::MODE32`] 为 32 位
+    mode: u32,
 }
 
 impl Dialect for X86 {
@@ -248,9 +250,18 @@ impl Dialect for X86 {
     fn fixups(&self) -> Option<alloc::boxed::Box<dyn crate::Fixups>> {
         Some(alloc::boxed::Box::new(X86Fixups))
     }
+
+    fn mode(&self) -> u32 {
+        self.mode
+    }
 }
 
 impl X86 {
+    /// 32 位模式（i386 三元组）：同一套 op，编码不带 REX，32 位寻址，没有 rip 相对
+    pub fn i386() -> Self {
+        Self { mode: sdm::MODE32, ..Self::default() }
+    }
+
     /// 注册上游 MLIR x86 方言的向量 op（`x86.avx*`、`x86.amx.*`）
     pub fn register_vector(&mut self) -> &mut Self {
         self.register_op::<TileLoadOp>();
@@ -316,7 +327,7 @@ impl X86 {
 
 impl Default for X86 {
     fn default() -> Self {
-        let mut d = Self { ops: OpTable::new() };
+        let mut d = Self { ops: OpTable::new(), mode: 0 };
         d.register_vector();
         simd::register(&mut d);
         d.register_op::<AddRr>();

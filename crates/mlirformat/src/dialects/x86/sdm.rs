@@ -369,7 +369,12 @@ pub(super) struct Args {
     /// 落空目标（条件跳转的第二个 successor）
     pub(super) falls: Option<BlockId>,
     pub(super) ext: Ext,
+    /// 32 位模式（[`MODE32`]；op 不填，编码、解码、汇编读入时按方言的模式定）
+    pub(super) m32: bool,
 }
+
+/// x86 方言的机器模式（[`crate::Dialect::mode`]）：32 位保护模式。其余为 64 位模式
+pub(super) const MODE32: u32 = 32;
 
 /// 解码的结果
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -580,8 +585,14 @@ fn bytes(r: &Row, a: &Args, op: &str) -> Result<(Vec<u8>, Vec<Pending>), PrintEr
     if a.ops.iter().any(|x| matches!(x, Arg::Reg(16..))) {
         return Err(PrintError::new(format!("{op}: 传统编码只能用 0..16 号寄存器")));
     }
+    if a.m32 && (r.w || a.ops.iter().any(|x| matches!(x, Arg::Reg(8..))) || r.ops.contains(&Opnd::R(64)) || (r.ops.is_empty() && a.size == 64)) {
+        return Err(PrintError::new(format!("{op}: 32 位模式没有 REX（64 位操作、8..15 号寄存器）")));
+    }
     let mut b = Vec::with_capacity(16);
     let mut fixups = Vec::new();
+    if matches!(arg(r, a, Slot::Rm), Some(Arg::Mem(m)) if m.addr32_prefix(a.m32)) {
+        b.push(0x67);
+    }
     b.extend_from_slice(r.prefix);
     let reg_num = |x: Option<&Arg>| match x {
         Some(Arg::Reg(n)) => Some(*n),
@@ -609,6 +620,9 @@ fn bytes(r: &Row, a: &Args, op: &str) -> Result<(Vec<u8>, Vec<Pending>), PrintEr
     let rex8 = a.ops.iter().zip(r.en).enumerate().any(|(i, (x, s))| byte_reg(i) && matches!((s, x), (Slot::Reg | Slot::Rm | Slot::Opc, Arg::Reg(4..=7))));
     let bits = u8::from(r.w) << 3 | (reg >> 3 & 1) << 2 | (x >> 3 & 1) << 1 | (bb >> 3 & 1);
     if bits != 0 || rex8 {
+        if a.m32 {
+            return Err(PrintError::new(format!("{op}: 32 位模式没有 REX（spl / bpl / sil / dil）")));
+        }
         b.push(0x40 | bits);
     }
     b.extend_from_slice(r.opcode);
@@ -620,7 +634,7 @@ fn bytes(r: &Row, a: &Args, op: &str) -> Result<(Vec<u8>, Vec<Pending>), PrintEr
     }
     if r.reg != RegField::None {
         let rm = rm.ok_or_else(|| PrintError::new(format!("{op}: ModRM.r/m 缺操作数")))?;
-        if let Some((at, kind, s)) = write_modrm(&mut b, reg, &rm, op)? {
+        if let Some((at, kind, s)) = write_modrm(&mut b, reg, &rm, a.m32, op)? {
             fixups.push((at, kind, Target::Symbol(s.name.clone()), s.addend));
         }
     }
@@ -711,11 +725,13 @@ fn raw(r: &Row, a: &Args, op: &str) -> Result<Raw, PrintError> {
         b,
         imm,
         n,
+        m32: a.m32,
     })
 }
 
 /// 编码：取一行（见 [`choose`]）写出
 pub(super) fn encode(rows: &[Row], a: &Args, out: &mut McOut, op: &str) -> Result<(), PrintError> {
+    let a = &Args { m32: out.mode("x86") == MODE32, ..a.clone() };
     let i = choose(rows, a, op)?;
     let (b, fixups) = bytes(&rows[i], a, op)?;
     out.bytes(&b);
@@ -740,16 +756,17 @@ fn row_cls(r: &Row) -> Vec<Opnd> {
 }
 
 /// 按行 `r` 读 `b`：给出操作数、条件码、掩码等与字节数（不合这一行为 `None`）
-fn read_row(r: &Row, b: &[u8]) -> Option<(Vec<Arg>, u8, Ext, usize)> {
+fn read_row(r: &Row, b: &[u8], m32: bool) -> Option<(Vec<Arg>, u8, Ext, usize)> {
     if r.vx.esc != Esc::Legacy {
-        return read_vrow(r, b);
+        return read_vrow(r, b, m32);
     }
     let mut at = r.prefix.len();
     if b.get(..at)? != r.prefix {
         return None;
     }
     let rex = match b.get(at) {
-        Some(&x) if x & 0xF0 == 0x40 => {
+        // 32 位模式里 40..4F 是 inc / dec
+        Some(&x) if x & 0xF0 == 0x40 && !m32 => {
             at += 1;
             x
         }
@@ -774,7 +791,7 @@ fn read_row(r: &Row, b: &[u8]) -> Option<(Vec<Arg>, u8, Ext, usize)> {
     let mut reg = None;
     let mut rm = None;
     if r.reg != RegField::None {
-        let (rg, m, len) = modrm(b.get(at..)?, rex)?;
+        let (rg, m, len) = modrm(b.get(at..)?, rex, m32)?;
         if let RegField::Digit(d) = r.reg
             && rg != d
         {
@@ -819,9 +836,9 @@ fn read_row(r: &Row, b: &[u8]) -> Option<(Vec<Arg>, u8, Ext, usize)> {
 }
 
 /// 按 VEX / EVEX 行 `r` 读 `b`
-fn read_vrow(r: &Row, b: &[u8]) -> Option<(Vec<Arg>, u8, Ext, usize)> {
+fn read_vrow(r: &Row, b: &[u8], m32: bool) -> Option<(Vec<Arg>, u8, Ext, usize)> {
     let has_imm = r.imm != ImmKind::None;
-    let (raw, len) = vex_decode(b, has_imm, 1)?;
+    let (raw, len) = vex_decode(b, has_imm, 1, m32)?;
     if raw.evex != (r.vx.esc == Esc::Evex) || raw.map != r.vx.map || raw.pp != r.vx.pp || raw.opcode != r.opcode[0] {
         return None;
     }
@@ -894,11 +911,31 @@ fn read_vrow(r: &Row, b: &[u8]) -> Option<(Vec<Arg>, u8, Ext, usize)> {
 
 /// 解码：依次试各行，读得出、按同一行重新编码逐字节一致的第一行
 pub(super) fn decode(rows: &[Row], p: &McCursor<'_>, op: &str) -> Result<Decoded, ParseError> {
-    let b = p.peek_bytes();
+    let all = p.peek_bytes();
+    let m32 = p.mode() == MODE32;
+    // 64 位模式里的 `67`：32 位寻址
+    let a67 = !m32 && all.first() == Some(&0x67);
+    let b = if a67 { &all[1..] } else { all };
     for (i, r) in rows.iter().enumerate() {
-        let Some((ops, cc, ext, len)) = read_row(r, b) else { continue };
-        let a = Args { size: r.size, ops, cc, row: Some(i), falls: None, ext };
-        if bytes(r, &a, op).is_ok_and(|(again, _)| again == b[..len]) {
+        let Some((mut ops, cc, ext, len)) = read_row(r, b, m32) else { continue };
+        if a67 {
+            let mut regs = false;
+            for x in &mut ops {
+                if let Arg::Mem(m) = x
+                    && (m.base.is_some() || m.index.is_some())
+                    && !m.rip
+                {
+                    m.a32 = true;
+                    regs = true;
+                }
+            }
+            if !regs {
+                continue;
+            }
+        }
+        let len = len + usize::from(a67);
+        let a = Args { size: r.size, ops, cc, row: Some(i), falls: None, ext, m32 };
+        if bytes(r, &a, op).is_ok_and(|(again, _)| again == all[..len]) {
             let canonical = choose(rows, &Args { row: None, ..a.clone() }, op) == Ok(i);
             return Ok(Decoded { row: i, canonical, size: r.size, ops: a.ops, cc, len, ext: a.ext });
         }
@@ -1078,7 +1115,7 @@ pub(super) fn asm_parse(rows: &[Row], p: &mut AsmCursor<'_>, op: &str) -> Result
                 (c, _) => *c,
             })
             .collect();
-        let a = Args { size: r.size, ops: ops.iter().map(|(_, x)| x.clone()).collect(), row: force.map(|_| i), ext: Ext { cls, ..e.clone() }, ..Args::default() };
+        let a = Args { size: r.size, ops: ops.iter().map(|(_, x)| x.clone()).collect(), row: force.map(|_| i), ext: Ext { cls, ..e.clone() }, m32: p.mode() == MODE32, ..Args::default() };
         if bytes(r, &a, op).is_err() {
             continue;
         }

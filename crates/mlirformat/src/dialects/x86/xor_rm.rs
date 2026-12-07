@@ -99,6 +99,6 @@ mod tests {
 
     #[test]
     fn rejects() {
-        rejects_asm::<XorRm>(&["xor rax, dword ptr [rcx]", "xor rax, [ecx]"]);
+        rejects_asm::<XorRm>(&["xor rax, dword ptr [rcx]", "xor rax, [cx]"]);
     }
 }

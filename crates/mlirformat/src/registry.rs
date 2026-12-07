@@ -261,6 +261,12 @@ pub trait Dialect {
         None
     }
 
+    /// 本方言的机器模式（含义由方言定，如 x86 的 64 / 32 位；默认 0）。汇编、机器码读写时由
+    /// [`AsmCursor::mode`](crate::AsmCursor::mode)、[`McCursor::mode`](crate::McCursor::mode)、[`McOut::mode`](crate::McOut::mode) 取得。
+    fn mode(&self) -> u32 {
+        0
+    }
+
     /// 注册 op 类型 `T`（重复注册覆盖原项，汇编 / 机器码登记一并清掉）。
     ///
     /// # Panics
@@ -417,6 +423,8 @@ struct Machine {
     mnemonics: HashMap<&'static str, SmallVec<[u32; 4]>>,
     decoder: Decoder,
     fixups: Option<Box<dyn Fixups>>,
+    /// [`Dialect::mode`]
+    mode: u32,
 }
 
 impl core::fmt::Debug for dyn Fixups {
@@ -456,6 +464,7 @@ impl Dialects {
         if fixups.is_some() {
             machine.fixups = fixups;
         }
+        machine.mode = d.mode();
         for entry in table.entries {
             let name = alloc::format!("{}.{}", D::NAMESPACE, entry.ir.name());
             let kind = self.kinds.len() as u32;
@@ -543,6 +552,11 @@ impl Dialects {
     }
 
     /// 方言 `ns` 中助记符 `m` 的候选 op（注册次序）
+    /// 方言 `ns` 的机器模式（[`Dialect::mode`]；没有这个方言为 0）
+    pub fn mode(&self, ns: &str) -> u32 {
+        self.machines.get(ns).map_or(0, |t| t.mode)
+    }
+
     pub fn by_mnemonic(&self, ns: &str, m: &str) -> &[u32] {
         self.machines.get(ns).and_then(|t| t.mnemonics.get(m)).map_or(&[], |v| v.as_slice())
     }

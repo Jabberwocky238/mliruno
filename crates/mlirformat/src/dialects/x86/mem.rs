@@ -107,8 +107,8 @@ impl Mem {
             if w == "rip" && !neg {
                 m.rip = true;
             } else if let Some(r) = Gpr::from_asm(w) {
-                if neg || r.size != Size::Q {
-                    return p.err("基址 / 变址须是 64 位寄存器");
+                if neg || !matches!(r.size, Size::Q | Size::D) {
+                    return p.err("基址 / 变址须是 64 / 32 位寄存器");
                 }
                 if p.eat("*") {
                     let s = asm_int(p)?;
@@ -129,8 +129,8 @@ impl Mem {
                 let v = asm_int(p)?;
                 if !neg && p.eat("*") {
                     let r = asm_gpr(p)?;
-                    if index.is_some() || r.size != Size::Q {
-                        return p.err("变址重复或不是 64 位寄存器");
+                    if index.is_some() || !matches!(r.size, Size::Q | Size::D) {
+                        return p.err("变址重复或不是 64 / 32 位寄存器");
                     }
                     m.scale = valid_scale(v).map_or_else(|| p.err("倍数只能是 1 / 2 / 4 / 8"), Ok)?;
                     index = Some(r);
@@ -159,6 +159,14 @@ impl Mem {
         if index.is_some_and(|i| i.num == Some(super::reg::RSP)) {
             return p.err("rsp 不能作变址");
         }
+        let (a32, mixed) = match (base, index) {
+            (Some(b), Some(i)) => (b.size == Size::D, b.size != i.size),
+            (Some(r), None) | (None, Some(r)) => (r.size == Size::D, false),
+            (None, None) => (false, false),
+        };
+        if mixed || (a32 && m.rip) {
+            return p.err("基址、变址须同为 64 位或同为 32 位寄存器（32 位时不能 rip 相对）");
+        }
         Ok(MemPhys {
             base: base.and_then(|b| b.num),
             index: index.and_then(|i| i.num),
@@ -167,6 +175,7 @@ impl Mem {
             rip: m.rip,
             disp_len: m.disp_len,
             sib: m.sib,
+            a32,
         })
     }
 
@@ -182,7 +191,13 @@ impl Mem {
         if index == Some(super::reg::RSP) {
             return Err(PrintError::new(format!("{op}: rsp 不能作变址")));
         }
+        // 基址、变址都是 32 位寄存器时为 32 位寻址，否则按 64 位（只看物理编号）
+        let mut sizes = Vec::new();
+        for v in [self.base, self.index].into_iter().flatten() {
+            sizes.push(gpr_of(ssa, v, op)?.size);
+        }
         Ok(MemPhys {
+            a32: !sizes.is_empty() && sizes.iter().all(|s| *s == Size::D),
             base: reg(self.base)?,
             index,
             scale: self.scale,
@@ -197,7 +212,7 @@ impl Mem {
     pub(super) fn read<'a>(ssa: &mut SsaCfg<'a>, p: &mut impl Track, m: MemPhys) -> Self {
         let mut reg = |n: Option<u8>| {
             n.map(|n| {
-                let g = Gpr::q(n);
+                let g = if m.a32 { Gpr::new(Size::D, n) } else { Gpr::q(n) };
                 Track::read_reg(p, ssa, g.unit(), g.into())
             })
         };
@@ -355,7 +370,7 @@ mod addr_tests {
 impl MemPhys {
     /// 汇编：`[rcx + 4*rdx + 8]`、`[rip + foo+8]`、`[16]`
     pub(super) fn asm(&self) -> String {
-        let reg = |n: u8| Gpr::q(n).asm_name().unwrap_or("?");
+        let reg = |n: u8| if self.a32 { Gpr::new(Size::D, n) } else { Gpr::q(n) }.asm_name().unwrap_or("?");
         let mut parts: Vec<String> = Vec::new();
         if self.rip {
             parts.push(String::from("rip"));

@@ -58,12 +58,24 @@ pub struct McCursor<'s> {
     insn: usize,
     flow: Flow,
     targets: Targets,
+    /// 方言的机器模式（[`Dialect::mode`](crate::Dialect::mode)）
+    mode: u32,
 }
 
 impl<'s> McCursor<'s> {
     /// 读 `src` 里的单条指令，落在块 `block`
     pub fn new(src: &'s [u8], block: BlockId) -> Self {
-        Self { src, pos: 0, insn: 0, flow: Flow::new(block, None), targets: Targets::Alone(BTreeMap::new()) }
+        Self { src, pos: 0, insn: 0, flow: Flow::new(block, None), targets: Targets::Alone(BTreeMap::new()), mode: 0 }
+    }
+
+    /// 同 [`new`](Self::new)，按机器模式 `mode` 读
+    pub fn with_mode(src: &'s [u8], block: BlockId, mode: u32) -> Self {
+        Self { mode, ..Self::new(src, block) }
+    }
+
+    /// 方言的机器模式（[`Dialect::mode`](crate::Dialect::mode)）
+    pub fn mode(&self) -> u32 {
+        self.mode
     }
 
 
@@ -187,7 +199,8 @@ impl Dialects {
         let mut scratch = ssa.fork();
         let sr = scratch.create_region();
         let sb = scratch.add_block(sr);
-        let mut p = McCursor { src, pos: 0, insn: 0, flow: Flow::new(sb, None), targets: Targets::Scan(Vec::new()) };
+        let mode = self.mode(ns);
+        let mut p = McCursor { src, pos: 0, insn: 0, flow: Flow::new(sb, None), targets: Targets::Scan(Vec::new()), mode };
         let mut starts = BTreeSet::new();
         let mut cuts = BTreeSet::new();
         while !p.done() {
@@ -211,7 +224,7 @@ impl Dialects {
         };
         let mut blocks: BTreeMap<usize, BlockId> = cuts.iter().map(|&c| (c, ssa.create_block())).collect();
         blocks.insert(0, entry);
-        let mut p = McCursor { src, pos: 0, insn: 0, flow: Flow::new(entry, Some(region)), targets: Targets::Placed(blocks.clone()) };
+        let mut p = McCursor { src, pos: 0, insn: 0, flow: Flow::new(entry, Some(region)), targets: Targets::Placed(blocks.clone()), mode };
         let mut ops = Vec::new();
         while !p.done() {
             let start = p.pos();

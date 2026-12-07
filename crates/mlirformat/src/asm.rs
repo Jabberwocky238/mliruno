@@ -89,6 +89,8 @@ pub struct AsmCursor<'s> {
     insn_labels: BTreeMap<&'s str, Option<OpId>>,
     /// 刚读到、等下一条指令的指令标签
     pending: Option<&'s str>,
+    /// 方言的机器模式（[`Dialect::mode`](crate::Dialect::mode)）
+    mode: u32,
 }
 
 impl<'s> AsmCursor<'s> {
@@ -100,7 +102,17 @@ impl<'s> AsmCursor<'s> {
     /// 同 [`new`](Self::new)，另给 `src` 的 ASCII 小写副本 `fold`（助记符、寄存器名在它上面读）
     pub fn with_fold(src: &'s str, fold: &'s str, block: BlockId) -> Self {
         debug_assert_eq!(src.len(), fold.len());
-        Self { src, fold, pos: 0, flow: Flow::new(block, None), labels: BTreeMap::new(), insn_labels: BTreeMap::new(), pending: None }
+        Self { src, fold, pos: 0, flow: Flow::new(block, None), labels: BTreeMap::new(), insn_labels: BTreeMap::new(), pending: None, mode: 0 }
+    }
+
+    /// 方言的机器模式（[`Dialect::mode`](crate::Dialect::mode)）
+    pub fn mode(&self) -> u32 {
+        self.mode
+    }
+
+    /// 设机器模式
+    pub fn set_mode(&mut self, mode: u32) {
+        self.mode = mode;
     }
 
     pub fn pos(&self) -> usize {
@@ -312,7 +324,7 @@ impl Dialects {
         };
         let insn_labels = AsmCursor::scan_insn_labels(src);
         let fold = src.to_ascii_lowercase();
-        let mut p = AsmCursor { src, fold: &fold, pos: 0, flow: Flow::new(entry, Some(region)), labels: BTreeMap::new(), insn_labels, pending: None };
+        let mut p = AsmCursor { src, fold: &fold, pos: 0, flow: Flow::new(entry, Some(region)), labels: BTreeMap::new(), insn_labels, pending: None, mode: self.mode(ns) };
         let mut ops = Vec::new();
         while p.next_line() {
             let start = p.pos();

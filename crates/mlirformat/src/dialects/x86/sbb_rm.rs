@@ -102,6 +102,6 @@ mod tests {
 
     #[test]
     fn rejects() {
-        rejects_asm::<SbbRm>(&["sbb rax, dword ptr [rcx]", "sbb rax, [ecx]"]);
+        rejects_asm::<SbbRm>(&["sbb rax, dword ptr [rcx]", "sbb rax, [cx]"]);
     }
 }

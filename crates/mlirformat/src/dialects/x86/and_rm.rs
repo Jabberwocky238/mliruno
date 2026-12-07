@@ -99,6 +99,6 @@ mod tests {
 
     #[test]
     fn rejects() {
-        rejects_asm::<AndRm>(&["and rax, dword ptr [rcx]", "and rax, [ecx]"]);
+        rejects_asm::<AndRm>(&["and rax, dword ptr [rcx]", "and rax, [cx]"]);
     }
 }

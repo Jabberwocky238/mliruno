@@ -99,6 +99,6 @@ mod tests {
 
     #[test]
     fn rejects() {
-        rejects_asm::<OrRm>(&["or rax, dword ptr [rcx]", "or rax, [ecx]"]);
+        rejects_asm::<OrRm>(&["or rax, dword ptr [rcx]", "or rax, [cx]"]);
     }
 }

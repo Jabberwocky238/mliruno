@@ -101,6 +101,6 @@ mod tests {
 
     #[test]
     fn rejects() {
-        rejects_asm::<CmpRm>(&["cmp rax, dword ptr [rcx]", "cmp rax, [ecx]"]);
+        rejects_asm::<CmpRm>(&["cmp rax, dword ptr [rcx]", "cmp rax, [cx]"]);
     }
 }

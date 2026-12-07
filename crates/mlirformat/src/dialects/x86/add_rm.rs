@@ -99,6 +99,6 @@ mod tests {
 
     #[test]
     fn rejects() {
-        rejects_asm::<AddRm>(&["add rax, dword ptr [rcx]", "add rax, [ecx]"]);
+        rejects_asm::<AddRm>(&["add rax, dword ptr [rcx]", "add rax, [cx]"]);
     }
 }

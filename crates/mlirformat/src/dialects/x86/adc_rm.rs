@@ -102,6 +102,6 @@ mod tests {
 
     #[test]
     fn rejects() {
-        rejects_asm::<AdcRm>(&["adc rax, dword ptr [rcx]", "adc rax, [ecx]"]);
+        rejects_asm::<AdcRm>(&["adc rax, dword ptr [rcx]", "adc rax, [cx]"]);
     }
 }
