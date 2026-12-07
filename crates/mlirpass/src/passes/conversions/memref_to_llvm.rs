@@ -1389,6 +1389,16 @@ impl MemRefToLlvm {
         };
         let bitcast = value_ty != cmp_ty;
         let body = d.b.ssa.blocks(x.atomic_body)[0];
+        // 同 MLIR：产出的值不是区域里的 op 定义的、也不是当前值参数时报错（"result not defined in region"），op 原样留下
+        let yielded = d.b.ssa.operands(d.b.ssa.last_op(body)?)[0];
+        let inside = match d.b.ssa.def(yielded) {
+            mlirformat::Def::Result(p, _) => d.b.ssa.parent_block(p) == Some(body),
+            mlirformat::Def::Arg(blk, _) => blk == body,
+            mlirformat::Def::Forward => false,
+        };
+        if !inside {
+            return None;
+        }
         let init_block = d.b.ssa.parent_block(o).expect("op 在块里");
         let loop_block = d.b.ssa.split_block(o);
         let loop_arg = d.b.ssa.add_arg(loop_block, cmp_ty.clone(), None);

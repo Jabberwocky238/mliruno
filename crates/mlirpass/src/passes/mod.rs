@@ -8,6 +8,6 @@ mod conversions;
 mod manager;
 mod transforms;
 
-pub use conversions::{AffineToScf, ArithToLlvm, CfToLlvm, ExpandStridedMetadata, FuncToLlvm, IndexToLlvm, LlvmToRiscv, MathToLibm, MathToLlvm, MemRefToLlvm, UbToLlvm, LlvmTypes, ReconcileUnrealizedCasts, RequestCWrappers, ScfToCf};
+pub use conversions::{AffineToScf, ArithToLlvm, CfToLlvm, ComplexRange, ComplexToLlvm, ExpandStridedMetadata, FuncToLlvm, IndexToLlvm, LlvmToRiscv, MathToLibm, MathToLlvm, MemRefToLlvm, UbToLlvm, LlvmTypes, ReconcileUnrealizedCasts, RequestCWrappers, ScfToCf};
 pub use manager::PassManager;
 pub use transforms::{Canonicalize, GeneralizeTable, Inline, LinalgGeneralize, InlineTable, OpRule, LoopInvariantCodeMotion, Sccp, SymbolDce, CommonSubexpressionElimination, DeadCodeElimination, Mem2Reg, RegionSimplify, RiscvRegAlloc};

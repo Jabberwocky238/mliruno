@@ -19,7 +19,7 @@ use mliruno::format::dialects::builtin;
 use mliruno::format::{dialect, At, Dialects, Exec, SsaCfg};
 use mliruno::moremath::{ThreadMulti, ThreadSingle};
 use mliruno::pass::{
-    AffineToScf, ArithToLlvm, Canonicalize, CfToLlvm, CommonSubexpressionElimination, DeadCodeElimination, ExpandStridedMetadata, Inline, FuncToLlvm, IndexToLlvm, LlvmToRiscv, LoopInvariantCodeMotion, LlvmTypes, Sccp, MathToLibm, MathToLlvm,
+    AffineToScf, ArithToLlvm, Canonicalize, CfToLlvm, CommonSubexpressionElimination, ComplexRange, ComplexToLlvm, DeadCodeElimination, ExpandStridedMetadata, Inline, FuncToLlvm, IndexToLlvm, LlvmToRiscv, LoopInvariantCodeMotion, LlvmTypes, Sccp, MathToLibm, MathToLlvm,
     Mem2Reg, MemRefToLlvm, Pass, PassCx, PassManager, ReconcileUnrealizedCasts, RequestCWrappers, RegionSimplify, LinalgGeneralize, RiscvRegAlloc, ScfToCf, SymbolDce, UbToLlvm,
 };
 
@@ -62,7 +62,7 @@ struct Cli {
 
 /// 可以单独作为选项给出的 pass：（名字，说明）。名字也是 clap 的参数名，选项写在 `=` 后（`k=v` 以空格分隔），
 /// 如 `--canonicalize="region-simplify=aggressive"`、`--convert-func-to-llvm="index-bitwidth=32"`
-const PASSES: [(&str, &str); 24] = [
+const PASSES: [(&str, &str); 25] = [
     ("canonicalize", "规范化（选项 region-simplify=normal|aggressive）"),
     ("cse", "公共子表达式消除"),
     ("dce", "死代码消除"),
@@ -70,6 +70,7 @@ const PASSES: [(&str, &str); 24] = [
     ("riscv-regalloc", "riscv 寄存器分配与栈帧（全部溢出）"),
     ("convert-arith-to-llvm", "arith → llvm（选项 index-bitwidth=N）"),
     ("convert-cf-to-llvm", "cf → llvm（选项 index-bitwidth=N）"),
+    ("convert-complex-to-llvm", "complex → llvm（选项 complex-range=improved|basic|none）"),
     ("convert-func-to-llvm", "func → llvm（选项 index-bitwidth=N、use-bare-ptr-memref-call-conv=true|false）"),
     ("convert-index-to-llvm", "index → llvm（选项 index-bitwidth=N）"),
     ("convert-math-to-llvm", "math → llvm（选项 approximate-log1p=true|false）"),
@@ -187,6 +188,18 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
         "riscv-regalloc" => no_opts(&kv).map(|()| Box::new(RiscvRegAlloc::new()) as Box<dyn Pass>),
         "convert-arith-to-llvm" => llvm_types(name, &kv, &[]).map(|(t, _)| Box::new(ArithToLlvm::new(t)) as Box<dyn Pass>),
         "convert-cf-to-llvm" => llvm_types(name, &kv, &[]).map(|(t, _)| Box::new(CfToLlvm::new(t)) as Box<dyn Pass>),
+        "convert-complex-to-llvm" => {
+            let mut range = ComplexRange::default();
+            for (k, v) in kv {
+                range = match (k, v) {
+                    ("complex-range", "improved") => ComplexRange::Improved,
+                    ("complex-range", "basic") => ComplexRange::Basic,
+                    ("complex-range", "none") => ComplexRange::None,
+                    _ => return Err(format!("{name} 不认识选项 {k}={v}")),
+                };
+            }
+            Ok(Box::new(ComplexToLlvm::new(LlvmTypes::default(), range)) as Box<dyn Pass>)
+        }
         "convert-func-to-llvm" => llvm_types(name, &kv, &["use-bare-ptr-memref-call-conv"]).map(|(t, f)| Box::new(FuncToLlvm::new(t).bare_ptr_call_conv(f.contains(&"use-bare-ptr-memref-call-conv"))) as Box<dyn Pass>),
         "convert-index-to-llvm" => llvm_types(name, &kv, &[]).map(|(t, _)| Box::new(IndexToLlvm::new(t)) as Box<dyn Pass>),
         "convert-math-to-llvm" => {
