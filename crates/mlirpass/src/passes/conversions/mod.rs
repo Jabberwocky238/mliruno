@@ -27,6 +27,7 @@ mod scf_to_cf;
 #[cfg(test)]
 mod test_to_llvm;
 mod ub_to_llvm;
+mod vector_lower;
 mod vector_to_llvm;
 
 use alloc::string::{String, ToString};

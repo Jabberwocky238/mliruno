@@ -31,6 +31,7 @@ pub struct Canonicalize {
     behaviors: Behaviors,
     rules: RuleTable,
     simplify: RegionSimplify,
+    top_down: bool,
 }
 
 impl Default for Canonicalize {
@@ -39,6 +40,7 @@ impl Default for Canonicalize {
             behaviors: Behaviors::upstream(),
             rules: RuleTable::upstream(),
             simplify: RegionSimplify::default(),
+            top_down: true,
         }
     }
 }
@@ -62,6 +64,13 @@ impl Canonicalize {
     /// 区域化简做到哪一步
     pub fn region_simplify(mut self, level: RegionSimplify) -> Self {
         self.simplify = level;
+        self
+    }
+
+    /// 工作表初始顺序：`true`（缺省，同 mlir-opt 的 `canonicalize`）先序、从前往后处理；`false` 后序、从后往前处理
+    /// （同 `applyPatternsGreedily` 的缺省，各转换 pass 里的贪心预处理用它）
+    pub fn top_down(mut self, on: bool) -> Self {
+        self.top_down = on;
         self
     }
 }
@@ -109,6 +118,20 @@ fn preorder_skipping(ssa: &SsaCfg<'_>, o: OpId, skip: &IdSet<OpId>, out: &mut Ve
                 if !skip.contains(&c) {
                     preorder_skipping(ssa, c, skip, out);
                 }
+            }
+        }
+    }
+}
+
+/// `o` 之下的 op 按后序依次放进 `out`（不含 `o` 自身）；`skip` 中的 op 本身放进去，但不进入它的 region
+fn postorder_skipping(ssa: &SsaCfg<'_>, o: OpId, skip: &IdSet<OpId>, out: &mut Vec<OpId>) {
+    for &r in ssa.regions(o) {
+        for &b in ssa.blocks(r) {
+            for c in ssa.block_ops(b) {
+                if !skip.contains(&c) {
+                    postorder_skipping(ssa, c, skip, out);
+                }
+                out.push(c);
             }
         }
     }
@@ -191,7 +214,10 @@ impl<'a> Driver<'_, 'a> {
         self.work.clear();
         self.known.clear();
         let mut ops: Vec<OpId> = Vec::new();
-        if self.skip.is_empty() {
+        let top_down = self.pass.top_down;
+        if !top_down {
+            postorder_skipping(ssa, self.root, &self.skip, &mut ops);
+        } else if self.skip.is_empty() {
             ops.extend(ssa.preorder(self.root).skip(1));
         } else {
             preorder_skipping(ssa, self.root, &self.skip, &mut ops);
@@ -201,7 +227,9 @@ impl<'a> Driver<'_, 'a> {
                 self.work.push(o);
             }
         }
-        self.work.reverse();
+        if top_down {
+            self.work.reverse();
+        }
         let regions = ssa.regions(self.root).to_vec();
         let mut changed = erase_unreachable_blocks(ssa, &regions, &self.skip);
         while let Some(o) = self.work.pop() {

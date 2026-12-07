@@ -64,6 +64,19 @@ pub(super) fn register(t: &mut RuleTable) {
         .add(FoldWaw);
 }
 
+/// MLIR `populateVectorToVectorCanonicalizationPatterns` 的那几条（各转换 pass 的贪心预处理用）
+pub(super) fn register_to_vector(t: &mut RuleTable) {
+    t.add(CreateMaskFolder)
+        .add(MaskedLoadFolder)
+        .add(MaskedStoreFolder)
+        .add(GatherFolder)
+        .add(ScatterFolder)
+        .add(ExpandLoadFolder)
+        .add(CompressStoreFolder)
+        .add(StridedSliceConstantMaskFolder)
+        .add(TransposeFolder);
+}
+
 /// 值 `v` 是整数常量（标量）时的值
 fn int_constant(rw: &Rewriter<'_, '_>, v: mlircontext::ValueId) -> Option<i64> {
     let a = rw.constant(v)?;
@@ -1172,7 +1185,7 @@ fn extract_first(rw: &mut Rewriter<'_, '_>, v: ValueId, before: OpId) -> ValueId
 }
 
 /// 按合并方式 `kind`（`#vector.kind<..>` 的名字）建 `lhs ⊕ rhs`；有遮罩时再 `select(mask, 结果, rhs)`（MLIR `makeArithReduction`）
-fn combine(rw: &mut Rewriter<'_, '_>, kind: &str, lhs: ValueId, rhs: ValueId, fastmath: Option<Attribute<'static>>, mask: Option<ValueId>, before: OpId) -> Option<ValueId> {
+pub(crate) fn combine(rw: &mut Rewriter<'_, '_>, kind: &str, lhs: ValueId, rhs: ValueId, fastmath: Option<Attribute<'static>>, mask: Option<ValueId>, before: OpId) -> Option<ValueId> {
     let ty = rw.ssa().value_type(lhs).clone().into_static();
     let float = matches!(ty.element_type(), Type::Float(_));
     let result = ty.clone();

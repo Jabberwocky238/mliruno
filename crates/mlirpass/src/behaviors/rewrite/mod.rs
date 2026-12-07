@@ -38,6 +38,8 @@ use mlirformat::{At, Dialects, Mapping, SsaCfg};
 
 use crate::Behaviors;
 
+pub(crate) use vector::combine as vector_combine;
+
 /// 一条改写规则：根是 `Root` 类型的 op
 pub trait Rule<'a>: Send + Sync {
     /// 根 op
@@ -389,6 +391,12 @@ impl RuleTable {
         tensor_pad::register(&mut t);
         vector::register(&mut t);
         t
+    }
+
+    /// 再登记 vector 方言的向量到向量规范化规则（MLIR `populateVectorToVectorCanonicalizationPatterns`）
+    pub(crate) fn vector_to_vector(&mut self) -> &mut Self {
+        vector::register_to_vector(self);
+        self
     }
 
     /// 登记一条规则；同优先级的排在已登记的之后

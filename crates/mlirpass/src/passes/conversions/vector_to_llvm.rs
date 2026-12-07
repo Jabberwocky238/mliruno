@@ -19,8 +19,9 @@ use mlirformat::{Exec, SsaCfg};
 
 use super::positions;
 use super::memref_to_llvm::Layout;
+use super::vector_lower::{TransferReadToLoad, TransferWriteToStore, prelowering};
 use super::{Cast, LlvmConst, Lowering, LlvmTypes, rename_flags};
-use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
+use crate::{Canonicalize, Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
 
 /// `convert-vector-to-llvm` 的选项
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,6 +44,7 @@ impl Default for VectorToLlvmOptions {
 
 /// vector → llvm
 pub struct VectorToLlvm {
+    pre: Canonicalize,
     lowering: Lowering,
     types: LlvmTypes,
 }
@@ -64,7 +66,10 @@ impl VectorToLlvm {
         rules.add(BitCast(t)).add(Shuffle(t)).add(Extract(t)).add(Fma(t)).add(Insert(t)).add(TypeCast(t)).add(VScale(t));
         rules.add(ExpandLoad(t)).add(CompressStore(t)).add(Broadcast(t)).add(ScalableInsert(t)).add(ScalableExtract(t));
         rules.add(MaskedReduction(t)).add(Interleave(t)).add(Deinterleave(t)).add(FromElements(t)).add(ToElements(t)).add(Step(t));
-        Self { lowering: Lowering::partial(rules, &["vector"]), types }
+        rules.add(TransferReadToLoad(None)).add(TransferWriteToStore(None));
+        let mut pre = Canonicalize::new().top_down(false);
+        *pre.rules_mut() = prelowering(opts.force_32bit_vector_indices);
+        Self { pre, lowering: Lowering::partial(rules, &["vector"]), types }
     }
 
     /// 转换规则表：外部扩展在这里登记自己的规则
@@ -84,6 +89,7 @@ impl Pass for VectorToLlvm {
     }
 
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
+        self.pre.run(cx, ssa, op, exec)?;
         lower_prints(cx, ssa, op, &self.types);
         self.lowering.run(self.name(), cx, ssa, op, exec)
     }
@@ -882,8 +888,8 @@ impl<'a> Rule<'a> for CreateMask {
         let idx_ty = Type::int(bits);
         let vty = mlirformat::Cursor::fixed_type(&alloc::format!("vector<[{}]x{idx_ty}>", dims[0]));
         let indices = Cast::make(rw, op, &llvm::StepVectorOp { res: vty.clone(), ..Default::default() });
-        // 同 MLIR：操作数用适配器给的（转换后的）值
-        let mut bound = Cast::operand(rw, &self.0, r.mask_dim_sizes[0], op);
+        // 同 MLIR：这条规则没有类型转换器，适配器给的是原值（`index`）
+        let mut bound = r.mask_dim_sizes[0];
         let bound_ty = rw.ssa().value_type(bound).clone().into_static();
         if self.1 {
             let max = Cast::make(rw, op, &arith::Constant { value: Attribute::Int { lit: Str::from("2147483647"), ty: Some(Type::Index) }, result: Type::Index, ..Default::default() });
@@ -915,7 +921,7 @@ impl<'a> Rule<'a> for Load {
         let base = Cast::operand(rw, t, r.base, op);
         let idx: Vec<ValueId> = r.indices.iter().map(|&v| Cast::operand(rw, t, v, op)).collect();
         let p = strided_ptr(rw, t, &lay, base, &idx, nw, op);
-        let nontemporal = r.nontemporal.is_some();
+        let nontemporal = matches!(r.nontemporal, Some(Attribute::Bool(true)));
         Cast::replace_with(rw, op, &llvm::LoadOp { addr: p, alignment: Some(int_attr(align as i64, 64)), nontemporal, res: vty, ..Default::default() })
     }
 }
@@ -937,7 +943,7 @@ impl<'a> Rule<'a> for Store {
         let base = Cast::operand(rw, t, r.base, op);
         let idx: Vec<ValueId> = r.indices.iter().map(|&v| Cast::operand(rw, t, v, op)).collect();
         let p = strided_ptr(rw, t, &lay, base, &idx, nw, op);
-        let nontemporal = r.nontemporal.is_some();
+        let nontemporal = matches!(r.nontemporal, Some(Attribute::Bool(true)));
         rw.create(&llvm::StoreOp { value, addr: p, alignment: Some(int_attr(align as i64, 64)), nontemporal, ..Default::default() }, op);
         rw.replace(op, &[]);
         true

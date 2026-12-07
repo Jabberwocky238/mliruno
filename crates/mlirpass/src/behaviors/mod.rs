@@ -17,7 +17,7 @@ pub use effects::{Effect, EffectKind, Effects, EffectsTable};
 pub use region_branch::{BranchCx, Point, RegionBranch, RegionBranchTable, RegionTerminator, Successor};
 pub use fold::{Fold, FoldOutcome, FoldTable, Folded, Materialize};
 pub use promote::{Access, Allocation, PromoteTable, SlotAccess};
-pub(crate) use rewrite::Change;
+pub(crate) use rewrite::{Change, vector_combine};
 pub use rewrite::{Rewriter, Rule, RuleTable};
 
 /// 一个 pass 用到的全部行为表：由 pass 保存一份，外部扩展往里登记；改写时整份交给 [`Rewriter`]
