@@ -690,10 +690,16 @@ moremath（`crates/moremath`，0.2.4）：bf16 / f16 / tf32 / u1 / u4 / i4 等�
   - 缓存不存在 `SsaCfg` 里：由用它的 pass（inline、sccp、symbol-dce 等）或 mlirtarget 在一次运行里持有，借用 IR 时有效。
   - "离某 op 最近的符号表"从 `OpRef::ancestors` 往上找第一个带 `SymbolTable` trait 位的 op。不往 `SsaCfg` 上加。
   - 引用按名字（`@foo`），没有"谁引用了这个符号"的 use 列表；需要时由 pass 自己扫（同 MLIR `getSymbolUses`）。
-- 符号名、可见性（用户 2026-12-07 定）：`Symbol` trait（在 mlirformat，mlirpass 与 mlirtarget 都要用），方法 `name()`、`visibility()`，
-  由带符号的 op 结构体（`func.func`、`llvm.func`、`memref.global`、`llvm.mlir.global`、`builtin.module` 等）各自实现，直接返回自己的
-  `sym_name` / `sym_visibility` 字段；有哪些 op 带符号用一张 `Table<dyn Symbol..>` 登记。不按属性名在 `Operation` 上查，
-  `ext.rs` 的 `OperationExt::symbol_name` / `visibility` 删除。
+- 符号名、可见性、链接属性（用户 2026-12-07 定）：`Symbol` trait（在 mlirformat，mlirpass 与 mlirtarget 都要用），
+  由带符号的 op 结构体（`func.func`、`llvm.func`、`memref.global`、`llvm.mlir.global`、`llvm.mlir.alias`、`llvm.mlir.ifunc`、
+  `builtin.module` 等）各自实现，从自己的字段返回，不按属性名在 `Operation` 上查：
+  - `name()`：`sym_name`。
+  - `visibility()`：符号可见性 `public` / `private` / `nested`（`sym_visibility`，缺省 `public`）。
+  - `linkage()`：**链接属性，必须给出**，类型化的枚举 `Linkage`（同 LLVM `LinkageTypes`：`external`、`available_externally`、
+    `linkonce`、`linkonce_odr`、`weak`、`weak_odr`、`appending`、`internal`、`private`、`extern_weak`、`common`）。
+    llvm 方言的 op 取自己的 `linkage` 字段；没有该字段的 op（`func.func`、`memref.global` 等）按各自语义给出缺省值，写在各自的实现里。
+    mlirtarget 据此决定 ELF 符号绑定（局部 / 全局 / 弱）与 COMDAT，不再自己按可见性推断。
+  - 有哪些 op 带符号用一张 `Table` 登记。`ext.rs` 的 `OperationExt::symbol_name` / `visibility` 删除。
 
 步骤：
 
