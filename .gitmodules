@@ -1,0 +1,3 @@
+[submodule "exts/riscvc"]
+	path = exts/riscvc
+	url = https://github.com/Jabberwocky238/riscvc.git
