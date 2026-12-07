@@ -3,7 +3,8 @@
 //! 选项见 `uno-opt --help`（clap 解析）。canonicalize 的选项：`region-simplify=normal|aggressive`。
 //!
 //! 管线写法同 mlir-opt：`builtin.module(func.func(canonicalize,cse))`，op 名带括号表示嵌套（对这类子 op 并行）。
-//! 输入没有写外层 `module` 时（顶层直接是 `func.func` 等），`builtin.module(..)` 指的就是顶层。
+//! 同 mlir-opt：输入顶层不是恰好一个 `module` 时（直接是 `func.func` 等，或 func 与嵌套 module 并列），顶层的 op 都套进一个
+//! 隐式 module 再跑管线，跑完拆开。
 
 use std::fs;
 use std::io::{self, Read, Write};
@@ -13,8 +14,9 @@ use clap::{ArgMatches, CommandFactory, FromArgMatches, Parser};
 
 mod diag;
 
-use mliruno::context::Context;
-use mliruno::format::{dialect, Dialects, Exec};
+use mliruno::context::{Context, Op, OpId};
+use mliruno::format::dialects::builtin;
+use mliruno::format::{dialect, At, Dialects, Exec, SsaCfg};
 use mliruno::moremath::{ThreadMulti, ThreadSingle};
 use mliruno::pass::{
     AffineToScf, ArithToLlvm, Canonicalize, CfToLlvm, CommonSubexpressionElimination, DeadCodeElimination, ExpandStridedMetadata, Inline, FuncToLlvm, IndexToLlvm, LlvmToRiscv, LoopInvariantCodeMotion, LlvmTypes, Sccp, MathToLibm, MathToLlvm,
@@ -365,9 +367,8 @@ fn fill(mut pm: PassManager, items: Vec<Item>) -> PassManager {
 
 /// 建整条管线，返回依次运行的若干条。
 ///
-/// 最外层的 `op名(..)` 是根锚点。根锚点是 `builtin.module` 而输入没有外层 module（`implicit_module`）时，
-/// 管线里的项直接作用在顶层：`func.func(..)` 成为锚定在顶层 `func.func` 上的管线（并行），单个 pass 跑在每个顶层 op 上。
-fn build_pipeline(o: &Options, implicit_module: bool) -> Result<Vec<PassManager>, String> {
+/// 最外层的 `op名(..)` 是根锚点（输入顶层总是恰好一个 module，见 [`implicit_module`]）。
+fn build_pipeline(o: &Options) -> Result<Vec<PassManager>, String> {
     let Some(text) = &o.pipeline else {
         let mut pm = PassManager::new();
         for (name, opts) in &o.passes {
@@ -382,13 +383,6 @@ fn build_pipeline(o: &Options, implicit_module: bool) -> Result<Vec<PassManager>
         return c.err("多余的内容");
     }
     match <[Item; 1]>::try_from(items) {
-        Ok([Item::Nest(anchor, inner)]) if anchor == "builtin.module" && implicit_module => Ok(inner
-            .into_iter()
-            .map(|it| match it {
-                Item::Nest(a, inner) => fill(PassManager::on(a), inner),
-                p @ Item::Pass(_) => fill(PassManager::new(), vec![p]),
-            })
-            .collect()),
         Ok([Item::Nest(anchor, inner)]) => Ok(vec![fill(PassManager::on(anchor), inner)]),
         Ok([p]) => Ok(vec![fill(PassManager::new(), vec![p])]),
         Err(items) => Ok(vec![fill(PassManager::new(), items)]),
@@ -438,12 +432,25 @@ fn process(o: &Options, dialects: &Dialects, ctx: &Context, exec: &dyn Exec, src
         Failure::At { line: l, col: c, message: e.message().to_string() }
     })?;
     report("parse", t);
-    let implicit_module = !ssa.block_ops(ssa.top()).any(|op| &**ssa.op(op).name() == "builtin.module");
-    for pm in build_pipeline(o, implicit_module)? {
-        let t = std::time::Instant::now();
-        pm.run(PassCx::new(ctx, dialects), &mut ssa, exec).map_err(|e| Failure::Plain(e.to_string()))?;
-        report(pm.name(), t);
+    // 同 mlir-opt：顶层只有一个 `builtin.module` 时它就是根；否则顶层的 op 都套进一个隐式 module，
+    // 管线在它上面跑，跑完再拆开（打印不受影响）
+    let implicit = implicit_module(dialects, &mut ssa);
+    let ran = (|| {
+        for pm in build_pipeline(o)? {
+            let t = std::time::Instant::now();
+            pm.run(PassCx::new(ctx, dialects), &mut ssa, exec).map_err(|e| Failure::Plain(e.to_string()))?;
+            report(pm.name(), t);
+        }
+        Ok::<(), Failure>(())
+    })();
+    if let Some(m) = implicit
+        && ssa.contains(m)
+    {
+        let body = ssa.blocks(ssa.regions(m)[0])[0];
+        ssa.splice(body, At::Before(m));
+        ssa.erase(m);
     }
+    ran?;
     let t = std::time::Instant::now();
     let out = dialects.print(ctx, &ssa, o.generic, exec);
     report("print", t);
@@ -459,6 +466,26 @@ fn process(o: &Options, dialects: &Dialects, ctx: &Context, exec: &dyn Exec, src
     // 进程随后就结束：不逐个释放 IR（同 LLVM 工具缺省的 -disable-free），省下几十毫秒
     core::mem::forget(ssa);
     Ok(out)
+}
+
+/// 顶层不是恰好一个 `builtin.module` 时，把顶层的 op 都套进新建的 `builtin.module`（mlir-opt 的隐式 module），返回它
+fn implicit_module(dialects: &Dialects, ssa: &mut SsaCfg<'_>) -> Option<OpId> {
+    let top = ssa.top();
+    let mut ops = ssa.block_ops(top);
+    if let (Some(first), None) = (ops.next(), ops.next())
+        && &**ssa.op(first).name() == "builtin.module"
+    {
+        return None;
+    }
+    let module = builtin::ModuleOp::default();
+    let name = format!("{}.{}", <builtin::ModuleOp as Op<'_>>::DIALECT, <builtin::ModuleOp as Op<'_>>::NAME);
+    let mut state = Op::state(&module);
+    state.kind = dialects.kind_of(&name);
+    let m = ssa.create(name, state);
+    let body = ssa.add_block(ssa.regions(m)[0]);
+    ssa.splice(top, At::End(body));
+    ssa.insert(m, At::End(top));
+    Some(m)
 }
 
 fn run(o: &Options) -> Result<(), String> {
@@ -478,8 +505,8 @@ fn run(o: &Options) -> Result<(), String> {
     if o.timing {
         eprintln!("{:>10.3} ms  register", t.elapsed().as_secs_f64() * 1e3);
     }
-    // 管线写错时尽早报错（每段输入还会按有没有外层 module 重新建一次）
-    build_pipeline(o, false)?;
+    // 管线写错时尽早报错
+    build_pipeline(o)?;
 
     // 入口选择执行器（SPEC 第 3 节）
     let multi;
