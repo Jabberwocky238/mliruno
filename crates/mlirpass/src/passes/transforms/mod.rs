@@ -2,6 +2,7 @@
 
 mod aarch64_regalloc;
 mod affine_expand_index;
+mod affine_licm;
 mod affine_vectorize;
 mod canonicalize;
 mod cse;
@@ -31,6 +32,7 @@ pub use inline::{Inline, InlineTable, OpRule};
 pub use licm::LoopInvariantCodeMotion;
 pub use linalg_fold_elementwise::LinalgFoldIntoElementwise;
 pub use affine_expand_index::AffineExpandIndexOps;
+pub use affine_licm::AffineLoopInvariantCodeMotion;
 pub use affine_vectorize::AffineVectorize;
 pub use linalg_fuse::LinalgFuseElementwise;
 pub use linalg_generalize::{GeneralizeTable, LinalgGeneralize};

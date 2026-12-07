@@ -5,6 +5,7 @@
 //!    登记的实现：取出具体 op 结构体，调 [`Effects::effects`]。
 //! 2. 自身既没有 `NoMemoryEffect` 也没登记、又不是递归的：`None`，调用方按最坏情况（什么都可能读写）处理。
 
+mod affine;
 mod gpu;
 mod linalg;
 mod memref;
@@ -225,6 +226,8 @@ impl EffectsTable {
         t.add::<dialects::vector::LoadOp>().add::<dialects::vector::MaskedLoadOp>().add::<dialects::vector::GatherOp>().add::<dialects::vector::ExpandLoadOp>();
         t.add::<dialects::vector::StoreOp>().add::<dialects::vector::MaskedStoreOp>().add::<dialects::vector::ScatterOp>().add::<dialects::vector::CompressStoreOp>();
         t.add::<dialects::vector::PrintOp>();
+        t.add::<dialects::affine::LoadOp>().add::<dialects::affine::VectorLoadOp>().add::<dialects::affine::StoreOp>().add::<dialects::affine::VectorStoreOp>();
+        t.add::<dialects::affine::DmaStartOp>().add::<dialects::affine::DmaWaitOp>();
         t
     }
 

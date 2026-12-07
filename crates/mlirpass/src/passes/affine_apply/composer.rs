@@ -61,6 +61,26 @@ impl<'c, 's, 'a> MapComposer<'c, 's, 'a> {
         (map.replace(&dims, &syms, n_dims, n_syms), rest)
     }
 
+    /// 上游 `fullyComposeAffineMapAndOperands`
+    pub(crate) fn fully_compose(&self, map: &mut AffineMap, operands: &mut Vec<ValueId>) {
+        while operands.iter().any(|&v| self.apply_of(v).is_some()) {
+            self.compose(map, operands);
+        }
+    }
+
+    /// 上游 `AffineValueMap::difference`：逐结果 `a - b`，操作数合并后再合并、规范化、化简
+    pub(crate) fn difference(&self, a: (&AffineMap, &[ValueId]), b: (&AffineMap, &[ValueId])) -> (AffineMap, Vec<ValueId>) {
+        let ((am, ao), (bm, bo)) = (a, b);
+        let (ad, bd) = (am.dims as usize, bm.dims as usize);
+        let mut operands: Vec<ValueId> = ao[..ad].iter().chain(&bo[..bd]).chain(&ao[ad..]).chain(&bo[bd..]).copied().collect();
+        let shifted = bm.shifted(am.dims, am.syms);
+        let results = am.results.iter().zip(&shifted.results).map(|(x, y)| x.clone().sub(y.clone())).collect();
+        let mut map = AffineMap { dims: shifted.dims, syms: shifted.syms, results };
+        self.fully_compose(&mut map, &mut operands);
+        self.canonicalize(&mut map, &mut operands);
+        (map.simplified(), operands)
+    }
+
     fn apply_of(&self, v: ValueId) -> Option<affine::ApplyOp> {
         self.ssa.value(v).defining_op().and_then(|d| self.ssa.op(d).get::<affine::ApplyOp>())
     }
