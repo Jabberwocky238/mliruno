@@ -20,7 +20,7 @@ use mliruno::format::{dialect, At, Dialects, Exec, SsaCfg};
 use mliruno::moremath::{ThreadMulti, ThreadSingle};
 use mliruno::pass::{
     Aarch64RegAlloc, AffineToScf, ArithToLlvm, Canonicalize, CfToLlvm, CommonSubexpressionElimination, ComplexRange, ComplexToLlvm, ConvertToLlvm, DeadCodeElimination, ExpandStridedMetadata, Inline, FuncToLlvm, IndexToLlvm, LlvmToAarch64, LlvmToRiscv, LoopInvariantCodeMotion, LlvmTypes, Sccp, MathToLibm, MathToLlvm,
-    Mem2Reg, MemRefToLlvm, Pass, PassCx, PassManager, ReconcileUnrealizedCasts, RequestCWrappers, RegionSimplify, AffineFoldMemRefAliasOps, AffineLoopInvariantCodeMotion, AffineExpandIndexOps, AffineVectorize, LinalgFoldIntoElementwise, LinalgFuseElementwise, LinalgGeneralize, LinalgInlineScalarOperands, LinalgMorph, MorphDirections, RiscvRegAlloc, ScfToCf, SymbolDce, UbToLlvm, VectorToLlvm, VectorToLlvmOptions,
+    Mem2Reg, MemRefToLlvm, Pass, PassCx, PassManager, ReconcileUnrealizedCasts, RequestCWrappers, RegionSimplify, AffineFoldMemRefAliasOps, BufferizeOptions, LayoutMap, MemorySpace, OneShotBufferize, AffineLoopInvariantCodeMotion, AffineExpandIndexOps, AffineVectorize, LinalgFoldIntoElementwise, LinalgFuseElementwise, LinalgGeneralize, LinalgInlineScalarOperands, LinalgMorph, MorphDirections, RiscvRegAlloc, ScfToCf, SymbolDce, UbToLlvm, VectorToLlvm, VectorToLlvmOptions,
 };
 
 const SPLIT_MARKER: &str = "// -----";
@@ -62,7 +62,7 @@ struct Cli {
 
 /// 可以单独作为选项给出的 pass：（名字，说明）。名字也是 clap 的参数名，选项写在 `=` 后（`k=v` 以空格分隔），
 /// 如 `--canonicalize="region-simplify=aggressive"`、`--convert-func-to-llvm="index-bitwidth=32"`
-const PASSES: [(&str, &str); 39] = [
+const PASSES: [(&str, &str); 40] = [
     ("canonicalize", "规范化（选项 region-simplify=normal|aggressive）"),
     ("cse", "公共子表达式消除"),
     ("dce", "死代码消除"),
@@ -97,6 +97,7 @@ const PASSES: [(&str, &str); 39] = [
     ("affine-expand-index-ops-as-affine", "affine.delinearize_index / linearize_index 展开成 affine.apply"),
     ("affine-loop-invariant-code-motion", "affine.for 内不变 op 外提"),
     ("affine-fold-memref-alias-ops", "仿射读写折过 memref 别名 op"),
+    ("one-shot-bufferize", "张量 op 改写成 memref 上的 op（选项 copy-before-write、dialect-filter=a,b、unknown-type-conversion=..、buffer-alignment=N 等）"),
     ("affine-super-vectorize", "affine 循环超向量化（virtual-vector-size、test-fastest-varying、vectorize-reductions）"),
     ("linalg-inline-scalar-operands", "linalg.generic 中常量 map 的输入内联进函数体"),
     ("linalg-fold-into-elementwise", "linalg.transpose / broadcast 折进使用它的 linalg.elementwise"),
@@ -278,6 +279,35 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
         "affine-expand-index-ops-as-affine" => no_opts(&kv).map(|()| Box::new(AffineExpandIndexOps::as_affine()) as Box<dyn Pass>),
         "affine-loop-invariant-code-motion" => no_opts(&kv).map(|()| Box::new(AffineLoopInvariantCodeMotion::new()) as Box<dyn Pass>),
         "affine-fold-memref-alias-ops" => no_opts(&kv).map(|()| Box::new(AffineFoldMemRefAliasOps::new()) as Box<dyn Pass>),
+        "one-shot-bufferize" => {
+            let flag = |v: &str| matches!(v, "true" | "1");
+            let layout = |v: &str| match v {
+                "fully-dynamic-layout-map" => Ok(LayoutMap::FullyDynamic),
+                "identity-layout-map" => Ok(LayoutMap::Identity),
+                "infer-layout-map" => Ok(LayoutMap::Infer),
+                _ => Err(format!("one-shot-bufferize 不认识布局 {v}")),
+            };
+            let mut o = BufferizeOptions::default();
+            for (k, v) in kv {
+                match k {
+                    "copy-before-write" => o.copy_before_write = flag(v),
+                    "dialect-filter" => o.dialect_filter = v.split(',').filter(|d| !d.is_empty()).map(String::from).collect(),
+                    "bufferize-function-boundaries" => o.function_boundaries = flag(v),
+                    "unknown-type-conversion" => o.unknown_layout = layout(v)?,
+                    "function-boundary-type-conversion" => o.function_layout = layout(v)?,
+                    "allow-unknown-ops" => o.allow_unknown_ops = flag(v),
+                    "allow-return-allocs-from-loops" => o.allow_return_allocs_from_loops = flag(v),
+                    "buffer-alignment" => o.alignment = v.parse().map_err(|_| format!("buffer-alignment 不是整数：{v}"))?,
+                    "must-infer-memory-space" if flag(v) => o.memory_space = MemorySpace::MustInfer,
+                    "use-encoding-for-memory-space" if flag(v) => o.memory_space = MemorySpace::Encoding,
+                    _ => return Err(format!("one-shot-bufferize 不认识选项 {k}={v}")),
+                }
+            }
+            if o.unknown_layout == LayoutMap::Infer {
+                return Err(String::from("Invalid option: 'infer-layout-map' is not a valid value for 'unknown-type-conversion'"));
+            }
+            Ok(Box::new(OneShotBufferize::new(o)) as Box<dyn Pass>)
+        }
         "affine-super-vectorize" => {
             let ints = |v: &str| v.split(',').filter(|x| !x.is_empty()).map(|x| x.trim().parse::<i64>().map_err(|_| format!("{name} 的选项应是整数列表：{v}"))).collect::<Result<Vec<i64>, String>>();
             let (mut sizes, mut fastest, mut red) = (Vec::new(), Vec::new(), false);
@@ -537,8 +567,8 @@ fn process(o: &Options, dialects: &Dialects, ctx: &Context, exec: &dyn Exec, src
     })?;
     report("parse", t);
     // 同 mlir-opt：顶层只有一个 `builtin.module` 时它就是根；否则顶层的 op 都套进一个隐式 module，
-    // 管线在它上面跑，跑完再拆开（打印不受影响）
-    let implicit = implicit_module(dialects, &mut ssa);
+    // 管线在它上面跑，打印时也照 mlir-opt 带上这层 `module {..}`
+    implicit_module(dialects, &mut ssa);
     let ran = (|| {
         for pm in build_pipeline(o)? {
             let t = std::time::Instant::now();
@@ -547,13 +577,6 @@ fn process(o: &Options, dialects: &Dialects, ctx: &Context, exec: &dyn Exec, src
         }
         Ok::<(), Failure>(())
     })();
-    if let Some(m) = implicit
-        && ssa.op(m).exists()
-    {
-        let body = ssa.region(ssa.op(m).region(0)).blocks()[0];
-        ssa.block_mut(body).splice(At::Before(m));
-        ssa.op_mut(m).erase();
-    }
     ran?;
     let t = std::time::Instant::now();
     let out = dialects.print(ctx, &ssa, o.generic, exec);
