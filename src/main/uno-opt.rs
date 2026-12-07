@@ -53,6 +53,9 @@ struct Cli {
     /// 为兼容 mlir-opt 的命令行而接受；不放开未注册的 op（仍然报错）
     #[arg(long = "allow-unregistered-dialect")]
     _allow_unregistered: bool,
+    /// 输出（custom 与通用两种格式）再读一遍、再打印，须与第一次一致（mlir-opt 的 `--verify-roundtrip`）
+    #[arg(long = "verify-roundtrip")]
+    verify_roundtrip: bool,
 }
 
 /// 可以单独作为选项给出的 pass：（名字，说明）。名字也是 clap 的参数名，选项写在 `=` 后（`k=v` 以空格分隔），
@@ -121,6 +124,7 @@ struct Options {
     single_thread: bool,
     timing: bool,
     verify: bool,
+    verify_roundtrip: bool,
 }
 
 impl Options {
@@ -142,6 +146,7 @@ impl Options {
             single_thread: cli.single_thread,
             timing: cli.timing,
             verify: cli.verify,
+            verify_roundtrip: cli.verify_roundtrip,
         }
     }
 }
@@ -442,6 +447,15 @@ fn process(o: &Options, dialects: &Dialects, ctx: &Context, exec: &dyn Exec, src
     let t = std::time::Instant::now();
     let out = dialects.print(ctx, &ssa, o.generic, exec);
     report("print", t);
+    if o.verify_roundtrip {
+        for generic in [false, true] {
+            let first = if generic == o.generic { out.clone() } else { dialects.print(ctx, &ssa, generic, exec) };
+            let again = dialects.parse(ctx, &first, exec).map_err(|e| Failure::Plain(format!("--verify-roundtrip：{}格式的输出读不回来：{}", if generic { "通用" } else { "custom " }, e.message())))?;
+            if dialects.print(ctx, &again, generic, exec) != first {
+                return Err(Failure::Plain(format!("--verify-roundtrip：{}格式的输出读回后再打印不一致", if generic { "通用" } else { "custom " })));
+            }
+        }
+    }
     // 进程随后就结束：不逐个释放 IR（同 LLVM 工具缺省的 -disable-free），省下几十毫秒
     core::mem::forget(ssa);
     Ok(out)
