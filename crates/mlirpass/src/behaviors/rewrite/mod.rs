@@ -16,6 +16,7 @@ mod scf_parallel;
 mod tensor;
 mod tensor_pad;
 mod tensor_reshape;
+mod vector;
 #[cfg(test)]
 mod test_arith;
 #[cfg(test)]
@@ -364,6 +365,7 @@ impl RuleTable {
         tensor::register(&mut t);
         tensor_reshape::register(&mut t);
         tensor_pad::register(&mut t);
+        vector::register(&mut t);
         t
     }
 

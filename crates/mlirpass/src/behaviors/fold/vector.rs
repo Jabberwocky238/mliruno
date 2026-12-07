@@ -11,6 +11,7 @@ use super::{Fold, FoldTable, Folded};
 
 pub(super) fn register(t: &mut FoldTable) {
     t.add::<vector::BroadcastOp>().add::<vector::ConstantMaskOp>().add::<vector::InsertOp>().add::<vector::ExtractOp>();
+    t.add::<vector::TransposeOp>().add::<vector::ShapeCastOp>().add::<vector::ExtractStridedSliceOp>();
     // `VectorDialect::materializeConstant`：poison 物化成 `ub.poison`，其余用 `arith.constant`
     t.materialize_with::<ub::PoisonOp>("vector");
     t.materialize_with::<arith::Constant>("vector");
@@ -313,5 +314,93 @@ impl<'a> Fold<'a> for vector::ExtractOp {
             }
         }
         changed.then_some(new)
+    }
+}
+
+/// 置换不改变非单位维（不可伸缩的 1 不算）的先后（MLIR `isOrderPreserving`）
+fn order_preserving(perm: &[i64], src: &mlircontext::Type<'_>) -> bool {
+    let Some(shape) = src.shape() else { return false };
+    let mut current = 0i64;
+    for &p in perm {
+        let unit = matches!(usize::try_from(p).ok().and_then(|i| shape.get(i)), Some(mlircontext::Dim::Static(1)));
+        if !unit {
+            if p < current {
+                return false;
+            }
+            current = p;
+        }
+    }
+    true
+}
+
+/// 常量换成类型 `ty`（元素不变：splat 仍是 splat，同 `DenseElementsAttr::reshape`）
+fn reshaped(k: Const<'_>, ty: &mlircontext::Type<'static>) -> Option<Vec<Folded>> {
+    attr(Const { ty: ty.clone(), values: k.values, elements: true })
+}
+
+/// `TransposeOp::fold`：splat 常量、poison、保持顺序的同类型置换
+impl<'a> Fold<'a> for vector::TransposeOp {
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+        if let Some(k) = konst(c, 0).filter(|k| k.elements && k.is_splat()) {
+            return reshaped(k, &self.result);
+        }
+        if c.first().copied().flatten().is_some_and(Attribute::is_poison) {
+            return poisoned_attr();
+        }
+        let src = ssa.value_type(self.vector);
+        if *src == self.result && order_preserving(&self.permutation.dense_values()?, src) {
+            return value(self.vector);
+        }
+        None
+    }
+}
+
+/// `ShapeCastOp::fold`
+impl<'a> Fold<'a> for vector::ShapeCastOp {
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+        if *ssa.value_type(self.source) == self.result {
+            return value(self.source);
+        }
+        // 前两种（shape_cast / 保序 transpose 的链）是原地改写，在 `fold_in_place`；保序以外的 transpose 不再往下看
+        let d = ssa.defining_op(self.source);
+        if d.and_then(|d| ssa.get::<vector::ShapeCastOp>(d)).is_some() {
+            return None;
+        }
+        if d.and_then(|d| ssa.get::<vector::TransposeOp>(d)).is_some() {
+            return None;
+        }
+        if let Some(b) = def::<vector::BroadcastOp>(ssa, self.source)
+            && *ssa.value_type(b.source) == self.result
+        {
+            return value(b.source);
+        }
+        if let Some(k) = konst(c, 0).filter(|k| k.elements) {
+            return reshaped(k, &self.result);
+        }
+        if c.first().copied().flatten().is_some_and(Attribute::is_poison) {
+            return poisoned_attr();
+        }
+        None
+    }
+
+    /// `shape_cast(shape_cast(x))`、`shape_cast(保序 transpose(x))` → `shape_cast(x)`
+    fn fold_in_place(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Self> {
+        let d = ssa.defining_op(self.source)?;
+        if let Some(sc) = ssa.get::<vector::ShapeCastOp>(d) {
+            return Some(Self { source: sc.source, ..self.clone() });
+        }
+        let t = ssa.get::<vector::TransposeOp>(d)?;
+        order_preserving(&t.permutation.dense_values()?, ssa.value_type(t.vector)).then(|| Self { source: t.vector, ..self.clone() })
+    }
+}
+
+/// `ExtractStridedSliceOp::fold`：同类型取源；splat 常量（非 splat 常量与插入链待补）
+impl<'a> Fold<'a> for vector::ExtractStridedSliceOp {
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+        if *ssa.value_type(self.source) == self.result {
+            return value(self.source);
+        }
+        let k = konst(c, 0).filter(|k| k.elements && k.is_splat())?;
+        filled(k.values[0], &self.result)
     }
 }
