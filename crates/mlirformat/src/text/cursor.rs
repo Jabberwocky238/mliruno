@@ -732,7 +732,14 @@ impl<'s, 'a> Cursor<'s, 'a> {
         self.expect("{")?;
         self.list("}", |p| {
             p.ws();
-            let name = if p.peek() == Some(b'"') { p.skip_string()? } else { p.ident()? };
+            // 带引号的名字：引号里是合法的 bare-id 时与不带引号的写法是同一个属性（MLIR 打印时也只在必要时加引号），去掉引号存
+            let name = if p.peek() == Some(b'"') {
+                let quoted = p.skip_string()?;
+                let inner = &quoted[1..quoted.len() - 1];
+                if is_bare_id(inner) { inner } else { quoted }
+            } else {
+                p.ident()?
+            };
             let value = if p.eat("=") { Some(p.attr()?) } else { None };
             Ok(NamedAttr { name: name.into(), value })
         })
@@ -1376,4 +1383,10 @@ pub(crate) fn fastmath_body(name: &str, body: &str) -> Option<String> {
         _ => format!("<{}>", FLAGS.iter().enumerate().filter(|(i, _)| bits & (1 << i) != 0).map(|(_, f)| *f).collect::<Vec<_>>().join(",")),
     };
     (out != body).then_some(out)
+}
+
+/// MLIR 的 bare-id：`[A-Za-z_][A-Za-z0-9_$.]*`
+fn is_bare_id(s: &str) -> bool {
+    let mut b = s.bytes();
+    b.next().is_some_and(|c| c.is_ascii_alphabetic() || c == b'_') && b.all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'$' | b'.'))
 }

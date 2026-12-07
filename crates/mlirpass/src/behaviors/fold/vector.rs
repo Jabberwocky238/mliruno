@@ -239,6 +239,10 @@ impl<'a> Fold<'a> for vector::ExtractOp {
             }
             return attr(Const { ty: self.result.clone(), values, elements: true });
         }
+        // `ExtractFromInsertTransposeChainState`：位置正好是某次插入的位置
+        if let Some(Chain::Value(v)) = insert_transpose_chain(ssa, self, &stat, &dynamics) {
+            return value(v);
+        }
         // `foldExtractFromBroadcast` 的第一种：取出的就是 broadcast 的输入
         if def::<vector::ExtractOp>(ssa, self.source).is_none()
             && let Some(input) = broadcast_like_input(ssa, self.source)
@@ -298,6 +302,9 @@ impl<'a> Fold<'a> for vector::ExtractOp {
                 return Some(new);
             }
         }
+        if let Some(Chain::InPlace(n)) = insert_transpose_chain(ssa, &new, &stat, &new.dynamic_position) {
+            return Some(n);
+        }
         // `foldExtractFromBroadcast` 的第二种：从输入里取（输入维数不少于结果、结果形状是输入形状的后缀）
         if let Some(input) = broadcast_like_input(ssa, new.source) {
             let in_ty = ssa.value_type(input);
@@ -329,6 +336,9 @@ impl<'a> Fold<'a> for vector::ExtractOp {
         }
         if new.dynamic_position.is_empty() && !stat.contains(&DYNAMIC) {
             if let Some(n) = extract_from_shuffle(ssa, &new, &stat) {
+                return Some(n);
+            }
+            if let Some(n) = extract_from_shape_cast(ssa, &new, &stat) {
                 return Some(n);
             }
             if let Some(n) = extract_from_extract_strided(ssa, &new, &stat).or_else(|| extract_from_insert_strided_chain(ssa, &new, &stat)) {
@@ -399,6 +409,93 @@ fn extract_from_insert_strided_chain<'a>(ssa: &SsaCfg<'a>, e: &vector::ExtractOp
         }
         ins = ssa.get::<vector::InsertStridedSliceOp>(ssa.defining_op(ins.dest)?)?;
     }
+}
+
+/// 沿 insert / transpose 链找 extract 的结果：位置正好是某次插入的位置时就是插入的值（`Value`）；
+/// 插入的位置是前缀时改从插入的值里取（`InPlace`）；与插入不相交就往下找，经过 transpose 时按置换换位置。
+/// 结果内部被转置过时不折（MLIR `ExtractFromInsertTransposeChainState`）
+enum Chain {
+    Value(ValueId),
+    InPlace(vector::ExtractOp),
+}
+
+fn insert_transpose_chain<'a>(ssa: &SsaCfg<'a>, e: &vector::ExtractOp, stat: &[i64], dynamics: &[ValueId]) -> Option<Chain> {
+    if !dynamics.is_empty() || stat.contains(&DYNAMIC) {
+        return None;
+    }
+    let rank = ssa.value_type(e.source).dims()?.len();
+    let sentinels: Vec<i64> = (0..rank.checked_sub(stat.len())?).map(|i| -(i as i64 + 1)).collect();
+    let mut pos: Vec<i64> = stat.iter().copied().chain(sentinels.iter().copied()).collect();
+    let mut erank = stat.len();
+    let mut v = e.source;
+    let in_place = |v: ValueId, pos: &[i64], erank: usize| {
+        (v != e.source && pos[erank..] == sentinels[..]).then(|| Chain::InPlace(vector::ExtractOp { source: v, static_position: Attribute::dense_i64(&pos[..erank]), ..e.clone() }))
+    };
+    loop {
+        let Some(d) = ssa.defining_op(v) else { break };
+        if let Some(t) = ssa.get::<vector::TransposeOp>(d) {
+            let perm = t.permutation.dense_values()?;
+            let mut new = alloc::vec![0; pos.len()];
+            for (i, &p) in perm.iter().enumerate() {
+                *new.get_mut(usize::try_from(p).ok()?)? = *pos.get(i)?;
+            }
+            pos = new;
+            v = t.vector;
+            continue;
+        }
+        let Some(ins) = ssa.get::<vector::InsertOp>(d) else { break };
+        let ipos = ins.static_position.dense_values()?;
+        let ins_static = ins.dynamic_position.is_empty();
+        if ins_static && ipos[..] == pos[..erank] {
+            return (pos[erank..] == sentinels[..]).then_some(Chain::Value(ins.value_to_store));
+        }
+        if ins_static && ipos.len() <= pos.len() && pos[..ipos.len()] == ipos[..] {
+            pos.drain(..ipos.len());
+            erank = pos.len() - sentinels.len();
+            return in_place(ins.value_to_store, &pos, erank);
+        }
+        let contained = pos.len() <= ipos.len() && ipos[..pos.len()] == pos[..];
+        let intersects = pos.iter().zip(&ipos).all(|(&a, &b)| a < 0 || b < 0 || a == b);
+        if contained || intersects {
+            return None;
+        }
+        v = ins.dest;
+    }
+    in_place(v, &pos, erank)
+}
+
+/// `extract(shape_cast(x))` → `extract(x)`：结果的各维与 `x` 的末几维相同时，把位置线性化后按 `x` 的形状拆开。
+/// MLIR `foldExtractFromShapeCast`
+fn extract_from_shape_cast<'a>(ssa: &SsaCfg<'a>, e: &vector::ExtractOp, pos: &[i64]) -> Option<vector::ExtractOp> {
+    let sc = ssa.get::<vector::ShapeCastOp>(ssa.defining_op(e.source)?)?;
+    let (src, esrc) = (ssa.value_type(sc.source).dims()?, ssa.value_type(e.source).dims()?);
+    let dst = e.result.dims().unwrap_or_default();
+    let rev = |v: &[i64], n: usize| v[v.len() - 1 - n];
+    if dst.len() > src.len() || (0..dst.len()).any(|i| rev(&src, i) != rev(&dst, i)) {
+        return None;
+    }
+    let (mut flat, mut stride) = (0i64, 1i64);
+    for (i, &p) in pos.iter().rev().enumerate() {
+        flat += p * stride;
+        stride *= rev(&esrc, i + dst.len());
+    }
+    let n = src.len() - dst.len();
+    let mut strides = Vec::with_capacity(n);
+    stride = 1;
+    for i in 0..n {
+        strides.push(stride);
+        stride *= rev(&src, i + dst.len());
+    }
+    let new: Vec<i64> = strides
+        .iter()
+        .rev()
+        .map(|&s| {
+            let q = flat / s;
+            flat %= s;
+            q
+        })
+        .collect();
+    Some(vector::ExtractOp { source: sc.source, static_position: Attribute::dense_i64(&new), ..e.clone() })
 }
 
 /// `extract(shuffle(v1, v2))`（1 维）→ 从 `v1` 或 `v2` 里取 mask 指的那个。MLIR `foldExtractFromShuffle`
