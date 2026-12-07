@@ -183,6 +183,9 @@ def cls_of(t):
         return ("V", VREG[t])
     if re.fullmatch(r"VK\d+", t):
         return ("K", None)
+    # vp2intersect 的结果：一对掩码寄存器（汇编写偶数号那个，`k0` 即 k0、k1）
+    if re.fullmatch(r"VK\d+(?i:pair)", t):
+        return ("K", "pair")
     if t == "VR64":
         return ("X", None)
     if t == "RSTi":
@@ -393,6 +396,8 @@ def row_of(r):
             roles.append("Mem")
         elif kind == "I":
             roles.append("Imm")
+        elif kind == "K" and val == "pair":
+            roles.append("KPair")
         elif any(o == n for _, o in outs):
             src = [a for a, b in tied.items() if b == n and a != "src0"]
             roles.append("Tied" if src else "Def")
@@ -620,6 +625,8 @@ def rust_op(name, rows):
         ty = {"V": "Vreg", "K": "Kreg", "R": "Gpr", "X": "Mmx"}.get(k)
         if role in ("Def", "Tied"):
             defs.append(ty)
+        if role == "KPair":
+            defs += [ty, ty]
         if role in ("Use", "Tied"):
             uses.append(i)
     optional = (2 if has_mem else 0) + (2 if has_mask else 0)

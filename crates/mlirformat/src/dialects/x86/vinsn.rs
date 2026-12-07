@@ -33,6 +33,8 @@ pub(super) enum Role {
     Def,
     /// 只读的寄存器
     Use,
+    /// 一对掩码寄存器结果（vp2intersect：汇编与编码写偶数号 `k2n`，结果依次是 `k2n`、`k2n+1`）
+    KPair,
     /// 又读又写的寄存器：读入的值与结果
     Tied,
     /// 内存
@@ -178,6 +180,13 @@ pub(super) fn args(roles: &[Role], flags: Flags, v: &Vals, ssa: &SsaCfg<'_>, op:
                 let (c, n) = class_of(ssa.value(*uses.next().ok_or_else(missing)?).ty(), op)?;
                 (c, Arg::Reg(n))
             }
+            Role::KPair => {
+                let (a, b) = (class_of(defs.next().ok_or_else(missing)?, op)?, class_of(defs.next().ok_or_else(missing)?, op)?);
+                match (a, b) {
+                    ((Opnd::K, n), (Opnd::K, m)) if n % 2 == 0 && m == n + 1 => (Opnd::K, Arg::Reg(n)),
+                    _ => return Err(PrintError::new(format!("{op}: 结果须是一对掩码寄存器 k2n、k2n+1"))),
+                }
+            }
             Role::Tied => {
                 let (c, n) = class_of(defs.next().ok_or_else(missing)?, op)?;
                 if !same_reg(class_of(ssa.value(*uses.next().ok_or_else(missing)?).ty(), op)?, (c, n)) {
@@ -244,6 +253,16 @@ pub(super) fn bind<'a>(rows: &[Row], roles: &[Role], flags: Flags, d: Decoded, s
                 if *role != Role::Use {
                     v.defs.push(ty);
                     written.push(unit);
+                }
+            }
+            (Role::KPair, Some(Arg::Reg(n)), Some(Opnd::K)) => {
+                if n % 2 != 0 {
+                    return p.fail(format!("{op}: 掩码寄存器对须写偶数号"));
+                }
+                for k in [*n, n + 1] {
+                    let k = Kreg { num: Some(k) };
+                    v.defs.push(k.to_type());
+                    written.push(k.unit());
                 }
             }
             (Role::Mem, Some(Arg::Mem(m)), Some(c)) => {
