@@ -322,7 +322,7 @@ use proc_macro2::TokenStream;
 use quote::quote;
 use syn::{Error, LitStr};
 
-use super::{spec, spec_with, Arity, Field, Infer, Role, Schema};
+use super::{spec, Arity, Field, Infer, Role, Schema};
 
 /// 生成 `IRParse` 与 `IRPrint`
 /// `functional-type(operands, results)`：`operands` / `results` 换成全部 operand / 结果字段（声明次序）
@@ -515,7 +515,7 @@ impl Gen<'_> {
             // 全部 operand：整列读完再按各字段的个数分（可变组平分）
             Elem::Operands(ns) => {
                 let fs: Vec<&Field> = ns.iter().map(|n| self.field(n)).collect::<syn::Result<_>>()?;
-                let arities = fs.iter().map(|f| f.arity.code());
+                let arities = fs.iter().map(|f| f.arity.tokens());
                 let assigns = fs.iter().enumerate().map(|(k, f)| {
                     let id = &f.ident;
                     match f.arity {
@@ -577,11 +577,7 @@ impl Gen<'_> {
                 // `split_groups` 分（可变组平分，同 MLIR 的 `SameVariadicResultSize`）
                 let targets: Vec<&Field> = ns.iter().map(|n| self.type_target(self.field(n)?)).collect::<syn::Result<_>>()?;
                 if targets.iter().any(|t| t.arity != Arity::One) {
-                    let arities = targets.iter().map(|t| match t.arity {
-                        Arity::One => 0u8,
-                        Arity::Optional => 1,
-                        Arity::Variadic => 2,
-                    });
+                    let arities = targets.iter().map(|t| t.arity.tokens());
                     let assigns = targets.iter().enumerate().map(|(k, t)| {
                         let id = self.at(&t.ident);
                         let take = quote!(__ts[__r[#k].0..__r[#k].1].iter().cloned().map(::mliruno::context::IntoStatic::into_static));
@@ -740,8 +736,12 @@ impl Gen<'_> {
                     let mut it = next.into_iter();
                     matches!(it.next(), Some(Elem::Lit(l)) if l == ":")
                 } || self.followed_by_colon(&f.name);
-                let (ty, sp) = (&f.ty, spec_with(f, bare));
-                quote!(__op.#id = <#ty as ::mliruno::format::PropValue>::parse(p, &#sp)?;)
+                let (ty, sp) = (&f.ty, spec(f));
+                if bare {
+                    quote!(__op.#id = p.bare(|p| <#ty as ::mliruno::format::PropValue>::parse(p, &#sp))?;)
+                } else {
+                    quote!(__op.#id = <#ty as ::mliruno::format::PropValue>::parse(p, &#sp)?;)
+                }
             }
             (Role::Region, Arity::One) if let Some(t) = &self.s.terminator => quote! {
                 __op.#id = p.region(ctx, ssa)?;

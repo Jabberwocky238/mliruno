@@ -449,32 +449,32 @@ impl crate::McBits for Cond {
 }
 
 impl crate::PropValue for Cond {
-    fn from_attr(a: Option<&mlircontext::Attribute<'_>>, spec: &crate::PropSpec) -> Result<Self, ()> {
+    fn from_attr(a: Option<&mlircontext::Attribute<'_>>, spec: &mlircontext::Slot) -> Result<Self, ()> {
         <u8 as crate::PropValue>::from_attr(a, spec).and_then(|c| if c < 16 { Ok(Self(c)) } else { Err(()) })
     }
 
-    fn to_attr(&self, spec: &crate::PropSpec) -> Option<mlircontext::Attribute<'static>> {
+    fn to_attr(&self, spec: &mlircontext::Slot) -> Option<mlircontext::Attribute<'static>> {
         <u8 as crate::PropValue>::to_attr(&self.0, spec)
     }
 
-    fn parse(p: &mut crate::Cursor<'_, '_>, spec: &crate::PropSpec) -> Result<Self, ParseError> {
+    fn parse(p: &mut crate::Cursor<'_, '_>, spec: &mlircontext::Slot) -> Result<Self, ParseError> {
         let c = <u8 as crate::PropValue>::parse(p, spec)?;
         if c < 16 { Ok(Self(c)) } else { p.err("条件应在 0..16") }
     }
 
-    fn print(&self, spec: &crate::PropSpec) -> String {
+    fn print(&self, spec: &mlircontext::Slot) -> String {
         <u8 as crate::PropValue>::print(&self.0, spec)
     }
 
-    fn present(&self, _: &crate::PropSpec) -> bool {
+    fn present(&self, _: &mlircontext::Slot) -> bool {
         true
     }
 
-    fn absent(_: &crate::PropSpec) -> Self {
+    fn absent(_: &mlircontext::Slot) -> Self {
         Self(0)
     }
 
-    fn ahead(p: &mut crate::Cursor<'_, '_>, spec: &crate::PropSpec) -> bool {
+    fn ahead(p: &mut crate::Cursor<'_, '_>, spec: &mlircontext::Slot) -> bool {
         <u8 as crate::PropValue>::ahead(p, spec)
     }
 }

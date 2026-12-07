@@ -10,7 +10,8 @@ use alloc::string::String;
 
 use mlircontext::{Attribute, Str};
 
-use crate::{AsmCursor, AsmValue, Cursor, McBits, ParseError, PrintError, PropSpec, PropValue};
+use crate::{AsmCursor, AsmValue, Cursor, McBits, ParseError, PrintError, PropValue};
+use mlircontext::Slot;
 
 /// 汇编写法，下标即编码
 const TEXT: [&str; 32] = [
@@ -121,32 +122,32 @@ impl McBits for FliImm {
 
 /// IR 里写下标（`[imm = 16]`）
 impl PropValue for FliImm {
-    fn from_attr(a: Option<&Attribute<'_>>, spec: &PropSpec) -> Result<Self, ()> {
+    fn from_attr(a: Option<&Attribute<'_>>, spec: &Slot) -> Result<Self, ()> {
         <u8 as PropValue>::from_attr(a, spec).ok().and_then(|v| Self::checked(i128::from(v))).ok_or(())
     }
 
-    fn to_attr(&self, _: &PropSpec) -> Option<Attribute<'static>> {
+    fn to_attr(&self, _: &Slot) -> Option<Attribute<'static>> {
         Some(Attribute::Int { lit: Str::from(format!("{}", self.0)), ty: None })
     }
 
-    fn parse(p: &mut Cursor<'_, '_>, spec: &PropSpec) -> Result<Self, ParseError> {
+    fn parse(p: &mut Cursor<'_, '_>, spec: &Slot) -> Result<Self, ParseError> {
         let v = <u8 as PropValue>::parse(p, spec)?;
         Self::checked(i128::from(v)).map_or_else(|| p.err(format!("fli 立即数下标 {v} 超出 0–31")), Ok)
     }
 
-    fn print(&self, _: &PropSpec) -> String {
+    fn print(&self, _: &Slot) -> String {
         format!("{}", self.0)
     }
 
-    fn present(&self, _: &PropSpec) -> bool {
+    fn present(&self, _: &Slot) -> bool {
         true
     }
 
-    fn absent(_: &PropSpec) -> Self {
+    fn absent(_: &Slot) -> Self {
         Self(0)
     }
 
-    fn ahead(p: &mut Cursor<'_, '_>, spec: &PropSpec) -> bool {
+    fn ahead(p: &mut Cursor<'_, '_>, spec: &Slot) -> bool {
         <u8 as PropValue>::ahead(p, spec)
     }
 }

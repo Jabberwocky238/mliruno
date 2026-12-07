@@ -11,7 +11,8 @@ use alloc::vec;
 
 use mlircontext::{Attribute, Extended, Str, Type, TypeTrait};
 
-use crate::{Cursor, McBits, ParseError, PropSpec, PropValue, Reg};
+use crate::{Cursor, McBits, ParseError, PropValue, Reg};
+use mlircontext::Slot;
 
 /// 零寄存器的单元（读到时作为常量 0 的 live-in）
 pub(super) const ZR_UNIT: u32 = 32;
@@ -748,32 +749,32 @@ impl McBits for FpSize {
 
 /// IR 里写位数（`[size = 64]`）
 impl PropValue for FpSize {
-    fn from_attr(a: Option<&Attribute<'_>>, spec: &PropSpec) -> Result<Self, ()> {
+    fn from_attr(a: Option<&Attribute<'_>>, spec: &Slot) -> Result<Self, ()> {
         u32::from_attr(a, spec).and_then(|b| Self::from_bits(b).ok_or(()))
     }
 
-    fn to_attr(&self, spec: &PropSpec) -> Option<Attribute<'static>> {
+    fn to_attr(&self, spec: &Slot) -> Option<Attribute<'static>> {
         self.bits().to_attr(spec)
     }
 
-    fn parse(p: &mut Cursor<'_, '_>, spec: &PropSpec) -> Result<Self, ParseError> {
+    fn parse(p: &mut Cursor<'_, '_>, spec: &Slot) -> Result<Self, ParseError> {
         let b = u32::parse(p, spec)?;
         Self::from_bits(b).map_or_else(|| p.err(format!("{b} 不是浮点宽度")), Ok)
     }
 
-    fn print(&self, spec: &PropSpec) -> String {
+    fn print(&self, spec: &Slot) -> String {
         self.bits().print(spec)
     }
 
-    fn present(&self, _: &PropSpec) -> bool {
+    fn present(&self, _: &Slot) -> bool {
         true
     }
 
-    fn absent(_: &PropSpec) -> Self {
+    fn absent(_: &Slot) -> Self {
         Self::S
     }
 
-    fn ahead(p: &mut Cursor<'_, '_>, spec: &PropSpec) -> bool {
+    fn ahead(p: &mut Cursor<'_, '_>, spec: &Slot) -> bool {
         u32::ahead(p, spec)
     }
 }

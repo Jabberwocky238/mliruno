@@ -45,7 +45,7 @@ pub use fixup::{Fixup, FixupKind, Fixups, McOut, Target};
 pub use ir::{IR, IRParse, IRPrint};
 pub use linkage::Linkage;
 pub use mlirformat_macros as mlir;
-pub use prop::{Cases, PropSpec, PropValue};
+pub use prop::{Cases, PropValue};
 pub use machine::{AsmValue, ImpliesReg, McBits, Reg, UImm};
 pub use mc::{McCursor, MC, MCParse, MCPrint};
 pub use registry::{AsmUNO, Dialect, Dialects, McPrefixes, McUNO, OpTable, OpUNO};

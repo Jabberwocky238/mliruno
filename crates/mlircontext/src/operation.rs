@@ -3,7 +3,7 @@ use alloc::vec::Vec;
 
 use smallvec::SmallVec;
 
-use crate::{Attribute, BlockId, NamedAttr, RegionId, Str, Type, ValueId};
+use crate::{Attribute, BlockId, NamedAttr, RegionId, Slot, SlotArity, Str, Type, ValueId};
 
 /// 几个 id，内联存放。
 pub type Ids<T> = SmallVec<[T; 2]>;
@@ -158,35 +158,35 @@ impl<'a> Operation<'a> {
         Some(a.value.as_ref().unwrap_or(unit))
     }
 
-    /// 把 `n` 个值按各组个数（0：恰一个；1：零或一个；2：任意个）分成区间；多于一个可变组时按 `segments`
+    /// 把 `n` 个值按各组个数（[`SlotArity`]）分成区间；多于一个可变组时按 `segments`
     /// （`operandSegmentSizes` 等）分；没有 `segments` 而可变组都是任意个时，各组平分剩下的值
     /// （MLIR 的 `SameVariadicOperandSize` / `SameVariadicResultSize`，如 `memref.extract_strided_metadata`）。
     /// 分不出时为 `None`。
-    pub fn split_groups(n: usize, arities: &[u8], segments: Option<&Attribute<'_>>) -> Option<Vec<(usize, usize)>> {
-        let variable = arities.iter().filter(|a| **a != 0).count();
+    pub fn split_groups(n: usize, arities: &[SlotArity], segments: Option<&Attribute<'_>>) -> Option<Vec<(usize, usize)>> {
+        let variable = arities.iter().filter(|a| **a != SlotArity::One).count();
         let sizes: Vec<usize> = if variable > 1 {
             match segments {
                 Some(Attribute::DenseArray { values, .. }) => values.iter().map(|v| v.trim().parse().ok()).collect::<Option<Vec<usize>>>()?,
                 Some(_) => return None,
-                None if arities.iter().all(|a| *a != 1) => {
+                None if arities.iter().all(|a| *a != SlotArity::Optional) => {
                     let rest = n.checked_sub(arities.len() - variable)?;
                     if rest % variable != 0 {
                         return None;
                     }
-                    arities.iter().map(|a| if *a == 0 { 1 } else { rest / variable }).collect()
+                    arities.iter().map(|a| if *a == SlotArity::One { 1 } else { rest / variable }).collect()
                 }
                 None => return None,
             }
         } else {
-            let fixed = arities.iter().filter(|a| **a == 0).count();
+            let fixed = arities.iter().filter(|a| **a == SlotArity::One).count();
             let rest = n.checked_sub(fixed)?;
             arities
                 .iter()
                 .map(|a| match a {
-                    0 => Some(1),
-                    1 if rest <= 1 => Some(rest),
-                    1 => None,
-                    _ => Some(rest),
+                    SlotArity::One => Some(1),
+                    SlotArity::Optional if rest <= 1 => Some(rest),
+                    SlotArity::Optional => None,
+                    SlotArity::Variadic => Some(rest),
                 })
                 .collect::<Option<Vec<usize>>>()?
         };
@@ -206,10 +206,12 @@ impl<'a> Operation<'a> {
         )
     }
 
-    /// `part` 按各组个数（同 [`split_groups`](Self::split_groups)）分成区间：自带的分组个数对得上时用它
-    /// （读汇编 / 机器码后补进的分组只更新它），否则按分段属性 `segments`（`operandSegmentSizes` 等）分。
-    /// 给 `#[mlir::op]` 生成的 `TryFrom` 用，免得每个 op 内联一遍。
-    pub fn groups(&self, part: Part, arities: &[u8], segments: &str) -> Option<Vec<(usize, usize)>> {
+    /// `part` 按槽位表 `slots`（[`Op::SLOTS`](crate::Op::SLOTS)）里这一部分各组的个数（同 [`split_groups`](Self::split_groups)）
+    /// 分成区间：自带的分组个数对得上时用它（读汇编 / 机器码后补进的分组只更新它），否则按分段属性 `segments`
+    /// （`operandSegmentSizes` 等）分。给 `#[mlir::op]` 生成的 `TryFrom` 用。
+    pub fn groups(&self, part: Part, slots: &[Slot], segments: &str) -> Option<Vec<(usize, usize)>> {
+        let arities: SmallVec<[SlotArity; 8]> = slots.iter().filter(|s| s.part == Some(part)).map(|s| s.arity).collect();
+        let arities = &arities[..];
         let g = self.group_sizes(part);
         if g.len() == arities.len() {
             let mut at = 0usize;

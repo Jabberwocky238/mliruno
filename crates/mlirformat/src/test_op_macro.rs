@@ -169,29 +169,28 @@ fn conditional_implicit_operand() {
     );
 }
 
-/// `Op::SLOTS`：每个字段一项、按字段次序；属性槽 `Option` 与单元属性可缺；`OPCODE` 缺省为 `None`
+/// `Op::SLOTS`：每个字段一项、按字段次序；属性槽 `Option` 与单元属性可缺；`TryFrom` 按它分组；`OPCODE` 缺省为 `None`
 #[test]
 fn slots() {
-    use mlircontext::{Op, Slot, SlotArity, SlotRole};
+    use mlircontext::{Op, Part, SlotArity};
     let s = <crate::dialects::cf::CondBr as Op<'_>>::SLOTS;
-    let got: Vec<(SlotRole, &str, SlotArity)> = s.iter().map(|x| (x.role, x.name, x.arity)).collect();
+    let got: Vec<(Option<Part>, &str, SlotArity)> = s.iter().map(|x| (x.part, x.name, x.arity)).collect();
     assert_eq!(
         got,
         [
-            (SlotRole::Operand, "condition", SlotArity::One),
-            (SlotRole::Prop, "branch_weights", SlotArity::Optional),
-            (SlotRole::Successor, "trueDest", SlotArity::One),
-            (SlotRole::Operand, "trueDestOperands", SlotArity::Variadic),
-            (SlotRole::Successor, "falseDest", SlotArity::One),
-            (SlotRole::Operand, "falseDestOperands", SlotArity::Variadic),
+            (Some(Part::Operands), "condition", SlotArity::One),
+            (None, "branch_weights", SlotArity::Optional),
+            (Some(Part::Successors), "trueDest", SlotArity::One),
+            (Some(Part::Operands), "trueDestOperands", SlotArity::Variadic),
+            (Some(Part::Successors), "falseDest", SlotArity::One),
+            (Some(Part::Operands), "falseDestOperands", SlotArity::Variadic),
         ]
     );
     assert_eq!(s[1].dense, Some("i32"));
-    assert_eq!(Slot::of(s, SlotRole::Operand).count(), 3);
     let f = <crate::dialects::scf::For as Op<'_>>::SLOTS;
     let unsigned = f.iter().find(|x| x.name == "unsignedCmp").expect("unsignedCmp");
-    assert_eq!((unsigned.role, unsigned.arity, unsigned.rust), (SlotRole::Prop, SlotArity::Optional, "bool"));
-    let results = f.iter().find(|x| x.role == SlotRole::Result).expect("results");
+    assert_eq!((unsigned.part, unsigned.arity, unsigned.rust), (None, SlotArity::Optional, "bool"));
+    let results = f.iter().find(|x| x.part == Some(Part::Results)).expect("results");
     assert_eq!((results.name, results.arity), ("results", SlotArity::Variadic));
     assert_eq!(<AddI as Op<'_>>::OPCODE, None);
 }

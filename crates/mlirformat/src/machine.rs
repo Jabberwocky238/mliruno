@@ -10,7 +10,8 @@ use alloc::string::String;
 
 use mlircontext::{Attribute, Signedness, Str, Type, ValueId};
 
-use crate::{AsmCursor, AsmPrinter, Cursor, McCursor, McOut, ParseError, PrintError, PropSpec, PropValue, SsaCfg, Target};
+use crate::{AsmCursor, AsmPrinter, Cursor, McCursor, McOut, ParseError, PrintError, PropValue, SsaCfg, Target};
+use mlircontext::Slot;
 
 /// 寄存器类型：`!aarch64.x<5>`、`!riscv.x<10>` 这类值类型在 Rust 里的样子。
 pub trait Reg: Sized + Copy + Default {
@@ -132,7 +133,7 @@ macro_rules! int_value {
         }
 
         impl PropValue for $t {
-            fn from_attr(a: Option<&Attribute<'_>>, _: &PropSpec) -> Result<Self, ()> {
+            fn from_attr(a: Option<&Attribute<'_>>, _: &Slot) -> Result<Self, ()> {
                 match a {
                     None => Ok(0),
                     Some(Attribute::Int { lit, .. }) => lit.parse().map_err(|_| ()),
@@ -140,32 +141,32 @@ macro_rules! int_value {
                 }
             }
 
-            fn to_attr(&self, spec: &PropSpec) -> Option<Attribute<'static>> {
+            fn to_attr(&self, spec: &Slot) -> Option<Attribute<'static>> {
                 // 带上类型（缺省 i64，同读入不带类型的数）：打印后再读回来是同一个属性
-                let ty = spec.int.and_then(PropSpec::int_type_of).or(Some(Type::Integer { signedness: Signedness::Signless, width: 64 }));
+                let ty = spec.int.and_then(mlircontext::Slot::int_type_of).or(Some(Type::Integer { signedness: Signedness::Signless, width: 64 }));
                 Some(Attribute::Int { lit: Str::from(format!("{self}")), ty })
             }
 
-            fn parse(p: &mut Cursor<'_, '_>, _: &PropSpec) -> Result<Self, ParseError> {
+            fn parse(p: &mut Cursor<'_, '_>, _: &Slot) -> Result<Self, ParseError> {
                 let neg = p.eat("-");
                 let v: i128 = p.number()?;
                 let v = if neg { -v } else { v };
                 <$t>::try_from(v).or_else(|_| p.err(format!("{v} 超出 {} 的范围", stringify!($t))))
             }
 
-            fn print(&self, _: &PropSpec) -> String {
+            fn print(&self, _: &Slot) -> String {
                 format!("{self}")
             }
 
-            fn present(&self, _: &PropSpec) -> bool {
+            fn present(&self, _: &Slot) -> bool {
                 *self != 0
             }
 
-            fn absent(_: &PropSpec) -> Self {
+            fn absent(_: &Slot) -> Self {
                 0
             }
 
-            fn ahead(p: &mut Cursor<'_, '_>, _: &PropSpec) -> bool {
+            fn ahead(p: &mut Cursor<'_, '_>, _: &Slot) -> bool {
                 p.ws();
                 p.peek().is_some_and(|c| c.is_ascii_digit() || c == b'-')
             }
@@ -222,33 +223,33 @@ impl<const N: u32> McBits for UImm<N> {
 }
 
 impl<const N: u32> PropValue for UImm<N> {
-    fn from_attr(a: Option<&Attribute<'_>>, spec: &PropSpec) -> Result<Self, ()> {
+    fn from_attr(a: Option<&Attribute<'_>>, spec: &Slot) -> Result<Self, ()> {
         let v = <u32 as PropValue>::from_attr(a, spec)?;
         if Self::fits(i128::from(v)) { Ok(Self(v)) } else { Err(()) }
     }
 
-    fn to_attr(&self, spec: &PropSpec) -> Option<Attribute<'static>> {
+    fn to_attr(&self, spec: &Slot) -> Option<Attribute<'static>> {
         self.0.to_attr(spec)
     }
 
-    fn parse(p: &mut Cursor<'_, '_>, spec: &PropSpec) -> Result<Self, ParseError> {
+    fn parse(p: &mut Cursor<'_, '_>, spec: &Slot) -> Result<Self, ParseError> {
         let v = <u32 as PropValue>::parse(p, spec)?;
         if Self::fits(i128::from(v)) { Ok(Self(v)) } else { p.err(format!("{v} 超出 {N} 位无符号数的范围")) }
     }
 
-    fn print(&self, spec: &PropSpec) -> String {
+    fn print(&self, spec: &Slot) -> String {
         self.0.print(spec)
     }
 
-    fn present(&self, spec: &PropSpec) -> bool {
+    fn present(&self, spec: &Slot) -> bool {
         self.0.present(spec)
     }
 
-    fn absent(_: &PropSpec) -> Self {
+    fn absent(_: &Slot) -> Self {
         Self(0)
     }
 
-    fn ahead(p: &mut Cursor<'_, '_>, spec: &PropSpec) -> bool {
+    fn ahead(p: &mut Cursor<'_, '_>, spec: &Slot) -> bool {
         <u32 as PropValue>::ahead(p, spec)
     }
 }

@@ -7,7 +7,8 @@ use alloc::string::String;
 
 use mlircontext::{Attribute, Str};
 
-use crate::{AsmCursor, AsmValue, Cursor, McBits, ParseError, PrintError, PropSpec, PropValue};
+use crate::{AsmCursor, AsmValue, Cursor, McBits, ParseError, PrintError, PropValue};
+use mlircontext::Slot;
 
 /// 汇编名，下标即编码（5、6 保留）
 const NAMES: [&str; 8] = ["rne", "rtz", "rdn", "rup", "rmm", "", "", "dyn"];
@@ -75,35 +76,35 @@ impl<const D: u8> McBits for Rm<D> {
 
 /// IR 里写编码（`[rm = 1]`）
 impl<const D: u8> PropValue for Rm<D> {
-    fn from_attr(a: Option<&Attribute<'_>>, spec: &PropSpec) -> Result<Self, ()> {
+    fn from_attr(a: Option<&Attribute<'_>>, spec: &Slot) -> Result<Self, ()> {
         match a {
             None => Ok(Self(D)),
             Some(_) => <u8 as PropValue>::from_attr(a, spec).ok().and_then(|v| Self::checked(i128::from(v))).ok_or(()),
         }
     }
 
-    fn to_attr(&self, _: &PropSpec) -> Option<Attribute<'static>> {
+    fn to_attr(&self, _: &Slot) -> Option<Attribute<'static>> {
         Some(Attribute::Int { lit: Str::from(format!("{}", self.0)), ty: None })
     }
 
-    fn parse(p: &mut Cursor<'_, '_>, spec: &PropSpec) -> Result<Self, ParseError> {
+    fn parse(p: &mut Cursor<'_, '_>, spec: &Slot) -> Result<Self, ParseError> {
         let v = <u8 as PropValue>::parse(p, spec)?;
         Self::checked(i128::from(v)).map_or_else(|| p.err(format!("舍入模式 {v} 无效")), Ok)
     }
 
-    fn print(&self, _: &PropSpec) -> String {
+    fn print(&self, _: &Slot) -> String {
         format!("{}", self.0)
     }
 
-    fn present(&self, _: &PropSpec) -> bool {
+    fn present(&self, _: &Slot) -> bool {
         self.0 != D
     }
 
-    fn absent(_: &PropSpec) -> Self {
+    fn absent(_: &Slot) -> Self {
         Self(D)
     }
 
-    fn ahead(p: &mut Cursor<'_, '_>, spec: &PropSpec) -> bool {
+    fn ahead(p: &mut Cursor<'_, '_>, spec: &Slot) -> bool {
         <u8 as PropValue>::ahead(p, spec)
     }
 }

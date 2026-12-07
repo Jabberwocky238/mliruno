@@ -11,7 +11,8 @@ use alloc::vec::Vec;
 use mlircontext::{Attribute, NamedAttr, Str};
 
 use super::common::{asm_int, int};
-use crate::{AsmCursor, Cursor, ParseError, PropSpec, PropValue};
+use crate::{AsmCursor, Cursor, ParseError, PropValue};
+use mlircontext::Slot;
 
 /// 符号 + addend
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -100,7 +101,7 @@ impl PcRel {
 
 /// 调用目标作属性 `target`（通用格式里是字典）：`target = {symbol = @foo, addend = 8}` 或 `target = {offset = 16}`
 impl PropValue for PcRel {
-    fn from_attr(a: Option<&Attribute<'_>>, _: &PropSpec) -> Result<Self, ()> {
+    fn from_attr(a: Option<&Attribute<'_>>, _: &Slot) -> Result<Self, ()> {
         let Some(Attribute::Dict(es)) = a else { return Err(()) };
         let get = |n: &str| es.iter().find(|e| &*e.name == n).and_then(|e| e.value.as_ref());
         let num = |a: Option<&Attribute<'_>>| match a {
@@ -118,29 +119,29 @@ impl PropValue for PcRel {
         }
     }
 
-    fn to_attr(&self, _: &PropSpec) -> Option<Attribute<'static>> {
+    fn to_attr(&self, _: &Slot) -> Option<Attribute<'static>> {
         Some(Attribute::Dict(self.attrs()))
     }
 
-    fn parse(p: &mut Cursor<'_, '_>, spec: &PropSpec) -> Result<Self, ParseError> {
+    fn parse(p: &mut Cursor<'_, '_>, spec: &Slot) -> Result<Self, ParseError> {
         let at = p.pos();
         let a = p.attr()?;
         Self::from_attr(Some(&a), spec).or_else(|()| Err(ParseError::new(at, "调用目标应为 {symbol = @f[, addend = n]} 或 {offset = n}")))
     }
 
-    fn print(&self, spec: &PropSpec) -> String {
+    fn print(&self, spec: &Slot) -> String {
         self.to_attr(spec).map(|a| format!("{a}")).unwrap_or_default()
     }
 
-    fn present(&self, _: &PropSpec) -> bool {
+    fn present(&self, _: &Slot) -> bool {
         true
     }
 
-    fn absent(_: &PropSpec) -> Self {
+    fn absent(_: &Slot) -> Self {
         Self::default()
     }
 
-    fn ahead(p: &mut Cursor<'_, '_>, _: &PropSpec) -> bool {
+    fn ahead(p: &mut Cursor<'_, '_>, _: &Slot) -> bool {
         p.ws();
         p.peek() == Some(b'{')
     }

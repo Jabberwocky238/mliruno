@@ -573,8 +573,19 @@ impl<'s, 'a> Cursor<'s, 'a> {
         a
     }
 
-    /// 带整数类型的属性（`#[attr(int = "index")]`）：不写类型的整数取 `ty`（而不是 i64），再规范写法
-    pub(crate) fn int_attr(&mut self, ty: Type<'a>, bare: bool) -> R<Attribute<'a>> {
+    /// 在 `f` 里读的最外层属性不读其后的 `: type`（格式里属性后紧跟 `:`，那个 `:` 属于格式）：`#[mlir::op]` 生成的
+    /// 代码读这样的属性字段时套上它
+    pub fn bare<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        let saved = core::mem::replace(&mut self.bare, true);
+        let r = f(self);
+        self.bare = saved;
+        r
+    }
+
+    /// 带整数类型的属性（`#[attr(int = "index")]`）：不写类型的整数取 `ty`（而不是 i64），再规范写法；
+    /// 在 [`bare`](Self::bare) 里时不读其后的 `: type`
+    pub(crate) fn int_attr(&mut self, ty: Type<'a>) -> R<Attribute<'a>> {
+        let bare = self.bare;
         let at = self.pos;
         if let Attribute::Int { lit, ty: None } = self.attr_bare()? {
             let t = if bare { None } else { self.opt_ty()? };

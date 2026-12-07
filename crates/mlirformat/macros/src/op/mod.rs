@@ -110,11 +110,12 @@ pub enum Arity {
 }
 
 impl Arity {
-    fn code(self) -> u8 {
+    /// 运行时的 `SlotArity`
+    pub fn tokens(self) -> TokenStream {
         match self {
-            Arity::One => 0,
-            Arity::Optional => 1,
-            Arity::Variadic => 2,
+            Arity::One => quote!(::mliruno::context::SlotArity::One),
+            Arity::Optional => quote!(::mliruno::context::SlotArity::Optional),
+            Arity::Variadic => quote!(::mliruno::context::SlotArity::Variadic),
         }
     }
 }
@@ -167,6 +168,8 @@ pub struct Field {
     /// 条件隐式寄存器 operand（`#[dtype(reg = R, when = f)]`，字段为 `Option<ValueId>`）：字段 `f` 的
     /// `mlirformat::ImpliesReg` 为真时才有，读汇编 / 机器码时接上寄存器 `R` 的当前值；不出现在 asmfmt / mcfmt 里
     pub when: Option<Ident>,
+    /// 在 `Op::SLOTS` 里的下标（宏合成的类型变量不在表里，为 `usize::MAX`）
+    pub slot: usize,
 }
 
 /// op 的全部静态信息，交给各段格式的生成器
@@ -205,29 +208,22 @@ impl Schema {
     }
 }
 
-/// 属性字段的 `PropSpec` 常量表达式
+/// 属性字段在槽位表里的那一项（`Op::SLOTS[i]`，`PropValue` 的读写按它取写法）
 pub fn spec(f: &Field) -> TokenStream {
-    spec_with(f, false)
+    let i = f.slot;
+    quote!(<Self as ::mliruno::context::Op<'_>>::SLOTS[#i])
 }
 
-/// 同 [`spec`]，`bare`：格式里它后面紧跟 `:`
-pub fn spec_with(f: &Field, bare: bool) -> TokenStream {
-    let Role::Prop { name, dialect, default, int, symbol, dense } = &f.role else { return quote!() };
-    let opt = |s: &Option<String>| match s {
-        Some(s) => quote!(::core::option::Option::Some(#s)),
-        None => quote!(::core::option::Option::None),
-    };
-    // 方言属性缺省值的 `<..>` 体在编译期拼好，`default_attr` 直接借用、不再 format!
-    let body = match (dialect, default) {
+/// 方言属性缺省值的 `<..>` 体在编译期拼好放进 `Slot::default_body`，读缺省值时直接借用、不再 format!
+fn default_body(dialect: &Option<String>, default: &Option<String>) -> Option<String> {
+    match (dialect, default) {
         (Some(ns), Some(d)) if !d.starts_with('#') => Some(match ns.split_once('<') {
             Some((_, mnemonic)) => format!("<{mnemonic} {d}>"),
             None if d.starts_with('<') => d.clone(),
             None => format!("<{d}>"),
         }),
         _ => None,
-    };
-    let (d, df, i, de, db) = (opt(dialect), opt(default), opt(int), opt(dense), opt(&body));
-    quote!(::mliruno::format::PropSpec { name: #name, dialect: #d, default: #df, default_body: #db, int: #i, symbol: #symbol, bare: #bare, dense: #de })
+    }
 }
 
 fn last_segment(ty: &Type) -> Option<String> {
@@ -347,7 +343,7 @@ fn field_of(f: &syn::Field, results: &[Ident], fixed: &mut Vec<(Ident, Infer)>) 
                 return Err(Error::new_spanned(a, "一个字段只能有一个角色"));
             }
             if when.is_some() {
-                return Ok(Field { ident, name, ty: f.ty.clone(), role: r, arity: Arity::Optional, reg: false, when });
+                return Ok(Field { ident, name, ty: f.ty.clone(), role: r, arity: Arity::Optional, reg: false, when, slot: usize::MAX });
             }
             continue;
         }
@@ -371,14 +367,14 @@ fn field_of(f: &syn::Field, results: &[Ident], fixed: &mut Vec<(Ident, Infer)>) 
             if arity_of(&f.ty).0 != Arity::One {
                 return Err(Error::new_spanned(&ident, "寄存器 operand 只能是单个"));
             }
-            return Ok(Field { ident, name, ty: f.ty.clone(), role: Role::Operand { var: Some(cls.clone()) }, arity: Arity::One, reg: false, when: None });
+            return Ok(Field { ident, name, ty: f.ty.clone(), role: Role::Operand { var: Some(cls.clone()) }, arity: Arity::One, reg: false, when: None, slot: usize::MAX });
         }
         if let Some(Role::Result { infer: Some(rule) }) = &role {
             fixed.push((ident.clone(), rule.clone()));
         } else if role.is_some() {
             return Err(Error::new_spanned(&ident, "operand 只能带 #[dtype(..)]"));
         }
-        return Ok(Field { ident, name, ty: f.ty.clone(), role: Role::Operand { var: None }, arity, reg: false, when: None });
+        return Ok(Field { ident, name, ty: f.ty.clone(), role: Role::Operand { var: None }, arity, reg: false, when: None, slot: usize::MAX });
     }
     // 结果：`Type` 字段（没有 `#[attr]`）与带 `#[dtype]` 的寄存器类型字段（`results` 由 expand 算好）
     let role = match role {
@@ -397,7 +393,7 @@ fn field_of(f: &syn::Field, results: &[Ident], fixed: &mut Vec<(Ident, Infer)>) 
     if reg && arity != Arity::One {
         return Err(Error::new_spanned(&ident, "寄存器类型的结果只能是单个"));
     }
-    Ok(Field { ident, name, ty: f.ty.clone(), role, arity, reg, when: None })
+    Ok(Field { ident, name, ty: f.ty.clone(), role, arity, reg, when: None, slot: usize::MAX })
 }
 
 /// 按 traits 把 operand 与结果分成“类型相同”的组（MLIR 的 `SameOperandsAndResultType`、`SameTypeOperands`、
@@ -473,7 +469,7 @@ fn type_groups(args: &Args, fields: &mut Vec<Field>, fixed: &mut Vec<(Ident, Inf
                     Arity::Optional => syn::parse_quote!(::core::option::Option<::mliruno::context::Type<'static>>),
                     Arity::Variadic => syn::parse_quote!(::std::vec::Vec<::mliruno::context::Type<'static>>),
                 };
-                fields.push(Field { ident: var.clone(), name: var.to_string(), ty, role: Role::TypeVar, arity, reg: false, when: None });
+                fields.push(Field { ident: var.clone(), name: var.to_string(), ty, role: Role::TypeVar, arity, reg: false, when: None, slot: usize::MAX });
                 var
             }
         };
@@ -528,6 +524,12 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
         .collect();
     let mut fields = named.named.iter().map(|f| field_of(f, &results, &mut fixed)).collect::<syn::Result<Vec<_>>>()?;
     type_groups(&args, &mut fields, &mut fixed)?;
+    // 槽位表的下标：按字段次序，宏合成的类型变量不算
+    let mut k = 0usize;
+    for f in fields.iter_mut().filter(|f| !matches!(f.role, Role::TypeVar)) {
+        f.slot = k;
+        k += 1;
+    }
     for f in named.named.iter_mut() {
         f.attrs.retain(|a| !MARKERS.iter().any(|m| a.path().is_ident(m)));
     }
@@ -591,7 +593,6 @@ fn try_from(s: &Schema) -> syn::Result<TokenStream> {
     let (ident, op) = (&s.ident, &s.op);
     let group = |kind: &str, list: TokenStream, pred: &dyn Fn(&Role) -> bool, seg: &str| -> (TokenStream, Vec<TokenStream>) {
         let fs: Vec<&Field> = s.fields.iter().filter(|f| pred(&f.role)).collect();
-        let arities: Vec<u8> = fs.iter().map(|f| f.arity.code()).collect();
         let ranges = format_ident!("__{}", kind);
         // Operation 自带的分组个数对得上时用它（读机器码 / 汇编后补进 successor 分组的块参数只更新它）；否则按分段属性分
         let part = format_ident!("{}", match kind { "operands" => "Operands", "results" => "Results", "regions" => "Regions", _ => "Successors" });
@@ -607,7 +608,7 @@ fn try_from(s: &Schema) -> syn::Result<TokenStream> {
                 }
             }
         } else {
-            quote!(let #ranges = op.groups(::mliruno::context::Part::#part, &[#(#arities),*], #seg).ok_or(())?;)
+            quote!(let #ranges = op.groups(::mliruno::context::Part::#part, <Self as ::mliruno::context::Op<'_>>::SLOTS, #seg).ok_or(())?;)
         };
         let inits = fs
             .iter()
@@ -843,7 +844,7 @@ fn op_impl(s: &Schema, args: &Args, dialect: &str, short: &str) -> TokenStream {
 
 /// custom 形式下结果的名字：`asm_name = ".."`、`asm_names = f`（`fn f(op: &Self, ssa: &SsaCfg) -> Vec<Option<String>>`），
 /// 或多个结果时的缺省名字；手写 IRPrint 的 op 在 `result_names` 里转调 `__result_names`
-/// `Op::SLOTS`：每个字段一项（宏按 traits 合成的类型变量不是字段，不列）
+/// `Op::SLOTS`：每个字段一项，按字段次序（宏按 traits 合成的类型变量不是字段，不列）
 fn slots(s: &Schema) -> Vec<TokenStream> {
     let opt = |x: &Option<String>| match x {
         Some(v) => quote!(::core::option::Option::Some(#v)),
@@ -851,43 +852,46 @@ fn slots(s: &Schema) -> Vec<TokenStream> {
     };
     s.fields
         .iter()
-        .filter_map(|f| {
-            let role = match &f.role {
-                Role::Operand { .. } => quote!(Operand),
-                Role::Result { .. } => quote!(Result),
-                Role::Successor => quote!(Successor),
-                Role::Region => quote!(Region),
-                Role::Prop { .. } => quote!(Prop),
-                Role::TypeVar => return None,
+        .filter(|f| !matches!(f.role, Role::TypeVar))
+        .map(|f| {
+            let part = match &f.role {
+                Role::Operand { .. } => quote!(::core::option::Option::Some(::mliruno::context::Part::Operands)),
+                Role::Result { .. } => quote!(::core::option::Option::Some(::mliruno::context::Part::Results)),
+                Role::Successor => quote!(::core::option::Option::Some(::mliruno::context::Part::Successors)),
+                Role::Region => quote!(::core::option::Option::Some(::mliruno::context::Part::Regions)),
+                _ => quote!(::core::option::Option::None),
             };
-            let (arity, inner) = arity_of(&f.ty);
-            let rust = last_segment(inner).unwrap_or_default();
-            // 属性槽：`Option<..>` 与单元属性（`bool`）可缺；其余按字段本身的个数
-            let arity = match (&f.role, arity) {
-                (Role::Prop { .. }, Arity::Optional) => quote!(Optional),
-                (Role::Prop { .. }, _) if rust == "bool" => quote!(Optional),
-                (Role::Prop { .. }, _) => quote!(One),
-                (_, Arity::One) => quote!(One),
-                (_, Arity::Optional) => quote!(Optional),
-                (_, Arity::Variadic) => quote!(Variadic),
+            let rust = last_segment(arity_of(&f.ty).1).unwrap_or_default();
+            // 属性槽：`Option<..>` 与单元属性（`bool`）可缺，其余恰一个；分组槽按字段本身的个数
+            let arity = match (&f.role, arity_of(&f.ty).0) {
+                (Role::Prop { .. }, Arity::Optional) => Arity::Optional,
+                (Role::Prop { .. }, _) if rust == "bool" => Arity::Optional,
+                (Role::Prop { .. }, _) => Arity::One,
+                _ => f.arity,
+            }
+            .tokens();
+            let none = None;
+            let (dialect, default, int, dense, symbol) = match &f.role {
+                Role::Prop { dialect, default, int, dense, symbol, .. } => (dialect, default, int, dense, *symbol),
+                _ => (&none, &none, &none, &none, false),
             };
-            let (int, dense, dialect, symbol) = match &f.role {
-                Role::Prop { int, dense, dialect, symbol, .. } => (opt(int), opt(dense), opt(dialect), *symbol),
-                _ => (opt(&None), opt(&None), opt(&None), false),
-            };
+            let body = opt(&default_body(dialect, default));
+            let (dialect, default, int, dense) = (opt(dialect), opt(default), opt(int), opt(dense));
             let name = &f.name;
-            Some(quote! {
+            quote! {
                 ::mliruno::context::Slot {
-                    role: ::mliruno::context::SlotRole::#role,
+                    part: #part,
                     name: #name,
-                    arity: ::mliruno::context::SlotArity::#arity,
-                    int: #int,
-                    dense: #dense,
+                    arity: #arity,
                     dialect: #dialect,
+                    default: #default,
+                    default_body: #body,
+                    int: #int,
                     symbol: #symbol,
+                    dense: #dense,
                     rust: #rust,
                 }
-            })
+            }
         })
         .collect()
 }
