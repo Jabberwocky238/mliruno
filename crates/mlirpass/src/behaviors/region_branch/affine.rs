@@ -44,8 +44,8 @@ impl<'a> RegionBranch<'a> for affine::ForOp {
 
     fn inputs(&self, ssa: &SsaCfg<'a>, op: OpId, to: Successor) -> Range<usize> {
         match to {
-            Successor::Region(_) => 1..ssa.op_ref(op).regions().first().and_then(|&r| ssa.region_ref(r).blocks().first()).map_or(1, |&b| ssa.block(b).args().len()),
-            Successor::Parent => 0..ssa.op_ref(op).results().len()}
+            Successor::Region(_) => 1..ssa.op(op).regions().first().and_then(|&r| ssa.region(r).blocks().first()).map_or(1, |&b| ssa.block(b).args().len()),
+            Successor::Parent => 0..ssa.op(op).results().len()}
     }
 
     fn inlinable(&self) -> bool {
@@ -58,14 +58,14 @@ impl<'a> RegionBranch<'a> for affine::IfOp {
         if let Point::Terminator(_) = from {
             return vec![Successor::Parent];
         }
-        let else_empty = cx.ssa().region_ref(self.else_region).blocks().is_empty();
+        let else_empty = cx.ssa().region(self.else_region).blocks().is_empty();
         vec![Successor::Region(0), if else_empty { Successor::Parent } else { Successor::Region(1) }]
     }
 
     fn inputs(&self, ssa: &SsaCfg<'a>, op: OpId, to: Successor) -> Range<usize> {
         match to {
             Successor::Region(_) => 0..0,
-            Successor::Parent => 0..ssa.op_ref(op).results().len()}
+            Successor::Parent => 0..ssa.op(op).results().len()}
     }
 
     fn inlinable(&self) -> bool {

@@ -31,7 +31,7 @@ fn in_func(ssa: &mut SsaCfg<'static>, fill: impl Fn(&mut SsaCfg<'static>, Region
     let mut draft = SsaCfg::new();
     let dr = draft.create_region();
     fill(&mut draft, dr);
-    let inputs = draft.block(draft.region_ref(dr).blocks()[0]).args().iter().map(|&v| draft.value(v).ty().clone().into_static()).collect();
+    let inputs = draft.block(draft.region(dr).blocks()[0]).args().iter().map(|&v| draft.value(v).ty().clone().into_static()).collect();
     let func = FuncOp {
         sym_name: "f".into(),
         function_type: Type::Function(alloc::boxed::Box::new(FunctionType { inputs, results: Vec::new() })),
@@ -40,14 +40,14 @@ fn in_func(ssa: &mut SsaCfg<'static>, fill: impl Fn(&mut SsaCfg<'static>, Region
     let top = ssa.top();
     let op = ssa.create("func.func", func.state());
     ssa.op_mut(op).insert(At::End(top));
-    let r = ssa.op_ref(op).region(0);
+    let r = ssa.op(op).region(0);
     fill(ssa, r);
     r
 }
 
 /// IR 文字里第一个 func.func 的函数体
 fn func_body(ssa: &SsaCfg<'_>) -> RegionId {
-    ssa.op_ref(ssa.block(ssa.top()).first_op().unwrap()).region(0)
+    ssa.op(ssa.block(ssa.top()).first_op().unwrap()).region(0)
 }
 
 #[test]
@@ -80,13 +80,13 @@ fn walkthrough() {
     let r = in_func(&mut ssa, |s, r| {
         ds.parse_asm("aarch64", &ctx, s, r, src).unwrap();
     });
-    let entry = ssa.region_ref(r).blocks()[0];
+    let entry = ssa.region(r).blocks()[0];
     let ops: Vec<_> = ssa.block(entry).ops().collect();
     assert_eq!(ops.len(), 3);
     assert_eq!(ssa.block(entry).args().len(), 1); // 只有 x1 是 live-in
-    let second = ssa.op_ref(ops[1]).get::<AddImm>().unwrap();
-    assert_eq!(second.rn, ssa.op_ref(ops[0]).result(0)); // SSA 数据流：x0 的值来自第一条
-    assert_eq!(ssa.op_ref(ops[0]).data().kind(), ds.kind_of("aarch64.add_imm")); // 建 op 时已记下注册编号
+    let second = ssa.op(ops[1]).get::<AddImm>().unwrap();
+    assert_eq!(second.rn, ssa.op(ops[0]).result(0)); // SSA 数据流：x0 的值来自第一条
+    assert_eq!(ssa.op(ops[0]).data().kind(), ds.kind_of("aarch64.add_imm")); // 建 op 时已记下注册编号
 
     // 2. 出机器码：与 llvm-mc 逐字节一致
     let mc = mc_bytes(&ds, &ctx, &ssa, r);
@@ -130,7 +130,7 @@ fn register_allocation() {
     ssa.op_mut(add).insert(At::End(top));
     assert!(ds.print_mc(&ctx, &ssa, r).is_err());
 
-    let result = ssa.op_ref(add).result(0);
+    let result = ssa.op(add).result(0);
     ssa.value_mut(result).set_ty(Gpr::x(0).into()); // op 的属性不动
     assert_eq!(mc_bytes(&ds, &ctx, &ssa, r), [0x20, 0x40, 0x00, 0x91]);
     assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), "add x0, x1, #16\n");
@@ -145,23 +145,23 @@ fn mixed_width_reads() {
     let mut ssa = SsaCfg::new();
     let r = ssa.create_region();
     let ops = ds.parse_asm("aarch64", &ctx, &mut ssa, r, src).unwrap();
-    let top = ssa.region_ref(r).blocks()[0];
+    let top = ssa.region(r).blocks()[0];
     // live-in 只有 x1、sp、nzcv，以及 mul 的累加数零寄存器
     assert_eq!(ssa.block(top).args().len(), 4);
-    let x20 = ssa.op_ref(ops[0]).result(0);
-    assert_eq!(ssa.op_ref(ops[1]).get::<AddExt>().unwrap().rm, x20);
-    assert_eq!(ssa.op_ref(ops[2]).get::<AddImm>().unwrap().rn, x20);
-    assert_eq!(ssa.op_ref(ops[3]).get::<Sbfm>().unwrap().rn, x20);
-    assert_eq!(ssa.op_ref(ops[4]).get::<CcmpImm>().unwrap().rn, x20);
+    let x20 = ssa.op(ops[0]).result(0);
+    assert_eq!(ssa.op(ops[1]).get::<AddExt>().unwrap().rm, x20);
+    assert_eq!(ssa.op(ops[2]).get::<AddImm>().unwrap().rn, x20);
+    assert_eq!(ssa.op(ops[3]).get::<Sbfm>().unwrap().rn, x20);
+    assert_eq!(ssa.op(ops[4]).get::<CcmpImm>().unwrap().rn, x20);
     // mul x4, x20, x2：x2 按 32 位写过，按 64 位读
-    assert_eq!(ssa.op_ref(ops[5]).get::<Madd>().unwrap().rm, ssa.op_ref(ops[2]).result(0));
+    assert_eq!(ssa.op(ops[5]).get::<Madd>().unwrap().rm, ssa.op(ops[2]).result(0));
     // 打印时名字的位宽跟 op 走
     assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), src);
     let mc = mc_bytes(&ds, &ctx, &ssa, r);
     let mut back = SsaCfg::new();
     let br = back.create_region();
     ds.parse_mc("aarch64", &ctx, &mut back, br, &mc).unwrap();
-    assert_eq!(back.block(back.region_ref(br).blocks()[0]).args().len(), 4);
+    assert_eq!(back.block(back.region(br).blocks()[0]).args().len(), 4);
     assert_eq!(ds.print_asm(&ctx, &back, br).unwrap(), src);
 }
 
@@ -227,13 +227,13 @@ fn branches() {
         ds.parse_asm("aarch64", &ctx, s, r, src).unwrap();
     });
     // tbnz、b.ne 之后各开一块：6 块；mov/bl/blr 所在块尾补了 fallthrough
-    let blocks = ssa.region_ref(r).blocks().to_vec();
+    let blocks = ssa.region(r).blocks().to_vec();
     assert_eq!(blocks.len(), 6);
-    assert!(ssa.op_ref(ssa.block(blocks[4]).last_op().unwrap()).get::<Fallthrough>().is_some());
+    assert!(ssa.op(ssa.block(blocks[4]).last_op().unwrap()).get::<Fallthrough>().is_some());
     // 入口的 live-in：x0、x1、x2、nzcv、mov（orr）读的零寄存器，以及 ret 读的 x30（经 .Ldone 一路传上来）
     assert_eq!(ssa.block(blocks[0]).args().len(), 6);
     // 循环头的 x0、x1 来自两个前驱：入口（落空）与循环自身（tbnz / cbnz）
-    let cbz = ssa.op_ref(ssa.block(blocks[0]).last_op().unwrap()).get::<Cbz>().unwrap();
+    let cbz = ssa.op(ssa.block(blocks[0]).last_op().unwrap()).get::<Cbz>().unwrap();
     assert_eq!((cbz.dest, cbz.fall), (blocks[3], blocks[1]));
     assert_eq!(cbz.fall_args.len(), ssa.block(blocks[1]).args().len());
 
@@ -260,7 +260,7 @@ fn branches() {
     let mut m = SsaCfg::new();
     let mr = m.create_region();
     ds.parse_mc("aarch64", &ctx, &mut m, mr, &expect).unwrap();
-    assert_eq!(m.region_ref(mr).blocks().len(), 6);
+    assert_eq!(m.region(mr).blocks().len(), 6);
     assert_eq!(ds.print_asm(&ctx, &m, mr).unwrap(), asm.replace("bl foo", "bl #0"));
     assert_eq!(mc_bytes(&ds, &ctx, &m, mr), expect);
 }
@@ -287,7 +287,7 @@ fn branch_errors() {
     let mut ssa = SsaCfg::new();
     let r = ssa.create_region();
     ds.parse_asm("aarch64", &ctx, &mut ssa, r, "cbz x0, .L1\nadd x1, x1, #1\n.L1:\nret\n").unwrap();
-    let b1 = ssa.region_ref(r).blocks()[1];
+    let b1 = ssa.region(r).blocks()[1];
     ssa.block_mut(b1).move_to(r, usize::MAX);
     assert!(ds.print_mc(&ctx, &ssa, r).is_err());
 }
@@ -352,10 +352,10 @@ fn nzcv_sysreg() {
     let mut ssa = SsaCfg::new();
     let r = ssa.create_region();
     let ops = ds.parse_asm("aarch64", &ctx, &mut ssa, r, src).unwrap();
-    let cmp_flags = *ssa.op_ref(ops[0]).data().results().last().unwrap();
-    assert_eq!(ssa.op_ref(ops[1]).get::<Mrs>().unwrap().flags, cmp_flags);
-    let new_flags = ssa.op_ref(ops[2]).result(0);
-    assert_eq!(ssa.op_ref(ops[3]).get::<Csinc>().unwrap().flags, new_flags);
+    let cmp_flags = *ssa.op(ops[0]).data().results().last().unwrap();
+    assert_eq!(ssa.op(ops[1]).get::<Mrs>().unwrap().flags, cmp_flags);
+    let new_flags = ssa.op(ops[2]).result(0);
+    assert_eq!(ssa.op(ops[3]).get::<Csinc>().unwrap().flags, new_flags);
     assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), src);
     let mc = mc_bytes(&ds, &ctx, &ssa, r);
     let mut back = SsaCfg::new();
@@ -401,7 +401,7 @@ fn fp_round_trip() {
         ds.parse_asm("aarch64", &ctx, s, r, src).unwrap();
     });
     // 入口 live-in：d1、d2、x0、sp（fdiv 按 s 读的 v15、v14 由 fnmsub、fmov 按 d 写过，块内已定义；fcvtzs 写的 w1 与 d1 不同单元）
-    assert_eq!(ssa.block(ssa.region_ref(r).blocks()[0]).args().len(), 4);
+    assert_eq!(ssa.block(ssa.region(r).blocks()[0]).args().len(), 4);
     let asm = ds.print_asm(&ctx, &ssa, r).unwrap();
     assert_eq!(asm, src);
     let mc = mc_bytes(&ds, &ctx, &ssa, r);
@@ -434,9 +434,9 @@ fn ldst_merged() {
     let r = in_func(&mut ssa, |s, r| {
         ds.parse_asm("aarch64", &ctx, s, r, src).unwrap();
     });
-    let ops: Vec<_> = ssa.block(ssa.region_ref(r).blocks()[0]).ops().collect();
-    assert_eq!(ssa.op_ref(ops[0]).get::<Ldr>().map(|o| (o.offset.clone(), o.unscaled)), Some((Lo12::Imm(8), true)));
-    assert_eq!(ssa.op_ref(ops[1]).get::<Ldr>().map(|o| o.unscaled), Some(false));
+    let ops: Vec<_> = ssa.block(ssa.region(r).blocks()[0]).ops().collect();
+    assert_eq!(ssa.op(ops[0]).get::<Ldr>().map(|o| (o.offset.clone(), o.unscaled)), Some((Lo12::Imm(8), true)));
+    assert_eq!(ssa.op(ops[1]).get::<Ldr>().map(|o| o.unscaled), Some(false));
     assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), printed);
 
     let (bytes, fixups) = ds.print_mc(&ctx, &ssa, r).unwrap().into_parts();
@@ -475,7 +475,7 @@ fn case_insensitive() {
     assert!(asm.contains("mrs x3, ICC_APR_EL1"), "{asm}");
     assert!(asm.contains("add x0, x1, #1"), "{asm}");
     // `Foo` 与 `foo` 是两个标签
-    assert_eq!(ssa.region_ref(r).blocks().len(), 3, "{asm}");
+    assert_eq!(ssa.region(r).blocks().len(), 3, "{asm}");
 }
 
 /// 隐式读写（同 LLVM MIR 的 `implicit` / `implicit-def`）：`bl` / `blr` 读 x0、写 x0 / d0，`ret` 读 x0；
@@ -490,35 +490,35 @@ fn implicit_operands() {
         ds.parse_asm("aarch64", &ctx, s, r, src).unwrap();
     });
     let plain = ds.print_mc(&ctx, &ssa, r).unwrap().into_parts().0;
-    let ops: Vec<_> = ssa.block(ssa.region_ref(r).blocks()[0]).ops().collect();
-    let x0 = ssa.op_ref(ops[0]).result(0);
+    let ops: Vec<_> = ssa.block(ssa.region(r).blocks()[0]).ops().collect();
+    let x0 = ssa.op(ops[0]).result(0);
 
     // bl 换成带隐式读写的
     let bl = Bl {
         implicit_uses: alloc::vec![x0],
         implicit_defs: alloc::vec![DataReg::Gpr(Gpr::x(0)), DataReg::Fpr(Fpr::new(FpSize::D, 0))],
-        ..ssa.op_ref(ops[1]).get::<Bl>().unwrap()
+        ..ssa.op(ops[1]).get::<Bl>().unwrap()
     };
     let c = ssa.create("aarch64.bl", bl.state());
     ssa.op_mut(c).insert(At::Before(ops[1]));
-    let new = ssa.op_ref(c).result(0);
-    ssa.value_mut(ssa.op_ref(ops[1]).result(0)).replace_all_uses(new);
+    let new = ssa.op(c).result(0);
+    ssa.value_mut(ssa.op(ops[1]).result(0)).replace_all_uses(new);
     ssa.op_mut(ops[1]).erase();
-    assert_eq!(ssa.op_ref(c).get::<Bl>().as_ref(), Some(&bl));
+    assert_eq!(ssa.op(c).get::<Bl>().as_ref(), Some(&bl));
     // blr 读 bl 返回的 x0、写 x0
-    let blr = Blr { implicit_uses: alloc::vec![ssa.op_ref(c).result(1)], implicit_defs: alloc::vec![DataReg::Gpr(Gpr::x(0))], ..ssa.op_ref(ops[2]).get::<Blr>().unwrap() };
+    let blr = Blr { implicit_uses: alloc::vec![ssa.op(c).result(1)], implicit_defs: alloc::vec![DataReg::Gpr(Gpr::x(0))], ..ssa.op(ops[2]).get::<Blr>().unwrap() };
     let d = ssa.create("aarch64.blr", blr.state());
     ssa.op_mut(d).insert(At::Before(ops[2]));
-    let new = ssa.op_ref(d).result(0);
-    ssa.value_mut(ssa.op_ref(ops[2]).result(0)).replace_all_uses(new);
+    let new = ssa.op(d).result(0);
+    ssa.value_mut(ssa.op(ops[2]).result(0)).replace_all_uses(new);
     ssa.op_mut(ops[2]).erase();
-    assert_eq!(ssa.op_ref(d).get::<Blr>().as_ref(), Some(&blr));
+    assert_eq!(ssa.op(d).get::<Blr>().as_ref(), Some(&blr));
     // ret 读 blr 返回的 x0
-    let ret = Ret { implicit: alloc::vec![ssa.op_ref(d).result(1)], ..ssa.op_ref(ops[3]).get::<Ret>().unwrap() };
+    let ret = Ret { implicit: alloc::vec![ssa.op(d).result(1)], ..ssa.op(ops[3]).get::<Ret>().unwrap() };
     let j = ssa.create("aarch64.ret", ret.state());
     ssa.op_mut(j).insert(At::Before(ops[3]));
     ssa.op_mut(ops[3]).erase();
-    assert_eq!(ssa.op_ref(j).get::<Ret>().as_ref(), Some(&ret));
+    assert_eq!(ssa.op(j).get::<Ret>().as_ref(), Some(&ret));
 
     let ir = ds.print(&ctx, &ssa, false, &moremath::ThreadSingle);
     assert!(ir.contains("aarch64.bl @foo implicit(") && ir.contains("-> !aarch64.x<30>, !aarch64.x<0>, !aarch64.d<0>"), "{ir}");

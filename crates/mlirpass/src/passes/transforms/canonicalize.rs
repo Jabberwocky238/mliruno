@@ -111,8 +111,8 @@ impl Pass for Canonicalize {
 
 /// `o` 之下的 op 按前序依次放进 `out`（不含 `o` 自身）；`skip` 中的 op 本身放进去，但不进入它的 region
 fn preorder_skipping(ssa: &SsaCfg<'_>, o: OpId, skip: &IdSet<OpId>, out: &mut Vec<OpId>) {
-    for &r in ssa.op_ref(o).regions() {
-        for &b in ssa.region_ref(r).blocks() {
+    for &r in ssa.op(o).regions() {
+        for &b in ssa.region(r).blocks() {
             for c in ssa.block(b).ops() {
                 out.push(c);
                 if !skip.contains(&c) {
@@ -125,8 +125,8 @@ fn preorder_skipping(ssa: &SsaCfg<'_>, o: OpId, skip: &IdSet<OpId>, out: &mut Ve
 
 /// `o` 之下的 op 按后序依次放进 `out`（不含 `o` 自身）；`skip` 中的 op 本身放进去，但不进入它的 region
 fn postorder_skipping(ssa: &SsaCfg<'_>, o: OpId, skip: &IdSet<OpId>, out: &mut Vec<OpId>) {
-    for &r in ssa.op_ref(o).regions() {
-        for &b in ssa.region_ref(r).blocks() {
+    for &r in ssa.op(o).regions() {
+        for &b in ssa.region(r).blocks() {
             for c in ssa.block(b).ops() {
                 if !skip.contains(&c) {
                     postorder_skipping(ssa, c, skip, out);
@@ -218,22 +218,22 @@ impl<'a> Driver<'_, 'a> {
         if !top_down {
             postorder_skipping(ssa, self.root, &self.skip, &mut ops);
         } else if self.skip.is_empty() {
-            ops.extend(ssa.op_ref(self.root).preorder().skip(1));
+            ops.extend(ssa.op(self.root).preorder().skip(1));
         } else {
             preorder_skipping(ssa, self.root, &self.skip, &mut ops);
         }
         for o in ops {
-            if ssa.op_ref(o).exists() && self.insert_known(ssa, o) {
+            if ssa.op(o).exists() && self.insert_known(ssa, o) {
                 self.work.push(o);
             }
         }
         if top_down {
             self.work.reverse();
         }
-        let regions = ssa.op_ref(self.root).regions().to_vec();
+        let regions = ssa.op(self.root).regions().to_vec();
         let mut changed = erase_unreachable_blocks(ssa, &regions, &self.skip);
         while let Some(o) = self.work.pop() {
-            if !ssa.op_ref(o).exists() {
+            if !ssa.op(o).exists() {
                 continue;
             }
             if self.pass.behaviors.effects().trivially_dead(self.ctx, ssa, o) {
@@ -242,7 +242,7 @@ impl<'a> Driver<'_, 'a> {
                 continue;
             }
             // 常量不折叠（否则会无休止地折叠、物化），但照样试改写规则
-            if !self.ctx.has_trait(ssa.op_ref(o).data(), Traits::CONSTANT_LIKE) {
+            if !self.ctx.has_trait(ssa.op(o).data(), Traits::CONSTANT_LIKE) {
                 match self.pass.behaviors.fold().fold(self.ctx, ssa, o) {
                     FoldOutcome::None => {}
                     FoldOutcome::InPlace => {
@@ -277,7 +277,7 @@ impl<'a> Driver<'_, 'a> {
 
     /// 预扫描时登记常量 `o`：与已登记的同值常量重复就并过去、删掉，返回 `false`；否则必要时挪到入口块开头
     fn insert_known(&mut self, ssa: &mut SsaCfg<'a>, o: OpId) -> bool {
-        if !self.ctx.has_trait(ssa.op_ref(o).data(), Traits::CONSTANT_LIKE) {
+        if !self.ctx.has_trait(ssa.op(o).data(), Traits::CONSTANT_LIKE) {
             return true;
         }
         let Some(block) = self.insertion_block(ssa, o) else {
@@ -288,7 +288,7 @@ impl<'a> Driver<'_, 'a> {
             let Some(a) = self.pass.behaviors.fold().constant_ref(self.ctx, ssa, o) else {
                 return true;
             };
-            let ty = ssa.value(ssa.op_ref(o).result(0)).ty();
+            let ty = ssa.value(ssa.op(o).result(0)).ty();
             match self.known.by_block.get(&block).and_then(|cs| cs.iter().find(|c| c.0 == *a && c.1 == *ty)) {
                 Some(c) => Ok(c.2),
                 None => Err((a.into_owned().into_static(), ty.clone())),
@@ -296,14 +296,14 @@ impl<'a> Driver<'_, 'a> {
         };
         let (a, ty) = match found {
             Ok(keep) => {
-                self.replace_uses(ssa, o, &[ssa.op_ref(keep).result(0)]);
+                self.replace_uses(ssa, o, &[ssa.op(keep).result(0)]);
                 self.erase(ssa, o);
                 return false;
             }
             Err(fresh) => fresh,
         };
         let owned = |x: OpId| self.known.ops.contains(&x);
-        if ssa.op_ref(o).parent_block() != Some(block) || (ssa.block(block).first_op() != Some(o) && !ssa.op_ref(o).prev().is_some_and(owned)) {
+        if ssa.op(o).parent_block() != Some(block) || (ssa.block(block).first_op() != Some(o) && !ssa.op(o).prev().is_some_and(owned)) {
             ssa.op_mut(o).move_to(At::Start(block));
         }
         self.known.ops.insert(o);
@@ -330,14 +330,14 @@ impl<'a> Driver<'_, 'a> {
 
     /// `o` 连同它在 pass 所在 op 之内的各层外层 op 依次入表（同 MLIR 驱动的 `addToWorklist`）
     fn push(&mut self, ssa: &SsaCfg<'a>, o: OpId) {
-        if !ssa.op_ref(o).exists() {
+        if !ssa.op(o).exists() {
             self.work.push(o);
             return;
         }
         // 先确认外层链能走到 pass 所在的 op（走不到就不入表），再从 `o` 起依次入表；不分配
         let mut cur = o;
         loop {
-            match ssa.op_ref(cur).parent_op() {
+            match ssa.op(cur).parent_op() {
                 Some(p) if p == self.root => break,
                 Some(p) => cur = p,
                 None => return,
@@ -346,7 +346,7 @@ impl<'a> Driver<'_, 'a> {
         let mut cur = o;
         while cur != self.root {
             self.work.push(cur);
-            match ssa.op_ref(cur).parent_op() {
+            match ssa.op(cur).parent_op() {
                 Some(p) => cur = p,
                 None => break,
             }
@@ -366,7 +366,7 @@ impl<'a> Driver<'_, 'a> {
     fn replace_uses(&mut self, ssa: &mut SsaCfg<'a>, o: OpId, with: &[mlircontext::ValueId]) {
         let pass = self.pass;
         let mut rw = Rewriter::new(ssa, self.ctx, self.dialects, &pass.behaviors);
-        for (old, &new) in rw.ssa().op_ref(o).results().to_vec().into_iter().zip(with) {
+        for (old, &new) in rw.ssa().op(o).results().to_vec().into_iter().zip(with) {
             rw.replace_all_uses(old, new);
         }
         let log = rw.into_log();
@@ -376,7 +376,7 @@ impl<'a> Driver<'_, 'a> {
     /// 用 `rs` 替换 `o` 的各个结果（常量物化在 `o` 之前），再删掉 `o`；物化不了时撤销、保留 `o`
     fn replace(&mut self, ssa: &mut SsaCfg<'a>, o: OpId, rs: Vec<Folded>) -> bool {
         let pass = self.pass;
-        let dialect = ssa.op_ref(o).name().split('.').next().unwrap_or("").to_owned();
+        let dialect = ssa.op(o).name().split('.').next().unwrap_or("").to_owned();
         let mut rw = Rewriter::new(ssa, self.ctx, self.dialects, &pass.behaviors);
         let mut with = Vec::with_capacity(rs.len());
         let mut made = Vec::new();
@@ -384,10 +384,10 @@ impl<'a> Driver<'_, 'a> {
             match r {
                 Folded::Value(v) => with.push(v),
                 Folded::Attr(a) => {
-                    let ty = rw.ssa().value(rw.ssa().op_ref(o).result(i)).ty().clone();
+                    let ty = rw.ssa().value(rw.ssa().op(o).result(i)).ty().clone();
                     let materialized = pass.behaviors.fold().materialize(&dialect, &a, &ty).map(|(name, st)| rw.create_state(name, st, mlirformat::At::Before(o)));
                     // 物化出的必须是认得出的常量，否则它会被再次折叠、再次物化，永不停止
-                    let Some(c) = materialized.filter(|&c| self.ctx.has_trait(rw.ssa().op_ref(c).data(), Traits::CONSTANT_LIKE)) else {
+                    let Some(c) = materialized.filter(|&c| self.ctx.has_trait(rw.ssa().op(c).data(), Traits::CONSTANT_LIKE)) else {
                         if let Some(c) = materialized {
                             made.push(c);
                         }
@@ -399,7 +399,7 @@ impl<'a> Driver<'_, 'a> {
                         return false;
                     };
                     made.push(c);
-                    with.push(rw.ssa().op_ref(c).result(0));
+                    with.push(rw.ssa().op(c).result(0));
                 }
             }
         }
@@ -411,9 +411,9 @@ impl<'a> Driver<'_, 'a> {
 
     /// `o` 外面最近的隔离 op（或 pass 所在的 op）第一个 region 的入口块
     fn insertion_block(&self, ssa: &SsaCfg<'_>, o: OpId) -> Option<BlockId> {
-        let scope = ssa.op_ref(o).ancestors().find(|&p| p == self.root || self.ctx.has_trait(ssa.op_ref(p).data(), Traits::IS_ISOLATED_FROM_ABOVE))?;
-        let r = *ssa.op_ref(scope).regions().first()?;
-        ssa.region_ref(r).blocks().first().copied()
+        let scope = ssa.op(o).ancestors().find(|&p| p == self.root || self.ctx.has_trait(ssa.op(p).data(), Traits::IS_ISOLATED_FROM_ABOVE))?;
+        let r = *ssa.op(scope).regions().first()?;
+        ssa.region(r).blocks().first().copied()
     }
 }
 

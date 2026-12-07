@@ -88,7 +88,7 @@ fn dense(a: &Attribute<'_>) -> Vec<i64> {
 
 fn value<'a, T: Op<'a>>(rw: &mut Rewriter<'_, 'a>, t: &T, at: OpId) -> ValueId {
     let o = rw.create(t, at);
-    rw.ssa().op_ref(o).result(0)
+    rw.ssa().op(o).result(0)
 }
 
 fn extract(rw: &mut Rewriter<'_, '_>, source: ValueId, pos: &[i64], at: OpId) -> ValueId {
@@ -131,8 +131,8 @@ fn bool_scalar(b: bool) -> Scalar {
 
 /// `op` 被 `vector.mask` 包着时（那个 mask op，遮罩）
 fn masking(rw: &Rewriter<'_, '_>, op: OpId) -> Option<(OpId, ValueId)> {
-    let p = rw.ssa().op_ref(op).parent_op()?;
-    let m = rw.ssa().op_ref(p).get::<vector::MaskOp>()?;
+    let p = rw.ssa().op(op).parent_op()?;
+    let m = rw.ssa().op(p).get::<vector::MaskOp>()?;
     Some((p, m.mask))
 }
 
@@ -590,7 +590,7 @@ impl<'a> Rule<'a> for UnrollDeinterleave {
         for p in all_positions(&lead) {
             let s = extract(rw, r.source, &p, op);
             let d = rw.create(&vector::DeinterleaveOp { source: s, res1: sub.clone(), res2: sub.clone(), ..Default::default() }, op);
-            let (a, b) = (rw.ssa().op_ref(d).result(0), rw.ssa().op_ref(d).result(1));
+            let (a, b) = (rw.ssa().op(d).result(0), rw.ssa().op(d).result(1));
             even = insert(rw, a, even, &p, op);
             odd = insert(rw, b, odd, &p, op);
         }
@@ -1100,7 +1100,7 @@ impl<'a> Rule<'a> for UnrollToElements {
         for v in rows {
             let n = rw.ssa().value(v).ty().element_count().unwrap_or(1);
             let o = rw.create(&vector::ToElementsOp { source: v, elements: vec![el.clone(); n], ..Default::default() }, op);
-            out.extend((0..n).map(|k| rw.ssa().op_ref(o).result(k)));
+            out.extend((0..n).map(|k| rw.ssa().op(o).result(k)));
         }
         rw.replace(op, &out);
         true

@@ -15,7 +15,7 @@ fn value(v: ValueId) -> Option<Vec<Folded>> {
 
 /// `v` 由 op `T` 定义时取出它
 fn def<'a, T: Fold<'a>>(ssa: &SsaCfg<'a>, v: ValueId) -> Option<T> {
-    ssa.op_ref(ssa.value(v).defining_op()?).get::<T>()
+    ssa.op(ssa.value(v).defining_op()?).get::<T>()
 }
 
 /// 复数常量 `[实部, 虚部]` 的两个属性

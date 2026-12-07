@@ -109,8 +109,8 @@ impl ObjectBuilder {
         let Input { ssa, body, .. } = input;
         let mut funcs = Vec::new();
         for op in ssa.block(body).ops() {
-            if let Some(f) = ssa.op_ref(op).get::<FuncOp>() {
-                if ssa.region_ref(f.body).blocks().is_empty() {
+            if let Some(f) = ssa.op(op).get::<FuncOp>() {
+                if ssa.region(f.body).blocks().is_empty() {
                     obj.symbol(&f.sym_name);
                 } else {
                     funcs.push(f);
@@ -118,7 +118,7 @@ impl ObjectBuilder {
             } else if let Some(g) = self.data.global(ssa, op, layout) {
                 global(g?, obj, layout);
             } else {
-                return Err(TargetError::new(format!("目标文件：不认识模块里的 op {}", ssa.op_ref(op).data().name())));
+                return Err(TargetError::new(format!("目标文件：不认识模块里的 op {}", ssa.op(op).data().name())));
             }
         }
         let tasks: Vec<_> = funcs.iter().map(|f| move || encode(input, f)).collect();
@@ -147,7 +147,7 @@ fn encode(input: Input<'_, '_>, f: &FuncOp) -> Result<Encoded, TargetError> {
             _ => return Err(TargetError::new(format!("@{}：跳转到块的 fixup 没有回填", f.sym_name))),
         };
         let op = x.op.ok_or_else(|| TargetError::new("fixup 不知道是哪个 op 登记的"))?;
-        let ns = ssa.op_ref(op).data().dialect();
+        let ns = ssa.op(op).data().dialect();
         let fixup = dialects
             .fixups(ns)
             .and_then(|fx| fx.name(x.kind))

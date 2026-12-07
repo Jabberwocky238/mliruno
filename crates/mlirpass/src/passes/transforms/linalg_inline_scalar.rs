@@ -39,7 +39,7 @@ impl Pass for LinalgInlineScalarOperands {
     }
 
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, exec: &dyn Exec) -> Result<(), PassError> {
-        let work: Vec<OpId> = ssa.op_ref(root).preorder().filter(|&o| o != root && ssa.op_ref(o).get::<linalg::Generic>().is_some()).collect();
+        let work: Vec<OpId> = ssa.op(root).preorder().filter(|&o| o != root && ssa.op(o).get::<linalg::Generic>().is_some()).collect();
         for op in work {
             inline_scalars(cx, ssa, op);
         }
@@ -55,14 +55,14 @@ fn constant_results(m: &AffineMap) -> Option<Vec<i64>> {
 /// 在 `at` 建 op `name`，返回它
 fn put<'a>(cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, name: &str, mut st: OperationState<'a>, loc_of: OpId, at: At) -> OpId {
     st.kind = cx.dialects().kind_of(name);
-    st.loc = ssa.op_ref(loc_of).loc().cloned();
+    st.loc = ssa.op(loc_of).loc().cloned();
     let made = ssa.create(String::from(name), st);
     ssa.op_mut(made).insert(at);
     made
 }
 
 fn inline_scalars(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId) {
-    let Some(g) = ssa.op_ref(op).get::<linalg::Generic>() else { return };
+    let Some(g) = ssa.op(op).get::<linalg::Generic>() else { return };
     if g.inputs.iter().chain(&g.outputs).any(|&v| MemRefType::try_from(ssa.value(v).ty()).is_ok()) {
         return;
     }
@@ -73,12 +73,12 @@ fn inline_scalars(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId) {
     if scalars.is_empty() {
         return;
     }
-    let &[block] = ssa.region_ref(g.region).blocks() else { return };
+    let &[block] = ssa.region(g.region).blocks() else { return };
     let inputs: Vec<_> = (0..n).filter(|i| !scalars.iter().any(|(s, _)| s == i)).map(|i| g.inputs[i]).collect();
     let new_maps: Vec<Attribute<'static>> = maps.iter().enumerate().filter(|(i, _)| !scalars.iter().any(|(s, _)| s == i)).map(|(_, m)| Attribute::from(m)).collect();
     let new = linalg::Generic { inputs, outputs: g.outputs.clone(), indexing_maps: Attribute::Array(new_maps), iterator_types: g.iterator_types.clone(), result_tensors: g.result_tensors.clone(), ..Default::default() };
     let new = put(cx, ssa, "linalg.generic", new.state(), op, At::Before(op));
-    let r = ssa.op_ref(new).region(0);
+    let r = ssa.op(new).region(0);
     ssa.region_mut(g.region).splice(r, 0);
     // 新建的 op 都放在函数体原来的第一个 op 前（同上游：插入点设在块首）
     let first = ssa.block(block).ops().next();
@@ -92,18 +92,18 @@ fn inline_scalars(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId) {
             for &c in idx {
                 let value = Attribute::Int { lit: Str::from(alloc::format!("{c}")), ty: Some(Type::Index) };
                 let k = put(cx, ssa, "arith.constant", arith::Constant { value, result: Type::Index, ..Default::default() }.state(), op, at);
-                indices.push(ssa.op_ref(k).result(0));
+                indices.push(ssa.op(k).result(0));
             }
             let elem = ssa.value(value).ty().element_type().owned();
             let e = put(cx, ssa, "tensor.extract", tensor::ExtractOp { tensor: value, indices, result: elem, ..Default::default() }.state(), op, at);
-            ssa.op_ref(e).result(0)
+            ssa.op(e).result(0)
         } else {
             value
         };
         ssa.value_mut(arg).replace_all_uses(scalar);
         ssa.block_mut(block).erase_arg(*i);
     }
-    let (from, to) = (ssa.op_ref(op).results().to_vec(), ssa.op_ref(new).results().to_vec());
+    let (from, to) = (ssa.op(op).results().to_vec(), ssa.op(new).results().to_vec());
     for (o, n) in from.into_iter().zip(to) {
         ssa.value_mut(o).replace_all_uses(n);
     }

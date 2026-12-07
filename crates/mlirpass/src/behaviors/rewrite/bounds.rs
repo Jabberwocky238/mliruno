@@ -78,7 +78,7 @@ pub(super) fn index_constant(rw: &mut Rewriter<'_, '_>, k: i64, before: OpId) ->
         },
         before,
     );
-    rw.ssa().op_ref(c).result(0)
+    rw.ssa().op(c).result(0)
 }
 
 /// 界的 SSA 值，静态的就新建常量（MLIR 的 `getValueOrCreateConstantIndexOp`）

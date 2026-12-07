@@ -23,7 +23,7 @@ impl SymbolTables {
     /// 符号表 op `op` 的表（没有就建）；`op` 不是"一个 region、一个块"时为 `None`
     pub fn get(&mut self, symbols: &Table<dyn SymbolOp>, ssa: &SsaCfg<'_>, op: OpId) -> Option<&mut SymbolTable> {
         if !self.tables.contains_key(&op) {
-            let t = SymbolTable::new(symbols, ssa.op_ref(op))?;
+            let t = SymbolTable::new(symbols, ssa.op(op))?;
             self.tables.insert(op, t);
         }
         self.tables.get_mut(&op)
@@ -31,8 +31,8 @@ impl SymbolTables {
 
     /// 离 `op` 最近的符号表 op：`op` 自己或往外第一个带 `SymbolTable` trait 的 op
     pub fn nearest(ctx: &Context, ssa: &SsaCfg<'_>, op: OpId) -> Option<OpId> {
-        let o = ssa.op_ref(op);
-        core::iter::once(op).chain(o.ancestors()).find(|&a| ctx.has_trait(ssa.op_ref(a).data(), Traits::SYMBOL_TABLE))
+        let o = ssa.op(op);
+        core::iter::once(op).chain(o.ancestors()).find(|&a| ctx.has_trait(ssa.op(a).data(), Traits::SYMBOL_TABLE))
     }
 
     /// 在离 `from` 最近的符号表里找 `name`
@@ -74,14 +74,14 @@ mod tests {
         let src = "module {\n  module @inner {\n    func.func @h(%arg0: i32) -> i32 {\n      %0 = arith.addi %arg0, %arg0 : i32\n      return %0 : i32\n    }\n  }\n  func.func @g() {\n    return\n  }\n}\n";
         let ssa = ds.parse(&ctx, src, &moremath::ThreadSingle).unwrap();
         let symbols: Table<dyn SymbolOp> = Table::symbols();
-        let add = ssa.all_ops().find(|&o| ssa.op_ref(o).is::<arith::AddI>()).unwrap();
+        let add = ssa.all_ops().find(|&o| ssa.op(o).is::<arith::AddI>()).unwrap();
         let inner = SymbolTables::nearest(&ctx, &ssa, add).unwrap();
-        assert_eq!(symbols.symbol_name(ssa.op_ref(inner)).as_deref(), Some("inner"));
+        assert_eq!(symbols.symbol_name(ssa.op(inner)).as_deref(), Some("inner"));
         let mut ts = SymbolTables::new();
         // 内层表里有 @h 没有 @g；外层反之
         assert!(ts.lookup_near(&ctx, &symbols, &ssa, add, "h").is_some());
         assert!(ts.lookup_near(&ctx, &symbols, &ssa, add, "g").is_none());
-        let outer = SymbolTables::nearest(&ctx, &ssa, ssa.op_ref(inner).parent_op().unwrap()).unwrap();
+        let outer = SymbolTables::nearest(&ctx, &ssa, ssa.op(inner).parent_op().unwrap()).unwrap();
         assert!(ts.get(&symbols, &ssa, outer).unwrap().lookup("g").is_some());
     }
 }

@@ -69,7 +69,7 @@ impl Pass for LlvmToAarch64 {
     }
 
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
-        if ssa.op_ref(op).get::<llvm::LLVMFuncOp>().is_some() {
+        if ssa.op(op).get::<llvm::LLVMFuncOp>().is_some() {
             return Err(PassError::new(self.name(), "须跑在模块上（要把 llvm.func 换成 func.func）"));
         }
         let name = self.name();
@@ -84,10 +84,10 @@ impl LlvmToAarch64 {
     /// 一个任务：`root` 是函数时只做它的函数体（函数头留给外层）；否则做其中各函数（`skip` 里的函数体已做过）的
     /// 函数体与函数头
     fn work(&self, pass: &str, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, skip: &[OpId]) -> Result<(), PassError> {
-        if ssa.op_ref(root).get::<llvm::LLVMFuncOp>().is_some() {
+        if ssa.op(root).get::<llvm::LLVMFuncOp>().is_some() {
             return self.body(pass, cx, ssa, root);
         }
-        let funcs: Vec<OpId> = Split::ops_within(ssa, root, skip).into_iter().filter(|&o| ssa.op_ref(o).get::<llvm::LLVMFuncOp>().is_some()).collect();
+        let funcs: Vec<OpId> = Split::ops_within(ssa, root, skip).into_iter().filter(|&o| ssa.op(o).get::<llvm::LLVMFuncOp>().is_some()).collect();
         for f in funcs {
             if !skip.contains(&f) {
                 self.body(pass, cx, ssa, f)?;
@@ -99,8 +99,8 @@ impl LlvmToAarch64 {
 
     /// 函数 `f` 的函数体
     fn body(&self, pass: &str, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, f: OpId) -> Result<(), PassError> {
-        let region = ssa.op_ref(f).region(0);
-        let blocks = ssa.region_ref(region).blocks().to_vec();
+        let region = ssa.op(f).region(0);
+        let blocks = ssa.region(region).blocks().to_vec();
         let Some((&entry, rest)) = blocks.split_first() else { return Ok(()) };
         let mut b = Build::new(ssa, cx.dialects());
         entry_args(pass, &mut b, entry)?;
@@ -120,18 +120,18 @@ impl LlvmToAarch64 {
 
         // 先做常量以外的 op，常量最后（见模块文档）
         let ops = Split::ops_within(ssa, f, &[]);
-        let (consts, others): (Vec<OpId>, Vec<OpId>) = ops.into_iter().partition(|&o| ssa.op_ref(o).get::<llvm::ConstantOp>().is_some());
+        let (consts, others): (Vec<OpId>, Vec<OpId>) = ops.into_iter().partition(|&o| ssa.op(o).get::<llvm::ConstantOp>().is_some());
         for o in others {
-            if ssa.op_ref(o).exists() {
+            if ssa.op(o).exists() {
                 let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
                 self.rules.apply(o, &mut rw);
             }
         }
         for o in consts {
-            if !ssa.op_ref(o).exists() {
+            if !ssa.op(o).exists() {
                 continue;
             }
-            if !ssa.value(ssa.op_ref(o).result(0)).has_uses() {
+            if !ssa.value(ssa.op(o).result(0)).has_uses() {
                 ssa.op_mut(o).erase();
                 continue;
             }
@@ -143,8 +143,8 @@ impl LlvmToAarch64 {
         loop {
             let dead: Vec<OpId> = Split::ops_within(ssa, f, &[])
                 .into_iter()
-                .filter(|&o| matches!(ssa.op_ref(o).name(), "llvm.insertvalue" | "llvm.mlir.undef" | "llvm.mlir.poison"))
-                .filter(|&o| ssa.op_ref(o).results().iter().all(|&r| !ssa.value(r).has_uses()))
+                .filter(|&o| matches!(ssa.op(o).name(), "llvm.insertvalue" | "llvm.mlir.undef" | "llvm.mlir.poison"))
+                .filter(|&o| ssa.op(o).results().iter().all(|&r| !ssa.value(r).has_uses()))
                 .collect();
             if dead.is_empty() {
                 break;
@@ -153,8 +153,8 @@ impl LlvmToAarch64 {
                 ssa.op_mut(o).erase();
             }
         }
-        if let Some(o) = Split::ops_within(ssa, f, &[]).into_iter().find(|&o| ssa.op_ref(o).name().starts_with("llvm.")) {
-            return Err(PassError::new(pass, alloc::format!("`{}` 没能转换", ssa.op_ref(o).name())));
+        if let Some(o) = Split::ops_within(ssa, f, &[]).into_iter().find(|&o| ssa.op(o).name().starts_with("llvm.")) {
+            return Err(PassError::new(pass, alloc::format!("`{}` 没能转换", ssa.op(o).name())));
         }
         Ok(())
     }
@@ -172,8 +172,8 @@ fn dead_code(ssa: &mut SsaCfg<'_>, root: OpId) {
         let dead: Vec<OpId> = Split::ops_within(ssa, root, &[])
             .into_iter()
             .filter(|&o| {
-                let name = ssa.op_ref(o).name();
-                name.starts_with("aarch64.") && !has_effects(name) && !ssa.op_ref(o).results().is_empty() && ssa.op_ref(o).results().iter().all(|&r| !ssa.value(r).has_uses())
+                let name = ssa.op(o).name();
+                name.starts_with("aarch64.") && !has_effects(name) && !ssa.op(o).results().is_empty() && ssa.op(o).results().iter().all(|&r| !ssa.value(r).has_uses())
             })
             .collect();
         if dead.is_empty() {

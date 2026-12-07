@@ -95,10 +95,10 @@ impl SymbolTable {
     pub fn new(symbols: &Table<dyn SymbolOp>, op: OpRef<&SsaCfg<'_>>) -> Option<Self> {
         let ssa = op.read_ssa();
         let &[r] = op.regions() else { return None };
-        let &[b] = ssa.region_ref(r).blocks() else { return None };
+        let &[b] = ssa.region(r).blocks() else { return None };
         let mut names = IdMap::default();
         for o in ssa.block(b).ops() {
-            if let Some(n) = symbols.symbol_name(ssa.op_ref(o)) {
+            if let Some(n) = symbols.symbol_name(ssa.op(o)) {
                 names.entry(n).or_insert(o);
             }
         }
@@ -193,18 +193,18 @@ mod tests {
         let mut ssa = ds.parse(&ctx, SRC, &moremath::ThreadSingle).unwrap();
         let symbols: Table<dyn SymbolOp> = Table::symbols();
         let m = ssa.block(ssa.top()).first_op().unwrap();
-        let mut t = SymbolTable::new(&symbols, ssa.op_ref(m)).unwrap();
+        let mut t = SymbolTable::new(&symbols, ssa.op(m)).unwrap();
         assert_eq!(t.len(), 2);
         let f = t.lookup("f").unwrap();
-        assert_eq!(symbols.symbol_visibility(ssa.op_ref(f)), Some(SymbolVisibility::Private));
-        assert_eq!(symbols.symbol_linkage(ssa.op_ref(f)), Some(Linkage::Internal));
-        assert_eq!(symbols.symbol_linkage(ssa.op_ref(t.lookup("g").unwrap())), Some(Linkage::External));
+        assert_eq!(symbols.symbol_visibility(ssa.op(f)), Some(SymbolVisibility::Private));
+        assert_eq!(symbols.symbol_linkage(ssa.op(f)), Some(Linkage::Internal));
+        assert_eq!(symbols.symbol_linkage(ssa.op(t.lookup("g").unwrap())), Some(Linkage::External));
         // 同名不能再记；删掉之后查不到
-        assert!(!t.insert(&symbols, ssa.op_ref(f)));
+        assert!(!t.insert(&symbols, ssa.op(f)));
         assert_eq!(t.erase(&mut ssa, "f"), Some(f));
-        assert!(t.lookup("f").is_none() && !ssa.op_ref(f).exists());
+        assert!(t.lookup("f").is_none() && !ssa.op(f).exists());
         // 不是一个 region、一个块的 op 建不成表
-        let add = ssa.all_ops().find(|&o| ssa.op_ref(o).is::<arith::AddI>());
-        assert!(add.is_none() || SymbolTable::new(&symbols, ssa.op_ref(add.unwrap())).is_none());
+        let add = ssa.all_ops().find(|&o| ssa.op(o).is::<arith::AddI>());
+        assert!(add.is_none() || SymbolTable::new(&symbols, ssa.op(add.unwrap())).is_none());
     }
 }

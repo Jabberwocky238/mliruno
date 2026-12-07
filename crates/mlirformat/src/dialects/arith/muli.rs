@@ -22,13 +22,13 @@ fn names(op: &MulI, ssa: &SsaCfg<'_>) -> Vec<Option<String>> {
         return vec![None];
     }
     let constant = |v: ValueId| {
-        let c = ssa.op_ref(ssa.value(v).defining_op()?).get::<Constant>()?;
+        let c = ssa.op(ssa.value(v).defining_op()?).get::<Constant>()?;
         match c.value {
             Attribute::Int { lit, .. } => lit.trim().parse::<i64>().ok(),
             _ => None,
         }
     };
-    let vscale = |v: ValueId| ssa.value(v).defining_op().is_some_and(|d| ssa.op_ref(d).name() == "vector.vscale");
+    let vscale = |v: ValueId| ssa.value(v).defining_op().is_some_and(|d| ssa.op(d).name() == "vector.vscale");
     let base = match (constant(op.lhs), constant(op.rhs)) {
         (Some(c), _) if vscale(op.rhs) => Some(c),
         (_, Some(c)) if vscale(op.lhs) => Some(c),

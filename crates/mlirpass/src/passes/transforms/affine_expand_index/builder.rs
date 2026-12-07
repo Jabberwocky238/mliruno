@@ -27,7 +27,7 @@ impl<'r, 's, 'a> IndexBuilder<'r, 's, 'a> {
 
     fn put<T: mlircontext::Op<'a>>(&mut self, t: &T) -> ValueId {
         let o = self.rw.create(t, self.before);
-        self.rw.ssa().op_ref(o).result(0)
+        self.rw.ssa().op(o).result(0)
     }
 
     /// `arith.constant <c>`，类型为 `ty`（向量时是 splat）

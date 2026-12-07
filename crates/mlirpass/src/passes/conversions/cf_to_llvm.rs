@@ -62,10 +62,10 @@ impl CfToLlvm {
         let before = super::casts_before(ssa, root, skip);
         // 不可达块里的不转（同 MLIR：转换驱动只走可达块）
         let mut live = Reachable::default();
-        let ops: Vec<OpId> = Split::ops_within(ssa, root, skip).into_iter().filter(|&o| ssa.op_ref(o).name().starts_with("cf.") && live.has(ssa, o)).collect();
+        let ops: Vec<OpId> = Split::ops_within(ssa, root, skip).into_iter().filter(|&o| ssa.op(o).name().starts_with("cf.") && live.has(ssa, o)).collect();
         let mut b = Build::new(ssa, cx.dialects()).keep_old_casts(&before);
         // 后继块的参数先换类型
-        let mut dests: Vec<BlockId> = ops.iter().flat_map(|&o| b.ssa.op_ref(o).successors().to_vec()).collect();
+        let mut dests: Vec<BlockId> = ops.iter().flat_map(|&o| b.ssa.op(o).successors().to_vec()).collect();
         dests.sort_unstable();
         dests.dedup();
         for d in dests {
@@ -76,10 +76,10 @@ impl CfToLlvm {
         }
         for o in ops {
             let at = At::Before(o);
-            if let Some(x) = b.ssa.op_ref(o).get::<cf::Br>() {
+            if let Some(x) = b.ssa.op(o).get::<cf::Br>() {
                 let dest_operands = self.pass_to(&mut b, x.dest, &x.dest_operands, at);
                 b.op(&llvm::BrOp { dest: x.dest, dest_operands, ..Default::default() }, at);
-            } else if let Some(x) = b.ssa.op_ref(o).get::<cf::CondBr>() {
+            } else if let Some(x) = b.ssa.op(o).get::<cf::CondBr>() {
                 let true_dest_operands = self.pass_to(&mut b, x.true_dest, &x.true_dest_operands, at);
                 let false_dest_operands = self.pass_to(&mut b, x.false_dest, &x.false_dest_operands, at);
                 b.op(
@@ -94,9 +94,9 @@ impl CfToLlvm {
                     },
                     at,
                 );
-            } else if let Some(x) = b.ssa.op_ref(o).get::<cf::Switch>() {
+            } else if let Some(x) = b.ssa.op(o).get::<cf::Switch>() {
                 self.switch(&mut b, &x, at);
-            } else if let Some(x) = b.ssa.op_ref(o).get::<cf::Assert>() {
+            } else if let Some(x) = b.ssa.op(o).get::<cf::Assert>() {
                 sites.push(self.assert(&mut b, o, x.arg, x.msg));
                 continue;
             } else {
@@ -169,9 +169,9 @@ impl CfToLlvm {
     /// `cf.assert %c, "msg"`：从它这里拆块，`llvm.cond_br %c, ^ok, ^fail`；`^fail` 里 puts(msg) + abort + unreachable。
     /// 消息地址先指向占位名，交回给外层定名
     fn assert(&self, b: &mut Build<'_, '_>, op: OpId, cond: ValueId, msg: String) -> (OpId, String) {
-        let pre = b.ssa.op_ref(op).parent_block().expect("op 在块里");
+        let pre = b.ssa.op(op).parent_block().expect("op 在块里");
         let region = b.ssa.block(pre).parent().expect("块在 region 里");
-        let ok = match b.ssa.op_ref(op).next() {
+        let ok = match b.ssa.op(op).next() {
             Some(n) => b.ssa.op_mut(n).split_block(),
             None => {
                 let i = b.index_of(pre) + 1;
@@ -183,7 +183,7 @@ impl CfToLlvm {
         let at = At::End(fail);
         let ptr = self.types.ptr();
         let addr = b.op(&llvm::AddressOfOp { global_name: symbol(MSG), res: ptr.clone(), ..Default::default() }, at);
-        let base = b.ssa.op_ref(addr).result(0);
+        let base = b.ssa.op(addr).result(0);
         let gep = b.value(
             &llvm::GEPOp {
                 base,
@@ -207,7 +207,7 @@ impl CfToLlvm {
     fn messages(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, sites: Sites) {
         let mut groups: Vec<(OpId, Sites)> = Vec::new();
         for (addr, msg) in sites {
-            let m = ssa.op_ref(addr).ancestors().find(|&p| ssa.op_ref(p).name() == "builtin.module").unwrap_or(root);
+            let m = ssa.op(addr).ancestors().find(|&p| ssa.op(p).name() == "builtin.module").unwrap_or(root);
             match groups.iter_mut().find(|(g, _)| *g == m) {
                 Some((_, v)) => v.push((addr, msg)),
                 None => groups.push((m, alloc::vec![(addr, msg)])),
@@ -223,12 +223,12 @@ impl CfToLlvm {
         if sites.is_empty() {
             return;
         }
-        let Some(&r) = ssa.op_ref(root).regions().first() else { return };
-        let Some(&top) = ssa.region_ref(r).blocks().first() else { return };
+        let Some(&r) = ssa.op(root).regions().first() else { return };
+        let Some(&top) = ssa.region(r).blocks().first() else { return };
         let mut taken: Vec<String> = ssa
             .block(top)
             .ops()
-            .filter_map(|o| match ssa.op_ref(o).attrs().iter().find(|a| a.name == "sym_name")?.value.as_ref()? {
+            .filter_map(|o| match ssa.op(o).attrs().iter().find(|a| a.name == "sym_name")?.value.as_ref()? {
                 Attribute::Str { lit, .. } => Some(String::from(&**lit)),
                 _ => None,
             })
@@ -263,7 +263,7 @@ impl CfToLlvm {
                 },
                 At::Start(top),
             );
-            let old = b.ssa.op_ref(addr).result(0);
+            let old = b.ssa.op(addr).result(0);
             let v = b.value(&llvm::AddressOfOp { global_name: symbol(&name), res: self.types.ptr(), ..Default::default() }, At::Before(addr));
             b.ssa.value_mut(old).replace_all_uses(v);
             b.ssa.op_mut(addr).erase();
@@ -312,16 +312,16 @@ struct Reachable {
 impl Reachable {
     /// `op` 所在的块走得到
     fn has(&mut self, ssa: &SsaCfg<'_>, op: OpId) -> bool {
-        let Some(blk) = ssa.op_ref(op).parent_block() else { return true };
+        let Some(blk) = ssa.op(op).parent_block() else { return true };
         let Some(r) = ssa.block(blk).parent() else { return true };
         if self.done.insert(r)
-            && let Some(&entry) = ssa.region_ref(r).blocks().first()
+            && let Some(&entry) = ssa.region(r).blocks().first()
         {
             let mut work = alloc::vec![entry];
             self.blocks.insert(entry);
             while let Some(b) = work.pop() {
                 let Some(t) = ssa.block(b).last_op() else { continue };
-                for &s in ssa.op_ref(t).successors() {
+                for &s in ssa.op(t).successors() {
                     if self.blocks.insert(s) {
                         work.push(s);
                     }

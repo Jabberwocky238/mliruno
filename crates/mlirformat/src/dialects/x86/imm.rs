@@ -58,14 +58,14 @@ pub(super) fn make_i32(ssa: &mut SsaCfg<'_>, block: mlircontext::BlockId, value:
     let op = ImmOp { value, res: Type::Integer { signedness: Signedness::Signless, width: 32 }, ..ImmOp::default() };
     let id = ssa.create("x86.imm", op.state());
     ssa.op_mut(id).insert(At::End(block));
-    ssa.op_ref(id).result(0)
+    ssa.op(id).result(0)
 }
 
 /// 值 `v` 若由常量 op（`x86.imm`、`arith.constant`）给出，取它的整数值
 pub(super) fn const_int(ssa: &SsaCfg<'_>, v: ValueId) -> Option<i64> {
     let op = ssa.value(v).defining_op()?;
     let unit = Attribute::Unit;
-    match ssa.op_ref(op).data().prop_or_attr_ref("value", &unit)? {
+    match ssa.op(op).data().prop_or_attr_ref("value", &unit)? {
         Attribute::Int { lit, .. } => {
             let lit = lit.trim();
             match lit.strip_prefix("0x") {
@@ -88,6 +88,6 @@ mod tests {
         let v = make_i32(&mut ssa, top, 9);
         assert_eq!(const_int(&ssa, v), Some(9));
         let op = ssa.value(v).defining_op().unwrap();
-        assert_eq!(ssa.op_ref(op).get::<ImmOp>().map(|o| o.value), Some(9));
+        assert_eq!(ssa.op(op).get::<ImmOp>().map(|o| o.value), Some(9));
     }
 }

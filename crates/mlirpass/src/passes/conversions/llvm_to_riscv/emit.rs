@@ -74,7 +74,7 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
     /// 插一条单结果的指令，返回结果
     pub(super) fn v<T: Op<'a>>(&mut self, t: &T) -> ValueId {
         let n = self.rw.create(t, self.at);
-        self.rw.ssa().op_ref(n).result(0)
+        self.rw.ssa().op(n).result(0)
     }
 
     /// llvm 值 `v` 在寄存器里的值（类型换成虚拟寄存器；`v` 已转换过时取转换后的）
@@ -114,8 +114,8 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
     /// 所在函数的入口块（函数头还没换时是 `llvm.func`）
     fn entry(&self) -> mlircontext::BlockId {
         let ssa = self.rw.ssa();
-        let f = ssa.op_ref(self.at).ancestors().find(|&o| matches!(ssa.op_ref(o).name(), "func.func" | "llvm.func")).expect("转换的 op 在函数里");
-        ssa.region_ref(ssa.op_ref(f).region(0)).blocks()[0]
+        let f = ssa.op(self.at).ancestors().find(|&o| matches!(ssa.op(o).name(), "func.func" | "llvm.func")).expect("转换的 op 在函数里");
+        ssa.region(ssa.op(f).region(0)).blocks()[0]
     }
 
     // ---- 整数 ----

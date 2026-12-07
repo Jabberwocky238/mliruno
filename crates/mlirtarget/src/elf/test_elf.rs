@@ -156,7 +156,7 @@ fn aarch64_from_module() {
         let op = ssa.create("func.func", func.state());
         ssa.op_mut(op).insert(At::End(top));
         if let Some(src) = src {
-            let r = ssa.op_ref(op).region(0);
+            let r = ssa.op(op).region(0);
             ds.parse_asm("aarch64", &ctx, &mut ssa, r, src).unwrap();
         }
     }

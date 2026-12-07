@@ -749,7 +749,7 @@ impl Gen<'_> {
             },
             (Role::Region, Arity::One) if self.s.single_block => quote! {
                 __op.#id = p.region(ctx, ssa)?;
-                if ssa.region_ref(__op.#id).blocks().is_empty() {
+                if ssa.region(__op.#id).blocks().is_empty() {
                     ssa.region_mut(__op.#id).add_block();
                 }
             },
@@ -1384,7 +1384,7 @@ impl Gen<'_> {
             }
             (_, Arity::Optional) => quote!(self.#id.is_some()),
             (_, Arity::Variadic) => quote!(!self.#id.is_empty()),
-            (Role::Region, Arity::One) => quote!(!ssa.region_ref(self.#id).blocks().is_empty()),
+            (Role::Region, Arity::One) => quote!(!ssa.region(self.#id).blocks().is_empty()),
             (_, Arity::One) => quote!(true),
         })
     }

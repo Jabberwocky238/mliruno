@@ -16,7 +16,7 @@ impl<'a> Rule<'a> for LowerLinearize {
     type Root = affine::LinearizeIndexOp;
 
     fn rewrite(&self, x: &affine::LinearizeIndexOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let ty = rw.ssa().op_ref(op).result(0);
+        let ty = rw.ssa().op(op).result(0);
         let ty = rw.ssa().value(ty).ty().owned();
         let mut b = IndexBuilder::new(rw, op, ty);
         if x.multi_index.is_empty() {
@@ -52,6 +52,6 @@ impl<'a> Rule<'a> for LowerLinearize {
 fn invariant_loops(ssa: &SsaCfg<'_>, user: OpId, v: ValueId) -> usize {
     // `v` 所在位置的祖先 op
     let owner = ssa.value(v).block().and_then(|b| ssa.block(b).parent_op());
-    let inside = |l: OpId| owner.is_some_and(|o| o == l || ssa.op_ref(o).ancestors().any(|a| a == l));
-    ssa.op_ref(user).ancestors().filter(|&l| !LoopInvariantCodeMotion::loop_regions(ssa, l).is_empty()).take_while(|&l| !inside(l)).count()
+    let inside = |l: OpId| owner.is_some_and(|o| o == l || ssa.op(o).ancestors().any(|a| a == l));
+    ssa.op(user).ancestors().filter(|&l| !LoopInvariantCodeMotion::loop_regions(ssa, l).is_empty()).take_while(|&l| !inside(l)).count()
 }

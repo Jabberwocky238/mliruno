@@ -49,7 +49,7 @@ fn in_func(ssa: &mut SsaCfg<'static>, fill: impl Fn(&mut SsaCfg<'static>, Region
     let mut draft = SsaCfg::new();
     let dr = draft.create_region();
     fill(&mut draft, dr);
-    let inputs = draft.block(draft.region_ref(dr).blocks()[0]).args().iter().map(|&v| draft.value(v).ty().clone().into_static()).collect();
+    let inputs = draft.block(draft.region(dr).blocks()[0]).args().iter().map(|&v| draft.value(v).ty().clone().into_static()).collect();
     let func = FuncOp {
         sym_name: "f".into(),
         function_type: Type::Function(alloc::boxed::Box::new(FunctionType { inputs, results: Vec::new() })),
@@ -58,14 +58,14 @@ fn in_func(ssa: &mut SsaCfg<'static>, fill: impl Fn(&mut SsaCfg<'static>, Region
     let top = ssa.top();
     let op = ssa.create("func.func", func.state());
     ssa.op_mut(op).insert(At::End(top));
-    let r = ssa.op_ref(op).region(0);
+    let r = ssa.op(op).region(0);
     fill(ssa, r);
     r
 }
 
 /// IR 文字里第一个 func.func 的函数体
 fn func_body(ssa: &SsaCfg<'_>) -> RegionId {
-    ssa.op_ref(ssa.block(ssa.top()).first_op().unwrap()).region(0)
+    ssa.op(ssa.block(ssa.top()).first_op().unwrap()).region(0)
 }
 
 #[test]
@@ -114,10 +114,10 @@ fn round_trip() {
     let r = in_func(&mut ssa, |s, r| {
         ds.parse_asm("riscv", &ctx, s, r, src).unwrap();
     });
-    let entry = ssa.region_ref(r).blocks()[0];
+    let entry = ssa.region(r).blocks()[0];
     let ops: Vec<_> = ssa.block(entry).ops().collect();
     // 数据流：neg 读的 a0 是 add 的结果
-    assert_eq!(ssa.op_ref(ops[1]).get::<Sub>().unwrap().rs2, ssa.op_ref(ops[0]).result(0));
+    assert_eq!(ssa.op(ops[1]).get::<Sub>().unwrap().rs2, ssa.op(ops[0]).result(0));
     assert_eq!(mc_bytes(&ds, &ctx, &ssa, r), expect);
     assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), src);
 
@@ -153,9 +153,9 @@ fn branches() {
         ds.parse_asm("riscv", &ctx, s, r, src).unwrap();
     });
     // blt 之后另开一块：入口、.Lloop、bnez、.Ldone、mv…j、.Lend 共 6 块
-    let blocks = ssa.region_ref(r).blocks().to_vec();
+    let blocks = ssa.region(r).blocks().to_vec();
     assert_eq!(blocks.len(), 6);
-    let beqz = ssa.op_ref(ssa.block(blocks[0]).last_op().unwrap()).get::<Bcond>().unwrap();
+    let beqz = ssa.op(ssa.block(blocks[0]).last_op().unwrap()).get::<Bcond>().unwrap();
     assert_eq!((beqz.cond, beqz.dest, beqz.fall), (0, blocks[3], blocks[1]));
     assert_eq!(beqz.fall_args.len(), ssa.block(blocks[1]).args().len());
 
@@ -181,7 +181,7 @@ fn branches() {
     let mut m = SsaCfg::new();
     let mr = m.create_region();
     ds.parse_mc("riscv", &ctx, &mut m, mr, &expect).unwrap();
-    assert_eq!(m.region_ref(mr).blocks().len(), 6);
+    assert_eq!(m.region(mr).blocks().len(), 6);
     assert_eq!(ds.print_asm(&ctx, &m, mr).unwrap(), asm.replace("call foo", "auipc ra, 0\njalr ra"));
     assert_eq!(mc_bytes(&ds, &ctx, &m, mr), expect);
 }
@@ -264,14 +264,14 @@ fn fp_atomic() {
     let r = in_func(&mut ssa, |s, r| {
         ds.parse_asm("riscv", &ctx, s, r, src).unwrap();
     });
-    let entry = ssa.region_ref(r).blocks()[0];
+    let entry = ssa.region(r).blocks()[0];
     let ops: Vec<_> = ssa.block(entry).ops().collect();
     // 数据流：fadd.s 两个源都是 flw 的结果；fcvt.w.d 的结果（通用寄存器）进 fcvt.d.w
-    let fadd = ssa.op_ref(ops[2]).get::<FaddS>().unwrap();
-    assert_eq!((fadd.rs1, fadd.rs2, fadd.rm), (ssa.op_ref(ops[0]).result(0), ssa.op_ref(ops[0]).result(0), Rm(7)));
-    assert_eq!(ssa.op_ref(ops[7]).get::<FcvtDW>().unwrap().rs1, ssa.op_ref(ops[6]).result(0));
-    let flt = ssa.op_ref(ops[10]).get::<FltD>().unwrap();
-    assert_eq!((flt.rs1, flt.rs2), (ssa.op_ref(ops[4]).result(0), ssa.op_ref(ops[5]).result(0)));
+    let fadd = ssa.op(ops[2]).get::<FaddS>().unwrap();
+    assert_eq!((fadd.rs1, fadd.rs2, fadd.rm), (ssa.op(ops[0]).result(0), ssa.op(ops[0]).result(0), Rm(7)));
+    assert_eq!(ssa.op(ops[7]).get::<FcvtDW>().unwrap().rs1, ssa.op(ops[6]).result(0));
+    let flt = ssa.op(ops[10]).get::<FltD>().unwrap();
+    assert_eq!((flt.rs1, flt.rs2), (ssa.op(ops[4]).result(0), ssa.op(ops[5]).result(0)));
     assert_eq!(mc_bytes(&ds, &ctx, &ssa, r), expect);
     assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), printed);
 
@@ -342,9 +342,9 @@ fn compressed() {
     let r = in_func(&mut ssa, |s, r| {
         ds.parse_asm("riscv", &ctx, s, r, src).unwrap();
     });
-    let blocks = ssa.region_ref(r).blocks().to_vec();
+    let blocks = ssa.region(r).blocks().to_vec();
     assert_eq!(blocks.len(), 4);
-    let beqz = ssa.op_ref(ssa.block(blocks[0]).last_op().unwrap()).get::<CBcond>().unwrap();
+    let beqz = ssa.op(ssa.block(blocks[0]).last_op().unwrap()).get::<CBcond>().unwrap();
     assert_eq!((beqz.cond, beqz.dest, beqz.fall), (0, blocks[2], blocks[1]));
     assert_eq!(mc_bytes(&ds, &ctx, &ssa, r), expect);
 
@@ -361,7 +361,7 @@ fn compressed() {
     let mut m = SsaCfg::new();
     let mr = m.create_region();
     ds.parse_mc("riscv", &ctx, &mut m, mr, expect).unwrap();
-    assert_eq!(m.region_ref(mr).blocks().len(), 4);
+    assert_eq!(m.region(mr).blocks().len(), 4);
     // 16 位的读成各自的压缩 op
     let casm = "c.beqz a0, .LBB2\n.LBB1:\nc.addi a0, -1\nc.add a1, a2\nc.bnez a0, .LBB1\n\
                 .LBB2:\naddi a0, a1, 100\nc.j .LBB3\n.LBB3:\nc.jr ra\n";
@@ -398,10 +398,10 @@ fn pcrel_lo() {
     let r = in_func(&mut ssa, |s, r| {
         ds.parse_asm("riscv", &ctx, s, r, src).unwrap();
     });
-    assert_eq!(ssa.region_ref(r).blocks().len(), 1, "指令标签不开块");
-    let ops: Vec<_> = ssa.block(ssa.region_ref(r).blocks()[0]).ops().collect();
-    let addi = ssa.op_ref(ops[1]).get::<Addi>().unwrap();
-    assert_eq!(addi.imm, Lo12::PcrelLo(ssa.op_ref(ops[0]).result(0)));
+    assert_eq!(ssa.region(r).blocks().len(), 1, "指令标签不开块");
+    let ops: Vec<_> = ssa.block(ssa.region(r).blocks()[0]).ops().collect();
+    let addi = ssa.op(ops[1]).get::<Addi>().unwrap();
+    assert_eq!(addi.imm, Lo12::PcrelLo(ssa.op(ops[0]).result(0)));
 
     let check_mc = |ssa: &SsaCfg<'_>, r: RegionId| {
         let (bytes, fixups) = ds.print_mc(&ctx, ssa, r).unwrap().into_parts();
@@ -452,8 +452,8 @@ fn implicit_operands() {
         ds.parse_asm("riscv", &ctx, s, r, src).unwrap();
     });
     let plain = ds.print_mc(&ctx, &ssa, r).unwrap().into_parts().0;
-    let ops: Vec<_> = ssa.block(ssa.region_ref(r).blocks()[0]).ops().collect();
-    let a0 = ssa.op_ref(ops[0]).result(0);
+    let ops: Vec<_> = ssa.block(ssa.region(r).blocks()[0]).ops().collect();
+    let a0 = ssa.op(ops[0]).result(0);
 
     // call 换成带隐式读写的
     let call = Call {
@@ -463,17 +463,17 @@ fn implicit_operands() {
     };
     let c = ssa.create("riscv.call", call.state());
     ssa.op_mut(c).insert(At::Before(ops[1]));
-    let new = ssa.op_ref(c).result(0);
-    ssa.value_mut(ssa.op_ref(ops[1]).result(0)).replace_all_uses(new);
+    let new = ssa.op(c).result(0);
+    ssa.value_mut(ssa.op(ops[1]).result(0)).replace_all_uses(new);
     ssa.op_mut(ops[1]).erase();
-    assert_eq!(ssa.op_ref(c).get::<Call>().as_ref(), Some(&call));
+    assert_eq!(ssa.op(c).get::<Call>().as_ref(), Some(&call));
     // ret 读调用返回的 a0
-    let ret = ssa.op_ref(ops[2]).get::<Jr>().unwrap();
-    let ret = Jr { implicit_uses: alloc::vec![ssa.op_ref(c).result(1)], ..ret };
+    let ret = ssa.op(ops[2]).get::<Jr>().unwrap();
+    let ret = Jr { implicit_uses: alloc::vec![ssa.op(c).result(1)], ..ret };
     let j = ssa.create("riscv.jr", ret.state());
     ssa.op_mut(j).insert(At::Before(ops[2]));
     ssa.op_mut(ops[2]).erase();
-    assert_eq!(ssa.op_ref(j).get::<Jr>().as_ref(), Some(&ret));
+    assert_eq!(ssa.op(j).get::<Jr>().as_ref(), Some(&ret));
 
     let ir = ds.print(&ctx, &ssa, false, &moremath::ThreadSingle);
     assert!(ir.contains("riscv.call @foo implicit(") && ir.contains("-> !riscv.x<1>, !riscv.x<10>, !riscv.f<10>"), "{ir}");
@@ -613,7 +613,7 @@ fn frm() {
     ds.parse_mc("riscv", &ctx, &mut m, mr, &bytes).unwrap();
     assert_eq!(ds.print_asm(&ctx, &m, mr).unwrap(), asm);
     // 读机器码同样连上：各 op 的 operand 个数（隐式读 frm 的多一个）
-    let n: Vec<usize> = m.block(m.region_ref(mr).blocks()[0]).ops().map(|o| m.op_ref(o).operands().len()).collect();
+    let n: Vec<usize> = m.block(m.region(mr).blocks()[0]).ops().map(|o| m.op(o).operands().len()).collect();
     assert_eq!(n, [3, 1, 3, 2, 1, 0, 2, 1, 2]);
 }
 

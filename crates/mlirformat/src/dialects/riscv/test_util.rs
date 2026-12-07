@@ -30,7 +30,7 @@ where
         assert_eq!(mc(&t, &ctx, &ssa).unwrap(), bytes, "`{asm}` 的编码");
         let op = ssa.create(alloc::format!("{}.{}", T::DIALECT, T::NAME), t.state());
         ssa.op_mut(op).insert(At::End(top));
-        assert_eq!(ssa.op_ref(op).get::<T>().as_ref(), Some(&t), "`{asm}` 建成 op 后取回");
+        assert_eq!(ssa.op(op).get::<T>().as_ref(), Some(&t), "`{asm}` 建成 op 后取回");
 
         let mut ssa = SsaCfg::new();
         let top = ssa.top();
@@ -133,7 +133,7 @@ where
         assert_eq!(mc(&t, &ctx, &ssa).unwrap(), bytes, "`{asm}` 的编码");
         let op = ssa.create(alloc::format!("{}.{}", T::DIALECT, T::NAME), t.state());
         ssa.op_mut(op).insert(At::End(top));
-        assert_eq!(ssa.op_ref(op).get::<T>().as_ref(), Some(&t), "`{asm}` 建成 op 后取回");
+        assert_eq!(ssa.op(op).get::<T>().as_ref(), Some(&t), "`{asm}` 建成 op 后取回");
 
         let mut ssa = SsaCfg::new();
         let top = ssa.top();

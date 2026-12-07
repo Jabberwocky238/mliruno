@@ -39,7 +39,7 @@ impl<'s, 'a> BlockRef<&'s SsaCfg<'a>> {
     #[inline]
     pub fn parent_op(self) -> Option<OpId> {
         let b = self.id;
-        self.ssa.region_ref(self.ssa.block(b).parent()?).parent()
+        self.ssa.region(self.ssa.block(b).parent()?).parent()
     }
 
     /// The region `b` is in (`None` for the top block)
@@ -91,7 +91,7 @@ impl<'s, 'a> BlockRef<&'s SsaCfg<'a>> {
     /// 在所属 region 里是第几个块（不在 region 里为 0）
     #[inline]
     pub fn index(self) -> usize {
-        self.parent().and_then(|r| self.ssa.region_ref(r).blocks().iter().position(|x| *x == self.id)).unwrap_or(0)
+        self.parent().and_then(|r| self.ssa.region(r).blocks().iter().position(|x| *x == self.id)).unwrap_or(0)
     }
 }
 
@@ -175,7 +175,7 @@ impl<'s, 'a> BlockRef<&'s mut SsaCfg<'a>> {
         let ops: Vec<OpId> = self.ssa.block(b).ops().collect();
         let mut all = Vec::new();
         for &o in &ops {
-            all.extend(self.ssa.op_ref(o).preorder());
+            all.extend(self.ssa.op(o).preorder());
         }
         self.ssa.drop_uses(&all);
         for o in ops.into_iter().rev() {
@@ -234,8 +234,8 @@ mod tests {
     fn ops_args_index() {
         let (ctx, ds) = (Context::new(), dialects());
         let mut ssa = parse(&ctx, &ds);
-        let f = ssa.all_ops().find(|&o| ssa.op_ref(o).is::<func::FuncOp>()).unwrap();
-        let entry = ssa.region_ref(ssa.op_ref(f).region(0)).blocks()[0];
+        let f = ssa.all_ops().find(|&o| ssa.op(o).is::<func::FuncOp>()).unwrap();
+        let entry = ssa.region(ssa.op(f).region(0)).blocks()[0];
         let b = ssa.block(entry);
         assert_eq!((b.len(), b.args().len(), b.index()), (2, 1, 0));
         assert_eq!(b.parent_op(), Some(f));

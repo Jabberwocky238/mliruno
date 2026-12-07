@@ -181,7 +181,7 @@ impl IRPrint for LLVMFuncOp {
             _ => None,
         };
         let (inputs, result, variadic) = ty.unwrap_or_default();
-        let entry = ssa.region_ref(self.body).blocks().first().copied();
+        let entry = ssa.region(self.body).blocks().first().copied();
         let mut args = print_args(p, ssa, entry, &inputs, &self.arg_attrs);
         if variadic {
             args.pop();

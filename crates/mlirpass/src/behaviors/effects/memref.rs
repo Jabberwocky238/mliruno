@@ -11,20 +11,20 @@ use super::{Effect, Effects};
 
 impl<'a> Effects<'a> for memref::AllocOp {
     fn effects(&self, ssa: &SsaCfg<'a>, op: OpId, out: &mut Vec<Effect>) {
-        out.push(Effect::alloc(ssa.op_ref(op).result(0)));
+        out.push(Effect::alloc(ssa.op(op).result(0)));
     }
 }
 
 impl<'a> Effects<'a> for memref::AllocaOp {
     fn effects(&self, ssa: &SsaCfg<'a>, op: OpId, out: &mut Vec<Effect>) {
-        out.push(Effect::alloc(ssa.op_ref(op).result(0)));
+        out.push(Effect::alloc(ssa.op(op).result(0)));
     }
 }
 
 /// 释放源、分配结果
 impl<'a> Effects<'a> for memref::ReallocOp {
     fn effects(&self, ssa: &SsaCfg<'a>, op: OpId, out: &mut Vec<Effect>) {
-        out.extend([Effect::free(self.source), Effect::alloc(ssa.op_ref(op).result(0))]);
+        out.extend([Effect::free(self.source), Effect::alloc(ssa.op(op).result(0))]);
     }
 }
 

@@ -61,7 +61,7 @@ impl IRPrint for NamedSequenceOp {
             out.push(' ');
         }
         out.push_str(&crate::Printer::symbol_text(&self.sym_name));
-        let entry = ssa.region_ref(self.body).blocks().first().copied();
+        let entry = ssa.region(self.body).blocks().first().copied();
         out.push_str(&print_args(p, ssa, entry, inputs, &self.arg_attrs));
         out.push_str(&print_results(results, &self.res_attrs));
         out.push_str(&p.attributes(&self.attrs, &[]));

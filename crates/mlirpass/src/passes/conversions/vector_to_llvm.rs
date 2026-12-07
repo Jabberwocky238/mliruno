@@ -111,15 +111,15 @@ impl Pass for VectorToLlvm {
 /// 用到的函数声明（与全局量）插在模块最前面，后建的在前（同 MLIR `lookupOrCreateFn`）。转不了的（向量、其它类型）原样留下
 fn lower_prints(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, module: OpId, t: &LlvmTypes) {
     use mlirformat::At;
-    let Some(&r) = ssa.op_ref(module).regions().first() else { return };
-    let Some(&top) = ssa.region_ref(r).blocks().first() else { return };
-    let prints: Vec<OpId> = super::Split::ops_within(ssa, module, &[]).into_iter().filter(|&o| ssa.op_ref(o).get::<vector::PrintOp>().is_some()).collect();
+    let Some(&r) = ssa.op(module).regions().first() else { return };
+    let Some(&top) = ssa.region(r).blocks().first() else { return };
+    let prints: Vec<OpId> = super::Split::ops_within(ssa, module, &[]).into_iter().filter(|&o| ssa.op(o).get::<vector::PrintOp>().is_some()).collect();
     if prints.is_empty() {
         return;
     }
     let mut b = super::Build::new(ssa, cx.dialects());
     for p in prints {
-        let Some(x) = b.ssa.op_ref(p).get::<vector::PrintOp>() else { continue };
+        let Some(x) = b.ssa.op(p).get::<vector::PrintOp>() else { continue };
         let at = At::Before(p);
         if let Some(&src) = x.source.first() {
             let ty = b.ssa.value(src).ty().clone().into_static();
@@ -212,7 +212,7 @@ fn lower_prints(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, module: OpId, t: &LlvmType
 fn symbol_names(ssa: &SsaCfg<'_>, top: mlircontext::BlockId) -> Vec<String> {
     ssa.block(top).ops()
         .filter_map(|o| {
-            let op = ssa.op_ref(o).data();
+            let op = ssa.op(o).data();
             match &op.prop("sym_name").or_else(|| op.attr("sym_name"))?.value {
                 Some(Attribute::Str { lit, .. }) => Some(String::from(&**lit)),
                 _ => None,
@@ -811,7 +811,7 @@ impl<'a> Rule<'a> for ToElements {
     fn rewrite(&self, r: &vector::ToElementsOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let t = &self.0;
         let source = Cast::operand(rw, t, r.source, op);
-        let results = rw.ssa().op_ref(op).results().to_vec();
+        let results = rw.ssa().op(op).results().to_vec();
         let mut out = Vec::with_capacity(results.len());
         for (i, &res) in results.iter().enumerate() {
             if !rw.ssa().value(res).has_uses() {
@@ -1338,9 +1338,9 @@ impl<'a> Rule<'a> for MaskedReduction {
     type Root = vector::MaskOp;
     fn rewrite(&self, r: &vector::MaskOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let t = &self.0;
-        let Some(&blk) = rw.ssa().region_ref(r.mask_region).blocks().first() else { return false };
+        let Some(&blk) = rw.ssa().region(r.mask_region).blocks().first() else { return false };
         let Some(inner) = rw.ssa().block(blk).ops().next() else { return false };
-        let Some(red) = rw.ssa().op_ref(inner).get::<vector::ReductionOp>() else { return false };
+        let Some(red) = rw.ssa().op(inner).get::<vector::ReductionOp>() else { return false };
         let kind = kind_name(&red.kind);
         let res = t.convert(&red.dest);
         // 同 MLIR：用被包的 op 原来的操作数（不经适配器）

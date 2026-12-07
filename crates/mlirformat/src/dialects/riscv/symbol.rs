@@ -188,7 +188,7 @@ impl Lo12 {
     /// 配对值的定义 op，须为 `riscv.auipc`
     fn auipc(ssa: &SsaCfg<'_>, v: ValueId) -> Result<mlircontext::OpId, PrintError> {
         match ssa.value(v).defining_op() {
-            Some(op) if &**ssa.op_ref(op).data().name() == "riscv.auipc" => Ok(op),
+            Some(op) if &**ssa.op(op).data().name() == "riscv.auipc" => Ok(op),
             _ => Err(PrintError::new("%pcrel_lo 配对的值不是 auipc 的结果")),
         }
     }
@@ -221,10 +221,10 @@ impl Lo12 {
         if p.eat("%pcrel_lo(") {
             let op = p.insn_label()?;
             p.expect(")")?;
-            if &**ssa.op_ref(op).data().name() != "riscv.auipc" {
+            if &**ssa.op(op).data().name() != "riscv.auipc" {
                 return p.err("%pcrel_lo 的标签应标在 auipc 上");
             }
-            return Ok(Self::PcrelLo(ssa.op_ref(op).result(0)));
+            return Ok(Self::PcrelLo(ssa.op(op).result(0)));
         }
         let v = asm_int(p)?;
         if !(-2048..2048).contains(&v) {

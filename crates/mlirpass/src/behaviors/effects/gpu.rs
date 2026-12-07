@@ -10,7 +10,7 @@ use super::{Effect, Effects};
 
 impl<'a> Effects<'a> for gpu::AllocOp {
     fn effects(&self, ssa: &SsaCfg<'a>, op: OpId, out: &mut Vec<Effect>) {
-        out.push(Effect::alloc(ssa.op_ref(op).result(0)));
+        out.push(Effect::alloc(ssa.op(op).result(0)));
     }
 }
 

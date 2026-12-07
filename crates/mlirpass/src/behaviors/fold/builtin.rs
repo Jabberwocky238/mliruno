@@ -16,8 +16,8 @@ impl<'a> Fold<'a> for builtin::UnrealizedConversionCast {
             return Some(self.inputs.iter().map(|&v| Folded::Value(v)).collect());
         }
         let inner_op = ssa.value(*self.inputs.first()?).defining_op()?;
-        let inner = ssa.op_ref(inner_op).get::<builtin::UnrealizedConversionCast>()?;
-        (ssa.op_ref(inner_op).results() == self.inputs.as_slice() && same(&inner.inputs)).then_some(())?;
+        let inner = ssa.op(inner_op).get::<builtin::UnrealizedConversionCast>()?;
+        (ssa.op(inner_op).results() == self.inputs.as_slice() && same(&inner.inputs)).then_some(())?;
         Some(inner.inputs.iter().map(|&v| Folded::Value(v)).collect())
     }
 }

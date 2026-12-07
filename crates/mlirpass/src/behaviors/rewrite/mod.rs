@@ -114,7 +114,7 @@ impl<'s, 'a> Rewriter<'s, 'a> {
     /// 在 `before` 之前新建单结果 op `t`，返回它的结果
     pub fn create_value<T: Op<'a>>(&mut self, t: &T, before: OpId) -> ValueId {
         let n = self.create(t, before);
-        self.ssa.op_ref(n).result(0)
+        self.ssa.op(n).result(0)
     }
 
     /// 在 `root` 之前新建单结果 op `t`，用它的结果替换 `root`；总是返回 `true`（规则里可以直接 `return`）
@@ -156,8 +156,8 @@ impl<'s, 'a> Rewriter<'s, 'a> {
     /// 把 region `src` 的块依次挪到块 `before` 之前（同一 region 里）
     pub fn inline_region_before(&mut self, src: RegionId, before: BlockId) {
         let r = self.ssa.block(before).parent().expect("块在 region 里");
-        for b in self.ssa.region_ref(src).blocks().to_vec() {
-            let index = self.ssa.region_ref(r).blocks().iter().position(|&x| x == before).expect("块在它的 region 里");
+        for b in self.ssa.region(src).blocks().to_vec() {
+            let index = self.ssa.region(r).blocks().iter().position(|&x| x == before).expect("块在它的 region 里");
             self.ssa.block_mut(b).move_to(r, index);
         }
     }
@@ -171,14 +171,14 @@ impl<'s, 'a> Rewriter<'s, 'a> {
     pub fn clone(&mut self, op: OpId, map: &mut Mapping, at: At) -> OpId {
         let c = self.ssa.op_mut(op).clone_op(map);
         self.ssa.op_mut(c).insert(at);
-        let all: Vec<OpId> = self.ssa.op_ref(c).preorder().collect();
+        let all: Vec<OpId> = self.ssa.op(c).preorder().collect();
         self.log.extend(all.into_iter().map(Change::Inserted));
         c
     }
 
     /// 把 region `src` 的块克隆到 `dst` 末尾（MLIR 的 `cloneRegionBefore`）：`map` 里已有映射的块参数不再新建
     pub fn clone_region(&mut self, src: RegionId, dst: RegionId, map: &mut Mapping) {
-        let blocks = self.ssa.region_ref(src).blocks().to_vec();
+        let blocks = self.ssa.region(src).blocks().to_vec();
         let mut made = Vec::with_capacity(blocks.len());
         for &b in &blocks {
             let nb = self.ssa.region_mut(dst).add_block();
@@ -269,7 +269,7 @@ impl<'s, 'a> Rewriter<'s, 'a> {
         self.ssa.op_mut(op).erase_results(idxs);
         let revisit: Vec<OpId> = self
             .ssa
-            .op_ref(op)
+            .op(op)
             .operands()
             .iter()
             .filter(|&&v| self.ssa.value(v).uses().iter().all(|u| u.op == op))
@@ -277,7 +277,7 @@ impl<'s, 'a> Rewriter<'s, 'a> {
             .collect();
         self.log.push(Change::Erased { ops: alloc::vec![op], revisit: Vec::new() });
         self.log.push(Change::Inserted(op));
-        let users: Vec<OpId> = self.ssa.op_ref(op).results().iter().flat_map(|&v| self.ssa.value(v).uses().iter().map(|u| u.op)).collect();
+        let users: Vec<OpId> = self.ssa.op(op).results().iter().flat_map(|&v| self.ssa.value(v).uses().iter().map(|u| u.op)).collect();
         self.log.extend(users.into_iter().map(Change::Modified));
         self.log.push(Change::Erased { ops: Vec::new(), revisit });
     }
@@ -312,7 +312,7 @@ impl<'s, 'a> Rewriter<'s, 'a> {
 
     /// `op` 的各结果改用 `with`，再删掉 `op`
     pub fn replace(&mut self, op: OpId, with: &[ValueId]) {
-        for (old, &new) in self.ssa.op_ref(op).results().to_vec().into_iter().zip(with) {
+        for (old, &new) in self.ssa.op(op).results().to_vec().into_iter().zip(with) {
             self.replace_all_uses(old, new);
         }
         self.erase(op);
@@ -320,10 +320,10 @@ impl<'s, 'a> Rewriter<'s, 'a> {
 
     /// 删掉 `op`（连同 region 里的 op）
     pub fn erase(&mut self, op: OpId) {
-        let ops: Vec<OpId> = self.ssa.op_ref(op).preorder().collect();
+        let ops: Vec<OpId> = self.ssa.op(op).preorder().collect();
         let mut revisit = Vec::new();
         for &x in &ops {
-            for &v in self.ssa.op_ref(x).operands() {
+            for &v in self.ssa.op(x).operands() {
                 let Some(d) = self.ssa.value(v).defining_op() else { continue };
                 if ops.contains(&d) {
                     continue;
@@ -358,7 +358,7 @@ impl<R: for<'a> Rule<'a>> RuleHandler for R {
     }
 
     fn apply<'a>(&self, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(root) = rw.ssa().op_ref(op).get::<<R as Rule<'a>>::Root>() else { return false };
+        let Some(root) = rw.ssa().op(op).get::<<R as Rule<'a>>::Root>() else { return false };
         self.rewrite(&root, op, rw)
     }
 }
@@ -414,6 +414,6 @@ impl RuleTable {
     }
 
     pub(crate) fn apply(&self, op: OpId, rw: &mut Rewriter<'_, '_>) -> bool {
-        self.rules.all(rw.ssa().op_ref(op).data().name()).iter().any(|h| h.apply(op, rw))
+        self.rules.all(rw.ssa().op(op).data().name()).iter().any(|h| h.apply(op, rw))
     }
 }

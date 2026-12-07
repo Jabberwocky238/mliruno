@@ -102,7 +102,7 @@ fn cast(rw: &mut Rewriter<'_, '_>, v: ValueId, ty: Type<'static>, before: OpId) 
         },
         before,
     );
-    rw.ssa().op_ref(c).result(0)
+    rw.ssa().op(c).result(0)
 }
 
 /// `tensor.extract_slice` 的常量参数并进静态数组；结果类型变得更静态时再 cast 回原类型
@@ -154,7 +154,7 @@ impl<'a> Rule<'a> for ExtractSliceConstantArgumentFolder {
             },
             op,
         );
-        let mut v = rw.ssa().op_ref(n).result(0);
+        let mut v = rw.ssa().op(n).result(0);
         if ty != r.result {
             v = cast(rw, v, r.result.clone(), op);
         }
@@ -227,7 +227,7 @@ impl<'a> Rule<'a> for InsertSliceConstantArgumentFolder {
             },
             op,
         );
-        let v = rw.ssa().op_ref(n).result(0);
+        let v = rw.ssa().op(n).result(0);
         rw.replace(op, &[v]);
         true
     }
@@ -245,7 +245,7 @@ impl<'a> Rule<'a> for ParallelInsertSliceConstantArgumentFolder {
             sizes: mixed(&r.static_sizes, &r.sizes),
             strides: mixed(&r.static_strides, &r.strides),
         };
-        let at = rw.ssa().op_ref(op).parent_op().filter(|&p| rw.ssa().op_ref(p).is::<mlirformat::dialects::scf::InParallelOp>()).unwrap_or(op);
+        let at = rw.ssa().op(op).parent_op().filter(|&p| rw.ssa().op(p).is::<mlirformat::dialects::scf::InParallelOp>()).unwrap_or(op);
         let dest_ty = rw.ssa().value(r.dest).ty().clone().into_static();
         let Some(source) = fold_insert(rw, &mut s, r.source, &dest_ty, at) else { return false };
         let (offsets, static_offsets) = split(&s.offsets);
@@ -318,7 +318,7 @@ impl<'a> Rule<'a> for ReplaceEmptyTensorStaticShapeDims {
             },
             op,
         );
-        let v = rw.ssa().op_ref(n).result(0);
+        let v = rw.ssa().op(n).result(0);
         let v = cast(rw, v, r.result.clone(), op);
         rw.replace(op, &[v]);
         true
@@ -388,7 +388,7 @@ impl<'a> Rule<'a> for ChainedTensorBitcast {
     type Root = tensor::BitcastOp;
 
     fn rewrite(&self, r: &tensor::BitcastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(inner) = rw.ssa().value(r.source).defining_op().and_then(|d| rw.ssa().op_ref(d).get::<tensor::BitcastOp>()) else {
+        let Some(inner) = rw.ssa().value(r.source).defining_op().and_then(|d| rw.ssa().op(d).get::<tensor::BitcastOp>()) else {
             return false;
         };
         let n = rw.create(
@@ -399,7 +399,7 @@ impl<'a> Rule<'a> for ChainedTensorBitcast {
             },
             op,
         );
-        let v = rw.ssa().op_ref(n).result(0);
+        let v = rw.ssa().op(n).result(0);
         rw.replace(op, &[v]);
         true
     }
@@ -436,7 +436,7 @@ impl<'a> Rule<'a> for TensorCastExtractSlice {
     type Root = tensor::CastOp;
 
     fn rewrite(&self, r: &tensor::CastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(slice) = rw.ssa().value(r.source).defining_op().and_then(|d| rw.ssa().op_ref(d).get::<tensor::ExtractSliceOp>()) else {
+        let Some(slice) = rw.ssa().value(r.source).defining_op().and_then(|d| rw.ssa().op(d).get::<tensor::ExtractSliceOp>()) else {
             return false;
         };
         let source_ty = rw.ssa().value(r.source).ty().clone().into_static();
@@ -475,7 +475,7 @@ impl<'a> Rule<'a> for TensorCastExtractSlice {
             },
             op,
         );
-        let v = rw.ssa().op_ref(n).result(0);
+        let v = rw.ssa().op(n).result(0);
         rw.replace(op, &[v]);
         true
     }
@@ -488,7 +488,7 @@ impl<'a> Rule<'a> for DimOfCastOp {
     type Root = tensor::DimOp;
 
     fn rewrite(&self, r: &tensor::DimOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(c) = rw.ssa().value(r.source).defining_op().and_then(|d| rw.ssa().op_ref(d).get::<tensor::CastOp>()) else {
+        let Some(c) = rw.ssa().value(r.source).defining_op().and_then(|d| rw.ssa().op(d).get::<tensor::CastOp>()) else {
             return false;
         };
         let n = rw.create(
@@ -500,7 +500,7 @@ impl<'a> Rule<'a> for DimOfCastOp {
             },
             op,
         );
-        let v = rw.ssa().op_ref(n).result(0);
+        let v = rw.ssa().op(n).result(0);
         rw.replace(op, &[v]);
         true
     }
@@ -513,7 +513,7 @@ impl<'a> Rule<'a> for DimOfReshapeOp {
     type Root = tensor::DimOp;
 
     fn rewrite(&self, r: &tensor::DimOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(reshape) = rw.ssa().value(r.source).defining_op().and_then(|d| rw.ssa().op_ref(d).get::<tensor::ReshapeOp>()) else {
+        let Some(reshape) = rw.ssa().value(r.source).defining_op().and_then(|d| rw.ssa().op(d).get::<tensor::ReshapeOp>()) else {
             return false;
         };
         let elem = rw.ssa().value(reshape.shape).ty().element_type().clone().into_static();
@@ -526,7 +526,7 @@ impl<'a> Rule<'a> for DimOfReshapeOp {
             },
             op,
         );
-        let mut v = rw.ssa().op_ref(e).result(0);
+        let mut v = rw.ssa().op(e).result(0);
         if elem != r.result {
             let c = rw.create(
                 &arith::IndexCast {
@@ -536,7 +536,7 @@ impl<'a> Rule<'a> for DimOfReshapeOp {
                 },
                 op,
             );
-            v = rw.ssa().op_ref(c).result(0);
+            v = rw.ssa().op(c).result(0);
         }
         rw.replace(op, &[v]);
         true
@@ -550,7 +550,7 @@ impl<'a> Rule<'a> for ExtractFromTensorCast {
     type Root = tensor::ExtractOp;
 
     fn rewrite(&self, r: &tensor::ExtractOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(c) = rw.ssa().value(r.tensor).defining_op().and_then(|d| rw.ssa().op_ref(d).get::<tensor::CastOp>()) else {
+        let Some(c) = rw.ssa().value(r.tensor).defining_op().and_then(|d| rw.ssa().op(d).get::<tensor::CastOp>()) else {
             return false;
         };
         if tensor_shape(rw.ssa().value(c.source).ty()).is_none() {
@@ -565,7 +565,7 @@ impl<'a> Rule<'a> for ExtractFromTensorCast {
             },
             op,
         );
-        let v = rw.ssa().op_ref(n).result(0);
+        let v = rw.ssa().op(n).result(0);
         rw.replace(op, &[v]);
         true
     }
@@ -578,7 +578,7 @@ impl<'a> Rule<'a> for ExtractElementFromIndexCast {
     type Root = tensor::ExtractOp;
 
     fn rewrite(&self, r: &tensor::ExtractOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(c) = rw.ssa().value(r.tensor).defining_op().and_then(|d| rw.ssa().op_ref(d).get::<arith::IndexCast>()) else {
+        let Some(c) = rw.ssa().value(r.tensor).defining_op().and_then(|d| rw.ssa().op(d).get::<arith::IndexCast>()) else {
             return false;
         };
         let elem = rw.ssa().value(c.input).ty().element_type().clone().into_static();
@@ -591,7 +591,7 @@ impl<'a> Rule<'a> for ExtractElementFromIndexCast {
             },
             op,
         );
-        let v = rw.ssa().op_ref(e).result(0);
+        let v = rw.ssa().op(e).result(0);
         let n = rw.create(
             &arith::IndexCast {
                 input: v,
@@ -600,7 +600,7 @@ impl<'a> Rule<'a> for ExtractElementFromIndexCast {
             },
             op,
         );
-        let v = rw.ssa().op_ref(n).result(0);
+        let v = rw.ssa().op(n).result(0);
         rw.replace(op, &[v]);
         true
     }
@@ -613,7 +613,7 @@ impl<'a> Rule<'a> for FoldEmptyTensorWithDimOp {
     type Root = tensor::DimOp;
 
     fn rewrite(&self, r: &tensor::DimOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(empty) = rw.ssa().value(r.source).defining_op().and_then(|d| rw.ssa().op_ref(d).get::<tensor::EmptyOp>()) else {
+        let Some(empty) = rw.ssa().value(r.source).defining_op().and_then(|d| rw.ssa().op(d).get::<tensor::EmptyOp>()) else {
             return false;
         };
         let (Some(i), Some(shape)) = (rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), r.index).and_then(|k| k.scalar_i64()), tensor_shape(&empty.result)) else {
@@ -640,7 +640,7 @@ impl<'a> Rule<'a> for FoldEmptyTensorWithCastOp {
         if !preserves_static_information(&source_ty, &r.dest) {
             return false;
         }
-        let Some(empty) = rw.ssa().value(r.source).defining_op().and_then(|d| rw.ssa().op_ref(d).get::<tensor::EmptyOp>()) else {
+        let Some(empty) = rw.ssa().value(r.source).defining_op().and_then(|d| rw.ssa().op(d).get::<tensor::EmptyOp>()) else {
             return false;
         };
         let (Some(cur), Some(res)) = (tensor_shape(&empty.result), tensor_shape(&r.dest)) else {
@@ -677,7 +677,7 @@ impl<'a> Rule<'a> for FoldEmptyTensorWithCastOp {
             },
             op,
         );
-        let v = rw.ssa().op_ref(n).result(0);
+        let v = rw.ssa().op(n).result(0);
         rw.replace(op, &[v]);
         true
     }
@@ -783,7 +783,7 @@ impl<'a> Rule<'a> for InferConcatResultType {
             },
             op,
         );
-        let v = rw.ssa().op_ref(n).result(0);
+        let v = rw.ssa().op(n).result(0);
         let v = cast(rw, v, r.result.clone(), op);
         rw.replace(op, &[v]);
         true
@@ -828,9 +828,9 @@ impl<'a> Rule<'a> for StaticTensorGenerate {
             },
             op,
         );
-        let nr = rw.ssa().op_ref(n).region(0);
+        let nr = rw.ssa().op(n).region(0);
         rw.inline_region(r.body, nr);
-        let v = rw.ssa().op_ref(n).result(0);
+        let v = rw.ssa().op(n).result(0);
         let v = cast(rw, v, r.result.clone(), op);
         rw.replace(op, &[v]);
         true
@@ -845,21 +845,21 @@ impl<'a> Rule<'a> for ExtractFromTensorGenerate {
     type Root = tensor::ExtractOp;
 
     fn rewrite(&self, r: &tensor::ExtractOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(g) = rw.ssa().value(r.tensor).defining_op().filter(|&d| rw.ssa().op_ref(d).is::<tensor::GenerateOp>()) else {
+        let Some(g) = rw.ssa().value(r.tensor).defining_op().filter(|&d| rw.ssa().op(d).is::<tensor::GenerateOp>()) else {
             return false;
         };
         if !rw.behaviors().effects().would_be_trivially_dead(rw.ctx(), rw.ssa(), g) {
             return false;
         }
-        let Some(gen_op) = rw.ssa().op_ref(g).get::<tensor::GenerateOp>() else { return false };
-        let Some(&b) = rw.ssa().region_ref(gen_op.body).blocks().first() else { return false };
+        let Some(gen_op) = rw.ssa().op(g).get::<tensor::GenerateOp>() else { return false };
+        let Some(&b) = rw.ssa().region(gen_op.body).blocks().first() else { return false };
         let mut map = Mapping::default();
         for (&a, &i) in rw.ssa().block(b).args().to_vec().iter().zip(&r.indices) {
             map.map_value(a, i);
         }
         let ops: Vec<OpId> = rw.ssa().block(b).ops().collect();
         let Some((&term, body)) = ops.split_last() else { return false };
-        let Some(y) = rw.ssa().op_ref(term).get::<tensor::YieldOp>() else { return false };
+        let Some(y) = rw.ssa().op(term).get::<tensor::YieldOp>() else { return false };
         for &o in body {
             rw.clone(o, &mut map, At::Before(op));
         }
@@ -872,7 +872,7 @@ impl<'a> Rule<'a> for ExtractFromTensorGenerate {
 /// 有操作数是常量 index（先让常量参数折叠规则处理）
 fn has_constant_index(rw: &Rewriter<'_, '_>, op: OpId) -> bool {
     rw.ssa()
-        .op_ref(op)
+        .op(op)
         .operands()
         .iter()
         .any(|&v| *rw.ssa().value(v).ty() == Type::Index && rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), v).and_then(|k| k.scalar_i64()).is_some())
@@ -905,7 +905,7 @@ impl<'a> Rule<'a> for ExtractSliceOpCastFolder {
             return false;
         }
         let n = rw.create(&tensor::ExtractSliceOp { source: src, ..r.clone() }, op);
-        let v = rw.ssa().op_ref(n).result(0);
+        let v = rw.ssa().op(n).result(0);
         rw.replace(op, &[v]);
         true
     }
@@ -984,7 +984,7 @@ impl<'a> Rule<'a> for InsertSliceOpCastFolder {
             },
             op,
         );
-        let mut v = rw.ssa().op_ref(n).result(0);
+        let mut v = rw.ssa().op(n).result(0);
         if dest_ty != r.result {
             v = cast(rw, v, r.result.clone(), op);
         }
@@ -1058,7 +1058,7 @@ impl<'a> Rule<'a> for InsertSliceOpSourceCastInserter {
         };
         let c = cast(rw, r.source, ty, op);
         let n = rw.create(&tensor::InsertSliceOp { source: c, ..r.clone() }, op);
-        let v = rw.ssa().op_ref(n).result(0);
+        let v = rw.ssa().op(n).result(0);
         rw.replace(op, &[v]);
         true
     }
@@ -1074,7 +1074,7 @@ impl<'a> Rule<'a> for ParallelInsertSliceOpSourceCastInserter {
             return false;
         };
         // cast 放在 `scf.forall.in_parallel` 之前
-        let at = rw.ssa().op_ref(op).parent_op().filter(|&p| rw.ssa().op_ref(p).is::<mlirformat::dialects::scf::InParallelOp>()).unwrap_or(op);
+        let at = rw.ssa().op(op).parent_op().filter(|&p| rw.ssa().op(p).is::<mlirformat::dialects::scf::InParallelOp>()).unwrap_or(op);
         let c = cast(rw, r.source, ty, at);
         rw.create(&tensor::ParallelInsertSliceOp { source: c, ..r.clone() }, op);
         rw.replace(op, &[]);

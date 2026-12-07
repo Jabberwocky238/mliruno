@@ -596,14 +596,14 @@ impl MemRefToLlvm {
         // 同 MLIR 转换驱动：不合法（llvm 方言、func.func 之外）的 op 都先试折叠（见 `fold_first`）；折出的常量
         // （`arith.constant`）这个 pass 转不了，那样的折叠不做，原地折叠（如交换律把常量挪到右边）照做
         for o in Split::ops_within(ssa, root, skip) {
-            if ssa.op_ref(o).exists() && !super::llvm_legal(ssa.op_ref(o).name()) && ssa.op_ref(o).name() != "func.func" {
+            if ssa.op(o).exists() && !super::llvm_legal(ssa.op(o).name()) && ssa.op(o).name() != "func.func" {
                 super::fold_first(cx, behaviors, ssa, o, &|_: &str| false);
             }
         }
-        let ops: Vec<OpId> = Split::ops_within(ssa, root, skip).into_iter().filter(|&o| ssa.op_ref(o).name().starts_with("memref.")).collect();
+        let ops: Vec<OpId> = Split::ops_within(ssa, root, skip).into_iter().filter(|&o| ssa.op(o).name().starts_with("memref.")).collect();
         let mut b = Build::new(ssa, cx.dialects()).keep_old_casts(&before);
         for o in ops {
-            if !b.ssa.op_ref(o).exists() {
+            if !b.ssa.op(o).exists() {
                 continue;
             }
             let mut d = Desc { b: &mut b, t: self.types, at: At::Before(o) };
@@ -621,8 +621,8 @@ impl MemRefToLlvm {
     fn one(&self, d: &mut Desc<'_, '_, '_>, o: OpId, taken: &[String], need: &mut Needed) -> Option<bool> {
         let t = self.types;
         // 同 MLIR 适配器：先按操作数顺序把要换类型的操作数都转好（转换用不上的，最后当死转换删掉）
-        if d.b.ssa.op_ref(o).name().starts_with("memref.") {
-            for v in d.b.ssa.op_ref(o).operands().to_vec() {
+        if d.b.ssa.op(o).name().starts_with("memref.") {
+            for v in d.b.ssa.op(o).operands().to_vec() {
                 let ty = d.b.ty(v);
                 let c = t.convert(&ty);
                 if c != ty {
@@ -630,7 +630,7 @@ impl MemRefToLlvm {
                 }
             }
         }
-        if let Some(x) = d.b.ssa.op_ref(o).get::<memref::LoadOp>() {
+        if let Some(x) = d.b.ssa.op(o).get::<memref::LoadOp>() {
             let (m, lay) = d.desc(x.memref)?;
             let (alignment, nontemporal, invariant) = (x.alignment.clone(), is_true(&x.nontemporal), is_true(&x.invariant));
             let p = d.address_ls(m, &lay, &x.indices);
@@ -639,7 +639,7 @@ impl MemRefToLlvm {
             self.finish(d, o, v);
             return Some(false);
         }
-        if let Some(x) = d.b.ssa.op_ref(o).get::<memref::StoreOp>() {
+        if let Some(x) = d.b.ssa.op(o).get::<memref::StoreOp>() {
             let (m, lay) = d.desc(x.memref)?;
             let (alignment, nontemporal, v) = (x.alignment.clone(), is_true(&x.nontemporal), x.value);
             let p = d.address_ls(m, &lay, &x.indices);
@@ -648,7 +648,7 @@ impl MemRefToLlvm {
             d.b.op(&llvm::StoreOp { value, addr: p, alignment, nontemporal, ..Default::default() }, d.at);
             return Some(true);
         }
-        if let Some(x) = d.b.ssa.op_ref(o).get::<memref::AllocaOp>() {
+        if let Some(x) = d.b.ssa.op(o).get::<memref::AllocaOp>() {
             let lay = Layout::of(&t, &x.memref)?;
             if !lay.identity {
                 return None;
@@ -660,7 +660,7 @@ impl MemRefToLlvm {
             self.finish(d, o, v);
             return Some(false);
         }
-        if let Some(x) = d.b.ssa.op_ref(o).get::<memref::AllocOp>() {
+        if let Some(x) = d.b.ssa.op(o).get::<memref::AllocOp>() {
             let callee = self.alloc_fn();
             if taken.iter().any(|n| n == callee) {
                 return None;
@@ -698,7 +698,7 @@ impl MemRefToLlvm {
                     d.at,
                 );
                 need.insert(callee);
-                let mut p = d.b.ssa.op_ref(call).result(0);
+                let mut p = d.b.ssa.op(call).result(0);
                 if lay.space != 0 {
                     p = d.addrspacecast(p, lay.ptr.clone());
                 }
@@ -730,7 +730,7 @@ impl MemRefToLlvm {
                 d.at,
             );
             need.insert(callee);
-            let mut allocated = d.b.ssa.op_ref(call).result(0);
+            let mut allocated = d.b.ssa.op(call).result(0);
             // 同 MLIR `castAllocFuncResult`：地址空间不是 0 时 `addrspacecast`
             if lay.space != 0 {
                 allocated = d.addrspacecast(allocated, lay.ptr.clone());
@@ -750,7 +750,7 @@ impl MemRefToLlvm {
             self.finish(d, o, v);
             return Some(false);
         }
-        if let Some(x) = d.b.ssa.op_ref(o).get::<memref::DeallocOp>() {
+        if let Some(x) = d.b.ssa.op(o).get::<memref::DeallocOp>() {
             let callee = self.free_fn();
             if taken.iter().any(|n| n == callee) {
                 return None;
@@ -778,7 +778,7 @@ impl MemRefToLlvm {
             need.insert(callee);
             return Some(true);
         }
-        if let Some(x) = d.b.ssa.op_ref(o).get::<memref::DimOp>() {
+        if let Some(x) = d.b.ssa.op(o).get::<memref::DimOp>() {
             // 同 MLIR `extractSizeOfUnrankedMemRef`：把指向的描述符当 `memref<T>` 的描述符取偏移字段地址，再往后数 `下标 + 1` 个 index
             if let Some((u, space)) = d.udesc(x.source) {
                 let p = d.get(u, &[1], t.ptr());
@@ -821,7 +821,7 @@ impl MemRefToLlvm {
             self.finish(d, o, v);
             return Some(false);
         }
-        if let Some(x) = d.b.ssa.op_ref(o).get::<memref::RankOp>() {
+        if let Some(x) = d.b.ssa.op(o).get::<memref::RankOp>() {
             if let Some((u, _)) = d.udesc(x.memref) {
                 let v = d.get(u, &[0], t.index());
                 self.finish(d, o, v);
@@ -832,7 +832,7 @@ impl MemRefToLlvm {
             self.finish(d, o, v);
             return Some(false);
         }
-        if let Some(x) = d.b.ssa.op_ref(o).get::<memref::ExtractAlignedPointerAsIndexOp>() {
+        if let Some(x) = d.b.ssa.op(o).get::<memref::ExtractAlignedPointerAsIndexOp>() {
             let p = match d.udesc(x.source) {
                 Some((u, space)) => {
                     let q = d.get(u, &[1], t.ptr());
@@ -850,7 +850,7 @@ impl MemRefToLlvm {
             self.finish(d, o, v);
             return Some(false);
         }
-        if let Some(x) = d.b.ssa.op_ref(o).get::<memref::ExtractStridedMetadataOp>() {
+        if let Some(x) = d.b.ssa.op(o).get::<memref::ExtractStridedMetadataOp>() {
             let (m, lay) = d.desc(x.source)?;
             let allocated = d.get(m, &[0], lay.ptr.clone());
             let aligned = d.get(m, &[1], lay.ptr.clone());
@@ -865,7 +865,7 @@ impl MemRefToLlvm {
             self.finish_all(d, o, &vs);
             return Some(false);
         }
-        if let Some(x) = d.b.ssa.op_ref(o).get::<memref::ReinterpretCastOp>() {
+        if let Some(x) = d.b.ssa.op(o).get::<memref::ReinterpretCastOp>() {
             // 同 MLIR `convertSourceMemRefToDescriptor` 的建 op 顺序：动态值（适配器里已转好）→ poison → 两个指针 →
             // 偏移 → 各维交替大小、步长，常量在用到时才建
             let out = Layout::of(&t, &x.result)?;
@@ -889,7 +889,7 @@ impl MemRefToLlvm {
             return Some(false);
         }
         // 同 MLIR `MemRefCastOpLowering`：有秩之间描述符不变；有秩 → 无秩把描述符存到栈上；无秩 → 有秩从指针读出描述符
-        if let Some(x) = d.b.ssa.op_ref(o).get::<memref::CastOp>() {
+        if let Some(x) = d.b.ssa.op(o).get::<memref::CastOp>() {
             let src = d.b.ty(x.source);
             let (su, du) = (t.is_unranked_memref(&src), t.is_unranked_memref(&x.dest));
             let v = match (su, du) {
@@ -916,11 +916,11 @@ impl MemRefToLlvm {
             self.finish(d, o, v);
             return Some(false);
         }
-        if let Some(x) = d.b.ssa.op_ref(o).get::<memref::MemorySpaceCastOp>() {
+        if let Some(x) = d.b.ssa.op(o).get::<memref::MemorySpaceCastOp>() {
             return self.memory_space_cast(d, o, &x);
         }
         // 同 MLIR：`llvm.intr.assume(true) ["align"(基址, 对齐)]`，结果就是原 memref
-        if let Some(x) = d.b.ssa.op_ref(o).get::<memref::AssumeAlignmentOp>() {
+        if let Some(x) = d.b.ssa.op(o).get::<memref::AssumeAlignmentOp>() {
             let (m, lay) = d.desc(x.memref)?;
             let ptr = d.address(m, &lay, &[]);
             let cond = d.b.value(&llvm::ConstantOp { value: Attribute::Bool(true), res: Type::I1, ..Default::default() }, d.at);
@@ -943,7 +943,7 @@ impl MemRefToLlvm {
             return Some(false);
         }
         // 同 MLIR `MemRefCopyOpLowering`：两边都连续时 `llvm.intr.memcpy`，否则经无秩描述符调运行时 `memrefCopy`
-        if let Some(x) = d.b.ssa.op_ref(o).get::<memref::CopyOp>() {
+        if let Some(x) = d.b.ssa.op(o).get::<memref::CopyOp>() {
             let src_ty = d.b.ty(x.source);
             let dst_ty = d.b.ty(x.target);
             let sl = Layout::of(&t, &src_ty);
@@ -997,7 +997,7 @@ impl MemRefToLlvm {
             d.b.op(&llvm::StackRestoreOp { ptr: save, ..Default::default() }, d.at);
             return Some(true);
         }
-        if let Some(x) = d.b.ssa.op_ref(o).get::<memref::PrefetchOp>() {
+        if let Some(x) = d.b.ssa.op(o).get::<memref::PrefetchOp>() {
             let (m, lay) = d.desc(x.memref)?;
             let addr = d.address(m, &lay, &x.indices);
             let flag = |a: &Attribute<'_>| -> Attribute<'static> {
@@ -1012,14 +1012,14 @@ impl MemRefToLlvm {
             d.b.op(&llvm::Prefetch { addr, rw: flag(&x.is_write), hint: flag(&x.locality_hint), cache: flag(&x.is_data_cache), ..Default::default() }, d.at);
             return Some(true);
         }
-        if let Some(x) = d.b.ssa.op_ref(o).get::<memref::GenericAtomicRMWOp>() {
+        if let Some(x) = d.b.ssa.op(o).get::<memref::GenericAtomicRMWOp>() {
             return self.generic_atomic_rmw(d, o, &x);
         }
-        if let Some(x) = d.b.ssa.op_ref(o).get::<memref::AllocaScopeOp>() {
+        if let Some(x) = d.b.ssa.op(o).get::<memref::AllocaScopeOp>() {
             return Some(alloca_scope(d, o, &x));
         }
         // 同 MLIR：两两 `llvm.intr.assume(true) ["separate_storage"(p, q)]`，结果就是操作数
-        if let Some(x) = d.b.ssa.op_ref(o).get::<memref::DistinctObjectsOp>() {
+        if let Some(x) = d.b.ssa.op(o).get::<memref::DistinctObjectsOp>() {
             if x.operands.len() > 1 {
                 let mut ptrs = Vec::with_capacity(x.operands.len());
                 for &v in &x.operands {
@@ -1046,7 +1046,7 @@ impl MemRefToLlvm {
             return Some(false);
         }
         // 同 MLIR `TransposeOpLowering`：大小、步长按置换重排
-        if let Some(x) = d.b.ssa.op_ref(o).get::<memref::TransposeOp>() {
+        if let Some(x) = d.b.ssa.op(o).get::<memref::TransposeOp>() {
             let (m, lay) = d.desc(x.in_)?;
             let map = mlircontext::AffineMap::try_from(&x.permutation).ok()?;
             let perm: Vec<usize> = map.results.iter().map(|e| if let mlircontext::AffineExpr::Dim(p) = e { Some(*p as usize) } else { None }).collect::<Option<_>>()?;
@@ -1073,7 +1073,7 @@ impl MemRefToLlvm {
             return Some(false);
         }
         // 同 MLIR `ViewOpLowering`：对齐指针按字节偏移前移，偏移 0，大小静态取常量、动态依次取，步长按行主序
-        if let Some(x) = d.b.ssa.op_ref(o).get::<memref::ViewOp>() {
+        if let Some(x) = d.b.ssa.op(o).get::<memref::ViewOp>() {
             let (m, src) = d.desc(x.source)?;
             let out = Layout::of(&t, &x.result)?;
             if out.offset != Some(0) || out.strides.last().is_some_and(|s| *s != Some(1) && *s != Some(0)) {
@@ -1121,7 +1121,7 @@ impl MemRefToLlvm {
         }
         // 同 MLIR `MemRefReshapeOpLowering`（形状 memref 静态时）：指针照搬，偏移取常量，大小静态取常量、动态从形状
         // memref 读，步长从内到外累乘
-        if let Some(x) = d.b.ssa.op_ref(o).get::<memref::ReshapeOp>() {
+        if let Some(x) = d.b.ssa.op(o).get::<memref::ReshapeOp>() {
             let (sh, shl) = d.desc(x.shape)?;
             if shl.sizes.iter().any(Option::is_none) {
                 return self.reshape_unranked(d, o, &x, sh, &shl);
@@ -1168,7 +1168,7 @@ impl MemRefToLlvm {
             self.finish(d, o, v);
             return Some(false);
         }
-        if let Some(x) = d.b.ssa.op_ref(o).get::<memref::AtomicRMWOp>() {
+        if let Some(x) = d.b.ssa.op(o).get::<memref::AtomicRMWOp>() {
             use llvm::AtomicBinOp as L;
             use memref::AtomicRMWKind as K;
             let bin_op = match x.kind {
@@ -1198,7 +1198,7 @@ impl MemRefToLlvm {
         }
         // 同 MLIR `GetGlobalMemrefOpLowering`：对齐指针 = `getelementptr @g[0, 0, ..]`（秩 + 1 个 0），分配的指针是
         // 不会被释放的标记值 `0xdeadbeef`
-        if let Some(x) = d.b.ssa.op_ref(o).get::<memref::GetGlobalOp>() {
+        if let Some(x) = d.b.ssa.op(o).get::<memref::GetGlobalOp>() {
             let lay = Layout::of(&t, &x.result)?;
             // 同上游（AllocLike，sizeInBytes）：总字节数照样算出来，虽然用不上
             let (sizes, strides, total) = d.shape(&lay, &[]);
@@ -1214,7 +1214,7 @@ impl MemRefToLlvm {
             self.finish(d, o, v);
             return Some(false);
         }
-        if let Some(x) = d.b.ssa.op_ref(o).get::<memref::GlobalOp>() {
+        if let Some(x) = d.b.ssa.op(o).get::<memref::GlobalOp>() {
             let lay = Layout::of(&t, &x.type_)?;
             let global_type = global_type(&lay)?;
             let uninitialized = matches!(x.initial_value, Some(Attribute::Unit));
@@ -1260,7 +1260,7 @@ impl MemRefToLlvm {
             );
             // 未初始化的（非外部）全局：初始化区里返回 `undef`
             if uninitialized {
-                let r = d.b.ssa.op_ref(g).region(0);
+                let r = d.b.ssa.op(g).region(0);
                 let blk = d.b.ssa.region_mut(r).add_block();
                 let u = d.b.value(&llvm::UndefOp { res: global_type, ..Default::default() }, At::End(blk));
                 d.b.op(&llvm::ReturnOp { arg: alloc::vec![u], ..Default::default() }, At::End(blk));
@@ -1276,7 +1276,7 @@ impl MemRefToLlvm {
     }
 
     fn finish_all(&self, d: &mut Desc<'_, '_, '_>, o: OpId, vs: &[ValueId]) {
-        let olds = d.b.ssa.op_ref(o).results().to_vec();
+        let olds = d.b.ssa.op(o).results().to_vec();
         let news: Vec<ValueId> = olds
             .iter()
             .zip(vs)
@@ -1292,7 +1292,7 @@ impl MemRefToLlvm {
 /// 常量 `index` 值（`arith.constant` / `llvm.mlir.constant` 定义的）
 fn const_index(ssa: &SsaCfg<'_>, v: ValueId) -> Option<usize> {
     let d = ssa.value(v).defining_op()?;
-    let a = match (ssa.op_ref(d).get::<mlirformat::dialects::arith::Constant>(), ssa.op_ref(d).get::<llvm::ConstantOp>()) {
+    let a = match (ssa.op(d).get::<mlirformat::dialects::arith::Constant>(), ssa.op(d).get::<llvm::ConstantOp>()) {
         (Some(c), _) => c.value.clone(),
         (_, Some(c)) => c.value.clone(),
         _ => return None,
@@ -1330,9 +1330,9 @@ impl Lazy {
 fn alloca_scope(d: &mut Desc<'_, '_, '_>, o: OpId, x: &memref::AllocaScopeOp) -> bool {
     let t = d.t;
     let b = &mut *d.b;
-    let current = b.ssa.op_ref(o).parent_block().expect("op 在块里");
+    let current = b.ssa.op(o).parent_block().expect("op 在块里");
     let remaining = b.ssa.op_mut(o).split_block();
-    let results = b.ssa.op_ref(o).results().to_vec();
+    let results = b.ssa.op(o).results().to_vec();
     let cont = if results.is_empty() {
         remaining
     } else {
@@ -1351,9 +1351,9 @@ fn alloca_scope(d: &mut Desc<'_, '_, '_>, o: OpId, x: &memref::AllocaScopeOp) ->
     b.op(&llvm::BrOp { dest: blocks[0], ..Default::default() }, At::End(current));
     let last = *blocks.last().expect("作用域有块");
     if let Some(ret) = b.ssa.block(last).last_op()
-        && b.ssa.op_ref(ret).get::<memref::AllocaScopeReturnOp>().is_some()
+        && b.ssa.op(ret).get::<memref::AllocaScopeReturnOp>().is_some()
     {
-        let vals = b.ssa.op_ref(ret).operands().to_vec();
+        let vals = b.ssa.op(ret).operands().to_vec();
         b.op(&llvm::StackRestoreOp { ptr: save, ..Default::default() }, At::Before(ret));
         b.op(&llvm::BrOp { dest: cont, dest_operands: vals, ..Default::default() }, At::Before(ret));
         b.ssa.op_mut(ret).erase();
@@ -1382,21 +1382,21 @@ impl MemRefToLlvm {
             _ => value_ty.clone(),
         };
         let bitcast = value_ty != cmp_ty;
-        let body = d.b.ssa.region_ref(x.atomic_body).blocks()[0];
+        let body = d.b.ssa.region(x.atomic_body).blocks()[0];
         // 同 MLIR：产出的值不是区域里的 op 定义的、也不是当前值参数时报错（"result not defined in region"），op 原样留下
-        let yielded = d.b.ssa.op_ref(d.b.ssa.block(body).last_op()?).operands()[0];
+        let yielded = d.b.ssa.op(d.b.ssa.block(body).last_op()?).operands()[0];
         let inside = match d.b.ssa.value(yielded).def() {
-            mlirformat::Def::Result(p, _) => d.b.ssa.op_ref(p).parent_block() == Some(body),
+            mlirformat::Def::Result(p, _) => d.b.ssa.op(p).parent_block() == Some(body),
             mlirformat::Def::Arg(blk, _) => blk == body,
             mlirformat::Def::Forward => false,
         };
         if !inside {
             return None;
         }
-        let init_block = d.b.ssa.op_ref(o).parent_block().expect("op 在块里");
+        let init_block = d.b.ssa.op(o).parent_block().expect("op 在块里");
         let loop_block = d.b.ssa.op_mut(o).split_block();
         let loop_arg = d.b.ssa.block_mut(loop_block).add_arg(cmp_ty.clone(), None);
-        let next = d.b.ssa.op_ref(o).next().expect("块以终结 op 结尾");
+        let next = d.b.ssa.op(o).next().expect("块以终结 op 结尾");
         let end_block = d.b.ssa.op_mut(next).split_block();
         // 前半块：读旧值，跳进循环
         d.at = At::End(init_block);
@@ -1415,7 +1415,7 @@ impl MemRefToLlvm {
         let cur_back = d.b.cast_to(cur, &cur_old_ty, d.at);
         d.b.ssa.value_mut(cur_arg).replace_all_uses(cur_back);
         let term = d.b.ssa.block(body).last_op().expect("区域以 atomic_yield 结尾");
-        let yielded = d.b.ssa.op_ref(term).operands()[0];
+        let yielded = d.b.ssa.op(term).operands()[0];
         for op in d.b.ssa.block(body).ops().collect::<Vec<_>>() {
             if op != term {
                 d.b.ssa.op_mut(op).move_to(d.at);
@@ -1444,7 +1444,7 @@ impl MemRefToLlvm {
         if bitcast {
             loaded = d.b.value(&llvm::BitcastOp { arg: loaded, res: value_ty, ..Default::default() }, At::Start(end_block));
         }
-        let old = d.b.ssa.op_ref(o).result(0);
+        let old = d.b.ssa.op(o).result(0);
         let old_ty = d.b.ty(old);
         let back = d.b.cast_to(loaded, &old_ty, At::Start(end_block));
         let back = if back == loaded { loaded } else { back };
@@ -1544,7 +1544,7 @@ impl MemRefToLlvm {
         let one = d.int(1);
         let start = d.sub(rank, one);
         // 拆块：o 及其后的 op 进后续块，中间插 cond、body
-        let init = d.b.ssa.op_ref(o).parent_block().expect("op 在块里");
+        let init = d.b.ssa.op(o).parent_block().expect("op 在块里");
         let rest = d.b.ssa.op_mut(o).split_block();
         let region = d.b.ssa.block(rest).parent().expect("块在 region 里");
         let k = d.b.index_of(rest);
@@ -1629,7 +1629,7 @@ fn type_bits(t: &LlvmTypes, ty: &Type<'_>) -> Option<u64> {
 /// `root` 所在模块（`root` 本身是模块就是它）里的 `func.func` 名。运行时函数（`malloc` / `free`）与其中之一同名时，
 /// 同 MLIR `lookupOrCreateFn`：这回不转用到它的 op，等那个函数转成 `llvm.func` 后再转
 fn user_funcs(ssa: &SsaCfg<'_>, root: OpId) -> Vec<String> {
-    let m = core::iter::once(root).chain(ssa.op_ref(root).ancestors()).find(|&p| ssa.op_ref(p).name() == "builtin.module");
-    let Some(r) = m.and_then(|m| ssa.op_ref(m).regions().first().copied()) else { return Vec::new() };
-    ssa.region_ref(r).blocks().iter().flat_map(|&b| ssa.block(b).ops()).filter_map(|f| ssa.op_ref(f).get::<mlirformat::dialects::func::FuncOp>().map(|f| f.sym_name)).collect()
+    let m = core::iter::once(root).chain(ssa.op(root).ancestors()).find(|&p| ssa.op(p).name() == "builtin.module");
+    let Some(r) = m.and_then(|m| ssa.op(m).regions().first().copied()) else { return Vec::new() };
+    ssa.region(r).blocks().iter().flat_map(|&b| ssa.block(b).ops()).filter_map(|f| ssa.op(f).get::<mlirformat::dialects::func::FuncOp>().map(|f| f.sym_name)).collect()
 }

@@ -26,14 +26,14 @@ fn mapping(rw: &Rewriter<'_, '_>, op: OpId) -> Option<Vec<(Operand, Vec<ValueId>
 fn block_of(ssa: &SsaCfg<'_>, v: ValueId) -> Option<BlockId> {
     match ssa.value(v).def() {
         Def::Arg(b, _) => Some(b),
-        Def::Result(o, _) => ssa.op_ref(o).parent_block(),
+        Def::Result(o, _) => ssa.op(o).parent_block(),
         Def::Forward => None,
     }
 }
 
 /// 可达值 `a` 能否代替后继输入 `b`（MLIR 的 `isDefinedBefore`）
 fn defined_before(ssa: &SsaCfg<'_>, op: OpId, a: ValueId, b: ValueId) -> bool {
-    let inside = block_of(ssa, a).and_then(|blk| ssa.block(blk).parent()).and_then(|r| ssa.region_ref(r).parent()) == Some(op);
+    let inside = block_of(ssa, a).and_then(|blk| ssa.block(blk).parent()).and_then(|r| ssa.region(r).parent()) == Some(op);
     if !inside {
         return true;
     }
@@ -82,7 +82,7 @@ impl<'a, T: for<'b> Op<'b>> Rule<'a> for MakeSuccessorInputsDead<T> {
                     }
                     Some(e) => {
                         for &(o, i) in &e.1 {
-                            let v = rw.ssa().op_ref(o).operand(i);
+                            let v = rw.ssa().op(o).operand(i);
                             if visited.insert(v) {
                                 work.push(v);
                             }
@@ -148,7 +148,7 @@ impl<'a, T: for<'b> Op<'b>> Rule<'a> for RemoveDuplicateSuccessorInputUses<T> {
         let mut canonical: Vec<(Signature, Owner, ValueId)> = Vec::new();
         let mut changed = false;
         for (input, operands) in inputs {
-            let mut sig: Vec<(OpId, ValueId)> = operands.iter().map(|&(o, i)| (o, rw.ssa().op_ref(o).operand(i))).collect();
+            let mut sig: Vec<(OpId, ValueId)> = operands.iter().map(|&(o, i)| (o, rw.ssa().op(o).operand(i))).collect();
             sig.sort();
             let Some(own) = owner(rw.ssa(), *input) else { continue };
             match canonical.iter().find(|c| c.0 == sig && c.1 == own) {
@@ -287,8 +287,8 @@ fn single_path(rw: &Rewriter<'_, '_>, op: OpId) -> Option<Vec<Successor>> {
         let [s] = succ.as_slice() else { return None };
         path.push(*s);
         let Successor::Region(i) = *s else { return Some(path) };
-        let r = *ssa.op_ref(op).regions().get(i)?;
-        let [b] = ssa.region_ref(r).blocks() else { return None };
+        let r = *ssa.op(op).regions().get(i)?;
+        let [b] = ssa.region(r).blocks() else { return None };
         if !visited.insert(r) {
             return None;
         }
@@ -305,7 +305,7 @@ impl<'a, T: for<'b> Op<'b>> Rule<'a> for InlineRegionBranch<T> {
 
     fn rewrite(&self, _: &T, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let table = rw.behaviors().region();
-        if !table.inlinable(rw.ssa(), op) || !rw.ctx().has_trait(rw.ssa().op_ref(op).data(), Traits::HAS_RECURSIVE_MEMORY_EFFECTS) {
+        if !table.inlinable(rw.ssa(), op) || !rw.ctx().has_trait(rw.ssa().op(op).data(), Traits::HAS_RECURSIVE_MEMORY_EFFECTS) {
             return false;
         }
         let Some(path) = single_path(rw, op) else { return false };
@@ -314,8 +314,8 @@ impl<'a, T: for<'b> Op<'b>> Rule<'a> for InlineRegionBranch<T> {
         for &s in &path {
             let ssa = rw.ssa();
             let values: Vec<ValueId> = match s {
-                Successor::Region(i) => ssa.block(ssa.region_ref(ssa.op_ref(op).regions()[i]).blocks()[0]).args().to_vec(),
-                Successor::Parent => ssa.op_ref(op).results().to_vec(),
+                Successor::Region(i) => ssa.block(ssa.region(ssa.op(op).regions()[i]).blocks()[0]).args().to_vec(),
+                Successor::Parent => ssa.op(op).results().to_vec(),
             };
             let Some(range) = table.input_range(ssa, op, s) else { return false };
             let mut repl = Vec::with_capacity(values.len());
@@ -332,7 +332,7 @@ impl<'a, T: for<'b> Op<'b>> Rule<'a> for InlineRegionBranch<T> {
         let Some((owner, range)) = table.successor_operands(rw.ssa(), op, Point::Parent, path[0]) else {
             return false;
         };
-        let mut operands: Vec<ValueId> = rw.ssa().op_ref(owner).operands()[range].to_vec();
+        let mut operands: Vec<ValueId> = rw.ssa().op(owner).operands()[range].to_vec();
         for (n, (&s, (range, repl))) in path.iter().zip(plans).enumerate() {
             let replacements: Vec<ValueId> = repl.iter().enumerate().map(|(k, r)| r.unwrap_or_else(|| operands[k - range.start])).collect();
             match s {
@@ -341,11 +341,11 @@ impl<'a, T: for<'b> Op<'b>> Rule<'a> for InlineRegionBranch<T> {
                     return true;
                 }
                 Successor::Region(i) => {
-                    let block = rw.ssa().region_ref(rw.ssa().op_ref(op).regions()[i]).blocks()[0];
+                    let block = rw.ssa().region(rw.ssa().op(op).regions()[i]).blocks()[0];
                     let Some(t) = rw.ssa().block(block).last_op() else { return true };
                     rw.inline_block_before(block, op, &replacements);
                     if let Some((owner, range)) = table.successor_operands(rw.ssa(), op, Point::Terminator(t), path[n + 1]) {
-                        operands = rw.ssa().op_ref(owner).operands()[range].to_vec();
+                        operands = rw.ssa().op(owner).operands()[range].to_vec();
                     }
                     rw.erase(t);
                 }

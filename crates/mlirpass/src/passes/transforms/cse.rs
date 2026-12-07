@@ -103,13 +103,13 @@ struct Walk<'t> {
 impl Walk<'_> {
     /// `op` 的各个 region
     fn regions(&mut self, ssa: &mut SsaCfg<'_>, op: OpId, t: &mut Table) {
-        for r in ssa.op_ref(op).regions().to_vec() {
+        for r in ssa.op(op).regions().to_vec() {
             self.region(ssa, r, t);
         }
     }
 
     fn region(&mut self, ssa: &mut SsaCfg<'_>, r: RegionId, t: &mut Table) {
-        let blocks = ssa.region_ref(r).blocks().to_vec();
+        let blocks = ssa.region(r).blocks().to_vec();
         if blocks.is_empty() {
             return;
         }
@@ -123,7 +123,7 @@ impl Walk<'_> {
         let index = |b| blocks.iter().position(|&x| x == b);
         let succs: Vec<Vec<usize>> = blocks
             .iter()
-            .map(|&b| ssa.block(b).last_op().map_or_else(Vec::new, |o| ssa.op_ref(o).successors().iter().filter_map(|&s| index(s)).collect()))
+            .map(|&b| ssa.block(b).last_op().map_or_else(Vec::new, |o| ssa.op(o).successors().iter().filter_map(|&s| index(s)).collect()))
             .collect();
         let dominator = Dominators::new(&succs).idom;
         let mut children = vec![Vec::new(); blocks.len()];
@@ -149,18 +149,18 @@ impl Walk<'_> {
     fn block(&mut self, ssa: &mut SsaCfg<'_>, b: mlircontext::BlockId, t: &mut Table) {
         let ops: Vec<OpId> = ssa.block(b).ops().collect();
         for o in ops {
-            if !ssa.op_ref(o).exists() {
+            if !ssa.op(o).exists() {
                 continue;
             }
             if self.effects.trivially_dead(self.ctx, ssa, o) {
                 ssa.op_mut(o).erase();
                 continue;
             }
-            if !ssa.op_ref(o).regions().is_empty() {
+            if !ssa.op(o).regions().is_empty() {
                 if self.skip.contains(&o) {
                     continue;
                 }
-                if self.ctx.has_trait(ssa.op_ref(o).data(), Traits::IS_ISOLATED_FROM_ABOVE) {
+                if self.ctx.has_trait(ssa.op(o).data(), Traits::IS_ISOLATED_FROM_ABOVE) {
                     self.regions(ssa, o, &mut Table::default());
                 } else {
                     self.regions(ssa, o, t);
@@ -173,9 +173,9 @@ impl Walk<'_> {
 
     /// 与表里相同的 op 合并，否则登记
     fn simplify(&mut self, ssa: &mut SsaCfg<'_>, o: OpId, t: &mut Table) {
-        let op = ssa.op_ref(o).data();
+        let op = ssa.op(o).data();
         let Some(kind) = op.kind() else { return };
-        if ssa.op_ref(o).results().is_empty() || !ssa.op_ref(o).successors().is_empty() || self.ctx.has_trait(op, Traits::IS_TERMINATOR) {
+        if ssa.op(o).results().is_empty() || !ssa.op(o).successors().is_empty() || self.ctx.has_trait(op, Traits::IS_TERMINATOR) {
             return;
         }
         let Some(effects) = self.effects.of(self.ctx, ssa, o) else { return };
@@ -184,7 +184,7 @@ impl Walk<'_> {
         }
         let read_only = !effects.is_empty();
         // 可交换的 op 不看操作数顺序（同 MLIR `OperationEquivalence`：操作数排序后再比）
-        let mut operands = ssa.op_ref(o).operands().to_vec();
+        let mut operands = ssa.op(o).operands().to_vec();
         if self.ctx.has_trait(op, Traits::IS_COMMUTATIVE) {
             operands.sort_unstable();
         }
@@ -195,7 +195,7 @@ impl Walk<'_> {
             .and_then(|cs| cs.iter().rev().copied().find(|&c| same(ssa, c, o) && (!read_only || self.no_write_between(ssa, c, o))));
         match found {
             Some(c) => {
-                let (old, new) = (ssa.op_ref(o).results().to_vec(), ssa.op_ref(c).results().to_vec());
+                let (old, new) = (ssa.op(o).results().to_vec(), ssa.op(c).results().to_vec());
                 for (a, b) in old.into_iter().zip(new) {
                     ssa.value_mut(a).replace_all_uses(b);
                 }
@@ -207,10 +207,10 @@ impl Walk<'_> {
 
     /// `a` 与 `b` 在同一块里，`a` 在前，中间的 op 都不写内存
     fn no_write_between(&self, ssa: &SsaCfg<'_>, a: OpId, b: OpId) -> bool {
-        if ssa.op_ref(a).parent_block() != ssa.op_ref(b).parent_block() {
+        if ssa.op(a).parent_block() != ssa.op(b).parent_block() {
             return false;
         }
-        let mut x = ssa.op_ref(a).next();
+        let mut x = ssa.op(a).next();
         while let Some(o) = x
             && o != b
         {
@@ -218,7 +218,7 @@ impl Walk<'_> {
                 Some(es) if es.iter().all(|e| e.kind == EffectKind::Read || e.kind == EffectKind::Alloc) => {}
                 _ => return false,
             }
-            x = ssa.op_ref(o).next();
+            x = ssa.op(o).next();
         }
         x == Some(b)
     }
@@ -226,7 +226,7 @@ impl Walk<'_> {
 
 /// 两个同种、同操作数的 op 其余部分也相同
 fn same(ssa: &SsaCfg<'_>, a: OpId, b: OpId) -> bool {
-    let (x, y) = (ssa.op_ref(a).data(), ssa.op_ref(b).data());
+    let (x, y) = (ssa.op(a).data(), ssa.op(b).data());
     x.attrs() == y.attrs() && x.props() == y.props() && x.result_types() == y.result_types()
 }
 

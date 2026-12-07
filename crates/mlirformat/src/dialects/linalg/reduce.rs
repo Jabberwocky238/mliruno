@@ -68,7 +68,7 @@ impl IRPrint for Reduce {
     }
 
     fn arg_names(&self, ssa: &SsaCfg<'_>, _: usize) -> Vec<Option<String>> {
-        let args = ssa.region_ref(self.combiner).blocks().first().map_or(0, |b| ssa.block(*b).args().len());
+        let args = ssa.region(self.combiner).blocks().first().map_or(0, |b| ssa.block(*b).args().len());
         let half = self.operands.len() / 2;
         (0..args).map(|i| Some(String::from(if i < half { "in" } else { "init" }))).collect()
     }

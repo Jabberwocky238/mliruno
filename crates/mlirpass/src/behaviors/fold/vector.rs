@@ -37,7 +37,7 @@ impl<'a> Fold<'a> for vector::BroadcastOp {
     /// `broadcast(shape_cast(x))` → `broadcast(x)`：`x` 能直接 broadcast 到结果、shape_cast 只在前面增删 1。
     /// MLIR `foldBroadcastOfShapeCast`
     fn fold_in_place(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Self> {
-        let sc = ssa.op_ref(ssa.value(self.source).defining_op()?).get::<vector::ShapeCastOp>()?;
+        let sc = ssa.op(ssa.value(self.source).defining_op()?).get::<vector::ShapeCastOp>()?;
         let src = ssa.value(sc.source).ty().shape()?;
         let dst = self.vector.shape()?;
         if src.len() > dst.len() || src.iter().zip(&dst[dst.len() - src.len()..]).any(|(s, d)| s != d && *s != mlircontext::Dim::Static(1)) {
@@ -121,7 +121,7 @@ impl<'a> Fold<'a> for vector::InsertOp {
         let dest = konst(c, 1).filter(|k| k.elements)?;
         let src = konst(c, 0)?;
         let n = self.result.element_count()?;
-        if n > 256 && ssa.value(ssa.op_ref(op).result(0)).uses().len() != 1 {
+        if n > 256 && ssa.value(ssa.op(op).result(0)).uses().len() != 1 {
             return None;
         }
         if *src.ty.element_type() != *self.result.element_type() {
@@ -179,7 +179,7 @@ fn broadcast_like_input(ssa: &SsaCfg<'_>, v: ValueId) -> Option<ValueId> {
     if let Some(b) = def::<vector::BroadcastOp>(ssa, v) {
         return Some(b.source);
     }
-    let sc = ssa.op_ref(ssa.value(v).defining_op()?).get::<vector::ShapeCastOp>()?;
+    let sc = ssa.op(ssa.value(v).defining_op()?).get::<vector::ShapeCastOp>()?;
     let (src, dst) = (ssa.value(sc.source).ty().dims()?, ssa.value(v).ty().dims()?);
     (src.len() <= dst.len() && dst[dst.len() - src.len()..] == src[..]).then_some(sc.source)
 }
@@ -240,7 +240,7 @@ impl<'a> Fold<'a> for vector::ExtractOp {
         // `foldScalarExtractFromFromElements`
         if dynamics.is_empty()
             && !stat.contains(&DYNAMIC)
-            && let Some(fe) = ssa.value(self.source).defining_op().and_then(|d| ssa.op_ref(d).get::<vector::FromElementsOp>())
+            && let Some(fe) = ssa.value(self.source).defining_op().and_then(|d| ssa.op(d).get::<vector::FromElementsOp>())
             && !VectorType::try_from(&fe.dest).is_ok_and(|v| v.is_scalable())
             && *fe.dest.element_type() == self.result
         {
@@ -339,7 +339,7 @@ impl<'a> Fold<'a> for vector::ExtractOp {
 /// `extract(extract_strided_slice(x))` → `extract(x)`（位置加上切片偏移；结果的维须是切片没动过的维）。
 /// MLIR `foldExtractFromExtractStrided`
 fn extract_from_extract_strided<'a>(ssa: &SsaCfg<'a>, e: &vector::ExtractOp, pos: &[i64]) -> Option<vector::ExtractOp> {
-    let s = ssa.op_ref(ssa.value(e.source).defining_op()?).get::<vector::ExtractStridedSliceOp>()?;
+    let s = ssa.op(ssa.value(e.source).defining_op()?).get::<vector::ExtractStridedSliceOp>()?;
     let (src, dst) = (ssa.value(s.source).ty().dims()?, s.result.dims()?);
     if src.is_empty() || !unit_strides(&s.strides) {
         return None;
@@ -365,7 +365,7 @@ fn extract_from_extract_strided<'a>(ssa: &SsaCfg<'a>, e: &vector::ExtractOp, pos
 /// 不相交就沿链往下找。MLIR `foldExtractStridedOpFromInsertChain`（`ExtractOp` 那个）
 fn extract_from_insert_strided_chain<'a>(ssa: &SsaCfg<'a>, e: &vector::ExtractOp, pos: &[i64]) -> Option<vector::ExtractOp> {
     let rank = e.result.dims().map_or(0, |d| d.len());
-    let mut ins = ssa.op_ref(ssa.value(e.source).defining_op()?).get::<vector::InsertStridedSliceOp>()?;
+    let mut ins = ssa.op(ssa.value(e.source).defining_op()?).get::<vector::InsertStridedSliceOp>()?;
     loop {
         let (src, dst) = (ssa.value(ins.value_to_store).ty().dims()?, ins.result.dims()?);
         if src.is_empty() || dst.is_empty() || rank > src.len() || !unit_strides(&ins.strides) {
@@ -394,7 +394,7 @@ fn extract_from_insert_strided_chain<'a>(ssa: &SsaCfg<'a>, e: &vector::ExtractOp
             }
             return Some(vector::ExtractOp { source: ins.value_to_store, static_position: Attribute::dense_i64(&diffs), ..e.clone() });
         }
-        ins = ssa.op_ref(ssa.value(ins.dest).defining_op()?).get::<vector::InsertStridedSliceOp>()?;
+        ins = ssa.op(ssa.value(ins.dest).defining_op()?).get::<vector::InsertStridedSliceOp>()?;
     }
 }
 
@@ -419,7 +419,7 @@ fn insert_transpose_chain<'a>(ssa: &SsaCfg<'a>, e: &vector::ExtractOp, stat: &[i
     };
     loop {
         let Some(d) = ssa.value(v).defining_op() else { break };
-        if let Some(t) = ssa.op_ref(d).get::<vector::TransposeOp>() {
+        if let Some(t) = ssa.op(d).get::<vector::TransposeOp>() {
             let perm = t.permutation.dense_values()?;
             let mut new = alloc::vec![0; pos.len()];
             for (i, &p) in perm.iter().enumerate() {
@@ -429,7 +429,7 @@ fn insert_transpose_chain<'a>(ssa: &SsaCfg<'a>, e: &vector::ExtractOp, stat: &[i
             v = t.vector;
             continue;
         }
-        let Some(ins) = ssa.op_ref(d).get::<vector::InsertOp>() else { break };
+        let Some(ins) = ssa.op(d).get::<vector::InsertOp>() else { break };
         let ipos = ins.static_position.dense_values()?;
         let ins_static = ins.dynamic_position.is_empty();
         if ins_static && ipos[..] == pos[..erank] {
@@ -453,7 +453,7 @@ fn insert_transpose_chain<'a>(ssa: &SsaCfg<'a>, e: &vector::ExtractOp, stat: &[i
 /// `extract(shape_cast(x))` → `extract(x)`：结果的各维与 `x` 的末几维相同时，把位置线性化后按 `x` 的形状拆开。
 /// MLIR `foldExtractFromShapeCast`
 fn extract_from_shape_cast<'a>(ssa: &SsaCfg<'a>, e: &vector::ExtractOp, pos: &[i64]) -> Option<vector::ExtractOp> {
-    let sc = ssa.op_ref(ssa.value(e.source).defining_op()?).get::<vector::ShapeCastOp>()?;
+    let sc = ssa.op(ssa.value(e.source).defining_op()?).get::<vector::ShapeCastOp>()?;
     let (src, esrc) = (ssa.value(sc.source).ty().dims()?, ssa.value(e.source).ty().dims()?);
     let dst = e.result.dims().unwrap_or_default();
     let rev = |v: &[i64], n: usize| v[v.len() - 1 - n];
@@ -486,7 +486,7 @@ fn extract_from_shape_cast<'a>(ssa: &SsaCfg<'a>, e: &vector::ExtractOp, pos: &[i
 
 /// `extract(shuffle(v1, v2))`（1 维）→ 从 `v1` 或 `v2` 里取 mask 指的那个。MLIR `foldExtractFromShuffle`
 fn extract_from_shuffle<'a>(ssa: &SsaCfg<'a>, e: &vector::ExtractOp, pos: &[i64]) -> Option<vector::ExtractOp> {
-    let sh = ssa.op_ref(ssa.value(e.source).defining_op()?).get::<vector::Shuffle>()?;
+    let sh = ssa.op(ssa.value(e.source).defining_op()?).get::<vector::Shuffle>()?;
     if sh.vector.dims()?.len() != 1 {
         return None;
     }
@@ -571,13 +571,13 @@ fn fold_in_place_poison_mask(c: &[Option<&Attribute<'_>>], mask: &[i64], n1: i64
 impl<'a> Fold<'a> for vector::ToElementsOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         let d = ssa.value(self.source).defining_op()?;
-        if let Some(fe) = ssa.op_ref(d).get::<vector::FromElementsOp>() {
+        if let Some(fe) = ssa.op(d).get::<vector::FromElementsOp>() {
             return Some(fe.elements.iter().map(|&v| Folded::Value(v)).collect());
         }
-        if ssa.op_ref(d).get::<vector::ShapeCastOp>().is_some() {
+        if ssa.op(d).get::<vector::ShapeCastOp>().is_some() {
             return None;
         }
-        let b = ssa.op_ref(d).get::<vector::BroadcastOp>()?;
+        let b = ssa.op(d).get::<vector::BroadcastOp>()?;
         if ssa.value(b.source).ty().shaped().is_some() {
             return None;
         }
@@ -585,7 +585,7 @@ impl<'a> Fold<'a> for vector::ToElementsOp {
     }
 
     fn fold_in_place(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Self> {
-        let sc = ssa.op_ref(ssa.value(self.source).defining_op()?).get::<vector::ShapeCastOp>()?;
+        let sc = ssa.op(ssa.value(self.source).defining_op()?).get::<vector::ShapeCastOp>()?;
         Some(Self { source: sc.source, ..self.clone() })
     }
 }
@@ -596,9 +596,9 @@ impl<'a> Fold<'a> for vector::FromElementsOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         let first = *self.elements.first()?;
         if let Some(d) = ssa.value(first).defining_op()
-            && let Some(te) = ssa.op_ref(d).get::<vector::ToElementsOp>()
+            && let Some(te) = ssa.op(d).get::<vector::ToElementsOp>()
         {
-            if self.elements.iter().all(|&v| ssa.value(v).defining_op() == Some(d)) && *ssa.value(te.source).ty() == self.dest && self.elements[..] == ssa.op_ref(d).results()[..] {
+            if self.elements.iter().all(|&v| ssa.value(v).defining_op() == Some(d)) && *ssa.value(te.source).ty() == self.dest && self.elements[..] == ssa.op(d).results()[..] {
                 return value(te.source);
             }
             return None;
@@ -718,10 +718,10 @@ impl<'a> Fold<'a> for vector::ShapeCastOp {
         }
         // 前两种（shape_cast / 保序 transpose 的链）是原地改写，在 `fold_in_place`；保序以外的 transpose 不再往下看
         let d = ssa.value(self.source).defining_op();
-        if d.and_then(|d| ssa.op_ref(d).get::<vector::ShapeCastOp>()).is_some() {
+        if d.and_then(|d| ssa.op(d).get::<vector::ShapeCastOp>()).is_some() {
             return None;
         }
-        if d.and_then(|d| ssa.op_ref(d).get::<vector::TransposeOp>()).is_some() {
+        if d.and_then(|d| ssa.op(d).get::<vector::TransposeOp>()).is_some() {
             return None;
         }
         if let Some(b) = def::<vector::BroadcastOp>(ssa, self.source)
@@ -741,10 +741,10 @@ impl<'a> Fold<'a> for vector::ShapeCastOp {
     /// `shape_cast(shape_cast(x))`、`shape_cast(保序 transpose(x))` → `shape_cast(x)`
     fn fold_in_place(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Self> {
         let d = ssa.value(self.source).defining_op()?;
-        if let Some(sc) = ssa.op_ref(d).get::<vector::ShapeCastOp>() {
+        if let Some(sc) = ssa.op(d).get::<vector::ShapeCastOp>() {
             return Some(Self { source: sc.source, ..self.clone() });
         }
-        let t = ssa.op_ref(d).get::<vector::TransposeOp>()?;
+        let t = ssa.op(d).get::<vector::TransposeOp>()?;
         order_preserving(&t.permutation.dense_values()?, ssa.value(t.vector).ty()).then(|| Self { source: t.vector, ..self.clone() })
     }
 }
@@ -801,7 +801,7 @@ impl<'a> Fold<'a> for vector::ExtractStridedSliceOp {
     fn fold_in_place(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Self> {
         let rank = ssa.value(self.source).ty().dims()?.len();
         let (offsets, strides, sizes) = (self.offsets.int_values()?, self.strides.int_values()?, self.sizes.int_values()?);
-        let mut ins = ssa.op_ref(ssa.value(self.source).defining_op()?).get::<vector::InsertStridedSliceOp>()?;
+        let mut ins = ssa.op(ssa.value(self.source).defining_op()?).get::<vector::InsertStridedSliceOp>()?;
         loop {
             let ins_shape = ssa.value(ins.value_to_store).ty().dims()?;
             if ins_shape.len() != rank {
@@ -831,7 +831,7 @@ impl<'a> Fold<'a> for vector::ExtractStridedSliceOp {
             if !disjoint {
                 return Some(Self { source: ins.value_to_store, offsets: Attribute::int_array(&diffs), ..self.clone() });
             }
-            ins = ssa.op_ref(ssa.value(ins.dest).defining_op()?).get::<vector::InsertStridedSliceOp>()?;
+            ins = ssa.op(ssa.value(ins.dest).defining_op()?).get::<vector::InsertStridedSliceOp>()?;
         }
     }
 }
@@ -846,7 +846,7 @@ pub(in crate::behaviors) fn mask_format(ssa: &SsaCfg<'_>, m: ValueId) -> Option<
         }
         return b.iter().all(|&b| b <= 0).then_some(false);
     }
-    if let Some(cm) = ssa.value(m).defining_op().and_then(|d| ssa.op_ref(d).get::<vector::CreateMaskOp>()) {
+    if let Some(cm) = ssa.value(m).defining_op().and_then(|d| ssa.op(d).get::<vector::CreateMaskOp>()) {
         return cm.mask_dim_sizes.iter().any(|&v| ssa.value(v).defining::<arith::Constant>().and_then(|c| c.as_i64()).is_some_and(|n| n <= 0)).then_some(false);
     }
     let c = def::<arith::Constant>(ssa, m)?;

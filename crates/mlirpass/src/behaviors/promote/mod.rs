@@ -51,17 +51,17 @@ pub trait AccessHandler: Send + Sync {
 
 impl<T: for<'a> Allocation<'a>> AllocHandler for Typed<T> {
     fn slot(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<(ValueId, Type<'static>)> {
-        ssa.op_ref(op).get::<T>()?.slot(ssa, op)
+        ssa.op(op).get::<T>()?.slot(ssa, op)
     }
 
     fn default_value(&self, ssa: &mut SsaCfg<'_>, op: OpId, at: At, elem: &Type<'static>) -> Option<ValueId> {
-        ssa.op_ref(op).get::<T>()?.default_value(ssa, at, elem)
+        ssa.op(op).get::<T>()?.default_value(ssa, at, elem)
     }
 }
 
 impl<T: for<'a> SlotAccess<'a>> AccessHandler for Typed<T> {
     fn access(&self, ssa: &SsaCfg<'_>, op: OpId, slot: ValueId) -> Option<Access> {
-        ssa.op_ref(op).get::<T>()?.access(ssa, op, slot)
+        ssa.op(op).get::<T>()?.access(ssa, op, slot)
     }
 }
 
@@ -117,7 +117,7 @@ impl PromoteTable {
 
     /// 由分配 op `op` 在 `at` 处建出槽的初值
     pub(crate) fn default_value(&self, ssa: &mut SsaCfg<'_>, op: OpId, at: At, elem: &Type<'static>) -> Option<ValueId> {
-        let name = String::from(&**ssa.op_ref(op).data().name());
+        let name = String::from(&**ssa.op(op).data().name());
         self.allocs.get(&name)?.default_value(ssa, op, at, elem)
     }
 

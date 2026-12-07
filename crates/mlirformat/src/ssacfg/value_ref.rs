@@ -75,14 +75,14 @@ impl<'s, 'a> ValueRef<&'s SsaCfg<'a>> {
     /// 由 op `T` 定义时取出它
     #[inline]
     pub fn defining<T: Op<'a>>(self) -> Option<T> {
-        self.ssa.op_ref(self.defining_op()?).get::<T>()
+        self.ssa.op(self.defining_op()?).get::<T>()
     }
 
     /// 所在的块：结果所在 op 的块，或者参数所属的块；占位值没有
     #[inline]
     pub fn block(self) -> Option<BlockId> {
         match self.def() {
-            Def::Result(op, _) => self.ssa.op_ref(op).parent_block(),
+            Def::Result(op, _) => self.ssa.op(op).parent_block(),
             Def::Arg(b, _) => Some(b),
             Def::Forward => None,
         }
@@ -196,11 +196,11 @@ mod tests {
     fn defining_and_block() {
         let (ctx, ds) = (Context::new(), dialects());
         let mut ssa = parse(&ctx, &ds);
-        let add = ssa.all_ops().find(|&o| ssa.op_ref(o).is::<arith::AddI>()).unwrap();
-        let (r, a) = (ssa.op_ref(add).result(0), ssa.op_ref(add).operand(0));
+        let add = ssa.all_ops().find(|&o| ssa.op(o).is::<arith::AddI>()).unwrap();
+        let (r, a) = (ssa.op(add).result(0), ssa.op(add).operand(0));
         assert!(ssa.value(r).defining::<arith::AddI>().is_some());
         assert!(ssa.value(a).defining::<arith::AddI>().is_none());
-        let b = ssa.op_ref(add).parent_block();
+        let b = ssa.op(add).parent_block();
         assert_eq!((ssa.value(r).block(), ssa.value(a).block()), (b, b));
         assert_eq!(ssa.value(a).uses().len(), 2);
         ssa.value_mut(r).replace_all_uses(a);

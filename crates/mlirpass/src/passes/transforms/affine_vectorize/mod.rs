@@ -82,7 +82,7 @@ impl Pass for AffineVectorize {
         if self.sizes.is_empty() || self.sizes.len() > 3 {
             return Ok(());
         }
-        let funcs: Vec<OpId> = ssa.op_ref(root).preorder().filter(|&o| ssa.op_ref(o).name() == "func.func").collect();
+        let funcs: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).name() == "func.func").collect();
         for f in funcs {
             self.vectorize_func(cx, ssa, f);
         }
@@ -95,8 +95,8 @@ impl AffineVectorize {
         let an = Analysis { cx, ssa, behaviors: &self.behaviors };
         let mut parallel = BTreeSet::new();
         let mut reductions: BTreeMap<OpId, Vec<Reduction>> = BTreeMap::new();
-        for l in ssa.op_ref(func).postorder() {
-            if !ssa.op_ref(l).is::<affine::ForOp>() {
+        for l in ssa.op(func).postorder() {
+            if !ssa.op(l).is::<affine::ForOp>() {
                 continue;
             }
             if let Some(reds) = an.parallel(l, self.reductions) {

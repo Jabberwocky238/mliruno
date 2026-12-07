@@ -63,7 +63,7 @@ impl IRPrint for For {
         if self.unsigned_cmp {
             out.push_str(" unsigned");
         }
-        let entry = ssa.region_ref(self.region).blocks().first().map(|b| ssa.block(*b).args().to_vec()).unwrap_or_default();
+        let entry = ssa.region(self.region).blocks().first().map(|b| ssa.block(*b).args().to_vec()).unwrap_or_default();
         let iv = entry.first().map_or_else(String::new, |v| p.value(*v));
         out.push_str(&format!(" {iv} = {} to {} step {}", p.value(self.lower_bound), p.value(self.upper_bound), p.value(self.step)));
         out.push_str(&super::print_assignments(p, " iter_args", entry.get(1..).unwrap_or(&[]), &self.init_args));

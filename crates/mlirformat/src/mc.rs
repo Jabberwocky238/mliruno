@@ -186,7 +186,7 @@ fn decode_one<'a>(dialects: &Dialects, ns: &str, ctx: &Context, ssa: &mut SsaCfg
 }
 
 fn is_terminator(dialects: &Dialects, ssa: &SsaCfg<'_>, op: OpId) -> bool {
-    dialects.entry(ssa.op_ref(op).data()).is_some_and(|e| e.traits().contains(&Traits::IS_TERMINATOR))
+    dialects.entry(ssa.op(op).data()).is_some_and(|e| e.traits().contains(&Traits::IS_TERMINATOR))
 }
 
 impl Dialects {
@@ -218,7 +218,7 @@ impl Dialects {
             return Err(ParseError::new(bad, "跳转目标不在指令边界上"));
         }
         // 第二遍
-        let entry = match ssa.region_ref(region).blocks().first() {
+        let entry = match ssa.region(region).blocks().first() {
             Some(&b) => b,
             None => ssa.region_mut(region).add_block(),
         };
@@ -250,14 +250,14 @@ impl Dialects {
     /// region `region` 编成机器码（SPEC 6.9）：各 op 依次编码，按长度定出块的地址，
     /// 目标是块的 fixup 由方言回填（越界报错），目标是符号的留在返回的 [`McOut`] 里，目标是 op 的换成它的偏移后留下。
     pub fn print_mc<'d>(&'d self, ctx: &Context, ssa: &SsaCfg<'_>, region: RegionId) -> Result<McOut<'d>, PrintError> {
-        let blocks = ssa.region_ref(region).blocks();
+        let blocks = ssa.region(region).blocks();
         let mut out = McOut::with_dialects(self);
         let mut addr = BTreeMap::new();
         for (i, &b) in blocks.iter().enumerate() {
             addr.insert(b, out.len());
             let mut falls = None;
             for op in ssa.block(b).ops() {
-                let o = ssa.op_ref(op).data();
+                let o = ssa.op(op).data();
                 let mc = self
                     .kind_of_op(o)
                     .and_then(|k| self.mc(k))
@@ -275,7 +275,7 @@ impl Dialects {
         out.resolve(|f, insn| {
             let Target::Block(b) = f.target else { return Ok(false) };
             let &to = addr.get(&b).ok_or_else(|| PrintError::new("跳转目标不在本 region"))?;
-            let op = ssa.op_ref(f.op.expect("整段编码的 fixup 都有 op")).data();
+            let op = ssa.op(f.op.expect("整段编码的 fixup 都有 op")).data();
             let fx = self.fixups(op.dialect()).ok_or_else(|| PrintError::new(alloc::format!("方言 {} 没有 fixup 回填", op.dialect())))?;
             fx.apply(f, to as i64 + f.addend, insn).map_err(|e| PrintError::new(alloc::format!("`{}`：{e}", &**op.name())))?;
             Ok(true)

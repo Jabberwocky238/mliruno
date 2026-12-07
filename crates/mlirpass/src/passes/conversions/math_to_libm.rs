@@ -88,8 +88,8 @@ impl Pass for MathToLibm {
             Ok(all)
         })?;
         Self::declare(cx, ssa, op, needed);
-        if let Some(o) = Split::ops_within(ssa, op, &[]).into_iter().find(|&o| ssa.op_ref(o).name().starts_with("math.")) {
-            return Err(PassError::new(name, alloc::format!("`{}` 没能转换", ssa.op_ref(o).name())));
+        if let Some(o) = Split::ops_within(ssa, op, &[]).into_iter().find(|&o| ssa.op(o).name().starts_with("math.")) {
+            return Err(PassError::new(name, alloc::format!("`{}` 没能转换", ssa.op(o).name())));
         }
         Ok(())
     }
@@ -102,10 +102,10 @@ impl MathToLibm {
         let ops = Split::ops_within(ssa, root, skip);
         let mut b = Build::new(ssa, cx.dialects());
         for o in ops {
-            let Some(&(_, base)) = TABLE.iter().find(|(n, _)| b.ssa.op_ref(o).name() == *n) else { continue };
-            let [res] = b.ssa.op_ref(o).results() else { continue };
+            let Some(&(_, base)) = TABLE.iter().find(|(n, _)| b.ssa.op(o).name() == *n) else { continue };
+            let [res] = b.ssa.op(o).results() else { continue };
             let ty = b.ty(*res);
-            let operands = b.ssa.op_ref(o).operands().to_vec();
+            let operands = b.ssa.op(o).operands().to_vec();
             if operands.iter().any(|&v| *b.ssa.value(v).ty() != ty) {
                 continue;
             }
@@ -150,9 +150,9 @@ impl MathToLibm {
 
     /// 在模块（`root`）开头补上还没有的声明：按第一次用到的先后逐个插在开头（同 MLIR，结果是倒序）
     fn declare(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, needed: Needed) {
-        let Some(&r) = ssa.op_ref(root).regions().first() else { return };
-        let Some(&top) = ssa.region_ref(r).blocks().first() else { return };
-        let mut existing: Vec<String> = ssa.block(top).ops().filter_map(|o| ssa.op_ref(o).get::<func::FuncOp>()).map(|f| f.sym_name).collect();
+        let Some(&r) = ssa.op(root).regions().first() else { return };
+        let Some(&top) = ssa.region(r).blocks().first() else { return };
+        let mut existing: Vec<String> = ssa.block(top).ops().filter_map(|o| ssa.op(o).get::<func::FuncOp>()).map(|f| f.sym_name).collect();
         let mut b = Build::new(ssa, cx.dialects());
         for (name, sig) in needed {
             if existing.contains(&name) {
@@ -201,5 +201,5 @@ fn call(b: &mut Build<'_, '_>, name: String, ty: &Type<'static>, operands: &[Val
     if !need.iter().any(|(n, _)| *n == name) {
         need.push((name, FunctionType { inputs: alloc::vec![ty.clone(); operands.len()], results: alloc::vec![ty.clone()] }));
     }
-    b.ssa.op_ref(c).result(0)
+    b.ssa.op(c).result(0)
 }

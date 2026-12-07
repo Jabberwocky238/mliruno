@@ -141,7 +141,7 @@ impl IRPrint for GlobalOp {
             ],
         );
         out.push_str(&p.attr_dict(&dict, &[]));
-        let empty = ssa.region_ref(self.initializer).blocks().is_empty();
+        let empty = ssa.region(self.initializer).blocks().is_empty();
         if !string || !empty {
             out.push_str(&alloc::format!(" : {}", self.global_type));
             if !empty {

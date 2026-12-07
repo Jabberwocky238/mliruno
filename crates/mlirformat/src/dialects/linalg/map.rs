@@ -52,7 +52,7 @@ impl IRPrint for Map {
     }
 
     fn arg_names(&self, ssa: &SsaCfg<'_>, _: usize) -> Vec<Option<String>> {
-        let args = ssa.region_ref(self.mapper).blocks().first().map_or(0, |b| ssa.block(*b).args().len());
+        let args = ssa.region(self.mapper).blocks().first().map_or(0, |b| ssa.block(*b).args().len());
         (0..args).map(|i| Some(String::from(if i < self.inputs.len() { "in" } else { "init" }))).collect()
     }
 }

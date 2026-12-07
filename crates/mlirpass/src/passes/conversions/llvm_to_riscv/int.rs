@@ -227,10 +227,10 @@ impl<'a> Rule<'a> for ICmp {
 /// `icmp` 的结果只给同一块里紧跟的 `cond_br` 当条件时，返回那个 `cond_br`
 pub(super) fn fused_into_branch(rw: &Rewriter<'_, '_>, icmp: OpId) -> Option<OpId> {
     let ssa = rw.ssa();
-    let v = ssa.op_ref(icmp).result(0);
+    let v = ssa.op(icmp).result(0);
     let [u] = ssa.value(v).uses() else { return None };
     let user = u.op;
-    (ssa.op_ref(user).name() == "llvm.cond_br" && ssa.op_ref(user).parent_block() == ssa.op_ref(icmp).parent_block() && ssa.op_ref(user).operands().first() == Some(&v)).then_some(user)
+    (ssa.op(user).name() == "llvm.cond_br" && ssa.op(user).parent_block() == ssa.op(icmp).parent_block() && ssa.op(user).operands().first() == Some(&v)).then_some(user)
 }
 
 /// llvm.select：`b ^ ((a ^ b) & -c)`；浮点先把位搬到通用寄存器（`fmv.x.*`），选完再搬回
@@ -369,7 +369,7 @@ impl<'a> Rule<'a> for Constant {
         if Class::of(&r.res).and_then(Class::width).is_none() {
             return false;
         }
-        let Some(v) = e.const_int(e.rw.ssa().op_ref(op).result(0)) else { return false };
+        let Some(v) = e.const_int(e.rw.ssa().op(op).result(0)) else { return false };
         let x = e.li(v);
         Cast::replace(e.rw, op, &[x]);
         true

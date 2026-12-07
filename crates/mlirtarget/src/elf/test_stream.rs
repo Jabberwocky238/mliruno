@@ -35,7 +35,7 @@ fn module<'a>(ds: &Dialects, ctx: &Context, n: usize) -> SsaCfg<'a> {
         let f = FuncOp { sym_name: format!("f{i}"), sym_visibility: (i % 3 == 0).then(|| "private".into()), ..FuncOp::default() };
         let op = ssa.create("func.func", mlircontext::Op::state(&f));
         ssa.op_mut(op).insert(At::End(top));
-        let r = ssa.op_ref(op).region(0);
+        let r = ssa.op(op).region(0);
         let mut src = String::new();
         for k in 0..(i * 7) % 23 {
             src += &format!("add x{}, x{}, #{}\n", k % 8, (k + 1) % 8, k);

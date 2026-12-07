@@ -57,7 +57,7 @@ impl<'a> IRParse<'a> for ParallelOp {
 
 impl IRPrint for ParallelOp {
     fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let ivs = ssa.region_ref(self.region).blocks().first().map(|b| ssa.block(*b).args().to_vec()).unwrap_or_default();
+        let ivs = ssa.region(self.region).blocks().first().map(|b| ssa.block(*b).args().to_vec()).unwrap_or_default();
         let mut out = format!(" ({}) = ({}) to ({}) step ({})", p.values(&ivs), p.values(&self.lower_bound), p.values(&self.upper_bound), p.values(&self.step));
         if !self.init_vals.is_empty() {
             out.push_str(&format!(" init ({})", p.values(&self.init_vals)));

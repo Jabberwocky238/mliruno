@@ -41,7 +41,7 @@ impl<'a> IRParse<'a> for WhileOp {
 
 impl IRPrint for WhileOp {
     fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        let entry = ssa.region_ref(self.cond_graph).blocks().first().map(|b| ssa.block(*b).args().to_vec()).unwrap_or_default();
+        let entry = ssa.region(self.cond_graph).blocks().first().map(|b| ssa.block(*b).args().to_vec()).unwrap_or_default();
         let mut out = crate::dialects::scf::print_assignments(p, " ", &entry, &self.input_list);
         let ins: Vec<Type<'_>> = self.input_list.iter().map(|v| ssa.value(*v).ty().clone()).collect();
         out.push_str(&format!(" : ({}) -> ", mlircontext::Type::join(&ins)));

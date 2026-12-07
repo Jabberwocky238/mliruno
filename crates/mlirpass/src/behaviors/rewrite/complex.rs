@@ -15,8 +15,8 @@ pub(super) fn register(t: &mut RuleTable) {
 /// `v` 由 neg(create(a, b)) 定义时取出 (a, b)
 fn neg_of_create(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<(ValueId, ValueId)> {
     let ssa = rw.ssa();
-    let neg = ssa.op_ref(ssa.value(v).defining_op()?).get::<complex::NegOp>()?;
-    let create = ssa.op_ref(ssa.value(neg.complex).defining_op()?).get::<complex::CreateOp>()?;
+    let neg = ssa.op(ssa.value(v).defining_op()?).get::<complex::NegOp>()?;
+    let create = ssa.op(ssa.value(neg.complex).defining_op()?).get::<complex::CreateOp>()?;
     Some((create.real, create.imaginary))
 }
 
@@ -30,7 +30,7 @@ fn replace_with_negf(rw: &mut Rewriter<'_, '_>, op: OpId, x: ValueId, ty: &Type<
         },
         op,
     );
-    let v = rw.ssa().op_ref(n).result(0);
+    let v = rw.ssa().op(n).result(0);
     rw.replace(op, &[v]);
     true
 }
@@ -69,7 +69,7 @@ impl<'a> Rule<'a> for MergeComplexBitcast {
     fn rewrite(&self, r: &complex::BitcastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ssa = rw.ssa();
         let Some(d) = ssa.value(r.operand).defining_op() else { return false };
-        let n = if let Some(inner) = ssa.op_ref(d).get::<complex::BitcastOp>() {
+        let n = if let Some(inner) = ssa.op(d).get::<complex::BitcastOp>() {
             if matches!(r.result, Type::Complex(_)) || matches!(ssa.value(inner.operand).ty(), Type::Complex(_)) {
                 rw.create(
                     &complex::BitcastOp {
@@ -89,7 +89,7 @@ impl<'a> Rule<'a> for MergeComplexBitcast {
                     op,
                 )
             }
-        } else if let Some(inner) = ssa.op_ref(d).get::<arith::Bitcast>() {
+        } else if let Some(inner) = ssa.op(d).get::<arith::Bitcast>() {
             rw.create(
                 &complex::BitcastOp {
                     operand: inner.input,
@@ -101,7 +101,7 @@ impl<'a> Rule<'a> for MergeComplexBitcast {
         } else {
             return false;
         };
-        let v = rw.ssa().op_ref(n).result(0);
+        let v = rw.ssa().op(n).result(0);
         rw.replace(op, &[v]);
         true
     }
@@ -115,7 +115,7 @@ impl<'a> Rule<'a> for MergeArithBitcast {
 
     fn rewrite(&self, r: &arith::Bitcast, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ssa = rw.ssa();
-        let Some(inner) = ssa.value(r.input).defining_op().and_then(|d| ssa.op_ref(d).get::<complex::BitcastOp>()) else {
+        let Some(inner) = ssa.value(r.input).defining_op().and_then(|d| ssa.op(d).get::<complex::BitcastOp>()) else {
             return false;
         };
         let n = rw.create(
@@ -126,7 +126,7 @@ impl<'a> Rule<'a> for MergeArithBitcast {
             },
             op,
         );
-        let v = rw.ssa().op_ref(n).result(0);
+        let v = rw.ssa().op(n).result(0);
         rw.replace(op, &[v]);
         true
     }

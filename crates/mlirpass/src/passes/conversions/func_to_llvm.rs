@@ -67,16 +67,16 @@ impl Pass for FuncToLlvm {
         // 指针位宽取模块上的 `llvm.data_layout`（同 MLIR `ConvertFuncToLLVMPass`）
         let me = Self { types: self.types.llvm_data_layout(ssa, op), ..*self };
         let this = &me;
-        if ssa.op_ref(op).get::<func::FuncOp>().is_some() {
+        if ssa.op(op).get::<func::FuncOp>().is_some() {
             return Err(PassError::new(this.name(), "须跑在模块上（要把 func.func 换成 llvm.func）"));
         }
         let name = this.name();
         // 调用处要知道被调函数是否 bare-ptr：先记下模块里带 `llvm.bareptr` 的函数（任务里只看得到自己的函数）
         let mut bare_fns: Vec<String> = Vec::new();
-        for &r in ssa.op_ref(op).regions() {
-            for &b in ssa.region_ref(r).blocks() {
+        for &r in ssa.op(op).regions() {
+            for &b in ssa.region(r).blocks() {
                 for o in ssa.block(b).ops() {
-                    if let Some(f) = ssa.op_ref(o).get::<func::FuncOp>()
+                    if let Some(f) = ssa.op(o).get::<func::FuncOp>()
                         && has_attr(&f.attrs, BARE_PTR)
                     {
                         bare_fns.push(f.sym_name.clone());
@@ -182,17 +182,17 @@ impl FuncToLlvm {
         let ops = Split::ops_within(ssa, root, skip);
         let before = super::casts_before(ssa, root, skip);
         let mut b = Build::new(ssa, cx.dialects()).keep_old_casts(&before);
-        if let Some(f) = b.ssa.op_ref(root).get::<func::FuncOp>()
+        if let Some(f) = b.ssa.op(root).get::<func::FuncOp>()
             && !self.unconvertible(&f)
         {
             self.entry(pass, &mut b, &f)?;
         }
         for o in ops {
-            if !b.ssa.op_ref(o).exists() {
+            if !b.ssa.op(o).exists() {
                 continue;
             }
             let at = At::Before(o);
-            if let Some(f) = b.ssa.op_ref(o).get::<func::FuncOp>() {
+            if let Some(f) = b.ssa.op(o).get::<func::FuncOp>() {
                 // 同 MLIR：签名里有转不了的类型（如 tf32）的函数原样留下（部分转换）
                 if self.unconvertible(&f) {
                     continue;
@@ -201,7 +201,7 @@ impl FuncToLlvm {
                     self.entry(pass, &mut b, &f)?;
                 }
                 self.header(pass, &mut b, o, &f)?;
-            } else if let Some(r) = b.ssa.op_ref(o).get::<func::Return>() {
+            } else if let Some(r) = b.ssa.op(o).get::<func::Return>() {
                 let bare = self.bare_ptr || self.enclosing_bare(b.ssa, o);
                 if bare && !r.operands.iter().all(|&v| bare_ok(&self.types, &b.ty(v))) {
                     continue;
@@ -228,7 +228,7 @@ impl FuncToLlvm {
                 let arg = self.pack(&mut b, &vals, at).into_iter().collect();
                 b.op(&llvm::ReturnOp { arg, ..Default::default() }, at);
                 b.ssa.op_mut(o).erase();
-            } else if let Some(c) = b.ssa.op_ref(o).get::<func::Call>() {
+            } else if let Some(c) = b.ssa.op(o).get::<func::Call>() {
                 let callee_name = match &c.callee {
                     Attribute::SymbolRef(path) => path.last().map(|s| String::from(&**s)),
                     _ => None,
@@ -236,12 +236,12 @@ impl FuncToLlvm {
                 let bare = self.bare_ptr || callee_name.is_some_and(|n| bare_fns.contains(&n));
                 let callee = Some(c.callee.clone());
                 self.call(pass, &mut b, o, callee, None, &c.operands, bare, &mut need)?;
-            } else if let Some(c) = b.ssa.op_ref(o).get::<func::CallIndirect>() {
+            } else if let Some(c) = b.ssa.op(o).get::<func::CallIndirect>() {
                 self.call(pass, &mut b, o, None, Some(c.callee), &c.callee_operands, self.bare_ptr, &mut need)?;
-            } else if let Some(c) = b.ssa.op_ref(o).get::<func::Constant>() {
+            } else if let Some(c) = b.ssa.op(o).get::<func::Constant>() {
                 let res = self.types.ptr();
                 let v = b.value(&llvm::AddressOfOp { global_name: c.value.clone(), res, ..Default::default() }, at);
-                let old = b.ty(b.ssa.op_ref(o).result(0));
+                let old = b.ty(b.ssa.op(o).result(0));
                 let v = b.cast_to(v, &old, at);
                 b.ssa.op_mut(o).replace(&[v]);
             }
@@ -265,12 +265,12 @@ impl FuncToLlvm {
 
     /// `o` 所在的函数（`func.func` 或已换成的 `llvm.func`）带 `llvm.bareptr`
     fn enclosing_bare(&self, ssa: &SsaCfg<'_>, o: OpId) -> bool {
-        let mut cur = ssa.op_ref(o).parent_op();
+        let mut cur = ssa.op(o).parent_op();
         while let Some(p) = cur {
-            if ssa.op_ref(p).get::<func::FuncOp>().is_some() || ssa.op_ref(p).get::<llvm::LLVMFuncOp>().is_some() {
-                return has_attr(ssa.op_ref(p).attrs(), BARE_PTR);
+            if ssa.op(p).get::<func::FuncOp>().is_some() || ssa.op(p).get::<llvm::LLVMFuncOp>().is_some() {
+                return has_attr(ssa.op(p).attrs(), BARE_PTR);
             }
-            cur = ssa.op_ref(p).parent_op();
+            cur = ssa.op(p).parent_op();
         }
         false
     }
@@ -381,7 +381,7 @@ impl FuncToLlvm {
         let memory = if to_dynamic {
             need.insert("malloc");
             let c = b.op(&self.call_op("malloc", alloc::vec![size], Some(t.ptr())), at);
-            b.ssa.op_ref(c).result(0)
+            b.ssa.op(c).result(0)
         } else {
             b.value(&llvm::AllocaOp { array_size: size, elem_type: Attribute::Type(Type::int(8)), res: t.ptr(), ..Default::default() }, at)
         };
@@ -409,7 +409,7 @@ impl FuncToLlvm {
 
     /// 函数体入口：memref 参数按调用约定展开并在块开头拼回描述符，其余参数换成转换后的类型
     fn entry(&self, pass: &str, b: &mut Build<'_, '_>, f: &func::FuncOp) -> Result<(), PassError> {
-        let Some(&entry) = b.ssa.region_ref(f.body).blocks().first() else { return Ok(()) };
+        let Some(&entry) = b.ssa.region(f.body).blocks().first() else { return Ok(()) };
         let bare = self.bare_ptr || has_attr(&f.attrs, BARE_PTR);
         let t = self.types;
         let args = b.ssa.block(entry).args().to_vec();
@@ -546,7 +546,7 @@ impl FuncToLlvm {
         };
         let visibility = f.sym_visibility.as_ref().map(|v| Attribute::Str { lit: Str::from(String::from(v.as_str())), ty: None });
         // 同 MLIR `wrapExternalFunction`：只有声明的函数要补函数体去调外部的包装函数，自己改成 private
-        let external = b.ssa.region_ref(f.body).blocks().is_empty();
+        let external = b.ssa.region(f.body).blocks().is_empty();
         if emit_c && external {
             inherent.push(NamedAttr { name: Str::from("linkage"), value: Some(linkage("private")) });
         }
@@ -564,7 +564,7 @@ impl FuncToLlvm {
             inherent,
             At::Before(op),
         );
-        let r = b.ssa.op_ref(n).region(0);
+        let r = b.ssa.op(n).region(0);
         b.ssa.region_mut(f.body).splice(r, 0);
         b.ssa.op_mut(op).erase();
         if emit_c {
@@ -616,10 +616,10 @@ impl FuncToLlvm {
             },
             At::After(n),
         );
-        let original_is_external = b.ssa.region_ref(b.ssa.op_ref(n).region(0)).blocks().is_empty();
+        let original_is_external = b.ssa.region(b.ssa.op(n).region(0)).blocks().is_empty();
         if !original_is_external {
             // 同 MLIR `wrapForExternalCallers`：读出描述符、拆开，调原函数，结构体结果写回第一个参数
-            let r = b.ssa.op_ref(w).region(0);
+            let r = b.ssa.op(w).region(0);
             let blk = b.ssa.region_mut(r).add_block();
             let wargs: Vec<ValueId> = w_inputs.iter().map(|ty| b.ssa.block_mut(blk).add_arg(ty.clone(), None)).collect();
             let at = At::End(blk);
@@ -644,19 +644,19 @@ impl FuncToLlvm {
             let c = b.op(&self.call_op(&f.sym_name, args, packed.clone()), at);
             match &struct_result {
                 Some(_) => {
-                    let v = b.ssa.op_ref(c).result(0);
+                    let v = b.ssa.op(c).result(0);
                     b.op(&llvm::StoreOp { value: v, addr: wargs[0], ..Default::default() }, at);
                     b.op(&llvm::ReturnOp::default(), at);
                 }
                 None => {
-                    let arg = b.ssa.op_ref(c).results().to_vec();
+                    let arg = b.ssa.op(c).results().to_vec();
                     b.op(&llvm::ReturnOp { arg, ..Default::default() }, at);
                 }
             }
             return;
         }
         // 同 MLIR `wrapExternalFunction`：原函数改成 private 并补上函数体，描述符存到栈上调外部的包装函数
-        let r = b.ssa.op_ref(n).region(0);
+        let r = b.ssa.op(n).region(0);
         let blk = b.ssa.region_mut(r).add_block();
         let nargs: Vec<ValueId> = inputs.iter().map(|ty| b.ssa.block_mut(blk).add_arg(ty.clone(), None)).collect();
         let at = At::End(blk);
@@ -696,7 +696,7 @@ impl FuncToLlvm {
                 b.op(&llvm::ReturnOp { arg: alloc::vec![v], ..Default::default() }, at);
             }
             _ => {
-                let arg = b.ssa.op_ref(c).results().to_vec();
+                let arg = b.ssa.op(c).results().to_vec();
                 b.op(&llvm::ReturnOp { arg, ..Default::default() }, at);
             }
         }
@@ -708,7 +708,7 @@ impl FuncToLlvm {
         let t = self.types;
         let at = At::Before(op);
         // 同 MLIR：bare-ptr 下实参 / 结果有动态 / 无秩 memref 的调用转不了，原样留下
-        if bare && !operands.iter().map(|&v| b.ty(v)).chain(b.ssa.op_ref(op).results().iter().map(|&v| b.ty(v))).all(|ty| bare_ok(&t, &ty)) {
+        if bare && !operands.iter().map(|&v| b.ty(v)).chain(b.ssa.op(op).results().iter().map(|&v| b.ty(v))).all(|ty| bare_ok(&t, &ty)) {
             return Ok(());
         }
         let mut callee_operands = Vec::new();
@@ -740,7 +740,7 @@ impl FuncToLlvm {
                 callee_operands.push(self.arg(b, v, at));
             }
         }
-        let olds = b.ssa.op_ref(op).results().to_vec();
+        let olds = b.ssa.op(op).results().to_vec();
         let old_tys: Vec<Type<'static>> = olds.iter().map(|&v| b.ty(v)).collect();
         let res_tys: Vec<Type<'static>> = old_tys.iter().map(|ty| self.result_type(pass, ty, bare)).collect::<Result<_, _>>()?;
         let packed = t.packed(&res_tys);
@@ -755,14 +755,14 @@ impl FuncToLlvm {
             at,
         );
         // 同 MLIR `CallOpLowering`：原调用上的（可丢弃）属性照搬
-        let extra = b.ssa.op_ref(op).attrs().to_vec();
+        let extra = b.ssa.op(op).attrs().to_vec();
         b.ssa.op_mut(c).attrs_mut().extend(extra);
         let mut news = Vec::with_capacity(olds.len());
         match res_tys.len() {
             0 => {}
-            1 => news.push(b.ssa.op_ref(c).result(0)),
+            1 => news.push(b.ssa.op(c).result(0)),
             _ => {
-                let s = b.ssa.op_ref(c).result(0);
+                let s = b.ssa.op(c).result(0);
                 for (i, ty) in res_tys.iter().enumerate() {
                     news.push(b.value(&llvm::ExtractValueOp { container: s, position: positions(&[i as i64]), res: ty.clone(), ..Default::default() }, at));
                 }

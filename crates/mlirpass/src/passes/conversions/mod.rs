@@ -104,7 +104,7 @@ impl LlvmTypes {
     /// 指针位宽没指定时，取 `module` 上 `llvm.data_layout` 给的（同 MLIR `ConvertFuncToLLVMPass`）
     pub(super) fn llvm_data_layout(mut self, ssa: &SsaCfg<'_>, module: OpId) -> Self {
         if self.pointer == 0 {
-            let dl = ssa.op_ref(module).data().attrs().iter().find(|a| a.name == "llvm.data_layout").and_then(|a| a.value.as_ref());
+            let dl = ssa.op(module).data().attrs().iter().find(|a| a.name == "llvm.data_layout").and_then(|a| a.value.as_ref());
             if let Some(Attribute::Str { lit, .. }) = dl {
                 self.pointer = dl_pointer_bits(lit).unwrap_or(0);
             }
@@ -140,14 +140,14 @@ impl LlvmTypes {
         }
         let mut cur = Some(op);
         while let Some(o) = cur {
-            let spec = ssa.op_ref(o).data().attrs().iter().find(|a| a.name == "dlti.dl_spec").and_then(|a| a.value.as_ref());
+            let spec = ssa.op(o).data().attrs().iter().find(|a| a.name == "dlti.dl_spec").and_then(|a| a.value.as_ref());
             if let Some(spec) = spec {
                 if let Some(bits) = dl_index_bits(&alloc::format!("{spec}")) {
                     self.index = bits;
                 }
                 return self;
             }
-            cur = ssa.op_ref(o).parent_op();
+            cur = ssa.op(o).parent_op();
         }
         self
     }
@@ -316,7 +316,7 @@ impl LlvmTypes {
             Type::Shaped(s) => matches!(*s.elem, Type::Float(k) if !LlvmTypes::float_native(k)),
             _ => false,
         };
-        ssa.op_ref(op).operands().iter().any(bad) || ssa.op_ref(op).results().iter().any(bad)
+        ssa.op(op).operands().iter().any(bad) || ssa.op(op).results().iter().any(bad)
     }
 
     /// LLVM 原生的浮点（bf16 / f16 / f32 / f64 / f80 / f128）
@@ -379,10 +379,10 @@ fn nd_row(t: &LlvmTypes, ty: &Type<'_>) -> Type<'static> {
 /// `llvm.mlir.poison` 起，对前几维的每个位置取出各操作数的一行、建一份一维的同名 op（随后由本转换再转）、
 /// 插回结果。不是 n 维向量、或操作数前几维对不上时不做
 pub(super) fn unroll(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, op: OpId) -> bool {
-    let [res] = rw.ssa().op_ref(op).results()[..] else { return false };
+    let [res] = rw.ssa().op(op).results()[..] else { return false };
     let res_ty = rw.ssa().value(res).ty().clone().into_static();
     let Some(lead) = nd_lead(&res_ty) else { return false };
-    let operands = rw.ssa().op_ref(op).operands().to_vec();
+    let operands = rw.ssa().op(op).operands().to_vec();
     if operands.iter().any(|&v| nd_lead(rw.ssa().value(v).ty()).as_ref() != Some(&lead)) {
         return false;
     }
@@ -406,7 +406,7 @@ pub(super) fn unroll(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, op: OpId) -> bool
         for (i, &v) in parts.iter().enumerate() {
             rw.set_operand(c, i, v);
         }
-        let cr = rw.ssa().op_ref(c).result(0);
+        let cr = rw.ssa().op(c).result(0);
         rw.set_result_type(c, cr, res_row.clone());
         desc = Cast::make(rw, op, &mlirformat::dialects::llvm::InsertValueOp { container: desc, value: cr, position: at, res: res_array.clone(), ..Default::default() });
     }
@@ -417,11 +417,11 @@ pub(super) fn unroll(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, op: OpId) -> bool
 /// 删掉本次转换物化出来、最后没人用的 cast（连锁删）：同 MLIR 转换结束时丢弃没有使用者的物化
 /// `keep` 已排好序
 pub(super) fn drop_dead_casts(ssa: &mut SsaCfg<'_>, root: OpId, skip: &[OpId], keep: &[OpId]) {
-    let mut casts: Vec<OpId> = Split::ops_within(ssa, root, skip).into_iter().filter(|&o| ssa.op_ref(o).get::<UnrealizedConversionCast>().is_some() && keep.binary_search(&o).is_err()).collect();
+    let mut casts: Vec<OpId> = Split::ops_within(ssa, root, skip).into_iter().filter(|&o| ssa.op(o).get::<UnrealizedConversionCast>().is_some() && keep.binary_search(&o).is_err()).collect();
     loop {
         let before = casts.len();
         casts.retain(|&o| {
-            if ssa.op_ref(o).results().iter().any(|&r| ssa.value(r).has_uses()) {
+            if ssa.op(o).results().iter().any(|&r| ssa.value(r).has_uses()) {
                 return true;
             }
             ssa.op_mut(o).erase();
@@ -436,7 +436,7 @@ pub(super) fn drop_dead_casts(ssa: &mut SsaCfg<'_>, root: OpId, skip: &[OpId], k
 
 /// `root` 内部（`skip` 的内部除外）现有的 cast，排好序：转换前记下，转换后 [`drop_dead_casts`] 不动它们
 pub(super) fn casts_before(ssa: &SsaCfg<'_>, root: OpId, skip: &[OpId]) -> Vec<OpId> {
-    let mut v: Vec<OpId> = Split::ops_within(ssa, root, skip).into_iter().filter(|&o| ssa.op_ref(o).get::<UnrealizedConversionCast>().is_some()).collect();
+    let mut v: Vec<OpId> = Split::ops_within(ssa, root, skip).into_iter().filter(|&o| ssa.op(o).get::<UnrealizedConversionCast>().is_some()).collect();
     v.sort_unstable();
     v
 }
@@ -446,16 +446,16 @@ pub(super) fn casts_before(ssa: &SsaCfg<'_>, root: OpId, skip: &[OpId]) -> Vec<O
 /// `old`（升序）里的是转换开始前就有的转换，不复用（同 MLIR：驱动只复用自己物化的）
 fn cast_site(ssa: &SsaCfg<'_>, v: ValueId, to: &Type<'static>, fallback: At, old: &[OpId]) -> Result<ValueId, At> {
     let (at, mut next) = match ssa.value(v).def() {
-        Def::Result(d, _) => (At::After(d), ssa.op_ref(d).next()),
+        Def::Result(d, _) => (At::After(d), ssa.op(d).next()),
         Def::Arg(b, _) => (At::Start(b), ssa.block(b).first_op()),
         Def::Forward => return Err(fallback),
     };
     while let Some(o) = next {
-        let Some(c) = ssa.op_ref(o).get::<UnrealizedConversionCast>() else { break };
+        let Some(c) = ssa.op(o).get::<UnrealizedConversionCast>() else { break };
         if c.inputs[..] == [v] && c.outputs[..] == [to.clone()] && old.binary_search(&o).is_err() {
-            return Ok(ssa.op_ref(o).result(0));
+            return Ok(ssa.op(o).result(0));
         }
-        next = ssa.op_ref(o).next();
+        next = ssa.op(o).next();
     }
     Err(at)
 }
@@ -488,7 +488,7 @@ impl Cast {
             },
             at,
         );
-        rw.ssa().op_ref(c).result(0)
+        rw.ssa().op(c).result(0)
     }
 
     /// 源 op 的操作数 `v` 换成转换后的类型
@@ -499,7 +499,7 @@ impl Cast {
 
     /// 用 `with`（转换后的值）替换 `root` 的各结果并删掉 `root`：类型不同的转回原类型再给还没转换的使用者（没有使用者的不转）
     pub(super) fn replace(rw: &mut Rewriter<'_, '_>, root: OpId, with: &[ValueId]) {
-        let olds = rw.ssa().op_ref(root).results().to_vec();
+        let olds = rw.ssa().op(root).results().to_vec();
         let mut vs = Vec::with_capacity(with.len());
         for (&old, &new) in olds.iter().zip(with) {
             // 没有使用者 ⇒ 不用转回原类型（同 MLIR：只给还有使用者的值物化 cast）
@@ -519,7 +519,7 @@ impl Cast {
         for<'b> T: mlircontext::Op<'b>,
     {
         let n = rw.create(t, root);
-        let v = rw.ssa().op_ref(n).result(0);
+        let v = rw.ssa().op(n).result(0);
         Self::replace(rw, root, &[v]);
         true
     }
@@ -530,7 +530,7 @@ impl Cast {
         for<'b> T: mlircontext::Op<'b>,
     {
         let n = rw.create(t, before);
-        rw.ssa().op_ref(n).result(0)
+        rw.ssa().op(n).result(0)
     }
 }
 
@@ -548,12 +548,12 @@ fn dl_pointer_bits(dl: &str) -> Option<u32> {
 
 pub(super) fn declare_runtime(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, t: &LlvmTypes, needed: &alloc::collections::BTreeSet<&'static str>) {
     use mlirformat::dialects::llvm;
-    let Some(&r) = ssa.op_ref(root).regions().first() else { return };
-    let Some(&top) = ssa.region_ref(r).blocks().first() else { return };
+    let Some(&r) = ssa.op(root).regions().first() else { return };
+    let Some(&top) = ssa.region(r).blocks().first() else { return };
     let existing: Vec<String> = ssa
         .block(top)
         .ops()
-        .filter_map(|o| ssa.op_ref(o).get::<llvm::LLVMFuncOp>())
+        .filter_map(|o| ssa.op(o).get::<llvm::LLVMFuncOp>())
         .filter_map(|f| match f.sym_name {
             Attribute::Str { lit, .. } => Some(String::from(&*lit)),
             _ => None,
@@ -623,20 +623,20 @@ impl Lowering {
             let before = casts_before(ssa, root, skip);
             // 先折叠全部源 op（见 [`fold_first`]），再逐个套规则（新物化的常量也在内）
             for o in Split::ops_within(ssa, root, skip) {
-                if ssa.op_ref(o).exists() && !llvm_legal(ssa.op_ref(o).name()) {
+                if ssa.op(o).exists() && !llvm_legal(ssa.op(o).name()) {
                     fold_first(cx, &self.behaviors, ssa, o, &|name: &str| self.is_source(name));
                 }
             }
             // 工作栈：规则新建的源方言 op（如 n 维向量逐行展开出的一维 op）紧接着转换（同 MLIR 驱动递归合法化新 op）
             let mut work: Vec<OpId> = Split::ops_within(ssa, root, skip).into_iter().rev().collect();
             while let Some(o) = work.pop() {
-                if !ssa.op_ref(o).exists() {
+                if !ssa.op(o).exists() {
                     continue;
                 }
                 let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors).keep_old_casts(&before);
                 self.rules.apply(o, &mut rw);
                 let made: Vec<OpId> = rw.into_log().into_iter().filter_map(|c| if let crate::Change::Inserted(n) = c { Some(n) } else { None }).collect();
-                work.extend(made.into_iter().rev().filter(|&n| n != o && ssa.op_ref(n).exists() && self.rules.covers(ssa.op_ref(n).name())));
+                work.extend(made.into_iter().rev().filter(|&n| n != o && ssa.op(n).exists() && self.rules.covers(ssa.op(n).name())));
             }
             drop_dead_casts(ssa, root, skip, &before);
             self.check(pass, ssa, root, skip)
@@ -653,7 +653,7 @@ impl Lowering {
             return Ok(());
         }
         for o in Split::ops_within(ssa, root, skip) {
-            let name = ssa.op_ref(o).name();
+            let name = ssa.op(o).name();
             let ns = name.split_once('.').map_or(name, |(ns, _)| ns);
             if self.sources.contains(&ns) {
                 return Err(PassError::new(pass, alloc::format!("`{name}` 没能转换")));
@@ -681,7 +681,7 @@ pub(super) fn fold_first(cx: PassCx<'_>, behaviors: &Behaviors, ssa: &mut SsaCfg
     // 原地改写最多连着做几次（防止两条改写来回改）
     const MAX_IN_PLACE: usize = 16;
     for _ in 0..MAX_IN_PLACE {
-        if cx.ctx().has_trait(ssa.op_ref(o).data(), Traits::CONSTANT_LIKE) {
+        if cx.ctx().has_trait(ssa.op(o).data(), Traits::CONSTANT_LIKE) {
             return false;
         }
         let rs = match behaviors.fold().fold(cx.ctx(), ssa, o) {
@@ -689,14 +689,14 @@ pub(super) fn fold_first(cx: PassCx<'_>, behaviors: &Behaviors, ssa: &mut SsaCfg
             FoldOutcome::InPlace => continue,
             FoldOutcome::Replace(rs) => rs,
         };
-        let dialect = String::from(ssa.op_ref(o).name().split('.').next().unwrap_or(""));
+        let dialect = String::from(ssa.op(o).name().split('.').next().unwrap_or(""));
         let mut made = Vec::new();
         let mut with = Vec::with_capacity(rs.len());
         for (i, r) in rs.into_iter().enumerate() {
             match r {
                 Folded::Value(v) => with.push(v),
                 Folded::Attr(a) => {
-                    let ty = ssa.value(ssa.op_ref(o).result(i)).ty().clone();
+                    let ty = ssa.value(ssa.op(o).result(i)).ty().clone();
                     let state = behaviors.fold().materialize(&dialect, &a, &ty).filter(|(name, _)| convertible(name));
                     let Some((name, mut st)) = state else {
                         for c in made {
@@ -708,7 +708,7 @@ pub(super) fn fold_first(cx: PassCx<'_>, behaviors: &Behaviors, ssa: &mut SsaCfg
                     let c = ssa.create(name, st);
                     ssa.op_mut(c).insert(At::Before(o));
                     made.push(c);
-                    with.push(ssa.op_ref(c).result(0));
+                    with.push(ssa.op(c).result(0));
                 }
             }
         }
@@ -737,9 +737,9 @@ impl Split {
     /// 同 [`Split::run`]，各任务有产出：子任务的产出交给外层任务，外层的产出返回
     pub(super) fn run_with<'a, T: Send>(pass: &str, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, exec: &dyn Exec, work: &WorkWith<'_, 'a, T>) -> Result<T, PassError> {
         let mut units = Vec::new();
-        for &r in ssa.op_ref(root).regions() {
-            for &b in ssa.region_ref(r).blocks() {
-                units.extend(ssa.block(b).ops().filter(|&o| !ssa.op_ref(o).regions().is_empty() && cx.ctx().has_trait(ssa.op_ref(o).data(), Traits::IS_ISOLATED_FROM_ABOVE)));
+        for &r in ssa.op(root).regions() {
+            for &b in ssa.region(r).blocks() {
+                units.extend(ssa.block(b).ops().filter(|&o| !ssa.op(o).regions().is_empty() && cx.ctx().has_trait(ssa.op(o).data(), Traits::IS_ISOLATED_FROM_ABOVE)));
             }
         }
         if units.len() < 2 || exec.threads() <= 1 {
@@ -772,8 +772,8 @@ impl Split {
         let mut stack: Vec<OpId> = Vec::new();
         let push_children = |stack: &mut Vec<OpId>, o: OpId| {
             let mut kids = Vec::new();
-            for &r in ssa.op_ref(o).regions() {
-                for &b in ssa.region_ref(r).blocks() {
+            for &r in ssa.op(o).regions() {
+                for &b in ssa.region(r).blocks() {
                     kids.extend(ssa.block(b).ops());
                 }
             }
@@ -846,7 +846,7 @@ impl<'s, 'a> Build<'s, 'a> {
     /// 同上，返回第一个结果
     pub(super) fn value<T: Op<'a>>(&mut self, t: &T, at: At) -> ValueId {
         let op = self.op(t, at);
-        self.ssa.op_ref(op).result(0)
+        self.ssa.op(op).result(0)
     }
 
     /// 值的类型（'static 副本）
@@ -857,12 +857,12 @@ impl<'s, 'a> Build<'s, 'a> {
     /// 块 `b` 在它所在 region 里的位置
     pub(super) fn index_of(&self, b: BlockId) -> usize {
         let r = self.ssa.block(b).parent().expect("块在 region 里");
-        self.ssa.region_ref(r).blocks().iter().position(|&x| x == b).expect("块在它的 region 里")
+        self.ssa.region(r).blocks().iter().position(|&x| x == b).expect("块在它的 region 里")
     }
 
     /// 把 region 的块依次挪到块 `before` 之前，返回挪过去的块
     pub(super) fn move_region_before(&mut self, region: mlircontext::RegionId, before: BlockId) -> Vec<BlockId> {
-        let blocks = self.ssa.region_ref(region).blocks().to_vec();
+        let blocks = self.ssa.region(region).blocks().to_vec();
         let r = self.ssa.block(before).parent().expect("块在 region 里");
         for &b in &blocks {
             let i = self.index_of(before);
@@ -878,7 +878,7 @@ impl<'s, 'a> Build<'s, 'a> {
             return v;
         }
         if let Some(d) = self.ssa.value(v).defining_op()
-            && let Some(c) = self.ssa.op_ref(d).get::<UnrealizedConversionCast>()
+            && let Some(c) = self.ssa.op(d).get::<UnrealizedConversionCast>()
             && let [input] = c.inputs[..]
             && *self.ssa.value(input).ty() == *to
         {
@@ -906,14 +906,14 @@ impl<'s, 'a> Build<'s, 'a> {
             return;
         }
         let c = self.op(&UnrealizedConversionCast { inputs: alloc::vec![a], outputs: alloc::vec![old], ..Default::default() }, At::Start(blk));
-        let back = self.ssa.op_ref(c).result(0);
+        let back = self.ssa.op(c).result(0);
         self.ssa.value_mut(a).replace_uses_if(back, |u| u.op != c);
     }
 
     /// 从 `op` 起拆出后半个块（`op` 在新块开头）；`op` 的结果改成新块的参数
     pub(super) fn split_at(&mut self, op: OpId) -> BlockId {
         let cont = self.ssa.op_mut(op).split_block();
-        for r in self.ssa.op_ref(op).results().to_vec() {
+        for r in self.ssa.op(op).results().to_vec() {
             let ty = self.ssa.value(r).ty().clone();
             let a = self.ssa.block_mut(cont).add_arg(ty, None);
             self.ssa.value_mut(r).replace_all_uses(a);

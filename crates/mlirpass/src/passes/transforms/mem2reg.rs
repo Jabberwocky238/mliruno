@@ -55,9 +55,9 @@ impl Pass for Mem2Reg {
     }
 
     fn run<'a>(&self, _cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
-        let allocs: Vec<OpId> = ssa.op_ref(op).preorder().skip(1).filter(|&o| self.promote.slot(ssa, o).is_some()).collect();
+        let allocs: Vec<OpId> = ssa.op(op).preorder().skip(1).filter(|&o| self.promote.slot(ssa, o).is_some()).collect();
         for a in allocs {
-            if ssa.op_ref(a).exists() {
+            if ssa.op(a).exists() {
                 self.promote_one(ssa, a);
             }
         }
@@ -93,19 +93,19 @@ impl Mem2Reg {
 
     fn plan(&self, ssa: &SsaCfg<'_>, alloc: OpId) -> Option<Plan> {
         let (slot, elem) = self.promote.slot(ssa, alloc)?;
-        let home = ssa.op_ref(alloc).parent_block()?;
+        let home = ssa.op(alloc).parent_block()?;
         let region = ssa.block(home).parent()?;
-        let blocks = ssa.region_ref(region).blocks().to_vec();
+        let blocks = ssa.region(region).blocks().to_vec();
         let index: BTreeMap<BlockId, usize> = blocks.iter().enumerate().map(|(i, &b)| (b, i)).collect();
         // 使用者都在本 region 的块里、都是可提升的访存
         for u in ssa.value(slot).uses() {
-            let b = ssa.op_ref(u.op).parent_block()?;
+            let b = ssa.op(u.op).parent_block()?;
             index.get(&b)?;
             self.promote.access(ssa, u.op, slot)?;
         }
         let succs: Vec<Vec<usize>> = blocks
             .iter()
-            .map(|&b| ssa.block(b).last_op().map_or_else(Vec::new, |t| ssa.op_ref(t).successors().iter().filter_map(|s| index.get(s).copied()).collect()))
+            .map(|&b| ssa.block(b).last_op().map_or_else(Vec::new, |t| ssa.op(t).successors().iter().filter_map(|s| index.get(s).copied()).collect()))
             .collect();
         let dom = Dominators::new(&succs);
         let n = blocks.len();
@@ -115,7 +115,7 @@ impl Mem2Reg {
         for (i, &b) in blocks.iter().enumerate() {
             let mut seen = false;
             for o in ssa.block(b).ops() {
-                let acc = if o == alloc { Some(Access::Store(slot)) } else if ssa.op_ref(o).operands().contains(&slot) { self.promote.access(ssa, o, slot) } else { None };
+                let acc = if o == alloc { Some(Access::Store(slot)) } else if ssa.op(o).operands().contains(&slot) { self.promote.access(ssa, o, slot) } else { None };
                 let Some(acc) = acc else { continue };
                 if dom.idom[i].is_none() {
                     return None;
@@ -185,7 +185,7 @@ impl Mem2Reg {
                     cur = Some(init);
                     continue;
                 }
-                if !ssa.op_ref(o).operands().contains(&plan.slot) {
+                if !ssa.op(o).operands().contains(&plan.slot) {
                     continue;
                 }
                 match self.promote.access(ssa, o, plan.slot) {
@@ -202,7 +202,7 @@ impl Mem2Reg {
             }
             // 后继里加了参数的：分支补上传出的当前值
             if let Some(t) = ssa.block(b).last_op() {
-                let targets: Vec<BlockId> = ssa.op_ref(t).successors().to_vec();
+                let targets: Vec<BlockId> = ssa.op(t).successors().to_vec();
                 for (k, s) in targets.iter().enumerate() {
                     let Some(si) = plan.blocks.iter().position(|x| x == s) else { continue };
                     if !plan.phi[si] {

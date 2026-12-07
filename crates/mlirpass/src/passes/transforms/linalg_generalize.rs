@@ -36,7 +36,7 @@ pub trait Handler: Send + Sync {
 
 impl<T: for<'a> Op<'a> + NamedStructured> Handler for Typed<T> {
     fn parts(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<Parts> {
-        let t = ssa.op_ref(op).get::<T>()?;
+        let t = ssa.op(op).get::<T>()?;
         let p = t.parts(ssa);
         Some(Parts { inputs: p.inputs.to_vec(), outputs: p.outputs.to_vec(), maps: p.maps, region: p.region, result_tensors: p.result_tensors.to_vec() })
     }
@@ -203,7 +203,7 @@ impl Pass for LinalgGeneralize {
     }
 
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, exec: &dyn Exec) -> Result<(), PassError> {
-        let work: Vec<OpId> = ssa.op_ref(root).preorder().filter(|&o| o != root && self.table.handler(ssa, o).is_some()).collect();
+        let work: Vec<OpId> = ssa.op(root).preorder().filter(|&o| o != root && self.table.handler(ssa, o).is_some()).collect();
         for op in work {
             let Some(parts) = self.table.parts(ssa, op) else { continue };
             generalize(cx, ssa, op, parts);
@@ -243,22 +243,22 @@ pub(super) fn generalize(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId, p: Part
     let mut st = g.state();
     st.kind = cx.dialects().kind_of(&name);
     // 同 MLIR：属性字典按名字有序
-    st.attrs = ssa.op_ref(op).attrs().to_vec();
+    st.attrs = ssa.op(op).attrs().to_vec();
     st.attrs.sort_by(|a, b| a.name.cmp(&b.name));
-    st.loc = ssa.op_ref(op).loc().cloned();
+    st.loc = ssa.op(op).loc().cloned();
     let new = ssa.create(name, st);
     ssa.op_mut(new).insert(At::Before(op));
-    let body = ssa.op_ref(new).region(0);
+    let body = ssa.op(new).region(0);
     ssa.region_mut(p.region).splice(body, 0);
     // 函数体少了输出的入口参数（`linalg.map`）：按输出的元素类型补在后面
-    if let Some(&entry) = ssa.region_ref(body).blocks().first() {
-        let operands: Vec<ValueId> = ssa.op_ref(new).operands().to_vec();
+    if let Some(&entry) = ssa.region(body).blocks().first() {
+        let operands: Vec<ValueId> = ssa.op(new).operands().to_vec();
         for &v in &operands[ssa.block(entry).args().len().min(operands.len())..] {
             let ty = ssa.value(v).ty().element_type().clone();
             ssa.block_mut(entry).add_arg(ty, None);
         }
     }
-    let (old, made) = (ssa.op_ref(op).results().to_vec(), ssa.op_ref(new).results().to_vec());
+    let (old, made) = (ssa.op(op).results().to_vec(), ssa.op(new).results().to_vec());
     for (o, n) in old.into_iter().zip(made) {
         ssa.value_mut(o).replace_all_uses(n);
     }

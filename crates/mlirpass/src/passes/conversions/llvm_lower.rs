@@ -247,8 +247,8 @@ pub(super) fn struct_fields(rw: &Rewriter<'_, '_>, mut v: ValueId, n: usize) -> 
 
 /// 函数头：有函数体的 `llvm.func` → `func.func`（签名取入口块参数），声明删掉
 pub(super) fn header(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId) {
-    let Some(f) = ssa.op_ref(op).get::<llvm::LLVMFuncOp>() else { return };
-    let Some(&entry) = ssa.region_ref(f.body).blocks().first() else {
+    let Some(f) = ssa.op(op).get::<llvm::LLVMFuncOp>() else { return };
+    let Some(&entry) = ssa.region(f.body).blocks().first() else {
         ssa.op_mut(op).erase();
         return;
     };
@@ -269,7 +269,7 @@ pub(super) fn header(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId) {
         },
         At::Before(op),
     );
-    let r = b.ssa.op_ref(n).region(0);
+    let r = b.ssa.op(n).region(0);
     b.ssa.region_mut(f.body).splice(r, 0);
     b.ssa.op_mut(op).erase();
 }

@@ -20,7 +20,7 @@ impl Cursor {
 
     pub(super) fn block(self, ssa: &SsaCfg<'_>) -> Option<BlockId> {
         match self {
-            Cursor::Before(o) => ssa.op_ref(o).parent_block(),
+            Cursor::Before(o) => ssa.op(o).parent_block(),
             Cursor::End(b) => Some(b),
         }
     }
@@ -32,9 +32,9 @@ impl Cursor {
 
     /// 紧跟 `o` 之后
     pub(super) fn after(ssa: &SsaCfg<'_>, o: OpId) -> Self {
-        match ssa.op_ref(o).next() {
+        match ssa.op(o).next() {
             Some(n) => Cursor::Before(n),
-            None => Cursor::End(ssa.op_ref(o).parent_block().expect("op 在块里")),
+            None => Cursor::End(ssa.op(o).parent_block().expect("op 在块里")),
         }
     }
 }

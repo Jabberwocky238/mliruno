@@ -155,10 +155,10 @@ fn traits_bitmap() {
     d.declare_traits(&mut ctx);
     let ir = d.parse(&ctx, "%0 = t.arg : i32\n%1 = t.addi %0, %0 : i32\n", &moremath::ThreadSingle).unwrap();
     let ops: Vec<_> = ir.block(ir.top()).ops().collect();
-    assert!(!ctx.has_trait(ir.op_ref(ops[0]).data(), Traits::IS_COMMUTATIVE));
-    assert!(ctx.has_trait(ir.op_ref(ops[1]).data(), Traits::IS_COMMUTATIVE));
-    assert!(ctx.has_trait(ir.op_ref(ops[1]).data(), Traits::SAME_OPERANDS_AND_RESULT_TYPE));
-    assert!(!ctx.has_trait(ir.op_ref(ops[1]).data(), Traits::IS_TERMINATOR));
+    assert!(!ctx.has_trait(ir.op(ops[0]).data(), Traits::IS_COMMUTATIVE));
+    assert!(ctx.has_trait(ir.op(ops[1]).data(), Traits::IS_COMMUTATIVE));
+    assert!(ctx.has_trait(ir.op(ops[1]).data(), Traits::SAME_OPERANDS_AND_RESULT_TYPE));
+    assert!(!ctx.has_trait(ir.op(ops[1]).data(), Traits::IS_TERMINATOR));
 }
 
 #[test]

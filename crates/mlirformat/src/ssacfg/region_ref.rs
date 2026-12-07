@@ -1,4 +1,4 @@
-//! [`RegionRef`]：region：里面的块；`ssa.region_ref(r)` / `ssa.region_mut(r)`
+//! [`RegionRef`]：region：里面的块；`ssa.region(r)` / `ssa.region_mut(r)`
 
 use mlircontext::{BlockId, OpId, RegionId};
 
@@ -63,7 +63,7 @@ impl<'s, 'a> RegionRef<&'s mut SsaCfg<'a>> {
     #[inline]
     pub fn add_block(&mut self) -> BlockId {
         let r = self.id;
-        let n = self.ssa.region_ref(r).blocks().len();
+        let n = self.ssa.region(r).blocks().len();
         self.ssa.region_mut(r).insert_block(n)
     }
 
@@ -127,12 +127,12 @@ mod tests {
     fn blocks_and_parent() {
         let (ctx, ds) = (Context::new(), dialects());
         let mut ssa = parse(&ctx, &ds);
-        let g = ssa.all_ops().filter(|&o| ssa.op_ref(o).is::<func::FuncOp>()).last().unwrap();
-        let r = ssa.op_ref(g).region(0);
-        assert_eq!(ssa.region_ref(r).parent(), Some(g));
-        assert_eq!(ssa.region_ref(r).blocks().len(), 1);
+        let g = ssa.all_ops().filter(|&o| ssa.op(o).is::<func::FuncOp>()).last().unwrap();
+        let r = ssa.op(g).region(0);
+        assert_eq!(ssa.region(r).parent(), Some(g));
+        assert_eq!(ssa.region(r).blocks().len(), 1);
         let b = ssa.region_mut(r).add_block();
-        assert_eq!(ssa.region_ref(r).blocks(), &[ssa.region_ref(r).blocks()[0], b]);
+        assert_eq!(ssa.region(r).blocks(), &[ssa.region(r).blocks()[0], b]);
         assert_eq!(ssa.block(b).index(), 1);
     }
 }

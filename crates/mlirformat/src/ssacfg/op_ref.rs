@@ -1,4 +1,4 @@
-//! [`OpRef`]：op：查询与修改都挂在这里。`ssa.op_ref(id)` 得只读句柄，`ssa.op_mut(id)` 得可变句柄
+//! [`OpRef`]：op：查询与修改都挂在这里。`ssa.op(id)` 得只读句柄，`ssa.op_mut(id)` 得可变句柄
 
 use alloc::vec::Vec;
 use core::ops::Range;
@@ -77,7 +77,7 @@ impl<'s, 'a> OpRef<&'s SsaCfg<'a>> {
     #[inline]
     pub fn is<T: Op<'a>>(self) -> bool {
         let op = self.id;
-        self.ssa.op_ref(op).name().strip_prefix(T::DIALECT).and_then(|r| r.strip_prefix('.')) == Some(T::NAME)
+        self.ssa.op(op).name().strip_prefix(T::DIALECT).and_then(|r| r.strip_prefix('.')) == Some(T::NAME)
     }
 
     /// 完整 op 名
@@ -147,25 +147,25 @@ impl<'s, 'a> OpRef<&'s SsaCfg<'a>> {
     #[inline]
     pub fn operand_group(self, g: usize) -> &'s [ValueId] {
         let op = self.id;
-        &self.ssa.node(op).op.operands()[self.ssa.op_ref(op).group_range(Part::Operands, g)]
+        &self.ssa.node(op).op.operands()[self.ssa.op(op).group_range(Part::Operands, g)]
     }
 
     #[inline]
     pub fn result_group(self, g: usize) -> &'s [ValueId] {
         let op = self.id;
-        &self.ssa.node(op).op.results()[self.ssa.op_ref(op).group_range(Part::Results, g)]
+        &self.ssa.node(op).op.results()[self.ssa.op(op).group_range(Part::Results, g)]
     }
 
     #[inline]
     pub fn successor_group(self, g: usize) -> &'s [BlockId] {
         let op = self.id;
-        &self.ssa.node(op).op.successors()[self.ssa.op_ref(op).group_range(Part::Successors, g)]
+        &self.ssa.node(op).op.successors()[self.ssa.op(op).group_range(Part::Successors, g)]
     }
 
     #[inline]
     pub fn region_group(self, g: usize) -> &'s [RegionId] {
         let op = self.id;
-        &self.ssa.node(op).op.regions()[self.ssa.op_ref(op).group_range(Part::Regions, g)]
+        &self.ssa.node(op).op.regions()[self.ssa.op(op).group_range(Part::Regions, g)]
     }
 
     /// The discardable attributes of `op`
@@ -192,7 +192,7 @@ impl<'s, 'a> OpRef<&'s SsaCfg<'a>> {
     #[inline]
     pub fn parent_op(self) -> Option<OpId> {
         let op = self.id;
-        self.ssa.block(self.ssa.op_ref(op).parent_block()?).parent_op()
+        self.ssa.block(self.ssa.op(op).parent_block()?).parent_op()
     }
 
     #[inline]
@@ -211,18 +211,18 @@ impl<'s, 'a> OpRef<&'s SsaCfg<'a>> {
     #[inline]
     pub fn ancestors(self) -> impl Iterator<Item = OpId> + 's {
         let op = self.id;
-        core::iter::successors(self.ssa.op_ref(op).parent_op(), move |o| self.ssa.op_ref(*o).parent_op())
+        core::iter::successors(self.ssa.op(op).parent_op(), move |o| self.ssa.op(*o).parent_op())
     }
 
     /// Whether `a` comes before `b`, both in the same block
     pub fn is_before(self, b: OpId) -> bool {
         let a = self.id;
-        let mut at = self.ssa.op_ref(a).next();
+        let mut at = self.ssa.op(a).next();
         while let Some(o) = at {
             if o == b {
                 return true;
             }
-            at = self.ssa.op_ref(o).next();
+            at = self.ssa.op(o).next();
         }
         false
     }
@@ -324,7 +324,7 @@ impl<'s, 'a> OpRef<&'s mut SsaCfg<'a>> {
     pub fn erase(&mut self) {
         let op = self.id;
         self.ssa.op_mut(op).detach();
-        let ops = self.ssa.op_ref(op).preorder().collect::<Vec<_>>();
+        let ops = self.ssa.op(op).preorder().collect::<Vec<_>>();
         self.ssa.drop_uses(&ops);
         self.ssa.take_ops(&ops);
     }
@@ -357,7 +357,7 @@ impl<'s, 'a> OpRef<&'s mut SsaCfg<'a>> {
     /// Sets operand group `g` of `op` to `vs` (the group may change size)
     pub fn set_operand_group(&mut self, g: usize, vs: &[ValueId]) {
         let op = self.id;
-        let range = self.ssa.op_ref(op).group_range(Part::Operands, g);
+        let range = self.ssa.op(op).group_range(Part::Operands, g);
         let all: Vec<ValueId> = self.ssa.node(op).op.operands().to_vec();
         let mut next: Vec<ValueId> = Vec::with_capacity(all.len() - range.len() + vs.len());
         next.extend_from_slice(&all[..range.start]);
@@ -586,13 +586,13 @@ impl<'s, 'a> OpRef<&'s mut SsaCfg<'a>> {
     /// after it in its region
     pub fn split_block(&mut self) -> BlockId {
         let op = self.id;
-        let b = self.ssa.op_ref(op).parent_block().expect("the op is in no block");
+        let b = self.ssa.op(op).parent_block().expect("the op is in no block");
         let r = self.ssa.block(b).parent().expect("the top block cannot be split");
-        let index = self.ssa.region_ref(r).blocks().iter().position(|x| *x == b).expect("a block of its region");
+        let index = self.ssa.region(r).blocks().iter().position(|x| *x == b).expect("a block of its region");
         let nb = self.ssa.region_mut(r).insert_block(index + 1);
         let mut at = Some(op);
         while let Some(o) = at {
-            at = self.ssa.op_ref(o).next();
+            at = self.ssa.op(o).next();
             self.ssa.op_mut(o).detach();
             self.ssa.op_mut(o).insert(At::End(nb));
         }
@@ -606,9 +606,9 @@ impl<'s, 'a> OpRef<&'s mut SsaCfg<'a>> {
         let made = self.ssa.clone_tree(op, map);
         // a value defined after its use in the region's block order (a block that dominates
         // another comes later in the list): map it now that it is made
-        let ops: Vec<OpId> = self.ssa.op_ref(made).preorder().collect();
+        let ops: Vec<OpId> = self.ssa.op(made).preorder().collect();
         for o in ops {
-            let operands = self.ssa.op_ref(o).operands().to_vec();
+            let operands = self.ssa.op(o).operands().to_vec();
             for (i, v) in operands.into_iter().enumerate() {
                 let m = map.value(v);
                 if m != v {
@@ -661,18 +661,18 @@ mod tests {
     fn queries_and_erase() {
         let (ctx, ds) = (Context::new(), dialects());
         let mut ssa = parse(&ctx, &ds);
-        let add = ssa.all_ops().find(|&o| ssa.op_ref(o).is::<arith::AddI>()).unwrap();
-        let op = ssa.op_ref(add);
+        let add = ssa.all_ops().find(|&o| ssa.op(o).is::<arith::AddI>()).unwrap();
+        let op = ssa.op(add);
         assert_eq!((op.name(), op.dialect()), ("arith.addi", "arith"));
         assert_eq!(op.operands().len(), 2);
         assert!(op.get::<arith::AddI>().is_some());
         let ret = op.next().unwrap();
-        assert!(ssa.op_ref(ret).is::<func::Return>());
+        assert!(ssa.op(ret).is::<func::Return>());
         // 改：返回值换成参数，再删掉 addi
-        let arg = ssa.op_ref(add).operand(0);
+        let arg = ssa.op(add).operand(0);
         ssa.op_mut(ret).set_operand(0, arg);
         assert_eq!(ssa.op_mut(ret).read().operands(), &[arg]);
         ssa.op_mut(add).erase();
-        assert!(!ssa.op_ref(add).exists());
+        assert!(!ssa.op(add).exists());
     }
 }

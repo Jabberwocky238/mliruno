@@ -32,8 +32,8 @@ impl Default for LoopInvariantCodeMotion {
 impl LoopInvariantCodeMotion {
     /// 循环 op 的循环 region（上游 `getLoopRegions`）；不是循环为空
     pub(super) fn loop_regions(ssa: &SsaCfg<'_>, op: OpId) -> Vec<RegionId> {
-        let regions = ssa.op_ref(op).regions();
-        match &**ssa.op_ref(op).data().name() {
+        let regions = ssa.op(op).regions();
+        match &**ssa.op(op).data().name() {
             "scf.for" | "scf.forall" | "scf.parallel" | "affine.for" | "affine.parallel" => regions.iter().take(1).copied().collect(),
             "scf.while" => regions.iter().take(2).copied().collect(),
             _ => Vec::new(),
@@ -55,7 +55,7 @@ impl Pass for LoopInvariantCodeMotion {
         let mut loops = Vec::new();
         post_order_loops(ssa, op, &mut loops);
         for l in loops {
-            if ssa.op_ref(l).exists() {
+            if ssa.op(l).exists() {
                 self.hoist(ctx, ssa, l);
             }
         }
@@ -65,8 +65,8 @@ impl Pass for LoopInvariantCodeMotion {
 
 /// `op` 之下（含自身）的循环，后序：内层先于外层
 fn post_order_loops(ssa: &SsaCfg<'_>, op: OpId, out: &mut Vec<OpId>) {
-    for &r in ssa.op_ref(op).regions() {
-        for &b in ssa.region_ref(r).blocks() {
+    for &r in ssa.op(op).regions() {
+        for &b in ssa.region(r).blocks() {
             for c in ssa.block(b).ops() {
                 post_order_loops(ssa, c, out);
             }
@@ -84,7 +84,7 @@ fn is_ancestor(ssa: &SsaCfg<'_>, anc: OpId, op: OpId) -> bool {
         if c == anc {
             return true;
         }
-        cur = ssa.op_ref(c).parent_op();
+        cur = ssa.op(c).parent_op();
     }
     false
 }
@@ -92,15 +92,15 @@ fn is_ancestor(ssa: &SsaCfg<'_>, anc: OpId, op: OpId) -> bool {
 /// 定义 `v` 的 region 所属的 op（结果：定义 op 所在 region 的父 op；块参数：块所在 region 的父 op）
 fn value_scope_op(ssa: &SsaCfg<'_>, v: ValueId) -> Option<OpId> {
     match ssa.value(v).def() {
-        Def::Result(d, _) => ssa.op_ref(d).parent_op(),
-        Def::Arg(b, _) => ssa.region_ref(ssa.block(b).parent()?).parent(),
+        Def::Result(d, _) => ssa.op(d).parent_op(),
+        Def::Arg(b, _) => ssa.region(ssa.block(b).parent()?).parent(),
         Def::Forward => None,
     }
 }
 
 /// op 所在的 region
 fn region_of(ssa: &SsaCfg<'_>, op: OpId) -> Option<RegionId> {
-    ssa.block(ssa.op_ref(op).parent_block()?).parent()
+    ssa.block(ssa.op(op).parent_block()?).parent()
 }
 
 impl LoopInvariantCodeMotion {
@@ -108,18 +108,18 @@ impl LoopInvariantCodeMotion {
     fn hoist(&self, ctx: &Context, ssa: &mut SsaCfg<'_>, l: OpId) {
         for r in Self::loop_regions(ssa, l) {
             let mut work: VecDeque<OpId> = VecDeque::new();
-            for &b in ssa.region_ref(r).blocks() {
+            for &b in ssa.region(r).blocks() {
                 work.extend(ssa.block(b).ops());
             }
             while let Some(o) = work.pop_front() {
-                if !ssa.op_ref(o).exists() || region_of(ssa, o) != Some(r) {
+                if !ssa.op(o).exists() || region_of(ssa, o) != Some(r) {
                     continue;
                 }
                 if !self.pure(ctx, ssa, o) || !can_be_hoisted(ctx, ssa, o, l) {
                     continue;
                 }
                 ssa.op_mut(o).move_to(At::Before(l));
-                for &v in ssa.op_ref(o).results() {
+                for &v in ssa.op(o).results() {
                     for u in ssa.value(v).uses() {
                         if region_of(ssa, u.op) == Some(r) {
                             work.push_back(u.op);
@@ -137,14 +137,14 @@ impl LoopInvariantCodeMotion {
 
     /// 上游 `isSpeculatable`
     fn speculatable(&self, ctx: &Context, ssa: &SsaCfg<'_>, o: OpId) -> bool {
-        let op = ssa.op_ref(o).data();
+        let op = ssa.op(o).data();
         if ctx.has_trait(op, Traits::ALWAYS_SPECULATABLE_IMPL_TRAIT) {
             return true;
         }
         if ctx.has_trait(op, Traits::RECURSIVELY_SPECULATABLE_IMPL_TRAIT) {
             return self.region_speculatable(ctx, ssa, o);
         }
-        let constant = |i: usize| ssa.op_ref(o).operands().get(i).and_then(|&v| ssa.value(v).defining_op()).and_then(|d| self.behaviors.fold().constant_value(ctx, ssa, d)).and_then(|k| int_of(&k));
+        let constant = |i: usize| ssa.op(o).operands().get(i).and_then(|&v| ssa.value(v).defining_op()).and_then(|d| self.behaviors.fold().constant_value(ctx, ssa, d)).and_then(|k| int_of(&k));
         match &**op.name() {
             // 除数（第二个操作数）是非零常量；有符号除法还不能是 -1（上游用整数范围分析，这里只认常量）
             "arith.divui" | "arith.ceildivui" | "arith.remui" | "llvm.udiv" => constant(1).is_some_and(|n| n != 0),
@@ -155,7 +155,7 @@ impl LoopInvariantCodeMotion {
             "scf.for" => constant(2) == Some(1) && self.region_speculatable(ctx, ssa, o),
             // 下标是常量且小于有秩源的秩
             "memref.dim" | "tensor.dim" => {
-                let rank = ssa.op_ref(o).operands().first().and_then(|&v| ssa.value(v).ty().shape().map(<[_]>::len));
+                let rank = ssa.op(o).operands().first().and_then(|&v| ssa.value(v).ty().shape().map(<[_]>::len));
                 matches!((constant(1), rank), (Some(i), Some(r)) if i >= 0 && (i as usize) < r)
             }
             // 纯张量语义（不涉及 memref）的 vector 读写可推测
@@ -173,19 +173,19 @@ impl LoopInvariantCodeMotion {
 
     /// 各 region 顶层的 op 都可推测
     fn region_speculatable(&self, ctx: &Context, ssa: &SsaCfg<'_>, o: OpId) -> bool {
-        ssa.op_ref(o).regions().iter().all(|&r| ssa.region_ref(r).blocks().iter().all(|&b| ssa.block(b).ops().all(|x| self.speculatable(ctx, ssa, x))))
+        ssa.op(o).regions().iter().all(|&r| ssa.region(r).blocks().iter().all(|&b| ssa.block(b).ops().all(|x| self.speculatable(ctx, ssa, x))))
     }
 }
 
 /// 操作数、结果里都没有 memref（上游 `hasPureTensorSemantics`）
 fn tensor_semantics(ssa: &SsaCfg<'_>, o: OpId) -> bool {
     let memref = |v: &ValueId| MemRefType::try_from(ssa.value(*v).ty()).is_ok();
-    !ssa.op_ref(o).operands().iter().any(memref) && !ssa.op_ref(o).results().iter().any(memref)
+    !ssa.op(o).operands().iter().any(memref) && !ssa.op(o).results().iter().any(memref)
 }
 
 /// 张量操作数、结果的形状都是静态的
 fn all_static(ssa: &SsaCfg<'_>, o: OpId) -> bool {
-    ssa.op_ref(o).operands().iter().chain(ssa.op_ref(o).results()).all(|&v| {
+    ssa.op(o).operands().iter().chain(ssa.op(o).results()).all(|&v| {
         let ty = ssa.value(v).ty();
         ty.shaped().is_none() || ty.shape().is_some_and(|d| d.iter().all(|x| matches!(x, mlircontext::Dim::Static(_))))
     })
@@ -203,11 +203,11 @@ fn int_of(a: &Attribute<'_>) -> Option<i128> {
 
 /// 上游 `canBeHoisted`：不是终结符；它和内部的 op 用到的值，除了定义在它内部的，都定义在循环 `l` 外面
 fn can_be_hoisted(ctx: &Context, ssa: &SsaCfg<'_>, o: OpId, l: OpId) -> bool {
-    if ctx.has_trait(ssa.op_ref(o).data(), Traits::IS_TERMINATOR) {
+    if ctx.has_trait(ssa.op(o).data(), Traits::IS_TERMINATOR) {
         return false;
     }
-    ssa.op_ref(o).preorder().all(|c| {
-        ssa.op_ref(c).operands().iter().all(|&v| {
+    ssa.op(o).preorder().all(|c| {
+        ssa.op(c).operands().iter().all(|&v| {
             // 定义在顶层块（不在任何 op 的 region 里）的值必在循环外
             let Some(scope) = value_scope_op(ssa, v) else { return true };
             is_ancestor(ssa, o, scope) || !is_ancestor(ssa, l, scope)

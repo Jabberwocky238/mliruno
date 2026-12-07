@@ -157,7 +157,7 @@ pub(super) fn float_kind(ty: &Type<'_>) -> Option<FloatKind> {
 
 /// `v` 由 op `T` 定义时取出它
 pub(super) fn def<'a, T: Fold<'a>>(ssa: &SsaCfg<'a>, v: ValueId) -> Option<T> {
-    ssa.op_ref(ssa.value(v).defining_op()?).get::<T>()
+    ssa.op(ssa.value(v).defining_op()?).get::<T>()
 }
 
 /// 可选的位标志属性（`overflow<nsw, nuw>`、`fastmath<nnan,nsz>`）含有 `want` 的全部标志；`fast` 含全部快速数学标志

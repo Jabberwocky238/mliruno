@@ -96,7 +96,7 @@ fn constant(rw: &mut Rewriter<'_, '_>, k: Const<'static>, before: OpId) -> Value
         },
         before,
     );
-    rw.ssa().op_ref(c).result(0)
+    rw.ssa().op(c).result(0)
 }
 
 /// 在 `before` 之前新建类型为 `ty`、值为 `v` 的整数标量常量
@@ -135,7 +135,7 @@ fn replace_with_addi(rw: &mut Rewriter<'_, '_>, root: OpId, lhs: ValueId, rhs: V
         },
         root,
     );
-    let r = rw.ssa().op_ref(n).result(0);
+    let r = rw.ssa().op(n).result(0);
     rw.replace(root, &[r]);
     true
 }
@@ -152,7 +152,7 @@ fn replace_with_subi(rw: &mut Rewriter<'_, '_>, root: OpId, lhs: ValueId, rhs: V
         },
         root,
     );
-    let r = rw.ssa().op_ref(n).result(0);
+    let r = rw.ssa().op(n).result(0);
     rw.replace(root, &[r]);
     true
 }
@@ -388,7 +388,7 @@ impl<'a> Rule<'a> for MulIMulIConstant {
             },
             op,
         );
-        let v = rw.ssa().op_ref(n).result(0);
+        let v = rw.ssa().op(n).result(0);
         rw.replace(op, &[v]);
         true
     }
@@ -418,7 +418,7 @@ impl<'a> Rule<'a> for AndIAndIConstant {
             },
             op,
         );
-        let v = rw.ssa().op_ref(n).result(0);
+        let v = rw.ssa().op(n).result(0);
         rw.replace(op, &[v]);
         true
     }
@@ -446,7 +446,7 @@ impl<'a> Rule<'a> for OrIOrIConstant {
             },
             op,
         );
-        let v = rw.ssa().op_ref(n).result(0);
+        let v = rw.ssa().op(n).result(0);
         rw.replace(op, &[v]);
         true
     }
@@ -474,7 +474,7 @@ impl<'a> Rule<'a> for XOrIXOrIConstant {
             },
             op,
         );
-        let v = rw.ssa().op_ref(n).result(0);
+        let v = rw.ssa().op(n).result(0);
         rw.replace(op, &[v]);
         true
     }
@@ -520,7 +520,7 @@ impl<'a> Rule<'a> for XOrINotCmpI {
             },
             op,
         );
-        let v = rw.ssa().op_ref(n).result(0);
+        let v = rw.ssa().op(n).result(0);
         rw.replace(op, &[v]);
         true
     }
@@ -566,7 +566,7 @@ impl<'a> Rule<'a> for AddUIExtendedToAddI {
     type Root = arith::AddUIExtended;
 
     fn rewrite(&self, r: &arith::AddUIExtended, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if !rw.ssa().value(rw.ssa().op_ref(op).result(1)).uses().is_empty() {
+        if !rw.ssa().value(rw.ssa().op(op).result(1)).uses().is_empty() {
             return false;
         }
         let v = rw.create_value(&arith::AddI {
@@ -588,7 +588,7 @@ impl<'a> Rule<'a> for SubUIExtendedToSubI {
     type Root = arith::SubUIExtended;
 
     fn rewrite(&self, r: &arith::SubUIExtended, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if !rw.ssa().value(rw.ssa().op_ref(op).result(1)).uses().is_empty() {
+        if !rw.ssa().value(rw.ssa().op(op).result(1)).uses().is_empty() {
             return false;
         }
         let v = rw.create_value(&arith::SubI {
@@ -610,7 +610,7 @@ impl<'a> Rule<'a> for MulSIExtendedToMulI {
     type Root = arith::MulSIExtended;
 
     fn rewrite(&self, r: &arith::MulSIExtended, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if !rw.ssa().value(rw.ssa().op_ref(op).result(1)).uses().is_empty() {
+        if !rw.ssa().value(rw.ssa().op(op).result(1)).uses().is_empty() {
             return false;
         }
         let v = rw.create_value(&arith::MulI {
@@ -677,7 +677,7 @@ impl<'a> Rule<'a> for MulUIExtendedToMulI {
     type Root = arith::MulUIExtended;
 
     fn rewrite(&self, r: &arith::MulUIExtended, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if !rw.ssa().value(rw.ssa().op_ref(op).result(1)).uses().is_empty() {
+        if !rw.ssa().value(rw.ssa().op(op).result(1)).uses().is_empty() {
             return false;
         }
         let v = rw.create_value(&arith::MulI {
@@ -861,7 +861,7 @@ impl<'a> Rule<'a> for TruncIExtSIToExtSI {
 
     fn rewrite(&self, r: &arith::TruncI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(e) = rw.ssa().value(r.input).defining::<arith::ExtSI>() else { return false };
-        let (w_ext, w_tr, w_x) = (elem_width(rw, r.input), elem_width(rw, rw.ssa().op_ref(op).result(0)), elem_width(rw, e.input));
+        let (w_ext, w_tr, w_x) = (elem_width(rw, r.input), elem_width(rw, rw.ssa().op(op).result(0)), elem_width(rw, e.input));
         if !(w_ext > w_tr && w_tr > 0 && w_tr > w_x && w_x > 0) {
             return false;
         }
@@ -882,7 +882,7 @@ impl<'a> Rule<'a> for TruncIExtUIToExtUI {
 
     fn rewrite(&self, r: &arith::TruncI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(e) = rw.ssa().value(r.input).defining::<arith::ExtUI>() else { return false };
-        let (w_ext, w_tr, w_x) = (elem_width(rw, r.input), elem_width(rw, rw.ssa().op_ref(op).result(0)), elem_width(rw, e.input));
+        let (w_ext, w_tr, w_x) = (elem_width(rw, r.input), elem_width(rw, rw.ssa().op(op).result(0)), elem_width(rw, e.input));
         if !(w_ext > w_tr && w_tr > 0 && w_tr > w_x && w_x > 0) {
             return false;
         }
@@ -906,7 +906,7 @@ impl<'a> Rule<'a> for TruncIShrSIToTrunciShrUI {
         let Some(sh) = rw.ssa().value(r.input).defining::<arith::ShRSI>() else { return false };
         let Some(c) = rw.behaviors().fold().constant_attr(rw.ctx(), rw.ssa(), sh.rhs) else { return false };
         let Some(amount) = splat_of(rw, sh.rhs).and_then(Scalar::int) else { return false };
-        let diff = elem_width(rw, sh.lhs).wrapping_sub(elem_width(rw, rw.ssa().op_ref(op).result(0)));
+        let diff = elem_width(rw, sh.lhs).wrapping_sub(elem_width(rw, rw.ssa().op(op).result(0)));
         if amount.unsigned() != u128::from(diff) {
             return false;
         }

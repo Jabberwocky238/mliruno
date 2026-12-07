@@ -11,7 +11,7 @@ use super::{Effect, Effects};
 
 /// 结构化 op：memref 操作数读写
 fn structured(ssa: &SsaCfg<'_>, op: OpId, out: &mut Vec<Effect>) {
-    for &v in ssa.op_ref(op).operands() {
+    for &v in ssa.op(op).operands() {
         if MemRefType::try_from(ssa.value(v).ty()).is_ok() {
             out.extend([Effect::read(v), Effect::write(v)]);
         }

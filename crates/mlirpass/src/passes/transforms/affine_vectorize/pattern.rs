@@ -33,8 +33,8 @@ impl Pattern<'_, '_, '_, '_> {
     pub(super) fn matches(&self, scope: OpId, level: usize, skip: Option<OpId>) -> Vec<Match> {
         let ssa = self.an.ssa();
         let mut out = Vec::new();
-        for o in ssa.op_ref(scope).postorder() {
-            if Some(o) == skip || !ssa.op_ref(o).is::<affine::ForOp>() || !self.filter(o, level) {
+        for o in ssa.op(scope).postorder() {
+            if Some(o) == skip || !ssa.op(o).is::<affine::ForOp>() || !self.filter(o, level) {
                 continue;
             }
             if level + 1 == self.depth {

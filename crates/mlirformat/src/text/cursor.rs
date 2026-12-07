@@ -806,11 +806,11 @@ impl<'s, 'a> Cursor<'s, 'a> {
         }
         let named: u32 = results.iter().map(|r| r.1).sum();
         let id = if self.at(b'"') { self.generic(ctx, ssa)? } else { self.custom(ctx, ssa, named as usize)? };
-        let n = ssa.op_ref(id).results().len();
+        let n = ssa.op(id).results().len();
         if named != 0 && named as usize != n {
-            return self.err(format!("`{}`: {named} result names, {n} results", ssa.op_ref(id).name()));
+            return self.err(format!("`{}`: {named} result names, {n} results", ssa.op(id).name()));
         }
-        let values = ssa.op_ref(id).results().to_vec();
+        let values = ssa.op(id).results().to_vec();
         let mut at = 0usize;
         for (name, count) in results {
             let k = count as usize;
@@ -858,7 +858,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
         }
         let state = OperationState { props, attrs, loc, kind: Some(kind), ..OperationState::default() }.operands(operands).results(ty.results).successors(successors).regions(regions.len() as u32);
         let id = self.build(ssa, Str::from(name), state, regions);
-        if !entry.accepts(ssa.op_ref(id).data()) {
+        if !entry.accepts(ssa.op(id).data()) {
             return self.err(format!("`{name}`: not a valid `{name}`"));
         }
         let _ = ctx;
@@ -899,7 +899,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
     /// 按 `state` 建 op，把读到的 region 接上（跳过的 region 改记成接到 op 自己的 region 上）
     fn build(&mut self, ssa: &mut SsaCfg<'a>, name: Str<'a>, state: OperationState<'a>, regions: Vec<RegionId>) -> OpId {
         let id = ssa.create(name, state);
-        for (into, read) in ssa.op_ref(id).regions().to_vec().into_iter().zip(regions) {
+        for (into, read) in ssa.op(id).regions().to_vec().into_iter().zip(regions) {
             if let Some(d) = self.deferred.iter_mut().rev().find(|d| d.target == read) {
                 d.target = into;
             }
@@ -1142,7 +1142,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
         state.kind = self.dialects.kind_of(&name);
         let id = ssa.create(Str::from(name), state);
         ssa.op_mut(id).insert(At::End(b));
-        ssa.op_ref(id).results().first().copied()
+        ssa.op(id).results().first().copied()
     }
 
     /// 在块 `b` 末尾按 op 名 `name` 建一个 op：operand、结果类型、属性按给出的（属性中属于该 op 的 property 归入 props），
@@ -1157,24 +1157,24 @@ impl<'s, 'a> Cursor<'s, 'a> {
         state.kind = self.dialects.kind_of(name);
         let id = ssa.create(Str::from(String::from(name)), state);
         ssa.op_mut(id).insert(At::End(b));
-        ssa.op_ref(id).results().first().copied()
+        ssa.op(id).results().first().copied()
     }
 
     /// 隐式终结符：region 最后一个块不以 `terminator` 结尾时补一个（不带 operand）；region 没有块时先补一个块
     pub fn close_region(&mut self, ssa: &mut SsaCfg<'a>, r: RegionId, terminator: &'static str) {
-        let last = match ssa.region_ref(r).blocks().last() {
+        let last = match ssa.region(r).blocks().last() {
             Some(&b) => b,
             None => ssa.region_mut(r).add_block(),
         };
-        if ssa.block(last).last_op().is_some_and(|o| ssa.op_ref(o).name() == terminator) {
+        if ssa.block(last).last_op().is_some_and(|o| ssa.op(o).name() == terminator) {
             return;
         }
         let regions = self.dialects.lookup(terminator).map(|e| e.default_state().regions).unwrap_or_default();
         let state = OperationState { kind: self.dialects.kind_of(terminator), regions, ..OperationState::default() };
         let t = ssa.create(terminator, state);
         // 带 region 的终结符（`scf.forall.in_parallel`）：各 region 建一个空块（同 MLIR 的 build）
-        for r in ssa.op_ref(t).regions().to_vec() {
-            if ssa.region_ref(r).blocks().is_empty() {
+        for r in ssa.op(t).regions().to_vec() {
+            if ssa.region(r).blocks().is_empty() {
                 ssa.region_mut(r).add_block();
             }
         }
@@ -1297,7 +1297,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
                     b
                 }
             };
-            let n = ssa.region_ref(r).blocks().len();
+            let n = ssa.region(r).blocks().len();
             ssa.block_mut(b).move_to(r, n);
             if self.eat("(") && !self.eat(")") {
                 loop {

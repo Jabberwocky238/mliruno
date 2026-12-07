@@ -659,18 +659,17 @@ moremath（`crates/moremath`，0.2.4）：bf16 / f16 / tf32 / u1 / u4 / i4 等�
 
 现状：`ssacfg.rs` 已拆成 `mlirformat/src/ssacfg/`（`slab.rs`、`row.rs`、`links.rs`、`op_node.rs`、`value_data.rs`、`block_data.rs`、
 `region_data.rs`、`def.rs`、`value_use.rs`、`at.rs`、`block_ops.rs`、`preorder.rs`、`mapping.rs`、`resource.rs`、`ssa_error.rs`、`mod.rs`），
-四种 Ref 已加（`op_ref.rs`、`value_ref.rs`、`block_ref.rs`、`region_ref.rs`，3453b3805）：方法体都在 Ref 上，`SsaCfg` 上的旧方法转调 Ref。
+四种 Ref 已加（`op_ref.rs`、`value_ref.rs`、`block_ref.rs`、`region_ref.rs`，3453b3805）：方法体都在 Ref 上；`SsaCfg` 上按 id 的旧方法已全部删除（0dda04420 及本次），入口已改回 `op` / `region`。
 
 目标：
 
 - 四种句柄，各一个结构体、各一个文件：`OpRef`、`ValueRef`、`BlockRef`、`RegionRef`。
 - **查询和修改都在 Ref 上**，不另设 `OpMut` 之类的类型。句柄按借用方式参数化：`OpRef<S> { ssa: S, id }`，
-  查询写在 `impl<'s, 'a> OpRef<&'s SsaCfg<'a>>`（按值取 `self`，返回的引用活到 `'s`，所以 `let xs = ssa.op_ref(o).operands();`
+  查询写在 `impl<'s, 'a> OpRef<&'s SsaCfg<'a>>`（按值取 `self`，返回的引用活到 `'s`，所以 `let xs = ssa.op(o).operands();`
   之后还能用），修改写在 `impl<'s, 'a> OpRef<&'s mut SsaCfg<'a>>`；可变句柄 `.read()` 得只读句柄。不用 `Deref` 泛型 impl：
   那样查询只能借 `&self`，临时句柄一丢返回值就失效。读写冲突由借用检查保证，不做运行时检查。
-- 入口：`ssa.op_ref(id)` / `ssa.value(v)` / `ssa.block(b)` / `ssa.region_ref(r)`（只读），`ssa.op_mut(id)` / `value_mut` /
-  `block_mut` / `region_mut`（可改）。迁移期间旧的 `ssa.op(id) -> &Operation`、`ssa.region(op, i)` 还在，所以 op / region 的只读入口
-  暂叫 `op_ref` / `region_ref`；这两个旧方法删掉后一条替换改回 `ssa.op(id)` / `ssa.region(r)`。`&Operation` 用 `OpRef::data()`。
+- 入口：`ssa.op(id)` / `ssa.value(v)` / `ssa.block(b)` / `ssa.region(r)`（只读），`ssa.op_mut(id)` / `value_mut` /
+  `block_mut` / `region_mut`（可改）。迁移期间曾暂叫 `op_ref` / `region_ref`，旧方法删完后已改回。`&Operation` 用 `OpRef::data()`。
 - 热点访问保留 `#[inline]`；产物速度不能退（bench：canonicalize 指令数）。
 
 方法去向（旧 `ssa.xxx(id, ..)` → 新）：
@@ -748,7 +747,7 @@ moremath（`crates/moremath`，0.2.4）：bf16 / f16 / tf32 / u1 / u4 / i4 等�
 | 项 | 负责 | 状态 |
 |---|---|---|
 | 11.2 拆 `ssacfg/` | jw238-e5 | 完成（5d569745e） |
-| 11.2 Ref 句柄 + mlirformat / mlirtarget / `src/main` / `exts` 调用迁移、删旧方法 | jw238-e5 | Ref 已提交（3453b3805、dffb5a522）；mlirformat / mlirtarget 已迁（b5a7ae84b），`src/main` 已迁（c356ca440），`exts/rustc_codegen_mliruno` 不用 `SsaCfg`；删旧方法等全仓库迁完 |
+| 11.2 Ref 句柄 + mlirformat / mlirtarget / `src/main` / `exts` 调用迁移、删旧方法 | jw238-e5 | Ref 已提交（3453b3805、dffb5a522）；mlirformat / mlirtarget 已迁（b5a7ae84b），`src/main` 已迁（c356ca440），`exts/rustc_codegen_mliruno` 不用 `SsaCfg`；mlirpass 由 cf / f2 迁完（fd800e300 等）；旧方法全部删除、`op_ref` / `region_ref` 改回 `op` / `region`，完成 |
 | 11.2 mlirpass `behaviors/` 调用迁移 | jw238-cf | 完成（c0e3fbbea）；bench：`Table` 单项不经 `Vec`（1a191d7dc） |
 | 11.2 mlirpass `passes/` 调用迁移 | jw238-f2 | 完成（1510d08f0、b5a0abc2f、b5b19e3f2、d20599fc7）；inline / sccp / symbol_dce 的符号查找等 e5 的 `SymbolTable`；`conversions/convert_to_llvm.rs`（同事未提交的新文件）未迁 |
 | 11.3 类型视图、`Const` 方法、fold 认常量 | jw238-cf | 完成（a489f9a70；behaviors/ 换视图 42479987a） |

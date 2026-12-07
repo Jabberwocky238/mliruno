@@ -542,9 +542,9 @@ fn process(o: &Options, dialects: &Dialects, ctx: &Context, exec: &dyn Exec, src
         Ok::<(), Failure>(())
     })();
     if let Some(m) = implicit
-        && ssa.op_ref(m).exists()
+        && ssa.op(m).exists()
     {
-        let body = ssa.region_ref(ssa.op_ref(m).region(0)).blocks()[0];
+        let body = ssa.region(ssa.op(m).region(0)).blocks()[0];
         ssa.block_mut(body).splice(At::Before(m));
         ssa.op_mut(m).erase();
     }
@@ -571,7 +571,7 @@ fn implicit_module(dialects: &Dialects, ssa: &mut SsaCfg<'_>) -> Option<OpId> {
     let top = ssa.top();
     let mut ops = ssa.block(top).ops();
     if let (Some(first), None) = (ops.next(), ops.next())
-        && ssa.op_ref(first).name() == "builtin.module"
+        && ssa.op(first).name() == "builtin.module"
     {
         return None;
     }
@@ -580,7 +580,7 @@ fn implicit_module(dialects: &Dialects, ssa: &mut SsaCfg<'_>) -> Option<OpId> {
     let mut state = Op::state(&module);
     state.kind = dialects.kind_of(&name);
     let m = ssa.create(name, state);
-    let r = ssa.op_ref(m).region(0);
+    let r = ssa.op(m).region(0);
     let body = ssa.region_mut(r).add_block();
     ssa.block_mut(top).splice(At::End(body));
     ssa.op_mut(m).insert(At::End(top));

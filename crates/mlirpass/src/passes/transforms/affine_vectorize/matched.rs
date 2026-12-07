@@ -26,7 +26,7 @@ impl Match {
     pub(super) fn buckets(ssa: &SsaCfg<'_>, matches: Vec<Match>) -> Vec<Vec<Match>> {
         let mut roots: Vec<OpId> = Vec::new();
         let mut out: Vec<Vec<Match>> = Vec::new();
-        let anc = |a: OpId, b: OpId| a == b || ssa.op_ref(b).ancestors().any(|x| x == a);
+        let anc = |a: OpId, b: OpId| a == b || ssa.op(b).ancestors().any(|x| x == a);
         for m in matches {
             let hit = (0..out.len()).find(|&i| anc(roots[i], m.op) || anc(m.op, roots[i]));
             match hit {

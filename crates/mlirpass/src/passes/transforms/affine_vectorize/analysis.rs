@@ -29,7 +29,7 @@ impl<'r, 's, 'a> Analysis<'r, 's, 'a> {
 
     /// 循环体（唯一的块）
     pub(super) fn body(&self, l: OpId) -> BlockId {
-        self.ssa.region_ref(self.ssa.op_ref(l).region(0)).blocks()[0]
+        self.ssa.region(self.ssa.op(l).region(0)).blocks()[0]
     }
 
     /// 循环的归纳变量
@@ -41,12 +41,12 @@ impl<'r, 's, 'a> Analysis<'r, 's, 'a> {
     pub(super) fn iv_owner(&self, v: ValueId) -> Option<OpId> {
         let Def::Arg(b, 0) = self.ssa.value(v).def() else { return None };
         let o = self.ssa.block(b).parent_op()?;
-        self.ssa.op_ref(o).is::<affine::ForOp>().then_some(o)
+        self.ssa.op(o).is::<affine::ForOp>().then_some(o)
     }
 
     /// `a` 是 `b` 的祖先（不含自身）
     fn is_proper_ancestor(&self, a: OpId, b: OpId) -> bool {
-        self.ssa.op_ref(b).ancestors().any(|x| x == a)
+        self.ssa.op(b).ancestors().any(|x| x == a)
     }
 
     /// 值定义在 op `l` 之内
@@ -66,14 +66,14 @@ impl<'r, 's, 'a> Analysis<'r, 's, 'a> {
     /// 把下标值经 `affine.apply` 链展开成叶子值上的表达式（叶子记在 `leaves`，表达式里写成 `d<叶子序号>`）
     pub(super) fn compose(&self, v: ValueId, leaves: &mut Vec<ValueId>) -> AffineExpr {
         if let Some(d) = self.ssa.value(v).defining_op() {
-            if let Some(c) = self.ssa.op_ref(d).get::<arith::Constant>()
+            if let Some(c) = self.ssa.op(d).get::<arith::Constant>()
                 && matches!(c.result, Type::Index)
                 && let Ok(n) = c.value.int()
                 && let Ok(n) = i64::try_from(n)
             {
                 return AffineExpr::Const(n);
             }
-            if let Some(a) = self.ssa.op_ref(d).get::<affine::ApplyOp>()
+            if let Some(a) = self.ssa.op(d).get::<affine::ApplyOp>()
                 && let Ok(m) = AffineMap::try_from(&a.map)
                 && m.results.len() == 1
             {
@@ -101,10 +101,10 @@ impl<'r, 's, 'a> Analysis<'r, 's, 'a> {
 
     /// 读写的（memref, map, map 操作数）
     pub(super) fn access(&self, o: OpId) -> Option<(ValueId, AffineMap, Vec<ValueId>, bool)> {
-        if let Some(l) = self.ssa.op_ref(o).get::<affine::LoadOp>() {
+        if let Some(l) = self.ssa.op(o).get::<affine::LoadOp>() {
             return Some((l.memref, AffineMap::try_from(&l.map).ok()?, l.indices, false));
         }
-        if let Some(s) = self.ssa.op_ref(o).get::<affine::StoreOp>() {
+        if let Some(s) = self.ssa.op(o).get::<affine::StoreOp>() {
             return Some((s.memref, AffineMap::try_from(&s.map).ok()?, s.indices, true));
         }
         None
@@ -145,22 +145,22 @@ impl<'r, 's, 'a> Analysis<'r, 's, 'a> {
     pub(super) fn vectorizable(&self, l: OpId, mut dim: Option<&mut i64>) -> bool {
         let ssa = self.ssa;
         let iv = self.iv(l);
-        for o in ssa.op_ref(l).preorder() {
-            let name = ssa.op_ref(o).name();
+        for o in ssa.op(l).preorder() {
+            let name = ssa.op(o).name();
             if name == "affine.if" {
                 return false;
             }
-            let bad_operand = ssa.op_ref(o).operands().iter().any(|&v| {
+            let bad_operand = ssa.op(o).operands().iter().any(|&v| {
                 let t = ssa.value(v).ty();
                 match MemRefType::try_from(t) {
                     Ok(m) => !Analysis::valid_elem(m.elem()),
                     Err(()) => !Analysis::valid_elem(t),
                 }
             });
-            if bad_operand || ssa.op_ref(o).results().iter().any(|&v| !Analysis::valid_elem(ssa.value(v).ty())) {
+            if bad_operand || ssa.op(o).results().iter().any(|&v| !Analysis::valid_elem(ssa.value(v).ty())) {
                 return false;
             }
-            if !ssa.op_ref(o).regions().is_empty() && name != "affine.for" {
+            if !ssa.op(o).regions().is_empty() && name != "affine.for" {
                 return false;
             }
             if name == "vector.transfer_read" || name == "vector.transfer_write" {
@@ -193,7 +193,7 @@ impl<'r, 's, 'a> Analysis<'r, 's, 'a> {
         let carried = *args.get(pos)?;
         let [u] = ssa.value(carried).uses() else { return None };
         let comb = u.op;
-        let ops = ssa.op_ref(comb).operands();
+        let ops = ssa.op(comb).operands();
         if ops.len() != 2 {
             return None;
         }
@@ -201,15 +201,15 @@ impl<'r, 's, 'a> Analysis<'r, 's, 'a> {
         if self.depends_on(reduced, args, l, &mut BTreeSet::new()) {
             return None;
         }
-        if ssa.op_ref(comb).parent_op() != Some(l) || ssa.op_ref(comb).results().len() != 1 || !self.behaviors.effects().is_free(self.cx.ctx(), ssa, comb) {
+        if ssa.op(comb).parent_op() != Some(l) || ssa.op(comb).results().len() != 1 || !self.behaviors.effects().is_free(self.cx.ctx(), ssa, comb) {
             return None;
         }
-        let r = ssa.op_ref(comb).result(0);
+        let r = ssa.op(comb).result(0);
         let [next] = ssa.value(r).uses() else { return None };
-        if ssa.op_ref(next.op).name() != "affine.yield" || next.index as usize != pos {
+        if ssa.op(next.op).name() != "affine.yield" || next.index as usize != pos {
             return None;
         }
-        Some((reduced, comb, Kind::of(ssa.op_ref(comb).name())?))
+        Some((reduced, comb, Kind::of(ssa.op(comb).name())?))
     }
 
     /// `v` 在 `l` 里的后向切片含迭代参数 `args`
@@ -224,16 +224,16 @@ impl<'r, 's, 'a> Analysis<'r, 's, 'a> {
         if !self.defined_inside(v, l) {
             return false;
         }
-        let mut operands: Vec<ValueId> = self.ssa.op_ref(d).operands().to_vec();
-        for o in self.ssa.op_ref(d).preorder().skip(1) {
-            operands.extend_from_slice(self.ssa.op_ref(o).operands());
+        let mut operands: Vec<ValueId> = self.ssa.op(d).operands().to_vec();
+        for o in self.ssa.op(d).preorder().skip(1) {
+            operands.extend_from_slice(self.ssa.op(o).operands());
         }
         operands.into_iter().any(|x| self.depends_on(x, args, l, seen))
     }
 
     /// 循环可并行时给出各迭代参数的归约（MLIR `isLoopParallel`）
     pub(super) fn parallel(&self, l: OpId, reductions: bool) -> Option<Vec<Reduction>> {
-        let f = self.ssa.op_ref(l).get::<affine::ForOp>()?;
+        let f = self.ssa.op(l).get::<affine::ForOp>()?;
         let n = f.inits.len();
         if n > 0 && !reductions {
             return None;
@@ -263,8 +263,8 @@ impl<'r, 's, 'a> Analysis<'r, 's, 'a> {
     fn memory_parallel(&self, l: OpId) -> bool {
         let ssa = self.ssa;
         let mut accesses = Vec::new();
-        for o in ssa.op_ref(l).preorder() {
-            match ssa.op_ref(o).name() {
+        for o in ssa.op(l).preorder() {
+            match ssa.op(o).name() {
                 "affine.load" | "affine.store" => {
                     let Some(a) = self.access(o) else { return false };
                     if !self.locally_allocated(a.0, l) {

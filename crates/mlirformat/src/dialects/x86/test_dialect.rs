@@ -31,7 +31,7 @@ fn in_func(ssa: &mut SsaCfg<'static>, fill: impl Fn(&mut SsaCfg<'static>, Region
     let mut draft = SsaCfg::new();
     let dr = draft.create_region();
     fill(&mut draft, dr);
-    let inputs = draft.block(draft.region_ref(dr).blocks()[0]).args().iter().map(|&v| draft.value(v).ty().clone().into_static()).collect();
+    let inputs = draft.block(draft.region(dr).blocks()[0]).args().iter().map(|&v| draft.value(v).ty().clone().into_static()).collect();
     let func = FuncOp {
         sym_name: "f".into(),
         function_type: Type::Function(alloc::boxed::Box::new(FunctionType { inputs, results: Vec::new() })),
@@ -40,14 +40,14 @@ fn in_func(ssa: &mut SsaCfg<'static>, fill: impl Fn(&mut SsaCfg<'static>, Region
     let top = ssa.top();
     let op = ssa.create("func.func", func.state());
     ssa.op_mut(op).insert(At::End(top));
-    let r = ssa.op_ref(op).region(0);
+    let r = ssa.op(op).region(0);
     fill(ssa, r);
     r
 }
 
 /// IR 文字里第一个 func.func 的函数体
 fn func_body(ssa: &SsaCfg<'_>) -> RegionId {
-    ssa.op_ref(ssa.block(ssa.top()).first_op().unwrap()).region(0)
+    ssa.op(ssa.block(ssa.top()).first_op().unwrap()).region(0)
 }
 
 #[test]
@@ -103,10 +103,10 @@ fn round_trip() {
     let r = in_func(&mut ssa, |s, r| {
         ds.parse_asm("x86", &ctx, s, r, src).unwrap();
     });
-    let entry = ssa.region_ref(r).blocks()[0];
+    let entry = ssa.region(r).blocks()[0];
     let ops: Vec<_> = ssa.block(entry).ops().collect();
     // 数据流：sub ecx 读的 ecx 是 add 之前的入口值，adc 读的条件标志是 add rax, 1 的
-    assert_eq!(ssa.op_ref(ops[7]).get::<AdcRi>().unwrap().flags, ssa.op_ref(ops[6]).result(1));
+    assert_eq!(ssa.op(ops[7]).get::<AdcRi>().unwrap().flags, ssa.op(ops[6]).result(1));
     assert_eq!(mc_bytes(&ds, &ctx, &ssa, r), expect);
     assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), src);
 
@@ -155,9 +155,9 @@ fn branches() {
         ds.parse_asm("x86", &ctx, s, r, src).unwrap();
     });
     // 入口、.Lloop、jne、.Ldone、mov…jmp、.Lend 共 6 块
-    let blocks = ssa.region_ref(r).blocks().to_vec();
+    let blocks = ssa.region(r).blocks().to_vec();
     assert_eq!(blocks.len(), 6);
-    let je = ssa.op_ref(ssa.block(blocks[0]).last_op().unwrap()).get::<JccRel8>().unwrap();
+    let je = ssa.op(ssa.block(blocks[0]).last_op().unwrap()).get::<JccRel8>().unwrap();
     assert_eq!((je.cond, je.dest, je.fall), (4, blocks[3], blocks[1]));
 
     let (bytes, fixups) = ds.print_mc(&ctx, &ssa, r).unwrap().into_parts();
@@ -182,7 +182,7 @@ fn branches() {
     let mut m = SsaCfg::new();
     let mr = m.create_region();
     ds.parse_mc("x86", &ctx, &mut m, mr, &expect).unwrap();
-    assert_eq!(m.region_ref(mr).blocks().len(), 6);
+    assert_eq!(m.region(mr).blocks().len(), 6);
     assert_eq!(ds.print_asm(&ctx, &m, mr).unwrap(), asm.replace("call foo", "call 0"));
     assert_eq!(mc_bytes(&ds, &ctx, &m, mr), expect);
 }
@@ -263,11 +263,11 @@ fn vector_dual_identity() {
     let r = in_func(&mut ssa, |s, r| {
         ds.parse_asm("x86", &ctx, s, r, src).unwrap();
     });
-    let ops: Vec<_> = ssa.block(ssa.region_ref(r).blocks()[0]).ops().collect();
+    let ops: Vec<_> = ssa.block(ssa.region(r).blocks()[0]).ops().collect();
     // 数据流：vdpps 读的 ymm0 是 vrsqrtps 的结果，vcvtneps2bf16 读的 ymm7 是 vdpbf16ps 的结果，tdpbsud 累加 tilezero 的结果
-    assert_eq!(ssa.op_ref(ops[1]).get::<DotOp>().unwrap().a, ssa.op_ref(ops[0]).result(0));
-    assert_eq!(ssa.op_ref(ops[5]).get::<CvtPackedF32ToBF16Op>().unwrap().a, ssa.op_ref(ops[4]).result(0));
-    assert_eq!(ssa.op_ref(ops[7]).get::<TileMulIOp>().unwrap().acc, ssa.op_ref(ops[6]).result(0));
+    assert_eq!(ssa.op(ops[1]).get::<DotOp>().unwrap().a, ssa.op(ops[0]).result(0));
+    assert_eq!(ssa.op(ops[5]).get::<CvtPackedF32ToBF16Op>().unwrap().a, ssa.op(ops[4]).result(0));
+    assert_eq!(ssa.op(ops[7]).get::<TileMulIOp>().unwrap().acc, ssa.op(ops[6]).result(0));
     assert_eq!(mc_bytes(&ds, &ctx, &ssa, r), expect);
     assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), src);
 

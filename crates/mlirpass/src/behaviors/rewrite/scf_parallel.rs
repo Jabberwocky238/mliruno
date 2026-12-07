@@ -17,7 +17,7 @@ pub(super) fn register(t: &mut RuleTable) {
 
 /// 循环体块
 fn body(rw: &Rewriter<'_, '_>, region: mlircontext::RegionId) -> Option<mlircontext::BlockId> {
-    rw.ssa().region_ref(region).blocks().first().copied()
+    rw.ssa().region(region).blocks().first().copied()
 }
 
 /// 只迭代 0 次的维让整个循环消失；只迭代 1 次的维去掉、归纳变量换成下界（MLIR 的
@@ -60,7 +60,7 @@ impl<'a> Rule<'a> for ParallelOpSingleOrZeroIterationDimsFolder {
             for &o in body_ops {
                 rw.clone(o, &mut map, At::Before(op));
             }
-            let Some(reduce) = rw.ssa().op_ref(term).get::<scf::ReduceOp>() else { return false };
+            let Some(reduce) = rw.ssa().op(term).get::<scf::ReduceOp>() else { return false };
             let mut results = Vec::with_capacity(r.init_vals.len());
             for (i, &red) in reduce.reductions.iter().enumerate() {
                 let rb = body(rw, red).expect("归约 region 有块");
@@ -72,7 +72,7 @@ impl<'a> Rule<'a> for ParallelOpSingleOrZeroIterationDimsFolder {
                 for &o in red_ops {
                     rw.clone(o, &mut map, At::Before(op));
                 }
-                let Some(ret) = rw.ssa().op_ref(ret).get::<scf::ReduceReturnOp>() else { return false };
+                let Some(ret) = rw.ssa().op(ret).get::<scf::ReduceReturnOp>() else { return false };
                 results.push(map.value(ret.result));
             }
             rw.replace(op, &results);
@@ -92,9 +92,9 @@ impl<'a> Rule<'a> for ParallelOpSingleOrZeroIterationDimsFolder {
             },
             op,
         );
-        let nr = rw.ssa().op_ref(new_op).region(0);
+        let nr = rw.ssa().op(new_op).region(0);
         rw.clone_region(r.region, nr, &mut map);
-        let res = rw.ssa().op_ref(new_op).results().to_vec();
+        let res = rw.ssa().op(new_op).results().to_vec();
         rw.replace(op, &res);
         true
     }
@@ -114,7 +114,7 @@ impl<'a> Rule<'a> for MergeNestedParallelLoops {
             return false;
         }
         let Some(inner_op) = ssa.block(outer_body).first_op() else { return false };
-        let Some(inner) = ssa.op_ref(inner_op).get::<scf::ParallelOp>() else { return false };
+        let Some(inner) = ssa.op(inner_op).get::<scf::ParallelOp>() else { return false };
         let outer_args = ssa.block(outer_body).args().to_vec();
         if outer_args.iter().any(|a| inner.lower_bound.contains(a) || inner.upper_bound.contains(a) || inner.step.contains(a)) {
             return false;
@@ -135,7 +135,7 @@ impl<'a> Rule<'a> for MergeNestedParallelLoops {
             },
             op,
         );
-        let nr = rw.ssa().op_ref(new_op).region(0);
+        let nr = rw.ssa().op(new_op).region(0);
         let nb = rw.add_block(nr);
         let index = mlircontext::Type::Index.into_static();
         let ivs: Vec<ValueId> = (0..outer_args.len() + inner_args.len()).map(|_| rw.add_arg(nb, index.clone())).collect();

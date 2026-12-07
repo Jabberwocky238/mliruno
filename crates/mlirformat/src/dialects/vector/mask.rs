@@ -23,14 +23,14 @@ impl<'a> IRParse<'a> for MaskOp {
         }
         op.mask_region = p.region(ctx, ssa)?;
         // 隐式终结符（MLIR 的 `MaskOp::ensureTerminator`）：只有一个 op 时交出它的结果，否则不带 operand
-        let block = match ssa.region_ref(op.mask_region).blocks().first() {
+        let block = match ssa.region(op.mask_region).blocks().first() {
             Some(&b) => b,
             None => ssa.region_mut(op.mask_region).add_block(),
         };
         let ops: Vec<_> = ssa.block(block).ops().collect();
         match ops[..] {
-            [o] if ssa.op_ref(o).name() != "vector.yield" => {
-                let results = ssa.op_ref(o).results().to_vec();
+            [o] if ssa.op(o).name() != "vector.yield" => {
+                let results = ssa.op(o).results().to_vec();
                 p.emit_by_name(ssa, block, "vector.yield", &results, &[], Vec::new());
             }
             _ => p.close_region(ssa, op.mask_region, "vector.yield"),
@@ -57,7 +57,7 @@ impl IRPrint for MaskOp {
             out.push_str(&format!(", {}", p.value(*v)));
         }
         out.push_str(" { ");
-        if let Some(o) = ssa.region_ref(self.mask_region).blocks().first().and_then(|b| ssa.block(*b).ops().next()) {
+        if let Some(o) = ssa.region(self.mask_region).blocks().first().and_then(|b| ssa.block(*b).ops().next()) {
             out.push_str(&p.op_inline(ctx, ssa, o));
         }
         out.push_str(" }");

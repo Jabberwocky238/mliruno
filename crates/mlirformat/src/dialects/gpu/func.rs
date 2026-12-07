@@ -103,7 +103,7 @@ impl IRPrint for Func {
             Some(Attribute::Str { lit, .. }) => String::from(&**lit),
             _ => String::new(),
         };
-        let entry = ssa.region_ref(self.body).blocks().first().copied();
+        let entry = ssa.region(self.body).blocks().first().copied();
         let mut out = format!(" {}", crate::Printer::symbol_text(&name));
         out.push_str(&print_args(p, ssa, entry, inputs, &self.arg_attrs));
         out.push_str(&print_results(results, &self.res_attrs));

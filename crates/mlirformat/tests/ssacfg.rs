@@ -121,16 +121,16 @@ fn create_and_get() {
     let top = ir.top();
     let c = ir.create("test.arg", OperationState::default().result(Type::int(32)));
     ir.op_mut(c).insert(At::End(top));
-    let v = ir.op_ref(c).result(0);
+    let v = ir.op(c).result(0);
     let add = ir.create("test.add", OperationState::default().operand(v).operand(v).result(Type::int(32)));
     ir.op_mut(add).insert(At::End(top));
 
-    assert!(ir.op_ref(add).is::<AddOp>());
-    assert!(!ir.op_ref(c).is::<AddOp>());
-    let a = ir.op_ref(add).get::<AddOp>().unwrap();
+    assert!(ir.op(add).is::<AddOp>());
+    assert!(!ir.op(c).is::<AddOp>());
+    let a = ir.op(add).get::<AddOp>().unwrap();
     assert_eq!((a.lhs, a.rhs, &a.ty), (v, v, &Type::int(32)));
     assert_eq!(ir.value(v).uses().len(), 2);
-    assert_eq!(ir.op_ref(add).data().operand_group(1), &[v]);
+    assert_eq!(ir.op(add).data().operand_group(1), &[v]);
 }
 
 #[test]

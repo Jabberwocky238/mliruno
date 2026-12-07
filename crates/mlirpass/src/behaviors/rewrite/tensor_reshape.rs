@@ -204,7 +204,7 @@ fn expand(rw: &mut Rewriter<'_, '_>, src: ValueId, gs: &[Vec<usize>], shape: &[B
         },
         before,
     );
-    rw.ssa().op_ref(n).result(0)
+    rw.ssa().op(n).result(0)
 }
 
 /// 新建 `tensor.collapse_shape`
@@ -218,7 +218,7 @@ fn collapse(rw: &mut Rewriter<'_, '_>, src: ValueId, gs: &[Vec<usize>], result: 
         },
         before,
     );
-    rw.ssa().op_ref(n).result(0)
+    rw.ssa().op(n).result(0)
 }
 
 /// 新建 `tensor.cast`
@@ -231,7 +231,7 @@ fn cast(rw: &mut Rewriter<'_, '_>, v: ValueId, ty: Type<'static>, before: OpId) 
         },
         before,
     );
-    rw.ssa().op_ref(c).result(0)
+    rw.ssa().op(c).result(0)
 }
 
 /// `v` 由可以并进使用者的 `tensor.cast` 得来时，cast 的源（MLIR 的 `canFoldIntoConsumerOp`）
@@ -365,7 +365,7 @@ fn muli_nsw(rw: &mut Rewriter<'_, '_>, a: ValueId, b: ValueId, before: OpId) -> 
         },
         before,
     );
-    rw.ssa().op_ref(n).result(0)
+    rw.ssa().op(n).result(0)
 }
 
 /// `expand(collapse(x))`：组内形状一致时合成一个 `collapse` / `expand`（MLIR 的 `ComposeExpandOfCollapseOp`）
@@ -504,7 +504,7 @@ fn reshape_splat(rw: &mut Rewriter<'_, '_>, src: ValueId, result: &Type<'static>
         },
         op,
     );
-    let v = rw.ssa().op_ref(n).result(0);
+    let v = rw.ssa().op(n).result(0);
     rw.replace(op, &[v]);
     true
 }
@@ -523,7 +523,7 @@ fn reshape_from_elements(rw: &mut Rewriter<'_, '_>, src: ValueId, result: &Type<
         },
         op,
     );
-    let v = rw.ssa().op_ref(n).result(0);
+    let v = rw.ssa().op(n).result(0);
     rw.replace(op, &[v]);
     true
 }

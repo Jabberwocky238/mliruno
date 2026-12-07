@@ -61,7 +61,7 @@ impl Flow {
     pub(crate) fn commit(&mut self, ssa: &SsaCfg<'_>, op: OpId) {
         for (i, unit) in self.defs.drain(..).enumerate() {
             if let Some(unit) = unit {
-                self.current.insert(unit, ssa.op_ref(op).result(i));
+                self.current.insert(unit, ssa.op(op).result(i));
             }
         }
     }
@@ -74,7 +74,7 @@ impl Flow {
     /// 当前块最后一个 op 是终结 op
     fn ends_with_terminator(&self, ssa: &SsaCfg<'_>, dialects: &Dialects) -> bool {
         ssa.block(self.block).last_op()
-            .and_then(|op| dialects.entry(ssa.op_ref(op).data()))
+            .and_then(|op| dialects.entry(ssa.op(op).data()))
             .is_some_and(|e| e.traits().contains(&Traits::IS_TERMINATOR))
     }
 
@@ -128,9 +128,9 @@ impl Flow {
         self.outs.insert(self.block, core::mem::take(&mut self.current));
         // 边：（前驱，跳转 op，第几个 successor，目标块）
         let mut edges = Vec::new();
-        for &b in ssa.region_ref(region).blocks() {
+        for &b in ssa.region(region).blocks() {
             for op in ssa.block(b).ops() {
-                for (j, &s) in ssa.op_ref(op).successors().iter().enumerate() {
+                for (j, &s) in ssa.op(op).successors().iter().enumerate() {
                     edges.push((b, op, j, s));
                 }
             }
@@ -157,9 +157,9 @@ impl Flow {
         // successor operand：跳转 op 的最后 n 个 operand 分组依次对应它的 n 个 successor（SPEC 6.9）
         for (p, op, j, s) in edges {
             let vals: Vec<ValueId> = self.ins.get(&s).map_or(Vec::new(), |ins| ins.iter().map(|(u, _)| self.outs[&p][u]).collect());
-            let (groups, n) = (ssa.op_ref(op).data().group_sizes(Part::Operands).len(), ssa.op_ref(op).successors().len());
+            let (groups, n) = (ssa.op(op).data().group_sizes(Part::Operands).len(), ssa.op(op).successors().len());
             if groups < n {
-                return Err(ParseError::new(at, alloc::format!("`{}` 缺少 successor operand 分组", &**ssa.op_ref(op).data().name())));
+                return Err(ParseError::new(at, alloc::format!("`{}` 缺少 successor operand 分组", &**ssa.op(op).data().name())));
             }
             ssa.op_mut(op).set_operand_group(groups - n + j, &vals);
         }

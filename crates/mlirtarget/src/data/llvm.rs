@@ -30,8 +30,8 @@ impl<'a> GlobalData<'a> for GlobalOp {
                 return Err(err(&format!("初值 {} 字节，类型 {size} 字节", bytes.len())));
             }
             if !self.constant && bytes.iter().all(|&b| b == 0) { Init::Zero(size) } else { Init::Bytes { bytes, relocs: Vec::new() } }
-        } else if let Some(&entry) = ssa.region_ref(self.initializer).blocks().first() {
-            let ret = ssa.block(entry).ops().last().and_then(|o| ssa.op_ref(o).get::<ReturnOp>()).ok_or_else(|| err("initializer 没有以 llvm.return 结束"))?;
+        } else if let Some(&entry) = ssa.region(self.initializer).blocks().first() {
+            let ret = ssa.block(entry).ops().last().and_then(|o| ssa.op(o).get::<ReturnOp>()).ok_or_else(|| err("initializer 没有以 llvm.return 结束"))?;
             let &[v] = ret.arg.as_slice() else { return Err(err("llvm.return 应返回一个值")) };
             let mut bytes = vec![0u8; size as usize];
             let mut relocs = Vec::new();
@@ -73,10 +73,10 @@ fn dense_bytes(a: &Attribute<'_>, layout: &Layout) -> Result<Vec<u8>, String> {
 /// 把值 `v`（类型的文字为 `ty`）算出来，写进 `bytes[at..]`；地址记进 `relocs`
 fn eval(ssa: &SsaCfg<'_>, v: ValueId, ty: &str, at: u64, bytes: &mut [u8], relocs: &mut Vec<DataReloc>, layout: &Layout) -> Result<(), String> {
     let Some(op) = ssa.value(v).defining_op() else { return Err("初值用到块参数".into()) };
-    match ssa.op_ref(op).name() {
+    match ssa.op(op).name() {
         "llvm.mlir.undef" | "llvm.mlir.zero" | "llvm.mlir.poison" => Ok(()),
         "llvm.mlir.constant" => {
-            let c = ssa.op_ref(op).get::<ConstantOp>().ok_or("坏的 llvm.mlir.constant")?;
+            let c = ssa.op(op).get::<ConstantOp>().ok_or("坏的 llvm.mlir.constant")?;
             let b = match &c.value {
                 Attribute::Int { lit, .. } => {
                     let n = size_of(ty, layout).ok_or_else(|| format!("不支持的类型 {ty}"))?;
@@ -90,14 +90,14 @@ fn eval(ssa: &SsaCfg<'_>, v: ValueId, ty: &str, at: u64, bytes: &mut [u8], reloc
             Ok(())
         }
         "llvm.mlir.addressof" => {
-            let a = ssa.op_ref(op).get::<AddressOfOp>().ok_or("坏的 llvm.mlir.addressof")?;
+            let a = ssa.op(op).get::<AddressOfOp>().ok_or("坏的 llvm.mlir.addressof")?;
             let Attribute::SymbolRef(path) = &a.global_name else { return Err("addressof 的不是符号".into()) };
             let symbol = path.last().map(|s| String::from(&**s)).ok_or("空的符号")?;
             relocs.push(DataReloc { offset: at, symbol, addend: 0 });
             Ok(())
         }
         "llvm.insertvalue" => {
-            let ins = ssa.op_ref(op).get::<InsertValueOp>().ok_or("坏的 llvm.insertvalue")?;
+            let ins = ssa.op(op).get::<InsertValueOp>().ok_or("坏的 llvm.insertvalue")?;
             let pos = ins.position.dense_values().ok_or("坏的 position")?;
             eval(ssa, ins.container, ty, at, bytes, relocs, layout)?;
             let (off, field) = field_at(ty, &pos, layout).ok_or_else(|| format!("{ty} 里找不到字段 {pos:?}"))?;
