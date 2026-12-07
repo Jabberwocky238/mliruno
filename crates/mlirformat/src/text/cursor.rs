@@ -608,6 +608,10 @@ impl<'s, 'a> Cursor<'s, 'a> {
                 if ext.body.is_none() && let Some(def) = self.aliases.get(&self.src[start..self.pos]).copied() {
                     return self.at_alias(def, Self::attr);
                 }
+                let ext = match ext.body.as_deref().and_then(|b| fastmath_body(&ext.name, b)) {
+                    Some(b) => Extended { body: Some(Str::from(b)), ..ext },
+                    None => ext,
+                };
                 Attribute::Extended { ext: Box::new(ext), ty: if bare { None } else { self.opt_ty()? } }
             }
             b'-' | b'+' | b'0'..=b'9' => self.number_attr(bare)?,
@@ -1347,4 +1351,28 @@ fn is_canonical_int(lit: &str, signedness: Signedness, width: u32) -> bool {
     let unsigned = signedness == Signedness::Unsigned;
     let (lo, hi) = if unsigned { (0, (1i128 << width) - 1) } else { (-(1i128 << (width - 1)), (1i128 << (width - 1)) - 1) };
     (lo..=hi).contains(&v)
+}
+
+/// `#arith.fastmath<..>` / `#llvm.fastmath<..>` 的体按 MLIR 位枚举的打印规范：标志按声明顺序，全有写 `fast`，
+/// 全无写 `none`。已经规范（或不是这两个属性、写法不认识）时为 `None`
+pub(crate) fn fastmath_body(name: &str, body: &str) -> Option<String> {
+    const FLAGS: [&str; 7] = ["reassoc", "nnan", "ninf", "nsz", "arcp", "contract", "afn"];
+    if name != "arith.fastmath" && name != "llvm.fastmath" {
+        return None;
+    }
+    let inner = body.strip_prefix('<')?.strip_suffix('>')?;
+    let mut bits = 0u8;
+    for w in inner.split(',').map(str::trim) {
+        bits |= match w {
+            "fast" => 0x7f,
+            "none" => 0,
+            w => 1 << FLAGS.iter().position(|f| *f == w)?,
+        };
+    }
+    let out = match bits {
+        0x7f => String::from("<fast>"),
+        0 => String::from("<none>"),
+        _ => format!("<{}>", FLAGS.iter().enumerate().filter(|(i, _)| bits & (1 << i) != 0).map(|(_, f)| *f).collect::<Vec<_>>().join(",")),
+    };
+    (out != body).then_some(out)
 }

@@ -134,7 +134,8 @@ fn parse_dialect_attr(p: &mut Cursor<'_, '_>, ns: &str) -> Result<Attribute<'sta
         return Ok(Attribute::Extended { ext: Box::new(Extended { name: Str::from(String::from(name)), body: Some(Str::from(format!("<{mnemonic} {word}>"))), params: Vec::new() }), ty: None });
     }
     let body = p.group_text()?;
-    Ok(Attribute::Extended { ext: Box::new(Extended { name: Str::from(String::from(ns)), body: Some(Str::from(String::from(body))), params: Vec::new() }), ty: None })
+    let body = crate::text::fastmath_body(ns, body).unwrap_or_else(|| String::from(body));
+    Ok(Attribute::Extended { ext: Box::new(Extended { name: Str::from(String::from(ns)), body: Some(Str::from(body)), params: Vec::new() }), ty: None })
 }
 
 fn print_dialect_attr(a: &Attribute<'_>, ns: &str) -> String {

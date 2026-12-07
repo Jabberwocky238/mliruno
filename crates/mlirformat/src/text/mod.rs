@@ -4,4 +4,5 @@ mod cursor;
 mod printer;
 
 pub use cursor::{parse_attr, parse_type, Cursor};
+pub(crate) use cursor::fastmath_body;
 pub use printer::Printer;
