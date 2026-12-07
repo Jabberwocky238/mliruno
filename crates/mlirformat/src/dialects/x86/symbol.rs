@@ -26,8 +26,8 @@ impl Symbol {
     /// 汇编写法：`foo`、`foo+16`、`foo-8`
     pub(super) fn asm(&self) -> String {
         match self.addend {
-            0 => self.name.clone(),
-            a => format!("{}{a:+}", self.name),
+            0 => self.asm_name(),
+            a => format!("{}{a:+}", self.asm_name()),
         }
     }
 
@@ -39,9 +39,19 @@ impl Symbol {
         a
     }
 
-    /// 读汇编 `foo`、`foo+16`、`foo-8`
+    /// 汇编里的名字：与寄存器同名、或不是普通标识符时加引号（`"al"`）
+    fn asm_name(&self) -> String {
+        let plain = self.name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.') && !self.name.is_empty();
+        let reg = super::reg::Gpr::from_asm(&self.name.to_ascii_lowercase()).is_some();
+        if plain && !reg { self.name.clone() } else { format!("\"{}\"", self.name) }
+    }
+
+    /// 读汇编 `foo`、`foo+16`、`foo-8`；名字可加引号（`"al"`）
     pub(super) fn asm_parse(p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
-        let name = p.ident()?.to_string();
+        let name = match p.quoted() {
+            Some(q) => q.to_string(),
+            None => p.ident()?.to_string(),
+        };
         if name.starts_with(|c: char| c.is_ascii_digit()) {
             return p.err("符号名不能以数字开头");
         }

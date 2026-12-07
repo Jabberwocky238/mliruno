@@ -139,6 +139,15 @@ impl Mem {
             first = false;
             p.ws();
             let save = p.pos();
+            // 带引号的符号（`["al"]`：与寄存器同名的符号）
+            if p.quoted().is_some() {
+                if neg || matches!(m.disp, Disp::Symbol(_)) {
+                    return p.err("符号位移只能有一个，且不能取负");
+                }
+                p.reset(save);
+                m.disp = Disp::Symbol(Symbol::asm_parse(p)?);
+                continue;
+            }
             let w = p.word()?;
             if (w == "rip" || w == "eip") && !neg {
                 m.rip = true;

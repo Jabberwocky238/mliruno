@@ -214,6 +214,7 @@ fn vex_spec(t: &str) -> Result<Vx, String> {
             "0F38" => v.map = 2,
             "0F3A" => v.map = 3,
             "MAP4" if esc == Esc::Evex => v.map = 4,
+            "MAP7" => v.map = 7,
             "ND" if esc == Esc::Evex => v.nd = true,
             "NF" if esc == Esc::Evex => v.nf = true,
             p if esc == Esc::Evex && p.strip_prefix("SC").and_then(|n| n.parse::<u8>().ok()).is_some_and(|n| n < 16) => v.scc = p[2..].parse().ok(),
@@ -229,7 +230,8 @@ fn vex_spec(t: &str) -> Result<Vx, String> {
     if !has_l || v.map == 0 {
         return Err(format!("mcfmt: `{t}` 缺长度或 opcode 表"));
     }
-    if esc == Esc::Vex && ((v.map > 3) != xop || v.l == Some(2)) {
+    // VEX 的表 7：APX / MSR_IMM 的 `rdmsr r64, imm32` 等
+    if esc == Esc::Vex && (((v.map > 3) != xop && v.map != 7) || v.l == Some(2)) {
         return Err(format!("mcfmt: `{t}`：VEX 没有这个表 / 长度"));
     }
     Ok(v)

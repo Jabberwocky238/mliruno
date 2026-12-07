@@ -43,7 +43,7 @@ WIMM = {
     "i16i8imm": (16, "ib"), "i32i8imm": (32, "ib"), "i64i8imm": (64, "ib"),
 }
 PP = {"PS": None, "NoPrfx": None, "PD": "66", "XS": "F3", "XD": "F2"}
-MAP = {"TB": "0F", "T8": "0F38", "TA": "0F3A", "T_MAP4": "MAP4", "T_MAP5": "MAP5", "T_MAP6": "MAP6", "XOP8": "08", "XOP9": "09", "XOPA": "0A"}
+MAP = {"TB": "0F", "T8": "0F38", "TA": "0F3A", "T_MAP4": "MAP4", "T_MAP5": "MAP5", "T_MAP7": "MAP7", "T_MAP6": "MAP6", "XOP8": "08", "XOP9": "09", "XOPA": "0A"}
 # 隐式读写的寄存器 → （Opnd 写法，编号，字段名）
 IMPLICIT = {}
 for _n, _names in enumerate([("RAX", "EAX", "AX", "AL"), ("RCX", "ECX", "CX", "CL"), ("RDX", "EDX", "DX", "DL"), ("RBX", "EBX", "BX", "BL"),
@@ -452,7 +452,7 @@ def row_of(r):
     w = r.get("hasREX_W")
     # 地址宽度由寄存器定（enqcmd / movdir64b / umonitor）：AdSize32 的行带 `67`（64 位模式才出）
     adsize = r.get("AdSize")
-    if adsize != "AdSizeX" and form != "RawFrmMemOffs" and ((enc != "EncNormal" and not (enc == "EncEVEX" and adsize == "AdSize32")) or form in ("RawFrmDst", "RawFrmSrc", "RawFrmDstSrc")):
+    if adsize != "AdSizeX" and form != "RawFrmMemOffs" and ((enc != "EncNormal" and not (enc == "EncEVEX" and adsize in ("AdSize32", "AdSize64"))) or form in ("RawFrmDst", "RawFrmSrc", "RawFrmDstSrc")):
         return None
     # `mov r16, sreg` 与 `mov r32, sreg` 同一编码（llvm-mc 都不带 `66`，按模式改写成 eax / ax）
     if r["name"] in ("MOV16rs", "MOV32rs"):
@@ -680,7 +680,8 @@ def rust_op(name, rows):
     seen = {}
     ambiguous = False
     for y in rows:
-        regs = tuple((k, v) for _, k, v in y["ops"] if k != "M")
+        # 立即数的位宽不在 IR 里（只是个数），不能用来区分行
+        regs = tuple((k, v) for _, k, v in y["ops"] if k not in ("M", "I"))
         sizes = (y["mem"], y["bc"][0] if y["bc"] else None)
         if regs in seen and seen[regs] != sizes:
             ambiguous = True

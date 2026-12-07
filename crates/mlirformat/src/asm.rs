@@ -195,6 +195,15 @@ impl<'s> AsmCursor<'s> {
         if self.eat(s) { Ok(()) } else { self.err(alloc::format!("应为 `{s}`")) }
     }
 
+    /// 带引号的名字（`"al"`，与寄存器同名或含特殊字符的符号）：引号里的原文；不是引号开头时不动、给 `None`
+    pub fn quoted(&mut self) -> Option<&'s str> {
+        self.ws();
+        let rest = self.rest().strip_prefix('"')?;
+        let n = rest.find('"')?;
+        self.pos += n + 2;
+        Some(&rest[..n])
+    }
+
     /// 符号名、标签名：同 [`word`](Self::word)，但取原文（分大小写）
     pub fn ident(&mut self) -> Result<&'s str, ParseError> {
         let n = self.word()?.len();

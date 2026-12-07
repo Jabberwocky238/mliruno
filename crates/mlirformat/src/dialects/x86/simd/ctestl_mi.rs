@@ -31,6 +31,9 @@ pub struct CtestlMi {
     /// 内存操作数的倍数、位移等
     #[attr]
     pub addr: Addr,
+    /// 内存宽度（字节；0：由寄存器定）
+    #[attr]
+    pub msize: u16,
     /// 立即数
     #[attr]
     pub imm: i64,
@@ -51,13 +54,13 @@ const FLAGS: Flags = Flags { read: true, write: true, uses: &[], defs: &[], kwb:
 
 impl<'a> SdmInsn<'a> for CtestlMi {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {
-        let v = Vals { defs: vec![self.eflags.to_type()], uses: vec![self.flags], mem: Mem::of(self.base, self.index, &self.addr), imm: self.imm, dfv: Some(self.dfv), enc: self.enc, ..Vals::default() };
+        let v = Vals { defs: vec![self.eflags.to_type()], uses: vec![self.flags], mem: Mem::of(self.base, self.index, &self.addr), msize: self.msize, imm: self.imm, dfv: Some(self.dfv), enc: self.enc, ..Vals::default() };
         args(ROLES, FLAGS, &v, ssa, "x86.ctestl_mi")
     }
 
     fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {
         let v = bind(Self::SDM, ROLES, FLAGS, d, ssa, p, "x86.ctestl_mi")?;
         let mut u = v.uses.iter().copied();
-        Ok(Self { flags: u.next().unwrap_or_default(), base: v.mem.base, index: v.mem.index, addr: v.mem.addr(), imm: v.imm, dfv: v.dfv.unwrap_or(0), enc: v.enc, eflags: Eflags, ..Self::default() })
+        Ok(Self { flags: u.next().unwrap_or_default(), base: v.mem.base, index: v.mem.index, addr: v.mem.addr(), msize: v.msize, imm: v.imm, dfv: v.dfv.unwrap_or(0), enc: v.enc, eflags: Eflags, ..Self::default() })
     }
 }

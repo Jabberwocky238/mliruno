@@ -26,6 +26,9 @@ pub struct AndNfMi {
     /// 内存操作数的倍数、位移等
     #[attr]
     pub addr: Addr,
+    /// 内存宽度（字节；0：由寄存器定）
+    #[attr]
+    pub msize: u16,
     /// 立即数
     #[attr]
     pub imm: i64,
@@ -40,12 +43,12 @@ const FLAGS: Flags = Flags { read: false, write: false, uses: &[], defs: &[], kw
 
 impl<'a> SdmInsn<'a> for AndNfMi {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {
-        let v = Vals { mem: Mem::of(self.base, self.index, &self.addr), imm: self.imm, enc: self.enc, ..Vals::default() };
+        let v = Vals { mem: Mem::of(self.base, self.index, &self.addr), msize: self.msize, imm: self.imm, enc: self.enc, ..Vals::default() };
         args(ROLES, FLAGS, &v, ssa, "x86.and_nf_mi")
     }
 
     fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {
         let v = bind(Self::SDM, ROLES, FLAGS, d, ssa, p, "x86.and_nf_mi")?;
-        Ok(Self { base: v.mem.base, index: v.mem.index, addr: v.mem.addr(), imm: v.imm, enc: v.enc, ..Self::default() })
+        Ok(Self { base: v.mem.base, index: v.mem.index, addr: v.mem.addr(), msize: v.msize, imm: v.imm, enc: v.enc, ..Self::default() })
     }
 }
