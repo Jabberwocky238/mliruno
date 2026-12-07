@@ -197,6 +197,10 @@ def form_slots(form, n, has_v):
         seq = ["M"] + (["V"] if has_v else []) + ["R"]
     elif m:
         seq = (["V"] if has_v else []) + ["M"]
+    elif form == "AddRegFrm":
+        seq = ["O"]
+    elif form == "RawFrm":
+        seq = []
     elif re.fullmatch(r"MRM_[0-9A-F]{2}", form):
         # ModRM 是写死的一个字节（`fldz` 的 D9 EE）：当作 opcode 的最后一个字节
         seq = []
@@ -211,8 +215,8 @@ def row_of(r):
     rev = r["name"].endswith("_REV") and r.get("ForceDisassemble")
     if r.get("isPseudo") or (r.get("isCodeGenOnly") and not rev) or r.get("isAsmParserOnly") or not r.get("AsmString"):
         return None
-    if "Not64BitMode" in (r.get("Predicates") or []):
-        return None
+    # 64 位模式里不能编码的（`inc eax` 的 40+rd）：行带 `N.E.`，只在 32 位模式用
+    ne64 = "Not64BitMode" in (r.get("Predicates") or [])
     # 控制流（跳转、调用、返回）不在这里
     if any(r.get(k) for k in ("isBranch", "isCall", "isReturn", "isTerminator", "isBarrier", "isIndirectBranch")):
         return None
@@ -396,6 +400,13 @@ def row_of(r):
         if enc != "EncNormal":
             return None
         col.append(fixed_modrm.group(1))
+    elif form == "AddRegFrm":
+        if enc != "EncNormal" or opc & 7:
+            return None
+        col[-1] += "+rd"
+    elif form == "RawFrm":
+        if enc != "EncNormal":
+            return None
     else:
         col.append("/" + m.group(1) if m else "/r")
     if "L" in slots.values():
@@ -404,7 +415,9 @@ def row_of(r):
         col.append("ib")
     op_en = "".join(slots[n] for n, _, _ in ops) or "ZO"
     # 宏里 `I` / `O` / `OI` / `D` 是专门的形式；opcode（不算前缀）至多 3 字节
-    if op_en in ("I", "O", "OI", "D") or len([c for c in col if re.fullmatch(r"[0-9A-F]{2}", c)]) - len([c for c in col if c in ("66", "F2", "F3")]) > 3:
+    if ne64:
+        col.append("N.E.")
+    if op_en in ("I", "D") or len([c for c in col if re.fullmatch(r"[0-9A-F]{2}", c)]) - len([c for c in col if c in ("66", "F2", "F3")]) > 3:
         return None
     scale = r.get("CD8_Scale") or []
     cd8 = int("".join(str(b) for b in reversed(scale)), 2) if scale else 0

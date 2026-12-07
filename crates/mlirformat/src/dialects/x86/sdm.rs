@@ -155,6 +155,8 @@ pub(super) const ER: u8 = 4;
 pub(super) const SAE: u8 = 8;
 /// 只在汇编写了 `{vex}` / `{evex}` 前缀（记成 `enc`）时用
 pub(super) const FORCE: u8 = 16;
+/// Opcode 列的 `N.E.`：64 位模式里不能编码（只在 32 位模式用，如 `inc eax` 的 40+rd）
+pub(super) const NE64: u8 = 32;
 
 /// 比较谓词写进助记符的别名（`vcmpeqps` 即 `vcmpps` 带立即数 0）：行的立即数是谓词
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -596,6 +598,9 @@ fn bytes(r: &Row, a: &Args, op: &str) -> Result<(Vec<u8>, Vec<Pending>), PrintEr
     }
     if a.ops.iter().any(|x| matches!(x, Arg::Reg(16..))) {
         return Err(PrintError::new(format!("{op}: 传统编码只能用 0..16 号寄存器")));
+    }
+    if r.deco & NE64 != 0 && !a.m32 {
+        return Err(PrintError::new(format!("{op}: 这一行只在 32 位模式能编码")));
     }
     if a.m32 && (r.w || a.ops.iter().any(|x| matches!(x, Arg::Reg(8..))) || r.ops.contains(&Opnd::R(64)) || (r.ops.is_empty() && a.size == 64)) {
         return Err(PrintError::new(format!("{op}: 32 位模式没有 REX（64 位操作、8..15 号寄存器）")));
@@ -1172,6 +1177,9 @@ pub(super) fn asm_parse(rows: &[Row], p: &mut AsmCursor<'_>, op: &str) -> Result
 
 /// 汇编打印（行带 Instruction 列的 op）：按编码时会取的那行写
 pub(super) fn asm_print(rows: &[Row], a: &Args, op: &str) -> Result<String, PrintError> {
+    // 打印不知道模式：64 位模式编不了的（`N.E.` 的行、32 位寻址的绝对地址）按 32 位模式取行
+    let m32 = Args { m32: true, ..a.clone() };
+    let a = if choose(rows, a, op).is_ok() { a } else { &m32 };
     let i = choose(rows, a, op)?;
     let r = &rows[i];
     // 强制的行与缺省不同时写 `{vex}` / `{evex}`

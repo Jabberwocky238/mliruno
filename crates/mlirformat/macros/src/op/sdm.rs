@@ -84,6 +84,8 @@ const MASK: u8 = 1;
 const ZERO: u8 = 2;
 const ER: u8 = 4;
 const SAE: u8 = 8;
+/// 与方言的 `sdm::NE64` 一致
+const NE64: u8 = 32;
 /// 行首写了 `{vex}`：只在汇编里写了这个前缀时用
 const FORCE: u8 = 16;
 
@@ -130,6 +132,8 @@ struct Row {
     en: Vec<Slot>,
     vx: Vx,
     is4: bool,
+    /// `N.E.`：64 位模式里不能编码（只在 32 位模式用）
+    ne64: bool,
 }
 
 fn op_en(s: &str) -> Result<Vec<Slot>, String> {
@@ -148,6 +152,7 @@ fn op_en(s: &str) -> Result<Vec<Slot>, String> {
                 'I' => Ok(Slot::Imm),
                 'L' => Ok(Slot::Is4),
                 'F' => Ok(Slot::Fixed),
+                'O' => Ok(Slot::Opc),
                 _ => Err(format!("mcfmt: 不认识的 Op/En `{e}`")),
             })
             .collect::<Result<Vec<_>, _>>()?,
@@ -286,7 +291,7 @@ fn row(src: &str, default_en: &Option<Vec<Slot>>) -> Result<Row, String> {
     let norm = s.replace("+ ", "+");
     let toks: Vec<&str> = norm.split_whitespace().collect();
     let legacy = Vx { esc: Esc::Legacy, l: None, pp: 0, map: 0, w: None };
-    let mut r = Row { size, prefix: Vec::new(), w: false, opcode: Vec::new(), plus: Plus::None, reg: RegField::None, imm: Imm::None, en, vx: legacy, is4: false };
+    let mut r = Row { size, prefix: Vec::new(), w: false, opcode: Vec::new(), plus: Plus::None, reg: RegField::None, imm: Imm::None, en, vx: legacy, is4: false, ne64: false };
     let mut i = 0;
     if toks.first().is_some_and(|t| t.starts_with("VEX.") || t.starts_with("XOP.") || t.starts_with("EVEX.")) {
         r.vx = vex_spec(toks[0])?;
@@ -329,6 +334,7 @@ fn row(src: &str, default_en: &Option<Vec<Slot>>) -> Result<Row, String> {
     for t in &toks[i..] {
         match *t {
             "/r" if r.reg == RegField::None => r.reg = RegField::R,
+            "N.E." => r.ne64 = true,
             "/is4" if !r.is4 && r.vx.esc != Esc::Legacy => r.is4 = true,
             d if d.len() == 2 && d.starts_with('/') && r.reg == RegField::None && matches!(d.as_bytes()[1], b'0'..=b'7') => r.reg = RegField::Digit(d.as_bytes()[1] - b'0'),
             "ib" | "iw" | "id" | "io" | "cb" | "cd" if r.imm == Imm::None => {
@@ -550,6 +556,7 @@ fn row_tokens(r: &Row, asm: Option<&AsmRow>, n: u8) -> TokenStream {
         }
     };
     let (mnemonic, deco) = asm.map_or((String::new(), 0), |a| (a.mnemonic.clone(), a.deco));
+    let deco = deco | if r.ne64 { NE64 } else { 0 };
     let cc = format_ident!("{}", cc_alias(r, &mnemonic).map_or("None", |c| c.0));
     let ops = asm.map(|a| &a.ops[..]).unwrap_or(&[]).iter().map(|o| match *o {
         Opnd::V(l) => quote!(super::sdm::Opnd::V(#l)),

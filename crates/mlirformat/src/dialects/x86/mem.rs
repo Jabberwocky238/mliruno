@@ -92,6 +92,8 @@ impl Mem {
         let (mut base, mut index): (Option<Gpr>, Option<Gpr>) = (None, None);
         let mut disp: i64 = 0;
         let mut first = true;
+        // 写了 riz / eiz（是否 eiz）
+        let mut iz: Option<bool> = None;
         loop {
             let neg = if first || p.eat("+") {
                 false
@@ -104,8 +106,15 @@ impl Mem {
             p.ws();
             let save = p.pos();
             let w = p.word()?;
+            let apx = w.strip_prefix('r').map(|x| x.trim_end_matches(['b', 'w', 'd'])).and_then(|x| x.parse::<u8>().ok()).is_some_and(|n| n >= 16);
             if w == "rip" && !neg {
                 m.rip = true;
+            } else if (w == "riz" || w == "eiz") && !neg {
+                // 不带变址的 SIB（变址字段 100）
+                m.sib = true;
+                iz = Some(w == "eiz");
+            } else if apx {
+                return p.err(format!("不支持 APX 寄存器 `{w}`"));
             } else if let Some(r) = Gpr::from_asm(w) {
                 if neg || !matches!(r.size, Size::Q | Size::D) {
                     return p.err("基址 / 变址须是 64 / 32 位寄存器");
@@ -162,8 +171,9 @@ impl Mem {
         let (a32, mixed) = match (base, index) {
             (Some(b), Some(i)) => (b.size == Size::D, b.size != i.size),
             (Some(r), None) | (None, Some(r)) => (r.size == Size::D, false),
-            (None, None) => (false, false),
+            (None, None) => (iz == Some(true), false),
         };
+        let mixed = mixed || (index.is_some() && iz.is_some()) || iz.is_some_and(|e| base.is_some_and(|b| (b.size == Size::D) != e));
         if mixed || (a32 && m.rip) {
             return p.err("基址、变址须同为 64 位或同为 32 位寄存器（32 位时不能 rip 相对）");
         }
@@ -380,6 +390,9 @@ impl MemPhys {
         }
         if let Some(i) = self.index {
             parts.push(if self.scale == 1 { String::from(reg(i)) } else { format!("{}*{}", self.scale, reg(i)) });
+        } else if self.sib && self.base.is_some_and(|b| b & 7 != 4) {
+            // 不需要 SIB 却带了：写成 riz / eiz
+            parts.push(String::from(if self.a32 { "eiz" } else { "riz" }));
         }
         let mut out = format!("[{}", parts.join(" + "));
         match &self.disp {

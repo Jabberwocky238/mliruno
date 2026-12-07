@@ -13,8 +13,8 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.inc_r",
     generic_only,
-    mcfmt = "66 FF /0 | FF /0 | REX.W FF /0 | FE /0",
-    asmfmt = "inc r16 | inc r32 | inc r64 | inc r8",
+    mcfmt = "66 FF /0 | 66 40+rd N.E. (O) | FF /0 | 40+rd N.E. (O) | REX.W FF /0 | FE /0",
+    asmfmt = "inc r16 | inc r16 | inc r32 | inc r32 | inc r64 | inc r8",
     op_en = "M"
 )]
 #[derive(PartialEq)]
