@@ -19,8 +19,8 @@ use mliruno::format::dialects::builtin;
 use mliruno::format::{dialect, At, Dialects, Exec, SsaCfg};
 use mliruno::moremath::{ThreadMulti, ThreadSingle};
 use mliruno::pass::{
-    Aarch64RegAlloc, AffineToScf, ArithToLlvm, Canonicalize, CfToLlvm, CommonSubexpressionElimination, ComplexRange, ComplexToLlvm, DeadCodeElimination, ExpandStridedMetadata, Inline, FuncToLlvm, IndexToLlvm, LlvmToAarch64, LlvmToRiscv, LoopInvariantCodeMotion, LlvmTypes, Sccp, MathToLibm, MathToLlvm,
-    Mem2Reg, MemRefToLlvm, Pass, PassCx, PassManager, ReconcileUnrealizedCasts, RequestCWrappers, RegionSimplify, LinalgFoldIntoElementwise, LinalgFuseElementwise, LinalgGeneralize, LinalgInlineScalarOperands, LinalgMorph, MorphDirections, RiscvRegAlloc, ScfToCf, SymbolDce, UbToLlvm, VectorToLlvm, VectorToLlvmOptions,
+    Aarch64RegAlloc, AffineToScf, ArithToLlvm, Canonicalize, CfToLlvm, CommonSubexpressionElimination, ComplexRange, ComplexToLlvm, ConvertToLlvm, DeadCodeElimination, ExpandStridedMetadata, Inline, FuncToLlvm, IndexToLlvm, LlvmToAarch64, LlvmToRiscv, LoopInvariantCodeMotion, LlvmTypes, Sccp, MathToLibm, MathToLlvm,
+    Mem2Reg, MemRefToLlvm, Pass, PassCx, PassManager, ReconcileUnrealizedCasts, RequestCWrappers, RegionSimplify, AffineVectorize, LinalgFoldIntoElementwise, LinalgFuseElementwise, LinalgGeneralize, LinalgInlineScalarOperands, LinalgMorph, MorphDirections, RiscvRegAlloc, ScfToCf, SymbolDce, UbToLlvm, VectorToLlvm, VectorToLlvmOptions,
 };
 
 const SPLIT_MARKER: &str = "// -----";
@@ -62,7 +62,7 @@ struct Cli {
 
 /// 可以单独作为选项给出的 pass：（名字，说明）。名字也是 clap 的参数名，选项写在 `=` 后（`k=v` 以空格分隔），
 /// 如 `--canonicalize="region-simplify=aggressive"`、`--convert-func-to-llvm="index-bitwidth=32"`
-const PASSES: [(&str, &str); 33] = [
+const PASSES: [(&str, &str); 35] = [
     ("canonicalize", "规范化（选项 region-simplify=normal|aggressive）"),
     ("cse", "公共子表达式消除"),
     ("dce", "死代码消除"),
@@ -78,6 +78,7 @@ const PASSES: [(&str, &str); 33] = [
     ("convert-math-to-libm", "math → libm 调用"),
     ("convert-scf-to-cf", "scf → cf"),
     ("convert-ub-to-llvm", "ub → llvm（选项 index-bitwidth=N）"),
+    ("convert-to-llvm", "各方言一起转到 llvm（选项 filter-dialects=a,b,..、index-bitwidth=N；dynamic、allow-pattern-rollback 接受但不影响结果）"),
     ("convert-vector-to-llvm", "vector → llvm（选项 reassociate-fp-reductions、force-32bit-vector-indices、use-vector-alignment、enable-gep-inbounds-nuw）"),
     ("expand-strided-metadata", "展开 memref 的 strided 元数据"),
     ("finalize-memref-to-llvm", "memref → llvm（选项 index-bitwidth=N、use-aligned-alloc、use-generic-functions）"),
@@ -92,6 +93,7 @@ const PASSES: [(&str, &str); 33] = [
     ("sccp", "稀疏条件常量传播"),
     ("linalg-generalize-named-ops", "linalg 命名 op 改写成 linalg.generic"),
     ("linalg-specialize-generic-ops", "linalg.generic 认出命名 op 时改写成命名 op"),
+    ("affine-super-vectorize", "affine 循环超向量化（virtual-vector-size、test-fastest-varying、vectorize-reductions）"),
     ("linalg-inline-scalar-operands", "linalg.generic 中常量 map 的输入内联进函数体"),
     ("linalg-fold-into-elementwise", "linalg.transpose / broadcast 折进使用它的 linalg.elementwise"),
     ("linalg-fuse-elementwise-ops", "逐元素 linalg.generic 的生产者—消费者融合"),
@@ -224,6 +226,21 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
         "convert-math-to-libm" => no_opts(&kv).map(|()| Box::new(MathToLibm::new()) as Box<dyn Pass>),
         "convert-scf-to-cf" => no_opts(&kv).map(|()| Box::new(ScfToCf::new()) as Box<dyn Pass>),
         "convert-ub-to-llvm" => llvm_types(name, &kv, &[]).map(|(t, _)| Box::new(UbToLlvm::new(t)) as Box<dyn Pass>),
+        "convert-to-llvm" => {
+            let mut filter: Vec<&str> = Vec::new();
+            let mut rest = Vec::new();
+            for &(k, v) in &kv {
+                match k {
+                    "filter-dialects" => filter.extend(v.split(',').map(str::trim).filter(|s| !s.is_empty())),
+                    "dynamic" | "allow-pattern-rollback" => {
+                        flag(v).ok_or_else(|| format!("{name} 的 {k} 应是 true / false：{v}"))?;
+                    }
+                    _ => rest.push((k, v)),
+                }
+            }
+            let (t, _) = llvm_types(name, &rest, &[])?;
+            ConvertToLlvm::new(t).filter_dialects(&filter).map(|p| Box::new(p) as Box<dyn Pass>)
+        }
         "convert-vector-to-llvm" => {
             let names = ["reassociate-fp-reductions", "force-32bit-vector-indices", "use-vector-alignment", "enable-gep-inbounds-nuw"];
             let mut o = VectorToLlvmOptions::default();
@@ -253,6 +270,19 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
         "linalg-specialize-generic-ops" => no_opts(&kv).map(|()| Box::new(LinalgMorph::specialize()) as Box<dyn Pass>),
         "linalg-inline-scalar-operands" => no_opts(&kv).map(|()| Box::new(LinalgInlineScalarOperands::new()) as Box<dyn Pass>),
         "linalg-fold-into-elementwise" => no_opts(&kv).map(|()| Box::new(LinalgFoldIntoElementwise::new()) as Box<dyn Pass>),
+        "affine-super-vectorize" => {
+            let ints = |v: &str| v.split(',').filter(|x| !x.is_empty()).map(|x| x.trim().parse::<i64>().map_err(|_| format!("{name} 的选项应是整数列表：{v}"))).collect::<Result<Vec<i64>, String>>();
+            let (mut sizes, mut fastest, mut red) = (Vec::new(), Vec::new(), false);
+            for (k, v) in &kv {
+                match *k {
+                    "virtual-vector-size" => sizes = ints(v)?,
+                    "test-fastest-varying" => fastest = ints(v)?,
+                    "vectorize-reductions" => red = flag(v).ok_or_else(|| format!("{name} 的 {k} 应是 true / false：{v}"))?,
+                    _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：virtual-vector-size、test-fastest-varying、vectorize-reductions）")),
+                }
+            }
+            Ok(Box::new(AffineVectorize::new(sizes).fastest_varying(fastest).reductions(red)) as Box<dyn Pass>)
+        }
         "linalg-fuse-elementwise-ops" => no_opts(&kv).map(|()| Box::new(LinalgFuseElementwise::new()) as Box<dyn Pass>),
         "linalg-morph-ops" => {
             let mut d = MorphDirections::default();

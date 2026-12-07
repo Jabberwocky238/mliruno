@@ -1,6 +1,7 @@
 //! 通用变换（不属于某个方言）
 
 mod aarch64_regalloc;
+mod affine_vectorize;
 mod canonicalize;
 mod cse;
 mod dce;
@@ -28,6 +29,7 @@ pub use dce::DeadCodeElimination;
 pub use inline::{Inline, InlineTable, OpRule};
 pub use licm::LoopInvariantCodeMotion;
 pub use linalg_fold_elementwise::LinalgFoldIntoElementwise;
+pub use affine_vectorize::AffineVectorize;
 pub use linalg_fuse::LinalgFuseElementwise;
 pub use linalg_generalize::{GeneralizeTable, LinalgGeneralize};
 pub use linalg_inline_scalar::LinalgInlineScalarOperands;
