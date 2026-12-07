@@ -34,6 +34,7 @@ MEM = {
     "i8mem": 1, "i16mem": 2, "i32mem": 4, "i64mem": 8, "i128mem": 16, "i256mem": 32, "i512mem": 64,
     "f16mem": 2, "f32mem": 4, "f64mem": 8, "f80mem": 10, "f128mem": 16, "f256mem": 32, "f512mem": 64,
     "shmem": 2, "ssmem": 4, "sdmem": 8, "opaquemem": 0, "anymem": 0,
+    "i512mem_GR16": 64, "i512mem_GR32": 64, "i512mem_GR64": 64,
 }
 IMM = {"u8imm", "i8imm", "i32u8imm", "i16u8imm", "i64u8imm", "u4imm"}
 # 别的立即数类：（操作位宽，Opcode 列）。`i32i8imm` 是 32 位操作的 imm8（符号扩展），`i64i32imm` 是 64 位操作的 imm32
@@ -288,7 +289,7 @@ def row_of(r):
     xop = enc == "EncXOP"
     if xop:
         enc = "EncVEX"
-    if (xop != r["OpMap"].startswith("XOP")) or enc not in ("EncNormal", "EncVEX", "EncEVEX") or r.get("hasEVEX_U") or r.get("hasEVEX_NF") or (r.get("AdSize") != "AdSizeX" and not (r["Form"] == "RawFrmMemOffs" and r.get("AdSize") in ("AdSize32", "AdSize64"))):
+    if (xop != r["OpMap"].startswith("XOP")) or enc not in ("EncNormal", "EncVEX", "EncEVEX") or r.get("hasEVEX_U") or r.get("hasEVEX_NF") or r.get("AdSize") not in ("AdSizeX", "AdSize32", "AdSize64"):
         return None
     opsize = r.get("OpSize")
     if opsize not in ("OpSizeFixed", "OpSize32", "OpSize16") or (opsize == "OpSize16" and enc != "EncNormal"):
@@ -426,8 +427,12 @@ def row_of(r):
     roles = ["Tied" if role == "Def" and kind == "R" and val in (8, 16) else role for role, (n, kind, val) in zip(roles, ops)]
     opc = int("".join(str(b) for b in reversed(r["Opcode"])), 2)
     w = r.get("hasREX_W")
+    # 地址宽度由寄存器定（enqcmd / movdir64b / umonitor）：AdSize32 的行带 `67`（64 位模式才出）
+    adsize = r.get("AdSize")
+    if adsize != "AdSizeX" and form != "RawFrmMemOffs" and (enc != "EncNormal" or form in ("RawFrmDst", "RawFrmSrc", "RawFrmDstSrc")):
+        return None
     if enc == "EncNormal":
-        col = []
+        col = ["67"] if adsize == "AdSize32" and form != "RawFrmMemOffs" else []
         if opsize == "OpSize16":
             col.append("66")
         # `xsha1` 等的 F3 是编码的一部分（REP 前缀）
@@ -499,7 +504,7 @@ def row_of(r):
     # 宏里 `I` / `O` / `OI` / `D` 是专门的形式；opcode（不算前缀）至多 3 字节
     if ne64:
         col.append("N.E.")
-    if op_en == "D" or len([c for c in col if re.fullmatch(r"[0-9A-F]{2}", c)]) - len([c for c in col if c in ("66", "F2", "F3")]) > 3:
+    if op_en == "D" or len([c for c in col if re.fullmatch(r"[0-9A-F]{2}", c)]) - len([c for c in col if c in ("66", "67", "F2", "F3")]) > 3:
         return None
     scale = r.get("CD8_Scale") or []
     cd8 = int("".join(str(b) for b in reversed(scale)), 2) if scale else 0

@@ -554,7 +554,11 @@ fn fits(r: &Row, s: Slot, c: Option<Opnd>, a: &Arg) -> bool {
     match (s, a) {
         (Slot::Imm, Arg::Imm(v)) if let Some(Opnd::I(w)) = c => imm_w_fits(r.imm, w, *v),
         // VSIB 的行只收向量变址（宽度合得上）的内存，别的行只收通用寄存器变址的
-        (Slot::Rm, Arg::Mem(m)) => m.vsib == if let Some(Opnd::VM(_, l)) = c { l + 1 } else { 0 },
+        (Slot::Rm, Arg::Mem(m)) => {
+            m.vsib == if let Some(Opnd::VM(_, l)) = c { l + 1 } else { 0 }
+                // 地址宽度 32 位的行（`enqcmd r32, [m]`）：内存须是 32 位寻址（或不带寄存器）
+                && (!a32_row(r) || m.a32 || (m.base.is_none() && m.index.is_none() && !m.rip))
+        }
         (Slot::Reg | Slot::Opc | Slot::V | Slot::Is4, Arg::Reg(_)) | (Slot::Rm, Arg::Reg(_)) => true,
         (Slot::Acc, Arg::Reg(n)) => *n == 0,
         (Slot::Imm, Arg::Imm(v)) => imm_fits(r.imm, r.size, *v),
@@ -688,10 +692,10 @@ fn bytes(r: &Row, a: &Args, op: &str) -> Result<(Vec<u8>, Vec<Pending>), PrintEr
         if let Some(s) = m.seg_prefix() {
             b.push(s);
         }
-        if m.addr32_prefix(a.m32) {
+        if m.addr32_prefix(a.m32) || (a32_row(r) && !a.m32) {
             b.push(0x67);
         }
-        b.extend_from_slice(&r.prefix[lock..]);
+        b.extend(r.prefix[lock..].iter().filter(|x| **x != 0x67));
     } else if r.en.contains(&Slot::Str) {
         // 串指令：`rep` / `repne`、`67`、源的段超越、`66`（同 llvm-mc：`F3 67 64 66 A5`）
         let strs: Vec<&MemPhys> = a.ops.iter().zip(r.en).filter(|(_, s)| **s == Slot::Str).filter_map(|(x, _)| if let Arg::Mem(m) = x { Some(m) } else { None }).collect();
@@ -712,7 +716,8 @@ fn bytes(r: &Row, a: &Args, op: &str) -> Result<(Vec<u8>, Vec<Pending>), PrintEr
         b.extend(src);
         b.extend_from_slice(&r.prefix[rep..]);
     } else {
-        b.extend_from_slice(r.prefix);
+        // 地址宽度由寄存器定的行（`umonitor eax`）：`67` 只在 64 位模式出
+        b.extend(r.prefix.iter().filter(|x| **x != 0x67 || !a.m32));
     }
     let reg_num = |x: Option<&Arg>| match x {
         Some(Arg::Reg(n)) => Some(*n),
@@ -887,8 +892,10 @@ fn read_row(r: &Row, b: &[u8], m32: bool) -> Option<(Vec<Arg>, u8, Ext, usize)> 
     if r.vx.esc != Esc::Legacy {
         return read_vrow(r, b, m32);
     }
-    let mut at = r.prefix.len();
-    if b.get(..at)? != r.prefix {
+    // 行里的 `67`（地址宽度由寄存器定的行）由 `decode` 从前缀串里取走，这里不比
+    let pre = r.prefix.iter().filter(|x| **x != 0x67);
+    let mut at = pre.clone().count();
+    if !b.get(..at)?.iter().eq(pre) {
         return None;
     }
     let rex = match b.get(at) {
@@ -1099,17 +1106,24 @@ pub(super) fn decode(rows: &[Row], p: &McCursor<'_>, op: &str) -> Result<Decoded
         if a67 {
             let mut regs = false;
             for x in &mut ops {
-                if let Arg::Mem(m) = x
-                    && (m.base.is_some() || m.index.is_some())
-                    && !m.rip
-                {
-                    m.a32 = true;
-                    regs = true;
+                if let Arg::Mem(m) = x {
+                    if m.base.is_some() || m.index.is_some() || m.rip {
+                        // `[eip]`：rip 相对的 32 位寻址
+                        m.a32 = true;
+                        regs = true;
+                    } else if r.en.contains(&Slot::Rm) && !a32_row(r) {
+                        // 没有寄存器：`[1*eiz + N]`（带 SIB）
+                        m.a32 = true;
+                        m.sib = true;
+                        regs = true;
+                    }
                 }
             }
-            if !regs {
+            if !regs && !a32_row(r) {
                 continue;
             }
+        } else if a32_row(r) && !m32 {
+            continue;
         }
         let len = len + skipped;
         let a = Args { size: r.size, ops, cc, row: Some(i), falls: None, ext, m32 };
@@ -1121,6 +1135,12 @@ pub(super) fn decode(rows: &[Row], p: &McCursor<'_>, op: &str) -> Result<Decoded
     p.err(format!("不是 {op} 的编码"))
 }
 
+
+/// 行的前缀里写了 `67`：地址宽度 32 位由寄存器定（`enqcmd r32, m512`、`umonitor r32`）；
+/// 64 位模式出 `67`，32 位模式不出
+fn a32_row(r: &Row) -> bool {
+    r.prefix.contains(&0x67)
+}
 
 /// 系统寄存器（[`Opnd::Sys`]）的名字
 fn sys_name(k: u8, n: u8) -> String {

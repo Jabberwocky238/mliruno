@@ -84,9 +84,6 @@ pub(super) fn write_modrm<'m>(b: &mut Vec<u8>, reg: u8, rm: &'m Rm, m32: bool, o
     if m32 && (m.rip || (regs && !m.a32) || m.base.is_some_and(|r| r > 7) || m.index.is_some_and(|r| r > 7)) {
         return Err(PrintError::new(format!("{op}: 32 位模式只能用 eax..edi 寻址，没有 rip 相对")));
     }
-    if m.rip && m.a32 {
-        return Err(PrintError::new(format!("{op}: 不支持 eip 相对")));
-    }
     if m32 && !regs && !m.sib && m.vsib == 0 {
         // 32 位模式的 [disp32]：mod 00、r/m 101，不带 SIB
         b.push((reg & 7) << 3 | 5);
@@ -155,12 +152,8 @@ pub(super) fn modrm(b: &[u8], rex: u8, m32: bool, vsib: u8) -> Option<(u8, Rm, u
             mp.base = Some((s & 7) | rb);
         }
         if mp.index.is_none() {
-            // 没有变址时倍数无意义；不是 1 就是另一种写法，暂不接受
-            if s >> 6 != 0 {
-                return None;
-            }
-            // 32 位模式的 [disp32] 本不用 SIB
-            mp.sib = mp.base.is_some_and(|b| b & 7 != 4) || (m32 && mp.base.is_none());
+            // 没有变址时倍数无意义，写了就是另一种写法（`[rsi + 4*riz]`），照样记下；32 位模式的 [disp32] 本不用 SIB
+            mp.sib = mp.base.is_some_and(|b| b & 7 != 4) || (m32 && mp.base.is_none()) || s >> 6 != 0;
         }
     } else if rm == 5 && md == 0 {
         mp.rip = !m32;

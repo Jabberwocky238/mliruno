@@ -342,8 +342,8 @@ fn row(src: &str, default_en: &Option<Vec<Slot>>) -> Result<Row, String> {
         r.vx = vex_spec(toks[0])?;
         i = 1;
     }
-    // 前缀：F0（`lock`）/ 66 / F2 / F3，后面还跟着 opcode 字节
-    while i + 1 < toks.len() && matches!(toks[i], "F0" | "66" | "F2" | "F3") && (toks[i + 1] == "REX.W" || hex(toks[i + 1].split('+').next().unwrap_or("")).is_some()) {
+    // 前缀：F0（`lock`）/ 67（地址宽度由寄存器定）/ 66 / F2 / F3，后面还跟着 opcode 字节
+    while i + 1 < toks.len() && matches!(toks[i], "F0" | "67" | "66" | "F2" | "F3") && (toks[i + 1] == "REX.W" || hex(toks[i + 1].split('+').next().unwrap_or("")).is_some()) {
         r.prefix.push(hex(toks[i]).unwrap_or(0));
         i += 1;
     }

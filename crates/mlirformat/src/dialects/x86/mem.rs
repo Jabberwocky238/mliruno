@@ -117,6 +117,8 @@ impl Mem {
         let (mut base, mut index): (Option<Gpr>, Option<Gpr>) = (None, None);
         // VSIB（gather / scatter）的向量变址
         let mut vidx: Option<Vreg> = None;
+        // `[eip]`：rip 相对的 32 位寻址
+        let mut eip = false;
         let mut disp: i64 = 0;
         let mut first = true;
         // 写了 riz / eiz（是否 eiz）
@@ -135,12 +137,20 @@ impl Mem {
             let save = p.pos();
             let w = p.word()?;
             let apx = w.strip_prefix('r').map(|x| x.trim_end_matches(['b', 'w', 'd'])).and_then(|x| x.parse::<u8>().ok()).is_some_and(|n| n >= 16);
-            if w == "rip" && !neg {
+            if (w == "rip" || w == "eip") && !neg {
                 m.rip = true;
+                eip = w == "eip";
             } else if (w == "riz" || w == "eiz") && !neg {
-                // 不带变址的 SIB（变址字段 100）
+                // 不带变址的 SIB（变址字段 100）；`riz*4` 记倍数
+                if iz.is_some() {
+                    return p.err("riz / eiz 只能写一次");
+                }
                 m.sib = true;
                 iz = Some(w == "eiz");
+                if p.eat("*") {
+                    let s = asm_int(p)?;
+                    m.scale = valid_scale(s).map_or_else(|| p.err("倍数只能是 1 / 2 / 4 / 8"), Ok)?;
+                }
             } else if apx {
                 return p.err(format!("不支持 APX 寄存器 `{w}`"));
             } else if let Some(v) = Vreg::from_asm(w) {
@@ -177,11 +187,12 @@ impl Mem {
                     p.ws();
                     let at = p.pos();
                     let w2 = p.word().ok();
-                    // `1*eiz`：不带变址的 SIB（倍数只能是 1）
+                    // `4*eiz`：不带变址的 SIB（倍数照样编进 SIB）
                     if let Some(z @ ("riz" | "eiz")) = w2 {
-                        if v != 1 || iz.is_some() {
-                            return p.err("riz / eiz 只能写一次，倍数只能是 1");
+                        if iz.is_some() {
+                            return p.err("riz / eiz 只能写一次");
                         }
+                        m.scale = valid_scale(v).map_or_else(|| p.err("倍数只能是 1 / 2 / 4 / 8"), Ok)?;
                         m.sib = true;
                         iz = Some(z == "eiz");
                         continue;
@@ -235,7 +246,8 @@ impl Mem {
             return p.err("向量变址不能与 rip / riz 同用");
         }
         let mixed = mixed || (index.is_some() && iz.is_some()) || iz.is_some_and(|e| base.is_some_and(|b| (b.size == Size::D) != e));
-        if mixed || (a32 && m.rip) {
+        let a32 = a32 || eip;
+        if mixed || (a32 && m.rip && !eip) {
             return p.err("基址、变址须同为 64 位或同为 32 位寄存器（32 位时不能 rip 相对）");
         }
         if let Disp::Imm(v) = m.disp
@@ -282,7 +294,7 @@ impl Mem {
         }
         Ok(MemPhys {
             // 没有寄存器时只有 `[eiz]`（带 SIB）算 32 位寻址
-            a32: if sizes.is_empty() { self.a32 && self.sib } else { self.a32 || sizes.iter().all(|s| *s == Size::D) },
+            a32: if sizes.is_empty() { self.a32 && (self.sib || self.rip) } else { self.a32 || sizes.iter().all(|s| *s == Size::D) },
             base: reg(self.base)?,
             index,
             scale: self.scale,
@@ -312,7 +324,7 @@ impl Mem {
             None => reg(m.index),
         };
         // 寄存器的当前值可能是别的位宽写的：32 位寻址记下来
-        let gpr = base.is_some() || (index.is_some() && m.vsib == 0) || m.sib;
+        let gpr = base.is_some() || (index.is_some() && m.vsib == 0) || m.sib || m.rip;
         Self { base, index, scale: m.scale, disp: m.disp, rip: m.rip, disp_len: m.disp_len, sib: m.sib, seg: m.seg, a32: m.a32 && gpr }
     }
 }
@@ -480,7 +492,7 @@ impl MemPhys {
         let reg = |n: u8| if self.a32 { Gpr::new(Size::D, n) } else { Gpr::q(n) }.asm_name().unwrap_or("?");
         let mut parts: Vec<String> = Vec::new();
         if self.rip {
-            parts.push(String::from("rip"));
+            parts.push(String::from(if self.a32 { "eip" } else { "rip" }));
         }
         if let Some(b) = self.base {
             parts.push(String::from(reg(b)));
@@ -491,12 +503,13 @@ impl MemPhys {
                 None => String::from(reg(i)),
             };
             parts.push(if self.scale == 1 { name } else { format!("{}*{name}", self.scale) });
-        } else if self.sib && self.base.is_some_and(|b| b & 7 != 4) {
-            // 不需要 SIB 却带了：写成 riz / eiz
-            parts.push(String::from(if self.a32 { "eiz" } else { "riz" }));
+        } else if self.sib && self.base.is_some_and(|b| b & 7 != 4 || self.scale != 1) {
+            // 不需要 SIB 却带了（或带了倍数）：写成 riz / eiz
+            let z = if self.a32 { "eiz" } else { "riz" };
+            parts.push(if self.scale == 1 { String::from(z) } else { format!("{}*{z}", self.scale) });
         } else if self.sib && self.base.is_none() {
             // 没有寄存器却带 SIB：32 位模式的另一种写法，或 64 位模式的 32 位寻址（`67`）
-            parts.push(String::from("1*eiz"));
+            parts.push(format!("{}*eiz", self.scale));
         }
         let seg = self.seg.and_then(|s| SEGS.get(usize::from(s))).map_or(String::new(), |s| format!("{s}:"));
         let mut out = format!("{seg}[{}", parts.join(" + "));
