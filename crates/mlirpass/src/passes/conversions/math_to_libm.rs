@@ -8,7 +8,6 @@
 //! 任务拆分：每个函数一个任务，经 `exec` 并行（[`Split::run_with`]）；各任务交回自己用到的 libm 函数，
 //! 外层合并后统一往模块里加声明——任务之间不共享可变状态，不用锁。
 
-use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -66,22 +65,27 @@ const TABLE: &[(&str, &str)] = &[
     ("math.trunc", "trunc"),
 ];
 
-/// 用到的 libm 函数：名字 → 签名
-type Needed = BTreeMap<String, FunctionType<'static>>;
+/// 用到的 libm 函数（名字、签名），按第一次用到的先后（同名只记第一次）
+type Needed = Vec<(String, FunctionType<'static>)>;
 
 impl Pass for MathToLibm {
     fn name(&self) -> &str {
         "convert-math-to-libm"
     }
 
+    /// 要往模块里加声明 / 全局，须在模块上跑（同 mlir-opt 的隐式 module）
+    fn needs_symbol_table(&self) -> bool {
+        true
+    }
+
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
         let name = self.name();
         let needed = Split::run_with(name, cx, ssa, op, exec, &|ssa: &mut SsaCfg<'a>, root: OpId, skip: &[OpId], kids: Vec<Needed>| {
             let mut need = Self::work(cx, ssa, root, skip);
-            for k in kids {
-                need.extend(k);
-            }
-            Ok(need)
+            // 子任务（各函数，按出现先后）在前，本层的在后
+            let mut all: Needed = kids.into_iter().flatten().collect();
+            all.append(&mut need);
+            Ok(all)
         })?;
         Self::declare(cx, ssa, op, needed);
         if let Some(o) = Split::ops_within(ssa, op, &[]).into_iter().find(|&o| ssa.name(o).starts_with("math.")) {
@@ -144,16 +148,17 @@ impl MathToLibm {
         need
     }
 
-    /// 在模块（`root`）开头补上还没有的声明
+    /// 在模块（`root`）开头补上还没有的声明：按第一次用到的先后逐个插在开头（同 MLIR，结果是倒序）
     fn declare(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, needed: Needed) {
         let Some(&r) = ssa.regions(root).first() else { return };
         let Some(&top) = ssa.blocks(r).first() else { return };
-        let existing: Vec<String> = ssa.block_ops(top).filter_map(|o| ssa.get::<func::FuncOp>(o)).map(|f| f.sym_name).collect();
+        let mut existing: Vec<String> = ssa.block_ops(top).filter_map(|o| ssa.get::<func::FuncOp>(o)).map(|f| f.sym_name).collect();
         let mut b = Build::new(ssa, cx.dialects());
-        for (name, sig) in needed.into_iter().rev() {
+        for (name, sig) in needed {
             if existing.contains(&name) {
                 continue;
             }
+            existing.push(name.clone());
             b.op(
                 &func::FuncOp {
                     sym_name: name,
@@ -193,6 +198,8 @@ fn call(b: &mut Build<'_, '_>, name: String, ty: &Type<'static>, operands: &[Val
         },
         at,
     );
-    need.insert(name, FunctionType { inputs: alloc::vec![ty.clone(); operands.len()], results: alloc::vec![ty.clone()] });
+    if !need.iter().any(|(n, _)| *n == name) {
+        need.push((name, FunctionType { inputs: alloc::vec![ty.clone(); operands.len()], results: alloc::vec![ty.clone()] }));
+    }
     b.ssa.result(c, 0)
 }

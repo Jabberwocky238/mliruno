@@ -334,7 +334,19 @@ impl<'a> Rule<'a> for Constant {
     fn rewrite(&self, r: &index::ConstantOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let res = self.0.index();
         let value = match &r.value {
-            Attribute::Int { lit, .. } => Attribute::Int { lit: Str::from(alloc::string::String::from(&**lit)), ty: Some(res.clone()) },
+            // 截成 index 位宽、按有符号读（同 MLIR `ConvertIndexConstant`：`value.trunc(width)`）
+            Attribute::Int { lit, .. } => {
+                let width = res.bit_width().unwrap_or(64);
+                let lit = match lit.trim().parse::<i128>() {
+                    Ok(v) if width < 64 => {
+                        let m = v.rem_euclid(1i128 << width);
+                        let signed = if m >= 1i128 << (width - 1) { m - (1i128 << width) } else { m };
+                        alloc::format!("{signed}")
+                    }
+                    _ => alloc::string::String::from(&**lit),
+                };
+                Attribute::Int { lit: Str::from(lit), ty: Some(res.clone()) }
+            }
             a => self.0.convert_attr(a),
         };
         Cast::replace_with(rw, op, &llvm::ConstantOp { value, res, ..Default::default() })

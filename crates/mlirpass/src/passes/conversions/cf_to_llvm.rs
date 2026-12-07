@@ -13,7 +13,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, BlockId, Extended, OpId, Str, Type, ValueId};
+use mlircontext::{Attribute, BlockId, Extended, OpId, RegionId, Str, Type, ValueId};
 use mlirformat::dialects::{cf, llvm};
 use mlirformat::{At, Exec, SsaCfg};
 
@@ -38,6 +38,11 @@ impl Pass for CfToLlvm {
         "convert-cf-to-llvm"
     }
 
+    /// 要往模块里加声明 / 全局，须在模块上跑（同 mlir-opt 的隐式 module）
+    fn needs_symbol_table(&self) -> bool {
+        true
+    }
+
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
         let name = self.name();
         let sites = Split::run_with(name, cx, ssa, op, exec, &|ssa: &mut SsaCfg<'a>, root: OpId, skip: &[OpId], kids: Vec<Sites>| {
@@ -54,7 +59,10 @@ impl CfToLlvm {
     /// 一个任务：转换 `root` 内部（`skip` 的内部除外）的 cf op，交回各 assert 的消息地址与消息
     fn work(&self, pass: &str, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, skip: &[OpId]) -> Result<Sites, PassError> {
         let mut sites = Sites::new();
-        let ops: Vec<OpId> = Split::ops_within(ssa, root, skip).into_iter().filter(|&o| ssa.name(o).starts_with("cf.")).collect();
+        let before = super::casts_before(ssa, root, skip);
+        // 不可达块里的不转（同 MLIR：转换驱动只走可达块）
+        let mut live = Reachable::default();
+        let ops: Vec<OpId> = Split::ops_within(ssa, root, skip).into_iter().filter(|&o| ssa.name(o).starts_with("cf.") && live.has(ssa, o)).collect();
         let mut b = Build::new(ssa, cx.dialects());
         // 后继块的参数先换类型
         let mut dests: Vec<BlockId> = ops.iter().flat_map(|&o| b.ssa.successors(o).to_vec()).collect();
@@ -96,9 +104,9 @@ impl CfToLlvm {
             }
             b.ssa.erase(o);
         }
-        if let Some(o) = Split::ops_within(ssa, root, skip).into_iter().find(|&o| ssa.name(o).starts_with("cf.")) {
-            return Err(PassError::new(pass, alloc::format!("`{}` 没能转换", ssa.name(o))));
-        }
+        // 同 MLIR：部分转换、cf 不是非法方言，没转的（不可达块里的）原样留着
+        let _ = pass;
+        super::drop_dead_casts(ssa, root, skip, &before);
         Ok(sites)
     }
 
@@ -275,4 +283,34 @@ fn call(b: &mut Build<'_, '_>, callee: &str, callee_operands: Vec<ValueId>, at: 
         },
         at,
     );
+}
+
+/// 各 region 里从入口块走得到的块（按 region 算一次、记下）
+#[derive(Default)]
+struct Reachable {
+    done: alloc::collections::BTreeSet<RegionId>,
+    blocks: alloc::collections::BTreeSet<BlockId>,
+}
+
+impl Reachable {
+    /// `op` 所在的块走得到
+    fn has(&mut self, ssa: &SsaCfg<'_>, op: OpId) -> bool {
+        let Some(blk) = ssa.parent_block(op) else { return true };
+        let Some(r) = ssa.block_parent(blk) else { return true };
+        if self.done.insert(r)
+            && let Some(&entry) = ssa.blocks(r).first()
+        {
+            let mut work = alloc::vec![entry];
+            self.blocks.insert(entry);
+            while let Some(b) = work.pop() {
+                let Some(t) = ssa.last_op(b) else { continue };
+                for &s in ssa.successors(t) {
+                    if self.blocks.insert(s) {
+                        work.push(s);
+                    }
+                }
+            }
+        }
+        self.blocks.contains(&blk)
+    }
 }

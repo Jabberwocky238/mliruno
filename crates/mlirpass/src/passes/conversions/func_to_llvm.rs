@@ -58,6 +58,11 @@ impl Pass for FuncToLlvm {
         "convert-func-to-llvm"
     }
 
+    /// 要把 func.func 换成 llvm.func，须在模块上跑（同 mlir-opt 的隐式 module）
+    fn needs_symbol_table(&self) -> bool {
+        true
+    }
+
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
         // 指针位宽取模块上的 `llvm.data_layout`（同 MLIR `ConvertFuncToLLVMPass`）
         let me = Self { types: self.types.llvm_data_layout(ssa, op), ..*self };

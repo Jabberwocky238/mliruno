@@ -54,10 +54,21 @@ pub struct LlvmTypes {
     pointer: u32,
 }
 
+/// 数据布局没给 `index` 位宽时用的（同 MLIR 的缺省数据布局）
+const DEFAULT_INDEX_BITS: u32 = 64;
+
 impl Default for LlvmTypes {
+    /// `index` 位宽不指定：由 [`LlvmTypes::data_layout`] 从数据布局取，没有就是 64（同 MLIR `kDeriveIndexBitwidthFromDataLayout`）
     fn default() -> Self {
-        Self::new(64)
+        Self::new(0)
     }
+}
+
+/// `#dlti.dl_spec<...>` 里 `index` 项的位宽：`#dlti.dl_entry<index, 32>` 或 `index = 32`
+fn dl_index_bits(spec: &str) -> Option<u32> {
+    let rest = spec.split("dl_entry<index,").nth(1).or_else(|| spec.split("index =").nth(1))?;
+    let digits: String = rest.trim_start().chars().take_while(char::is_ascii_digit).collect();
+    digits.parse().ok().filter(|&b| b != 0)
 }
 
 /// 数据布局里没有指针项时的指针位宽（同 MLIR 的缺省数据布局）
@@ -95,17 +106,41 @@ impl LlvmTypes {
 
     /// `index` 的字节数
     pub fn index_bytes(&self) -> i64 {
-        i64::from(self.index.div_ceil(8))
+        i64::from(self.bits().div_ceil(8))
     }
 
     /// `index` 的位宽
     pub fn index_bits(&self) -> u32 {
-        self.index
+        self.bits()
+    }
+
+    fn bits(&self) -> u32 {
+        if self.index == 0 { DEFAULT_INDEX_BITS } else { self.index }
+    }
+
+    /// `index` 位宽没指定时，取 `op` 及其祖先上最近的 `dlti.dl_spec` 里的 `index` 项（同 MLIR
+    /// `DataLayoutAnalysis::getAtOrAbove`）
+    pub(super) fn data_layout(mut self, ssa: &SsaCfg<'_>, op: OpId) -> Self {
+        if self.index != 0 {
+            return self;
+        }
+        let mut cur = Some(op);
+        while let Some(o) = cur {
+            let spec = ssa.op(o).attrs().iter().find(|a| a.name == "dlti.dl_spec").and_then(|a| a.value.as_ref());
+            if let Some(spec) = spec {
+                if let Some(bits) = dl_index_bits(&alloc::format!("{spec}")) {
+                    self.index = bits;
+                }
+                return self;
+            }
+            cur = ssa.parent_op(o);
+        }
+        self
     }
 
     /// `index` 转成的整数类型
     pub fn index(&self) -> Type<'static> {
-        Type::int(self.index)
+        Type::int(self.bits())
     }
 
     /// `!llvm.ptr`
@@ -139,7 +174,7 @@ impl LlvmTypes {
 
     /// 无秩 memref 的描述符 `!llvm.struct<(iN, ptr)>`：秩与指向有秩描述符的指针（同 MLIR，不随地址空间变）
     pub fn unranked_descriptor(&self) -> Type<'static> {
-        mlirformat::Cursor::fixed_type(&alloc::format!("!llvm.struct<(i{}, ptr)>", self.index))
+        mlirformat::Cursor::fixed_type(&alloc::format!("!llvm.struct<(i{}, ptr)>", self.bits()))
     }
 
     /// memref 类型（有秩或无秩）转成的描述符；地址空间转不了为 `None`
@@ -167,7 +202,7 @@ impl LlvmTypes {
 
     /// 同 [`LlvmTypes::descriptor`]，两个指针在地址空间 `space`（`ptr<N>`）
     pub fn descriptor_in(&self, rank: usize, space: u32) -> Type<'static> {
-        let i = self.index;
+        let i = self.bits();
         let p = if space == 0 { String::from("ptr") } else { alloc::format!("ptr<{space}>") };
         let text = if rank == 0 {
             alloc::format!("!llvm.struct<({p}, {p}, i{i})>")
@@ -220,9 +255,46 @@ impl LlvmTypes {
             Type::Integer { width, .. } => Type::int(*width),
             // f4 / f6 / f8 → 同宽整数（同 MLIR `convertFloatType`）
             Type::Float(k) if !Self::float_native(*k) && Self::float_convertible(*k) => Type::int(Self::float_width(*k)),
-            Type::Shaped(s) if s.kind == ShapedKind::Vector => ty.with_element(self.convert(&s.elem)).into_static(),
+            Type::Shaped(s) if s.kind == ShapedKind::Vector => self.vector(s),
+            // complex<T> → `!llvm.struct<(T, T)>`（同 MLIR `convertComplexType`）
+            Type::Complex(e) => {
+                let e = self.convert(e);
+                mlirformat::Cursor::fixed_type(&alloc::format!("!llvm.struct<({e}, {e})>"))
+            }
             _ => ty.clone().into_static(),
         }
+    }
+
+    /// 向量（同 MLIR `convertVectorType`）：0 维 → `vector<1xT>`；一维照转元素；n 维（固定长度的前几维）→
+    /// 嵌套 `!llvm.array<d0 x array<.. x vector<dn x T>>>`
+    fn vector(&self, s: &mlircontext::Shaped<'_>) -> Type<'static> {
+        let elem = self.convert(&s.elem);
+        let dims = s.shape.as_deref().unwrap_or(&[]);
+        let one = |n: &mlircontext::Dim| Type::Shaped(alloc::boxed::Box::new(mlircontext::Shaped { kind: ShapedKind::Vector, shape: Some(alloc::vec![n.clone()]), elem: alloc::boxed::Box::new(elem.clone()), extras: s.extras.iter().cloned().map(IntoStatic::into_static).collect() }));
+        match dims {
+            [] => one(&mlircontext::Dim::Static(1)),
+            [_] => Type::Shaped(alloc::boxed::Box::new(s.clone().into_static())).with_element(elem),
+            [lead @ .., last] => {
+                let mut t = one(last).to_string();
+                for d in lead.iter().rev() {
+                    let mlircontext::Dim::Static(n) = d else { return Type::Shaped(alloc::boxed::Box::new(s.clone().into_static())) };
+                    t = alloc::format!("!llvm.array<{n} x {}>", t.strip_prefix("!llvm.").unwrap_or(&t));
+                }
+                mlirformat::Cursor::fixed_type(&t)
+            }
+        }
+    }
+
+    /// 浮点语义的 op 有操作数 / 结果是 LLVM 不支持的浮点（转成整数的 f4/f6/f8 或转不了的 tf32）：不转
+    /// （同 MLIR `opHasUnsupportedFloatingPointTypes`）
+    pub(super) fn unsupported_fp(rw: &Rewriter<'_, '_>, op: OpId) -> bool {
+        let ssa = rw.ssa();
+        let bad = |v: &ValueId| match ssa.value_type(*v) {
+            Type::Float(k) => !LlvmTypes::float_native(*k),
+            Type::Shaped(s) => matches!(*s.elem, Type::Float(k) if !LlvmTypes::float_native(k)),
+            _ => false,
+        };
+        ssa.operands(op).iter().any(bad) || ssa.results(op).iter().any(bad)
     }
 
     /// LLVM 原生的浮点（bf16 / f16 / f32 / f64 / f80 / f128）
@@ -259,6 +331,113 @@ impl LlvmTypes {
     }
 }
 
+/// 多级位置属性 `array<i64: i, j, ..>`
+pub(super) fn positions(p: &[i64]) -> Attribute<'static> {
+    Attribute::DenseArray { ty: Type::int(64), values: p.iter().map(|i| Str::from(alloc::format!("{i}"))).collect() }
+}
+
+/// n 维（≥ 2）向量；前几维都是固定长度时给出前几维
+pub(super) fn nd_lead(ty: &Type<'_>) -> Option<Vec<i64>> {
+    let Type::Shaped(s) = ty else { return None };
+    let dims = s.shape.as_deref()?;
+    if s.kind != ShapedKind::Vector || dims.len() < 2 {
+        return None;
+    }
+    dims[..dims.len() - 1].iter().map(|d| if let mlircontext::Dim::Static(n) = d { Some(*n) } else { None }).collect()
+}
+
+/// n 维向量的一行（最后一维的一维向量），转换后的类型
+fn nd_row(t: &LlvmTypes, ty: &Type<'_>) -> Type<'static> {
+    let Type::Shaped(s) = ty else { return t.convert(ty) };
+    let last = s.shape.as_deref().and_then(|d| d.last()).cloned().unwrap_or(mlircontext::Dim::Static(1));
+    let row = Type::Shaped(alloc::boxed::Box::new(mlircontext::Shaped { kind: ShapedKind::Vector, shape: Some(alloc::vec![last]), elem: s.elem.clone(), extras: s.extras.clone() }));
+    t.convert(&row)
+}
+
+/// n 维向量上的逐元素 op 按行展开（同 MLIR `handleMultidimensionalVectors`）：操作数转成嵌套数组，结果从
+/// `llvm.mlir.poison` 起，对前几维的每个位置取出各操作数的一行、建一份一维的同名 op（随后由本转换再转）、
+/// 插回结果。不是 n 维向量、或操作数前几维对不上时不做
+pub(super) fn unroll(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, op: OpId) -> bool {
+    let [res] = rw.ssa().results(op)[..] else { return false };
+    let res_ty = rw.ssa().value_type(res).clone().into_static();
+    let Some(lead) = nd_lead(&res_ty) else { return false };
+    let operands = rw.ssa().operands(op).to_vec();
+    if operands.iter().any(|&v| nd_lead(rw.ssa().value_type(v)).as_ref() != Some(&lead)) {
+        return false;
+    }
+    let rows: Vec<Type<'static>> = operands.iter().map(|&v| nd_row(t, rw.ssa().value_type(v))).collect();
+    let arrays: Vec<ValueId> = operands.iter().map(|&v| Cast::operand(rw, t, v, op)).collect();
+    let res_array = t.convert(&res_ty);
+    let res_row = nd_row(t, &res_ty);
+    let mut desc = Cast::make(rw, op, &mlirformat::dialects::llvm::PoisonOp { res: res_array.clone(), ..Default::default() });
+    let total: i64 = lead.iter().product();
+    for k in 0..total {
+        // 行主序的第 k 个位置
+        let mut pos = alloc::vec![0i64; lead.len()];
+        let mut r = k;
+        for (p, &n) in pos.iter_mut().zip(&lead).rev() {
+            *p = r % n;
+            r /= n;
+        }
+        let at = positions(&pos);
+        let parts: Vec<ValueId> = arrays.iter().zip(&rows).map(|(&a, row)| Cast::make(rw, op, &mlirformat::dialects::llvm::ExtractValueOp { container: a, position: at.clone(), res: row.clone(), ..Default::default() })).collect();
+        let c = rw.clone(op, &mut mlirformat::Mapping::new(), At::Before(op));
+        for (i, &v) in parts.iter().enumerate() {
+            rw.set_operand(c, i, v);
+        }
+        let cr = rw.ssa().result(c, 0);
+        rw.set_result_type(c, cr, res_row.clone());
+        desc = Cast::make(rw, op, &mlirformat::dialects::llvm::InsertValueOp { container: desc, value: cr, position: at, res: res_array.clone(), ..Default::default() });
+    }
+    Cast::replace(rw, op, &[desc]);
+    true
+}
+
+/// 删掉本次转换物化出来、最后没人用的 cast（连锁删）：同 MLIR 转换结束时丢弃没有使用者的物化
+/// `keep` 已排好序
+pub(super) fn drop_dead_casts(ssa: &mut SsaCfg<'_>, root: OpId, skip: &[OpId], keep: &[OpId]) {
+    let mut casts: Vec<OpId> = Split::ops_within(ssa, root, skip).into_iter().filter(|&o| ssa.get::<UnrealizedConversionCast>(o).is_some() && keep.binary_search(&o).is_err()).collect();
+    loop {
+        let before = casts.len();
+        casts.retain(|&o| {
+            if ssa.results(o).iter().any(|&r| ssa.has_uses(r)) {
+                return true;
+            }
+            ssa.erase(o);
+            false
+        });
+        if casts.len() == before {
+            break;
+        }
+    }
+}
+
+
+/// `root` 内部（`skip` 的内部除外）现有的 cast，排好序：转换前记下，转换后 [`drop_dead_casts`] 不动它们
+pub(super) fn casts_before(ssa: &SsaCfg<'_>, root: OpId, skip: &[OpId]) -> Vec<OpId> {
+    let mut v: Vec<OpId> = Split::ops_within(ssa, root, skip).into_iter().filter(|&o| ssa.get::<UnrealizedConversionCast>(o).is_some()).collect();
+    v.sort_unstable();
+    v
+}
+
+/// 把 `v` 转成 `to` 的物化放在哪（同 MLIR 转换驱动）：紧跟 `v` 的定义（块参数在块首；还没定义的占位值在
+/// `fallback`）。定义处紧跟着的一串转换里已有同样的就给出它（`Ok`），否则给出插入位置（`Err`）
+fn cast_site(ssa: &SsaCfg<'_>, v: ValueId, to: &Type<'static>, fallback: At) -> Result<ValueId, At> {
+    let (at, mut next) = match ssa.def(v) {
+        Def::Result(d, _) => (At::After(d), ssa.next_op(d)),
+        Def::Arg(b, _) => (At::Start(b), ssa.first_op(b)),
+        Def::Forward => return Err(fallback),
+    };
+    while let Some(o) = next {
+        let Some(c) = ssa.get::<UnrealizedConversionCast>(o) else { break };
+        if c.inputs[..] == [v] && c.outputs[..] == [to.clone()] {
+            return Ok(ssa.result(o, 0));
+        }
+        next = ssa.next_op(o);
+    }
+    Err(at)
+}
+
 /// 类型对不上时插 `builtin.unrealized_conversion_cast`
 pub(super) struct Cast;
 
@@ -275,24 +454,10 @@ impl Cast {
         {
             return input;
         }
-        let at = match rw.ssa().def(v) {
-            Def::Result(d, _) => At::After(d),
-            Def::Arg(b, _) => At::Start(b),
-            Def::Forward => At::Before(before),
+        let at = match cast_site(rw.ssa(), v, to, At::Before(before)) {
+            Ok(c) => return c,
+            Err(at) => at,
         };
-        // 定义处紧跟着的一串转换里找现成的
-        let mut next = match at {
-            At::After(d) => rw.ssa().next_op(d),
-            At::Start(b) => rw.ssa().first_op(b),
-            _ => None,
-        };
-        while let Some(o) = next {
-            let Some(c) = rw.ssa().get::<UnrealizedConversionCast>(o) else { break };
-            if c.inputs[..] == [v] && c.outputs[..] == [to.clone()] {
-                return rw.ssa().result(o, 0);
-            }
-            next = rw.ssa().next_op(o);
-        }
         let c = rw.create_at(
             &UnrealizedConversionCast {
                 inputs: alloc::vec![v],
@@ -427,47 +592,31 @@ impl Lowering {
     }
 
     /// 对 `root` 内部的每个 op 试一次规则（隔离的子 op 各自一个任务，经 `exec` 并行）；完了还有源方言的 op 就报错。
-    /// 源方言的 op 先试折叠（[`fold_first`]）
+    /// 不合法的 op（见 [`llvm_legal`]）先试折叠（[`fold_first`]）
     pub(super) fn run<'a>(&self, pass: &str, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, exec: &dyn Exec) -> Result<(), PassError> {
         Split::run(pass, cx, ssa, root, exec, &|ssa: &mut SsaCfg<'a>, root: OpId, skip: &[OpId]| {
             // 转换前已有的 cast（用户写的）不动
-            let mut before: Vec<OpId> = Split::ops_within(ssa, root, skip).into_iter().filter(|&o| ssa.get::<UnrealizedConversionCast>(o).is_some()).collect();
-            before.sort_unstable();
+            let before = casts_before(ssa, root, skip);
             // 先折叠全部源 op（见 [`fold_first`]），再逐个套规则（新物化的常量也在内）
             for o in Split::ops_within(ssa, root, skip) {
-                if ssa.contains(o) && self.is_source(ssa.name(o)) {
+                if ssa.contains(o) && !llvm_legal(ssa.name(o)) {
                     fold_first(cx, &self.behaviors, ssa, o, &|name: &str| self.is_source(name));
                 }
             }
-            for o in Split::ops_within(ssa, root, skip) {
+            // 工作栈：规则新建的源方言 op（如 n 维向量逐行展开出的一维 op）紧接着转换（同 MLIR 驱动递归合法化新 op）
+            let mut work: Vec<OpId> = Split::ops_within(ssa, root, skip).into_iter().rev().collect();
+            while let Some(o) = work.pop() {
                 if !ssa.contains(o) {
                     continue;
                 }
                 let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
                 self.rules.apply(o, &mut rw);
+                let made: Vec<OpId> = rw.into_log().into_iter().filter_map(|c| if let crate::Change::Inserted(n) = c { Some(n) } else { None }).collect();
+                work.extend(made.into_iter().rev().filter(|&n| n != o && ssa.contains(n) && self.rules.covers(ssa.name(n))));
             }
-            Self::drop_dead_casts(ssa, root, skip, &before);
+            drop_dead_casts(ssa, root, skip, &before);
             self.check(pass, ssa, root, skip)
         })
-    }
-
-    /// 删掉本次转换物化出来、最后没人用的 cast（连锁删）：同 MLIR 转换结束时丢弃没有使用者的物化
-    /// `keep` 已排好序
-    fn drop_dead_casts(ssa: &mut SsaCfg<'_>, root: OpId, skip: &[OpId], keep: &[OpId]) {
-        let mut casts: Vec<OpId> = Split::ops_within(ssa, root, skip).into_iter().filter(|&o| ssa.get::<UnrealizedConversionCast>(o).is_some() && keep.binary_search(&o).is_err()).collect();
-        loop {
-            let before = casts.len();
-            casts.retain(|&o| {
-                if ssa.results(o).iter().any(|&r| ssa.has_uses(r)) {
-                    return true;
-                }
-                ssa.erase(o);
-                false
-            });
-            if casts.len() == before {
-                break;
-            }
-        }
     }
 
     fn is_source(&self, name: &str) -> bool {
@@ -488,6 +637,11 @@ impl Lowering {
         }
         Ok(())
     }
+}
+
+/// `LLVMConversionTarget` 里合法的 op：llvm 方言与 `builtin.unrealized_conversion_cast`（其余 op 转换驱动都会先试折叠）
+pub(super) fn llvm_legal(name: &str) -> bool {
+    name.starts_with("llvm.") || name == "builtin.unrealized_conversion_cast"
 }
 
 /// 同 MLIR 转换驱动的 `legalizeWithFold`（`DialectConversionFoldingMode::BeforePatterns`）：要转换的 op 先试折叠。
@@ -685,7 +839,8 @@ impl<'s, 'a> Build<'s, 'a> {
         blocks
     }
 
-    /// `v` 当作 `to` 类型用：类型相同原样返回；`v` 是从 `to` 类型转来的，取转换前的值；否则在 `at` 插转换
+    /// `v` 当作 `to` 类型用：类型相同原样返回；`v` 是从 `to` 类型转来的，取转换前的值；已有就复用，否则紧跟
+    /// `v` 的定义插转换（见 [`cast_site`]；`at` 只用于还没定义的占位值）
     pub(super) fn cast_to(&mut self, v: ValueId, to: &Type<'static>, at: At) -> ValueId {
         if *self.ssa.value_type(v) == *to {
             return v;
@@ -697,6 +852,10 @@ impl<'s, 'a> Build<'s, 'a> {
         {
             return input;
         }
+        let at = match cast_site(self.ssa, v, to, at) {
+            Ok(c) => return c,
+            Err(at) => at,
+        };
         self.value(&UnrealizedConversionCast { inputs: alloc::vec![v], outputs: alloc::vec![to.clone()], ..Default::default() }, at)
     }
 

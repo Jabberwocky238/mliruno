@@ -123,9 +123,8 @@ impl AffineToScf {
                 b.ssa.replace_op(o, &vs);
             }
         }
-        if let Some(o) = Split::ops_within(ssa, root, skip).into_iter().find(|&o| ssa.name(o).starts_with("affine.")) {
-            return Err(PassError::new(pass, alloc::format!("`{}` 没能转换", ssa.name(o))));
-        }
+        // 同 MLIR：部分转换、affine 不是非法方言，转不了的（如不支持的归约）原样留着
+        let _ = pass;
         Ok(())
     }
 }
@@ -147,11 +146,53 @@ struct Expand<'x, 's, 'a> {
     operands: Vec<ValueId>,
     dims: u32,
     at: At,
+    /// 常量操作数折进表达式（各操作数是常量时的值）
+    consts: Vec<Option<i64>>,
 }
 
 impl<'x, 's, 'a> Expand<'x, 's, 'a> {
     fn new(b: &'x mut Build<'s, 'a>, operands: &[ValueId], dims: u32, at: At) -> Self {
-        Self { b, operands: operands.to_vec(), dims, at }
+        Self { b, operands: operands.to_vec(), dims, at, consts: Vec::new() }
+    }
+
+    /// 同 [`Expand::new`]，先把常量操作数折进表达式、常量子式算出来：MLIR 转换驱动在套规则前先折叠，
+    /// `affine.parallel` 的 fold（`canonicalizeLoopBounds` → `canonicalizeMapAndOperands`）把常量操作数换成
+    /// 常量表达式，展开后常量是新物化的
+    fn folding(b: &'x mut Build<'s, 'a>, operands: &[ValueId], dims: u32, at: At) -> Self {
+        let consts = operands
+            .iter()
+            .map(|&v| {
+                let c = b.ssa.get::<arith::Constant>(b.ssa.defining_op(v)?)?;
+                let Attribute::Int { lit, .. } = &c.value else { return None };
+                lit.trim().parse().ok()
+            })
+            .collect();
+        Self { b, operands: operands.to_vec(), dims, at, consts }
+    }
+
+    /// 表达式在常量操作数下的值（有非常量部分或除零时为 `None`）
+    fn value_of(&self, e: &AffineExpr) -> Option<i64> {
+        match e {
+            AffineExpr::Dim(i) => *self.consts.get(*i as usize)?,
+            AffineExpr::Sym(j) => *self.consts.get((self.dims + j) as usize)?,
+            AffineExpr::Const(v) => Some(*v),
+            AffineExpr::Bin(k, l, r) => {
+                let (a, b) = (self.value_of(l)?, self.value_of(r)?);
+                match k {
+                    AffineBin::Add => a.checked_add(b),
+                    AffineBin::Mul => a.checked_mul(b),
+                    AffineBin::Mod => (b > 0).then(|| a.rem_euclid(b)),
+                    AffineBin::FloorDiv => {
+                        let q = a.checked_div(b)?;
+                        Some(if a % b != 0 && (a < 0) != (b < 0) { q - 1 } else { q })
+                    }
+                    AffineBin::CeilDiv => {
+                        let q = a.checked_div(b)?;
+                        Some(if a % b != 0 && (a < 0) == (b < 0) { q + 1 } else { q })
+                    }
+                }
+            }
+        }
     }
 
     fn constant(&mut self, v: i64) -> ValueId {
@@ -200,6 +241,13 @@ impl<'x, 's, 'a> Expand<'x, 's, 'a> {
 
     fn expr(&mut self, e: &AffineExpr) -> ValueId {
         use arith::CmpIPredicate::{sle, slt};
+        if let Some(v) = self.value_of(e) {
+            return match e {
+                // 本身就是常量操作数的维 / 符号：折成新常量
+                AffineExpr::Dim(_) | AffineExpr::Sym(_) | AffineExpr::Bin(..) => self.constant(v),
+                AffineExpr::Const(_) => self.constant(v),
+            };
+        }
         match e {
             AffineExpr::Dim(i) => self.operands[*i as usize],
             AffineExpr::Sym(j) => self.operands[(self.dims + j) as usize],
@@ -336,8 +384,8 @@ fn bounds(b: &mut Build<'_, '_>, (lm, lg, lo): (&AffineMap, &[i64], &[ValueId]),
     let (mut kl, mut ku) = (0usize, 0usize);
     for (&gl, &gu) in lg.iter().zip(ug) {
         let (gl, gu) = (gl as usize, gu as usize);
-        lower.push(Expand::new(b, lo, lm.dims, at).fold(&lm.results[kl..kl + gl], true));
-        upper.push(Expand::new(b, up, um.dims, at).fold(&um.results[ku..ku + gu], false));
+        lower.push(Expand::folding(b, lo, lm.dims, at).fold(&lm.results[kl..kl + gl], true));
+        upper.push(Expand::folding(b, up, um.dims, at).fold(&um.results[ku..ku + gu], false));
         kl += gl;
         ku += gu;
     }
@@ -371,7 +419,8 @@ fn groups(a: &Attribute<'_>) -> Vec<i64> {
 fn lower_parallel(b: &mut Build<'_, '_>, op: OpId, p: &affine::ParallelOp) {
     let kinds = ints(&p.reductions);
     let results = b.ssa.results(op).to_vec();
-    if kinds.len() != results.len() {
+    // 归约种类都支持（有单位元）才转，先查好再建 op，转不了不留下半截
+    if kinds.len() != results.len() || kinds.iter().zip(&results).any(|(&k, &r)| identity(k, &b.ty(r)).is_none()) {
         return;
     }
     let (Some(lm), Some(um)) = (map_of(&p.lower_bounds_map), map_of(&p.upper_bounds_map)) else { return };

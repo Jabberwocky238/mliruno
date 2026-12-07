@@ -16,7 +16,7 @@ use mlircontext::{Attribute, OpId, ShapedKind, Str, Type, ValueId};
 use mlirformat::dialects::{llvm, math};
 use mlirformat::{Exec, SsaCfg};
 
-use super::{Cast, Lowering, LlvmTypes, rename_flags};
+use super::{Cast, Lowering, LlvmTypes, rename_flags, unroll};
 use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
 
 /// math → llvm
@@ -72,10 +72,10 @@ fn register(t: &mut RuleTable, ty: LlvmTypes) {
     t.add(Tan(ty)).add(Tanh(ty)).add(Atan(ty)).add(Atan2(ty));
 }
 
-/// 标量或一维向量
+/// 标量、0 维（转成 `vector<1xT>`）或一维向量
 fn direct(ty: &Type<'_>) -> bool {
     match ty {
-        Type::Shaped(s) => s.kind == ShapedKind::Vector && s.shape.as_ref().is_some_and(|d| d.len() == 1),
+        Type::Shaped(s) => s.kind == ShapedKind::Vector && s.shape.as_ref().is_some_and(|d| d.len() <= 1),
         _ => true,
     }
 }
@@ -85,7 +85,7 @@ fn fm(a: &Option<Attribute<'_>>) -> Option<Attribute<'static>> {
 }
 
 fn i1(v: bool) -> Attribute<'static> {
-    Attribute::Int { lit: Str::from(if v { "true" } else { "false" }), ty: Some(Type::I1) }
+    Attribute::Bool(v)
 }
 
 /// 操作数转好类型，连同结果类型；不能直接表示时为 `None`
@@ -109,6 +109,12 @@ struct AbsF(LlvmTypes);
 impl<'a> Rule<'a> for AbsF {
     type Root = math::AbsF;
     fn rewrite(&self, r: &math::AbsF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if LlvmTypes::unsupported_fp(rw, op) {
+            return false;
+        }
+        if unroll(rw, &self.0, op) {
+            return true;
+        }
         let Some(([in_], res)) = args(rw, &self.0, [r.operand], &r.result, op) else { return false };
         Cast::replace_with(rw, op, &llvm::FAbsOp { in_, fastmath_flags: fm(&r.fastmath), res, ..Default::default() })
     }
@@ -118,6 +124,12 @@ struct AbsI(LlvmTypes);
 impl<'a> Rule<'a> for AbsI {
     type Root = math::AbsIOp;
     fn rewrite(&self, r: &math::AbsIOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if LlvmTypes::unsupported_fp(rw, op) {
+            return false;
+        }
+        if unroll(rw, &self.0, op) {
+            return true;
+        }
         let Some(([in_], res)) = args(rw, &self.0, [r.operand], &r.result, op) else { return false };
         Cast::replace_with(rw, op, &llvm::AbsOp { in_, is_int_min_poison: i1(false), res, ..Default::default() })
     }
@@ -127,6 +139,12 @@ struct Ceil(LlvmTypes);
 impl<'a> Rule<'a> for Ceil {
     type Root = math::CeilOp;
     fn rewrite(&self, r: &math::CeilOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if LlvmTypes::unsupported_fp(rw, op) {
+            return false;
+        }
+        if unroll(rw, &self.0, op) {
+            return true;
+        }
         let Some(([in_], res)) = args(rw, &self.0, [r.operand], &r.result, op) else { return false };
         Cast::replace_with(rw, op, &llvm::FCeilOp { in_, fastmath_flags: fm(&r.fastmath), res, ..Default::default() })
     }
@@ -136,6 +154,12 @@ struct CopySign(LlvmTypes);
 impl<'a> Rule<'a> for CopySign {
     type Root = math::CopySignOp;
     fn rewrite(&self, r: &math::CopySignOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if LlvmTypes::unsupported_fp(rw, op) {
+            return false;
+        }
+        if unroll(rw, &self.0, op) {
+            return true;
+        }
         let Some(([a, b], res)) = args(rw, &self.0, [r.lhs, r.rhs], &r.result, op) else { return false };
         Cast::replace_with(rw, op, &llvm::CopySignOp { a, b, fastmath_flags: fm(&r.fastmath), res, ..Default::default() })
     }
@@ -145,6 +169,12 @@ struct Cos(LlvmTypes);
 impl<'a> Rule<'a> for Cos {
     type Root = math::CosOp;
     fn rewrite(&self, r: &math::CosOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if LlvmTypes::unsupported_fp(rw, op) {
+            return false;
+        }
+        if unroll(rw, &self.0, op) {
+            return true;
+        }
         let Some(([in_], res)) = args(rw, &self.0, [r.operand], &r.result, op) else { return false };
         Cast::replace_with(rw, op, &llvm::CosOp { in_, fastmath_flags: fm(&r.fastmath), res, ..Default::default() })
     }
@@ -154,6 +184,12 @@ struct Sin(LlvmTypes);
 impl<'a> Rule<'a> for Sin {
     type Root = math::SinOp;
     fn rewrite(&self, r: &math::SinOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if LlvmTypes::unsupported_fp(rw, op) {
+            return false;
+        }
+        if unroll(rw, &self.0, op) {
+            return true;
+        }
         let Some(([in_], res)) = args(rw, &self.0, [r.operand], &r.result, op) else { return false };
         Cast::replace_with(rw, op, &llvm::SinOp { in_, fastmath_flags: fm(&r.fastmath), res, ..Default::default() })
     }
@@ -163,6 +199,12 @@ struct Ctlz(LlvmTypes);
 impl<'a> Rule<'a> for Ctlz {
     type Root = math::CountLeadingZerosOp;
     fn rewrite(&self, r: &math::CountLeadingZerosOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if LlvmTypes::unsupported_fp(rw, op) {
+            return false;
+        }
+        if unroll(rw, &self.0, op) {
+            return true;
+        }
         let Some(([in_], res)) = args(rw, &self.0, [r.operand], &r.result, op) else { return false };
         Cast::replace_with(rw, op, &llvm::CountLeadingZerosOp { in_, is_zero_poison: i1(false), res, ..Default::default() })
     }
@@ -172,6 +214,12 @@ struct Cttz(LlvmTypes);
 impl<'a> Rule<'a> for Cttz {
     type Root = math::CountTrailingZerosOp;
     fn rewrite(&self, r: &math::CountTrailingZerosOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if LlvmTypes::unsupported_fp(rw, op) {
+            return false;
+        }
+        if unroll(rw, &self.0, op) {
+            return true;
+        }
         let Some(([in_], res)) = args(rw, &self.0, [r.operand], &r.result, op) else { return false };
         Cast::replace_with(rw, op, &llvm::CountTrailingZerosOp { in_, is_zero_poison: i1(false), res, ..Default::default() })
     }
@@ -181,6 +229,12 @@ struct CtPop(LlvmTypes);
 impl<'a> Rule<'a> for CtPop {
     type Root = math::CtPopOp;
     fn rewrite(&self, r: &math::CtPopOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if LlvmTypes::unsupported_fp(rw, op) {
+            return false;
+        }
+        if unroll(rw, &self.0, op) {
+            return true;
+        }
         let Some(([in_], res)) = args(rw, &self.0, [r.operand], &r.result, op) else { return false };
         Cast::replace_with(rw, op, &llvm::CtPopOp { in_, res, ..Default::default() })
     }
@@ -190,6 +244,12 @@ struct Exp(LlvmTypes);
 impl<'a> Rule<'a> for Exp {
     type Root = math::ExpOp;
     fn rewrite(&self, r: &math::ExpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if LlvmTypes::unsupported_fp(rw, op) {
+            return false;
+        }
+        if unroll(rw, &self.0, op) {
+            return true;
+        }
         let Some(([in_], res)) = args(rw, &self.0, [r.operand], &r.result, op) else { return false };
         Cast::replace_with(rw, op, &llvm::ExpOp { in_, fastmath_flags: fm(&r.fastmath), res, ..Default::default() })
     }
@@ -199,6 +259,12 @@ struct Exp2(LlvmTypes);
 impl<'a> Rule<'a> for Exp2 {
     type Root = math::Exp2Op;
     fn rewrite(&self, r: &math::Exp2Op, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if LlvmTypes::unsupported_fp(rw, op) {
+            return false;
+        }
+        if unroll(rw, &self.0, op) {
+            return true;
+        }
         let Some(([in_], res)) = args(rw, &self.0, [r.operand], &r.result, op) else { return false };
         Cast::replace_with(rw, op, &llvm::Exp2Op { in_, fastmath_flags: fm(&r.fastmath), res, ..Default::default() })
     }
@@ -209,9 +275,16 @@ struct ExpM1(LlvmTypes);
 impl<'a> Rule<'a> for ExpM1 {
     type Root = math::ExpM1Op;
     fn rewrite(&self, r: &math::ExpM1Op, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if LlvmTypes::unsupported_fp(rw, op) {
+            return false;
+        }
+        if unroll(rw, &self.0, op) {
+            return true;
+        }
         let Some(([in_], res)) = args(rw, &self.0, [r.operand], &r.result, op) else { return false };
-        let e = Cast::make(rw, op, &llvm::ExpOp { in_, fastmath_flags: fm(&r.fastmath), res: res.clone(), ..Default::default() });
+        // 先建常量再算（同 MLIR `ExpM1OpLowering` 的建立顺序）
         let one = float_const(rw, &res, "1.0", op);
+        let e = Cast::make(rw, op, &llvm::ExpOp { in_, fastmath_flags: fm(&r.fastmath), res: res.clone(), ..Default::default() });
         Cast::replace_with(rw, op, &llvm::FSubOp { lhs: e, rhs: one, fastmath_flags: fm(&r.fastmath), res, ..Default::default() })
     }
 }
@@ -220,6 +293,12 @@ struct Floor(LlvmTypes);
 impl<'a> Rule<'a> for Floor {
     type Root = math::FloorOp;
     fn rewrite(&self, r: &math::FloorOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if LlvmTypes::unsupported_fp(rw, op) {
+            return false;
+        }
+        if unroll(rw, &self.0, op) {
+            return true;
+        }
         let Some(([in_], res)) = args(rw, &self.0, [r.operand], &r.result, op) else { return false };
         Cast::replace_with(rw, op, &llvm::FFloorOp { in_, fastmath_flags: fm(&r.fastmath), res, ..Default::default() })
     }
@@ -230,6 +309,12 @@ struct Fma(LlvmTypes);
 impl<'a> Rule<'a> for Fma {
     type Root = math::FmaOp;
     fn rewrite(&self, r: &math::FmaOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if LlvmTypes::unsupported_fp(rw, op) {
+            return false;
+        }
+        if unroll(rw, &self.0, op) {
+            return true;
+        }
         if r.roundingmode.is_some() {
             return false;
         }
@@ -242,6 +327,12 @@ struct Log(LlvmTypes);
 impl<'a> Rule<'a> for Log {
     type Root = math::LogOp;
     fn rewrite(&self, r: &math::LogOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if LlvmTypes::unsupported_fp(rw, op) {
+            return false;
+        }
+        if unroll(rw, &self.0, op) {
+            return true;
+        }
         let Some(([in_], res)) = args(rw, &self.0, [r.operand], &r.result, op) else { return false };
         Cast::replace_with(rw, op, &llvm::LogOp { in_, fastmath_flags: fm(&r.fastmath), res, ..Default::default() })
     }
@@ -251,6 +342,12 @@ struct Log10(LlvmTypes);
 impl<'a> Rule<'a> for Log10 {
     type Root = math::Log10Op;
     fn rewrite(&self, r: &math::Log10Op, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if LlvmTypes::unsupported_fp(rw, op) {
+            return false;
+        }
+        if unroll(rw, &self.0, op) {
+            return true;
+        }
         let Some(([in_], res)) = args(rw, &self.0, [r.operand], &r.result, op) else { return false };
         Cast::replace_with(rw, op, &llvm::Log10Op { in_, fastmath_flags: fm(&r.fastmath), res, ..Default::default() })
     }
@@ -260,6 +357,12 @@ struct Log2(LlvmTypes);
 impl<'a> Rule<'a> for Log2 {
     type Root = math::Log2Op;
     fn rewrite(&self, r: &math::Log2Op, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if LlvmTypes::unsupported_fp(rw, op) {
+            return false;
+        }
+        if unroll(rw, &self.0, op) {
+            return true;
+        }
         let Some(([in_], res)) = args(rw, &self.0, [r.operand], &r.result, op) else { return false };
         Cast::replace_with(rw, op, &llvm::Log2Op { in_, fastmath_flags: fm(&r.fastmath), res, ..Default::default() })
     }
@@ -270,6 +373,12 @@ struct Log1p(LlvmTypes);
 impl<'a> Rule<'a> for Log1p {
     type Root = math::Log1pOp;
     fn rewrite(&self, r: &math::Log1pOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if LlvmTypes::unsupported_fp(rw, op) {
+            return false;
+        }
+        if unroll(rw, &self.0, op) {
+            return true;
+        }
         let Some(([x], res)) = args(rw, &self.0, [r.operand], &r.result, op) else { return false };
         let one = float_const(rw, &res, "1.0", op);
         let s = Cast::make(rw, op, &llvm::FAddOp { lhs: one, rhs: x, fastmath_flags: fm(&r.fastmath), res: res.clone(), ..Default::default() });
@@ -281,6 +390,12 @@ struct PowF(LlvmTypes);
 impl<'a> Rule<'a> for PowF {
     type Root = math::PowFOp;
     fn rewrite(&self, r: &math::PowFOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if LlvmTypes::unsupported_fp(rw, op) {
+            return false;
+        }
+        if unroll(rw, &self.0, op) {
+            return true;
+        }
         let Some(([a, b], res)) = args(rw, &self.0, [r.lhs, r.rhs], &r.result, op) else { return false };
         Cast::replace_with(rw, op, &llvm::PowOp { a, b, fastmath_flags: fm(&r.fastmath), res, ..Default::default() })
     }
@@ -290,6 +405,12 @@ struct FPowI(LlvmTypes);
 impl<'a> Rule<'a> for FPowI {
     type Root = math::FPowIOp;
     fn rewrite(&self, r: &math::FPowIOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if LlvmTypes::unsupported_fp(rw, op) {
+            return false;
+        }
+        if unroll(rw, &self.0, op) {
+            return true;
+        }
         let Some(([val, power], res)) = args(rw, &self.0, [r.lhs, r.rhs], &r.result, op) else { return false };
         Cast::replace_with(rw, op, &llvm::PowIOp { val, power, fastmath_flags: fm(&r.fastmath), res, ..Default::default() })
     }
@@ -299,6 +420,12 @@ struct Round(LlvmTypes);
 impl<'a> Rule<'a> for Round {
     type Root = math::RoundOp;
     fn rewrite(&self, r: &math::RoundOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if LlvmTypes::unsupported_fp(rw, op) {
+            return false;
+        }
+        if unroll(rw, &self.0, op) {
+            return true;
+        }
         let Some(([in_], res)) = args(rw, &self.0, [r.operand], &r.result, op) else { return false };
         Cast::replace_with(rw, op, &llvm::RoundOp { in_, fastmath_flags: fm(&r.fastmath), res, ..Default::default() })
     }
@@ -308,6 +435,12 @@ struct RoundEven(LlvmTypes);
 impl<'a> Rule<'a> for RoundEven {
     type Root = math::RoundEvenOp;
     fn rewrite(&self, r: &math::RoundEvenOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if LlvmTypes::unsupported_fp(rw, op) {
+            return false;
+        }
+        if unroll(rw, &self.0, op) {
+            return true;
+        }
         let Some(([in_], res)) = args(rw, &self.0, [r.operand], &r.result, op) else { return false };
         Cast::replace_with(rw, op, &llvm::RoundEvenOp { in_, fastmath_flags: fm(&r.fastmath), res, ..Default::default() })
     }
@@ -317,6 +450,12 @@ struct Sqrt(LlvmTypes);
 impl<'a> Rule<'a> for Sqrt {
     type Root = math::SqrtOp;
     fn rewrite(&self, r: &math::SqrtOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if LlvmTypes::unsupported_fp(rw, op) {
+            return false;
+        }
+        if unroll(rw, &self.0, op) {
+            return true;
+        }
         let Some(([in_], res)) = args(rw, &self.0, [r.operand], &r.result, op) else { return false };
         Cast::replace_with(rw, op, &llvm::SqrtOp { in_, fastmath_flags: fm(&r.fastmath), res, ..Default::default() })
     }
@@ -327,9 +466,16 @@ struct Rsqrt(LlvmTypes);
 impl<'a> Rule<'a> for Rsqrt {
     type Root = math::RsqrtOp;
     fn rewrite(&self, r: &math::RsqrtOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if LlvmTypes::unsupported_fp(rw, op) {
+            return false;
+        }
+        if unroll(rw, &self.0, op) {
+            return true;
+        }
         let Some(([in_], res)) = args(rw, &self.0, [r.operand], &r.result, op) else { return false };
-        let s = Cast::make(rw, op, &llvm::SqrtOp { in_, fastmath_flags: fm(&r.fastmath), res: res.clone(), ..Default::default() });
+        // 先建常量再算（同 MLIR `RsqrtOpLowering` 的建立顺序）
         let one = float_const(rw, &res, "1.0", op);
+        let s = Cast::make(rw, op, &llvm::SqrtOp { in_, fastmath_flags: fm(&r.fastmath), res: res.clone(), ..Default::default() });
         Cast::replace_with(rw, op, &llvm::FDivOp { lhs: one, rhs: s, fastmath_flags: fm(&r.fastmath), res, ..Default::default() })
     }
 }
@@ -338,6 +484,12 @@ struct Trunc(LlvmTypes);
 impl<'a> Rule<'a> for Trunc {
     type Root = math::TruncOp;
     fn rewrite(&self, r: &math::TruncOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if LlvmTypes::unsupported_fp(rw, op) {
+            return false;
+        }
+        if unroll(rw, &self.0, op) {
+            return true;
+        }
         let Some(([in_], res)) = args(rw, &self.0, [r.operand], &r.result, op) else { return false };
         Cast::replace_with(rw, op, &llvm::FTruncOp { in_, fastmath_flags: fm(&r.fastmath), res, ..Default::default() })
     }
@@ -357,6 +509,12 @@ struct IsNaN(LlvmTypes);
 impl<'a> Rule<'a> for IsNaN {
     type Root = math::IsNaNOp;
     fn rewrite(&self, r: &math::IsNaNOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if LlvmTypes::unsupported_fp(rw, op) {
+            return false;
+        }
+        if unroll(rw, &self.0, op) {
+            return true;
+        }
         fpclass(rw, &self.0, r.operand, &r.result, 0x3, op)
     }
 }
@@ -366,6 +524,12 @@ struct IsFinite(LlvmTypes);
 impl<'a> Rule<'a> for IsFinite {
     type Root = math::IsFiniteOp;
     fn rewrite(&self, r: &math::IsFiniteOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if LlvmTypes::unsupported_fp(rw, op) {
+            return false;
+        }
+        if unroll(rw, &self.0, op) {
+            return true;
+        }
         fpclass(rw, &self.0, r.operand, &r.result, 0x1f8, op)
     }
 }
@@ -374,6 +538,12 @@ struct Cosh(LlvmTypes);
 impl<'a> Rule<'a> for Cosh {
     type Root = math::CoshOp;
     fn rewrite(&self, r: &math::CoshOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if LlvmTypes::unsupported_fp(rw, op) {
+            return false;
+        }
+        if unroll(rw, &self.0, op) {
+            return true;
+        }
         let Some(([in_], res)) = args(rw, &self.0, [r.operand], &r.result, op) else { return false };
         Cast::replace_with(rw, op, &llvm::CoshOp { in_, fastmath_flags: fm(&r.fastmath), res, ..Default::default() })
     }
@@ -383,6 +553,12 @@ struct Acos(LlvmTypes);
 impl<'a> Rule<'a> for Acos {
     type Root = math::AcosOp;
     fn rewrite(&self, r: &math::AcosOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if LlvmTypes::unsupported_fp(rw, op) {
+            return false;
+        }
+        if unroll(rw, &self.0, op) {
+            return true;
+        }
         let Some(([in_], res)) = args(rw, &self.0, [r.operand], &r.result, op) else { return false };
         Cast::replace_with(rw, op, &llvm::ACosOp { in_, fastmath_flags: fm(&r.fastmath), res, ..Default::default() })
     }
@@ -392,6 +568,12 @@ struct Sinh(LlvmTypes);
 impl<'a> Rule<'a> for Sinh {
     type Root = math::SinhOp;
     fn rewrite(&self, r: &math::SinhOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if LlvmTypes::unsupported_fp(rw, op) {
+            return false;
+        }
+        if unroll(rw, &self.0, op) {
+            return true;
+        }
         let Some(([in_], res)) = args(rw, &self.0, [r.operand], &r.result, op) else { return false };
         Cast::replace_with(rw, op, &llvm::SinhOp { in_, fastmath_flags: fm(&r.fastmath), res, ..Default::default() })
     }
@@ -401,6 +583,12 @@ struct Asin(LlvmTypes);
 impl<'a> Rule<'a> for Asin {
     type Root = math::AsinOp;
     fn rewrite(&self, r: &math::AsinOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if LlvmTypes::unsupported_fp(rw, op) {
+            return false;
+        }
+        if unroll(rw, &self.0, op) {
+            return true;
+        }
         let Some(([in_], res)) = args(rw, &self.0, [r.operand], &r.result, op) else { return false };
         Cast::replace_with(rw, op, &llvm::ASinOp { in_, fastmath_flags: fm(&r.fastmath), res, ..Default::default() })
     }
@@ -410,6 +598,12 @@ struct Tan(LlvmTypes);
 impl<'a> Rule<'a> for Tan {
     type Root = math::TanOp;
     fn rewrite(&self, r: &math::TanOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if LlvmTypes::unsupported_fp(rw, op) {
+            return false;
+        }
+        if unroll(rw, &self.0, op) {
+            return true;
+        }
         let Some(([in_], res)) = args(rw, &self.0, [r.operand], &r.result, op) else { return false };
         Cast::replace_with(rw, op, &llvm::TanOp { in_, fastmath_flags: fm(&r.fastmath), res, ..Default::default() })
     }
@@ -419,6 +613,12 @@ struct Tanh(LlvmTypes);
 impl<'a> Rule<'a> for Tanh {
     type Root = math::TanhOp;
     fn rewrite(&self, r: &math::TanhOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if LlvmTypes::unsupported_fp(rw, op) {
+            return false;
+        }
+        if unroll(rw, &self.0, op) {
+            return true;
+        }
         let Some(([in_], res)) = args(rw, &self.0, [r.operand], &r.result, op) else { return false };
         Cast::replace_with(rw, op, &llvm::TanhOp { in_, fastmath_flags: fm(&r.fastmath), res, ..Default::default() })
     }
@@ -428,6 +628,12 @@ struct Atan(LlvmTypes);
 impl<'a> Rule<'a> for Atan {
     type Root = math::AtanOp;
     fn rewrite(&self, r: &math::AtanOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if LlvmTypes::unsupported_fp(rw, op) {
+            return false;
+        }
+        if unroll(rw, &self.0, op) {
+            return true;
+        }
         let Some(([in_], res)) = args(rw, &self.0, [r.operand], &r.result, op) else { return false };
         Cast::replace_with(rw, op, &llvm::ATanOp { in_, fastmath_flags: fm(&r.fastmath), res, ..Default::default() })
     }
@@ -437,6 +643,12 @@ struct Atan2(LlvmTypes);
 impl<'a> Rule<'a> for Atan2 {
     type Root = math::Atan2Op;
     fn rewrite(&self, r: &math::Atan2Op, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if LlvmTypes::unsupported_fp(rw, op) {
+            return false;
+        }
+        if unroll(rw, &self.0, op) {
+            return true;
+        }
         let Some(([a, b], res)) = args(rw, &self.0, [r.lhs, r.rhs], &r.result, op) else { return false };
         Cast::replace_with(rw, op, &llvm::ATan2Op { a, b, fastmath_flags: fm(&r.fastmath), res, ..Default::default() })
     }
@@ -447,6 +659,12 @@ struct ConstrainedFma(LlvmTypes);
 impl<'a> Rule<'a> for ConstrainedFma {
     type Root = math::FmaOp;
     fn rewrite(&self, r: &math::FmaOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if LlvmTypes::unsupported_fp(rw, op) {
+            return false;
+        }
+        if unroll(rw, &self.0, op) {
+            return true;
+        }
         let Some(mode) = r.roundingmode else { return false };
         let Some(([arg_0, arg_1, arg_2], res)) = args(rw, &self.0, [r.a, r.b, r.c], &r.result, op) else { return false };
         let roundingmode = super::arith_to_llvm::llvm_rounding(mode);
@@ -460,6 +678,12 @@ struct Sincos(LlvmTypes);
 impl<'a> Rule<'a> for Sincos {
     type Root = math::SincosOp;
     fn rewrite(&self, r: &math::SincosOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if LlvmTypes::unsupported_fp(rw, op) {
+            return false;
+        }
+        if unroll(rw, &self.0, op) {
+            return true;
+        }
         let Some(([val], ty)) = args(rw, &self.0, [r.operand], &r.sin, op) else { return false };
         let res = super::arith_to_llvm::llvm_struct(&[ty.clone(), ty.clone()]);
         let s = Cast::make(rw, op, &llvm::SincosOp { val, fastmath_flags: fm(&r.fastmath), res: res.clone(), ..Default::default() });

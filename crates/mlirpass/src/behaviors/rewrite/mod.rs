@@ -203,6 +203,12 @@ impl<'s, 'a> Rewriter<'s, 'a> {
         ok
     }
 
+    /// 把 `op` 的结果 `v` 的类型原地改成 `ty`
+    pub(crate) fn set_result_type(&mut self, op: OpId, v: ValueId, ty: Type<'a>) {
+        self.ssa.set_value_type(v, ty);
+        self.log.push(Change::Modified(op));
+    }
+
     /// 把 `op` 的第 `i` 个操作数原地改成 `v`
     pub fn set_operand(&mut self, op: OpId, i: usize, v: ValueId) {
         self.ssa.set_operand(op, i, v);
@@ -381,6 +387,11 @@ impl RuleTable {
     }
 
     /// 依次试以 `op` 为根的规则，第一条成功的生效；有改写返回 `true`
+    /// 有以 `name` 为根的规则
+    pub(crate) fn covers(&self, name: &str) -> bool {
+        self.rules.contains_key(name)
+    }
+
     pub(crate) fn apply(&self, op: OpId, rw: &mut Rewriter<'_, '_>) -> bool {
         let Some(list) = self.rules.get(&**rw.ssa().op(op).name()) else { return false };
         list.iter().any(|h| h.apply(op, rw))
