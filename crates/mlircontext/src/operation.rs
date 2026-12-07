@@ -41,16 +41,14 @@ pub struct Operation<'a> {
     results: Ids<ValueId>,
     /// 各结果的类型（与 `SsaCfg` 值表中的类型同步）；单结果的 op 不另外分配
     result_types: SmallVec<[Type<'a>; 1]>,
-    /// 后继与 region：多数 op 都没有，有时才分配
-    extra: Option<Box<Extra>>,
+    /// 后继、region 与可丢弃属性：多数 op 都没有，有时才分配
+    extra: Option<Box<Extra<'a>>>,
     /// 各分组的大小：operands、results、successors、regions 四类依次平铺（每类几组见 `groups`）
-    sizes: SmallVec<[u32; 6]>,
+    sizes: SmallVec<[u32; 4]>,
     /// 四类各有几组
     groups: [u16; 4],
     /// properties（通用格式里的 `<{...}>`）
     props: Option<Attribute<'a>>,
-    /// 可丢弃属性（通用格式里的 `{...}`）
-    attrs: Vec<NamedAttr<'a>>,
     loc: Option<Str<'a>>,
     /// 注册表给的稠密编号（`Dialects` 中该 op 的下标），打印 / 读写时直接按它取实现；`None` 为尚未登记
     kind: Option<u32>,
@@ -58,9 +56,11 @@ pub struct Operation<'a> {
 
 /// [`Operation`] 中不常有的部分
 #[derive(Debug, Clone, Default)]
-struct Extra {
+struct Extra<'a> {
     successors: Ids<BlockId>,
     regions: Ids<RegionId>,
+    /// 可丢弃属性（通用格式里的 `{...}`）
+    attrs: Vec<NamedAttr<'a>>,
 }
 
 /// 逐项比较（没有后继 / region 时，有没有分配 `extra` 都一样）
@@ -75,7 +75,7 @@ impl PartialEq for Operation<'_> {
             && self.sizes == other.sizes
             && self.groups == other.groups
             && self.props == other.props
-            && self.attrs == other.attrs
+            && self.attrs() == other.attrs()
             && self.loc == other.loc
             && self.kind == other.kind
     }
@@ -141,7 +141,7 @@ impl<'a> Operation<'a> {
 
     #[inline]
     pub fn attrs(&self) -> &[NamedAttr<'a>] {
-        &self.attrs
+        self.extra.as_deref().map_or(&[], |e| &e.attrs)
     }
 
     /// 属性 `name`：先找 properties，再找可丢弃属性；unit 属性得 `Attribute::Unit`
@@ -237,7 +237,7 @@ impl<'a> Operation<'a> {
 
     #[inline]
     pub fn attr(&self, name: &str) -> Option<&NamedAttr<'a>> {
-        self.attrs.iter().find(|a| *a.name == *name)
+        self.attrs().iter().find(|a| *a.name == *name)
     }
 
     #[inline]
@@ -331,7 +331,7 @@ impl<'a> Operation<'a> {
             self.groups[part.slot()] = u16::try_from(self.sizes.len() - r.start).expect("分组太多");
             return;
         }
-        let tail: SmallVec<[u32; 6]> = self.sizes.drain(r.start..).skip(r.len()).collect();
+        let tail: SmallVec<[u32; 4]> = self.sizes.drain(r.start..).skip(r.len()).collect();
         let before = self.sizes.len();
         self.sizes.extend(sizes);
         self.groups[part.slot()] = u16::try_from(self.sizes.len() - before).expect("分组太多");
@@ -343,9 +343,19 @@ impl<'a> Operation<'a> {
         &mut self.props
     }
 
+    /// 可丢弃属性整个换成 `attrs`；为空时不分配 `extra`
+    #[inline]
+    pub fn set_attrs(&mut self, attrs: Vec<NamedAttr<'a>>) {
+        match &mut self.extra {
+            Some(e) => e.attrs = attrs,
+            None if attrs.is_empty() => {}
+            None => self.extra = Some(Box::new(Extra { attrs, ..Extra::default() })),
+        }
+    }
+
     #[inline]
     pub fn attrs_mut(&mut self) -> &mut Vec<NamedAttr<'a>> {
-        &mut self.attrs
+        &mut self.extra.get_or_insert_with(Box::default).attrs
     }
 
     #[inline]

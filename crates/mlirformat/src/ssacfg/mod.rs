@@ -221,7 +221,7 @@ impl<'a> SsaCfg<'a> {
         let mut attrs = new.attrs;
         attrs.shrink_to_fit();
         *op.props_mut() = props;
-        *op.attrs_mut() = attrs;
+        op.set_attrs(attrs);
         op.set_loc(new.loc);
         op.set_kind(new.kind);
         self.ops.put(id, OpNode { op, links: Links::default() });

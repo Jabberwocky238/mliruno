@@ -510,7 +510,7 @@ impl<'s, 'a> OpRef<&'s mut SsaCfg<'a>> {
             d.shrink_to_fit();
         }
         *n.props_mut() = props;
-        *n.attrs_mut() = st.attrs;
+        n.set_attrs(st.attrs);
         if st.loc.is_some() {
             n.set_loc(st.loc);
         }

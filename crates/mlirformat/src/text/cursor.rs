@@ -1172,7 +1172,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
         let mut tmp = mlircontext::Operation::new(Str::from(String::from(name)));
         tmp.operands_mut().extend(operands.iter().copied());
         tmp.result_types_mut().extend(results.iter().cloned());
-        *tmp.attrs_mut() = attrs;
+        tmp.set_attrs(attrs);
         let mut state = entry.restate(&tmp)?;
         state.kind = self.dialects.kind_of(name);
         let id = ssa.create(Str::from(String::from(name)), state);
