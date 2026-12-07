@@ -133,7 +133,8 @@ impl Raw {
         let (true, Disp::Imm(v)) = (self.evex, &m.disp) else { return self.rm.clone() };
         let (v, n) = (*v, i64::from(self.n.max(1)));
         let mut m = m.clone();
-        if v == 0 || m.disp_len != 0 {
+        // 没有基址（`[2*rbp - 512]`）或 rip 相对：位移只能是 4 字节，不压缩
+        if v == 0 || m.disp_len != 0 || m.base.is_none() || m.rip {
             return Rm::Mem(m);
         }
         if v % n == 0 && i8::try_from(v / n).is_ok() {

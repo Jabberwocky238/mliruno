@@ -86,8 +86,33 @@ impl Form {
         if self.has_rd() { f.rd.size } else { f.size }
     }
 
-    pub(super) fn asm_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Fields, ParseError> {
-        if p.word()? != self.mnemonic {
+    /// 能带 `lock`：写内存（mr / mi，不是 `cmp` / `test`）
+    const fn lockable(&self) -> bool {
+        !self.compare && matches!(self.shape, Shape::MR | Shape::MI)
+    }
+
+    /// `lock` 的写法：编码时会取的那行（`rows` 里最短的）前面加 `F0` 的那行
+    fn lock_variant(&self, f: &Fields, ssa: &SsaCfg<'_>, rows: &[Row]) -> Result<EncVariant, PrintError> {
+        let a = self.args(f, ssa)?;
+        let r = rows[choose(rows, &a, self.op)?];
+        rows.iter()
+            .position(|x| x.prefix.first() == Some(&0xF0) && Row { prefix: &x.prefix[1..], ..*x } == r)
+            .and_then(|k| u8::try_from(k + 1).ok())
+            .map(EncVariant)
+            .ok_or_else(|| PrintError::new(format!("{}: 没有 lock 的写法", self.op)))
+    }
+
+    pub(super) fn asm_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>, rows: &[Row]) -> Result<Fields, ParseError> {
+        let mut w = p.word()?;
+        // `lock add [m], r`：只用于写内存的形式，编码取带 `F0` 的行（记成 `enc`）
+        let lock = w == "lock";
+        if lock {
+            if !self.lockable() {
+                return p.err(format!("{} 的这种形式不能带 lock", self.mnemonic));
+            }
+            w = p.word()?;
+        }
+        if w != self.mnemonic {
             return p.err(format!("不是 {}", self.mnemonic));
         }
         let mut f = Fields::default();
@@ -176,6 +201,9 @@ impl Form {
         if self.carry {
             f.flags = p.read_reg(ssa, EFLAGS_UNIT, Eflags.into());
         }
+        if lock {
+            f.enc = self.lock_variant(&f, ssa, rows).map_or_else(|e| p.err(String::from(e.message())), Ok)?;
+        }
         if self.has_rd() {
             p.def_reg(Some(f.rd.unit()));
         }
@@ -191,7 +219,9 @@ impl Form {
     pub(super) fn asm_print(&self, f: &Fields, ssa: &SsaCfg<'_>, rows: &[Row]) -> Result<String, PrintError> {
         let a = self.args(f, ssa)?;
         let size = self.width(f);
-        let kind = rows[choose(rows, &a, self.op)?].imm;
+        let r = &rows[choose(rows, &a, self.op)?];
+        let kind = r.imm;
+        let lock = if r.prefix.first() == Some(&0xF0) { "lock " } else { "" };
         let reg = |x: &Arg| match x {
             Arg::Reg(n) => name(Gpr::new(size, *n), self.op),
             _ => Err(PrintError::new(format!("{}: 应为寄存器", self.op))),
@@ -204,7 +234,7 @@ impl Form {
             Shape::MR => format!("{} {}, {}", size.ptr(), mem()?, reg(&a.ops[1])?),
             Shape::MI => format!("{} {}, {}", size.ptr(), mem()?, Self::imm_text(size, f.imm, kind)),
         };
-        Ok(format!("{} {ops}", self.mnemonic))
+        Ok(format!("{lock}{} {ops}", self.mnemonic))
     }
 
     /// 字段换成按 Op/En 排的操作数（汇编里的顺序）

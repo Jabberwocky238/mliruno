@@ -13,8 +13,8 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.bts_ri",
     generic_only,
-    mcfmt = "66 0F BA /5 ib | 0F BA /5 ib | REX.W 0F BA /5 ib",
-    asmfmt = "bts r16, imm8 | bts r32, imm8 | bts r64, imm8",
+    mcfmt = "66 0F BA /5 ib | F0 66 0F BA /5 ib | 0F BA /5 ib | F0 0F BA /5 ib | REX.W 0F BA /5 ib | F0 REX.W 0F BA /5 ib",
+    asmfmt = "bts r16, imm8 | lock bts r16, imm8 | bts r32, imm8 | lock bts r32, imm8 | bts r64, imm8 | lock bts r64, imm8",
     op_en = "MI"
 )]
 #[derive(PartialEq)]

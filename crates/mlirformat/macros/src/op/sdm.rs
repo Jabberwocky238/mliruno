@@ -280,9 +280,9 @@ fn asm_row(src: &str) -> Result<AsmRow, String> {
         src = rest.trim_start();
     }
     let (mut mn, mut rest) = src.split_once(char::is_whitespace).unwrap_or((src, ""));
-    // `rep` / `repne` 前缀连同后面的助记符算作助记符（SDM 的 `REP MOVS`）
+    // `rep` / `repne` / `lock` 前缀连同后面的助记符算作助记符（SDM 的 `REP MOVS`）
     let joined;
-    if matches!(mn, "rep" | "repne") {
+    if matches!(mn, "rep" | "repne" | "lock") {
         let (m2, r2) = rest.trim_start().split_once(char::is_whitespace).unwrap_or((rest.trim_start(), ""));
         joined = format!("{mn} {m2}");
         (mn, rest) = (&joined, r2);
@@ -342,8 +342,8 @@ fn row(src: &str, default_en: &Option<Vec<Slot>>) -> Result<Row, String> {
         r.vx = vex_spec(toks[0])?;
         i = 1;
     }
-    // 前缀：66 / F2 / F3，后面还跟着 opcode 字节
-    while i + 1 < toks.len() && matches!(toks[i], "66" | "F2" | "F3") && (toks[i + 1] == "REX.W" || hex(toks[i + 1].split('+').next().unwrap_or("")).is_some()) {
+    // 前缀：F0（`lock`）/ 66 / F2 / F3，后面还跟着 opcode 字节
+    while i + 1 < toks.len() && matches!(toks[i], "F0" | "66" | "F2" | "F3") && (toks[i + 1] == "REX.W" || hex(toks[i + 1].split('+').next().unwrap_or("")).is_some()) {
         r.prefix.push(hex(toks[i]).unwrap_or(0));
         i += 1;
     }

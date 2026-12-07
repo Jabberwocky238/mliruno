@@ -16,7 +16,7 @@ use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, ParseError, Pri
 #[mlir::op(
     "x86.sub_mi",
     generic_only,
-    mcfmt = "8: 80 /5 ib | 16: 66 81 /5 iw | 32: 81 /5 id | 64: REX.W 81 /5 id | 16: 66 83 /5 ib | 32: 83 /5 ib | 64: REX.W 83 /5 ib",
+    mcfmt = "8: 80 /5 ib | 16: 66 81 /5 iw | 32: 81 /5 id | 64: REX.W 81 /5 id | 16: 66 83 /5 ib | 32: 83 /5 ib | 64: REX.W 83 /5 ib | 8: F0 80 /5 ib | 16: F0 66 81 /5 iw | 32: F0 81 /5 id | 64: F0 REX.W 81 /5 id | 16: F0 66 83 /5 ib | 32: F0 83 /5 ib | 64: F0 REX.W 83 /5 ib",
     op_en = "MI",
     traits(AttrSizedOperandSegments)
 )]
@@ -68,10 +68,10 @@ impl<'a> SdmOp<'a> for SubMi {
 }
 
 impl<'a> AsmParse<'a> for SubMi {
-    const MNEMONICS: &'static [&'static str] = &["sub"];
+    const MNEMONICS: &'static [&'static str] = &["sub", "lock"];
 
     fn asm_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
-        FORM.asm_parse(ssa, p).map(Self::from)
+        FORM.asm_parse(ssa, p, Self::SDM).map(Self::from)
     }
 }
 

@@ -14,8 +14,8 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.inc_m",
     generic_only,
-    mcfmt = "66 FF /0 | FF /0 | REX.W FF /0 | FE /0",
-    asmfmt = "inc m16 | inc m32 | inc m64 | inc m8",
+    mcfmt = "66 FF /0 | F0 66 FF /0 | FF /0 | F0 FF /0 | REX.W FF /0 | F0 REX.W FF /0 | FE /0 | F0 FE /0",
+    asmfmt = "inc m16 | lock inc m16 | inc m32 | lock inc m32 | inc m64 | lock inc m64 | inc m8 | lock inc m8",
     op_en = "M",
     traits(AttrSizedOperandSegments)
 )]

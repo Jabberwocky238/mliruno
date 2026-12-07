@@ -14,8 +14,8 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.xadd_mr",
     generic_only,
-    mcfmt = "66 0F C1 /r | 0F C1 /r | REX.W 0F C1 /r | 0F C0 /r",
-    asmfmt = "xadd m16, r16 | xadd m32, r32 | xadd m64, r64 | xadd m8, r8",
+    mcfmt = "66 0F C1 /r | F0 66 0F C1 /r | 0F C1 /r | F0 0F C1 /r | REX.W 0F C1 /r | F0 REX.W 0F C1 /r | 0F C0 /r | F0 0F C0 /r",
+    asmfmt = "xadd m16, r16 | lock xadd m16, r16 | xadd m32, r32 | lock xadd m32, r32 | xadd m64, r64 | lock xadd m64, r64 | xadd m8, r8 | lock xadd m8, r8",
     op_en = "MR",
     traits(AttrSizedOperandSegments)
 )]

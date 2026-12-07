@@ -14,8 +14,8 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.btc_mi",
     generic_only,
-    mcfmt = "66 0F BA /7 ib | 0F BA /7 ib | REX.W 0F BA /7 ib",
-    asmfmt = "btc m16, imm8 | btc m32, imm8 | btc m64, imm8",
+    mcfmt = "66 0F BA /7 ib | F0 66 0F BA /7 ib | 0F BA /7 ib | F0 0F BA /7 ib | REX.W 0F BA /7 ib | F0 REX.W 0F BA /7 ib",
+    asmfmt = "btc m16, imm8 | lock btc m16, imm8 | btc m32, imm8 | lock btc m32, imm8 | btc m64, imm8 | lock btc m64, imm8",
     op_en = "MI",
     traits(AttrSizedOperandSegments)
 )]

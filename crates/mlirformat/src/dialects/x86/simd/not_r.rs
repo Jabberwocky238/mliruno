@@ -13,8 +13,8 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.not_r",
     generic_only,
-    mcfmt = "66 F7 /2 | F7 /2 | REX.W F7 /2 | F6 /2",
-    asmfmt = "not r16 | not r32 | not r64 | not r8",
+    mcfmt = "66 F7 /2 | F0 66 F7 /2 | F7 /2 | F0 F7 /2 | REX.W F7 /2 | F0 REX.W F7 /2 | F6 /2 | F0 F6 /2",
+    asmfmt = "not r16 | lock not r16 | not r32 | lock not r32 | not r64 | lock not r64 | not r8 | lock not r8",
     op_en = "M"
 )]
 #[derive(PartialEq)]

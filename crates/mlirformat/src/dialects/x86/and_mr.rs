@@ -18,7 +18,7 @@ use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, ParseError, Pri
 #[mlir::op(
     "x86.and_mr",
     generic_only,
-    mcfmt = "8: 20 /r | 16: 66 21 /r | 32: 21 /r | 64: REX.W 21 /r",
+    mcfmt = "8: 20 /r | 16: 66 21 /r | 32: 21 /r | 64: REX.W 21 /r | 8: F0 20 /r | 16: F0 66 21 /r | 32: F0 21 /r | 64: F0 REX.W 21 /r",
     op_en = "MR",
     traits(AttrSizedOperandSegments)
 )]
@@ -70,10 +70,10 @@ impl<'a> SdmOp<'a> for AndMr {
 }
 
 impl<'a> AsmParse<'a> for AndMr {
-    const MNEMONICS: &'static [&'static str] = &["and"];
+    const MNEMONICS: &'static [&'static str] = &["and", "lock"];
 
     fn asm_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
-        FORM.asm_parse(ssa, p).map(Self::from)
+        FORM.asm_parse(ssa, p, Self::SDM).map(Self::from)
     }
 }
 

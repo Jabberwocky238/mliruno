@@ -6,7 +6,7 @@ use mlircontext::ValueId;
 
 use super::super::reg::{Eflags, Gpr};
 use super::super::mem::{Addr, Mem};
-use super::super::sdm::{Args, Decoded, Opnd, SdmInsn, Track};
+use super::super::sdm::{Args, Decoded, EncVariant, Opnd, SdmInsn, Track};
 use super::super::vinsn::{Flags, Role, Vals, args, bind};
 use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 
@@ -14,8 +14,8 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.cmpxchg_mr64",
     generic_only,
-    mcfmt = "REX.W 0F B1 /r",
-    asmfmt = "cmpxchg m64, r64",
+    mcfmt = "REX.W 0F B1 /r | F0 REX.W 0F B1 /r",
+    asmfmt = "cmpxchg m64, r64 | lock cmpxchg m64, r64",
     op_en = "MR",
     traits(AttrSizedOperandSegments)
 )]
@@ -32,6 +32,9 @@ pub struct CmpxchgMr64 {
     /// 内存操作数的倍数、位移等
     #[attr]
     pub addr: Addr,
+    /// 编码变体（0：最短）
+    #[attr]
+    pub enc: EncVariant,
     /// 隐式写的 `rax`
     #[dtype]
     pub rax_out: Gpr,
@@ -46,7 +49,7 @@ const FLAGS: Flags = Flags { read: false, write: true, uses: &[(Opnd::R(64), 0)]
 
 impl<'a> SdmInsn<'a> for CmpxchgMr64 {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {
-        let v = Vals { defs: vec![self.rax_out.to_type(), self.eflags.to_type()], uses: vec![self.src1, self.rax], mem: Mem::of(self.base, self.index, &self.addr), ..Vals::default() };
+        let v = Vals { defs: vec![self.rax_out.to_type(), self.eflags.to_type()], uses: vec![self.src1, self.rax], mem: Mem::of(self.base, self.index, &self.addr), enc: self.enc, ..Vals::default() };
         args(ROLES, FLAGS, &v, ssa, "x86.cmpxchg_mr64")
     }
 
@@ -54,6 +57,6 @@ impl<'a> SdmInsn<'a> for CmpxchgMr64 {
         let v = bind(Self::SDM, ROLES, FLAGS, d, ssa, p, "x86.cmpxchg_mr64")?;
         let mut u = v.uses.iter().copied();
         let mut t = v.defs.iter();
-        Ok(Self { src1: u.next().unwrap_or_default(), rax: u.next().unwrap_or_default(), base: v.mem.base, index: v.mem.index, addr: v.mem.addr(), rax_out: t.next().and_then(|x| Gpr::from_type(x).ok()).unwrap_or_default(), eflags: Eflags, ..Self::default() })
+        Ok(Self { src1: u.next().unwrap_or_default(), rax: u.next().unwrap_or_default(), base: v.mem.base, index: v.mem.index, addr: v.mem.addr(), enc: v.enc, rax_out: t.next().and_then(|x| Gpr::from_type(x).ok()).unwrap_or_default(), eflags: Eflags, ..Self::default() })
     }
 }

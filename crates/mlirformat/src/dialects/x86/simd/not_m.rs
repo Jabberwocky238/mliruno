@@ -11,8 +11,8 @@ use crate::{ParseError, PrintError, SsaCfg, mlir};
 #[mlir::op(
     "x86.not_m",
     generic_only,
-    mcfmt = "66 F7 /2 | F7 /2 | REX.W F7 /2 | F6 /2",
-    asmfmt = "not m16 | not m32 | not m64 | not m8",
+    mcfmt = "66 F7 /2 | F0 66 F7 /2 | F7 /2 | F0 F7 /2 | REX.W F7 /2 | F0 REX.W F7 /2 | F6 /2 | F0 F6 /2",
+    asmfmt = "not m16 | lock not m16 | not m32 | lock not m32 | not m64 | lock not m64 | not m8 | lock not m8",
     op_en = "M",
     traits(AttrSizedOperandSegments)
 )]

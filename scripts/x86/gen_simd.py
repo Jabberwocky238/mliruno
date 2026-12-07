@@ -80,6 +80,8 @@ def simp(v):
     return v
 
 
+# 可带 `lock` 前缀的指令（SDM LOCK：目的操作数是内存时）
+LOCKABLE = {"add", "adc", "and", "btc", "btr", "bts", "cmpxchg", "cmpxchg8b", "cmpxchg16b", "dec", "inc", "neg", "not", "or", "sbb", "sub", "xadd", "xchg", "xor"}
 # 条件码（opcode 低 4 位）的助记符写法，同 LLVM
 CONDS = ["o", "no", "b", "ae", "e", "ne", "be", "a", "s", "ns", "p", "np", "l", "ge", "le", "g"]
 # 带条件码操作数的 Form → 展开后的 Form
@@ -847,6 +849,9 @@ def main():
             if "S" in x["en"]:
                 for pre, b in (("rep", "F3"), ("repne", "F2")):
                     rows.append(dict(x, col=b + " " + x["col"], rep=pre, name=x["name"] + "_" + pre))
+            # 可加锁的指令（目的是内存）：另有 `lock`（F0）的写法；编码取行时更长、排在后面，读入时记成 `enc`
+            if x["mn"] in LOCKABLE and x["en"].startswith("M") and x["esc"] == "EncNormal":
+                rows.append(dict(x, col="F0 " + x["col"], rep="lock", name=x["name"] + "_lock"))
             # 64 位模式里 `pushf` / `popf` 即 `pushfq` / `popfq`（llvm-mc 的别名）；16 位的那条只在 32 位模式
             if x["mn"] in ("pushfq", "popfq"):
                 rows.append(dict(x, asm_mn=x["mn"][:-1], name=x["name"] + "_alias"))

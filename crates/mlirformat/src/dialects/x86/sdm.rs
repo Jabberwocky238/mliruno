@@ -339,7 +339,7 @@ pub(super) struct Ext {
 pub(super) struct Row {
     /// 操作位宽（8 / 16 / 32 / 64；0：不分位宽）
     pub(super) size: u8,
-    /// opcode 之前的前缀（`66`、`F2`、`F3`）
+    /// opcode 之前的前缀（`F0`、`66`、`F2`、`F3`）
     pub(super) prefix: &'static [u8],
     /// REX.W
     pub(super) w: bool,
@@ -682,14 +682,16 @@ fn bytes(r: &Row, a: &Args, op: &str) -> Result<(Vec<u8>, Vec<Pending>), PrintEr
     let mut b = Vec::with_capacity(16);
     let mut fixups = Vec::new();
     if let Some(Arg::Mem(m)) = arg(r, a, Slot::Rm).or_else(|| arg(r, a, Slot::Moffs)) {
-        // 段超越、`67` 在前（同 llvm-mc：`65 67 66 8B ..`）
+        // `lock`（F0）最前，段超越、`67` 随后（同 llvm-mc：`F0 65 67 66 01 ..`）
+        let lock = usize::from(r.prefix.first() == Some(&0xF0));
+        b.extend_from_slice(&r.prefix[..lock]);
         if let Some(s) = m.seg_prefix() {
             b.push(s);
         }
         if m.addr32_prefix(a.m32) {
             b.push(0x67);
         }
-        b.extend_from_slice(r.prefix);
+        b.extend_from_slice(&r.prefix[lock..]);
     } else if r.en.contains(&Slot::Str) {
         // 串指令：`rep` / `repne`、`67`、源的段超越、`66`（同 llvm-mc：`F3 67 64 66 A5`）
         let strs: Vec<&MemPhys> = a.ops.iter().zip(r.en).filter(|(_, s)| **s == Slot::Str).filter_map(|(x, _)| if let Arg::Mem(m) = x { Some(m) } else { None }).collect();
@@ -1297,6 +1299,7 @@ pub(super) fn asm_parse(rows: &[Row], p: &mut AsmCursor<'_>, op: &str) -> Result
     let mn = match first {
         "rep" | "repe" | "repz" => format!("rep {}", p.word()?),
         "repne" | "repnz" => format!("repne {}", p.word()?),
+        "lock" => format!("lock {}", p.word()?),
         w => String::from(w),
     };
     let mn = mn.as_str();

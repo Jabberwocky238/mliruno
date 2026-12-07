@@ -71,7 +71,7 @@ impl<'a> AsmParse<'a> for SubRm {
     const MNEMONICS: &'static [&'static str] = &["sub"];
 
     fn asm_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
-        FORM.asm_parse(ssa, p).map(Self::from)
+        FORM.asm_parse(ssa, p, Self::SDM).map(Self::from)
     }
 }
 
