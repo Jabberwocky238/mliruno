@@ -13,15 +13,15 @@ use mliruno::format::dialects::llvm::LlvmDialect;
 use mliruno::moremath::ThreadSingle;
 
 use crate::cx::Cx;
-use crate::function::{Decls, FnCx, Unsupported};
+use crate::function::{FnCx, Unsupported};
+use crate::globals::Unit;
 
 /// 翻译一个 CGU；有不支持的构造时报错并返回 `None`（错误已交给 rustc 的诊断）
 pub(crate) fn codegen_cgu(tcx: TyCtxt<'_>, name: Symbol) -> Option<String> {
     let cx = Cx { tcx };
     let cgu = tcx.codegen_unit(name);
     let mut funcs = String::new();
-    let mut defined = Vec::new();
-    let mut decls = Decls::new();
+    let mut unit = Unit::new(cx, name.as_str());
     let mut ok = true;
     for (item, data) in cgu.items_in_deterministic_order(tcx) {
         match item {
@@ -34,10 +34,10 @@ pub(crate) fn codegen_cgu(tcx: TyCtxt<'_>, name: Symbol) -> Option<String> {
                 }
                 let sym = tcx.symbol_name(instance).name.to_string();
                 let internal = data.linkage == Linkage::Internal;
-                match FnCx::new(cx, instance, &mut decls).translate(&sym, internal) {
+                match FnCx::new(cx, instance, &mut unit).translate(&sym, internal) {
                     Ok(text) => {
                         funcs.push_str(&text);
-                        defined.push(sym);
+                        unit.defined.insert(sym);
                     }
                     Err(Unsupported(at, what)) => {
                         tcx.dcx().span_err(at, format!("mliruno: 还不支持{what}（在 `{instance}` 里）"));
@@ -46,8 +46,10 @@ pub(crate) fn codegen_cgu(tcx: TyCtxt<'_>, name: Symbol) -> Option<String> {
                 }
             }
             MonoItem::Static(def_id) => {
-                tcx.dcx().span_err(tcx.def_span(def_id), "mliruno: 还不支持静态量");
-                ok = false;
+                if let Err(what) = unit.define_static(def_id, data.linkage == Linkage::Internal) {
+                    tcx.dcx().span_err(tcx.def_span(def_id), format!("mliruno: 还不支持{what}"));
+                    ok = false;
+                }
             }
             MonoItem::GlobalAsm(id) => {
                 tcx.dcx().span_err(tcx.def_span(id.owner_id), "mliruno: 还不支持 global_asm!");
@@ -58,12 +60,17 @@ pub(crate) fn codegen_cgu(tcx: TyCtxt<'_>, name: Symbol) -> Option<String> {
     if !ok {
         return None;
     }
-    for sym in &defined {
-        decls.remove(sym);
-    }
+    let (globals, decls) = match unit.finish() {
+        Ok(r) => r,
+        Err(what) => {
+            tcx.dcx().err(format!("mliruno: 还不支持{what}"));
+            return None;
+        }
+    };
     let mut text = String::from("module {\n");
+    text.push_str(&globals);
     text.push_str(&funcs);
-    for d in decls.values() {
+    for d in &decls {
         text.push_str(d);
     }
     text.push_str("}\n");

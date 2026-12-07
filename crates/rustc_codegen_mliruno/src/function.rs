@@ -8,7 +8,6 @@
 //!   其余按指针传。返回值：标量直接返回；标量对返回 `!llvm.struct<(a, b)>`；其余经首个指针参数（sret）返回。
 //! - `Assert` 失败直接 `llvm.intr.trap`（相当于 panic=abort 且不打印消息）。
 
-use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use rustc_abi::{BackendRepr, FieldIdx, Primitive, Scalar, Size, TagEncoding, VariantIdx, Variants};
@@ -19,10 +18,12 @@ use rustc_middle::mir::{
     StatementKind, TerminatorKind, UnOp,
 };
 use rustc_middle::ty::layout::{HasTypingEnv, LayoutOf, TyAndLayout};
+use rustc_middle::ty::adjustment::PointerCoercion;
 use rustc_middle::ty::{self, Instance, InstanceKind, Ty, TypeFoldable};
 use rustc_span::Span;
 
 use crate::cx::Cx;
+use crate::globals::{Target, Unit, func_decl, func_head, symbol_ref};
 
 /// 遇到还没支持的 MIR 构造：报错位置与说明
 pub(crate) struct Unsupported(pub(crate) Span, pub(crate) String);
@@ -54,14 +55,11 @@ struct PlaceVal {
     meta: Option<String>,
 }
 
-/// 外部函数的声明：符号 → 声明文本；同名只留一份，模块里已定义的在组装时剔除
-pub(crate) type Decls = BTreeMap<String, String>;
-
 pub(crate) struct FnCx<'a, 'tcx> {
     cx: Cx<'tcx>,
     instance: Instance<'tcx>,
     mir: &'tcx Body<'tcx>,
-    decls: &'a mut Decls,
+    unit: &'a mut Unit<'tcx>,
     /// 入口块（alloca 与形参落地）
     entry: String,
     /// MIR 基本块
@@ -74,13 +72,13 @@ pub(crate) struct FnCx<'a, 'tcx> {
 }
 
 impl<'a, 'tcx> FnCx<'a, 'tcx> {
-    pub(crate) fn new(cx: Cx<'tcx>, instance: Instance<'tcx>, decls: &'a mut Decls) -> Self {
+    pub(crate) fn new(cx: Cx<'tcx>, instance: Instance<'tcx>, unit: &'a mut Unit<'tcx>) -> Self {
         let mir = cx.tcx.instance_mir(instance.def);
         FnCx {
             cx,
             instance,
             mir,
-            decls,
+            unit,
             entry: String::new(),
             body: String::new(),
             next: 0,
@@ -548,7 +546,18 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                 let y = self.alloc_scalar(alloc_id, offset + off, b)?;
                 Ok(Val::Pair(x, y))
             }
-            (ConstValue::Scalar(ConstScalar::Ptr(..)), _) => self.unsupported("指针常量（需要全局量）"),
+            (ConstValue::Scalar(ConstScalar::Ptr(ptr, _)), Repr::Scalar(_)) => {
+                let (prov, off) = ptr.prov_and_relative_offset();
+                Ok(Val::Imm(self.global_ptr(prov.alloc_id(), off.bytes())?))
+            }
+            (ConstValue::Slice { alloc_id, meta }, Repr::Pair(_, b, _)) => {
+                let p = self.global_ptr(alloc_id, 0)?;
+                let m = self.scalar_const(b, meta as u128)?;
+                Ok(Val::Pair(p, m))
+            }
+            (ConstValue::Indirect { alloc_id, offset }, Repr::Mem) => {
+                Ok(Val::Mem(self.global_ptr(alloc_id, offset.bytes())?))
+            }
             _ => self.unsupported(format!("`{ty}` 类型的常量")),
         }
     }
@@ -560,7 +569,10 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
         let is_ptr = matches!(s.primitive(), Primitive::Pointer(_));
         match alloc.inner().read_scalar(&self.cx, alloc_range(at, size), is_ptr) {
             Ok(ConstScalar::Int(i)) => self.scalar_const(s, i.to_bits(size)),
-            Ok(ConstScalar::Ptr(..)) => self.unsupported("指向全局量的常量"),
+            Ok(ConstScalar::Ptr(ptr, _)) => {
+                let (prov, off) = ptr.prov_and_relative_offset();
+                self.global_ptr(prov.alloc_id(), off.bytes())
+            }
             Err(AllocError::InvalidUninitBytes(_)) => {
                 let t = self.imm_ty(s)?;
                 Ok(self.emit(format!("llvm.mlir.poison : {t}")))
@@ -795,6 +807,9 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
 
     fn cast(&mut self, kind: CastKind, op: &Operand<'tcx>, to: Ty<'tcx>, dest: TyAndLayout<'tcx>) -> R<Val> {
         let from = self.operand_ty(op);
+        if let CastKind::PointerCoercion(c, _) = kind {
+            return self.coerce(c, op, from, to);
+        }
         let v = self.operand(op)?;
         let Val::Imm(x) = v else {
             return match kind {
@@ -832,8 +847,66 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
             CastKind::Transmute if ft == "!llvm.ptr" => self.emit(conv("ptrtoint")),
             CastKind::Transmute if tt == "!llvm.ptr" => self.emit(conv("inttoptr")),
             CastKind::Transmute => self.emit(conv("bitcast")),
-            CastKind::PointerCoercion(..) => return self.unsupported(format!("指针强转 `{from}` → `{to}`")),
+            CastKind::PointerCoercion(..) => unreachable!("前面已处理"),
         }))
+    }
+
+    /// 指针强转：函数项 / 闭包取地址、数组与 trait 对象的 unsize、只改类型的几种
+    fn coerce(&mut self, c: PointerCoercion, op: &Operand<'tcx>, from: Ty<'tcx>, to: Ty<'tcx>) -> R<Val> {
+        let tcx = self.cx.tcx;
+        let fn_addr = |this: &mut Self, inst: Instance<'tcx>| -> R<Val> {
+            match this.unit.fn_addr(inst) {
+                Ok(sym) => Ok(Val::Imm(this.emit(format!("llvm.mlir.addressof {} : !llvm.ptr", symbol_ref(&sym))))),
+                Err(what) => this.unsupported(what),
+            }
+        };
+        match c {
+            PointerCoercion::ReifyFnPointer(_) => {
+                let ty::FnDef(def_id, args) = *from.kind() else { return self.unsupported("非函数项取函数指针") };
+                let args = args.no_bound_vars().expect("单态化后无绑定变量");
+                let Some(inst) = Instance::resolve_for_fn_ptr(tcx, self.cx.typing_env(), def_id, args) else {
+                    return self.unsupported("解析不了的函数指针");
+                };
+                fn_addr(self, inst)
+            }
+            PointerCoercion::ClosureFnPointer(_) => {
+                let ty::Closure(def_id, args) = *from.kind() else { return self.unsupported("非闭包取函数指针") };
+                let inst = Instance::resolve_closure(tcx, def_id, args, ty::ClosureKind::FnOnce);
+                fn_addr(self, inst)
+            }
+            PointerCoercion::UnsafeFnPointer | PointerCoercion::MutToConstPointer | PointerCoercion::ArrayToPointer => {
+                self.operand(op)
+            }
+            PointerCoercion::Unsize => {
+                let (Some(src), Some(dst)) = (from.builtin_deref(true), to.builtin_deref(true)) else {
+                    return self.unsupported(format!("`{from}` → `{to}` 的 unsize（智能指针）"));
+                };
+                let (src, dst) = tcx.struct_lockstep_tails_for_codegen(src, dst, self.cx.typing_env());
+                let (p, old) = match self.operand(op)? {
+                    Val::Imm(p) => (p, None),
+                    Val::Pair(p, m) => (p, Some(m)),
+                    _ => return self.unsupported("unsize 的源不是指针"),
+                };
+                let meta = match (src.kind(), dst.kind()) {
+                    (ty::Array(_, len), ty::Slice(_)) => {
+                        let Some(n) = len.try_to_target_usize(tcx) else { return self.unsupported("数组长度不是常量") };
+                        let isz = self.cx.isize_ty();
+                        self.int_const(&isz, n as i128)
+                    }
+                    (ty::Dynamic(a, _), ty::Dynamic(b, _)) => match old {
+                        Some(m) if a.principal_def_id() == b.principal_def_id() || b.principal_def_id().is_none() => m,
+                        _ => return self.unsupported("trait 对象向上转换"),
+                    },
+                    (_, ty::Dynamic(data, _)) => {
+                        let principal = data.principal().map(|p| tcx.instantiate_bound_regions_with_erased(p));
+                        let name = self.unit.vtable(src, principal);
+                        self.emit(format!("llvm.mlir.addressof {} : !llvm.ptr", symbol_ref(&name)))
+                    }
+                    _ => return self.unsupported(format!("`{src}` → `{dst}` 的 unsize")),
+                };
+                Ok(Val::Pair(p, meta))
+            }
+        }
     }
 
     fn discriminant(&mut self, p: Place<'tcx>, dest: TyAndLayout<'tcx>) -> R<Val> {
@@ -937,7 +1010,15 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
             TerminatorKind::Drop { place, target, .. } => {
                 let ty = self.mono(place.ty(self.mir, self.cx.tcx).ty);
                 let inst = Instance::resolve_drop_glue(self.cx.tcx, ty);
-                if !matches!(inst.def, InstanceKind::Shim(ty::ShimKind::DropGlue(_, None))) {
+                if let ty::Dynamic(..) = ty.kind() {
+                    // trait 对象：虚表第 0 项是 drop_in_place
+                    let (pv, _) = self.place(*place)?;
+                    let (Some(data), Some(vtable)) = (pv.addr, pv.meta) else {
+                        return self.unsupported("trait 对象的 drop");
+                    };
+                    let f = self.vtable_slot(&vtable, 0);
+                    self.emit_void(call(&Callee::Ptr(f), &[data], &["!llvm.ptr".to_string()], None));
+                } else if !matches!(inst.def, InstanceKind::Shim(ty::ShimKind::DropGlue(_, None))) {
                     let (pv, _) = self.place(*place)?;
                     let (args, tys) = match (pv.addr, pv.meta) {
                         (Some(a), Some(m)) => {
@@ -949,7 +1030,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                     };
                     let sym = self.cx.tcx.symbol_name(inst).name.to_string();
                     self.declare(&sym, &tys, None);
-                    self.emit_void(call(&sym, &args, &tys, None));
+                    self.emit_void(call(&Callee::Symbol(sym), &args, &tys, None));
                 }
                 self.br(*target);
             }
@@ -965,6 +1046,13 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
             TerminatorKind::Yield { .. } => return self.unsupported("协程 yield"),
         }
         Ok(())
+    }
+
+    /// 虚表第 `idx` 项（函数指针）
+    fn vtable_slot(&mut self, vtable: &str, idx: u64) -> String {
+        let psize = self.cx.tcx.data_layout.pointer_size().bytes();
+        let a = self.gep(vtable, idx * psize);
+        self.emit(format!("llvm.load {a} : !llvm.ptr -> !llvm.ptr"))
     }
 
     fn br(&mut self, bb: BasicBlock) {
@@ -1002,9 +1090,23 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
     }
 
     fn declare(&mut self, sym: &str, params: &[String], ret: Option<&str>) {
-        self.decls
-            .entry(sym.to_string())
-            .or_insert_with(|| format!("{} ({{\n}}) : () -> ()\n", func_head(sym, params, ret, false)));
+        self.unit.decls.entry(sym.to_string()).or_insert_with(|| func_decl(sym, params, ret));
+    }
+
+    /// 指向全局分配 `id` 偏移 `off` 处的指针
+    fn global_ptr(&mut self, id: AllocId, off: u64) -> R<String> {
+        match self.unit.target(id) {
+            Ok(Target::Symbol(name)) => {
+                let base = self.emit(format!("llvm.mlir.addressof {} : !llvm.ptr", symbol_ref(&name)));
+                Ok(self.gep(&base, off))
+            }
+            Ok(Target::Dangling(align)) => {
+                let isz = self.cx.isize_ty();
+                let n = self.int_const(&isz, (align.max(1) + off) as i128);
+                Ok(self.emit(format!("llvm.inttoptr {n} : {isz} to !llvm.ptr")))
+            }
+            Err(what) => self.unsupported(what),
+        }
     }
 
     fn call(
@@ -1014,18 +1116,30 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
         dest: Place<'tcx>,
     ) -> R<()> {
         let fty = self.operand_ty(func);
-        let ty::FnDef(def_id, gargs) = *fty.kind() else {
-            return self.unsupported("经函数指针的间接调用");
-        };
-        let inst = Instance::expect_resolve(self.cx.tcx, self.cx.typing_env(), def_id, gargs.no_bound_vars().expect("单态化后无绑定变量"), self.span);
-        match inst.def {
-            InstanceKind::Intrinsic(_) => {
-                return self.unsupported(format!("内建函数 `{}`", self.cx.tcx.def_path_str(def_id)));
+        // 被调用者：直接调用记符号；经函数指针、虚表的记指针值；虚调用的第一个实参只传数据指针
+        let mut virtual_self = false;
+        let callee = match *fty.kind() {
+            ty::FnDef(def_id, gargs) => {
+                let gargs = gargs.no_bound_vars().expect("单态化后无绑定变量");
+                let inst = Instance::expect_resolve(self.cx.tcx, self.cx.typing_env(), def_id, gargs, self.span);
+                match inst.def {
+                    InstanceKind::Intrinsic(_) => {
+                        return self.unsupported(format!("内建函数 `{}`", self.cx.tcx.def_path_str(def_id)));
+                    }
+                    InstanceKind::Virtual(_, idx) => {
+                        let Some(first) = args.first() else { return self.unsupported("没有 self 的虚调用") };
+                        let Val::Pair(_, vtable) = self.operand(&first.node)? else {
+                            return self.unsupported("虚调用的 self 不是胖指针");
+                        };
+                        virtual_self = true;
+                        Callee::Ptr(self.vtable_slot(&vtable, idx as u64))
+                    }
+                    _ => Callee::Symbol(self.cx.tcx.symbol_name(inst).name.to_string()),
+                }
             }
-            InstanceKind::Virtual(..) => return self.unsupported("trait 对象的虚调用"),
-            _ => {}
-        }
-        let sym = self.cx.tcx.symbol_name(inst).name.to_string();
+            ty::FnPtr(..) => Callee::Ptr(self.imm(func)?),
+            _ => return self.unsupported(format!("调用 `{fty}`")),
+        };
 
         let (dpv, dl) = self.place(dest)?;
         let mut vals = Vec::new();
@@ -1040,9 +1154,16 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                 None
             }
         };
-        for a in args {
+        for (i, a) in args.iter().enumerate() {
             let l = self.layout(self.operand_ty(&a.node));
-            match (self.operand(&a.node)?, self.repr(l)) {
+            let v = self.operand(&a.node)?;
+            if i == 0 && virtual_self {
+                let Val::Pair(data, _) = v else { unreachable!() };
+                vals.push(data);
+                tys.push("!llvm.ptr".to_string());
+                continue;
+            }
+            match (v, self.repr(l)) {
                 (Val::Zst, _) | (_, Repr::Zst) => {}
                 (Val::Imm(v), Repr::Scalar(s)) => {
                     vals.push(v);
@@ -1064,8 +1185,10 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                 _ => return self.unsupported(format!("实参 `{}` 的表示与布局不符", l.ty)),
             }
         }
-        self.declare(&sym, &tys, ret_ty.as_deref());
-        let call = call(&sym, &vals, &tys, ret_ty.as_deref());
+        if let Callee::Symbol(sym) = &callee {
+            self.declare(sym, &tys, ret_ty.as_deref());
+        }
+        let call = call(&callee, &vals, &tys, ret_ty.as_deref());
         match ret_ty {
             None => self.emit_void(call),
             Some(rt) => {
@@ -1082,28 +1205,6 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
         }
         Ok(())
     }
-}
-
-/// 符号引用：合法的裸标识符直接用，否则加引号
-pub(crate) fn symbol_ref(sym: &str) -> String {
-    let bare = sym.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
-        && sym.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '$' | '.'));
-    if bare {
-        format!("@{sym}")
-    } else {
-        format!("@\"{}\"", sym.replace('\\', "\\\\").replace('"', "\\\""))
-    }
-}
-
-/// `llvm.func` 只有通用形式：`"llvm.func"() <{属性}> (区域) : () -> ()`，这里给出区域之前的部分
-fn func_head(sym: &str, params: &[String], ret: Option<&str>, internal: bool) -> String {
-    let linkage = if internal { ", linkage = #llvm.linkage<internal>" } else { "" };
-    let name = sym.replace('\\', "\\\\").replace('"', "\\\"");
-    format!(
-        "\"llvm.func\"() <{{function_type = !llvm.func<{} ({})>{linkage}, sym_name = \"{name}\"}}>",
-        ret.unwrap_or("void"),
-        params.join(", ")
-    )
 }
 
 // 下面这些 op 在 mliruno 里只有通用形式
@@ -1138,13 +1239,34 @@ fn insert(s: &str, v: &str, i: u32, st: &str) -> String {
     format!("\"llvm.insertvalue\"({s}, {v}) <{{position = array<i64: {i}>}}> : ({st}, {field}) -> {st}")
 }
 
-fn call(sym: &str, args: &[String], tys: &[String], ret: Option<&str>) -> String {
-    format!(
-        "\"llvm.call\"({}) <{{callee = {}, op_bundle_sizes = array<i32>, operandSegmentSizes = array<i32: {}, 0>}}> : ({}) -> {}",
-        args.join(", "),
-        symbol_ref(sym),
-        args.len(),
-        tys.join(", "),
-        ret.map(|r| r.to_string()).unwrap_or("()".into())
-    )
+/// 被调用者
+enum Callee {
+    Symbol(String),
+    /// 函数指针（间接调用）：作为第一个 operand
+    Ptr(String),
+}
+
+fn call(callee: &Callee, args: &[String], tys: &[String], ret: Option<&str>) -> String {
+    let ret = ret.unwrap_or("()");
+    match callee {
+        Callee::Symbol(sym) => format!(
+            "\"llvm.call\"({}) <{{callee = {}, op_bundle_sizes = array<i32>, operandSegmentSizes = array<i32: {}, 0>}}> : ({}) -> {ret}",
+            args.join(", "),
+            symbol_ref(sym),
+            args.len(),
+            tys.join(", ")
+        ),
+        Callee::Ptr(f) => {
+            let mut ops = vec![f.clone()];
+            ops.extend(args.iter().cloned());
+            let mut ts = vec!["!llvm.ptr".to_string()];
+            ts.extend(tys.iter().cloned());
+            format!(
+                "\"llvm.call\"({}) <{{op_bundle_sizes = array<i32>, operandSegmentSizes = array<i32: {}, 0>}}> : ({}) -> {ret}",
+                ops.join(", "),
+                ops.len(),
+                ts.join(", ")
+            )
+        }
+    }
 }

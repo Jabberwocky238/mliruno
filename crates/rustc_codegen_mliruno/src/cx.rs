@@ -1,7 +1,8 @@
 //! 布局查询用的上下文：单态化完成后的类型，一律用 `fully_monomorphized` 的类型环境。
 
 use rustc_abi::{Float, HasDataLayout, Primitive, Scalar, TargetDataLayout};
-use rustc_middle::ty::layout::{HasTyCtxt, HasTypingEnv, LayoutError, LayoutOfHelpers};
+use rustc_abi::BackendRepr;
+use rustc_middle::ty::layout::{HasTyCtxt, HasTypingEnv, LayoutError, LayoutOf, LayoutOfHelpers, TyAndLayout};
 use rustc_middle::ty::{Ty, TyCtxt, TypingEnv};
 use rustc_span::Span;
 
@@ -61,5 +62,48 @@ impl Cx<'_> {
             Primitive::Bool => Some("i8".into()),
             _ => self.imm_ty(s),
         }
+    }
+}
+
+impl<'tcx> Cx<'tcx> {
+    pub(crate) fn size_of(&self, ty: Ty<'tcx>) -> u64 {
+        self.layout_of(ty).size.bytes()
+    }
+
+    /// 本后端的调用约定（见 function.rs 开头）：形参类型与返回类型；有不认识的标量返回 `None`
+    pub(crate) fn lower_sig(
+        &self,
+        args: impl Iterator<Item = TyAndLayout<'tcx>>,
+        ret: TyAndLayout<'tcx>,
+    ) -> Option<(Vec<String>, Option<String>)> {
+        let mut params = Vec::new();
+        let ret = if ret.is_zst() {
+            None
+        } else {
+            match ret.backend_repr {
+                BackendRepr::Scalar(s) => Some(self.imm_ty(s)?),
+                BackendRepr::ScalarPair { a, b, .. } => {
+                    Some(format!("!llvm.struct<({}, {})>", self.imm_ty(a)?, self.imm_ty(b)?))
+                }
+                _ => {
+                    params.push("!llvm.ptr".to_string());
+                    None
+                }
+            }
+        };
+        for l in args {
+            if l.is_zst() {
+                continue;
+            }
+            match l.backend_repr {
+                BackendRepr::Scalar(s) => params.push(self.imm_ty(s)?),
+                BackendRepr::ScalarPair { a, b, .. } => {
+                    params.push(self.imm_ty(a)?);
+                    params.push(self.imm_ty(b)?);
+                }
+                _ => params.push("!llvm.ptr".to_string()),
+            }
+        }
+        Some((params, ret))
     }
 }

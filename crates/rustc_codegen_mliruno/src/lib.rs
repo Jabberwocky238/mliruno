@@ -24,6 +24,7 @@ extern crate rustc_driver;
 
 mod cx;
 mod function;
+mod globals;
 mod module;
 
 use std::any::Any;

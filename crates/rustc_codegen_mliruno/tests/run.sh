@@ -11,16 +11,21 @@ llc=${LLC:-$HOME/llvm-project/build/bin/llc}
 backend=$(ls "$root"/target/debug/librustc_codegen_mliruno.* | grep -E '\.(dylib|so)$' | head -1)
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
-expect='flag 1 0
+# 每个用例：<名字>.rs 与 <名字>_driver.c，期望输出写在下面
+expect_basic='flag 1 0
 -2147483648 42 9 45 3 7 9 536870912 0 15 0'
-for opt in "" "-O"; do
-    rustc +nightly -Zcodegen-backend="$backend" -Cpanic=abort $opt --emit=llvm-ir -o "$out/b.mlir" "$here/basic.rs"
-    "$translate" --mlir-to-llvmir "$out/b.mlir" -o "$out/b.ll"
-    "$llc" -filetype=obj "$out/b.ll" -o "$out/b.o"
-    cc -w "$here/basic_driver.c" "$out/b.o" -o "$out/t"
-    got=$("$out/t")
-    if [ "$got" != "$expect" ]; then
-        echo "FAIL (opt='$opt')"; echo "got:"; echo "$got"; echo "expect:"; echo "$expect"; exit 1
-    fi
-    echo "ok (opt='$opt')"
+expect_globals='30 50 1 2 14 hm 42 81 15 25'
+for name in basic globals; do
+    eval "expect=\$expect_$name"
+    for opt in "" "-O"; do
+        rustc +nightly -Zcodegen-backend="$backend" -Cpanic=abort $opt --emit=llvm-ir -o "$out/b.mlir" "$here/$name.rs"
+        "$translate" --mlir-to-llvmir "$out/b.mlir" -o "$out/b.ll"
+        "$llc" -filetype=obj "$out/b.ll" -o "$out/b.o"
+        cc -w "$here/${name}_driver.c" "$out/b.o" -o "$out/t"
+        got=$("$out/t")
+        if [ "$got" != "$expect" ]; then
+            echo "FAIL $name (opt='$opt')"; echo "got:"; echo "$got"; echo "expect:"; echo "$expect"; exit 1
+        fi
+        echo "ok $name (opt='$opt')"
+    done
 done
