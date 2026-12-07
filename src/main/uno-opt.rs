@@ -11,6 +11,8 @@ use std::process::ExitCode;
 
 use clap::{ArgMatches, CommandFactory, FromArgMatches, Parser};
 
+mod diag;
+
 use mliruno::context::Context;
 use mliruno::format::{dialect, Dialects, Exec};
 use mliruno::moremath::{ThreadMulti, ThreadSingle};
@@ -45,6 +47,12 @@ struct Cli {
     /// 在 stderr 打印各阶段耗时（解析 / 各管线 / 打印）
     #[arg(long = "mlir-timing")]
     timing: bool,
+    /// 按输入里的 `expected-error@..` 等声明核对诊断（mlir-opt 的 `--verify-diagnostics`）
+    #[arg(long = "verify-diagnostics")]
+    verify: bool,
+    /// 为兼容 mlir-opt 的命令行而接受；不放开未注册的 op（仍然报错）
+    #[arg(long = "allow-unregistered-dialect")]
+    _allow_unregistered: bool,
 }
 
 /// 可以单独作为选项给出的 pass：（名字，说明）。名字也是 clap 的参数名，选项写在 `=` 后（`k=v` 以空格分隔），
@@ -109,6 +117,7 @@ struct Options {
     split: bool,
     single_thread: bool,
     timing: bool,
+    verify: bool,
 }
 
 impl Options {
@@ -129,6 +138,7 @@ impl Options {
             split: cli.split,
             single_thread: cli.single_thread,
             timing: cli.timing,
+            verify: cli.verify,
         }
     }
 }
@@ -137,8 +147,9 @@ impl Options {
 fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
     let kv: Vec<(&str, &str)> = opts
         .split_whitespace()
-        .map(|s| s.split_once('=').ok_or_else(|| format!("{name} 的选项 `{s}` 应写成 k=v")))
-        .collect::<Result<_, _>>()?;
+        // 同 MLIR：只写名字的布尔选项即为 true（`canonicalize{test-convergence}`）
+        .map(|s| s.split_once('=').unwrap_or((s, "true")))
+        .collect();
     let no_opts = |kv: &[(&str, &str)]| match kv.first() {
         Some((k, _)) => Err(format!("{name} 没有选项 {k}")),
         None => Ok(()),
@@ -150,6 +161,8 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
                 match (k, v) {
                     ("region-simplify", "normal") => level = RegionSimplify::Normal,
                     ("region-simplify", "aggressive") => level = RegionSimplify::Aggressive,
+                    // 只是要求收敛（不收敛时报错）；这里的规范化总是跑到不动点
+                    ("test-convergence", "true" | "1" | "false" | "0") => {}
                     _ => return Err(format!("canonicalize 不认识选项 {k}={v}")),
                 }
             }
@@ -359,8 +372,30 @@ fn line_col(src: &str, offset: usize) -> (usize, usize) {
     (line, col)
 }
 
+/// 一段输入处理失败：带位置的诊断（行、列从 1 数，行相对这一段），或没有位置的错误
+enum Failure {
+    At { line: usize, col: usize, message: String },
+    Plain(String),
+}
+
+impl Failure {
+    /// 报给用户的文字
+    fn text(&self, name: &str, line0: usize) -> String {
+        match self {
+            Failure::At { line, col, message } => format!("{name}:{}:{col}: error: {message}", line + line0),
+            Failure::Plain(m) => format!("{name}: error: {m}"),
+        }
+    }
+}
+
+impl From<String> for Failure {
+    fn from(m: String) -> Self {
+        Failure::Plain(m)
+    }
+}
+
 /// 处理一段输入，返回打印结果
-fn process(o: &Options, dialects: &Dialects, ctx: &Context, exec: &dyn Exec, name: &str, src: &str, line0: usize) -> Result<String, String> {
+fn process(o: &Options, dialects: &Dialects, ctx: &Context, exec: &dyn Exec, src: &str) -> Result<String, Failure> {
     let t = std::time::Instant::now();
     let report = |what: &str, t: std::time::Instant| {
         if o.timing {
@@ -369,13 +404,13 @@ fn process(o: &Options, dialects: &Dialects, ctx: &Context, exec: &dyn Exec, nam
     };
     let mut ssa = dialects.parse(ctx, src, exec).map_err(|e| {
         let (l, c) = line_col(src, e.offset());
-        format!("{name}:{}:{c}: error: {}", l + line0, e.message())
+        Failure::At { line: l, col: c, message: e.message().to_string() }
     })?;
     report("parse", t);
     let implicit_module = !ssa.block_ops(ssa.top()).any(|op| &**ssa.op(op).name() == "builtin.module");
     for pm in build_pipeline(o, implicit_module)? {
         let t = std::time::Instant::now();
-        pm.run(PassCx::new(ctx, dialects), &mut ssa, exec).map_err(|e| format!("{name}: error: {e}"))?;
+        pm.run(PassCx::new(ctx, dialects), &mut ssa, exec).map_err(|e| Failure::Plain(e.to_string()))?;
         report(pm.name(), t);
     }
     let t = std::time::Instant::now();
@@ -425,16 +460,16 @@ fn run(o: &Options) -> Result<(), String> {
                 out.push_str(SPLIT_MARKER);
                 out.push('\n');
             }
-            match process(o, &dialects, &ctx, exec, &name, chunk, line0) {
+            match finish(o, &name, chunk, line0, process(o, &dialects, &ctx, exec, chunk)) {
                 Ok(s) => out.push_str(&s),
-                Err(e) => failed.push(e),
+                Err(e) => failed.extend(e),
             }
             line0 += chunk.matches('\n').count() + 1;
         }
     } else {
-        match process(o, &dialects, &ctx, exec, &name, &src, 0) {
+        match finish(o, &name, &src, 0, process(o, &dialects, &ctx, exec, &src)) {
             Ok(s) => out = s,
-            Err(e) => failed.push(e),
+            Err(e) => failed.extend(e),
         }
     }
 
@@ -448,6 +483,21 @@ fn run(o: &Options) -> Result<(), String> {
         eprintln!("{:>10.3} ms  total (run)", t_run.elapsed().as_secs_f64() * 1e3);
     }
     if failed.is_empty() { Ok(()) } else { Err(failed.join("\n")) }
+}
+
+/// 一段的结果：不核对诊断时原样报错；`--verify-diagnostics` 时与段里的 `expected-*` 声明核对，
+/// 对上了就算成功（这一段不输出）
+fn finish(o: &Options, name: &str, src: &str, line0: usize, r: Result<String, Failure>) -> Result<String, Vec<String>> {
+    if !o.verify {
+        return r.map_err(|f| vec![f.text(name, line0)]);
+    }
+    let (out, diags) = match r {
+        Ok(s) => (s, Vec::new()),
+        Err(Failure::At { line, message, .. }) => (String::new(), vec![diag::Diag { line, severity: diag::Severity::Error, message }]),
+        // 没有位置的错误对不上任何声明
+        Err(f @ Failure::Plain(_)) => return Err(vec![f.text(name, line0)]),
+    };
+    diag::verify(name, src, line0, &diags).map(|()| out)
 }
 
 /// 按独占一行的 `// -----` 切段（标记所在行不属于任何一段）
@@ -466,9 +516,19 @@ fn split_chunks(src: &str) -> Vec<&str> {
     chunks
 }
 
+/// mlir-opt 的长选项也可以只写一个 `-`（`-split-input-file`、`-canonicalize`、`-pass-pipeline=..`）：
+/// 换成 clap 认的 `--`；单字母的 `-o`、单独的 `-`（stdin）不动
+fn mlir_style_args(args: impl Iterator<Item = std::ffi::OsString>) -> Vec<std::ffi::OsString> {
+    args.map(|a| match a.to_str() {
+        Some(s) if s.len() > 2 && s.starts_with('-') && !s.starts_with("--") && s.as_bytes()[1].is_ascii_alphabetic() && s.as_bytes()[2] != b'=' => format!("-{s}").into(),
+        _ => a,
+    })
+    .collect()
+}
+
 fn main() -> ExitCode {
     let t_main = std::time::Instant::now();
-    let m = command().get_matches();
+    let m = command().get_matches_from(mlir_style_args(std::env::args_os()));
     let cli = Cli::from_arg_matches(&m).unwrap_or_else(|e| e.exit());
     let o = Options::new(cli, &m);
     if let Err(e) = o.passes.iter().try_for_each(|(n, opts)| pass_by_name(n, opts).map(drop)) {
