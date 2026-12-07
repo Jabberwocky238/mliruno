@@ -143,6 +143,8 @@ pub(super) const ZERO: u8 = 2;
 pub(super) const ER: u8 = 4;
 /// 可带 `{sae}`
 pub(super) const SAE: u8 = 8;
+/// 只在汇编写了 `{vex}` / `{evex}` 前缀（记成 `enc`）时用
+pub(super) const FORCE: u8 = 16;
 
 /// EVEX 的嵌入舍入 / 抑制异常：op 的属性 `rc`（0 无，1..4 为 `rn` `rd` `ru` `rz`-sae，5 为 `sae`）
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -456,7 +458,7 @@ pub(super) fn choose(rows: &[Row], a: &Args, op: &str) -> Result<usize, PrintErr
     // （同 LLVM：`66 83 /0 ib` 优先于 `66 05 iw`）
     let mut best: Option<(usize, (bool, usize, usize))> = None;
     for (i, r) in rows.iter().enumerate() {
-        if !usable(r, a) {
+        if !usable(r, a) || r.deco & FORCE != 0 {
             continue;
         }
         // 编不出（如 VEX 行遇上 16 号以上的寄存器）就不用这行
@@ -956,7 +958,7 @@ pub(super) fn asm_parse(rows: &[Row], p: &mut AsmCursor<'_>, op: &str) -> Result
     }
     let mem = ops.iter().any(|(_, x)| matches!(x, Arg::Mem(_)));
     for (i, r) in rows.iter().enumerate() {
-        if r.mnemonic != mn || force.is_some_and(|f| r.vx.esc != f) || r.ops.len() != ops.len() {
+        if r.mnemonic != mn || force.is_some_and(|f| r.vx.esc != f) || (force.is_none() && r.deco & FORCE != 0) || r.ops.len() != ops.len() {
             continue;
         }
         let ok = ops.iter().zip(r.ops).zip(r.en).all(|(((c, x), rc), s)| class_fits(*rc, *c) && fits(r, *s, x));

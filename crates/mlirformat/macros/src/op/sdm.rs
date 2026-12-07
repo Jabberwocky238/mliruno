@@ -16,7 +16,8 @@
 //!
 //! `asmfmt` 不带反引号时是 SDM 的 Instruction 列，`|` 分隔、与 `mcfmt` 的行一一对应：
 //! `"vaddps xmm1, xmm2, xmm3 | vaddps zmm1 {k1}{z}, zmm2, zmm3 {er}"`。操作数 `xmm` `ymm` `zmm` `k` `r8` `r16`
-//! `r32` `r64` `m8`..`m512` `m`（不定宽度）`m512/m32bcst`（可广播）`imm8`（后面的编号不论），修饰 `{k1}` `{z}` `{er}` `{sae}`。
+//! `r32` `r64` `m8`..`m512` `m`（不定宽度）`m512/m32bcst`（可广播）`imm8`（后面的编号不论），修饰 `{k1}` `{z}` `{er}` `{sae}`；
+//! 行首的 `{vex}`（SDM 的写法，如 AVX-IFMA）表示这行只在汇编写了 `{vex}` 前缀时用。
 //! 这时宏连汇编读写一起生成，都经 `super::sdm`（`asm_parse` / `asm_print`），字段与操作数的转换由 op 实现 `SdmInsn`。
 //!
 //! 生成的代码调 op 所在方言模块的 `super::sdm`（方言共用编码器）：编码表是 op 的关联常量 `SDM: &[super::sdm::Row]`，
@@ -74,6 +75,8 @@ const MASK: u8 = 1;
 const ZERO: u8 = 2;
 const ER: u8 = 4;
 const SAE: u8 = 8;
+/// 行首写了 `{vex}`：只在汇编里写了这个前缀时用
+const FORCE: u8 = 16;
 
 /// Instruction 列的一行
 struct AsmRow {
@@ -208,9 +211,14 @@ fn asm_opnd(t: &str) -> Result<Opnd, String> {
 
 /// Instruction 列的一行：`vaddps zmm1 {k1}{z}, zmm2, m512/m32bcst {er}`
 fn asm_row(src: &str) -> Result<AsmRow, String> {
-    let src = src.trim();
+    let mut src = src.trim();
+    let mut deco = 0;
+    if let Some(rest) = src.strip_prefix("{vex}").or_else(|| src.strip_prefix("{evex}")) {
+        deco = FORCE;
+        src = rest.trim_start();
+    }
     let (mn, rest) = src.split_once(char::is_whitespace).unwrap_or((src, ""));
-    let mut r = AsmRow { mnemonic: mn.to_ascii_lowercase(), ops: Vec::new(), deco: 0 };
+    let mut r = AsmRow { mnemonic: mn.to_ascii_lowercase(), ops: Vec::new(), deco };
     for part in rest.split(',').map(str::trim).filter(|p| !p.is_empty()) {
         let mut main = None;
         for tok in part.replace('{', " {").split_whitespace() {

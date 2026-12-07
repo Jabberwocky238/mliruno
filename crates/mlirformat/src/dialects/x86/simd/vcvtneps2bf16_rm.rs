@@ -14,8 +14,8 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.vcvtneps2bf16_rm",
     generic_only,
-    mcfmt = "EVEX.128.F3.0F38.W0 72 /r | EVEX.256.F3.0F38.W0 72 /r | EVEX.512.F3.0F38.W0 72 /r",
-    asmfmt = "vcvtneps2bf16 xmm1 {k1}{z}, m128/m32bcst | vcvtneps2bf16 xmm1 {k1}{z}, m256/m32bcst | vcvtneps2bf16 ymm1 {k1}{z}, m512/m32bcst",
+    mcfmt = "VEX.128.F3.0F38.W0 72 /r | VEX.256.F3.0F38.W0 72 /r | EVEX.128.F3.0F38.W0 72 /r | EVEX.256.F3.0F38.W0 72 /r | EVEX.512.F3.0F38.W0 72 /r",
+    asmfmt = "{vex} vcvtneps2bf16 xmm1, m128 | {vex} vcvtneps2bf16 xmm1, m256 | vcvtneps2bf16 xmm1 {k1}{z}, m128/m32bcst | vcvtneps2bf16 xmm1 {k1}{z}, m256/m32bcst | vcvtneps2bf16 ymm1 {k1}{z}, m512/m32bcst",
     op_en = "RM",
     traits(AttrSizedOperandSegments)
 )]

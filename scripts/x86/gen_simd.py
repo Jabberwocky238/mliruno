@@ -183,7 +183,7 @@ def row_of(r):
     opsize = r.get("OpSize")
     if opsize not in ("OpSizeFixed", "OpSize32", "OpSize16") or (opsize == "OpSize16" and enc != "EncNormal"):
         return None
-    if r.get("explicitOpPrefix") not in (None, "NoExplicitOpPrefix"):
+    if r.get("explicitOpPrefix") not in (None, "NoExplicitOpPrefix", "ExplicitVEX"):
         return None
     mn, text = intel(r["AsmString"])
     if not mn or not re.fullmatch(r"[a-z][a-z0-9]*", mn):
@@ -329,6 +329,7 @@ def row_of(r):
     mem_bytes = [v for _, k, v in ops if k == "M"]
     return {
         "flags": flags,
+        "force": r.get("explicitOpPrefix") == "ExplicitVEX",
         "n": cd8 if enc == "EncEVEX" and mem_form and bcst is None and cd8 and mem_bytes and cd8 != mem_bytes[0] else 0,
         "name": r["name"],
         "mn": mn,
@@ -371,6 +372,7 @@ def merge_rows(rows):
             out[key] = y
         y["deco"] |= x["deco"]
         y["n"] = y["n"] or x["n"]
+        y["force"] = y["force"] and x["force"]
         y["rev"] = y["rev"] and x["rev"]
         for _, k, v in x["ops"]:
             if k == "M":
@@ -405,7 +407,7 @@ def asm_col(y):
         parts[-1] += " {er}"
     elif y["deco"] & 8:
         parts[-1] += " {sae}"
-    return y["mn"] + " " + ", ".join(parts)
+    return ("{vex} " if y.get("force") else "") + y["mn"] + " " + ", ".join(parts)
 
 
 def camel(s):

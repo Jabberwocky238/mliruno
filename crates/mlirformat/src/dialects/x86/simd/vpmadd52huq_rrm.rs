@@ -14,8 +14,8 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.vpmadd52huq_rrm",
     generic_only,
-    mcfmt = "EVEX.128.66.0F38.W1 B5 /r | EVEX.256.66.0F38.W1 B5 /r | EVEX.512.66.0F38.W1 B5 /r",
-    asmfmt = "vpmadd52huq xmm1 {k1}{z}, xmm2, m128/m64bcst | vpmadd52huq ymm1 {k1}{z}, ymm2, m256/m64bcst | vpmadd52huq zmm1 {k1}{z}, zmm2, m512/m64bcst",
+    mcfmt = "VEX.128.66.0F38.W1 B5 /r | VEX.256.66.0F38.W1 B5 /r | EVEX.128.66.0F38.W1 B5 /r | EVEX.256.66.0F38.W1 B5 /r | EVEX.512.66.0F38.W1 B5 /r",
+    asmfmt = "{vex} vpmadd52huq xmm1, xmm2, m128 | {vex} vpmadd52huq ymm1, ymm2, m256 | vpmadd52huq xmm1 {k1}{z}, xmm2, m128/m64bcst | vpmadd52huq ymm1 {k1}{z}, ymm2, m256/m64bcst | vpmadd52huq zmm1 {k1}{z}, zmm2, m512/m64bcst",
     op_en = "RVM",
     traits(AttrSizedOperandSegments)
 )]
@@ -39,6 +39,9 @@ pub struct Vpmadd52huqRrm {
     /// 内存操作数广播（`{1toN}`）
     #[attr]
     pub bcst: bool,
+    /// 内存宽度（字节；0：由寄存器定）
+    #[attr]
+    pub msize: u16,
     /// `{z}`：没选中的元素清零
     #[attr]
     pub zero: bool,
@@ -56,7 +59,7 @@ const FLAGS: Flags = Flags { read: false, write: false };
 
 impl<'a> SdmInsn<'a> for Vpmadd52huqRrm {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {
-        let v = Vals { defs: vec![self.dst.to_type()], uses: vec![self.src1, self.src2], mem: Mem::of(self.base, self.index, &self.addr), bcst: self.bcst, mask: self.mask, merge: self.merge, zero: self.zero, enc: self.enc, ..Vals::default() };
+        let v = Vals { defs: vec![self.dst.to_type()], uses: vec![self.src1, self.src2], mem: Mem::of(self.base, self.index, &self.addr), bcst: self.bcst, msize: self.msize, mask: self.mask, merge: self.merge, zero: self.zero, enc: self.enc, ..Vals::default() };
         args(ROLES, FLAGS, &v, ssa, "x86.vpmadd52huq_rrm")
     }
 
@@ -64,6 +67,6 @@ impl<'a> SdmInsn<'a> for Vpmadd52huqRrm {
         let v = bind(Self::SDM, ROLES, FLAGS, d, ssa, p, "x86.vpmadd52huq_rrm")?;
         let mut u = v.uses.iter().copied();
         let mut t = v.defs.iter();
-        Ok(Self { src1: u.next().unwrap_or_default(), src2: u.next().unwrap_or_default(), base: v.mem.base, index: v.mem.index, addr: v.mem.addr(), bcst: v.bcst, mask: v.mask, merge: v.merge, zero: v.zero, enc: v.enc, dst: t.next().and_then(|x| Vreg::from_type(x).ok()).unwrap_or_default(), ..Self::default() })
+        Ok(Self { src1: u.next().unwrap_or_default(), src2: u.next().unwrap_or_default(), base: v.mem.base, index: v.mem.index, addr: v.mem.addr(), bcst: v.bcst, msize: v.msize, mask: v.mask, merge: v.merge, zero: v.zero, enc: v.enc, dst: t.next().and_then(|x| Vreg::from_type(x).ok()).unwrap_or_default(), ..Self::default() })
     }
 }

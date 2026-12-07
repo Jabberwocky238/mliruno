@@ -13,8 +13,8 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.vpdpwssds_rrr",
     generic_only,
-    mcfmt = "EVEX.128.66.0F38.W0 53 /r | EVEX.256.66.0F38.W0 53 /r | EVEX.512.66.0F38.W0 53 /r",
-    asmfmt = "vpdpwssds xmm1 {k1}{z}, xmm2, xmm3 | vpdpwssds ymm1 {k1}{z}, ymm2, ymm3 | vpdpwssds zmm1 {k1}{z}, zmm2, zmm3",
+    mcfmt = "VEX.128.66.0F38.W0 53 /r | VEX.256.66.0F38.W0 53 /r | EVEX.128.66.0F38.W0 53 /r | EVEX.256.66.0F38.W0 53 /r | EVEX.512.66.0F38.W0 53 /r",
+    asmfmt = "{vex} vpdpwssds xmm1, xmm2, xmm3 | {vex} vpdpwssds ymm1, ymm2, ymm3 | vpdpwssds xmm1 {k1}{z}, xmm2, xmm3 | vpdpwssds ymm1 {k1}{z}, ymm2, ymm3 | vpdpwssds zmm1 {k1}{z}, zmm2, zmm3",
     op_en = "RVM",
     traits(AttrSizedOperandSegments)
 )]
