@@ -7,6 +7,7 @@ use mlircontext::{FloatKind, Op, OpId, Type, ValueId};
 use mlirformat::dialects::riscv::{self, Fpr, Gpr, Hi20, Lo12, Symbol};
 
 use super::super::Cast;
+use super::super::llvm_lower::{normalize, parse_int};
 use crate::Rewriter;
 
 /// 寄存器类
@@ -52,17 +53,6 @@ impl Class {
 /// 12 位有符号立即数放得下
 pub(super) const fn fits12(v: i64) -> bool {
     -2048 <= v && v < 2048
-}
-
-/// 把 `v` 截到 `w` 位再按有符号解释（`i1` 按无符号：0 / 1）
-pub(super) const fn normalize(v: i64, w: u32) -> i64 {
-    if w >= 64 {
-        v
-    } else if w == 1 {
-        v & 1
-    } else {
-        (v << (64 - w)) >> (64 - w)
-    }
 }
 
 /// 往被转换的 op 前插指令
@@ -270,14 +260,3 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
     }
 }
 
-/// 整数常量的原文（`42`、`-1`、`0x10`）
-pub(super) fn parse_int(lit: &str) -> Option<i64> {
-    let lit = lit.trim();
-    let (neg, body) = lit.strip_prefix('-').map_or((false, lit), |b| (true, b));
-    let v = if let Some(h) = body.strip_prefix("0x").or_else(|| body.strip_prefix("0X")) {
-        u64::from_str_radix(h, 16).ok()? as i64
-    } else {
-        body.parse::<u64>().ok()? as i64
-    };
-    Some(if neg { v.wrapping_neg() } else { v })
-}

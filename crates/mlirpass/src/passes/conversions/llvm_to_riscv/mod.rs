@@ -21,7 +21,6 @@ mod ctrl;
 mod emit;
 mod float;
 mod int;
-mod layout;
 mod mem;
 
 use alloc::boxed::Box;

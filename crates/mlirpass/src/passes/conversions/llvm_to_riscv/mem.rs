@@ -13,7 +13,7 @@ use mlirformat::dialects::riscv::{self, Lo12};
 
 use super::super::Cast;
 use super::emit::{Class, Emit, fits12};
-use super::layout::Ty;
+use super::super::llvm_lower::{Ty, parse_int};
 use crate::{Rewriter, Rule, RuleTable};
 
 /// 地址拆成（基址，偏移）：基址是 `addi rs, imm` / `addi rs, %pcrel_lo(..)` 时折进去
@@ -97,7 +97,7 @@ impl<'a> Rule<'a> for Gep {
         let Attribute::Type(t) = &r.elem_type else { return false };
         let Some(elem) = Ty::of(t) else { return false };
         let Attribute::DenseArray { values, .. } = &r.raw_constant_indices else { return false };
-        let Some(raw) = values.iter().map(|v| super::emit::parse_int(v)).collect::<Option<Vec<i64>>>() else { return false };
+        let Some(raw) = values.iter().map(|v| parse_int(v)).collect::<Option<Vec<i64>>>() else { return false };
 
         let mut e = Emit::new(rw, op);
         // 常量偏移，以及（动态下标，元素大小）

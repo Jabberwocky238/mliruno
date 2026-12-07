@@ -1,12 +1,17 @@
-//! llvm 类型在 RV64 上的布局（自然对齐，同 `e-m:e-p:64:64-i64:64-i128:128-n32:64-S128`）：
-//! 大小、对齐、结构体字段偏移，供 `getelementptr` 算偏移。不是 pass。
+//! 从 llvm 方言选指令（`llvm_to_riscv`、`llvm_to_aarch64`）共用的部分，不是 pass：
 //!
-//! llvm 的数组 / 结构体类型在 [`Type::Extended`] 里存的是原文（`<4 x i32>`、`<(i32, ptr)>`），这里自己读。
+//! - llvm 类型在 64 位目标（LP64，RV64 与 AArch64 相同）上的布局（自然对齐，同 `e-m:e-p:64:64-i64:64-i128:128-n32:64-S128`）：
+//!   大小、对齐、结构体字段偏移，供 `getelementptr` 算偏移。llvm 的数组 / 结构体类型在 [`Type::Extended`] 里存的是原文
+//!   （`<4 x i32>`、`<(i32, ptr)>`），这里自己读。
+//! - 整数常量的读法与按位宽规范化、`switch` 的分支值、沿 `insertvalue` 链取结构体字段。
 
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
-use mlircontext::{FloatKind, Type};
+use mlircontext::{Attribute, FloatKind, Type, ValueId};
+use mlirformat::dialects::llvm;
+
+use crate::Rewriter;
 
 /// 能算布局的 llvm 类型
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -177,6 +182,64 @@ impl Reader<'_> {
         None
     }
 }
+
+/// 把 `v` 截到 `w` 位再按有符号解释（`i1` 按无符号：0 / 1）
+pub(super) const fn normalize(v: i64, w: u32) -> i64 {
+    if w >= 64 {
+        v
+    } else if w == 1 {
+        v & 1
+    } else {
+        (v << (64 - w)) >> (64 - w)
+    }
+}
+
+/// 整数常量的原文（`42`、`-1`、`0x10`）
+pub(super) fn parse_int(lit: &str) -> Option<i64> {
+    let lit = lit.trim();
+    let (neg, body) = lit.strip_prefix('-').map_or((false, lit), |b| (true, b));
+    let v = if let Some(h) = body.strip_prefix("0x").or_else(|| body.strip_prefix("0X")) {
+        u64::from_str_radix(h, 16).ok()? as i64
+    } else {
+        body.parse::<u64>().ok()? as i64
+    };
+    Some(if neg { v.wrapping_neg() } else { v })
+}
+
+/// `case_values`（`dense<[1, 2]> : vector<2xi32>`）里的整数
+pub(super) fn case_values(a: &Option<Attribute<'_>>) -> Option<Vec<i64>> {
+    let Some(a) = a else { return Some(Vec::new()) };
+    let body = match a {
+        Attribute::Builtin { body, .. } => &**body,
+        Attribute::DenseArray { values, .. } => return values.iter().map(|v| parse_int(v)).collect(),
+        _ => return None,
+    };
+    body.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+        .filter(|s| !s.is_empty() && *s != "dense")
+        .map(parse_int)
+        .collect()
+}
+
+/// 沿 `insertvalue` 链找出结构体值 `v` 的各字段（链的起点是 undef / poison）；找不全为 `None`
+pub(super) fn struct_fields(rw: &Rewriter<'_, '_>, mut v: ValueId, n: usize) -> Option<Vec<ValueId>> {
+    let mut fields: Vec<Option<ValueId>> = alloc::vec![None; n];
+    loop {
+        if let Some(ins) = rw.def::<llvm::InsertValueOp>(v) {
+            let pos = ins.position.dense_values()?;
+            let [i] = pos[..] else { return None };
+            let slot = fields.get_mut(usize::try_from(i).ok()?)?;
+            if slot.is_none() {
+                *slot = Some(ins.value);
+            }
+            v = ins.container;
+        } else if rw.def::<llvm::UndefOp>(v).is_some() || rw.def::<llvm::PoisonOp>(v).is_some() {
+            return fields.into_iter().collect();
+        } else {
+            return None;
+        }
+    }
+}
+
 
 #[cfg(test)]
 mod tests {

@@ -20,7 +20,7 @@ use mlirformat::dialects::riscv::{self, AnyReg, Fpr, Gpr, Lo12, Symbol};
 
 use super::super::Cast;
 use super::emit::{Class, Emit};
-use super::layout::Ty;
+use super::super::llvm_lower::{Ty, case_values, normalize, struct_fields};
 use super::int::{branch_cond, fused_into_branch};
 use crate::{Rewriter, Rule, RuleTable};
 
@@ -164,20 +164,6 @@ impl<'a> Rule<'a> for CondBr {
     }
 }
 
-/// `case_values`（`dense<[1, 2]> : vector<2xi32>`）里的整数
-fn case_values(a: &Option<Attribute<'_>>) -> Option<Vec<i64>> {
-    let Some(a) = a else { return Some(Vec::new()) };
-    let body = match a {
-        Attribute::Builtin { body, .. } => &**body,
-        Attribute::DenseArray { values, .. } => return values.iter().map(|v| super::emit::parse_int(v)).collect(),
-        _ => return None,
-    };
-    body.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
-        .filter(|s| !s.is_empty() && *s != "dense")
-        .map(super::emit::parse_int)
-        .collect()
-}
-
 /// llvm.switch：逐个比较
 struct Switch;
 
@@ -201,7 +187,7 @@ impl<'a> Rule<'a> for Switch {
             let n = sizes.get(i).copied().unwrap_or(0) as usize;
             let Some(args) = r.case_operands.get(at..at + n).and_then(|vs| pass_args(&mut e, vs)) else { return false };
             at += n;
-            let k = super::emit::normalize(k, w);
+            let k = normalize(k, w);
             let rhs = if k == 0 { e.zero() } else { e.li(k) };
             cases.push((rhs, d, args));
         }
@@ -248,26 +234,6 @@ fn ret_regs(cs: &[Class]) -> Option<Vec<AnyReg>> {
             _ => None,
         })
         .collect()
-}
-
-/// 沿 `insertvalue` 链找出结构体值 `v` 的各字段（链的起点是 undef / poison）；找不全为 `None`
-fn struct_fields(rw: &Rewriter<'_, '_>, mut v: ValueId, n: usize) -> Option<Vec<ValueId>> {
-    let mut fields: Vec<Option<ValueId>> = alloc::vec![None; n];
-    loop {
-        if let Some(ins) = rw.def::<llvm::InsertValueOp>(v) {
-            let pos = ins.position.dense_values()?;
-            let [i] = pos[..] else { return None };
-            let slot = fields.get_mut(usize::try_from(i).ok()?)?;
-            if slot.is_none() {
-                *slot = Some(ins.value);
-            }
-            v = ins.container;
-        } else if rw.def::<llvm::UndefOp>(v).is_some() || rw.def::<llvm::PoisonOp>(v).is_some() {
-            return fields.into_iter().collect();
-        } else {
-            return None;
-        }
-    }
 }
 
 /// 把值 `x`（某类寄存器里）拷到物理寄存器 `r`
