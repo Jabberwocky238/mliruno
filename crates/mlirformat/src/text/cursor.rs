@@ -223,7 +223,8 @@ impl<'s, 'a> Cursor<'s, 'a> {
     pub fn ws(&mut self) {
         loop {
             match self.peek() {
-                Some(c) if c.is_ascii_whitespace() => self.pos += 1,
+                // 同 MLIR 的词法：NUL 字节也当空白
+                Some(c) if c.is_ascii_whitespace() || c == 0 => self.pos += 1,
                 Some(b'/') if self.peek_at(1) == Some(b'/') => {
                     self.pos = self.rest().find('\n').map_or(self.src.len(), |i| self.pos + i);
                 }
@@ -251,7 +252,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
     }
 
     pub fn expect(&mut self, s: &str) -> R<()> {
-        if self.eat(s) { Ok(()) } else { self.err(format!("expected `{s}`")) }
+        if self.eat(s) { Ok(()) } else { self.err(format!("expected '{s}'")) }
     }
 
     #[inline]
@@ -1029,7 +1030,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
     /// 读字面量 `s`：关键字按整词匹配
     pub fn expect_lit(&mut self, s: &str) -> R<()> {
         let hit = if s.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') { self.eat_kw(s) } else { self.eat(s) };
-        if hit { Ok(()) } else { self.err(format!("expected `{s}`")) }
+        if hit { Ok(()) } else { self.err(format!("expected '{s}'")) }
     }
 
 

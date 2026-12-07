@@ -28,7 +28,9 @@ impl<'a> IRParse<'a> for TransposeOp {
         p.expect("->")?;
         map.push_str(" -> ");
         map.push_str(p.group_text()?);
-        op.permutation = Attribute::Builtin { name: Str::from("affine_map"), body: Str::from(format!("<{map}>")), ty: None };
+        let raw = Attribute::Builtin { name: Str::from("affine_map"), body: Str::from(format!("<{map}>")), ty: None };
+        // 同 MLIR：读成 affine map，维度改名 d0..（`(i, j) -> (j, i)` 打印为 `(d0, d1) -> (d1, d0)`）
+        op.permutation = mlircontext::AffineMap::try_from(&raw).map_or(raw, |m| (&m).into());
         op.attrs = p.opt_dict()?.into_iter().map(IntoStatic::into_static).collect();
         p.expect(":")?;
         let in_ty = p.ty()?.into_static();

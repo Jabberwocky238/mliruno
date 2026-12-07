@@ -40,7 +40,14 @@ impl<'a> IRParse<'a> for GlobalOp {
                 Attribute::Unit
             } else {
                 match p.attr_bare()?.into_static() {
-                    Attribute::Builtin { name, body, ty: None } => Attribute::Builtin { name, body, ty: Some(tensor_of(&type_)) },
+                    Attribute::Builtin { name, body, ty: None } => {
+                        let a = Attribute::Builtin { name, body, ty: Some(tensor_of(&type_)) };
+                        // 同 MLIR：dense 初值按元素值打印（splat、浮点 APFloat 写法）
+                        match mlircontext::Const::try_from(&a) {
+                            Ok(c) => c.into(),
+                            Err(()) => a,
+                        }
+                    }
                     a => a,
                 }
             });
