@@ -7,22 +7,30 @@
 //! - 目标是符号时字段先填 0，登记 fixup（`Branch26`，目标为符号），由 mlirtarget 成为重定位（SPEC 6.9）；
 //!   反汇编得到的是相对偏移（不知道符号），直接编进字段。
 //! - 写 x30（结果类型 `!aarch64.x<30>`）。不是终结 op。
-//! - IR 文字：` @foo : -> !aarch64.x<30>` / ` +8 : -> !aarch64.x<30>`；目标见 `symbol.rs`
+//! - 可带隐式读写（调用参数 / 返回值所在的物理寄存器），见 `implicit.rs`。
+//! - IR 文字：` @foo : -> !aarch64.x<30>` / ` +8 : -> !aarch64.x<30>`；目标见 `symbol.rs`；
+//!   带隐式读写：` @foo implicit(%a) : !aarch64.x<0> -> !aarch64.x<30>, !aarch64.x<0>`
 
 use alloc::format;
 use alloc::string::String;
+use alloc::vec::Vec;
 
-use mlircontext::{Context, Op, Operation, OperationState};
+use mlircontext::{Context, Op, Operation, OperationState, ValueId};
 
 use super::branch::{CALL26, decode_offset, encode_offset};
+use super::implicit::Implicit;
+use super::reg::{DataReg, Gpr};
 use super::symbol::PcRel;
-use super::reg::Gpr;
 use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg, Target};
 
 /// BL
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Bl {
     pub callee: PcRel,
+    /// 隐式读（调用参数所在的物理寄存器）
+    pub implicit_uses: Vec<ValueId>,
+    /// 隐式写（返回值所在的物理寄存器）
+    pub implicit_defs: Vec<DataReg>,
 }
 
 const OP: &str = "aarch64.bl";
@@ -36,7 +44,8 @@ impl<'a> Op<'a> for Bl {
     const DIALECT: &str = "aarch64";
 
     fn state(&self) -> OperationState<'a> {
-        OperationState { attrs: self.callee.attrs(), ..OperationState::default() }.result(LR.into())
+        let s = OperationState { attrs: self.callee.attrs(), ..OperationState::default() }.result(LR.into());
+        Implicit::state(s, &self.implicit_uses, &self.implicit_defs)
     }
 }
 
@@ -44,34 +53,35 @@ impl<'a> TryFrom<&Operation<'a>> for Bl {
     type Error = ();
 
     fn try_from(op: &Operation<'a>) -> Result<Self, ()> {
-        if &**op.name() != OP || !op.operands().is_empty() || !op.successors().is_empty() {
+        if &**op.name() != OP || !op.successors().is_empty() {
             return Err(());
         }
-        let [t] = op.result_types() else { return Err(()) };
-        if Gpr::try_from(t) != Ok(LR) {
+        let Implicit { uses, defs } = Implicit::try_from(op, 0, 1)?;
+        if Gpr::try_from(&op.result_types()[0]) != Ok(LR) || op.group_range(mlircontext::Part::Results, 0).len() != 1 {
             return Err(());
         }
         let callee = PcRel::from_attrs(op)?;
-        Ok(Self { callee })
+        Ok(Self { callee, implicit_uses: uses, implicit_defs: defs })
     }
 }
 
 impl<'a> IRParse<'a> for Bl {
-    fn ir_parse(_ctx: &Context, _ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
         let callee = PcRel::ir_parse(p)?;
-        p.expect(":")?;
-        p.expect("->")?;
-        if Gpr::try_from(&p.ty()?) != Ok(LR) {
-            return p.err("结果必须是 !aarch64.x<30>");
+        let uses = Implicit::ir_parse_uses(ssa, p)?;
+        let (fixed, defs) = Implicit::ir_parse_types(ssa, p, &uses, 1)?;
+        if Gpr::try_from(&fixed[0]) != Ok(LR) {
+            return p.err("第一个结果必须是 !aarch64.x<30>");
         }
-        Ok(Self { callee })
+        Ok(Self { callee, implicit_uses: uses, implicit_defs: defs })
     }
 }
 
 impl IRPrint for Bl {
-    fn ir_print(&self, _ctx: &Context, _ssa: &SsaCfg<'_>, _p: &Printer<'_>) -> String {
-        let c = self.callee.ir();
-        format!(" {c} : -> {}", mlircontext::Type::from(LR))
+    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
+        let uses = Implicit::ir_print_uses(&self.implicit_uses, p);
+        let types = Implicit::ir_print_types(ssa, &[], &self.implicit_uses, &[LR.into()], &self.implicit_defs);
+        format!(" {}{uses}{types}", self.callee.ir())
     }
 }
 
@@ -88,7 +98,7 @@ impl<'a> AsmParse<'a> for Bl {
         }
         p.end_line()?;
         p.def_reg(Some(30));
-        Ok(Self { callee })
+        Ok(Self { callee, ..Self::default() })
     }
 }
 
@@ -108,7 +118,7 @@ impl<'a> MCParse<'a> for Bl {
         }
         p.advance(4);
         p.def_reg(Some(30));
-        Ok(Self { callee: PcRel::Offset(decode_offset(word & 0x03FF_FFFF, 26)) })
+        Ok(Self { callee: PcRel::Offset(decode_offset(word & 0x03FF_FFFF, 26)), ..Self::default() })
     }
 }
 
@@ -149,7 +159,7 @@ mod tests {
         let ctx = Context::new();
         let ssa = SsaCfg::new();
         let mut out = McOut::new();
-        Bl { callee: PcRel::Symbol(Symbol { name: "foo".into(), addend: 0 }) }.mc_print(&ctx, &ssa, &mut out).unwrap();
+        Bl { callee: PcRel::Symbol(Symbol { name: "foo".into(), addend: 0 }), ..Bl::default() }.mc_print(&ctx, &ssa, &mut out).unwrap();
         assert_eq!(out.as_bytes(), BITS.to_le_bytes());
         assert_eq!(out.fixups()[0].target, Target::Symbol("foo".into()));
         assert_eq!(out.fixups()[0].kind, CALL26);

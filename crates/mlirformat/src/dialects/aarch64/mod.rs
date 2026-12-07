@@ -91,6 +91,7 @@ mod fsub;
 mod hint;
 mod hlt;
 mod hvc;
+mod implicit;
 mod intfp;
 mod isb;
 mod ldlit;

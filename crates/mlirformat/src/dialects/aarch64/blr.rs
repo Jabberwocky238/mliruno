@@ -1,26 +1,37 @@
 //! `aarch64.blr`：BLR，`blr <Xn>`（写 x30）。
 //!
-//! 编码与共用实现见 `branch_reg.rs`。
+//! 编码与汇编 / 机器码的共用实现见 `branch_reg.rs`；可带隐式读写（调用参数 / 返回值所在的物理寄存器），见 `implicit.rs`。
+//! IR 文字：` %n implicit(%a) : !aarch64.x<17>, !aarch64.x<0> -> !aarch64.x<30>, !aarch64.x<0>`
 
 use alloc::string::String;
+use alloc::vec::Vec;
 
-use mlircontext::{Context, Op, Operation, OperationState, ValueId};
+use mlircontext::{Context, Op, Operation, OperationState, Part, ValueId};
 
 use super::branch_reg::{Fields, Form};
+use super::implicit::Implicit;
+use super::reg::{DataReg, Gpr};
 use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
 
 /// BLR
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Blr {
     /// 调用地址
     pub rn: ValueId,
+    /// 隐式读（调用参数所在的物理寄存器）
+    pub implicit_uses: Vec<ValueId>,
+    /// 隐式写（返回值所在的物理寄存器）
+    pub implicit_defs: Vec<DataReg>,
 }
+
+/// 返回地址寄存器
+const LR: Gpr = Gpr::x(30);
 
 const FORM: Form = Form { op: "aarch64.blr", mnemonic: "blr", opc: 1 };
 
 impl From<Fields> for Blr {
     fn from(f: Fields) -> Self {
-        Self { rn: f.rn }
+        Self { rn: f.rn, ..Self::default() }
     }
 }
 
@@ -35,7 +46,7 @@ impl<'a> Op<'a> for Blr {
     const DIALECT: &str = "aarch64";
 
     fn state(&self) -> OperationState<'a> {
-        FORM.state(&self.fields())
+        Implicit::state(FORM.state(&self.fields()), &self.implicit_uses, &self.implicit_defs)
     }
 }
 
@@ -43,19 +54,36 @@ impl<'a> TryFrom<&Operation<'a>> for Blr {
     type Error = ();
 
     fn try_from(op: &Operation<'a>) -> Result<Self, ()> {
-        FORM.try_from(op).map(Self::from)
+        if &**op.name() != FORM.op || !op.successors().is_empty() {
+            return Err(());
+        }
+        let Implicit { uses, defs } = Implicit::try_from(op, 1, 1)?;
+        let (&[rn], &[ref lr]) = (op.operand_group(0), &op.result_types()[op.group_range(Part::Results, 0)]) else { return Err(()) };
+        if Gpr::try_from(lr) != Ok(LR) {
+            return Err(());
+        }
+        Ok(Self { rn, implicit_uses: uses, implicit_defs: defs })
     }
 }
 
 impl<'a> IRParse<'a> for Blr {
     fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        FORM.ir_parse(ssa, p).map(Self::from)
+        let rn = p.value(ssa)?;
+        let uses = Implicit::ir_parse_uses(ssa, p)?;
+        let all: Vec<ValueId> = core::iter::once(rn).chain(uses.iter().copied()).collect();
+        let (fixed, defs) = Implicit::ir_parse_types(ssa, p, &all, 1)?;
+        if Gpr::try_from(&fixed[0]) != Ok(LR) {
+            return p.err("第一个结果必须是 !aarch64.x<30>");
+        }
+        Ok(Self { rn, implicit_uses: uses, implicit_defs: defs })
     }
 }
 
 impl IRPrint for Blr {
     fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        FORM.ir_print(&self.fields(), ssa, p)
+        let uses = Implicit::ir_print_uses(&self.implicit_uses, p);
+        let types = Implicit::ir_print_types(ssa, &[self.rn], &self.implicit_uses, &[LR.into()], &self.implicit_defs);
+        alloc::format!(" {}{uses}{types}", p.value(self.rn))
     }
 }
 

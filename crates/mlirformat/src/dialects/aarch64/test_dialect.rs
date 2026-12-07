@@ -477,3 +477,57 @@ fn case_insensitive() {
     // `Foo` 与 `foo` 是两个标签
     assert_eq!(ssa.blocks(r).len(), 3, "{asm}");
 }
+
+/// 隐式读写（同 LLVM MIR 的 `implicit` / `implicit-def`）：`bl` / `blr` 读 x0、写 x0 / d0，`ret` 读 x0；
+/// IR 往返保留，汇编与机器码不受影响
+#[test]
+fn implicit_operands() {
+    let src = "mov x0, #5\nbl foo\nblr x17\nret\n";
+    let ctx = Context::new();
+    let ds = dialects();
+    let mut ssa = SsaCfg::new();
+    let r = in_func(&mut ssa, |s, r| {
+        ds.parse_asm("aarch64", &ctx, s, r, src).unwrap();
+    });
+    let plain = ds.print_mc(&ctx, &ssa, r).unwrap().into_parts().0;
+    let ops: Vec<_> = ssa.block_ops(ssa.blocks(r)[0]).collect();
+    let x0 = ssa.result(ops[0], 0);
+
+    // bl 换成带隐式读写的
+    let bl = Bl {
+        implicit_uses: alloc::vec![x0],
+        implicit_defs: alloc::vec![DataReg::Gpr(Gpr::x(0)), DataReg::Fpr(Fpr::new(FpSize::D, 0))],
+        ..ssa.get::<Bl>(ops[1]).unwrap()
+    };
+    let c = ssa.create("aarch64.bl", bl.state());
+    ssa.insert(c, At::Before(ops[1]));
+    ssa.replace_all_uses(ssa.result(ops[1], 0), ssa.result(c, 0));
+    ssa.erase(ops[1]);
+    assert_eq!(ssa.get::<Bl>(c).as_ref(), Some(&bl));
+    // blr 读 bl 返回的 x0、写 x0
+    let blr = Blr { implicit_uses: alloc::vec![ssa.result(c, 1)], implicit_defs: alloc::vec![DataReg::Gpr(Gpr::x(0))], ..ssa.get::<Blr>(ops[2]).unwrap() };
+    let d = ssa.create("aarch64.blr", blr.state());
+    ssa.insert(d, At::Before(ops[2]));
+    ssa.replace_all_uses(ssa.result(ops[2], 0), ssa.result(d, 0));
+    ssa.erase(ops[2]);
+    assert_eq!(ssa.get::<Blr>(d).as_ref(), Some(&blr));
+    // ret 读 blr 返回的 x0
+    let ret = Ret { implicit: alloc::vec![ssa.result(d, 1)], ..ssa.get::<Ret>(ops[3]).unwrap() };
+    let j = ssa.create("aarch64.ret", ret.state());
+    ssa.insert(j, At::Before(ops[3]));
+    ssa.erase(ops[3]);
+    assert_eq!(ssa.get::<Ret>(j).as_ref(), Some(&ret));
+
+    let ir = ds.print(&ctx, &ssa, false, &moremath::ThreadSingle);
+    assert!(ir.contains("aarch64.bl @foo implicit(") && ir.contains("-> !aarch64.x<30>, !aarch64.x<0>, !aarch64.d<0>"), "{ir}");
+    assert!(ir.contains("aarch64.ret") && ir.contains("implicit("), "{ir}");
+    let back = ds.parse(&ctx, &ir, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    assert_eq!(ds.print(&ctx, &back, false, &moremath::ThreadSingle), ir);
+
+    assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), src);
+    assert_eq!(ds.print_mc(&ctx, &ssa, r).unwrap().into_parts().0, plain);
+
+    // 隐式写须为物理寄存器
+    let bad = ir.replace("!aarch64.x<30>, !aarch64.x<0>, !aarch64.d<0>", "!aarch64.x<30>, !aarch64.x, !aarch64.d<0>");
+    assert!(ds.parse(&ctx, &bad, &moremath::ThreadSingle).is_err());
+}

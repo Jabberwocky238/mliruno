@@ -1,4 +1,6 @@
 //! `aarch64.ret`：RET，`ret {<Xn>}`（默认 x30）。
+//!
+//! - IR 文字：` %lr implicit(%r0) : !aarch64.x<30>, !aarch64.x<0>`（没有隐式读时省掉 `implicit(..)`）
 
 use alloc::string::String;
 
@@ -11,7 +13,7 @@ use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, ParseError, PrintError, S
 /// RET
 #[mlir::op(
     "aarch64.ret",
-    format = "$rn attr-dict `:` type($rn)",
+    format = "$rn (`implicit` `(` $implicit^ `)`)? attr-dict `:` type($rn) (`,` type($implicit)^)?",
     mcfmt = "1101011 0 0 10 11111 000000 rn:5 00000",
     traits(IsTerminator)
 )]
@@ -20,6 +22,8 @@ pub struct Ret {
     /// 返回地址
     #[dtype(reg = GprX)]
     pub rn: ValueId,
+    /// 隐式读（返回值所在的物理寄存器，同 LLVM MIR 的 `implicit $x0`）；汇编不打印，读汇编 / 机器码得到空
+    pub implicit: Vec<ValueId>,
 }
 
 const FORM: Form = Form { op: "aarch64.ret", mnemonic: "ret", opc: 2 };

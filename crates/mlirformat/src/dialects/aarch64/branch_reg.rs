@@ -6,17 +6,17 @@
 //!
 //! - 读 64 位的 Rn；`blr` 写 x30（结果类型 `!aarch64.x<30>`）。`br`、`ret` 是终结 op，没有 successor
 //!   （间接跳转的目标不在 CFG 里）。`ret x30` 打印成 `ret`。
-//! - IR 文字：` %n : !aarch64.x<1> -> !aarch64.x<30>`（`br` / `ret`：`-> ()`）
+//! - IR 文字由各 op 自己读写（`blr.rs`、`ret.rs`，带隐式读写）；这里只管汇编、机器码与 `blr` 的显式部分。
 
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Operation, OperationState, Type, ValueId};
+use mlircontext::{OperationState, ValueId};
 
-use super::common::{IrParts, asm_gpr, gpr_read, ir_parse, ir_print, name, phys};
+use super::common::{asm_gpr, gpr_read, name, phys};
 use super::reg::{Gpr, R31};
-use crate::{AsmCursor, Cursor, McCursor, ParseError, PrintError, Printer, SsaCfg};
+use crate::{AsmCursor, McCursor, ParseError, PrintError, SsaCfg};
 
 /// 一族中的成员
 #[derive(Debug, Clone, Copy)]
@@ -50,43 +50,9 @@ impl Form {
         self.opc == 1
     }
 
-    fn results<'a>(&self) -> Vec<Type<'a>> {
-        if self.links() { alloc::vec![LR.into()] } else { Vec::new() }
-    }
-
     pub(super) fn state<'a>(&self, f: &Fields) -> OperationState<'a> {
         let s = OperationState::default().operand(f.rn);
         if self.links() { s.result(LR.into()) } else { s }
-    }
-
-    pub(super) fn try_from(&self, op: &Operation<'_>) -> Result<Fields, ()> {
-        if &**op.name() != self.op || !op.successors().is_empty() {
-            return Err(());
-        }
-        let &[rn] = op.operands() else { return Err(()) };
-        let ok = match op.result_types() {
-            [] => !self.links(),
-            [t] => self.links() && Gpr::try_from(t) == Ok(LR),
-            _ => false,
-        };
-        if ok { Ok(Fields { rn }) } else { Err(()) }
-    }
-
-    pub(super) fn ir_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Fields, ParseError> {
-        let IrParts { operands, results, .. } = ir_parse(ssa, p, 1, &[])?;
-        let ok = match results.as_slice() {
-            [] => !self.links(),
-            [t] => self.links() && Gpr::try_from(t) == Ok(LR),
-            _ => false,
-        };
-        if !ok {
-            return p.err(if self.links() { "结果必须是 !aarch64.x<30>" } else { "没有结果" });
-        }
-        Ok(Fields { rn: operands[0] })
-    }
-
-    pub(super) fn ir_print(&self, f: &Fields, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        ir_print(ssa, p, &[f.rn], &[], &self.results())
     }
 
     pub(super) fn asm_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Fields, ParseError> {
