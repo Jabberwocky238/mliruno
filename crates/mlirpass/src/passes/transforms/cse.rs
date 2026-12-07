@@ -183,7 +183,12 @@ impl Walk<'_> {
             return;
         }
         let read_only = !effects.is_empty();
-        let key = (kind, ssa.operands(o).to_vec());
+        // 可交换的 op 不看操作数顺序（同 MLIR `OperationEquivalence`：操作数排序后再比）
+        let mut operands = ssa.operands(o).to_vec();
+        if self.ctx.has_trait(op, Traits::IS_COMMUTATIVE) {
+            operands.sort_unstable();
+        }
+        let key = (kind, operands);
         let found = t
             .map
             .get(&key)
