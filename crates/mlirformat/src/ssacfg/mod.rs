@@ -49,11 +49,10 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::fmt;
-use core::ops::Range;
 use core::sync::atomic::AtomicU32;
 use core::sync::atomic::Ordering;
 
-use mlircontext::{Attribute, BlockId, IdSet, Ids, NamedAttr, Op, OpId, Operation, OperationState, Part, RegionId, Str, Type, ValueId};
+use mlircontext::{Attribute, BlockId, IdSet, Ids, Op, OpId, Operation, OperationState, Part, RegionId, Str, Type, ValueId};
 
 use self::block_data::BlockData;
 use self::links::Links;
@@ -243,18 +242,6 @@ impl<'a> SsaCfg<'a> {
         self.op_mut(op).insert(at)
     }
 
-    /// 迁移中：同 [`OpRef::detach`]
-    #[inline]
-    pub fn detach(&mut self, op: OpId) {
-        self.op_mut(op).detach()
-    }
-
-    /// 迁移中：同 [`OpRef::move_to`]
-    #[inline]
-    pub fn move_op(&mut self, op: OpId, at: At) {
-        self.op_mut(op).move_to(at)
-    }
-
     /// 迁移中：同 [`OpRef::erase`]
     #[inline]
     pub fn erase(&mut self, op: OpId) {
@@ -354,12 +341,6 @@ impl<'a> SsaCfg<'a> {
         self.op_ref(op).data()
     }
 
-    /// 迁移中：同 [`OpRef::get`]
-    #[inline]
-    pub fn get<T: Op<'a>>(&self, op: OpId) -> Option<T> {
-        self.op_ref(op).get::<T>()
-    }
-
     /// 迁移中：同 [`OpRef::is`]
     #[inline]
     pub fn is<T: Op<'a>>(&self, op: OpId) -> bool {
@@ -372,34 +353,10 @@ impl<'a> SsaCfg<'a> {
         self.op_ref(op).name()
     }
 
-    /// 迁移中：同 [`OpRef::operands`]
-    #[inline]
-    pub fn operands(&self, op: OpId) -> &[ValueId] {
-        self.op_ref(op).operands()
-    }
-
-    /// 迁移中：同 [`OpRef::operand`]
-    #[inline]
-    pub fn operand(&self, op: OpId, i: usize) -> ValueId {
-        self.op_ref(op).operand(i)
-    }
-
-    /// 迁移中：同 [`OpRef::results`]
-    #[inline]
-    pub fn results(&self, op: OpId) -> &[ValueId] {
-        self.op_ref(op).results()
-    }
-
     /// 迁移中：同 [`OpRef::result`]
     #[inline]
     pub fn result(&self, op: OpId, i: usize) -> ValueId {
         self.op_ref(op).result(i)
-    }
-
-    /// 迁移中：同 [`OpRef::successors`]
-    #[inline]
-    pub fn successors(&self, op: OpId) -> &[BlockId] {
-        self.op_ref(op).successors()
     }
 
     /// 迁移中：同 [`OpRef::regions`]
@@ -408,124 +365,10 @@ impl<'a> SsaCfg<'a> {
         self.op_ref(op).regions()
     }
 
-    /// 迁移中：同 [`OpRef::region`]
-    #[inline]
-    pub fn region(&self, op: OpId, i: usize) -> RegionId {
-        self.op_ref(op).region(i)
-    }
-
-    /// 迁移中：同 [`OpRef::group_range`]
-    #[inline]
-    pub fn group_range(&self, op: OpId, part: Part, g: usize) -> Range<usize> {
-        self.op_ref(op).group_range(part, g)
-    }
-
-    /// 迁移中：同 [`OpRef::group_sizes`]
-    #[inline]
-    pub fn group_sizes(&self, op: OpId, part: Part) -> &[u32] {
-        self.op_ref(op).group_sizes(part)
-    }
-
-    /// 迁移中：同 [`OpRef::operand_group`]
-    #[inline]
-    pub fn operand_group(&self, op: OpId, g: usize) -> &[ValueId] {
-        self.op_ref(op).operand_group(g)
-    }
-
-    /// 迁移中：同 [`OpRef::result_group`]
-    #[inline]
-    pub fn result_group(&self, op: OpId, g: usize) -> &[ValueId] {
-        self.op_ref(op).result_group(g)
-    }
-
-    /// 迁移中：同 [`OpRef::successor_group`]
-    #[inline]
-    pub fn successor_group(&self, op: OpId, g: usize) -> &[BlockId] {
-        self.op_ref(op).successor_group(g)
-    }
-
-    /// 迁移中：同 [`OpRef::region_group`]
-    #[inline]
-    pub fn region_group(&self, op: OpId, g: usize) -> &[RegionId] {
-        self.op_ref(op).region_group(g)
-    }
-
-    /// 迁移中：同 [`OpRef::attrs`]
-    #[inline]
-    pub fn attrs(&self, op: OpId) -> &[NamedAttr<'a>] {
-        self.op_ref(op).attrs()
-    }
-
-    /// 迁移中：同 [`OpRef::attrs_mut`]
-    #[inline]
-    pub fn attrs_mut(&mut self, op: OpId) -> &mut Vec<NamedAttr<'a>> {
-        self.op_mut(op).attrs_mut()
-    }
-
-    /// 迁移中：同 [`OpRef::loc`]
-    #[inline]
-    pub fn loc(&self, op: OpId) -> Option<&Str<'a>> {
-        self.op_ref(op).loc()
-    }
-
-    /// 迁移中：同 [`OpRef::set_loc`]
-    #[inline]
-    pub fn set_loc(&mut self, op: OpId, loc: Option<Str<'a>>) {
-        self.op_mut(op).set_loc(loc)
-    }
-
-    /// 迁移中：同 [`OpRef::parent_block`]
-    #[inline]
-    pub fn parent_block(&self, op: OpId) -> Option<BlockId> {
-        self.op_ref(op).parent_block()
-    }
-
-    /// 迁移中：同 [`OpRef::parent_op`]
-    #[inline]
-    pub fn parent_op(&self, op: OpId) -> Option<OpId> {
-        self.op_ref(op).parent_op()
-    }
-
-    /// 迁移中：同 [`BlockRef::parent_op`]
-    #[inline]
-    pub fn block_parent_op(&self, b: BlockId) -> Option<OpId> {
-        self.block(b).parent_op()
-    }
-
-    /// 迁移中：同 [`OpRef::next`]
-    #[inline]
-    pub fn next_op(&self, op: OpId) -> Option<OpId> {
-        self.op_ref(op).next()
-    }
-
-    /// 迁移中：同 [`OpRef::prev`]
-    #[inline]
-    pub fn prev_op(&self, op: OpId) -> Option<OpId> {
-        self.op_ref(op).prev()
-    }
-
-    /// 迁移中：同 [`OpRef::ancestors`]
-    #[inline]
-    pub fn ancestors(&self, op: OpId) -> impl Iterator<Item = OpId> + '_ {
-        self.op_ref(op).ancestors()
-    }
-
-    /// 迁移中：同 [`OpRef::is_before`]
-    #[inline]
-    pub fn is_before(&self, a: OpId, b: OpId) -> bool {
-        self.op_ref(a).is_before(b)
-    }
-
     /// 迁移中：同 [`OpRef::preorder`]
     #[inline]
     pub fn preorder(&self, op: OpId) -> Preorder<'_, 'a> {
         self.op_ref(op).preorder()
-    }
-
-    /// 迁移中：同 [`OpRef::postorder`]
-    #[inline]
-    pub fn postorder(&self, op: OpId) -> Vec<OpId> {
-        self.op_ref(op).postorder()
     }
 
     fn post(&self, op: OpId, out: &mut Vec<OpId>) {
@@ -557,58 +400,10 @@ impl<'a> SsaCfg<'a> {
         }
     }
 
-    /// 迁移中：同 [`ValueRef::exists`]
-    #[inline]
-    pub fn has_value(&self, v: ValueId) -> bool {
-        self.value(v).exists()
-    }
-
-    /// 迁移中：同 [`ValueRef::ty`]
-    #[inline]
-    pub fn value_type(&self, v: ValueId) -> &Type<'a> {
-        self.value(v).ty()
-    }
-
-    /// 迁移中：同 [`ValueRef::set_ty`]
-    #[inline]
-    pub fn set_value_type(&mut self, v: ValueId, ty: Type<'a>) {
-        self.value_mut(v).set_ty(ty)
-    }
-
-    /// 迁移中：同 [`ValueRef::loc`]
-    #[inline]
-    pub fn value_loc(&self, v: ValueId) -> Option<&Str<'a>> {
-        self.value(v).loc()
-    }
-
-    /// 迁移中：同 [`ValueRef::set_loc`]
-    #[inline]
-    pub fn set_value_loc(&mut self, v: ValueId, loc: Option<Str<'a>>) {
-        self.value_mut(v).set_loc(loc)
-    }
-
-    /// 迁移中：同 [`ValueRef::def`]
-    #[inline]
-    pub fn def(&self, v: ValueId) -> Def {
-        self.value(v).def()
-    }
-
-    /// 迁移中：同 [`ValueRef::defining_op`]
-    #[inline]
-    pub fn defining_op(&self, v: ValueId) -> Option<OpId> {
-        self.value(v).defining_op()
-    }
-
     /// A placeholder value of type `ty`, to use before its definition is read
     #[inline]
     pub fn forward(&mut self, ty: Type<'a>) -> ValueId {
         self.new_value(ty, Def::Forward, None)
-    }
-
-    /// 迁移中：同 [`ValueRef::define`]
-    #[inline]
-    pub fn define(&mut self, forward: ValueId, value: ValueId) {
-        self.value_mut(forward).define(value)
     }
 
     /// The placeholders not yet defined
@@ -617,28 +412,10 @@ impl<'a> SsaCfg<'a> {
         self.values.entries().filter(|(_, d)| d.def == Def::Forward).map(|((s, i), _)| ValueId::at(s, i))
     }
 
-    /// 迁移中：同 [`ValueRef::uses`]
-    #[inline]
-    pub fn uses(&self, v: ValueId) -> &[Use] {
-        self.value(v).uses()
-    }
-
     /// 迁移中：同 [`ValueRef::has_uses`]
     #[inline]
     pub fn has_uses(&self, v: ValueId) -> bool {
         self.value(v).has_uses()
-    }
-
-    /// 迁移中：同 [`OpRef::set_operand`]
-    #[inline]
-    pub fn set_operand(&mut self, op: OpId, i: usize, v: ValueId) {
-        self.op_mut(op).set_operand(i, v)
-    }
-
-    /// 迁移中：同 [`OpRef::set_operand_group`]
-    #[inline]
-    pub fn set_operand_group(&mut self, op: OpId, g: usize, vs: &[ValueId]) {
-        self.op_mut(op).set_operand_group(g, vs)
     }
 
     /// 分组大小变了之后，同步 properties 里的 `operandSegmentSizes`（有且项数等于分组数时；
@@ -653,53 +430,11 @@ impl<'a> SsaCfg<'a> {
         }
     }
 
-    /// 迁移中：同 [`OpRef::erase_operands`]
-    #[inline]
-    pub fn erase_operands(&mut self, op: OpId, idxs: &[usize]) {
-        self.op_mut(op).erase_operands(idxs)
-    }
-
-    /// 迁移中：同 [`OpRef::erase_results`]
-    #[inline]
-    pub fn erase_results(&mut self, op: OpId, idxs: &[usize]) {
-        self.op_mut(op).erase_results(idxs)
-    }
-
     fn drop_uses_of_operands(&mut self, op: OpId) {
         let operands = self.node(op).op.operands().to_vec();
         for (i, v) in operands.into_iter().enumerate() {
             self.unuse(v, Use { op, index: i as u32 });
         }
-    }
-
-    /// 迁移中：同 [`ValueRef::replace_all_uses`]
-    #[inline]
-    pub fn replace_all_uses(&mut self, old: ValueId, new: ValueId) {
-        self.value_mut(old).replace_all_uses(new)
-    }
-
-    /// 迁移中：同 [`ValueRef::replace_uses_if`]
-    #[inline]
-    pub fn replace_uses_if(&mut self, old: ValueId, new: ValueId, pick: impl FnMut(Use) -> bool) {
-        self.value_mut(old).replace_uses_if(new, pick)
-    }
-
-    /// 迁移中：同 [`OpRef::replace`]
-    #[inline]
-    pub fn replace_op(&mut self, op: OpId, with: &[ValueId]) {
-        self.op_mut(op).replace(with)
-    }
-
-    /// 迁移中：同 [`OpRef::update`]
-    #[inline]
-    pub fn update<T: Op<'a>>(&mut self, op: OpId, new: &T) -> Result<(), SsaError> {
-        self.op_mut(op).update::<T>(new)
-    }
-
-    /// 迁移中：同 [`OpRef::rewrite`]
-    #[inline]
-    pub fn rewrite<T: Op<'a>>(&mut self, op: OpId, new: &T, kind: Option<u32>) -> Result<OpId, SsaError> {
-        self.op_mut(op).rewrite::<T>(new, kind)
     }
 
     // ---- blocks and regions ----
@@ -718,24 +453,6 @@ impl<'a> SsaCfg<'a> {
             Some(d) => d,
             None => panic!("no block {b:?}"),
         }
-    }
-
-    /// 迁移中：同 [`BlockRef::exists`]
-    #[inline]
-    pub fn has_block(&self, b: BlockId) -> bool {
-        self.block(b).exists()
-    }
-
-    /// 迁移中：同 [`BlockRef::parent`]
-    #[inline]
-    pub fn block_parent(&self, b: BlockId) -> Option<RegionId> {
-        self.block(b).parent()
-    }
-
-    /// 迁移中：同 [`RegionRef::parent`]
-    #[inline]
-    pub fn region_parent(&self, r: RegionId) -> Option<OpId> {
-        self.region_ref(r).parent()
     }
 
     #[inline]
@@ -760,18 +477,6 @@ impl<'a> SsaCfg<'a> {
         self.region_ref(r).blocks()
     }
 
-    /// 迁移中：同 [`BlockRef::args`]
-    #[inline]
-    pub fn args(&self, b: BlockId) -> &[ValueId] {
-        self.block(b).args()
-    }
-
-    /// 迁移中：同 [`BlockRef::preds`]
-    #[inline]
-    pub fn preds(&self, b: BlockId) -> &[Use] {
-        self.block(b).preds()
-    }
-
     /// 迁移中：同 [`BlockRef::first_op`]
     #[inline]
     pub fn first_op(&self, b: BlockId) -> Option<OpId> {
@@ -782,12 +487,6 @@ impl<'a> SsaCfg<'a> {
     #[inline]
     pub fn last_op(&self, b: BlockId) -> Option<OpId> {
         self.block(b).last_op()
-    }
-
-    /// 迁移中：同 [`BlockRef::len`]
-    #[inline]
-    pub fn block_len(&self, b: BlockId) -> usize {
-        self.block(b).len()
     }
 
     /// 迁移中：同 [`BlockRef::ops`]
@@ -813,40 +512,10 @@ impl<'a> SsaCfg<'a> {
         r
     }
 
-    /// 迁移中：同 [`RegionRef::erase`]
-    #[inline]
-    pub fn drop_region(&mut self, r: RegionId) {
-        self.region_mut(r).erase()
-    }
-
     /// 迁移中：同 [`RegionRef::add_block`]
     #[inline]
     pub fn add_block(&mut self, r: RegionId) -> BlockId {
         self.region_mut(r).add_block()
-    }
-
-    /// 迁移中：同 [`RegionRef::insert_block`]
-    #[inline]
-    pub fn insert_block(&mut self, r: RegionId, index: usize) -> BlockId {
-        self.region_mut(r).insert_block(index)
-    }
-
-    /// 迁移中：同 [`BlockRef::add_arg`]
-    #[inline]
-    pub fn add_arg(&mut self, b: BlockId, ty: Type<'a>, loc: Option<Str<'a>>) -> ValueId {
-        self.block_mut(b).add_arg(ty, loc)
-    }
-
-    /// 迁移中：同 [`BlockRef::insert_arg`]
-    #[inline]
-    pub fn insert_arg(&mut self, b: BlockId, i: usize, ty: Type<'a>, loc: Option<Str<'a>>) -> ValueId {
-        self.block_mut(b).insert_arg(i, ty, loc)
-    }
-
-    /// 迁移中：同 [`BlockRef::erase_arg`]
-    #[inline]
-    pub fn erase_arg(&mut self, b: BlockId, i: usize) {
-        self.block_mut(b).erase_arg(i)
     }
 
     fn renumber_args(&mut self, b: BlockId, from: usize) {
@@ -856,40 +525,10 @@ impl<'a> SsaCfg<'a> {
         }
     }
 
-    /// 迁移中：同 [`OpRef::set_successor`]
-    #[inline]
-    pub fn set_successor(&mut self, op: OpId, i: usize, b: BlockId) {
-        self.op_mut(op).set_successor(i, b)
-    }
-
-    /// 迁移中：同 [`BlockRef::replace_all_uses`]
-    #[inline]
-    pub fn replace_all_block_uses(&mut self, old: BlockId, new: BlockId) {
-        self.block_mut(old).replace_all_uses(new)
-    }
-
     /// 迁移中：同 [`BlockRef::splice`]
     #[inline]
     pub fn splice(&mut self, from: BlockId, at: At) {
         self.block_mut(from).splice(at)
-    }
-
-    /// 迁移中：同 [`OpRef::split_block`]
-    #[inline]
-    pub fn split_block(&mut self, op: OpId) -> BlockId {
-        self.op_mut(op).split_block()
-    }
-
-    /// 迁移中：同 [`BlockRef::move_to`]
-    #[inline]
-    pub fn move_block(&mut self, b: BlockId, r: RegionId, index: usize) {
-        self.block_mut(b).move_to(r, index)
-    }
-
-    /// 迁移中：同 [`RegionRef::splice`]
-    #[inline]
-    pub fn splice_region(&mut self, from: RegionId, to: RegionId, index: usize) {
-        self.region_mut(from).splice(to, index)
     }
 
     /// 迁移中：同 [`BlockRef::erase`]
@@ -950,12 +589,6 @@ impl<'a> SsaCfg<'a> {
     }
 
     // ---- cloning ----
-
-    /// 迁移中：同 [`OpRef::clone_op`]
-    #[inline]
-    pub fn clone_op(&mut self, op: OpId, map: &mut Mapping) -> OpId {
-        self.op_mut(op).clone_op(map)
-    }
 
     fn clone_tree(&mut self, op: OpId, map: &mut Mapping) -> OpId {
         let n = self.node(op);
@@ -1093,12 +726,6 @@ impl<'a> SsaCfg<'a> {
         self.node_mut(op).links = links;
         self.add_resources(resources);
         Ok(())
-    }
-
-    /// 迁移中：同 [`OpRef::is_lent`]
-    #[inline]
-    pub fn is_lent(&self, op: OpId) -> bool {
-        self.op_ref(op).is_lent()
     }
 
     // ---- resources ----

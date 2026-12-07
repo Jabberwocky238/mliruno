@@ -71,6 +71,6 @@ impl<H: ?Sized> Table<H> {
     /// `op` 的第一项（按完整 op 名）
     #[inline]
     pub fn handler(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<&H> {
-        self.get(ssa.op(op).name())
+        self.get(ssa.op_ref(op).name())
     }
 }

@@ -318,7 +318,8 @@ impl<'s, 'a, M: Machine> Func<'s, 'a, M> {
     fn outgoing_args(&mut self, sp_in: ValueId) -> Result<(), String> {
         let ssa = self.ssa();
         let marks: Vec<OpId> = ssa
-            .uses(sp_in)
+            .value(sp_in)
+            .uses()
             .iter()
             .map(|u| u.op)
             .filter(|&o| M::copy_src(ssa, o) == Some(sp_in) && M::reg_of(ssa.value(ssa.op_ref(o).result(0)).ty()) == Some((M::GPR, Some(M::SP))))
