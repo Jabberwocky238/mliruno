@@ -9,7 +9,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::marker::PhantomData;
 
-use mlircontext::{IdMap, Op, OpId, ValueId};
+use mlircontext::{Attribute, IdMap, Op, OpId, ValueId};
 use mlirformat::SsaCfg;
 
 /// 行为"分支"：按具体 op 实现；后继按 op 的后继平铺后的序号
@@ -19,12 +19,18 @@ pub trait Branch<'a>: Op<'a> {
 
     /// 改写传给第 `i` 个后继的操作数
     fn set_successor_operands(&mut self, i: usize, vs: Vec<ValueId>);
+
+    /// 按操作数的常量值确定一定走哪个后继（MLIR 的 `getSuccessorForOperands`）；`konst(v)`：`v` 的常量值。定不了返回 `None`
+    fn taken_successor(&self, _konst: &dyn Fn(ValueId) -> Option<Attribute<'static>>) -> Option<usize> {
+        None
+    }
 }
 
 /// 表里的一项：知道具体类型 `T`
 trait Handler: Send + Sync {
     fn operands(&self, ssa: &SsaCfg<'_>, op: OpId, i: usize) -> Option<Vec<ValueId>>;
     fn set_operands(&self, ssa: &mut SsaCfg<'_>, op: OpId, i: usize, vs: Vec<ValueId>) -> bool;
+    fn taken(&self, ssa: &SsaCfg<'_>, op: OpId, konst: &dyn Fn(ValueId) -> Option<Attribute<'static>>) -> Option<usize>;
 }
 
 struct Typed<T>(PhantomData<fn() -> T>);
@@ -38,6 +44,10 @@ impl<T: for<'a> Branch<'a>> Handler for Typed<T> {
         let Some(mut t) = ssa.get::<T>(op) else { return false };
         t.set_successor_operands(i, vs);
         ssa.update(op, &t).is_ok()
+    }
+
+    fn taken(&self, ssa: &SsaCfg<'_>, op: OpId, konst: &dyn Fn(ValueId) -> Option<Attribute<'static>>) -> Option<usize> {
+        ssa.get::<T>(op)?.taken_successor(konst)
     }
 }
 
@@ -87,5 +97,10 @@ impl BranchTable {
             Some(h) => h.set_operands(ssa, op, i, vs),
             None => false,
         }
+    }
+
+    /// `op` 按操作数常量值一定走的后继；定不了（或没登记）为 `None`
+    pub(crate) fn taken_successor(&self, ssa: &SsaCfg<'_>, op: OpId, konst: &dyn Fn(ValueId) -> Option<Attribute<'static>>) -> Option<usize> {
+        self.handler(ssa, op)?.taken(ssa, op, konst)
     }
 }

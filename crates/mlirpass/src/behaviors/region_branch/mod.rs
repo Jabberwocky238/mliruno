@@ -8,6 +8,7 @@
 //!
 //! 只有在 [`RegionBranchTable`] 登记了的 op、终结符才参与；查不到的按最坏情况，相关规则不做。
 
+mod affine;
 mod scf;
 
 pub(crate) use self::scf::{Bound, trip_count};
@@ -165,6 +166,7 @@ impl RegionBranchTable {
     /// 登记了上游方言全部实现的表
     pub fn upstream() -> Self {
         let mut t = Self::new();
+        affine::register(&mut t);
         scf::register(&mut t);
         t
     }

@@ -81,6 +81,9 @@ trait FoldHandler: Send + Sync {
 
     /// 先 [`Fold::fold`]，折不动再原地改写并写回（op 只转换成结构体一次）；常量操作数的值从 `table` 取，借自 IR
     fn fold_or_in_place(&self, table: &FoldTable, ctx: &Context, ssa: &mut SsaCfg<'_>, op: OpId) -> FoldOutcome;
+
+    /// 给定各操作数的常量值折叠，不改 IR（不做原地改写）
+    fn fold_with<'a>(&self, ssa: &SsaCfg<'a>, op: OpId, consts: &[Option<&Attribute<'a>>]) -> Option<Vec<Folded>>;
 }
 
 trait MaterializeHandler: Send + Sync {
@@ -110,6 +113,10 @@ impl<T: for<'a> Fold<'a>> FoldHandler for Typed<T> {
             Some(new) if ssa.update(op, &new).is_ok() => FoldOutcome::InPlace,
             _ => FoldOutcome::None,
         }
+    }
+
+    fn fold_with<'a>(&self, ssa: &SsaCfg<'a>, op: OpId, consts: &[Option<&Attribute<'a>>]) -> Option<Vec<Folded>> {
+        ssa.get::<T>(op)?.fold(ssa, op, consts)
     }
 }
 
@@ -189,6 +196,15 @@ impl FoldTable {
     /// 常量值 `value`、类型 `ty`、由方言 `dialect` 的 op 折叠而来：做成常量 op 的 (完整 op 名, 状态)
     pub fn materialize<'a>(&self, dialect: &str, value: &Attribute<'static>, ty: &Type<'a>) -> Option<(String, OperationState<'a>)> {
         self.constants.get(dialect)?.iter().find_map(|h| h.state(value, ty))
+    }
+
+    /// 按给定的操作数常量值 `consts` 折叠 `op`，不改 IR（MLIR 的 `Operation::fold(operands, results)` 中不原地改写的部分，
+    /// 供 sccp 这类用分析出的常量折叠的 pass）：先用 op 自己的实现，再用 `IsIdempotent`
+    pub fn fold_with<'a>(&self, ctx: &Context, ssa: &SsaCfg<'a>, op: OpId, consts: &[Option<&Attribute<'a>>]) -> Option<Vec<Folded>> {
+        if let Some(r) = self.folds.get(&**ssa.op(op).name()).and_then(|h| h.fold_with(ssa, op, consts)) {
+            return Some(r);
+        }
+        idempotent(ctx, ssa, op).map(|v| alloc::vec![Folded::Value(v)])
     }
 
     /// 折叠 `op`：先用 op 自己的实现，再用按 trait 的通用规则

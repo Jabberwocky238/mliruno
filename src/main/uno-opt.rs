@@ -17,7 +17,7 @@ use mliruno::context::Context;
 use mliruno::format::{dialect, Dialects, Exec};
 use mliruno::moremath::{ThreadMulti, ThreadSingle};
 use mliruno::pass::{
-    AffineToScf, ArithToLlvm, Canonicalize, CfToLlvm, CommonSubexpressionElimination, DeadCodeElimination, ExpandStridedMetadata, Inline, FuncToLlvm, IndexToLlvm, LlvmToRiscv, LoopInvariantCodeMotion, LlvmTypes, MathToLibm, MathToLlvm,
+    AffineToScf, ArithToLlvm, Canonicalize, CfToLlvm, CommonSubexpressionElimination, DeadCodeElimination, ExpandStridedMetadata, Inline, FuncToLlvm, IndexToLlvm, LlvmToRiscv, LoopInvariantCodeMotion, LlvmTypes, Sccp, MathToLibm, MathToLlvm,
     Mem2Reg, MemRefToLlvm, Pass, PassCx, PassManager, ReconcileUnrealizedCasts, RegionSimplify, ScfToCf, SymbolDce, UbToLlvm,
 };
 
@@ -57,7 +57,7 @@ struct Cli {
 
 /// 可以单独作为选项给出的 pass：（名字，说明）。名字也是 clap 的参数名，选项写在 `=` 后（`k=v` 以空格分隔），
 /// 如 `--canonicalize="region-simplify=aggressive"`、`--convert-func-to-llvm="index-bitwidth=32"`
-const PASSES: [(&str, &str); 20] = [
+const PASSES: [(&str, &str); 21] = [
     ("canonicalize", "规范化（选项 region-simplify=normal|aggressive）"),
     ("cse", "公共子表达式消除"),
     ("dce", "死代码消除"),
@@ -78,6 +78,7 @@ const PASSES: [(&str, &str); 20] = [
     ("symbol-dce", "删掉没人引用的可丢弃符号"),
     ("inline", "内联函数调用（选项 default-pipeline=canonicalize|空、max-iterations=N、inlining-threshold=N）"),
     ("loop-invariant-code-motion", "把循环里与循环无关的纯 op 提到循环前面"),
+    ("sccp", "稀疏条件常量传播"),
 ];
 
 /// 各 pass 的名字（`--pass-pipeline` 与它们互斥）
@@ -214,6 +215,7 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
             Ok(Box::new(p))
         }
         "loop-invariant-code-motion" => no_opts(&kv).map(|()| Box::new(LoopInvariantCodeMotion::new()) as Box<dyn Pass>),
+        "sccp" => no_opts(&kv).map(|()| Box::new(Sccp::new()) as Box<dyn Pass>),
         _ => Err(format!("未知 pass {name}")),
     }
 }

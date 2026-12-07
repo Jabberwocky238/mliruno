@@ -2,7 +2,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::ValueId;
+use mlircontext::{Attribute, Const, ValueId};
 use mlirformat::dialects::cf;
 
 use super::{Branch, BranchTable};
@@ -19,6 +19,10 @@ impl<'a> Branch<'a> for cf::Br {
     fn set_successor_operands(&mut self, _: usize, vs: Vec<ValueId>) {
         self.dest_operands = vs;
     }
+
+    fn taken_successor(&self, _: &dyn Fn(ValueId) -> Option<Attribute<'static>>) -> Option<usize> {
+        Some(0)
+    }
 }
 
 impl<'a> Branch<'a> for cf::CondBr {
@@ -32,6 +36,12 @@ impl<'a> Branch<'a> for cf::CondBr {
         } else {
             self.false_dest_operands = vs;
         }
+    }
+
+    /// 条件是常量时走真 / 假分支
+    fn taken_successor(&self, konst: &dyn Fn(ValueId) -> Option<Attribute<'static>>) -> Option<usize> {
+        let k = Const::try_from(&konst(self.condition)?).ok()?;
+        Some(if k.values.first()?.int()?.is_zero() { 1 } else { 0 })
     }
 }
 
@@ -60,5 +70,19 @@ impl<'a> Branch<'a> for cf::Switch {
         sizes[i - 1] = vs.len();
         self.case_operands.splice(r, vs);
         self.case_operand_segments = mlircontext::NamedAttr::of("case_operand_segments", mlircontext::Attribute::dense_i32(&sizes)).value.expect("a dense array");
+    }
+
+    /// 选择值是常量时：等于某个分支值走那个分支，否则走默认分支
+    fn taken_successor(&self, konst: &dyn Fn(ValueId) -> Option<Attribute<'static>>) -> Option<usize> {
+        let k = Const::try_from(&konst(self.flag)?).ok()?;
+        let v = k.values.first()?.int()?;
+        let Some(cases) = &self.case_values else { return Some(0) };
+        let cases = Const::try_from(cases).ok()?;
+        for (i, c) in cases.values.iter().enumerate() {
+            if c.int()?.signed() == v.signed() {
+                return Some(i + 1);
+            }
+        }
+        Some(0)
     }
 }
