@@ -48,15 +48,15 @@ pub fn track(s: &Schema) -> TokenStream {
         match &f.role {
             Role::Operand { var: Some(r) } if f.arity == Arity::One && s.by_ident(r).is_none() => {
                 let l = reg_local(f);
-                out.extend(quote!(__op.#id = p.read_reg(ssa, ::mlirformat::Reg::unit(&#l), ::mlirformat::Reg::to_type(#l));));
+                out.extend(quote!(__op.#id = p.read_reg(ssa, ::mliruno::format::Reg::unit(&#l), ::mliruno::format::Reg::to_type(#l));));
             }
             // 条件隐式 operand：条件成立才接上寄存器的当前值
             Role::Operand { var: Some(r) } if f.when.is_some() => {
                 let w = &f.when;
                 out.extend(quote! {
-                    if ::mlirformat::ImpliesReg::implies_reg(&__op.#w) {
+                    if ::mliruno::format::ImpliesReg::implies_reg(&__op.#w) {
                         let __d = <#r as ::core::default::Default>::default();
-                        __op.#id = ::core::option::Option::Some(p.read_reg(ssa, ::mlirformat::Reg::unit(&__d), ::mlirformat::Reg::to_type(__d)));
+                        __op.#id = ::core::option::Option::Some(p.read_reg(ssa, ::mliruno::format::Reg::unit(&__d), ::mliruno::format::Reg::to_type(__d)));
                     }
                 });
             }
@@ -66,7 +66,7 @@ pub fn track(s: &Schema) -> TokenStream {
     for f in &s.fields {
         if matches!(f.role, Role::Result { .. }) && f.reg {
             let id = &f.ident;
-            out.extend(quote!(p.def_reg(::mlirformat::Reg::def_unit(&__op.#id));));
+            out.extend(quote!(p.def_reg(::mliruno::format::Reg::def_unit(&__op.#id));));
         }
     }
     out
@@ -102,7 +102,7 @@ pub fn print_locals(s: &Schema, fields: &[String], ties: &[Vec<Item>], err: &dyn
         done.push(n);
         if let Kind::RegOperand(r) = kind(s, f, err)? {
             let (id, l) = (&f.ident, reg_local(f));
-            out.extend(quote!(let mut #l = <#r as ::mlirformat::Reg>::of_value(ssa, self.#id, #op)?;));
+            out.extend(quote!(let mut #l = <#r as ::mliruno::format::Reg>::of_value(ssa, self.#id, #op)?;));
         }
     }
     for group in ties {
@@ -181,11 +181,11 @@ impl Gen<'_> {
                     let text = match kind(self.s, f, self.err)? {
                         Kind::RegOperand(_) => {
                             let l = reg_local(f);
-                            quote!(::mlirformat::Reg::name_in(&#l, #op)?)
+                            quote!(::mliruno::format::Reg::name_in(&#l, #op)?)
                         }
-                        Kind::RegResult => quote!(::mlirformat::Reg::name_in(&self.#id, #op)?),
+                        Kind::RegResult => quote!(::mliruno::format::Reg::name_in(&self.#id, #op)?),
                         Kind::Successor => quote!(::std::string::String::from(pr.label(self.#id)?)),
-                        Kind::Value => quote!(::mlirformat::AsmValue::asm_print(&self.#id)?),
+                        Kind::Value => quote!(::mliruno::format::AsmValue::asm_print(&self.#id)?),
                     };
                     quote!(pr.push(&mut out, &#text);)
                 }
@@ -198,7 +198,7 @@ impl Gen<'_> {
                     } else {
                         // 非 bool 锚点同 format：属性不取缺省值时才写出这一组
                         let sp = super::spec(f);
-                        quote!(if <#ty as ::mlirformat::PropValue>::present(&self.#id, &#sp) { #body })
+                        quote!(if <#ty as ::mliruno::format::PropValue>::present(&self.#id, &#sp) { #body })
                     }
                 }
                 _ => return Err((self.err)("asmfmt 只能有字面量、`$f` 与可选组".into())),
@@ -243,7 +243,7 @@ impl Gen<'_> {
                         }
                         Kind::RegResult => quote!(__op.#id = p.reg::<#ty>()?;),
                         Kind::Successor => quote!(__op.#id = p.label(ssa)?;),
-                        Kind::Value => quote!(__op.#id = <#ty as ::mlirformat::AsmValue>::asm_parse(p)?;),
+                        Kind::Value => quote!(__op.#id = <#ty as ::mliruno::format::AsmValue>::asm_parse(p)?;),
                     }
                 }
                 Elem::Group { anchor: a, elems } => {
@@ -297,11 +297,11 @@ pub fn expand(s: &Schema, lit: &LitStr, ties: &[Vec<Item>]) -> syn::Result<Token
     let ident = &s.ident;
     let not = format!("不是 {mnemonic}");
     Ok(quote! {
-        impl<'a> ::mlirformat::AsmParse<'a> for #ident {
+        impl<'a> ::mliruno::format::AsmParse<'a> for #ident {
             const MNEMONICS: &'static [&'static str] = &[#mnemonic];
 
             #[allow(unused_variables, unused_mut)]
-            fn asm_parse(ctx: &::mlircontext::Context, ssa: &mut ::mlirformat::SsaCfg<'a>, p: &mut ::mlirformat::AsmCursor<'_>) -> ::core::result::Result<Self, ::mlirformat::ParseError> {
+            fn asm_parse(ctx: &::mliruno::context::Context, ssa: &mut ::mliruno::format::SsaCfg<'a>, p: &mut ::mliruno::format::AsmCursor<'_>) -> ::core::result::Result<Self, ::mliruno::format::ParseError> {
                 let mut __op = <Self as ::core::default::Default>::default();
                 #locals
                 if p.word()? != #mnemonic {
@@ -316,9 +316,9 @@ pub fn expand(s: &Schema, lit: &LitStr, ties: &[Vec<Item>]) -> syn::Result<Token
             }
         }
 
-        impl ::mlirformat::AsmPrint for #ident {
+        impl ::mliruno::format::AsmPrint for #ident {
             #[allow(unused_variables)]
-            fn asm_print(&self, ctx: &::mlircontext::Context, ssa: &::mlirformat::SsaCfg<'_>, pr: &::mlirformat::AsmPrinter) -> ::core::result::Result<::std::string::String, ::mlirformat::PrintError> {
+            fn asm_print(&self, ctx: &::mliruno::context::Context, ssa: &::mliruno::format::SsaCfg<'_>, pr: &::mliruno::format::AsmPrinter) -> ::core::result::Result<::std::string::String, ::mliruno::format::PrintError> {
                 #locals_print
                 let mut out = ::std::string::String::from(#mnemonic);
                 #print

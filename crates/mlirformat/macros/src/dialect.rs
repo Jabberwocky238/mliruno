@@ -43,21 +43,21 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
     Ok(quote! {
         #(#attrs)*
         #vis struct #ident {
-            ops: ::mlirformat::OpTable,
+            ops: ::mliruno::format::OpTable,
         }
 
-        impl ::mlirformat::Dialect for #ident {
+        impl ::mliruno::format::Dialect for #ident {
             const NAMESPACE: &str = #ns;
 
             fn aliases() -> &'static [(&'static str, &'static str)] {
                 &[#(#aliases),*]
             }
 
-            fn ops(&self) -> &::mlirformat::OpTable {
+            fn ops(&self) -> &::mliruno::format::OpTable {
                 &self.ops
             }
 
-            fn ops_mut(&mut self) -> &mut ::mlirformat::OpTable {
+            fn ops_mut(&mut self) -> &mut ::mliruno::format::OpTable {
                 &mut self.ops
             }
         }
@@ -65,7 +65,7 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
         /// 还没有注册任何 op 的方言；用 `Dialect::register_op` 注册
         impl ::core::default::Default for #ident {
             fn default() -> Self {
-                Self { ops: ::mlirformat::OpTable::new() }
+                Self { ops: ::mliruno::format::OpTable::new() }
             }
         }
     })

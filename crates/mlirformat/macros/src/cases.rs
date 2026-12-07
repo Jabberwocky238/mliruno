@@ -69,7 +69,7 @@ pub fn expand(item: TokenStream) -> syn::Result<TokenStream> {
             }
         }
 
-        impl ::mlirformat::Cases for #name {
+        impl ::mliruno::format::Cases for #name {
             const CASES: &'static [(&'static str, i64)] = &[#((#words, #values)),*];
             const DIALECT: ::core::option::Option<&'static str> = #dialect;
             const INT: ::core::option::Option<&'static str> = #int;

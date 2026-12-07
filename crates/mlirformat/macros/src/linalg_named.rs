@@ -170,7 +170,7 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
         let map = AffineMap::parse(&m.value()).ok_or_else(|| Error::new(m.span(), format!("不是合法的 affine map：`{}`", m.value())))?;
         let (dims, syms) = (map.dims, map.syms);
         let results = map.results.iter().map(tokens);
-        defaults.push(quote!(::mlircontext::AffineMap { dims: #dims, syms: #syms, results: ::std::vec![#(#results),*] }));
+        defaults.push(quote!(::mliruno::context::AffineMap { dims: #dims, syms: #syms, results: ::std::vec![#(#results),*] }));
     }
     let has_maps = !defaults.is_empty() || args.maps_required;
     let mut memo = Vec::new();
@@ -178,23 +178,23 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
         let map = AffineMap::parse(&m.value()).ok_or_else(|| Error::new(m.span(), format!("不是合法的 affine map：`{}`", m.value())))?;
         let (dims, syms) = (map.dims, map.syms);
         let results = map.results.iter().map(tokens);
-        memo.push(quote!(::mlircontext::AffineMap { dims: #dims, syms: #syms, results: ::std::vec![#(#results),*] }));
+        memo.push(quote!(::mliruno::context::AffineMap { dims: #dims, syms: #syms, results: ::std::vec![#(#results),*] }));
     }
     let syms = args.memo.first().and_then(|m| AffineMap::parse(&m.value())).map_or(0, |m| m.syms);
     let sym_exprs = (0..syms).map(|i| match args.binds.iter().find(|b| b.0 == i) {
         Some((_, a, at)) => {
             let v = if *a == "cast" { format_ident!("__cast_attr") } else { format_ident!("__prop_{}", a) };
-            quote!(::mlircontext::AffineExpr::Const(::mlirformat::dialects::linalg::dense_at(#v.as_ref(), #at)))
+            quote!(::mliruno::context::AffineExpr::Const(::mliruno::format::dialects::linalg::dense_at(#v.as_ref(), #at)))
         }
-        None => quote!(::mlircontext::AffineExpr::Sym(#i)),
+        None => quote!(::mliruno::context::AffineExpr::Sym(#i)),
     });
     let memo_add = if memo.is_empty() {
         quote!()
     } else {
         quote! {
             if !__n.attrs.iter().any(|a| &*a.name == "linalg.memoized_indexing_maps") {
-                let __syms: ::std::vec::Vec<::mlircontext::AffineExpr> = ::std::vec![#(#sym_exprs),*];
-                __n.attrs.push(::mlircontext::NamedAttr::of("linalg.memoized_indexing_maps", ::mlirformat::dialects::linalg::memo_maps(&[#(#memo),*], &__syms)));
+                let __syms: ::std::vec::Vec<::mliruno::context::AffineExpr> = ::std::vec![#(#sym_exprs),*];
+                __n.attrs.push(::mliruno::context::NamedAttr::of("linalg.memoized_indexing_maps", ::mliruno::format::dialects::linalg::memo_maps(&[#(#memo),*], &__syms)));
                 __n.attrs.sort_by(|a, b| a.name.cmp(&b.name));
             }
         }
@@ -217,7 +217,7 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
     let prop_names: Vec<String> = props.iter().map(Ident::to_string).collect();
     let maps_field = if has_maps {
         quote! {
-            pub indexing_maps: ::core::option::Option<::mlircontext::Attribute<'static>>,
+            pub indexing_maps: ::core::option::Option<::mliruno::context::Attribute<'static>>,
         }
     } else {
         quote!()
@@ -226,7 +226,7 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
     let defaults_def = if !defaults.is_empty() {
         quote! {
             #[doc(hidden)]
-            fn #defaults_fn() -> ::std::vec::Vec<::mlircontext::AffineMap> {
+            fn #defaults_fn() -> ::std::vec::Vec<::mliruno::context::AffineMap> {
                 ::std::vec![#(#defaults),*]
             }
         }
@@ -234,16 +234,16 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
         quote!()
     };
     let maps_init = if args.maps_required {
-        quote!(indexing_maps: ::core::option::Option::Some(__n.maps.take().ok_or_else(|| ::mlirformat::ParseError::new(p.pos(), ::std::format!("{}: needs indexing_maps", #name)))?),)
+        quote!(indexing_maps: ::core::option::Option::Some(__n.maps.take().ok_or_else(|| ::mliruno::format::ParseError::new(p.pos(), ::std::format!("{}: needs indexing_maps", #name)))?),)
     } else if has_maps {
-        quote!(indexing_maps: __n.maps.take().or_else(|| ::core::option::Option::Some(::mlirformat::dialects::linalg::maps_attr(&#defaults_fn()))),)
+        quote!(indexing_maps: __n.maps.take().or_else(|| ::core::option::Option::Some(::mliruno::format::dialects::linalg::maps_attr(&#defaults_fn()))),)
     } else {
         quote!()
     };
     let maps_shown = if args.maps_required {
         quote!(self.indexing_maps.as_ref())
     } else if has_maps {
-        quote!(self.indexing_maps.as_ref().filter(|m| !::mlirformat::dialects::linalg::is_default_maps(m, &#defaults_fn())))
+        quote!(self.indexing_maps.as_ref().filter(|m| !::mliruno::format::dialects::linalg::is_default_maps(m, &#defaults_fn())))
     } else {
         quote!(::core::option::Option::None)
     };
@@ -273,35 +273,35 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
         let n = p.to_string();
         quote! {
             if let ::core::option::Option::Some(a) = &self.#p {
-                __props.push(::mlircontext::NamedAttr::of(#n, a.clone()));
+                __props.push(::mliruno::context::NamedAttr::of(#n, a.clone()));
             }
         }
     });
     Ok(quote! {
         #(#attrs_outer)*
-        #[::mlirformat::mlir::op(#name)]
+        #[::mliruno::format::mlir::op(#name)]
         #vis struct #ident {
-            pub inputs: ::std::vec::Vec<::mlircontext::ValueId>,
-            pub outputs: ::std::vec::Vec<::mlircontext::ValueId>,
+            pub inputs: ::std::vec::Vec<::mliruno::context::ValueId>,
+            pub outputs: ::std::vec::Vec<::mliruno::context::ValueId>,
             #maps_field
             #(
-                pub #props: ::core::option::Option<::mlircontext::Attribute<'static>>,
+                pub #props: ::core::option::Option<::mliruno::context::Attribute<'static>>,
             )*
             #[region]
-            pub region: ::mlircontext::RegionId,
-            pub result_tensors: ::std::vec::Vec<::mlircontext::Type<'static>>,
+            pub region: ::mliruno::context::RegionId,
+            pub result_tensors: ::std::vec::Vec<::mliruno::context::Type<'static>>,
         }
 
         #defaults_def
 
-        impl<'a> ::mlirformat::IRParse<'a> for #ident {
-            fn ir_parse(ctx: &::mlircontext::Context, ssa: &mut ::mlirformat::SsaCfg<'a>, p: &mut ::mlirformat::Cursor<'_, 'a>) -> ::core::result::Result<Self, ::mlirformat::ParseError> {
+        impl<'a> ::mliruno::format::IRParse<'a> for #ident {
+            fn ir_parse(ctx: &::mliruno::context::Context, ssa: &mut ::mliruno::format::SsaCfg<'a>, p: &mut ::mliruno::format::Cursor<'_, 'a>) -> ::core::result::Result<Self, ::mliruno::format::ParseError> {
                 let _ = ctx;
-                let mut __n = ::mlirformat::dialects::linalg::parse_named(p, ssa)?;
+                let mut __n = ::mliruno::format::dialects::linalg::parse_named(p, ssa)?;
                 #(#prop_takes)*
                 #memo_add
                 #unsigned
-                let mut __b = ::mlirformat::dialects::linalg::RegionBuilder::new(p, ssa, &__n.operand_types());
+                let mut __b = ::mliruno::format::dialects::linalg::RegionBuilder::new(p, ssa, &__n.operand_types());
                 let __yields = ::std::vec![#(#yields),*];
                 let region = __b.finish(p, ssa, &__yields);
                 ::core::result::Result::Ok(Self {
@@ -316,12 +316,12 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
             }
         }
 
-        impl ::mlirformat::IRPrint for #ident {
-            fn ir_print(&self, ctx: &::mlircontext::Context, ssa: &::mlirformat::SsaCfg<'_>, p: &::mlirformat::Printer<'_>) -> ::std::string::String {
+        impl ::mliruno::format::IRPrint for #ident {
+            fn ir_print(&self, ctx: &::mliruno::context::Context, ssa: &::mliruno::format::SsaCfg<'_>, p: &::mliruno::format::Printer<'_>) -> ::std::string::String {
                 let _ = ctx;
-                let mut __props: ::std::vec::Vec<::mlircontext::NamedAttr<'static>> = ::std::vec::Vec::new();
+                let mut __props: ::std::vec::Vec<::mliruno::context::NamedAttr<'static>> = ::std::vec::Vec::new();
                 #(#prop_prints)*
-                ::mlirformat::dialects::linalg::print_named(p, ssa, #maps_shown, &__props, &self.attrs, &self.inputs, &self.outputs, &self.result_tensors)
+                ::mliruno::format::dialects::linalg::print_named(p, ssa, #maps_shown, &__props, &self.attrs, &self.inputs, &self.outputs, &self.result_tensors)
             }
         }
     })

@@ -218,7 +218,7 @@ pub fn spec_with(f: &Field, bare: bool) -> TokenStream {
         _ => None,
     };
     let (d, df, i, de, db) = (opt(dialect), opt(default), opt(int), opt(dense), opt(&body));
-    quote!(::mlirformat::PropSpec { name: #name, dialect: #d, default: #df, default_body: #db, int: #i, symbol: #symbol, bare: #bare, dense: #de })
+    quote!(::mliruno::format::PropSpec { name: #name, dialect: #d, default: #df, default_body: #db, int: #i, symbol: #symbol, bare: #bare, dense: #de })
 }
 
 fn last_segment(ty: &Type) -> Option<String> {
@@ -460,9 +460,9 @@ fn type_groups(args: &Args, fields: &mut Vec<Field>, fixed: &mut Vec<(Ident, Inf
                 // 只有一个 operand 的组：类型变量的个数同它；多个 operand 共用一个类型
                 let arity = if ops.len() == 1 { fields.iter().find(|f| f.ident == **first).map_or(Arity::One, |f| f.arity) } else { Arity::One };
                 let ty: Type = match arity {
-                    Arity::One => syn::parse_quote!(::mlircontext::Type<'static>),
-                    Arity::Optional => syn::parse_quote!(::core::option::Option<::mlircontext::Type<'static>>),
-                    Arity::Variadic => syn::parse_quote!(::std::vec::Vec<::mlircontext::Type<'static>>),
+                    Arity::One => syn::parse_quote!(::mliruno::context::Type<'static>),
+                    Arity::Optional => syn::parse_quote!(::core::option::Option<::mliruno::context::Type<'static>>),
+                    Arity::Variadic => syn::parse_quote!(::std::vec::Vec<::mliruno::context::Type<'static>>),
                 };
                 fields.push(Field { ident: var.clone(), name: var.to_string(), ty, role: Role::TypeVar, arity, reg: false, when: None });
                 var
@@ -526,7 +526,7 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
     }
     named.named.push(syn::Field::parse_named.parse2(quote! {
         /// 可丢弃属性（通用格式里的 `{..}`、custom 形式的 attr-dict）
-        pub attrs: ::std::vec::Vec<::mlircontext::NamedAttr<'static>>
+        pub attrs: ::std::vec::Vec<::mliruno::context::NamedAttr<'static>>
     })?);
     let op = args.name.value();
     let Some((dialect, short)) = op.split_once('.') else { return Err(Error::new(args.name.span(), "op 名须为 `方言.名字`")) };
@@ -589,13 +589,13 @@ fn try_from(s: &Schema) -> syn::Result<TokenStream> {
         let setup = if inline_old {
             quote! {
                 let #ranges = {
-                    let __g = op.group_sizes(::mlircontext::Part::#part);
+                    let __g = op.group_sizes(::mliruno::context::Part::#part);
                     if __g.len() == #n {
                         let mut __at = 0usize;
                         __g.iter().map(|&k| { let r = (__at, __at + k as usize); __at = r.1; r }).collect::<::std::vec::Vec<_>>()
                     } else {
-                        let __unit = ::mlircontext::Attribute::Unit;
-                        ::mlircontext::Operation::split_groups(#list.len(), &[#(#arities),*], op.prop_or_attr_ref(#seg, &__unit)).ok_or(())?
+                        let __unit = ::mliruno::context::Attribute::Unit;
+                        ::mliruno::context::Operation::split_groups(#list.len(), &[#(#arities),*], op.prop_or_attr_ref(#seg, &__unit)).ok_or(())?
                     }
                 };
             }
@@ -608,7 +608,7 @@ fn try_from(s: &Schema) -> syn::Result<TokenStream> {
                 }
             }
         } else {
-            quote!(let #ranges = op.groups(::mlircontext::Part::#part, &[#(#arities),*], #seg).ok_or(())?;)
+            quote!(let #ranges = op.groups(::mliruno::context::Part::#part, &[#(#arities),*], #seg).ok_or(())?;)
         };
         let inits = fs
             .iter()
@@ -618,10 +618,10 @@ fn try_from(s: &Schema) -> syn::Result<TokenStream> {
                 // 单个字段的位置：都是单个时就是 k，否则取分组区间的起点
                 let at = if single { quote!(#k) } else { quote!(#ranges[#k].0) };
                 let take = match (kind, f.arity) {
-                    ("results", Arity::One) if f.reg => quote!(<#ty as ::mlirformat::Reg>::from_type(&#list[#at])?),
-                    ("results", Arity::One) => quote!(::mlircontext::IntoStatic::into_static(#list[#at].clone())),
-                    ("results", Arity::Optional) => quote!((#ranges[#k].0..#ranges[#k].1).next().map(|i| ::mlircontext::IntoStatic::into_static(#list[i].clone()))),
-                    ("results", Arity::Variadic) => quote!(#list[#ranges[#k].0..#ranges[#k].1].iter().map(|t| ::mlircontext::IntoStatic::into_static(t.clone())).collect()),
+                    ("results", Arity::One) if f.reg => quote!(<#ty as ::mliruno::format::Reg>::from_type(&#list[#at])?),
+                    ("results", Arity::One) => quote!(::mliruno::context::IntoStatic::into_static(#list[#at].clone())),
+                    ("results", Arity::Optional) => quote!((#ranges[#k].0..#ranges[#k].1).next().map(|i| ::mliruno::context::IntoStatic::into_static(#list[i].clone()))),
+                    ("results", Arity::Variadic) => quote!(#list[#ranges[#k].0..#ranges[#k].1].iter().map(|t| ::mliruno::context::IntoStatic::into_static(t.clone())).collect()),
                     (_, Arity::One) => quote!(#list[#at]),
                     (_, Arity::Optional) => quote!(#list[#ranges[#k].0..#ranges[#k].1].first().copied()),
                     (_, Arity::Variadic) => quote!(#list[#ranges[#k].0..#ranges[#k].1].to_vec()),
@@ -642,19 +642,19 @@ fn try_from(s: &Schema) -> syn::Result<TokenStream> {
             let (id, ty, sp) = (&f.ident, &f.ty, spec(f));
             let Role::Prop { name, .. } = &f.role else { unreachable!() };
             prop_names.push(name.clone());
-            quote!(#id: <#ty as ::mlirformat::PropValue>::from_attr(op.prop_or_attr_ref(#name, &__unit), &#sp)?)
+            quote!(#id: <#ty as ::mliruno::format::PropValue>::from_attr(op.prop_or_attr_ref(#name, &__unit), &#sp)?)
         })
         .collect();
     Ok(quote! {
-        impl ::core::convert::TryFrom<&::mlircontext::Operation<'_>> for #ident {
+        impl ::core::convert::TryFrom<&::mliruno::context::Operation<'_>> for #ident {
             type Error = ();
 
-            fn try_from(op: &::mlircontext::Operation<'_>) -> ::core::result::Result<Self, ()> {
+            fn try_from(op: &::mliruno::context::Operation<'_>) -> ::core::result::Result<Self, ()> {
                 if &**op.name() != #op {
                     return ::core::result::Result::Err(());
                 }
                 // unit 属性借用它，不必逐个克隆属性
-                let __unit = ::mlircontext::Attribute::Unit;
+                let __unit = ::mliruno::context::Attribute::Unit;
                 #op_setup
                 #res_setup
                 #reg_setup
@@ -665,7 +665,7 @@ fn try_from(s: &Schema) -> syn::Result<TokenStream> {
                     #(#reg_inits,)*
                     #(#suc_inits,)*
                     #(#prop_inits,)*
-                    attrs: op.attrs().iter().filter(|a| ![#(#prop_names),*].contains(&&*a.name)).map(|a| ::mlircontext::IntoStatic::into_static(a.clone())).collect(),
+                    attrs: op.attrs().iter().filter(|a| ![#(#prop_names),*].contains(&&*a.name)).map(|a| ::mliruno::context::IntoStatic::into_static(a.clone())).collect(),
                 })
             }
         }
@@ -677,18 +677,18 @@ fn generic_only(s: &Schema) -> TokenStream {
     let (ident, op) = (&s.ident, &s.op);
     let msg = format!("`{op}` has no custom assembly form");
     quote! {
-        impl<'a> ::mlirformat::IRParse<'a> for #ident {
-            fn ir_parse(_: &::mlircontext::Context, _: &mut ::mlirformat::SsaCfg<'a>, p: &mut ::mlirformat::Cursor<'_, 'a>) -> ::core::result::Result<Self, ::mlirformat::ParseError> {
+        impl<'a> ::mliruno::format::IRParse<'a> for #ident {
+            fn ir_parse(_: &::mliruno::context::Context, _: &mut ::mliruno::format::SsaCfg<'a>, p: &mut ::mliruno::format::Cursor<'_, 'a>) -> ::core::result::Result<Self, ::mliruno::format::ParseError> {
                 p.err(#msg)
             }
         }
 
-        impl ::mlirformat::IRPrint for #ident {
-            fn ir_print(&self, _: &::mlircontext::Context, _: &::mlirformat::SsaCfg<'_>, _: &::mlirformat::Printer<'_>) -> ::std::string::String {
+        impl ::mliruno::format::IRPrint for #ident {
+            fn ir_print(&self, _: &::mliruno::context::Context, _: &::mliruno::format::SsaCfg<'_>, _: &::mliruno::format::Printer<'_>) -> ::std::string::String {
                 ::std::string::String::new()
             }
 
-            fn custom(&self, _: &::mlirformat::SsaCfg<'_>) -> bool {
+            fn custom(&self, _: &::mliruno::format::SsaCfg<'_>) -> bool {
                 false
             }
         }
@@ -712,7 +712,7 @@ fn op_impl(s: &Schema, args: &Args, dialect: &str, short: &str) -> TokenStream {
             ("regions", Arity::Optional) => quote!(s.regions.push(self.#id.is_some() as u32);),
             ("regions", Arity::Variadic) => quote!(s.regions.push(self.#id.len() as u32);),
             // 扁平存放：值接在 `s.<部分>` 后面，组的个数记进 `s.<部分>_groups`（见 OperationState）
-            ("results", Arity::One) if f.reg => quote!(s.results.push(::mlirformat::Reg::to_type(self.#id)); s.result_groups.push(1);),
+            ("results", Arity::One) if f.reg => quote!(s.results.push(::mliruno::format::Reg::to_type(self.#id)); s.result_groups.push(1);),
             (_, Arity::One) => quote!(s.#field.push(::core::clone::Clone::clone(&self.#id)); s.#groups.push(1);),
             (_, Arity::Optional | Arity::Variadic) => quote! {
                 let n = s.#field.len();
@@ -740,7 +740,7 @@ fn op_impl(s: &Schema, args: &Args, dialect: &str, short: &str) -> TokenStream {
                 _ => quote!(self.#id.iter().count()),
             }
         });
-        quote!(props.push(::mlircontext::NamedAttr::of(#name, ::mlircontext::Attribute::dense_i32::<usize>(&[#(#sizes),*])));)
+        quote!(props.push(::mliruno::context::NamedAttr::of(#name, ::mliruno::context::Attribute::dense_i32::<usize>(&[#(#sizes),*])));)
     };
     let op_segs = segs(&|r| matches!(r, Role::Operand { .. }), "operandSegmentSizes");
     // 属性字典按字段数预分配（加上可能的两个分段属性），省掉逐项 push 的扩容
@@ -751,33 +751,33 @@ fn op_impl(s: &Schema, args: &Args, dialect: &str, short: &str) -> TokenStream {
         .map(|f| {
             let (id, ty, sp) = (&f.ident, &f.ty, spec(f));
             quote! {
-                if let ::core::option::Option::Some(a) = <#ty as ::mlirformat::PropValue>::to_attr(&self.#id, &#sp) {
-                    props.push(::mlircontext::NamedAttr::of(#sp.name, a));
+                if let ::core::option::Option::Some(a) = <#ty as ::mliruno::format::PropValue>::to_attr(&self.#id, &#sp) {
+                    props.push(::mliruno::context::NamedAttr::of(#sp.name, a));
                 }
             }
         })
         .collect();
     quote! {
-        impl<'a> ::mlircontext::Op<'a> for #ident {
+        impl<'a> ::mliruno::context::Op<'a> for #ident {
             const NAME: &str = #short;
             const DIALECT: &str = #dialect;
             const ISOLATED_FROM_ABOVE: bool = #isolated;
             const DEFAULT_DIALECT: &str = #default_dialect;
-            const TRAITS: &[&str] = &[#(::mlircontext::Traits::#traits),*];
+            const TRAITS: &[&str] = &[#(::mliruno::context::Traits::#traits),*];
             // 生成了 `__result_names` 的 op 才会自己起结果名（手写 IRPrint 的 `result_names` 也只转调它）
             const CUSTOM_RESULT_NAMES: bool = #has_names;
 
-            fn state(&self) -> ::mlircontext::OperationState<'a> {
-                let mut s = ::mlircontext::OperationState::default();
+            fn state(&self) -> ::mliruno::context::OperationState<'a> {
+                let mut s = ::mliruno::context::OperationState::default();
                 #(#operands)*
                 #(#results)*
                 #(#successors)*
                 #(#regions)*
-                let mut props: ::std::vec::Vec<::mlircontext::NamedAttr<'a>> = ::std::vec::Vec::with_capacity(#n_props + 2);
+                let mut props: ::std::vec::Vec<::mliruno::context::NamedAttr<'a>> = ::std::vec::Vec::with_capacity(#n_props + 2);
                 #(#props)*
                 #op_segs
                 #res_segs
-                s.props = ::mlircontext::Attribute::sorted_dict(props);
+                s.props = ::mliruno::context::Attribute::sorted_dict(props);
                 s.attrs = self.attrs.clone();
                 s
             }
@@ -822,7 +822,7 @@ fn result_names(s: &Schema, args: &Args) -> TokenStream {
     quote! {
         impl #ident {
             #[doc(hidden)]
-            pub fn __result_names(&self, ssa: &::mlirformat::SsaCfg<'_>) -> ::std::vec::Vec<::core::option::Option<::std::string::String>> {
+            pub fn __result_names(&self, ssa: &::mliruno::format::SsaCfg<'_>) -> ::std::vec::Vec<::core::option::Option<::std::string::String>> {
                 let _ = ssa;
                 #body
             }

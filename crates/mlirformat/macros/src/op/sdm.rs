@@ -276,18 +276,18 @@ pub fn expand(s: &Schema, lit: &LitStr, en: &LitStr) -> syn::Result<TokenStream>
             pub(super) const SDM: &'static [super::sdm::Row] = &[#(#table),*];
         }
 
-        impl<'a> ::mlirformat::MCParse<'a> for #ident {
+        impl<'a> ::mliruno::format::MCParse<'a> for #ident {
             const MATCH: &'static [(u64, u64)] = &[#(#pats),*];
 
-            fn mc_parse(_ctx: &::mlircontext::Context, ssa: &mut ::mlirformat::SsaCfg<'a>, p: &mut ::mlirformat::McCursor<'_>) -> ::core::result::Result<Self, ::mlirformat::ParseError> {
+            fn mc_parse(_ctx: &::mliruno::context::Context, ssa: &mut ::mliruno::format::SsaCfg<'a>, p: &mut ::mliruno::format::McCursor<'_>) -> ::core::result::Result<Self, ::mliruno::format::ParseError> {
                 let d = super::sdm::decode(Self::SDM, p, #op)?;
                 p.advance(d.len);
                 <Self as super::sdm::SdmOp<'a>>::from_sdm(d, ssa, p)
             }
         }
 
-        impl ::mlirformat::MCPrint for #ident {
-            fn mc_print(&self, _ctx: &::mlircontext::Context, ssa: &::mlirformat::SsaCfg<'_>, out: &mut ::mlirformat::McOut) -> ::core::result::Result<(), ::mlirformat::PrintError> {
+        impl ::mliruno::format::MCPrint for #ident {
+            fn mc_print(&self, _ctx: &::mliruno::context::Context, ssa: &::mliruno::format::SsaCfg<'_>, out: &mut ::mliruno::format::McOut) -> ::core::result::Result<(), ::mliruno::format::PrintError> {
                 let a = <Self as super::sdm::SdmOp<'_>>::sdm_args(self, ssa)?;
                 super::sdm::encode(Self::SDM, &a, out, #op)
             }

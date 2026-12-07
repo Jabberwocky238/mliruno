@@ -264,6 +264,9 @@ mliruno 体系下 IR 的范围比 MLIR 大得多：机器码本身、平台特�
 
 op 宏是本库的核心：**在编译期**解析格式字符串，直接生成该 op 的读写代码（类似 MLIR 的 tblgen），不在运行时解释格式。
 宏与 `#[mlir::dialect]` 放在 mlirformat 自己的宏子 crate `mlirformat-macros`，经 mlirformat 导出、只经 mlirformat 引用。
+生成代码里的路径一律写 `::mliruno::format::..` / `::mliruno::context::..`（用户 2026-12-06 定），使用方只依赖 `mliruno` 一个包；
+mlirformat 自身以 `extern crate self as mliruno;` 加根上私有的 `use crate as format;`、`use mlircontext as context;` 让同一路径在本 crate 内可解析（不导出）。
+宏的冒烟测试因此放在 crate 内（`src/test_op_macro.rs` 等），不放 `tests/`。
 
 三个核心部分，**不写就不实现**对应的 trait：
 

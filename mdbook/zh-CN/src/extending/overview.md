@@ -40,14 +40,10 @@ my-isa/
 ```toml
 [dependencies]
 mliruno = "=0.3.0"
-# #[mlir::op] 生成的代码目前引用 ::mlirformat 与 ::mlircontext，
-# 所以这两个也必须是直接依赖，版本与 mliruno 所用的一致：
-mlirformat = "=0.16.0"
-mlircontext = "=0.4.0"
 ```
 
-> **版本对齐。** crate 之间按精确版本依赖。`mlirformat`、`mlircontext` 要锁定为 `mliruno` 自己 `Cargo.toml` 里的版本，
-> 否则会出现两份核心类型，什么都对不上。
+只需要依赖 `mliruno`。`#[mlir::op]`、`#[mlir::dialect]` 等宏生成的代码引用 `::mliruno::format::..` 与 `::mliruno::context::..`，
+经聚合包解析。不要直接依赖 `mlirformat`、`mlircontext` 或 `mlirformat-macros`；宏经 `mliruno::format::mlir` 引用。
 
 ## 经验法则
 

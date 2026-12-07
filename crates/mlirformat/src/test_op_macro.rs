@@ -3,8 +3,8 @@
 //! （`#[dtype(reg = .., when = ..)]`）。
 
 use mlircontext::{Attribute, Context, Traits, Type, ValueId};
-use mlirformat::dialects::aarch64::{Gpr, Nzcv};
-use mlirformat::{mlir, Dialect, Dialects, OpTable};
+use crate::dialects::aarch64::{Gpr, Nzcv};
+use crate::{mlir, Dialect, Dialects, OpTable};
 
 #[mlir::op("t.addi", format = "$lhs `,` $rhs (`overflow` `` $overflowFlags^)? attr-dict `:` type($result)", traits(IsCommutative, SameOperandsAndResultType))]
 pub struct AddI {

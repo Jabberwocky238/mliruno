@@ -373,7 +373,7 @@ pub fn expand(s: &Schema, lit: &LitStr) -> syn::Result<TokenStream> {
         .props()
         .map(|f| {
             let (id, ty, sp) = (&f.ident, &f.ty, spec(f));
-            quote!(__op.#id = <#ty as ::mlirformat::PropValue>::absent(&#sp);)
+            quote!(__op.#id = <#ty as ::mliruno::format::PropValue>::absent(&#sp);)
         })
         .collect();
     let typed = g.typed();
@@ -390,7 +390,7 @@ pub fn expand(s: &Schema, lit: &LitStr) -> syn::Result<TokenStream> {
         .collect();
     let names_fn = if s.has_names {
         quote! {
-            fn result_names(&self, ssa: &::mlirformat::SsaCfg<'_>) -> ::std::vec::Vec<::core::option::Option<::std::string::String>> {
+            fn result_names(&self, ssa: &::mliruno::format::SsaCfg<'_>) -> ::std::vec::Vec<::core::option::Option<::std::string::String>> {
                 self.__result_names(ssa)
             }
         }
@@ -399,16 +399,16 @@ pub fn expand(s: &Schema, lit: &LitStr) -> syn::Result<TokenStream> {
     };
     let custom_fn = match &s.generic_when {
         Some(f) => quote! {
-            fn custom(&self, ssa: &::mlirformat::SsaCfg<'_>) -> bool {
+            fn custom(&self, ssa: &::mliruno::format::SsaCfg<'_>) -> bool {
                 !#f(self, ssa)
             }
         },
         None => quote!(),
     };
     Ok(quote! {
-        impl<'a> ::mlirformat::IRParse<'a> for #ident {
+        impl<'a> ::mliruno::format::IRParse<'a> for #ident {
             #[allow(unused_variables, unused_mut)]
-            fn ir_parse(ctx: &::mlircontext::Context, ssa: &mut ::mlirformat::SsaCfg<'a>, p: &mut ::mlirformat::Cursor<'_, 'a>) -> ::core::result::Result<Self, ::mlirformat::ParseError> {
+            fn ir_parse(ctx: &::mliruno::context::Context, ssa: &mut ::mliruno::format::SsaCfg<'a>, p: &mut ::mliruno::format::Cursor<'_, 'a>) -> ::core::result::Result<Self, ::mliruno::format::ParseError> {
                 let mut __op = <Self as ::core::default::Default>::default();
                 #(#virt_init)*
                 #(#prop_init)*
@@ -419,9 +419,9 @@ pub fn expand(s: &Schema, lit: &LitStr) -> syn::Result<TokenStream> {
             }
         }
 
-        impl ::mlirformat::IRPrint for #ident {
+        impl ::mliruno::format::IRPrint for #ident {
             #[allow(unused_variables, unused_mut)]
-            fn ir_print(&self, ctx: &::mlircontext::Context, ssa: &::mlirformat::SsaCfg<'_>, p: &::mlirformat::Printer<'_>) -> ::std::string::String {
+            fn ir_print(&self, ctx: &::mliruno::context::Context, ssa: &::mliruno::format::SsaCfg<'_>, p: &::mliruno::format::Printer<'_>) -> ::std::string::String {
                 let mut out = ::std::string::String::new();
                 #print_body
                 out
@@ -526,7 +526,7 @@ impl Gen<'_> {
                 });
                 quote! {
                     let __vs = p.values(ssa)?;
-                    let ::core::option::Option::Some(__r) = ::mlircontext::Operation::split_groups(__vs.len(), &[#(#arities),*], ::core::option::Option::None) else {
+                    let ::core::option::Option::Some(__r) = ::mliruno::context::Operation::split_groups(__vs.len(), &[#(#arities),*], ::core::option::Option::None) else {
                         return p.err("cannot split the operand list among its groups");
                     };
                     #(#assigns)*
@@ -584,7 +584,7 @@ impl Gen<'_> {
                     });
                     let assigns = targets.iter().enumerate().map(|(k, t)| {
                         let id = self.at(&t.ident);
-                        let take = quote!(__ts[__r[#k].0..__r[#k].1].iter().cloned().map(::mlircontext::IntoStatic::into_static));
+                        let take = quote!(__ts[__r[#k].0..__r[#k].1].iter().cloned().map(::mliruno::context::IntoStatic::into_static));
                         match t.arity {
                             Arity::Variadic => quote!(#id = #take.collect();),
                             Arity::Optional => quote!(#id = #take.next();),
@@ -593,7 +593,7 @@ impl Gen<'_> {
                     });
                     return Ok(quote! {
                         let __ts = p.types()?;
-                        let ::core::option::Option::Some(__r) = ::mlircontext::Operation::split_groups(__ts.len(), &[#(#arities),*], ::core::option::Option::None) else {
+                        let ::core::option::Option::Some(__r) = ::mliruno::context::Operation::split_groups(__ts.len(), &[#(#arities),*], ::core::option::Option::None) else {
                             return p.err("cannot split the type list among its groups");
                         };
                         #(#assigns)*
@@ -627,9 +627,9 @@ impl Gen<'_> {
                         let Role::Prop { name, .. } = &f.role else { unreachable!() };
                         quote! {
                             #name => {
-                                let v = __a.value.clone().unwrap_or(::mlircontext::Attribute::Unit);
-                                __op.#id = <#ty as ::mlirformat::PropValue>::from_attr(::core::option::Option::Some(&v), &#sp)
-                                    .map_err(|()| ::mlirformat::ParseError::new(p.pos(), ::std::format!("bad attribute `{}`", #name)))?;
+                                let v = __a.value.clone().unwrap_or(::mliruno::context::Attribute::Unit);
+                                __op.#id = <#ty as ::mliruno::format::PropValue>::from_attr(::core::option::Option::Some(&v), &#sp)
+                                    .map_err(|()| ::mliruno::format::ParseError::new(p.pos(), ::std::format!("bad attribute `{}`", #name)))?;
                             }
                         }
                     })
@@ -638,7 +638,7 @@ impl Gen<'_> {
                     for __a in #read {
                         match &*__a.name {
                             #(#arms)*
-                            _ => __op.attrs.push(::mlircontext::IntoStatic::into_static(__a)),
+                            _ => __op.attrs.push(::mliruno::context::IntoStatic::into_static(__a)),
                         }
                     }
                 }
@@ -741,7 +741,7 @@ impl Gen<'_> {
                     matches!(it.next(), Some(Elem::Lit(l)) if l == ":")
                 } || self.followed_by_colon(&f.name);
                 let (ty, sp) = (&f.ty, spec_with(f, bare));
-                quote!(__op.#id = <#ty as ::mlirformat::PropValue>::parse(p, &#sp)?;)
+                quote!(__op.#id = <#ty as ::mliruno::format::PropValue>::parse(p, &#sp)?;)
             }
             (Role::Region, Arity::One) if let Some(t) = &self.s.terminator => quote! {
                 __op.#id = p.region(ctx, ssa)?;
@@ -815,7 +815,7 @@ impl Gen<'_> {
         if f.reg {
             let (id, ty, msg) = (&f.ident, &f.ty, format!("`${}` 的类型不是寄存器", f.name));
             return Ok(quote! {
-                __op.#id = match <#ty as ::mlirformat::Reg>::from_type(&p.ty()?) {
+                __op.#id = match <#ty as ::mliruno::format::Reg>::from_type(&p.ty()?) {
                     ::core::result::Result::Ok(r) => r,
                     ::core::result::Result::Err(()) => return p.err(#msg),
                 };
@@ -831,7 +831,7 @@ impl Gen<'_> {
                     if k > 0 {
                         p.expect(",")?;
                     }
-                    let t = ::mlircontext::IntoStatic::into_static(p.ty()?);
+                    let t = ::mliruno::context::IntoStatic::into_static(p.ty()?);
                     if k == 0 {
                         #id = t;
                     }
@@ -839,8 +839,8 @@ impl Gen<'_> {
             });
         }
         Ok(match target.arity {
-            Arity::One => quote!(#id = ::mlircontext::IntoStatic::into_static(p.ty()?);),
-            Arity::Optional => quote!(#id = ::core::option::Option::Some(::mlircontext::IntoStatic::into_static(p.ty()?));),
+            Arity::One => quote!(#id = ::mliruno::context::IntoStatic::into_static(p.ty()?);),
+            Arity::Optional => quote!(#id = ::core::option::Option::Some(::mliruno::context::IntoStatic::into_static(p.ty()?));),
             Arity::Variadic => {
                 // 变长：个数跟着对应 operand 的个数（operand 已先读到时）；否则读逗号分隔的列表
                 let count = match &f.role {
@@ -859,11 +859,11 @@ impl Gen<'_> {
                                 if k > 0 {
                                     p.expect(",")?;
                                 }
-                                v.push(::mlircontext::IntoStatic::into_static(p.ty()?));
+                                v.push(::mliruno::context::IntoStatic::into_static(p.ty()?));
                             }
                             v
                         }
-                        ::core::option::Option::None => p.types()?.into_iter().map(::mlircontext::IntoStatic::into_static).collect(),
+                        ::core::option::Option::None => p.types()?.into_iter().map(::mliruno::context::IntoStatic::into_static).collect(),
                     };
                 }
             }
@@ -891,9 +891,9 @@ impl Gen<'_> {
         let target = self.type_target(self.field(&ns[0])?)?;
         let id = self.at(&target.ident);
         Ok(match target.arity {
-            Arity::Variadic => quote!(#id = #list.iter().cloned().map(::mlircontext::IntoStatic::into_static).collect();),
-            Arity::Optional => quote!(#id = #list.first().cloned().map(::mlircontext::IntoStatic::into_static);),
-            Arity::One => quote!(#id = #list.first().cloned().map(::mlircontext::IntoStatic::into_static).unwrap_or_default();),
+            Arity::Variadic => quote!(#id = #list.iter().cloned().map(::mliruno::context::IntoStatic::into_static).collect();),
+            Arity::Optional => quote!(#id = #list.first().cloned().map(::mliruno::context::IntoStatic::into_static);),
+            Arity::One => quote!(#id = #list.first().cloned().map(::mliruno::context::IntoStatic::into_static).unwrap_or_default();),
         })
     }
 
@@ -915,7 +915,7 @@ impl Gen<'_> {
                     Arity::Optional => quote!(usize::from(__op.#oid.is_some())),
                     Arity::Variadic => quote!(__op.#oid.len()),
                 };
-                let take = quote!(__list.iter().skip(__at).take(__n).cloned().map(::mlircontext::IntoStatic::into_static));
+                let take = quote!(__list.iter().skip(__at).take(__n).cloned().map(::mliruno::context::IntoStatic::into_static));
                 out.extend(match t.arity {
                     Arity::Variadic => quote! { let __n = #n; #id = #take.collect(); __at += __n; },
                     Arity::Optional => quote! { let __n = #n; #id = #take.next(); __at += __n; },
@@ -942,11 +942,11 @@ impl Gen<'_> {
             let id = self.at(&t.ident);
             out.extend(match t.arity {
                 Arity::Variadic => quote! {
-                    #id = __list.iter().skip(__at).take(__rest).cloned().map(::mlircontext::IntoStatic::into_static).collect();
+                    #id = __list.iter().skip(__at).take(__rest).cloned().map(::mliruno::context::IntoStatic::into_static).collect();
                     __at += __rest;
                 },
                 _ => quote! {
-                    #id = __list.get(__at).cloned().map(::mlircontext::IntoStatic::into_static).unwrap_or_default();
+                    #id = __list.get(__at).cloned().map(::mliruno::context::IntoStatic::into_static).unwrap_or_default();
                     __at += 1;
                 },
             });
@@ -986,7 +986,7 @@ impl Gen<'_> {
                     Role::Operand { .. } => quote!({ p.ws(); p.peek() == ::core::option::Option::Some(b'%') }),
                     Role::Prop { .. } => {
                         let (ty, sp) = (&f.ty, spec(f));
-                        quote!(<#ty as ::mlirformat::PropValue>::ahead(p, &#sp))
+                        quote!(<#ty as ::mliruno::format::PropValue>::ahead(p, &#sp))
                     }
                     Role::Region => quote!({ p.ws(); p.peek() == ::core::option::Option::Some(b'{') }),
                     Role::Successor => quote!({ p.ws(); p.peek() == ::core::option::Option::Some(b'^') }),
@@ -1038,7 +1038,7 @@ impl Gen<'_> {
                     let fixed = self.s.fields.iter().filter(|r| r.ident != *id && matches!(r.role, Role::Result { .. })).count();
                     quote! {
                         if #me.is_empty() {
-                            #me = ::std::vec![::mlircontext::Type::default(); p.result_count().saturating_sub(#fixed)];
+                            #me = ::std::vec![::mliruno::context::Type::default(); p.result_count().saturating_sub(#fixed)];
                         }
                         for t in #me.iter_mut() { *t = #e; }
                     }
@@ -1060,7 +1060,7 @@ impl Gen<'_> {
         match rule {
             Infer::I1(x) => {
                 let x = x_at(x);
-                one(quote!(::mlircontext::IntoStatic::into_static((#x).i1_like())))
+                one(quote!(::mliruno::context::IntoStatic::into_static((#x).i1_like())))
             }
             // 变长对变长：整列照抄（如 `memref.distinct_objects` 的结果类型即操作数类型）
             Infer::Eq(x) if f.arity == Arity::Variadic && self.s.by_ident(x).is_some_and(|v| v.arity == Arity::Variadic) => {
@@ -1073,16 +1073,16 @@ impl Gen<'_> {
             }
             Infer::Of(x) => {
                 let x = x_at(x);
-                one(quote!((#x).own_type().map(::mlircontext::IntoStatic::into_static).unwrap_or_default()))
+                one(quote!((#x).own_type().map(::mliruno::context::IntoStatic::into_static).unwrap_or_default()))
             }
-            Infer::Is(t) => one(quote!(::mlirformat::Cursor::fixed_type(#t))),
+            Infer::Is(t) => one(quote!(::mliruno::format::Cursor::fixed_type(#t))),
             Infer::El(x) => {
                 let x = x_at(x);
-                one(quote!(::mlircontext::IntoStatic::into_static((#x).element_type().clone())))
+                one(quote!(::mliruno::context::IntoStatic::into_static((#x).element_type().clone())))
             }
             Infer::Tensor(x) => {
                 let x = x_at(x);
-                quote!(#me = (#x).as_tensor().cloned().map(::mlircontext::IntoStatic::into_static).into_iter().collect();)
+                quote!(#me = (#x).as_tensor().cloned().map(::mliruno::context::IntoStatic::into_static).into_iter().collect();)
             }
             Infer::Map(x, f) => {
                 let x = x_at(x);
@@ -1170,7 +1170,7 @@ impl Gen<'_> {
                 }).collect::<syn::Result<Vec<_>>>()?;
                 quote! {
                     #lead
-                    let mut __vs: ::std::vec::Vec<::mlircontext::ValueId> = ::std::vec::Vec::new();
+                    let mut __vs: ::std::vec::Vec<::mliruno::context::ValueId> = ::std::vec::Vec::new();
                     #(#pushes)*
                     out.push_str(&p.values(&__vs));
                 }
@@ -1188,7 +1188,7 @@ impl Gen<'_> {
                 let show = self.show_region(quote!(*r));
                 quote! {
                     #lead
-                    let mut __rs: ::std::vec::Vec<::mlircontext::RegionId> = ::std::vec::Vec::new();
+                    let mut __rs: ::std::vec::Vec<::mliruno::context::RegionId> = ::std::vec::Vec::new();
                     #(#pushes)*
                     for (k, r) in __rs.iter().enumerate() {
                         if k > 0 { out.push_str(", "); }
@@ -1201,7 +1201,7 @@ impl Gen<'_> {
                 let ts = self.types_of(self.field(n)?)?;
                 quote! {
                     #lead
-                    out.push_str(&::mlircontext::Type::join(&#ts));
+                    out.push_str(&::mliruno::context::Type::join(&#ts));
                 }
             }
             Elem::TypeList(ns) => {
@@ -1214,7 +1214,7 @@ impl Gen<'_> {
                     #lead
                     let mut __ts = ::std::vec::Vec::new();
                     #(__ts.extend(#parts);)*
-                    out.push_str(&::mlircontext::Type::join(&__ts));
+                    out.push_str(&::mliruno::context::Type::join(&__ts));
                 }
             }
             Elem::FnType(ins, outs) => {
@@ -1227,7 +1227,7 @@ impl Gen<'_> {
                     #(__ins.extend(#a);)*
                     let mut __outs = ::std::vec::Vec::new();
                     #(__outs.extend(#b);)*
-                    out.push_str(&::std::format!("{}", ::mlircontext::Signature(&__ins, &__outs)));
+                    out.push_str(&::std::format!("{}", ::mliruno::context::Signature(&__ins, &__outs)));
                 }
             }
             Elem::AttrDict(kw) => {
@@ -1240,10 +1240,10 @@ impl Gen<'_> {
                     .map(|f| {
                         let (id, ty, sp) = (&f.ident, &f.ty, spec(f));
                         quote! {
-                            if <#ty as ::mlirformat::PropValue>::present(&self.#id, &#sp)
-                                && let ::core::option::Option::Some(a) = <#ty as ::mlirformat::PropValue>::to_attr(&self.#id, &#sp)
+                            if <#ty as ::mliruno::format::PropValue>::present(&self.#id, &#sp)
+                                && let ::core::option::Option::Some(a) = <#ty as ::mliruno::format::PropValue>::to_attr(&self.#id, &#sp)
                             {
-                                __all.push(::mlircontext::NamedAttr::of(#sp.name, a));
+                                __all.push(::mliruno::context::NamedAttr::of(#sp.name, a));
                             }
                         }
                     })
@@ -1251,7 +1251,7 @@ impl Gen<'_> {
                 // 分组大小永远不在 attr-dict 里打印（MLIR 同）
                 let call = if *kw { quote!(p.attributes(&__all, &["operandSegmentSizes", "resultSegmentSizes"])) } else { quote!(p.attr_dict(&__all, &["operandSegmentSizes", "resultSegmentSizes"])) };
                 quote! {
-                    let mut __all: ::std::vec::Vec<::mlircontext::NamedAttr<'static>> = self.attrs.clone();
+                    let mut __all: ::std::vec::Vec<::mliruno::context::NamedAttr<'static>> = self.attrs.clone();
                     #(#extra)*
                     __all.sort_by(|a, b| a.name.cmp(&b.name));
                     out.push_str(&#call);
@@ -1329,7 +1329,7 @@ impl Gen<'_> {
             (Role::Operand { .. }, Arity::Variadic) => quote!(out.push_str(&p.values(&self.#id));),
             (Role::Prop { .. }, _) => {
                 let (ty, sp) = (&f.ty, spec(f));
-                quote!(out.push_str(&<#ty as ::mlirformat::PropValue>::print(&self.#id, &#sp));)
+                quote!(out.push_str(&<#ty as ::mliruno::format::PropValue>::print(&self.#id, &#sp));)
             }
             (Role::Region, Arity::One) => {
                 let show = self.show_region(quote!(self.#id));
@@ -1361,7 +1361,7 @@ impl Gen<'_> {
         Ok(match (&f.role, f.arity) {
             (Role::Operand { .. }, Arity::One) => quote!(::std::vec![::core::clone::Clone::clone(ssa.value_type(self.#id))]),
             (Role::Operand { .. }, _) => quote!(self.#id.iter().map(|v| ::core::clone::Clone::clone(ssa.value_type(*v))).collect::<::std::vec::Vec<_>>()),
-            (Role::Result { .. }, Arity::One) if f.reg => quote!(::std::vec![::mlirformat::Reg::to_type(self.#id)]),
+            (Role::Result { .. }, Arity::One) if f.reg => quote!(::std::vec![::mliruno::format::Reg::to_type(self.#id)]),
             (Role::Result { .. }, Arity::One) => quote!(::std::vec![::core::clone::Clone::clone(&self.#id)]),
             (Role::Result { .. }, _) => quote!(self.#id.iter().cloned().collect::<::std::vec::Vec<_>>()),
             // 只在 custom 形式里出现的类型变量：取用它的第一个 operand 的类型
@@ -1380,7 +1380,7 @@ impl Gen<'_> {
         Ok(match (&f.role, f.arity) {
             (Role::Prop { .. }, _) => {
                 let (ty, sp) = (&f.ty, spec(f));
-                quote!(<#ty as ::mlirformat::PropValue>::present(&self.#id, &#sp))
+                quote!(<#ty as ::mliruno::format::PropValue>::present(&self.#id, &#sp))
             }
             (_, Arity::Optional) => quote!(self.#id.is_some()),
             (_, Arity::Variadic) => quote!(!self.#id.is_empty()),

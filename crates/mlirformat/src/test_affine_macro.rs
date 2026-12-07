@@ -1,7 +1,7 @@
 //! `mlir::affine_map!` / `mlir::affine_set!`：编译期解析的常量与运行时解析一致，并能与 `Attribute` 互转。
 
 use mlircontext::{AffineMap, Attribute, AffineSet};
-use mlirformat::mlir;
+use crate::mlir;
 
 #[test]
 fn affine_map_matches_parse() {

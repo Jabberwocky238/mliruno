@@ -16,7 +16,7 @@ pub fn expand(input: TokenStream) -> syn::Result<TokenStream> {
         let e = tokens(e);
         quote!((#e, #eq))
     });
-    Ok(quote!(::mlircontext::AffineSet { dims: #dims, syms: #syms, constraints: ::std::vec![#(#constraints),*] }))
+    Ok(quote!(::mliruno::context::AffineSet { dims: #dims, syms: #syms, constraints: ::std::vec![#(#constraints),*] }))
 }
 
 #[cfg(test)]

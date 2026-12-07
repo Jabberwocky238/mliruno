@@ -1,8 +1,11 @@
 //! mliruno 格式层：MC / Asm / IR 三种模式的解析与打印，以及 `SsaCfg`。
 
 extern crate alloc;
-// 宏生成的代码写 `::mlirformat::..`，本 crate 内的方言也用同一路径
-extern crate self as mlirformat;
+// 宏生成的代码写 `::mliruno::format::..` / `::mliruno::context::..`（使用方只依赖 mliruno）；
+// 本 crate 内的方言与测试也走同一路径：`mliruno` 指本 crate，`format`、`context` 是根上的私有别名（不导出）
+extern crate self as mliruno;
+use crate as format;
+use mlircontext as context;
 
 mod asm;
 // 方言层特批用 pub mod：路径为 mlirformat::dialects::<方言>::<Op>（SPEC 6.6）
@@ -21,6 +24,12 @@ mod prop;
 mod registry;
 mod ssacfg;
 mod text;
+
+// 宏的冒烟测试放在 crate 内：生成代码的 `::mliruno::format` 路径只在本 crate（或依赖 mliruno 的使用方）里可解析
+#[cfg(test)]
+mod test_affine_macro;
+#[cfg(test)]
+mod test_op_macro;
 
 pub use asm::{Asm, AsmCursor, AsmParse, AsmPrint, AsmPrinter};
 pub use error::{ParseError, PrintError};
