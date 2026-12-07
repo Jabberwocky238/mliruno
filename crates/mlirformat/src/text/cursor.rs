@@ -35,6 +35,11 @@ struct Scope<'a> {
     isolated: bool,
 }
 
+/// 文本至少这么长才预留（小文本照常按需增长）
+const RESERVE_FROM: usize = 1 << 20;
+/// 估计 op 数时每个 op 至少占的字节数
+const BYTES_PER_OP: usize = 16;
+
 impl Dialects {
     /// 读整段文本（一个模块，或隐式模块里的若干 op）；所有 op 都必须属于 `dialects` 中已注册的方言。
     ///
@@ -42,6 +47,10 @@ impl Dialects {
     /// 整体读完后分段并行读入（各段读进 fork 出的 IR，再并回来）。
     pub fn parse<'a>(&self, ctx: &Context, src: &'a str, exec: &dyn Exec) -> Result<SsaCfg<'a>, ParseError> {
         let mut ssa = SsaCfg::new();
+        // 文本大时按长度预留 op 表、值表（每个 op 至少十几个字节）：一次分配到位，不倍增
+        if src.len() >= RESERVE_FROM {
+            ssa.reserve(src.len() / BYTES_PER_OP, src.len() / BYTES_PER_OP);
+        }
         let mut p = Cursor::new(self, src);
         p.defer = exec.threads() > 1;
         let read = p.module(ctx, &mut ssa).and_then(|()| {

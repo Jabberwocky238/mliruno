@@ -113,6 +113,12 @@ impl<'a> SsaCfg<'a> {
         self.top
     }
 
+    /// 预留本段 `ops` 个 op、`values` 个值的容量（读入大段文本前按文本长度估计；多留的不占物理内存）
+    pub fn reserve(&mut self, ops: usize, values: usize) {
+        self.ops.reserve(self.seg, ops);
+        self.values.reserve(self.seg, values);
+    }
+
     /// An empty IR whose ids are apart from this one's: what it builds comes back by
     /// [`absorb`](Self::absorb)
     #[inline]

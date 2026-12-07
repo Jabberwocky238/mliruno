@@ -83,6 +83,13 @@ impl<K: Id, T> Slab<K, T> {
         r.items.get_mut(k.index().checked_sub(r.base)? as usize)?.as_mut()
     }
 
+    /// 给段 `seg` 预留 `n` 项的容量（读入大段文本前用：一次分配到位，免得倍增时新旧两份同时在；
+    /// 多留的部分没写过，不占物理内存）
+    pub(super) fn reserve(&mut self, seg: u32, n: usize) {
+        let r = self.row_mut(seg);
+        r.items.reserve_exact(n.saturating_sub(r.items.len()));
+    }
+
     /// The index the next item of `seg` takes
     #[inline]
     pub(super) fn next(&self, seg: u32) -> u32 {
