@@ -119,10 +119,11 @@ impl Mem {
         // 写了 riz / eiz（是否 eiz）
         let mut iz: Option<bool> = None;
         loop {
-            let neg = if first || p.eat("+") {
-                false
-            } else if p.eat("-") {
+            p.ws();
+            let neg = if p.eat("-") {
                 true
+            } else if first || p.eat("+") {
+                false
             } else {
                 break;
             };

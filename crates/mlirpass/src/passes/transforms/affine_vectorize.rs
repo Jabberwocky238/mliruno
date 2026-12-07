@@ -313,7 +313,7 @@ impl<'r, 's, 'a> Analysis<'r, 's, 'a> {
         let (memref, map, operands, _) = self.access(o)?;
         let ty = self.ssa.value_type(memref);
         let s = ty.shaped()?;
-        if s.layout().is_some_and(|l| !l.is_identity_map()) {
+        if !s.extras.is_empty() {
             return None;
         }
         let rank = s.shape.as_ref()?.len();
@@ -626,18 +626,23 @@ fn buckets(ssa: &SsaCfg<'_>, matches: Vec<Match>) -> Vec<Vec<Match>> {
     let mut out: Vec<Vec<Match>> = Vec::new();
     let anc = |a: OpId, b: OpId| a == b || ssa.ancestors(b).any(|x| x == a);
     for m in matches {
-        let hit = (0..out.len()).find(|&i| anc(roots[i], m.op) || anc(m.op, roots[i]));
-        match hit {
-            Some(i) => {
-                if anc(m.op, roots[i]) {
-                    roots[i] = m.op;
-                }
+        let mut placed = false;
+        for i in 0..out.len() {
+            if anc(roots[i], m.op) {
                 out[i].push(m);
+                placed = true;
+                break;
             }
-            None => {
-                roots.push(m.op);
-                out.push(vec![m]);
+            if anc(m.op, roots[i]) {
+                roots[i] = m.op;
+                out[i].push(m);
+                placed = true;
+                break;
             }
+        }
+        if !placed {
+            roots.push(m.op);
+            out.push(vec![m]);
         }
     }
     out
@@ -1153,31 +1158,13 @@ impl<'v, 's, 'a> Vectorizer<'v, 's, 'a> {
             ops.insert(nd as usize, iv);
             (AffineMap { dims: nd + 1, syms: ub.syms, results: vec![e.simplify(nd + 1, ub.syms)] }, ops)
         } else {
-            let top = ub_ops.iter().all(|&v| self.top_level(v));
             let m = self.put_value(&affine::MinOp { map: f.upper_bound_map.clone(), operands: ub_ops, result: Type::Index, ..Default::default() });
-            // 同上游 canonicalize：`affine.min` 的操作数都是合法符号时它的结果也是，提为符号
-            if top {
-                (AffineMap { dims: 1, syms: 1, results: vec![AffineExpr::Sym(0).sub(AffineExpr::Dim(0)).simplify(1, 1)] }, vec![iv, m])
-            } else {
-                (AffineMap { dims: 2, syms: 0, results: vec![AffineExpr::Dim(0).sub(AffineExpr::Dim(1))] }, vec![m, iv])
-            }
+            (AffineMap { dims: 2, syms: 0, results: vec![AffineExpr::Dim(0).sub(AffineExpr::Dim(1))] }, vec![m, iv])
         };
         let left = self.put_value(&affine::ApplyOp { map: Attribute::from(&map), map_operands: operands, result: Type::Index, ..Default::default() });
         let mty = Type::vector(self.sizes, &[], Type::I1);
         let mask = self.put_value(&vector::CreateMaskOp { mask_dim_sizes: vec![left], result: mty, ..Default::default() });
         self.masks.insert(n, mask);
-    }
-
-    /// `v` 定义在任何 affine 循环之外（可作 affine 符号）
-    fn top_level(&self, v: ValueId) -> bool {
-        let ssa = self.ssa();
-        let start = match ssa.def(v) {
-            Def::Result(o, _) => ssa.parent_op(o),
-            Def::Arg(b, _) => ssa.block_parent_op(b),
-            Def::Forward => return false,
-        };
-        let Some(start) = start else { return true };
-        core::iter::once(start).chain(ssa.ancestors(start)).take_while(|&o| ssa.name(o) != "func.func").all(|o| !matches!(ssa.name(o), "affine.for" | "affine.parallel"))
     }
 
     /// MLIR `vectorizeAffineYieldOp`
