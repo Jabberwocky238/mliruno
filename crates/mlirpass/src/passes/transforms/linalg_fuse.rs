@@ -22,6 +22,7 @@ use mlirformat::dialects::{affine, arith, linalg, tensor};
 use mlirformat::{At, Exec, Mapping, SsaCfg};
 
 use super::Canonicalize;
+use super::linalg_morph::maps_attr;
 use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
 
 pub struct LinalgFuseElementwise {
@@ -177,10 +178,6 @@ fn bounds_computable(maps: &[AffineMap], loops_zero: bool) -> bool {
         return loops_zero;
     }
     inverse_permutation(&concat(maps)).is_some()
-}
-
-fn maps_attr(maps: &[AffineMap]) -> Attribute<'static> {
-    Attribute::Array(maps.iter().map(Attribute::from).collect())
 }
 
 /// 新建 generic（函数体空着）；可丢弃的属性由调用者决定

@@ -33,7 +33,7 @@ use mlirformat::dialects::{llvm, memref};
 use mlirformat::dialects::builtin::UnrealizedConversionCast;
 use mlirformat::{At, Exec, SsaCfg};
 
-use super::func_to_llvm::position;
+use super::positions;
 use super::{Build, LlvmTypes, Split};
 use crate::{Behaviors, Pass, PassCx, PassError};
 
@@ -196,12 +196,12 @@ impl<'x, 's, 'a> Desc<'x, 's, 'a> {
     }
 
     fn get(&mut self, d: ValueId, pos: &[i64], res: Type<'static>) -> ValueId {
-        self.b.value(&llvm::ExtractValueOp { container: d, position: position(pos), res, ..Default::default() }, self.at)
+        self.b.value(&llvm::ExtractValueOp { container: d, position: positions(pos), res, ..Default::default() }, self.at)
     }
 
     fn set(&mut self, d: ValueId, pos: &[i64], v: ValueId) -> ValueId {
         let res = self.b.ty(d);
-        self.b.value(&llvm::InsertValueOp { container: d, value: v, position: position(pos), res, ..Default::default() }, self.at)
+        self.b.value(&llvm::InsertValueOp { container: d, value: v, position: positions(pos), res, ..Default::default() }, self.at)
     }
 
     fn add(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {

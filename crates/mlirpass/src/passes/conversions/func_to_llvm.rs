@@ -23,7 +23,7 @@ use mlircontext::{Attribute, Dim, Extended, NamedAttr, OpId, ShapedKind, Str, Ty
 use mlirformat::dialects::{builtin::UnrealizedConversionCast, func, llvm};
 use mlirformat::{At, Exec, SsaCfg};
 
-use super::{Build, LlvmTypes, Split};
+use super::{Build, LlvmTypes, Split, positions};
 use crate::{Pass, PassCx, PassError};
 
 /// func → llvm
@@ -223,7 +223,7 @@ impl FuncToLlvm {
                         // 同 MLIR：bare-ptr 返回分配的指针
                         let d = self.arg(&mut b, v, at);
                         let ptr = self.types.ptr_in(self.types.memref_space(&ty).unwrap_or(0));
-                        vals.push(b.value(&llvm::ExtractValueOp { container: d, position: position(&[0]), res: ptr, ..Default::default() }, at));
+                        vals.push(b.value(&llvm::ExtractValueOp { container: d, position: positions(&[0]), res: ptr, ..Default::default() }, at));
                     } else {
                         vals.push(self.arg(&mut b, v, at));
                     }
@@ -345,7 +345,7 @@ impl FuncToLlvm {
     fn insert_all_into(&self, b: &mut Build<'_, '_>, mut acc: ValueId, items: impl IntoIterator<Item = (Vec<i64>, ValueId)>, at: At) -> ValueId {
         let ty = b.ty(acc);
         for (pos, v) in items {
-            acc = b.value(&llvm::InsertValueOp { container: acc, value: v, position: position(&pos), res: ty.clone(), ..Default::default() }, at);
+            acc = b.value(&llvm::InsertValueOp { container: acc, value: v, position: positions(&pos), res: ty.clone(), ..Default::default() }, at);
         }
         acc
     }
@@ -358,7 +358,7 @@ impl FuncToLlvm {
         let mut d = self.insert_all(b, desc_ty.clone(), [(alloc::vec![0], p), (alloc::vec![1], p)], at);
         let set = |b: &mut Build<'_, '_>, d: ValueId, pos: Vec<i64>, n: i64| {
             let v = self.int(b, n, at);
-            b.value(&llvm::InsertValueOp { container: d, value: v, position: position(&pos), res: desc_ty.clone(), ..Default::default() }, at)
+            b.value(&llvm::InsertValueOp { container: d, value: v, position: positions(&pos), res: desc_ty.clone(), ..Default::default() }, at)
         };
         d = set(b, d, alloc::vec![2], offset);
         for (i, &n) in sizes.iter().enumerate() {
@@ -380,7 +380,7 @@ impl FuncToLlvm {
         let mul = |b: &mut Build<'_, '_>, lhs, rhs| b.value(&llvm::MulOp { lhs, rhs, res: t.index(), ..Default::default() }, at);
         let add = |b: &mut Build<'_, '_>, lhs, rhs| b.value(&llvm::AddOp { lhs, rhs, res: t.index(), ..Default::default() }, at);
         let double_ptr = mul(b, two, pointer_size);
-        let rank = b.value(&llvm::ExtractValueOp { container: u, position: position(&[0]), res: t.index(), ..Default::default() }, at);
+        let rank = b.value(&llvm::ExtractValueOp { container: u, position: positions(&[0]), res: t.index(), ..Default::default() }, at);
         let double_rank = mul(b, two, rank);
         let inc = add(b, double_rank, one);
         let rank_bytes = mul(b, inc, index_size);
@@ -392,14 +392,14 @@ impl FuncToLlvm {
         } else {
             b.value(&llvm::AllocaOp { array_size: size, elem_type: Attribute::Type(Type::int(8)), res: t.ptr(), ..Default::default() }, at)
         };
-        let source = b.value(&llvm::ExtractValueOp { container: u, position: position(&[1]), res: t.ptr(), ..Default::default() }, at);
+        let source = b.value(&llvm::ExtractValueOp { container: u, position: positions(&[1]), res: t.ptr(), ..Default::default() }, at);
         b.op(&llvm::MemcpyOp { dst: memory, src: source, len: size, is_volatile: Attribute::Bool(false), ..Default::default() }, at);
         if !to_dynamic {
             need.insert("free");
             b.op(&self.call_op("free", alloc::vec![source], None), at);
         }
         let desc = b.value(&llvm::PoisonOp { res: t.unranked_descriptor(), ..Default::default() }, at);
-        let rank = b.value(&llvm::ExtractValueOp { container: u, position: position(&[0]), res: t.index(), ..Default::default() }, at);
+        let rank = b.value(&llvm::ExtractValueOp { container: u, position: positions(&[0]), res: t.index(), ..Default::default() }, at);
         self.insert_all_into(b, desc, [(alloc::vec![0], rank), (alloc::vec![1], memory)], at)
     }
 
@@ -636,13 +636,13 @@ impl FuncToLlvm {
                 let a = wargs[i + off];
                 if t.is_unranked_memref(o) {
                     let loaded = b.value(&llvm::LoadOp { addr: a, res: t.unranked_descriptor(), ..Default::default() }, at);
-                    args.push(b.value(&llvm::ExtractValueOp { container: loaded, position: position(&[0]), res: t.index(), ..Default::default() }, at));
-                    args.push(b.value(&llvm::ExtractValueOp { container: loaded, position: position(&[1]), res: t.ptr(), ..Default::default() }, at));
+                    args.push(b.value(&llvm::ExtractValueOp { container: loaded, position: positions(&[0]), res: t.index(), ..Default::default() }, at));
+                    args.push(b.value(&llvm::ExtractValueOp { container: loaded, position: positions(&[1]), res: t.ptr(), ..Default::default() }, at));
                 } else if let Some(rank) = t.memref_rank(o) {
                     let space = t.memref_space(o).unwrap_or(0);
                     let loaded = b.value(&llvm::LoadOp { addr: a, res: t.descriptor_in(rank, space), ..Default::default() }, at);
                     for (k, ty) in t.descriptor_fields_in(rank, space).into_iter().enumerate() {
-                        args.push(b.value(&llvm::ExtractValueOp { container: loaded, position: position(&field_pos(k, rank)), res: ty, ..Default::default() }, at));
+                        args.push(b.value(&llvm::ExtractValueOp { container: loaded, position: positions(&field_pos(k, rank)), res: ty, ..Default::default() }, at));
                     }
                 } else {
                     args.push(a);
@@ -730,18 +730,18 @@ impl FuncToLlvm {
                     return Err(PassError::new(pass, "bare-ptr 调用约定不支持无秩 memref"));
                 }
                 let u = self.arg(b, v, at);
-                callee_operands.push(b.value(&llvm::ExtractValueOp { container: u, position: position(&[0]), res: t.index(), ..Default::default() }, at));
-                callee_operands.push(b.value(&llvm::ExtractValueOp { container: u, position: position(&[1]), res: t.ptr(), ..Default::default() }, at));
+                callee_operands.push(b.value(&llvm::ExtractValueOp { container: u, position: positions(&[0]), res: t.index(), ..Default::default() }, at));
+                callee_operands.push(b.value(&llvm::ExtractValueOp { container: u, position: positions(&[1]), res: t.ptr(), ..Default::default() }, at));
             } else if let Some(rank) = t.memref_rank(&ty) {
                 let space = t.memref_space(&ty).unwrap_or(0);
                 let d = self.arg(b, v, at);
                 if bare {
                     // 同 MLIR `promoteOperands`：bare-ptr 只传对齐指针
-                    callee_operands.push(b.value(&llvm::ExtractValueOp { container: d, position: position(&[1]), res: t.ptr_in(space), ..Default::default() }, at));
+                    callee_operands.push(b.value(&llvm::ExtractValueOp { container: d, position: positions(&[1]), res: t.ptr_in(space), ..Default::default() }, at));
                     continue;
                 }
                 for (k, ft) in t.descriptor_fields_in(rank, space).into_iter().enumerate() {
-                    callee_operands.push(b.value(&llvm::ExtractValueOp { container: d, position: position(&field_pos(k, rank)), res: ft, ..Default::default() }, at));
+                    callee_operands.push(b.value(&llvm::ExtractValueOp { container: d, position: positions(&field_pos(k, rank)), res: ft, ..Default::default() }, at));
                 }
             } else {
                 callee_operands.push(self.arg(b, v, at));
@@ -771,7 +771,7 @@ impl FuncToLlvm {
             _ => {
                 let s = b.ssa.result(c, 0);
                 for (i, ty) in res_tys.iter().enumerate() {
-                    news.push(b.value(&llvm::ExtractValueOp { container: s, position: position(&[i as i64]), res: ty.clone(), ..Default::default() }, at));
+                    news.push(b.value(&llvm::ExtractValueOp { container: s, position: positions(&[i as i64]), res: ty.clone(), ..Default::default() }, at));
                 }
             }
         }
@@ -806,11 +806,6 @@ fn func_type(t: &LlvmTypes, inputs: &[Type<'static>], results: &[Type<'static>],
     args.push(String::from("..."));
     let ret = t.packed(results).map_or_else(|| String::from("void"), |r| alloc::string::ToString::to_string(&r));
     mlirformat::Cursor::fixed_type(&alloc::format!("!llvm.func<{ret} ({})>", args.join(", ")))
-}
-
-/// 位置属性 `array<i64: ..>`
-pub(super) fn position(ps: &[i64]) -> Attribute<'static> {
-    Attribute::DenseArray { ty: Type::int(64), values: ps.iter().map(|p| Str::from(alloc::format!("{p}"))).collect() }
 }
 
 /// MLIR `LLVMFuncOp::getAttributeNames()`

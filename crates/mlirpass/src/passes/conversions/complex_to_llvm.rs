@@ -11,7 +11,7 @@ use mlircontext::{Attribute, OpId, Type, ValueId};
 use mlirformat::dialects::{complex, llvm};
 use mlirformat::{Exec, SsaCfg};
 
-use super::func_to_llvm::position;
+use super::positions;
 use super::{Cast, Lowering, LlvmTypes, rename_flags};
 use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
 
@@ -136,7 +136,7 @@ impl Emit<'_, '_, '_> {
 
 /// 复数结构体的实部 / 虚部
 fn part(rw: &mut Rewriter<'_, '_>, s: ValueId, i: i64, elem: &Type<'static>, op: OpId) -> ValueId {
-    Cast::make(rw, op, &llvm::ExtractValueOp { container: s, position: position(&[i]), res: elem.clone(), ..Default::default() })
+    Cast::make(rw, op, &llvm::ExtractValueOp { container: s, position: positions(&[i]), res: elem.clone(), ..Default::default() })
 }
 
 /// 复数操作数转成结构体，取出（实部, 虚部）
@@ -156,8 +156,8 @@ fn types_of(t: &LlvmTypes, ty: &Type<'_>) -> Option<(Type<'static>, Type<'static
 /// 拼复数结构体并替换 `op`（同 MLIR `ComplexStructBuilder::poison` + `setReal` + `setImaginary`）
 fn pack(rw: &mut Rewriter<'_, '_>, st: &Type<'static>, re: ValueId, im: ValueId, op: OpId) -> bool {
     let p = Cast::make(rw, op, &llvm::PoisonOp { res: st.clone(), ..Default::default() });
-    let s = Cast::make(rw, op, &llvm::InsertValueOp { container: p, value: re, position: position(&[0]), res: st.clone(), ..Default::default() });
-    let s = Cast::make(rw, op, &llvm::InsertValueOp { container: s, value: im, position: position(&[1]), res: st.clone(), ..Default::default() });
+    let s = Cast::make(rw, op, &llvm::InsertValueOp { container: p, value: re, position: positions(&[0]), res: st.clone(), ..Default::default() });
+    let s = Cast::make(rw, op, &llvm::InsertValueOp { container: s, value: im, position: positions(&[1]), res: st.clone(), ..Default::default() });
     Cast::replace(rw, op, &[s]);
     true
 }
@@ -311,8 +311,8 @@ impl<'a> Rule<'a> for Div {
 
 /// 把实部虚部插进 `p`（已建好的 poison）并替换 `op`
 fn finish(rw: &mut Rewriter<'_, '_>, st: &Type<'static>, p: ValueId, re: ValueId, im: ValueId, op: OpId) -> bool {
-    let s = Cast::make(rw, op, &llvm::InsertValueOp { container: p, value: re, position: position(&[0]), res: st.clone(), ..Default::default() });
-    let s = Cast::make(rw, op, &llvm::InsertValueOp { container: s, value: im, position: position(&[1]), res: st.clone(), ..Default::default() });
+    let s = Cast::make(rw, op, &llvm::InsertValueOp { container: p, value: re, position: positions(&[0]), res: st.clone(), ..Default::default() });
+    let s = Cast::make(rw, op, &llvm::InsertValueOp { container: s, value: im, position: positions(&[1]), res: st.clone(), ..Default::default() });
     Cast::replace(rw, op, &[s]);
     true
 }

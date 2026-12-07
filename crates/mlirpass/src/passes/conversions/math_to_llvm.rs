@@ -16,7 +16,7 @@ use mlircontext::{Attribute, OpId, ShapedKind, Str, Type, ValueId};
 use mlirformat::dialects::{llvm, math};
 use mlirformat::{Exec, SsaCfg};
 
-use super::{Cast, Lowering, LlvmTypes, rename_flags, unroll};
+use super::{Cast, LlvmConst, Lowering, LlvmTypes, rename_flags, unroll};
 use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
 
 /// math → llvm
@@ -94,15 +94,6 @@ fn args<const N: usize>(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, vs: [ValueId; 
         return None;
     }
     Some((vs.map(|v| Cast::operand(rw, t, v, op)), t.convert(result)))
-}
-
-/// 与结果同形的浮点常量 `v`（标量或 splat 向量）
-fn float_const(rw: &mut Rewriter<'_, '_>, ty: &Type<'static>, v: &str, op: OpId) -> ValueId {
-    let value = match ty {
-        Type::Shaped(_) => Attribute::Builtin { name: Str::from("dense"), body: Str::from(alloc::format!("<{v}>")), ty: Some(ty.clone()) },
-        _ => Attribute::Float { lit: Str::from(alloc::string::String::from(v)), ty: Some(ty.clone()) },
-    };
-    Cast::make(rw, op, &llvm::ConstantOp { value, res: ty.clone(), ..Default::default() })
 }
 
 struct AbsF(LlvmTypes);
@@ -283,7 +274,7 @@ impl<'a> Rule<'a> for ExpM1 {
         }
         let Some(([in_], res)) = args(rw, &self.0, [r.operand], &r.result, op) else { return false };
         // 先建常量再算（同 MLIR `ExpM1OpLowering` 的建立顺序）
-        let one = float_const(rw, &res, "1.0", op);
+        let one = LlvmConst::float(rw, &res, "1.0", op);
         let e = Cast::make(rw, op, &llvm::ExpOp { in_, fastmath_flags: fm(&r.fastmath), res: res.clone(), ..Default::default() });
         Cast::replace_with(rw, op, &llvm::FSubOp { lhs: e, rhs: one, fastmath_flags: fm(&r.fastmath), res, ..Default::default() })
     }
@@ -380,7 +371,7 @@ impl<'a> Rule<'a> for Log1p {
             return true;
         }
         let Some(([x], res)) = args(rw, &self.0, [r.operand], &r.result, op) else { return false };
-        let one = float_const(rw, &res, "1.0", op);
+        let one = LlvmConst::float(rw, &res, "1.0", op);
         let s = Cast::make(rw, op, &llvm::FAddOp { lhs: one, rhs: x, fastmath_flags: fm(&r.fastmath), res: res.clone(), ..Default::default() });
         Cast::replace_with(rw, op, &llvm::LogOp { in_: s, fastmath_flags: fm(&r.fastmath), res, ..Default::default() })
     }
@@ -474,7 +465,7 @@ impl<'a> Rule<'a> for Rsqrt {
         }
         let Some(([in_], res)) = args(rw, &self.0, [r.operand], &r.result, op) else { return false };
         // 先建常量再算（同 MLIR `RsqrtOpLowering` 的建立顺序）
-        let one = float_const(rw, &res, "1.0", op);
+        let one = LlvmConst::float(rw, &res, "1.0", op);
         let s = Cast::make(rw, op, &llvm::SqrtOp { in_, fastmath_flags: fm(&r.fastmath), res: res.clone(), ..Default::default() });
         Cast::replace_with(rw, op, &llvm::FDivOp { lhs: one, rhs: s, fastmath_flags: fm(&r.fastmath), res, ..Default::default() })
     }
@@ -687,8 +678,8 @@ impl<'a> Rule<'a> for Sincos {
         let Some(([val], ty)) = args(rw, &self.0, [r.operand], &r.sin, op) else { return false };
         let res = super::arith_to_llvm::llvm_struct(&[ty.clone(), ty.clone()]);
         let s = Cast::make(rw, op, &llvm::SincosOp { val, fastmath_flags: fm(&r.fastmath), res: res.clone(), ..Default::default() });
-        let sin = Cast::make(rw, op, &llvm::ExtractValueOp { container: s, position: super::func_to_llvm::position(&[0]), res: ty.clone(), ..Default::default() });
-        let cos = Cast::make(rw, op, &llvm::ExtractValueOp { container: s, position: super::func_to_llvm::position(&[1]), res: ty, ..Default::default() });
+        let sin = Cast::make(rw, op, &llvm::ExtractValueOp { container: s, position: super::positions(&[0]), res: ty.clone(), ..Default::default() });
+        let cos = Cast::make(rw, op, &llvm::ExtractValueOp { container: s, position: super::positions(&[1]), res: ty, ..Default::default() });
         Cast::replace(rw, op, &[sin, cos]);
         true
     }

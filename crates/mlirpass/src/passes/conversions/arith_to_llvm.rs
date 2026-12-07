@@ -108,11 +108,6 @@ fn fastmath(a: &Option<Attribute<'_>>) -> Option<Attribute<'static>> {
     rename_flags(a, "llvm.fastmath")
 }
 
-/// 位置属性 `array<i64: i>`
-fn position(i: i64) -> Attribute<'static> {
-    positions(&[i])
-}
-
 
 // ---- 常量 ----
 
@@ -931,8 +926,8 @@ impl<'a> Rule<'a> for AddUIExtended {
             op,
             &llvm::UAddWithOverflowOp { operand0: a, operand1: b, res: pair.clone(), ..Default::default() },
         );
-        let lo = Cast::make(rw, op, &llvm::ExtractValueOp { container: s, position: position(0), res: sum, ..Default::default() });
-        let of = Cast::make(rw, op, &llvm::ExtractValueOp { container: s, position: position(1), res: overflow, ..Default::default() });
+        let lo = Cast::make(rw, op, &llvm::ExtractValueOp { container: s, position: positions(&[0]), res: sum, ..Default::default() });
+        let of = Cast::make(rw, op, &llvm::ExtractValueOp { container: s, position: positions(&[1]), res: overflow, ..Default::default() });
         Cast::replace(rw, op, &[lo, of]);
         true
     }
@@ -1271,8 +1266,8 @@ impl<'a> Rule<'a> for SubUIExtended {
         let borrow = self.0.convert(&r.borrow);
         let pair = llvm_struct(&[diff.clone(), borrow.clone()]);
         let s = Cast::make(rw, op, &llvm::USubWithOverflowOp { operand0, operand1, res: pair, ..Default::default() });
-        let d = Cast::make(rw, op, &llvm::ExtractValueOp { container: s, position: position(0), res: diff, ..Default::default() });
-        let b = Cast::make(rw, op, &llvm::ExtractValueOp { container: s, position: position(1), res: borrow, ..Default::default() });
+        let d = Cast::make(rw, op, &llvm::ExtractValueOp { container: s, position: positions(&[0]), res: diff, ..Default::default() });
+        let b = Cast::make(rw, op, &llvm::ExtractValueOp { container: s, position: positions(&[1]), res: borrow, ..Default::default() });
         Cast::replace(rw, op, &[d, b]);
         true
     }
