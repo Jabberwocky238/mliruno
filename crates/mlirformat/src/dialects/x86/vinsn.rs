@@ -6,7 +6,7 @@
 //! - Op/En 的每个位置有一个角色（[`Role`]）：结果寄存器、读的寄存器、又读又写的寄存器（FMA 与 SSE 的目的）、内存、立即数。
 //! - 字段：结果寄存器（`#[dtype]`，类型即寄存器）、读的寄存器（值）、内存（`base` / `index` / `addr`）、立即数 `imm`、
 //!   写掩码 `mask`（`!x86.k`）、合并掩码时目的寄存器的旧值 `merge`，属性 `zero`（`{z}`）、`bcst`（广播）、
-//!   `rc`（嵌入舍入 / `{sae}`）、`msize`（内存宽度，只在由寄存器定不下来时记）、`enc`（编码变体）。
+//!   `rc`（嵌入舍入 / `{sae}`）、`msize`（内存或广播的总宽度，只在由寄存器定不下来时记）、`enc`（编码变体）。
 //! - 合并掩码（带 `mask`、不带 `zero`）时目的寄存器没被选中的元素保持原值：旧值作为 operand `merge` 读入。
 
 use alloc::format;
@@ -122,7 +122,7 @@ pub(super) fn args(roles: &[Role], v: &Vals, ssa: &SsaCfg<'_>, op: &str) -> Resu
                 }
                 (c, Arg::Reg(n))
             }
-            Role::Mem => (if v.bcst { Opnd::B(0, 0) } else { Opnd::M(v.msize) }, Arg::Mem(v.mem.phys(ssa, op)?)),
+            Role::Mem => (if v.bcst { Opnd::B(v.msize, 0) } else { Opnd::M(v.msize) }, Arg::Mem(v.mem.phys(ssa, op)?)),
             Role::Imm => (Opnd::Ib, Arg::Imm(v.imm)),
         };
         cls.push(c);
@@ -164,7 +164,7 @@ pub(super) fn bind<'a>(rows: &[Row], roles: &[Role], d: Decoded, ssa: &mut SsaCf
             (Role::Mem, Some(Arg::Mem(m)), Some(c)) => {
                 v.mem = Mem::read(ssa, p, m.clone());
                 v.bcst = matches!(c, Opnd::B(..));
-                if let Opnd::M(n) = c {
+                if let Opnd::M(n) | Opnd::B(n, _) = c {
                     v.msize = n;
                 }
             }
@@ -186,8 +186,10 @@ pub(super) fn bind<'a>(rows: &[Row], roles: &[Role], d: Decoded, ssa: &mut SsaCf
     if v.msize != 0 {
         let mut cls = d.ext.cls.clone();
         for c in &mut cls {
-            if matches!(c, Opnd::M(_)) {
-                *c = Opnd::M(0);
+            match c {
+                Opnd::M(_) => *c = Opnd::M(0),
+                Opnd::B(..) => *c = Opnd::B(0, 0),
+                _ => {}
             }
         }
         let a = Args { size: d.size, ops: d.ops.clone(), ext: Ext { cls, ..d.ext.clone() }, ..Args::default() };

@@ -157,7 +157,9 @@ def form_slots(form, n, has_v):
 
 def row_of(r):
     """一条记录 → 行（dict）或 None（不生成）"""
-    if r.get("isPseudo") or r.get("isCodeGenOnly") or r.get("isAsmParserOnly") or not r.get("AsmString"):
+    # `_REV`（另一个方向的寄存器形式）虽是 isCodeGenOnly，llvm-mc 编码时会换用它省字节（VEX 2 字节前缀）
+    rev = r["name"].endswith("_REV") and r.get("ForceDisassemble")
+    if r.get("isPseudo") or (r.get("isCodeGenOnly") and not rev) or r.get("isAsmParserOnly") or not r.get("AsmString"):
         return None
     if "Not64BitMode" in (r.get("Predicates") or []):
         return None
@@ -274,8 +276,12 @@ def row_of(r):
         if "V" in slots.values():
             return None
     else:
+        widths = [v for _, k, v in ops if k == "V"]
         if r.get("ignoresVEX_L"):
             l = "LIG"
+        elif r.get("hasEVEX_B") and not mem_form and widths:
+            # 嵌入舍入 / {sae} 的寄存器形式：L'L 另作他用，长度按寄存器宽度归到同一行
+            l = ["128", "256", "512"][max(widths)]
         elif r.get("hasEVEX_L2"):
             l = "512"
         elif r.get("hasVEX_L"):
@@ -299,7 +305,11 @@ def row_of(r):
     elif "I" in slots.values():
         col.append("ib")
     op_en = "".join(slots[n] for n, _, _ in ops)
+    scale = r.get("CD8_Scale") or []
+    cd8 = int("".join(str(b) for b in reversed(scale)), 2) if scale else 0
+    mem_bytes = [v for _, k, v in ops if k == "M"]
     return {
+        "n": cd8 if enc == "EncEVEX" and mem_form and bcst is None and cd8 and mem_bytes and cd8 != mem_bytes[0] else 0,
         "name": r["name"],
         "mn": mn,
         "esc": enc,
@@ -340,6 +350,7 @@ def merge_rows(rows):
             y = dict(x, ops=list(x["ops"]), mem=None, bc=None)
             out[key] = y
         y["deco"] |= x["deco"]
+        y["n"] = y["n"] or x["n"]
         y["rev"] = y["rev"] and x["rev"]
         for _, k, v in x["ops"]:
             if k == "M":
@@ -399,9 +410,10 @@ def rust_op(name, rows):
     ambiguous = False
     for y in rows:
         regs = tuple((k, v) for _, k, v in y["ops"] if k != "M")
-        if regs in seen and seen[regs] != y["mem"]:
+        sizes = (y["mem"], y["bc"][0] if y["bc"] else None)
+        if regs in seen and seen[regs] != sizes:
             ambiguous = True
-        seen[regs] = y["mem"]
+        seen[regs] = sizes
     defs = []
     uses = []
     for i, (role, (n, k, v)) in enumerate(zip(roles, first["ops"])):
@@ -445,7 +457,11 @@ def rust_op(name, rows):
     lines.append("    generic_only,")
     lines.append('    mcfmt = "%s",' % mcfmt)
     lines.append('    asmfmt = "%s",' % asmfmt)
-    lines.append('    op_en = "%s"%s' % (first["en"], "," if optional >= 2 else ""))
+    ns = {y["n"] for y in rows if y["esc"] == "EncEVEX" and y["mem_form"]}
+    disp8n = ns.pop() if len(ns) == 1 and 0 not in ns else 0
+    lines.append('    op_en = "%s"%s' % (first["en"], "," if optional >= 2 or disp8n else ""))
+    if disp8n:
+        lines.append('    disp8n = "%d"%s' % (disp8n, "," if optional >= 2 else ""))
     if optional >= 2:
         lines.append("    traits(AttrSizedOperandSegments)")
     lines.append(")]")

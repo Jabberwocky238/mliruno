@@ -337,6 +337,11 @@ impl Dialects {
                 continue;
             }
             p.flow.before_op(ssa, self, ns).map_err(|e| ParseError::new(start, e))?;
+            // 伪前缀（x86 的 `{vex}` / `{evex}`）：查助记符表时跳过，由 op 自己读
+            if p.eat("{") {
+                p.word()?;
+                p.expect("}")?;
+            }
             let mnemonic = p.word()?;
             let mut last = None;
             let mut built = None;

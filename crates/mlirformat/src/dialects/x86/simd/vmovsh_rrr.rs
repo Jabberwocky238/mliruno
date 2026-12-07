@@ -5,7 +5,7 @@ use alloc::vec;
 use mlircontext::ValueId;
 
 use super::super::vreg::Vreg;
-use super::super::sdm::{Args, Decoded, SdmInsn, Track};
+use super::super::sdm::{Args, Decoded, EncVariant, SdmInsn, Track};
 use super::super::vinsn::{Role, Vals, args, bind};
 use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 
@@ -13,8 +13,8 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.vmovsh_rrr",
     generic_only,
-    mcfmt = "EVEX.LIG.F3.MAP5.W0 10 /r",
-    asmfmt = "vmovsh xmm1 {k1}{z}, xmm2, xmm3",
+    mcfmt = "EVEX.LIG.F3.MAP5.W0 10 /r | EVEX.LIG.F3.MAP5.W0 11 /r (MVR)",
+    asmfmt = "vmovsh xmm1 {k1}{z}, xmm2, xmm3 | vmovsh xmm1 {k1}{z}, xmm2, xmm3",
     op_en = "RVM",
     traits(AttrSizedOperandSegments)
 )]
@@ -31,6 +31,9 @@ pub struct VmovshRrr {
     /// `{z}`：没选中的元素清零
     #[attr]
     pub zero: bool,
+    /// 编码变体（0：最短）
+    #[attr]
+    pub enc: EncVariant,
     /// 结果寄存器
     #[dtype]
     pub dst: Vreg,
@@ -40,7 +43,7 @@ const ROLES: &[Role] = &[Role::Def, Role::Use, Role::Use];
 
 impl<'a> SdmInsn<'a> for VmovshRrr {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {
-        let v = Vals { defs: vec![self.dst.to_type()], uses: vec![self.src1, self.src2], mask: self.mask, merge: self.merge, zero: self.zero, ..Vals::default() };
+        let v = Vals { defs: vec![self.dst.to_type()], uses: vec![self.src1, self.src2], mask: self.mask, merge: self.merge, zero: self.zero, enc: self.enc, ..Vals::default() };
         args(ROLES, &v, ssa, "x86.vmovsh_rrr")
     }
 
@@ -48,6 +51,6 @@ impl<'a> SdmInsn<'a> for VmovshRrr {
         let v = bind(Self::SDM, ROLES, d, ssa, p, "x86.vmovsh_rrr")?;
         let mut u = v.uses.iter().copied();
         let mut t = v.defs.iter();
-        Ok(Self { src1: u.next().unwrap_or_default(), src2: u.next().unwrap_or_default(), mask: v.mask, merge: v.merge, zero: v.zero, dst: t.next().and_then(|x| Vreg::from_type(x).ok()).unwrap_or_default(), ..Self::default() })
+        Ok(Self { src1: u.next().unwrap_or_default(), src2: u.next().unwrap_or_default(), mask: v.mask, merge: v.merge, zero: v.zero, enc: v.enc, dst: t.next().and_then(|x| Vreg::from_type(x).ok()).unwrap_or_default(), ..Self::default() })
     }
 }

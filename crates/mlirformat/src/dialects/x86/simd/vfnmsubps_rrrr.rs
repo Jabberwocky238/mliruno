@@ -13,8 +13,8 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.vfnmsubps_rrrr",
     generic_only,
-    mcfmt = "VEX.128.66.0F3A.W1 7C /r /is4 | VEX.256.66.0F3A.W1 7C /r /is4",
-    asmfmt = "vfnmsubps xmm1, xmm2, xmm3, xmm4 | vfnmsubps ymm1, ymm2, ymm3, ymm4",
+    mcfmt = "VEX.128.66.0F3A.W1 7C /r /is4 | VEX.256.66.0F3A.W1 7C /r /is4 | VEX.128.66.0F3A.W0 7C /r /is4 (RVML) | VEX.256.66.0F3A.W0 7C /r /is4 (RVML)",
+    asmfmt = "vfnmsubps xmm1, xmm2, xmm3, xmm4 | vfnmsubps ymm1, ymm2, ymm3, ymm4 | vfnmsubps xmm1, xmm2, xmm3, xmm4 | vfnmsubps ymm1, ymm2, ymm3, ymm4",
     op_en = "RVLM"
 )]
 #[derive(PartialEq)]

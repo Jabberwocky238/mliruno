@@ -13,8 +13,8 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.vcvtph2iubs_rr",
     generic_only,
-    mcfmt = "EVEX.128.MAP5.W0 6B /r | EVEX.128.MAP5.W0 6B /r | EVEX.256.MAP5.W0 6B /r | EVEX.512.MAP5.W0 6B /r",
-    asmfmt = "vcvtph2iubs xmm1 {k1}{z}, xmm2 | vcvtph2iubs zmm1 {k1}{z}, zmm2 {er} | vcvtph2iubs ymm1 {k1}{z}, ymm2 | vcvtph2iubs zmm1 {k1}{z}, zmm2",
+    mcfmt = "EVEX.128.MAP5.W0 6B /r | EVEX.256.MAP5.W0 6B /r | EVEX.512.MAP5.W0 6B /r",
+    asmfmt = "vcvtph2iubs xmm1 {k1}{z}, xmm2 | vcvtph2iubs ymm1 {k1}{z}, ymm2 | vcvtph2iubs zmm1 {k1}{z}, zmm2 {er}",
     op_en = "RM",
     traits(AttrSizedOperandSegments)
 )]

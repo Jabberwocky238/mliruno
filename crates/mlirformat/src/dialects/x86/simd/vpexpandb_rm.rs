@@ -17,6 +17,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
     mcfmt = "EVEX.128.66.0F38.W0 62 /r | EVEX.256.66.0F38.W0 62 /r | EVEX.512.66.0F38.W0 62 /r",
     asmfmt = "vpexpandb xmm1 {k1}{z}, m128 | vpexpandb ymm1 {k1}{z}, m256 | vpexpandb zmm1 {k1}{z}, m512",
     op_en = "RM",
+    disp8n = "1",
     traits(AttrSizedOperandSegments)
 )]
 #[derive(PartialEq)]

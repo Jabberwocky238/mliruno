@@ -5,7 +5,7 @@ use alloc::vec;
 use mlircontext::ValueId;
 
 use super::super::vreg::Vreg;
-use super::super::sdm::{Args, Decoded, SdmInsn, Track};
+use super::super::sdm::{Args, Decoded, EncVariant, SdmInsn, Track};
 use super::super::vinsn::{Role, Vals, args, bind};
 use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 
@@ -13,8 +13,8 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.movss_rr",
     generic_only,
-    mcfmt = "F3 0F 10 /r",
-    asmfmt = "movss xmm1, xmm2",
+    mcfmt = "F3 0F 10 /r | F3 0F 11 /r (MR)",
+    asmfmt = "movss xmm1, xmm2 | movss xmm1, xmm2",
     op_en = "RM"
 )]
 #[derive(PartialEq)]
@@ -23,6 +23,9 @@ pub struct MovssRr {
     pub src1: ValueId,
     /// 第 2 个操作数（读）
     pub src2: ValueId,
+    /// 编码变体（0：最短）
+    #[attr]
+    pub enc: EncVariant,
     /// 结果寄存器
     #[dtype]
     pub dst: Vreg,
@@ -32,7 +35,7 @@ const ROLES: &[Role] = &[Role::Tied, Role::Use];
 
 impl<'a> SdmInsn<'a> for MovssRr {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {
-        let v = Vals { defs: vec![self.dst.to_type()], uses: vec![self.src1, self.src2], ..Vals::default() };
+        let v = Vals { defs: vec![self.dst.to_type()], uses: vec![self.src1, self.src2], enc: self.enc, ..Vals::default() };
         args(ROLES, &v, ssa, "x86.movss_rr")
     }
 
@@ -40,6 +43,6 @@ impl<'a> SdmInsn<'a> for MovssRr {
         let v = bind(Self::SDM, ROLES, d, ssa, p, "x86.movss_rr")?;
         let mut u = v.uses.iter().copied();
         let mut t = v.defs.iter();
-        Ok(Self { src1: u.next().unwrap_or_default(), src2: u.next().unwrap_or_default(), dst: t.next().and_then(|x| Vreg::from_type(x).ok()).unwrap_or_default(), ..Self::default() })
+        Ok(Self { src1: u.next().unwrap_or_default(), src2: u.next().unwrap_or_default(), enc: v.enc, dst: t.next().and_then(|x| Vreg::from_type(x).ok()).unwrap_or_default(), ..Self::default() })
     }
 }

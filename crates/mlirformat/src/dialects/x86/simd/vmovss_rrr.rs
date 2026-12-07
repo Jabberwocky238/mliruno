@@ -13,8 +13,8 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.vmovss_rrr",
     generic_only,
-    mcfmt = "VEX.LIG.F3.0F.WIG 10 /r | EVEX.LIG.F3.0F.W0 10 /r",
-    asmfmt = "vmovss xmm1, xmm2, xmm3 | vmovss xmm1 {k1}{z}, xmm2, xmm3",
+    mcfmt = "VEX.LIG.F3.0F.WIG 10 /r | EVEX.LIG.F3.0F.W0 10 /r | VEX.LIG.F3.0F.WIG 11 /r (MVR) | EVEX.LIG.F3.0F.W0 11 /r (MVR)",
+    asmfmt = "vmovss xmm1, xmm2, xmm3 | vmovss xmm1 {k1}{z}, xmm2, xmm3 | vmovss xmm1, xmm2, xmm3 | vmovss xmm1 {k1}{z}, xmm2, xmm3",
     op_en = "RVM",
     traits(AttrSizedOperandSegments)
 )]

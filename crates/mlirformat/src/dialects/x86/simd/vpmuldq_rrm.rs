@@ -37,6 +37,9 @@ pub struct VpmuldqRrm {
     /// 内存操作数广播（`{1toN}`）
     #[attr]
     pub bcst: bool,
+    /// 内存宽度（字节；0：由寄存器定）
+    #[attr]
+    pub msize: u16,
     /// `{z}`：没选中的元素清零
     #[attr]
     pub zero: bool,
@@ -52,7 +55,7 @@ const ROLES: &[Role] = &[Role::Def, Role::Use, Role::Mem];
 
 impl<'a> SdmInsn<'a> for VpmuldqRrm {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {
-        let v = Vals { defs: vec![self.dst.to_type()], uses: vec![self.src1], mem: Mem::of(self.base, self.index, &self.addr), bcst: self.bcst, mask: self.mask, merge: self.merge, zero: self.zero, enc: self.enc, ..Vals::default() };
+        let v = Vals { defs: vec![self.dst.to_type()], uses: vec![self.src1], mem: Mem::of(self.base, self.index, &self.addr), bcst: self.bcst, msize: self.msize, mask: self.mask, merge: self.merge, zero: self.zero, enc: self.enc, ..Vals::default() };
         args(ROLES, &v, ssa, "x86.vpmuldq_rrm")
     }
 
@@ -60,6 +63,6 @@ impl<'a> SdmInsn<'a> for VpmuldqRrm {
         let v = bind(Self::SDM, ROLES, d, ssa, p, "x86.vpmuldq_rrm")?;
         let mut u = v.uses.iter().copied();
         let mut t = v.defs.iter();
-        Ok(Self { src1: u.next().unwrap_or_default(), base: v.mem.base, index: v.mem.index, addr: v.mem.addr(), bcst: v.bcst, mask: v.mask, merge: v.merge, zero: v.zero, enc: v.enc, dst: t.next().and_then(|x| Vreg::from_type(x).ok()).unwrap_or_default(), ..Self::default() })
+        Ok(Self { src1: u.next().unwrap_or_default(), base: v.mem.base, index: v.mem.index, addr: v.mem.addr(), bcst: v.bcst, msize: v.msize, mask: v.mask, merge: v.merge, zero: v.zero, enc: v.enc, dst: t.next().and_then(|x| Vreg::from_type(x).ok()).unwrap_or_default(), ..Self::default() })
     }
 }

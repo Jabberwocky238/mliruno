@@ -433,7 +433,7 @@ fn patterns(r: &Row, asm: Option<&AsmRow>) -> Vec<(u64, u64)> {
     out
 }
 
-fn row_tokens(r: &Row, asm: Option<&AsmRow>) -> TokenStream {
+fn row_tokens(r: &Row, asm: Option<&AsmRow>, n: u8) -> TokenStream {
     let (size, w) = (r.size, r.w);
     let (prefix, opcode) = (&r.prefix, &r.opcode);
     let plus = match r.plus {
@@ -504,12 +504,17 @@ fn row_tokens(r: &Row, asm: Option<&AsmRow>) -> TokenStream {
             mnemonic: #mnemonic,
             ops: &[#(#ops),*],
             deco: #deco,
+            n: #n,
         }
     }
 }
 
 /// `asm`：不带反引号的 `asmfmt`（SDM 的 Instruction 列），与 `mcfmt` 的行一一对应
-pub fn expand(s: &Schema, lit: &LitStr, en: &LitStr, asm: Option<&LitStr>) -> syn::Result<TokenStream> {
+pub fn expand(s: &Schema, lit: &LitStr, en: &LitStr, asm: Option<&LitStr>, disp8n: Option<&LitStr>) -> syn::Result<TokenStream> {
+    let n: u8 = match disp8n {
+        Some(l) => l.value().parse().ok().filter(|n: &u8| n.is_power_of_two() && *n <= 64).ok_or_else(|| Error::new(l.span(), "disp8n 应为 1 / 2 / 4 / 8 / 16 / 32 / 64"))?,
+        None => 0,
+    };
     let err = |m: String| Error::new(lit.span(), format!("{}: {m}", s.op));
     let default_en = Some(op_en(&en.value()).map_err(|m| Error::new(en.span(), m))?);
     let rows = lit.value().split('|').map(|r| row(r, &default_en)).collect::<Result<Vec<_>, _>>().map_err(err)?;
@@ -538,7 +543,7 @@ pub fn expand(s: &Schema, lit: &LitStr, en: &LitStr, asm: Option<&LitStr>) -> sy
         }
     }
     let pats = pats.iter().map(|(m, v)| quote!((#m, #v)));
-    let table = rows.iter().enumerate().map(|(i, r)| row_tokens(r, asm_of(i)));
+    let table = rows.iter().enumerate().map(|(i, r)| row_tokens(r, asm_of(i), n));
     let (ident, op) = (&s.ident, &s.op);
     let Some(asm_rows) = &asm_rows else {
         return Ok(quote! {

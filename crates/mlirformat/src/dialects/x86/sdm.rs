@@ -237,6 +237,8 @@ pub(super) struct Row {
     pub(super) ops: &'static [Opnd],
     /// Instruction 列的修饰（[`MASK`] [`ZERO`] [`ER`] [`SAE`]）
     pub(super) deco: u8,
+    /// EVEX disp8*N 的 N（0：按内存宽度 / 广播元素定，见 [`disp_n`]；宏参数 `disp8n`）
+    pub(super) n: u8,
 }
 
 /// 位移的目标
@@ -417,7 +419,7 @@ fn fits(r: &Row, s: Slot, a: &Arg) -> bool {
 fn class_fits(r: Opnd, a: Opnd) -> bool {
     match (r, a) {
         (Opnd::M(n) | Opnd::MB(n, _), Opnd::M(m)) => n == m || m == 0,
-        (Opnd::MB(n, e), Opnd::B(m, f)) => (n, e) == (m, f) || (m, f) == (0, 0),
+        (Opnd::MB(n, e), Opnd::B(m, f)) => (n, e) == (m, f) || (f == 0 && (m == 0 || m == n)),
         (r, a) => r == a,
     }
 }
@@ -450,15 +452,16 @@ pub(super) fn choose(rows: &[Row], a: &Args, op: &str) -> Result<usize, PrintErr
             _ => Err(PrintError::new(format!("{op}: 编码变体 enc = {} 不适用", i + 1))),
         };
     }
-    // 先比总长；等长时取立即数更短的行（同 LLVM：`66 83 /0 ib` 优先于 `66 05 iw`）
-    let mut best: Option<(usize, (usize, usize))> = None;
+    // 能用 VEX 就不用 EVEX（同 llvm-mc，哪怕 EVEX 的 disp8*N 更短）；再比总长；等长时取立即数更短的行
+    // （同 LLVM：`66 83 /0 ib` 优先于 `66 05 iw`）
+    let mut best: Option<(usize, (bool, usize, usize))> = None;
     for (i, r) in rows.iter().enumerate() {
         if !usable(r, a) {
             continue;
         }
         // 编不出（如 VEX 行遇上 16 号以上的寄存器）就不用这行
         let Ok((b, _)) = bytes(r, a, op) else { continue };
-        let key = (b.len(), r.imm.len());
+        let key = (r.vx.esc == Esc::Evex, b.len(), r.imm.len());
         if best.is_none_or(|(_, m)| key < m) {
             best = Some((i, key));
         }
@@ -549,7 +552,10 @@ fn bytes(r: &Row, a: &Args, op: &str) -> Result<(Vec<u8>, Vec<Pending>), PrintEr
 }
 
 /// EVEX disp8*N 的 N：广播时为元素的字节数，否则为内存操作数的字节数
-fn disp_n(row: Option<&Opnd>, bcst: bool) -> u8 {
+fn disp_n(r: &Row, row: Option<&Opnd>, bcst: bool) -> u8 {
+    if r.n != 0 && !bcst {
+        return r.n;
+    }
     match row {
         Some(Opnd::MB(_, e)) if bcst => *e,
         Some(Opnd::MB(n, _) | Opnd::M(n)) => u8::try_from((*n).clamp(1, 64)).unwrap_or(1),
@@ -573,7 +579,7 @@ fn raw(r: &Row, a: &Args, op: &str) -> Result<Raw, PrintError> {
     let bcst = at.and_then(|i| a.ext.cls.get(i)).is_some_and(|c| matches!(c, Opnd::B(..)));
     let (rm, n) = match at.map(|i| &a.ops[i]) {
         Some(Arg::Reg(m)) => (Rm::Reg(*m), 1),
-        Some(Arg::Mem(m)) => (Rm::Mem(m.clone()), disp_n(at.and_then(|i| r.ops.get(i)), bcst)),
+        Some(Arg::Mem(m)) => (Rm::Mem(m.clone()), disp_n(r, at.and_then(|i| r.ops.get(i)), bcst)),
         _ => return Err(PrintError::new(format!("{op}: 缺 r/m 操作数"))),
     };
     let imm = match (arg(r, a, Slot::Imm), arg(r, a, Slot::Is4)) {
@@ -750,7 +756,7 @@ fn read_vrow(r: &Row, b: &[u8]) -> Option<(Vec<Arg>, u8, Ext, usize)> {
     // 位移：disp8 乘 N；EVEX 的 disp32 能压缩时记 `disp_len = 4`
     let rm = match raw.rm.clone() {
         Rm::Mem(mut m) if raw.evex => {
-            let n = i64::from(disp_n(r.ops.get(at), bcst));
+            let n = i64::from(disp_n(r, r.ops.get(at), bcst));
             let pre = match b[0] {
                 0xC5 => 2,
                 0xC4 => 3,
@@ -1028,7 +1034,7 @@ mod tests {
     use super::*;
 
     const fn row(opcode: &'static [u8], reg: RegField, imm: ImmKind, en: &'static [Slot]) -> Row {
-        Row { size: 32, prefix: &[], w: false, opcode, plus: Plus::None, reg, imm, en, vx: LEGACY, mnemonic: "", ops: &[], deco: 0 }
+        Row { size: 32, prefix: &[], w: false, opcode, plus: Plus::None, reg, imm, en, vx: LEGACY, mnemonic: "", ops: &[], deco: 0, n: 0 }
     }
 
     const ADD: [Row; 3] = [

@@ -13,8 +13,8 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.vmovdqu32_rr",
     generic_only,
-    mcfmt = "EVEX.128.F3.0F.W0 6F /r | EVEX.256.F3.0F.W0 6F /r | EVEX.512.F3.0F.W0 6F /r",
-    asmfmt = "vmovdqu32 xmm1 {k1}{z}, xmm2 | vmovdqu32 ymm1 {k1}{z}, ymm2 | vmovdqu32 zmm1 {k1}{z}, zmm2",
+    mcfmt = "EVEX.128.F3.0F.W0 6F /r | EVEX.256.F3.0F.W0 6F /r | EVEX.512.F3.0F.W0 6F /r | EVEX.128.F3.0F.W0 7F /r (MR) | EVEX.256.F3.0F.W0 7F /r (MR) | EVEX.512.F3.0F.W0 7F /r (MR)",
+    asmfmt = "vmovdqu32 xmm1 {k1}{z}, xmm2 | vmovdqu32 ymm1 {k1}{z}, ymm2 | vmovdqu32 zmm1 {k1}{z}, zmm2 | vmovdqu32 xmm1 {k1}{z}, xmm2 | vmovdqu32 ymm1 {k1}{z}, ymm2 | vmovdqu32 zmm1 {k1}{z}, zmm2",
     op_en = "RM",
     traits(AttrSizedOperandSegments)
 )]

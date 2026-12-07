@@ -22,6 +22,8 @@ pub struct Args {
     mcfmt: Option<LitStr>,
     /// `op_en = ".."`：`mcfmt` 是 Intel SDM 写法（x86 这类不定长编码，见 [`sdm`]），这是各行缺省的 Op/En
     op_en: Option<LitStr>,
+    /// `disp8n = "4"`：SDM 形式里 EVEX disp8*N 的 N 固定为此值（Tuple1 Scalar 这类按元素压缩、与内存宽度不同的）
+    disp8n: Option<LitStr>,
     traits: Vec<Ident>,
     /// 带参数的 trait：`AllTypesMatch(a, b, ..)`（MLIR 的 `AllTypesMatch<["a", "b"]>`），各组字段类型相同
     matches: Vec<Vec<Ident>>,
@@ -39,7 +41,7 @@ pub struct Args {
 
 impl Parse for Args {
     fn parse(input: ParseStream) -> syn::Result<Self> {
-        let mut a = Self { name: input.parse()?, format: None, asmfmt: None, mcfmt: None, op_en: None, traits: Vec::new(), matches: Vec::new(), default_dialect: None, terminator: None, asm_name: None, asm_names: None, generic_only: false, generic_when: None };
+        let mut a = Self { name: input.parse()?, format: None, asmfmt: None, mcfmt: None, op_en: None, disp8n: None, traits: Vec::new(), matches: Vec::new(), default_dialect: None, terminator: None, asm_name: None, asm_names: None, generic_only: false, generic_when: None };
         while input.parse::<Option<Token![,]>>()?.is_some() && !input.is_empty() {
             let key: Ident = input.parse()?;
             let lit = |input: ParseStream| -> syn::Result<LitStr> {
@@ -51,6 +53,7 @@ impl Parse for Args {
                 "asmfmt" => a.asmfmt = Some(lit(input)?),
                 "mcfmt" => a.mcfmt = Some(lit(input)?),
                 "op_en" => a.op_en = Some(lit(input)?),
+                "disp8n" => a.disp8n = Some(lit(input)?),
                 "default_dialect" => a.default_dialect = Some(lit(input)?),
                 "terminator" => a.terminator = Some(lit(input)?),
                 "asm_name" => a.asm_name = Some(lit(input)?),
@@ -85,7 +88,7 @@ impl Parse for Args {
                         }
                     }
                 }
-                _ => return Err(Error::new(key.span(), "expected `format`, `asmfmt`, `mcfmt`, `op_en`, `traits(..)`, `default_dialect`, `terminator`, `asm_name`, `asm_names`, `generic_only` or `generic_when`")),
+                _ => return Err(Error::new(key.span(), "expected `format`, `asmfmt`, `mcfmt`, `op_en`, `disp8n`, `traits(..)`, `default_dialect`, `terminator`, `asm_name`, `asm_names`, `generic_only` or `generic_when`")),
             }
         }
         Ok(a)
@@ -557,7 +560,7 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
         None => quote!(),
     };
     let mc = match (&args.mcfmt, &args.op_en) {
-        (Some(f), Some(en)) => sdm::expand(&schema, f, en, sdm_asm)?,
+        (Some(f), Some(en)) => sdm::expand(&schema, f, en, sdm_asm, args.disp8n.as_ref())?,
         (Some(f), None) => mc::expand(&schema, f)?,
         (None, Some(en)) => return Err(Error::new(en.span(), "`op_en` 要与 SDM 形式的 `mcfmt` 一起写")),
         (None, None) => quote!(),

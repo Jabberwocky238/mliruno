@@ -13,8 +13,8 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.vmovaps_rr",
     generic_only,
-    mcfmt = "VEX.128.0F.WIG 28 /r | VEX.256.0F.WIG 28 /r | EVEX.128.0F.W0 28 /r | EVEX.256.0F.W0 28 /r | EVEX.512.0F.W0 28 /r",
-    asmfmt = "vmovaps xmm1, xmm2 | vmovaps ymm1, ymm2 | vmovaps xmm1 {k1}{z}, xmm2 | vmovaps ymm1 {k1}{z}, ymm2 | vmovaps zmm1 {k1}{z}, zmm2",
+    mcfmt = "VEX.128.0F.WIG 28 /r | VEX.256.0F.WIG 28 /r | EVEX.128.0F.W0 28 /r | EVEX.256.0F.W0 28 /r | EVEX.512.0F.W0 28 /r | VEX.128.0F.WIG 29 /r (MR) | VEX.256.0F.WIG 29 /r (MR) | EVEX.128.0F.W0 29 /r (MR) | EVEX.256.0F.W0 29 /r (MR) | EVEX.512.0F.W0 29 /r (MR)",
+    asmfmt = "vmovaps xmm1, xmm2 | vmovaps ymm1, ymm2 | vmovaps xmm1 {k1}{z}, xmm2 | vmovaps ymm1 {k1}{z}, ymm2 | vmovaps zmm1 {k1}{z}, zmm2 | vmovaps xmm1, xmm2 | vmovaps ymm1, ymm2 | vmovaps xmm1 {k1}{z}, xmm2 | vmovaps ymm1 {k1}{z}, ymm2 | vmovaps zmm1 {k1}{z}, zmm2",
     op_en = "RM",
     traits(AttrSizedOperandSegments)
 )]

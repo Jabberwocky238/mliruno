@@ -5,7 +5,7 @@ use alloc::vec;
 use mlircontext::ValueId;
 
 use super::super::vreg::Vreg;
-use super::super::sdm::{Args, Decoded, SdmInsn, Track};
+use super::super::sdm::{Args, Decoded, EncVariant, SdmInsn, Track};
 use super::super::vinsn::{Role, Vals, args, bind};
 use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 
@@ -13,8 +13,8 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.vfnmsubss_rrrr",
     generic_only,
-    mcfmt = "VEX.LIG.66.0F3A.W1 7E /r /is4",
-    asmfmt = "vfnmsubss xmm1, xmm2, xmm3, xmm4",
+    mcfmt = "VEX.LIG.66.0F3A.W1 7E /r /is4 | VEX.LIG.66.0F3A.W0 7E /r /is4 (RVML)",
+    asmfmt = "vfnmsubss xmm1, xmm2, xmm3, xmm4 | vfnmsubss xmm1, xmm2, xmm3, xmm4",
     op_en = "RVLM"
 )]
 #[derive(PartialEq)]
@@ -25,6 +25,9 @@ pub struct VfnmsubssRrrr {
     pub src2: ValueId,
     /// 第 4 个操作数（读）
     pub src3: ValueId,
+    /// 编码变体（0：最短）
+    #[attr]
+    pub enc: EncVariant,
     /// 结果寄存器
     #[dtype]
     pub dst: Vreg,
@@ -34,7 +37,7 @@ const ROLES: &[Role] = &[Role::Def, Role::Use, Role::Use, Role::Use];
 
 impl<'a> SdmInsn<'a> for VfnmsubssRrrr {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {
-        let v = Vals { defs: vec![self.dst.to_type()], uses: vec![self.src1, self.src2, self.src3], ..Vals::default() };
+        let v = Vals { defs: vec![self.dst.to_type()], uses: vec![self.src1, self.src2, self.src3], enc: self.enc, ..Vals::default() };
         args(ROLES, &v, ssa, "x86.vfnmsubss_rrrr")
     }
 
@@ -42,6 +45,6 @@ impl<'a> SdmInsn<'a> for VfnmsubssRrrr {
         let v = bind(Self::SDM, ROLES, d, ssa, p, "x86.vfnmsubss_rrrr")?;
         let mut u = v.uses.iter().copied();
         let mut t = v.defs.iter();
-        Ok(Self { src1: u.next().unwrap_or_default(), src2: u.next().unwrap_or_default(), src3: u.next().unwrap_or_default(), dst: t.next().and_then(|x| Vreg::from_type(x).ok()).unwrap_or_default(), ..Self::default() })
+        Ok(Self { src1: u.next().unwrap_or_default(), src2: u.next().unwrap_or_default(), src3: u.next().unwrap_or_default(), enc: v.enc, dst: t.next().and_then(|x| Vreg::from_type(x).ok()).unwrap_or_default(), ..Self::default() })
     }
 }
