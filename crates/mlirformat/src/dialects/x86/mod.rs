@@ -249,6 +249,8 @@ impl X86 {
     pub fn register_vector(&mut self) -> &mut Self {
         self.register_op::<TileLoadOp>();
         self.register_op::<TileMulFOp>();
+        self.register_asm::<TileMulFOp>();
+        self.register_mc::<TileMulFOp>();
         self.register_op::<TileMulIOp>();
         self.register_asm::<TileMulIOp>();
         self.register_mc::<TileMulIOp>();

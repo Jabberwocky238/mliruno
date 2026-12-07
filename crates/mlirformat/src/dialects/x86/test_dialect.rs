@@ -239,13 +239,11 @@ fn symbols() {
 
 /// 上游向量 op 的双重身份：operand 是寄存器类型时可汇编 / 编码、机器码读回不变；
 /// 同一个 op 的 operand 换成 `vector<..>`（寄存器分配之前的 IR）时不能汇编。
-///
-/// IR 文字往返暂不核对：`x86.avx.rsqrt` 的上游格式只写 operand 类型、结果类型按 SameOperandsAndResultType 推，
-/// 分配寄存器后结果与 operand 不是同一寄存器，custom 形式写不出（待定）。
+/// 寄存器形式的 IR 写通用格式（custom 格式写不出各值的寄存器），经 IR 文字往返不变。
 #[test]
 fn vector_dual_identity() {
     let src = "vrsqrtps ymm0, ymm1\nvdpps ymm2, ymm0, ymm3, 255\nvpdpbssd xmm4, xmm5, xmm6\nvpdpbssd zmm16, zmm17, zmm31\n\
-               vdpbf16ps ymm7, ymm8, ymm9\nvcvtneps2bf16 xmm10, ymm7\ntilezero tmm0\ntdpbsud tmm0, tmm1, tmm2\n";
+               vdpbf16ps ymm7, ymm8, ymm9\nvcvtneps2bf16 xmm10, ymm7\ntilezero tmm0\ntdpbsud tmm0, tmm1, tmm2\ntdpbf16ps tmm3, tmm4, tmm5\n";
     let expect: Vec<u8> = [
         &[0xC5, 0xFC, 0x52, 0xC1][..],
         &[0xC4, 0xE3, 0x7D, 0x40, 0xD3, 0xFF],
@@ -255,6 +253,7 @@ fn vector_dual_identity() {
         &[0x62, 0x72, 0x7E, 0x28, 0x72, 0xD7],
         &[0xC4, 0xE2, 0x7B, 0x49, 0xC0],
         &[0xC4, 0xE2, 0x6A, 0x5E, 0xC1],
+        &[0xC4, 0xE2, 0x52, 0x5C, 0xDC],
     ]
     .concat();
     let ctx = Context::new();
@@ -271,6 +270,14 @@ fn vector_dual_identity() {
     assert_eq!(mc_bytes(&ds, &ctx, &ssa, r), expect);
     assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), src);
 
+    let ir = ds.print(&ctx, &ssa, false, &moremath::ThreadSingle);
+    assert!(ir.contains("\"x86.avx.rsqrt\"(%arg0) : (!x86.ymm<1>) -> !x86.ymm<0>") && ir.contains("!x86.tmm<4, bf16>"), "{ir}");
+    let back = ds.parse(&ctx, &ir, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    assert_eq!(ds.print(&ctx, &back, false, &moremath::ThreadSingle), ir);
+    let br = func_body(&back);
+    assert_eq!(mc_bytes(&ds, &ctx, &back, br), expect);
+    assert_eq!(ds.print_asm(&ctx, &back, br).unwrap(), src);
+
     let mut m = SsaCfg::new();
     let mr = in_func(&mut m, |s, r| {
         ds.parse_mc("x86", &ctx, s, r, &expect).unwrap();
@@ -278,8 +285,9 @@ fn vector_dual_identity() {
     assert_eq!(ds.print_asm(&ctx, &m, mr).unwrap(), src);
 
     // 寄存器分配之前：operand 还是向量类型
-    let ir = "func.func @f(%a: vector<8xf32>) {\n  %0 = x86.avx.rsqrt %a : vector<8xf32>\n}\n";
+    let ir = "func.func @f(%arg0: vector<8xf32>) {\n  %0 = x86.avx.rsqrt %arg0 : vector<8xf32>\n}\n";
     let pre = ds.parse(&ctx, ir, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    assert_eq!(ds.print(&ctx, &pre, false, &moremath::ThreadSingle), ir);
     let err = ds.print_asm(&ctx, &pre, func_body(&pre)).unwrap_err();
     assert!(alloc::format!("{err}").contains("尚未分配"), "{err}");
 }
