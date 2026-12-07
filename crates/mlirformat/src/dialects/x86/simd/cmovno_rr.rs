@@ -12,7 +12,7 @@ use crate::{ParseError, PrintError, SsaCfg, mlir};
 #[mlir::op(
     "x86.cmovno_rr",
     generic_only,
-    mcfmt = "66 0F 41 /r | 0F 41 /r | REX.W 0F 41 /r",
+    mcfmt = "66 0F 41 /r o16 | 0F 41 /r o32 | REX.W 0F 41 /r",
     asmfmt = "cmovno r16, r16 | cmovno r32, r32 | cmovno r64, r64",
     op_en = "RM"
 )]

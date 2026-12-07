@@ -431,6 +431,9 @@ def row_of(r):
     adsize = r.get("AdSize")
     if adsize != "AdSizeX" and form != "RawFrmMemOffs" and (enc != "EncNormal" or form in ("RawFrmDst", "RawFrmSrc", "RawFrmDstSrc")):
         return None
+    # `mov r16, sreg` 与 `mov r32, sreg` 同一编码（llvm-mc 都不带 `66`，按模式改写成 eax / ax）
+    if r["name"] in ("MOV16rs", "MOV32rs"):
+        opsize = "OpSizeFixed"
     if enc == "EncNormal":
         col = ["67"] if adsize == "AdSize32" and form != "RawFrmMemOffs" else []
         if opsize == "OpSize16":
@@ -502,6 +505,9 @@ def row_of(r):
         col.append(its[0])
     op_en = "".join(slots[n] for n, _, _ in ops) or "ZO"
     # 宏里 `I` / `O` / `OI` / `D` 是专门的形式；opcode（不算前缀）至多 3 字节
+    # 操作数宽度：16 位模式里 16 / 32 位操作的 `66` 反过来
+    if enc == "EncNormal" and opsize in ("OpSize16", "OpSize32"):
+        col.append("o16" if opsize == "OpSize16" else "o32")
     if ne64:
         col.append("N.E.")
     if op_en == "D" or len([c for c in col if re.fullmatch(r"[0-9A-F]{2}", c)]) - len([c for c in col if c in ("66", "67", "F2", "F3")]) > 3:

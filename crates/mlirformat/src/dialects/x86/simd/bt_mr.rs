@@ -14,7 +14,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.bt_mr",
     generic_only,
-    mcfmt = "66 0F A3 /r | 0F A3 /r | REX.W 0F A3 /r",
+    mcfmt = "66 0F A3 /r o16 | 0F A3 /r o32 | REX.W 0F A3 /r",
     asmfmt = "bt m16, r16 | bt m32, r32 | bt m64, r64",
     op_en = "MR",
     traits(AttrSizedOperandSegments)

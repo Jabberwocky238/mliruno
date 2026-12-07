@@ -13,7 +13,7 @@ use crate::{ParseError, PrintError, SsaCfg, mlir};
 #[mlir::op(
     "x86.cmovb_rm",
     generic_only,
-    mcfmt = "66 0F 42 /r | 0F 42 /r | REX.W 0F 42 /r",
+    mcfmt = "66 0F 42 /r o16 | 0F 42 /r o32 | REX.W 0F 42 /r",
     asmfmt = "cmovb r16, m16 | cmovb r32, m32 | cmovb r64, m64",
     op_en = "RM",
     traits(AttrSizedOperandSegments)

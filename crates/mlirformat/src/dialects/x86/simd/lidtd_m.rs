@@ -11,7 +11,7 @@ use crate::{ParseError, PrintError, SsaCfg, mlir};
 #[mlir::op(
     "x86.lidtd_m",
     generic_only,
-    mcfmt = "0F 01 /3 N.E.",
+    mcfmt = "0F 01 /3 o32 N.E.",
     asmfmt = "lidtd m",
     op_en = "M",
     traits(AttrSizedOperandSegments)

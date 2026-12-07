@@ -48,7 +48,7 @@ pub(super) enum Role {
     /// 系统寄存器（[`Opnd::Sys`] 的种类；编号是字段 `sreg`，不跟踪读写）
     Sys(u8),
     /// 串指令的内存操作数（0 源 `[rsi]`、1 目的 `es:[rdi]`）：rsi / rdi 记在隐式读写里，
-    /// 地址宽度是字段 `asize`（0：64 位；32），源的段超越是字段 `seg`（0：不写；1..6 依次 `es` .. `gs`）
+    /// 地址宽度是字段 `asize`（0：64 位；32；16），源的段超越是字段 `seg`（0：不写；1..6 依次 `es` .. `gs`）
     Str(u8),
 }
 
@@ -202,7 +202,7 @@ pub(super) fn args(roles: &[Role], flags: Flags, v: &Vals, ssa: &SsaCfg<'_>, op:
             Role::Str(d) => {
                 let dst = *d == 1;
                 let seg = if dst { Some(0) } else { v.seg.checked_sub(1) };
-                let m = MemPhys { base: Some(6 + d), index: None, scale: 1, disp: Disp::Imm(0), rip: false, disp_len: 0, sib: false, a32: v.asize == 32, seg, vsib: 0 };
+                let m = MemPhys { base: Some(6 + d), index: None, scale: 1, disp: Disp::Imm(0), rip: false, disp_len: 0, sib: false, a32: v.asize == 32, seg, vsib: 0, a16: v.asize == 16 };
                 (Opnd::Str(0, dst), Arg::Mem(m))
             }
         };
@@ -277,7 +277,7 @@ pub(super) fn bind<'a>(rows: &[Row], roles: &[Role], flags: Flags, d: Decoded, s
             (Role::St, Some(Arg::Reg(n)), _) => v.st = *n,
             (Role::Sys(_), Some(Arg::Reg(n)), _) => v.sreg = *n,
             (Role::Str(d), Some(Arg::Mem(m)), _) => {
-                v.asize = if m.a32 { 32 } else { 0 };
+                v.asize = if m.a32 { 32 } else if m.a16 { 16 } else { 0 };
                 if *d == 0 {
                     v.seg = m.seg.map_or(0, |s| s + 1);
                 }

@@ -12,7 +12,7 @@ use crate::{ParseError, PrintError, SsaCfg, mlir};
 #[mlir::op(
     "x86.out_if16",
     generic_only,
-    mcfmt = "66 E7 ib",
+    mcfmt = "66 E7 ib o16",
     asmfmt = "out imm8, <ax>",
     op_en = "IF"
 )]

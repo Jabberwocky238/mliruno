@@ -14,7 +14,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.imul_m32",
     generic_only,
-    mcfmt = "F7 /5",
+    mcfmt = "F7 /5 o32",
     asmfmt = "imul m32",
     op_en = "M",
     traits(AttrSizedOperandSegments)

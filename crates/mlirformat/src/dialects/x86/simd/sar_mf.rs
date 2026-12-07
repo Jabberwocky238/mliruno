@@ -14,7 +14,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.sar_mf",
     generic_only,
-    mcfmt = "66 D3 /7 | D3 /7 | REX.W D3 /7 | D2 /7",
+    mcfmt = "66 D3 /7 o16 | D3 /7 o32 | REX.W D3 /7 | D2 /7",
     asmfmt = "sar m16, <cl> | sar m32, <cl> | sar m64, <cl> | sar m8, <cl>",
     op_en = "MF",
     traits(AttrSizedOperandSegments)

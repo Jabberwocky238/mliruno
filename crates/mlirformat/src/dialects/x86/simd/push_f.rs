@@ -8,7 +8,7 @@ use crate::{ParseError, PrintError, SsaCfg, mlir};
 #[mlir::op(
     "x86.push_f",
     generic_only,
-    mcfmt = "66 0E N.E. | 0E N.E. | 66 1E N.E. | 1E N.E. | 66 06 N.E. | 06 N.E. | 66 0F A0 | 0F A0 N.E. | 0F A0 | 66 0F A8 | 0F A8 N.E. | 0F A8 | 66 16 N.E. | 16 N.E.",
+    mcfmt = "66 0E o16 N.E. | 0E o32 N.E. | 66 1E o16 N.E. | 1E o32 N.E. | 66 06 o16 N.E. | 06 o32 N.E. | 66 0F A0 o16 | 0F A0 o32 N.E. | 0F A0 o32 | 66 0F A8 o16 | 0F A8 o32 N.E. | 0F A8 o32 | 66 16 o16 N.E. | 16 o32 N.E.",
     asmfmt = "push <cs> | {alt} push <cs> | push <ds> | {alt} push <ds> | push <es> | {alt} push <es> | push <fs> | {alt} push <fs> | {alt} push <fs> | push <gs> | {alt} push <gs> | {alt} push <gs> | push <ss> | {alt} push <ss>",
     op_en = "F"
 )]

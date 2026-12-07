@@ -13,7 +13,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.in_ff32",
     generic_only,
-    mcfmt = "ED",
+    mcfmt = "ED o32",
     asmfmt = "in <eax>, <dx>",
     op_en = "FF"
 )]

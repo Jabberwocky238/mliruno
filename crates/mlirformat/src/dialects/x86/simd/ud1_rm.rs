@@ -13,7 +13,7 @@ use crate::{ParseError, PrintError, SsaCfg, mlir};
 #[mlir::op(
     "x86.ud1_rm",
     generic_only,
-    mcfmt = "0F B9 /r | REX.W 0F B9 /r | 66 0F B9 /r",
+    mcfmt = "0F B9 /r o32 | REX.W 0F B9 /r | 66 0F B9 /r o16",
     asmfmt = "ud1 r32, m32 | ud1 r64, m64 | ud1 r16, m16",
     op_en = "RM",
     traits(AttrSizedOperandSegments)

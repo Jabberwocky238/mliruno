@@ -13,7 +13,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.shrd_rri",
     generic_only,
-    mcfmt = "66 0F AC /r ib | 0F AC /r ib | REX.W 0F AC /r ib",
+    mcfmt = "66 0F AC /r ib o16 | 0F AC /r ib o32 | REX.W 0F AC /r ib",
     asmfmt = "shrd r16, r16, imm8 | shrd r32, r32, imm8 | shrd r64, r64, imm8",
     op_en = "MRI"
 )]

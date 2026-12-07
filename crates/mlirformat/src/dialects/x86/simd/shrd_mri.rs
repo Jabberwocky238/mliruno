@@ -14,7 +14,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.shrd_mri",
     generic_only,
-    mcfmt = "66 0F AC /r ib | 0F AC /r ib | REX.W 0F AC /r ib",
+    mcfmt = "66 0F AC /r ib o16 | 0F AC /r ib o32 | REX.W 0F AC /r ib",
     asmfmt = "shrd m16, r16, imm8 | shrd m32, r32, imm8 | shrd m64, r64, imm8",
     op_en = "MRI",
     traits(AttrSizedOperandSegments)

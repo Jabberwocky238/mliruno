@@ -14,7 +14,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.cmpxchg_mr32",
     generic_only,
-    mcfmt = "0F B1 /r | F0 0F B1 /r",
+    mcfmt = "0F B1 /r o32 | F0 0F B1 /r o32",
     asmfmt = "cmpxchg m32, r32 | lock cmpxchg m32, r32",
     op_en = "MR",
     traits(AttrSizedOperandSegments)

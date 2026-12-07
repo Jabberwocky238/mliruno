@@ -11,7 +11,7 @@ use crate::{ParseError, PrintError, SsaCfg, mlir};
 #[mlir::op(
     "x86.nop_m",
     generic_only,
-    mcfmt = "0F 1F /0 | REX.W 0F 1F /0 | 66 0F 1F /0",
+    mcfmt = "0F 1F /0 o32 | REX.W 0F 1F /0 | 66 0F 1F /0 o16",
     asmfmt = "nop m32 | nop m64 | nop m16",
     op_en = "M",
     traits(AttrSizedOperandSegments)

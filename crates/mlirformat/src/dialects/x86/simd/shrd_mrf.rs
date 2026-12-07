@@ -14,7 +14,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.shrd_mrf",
     generic_only,
-    mcfmt = "66 0F AD /r | 0F AD /r | REX.W 0F AD /r",
+    mcfmt = "66 0F AD /r o16 | 0F AD /r o32 | REX.W 0F AD /r",
     asmfmt = "shrd m16, r16, <cl> | shrd m32, r32, <cl> | shrd m64, r64, <cl>",
     op_en = "MRF",
     traits(AttrSizedOperandSegments)

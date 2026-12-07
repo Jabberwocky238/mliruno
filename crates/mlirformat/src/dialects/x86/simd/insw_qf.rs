@@ -13,7 +13,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.insw_qf",
     generic_only,
-    mcfmt = "66 6D | F3 66 6D | F2 66 6D",
+    mcfmt = "66 6D o16 | F3 66 6D o16 | F2 66 6D o16",
     asmfmt = "insw dstidx16, <dx> | rep insw dstidx16, <dx> | repne insw dstidx16, <dx>",
     op_en = "SF"
 )]

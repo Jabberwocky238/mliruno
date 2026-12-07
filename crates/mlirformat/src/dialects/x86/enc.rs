@@ -1,7 +1,7 @@
 //! 编码与解码的零件：ModRM / SIB / 位移、立即数（传统编码与 VEX / EVEX 共用；整条传统指令见 `sdm.rs`）。不是 op。
 //!
-//! 64 位模式里基址、变址为 32 位寄存器时出 `67` 前缀；32 位模式（`X86::i386`）只用 32 位寻址，没有 rip 相对，
-//! `[disp32]` 不带 SIB。不做 16 位寻址。
+//! 64 位模式里基址、变址为 32 位寄存器时出 `67` 前缀；32 位模式（`X86::i386`）缺省 32 位寻址，没有 rip 相对，
+//! `[disp32]` 不带 SIB；16 位寻址（`[bx + si]`）在 32 位模式出 `67`，16 位模式（`X86::code16`）是缺省、32 位寻址出 `67`。
 
 use alloc::format;
 use alloc::vec::Vec;
@@ -27,6 +27,8 @@ pub(super) struct MemPhys {
     pub(super) seg: Option<u8>,
     /// VSIB（gather / scatter）：变址是向量寄存器（0：通用寄存器；1 / 2 / 3：`xmm` / `ymm` / `zmm`，编号可到 31）
     pub(super) vsib: u8,
+    /// 16 位寻址：基址、变址是 `bx` / `bp` / `si` / `di`（编号 3 / 5 / 6 / 7），位移至多 2 字节
+    pub(super) a16: bool,
 }
 
 impl MemPhys {
@@ -49,9 +51,13 @@ impl MemPhys {
         }
     }
 
-    /// 64 位模式里要 `67` 前缀（32 位寻址）
-    pub(super) fn addr32_prefix(&self, m32: bool) -> bool {
-        self.a32 && !m32
+    /// 要 `67` 前缀：寻址宽度不是模式的缺省（`bits`：64 / 32 / 16）
+    pub(super) fn addr_prefix(&self, bits: u8) -> bool {
+        match bits {
+            16 => self.a32,
+            32 => self.a16,
+            _ => self.a32,
+        }
     }
 }
 
@@ -73,10 +79,55 @@ fn canonical_disp_len(base: Option<u8>, rip: bool, disp: &Disp) -> u8 {
     }
 }
 
+/// 16 位寻址的 r/m（mod 00..10 时）：基址、变址的组合（编号 bx 3、bp 5、si 6、di 7）
+const RM16: [(Option<u8>, Option<u8>); 8] = [(Some(3), Some(6)), (Some(3), Some(7)), (Some(5), Some(6)), (Some(5), Some(7)), (Some(6), None), (Some(7), None), (Some(5), None), (Some(3), None)];
+
+/// 写 16 位寻址的 ModRM 与位移
+fn write_modrm16<'m>(b: &mut Vec<u8>, reg: u8, m: &'m MemPhys, op: &str) -> Result<Option<(usize, FixupKind, &'m Symbol)>, PrintError> {
+    let v = match &m.disp {
+        Disp::Imm(v) => *v,
+        Disp::Symbol(_) => return Err(PrintError::new(format!("{op}: 16 位寻址不支持符号位移"))),
+    };
+    if !(-32768..=65535).contains(&v) {
+        return Err(PrintError::new(format!("{op}: 位移 {v} 超出 16 位")));
+    }
+    // `[si + bx]` 与 `[bx + si]` 同；只有一个寄存器时放在基址
+    let (x, y) = match (m.base, m.index) {
+        (Some(p), Some(q)) if matches!(p, 6 | 7) => (Some(q), Some(p)),
+        (None, Some(q)) => (Some(q), None),
+        other => other,
+    };
+    if x.is_none() {
+        // [disp16]：mod 00、r/m 110
+        b.push((reg & 7) << 3 | 6);
+        b.extend_from_slice(&(v as u16).to_le_bytes());
+        return Ok(None);
+    }
+    let Some(rm) = RM16.iter().position(|c| *c == (x, y)) else {
+        return Err(PrintError::new(format!("{op}: 16 位寻址只能是 bx / bp 加 si / di 的组合")));
+    };
+    let canon = if v == 0 && rm != 6 { 0 } else if i8::try_from(v).is_ok() { 1 } else { 2 };
+    let len = match m.disp_len {
+        0 => canon,
+        4 => 2,
+        n => n,
+    };
+    if (len == 1 && i8::try_from(v).is_err()) || (len == 0 && (v != 0 || rm == 6)) || m.index.is_some() && m.scale != 1 {
+        return Err(PrintError::new(format!("{op}: 16 位寻址的位移 / 倍数不对")));
+    }
+    b.push(len.min(2) << 6 | (reg & 7) << 3 | rm as u8);
+    match len {
+        0 => {}
+        1 => b.push(v as u8),
+        _ => b.extend_from_slice(&(v as u16).to_le_bytes()),
+    }
+    Ok(None)
+}
+
 /// 写 ModRM（及 SIB、位移）：`reg` 为 reg 字段（只取低 3 位）。返回位移里符号要登记的 fixup（字节位置、种类、符号）。
 /// 传统编码与 VEX / EVEX 共用。
-/// `m32`：32 位模式。
-pub(super) fn write_modrm<'m>(b: &mut Vec<u8>, reg: u8, rm: &'m Rm, m32: bool, op: &str) -> Result<Option<(usize, FixupKind, &'m Symbol)>, PrintError> {
+/// `bits`：模式（64 / 32 / 16）。
+pub(super) fn write_modrm<'m>(b: &mut Vec<u8>, reg: u8, rm: &'m Rm, bits: u8, op: &str) -> Result<Option<(usize, FixupKind, &'m Symbol)>, PrintError> {
     let m = match rm {
         Rm::Reg(r) => {
             b.push(0xC0 | (reg & 7) << 3 | (r & 7));
@@ -84,6 +135,15 @@ pub(super) fn write_modrm<'m>(b: &mut Vec<u8>, reg: u8, rm: &'m Rm, m32: bool, o
         }
         Rm::Mem(m) => m,
     };
+    let m32 = bits != 64;
+    // 定寻址宽度的寄存器（VSIB 的向量变址不算）
+    let regs = m.base.is_some() || (m.index.is_some() && m.vsib == 0);
+    if m.a16 || (bits == 16 && !regs && !m.a32 && !m.sib && m.vsib == 0) {
+        if !m32 || m.rip || m.sib || m.vsib != 0 {
+            return Err(PrintError::new(format!("{op}: 64 位模式没有 16 位寻址")));
+        }
+        return write_modrm16(b, reg, m, op);
+    }
     let len = if m.disp_len != 0 { m.disp_len } else { canonical_disp_len(m.base, m.rip, &m.disp) };
     let v = match &m.disp {
         Disp::Imm(v) => *v,
@@ -93,8 +153,6 @@ pub(super) fn write_modrm<'m>(b: &mut Vec<u8>, reg: u8, rm: &'m Rm, m32: bool, o
     if (len == 1 && i8::try_from(v).is_err()) || !(i64::from(i32::MIN)..=i64::from(u32::MAX)).contains(&v) {
         return Err(PrintError::new(format!("{op}: 位移 {v} 超出 {} 字节", len)));
     }
-    // 定寻址宽度的寄存器（VSIB 的向量变址不算）
-    let regs = m.base.is_some() || (m.index.is_some() && m.vsib == 0);
     if m32 && (m.rip || (regs && !m.a32) || m.base.is_some_and(|r| r > 7) || m.index.is_some_and(|r| r > 7)) {
         return Err(PrintError::new(format!("{op}: 32 位模式只能用 eax..edi 寻址，没有 rip 相对")));
     }
@@ -135,9 +193,13 @@ pub(super) fn write_modrm<'m>(b: &mut Vec<u8>, reg: u8, rm: &'m Rm, m32: bool, o
     Ok(fixup)
 }
 
-/// 读 ModRM（及 SIB、位移）：返回 reg 字段（含 REX.R）、r/m、字节数。`m32`：32 位模式（32 位寻址）。
-/// `vsib`：r/m 是 VSIB 内存（见 [`MemPhys::vsib`]），须带 SIB，变址字段 100 也是寄存器
-pub(super) fn modrm(b: &[u8], rex: u8, m32: bool, vsib: u8) -> Option<(u8, Rm, usize)> {
+/// 读 ModRM（及 SIB、位移）：返回 reg 字段（含 REX.R）、r/m、字节数。`bits`：寻址宽度（64；32：32 位模式的缺省；
+/// 16：16 位寻址）。`vsib`：r/m 是 VSIB 内存（见 [`MemPhys::vsib`]），须带 SIB，变址字段 100 也是寄存器
+pub(super) fn modrm(b: &[u8], rex: u8, bits: u8, vsib: u8) -> Option<(u8, Rm, usize)> {
+    if bits == 16 && b.first().is_some_and(|m| m >> 6 != 3) {
+        return modrm16(b);
+    }
+    let m32 = bits != 64;
     let m = *b.first()?;
     let (md, reg, rm) = (m >> 6, (m >> 3 & 7) | (rex >> 2 & 1) << 3, m & 7);
     let (rx, rb) = ((rex >> 1 & 1) << 3, (rex & 1) << 3);
@@ -145,7 +207,7 @@ pub(super) fn modrm(b: &[u8], rex: u8, m32: bool, vsib: u8) -> Option<(u8, Rm, u
         return Some((reg, Rm::Reg(rm | rb), 1));
     }
     let mut len = 1;
-    let mut mp = MemPhys { base: None, index: None, scale: 1, disp: Disp::Imm(0), rip: false, disp_len: 0, sib: false, a32: false, seg: None, vsib };
+    let mut mp = MemPhys { base: None, index: None, scale: 1, disp: Disp::Imm(0), rip: false, disp_len: 0, sib: false, a32: false, seg: None, vsib, a16: false };
     if vsib != 0 && rm != 4 {
         return None;
     }
@@ -187,6 +249,33 @@ pub(super) fn modrm(b: &[u8], rex: u8, m32: bool, vsib: u8) -> Option<(u8, Rm, u
         mp.disp_len = dlen;
     }
     Some((reg, Rm::Mem(mp), len))
+}
+
+/// 读 16 位寻址的 ModRM 与位移（mod 不是 11）
+fn modrm16(b: &[u8]) -> Option<(u8, Rm, usize)> {
+    let m = *b.first()?;
+    let (md, reg, rm) = (m >> 6, m >> 3 & 7, usize::from(m & 7));
+    let mut mp = MemPhys { base: None, index: None, scale: 1, disp: Disp::Imm(0), rip: false, disp_len: 0, sib: false, a32: false, seg: None, vsib: 0, a16: true };
+    let dlen = match (md, rm) {
+        (0, 6) => 2,
+        (0, _) => 0,
+        (1, _) => 1,
+        _ => 2,
+    };
+    if !(md == 0 && rm == 6) {
+        (mp.base, mp.index) = RM16[rm];
+    }
+    let v = match dlen {
+        0 => 0,
+        1 => i64::from(*b.get(1)? as i8),
+        _ => i64::from(i16::from_le_bytes([*b.get(1)?, *b.get(2)?])),
+    };
+    mp.disp = Disp::Imm(v);
+    let canon = if mp.base.is_none() { 2 } else if v == 0 && !(md != 0 && rm == 6) { 0 } else if i8::try_from(v).is_ok() { 1 } else { 2 };
+    if dlen != canon {
+        mp.disp_len = dlen;
+    }
+    Some((reg, Rm::Mem(mp), 1 + dlen as usize))
 }
 
 /// 读 `n` 字节的小端立即数，按有符号扩展

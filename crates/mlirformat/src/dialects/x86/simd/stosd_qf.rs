@@ -13,7 +13,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.stosd_qf",
     generic_only,
-    mcfmt = "AB | F3 AB | F2 AB",
+    mcfmt = "AB o32 | F3 AB o32 | F2 AB o32",
     asmfmt = "stosd dstidx32, <eax> | rep stosd dstidx32, <eax> | repne stosd dstidx32, <eax>",
     op_en = "SF"
 )]

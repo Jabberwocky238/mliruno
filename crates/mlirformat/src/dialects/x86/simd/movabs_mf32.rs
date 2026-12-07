@@ -13,7 +13,7 @@ use crate::{ParseError, PrintError, SsaCfg, mlir};
 #[mlir::op(
     "x86.movabs_mf32",
     generic_only,
-    mcfmt = "A3 io",
+    mcfmt = "A3 io o32",
     asmfmt = "movabs m32, <eax>",
     op_en = "AF",
     traits(AttrSizedOperandSegments)

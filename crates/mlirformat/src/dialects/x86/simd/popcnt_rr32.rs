@@ -13,7 +13,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.popcnt_rr32",
     generic_only,
-    mcfmt = "F3 0F B8 /r",
+    mcfmt = "F3 0F B8 /r o32",
     asmfmt = "popcnt r32, r32",
     op_en = "RM"
 )]

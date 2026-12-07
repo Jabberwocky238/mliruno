@@ -267,6 +267,11 @@ impl X86 {
         Self { mode: sdm::MODE32, ..Self::default() }
     }
 
+    /// 16 位模式（`-code16` 三元组）：16 位操作数与 16 位寻址为缺省，32 位的要 `66` / `67`
+    pub fn code16() -> Self {
+        Self { mode: sdm::MODE16, ..Self::default() }
+    }
+
     /// 注册上游 MLIR x86 方言的向量 op（`x86.avx*`、`x86.amx.*`）
     pub fn register_vector(&mut self) -> &mut Self {
         self.register_op::<TileLoadOp>();

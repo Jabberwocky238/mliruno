@@ -13,7 +13,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.scasd_fq",
     generic_only,
-    mcfmt = "AF | F3 AF | F2 AF",
+    mcfmt = "AF o32 | F3 AF o32 | F2 AF o32",
     asmfmt = "scasd <eax>, dstidx32 | rep scasd <eax>, dstidx32 | repne scasd <eax>, dstidx32",
     op_en = "FS"
 )]

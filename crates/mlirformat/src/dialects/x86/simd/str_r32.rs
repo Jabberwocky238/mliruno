@@ -11,7 +11,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.str_r32",
     generic_only,
-    mcfmt = "0F 00 /1",
+    mcfmt = "0F 00 /1 o32",
     asmfmt = "str r32",
     op_en = "M"
 )]

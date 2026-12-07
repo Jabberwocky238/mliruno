@@ -103,9 +103,8 @@ impl Arch {
                 d.add(X86::default());
                 ("x86", "#")
             }
-            // 16 位模式（`-code16`）不做
-            "i386" | "i486" | "i586" | "i686" if !triple.ends_with("code16") => {
-                d.add(X86::i386());
+            "i386" | "i486" | "i586" | "i686" => {
+                d.add(if triple.ends_with("code16") { X86::code16() } else { X86::i386() });
                 ("x86", "#")
             }
             _ => return Err(format!("不支持的三元组 `{triple}`")),

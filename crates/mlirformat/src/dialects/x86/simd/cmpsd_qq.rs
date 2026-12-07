@@ -13,7 +13,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.cmpsd_qq",
     generic_only,
-    mcfmt = "A7 | F3 A7 | F2 A7",
+    mcfmt = "A7 o32 | F3 A7 o32 | F2 A7 o32",
     asmfmt = "cmpsd srcidx32, dstidx32 | rep cmpsd srcidx32, dstidx32 | repne cmpsd srcidx32, dstidx32",
     op_en = "SS"
 )]

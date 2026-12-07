@@ -13,7 +13,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.push_i64",
     generic_only,
-    mcfmt = "68 id | 6A ib",
+    mcfmt = "68 id o32 | 6A ib o32",
     asmfmt = "push imm64 | push imm64",
     op_en = "I"
 )]

@@ -15,7 +15,7 @@ use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, ParseError, Pri
 #[mlir::op(
     "x86.call",
     generic_only,
-    mcfmt = "E8 cd",
+    mcfmt = "E8 cd o32",
     op_en = "D"
 )]
 #[derive(PartialEq)]

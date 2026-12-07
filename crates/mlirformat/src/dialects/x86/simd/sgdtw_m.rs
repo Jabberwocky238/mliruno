@@ -11,7 +11,7 @@ use crate::{ParseError, PrintError, SsaCfg, mlir};
 #[mlir::op(
     "x86.sgdtw_m",
     generic_only,
-    mcfmt = "66 0F 01 /0 N.E.",
+    mcfmt = "66 0F 01 /0 o16 N.E.",
     asmfmt = "sgdtw m",
     op_en = "M",
     traits(AttrSizedOperandSegments)

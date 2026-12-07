@@ -11,7 +11,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.in_fi32",
     generic_only,
-    mcfmt = "E5 ib",
+    mcfmt = "E5 ib o32",
     asmfmt = "in <eax>, imm8",
     op_en = "FI"
 )]

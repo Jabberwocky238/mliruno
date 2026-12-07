@@ -14,7 +14,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.lar_rm32",
     generic_only,
-    mcfmt = "0F 02 /r",
+    mcfmt = "0F 02 /r o32",
     asmfmt = "lar r32, m16",
     op_en = "RM",
     traits(AttrSizedOperandSegments)

@@ -22,7 +22,7 @@ use mlircontext::{Type, ValueId};
 
 use super::common::asm_int;
 use super::enc::{MemPhys, Rm, imm as read_imm, modrm, write_modrm};
-use super::fixups::{PLT32, REL8, REL32};
+use super::fixups::{PLT32, REL8, REL16, REL32};
 use super::mem::{Disp, Mem, SEGS, asm_disp_hint};
 use super::reg::{Gpr, Size};
 use super::symbol::Symbol;
@@ -359,6 +359,8 @@ pub(super) struct Row {
     pub(super) ops: &'static [Opnd],
     /// Instruction 列的修饰（[`MASK`] [`ZERO`] [`ER`] [`SAE`]）
     pub(super) deco: u8,
+    /// 操作数宽度属性：16 / 32（16 位模式里 `66` 的有无据此翻转：16 不出、32 出）；0：与宽度无关
+    pub(super) osz: u8,
     /// EVEX disp8*N 的 N（0：按内存宽度 / 广播元素定，见 [`disp_n`]；宏参数 `disp8n`）
     pub(super) n: u8,
     /// 立即数是比较谓词、可写进助记符（宏按助记符定）
@@ -401,10 +403,52 @@ pub(super) struct Args {
     pub(super) ext: Ext,
     /// 32 位模式（[`MODE32`]；op 不填，编码、解码、汇编读入时按方言的模式定）
     pub(super) m32: bool,
+    /// 16 位模式（[`MODE16`]；`m32` 同时为真：没有 REX）
+    pub(super) m16: bool,
+}
+
+impl Args {
+    /// 按方言的机器模式（[`crate::Dialect::mode`]）定 `m32` / `m16`
+    fn in_mode(&self, mode: u32) -> Self {
+        Self { m32: mode == MODE32 || mode == MODE16, m16: mode == MODE16, ..self.clone() }
+    }
+
+    /// 模式的缺省地址宽度：64 / 32 / 16
+    fn bits(&self) -> u8 {
+        if self.m16 {
+            16
+        } else if self.m32 {
+            32
+        } else {
+            64
+        }
+    }
+}
+
+/// 行 `r` 在这个模式下的前缀：16 位模式里 16 位操作不带 `66`，32 位操作反而要 `66`
+fn row_prefix(r: &Row, m16: bool) -> Vec<u8> {
+    let mut p = r.prefix.to_vec();
+    if m16 {
+        match r.osz {
+            16 => {
+                if let Some(i) = p.iter().position(|x| *x == 0x66) {
+                    p.remove(i);
+                }
+            }
+            32 if !p.contains(&0x66) => {
+                let at = usize::from(p.first() == Some(&0xF0));
+                p.insert(at, 0x66);
+            }
+            _ => {}
+        }
+    }
+    p
 }
 
 /// x86 方言的机器模式（[`crate::Dialect::mode`]）：32 位保护模式。其余为 64 位模式
 pub(super) const MODE32: u32 = 32;
+/// 16 位模式（`-code16`）
+pub(super) const MODE16: u32 = 16;
 
 /// 解码的结果
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -693,27 +737,29 @@ fn bytes(r: &Row, a: &Args, op: &str) -> Result<(Vec<u8>, Vec<Pending>), PrintEr
     }
     let mut b = Vec::with_capacity(16);
     let mut fixups = Vec::new();
+    let prefix = row_prefix(r, a.m16);
+    let mode = a.bits();
     if let Some(Arg::Mem(m)) = arg(r, a, Slot::Rm).or_else(|| arg(r, a, Slot::Moffs)) {
         // `lock`（F0）最前，段超越、`67` 随后（同 llvm-mc：`F0 65 67 66 01 ..`）
-        let lock = usize::from(r.prefix.first() == Some(&0xF0));
-        b.extend_from_slice(&r.prefix[..lock]);
+        let lock = usize::from(prefix.first() == Some(&0xF0));
+        b.extend_from_slice(&prefix[..lock]);
         if let Some(s) = m.seg_prefix() {
             b.push(s);
         }
-        if m.addr32_prefix(a.m32) || (a32_row(r) && !a.m32) {
+        if m.addr_prefix(mode) || (a32_row(r) && mode != 32) {
             b.push(0x67);
         }
-        b.extend(r.prefix[lock..].iter().filter(|x| **x != 0x67));
+        b.extend(prefix[lock..].iter().filter(|x| **x != 0x67));
     } else if r.en.contains(&Slot::Str) {
         // 串指令：`rep` / `repne`、`67`、源的段超越、`66`（同 llvm-mc：`F3 67 64 66 A5`）
         let strs: Vec<&MemPhys> = a.ops.iter().zip(r.en).filter(|(_, s)| **s == Slot::Str).filter_map(|(x, _)| if let Arg::Mem(m) = x { Some(m) } else { None }).collect();
-        let a32 = strs.first().is_some_and(|m| m.a32);
-        if strs.iter().any(|m| m.a32 != a32) || (a.m32 && !a32) {
-            return Err(PrintError::new(format!("{op}: 串指令的两个操作数地址宽度须相同（32 位模式不支持 16 位寻址）")));
+        let first = strs.first().copied();
+        if strs.iter().any(|m| (m.a32, m.a16) != first.map_or((false, false), |f| (f.a32, f.a16))) {
+            return Err(PrintError::new(format!("{op}: 串指令的两个操作数地址宽度须相同")));
         }
-        let rep = r.prefix.iter().take_while(|p| matches!(p, 0xF2 | 0xF3)).count();
-        b.extend_from_slice(&r.prefix[..rep]);
-        if a32 && !a.m32 {
+        let rep = prefix.iter().take_while(|p| matches!(p, 0xF2 | 0xF3)).count();
+        b.extend_from_slice(&prefix[..rep]);
+        if first.is_some_and(|m| m.addr_prefix(mode)) {
             b.push(0x67);
         }
         let src = r.en.iter().zip(r.ops).zip(&a.ops).find_map(|((s, c), x)| match (s, c, x) {
@@ -722,10 +768,10 @@ fn bytes(r: &Row, a: &Args, op: &str) -> Result<(Vec<u8>, Vec<Pending>), PrintEr
             _ => None,
         });
         b.extend(src);
-        b.extend_from_slice(&r.prefix[rep..]);
+        b.extend_from_slice(&prefix[rep..]);
     } else {
-        // 地址宽度由寄存器定的行（`umonitor eax`）：`67` 只在 64 位模式出
-        b.extend(r.prefix.iter().filter(|x| **x != 0x67 || !a.m32));
+        // 地址宽度由寄存器定的行（`umonitor eax`）：`67` 只在 32 位模式不出
+        b.extend(prefix.iter().filter(|x| **x != 0x67 || mode != 32));
     }
     let reg_num = |x: Option<&Arg>| match x {
         Some(Arg::Reg(n)) => Some(*n),
@@ -767,7 +813,7 @@ fn bytes(r: &Row, a: &Args, op: &str) -> Result<(Vec<u8>, Vec<Pending>), PrintEr
     }
     if r.reg != RegField::None {
         let rm = rm.ok_or_else(|| PrintError::new(format!("{op}: ModRM.r/m 缺操作数")))?;
-        if let Some((at, kind, s)) = write_modrm(&mut b, reg, &rm, a.m32, op)? {
+        if let Some((at, kind, s)) = write_modrm(&mut b, reg, &rm, mode, op)? {
             fixups.push((at, kind, Target::Symbol(s.name.clone()), s.addend));
         }
     }
@@ -776,22 +822,24 @@ fn bytes(r: &Row, a: &Args, op: &str) -> Result<(Vec<u8>, Vec<Pending>), PrintEr
         (ImmKind::None, ..) => {}
         (k, ..) if r.en.contains(&Slot::Moffs) => {
             let Some(Arg::Mem(MemPhys { disp: Disp::Imm(v), .. })) = arg(r, a, Slot::Moffs) else { return Err(PrintError::new(format!("{op}: 缺绝对地址"))) };
-            b.extend_from_slice(&v.to_le_bytes()[..k.len()]);
+            b.extend_from_slice(&v.to_le_bytes()[..moffs_len(k, a, arg(r, a, Slot::Moffs))]);
         }
         (k @ (ImmKind::Ib | ImmKind::Iw | ImmKind::Id | ImmKind::Io), Some(Arg::Imm(v)), _) => b.extend_from_slice(&v.to_le_bytes()[..k.len()]),
         (k @ (ImmKind::Cb | ImmKind::Cd), _, Some(Arg::Rel(t))) => {
+            // 16 位模式的 `cd` 是 rel16
+            let n = if k == ImmKind::Cd && a.m16 && r.osz != 32 { 2 } else { k.len() };
             let v = match t {
                 Rel::Offset(v) => *v,
                 Rel::Block(blk) => {
-                    fixups.push((at, if k == ImmKind::Cb { REL8 } else { REL32 }, Target::Block(*blk), 0));
+                    fixups.push((at, if k == ImmKind::Cb { REL8 } else if n == 2 { REL16 } else { REL32 }, Target::Block(*blk), 0));
                     0
                 }
                 Rel::Symbol(s) => {
-                    fixups.push((at, PLT32, Target::Symbol(s.name.clone()), s.addend));
+                    fixups.push((at, if n == 2 { REL16 } else { PLT32 }, Target::Symbol(s.name.clone()), s.addend));
                     0
                 }
             };
-            b.extend_from_slice(&v.to_le_bytes()[..k.len()]);
+            b.extend_from_slice(&v.to_le_bytes()[..n]);
         }
         _ => return Err(PrintError::new(format!("{op}: 缺立即数 / 位移"))),
     }
@@ -865,13 +913,23 @@ fn raw(r: &Row, a: &Args, op: &str) -> Result<Raw, PrintError> {
         imm,
         n,
         m32: a.m32,
+        m16: a.m16,
         vex3: a.ext.vex3,
     })
 }
 
+/// moffs 的字节数：行的 `id` / `io`；16 位寻址（16 位模式不带 `67`，或 32 位模式带 `67`）为 2
+fn moffs_len(k: ImmKind, a: &Args, m: Option<&Arg>) -> usize {
+    let a16 = match m {
+        Some(Arg::Mem(m)) => m.a16 || (a.m16 && !m.a32),
+        _ => a.m16,
+    };
+    if a16 { 2 } else { k.len() }
+}
+
 /// 编码：取一行（见 [`choose`]）写出
 pub(super) fn encode(rows: &[Row], a: &Args, out: &mut McOut, op: &str) -> Result<(), PrintError> {
-    let a = &Args { m32: out.mode("x86") == MODE32, ..a.clone() };
+    let a = &a.in_mode(out.mode("x86"));
     let i = choose(rows, a, op)?;
     let (b, fixups) = bytes(&rows[i], a, op)?;
     out.bytes(&b);
@@ -897,12 +955,23 @@ fn row_cls(r: &Row) -> Vec<Opnd> {
 }
 
 /// 按行 `r` 读 `b`：给出操作数、条件码、掩码等与字节数（不合这一行为 `None`）
-fn read_row(r: &Row, b: &[u8], m32: bool) -> Option<(Vec<Arg>, u8, Ext, usize)> {
+///
+/// `mode` 只看 `m32` / `m16`；`a67`：前缀串里有 `67`（64 位模式照 64 位读，由 `decode` 补记 32 位寻址）
+fn read_row(r: &Row, b: &[u8], mode: &Args, a67: bool) -> Option<(Vec<Arg>, u8, Ext, usize)> {
+    let m32 = mode.m32;
+    // 读 ModRM 用的地址宽度
+    let abits = match (mode.bits(), a67) {
+        (64, _) => 64,
+        (32, true) => 16,
+        (16, true) => 32,
+        (bits, _) => bits,
+    };
     if r.vx.esc != Esc::Legacy {
-        return read_vrow(r, b, m32);
+        return read_vrow(r, b, abits);
     }
     // 行里的 `67`（地址宽度由寄存器定的行）由 `decode` 从前缀串里取走，这里不比
-    let pre = r.prefix.iter().filter(|x| **x != 0x67);
+    let prefix = row_prefix(r, mode.m16);
+    let pre = prefix.iter().filter(|x| **x != 0x67);
     let mut at = pre.clone().count();
     if !b.get(..at)?.iter().eq(pre) {
         return None;
@@ -934,7 +1003,7 @@ fn read_row(r: &Row, b: &[u8], m32: bool) -> Option<(Vec<Arg>, u8, Ext, usize)> 
     let mut reg = None;
     let mut rm = None;
     if r.reg != RegField::None {
-        let (rg, m, len) = modrm(b.get(at..)?, rex, m32, 0)?;
+        let (rg, m, len) = modrm(b.get(at..)?, rex, abits, 0)?;
         if let RegField::Digit(d) = r.reg
             && rg != d
         {
@@ -947,8 +1016,15 @@ fn read_row(r: &Row, b: &[u8], m32: bool) -> Option<(Vec<Arg>, u8, Ext, usize)> 
     let imm = match r.imm {
         ImmKind::None => None,
         k => {
-            let v = read_imm(b.get(at..)?, k.len())?;
-            at += k.len();
+            let n = if r.en.contains(&Slot::Moffs) && abits == 16 {
+                2
+            } else if k == ImmKind::Cd && mode.m16 && r.osz != 32 {
+                2
+            } else {
+                k.len()
+            };
+            let v = read_imm(b.get(at..)?, n)?;
+            at += n;
             Some(v)
         }
     };
@@ -960,7 +1036,7 @@ fn read_row(r: &Row, b: &[u8], m32: bool) -> Option<(Vec<Arg>, u8, Ext, usize)> 
             Slot::Str => {
                 let dst = matches!(r.ops.get(i), Some(Opnd::Str(_, true)));
                 let base = Some(if dst { 7 } else { 6 });
-                Some(Arg::Mem(MemPhys { base, index: None, scale: 1, disp: Disp::Imm(0), rip: false, disp_len: 0, sib: false, a32: m32, seg: dst.then_some(0), vsib: 0 }))
+                Some(Arg::Mem(MemPhys { base, index: None, scale: 1, disp: Disp::Imm(0), rip: false, disp_len: 0, sib: false, a32: abits == 32, seg: dst.then_some(0), vsib: 0, a16: abits == 16 }))
             }
             Slot::Reg => Some(Arg::Reg(reg?)),
             Slot::Rm => Some(match rm.clone()? {
@@ -981,8 +1057,8 @@ fn read_row(r: &Row, b: &[u8], m32: bool) -> Option<(Vec<Arg>, u8, Ext, usize)> 
             Slot::Fixed => Some(Arg::Imm(0)),
             // 4 字节地址按无符号（同 llvm-mc）
             Slot::Moffs => {
-                let v = if r.imm == ImmKind::Id { i64::from(imm? as u32) } else { imm? };
-                Some(Arg::Mem(MemPhys { base: None, index: None, scale: 1, disp: Disp::Imm(v), rip: false, disp_len: 0, sib: false, a32: false, seg: None, vsib: 0 }))
+                let v = if abits == 16 { i64::from(imm? as u16) } else if r.imm == ImmKind::Id { i64::from(imm? as u32) } else { imm? };
+                Some(Arg::Mem(MemPhys { base: None, index: None, scale: 1, disp: Disp::Imm(v), rip: false, disp_len: 0, sib: false, a32: false, seg: None, vsib: 0, a16: abits == 16 && !mode.m16 }))
             }
             Slot::V | Slot::Is4 => None,
         })
@@ -991,11 +1067,11 @@ fn read_row(r: &Row, b: &[u8], m32: bool) -> Option<(Vec<Arg>, u8, Ext, usize)> 
 }
 
 /// 按 VEX / EVEX 行 `r` 读 `b`
-fn read_vrow(r: &Row, b: &[u8], m32: bool) -> Option<(Vec<Arg>, u8, Ext, usize)> {
+fn read_vrow(r: &Row, b: &[u8], abits: u8) -> Option<(Vec<Arg>, u8, Ext, usize)> {
     let long = matches!(r.imm, ImmKind::Iw | ImmKind::Id);
     let has_imm = r.imm != ImmKind::None && !long;
     let vsib = r.en.iter().position(|s| *s == Slot::Rm).and_then(|i| r.ops.get(i)).map_or(0, |c| if let Opnd::VM(_, l) = c { l + 1 } else { 0 });
-    let (mut raw, mut len) = vex_decode(b, has_imm, 1, m32, vsib)?;
+    let (mut raw, mut len) = vex_decode(b, has_imm, 1, abits, vsib)?;
     let mut wide = None;
     if long {
         wide = Some(read_imm(b.get(len..)?, r.imm.len())?);
@@ -1076,7 +1152,7 @@ fn read_vrow(r: &Row, b: &[u8], m32: bool) -> Option<(Vec<Arg>, u8, Ext, usize)>
 /// 解码：依次试各行，读得出、按同一行重新编码逐字节一致的第一行
 pub(super) fn decode(rows: &[Row], p: &McCursor<'_>, op: &str) -> Result<Decoded, ParseError> {
     let all = p.peek_bytes();
-    let m32 = p.mode() == MODE32;
+    let mode = Args::default().in_mode(p.mode());
     // 开头的前缀串里取出段超越与 `67`（64 位模式里是 32 位寻址），其余（`66` `F2` `F3`）照样按行读
     let (mut seg, mut a67, mut skipped) = (None, false, 0);
     let mut b: Vec<u8> = Vec::with_capacity(all.len());
@@ -1100,19 +1176,29 @@ pub(super) fn decode(rows: &[Row], p: &McCursor<'_>, op: &str) -> Result<Decoded
         }
         b.push(x);
     }
-    // 32 位模式里的 `67` 是 16 位寻址，还不支持
-    if a67 && m32 {
-        return p.err(format!("{op}: 不支持 16 位寻址"));
-    }
     for (i, r) in rows.iter().enumerate() {
-        let Some((mut ops, cc, ext, len)) = read_row(r, &b, m32) else { continue };
+        let Some((mut ops, cc, ext, len)) = read_row(r, &b, &mode, a67) else { continue };
         if let Some(s) = seg {
             // r/m 的内存，或串指令的源
             let at = r.en.iter().position(|x| matches!(x, Slot::Rm | Slot::Moffs)).or_else(|| r.en.iter().zip(r.ops).position(|(x, c)| *x == Slot::Str && matches!(c, Opnd::Str(_, false))));
             let Some(Arg::Mem(m)) = at.and_then(|k| ops.get_mut(k)) else { continue };
             m.seg = Some(s);
         }
-        if a67 {
+        if a67 && mode.m16 {
+            // 16 位模式里的 `67` 是 32 位寻址
+            for x in &mut ops {
+                if let Arg::Mem(m) = x
+                    && r.en.contains(&Slot::Rm)
+                {
+                    m.a32 = true;
+                }
+            }
+        } else if a67 && mode.m32 {
+            // 32 位模式里的 `67` 是 16 位寻址：由读出的 ModRM / 串 / moffs 定；寄存器定宽的行不收
+            if a32_row(r) {
+                continue;
+            }
+        } else if a67 {
             let mut regs = false;
             for x in &mut ops {
                 if let Arg::Mem(m) = x {
@@ -1131,11 +1217,11 @@ pub(super) fn decode(rows: &[Row], p: &McCursor<'_>, op: &str) -> Result<Decoded
             if !regs && !a32_row(r) {
                 continue;
             }
-        } else if a32_row(r) && !m32 {
+        } else if a32_row(r) && mode.bits() != 32 {
             continue;
         }
         let len = len + skipped;
-        let a = Args { size: r.size, ops, cc, row: Some(i), falls: None, ext, m32 };
+        let a = Args { size: r.size, ops, cc, row: Some(i), falls: None, ext, ..mode.clone() };
         if bytes(r, &a, op).is_ok_and(|(again, _)| again == all[..len]) {
             let canonical = choose(rows, &Args { row: None, ..a.clone() }, op) == Ok(i);
             return Ok(Decoded { row: i, canonical, size: r.size, ops: a.ops, cc, len, ext: a.ext });
@@ -1403,7 +1489,7 @@ pub(super) fn asm_parse(rows: &[Row], p: &mut AsmCursor<'_>, op: &str) -> Result
                 (c, _) => *c,
             })
             .collect();
-        let a = Args { size: r.size, ops: ops.iter().map(|(_, x)| x.clone()).collect(), row: force.map(|_| i), ext: Ext { cls, ..e.clone() }, m32: p.mode() == MODE32, ..Args::default() };
+        let a = Args { size: r.size, ops: ops.iter().map(|(_, x)| x.clone()).collect(), row: force.map(|_| i), ext: Ext { cls, ..e.clone() }, ..Args::default().in_mode(p.mode()) };
         if bytes(r, &a, op).is_err() {
             continue;
         }
@@ -1429,7 +1515,7 @@ pub(super) fn asm_parse(rows: &[Row], p: &mut AsmCursor<'_>, op: &str) -> Result
 /// 汇编打印（行带 Instruction 列的 op）：按编码时会取的那行写
 pub(super) fn asm_print(rows: &[Row], a: &Args, p: &AsmPrinter, op: &str) -> Result<String, PrintError> {
     // 按方言的模式取行；不知道模式时（单条打印）64 位模式编不了的（`N.E.` 的行、32 位寻址的绝对地址）按 32 位模式取行
-    let a = &Args { m32: p.mode("x86") == MODE32, ..a.clone() };
+    let a = &a.in_mode(p.mode("x86"));
     let m32 = Args { m32: true, ..a.clone() };
     let a = if choose(rows, a, op).is_ok() { a } else { &m32 };
     let i = choose(rows, a, op)?;
@@ -1500,7 +1586,7 @@ mod tests {
     use super::*;
 
     const fn row(opcode: &'static [u8], reg: RegField, imm: ImmKind, en: &'static [Slot]) -> Row {
-        Row { size: 32, prefix: &[], w: false, opcode, plus: Plus::None, reg, imm, en, vx: LEGACY, mnemonic: "", ops: &[], deco: 0, n: 0, cc: Cc::None }
+        Row { size: 32, prefix: &[], w: false, opcode, plus: Plus::None, reg, imm, en, vx: LEGACY, mnemonic: "", ops: &[], deco: 0, osz: 32, n: 0, cc: Cc::None }
     }
 
     const ADD: [Row; 3] = [

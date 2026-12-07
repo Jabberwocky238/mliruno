@@ -13,7 +13,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.popaw",
     generic_only,
-    mcfmt = "66 61 N.E.",
+    mcfmt = "66 61 o16 N.E.",
     asmfmt = "popaw ",
     op_en = "ZO"
 )]

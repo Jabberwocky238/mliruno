@@ -14,7 +14,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.imul_rmi32",
     generic_only,
-    mcfmt = "69 /r id | 6B /r ib",
+    mcfmt = "69 /r id o32 | 6B /r ib o32",
     asmfmt = "imul r32, m32, imm32 | imul r32, m32, imm32",
     op_en = "RMI",
     traits(AttrSizedOperandSegments)

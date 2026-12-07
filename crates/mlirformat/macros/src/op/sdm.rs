@@ -148,6 +148,8 @@ struct Row {
     is4: bool,
     /// `N.E.`：64 位模式里不能编码（只在 32 位模式用）
     ne64: bool,
+    /// 操作数宽度属性（16 位模式里 `66` 的有无据此翻转）：宽度前缀 `16:` / `32:`，或 `o16` / `o32`；0：与宽度无关
+    osz: u8,
 }
 
 fn op_en(s: &str) -> Result<Vec<Slot>, String> {
@@ -336,7 +338,7 @@ fn row(src: &str, default_en: &Option<Vec<Slot>>) -> Result<Row, String> {
     let norm = s.replace("+ ", "+");
     let toks: Vec<&str> = norm.split_whitespace().collect();
     let legacy = Vx { esc: Esc::Legacy, l: None, pp: 0, map: 0, w: None };
-    let mut r = Row { size, prefix: Vec::new(), w: false, opcode: Vec::new(), plus: Plus::None, reg: RegField::None, imm: Imm::None, en, vx: legacy, is4: false, ne64: false };
+    let mut r = Row { size, prefix: Vec::new(), w: false, opcode: Vec::new(), plus: Plus::None, reg: RegField::None, imm: Imm::None, en, vx: legacy, is4: false, ne64: false, osz: if matches!(size, 16 | 32) { size } else { 0 } };
     let mut i = 0;
     if toks.first().is_some_and(|t| t.starts_with("VEX.") || t.starts_with("XOP.") || t.starts_with("EVEX.")) {
         r.vx = vex_spec(toks[0])?;
@@ -380,6 +382,8 @@ fn row(src: &str, default_en: &Option<Vec<Slot>>) -> Result<Row, String> {
         match *t {
             "/r" if r.reg == RegField::None => r.reg = RegField::R,
             "N.E." => r.ne64 = true,
+            "o16" => r.osz = 16,
+            "o32" => r.osz = 32,
             "/is4" if !r.is4 && r.vx.esc != Esc::Legacy => r.is4 = true,
             d if d.len() == 2 && d.starts_with('/') && r.reg == RegField::None && matches!(d.as_bytes()[1], b'0'..=b'7') => r.reg = RegField::Digit(d.as_bytes()[1] - b'0'),
             "ib" | "iw" | "id" | "io" | "cb" | "cd" if r.imm == Imm::None => {
@@ -605,6 +609,7 @@ fn row_tokens(r: &Row, asm: Option<&AsmRow>, n: u8) -> TokenStream {
     };
     let (mnemonic, deco) = asm.map_or((String::new(), 0), |a| (a.mnemonic.clone(), a.deco));
     let deco = deco | if r.ne64 { NE64 } else { 0 };
+    let osz = r.osz;
     let cc = format_ident!("{}", cc_alias(r, &mnemonic).map_or("None", |c| c.0));
     let ops = asm.map(|a| &a.ops[..]).unwrap_or(&[]).iter().map(|o| match *o {
         Opnd::V(l) => quote!(super::sdm::Opnd::V(#l)),
@@ -638,6 +643,7 @@ fn row_tokens(r: &Row, asm: Option<&AsmRow>, n: u8) -> TokenStream {
             mnemonic: #mnemonic,
             ops: &[#(#ops),*],
             deco: #deco,
+            osz: #osz,
             n: #n,
             cc: super::sdm::Cc::#cc,
         }

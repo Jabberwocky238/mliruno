@@ -13,7 +13,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.bsr_rr",
     generic_only,
-    mcfmt = "66 0F BD /r | 0F BD /r | REX.W 0F BD /r",
+    mcfmt = "66 0F BD /r o16 | 0F BD /r o32 | REX.W 0F BD /r",
     asmfmt = "bsr r16, r16 | bsr r32, r32 | bsr r64, r64",
     op_en = "RM"
 )]
