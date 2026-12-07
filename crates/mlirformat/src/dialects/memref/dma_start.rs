@@ -73,14 +73,16 @@ impl IRPrint for DmaStartOp {
         let tag_rank = rank(&ty(tag));
         let end = (tag + 1 + tag_rank).min(vs.len());
         let at = |a: usize, b: usize| p.values(vs.get(a..b).unwrap_or(&[]));
+        // 操作数个数不对（未经校验的非法 op）时缺的位置留空，不越界
+        let one = |i: usize| vs.get(i).map(|v| p.value(*v)).unwrap_or_default();
         let mut out = format!(
             " {}[{}], {}[{}], {}, {}[{}]",
-            p.value(vs[0]),
+            one(0),
             at(1, dst),
-            p.value(vs[dst]),
+            one(dst),
             at(dst + 1, tag - 1),
-            p.value(vs[tag - 1]),
-            p.value(vs[tag]),
+            one(tag - 1),
+            one(tag),
             at(tag + 1, end)
         );
         if vs.len() > end {

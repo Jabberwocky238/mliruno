@@ -95,6 +95,16 @@ enum Expr {
     Call(String, Vec<Expr>),
 }
 
+impl Expr {
+    /// 用到的块参数个数：最大的 `argN` 加一
+    fn args_needed(&self) -> usize {
+        match self {
+            Expr::Arg(n) => n + 1,
+            Expr::Call(_, args) => args.iter().map(Expr::args_needed).max().unwrap_or(0),
+        }
+    }
+}
+
 /// 读一个表达式：`argN` 或 `name(e, ..)`
 fn expr(s: &mut &str) -> Result<Expr, String> {
     *s = s.trim_start();
@@ -203,8 +213,11 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
     let text = args.body.value();
     let mut s = text.as_str();
     let mut yields = Vec::new();
+    // 函数体用到的块参数个数（最大的 argN 加一）：操作数不够时读入报错，同 MLIR 的 `region expects N args, got M`
+    let mut need = 0usize;
     loop {
         let e = expr(&mut s).map_err(|m| Error::new(args.body.span(), m))?;
+        need = need.max(e.args_needed());
         yields.push(codegen(&e).map_err(|m| Error::new(args.body.span(), m))?);
         s = s.trim_start();
         match s.strip_prefix(',') {
@@ -301,7 +314,12 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
                 #(#prop_takes)*
                 #memo_add
                 #unsigned
-                let mut __b = ::mliruno::format::dialects::linalg::RegionBuilder::new(p, ssa, &__n.operand_types());
+                let __types = __n.operand_types();
+                if __types.len() < #need {
+                    p.ws();
+                    return p.err(::std::format!("region expects {} args, got {}", #need, __types.len()));
+                }
+                let mut __b = ::mliruno::format::dialects::linalg::RegionBuilder::new(p, ssa, &__types);
                 let __yields = ::std::vec![#(#yields),*];
                 let region = __b.finish(p, ssa, &__yields);
                 ::core::result::Result::Ok(Self {
