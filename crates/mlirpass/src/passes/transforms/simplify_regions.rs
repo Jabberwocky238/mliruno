@@ -616,7 +616,7 @@ impl Cluster {
         }
         for &b in &self.blocks {
             ssa.block_mut(b).replace_all_uses(leader);
-            ssa.erase_block(b);
+            ssa.block_mut(b).erase();
         }
         true
     }

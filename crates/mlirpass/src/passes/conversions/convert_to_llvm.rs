@@ -61,8 +61,8 @@ impl ConvertToLlvm {
         if !self.filter.is_empty() {
             return DIALECTS.iter().copied().filter(|d| self.filter.iter().any(|f| f == d)).collect();
         }
-        let present: Vec<OpId> = ssa.preorder(op).collect();
-        DIALECTS.iter().copied().filter(|d| present.iter().any(|&o| ssa.name(o).split_once('.').is_some_and(|(ns, _)| ns == *d))).collect()
+        let present: Vec<OpId> = ssa.op_ref(op).preorder().collect();
+        DIALECTS.iter().copied().filter(|d| present.iter().any(|&o| ssa.op_ref(o).name().split_once('.').is_some_and(|(ns, _)| ns == *d))).collect()
     }
 }
 

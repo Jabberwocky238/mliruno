@@ -226,7 +226,8 @@ impl CfToLlvm {
         let Some(&r) = ssa.op_ref(root).regions().first() else { return };
         let Some(&top) = ssa.region_ref(r).blocks().first() else { return };
         let mut taken: Vec<String> = ssa
-            .block_ops(top)
+            .block(top)
+            .ops()
             .filter_map(|o| match ssa.op_ref(o).attrs().iter().find(|a| a.name == "sym_name")?.value.as_ref()? {
                 Attribute::Str { lit, .. } => Some(String::from(&**lit)),
                 _ => None,

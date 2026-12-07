@@ -551,7 +551,8 @@ pub(super) fn declare_runtime(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, 
     let Some(&r) = ssa.op_ref(root).regions().first() else { return };
     let Some(&top) = ssa.region_ref(r).blocks().first() else { return };
     let existing: Vec<String> = ssa
-        .block_ops(top)
+        .block(top)
+        .ops()
         .filter_map(|o| ssa.op_ref(o).get::<llvm::LLVMFuncOp>())
         .filter_map(|f| match f.sym_name {
             Attribute::Str { lit, .. } => Some(String::from(&*lit)),

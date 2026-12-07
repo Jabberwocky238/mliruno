@@ -54,10 +54,10 @@ impl PassManager {
     /// 入口：把顶层块看作根，对其中名字符合本管线锚点的每个 op 运行本管线（隔离的 op 并行）
     pub fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, exec: &dyn Exec) -> Result<(), PassError> {
         let top = ssa.top();
-        if self.anchor.is_none() && self.needs_symbol_table() && ssa.block_ops(top).any(|o| !cx.ctx().has_trait(ssa.op(o), Traits::SYMBOL_TABLE)) {
+        if self.anchor.is_none() && self.needs_symbol_table() && ssa.block(top).ops().any(|o| !cx.ctx().has_trait(ssa.op_ref(o).data(), Traits::SYMBOL_TABLE)) {
             return self.run_in_implicit_module(cx, ssa, exec);
         }
-        let ops: Vec<OpId> = ssa.block_ops(top).filter(|&o| self.anchor.as_deref().is_none_or(|a| &**ssa.op(o).name() == a)).collect();
+        let ops: Vec<OpId> = ssa.block(top).ops().filter(|&o| self.anchor.as_deref().is_none_or(|a| &**ssa.op_ref(o).data().name() == a)).collect();
         run_each(self, cx, ssa, ops, exec)
     }
 
@@ -69,13 +69,13 @@ impl PassManager {
         let mut state = Op::state(&module);
         state.kind = cx.dialects().kind_of(&name);
         let m = ssa.create(name, state);
-        let body = ssa.add_block(ssa.regions(m)[0]);
-        ssa.splice(top, At::End(body));
-        ssa.insert(m, At::End(top));
+        let body = ssa.region_mut(ssa.op_ref(m).regions()[0]).add_block();
+        ssa.block_mut(top).splice(At::End(body));
+        ssa.op_mut(m).insert(At::End(top));
         let r = self.run_on(cx, ssa, m, exec);
-        if ssa.contains(m) {
-            ssa.splice(body, At::Before(m));
-            ssa.erase(m);
+        if ssa.op_ref(m).exists() {
+            ssa.block_mut(body).splice(At::Before(m));
+            ssa.op_mut(m).erase();
         }
         r
     }
@@ -84,9 +84,9 @@ impl PassManager {
     fn run_on<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
         for p in &self.passes {
             if let Some(a) = p.anchor()
-                && &**ssa.op(op).name() != a
+                && &**ssa.op_ref(op).data().name() != a
             {
-                return Err(PassError::new(p.name(), format!("只能跑在 {a} 上，当前 op 是 {}", ssa.op(op).name())));
+                return Err(PassError::new(p.name(), format!("只能跑在 {a} 上，当前 op 是 {}", ssa.op_ref(op).data().name())));
             }
             p.run(cx, ssa, op, exec)?;
         }
@@ -125,9 +125,9 @@ impl Pass for Nest {
 
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
         let mut ops = Vec::new();
-        for &r in ssa.regions(op) {
-            for &b in ssa.blocks(r) {
-                ops.extend(ssa.block_ops(b).filter(|&o| **ssa.op(o).name() == self.anchor));
+        for &r in ssa.op_ref(op).regions() {
+            for &b in ssa.region_ref(r).blocks() {
+                ops.extend(ssa.block(b).ops().filter(|&o| **ssa.op_ref(o).data().name() == self.anchor));
             }
         }
         run_each(&self.inner, cx, ssa, ops, exec)
@@ -186,10 +186,10 @@ pub(super) fn run_each<'a>(pass: &dyn Pass, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>
 /// `root` 的 region 里可以借出单独处理的 op：隔离，且没有 operand、结果、后继
 pub(super) fn isolated_children(ctx: &Context, ssa: &SsaCfg<'_>, root: OpId) -> Vec<OpId> {
     let mut out = Vec::new();
-    for &r in ssa.regions(root) {
-        for &b in ssa.blocks(r) {
-            out.extend(ssa.block_ops(b).filter(|&o| {
-                let op = ssa.op(o);
+    for &r in ssa.op_ref(root).regions() {
+        for &b in ssa.region_ref(r).blocks() {
+            out.extend(ssa.block(b).ops().filter(|&o| {
+                let op = ssa.op_ref(o).data();
                 ctx.has_trait(op, Traits::IS_ISOLATED_FROM_ABOVE) && op.operands().is_empty() && op.results().is_empty() && op.successors().is_empty()
             }));
         }
@@ -208,7 +208,7 @@ fn lend_all<'a>(pass: &dyn Pass, ssa: &mut SsaCfg<'a>, ops: &[OpId]) -> Result<L
             Ok(child) => lent.push((op, child)),
             Err(e) => {
                 give_back(ssa, lent);
-                return Err(PassError::new(pass.name(), format!("{} 不能并行处理：{e}", ssa.op(op).name())));
+                return Err(PassError::new(pass.name(), format!("{} 不能并行处理：{e}", ssa.op_ref(op).data().name())));
             }
         }
     }
@@ -244,9 +244,9 @@ mod tests {
         }
 
         fn run<'a>(&self, _cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
-            let dead: Vec<OpId> = ssa.preorder(op).filter(|&o| ssa.is::<arith::Constant>(o) && !ssa.has_uses(ssa.result(o, 0))).collect();
+            let dead: Vec<OpId> = ssa.op_ref(op).preorder().filter(|&o| ssa.op_ref(o).is::<arith::Constant>() && !ssa.value(ssa.op_ref(o).result(0)).has_uses()).collect();
             for o in dead {
-                ssa.erase(o);
+                ssa.op_mut(o).erase();
             }
             Ok(())
         }
@@ -318,8 +318,8 @@ func.func @h() -> i32 {
             .add(DeadConstants)
             .run(PassCx::new(&ctx, &ds), &mut ssa, &ThreadSingle)
             .expect("顶层 op 都是 func.func，应当能跑");
-        let f = ssa.first_op(ssa.top()).unwrap();
-        let ret = ssa.last_op(ssa.blocks(ssa.regions(f)[0])[0]).unwrap();
+        let f = ssa.block(ssa.top()).first_op().unwrap();
+        let ret = ssa.block(ssa.region_ref(ssa.op_ref(f).regions()[0]).blocks()[0]).last_op().unwrap();
         let pm = PassManager::new().add(DeadConstants);
         let err = Pass::run(&pm, PassCx::new(&ctx, &ds), &mut ssa, ret, &ThreadSingle).unwrap_err();
         assert_eq!(err.pass(), "dead-constants");
