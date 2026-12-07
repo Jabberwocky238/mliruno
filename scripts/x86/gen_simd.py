@@ -43,6 +43,9 @@ for _n, _names in enumerate([("RAX", "EAX", "AX", "AL"), ("RCX", "ECX", "CX", "C
     for _bits, _r in zip((64, 32, 16, 8), _names):
         IMPLICIT[_r] = ("Opnd::R(%d)" % _bits, _n, _r.lower())
 IMPLICIT["XMM0"] = ("Opnd::V(0)", 0, "xmm0")
+# x87 的控制字 / 状态字（连同寄存器栈）合成一个隐式状态
+X87_REGS = ("FPCW", "FPSW")
+IMPLICIT["X87"] = ("Opnd::X87", 0, "x87")
 # 汇编里写死的操作数（与宏的 LITS 一致）
 LITS = ["cl", "xmm0", "1", "al", "ax", "eax", "rax", "dx", "st"]
 LEGACY_MAP = {"OB": [], "TB": ["0F"], "T8": ["0F", "38"], "TA": ["0F", "3A"]}
@@ -146,6 +149,8 @@ def cls_of(t):
         return ("K", None)
     if t == "VR64":
         return ("X", None)
+    if t == "RSTi":
+        return ("S", None)
     if t in GREG:
         return ("R", GREG[t])
     if t in MEM:
@@ -168,6 +173,9 @@ def form_slots(form, n, has_v):
         seq = ["M"] + (["V"] if has_v else []) + ["R"]
     elif m:
         seq = (["V"] if has_v else []) + ["M"]
+    elif re.fullmatch(r"MRM_[0-9A-F]{2}", form):
+        # ModRM 是写死的一个字节（`fldz` 的 D9 EE）：当作 opcode 的最后一个字节
+        seq = []
     else:
         return None
     return seq
@@ -192,6 +200,10 @@ def row_of(r):
         if "AX" not in defs:
             defs.insert(0, "AX")
     uses = [u for u in (r.get("Uses") or []) if u != "MXCSR"]
+    # x87 指令都读写 x87 状态（栈）
+    if any(x in X87_REGS for x in defs + uses):
+        uses = [x for x in uses if x not in X87_REGS] + ["X87"]
+        defs = [x for x in defs if x not in X87_REGS] + ["X87"]
     if any(x != "EFLAGS" and x not in IMPLICIT for x in defs + uses):
         return None
     flags = ("EFLAGS" in uses, "EFLAGS" in defs, tuple(x for x in uses if x != "EFLAGS"), tuple(x for x in defs if x != "EFLAGS"))
@@ -305,6 +317,8 @@ def row_of(r):
     for n, kind, _ in ops:
         if kind == "F":
             roles.append("Fixed")
+        elif kind == "S":
+            roles.append("St")
         elif kind == "M":
             roles.append("Mem")
         elif kind == "I":
@@ -353,12 +367,21 @@ def row_of(r):
             return None
         col = [".".join(parts), "%02X" % opc]
     m = re.fullmatch(r"MRM([0-7])[rm]", form)
-    col.append("/" + m.group(1) if m else "/r")
+    fixed_modrm = re.fullmatch(r"MRM_([0-9A-F]{2})", form)
+    if fixed_modrm:
+        if enc != "EncNormal":
+            return None
+        col.append(fixed_modrm.group(1))
+    else:
+        col.append("/" + m.group(1) if m else "/r")
     if "L" in slots.values():
         col.append("/is4")
     elif "I" in slots.values():
         col.append("ib")
-    op_en = "".join(slots[n] for n, _, _ in ops)
+    op_en = "".join(slots[n] for n, _, _ in ops) or "ZO"
+    # 宏里 `I` / `O` / `OI` / `D` 是专门的形式；opcode（不算前缀）至多 3 字节
+    if op_en in ("I", "O", "OI", "D") or len([c for c in col if re.fullmatch(r"[0-9A-F]{2}", c)]) - len([c for c in col if c in ("66", "F2", "F3")]) > 3:
+        return None
     scale = r.get("CD8_Scale") or []
     cd8 = int("".join(str(b) for b in reversed(scale)), 2) if scale else 0
     mem_bytes = [v for _, k, v in ops if k == "M"]
@@ -389,6 +412,8 @@ def opnd_text(kind, val, i, bcst):
         return "k" + str(i)
     if kind == "X":
         return "mm" + str(i)
+    if kind == "S":
+        return "st" + str(i)
     if kind == "R":
         return "r%d" % val
     if kind == "I":
@@ -467,6 +492,7 @@ def rust_op(name, rows):
     has_mem = "Mem" in roles
     has_bcst = any(y["bc"] for y in rows)
     has_imm = "Imm" in roles
+    has_st = "St" in roles
     # 内存宽度由寄存器定不下来：同样的寄存器种类、不同的内存宽度
     seen = {}
     ambiguous = False
@@ -488,9 +514,9 @@ def rust_op(name, rows):
     mcfmt = " | ".join(y["col"] + ("" if y["en"] == first["en"] else " (%s)" % y["en"]) for y in rows)
     asmfmt = " | ".join(asm_col(y) for y in rows)
     lines = []
-    lines.append("//! `%s`：`%s`（%s）。由 `scripts/x86/gen_simd.py` 按 LLVM 的 X86 指令表生成，不要手改。" % (full, first["mn"], "、".join({"r": "寄存器", "k": "掩码寄存器", "g": "通用寄存器", "m": "内存", "i": "立即数", "f": "写死的操作数", "x": "MMX 寄存器"}[c] for c in name.rsplit("_", 1)[1].rstrip("0123456789"))))
+    lines.append("//! `%s`：`%s`（%s）。由 `scripts/x86/gen_simd.py` 按 LLVM 的 X86 指令表生成，不要手改。" % (full, first["mn"], "、".join({"r": "寄存器", "k": "掩码寄存器", "g": "通用寄存器", "m": "内存", "i": "立即数", "f": "写死的操作数", "x": "MMX 寄存器", "s": "x87 的 st(i)"}[c] for c in (name.rsplit("_", 1)[1] if "_" in name else "").rstrip("0123456789")) or "无操作数"))
     lines.append("")
-    ity = {"R": "Gpr", "V": "Vreg"}
+    ity = {"R": "Gpr", "V": "Vreg", "X": "X87"}
     idef_tys = [ity[IMPLICIT[x][0][6]] for x in idefs]
     if defs or uses or fread or fwrite or iuses or idefs:
         lines.append("use alloc::vec;")
@@ -499,8 +525,8 @@ def rust_op(name, rows):
         lines.append("use mlircontext::ValueId;")
         lines.append("")
     tys = sorted(set(t for t in defs if t) | set(idef_tys) | ({"Eflags"} if fwrite else set()))
-    if "Gpr" in tys or "Eflags" in tys:
-        lines.append("use super::super::reg::{%s};" % ", ".join(t for t in ("Eflags", "Gpr") if t in tys))
+    if "Gpr" in tys or "Eflags" in tys or "X87" in tys:
+        lines.append("use super::super::reg::{%s};" % ", ".join(t for t in ("Eflags", "Gpr", "X87") if t in tys))
     for t in tys:
         if t in ("Vreg", "Kreg", "Mmx"):
             lines.append("use super::super::vreg::%s;" % t)
@@ -556,6 +582,8 @@ def rust_op(name, rows):
             lines += ["    /// 内存宽度（字节；0：由寄存器定）", "    #[attr]", "    pub msize: u16,"]
     if has_imm:
         lines += ["    /// 立即数", "    #[attr]", "    pub imm: i64,"]
+    if has_st:
+        lines += ["    /// x87 栈里的下标：`st(i)`", "    #[attr]", "    pub st: u8,"]
     if has_zero:
         lines += ["    /// `{z}`：没选中的元素清零", "    #[attr]", "    pub zero: bool,"]
     if has_rc:
@@ -592,6 +620,8 @@ def rust_op(name, rows):
             vals.append("msize: self.msize")
     if has_imm:
         vals.append("imm: self.imm")
+    if has_st:
+        vals.append("st: self.st")
     if has_mask:
         vals += ["mask: self.mask", "merge: self.merge"]
     if has_zero:
@@ -600,7 +630,7 @@ def rust_op(name, rows):
         vals.append("rc: self.rc")
     if len(rows) > 1:
         vals.append("enc: self.enc")
-    lines.append("        let v = Vals { %s, ..Vals::default() };" % ", ".join(vals))
+    lines.append("        let v = Vals { %s, ..Vals::default() };" % ", ".join(vals) if vals else "        let v = Vals::default();")
     lines.append('        args(ROLES, FLAGS, &v, ssa, "%s")' % full)
     lines.append("    }")
     lines.append("")
@@ -625,6 +655,8 @@ def rust_op(name, rows):
             fields.append("msize: v.msize")
     if has_imm:
         fields.append("imm: v.imm")
+    if has_st:
+        fields.append("st: v.st")
     if has_mask:
         fields += ["mask: v.mask", "merge: v.merge"]
     if has_zero:
@@ -639,7 +671,7 @@ def rust_op(name, rows):
         fields.append("%s_out: t.next().and_then(|x| %s::from_type(x).ok()).unwrap_or_default()" % (IMPLICIT[x][2], t))
     if fwrite:
         fields.append("eflags: Eflags")
-    lines.append("        Ok(Self { %s, ..Self::default() })" % ", ".join(fields))
+    lines.append("        Ok(Self { %s, ..Self::default() })" % ", ".join(fields) if fields else "        drop(v);\n        Ok(Self::default())")
     lines.append("    }")
     lines.append("}")
     return "\n".join(lines) + "\n", ident
@@ -669,7 +701,7 @@ def main():
             rows.append(x)
     groups = {}
     for x in rows:
-        shape = "".join({"Mem": "m", "Imm": "i", "Fixed": "f"}.get(role, "r") for role in x["roles"])
+        shape = "".join({"Mem": "m", "Imm": "i", "Fixed": "f", "St": "s"}.get(role, "r") for role in x["roles"])
         groups.setdefault((x["mn"], shape), []).append(x)
     # 同一位置寄存器种类不一（`vcmpps` 的结果 VEX 为 xmm、EVEX 为 k）：按种类拆开，k 写 `k`、通用寄存器写 `g`
     split = {}
@@ -696,7 +728,7 @@ def main():
     ops = {}
     skipped = []
     for (mn, shape), xs in sorted(groups.items()):
-        name = "%s_%s" % (mn, shape)
+        name = "%s_%s" % (mn, shape) if shape else mn
         if name in taken:
             skipped.append((name, "与已有 op 重名"))
             continue

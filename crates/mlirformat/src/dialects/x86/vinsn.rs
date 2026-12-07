@@ -19,7 +19,7 @@ use alloc::vec::Vec;
 use mlircontext::{Type, ValueId};
 
 use super::mem::Mem;
-use super::reg::{EFLAGS_UNIT, Eflags, Gpr, Size};
+use super::reg::{EFLAGS_UNIT, Eflags, Gpr, Size, X87};
 use super::sdm::{Arg, Args, Decoded, EncVariant, Ext, Opnd, Rc, Row, Track, choose};
 use super::vreg::{Kreg, Mmx, VecWidth, Vreg};
 use crate::{ParseError, PrintError, Reg, SsaCfg};
@@ -39,6 +39,8 @@ pub(super) enum Role {
     Imm,
     /// 汇编里写死、不编码的操作数（读写记在 [`Flags`] 里）
     Fixed,
+    /// x87 栈里的下标 `st(i)`（字段 `st`）
+    St,
 }
 
 /// 隐式读写的寄存器
@@ -63,6 +65,8 @@ pub(super) struct Vals {
     pub(super) uses: Vec<ValueId>,
     pub(super) mem: Mem,
     pub(super) imm: i64,
+    /// x87 的 `st(i)`
+    pub(super) st: u8,
     pub(super) mask: Option<ValueId>,
     pub(super) merge: Option<ValueId>,
     pub(super) zero: bool,
@@ -89,6 +93,9 @@ fn class_of(t: &Type<'_>, op: &str) -> Result<(Opnd, u8), PrintError> {
     }
     if let Ok(m) = Mmx::from_type(t) {
         return Ok((Opnd::MM, phys(m.num)?));
+    }
+    if X87::from_type(t).is_ok() {
+        return Ok((Opnd::X87, 0));
     }
     if let Ok(g) = Gpr::from_type(t) {
         return Ok((Opnd::R(g.size.bits() as u8), phys(g.num)?));
@@ -117,6 +124,7 @@ fn reg_of(c: Opnd, n: u8) -> Option<(Type<'static>, u32)> {
             let m = Mmx { num: Some(n) };
             Some((m.to_type(), m.unit()))
         }
+        Opnd::X87 => Some((X87.to_type(), X87.unit())),
         Opnd::R(b) => {
             let g = Gpr::new(Size::from_bits(i64::from(b))?, n);
             Some((g.to_type(), g.unit()))
@@ -157,6 +165,7 @@ pub(super) fn args(roles: &[Role], flags: Flags, v: &Vals, ssa: &SsaCfg<'_>, op:
             Role::Mem => (if v.bcst { Opnd::B(v.msize, 0) } else { Opnd::M(v.msize) }, Arg::Mem(v.mem.phys(ssa, op)?)),
             Role::Imm => (Opnd::Ib, Arg::Imm(v.imm)),
             Role::Fixed => (Opnd::Lit(""), Arg::Imm(0)),
+            Role::St => (Opnd::ST, Arg::Reg(v.st)),
         };
         cls.push(c);
         ops.push(x);
@@ -213,6 +222,7 @@ pub(super) fn bind<'a>(rows: &[Row], roles: &[Role], flags: Flags, d: Decoded, s
             }
             (Role::Imm, Some(Arg::Imm(x)), _) => v.imm = *x,
             (Role::Fixed, ..) => {}
+            (Role::St, Some(Arg::Reg(n)), _) => v.st = *n,
             _ => return p.fail(format!("{op}: 第 {} 个操作数不合", i + 1)),
         }
     }

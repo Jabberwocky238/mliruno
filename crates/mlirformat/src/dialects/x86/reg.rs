@@ -17,11 +17,14 @@ use crate::{Cursor, ParseError, PropSpec, PropValue, Reg};
 
 /// 条件标志 EFLAGS 的单元
 pub(super) const EFLAGS_UNIT: u32 = 16;
+/// x87 状态（寄存器栈、控制字、状态字）的单元
+pub(super) const X87_UNIT: u32 = 17;
 /// 栈指针 rsp 的编号
 pub(super) const RSP: u8 = 4;
 
 /// 条件标志类型名
 const EFLAGS: &str = "x86.eflags";
+const X87_STATE: &str = "x86.x87";
 
 /// 操作的位宽
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -310,6 +313,49 @@ impl Reg for Eflags {
 
     fn def_unit(&self) -> Option<u32> {
         Some(EFLAGS_UNIT)
+    }
+}
+
+/// x87 的全部状态（寄存器栈 st(0)..st(7)、控制字、状态字）：x87 指令都读写它，`st(i)` 是栈里的下标（op 的属性）
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct X87;
+
+impl TypeTrait for X87 {}
+
+impl Reg for X87 {
+    fn from_type(t: &Type<'_>) -> Result<Self, ()> {
+        match t {
+            Type::Extended(e) if &*e.name == X87_STATE && e.params.is_empty() && e.body.is_none() => Ok(Self),
+            _ => Err(()),
+        }
+    }
+
+    fn to_type(self) -> Type<'static> {
+        Type::Extended(Box::new(Extended { name: Str::from(X87_STATE), body: None, params: vec![] }))
+    }
+
+    fn asm_name(&self) -> Option<String> {
+        None
+    }
+
+    fn from_asm(_: &str) -> Option<Self> {
+        None
+    }
+
+    fn num(&self) -> Option<u32> {
+        None
+    }
+
+    fn with_num(self, _: u32) -> Option<Self> {
+        None
+    }
+
+    fn unit(&self) -> u32 {
+        X87_UNIT
+    }
+
+    fn def_unit(&self) -> Option<u32> {
+        Some(X87_UNIT)
     }
 }
 

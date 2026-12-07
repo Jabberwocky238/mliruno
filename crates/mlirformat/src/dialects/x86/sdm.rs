@@ -127,6 +127,10 @@ pub(super) enum Opnd {
     K,
     /// MMX 寄存器 `mm`
     MM,
+    /// x87 栈里的 `st(i)`（Instruction 列写 `st1`；op 里是下标属性）
+    ST,
+    /// x87 的全部状态（只作隐式读写）
+    X87,
     /// 通用寄存器（位宽）
     R(u8),
     /// 内存（字节数；0：不定宽度）
@@ -961,6 +965,7 @@ fn lit_fits(r: Opnd, c: Opnd, x: &Arg) -> bool {
         Arg::Reg(n) => match c {
             Opnd::R(_) => Gpr::from_asm(s).is_some_and(|g| (Opnd::R(g.size.bits() as u8), g.num) == (c, Some(*n))),
             Opnd::V(0) => Vreg::from_asm(s).is_some_and(|v| v.num == Some(*n) && v.width.bits() == 128),
+            Opnd::ST => s == "st" && *n == 0,
             _ => false,
         },
         _ => false,
@@ -1032,6 +1037,18 @@ fn asm_operand(p: &mut AsmCursor<'_>) -> Result<(Opnd, Arg), ParseError> {
     }
     if let Some(m) = Mmx::from_asm(w) {
         return Ok((Opnd::MM, Arg::Reg(m.num.unwrap_or(0))));
+    }
+    // x87：`st(i)`，`st` 即 `st(0)`
+    if w == "st" {
+        if !p.eat("(") {
+            return Ok((Opnd::ST, Arg::Reg(0)));
+        }
+        let i = asm_int(p)?;
+        p.expect(")")?;
+        return match u8::try_from(i) {
+            Ok(i) if i < 8 => Ok((Opnd::ST, Arg::Reg(i))),
+            _ => p.err("st(i) 的 i 只能是 0..7"),
+        };
     }
     if let Some(g) = Gpr::from_asm(w) {
         return Ok((Opnd::R(g.size.bits() as u8), Arg::Reg(g.num.unwrap_or(0))));
@@ -1184,6 +1201,7 @@ pub(super) fn asm_print(rows: &[Row], a: &Args, op: &str) -> Result<String, Prin
             (Arg::Reg(n), Opnd::V(l)) => format!("{}{n}", ["xmm", "ymm", "zmm"][usize::from(*l).min(2)]),
             (Arg::Reg(n), Opnd::K) => format!("k{n}"),
             (Arg::Reg(n), Opnd::MM) => format!("mm{n}"),
+            (Arg::Reg(n), Opnd::ST) => format!("st({n})"),
             (Arg::Reg(n), Opnd::R(bits)) => {
                 let size = Size::from_bits(i64::from(*bits)).ok_or_else(|| PrintError::new(format!("{op}: 位宽不对")))?;
                 String::from(Gpr::new(size, *n).asm_name().unwrap_or("?"))

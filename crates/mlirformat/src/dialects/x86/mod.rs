@@ -201,7 +201,7 @@ pub use or_rm::OrRm;
 pub use or_rr::OrRr;
 pub use pop::Pop;
 pub use push::Push;
-pub use reg::{Eflags, Gpr, Size};
+pub use reg::{Eflags, Gpr, Size, X87};
 pub use sdm::{EncVariant, Rc};
 pub use simd::*;
 pub use ret::Ret;
