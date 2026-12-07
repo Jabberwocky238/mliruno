@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "llvm.intr.fma",
     format = "`(` $a `,` $b `,` $c `)` attr-dict `:` functional-type($a $b $c, $res)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, SameOperandsAndResultType)
 )]
 pub struct FMAOp {
     pub a: ValueId,

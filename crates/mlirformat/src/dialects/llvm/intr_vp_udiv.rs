@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "llvm.intr.vp.udiv",
     generic_only,
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
 )]
 pub struct VPUDivOp {
     pub lhs: ValueId,

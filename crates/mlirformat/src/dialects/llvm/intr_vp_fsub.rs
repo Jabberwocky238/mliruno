@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "llvm.intr.vp.fsub",
     generic_only,
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
 )]
 pub struct VPFSubOp {
     pub lhs: ValueId,

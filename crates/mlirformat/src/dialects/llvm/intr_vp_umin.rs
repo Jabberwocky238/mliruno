@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "llvm.intr.vp.umin",
     generic_only,
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
 )]
 pub struct VPUMinOp {
     pub lhs: ValueId,

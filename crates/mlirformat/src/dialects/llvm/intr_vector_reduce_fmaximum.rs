@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "llvm.intr.vector.reduce.fmaximum",
     format = "`(` $in `)` attr-dict `:` functional-type($in, $res)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultElementType)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, SameOperandsAndResultElementType)
 )]
 pub struct vector_reduce_fmaximum {
     #[name = "in"]

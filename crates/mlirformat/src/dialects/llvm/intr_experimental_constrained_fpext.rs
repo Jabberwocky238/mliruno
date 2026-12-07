@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "llvm.intr.experimental.constrained.fpext",
     format = "$arg_0 $fpExceptionBehavior attr-dict `:` type($arg_0) `to` qualified(type($res))",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
 )]
 pub struct ConstrainedFPExtIntr {
     pub arg_0: ValueId,

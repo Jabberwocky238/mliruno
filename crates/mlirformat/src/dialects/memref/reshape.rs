@@ -4,7 +4,7 @@ use super::*;
     "memref.reshape",
     asm_name = "reshape",
     format = "$source `(` $shape `)` attr-dict `:` functional-type($source $shape, $result)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
 )]
 pub struct ReshapeOp {
     pub source: ValueId,

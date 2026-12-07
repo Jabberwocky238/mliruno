@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "linalg.index",
     format = "$dim attr-dict `:` type($result)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
 )]
 pub struct IndexOp {
     #[attr(int = "i64")]

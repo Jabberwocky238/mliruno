@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "llvm.intr.round",
     format = "`(` $in `)` attr-dict `:` functional-type($in, $res)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, SameOperandsAndResultType)
 )]
 pub struct RoundOp {
     #[name = "in"]

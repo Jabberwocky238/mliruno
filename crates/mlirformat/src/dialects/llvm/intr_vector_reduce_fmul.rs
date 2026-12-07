@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "llvm.intr.vector.reduce.fmul",
     generic_only,
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultElementType)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, SameOperandsAndResultElementType)
 )]
 pub struct vector_reduce_fmul {
     pub start_value: ValueId,

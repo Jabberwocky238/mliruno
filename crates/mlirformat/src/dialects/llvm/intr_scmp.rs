@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "llvm.intr.scmp",
     format = "`(` $a `,` $b `)` attr-dict `:` functional-type($a $b, $res)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameTypeOperands)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, SameTypeOperands)
 )]
 pub struct SCmpOp {
     pub a: ValueId,

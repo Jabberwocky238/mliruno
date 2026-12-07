@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "vector.bitcast",
     format = "$source attr-dict `:` type($source) `to` type($result)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
 )]
 pub struct BitCastOp {
     pub source: ValueId,

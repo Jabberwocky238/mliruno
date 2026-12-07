@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "tosa.negate",
     format = "operands attr-dict `:` functional-type(operands, results)",
-    traits(TosaElementwiseOperator, TosaResolvableShapeOperands)
+    traits(NoMemoryEffect, TosaElementwiseOperator, TosaResolvableShapeOperands)
 )]
 pub struct NegateOp {
     pub input1: ValueId,

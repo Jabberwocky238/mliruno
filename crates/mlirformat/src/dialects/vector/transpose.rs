@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "vector.transpose",
     format = "$vector `,` $permutation attr-dict `:` type($vector) `to` type($result)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
 )]
 pub struct TransposeOp {
     pub vector: ValueId,

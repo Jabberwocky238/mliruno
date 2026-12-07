@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "llvm.intr.vector.insert",
     format = "$srcvec `,` $dstvec `[` $pos `]` attr-dict `:` type($srcvec) `into` type($res)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, AllTypesMatch(dstvec, res))
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, AllTypesMatch(dstvec, res), NoMemoryEffect)
 )]
 pub struct vector_insert {
     pub dstvec: ValueId,

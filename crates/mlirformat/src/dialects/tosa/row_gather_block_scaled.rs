@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "tosa.row_gather_block_scaled",
     format = "operands attr-dict `:` functional-type(operands, results)",
-    traits(TosaResolvableShapeOperands)
+    traits(NoMemoryEffect, TosaResolvableShapeOperands)
 )]
 pub struct RowGatherBlockScaledOp {
     pub values: Vec<ValueId>,

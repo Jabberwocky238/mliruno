@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "tosa.scatter",
     format = "operands attr-dict `:` functional-type(operands, results)",
-    traits(TosaResolvableShapeOperands)
+    traits(NoMemoryEffect, TosaResolvableShapeOperands)
 )]
 pub struct ScatterOp {
     pub values_in: ValueId,

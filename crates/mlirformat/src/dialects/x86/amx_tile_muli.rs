@@ -17,7 +17,7 @@ use super::vreg::Elem;
     "x86.amx.tile_muli",
     generic_when = Self::reg_form,
     format = "$lhs (`zext` $isZextLhs^)? `,` $rhs (`zext` $isZextRhs^)? `,` $acc attr-dict `:` qualified(type($lhs)) `,` qualified(type($rhs)) `,` qualified(type($acc))",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, X86IntrinsicOp, AllTypesMatch(acc, res))
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, X86IntrinsicOp, AllTypesMatch(acc, res))
 )]
 #[derive(PartialEq)]
 pub struct TileMulIOp {

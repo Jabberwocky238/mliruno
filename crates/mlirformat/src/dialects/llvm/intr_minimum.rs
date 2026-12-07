@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "llvm.intr.minimum",
     format = "`(` $a `,` $b `)` attr-dict `:` functional-type($a $b, $res)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, SameOperandsAndResultType)
 )]
 pub struct MinimumOp {
     pub a: ValueId,

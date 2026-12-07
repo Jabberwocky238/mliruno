@@ -17,7 +17,7 @@ use super::vreg::{Elem, VecWidth};
     "x86.avx512.cvt.packed.f32_to_bf16",
     generic_when = Self::reg_form,
     format = "$a attr-dict `:` type($a) `->` type($dst)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, X86IntrinsicOp)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, X86IntrinsicOp)
 )]
 #[derive(PartialEq)]
 pub struct CvtPackedF32ToBF16Op {

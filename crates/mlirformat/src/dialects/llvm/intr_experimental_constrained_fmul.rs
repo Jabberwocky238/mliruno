@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "llvm.intr.experimental.constrained.fmul",
     format = "$arg_0 `,` $arg_1 $roundingmode $fpExceptionBehavior attr-dict `:` type($arg_0)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, SameOperandsAndResultType)
 )]
 pub struct ConstrainedFMulIntr {
     pub arg_0: ValueId,

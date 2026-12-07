@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "vector.deinterleave",
     format = "$source attr-dict `:` type($source) `->` type($res1)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
 )]
 pub struct DeinterleaveOp {
     pub source: ValueId,

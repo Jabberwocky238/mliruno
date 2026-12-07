@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "tosa.avg_pool2d",
     format = "operands attr-dict `:` functional-type(operands, results)",
-    traits(TosaResolvableShapeOperands)
+    traits(NoMemoryEffect, TosaResolvableShapeOperands)
 )]
 pub struct AvgPool2dOp {
     pub input: ValueId,

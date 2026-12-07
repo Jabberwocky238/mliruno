@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "tosa.conv3d",
     format = "operands attr-dict `:` functional-type(operands, results)",
-    traits(SameVariadicOperandSize, TosaResolvableShapeOperands)
+    traits(NoMemoryEffect, SameVariadicOperandSize, TosaResolvableShapeOperands)
 )]
 pub struct Conv3dOp {
     pub input: ValueId,

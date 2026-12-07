@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "vector.extract",
     format = "$source `` index_list($dynamic_position, $static_position) attr-dict `:` type($result) `from` type($source)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
 )]
 pub struct ExtractOp {
     pub source: ValueId,

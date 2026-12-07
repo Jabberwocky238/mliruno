@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "tosa.pow",
     format = "operands attr-dict `:` functional-type(operands, results)",
-    traits(ResultsBroadcastableShape, SameOperandsAndResultElementType, SameOperandsAndResultRank, TosaElementwiseOperator, TosaResolvableShapeOperands)
+    traits(NoMemoryEffect, ResultsBroadcastableShape, SameOperandsAndResultElementType, SameOperandsAndResultRank, TosaElementwiseOperator, TosaResolvableShapeOperands)
 )]
 pub struct PowOp {
     pub input1: ValueId,

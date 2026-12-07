@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "vector.from_elements",
     format = "$elements attr-dict `:` type($dest)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
 )]
 pub struct FromElementsOp {
     #[dtype(el = dest)]

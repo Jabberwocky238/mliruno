@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "llvm.intr.smul.with.overflow",
     generic_only,
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsElementType)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, SameOperandsElementType)
 )]
 pub struct SMulWithOverflowOp {
     pub operand0: ValueId,

@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "llvm.intr.vector.extract",
     format = "$srcvec `[` $pos `]` attr-dict `:` type($res) `from` type($srcvec)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
 )]
 pub struct vector_extract {
     pub srcvec: ValueId,

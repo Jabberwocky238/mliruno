@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "math.isinf",
     format = "$operand (`fastmath` `` $fastmath^)? attr-dict `:` type($operand)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, Scalarizable, Tensorizable, Vectorizable)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, NoMemoryEffect, Scalarizable, Tensorizable, Vectorizable)
 )]
 pub struct IsInfOp {
     pub operand: ValueId,

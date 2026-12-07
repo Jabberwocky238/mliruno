@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "vector.constant_mask",
     format = "$mask_dim_sizes attr-dict `:` qualified(type($result))",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
 )]
 pub struct ConstantMaskOp {
     #[attr(dense = "i64")]

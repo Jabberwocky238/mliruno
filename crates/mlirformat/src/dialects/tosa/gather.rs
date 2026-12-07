@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "tosa.gather",
     format = "operands attr-dict `:` functional-type(operands, results)",
-    traits(TosaResolvableShapeOperands)
+    traits(NoMemoryEffect, TosaResolvableShapeOperands)
 )]
 pub struct GatherOp {
     pub values: ValueId,

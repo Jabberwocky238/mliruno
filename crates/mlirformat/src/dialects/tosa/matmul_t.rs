@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "tosa.matmul_t",
     format = "operands attr-dict `:` functional-type(operands, results)",
-    traits(TosaResolvableShapeOperands)
+    traits(NoMemoryEffect, TosaResolvableShapeOperands)
 )]
 pub struct MatmulTOp {
     pub a: ValueId,

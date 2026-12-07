@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "math.fpowi",
     format = "$lhs `,` $rhs (`fastmath` `` $fastmath^)? attr-dict `:` type($lhs) `,` type($rhs)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, SameOperandsAndResultShape, Scalarizable, Tensorizable, Vectorizable, AllTypesMatch(lhs, result))
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, NoMemoryEffect, SameOperandsAndResultShape, Scalarizable, Tensorizable, Vectorizable, AllTypesMatch(lhs, result))
 )]
 pub struct FPowIOp {
     pub lhs: ValueId,

@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "vector.insert",
     format = "$valueToStore `,` $dest index_list($dynamic_position, $static_position) attr-dict `:` type($valueToStore) `into` type($dest)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, AllTypesMatch(dest, result))
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, AllTypesMatch(dest, result), NoMemoryEffect)
 )]
 pub struct InsertOp {
     #[name = "valueToStore"]

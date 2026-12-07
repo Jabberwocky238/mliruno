@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "cf.cond_br",
     format = "$condition (`weights` `(` $branch_weights^ `)`)? `,` $trueDest (`(` $trueDestOperands^ `:` type($trueDestOperands) `)`)? `,` $falseDest (`(` $falseDestOperands^ `:` type($falseDestOperands) `)`)? attr-dict",
-    traits(IsTerminator)
+    traits(IsTerminator, NoMemoryEffect)
 )]
 pub struct CondBr {
     #[dtype(is = i1)]

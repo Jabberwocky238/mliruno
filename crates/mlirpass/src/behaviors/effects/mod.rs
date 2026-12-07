@@ -1,12 +1,14 @@
 //! 行为"副作用"：op 读写、分配、释放了什么。
 //!
 //! 查询 [`EffectsTable::of`] 的顺序：
-//! 1. trait 位 `NoMemoryEffect`：没有副作用；`HasRecursiveMemoryEffects`：自身没有，合并内部各 op 的副作用。
-//! 2. 表里登记的实现：取出具体 op 结构体，调 [`Effects::effects`]。
-//! 3. 都没有：`None`，调用方按最坏情况（什么都可能读写）处理。
+//! 1. 自身：trait 位 `NoMemoryEffect` 没有副作用，否则取表里登记的实现；`HasRecursiveMemoryEffects`（或实现声明了 [`Effects::RECURSIVE`]）再合并内部各 op 的副作用。
+//!    登记的实现：取出具体 op 结构体，调 [`Effects::effects`]。
+//! 2. 自身既没有 `NoMemoryEffect` 也没登记、又不是递归的：`None`，调用方按最坏情况（什么都可能读写）处理。
 
 mod gpu;
+mod linalg;
 mod memref;
+mod vector;
 
 use alloc::boxed::Box;
 use alloc::string::String;
@@ -52,6 +54,10 @@ impl Effect {
 
 /// 行为"副作用"：按具体 op 实现
 pub trait Effects<'a>: Op<'a> {
+    /// 内部 op 的副作用也算自己的（同 trait 位 `HasRecursiveMemoryEffects`；op 宏没给这个 trait 位的 op 在这里声明，
+    /// 比如 linalg 的结构化 op）
+    const RECURSIVE: bool = false;
+
     /// 把 `self`（位于 `op`）的副作用追加进 `out`
     fn effects(&self, ssa: &SsaCfg<'a>, op: OpId, out: &mut Vec<Effect>);
 }
@@ -60,6 +66,9 @@ pub trait Effects<'a>: Op<'a> {
 trait Handler: Send + Sync {
     /// `op` 不是登记时的类型时返回 `false`
     fn effects(&self, ssa: &SsaCfg<'_>, op: OpId, out: &mut Vec<Effect>) -> bool;
+
+    /// 见 [`Effects::RECURSIVE`]
+    fn recursive(&self) -> bool;
 }
 
 struct Typed<T>(PhantomData<fn() -> T>);
@@ -69,6 +78,10 @@ impl<T: for<'a> Effects<'a>> Handler for Typed<T> {
         let Some(t) = ssa.get::<T>(op) else { return false };
         t.effects(ssa, op, out);
         true
+    }
+
+    fn recursive(&self) -> bool {
+        <T as Effects<'static>>::RECURSIVE
     }
 }
 
@@ -88,7 +101,9 @@ impl EffectsTable {
     pub fn upstream() -> Self {
         let mut t = Self::new();
         gpu::register(&mut t);
+        linalg::register(&mut t);
         memref::register(&mut t);
+        vector::register(&mut t);
         t
     }
 
@@ -132,12 +147,12 @@ impl EffectsTable {
 
     fn collect(&self, ctx: &Context, ssa: &SsaCfg<'_>, op: OpId, out: &mut Vec<Effect>) -> bool {
         let o = ssa.op(op);
-        if ctx.has_trait(o, Traits::HAS_RECURSIVE_MEMORY_EFFECTS) {
+        // 自身的副作用：NoMemoryEffect 没有；否则取登记的实现（同上游：带递归副作用的 op 也可以有自己的，比如 linalg 读写 memref）
+        let handler = self.by_name.get(&**o.name());
+        let own = ctx.has_trait(o, Traits::NO_MEMORY_EFFECT) || handler.is_some_and(|h| h.effects(ssa, op, out));
+        if ctx.has_trait(o, Traits::HAS_RECURSIVE_MEMORY_EFFECTS) || handler.is_some_and(|h| h.recursive()) {
             return ssa.regions(op).iter().all(|&r| ssa.blocks(r).iter().all(|&b| ssa.block_ops(b).all(|x| self.collect(ctx, ssa, x, out))));
         }
-        if ctx.has_trait(o, Traits::NO_MEMORY_EFFECT) {
-            return true;
-        }
-        self.by_name.get(&**o.name()).is_some_and(|h| h.effects(ssa, op, out))
+        own
     }
 }

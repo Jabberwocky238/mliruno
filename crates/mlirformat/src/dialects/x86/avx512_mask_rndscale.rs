@@ -24,7 +24,7 @@ use super::lane_bits;
     "x86.avx512.mask.rndscale",
     generic_when = Self::reg_form,
     format = "$src `,` $k `,` $a `,` $imm `,` $rounding attr-dict `:` type($dst)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, X86IntrinsicOp, AllTypesMatch(src, a, dst))
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, X86IntrinsicOp, AllTypesMatch(src, a, dst))
 )]
 #[derive(PartialEq)]
 pub struct MaskRndScaleOp {

@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "tosa.mul",
     format = "operands attr-dict `:` functional-type(operands, results)",
-    traits(TosaResolvableShapeOperands)
+    traits(NoMemoryEffect, TosaResolvableShapeOperands)
 )]
 pub struct MulOp {
     pub input1: ValueId,

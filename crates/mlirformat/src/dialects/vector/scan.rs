@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "vector.scan",
     format = "$kind `,` $source `,` $initial_value attr-dict `:` type($source) `,` type($initial_value)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, AllTypesMatch(source, dest), AllTypesMatch(initial_value, accumulated_value))
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, AllTypesMatch(source, dest), AllTypesMatch(initial_value, accumulated_value), NoMemoryEffect)
 )]
 pub struct ScanOp {
     pub source: ValueId,
