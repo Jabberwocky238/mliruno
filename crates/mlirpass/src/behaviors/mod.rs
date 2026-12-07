@@ -11,6 +11,7 @@ mod fold;
 mod promote;
 mod region_branch;
 mod rewrite;
+mod speculation;
 
 pub use branch::{Branch, BranchTable};
 pub use effects::{Effect, EffectKind, Effects, EffectsTable};
@@ -19,6 +20,7 @@ pub use fold::{Fold, FoldOutcome, FoldTable, Folded, Materialize};
 pub use promote::{Access, Allocation, PromoteTable, SlotAccess};
 pub(crate) use rewrite::{Change, vector_combine};
 pub use rewrite::{Rewriter, Rule, RuleTable};
+pub(crate) use speculation::Speculation;
 pub(crate) use mlirformat::{Entry, Table, Typed};
 
 /// 一个 pass 用到的全部行为表：由 pass 保存一份，外部扩展往里登记；改写时整份交给 [`Rewriter`]
@@ -44,6 +46,11 @@ impl Behaviors {
             branch: BranchTable::upstream(),
             region: RegionBranchTable::upstream(),
         }
+    }
+
+    /// 能否推测执行、是否纯（上游 `isSpeculatable` / `isPure`）
+    pub(crate) fn speculation(&self) -> Speculation<'_> {
+        Speculation::new(self)
     }
 
     pub fn effects(&self) -> &EffectsTable {
