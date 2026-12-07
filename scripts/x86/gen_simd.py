@@ -33,7 +33,7 @@ MEM = {
 }
 IMM = {"u8imm", "i8imm", "i32u8imm", "i16u8imm", "i64u8imm", "u4imm"}
 PP = {"PS": None, "NoPrfx": None, "PD": "66", "XS": "F3", "XD": "F2"}
-MAP = {"TB": "0F", "T8": "0F38", "TA": "0F3A", "T_MAP5": "MAP5", "T_MAP6": "MAP6"}
+MAP = {"TB": "0F", "T8": "0F38", "TA": "0F3A", "T_MAP5": "MAP5", "T_MAP6": "MAP6", "XOP8": "08", "XOP9": "09", "XOPA": "0A"}
 LEGACY_MAP = {"OB": [], "TB": ["0F"], "T8": ["0F", "38"], "TA": ["0F", "3A"]}
 
 
@@ -180,7 +180,11 @@ def row_of(r):
             return None
     elif r["OpMap"] not in MAP:
         return None
-    if enc not in ("EncNormal", "EncVEX", "EncEVEX") or r.get("hasEVEX_U") or r.get("hasEVEX_NF") or r.get("AdSize") != "AdSizeX":
+    # XOP 与 VEX 同构（8F 转义、表 08 / 09 / 0A），下面按 VEX 处理
+    xop = enc == "EncXOP"
+    if xop:
+        enc = "EncVEX"
+    if (xop != r["OpMap"].startswith("XOP")) or enc not in ("EncNormal", "EncVEX", "EncEVEX") or r.get("hasEVEX_U") or r.get("hasEVEX_NF") or r.get("AdSize") != "AdSizeX":
         return None
     opsize = r.get("OpSize")
     if opsize not in ("OpSizeFixed", "OpSize32", "OpSize16") or (opsize == "OpSize16" and enc != "EncNormal"):
@@ -311,7 +315,7 @@ def row_of(r):
             l = "128"
         if enc == "EncVEX" and l == "512":
             return None
-        parts = ["VEX" if enc == "EncVEX" else "EVEX", l]
+        parts = ["XOP" if xop else "VEX" if enc == "EncVEX" else "EVEX", l]
         if PP[r["OpPrefix"]]:
             parts.append(PP[r["OpPrefix"]])
         parts.append(MAP[r["OpMap"]])

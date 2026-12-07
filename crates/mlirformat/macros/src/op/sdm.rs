@@ -147,10 +147,12 @@ fn op_en(s: &str) -> Result<Vec<Slot>, String> {
 /// `VEX.256.66.0F.WIG` / `EVEX.512.0F38.W1`
 fn vex_spec(t: &str) -> Result<Vx, String> {
     let mut parts = t.split('.');
-    let esc = match parts.next() {
-        Some("VEX") => Esc::Vex,
-        Some("EVEX") => Esc::Evex,
-        _ => return Err(format!("mcfmt: `{t}` 应以 VEX / EVEX 开头")),
+    // XOP（AMD）与三字节 VEX 同构：转义字节 8F、opcode 表 08 / 09 / 0A，按 VEX 记
+    let (esc, xop) = match parts.next() {
+        Some("VEX") => (Esc::Vex, false),
+        Some("XOP") => (Esc::Vex, true),
+        Some("EVEX") => (Esc::Evex, false),
+        _ => return Err(format!("mcfmt: `{t}` 应以 VEX / XOP / EVEX 开头")),
     };
     let mut v = Vx { esc, l: None, pp: 0, map: 0, w: None };
     let mut has_l = false;
@@ -169,6 +171,7 @@ fn vex_spec(t: &str) -> Result<Vx, String> {
             "0F3A" => v.map = 3,
             "MAP5" => v.map = 5,
             "MAP6" => v.map = 6,
+            "08" | "09" | "0A" if xop => v.map = u8::from_str_radix(p, 16).unwrap_or(0),
             "W0" => v.w = Some(false),
             "W1" => v.w = Some(true),
             "WIG" => v.w = None,
@@ -178,7 +181,7 @@ fn vex_spec(t: &str) -> Result<Vx, String> {
     if !has_l || v.map == 0 {
         return Err(format!("mcfmt: `{t}` 缺长度或 opcode 表"));
     }
-    if esc == Esc::Vex && (v.map > 3 || v.l == Some(2)) {
+    if esc == Esc::Vex && ((v.map > 3) != xop || v.l == Some(2)) {
         return Err(format!("mcfmt: `{t}`：VEX 没有这个表 / 长度"));
     }
     Ok(v)
@@ -269,7 +272,7 @@ fn row(src: &str, default_en: &Option<Vec<Slot>>) -> Result<Row, String> {
     let legacy = Vx { esc: Esc::Legacy, l: None, pp: 0, map: 0, w: None };
     let mut r = Row { size, prefix: Vec::new(), w: false, opcode: Vec::new(), plus: Plus::None, reg: RegField::None, imm: Imm::None, en, vx: legacy, is4: false };
     let mut i = 0;
-    if toks.first().is_some_and(|t| t.starts_with("VEX.") || t.starts_with("EVEX.")) {
+    if toks.first().is_some_and(|t| t.starts_with("VEX.") || t.starts_with("XOP.") || t.starts_with("EVEX.")) {
         r.vx = vex_spec(toks[0])?;
         i = 1;
     }
@@ -388,7 +391,8 @@ fn vex_patterns(r: &Row, reg_form: bool, free_l: bool) -> Vec<(u64, u64)> {
             if v.map == 1 && v.w != Some(true) {
                 out.push(pack(&[(0xFF, 0xC5), (0x03 | lmask << 2, v.pp | lval << 2), op, modrm]));
             }
-            out.push(pack(&[(0xFF, 0xC4), (0x1F, v.map), (0x03 | lmask << 2 | wmask, v.pp | lval << 2 | wval), op, modrm]));
+            let esc = if v.map >= 8 { 0x8F } else { 0xC4 };
+            out.push(pack(&[(0xFF, esc), (0x1F, v.map), (0x03 | lmask << 2 | wmask, v.pp | lval << 2 | wval), op, modrm]));
             out
         }
     }

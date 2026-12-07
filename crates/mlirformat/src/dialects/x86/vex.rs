@@ -108,7 +108,8 @@ impl Raw {
             b.push(0xC5);
             b.push((r ^ 1) << 7 | vvvv << 3 | (self.l & 1) << 2 | self.pp);
         } else {
-            b.push(0xC4);
+            // 表 08 / 09 / 0A 是 XOP：转义字节 8F
+            b.push(if self.map >= 8 { 0x8F } else { 0xC4 });
             b.push((r ^ 1) << 7 | (x ^ 1) << 6 | (bb ^ 1) << 5 | self.map);
             b.push(u8::from(self.w) << 7 | vvvv << 3 | (self.l & 1) << 2 | self.pp);
         }
@@ -154,9 +155,13 @@ pub(super) fn decode(b: &[u8], imm: bool, n: u8, m32: bool) -> Option<(Raw, usiz
             r.vvvv = !p >> 3 & 15;
             (2, !p >> 7 & 1, 0, 0, 0, 0)
         }
-        0xC4 => {
+        // 8F 之后表号不小于 8 才是 XOP（否则是 POP r/m）
+        0xC4 | 0x8F => {
             let (p0, p1) = (*b.get(1)?, *b.get(2)?);
             r.map = p0 & 0x1F;
+            if (b[0] == 0x8F) != (r.map >= 8) {
+                return None;
+            }
             r.pp = p1 & 3;
             r.w = p1 >> 7 != 0;
             r.l = p1 >> 2 & 1;
