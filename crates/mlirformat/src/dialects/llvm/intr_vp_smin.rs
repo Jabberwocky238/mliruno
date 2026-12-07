@@ -1,7 +1,8 @@
 use super::*;
 
 #[mlir::op(
-    "llvm.intr.vp.smin", generic_only,
+    "llvm.intr.vp.smin",
+    generic_only,
     traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable)
 )]
 pub struct VPSMinOp {

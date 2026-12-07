@@ -497,6 +497,7 @@ fn type_groups(args: &Args, fields: &mut Vec<Field>, fixed: &mut Vec<(Ident, Inf
 }
 
 pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> {
+    crate::layout::check(&args)?;
     let args: Args = Parser::parse2(Args::parse, args)?;
     let mut item: ItemStruct = syn::parse2(item)?;
     if !item.generics.params.is_empty() {

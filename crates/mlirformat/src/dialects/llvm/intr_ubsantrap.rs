@@ -1,7 +1,8 @@
 use super::*;
 
 #[mlir::op(
-    "llvm.intr.ubsantrap", generic_only,
+    "llvm.intr.ubsantrap",
+    generic_only,
 )]
 pub struct UBSanTrap {
     #[name = "failureKind"]

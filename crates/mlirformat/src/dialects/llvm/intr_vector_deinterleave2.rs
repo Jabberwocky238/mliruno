@@ -1,7 +1,8 @@
 use super::*;
 
 #[mlir::op(
-    "llvm.intr.vector.deinterleave2", generic_only,
+    "llvm.intr.vector.deinterleave2",
+    generic_only,
     traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable)
 )]
 pub struct vector_deinterleave2 {

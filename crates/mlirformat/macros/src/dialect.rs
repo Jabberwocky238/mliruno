@@ -34,6 +34,7 @@ impl Parse for Args {
 }
 
 pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> {
+    crate::layout::check(&args)?;
     let Args { ns, aliases } = Parser::parse2(Args::parse, args)?;
     let item: ItemStruct = syn::parse2(item)?;
     if !matches!(item.fields, Fields::Unit) || !item.generics.params.is_empty() {

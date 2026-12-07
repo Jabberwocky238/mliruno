@@ -2,7 +2,8 @@ use super::*;
 
 // TODO: 旧版为手写 custom 形式（Parse/Print），需手写 IRParse / IRPrint
 #[mlir::op(
-    "llvm.getelementptr", generic_only,
+    "llvm.getelementptr",
+    generic_only,
     traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable)
 )]
 pub struct GEPOp {

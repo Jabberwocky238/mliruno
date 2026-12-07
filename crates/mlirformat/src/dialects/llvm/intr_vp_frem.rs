@@ -1,7 +1,8 @@
 use super::*;
 
 #[mlir::op(
-    "llvm.intr.vp.frem", generic_only,
+    "llvm.intr.vp.frem",
+    generic_only,
     traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable)
 )]
 pub struct VPFRemOp {

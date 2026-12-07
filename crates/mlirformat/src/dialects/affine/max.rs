@@ -1,7 +1,10 @@
 use super::*;
 
 /// `affine.max #map(%d, ..)[%s, ..] {attrs}`：映射各结果的最大值
-#[mlir::op("affine.max", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect))]
+#[mlir::op(
+    "affine.max",
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
+)]
 pub struct MaxOp {
     pub map: Attribute<'static>,
     #[dtype(is = index)]

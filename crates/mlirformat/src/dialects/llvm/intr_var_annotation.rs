@@ -1,7 +1,8 @@
 use super::*;
 
 #[mlir::op(
-    "llvm.intr.var.annotation", generic_only,
+    "llvm.intr.var.annotation",
+    generic_only,
     traits(AllTypesMatch(annotation, file_name, attr))
 )]
 pub struct VarAnnotation {

@@ -1,7 +1,8 @@
 use super::*;
 
 #[mlir::op(
-    "llvm.intr.vector.reduce.or", generic_only,
+    "llvm.intr.vector.reduce.or",
+    generic_only,
     traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultElementType)
 )]
 pub struct vector_reduce_or {

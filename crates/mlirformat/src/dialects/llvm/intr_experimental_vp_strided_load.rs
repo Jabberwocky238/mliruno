@@ -1,7 +1,8 @@
 use super::*;
 
 #[mlir::op(
-    "llvm.intr.experimental.vp.strided.load", generic_only
+    "llvm.intr.experimental.vp.strided.load",
+    generic_only
 )]
 pub struct VPStridedLoadOp {
     pub ptr: ValueId,

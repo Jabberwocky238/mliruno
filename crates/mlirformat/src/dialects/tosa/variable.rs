@@ -6,7 +6,10 @@ use mlircontext::Dim;
 ///
 /// 形状存在 `var_shape`（`dense<[2, -1, 8]> : tensor<3xindex>`，动态维写 `-1`），元素类型存在 `type`；
 /// 写成张量类型，或由初值的类型推出（MLIR 的 `custom<VariableOpTypeOrInitialValue>`）。
-#[mlir::op("tosa.variable", traits(TosaResolvableShapeOperands))]
+#[mlir::op(
+    "tosa.variable",
+    traits(TosaResolvableShapeOperands)
+)]
 pub struct VariableOp {
     #[attr(symbol)]
     pub sym_name: Attribute<'static>,

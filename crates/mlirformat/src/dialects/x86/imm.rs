@@ -13,7 +13,11 @@ use crate::{Cursor, IRParse, IRPrint, Printer};
 use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, At, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
 
 /// 立即数伪 op
-#[mlir::op("x86.imm", format = "$value attr-dict `:` type($res)", traits(ConstantLike, NoMemoryEffect))]
+#[mlir::op(
+    "x86.imm",
+    format = "$value attr-dict `:` type($res)",
+    traits(ConstantLike, NoMemoryEffect)
+)]
 #[derive(PartialEq)]
 pub struct ImmOp {
     #[attr]

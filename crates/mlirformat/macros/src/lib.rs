@@ -14,6 +14,7 @@ mod affine_map;
 mod affine_set;
 mod cases;
 mod dialect;
+mod layout;
 mod linalg_named;
 mod op;
 

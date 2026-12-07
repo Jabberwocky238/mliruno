@@ -1,7 +1,8 @@
 use super::*;
 
 #[mlir::op(
-    "llvm.mlir.ifunc", generic_only,
+    "llvm.mlir.ifunc",
+    generic_only,
     traits(IsIsolatedFromAbove)
 )]
 pub struct IFuncOp {

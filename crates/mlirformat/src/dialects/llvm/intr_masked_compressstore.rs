@@ -1,7 +1,8 @@
 use super::*;
 
 #[mlir::op(
-    "llvm.intr.masked.compressstore", generic_only
+    "llvm.intr.masked.compressstore",
+    generic_only
 )]
 pub struct masked_compressstore {
     pub value: ValueId,

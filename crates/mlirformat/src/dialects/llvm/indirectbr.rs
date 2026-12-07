@@ -1,7 +1,8 @@
 use super::*;
 
 #[mlir::op(
-    "llvm.indirectbr", generic_only,
+    "llvm.indirectbr",
+    generic_only,
     traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator)
 )]
 pub struct IndirectBrOp {

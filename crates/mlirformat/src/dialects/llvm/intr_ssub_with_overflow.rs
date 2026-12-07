@@ -1,7 +1,8 @@
 use super::*;
 
 #[mlir::op(
-    "llvm.intr.ssub.with.overflow", generic_only,
+    "llvm.intr.ssub.with.overflow",
+    generic_only,
     traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsElementType)
 )]
 pub struct SSubWithOverflowOp {

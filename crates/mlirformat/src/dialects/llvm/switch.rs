@@ -1,7 +1,8 @@
 use super::*;
 
 #[mlir::op(
-    "llvm.switch", generic_only,
+    "llvm.switch",
+    generic_only,
     traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable, IsTerminator)
 )]
 pub struct SwitchOp {

@@ -3,7 +3,10 @@ use super::*;
 /// `linalg.map [{ payload }] ins(..) outs(%init : t) {attrs} [(%in: t, .., %init: t) { .. }]`
 ///
 /// 函数体只有一个 op 时写短形式 `{ arith.addf }`（读入时按名字造出 op），否则写长形式；入口参数名 `%in` / `%init`。
-#[mlir::op("linalg.map", asm_name = "mapped")]
+#[mlir::op(
+    "linalg.map",
+    asm_name = "mapped"
+)]
 pub struct Map {
     pub inputs: Vec<ValueId>,
     pub init: ValueId,

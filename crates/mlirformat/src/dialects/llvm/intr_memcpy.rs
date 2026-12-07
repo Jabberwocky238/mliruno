@@ -1,7 +1,8 @@
 use super::*;
 
 #[mlir::op(
-    "llvm.intr.memcpy", generic_only
+    "llvm.intr.memcpy",
+    generic_only
 )]
 pub struct MemcpyOp {
     pub dst: ValueId,

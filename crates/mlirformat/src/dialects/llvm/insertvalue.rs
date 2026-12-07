@@ -1,7 +1,8 @@
 use super::*;
 
 #[mlir::op(
-    "llvm.insertvalue", generic_only,
+    "llvm.insertvalue",
+    generic_only,
     traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, AllTypesMatch(container, res))
 )]
 pub struct InsertValueOp {

@@ -2,7 +2,8 @@ use super::*;
 
 // TODO: 旧版为手写 custom 形式（Parse/Print），需手写 IRParse / IRPrint
 #[mlir::op(
-    "llvm.invoke", generic_only,
+    "llvm.invoke",
+    generic_only,
     traits(AttrSizedOperandSegments, IsTerminator)
 )]
 pub struct InvokeOp {

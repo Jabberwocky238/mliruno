@@ -1,7 +1,8 @@
 use super::*;
 
 #[mlir::op(
-    "llvm.intr.memset.inline", generic_only
+    "llvm.intr.memset.inline",
+    generic_only
 )]
 pub struct MemsetInlineOp {
     pub dst: ValueId,

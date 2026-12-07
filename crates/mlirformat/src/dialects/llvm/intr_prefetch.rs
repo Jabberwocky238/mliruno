@@ -1,7 +1,8 @@
 use super::*;
 
 #[mlir::op(
-    "llvm.intr.prefetch", generic_only
+    "llvm.intr.prefetch",
+    generic_only
 )]
 pub struct Prefetch {
     pub addr: ValueId,

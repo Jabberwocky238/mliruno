@@ -1,7 +1,8 @@
 use super::*;
 
 #[mlir::op(
-    "llvm.intr.ptr.annotation", generic_only,
+    "llvm.intr.ptr.annotation",
+    generic_only,
     traits(AllTypesMatch(annotation, file_name, attr), AllTypesMatch(ptr, res))
 )]
 pub struct PtrAnnotation {

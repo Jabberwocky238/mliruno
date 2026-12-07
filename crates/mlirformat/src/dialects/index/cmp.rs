@@ -1,6 +1,10 @@
 use super::*;
 
-#[mlir::op("index.cmp", format = "$pred `(` $lhs `,` $rhs `)` attr-dict", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, AllTypesMatch(lhs, rhs)))]
+#[mlir::op(
+    "index.cmp",
+    format = "$pred `(` $lhs `,` $rhs `)` attr-dict",
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, AllTypesMatch(lhs, rhs))
+)]
 pub struct CmpOp {
     pub pred: IndexCmpPredicate,
     #[dtype(is = index)]

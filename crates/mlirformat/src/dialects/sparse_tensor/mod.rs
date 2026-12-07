@@ -2,7 +2,10 @@
 
 use crate::mlir;
 
-#[mlir::dialect("sparse_tensor", aliases = [("#sparse_tensor.encoding<", "sparse")])]
+#[mlir::dialect(
+    "sparse_tensor",
+    aliases = [("#sparse_tensor.encoding<", "sparse")]
+)]
 pub struct SparseTensorDialect;
 
 impl SparseTensorDialect {

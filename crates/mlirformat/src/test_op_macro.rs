@@ -6,7 +6,11 @@ use mlircontext::{Attribute, Context, Traits, Type, ValueId};
 use crate::dialects::aarch64::{Gpr, Nzcv};
 use crate::{mlir, Dialect, Dialects, OpTable};
 
-#[mlir::op("t.addi", format = "$lhs `,` $rhs (`overflow` `` $overflowFlags^)? attr-dict `:` type($result)", traits(IsCommutative, SameOperandsAndResultType))]
+#[mlir::op(
+    "t.addi",
+    format = "$lhs `,` $rhs (`overflow` `` $overflowFlags^)? attr-dict `:` type($result)",
+    traits(IsCommutative, SameOperandsAndResultType)
+)]
 pub struct AddI {
     pub lhs: ValueId,
     pub rhs: ValueId,
@@ -24,7 +28,11 @@ pub enum Pred {
     slt,
 }
 
-#[mlir::op("t.cmpi", format = "$predicate `,` $lhs `,` $rhs attr-dict `:` type($lhs)", traits(AllTypesMatch(lhs, rhs)))]
+#[mlir::op(
+    "t.cmpi",
+    format = "$predicate `,` $lhs `,` $rhs attr-dict `:` type($lhs)",
+    traits(AllTypesMatch(lhs, rhs))
+)]
 pub struct CmpI {
     pub predicate: Pred,
     pub lhs: ValueId,
@@ -33,17 +41,26 @@ pub struct CmpI {
     pub result: Type<'static>,
 }
 
-#[mlir::op("t.arg", format = "attr-dict `:` type($result)")]
+#[mlir::op(
+    "t.arg",
+    format = "attr-dict `:` type($result)"
+)]
 pub struct Arg {
     pub result: Type<'static>,
 }
 
-#[mlir::op("t.ret", format = "attr-dict ($operands^ `:` type($operands))?")]
+#[mlir::op(
+    "t.ret",
+    format = "attr-dict ($operands^ `:` type($operands))?"
+)]
 pub struct Ret {
     pub operands: Vec<ValueId>,
 }
 
-#[mlir::op("t.madd", format = "$rn `,` $rm attr-dict `:` type($rn) `,` type($rm) `->` type($rd)")]
+#[mlir::op(
+    "t.madd",
+    format = "$rn `,` $rm attr-dict `:` type($rn) `,` type($rm) `->` type($rd)"
+)]
 pub struct Madd {
     #[dtype(reg = Gpr)]
     pub rn: ValueId,
@@ -54,7 +71,10 @@ pub struct Madd {
 }
 
 /// `dynamic` 为真时隐式读 `flags`（同 riscv 浮点 op 的 `rm = dyn` 隐式读 `frm`）
-#[mlir::op("t.fsel", format = "$rn (`dyn` $dynamic^)? (`implicit` `(` $flags^ `)`)? attr-dict `:` type($rn) (`,` type($flags)^)? `->` type($rd)")]
+#[mlir::op(
+    "t.fsel",
+    format = "$rn (`dyn` $dynamic^)? (`implicit` `(` $flags^ `)`)? attr-dict `:` type($rn) (`,` type($flags)^)? `->` type($rd)"
+)]
 pub struct Fsel {
     #[dtype(reg = Gpr)]
     pub rn: ValueId,

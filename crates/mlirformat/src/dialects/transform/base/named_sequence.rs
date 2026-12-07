@@ -7,7 +7,10 @@ use crate::function::{parse_args, parse_results, per_value, print_args, print_re
 /// `transform.named_sequence [private] @name(%arg0: t {attrs}, ..) [-> (r, ..)] [attributes {..}] [{ body }]`
 ///
 /// 同 `func.func`（MLIR 的 `function_interface_impl::parseFunctionOp` / `printFunctionOp`）；没有函数体时是声明。
-#[mlir::op("transform.named_sequence", traits(IsIsolatedFromAbove))]
+#[mlir::op(
+    "transform.named_sequence",
+    traits(IsIsolatedFromAbove)
+)]
 pub struct NamedSequenceOp {
     pub sym_name: String,
     #[attr]

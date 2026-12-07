@@ -2,7 +2,8 @@ use super::*;
 
 // TODO: 旧版为手写 custom 形式（Parse/Print），需手写 IRParse / IRPrint
 #[mlir::op(
-    "llvm.call", generic_only,
+    "llvm.call",
+    generic_only,
     traits(AttrSizedOperandSegments)
 )]
 pub struct CallOp {

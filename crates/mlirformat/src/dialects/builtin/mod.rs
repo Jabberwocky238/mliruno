@@ -6,7 +6,10 @@ use mlircontext::{Attribute, Context, IntoStatic, RegionId, Type, ValueId};
 #[allow(unused_imports)]
 use crate::{mlir, Cursor, IRParse, IRPrint, ParseError, Printer, SsaCfg};
 
-#[mlir::dialect("builtin", aliases = [("affine_map<", "map"), ("affine_set<", "set"), ("loc(", "loc")])]
+#[mlir::dialect(
+    "builtin",
+    aliases = [("affine_map<", "map"), ("affine_set<", "set"), ("loc(", "loc")]
+)]
 pub struct BuiltinDialect;
 
 impl BuiltinDialect {

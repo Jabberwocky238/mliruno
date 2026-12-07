@@ -1,7 +1,8 @@
 use super::*;
 
 #[mlir::op(
-    "llvm.intr.vp.reduce.fmax", generic_only,
+    "llvm.intr.vp.reduce.fmax",
+    generic_only,
     traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable)
 )]
 pub struct VPReduceFMaxOp {

@@ -1,7 +1,8 @@
 use super::*;
 
 #[mlir::op(
-    "llvm.intr.ctlz", generic_only,
+    "llvm.intr.ctlz",
+    generic_only,
     traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType)
 )]
 pub struct CountLeadingZerosOp {

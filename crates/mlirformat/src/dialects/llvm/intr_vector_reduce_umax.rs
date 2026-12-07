@@ -1,7 +1,8 @@
 use super::*;
 
 #[mlir::op(
-    "llvm.intr.vector.reduce.umax", generic_only,
+    "llvm.intr.vector.reduce.umax",
+    generic_only,
     traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultElementType)
 )]
 pub struct vector_reduce_umax {

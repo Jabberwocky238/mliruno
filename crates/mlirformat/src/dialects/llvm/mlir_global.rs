@@ -6,7 +6,10 @@ use super::common::{int_attr, parse_common, print_common, str_len, take, with_pr
 ///
 /// 简单常量直接写在括号里；复杂初值写在初值 region 里，以 `llvm.return` 结束。字符串全局量可以省略类型（`!llvm.array<N x i8>`）。
 /// 手写，照 MLIR `GlobalOp::parse` / `print`。
-#[mlir::op("llvm.mlir.global", traits(IsIsolatedFromAbove, SingleBlock))]
+#[mlir::op(
+    "llvm.mlir.global",
+    traits(IsIsolatedFromAbove, SingleBlock)
+)]
 pub struct GlobalOp {
     #[attr]
     pub global_type: Type<'static>,

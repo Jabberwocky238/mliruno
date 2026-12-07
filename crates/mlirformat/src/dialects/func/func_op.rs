@@ -3,7 +3,11 @@ use super::*;
 /// `func.func [private] @name(%arg0: t {attrs}, ..) [-> (r {attrs}, ..)] [attributes {..}] [{ body }]`
 ///
 /// 没有函数体（声明）时参数只写类型：`func.func private @f(i32) -> i32`。
-#[mlir::op("func.func", default_dialect = "func", traits(AffineScope, AutomaticAllocationScope, IsIsolatedFromAbove))]
+#[mlir::op(
+    "func.func",
+    default_dialect = "func",
+    traits(AffineScope, AutomaticAllocationScope, IsIsolatedFromAbove)
+)]
 pub struct FuncOp {
     pub sym_name: String,
     #[attr]

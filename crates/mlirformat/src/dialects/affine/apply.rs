@@ -1,7 +1,10 @@
 use super::*;
 
 /// `affine.apply #map(%d, ..)[%s, ..] {attrs}`：结果为 index
-#[mlir::op("affine.apply", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect))]
+#[mlir::op(
+    "affine.apply",
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
+)]
 pub struct ApplyOp {
     pub map: Attribute<'static>,
     #[name = "mapOperands"]

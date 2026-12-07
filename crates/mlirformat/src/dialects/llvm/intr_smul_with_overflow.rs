@@ -1,7 +1,8 @@
 use super::*;
 
 #[mlir::op(
-    "llvm.intr.smul.with.overflow", generic_only,
+    "llvm.intr.smul.with.overflow",
+    generic_only,
     traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsElementType)
 )]
 pub struct SMulWithOverflowOp {

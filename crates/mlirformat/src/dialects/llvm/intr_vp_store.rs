@@ -1,7 +1,8 @@
 use super::*;
 
 #[mlir::op(
-    "llvm.intr.vp.store", generic_only
+    "llvm.intr.vp.store",
+    generic_only
 )]
 pub struct VPStoreOp {
     pub val: ValueId,

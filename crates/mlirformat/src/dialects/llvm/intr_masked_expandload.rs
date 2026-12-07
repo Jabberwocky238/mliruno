@@ -1,7 +1,8 @@
 use super::*;
 
 #[mlir::op(
-    "llvm.intr.masked.expandload", generic_only
+    "llvm.intr.masked.expandload",
+    generic_only
 )]
 pub struct masked_expandload {
     pub ptr: ValueId,

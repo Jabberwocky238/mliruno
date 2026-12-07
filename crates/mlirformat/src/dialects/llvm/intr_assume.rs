@@ -1,7 +1,8 @@
 use super::*;
 
 #[mlir::op(
-    "llvm.intr.assume", generic_only
+    "llvm.intr.assume",
+    generic_only
 )]
 pub struct AssumeOp {
     #[dtype(is = i1)]
