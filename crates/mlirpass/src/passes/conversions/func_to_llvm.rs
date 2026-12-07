@@ -128,6 +128,11 @@ fn field_pos(k: usize, rank: usize) -> Vec<i64> {
     }
 }
 
+/// 同 MLIR `MemRefDescriptor::pack` 的放入顺序（展开后的下标）：两个指针、偏移，再各维交替大小、步长
+fn pack_order(rank: usize) -> impl Iterator<Item = usize> {
+    (0..3).chain((0..rank).flat_map(move |i| [3 + i, 3 + rank + i]))
+}
+
 /// 类型里静态的各维大小、步长与偏移（同 MLIR `canConvertToBarePtr`：无秩、动态形状 / 步长 / 偏移为 `None`）
 fn static_layout(ty: &Type<'_>) -> Option<(Vec<i64>, Vec<i64>, i64)> {
     let Type::Shaped(s) = ty else { return None };
@@ -180,6 +185,10 @@ impl FuncToLlvm {
             }
             let at = At::Before(o);
             if let Some(f) = b.ssa.get::<func::FuncOp>(o) {
+                // 同 MLIR：签名里有转不了的类型（如 tf32）的函数原样留下（部分转换）
+                if f.function_type.function().is_some_and(|sig| !sig.inputs.iter().chain(sig.results.iter()).all(|t| self.types.convertible(t))) {
+                    continue;
+                }
                 if !skip.contains(&o) {
                     self.entry(pass, &mut b, &f)?;
                 }
@@ -226,9 +235,7 @@ impl FuncToLlvm {
                 b.ssa.replace_op(o, &[v]);
             }
         }
-        if let Some(o) = Split::ops_within(ssa, root, skip).into_iter().find(|&o| ssa.name(o).starts_with("func.")) {
-            return Err(PassError::new(pass, alloc::format!("`{}` 没能转换", ssa.name(o))));
-        }
+        // 同 MLIR applyPartialConversion：转不了的 func op 原样留下
         Ok(need)
     }
 
@@ -407,6 +414,11 @@ impl FuncToLlvm {
             let mut fields = Vec::new();
             self.expand_input(pass, &old, bare, &mut fields)?;
             let news: Vec<ValueId> = fields.iter().enumerate().map(|(k, ty)| b.ssa.insert_arg(entry, i + 1 + k, ty.clone(), None)).collect();
+            // 同 MLIR：没人用的参数不拼描述符（参数物化只在有使用者时留下）
+            if !b.ssa.has_uses(*a) {
+                b.ssa.erase_arg(entry, i);
+                continue;
+            }
             let at = match head {
                 Some(o) => At::Before(o),
                 None => At::End(entry),
@@ -418,7 +430,7 @@ impl FuncToLlvm {
             } else {
                 let rank = t.memref_rank(&old).unwrap_or(0);
                 let space = t.memref_space(&old).unwrap_or(0);
-                self.insert_all(b, t.descriptor_in(rank, space), news.iter().enumerate().map(|(k, &v)| (field_pos(k, rank), v)), at)
+                self.insert_all(b, t.descriptor_in(rank, space), pack_order(rank).map(|k| (field_pos(k, rank), news[k])), at)
             };
             let back = b.value(&UnrealizedConversionCast { inputs: alloc::vec![desc], outputs: alloc::vec![old], ..Default::default() }, at);
             b.ssa.replace_all_uses(*a, back);
@@ -649,7 +661,7 @@ impl FuncToLlvm {
                 let rank = t.memref_rank(o).unwrap_or(0);
                 let space = t.memref_space(o).unwrap_or(0);
                 let k = 3 + 2 * rank;
-                (self.insert_all(b, t.descriptor_in(rank, space), rest[..k].iter().enumerate().map(|(j, &v)| (field_pos(j, rank), v)), at), k)
+                (self.insert_all(b, t.descriptor_in(rank, space), pack_order(rank).map(|j| (field_pos(j, rank), rest[j])), at), k)
             };
             rest = &rest[k..];
             let one = self.int(b, 1, at);
@@ -720,6 +732,9 @@ impl FuncToLlvm {
             },
             at,
         );
+        // 同 MLIR `CallOpLowering`：原调用上的（可丢弃）属性照搬
+        let extra = b.ssa.attrs(op).to_vec();
+        b.ssa.attrs_mut(c).extend(extra);
         let mut news = Vec::with_capacity(olds.len());
         match res_tys.len() {
             0 => {}

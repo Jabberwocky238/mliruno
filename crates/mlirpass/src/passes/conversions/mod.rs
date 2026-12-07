@@ -265,6 +265,16 @@ impl LlvmTypes {
         }
     }
 
+    /// 有没有转换规则（同 MLIR 类型转换器给不给结果）：`tf32`（含作元素）没有
+    pub(super) fn convertible(&self, ty: &Type<'_>) -> bool {
+        match ty {
+            Type::Float(k) => Self::float_convertible(*k),
+            Type::Shaped(s) => self.convertible(&s.elem),
+            Type::Complex(e) => self.convertible(e),
+            _ => true,
+        }
+    }
+
     /// 向量（同 MLIR `convertVectorType`）：0 维 → `vector<1xT>`；一维照转元素；n 维（固定长度的前几维）→
     /// 嵌套 `!llvm.array<d0 x array<.. x vector<dn x T>>>`
     fn vector(&self, s: &mlircontext::Shaped<'_>) -> Type<'static> {

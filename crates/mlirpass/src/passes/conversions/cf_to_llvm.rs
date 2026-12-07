@@ -202,8 +202,24 @@ impl CfToLlvm {
         (addr, msg)
     }
 
-    /// 外层（模块 `root`）：各消息建私有常量全局（名字不与已有符号重复），`addressof` 换成真名；补 `puts` / `abort` 声明
+    /// 外层：各消息按所在的最近 `builtin.module`（没有就是 `root`）分组，分别放进那个模块（同 MLIR
+    /// `getParentOfType<ModuleOp>`）
     fn messages(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, sites: Sites) {
+        let mut groups: Vec<(OpId, Sites)> = Vec::new();
+        for (addr, msg) in sites {
+            let m = ssa.ancestors(addr).find(|&p| ssa.name(p) == "builtin.module").unwrap_or(root);
+            match groups.iter_mut().find(|(g, _)| *g == m) {
+                Some((_, v)) => v.push((addr, msg)),
+                None => groups.push((m, alloc::vec![(addr, msg)])),
+            }
+        }
+        for (m, sites) in groups {
+            self.messages_in(cx, ssa, m, sites);
+        }
+    }
+
+    /// 模块 `root` 里：各消息建私有常量全局（名字不与已有符号重复），`addressof` 换成真名；补 `puts` / `abort` 声明
+    fn messages_in(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, sites: Sites) {
         if sites.is_empty() {
             return;
         }
