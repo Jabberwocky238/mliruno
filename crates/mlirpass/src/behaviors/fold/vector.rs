@@ -11,7 +11,7 @@ use super::{Fold, FoldTable, Folded};
 
 pub(super) fn register(t: &mut FoldTable) {
     t.add::<vector::BroadcastOp>().add::<vector::ConstantMaskOp>().add::<vector::InsertOp>().add::<vector::ExtractOp>();
-    t.add::<vector::TransposeOp>().add::<vector::ShapeCastOp>().add::<vector::ExtractStridedSliceOp>().add::<vector::InsertStridedSliceOp>().add::<vector::Shuffle>().add::<vector::FromElementsOp>().add::<vector::ToElementsOp>().add::<vector::MultiDimReductionOp>();
+    t.add::<vector::TransposeOp>().add::<vector::ShapeCastOp>().add::<vector::ExtractStridedSliceOp>().add::<vector::InsertStridedSliceOp>().add::<vector::Shuffle>().add::<vector::FromElementsOp>().add::<vector::ToElementsOp>().add::<vector::MultiDimReductionOp>().add::<vector::BitCastOp>();
     // `VectorDialect::materializeConstant`：poison 物化成 `ub.poison`，其余用 `arith.constant`
     t.materialize_with::<ub::PoisonOp>("vector");
     t.materialize_with::<arith::Constant>("vector");
@@ -648,6 +648,36 @@ impl<'a> Fold<'a> for vector::FromElementsOp {
 impl<'a> Fold<'a> for vector::MultiDimReductionOp {
     fn fold(&self, _: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         self.reduction_dims.dense_values()?.is_empty().then(|| value(self.source))?
+    }
+}
+
+/// `BitCastOp::fold`：同类型取源；`bitcast(bitcast(x))` 回到 `x` 的类型时取 `x`（否则原地改从 `x` 转）；
+/// 整数 splat 常量转成更宽的整数时把位重复拼起来。（f16→f32 的 splat 浮点常量未做）
+impl<'a> Fold<'a> for vector::BitCastOp {
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+        if *ssa.value_type(self.source) == self.result {
+            return value(self.source);
+        }
+        if let Some(inner) = def::<vector::BitCastOp>(ssa, self.source) {
+            return (*ssa.value_type(inner.source) == self.result).then(|| value(inner.source))?;
+        }
+        let k = konst(c, 0).filter(|k| k.elements && k.is_splat())?;
+        let x = k.values[0].int()?;
+        let (Some((dw, _)), Some(sw)) = (self.result.element_type().int_width(), ssa.value_type(self.source).element_type().bit_width()) else { return None };
+        if dw <= sw || dw % sw != 0 || dw > 128 {
+            return None;
+        }
+        let unit = x.bits() & if sw >= 128 { u128::MAX } else { (1u128 << sw) - 1 };
+        let mut bits = unit;
+        for _ in 1..dw / sw {
+            bits = (bits << sw) | unit;
+        }
+        filled(mlircontext::Scalar::Int(mlircontext::ApInt::new(dw, bits as i128)), &self.result)
+    }
+
+    fn fold_in_place(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Self> {
+        let inner = def::<vector::BitCastOp>(ssa, self.source)?;
+        Some(Self { source: inner.source, ..self.clone() })
     }
 }
 

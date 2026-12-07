@@ -49,7 +49,16 @@ pub(super) fn register(t: &mut RuleTable) {
         .add(ElideSingleElementReduction)
         .add(ElideUnitDimsInMultiDimReduction)
         .add(EmptyMaskOp)
-        .add(AllTrueMaskOp);
+        .add(AllTrueMaskOp)
+        .add(GatherFolder)
+        .add(FoldContiguousGather)
+        .add(ScatterFolder)
+        .add(FoldContiguousScatter)
+        .add(InterleaveDeinterleaveFolder)
+        .add(MaskedLoadFolder)
+        .add(MaskedStoreFolder)
+        .add(ExpandLoadFolder)
+        .add(CompressStoreFolder);
 }
 
 /// 值 `v` 是整数常量（标量）时的值
@@ -1252,14 +1261,32 @@ impl<'a> Rule<'a> for ElideUnitDimsInMultiDimReduction {
     }
 }
 
-/// 遮罩全真（MLIR `getMaskFormat` 的 `AllTrue`）：全 true 的 dense 常量，或各界不小于维长的 `constant_mask`
-fn all_true_mask(rw: &Rewriter<'_, '_>, m: ValueId) -> bool {
+/// 遮罩是否全真 / 全假（MLIR `getMaskFormat`：`Some(true)` 全真，`Some(false)` 全假，`None` 不知道）。
+/// 看 i1 的 dense 常量、`constant_mask`，以及有常量界 ≤ 0 的 `create_mask`（全假）
+fn mask_format(rw: &Rewriter<'_, '_>, m: ValueId) -> Option<bool> {
     if let Some(cm) = rw.def::<vector::ConstantMaskOp>(m) {
-        let (Some(b), Some(shape)) = (cm.mask_dim_sizes.dense_values(), cm.result.dims()) else { return false };
-        return b.iter().zip(&shape).all(|(b, d)| b >= d);
+        let (b, shape) = (cm.mask_dim_sizes.dense_values()?, cm.result.dims()?);
+        if b.iter().zip(&shape).all(|(b, d)| b >= d) {
+            return Some(true);
+        }
+        return b.iter().all(|&b| b <= 0).then_some(false);
     }
-    let Some(c) = rw.def::<arith::Constant>(m) else { return false };
-    Const::try_from(&c.value).is_ok_and(|k| k.elements && !k.values.is_empty() && k.values.iter().all(|v| v.int().is_some_and(|x| !x.is_zero())))
+    if let Some(cm) = rw.def::<vector::CreateMaskOp>(m) {
+        return cm.mask_dim_sizes.iter().any(|&v| arith_int(rw, v).is_some_and(|n| n <= 0)).then_some(false);
+    }
+    let c = rw.def::<arith::Constant>(m)?;
+    let k = Const::try_from(&c.value).ok()?;
+    if !k.elements || k.values.is_empty() {
+        return None;
+    }
+    let bits: Vec<bool> = k.values.iter().map(|v| v.int().map(|x| !x.is_zero())).collect::<Option<_>>()?;
+    if bits.iter().all(|&b| b) {
+        Some(true)
+    } else if bits.iter().all(|&b| !b) {
+        Some(false)
+    } else {
+        None
+    }
 }
 
 /// `vector.mask` 的 region 里只有终结符时交出的值
@@ -1305,7 +1332,7 @@ impl<'a> Rule<'a> for AllTrueMaskOp {
     type Root = vector::MaskOp;
 
     fn rewrite(&self, r: &vector::MaskOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if !all_true_mask(rw, r.mask) {
+        if mask_format(rw, r.mask) != Some(true) {
             return false;
         }
         let Some(&b) = rw.ssa().blocks(r.mask_region).first() else { return false };
@@ -1318,6 +1345,178 @@ impl<'a> Rule<'a> for AllTrueMaskOp {
         let c = rw.clone(ops[0], &mut map, mlirformat::At::Before(op));
         let res = rw.ssa().results(c).to_vec();
         rw.replace(op, &res);
+        true
+    }
+}
+
+/// 遮罩全假的 `gather` → passthru。MLIR `GatherFolder`
+struct GatherFolder;
+
+impl<'a> Rule<'a> for GatherFolder {
+    type Root = vector::GatherOp;
+
+    fn rewrite(&self, r: &vector::GatherOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if mask_format(rw, r.mask) != Some(false) {
+            return false;
+        }
+        rw.replace(op, &[r.pass_thru]);
+        true
+    }
+}
+
+/// 下标向量是 `0, 1, .., n-1`（常量或 `vector.step`，1 维、不可伸缩）
+fn zero_based_contiguous(rw: &Rewriter<'_, '_>, v: ValueId) -> bool {
+    let ty = rw.ssa().value_type(v);
+    let Some(dims) = ty.dims() else { return false };
+    if dims.len() != 1 || is_scalable(ty) {
+        return false;
+    }
+    if rw.def::<vector::StepOp>(v).is_some() {
+        return true;
+    }
+    let Some(a) = rw.constant(v) else { return false };
+    let Ok(k) = Const::try_from(&a) else { return false };
+    k.elements && (0..dims[0] as usize).all(|i| k.at(i).int().is_some_and(|x| x.signed() == i as i128))
+}
+
+/// 基址是 memref 且下标连续从 0 起的 `gather` → `maskedload`。MLIR `FoldContiguousGather`
+struct FoldContiguousGather;
+
+impl<'a> Rule<'a> for FoldContiguousGather {
+    type Root = vector::GatherOp;
+
+    fn rewrite(&self, r: &vector::GatherOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if !is_memref(rw.ssa().value_type(r.base)) || !zero_based_contiguous(rw, r.indices) {
+            return false;
+        }
+        replace_with(rw, op, &vector::MaskedLoadOp { base: r.base, indices: r.offsets.clone(), mask: r.mask, pass_thru: r.pass_thru, result: r.result.clone(), ..Default::default() });
+        true
+    }
+}
+
+/// 遮罩全假的 `scatter`：memref 上删掉，tensor 上就是基址。MLIR `ScatterFolder`
+struct ScatterFolder;
+
+impl<'a> Rule<'a> for ScatterFolder {
+    type Root = vector::ScatterOp;
+
+    fn rewrite(&self, r: &vector::ScatterOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if mask_format(rw, r.mask) != Some(false) {
+            return false;
+        }
+        if r.result.is_empty() {
+            rw.erase(op);
+        } else {
+            rw.replace(op, &[r.base]);
+        }
+        true
+    }
+}
+
+/// 基址是 memref 且下标连续从 0 起的 `scatter` → `maskedstore`。MLIR `FoldContiguousScatter`
+struct FoldContiguousScatter;
+
+impl<'a> Rule<'a> for FoldContiguousScatter {
+    type Root = vector::ScatterOp;
+
+    fn rewrite(&self, r: &vector::ScatterOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if !is_memref(rw.ssa().value_type(r.base)) || !zero_based_contiguous(rw, r.indices) {
+            return false;
+        }
+        rw.create(&vector::MaskedStoreOp { base: r.base, indices: r.offsets.clone(), mask: r.mask, value_to_store: r.value_to_store, ..Default::default() }, op);
+        rw.erase(op);
+        true
+    }
+}
+
+/// `interleave(deinterleave(x)#0, deinterleave(x)#1)` → `x`。MLIR `InterleaveDeinterleaveFolder`
+struct InterleaveDeinterleaveFolder;
+
+impl<'a> Rule<'a> for InterleaveDeinterleaveFolder {
+    type Root = vector::InterleaveOp;
+
+    fn rewrite(&self, r: &vector::InterleaveOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Some(d) = rw.ssa().defining_op(r.lhs) else { return false };
+        let Some(de) = rw.ssa().get::<vector::DeinterleaveOp>(d) else { return false };
+        if rw.ssa().results(d) != [r.lhs, r.rhs] {
+            return false;
+        }
+        rw.replace(op, &[de.source]);
+        true
+    }
+}
+
+/// memref 类型
+fn is_memref(ty: &Type<'_>) -> bool {
+    ty.shaped().is_some_and(|s| s.kind == mlircontext::ShapedKind::MemRef)
+}
+
+/// 遮罩全真的 `maskedload` → `load`；全假 → passthru。MLIR `MaskedLoadFolder`
+struct MaskedLoadFolder;
+
+impl<'a> Rule<'a> for MaskedLoadFolder {
+    type Root = vector::MaskedLoadOp;
+
+    fn rewrite(&self, r: &vector::MaskedLoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        match mask_format(rw, r.mask) {
+            Some(true) => replace_with(rw, op, &vector::LoadOp { base: r.base, indices: r.indices.clone(), result: r.result.clone(), ..Default::default() }),
+            Some(false) => rw.replace(op, &[r.pass_thru]),
+            None => return false,
+        }
+        true
+    }
+}
+
+/// 遮罩全真的 `expandload` → `load`；全假 → passthru。MLIR `ExpandLoadFolder`
+struct ExpandLoadFolder;
+
+impl<'a> Rule<'a> for ExpandLoadFolder {
+    type Root = vector::ExpandLoadOp;
+
+    fn rewrite(&self, r: &vector::ExpandLoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        match mask_format(rw, r.mask) {
+            Some(true) => replace_with(rw, op, &vector::LoadOp { base: r.base, indices: r.indices.clone(), result: r.result.clone(), ..Default::default() }),
+            Some(false) => rw.replace(op, &[r.pass_thru]),
+            None => return false,
+        }
+        true
+    }
+}
+
+/// 遮罩全真的 `maskedstore` → `store`；全假 → 删掉。MLIR `MaskedStoreFolder`
+struct MaskedStoreFolder;
+
+impl<'a> Rule<'a> for MaskedStoreFolder {
+    type Root = vector::MaskedStoreOp;
+
+    fn rewrite(&self, r: &vector::MaskedStoreOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        match mask_format(rw, r.mask) {
+            Some(true) => {
+                rw.create(&vector::StoreOp { value_to_store: r.value_to_store, base: r.base, indices: r.indices.clone(), ..Default::default() }, op);
+                rw.erase(op);
+            }
+            Some(false) => rw.erase(op),
+            None => return false,
+        }
+        true
+    }
+}
+
+/// 遮罩全真的 `compressstore` → `store`；全假 → 删掉。MLIR `CompressStoreFolder`
+struct CompressStoreFolder;
+
+impl<'a> Rule<'a> for CompressStoreFolder {
+    type Root = vector::CompressStoreOp;
+
+    fn rewrite(&self, r: &vector::CompressStoreOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        match mask_format(rw, r.mask) {
+            Some(true) => {
+                rw.create(&vector::StoreOp { value_to_store: r.value_to_store, base: r.base, indices: r.indices.clone(), ..Default::default() }, op);
+                rw.erase(op);
+            }
+            Some(false) => rw.erase(op),
+            None => return false,
+        }
         true
     }
 }
