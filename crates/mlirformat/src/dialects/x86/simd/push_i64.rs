@@ -34,7 +34,7 @@ pub struct PushI64 {
 
 const ROLES: &[Role] = &[Role::Imm];
 
-const FLAGS: Flags = Flags { read: false, write: false, uses: &[(Opnd::R(64), 4)], defs: &[(Opnd::R(64), 4)] };
+const FLAGS: Flags = Flags { read: false, write: false, uses: &[(Opnd::R(64), 4)], defs: &[(Opnd::R(64), 4)], kwb: false };
 
 impl<'a> SdmInsn<'a> for PushI64 {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {

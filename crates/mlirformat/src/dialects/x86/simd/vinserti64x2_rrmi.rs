@@ -50,7 +50,7 @@ pub struct Vinserti64x2Rrmi {
 
 const ROLES: &[Role] = &[Role::Def, Role::Use, Role::Mem, Role::Imm];
 
-const FLAGS: Flags = Flags { read: false, write: false, uses: &[], defs: &[] };
+const FLAGS: Flags = Flags { read: false, write: false, uses: &[], defs: &[], kwb: false };
 
 impl<'a> SdmInsn<'a> for Vinserti64x2Rrmi {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {

@@ -38,7 +38,7 @@ pub struct Xsha256 {
 
 const ROLES: &[Role] = &[];
 
-const FLAGS: Flags = Flags { read: false, write: false, uses: &[(Opnd::R(64), 0), (Opnd::R(64), 6), (Opnd::R(64), 7)], defs: &[(Opnd::R(64), 0), (Opnd::R(64), 6), (Opnd::R(64), 7)] };
+const FLAGS: Flags = Flags { read: false, write: false, uses: &[(Opnd::R(64), 0), (Opnd::R(64), 6), (Opnd::R(64), 7)], defs: &[(Opnd::R(64), 0), (Opnd::R(64), 6), (Opnd::R(64), 7)], kwb: false };
 
 impl<'a> SdmInsn<'a> for Xsha256 {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {

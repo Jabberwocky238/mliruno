@@ -30,7 +30,7 @@ pub struct MovRc {
 
 const ROLES: &[Role] = &[Role::Def, Role::Sys(1)];
 
-const FLAGS: Flags = Flags { read: false, write: false, uses: &[], defs: &[] };
+const FLAGS: Flags = Flags { read: false, write: false, uses: &[], defs: &[], kwb: false };
 
 impl<'a> SdmInsn<'a> for MovRc {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {

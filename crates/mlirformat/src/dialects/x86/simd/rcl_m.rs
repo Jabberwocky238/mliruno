@@ -43,7 +43,7 @@ pub struct RclM {
 
 const ROLES: &[Role] = &[Role::Mem];
 
-const FLAGS: Flags = Flags { read: true, write: true, uses: &[], defs: &[] };
+const FLAGS: Flags = Flags { read: true, write: true, uses: &[], defs: &[], kwb: false };
 
 impl<'a> SdmInsn<'a> for RclM {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {

@@ -36,7 +36,7 @@ pub struct RclR {
 
 const ROLES: &[Role] = &[Role::Tied];
 
-const FLAGS: Flags = Flags { read: true, write: true, uses: &[], defs: &[] };
+const FLAGS: Flags = Flags { read: true, write: true, uses: &[], defs: &[], kwb: false };
 
 impl<'a> SdmInsn<'a> for RclR {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {

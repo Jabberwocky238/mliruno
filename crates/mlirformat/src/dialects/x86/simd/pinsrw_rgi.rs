@@ -33,7 +33,7 @@ pub struct PinsrwRgi {
 
 const ROLES: &[Role] = &[Role::Tied, Role::Use, Role::Imm];
 
-const FLAGS: Flags = Flags { read: false, write: false, uses: &[], defs: &[] };
+const FLAGS: Flags = Flags { read: false, write: false, uses: &[], defs: &[], kwb: false };
 
 impl<'a> SdmInsn<'a> for PinsrwRgi {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {

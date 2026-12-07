@@ -183,7 +183,7 @@ impl VecWidth {
         128 << self as u32
     }
 
-    const fn prefix(self) -> &'static str {
+    pub(super) const fn prefix(self) -> &'static str {
         match self {
             Self::X => "xmm",
             Self::Y => "ymm",

@@ -28,7 +28,7 @@ pub struct Fyl2xp1 {
 
 const ROLES: &[Role] = &[];
 
-const FLAGS: Flags = Flags { read: false, write: false, uses: &[(Opnd::X87, 0)], defs: &[(Opnd::X87, 0)] };
+const FLAGS: Flags = Flags { read: false, write: false, uses: &[(Opnd::X87, 0)], defs: &[(Opnd::X87, 0)], kwb: false };
 
 impl<'a> SdmInsn<'a> for Fyl2xp1 {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {

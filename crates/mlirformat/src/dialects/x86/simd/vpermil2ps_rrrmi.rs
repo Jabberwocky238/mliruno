@@ -45,7 +45,7 @@ pub struct Vpermil2psRrrmi {
 
 const ROLES: &[Role] = &[Role::Def, Role::Use, Role::Use, Role::Mem, Role::Imm];
 
-const FLAGS: Flags = Flags { read: false, write: false, uses: &[], defs: &[] };
+const FLAGS: Flags = Flags { read: false, write: false, uses: &[], defs: &[], kwb: false };
 
 impl<'a> SdmInsn<'a> for Vpermil2psRrrmi {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {

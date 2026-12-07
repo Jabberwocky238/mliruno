@@ -38,7 +38,7 @@ pub struct CmpxchgRr16 {
 
 const ROLES: &[Role] = &[Role::Tied, Role::Use];
 
-const FLAGS: Flags = Flags { read: false, write: true, uses: &[(Opnd::R(16), 0)], defs: &[(Opnd::R(16), 0)] };
+const FLAGS: Flags = Flags { read: false, write: true, uses: &[(Opnd::R(16), 0)], defs: &[(Opnd::R(16), 0)], kwb: false };
 
 impl<'a> SdmInsn<'a> for CmpxchgRr16 {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {

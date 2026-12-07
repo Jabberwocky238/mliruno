@@ -27,7 +27,7 @@ pub struct OutIf32 {
 
 const ROLES: &[Role] = &[Role::Imm, Role::Fixed];
 
-const FLAGS: Flags = Flags { read: false, write: false, uses: &[(Opnd::R(32), 0)], defs: &[] };
+const FLAGS: Flags = Flags { read: false, write: false, uses: &[(Opnd::R(32), 0)], defs: &[], kwb: false };
 
 impl<'a> SdmInsn<'a> for OutIf32 {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {

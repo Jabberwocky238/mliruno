@@ -19,7 +19,7 @@ use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Dim, Extended, MemRefType, NamedAttr, OpId, ShapedType, Str, Type, ValueId};
+use mlircontext::{Attribute, Dim, Extended, NamedAttr, OpId, ShapedKind, Str, Type, ValueId};
 use mlirformat::dialects::{builtin::UnrealizedConversionCast, func, llvm};
 use mlirformat::{At, Exec, SsaCfg};
 
@@ -143,7 +143,10 @@ fn bare_ok(t: &LlvmTypes, ty: &Type<'_>) -> bool {
 
 /// 类型里静态的各维大小、步长与偏移（同 MLIR `canConvertToBarePtr`：无秩、动态形状 / 步长 / 偏移为 `None`）
 fn static_layout(ty: &Type<'_>) -> Option<(Vec<i64>, Vec<i64>, i64)> {
-    let s = MemRefType::try_from(ty).ok()?.shaped();
+    let Type::Shaped(s) = ty else { return None };
+    if s.kind != ShapedKind::MemRef {
+        return None;
+    }
     let sizes: Vec<i64> = s.shape.as_ref()?.iter().map(|d| if let Dim::Static(n) = d { Some(*n) } else { None }).collect::<Option<_>>()?;
     match s.layout() {
         Some(l) if !l.is_identity_map() => {
@@ -289,7 +292,9 @@ impl FuncToLlvm {
     /// 签名里的一个参数类型：有秩 memref 展开成描述符各项（bare-ptr 时为一个指针），无秩 memref 为（秩、指针）
     fn expand_input(&self, pass: &str, t: &Type<'_>, bare: bool, out: &mut Vec<Type<'static>>) -> Result<(), PassError> {
         let ty = &self.types;
-        if MemRefType::try_from(t).is_ok() {
+        if let Type::Shaped(s) = t
+            && s.kind == ShapedKind::MemRef
+        {
             let space = ty.memref_space(t).ok_or_else(|| PassError::new(pass, alloc::format!("memref 的地址空间转不成整数：{t}")))?;
             if bare {
                 if static_layout(t).is_none() {
@@ -309,7 +314,9 @@ impl FuncToLlvm {
 
     /// 签名里的一个结果类型：bare-ptr 时可转的有秩 memref 为指针，其余按类型转换（memref 为描述符）
     fn result_type(&self, pass: &str, t: &Type<'_>, bare: bool) -> Result<Type<'static>, PassError> {
-        if bare && MemRefType::try_from(t).is_ok() {
+        if bare && let Type::Shaped(s) = t
+            && s.kind == ShapedKind::MemRef
+        {
             if static_layout(t).is_none() {
                 return Err(PassError::new(pass, alloc::format!("bare-ptr 调用约定只支持形状、步长、偏移全静态的有秩 memref：{t}")));
             }
@@ -418,7 +425,7 @@ impl FuncToLlvm {
         let mut by_ref = Vec::new();
         for (i, a) in args.iter().enumerate().rev() {
             let old = b.ty(*a);
-            let is_memref = MemRefType::try_from(&old).is_ok();
+            let is_memref = matches!(&old, Type::Shaped(s) if s.kind == ShapedKind::MemRef);
             if !is_memref {
                 let to = t.convert(&old);
                 match by_val_ref(f, i) {
@@ -586,7 +593,7 @@ impl FuncToLlvm {
         }
         for o in orig_in {
             match o {
-                _ if MemRefType::try_from(o).is_ok() => w_inputs.push(t.ptr()),
+                Type::Shaped(s) if s.kind == ShapedKind::MemRef => w_inputs.push(t.ptr()),
                 _ => w_inputs.push(t.convert(o)),
             }
         }
@@ -667,7 +674,7 @@ impl FuncToLlvm {
         }
         let mut rest = &nargs[..];
         for o in orig_in {
-            let is_memref = MemRefType::try_from(o).is_ok();
+            let is_memref = matches!(o, Type::Shaped(s) if s.kind == ShapedKind::MemRef);
             if !is_memref {
                 args.push(rest[0]);
                 rest = &rest[1..];

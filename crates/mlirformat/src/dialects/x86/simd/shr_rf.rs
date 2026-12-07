@@ -36,7 +36,7 @@ pub struct ShrRf {
 
 const ROLES: &[Role] = &[Role::Tied, Role::Fixed];
 
-const FLAGS: Flags = Flags { read: false, write: true, uses: &[(Opnd::R(8), 1)], defs: &[] };
+const FLAGS: Flags = Flags { read: false, write: true, uses: &[(Opnd::R(8), 1)], defs: &[], kwb: false };
 
 impl<'a> SdmInsn<'a> for ShrRf {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {

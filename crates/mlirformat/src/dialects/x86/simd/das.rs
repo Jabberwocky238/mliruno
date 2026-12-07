@@ -33,7 +33,7 @@ pub struct Das {
 
 const ROLES: &[Role] = &[];
 
-const FLAGS: Flags = Flags { read: true, write: true, uses: &[(Opnd::R(8), 0)], defs: &[(Opnd::R(8), 0)] };
+const FLAGS: Flags = Flags { read: true, write: true, uses: &[(Opnd::R(8), 0)], defs: &[(Opnd::R(8), 0)], kwb: false };
 
 impl<'a> SdmInsn<'a> for Das {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {

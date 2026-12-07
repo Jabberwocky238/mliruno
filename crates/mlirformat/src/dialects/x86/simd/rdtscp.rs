@@ -30,7 +30,7 @@ pub struct Rdtscp {
 
 const ROLES: &[Role] = &[];
 
-const FLAGS: Flags = Flags { read: false, write: false, uses: &[], defs: &[(Opnd::R(64), 0), (Opnd::R(64), 1), (Opnd::R(64), 2)] };
+const FLAGS: Flags = Flags { read: false, write: false, uses: &[], defs: &[(Opnd::R(64), 0), (Opnd::R(64), 1), (Opnd::R(64), 2)], kwb: false };
 
 impl<'a> SdmInsn<'a> for Rdtscp {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {

@@ -27,7 +27,7 @@ pub struct InFi32 {
 
 const ROLES: &[Role] = &[Role::Fixed, Role::Imm];
 
-const FLAGS: Flags = Flags { read: false, write: false, uses: &[], defs: &[(Opnd::R(32), 0)] };
+const FLAGS: Flags = Flags { read: false, write: false, uses: &[], defs: &[(Opnd::R(32), 0)], kwb: false };
 
 impl<'a> SdmInsn<'a> for InFi32 {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {

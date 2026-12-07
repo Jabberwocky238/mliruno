@@ -36,7 +36,7 @@ pub struct CmpxchgRr64 {
 
 const ROLES: &[Role] = &[Role::Def, Role::Use];
 
-const FLAGS: Flags = Flags { read: false, write: true, uses: &[(Opnd::R(64), 0)], defs: &[(Opnd::R(64), 0)] };
+const FLAGS: Flags = Flags { read: false, write: true, uses: &[(Opnd::R(64), 0)], defs: &[(Opnd::R(64), 0)], kwb: false };
 
 impl<'a> SdmInsn<'a> for CmpxchgRr64 {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {

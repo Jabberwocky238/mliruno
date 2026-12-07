@@ -19,7 +19,8 @@ use super::enc::MemPhys;
 use super::reg::{Gpr, Size};
 use super::symbol::Symbol;
 use super::sdm::Track;
-use crate::{AsmCursor, Cursor, ParseError, PrintError, PropSpec, PropValue, SsaCfg};
+use super::vreg::{VecWidth, Vreg};
+use crate::{AsmCursor, Cursor, ParseError, PrintError, PropSpec, PropValue, Reg, SsaCfg};
 
 /// 位移：32 位有符号数，或符号（写符号时字段填 0，登记 fixup）
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -114,6 +115,8 @@ impl Mem {
         }
         p.expect("[")?;
         let (mut base, mut index): (Option<Gpr>, Option<Gpr>) = (None, None);
+        // VSIB（gather / scatter）的向量变址
+        let mut vidx: Option<Vreg> = None;
         let mut disp: i64 = 0;
         let mut first = true;
         // 写了 riz / eiz（是否 eiz）
@@ -140,6 +143,15 @@ impl Mem {
                 iz = Some(w == "eiz");
             } else if apx {
                 return p.err(format!("不支持 APX 寄存器 `{w}`"));
+            } else if let Some(v) = Vreg::from_asm(w) {
+                if neg || vidx.is_some() || index.is_some() {
+                    return p.err("向量变址只能有一个，且不能取负");
+                }
+                if p.eat("*") {
+                    let s = asm_int(p)?;
+                    m.scale = valid_scale(s).map_or_else(|| p.err("倍数只能是 1 / 2 / 4 / 8"), Ok)?;
+                }
+                vidx = Some(v);
             } else if let Some(r) = Gpr::from_asm(w) {
                 if neg || !matches!(r.size, Size::Q | Size::D) {
                     return p.err("基址 / 变址须是 64 / 32 位寄存器");
@@ -153,7 +165,7 @@ impl Mem {
                     index = Some(r);
                 } else if base.is_none() {
                     base = Some(r);
-                } else if index.is_none() {
+                } else if index.is_none() && vidx.is_none() {
                     index = Some(r);
                 } else {
                     return p.err("寄存器太多");
@@ -162,8 +174,19 @@ impl Mem {
                 p.reset(save);
                 let v = asm_int(p)?;
                 if !neg && p.eat("*") {
+                    p.ws();
+                    let at = p.pos();
+                    if let Some(vr) = p.word().ok().and_then(Vreg::from_asm) {
+                        if vidx.is_some() || index.is_some() {
+                            return p.err("变址重复");
+                        }
+                        m.scale = valid_scale(v).map_or_else(|| p.err("倍数只能是 1 / 2 / 4 / 8"), Ok)?;
+                        vidx = Some(vr);
+                        continue;
+                    }
+                    p.reset(at);
                     let r = asm_gpr(p)?;
-                    if index.is_some() || !matches!(r.size, Size::Q | Size::D) {
+                    if index.is_some() || vidx.is_some() || !matches!(r.size, Size::Q | Size::D) {
                         return p.err("变址重复或不是 64 / 32 位寄存器");
                     }
                     m.scale = valid_scale(v).map_or_else(|| p.err("倍数只能是 1 / 2 / 4 / 8"), Ok)?;
@@ -198,19 +221,22 @@ impl Mem {
             (Some(r), None) | (None, Some(r)) => (r.size == Size::D, false),
             (None, None) => (iz == Some(true), false),
         };
+        if vidx.is_some() && (m.rip || iz.is_some()) {
+            return p.err("向量变址不能与 rip / riz 同用");
+        }
         let mixed = mixed || (index.is_some() && iz.is_some()) || iz.is_some_and(|e| base.is_some_and(|b| (b.size == Size::D) != e));
         if mixed || (a32 && m.rip) {
             return p.err("基址、变址须同为 64 位或同为 32 位寄存器（32 位时不能 rip 相对）");
         }
         if let Disp::Imm(v) = m.disp
-            && (base.is_some() || index.is_some() || m.rip)
+            && (base.is_some() || index.is_some() || vidx.is_some() || m.rip)
             && if a32 { !(i64::from(i32::MIN)..=i64::from(u32::MAX)).contains(&v) } else { i32::try_from(v).is_err() }
         {
             return p.err("位移超出 32 位（64 位寻址须在 i32 范围内）");
         }
         Ok(MemPhys {
             base: base.and_then(|b| b.num),
-            index: index.and_then(|i| i.num),
+            index: index.and_then(|i| i.num).or(vidx.and_then(|v| v.num)),
             scale: m.scale,
             disp: m.disp,
             rip: m.rip,
@@ -218,6 +244,7 @@ impl Mem {
             sib: m.sib,
             a32,
             seg: m.seg,
+            vsib: vidx.map_or(0, |v| vsib_of(v.width)),
         })
     }
 
@@ -229,13 +256,18 @@ impl Mem {
     /// 编码用：基址、变址换成物理编号
     pub(super) fn phys(&self, ssa: &SsaCfg<'_>, op: &str) -> Result<MemPhys, PrintError> {
         let reg = |v: Option<ValueId>| -> Result<Option<u8>, PrintError> { v.map(|v| gpr_of(ssa, v, op).and_then(|g| phys(g, op))).transpose() };
-        let index = reg(self.index)?;
-        if index == Some(super::reg::RSP) {
+        // VSIB：变址是向量寄存器
+        let vidx = self.index.and_then(|v| Vreg::from_type(ssa.value(v).ty()).ok());
+        let index = match vidx {
+            Some(v) => Some(v.num.ok_or_else(|| PrintError::new(format!("{op}: 向量变址还是虚拟寄存器")))?),
+            None => reg(self.index)?,
+        };
+        if vidx.is_none() && index == Some(super::reg::RSP) {
             return Err(PrintError::new(format!("{op}: rsp 不能作变址")));
         }
         // 基址、变址都是 32 位寄存器时为 32 位寻址，否则按 64 位（只看物理编号）
         let mut sizes = Vec::new();
-        for v in [self.base, self.index].into_iter().flatten() {
+        for v in [self.base, if vidx.is_some() { None } else { self.index }].into_iter().flatten() {
             sizes.push(gpr_of(ssa, v, op)?.size);
         }
         Ok(MemPhys {
@@ -248,6 +280,7 @@ impl Mem {
             disp_len: self.disp_len,
             sib: self.sib,
             seg: self.seg,
+            vsib: vidx.map_or(0, |v| vsib_of(v.width)),
         })
     }
 
@@ -260,9 +293,16 @@ impl Mem {
             })
         };
         let base = reg(m.base);
-        let index = reg(m.index);
+        let index = match vsib_width(m.vsib) {
+            Some(w) => m.index.map(|n| {
+                let v = Vreg::new(w, n);
+                Track::read_reg(p, ssa, v.unit(), v.to_type())
+            }),
+            None => reg(m.index),
+        };
         // 寄存器的当前值可能是别的位宽写的：32 位寻址记下来
-        Self { base, index, scale: m.scale, disp: m.disp, rip: m.rip, disp_len: m.disp_len, sib: m.sib, seg: m.seg, a32: m.a32 && (base.is_some() || index.is_some()) }
+        let gpr = base.is_some() || (index.is_some() && m.vsib == 0);
+        Self { base, index, scale: m.scale, disp: m.disp, rip: m.rip, disp_len: m.disp_len, sib: m.sib, seg: m.seg, a32: m.a32 && gpr }
     }
 }
 
@@ -435,7 +475,11 @@ impl MemPhys {
             parts.push(String::from(reg(b)));
         }
         if let Some(i) = self.index {
-            parts.push(if self.scale == 1 { String::from(reg(i)) } else { format!("{}*{}", self.scale, reg(i)) });
+            let name = match vsib_width(self.vsib) {
+                Some(w) => format!("{}{i}", w.prefix()),
+                None => String::from(reg(i)),
+            };
+            parts.push(if self.scale == 1 { name } else { format!("{}*{name}", self.scale) });
         } else if self.sib && self.base.is_some_and(|b| b & 7 != 4) {
             // 不需要 SIB 却带了：写成 riz / eiz
             parts.push(String::from(if self.a32 { "eiz" } else { "riz" }));
@@ -451,5 +495,24 @@ impl MemPhys {
         }
         out.push(']');
         out
+    }
+}
+
+/// VSIB 变址宽度的编码（[`MemPhys::vsib`]）
+fn vsib_of(w: VecWidth) -> u8 {
+    match w {
+        VecWidth::X => 1,
+        VecWidth::Y => 2,
+        VecWidth::Z => 3,
+    }
+}
+
+/// [`MemPhys::vsib`] 对应的变址宽度（0：不是 VSIB）
+fn vsib_width(v: u8) -> Option<VecWidth> {
+    match v {
+        1 => Some(VecWidth::X),
+        2 => Some(VecWidth::Y),
+        3 => Some(VecWidth::Z),
+        _ => None,
     }
 }

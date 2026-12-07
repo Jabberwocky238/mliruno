@@ -37,7 +37,7 @@ pub struct FnstswM {
 
 const ROLES: &[Role] = &[Role::Mem];
 
-const FLAGS: Flags = Flags { read: false, write: false, uses: &[(Opnd::X87, 0)], defs: &[(Opnd::X87, 0)] };
+const FLAGS: Flags = Flags { read: false, write: false, uses: &[(Opnd::X87, 0)], defs: &[(Opnd::X87, 0)], kwb: false };
 
 impl<'a> SdmInsn<'a> for FnstswM {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {

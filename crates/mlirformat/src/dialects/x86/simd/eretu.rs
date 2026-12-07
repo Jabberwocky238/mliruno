@@ -27,7 +27,7 @@ pub struct Eretu {
 
 const ROLES: &[Role] = &[];
 
-const FLAGS: Flags = Flags { read: false, write: true, uses: &[], defs: &[(Opnd::R(64), 4)] };
+const FLAGS: Flags = Flags { read: false, write: true, uses: &[], defs: &[(Opnd::R(64), 4)], kwb: false };
 
 impl<'a> SdmInsn<'a> for Eretu {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {

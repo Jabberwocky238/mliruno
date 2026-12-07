@@ -28,7 +28,7 @@ pub struct Xsetbv {
 
 const ROLES: &[Role] = &[];
 
-const FLAGS: Flags = Flags { read: false, write: false, uses: &[(Opnd::R(32), 2), (Opnd::R(32), 0), (Opnd::R(32), 1)], defs: &[] };
+const FLAGS: Flags = Flags { read: false, write: false, uses: &[(Opnd::R(32), 2), (Opnd::R(32), 0), (Opnd::R(32), 1)], defs: &[], kwb: false };
 
 impl<'a> SdmInsn<'a> for Xsetbv {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {

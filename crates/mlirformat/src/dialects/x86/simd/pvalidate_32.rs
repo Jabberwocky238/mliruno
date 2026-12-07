@@ -35,7 +35,7 @@ pub struct Pvalidate32 {
 
 const ROLES: &[Role] = &[];
 
-const FLAGS: Flags = Flags { read: false, write: true, uses: &[(Opnd::R(32), 0), (Opnd::R(32), 1), (Opnd::R(32), 2)], defs: &[(Opnd::R(32), 0)] };
+const FLAGS: Flags = Flags { read: false, write: true, uses: &[(Opnd::R(32), 0), (Opnd::R(32), 1), (Opnd::R(32), 2)], defs: &[(Opnd::R(32), 0)], kwb: false };
 
 impl<'a> SdmInsn<'a> for Pvalidate32 {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {

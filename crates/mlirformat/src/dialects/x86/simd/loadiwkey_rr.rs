@@ -34,7 +34,7 @@ pub struct LoadiwkeyRr {
 
 const ROLES: &[Role] = &[Role::Use, Role::Use];
 
-const FLAGS: Flags = Flags { read: false, write: true, uses: &[(Opnd::V(0), 0), (Opnd::R(32), 0)], defs: &[] };
+const FLAGS: Flags = Flags { read: false, write: true, uses: &[(Opnd::V(0), 0), (Opnd::R(32), 0)], defs: &[], kwb: false };
 
 impl<'a> SdmInsn<'a> for LoadiwkeyRr {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {

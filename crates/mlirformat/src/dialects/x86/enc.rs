@@ -25,6 +25,8 @@ pub(super) struct MemPhys {
     pub(super) a32: bool,
     /// 段超越前缀（0..5 依次 `es` `cs` `ss` `ds` `fs` `gs`）
     pub(super) seg: Option<u8>,
+    /// VSIB（gather / scatter）：变址是向量寄存器（0：通用寄存器；1 / 2 / 3：`xmm` / `ymm` / `zmm`，编号可到 31）
+    pub(super) vsib: u8,
 }
 
 impl MemPhys {
@@ -77,20 +79,21 @@ pub(super) fn write_modrm<'m>(b: &mut Vec<u8>, reg: u8, rm: &'m Rm, m32: bool, o
     if (len == 1 && i8::try_from(v).is_err()) || !(i64::from(i32::MIN)..=i64::from(u32::MAX)).contains(&v) {
         return Err(PrintError::new(format!("{op}: 位移 {v} 超出 {} 字节", len)));
     }
-    let regs = m.base.is_some() || m.index.is_some();
+    // 定寻址宽度的寄存器（VSIB 的向量变址不算）
+    let regs = m.base.is_some() || (m.index.is_some() && m.vsib == 0);
     if m32 && (m.rip || (regs && !m.a32) || m.base.is_some_and(|r| r > 7) || m.index.is_some_and(|r| r > 7)) {
         return Err(PrintError::new(format!("{op}: 32 位模式只能用 eax..edi 寻址，没有 rip 相对")));
     }
     if m.rip && m.a32 {
         return Err(PrintError::new(format!("{op}: 不支持 eip 相对")));
     }
-    if m32 && !regs && !m.sib {
+    if m32 && !regs && !m.sib && m.vsib == 0 {
         // 32 位模式的 [disp32]：mod 00、r/m 101，不带 SIB
         b.push((reg & 7) << 3 | 5);
     } else if m.rip {
         b.push((reg & 7) << 3 | 5);
     } else {
-        let need_sib = m.index.is_some() || m.base.is_none_or(|b| b & 7 == 4) || m.sib;
+        let need_sib = m.index.is_some() || m.base.is_none_or(|b| b & 7 == 4) || m.sib || m.vsib != 0;
         let md = match (m.base, len) {
             (None, _) => 0,
             (_, 0) => 0,
@@ -121,8 +124,9 @@ pub(super) fn write_modrm<'m>(b: &mut Vec<u8>, reg: u8, rm: &'m Rm, m32: bool, o
     Ok(fixup)
 }
 
-/// 读 ModRM（及 SIB、位移）：返回 reg 字段（含 REX.R）、r/m、字节数。`m32`：32 位模式（32 位寻址）
-pub(super) fn modrm(b: &[u8], rex: u8, m32: bool) -> Option<(u8, Rm, usize)> {
+/// 读 ModRM（及 SIB、位移）：返回 reg 字段（含 REX.R）、r/m、字节数。`m32`：32 位模式（32 位寻址）。
+/// `vsib`：r/m 是 VSIB 内存（见 [`MemPhys::vsib`]），须带 SIB，变址字段 100 也是寄存器
+pub(super) fn modrm(b: &[u8], rex: u8, m32: bool, vsib: u8) -> Option<(u8, Rm, usize)> {
     let m = *b.first()?;
     let (md, reg, rm) = (m >> 6, (m >> 3 & 7) | (rex >> 2 & 1) << 3, m & 7);
     let (rx, rb) = ((rex >> 1 & 1) << 3, (rex & 1) << 3);
@@ -130,7 +134,10 @@ pub(super) fn modrm(b: &[u8], rex: u8, m32: bool) -> Option<(u8, Rm, usize)> {
         return Some((reg, Rm::Reg(rm | rb), 1));
     }
     let mut len = 1;
-    let mut mp = MemPhys { base: None, index: None, scale: 1, disp: Disp::Imm(0), rip: false, disp_len: 0, sib: false, a32: false, seg: None };
+    let mut mp = MemPhys { base: None, index: None, scale: 1, disp: Disp::Imm(0), rip: false, disp_len: 0, sib: false, a32: false, seg: None, vsib };
+    if vsib != 0 && rm != 4 {
+        return None;
+    }
     let mut dlen = match md {
         1 => 1,
         2 => 4,
@@ -141,7 +148,7 @@ pub(super) fn modrm(b: &[u8], rex: u8, m32: bool) -> Option<(u8, Rm, usize)> {
         len = 2;
         mp.scale = 1 << (s >> 6);
         let idx = (s >> 3 & 7) | rx;
-        mp.index = (idx != 4).then_some(idx);
+        mp.index = (idx != 4 || vsib != 0).then_some(idx);
         if s & 7 == 5 && md == 0 {
             dlen = 4;
         } else {
@@ -168,7 +175,7 @@ pub(super) fn modrm(b: &[u8], rex: u8, m32: bool) -> Option<(u8, Rm, usize)> {
     };
     len += dlen as usize;
     mp.disp = Disp::Imm(v);
-    mp.a32 = m32 && (mp.base.is_some() || mp.index.is_some());
+    mp.a32 = m32 && (mp.base.is_some() || (mp.index.is_some() && vsib == 0));
     if dlen != canonical_disp_len(mp.base, mp.rip, &mp.disp) {
         mp.disp_len = dlen;
     }

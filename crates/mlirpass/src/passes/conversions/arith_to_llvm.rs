@@ -6,7 +6,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, MemRefType, OpId, ShapedType, Str, Type, ValueId, VectorType};
+use mlircontext::{Attribute, OpId, ShapedKind, Str, Type, ValueId};
 use mlirformat::dialects::{arith, llvm};
 use mlirformat::{Exec, SsaCfg};
 
@@ -72,7 +72,7 @@ impl LlvmTypes {
     /// `convertFloatType` 给空）不算，op 原样留着
     fn direct(&self, ty: &Type<'_>) -> bool {
         match ty {
-            Type::Shaped(_) => VectorType::try_from(ty).is_ok_and(|v| v.rank().is_some_and(|n| n <= 1) && self.direct(v.elem())),
+            Type::Shaped(s) => s.kind == ShapedKind::Vector && s.shape.as_ref().is_some_and(|d| d.len() <= 1) && self.direct(&s.elem),
             Type::Float(k) => LlvmTypes::float_convertible(*k),
             _ => true,
         }
@@ -757,7 +757,7 @@ impl<'a> Rule<'a> for Bitcast {
 /// memref 之间的转换（`index_cast` / `bitcast`）：两边转成同一个描述符就是原值（同 MLIR：转换后类型相同则直接替换）
 fn same_descriptor(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, input: ValueId, out: &Type<'_>, op: OpId) -> bool {
     let in_ty = rw.ssa().value(input).ty().clone();
-    let is_memref = |ty: &Type<'_>| MemRefType::try_from(ty).is_ok();
+    let is_memref = |ty: &Type<'_>| matches!(ty, Type::Shaped(s) if s.kind == ShapedKind::MemRef);
     if !is_memref(&in_ty) || !is_memref(out) || t.convert(&in_ty) != t.convert(out) {
         return false;
     }

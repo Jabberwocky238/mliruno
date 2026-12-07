@@ -40,7 +40,7 @@ pub struct PcmpestriRri {
 
 const ROLES: &[Role] = &[Role::Use, Role::Use, Role::Imm];
 
-const FLAGS: Flags = Flags { read: false, write: true, uses: &[(Opnd::R(32), 0), (Opnd::R(32), 2)], defs: &[(Opnd::R(32), 1)] };
+const FLAGS: Flags = Flags { read: false, write: true, uses: &[(Opnd::R(32), 0), (Opnd::R(32), 2)], defs: &[(Opnd::R(32), 1)], kwb: false };
 
 impl<'a> SdmInsn<'a> for PcmpestriRri {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {

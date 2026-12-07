@@ -44,7 +44,7 @@ pub struct VsqrtshRrm {
 
 const ROLES: &[Role] = &[Role::Def, Role::Use, Role::Mem];
 
-const FLAGS: Flags = Flags { read: false, write: false, uses: &[], defs: &[] };
+const FLAGS: Flags = Flags { read: false, write: false, uses: &[], defs: &[], kwb: false };
 
 impl<'a> SdmInsn<'a> for VsqrtshRrm {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {

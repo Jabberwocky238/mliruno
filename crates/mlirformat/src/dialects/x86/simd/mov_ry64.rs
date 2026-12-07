@@ -27,7 +27,7 @@ pub struct MovRy64 {
 
 const ROLES: &[Role] = &[Role::Def, Role::Sys(0)];
 
-const FLAGS: Flags = Flags { read: false, write: false, uses: &[], defs: &[] };
+const FLAGS: Flags = Flags { read: false, write: false, uses: &[], defs: &[], kwb: false };
 
 impl<'a> SdmInsn<'a> for MovRy64 {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {

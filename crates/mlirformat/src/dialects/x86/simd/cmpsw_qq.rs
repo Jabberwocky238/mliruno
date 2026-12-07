@@ -45,7 +45,7 @@ pub struct CmpswQq {
 
 const ROLES: &[Role] = &[Role::Str(0), Role::Str(1)];
 
-const FLAGS: Flags = Flags { read: false, write: true, uses: &[(Opnd::R(32), 7), (Opnd::R(32), 6)], defs: &[(Opnd::R(32), 7), (Opnd::R(32), 6)] };
+const FLAGS: Flags = Flags { read: false, write: true, uses: &[(Opnd::R(32), 7), (Opnd::R(32), 6)], defs: &[(Opnd::R(32), 7), (Opnd::R(32), 6)], kwb: false };
 
 impl<'a> SdmInsn<'a> for CmpswQq {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {

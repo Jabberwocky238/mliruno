@@ -142,6 +142,9 @@ pub(super) enum Opnd {
     M(u16),
     /// 内存或广播 `m512/m32bcst`（总字节数，元素字节数）
     MB(u16, u8),
+    /// VSIB 内存 `vm32x` / `vm64z`（gather / scatter；元素字节数，变址向量 0 / 1 / 2：`xmm` / `ymm` / `zmm`）。
+    /// 实参的种类仍是 [`Opnd::M`]（元素宽度），变址宽度在 [`MemPhys::vsib`]
+    VM(u8, u8),
     /// 实参：广播（总字节数，元素字节数）
     B(u16, u8),
     /// `imm8`
@@ -550,7 +553,9 @@ fn imm_w_fits(k: ImmKind, w: u8, v: i64) -> bool {
 fn fits(r: &Row, s: Slot, c: Option<Opnd>, a: &Arg) -> bool {
     match (s, a) {
         (Slot::Imm, Arg::Imm(v)) if let Some(Opnd::I(w)) = c => imm_w_fits(r.imm, w, *v),
-        (Slot::Reg | Slot::Opc | Slot::V | Slot::Is4, Arg::Reg(_)) | (Slot::Rm, Arg::Reg(_) | Arg::Mem(_)) => true,
+        // VSIB 的行只收向量变址（宽度合得上）的内存，别的行只收通用寄存器变址的
+        (Slot::Rm, Arg::Mem(m)) => m.vsib == if let Some(Opnd::VM(_, l)) = c { l + 1 } else { 0 },
+        (Slot::Reg | Slot::Opc | Slot::V | Slot::Is4, Arg::Reg(_)) | (Slot::Rm, Arg::Reg(_)) => true,
         (Slot::Acc, Arg::Reg(n)) => *n == 0,
         (Slot::Imm, Arg::Imm(v)) => imm_fits(r.imm, r.size, *v),
         (Slot::Rel, Arg::Rel(Rel::Offset(v))) => if r.imm == ImmKind::Cb { i8::try_from(*v).is_ok() } else { i32::try_from(*v).is_ok() },
@@ -583,6 +588,7 @@ fn str_fits(m: &MemPhys, dst: bool) -> bool {
 fn class_fits(r: Opnd, a: Opnd) -> bool {
     match (r, a) {
         (Opnd::M(n) | Opnd::MB(n, _), Opnd::M(m)) => n == m || m == 0,
+        (Opnd::VM(e, _), Opnd::M(m)) => u16::from(e) == m || m == 0,
         (Opnd::MB(n, e), Opnd::B(m, f)) => (n, e) == (m, f) || (f == 0 && (m == 0 || m == n)),
         (Opnd::Lit(_), _) | (Opnd::I(_), Opnd::Ib) => true,
         (Opnd::Str(n, _), Opnd::M(m)) => n == m || m == 0,
@@ -785,6 +791,7 @@ fn disp_n(r: &Row, row: Option<&Opnd>, bcst: bool) -> u8 {
     match row {
         Some(Opnd::MB(_, e)) if bcst => *e,
         Some(Opnd::MB(n, _) | Opnd::M(n)) => u8::try_from((*n).clamp(1, 64)).unwrap_or(1),
+        Some(Opnd::VM(e, _)) => *e,
         _ => 1,
     }
 }
@@ -867,6 +874,7 @@ fn row_cls(r: &Row) -> Vec<Opnd> {
         .iter()
         .map(|c| match *c {
             Opnd::MB(n, _) => Opnd::M(n),
+            Opnd::VM(e, _) => Opnd::M(u16::from(e)),
             c => c,
         })
         .collect()
@@ -908,7 +916,7 @@ fn read_row(r: &Row, b: &[u8], m32: bool) -> Option<(Vec<Arg>, u8, Ext, usize)> 
     let mut reg = None;
     let mut rm = None;
     if r.reg != RegField::None {
-        let (rg, m, len) = modrm(b.get(at..)?, rex, m32)?;
+        let (rg, m, len) = modrm(b.get(at..)?, rex, m32, 0)?;
         if let RegField::Digit(d) = r.reg
             && rg != d
         {
@@ -934,7 +942,7 @@ fn read_row(r: &Row, b: &[u8], m32: bool) -> Option<(Vec<Arg>, u8, Ext, usize)> 
             Slot::Str => {
                 let dst = matches!(r.ops.get(i), Some(Opnd::Str(_, true)));
                 let base = Some(if dst { 7 } else { 6 });
-                Some(Arg::Mem(MemPhys { base, index: None, scale: 1, disp: Disp::Imm(0), rip: false, disp_len: 0, sib: false, a32: m32, seg: dst.then_some(0) }))
+                Some(Arg::Mem(MemPhys { base, index: None, scale: 1, disp: Disp::Imm(0), rip: false, disp_len: 0, sib: false, a32: m32, seg: dst.then_some(0), vsib: 0 }))
             }
             Slot::Reg => Some(Arg::Reg(reg?)),
             Slot::Rm => Some(match rm.clone()? {
@@ -956,7 +964,7 @@ fn read_row(r: &Row, b: &[u8], m32: bool) -> Option<(Vec<Arg>, u8, Ext, usize)> 
             // 4 字节地址按无符号（同 llvm-mc）
             Slot::Moffs => {
                 let v = if r.imm == ImmKind::Id { i64::from(imm? as u32) } else { imm? };
-                Some(Arg::Mem(MemPhys { base: None, index: None, scale: 1, disp: Disp::Imm(v), rip: false, disp_len: 0, sib: false, a32: false, seg: None }))
+                Some(Arg::Mem(MemPhys { base: None, index: None, scale: 1, disp: Disp::Imm(v), rip: false, disp_len: 0, sib: false, a32: false, seg: None, vsib: 0 }))
             }
             Slot::V | Slot::Is4 => None,
         })
@@ -968,7 +976,8 @@ fn read_row(r: &Row, b: &[u8], m32: bool) -> Option<(Vec<Arg>, u8, Ext, usize)> 
 fn read_vrow(r: &Row, b: &[u8], m32: bool) -> Option<(Vec<Arg>, u8, Ext, usize)> {
     let long = matches!(r.imm, ImmKind::Iw | ImmKind::Id);
     let has_imm = r.imm != ImmKind::None && !long;
-    let (mut raw, mut len) = vex_decode(b, has_imm, 1, m32)?;
+    let vsib = r.en.iter().position(|s| *s == Slot::Rm).and_then(|i| r.ops.get(i)).map_or(0, |c| if let Opnd::VM(_, l) = c { l + 1 } else { 0 });
+    let (mut raw, mut len) = vex_decode(b, has_imm, 1, m32, vsib)?;
     let mut wide = None;
     if long {
         wide = Some(read_imm(b.get(len..)?, r.imm.len())?);
@@ -1347,6 +1356,7 @@ pub(super) fn asm_parse(rows: &[Row], p: &mut AsmCursor<'_>, op: &str) -> Result
             .zip(r.ops)
             .map(|((c, _), rc)| match (c, rc) {
                 (Opnd::M(0), Opnd::M(n) | Opnd::MB(n, _)) => Opnd::M(*n),
+                (Opnd::M(0), Opnd::VM(e, _)) => Opnd::M(u16::from(*e)),
                 (c, _) => *c,
             })
             .collect();
@@ -1417,6 +1427,7 @@ pub(super) fn asm_print(rows: &[Row], a: &Args, p: &AsmPrinter, op: &str) -> Res
             (Arg::Mem(m), Opnd::Str(n, _)) => format!("{} ptr {}", ptr_name(*n), m.asm()),
             (Arg::Mem(m), Opnd::M(0)) => m.asm(),
             (Arg::Mem(m), Opnd::M(n)) => format!("{} ptr {}", ptr_name(*n), m.asm()),
+            (Arg::Mem(m), Opnd::VM(e, _)) => format!("{} ptr {}", ptr_name(u16::from(*e)), m.asm()),
             (Arg::Mem(m), Opnd::MB(n, e)) => match a.ext.cls.get(k) {
                 Some(Opnd::B(..)) => format!("{} ptr {}{{1to{}}}", ptr_name(u16::from(*e)), m.asm(), n / u16::from((*e).max(1))),
                 _ => format!("{} ptr {}", ptr_name(*n), m.asm()),

@@ -30,7 +30,7 @@ pub struct SetpR {
 
 const ROLES: &[Role] = &[Role::Tied];
 
-const FLAGS: Flags = Flags { read: true, write: false, uses: &[], defs: &[] };
+const FLAGS: Flags = Flags { read: true, write: false, uses: &[], defs: &[], kwb: false };
 
 impl<'a> SdmInsn<'a> for SetpR {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {

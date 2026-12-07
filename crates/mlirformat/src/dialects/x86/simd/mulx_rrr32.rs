@@ -36,7 +36,7 @@ pub struct MulxRrr32 {
 
 const ROLES: &[Role] = &[Role::Def, Role::Def, Role::Use];
 
-const FLAGS: Flags = Flags { read: false, write: false, uses: &[(Opnd::R(32), 2)], defs: &[] };
+const FLAGS: Flags = Flags { read: false, write: false, uses: &[(Opnd::R(32), 2)], defs: &[], kwb: false };
 
 impl<'a> SdmInsn<'a> for MulxRrr32 {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {

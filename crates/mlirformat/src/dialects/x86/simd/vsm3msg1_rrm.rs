@@ -39,7 +39,7 @@ pub struct Vsm3msg1Rrm {
 
 const ROLES: &[Role] = &[Role::Tied, Role::Use, Role::Mem];
 
-const FLAGS: Flags = Flags { read: false, write: false, uses: &[], defs: &[] };
+const FLAGS: Flags = Flags { read: false, write: false, uses: &[], defs: &[], kwb: false };
 
 impl<'a> SdmInsn<'a> for Vsm3msg1Rrm {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {

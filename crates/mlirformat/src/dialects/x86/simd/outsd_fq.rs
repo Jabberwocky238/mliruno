@@ -39,7 +39,7 @@ pub struct OutsdFq {
 
 const ROLES: &[Role] = &[Role::Fixed, Role::Str(0)];
 
-const FLAGS: Flags = Flags { read: false, write: false, uses: &[(Opnd::R(16), 2), (Opnd::R(32), 6)], defs: &[(Opnd::R(32), 6)] };
+const FLAGS: Flags = Flags { read: false, write: false, uses: &[(Opnd::R(16), 2), (Opnd::R(32), 6)], defs: &[(Opnd::R(32), 6)], kwb: false };
 
 impl<'a> SdmInsn<'a> for OutsdFq {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {

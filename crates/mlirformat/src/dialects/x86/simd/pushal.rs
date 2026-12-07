@@ -42,7 +42,7 @@ pub struct Pushal {
 
 const ROLES: &[Role] = &[];
 
-const FLAGS: Flags = Flags { read: false, write: false, uses: &[(Opnd::R(32), 7), (Opnd::R(32), 6), (Opnd::R(32), 5), (Opnd::R(32), 3), (Opnd::R(32), 2), (Opnd::R(32), 1), (Opnd::R(32), 0), (Opnd::R(32), 4)], defs: &[(Opnd::R(32), 4)] };
+const FLAGS: Flags = Flags { read: false, write: false, uses: &[(Opnd::R(32), 7), (Opnd::R(32), 6), (Opnd::R(32), 5), (Opnd::R(32), 3), (Opnd::R(32), 2), (Opnd::R(32), 1), (Opnd::R(32), 0), (Opnd::R(32), 4)], defs: &[(Opnd::R(32), 4)], kwb: false };
 
 impl<'a> SdmInsn<'a> for Pushal {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {

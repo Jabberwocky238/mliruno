@@ -31,7 +31,7 @@ pub struct CmovaeRr {
 
 const ROLES: &[Role] = &[Role::Use, Role::Use];
 
-const FLAGS: Flags = Flags { read: true, write: false, uses: &[], defs: &[] };
+const FLAGS: Flags = Flags { read: true, write: false, uses: &[], defs: &[], kwb: false };
 
 impl<'a> SdmInsn<'a> for CmovaeRr {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {

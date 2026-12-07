@@ -44,7 +44,7 @@ pub struct BtcMi {
 
 const ROLES: &[Role] = &[Role::Mem, Role::Imm];
 
-const FLAGS: Flags = Flags { read: false, write: true, uses: &[], defs: &[] };
+const FLAGS: Flags = Flags { read: false, write: true, uses: &[], defs: &[], kwb: false };
 
 impl<'a> SdmInsn<'a> for BtcMi {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {

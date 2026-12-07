@@ -12,6 +12,7 @@
 //!   隐式写的（`eax_out`）；条件标志在最后：读的 `!x86.eflags`（字段 `flags`），写的（`eflags`）。
 //! - 汇编里写死的操作数（`shl eax, cl` 的 `cl`）是 Op/En 的 `F` 位置（[`Role::Fixed`]），值由隐式读写记。
 //! - 8 / 16 位通用寄存器结果只写低位：生成器把它记成 `Tied`（旧值读入合并）。
+//! - gather / scatter（VSIB 内存，变址是向量寄存器）的写掩码必带，执行后被改写：[`Flags::kwb`]，新值在结果最后。
 
 use alloc::format;
 use alloc::vec::Vec;
@@ -60,6 +61,8 @@ pub(super) struct Flags {
     pub(super) uses: &'static [(Opnd, u8)],
     /// 隐式写的寄存器
     pub(super) defs: &'static [(Opnd, u8)],
+    /// 写掩码必带、且被改写（gather / scatter 完成的元素清零）：新值是最后一个结果（字段 `mask_out`）
+    pub(super) kwb: bool,
 }
 
 /// op 字段收拢后的样子（不用的为缺省）
@@ -190,7 +193,7 @@ pub(super) fn args(roles: &[Role], flags: Flags, v: &Vals, ssa: &SsaCfg<'_>, op:
             Role::Str(d) => {
                 let dst = *d == 1;
                 let seg = if dst { Some(0) } else { v.seg.checked_sub(1) };
-                let m = MemPhys { base: Some(6 + d), index: None, scale: 1, disp: Disp::Imm(0), rip: false, disp_len: 0, sib: false, a32: v.asize == 32, seg };
+                let m = MemPhys { base: Some(6 + d), index: None, scale: 1, disp: Disp::Imm(0), rip: false, disp_len: 0, sib: false, a32: v.asize == 32, seg, vsib: 0 };
                 (Opnd::Str(0, dst), Arg::Mem(m))
             }
         };
@@ -214,6 +217,9 @@ pub(super) fn args(roles: &[Role], flags: Flags, v: &Vals, ssa: &SsaCfg<'_>, op:
         },
         None => 0,
     };
+    if flags.kwb && (mask == 0 || v.defs.last().map(|t| class_of(t, op)).transpose()? != Some((Opnd::K, mask))) {
+        return Err(PrintError::new(format!("{op}: 须带写掩码，改写后的掩码（最后一个结果）须是同一寄存器")));
+    }
     if let Some(m) = v.merge {
         let same = roles.first() == Some(&Role::Def) && v.defs.first().is_some_and(|d| class_of(d, op).ok() == class_of(ssa.value(m).ty(), op).ok());
         if !same || mask == 0 || v.zero {
@@ -285,6 +291,14 @@ pub(super) fn bind<'a>(rows: &[Row], roles: &[Role], flags: Flags, d: Decoded, s
     if flags.write {
         v.defs.push(Eflags.to_type());
         written.push(EFLAGS_UNIT);
+    }
+    if flags.kwb {
+        if d.ext.mask == 0 {
+            return p.fail(format!("{op}: 须带写掩码"));
+        }
+        let k = Kreg { num: Some(d.ext.mask) };
+        v.defs.push(k.to_type());
+        written.push(k.unit());
     }
     // 内存宽度能由寄存器定（不写宽度时编码取同一行）就不记
     if v.msize != 0 {

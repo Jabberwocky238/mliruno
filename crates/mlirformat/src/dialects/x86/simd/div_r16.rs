@@ -38,7 +38,7 @@ pub struct DivR16 {
 
 const ROLES: &[Role] = &[Role::Use];
 
-const FLAGS: Flags = Flags { read: false, write: true, uses: &[(Opnd::R(16), 0), (Opnd::R(16), 2)], defs: &[(Opnd::R(16), 0), (Opnd::R(16), 2)] };
+const FLAGS: Flags = Flags { read: false, write: true, uses: &[(Opnd::R(16), 0), (Opnd::R(16), 2)], defs: &[(Opnd::R(16), 0), (Opnd::R(16), 2)], kwb: false };
 
 impl<'a> SdmInsn<'a> for DivR16 {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {

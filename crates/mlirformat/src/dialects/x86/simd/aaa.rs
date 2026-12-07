@@ -33,7 +33,7 @@ pub struct Aaa {
 
 const ROLES: &[Role] = &[];
 
-const FLAGS: Flags = Flags { read: true, write: true, uses: &[(Opnd::R(8), 0)], defs: &[(Opnd::R(16), 0)] };
+const FLAGS: Flags = Flags { read: true, write: true, uses: &[(Opnd::R(8), 0)], defs: &[(Opnd::R(16), 0)], kwb: false };
 
 impl<'a> SdmInsn<'a> for Aaa {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {

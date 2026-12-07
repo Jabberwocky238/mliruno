@@ -43,7 +43,7 @@ pub struct RorMf {
 
 const ROLES: &[Role] = &[Role::Mem, Role::Fixed];
 
-const FLAGS: Flags = Flags { read: false, write: true, uses: &[(Opnd::R(8), 1)], defs: &[] };
+const FLAGS: Flags = Flags { read: false, write: true, uses: &[(Opnd::R(8), 1)], defs: &[], kwb: false };
 
 impl<'a> SdmInsn<'a> for RorMf {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {

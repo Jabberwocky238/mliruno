@@ -42,7 +42,7 @@ pub struct ScasdFq {
 
 const ROLES: &[Role] = &[Role::Fixed, Role::Str(1)];
 
-const FLAGS: Flags = Flags { read: false, write: true, uses: &[(Opnd::R(32), 0), (Opnd::R(32), 7)], defs: &[(Opnd::R(32), 7)] };
+const FLAGS: Flags = Flags { read: false, write: true, uses: &[(Opnd::R(32), 0), (Opnd::R(32), 7)], defs: &[(Opnd::R(32), 7)], kwb: false };
 
 impl<'a> SdmInsn<'a> for ScasdFq {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {

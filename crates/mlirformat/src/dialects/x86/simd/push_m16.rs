@@ -37,7 +37,7 @@ pub struct PushM16 {
 
 const ROLES: &[Role] = &[Role::Mem];
 
-const FLAGS: Flags = Flags { read: false, write: false, uses: &[(Opnd::R(32), 4)], defs: &[(Opnd::R(32), 4)] };
+const FLAGS: Flags = Flags { read: false, write: false, uses: &[(Opnd::R(32), 4)], defs: &[(Opnd::R(32), 4)], kwb: false };
 
 impl<'a> SdmInsn<'a> for PushM16 {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {

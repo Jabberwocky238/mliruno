@@ -34,7 +34,7 @@ pub struct Vcvtsh2usiRr {
 
 const ROLES: &[Role] = &[Role::Def, Role::Use];
 
-const FLAGS: Flags = Flags { read: false, write: false, uses: &[], defs: &[] };
+const FLAGS: Flags = Flags { read: false, write: false, uses: &[], defs: &[], kwb: false };
 
 impl<'a> SdmInsn<'a> for Vcvtsh2usiRr {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {

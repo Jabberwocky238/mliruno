@@ -28,7 +28,7 @@ pub struct Lahf {
 
 const ROLES: &[Role] = &[];
 
-const FLAGS: Flags = Flags { read: true, write: false, uses: &[], defs: &[(Opnd::R(16), 0)] };
+const FLAGS: Flags = Flags { read: true, write: false, uses: &[], defs: &[(Opnd::R(16), 0)], kwb: false };
 
 impl<'a> SdmInsn<'a> for Lahf {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {

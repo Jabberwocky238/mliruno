@@ -33,7 +33,7 @@ pub struct MovMf32 {
 
 const ROLES: &[Role] = &[Role::Mem, Role::Fixed];
 
-const FLAGS: Flags = Flags { read: false, write: false, uses: &[(Opnd::R(32), 0)], defs: &[] };
+const FLAGS: Flags = Flags { read: false, write: false, uses: &[(Opnd::R(32), 0)], defs: &[], kwb: false };
 
 impl<'a> SdmInsn<'a> for MovMf32 {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {

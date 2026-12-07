@@ -39,7 +39,7 @@ pub struct Sha256rnds2Rmf {
 
 const ROLES: &[Role] = &[Role::Tied, Role::Mem, Role::Fixed];
 
-const FLAGS: Flags = Flags { read: false, write: false, uses: &[(Opnd::V(0), 0)], defs: &[] };
+const FLAGS: Flags = Flags { read: false, write: false, uses: &[(Opnd::V(0), 0)], defs: &[], kwb: false };
 
 impl<'a> SdmInsn<'a> for Sha256rnds2Rmf {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {

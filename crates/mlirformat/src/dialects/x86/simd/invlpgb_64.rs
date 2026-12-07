@@ -26,7 +26,7 @@ pub struct Invlpgb64 {
 
 const ROLES: &[Role] = &[];
 
-const FLAGS: Flags = Flags { read: false, write: false, uses: &[(Opnd::R(64), 0), (Opnd::R(32), 2)], defs: &[] };
+const FLAGS: Flags = Flags { read: false, write: false, uses: &[(Opnd::R(64), 0), (Opnd::R(32), 2)], defs: &[], kwb: false };
 
 impl<'a> SdmInsn<'a> for Invlpgb64 {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {

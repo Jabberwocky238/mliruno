@@ -36,7 +36,7 @@ pub struct PextrwMri {
 
 const ROLES: &[Role] = &[Role::Mem, Role::Use, Role::Imm];
 
-const FLAGS: Flags = Flags { read: false, write: false, uses: &[], defs: &[] };
+const FLAGS: Flags = Flags { read: false, write: false, uses: &[], defs: &[], kwb: false };
 
 impl<'a> SdmInsn<'a> for PextrwMri {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {

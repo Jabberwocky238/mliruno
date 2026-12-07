@@ -11,7 +11,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Dim, FloatKind, FunctionType, IntoStatic, NamedAttr, OpId, Str, Type, ValueId, VectorType};
+use mlircontext::{Attribute, Dim, FloatKind, FunctionType, IntoStatic, NamedAttr, OpId, ShapedKind, Str, Type, ValueId};
 use mlirformat::dialects::{arith, func, vector};
 use mlirformat::{At, Exec, SsaCfg};
 
@@ -112,7 +112,7 @@ impl MathToLibm {
             let at = At::Before(o);
             let v = match &ty {
                 // VecOpToScalarOp：逐元素拆开
-                Type::Shaped(sh) if VectorType::try_from(&ty).is_ok() => {
+                Type::Shaped(sh) if sh.kind == ShapedKind::Vector => {
                     let Some(shape) = sh.shape.as_ref().and_then(|d| d.iter().map(|x| if let Dim::Static(n) = x { Some(*n) } else { None }).collect::<Option<Vec<i64>>>()) else { continue };
                     let elem = (*sh.elem).clone().into_static();
                     if !matches!(elem, Type::Float(FloatKind::F16 | FloatKind::BF16 | FloatKind::F32 | FloatKind::F64)) {

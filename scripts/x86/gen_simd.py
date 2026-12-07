@@ -195,6 +195,10 @@ def cls_of(t):
     m = re.fullmatch(r"(src|dst)idx(8|16|32|64)", t)
     if m:
         return ("T", (int(m.group(2)) // 8, m.group(1) == "dst"))
+    # VSIB（gather / scatter）：`vy64xmem` 为 8 字节元素、ymm 变址（末尾的 x 指 EVEX 的 16..31 号）
+    m = re.fullmatch(r"v([xyz])(32|64)x?mem", t)
+    if m:
+        return ("G", (int(m.group(2)) // 8, "xyz".index(m.group(1))))
     if t in GREG:
         return ("R", GREG[t])
     if t in MEM:
@@ -308,9 +312,11 @@ def row_of(r):
         if a in named and b not in named:
             aops = [(b if n == a else n, dl) for n, dl in aops]
     rc = any(t == "AVX512RC" for t, _ in ins)
+    # gather / scatter 的写掩码执行后被改写（`$mask = $mask_wb`）：结果 `mask_out`
+    kwb = tied.get("mask") == "mask_wb" and re.fullmatch(r"VK\d+WM", kinds.get("mask_wb", "")) is not None
     mi = []
     for t, n in outs + ins:
-        if n == "mask" or t == "AVX512RC" or n in tied:
+        if n == "mask" or t == "AVX512RC" or n in tied or (kwb and n == "mask_wb"):
             continue
         mi.append(n)
     form = r["Form"]
@@ -383,7 +389,7 @@ def row_of(r):
             roles.append("Sys(%d)" % val)
         elif kind == "T":
             roles.append("Str(%d)" % val[1])
-        elif kind == "M":
+        elif kind in ("M", "G"):
             roles.append("Mem")
         elif kind == "I":
             roles.append("Imm")
@@ -483,6 +489,7 @@ def row_of(r):
     return {
         "alt": alt,
         "flags": flags,
+        "kwb": kwb,
         "force": r.get("explicitOpPrefix") == "ExplicitVEX",
         "n": cd8 if enc == "EncEVEX" and mem_form and bcst is None and cd8 and mem_bytes and cd8 != mem_bytes[0] else 0,
         "name": r["name"],
@@ -518,6 +525,8 @@ def opnd_text(kind, val, i, bcst):
         return "r%d" % val
     if kind == "I":
         return "imm%d" % val if val else "imm8"
+    if kind == "G":
+        return "vm%d%s" % (val[0] * 8, "xyz"[val[1]])
     if kind == "M":
         if bcst:
             return "m%d/m%dbcst" % (bcst[0] * 8, bcst[1] * 8)
@@ -583,6 +592,7 @@ def rust_op(name, rows):
     first = rows[0]
     roles = first["roles"]
     fread, fwrite, iuses, idefs = first["flags"]
+    kwb = first["kwb"]
     kinds = [k for _, k, _ in first["ops"]]
     ident = camel(name)
     full = "x86." + name
@@ -620,13 +630,13 @@ def rust_op(name, rows):
     lines.append("")
     ity = {"R": "Gpr", "V": "Vreg", "X": "X87"}
     idef_tys = [ity[IMPLICIT[x][0][6]] for x in idefs]
-    if defs or uses or fread or fwrite or iuses or idefs:
+    if defs or uses or fread or fwrite or iuses or idefs or kwb:
         lines.append("use alloc::vec;")
         lines.append("")
     if uses or has_mem or has_mask or fread or iuses:
         lines.append("use mlircontext::ValueId;")
         lines.append("")
-    tys = sorted(set(t for t in defs if t) | set(idef_tys) | ({"Eflags"} if fwrite else set()))
+    tys = sorted(set(t for t in defs if t) | set(idef_tys) | ({"Eflags"} if fwrite else set()) | ({"Kreg"} if kwb else set()))
     if "Gpr" in tys or "Eflags" in tys or "X87" in tys:
         lines.append("use super::super::reg::{%s};" % ", ".join(t for t in ("Eflags", "Gpr", "X87") if t in tys))
     for t in tys:
@@ -645,7 +655,7 @@ def rust_op(name, rows):
         lines[-1] = "use super::super::sdm::{%s};" % ", ".join(sorted(sdm_items, key=lambda s: (s[0].islower(), s)))
     lines.append("use super::super::vinsn::{Flags, Role, Vals, args, bind};")
     crate_items = ["ParseError", "PrintError", "SsaCfg", "mlir"]
-    if defs or fwrite or idefs:
+    if defs or fwrite or idefs or kwb:
         crate_items.insert(2, "Reg")
     lines.append("use crate::{%s};" % ", ".join(crate_items))
     lines.append("")
@@ -703,17 +713,19 @@ def rust_op(name, rows):
         lines += ["    /// 隐式写的 `%s`" % x.lower(), "    #[dtype]", "    pub %s_out: %s," % (IMPLICIT[x][2], t)]
     if fwrite:
         lines += ["    /// 条件标志结果", "    #[dtype]", "    pub eflags: Eflags,"]
+    if kwb:
+        lines += ["    /// 改写后的写掩码（完成的元素清零）", "    #[dtype]", "    pub mask_out: Kreg,"]
     lines.append("}")
     lines.append("")
     lines.append("const ROLES: &[Role] = &[%s];" % ", ".join("Role::" + r for r in roles))
     lines.append("")
     fx = lambda xs: "&[%s]" % ", ".join("(%s, %d)" % IMPLICIT[x][:2] for x in xs)
-    lines.append("const FLAGS: Flags = Flags { read: %s, write: %s, uses: %s, defs: %s };" % ("true" if fread else "false", "true" if fwrite else "false", fx(iuses), fx(idefs)))
+    lines.append("const FLAGS: Flags = Flags { read: %s, write: %s, uses: %s, defs: %s, kwb: %s };" % ("true" if fread else "false", "true" if fwrite else "false", fx(iuses), fx(idefs), "true" if kwb else "false"))
     lines.append("")
     lines.append("impl<'a> SdmInsn<'a> for %s {" % ident)
     lines.append("    fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {")
     vals = []
-    dl = ["self.%s.to_type()" % ("dst" if j == 0 else "dst%d" % (j + 1)) for j in range(len(defs))] + ["self.%s_out.to_type()" % IMPLICIT[x][2] for x in idefs] + (["self.eflags.to_type()"] if fwrite else [])
+    dl = ["self.%s.to_type()" % ("dst" if j == 0 else "dst%d" % (j + 1)) for j in range(len(defs))] + ["self.%s_out.to_type()" % IMPLICIT[x][2] for x in idefs] + (["self.eflags.to_type()"] if fwrite else []) + (["self.mask_out.to_type()"] if kwb else [])
     ul = ["self.src%d" % (j + 1) for j in range(len(uses))] + ["self.%s" % IMPLICIT[x][2] for x in iuses] + (["self.flags"] if fread else [])
     if dl:
         vals.append("defs: vec![%s]" % ", ".join(dl))
@@ -749,7 +761,7 @@ def rust_op(name, rows):
     bind_at = len(lines)
     if ul:
         lines.append("        let mut u = v.uses.iter().copied();")
-    if defs or idefs:
+    if defs or idefs or kwb:
         lines.append("        let mut t = v.defs.iter();")
     fields = []
     for j in range(len(uses)):
@@ -786,6 +798,8 @@ def rust_op(name, rows):
         fields.append("%s_out: t.next().and_then(|x| %s::from_type(x).ok()).unwrap_or_default()" % (IMPLICIT[x][2], t))
     if fwrite:
         fields.append("eflags: Eflags")
+    if kwb:
+        fields.append("mask_out: t.next().and_then(|x| Kreg::from_type(x).ok()).unwrap_or_default()")
     # 字段都不取读到的值（只写条件标志的 `clac`）：不绑 `v`
     uses_v = ul or defs or idefs or any("v." in f for f in fields)
     lines.insert(bind_at, '        %sbind(Self::SDM, ROLES, FLAGS, d, ssa, p, "%s")?;' % ("let v = " if uses_v else "", full))

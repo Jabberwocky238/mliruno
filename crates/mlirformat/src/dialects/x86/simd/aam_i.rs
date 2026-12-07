@@ -34,7 +34,7 @@ pub struct AamI {
 
 const ROLES: &[Role] = &[Role::Imm];
 
-const FLAGS: Flags = Flags { read: false, write: true, uses: &[(Opnd::R(8), 0)], defs: &[(Opnd::R(16), 0)] };
+const FLAGS: Flags = Flags { read: false, write: true, uses: &[(Opnd::R(8), 0)], defs: &[(Opnd::R(16), 0)], kwb: false };
 
 impl<'a> SdmInsn<'a> for AamI {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {

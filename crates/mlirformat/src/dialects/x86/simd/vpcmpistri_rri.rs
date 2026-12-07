@@ -36,7 +36,7 @@ pub struct VpcmpistriRri {
 
 const ROLES: &[Role] = &[Role::Use, Role::Use, Role::Imm];
 
-const FLAGS: Flags = Flags { read: false, write: true, uses: &[], defs: &[(Opnd::R(32), 1)] };
+const FLAGS: Flags = Flags { read: false, write: true, uses: &[], defs: &[(Opnd::R(32), 1)], kwb: false };
 
 impl<'a> SdmInsn<'a> for VpcmpistriRri {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {

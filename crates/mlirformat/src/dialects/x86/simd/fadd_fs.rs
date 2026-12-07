@@ -31,7 +31,7 @@ pub struct FaddFs {
 
 const ROLES: &[Role] = &[Role::Fixed, Role::St];
 
-const FLAGS: Flags = Flags { read: false, write: false, uses: &[(Opnd::X87, 0)], defs: &[(Opnd::X87, 0)] };
+const FLAGS: Flags = Flags { read: false, write: false, uses: &[(Opnd::X87, 0)], defs: &[(Opnd::X87, 0)], kwb: false };
 
 impl<'a> SdmInsn<'a> for FaddFs {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {

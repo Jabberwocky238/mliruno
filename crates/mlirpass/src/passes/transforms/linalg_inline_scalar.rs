@@ -8,7 +8,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{AffineExpr, AffineMap, Attribute, MemRefType, Op as _, OpId, OperationState, Str, TensorType, Type};
+use mlircontext::{AffineExpr, AffineMap, Attribute, Op as _, OpId, OperationState, ShapedKind, Str, Type};
 use mlirformat::dialects::{arith, linalg, tensor};
 use mlirformat::{At, Exec, SsaCfg};
 
@@ -52,6 +52,10 @@ fn constant_results(m: &AffineMap) -> Option<Vec<i64>> {
     m.results.iter().map(|r| if let AffineExpr::Const(c) = r { Some(*c) } else { None }).collect()
 }
 
+fn is_memref(ty: &Type<'_>) -> bool {
+    ty.shaped().is_some_and(|s| s.kind == ShapedKind::MemRef)
+}
+
 /// 在 `at` 建 op `name`，返回它
 fn put<'a>(cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, name: &str, mut st: OperationState<'a>, loc_of: OpId, at: At) -> OpId {
     st.kind = cx.dialects().kind_of(name);
@@ -63,7 +67,7 @@ fn put<'a>(cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, name: &str, mut st: OperationSt
 
 fn inline_scalars(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId) {
     let Some(g) = ssa.op_ref(op).get::<linalg::Generic>() else { return };
-    if g.inputs.iter().chain(&g.outputs).any(|&v| MemRefType::try_from(ssa.value(v).ty()).is_ok()) {
+    if g.inputs.iter().chain(&g.outputs).any(|&v| is_memref(ssa.value(v).ty())) {
         return;
     }
     let Some(maps) = linalg::NamedParts::maps_of(&g.indexing_maps) else { return };
@@ -87,7 +91,7 @@ fn inline_scalars(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId) {
     for (i, idx) in scalars.iter().rev() {
         let value = g.inputs[*i];
         let arg = ssa.block(block).args()[*i];
-        let scalar = if TensorType::try_from(ssa.value(value).ty()).is_ok() {
+        let scalar = if ssa.value(value).ty().shaped().is_some_and(|s| s.kind == ShapedKind::Tensor) {
             let mut indices = Vec::new();
             for &c in idx {
                 let value = Attribute::Int { lit: Str::from(alloc::format!("{c}")), ty: Some(Type::Index) };

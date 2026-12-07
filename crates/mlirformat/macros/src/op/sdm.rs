@@ -16,7 +16,7 @@
 //!
 //! `asmfmt` 不带反引号时是 SDM 的 Instruction 列，`|` 分隔、与 `mcfmt` 的行一一对应：
 //! `"vaddps xmm1, xmm2, xmm3 | vaddps zmm1 {k1}{z}, zmm2, zmm3 {er}"`。操作数 `xmm` `ymm` `zmm` `k` `r8` `r16`
-//! `r32` `r64` `m8`..`m512` `m`（不定宽度）`m512/m32bcst`（可广播）`imm8`（后面的编号不论），修饰 `{k1}` `{z}` `{er}` `{sae}`；
+//! `r32` `r64` `m8`..`m512` `m`（不定宽度）`m512/m32bcst`（可广播）`vm32x` .. `vm64z`（VSIB）`imm8`（后面的编号不论），修饰 `{k1}` `{z}` `{er}` `{sae}`；
 //! 行首的 `{vex}`（SDM 的写法，如 AVX-IFMA）表示这行只在汇编写了 `{vex}` 前缀时用。
 //! 这时宏连汇编读写一起生成，都经 `super::sdm`（`asm_parse` / `asm_print`），字段与操作数的转换由 op 实现 `SdmInsn`。
 //!
@@ -76,6 +76,8 @@ enum Opnd {
     R(u8),
     M(u16),
     MB(u16, u8),
+    /// VSIB 内存 `vm32x` .. `vm64z`（元素字节数，变址向量 0 / 1 / 2：`x` / `y` / `z`）
+    VM(u8, u8),
     Ib,
     /// `imm16` / `imm32` / `imm64`：位宽为这些的操作的立即数（编码长度看 Opcode 列，`ib` 时按符号扩展）
     I(u8),
@@ -233,6 +235,15 @@ fn asm_opnd(t: &str) -> Result<Opnd, String> {
             Opnd::Lit(LITS.iter().position(|x| *x == lit).ok_or_else(|| format!("asmfmt: 写死的操作数只能是 {LITS:?} 之一，不是 `{t}`"))? as u8)
         }
         "m" => Opnd::M(0),
+        _ if t.len() == 5 && t.starts_with("vm") => {
+            let e = match &t[2..4] {
+                "32" => 4u8,
+                "64" => 8,
+                _ => return Err(format!("asmfmt: 不认识的操作数 `{t}`")),
+            };
+            let l = "xyz".find(&t[4..]).ok_or_else(|| format!("asmfmt: 不认识的操作数 `{t}`"))? as u8;
+            Opnd::VM(e, l)
+        }
         "r8" | "r16" | "r32" | "r64" => Opnd::R(t[1..].parse().unwrap_or(0)),
         _ if base == "xmm" => Opnd::V(0),
         _ if base == "ymm" => Opnd::V(1),
@@ -603,6 +614,7 @@ fn row_tokens(r: &Row, asm: Option<&AsmRow>, n: u8) -> TokenStream {
         Opnd::R(b) => quote!(super::sdm::Opnd::R(#b)),
         Opnd::M(n) => quote!(super::sdm::Opnd::M(#n)),
         Opnd::MB(n, e) => quote!(super::sdm::Opnd::MB(#n, #e)),
+        Opnd::VM(e, l) => quote!(super::sdm::Opnd::VM(#e, #l)),
         Opnd::Ib => quote!(super::sdm::Opnd::Ib),
         Opnd::I(w) => quote!(super::sdm::Opnd::I(#w)),
         Opnd::Sys(k) => quote!(super::sdm::Opnd::Sys(#k)),

@@ -42,7 +42,7 @@ pub struct MovsdQq {
 
 const ROLES: &[Role] = &[Role::Str(1), Role::Str(0)];
 
-const FLAGS: Flags = Flags { read: false, write: false, uses: &[(Opnd::R(32), 7), (Opnd::R(32), 6)], defs: &[(Opnd::R(32), 7), (Opnd::R(32), 6)] };
+const FLAGS: Flags = Flags { read: false, write: false, uses: &[(Opnd::R(32), 7), (Opnd::R(32), 6)], defs: &[(Opnd::R(32), 7), (Opnd::R(32), 6)], kwb: false };
 
 impl<'a> SdmInsn<'a> for MovsdQq {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {

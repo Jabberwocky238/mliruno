@@ -28,7 +28,7 @@ use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Dim, Extended, IntoStatic, MemRefType, OpId, ShapedType, Str, TensorType, Type, ValueId, VectorType};
+use mlircontext::{Attribute, Dim, Extended, IntoStatic, OpId, ShapedKind, Str, Type, ValueId};
 use mlirformat::dialects::{llvm, memref};
 use mlirformat::dialects::builtin::UnrealizedConversionCast;
 use mlirformat::{At, Exec, SsaCfg};
@@ -126,7 +126,10 @@ pub(super) struct Layout {
 
 impl Layout {
     pub(super) fn of(t: &LlvmTypes, ty: &Type<'_>) -> Option<Self> {
-        let s = MemRefType::try_from(ty).ok()?.shaped();
+        let Type::Shaped(s) = ty else { return None };
+        if s.kind != ShapedKind::MemRef {
+            return None;
+        }
         let known = |n: i64| (n != Dim::DYNAMIC).then_some(n);
         let sizes: Vec<Option<i64>> = s.shape.as_ref()?.iter().map(|d| if let Dim::Static(n) = d { Some(*n) } else { None }).collect();
         let (strides, offset, identity) = match s.layout() {
@@ -149,7 +152,7 @@ impl Layout {
             }
         };
         // 元素是 memref / vector 时用转换后的类型（同上游类型转换）；tensor 元素不支持
-        if TensorType::try_from(&*s.elem).is_ok() {
+        if matches!(&*s.elem, Type::Shaped(e) if e.kind == ShapedKind::Tensor) {
             return None;
         }
         let space = t.memref_space(ty)?;
@@ -350,7 +353,10 @@ impl<'x, 's, 'a> Desc<'x, 's, 'a> {
 
     /// memref 类型的元素类型（转换后）
     fn elem_of(&self, ty: &Type<'_>) -> Option<Type<'static>> {
-        MemRefType::try_from(ty).ok().map(|m| self.t.convert(m.elem()))
+        match ty {
+            Type::Shaped(s) if s.kind == ShapedKind::MemRef => Some(self.t.convert(&s.elem)),
+            _ => None,
+        }
     }
 
     fn offset(&mut self, d: ValueId, lay: &Layout) -> ValueId {
@@ -1584,11 +1590,11 @@ fn type_bytes(t: &LlvmTypes, ty: &Type<'_>) -> Option<u64> {
     let ptr = t.pointer_bytes() as u64;
     let idx = t.index_bytes() as u64;
     match ty {
-        Type::Shaped(s) if MemRefType::try_from(ty).is_ok() => Some(match &s.shape {
+        Type::Shaped(s) if s.kind == ShapedKind::MemRef => Some(match &s.shape {
             Some(sh) => 2 * ptr + (1 + 2 * sh.len() as u64) * idx,
             None => idx + ptr,
         }),
-        Type::Shaped(s) if VectorType::try_from(ty).is_ok() => {
+        Type::Shaped(s) if s.kind == ShapedKind::Vector => {
             let sh = s.shape.as_ref()?;
             let dims: Vec<u64> = sh.iter().map(|d| match d {
                 Dim::Static(n) | Dim::Scalable(n) => Some(*n as u64),

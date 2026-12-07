@@ -31,7 +31,7 @@ pub struct Cwd {
 
 const ROLES: &[Role] = &[];
 
-const FLAGS: Flags = Flags { read: false, write: false, uses: &[(Opnd::R(16), 0)], defs: &[(Opnd::R(16), 0), (Opnd::R(16), 2)] };
+const FLAGS: Flags = Flags { read: false, write: false, uses: &[(Opnd::R(16), 0)], defs: &[(Opnd::R(16), 0), (Opnd::R(16), 2)], kwb: false };
 
 impl<'a> SdmInsn<'a> for Cwd {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {

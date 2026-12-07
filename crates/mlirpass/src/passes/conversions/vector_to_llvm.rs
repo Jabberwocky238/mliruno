@@ -13,7 +13,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Dim, IntoStatic, OpId, ShapedType, Str, Type, ValueId, VectorType};
+use mlircontext::{Attribute, Dim, IntoStatic, OpId, ShapedKind, Str, Type, ValueId};
 use mlirformat::dialects::{llvm, vector};
 use mlirformat::{Exec, SsaCfg};
 
@@ -278,7 +278,10 @@ fn unescape(s: &str) -> Vec<u8> {
 
 /// 向量类型的形状（全部维大小，可伸缩维取基数）与是否可伸缩；不是向量为 `None`
 fn vshape(ty: &Type<'_>) -> Option<(Vec<i64>, bool)> {
-    let s = VectorType::try_from(ty).ok()?.shaped();
+    let Type::Shaped(s) = ty else { return None };
+    if s.kind != ShapedKind::Vector {
+        return None;
+    }
     let mut scalable = false;
     let dims = s
         .shape
@@ -349,7 +352,7 @@ fn pref_align(t: &LlvmTypes, ty: &Type<'_>) -> Option<u64> {
                 _ => 8,
             }
         }
-        Type::Shaped(s) if VectorType::try_from(ty).is_ok() => {
+        Type::Shaped(s) if s.kind == ShapedKind::Vector => {
             let (dims, _) = vshape(ty)?;
             let n: i64 = dims.iter().product();
             let eb = match &*s.elem {

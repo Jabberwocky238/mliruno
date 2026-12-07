@@ -41,7 +41,7 @@ pub struct BlcicRm {
 
 const ROLES: &[Role] = &[Role::Def, Role::Mem];
 
-const FLAGS: Flags = Flags { read: false, write: true, uses: &[], defs: &[] };
+const FLAGS: Flags = Flags { read: false, write: true, uses: &[], defs: &[], kwb: false };
 
 impl<'a> SdmInsn<'a> for BlcicRm {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {

@@ -19,7 +19,7 @@
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
-use mlircontext::{AffineExpr, AffineMap, Attribute, Dim, MemRefType, OpId, ShapedKind, ShapedType, Str, Type, ValueId};
+use mlircontext::{AffineExpr, AffineMap, Attribute, Dim, OpId, ShapedKind, Str, Type, ValueId};
 use mlirformat::dialects::{affine, arith, memref};
 use mlirformat::{At, Exec, SsaCfg};
 
@@ -276,7 +276,10 @@ impl Ex<'_, '_, '_> {
     /// 新建源的 `extract_strided_metadata`，返回（op，秩）
     fn extract(&mut self, source: ValueId) -> Option<(OpId, usize)> {
         let ty = self.b.ty(source);
-        let s = MemRefType::try_from(&ty).ok()?.shaped();
+        let Type::Shaped(s) = &ty else { return None };
+        if s.kind != ShapedKind::MemRef {
+            return None;
+        }
         let rank = s.shape.as_ref()?.len();
         let base_buffer = Type::Shaped(Box::new(mlircontext::Shaped {
             kind: ShapedKind::MemRef,
