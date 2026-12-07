@@ -41,12 +41,41 @@ use crate::{Behaviors, Pass, PassCx, PassError};
 #[derive(Debug, Default, Clone, Copy)]
 pub struct MemRefToLlvm {
     types: LlvmTypes,
+    /// `alloc` 用 `aligned_alloc`（MLIR 选项 `use-aligned-alloc`）
+    aligned_alloc: bool,
+    /// 运行时函数用 `_mlir_memref_to_llvm_*`（MLIR 选项 `use-generic-functions`）
+    generic: bool,
 }
 
 impl MemRefToLlvm {
     /// 按 `types` 转换类型（`index` 的位宽）
     pub fn new(types: LlvmTypes) -> Self {
-        Self { types }
+        Self { types, aligned_alloc: false, generic: false }
+    }
+
+    /// `alloc` 调 `aligned_alloc(对齐, 字节数)`，不另算对齐的指针（同 MLIR `AlignedAllocOpLowering`）
+    pub fn use_aligned_alloc(self, on: bool) -> Self {
+        Self { aligned_alloc: on, ..self }
+    }
+
+    /// 分配 / 释放调 `_mlir_memref_to_llvm_alloc` / `_mlir_memref_to_llvm_aligned_alloc` / `_mlir_memref_to_llvm_free`
+    pub fn use_generic_functions(self, on: bool) -> Self {
+        Self { generic: on, ..self }
+    }
+
+    /// `alloc` 调的运行时函数
+    fn alloc_fn(&self) -> &'static str {
+        match (self.generic, self.aligned_alloc) {
+            (false, false) => "malloc",
+            (false, true) => "aligned_alloc",
+            (true, false) => "_mlir_memref_to_llvm_alloc",
+            (true, true) => "_mlir_memref_to_llvm_aligned_alloc",
+        }
+    }
+
+    /// `dealloc` 调的运行时函数
+    fn free_fn(&self) -> &'static str {
+        if self.generic { "_mlir_memref_to_llvm_free" } else { "free" }
     }
 }
 
@@ -66,7 +95,7 @@ impl Pass for MemRefToLlvm {
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
         let name = self.name();
         // `index` 位宽没指定时取数据布局里的（同 MLIR `dataLayoutAnalysis.getAtOrAbove(op)`）
-        let this = Self { types: self.types.data_layout(ssa, op) };
+        let this = Self { types: self.types.data_layout(ssa, op), ..*self };
         // 各任务可能在拆出去的函数上跑，看不到模块：模块里已有的 `func.func` 名先在这里取好
         let taken = user_funcs(ssa, op);
         let behaviors = Behaviors::upstream();
@@ -545,6 +574,16 @@ impl<'x, 's, 'a> Desc<'x, 's, 'a> {
         self.b.value(&llvm::PtrToIntOp { arg: g, res, ..Default::default() }, self.at)
     }
 
+    /// `v` 向上对齐到 `a` 的倍数，同 MLIR `createAligned`：bumped = v + (a - 1)，bumped - bumped urem a
+    fn round_up(&mut self, v: ValueId, a: ValueId) -> ValueId {
+        let res = self.t.index();
+        let one = self.int(1);
+        let bump = self.b.value(&llvm::SubOp { lhs: a, rhs: one, res: res.clone(), ..Default::default() }, self.at);
+        let bumped = self.add(v, bump);
+        let m = self.b.value(&llvm::URemOp { lhs: bumped, rhs: a, res: res.clone(), ..Default::default() }, self.at);
+        self.b.value(&llvm::SubOp { lhs: bumped, rhs: m, res, ..Default::default() }, self.at)
+    }
+
     /// `n` 个 `elem` 的字节数：`ptrtoint(getelementptr null[n])`
     fn bytes(&mut self, n: ValueId, elem: &Type<'static>) -> ValueId {
         let ptr = self.t.ptr();
@@ -628,21 +667,56 @@ impl MemRefToLlvm {
             return Some(false);
         }
         if let Some(x) = d.b.ssa.get::<memref::AllocOp>(o) {
-            if taken.iter().any(|n| n == "malloc") {
+            let callee = self.alloc_fn();
+            if taken.iter().any(|n| n == callee) {
                 return None;
             }
             let lay = Layout::of(&t, &x.memref)?;
             if !lay.identity {
                 return None;
             }
+            let attr_align = x.alignment.as_ref().and_then(|a| match a {
+                Attribute::Int { lit, .. } => lit.parse::<i64>().ok(),
+                _ => None,
+            });
+            if self.aligned_alloc {
+                // 同 MLIR `AlignedAllocOpLowering`：对齐取属性，否则元素字节数向上取 2 的幂（至少 16）；
+                // 总字节数不是对齐的倍数时向上补齐
+                let Type::Shaped(s) = &x.memref else { return None };
+                let eb = type_bytes(&t, &s.elem)?;
+                let align = attr_align.unwrap_or_else(|| 16.max(eb.next_power_of_two() as i64));
+                let static_bytes = lay.sizes.iter().flatten().fold(eb, |a, &n| a.wrapping_mul(n as u64));
+                let (sizes, strides, total) = d.shape(&lay, &x.dynamic_sizes);
+                let mut bytes = d.bytes(total, &lay.elem);
+                let a = d.int(align);
+                if align <= 0 || static_bytes % align as u64 != 0 {
+                    bytes = d.round_up(bytes, a);
+                }
+                let ptr = t.ptr();
+                let call = d.b.op(
+                    &llvm::CallOp {
+                        callee_operands: alloc::vec![a, bytes],
+                        callee: Some(Attribute::SymbolRef(alloc::vec![Str::from(callee)])),
+                        op_bundle_sizes: mlircontext::Attribute::dense_i32::<usize>(&[]),
+                        result: alloc::vec![ptr],
+                        ..Default::default()
+                    },
+                    d.at,
+                );
+                need.insert(callee);
+                let mut p = d.b.ssa.result(call, 0);
+                if lay.space != 0 {
+                    p = d.addrspacecast(p, lay.ptr.clone());
+                }
+                let v = d.build_with(lay.sizes.len(), lay.space, p, p, None, &sizes, &strides);
+                self.finish(d, o, v);
+                return Some(false);
+            }
             let (sizes, strides, total) = d.shape(&lay, &x.dynamic_sizes);
             let mut bytes = d.bytes(total, &lay.elem);
             // 同 MLIR `AllocOpLowering::getAlignment`：有 alignment 属性用它；元素不是标量（如 memref）时用元素的字节数
             let scalar = matches!(&x.memref, Type::Shaped(s) if matches!(&*s.elem, Type::Integer { .. } | Type::Index | Type::Float(_)));
-            let align = match x.alignment.as_ref().and_then(|a| match a {
-                Attribute::Int { lit, .. } => lit.parse::<i64>().ok(),
-                _ => None,
-            }) {
+            let align = match attr_align {
                 Some(a) => Some(d.int(a)),
                 None if !scalar => Some(d.elem_bytes(&lay.elem)),
                 None => None,
@@ -654,14 +728,14 @@ impl MemRefToLlvm {
             let call = d.b.op(
                 &llvm::CallOp {
                     callee_operands: alloc::vec![bytes],
-                    callee: Some(Attribute::SymbolRef(alloc::vec![Str::from("malloc")])),
+                    callee: Some(Attribute::SymbolRef(alloc::vec![Str::from(callee)])),
                     op_bundle_sizes: mlircontext::Attribute::dense_i32::<usize>(&[]),
                     result: alloc::vec![ptr.clone()],
                     ..Default::default()
                 },
                 d.at,
             );
-            need.insert("malloc");
+            need.insert(callee);
             let mut allocated = d.b.ssa.result(call, 0);
             // 同 MLIR `castAllocFuncResult`：地址空间不是 0 时 `addrspacecast`
             if lay.space != 0 {
@@ -672,13 +746,8 @@ impl MemRefToLlvm {
                 Some(a) => {
                     // 同 MLIR `createAligned`：bumped = p + (a - 1)，bumped - bumped urem a
                     let res = t.index();
-                    let pi = d.b.value(&llvm::PtrToIntOp { arg: allocated, res: res.clone(), ..Default::default() }, d.at);
-                    let alignment = a;
-                    let one = d.int(1);
-                    let bump = d.b.value(&llvm::SubOp { lhs: alignment, rhs: one, res: res.clone(), ..Default::default() }, d.at);
-                    let bumped = d.add(pi, bump);
-                    let m = d.b.value(&llvm::URemOp { lhs: bumped, rhs: alignment, res: res.clone(), ..Default::default() }, d.at);
-                    let aligned = d.b.value(&llvm::SubOp { lhs: bumped, rhs: m, res, ..Default::default() }, d.at);
+                    let pi = d.b.value(&llvm::PtrToIntOp { arg: allocated, res, ..Default::default() }, d.at);
+                    let aligned = d.round_up(pi, a);
                     d.b.value(&llvm::IntToPtrOp { arg: aligned, res: ptr, ..Default::default() }, d.at)
                 }
                 None => allocated,
@@ -688,7 +757,8 @@ impl MemRefToLlvm {
             return Some(false);
         }
         if let Some(x) = d.b.ssa.get::<memref::DeallocOp>(o) {
-            if taken.iter().any(|n| n == "free") {
+            let callee = self.free_fn();
+            if taken.iter().any(|n| n == callee) {
                 return None;
             }
             let p = match d.udesc(x.memref) {
@@ -705,13 +775,13 @@ impl MemRefToLlvm {
             d.b.op(
                 &llvm::CallOp {
                     callee_operands: alloc::vec![p],
-                    callee: Some(Attribute::SymbolRef(alloc::vec![Str::from("free")])),
+                    callee: Some(Attribute::SymbolRef(alloc::vec![Str::from(callee)])),
                     op_bundle_sizes: mlircontext::Attribute::dense_i32::<usize>(&[]),
                     ..Default::default()
                 },
                 d.at,
             );
-            need.insert("free");
+            need.insert(callee);
             return Some(true);
         }
         if let Some(x) = d.b.ssa.get::<memref::DimOp>(o) {
@@ -1502,6 +1572,54 @@ impl MemRefToLlvm {
 /// 可选布尔属性为真（`nontemporal` / `invariant`）
 fn is_true(a: &Option<Attribute<'_>>) -> bool {
     matches!(a, Some(Attribute::Bool(true)) | Some(Attribute::Unit))
+}
+
+/// 类型的字节数（同 MLIR 缺省数据布局 `getTypeSize`；memref 元素按描述符大小，同 `getMemRefEltSizeInBytes`）。
+/// 向量按最内维向上取 2 的幂的元素数算；不认识的类型为 `None`
+fn type_bytes(t: &LlvmTypes, ty: &Type<'_>) -> Option<u64> {
+    let ptr = t.pointer_bytes() as u64;
+    let idx = t.index_bytes() as u64;
+    match ty {
+        Type::Shaped(s) if s.kind == ShapedKind::MemRef => Some(match &s.shape {
+            Some(sh) => 2 * ptr + (1 + 2 * sh.len() as u64) * idx,
+            None => idx + ptr,
+        }),
+        Type::Shaped(s) if s.kind == ShapedKind::Vector => {
+            let sh = s.shape.as_ref()?;
+            let dims: Vec<u64> = sh.iter().map(|d| match d {
+                Dim::Static(n) | Dim::Scalable(n) => Some(*n as u64),
+                Dim::Dynamic => None,
+            }).collect::<Option<_>>()?;
+            let last = *dims.last()?;
+            let n = dims.iter().product::<u64>() / last.max(1) * last.next_power_of_two();
+            Some((n * type_bits(t, &s.elem)?).div_ceil(8))
+        }
+        Type::Extended(e) if e.name == "llvm.ptr" => Some(ptr),
+        // 实部虚部同类型，按元素对齐后挨着放
+        Type::Complex(e) => Some(2 * type_bytes(t, e)?),
+        _ => Some(type_bits(t, ty)?.div_ceil(8)),
+    }
+}
+
+/// 标量的位数（整数、`index`、浮点）
+fn type_bits(t: &LlvmTypes, ty: &Type<'_>) -> Option<u64> {
+    use mlircontext::FloatKind as F;
+    Some(match ty {
+        Type::Integer { width, .. } => u64::from(*width),
+        Type::Index => u64::from(t.index_bits()),
+        Type::Float(k) => match k {
+            F::F4E2M1FN => 4,
+            F::F6E2M3FN | F::F6E3M2FN => 6,
+            F::BF16 | F::F16 => 16,
+            F::TF32 => 19,
+            F::F32 => 32,
+            F::F64 => 64,
+            F::F80 => 80,
+            F::F128 => 128,
+            _ => 8,
+        },
+        _ => return None,
+    })
 }
 
 /// `root` 所在模块（`root` 本身是模块就是它）里的 `func.func` 名。运行时函数（`malloc` / `free`）与其中之一同名时，

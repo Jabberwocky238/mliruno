@@ -561,7 +561,8 @@ pub(super) fn declare_runtime(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, 
             continue;
         }
         let ty = match name {
-            "malloc" => t.func_type(&[t.index()], &[t.ptr()]),
+            "malloc" | "_mlir_memref_to_llvm_alloc" => t.func_type(&[t.index()], &[t.ptr()]),
+            "aligned_alloc" | "_mlir_memref_to_llvm_aligned_alloc" => t.func_type(&[t.index(), t.index()], &[t.ptr()]),
             "memrefCopy" => t.func_type(&[t.index(), t.ptr(), t.ptr()], &[]),
             _ => t.func_type(&[t.ptr()], &[]),
         };
