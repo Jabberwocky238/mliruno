@@ -20,7 +20,7 @@ use mliruno::format::{dialect, At, Dialects, Exec, SsaCfg};
 use mliruno::moremath::{ThreadMulti, ThreadSingle};
 use mliruno::pass::{
     AffineToScf, ArithToLlvm, Canonicalize, CfToLlvm, CommonSubexpressionElimination, ComplexRange, ComplexToLlvm, DeadCodeElimination, ExpandStridedMetadata, Inline, FuncToLlvm, IndexToLlvm, LlvmToRiscv, LoopInvariantCodeMotion, LlvmTypes, Sccp, MathToLibm, MathToLlvm,
-    Mem2Reg, MemRefToLlvm, Pass, PassCx, PassManager, ReconcileUnrealizedCasts, RequestCWrappers, RegionSimplify, LinalgFoldIntoElementwise, LinalgGeneralize, LinalgInlineScalarOperands, LinalgMorph, MorphDirections, RiscvRegAlloc, ScfToCf, SymbolDce, UbToLlvm,
+    Mem2Reg, MemRefToLlvm, Pass, PassCx, PassManager, ReconcileUnrealizedCasts, RequestCWrappers, RegionSimplify, LinalgFoldIntoElementwise, LinalgGeneralize, LinalgInlineScalarOperands, LinalgMorph, MorphDirections, RiscvRegAlloc, ScfToCf, SymbolDce, UbToLlvm, VectorToLlvm, VectorToLlvmOptions,
 };
 
 const SPLIT_MARKER: &str = "// -----";
@@ -62,7 +62,7 @@ struct Cli {
 
 /// 可以单独作为选项给出的 pass：（名字，说明）。名字也是 clap 的参数名，选项写在 `=` 后（`k=v` 以空格分隔），
 /// 如 `--canonicalize="region-simplify=aggressive"`、`--convert-func-to-llvm="index-bitwidth=32"`
-const PASSES: [(&str, &str); 29] = [
+const PASSES: [(&str, &str); 30] = [
     ("canonicalize", "规范化（选项 region-simplify=normal|aggressive）"),
     ("cse", "公共子表达式消除"),
     ("dce", "死代码消除"),
@@ -77,6 +77,7 @@ const PASSES: [(&str, &str); 29] = [
     ("convert-math-to-libm", "math → libm 调用"),
     ("convert-scf-to-cf", "scf → cf"),
     ("convert-ub-to-llvm", "ub → llvm（选项 index-bitwidth=N）"),
+    ("convert-vector-to-llvm", "vector → llvm（选项 reassociate-fp-reductions、force-32bit-vector-indices、use-vector-alignment、enable-gep-inbounds-nuw）"),
     ("expand-strided-metadata", "展开 memref 的 strided 元数据"),
     ("finalize-memref-to-llvm", "memref → llvm（选项 index-bitwidth=N、use-aligned-alloc、use-generic-functions）"),
     ("lower-affine", "affine → scf / arith"),
@@ -219,6 +220,21 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
         "convert-math-to-libm" => no_opts(&kv).map(|()| Box::new(MathToLibm::new()) as Box<dyn Pass>),
         "convert-scf-to-cf" => no_opts(&kv).map(|()| Box::new(ScfToCf::new()) as Box<dyn Pass>),
         "convert-ub-to-llvm" => llvm_types(name, &kv, &[]).map(|(t, _)| Box::new(UbToLlvm::new(t)) as Box<dyn Pass>),
+        "convert-vector-to-llvm" => {
+            let names = ["reassociate-fp-reductions", "force-32bit-vector-indices", "use-vector-alignment", "enable-gep-inbounds-nuw"];
+            let mut o = VectorToLlvmOptions::default();
+            for (k, v) in &kv {
+                let Some(on) = flag(v) else { return Err(format!("{name} 的 {k} 应是 true / false：{v}")) };
+                match *k {
+                    "reassociate-fp-reductions" => o.reassociate_fp_reductions = on,
+                    "force-32bit-vector-indices" => o.force_32bit_vector_indices = on,
+                    "use-vector-alignment" => o.use_vector_alignment = on,
+                    "enable-gep-inbounds-nuw" => o.enable_gep_inbounds_nuw = on,
+                    _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：{}）", names.join("、"))),
+                }
+            }
+            Ok(Box::new(VectorToLlvm::new(LlvmTypes::default(), o)) as Box<dyn Pass>)
+        }
         "expand-strided-metadata" => no_opts(&kv).map(|()| Box::new(ExpandStridedMetadata::new()) as Box<dyn Pass>),
         "finalize-memref-to-llvm" => llvm_types(name, &kv, &["use-aligned-alloc", "use-generic-functions"]).map(|(t, f)| {
             Box::new(MemRefToLlvm::new(t).use_aligned_alloc(f.contains(&"use-aligned-alloc")).use_generic_functions(f.contains(&"use-generic-functions"))) as Box<dyn Pass>

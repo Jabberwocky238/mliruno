@@ -26,6 +26,7 @@ mod scf_to_cf;
 #[cfg(test)]
 mod test_to_llvm;
 mod ub_to_llvm;
+mod vector_to_llvm;
 
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
@@ -51,6 +52,7 @@ pub use reconcile::ReconcileUnrealizedCasts;
 pub use request_c_wrappers::RequestCWrappers;
 pub use scf_to_cf::ScfToCf;
 pub use ub_to_llvm::UbToLlvm;
+pub use vector_to_llvm::{VectorToLlvm, VectorToLlvmOptions};
 
 /// 转到 llvm 方言时的类型转换：`index` → `i<index>`，有符号 / 无符号整数 → 无符号性的整数，向量按元素转
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

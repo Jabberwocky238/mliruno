@@ -113,19 +113,19 @@ impl Pass for MemRefToLlvm {
 }
 
 /// 类型里静态已知的布局：各维大小、步长、偏移（未知为 `None`）与元素类型
-struct Layout {
-    sizes: Vec<Option<i64>>,
-    strides: Vec<Option<i64>>,
-    offset: Option<i64>,
-    elem: Type<'static>,
-    identity: bool,
+pub(super) struct Layout {
+    pub(super) sizes: Vec<Option<i64>>,
+    pub(super) strides: Vec<Option<i64>>,
+    pub(super) offset: Option<i64>,
+    pub(super) elem: Type<'static>,
+    pub(super) identity: bool,
     /// 地址空间与该空间的指针类型（`ptr<N>`）
-    space: u32,
-    ptr: Type<'static>,
+    pub(super) space: u32,
+    pub(super) ptr: Type<'static>,
 }
 
 impl Layout {
-    fn of(t: &LlvmTypes, ty: &Type<'_>) -> Option<Self> {
+    pub(super) fn of(t: &LlvmTypes, ty: &Type<'_>) -> Option<Self> {
         let Type::Shaped(s) = ty else { return None };
         if s.kind != ShapedKind::MemRef {
             return None;
