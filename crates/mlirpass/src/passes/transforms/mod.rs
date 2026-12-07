@@ -6,6 +6,7 @@ mod dce;
 mod dominance;
 mod mem2reg;
 mod simplify_regions;
+mod symbol_dce;
 #[cfg(test)]
 mod test_simplify_regions;
 
@@ -14,3 +15,4 @@ pub use cse::CommonSubexpressionElimination;
 pub use dce::DeadCodeElimination;
 pub use mem2reg::Mem2Reg;
 pub use simplify_regions::RegionSimplify;
+pub use symbol_dce::SymbolDce;

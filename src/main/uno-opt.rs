@@ -16,7 +16,7 @@ use mliruno::format::{dialect, Dialects, Exec};
 use mliruno::moremath::{ThreadMulti, ThreadSingle};
 use mliruno::pass::{
     AffineToScf, ArithToLlvm, Canonicalize, CfToLlvm, CommonSubexpressionElimination, DeadCodeElimination, ExpandStridedMetadata, FuncToLlvm, IndexToLlvm, LlvmToRiscv, LlvmTypes, MathToLibm, MathToLlvm,
-    Mem2Reg, MemRefToLlvm, Pass, PassCx, PassManager, ReconcileUnrealizedCasts, RegionSimplify, ScfToCf, UbToLlvm,
+    Mem2Reg, MemRefToLlvm, Pass, PassCx, PassManager, ReconcileUnrealizedCasts, RegionSimplify, ScfToCf, SymbolDce, UbToLlvm,
 };
 
 const SPLIT_MARKER: &str = "// -----";
@@ -49,7 +49,7 @@ struct Cli {
 
 /// 可以单独作为选项给出的 pass：（名字，说明）。名字也是 clap 的参数名，选项写在 `=` 后（`k=v` 以空格分隔），
 /// 如 `--canonicalize="region-simplify=aggressive"`、`--convert-func-to-llvm="index-bitwidth=32"`
-const PASSES: [(&str, &str); 17] = [
+const PASSES: [(&str, &str); 18] = [
     ("canonicalize", "规范化（选项 region-simplify=normal|aggressive）"),
     ("cse", "公共子表达式消除"),
     ("dce", "死代码消除"),
@@ -67,6 +67,7 @@ const PASSES: [(&str, &str); 17] = [
     ("lower-affine", "affine → scf / arith"),
     ("reconcile-unrealized-casts", "消掉成对的 unrealized_conversion_cast"),
     ("convert-llvm-to-riscv", "llvm → riscv 选指令"),
+    ("symbol-dce", "删掉没人引用的可丢弃符号"),
 ];
 
 /// 各 pass 的名字（`--pass-pipeline` 与它们互斥）
@@ -179,6 +180,7 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
         "lower-affine" => no_opts(&kv).map(|()| Box::new(AffineToScf::new()) as Box<dyn Pass>),
         "reconcile-unrealized-casts" => no_opts(&kv).map(|()| Box::new(ReconcileUnrealizedCasts::new()) as Box<dyn Pass>),
         "convert-llvm-to-riscv" => no_opts(&kv).map(|()| Box::new(LlvmToRiscv::new()) as Box<dyn Pass>),
+        "symbol-dce" => no_opts(&kv).map(|()| Box::new(SymbolDce::new()) as Box<dyn Pass>),
         _ => Err(format!("未知 pass {name}")),
     }
 }
