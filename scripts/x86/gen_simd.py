@@ -68,12 +68,36 @@ def simp(v):
     return v
 
 
+# 条件码（opcode 低 4 位）的助记符写法，同 LLVM
+CONDS = ["o", "no", "b", "ae", "e", "ne", "be", "a", "s", "ns", "p", "np", "l", "ge", "le", "g"]
+# 带条件码操作数的 Form → 展开后的 Form
+CC_FORMS = {"MRMXrCC": "MRM0r", "MRMXmCC": "MRM0m", "MRMSrcRegCC": "MRMSrcReg", "MRMSrcMemCC": "MRMSrcMem"}
+
+
+def expand_cc(r):
+    """`set${cond}` / `cmov${cond}`：按 16 个条件码展开成 16 条（opcode 加条件码，去掉 ccode 操作数）"""
+    if r.get("Form") not in CC_FORMS or "${cond}" not in (r.get("AsmString") or ""):
+        yield r
+        return
+    opc = int("".join(str(b) for b in reversed(r["Opcode"])), 2)
+    for cc, cname in enumerate(CONDS):
+        x = dict(r)
+        x["name"] = "%s_%s" % (r["name"], cname)
+        x["Form"] = CC_FORMS[r["Form"]]
+        x["Opcode"] = [(opc + cc) >> i & 1 for i in range(8)]
+        x["AsmString"] = r["AsmString"].replace("${cond}", cname)
+        x["InOperandList"] = [a for a in r["InOperandList"] or [] if a[0] != "ccode"]
+        # 带条件码的记录是 isCodeGenOnly，汇编器经别名（`sete`）用到它们
+        x["isCodeGenOnly"] = 0
+        yield x
+
+
 def load(path):
     d = json.load(open(path))
     for name in d["!instanceof"]["X86Inst"]:
         r = {k: simp(v) for k, v in d[name].items() if not k.startswith("!")}
         r["name"] = name
-        yield r
+        yield from expand_cc(r)
 
 
 def intel(asm):
