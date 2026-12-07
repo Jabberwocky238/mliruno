@@ -15,6 +15,7 @@ use super::vreg::VecWidth;
 
 #[mlir::op(
     "x86.avx.dot.i8",
+    generic_when = Self::reg_form,
     format = "$w `,` $a `,` $b attr-dict `:` type($a) `->` type($w)",
     traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, X86IntrinsicOp, AllTypesMatch(w, dst), AllTypesMatch(a, b))
 )]
@@ -43,6 +44,11 @@ const FORM: VForm = VForm {
 };
 
 impl DotInt8Op {
+    /// 寄存器形式（分配寄存器之后）：IR 一律写通用格式（custom 格式写不出各值的寄存器）
+    fn reg_form(&self, _: &SsaCfg<'_>) -> bool {
+        super::vreg::is_reg(&self.dst)
+    }
+
     fn vops(&self) -> VOps {
         VOps { acc: self.w, v: self.a, rm: self.b, dst: self.dst.clone() }
     }

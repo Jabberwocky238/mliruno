@@ -15,6 +15,7 @@ use super::vreg::VecWidth;
 
 #[mlir::op(
     "x86.avx512.cvt.packed.f32_to_bf16",
+    generic_when = Self::reg_form,
     format = "$a attr-dict `:` type($a) `->` type($dst)",
     traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, X86IntrinsicOp)
 )]
@@ -41,6 +42,11 @@ const FORM: VForm = VForm {
 };
 
 impl CvtPackedF32ToBF16Op {
+    /// 寄存器形式（分配寄存器之后）：IR 一律写通用格式（custom 格式写不出各值的寄存器）
+    fn reg_form(&self, _: &SsaCfg<'_>) -> bool {
+        super::vreg::is_reg(&self.dst)
+    }
+
     fn vops(&self) -> VOps {
         VOps { rm: self.a, dst: self.dst.clone(), ..VOps::default() }
     }

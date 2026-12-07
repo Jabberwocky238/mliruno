@@ -14,7 +14,7 @@ use mlircontext::{Type, ValueId};
 
 use super::common::asm_int;
 use super::enc::{Rm, write_modrm};
-use super::vreg::{Tmm, VecWidth, Vreg};
+use super::vreg::{TileElem, Tmm, VecWidth, Vreg};
 use crate::{AsmCursor, McCursor, McOut, ParseError, PrintError, Reg, SsaCfg};
 
 /// opcode 表（VEX.mmmmm / EVEX.mmm）
@@ -33,8 +33,8 @@ pub(super) const PF2: u8 = 3;
 pub(super) enum Class {
     /// 给定宽度的向量寄存器
     V(VecWidth),
-    /// AMX tile 寄存器
-    T,
+    /// AMX tile 寄存器；`Some(e)`：读汇编 / 机器码时给值标上元素类型 `e`（已带别的元素类型的值不接受）
+    T(Option<TileElem>),
 }
 
 impl Class {
@@ -42,42 +42,45 @@ impl Class {
     fn num(self, t: &Type<'_>) -> Result<Option<u8>, ()> {
         match self {
             Self::V(w) => Vreg::of_width(t, w).map(|r| r.num).ok_or(()),
-            Self::T => Tmm::from_type(t).map(|r| r.num),
+            Self::T(e) => match Tmm::from_type(t) {
+                Ok(r) if e.is_none() || r.elem.is_none() || r.elem == e => Ok(r.num),
+                _ => Err(()),
+            },
         }
     }
 
     fn of_asm(self, s: &str) -> Option<u8> {
         match self {
             Self::V(w) => Vreg::from_asm(s).filter(|r| r.width == w).and_then(|r| r.num),
-            Self::T => Tmm::from_asm(s).and_then(|r| r.num),
+            Self::T(_) => Tmm::from_asm(s).and_then(|r| r.num),
         }
     }
 
     fn name(self, n: u8) -> String {
         match self {
             Self::V(w) => Vreg::new(w, n).asm_name().unwrap_or_default(),
-            Self::T => Tmm { num: Some(n) }.asm_name().unwrap_or_default(),
+            Self::T(_) => Tmm::new(n, None).asm_name().unwrap_or_default(),
         }
     }
 
     fn reg_type(self, n: u8) -> Type<'static> {
         match self {
             Self::V(w) => Vreg::new(w, n).to_type(),
-            Self::T => Tmm { num: Some(n) }.to_type(),
+            Self::T(e) => Tmm::new(n, e).to_type(),
         }
     }
 
     fn unit(self, n: u8) -> u32 {
         match self {
             Self::V(w) => Vreg::new(w, n).unit(),
-            Self::T => Tmm { num: Some(n) }.unit(),
+            Self::T(_) => Tmm::new(n, None).unit(),
         }
     }
 
     /// 编号上限（VEX 只能编 0..16）
     const fn limit(self, evex: bool) -> u8 {
         match self {
-            Self::T => 8,
+            Self::T(_) => 8,
             Self::V(_) if evex => 32,
             Self::V(_) => 16,
         }
