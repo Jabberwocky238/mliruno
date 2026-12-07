@@ -165,6 +165,8 @@ struct Row {
     rex2: bool,
     /// 操作数宽度属性（16 位模式里 `66` 的有无据此翻转）：宽度前缀 `16:` / `32:`，或 `o16` / `o32`；0：与宽度无关
     osz: u8,
+    /// ModRM 之后的 opcode 后缀字节（3DNow! 的 `0F 0F /r BF`）
+    suffix: Option<u8>,
 }
 
 fn op_en(s: &str) -> Result<Vec<Slot>, String> {
@@ -371,7 +373,7 @@ fn row(src: &str, default_en: &Option<Vec<Slot>>) -> Result<Row, String> {
     let norm = s.replace("+ ", "+");
     let toks: Vec<&str> = norm.split_whitespace().collect();
     let legacy = Vx { esc: Esc::Legacy, l: None, pp: 0, map: 0, w: None, nd: false, nf: false, scc: None };
-    let mut r = Row { size, prefix: Vec::new(), w: false, opcode: Vec::new(), plus: Plus::None, reg: RegField::None, imm: Imm::None, en, vx: legacy, is4: false, ne64: false, rex2: false, osz: if matches!(size, 16 | 32) { size } else { 0 } };
+    let mut r = Row { size, prefix: Vec::new(), w: false, opcode: Vec::new(), plus: Plus::None, reg: RegField::None, imm: Imm::None, en, vx: legacy, is4: false, ne64: false, rex2: false, suffix: None, osz: if matches!(size, 16 | 32) { size } else { 0 } };
     let mut i = 0;
     // `67 EVEX....`：地址宽度由寄存器定（APX 的 `enqcmd` / `movdir64b`）；`67` 由内存操作数的 32 位寻址带出
     if toks.first() == Some(&"67") && toks.get(1).is_some_and(|t| t.starts_with("EVEX.")) {
@@ -427,6 +429,8 @@ fn row(src: &str, default_en: &Option<Vec<Slot>>) -> Result<Row, String> {
             "o16" => r.osz = 16,
             "o32" => r.osz = 32,
             "/is4" if !r.is4 && r.vx.esc != Esc::Legacy => r.is4 = true,
+            // ModRM 之后的 opcode 后缀（3DNow!）：传统编码、`/r` 之后、没有立即数
+            x if r.reg == RegField::R && r.vx.esc == Esc::Legacy && r.imm == Imm::None && r.suffix.is_none() && x.len() == 2 && hex(x).is_some() => r.suffix = hex(x),
             d if d.len() == 2 && d.starts_with('/') && r.reg == RegField::None && matches!(d.as_bytes()[1], b'0'..=b'7') => r.reg = RegField::Digit(d.as_bytes()[1] - b'0'),
             "ib" | "iw" | "id" | "io" | "cb" | "cd" if r.imm == Imm::None => {
                 r.imm = match *t {
@@ -442,7 +446,9 @@ fn row(src: &str, default_en: &Option<Vec<Slot>>) -> Result<Row, String> {
         }
     }
     // Op/En 与 Opcode 列须对得上
-    if r.vx.esc != Esc::Legacy && (r.opcode.len() != 1 || r.plus != Plus::None || r.reg == RegField::None || r.w || !(r.prefix.is_empty() || r.prefix == [0x67])) {
+    // 不带 ModRM 的只有没有操作数的 VEX 行（`vzeroupper` 的 `VEX.128.0F.WIG 77`）
+    let no_modrm_ok = r.vx.esc == Esc::Vex && r.en.is_empty();
+    if r.vx.esc != Esc::Legacy && (r.opcode.len() != 1 || r.plus != Plus::None || (r.reg == RegField::None && !no_modrm_ok) || r.w || !(r.prefix.is_empty() || r.prefix == [0x67])) {
         return Err(format!("mcfmt: `{src}`：VEX / EVEX 行应为一个 opcode 字节加 ModRM"));
     }
     if r.is4 {
@@ -659,6 +665,10 @@ fn row_tokens(r: &Row, asm: Option<&AsmRow>, n: u8) -> TokenStream {
     let (mnemonic, deco) = asm.map_or((String::new(), 0), |a| (a.mnemonic.clone(), a.deco));
     let deco = deco | if r.ne64 { NE64 } else { 0 } | if r.rex2 { REX2 } else { 0 };
     let osz = r.osz;
+    let suffix = match r.suffix {
+        Some(x) => quote!(Some(#x)),
+        None => quote!(None),
+    };
     let cc = format_ident!("{}", cc_alias(r, &mnemonic).map_or("None", |c| c.0));
     let ops = asm.map(|a| &a.ops[..]).unwrap_or(&[]).iter().map(|o| match *o {
         Opnd::V(l) => quote!(super::sdm::Opnd::V(#l)),
@@ -696,6 +706,7 @@ fn row_tokens(r: &Row, asm: Option<&AsmRow>, n: u8) -> TokenStream {
             osz: #osz,
             n: #n,
             cc: super::sdm::Cc::#cc,
+            suffix: #suffix,
         }
     }
 }

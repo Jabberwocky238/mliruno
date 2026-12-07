@@ -49,6 +49,8 @@ pub(super) struct Raw {
     /// vvvv（0..32；不用时为 0，编成全 1）
     pub(super) vvvv: u8,
     pub(super) rm: Rm,
+    /// 有没有 ModRM（`vzeroupper` 没有：opcode 之后即结束）
+    pub(super) modrm: bool,
     /// r/m 是通用寄存器（APX：EVEX 里第 4 位在 B4，向量寄存器在 X）
     pub(super) rm_gpr: bool,
     /// EVEX 掩码寄存器编号（0：不带掩码）
@@ -70,7 +72,7 @@ pub(super) struct Raw {
 
 impl Default for Raw {
     fn default() -> Self {
-        Self { evex: false, map: M0F, pp: NP, w: false, l: 0, opcode: 0, reg: 0, vvvv: 0, rm: Rm::Reg(0), rm_gpr: false, aaa: 0, z: false, b: false, imm: None, n: 1, m32: false, m16: false, vex3: false }
+        Self { evex: false, map: M0F, pp: NP, w: false, l: 0, opcode: 0, reg: 0, vvvv: 0, rm: Rm::Reg(0), modrm: true, rm_gpr: false, aaa: 0, z: false, b: false, imm: None, n: 1, m32: false, m16: false, vex3: false }
     }
 }
 
@@ -138,7 +140,7 @@ impl Raw {
         }
         b.push(self.opcode);
         let rm = self.compressed();
-        let fixup = write_modrm(&mut b, self.reg, &rm, bits, op)?.map(|(at, kind, s)| (at, kind, Target::Symbol(s.name.clone()), s.addend));
+        let fixup = if self.modrm { write_modrm(&mut b, self.reg, &rm, bits, op)?.map(|(at, kind, s)| (at, kind, Target::Symbol(s.name.clone()), s.addend)) } else { None };
         if let Some(i) = self.imm {
             b.push(i);
         }
@@ -168,7 +170,8 @@ impl Raw {
 /// 读一条 VEX / EVEX 指令的编码字段与字节数；`imm` 为是否带 imm8，`n` 为 EVEX disp8*N 的 N，
 /// `vsib` 为 r/m 是不是 VSIB 内存（见 [`MemPhys::vsib`]；EVEX 的 V̄' 是变址的第 4 位）。
 /// 寄存器形式里 r/m 的高位（VEX 的 B，EVEX 的 B 与 X）已并入编号。`abits`：读 ModRM 的地址宽度（64 / 32 / 16）。
-pub(super) fn decode(b: &[u8], imm: bool, n: u8, abits: u8, vsib: u8) -> Option<(Raw, usize)> {
+/// `has_modrm`：opcode 之后有没有 ModRM。
+pub(super) fn decode(b: &[u8], imm: bool, n: u8, abits: u8, vsib: u8, has_modrm: bool) -> Option<(Raw, usize)> {
     let mut r = Raw { n, m32: abits != 64, ..Raw::default() };
     // APX 的 B4、X4（EVEX 才有）
     let (mut b4, mut x4) = (0, 0);
@@ -217,6 +220,15 @@ pub(super) fn decode(b: &[u8], imm: bool, n: u8, abits: u8, vsib: u8) -> Option<
         r.vvvv |= vhi << 4;
     }
     r.opcode = *b.get(len)?;
+    if !has_modrm {
+        r.modrm = false;
+        let at = len + 1;
+        if imm {
+            r.imm = Some(*b.get(at)?);
+            return Some((r, at + 1));
+        }
+        return Some((r, at));
+    }
     let rex = rx << 2 | xx << 1 | bx;
     let (reg, rm, mlen) = modrm(b.get(len + 1..)?, rex, abits, vsib)?;
     r.reg = reg | rr << 4;
@@ -659,7 +671,7 @@ impl VForm {
     pub(super) fn mc_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<VOps, ParseError> {
         let b = p.peek_bytes();
         let bad = |p: &McCursor<'_>| p.err(format!("不是 {} 的编码", self.op));
-        let Some((r, n)) = decode(b, self.imm.is_some(), 1, 64, 0) else { return bad(p) };
+        let Some((r, n)) = decode(b, self.imm.is_some(), 1, 64, 0, true) else { return bad(p) };
         if r.evex != self.evex || r.map != self.map || r.pp != self.pp || self.w.is_some_and(|w| w != r.w) || r.opcode != self.opcode || r.imm != self.imm {
             return bad(p);
         }
@@ -771,7 +783,7 @@ pub(super) fn mask_text(k: u8, z: bool) -> String {
 /// 读机器码时的公共核对：解得出、重新编码逐字节一致；给出字段与字节数
 pub(super) fn decode_exact(p: &McCursor<'_>, imm: bool, op: &str) -> Result<(Raw, usize), ParseError> {
     let b = p.peek_bytes();
-    let Some((r, n)) = decode(b, imm, 1, 64, 0) else { return p.err(format!("不是 {op} 的编码")) };
+    let Some((r, n)) = decode(b, imm, 1, 64, 0, true) else { return p.err(format!("不是 {op} 的编码")) };
     let mut again = McOut::new();
     if r.emit(&mut again, op).is_err() || again.as_bytes() != &b[..n] {
         return p.err(format!("{op}：编码不是本方言能逐字节读回的形式"));
@@ -823,7 +835,7 @@ mod tests {
         // 读回
         for d in [64, 32, -8192, 0] {
             let b = bytes(&r(d));
-            let (back, n) = decode(&b, false, 64, 64, 0).unwrap();
+            let (back, n) = decode(&b, false, 64, 64, 0, true).unwrap();
             assert_eq!(n, b.len());
             assert_eq!(bytes(&back), b, "{d}");
         }

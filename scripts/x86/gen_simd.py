@@ -55,6 +55,11 @@ IMPLICIT["XMM0"] = ("Opnd::V(0)", 0, "xmm0")
 # x87 的控制字 / 状态字（连同寄存器栈）合成一个隐式状态
 X87_REGS = ("FPCW", "FPSW") + tuple("ST%d" % i for i in range(8))
 IMPLICIT["X87"] = ("Opnd::X87", 0, "x87")
+# `vzeroall` / `vzeroupper` 隐式写 ymm0..15，`emms` 写 mm0..7
+for _n in range(16):
+    IMPLICIT["YMM%d" % _n] = ("Opnd::V(1)", _n, "ymm%d" % _n)
+for _n in range(8):
+    IMPLICIT["MM%d" % _n] = ("Opnd::MM", _n, "mm%d" % _n)
 # `ldtilecfg` 隐式写全部 tile 寄存器
 for _n in range(8):
     IMPLICIT["TMM%d" % _n] = ("Opnd::T", _n, "tmm%d" % _n)
@@ -64,7 +69,8 @@ LITS = ["cl", "xmm0", "1", "al", "ax", "eax", "rax", "dx", "st", "es", "cs", "ss
 SYSREG = {"SEGMENT_REG": 0, "CONTROL_REG": 1, "DEBUG_REG": 2}
 # 手写 op 已有的记录（`x86.push` / `x86.pop`），不再生成
 COVERED = {"PUSH64r", "POP64r"}
-LEGACY_MAP = {"OB": [], "TB": ["0F"], "T8": ["0F", "38"], "TA": ["0F", "3A"]}
+# 3DNow!：`0F 0F /r` 之后才是 opcode（后缀字节）
+LEGACY_MAP = {"OB": [], "TB": ["0F"], "T8": ["0F", "38"], "TA": ["0F", "3A"], "ThreeDNow": ["0F", "0F"]}
 
 
 def tblgen_json():
@@ -287,6 +293,9 @@ def row_of(r):
     # 隐式操作数：条件标志、通用寄存器、xmm0（MXCSR 不跟踪；栈指针等不生成）
     defs = r.get("Defs") or []
     # 写 ah（8 位乘除的余数 / 高半）：与 al 一起记成写 ax
+    # 读 ah（`sahf`）：记成读 ax
+    if "AH" in (r.get("Uses") or []):
+        r = dict(r, Uses=["AX" if x == "AH" else x for x in r["Uses"]])
     if "AH" in defs:
         defs = ["AX" if x == "AL" else x for x in defs if x != "AH"]
         if "AX" not in defs:
@@ -372,6 +381,10 @@ def row_of(r):
     # MRMX：ModRM.reg 不用（`nop dword ptr [..]` 的 0F 1F），编成 0
     if form in ("MRMXm", "MRMXr"):
         form = "MRM0" + form[-1]
+    # MRMnX（`sfence` 的 0F AE F8）：mod = 11、reg = n、r/m 不用（编成 0）的 ModRM 是写死的一个字节
+    m = re.fullmatch(r"MRM([0-7])X", form)
+    if m:
+        form = "MRM_%02X" % (0xC0 | int(m.group(1)) << 3)
     # 强制 SIB 的形式（AMX）：SIB 由 Instruction 列的 `sibmem` 表示
     if form in ("MRMSrcMemFSIB", "MRMDestMemFSIB"):
         form = form[:-4]
@@ -483,7 +496,7 @@ def row_of(r):
             col.append("REX2")
         if w:
             col.append("REX.W")
-        col += LEGACY_MAP[r["OpMap"]] + ["%02X" % opc]
+        col += LEGACY_MAP[r["OpMap"]] + ([] if r["OpMap"] == "ThreeDNow" else ["%02X" % opc])
         if "V" in slots.values():
             return None
     else:
@@ -526,10 +539,13 @@ def row_of(r):
             return None
         col[-1] += "+rd"
     elif form in ("RawFrm", "RawFrmDst", "RawFrmSrc", "RawFrmDstSrc", "RawFrmMemOffs"):
-        if enc != "EncNormal":
+        # 不带 ModRM 的 VEX 只有没有操作数的（`vzeroupper`）
+        if enc != "EncNormal" and not (enc == "EncVEX" and form == "RawFrm" and not slots):
             return None
     else:
         col.append("/" + m.group(1) if m else "/r")
+        if r["OpMap"] == "ThreeDNow":
+            col.append("%02X" % opc)
     if "A" in slots.values():
         # moffs：64 位地址（`movabs`）8 字节；32 位地址只在 32 位模式用（64 位模式里 llvm-mc 不取）
         if r.get("AdSize") == "AdSize64":
@@ -718,7 +734,7 @@ def rust_op(name, rows):
     lines = []
     lines.append("//! `%s`：`%s`（%s）。由 `scripts/x86/gen_simd.py` 按 LLVM 的 X86 指令表生成，不要手改。" % (full, first["mn"], "、".join({"r": "寄存器", "k": "掩码寄存器", "g": "通用寄存器", "m": "内存", "i": "立即数", "f": "写死的操作数", "x": "MMX 寄存器", "t": "tile 寄存器", "s": "x87 的 st(i)", "y": "段寄存器", "c": "控制寄存器", "d": "调试寄存器", "q": "串指令的内存"}[c] for c in (name.rsplit("_", 1)[1] if "_" in name else "").rstrip("0123456789")) or "无操作数"))
     lines.append("")
-    ity = {"R": "Gpr", "V": "Vreg", "X": "X87", "T": "Tmm"}
+    ity = {"R": "Gpr", "V": "Vreg", "X": "X87", "T": "Tmm", "M": "Mmx"}
     idef_tys = [ity[IMPLICIT[x][0][6]] for x in idefs]
     if defs or uses or fread or fwrite or iuses or idefs or kwb:
         lines.append("use alloc::vec;")

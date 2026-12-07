@@ -381,6 +381,8 @@ pub(super) struct Row {
     pub(super) n: u8,
     /// 立即数是比较谓词、可写进助记符（宏按助记符定）
     pub(super) cc: Cc,
+    /// 指令末尾的 opcode 后缀字节（3DNow! 的 `0F 0F /r BF`）
+    pub(super) suffix: Option<u8>,
 }
 
 /// 位移的目标
@@ -875,6 +877,9 @@ fn bytes(r: &Row, a: &Args, op: &str) -> Result<(Vec<u8>, Vec<Pending>), PrintEr
         }
         _ => return Err(PrintError::new(format!("{op}: 缺立即数 / 位移"))),
     }
+    if let Some(x) = r.suffix {
+        b.push(x);
+    }
     Ok((b, fixups))
 }
 
@@ -920,6 +925,8 @@ fn raw(r: &Row, a: &Args, op: &str) -> Result<Raw, PrintError> {
             (Rm::Mem(MemPhys { sib: true, ..m.clone() }), disp_n(r, at.and_then(|i| r.ops.get(i)), bcst))
         }
         Some(Arg::Mem(m)) => (Rm::Mem(m.clone()), disp_n(r, at.and_then(|i| r.ops.get(i)), bcst)),
+        // 没有 ModRM 的行（`vzeroupper`）
+        None if r.reg == RegField::None => (Rm::Reg(0), 1),
         _ => return Err(PrintError::new(format!("{op}: 缺 r/m 操作数"))),
     };
     let imm = match (arg(r, a, Slot::Imm), arg(r, a, Slot::Is4)) {
@@ -951,6 +958,7 @@ fn raw(r: &Row, a: &Args, op: &str) -> Result<Raw, PrintError> {
         reg,
         vvvv,
         rm,
+        modrm: r.reg != RegField::None,
         rm_gpr: at.and_then(|i| r.ops.get(i)).is_some_and(|c| matches!(c, Opnd::R(_))),
         aaa: aaa | if r.vx.nf { 4 } else { 0 },
         z: a.ext.zero,
@@ -1141,6 +1149,12 @@ fn read_row(r: &Row, b: &[u8], mode: &Args, a67: bool) -> Option<(Vec<Arg>, u8, 
             Slot::V | Slot::Is4 => None,
         })
         .collect::<Option<Vec<_>>>()?;
+    if let Some(x) = r.suffix {
+        if *b.get(at)? != x {
+            return None;
+        }
+        at += 1;
+    }
     Some((ops, cc, Ext { cls: row_cls(r), ..Ext::default() }, at))
 }
 
@@ -1149,7 +1163,7 @@ fn read_vrow(r: &Row, b: &[u8], abits: u8) -> Option<(Vec<Arg>, u8, Ext, usize)>
     let long = matches!(r.imm, ImmKind::Iw | ImmKind::Id);
     let has_imm = r.imm != ImmKind::None && !long;
     let vsib = r.en.iter().position(|s| *s == Slot::Rm).and_then(|i| r.ops.get(i)).map_or(0, |c| if let Opnd::VM(_, l) = c { l + 1 } else { 0 });
-    let (mut raw, mut len) = vex_decode(b, has_imm, 1, abits, vsib)?;
+    let (mut raw, mut len) = vex_decode(b, has_imm, 1, abits, vsib, r.reg != RegField::None)?;
     let mut wide = None;
     if long {
         wide = Some(read_imm(b.get(len..)?, r.imm.len())?);
@@ -1184,6 +1198,10 @@ fn read_vrow(r: &Row, b: &[u8], abits: u8) -> Option<(Vec<Arg>, u8, Ext, usize)>
         }
         raw.b = false;
         raw.aaa &= !4;
+    }
+    // 没有 ModRM 的行（`vzeroupper`）：没有操作数
+    if r.reg == RegField::None {
+        return (raw.vvvv == 0 && raw.l == r.vx.l.unwrap_or(0) && !raw.evex).then(|| (Vec::new(), 0, Ext { cls: row_cls(r), vex3: raw.vex3, ..Ext::default() }, len));
     }
     let at = r.en.iter().position(|s| *s == Slot::Rm)?;
     let mem = matches!(raw.rm, Rm::Mem(_));
@@ -1737,7 +1755,7 @@ mod tests {
     use super::*;
 
     const fn row(opcode: &'static [u8], reg: RegField, imm: ImmKind, en: &'static [Slot]) -> Row {
-        Row { size: 32, prefix: &[], w: false, opcode, plus: Plus::None, reg, imm, en, vx: LEGACY, mnemonic: "", ops: &[], deco: 0, osz: 32, n: 0, cc: Cc::None }
+        Row { size: 32, prefix: &[], w: false, opcode, plus: Plus::None, reg, imm, en, vx: LEGACY, mnemonic: "", ops: &[], deco: 0, osz: 32, n: 0, cc: Cc::None, suffix: None }
     }
 
     const ADD: [Row; 3] = [
