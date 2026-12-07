@@ -35,15 +35,15 @@ fn parts(ssa: &SsaCfg<'_>, r: &scf::ForallOp) -> Option<Parts> {
         lb: mixed(&r.static_lower_bound, &r.dynamic_lower_bound),
         ub: mixed(&r.static_upper_bound, &r.dynamic_upper_bound),
         step: mixed(&r.static_step, &r.dynamic_step),
-        body: *ssa.blocks(r.region).first()?,
+        body: *ssa.region_ref(r.region).blocks().first()?,
     })
 }
 
 /// 循环体末尾的 `scf.forall.in_parallel` 与它里面的 op
 fn yielding_ops(ssa: &SsaCfg<'_>, body: BlockId) -> (Option<OpId>, Vec<OpId>) {
-    let Some(t) = ssa.last_op(body) else { return (None, Vec::new()) };
-    let Some(term) = ssa.get::<scf::InParallelOp>(t) else { return (None, Vec::new()) };
-    let ops = ssa.blocks(term.region).first().map(|&b| ssa.block_ops(b).collect()).unwrap_or_default();
+    let Some(t) = ssa.block(body).last_op() else { return (None, Vec::new()) };
+    let Some(term) = ssa.op_ref(t).get::<scf::InParallelOp>() else { return (None, Vec::new()) };
+    let ops = ssa.region_ref(term.region).blocks().first().map(|&b| ssa.block(b).ops().collect()).unwrap_or_default();
     (Some(t), ops)
 }
 
@@ -52,12 +52,12 @@ fn combining_ops(ssa: &SsaCfg<'_>, body: BlockId, arg: ValueId) -> Vec<OpId> {
     yielding_ops(ssa, body)
         .1
         .into_iter()
-        .filter(|&o| ssa.is::<tensor::ParallelInsertSliceOp>(o) && ssa.operand(o, 1) == arg)
+        .filter(|&o| ssa.op_ref(o).is::<tensor::ParallelInsertSliceOp>() && ssa.op_ref(o).operand(1) == arg)
         .collect()
 }
 
 fn type_of(ssa: &SsaCfg<'_>, v: ValueId) -> Type<'static> {
-    ssa.value_type(v).clone().into_static()
+    ssa.value(v).ty().clone().into_static()
 }
 
 /// 按三列界与共享输出新建 `scf.forall`（region 为空）
@@ -90,8 +90,8 @@ impl<'a> Rule<'a> for DimOfForallOp {
     type Root = tensor::DimOp;
 
     fn rewrite(&self, r: &tensor::DimOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Def::Result(f, k) = rw.ssa().def(r.source) else { return false };
-        let Some(forall) = rw.ssa().get::<scf::ForallOp>(f) else { return false };
+        let Def::Result(f, k) = rw.ssa().value(r.source).def() else { return false };
+        let Some(forall) = rw.ssa().op_ref(f).get::<scf::ForallOp>() else { return false };
         rw.set_operand(op, 0, forall.outputs[k as usize]);
         true
     }
@@ -122,7 +122,7 @@ impl<'a> Rule<'a> for FoldTensorCastOfOutputIntoForallOp {
 
         let rank = p.lb.len();
         let new_op = create_forall(rw, &p.lb, &p.ub, &p.step, outputs.clone(), r.mapping.clone(), op);
-        let nr = rw.ssa().region(new_op, 0);
+        let nr = rw.ssa().op_ref(new_op).region(0);
         let nb = rw.add_block(nr);
         let ivs: Vec<ValueId> = (0..rank).map(|_| rw.add_arg(nb, Type::Index)).collect();
         let iter_args: Vec<ValueId> = outputs.iter().map(|&v| type_of(rw.ssa(), v)).collect::<Vec<_>>().into_iter().map(|ty| rw.add_arg(nb, ty)).collect();
@@ -136,7 +136,7 @@ impl<'a> Rule<'a> for FoldTensorCastOfOutputIntoForallOp {
                 },
                 At::End(nb),
             );
-            cast_args[*i] = rw.ssa().result(c, 0);
+            cast_args[*i] = rw.ssa().op_ref(c).result(0);
         }
         let mut args = ivs;
         args.extend(cast_args);
@@ -144,10 +144,10 @@ impl<'a> Rule<'a> for FoldTensorCastOfOutputIntoForallOp {
 
         // 并行合并 op 的目标若是包着新块参数的 cast，直接写到块参数
         for y in yielding_ops(rw.ssa(), nb).1 {
-            if !rw.ssa().is::<tensor::ParallelInsertSliceOp>(y) {
+            if !rw.ssa().op_ref(y).is::<tensor::ParallelInsertSliceOp>() {
                 continue;
             }
-            let dest = rw.ssa().operand(y, 1);
+            let dest = rw.ssa().op_ref(y).operand(1);
             if let Some(c) = rw.ssa().value(dest).defining::<tensor::CastOp>()
                 && iter_args.contains(&c.source)
             {
@@ -156,7 +156,7 @@ impl<'a> Rule<'a> for FoldTensorCastOfOutputIntoForallOp {
         }
 
         // 结果再 cast 回原来的类型
-        let mut results = rw.ssa().results(new_op).to_vec();
+        let mut results = rw.ssa().op_ref(new_op).results().to_vec();
         for (i, dst) in &casts {
             let c = rw.create(
                 &tensor::CastOp {
@@ -166,7 +166,7 @@ impl<'a> Rule<'a> for FoldTensorCastOfOutputIntoForallOp {
                 },
                 op,
             );
-            results[*i] = rw.ssa().result(c, 0);
+            results[*i] = rw.ssa().op_ref(c).result(0);
         }
         rw.replace(op, &results);
         true
@@ -205,12 +205,12 @@ impl<'a> Rule<'a> for ForallOpIterArgsFolder {
         let Some(p) = parts(rw.ssa(), r) else { return false };
         let rank = p.lb.len();
         let ssa = rw.ssa();
-        let args = ssa.args(p.body).to_vec();
-        let results = ssa.results(op).to_vec();
+        let args = ssa.block(p.body).args().to_vec();
+        let results = ssa.op_ref(op).results().to_vec();
         let mut dead: Vec<usize> = Vec::new();
         let mut outs = Vec::new();
         for (k, &res) in results.iter().enumerate() {
-            if !ssa.has_uses(res) || combining_ops(ssa, p.body, args[rank + k]).is_empty() {
+            if !ssa.value(res).has_uses() || combining_ops(ssa, p.body, args[rank + k]).is_empty() {
                 dead.push(k);
             } else {
                 outs.push(r.outputs[k]);
@@ -249,7 +249,7 @@ impl<'a> Rule<'a> for ForallOpSingleOrZeroIterationDimsFolder {
         }
         let Some(p) = parts(rw.ssa(), r) else { return false };
         let rank = p.lb.len();
-        let ivs = rw.ssa().args(p.body)[..rank].to_vec();
+        let ivs = rw.ssa().block(p.body).args()[..rank].to_vec();
         let mut map = Mapping::default();
         let (mut lbs, mut ubs, mut steps) = (Vec::new(), Vec::new(), Vec::new());
         for i in 0..rank {
@@ -277,13 +277,13 @@ impl<'a> Rule<'a> for ForallOpSingleOrZeroIterationDimsFolder {
             return false;
         }
         let new_op = create_forall(rw, &lbs, &ubs, &steps, r.outputs.clone(), r.mapping.clone(), op);
-        if let Some(mut n) = rw.ssa().get::<scf::ForallOp>(new_op) {
+        if let Some(mut n) = rw.ssa().op_ref(new_op).get::<scf::ForallOp>() {
             n.attrs = r.attrs.clone();
             rw.update(new_op, &n);
         }
-        let nr = rw.ssa().region(new_op, 0);
+        let nr = rw.ssa().op_ref(new_op).region(0);
         rw.clone_region(r.region, nr, &mut map);
-        let res = rw.ssa().results(new_op).to_vec();
+        let res = rw.ssa().op_ref(new_op).results().to_vec();
         rw.replace(op, &res);
         true
     }
@@ -300,7 +300,7 @@ fn promote(rw: &mut Rewriter<'_, '_>, r: &scf::ForallOp, op: OpId, p: &Parts) {
     let mut results = Vec::new();
     let mut at = op;
     for y in yielding {
-        let Some(s) = rw.ssa().get::<tensor::ParallelInsertSliceOp>(y) else { continue };
+        let Some(s) = rw.ssa().op_ref(y).get::<tensor::ParallelInsertSliceOp>() else { continue };
         let n = rw.create_at(
             &tensor::InsertSliceOp {
                 source: s.source,
@@ -317,9 +317,9 @@ fn promote(rw: &mut Rewriter<'_, '_>, r: &scf::ForallOp, op: OpId, p: &Parts) {
             At::After(at),
         );
         at = n;
-        results.push(rw.ssa().result(n, 0));
+        results.push(rw.ssa().op_ref(n).result(0));
     }
-    for (old, new) in rw.ssa().results(op).to_vec().into_iter().zip(results) {
+    for (old, new) in rw.ssa().op_ref(op).results().to_vec().into_iter().zip(results) {
         rw.replace_all_uses(old, new);
     }
     if let Some(t) = term {
@@ -337,10 +337,10 @@ impl<'a> Rule<'a> for ForallOpReplaceConstantInductionVar {
     fn rewrite(&self, r: &scf::ForallOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(p) = parts(rw.ssa(), r) else { return false };
         let rank = p.lb.len();
-        let ivs = rw.ssa().args(p.body)[..rank].to_vec();
+        let ivs = rw.ssa().block(p.body).args()[..rank].to_vec();
         let mut changed = false;
         for i in 0..rank {
-            if !rw.ssa().has_uses(ivs[i]) || trips(rw, p.lb[i], p.ub[i], p.step[i]) != Some(1) {
+            if !rw.ssa().value(ivs[i]).has_uses() || trips(rw, p.lb[i], p.ub[i], p.step[i]) != Some(1) {
                 continue;
             }
             let v = bound_value(rw, p.lb[i], op);

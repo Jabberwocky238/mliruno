@@ -110,29 +110,29 @@ pub trait TerminatorHandler: Send + Sync {
 
 impl<T: for<'a> RegionBranch<'a>> OpHandler for Typed<T> {
     fn successors(&self, cx: &BranchCx<'_, '_>, op: OpId, from: Point) -> Option<Vec<Successor>> {
-        Some(cx.ssa.get::<T>(op)?.successors(cx, op, from))
+        Some(cx.ssa.op_ref(op).get::<T>()?.successors(cx, op, from))
     }
 
     fn entry_operands(&self, ssa: &SsaCfg<'_>, op: OpId, to: Successor) -> Option<Range<usize>> {
-        Some(ssa.get::<T>(op)?.entry_operands(to))
+        Some(ssa.op_ref(op).get::<T>()?.entry_operands(to))
     }
 
     fn inputs(&self, ssa: &SsaCfg<'_>, op: OpId, to: Successor) -> Option<Range<usize>> {
-        Some(ssa.get::<T>(op)?.inputs(ssa, op, to))
+        Some(ssa.op_ref(op).get::<T>()?.inputs(ssa, op, to))
     }
 
     fn inlinable(&self, ssa: &SsaCfg<'_>, op: OpId) -> bool {
-        ssa.get::<T>(op).is_some_and(|t| t.inlinable())
+        ssa.op_ref(op).get::<T>().is_some_and(|t| t.inlinable())
     }
 
     fn non_input_replacement(&self, ssa: &SsaCfg<'_>, op: OpId, v: ValueId) -> Option<ValueId> {
-        ssa.get::<T>(op)?.non_input_replacement(ssa, op, v)
+        ssa.op_ref(op).get::<T>()?.non_input_replacement(ssa, op, v)
     }
 }
 
 impl<T: for<'a> RegionTerminator<'a>> TerminatorHandler for Typed<T> {
     fn successor_operands(&self, ssa: &SsaCfg<'_>, op: OpId, to: Successor) -> Option<Range<usize>> {
-        Some(ssa.get::<T>(op)?.successor_operands(to))
+        Some(ssa.op_ref(op).get::<T>()?.successor_operands(to))
     }
 }
 
@@ -207,12 +207,12 @@ impl RegionBranchTable {
         let r = self.op_handler(ssa, op)?.inputs(ssa, op, to)?;
         Some(match to {
             Successor::Region(i) => {
-                let region = *ssa.regions(op).get(i)?;
-                match ssa.blocks(region).first() {
-                    Some(&b) => ssa.args(b).get(r)?.to_vec(),
+                let region = *ssa.op_ref(op).regions().get(i)?;
+                match ssa.region_ref(region).blocks().first() {
+                    Some(&b) => ssa.block(b).args().get(r)?.to_vec(),
                     None => Vec::new()}
             }
-            Successor::Parent => ssa.results(op).get(r)?.to_vec()})
+            Successor::Parent => ssa.op_ref(op).results().get(r)?.to_vec()})
     }
 
     /// `to` 的后继输入的位置
@@ -243,9 +243,9 @@ impl RegionBranchTable {
     /// 全部起点：`Parent`，以及各 region 各块末尾登记了的终结符（MLIR 的 `getAllRegionBranchPoints`）
     pub(crate) fn points(&self, ssa: &SsaCfg<'_>, op: OpId) -> Vec<Point> {
         let mut out = alloc::vec![Point::Parent];
-        for &r in ssa.regions(op) {
-            for &b in ssa.blocks(r) {
-                if let Some(t) = ssa.last_op(b)
+        for &r in ssa.op_ref(op).regions() {
+            for &b in ssa.region_ref(r).blocks() {
+                if let Some(t) = ssa.block(b).last_op()
                     && self.is_terminator(ssa, t)
                 {
                     out.push(Point::Terminator(t));

@@ -71,7 +71,7 @@ pub trait Handler: Send + Sync {
 
 impl<T: for<'a> Effects<'a>> Handler for Typed<T> {
     fn effects(&self, ssa: &SsaCfg<'_>, op: OpId, out: &mut Vec<Effect>) -> bool {
-        let Some(t) = ssa.get::<T>(op) else { return false };
+        let Some(t) = ssa.op_ref(op).get::<T>() else { return false };
         t.effects(ssa, op, out);
         true
     }
@@ -242,29 +242,29 @@ impl EffectsTable {
     /// `op` 删掉也不影响程序（MLIR 的 `isOpTriviallyDead`）：不是终结符、结果都没人用，
     /// 副作用已知且只有读、或分配自己的结果
     pub fn trivially_dead(&self, ctx: &Context, ssa: &SsaCfg<'_>, op: OpId) -> bool {
-        !ssa.results(op).iter().any(|&v| ssa.has_uses(v)) && self.would_be_trivially_dead(ctx, ssa, op)
+        !ssa.op_ref(op).results().iter().any(|&v| ssa.value(v).has_uses()) && self.would_be_trivially_dead(ctx, ssa, op)
     }
 
     /// 结果都没人用时 `op` 就可以删（MLIR 的 `wouldOpBeTriviallyDead`）：不是终结符，
     /// 副作用已知且只有读、或分配自己的结果
     pub fn would_be_trivially_dead(&self, ctx: &Context, ssa: &SsaCfg<'_>, op: OpId) -> bool {
-        if ctx.has_trait(ssa.op(op), Traits::IS_TERMINATOR) {
+        if ctx.has_trait(ssa.op_ref(op).data(), Traits::IS_TERMINATOR) {
             return false;
         }
         let Some(effects) = self.of(ctx, ssa, op) else { return false };
         effects.iter().all(|e| match e.kind {
             EffectKind::Read => true,
-            EffectKind::Alloc => e.on.is_some_and(|v| ssa.defining_op(v) == Some(op)),
+            EffectKind::Alloc => e.on.is_some_and(|v| ssa.value(v).defining_op() == Some(op)),
             EffectKind::Write | EffectKind::Free => false})
     }
 
     fn collect(&self, ctx: &Context, ssa: &SsaCfg<'_>, op: OpId, out: &mut Vec<Effect>) -> bool {
-        let o = ssa.op(op);
+        let o = ssa.op_ref(op).data();
         // 自身的副作用：NoMemoryEffect 没有；否则取登记的实现（同上游：带递归副作用的 op 也可以有自己的，比如 linalg 读写 memref）
         let handler = self.get(o.name());
         let own = ctx.has_trait(o, Traits::NO_MEMORY_EFFECT) || handler.is_some_and(|h| h.effects(ssa, op, out));
         if ctx.has_trait(o, Traits::HAS_RECURSIVE_MEMORY_EFFECTS) || handler.is_some_and(|h| h.recursive()) {
-            return ssa.regions(op).iter().all(|&r| ssa.blocks(r).iter().all(|&b| ssa.block_ops(b).all(|x| self.collect(ctx, ssa, x, out))));
+            return ssa.op_ref(op).regions().iter().all(|&r| ssa.region_ref(r).blocks().iter().all(|&b| ssa.block(b).ops().all(|x| self.collect(ctx, ssa, x, out))));
         }
         own
     }

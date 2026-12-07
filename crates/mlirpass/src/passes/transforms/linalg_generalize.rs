@@ -21,7 +21,7 @@ use mlirformat::{Entry, Table, Typed};
 use crate::{Pass, PassCx, PassError, RuleTable};
 
 /// 命名 op 的部件（取出时拷贝成自有的）
-pub(super) struct Parts {
+pub struct Parts {
     pub(super) inputs: Vec<ValueId>,
     pub(super) outputs: Vec<ValueId>,
     pub(super) maps: Option<Vec<AffineMap>>,

@@ -157,7 +157,7 @@ pub(super) fn float_kind(ty: &Type<'_>) -> Option<FloatKind> {
 
 /// `v` 由 op `T` 定义时取出它
 pub(super) fn def<'a, T: Fold<'a>>(ssa: &SsaCfg<'a>, v: ValueId) -> Option<T> {
-    ssa.get::<T>(ssa.defining_op(v)?)
+    ssa.op_ref(ssa.value(v).defining_op()?).get::<T>()
 }
 
 /// 可选的位标志属性（`overflow<nsw, nuw>`、`fastmath<nnan,nsz>`）含有 `want` 的全部标志；`fast` 含全部快速数学标志
@@ -588,16 +588,16 @@ impl<'a> Fold<'a> for arith::CmpI {
                 // extsi / extui(x: i1) != 0 → x；x: i1 != 0 → x
                 let ext = def::<arith::ExtSI>(ssa, self.lhs).map(|e| e.input).or_else(|| def::<arith::ExtUI>(ssa, self.lhs).map(|e| e.input));
                 if let Some(x) = ext
-                    && is_i1(ssa.value_type(x))
+                    && is_i1(ssa.value(x).ty())
                 {
                     return value(x);
                 }
-                if is_i1(ssa.value_type(self.lhs)) {
+                if is_i1(ssa.value(self.lhs).ty()) {
                     return value(self.lhs);
                 }
             }
             // x: i1 == 1 → x
-            Some(b) if b.is_one() && self.predicate == eq && is_i1(ssa.value_type(self.lhs)) => return value(self.lhs),
+            Some(b) if b.is_one() && self.predicate == eq && is_i1(ssa.value(self.lhs).ty()) => return value(self.lhs),
             _ => {}
         }
         // 左边是常量时右边必然也是（常量已由 fold_in_place 挪到右边）
@@ -717,7 +717,7 @@ impl<'a> Fold<'a> for arith::TruncI {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         // trunci(ext(x)) → x（x 的元素类型就是结果的）
         if let Some(x) = ext_source(ssa, self.input)
-            && ssa.value_type(x).element_type() == self.out.element_type()
+            && ssa.value(x).ty().element_type() == self.out.element_type()
         {
             return value(x);
         }
@@ -728,7 +728,7 @@ impl<'a> Fold<'a> for arith::TruncI {
     /// trunci(ext(x)) → trunci(x)（x 比结果宽）；trunci(trunci(x)) → trunci(x)
     fn fold_in_place(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Self> {
         if let Some(x) = ext_source(ssa, self.input) {
-            return (int_width(ssa.value_type(x))? > int_width(&self.out)?).then(|| Self { input: x, ..self.clone() });
+            return (int_width(ssa.value(x).ty())? > int_width(&self.out)?).then(|| Self { input: x, ..self.clone() });
         }
         let inner = def::<arith::TruncI>(ssa, self.input)?;
         Some(Self { input: inner.input, ..self.clone() })
@@ -744,8 +744,8 @@ fn cast_width(ty: &Type<'_>) -> u32 {
 
 /// index_cast(index_cast(x)) → x：x 与结果同类型，且中间类型不比 x 窄
 fn cast_round_trip(ssa: &SsaCfg<'_>, mid: ValueId, inner_input: ValueId, out: &Type<'_>) -> Option<Vec<Folded>> {
-    let x_ty = ssa.value_type(inner_input);
-    (x_ty == out && cast_width(ssa.value_type(mid)) >= cast_width(x_ty)).then_some(())?;
+    let x_ty = ssa.value(inner_input).ty();
+    (x_ty == out && cast_width(ssa.value(mid).ty()) >= cast_width(x_ty)).then_some(())?;
     value(inner_input)
 }
 
@@ -1216,7 +1216,7 @@ impl<'a> Fold<'a> for arith::ExtF {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         // extf(truncf(x)) → x：x 与结果同类型，且两个 op 都带 contract
         if let Some(t) = def::<arith::TruncF>(ssa, self.input)
-            && *ssa.value_type(t.input) == self.out
+            && *ssa.value(t.input).ty() == self.out
             && has_flags(&t.fastmath, &["contract"])
             && has_flags(&self.fastmath, &["contract"])
         {
@@ -1237,9 +1237,9 @@ impl<'a> Fold<'a> for arith::TruncF {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         // truncf(extf(x)) → x：x 的元素类型就是结果的
         if let Some(e) = def::<arith::ExtF>(ssa, self.input)
-            && let (Some(src), Some(mid)) = (float_kind(ssa.value_type(e.input)), float_kind(&e.out))
+            && let (Some(src), Some(mid)) = (float_kind(ssa.value(e.input).ty()), float_kind(&e.out))
             && representable_by(src, mid)
-            && ssa.value_type(e.input).element_type() == self.out.element_type()
+            && ssa.value(e.input).ty().element_type() == self.out.element_type()
         {
             return value(e.input);
         }
@@ -1255,8 +1255,8 @@ impl<'a> Fold<'a> for arith::TruncF {
     /// truncf(extf(x)) → truncf(x)：x 比结果宽
     fn fold_in_place(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Self> {
         let e = def::<arith::ExtF>(ssa, self.input)?;
-        let (src, mid) = (float_kind(ssa.value_type(e.input))?, float_kind(&e.out)?);
-        let wider = ssa.value_type(e.input).bit_width()? > self.out.bit_width()?;
+        let (src, mid) = (float_kind(ssa.value(e.input).ty())?, float_kind(&e.out)?);
+        let wider = ssa.value(e.input).ty().bit_width()? > self.out.bit_width()?;
         (representable_by(src, mid) && wider).then(|| Self { input: e.input, ..self.clone() })
     }
 }
@@ -1311,7 +1311,7 @@ fn bitcast_scalar(s: Scalar, out: &Type<'_>) -> Option<Scalar> {
 impl<'a> Fold<'a> for arith::Bitcast {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         // 输入输出类型相同（MLIR 在 CastOpInterface 一层折掉）
-        if *ssa.value_type(self.input) == self.out {
+        if *ssa.value(self.input).ty() == self.out {
             return value(self.input);
         }
         // 常量（标量、dense 元素）逐元素按位重解释；poison → poison

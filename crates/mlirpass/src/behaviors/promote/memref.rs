@@ -19,20 +19,20 @@ impl<'a> Allocation<'a> for memref::AllocaOp {
             return None;
         }
         let elem = s.elem().clone();
-        supported(&elem).then(|| (ssa.result(op, 0), elem))
+        supported(&elem).then(|| (ssa.op_ref(op).result(0), elem))
     }
 
     fn default_value(&self, ssa: &mut SsaCfg<'a>, at: At, elem: &Type<'static>) -> Option<ValueId> {
         let p = ub::PoisonOp { result: elem.clone(), ..Default::default() };
         let op = ssa.create("ub.poison", mlircontext::Op::state(&p));
-        ssa.insert(op, at);
-        Some(ssa.result(op, 0))
+        ssa.op_mut(op).insert(at);
+        Some(ssa.op_ref(op).result(0))
     }
 }
 
 impl<'a> SlotAccess<'a> for memref::LoadOp {
     fn access(&self, ssa: &SsaCfg<'a>, op: OpId, slot: ValueId) -> Option<Access> {
-        (self.memref == slot).then(|| Access::Load(ssa.result(op, 0)))
+        (self.memref == slot).then(|| Access::Load(ssa.op_ref(op).result(0)))
     }
 }
 

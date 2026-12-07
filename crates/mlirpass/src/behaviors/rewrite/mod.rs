@@ -114,7 +114,7 @@ impl<'s, 'a> Rewriter<'s, 'a> {
     /// 在 `before` 之前新建单结果 op `t`，返回它的结果
     pub fn create_value<T: Op<'a>>(&mut self, t: &T, before: OpId) -> ValueId {
         let n = self.create(t, before);
-        self.ssa.result(n, 0)
+        self.ssa.op_ref(n).result(0)
     }
 
     /// 在 `root` 之前新建单结果 op `t`，用它的结果替换 `root`；总是返回 `true`（规则里可以直接 `return`）
@@ -138,62 +138,62 @@ impl<'s, 'a> Rewriter<'s, 'a> {
     pub(crate) fn create_state(&mut self, name: String, mut st: OperationState<'a>, at: At) -> OpId {
         st.kind = self.dialects.kind_of(&name);
         let op = self.ssa.create(name, st);
-        self.ssa.insert(op, at);
+        self.ssa.op_mut(op).insert(at);
         self.log.push(Change::Inserted(op));
         op
     }
 
     /// 在 region `r` 末尾新建一个没有参数的空块
     pub fn add_block(&mut self, r: RegionId) -> BlockId {
-        self.ssa.add_block(r)
+        self.ssa.region_mut(r).add_block()
     }
 
     /// 把 region `src` 的块全部挪到 `dst` 开头（MLIR 的 `inlineRegionBefore`：挪块不让里面的 op 再看）
     pub fn inline_region(&mut self, src: RegionId, dst: RegionId) {
-        self.ssa.splice_region(src, dst, 0);
+        self.ssa.region_mut(src).splice(dst, 0);
     }
 
     /// 把 region `src` 的块依次挪到块 `before` 之前（同一 region 里）
     pub fn inline_region_before(&mut self, src: RegionId, before: BlockId) {
-        let r = self.ssa.block_parent(before).expect("块在 region 里");
-        for b in self.ssa.blocks(src).to_vec() {
-            let index = self.ssa.blocks(r).iter().position(|&x| x == before).expect("块在它的 region 里");
-            self.ssa.move_block(b, r, index);
+        let r = self.ssa.block(before).parent().expect("块在 region 里");
+        for b in self.ssa.region_ref(src).blocks().to_vec() {
+            let index = self.ssa.region_ref(r).blocks().iter().position(|&x| x == before).expect("块在它的 region 里");
+            self.ssa.block_mut(b).move_to(r, index);
         }
     }
 
     /// 从 `op` 起（含）把所在块的后半截切成新块，返回新块（MLIR 的 `splitBlock`：挪动的 op 不再看）
     pub fn split_block(&mut self, op: OpId) -> BlockId {
-        self.ssa.split_block(op)
+        self.ssa.op_mut(op).split_block()
     }
 
     /// 在 `at` 处克隆 `op`（连同 region），操作数按 `map` 换，克隆出的东西记进 `map`；克隆出的每个 op 都算新插入
     pub fn clone(&mut self, op: OpId, map: &mut Mapping, at: At) -> OpId {
-        let c = self.ssa.clone_op(op, map);
-        self.ssa.insert(c, at);
-        let all: Vec<OpId> = self.ssa.preorder(c).collect();
+        let c = self.ssa.op_mut(op).clone_op(map);
+        self.ssa.op_mut(c).insert(at);
+        let all: Vec<OpId> = self.ssa.op_ref(c).preorder().collect();
         self.log.extend(all.into_iter().map(Change::Inserted));
         c
     }
 
     /// 把 region `src` 的块克隆到 `dst` 末尾（MLIR 的 `cloneRegionBefore`）：`map` 里已有映射的块参数不再新建
     pub fn clone_region(&mut self, src: RegionId, dst: RegionId, map: &mut Mapping) {
-        let blocks = self.ssa.blocks(src).to_vec();
+        let blocks = self.ssa.region_ref(src).blocks().to_vec();
         let mut made = Vec::with_capacity(blocks.len());
         for &b in &blocks {
-            let nb = self.ssa.add_block(dst);
+            let nb = self.ssa.region_mut(dst).add_block();
             map.map_block(b, nb);
-            for a in self.ssa.args(b).to_vec() {
+            for a in self.ssa.block(b).args().to_vec() {
                 if map.value(a) == a {
-                    let ty = self.ssa.value_type(a).clone();
-                    let na = self.ssa.add_arg(nb, ty, None);
+                    let ty = self.ssa.value(a).ty().clone();
+                    let na = self.ssa.block_mut(nb).add_arg(ty, None);
                     map.map_value(a, na);
                 }
             }
             made.push(nb);
         }
         for (&b, &nb) in blocks.iter().zip(&made) {
-            for o in self.ssa.block_ops(b).collect::<Vec<_>>() {
+            for o in self.ssa.block(b).ops().collect::<Vec<_>>() {
                 self.clone(o, map, At::End(nb));
             }
         }
@@ -201,18 +201,18 @@ impl<'s, 'a> Rewriter<'s, 'a> {
 
     /// 给块 `b` 末尾加一个类型为 `ty` 的参数
     pub fn add_arg(&mut self, b: BlockId, ty: Type<'a>) -> ValueId {
-        self.ssa.add_arg(b, ty, None)
+        self.ssa.block_mut(b).add_arg(ty, None)
     }
 
     /// 把 `op` 第 `g` 组操作数整组换成 `vs`
     pub fn set_operand_group(&mut self, op: OpId, g: usize, vs: &[ValueId]) {
-        self.ssa.set_operand_group(op, g, vs);
+        self.ssa.op_mut(op).set_operand_group(g, vs);
         self.log.push(Change::Modified(op));
     }
 
     /// 把 op `t`（与 `op` 同名、分组不变）原地写回 `op`
     pub fn update<T: Op<'a>>(&mut self, op: OpId, t: &T) -> bool {
-        let ok = self.ssa.update(op, t).is_ok();
+        let ok = self.ssa.op_mut(op).update(t).is_ok();
         if ok {
             self.log.push(Change::Modified(op));
         }
@@ -221,32 +221,32 @@ impl<'s, 'a> Rewriter<'s, 'a> {
 
     /// 把 `op` 的结果 `v` 的类型原地改成 `ty`
     pub(crate) fn set_result_type(&mut self, op: OpId, v: ValueId, ty: Type<'a>) {
-        self.ssa.set_value_type(v, ty);
+        self.ssa.value_mut(v).set_ty(ty);
         self.log.push(Change::Modified(op));
     }
 
     /// 把 `op` 的第 `i` 个操作数原地改成 `v`
     pub fn set_operand(&mut self, op: OpId, i: usize, v: ValueId) {
-        self.ssa.set_operand(op, i, v);
+        self.ssa.op_mut(op).set_operand(i, v);
         self.log.push(Change::Modified(op));
     }
 
     /// 把块 `src` 并到 `dest` 末尾：`src` 的块参数改用 `args`，op 依次挪过去（各算新插入），再删掉 `src`。
     /// `src` 不得再是谁的后继
     pub fn merge_blocks(&mut self, src: BlockId, dest: BlockId, args: &[ValueId]) {
-        for (a, &v) in self.ssa.args(src).to_vec().into_iter().zip(args) {
+        for (a, &v) in self.ssa.block(src).args().to_vec().into_iter().zip(args) {
             self.replace_all_uses(a, v);
         }
-        for o in self.ssa.block_ops(src).collect::<Vec<_>>() {
-            self.ssa.move_op(o, At::End(dest));
+        for o in self.ssa.block(src).ops().collect::<Vec<_>>() {
+            self.ssa.op_mut(o).move_to(At::End(dest));
             self.log.push(Change::Inserted(o));
         }
-        self.ssa.erase_block(src);
+        self.ssa.block_mut(src).erase();
     }
 
     /// 删掉 `op` 在 `idxs` 处的操作数（原地修改）
     pub fn erase_operands(&mut self, op: OpId, idxs: &[usize]) {
-        self.ssa.erase_operands(op, idxs);
+        self.ssa.op_mut(op).erase_operands(idxs);
         self.log.push(Change::Modified(op));
     }
 
@@ -255,9 +255,9 @@ impl<'s, 'a> Rewriter<'s, 'a> {
         let mut idxs = idxs.to_vec();
         idxs.sort_unstable();
         for &i in idxs.iter().rev() {
-            self.ssa.erase_arg(b, i);
+            self.ssa.block_mut(b).erase_arg(i);
         }
-        if let Some(p) = self.ssa.block_parent_op(b) {
+        if let Some(p) = self.ssa.block(b).parent_op() {
             self.log.push(Change::Modified(p));
         }
     }
@@ -266,52 +266,53 @@ impl<'s, 'a> Rewriter<'s, 'a> {
     /// 搬过 region 再替换旧 op；这里原地删，记账照它：旧 op 删除、新 op 插入、留下的结果的使用者修改、
     /// 操作数的定义 op 再看
     pub fn erase_results(&mut self, op: OpId, idxs: &[usize]) {
-        self.ssa.erase_results(op, idxs);
+        self.ssa.op_mut(op).erase_results(idxs);
         let revisit: Vec<OpId> = self
             .ssa
-            .operands(op)
+            .op_ref(op)
+            .operands()
             .iter()
-            .filter(|&&v| self.ssa.uses(v).iter().all(|u| u.op == op))
-            .filter_map(|&v| self.ssa.defining_op(v))
+            .filter(|&&v| self.ssa.value(v).uses().iter().all(|u| u.op == op))
+            .filter_map(|&v| self.ssa.value(v).defining_op())
             .collect();
         self.log.push(Change::Erased { ops: alloc::vec![op], revisit: Vec::new() });
         self.log.push(Change::Inserted(op));
-        let users: Vec<OpId> = self.ssa.results(op).iter().flat_map(|&v| self.ssa.uses(v).iter().map(|u| u.op)).collect();
+        let users: Vec<OpId> = self.ssa.op_ref(op).results().iter().flat_map(|&v| self.ssa.value(v).uses().iter().map(|u| u.op)).collect();
         self.log.extend(users.into_iter().map(Change::Modified));
         self.log.push(Change::Erased { ops: Vec::new(), revisit });
     }
 
     /// 把块 `src` 的 op 依次挪到 `before` 之前（各算新插入）：`src` 的块参数改用 `args`，再删掉 `src`
     pub fn inline_block_before(&mut self, src: BlockId, before: OpId, args: &[ValueId]) {
-        for (a, &v) in self.ssa.args(src).to_vec().into_iter().zip(args) {
+        for (a, &v) in self.ssa.block(src).args().to_vec().into_iter().zip(args) {
             self.replace_all_uses(a, v);
         }
-        for o in self.ssa.block_ops(src).collect::<Vec<_>>() {
-            self.ssa.move_op(o, At::Before(before));
+        for o in self.ssa.block(src).ops().collect::<Vec<_>>() {
+            self.ssa.op_mut(o).move_to(At::Before(before));
             self.log.push(Change::Inserted(o));
         }
-        self.ssa.erase_block(src);
+        self.ssa.block_mut(src).erase();
     }
 
     /// 交换两个 region 的块
     pub fn swap_regions(&mut self, a: RegionId, b: RegionId) {
         let tmp = self.ssa.create_region();
-        self.ssa.splice_region(a, tmp, 0);
-        self.ssa.splice_region(b, a, 0);
-        self.ssa.splice_region(tmp, b, 0);
-        self.ssa.drop_region(tmp);
+        self.ssa.region_mut(a).splice(tmp, 0);
+        self.ssa.region_mut(b).splice(a, 0);
+        self.ssa.region_mut(tmp).splice(b, 0);
+        self.ssa.region_mut(tmp).erase();
     }
 
     /// `old` 的使用全部改成 `new`；每个使用者算作修改
     pub fn replace_all_uses(&mut self, old: ValueId, new: ValueId) {
-        let users: Vec<OpId> = self.ssa.uses(old).iter().map(|u| u.op).collect();
-        self.ssa.replace_all_uses(old, new);
+        let users: Vec<OpId> = self.ssa.value(old).uses().iter().map(|u| u.op).collect();
+        self.ssa.value_mut(old).replace_all_uses(new);
         self.log.extend(users.into_iter().map(Change::Modified));
     }
 
     /// `op` 的各结果改用 `with`，再删掉 `op`
     pub fn replace(&mut self, op: OpId, with: &[ValueId]) {
-        for (old, &new) in self.ssa.results(op).to_vec().into_iter().zip(with) {
+        for (old, &new) in self.ssa.op_ref(op).results().to_vec().into_iter().zip(with) {
             self.replace_all_uses(old, new);
         }
         self.erase(op);
@@ -319,16 +320,16 @@ impl<'s, 'a> Rewriter<'s, 'a> {
 
     /// 删掉 `op`（连同 region 里的 op）
     pub fn erase(&mut self, op: OpId) {
-        let ops: Vec<OpId> = self.ssa.preorder(op).collect();
+        let ops: Vec<OpId> = self.ssa.op_ref(op).preorder().collect();
         let mut revisit = Vec::new();
         for &x in &ops {
-            for &v in self.ssa.operands(x) {
-                let Some(d) = self.ssa.defining_op(v) else { continue };
+            for &v in self.ssa.op_ref(x).operands() {
+                let Some(d) = self.ssa.value(v).defining_op() else { continue };
                 if ops.contains(&d) {
                     continue;
                 }
                 // 删掉 x 后这个值最多还剩一个使用者：它可能可以删掉，或有新的化简机会
-                let mut others = self.ssa.uses(v).iter().map(|u| u.op).filter(|&u| u != x);
+                let mut others = self.ssa.value(v).uses().iter().map(|u| u.op).filter(|&u| u != x);
                 let first = others.next();
                 if others.any(|u| Some(u) != first) {
                     continue;
@@ -336,7 +337,7 @@ impl<'s, 'a> Rewriter<'s, 'a> {
                 revisit.push(d);
             }
         }
-        self.ssa.erase(op);
+        self.ssa.op_mut(op).erase();
         self.log.push(Change::Erased { ops, revisit });
     }
 
@@ -357,7 +358,7 @@ impl<R: for<'a> Rule<'a>> RuleHandler for R {
     }
 
     fn apply<'a>(&self, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(root) = rw.ssa().get::<<R as Rule<'a>>::Root>(op) else { return false };
+        let Some(root) = rw.ssa().op_ref(op).get::<<R as Rule<'a>>::Root>() else { return false };
         self.rewrite(&root, op, rw)
     }
 }
@@ -413,6 +414,6 @@ impl RuleTable {
     }
 
     pub(crate) fn apply(&self, op: OpId, rw: &mut Rewriter<'_, '_>) -> bool {
-        self.rules.all(rw.ssa().op(op).name()).iter().any(|h| h.apply(op, rw))
+        self.rules.all(rw.ssa().op_ref(op).data().name()).iter().any(|h| h.apply(op, rw))
     }
 }

@@ -20,21 +20,21 @@ fn int_at(c: &[Option<&Attribute<'_>>], i: usize) -> Option<i64> {
 impl<'a> Fold<'a> for tensor::DimOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         let index = int_at(c, 1)?;
-        let shape = ssa.value_type(self.source).shape()?;
+        let shape = ssa.value(self.source).ty().shape()?;
         let i = usize::try_from(index).ok().filter(|&i| i < shape.len())?;
         // 静态维
         if let Dim::Static(n) = shape[i] {
             return Some(alloc::vec![Folded::Attr(Const::int(ApInt::new(64, i128::from(n)), Type::Index).into())]);
         }
-        let def = ssa.defining_op(self.source)?;
+        let def = ssa.value(self.source).defining_op()?;
         // tensor.generate 的动态大小
-        if let Some(g) = ssa.get::<tensor::GenerateOp>(def) {
+        if let Some(g) = ssa.op_ref(def).get::<tensor::GenerateOp>() {
             let k = shape[..i].iter().filter(|d| matches!(d, Dim::Dynamic)).count();
             return Some(alloc::vec![Folded::Value(*g.dynamic_extents.get(k)?)]);
         }
         // 不降秩的 tensor.extract_slice 的动态大小
-        if let Some(s) = ssa.get::<tensor::ExtractSliceOp>(def) {
-            let src_rank = ssa.value_type(s.source).shape()?.len();
+        if let Some(s) = ssa.op_ref(def).get::<tensor::ExtractSliceOp>() {
+            let src_rank = ssa.value(s.source).ty().shape()?.len();
             let sizes = s.static_sizes.dense_values()?;
             if s.result.shape()?.len() == src_rank && sizes.get(i) == Some(&i64::MIN) {
                 let k = sizes[..i].iter().filter(|&&x| x == i64::MIN).count();
@@ -53,9 +53,9 @@ impl<'a> Fold<'a> for tensor::DimOp {
 
 /// `v` 由 `tensor.cast` 得来、且 cast 的源至少和结果一样静态时，cast 的源（MLIR 的 `canFoldIntoConsumerOp`）
 pub(super) fn foldable_cast_source(ssa: &SsaCfg<'_>, v: ValueId) -> Option<ValueId> {
-    let c = ssa.get::<tensor::CastOp>(ssa.defining_op(v)?)?;
-    let (dest, src) = (ssa.value_type(v).dims()?, ssa.value_type(c.source).dims()?);
-    let elem_ok = ssa.value_type(v).element_type() == ssa.value_type(c.source).element_type();
+    let c = ssa.op_ref(ssa.value(v).defining_op()?).get::<tensor::CastOp>()?;
+    let (dest, src) = (ssa.value(v).ty().dims()?, ssa.value(c.source).ty().dims()?);
+    let elem_ok = ssa.value(v).ty().element_type() == ssa.value(c.source).ty().element_type();
     let more_static = dest.len() == src.len() && dest.iter().zip(&src).all(|(&d, &s)| d == Dim::DYNAMIC || s != Dim::DYNAMIC);
     (elem_ok && more_static).then_some(c.source)
 }
@@ -72,7 +72,7 @@ fn scalar_attr(v: Scalar, ty: &Type<'_>) -> Folded {
 
 /// `v` 由 `arith.constant` 定义时的整数值
 fn defined_int(ssa: &SsaCfg<'_>, v: ValueId) -> Option<i64> {
-    let k = Const::try_from(&ssa.get::<arith::Constant>(ssa.defining_op(v)?)?.value).ok()?;
+    let k = Const::try_from(&ssa.op_ref(ssa.value(v).defining_op()?).get::<arith::Constant>()?.value).ok()?;
     if k.elements {
         return None;
     }
@@ -86,7 +86,7 @@ fn same_index(ssa: &SsaCfg<'_>, a: ValueId, b: ValueId) -> bool {
 
 impl<'a> Fold<'a> for tensor::ExtractOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        let tensor_ty = ssa.value_type(self.tensor);
+        let tensor_ty = ssa.value(self.tensor).ty();
         let elem = tensor_ty.element_type();
         let konst = elements(c, 0);
         // splat 常量：直接是那个值
@@ -109,7 +109,7 @@ impl<'a> Fold<'a> for tensor::ExtractOp {
                 usize::try_from(at).ok().filter(|&f| f < n)
             };
             // extract(from_elements(..))
-            if let Some(f) = ssa.defining_op(self.tensor).and_then(|d| ssa.get::<tensor::FromElementsOp>(d)) {
+            if let Some(f) = ssa.value(self.tensor).defining_op().and_then(|d| ssa.op_ref(d).get::<tensor::FromElementsOp>()) {
                 return Some(alloc::vec![Folded::Value(f.elements[flat(f.elements.len())?])]);
             }
             // 逐元素常量：取那一个（下标都在界内）
@@ -121,8 +121,8 @@ impl<'a> Fold<'a> for tensor::ExtractOp {
             }
         }
         // extract(insert(%s, %t[idx]), [idx]) → %s
-        let ins = ssa.get::<tensor::InsertOp>(ssa.defining_op(self.tensor)?)?;
-        let same = *ssa.value_type(ins.scalar) == self.result && ins.indices.len() == self.indices.len() && ins.indices.iter().zip(&self.indices).all(|(&a, &b)| same_index(ssa, a, b));
+        let ins = ssa.op_ref(ssa.value(self.tensor).defining_op()?).get::<tensor::InsertOp>()?;
+        let same = *ssa.value(ins.scalar).ty() == self.result && ins.indices.len() == self.indices.len() && ins.indices.iter().zip(&self.indices).all(|(&a, &b)| same_index(ssa, a, b));
         same.then(|| alloc::vec![Folded::Value(ins.scalar)])
     }
 }
@@ -165,7 +165,7 @@ impl<'a> Fold<'a> for tensor::InsertOp {
 /// 有秩时折成秩
 impl<'a> Fold<'a> for tensor::RankOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        let n = ssa.value_type(self.tensor).shape()?.len();
+        let n = ssa.value(self.tensor).ty().shape()?.len();
         Some(alloc::vec![Folded::Attr(Const::int(ApInt::new(64, n as i128), Type::Index).into())])
     }
 }
@@ -182,8 +182,8 @@ impl<'a> Fold<'a> for tensor::ReshapeOp {
         if let Some(f) = reshape_splat(c, &self.result) {
             return Some(alloc::vec![f]);
         }
-        let source_ty = ssa.value_type(self.source);
-        if ssa.defining_op(self.source).is_some_and(|d| ssa.is::<tensor::ReshapeOp>(d)) || *source_ty != self.result {
+        let source_ty = ssa.value(self.source).ty();
+        if ssa.value(self.source).defining_op().is_some_and(|d| ssa.op_ref(d).is::<tensor::ReshapeOp>()) || *source_ty != self.result {
             return None;
         }
         let dims = source_ty.dims()?;
@@ -192,14 +192,14 @@ impl<'a> Fold<'a> for tensor::ReshapeOp {
             return Some(alloc::vec![Folded::Value(self.source)]);
         }
         // 形状来自 from_elements，逐维是同样的静态大小或 `tensor.dim %source, i`
-        let f = ssa.get::<tensor::FromElementsOp>(ssa.defining_op(self.shape)?)?;
+        let f = ssa.op_ref(ssa.value(self.shape).defining_op()?).get::<tensor::FromElementsOp>()?;
         let noop = f.elements.len() == dims.len()
             && f.elements.iter().enumerate().all(|(i, &e)| {
                 if let Some(k) = defined_int(ssa, e) {
                     return k == dims[i];
                 }
-                ssa.defining_op(e)
-                    .and_then(|d| ssa.get::<tensor::DimOp>(d))
+                ssa.value(e).defining_op()
+                    .and_then(|d| ssa.op_ref(d).get::<tensor::DimOp>())
                     .is_some_and(|d| d.source == self.source && defined_int(ssa, d.index) == Some(i as i64))
             });
         noop.then(|| alloc::vec![Folded::Value(self.source)])
@@ -207,7 +207,7 @@ impl<'a> Fold<'a> for tensor::ReshapeOp {
 
     /// 源也是 `tensor.reshape` 时直接用它的源
     fn fold_in_place(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Self> {
-        let inner = ssa.get::<tensor::ReshapeOp>(ssa.defining_op(self.source)?)?;
+        let inner = ssa.op_ref(ssa.value(self.source).defining_op()?).get::<tensor::ReshapeOp>()?;
         Some(Self { source: inner.source, ..self.clone() })
     }
 }
@@ -227,7 +227,7 @@ impl<'a> Fold<'a> for tensor::SplatOp {
 /// 源与结果类型相同的 cast 折成源（MLIR 里 `CastOpInterface` 的通用折叠 `foldCastInterfaceOp`）
 impl<'a> Fold<'a> for tensor::CastOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        (*ssa.value_type(self.source) == self.dest).then(|| alloc::vec![Folded::Value(self.source)])
+        (*ssa.value(self.source).ty() == self.dest).then(|| alloc::vec![Folded::Value(self.source)])
     }
 }
 
@@ -235,7 +235,7 @@ impl<'a> Fold<'a> for tensor::CastOp {
 impl<'a> Fold<'a> for tensor::ConcatOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         match *self.inputs {
-            [x] if *ssa.value_type(x) == self.result => Some(alloc::vec![Folded::Value(x)]),
+            [x] if *ssa.value(x).ty() == self.result => Some(alloc::vec![Folded::Value(x)]),
             _ => None}
     }
 }
@@ -267,7 +267,7 @@ impl<'a> Fold<'a> for tensor::ExtractSliceOp {
         if let Some(f) = reshape_splat(c, &self.result) {
             return Some(alloc::vec![f]);
         }
-        let source_ty = ssa.value_type(self.source);
+        let source_ty = ssa.value(self.source).ty();
         let (no, ns) = (self.offsets.len(), self.sizes.len());
         if *source_ty == self.result {
             let offsets = mixed_ints(&self.static_offsets, 1, c);
@@ -278,8 +278,8 @@ impl<'a> Fold<'a> for tensor::ExtractSliceOp {
             }
         }
         // extract_slice(insert_slice(%s, ..), 同样的切片) → %s
-        let ins = ssa.get::<tensor::InsertSliceOp>(ssa.defining_op(self.source)?)?;
-        let same = *ssa.value_type(ins.source) == self.result
+        let ins = ssa.op_ref(ssa.value(self.source).defining_op()?).get::<tensor::InsertSliceOp>()?;
+        let same = *ssa.value(ins.source).ty() == self.result
             && ins.static_offsets == self.static_offsets
             && ins.static_sizes == self.static_sizes
             && ins.static_strides == self.static_strides
@@ -292,7 +292,7 @@ impl<'a> Fold<'a> for tensor::ExtractSliceOp {
 
 impl<'a> Fold<'a> for tensor::InsertSliceOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        let source_ty = ssa.value_type(self.source);
+        let source_ty = ssa.value(self.source).ty();
         let (no, ns) = (self.offsets.len(), self.sizes.len());
         let sizes = mixed_ints(&self.static_sizes, 2 + no, c);
         if *source_ty == self.result && source_ty.element_count().is_some() {
@@ -303,7 +303,7 @@ impl<'a> Fold<'a> for tensor::InsertSliceOp {
             }
         }
         // insert_slice(extract_slice(%d, 切片), %d, 同样的切片) → %d
-        if let Some(e) = ssa.defining_op(self.source).and_then(|d| ssa.get::<tensor::ExtractSliceOp>(d))
+        if let Some(e) = ssa.value(self.source).defining_op().and_then(|d| ssa.op_ref(d).get::<tensor::ExtractSliceOp>())
             && e.source == self.dest
             && same_slice(&e, self)
         {
@@ -318,8 +318,8 @@ impl<'a> Fold<'a> for tensor::InsertSliceOp {
 
     /// 插入目标也是同样切片、同样源类型的 `insert_slice`：被整块覆盖，目标改用它的目标（MLIR 的 `foldInsertAfterInsertSlice`）
     fn fold_in_place(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Self> {
-        let prev = ssa.get::<tensor::InsertSliceOp>(ssa.defining_op(self.dest)?)?;
-        let ok = ssa.value_type(prev.source) == ssa.value_type(self.source)
+        let prev = ssa.op_ref(ssa.value(self.dest).defining_op()?).get::<tensor::InsertSliceOp>()?;
+        let ok = ssa.value(prev.source).ty() == ssa.value(self.source).ty()
             && prev.static_offsets == self.static_offsets
             && prev.static_sizes == self.static_sizes
             && prev.static_strides == self.static_strides
@@ -338,7 +338,7 @@ fn same_slice(e: &tensor::ExtractSliceOp, i: &tensor::InsertSliceOp) -> bool {
 /// 源与结果类型相同的 bitcast 折成源（`CastOpInterface` 的通用折叠）
 impl<'a> Fold<'a> for tensor::BitcastOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        (*ssa.value_type(self.source) == self.dest).then(|| alloc::vec![Folded::Value(self.source)])
+        (*ssa.value(self.source).ty() == self.dest).then(|| alloc::vec![Folded::Value(self.source)])
     }
 }
 
@@ -365,7 +365,7 @@ fn fold_reshape(
     c: &[Option<&Attribute<'_>>],
     inverse: Option<(ValueId, &Attribute<'_>, &Type<'_>)>,
 ) -> Option<Vec<Folded>> {
-    if ssa.value_type(src) == result {
+    if ssa.value(src).ty() == result {
         return Some(alloc::vec![Folded::Value(src)]);
     }
     if let Some(k) = elements(c, 0)
@@ -374,7 +374,7 @@ fn fold_reshape(
         return Some(alloc::vec![Folded::Attr(Const { ty: result.clone(), ..k }.into())]);
     }
     let (inner_src, inner_reassoc, inner_result) = inverse?;
-    let src_ty = ssa.value_type(inner_src);
+    let src_ty = ssa.value(inner_src).ty();
     if src_ty != result {
         return None;
     }
@@ -399,14 +399,14 @@ fn fold_reshape(
 
 impl<'a> Fold<'a> for tensor::ExpandShapeOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        let inv = ssa.defining_op(self.src).and_then(|d| ssa.get::<tensor::CollapseShapeOp>(d));
+        let inv = ssa.value(self.src).defining_op().and_then(|d| ssa.op_ref(d).get::<tensor::CollapseShapeOp>());
         fold_reshape(ssa, self.src, &self.result, &self.reassociation, c, inv.as_ref().map(|i| (i.src, &i.reassociation, &i.result)))
     }
 }
 
 impl<'a> Fold<'a> for tensor::CollapseShapeOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, c: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        let inv = ssa.defining_op(self.src).and_then(|d| ssa.get::<tensor::ExpandShapeOp>(d));
+        let inv = ssa.value(self.src).defining_op().and_then(|d| ssa.op_ref(d).get::<tensor::ExpandShapeOp>());
         fold_reshape(ssa, self.src, &self.result, &self.reassociation, c, inv.as_ref().map(|i| (i.src, &i.reassociation, &i.result)))
     }
 }
@@ -414,6 +414,6 @@ impl<'a> Fold<'a> for tensor::CollapseShapeOp {
 /// 静态形状、类型不变、没有 `nofold`：就是源
 impl<'a> Fold<'a> for tensor::PadOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        (self.result.element_count().is_some() && *ssa.value_type(self.source) == self.result && !self.nofold).then(|| alloc::vec![Folded::Value(self.source)])
+        (self.result.element_count().is_some() && *ssa.value(self.source).ty() == self.result && !self.nofold).then(|| alloc::vec![Folded::Value(self.source)])
     }
 }

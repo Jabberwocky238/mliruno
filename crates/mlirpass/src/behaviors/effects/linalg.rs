@@ -11,8 +11,8 @@ use super::{Effect, Effects};
 
 /// 结构化 op：memref 操作数读写
 fn structured(ssa: &SsaCfg<'_>, op: OpId, out: &mut Vec<Effect>) {
-    for &v in ssa.operands(op) {
-        if MemRefType::try_from(ssa.value_type(v)).is_ok() {
+    for &v in ssa.op_ref(op).operands() {
+        if MemRefType::try_from(ssa.value(v).ty()).is_ok() {
             out.extend([Effect::read(v), Effect::write(v)]);
         }
     }
@@ -781,10 +781,10 @@ impl<'a> Effects<'a> for linalg::Yield {
 /// memref 的源读、目标写
 impl<'a> Effects<'a> for linalg::PackOp {
     fn effects(&self, ssa: &SsaCfg<'a>, _: OpId, out: &mut Vec<Effect>) {
-        if MemRefType::try_from(ssa.value_type(self.source)).is_ok() {
+        if MemRefType::try_from(ssa.value(self.source).ty()).is_ok() {
             out.push(Effect::read(self.source));
         }
-        if MemRefType::try_from(ssa.value_type(self.dest)).is_ok() {
+        if MemRefType::try_from(ssa.value(self.dest).ty()).is_ok() {
             out.push(Effect::write(self.dest));
         }
     }
@@ -793,10 +793,10 @@ impl<'a> Effects<'a> for linalg::PackOp {
 /// memref 的源读、目标写
 impl<'a> Effects<'a> for linalg::UnPackOp {
     fn effects(&self, ssa: &SsaCfg<'a>, _: OpId, out: &mut Vec<Effect>) {
-        if MemRefType::try_from(ssa.value_type(self.source)).is_ok() {
+        if MemRefType::try_from(ssa.value(self.source).ty()).is_ok() {
             out.push(Effect::read(self.source));
         }
-        if MemRefType::try_from(ssa.value_type(self.dest)).is_ok() {
+        if MemRefType::try_from(ssa.value(self.dest).ty()).is_ok() {
             out.push(Effect::write(self.dest));
         }
     }

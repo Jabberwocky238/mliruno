@@ -11,7 +11,7 @@ use mlirformat::dialects::vector;
 use super::{Effect, Effects};
 
 fn on_memref(ssa: &SsaCfg<'_>, v: mlircontext::ValueId) -> bool {
-    MemRefType::try_from(ssa.value_type(v)).is_ok()
+    MemRefType::try_from(ssa.value(v).ty()).is_ok()
 }
 
 impl<'a> Effects<'a> for vector::TransferReadOp {

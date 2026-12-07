@@ -31,33 +31,33 @@ pub(super) fn register(t: &mut RuleTable) {
 
 /// 块唯一的一条入边的来源块（MLIR 的 `getSinglePredecessor`：同一块来的两条边也不算）
 fn single_pred(ssa: &SsaCfg<'_>, b: BlockId) -> Option<BlockId> {
-    match ssa.preds(b) {
-        [u] => ssa.parent_block(u.op),
+    match ssa.block(b).preds() {
+        [u] => ssa.op_ref(u.op).parent_block(),
         _ => None,
     }
 }
 
 /// 所有入边都来自同一块时的那个块（MLIR 的 `getUniquePredecessor`）
 fn unique_pred(ssa: &SsaCfg<'_>, b: BlockId) -> Option<BlockId> {
-    let mut it = ssa.preds(b).iter().map(|u| ssa.parent_block(u.op));
+    let mut it = ssa.block(b).preds().iter().map(|u| ssa.op_ref(u.op).parent_block());
     let first = it.next()??;
     it.all(|p| p == Some(first)).then_some(first)
 }
 
 /// 块 `b` 末尾的 `cf.br`
 fn br_of(ssa: &SsaCfg<'_>, b: BlockId) -> Option<(OpId, cf::Br)> {
-    let t = ssa.last_op(b)?;
-    Some((t, ssa.get::<cf::Br>(t)?))
+    let t = ssa.block(b).last_op()?;
+    Some((t, ssa.op_ref(t).get::<cf::Br>()?))
 }
 
 /// 后继 `succ` 只有一个无条件跳转时，越过它：得出新的后继与传给它的操作数（MLIR 的 `collapseBranch`）
 fn collapse(ssa: &SsaCfg<'_>, succ: BlockId, operands: &[ValueId]) -> Option<(BlockId, Vec<ValueId>)> {
-    if ssa.block_len(succ) != 1 {
+    if ssa.block(succ).len() != 1 {
         return None;
     }
     let (t, br) = br_of(ssa, succ)?;
     // 块参数只能被这个跳转用
-    if ssa.args(succ).iter().any(|&a| ssa.uses(a).iter().any(|u| u.op != t)) {
+    if ssa.block(succ).args().iter().any(|&a| ssa.value(a).uses().iter().any(|u| u.op != t)) {
         return None;
     }
     // 不越过死循环，也不越过参与环的跳转
@@ -76,7 +76,7 @@ fn collapse(ssa: &SsaCfg<'_>, succ: BlockId, operands: &[ValueId]) -> Option<(Bl
     let ops = br
         .dest_operands
         .iter()
-        .map(|&v| match ssa.def(v) {
+        .map(|&v| match ssa.value(v).def() {
             mlirformat::Def::Arg(b, i) if b == succ => operands[i as usize],
             _ => v,
         })
@@ -100,18 +100,18 @@ fn replace_with_br(rw: &mut Rewriter<'_, '_>, root: OpId, dest: BlockId, dest_op
 
 /// 块 `dest` 的某个块参数，各前驱传来的都是同一个值时，改用这个值（MLIR 的 `simplifyUniformBlockArgs`）
 fn uniform_block_args(rw: &mut Rewriter<'_, '_>, dest: BlockId) -> bool {
-    let preds = rw.ssa().preds(dest).to_vec();
+    let preds = rw.ssa().block(dest).preds().to_vec();
     if preds.len() <= 1 {
         return false;
     }
     let mut changed = false;
-    for (n, a) in rw.ssa().args(dest).to_vec().into_iter().enumerate() {
-        if !rw.ssa().has_uses(a) {
+    for (n, a) in rw.ssa().block(dest).args().to_vec().into_iter().enumerate() {
+        if !rw.ssa().value(a).has_uses() {
             continue;
         }
         let mut common: Option<ValueId> = None;
         for u in &preds {
-            let succs = rw.ssa().successors(u.op).to_vec();
+            let succs = rw.ssa().op_ref(u.op).successors().to_vec();
             if rw.behaviors().branch().operands(rw.ssa(), u.op, 0).is_none() {
                 common = None;
                 break;
@@ -168,10 +168,10 @@ impl<'a> Rule<'a> for BrCanonicalize {
 
     fn rewrite(&self, r: &cf::Br, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ssa = rw.ssa();
-        let parent = ssa.parent_block(op);
+        let parent = ssa.op_ref(op).parent_block();
         let succ = r.dest;
         // 后继只有这一条入边：把它并进来
-        if Some(succ) != parent && ssa.preds(succ).len() == 1 && !r.dest_operands.iter().any(|&v| matches!(ssa.def(v), mlirformat::Def::Arg(b, _) if b == succ)) {
+        if Some(succ) != parent && ssa.block(succ).preds().len() == 1 && !r.dest_operands.iter().any(|&v| matches!(ssa.value(v).def(), mlirformat::Def::Arg(b, _) if b == succ)) {
             let Some(parent) = parent else { return false };
             rw.erase(op);
             rw.merge_blocks(succ, parent, &r.dest_operands);
@@ -247,7 +247,7 @@ impl<'a> Rule<'a> for CondBranchIdenticalSuccessors {
         if r.true_dest_operands == r.false_dest_operands {
             return replace_with_br(rw, op, dest, r.true_dest_operands.clone());
         }
-        if unique_pred(rw.ssa(), dest) != rw.ssa().parent_block(op) {
+        if unique_pred(rw.ssa(), dest) != rw.ssa().op_ref(op).parent_block() {
             return false;
         }
         let mut merged = Vec::with_capacity(r.true_dest_operands.len());
@@ -256,7 +256,7 @@ impl<'a> Rule<'a> for CondBranchIdenticalSuccessors {
                 merged.push(t);
                 continue;
             }
-            let result = rw.ssa().value_type(t).clone().into_static();
+            let result = rw.ssa().value(t).ty().clone().into_static();
             let s = rw.create(
                 &arith::Select {
                     condition: r.condition,
@@ -267,7 +267,7 @@ impl<'a> Rule<'a> for CondBranchIdenticalSuccessors {
                 },
                 op,
             );
-            merged.push(rw.ssa().result(s, 0));
+            merged.push(rw.ssa().op_ref(s).result(0));
         }
         replace_with_br(rw, op, dest, merged)
     }
@@ -281,9 +281,9 @@ impl<'a> Rule<'a> for CondBranchFromCondBranchOnSameCondition {
 
     fn rewrite(&self, r: &cf::CondBr, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ssa = rw.ssa();
-        let Some(current) = ssa.parent_block(op) else { return false };
+        let Some(current) = ssa.op_ref(op).parent_block() else { return false };
         let Some(pred) = single_pred(ssa, current) else { return false };
-        let Some(p) = ssa.last_op(pred).and_then(|t| ssa.get::<cf::CondBr>(t)) else { return false };
+        let Some(p) = ssa.block(pred).last_op().and_then(|t| ssa.op_ref(t).get::<cf::CondBr>()) else { return false };
         if p.condition != r.condition {
             return false;
         }
@@ -303,11 +303,11 @@ impl CondBranchTruthPropagation {
         if single_pred(rw.ssa(), dest).is_none() {
             return false;
         }
-        let uses = rw.ssa().uses(cond).to_vec();
+        let uses = rw.ssa().value(cond).uses().to_vec();
         let mut c = None;
         let mut replaced = false;
         for u in uses {
-            if rw.ssa().parent_block(u.op) != Some(dest) {
+            if rw.ssa().op_ref(u.op).parent_block() != Some(dest) {
                 continue;
             }
             replaced = true;
@@ -320,7 +320,7 @@ impl CondBranchTruthPropagation {
                     },
                     op,
                 );
-                rw.ssa().result(n, 0)
+                rw.ssa().op_ref(n).result(0)
             });
             rw.set_operand(u.op, u.index as usize, k);
         }
@@ -346,7 +346,7 @@ impl<'a> Rule<'a> for DropUnreachableCondBranch {
 
     fn rewrite(&self, r: &cf::CondBr, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ssa = rw.ssa();
-        let unreachable = |b: BlockId| ssa.block_len(b) == 1 && ssa.last_op(b).is_some_and(|t| ssa.is::<ub::UnreachableOp>(t));
+        let unreachable = |b: BlockId| ssa.block(b).len() == 1 && ssa.block(b).last_op().is_some_and(|t| ssa.op_ref(t).is::<ub::UnreachableOp>());
         if unreachable(r.true_dest) {
             return replace_with_br(rw, op, r.false_dest, r.false_dest_operands.clone());
         }
@@ -360,7 +360,7 @@ impl<'a> Rule<'a> for DropUnreachableCondBranch {
 /// 各后继里统一的块参数换成传入的值（`SimplifyUniformBlockArguments`）
 fn uniform_successors(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
     let mut changed = false;
-    for s in rw.ssa().successors(op).to_vec() {
+    for s in rw.ssa().op_ref(op).successors().to_vec() {
         changed |= uniform_block_args(rw, s);
     }
     changed
@@ -436,7 +436,7 @@ fn case_bits(value: &str, ty: &Type<'_>) -> Option<u128> {
 
 /// 按分支新建 `cf.switch`（分支值沿用原来的写法）
 fn make_switch(ssa: &SsaCfg<'_>, flag: ValueId, default_destination: BlockId, default_operands: Vec<ValueId>, cases: Vec<Case>) -> cf::Switch {
-    let flag_ty = ssa.value_type(flag).clone().into_static();
+    let flag_ty = ssa.value(flag).ty().clone().into_static();
     let case_values = (!cases.is_empty()).then(|| {
         let vs: Vec<&str> = cases.iter().map(|c| c.value.as_str()).collect();
         let body = if vs.iter().all(|v| *v == vs[0]) {
@@ -474,7 +474,7 @@ fn replace_with_switch(rw: &mut Rewriter<'_, '_>, root: OpId, s: &cf::Switch) ->
 
 /// 按已知的分支值跳转（MLIR 的 `foldSwitch`）
 fn fold_switch(rw: &mut Rewriter<'_, '_>, op: OpId, r: &cf::Switch, bits: Option<u128>) -> bool {
-    let ty = rw.ssa().value_type(r.flag).clone();
+    let ty = rw.ssa().value(r.flag).ty().clone();
     match cases(r).into_iter().find(|c| bits.is_some() && case_bits(&c.value, &ty) == bits) {
         Some(c) => replace_with_br(rw, op, c.dest, c.operands),
         None => replace_with_br(rw, op, r.default_destination, r.default_operands.clone()),
@@ -566,13 +566,13 @@ impl<'a> Rule<'a> for SwitchFromSwitchOnSameCondition {
 
     fn rewrite(&self, r: &cf::Switch, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ssa = rw.ssa();
-        let Some(current) = ssa.parent_block(op) else { return false };
+        let Some(current) = ssa.op_ref(op).parent_block() else { return false };
         let Some(pred) = single_pred(ssa, current) else { return false };
-        let Some(p) = ssa.last_op(pred).and_then(|t| ssa.get::<cf::Switch>(t)) else { return false };
+        let Some(p) = ssa.block(pred).last_op().and_then(|t| ssa.op_ref(t).get::<cf::Switch>()) else { return false };
         if p.flag != r.flag || p.default_destination == current {
             return false;
         }
-        let ty = ssa.value_type(r.flag).clone();
+        let ty = ssa.value(r.flag).ty().clone();
         match cases(&p).into_iter().find(|c| c.dest == current) {
             Some(c) => {
                 let bits = case_bits(&c.value, &ty);
@@ -591,13 +591,13 @@ impl<'a> Rule<'a> for SwitchFromDefaultSwitchOnSameCondition {
 
     fn rewrite(&self, r: &cf::Switch, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ssa = rw.ssa();
-        let Some(current) = ssa.parent_block(op) else { return false };
+        let Some(current) = ssa.op_ref(op).parent_block() else { return false };
         let Some(pred) = single_pred(ssa, current) else { return false };
-        let Some(p) = ssa.last_op(pred).and_then(|t| ssa.get::<cf::Switch>(t)) else { return false };
+        let Some(p) = ssa.block(pred).last_op().and_then(|t| ssa.op_ref(t).get::<cf::Switch>()) else { return false };
         if p.flag != r.flag || p.default_destination != current {
             return false;
         }
-        let ty = ssa.value_type(r.flag).clone();
+        let ty = ssa.value(r.flag).ty().clone();
         let remove: HashSet<Option<u128>> = cases(&p).iter().filter(|c| c.dest != current).map(|c| case_bits(&c.value, &ty)).collect();
         let all = cases(r);
         let n = all.len();

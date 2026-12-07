@@ -37,7 +37,7 @@ pub(crate) fn trip_count(ssa: &SsaCfg<'_>, konst: &dyn Fn(ValueId) -> Option<Att
     // 位宽与是否 index：静态界是 index
     let kind = |b: Bound| match b {
         Bound::Index(_) => (64, true),
-        Bound::Value(v) => match ssa.value_type(v) {
+        Bound::Value(v) => match ssa.value(v).ty() {
             Type::Index => (64, true),
             t => (t.int_width().map_or(64, |x| x.0), false)}};
     if kind(lb) != kind(ub) {
@@ -76,7 +76,7 @@ pub(crate) fn trip_count(ssa: &SsaCfg<'_>, konst: &dyn Fn(ValueId) -> Option<Att
         }
         let (Bound::Value(lb), Bound::Value(ub)) = (lb, ub) else { return None };
         // ub = addi lb, c（带 nsw / nuw）
-        let add = ssa.defining_op(ub).and_then(|d| ssa.get::<arith::AddI>(d))?;
+        let add = ssa.value(ub).defining_op().and_then(|d| ssa.op_ref(d).get::<arith::AddI>())?;
         if !has_flags(&add.overflow_flags, if signed { &["nsw"] } else { &["nuw"] }) || add.lhs != lb {
             return None;
         }
@@ -115,14 +115,14 @@ impl<'a> RegionBranch<'a> for scf::For {
 
     fn inputs(&self, ssa: &SsaCfg<'a>, op: OpId, to: Successor) -> Range<usize> {
         match to {
-            Successor::Region(_) => 1..ssa.regions(op).first().and_then(|&r| ssa.blocks(r).first()).map_or(1, |&b| ssa.args(b).len()),
-            Successor::Parent => 0..ssa.results(op).len()}
+            Successor::Region(_) => 1..ssa.op_ref(op).regions().first().and_then(|&r| ssa.region_ref(r).blocks().first()).map_or(1, |&b| ssa.block(b).args().len()),
+            Successor::Parent => 0..ssa.op_ref(op).results().len()}
     }
 
     /// 归纳变量换成下界
     fn non_input_replacement(&self, ssa: &SsaCfg<'a>, op: OpId, v: ValueId) -> Option<ValueId> {
-        let body = *ssa.blocks(*ssa.regions(op).first()?).first()?;
-        (ssa.args(body).first() == Some(&v)).then_some(self.lower_bound)
+        let body = *ssa.region_ref(*ssa.op_ref(op).regions().first()?).blocks().first()?;
+        (ssa.block(body).args().first() == Some(&v)).then_some(self.lower_bound)
     }
 }
 
@@ -131,7 +131,7 @@ impl<'a> RegionBranch<'a> for scf::If {
         if let Point::Terminator(_) = from {
             return vec![Successor::Parent];
         }
-        let else_empty = cx.ssa().blocks(self.else_region).is_empty();
+        let else_empty = cx.ssa().region_ref(self.else_region).blocks().is_empty();
         let c = bool_const(cx.operand_constant(self.condition));
         let mut out = Vec::new();
         if c != Some(false) {
@@ -146,7 +146,7 @@ impl<'a> RegionBranch<'a> for scf::If {
     fn inputs(&self, ssa: &SsaCfg<'a>, op: OpId, to: Successor) -> Range<usize> {
         match to {
             Successor::Region(_) => 0..0,
-            Successor::Parent => 0..ssa.results(op).len()}
+            Successor::Parent => 0..ssa.op_ref(op).results().len()}
     }
 }
 
@@ -155,12 +155,12 @@ impl<'a> RegionBranch<'a> for scf::While {
         let ssa = cx.ssa();
         let Point::Terminator(t) = from else { return vec![Successor::Region(0)] };
         // after 里的 yield 回到 before
-        if ssa.parent_block(t).and_then(|b| ssa.block_parent(b)) == Some(self.after) {
+        if ssa.op_ref(t).parent_block().and_then(|b| ssa.block(b).parent()) == Some(self.after) {
             return vec![Successor::Region(0)];
         }
         // before 里的 scf.condition：可按操作数常量时用它自己的 getSuccessorRegions（after、op），
         // 否则用 WhileOp::getSuccessorRegions（op、after）
-        if let Some(c) = bool_const(cx.operand_constant(ssa.operand(t, 0))) {
+        if let Some(c) = bool_const(cx.operand_constant(ssa.op_ref(t).operand(0))) {
             return vec![if c { Successor::Region(1) } else { Successor::Parent }];
         }
         if cx.operand_consts {
@@ -175,11 +175,11 @@ impl<'a> RegionBranch<'a> for scf::While {
     }
 
     fn inputs(&self, ssa: &SsaCfg<'a>, op: OpId, to: Successor) -> Range<usize> {
-        let args = |r| ssa.blocks(r).first().map_or(0, |&b| ssa.args(b).len());
+        let args = |r| ssa.region_ref(r).blocks().first().map_or(0, |&b| ssa.block(b).args().len());
         match to {
             Successor::Region(0) => 0..args(self.before),
             Successor::Region(_) => 0..args(self.after),
-            Successor::Parent => 0..ssa.results(op).len()}
+            Successor::Parent => 0..ssa.op_ref(op).results().len()}
     }
 }
 
@@ -193,7 +193,7 @@ impl<'a> RegionBranch<'a> for scf::ExecuteRegion {
     fn inputs(&self, ssa: &SsaCfg<'a>, op: OpId, to: Successor) -> Range<usize> {
         match to {
             Successor::Region(_) => 0..0,
-            Successor::Parent => 0..ssa.results(op).len()}
+            Successor::Parent => 0..ssa.op_ref(op).results().len()}
     }
 
     fn inlinable(&self) -> bool {
@@ -206,7 +206,7 @@ impl<'a> RegionBranch<'a> for scf::IndexSwitch {
         if let Point::Terminator(_) = from {
             return vec![Successor::Parent];
         }
-        let all = || (0..cx.ssa().regions(op).len()).map(Successor::Region).collect();
+        let all = || (0..cx.ssa().op_ref(op).regions().len()).map(Successor::Region).collect();
         let Some(k) = cx.operand_constant(self.arg).and_then(|a| Const::try_from(&a).ok()) else {
             return all();
         };
@@ -220,7 +220,7 @@ impl<'a> RegionBranch<'a> for scf::IndexSwitch {
     fn inputs(&self, ssa: &SsaCfg<'a>, op: OpId, to: Successor) -> Range<usize> {
         match to {
             Successor::Region(_) => 0..0,
-            Successor::Parent => 0..ssa.results(op).len()}
+            Successor::Parent => 0..ssa.op_ref(op).results().len()}
     }
 }
 

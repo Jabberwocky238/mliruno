@@ -36,17 +36,17 @@ pub trait Handler: Send + Sync {
 
 impl<T: for<'a> Branch<'a>> Handler for Typed<T> {
     fn operands(&self, ssa: &SsaCfg<'_>, op: OpId, i: usize) -> Option<Vec<ValueId>> {
-        Some(ssa.get::<T>(op)?.successor_operands(i).to_vec())
+        Some(ssa.op_ref(op).get::<T>()?.successor_operands(i).to_vec())
     }
 
     fn set_operands(&self, ssa: &mut SsaCfg<'_>, op: OpId, i: usize, vs: Vec<ValueId>) -> bool {
-        let Some(mut t) = ssa.get::<T>(op) else { return false };
+        let Some(mut t) = ssa.op_ref(op).get::<T>() else { return false };
         t.set_successor_operands(i, vs);
-        ssa.update(op, &t).is_ok()
+        ssa.op_mut(op).update(&t).is_ok()
     }
 
     fn taken(&self, ssa: &SsaCfg<'_>, op: OpId, konst: &dyn Fn(ValueId) -> Option<Attribute<'static>>) -> Option<usize> {
-        ssa.get::<T>(op)?.taken_successor(konst)
+        ssa.op_ref(op).get::<T>()?.taken_successor(konst)
     }
 }
 

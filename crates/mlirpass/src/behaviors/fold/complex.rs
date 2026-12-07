@@ -15,7 +15,7 @@ fn value(v: ValueId) -> Option<Vec<Folded>> {
 
 /// `v` 由 op `T` 定义时取出它
 fn def<'a, T: Fold<'a>>(ssa: &SsaCfg<'a>, v: ValueId) -> Option<T> {
-    ssa.get::<T>(ssa.defining_op(v)?)
+    ssa.op_ref(ssa.value(v).defining_op()?).get::<T>()
 }
 
 /// 复数常量 `[实部, 虚部]` 的两个属性
@@ -76,7 +76,7 @@ impl<'a> Materialize<'a> for complex::ConstantOp {
 
 impl<'a> Fold<'a> for complex::BitcastOp {
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        (*ssa.value_type(self.operand) == self.result).then_some(())?;
+        (*ssa.value(self.operand).ty() == self.result).then_some(())?;
         value(self.operand)
     }
 }

@@ -204,7 +204,7 @@ fn expand(rw: &mut Rewriter<'_, '_>, src: ValueId, gs: &[Vec<usize>], shape: &[B
         },
         before,
     );
-    rw.ssa().result(n, 0)
+    rw.ssa().op_ref(n).result(0)
 }
 
 /// 新建 `tensor.collapse_shape`
@@ -218,7 +218,7 @@ fn collapse(rw: &mut Rewriter<'_, '_>, src: ValueId, gs: &[Vec<usize>], result: 
         },
         before,
     );
-    rw.ssa().result(n, 0)
+    rw.ssa().op_ref(n).result(0)
 }
 
 /// 新建 `tensor.cast`
@@ -231,13 +231,13 @@ fn cast(rw: &mut Rewriter<'_, '_>, v: ValueId, ty: Type<'static>, before: OpId) 
         },
         before,
     );
-    rw.ssa().result(c, 0)
+    rw.ssa().op_ref(c).result(0)
 }
 
 /// `v` 由可以并进使用者的 `tensor.cast` 得来时，cast 的源（MLIR 的 `canFoldIntoConsumerOp`）
 fn consumer_cast_source(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<ValueId> {
     let c = rw.ssa().value(v).defining::<tensor::CastOp>()?;
-    preserves_static_information(&c.dest, rw.ssa().value_type(c.source)).then_some(c.source)
+    preserves_static_information(&c.dest, rw.ssa().value(c.source).ty()).then_some(c.source)
 }
 
 /// `expand(expand(x))` → 一个 `expand`（MLIR 的 `ComposeReassociativeReshapeOps`）
@@ -285,7 +285,7 @@ impl<'a> Rule<'a> for ComposeCollapseOfExpandOp {
 
     fn rewrite(&self, r: &tensor::CollapseShapeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(e) = rw.ssa().value(r.src).defining::<tensor::ExpandShapeOp>() else { return false };
-        let src_ty = rw.ssa().value_type(e.src).clone().into_static();
+        let src_ty = rw.ssa().value(e.src).ty().clone().into_static();
         if src_ty == r.result {
             return false;
         }
@@ -365,7 +365,7 @@ fn muli_nsw(rw: &mut Rewriter<'_, '_>, a: ValueId, b: ValueId, before: OpId) -> 
         },
         before,
     );
-    rw.ssa().result(n, 0)
+    rw.ssa().op_ref(n).result(0)
 }
 
 /// `expand(collapse(x))`：组内形状一致时合成一个 `collapse` / `expand`（MLIR 的 `ComposeExpandOfCollapseOp`）
@@ -403,7 +403,7 @@ impl<'a> Rule<'a> for ComposeExpandOfCollapseOp {
 
     fn rewrite(&self, r: &tensor::ExpandShapeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(c) = rw.ssa().value(r.src).defining::<tensor::CollapseShapeOp>() else { return false };
-        let src_ty = rw.ssa().value_type(c.src).clone().into_static();
+        let src_ty = rw.ssa().value(c.src).ty().clone().into_static();
         let (Some(src), Some(res), Some(cg), Some(eg)) = (tensor_shape(&src_ty), tensor_shape(&r.result), groups(&c.reassociation), groups(&r.reassociation)) else {
             return false;
         };
@@ -431,7 +431,7 @@ impl<'a> Rule<'a> for ConvertToStaticExpandShape {
 
     fn rewrite(&self, r: &tensor::ExpandShapeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(src) = consumer_cast_source(rw, r.src) else { return false };
-        let (Some(cast_src), Some(mut out), Some(gs)) = (tensor_shape(rw.ssa().value_type(src)), tensor_shape(&r.result), groups(&r.reassociation)) else {
+        let (Some(cast_src), Some(mut out), Some(gs)) = (tensor_shape(rw.ssa().value(src).ty()), tensor_shape(&r.result), groups(&r.reassociation)) else {
             return false;
         };
         let mut dynamic = Vec::new();
@@ -468,7 +468,7 @@ impl<'a> Rule<'a> for ConvertToStaticExpandShape {
                 p
             })
             .collect();
-        let elem = rw.ssa().value_type(r.src).element_type().clone().into_static();
+        let elem = rw.ssa().value(r.src).ty().element_type().clone().into_static();
         let in_ty = Type::tensor(&input, elem.clone());
         let out_ty = Type::tensor(&out, elem);
         let mut d = dynamic.into_iter();
@@ -504,7 +504,7 @@ fn reshape_splat(rw: &mut Rewriter<'_, '_>, src: ValueId, result: &Type<'static>
         },
         op,
     );
-    let v = rw.ssa().result(n, 0);
+    let v = rw.ssa().op_ref(n).result(0);
     rw.replace(op, &[v]);
     true
 }
@@ -523,7 +523,7 @@ fn reshape_from_elements(rw: &mut Rewriter<'_, '_>, src: ValueId, result: &Type<
         },
         op,
     );
-    let v = rw.ssa().result(n, 0);
+    let v = rw.ssa().op_ref(n).result(0);
     rw.replace(op, &[v]);
     true
 }
@@ -576,7 +576,7 @@ impl<'a> Rule<'a> for FoldCollapseOfCastOp {
 
     fn rewrite(&self, r: &tensor::CollapseShapeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(src) = consumer_cast_source(rw, r.src) else { return false };
-        let (Some(shape), Some(gs)) = (tensor_shape(rw.ssa().value_type(src)), groups(&r.reassociation)) else {
+        let (Some(shape), Some(gs)) = (tensor_shape(rw.ssa().value(src).ty()), groups(&r.reassociation)) else {
             return false;
         };
         // 推出的折叠类型（MLIR 的 `CollapseShapeOp::inferCollapsedType`，不带编码）
@@ -587,7 +587,7 @@ impl<'a> Rule<'a> for FoldCollapseOfCastOp {
             collapsed.push(if band.contains(&DYNAMIC) { DYNAMIC } else { band.iter().product() });
             at += g.len();
         }
-        let elem = rw.ssa().value_type(src).element_type().clone().into_static();
+        let elem = rw.ssa().value(src).ty().element_type().clone().into_static();
         let ty = Type::tensor(&collapsed, elem);
         if ty == r.result {
             rw.set_operand(op, 0, src);
