@@ -97,7 +97,8 @@ ast! {
         NoneType,
         Token,
         Complex(Box<Type<'a>>),
-        Tuple(Box<[Type<'a>]>),
+        /// 元素放在 `Box<Vec<..>>` 里（细指针），使 `Type` 只有 16 字节
+        Tuple(Box<Vec<Type<'a>>>),
         Function(Box<FunctionType<'a>>),
         Shaped(Box<Shaped<'a>>),
         Extended(Box<Extended<'a>>),

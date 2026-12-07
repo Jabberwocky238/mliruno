@@ -226,7 +226,7 @@ impl Type<'_> {
             Type::NoneType => Type::NoneType,
             Type::Token => Type::Token,
             Type::Complex(e) => Type::Complex(e.owned().into()),
-            Type::Tuple(ts) => Type::Tuple(ts.iter().map(Type::owned).collect()),
+            Type::Tuple(ts) => Type::Tuple(Box::new(ts.iter().map(Type::owned).collect())),
             Type::Function(f) => Type::Function(alloc::boxed::Box::new(FunctionType { inputs: f.inputs.iter().map(Type::owned).collect(), results: f.results.iter().map(Type::owned).collect() })),
             Type::Shaped(s) => Type::Shaped(alloc::boxed::Box::new(Shaped { kind: s.kind, shape: s.shape.clone(), elem: s.elem.owned().into(), extras: s.extras.iter().map(Attribute::owned).collect() })),
             Type::Extended(e) => Type::Extended(alloc::boxed::Box::new(e.owned())),

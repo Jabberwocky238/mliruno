@@ -499,7 +499,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
             }
             "tuple" => {
                 self.expect("<")?;
-                Type::Tuple(self.list(">", Self::ty)?.into())
+                Type::Tuple(Box::new(self.list(">", Self::ty)?))
             }
             _ => {
                 if let Ok(kind) = ShapedKind::try_from(id) {

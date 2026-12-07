@@ -125,7 +125,7 @@ impl Display for Type<'_> {
             Self::NoneType => f.write_str("none"),
             Self::Token => f.write_str("token"),
             Self::Complex(t) => write!(f, "complex<{t}>"),
-            Self::Tuple(ts) => write!(f, "tuple<{}>", Sep(ts, ", ")),
+            Self::Tuple(ts) => write!(f, "tuple<{}>", Sep(&ts[..], ", ")),
             Self::Function(ft) => ft.fmt(f),
             Self::Shaped(s) => s.fmt(f),
             Self::Extended(e) => write!(f, "!{e}"),
