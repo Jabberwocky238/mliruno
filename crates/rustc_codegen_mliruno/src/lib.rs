@@ -5,7 +5,7 @@
 //!
 //! 用法：`rustc -Zcodegen-backend=<本 crate 的 dylib> --emit=llvm-ir ...`，
 //! 每个 CGU 得到一个 `.ll` 文件（内容是 mliruno 的 llvm 方言 IR）。
-//! 目标代码还要等 mliruno 的寄存器分配，目前不产出 `.o`。
+//! 目标代码由 `ulang` 接着做（mliruno 的下降、寄存器分配与目标文件输出），本后端不产出 `.o`。
 #![feature(rustc_private)]
 
 extern crate rustc_abi;

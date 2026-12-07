@@ -8,6 +8,7 @@ mod inline;
 mod licm;
 mod sccp;
 mod mem2reg;
+mod riscv_regalloc;
 mod simplify_regions;
 mod symbol_dce;
 #[cfg(test)]
@@ -20,5 +21,6 @@ pub use inline::{Inline, InlineTable, OpRule};
 pub use licm::LoopInvariantCodeMotion;
 pub use sccp::Sccp;
 pub use mem2reg::Mem2Reg;
+pub use riscv_regalloc::RiscvRegAlloc;
 pub use simplify_regions::RegionSimplify;
 pub use symbol_dce::SymbolDce;

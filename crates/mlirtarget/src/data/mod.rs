@@ -4,6 +4,7 @@
 //! [`ObjectBuilder`](crate::ObjectBuilder) 保存，外部可以再登记自己方言的 op。
 
 mod encode;
+mod llvm;
 mod memref;
 #[cfg(test)]
 mod test_data;
@@ -91,6 +92,7 @@ impl DataTable {
     pub fn upstream() -> Self {
         let mut t = Self::new();
         t.add::<mlirformat::dialects::memref::GlobalOp>();
+        t.add::<mlirformat::dialects::llvm::GlobalOp>();
         t
     }
 

@@ -144,8 +144,14 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                 self.alloca_local(local, l);
             }
         }
+        // 同 rustc 自己的代码生成：单态化后按常量分支走不到的块不翻译（其中可能调用没被收集的单态项），只留 `unreachable`
+        let reachable = mir::traversal::mono_reachable_as_bitset(self.mir, self.cx.tcx, self.instance);
         for (bb, data) in self.mir.basic_blocks.iter_enumerated() {
             let _ = writeln!(self.body, "^bb{}:", bb.as_usize());
+            if !reachable.contains(bb) {
+                self.body.push_str("  llvm.unreachable\n");
+                continue;
+            }
             for stmt in &data.statements {
                 self.span = stmt.source_info.span;
                 self.statement(&stmt.kind)?;

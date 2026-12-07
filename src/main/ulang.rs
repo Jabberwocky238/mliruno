@@ -2,7 +2,7 @@
 //!
 //! | 输入 | 处理 |
 //! | --- | --- |
-//! | `.rs` | rustc 做前端、mliruno 的 rustc 后端（`crates/rustc_codegen_mliruno`）把 MIR 翻成 llvm 方言；目前只能 `-S -emit-llvm` |
+//! | `.rs` | rustc 做前端、mliruno 的 rustc 后端（`crates/rustc_codegen_mliruno`）把 MIR 翻成 llvm 方言；再 mem2reg、规范化、CSE、选指令（目前只有 riscv64）、寄存器分配 |
 //! | `.mlir` | 读入 IR；须已是目标方言（`func.func` 里是机器指令、`memref.global` 是数据） |
 //! | `.s` | 汇编：非 `.L` 开头的标签开始一个函数，`.globl` 标出全局符号 |
 //! | `.o` / `.a` | 只参与链接 |
@@ -10,7 +10,7 @@
 //! 缺省链接成静态可执行文件（mlirtarget 自带的 `Linker`，不调外部链接器，也不自动加 crt / libc：
 //! 需要时把 `crt1.o`、`libc.a` 等作为输入或用 `-l` 给出）。`-c` 只生成目标文件，`-S` 只生成汇编。
 //!
-//! `.rs` 按 `--crate-type=lib`、`-Cpanic=abort` 编译；rustc 用 `rustc +nightly`（`ULANG_RUSTC` 可换），
+//! `.rs` 按 `--crate-type=lib`、`-Cpanic=abort`、`-Ccodegen-units=1`（一个 `.rs` 一个目标文件）编译；rustc 用 `rustc +nightly`（`ULANG_RUSTC` 可换），
 //! 后端 dylib 依次找 `ULANG_RUSTC_BACKEND`、ulang 所在目录、仓库里 `crates/rustc_codegen_mliruno/target/{release,debug}`。
 //!
 //! 选项照 clang：`-o`、`-c`、`-S`、`-target <三元组>` / `--target=<三元组>`、`-march=`（RISC-V 扩展）、
@@ -24,12 +24,15 @@ use std::process::ExitCode;
 
 use mliruno::context::{Context, Op};
 use mliruno::format::dialects::aarch64::Aarch64 as Aarch64Isa;
+use mliruno::format::dialects::builtin::BuiltinDialect;
+use mliruno::format::dialects::llvm::LlvmDialect;
 use mliruno::format::dialects::func::{FuncDialect, FuncOp};
 use mliruno::format::dialects::memref::{GlobalOp, MemrefDialect};
 use mliruno::format::dialects::riscv::Riscv as RiscvIsa;
 use mliruno::format::dialects::x86::X86;
 use mliruno::format::{At, Dialect, Dialects, Exec, SsaCfg};
 use mliruno::moremath::ThreadMulti;
+use mliruno::pass::{Canonicalize, CommonSubexpressionElimination, LlvmToRiscv, Mem2Reg, PassCx, PassManager, RiscvRegAlloc};
 use mliruno::target::{Aarch64, ElfArch, ElfWriter, I386, Layout, Linker, Object, ObjectBuilder, Riscv, X86_64};
 
 const HELP: &str = "\
@@ -37,7 +40,7 @@ const HELP: &str = "\
 
   -c                 只编译 / 汇编，生成 .o
   -S                 只生成汇编 .s
-  -emit-llvm         与 -S 同用：生成 llvm 方言 IR（.ll），目前 .rs 只支持这一种
+  -emit-llvm         与 -S 同用：.rs 只生成 llvm 方言 IR（.ll）
   -o <文件>          输出文件（缺省：a.out / <输入>.o / <输入>.s）
   -target <三元组>   目标：aarch64、riscv64、riscv32、x86_64、i386（也写 --target=..）
   -march=<isa>       RISC-V 扩展，如 rv64gc、rv64imac_zba_zbb
@@ -170,7 +173,7 @@ impl Arch {
         }
     }
 
-    /// 读写这个架构要用的方言：机器指令方言 + `func.func` + `memref.global`
+    /// 读写这个架构要用的方言：机器指令方言 + `func.func` + `memref.global`，以及 `.rs` 经过的 builtin、llvm
     fn dialects(self, march: Option<&str>) -> Dialects {
         let mut d = Dialects::new();
         match self {
@@ -189,6 +192,8 @@ impl Arch {
         let mut m = MemrefDialect::default();
         m.register_op::<GlobalOp>();
         d.add(m);
+        d.add(BuiltinDialect::all());
+        d.add(LlvmDialect::all());
         d
     }
 
@@ -395,13 +400,39 @@ impl<'d> Driver<'d> {
         Ok(ssa)
     }
 
-    /// 读入一个源文件（.mlir / .s）成 IR
+    /// 读入一个源文件（.mlir / .s；.rs 时 `src` 是 rustc 后端生成的 llvm 方言）成 IR
     fn load<'a>(&self, path: &Path, src: &'a str) -> Result<SsaCfg<'a>, String> {
         match ext(path) {
             "mlir" => self.dialects.parse(self.ctx, src, self.exec).map_err(|e| format!("{}: {e}", path.display())),
+            "rs" => self.lower_llvm(path, src),
             "s" | "S" | "asm" => self.asm_to_ir(path, src),
             e => Err(format!("{}: 不认识的输入类型 `.{e}`", path.display())),
         }
+    }
+
+    /// llvm 方言 → 目标机器指令：mem2reg、规范化、CSE、选指令、寄存器分配；`module` 拆掉，内容放到顶层
+    fn lower_llvm<'a>(&self, path: &Path, src: &'a str) -> Result<SsaCfg<'a>, String> {
+        let err = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
+        if !matches!(self.arch, Arch::Riscv64 { .. }) {
+            return Err(err(&"llvm 方言目前只能下降到 riscv64（-target riscv64）"));
+        }
+        let mut ssa = self.dialects.parse(self.ctx, src, self.exec).map_err(|e| err(&e))?;
+        let pm = PassManager::new()
+            .add(Mem2Reg::new())
+            .add(Canonicalize::new())
+            .add(CommonSubexpressionElimination::new())
+            .add(LlvmToRiscv::new())
+            .add(RiscvRegAlloc::new());
+        pm.run(PassCx::new(self.ctx, self.dialects), &mut ssa, self.exec).map_err(|e| err(&e))?;
+        let top = ssa.top();
+        let modules: Vec<_> = ssa.block_ops(top).filter(|&op| &**ssa.op(op).name() == "builtin.module").collect();
+        for m in modules {
+            if let Some(&body) = ssa.regions(m).first().and_then(|&r| ssa.blocks(r).first()) {
+                ssa.splice(body, At::Before(m));
+            }
+            ssa.erase(m);
+        }
+        Ok(ssa)
     }
 
     /// IR → 汇编文本（每个 `func.func` 一段，带 `.globl` 与标签）
@@ -451,6 +482,18 @@ fn read(path: &Path) -> Result<Vec<u8>, String> {
 
 fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
     fs::write(path, bytes).map_err(|e| format!("写 {} 失败：{e}", path.display()))
+}
+
+/// 源文件的文本；`.rs` 先经 rustc 生成 llvm 方言（临时文件，读完删掉）
+fn source(o: &Options, arch: Arch, path: &Path) -> Result<String, String> {
+    if ext(path) != "rs" {
+        return String::from_utf8(read(path)?).map_err(|_| format!("{}: 不是 UTF-8 文本", path.display()));
+    }
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("input");
+    let tmp = std::env::temp_dir().join(format!("ulang-{}-{stem}.ll", std::process::id()));
+    let r = compile_rust(o, arch, path, &tmp).and_then(|()| String::from_utf8(read(&tmp)?).map_err(|_| format!("{}: 不是 UTF-8 文本", tmp.display())));
+    let _ = fs::remove_file(&tmp);
+    r
 }
 
 /// `-l名字` → 在 `-L` 目录里找 `lib名字.a`
@@ -516,7 +559,7 @@ fn compile_rust(o: &Options, arch: Arch, input: &Path, out: &Path) -> Result<(),
         }
     };
     cmd.arg(format!("-Zcodegen-backend={}", backend.display()))
-        .args(["--crate-type=lib", "--edition=2024", "-Cpanic=abort", "--emit=llvm-ir", "--target", rustc_target(arch)])
+        .args(["--crate-type=lib", "--edition=2024", "-Cpanic=abort", "-Ccodegen-units=1", "--emit=llvm-ir", "--target", rustc_target(arch)])
         .arg("-o")
         .arg(out)
         .arg(input);
@@ -535,26 +578,23 @@ fn run(o: &Options) -> Result<(), String> {
     let exec = ThreadMulti::default();
     let drv = Driver { arch, dialects: &dialects, ctx: &ctx, exec: &exec };
 
-    let rust: Vec<&Path> = o
-        .inputs
-        .iter()
-        .filter_map(|i| match i {
-            Input::File(p) if ext(p) == "rs" => Some(p.as_path()),
-            _ => None,
-        })
-        .collect();
-    if !rust.is_empty() {
-        if o.stop != Stop::Asm || !o.emit_llvm || rust.len() != o.inputs.len() {
-            return Err("Rust 源码目前只能单独用 -S -emit-llvm 编译（生成目标代码要等 llvm → 目标机下降有寄存器分配）".to_string());
+    if o.emit_llvm {
+        let rust: Vec<&Path> = o
+            .inputs
+            .iter()
+            .filter_map(|i| match i {
+                Input::File(p) if ext(p) == "rs" => Some(p.as_path()),
+                _ => None,
+            })
+            .collect();
+        if o.stop != Stop::Asm || rust.len() != o.inputs.len() {
+            return Err("-emit-llvm 只用于 -S 编译 .rs".to_string());
         }
         let single = rust.len() == 1;
         for path in rust {
             compile_rust(o, arch, path, &out_path(o, path, "ll", single)?)?;
         }
         return Ok(());
-    }
-    if o.emit_llvm {
-        return Err("-emit-llvm 目前只用于 .rs 输入".to_string());
     }
 
     let sources: Vec<&Path> = o
@@ -569,7 +609,7 @@ fn run(o: &Options) -> Result<(), String> {
     if o.stop != Stop::Link {
         let single = sources.len() == 1;
         for path in sources {
-            let src = String::from_utf8(read(path)?).map_err(|_| format!("{}: 不是 UTF-8 文本", path.display()))?;
+            let src = source(o, arch, path)?;
             let ssa = drv.load(path, &src)?;
             if o.stop == Stop::Asm {
                 write(&out_path(o, path, "s", single)?, drv.emit_asm(path, &ssa)?.as_bytes())?;
@@ -594,7 +634,7 @@ fn run(o: &Options) -> Result<(), String> {
                     "o" => linker.add_elf(&name, read(p)?).map(|_| ()),
                     "a" => linker.add_archive(&name, &read(p)?).map(|_| ()),
                     _ => {
-                        let src = String::from_utf8(read(p)?).map_err(|_| format!("{name}: 不是 UTF-8 文本"))?;
+                        let src = source(o, arch, p)?;
                         let ssa = drv.load(p, &src)?;
                         let obj = drv.build(p, &ssa)?;
                         linker.add_object(&name, &obj).map(|_| ())

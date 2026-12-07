@@ -583,5 +583,13 @@ moremath 就是现有的 moremath（`~/mliruno-bak/crates/moremath`，0.2.3：bf
 - 源语言前端不自己写（C/C++ 前端 cfront 已放弃）：**用 rustc 做前端**，写 rustc 代码生成后端 `crates/rustc_codegen_mliruno`。
   - rustc 负责解析、类型检查、借用检查、单态化；后端把 MIR 翻成 llvm 方言 IR，用 mliruno 解析校验后输出（`--emit=llvm-ir`）。
   - 该 crate 依赖 nightly（`rustc_private` + rustc-dev 组件），**不进主 workspace**：自带 `[workspace]` 与 `rust-toolchain.toml`，按发布版本依赖 `mliruno`（本地 `[patch.crates-io]` 指向仓库）。这是"不新增 crate"的例外。
-  - ulang 编 `.rs`：调 `rustc -Zcodegen-backend=<该后端 dylib>`，目前只支持 `-S -emit-llvm`；产出目标文件要等 llvm → 目标机下降有寄存器分配。
-  - 语义用 `crates/rustc_codegen_mliruno/tests/run.sh` 验证：借上游 mlir-translate / llc 编出来与 C 驱动链接运行。
+  - ulang 编 `.rs`：调 `rustc -Zcodegen-backend=<该后端 dylib> -Ccodegen-units=1` 得到 llvm 方言；`-S -emit-llvm` 停在这里，
+    否则接着 mem2reg → canonicalize → cse → `convert-llvm-to-riscv` → `riscv-regalloc`，再按 `-S` / `-c` / 链接输出。
+    目前只有 riscv64 有 llvm → 目标机的下降。
+  - 后端只翻译单态化后可达的基本块（同 rustc 的 `mono_reachable`），走不到的块只留 `llvm.unreachable`。
+  - `riscv-regalloc`（mlirpass）第一版"全部溢出"：每个虚拟寄存器值一个栈槽，用前读进 t0–t2 / ft0–ft2，定义后存回；
+    非入口块参数经传入槽传递（带实参的 `bcond` 边先拆块）；`auipc` 在每个使用者前重算；帧对象经帧指针 s0 访问。
+  - 全局数据 `llvm.mlir.global` 由 mlirtarget 的 `GlobalData` 输出（`dense` 初值，或 initializer 里的
+    constant / addressof / insertvalue 拼成字节与地址重定位）。
+  - 语义验证（tests/ 下，各用例与普通 rustc 的结果比对）：`run.sh` 借上游 mlir-translate / llc；`run-riscv.sh` 全走 mliruno
+    （ulang 出 riscv64 `.o`，本机 ld.lld 与 musl 静态链接，docker `mliruno-cross` 里 qemu-riscv64 运行）。
