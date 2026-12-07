@@ -583,23 +583,7 @@ fn try_from(s: &Schema) -> syn::Result<TokenStream> {
         let n = fs.len();
         // 都是单个：第 k 个字段就在第 k 位，只核对个数，不分组
         let single = fs.iter().all(|f| f.arity == Arity::One);
-        // 临时测量开关（测完删）：MLIR_OP_TRYFROM_INLINE=1 生成精简前的内联分组
-        let inline_old = std::env::var_os("MLIR_OP_TRYFROM_INLINE").is_some();
-        let single = single && !inline_old;
-        let setup = if inline_old {
-            quote! {
-                let #ranges = {
-                    let __g = op.group_sizes(::mliruno::context::Part::#part);
-                    if __g.len() == #n {
-                        let mut __at = 0usize;
-                        __g.iter().map(|&k| { let r = (__at, __at + k as usize); __at = r.1; r }).collect::<::std::vec::Vec<_>>()
-                    } else {
-                        let __unit = ::mliruno::context::Attribute::Unit;
-                        ::mliruno::context::Operation::split_groups(#list.len(), &[#(#arities),*], op.prop_or_attr_ref(#seg, &__unit)).ok_or(())?
-                    }
-                };
-            }
-        } else if n == 0 {
+        let setup = if n == 0 {
             TokenStream::new()
         } else if single {
             quote! {
