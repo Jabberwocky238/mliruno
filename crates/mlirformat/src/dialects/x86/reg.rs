@@ -9,7 +9,11 @@ use alloc::boxed::Box;
 use alloc::format;
 use alloc::vec;
 
+use alloc::string::String;
+
 use mlircontext::{Attribute, Extended, Str, Type, TypeTrait};
+
+use crate::{Cursor, ParseError, PropSpec, PropValue, Reg};
 
 /// 条件标志 EFLAGS 的单元
 pub(super) const EFLAGS_UNIT: u32 = 16;
@@ -186,6 +190,72 @@ impl From<Gpr> for Type<'_> {
     }
 }
 
+impl Reg for Gpr {
+    fn from_type(t: &Type<'_>) -> Result<Self, ()> {
+        Self::try_from(t)
+    }
+
+    fn to_type(self) -> Type<'static> {
+        self.into()
+    }
+
+    fn asm_name(&self) -> Option<String> {
+        Gpr::asm_name(self).map(String::from)
+    }
+
+    fn from_asm(s: &str) -> Option<Self> {
+        Gpr::from_asm(s)
+    }
+
+    fn num(&self) -> Option<u32> {
+        self.num.map(u32::from)
+    }
+
+    fn with_num(self, n: u32) -> Option<Self> {
+        u8::try_from(n).ok().filter(|n| *n < 16).map(|n| Self::new(self.size, n))
+    }
+
+    fn unit(&self) -> u32 {
+        Gpr::unit(self)
+    }
+
+    fn def_unit(&self) -> Option<u32> {
+        Some(Gpr::unit(self))
+    }
+}
+
+/// 操作位宽作属性（没有结果寄存器的 op，如 `cmp`、写内存）：通用格式里是位数 `size = 64`
+impl PropValue for Size {
+    fn from_attr(a: Option<&Attribute<'_>>, spec: &PropSpec) -> Result<Self, ()> {
+        Self::from_bits(<i64 as PropValue>::from_attr(a, spec)?).ok_or(())
+    }
+
+    fn to_attr(&self, spec: &PropSpec) -> Option<Attribute<'static>> {
+        i64::from(self.bits()).to_attr(spec)
+    }
+
+    fn parse(p: &mut Cursor<'_, '_>, spec: &PropSpec) -> Result<Self, ParseError> {
+        let v = <i64 as PropValue>::parse(p, spec)?;
+        Self::from_bits(v).map_or_else(|| p.err(format!("位宽 {v} 应为 8 / 16 / 32 / 64")), Ok)
+    }
+
+    fn print(&self, _: &PropSpec) -> String {
+        format!("{}", self.bits())
+    }
+
+    fn present(&self, _: &PropSpec) -> bool {
+        true
+    }
+
+    fn absent(_: &PropSpec) -> Self {
+        Self::Q
+    }
+
+    fn ahead(p: &mut Cursor<'_, '_>, spec: &PropSpec) -> bool {
+        <i64 as PropValue>::ahead(p, spec)
+    }
+}
+
 /// 条件标志 EFLAGS
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Eflags;
@@ -206,6 +276,40 @@ impl TryFrom<&Type<'_>> for Eflags {
 impl From<Eflags> for Type<'_> {
     fn from(_: Eflags) -> Self {
         Type::Extended(Box::new(Extended { name: Str::from(EFLAGS), body: None, params: vec![] }))
+    }
+}
+
+impl Reg for Eflags {
+    fn from_type(t: &Type<'_>) -> Result<Self, ()> {
+        Self::try_from(t)
+    }
+
+    fn to_type(self) -> Type<'static> {
+        self.into()
+    }
+
+    fn asm_name(&self) -> Option<String> {
+        None
+    }
+
+    fn from_asm(_: &str) -> Option<Self> {
+        None
+    }
+
+    fn num(&self) -> Option<u32> {
+        None
+    }
+
+    fn with_num(self, _: u32) -> Option<Self> {
+        None
+    }
+
+    fn unit(&self) -> u32 {
+        EFLAGS_UNIT
+    }
+
+    fn def_unit(&self) -> Option<u32> {
+        Some(EFLAGS_UNIT)
     }
 }
 

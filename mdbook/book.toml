@@ -1,0 +1,11 @@
+[book]
+title = "mliruno"
+description = "Design, usage and extension of mliruno, a parallel-first compiler infrastructure"
+language = "en"
+src = "src"
+
+[build]
+build-dir = "book"
+
+[output.html]
+default-theme = "light"

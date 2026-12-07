@@ -4,66 +4,69 @@
 
 use alloc::string::String;
 
-use mlircontext::{Context, Op, Operation, OperationState, ValueId};
+use mlircontext::{Context, ValueId};
 
 use super::alu::{Fields, Form, Shape};
-use super::mem::Mem;
-use super::reg::Gpr;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
+use super::mem::{Addr, Mem};
+use super::reg::{Eflags, Gpr};
+use super::sdm::{Decoded, EncVariant, SdmOp};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, ParseError, PrintError, SsaCfg, mlir};
 
 /// SBB：带借位减（寄存器、内存）
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[mlir::op(
+    "x86.sbb_rm",
+    generic_only,
+    mcfmt = "8: 1A /r | 16: 66 1B /r | 32: 1B /r | 64: REX.W 1B /r",
+    op_en = "RM",
+    traits(AttrSizedOperandSegments)
+)]
+#[derive(PartialEq)]
 pub struct SbbRm {
-    /// 第一个（目的）操作数寄存器的值
+    /// 第一个（目的）操作数的寄存器的值
+    #[dtype(reg = Gpr)]
     pub dst: ValueId,
-    /// 内存操作数
-    pub mem: Mem,
+    /// 内存操作数的基址（64 位寄存器）
+    pub base: Option<ValueId>,
+    /// 内存操作数的变址（64 位寄存器）
+    pub index: Option<ValueId>,
+    /// 内存操作数的倍数、位移等
+    #[attr]
+    pub addr: Addr,
     /// 读入的条件标志（进位）
+    #[dtype(reg = Eflags)]
     pub flags: ValueId,
-    /// 结果寄存器（位宽即操作宽度）
+    /// 编码变体（0：最短）
+    #[attr]
+    pub enc: EncVariant,
+    /// 结果寄存器（同第一个操作数）
+    #[dtype]
     pub rd: Gpr,
+    /// 条件标志结果
+    #[dtype]
+    pub eflags: Eflags,
 }
 
-const FORM: Form = Form { op: "x86.sbb_rm", mnemonic: "sbb", digit: 3, shape: Shape::RM, carry: true, compare: false, test: false };
+const FORM: Form = Form { op: "x86.sbb_rm", mnemonic: "sbb", shape: Shape::RM, carry: true, compare: false };
 
 impl From<Fields> for SbbRm {
     fn from(f: Fields) -> Self {
-        Self { dst: f.dst, mem: f.mem, flags: f.flags, rd: f.rd }
+        Self { dst: f.dst, base: f.mem.base, index: f.mem.index, addr: f.mem.addr(), flags: f.flags, enc: f.enc, rd: f.rd, eflags: Eflags, ..Self::default() }
     }
 }
 
 impl SbbRm {
     fn fields(&self) -> Fields {
-        Fields { dst: self.dst, mem: self.mem.clone(), flags: self.flags, rd: self.rd, ..Fields::default() }
+        Fields { dst: self.dst, mem: Mem::of(self.base, self.index, &self.addr), flags: self.flags, enc: self.enc, rd: self.rd, ..Fields::default() }
     }
 }
 
-impl<'a> Op<'a> for SbbRm {
-    const NAME: &str = "sbb_rm";
-    const DIALECT: &str = "x86";
-
-    fn state(&self) -> OperationState<'a> {
-        FORM.state(&self.fields())
+impl<'a> SdmOp<'a> for SbbRm {
+    fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<super::sdm::Args, PrintError> {
+        FORM.args(&self.fields(), ssa)
     }
-}
 
-impl<'a> TryFrom<&Operation<'a>> for SbbRm {
-    type Error = ();
-
-    fn try_from(op: &Operation<'a>) -> Result<Self, ()> {
-        FORM.try_from(op).map(Self::from)
-    }
-}
-
-impl<'a> IRParse<'a> for SbbRm {
-    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        FORM.ir_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl IRPrint for SbbRm {
-    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        FORM.ir_print(&self.fields(), ssa, p)
+    fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
+        FORM.from_sdm(d, ssa, p).map(Self::from)
     }
 }
 
@@ -77,21 +80,7 @@ impl<'a> AsmParse<'a> for SbbRm {
 
 impl AsmPrint for SbbRm {
     fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
-        FORM.asm_print(&self.fields(), ssa)
-    }
-}
-
-impl<'a> MCParse<'a> for SbbRm {
-    const MATCH: &'static [(u64, u64)] = &FORM.patterns();
-
-    fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
-        FORM.mc_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl MCPrint for SbbRm {
-    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
-        FORM.mc_print(&self.fields(), ssa, out)
+        FORM.asm_print(&self.fields(), ssa, Self::SDM)
     }
 }
 

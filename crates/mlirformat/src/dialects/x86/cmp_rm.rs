@@ -4,64 +4,68 @@
 
 use alloc::string::String;
 
-use mlircontext::{Context, Op, Operation, OperationState, ValueId};
+use mlircontext::{Context, ValueId};
 
 use super::alu::{Fields, Form, Shape};
-use super::mem::Mem;
-use super::reg::Size;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
+use super::mem::{Addr, Mem};
+use super::reg::{Eflags, Size};
+#[allow(unused_imports)]
+use super::reg::Gpr;
+use super::sdm::{Decoded, EncVariant, SdmOp};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, ParseError, PrintError, SsaCfg, mlir};
 
 /// CMP：比较（减，只写标志）（寄存器、内存）
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[mlir::op(
+    "x86.cmp_rm",
+    generic_only,
+    mcfmt = "8: 3A /r | 16: 66 3B /r | 32: 3B /r | 64: REX.W 3B /r",
+    op_en = "RM",
+    traits(AttrSizedOperandSegments)
+)]
+#[derive(PartialEq)]
 pub struct CmpRm {
-    /// 第一个（目的）操作数寄存器的值
+    /// 第一个操作数的寄存器的值
+    #[dtype(reg = Gpr)]
     pub dst: ValueId,
-    /// 内存操作数
-    pub mem: Mem,
+    /// 内存操作数的基址（64 位寄存器）
+    pub base: Option<ValueId>,
+    /// 内存操作数的变址（64 位寄存器）
+    pub index: Option<ValueId>,
+    /// 内存操作数的倍数、位移等
+    #[attr]
+    pub addr: Addr,
     /// 操作宽度
+    #[attr]
     pub size: Size,
+    /// 编码变体（0：最短）
+    #[attr]
+    pub enc: EncVariant,
+    /// 条件标志结果
+    #[dtype]
+    pub eflags: Eflags,
 }
 
-const FORM: Form = Form { op: "x86.cmp_rm", mnemonic: "cmp", digit: 7, shape: Shape::RM, carry: false, compare: true, test: false };
+const FORM: Form = Form { op: "x86.cmp_rm", mnemonic: "cmp", shape: Shape::RM, carry: false, compare: true };
 
 impl From<Fields> for CmpRm {
     fn from(f: Fields) -> Self {
-        Self { dst: f.dst, mem: f.mem, size: f.size }
+        Self { dst: f.dst, base: f.mem.base, index: f.mem.index, addr: f.mem.addr(), size: f.size, enc: f.enc, eflags: Eflags, ..Self::default() }
     }
 }
 
 impl CmpRm {
     fn fields(&self) -> Fields {
-        Fields { dst: self.dst, mem: self.mem.clone(), size: self.size, ..Fields::default() }
+        Fields { dst: self.dst, mem: Mem::of(self.base, self.index, &self.addr), size: self.size, enc: self.enc, ..Fields::default() }
     }
 }
 
-impl<'a> Op<'a> for CmpRm {
-    const NAME: &str = "cmp_rm";
-    const DIALECT: &str = "x86";
-
-    fn state(&self) -> OperationState<'a> {
-        FORM.state(&self.fields())
+impl<'a> SdmOp<'a> for CmpRm {
+    fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<super::sdm::Args, PrintError> {
+        FORM.args(&self.fields(), ssa)
     }
-}
 
-impl<'a> TryFrom<&Operation<'a>> for CmpRm {
-    type Error = ();
-
-    fn try_from(op: &Operation<'a>) -> Result<Self, ()> {
-        FORM.try_from(op).map(Self::from)
-    }
-}
-
-impl<'a> IRParse<'a> for CmpRm {
-    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        FORM.ir_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl IRPrint for CmpRm {
-    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        FORM.ir_print(&self.fields(), ssa, p)
+    fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
+        FORM.from_sdm(d, ssa, p).map(Self::from)
     }
 }
 
@@ -75,21 +79,7 @@ impl<'a> AsmParse<'a> for CmpRm {
 
 impl AsmPrint for CmpRm {
     fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
-        FORM.asm_print(&self.fields(), ssa)
-    }
-}
-
-impl<'a> MCParse<'a> for CmpRm {
-    const MATCH: &'static [(u64, u64)] = &FORM.patterns();
-
-    fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
-        FORM.mc_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl MCPrint for CmpRm {
-    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
-        FORM.mc_print(&self.fields(), ssa, out)
+        FORM.asm_print(&self.fields(), ssa, Self::SDM)
     }
 }
 

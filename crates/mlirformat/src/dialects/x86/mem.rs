@@ -12,13 +12,13 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{NamedAttr, Operation, ValueId};
+use mlircontext::{Attribute, NamedAttr, Operation, Str, ValueId};
 
 use super::common::{asm_gpr, asm_int, flag, flag_attr, gpr_of, int, opt_int_attr, phys};
 use super::enc::MemPhys;
 use super::reg::{Gpr, Size};
 use super::symbol::Symbol;
-use crate::{AsmCursor, Cursor, McCursor, ParseError, PrintError, Printer, SsaCfg};
+use crate::{AsmCursor, Cursor, McCursor, ParseError, PrintError, PropSpec, PropValue, Printer, SsaCfg};
 
 /// 位移：32 位有符号数，或符号（写符号时字段填 0，登记 fixup）
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -349,5 +349,150 @@ impl Mem {
         let base = reg(m.base);
         let index = reg(m.index);
         Self { base, index, scale: m.scale, disp: m.disp, rip: m.rip, disp_len: m.disp_len, sib: m.sib }
+    }
+}
+
+/// 内存操作数里除基址、变址寄存器以外的部分：op 的属性 `addr`（通用格式里是字典，缺省的项不写，
+/// 全是缺省时整个不写）：`addr = {scale = 4, disp = 8}`、`addr = {rip, symbol = @foo, addend = 8}`、`addr = {disp_len = 4, sib}`
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Addr {
+    pub scale: u8,
+    pub disp: Disp,
+    pub rip: bool,
+    pub disp_len: u8,
+    pub sib: bool,
+}
+
+impl Default for Addr {
+    fn default() -> Self {
+        Self { scale: 1, disp: Disp::Imm(0), rip: false, disp_len: 0, sib: false }
+    }
+}
+
+impl Mem {
+    /// 由基址、变址的值与 [`Addr`] 拼成
+    pub(super) fn of(base: Option<ValueId>, index: Option<ValueId>, a: &Addr) -> Self {
+        Self { base, index, scale: a.scale, disp: a.disp.clone(), rip: a.rip, disp_len: a.disp_len, sib: a.sib }
+    }
+
+    /// 除基址、变址以外的部分
+    pub(super) fn addr(&self) -> Addr {
+        Addr { scale: self.scale, disp: self.disp.clone(), rip: self.rip, disp_len: self.disp_len, sib: self.sib }
+    }
+}
+
+impl Addr {
+    fn entries(&self) -> Vec<NamedAttr<'static>> {
+        let mut a = Vec::new();
+        if self.scale != 1 {
+            a.push(int("scale", self.scale.into()));
+        }
+        match &self.disp {
+            Disp::Imm(0) => {}
+            Disp::Imm(v) => a.push(int("disp", *v)),
+            Disp::Symbol(s) => a.extend(s.attrs()),
+        }
+        if self.rip {
+            a.push(flag("rip"));
+        }
+        if self.disp_len != 0 {
+            a.push(int("disp_len", self.disp_len.into()));
+        }
+        if self.sib {
+            a.push(flag("sib"));
+        }
+        a
+    }
+
+    fn from_entries(es: &[NamedAttr<'_>]) -> Result<Self, ()> {
+        let mut a = Self::default();
+        let num = |v: &Option<Attribute<'_>>| match v {
+            Some(Attribute::Int { lit, .. }) => lit.trim().parse::<i64>().map_err(|_| ()),
+            _ => Err(()),
+        };
+        let mut symbol: Option<super::symbol::Symbol> = None;
+        let mut addend = 0;
+        for e in es {
+            match &*e.name {
+                "scale" => a.scale = valid_scale(num(&e.value)?).ok_or(())?,
+                "disp" => a.disp = Disp::Imm(num(&e.value)?),
+                "addend" => addend = num(&e.value)?,
+                "disp_len" => a.disp_len = u8::try_from(num(&e.value)?).map_err(|_| ())?,
+                "rip" => a.rip = matches!(e.value, None | Some(Attribute::Unit | Attribute::Bool(true))),
+                "sib" => a.sib = matches!(e.value, None | Some(Attribute::Unit | Attribute::Bool(true))),
+                "symbol" => match &e.value {
+                    Some(Attribute::SymbolRef(s)) if s.len() == 1 => symbol = Some(super::symbol::Symbol { name: alloc::string::ToString::to_string(&*s[0]), addend: 0 }),
+                    _ => return Err(()),
+                },
+                _ => return Err(()),
+            }
+        }
+        if let Some(mut s) = symbol {
+            s.addend = addend;
+            a.disp = Disp::Symbol(s);
+        } else if addend != 0 {
+            return Err(());
+        }
+        Mem::of(None, None, &a).check().map_err(|_| ())?;
+        Ok(a)
+    }
+}
+
+impl PropValue for Addr {
+    fn from_attr(a: Option<&Attribute<'_>>, _: &PropSpec) -> Result<Self, ()> {
+        match a {
+            None => Ok(Self::default()),
+            Some(Attribute::Dict(es)) => Self::from_entries(es),
+            Some(_) => Err(()),
+        }
+    }
+
+    fn to_attr(&self, _: &PropSpec) -> Option<Attribute<'static>> {
+        let es = self.entries();
+        (!es.is_empty()).then_some(Attribute::Dict(es))
+    }
+
+    fn parse(p: &mut Cursor<'_, '_>, _: &PropSpec) -> Result<Self, ParseError> {
+        let at = p.pos();
+        match p.attr()? {
+            Attribute::Dict(es) => Self::from_entries(&es).or_else(|()| Err(ParseError::new(at, "x86 内存操作数属性不合法"))),
+            _ => Err(ParseError::new(at, "应为字典")),
+        }
+    }
+
+    fn print(&self, spec: &PropSpec) -> String {
+        self.to_attr(spec).map_or_else(|| String::from("{}"), |a| format!("{a}"))
+    }
+
+    fn present(&self, _: &PropSpec) -> bool {
+        *self != Self::default()
+    }
+
+    fn absent(_: &PropSpec) -> Self {
+        Self::default()
+    }
+
+    fn ahead(p: &mut Cursor<'_, '_>, _: &PropSpec) -> bool {
+        p.ws();
+        p.peek() == Some(b'{')
+    }
+}
+
+#[cfg(test)]
+mod addr_tests {
+    use super::*;
+
+    #[test]
+    fn dict_round_trip() {
+        let spec = PropSpec { name: "addr", dialect: None, default: None, default_body: None, int: None, symbol: false, bare: false, dense: None };
+        for a in [
+            Addr::default(),
+            Addr { scale: 4, disp: Disp::Imm(-8), ..Addr::default() },
+            Addr { rip: true, disp: Disp::Symbol(super::super::symbol::Symbol { name: alloc::string::String::from("foo"), addend: 8 }), ..Addr::default() },
+            Addr { disp_len: 4, sib: true, ..Addr::default() },
+        ] {
+            let attr = a.to_attr(&spec);
+            assert_eq!(Addr::from_attr(attr.as_ref(), &spec), Ok(a));
+        }
     }
 }

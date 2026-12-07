@@ -1,0 +1,449 @@
+//! 按 Intel SDM 写法（Opcode 列 + Op/En）编码 / 解码一条传统（非 VEX）指令：`#[mlir::op]` 的 SDM 形式 `mcfmt`
+//! 生成的代码调这里。不是 op。
+//!
+//! - 宏在编译期把 `mcfmt = "8: 10 /r | 16: 66 11 /r | 32: 11 /r | 64: REX.W 11 /r", op_en = "MR"` 解析成 [`Row`] 表
+//!   （op 的关联常量 `SDM`）与 `MATCH`，生成的 `MCPrint` / `MCParse` 调 [`encode`] / [`decode`]；
+//!   op 的字段与按 Op/En 排好的操作数之间的转换由 op 实现 [`SdmOp`]（各族共用的辅助函数）。
+//! - 一个 op 可以有多行（不同位宽、不同编码）：编码时在合用的行里取最短的（一样长取先写的，同 llvm-mc），
+//!   [`Args::row`] 可强制某一行（op 的 `enc` 属性），机器码逐字节读回。
+//! - 只做 64 位模式、64 位寻址（不出 67 前缀）；多余的 REX 不接受（读回要逐字节一致）。
+
+use alloc::format;
+use alloc::vec::Vec;
+
+use mlircontext::BlockId;
+
+use super::enc::{MemPhys, Rm, imm as read_imm, modrm, write_modrm};
+use super::fixups::{PLT32, REL8, REL32};
+use super::symbol::Symbol;
+use crate::{McCursor, McOut, ParseError, PrintError, SsaCfg, Target};
+
+/// ModRM.reg 字段：`/r`（寄存器操作数）或 `/digit`
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum RegField {
+    None,
+    R,
+    Digit(u8),
+}
+
+/// 加在最后一个 opcode 字节上的：`+rb` / `+rw` / `+rd` / `+ro`（寄存器编号低 3 位，高位进 REX.B）、`+cc`（条件码）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Plus {
+    None,
+    R,
+    Cc,
+}
+
+/// 立即数 / 位移：`ib` `iw` `id` `io`、`cb` `cd`
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ImmKind {
+    None,
+    Ib,
+    Iw,
+    Id,
+    Io,
+    Cb,
+    Cd,
+}
+
+impl ImmKind {
+    const fn len(self) -> usize {
+        match self {
+            Self::None => 0,
+            Self::Ib | Self::Cb => 1,
+            Self::Iw => 2,
+            Self::Id | Self::Cd => 4,
+            Self::Io => 8,
+        }
+    }
+}
+
+/// Op/En 里一个操作数的位置
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Slot {
+    /// ModRM.reg（`R`）
+    Reg,
+    /// ModRM.r/m（`M`）：寄存器或内存
+    Rm,
+    /// opcode 低 3 位（`O`）
+    Opc,
+    /// 隐含的 al / ax / eax / rax（ALU 表的 `I`）
+    Acc,
+    /// 立即数（`I`）
+    Imm,
+    /// 相对位移（`D`）
+    Rel,
+}
+
+/// SDM 一行：Opcode 列与 Op/En
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Row {
+    /// 操作位宽（8 / 16 / 32 / 64；0：不分位宽）
+    pub(super) size: u8,
+    /// opcode 之前的前缀（`66`、`F2`、`F3`）
+    pub(super) prefix: &'static [u8],
+    /// REX.W
+    pub(super) w: bool,
+    pub(super) opcode: &'static [u8],
+    pub(super) plus: Plus,
+    pub(super) reg: RegField,
+    pub(super) imm: ImmKind,
+    /// Op/En：各操作数的位置（按汇编里的顺序）
+    pub(super) en: &'static [Slot],
+}
+
+/// 位移的目标
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Rel {
+    /// 块：位移填 0，登记 fixup `rel8` / `rel32`
+    Block(BlockId),
+    /// 符号：位移填 0，登记 fixup `plt32`（只用于 `cd`）
+    Symbol(Symbol),
+    /// 已知位移（相对指令末尾）
+    Offset(i64),
+}
+
+/// 一个操作数
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Arg {
+    Reg(u8),
+    Mem(MemPhys),
+    Imm(i64),
+    Rel(Rel),
+}
+
+/// 编码一条指令所需的全部（op 经 [`SdmOp::sdm_args`] 给出）
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct Args {
+    /// 操作位宽（0：不分位宽）
+    pub(super) size: u8,
+    /// 按 Op/En 顺序的操作数
+    pub(super) ops: Vec<Arg>,
+    /// 条件码（`+cc`）
+    pub(super) cc: u8,
+    /// 强制用第几行（`None`：取最短）
+    pub(super) row: Option<usize>,
+    /// 落空目标（条件跳转的第二个 successor）
+    pub(super) falls: Option<BlockId>,
+}
+
+/// 解码的结果
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Decoded {
+    /// 用的是第几行
+    pub(super) row: usize,
+    /// 这一行就是编码时会取的那行（不用记 `enc`）
+    pub(super) canonical: bool,
+    pub(super) size: u8,
+    /// 按 Op/En 顺序的操作数（位移为 [`Rel::Offset`]，相对指令末尾）
+    pub(super) ops: Vec<Arg>,
+    pub(super) cc: u8,
+    /// 指令字节数
+    pub(super) len: usize,
+}
+
+/// op 的字段与按 Op/En 排好的操作数之间的转换（各族共用的辅助函数实现）
+pub(super) trait SdmOp<'a>: Sized {
+    fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError>;
+
+    /// 由解码结果建 op：读寄存器、登记写入（`p` 已越过这条指令）
+    fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError>;
+}
+
+/// op 的编码变体属性 `enc`：0（缺省，不写）为取最短的一行，`k` 为强制用第 `k` 行（从 1 数，按 `mcfmt` 里写的顺序）。
+/// 机器码读回不是最短的那种写法时记下，以便逐字节写回。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct EncVariant(pub u8);
+
+impl EncVariant {
+    /// 给 [`Args::row`]
+    pub(super) fn row(self) -> Option<usize> {
+        usize::from(self.0).checked_sub(1)
+    }
+
+    /// 解码结果要记的变体
+    pub(super) fn of(d: &Decoded) -> Self {
+        Self(if d.canonical { 0 } else { u8::try_from(d.row + 1).unwrap_or(0) })
+    }
+}
+
+impl crate::PropValue for EncVariant {
+    fn from_attr(a: Option<&mlircontext::Attribute<'_>>, spec: &crate::PropSpec) -> Result<Self, ()> {
+        u8::from_attr(a, spec).map(Self)
+    }
+
+    fn to_attr(&self, spec: &crate::PropSpec) -> Option<mlircontext::Attribute<'static>> {
+        if self.0 == 0 { None } else { self.0.to_attr(spec) }
+    }
+
+    fn parse(p: &mut crate::Cursor<'_, '_>, spec: &crate::PropSpec) -> Result<Self, ParseError> {
+        u8::parse(p, spec).map(Self)
+    }
+
+    fn print(&self, spec: &crate::PropSpec) -> alloc::string::String {
+        self.0.print(spec)
+    }
+
+    fn present(&self, _: &crate::PropSpec) -> bool {
+        self.0 != 0
+    }
+
+    fn absent(_: &crate::PropSpec) -> Self {
+        Self(0)
+    }
+
+    fn ahead(p: &mut crate::Cursor<'_, '_>, spec: &crate::PropSpec) -> bool {
+        u8::ahead(p, spec)
+    }
+}
+
+/// 立即数 `v` 放得进位宽 `size` 的一行的 `k` 里
+fn imm_fits(k: ImmKind, size: u8, v: i64) -> bool {
+    match k {
+        ImmKind::Ib => size == 8 || i8::try_from(v).is_ok(),
+        ImmKind::Iw => i16::try_from(v).is_ok() || (size == 16 && u16::try_from(v).is_ok()),
+        ImmKind::Id => i32::try_from(v).is_ok() || (size == 32 && u32::try_from(v).is_ok()),
+        ImmKind::Io => true,
+        _ => false,
+    }
+}
+
+/// 操作数 `a` 放得进行 `r` 的位置 `s`
+fn fits(r: &Row, s: Slot, a: &Arg) -> bool {
+    match (s, a) {
+        (Slot::Reg | Slot::Opc, Arg::Reg(_)) | (Slot::Rm, Arg::Reg(_) | Arg::Mem(_)) => true,
+        (Slot::Acc, Arg::Reg(n)) => *n == 0,
+        (Slot::Imm, Arg::Imm(v)) => imm_fits(r.imm, r.size, *v),
+        (Slot::Rel, Arg::Rel(Rel::Offset(v))) => r.imm != ImmKind::Cb || i8::try_from(*v).is_ok(),
+        (Slot::Rel, Arg::Rel(Rel::Block(_))) => true,
+        (Slot::Rel, Arg::Rel(Rel::Symbol(_))) => r.imm == ImmKind::Cd,
+        _ => false,
+    }
+}
+
+/// 行 `r` 合用于 `a`
+fn usable(r: &Row, a: &Args) -> bool {
+    r.size == a.size && r.en.len() == a.ops.len() && r.en.iter().zip(&a.ops).all(|(s, x)| fits(r, *s, x))
+}
+
+/// 编码时取哪一行：强制的那行，或合用的行里最短的（一样长取先写的）
+pub(super) fn choose(rows: &[Row], a: &Args, op: &str) -> Result<usize, PrintError> {
+    if let Some(i) = a.row {
+        return match rows.get(i) {
+            Some(r) if usable(r, a) => Ok(i),
+            _ => Err(PrintError::new(format!("{op}: 编码变体 enc = {} 不适用", i + 1))),
+        };
+    }
+    let mut best: Option<(usize, usize)> = None;
+    for (i, r) in rows.iter().enumerate() {
+        if !usable(r, a) {
+            continue;
+        }
+        let n = bytes(r, a, op)?.0.len();
+        if best.is_none_or(|(_, m)| n < m) {
+            best = Some((i, n));
+        }
+    }
+    best.map(|(i, _)| i).ok_or_else(|| PrintError::new(format!("{op}: 操作数没有合用的编码")))
+}
+
+/// 位置 `s` 上的操作数
+fn arg<'x>(r: &Row, a: &'x Args, s: Slot) -> Option<&'x Arg> {
+    r.en.iter().position(|x| *x == s).and_then(|i| a.ops.get(i))
+}
+
+/// 符号 / 块的 fixup：（指令内字节位置，种类，目标，addend）
+type Pending = (usize, crate::FixupKind, Target, i64);
+
+/// 按行 `r` 写出字节，以及要登记的 fixup
+fn bytes(r: &Row, a: &Args, op: &str) -> Result<(Vec<u8>, Vec<Pending>), PrintError> {
+    let mut b = Vec::with_capacity(16);
+    let mut fixups = Vec::new();
+    b.extend_from_slice(r.prefix);
+    let reg_num = |x: Option<&Arg>| match x {
+        Some(Arg::Reg(n)) => Some(*n),
+        _ => None,
+    };
+    let reg = match r.reg {
+        RegField::R => reg_num(arg(r, a, Slot::Reg)).ok_or_else(|| PrintError::new(format!("{op}: ModRM.reg 缺寄存器")))?,
+        RegField::Digit(d) => d,
+        RegField::None => 0,
+    };
+    let rm: Option<Rm> = match arg(r, a, Slot::Rm) {
+        Some(Arg::Reg(n)) => Some(Rm::Reg(*n)),
+        Some(Arg::Mem(m)) => Some(Rm::Mem(m.clone())),
+        _ => None,
+    };
+    let opc = if r.plus == Plus::R { reg_num(arg(r, a, Slot::Opc)) } else { None };
+    let (x, bb) = match &rm {
+        Some(Rm::Reg(n)) => (0, *n),
+        Some(Rm::Mem(m)) => (m.index.unwrap_or(0), m.base.unwrap_or(0)),
+        None => (0, opc.unwrap_or(0)),
+    };
+    // 8 位操作用到 spl / bpl / sil / dil：没有别的位也要 REX
+    let rex8 = a.size == 8 && a.ops.iter().zip(r.en).any(|(x, s)| matches!((s, x), (Slot::Reg | Slot::Rm | Slot::Opc, Arg::Reg(4..=7))));
+    let bits = u8::from(r.w) << 3 | (reg >> 3 & 1) << 2 | (x >> 3 & 1) << 1 | (bb >> 3 & 1);
+    if bits != 0 || rex8 {
+        b.push(0x40 | bits);
+    }
+    b.extend_from_slice(r.opcode);
+    let last = b.len() - 1;
+    match r.plus {
+        Plus::R => b[last] += opc.ok_or_else(|| PrintError::new(format!("{op}: opcode+r 缺寄存器")))? & 7,
+        Plus::Cc => b[last] += a.cc & 15,
+        Plus::None => {}
+    }
+    if r.reg != RegField::None {
+        let rm = rm.ok_or_else(|| PrintError::new(format!("{op}: ModRM.r/m 缺操作数")))?;
+        if let Some((at, kind, s)) = write_modrm(&mut b, reg, &rm, op)? {
+            fixups.push((at, kind, Target::Symbol(s.name.clone()), s.addend));
+        }
+    }
+    let at = b.len();
+    match (r.imm, arg(r, a, Slot::Imm), arg(r, a, Slot::Rel)) {
+        (ImmKind::None, ..) => {}
+        (k @ (ImmKind::Ib | ImmKind::Iw | ImmKind::Id | ImmKind::Io), Some(Arg::Imm(v)), _) => b.extend_from_slice(&v.to_le_bytes()[..k.len()]),
+        (k @ (ImmKind::Cb | ImmKind::Cd), _, Some(Arg::Rel(t))) => {
+            let v = match t {
+                Rel::Offset(v) => *v,
+                Rel::Block(blk) => {
+                    fixups.push((at, if k == ImmKind::Cb { REL8 } else { REL32 }, Target::Block(*blk), 0));
+                    0
+                }
+                Rel::Symbol(s) => {
+                    fixups.push((at, PLT32, Target::Symbol(s.name.clone()), s.addend));
+                    0
+                }
+            };
+            b.extend_from_slice(&v.to_le_bytes()[..k.len()]);
+        }
+        _ => return Err(PrintError::new(format!("{op}: 缺立即数 / 位移"))),
+    }
+    Ok((b, fixups))
+}
+
+/// 编码：取一行（见 [`choose`]）写出
+pub(super) fn encode(rows: &[Row], a: &Args, out: &mut McOut, op: &str) -> Result<(), PrintError> {
+    let i = choose(rows, a, op)?;
+    let (b, fixups) = bytes(&rows[i], a, op)?;
+    out.bytes(&b);
+    for (at, kind, t, addend) in fixups {
+        out.fixup(at, kind, t, addend);
+    }
+    if let Some(f) = a.falls {
+        out.falls_to(f);
+    }
+    Ok(())
+}
+
+/// 按行 `r` 读 `b`：给出操作数、条件码与字节数（不合这一行为 `None`）
+fn read_row(r: &Row, b: &[u8]) -> Option<(Vec<Arg>, u8, usize)> {
+    let mut at = r.prefix.len();
+    if b.get(..at)? != r.prefix {
+        return None;
+    }
+    let rex = match b.get(at) {
+        Some(&x) if x & 0xF0 == 0x40 => {
+            at += 1;
+            x
+        }
+        _ => 0,
+    };
+    if (rex & 8 != 0) != r.w {
+        return None;
+    }
+    let n = r.opcode.len();
+    let got = b.get(at..at + n)?;
+    let (head, last) = (&r.opcode[..n - 1], r.opcode[n - 1]);
+    if got[..n - 1] != *head {
+        return None;
+    }
+    let (low, cc) = match r.plus {
+        Plus::None if got[n - 1] == last => (0, 0),
+        Plus::R if got[n - 1] & !7 == last => (got[n - 1] & 7 | (rex & 1) << 3, 0),
+        Plus::Cc if got[n - 1] & !15 == last => (0, got[n - 1] & 15),
+        _ => return None,
+    };
+    at += n;
+    let mut reg = None;
+    let mut rm = None;
+    if r.reg != RegField::None {
+        let (rg, m, len) = modrm(b.get(at..)?, rex)?;
+        if let RegField::Digit(d) = r.reg
+            && rg != d
+        {
+            return None;
+        }
+        reg = Some(rg);
+        rm = Some(m);
+        at += len;
+    }
+    let imm = match r.imm {
+        ImmKind::None => None,
+        k => {
+            let v = read_imm(b.get(at..)?, k.len())?;
+            at += k.len();
+            Some(v)
+        }
+    };
+    let ops = r
+        .en
+        .iter()
+        .map(|s| match s {
+            Slot::Reg => Some(Arg::Reg(reg?)),
+            Slot::Rm => Some(match rm.clone()? {
+                Rm::Reg(n) => Arg::Reg(n),
+                Rm::Mem(m) => Arg::Mem(m),
+            }),
+            Slot::Opc => Some(Arg::Reg(low)),
+            Slot::Acc => Some(Arg::Reg(0)),
+            // 按位宽解释（64 位的 `id` 符号扩展，`iw` / `ib` 已是有符号）
+            Slot::Imm => Some(Arg::Imm(match (r.size, r.imm) {
+                (8, _) => imm? as i8 as i64,
+                (16, _) => imm? as i16 as i64,
+                (32, ImmKind::Ib) => imm?,
+                (32, _) => imm? as i32 as i64,
+                _ => imm?,
+            })),
+            Slot::Rel => Some(Arg::Rel(Rel::Offset(imm?))),
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some((ops, cc, at))
+}
+
+/// 解码：依次试各行，读得出、按同一行重新编码逐字节一致的第一行
+pub(super) fn decode(rows: &[Row], p: &McCursor<'_>, op: &str) -> Result<Decoded, ParseError> {
+    let b = p.peek_bytes();
+    for (i, r) in rows.iter().enumerate() {
+        let Some((ops, cc, len)) = read_row(r, b) else { continue };
+        let a = Args { size: r.size, ops, cc, row: Some(i), falls: None };
+        if bytes(r, &a, op).is_ok_and(|(again, _)| again == b[..len]) {
+            let canonical = choose(rows, &Args { row: None, ..a.clone() }, op) == Ok(i);
+            return Ok(Decoded { row: i, canonical, size: r.size, ops: a.ops, cc, len });
+        }
+    }
+    p.err(format!("不是 {op} 的编码"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ADD: [Row; 3] = [
+        Row { size: 32, prefix: &[], w: false, opcode: &[0x05], plus: Plus::None, reg: RegField::None, imm: ImmKind::Id, en: &[Slot::Acc, Slot::Imm] },
+        Row { size: 32, prefix: &[], w: false, opcode: &[0x81], plus: Plus::None, reg: RegField::Digit(0), imm: ImmKind::Id, en: &[Slot::Rm, Slot::Imm] },
+        Row { size: 32, prefix: &[], w: false, opcode: &[0x83], plus: Plus::None, reg: RegField::Digit(0), imm: ImmKind::Ib, en: &[Slot::Rm, Slot::Imm] },
+    ];
+
+    fn args(r: u8, v: i64) -> Args {
+        Args { size: 32, ops: alloc::vec![Arg::Reg(r), Arg::Imm(v)], ..Args::default() }
+    }
+
+    #[test]
+    fn shortest() {
+        assert_eq!(choose(&ADD, &args(0, 1), "t"), Ok(2));
+        assert_eq!(choose(&ADD, &args(0, 1000), "t"), Ok(0));
+        assert_eq!(choose(&ADD, &args(1, 1000), "t"), Ok(1));
+        assert_eq!(bytes(&ADD[1], &args(9, 1000), "t").map(|b| b.0), Ok(alloc::vec![0x41, 0x81, 0xC1, 0xE8, 0x03, 0, 0]));
+    }
+}

@@ -12,7 +12,7 @@ use alloc::vec::Vec;
 use mlircontext::{Attribute, NamedAttr, Operation, Str};
 
 use super::common::{asm_int, int, int_attr};
-use crate::{AsmCursor, Cursor, ParseError};
+use crate::{AsmCursor, Cursor, ParseError, PropSpec, PropValue};
 
 /// 符号 + addend
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -132,5 +132,53 @@ impl PcRel {
             p.reset(save);
             Symbol::asm_parse(p).map(Self::Symbol)
         }
+    }
+}
+
+/// 调用目标作属性 `target`（通用格式里是字典）：`target = {symbol = @foo, addend = 8}` 或 `target = {offset = 16}`
+impl PropValue for PcRel {
+    fn from_attr(a: Option<&Attribute<'_>>, _: &PropSpec) -> Result<Self, ()> {
+        let Some(Attribute::Dict(es)) = a else { return Err(()) };
+        let get = |n: &str| es.iter().find(|e| &*e.name == n).and_then(|e| e.value.as_ref());
+        let num = |a: Option<&Attribute<'_>>| match a {
+            None => Ok(0),
+            Some(Attribute::Int { lit, .. }) => lit.trim().parse::<i64>().map_err(|_| ()),
+            Some(_) => Err(()),
+        };
+        if es.iter().any(|e| !matches!(&*e.name, "symbol" | "addend" | "offset")) {
+            return Err(());
+        }
+        match (get("symbol"), get("offset")) {
+            (Some(Attribute::SymbolRef(s)), None) if s.len() == 1 => Ok(Self::Symbol(Symbol { name: s[0].to_string(), addend: num(get("addend"))? })),
+            (None, Some(o)) if get("addend").is_none() => Ok(Self::Offset(num(Some(o))?)),
+            _ => Err(()),
+        }
+    }
+
+    fn to_attr(&self, _: &PropSpec) -> Option<Attribute<'static>> {
+        Some(Attribute::Dict(self.attrs()))
+    }
+
+    fn parse(p: &mut Cursor<'_, '_>, spec: &PropSpec) -> Result<Self, ParseError> {
+        let at = p.pos();
+        let a = p.attr()?;
+        Self::from_attr(Some(&a), spec).or_else(|()| Err(ParseError::new(at, "调用目标应为 {symbol = @f[, addend = n]} 或 {offset = n}")))
+    }
+
+    fn print(&self, spec: &PropSpec) -> String {
+        self.to_attr(spec).map(|a| format!("{a}")).unwrap_or_default()
+    }
+
+    fn present(&self, _: &PropSpec) -> bool {
+        true
+    }
+
+    fn absent(_: &PropSpec) -> Self {
+        Self::default()
+    }
+
+    fn ahead(p: &mut Cursor<'_, '_>, _: &PropSpec) -> bool {
+        p.ws();
+        p.peek() == Some(b'{')
     }
 }

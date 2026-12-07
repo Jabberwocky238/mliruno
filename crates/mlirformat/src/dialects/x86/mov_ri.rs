@@ -4,65 +4,56 @@
 
 use alloc::string::String;
 
-use mlircontext::{Context, Op, Operation, OperationState, ValueId};
+use mlircontext::{Context, ValueId};
 
 use super::mov::{Fields, Form, Shape};
 use super::reg::Gpr;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
+use super::sdm::{Decoded, EncVariant, SdmOp};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, ParseError, PrintError, SsaCfg, mlir};
 
 /// MOV：传送（寄存器、立即数）
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[mlir::op(
+    "x86.mov_ri",
+    generic_only,
+    mcfmt = "8: B0+rb ib (OI) | 16: 66 B8+rw iw (OI) | 32: B8+rd id (OI) | 64: REX.W B8+ro io (OI) | 8: C6 /0 ib | 16: 66 C7 /0 iw | 32: C7 /0 id | 64: REX.W C7 /0 id",
+    op_en = "MI"
+)]
+#[derive(PartialEq)]
 pub struct MovRi {
     /// 8 / 16 位写时目的寄存器的旧值
     pub old: Option<ValueId>,
     /// 立即数（按位宽符号扩展）
+    #[attr]
     pub imm: i64,
+    /// 编码变体（0：最短）
+    #[attr]
+    pub enc: EncVariant,
     /// 结果寄存器（位宽即操作宽度）
+    #[dtype]
     pub rd: Gpr,
-    /// 编码变体（0 为最短；见族文档）
-    pub enc: u8,
 }
 
 const FORM: Form = Form { op: "x86.mov_ri", shape: Shape::RI };
 
 impl From<Fields> for MovRi {
     fn from(f: Fields) -> Self {
-        Self { old: f.old, imm: f.imm, rd: f.rd, enc: f.enc }
+        Self { old: f.old, imm: f.imm, enc: f.enc, rd: f.rd, ..Self::default() }
     }
 }
 
 impl MovRi {
     fn fields(&self) -> Fields {
-        Fields { old: self.old, imm: self.imm, rd: self.rd, enc: self.enc, ..Fields::default() }
+        Fields { old: self.old, imm: self.imm, enc: self.enc, rd: self.rd, ..Fields::default() }
     }
 }
 
-impl<'a> Op<'a> for MovRi {
-    const NAME: &str = "mov_ri";
-    const DIALECT: &str = "x86";
-
-    fn state(&self) -> OperationState<'a> {
-        FORM.state(&self.fields())
+impl<'a> SdmOp<'a> for MovRi {
+    fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<super::sdm::Args, PrintError> {
+        FORM.args(&self.fields(), ssa)
     }
-}
 
-impl<'a> TryFrom<&Operation<'a>> for MovRi {
-    type Error = ();
-
-    fn try_from(op: &Operation<'a>) -> Result<Self, ()> {
-        FORM.try_from(op).map(Self::from)
-    }
-}
-
-impl<'a> IRParse<'a> for MovRi {
-    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        FORM.ir_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl IRPrint for MovRi {
-    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        FORM.ir_print(&self.fields(), ssa, p)
+    fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
+        FORM.from_sdm(d, ssa, p).map(Self::from)
     }
 }
 
@@ -70,27 +61,13 @@ impl<'a> AsmParse<'a> for MovRi {
     const MNEMONICS: &'static [&'static str] = &["mov", "movabs"];
 
     fn asm_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
-        FORM.asm_parse(ssa, p).map(Self::from)
+        FORM.asm_parse(ssa, p, Self::SDM).map(Self::from)
     }
 }
 
 impl AsmPrint for MovRi {
     fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
-        FORM.asm_print(&self.fields(), ssa)
-    }
-}
-
-impl<'a> MCParse<'a> for MovRi {
-    const MATCH: &'static [(u64, u64)] = &FORM.patterns();
-
-    fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
-        FORM.mc_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl MCPrint for MovRi {
-    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
-        FORM.mc_print(&self.fields(), ssa, out)
+        FORM.asm_print(&self.fields(), ssa, Self::SDM)
     }
 }
 

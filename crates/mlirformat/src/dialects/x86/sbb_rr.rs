@@ -4,67 +4,63 @@
 
 use alloc::string::String;
 
-use mlircontext::{Context, Op, Operation, OperationState, ValueId};
+use mlircontext::{Context, ValueId};
 
 use super::alu::{Fields, Form, Shape};
-use super::reg::Gpr;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
+use super::reg::{Eflags, Gpr};
+use super::sdm::{Decoded, EncVariant, SdmOp};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, ParseError, PrintError, SsaCfg, mlir};
 
 /// SBB：带借位减（寄存器、寄存器）
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[mlir::op(
+    "x86.sbb_rr",
+    generic_only,
+    mcfmt = "8: 18 /r | 16: 66 19 /r | 32: 19 /r | 64: REX.W 19 /r | 8: 1A /r (RM) | 16: 66 1B /r (RM) | 32: 1B /r (RM) | 64: REX.W 1B /r (RM)",
+    op_en = "MR"
+)]
+#[derive(PartialEq)]
 pub struct SbbRr {
-    /// 第一个（目的）操作数寄存器的值
+    /// 第一个（目的）操作数的寄存器的值
+    #[dtype(reg = Gpr)]
     pub dst: ValueId,
     /// 源寄存器的值
+    #[dtype(reg = Gpr)]
     pub src: ValueId,
     /// 读入的条件标志（进位）
+    #[dtype(reg = Eflags)]
     pub flags: ValueId,
-    /// 结果寄存器（位宽即操作宽度）
+    /// 编码变体（0：最短）
+    #[attr]
+    pub enc: EncVariant,
+    /// 结果寄存器（同第一个操作数）
+    #[dtype]
     pub rd: Gpr,
-    /// 编码变体（0 为最短；见族文档）
-    pub enc: u8,
+    /// 条件标志结果
+    #[dtype]
+    pub eflags: Eflags,
 }
 
-const FORM: Form = Form { op: "x86.sbb_rr", mnemonic: "sbb", digit: 3, shape: Shape::RR, carry: true, compare: false, test: false };
+const FORM: Form = Form { op: "x86.sbb_rr", mnemonic: "sbb", shape: Shape::RR, carry: true, compare: false };
 
 impl From<Fields> for SbbRr {
     fn from(f: Fields) -> Self {
-        Self { dst: f.dst, src: f.src, flags: f.flags, rd: f.rd, enc: f.enc }
+        Self { dst: f.dst, src: f.src, flags: f.flags, enc: f.enc, rd: f.rd, eflags: Eflags, ..Self::default() }
     }
 }
 
 impl SbbRr {
     fn fields(&self) -> Fields {
-        Fields { dst: self.dst, src: self.src, flags: self.flags, rd: self.rd, enc: self.enc, ..Fields::default() }
+        Fields { dst: self.dst, src: self.src, flags: self.flags, enc: self.enc, rd: self.rd, ..Fields::default() }
     }
 }
 
-impl<'a> Op<'a> for SbbRr {
-    const NAME: &str = "sbb_rr";
-    const DIALECT: &str = "x86";
-
-    fn state(&self) -> OperationState<'a> {
-        FORM.state(&self.fields())
+impl<'a> SdmOp<'a> for SbbRr {
+    fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<super::sdm::Args, PrintError> {
+        FORM.args(&self.fields(), ssa)
     }
-}
 
-impl<'a> TryFrom<&Operation<'a>> for SbbRr {
-    type Error = ();
-
-    fn try_from(op: &Operation<'a>) -> Result<Self, ()> {
-        FORM.try_from(op).map(Self::from)
-    }
-}
-
-impl<'a> IRParse<'a> for SbbRr {
-    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        FORM.ir_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl IRPrint for SbbRr {
-    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        FORM.ir_print(&self.fields(), ssa, p)
+    fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
+        FORM.from_sdm(d, ssa, p).map(Self::from)
     }
 }
 
@@ -78,21 +74,7 @@ impl<'a> AsmParse<'a> for SbbRr {
 
 impl AsmPrint for SbbRr {
     fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
-        FORM.asm_print(&self.fields(), ssa)
-    }
-}
-
-impl<'a> MCParse<'a> for SbbRr {
-    const MATCH: &'static [(u64, u64)] = &FORM.patterns();
-
-    fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
-        FORM.mc_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl MCPrint for SbbRr {
-    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
-        FORM.mc_print(&self.fields(), ssa, out)
+        FORM.asm_print(&self.fields(), ssa, Self::SDM)
     }
 }
 

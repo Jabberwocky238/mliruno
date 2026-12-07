@@ -6,6 +6,7 @@
 mod asmfmt;
 mod format;
 mod mc;
+mod sdm;
 
 use proc_macro2::{Span, TokenStream};
 use quote::{format_ident, quote};
@@ -19,6 +20,8 @@ pub struct Args {
     format: Option<LitStr>,
     asmfmt: Option<LitStr>,
     mcfmt: Option<LitStr>,
+    /// `op_en = ".."`：`mcfmt` 是 Intel SDM 写法（x86 这类不定长编码，见 [`sdm`]），这是各行缺省的 Op/En
+    op_en: Option<LitStr>,
     traits: Vec<Ident>,
     /// 带参数的 trait：`AllTypesMatch(a, b, ..)`（MLIR 的 `AllTypesMatch<["a", "b"]>`），各组字段类型相同
     matches: Vec<Vec<Ident>>,
@@ -36,7 +39,7 @@ pub struct Args {
 
 impl Parse for Args {
     fn parse(input: ParseStream) -> syn::Result<Self> {
-        let mut a = Self { name: input.parse()?, format: None, asmfmt: None, mcfmt: None, traits: Vec::new(), matches: Vec::new(), default_dialect: None, terminator: None, asm_name: None, asm_names: None, generic_only: false, generic_when: None };
+        let mut a = Self { name: input.parse()?, format: None, asmfmt: None, mcfmt: None, op_en: None, traits: Vec::new(), matches: Vec::new(), default_dialect: None, terminator: None, asm_name: None, asm_names: None, generic_only: false, generic_when: None };
         while input.parse::<Option<Token![,]>>()?.is_some() && !input.is_empty() {
             let key: Ident = input.parse()?;
             let lit = |input: ParseStream| -> syn::Result<LitStr> {
@@ -47,6 +50,7 @@ impl Parse for Args {
                 "format" => a.format = Some(lit(input)?),
                 "asmfmt" => a.asmfmt = Some(lit(input)?),
                 "mcfmt" => a.mcfmt = Some(lit(input)?),
+                "op_en" => a.op_en = Some(lit(input)?),
                 "default_dialect" => a.default_dialect = Some(lit(input)?),
                 "terminator" => a.terminator = Some(lit(input)?),
                 "asm_name" => a.asm_name = Some(lit(input)?),
@@ -81,7 +85,7 @@ impl Parse for Args {
                         }
                     }
                 }
-                _ => return Err(Error::new(key.span(), "expected `format`, `asmfmt`, `mcfmt`, `traits(..)`, `default_dialect`, `terminator`, `asm_name`, `asm_names`, `generic_only` or `generic_when`")),
+                _ => return Err(Error::new(key.span(), "expected `format`, `asmfmt`, `mcfmt`, `op_en`, `traits(..)`, `default_dialect`, `terminator`, `asm_name`, `asm_names`, `generic_only` or `generic_when`")),
             }
         }
         Ok(a)
@@ -540,17 +544,19 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
         (None, true) => generic_only(&schema),
         (None, false) => quote!(),
     };
-    let ties = match &args.mcfmt {
-        Some(f) => mc::ties(f)?,
-        None => Vec::new(),
+    let ties = match (&args.mcfmt, &args.op_en) {
+        (Some(f), None) => mc::ties(f)?,
+        _ => Vec::new(),
     };
     let asm = match &args.asmfmt {
         Some(f) => asmfmt::expand(&schema, f, &ties)?,
         None => quote!(),
     };
-    let mc = match &args.mcfmt {
-        Some(f) => mc::expand(&schema, f)?,
-        None => quote!(),
+    let mc = match (&args.mcfmt, &args.op_en) {
+        (Some(f), Some(en)) => sdm::expand(&schema, f, en)?,
+        (Some(f), None) => mc::expand(&schema, f)?,
+        (None, Some(en)) => return Err(Error::new(en.span(), "`op_en` 要与 SDM 形式的 `mcfmt` 一起写")),
+        (None, None) => quote!(),
     };
     let names = result_names(&schema, &args);
     Ok(quote! {
@@ -577,7 +583,23 @@ fn try_from(s: &Schema) -> syn::Result<TokenStream> {
         let n = fs.len();
         // 都是单个：第 k 个字段就在第 k 位，只核对个数，不分组
         let single = fs.iter().all(|f| f.arity == Arity::One);
-        let setup = if n == 0 {
+        // 临时测量开关（测完删）：MLIR_OP_TRYFROM_INLINE=1 生成精简前的内联分组
+        let inline_old = std::env::var_os("MLIR_OP_TRYFROM_INLINE").is_some();
+        let single = single && !inline_old;
+        let setup = if inline_old {
+            quote! {
+                let #ranges = {
+                    let __g = op.group_sizes(::mlircontext::Part::#part);
+                    if __g.len() == #n {
+                        let mut __at = 0usize;
+                        __g.iter().map(|&k| { let r = (__at, __at + k as usize); __at = r.1; r }).collect::<::std::vec::Vec<_>>()
+                    } else {
+                        let __unit = ::mlircontext::Attribute::Unit;
+                        ::mlircontext::Operation::split_groups(#list.len(), &[#(#arities),*], op.prop_or_attr_ref(#seg, &__unit)).ok_or(())?
+                    }
+                };
+            }
+        } else if n == 0 {
             TokenStream::new()
         } else if single {
             quote! {

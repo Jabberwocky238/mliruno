@@ -100,7 +100,7 @@ impl<T: IRParse + IRPrint> IR for T {}
 
 签名采用返回值式；三种模式会被同一类型同时实现，方法名带模式前缀以免调用歧义；都接收 `Context`。
 格式 trait **不带 `Executor` 泛型**，以便做成 `dyn`（打印 trait 可直接 `dyn`；解析是构造函数，标 `where Self: Sized`）。
-并行放在 `SsaCfg` 层的入口函数：它接收 `Executor`，把 op 分批并行，每个 op 调用已注册的单 op 格式实现。
+并行放在 `SsaCfg` 层的入口函数（`Dialects::parse` / `Dialects::print`）：它接收 `&dyn Exec`（见 7.1），把 op 分批并行，每个 op 调用已注册的单 op 格式实现。
 
 IR 文字模式（用户 2026-12-06 定：传 `ctx` + `ssa` + 游标）：
 
@@ -444,16 +444,20 @@ pub trait Pass: Send + Sync {
     fn anchor(&self) -> Option<&str> { None }          // 只能跑在这个完整名字的 op 上，如 "func.func"
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError>;
 }
-pub trait Exec: Sync { fn threads(&self) -> usize; fn run<'t>(&self, tasks: Vec<Task<'t>>); }
+// mlirformat::Exec：执行器的 dyn 形式（解析、打印、pass 共用）
+pub trait Exec: Sync { fn threads(&self) -> usize; fn split_dyn<'t>(&self, f: &mut dyn FnMut(&mut Split<'t>)); }
 impl<E: moremath::Executor + Sync> Exec for E { .. }   // 任意执行器自动可用
-pub type Task<'t> = Box<dyn FnOnce() + Send + 't>;
+impl dyn Exec + '_ { pub fn split<'t, F: FnOnce(&mut Split<'t>)>(&self, f: F); }   // 直接用这个
+
+exec.split(|s| for p in parts.iter_mut() { s.spawn(move || work(p)) });   // 同 thread::scope：返回时全部完成
 
 let pm = PassManager::on("func.func").add(Canonicalize).add(CommonSubexpressionElimination::new());   // 或 PassManager::new().nest("func.func", ..)
 pm.run(PassCx::new(&ctx, &dialects), &mut ssa, &ThreadMulti::default())?;
 ```
 
-- `Executor::execute` 是泛型方法，不能 dyn；pass 之间改传 `&dyn Exec`，入口仍只选 `ThreadSingle` / `ThreadMulti`。
-  每个 op 每个 pass 一次虚调用、每个任务一次 `Box`，相对 pass 本身的工作量可忽略。任务可以再调 `exec.run`（嵌套并行）。
+- `Executor` 的方法是泛型的，不能 dyn；解析、打印与 pass 之间改传 `&dyn Exec`（定义在 mlirformat），入口仍只选 `ThreadSingle` / `ThreadMulti`。
+- 并行一律经 `split`（同 `moremath::Executor::split`，作用如 `std::thread::scope`）：闭包里 `s.spawn(..)` 拆出任务，任务可借用调用方的东西，
+  `split` 返回时全部完成；拆出的任务由空闲线程领走，任务里还可以再 `split`（嵌套并行）。每个 op 每个 pass 一次虚调用，相对 pass 本身的工作量可忽略。
 - `PassCx`：只读环境，`Context` 与 `Dialects`。`PassManager` 存 `Vec<Box<dyn Pass>>`，可在运行时按名字组装流水线。
 - `PassManager` 按顺序在同一个 op 上跑各 pass；pass 的锚点与当前 op 对不上时报错，不静默跳过。
 - `nest(anchor, inner)`：对当前 op 的**直接子 op** 中名为 `anchor` 的每一个运行 `inner`。入口 `run` 把顶层块看作根，
@@ -558,5 +562,7 @@ moremath 就是现有的 moremath（`~/mliruno-bak/crates/moremath`，0.2.3：bf
 - `Executor` 还会做较多扩展，首先要新增**按顺序回调 / 流式执行**接口：任务并行执行，结果按任务顺序逐个交给回调，
   不必等整批完成、也不必一次性收集成 `Vec`。
 - 任务内部可以**再派发新的子任务**，交给执行器调度，避免某个大任务卡死单个线程（例如一个超大函数）。
+- 已实现：`Executor::split(|s| s.spawn(..))`——作用域式拆任务（同 `thread::scope`），任务可借用调用方、可嵌套再拆，返回时全部完成；
+  `Exec`（7.1）是它的 dyn 形式。
 - 已实现：`Executor::execute_ordered(tasks, each)`（缺省实现先收集再回调；`ThreadSingle` 跑一个回调一个；`ThreadMulti` 每个槽位
-  一个完成标志，调用线程按顺序等下一个、等的时候先帮自己这批再帮别的批）。子任务沿用原有的嵌套 `execute`。
+  一个完成标志，调用线程按顺序等下一个、等的时候先帮自己这批再帮别的批）。子任务用 `split` 嵌套拆分。

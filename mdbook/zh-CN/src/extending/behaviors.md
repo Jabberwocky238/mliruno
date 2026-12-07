@@ -1,0 +1,125 @@
+# 行为与改写规则
+
+除了 trait 位，现有 pass 对你的 op 一无所知。要让它们理解你的 op，就为 op 结构体实现相应的**行为**，并登记进 pass 实例。
+
+## 先用 trait 位
+
+很多问题只靠位就能回答；在 `traits(..)` 里声明：
+
+| 位 | 对 pass 的影响 |
+| --- | --- |
+| `NoMemoryEffect`（或 `Pure` 一类的组合） | DCE 可以删掉结果没人用的 op，CSE 可以合并 |
+| `HasRecursiveMemoryEffects` | 副作用 = 内部各 op 的并集 |
+| `IsTerminator`、`ReturnLike` | 块结构、region 控制流 |
+| `IsCommutative` | canonicalize 把常量挪到右边 |
+| `IsolatedFromAbove` | op 可以被借出、并行处理 |
+| `ConstantLike` | 折叠与 CSE 把它当常量 |
+
+只有位不够时才实现行为。
+
+## 实现一个行为
+
+例子：store 一类 op 的副作用。
+
+```rust
+use mliruno::context::OpId;
+use mliruno::format::SsaCfg;
+use mliruno::pass::{Effect, Effects};
+
+impl<'a> Effects<'a> for MyStore {
+    fn effects(&self, _ssa: &SsaCfg<'a>, _op: OpId, out: &mut Vec<Effect>) {
+        out.push(Effect::write(self.addr));
+    }
+}
+```
+
+登记进需要看到它的 pass：
+
+```rust
+let mut dce = DeadCodeElimination::new();
+dce.effects_mut().add::<MyStore>();
+
+let mut cse = CommonSubexpressionElimination::new();
+cse.effects_mut().add::<MyStore>();
+
+let mut canon = Canonicalize::new();
+canon.behaviors_mut().effects_mut().add::<MyStore>();
+```
+
+每个 pass 持有自己的表，所以同一个程序里的两条流水线可以看到不同的 op 集合。
+
+## 现有的行为
+
+| 行为 | trait | 表 | 回答什么 |
+| --- | --- | --- | --- |
+| 副作用 | `Effects` | `EffectsTable` | op 读、写、分配、释放了什么 |
+| 折叠 | `Fold`、`Materialize` | `FoldTable` | 折成常量 / 已有值；为方言建常量 op |
+| 跳转 | `Branch` | `BranchTable` | 哪些 operand 传给哪个 successor 的块参数 |
+| region 控制流 | `RegionBranch`、`RegionTerminator` | `RegionBranchTable` | 控制如何进入、循环、离开 region（`scf.for`、`scf.if`……） |
+| 内存槽提升 | `Allocation`、`SlotAccess` | `PromoteTable` | 哪些 op 分配 / 读 / 写可提升的槽（mem2reg） |
+| 全局数据 | `GlobalData`（在 `mlirtarget`） | `DataTable` | 全局量的字节、符号与节（目标文件输出） |
+
+`Behaviors` 把副作用、折叠、跳转、region 跳转四张表打包，给需要全部的 pass 用；`Behaviors::upstream()` 登记全部上游实现。
+
+## 折叠
+
+```rust
+use mliruno::context::Attribute;
+use mliruno::pass::{Fold, Folded};
+
+impl<'a> Fold<'a> for SatAdd {
+    /// `consts[i]`：第 i 个 operand 是常量时它的值
+    fn fold(&self, _ssa: &SsaCfg<'a>, _op: OpId, consts: &[Option<&Attribute<'a>>]) -> Option<Vec<Folded>> {
+        match consts {
+            [_, Some(rhs)] if is_zero(rhs) => Some(vec![Folded::Value(self.lhs)]),   // x + 0 → x
+            [Some(a), Some(b)] => Some(vec![Folded::Attr(sat_add_const(a, b)?)]),    // 两个都是常量
+            _ => None,                                                              // 折不动
+        }
+    }
+}
+canon.behaviors_mut().fold_mut().add::<SatAdd>();
+```
+
+`fold` 对每个结果返回已有的值或常量属性。常量由方言的 `Materialize` 实现变回 op。可选的 `fold_in_place` 可以改为返回修改后的
+op 副本，例如合并了常量 operand 之后。上面的 `is_zero`、`sat_add_const` 是你自己的辅助函数。
+
+## 改写规则
+
+规则是独立的单元，带根 op 类型和优先级。它只通过 `Rewriter` 修改 IR，`Rewriter` 记下每处改动，驱动据此知道要重新查看哪些 op。
+
+```rust
+use mliruno::context::OpId;
+use mliruno::pass::{Rewriter, Rule};
+
+/// sat_add(x, 0) → x
+pub struct SatAddZero;
+
+impl<'a> Rule<'a> for SatAddZero {
+    type Root = SatAdd;
+    const BENEFIT: u16 = 1;
+
+    fn rewrite(&self, r: &SatAdd, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Some(c) = rw.constant(r.rhs) else { return false };   // 不匹配 → 什么都不改
+        if !is_zero(&c) { return false }
+        rw.replace(op, &[r.lhs]);
+        true
+    }
+}
+
+let mut canon = Canonicalize::new();
+canon.rules_mut().add(SatAddZero);
+```
+
+常用的 `Rewriter` 方法：`def::<T>(value)`（定义该值的 op，取成结构体）、`constant(value)`、`create(&t, before)` / `create_at(&t, at)`、
+`update`、`replace`、`replace_all_uses`、`erase`、`inline_region_before`、`split_block`、`merge_blocks`、`clone_region`。
+
+规矩：
+
+- 规则不匹配时返回 `false`，**不做任何改动**。
+- 新 op 从结构体建（`rw.create(&MulAcc { .. }, op)`），不从原始 `Operation` 建。
+- 规则会在不同函数上并发运行：规则结构体里不能有共享的可变状态。
+
+## 代码放哪里
+
+在 mliruno 内部，行为实现放在 `mlirpass/src/behaviors/<行为>/<方言>.rs`，每个文件一个登记函数，由 `upstream()` 调用。
+在你自己的 crate 里照此办理：为你的方言每个行为写一个 `register(&mut XTable)`，在构建 pass 的地方调用。
