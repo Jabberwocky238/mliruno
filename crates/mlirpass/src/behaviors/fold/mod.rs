@@ -79,6 +79,17 @@ pub trait Materialize<'a>: Op<'a> + Sized {
     fn materialize(value: &Attribute<'static>, ty: &Type<'a>) -> Option<Self>;
 }
 
+/// 先折叠，折不动再原地改写：折出结果为 `Err`，否则为原地改写后的 op（没改动为 `None`）
+fn fold_consts<'a, T: Fold<'a>>(t: &T, ssa: &SsaCfg<'a>, op: OpId, consts: &[Option<&Attribute<'a>>]) -> Result<Option<T>, Vec<Folded>> {
+    match t.fold(ssa, op, consts) {
+        Some(r) => Err(r),
+        None => Ok(t.fold_in_place(ssa, op, consts)),
+    }
+}
+
+/// 操作数个数不超过它时，折叠用的常量表放在栈上
+const SMALL: usize = 4;
+
 pub trait FoldHandler: Send + Sync {
     /// 没有常量操作数时折叠（常量 op 取自己的值）
     fn fold_alone(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<Vec<Folded>>;
@@ -104,12 +115,22 @@ impl<T: for<'a> Fold<'a>> FoldHandler for Typed<T> {
         let Some(t) = ssa.op(op).get::<T>() else { return FoldOutcome::None };
         let new = {
             let ssa = &*ssa;
-            let held: Vec<Option<Cow<'_, Attribute<'_>>>> = ssa.op(op).operands().iter().map(|&v| ssa.value(v).defining_op().and_then(|d| table.constant_ref(ctx, ssa, d))).collect();
-            let consts: Vec<Option<&Attribute<'_>>> = held.iter().map(|c| c.as_deref()).collect();
-            if let Some(r) = t.fold(ssa, op, &consts) {
-                return FoldOutcome::Replace(r);
+            let operands = ssa.op(op).operands();
+            let konst = |v: ValueId| ssa.value(v).defining_op().and_then(|d| table.constant_ref(ctx, ssa, d));
+            // 操作数不多时放在栈上，不分配
+            let r = if operands.len() <= SMALL {
+                let held: [Option<Cow<'_, Attribute<'_>>>; SMALL] = core::array::from_fn(|i| operands.get(i).and_then(|&v| konst(v)));
+                let consts: [Option<&Attribute<'_>>; SMALL] = core::array::from_fn(|i| held[i].as_deref());
+                fold_consts(&t, ssa, op, &consts[..operands.len()])
+            } else {
+                let held: Vec<Option<Cow<'_, Attribute<'_>>>> = operands.iter().map(|&v| konst(v)).collect();
+                let consts: Vec<Option<&Attribute<'_>>> = held.iter().map(|c| c.as_deref()).collect();
+                fold_consts(&t, ssa, op, &consts)
+            };
+            match r {
+                Err(r) => return FoldOutcome::Replace(r),
+                Ok(new) => new,
             }
-            t.fold_in_place(ssa, op, &consts)
         };
         match new {
             Some(new) if ssa.op_mut(op).update(&new).is_ok() => FoldOutcome::InPlace,
@@ -385,6 +406,16 @@ fn idempotent(ctx: &Context, ssa: &SsaCfg<'_>, op: OpId) -> Option<ValueId> {
 /// `IsCommutative`：把常量操作数稳定地挪到最后；有改动返回 `true`
 fn commutative(table: &FoldTable, ctx: &Context, ssa: &mut SsaCfg<'_>, op: OpId) -> bool {
     if !ctx.has_trait(ssa.op(op).data(), Traits::IS_COMMUTATIVE) {
+        return false;
+    }
+    // 常量操作数已经都在最后（多数情况）：不分配，直接返回
+    let konst = |v: ValueId| ssa.value(v).defining_op().is_some_and(|d| table.constant_ref(ctx, ssa, d).is_some());
+    let mut seen = false;
+    if ssa.op(op).operands().iter().all(|&v| {
+        let c = konst(v);
+        seen |= c;
+        c || !seen
+    }) {
         return false;
     }
     let vs = ssa.op(op).operands().to_vec();

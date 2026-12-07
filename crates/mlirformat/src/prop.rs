@@ -44,6 +44,28 @@ fn default_attr(spec: &Slot) -> Option<Attribute<'static>> {
     })
 }
 
+/// `a` 是否就是缺省值对应的属性；方言属性不必现做一个来比（不分配），其余的说不准时为 `None`
+fn is_default(a: &Attribute<'_>, spec: &Slot) -> Option<bool> {
+    let Some(d) = spec.default else { return Some(false) };
+    let Some(ns) = spec.dialect else { return None };
+    if d.starts_with('#') {
+        return None;
+    }
+    let Attribute::Extended { ext, ty: None } = a else { return Some(false) };
+    let name = ns.split_once('<').map_or(ns, |(n, _)| n);
+    if *ext.name != *name || !ext.params.is_empty() {
+        return Some(false);
+    }
+    let Some(body) = ext.body.as_deref() else { return Some(false) };
+    // 同 `dialect_body`
+    Some(match (spec.default_body, ns.split_once('<')) {
+        (Some(b), _) => body == b,
+        (None, Some((_, mnemonic))) => body.strip_prefix('<').and_then(|r| r.strip_suffix('>')).and_then(|r| r.strip_prefix(mnemonic)).and_then(|r| r.strip_prefix(' ')) == Some(d),
+        (None, None) if d.starts_with('<') => body == d,
+        (None, None) => body.strip_prefix('<').and_then(|r| r.strip_suffix('>')) == Some(d),
+    })
+}
+
 /// 属性字段的值：从 `Operation` 读、写回、custom 形式的读与写、是否“出现”（可选组的锚点）
 #[allow(clippy::result_unit_err)]
 pub trait PropValue: Sized {
@@ -196,7 +218,18 @@ impl PropValue for Attribute<'static> {
 
 impl PropValue for Option<Attribute<'static>> {
     fn from_attr(a: Option<&Attribute<'_>>, spec: &Slot) -> Result<Self, ()> {
-        Ok(a.map(|a| a.clone().into_static()).or_else(|| default_attr(spec)))
+        // 等于默认值时直接用现做的默认值（字符串是静态的），不把借自 IR 的字符串逐个复制成静态的
+        Ok(match a {
+            None => default_attr(spec),
+            Some(a) => match is_default(a, spec) {
+                Some(true) => default_attr(spec),
+                Some(false) => Some(a.clone().into_static()),
+                None => {
+                    let d = default_attr(spec);
+                    if d.as_ref() == Some(a) { d } else { Some(a.clone().into_static()) }
+                }
+            },
+        })
     }
 
     fn to_attr(&self, spec: &Slot) -> Option<Attribute<'static>> {

@@ -74,6 +74,7 @@ impl Traits {
 }
 
 /// [`Traits`] 中各名字的固定位号（按上面列出的顺序）：查 trait 时不必经散列表；不在其中的名字返回 `None`
+#[inline(always)]
 pub(crate) fn known_bit(name: &str) -> Option<u32> {
     match name {
         "AffineScope" => Some(0),

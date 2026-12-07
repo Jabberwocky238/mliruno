@@ -50,12 +50,15 @@ fn nested(ssa: &SsaCfg<'_>, o: OpId, skip: &IdSet<OpId>) -> Vec<RegionId> {
 
 /// 从 `entry` 出发的 CFG 后序（后继按顺序先走第一个；同 `llvm::post_order`）
 fn post_order(ssa: &SsaCfg<'_>, entry: BlockId) -> Vec<BlockId> {
-    let mut seen = HashSet::from([entry]);
+    let succ = |b: BlockId, i: usize| ssa.block(b).last_op().and_then(|t| ssa.op(t).successors().get(i).copied());
+    if succ(entry, 0).is_none() {
+        return vec![entry];
+    }
+    let mut seen = IdSet::from_iter([entry]);
     let mut out = Vec::new();
     let mut stack = vec![(entry, 0usize)];
     while let Some(&mut (b, ref mut i)) = stack.last_mut() {
-        let succ = successors(ssa, b);
-        if let Some(&s) = succ.get(*i) {
+        if let Some(s) = succ(b, *i) {
             *i += 1;
             if seen.insert(s) {
                 stack.push((s, 0));
@@ -89,6 +92,16 @@ fn insert(work: &mut Vec<RegionId>, r: RegionId) {
     }
 }
 
+/// 块 `b` 里各 op 的 region 放进 `work`（`skip` 中的 op 不进入）
+fn push_nested(ssa: &SsaCfg<'_>, b: BlockId, skip: &IdSet<OpId>, work: &mut Vec<RegionId>) {
+    for o in ssa.block(b).ops() {
+        let rs = ssa.op(o).regions();
+        if !rs.is_empty() && !skip.contains(&o) {
+            work.extend_from_slice(rs);
+        }
+    }
+}
+
 /// 删不可达块；删了返回 `true`
 pub(super) fn erase_unreachable_blocks(ssa: &mut SsaCfg<'_>, regions: &[RegionId], skip: &IdSet<OpId>) -> bool {
     let mut work = regions.to_vec();
@@ -97,9 +110,7 @@ pub(super) fn erase_unreachable_blocks(ssa: &mut SsaCfg<'_>, regions: &[RegionId
         let blocks = ssa.region(r).blocks().to_vec();
         let Some(&entry) = blocks.first() else { continue };
         if blocks.len() == 1 {
-            for o in ssa.block(entry).ops().collect::<Vec<_>>() {
-                work.extend(nested(ssa, o, skip));
-            }
+            push_nested(ssa, entry, skip, &mut work);
             continue;
         }
         let mut reachable = HashSet::from([entry]);
@@ -117,9 +128,7 @@ pub(super) fn erase_unreachable_blocks(ssa: &mut SsaCfg<'_>, regions: &[RegionId
                 dead.push(b);
                 continue;
             }
-            for o in ssa.block(b).ops().collect::<Vec<_>>() {
-                work.extend(nested(ssa, o, skip));
-            }
+            push_nested(ssa, b, skip, &mut work);
         }
         if !dead.is_empty() {
             ssa.erase_blocks(&dead);
@@ -212,9 +221,10 @@ impl Simplifier<'_> {
         let Some(&entry) = ssa.region(r).blocks().first() else { return };
         for b in post_order(ssa, entry) {
             // 先看块里的 op 再看块参数：尽量先看使用再看定义
-            let ops: Vec<OpId> = ssa.block(b).ops().collect();
-            for o in ops.into_iter().rev() {
+            let mut at = ssa.block(b).last_op();
+            while let Some(o) = at {
                 self.propagate_op(ssa, o, live);
+                at = ssa.op(o).prev();
             }
             if b == entry {
                 continue;
@@ -228,14 +238,17 @@ impl Simplifier<'_> {
     }
 
     fn propagate_op(&self, ssa: &SsaCfg<'_>, o: OpId, live: &mut Live) {
-        for r in nested(ssa, o, self.skip) {
-            self.propagate_region(ssa, r, live);
+        let rs = ssa.op(o).regions();
+        if !rs.is_empty() && !self.skip.contains(&o) {
+            for &r in rs {
+                self.propagate_region(ssa, r, live);
+            }
         }
         if self.ctx.has_trait(ssa.op(o).data(), Traits::IS_TERMINATOR) {
             // 终结符总是活的；不知道它传给后继什么时，后继的块参数都算活
             live.op(o);
             if !self.behaviors.branch().is_branch(ssa, o) {
-                for s in ssa.op(o).successors().to_vec() {
+                for &s in ssa.op(o).successors() {
                     for &a in ssa.block(s).args() {
                         live.value(ssa, a);
                     }
@@ -257,9 +270,7 @@ impl Simplifier<'_> {
 
     /// 有活的使用者就活；终结符传给后继的操作数，只在对应的块参数活着时算
     fn process_value(&self, ssa: &SsaCfg<'_>, v: ValueId, live: &mut Live) {
-        let mut users: Vec<OpId> = ssa.value(v).uses().iter().map(|u| u.op).collect();
-        users.dedup();
-        let proved = users.into_iter().any(|u| live.ops.contains(&u) && self.live_uses_in(ssa, v, u, live) > 0);
+        let proved = ssa.value(v).uses().iter().any(|u| live.ops.contains(&u.op) && self.live_uses_in(ssa, v, u.op, live) > 0);
         if proved {
             live.value(ssa, v);
         }
@@ -292,15 +303,17 @@ impl Simplifier<'_> {
             if !single && let Some(t) = ssa.block(b).last_op() {
                 self.erase_successor_operands(ssa, t, live);
             }
-            let ops: Vec<OpId> = ssa.block(b).ops().collect();
-            for o in ops.into_iter().rev() {
+            let mut at = ssa.block(b).last_op();
+            while let Some(o) = at {
                 if !live.ops.contains(&o) {
                     dead.push(o);
-                } else {
-                    for nr in nested(ssa, o, self.skip) {
+                } else if !self.skip.contains(&o) {
+                    for k in 0..ssa.op(o).regions().len() {
+                        let nr = ssa.op(o).regions()[k];
                         self.collect_dead(ssa, nr, live, dead, visited);
                     }
                 }
+                at = ssa.op(o).prev();
             }
         }
         visited.push((r, order));

@@ -16,7 +16,7 @@
 
 
 
-use mlircontext::{Attribute, BlockId, Context, IdMap, IdSet, IntoStatic, OpId, Traits, Type};
+use mlircontext::{Attribute, BlockId, Context, IdMap, IdSet, OpId, Traits, Type};
 use mlirformat::{At, Dialects, Exec, SsaCfg};
 
 use super::simplify_regions::{Simplifier, erase_unreachable_blocks};
@@ -99,6 +99,7 @@ impl Pass for Canonicalize {
             work: Worklist::default(),
             known: Known::default(),
             skip,
+            reachable: false,
         };
         for _ in 0..MAX_ITERATIONS {
             if !d.iteration(ssa) {
@@ -186,7 +187,7 @@ impl Worklist {
 /// 本轮登记的常量：按所在入口块分桶（值、类型、常量 op，保持登记次序），另记全部已登记的常量 op
 #[derive(Default)]
 struct Known<'a> {
-    by_block: IdMap<BlockId, Vec<(Attribute<'static>, Type<'a>, OpId)>>,
+    by_block: IdMap<BlockId, Vec<(Attribute<'a>, Type<'a>, OpId)>>,
     ops: IdSet<OpId>,
 }
 
@@ -206,6 +207,8 @@ struct Driver<'p, 'a> {
     known: Known<'a>,
     /// 已经各自规范化过的隔离子 op：不进入它们
     skip: IdSet<OpId>,
+    /// 不可达块已经删干净（上一轮的区域化简之后没改过 IR）
+    reachable: bool,
 }
 
 impl<'a> Driver<'_, 'a> {
@@ -231,7 +234,8 @@ impl<'a> Driver<'_, 'a> {
             self.work.reverse();
         }
         let regions = ssa.op(self.root).regions().to_vec();
-        let mut changed = erase_unreachable_blocks(ssa, &regions, &self.skip);
+        // 上一轮最后的区域化简刚删过不可达块，之后没再改 IR（合并相同块会改 CFG，那时照删）
+        let mut changed = !self.reachable && erase_unreachable_blocks(ssa, &regions, &self.skip);
         while let Some(o) = self.work.pop() {
             if !ssa.op(o).exists() {
                 continue;
@@ -271,7 +275,9 @@ impl<'a> Driver<'_, 'a> {
             behaviors: &self.pass.behaviors,
             skip: &self.skip,
         };
-        changed |= s.simplify(ssa, &regions, self.pass.simplify == RegionSimplify::Aggressive);
+        let merge = self.pass.simplify == RegionSimplify::Aggressive;
+        changed |= s.simplify(ssa, &regions, merge);
+        self.reachable = !merge;
         changed
     }
 
@@ -291,7 +297,7 @@ impl<'a> Driver<'_, 'a> {
             let ty = ssa.value(ssa.op(o).result(0)).ty();
             match self.known.by_block.get(&block).and_then(|cs| cs.iter().find(|c| c.0 == *a && c.1 == *ty)) {
                 Some(c) => Ok(c.2),
-                None => Err((a.into_owned().into_static(), ty.clone())),
+                None => Err((a.into_owned(), ty.clone())),
             }
         };
         let (a, ty) = match found {

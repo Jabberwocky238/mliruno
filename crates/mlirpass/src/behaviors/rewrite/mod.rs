@@ -70,6 +70,9 @@ pub struct Rewriter<'s, 'a> {
     dialects: &'s Dialects,
     behaviors: &'s Behaviors,
     log: Vec<Change>,
+    /// 本次 [`RuleTable::apply`] 里算过的 region 分支数据流（op 与结果）：同一个根上的几条通用规则共用；
+    /// 规则匹配不上时不改 IR，所以在一次 `apply` 之内一直有效
+    branch_map: Option<(OpId, Option<region_branch::BranchMap>)>,
     /// 转换开始前就有的 `builtin.unrealized_conversion_cast`（升序）：物化时不复用（同 MLIR：转换驱动只复用自己物化的）
     old_casts: &'s [OpId],
 }
@@ -82,6 +85,7 @@ impl<'s, 'a> Rewriter<'s, 'a> {
             dialects,
             behaviors,
             log: Vec::new(),
+            branch_map: None,
             old_casts: &[],
         }
     }
@@ -320,12 +324,14 @@ impl<'s, 'a> Rewriter<'s, 'a> {
 
     /// 删掉 `op`（连同 region 里的 op）
     pub fn erase(&mut self, op: OpId) {
-        let ops: Vec<OpId> = self.ssa.op(op).preorder().collect();
+        // 没有 region 的 op（多数）不必走前序；有 region 时按"在不在 op 之内"判断，不在列表里线性查找
+        let leaf = self.ssa.op(op).regions().is_empty();
+        let ops: Vec<OpId> = if leaf { alloc::vec![op] } else { self.ssa.op(op).preorder().collect() };
         let mut revisit = Vec::new();
         for &x in &ops {
             for &v in self.ssa.op(x).operands() {
                 let Some(d) = self.ssa.value(v).defining_op() else { continue };
-                if ops.contains(&d) {
+                if d == op || (!leaf && self.ssa.op(d).ancestors().any(|a| a == op)) {
                     continue;
                 }
                 // 删掉 x 后这个值最多还剩一个使用者：它可能可以删掉，或有新的化简机会
@@ -414,6 +420,9 @@ impl RuleTable {
     }
 
     pub(crate) fn apply(&self, op: OpId, rw: &mut Rewriter<'_, '_>) -> bool {
-        self.rules.all(rw.ssa().op(op).data().name()).iter().any(|h| h.apply(op, rw))
+        rw.branch_map = None;
+        let done = self.rules.all(rw.ssa().op(op).data().name()).iter().any(|h| h.apply(op, rw));
+        rw.branch_map = None;
+        done
     }
 }

@@ -4,6 +4,7 @@
 //! 每条规则按根 op 类型 `T` 泛型，由用到它的方言为自己的 op 逐个登记（MLIR 里也是按 op 名登记的）；
 //! 数据流从 [`RegionBranchTable`](crate::RegionBranchTable) 查。
 
+use alloc::rc::Rc;
 use alloc::vec::Vec;
 use core::marker::PhantomData;
 use std::collections::HashSet;
@@ -15,11 +16,24 @@ use super::super::region_branch::{Operand, Point, Successor, invert};
 use super::{Rewriter, Rule};
 use crate::BranchCx;
 
-/// 后继操作数 → 后继输入（按 MLIR 的 `getSuccessorRegions`，不看操作数的常量）
-fn mapping(rw: &Rewriter<'_, '_>, op: OpId) -> Option<Vec<(Operand, Vec<ValueId>)>> {
-    let konst = |v| rw.behaviors().fold().constant_attr(rw.ctx(), rw.ssa(), v);
-    let cx = BranchCx::new(rw.ssa(), &konst, false);
-    rw.behaviors().region().operand_inputs(&cx, op)
+/// 后继操作数 → 后继输入
+pub(super) type BranchMap = Rc<Vec<(Operand, Vec<ValueId>)>>;
+
+/// 后继操作数 → 后继输入（按 MLIR 的 `getSuccessorRegions`，不看操作数的常量）；只在规则开头、改 IR 之前调用，
+/// 同一次 `RuleTable::apply` 里重复的查询直接取上次的结果
+fn mapping(rw: &mut Rewriter<'_, '_>, op: OpId) -> Option<BranchMap> {
+    if let Some((o, m)) = &rw.branch_map
+        && *o == op
+    {
+        return m.clone();
+    }
+    let m = {
+        let konst = |v| rw.behaviors().fold().constant_attr(rw.ctx(), rw.ssa(), v);
+        let cx = BranchCx::new(rw.ssa(), &konst, false);
+        rw.behaviors().region().operand_inputs(&cx, op).map(Rc::new)
+    };
+    rw.branch_map = Some((op, m.clone()));
+    m
 }
 
 /// 值所在的块
@@ -198,7 +212,7 @@ impl<'a, T: for<'b> Op<'b>> Rule<'a> for RemoveDeadSuccessorInputs<T> {
                 parent.len() - 1
             }
         };
-        for (_, inputs) in &map {
+        for (_, inputs) in map.iter() {
             let first = index(inputs[0], &mut members, &mut parent);
             for &v in &inputs[1..] {
                 let k = index(v, &mut members, &mut parent);
