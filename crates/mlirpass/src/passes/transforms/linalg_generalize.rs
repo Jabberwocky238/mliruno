@@ -22,12 +22,12 @@ use super::Canonicalize;
 use crate::{Pass, PassCx, PassError, RuleTable};
 
 /// 命名 op 的部件（取出时拷贝成自有的）
-struct Parts {
-    inputs: Vec<ValueId>,
-    outputs: Vec<ValueId>,
-    maps: Option<Vec<AffineMap>>,
-    region: RegionId,
-    result_tensors: Vec<Type<'static>>,
+pub(super) struct Parts {
+    pub(super) inputs: Vec<ValueId>,
+    pub(super) outputs: Vec<ValueId>,
+    pub(super) maps: Option<Vec<AffineMap>>,
+    pub(super) region: RegionId,
+    pub(super) result_tensors: Vec<Type<'static>>,
 }
 
 /// 表里的一项：知道具体类型 `T`，取出结构体后读部件
@@ -40,7 +40,7 @@ struct Typed<T>(PhantomData<fn() -> T>);
 impl<T: for<'a> Op<'a> + NamedStructured> Handler for Typed<T> {
     fn parts(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<Parts> {
         let t = ssa.get::<T>(op)?;
-        let p = t.parts();
+        let p = t.parts(ssa);
         Some(Parts { inputs: p.inputs.to_vec(), outputs: p.outputs.to_vec(), maps: p.maps, region: p.region, result_tensors: p.result_tensors.to_vec() })
     }
 }
@@ -62,6 +62,11 @@ impl GeneralizeTable {
         let name = alloc::format!("{}.{}", <T as Op<'static>>::DIALECT, <T as Op<'static>>::NAME);
         self.by_name.insert(name, Box::new(Typed::<T>(PhantomData)));
         self
+    }
+
+    /// `op` 是登记过的命名 op 时取出它的部件
+    pub(super) fn parts(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<Parts> {
+        self.by_name.get(ssa.name(op))?.parts(ssa, op)
     }
 
     /// 登记了上游 linalg 全部命名 op 的表
@@ -107,6 +112,7 @@ impl GeneralizeTable {
         t.add::<linalg::DepthwiseConv3dNcdhwCdhw>();
         t.add::<linalg::DepthwiseConv3dNdhwcDhwc>();
         t.add::<linalg::DepthwiseConv3dNdhwcDhwcm>();
+        t.add::<linalg::Broadcast>();
         t.add::<linalg::Div>();
         t.add::<linalg::Elementwise>();
         t.add::<linalg::DivUnsigned>();
@@ -152,6 +158,7 @@ impl GeneralizeTable {
         t.add::<linalg::Square>();
         t.add::<linalg::Sub>();
         t.add::<linalg::Tanh>();
+        t.add::<linalg::Transpose>();
         t.add::<linalg::Vecmat>();
         t
     }
@@ -192,7 +199,7 @@ impl Pass for LinalgGeneralize {
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, exec: &dyn Exec) -> Result<(), PassError> {
         let work: Vec<OpId> = ssa.preorder(root).filter(|&o| o != root && self.table.by_name.get(ssa.name(o)).is_some()).collect();
         for op in work {
-            let Some(parts) = self.table.by_name.get(ssa.name(op)).and_then(|h| h.parts(ssa, op)) else { continue };
+            let Some(parts) = self.table.parts(ssa, op) else { continue };
             generalize(cx, ssa, op, parts);
         }
         self.driver.run(cx, ssa, root, exec)
@@ -205,11 +212,12 @@ fn rank(ssa: &SsaCfg<'_>, v: ValueId) -> u32 {
 }
 
 /// `#linalg.iterator_type<kind>`
-fn iterator(kind: &str) -> Attribute<'static> {
+pub(super) fn iterator(kind: &str) -> Attribute<'static> {
     Attribute::Extended { ext: Box::new(Extended { name: Str::from("linalg.iterator_type"), body: Some(Str::from(alloc::format!("<{kind}>"))), params: Vec::new() }), ty: None }
 }
 
-fn generalize(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId, p: Parts) {
+/// 把命名 op `op`（部件 `p`）换成 `linalg.generic`
+pub(super) fn generalize(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId, p: Parts) {
     let maps = p.maps.unwrap_or_else(|| {
         let n = p.outputs.first().map_or(0, |&o| rank(ssa, o));
         p.inputs.iter().chain(&p.outputs).map(|&v| if rank(ssa, v) == 0 { AffineMap { dims: n, syms: 0, results: Vec::new() } } else { AffineMap::identity(n) }).collect()

@@ -123,7 +123,7 @@ impl NamedParts<'_> {
 
 /// 命名 op（matmul、conv、fill ..）：给出结构化部件
 pub trait NamedStructured {
-    fn parts(&self) -> NamedParts<'_>;
+    fn parts(&self, ssa: &SsaCfg<'_>) -> NamedParts<'_>;
 }
 
 /// `[affine_map<..>, ..]` 是否等于缺省的 `defaults`（按结构比较）

@@ -356,7 +356,7 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
         }
 
         impl ::mliruno::format::dialects::linalg::NamedStructured for #ident {
-            fn parts(&self) -> ::mliruno::format::dialects::linalg::NamedParts<'_> {
+            fn parts(&self, _: &::mliruno::format::SsaCfg<'_>) -> ::mliruno::format::dialects::linalg::NamedParts<'_> {
                 ::mliruno::format::dialects::linalg::NamedParts {
                     inputs: &self.inputs,
                     outputs: &self.outputs,

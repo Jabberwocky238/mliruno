@@ -101,7 +101,7 @@ impl IRPrint for Elementwise {
 
 /// generalize 用：maps 为写了的或缺省的（各操作数取输出秩的恒等）
 impl NamedStructured for Elementwise {
-    fn parts(&self) -> NamedParts<'_> {
+    fn parts(&self, _: &SsaCfg<'_>) -> NamedParts<'_> {
         NamedParts {
             inputs: &self.inputs,
             outputs: &self.outputs,
