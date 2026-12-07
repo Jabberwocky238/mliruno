@@ -1000,9 +1000,13 @@ impl<'a> Fold<'a> for vector::TransferReadOp {
         }
     }
 
+    /// 见 `fold_transfer`；再把 `memref.cast` / 可并入的 `tensor.cast` 的源直接当基址（MLIR `foldMemRefCast`、`foldTensorCast`）
     fn fold_in_place(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Self> {
-        let (in_bounds, mask, permutation_map) = fold_transfer(ssa, self.base, &self.indices, &self.mask, &self.permutation_map, &self.in_bounds, &self.vector)?;
-        Some(Self { in_bounds, mask, permutation_map, ..self.clone() })
+        if let Some((in_bounds, mask, permutation_map)) = fold_transfer(ssa, self.base, &self.indices, &self.mask, &self.permutation_map, &self.in_bounds, &self.vector) {
+            return Some(Self { in_bounds, mask, permutation_map, ..self.clone() });
+        }
+        let base = super::memref::cast_source(ssa, self.base).or_else(|| super::tensor::foldable_cast_source(ssa, self.base))?;
+        Some(Self { base, ..self.clone() })
     }
 }
 
@@ -1046,7 +1050,10 @@ impl<'a> Fold<'a> for vector::TransferWriteOp {
 
     fn fold_in_place(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Self> {
         let vty = ssa.value_type(self.value_to_store).clone();
-        let (in_bounds, mask, permutation_map) = fold_transfer(ssa, self.base, &self.indices, &self.mask, &self.permutation_map, &self.in_bounds, &vty)?;
-        Some(Self { in_bounds, mask, permutation_map, ..self.clone() })
+        if let Some((in_bounds, mask, permutation_map)) = fold_transfer(ssa, self.base, &self.indices, &self.mask, &self.permutation_map, &self.in_bounds, &vty) {
+            return Some(Self { in_bounds, mask, permutation_map, ..self.clone() });
+        }
+        let base = super::memref::cast_source(ssa, self.base)?;
+        Some(Self { base, ..self.clone() })
     }
 }

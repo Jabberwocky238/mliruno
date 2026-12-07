@@ -54,7 +54,7 @@ fn ranked(ty: &Type<'_>) -> bool {
 }
 
 /// MLIR `foldMemRefCast`：`v` 由 `memref.cast` 得来、且 cast 的源不是无秩 memref 时，cast 的源
-fn cast_source(ssa: &SsaCfg<'_>, v: ValueId) -> Option<ValueId> {
+pub(super) fn cast_source(ssa: &SsaCfg<'_>, v: ValueId) -> Option<ValueId> {
     let c = ssa.get::<memref::CastOp>(ssa.defining_op(v)?)?;
     ranked(ssa.value_type(c.source)).then_some(c.source)
 }

@@ -60,7 +60,8 @@ pub(super) fn register(t: &mut RuleTable) {
         .add(MaskedStoreFolder)
         .add(ExpandLoadFolder)
         .add(CompressStoreFolder)
-        .add(StepCompareFolder);
+        .add(StepCompareFolder)
+        .add(FoldWaw);
 }
 
 /// 值 `v` 是整数常量（标量）时的值
@@ -1530,4 +1531,53 @@ impl<'a> Rule<'a> for StepCompareFolder {
         }
         false
     }
+}
+
+/// 同一 tensor 上后写覆盖前写（下标、遮罩、类型、映射都相同）：前写没用，后写直接写进前写的基址；
+/// 中间隔着只有一处用、下标不相交的写也行（改最靠前的那个的基址）。MLIR `FoldWaw`
+struct FoldWaw;
+
+impl<'a> Rule<'a> for FoldWaw {
+    type Root = vector::TransferWriteOp;
+
+    fn rewrite(&self, r: &vector::TransferWriteOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let base_ty = rw.ssa().value_type(r.base).clone().into_static();
+        if base_ty.shaped().is_none_or(|s| s.kind != mlircontext::ShapedKind::Tensor) {
+            return false;
+        }
+        let vty = rw.ssa().value_type(r.value_to_store).clone().into_static();
+        let (mut modify, mut modify_op) = (r.clone(), op);
+        let mut cur = r.base;
+        while let Some(d) = rw.ssa().defining_op(cur) {
+            let Some(w) = rw.ssa().get::<vector::TransferWriteOp>(d) else { break };
+            if w.indices == r.indices && w.mask == r.mask && *rw.ssa().value_type(w.value_to_store) == vty && w.permutation_map == r.permutation_map {
+                modify.base = w.base;
+                rw.update(modify_op, &modify);
+                return true;
+            }
+            if *rw.ssa().value_type(w.value_to_store) != vty || !disjoint_constant_indices(rw, &w.indices, &r.indices, &vty, &base_ty) || rw.ssa().uses(cur).len() != 1 {
+                break;
+            }
+            (modify, modify_op) = (w.clone(), d);
+            cur = w.base;
+        }
+        false
+    }
+}
+
+/// 两个 transfer 的下标肯定不相交（只看常量下标，MLIR `isDisjointTransferIndices` 不查值域的部分）
+fn disjoint_constant_indices(rw: &Rewriter<'_, '_>, a: &[ValueId], b: &[ValueId], vector: &Type<'_>, base: &Type<'_>) -> bool {
+    let Some(vshape) = vector.dims() else { return false };
+    let Some(lead) = base.dims().map(|d| d.len()).and_then(|n| n.checked_sub(vshape.len())) else { return false };
+    for (i, (&x, &y)) in a.iter().zip(b).enumerate() {
+        let (Some(cx), Some(cy)) = (arith_int(rw, x), arith_int(rw, y)) else { continue };
+        if i < lead {
+            if cx != cy {
+                return true;
+            }
+        } else if (cx - cy).abs() >= vshape[i - lead] {
+            return true;
+        }
+    }
+    false
 }

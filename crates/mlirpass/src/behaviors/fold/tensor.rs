@@ -74,7 +74,7 @@ impl<'a> Fold<'a> for tensor::DimOp {
 }
 
 /// `v` 由 `tensor.cast` 得来、且 cast 的源至少和结果一样静态时，cast 的源（MLIR 的 `canFoldIntoConsumerOp`）
-fn foldable_cast_source(ssa: &SsaCfg<'_>, v: ValueId) -> Option<ValueId> {
+pub(super) fn foldable_cast_source(ssa: &SsaCfg<'_>, v: ValueId) -> Option<ValueId> {
     let c = ssa.get::<tensor::CastOp>(ssa.defining_op(v)?)?;
     let (dest, src) = (ssa.value_type(v).dims()?, ssa.value_type(c.source).dims()?);
     let elem_ok = ssa.value_type(v).element_type() == ssa.value_type(c.source).element_type();
