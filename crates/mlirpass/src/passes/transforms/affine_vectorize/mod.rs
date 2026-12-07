@@ -19,6 +19,15 @@ mod pattern;
 mod reduction;
 mod vectorizer;
 
+use analysis::Analysis;
+use cursor::Cursor;
+use deps::Deps;
+use kind::Kind;
+use matched::Match;
+use pattern::Pattern;
+use reduction::Reduction;
+use vectorizer::Vectorizer;
+
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 
@@ -26,7 +35,6 @@ use mlircontext::OpId;
 use mlirformat::dialects::affine;
 use mlirformat::{Exec, SsaCfg};
 
-use super::{Analysis, Match, Pattern, Reduction, Vectorizer};
 use crate::{Behaviors, Pass, PassCx, PassError};
 
 /// 超向量化

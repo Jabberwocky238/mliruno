@@ -3,7 +3,7 @@
 use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
 
-use mlircontext::{AffineExpr, AffineMap, BlockId, Const, Dim, MemRefType, OpId, Type, ValueId, VectorType};
+use mlircontext::{AffineExpr, AffineMap, BlockId, MemRefType, OpId, ShapedType, Type, ValueId, VectorType};
 use mlirformat::dialects::{affine, arith};
 use mlirformat::{Def, SsaCfg};
 
