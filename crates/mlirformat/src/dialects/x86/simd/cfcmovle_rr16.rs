@@ -5,7 +5,7 @@ use alloc::vec;
 use mlircontext::ValueId;
 
 use super::super::reg::{Gpr};
-use super::super::sdm::{Args, Decoded, SdmInsn, Track};
+use super::super::sdm::{Args, Decoded, EncVariant, SdmInsn, Track};
 use super::super::vinsn::{Flags, Role, Vals, args, bind};
 use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 
@@ -13,9 +13,9 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.cfcmovle_rr16",
     generic_only,
-    mcfmt = "EVEX.128.66.MAP4.W0 4E /r",
-    asmfmt = "cfcmovle r16, r16",
-    op_en = "RM"
+    mcfmt = "EVEX.128.66.MAP4.W0.NF 4E /r | EVEX.128.66.MAP4.W0 4E /r (RM)",
+    asmfmt = "cfcmovle r16, r16 | cfcmovle r16, r16",
+    op_en = "MR"
 )]
 #[derive(PartialEq)]
 pub struct CfcmovleRr16 {
@@ -25,6 +25,9 @@ pub struct CfcmovleRr16 {
     pub src2: ValueId,
     /// 读的条件标志
     pub flags: ValueId,
+    /// 编码变体（0：最短）
+    #[attr]
+    pub enc: EncVariant,
     /// 结果寄存器
     #[dtype]
     pub dst: Gpr,
@@ -36,7 +39,7 @@ const FLAGS: Flags = Flags { read: true, write: false, uses: &[], defs: &[], kwb
 
 impl<'a> SdmInsn<'a> for CfcmovleRr16 {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {
-        let v = Vals { defs: vec![self.dst.to_type()], uses: vec![self.src1, self.src2, self.flags], ..Vals::default() };
+        let v = Vals { defs: vec![self.dst.to_type()], uses: vec![self.src1, self.src2, self.flags], enc: self.enc, ..Vals::default() };
         args(ROLES, FLAGS, &v, ssa, "x86.cfcmovle_rr16")
     }
 
@@ -44,6 +47,6 @@ impl<'a> SdmInsn<'a> for CfcmovleRr16 {
         let v = bind(Self::SDM, ROLES, FLAGS, d, ssa, p, "x86.cfcmovle_rr16")?;
         let mut u = v.uses.iter().copied();
         let mut t = v.defs.iter();
-        Ok(Self { src1: u.next().unwrap_or_default(), src2: u.next().unwrap_or_default(), flags: u.next().unwrap_or_default(), dst: t.next().and_then(|x| Gpr::from_type(x).ok()).unwrap_or_default(), ..Self::default() })
+        Ok(Self { src1: u.next().unwrap_or_default(), src2: u.next().unwrap_or_default(), flags: u.next().unwrap_or_default(), enc: v.enc, dst: t.next().and_then(|x| Gpr::from_type(x).ok()).unwrap_or_default(), ..Self::default() })
     }
 }

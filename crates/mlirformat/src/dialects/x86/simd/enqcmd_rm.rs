@@ -14,9 +14,10 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 #[mlir::op(
     "x86.enqcmd_rm",
     generic_only,
-    mcfmt = "67 F2 0F 38 F8 /r | F2 0F 38 F8 /r",
-    asmfmt = "enqcmd r32, m512 | enqcmd r64, m512",
+    mcfmt = "67 F2 0F 38 F8 /r | F2 0F 38 F8 /r | 67 EVEX.128.F2.MAP4.W0 F8 /r",
+    asmfmt = "enqcmd r32, m512 | enqcmd r64, m512 | enqcmd r32, m512",
     op_en = "RM",
+    disp8n = "1",
     traits(AttrSizedOperandSegments)
 )]
 #[derive(PartialEq)]

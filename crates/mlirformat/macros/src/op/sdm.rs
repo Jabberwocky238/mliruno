@@ -67,6 +67,8 @@ struct Vx {
     /// APX：EVEX.ND（新目的寄存器在 vvvv）、EVEX.NF（不写标志）
     nd: bool,
     nf: bool,
+    /// APX `ccmp` / `ctest` 的源条件码（`SC0`..`SC15`）
+    scc: Option<u8>,
 }
 
 /// Instruction 列的操作数
@@ -95,24 +97,26 @@ enum Opnd {
 /// Instruction 列里可写死的操作数（`<cl>`、`<xmm0>`、`<1>` …）
 const LITS: [&str; 15] = ["cl", "xmm0", "1", "al", "ax", "eax", "rax", "dx", "st", "es", "cs", "ss", "ds", "fs", "gs"];
 
-const MASK: u8 = 1;
-const ZERO: u8 = 2;
-const ER: u8 = 4;
-const SAE: u8 = 8;
+const MASK: u16 = 1;
+const ZERO: u16 = 2;
+const ER: u16 = 4;
+const SAE: u16 = 8;
 /// 与方言的 `sdm::NE64` 一致
-const NE64: u8 = 32;
+const NE64: u16 = 32;
 /// 行首写了 `{vex}`：只在汇编里写了这个前缀时用
-const FORCE: u8 = 16;
+const FORCE: u16 = 16;
 /// 行首写了 `{alt}`：编码取行时排在后面（与 llvm-mc 取同一种写法）
-const ALT: u8 = 64;
+const ALT: u16 = 64;
 /// 汇编要写 `{nf}`（同 `sdm::NFASM`）
-const NFASM: u8 = 128;
+const NFASM: u16 = 128;
+/// Opcode 列写了 `REX2`：总出 REX2 前缀（同 `sdm::REX2`）
+const REX2: u16 = 256;
 
 /// Instruction 列的一行
 struct AsmRow {
     mnemonic: String,
     ops: Vec<Opnd>,
-    deco: u8,
+    deco: u16,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -153,6 +157,8 @@ struct Row {
     is4: bool,
     /// `N.E.`：64 位模式里不能编码（只在 32 位模式用）
     ne64: bool,
+    /// `REX2`：总出 REX2 前缀
+    rex2: bool,
     /// 操作数宽度属性（16 位模式里 `66` 的有无据此翻转）：宽度前缀 `16:` / `32:`，或 `o16` / `o32`；0：与宽度无关
     osz: u8,
 }
@@ -192,7 +198,7 @@ fn vex_spec(t: &str) -> Result<Vx, String> {
         Some("EVEX") => (Esc::Evex, false),
         _ => return Err(format!("mcfmt: `{t}` 应以 VEX / XOP / EVEX 开头")),
     };
-    let mut v = Vx { esc, l: None, pp: 0, map: 0, w: None, nd: false, nf: false };
+    let mut v = Vx { esc, l: None, pp: 0, map: 0, w: None, nd: false, nf: false, scc: None };
     let mut has_l = false;
     for p in parts {
         match p {
@@ -210,6 +216,7 @@ fn vex_spec(t: &str) -> Result<Vx, String> {
             "MAP4" if esc == Esc::Evex => v.map = 4,
             "ND" if esc == Esc::Evex => v.nd = true,
             "NF" if esc == Esc::Evex => v.nf = true,
+            p if esc == Esc::Evex && p.strip_prefix("SC").and_then(|n| n.parse::<u8>().ok()).is_some_and(|n| n < 16) => v.scc = p[2..].parse().ok(),
             "MAP5" => v.map = 5,
             "MAP6" => v.map = 6,
             "08" | "09" | "0A" if xop => v.map = u8::from_str_radix(p, 16).unwrap_or(0),
@@ -302,6 +309,8 @@ fn asm_row(src: &str) -> Result<AsmRow, String> {
         joined = format!("{mn} {m2}");
         (mn, rest) = (&joined, r2);
     }
+    // APX `ccmp` / `ctest` 的 `{dfv}`：有没有看 Opcode 列的 `SCn`，这里只去掉
+    let rest = rest.trim_start().strip_prefix("{dfv}").unwrap_or(rest);
     let mut r = AsmRow { mnemonic: mn.to_ascii_lowercase(), ops: Vec::new(), deco };
     for part in rest.split(',').map(str::trim).filter(|p| !p.is_empty()) {
         let mut main = None;
@@ -350,16 +359,25 @@ fn row(src: &str, default_en: &Option<Vec<Slot>>) -> Result<Row, String> {
     // `B8+ rd` 与 `B8+rd` 同
     let norm = s.replace("+ ", "+");
     let toks: Vec<&str> = norm.split_whitespace().collect();
-    let legacy = Vx { esc: Esc::Legacy, l: None, pp: 0, map: 0, w: None, nd: false, nf: false };
-    let mut r = Row { size, prefix: Vec::new(), w: false, opcode: Vec::new(), plus: Plus::None, reg: RegField::None, imm: Imm::None, en, vx: legacy, is4: false, ne64: false, osz: if matches!(size, 16 | 32) { size } else { 0 } };
+    let legacy = Vx { esc: Esc::Legacy, l: None, pp: 0, map: 0, w: None, nd: false, nf: false, scc: None };
+    let mut r = Row { size, prefix: Vec::new(), w: false, opcode: Vec::new(), plus: Plus::None, reg: RegField::None, imm: Imm::None, en, vx: legacy, is4: false, ne64: false, rex2: false, osz: if matches!(size, 16 | 32) { size } else { 0 } };
     let mut i = 0;
-    if toks.first().is_some_and(|t| t.starts_with("VEX.") || t.starts_with("XOP.") || t.starts_with("EVEX.")) {
-        r.vx = vex_spec(toks[0])?;
+    // `67 EVEX....`：地址宽度由寄存器定（APX 的 `enqcmd` / `movdir64b`）；`67` 由内存操作数的 32 位寻址带出
+    if toks.first() == Some(&"67") && toks.get(1).is_some_and(|t| t.starts_with("EVEX.")) {
+        r.prefix.push(0x67);
         i = 1;
+    }
+    if toks.get(i).is_some_and(|t| t.starts_with("VEX.") || t.starts_with("XOP.") || t.starts_with("EVEX.")) {
+        r.vx = vex_spec(toks[i])?;
+        i += 1;
     }
     // 前缀：F0（`lock`）/ 67（地址宽度由寄存器定）/ 66 / F2 / F3，后面还跟着 opcode 字节
     while i + 1 < toks.len() && matches!(toks[i], "F0" | "67" | "66" | "F2" | "F3") && (toks[i + 1] == "REX.W" || hex(toks[i + 1].split('+').next().unwrap_or("")).is_some()) {
         r.prefix.push(hex(toks[i]).unwrap_or(0));
+        i += 1;
+    }
+    if toks.get(i) == Some(&"REX2") {
+        r.rex2 = true;
         i += 1;
     }
     if toks.get(i) == Some(&"REX.W") {
@@ -413,7 +431,7 @@ fn row(src: &str, default_en: &Option<Vec<Slot>>) -> Result<Row, String> {
         }
     }
     // Op/En 与 Opcode 列须对得上
-    if r.vx.esc != Esc::Legacy && (r.opcode.len() != 1 || r.plus != Plus::None || r.reg == RegField::None || r.w || !r.prefix.is_empty()) {
+    if r.vx.esc != Esc::Legacy && (r.opcode.len() != 1 || r.plus != Plus::None || r.reg == RegField::None || r.w || !(r.prefix.is_empty() || r.prefix == [0x67])) {
         return Err(format!("mcfmt: `{src}`：VEX / EVEX 行应为一个 opcode 字节加 ModRM"));
     }
     if r.is4 {
@@ -618,11 +636,15 @@ fn row_tokens(r: &Row, asm: Option<&AsmRow>, n: u8) -> TokenStream {
             };
             let (pp, map) = (r.vx.pp, r.vx.map);
             let (nd, nf) = (r.vx.nd, r.vx.nf);
-            quote!(super::sdm::Vx { esc: super::sdm::Esc::#esc, l: #l, pp: #pp, map: #map, w: #w, nd: #nd, nf: #nf })
+            let scc = match r.vx.scc {
+                Some(c) => quote!(Some(#c)),
+                None => quote!(None),
+            };
+            quote!(super::sdm::Vx { esc: super::sdm::Esc::#esc, l: #l, pp: #pp, map: #map, w: #w, nd: #nd, nf: #nf, scc: #scc })
         }
     };
     let (mnemonic, deco) = asm.map_or((String::new(), 0), |a| (a.mnemonic.clone(), a.deco));
-    let deco = deco | if r.ne64 { NE64 } else { 0 };
+    let deco = deco | if r.ne64 { NE64 } else { 0 } | if r.rex2 { REX2 } else { 0 };
     let osz = r.osz;
     let cc = format_ident!("{}", cc_alias(r, &mnemonic).map_or("None", |c| c.0));
     let ops = asm.map(|a| &a.ops[..]).unwrap_or(&[]).iter().map(|o| match *o {

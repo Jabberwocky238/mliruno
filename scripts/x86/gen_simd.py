@@ -85,12 +85,25 @@ def simp(v):
 LOCKABLE = {"add", "adc", "and", "btc", "btr", "bts", "cmpxchg", "cmpxchg8b", "cmpxchg16b", "dec", "inc", "neg", "not", "or", "sbb", "sub", "xadd", "xchg", "xor"}
 # 条件码（opcode 低 4 位）的助记符写法，同 LLVM
 CONDS = ["o", "no", "b", "ae", "e", "ne", "be", "a", "s", "ns", "p", "np", "l", "ge", "le", "g"]
+# `ccmp` / `ctest` 的源条件码：10 / 11 是恒真 / 恒假
+SCC_CONDS = CONDS[:10] + ["t", "f"] + CONDS[12:]
 # 带条件码操作数的 Form → 展开后的 Form
-CC_FORMS = {"MRMXrCC": "MRM0r", "MRMXmCC": "MRM0m", "MRMSrcRegCC": "MRMSrcReg", "MRMSrcMemCC": "MRMSrcMem", "MRMDestMem4VOp3CC": "MRMDestMem4VOp3"}
+CC_FORMS = {"MRMXrCC": "MRM0r", "MRMXmCC": "MRM0m", "MRMSrcRegCC": "MRMSrcReg", "MRMSrcMemCC": "MRMSrcMem", "MRMDestMem4VOp3CC": "MRMDestMem4VOp3", "MRMDestRegCC": "MRMDestReg", "MRMDestMemCC": "MRMDestMem"}
 
 
 def expand_cc(r):
     """`set${cond}` / `cmov${cond}`：按 16 个条件码展开成 16 条（opcode 加条件码，去掉 ccode 操作数）"""
+    # APX `ccmp` / `ctest`：条件码不进 opcode，记在 EVEX（`SCn`）；`{dfv=..}` 是 op 的属性 dfv
+    if r.get("hasTwoConditionalOps") and "${cond}" in (r.get("AsmString") or ""):
+        for cc, cname in enumerate(SCC_CONDS):
+            x = dict(r)
+            x["name"] = "%s_%s" % (r["name"], cname)
+            x["scc"] = cc
+            x["AsmString"] = r["AsmString"].replace("${cond}", cname).replace("\t$dcf", "")
+            x["InOperandList"] = [a for a in r["InOperandList"] or [] if a[0] not in ("ccode", "cflags")]
+            x["isCodeGenOnly"] = 0
+            yield x
+        return
     if r.get("Form") not in CC_FORMS or "${cond}" not in (r.get("AsmString") or ""):
         yield r
         return
@@ -290,17 +303,17 @@ def row_of(r):
     xop = enc == "EncXOP"
     if xop:
         enc = "EncVEX"
-    if (xop != r["OpMap"].startswith("XOP")) or enc not in ("EncNormal", "EncVEX", "EncEVEX") or r.get("hasEVEX_U") or (r.get("hasEVEX_NF") and r["OpMap"] != "T_MAP4") or r.get("AdSize") not in ("AdSizeX", "AdSize32", "AdSize64"):
+    if (xop != r["OpMap"].startswith("XOP")) or enc not in ("EncNormal", "EncVEX", "EncEVEX") or r.get("hasEVEX_U") or (r.get("hasEVEX_NF") and enc != "EncEVEX") or r.get("AdSize") not in ("AdSizeX", "AdSize32", "AdSize64"):
         return None
     opsize = r.get("OpSize")
     if opsize not in ("OpSizeFixed", "OpSize32", "OpSize16") or (opsize == "OpSize16" and enc != "EncNormal"):
         return None
-    if r.get("explicitOpPrefix") not in (None, "NoExplicitOpPrefix", "ExplicitVEX", "ExplicitEVEX"):
+    if r.get("explicitOpPrefix") not in (None, "NoExplicitOpPrefix", "ExplicitVEX", "ExplicitEVEX", "ExplicitREX2"):
         return None
     # APX 的 EVEX 表 4（提升的传统指令）：EVEX.b 是 ND（新目的寄存器在 vvvv；`imulzu` / `setzucc` 的 ZU），aaa 第 2 位是 NF
     map4 = r["OpMap"] == "T_MAP4"
     nd = map4 and bool(r.get("hasEVEX_B"))
-    nf = map4 and bool(r.get("hasEVEX_NF"))
+    nf = enc == "EncEVEX" and bool(r.get("hasEVEX_NF"))
     # 汇编写 `{nf}`（不写标志）；`cfcmov` 的 NF 位只是选形式（存 / 取）
     nf_asm = nf and not r["name"].startswith("CFCMOV")
     mn, text = intel(r["AsmString"])
@@ -439,7 +452,7 @@ def row_of(r):
     w = r.get("hasREX_W")
     # 地址宽度由寄存器定（enqcmd / movdir64b / umonitor）：AdSize32 的行带 `67`（64 位模式才出）
     adsize = r.get("AdSize")
-    if adsize != "AdSizeX" and form != "RawFrmMemOffs" and (enc != "EncNormal" or form in ("RawFrmDst", "RawFrmSrc", "RawFrmDstSrc")):
+    if adsize != "AdSizeX" and form != "RawFrmMemOffs" and ((enc != "EncNormal" and not (enc == "EncEVEX" and adsize == "AdSize32")) or form in ("RawFrmDst", "RawFrmSrc", "RawFrmDstSrc")):
         return None
     # `mov r16, sreg` 与 `mov r32, sreg` 同一编码（llvm-mc 都不带 `66`，按模式改写成 eax / ax）
     if r["name"] in ("MOV16rs", "MOV32rs"):
@@ -453,6 +466,9 @@ def row_of(r):
             col.append("F3")
         if PP[r["OpPrefix"]]:
             col.append(PP[r["OpPrefix"]])
+        # APX 的 `pushp` / `popp` / `jmpabs`：总带 REX2（写在 REX.W 的位置）
+        if r.get("explicitOpPrefix") == "ExplicitREX2":
+            col.append("REX2")
         if w:
             col.append("REX.W")
         col += LEGACY_MAP[r["OpMap"]] + ["%02X" % opc]
@@ -478,13 +494,15 @@ def row_of(r):
             parts.append(PP[r["OpPrefix"]])
         parts.append(MAP[r["OpMap"]])
         parts.append("WIG" if r.get("IgnoresW") and enc == "EncVEX" else ("W1" if w else "W0"))
+        if "scc" in r:
+            parts.append("SC%d" % r["scc"])
         if nd:
             parts.append("ND")
         if nf:
             parts.append("NF")
         if enc == "EncVEX" and r["OpMap"] in ("T_MAP5", "T_MAP6"):
             return None
-        col = [".".join(parts), "%02X" % opc]
+        col = (["67"] if adsize == "AdSize32" else []) + [".".join(parts), "%02X" % opc]
     m = re.fullmatch(r"MRM([0-7])[rm]", form)
     fixed_modrm = re.fullmatch(r"MRM_([0-9A-F]{2})", form)
     if fixed_modrm:
@@ -541,6 +559,7 @@ def row_of(r):
         "kwb": kwb,
         "force": r.get("explicitOpPrefix") in ("ExplicitVEX", "ExplicitEVEX"),
         "nf": nf_asm,
+        "dfv": "scc" in r,
         # 没有 CD8 的 EVEX 行（APX 提升的通用寄存器指令）不压缩：N = 1
         "n": (cd8 if cd8 and mem_bytes and cd8 != mem_bytes[0] else 0 if cd8 else 1) if enc == "EncEVEX" and mem_form and bcst is None else 0,
         "name": r["name"],
@@ -631,7 +650,7 @@ def asm_col(y):
         parts[-1] += " {er}"
     elif y["deco"] & 8:
         parts[-1] += " {sae}"
-    return ("{nf} " if y.get("nf") else "") + (("{evex} " if y["esc"] == "EncEVEX" else "{vex} ") if y.get("force") else "{alt} " if y.get("alt") else "") + (y["rep"] + " " if y.get("rep") else "") + y.get("asm_mn", y["mn"]) + " " + ", ".join(parts)
+    return ("{nf} " if y.get("nf") else "") + (("{evex} " if y["esc"] == "EncEVEX" else "{vex} ") if y.get("force") else "{alt} " if y.get("alt") else "") + (y["rep"] + " " if y.get("rep") else "") + y.get("asm_mn", y["mn"]) + (" {dfv}" if y.get("dfv") else "") + " " + ", ".join(parts)
 
 
 def camel(s):
@@ -650,6 +669,7 @@ def rust_op(name, rows):
     has_mask = any(y["deco"] & 1 for y in rows)
     has_zero = any(y["deco"] & 2 for y in rows)
     has_rc = any(y["deco"] & 12 for y in rows)
+    has_dfv = any(y.get("dfv") for y in rows)
     has_mem = "Mem" in roles
     has_bcst = any(y["bc"] for y in rows)
     has_imm = "Imm" in roles
@@ -758,6 +778,8 @@ def rust_op(name, rows):
         lines += ["    /// `{z}`：没选中的元素清零", "    #[attr]", "    pub zero: bool,"]
     if has_rc:
         lines += ["    /// 嵌入舍入 / `{sae}`", "    #[attr]", "    pub rc: Rc,"]
+    if has_dfv:
+        lines += ["    /// 条件不成立时写的标志 `{dfv=..}`：OF SF ZF CF 依次第 3..0 位", "    #[attr]", "    pub dfv: u8,"]
     if len(rows) > 1:
         lines += ["    /// 编码变体（0：最短）", "    #[attr]", "    pub enc: EncVariant,"]
     for j, t in enumerate(defs):
@@ -804,6 +826,8 @@ def rust_op(name, rows):
         vals.append("zero: self.zero")
     if has_rc:
         vals.append("rc: self.rc")
+    if has_dfv:
+        vals.append("dfv: Some(self.dfv)")
     if len(rows) > 1:
         vals.append("enc: self.enc")
     lines.append("        let v = Vals { %s, ..Vals::default() };" % ", ".join(vals) if vals else "        let v = Vals::default();")
@@ -843,6 +867,8 @@ def rust_op(name, rows):
         fields.append("zero: v.zero")
     if has_rc:
         fields.append("rc: v.rc")
+    if has_dfv:
+        fields.append("dfv: v.dfv.unwrap_or(0)")
     if len(rows) > 1:
         fields.append("enc: v.enc")
     for j, ty in enumerate(defs):
@@ -948,7 +974,7 @@ def main():
         # 常规写法在前：先 VEX、再 EVEX、传统；同类里 _REV / 只解码的放后
         order = {"EncNormal": 0, "EncVEX": 1, "EncEVEX": 2}
         lorder = {"128": 0, "256": 1, "512": 2, "LIG": 0}
-        merged.sort(key=lambda y: (y["rev"], order[y["esc"]], lorder.get(y["col"].split()[0].split(".")[1], 0) if y["esc"] != "EncNormal" else 0))
+        merged.sort(key=lambda y: (y["rev"], order[y["esc"]], lorder.get([t for t in y["col"].split() if "." in t][0].split(".")[1], 0) if y["esc"] != "EncNormal" else 0))
         ops[name] = merged
     print("op: %d，行：%d，跳过：%d" % (len(ops), sum(len(v) for v in ops.values()), len(skipped)), file=sys.stderr)
     for n, why in [x for x in skipped if x[1] != "与已有 op 重名"][:40]:

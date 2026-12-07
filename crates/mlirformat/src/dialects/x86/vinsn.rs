@@ -89,6 +89,8 @@ pub(super) struct Vals {
     pub(super) zero: bool,
     pub(super) bcst: bool,
     pub(super) rc: Rc,
+    /// APX `ccmp` / `ctest` 的 `{dfv=..}`（`None`：不是这种指令）
+    pub(super) dfv: Option<u8>,
     /// 内存宽度（字节；0：由寄存器定）
     pub(super) msize: u16,
     pub(super) enc: EncVariant,
@@ -235,12 +237,12 @@ pub(super) fn args(roles: &[Role], flags: Flags, v: &Vals, ssa: &SsaCfg<'_>, op:
             return Err(PrintError::new(format!("{op}: merge 只用于合并掩码，且须是目的寄存器")));
         }
     }
-    Ok(Args { ops, row: v.enc.row(), ext: Ext { cls, mask, zero: v.zero, rc: v.rc, vex3: v.enc.vex3() }, ..Args::default() })
+    Ok(Args { ops, row: v.enc.row(), ext: Ext { cls, mask, zero: v.zero, rc: v.rc, vex3: v.enc.vex3(), dfv: v.dfv }, ..Args::default() })
 }
 
 /// 读到的操作数建成字段：读寄存器（合并掩码时另读目的寄存器的旧值）、登记写入
 pub(super) fn bind<'a>(rows: &[Row], roles: &[Role], flags: Flags, d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track, op: &str) -> Result<Vals, ParseError> {
-    let mut v = Vals { zero: d.ext.zero, rc: d.ext.rc, enc: EncVariant::of(&d), ..Vals::default() };
+    let mut v = Vals { zero: d.ext.zero, rc: d.ext.rc, dfv: d.ext.dfv, enc: EncVariant::of(&d), ..Vals::default() };
     let mut written = Vec::new();
     for (i, role) in roles.iter().enumerate() {
         let (c, x) = (d.ext.cls.get(i).copied(), d.ops.get(i));

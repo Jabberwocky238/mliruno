@@ -122,10 +122,12 @@ pub(super) struct Vx {
     pub(super) nd: bool,
     /// APX：EVEX.NF（不写标志，占 aaa 的第 2 位；汇编写 `{nf}`）
     pub(super) nf: bool,
+    /// APX `ccmp` / `ctest` 的源条件码（EVEX.V̄' 与 aaa 的 4 位；mcfmt `SC0`..`SC15`）；dfv 在 vvvv
+    pub(super) scc: Option<u8>,
 }
 
 /// 传统编码的行
-pub(super) const LEGACY: Vx = Vx { esc: Esc::Legacy, l: None, pp: 0, map: 0, w: None, nd: false, nf: false };
+pub(super) const LEGACY: Vx = Vx { esc: Esc::Legacy, l: None, pp: 0, map: 0, w: None, nd: false, nf: false, scc: None };
 
 /// Instruction 列里一个操作数的种类（行里写的；实参里另有 [`Opnd::B`]）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -164,21 +166,23 @@ pub(super) enum Opnd {
 }
 
 /// 行的修饰：可带写掩码 `{k1}`
-pub(super) const MASK: u8 = 1;
+pub(super) const MASK: u16 = 1;
 /// 可带 `{z}`
-pub(super) const ZERO: u8 = 2;
+pub(super) const ZERO: u16 = 2;
 /// 可带嵌入舍入 `{er}`
-pub(super) const ER: u8 = 4;
+pub(super) const ER: u16 = 4;
 /// 可带 `{sae}`
-pub(super) const SAE: u8 = 8;
+pub(super) const SAE: u16 = 8;
 /// 只在汇编写了 `{vex}` / `{evex}` 前缀（记成 `enc`）时用
-pub(super) const FORCE: u8 = 16;
+pub(super) const FORCE: u16 = 16;
 /// Opcode 列的 `N.E.`：64 位模式里不能编码（只在 32 位模式用，如 `inc eax` 的 40+rd）
-pub(super) const NE64: u8 = 32;
+pub(super) const NE64: u16 = 32;
 /// Instruction 列行首的 `{alt}`：编码取行时排在后面（llvm-mc 不取的写法，如 64 位模式的 `push imm16`）
-pub(super) const ALT: u8 = 64;
+pub(super) const ALT: u16 = 64;
 /// Instruction 列行首的 `{nf}`：汇编须写这个伪前缀（APX 不写标志的形式）
-pub(super) const NFASM: u8 = 128;
+pub(super) const NFASM: u16 = 128;
+/// Opcode 列写了 `REX2`（APX 的 `pushp` / `popp` / `jmpabs`）：总出 REX2 前缀
+pub(super) const REX2: u16 = 256;
 
 /// 比较谓词写进助记符的别名（`vcmpeqps` 即 `vcmpps` 带立即数 0）：行的立即数是谓词
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -340,6 +344,8 @@ pub(super) struct Ext {
     pub(super) rc: Rc,
     /// `{vex3}`：VEX 用 3 字节的（C4）
     pub(super) vex3: bool,
+    /// APX `ccmp` / `ctest` 的 `{dfv=..}`：OF SF ZF CF 依次第 3..0 位（`None`：不是这种指令）
+    pub(super) dfv: Option<u8>,
 }
 
 /// SDM 一行：Opcode 列与 Op/En
@@ -364,7 +370,7 @@ pub(super) struct Row {
     /// Instruction 列：各操作数的种类（没写为空，汇编由 op 自己读写）
     pub(super) ops: &'static [Opnd],
     /// Instruction 列的修饰（[`MASK`] [`ZERO`] [`ER`] [`SAE`]）
-    pub(super) deco: u8,
+    pub(super) deco: u16,
     /// 操作数宽度属性：16 / 32（16 位模式里 `66` 的有无据此翻转：16 不出、32 出）；0：与宽度无关
     pub(super) osz: u8,
     /// EVEX disp8*N 的 N（0：按内存宽度 / 广播元素定，见 [`disp_n`]；宏参数 `disp8n`）
@@ -661,7 +667,8 @@ fn class_fits(r: Opnd, a: Opnd) -> bool {
 
 /// 掩码、舍入合得上行的修饰
 fn deco_fits(r: &Row, e: &Ext, mem: bool) -> bool {
-    (e.mask == 0 || r.deco & MASK != 0)
+    e.dfv.is_some() == r.vx.scc.is_some()
+        && (e.mask == 0 || r.deco & MASK != 0)
         && (!e.zero || r.deco & ZERO != 0)
         && match e.rc {
             Rc::None => true,
@@ -690,8 +697,10 @@ pub(super) fn choose(rows: &[Row], a: &Args, op: &str) -> Result<usize, PrintErr
     // 能用 VEX 就不用 EVEX（同 llvm-mc，哪怕 EVEX 的 disp8*N 更短）；再比总长；等长时取立即数更短的行
     // （同 LLVM：`66 83 /0 ib` 优先于 `66 05 iw`）
     let mut best: Option<(usize, (bool, bool, usize, usize))> = None;
+    // 强制的行（`{vex}` / `{evex}`）排在最后：只有它们能用时（APX 的 `{evex} div` 这种全是强制行的 op）才取
+    let forced_only = !rows.iter().any(|r| r.deco & FORCE == 0 && usable(r, a));
     for (i, r) in rows.iter().enumerate() {
-        if !usable(r, a) || r.deco & FORCE != 0 {
+        if !usable(r, a) || (r.deco & FORCE != 0) != forced_only {
             continue;
         }
         // 编不出（如 VEX 行遇上 16 号以上的寄存器）就不用这行
@@ -809,11 +818,11 @@ fn bytes(r: &Row, a: &Args, op: &str) -> Result<(Vec<u8>, Vec<Pending>), PrintEr
     // APX 的扩展寄存器（16..32 号）：REX2（`D5`，带 R4 / X4 / B4，M0 代替 `0F`）
     let hi = (reg >> 4 & 1) << 2 | (x >> 4 & 1) << 1 | (bb >> 4 & 1);
     let mut opcode = r.opcode;
-    if hi != 0 {
+    if hi != 0 || r.deco & REX2 != 0 {
         if a.m32 {
             return Err(PrintError::new(format!("{op}: 32 位模式没有 r16..r31")));
         }
-        let Some(m0) = rex2_map(r.opcode) else { return Err(PrintError::new(format!("{op}: 这条指令不能用 REX2（r16..r31）"))) };
+        let Some(m0) = rex2_map_of(r) else { return Err(PrintError::new(format!("{op}: 这条指令不能用 REX2（r16..r31）"))) };
         b.push(0xD5);
         b.push(m0 << 7 | hi << 4 | bits);
         opcode = &opcode[usize::from(m0)..];
@@ -889,7 +898,13 @@ fn raw(r: &Row, a: &Args, op: &str) -> Result<Raw, PrintError> {
         RegField::Digit(d) => d,
         RegField::None => 0,
     };
-    let vvvv = if r.en.contains(&Slot::V) { reg_at(Slot::V)? } else { 0 };
+    let mut vvvv = if r.en.contains(&Slot::V) { reg_at(Slot::V)? } else { 0 };
+    // ccmp / ctest：vvvv 是 dfv（不取反，故先取反抵消），V̄' 是 scc 的第 3 位，aaa 是低 3 位
+    let mut aaa = a.ext.mask;
+    if let Some(scc) = r.vx.scc {
+        vvvv = (!a.ext.dfv.unwrap_or(0) & 15) | ((scc >> 3 & 1) ^ 1) << 4;
+        aaa = scc & 7;
+    }
     let at = r.en.iter().position(|s| *s == Slot::Rm);
     let bcst = at.and_then(|i| a.ext.cls.get(i)).is_some_and(|c| matches!(c, Opnd::B(..)));
     let (rm, n) = match at.map(|i| &a.ops[i]) {
@@ -927,7 +942,7 @@ fn raw(r: &Row, a: &Args, op: &str) -> Result<Raw, PrintError> {
         vvvv,
         rm,
         rm_gpr: at.and_then(|i| r.ops.get(i)).is_some_and(|c| matches!(c, Opnd::R(_))),
-        aaa: a.ext.mask | if r.vx.nf { 4 } else { 0 },
+        aaa: aaa | if r.vx.nf { 4 } else { 0 },
         z: a.ext.zero,
         b: b || r.vx.nd,
         imm,
@@ -956,6 +971,14 @@ fn rex2_map(opcode: &[u8]) -> Option<u8> {
         [0x40..=0x4F | 0x70..=0x7F | 0xA0..=0xAF | 0xE0..=0xEF, ..] => None,
         _ => Some(0),
     }
+}
+
+/// 行 `r` 的 REX2.M0；Opcode 列写了 `REX2` 的行（`jmpabs` 的 `A1`）不受排除表限制
+fn rex2_map_of(r: &Row) -> Option<u8> {
+    if r.deco & REX2 != 0 {
+        return Some(u8::from(r.opcode.first() == Some(&0x0F)));
+    }
+    rex2_map(r.opcode)
 }
 
 /// 编码：取一行（见 [`choose`]）写出
@@ -1011,7 +1034,7 @@ fn read_row(r: &Row, b: &[u8], mode: &Args, a67: bool) -> Option<(Vec<Arg>, u8, 
     let mut opcode = r.opcode;
     let rex = match b.get(at) {
         // 32 位模式里 40..4F 是 inc / dec
-        Some(&x) if x & 0xF0 == 0x40 && !m32 => {
+        Some(&x) if x & 0xF0 == 0x40 && !m32 && r.deco & REX2 == 0 => {
             at += 1;
             x & 0x0F
         }
@@ -1019,13 +1042,14 @@ fn read_row(r: &Row, b: &[u8], mode: &Args, a67: bool) -> Option<(Vec<Arg>, u8, 
         Some(0xD5) if !m32 => {
             let p = *b.get(at + 1)?;
             let m0 = p >> 7;
-            if rex2_map(r.opcode) != Some(m0) {
+            if rex2_map_of(r) != Some(m0) {
                 return None;
             }
             opcode = &opcode[usize::from(m0)..];
             at += 2;
             p & 0x7F
         }
+        _ if r.deco & REX2 != 0 => return None,
         _ => 0,
     };
     if (rex & 8 != 0) != r.w {
@@ -1133,6 +1157,16 @@ fn read_vrow(r: &Row, b: &[u8], abits: u8) -> Option<(Vec<Arg>, u8, Ext, usize)>
     {
         return None;
     }
+    // ccmp / ctest：scc 在 V̄' 与 aaa，dfv 在 vvvv（不取反）
+    let mut dfv = None;
+    if let Some(scc) = r.vx.scc {
+        if (raw.aaa & 7) | ((raw.vvvv >> 4 & 1) ^ 1) << 3 != scc {
+            return None;
+        }
+        dfv = Some(!raw.vvvv & 15);
+        raw.aaa = 0;
+        raw.vvvv = 0;
+    }
     // APX 的 ND / NF 位须与行一致，读过就清掉（不是舍入 / 广播 / 掩码）
     if r.vx.nd || r.vx.nf || r.vx.map == 4 {
         if raw.b != r.vx.nd || (raw.aaa & 4 != 0) != r.vx.nf {
@@ -1143,7 +1177,7 @@ fn read_vrow(r: &Row, b: &[u8], abits: u8) -> Option<(Vec<Arg>, u8, Ext, usize)>
     }
     let at = r.en.iter().position(|s| *s == Slot::Rm)?;
     let mem = matches!(raw.rm, Rm::Mem(_));
-    let mut ext = Ext { cls: row_cls(r), mask: raw.aaa, zero: raw.z, rc: Rc::None, vex3: raw.vex3 };
+    let mut ext = Ext { cls: row_cls(r), mask: raw.aaa, zero: raw.z, rc: Rc::None, vex3: raw.vex3, dfv };
     let bcst = raw.b && mem;
     if (raw.aaa != 0 && r.deco & MASK == 0) || (raw.z && r.deco & ZERO == 0) || (raw.b && !mem && r.deco & (ER | SAE) == 0) {
         return None;
@@ -1478,6 +1512,27 @@ pub(super) fn asm_parse(rows: &[Row], p: &mut AsmCursor<'_>, op: &str) -> Result
     let mn = mn.as_str();
     let mut ops: Vec<(Opnd, Arg)> = Vec::new();
     let mut e = Ext::default();
+    // APX `ccmp` / `ctest` 的 `{dfv=of,sf}`（不成立时写的标志）：在操作数之前，后面不跟逗号
+    if p.eat("{dfv") {
+        p.expect("=")?;
+        let mut bits = 0;
+        if !p.eat("}") {
+            loop {
+                bits |= match p.word()? {
+                    "of" => 8,
+                    "sf" => 4,
+                    "zf" => 2,
+                    "cf" => 1,
+                    w => return p.err(format!("dfv 里不认识 `{w}`")),
+                };
+                if !p.eat(",") {
+                    break;
+                }
+            }
+            p.expect("}")?;
+        }
+        e.dfv = Some(bits);
+    }
     let save = p.pos();
     if p.end_line().is_err() {
         p.reset(save);
@@ -1588,9 +1643,9 @@ pub(super) fn asm_print(rows: &[Row], a: &Args, p: &AsmPrinter, op: &str) -> Res
     };
     let prefix = match (a.row, choose(rows, &Args { row: None, ..a.clone() }, op)) {
         _ if a.ext.vex3 && r.vx.esc == Esc::Vex => "{vex3} ",
+        // 强制的行只在汇编写了前缀时取
+        _ if r.deco & FORCE != 0 => forced(r.vx.esc),
         (Some(_), Ok(j)) if rows[j].vx.esc != r.vx.esc => forced(r.vx.esc),
-        // 只有强制的行（APX 的 `{evex} add`）
-        (_, Err(_)) if r.deco & FORCE != 0 => forced(r.vx.esc),
         _ => "",
     };
     let prefix = if r.deco & NFASM != 0 { format!("{{nf}} {prefix}") } else { String::from(prefix) };
@@ -1642,7 +1697,15 @@ pub(super) fn asm_print(rows: &[Row], a: &Args, p: &AsmPrinter, op: &str) -> Res
     if imm_at.is_none() && a.ext.rc != Rc::None {
         parts.push(String::from(a.ext.rc.text()));
     }
-    Ok(format!("{prefix}{} {}", alias.as_deref().unwrap_or(r.mnemonic), parts.join(", ")).trim_end().into())
+    // ccmp / ctest：`{dfv=of,sf}` 在操作数之前
+    let dfv = match (r.vx.scc, a.ext.dfv) {
+        (Some(_), Some(d)) => {
+            let names: Vec<&str> = [(8, "of"), (4, "sf"), (2, "zf"), (1, "cf")].iter().filter(|(b, _)| d & b != 0).map(|(_, n)| *n).collect();
+            format!("{{dfv={}}} ", names.join(","))
+        }
+        _ => String::new(),
+    };
+    Ok(format!("{prefix}{} {dfv}{}", alias.as_deref().unwrap_or(r.mnemonic), parts.join(", ")).trim_end().into())
 }
 
 #[cfg(test)]

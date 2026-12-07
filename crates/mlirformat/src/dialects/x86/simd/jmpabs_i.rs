@@ -1,0 +1,36 @@
+//! `x86.jmpabs_i`：`jmpabs`（立即数）。由 `scripts/x86/gen_simd.py` 按 LLVM 的 X86 指令表生成，不要手改。
+
+use super::super::sdm::{Args, Decoded, SdmInsn, Track};
+use super::super::vinsn::{Flags, Role, Vals, args, bind};
+use crate::{ParseError, PrintError, SsaCfg, mlir};
+
+/// `jmpabs`
+#[mlir::op(
+    "x86.jmpabs_i",
+    generic_only,
+    mcfmt = "REX2 A1 io",
+    asmfmt = "jmpabs imm64",
+    op_en = "I"
+)]
+#[derive(PartialEq)]
+pub struct JmpabsI {
+    /// 立即数
+    #[attr]
+    pub imm: i64,
+}
+
+const ROLES: &[Role] = &[Role::Imm];
+
+const FLAGS: Flags = Flags { read: false, write: false, uses: &[], defs: &[], kwb: false };
+
+impl<'a> SdmInsn<'a> for JmpabsI {
+    fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {
+        let v = Vals { imm: self.imm, ..Vals::default() };
+        args(ROLES, FLAGS, &v, ssa, "x86.jmpabs_i")
+    }
+
+    fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {
+        let v = bind(Self::SDM, ROLES, FLAGS, d, ssa, p, "x86.jmpabs_i")?;
+        Ok(Self { imm: v.imm, ..Self::default() })
+    }
+}
