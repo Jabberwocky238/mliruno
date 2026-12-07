@@ -221,6 +221,11 @@ impl<'s> AsmCursor<'s> {
         Ok(if neg { v.wrapping_neg() } else { v })
     }
 
+    /// 当前读到的块（op 要插进的块）：一条指令要附带建别的 op（如立即数伪 op）时插在这里，排在指令之前
+    pub fn block(&self) -> BlockId {
+        self.flow.block()
+    }
+
     /// 读寄存器单元 `unit`（类型 `ty`）的当前值
     pub fn read_reg<'a>(&mut self, ssa: &mut SsaCfg<'a>, unit: u32, ty: Type<'a>) -> mlircontext::ValueId {
         self.flow.read(ssa, unit, ty)

@@ -272,8 +272,6 @@ pub(super) enum Class {
     V(VecWidth, Option<Elem>),
     /// AMX tile 寄存器（元素类型同上）
     T(Option<Elem>),
-    /// 掩码寄存器
-    K,
     /// 内存 `<ptr> [base]`（只在 r/m）：`ptr` 为汇编里的宽度关键字（`word ptr`）；地址寄存器带被指向元素类型 `elem`
     Mem(&'static str, Option<Elem>),
     /// 内存 `[base + index]`（只在 r/m，AMX 的 sibmem）
@@ -291,7 +289,6 @@ impl Class {
         match self {
             Self::V(w, e) => Vreg::of_width(t, w).filter(|r| ok(e, r.elem)).map(|r| r.num).ok_or(()),
             Self::T(e) => Tmm::from_type(t).ok().filter(|r| ok(e, r.elem)).map(|r| r.num).ok_or(()),
-            Self::K => Kreg::from_type(t).map(|r| r.num),
             Self::Mem(..) | Self::Sib => Err(()),
         }
     }
@@ -300,7 +297,6 @@ impl Class {
         match self {
             Self::V(w, _) => Vreg::from_asm(s).filter(|r| r.width == w).and_then(|r| r.num),
             Self::T(_) => Tmm::from_asm(s).and_then(|r| r.num),
-            Self::K => Kreg::from_asm(s).and_then(|r| r.num),
             Self::Mem(..) | Self::Sib => None,
         }
     }
@@ -309,7 +305,6 @@ impl Class {
         match self {
             Self::V(w, _) => Vreg::new(w, n).asm_name(),
             Self::T(_) => Tmm::new(n, None).asm_name(),
-            Self::K => Kreg { num: Some(n) }.asm_name(),
             Self::Mem(..) | Self::Sib => None,
         }
         .unwrap_or_default()
@@ -319,7 +314,6 @@ impl Class {
         match self {
             Self::V(w, e) => Vreg::new(w, n).of(e).to_type(),
             Self::T(e) => Tmm::new(n, e).to_type(),
-            Self::K => Kreg { num: Some(n) }.to_type(),
             Self::Mem(..) | Self::Sib => Gpr::q(n).into(),
         }
     }
@@ -328,7 +322,6 @@ impl Class {
         match self {
             Self::V(w, _) => Vreg::new(w, n).unit(),
             Self::T(_) => Tmm::new(n, None).unit(),
-            Self::K => Kreg { num: Some(n) }.unit(),
             Self::Mem(..) | Self::Sib => Gpr::q(n).unit(),
         }
     }
@@ -336,7 +329,7 @@ impl Class {
     /// 编号上限（VEX 只能编 0..16）
     const fn limit(self, evex: bool) -> u8 {
         match self {
-            Self::T(_) | Self::K => 8,
+            Self::T(_) => 8,
             Self::V(..) if evex => 32,
             _ => 16,
         }
@@ -651,6 +644,97 @@ impl VForm {
         p.def_reg(Some(v.dst.unit(ph.reg)));
         Ok(ops)
     }
+}
+
+// ---- 带掩码的 EVEX 指令（直接用 Raw 的 op）共用的零件 ----
+
+/// 值 `v` 的物理向量寄存器；`op` 用于报错
+pub(super) fn vreg_of(ssa: &SsaCfg<'_>, v: ValueId, op: &str) -> Result<(Vreg, u8), PrintError> {
+    vreg_ty(ssa.value_type(v), op)
+}
+
+/// 类型 `t` 的物理向量寄存器
+pub(super) fn vreg_ty(t: &Type<'_>, op: &str) -> Result<(Vreg, u8), PrintError> {
+    match Vreg::from_type(t) {
+        Ok(r) if r.num.is_some() => Ok((r, r.num.unwrap_or(0))),
+        _ => Err(PrintError::new(format!("{op}: 寄存器尚未分配（{t} 不是已分配的向量寄存器）"))),
+    }
+}
+
+/// 值 `v` 的物理掩码寄存器编号
+pub(super) fn kreg_of(ssa: &SsaCfg<'_>, v: ValueId, op: &str) -> Result<u8, PrintError> {
+    match Kreg::from_type(ssa.value_type(v)) {
+        Ok(Kreg { num: Some(n) }) => Ok(n),
+        _ => Err(PrintError::new(format!("{op}: 掩码 {} 不是已分配的掩码寄存器", ssa.value_type(v)))),
+    }
+}
+
+/// 读汇编里的向量寄存器（`width` 为 `Some` 时须是这个宽度）
+pub(super) fn asm_vreg(p: &mut AsmCursor<'_>, width: Option<VecWidth>) -> Result<Vreg, ParseError> {
+    let w = p.word()?;
+    match Vreg::from_asm(w) {
+        Some(r) if width.is_none_or(|x| x == r.width) => Ok(r),
+        _ => p.err(format!("寄存器 `{w}` 不对")),
+    }
+}
+
+/// 读结果后面的 `{kN}`、`{z}`：返回掩码编号（没写为 0）与是否清零
+pub(super) fn asm_mask(p: &mut AsmCursor<'_>) -> Result<(u8, bool), ParseError> {
+    let mut k = 0;
+    let mut z = false;
+    while p.eat("{") {
+        let w = p.word()?;
+        match (w, Kreg::from_asm(w)) {
+            ("z", _) if !z => z = true,
+            (_, Some(Kreg { num: Some(n) })) if k == 0 && n != 0 && !z => k = n,
+            _ => return p.err(format!("`{{{w}}}` 不对")),
+        }
+        p.expect("}")?;
+    }
+    if z && k == 0 {
+        return p.err("`{z}` 须带掩码");
+    }
+    Ok((k, z))
+}
+
+/// 写 ` {kN}`、` {z}`
+pub(super) fn mask_text(k: u8, z: bool) -> String {
+    match (k, z) {
+        (0, _) => String::new(),
+        (k, false) => format!(" {{k{k}}}"),
+        (k, true) => format!(" {{k{k}}} {{z}}"),
+    }
+}
+
+/// 读机器码时的公共核对：解得出、重新编码逐字节一致；给出字段与字节数
+pub(super) fn decode_exact(p: &McCursor<'_>, imm: bool, op: &str) -> Result<(Raw, usize), ParseError> {
+    let b = p.peek_bytes();
+    let Some((r, n)) = decode(b, imm, 1) else { return p.err(format!("不是 {op} 的编码")) };
+    let mut again = McOut::new();
+    if r.emit(&mut again, op).is_err() || again.as_bytes() != &b[..n] {
+        return p.err(format!("{op}：编码不是本方言能逐字节读回的形式"));
+    }
+    Ok((r, n))
+}
+
+/// EVEX 指令的 MATCH 模式：map、pp、W（`None` 不约束）、opcode；`reg_form` 约束 ModRM.mod = 11
+pub(super) const fn evex_pattern(map: u8, pp: u8, w: Option<bool>, opcode: u8, reg_form: bool) -> (u64, u64) {
+    let (wm, wv) = match w {
+        Some(w) => (0x80u64, (w as u64) << 7),
+        None => (0, 0),
+    };
+    let mm = if reg_form { 0xC0u64 } else { 0 };
+    (0xFF | 0x0F << 8 | (0x07 | wm) << 16 | 0xFF << 32 | mm << 40, 0x62 | (map as u64) << 8 | (0x04 | pp as u64 | wv) << 16 | (opcode as u64) << 32 | mm << 40)
+}
+
+/// 三字节 VEX（C4）指令的 MATCH 模式
+pub(super) const fn vex3_pattern(map: u8, pp: u8, w: Option<bool>, opcode: u8, reg_form: bool) -> (u64, u64) {
+    let (wm, wv) = match w {
+        Some(w) => (0x80u64, (w as u64) << 7),
+        None => (0, 0),
+    };
+    let mm = if reg_form { 0xC0u64 } else { 0 };
+    (0xFF | 0x1F << 8 | (0x03 | wm) << 16 | 0xFF << 24 | mm << 32, 0xC4 | (map as u64) << 8 | (pp as u64 | wv) << 16 | (opcode as u64) << 24 | mm << 32)
 }
 
 #[cfg(test)]
