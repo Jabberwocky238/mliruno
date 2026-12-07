@@ -677,10 +677,10 @@ def main():
             sig = "".join({"K": "k", "R": "g"}.get(k, c) for c, (_, k, _) in zip(shape, x["ops"]))
             split.setdefault((mn, sig), []).append(x)
     groups = split
-    # 隐式读写的寄存器随位宽不同（`mul` 8 位读 al、32 位读 eax）：按位宽拆开，名字后缀位宽
+    # 隐式读写的寄存器或角色随位宽不同（`mul` 8 位读 al、32 位读 eax；16 位结果是部分写）：按位宽拆开，名字后缀位宽
     split = {}
     for (mn, shape), xs in groups.items():
-        if len({x["flags"] for x in xs}) == 1:
+        if len({(x["flags"], tuple(x["roles"])) for x in xs}) == 1:
             split[(mn, shape)] = xs
             continue
         for x in xs:
