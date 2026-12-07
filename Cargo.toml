@@ -30,6 +30,10 @@ path = "src/main/uno-opt.rs"
 name = "uno-mc"
 path = "src/main/uno-mc.rs"
 
+[[bin]]
+name = "ulang"
+path = "src/main/ulang.rs"
+
 # crate 之间一律精确版本依赖（=x.y.z），不写 path / workspace。
 [dependencies]
 moremath = { version = "=0.2.4", features = ["std"] }
