@@ -35,6 +35,20 @@ impl MemPhys {
         self.seg.and_then(|s| [0x26, 0x2E, 0x36, 0x3E, 0x64, 0x65].get(usize::from(s)).copied())
     }
 
+    /// 汇编里的 `{disp8}` / `{disp32}`（`len` 1 / 4；0：没写）：位移照这个长度编（与规范长度相同时不记）。
+    /// 编不了的（没有基址、rip 相对时的 1 字节，放不进 1 字节的位移）照旧
+    pub(super) fn force_disp(&mut self, len: u8) {
+        let canon = canonical_disp_len(self.base, self.rip, &self.disp);
+        let ok = match (len, &self.disp) {
+            (1, Disp::Imm(v)) => self.base.is_some() && !self.rip && i8::try_from(*v).is_ok(),
+            (4, _) => self.base.is_some() || self.rip || self.index.is_some(),
+            _ => false,
+        };
+        if ok && len != canon {
+            self.disp_len = len;
+        }
+    }
+
     /// 64 位模式里要 `67` 前缀（32 位寻址）
     pub(super) fn addr32_prefix(&self, m32: bool) -> bool {
         self.a32 && !m32

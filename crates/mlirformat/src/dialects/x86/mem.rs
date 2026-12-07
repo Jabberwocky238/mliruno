@@ -93,9 +93,10 @@ impl Mem {
         Ok(())
     }
 
-    /// 汇编里读 `[..]`（宽度关键字由 op 读）
-    pub(super) fn asm_parse<'a>(ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
-        let m = Self::asm_phys(p)?;
+    /// 汇编里读 `[..]`（宽度关键字由 op 读）；`disp`：指令前的 `{disp8}` / `{disp32}`（见 [`asm_disp_hint`]）
+    pub(super) fn asm_parse<'a>(ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>, disp: u8) -> Result<Self, ParseError> {
+        let mut m = Self::asm_phys(p)?;
+        m.force_disp(disp);
         Ok(Self::read(ssa, p, m))
     }
 
@@ -522,6 +523,17 @@ impl MemPhys {
         }
         out.push(']');
         out
+    }
+}
+
+/// 指令前的伪前缀 `{disp8}` / `{disp32}`：位移的长度（1 / 4；没写为 0），交给 [`MemPhys::force_disp`]
+pub(super) fn asm_disp_hint(p: &mut AsmCursor<'_>) -> u8 {
+    if p.eat("{disp8}") {
+        1
+    } else if p.eat("{disp32}") {
+        4
+    } else {
+        0
     }
 }
 

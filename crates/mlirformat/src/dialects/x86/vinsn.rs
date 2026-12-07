@@ -235,7 +235,7 @@ pub(super) fn args(roles: &[Role], flags: Flags, v: &Vals, ssa: &SsaCfg<'_>, op:
             return Err(PrintError::new(format!("{op}: merge 只用于合并掩码，且须是目的寄存器")));
         }
     }
-    Ok(Args { ops, row: v.enc.row(), ext: Ext { cls, mask, zero: v.zero, rc: v.rc }, ..Args::default() })
+    Ok(Args { ops, row: v.enc.row(), ext: Ext { cls, mask, zero: v.zero, rc: v.rc, vex3: v.enc.vex3() }, ..Args::default() })
 }
 
 /// 读到的操作数建成字段：读寄存器（合并掩码时另读目的寄存器的旧值）、登记写入

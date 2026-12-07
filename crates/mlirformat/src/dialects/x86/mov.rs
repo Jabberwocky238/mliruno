@@ -24,7 +24,7 @@ use alloc::vec;
 use mlircontext::ValueId;
 
 use super::common::{asm_gpr, asm_imm, asm_ptr, at_gpr, gpr_read, name, phys};
-use super::mem::Mem;
+use super::mem::{Mem, asm_disp_hint};
 use super::reg::{Gpr, Size};
 use super::sdm::{Arg, Args, Decoded, EncVariant, ImmKind, Row, choose};
 use crate::{AsmCursor, McCursor, ParseError, PrintError, SsaCfg};
@@ -110,6 +110,7 @@ impl Form {
     }
 
     pub(super) fn asm_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>, rows: &[Row]) -> Result<Fields, ParseError> {
+        let disp = asm_disp_hint(p);
         let m = p.word()?;
         let movabs = m == "movabs";
         if m != self.mnemonic() && !(movabs && self.shape == Shape::RI) {
@@ -148,7 +149,7 @@ impl Form {
                             movabs_row = rows.iter().position(|r| r.imm == ImmKind::Io);
                         }
                     }
-                    Shape::Lea => f.mem = Mem::asm_parse(ssa, p)?,
+                    Shape::Lea => f.mem = Mem::asm_parse(ssa, p, disp)?,
                     _ => {
                         p.ws();
                         let save = p.pos();
@@ -157,7 +158,7 @@ impl Form {
                         } else if asm_ptr(p)? != d.size {
                             return p.err("内存宽度与寄存器不一致");
                         }
-                        f.mem = Mem::asm_parse(ssa, p)?;
+                        f.mem = Mem::asm_parse(ssa, p, disp)?;
                     }
                 }
                 dst = Some(d);
@@ -172,7 +173,7 @@ impl Form {
                 } else {
                     Some(asm_ptr(p)?)
                 };
-                f.mem = Mem::asm_parse(ssa, p)?;
+                f.mem = Mem::asm_parse(ssa, p, disp)?;
                 p.expect(",")?;
                 if self.shape == Shape::MR {
                     if !at_gpr(p) {

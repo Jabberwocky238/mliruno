@@ -60,11 +60,13 @@ pub(super) struct Raw {
     pub(super) n: u8,
     /// 32 位模式（只有 0..8 号寄存器，32 位寻址）
     pub(super) m32: bool,
+    /// `{vex3}`：能用 2 字节 VEX（C5）也用 3 字节的（C4）
+    pub(super) vex3: bool,
 }
 
 impl Default for Raw {
     fn default() -> Self {
-        Self { evex: false, map: M0F, pp: NP, w: false, l: 0, opcode: 0, reg: 0, vvvv: 0, rm: Rm::Reg(0), aaa: 0, z: false, b: false, imm: None, n: 1, m32: false }
+        Self { evex: false, map: M0F, pp: NP, w: false, l: 0, opcode: 0, reg: 0, vvvv: 0, rm: Rm::Reg(0), aaa: 0, z: false, b: false, imm: None, n: 1, m32: false, vex3: false }
     }
 }
 
@@ -109,7 +111,7 @@ impl Raw {
                 _ => self.vvvv,
             };
             b.push(u8::from(self.z) << 7 | (self.l & 3) << 5 | u8::from(self.b) << 4 | (!vhi >> 4 & 1) << 3 | (self.aaa & 7));
-        } else if self.map == M0F && !self.w && x == 0 && bb == 0 {
+        } else if self.map == M0F && !self.w && x == 0 && bb == 0 && !self.vex3 {
             b.push(0xC5);
             b.push((r ^ 1) << 7 | vvvv << 3 | (self.l & 1) << 2 | self.pp);
         } else {
@@ -173,6 +175,8 @@ pub(super) fn decode(b: &[u8], imm: bool, n: u8, m32: bool, vsib: u8) -> Option<
             r.w = p1 >> 7 != 0;
             r.l = p1 >> 2 & 1;
             r.vvvv = !p1 >> 3 & 15;
+            // 能写成 C5 却写了 C4
+            r.vex3 = b[0] == 0xC4 && r.map == M0F && !r.w && p0 & 0x60 == 0x60;
             (3, !p0 >> 7 & 1, !p0 >> 6 & 1, !p0 >> 5 & 1, 0, 0)
         }
         0x62 => {

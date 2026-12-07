@@ -23,7 +23,7 @@ use mlircontext::{Type, ValueId};
 use super::common::asm_int;
 use super::enc::{MemPhys, Rm, imm as read_imm, modrm, write_modrm};
 use super::fixups::{PLT32, REL8, REL32};
-use super::mem::{Disp, Mem, SEGS};
+use super::mem::{Disp, Mem, SEGS, asm_disp_hint};
 use super::reg::{Gpr, Size};
 use super::symbol::Symbol;
 use super::vex::{Raw, decode as vex_decode};
@@ -332,6 +332,8 @@ pub(super) struct Ext {
     pub(super) mask: u8,
     pub(super) zero: bool,
     pub(super) rc: Rc,
+    /// `{vex3}`：VEX 用 3 字节的（C4）
+    pub(super) vex3: bool,
 }
 
 /// SDM 一行：Opcode 列与 Op/En
@@ -472,19 +474,25 @@ pub(super) trait SdmOp<'a>: Sized {
 }
 
 /// op 的编码变体属性 `enc`：0（缺省，不写）为取最短的一行，`k` 为强制用第 `k` 行（从 1 数，按 `mcfmt` 里写的顺序）。
-/// 机器码读回不是最短的那种写法时记下，以便逐字节写回。
+/// 机器码读回不是最短的那种写法时记下，以便逐字节写回。最高位（[`VEX3`]）是 `{vex3}`（VEX 用 3 字节的）。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct EncVariant(pub u8);
 
 impl EncVariant {
     /// 给 [`Args::row`]
     pub(super) fn row(self) -> Option<usize> {
-        usize::from(self.0).checked_sub(1)
+        usize::from(self.0 & !VEX3).checked_sub(1)
+    }
+
+    /// `{vex3}`（最高位）
+    pub(super) fn vex3(self) -> bool {
+        self.0 & VEX3 != 0
     }
 
     /// 解码结果要记的变体
     pub(super) fn of(d: &Decoded) -> Self {
-        Self(if d.canonical { 0 } else { u8::try_from(d.row + 1).unwrap_or(0) })
+        let row = if d.canonical { 0 } else { u8::try_from(d.row + 1).unwrap_or(0) };
+        Self(row | if d.ext.vex3 { VEX3 } else { 0 })
     }
 }
 
@@ -857,6 +865,7 @@ fn raw(r: &Row, a: &Args, op: &str) -> Result<Raw, PrintError> {
         imm,
         n,
         m32: a.m32,
+        vex3: a.ext.vex3,
     })
 }
 
@@ -1006,7 +1015,7 @@ fn read_vrow(r: &Row, b: &[u8], m32: bool) -> Option<(Vec<Arg>, u8, Ext, usize)>
     }
     let at = r.en.iter().position(|s| *s == Slot::Rm)?;
     let mem = matches!(raw.rm, Rm::Mem(_));
-    let mut ext = Ext { cls: row_cls(r), mask: raw.aaa, zero: raw.z, rc: Rc::None };
+    let mut ext = Ext { cls: row_cls(r), mask: raw.aaa, zero: raw.z, rc: Rc::None, vex3: raw.vex3 };
     let bcst = raw.b && mem;
     if (raw.aaa != 0 && r.deco & MASK == 0) || (raw.z && r.deco & ZERO == 0) || (raw.b && !mem && r.deco & (ER | SAE) == 0) {
         return None;
@@ -1135,6 +1144,9 @@ pub(super) fn decode(rows: &[Row], p: &McCursor<'_>, op: &str) -> Result<Decoded
     p.err(format!("不是 {op} 的编码"))
 }
 
+
+/// [`EncVariant`] 的最高位：`{vex3}`
+const VEX3: u8 = 0x80;
 
 /// 行的前缀里写了 `67`：地址宽度 32 位由寄存器定（`enqcmd r32, m512`、`umonitor r32`）；
 /// 64 位模式出 `67`，32 位模式不出
@@ -1307,7 +1319,9 @@ fn asm_deco(p: &mut AsmCursor<'_>, e: &mut Ext, bcst: &mut Option<u16>) -> Resul
 /// 汇编读入（行带 Instruction 列的 op）：读一条指令，结果同 [`decode`]（`len` 为 0）。
 /// 可带 `{vex}` / `{evex}` 前缀强制编码方式（记成 `enc`）。
 pub(super) fn asm_parse(rows: &[Row], p: &mut AsmCursor<'_>, op: &str) -> Result<Decoded, ParseError> {
-    let force = if p.eat("{vex}") {
+    let disp = asm_disp_hint(p);
+    let vex3 = p.eat("{vex3}");
+    let force = if p.eat("{vex}") || vex3 {
         Some(Esc::Vex)
     } else if p.eat("{evex}") {
         Some(Esc::Evex)
@@ -1351,6 +1365,12 @@ pub(super) fn asm_parse(rows: &[Row], p: &mut AsmCursor<'_>, op: &str) -> Result
         p.end_line()?;
     }
     let mem = ops.iter().any(|(_, x)| matches!(x, Arg::Mem(_)));
+    for (_, x) in &mut ops {
+        if let Arg::Mem(m) = x {
+            m.force_disp(disp);
+        }
+    }
+    e.vex3 = vex3;
     let given = ops;
     let mut first: Option<Decoded> = None;
     // 合用的行里取编码时会取的那行（`push 1000` 不取 `{alt}` 的 16 位行）；不是它就记下读到的第一行
@@ -1416,6 +1436,7 @@ pub(super) fn asm_print(rows: &[Row], a: &Args, p: &AsmPrinter, op: &str) -> Res
     let r = &rows[i];
     // 强制的行与缺省不同时写 `{vex}` / `{evex}`
     let prefix = match (a.row, choose(rows, &Args { row: None, ..a.clone() }, op)) {
+        _ if a.ext.vex3 && r.vx.esc == Esc::Vex => "{vex3} ",
         (Some(_), Ok(j)) if rows[j].vx.esc != r.vx.esc => match r.vx.esc {
             Esc::Vex => "{vex} ",
             Esc::Evex => "{evex} ",

@@ -27,7 +27,7 @@ use alloc::vec;
 use mlircontext::ValueId;
 
 use super::common::{asm_gpr, asm_imm, asm_ptr, at_gpr, check_flags, gpr_read, name, phys};
-use super::mem::Mem;
+use super::mem::{Mem, asm_disp_hint};
 use super::reg::{EFLAGS_UNIT, Eflags, Gpr, Size};
 use super::sdm::{Arg, Args, Decoded, EncVariant, ImmKind, Row, choose};
 use crate::{AsmCursor, McCursor, ParseError, PrintError, SsaCfg};
@@ -103,6 +103,7 @@ impl Form {
     }
 
     pub(super) fn asm_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>, rows: &[Row]) -> Result<Fields, ParseError> {
+        let disp = asm_disp_hint(p);
         let mut w = p.word()?;
         // `lock add [m], r`：只用于写内存的形式，编码取带 `F0` 的行（记成 `enc`）
         let lock = w == "lock";
@@ -151,7 +152,7 @@ impl Form {
                         } else {
                             p.reset(save);
                         }
-                        f.mem = Mem::asm_parse(ssa, p)?;
+                        f.mem = Mem::asm_parse(ssa, p, disp)?;
                     }
                 }
                 f.dst = p.read_reg(ssa, d.unit(), d.into());
@@ -169,7 +170,7 @@ impl Form {
                 } else {
                     Some(asm_ptr(p)?)
                 };
-                f.mem = Mem::asm_parse(ssa, p)?;
+                f.mem = Mem::asm_parse(ssa, p, disp)?;
                 p.expect(",")?;
                 if self.shape == Shape::MR {
                     if !at_gpr(p) {
