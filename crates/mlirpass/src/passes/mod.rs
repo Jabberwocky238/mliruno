@@ -4,6 +4,7 @@
 //! - `conversions/`：方言转换（对应 MLIR `mlir/lib/Conversion`），一个转换一个文件，如 `arith_to_llvm.rs`；
 //! - `dialects/<方言>/`：方言专属的 pass。
 
+mod affine_apply;
 mod conversions;
 mod manager;
 mod transforms;

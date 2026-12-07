@@ -62,7 +62,7 @@ struct Cli {
 
 /// 可以单独作为选项给出的 pass：（名字，说明）。名字也是 clap 的参数名，选项写在 `=` 后（`k=v` 以空格分隔），
 /// 如 `--canonicalize="region-simplify=aggressive"`、`--convert-func-to-llvm="index-bitwidth=32"`
-const PASSES: [(&str, &str); 36] = [
+const PASSES: [(&str, &str); 37] = [
     ("canonicalize", "规范化（选项 region-simplify=normal|aggressive）"),
     ("cse", "公共子表达式消除"),
     ("dce", "死代码消除"),
@@ -94,6 +94,7 @@ const PASSES: [(&str, &str); 36] = [
     ("linalg-generalize-named-ops", "linalg 命名 op 改写成 linalg.generic"),
     ("linalg-specialize-generic-ops", "linalg.generic 认出命名 op 时改写成命名 op"),
     ("affine-expand-index-ops", "affine.delinearize_index / linearize_index 展开成 arith"),
+    ("affine-expand-index-ops-as-affine", "affine.delinearize_index / linearize_index 展开成 affine.apply"),
     ("affine-super-vectorize", "affine 循环超向量化（virtual-vector-size、test-fastest-varying、vectorize-reductions）"),
     ("linalg-inline-scalar-operands", "linalg.generic 中常量 map 的输入内联进函数体"),
     ("linalg-fold-into-elementwise", "linalg.transpose / broadcast 折进使用它的 linalg.elementwise"),
@@ -272,6 +273,7 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
         "linalg-inline-scalar-operands" => no_opts(&kv).map(|()| Box::new(LinalgInlineScalarOperands::new()) as Box<dyn Pass>),
         "linalg-fold-into-elementwise" => no_opts(&kv).map(|()| Box::new(LinalgFoldIntoElementwise::new()) as Box<dyn Pass>),
         "affine-expand-index-ops" => no_opts(&kv).map(|()| Box::new(AffineExpandIndexOps::new()) as Box<dyn Pass>),
+        "affine-expand-index-ops-as-affine" => no_opts(&kv).map(|()| Box::new(AffineExpandIndexOps::as_affine()) as Box<dyn Pass>),
         "affine-super-vectorize" => {
             let ints = |v: &str| v.split(',').filter(|x| !x.is_empty()).map(|x| x.trim().parse::<i64>().map_err(|_| format!("{name} 的选项应是整数列表：{v}"))).collect::<Result<Vec<i64>, String>>();
             let (mut sizes, mut fastest, mut red) = (Vec::new(), Vec::new(), false);

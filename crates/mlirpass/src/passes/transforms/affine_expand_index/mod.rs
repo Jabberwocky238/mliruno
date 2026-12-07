@@ -1,15 +1,24 @@
 //! `AffineExpandIndexOps`：`affine.delinearize_index` / `affine.linearize_index` 展开成 arith 的除余、乘加
 //! （MLIR 的 `-affine-expand-index-ops`，`AffineExpandIndexOps.cpp`）。
 //!
+//! [`AffineExpandIndexOps::as_affine`] 则展开成合并、折叠过的 `affine.apply`（MLIR 的 `-affine-expand-index-ops-as-affine`，
+//! `AffineExpandIndexOpsAsAffine.cpp`），向量逐元素展开。
+//!
 //! 两条规则交给贪心驱动（同上游 `applyPatternsGreedily`：之后常量去重、提到入口块、折叠）。
 
+mod as_affine_delinearize;
+mod as_affine_linearize;
 mod builder;
 mod delinearize;
 mod linearize;
+mod unroll;
 
+use as_affine_delinearize::DelinearizeAsAffine;
+use as_affine_linearize::LinearizeAsAffine;
 use builder::IndexBuilder;
 use delinearize::LowerDelinearize;
 use linearize::LowerLinearize;
+use unroll::VectorUnroll;
 
 use mlircontext::OpId;
 use mlirformat::{Exec, SsaCfg};
@@ -19,6 +28,7 @@ use crate::{Pass, PassCx, PassError, RuleTable};
 
 pub struct AffineExpandIndexOps {
     driver: Canonicalize,
+    as_affine: bool,
 }
 
 impl Default for AffineExpandIndexOps {
@@ -29,17 +39,28 @@ impl Default for AffineExpandIndexOps {
 
 impl AffineExpandIndexOps {
     pub fn new() -> Self {
-        let mut driver = Canonicalize::new();
         let mut rules = RuleTable::new();
         rules.add(LowerDelinearize).add(LowerLinearize);
+        Self::with(rules, false)
+    }
+
+    /// 展开成 `affine.apply`（`-affine-expand-index-ops-as-affine`）
+    pub fn as_affine() -> Self {
+        let mut rules = RuleTable::new();
+        rules.add(DelinearizeAsAffine).add(LinearizeAsAffine);
+        Self::with(rules, true)
+    }
+
+    fn with(rules: RuleTable, as_affine: bool) -> Self {
+        let mut driver = Canonicalize::new();
         *driver.rules_mut() = rules;
-        Self { driver }
+        Self { driver, as_affine }
     }
 }
 
 impl Pass for AffineExpandIndexOps {
     fn name(&self) -> &str {
-        "affine-expand-index-ops"
+        if self.as_affine { "affine-expand-index-ops-as-affine" } else { "affine-expand-index-ops" }
     }
 
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, exec: &dyn Exec) -> Result<(), PassError> {
