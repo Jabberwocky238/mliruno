@@ -2,7 +2,7 @@
 
 use alloc::format;
 
-use mlircontext::{Attribute, NamedAttr, Str, Type, ValueId};
+use mlircontext::{Attribute, NamedAttr, Signedness, Str, Type, ValueId};
 
 use super::reg::{Eflags, Gpr, Size};
 use crate::{AsmCursor, ParseError, PrintError, SsaCfg};
@@ -13,7 +13,7 @@ pub(super) fn int<'a>(name: &'static str, v: i64) -> NamedAttr<'a> {
         name: Str::from(name),
         value: Some(Attribute::Int {
             lit: Str::from(format!("{v}")),
-            ty: None,
+            ty: Some(Type::Integer { signedness: Signedness::Signless, width: 64 }),
         }),
     }
 }

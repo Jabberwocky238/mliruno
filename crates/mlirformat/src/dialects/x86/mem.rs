@@ -6,7 +6,7 @@
 //!   机器码逐字节读回；汇编读入总是取最短编码（同 llvm-mc）。
 //! - 汇编（Intel）：`[rcx + 4*rdx + 8]`、`[rip + foo+8]`、`[rsp]`、`[16]`；宽度关键字（`qword ptr`）由 op 打印。
 //! - 在 op 里：基址、变址是两个可选 operand（`base`、`index`），其余是一个属性 [`Addr`]
-//!   （`addr = {scale = 4, disp = 8}`；项：`scale`、`disp` 或 `symbol`/`addend`、`rip`、`disp_len`、`sib`，缺省的不写）。
+//!   （`addr = {scale = 4 : i64, disp = 8 : i64}`；项：`scale`、`disp` 或 `symbol`/`addend`、`rip`、`disp_len`、`sib`，缺省的不写）。
 
 use alloc::format;
 use alloc::string::String;
