@@ -24,6 +24,8 @@ const VEC_UNIT: u32 = 32;
 const K_UNIT: u32 = 64;
 /// tile 寄存器单元的起点
 const TMM_UNIT: u32 = 72;
+/// MMX 寄存器单元的起点
+const MM_UNIT: u32 = 80;
 
 /// 寄存器带的元素类型
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -155,7 +157,7 @@ fn num_of_asm(s: &str, prefix: &str, limit: u8) -> Option<u8> {
 
 /// `t` 是不是本文件的寄存器类型（向量、掩码、tile）：双重身份的 op 据此判断是否已分配寄存器
 pub(super) fn is_reg(t: &Type<'_>) -> bool {
-    Vreg::from_type(t).is_ok() || Kreg::from_type(t).is_ok() || Tmm::from_type(t).is_ok()
+    Vreg::from_type(t).is_ok() || Kreg::from_type(t).is_ok() || Tmm::from_type(t).is_ok() || Mmx::from_type(t).is_ok()
 }
 
 /// 作地址的通用寄存器所带的被指向元素类型（`!x86.r64<0, bf16>` → bf16）
@@ -305,6 +307,51 @@ impl Reg for Kreg {
 
     fn unit(&self) -> u32 {
         self.num.map_or(u32::MAX, |n| K_UNIT + u32::from(n))
+    }
+
+    fn def_unit(&self) -> Option<u32> {
+        Some(self.unit())
+    }
+}
+
+/// MMX 寄存器 mm0..mm7（`!x86.mm<n>`）
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Mmx {
+    pub num: Option<u8>,
+}
+
+impl TypeTrait for Mmx {}
+
+impl Reg for Mmx {
+    fn from_type(t: &Type<'_>) -> Result<Self, ()> {
+        match reg_params(t, "x86.mm", 8)? {
+            (num, None) => Ok(Self { num }),
+            _ => Err(()),
+        }
+    }
+
+    fn to_type(self) -> Type<'static> {
+        reg_type("x86.mm", self.num, None)
+    }
+
+    fn asm_name(&self) -> Option<String> {
+        self.num.map(|n| format!("mm{n}"))
+    }
+
+    fn from_asm(s: &str) -> Option<Self> {
+        num_of_asm(s, "mm", 8).map(|n| Self { num: Some(n) })
+    }
+
+    fn num(&self) -> Option<u32> {
+        self.num.map(u32::from)
+    }
+
+    fn with_num(self, n: u32) -> Option<Self> {
+        (n < 8).then_some(Self { num: Some(n as u8) })
+    }
+
+    fn unit(&self) -> u32 {
+        self.num.map_or(u32::MAX, |n| MM_UNIT + u32::from(n))
     }
 
     fn def_unit(&self) -> Option<u32> {

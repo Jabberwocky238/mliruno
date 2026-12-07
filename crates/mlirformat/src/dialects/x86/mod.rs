@@ -155,7 +155,7 @@ pub use avx_dot::DotOp;
 pub use avx_dot_i8::DotInt8Op;
 pub use avx_rsqrt::RsqrtOp;
 pub use imm::ImmOp;
-pub use vreg::{Kreg, Tmm, VecWidth, Vreg};
+pub use vreg::{Kreg, Mmx, Tmm, VecWidth, Vreg};
 pub use adc_mr::AdcMr;
 pub use adc_ri::AdcRi;
 pub use adc_rm::AdcRm;

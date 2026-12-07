@@ -27,7 +27,7 @@ use super::mem::{Disp, Mem};
 use super::reg::{Gpr, Size};
 use super::symbol::Symbol;
 use super::vex::{Raw, decode as vex_decode};
-use super::vreg::{Kreg, Vreg};
+use super::vreg::{Kreg, Mmx, Vreg};
 use crate::{AsmCursor, McCursor, McOut, ParseError, PrintError, Reg, SsaCfg, Target};
 
 /// ModRM.reg 字段：`/r`（寄存器操作数）或 `/digit`
@@ -125,6 +125,8 @@ pub(super) enum Opnd {
     V(u8),
     /// 掩码寄存器 `k`
     K,
+    /// MMX 寄存器 `mm`
+    MM,
     /// 通用寄存器（位宽）
     R(u8),
     /// 内存（字节数；0：不定宽度）
@@ -1028,6 +1030,9 @@ fn asm_operand(p: &mut AsmCursor<'_>) -> Result<(Opnd, Arg), ParseError> {
     if let Some(k) = Kreg::from_asm(w) {
         return Ok((Opnd::K, Arg::Reg(k.num.unwrap_or(0))));
     }
+    if let Some(m) = Mmx::from_asm(w) {
+        return Ok((Opnd::MM, Arg::Reg(m.num.unwrap_or(0))));
+    }
     if let Some(g) = Gpr::from_asm(w) {
         return Ok((Opnd::R(g.size.bits() as u8), Arg::Reg(g.num.unwrap_or(0))));
     }
@@ -1178,6 +1183,7 @@ pub(super) fn asm_print(rows: &[Row], a: &Args, op: &str) -> Result<String, Prin
         let mut t = match (x, c) {
             (Arg::Reg(n), Opnd::V(l)) => format!("{}{n}", ["xmm", "ymm", "zmm"][usize::from(*l).min(2)]),
             (Arg::Reg(n), Opnd::K) => format!("k{n}"),
+            (Arg::Reg(n), Opnd::MM) => format!("mm{n}"),
             (Arg::Reg(n), Opnd::R(bits)) => {
                 let size = Size::from_bits(i64::from(*bits)).ok_or_else(|| PrintError::new(format!("{op}: 位宽不对")))?;
                 String::from(Gpr::new(size, *n).asm_name().unwrap_or("?"))

@@ -67,6 +67,7 @@ struct Vx {
 enum Opnd {
     V(u8),
     K,
+    MM,
     R(u8),
     M(u16),
     MB(u16, u8),
@@ -214,6 +215,7 @@ fn asm_opnd(t: &str) -> Result<Opnd, String> {
         _ if base == "ymm" => Opnd::V(1),
         _ if base == "zmm" => Opnd::V(2),
         _ if base == "k" => Opnd::K,
+        _ if base == "mm" => Opnd::MM,
         _ => match t.split_once('/') {
             Some((m, b)) => {
                 let (Some(n), Some(e)) = (bytes(m), b.strip_suffix("bcst").and_then(bytes)) else { return Err(format!("asmfmt: 不认识的操作数 `{t}`")) };
@@ -413,7 +415,7 @@ fn vex_patterns(r: &Row, reg_form: bool, free_l: bool) -> Vec<(u64, u64)> {
 /// 一行的 MATCH 模式（不带 REX 一个、带 REX 一个；REX.W 的行只有带的）
 fn patterns(r: &Row, asm: Option<&AsmRow>) -> Vec<(u64, u64)> {
     let reg_form = asm.is_some_and(|a| {
-        r.en.iter().position(|s| *s == Slot::Rm).and_then(|i| a.ops.get(i)).is_some_and(|o| matches!(o, Opnd::V(_) | Opnd::K | Opnd::R(_)))
+        r.en.iter().position(|s| *s == Slot::Rm).and_then(|i| a.ops.get(i)).is_some_and(|o| matches!(o, Opnd::V(_) | Opnd::K | Opnd::MM | Opnd::R(_)))
     });
     if r.vx.esc != Esc::Legacy {
         return vex_patterns(r, reg_form, asm.is_some_and(|a| a.deco & (ER | SAE) != 0));
@@ -550,6 +552,7 @@ fn row_tokens(r: &Row, asm: Option<&AsmRow>, n: u8) -> TokenStream {
     let ops = asm.map(|a| &a.ops[..]).unwrap_or(&[]).iter().map(|o| match *o {
         Opnd::V(l) => quote!(super::sdm::Opnd::V(#l)),
         Opnd::K => quote!(super::sdm::Opnd::K),
+        Opnd::MM => quote!(super::sdm::Opnd::MM),
         Opnd::R(b) => quote!(super::sdm::Opnd::R(#b)),
         Opnd::M(n) => quote!(super::sdm::Opnd::M(#n)),
         Opnd::MB(n, e) => quote!(super::sdm::Opnd::MB(#n, #e)),

@@ -8,7 +8,8 @@
 
 隐式读写的寄存器（条件标志、al..rbx 四组通用寄存器、xmm0）记在 op 的 `FLAGS` 与字段里；汇编里写死的操作数（`cl`、`xmm0`、`1`）
 是 Op/En 的 `F`（Instruction 列写 `<cl>`）。隐式寄存器随位宽不同时按位宽拆成不同 op（`mul_r8`、`mul_r32`）。
-暂不生成：栈指针等别的隐式操作数、VSIB、无 ModRM 的、MMX / AMX、32 位模式专用的。
+MMX 寄存器是 `!x86.mm<n>`（Instruction 列写 `mm1`）。
+暂不生成：栈指针等别的隐式操作数、VSIB、无 ModRM 的、AMX、32 位模式专用的。
 
 用法：scripts/x86/gen_simd.py [--json x86.json] [--only 助记符,...]
 """
@@ -143,6 +144,8 @@ def cls_of(t):
         return ("V", VREG[t])
     if re.fullmatch(r"VK\d+", t):
         return ("K", None)
+    if t == "VR64":
+        return ("X", None)
     if t in GREG:
         return ("R", GREG[t])
     if t in MEM:
@@ -384,6 +387,8 @@ def opnd_text(kind, val, i, bcst):
         return ["xmm", "ymm", "zmm"][val] + str(i)
     if kind == "K":
         return "k" + str(i)
+    if kind == "X":
+        return "mm" + str(i)
     if kind == "R":
         return "r%d" % val
     if kind == "I":
@@ -474,7 +479,7 @@ def rust_op(name, rows):
     defs = []
     uses = []
     for i, (role, (n, k, v)) in enumerate(zip(roles, first["ops"])):
-        ty = {"V": "Vreg", "K": "Kreg", "R": "Gpr"}.get(k)
+        ty = {"V": "Vreg", "K": "Kreg", "R": "Gpr", "X": "Mmx"}.get(k)
         if role in ("Def", "Tied"):
             defs.append(ty)
         if role in ("Use", "Tied"):
@@ -483,7 +488,7 @@ def rust_op(name, rows):
     mcfmt = " | ".join(y["col"] + ("" if y["en"] == first["en"] else " (%s)" % y["en"]) for y in rows)
     asmfmt = " | ".join(asm_col(y) for y in rows)
     lines = []
-    lines.append("//! `%s`：`%s`（%s）。由 `scripts/x86/gen_simd.py` 按 LLVM 的 X86 指令表生成，不要手改。" % (full, first["mn"], "、".join({"r": "寄存器", "k": "掩码寄存器", "g": "通用寄存器", "m": "内存", "i": "立即数", "f": "写死的操作数"}[c] for c in name.rsplit("_", 1)[1].rstrip("0123456789"))))
+    lines.append("//! `%s`：`%s`（%s）。由 `scripts/x86/gen_simd.py` 按 LLVM 的 X86 指令表生成，不要手改。" % (full, first["mn"], "、".join({"r": "寄存器", "k": "掩码寄存器", "g": "通用寄存器", "m": "内存", "i": "立即数", "f": "写死的操作数", "x": "MMX 寄存器"}[c] for c in name.rsplit("_", 1)[1].rstrip("0123456789"))))
     lines.append("")
     ity = {"R": "Gpr", "V": "Vreg"}
     idef_tys = [ity[IMPLICIT[x][0][6]] for x in idefs]
@@ -497,7 +502,7 @@ def rust_op(name, rows):
     if "Gpr" in tys or "Eflags" in tys:
         lines.append("use super::super::reg::{%s};" % ", ".join(t for t in ("Eflags", "Gpr") if t in tys))
     for t in tys:
-        if t in ("Vreg", "Kreg"):
+        if t in ("Vreg", "Kreg", "Mmx"):
             lines.append("use super::super::vreg::%s;" % t)
     if has_mem:
         lines.append("use super::super::mem::{Addr, Mem};")
@@ -674,7 +679,7 @@ def main():
             split[(mn, shape)] = xs
             continue
         for x in xs:
-            sig = "".join({"K": "k", "R": "g"}.get(k, c) for c, (_, k, _) in zip(shape, x["ops"]))
+            sig = "".join({"K": "k", "R": "g", "X": "x"}.get(k, c) for c, (_, k, _) in zip(shape, x["ops"]))
             split.setdefault((mn, sig), []).append(x)
     groups = split
     # 隐式读写的寄存器或角色随位宽不同（`mul` 8 位读 al、32 位读 eax；16 位结果是部分写）：按位宽拆开，名字后缀位宽

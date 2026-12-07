@@ -21,7 +21,7 @@ use mlircontext::{Type, ValueId};
 use super::mem::Mem;
 use super::reg::{EFLAGS_UNIT, Eflags, Gpr, Size};
 use super::sdm::{Arg, Args, Decoded, EncVariant, Ext, Opnd, Rc, Row, Track, choose};
-use super::vreg::{Kreg, VecWidth, Vreg};
+use super::vreg::{Kreg, Mmx, VecWidth, Vreg};
 use crate::{ParseError, PrintError, Reg, SsaCfg};
 
 /// Op/En 一个位置上的操作数的角色
@@ -87,6 +87,9 @@ fn class_of(t: &Type<'_>, op: &str) -> Result<(Opnd, u8), PrintError> {
     if let Ok(k) = Kreg::from_type(t) {
         return Ok((Opnd::K, phys(k.num)?));
     }
+    if let Ok(m) = Mmx::from_type(t) {
+        return Ok((Opnd::MM, phys(m.num)?));
+    }
     if let Ok(g) = Gpr::from_type(t) {
         return Ok((Opnd::R(g.size.bits() as u8), phys(g.num)?));
     }
@@ -109,6 +112,10 @@ fn reg_of(c: Opnd, n: u8) -> Option<(Type<'static>, u32)> {
         Opnd::K => {
             let k = Kreg { num: Some(n) };
             Some((k.to_type(), k.unit()))
+        }
+        Opnd::MM => {
+            let m = Mmx { num: Some(n) };
+            Some((m.to_type(), m.unit()))
         }
         Opnd::R(b) => {
             let g = Gpr::new(Size::from_bits(i64::from(b))?, n);
