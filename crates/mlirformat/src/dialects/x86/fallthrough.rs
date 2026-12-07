@@ -5,13 +5,18 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{BlockId, Context, Op, Operation, OperationState, Traits, ValueId};
+use mlircontext::{BlockId, Context, ValueId};
 
 use super::jump::{Fields, Form, Kind};
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, SsaCfg, mlir};
 
 /// 落空
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[mlir::op(
+    "x86.fallthrough",
+    generic_only,
+    traits(IsTerminator)
+)]
+#[derive(PartialEq)]
 pub struct Fallthrough {
     /// 跳转目标
     pub dest: BlockId,
@@ -21,46 +26,9 @@ pub struct Fallthrough {
 
 const FORM: Form = Form { op: "x86.fallthrough", kind: Kind::Fallthrough, short: false };
 
-impl From<Fields> for Fallthrough {
-    fn from(f: Fields) -> Self {
-        Self { dest: f.dest, dest_args: f.dest_args }
-    }
-}
-
 impl Fallthrough {
     fn fields(&self) -> Fields {
         Fields { dest: self.dest, dest_args: self.dest_args.clone(), ..Fields::default() }
-    }
-}
-
-impl<'a> Op<'a> for Fallthrough {
-    const NAME: &str = "fallthrough";
-    const DIALECT: &str = "x86";
-
-    const TRAITS: &[&str] = &[Traits::IS_TERMINATOR];
-
-    fn state(&self) -> OperationState<'a> {
-        FORM.state(&self.fields())
-    }
-}
-
-impl<'a> TryFrom<&Operation<'a>> for Fallthrough {
-    type Error = ();
-
-    fn try_from(op: &Operation<'a>) -> Result<Self, ()> {
-        FORM.try_from(op).map(Self::from)
-    }
-}
-
-impl<'a> IRParse<'a> for Fallthrough {
-    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        FORM.ir_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl IRPrint for Fallthrough {
-    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        FORM.ir_print(&self.fields(), ssa, p)
     }
 }
 
@@ -68,26 +36,29 @@ impl<'a> AsmParse<'a> for Fallthrough {
     const MNEMONICS: &'static [&'static str] = &[];
 
     fn asm_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
-        FORM.asm_parse(ssa, p).map(Self::from)
+        FORM.asm_parse(ssa, p).map(|f| Self { dest: f.dest, dest_args: f.dest_args, ..Self::default() })
     }
 }
 
 impl AsmPrint for Fallthrough {
-    fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &AsmPrinter) -> Result<String, PrintError> {
-        FORM.asm_print(&self.fields(), ssa, p)
+    fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, pr: &AsmPrinter) -> Result<String, PrintError> {
+        FORM.asm_print(&self.fields(), ssa, pr)
     }
 }
 
+/// 0 字节：只声明落空到 `dest`
 impl<'a> MCParse<'a> for Fallthrough {
     const MATCH: &'static [(u64, u64)] = &[];
 
-    fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
-        FORM.mc_parse(ssa, p).map(Self::from)
+    fn mc_parse(_ctx: &Context, _ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
+        p.err("fallthrough 没有编码")
     }
 }
 
 impl MCPrint for Fallthrough {
-    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
-        FORM.mc_print(&self.fields(), ssa, out)
+    fn mc_print(&self, _ctx: &Context, _ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+        out.falls_to(self.dest);
+        Ok(())
     }
 }
+

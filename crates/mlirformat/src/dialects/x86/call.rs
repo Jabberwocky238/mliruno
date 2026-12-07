@@ -4,16 +4,24 @@
 
 use alloc::string::String;
 
-use mlircontext::{Context, Op, Operation, OperationState};
+use mlircontext::Context;
 
-use super::ctrl::{Fields, Form, Kind};
 use super::symbol::PcRel;
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
+use super::ctrl::{Fields, Form, Kind};
+use super::sdm::{Args, Decoded, SdmOp};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, ParseError, PrintError, SsaCfg, mlir};
 
 /// CALL：直接调用
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[mlir::op(
+    "x86.call",
+    generic_only,
+    mcfmt = "E8 cd",
+    op_en = "D"
+)]
+#[derive(PartialEq)]
 pub struct Call {
     /// 目标：符号（fixup `plt32`）或相对指令末尾的位移
+    #[attr]
     pub target: PcRel,
 }
 
@@ -21,7 +29,7 @@ const FORM: Form = Form { op: "x86.call", kind: Kind::Call };
 
 impl From<Fields> for Call {
     fn from(f: Fields) -> Self {
-        Self { target: f.target }
+        Self { target: f.target, ..Self::default() }
     }
 }
 
@@ -31,32 +39,13 @@ impl Call {
     }
 }
 
-impl<'a> Op<'a> for Call {
-    const NAME: &str = "call";
-    const DIALECT: &str = "x86";
-
-    fn state(&self) -> OperationState<'a> {
-        FORM.state(&self.fields())
+impl<'a> SdmOp<'a> for Call {
+    fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {
+        FORM.args(&self.fields(), ssa)
     }
-}
 
-impl<'a> TryFrom<&Operation<'a>> for Call {
-    type Error = ();
-
-    fn try_from(op: &Operation<'a>) -> Result<Self, ()> {
-        FORM.try_from(op).map(Self::from)
-    }
-}
-
-impl<'a> IRParse<'a> for Call {
-    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        FORM.ir_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl IRPrint for Call {
-    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        FORM.ir_print(&self.fields(), ssa, p)
+    fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
+        FORM.from_sdm(d, ssa, p).map(Self::from)
     }
 }
 
@@ -71,20 +60,6 @@ impl<'a> AsmParse<'a> for Call {
 impl AsmPrint for Call {
     fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
         FORM.asm_print(&self.fields(), ssa)
-    }
-}
-
-impl<'a> MCParse<'a> for Call {
-    const MATCH: &'static [(u64, u64)] = &FORM.patterns();
-
-    fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
-        FORM.mc_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl MCPrint for Call {
-    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
-        FORM.mc_print(&self.fields(), ssa, out)
     }
 }
 

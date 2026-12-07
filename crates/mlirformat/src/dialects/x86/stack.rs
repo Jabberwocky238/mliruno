@@ -1,22 +1,23 @@
 //! 栈操作一族的共用实现：`push`、`pop`（64 位寄存器）。不是 op。
 //!
 //! ```text
-//! push  50+r（REX.B 选 r8..r15）     pop  58+r
+//! push  50+rd（REX.B 选 r8..r15）     pop  58+rd
 //! ```
 //!
+//! - 编码写在各 op 的 `mcfmt`（Intel SDM 写法，见 `sdm.rs`），这里是汇编读写与字段 ↔ 操作数的转换。
 //! - rsp 显式进出：`push` 读源寄存器与 rsp，结果是新的 rsp；`pop` 读 rsp，结果是目的寄存器与新的 rsp。
-//! - IR 文字：`push` ` %src, %rsp : !x86.r64<5>, !x86.r64<4> -> !x86.r64<4>`；`pop` ` %rsp : !x86.r64<4> -> !x86.r64<5>, !x86.r64<4>`
+//! - IR 只有通用格式（寄存器在值的类型上）。
 
 use alloc::format;
 use alloc::string::String;
-use alloc::vec::Vec;
+use alloc::vec;
 
-use mlircontext::{Operation, OperationState, Type, ValueId};
+use mlircontext::ValueId;
 
-use super::common::{IrParts, Item, Slot, asm_gpr, gpr_of, gpr_read, ir_parse, ir_print, name, phys};
-use super::enc::Enc;
+use super::common::{asm_gpr, gpr_of, gpr_read, name, phys};
 use super::reg::{Gpr, RSP, Size};
-use crate::{AsmCursor, Cursor, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
+use super::sdm::{Arg, Args, Decoded};
+use crate::{AsmCursor, McCursor, ParseError, PrintError, SsaCfg};
 
 /// 一族中的一个成员
 #[derive(Debug, Clone, Copy)]
@@ -37,62 +38,11 @@ pub(super) struct Fields {
 }
 
 /// 新的 rsp 的类型
-const SP: Gpr = Gpr::q(RSP);
+pub(super) const SP: Gpr = Gpr::q(RSP);
 
 impl Form {
     const fn mnemonic(&self) -> &'static str {
         if self.pop { "pop" } else { "push" }
-    }
-
-    const fn base(&self) -> u8 {
-        if self.pop { 0x58 } else { 0x50 }
-    }
-
-    pub(super) const fn patterns(&self) -> [(u64, u64); 2] {
-        [(0xF8, self.base() as u64), (0xF8FF, (self.base() as u64) << 8 | 0x41)]
-    }
-
-    pub(super) fn state<'a>(&self, f: &Fields) -> OperationState<'a> {
-        if self.pop {
-            OperationState::default().operand(f.rsp).result(f.rd.into()).result(SP.into())
-        } else {
-            OperationState::default().operand(f.src).operand(f.rsp).result(SP.into())
-        }
-    }
-
-    pub(super) fn try_from(&self, op: &Operation<'_>) -> Result<Fields, ()> {
-        if &**op.name() != self.op {
-            return Err(());
-        }
-        let sp_ok = |t: &Type<'_>| Gpr::try_from(t).is_ok_and(|g| g == SP);
-        match (self.pop, op.operands(), op.result_types()) {
-            (true, &[rsp], [rd, sp]) if sp_ok(sp) => Ok(Fields { rsp, rd: Gpr::try_from(rd)?, ..Fields::default() }),
-            (false, &[src, rsp], [sp]) if sp_ok(sp) => Ok(Fields { src, rsp, ..Fields::default() }),
-            _ => Err(()),
-        }
-    }
-
-    pub(super) fn ir_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Fields, ParseError> {
-        let slots: &[Slot] = if self.pop { &[Slot::Value] } else { &[Slot::Value, Slot::Value] };
-        let IrParts { values, results, .. } = ir_parse(ssa, p, slots, &[])?;
-        let v: Vec<ValueId> = values.into_iter().flatten().collect();
-        let sp_ok = |t: &Type<'_>| Gpr::try_from(t).is_ok_and(|g| g == SP);
-        match (self.pop, v.as_slice(), results.as_slice()) {
-            (true, &[rsp], [rd, sp]) if sp_ok(sp) => match Gpr::try_from(rd) {
-                Ok(rd) => Ok(Fields { rsp, rd, ..Fields::default() }),
-                Err(()) => p.err("结果应为通用寄存器与 rsp"),
-            },
-            (false, &[src, rsp], [sp]) if sp_ok(sp) => Ok(Fields { src, rsp, ..Fields::default() }),
-            _ => p.err("结果应含新的 rsp（!x86.r64<4>）"),
-        }
-    }
-
-    pub(super) fn ir_print(&self, f: &Fields, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        if self.pop {
-            ir_print(ssa, p, &[Item::Value(f.rsp)], &[], &[f.rd.into(), SP.into()])
-        } else {
-            ir_print(ssa, p, &[Item::Value(f.src), Item::Value(f.rsp)], &[], &[SP.into()])
-        }
     }
 
     pub(super) fn asm_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Fields, ParseError> {
@@ -131,18 +81,19 @@ impl Form {
         Ok(format!("{} {}", self.mnemonic(), name(self.reg(f, ssa)?, self.op)?))
     }
 
-    pub(super) fn mc_parse<'a>(&self, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Fields, ParseError> {
-        let b = p.peek_bytes();
-        let (rex, at) = if b.first() == Some(&0x41) { (8, 1) } else { (0, 0) };
-        let Some(&o) = b.get(at) else { return p.err("字节不足") };
-        if o & 0xF8 != self.base() {
-            return p.err(format!("不是 {} 的编码", self.mnemonic()));
-        }
-        let r = Gpr::q((o & 7) | rex);
+    /// 字段换成按 Op/En 排的操作数
+    pub(super) fn args(&self, f: &Fields, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {
+        let r = phys(self.reg(f, ssa)?, self.op)?;
+        Ok(Args { size: 64, ops: vec![Arg::Reg(r)], ..Args::default() })
+    }
+
+    /// 由解码结果建字段：读寄存器、登记写入
+    pub(super) fn from_sdm<'a>(&self, d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Fields, ParseError> {
+        let [Arg::Reg(n)] = d.ops.as_slice() else { return p.err(format!("不是 {} 的编码", self.op)) };
+        let r = Gpr::q(*n);
         if self.pop && r.num == Some(RSP) {
             return p.err("pop rsp 暂不支持");
         }
-        p.advance(at + 1);
         let mut f = Fields::default();
         if !self.pop {
             f.src = p.read_reg(ssa, r.unit(), r.into());
@@ -154,11 +105,5 @@ impl Form {
         }
         p.def_reg(Some(SP.unit()));
         Ok(f)
-    }
-
-    pub(super) fn mc_print(&self, f: &Fields, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
-        let r = phys(self.reg(f, ssa)?, self.op)?;
-        let opcode = [self.base()];
-        Enc { opcode: &opcode, plus: Some(r), ..Enc::default() }.emit(out, self.op)
     }
 }

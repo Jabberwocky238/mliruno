@@ -214,7 +214,7 @@ fn fits(r: &Row, s: Slot, a: &Arg) -> bool {
         (Slot::Reg | Slot::Opc, Arg::Reg(_)) | (Slot::Rm, Arg::Reg(_) | Arg::Mem(_)) => true,
         (Slot::Acc, Arg::Reg(n)) => *n == 0,
         (Slot::Imm, Arg::Imm(v)) => imm_fits(r.imm, r.size, *v),
-        (Slot::Rel, Arg::Rel(Rel::Offset(v))) => r.imm != ImmKind::Cb || i8::try_from(*v).is_ok(),
+        (Slot::Rel, Arg::Rel(Rel::Offset(v))) => if r.imm == ImmKind::Cb { i8::try_from(*v).is_ok() } else { i32::try_from(*v).is_ok() },
         (Slot::Rel, Arg::Rel(Rel::Block(_))) => true,
         (Slot::Rel, Arg::Rel(Rel::Symbol(_))) => r.imm == ImmKind::Cd,
         _ => false,

@@ -5,17 +5,29 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{BlockId, Context, Op, Operation, OperationState, Traits, ValueId};
+use mlircontext::{BlockId, Context, ValueId};
 
 use super::jump::{Fields, Form, JCC_MNEMONICS, Kind};
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
+#[allow(unused_imports)]
+use super::reg::Eflags;
+use super::sdm::{Args, Decoded, SdmOp};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, McCursor, ParseError, PrintError, SsaCfg, mlir};
 
 /// J<cc>：条件跳转（rel8）
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[mlir::op(
+    "x86.jcc_rel8",
+    generic_only,
+    mcfmt = "70+cc cb",
+    op_en = "D",
+    traits(IsTerminator)
+)]
+#[derive(PartialEq)]
 pub struct JccRel8 {
     /// 读的条件标志
+    #[dtype(reg = Eflags)]
     pub flags: ValueId,
     /// 条件码（0..16：o no b ae e ne be a s ns p np l ge le g）
+    #[attr]
     pub cond: u8,
     /// 跳转目标
     pub dest: BlockId,
@@ -31,44 +43,23 @@ const FORM: Form = Form { op: "x86.jcc_rel8", kind: Kind::Jcc, short: true };
 
 impl From<Fields> for JccRel8 {
     fn from(f: Fields) -> Self {
-        Self { flags: f.flags, cond: f.cond, dest: f.dest, dest_args: f.dest_args, fall: f.fall, fall_args: f.fall_args }
+        Self { flags: f.flags, cond: f.cond, dest: f.dest, dest_args: f.dest_args, fall: f.fall, fall_args: f.fall_args, ..Self::default() }
     }
 }
 
 impl JccRel8 {
     fn fields(&self) -> Fields {
-        Fields { flags: self.flags, cond: self.cond, dest: self.dest, dest_args: self.dest_args.clone(), fall: self.fall, fall_args: self.fall_args.clone() }
+        Fields { flags: self.flags, cond: self.cond, dest: self.dest, dest_args: self.dest_args.clone(), fall: self.fall, fall_args: self.fall_args.clone(), ..Fields::default() }
     }
 }
 
-impl<'a> Op<'a> for JccRel8 {
-    const NAME: &str = "jcc_rel8";
-    const DIALECT: &str = "x86";
-
-    const TRAITS: &[&str] = &[Traits::IS_TERMINATOR];
-
-    fn state(&self) -> OperationState<'a> {
-        FORM.state(&self.fields())
+impl<'a> SdmOp<'a> for JccRel8 {
+    fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {
+        FORM.args(&self.fields(), ssa)
     }
-}
 
-impl<'a> TryFrom<&Operation<'a>> for JccRel8 {
-    type Error = ();
-
-    fn try_from(op: &Operation<'a>) -> Result<Self, ()> {
-        FORM.try_from(op).map(Self::from)
-    }
-}
-
-impl<'a> IRParse<'a> for JccRel8 {
-    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        FORM.ir_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl IRPrint for JccRel8 {
-    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        FORM.ir_print(&self.fields(), ssa, p)
+    fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
+        FORM.from_sdm(d, ssa, p).map(Self::from)
     }
 }
 
@@ -81,21 +72,8 @@ impl<'a> AsmParse<'a> for JccRel8 {
 }
 
 impl AsmPrint for JccRel8 {
-    fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &AsmPrinter) -> Result<String, PrintError> {
-        FORM.asm_print(&self.fields(), ssa, p)
+    fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, pr: &AsmPrinter) -> Result<String, PrintError> {
+        FORM.asm_print(&self.fields(), ssa, pr)
     }
 }
 
-impl<'a> MCParse<'a> for JccRel8 {
-    const MATCH: &'static [(u64, u64)] = &[FORM.pattern()];
-
-    fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
-        FORM.mc_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl MCPrint for JccRel8 {
-    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
-        FORM.mc_print(&self.fields(), ssa, out)
-    }
-}

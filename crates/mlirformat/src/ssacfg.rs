@@ -886,6 +886,19 @@ impl<'a> SsaCfg<'a> {
         let n = &mut self.node_mut(op).op;
         *n.operands_mut() = next.into_iter().collect();
         n.group_sizes_mut(Part::Operands)[g] = vs.len() as u32;
+        Self::sync_operand_segments(n);
+    }
+
+    /// 分组大小变了之后，同步 properties 里的 `operandSegmentSizes`（有且项数等于分组数时；
+    /// 如读汇编 / 机器码后才补进的 successor operand），通用格式据此写出
+    fn sync_operand_segments(n: &mut Operation<'a>) {
+        let sizes: Vec<u32> = n.group_sizes(Part::Operands).to_vec();
+        if let Some(Attribute::Dict(d)) = n.props_mut()
+            && let Some(a) = d.iter_mut().find(|a| &*a.name == "operandSegmentSizes")
+            && matches!(&a.value, Some(Attribute::DenseArray { values, .. }) if values.len() == sizes.len())
+        {
+            a.value = Some(Attribute::dense_i32(&sizes));
+        }
     }
 
     /// Erases the operands of `op` at positions `idxs` (each shrinks its group); the others keep
@@ -914,6 +927,7 @@ impl<'a> SsaCfg<'a> {
         for (g, k) in n.group_sizes_mut(Part::Operands).iter_mut().zip(shrink) {
             *g -= k;
         }
+        Self::sync_operand_segments(n);
     }
 
     /// Erases the results of `op` at positions `idxs` (each shrinks its group); the others keep

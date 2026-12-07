@@ -1,88 +1,29 @@
 //! `x86.ret`：RET：返回，终结 op。
 //!
-//! 编码与共用实现见 `ctrl.rs`。
+//! 编码与汇编都写在宏参数里。
 
-use alloc::string::String;
-
-use mlircontext::{Context, Op, Operation, OperationState, Traits};
-
-use super::ctrl::{Fields, Form, Kind};
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
+use super::sdm::{Args, Decoded, SdmOp};
+use crate::{McCursor, ParseError, PrintError, SsaCfg, mlir};
 
 /// RET：返回
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[mlir::op(
+    "x86.ret",
+    generic_only,
+    asmfmt = "`ret`",
+    mcfmt = "C3",
+    op_en = "ZO",
+    traits(IsTerminator)
+)]
+#[derive(PartialEq)]
 pub struct Ret {}
 
-const FORM: Form = Form { op: "x86.ret", kind: Kind::Ret };
-
-impl From<Fields> for Ret {
-    fn from(_: Fields) -> Self {
-        Self {}
+impl<'a> SdmOp<'a> for Ret {
+    fn sdm_args(&self, _: &SsaCfg<'_>) -> Result<Args, PrintError> {
+        Ok(Args::default())
     }
-}
 
-impl Ret {
-    fn fields(&self) -> Fields {
-        Fields::default()
-    }
-}
-
-impl<'a> Op<'a> for Ret {
-    const NAME: &str = "ret";
-    const DIALECT: &str = "x86";
-
-    const TRAITS: &[&str] = &[Traits::IS_TERMINATOR];
-
-    fn state(&self) -> OperationState<'a> {
-        FORM.state(&self.fields())
-    }
-}
-
-impl<'a> TryFrom<&Operation<'a>> for Ret {
-    type Error = ();
-
-    fn try_from(op: &Operation<'a>) -> Result<Self, ()> {
-        FORM.try_from(op).map(Self::from)
-    }
-}
-
-impl<'a> IRParse<'a> for Ret {
-    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        FORM.ir_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl IRPrint for Ret {
-    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        FORM.ir_print(&self.fields(), ssa, p)
-    }
-}
-
-impl<'a> AsmParse<'a> for Ret {
-    const MNEMONICS: &'static [&'static str] = &["ret"];
-
-    fn asm_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
-        FORM.asm_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl AsmPrint for Ret {
-    fn asm_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
-        FORM.asm_print(&self.fields(), ssa)
-    }
-}
-
-impl<'a> MCParse<'a> for Ret {
-    const MATCH: &'static [(u64, u64)] = &FORM.patterns();
-
-    fn mc_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
-        FORM.mc_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl MCPrint for Ret {
-    fn mc_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
-        FORM.mc_print(&self.fields(), ssa, out)
+    fn from_sdm(_: Decoded, _: &mut SsaCfg<'a>, _: &mut McCursor<'_>) -> Result<Self, ParseError> {
+        Ok(Self::default())
     }
 }
 

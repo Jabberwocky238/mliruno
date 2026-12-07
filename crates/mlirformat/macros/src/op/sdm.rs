@@ -82,8 +82,9 @@ fn op_en(s: &str) -> Result<Vec<Slot>, String> {
     })
 }
 
+/// opcode 字节：两位大写十六进制（小写的 `cb` / `cd` 是位移）
 fn hex(t: &str) -> Option<u8> {
-    (t.len() == 2).then(|| u8::from_str_radix(t, 16).ok()).flatten()
+    (t.len() == 2 && t.bytes().all(|c| c.is_ascii_digit() || (b'A'..=b'F').contains(&c))).then(|| u8::from_str_radix(t, 16).ok()).flatten()
 }
 
 fn row(src: &str, default_en: &Option<Vec<Slot>>) -> Result<Row, String> {

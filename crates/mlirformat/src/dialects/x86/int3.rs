@@ -1,86 +1,28 @@
 //! `x86.int3`：INT3：断点，`int3`。
 //!
-//! 编码与共用实现见 `misc.rs`。
+//! 编码与汇编都写在宏参数里。
 
-use alloc::string::String;
-
-use mlircontext::{Context, Op, Operation, OperationState};
-
-use super::misc::{Fields, Form};
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
+use super::sdm::{Args, Decoded, SdmOp};
+use crate::{McCursor, ParseError, PrintError, SsaCfg, mlir};
 
 /// INT3：断点
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[mlir::op(
+    "x86.int3",
+    generic_only,
+    asmfmt = "`int3`",
+    mcfmt = "CC",
+    op_en = "ZO"
+)]
+#[derive(PartialEq)]
 pub struct Int3 {}
 
-const FORM: Form = Form { op: "x86.int3", mnemonic: "int3", bytes: &[0xCC] };
-
-impl From<Fields> for Int3 {
-    fn from(_: Fields) -> Self {
-        Self {}
+impl<'a> SdmOp<'a> for Int3 {
+    fn sdm_args(&self, _: &SsaCfg<'_>) -> Result<Args, PrintError> {
+        Ok(Args::default())
     }
-}
 
-impl Int3 {
-    fn fields(&self) -> Fields {
-        Fields
-    }
-}
-
-impl<'a> Op<'a> for Int3 {
-    const NAME: &str = "int3";
-    const DIALECT: &str = "x86";
-
-    fn state(&self) -> OperationState<'a> {
-        FORM.state(&self.fields())
-    }
-}
-
-impl<'a> TryFrom<&Operation<'a>> for Int3 {
-    type Error = ();
-
-    fn try_from(op: &Operation<'a>) -> Result<Self, ()> {
-        FORM.try_from(op).map(Self::from)
-    }
-}
-
-impl<'a> IRParse<'a> for Int3 {
-    fn ir_parse(_ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
-        FORM.ir_parse(ssa, p).map(Self::from)
-    }
-}
-
-impl IRPrint for Int3 {
-    fn ir_print(&self, _ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
-        FORM.ir_print(&self.fields(), ssa, p)
-    }
-}
-
-impl<'a> AsmParse<'a> for Int3 {
-    const MNEMONICS: &'static [&'static str] = &["int3"];
-
-    fn asm_parse(_ctx: &Context, _ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<Self, ParseError> {
-        FORM.asm_parse(p).map(Self::from)
-    }
-}
-
-impl AsmPrint for Int3 {
-    fn asm_print(&self, _ctx: &Context, _ssa: &SsaCfg<'_>, _p: &AsmPrinter) -> Result<String, PrintError> {
-        FORM.asm_print()
-    }
-}
-
-impl<'a> MCParse<'a> for Int3 {
-    const MATCH: &'static [(u64, u64)] = &[FORM.pattern()];
-
-    fn mc_parse(_ctx: &Context, _ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<Self, ParseError> {
-        FORM.mc_parse(p).map(Self::from)
-    }
-}
-
-impl MCPrint for Int3 {
-    fn mc_print(&self, _ctx: &Context, _ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
-        FORM.mc_print(out)
+    fn from_sdm(_: Decoded, _: &mut SsaCfg<'a>, _: &mut McCursor<'_>) -> Result<Self, ParseError> {
+        Ok(Self::default())
     }
 }
 

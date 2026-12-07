@@ -69,7 +69,6 @@ mod jmp_rel8;
 mod jump;
 mod lea;
 mod mem;
-mod misc;
 mod mov;
 mod mov_mi;
 mod mov_mr;

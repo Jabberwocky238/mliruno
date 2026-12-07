@@ -1,17 +1,16 @@
 //! 符号引用（SPEC 6.9）：[`Symbol`]（名字 + addend）与调用目标 [`PcRel`]（符号或已知偏移），
-//! 以及它们在汇编、IR 文字、属性里的读写。不是 op。
+//! 以及它们在汇编、属性里的读写。不是 op。
 //!
 //! - 汇编：`foo`、`foo+16`、`foo-8`；已知偏移就是数。
-//! - IR 文字：`@foo`、`@foo+16`；已知偏移是属性 `offset`。
-//! - 属性：`symbol = @foo`、`addend = 16`（为 0 时省略）。
+//! - 属性项：`symbol = @foo`、`addend = 16`（为 0 时省略）；调用目标是字典 `{symbol = @foo}` / `{offset = 16}`。
 
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, NamedAttr, Operation, Str};
+use mlircontext::{Attribute, NamedAttr, Str};
 
-use super::common::{asm_int, int, int_attr};
+use super::common::{asm_int, int};
 use crate::{AsmCursor, Cursor, ParseError, PropSpec, PropValue};
 
 /// 符号 + addend
@@ -31,29 +30,12 @@ impl Symbol {
         }
     }
 
-    /// IR 写法：`@foo`、`@foo+16`
-    pub(super) fn ir(&self) -> String {
-        format!("@{}", self.asm())
-    }
-
     pub(super) fn attrs<'a>(&self) -> Vec<NamedAttr<'a>> {
         let mut a = alloc::vec![NamedAttr { name: Str::from("symbol"), value: Some(Attribute::SymbolRef(alloc::vec![Str::from(self.name.clone())])) }];
         if self.addend != 0 {
             a.push(int("addend", self.addend));
         }
         a
-    }
-
-    /// 从属性取回；没有 `symbol` 属性时为 `None`
-    pub(super) fn from_attrs(op: &Operation<'_>) -> Result<Option<Self>, ()> {
-        match op.attr("symbol").and_then(|a| a.value.as_ref()) {
-            Some(Attribute::SymbolRef(s)) if s.len() == 1 => {
-                let addend = if op.attr("addend").is_some() { int_attr(op, "addend")? } else { 0 };
-                Ok(Some(Self { name: s[0].to_string(), addend }))
-            }
-            Some(_) => Err(()),
-            None => Ok(None),
-        }
     }
 
     /// 读汇编 `foo`、`foo+16`、`foo-8`
@@ -72,18 +54,6 @@ impl Symbol {
         Ok(Self { name, addend })
     }
 
-    /// 读 IR `@foo`、`@foo+16`
-    pub(super) fn ir_parse(p: &mut Cursor<'_, '_>) -> Result<Self, ParseError> {
-        let name = p.symbol()?.to_string();
-        let addend = if p.eat("+") {
-            p.number::<i64>()?
-        } else if p.eat("-") {
-            -p.number::<i64>()?
-        } else {
-            0
-        };
-        Ok(Self { name, addend })
-    }
 }
 
 /// PC 相对的目标（`call`）：符号（经 fixup 由 mlirtarget 回填），或已知的字节偏移（反汇编得到，直接编码）
@@ -104,13 +74,6 @@ impl PcRel {
         match self {
             Self::Symbol(s) => s.attrs(),
             Self::Offset(o) => alloc::vec![int("offset", *o)],
-        }
-    }
-
-    pub(super) fn from_attrs(op: &Operation<'_>) -> Result<Self, ()> {
-        match Symbol::from_attrs(op)? {
-            Some(s) => Ok(Self::Symbol(s)),
-            None => Ok(Self::Offset(int_attr(op, "offset")?)),
         }
     }
 

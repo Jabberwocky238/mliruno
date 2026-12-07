@@ -111,7 +111,8 @@ fn round_trip() {
     assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), src);
 
     let ir = ds.print(&ctx, &ssa, false, &moremath::ThreadSingle);
-    assert!(ir.contains("x86.add_ri %") && ir.contains("!x86.eflags"), "{ir}");
+    // 机器 op 只有通用格式：寄存器在值的类型上，内存操作数的其余部分在属性 `addr` 里
+    assert!(ir.contains("\"x86.add_ri\"(%") && ir.contains("!x86.eflags") && ir.contains("addr = {scale = 4, disp = 8}"), "{ir}");
     let back = ds.parse(&ctx, &ir, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{e}\n{ir}"));
     assert_eq!(ds.print(&ctx, &back, false, &moremath::ThreadSingle), ir);
     let br = func_body(&back);
