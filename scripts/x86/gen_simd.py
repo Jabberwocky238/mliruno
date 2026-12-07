@@ -28,11 +28,12 @@ OUT = os.path.join(ROOT, "crates/mlirformat/src/dialects/x86/simd")
 X86 = os.path.join(ROOT, "crates/mlirformat/src/dialects/x86")
 
 VREG = {"VR128": 0, "VR128X": 0, "FR32": 0, "FR64": 0, "FR16X": 0, "FR32X": 0, "FR64X": 0, "FR16": 0, "VR256": 1, "VR256X": 1, "VR512": 2}
-GREG = {"GR8": 8, "GR16": 16, "GR32": 32, "GR64": 64}
+# `GR32orGR64`（pextrw 等的目的）：编码不看 W，按 32 位写
+GREG = {"GR8": 8, "GR16": 16, "GR32": 32, "GR64": 64, "GR32orGR64": 32}
 MEM = {
     "i8mem": 1, "i16mem": 2, "i32mem": 4, "i64mem": 8, "i128mem": 16, "i256mem": 32, "i512mem": 64,
     "f16mem": 2, "f32mem": 4, "f64mem": 8, "f80mem": 10, "f128mem": 16, "f256mem": 32, "f512mem": 64,
-    "shmem": 2, "ssmem": 4, "sdmem": 8, "opaquemem": 0,
+    "shmem": 2, "ssmem": 4, "sdmem": 8, "opaquemem": 0, "anymem": 0,
 }
 IMM = {"u8imm", "i8imm", "i32u8imm", "i16u8imm", "i64u8imm", "u4imm"}
 # 别的立即数类：（操作位宽，Opcode 列）。`i32i8imm` 是 32 位操作的 imm8（符号扩展），`i64i32imm` 是 64 位操作的 imm32
@@ -296,6 +297,9 @@ def row_of(r):
         m = re.fullmatch(r"\s*\$(\w+)\s*=\s*\$(\w+)\s*", c)
         if m:
             tied[m.group(1)] = m.group(2)
+        elif re.fullmatch(r"\s*@earlyclobber\s+\$\w+\s*", c):
+            # 只约束寄存器分配（结果不与源同寄存器），编码不管
+            continue
         elif c.strip():
             return None
     # 汇编里写被绑的源（`inc $src1`）而不写结果时，当作结果

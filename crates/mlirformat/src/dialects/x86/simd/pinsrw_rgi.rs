@@ -1,0 +1,50 @@
+//! `x86.pinsrw_rgi`：`pinsrw`（寄存器、通用寄存器、立即数）。由 `scripts/x86/gen_simd.py` 按 LLVM 的 X86 指令表生成，不要手改。
+
+use alloc::vec;
+
+use mlircontext::ValueId;
+
+use super::super::vreg::Vreg;
+use super::super::sdm::{Args, Decoded, SdmInsn, Track};
+use super::super::vinsn::{Flags, Role, Vals, args, bind};
+use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
+
+/// `pinsrw`
+#[mlir::op(
+    "x86.pinsrw_rgi",
+    generic_only,
+    mcfmt = "66 0F C4 /r ib",
+    asmfmt = "pinsrw xmm1, r32, imm8",
+    op_en = "RMI"
+)]
+#[derive(PartialEq)]
+pub struct PinsrwRgi {
+    /// 第 1 个操作数（读）
+    pub src1: ValueId,
+    /// 第 2 个操作数（读）
+    pub src2: ValueId,
+    /// 立即数
+    #[attr]
+    pub imm: i64,
+    /// 结果寄存器
+    #[dtype]
+    pub dst: Vreg,
+}
+
+const ROLES: &[Role] = &[Role::Tied, Role::Use, Role::Imm];
+
+const FLAGS: Flags = Flags { read: false, write: false, uses: &[], defs: &[] };
+
+impl<'a> SdmInsn<'a> for PinsrwRgi {
+    fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {
+        let v = Vals { defs: vec![self.dst.to_type()], uses: vec![self.src1, self.src2], imm: self.imm, ..Vals::default() };
+        args(ROLES, FLAGS, &v, ssa, "x86.pinsrw_rgi")
+    }
+
+    fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {
+        let v = bind(Self::SDM, ROLES, FLAGS, d, ssa, p, "x86.pinsrw_rgi")?;
+        let mut u = v.uses.iter().copied();
+        let mut t = v.defs.iter();
+        Ok(Self { src1: u.next().unwrap_or_default(), src2: u.next().unwrap_or_default(), imm: v.imm, dst: t.next().and_then(|x| Vreg::from_type(x).ok()).unwrap_or_default(), ..Self::default() })
+    }
+}
