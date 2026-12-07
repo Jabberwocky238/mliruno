@@ -254,6 +254,11 @@ impl Dialect for X86 {
     fn mode(&self) -> u32 {
         self.mode
     }
+
+    /// 段前缀、`67`（地址宽度）查表时跳过，由 op 自己读；`66` / `F2` / `F3` / `F0` 可与它们交错
+    fn mc_prefixes(&self) -> crate::McPrefixes {
+        crate::McPrefixes { skip: &[0x26, 0x2E, 0x36, 0x3E, 0x64, 0x65, 0x67], keep: &[0x66, 0xF2, 0xF3, 0xF0] }
+    }
 }
 
 impl X86 {

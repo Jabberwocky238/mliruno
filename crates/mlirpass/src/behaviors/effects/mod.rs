@@ -13,8 +13,8 @@ mod vector;
 use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::marker::PhantomData;
 
+use super::Typed;
 use mlircontext::{Context, IdMap, Op, OpId, Traits, ValueId};
 use mlirformat::SsaCfg;
 
@@ -71,8 +71,6 @@ trait Handler: Send + Sync {
     fn recursive(&self) -> bool;
 }
 
-struct Typed<T>(PhantomData<fn() -> T>);
-
 impl<T: for<'a> Effects<'a>> Handler for Typed<T> {
     fn effects(&self, ssa: &SsaCfg<'_>, op: OpId, out: &mut Vec<Effect>) -> bool {
         let Some(t) = ssa.get::<T>(op) else { return false };
@@ -109,8 +107,7 @@ impl EffectsTable {
 
     /// 登记 `T`（同名的旧登记被替换）
     pub fn add<T: for<'a> Effects<'a> + 'static>(&mut self) -> &mut Self {
-        let name = alloc::format!("{}.{}", <T as Op<'static>>::DIALECT, <T as Op<'static>>::NAME);
-        self.by_name.insert(name, Box::new(Typed::<T>(PhantomData)));
+        self.by_name.insert(Typed::<T>::name(), Box::new(Typed::<T>::new()));
         self
     }
 

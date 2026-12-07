@@ -40,6 +40,6 @@ pub use mlirformat_macros as mlir;
 pub use prop::{Cases, PropSpec, PropValue};
 pub use machine::{AsmValue, ImpliesReg, McBits, Reg, UImm};
 pub use mc::{McCursor, MC, MCParse, MCPrint};
-pub use registry::{Dialect, Dialects, OpTable, AsmUNO, McUNO, OpUNO};
+pub use registry::{AsmUNO, Dialect, Dialects, McPrefixes, McUNO, OpTable, OpUNO};
 pub use ssacfg::{At, BlockOps, Def, Mapping, Preorder, Resource, SsaError, Use, SsaCfg};
 pub use text::{Cursor, Printer};

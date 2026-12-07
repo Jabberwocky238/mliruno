@@ -12,20 +12,12 @@ use super::Rewriter;
 /// 静态数组里表示"这一项是动态值"（MLIR 的 `ShapedType::kDynamic`）
 pub(super) const DYNAMIC: i64 = i64::MIN;
 
-/// `v` 是标量整数常量时它的值（按符号扩展；MLIR 的 `getConstantIntValue`）
-pub(super) fn const_int(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<i64> {
-    let k = Const::try_from(&rw.constant(v)?).ok()?;
-    if k.elements {
-        return None;
-    }
-    i64::try_from(k.values.first()?.int()?.signed()).ok()
-}
 
 /// 界的常量值
 pub(super) fn bound_int(rw: &Rewriter<'_, '_>, b: Bound) -> Option<i64> {
     match b {
         Bound::Index(i) => Some(i),
-        Bound::Value(v) => const_int(rw, v),
+        Bound::Value(v) => rw.const_i64(v),
     }
 }
 
@@ -66,7 +58,7 @@ pub(super) fn fold_constants(rw: &Rewriter<'_, '_>, bs: &mut [Bound], non_negati
     let mut changed = false;
     for b in bs {
         let Bound::Value(v) = *b else { continue };
-        let Some(k) = const_int(rw, v) else { continue };
+        let Some(k) = rw.const_i64(v) else { continue };
         if (non_negative && k < 0) || (non_zero && k == 0) {
             continue;
         }

@@ -33,8 +33,8 @@ use alloc::borrow::Cow;
 use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::marker::PhantomData;
 
+use super::Typed;
 use mlircontext::{Attribute, Context, IdMap, IntoStatic, Op, OpId, OperationState, Traits, Type, ValueId};
 use mlirformat::SsaCfg;
 
@@ -94,8 +94,6 @@ trait MaterializeHandler: Send + Sync {
     fn state<'a>(&self, value: &Attribute<'static>, ty: &Type<'a>) -> Option<(String, OperationState<'a>)>;
 }
 
-struct Typed<T>(PhantomData<fn() -> T>);
-
 impl<T: for<'a> Fold<'a>> FoldHandler for Typed<T> {
     fn fold_alone(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<Vec<Folded>> {
         ssa.get::<T>(op)?.fold(ssa, op, &[])
@@ -126,12 +124,8 @@ impl<T: for<'a> Fold<'a>> FoldHandler for Typed<T> {
 impl<T: for<'a> Materialize<'a>> MaterializeHandler for Typed<T> {
     fn state<'a>(&self, value: &Attribute<'static>, ty: &Type<'a>) -> Option<(String, OperationState<'a>)> {
         let t = T::materialize(value, ty)?;
-        Some((full_name::<T>(), t.state()))
+        Some((Typed::<T>::name(), t.state()))
     }
-}
-
-fn full_name<T: for<'a> Op<'a>>() -> String {
-    alloc::format!("{}.{}", <T as Op<'static>>::DIALECT, <T as Op<'static>>::NAME)
 }
 
 /// "折叠"的注册表：完整 op 名 → 折叠实现；方言名 → 物化常量的实现。由用到它的 pass 保存
@@ -166,13 +160,13 @@ impl FoldTable {
 
     /// 登记 `T` 的折叠（同名的旧登记被替换）
     pub fn add<T: for<'a> Fold<'a> + 'static>(&mut self) -> &mut Self {
-        self.folds.insert(full_name::<T>(), Box::new(Typed::<T>(PhantomData)));
+        self.folds.insert(Typed::<T>::name(), Box::new(Typed::<T>::new()));
         self
     }
 
     /// 方言 `dialect` 的 op 折叠出的常量可以用 `T` 物化；同一方言登记多个时按登记顺序尝试，第一个做得出的胜出
     pub fn materialize_with<T: for<'a> Materialize<'a> + 'static>(&mut self, dialect: &str) -> &mut Self {
-        self.constants.entry(String::from(dialect)).or_default().push(Box::new(Typed::<T>(PhantomData)));
+        self.constants.entry(String::from(dialect)).or_default().push(Box::new(Typed::<T>::new()));
         self
     }
 

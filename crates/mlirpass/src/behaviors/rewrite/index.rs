@@ -24,15 +24,6 @@ pub(super) fn register(t: &mut RuleTable) {
         .add(CmpOfSub);
 }
 
-/// `v` 由常量定义、是 index 标量时的值（64 位）
-fn index_const(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<ApInt> {
-    let k = Const::try_from(&rw.constant(v)?).ok()?;
-    if k.elements || k.ty != Type::Index {
-        return None;
-    }
-    let x = k.values.first()?.int()?;
-    Some(if x.width == 64 { x } else { x.sext(64).trunc(64) })
-}
 
 /// 常量部分 `f(c2, c1)`：`checked` 时 64 位、32 位结果截断后要一致
 fn combine(c2: ApInt, c1: ApInt, checked: bool, f: fn(ApInt, ApInt) -> ApInt) -> Option<ApInt> {
@@ -61,9 +52,9 @@ fn constant(rw: &mut Rewriter<'_, '_>, v: ApInt, before: OpId) -> ValueId {
 
 /// 匹配 `op(op(x, c1), c2)`（内层由 `inner` 取出 `(x, c1)`）：返回 `(x, c)`，`c` 是新建的合并常量
 fn match_constants(rw: &mut Rewriter<'_, '_>, rhs: ValueId, inner: Option<(ValueId, ValueId)>, op: OpId, checked: bool, f: fn(ApInt, ApInt) -> ApInt) -> Option<(ValueId, ValueId)> {
-    let c2 = index_const(rw, rhs)?;
+    let c2 = rw.const_index(rhs)?;
     let (x, c1v) = inner?;
-    let c1 = index_const(rw, c1v)?;
+    let c1 = rw.const_index(c1v)?;
     let c = combine(c2, c1, checked, f)?;
     Some((x, constant(rw, c, op)))
 }
@@ -235,7 +226,7 @@ impl<'a> Rule<'a> for CmpOfSub {
     type Root = index::CmpOp;
 
     fn rewrite(&self, r: &index::CmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let zero = |v| index_const(rw, v).is_some_and(ApInt::is_zero);
+        let zero = |v| rw.const_index(v).is_some_and(ApInt::is_zero);
         let (rhs_zero, lhs_zero) = (zero(r.rhs), zero(r.lhs));
         if !rhs_zero && !lhs_zero {
             return false;

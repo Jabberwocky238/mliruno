@@ -27,8 +27,7 @@ impl<'a> SdmInsn<'a> for Wbinvd {
     }
 
     fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {
-        let v = bind(Self::SDM, ROLES, FLAGS, d, ssa, p, "x86.wbinvd")?;
-        drop(v);
+        bind(Self::SDM, ROLES, FLAGS, d, ssa, p, "x86.wbinvd")?;
         Ok(Self::default())
     }
 }

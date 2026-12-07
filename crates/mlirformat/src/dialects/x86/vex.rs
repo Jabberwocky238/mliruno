@@ -217,7 +217,7 @@ pub(super) fn decode(b: &[u8], imm: bool, n: u8, m32: bool) -> Option<(Raw, usiz
 
 /// 内存操作数 `[base]`（`index` 为 `Some`：`[base + index]`，SIB、倍数 1）
 pub(super) fn mem(base: u8, index: Option<u8>) -> Rm {
-    Rm::Mem(MemPhys { base: Some(base), index, scale: 1, disp: Disp::Imm(0), rip: false, disp_len: 0, sib: false, a32: false })
+    Rm::Mem(MemPhys { base: Some(base), index, scale: 1, disp: Disp::Imm(0), rip: false, disp_len: 0, sib: false, a32: false, seg: None })
 }
 
 /// 读到的内存操作数是不是 `[base]` / `[base + index]`（无位移、倍数 1），是则给 (base, index)
@@ -771,7 +771,7 @@ mod tests {
     /// EVEX 内存操作数的 disp8*N（参考：llvm-mc `vdpbf16ps zmm0, zmm1, zmmword ptr [rax + 64]` 等）
     #[test]
     fn disp8n() {
-        let at = |d: i64| Rm::Mem(MemPhys { base: Some(0), index: None, scale: 1, disp: Disp::Imm(d), rip: false, disp_len: 0, sib: false, a32: false });
+        let at = |d: i64| Rm::Mem(MemPhys { base: Some(0), index: None, scale: 1, disp: Disp::Imm(d), rip: false, disp_len: 0, sib: false, a32: false, seg: None });
         let r = |d| Raw { evex: true, map: M0F38, pp: PF3, l: 2, opcode: 0x52, vvvv: 1, rm: at(d), n: 64, ..Raw::default() };
         // [rax + 64]：1 字节位移 1
         assert_eq!(bytes(&r(64)), [0x62, 0xF2, 0x76, 0x48, 0x52, 0x40, 0x01]);

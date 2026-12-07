@@ -314,7 +314,7 @@ fn dense_values(a: &Attribute<'_>) -> Vec<i64> {
 /// 下标常量（同 MLIR `insertOne` / `extractOne`：`index` 属性、转换后的 `index` 类型）
 fn extract_one(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, v: ValueId, elem: &Type<'static>, rank: usize, pos: i64, op: OpId) -> ValueId {
     if rank <= 1 {
-        let c = LlvmConst::index(rw, t, pos, op);
+        let c = LlvmConst::new(rw, op).index(t, pos);
         return Cast::make(rw, op, &llvm::ExtractElementOp { vector: v, position: c, res: elem.clone(), ..Default::default() });
     }
     Cast::make(rw, op, &llvm::ExtractValueOp { container: v, position: positions(&[pos]), res: elem.clone(), ..Default::default() })
@@ -322,7 +322,7 @@ fn extract_one(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, v: ValueId, elem: &Type
 
 fn insert_one(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, into: ValueId, v: ValueId, ty: &Type<'static>, rank: usize, pos: i64, op: OpId) -> ValueId {
     if rank == 1 {
-        let c = LlvmConst::index(rw, t, pos, op);
+        let c = LlvmConst::new(rw, op).index(t, pos);
         return Cast::make(rw, op, &llvm::InsertElementOp { vector: into, value: v, position: c, res: ty.clone(), ..Default::default() });
     }
     Cast::make(rw, op, &llvm::InsertValueOp { container: into, value: v, position: positions(&[pos]), res: ty.clone(), ..Default::default() })
@@ -390,7 +390,7 @@ fn strided_ptr(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, lay: &Layout, desc: Val
     let mut base = Cast::make(rw, op, &llvm::ExtractValueOp { container: desc, position: positions(&[1]), res: ptr.clone(), ..Default::default() });
     if lay.offset != Some(0) {
         let off = match lay.offset {
-            Some(o) => LlvmConst::index(rw, t, o, op),
+            Some(o) => LlvmConst::new(rw, op).index(t, o),
             None => Cast::make(rw, op, &llvm::ExtractValueOp { container: desc, position: positions(&[2]), res: t.index(), ..Default::default() }),
         };
         base = gep(rw, base, off, &elem, &ptr, 0, op);
@@ -411,7 +411,7 @@ fn strided_ptr(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, lay: &Layout, desc: Val
             x
         } else {
             let s = match lay.strides[i] {
-                Some(n) => LlvmConst::index(rw, t, n, op),
+                Some(n) => LlvmConst::new(rw, op).index(t, n),
                 None => Cast::make(rw, op, &llvm::ExtractValueOp { container: desc, position: positions(&[4, i as i64]), res: t.index(), ..Default::default() }),
             };
             Cast::make(rw, op, &llvm::MulOp { lhs: x, rhs: s, overflow_flags: flags.clone(), res: t.index(), ..Default::default() })
@@ -517,7 +517,7 @@ fn mixed_positions(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, stat: &Attribute<'_
 /// 下标值（同 MLIR `getAsLLVMValue`：静态的建 `i64` 常量）
 fn position_value(rw: &mut Rewriter<'_, '_>, p: Result<i64, ValueId>, op: OpId) -> ValueId {
     match p {
-        Ok(n) => LlvmConst::int(rw, &Type::int(64), n, op),
+        Ok(n) => LlvmConst::new(rw, op).int(&Type::int(64), n),
         Err(v) => v,
     }
 }
@@ -558,7 +558,7 @@ impl<'a> Rule<'a> for Extract {
 
 /// 0 维补的下标：`getZeroAttr(index 转换后的类型)`，即 `0 : i64` 常量
 fn index_const_typed(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, v: i64, op: OpId) -> ValueId {
-    LlvmConst::int(rw, &t.index(), v, op)
+    LlvmConst::new(rw, op).int(&t.index(), v)
 }
 
 /// 向量类型去掉前 `n` 维后转换的类型（n 维向量的嵌套数组剥 `n` 层）；剩 0 维时是元素类型
@@ -686,7 +686,7 @@ impl<'a> Rule<'a> for Broadcast {
         let zero_mask = |w: i64| Attribute::DenseArray { ty: Type::int(32), values: (0..w).map(|_| Str::from("0")).collect::<Vec<_>>().into_boxed_slice() };
         if dims.len() <= 1 {
             let poison = Cast::make(rw, op, &llvm::PoisonOp { res: llvm_ty.clone(), ..Default::default() });
-            let zero = LlvmConst::int(rw, &Type::int(32), 0, op);
+            let zero = LlvmConst::new(rw, op).int(&Type::int(32), 0);
             let v = Cast::make(rw, op, &llvm::InsertElementOp { vector: poison, value: source, position: zero, res: llvm_ty.clone(), ..Default::default() });
             if dims.is_empty() {
                 Cast::replace(rw, op, &[v]);
@@ -705,7 +705,7 @@ impl<'a> Rule<'a> for Broadcast {
         let Some(row) = sub_type(t, &r.vector, dims.len() - 1) else { return false };
         let mut desc = Cast::make(rw, op, &llvm::PoisonOp { res: llvm_ty.clone(), ..Default::default() });
         let vdesc = Cast::make(rw, op, &llvm::PoisonOp { res: row.clone(), ..Default::default() });
-        let zero = LlvmConst::int(rw, &Type::int(32), 0, op);
+        let zero = LlvmConst::new(rw, op).int(&Type::int(32), 0);
         let mut v = Cast::make(rw, op, &llvm::InsertElementOp { vector: vdesc, value: source, position: zero, res: row.clone(), ..Default::default() });
         let w = *dims.last().expect("至少两维");
         v = Cast::make(rw, op, &llvm::ShuffleVectorOp { v1: v, v2: v, mask: zero_mask(w), res: row, ..Default::default() });
@@ -791,7 +791,7 @@ impl<'a> Rule<'a> for FromElements {
         let mut v = Cast::make(rw, op, &llvm::PoisonOp { res: ty.clone(), ..Default::default() });
         for (i, &e) in elems.iter().enumerate() {
             // 同 MLIR：`LLVM::ConstantOp::create(.., llvmIndexType, idx)` 是 `iN` 类型的整数属性
-            let c = LlvmConst::int(rw, &t.index(), i as i64, op);
+            let c = LlvmConst::new(rw, op).int(&t.index(), i as i64);
             v = Cast::make(rw, op, &llvm::InsertElementOp { vector: v, value: e, position: c, res: ty.clone(), ..Default::default() });
         }
         Cast::replace(rw, op, &[v]);
@@ -812,7 +812,7 @@ impl<'a> Rule<'a> for ToElements {
                 out.push(source);
                 continue;
             }
-            let c = LlvmConst::int(rw, &t.index(), i as i64, op);
+            let c = LlvmConst::new(rw, op).int(&t.index(), i as i64);
             let ty = t.convert(&r.elements[i]);
             out.push(Cast::make(rw, op, &llvm::ExtractElementOp { vector: source, position: c, res: ty, ..Default::default() }));
         }
@@ -1196,15 +1196,15 @@ fn neutral(rw: &mut Rewriter<'_, '_>, ty: &Type<'static>, n: Neutral, op: OpId) 
     let int = |rw: &mut Rewriter<'_, '_>, v: i128| int_const_wide(rw, ty, v, op);
     match n {
         Neutral::Zero if is_int(ty) => int(rw, 0),
-        Neutral::Zero => LlvmConst::float(rw, ty, "0.000000e+00", op),
+        Neutral::Zero => LlvmConst::new(rw, op).float(ty, "0.000000e+00"),
         Neutral::IntOne => int(rw, 1),
-        Neutral::FpOne => LlvmConst::float(rw, ty, "1.000000e+00", op),
+        Neutral::FpOne => LlvmConst::new(rw, op).float(ty, "1.000000e+00"),
         Neutral::AllOnes | Neutral::UIntMax => int(rw, -1),
         Neutral::SIntMin => int(rw, -(1i128 << (bits - 1))),
         Neutral::UIntMin => int(rw, 0),
         Neutral::SIntMax => int(rw, (1i128 << (bits - 1)) - 1),
-        Neutral::FpMin => LlvmConst::float(rw, ty, qnan(ty, false), op),
-        Neutral::FpMax => LlvmConst::float(rw, ty, qnan(ty, true), op),
+        Neutral::FpMin => LlvmConst::new(rw, op).float(ty, qnan(ty, false)),
+        Neutral::FpMax => LlvmConst::new(rw, op).float(ty, qnan(ty, true)),
     }
 }
 
@@ -1386,7 +1386,7 @@ impl<'a> Rule<'a> for MaskedReduction {
                 };
                 // 向量长度（同 MLIR `createVectorLengthValue`）
                 let Some((dims, scalable)) = vshape(&vty) else { return false };
-                let mut evl = LlvmConst::int(rw, &Type::int(32), dims[0], op);
+                let mut evl = LlvmConst::new(rw, op).int(&Type::int(32), dims[0]);
                 if scalable {
                     use mlirformat::dialects::arith;
                     let vs = Cast::make(rw, op, &vector::VectorScaleOp { res: Type::Index, ..Default::default() });

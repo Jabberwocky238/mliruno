@@ -27,8 +27,7 @@ impl<'a> SdmInsn<'a> for Vmlaunch {
     }
 
     fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {
-        let v = bind(Self::SDM, ROLES, FLAGS, d, ssa, p, "x86.vmlaunch")?;
-        drop(v);
+        bind(Self::SDM, ROLES, FLAGS, d, ssa, p, "x86.vmlaunch")?;
         Ok(Self::default())
     }
 }

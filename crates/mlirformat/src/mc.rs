@@ -165,7 +165,7 @@ impl<'s> McCursor<'s> {
 /// 解码一条指令并建进当前块：按判定表查出候选 op，逐个试，第一个读得通的为准
 fn decode_one<'a>(dialects: &Dialects, ns: &str, ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<OpId, ParseError> {
     let start = p.pos();
-    let word = p.peek_u64_le();
+    let word = dialects.mc_word(ns, p.peek_bytes());
     let mut last = None;
     for kind in dialects.by_word(ns, word) {
         p.reset(start);

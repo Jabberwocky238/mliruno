@@ -77,3 +77,19 @@ impl Behaviors {
         &mut self.region
     }
 }
+
+/// 注册表里的一项：只记住具体 op 类型 `T`（不占空间）。各行为的表项 trait（`Handler` 等）分别为它实现：
+/// 从 `SsaCfg` 取出 `T`，再调该行为的方法
+pub(crate) struct Typed<T>(core::marker::PhantomData<fn() -> T>);
+
+impl<T: mlircontext::Op<'static>> Typed<T> {
+    /// 表项
+    pub(crate) fn new() -> Self {
+        Self(core::marker::PhantomData)
+    }
+
+    /// `T` 的完整 op 名（表的键），如 `arith.addi`
+    pub(crate) fn name() -> alloc::string::String {
+        alloc::format!("{}.{}", T::DIALECT, T::NAME)
+    }
+}

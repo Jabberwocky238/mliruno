@@ -23,12 +23,12 @@ use mlircontext::{Type, ValueId};
 use super::common::asm_int;
 use super::enc::{MemPhys, Rm, imm as read_imm, modrm, write_modrm};
 use super::fixups::{PLT32, REL8, REL32};
-use super::mem::{Disp, Mem};
+use super::mem::{Disp, Mem, SEGS};
 use super::reg::{Gpr, Size};
 use super::symbol::Symbol;
 use super::vex::{Raw, decode as vex_decode};
 use super::vreg::{Kreg, Mmx, Vreg};
-use crate::{AsmCursor, McCursor, McOut, ParseError, PrintError, Reg, SsaCfg, Target};
+use crate::{AsmCursor, AsmPrinter, McCursor, McOut, ParseError, PrintError, Reg, SsaCfg, Target};
 
 /// ModRM.reg 字段：`/r`（寄存器操作数）或 `/digit`
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -91,6 +91,11 @@ pub(super) enum Slot {
     Is4,
     /// 汇编里写死的操作数（`F`，Instruction 列的 `<cl>`、`<xmm0>`、`<1>`）：不编码，读写由 op 的隐式操作数记
     Fixed,
+    /// 串指令的内存操作数（`S`，Instruction 列的 `srcidx8` / `dstidx8` 等：`byte ptr [rsi]` / `byte ptr es:[rdi]`）：
+    /// 不编码，地址宽度编成 `67`、源的段超越编成段前缀
+    Str,
+    /// 绝对地址 moffs（`A`，SDM 的 FD / TD；`mov eax, dword ptr [addr]` 的 `A1`）：地址紧跟 opcode，长度是行的 `id` / `io`
+    Moffs,
 }
 
 /// 编码方式（Opcode 列的开头）
@@ -141,6 +146,12 @@ pub(super) enum Opnd {
     B(u16, u8),
     /// `imm8`
     Ib,
+    /// `imm16` / `imm32` / `imm64`：这个位宽的操作的立即数（编码长度看行的 [`ImmKind`]，比它短时按符号扩展）
+    I(u8),
+    /// 系统寄存器：0 段寄存器（`es` `cs` `ss` `ds` `fs` `gs`）、1 控制寄存器 `cr0..cr15`、2 调试寄存器 `dr0..dr15`
+    Sys(u8),
+    /// 串指令的内存操作数（字节数，是否目的 `es:[rdi]`；实参里字节数 0 为不定）
+    Str(u16, bool),
     /// 写死的操作数（汇编里的写法）
     Lit(&'static str),
 }
@@ -157,6 +168,8 @@ pub(super) const SAE: u8 = 8;
 pub(super) const FORCE: u8 = 16;
 /// Opcode 列的 `N.E.`：64 位模式里不能编码（只在 32 位模式用，如 `inc eax` 的 40+rd）
 pub(super) const NE64: u8 = 32;
+/// Instruction 列行首的 `{alt}`：编码取行时排在后面（llvm-mc 不取的写法，如 64 位模式的 `push imm16`）
+pub(super) const ALT: u8 = 64;
 
 /// 比较谓词写进助记符的别名（`vcmpeqps` 即 `vcmpps` 带立即数 0）：行的立即数是谓词
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -513,9 +526,30 @@ fn imm_fits(k: ImmKind, size: u8, v: i64) -> bool {
     }
 }
 
-/// 操作数 `a` 放得进行 `r` 的位置 `s`
-fn fits(r: &Row, s: Slot, a: &Arg) -> bool {
+/// 位宽 `w` 的操作的立即数 `v`（可写成有符号或无符号）编成 `k` 后按符号扩展回来不变
+fn imm_w_fits(k: ImmKind, w: u8, v: i64) -> bool {
+    let t = if w >= 64 {
+        v
+    } else {
+        let bits = u32::from(w);
+        if v < -(1i64 << (bits - 1)) || v >= 1i64 << bits {
+            return false;
+        }
+        v << (64 - bits) >> (64 - bits)
+    };
+    match k {
+        ImmKind::Ib => i8::try_from(t).is_ok(),
+        ImmKind::Iw => i16::try_from(t).is_ok(),
+        ImmKind::Id => i32::try_from(t).is_ok(),
+        ImmKind::Io => true,
+        _ => false,
+    }
+}
+
+/// 操作数 `a` 放得进行 `r` 的位置 `s`（`c`：行的 Instruction 列在这个位置写的种类）
+fn fits(r: &Row, s: Slot, c: Option<Opnd>, a: &Arg) -> bool {
     match (s, a) {
+        (Slot::Imm, Arg::Imm(v)) if let Some(Opnd::I(w)) = c => imm_w_fits(r.imm, w, *v),
         (Slot::Reg | Slot::Opc | Slot::V | Slot::Is4, Arg::Reg(_)) | (Slot::Rm, Arg::Reg(_) | Arg::Mem(_)) => true,
         (Slot::Acc, Arg::Reg(n)) => *n == 0,
         (Slot::Imm, Arg::Imm(v)) => imm_fits(r.imm, r.size, *v),
@@ -523,8 +557,26 @@ fn fits(r: &Row, s: Slot, a: &Arg) -> bool {
         (Slot::Rel, Arg::Rel(Rel::Block(_))) => true,
         (Slot::Rel, Arg::Rel(Rel::Symbol(_))) => r.imm == ImmKind::Cd,
         (Slot::Fixed, _) => true,
+        (Slot::Str, Arg::Mem(m)) => str_fits(m, matches!(c, Some(Opnd::Str(_, true)))),
+        (Slot::Moffs, Arg::Mem(m)) => {
+            m.base.is_none() && m.index.is_none() && !m.rip && !m.sib && m.disp_len == 0 && match m.disp {
+                Disp::Imm(v) => r.imm == ImmKind::Io || (i64::from(i32::MIN)..=i64::from(u32::MAX)).contains(&v),
+                Disp::Symbol(_) => false,
+            }
+        }
         _ => false,
     }
+}
+
+/// 串指令的内存操作数：只有基址 rsi（源）/ rdi（目的），目的的段只能是 es
+fn str_fits(m: &MemPhys, dst: bool) -> bool {
+    m.base == Some(if dst { 7 } else { 6 })
+        && m.index.is_none()
+        && m.disp == Disp::Imm(0)
+        && !m.rip
+        && !m.sib
+        && m.disp_len == 0
+        && (!dst || m.seg.is_none_or(|s| s == 0))
 }
 
 /// 实参的种类 `a` 合得上行里写的 `r`
@@ -532,7 +584,9 @@ fn class_fits(r: Opnd, a: Opnd) -> bool {
     match (r, a) {
         (Opnd::M(n) | Opnd::MB(n, _), Opnd::M(m)) => n == m || m == 0,
         (Opnd::MB(n, e), Opnd::B(m, f)) => (n, e) == (m, f) || (f == 0 && (m == 0 || m == n)),
-        (Opnd::Lit(_), _) => true,
+        (Opnd::Lit(_), _) | (Opnd::I(_), Opnd::Ib) => true,
+        (Opnd::Str(n, _), Opnd::M(m)) => n == m || m == 0,
+        (Opnd::Str(n, d), Opnd::Str(m, e)) => d == e && (n == m || m == 0),
         (r, a) => r == a,
     }
 }
@@ -552,7 +606,7 @@ fn deco_fits(r: &Row, e: &Ext, mem: bool) -> bool {
 fn usable(r: &Row, a: &Args) -> bool {
     r.size == a.size
         && r.en.len() == a.ops.len()
-        && r.en.iter().zip(&a.ops).all(|(s, x)| fits(r, *s, x))
+        && r.en.iter().zip(&a.ops).enumerate().all(|(i, (s, x))| fits(r, *s, r.ops.get(i).copied(), x))
         && (r.ops.is_empty() && a.ext.cls.is_empty() || r.ops.len() == a.ext.cls.len() && r.ops.iter().zip(&a.ext.cls).all(|(r, a)| class_fits(*r, *a)))
         && deco_fits(r, &a.ext, a.ops.iter().any(|x| matches!(x, Arg::Mem(_))))
 }
@@ -567,14 +621,14 @@ pub(super) fn choose(rows: &[Row], a: &Args, op: &str) -> Result<usize, PrintErr
     }
     // 能用 VEX 就不用 EVEX（同 llvm-mc，哪怕 EVEX 的 disp8*N 更短）；再比总长；等长时取立即数更短的行
     // （同 LLVM：`66 83 /0 ib` 优先于 `66 05 iw`）
-    let mut best: Option<(usize, (bool, usize, usize))> = None;
+    let mut best: Option<(usize, (bool, bool, usize, usize))> = None;
     for (i, r) in rows.iter().enumerate() {
         if !usable(r, a) || r.deco & FORCE != 0 {
             continue;
         }
         // 编不出（如 VEX 行遇上 16 号以上的寄存器）就不用这行
         let Ok((b, _)) = bytes(r, a, op) else { continue };
-        let key = (r.vx.esc == Esc::Evex, b.len(), r.imm.len());
+        let key = (r.vx.esc == Esc::Evex, r.deco & ALT != 0, b.len(), r.imm.len());
         if best.is_none_or(|(_, m)| key < m) {
             best = Some((i, key));
         }
@@ -593,7 +647,21 @@ type Pending = (usize, crate::FixupKind, Target, i64);
 /// 按行 `r` 写出字节，以及要登记的 fixup
 fn bytes(r: &Row, a: &Args, op: &str) -> Result<(Vec<u8>, Vec<Pending>), PrintError> {
     if r.vx.esc != Esc::Legacy {
-        let (b, fixup) = raw(r, a, op)?.encode(op)?;
+        let (mut b, fixup) = raw(r, a, op)?.encode(op)?;
+        // 段超越在最前（`64 C5 ..`）
+        let seg = match arg(r, a, Slot::Rm) {
+            Some(Arg::Mem(m)) => m.seg_prefix(),
+            _ => None,
+        };
+        let fixup = fixup.map(|(at, k, t, ad)| (at + usize::from(seg.is_some()), k, t, ad));
+        if let Some(s) = seg {
+            b.insert(0, s);
+        }
+        // 长立即数（XOP 的 `lwpins .., imm32`）跟在后面
+        if matches!(r.imm, ImmKind::Iw | ImmKind::Id) {
+            let Some(Arg::Imm(v)) = arg(r, a, Slot::Imm) else { return Err(PrintError::new(format!("{op}: 缺立即数"))) };
+            b.extend_from_slice(&v.to_le_bytes()[..r.imm.len()]);
+        }
         return Ok((b, fixup.into_iter().collect()));
     }
     if a.ops.iter().any(|x| matches!(x, Arg::Reg(16..))) {
@@ -607,10 +675,37 @@ fn bytes(r: &Row, a: &Args, op: &str) -> Result<(Vec<u8>, Vec<Pending>), PrintEr
     }
     let mut b = Vec::with_capacity(16);
     let mut fixups = Vec::new();
-    if matches!(arg(r, a, Slot::Rm), Some(Arg::Mem(m)) if m.addr32_prefix(a.m32)) {
-        b.push(0x67);
+    if let Some(Arg::Mem(m)) = arg(r, a, Slot::Rm).or_else(|| arg(r, a, Slot::Moffs)) {
+        // 段超越、`67` 在前（同 llvm-mc：`65 67 66 8B ..`）
+        if let Some(s) = m.seg_prefix() {
+            b.push(s);
+        }
+        if m.addr32_prefix(a.m32) {
+            b.push(0x67);
+        }
+        b.extend_from_slice(r.prefix);
+    } else if r.en.contains(&Slot::Str) {
+        // 串指令：`rep` / `repne`、`67`、源的段超越、`66`（同 llvm-mc：`F3 67 64 66 A5`）
+        let strs: Vec<&MemPhys> = a.ops.iter().zip(r.en).filter(|(_, s)| **s == Slot::Str).filter_map(|(x, _)| if let Arg::Mem(m) = x { Some(m) } else { None }).collect();
+        let a32 = strs.first().is_some_and(|m| m.a32);
+        if strs.iter().any(|m| m.a32 != a32) || (a.m32 && !a32) {
+            return Err(PrintError::new(format!("{op}: 串指令的两个操作数地址宽度须相同（32 位模式不支持 16 位寻址）")));
+        }
+        let rep = r.prefix.iter().take_while(|p| matches!(p, 0xF2 | 0xF3)).count();
+        b.extend_from_slice(&r.prefix[..rep]);
+        if a32 && !a.m32 {
+            b.push(0x67);
+        }
+        let src = r.en.iter().zip(r.ops).zip(&a.ops).find_map(|((s, c), x)| match (s, c, x) {
+            // 缺省的 `ds:` 不出前缀（同 llvm-mc）
+            (Slot::Str, Opnd::Str(_, false), Arg::Mem(m)) if m.seg != Some(3) => m.seg_prefix(),
+            _ => None,
+        });
+        b.extend(src);
+        b.extend_from_slice(&r.prefix[rep..]);
+    } else {
+        b.extend_from_slice(r.prefix);
     }
-    b.extend_from_slice(r.prefix);
     let reg_num = |x: Option<&Arg>| match x {
         Some(Arg::Reg(n)) => Some(*n),
         _ => None,
@@ -658,6 +753,10 @@ fn bytes(r: &Row, a: &Args, op: &str) -> Result<(Vec<u8>, Vec<Pending>), PrintEr
     let at = b.len();
     match (r.imm, arg(r, a, Slot::Imm), arg(r, a, Slot::Rel)) {
         (ImmKind::None, ..) => {}
+        (k, ..) if r.en.contains(&Slot::Moffs) => {
+            let Some(Arg::Mem(MemPhys { disp: Disp::Imm(v), .. })) = arg(r, a, Slot::Moffs) else { return Err(PrintError::new(format!("{op}: 缺绝对地址"))) };
+            b.extend_from_slice(&v.to_le_bytes()[..k.len()]);
+        }
         (k @ (ImmKind::Ib | ImmKind::Iw | ImmKind::Id | ImmKind::Io), Some(Arg::Imm(v)), _) => b.extend_from_slice(&v.to_le_bytes()[..k.len()]),
         (k @ (ImmKind::Cb | ImmKind::Cd), _, Some(Arg::Rel(t))) => {
             let v = match t {
@@ -711,6 +810,7 @@ fn raw(r: &Row, a: &Args, op: &str) -> Result<Raw, PrintError> {
     };
     let imm = match (arg(r, a, Slot::Imm), arg(r, a, Slot::Is4)) {
         (None, None) => None,
+        _ if matches!(r.imm, ImmKind::Iw | ImmKind::Id) => None,
         (i, l) => {
             let lo = match i {
                 Some(Arg::Imm(v)) => *v as u8,
@@ -829,7 +929,13 @@ fn read_row(r: &Row, b: &[u8], m32: bool) -> Option<(Vec<Arg>, u8, Ext, usize)> 
     let ops = r
         .en
         .iter()
-        .map(|s| match s {
+        .enumerate()
+        .map(|(i, s)| match s {
+            Slot::Str => {
+                let dst = matches!(r.ops.get(i), Some(Opnd::Str(_, true)));
+                let base = Some(if dst { 7 } else { 6 });
+                Some(Arg::Mem(MemPhys { base, index: None, scale: 1, disp: Disp::Imm(0), rip: false, disp_len: 0, sib: false, a32: m32, seg: dst.then_some(0) }))
+            }
             Slot::Reg => Some(Arg::Reg(reg?)),
             Slot::Rm => Some(match rm.clone()? {
                 Rm::Reg(n) => Arg::Reg(n),
@@ -847,6 +953,11 @@ fn read_row(r: &Row, b: &[u8], m32: bool) -> Option<(Vec<Arg>, u8, Ext, usize)> 
             })),
             Slot::Rel => Some(Arg::Rel(Rel::Offset(imm?))),
             Slot::Fixed => Some(Arg::Imm(0)),
+            // 4 字节地址按无符号（同 llvm-mc）
+            Slot::Moffs => {
+                let v = if r.imm == ImmKind::Id { i64::from(imm? as u32) } else { imm? };
+                Some(Arg::Mem(MemPhys { base: None, index: None, scale: 1, disp: Disp::Imm(v), rip: false, disp_len: 0, sib: false, a32: false, seg: None }))
+            }
             Slot::V | Slot::Is4 => None,
         })
         .collect::<Option<Vec<_>>>()?;
@@ -855,8 +966,15 @@ fn read_row(r: &Row, b: &[u8], m32: bool) -> Option<(Vec<Arg>, u8, Ext, usize)> 
 
 /// 按 VEX / EVEX 行 `r` 读 `b`
 fn read_vrow(r: &Row, b: &[u8], m32: bool) -> Option<(Vec<Arg>, u8, Ext, usize)> {
-    let has_imm = r.imm != ImmKind::None;
-    let (raw, len) = vex_decode(b, has_imm, 1, m32)?;
+    let long = matches!(r.imm, ImmKind::Iw | ImmKind::Id);
+    let has_imm = r.imm != ImmKind::None && !long;
+    let (mut raw, mut len) = vex_decode(b, has_imm, 1, m32)?;
+    let mut wide = None;
+    if long {
+        wide = Some(read_imm(b.get(len..)?, r.imm.len())?);
+        len += r.imm.len();
+        raw.imm = None;
+    }
     if raw.evex != (r.vx.esc == Esc::Evex) || raw.map != r.vx.map || raw.pp != r.vx.pp || raw.opcode != r.opcode[0] {
         return None;
     }
@@ -919,7 +1037,7 @@ fn read_vrow(r: &Row, b: &[u8], m32: bool) -> Option<(Vec<Arg>, u8, Ext, usize)>
                 Rm::Reg(n) => Arg::Reg(n),
                 Rm::Mem(m) => Arg::Mem(m),
             }),
-            Slot::Imm => Some(Arg::Imm(i64::from(if is4 { imm & 15 } else { imm }))),
+            Slot::Imm => Some(Arg::Imm(wide.unwrap_or_else(|| i64::from(if is4 { imm & 15 } else { imm })))),
             Slot::Is4 => Some(Arg::Reg(imm >> 4)),
             Slot::Fixed => Some(Arg::Imm(0)),
             _ => None,
@@ -932,11 +1050,41 @@ fn read_vrow(r: &Row, b: &[u8], m32: bool) -> Option<(Vec<Arg>, u8, Ext, usize)>
 pub(super) fn decode(rows: &[Row], p: &McCursor<'_>, op: &str) -> Result<Decoded, ParseError> {
     let all = p.peek_bytes();
     let m32 = p.mode() == MODE32;
-    // 64 位模式里的 `67`：32 位寻址
-    let a67 = !m32 && all.first() == Some(&0x67);
-    let b = if a67 { &all[1..] } else { all };
+    // 开头的前缀串里取出段超越与 `67`（64 位模式里是 32 位寻址），其余（`66` `F2` `F3`）照样按行读
+    let (mut seg, mut a67, mut skipped) = (None, false, 0);
+    let mut b: Vec<u8> = Vec::with_capacity(all.len());
+    let mut prefix = true;
+    for &x in all {
+        if prefix {
+            if let Some(s) = [0x26, 0x2E, 0x36, 0x3E, 0x64, 0x65].iter().position(|p| *p == x) {
+                if seg.is_some() {
+                    return p.err(format!("{op}: 段前缀重复"));
+                }
+                seg = Some(s as u8);
+                skipped += 1;
+                continue;
+            }
+            if x == 0x67 && !a67 {
+                a67 = true;
+                skipped += 1;
+                continue;
+            }
+            prefix = matches!(x, 0x66 | 0xF2 | 0xF3 | 0xF0);
+        }
+        b.push(x);
+    }
+    // 32 位模式里的 `67` 是 16 位寻址，还不支持
+    if a67 && m32 {
+        return p.err(format!("{op}: 不支持 16 位寻址"));
+    }
     for (i, r) in rows.iter().enumerate() {
-        let Some((mut ops, cc, ext, len)) = read_row(r, b, m32) else { continue };
+        let Some((mut ops, cc, ext, len)) = read_row(r, &b, m32) else { continue };
+        if let Some(s) = seg {
+            // r/m 的内存，或串指令的源
+            let at = r.en.iter().position(|x| matches!(x, Slot::Rm | Slot::Moffs)).or_else(|| r.en.iter().zip(r.ops).position(|(x, c)| *x == Slot::Str && matches!(c, Opnd::Str(_, false))));
+            let Some(Arg::Mem(m)) = at.and_then(|k| ops.get_mut(k)) else { continue };
+            m.seg = Some(s);
+        }
         if a67 {
             let mut regs = false;
             for x in &mut ops {
@@ -952,7 +1100,7 @@ pub(super) fn decode(rows: &[Row], p: &McCursor<'_>, op: &str) -> Result<Decoded
                 continue;
             }
         }
-        let len = len + usize::from(a67);
+        let len = len + skipped;
         let a = Args { size: r.size, ops, cc, row: Some(i), falls: None, ext, m32 };
         if bytes(r, &a, op).is_ok_and(|(again, _)| again == all[..len]) {
             let canonical = choose(rows, &Args { row: None, ..a.clone() }, op) == Ok(i);
@@ -960,6 +1108,26 @@ pub(super) fn decode(rows: &[Row], p: &McCursor<'_>, op: &str) -> Result<Decoded
         }
     }
     p.err(format!("不是 {op} 的编码"))
+}
+
+
+/// 系统寄存器（[`Opnd::Sys`]）的名字
+fn sys_name(k: u8, n: u8) -> String {
+    match k {
+        0 => String::from(SEGS.get(usize::from(n)).copied().unwrap_or("?")),
+        1 => format!("cr{n}"),
+        _ => format!("dr{n}"),
+    }
+}
+
+/// 汇编里的系统寄存器：（种类，编号）
+fn sys_of(w: &str) -> Option<(u8, u8)> {
+    if let Some(n) = SEGS.iter().position(|s| *s == w) {
+        return Some((0, n as u8));
+    }
+    let (k, num) = if let Some(n) = w.strip_prefix("cr") { (1, n) } else { (2, w.strip_prefix("dr")?) };
+    let n: u8 = num.parse().ok().filter(|n| *n < 16)?;
+    (num == format!("{n}")).then_some((k, n))
 }
 
 /// 行里写死的操作数 `r` 与读到的一致（不是写死的总是一致）
@@ -971,6 +1139,7 @@ fn lit_fits(r: Opnd, c: Opnd, x: &Arg) -> bool {
             Opnd::R(_) => Gpr::from_asm(s).is_some_and(|g| (Opnd::R(g.size.bits() as u8), g.num) == (c, Some(*n))),
             Opnd::V(0) => Vreg::from_asm(s).is_some_and(|v| v.num == Some(*n) && v.width.bits() == 128),
             Opnd::ST => s == "st" && *n == 0,
+            Opnd::Sys(k) => sys_of(s) == Some((k, *n)),
             _ => false,
         },
         _ => false,
@@ -1025,6 +1194,11 @@ fn asm_operand(p: &mut AsmCursor<'_>) -> Result<(Opnd, Arg), ParseError> {
         p.reset(save);
         return Ok((Opnd::Ib, Arg::Imm(asm_int(p)?)));
     }
+    // 不写宽度、带段超越的内存（`gs:[rax]`）
+    if SEGS.contains(&w) && p.eat(":") {
+        p.reset(save);
+        return Ok((Opnd::M(0), Arg::Mem(Mem::asm_phys(p)?)));
+    }
     if let Some(n) = ptr_bytes(w) {
         p.expect("ptr")?;
         return Ok((Opnd::M(n), Arg::Mem(Mem::asm_phys(p)?)));
@@ -1057,6 +1231,9 @@ fn asm_operand(p: &mut AsmCursor<'_>) -> Result<(Opnd, Arg), ParseError> {
     }
     if let Some(g) = Gpr::from_asm(w) {
         return Ok((Opnd::R(g.size.bits() as u8), Arg::Reg(g.num.unwrap_or(0))));
+    }
+    if let Some((k, n)) = sys_of(w) {
+        return Ok((Opnd::Sys(k), Arg::Reg(n)));
     }
     p.reset(save);
     p.err(format!("不认识的操作数 `{w}`"))
@@ -1106,7 +1283,14 @@ pub(super) fn asm_parse(rows: &[Row], p: &mut AsmCursor<'_>, op: &str) -> Result
     } else {
         None
     };
-    let mn = p.word()?;
+    let first = p.word()?;
+    // `rep` / `repne`（及别名 `repe` `repz` `repnz`）连同后面的助记符
+    let mn = match first {
+        "rep" | "repe" | "repz" => format!("rep {}", p.word()?),
+        "repne" | "repnz" => format!("repne {}", p.word()?),
+        w => String::from(w),
+    };
+    let mn = mn.as_str();
     let mut ops: Vec<(Opnd, Arg)> = Vec::new();
     let mut e = Ext::default();
     let save = p.pos();
@@ -1136,6 +1320,8 @@ pub(super) fn asm_parse(rows: &[Row], p: &mut AsmCursor<'_>, op: &str) -> Result
     }
     let mem = ops.iter().any(|(_, x)| matches!(x, Arg::Mem(_)));
     let given = ops;
+    let mut first: Option<Decoded> = None;
+    // 合用的行里取编码时会取的那行（`push 1000` 不取 `{alt}` 的 16 位行）；不是它就记下读到的第一行
     for (i, r) in rows.iter().enumerate() {
         if force.is_some_and(|f| r.vx.esc != f) || (force.is_none() && r.deco & FORCE != 0) {
             continue;
@@ -1152,7 +1338,7 @@ pub(super) fn asm_parse(rows: &[Row], p: &mut AsmCursor<'_>, op: &str) -> Result
         if r.ops.len() != ops.len() {
             continue;
         }
-        let ok = ops.iter().zip(r.ops).zip(r.en).all(|(((c, x), rc), s)| class_fits(*rc, *c) && fits(r, *s, x) && lit_fits(*rc, *c, x));
+        let ok = ops.iter().zip(r.ops).zip(r.en).all(|(((c, x), rc), s)| class_fits(*rc, *c) && fits(r, *s, Some(*rc), x) && lit_fits(*rc, *c, x));
         if !ok || !deco_fits(r, &e, mem) {
             continue;
         }
@@ -1168,16 +1354,29 @@ pub(super) fn asm_parse(rows: &[Row], p: &mut AsmCursor<'_>, op: &str) -> Result
         if bytes(r, &a, op).is_err() {
             continue;
         }
-        let canonical = force.is_none() || choose(rows, &Args { row: None, ..a.clone() }, op) == Ok(i);
-        return Ok(Decoded { row: i, canonical, size: r.size, ops: a.ops, cc: 0, len: 0, ext: a.ext });
+        // 同样的操作数编码时会取别的行（如只差写死的段寄存器 `push cs` / `push ds`）：记下这一行
+        let canonical = choose(rows, &Args { row: None, ..a.clone() }, op) == Ok(i);
+        // `{alt}` 的行汇编里不取（llvm-mc 也取不到，如 64 位模式的 `push imm16`）：让同助记符的别的 op 读
+        if r.deco & ALT != 0 && force.is_none() {
+            continue;
+        }
+        let d = Decoded { row: i, canonical, size: r.size, ops: a.ops, cc: 0, len: 0, ext: a.ext };
+        if canonical || force.is_some() {
+            return Ok(d);
+        }
+        first.get_or_insert(d);
+    }
+    if let Some(d) = first {
+        return Ok(d);
     }
     p.reset(save);
     p.err(format!("{op}: 操作数不合 `{mn}` 的任何一种写法"))
 }
 
 /// 汇编打印（行带 Instruction 列的 op）：按编码时会取的那行写
-pub(super) fn asm_print(rows: &[Row], a: &Args, op: &str) -> Result<String, PrintError> {
-    // 打印不知道模式：64 位模式编不了的（`N.E.` 的行、32 位寻址的绝对地址）按 32 位模式取行
+pub(super) fn asm_print(rows: &[Row], a: &Args, p: &AsmPrinter, op: &str) -> Result<String, PrintError> {
+    // 按方言的模式取行；不知道模式时（单条打印）64 位模式编不了的（`N.E.` 的行、32 位寻址的绝对地址）按 32 位模式取行
+    let a = &Args { m32: p.mode("x86") == MODE32, ..a.clone() };
     let m32 = Args { m32: true, ..a.clone() };
     let a = if choose(rows, a, op).is_ok() { a } else { &m32 };
     let i = choose(rows, a, op)?;
@@ -1210,10 +1409,12 @@ pub(super) fn asm_print(rows: &[Row], a: &Args, op: &str) -> Result<String, Prin
             (Arg::Reg(n), Opnd::K) => format!("k{n}"),
             (Arg::Reg(n), Opnd::MM) => format!("mm{n}"),
             (Arg::Reg(n), Opnd::ST) => format!("st({n})"),
+            (Arg::Reg(n), Opnd::Sys(k)) => sys_name(*k, *n),
             (Arg::Reg(n), Opnd::R(bits)) => {
                 let size = Size::from_bits(i64::from(*bits)).ok_or_else(|| PrintError::new(format!("{op}: 位宽不对")))?;
                 String::from(Gpr::new(size, *n).asm_name().unwrap_or("?"))
             }
+            (Arg::Mem(m), Opnd::Str(n, _)) => format!("{} ptr {}", ptr_name(*n), m.asm()),
             (Arg::Mem(m), Opnd::M(0)) => m.asm(),
             (Arg::Mem(m), Opnd::M(n)) => format!("{} ptr {}", ptr_name(*n), m.asm()),
             (Arg::Mem(m), Opnd::MB(n, e)) => match a.ext.cls.get(k) {
@@ -1221,6 +1422,7 @@ pub(super) fn asm_print(rows: &[Row], a: &Args, op: &str) -> Result<String, Prin
                 _ => format!("{} ptr {}", ptr_name(*n), m.asm()),
             },
             (_, Opnd::Lit(s)) => String::from(*s),
+            (Arg::Imm(v), Opnd::I(_)) => format!("{v}"),
             (Arg::Imm(v), _) => format!("{}", *v as u8),
             _ => return Err(PrintError::new(format!("{op}: 第 {} 个操作数与写法不合", k + 1))),
         };

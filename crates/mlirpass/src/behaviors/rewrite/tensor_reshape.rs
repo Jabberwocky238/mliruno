@@ -7,7 +7,7 @@ use mlircontext::{Attribute, IntoStatic, OpId, Str, Type, ValueId};
 use mlirformat::dialects::{arith, tensor};
 
 use super::super::region_branch::Bound;
-use super::bounds::{DYNAMIC, const_int, index_constant, mixed, preserves_static_information, split, tensor_shape};
+use super::bounds::{DYNAMIC, index_constant, mixed, preserves_static_information, split, tensor_shape};
 use super::{Rewriter, Rule, RuleTable};
 
 pub(super) fn register(t: &mut RuleTable) {
@@ -324,7 +324,7 @@ impl<'a> Rule<'a> for ComposeCollapseOfExpandOp {
                     let Some(&b) = orig.get(i) else { return false };
                     match b {
                         Bound::Index(k) => stat = stat.saturating_mul(k),
-                        Bound::Value(v) => match const_int(rw, v) {
+                        Bound::Value(v) => match rw.const_i64(v) {
                             Some(k) => stat = stat.saturating_mul(k),
                             None => dynamic.push(v),
                         },
@@ -446,7 +446,7 @@ impl<'a> Rule<'a> for ConvertToStaticExpandShape {
                     dynamic.push(v);
                     continue;
                 }
-                match const_int(rw, v) {
+                match rw.const_i64(v) {
                     Some(k) => out[o] = k,
                     None => dynamic.push(v),
                 }

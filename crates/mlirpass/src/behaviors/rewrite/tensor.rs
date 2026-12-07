@@ -298,7 +298,7 @@ impl<'a> Rule<'a> for ReplaceEmptyTensorStaticShapeDims {
         let mut changed = false;
         for d in shape.iter_mut().filter(|d| **d == DYNAMIC) {
             let Some(&v) = sizes.next() else { return false };
-            match super::bounds::const_int(rw, v) {
+            match rw.const_i64(v) {
                 Some(k) if k >= 0 => {
                     *d = k;
                     changed = true;
@@ -617,7 +617,7 @@ impl<'a> Rule<'a> for FoldEmptyTensorWithDimOp {
         let Some(empty) = rw.ssa().defining_op(r.source).and_then(|d| rw.ssa().get::<tensor::EmptyOp>(d)) else {
             return false;
         };
-        let (Some(i), Some(shape)) = (super::bounds::const_int(rw, r.index), tensor_shape(&empty.result)) else {
+        let (Some(i), Some(shape)) = (rw.const_i64(r.index), tensor_shape(&empty.result)) else {
             return false;
         };
         let Some(i) = usize::try_from(i).ok().filter(|&i| i < shape.len() && shape[i] == DYNAMIC) else {
@@ -799,7 +799,7 @@ fn fold_dynamic_sizes(rw: &Rewriter<'_, '_>, ty: &Type<'_>, dynamic: &[ValueId])
     let mut changed = false;
     for d in shape.iter_mut().filter(|d| **d == DYNAMIC) {
         let &v = sizes.next()?;
-        match super::bounds::const_int(rw, v) {
+        match rw.const_i64(v) {
             Some(k) if k >= 0 => {
                 *d = k;
                 changed = true;
@@ -875,7 +875,7 @@ fn has_constant_index(rw: &Rewriter<'_, '_>, op: OpId) -> bool {
     rw.ssa()
         .operands(op)
         .iter()
-        .any(|&v| *rw.ssa().value_type(v) == Type::Index && super::bounds::const_int(rw, v).is_some())
+        .any(|&v| *rw.ssa().value_type(v) == Type::Index && rw.const_i64(v).is_some())
 }
 
 /// `v` 由可以并进使用者的 `tensor.cast` 得来时，cast 的源（MLIR 的 `canFoldIntoConsumerOp`）

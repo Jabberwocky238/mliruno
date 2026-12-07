@@ -274,7 +274,7 @@ impl<'a> Rule<'a> for ExpM1 {
         }
         let Some(([in_], res)) = args(rw, &self.0, [r.operand], &r.result, op) else { return false };
         // 先建常量再算（同 MLIR `ExpM1OpLowering` 的建立顺序）
-        let one = LlvmConst::float(rw, &res, "1.0", op);
+        let one = LlvmConst::new(rw, op).float(&res, "1.0");
         let e = Cast::make(rw, op, &llvm::ExpOp { in_, fastmath_flags: fm(&r.fastmath), res: res.clone(), ..Default::default() });
         Cast::replace_with(rw, op, &llvm::FSubOp { lhs: e, rhs: one, fastmath_flags: fm(&r.fastmath), res, ..Default::default() })
     }
@@ -371,7 +371,7 @@ impl<'a> Rule<'a> for Log1p {
             return true;
         }
         let Some(([x], res)) = args(rw, &self.0, [r.operand], &r.result, op) else { return false };
-        let one = LlvmConst::float(rw, &res, "1.0", op);
+        let one = LlvmConst::new(rw, op).float(&res, "1.0");
         let s = Cast::make(rw, op, &llvm::FAddOp { lhs: one, rhs: x, fastmath_flags: fm(&r.fastmath), res: res.clone(), ..Default::default() });
         Cast::replace_with(rw, op, &llvm::LogOp { in_: s, fastmath_flags: fm(&r.fastmath), res, ..Default::default() })
     }
@@ -465,7 +465,7 @@ impl<'a> Rule<'a> for Rsqrt {
         }
         let Some(([in_], res)) = args(rw, &self.0, [r.operand], &r.result, op) else { return false };
         // 先建常量再算（同 MLIR `RsqrtOpLowering` 的建立顺序）
-        let one = LlvmConst::float(rw, &res, "1.0", op);
+        let one = LlvmConst::new(rw, op).float(&res, "1.0");
         let s = Cast::make(rw, op, &llvm::SqrtOp { in_, fastmath_flags: fm(&r.fastmath), res: res.clone(), ..Default::default() });
         Cast::replace_with(rw, op, &llvm::FDivOp { lhs: one, rhs: s, fastmath_flags: fm(&r.fastmath), res, ..Default::default() })
     }

@@ -43,6 +43,10 @@ enum Slot {
     Is4,
     /// 汇编里写死的操作数（`F`，Instruction 列的 `<cl>` 等）：不编码，隐式读写由 op 自己记
     Fixed,
+    /// 串指令的内存操作数（`S`，`[rsi]` / `es:[rdi]`）：不编码，地址宽度与段超越编成前缀
+    Str,
+    /// 绝对地址 moffs（`A`，SDM 的 FD / TD）：地址紧跟 opcode，长度是 Opcode 列的 `id` / `io`
+    Moffs,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,12 +77,18 @@ enum Opnd {
     M(u16),
     MB(u16, u8),
     Ib,
+    /// `imm16` / `imm32` / `imm64`：位宽为这些的操作的立即数（编码长度看 Opcode 列，`ib` 时按符号扩展）
+    I(u8),
+    /// 系统寄存器：0 段寄存器 `sreg`、1 控制寄存器 `cr`、2 调试寄存器 `dr`（编号是 op 的属性）
+    Sys(u8),
+    /// 串指令的内存操作数 `srcidx8` .. / `dstidx8` ..（字节数，是否目的）
+    Str(u16, bool),
     /// 写死的操作数（[`LITS`] 的下标）
     Lit(u8),
 }
 
 /// Instruction 列里可写死的操作数（`<cl>`、`<xmm0>`、`<1>` …）
-const LITS: [&str; 9] = ["cl", "xmm0", "1", "al", "ax", "eax", "rax", "dx", "st"];
+const LITS: [&str; 15] = ["cl", "xmm0", "1", "al", "ax", "eax", "rax", "dx", "st", "es", "cs", "ss", "ds", "fs", "gs"];
 
 const MASK: u8 = 1;
 const ZERO: u8 = 2;
@@ -88,6 +98,8 @@ const SAE: u8 = 8;
 const NE64: u8 = 32;
 /// 行首写了 `{vex}`：只在汇编里写了这个前缀时用
 const FORCE: u8 = 16;
+/// 行首写了 `{alt}`：编码取行时排在后面（与 llvm-mc 取同一种写法）
+const ALT: u8 = 64;
 
 /// Instruction 列的一行
 struct AsmRow {
@@ -153,6 +165,8 @@ fn op_en(s: &str) -> Result<Vec<Slot>, String> {
                 'L' => Ok(Slot::Is4),
                 'F' => Ok(Slot::Fixed),
                 'O' => Ok(Slot::Opc),
+                'S' => Ok(Slot::Str),
+                'A' => Ok(Slot::Moffs),
                 _ => Err(format!("mcfmt: 不认识的 Op/En `{e}`")),
             })
             .collect::<Result<Vec<_>, _>>()?,
@@ -205,12 +219,15 @@ fn vex_spec(t: &str) -> Result<Vx, String> {
 /// Instruction 列的一个操作数（`xmm2`、`m512/m32bcst`、`imm8`）
 fn asm_opnd(t: &str) -> Result<Opnd, String> {
     let bytes = |m: &str| -> Option<u16> {
-        let n: u16 = m.strip_prefix('m')?.parse().ok()?;
+        let n: u16 = m.strip_prefix("moffs").or_else(|| m.strip_prefix('m'))?.parse().ok()?;
         matches!(n, 8 | 16 | 32 | 48 | 64 | 80 | 128 | 256 | 512).then_some(n / 8)
     };
     let base = t.trim_end_matches(|c: char| c.is_ascii_digit());
     Ok(match t {
         "imm8" => Opnd::Ib,
+        "imm16" => Opnd::I(16),
+        "imm32" => Opnd::I(32),
+        "imm64" => Opnd::I(64),
         _ if t.starts_with('<') && t.ends_with('>') => {
             let lit = &t[1..t.len() - 1];
             Opnd::Lit(LITS.iter().position(|x| *x == lit).ok_or_else(|| format!("asmfmt: 写死的操作数只能是 {LITS:?} 之一，不是 `{t}`"))? as u8)
@@ -223,6 +240,13 @@ fn asm_opnd(t: &str) -> Result<Opnd, String> {
         _ if base == "k" => Opnd::K,
         _ if base == "mm" => Opnd::MM,
         _ if base == "st" => Opnd::ST,
+        "sreg" => Opnd::Sys(0),
+        _ if base == "srcidx" || base == "dstidx" => match t[6..].parse::<u16>() {
+            Ok(n @ (8 | 16 | 32 | 64)) => Opnd::Str(n / 8, base == "dstidx"),
+            _ => return Err(format!("asmfmt: 不认识的操作数 `{t}`")),
+        },
+        _ if base == "cr" => Opnd::Sys(1),
+        _ if base == "dr" => Opnd::Sys(2),
         _ => match t.split_once('/') {
             Some((m, b)) => {
                 let (Some(n), Some(e)) = (bytes(m), b.strip_suffix("bcst").and_then(bytes)) else { return Err(format!("asmfmt: 不认识的操作数 `{t}`")) };
@@ -240,8 +264,18 @@ fn asm_row(src: &str) -> Result<AsmRow, String> {
     if let Some(rest) = src.strip_prefix("{vex}").or_else(|| src.strip_prefix("{evex}")) {
         deco = FORCE;
         src = rest.trim_start();
+    } else if let Some(rest) = src.strip_prefix("{alt}") {
+        deco = ALT;
+        src = rest.trim_start();
     }
-    let (mn, rest) = src.split_once(char::is_whitespace).unwrap_or((src, ""));
+    let (mut mn, mut rest) = src.split_once(char::is_whitespace).unwrap_or((src, ""));
+    // `rep` / `repne` 前缀连同后面的助记符算作助记符（SDM 的 `REP MOVS`）
+    let joined;
+    if matches!(mn, "rep" | "repne") {
+        let (m2, r2) = rest.trim_start().split_once(char::is_whitespace).unwrap_or((rest.trim_start(), ""));
+        joined = format!("{mn} {m2}");
+        (mn, rest) = (&joined, r2);
+    }
     let mut r = AsmRow { mnemonic: mn.to_ascii_lowercase(), ops: Vec::new(), deco };
     for part in rest.split(',').map(str::trim).filter(|p| !p.is_empty()) {
         let mut main = None;
@@ -366,7 +400,8 @@ fn row(src: &str, default_en: &Option<Vec<Slot>>) -> Result<Row, String> {
         && (r.plus == Plus::R) == has(Slot::Opc)
         && (r.vx.esc != Esc::Legacy || !has(Slot::V))
         && r.is4 == has(Slot::Is4)
-        && (r.is4 || matches!(r.imm, Imm::Ib | Imm::Iw | Imm::Id | Imm::Io) == has(Slot::Imm))
+        && (r.is4 || matches!(r.imm, Imm::Ib | Imm::Iw | Imm::Id | Imm::Io) == (has(Slot::Imm) || has(Slot::Moffs)))
+        && !(has(Slot::Imm) && has(Slot::Moffs))
         && matches!(r.imm, Imm::Cb | Imm::Cd) == has(Slot::Rel);
     if !ok {
         return Err(format!("mcfmt: `{src}` 的 Opcode 列与 Op/En 对不上"));
@@ -538,6 +573,8 @@ fn row_tokens(r: &Row, asm: Option<&AsmRow>, n: u8) -> TokenStream {
         Slot::V => quote!(super::sdm::Slot::V),
         Slot::Is4 => quote!(super::sdm::Slot::Is4),
         Slot::Fixed => quote!(super::sdm::Slot::Fixed),
+        Slot::Str => quote!(super::sdm::Slot::Str),
+        Slot::Moffs => quote!(super::sdm::Slot::Moffs),
     });
     let vx = match r.vx.esc {
         Esc::Legacy => quote!(super::sdm::LEGACY),
@@ -567,6 +604,9 @@ fn row_tokens(r: &Row, asm: Option<&AsmRow>, n: u8) -> TokenStream {
         Opnd::M(n) => quote!(super::sdm::Opnd::M(#n)),
         Opnd::MB(n, e) => quote!(super::sdm::Opnd::MB(#n, #e)),
         Opnd::Ib => quote!(super::sdm::Opnd::Ib),
+        Opnd::I(w) => quote!(super::sdm::Opnd::I(#w)),
+        Opnd::Sys(k) => quote!(super::sdm::Opnd::Sys(#k)),
+        Opnd::Str(n, d) => quote!(super::sdm::Opnd::Str(#n, #d)),
         Opnd::Lit(i) => {
             let s = LITS[usize::from(i)];
             quote!(super::sdm::Opnd::Lit(#s))
@@ -600,14 +640,18 @@ pub fn expand(s: &Schema, lit: &LitStr, en: &LitStr, asm: Option<&LitStr>, disp8
     };
     let err = |m: String| Error::new(lit.span(), format!("{}: {m}", s.op));
     let default_en = Some(op_en(&en.value()).map_err(|m| Error::new(en.span(), m))?);
-    let rows = lit.value().split('|').map(|r| row(r, &default_en)).collect::<Result<Vec<_>, _>>().map_err(err)?;
+    let mut rows = lit.value().split('|').map(|r| row(r, &default_en)).collect::<Result<Vec<_>, _>>().map_err(err)?;
     let asm_rows = match asm {
         Some(a) => {
             let v = a.value().split('|').map(asm_row).collect::<Result<Vec<_>, _>>().map_err(|m| Error::new(a.span(), format!("{}: {m}", s.op)))?;
             if v.len() != rows.len() {
                 return Err(Error::new(a.span(), format!("{}: asmfmt 有 {} 行，mcfmt 有 {} 行", s.op, v.len(), rows.len())));
             }
-            for (r, x) in rows.iter().zip(&v) {
+            for (r, x) in rows.iter_mut().zip(&v) {
+                // Instruction 列只有一个立即数（`push imm32`、`int imm8`）时 Op/En 的 `I` 就是这个立即数，不带累加器
+                if r.en == [Slot::Acc, Slot::Imm] && x.ops.len() == 1 {
+                    r.en = vec![Slot::Imm];
+                }
                 if r.en.len() != x.ops.len() {
                     return Err(Error::new(a.span(), format!("{}: `{}` 有 {} 个操作数，Op/En 有 {} 个", s.op, x.mnemonic, x.ops.len(), r.en.len())));
                 }
@@ -655,7 +699,8 @@ pub fn expand(s: &Schema, lit: &LitStr, en: &LitStr, asm: Option<&LitStr>, disp8
     };
     let mut mnemonics: Vec<String> = Vec::new();
     for (r, a) in rows.iter().zip(asm_rows) {
-        let mut names = vec![a.mnemonic.clone()];
+        // 汇编按第一个词（`rep`）查 op
+        let mut names = vec![String::from(a.mnemonic.split(' ').next().unwrap_or(""))];
         if let Some((_, pre, cc)) = cc_alias(r, &a.mnemonic) {
             let sfx = &a.mnemonic[pre.len()..];
             names.extend(cc.iter().map(|c| format!("{pre}{c}{sfx}")));
@@ -699,9 +744,9 @@ pub fn expand(s: &Schema, lit: &LitStr, en: &LitStr, asm: Option<&LitStr>, disp8
         }
 
         impl ::mliruno::format::AsmPrint for #ident {
-            fn asm_print(&self, _ctx: &::mliruno::context::Context, ssa: &::mliruno::format::SsaCfg<'_>, _p: &::mliruno::format::AsmPrinter) -> ::core::result::Result<::std::string::String, ::mliruno::format::PrintError> {
+            fn asm_print(&self, _ctx: &::mliruno::context::Context, ssa: &::mliruno::format::SsaCfg<'_>, p: &::mliruno::format::AsmPrinter) -> ::core::result::Result<::std::string::String, ::mliruno::format::PrintError> {
                 let a = <Self as super::sdm::SdmInsn<'_>>::sdm_args(self, ssa)?;
-                super::sdm::asm_print(Self::SDM, &a, #op)
+                super::sdm::asm_print(Self::SDM, &a, p, #op)
             }
         }
     })

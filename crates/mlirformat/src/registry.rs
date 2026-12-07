@@ -267,6 +267,12 @@ pub trait Dialect {
         0
     }
 
+    /// 机器码选指令时跳过的前缀字节（不参与判定表匹配，由 op 自己读）：开头一串前缀里，`skip` 的字节查表时去掉，
+    /// `keep` 的字节照样参与匹配（可与 `skip` 的交错，如 x86 的 `F3 67 64 66 A5`）。默认没有前缀
+    fn mc_prefixes(&self) -> McPrefixes {
+        McPrefixes::default()
+    }
+
     /// 注册 op 类型 `T`（重复注册覆盖原项，汇编 / 机器码登记一并清掉）。
     ///
     /// # Panics
@@ -417,6 +423,38 @@ impl Decoder {
     }
 }
 
+/// 机器码开头的前缀字节（[`Dialect::mc_prefixes`]）
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct McPrefixes {
+    /// 查判定表时去掉的
+    pub skip: &'static [u8],
+    /// 可与 `skip` 交错、照样参与匹配的
+    pub keep: &'static [u8],
+}
+
+impl McPrefixes {
+    /// 查判定表用的字：开头 `b` 去掉前缀串里 `skip` 的字节后的小端 8 字节
+    pub(crate) fn word(&self, b: &[u8]) -> u64 {
+        let mut w = [0u8; 8];
+        let mut n = 0;
+        let mut in_prefix = !self.skip.is_empty();
+        for &x in b {
+            if n == 8 {
+                break;
+            }
+            if in_prefix && self.skip.contains(&x) {
+                continue;
+            }
+            if !self.keep.contains(&x) {
+                in_prefix = false;
+            }
+            w[n] = x;
+            n += 1;
+        }
+        u64::from_le_bytes(w)
+    }
+}
+
 /// 一个方言的汇编 / 机器码查找表
 #[derive(Debug, Default)]
 struct Machine {
@@ -425,6 +463,8 @@ struct Machine {
     fixups: Option<Box<dyn Fixups>>,
     /// [`Dialect::mode`]
     mode: u32,
+    /// [`Dialect::mc_prefixes`]
+    prefixes: McPrefixes,
 }
 
 impl core::fmt::Debug for dyn Fixups {
@@ -465,6 +505,7 @@ impl Dialects {
             machine.fixups = fixups;
         }
         machine.mode = d.mode();
+        machine.prefixes = d.mc_prefixes();
         for entry in table.entries {
             let name = alloc::format!("{}.{}", D::NAMESPACE, entry.ir.name());
             let kind = self.kinds.len() as u32;
@@ -551,17 +592,27 @@ impl Dialects {
         self.by_name.contains_key(name)
     }
 
-    /// 方言 `ns` 中助记符 `m` 的候选 op（注册次序）
     /// 方言 `ns` 的机器模式（[`Dialect::mode`]；没有这个方言为 0）
     pub fn mode(&self, ns: &str) -> u32 {
         self.machines.get(ns).map_or(0, |t| t.mode)
     }
 
+    /// 各机器方言的模式（不是 0 的）
+    pub(crate) fn modes(&self) -> impl Iterator<Item = (&'static str, u32)> + '_ {
+        self.machines.iter().filter(|(_, m)| m.mode != 0).map(|(ns, m)| (*ns, m.mode))
+    }
+
+    /// 方言 `ns` 中助记符 `m` 的候选 op（注册次序）
     pub fn by_mnemonic(&self, ns: &str, m: &str) -> &[u32] {
         self.machines.get(ns).and_then(|t| t.mnemonics.get(m)).map_or(&[], |v| v.as_slice())
     }
 
     /// 方言 `ns` 中与机器码字 `word`（开头至多 8 字节的小端值）匹配的 op，按优先次序
+    /// 方言 `ns` 查判定表用的字（去掉可跳过的前缀，见 [`Dialect::mc_prefixes`]）
+    pub(crate) fn mc_word(&self, ns: &str, b: &[u8]) -> u64 {
+        self.machines.get(ns).map_or(0, |t| t.prefixes.word(b))
+    }
+
     pub fn by_word(&self, ns: &str, word: u64) -> impl Iterator<Item = u32> + '_ {
         self.machines.get(ns).into_iter().flat_map(move |t| t.decoder.candidates(word))
     }

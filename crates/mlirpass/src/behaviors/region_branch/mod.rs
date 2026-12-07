@@ -16,9 +16,9 @@ pub(crate) use self::scf::{Bound, trip_count};
 use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::marker::PhantomData;
 use core::ops::Range;
 
+use super::Typed;
 use mlircontext::{Attribute, IdMap, Op, OpId, ValueId};
 use mlirformat::SsaCfg;
 
@@ -111,9 +111,7 @@ trait TerminatorHandler: Send + Sync {
     fn successor_operands(&self, ssa: &SsaCfg<'_>, op: OpId, to: Successor) -> Option<Range<usize>>;
 }
 
-struct TypedOp<T>(PhantomData<fn() -> T>);
-
-impl<T: for<'a> RegionBranch<'a>> OpHandler for TypedOp<T> {
+impl<T: for<'a> RegionBranch<'a>> OpHandler for Typed<T> {
     fn successors(&self, cx: &BranchCx<'_, '_>, op: OpId, from: Point) -> Option<Vec<Successor>> {
         Some(cx.ssa.get::<T>(op)?.successors(cx, op, from))
     }
@@ -135,9 +133,7 @@ impl<T: for<'a> RegionBranch<'a>> OpHandler for TypedOp<T> {
     }
 }
 
-struct TypedTerminator<T>(PhantomData<fn() -> T>);
-
-impl<T: for<'a> RegionTerminator<'a>> TerminatorHandler for TypedTerminator<T> {
+impl<T: for<'a> RegionTerminator<'a>> TerminatorHandler for Typed<T> {
     fn successor_operands(&self, ssa: &SsaCfg<'_>, op: OpId, to: Successor) -> Option<Range<usize>> {
         Some(ssa.get::<T>(op)?.successor_operands(to))
     }
@@ -151,10 +147,6 @@ pub(crate) type Operand = (OpId, usize);
 pub struct RegionBranchTable {
     ops: IdMap<String, Box<dyn OpHandler>>,
     terminators: IdMap<String, Box<dyn TerminatorHandler>>,
-}
-
-fn name_of<'a, T: Op<'a>>() -> String {
-    alloc::format!("{}.{}", T::DIALECT, T::NAME)
 }
 
 impl RegionBranchTable {
@@ -173,13 +165,13 @@ impl RegionBranchTable {
 
     /// 登记带 region 的 op `T`（同名的旧登记被替换）
     pub fn add_op<T: for<'a> RegionBranch<'a> + 'static>(&mut self) -> &mut Self {
-        self.ops.insert(name_of::<T>(), Box::new(TypedOp::<T>(PhantomData)));
+        self.ops.insert(Typed::<T>::name(), Box::new(Typed::<T>::new()));
         self
     }
 
     /// 登记终结符 `T`（同名的旧登记被替换）
     pub fn add_terminator<T: for<'a> RegionTerminator<'a> + 'static>(&mut self) -> &mut Self {
-        self.terminators.insert(name_of::<T>(), Box::new(TypedTerminator::<T>(PhantomData)));
+        self.terminators.insert(Typed::<T>::name(), Box::new(Typed::<T>::new()));
         self
     }
 

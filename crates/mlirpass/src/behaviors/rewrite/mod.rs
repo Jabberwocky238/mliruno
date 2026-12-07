@@ -33,7 +33,8 @@ use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, BlockId, Context, IdMap, Op, OpId, OperationState, RegionId, Type, ValueId};
+use super::Typed;
+use mlircontext::{ApInt, Attribute, BlockId, Const, Context, IdMap, Op, OpId, OperationState, RegionId, Type, ValueId};
 use mlirformat::{At, Dialects, Mapping, SsaCfg};
 
 use crate::Behaviors;
@@ -115,6 +116,51 @@ impl<'s, 'a> Rewriter<'s, 'a> {
         self.behaviors.fold().constant_value(self.ctx, self.ssa, self.ssa.defining_op(v)?)
     }
 
+    /// `v` 是标量整数常量时的值（MLIR 的 `m_ConstantInt`；index 不算）
+    pub fn const_int(&self, v: ValueId) -> Option<ApInt> {
+        let k = Const::try_from(&self.constant(v)?).ok()?;
+        if k.elements || k.ty.int_width().is_none() {
+            return None;
+        }
+        k.values.first()?.int()
+    }
+
+    /// `v` 是 index 标量常量时的值（扩成 64 位）
+    pub fn const_index(&self, v: ValueId) -> Option<ApInt> {
+        let k = Const::try_from(&self.constant(v)?).ok()?;
+        if k.elements || k.ty != Type::Index {
+            return None;
+        }
+        let x = k.values.first()?.int()?;
+        Some(if x.width == 64 { x } else { x.sext(64).trunc(64) })
+    }
+
+    /// `v` 是整数或 index 标量常量时的值（按有符号，放不进 i64 为 `None`）
+    pub fn const_i64(&self, v: ValueId) -> Option<i64> {
+        let k = Const::try_from(&self.constant(v)?).ok()?;
+        if k.elements {
+            return None;
+        }
+        i64::try_from(k.values.first()?.int()?.signed()).ok()
+    }
+
+    /// `v` 是 `i1` 标量常量时的值（MLIR 的 `m_Constant(&BoolAttr)`）
+    pub fn const_bool(&self, v: ValueId) -> Option<bool> {
+        let k = Const::try_from(&self.constant(v)?).ok()?;
+        if k.ty != Type::I1 || k.elements {
+            return None;
+        }
+        Some(k.values.first()?.int()?.unsigned() != 0)
+    }
+
+    /// `v` 是整数常量 1（MLIR 的 `m_One`；splat 看它的值）
+    pub fn is_const_one(&self, v: ValueId) -> bool {
+        self.constant(v)
+            .and_then(|a| Const::try_from(&a).ok())
+            .and_then(|k| k.values.first().and_then(|s| s.int()))
+            .is_some_and(|v| v.unsigned() == 1)
+    }
+
     /// 终结符 `op` 传给第 `i` 个后继的操作数（分支行为）；不知道时为 `None`
     pub fn successor_operands(&self, op: OpId, i: usize) -> Option<Vec<ValueId>> {
         self.behaviors.branch().operands(self.ssa, op, i)
@@ -123,6 +169,19 @@ impl<'s, 'a> Rewriter<'s, 'a> {
     /// 各行为表
     pub fn behaviors(&self) -> &'s Behaviors {
         self.behaviors
+    }
+
+    /// 在 `before` 之前新建单结果 op `t`，返回它的结果
+    pub fn create_value<T: Op<'a>>(&mut self, t: &T, before: OpId) -> ValueId {
+        let n = self.create(t, before);
+        self.ssa.result(n, 0)
+    }
+
+    /// 在 `root` 之前新建单结果 op `t`，用它的结果替换 `root`；总是返回 `true`（规则里可以直接 `return`）
+    pub fn replace_with<T: Op<'a>>(&mut self, root: OpId, t: &T) -> bool {
+        let v = self.create_value(t, root);
+        self.replace(root, &[v]);
+        true
     }
 
     /// 在 `before` 之前新建 op `t`，返回它
@@ -351,16 +410,15 @@ trait RuleHandler: Send + Sync {
     fn apply<'a>(&self, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool;
 }
 
-struct Typed<R>(R);
-
-impl<R: for<'a> Rule<'a>> RuleHandler for Typed<R> {
+/// 规则本身就是表项
+impl<R: for<'a> Rule<'a>> RuleHandler for R {
     fn benefit(&self) -> u16 {
         <R as Rule<'static>>::BENEFIT
     }
 
     fn apply<'a>(&self, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(root) = rw.ssa().get::<<R as Rule<'a>>::Root>(op) else { return false };
-        self.0.rewrite(&root, op, rw)
+        self.rewrite(&root, op, rw)
     }
 }
 
@@ -401,12 +459,10 @@ impl RuleTable {
 
     /// 登记一条规则；同优先级的排在已登记的之后
     pub fn add<R: for<'a> Rule<'a> + 'static>(&mut self, rule: R) -> &mut Self {
-        let root = <<R as Rule<'static>>::Root as Op<'static>>::DIALECT;
-        let name = alloc::format!("{root}.{}", <<R as Rule<'static>>::Root as Op<'static>>::NAME);
-        let list = self.rules.entry(name).or_default();
+        let list = self.rules.entry(Typed::<<R as Rule<'static>>::Root>::name()).or_default();
         let b = <R as Rule<'static>>::BENEFIT;
         let at = list.iter().position(|h| h.benefit() < b).unwrap_or(list.len());
-        list.insert(at, Box::new(Typed(rule)));
+        list.insert(at, Box::new(rule));
         self
     }
 

@@ -23,9 +23,16 @@ pub(super) struct MemPhys {
     pub(super) sib: bool,
     /// 基址、变址是 32 位寄存器（没有基址、变址时为 `false`）
     pub(super) a32: bool,
+    /// 段超越前缀（0..5 依次 `es` `cs` `ss` `ds` `fs` `gs`）
+    pub(super) seg: Option<u8>,
 }
 
 impl MemPhys {
+    /// 段超越前缀的字节
+    pub(super) fn seg_prefix(&self) -> Option<u8> {
+        self.seg.and_then(|s| [0x26, 0x2E, 0x36, 0x3E, 0x64, 0x65].get(usize::from(s)).copied())
+    }
+
     /// 64 位模式里要 `67` 前缀（32 位寻址）
     pub(super) fn addr32_prefix(&self, m32: bool) -> bool {
         self.a32 && !m32
@@ -66,7 +73,8 @@ pub(super) fn write_modrm<'m>(b: &mut Vec<u8>, reg: u8, rm: &'m Rm, m32: bool, o
         Disp::Imm(v) => *v,
         Disp::Symbol(_) => 0,
     };
-    if (len == 1 && i8::try_from(v).is_err()) || i32::try_from(v).is_err() {
+    // 32 位寻址可写无符号位移（取低 32 位）
+    if (len == 1 && i8::try_from(v).is_err()) || !(i64::from(i32::MIN)..=i64::from(u32::MAX)).contains(&v) {
         return Err(PrintError::new(format!("{op}: 位移 {v} 超出 {} 字节", len)));
     }
     let regs = m.base.is_some() || m.index.is_some();
@@ -122,7 +130,7 @@ pub(super) fn modrm(b: &[u8], rex: u8, m32: bool) -> Option<(u8, Rm, usize)> {
         return Some((reg, Rm::Reg(rm | rb), 1));
     }
     let mut len = 1;
-    let mut mp = MemPhys { base: None, index: None, scale: 1, disp: Disp::Imm(0), rip: false, disp_len: 0, sib: false, a32: false };
+    let mut mp = MemPhys { base: None, index: None, scale: 1, disp: Disp::Imm(0), rip: false, disp_len: 0, sib: false, a32: false, seg: None };
     let mut dlen = match md {
         1 => 1,
         2 => 4,

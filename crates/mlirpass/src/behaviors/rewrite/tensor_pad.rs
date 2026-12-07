@@ -8,7 +8,7 @@ use mlirformat::Mapping;
 use mlirformat::dialects::tensor;
 
 use super::super::region_branch::Bound;
-use super::bounds::{DYNAMIC, bound_int, const_int, mixed, preserves_static_information, split, tensor_shape};
+use super::bounds::{DYNAMIC, bound_int, mixed, preserves_static_information, split, tensor_shape};
 use super::{Rewriter, Rule, RuleTable};
 
 pub(super) fn register(t: &mut RuleTable) {
@@ -292,7 +292,7 @@ impl<'a> Rule<'a> for FoldStaticPadding {
             let mut it = dynamic.iter();
             for s in stat.iter_mut().filter(|s| **s == DYNAMIC) {
                 let Some(&v) = it.next() else { break };
-                match const_int(rw, v) {
+                match rw.const_i64(v) {
                     Some(k) => *s = k,
                     None => rest.push(v),
                 }

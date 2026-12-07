@@ -45,12 +45,24 @@ pub struct AsmPrinter {
     labels: BTreeMap<BlockId, String>,
     /// 被引用的 op → (前缀, 标签名)
     insn_labels: RefCell<BTreeMap<OpId, (&'static str, String)>>,
+    /// 各机器方言的模式（[`Dialect::mode`](crate::Dialect::mode)；没记的为 0）
+    modes: BTreeMap<&'static str, u32>,
 }
 
 impl AsmPrinter {
     /// 没有标签（只打印单条指令时用）
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// 按方言集合 `ds` 的机器模式打印（单条打印时用；整段打印由 [`Dialects::print_asm`] 自己设）
+    pub fn with_dialects(ds: &crate::Dialects) -> Self {
+        Self { modes: ds.modes().collect(), ..Self::default() }
+    }
+
+    /// 方言 `ns` 的机器模式（同一编码在不同模式下写法不同时用，如 x86 的 32 位模式）
+    pub fn mode(&self, ns: &str) -> u32 {
+        self.modes.get(ns).copied().unwrap_or(0)
     }
 
     /// 块 `b` 的标签名
@@ -396,7 +408,7 @@ impl Dialects {
     /// region `region` 打印成汇编，一条一行；入口块之外的块前面打印标签 `.LBB<序号>:`。
     pub fn print_asm(&self, ctx: &Context, ssa: &SsaCfg<'_>, region: RegionId) -> Result<String, PrintError> {
         let blocks = ssa.blocks(region);
-        let mut printer = AsmPrinter::new();
+        let mut printer = AsmPrinter::with_dialects(self);
         for (i, &b) in blocks.iter().enumerate().skip(1) {
             printer.labels.insert(b, alloc::format!(".LBB{i}"));
         }

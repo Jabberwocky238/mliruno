@@ -11,8 +11,8 @@ mod llvm;
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::string::String;
-use core::marker::PhantomData;
 
+use super::Typed;
 use mlircontext::{Op, OpId, Type, ValueId};
 use mlirformat::{At, SsaCfg};
 
@@ -49,8 +49,6 @@ trait AccessHandler: Send + Sync {
     fn access(&self, ssa: &SsaCfg<'_>, op: OpId, slot: ValueId) -> Option<Access>;
 }
 
-struct Typed<T>(PhantomData<fn() -> T>);
-
 impl<T: for<'a> Allocation<'a>> AllocHandler for Typed<T> {
     fn slot(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<(ValueId, Type<'static>)> {
         ssa.get::<T>(op)?.slot(ssa, op)
@@ -74,10 +72,6 @@ pub struct PromoteTable {
     accesses: BTreeMap<String, Box<dyn AccessHandler>>,
 }
 
-fn full_name<T: Op<'static>>() -> String {
-    alloc::format!("{}.{}", T::DIALECT, T::NAME)
-}
-
 impl PromoteTable {
     /// 空表
     pub fn new() -> Self {
@@ -94,13 +88,13 @@ impl PromoteTable {
 
     /// 登记分配 op `T`（同名的旧登记被替换）
     pub fn add_allocation<T: for<'a> Allocation<'a> + 'static>(&mut self) -> &mut Self {
-        self.allocs.insert(full_name::<T>(), Box::new(Typed::<T>(PhantomData)));
+        self.allocs.insert(Typed::<T>::name(), Box::new(Typed::<T>::new()));
         self
     }
 
     /// 登记访存 op `T`（同名的旧登记被替换）
     pub fn add_access<T: for<'a> SlotAccess<'a> + 'static>(&mut self) -> &mut Self {
-        self.accesses.insert(full_name::<T>(), Box::new(Typed::<T>(PhantomData)));
+        self.accesses.insert(Typed::<T>::name(), Box::new(Typed::<T>::new()));
         self
     }
 

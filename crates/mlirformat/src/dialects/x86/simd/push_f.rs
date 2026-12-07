@@ -1,0 +1,36 @@
+//! `x86.push_f`：`push`（写死的操作数）。由 `scripts/x86/gen_simd.py` 按 LLVM 的 X86 指令表生成，不要手改。
+
+use super::super::sdm::{Args, Decoded, EncVariant, SdmInsn, Track};
+use super::super::vinsn::{Flags, Role, Vals, args, bind};
+use crate::{ParseError, PrintError, SsaCfg, mlir};
+
+/// `push`
+#[mlir::op(
+    "x86.push_f",
+    generic_only,
+    mcfmt = "66 0E N.E. | 0E N.E. | 66 1E N.E. | 1E N.E. | 66 06 N.E. | 06 N.E. | 66 0F A0 | 0F A0 N.E. | 0F A0 | 66 0F A8 | 0F A8 N.E. | 0F A8 | 66 16 N.E. | 16 N.E.",
+    asmfmt = "push <cs> | {alt} push <cs> | push <ds> | {alt} push <ds> | push <es> | {alt} push <es> | push <fs> | {alt} push <fs> | {alt} push <fs> | push <gs> | {alt} push <gs> | {alt} push <gs> | push <ss> | {alt} push <ss>",
+    op_en = "F"
+)]
+#[derive(PartialEq)]
+pub struct PushF {
+    /// 编码变体（0：最短）
+    #[attr]
+    pub enc: EncVariant,
+}
+
+const ROLES: &[Role] = &[Role::Fixed];
+
+const FLAGS: Flags = Flags { read: false, write: false, uses: &[], defs: &[] };
+
+impl<'a> SdmInsn<'a> for PushF {
+    fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {
+        let v = Vals { enc: self.enc, ..Vals::default() };
+        args(ROLES, FLAGS, &v, ssa, "x86.push_f")
+    }
+
+    fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {
+        let v = bind(Self::SDM, ROLES, FLAGS, d, ssa, p, "x86.push_f")?;
+        Ok(Self { enc: v.enc, ..Self::default() })
+    }
+}

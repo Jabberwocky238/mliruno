@@ -18,7 +18,8 @@ use alloc::vec::Vec;
 
 use mlircontext::{Type, ValueId};
 
-use super::mem::Mem;
+use super::enc::MemPhys;
+use super::mem::{Disp, Mem};
 use super::reg::{EFLAGS_UNIT, Eflags, Gpr, Size, X87};
 use super::sdm::{Arg, Args, Decoded, EncVariant, Ext, Opnd, Rc, Row, Track, choose};
 use super::vreg::{Kreg, Mmx, VecWidth, Vreg};
@@ -41,6 +42,11 @@ pub(super) enum Role {
     Fixed,
     /// x87 栈里的下标 `st(i)`（字段 `st`）
     St,
+    /// 系统寄存器（[`Opnd::Sys`] 的种类；编号是字段 `sreg`，不跟踪读写）
+    Sys(u8),
+    /// 串指令的内存操作数（0 源 `[rsi]`、1 目的 `es:[rdi]`）：rsi / rdi 记在隐式读写里，
+    /// 地址宽度是字段 `asize`（0：64 位；32），源的段超越是字段 `seg`（0：不写；1..6 依次 `es` .. `gs`）
+    Str(u8),
 }
 
 /// 隐式读写的寄存器
@@ -67,6 +73,12 @@ pub(super) struct Vals {
     pub(super) imm: i64,
     /// x87 的 `st(i)`
     pub(super) st: u8,
+    /// 系统寄存器的编号
+    pub(super) sreg: u8,
+    /// 串指令：源的段超越（0：不写；1..6 依次 `es` .. `gs`）
+    pub(super) seg: u8,
+    /// 串指令：地址宽度（0：64 位；32）
+    pub(super) asize: u8,
     pub(super) mask: Option<ValueId>,
     pub(super) merge: Option<ValueId>,
     pub(super) zero: bool,
@@ -133,6 +145,14 @@ fn reg_of(c: Opnd, n: u8) -> Option<(Type<'static>, u32)> {
     }
 }
 
+/// 同一个寄存器（通用寄存器不论位宽：读的位宽由 op 定，值可能是别的位宽写的）
+fn same_reg(a: (Opnd, u8), b: (Opnd, u8)) -> bool {
+    match (a, b) {
+        ((Opnd::R(_), x), (Opnd::R(_), y)) => x == y,
+        _ => a == b,
+    }
+}
+
 /// 字段换成按 Op/En 排的物理操作数
 pub(super) fn args(roles: &[Role], flags: Flags, v: &Vals, ssa: &SsaCfg<'_>, op: &str) -> Result<Args, PrintError> {
     if flags.read {
@@ -157,7 +177,7 @@ pub(super) fn args(roles: &[Role], flags: Flags, v: &Vals, ssa: &SsaCfg<'_>, op:
             }
             Role::Tied => {
                 let (c, n) = class_of(defs.next().ok_or_else(missing)?, op)?;
-                if class_of(ssa.value_type(*uses.next().ok_or_else(missing)?), op)? != (c, n) {
+                if !same_reg(class_of(ssa.value_type(*uses.next().ok_or_else(missing)?), op)?, (c, n)) {
                     return Err(PrintError::new(format!("{op}: 又读又写的操作数，读写须是同一寄存器")));
                 }
                 (c, Arg::Reg(n))
@@ -166,12 +186,19 @@ pub(super) fn args(roles: &[Role], flags: Flags, v: &Vals, ssa: &SsaCfg<'_>, op:
             Role::Imm => (Opnd::Ib, Arg::Imm(v.imm)),
             Role::Fixed => (Opnd::Lit(""), Arg::Imm(0)),
             Role::St => (Opnd::ST, Arg::Reg(v.st)),
+            Role::Sys(k) => (Opnd::Sys(*k), Arg::Reg(v.sreg)),
+            Role::Str(d) => {
+                let dst = *d == 1;
+                let seg = if dst { Some(0) } else { v.seg.checked_sub(1) };
+                let m = MemPhys { base: Some(6 + d), index: None, scale: 1, disp: Disp::Imm(0), rip: false, disp_len: 0, sib: false, a32: v.asize == 32, seg };
+                (Opnd::Str(0, dst), Arg::Mem(m))
+            }
         };
         cls.push(c);
         ops.push(x);
     }
     for f in flags.uses {
-        if class_of(ssa.value_type(*uses.next().ok_or_else(missing)?), op)? != *f {
+        if !same_reg(class_of(ssa.value_type(*uses.next().ok_or_else(missing)?), op)?, *f) {
             return Err(PrintError::new(format!("{op}: 隐式读的寄存器不对")));
         }
     }
@@ -223,6 +250,13 @@ pub(super) fn bind<'a>(rows: &[Row], roles: &[Role], flags: Flags, d: Decoded, s
             (Role::Imm, Some(Arg::Imm(x)), _) => v.imm = *x,
             (Role::Fixed, ..) => {}
             (Role::St, Some(Arg::Reg(n)), _) => v.st = *n,
+            (Role::Sys(_), Some(Arg::Reg(n)), _) => v.sreg = *n,
+            (Role::Str(d), Some(Arg::Mem(m)), _) => {
+                v.asize = if m.a32 { 32 } else { 0 };
+                if *d == 0 {
+                    v.seg = m.seg.map_or(0, |s| s + 1);
+                }
+            }
             _ => return p.fail(format!("{op}: 第 {} 个操作数不合", i + 1)),
         }
     }

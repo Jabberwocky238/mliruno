@@ -28,7 +28,7 @@ fn lower(src: &str) -> String {
     MemRefToLlvm::new(t).run(cx, &mut ssa, top, &ThreadSingle).unwrap();
     FuncToLlvm::new(t).run(cx, &mut ssa, top, &ThreadSingle).unwrap();
     ReconcileUnrealizedCasts::new().run(cx, &mut ssa, top, &ThreadSingle).unwrap();
-    ds.print(&ctx, &ssa, false, &ThreadSingle)
+    ds.print(&ctx, &ssa, true, &ThreadSingle)
 }
 
 /// `name` 的函数类型与链接

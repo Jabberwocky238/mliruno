@@ -12,13 +12,13 @@
 use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::marker::PhantomData;
 
 use mlircontext::{AffineMap, Attribute, Extended, IdMap, Op, OpId, RegionId, Str, Type, ValueId};
 use mlirformat::dialects::linalg::{self, NamedStructured};
 use mlirformat::{At, Exec, SsaCfg};
 
 use super::Canonicalize;
+use crate::behaviors::Typed;
 use crate::{Pass, PassCx, PassError, RuleTable};
 
 /// 命名 op 的部件（取出时拷贝成自有的）
@@ -34,8 +34,6 @@ pub(super) struct Parts {
 trait Handler: Send + Sync {
     fn parts(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<Parts>;
 }
-
-struct Typed<T>(PhantomData<fn() -> T>);
 
 impl<T: for<'a> Op<'a> + NamedStructured> Handler for Typed<T> {
     fn parts(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<Parts> {
@@ -59,8 +57,7 @@ impl GeneralizeTable {
 
     /// 登记 `T`（同名的旧登记被替换）
     pub fn add<T: for<'a> Op<'a> + NamedStructured + 'static>(&mut self) -> &mut Self {
-        let name = alloc::format!("{}.{}", <T as Op<'static>>::DIALECT, <T as Op<'static>>::NAME);
-        self.by_name.insert(name, Box::new(Typed::<T>(PhantomData)));
+        self.by_name.insert(Typed::<T>::name(), Box::new(Typed::<T>::new()));
         self
     }
 

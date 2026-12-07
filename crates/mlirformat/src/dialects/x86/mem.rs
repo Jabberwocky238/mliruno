@@ -50,13 +50,20 @@ pub struct Mem {
     pub disp_len: u8,
     /// 强制带 SIB 字节
     pub sib: bool,
+    /// 段超越前缀（`gs:[rax]`；0..5 依次 `es` `cs` `ss` `ds` `fs` `gs`）
+    pub seg: Option<u8>,
+    /// 32 位寻址（基址、变址按 32 位读）。基址、变址的值都是 32 位寄存器时不写也是
+    pub a32: bool,
 }
 
 impl Default for Mem {
     fn default() -> Self {
-        Self { base: None, index: None, scale: 1, disp: Disp::Imm(0), rip: false, disp_len: 0, sib: false }
+        Self { base: None, index: None, scale: 1, disp: Disp::Imm(0), rip: false, disp_len: 0, sib: false, seg: None, a32: false }
     }
 }
+
+/// 段寄存器名，下标即编号
+pub(super) const SEGS: [&str; 6] = ["es", "cs", "ss", "ds", "fs", "gs"];
 
 fn valid_scale(s: i64) -> Option<u8> {
     matches!(s, 1 | 2 | 4 | 8).then_some(s as u8)
@@ -68,13 +75,19 @@ impl Mem {
         if self.rip && (self.base.is_some() || self.index.is_some()) {
             return Err("rip 相对时不能有基址、变址");
         }
+        // 32 位寻址（与不带寄存器的绝对地址）的位移可写成无符号（`[ebx + 3735928559]`），编码取低 32 位
+        // 不带寄存器的绝对地址可以是 64 位（`movabs` 的 moffs64）
         if let Disp::Imm(v) = self.disp
-            && i32::try_from(v).is_err()
+            && (self.base.is_some() || self.index.is_some() || self.rip)
+            && !(i64::from(i32::MIN)..=i64::from(u32::MAX)).contains(&v)
         {
             return Err("位移超出 32 位");
         }
         if !matches!(self.disp_len, 0 | 1 | 4) {
             return Err("disp_len 只能是 0 / 1 / 4");
+        }
+        if self.seg.is_some_and(|s| s > 5) {
+            return Err("seg 只能是 0..5");
         }
         Ok(())
     }
@@ -87,8 +100,19 @@ impl Mem {
 
     /// 汇编里读 `[..]`，基址、变址取物理编号（还没读寄存器的值）
     pub(super) fn asm_phys(p: &mut AsmCursor<'_>) -> Result<MemPhys, ParseError> {
-        p.expect("[")?;
         let mut m = Self::default();
+        // 段超越：`gs:[rax]`
+        p.ws();
+        let save = p.pos();
+        if let Ok(w) = p.word() {
+            match SEGS.iter().position(|s| *s == w) {
+                Some(n) if p.eat(":") => m.seg = Some(n as u8),
+                _ => p.reset(save),
+            }
+        } else {
+            p.reset(save);
+        }
+        p.expect("[")?;
         let (mut base, mut index): (Option<Gpr>, Option<Gpr>) = (None, None);
         let mut disp: i64 = 0;
         let mut first = true;
@@ -177,6 +201,12 @@ impl Mem {
         if mixed || (a32 && m.rip) {
             return p.err("基址、变址须同为 64 位或同为 32 位寄存器（32 位时不能 rip 相对）");
         }
+        if let Disp::Imm(v) = m.disp
+            && (base.is_some() || index.is_some() || m.rip)
+            && if a32 { !(i64::from(i32::MIN)..=i64::from(u32::MAX)).contains(&v) } else { i32::try_from(v).is_err() }
+        {
+            return p.err("位移超出 32 位（64 位寻址须在 i32 范围内）");
+        }
         Ok(MemPhys {
             base: base.and_then(|b| b.num),
             index: index.and_then(|i| i.num),
@@ -186,6 +216,7 @@ impl Mem {
             disp_len: m.disp_len,
             sib: m.sib,
             a32,
+            seg: m.seg,
         })
     }
 
@@ -207,7 +238,7 @@ impl Mem {
             sizes.push(gpr_of(ssa, v, op)?.size);
         }
         Ok(MemPhys {
-            a32: !sizes.is_empty() && sizes.iter().all(|s| *s == Size::D),
+            a32: !sizes.is_empty() && (self.a32 || sizes.iter().all(|s| *s == Size::D)),
             base: reg(self.base)?,
             index,
             scale: self.scale,
@@ -215,6 +246,7 @@ impl Mem {
             rip: self.rip,
             disp_len: self.disp_len,
             sib: self.sib,
+            seg: self.seg,
         })
     }
 
@@ -228,7 +260,8 @@ impl Mem {
         };
         let base = reg(m.base);
         let index = reg(m.index);
-        Self { base, index, scale: m.scale, disp: m.disp, rip: m.rip, disp_len: m.disp_len, sib: m.sib }
+        // 寄存器的当前值可能是别的位宽写的：32 位寻址记下来
+        Self { base, index, scale: m.scale, disp: m.disp, rip: m.rip, disp_len: m.disp_len, sib: m.sib, seg: m.seg, a32: m.a32 && (base.is_some() || index.is_some()) }
     }
 }
 
@@ -241,23 +274,27 @@ pub struct Addr {
     pub rip: bool,
     pub disp_len: u8,
     pub sib: bool,
+    /// 段超越前缀（0..5 依次 `es` `cs` `ss` `ds` `fs` `gs`）
+    pub seg: Option<u8>,
+    /// 32 位寻址
+    pub a32: bool,
 }
 
 impl Default for Addr {
     fn default() -> Self {
-        Self { scale: 1, disp: Disp::Imm(0), rip: false, disp_len: 0, sib: false }
+        Self { scale: 1, disp: Disp::Imm(0), rip: false, disp_len: 0, sib: false, seg: None, a32: false }
     }
 }
 
 impl Mem {
     /// 由基址、变址的值与 [`Addr`] 拼成
     pub(super) fn of(base: Option<ValueId>, index: Option<ValueId>, a: &Addr) -> Self {
-        Self { base, index, scale: a.scale, disp: a.disp.clone(), rip: a.rip, disp_len: a.disp_len, sib: a.sib }
+        Self { base, index, scale: a.scale, disp: a.disp.clone(), rip: a.rip, disp_len: a.disp_len, sib: a.sib, seg: a.seg, a32: a.a32 }
     }
 
     /// 除基址、变址以外的部分
     pub(super) fn addr(&self) -> Addr {
-        Addr { scale: self.scale, disp: self.disp.clone(), rip: self.rip, disp_len: self.disp_len, sib: self.sib }
+        Addr { scale: self.scale, disp: self.disp.clone(), rip: self.rip, disp_len: self.disp_len, sib: self.sib, seg: self.seg, a32: self.a32 }
     }
 }
 
@@ -281,6 +318,12 @@ impl Addr {
         if self.sib {
             a.push(flag("sib"));
         }
+        if let Some(s) = self.seg {
+            a.push(int("seg", s.into()));
+        }
+        if self.a32 {
+            a.push(flag("a32"));
+        }
         a
     }
 
@@ -298,7 +341,9 @@ impl Addr {
                 "disp" => a.disp = Disp::Imm(num(&e.value)?),
                 "addend" => addend = num(&e.value)?,
                 "disp_len" => a.disp_len = u8::try_from(num(&e.value)?).map_err(|_| ())?,
+                "seg" => a.seg = Some(u8::try_from(num(&e.value)?).map_err(|_| ())?),
                 "rip" => a.rip = matches!(e.value, None | Some(Attribute::Unit | Attribute::Bool(true))),
+                "a32" => a.a32 = matches!(e.value, None | Some(Attribute::Unit | Attribute::Bool(true))),
                 "sib" => a.sib = matches!(e.value, None | Some(Attribute::Unit | Attribute::Bool(true))),
                 "symbol" => match &e.value {
                     Some(Attribute::SymbolRef(s)) if s.len() == 1 => symbol = Some(super::symbol::Symbol { name: alloc::string::ToString::to_string(&*s[0]), addend: 0 }),
@@ -394,7 +439,8 @@ impl MemPhys {
             // 不需要 SIB 却带了：写成 riz / eiz
             parts.push(String::from(if self.a32 { "eiz" } else { "riz" }));
         }
-        let mut out = format!("[{}", parts.join(" + "));
+        let seg = self.seg.and_then(|s| SEGS.get(usize::from(s))).map_or(String::new(), |s| format!("{s}:"));
+        let mut out = format!("{seg}[{}", parts.join(" + "));
         match &self.disp {
             Disp::Symbol(s) => out.push_str(&format!("{}{}", if parts.is_empty() { "" } else { " + " }, s.asm())),
             Disp::Imm(0) if !parts.is_empty() => {}

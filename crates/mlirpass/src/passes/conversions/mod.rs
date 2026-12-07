@@ -15,6 +15,7 @@ mod complex_to_llvm;
 mod expand_strided_metadata;
 mod func_to_llvm;
 mod index_to_llvm;
+mod llvm_const;
 mod llvm_lower;
 mod llvm_to_aarch64;
 mod llvm_to_riscv;
@@ -42,6 +43,7 @@ use crate::{Behaviors, PassCx, PassError, Rewriter, RuleTable};
 pub use affine_to_scf::AffineToScf;
 pub use arith_to_llvm::ArithToLlvm;
 pub use cf_to_llvm::CfToLlvm;
+use llvm_const::LlvmConst;
 pub use complex_to_llvm::{ComplexRange, ComplexToLlvm};
 pub use expand_strided_metadata::ExpandStridedMetadata;
 pub use func_to_llvm::FuncToLlvm;
@@ -360,35 +362,6 @@ impl LlvmTypes {
 /// 多级位置属性 `array<i64: i, j, ..>`
 pub(super) fn positions(p: &[i64]) -> Attribute<'static> {
     Attribute::DenseArray { ty: Type::int(64), values: p.iter().map(|i| Str::from(alloc::format!("{i}"))).collect() }
-}
-
-/// 建 `llvm.mlir.constant`（插在 `op` 之前），返回它的结果
-pub(super) struct LlvmConst;
-
-impl LlvmConst {
-    /// 整数 `v : ty`（形状类型写成 splat `dense<v>`）
-    pub(super) fn int(rw: &mut Rewriter<'_, '_>, ty: &Type<'static>, v: i64, op: OpId) -> ValueId {
-        let value = match ty {
-            Type::Shaped(_) => Attribute::Builtin { name: Str::from("dense"), body: Str::from(alloc::format!("<{v}>")), ty: Some(ty.clone()) },
-            _ => Attribute::Int { lit: Str::from(alloc::format!("{v}")), ty: Some(ty.clone()) },
-        };
-        Cast::make(rw, op, &mlirformat::dialects::llvm::ConstantOp { value, res: ty.clone(), ..Default::default() })
-    }
-
-    /// 下标 `v : index`，结果是转换后的 `index` 类型
-    pub(super) fn index(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, v: i64, op: OpId) -> ValueId {
-        let value = Attribute::Int { lit: Str::from(alloc::format!("{v}")), ty: Some(Type::Index) };
-        Cast::make(rw, op, &mlirformat::dialects::llvm::ConstantOp { value, res: t.index(), ..Default::default() })
-    }
-
-    /// 浮点字面量 `lit : ty`（形状类型写成 splat `dense<lit>`）
-    pub(super) fn float(rw: &mut Rewriter<'_, '_>, ty: &Type<'static>, lit: &str, op: OpId) -> ValueId {
-        let value = match ty {
-            Type::Shaped(_) => Attribute::Builtin { name: Str::from("dense"), body: Str::from(alloc::format!("<{lit}>")), ty: Some(ty.clone()) },
-            _ => Attribute::Float { lit: Str::from(String::from(lit)), ty: Some(ty.clone()) },
-        };
-        Cast::make(rw, op, &mlirformat::dialects::llvm::ConstantOp { value, res: ty.clone(), ..Default::default() })
-    }
 }
 
 /// n 维（≥ 2）向量；前几维都是固定长度时给出前几维

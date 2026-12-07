@@ -28,14 +28,6 @@ pub(super) fn register(t: &mut RuleTable) {
 
 // ---- 公共 ----
 
-/// `v` 是标量整数常量时的值（`m_ConstantInt`）
-fn int_const(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<ApInt> {
-    let k = Const::try_from(&rw.constant(v)?).ok()?;
-    if k.elements || k.ty.int_width().is_none() {
-        return None;
-    }
-    k.values[0].int()
-}
 
 /// 块唯一的一条入边的来源块（MLIR 的 `getSinglePredecessor`：同一块来的两条边也不算）
 fn single_pred(ssa: &SsaCfg<'_>, b: BlockId) -> Option<BlockId> {
@@ -158,7 +150,7 @@ impl<'a> Rule<'a> for AssertTrue {
     type Root = cf::Assert;
 
     fn rewrite(&self, r: &cf::Assert, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if int_const(rw, r.arg).is_none_or(|v| v.unsigned() != 1) {
+        if rw.const_int(r.arg).is_none_or(|v| v.unsigned() != 1) {
             return false;
         }
         rw.erase(op);
@@ -204,7 +196,7 @@ impl<'a> Rule<'a> for ConstCondBranch {
     type Root = cf::CondBr;
 
     fn rewrite(&self, r: &cf::CondBr, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        match int_const(rw, r.condition) {
+        match rw.const_int(r.condition) {
             Some(c) if !c.is_zero() => replace_with_br(rw, op, r.true_dest, r.true_dest_operands.clone()),
             Some(_) => replace_with_br(rw, op, r.false_dest, r.false_dest_operands.clone()),
             None => false,
@@ -528,7 +520,7 @@ impl<'a> Rule<'a> for ConstSwitchValue {
     type Root = cf::Switch;
 
     fn rewrite(&self, r: &cf::Switch, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(v) = int_const(rw, r.flag) else { return false };
+        let Some(v) = rw.const_int(r.flag) else { return false };
         fold_switch(rw, op, r, Some(v.unsigned()))
     }
 }

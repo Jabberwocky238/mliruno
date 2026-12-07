@@ -33,7 +33,7 @@ impl<'a> SdmInsn<'a> for Clac {
     }
 
     fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {
-        let v = bind(Self::SDM, ROLES, FLAGS, d, ssa, p, "x86.clac")?;
+        bind(Self::SDM, ROLES, FLAGS, d, ssa, p, "x86.clac")?;
         Ok(Self { eflags: Eflags, ..Self::default() })
     }
 }

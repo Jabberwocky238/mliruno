@@ -35,19 +35,30 @@ MEM = {
     "shmem": 2, "ssmem": 4, "sdmem": 8, "opaquemem": 0,
 }
 IMM = {"u8imm", "i8imm", "i32u8imm", "i16u8imm", "i64u8imm", "u4imm"}
+# 别的立即数类：（操作位宽，Opcode 列）。`i32i8imm` 是 32 位操作的 imm8（符号扩展），`i64i32imm` 是 64 位操作的 imm32
+WIMM = {
+    "i16imm": (16, "iw"), "i32imm": (32, "id"), "i64i32imm": (64, "id"), "i64imm": (64, "io"),
+    "i16i8imm": (16, "ib"), "i32i8imm": (32, "ib"), "i64i8imm": (64, "ib"),
+}
 PP = {"PS": None, "NoPrfx": None, "PD": "66", "XS": "F3", "XD": "F2"}
 MAP = {"TB": "0F", "T8": "0F38", "TA": "0F3A", "T_MAP5": "MAP5", "T_MAP6": "MAP6", "XOP8": "08", "XOP9": "09", "XOPA": "0A"}
 # 隐式读写的寄存器 → （Opnd 写法，编号，字段名）
 IMPLICIT = {}
-for _n, _names in enumerate([("RAX", "EAX", "AX", "AL"), ("RCX", "ECX", "CX", "CL"), ("RDX", "EDX", "DX", "DL"), ("RBX", "EBX", "BX", "BL")]):
+for _n, _names in enumerate([("RAX", "EAX", "AX", "AL"), ("RCX", "ECX", "CX", "CL"), ("RDX", "EDX", "DX", "DL"), ("RBX", "EBX", "BX", "BL"),
+                             ("RSP", "ESP", "SP", None), ("RBP", "EBP", "BP", None), ("RSI", "ESI", "SI", None), ("RDI", "EDI", "DI", None)]):
     for _bits, _r in zip((64, 32, 16, 8), _names):
-        IMPLICIT[_r] = ("Opnd::R(%d)" % _bits, _n, _r.lower())
+        if _r:
+            IMPLICIT[_r] = ("Opnd::R(%d)" % _bits, _n, _r.lower())
 IMPLICIT["XMM0"] = ("Opnd::V(0)", 0, "xmm0")
 # x87 的控制字 / 状态字（连同寄存器栈）合成一个隐式状态
 X87_REGS = ("FPCW", "FPSW")
 IMPLICIT["X87"] = ("Opnd::X87", 0, "x87")
 # 汇编里写死的操作数（与宏的 LITS 一致）
-LITS = ["cl", "xmm0", "1", "al", "ax", "eax", "rax", "dx", "st"]
+LITS = ["cl", "xmm0", "1", "al", "ax", "eax", "rax", "dx", "st", "es", "cs", "ss", "ds", "fs", "gs"]
+# 系统寄存器类 → 种类（0 段、1 控制、2 调试），Instruction 列写 `sreg` / `cr` / `dr`
+SYSREG = {"SEGMENT_REG": 0, "CONTROL_REG": 1, "DEBUG_REG": 2}
+# 手写 op 已有的记录（`x86.push` / `x86.pop`），不再生成
+COVERED = {"PUSH64r", "POP64r"}
 LEGACY_MAP = {"OB": [], "TB": ["0F"], "T8": ["0F", "38"], "TA": ["0F", "3A"]}
 
 
@@ -175,12 +186,22 @@ def cls_of(t):
         return ("X", None)
     if t == "RSTi":
         return ("S", None)
+    if t in SYSREG:
+        return ("Y", SYSREG[t])
+    m = re.fullmatch(r"offset(?:16|32|64)_(8|16|32|64)", t)
+    if m:
+        return ("M", int(m.group(1)) // 8)
+    m = re.fullmatch(r"(src|dst)idx(8|16|32|64)", t)
+    if m:
+        return ("T", (int(m.group(2)) // 8, m.group(1) == "dst"))
     if t in GREG:
         return ("R", GREG[t])
     if t in MEM:
         return ("M", MEM[t])
     if t in IMM:
         return ("I", None)
+    if t in WIMM:
+        return ("I", WIMM[t][0])
     return None
 
 
@@ -201,6 +222,12 @@ def form_slots(form, n, has_v):
         seq = ["O"]
     elif form == "RawFrm":
         seq = []
+    elif form in ("RawFrmDst", "RawFrmSrc"):
+        seq = ["S"]
+    elif form == "RawFrmDstSrc":
+        seq = ["S", "S"]
+    elif form == "RawFrmMemOffs":
+        seq = ["A"]
     elif re.fullmatch(r"MRM_[0-9A-F]{2}", form):
         # ModRM 是写死的一个字节（`fldz` 的 D9 EE）：当作 opcode 的最后一个字节
         seq = []
@@ -213,7 +240,7 @@ def row_of(r):
     """一条记录 → 行（dict）或 None（不生成）"""
     # `_REV`（另一个方向的寄存器形式）虽是 isCodeGenOnly，llvm-mc 编码时会换用它省字节（VEX 2 字节前缀）
     rev = r["name"].endswith("_REV") and r.get("ForceDisassemble")
-    if r.get("isPseudo") or (r.get("isCodeGenOnly") and not rev) or r.get("isAsmParserOnly") or not r.get("AsmString"):
+    if r["name"] in COVERED or r.get("isPseudo") or (r.get("isCodeGenOnly") and not rev) or r.get("isAsmParserOnly") or not r.get("AsmString"):
         return None
     # 64 位模式里不能编码的（`inc eax` 的 40+rd）：行带 `N.E.`，只在 32 位模式用
     ne64 = "Not64BitMode" in (r.get("Predicates") or [])
@@ -227,7 +254,8 @@ def row_of(r):
         defs = ["AX" if x == "AL" else x for x in defs if x != "AH"]
         if "AX" not in defs:
             defs.insert(0, "AX")
-    uses = [u for u in (r.get("Uses") or []) if u != "MXCSR"]
+    # MXCSR、方向标志 DF 不跟踪
+    uses = [u for u in (r.get("Uses") or []) if u not in ("MXCSR", "DF")]
     # x87 指令都读写 x87 状态（栈）
     if any(x in X87_REGS for x in defs + uses):
         uses = [x for x in uses if x not in X87_REGS] + ["X87"]
@@ -245,7 +273,7 @@ def row_of(r):
     xop = enc == "EncXOP"
     if xop:
         enc = "EncVEX"
-    if (xop != r["OpMap"].startswith("XOP")) or enc not in ("EncNormal", "EncVEX", "EncEVEX") or r.get("hasEVEX_U") or r.get("hasEVEX_NF") or r.get("AdSize") != "AdSizeX":
+    if (xop != r["OpMap"].startswith("XOP")) or enc not in ("EncNormal", "EncVEX", "EncEVEX") or r.get("hasEVEX_U") or r.get("hasEVEX_NF") or (r.get("AdSize") != "AdSizeX" and not (r["Form"] == "RawFrmMemOffs" and r.get("AdSize") in ("AdSize32", "AdSize64"))):
         return None
     opsize = r.get("OpSize")
     if opsize not in ("OpSizeFixed", "OpSize32", "OpSize16") or (opsize == "OpSize16" and enc != "EncNormal"):
@@ -342,11 +370,15 @@ def row_of(r):
         return None
     # 角色
     roles = []
-    for n, kind, _ in ops:
+    for n, kind, val in ops:
         if kind == "F":
             roles.append("Fixed")
         elif kind == "S":
             roles.append("St")
+        elif kind == "Y":
+            roles.append("Sys(%d)" % val)
+        elif kind == "T":
+            roles.append("Str(%d)" % val[1])
         elif kind == "M":
             roles.append("Mem")
         elif kind == "I":
@@ -364,6 +396,9 @@ def row_of(r):
         col = []
         if opsize == "OpSize16":
             col.append("66")
+        # `xsha1` 等的 F3 是编码的一部分（REP 前缀）
+        if r.get("hasREPPrefix"):
+            col.append("F3")
         if PP[r["OpPrefix"]]:
             col.append(PP[r["OpPrefix"]])
         if w:
@@ -404,25 +439,45 @@ def row_of(r):
         if enc != "EncNormal" or opc & 7:
             return None
         col[-1] += "+rd"
-    elif form == "RawFrm":
+    elif form in ("RawFrm", "RawFrmDst", "RawFrmSrc", "RawFrmDstSrc", "RawFrmMemOffs"):
         if enc != "EncNormal":
             return None
     else:
         col.append("/" + m.group(1) if m else "/r")
+    if "A" in slots.values():
+        # moffs：64 位地址（`movabs`）8 字节；32 位地址只在 32 位模式用（64 位模式里 llvm-mc 不取）
+        if r.get("AdSize") == "AdSize64":
+            col.append("io")
+        elif w:
+            # 64 位操作只在 64 位模式，那里 32 位地址要 `67`，llvm-mc 不取
+            return None
+        else:
+            col.append("id")
+            ne64 = True
     if "L" in slots.values():
         col.append("/is4")
     elif "I" in slots.values():
-        col.append("ib")
+        its = [WIMM[kinds[n]][1] if kinds[n] in WIMM else "ib" for n in slots if slots[n] == "I"]
+        if len(its) != 1:
+            return None
+        col.append(its[0])
     op_en = "".join(slots[n] for n, _, _ in ops) or "ZO"
     # 宏里 `I` / `O` / `OI` / `D` 是专门的形式；opcode（不算前缀）至多 3 字节
     if ne64:
         col.append("N.E.")
-    if op_en in ("I", "D") or len([c for c in col if re.fullmatch(r"[0-9A-F]{2}", c)]) - len([c for c in col if c in ("66", "F2", "F3")]) > 3:
+    if op_en == "D" or len([c for c in col if re.fullmatch(r"[0-9A-F]{2}", c)]) - len([c for c in col if c in ("66", "F2", "F3")]) > 3:
         return None
     scale = r.get("CD8_Scale") or []
     cd8 = int("".join(str(b) for b in reversed(scale)), 2) if scale else 0
     mem_bytes = [v for _, k, v in ops if k == "M"]
+    # 只靠操作位宽区分、汇编写法一样的行（`push 1000`、`push cs`）：llvm-mc 取哪种，另一种记 `{alt}`
+    kinds_only = {k for _, k, _ in ops}
+    o16 = opsize == "OpSize16"
+    alt = mn in ("push", "pop", "pushf", "popf") and (
+        (kinds_only == {"I"} and o16) or (kinds_only <= {"F"} and ops and ops[0][2] in ("cs", "ds", "es", "fs", "gs", "ss") and not o16) or (not ops and not o16)
+    )
     return {
+        "alt": alt,
         "flags": flags,
         "force": r.get("explicitOpPrefix") == "ExplicitVEX",
         "n": cd8 if enc == "EncEVEX" and mem_form and bcst is None and cd8 and mem_bytes and cd8 != mem_bytes[0] else 0,
@@ -451,10 +506,14 @@ def opnd_text(kind, val, i, bcst):
         return "mm" + str(i)
     if kind == "S":
         return "st" + str(i)
+    if kind == "Y":
+        return ["sreg", "cr", "dr"][val]
+    if kind == "T":
+        return "%sidx%d" % ("dst" if val[1] else "src", val[0] * 8)
     if kind == "R":
         return "r%d" % val
     if kind == "I":
-        return "imm8"
+        return "imm%d" % val if val else "imm8"
     if kind == "M":
         if bcst:
             return "m%d/m%dbcst" % (bcst[0] * 8, bcst[1] * 8)
@@ -508,7 +567,7 @@ def asm_col(y):
         parts[-1] += " {er}"
     elif y["deco"] & 8:
         parts[-1] += " {sae}"
-    return ("{vex} " if y.get("force") else "") + y["mn"] + " " + ", ".join(parts)
+    return ("{vex} " if y.get("force") else "{alt} " if y.get("alt") else "") + (y["rep"] + " " if y.get("rep") else "") + y["mn"] + " " + ", ".join(parts)
 
 
 def camel(s):
@@ -530,6 +589,8 @@ def rust_op(name, rows):
     has_bcst = any(y["bc"] for y in rows)
     has_imm = "Imm" in roles
     has_st = "St" in roles
+    has_sys = any(r.startswith("Sys") for r in roles)
+    has_str = any(r.startswith("Str") for r in roles)
     # 内存宽度由寄存器定不下来：同样的寄存器种类、不同的内存宽度
     seen = {}
     ambiguous = False
@@ -551,7 +612,7 @@ def rust_op(name, rows):
     mcfmt = " | ".join(y["col"] + ("" if y["en"] == first["en"] else " (%s)" % y["en"]) for y in rows)
     asmfmt = " | ".join(asm_col(y) for y in rows)
     lines = []
-    lines.append("//! `%s`：`%s`（%s）。由 `scripts/x86/gen_simd.py` 按 LLVM 的 X86 指令表生成，不要手改。" % (full, first["mn"], "、".join({"r": "寄存器", "k": "掩码寄存器", "g": "通用寄存器", "m": "内存", "i": "立即数", "f": "写死的操作数", "x": "MMX 寄存器", "s": "x87 的 st(i)"}[c] for c in (name.rsplit("_", 1)[1] if "_" in name else "").rstrip("0123456789")) or "无操作数"))
+    lines.append("//! `%s`：`%s`（%s）。由 `scripts/x86/gen_simd.py` 按 LLVM 的 X86 指令表生成，不要手改。" % (full, first["mn"], "、".join({"r": "寄存器", "k": "掩码寄存器", "g": "通用寄存器", "m": "内存", "i": "立即数", "f": "写死的操作数", "x": "MMX 寄存器", "s": "x87 的 st(i)", "y": "段寄存器", "c": "控制寄存器", "d": "调试寄存器", "q": "串指令的内存"}[c] for c in (name.rsplit("_", 1)[1] if "_" in name else "").rstrip("0123456789")) or "无操作数"))
     lines.append("")
     ity = {"R": "Gpr", "V": "Vreg", "X": "X87"}
     idef_tys = [ity[IMPLICIT[x][0][6]] for x in idefs]
@@ -621,6 +682,11 @@ def rust_op(name, rows):
         lines += ["    /// 立即数", "    #[attr]", "    pub imm: i64,"]
     if has_st:
         lines += ["    /// x87 栈里的下标：`st(i)`", "    #[attr]", "    pub st: u8,"]
+    if has_sys:
+        lines += ["    /// 系统寄存器（段 / 控制 / 调试寄存器）的编号", "    #[attr]", "    pub sreg: u8,"]
+    if has_str:
+        lines += ["    /// 源的段超越（0：不写；1..6 依次 `es` `cs` `ss` `ds` `fs` `gs`）", "    #[attr]", "    pub seg: u8,"]
+        lines += ["    /// 地址宽度（0：64 位；32：`[esi]` / `[edi]`）", "    #[attr]", "    pub asize: u8,"]
     if has_zero:
         lines += ["    /// `{z}`：没选中的元素清零", "    #[attr]", "    pub zero: bool,"]
     if has_rc:
@@ -659,6 +725,10 @@ def rust_op(name, rows):
         vals.append("imm: self.imm")
     if has_st:
         vals.append("st: self.st")
+    if has_sys:
+        vals.append("sreg: self.sreg")
+    if has_str:
+        vals += ["seg: self.seg", "asize: self.asize"]
     if has_mask:
         vals += ["mask: self.mask", "merge: self.merge"]
     if has_zero:
@@ -672,7 +742,7 @@ def rust_op(name, rows):
     lines.append("    }")
     lines.append("")
     lines.append("    fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {")
-    lines.append('        let v = bind(Self::SDM, ROLES, FLAGS, d, ssa, p, "%s")?;' % full)
+    bind_at = len(lines)
     if ul:
         lines.append("        let mut u = v.uses.iter().copied();")
     if defs or idefs:
@@ -694,6 +764,10 @@ def rust_op(name, rows):
         fields.append("imm: v.imm")
     if has_st:
         fields.append("st: v.st")
+    if has_sys:
+        fields.append("sreg: v.sreg")
+    if has_str:
+        fields += ["seg: v.seg", "asize: v.asize"]
     if has_mask:
         fields += ["mask: v.mask", "merge: v.merge"]
     if has_zero:
@@ -708,7 +782,10 @@ def rust_op(name, rows):
         fields.append("%s_out: t.next().and_then(|x| %s::from_type(x).ok()).unwrap_or_default()" % (IMPLICIT[x][2], t))
     if fwrite:
         fields.append("eflags: Eflags")
-    lines.append("        Ok(Self { %s, ..Self::default() })" % ", ".join(fields) if fields else "        drop(v);\n        Ok(Self::default())")
+    # 字段都不取读到的值（只写条件标志的 `clac`）：不绑 `v`
+    uses_v = ul or defs or idefs or any("v." in f for f in fields)
+    lines.insert(bind_at, '        %sbind(Self::SDM, ROLES, FLAGS, d, ssa, p, "%s")?;' % ("let v = " if uses_v else "", full))
+    lines.append("        Ok(Self { %s, ..Self::default() })" % ", ".join(fields) if fields else "        Ok(Self::default())")
     lines.append("    }")
     lines.append("}")
     return "\n".join(lines) + "\n", ident
@@ -736,9 +813,13 @@ def main():
         x = row_of(r)
         if x and (only is None or x["mn"] in only):
             rows.append(x)
+            # 串指令另有 `rep`（F3）/ `repne`（F2）的写法（SDM 的 `REP MOVS`），llvm-mc 对哪条都接受
+            if "S" in x["en"]:
+                for pre, b in (("rep", "F3"), ("repne", "F2")):
+                    rows.append(dict(x, col=b + " " + x["col"], rep=pre, name=x["name"] + "_" + pre))
     groups = {}
     for x in rows:
-        shape = "".join({"Mem": "m", "Imm": "i", "Fixed": "f", "St": "s"}.get(role, "r") for role in x["roles"])
+        shape = "".join({"Mem": "m", "Imm": "i", "Fixed": "f", "St": "s", "Sys(0)": "y", "Sys(1)": "c", "Sys(2)": "d", "Str(0)": "q", "Str(1)": "q"}.get(role, "r") for role in x["roles"])
         groups.setdefault((x["mn"], shape), []).append(x)
     # 同一位置寄存器种类不一（`vcmpps` 的结果 VEX 为 xmm、EVEX 为 k）：按种类拆开，k 写 `k`、通用寄存器写 `g`
     split = {}
@@ -758,7 +839,9 @@ def main():
             split[(mn, shape)] = xs
             continue
         for x in xs:
-            bits = max([v for _, k, v in x["ops"] if k == "R"] + [v * 8 for _, k, v in x["ops"] if k == "M" and v] + [0])
+            lit = {"al": 8, "ax": 16, "eax": 32, "rax": 64}
+            imp = [int(IMPLICIT[r][0][8:-1]) for r in x["flags"][2] + x["flags"][3] if IMPLICIT[r][0].startswith("Opnd::R")]
+            bits = max([v for _, k, v in x["ops"] if k == "R"] + [v * 8 for _, k, v in x["ops"] if k == "M" and v] + [lit.get(v, 0) for _, k, v in x["ops"] if k == "F"] + [0]) or max(imp + [0])
             split.setdefault((mn, "%s%d" % (shape, bits)), []).append(x)
     groups = split
     taken = existing_names()
@@ -766,7 +849,9 @@ def main():
     skipped = []
     for (mn, shape), xs in sorted(groups.items()):
         name = "%s_%s" % (mn, shape) if shape else mn
-        if name in taken:
+        # 按位宽拆开的（`mov_ri32`）与手写的 op（`mov_ri`）同形式也算重名
+        # 累加器 + 立即数（`add eax, imm32`）：手写的 ALU op（`add_ri`）已含 Op/En `I` 的行，且按 LLVM 优先取 imm8 的行
+        if name in taken or name.rstrip("0123456789") in taken or (shape.startswith("fi") and mn + "_ri" in taken):
             skipped.append((name, "与已有 op 重名"))
             continue
         merged = merge_rows(xs)

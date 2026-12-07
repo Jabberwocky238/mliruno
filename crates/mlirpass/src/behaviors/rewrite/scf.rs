@@ -65,7 +65,7 @@ impl<'a> Rule<'a> for IfNotCondition {
             return false;
         }
         let Some(x) = rw.def::<arith::XOrI>(r.condition) else { return false };
-        if !is_one(rw, x.rhs) {
+        if !rw.is_const_one(x.rhs) {
             return false;
         }
         rw.set_operand(op, 0, x.lhs);
@@ -74,22 +74,7 @@ impl<'a> Rule<'a> for IfNotCondition {
     }
 }
 
-/// `v` 是整数常量 1（MLIR 的 `m_One`）
-fn is_one(rw: &Rewriter<'_, '_>, v: ValueId) -> bool {
-    rw.constant(v)
-        .and_then(|a| Const::try_from(&a).ok())
-        .and_then(|k| k.values.first().and_then(|s| s.int()))
-        .is_some_and(|v| v.unsigned() == 1)
-}
 
-/// `v` 是 `i1` 常量时它的值（MLIR 的 `m_Constant(&BoolAttr)`）
-fn bool_constant(rw: &Rewriter<'_, '_>, v: ValueId) -> Option<bool> {
-    let k = Const::try_from(&rw.constant(v)?).ok()?;
-    if k.ty != Type::I1 || k.elements {
-        return None;
-    }
-    Some(k.values.first()?.int()?.unsigned() != 0)
-}
 
 /// region `r` 的唯一块（没有块时为 `None`）
 fn block(ssa: &SsaCfg<'_>, r: RegionId) -> Option<BlockId> {
@@ -203,14 +188,14 @@ impl<'a> Rule<'a> for CombineIfs {
         }
         if let Some(x) = rw.def::<arith::XOrI>(next.condition)
             && x.lhs == prev.condition
-            && is_one(rw, x.rhs)
+            && rw.is_const_one(x.rhs)
         {
             next_else = block(ssa, next.then_region);
             next_then = next_else_block;
         }
         if let Some(x) = rw.def::<arith::XOrI>(prev.condition)
             && x.lhs == next.condition
-            && is_one(rw, x.rhs)
+            && rw.is_const_one(x.rhs)
         {
             next_else = block(ssa, next.then_region);
             next_then = next_else_block;
@@ -495,7 +480,7 @@ impl<'a> Rule<'a> for ReplaceIfYieldWithConditionOrValue {
                 }
                 continue;
             }
-            let (Some(tb), Some(fb)) = (bool_constant(rw, t), bool_constant(rw, f)) else { continue };
+            let (Some(tb), Some(fb)) = (rw.const_bool(t), rw.const_bool(f)) else { continue };
             if !tb && fb && rw.ssa().has_uses(res) {
                 let one = create_bool(rw, true, op);
                 let x = rw.create(

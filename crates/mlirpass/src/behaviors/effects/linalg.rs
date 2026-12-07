@@ -3,11 +3,12 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{OpId, ShapedKind, Type};
+use mlircontext::OpId;
 use mlirformat::SsaCfg;
 use mlirformat::dialects::linalg;
 
 use super::{Effect, Effects, EffectsTable};
+use crate::TypeExt;
 
 pub(super) fn register(t: &mut EffectsTable) {
     t.add::<linalg::Abs>();
@@ -109,14 +110,11 @@ pub(super) fn register(t: &mut EffectsTable) {
     t.add::<linalg::UnPackOp>();
 }
 
-fn is_memref(ty: &Type<'_>) -> bool {
-    matches!(ty.shaped(), Some(s) if s.kind == ShapedKind::MemRef)
-}
 
 /// 结构化 op：memref 操作数读写
 fn structured(ssa: &SsaCfg<'_>, op: OpId, out: &mut Vec<Effect>) {
     for &v in ssa.operands(op) {
-        if is_memref(ssa.value_type(v)) {
+        if ssa.value_type(v).is_memref() {
             out.extend([Effect::read(v), Effect::write(v)]);
         }
     }
@@ -885,10 +883,10 @@ impl<'a> Effects<'a> for linalg::Yield {
 /// memref 的源读、目标写
 impl<'a> Effects<'a> for linalg::PackOp {
     fn effects(&self, ssa: &SsaCfg<'a>, _: OpId, out: &mut Vec<Effect>) {
-        if is_memref(ssa.value_type(self.source)) {
+        if ssa.value_type(self.source).is_memref() {
             out.push(Effect::read(self.source));
         }
-        if is_memref(ssa.value_type(self.dest)) {
+        if ssa.value_type(self.dest).is_memref() {
             out.push(Effect::write(self.dest));
         }
     }
@@ -897,10 +895,10 @@ impl<'a> Effects<'a> for linalg::PackOp {
 /// memref 的源读、目标写
 impl<'a> Effects<'a> for linalg::UnPackOp {
     fn effects(&self, ssa: &SsaCfg<'a>, _: OpId, out: &mut Vec<Effect>) {
-        if is_memref(ssa.value_type(self.source)) {
+        if ssa.value_type(self.source).is_memref() {
             out.push(Effect::read(self.source));
         }
-        if is_memref(ssa.value_type(self.dest)) {
+        if ssa.value_type(self.dest).is_memref() {
             out.push(Effect::write(self.dest));
         }
     }

@@ -8,6 +8,7 @@ use mlirformat::dialects::{arith, ub, vector};
 
 use super::arith::{attr, bool_scalar, def, filled, konst, poisoned, value};
 use super::{Fold, FoldTable, Folded};
+use crate::{SsaExt, TypeExt};
 
 pub(super) fn register(t: &mut FoldTable) {
     t.add::<vector::BroadcastOp>().add::<vector::ConstantMaskOp>().add::<vector::InsertOp>().add::<vector::ExtractOp>();
@@ -123,7 +124,7 @@ impl<'a> Fold<'a> for vector::InsertOp {
             return poisoned_attr();
         }
         // `foldDenseElementsAttrDestInsertOp`：目标是 dense 常量、插入的也是常量、位置全静态
-        if !dynamics.is_empty() || stat.contains(&DYNAMIC) || is_scalable(&self.result) {
+        if !dynamics.is_empty() || stat.contains(&DYNAMIC) || self.result.is_scalable() {
             return None;
         }
         let dest = konst(c, 1).filter(|k| k.elements)?;
@@ -182,10 +183,6 @@ fn poisoned_attr() -> Option<Vec<Folded>> {
     Some(alloc::vec![Folded::Attr(super::ub::poison())])
 }
 
-/// 有可伸缩维
-fn is_scalable(ty: &mlircontext::Type<'_>) -> bool {
-    ty.shape().is_some_and(|s| s.iter().any(|d| matches!(d, mlircontext::Dim::Scalable(_))))
-}
 
 /// `v` 由类似 broadcast 的 op 定义时（`broadcast`，或只在前面补 1 的 `shape_cast`，MLIR `isBroadcastLike`）它的输入
 fn broadcast_like_input(ssa: &SsaCfg<'_>, v: ValueId) -> Option<ValueId> {
@@ -220,7 +217,7 @@ impl<'a> Fold<'a> for vector::ExtractOp {
             if k.is_splat() {
                 return if vector { filled(k.values[0], &self.result) } else { attr(Const { ty: self.result.clone(), values: alloc::vec![k.values[0]], elements: false }) };
             }
-            if is_scalable(src_ty) || !dynamics.is_empty() || stat.contains(&DYNAMIC) {
+            if src_ty.is_scalable() || !dynamics.is_empty() || stat.contains(&DYNAMIC) {
                 return None;
             }
             let mut start = 0usize;
@@ -254,7 +251,7 @@ impl<'a> Fold<'a> for vector::ExtractOp {
         if dynamics.is_empty()
             && !stat.contains(&DYNAMIC)
             && let Some(fe) = ssa.defining_op(self.source).and_then(|d| ssa.get::<vector::FromElementsOp>(d))
-            && !is_scalable(&fe.dest)
+            && !fe.dest.is_scalable()
             && *fe.dest.element_type() == self.result
         {
             let dims = fe.dest.dims()?;
@@ -852,11 +849,6 @@ impl<'a> Fold<'a> for vector::ExtractStridedSliceOp {
     }
 }
 
-/// 由 `arith.constant` 定义的整数值
-fn arith_int(ssa: &SsaCfg<'_>, v: ValueId) -> Option<i64> {
-    let c = def::<arith::Constant>(ssa, v)?;
-    i64::try_from(c.value.int().ok()?).ok()
-}
 
 /// 遮罩是否全真 / 全假（MLIR `getMaskFormat`：`Some(true)` 全真，`Some(false)` 全假，`None` 不知道）。
 /// 看 i1 的 dense 常量、`constant_mask`，以及有常量界 ≤ 0 的 `create_mask`（全假）
@@ -869,7 +861,7 @@ pub(in crate::behaviors) fn mask_format(ssa: &SsaCfg<'_>, m: ValueId) -> Option<
         return b.iter().all(|&b| b <= 0).then_some(false);
     }
     if let Some(cm) = ssa.defining_op(m).and_then(|d| ssa.get::<vector::CreateMaskOp>(d)) {
-        return cm.mask_dim_sizes.iter().any(|&v| arith_int(ssa, v).is_some_and(|n| n <= 0)).then_some(false);
+        return cm.mask_dim_sizes.iter().any(|&v| ssa.arith_i64(v).is_some_and(|n| n <= 0)).then_some(false);
     }
     let c = def::<arith::Constant>(ssa, m)?;
     let k = Const::try_from(&c.value).ok()?;
@@ -916,7 +908,7 @@ fn fold_transfer(ssa: &SsaCfg<'_>, base: ValueId, indices: &[ValueId], mask: &[V
             if let AffineExpr::Dim(d) = map.results[i] {
                 let d = d as usize;
                 if let (Some(Dim::Static(size)), Some(&idx)) = (shaped.get(d), indices.get(d))
-                    && let Some(c) = arith_int(ssa, idx)
+                    && let Some(c) = ssa.arith_i64(idx)
                 {
                     let vd = match vshape.get(i) {
                         Some(Dim::Static(n) | Dim::Scalable(n)) => *n,
@@ -968,7 +960,7 @@ fn disjoint_indices(ssa: &SsaCfg<'_>, a: &[ValueId], b: &[ValueId], vector: &Typ
     let Some(vshape) = vector.dims() else { return false };
     let Some(lead) = base.dims().map(|d| d.len()).and_then(|n| n.checked_sub(vshape.len())) else { return false };
     for (i, (&x, &y)) in a.iter().zip(b).enumerate() {
-        let (Some(cx), Some(cy)) = (arith_int(ssa, x), arith_int(ssa, y)) else { continue };
+        let (Some(cx), Some(cy)) = (ssa.arith_i64(x), ssa.arith_i64(y)) else { continue };
         if i < lead {
             if cx != cy {
                 return true;
@@ -1037,7 +1029,7 @@ impl<'a> Fold<'a> for vector::TransferWriteOp {
             && ssa.value_type(r.base) == base_ty
             && r.vector == *vty
             && vty.dims() == base_ty.dims()
-            && r.indices.iter().chain(&self.indices).all(|&v| arith_int(ssa, v) == Some(0))
+            && r.indices.iter().chain(&self.indices).all(|&v| ssa.arith_i64(v) == Some(0))
         {
             return value(r.base);
         }
