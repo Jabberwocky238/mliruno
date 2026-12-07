@@ -102,18 +102,18 @@ impl Pass for VectorToLlvm {
 /// 用到的函数声明（与全局量）插在模块最前面，后建的在前（同 MLIR `lookupOrCreateFn`）。转不了的（向量、其它类型）原样留下
 fn lower_prints(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, module: OpId, t: &LlvmTypes) {
     use mlirformat::At;
-    let Some(&r) = ssa.regions(module).first() else { return };
-    let Some(&top) = ssa.blocks(r).first() else { return };
-    let prints: Vec<OpId> = super::Split::ops_within(ssa, module, &[]).into_iter().filter(|&o| ssa.get::<vector::PrintOp>(o).is_some()).collect();
+    let Some(&r) = ssa.op_ref(module).regions().first() else { return };
+    let Some(&top) = ssa.region_ref(r).blocks().first() else { return };
+    let prints: Vec<OpId> = super::Split::ops_within(ssa, module, &[]).into_iter().filter(|&o| ssa.op_ref(o).get::<vector::PrintOp>().is_some()).collect();
     if prints.is_empty() {
         return;
     }
     let mut b = super::Build::new(ssa, cx.dialects());
     for p in prints {
-        let Some(x) = b.ssa.get::<vector::PrintOp>(p) else { continue };
+        let Some(x) = b.ssa.op_ref(p).get::<vector::PrintOp>() else { continue };
         let at = At::Before(p);
         if let Some(&src) = x.source.first() {
-            let ty = b.ssa.value_type(src).clone().into_static();
+            let ty = b.ssa.value(src).ty().clone().into_static();
             if rank(&ty).is_some() {
                 continue;
             }
@@ -195,15 +195,15 @@ fn lower_prints(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, module: OpId, t: &LlvmType
                 call(&mut b, name, &[], at);
             }
         }
-        b.ssa.erase(p);
+        b.ssa.op_mut(p).erase();
     }
 }
 
 /// 模块顶层已有的符号名
 fn symbol_names(ssa: &SsaCfg<'_>, top: mlircontext::BlockId) -> Vec<String> {
-    ssa.block_ops(top)
+    ssa.block(top).ops()
         .filter_map(|o| {
-            let op = ssa.op(o);
+            let op = ssa.op_ref(o).data();
             match &op.prop("sym_name").or_else(|| op.attr("sym_name"))?.value {
                 Some(Attribute::Str { lit, .. }) => Some(String::from(&**lit)),
                 _ => None,
@@ -473,8 +473,8 @@ impl<'a> Rule<'a> for Shuffle {
     type Root = vector::Shuffle;
     fn rewrite(&self, r: &vector::Shuffle, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let t = &self.0;
-        let v1_ty = rw.ssa().value_type(r.v1).clone().into_static();
-        let v2_ty = rw.ssa().value_type(r.v2).clone().into_static();
+        let v1_ty = rw.ssa().value(r.v1).ty().clone().into_static();
+        let v2_ty = rw.ssa().value(r.v2).ty().clone().into_static();
         let Some(rk) = rank(&r.vector) else { return false };
         let llvm_ty = t.convert(&r.vector);
         let mask = dense_values(&r.mask);
@@ -527,7 +527,7 @@ impl<'a> Rule<'a> for Extract {
     type Root = vector::ExtractOp;
     fn rewrite(&self, r: &vector::ExtractOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let t = &self.0;
-        let src_ty = rw.ssa().value_type(r.source).clone().into_static();
+        let src_ty = rw.ssa().value(r.source).ty().clone().into_static();
         let Some(src_rank) = rank(&src_ty) else { return false };
         let res_ty = t.convert(&r.result);
         let source = Cast::operand(rw, t, r.source, op);
@@ -581,7 +581,7 @@ impl<'a> Rule<'a> for Insert {
     type Root = vector::InsertOp;
     fn rewrite(&self, r: &vector::InsertOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let t = &self.0;
-        let dest_ty = rw.ssa().value_type(r.dest).clone().into_static();
+        let dest_ty = rw.ssa().value(r.dest).ty().clone().into_static();
         let Some(dest_rank) = rank(&dest_ty) else { return false };
         let res_ty = t.convert(&dest_ty);
         let value = Cast::operand(rw, t, r.value_to_store, op);
@@ -601,7 +601,7 @@ impl<'a> Rule<'a> for Insert {
                 dest
             };
             let p = if dest_rank == 0 { index_const_typed(rw, t, 0, op) } else { position_value(rw, *pos.last().expect("至少一个下标"), op) };
-            let ty = rw.ssa().value_type(into).clone().into_static();
+            let ty = rw.ssa().value(into).ty().clone().into_static();
             src = Cast::make(rw, op, &llvm::InsertElementOp { vector: into, value, position: p, res: ty, ..Default::default() });
         }
         let mut result = src;
@@ -634,7 +634,7 @@ impl<'a> Rule<'a> for ScalableInsert {
     fn rewrite(&self, r: &vector::ScalableInsertOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let srcvec = Cast::operand(rw, &self.0, r.value_to_store, op);
         let dstvec = Cast::operand(rw, &self.0, r.dest, op);
-        let res = rw.ssa().value_type(dstvec).clone().into_static();
+        let res = rw.ssa().value(dstvec).ty().clone().into_static();
         let pos = match &r.pos {
             Attribute::Int { lit, .. } => int_attr(lit.parse().unwrap_or(0), 64),
             a => a.clone(),
@@ -677,7 +677,7 @@ impl<'a> Rule<'a> for Broadcast {
     type Root = vector::BroadcastOp;
     fn rewrite(&self, r: &vector::BroadcastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let t = &self.0;
-        if rank(rw.ssa().value_type(r.source)).is_some() {
+        if rank(rw.ssa().value(r.source).ty()).is_some() {
             return false;
         }
         let Some((dims, _)) = vshape(&r.vector) else { return false };
@@ -755,7 +755,7 @@ impl<'a> Rule<'a> for Deinterleave {
         if dims.len() != 1 {
             return false;
         }
-        let src_ty = rw.ssa().value_type(r.source).clone().into_static();
+        let src_ty = rw.ssa().value(r.source).ty().clone().into_static();
         let source = Cast::operand(rw, t, r.source, op);
         let res = t.convert(&r.res1);
         if scalable {
@@ -805,10 +805,10 @@ impl<'a> Rule<'a> for ToElements {
     fn rewrite(&self, r: &vector::ToElementsOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let t = &self.0;
         let source = Cast::operand(rw, t, r.source, op);
-        let results = rw.ssa().results(op).to_vec();
+        let results = rw.ssa().op_ref(op).results().to_vec();
         let mut out = Vec::with_capacity(results.len());
         for (i, &res) in results.iter().enumerate() {
-            if !rw.ssa().has_uses(res) {
+            if !rw.ssa().value(res).has_uses() {
                 out.push(source);
                 continue;
             }
@@ -826,7 +826,7 @@ impl<'a> Rule<'a> for TypeCast {
     type Root = vector::TypeCastOp;
     fn rewrite(&self, r: &vector::TypeCastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let t = &self.0;
-        let src_ty = rw.ssa().value_type(r.memref).clone().into_static();
+        let src_ty = rw.ssa().value(r.memref).ty().clone().into_static();
         let (Some(src), Some(dst)) = (Layout::of(t, &src_ty), Layout::of(t, &r.result)) else { return false };
         if src.sizes.iter().any(Option::is_none) || dst.sizes.iter().any(Option::is_none) {
             return false;
@@ -890,7 +890,7 @@ impl<'a> Rule<'a> for CreateMask {
         let indices = Cast::make(rw, op, &llvm::StepVectorOp { res: vty.clone(), ..Default::default() });
         // 同 MLIR：这条规则没有类型转换器，适配器给的是原值（`index`）
         let mut bound = r.mask_dim_sizes[0];
-        let bound_ty = rw.ssa().value_type(bound).clone().into_static();
+        let bound_ty = rw.ssa().value(bound).ty().clone().into_static();
         if self.1 {
             let max = Cast::make(rw, op, &arith::Constant { value: Attribute::Int { lit: Str::from("2147483647"), ty: Some(Type::Index) }, result: Type::Index, ..Default::default() });
             bound = Cast::make(rw, op, &arith::MinSI { lhs: bound, rhs: max, result: bound_ty.clone(), ..Default::default() });
@@ -913,7 +913,7 @@ impl<'a> Rule<'a> for Load {
         if rank(&r.result).is_none_or(|n| n > 1) {
             return false;
         }
-        let mty = rw.ssa().value_type(r.base).clone().into_static();
+        let mty = rw.ssa().value(r.base).ty().clone().into_static();
         let Some(align) = alignment(t, &r.alignment, &r.result, &mty, self.1.use_vector_alignment) else { return false };
         let Some(lay) = Layout::of(t, &mty) else { return false };
         let nw = if self.1.enable_gep_inbounds_nuw { 7 } else { 0 };
@@ -931,11 +931,11 @@ impl<'a> Rule<'a> for Store {
     type Root = vector::StoreOp;
     fn rewrite(&self, r: &vector::StoreOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let t = &self.0;
-        let vty = rw.ssa().value_type(r.value_to_store).clone().into_static();
+        let vty = rw.ssa().value(r.value_to_store).ty().clone().into_static();
         if rank(&vty).is_none_or(|n| n > 1) {
             return false;
         }
-        let mty = rw.ssa().value_type(r.base).clone().into_static();
+        let mty = rw.ssa().value(r.base).ty().clone().into_static();
         let Some(align) = alignment(t, &r.alignment, &vty, &mty, self.1.use_vector_alignment) else { return false };
         let Some(lay) = Layout::of(t, &mty) else { return false };
         let nw = if self.1.enable_gep_inbounds_nuw { 7 } else { 0 };
@@ -958,7 +958,7 @@ impl<'a> Rule<'a> for MaskedLoad {
         if rank(&r.result).is_none_or(|n| n > 1) {
             return false;
         }
-        let mty = rw.ssa().value_type(r.base).clone().into_static();
+        let mty = rw.ssa().value(r.base).ty().clone().into_static();
         let Some(align) = alignment(t, &r.alignment, &r.result, &mty, self.1.use_vector_alignment) else { return false };
         let Some(lay) = Layout::of(t, &mty) else { return false };
         let vty = t.convert(&r.result);
@@ -976,11 +976,11 @@ impl<'a> Rule<'a> for MaskedStore {
     type Root = vector::MaskedStoreOp;
     fn rewrite(&self, r: &vector::MaskedStoreOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let t = &self.0;
-        let vty = rw.ssa().value_type(r.value_to_store).clone().into_static();
+        let vty = rw.ssa().value(r.value_to_store).ty().clone().into_static();
         if rank(&vty).is_none_or(|n| n > 1) {
             return false;
         }
-        let mty = rw.ssa().value_type(r.base).clone().into_static();
+        let mty = rw.ssa().value(r.base).ty().clone().into_static();
         let Some(align) = alignment(t, &r.alignment, &vty, &mty, self.1.use_vector_alignment) else { return false };
         let Some(lay) = Layout::of(t, &mty) else { return false };
         let base = Cast::operand(rw, t, r.base, op);
@@ -1010,7 +1010,7 @@ impl<'a> Rule<'a> for Gather {
     type Root = vector::GatherOp;
     fn rewrite(&self, r: &vector::GatherOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let t = &self.0;
-        let mty = rw.ssa().value_type(r.base).clone().into_static();
+        let mty = rw.ssa().value(r.base).ty().clone().into_static();
         let Some(lay) = memref_layout(t, &mty) else { return false };
         if rank(&r.result) != Some(1) {
             return false;
@@ -1032,9 +1032,9 @@ impl<'a> Rule<'a> for Scatter {
     type Root = vector::ScatterOp;
     fn rewrite(&self, r: &vector::ScatterOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let t = &self.0;
-        let mty = rw.ssa().value_type(r.base).clone().into_static();
+        let mty = rw.ssa().value(r.base).ty().clone().into_static();
         let Some(lay) = memref_layout(t, &mty) else { return false };
-        let vty = rw.ssa().value_type(r.value_to_store).clone().into_static();
+        let vty = rw.ssa().value(r.value_to_store).ty().clone().into_static();
         if rank(&vty) != Some(1) {
             return false;
         }
@@ -1075,7 +1075,7 @@ impl<'a> Rule<'a> for ExpandLoad {
     type Root = vector::ExpandLoadOp;
     fn rewrite(&self, r: &vector::ExpandLoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let t = &self.0;
-        let mty = rw.ssa().value_type(r.base).clone().into_static();
+        let mty = rw.ssa().value(r.base).ty().clone().into_static();
         let Some(lay) = Layout::of(t, &mty) else { return false };
         let vty = t.convert(&r.result);
         let base = Cast::operand(rw, t, r.base, op);
@@ -1093,7 +1093,7 @@ impl<'a> Rule<'a> for CompressStore {
     type Root = vector::CompressStoreOp;
     fn rewrite(&self, r: &vector::CompressStoreOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let t = &self.0;
-        let mty = rw.ssa().value_type(r.base).clone().into_static();
+        let mty = rw.ssa().value(r.base).ty().clone().into_static();
         let Some(lay) = Layout::of(t, &mty) else { return false };
         let base = Cast::operand(rw, t, r.base, op);
         let idx: Vec<ValueId> = r.indices.iter().map(|&v| Cast::operand(rw, t, v, op)).collect();
@@ -1332,16 +1332,16 @@ impl<'a> Rule<'a> for MaskedReduction {
     type Root = vector::MaskOp;
     fn rewrite(&self, r: &vector::MaskOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let t = &self.0;
-        let Some(&blk) = rw.ssa().blocks(r.mask_region).first() else { return false };
-        let Some(inner) = rw.ssa().block_ops(blk).next() else { return false };
-        let Some(red) = rw.ssa().get::<vector::ReductionOp>(inner) else { return false };
+        let Some(&blk) = rw.ssa().region_ref(r.mask_region).blocks().first() else { return false };
+        let Some(inner) = rw.ssa().block(blk).ops().next() else { return false };
+        let Some(red) = rw.ssa().op_ref(inner).get::<vector::ReductionOp>() else { return false };
         let kind = kind_name(&red.kind);
         let res = t.convert(&red.dest);
         // 同 MLIR：用被包的 op 原来的操作数（不经适配器）
         let v = red.vector;
         let acc = red.acc.first().copied();
         let mask = r.mask;
-        let vty = rw.ssa().value_type(v).clone().into_static();
+        let vty = rw.ssa().value(v).ty().clone().into_static();
         let int = is_int(&red.dest);
         let fm = fmf(&red.fastmath, false);
         let out = match kind.as_str() {
