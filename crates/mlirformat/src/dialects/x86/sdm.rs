@@ -27,7 +27,7 @@ use super::mem::{Disp, Mem, SEGS, asm_disp_hint};
 use super::reg::{Gpr, Size};
 use super::symbol::Symbol;
 use super::vex::{Raw, decode as vex_decode};
-use super::vreg::{Kreg, Mmx, Vreg};
+use super::vreg::{Kreg, Mmx, Tmm, Vreg};
 use crate::{AsmCursor, AsmPrinter, McCursor, McOut, ParseError, PrintError, Reg, SsaCfg, Target};
 
 /// ModRM.reg 字段：`/r`（寄存器操作数）或 `/digit`
@@ -138,6 +138,8 @@ pub(super) enum Opnd {
     K,
     /// MMX 寄存器 `mm`
     MM,
+    /// AMX tile 寄存器 `tmm`
+    T,
     /// x87 栈里的 `st(i)`（Instruction 列写 `st1`；op 里是下标属性）
     ST,
     /// x87 的全部状态（只作隐式读写）
@@ -183,6 +185,8 @@ pub(super) const ALT: u16 = 64;
 pub(super) const NFASM: u16 = 128;
 /// Opcode 列写了 `REX2`（APX 的 `pushp` / `popp` / `jmpabs`）：总出 REX2 前缀
 pub(super) const REX2: u16 = 256;
+/// Instruction 列的 `sibmem`（AMX 的 `tileloadd` 等）：内存须带 SIB 字节（变址是行跨距），不能 RIP 相对
+pub(super) const FSIB: u16 = 512;
 
 /// 比较谓词写进助记符的别名（`vcmpeqps` 即 `vcmpps` 带立即数 0）：行的立即数是谓词
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -909,6 +913,12 @@ fn raw(r: &Row, a: &Args, op: &str) -> Result<Raw, PrintError> {
     let bcst = at.and_then(|i| a.ext.cls.get(i)).is_some_and(|c| matches!(c, Opnd::B(..)));
     let (rm, n) = match at.map(|i| &a.ops[i]) {
         Some(Arg::Reg(m)) => (Rm::Reg(*m), 1),
+        Some(Arg::Mem(m)) if r.deco & FSIB != 0 => {
+            if m.rip {
+                return Err(PrintError::new(format!("{op}: sibmem 不能 RIP 相对")));
+            }
+            (Rm::Mem(MemPhys { sib: true, ..m.clone() }), disp_n(r, at.and_then(|i| r.ops.get(i)), bcst))
+        }
         Some(Arg::Mem(m)) => (Rm::Mem(m.clone()), disp_n(r, at.and_then(|i| r.ops.get(i)), bcst)),
         _ => return Err(PrintError::new(format!("{op}: 缺 r/m 操作数"))),
     };
@@ -1214,6 +1224,16 @@ fn read_vrow(r: &Row, b: &[u8], abits: u8) -> Option<(Vec<Arg>, u8, Ext, usize)>
         }
         rm => rm,
     };
+    // sibmem：须有 SIB 字节；编码总带它，读出的不再记
+    let rm = match rm {
+        Rm::Mem(m) if r.deco & FSIB != 0 => {
+            if m.rip || (m.index.is_none() && !m.sib && m.base.is_some_and(|x| x & 7 != 4)) {
+                return None;
+            }
+            Rm::Mem(MemPhys { sib: false, ..m })
+        }
+        rm => rm,
+    };
     let imm = raw.imm.unwrap_or(0);
     let is4 = r.en.contains(&Slot::Is4);
     let ops = r
@@ -1431,6 +1451,9 @@ fn asm_operand(p: &mut AsmCursor<'_>) -> Result<(Opnd, Arg), ParseError> {
     }
     if let Some(m) = Mmx::from_asm(w) {
         return Ok((Opnd::MM, Arg::Reg(m.num.unwrap_or(0))));
+    }
+    if let Some(t) = Tmm::from_asm(w) {
+        return Ok((Opnd::T, Arg::Reg(t.num.unwrap_or(0))));
     }
     // x87：`st(i)`，`st` 即 `st(0)`
     if w == "st" {
@@ -1667,6 +1690,7 @@ pub(super) fn asm_print(rows: &[Row], a: &Args, p: &AsmPrinter, op: &str) -> Res
             (Arg::Reg(n), Opnd::V(l)) => format!("{}{n}", ["xmm", "ymm", "zmm"][usize::from(*l).min(2)]),
             (Arg::Reg(n), Opnd::K) => format!("k{n}"),
             (Arg::Reg(n), Opnd::MM) => format!("mm{n}"),
+            (Arg::Reg(n), Opnd::T) => format!("tmm{n}"),
             (Arg::Reg(n), Opnd::ST) => format!("st({n})"),
             (Arg::Reg(n), Opnd::Sys(k)) => sys_name(*k, *n),
             (Arg::Reg(n), Opnd::R(bits)) => {

@@ -55,6 +55,9 @@ IMPLICIT["XMM0"] = ("Opnd::V(0)", 0, "xmm0")
 # x87 的控制字 / 状态字（连同寄存器栈）合成一个隐式状态
 X87_REGS = ("FPCW", "FPSW") + tuple("ST%d" % i for i in range(8))
 IMPLICIT["X87"] = ("Opnd::X87", 0, "x87")
+# `ldtilecfg` 隐式写全部 tile 寄存器
+for _n in range(8):
+    IMPLICIT["TMM%d" % _n] = ("Opnd::T", _n, "tmm%d" % _n)
 # 汇编里写死的操作数（与宏的 LITS 一致）
 LITS = ["cl", "xmm0", "1", "al", "ax", "eax", "rax", "dx", "st", "es", "cs", "ss", "ds", "fs", "gs"]
 # 系统寄存器类 → 种类（0 段、1 控制、2 调试），Instruction 列写 `sreg` / `cr` / `dr`
@@ -204,6 +207,12 @@ def cls_of(t):
         return ("K", "pair")
     if t == "VR64":
         return ("X", None)
+    # AMX tile 寄存器
+    if t == "TILE":
+        return ("U", None)
+    # AMX 的 `sibmem`：须带 SIB 字节的内存（不定宽度）
+    if t == "sibmem":
+        return ("M", "sib")
     if t == "RSTi":
         return ("S", None)
     if t in SYSREG:
@@ -363,6 +372,9 @@ def row_of(r):
     # MRMX：ModRM.reg 不用（`nop dword ptr [..]` 的 0F 1F），编成 0
     if form in ("MRMXm", "MRMXr"):
         form = "MRM0" + form[-1]
+    # 强制 SIB 的形式（AMX）：SIB 由 Instruction 列的 `sibmem` 表示
+    if form in ("MRMSrcMemFSIB", "MRMDestMemFSIB"):
+        form = form[:-4]
     seq = form_slots(form, len(mi), bool(r.get("hasVEX_4V")) and not map4)
     # 表 4 的 vvvv 是 MI 的第一个（新目的寄存器 / `push2` 的第一个）
     if map4 and seq is not None and r.get("hasVEX_4V"):
@@ -585,6 +597,8 @@ def opnd_text(kind, val, i, bcst):
         return "k" + str(i)
     if kind == "X":
         return "mm" + str(i)
+    if kind == "U":
+        return "tmm" + str(i)
     if kind == "S":
         return "st" + str(i)
     if kind == "Y":
@@ -600,6 +614,8 @@ def opnd_text(kind, val, i, bcst):
     if kind == "M":
         if bcst:
             return "m%d/m%dbcst" % (bcst[0] * 8, bcst[1] * 8)
+        if val == "sib":
+            return "sibmem"
         return "m%d" % (val * 8) if val else "m"
 
 
@@ -689,7 +705,7 @@ def rust_op(name, rows):
     defs = []
     uses = []
     for i, (role, (n, k, v)) in enumerate(zip(roles, first["ops"])):
-        ty = {"V": "Vreg", "K": "Kreg", "R": "Gpr", "X": "Mmx"}.get(k)
+        ty = {"V": "Vreg", "K": "Kreg", "R": "Gpr", "X": "Mmx", "U": "Tmm"}.get(k)
         if role in ("Def", "Tied"):
             defs.append(ty)
         if role == "KPair":
@@ -700,9 +716,9 @@ def rust_op(name, rows):
     mcfmt = " | ".join(y["col"] + ("" if y["en"] == first["en"] else " (%s)" % y["en"]) for y in rows)
     asmfmt = " | ".join(asm_col(y) for y in rows)
     lines = []
-    lines.append("//! `%s`：`%s`（%s）。由 `scripts/x86/gen_simd.py` 按 LLVM 的 X86 指令表生成，不要手改。" % (full, first["mn"], "、".join({"r": "寄存器", "k": "掩码寄存器", "g": "通用寄存器", "m": "内存", "i": "立即数", "f": "写死的操作数", "x": "MMX 寄存器", "s": "x87 的 st(i)", "y": "段寄存器", "c": "控制寄存器", "d": "调试寄存器", "q": "串指令的内存"}[c] for c in (name.rsplit("_", 1)[1] if "_" in name else "").rstrip("0123456789")) or "无操作数"))
+    lines.append("//! `%s`：`%s`（%s）。由 `scripts/x86/gen_simd.py` 按 LLVM 的 X86 指令表生成，不要手改。" % (full, first["mn"], "、".join({"r": "寄存器", "k": "掩码寄存器", "g": "通用寄存器", "m": "内存", "i": "立即数", "f": "写死的操作数", "x": "MMX 寄存器", "t": "tile 寄存器", "s": "x87 的 st(i)", "y": "段寄存器", "c": "控制寄存器", "d": "调试寄存器", "q": "串指令的内存"}[c] for c in (name.rsplit("_", 1)[1] if "_" in name else "").rstrip("0123456789")) or "无操作数"))
     lines.append("")
-    ity = {"R": "Gpr", "V": "Vreg", "X": "X87"}
+    ity = {"R": "Gpr", "V": "Vreg", "X": "X87", "T": "Tmm"}
     idef_tys = [ity[IMPLICIT[x][0][6]] for x in idefs]
     if defs or uses or fread or fwrite or iuses or idefs or kwb:
         lines.append("use alloc::vec;")
@@ -714,7 +730,7 @@ def rust_op(name, rows):
     if "Gpr" in tys or "Eflags" in tys or "X87" in tys:
         lines.append("use super::super::reg::{%s};" % ", ".join(t for t in ("Eflags", "Gpr", "X87") if t in tys))
     for t in tys:
-        if t in ("Vreg", "Kreg", "Mmx"):
+        if t in ("Vreg", "Kreg", "Mmx", "Tmm"):
             lines.append("use super::super::vreg::%s;" % t)
     if has_mem:
         lines.append("use super::super::mem::{Addr, Mem};")
@@ -937,7 +953,7 @@ def main():
             split[(mn, shape)] = xs
             continue
         for x in xs:
-            sig = "".join({"K": "k", "R": "g", "X": "x"}.get(k, c) for c, (_, k, _) in zip(shape, x["ops"]))
+            sig = "".join({"K": "k", "R": "g", "X": "x", "U": "t"}.get(k, c) for c, (_, k, _) in zip(shape, x["ops"]))
             split.setdefault((mn, sig), []).append(x)
     groups = split
     # 隐式读写的寄存器或角色随位宽不同（`mul` 8 位读 al、32 位读 eax；16 位结果是部分写）：按位宽拆开，名字后缀位宽

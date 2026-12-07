@@ -484,7 +484,9 @@ impl VForm {
         let reg_form = !matches!(self.variants[0].rm, Some(Class::Mem(..) | Class::Sib));
         let mm = if reg_form { 0xC0u64 } else { 0 };
         if self.evex {
-            let m = 0xFF | 0x0F << 8 | (0x07 | wm) << 16 | 0xFF << 32 | mm << 40;
+            // P0 第 3 位是 APX 的 B4，不约束；P1 第 2 位：寄存器形式为 1；内存形式是 APX 的 X̄4（变址第 4 位），不约束
+            let u = if reg_form { 0x07u64 } else { 0x03 };
+            let m = 0xFF | 0x07 << 8 | (u | wm) << 16 | 0xFF << 32 | mm << 40;
             let v = 0x62 | (self.map as u64) << 8 | (0x04 | self.pp as u64 | wv) << 16 | op << 32 | mm << 40;
             return [(m, v), (m, v)];
         }
@@ -784,7 +786,9 @@ pub(super) const fn evex_pattern(map: u8, pp: u8, w: Option<bool>, opcode: u8, r
         None => (0, 0),
     };
     let mm = if reg_form { 0xC0u64 } else { 0 };
-    (0xFF | 0x0F << 8 | (0x07 | wm) << 16 | 0xFF << 32 | mm << 40, 0x62 | (map as u64) << 8 | (0x04 | pp as u64 | wv) << 16 | (opcode as u64) << 32 | mm << 40)
+    // P0 第 3 位是 APX 的 B4，不约束；P1 第 2 位：寄存器形式为 1；内存形式是 APX 的 X̄4（变址第 4 位），不约束
+    let u = if reg_form { 0x07u64 } else { 0x03 };
+    (0xFF | 0x07 << 8 | (u | wm) << 16 | 0xFF << 32 | mm << 40, 0x62 | (map as u64) << 8 | (0x04 | pp as u64 | wv) << 16 | (opcode as u64) << 32 | mm << 40)
 }
 
 /// 三字节 VEX（C4）指令的 MATCH 模式

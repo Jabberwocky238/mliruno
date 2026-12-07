@@ -23,7 +23,7 @@ use super::enc::MemPhys;
 use super::mem::{Disp, Mem};
 use super::reg::{EFLAGS_UNIT, Eflags, Gpr, Size, X87};
 use super::sdm::{Arg, Args, Decoded, EncVariant, Ext, Opnd, Rc, Row, Track, choose};
-use super::vreg::{Kreg, Mmx, VecWidth, Vreg};
+use super::vreg::{Kreg, Mmx, Tmm, VecWidth, Vreg};
 use crate::{ParseError, PrintError, Reg, SsaCfg};
 
 /// Op/En 一个位置上的操作数的角色
@@ -113,6 +113,9 @@ fn class_of(t: &Type<'_>, op: &str) -> Result<(Opnd, u8), PrintError> {
     if let Ok(m) = Mmx::from_type(t) {
         return Ok((Opnd::MM, phys(m.num)?));
     }
+    if let Ok(m) = Tmm::from_type(t) {
+        return Ok((Opnd::T, phys(m.num)?));
+    }
     if X87::from_type(t).is_ok() {
         return Ok((Opnd::X87, 0));
     }
@@ -141,6 +144,10 @@ fn reg_of(c: Opnd, n: u8) -> Option<(Type<'static>, u32)> {
         }
         Opnd::MM => {
             let m = Mmx { num: Some(n) };
+            Some((m.to_type(), m.unit()))
+        }
+        Opnd::T => {
+            let m = Tmm::new(n, None);
             Some((m.to_type(), m.unit()))
         }
         Opnd::X87 => Some((X87.to_type(), X87.unit())),

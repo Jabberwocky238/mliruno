@@ -77,6 +77,8 @@ enum Opnd {
     V(u8),
     K,
     MM,
+    /// AMX tile 寄存器 `tmm`
+    T,
     ST,
     R(u8),
     M(u16),
@@ -111,6 +113,8 @@ const ALT: u16 = 64;
 const NFASM: u16 = 128;
 /// Opcode 列写了 `REX2`：总出 REX2 前缀（同 `sdm::REX2`）
 const REX2: u16 = 256;
+/// Instruction 列的 `sibmem`：内存须带 SIB 字节（同 `sdm::FSIB`）
+const FSIB: u16 = 512;
 
 /// Instruction 列的一行
 struct AsmRow {
@@ -269,6 +273,7 @@ fn asm_opnd(t: &str) -> Result<Opnd, String> {
         _ if base == "zmm" => Opnd::V(2),
         _ if base == "k" => Opnd::K,
         _ if base == "mm" => Opnd::MM,
+        _ if base == "tmm" => Opnd::T,
         _ if base == "st" => Opnd::ST,
         "sreg" => Opnd::Sys(0),
         _ if base == "srcidx" || base == "dstidx" => match t[6..].parse::<u16>() {
@@ -322,6 +327,10 @@ fn asm_row(src: &str) -> Result<AsmRow, String> {
                 "{er}" => r.deco |= ER,
                 "{sae}" => r.deco |= SAE,
                 t if t.starts_with("{k") && t.ends_with('}') => r.deco |= MASK,
+                "sibmem" if main.is_none() => {
+                    r.deco |= FSIB;
+                    main = Some(Opnd::M(0));
+                }
                 t if main.is_none() => main = Some(asm_opnd(t)?),
                 t => return Err(format!("asmfmt: `{src}` 里多余的 `{t}`")),
             }
@@ -489,7 +498,9 @@ fn vex_patterns(r: &Row, reg_form: bool, free_l: bool) -> Vec<(u64, u64)> {
     match v.esc {
         Esc::Evex => {
             let (l2m, l2v) = if free_l || lmask == 0 { (0, 0) } else { (0x60, lval << 5) };
-            vec![pack(&[(0xFF, 0x62), (0x0F, v.map), (0x07 | wmask, 0x04 | v.pp | wval), (l2m, l2v), op, modrm])]
+            // P0 第 3 位是 APX 的 B4，不约束；P1 第 2 位：寄存器形式为 1；内存形式是 APX 的 X̄4（变址第 4 位），不约束
+            let (um, uv) = if reg_form { (0x07, 0x04) } else { (0x03, 0) };
+            vec![pack(&[(0xFF, 0x62), (0x07, v.map), (um | wmask, uv | v.pp | wval), (l2m, l2v), op, modrm])]
         }
         _ => {
             let mut out = Vec::new();
@@ -506,7 +517,7 @@ fn vex_patterns(r: &Row, reg_form: bool, free_l: bool) -> Vec<(u64, u64)> {
 /// 一行的 MATCH 模式（不带 REX 一个、带 REX 一个；REX.W 的行只有带的）
 fn patterns(r: &Row, asm: Option<&AsmRow>) -> Vec<(u64, u64)> {
     let reg_form = asm.is_some_and(|a| {
-        r.en.iter().position(|s| *s == Slot::Rm).and_then(|i| a.ops.get(i)).is_some_and(|o| matches!(o, Opnd::V(_) | Opnd::K | Opnd::MM | Opnd::ST | Opnd::R(_)))
+        r.en.iter().position(|s| *s == Slot::Rm).and_then(|i| a.ops.get(i)).is_some_and(|o| matches!(o, Opnd::V(_) | Opnd::K | Opnd::MM | Opnd::T | Opnd::ST | Opnd::R(_)))
     });
     if r.vx.esc != Esc::Legacy {
         return vex_patterns(r, reg_form, asm.is_some_and(|a| a.deco & (ER | SAE) != 0));
@@ -653,6 +664,7 @@ fn row_tokens(r: &Row, asm: Option<&AsmRow>, n: u8) -> TokenStream {
         Opnd::V(l) => quote!(super::sdm::Opnd::V(#l)),
         Opnd::K => quote!(super::sdm::Opnd::K),
         Opnd::MM => quote!(super::sdm::Opnd::MM),
+        Opnd::T => quote!(super::sdm::Opnd::T),
         Opnd::ST => quote!(super::sdm::Opnd::ST),
         Opnd::R(b) => quote!(super::sdm::Opnd::R(#b)),
         Opnd::M(n) => quote!(super::sdm::Opnd::M(#n)),

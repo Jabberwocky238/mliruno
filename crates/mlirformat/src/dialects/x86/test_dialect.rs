@@ -292,3 +292,39 @@ fn vector_dual_identity() {
     let err = ds.print_asm(&ctx, &pre, func_body(&pre)).unwrap_err();
     assert!(alloc::format!("{err}").contains("尚未分配"), "{err}");
 }
+
+#[test]
+fn amx_sibmem() {
+    // sibmem 总带 SIB（`[rax]` 也是）；r16..r31 只能走 EVEX；ldtilecfg 隐式写 tmm0..7
+    let src = "tileloadd tmm1, [rax]\nldtilecfg [r28 + 4*r29 + 291]\ntilestored [r28 + 4*r29 + 291], tmm6\n\
+               tileloaddt1 tmm6, [rax + 4*rbx + 123]\ntilemovrow zmm22, tmm0, edx\ntcvtrowd2ps zmm22, tmm5, 123\n\
+               {evex} tileloadd tmm6, [rax + 4*rbx + 123]\n";
+    let expect: Vec<u8> = [
+        &[0xC4, 0xE2, 0x7B, 0x4B, 0x0C, 0x20][..],
+        &[0x62, 0x9A, 0x78, 0x08, 0x49, 0x84, 0xAC, 0x23, 0x01, 0x00, 0x00],
+        &[0x62, 0x9A, 0x7A, 0x08, 0x4B, 0xB4, 0xAC, 0x23, 0x01, 0x00, 0x00],
+        &[0xC4, 0xE2, 0x79, 0x4B, 0x74, 0x98, 0x7B],
+        &[0x62, 0xE2, 0x6D, 0x48, 0x4A, 0xF0],
+        &[0x62, 0xE3, 0x7E, 0x48, 0x07, 0xF5, 0x7B],
+        &[0x62, 0xF2, 0x7F, 0x08, 0x4B, 0x74, 0x98, 0x7B],
+    ]
+    .concat();
+    let ctx = Context::new();
+    let ds = dialects();
+    let mut ssa = SsaCfg::new();
+    let r = in_func(&mut ssa, |s, r| {
+        ds.parse_asm("x86", &ctx, s, r, src).unwrap();
+    });
+    assert_eq!(mc_bytes(&ds, &ctx, &ssa, r), expect);
+    assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), src);
+
+    let mut m = SsaCfg::new();
+    let mr = in_func(&mut m, |s, r| {
+        ds.parse_mc("x86", &ctx, s, r, &expect).unwrap();
+    });
+    assert_eq!(ds.print_asm(&ctx, &m, mr).unwrap(), src);
+    // 没有 SIB 的同一 opcode 不是 tileloadd（`[rax]` 的 ModRM 直接寻址）
+    let mut n = SsaCfg::new();
+    let nr = n.create_region();
+    assert!(ds.parse_mc("x86", &ctx, &mut n, nr, &[0xC4, 0xE2, 0x7B, 0x4B, 0x08]).is_err());
+}
