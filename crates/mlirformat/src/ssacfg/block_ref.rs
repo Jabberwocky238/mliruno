@@ -30,6 +30,11 @@ impl<S> BlockRef<S> {
 }
 
 impl<'s, 'a> BlockRef<&'s SsaCfg<'a>> {
+    #[inline]
+    pub fn exists(self) -> bool {
+        self.ssa.blocks.get(self.id).is_some()
+    }
+
     /// The op whose region block `b` is in
     #[inline]
     pub fn parent_op(self) -> Option<OpId> {

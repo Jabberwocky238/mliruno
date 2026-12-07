@@ -659,26 +659,28 @@ moremath（`crates/moremath`，0.2.4）：bf16 / f16 / tf32 / u1 / u4 / i4 等�
 
 现状：`ssacfg.rs` 已拆成 `mlirformat/src/ssacfg/`（`slab.rs`、`row.rs`、`links.rs`、`op_node.rs`、`value_data.rs`、`block_data.rs`、
 `region_data.rs`、`def.rs`、`value_use.rs`、`at.rs`、`block_ops.rs`、`preorder.rs`、`mapping.rs`、`resource.rs`、`ssa_error.rs`、`mod.rs`），
-方法仍全部在 `SsaCfg` 上。
+四种 Ref 已加（`op_ref.rs`、`value_ref.rs`、`block_ref.rs`、`region_ref.rs`，3453b3805）：方法体都在 Ref 上，`SsaCfg` 上的旧方法转调 Ref。
 
 目标：
 
 - 四种句柄，各一个结构体、各一个文件：`OpRef`、`ValueRef`、`BlockRef`、`RegionRef`。
-- **查询和修改都在 Ref 上**，不另设 `OpMut` 之类的类型。句柄按借用方式参数化（如 `OpRef<S> { ssa: S, id }`，
-  `S = &SsaCfg` 只读、`S = &mut SsaCfg` 可改；查询写在 `impl<S: Deref<Target = SsaCfg>>`，修改写在 `impl<S: DerefMut>`），
-  读写冲突由借用检查保证，不做运行时检查。具体写法以实现为准，但只有一个 Ref 类型名。
-- 入口：`ssa.op(id)` / `ssa.value(v)` / `ssa.block(b)` / `ssa.region(r)`（只读），可变版本如 `ssa.op_mut(id)`。
-  现有 `ssa.op(id) -> &Operation` 改为 `OpRef` 上的方法（如 `.data()`）。
+- **查询和修改都在 Ref 上**，不另设 `OpMut` 之类的类型。句柄按借用方式参数化：`OpRef<S> { ssa: S, id }`，
+  查询写在 `impl<'s, 'a> OpRef<&'s SsaCfg<'a>>`（按值取 `self`，返回的引用活到 `'s`，所以 `let xs = ssa.op_ref(o).operands();`
+  之后还能用），修改写在 `impl<'s, 'a> OpRef<&'s mut SsaCfg<'a>>`；可变句柄 `.read()` 得只读句柄。不用 `Deref` 泛型 impl：
+  那样查询只能借 `&self`，临时句柄一丢返回值就失效。读写冲突由借用检查保证，不做运行时检查。
+- 入口：`ssa.op_ref(id)` / `ssa.value(v)` / `ssa.block(b)` / `ssa.region_ref(r)`（只读），`ssa.op_mut(id)` / `value_mut` /
+  `block_mut` / `region_mut`（可改）。迁移期间旧的 `ssa.op(id) -> &Operation`、`ssa.region(op, i)` 还在，所以 op / region 的只读入口
+  暂叫 `op_ref` / `region_ref`；这两个旧方法删掉后一条替换改回 `ssa.op(id)` / `ssa.region(r)`。`&Operation` 用 `OpRef::data()`。
 - 热点访问保留 `#[inline]`；产物速度不能退（bench：canonicalize 指令数）。
 
 方法去向（旧 `ssa.xxx(id, ..)` → 新）：
 
 | 句柄 | 方法 |
 |---|---|
-| `OpRef` | `contains`、`get::<T>`、`is::<T>`、`name`、`dialect`（新，`.` 之前的方言名）、`operands` / `operand`、`results` / `result`、`successors`、`regions` / `region`、`group_range`、`group_sizes`、`operand_group` / `result_group` / `successor_group` / `region_group`、`attrs` / `attrs_mut`、`loc` / `set_loc`、`parent_block`、`parent_op`、`next_op` / `prev_op`、`ancestors`、`is_before`、`preorder` / `postorder`、`is_lent`；修改：`insert`、`detach`、`move_op`、`erase`、`set_operand`、`set_operand_group`、`erase_operands`、`erase_results`、`set_successor`、`replace_op`、`update`、`rewrite`、`clone_op`、`split_block`（在该 op 处切块） |
-| `ValueRef` | `has_value`、`ty`（原 `value_type`）、`loc`（原 `value_loc`）、`def`、`defining_op`、`defining::<T>`（新，原 `def_of`）、`block`（新，值所在块，原 `block_of`）、`uses`、`has_uses`；修改：`set_ty`、`set_loc`、`define`（填 `Forward` 占位）、`replace_all_uses`、`replace_uses_if` |
-| `BlockRef` | `has_block`、`parent`（原 `block_parent`）、`parent_op`（原 `block_parent_op`）、`args`、`preds`、`first_op` / `last_op`、`len`（原 `block_len`）、`ops`（原 `block_ops`）；修改：`add_arg`、`insert_arg`、`erase_arg`、`replace_all_uses`（原 `replace_all_block_uses`）、`splice`、`move_to`（原 `move_block`）、`erase` |
-| `RegionRef` | `parent`（原 `region_parent`）、`blocks`；修改：`add_block`、`insert_block`、`splice_into`（原 `splice_region`）、`drop` |
+| `OpRef` | `exists`（原 `contains`）、`data`（原 `op`）、`get::<T>`、`is::<T>`、`name`、`dialect`（新，`.` 之前的方言名）、`operands` / `operand`、`results` / `result`、`successors`、`regions` / `region`、`group_range`、`group_sizes`、`operand_group` / `result_group` / `successor_group` / `region_group`、`attrs` / `attrs_mut`、`loc` / `set_loc`、`parent_block`、`parent_op`、`next` / `prev`（原 `next_op` / `prev_op`）、`ancestors`、`is_before`、`preorder` / `postorder`、`is_lent`；修改：`insert`、`detach`、`move_to`（原 `move_op`）、`erase`、`set_operand`、`set_operand_group`、`erase_operands`、`erase_results`、`set_successor`、`replace`（原 `replace_op`）、`update`、`rewrite`、`clone_op`、`split_block`（在该 op 处切块） |
+| `ValueRef` | `exists`（原 `has_value`）、`ty`（原 `value_type`）、`loc`（原 `value_loc`）、`def`、`defining_op`、`defining::<T>`（新，原 `def_of`）、`block`（新，值所在块，原 `block_of`）、`uses`、`has_uses`；修改：`set_ty`、`set_loc`、`define`（填 `Forward` 占位）、`replace_all_uses`、`replace_uses_if` |
+| `BlockRef` | `exists`（原 `has_block`）、`parent`（原 `block_parent`）、`parent_op`（原 `block_parent_op`）、`args`、`preds`、`first_op` / `last_op`、`len`（原 `block_len`）、`ops`（原 `block_ops`）、`index`（新，在 region 里第几个）；修改：`add_arg`、`insert_arg`、`erase_arg`、`replace_all_uses`（原 `replace_all_block_uses`）、`splice`、`move_to`（原 `move_block`）、`erase` |
+| `RegionRef` | `parent`（原 `region_parent`）、`blocks`；修改：`add_block`、`insert_block`、`splice`（原 `splice_region`）、`erase`（原 `drop_region`） |
 | `SsaCfg`（保留） | `new`、`top`、`fork`、`create`、`create_block`、`create_region`、`forward`、`undefined`、`erase_blocks`、`erase_ops`、`absorb`、`lend`、`unlend`、`resources` / `resource` / `set_resource`、`all_ops` / `all_values` / `all_blocks` / `all_regions`、`sketch` |
 
 新查询的落点：
@@ -745,10 +747,10 @@ moremath（`crates/moremath`，0.2.4）：bf16 / f16 / tf32 / u1 / u4 / i4 等�
 
 | 项 | 负责 | 状态 |
 |---|---|---|
-| 11.2 拆 `ssacfg/` | jw238-e5 | 已拆文件 |
-| 11.2 Ref 句柄 + mlirformat / mlirtarget / `src/main` / `exts` 调用迁移、删旧方法 | jw238-e5 | 进行中 |
-| 11.2 mlirpass `behaviors/` 调用迁移 | jw238-cf | 等 Ref 提交 |
-| 11.2 mlirpass `passes/` 调用迁移 | jw238-f2 | 等 Ref 提交 |
+| 11.2 拆 `ssacfg/` | jw238-e5 | 完成（5d569745e） |
+| 11.2 Ref 句柄 + mlirformat / mlirtarget / `src/main` / `exts` 调用迁移、删旧方法 | jw238-e5 | Ref 已提交（3453b3805）；调用迁移进行中 |
+| 11.2 mlirpass `behaviors/` 调用迁移 | jw238-cf | 可以开始 |
+| 11.2 mlirpass `passes/` 调用迁移 | jw238-f2 | 可以开始 |
 | 11.3 类型视图、`Const` 方法、fold 认常量 | jw238-cf | 进行中 |
 | 11.3 passes/ 调用换成类型视图 | jw238-f2 | 等视图提交 |
 | 11.4 泛型 `Table<H>` | jw238-cf | 进行中 |

@@ -27,6 +27,11 @@ impl<S> ValueRef<S> {
 
 impl<'s, 'a> ValueRef<&'s SsaCfg<'a>> {
     #[inline]
+    pub fn exists(self) -> bool {
+        self.ssa.values.get(self.id).is_some()
+    }
+
+    #[inline]
     pub fn ty(self) -> &'s Type<'a> {
         let v = self.id;
         &self.ssa.value_data(v).ty

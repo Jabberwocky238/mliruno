@@ -46,6 +46,19 @@ impl<'s, 'a> OpRef<&'s SsaCfg<'a>> {
         self.ssa
     }
 
+    /// Whether `op` is here (not erased, not lent)
+    #[inline]
+    pub fn exists(self) -> bool {
+        self.ssa.ops.get(self.id).is_some()
+    }
+
+    /// Whether `op` is lent out
+    #[inline]
+    pub fn is_lent(self) -> bool {
+        self.ssa.lent.iter().any(|(o, _)| *o == self.id)
+    }
+
+
     /// `op` 的原始状态
     #[inline]
     pub fn data(self) -> &'s Operation<'a> {

@@ -340,10 +340,10 @@ impl<'a> SsaCfg<'a> {
         }
     }
 
-    /// Whether `op` is here (not erased, not lent)
+    /// 迁移中：同 [`OpRef::exists`]
     #[inline]
     pub fn contains(&self, op: OpId) -> bool {
-        self.ops.get(op).is_some()
+        self.op_ref(op).exists()
     }
 
     /// 迁移中：同 [`OpRef::data`]
@@ -555,9 +555,10 @@ impl<'a> SsaCfg<'a> {
         }
     }
 
+    /// 迁移中：同 [`ValueRef::exists`]
     #[inline]
     pub fn has_value(&self, v: ValueId) -> bool {
-        self.values.get(v).is_some()
+        self.value(v).exists()
     }
 
     /// 迁移中：同 [`ValueRef::ty`]
@@ -717,9 +718,10 @@ impl<'a> SsaCfg<'a> {
         }
     }
 
+    /// 迁移中：同 [`BlockRef::exists`]
     #[inline]
     pub fn has_block(&self, b: BlockId) -> bool {
-        self.blocks.get(b).is_some()
+        self.block(b).exists()
     }
 
     /// 迁移中：同 [`BlockRef::parent`]
@@ -1091,10 +1093,10 @@ impl<'a> SsaCfg<'a> {
         Ok(())
     }
 
-    /// Whether `op` is lent out
+    /// 迁移中：同 [`OpRef::is_lent`]
     #[inline]
     pub fn is_lent(&self, op: OpId) -> bool {
-        self.lent.iter().any(|(o, _)| *o == op)
+        self.op_ref(op).is_lent()
     }
 
     // ---- resources ----
