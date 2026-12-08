@@ -19,7 +19,7 @@ use mliruno::format::dialects::builtin;
 use mliruno::format::{dialect, At, Dialects, Exec, SsaCfg};
 use mliruno::moremath::{ThreadMulti, ThreadSingle};
 use mliruno::pass::{
-    Aarch64RegAlloc, AffineToScf, ArithToLlvm, ArithToRiscv, Canonicalize, CfToLlvm, CommonSubexpressionElimination, DropEquivalentBufferResults, ComplexRange, ComplexToLlvm, ConvertToLlvm, DeadCodeElimination, ExpandStridedMetadata, Inline, FuncToLlvm, IndexToLlvm, LlvmToAarch64, LlvmToRiscv, LoopInvariantCodeMotion, LlvmTypes, Sccp, MathToLibm, MathToLlvm,
+    Aarch64RegAlloc, AffineToScf, ArithToLlvm, ArithToRiscv, Canonicalize, CfToLlvm, CommonSubexpressionElimination, BufferResultsToOutParams, DropEquivalentBufferResults, ComplexRange, ComplexToLlvm, ConvertToLlvm, DeadCodeElimination, ExpandStridedMetadata, Inline, FuncToLlvm, IndexToLlvm, LlvmToAarch64, LlvmToRiscv, LoopInvariantCodeMotion, LlvmTypes, Sccp, MathToLibm, MathToLlvm,
     Mem2Reg, MemRefToLlvm, Pass, PassCx, PassManager, ReconcileUnrealizedCasts, RequestCWrappers, RegionSimplify, AffineFoldMemRefAliasOps, BufferizeOptions, Heuristic, LayoutMap, MemorySpace, OneShotBufferize, AffineLoopInvariantCodeMotion, AffineExpandIndexOps, AffineVectorize, LinalgFoldIntoElementwise, LinalgFuseElementwise, LinalgGeneralize, LinalgInlineScalarOperands, LinalgMorph, MorphDirections, RiscvFloatAbi, RiscvRegAlloc, ScfToCf, SymbolDce, UbToLlvm, VectorToLlvm, VectorToLlvmOptions,
 };
 
@@ -34,8 +34,8 @@ struct Cli {
     /// 输出文件（缺省或 `-` 为 stdout）
     #[arg(short = 'o', value_name = "文件")]
     output: Option<String>,
-    /// pass 管线，如 "builtin.module(func.func(canonicalize,cse))"
-    #[arg(long, value_name = "管线")]
+    /// pass 管线，如 "builtin.module(func.func(canonicalize,cse))"（`-p` 同 mlir-opt）
+    #[arg(long, short = 'p', value_name = "管线")]
     pass_pipeline: Option<String>,
     /// 用通用格式打印
     #[arg(long = "mlir-print-op-generic")]
@@ -62,7 +62,7 @@ struct Cli {
 
 /// 可以单独作为选项给出的 pass：（名字，说明）。名字也是 clap 的参数名，选项写在 `=` 后（`k=v` 以空格分隔），
 /// 如 `--canonicalize="region-simplify=aggressive"`、`--convert-func-to-llvm="index-bitwidth=32"`
-const PASSES: [(&str, &str); 42] = [
+const PASSES: [(&str, &str); 43] = [
     ("canonicalize", "规范化（选项 region-simplify=normal|aggressive）"),
     ("cse", "公共子表达式消除"),
     ("dce", "死代码消除"),
@@ -90,6 +90,7 @@ const PASSES: [(&str, &str); 42] = [
     ("convert-llvm-to-aarch64", "llvm → aarch64 选指令"),
     ("symbol-dce", "删掉没人引用的可丢弃符号"),
     ("drop-equivalent-buffer-results", "去掉与参数等价的缓冲区返回值（选项 modify-public-functions）"),
+    ("buffer-results-to-out-params", "memref 返回值改成出参（选项 add-result-attribute、hoist-static-allocs、hoist-dynamic-allocs、modify-public-functions）"),
     ("inline", "内联函数调用（选项 default-pipeline=canonicalize|空、max-iterations=N、inlining-threshold=N）"),
     ("loop-invariant-code-motion", "把循环里与循环无关的纯 op 提到循环前面"),
     ("sccp", "稀疏条件常量传播"),
@@ -283,6 +284,20 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
                 }
             }
             Ok(Box::new(DropEquivalentBufferResults::new(modify)) as Box<dyn Pass>)
+        }
+        "buffer-results-to-out-params" => {
+            let mut p = BufferResultsToOutParams::default();
+            for (k, v) in kv {
+                let on = flag(v).ok_or_else(|| format!("{name} 的 {k} 应是 true / false：{v}"))?;
+                match k {
+                    "add-result-attribute" => p.add_result_attribute = on,
+                    "hoist-static-allocs" => p.hoist_static_allocs = on,
+                    "hoist-dynamic-allocs" => p.hoist_dynamic_allocs = on,
+                    "modify-public-functions" => p.modify_public_functions = on,
+                    _ => return Err(format!("{name} 没有选项 {k}")),
+                }
+            }
+            Ok(Box::new(p) as Box<dyn Pass>)
         }
         "linalg-generalize-named-ops" => no_opts(&kv).map(|()| Box::new(LinalgGeneralize::new()) as Box<dyn Pass>),
         "linalg-specialize-generic-ops" => no_opts(&kv).map(|()| Box::new(LinalgMorph::specialize()) as Box<dyn Pass>),
