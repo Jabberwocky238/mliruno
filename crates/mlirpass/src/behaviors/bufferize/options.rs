@@ -37,6 +37,8 @@ pub enum Heuristic {
     TopDown,
     /// 先从 region 终结符往上
     BottomUpFromTerminators,
+    /// 打乱（种子见 `fuzzer_seed`），用于测试分析与顺序无关
+    Fuzzer,
 }
 
 /// one-shot-bufferize 的选项
@@ -66,6 +68,10 @@ pub struct BufferizeOptions {
     pub test_analysis_only: bool,
     /// 检查并行 region 间的冲突（`check-parallel-regions`）
     pub check_parallel_regions: bool,
+    /// 不分析这些函数，其中每次写都先拷贝（`no-analysis-func-filter`）
+    pub no_analysis_funcs: Vec<String>,
+    /// `Heuristic::Fuzzer` 打乱顺序的种子（`analysis-fuzzer-seed`）
+    pub fuzzer_seed: u64,
 }
 
 impl Default for BufferizeOptions {
@@ -83,6 +89,8 @@ impl Default for BufferizeOptions {
             heuristic: Heuristic::BottomUp,
             test_analysis_only: false,
             check_parallel_regions: true,
+            no_analysis_funcs: Vec::new(),
+            fuzzer_seed: 0,
         }
     }
 }

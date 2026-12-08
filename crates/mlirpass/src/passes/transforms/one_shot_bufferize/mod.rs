@@ -6,24 +6,27 @@
 //! - 再按后序逐个缓冲化：操作数经 `to_buffer` 取缓冲区，张量结果经 `to_tensor` 包回；途中新建的张量 op 也排进工作表。
 //! - 最后化掉 `to_buffer(to_tensor(x))`，删掉没人用的 `to_tensor`，检查有没有漏掉的 op。
 //! - 不带 `copy-before-write` 时先做原地分析（`analyzer`），只给不原地的操作数插拷贝；`test-analysis-only` 只标注结果。
-//! - 暂缺：函数边界。
+//! - `bufferize-function-boundaries`：先按调用关系逐个函数分析（`module`），再逐个函数缓冲化、改签名。
 
 mod analyzer;
 mod copies;
+mod module;
 
 use alloc::collections::BTreeSet;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, NamedAttr, OpId, Str};
-use mlirformat::dialects::bufferization;
+use mlircontext::{Attribute, FunctionType, MemRefType, NamedAttr, OpId, ShapedType, Str, Type, ValueId};
+use mlirformat::dialects::{bufferization, func, memref};
 use mlirformat::{Exec, SsaCfg};
 
 use crate::behaviors::Change;
-use crate::{BufferAnalysis, Behaviors, BufferizeOptions, BufferizeTable, Bufferizer, OneShotState, Pass, PassCx, PassError, Rewriter};
+use crate::behaviors::ArgAttrs;
+use crate::{BufferAnalysis, Behaviors, LayoutMap, BufferizeOptions, BufferizeTable, Bufferizer, OneShotState, Pass, PassCx, PassError, Rewriter};
 use analyzer::Analyzer;
 use copies::TensorCopies;
+use module::ModuleAnalysis;
 
 /// one-shot-bufferize
 pub struct OneShotBufferize {
@@ -62,9 +65,6 @@ impl Pass for OneShotBufferize {
         let fail = |m: String| PassError::new(self.name(), m);
         if self.options.copy_before_write && self.options.test_analysis_only {
             return Err(fail(String::from("Invalid option: 'copy-before-write' cannot be used with 'test-analysis-only'")));
-        }
-        if self.options.function_boundaries {
-            return Err(fail(String::from("函数边界尚未实现")));
         }
         Run { pass: self, cx, erased: BTreeSet::new(), state: None }.run(ssa, op).map_err(fail)
     }
@@ -111,18 +111,164 @@ impl<'p, 'c> Run<'p, 'c> {
     }
 
     fn run(&mut self, ssa: &mut SsaCfg<'_>, root: OpId) -> Result<(), String> {
-        if !self.pass.options.copy_before_write {
-            let mut an = Analyzer::new(ssa, self.pass);
-            an.run(root)?;
-            let state = an.into_state();
-            if self.pass.options.test_analysis_only {
-                Self::annotate(ssa, root, &state);
+        let options = &self.pass.options;
+        if !options.copy_before_write {
+            let (state, analyzed) = if options.function_boundaries {
+                ModuleAnalysis::new(ssa, self.pass).run(root)?
+            } else {
+                let mut an = Analyzer::new(ssa, self.pass);
+                an.run(root)?;
+                (an.into_state(), alloc::vec![root])
+            };
+            if options.test_analysis_only {
+                for f in analyzed {
+                    Self::annotate(ssa, f, &state);
+                }
+                if options.function_boundaries {
+                    self.annotate_funcs(ssa, root, &state);
+                }
                 return Ok(());
             }
             self.state = Some(state);
+            self.insert_copies(ssa, root)?;
+            self.state = None;
         }
-        self.insert_copies(ssa, root)?;
-        self.state = None;
+        if options.function_boundaries {
+            return self.bufferize_module(ssa, root);
+        }
+        if options.copy_before_write {
+            self.insert_copies(ssa, root)?;
+        }
+        self.bufferize_op(ssa, root)
+    }
+
+    /// 上游 `bufferizeModuleOp`：按调用顺序逐个缓冲化函数（不分析的函数每次写都先拷贝），
+    /// 推断返回值布局时化掉返回处的 `memref.cast`；再缓冲化顶层其余的 op；最后去掉参数上缓冲化用的属性
+    fn bufferize_module(&mut self, ssa: &mut SsaCfg<'_>, module: OpId) -> Result<(), String> {
+        let (mut funcs, remaining) = ModuleAnalysis::new(ssa, self.pass).ordered(module)?;
+        funcs.extend(remaining);
+        let options = &self.pass.options;
+        for f in funcs {
+            let unanalyzed = ssa.op(f).get::<func::FuncOp>().is_some_and(|fo| options.no_analysis_funcs.contains(&fo.sym_name));
+            if options.copy_before_write || unanalyzed {
+                self.insert_copies(ssa, f)?;
+            }
+            self.bufferize_op(ssa, f)?;
+            if options.function_layout == LayoutMap::Infer && !self.erased.contains(&f) {
+                self.fold_casts(ssa, f);
+            }
+        }
+        let others: Vec<OpId> = ssa.op(module).regions().iter().flat_map(|&r| ssa.region(r).blocks().iter().flat_map(|&b| ssa.block(b).ops()).collect::<Vec<_>>()).collect();
+        for o in others {
+            if !ssa.op(o).exists() || self.erased.contains(&o) || ssa.op(o).is::<func::FuncOp>() || ssa.op(o).name() == "builtin.module" {
+                continue;
+            }
+            if options.copy_before_write {
+                self.insert_copies(ssa, o)?;
+            }
+            self.bufferize_op(ssa, o)?;
+        }
+        for f in ModuleAnalysis::new(ssa, self.pass).funcs(module) {
+            let Some(mut fo) = ssa.op(f).get::<func::FuncOp>() else { continue };
+            let mut attrs = ArgAttrs::new(&mut fo);
+            let removed = attrs.remove("bufferization.buffer_layout") | attrs.remove("bufferization.writable");
+            if removed {
+                self.step(ssa, |b| b.rw().update(f, &fo));
+            }
+        }
+        Ok(())
+    }
+
+    /// 返回值是 `memref.cast` 的取转换前的值，函数结果类型随之改成更精确的（上游 `foldMemRefCasts`）
+    fn fold_casts(&mut self, ssa: &mut SsaCfg<'_>, f: OpId) {
+        let Some(mut fo) = ssa.op(f).get::<func::FuncOp>() else { return };
+        if ssa.region(fo.body).blocks().is_empty() {
+            return;
+        }
+        let returns = ModuleAnalysis::new(ssa, self.pass).returns(f);
+        let Some(&first) = returns.first() else { return };
+        // 上游 `unpackCast`：不从无秩转成有秩的转换
+        let unpack = |v: ValueId| match ssa.value(v).defining::<memref::CastOp>() {
+            Some(c) if !(MemRefType::try_from(ssa.value(c.source).ty()).is_ok_and(|m| !m.has_rank()) && MemRefType::try_from(ssa.value(v).ty()).is_ok_and(|m| m.has_rank())) => c.source,
+            _ => v,
+        };
+        let n = ssa.op(first).operands().len();
+        let mut types: Vec<Option<Type<'static>>> = Vec::with_capacity(n);
+        for i in 0..n {
+            let t = ssa.value(unpack(ssa.op(first).operand(i))).ty().owned();
+            let same = returns.iter().all(|&r| ssa.value(unpack(ssa.op(r).operand(i))).ty() == &t);
+            types.push(same.then_some(t));
+        }
+        let mut sets = Vec::new();
+        for &r in &returns {
+            for (i, t) in types.iter().enumerate() {
+                let v = ssa.op(r).operand(i);
+                let u = unpack(v);
+                if t.is_some() && u != v {
+                    sets.push((r, i, u));
+                }
+            }
+        }
+        let Some(ft) = fo.function_type.function() else { return };
+        let results: Vec<Type<'static>> = types.into_iter().zip(&ft.results).map(|(t, old)| t.unwrap_or_else(|| old.owned())).collect();
+        let inputs = ft.inputs.clone();
+        fo.function_type = Type::Function(alloc::boxed::Box::new(FunctionType { inputs, results }));
+        self.step(ssa, |b| {
+            for (r, i, u) in sets {
+                b.rw().set_operand(r, i, u);
+            }
+            b.rw().update(f, &fo);
+        });
+    }
+
+    /// 函数边界的分析结果标在 IR 上（上游 `annotateFuncArgAccess`、`annotateEquivalentReturnBbArg`）：
+    /// 参数上 `bufferization.access = "read" | "write" | "read-write" | "none"`，
+    /// 返回处 `__equivalent_func_args__ = [与各返回值等价的参数下标，没有为 -1]`
+    fn annotate_funcs(&mut self, ssa: &mut SsaCfg<'_>, module: OpId, state: &OneShotState) {
+        let m = ModuleAnalysis::new(ssa, self.pass);
+        let mut equivalents: Vec<(OpId, Vec<i64>)> = Vec::new();
+        let mut funcs: Vec<(OpId, func::FuncOp)> = Vec::new();
+        for f in m.funcs(module) {
+            if !state.funcs().analyzed(f) {
+                continue;
+            }
+            let Some(mut fo) = ssa.op(f).get::<func::FuncOp>() else { continue };
+            let inputs = fo.function_type.function().map(|t| t.inputs.clone()).unwrap_or_default();
+            for (i, t) in inputs.iter().enumerate() {
+                if !BufferAnalysis::is_tensor(t) {
+                    continue;
+                }
+                let access = match (state.funcs().reads(f, i), state.funcs().writes(f, i)) {
+                    (true, true) => "read-write",
+                    (true, false) => "read",
+                    (false, true) => "write",
+                    (false, false) => "none",
+                };
+                ArgAttrs::new(&mut fo).set(i, "bufferization.access", Attribute::str(access));
+            }
+            funcs.push((f, fo));
+            for r in m.returns(f) {
+                let n = ssa.op(r).operands().len();
+                let found: Vec<i64> = (0..n).map(|i| m.equivalent_arg(state, f, r, i).map_or(-1, |x| x as i64)).collect();
+                if found.iter().any(|&x| x >= 0) {
+                    equivalents.push((r, found));
+                }
+            }
+        }
+        for (f, fo) in funcs {
+            self.step(ssa, |b| b.rw().update(f, &fo));
+        }
+        for (r, found) in equivalents {
+            let attrs = ssa.op_mut(r).attrs_mut();
+            attrs.retain(|a| a.name != "__equivalent_func_args__");
+            // 属性字典按名字有序
+            let at = attrs.iter().position(|a| &*a.name > "__equivalent_func_args__").unwrap_or(attrs.len());
+            attrs.insert(at, NamedAttr { name: Str::from("__equivalent_func_args__"), value: Some(Attribute::Array(found.into_iter().map(Attribute::i64).collect())) });
+        }
+    }
+
+    /// 上游 `bufferizeOp`：按后序逐个缓冲化 `root` 之下的 op，化掉 `to_buffer(to_tensor)`，删没用的 `to_tensor`，检查遗漏
+    fn bufferize_op(&mut self, ssa: &mut SsaCfg<'_>, root: OpId) -> Result<(), String> {
         let mut to_buffer: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).is::<bufferization::ToBufferOp>()).collect();
         let mut work: Vec<OpId> = {
             let a = self.analysis(ssa);
@@ -215,7 +361,8 @@ impl<'p, 'c> Run<'p, 'c> {
                 .collect();
             let attrs = ssa.op_mut(o).attrs_mut();
             attrs.retain(|a| a.name != "__inplace_operands_attr__");
-            attrs.push(NamedAttr { name: Str::from("__inplace_operands_attr__"), value: Some(Attribute::Array(marks)) });
+            let at = attrs.iter().position(|a| &*a.name > "__inplace_operands_attr__").unwrap_or(attrs.len());
+            attrs.insert(at, NamedAttr { name: Str::from("__inplace_operands_attr__"), value: Some(Attribute::Array(marks)) });
         }
     }
 

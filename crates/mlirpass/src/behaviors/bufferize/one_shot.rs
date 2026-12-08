@@ -1,10 +1,12 @@
-//! 原地分析的结果（上游 `OneShotAnalysisState` 的数据部分）：哪些操作数原地，值的别名集合与等价类，内容未定义的使用。
+//! 原地分析的结果（上游 `OneShotAnalysisState` 的数据部分）：哪些操作数原地，值的别名集合与等价类，内容未定义的使用，
+//! 以及函数边界的分析结果（上游的 `FuncAnalysisState` 扩展）。
 
 use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
 
 use mlircontext::{OpId, ValueId};
 
+use super::func_state::FuncState;
 use super::value_sets::ValueSets;
 
 /// 原地分析的结果
@@ -14,6 +16,7 @@ pub struct OneShotState {
     aliases: ValueSets,
     equivalent: ValueSets,
     undefined: BTreeSet<(OpId, usize)>,
+    funcs: FuncState,
 }
 
 impl OneShotState {
@@ -73,5 +76,14 @@ impl OneShotState {
 
     pub fn set_undefined(&mut self, op: OpId, i: usize) {
         self.undefined.insert((op, i));
+    }
+
+    /// 函数边界的分析结果
+    pub fn funcs(&self) -> &FuncState {
+        &self.funcs
+    }
+
+    pub fn funcs_mut(&mut self) -> &mut FuncState {
+        &mut self.funcs
     }
 }

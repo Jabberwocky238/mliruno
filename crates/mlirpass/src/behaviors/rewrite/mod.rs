@@ -229,6 +229,14 @@ impl<'s, 'a> Rewriter<'s, 'a> {
         self.log.push(Change::Modified(op));
     }
 
+    /// 把块参数 `v` 的类型原地改成 `ty`
+    pub(crate) fn set_arg_type(&mut self, v: ValueId, ty: Type<'a>) {
+        self.ssa.value_mut(v).set_ty(ty);
+        if let Some(op) = self.ssa.value(v).block().and_then(|b| self.ssa.block(b).parent_op()) {
+            self.log.push(Change::Modified(op));
+        }
+    }
+
     /// 把 `op` 的第 `i` 个操作数原地改成 `v`
     pub fn set_operand(&mut self, op: OpId, i: usize, v: ValueId) {
         self.ssa.op_mut(op).set_operand(i, v);

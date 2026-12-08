@@ -7,10 +7,10 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use mlircontext::{Attribute, Dim, OpId, Shaped, ShapedKind, StridedLayout, TensorType, Type, ValueId};
-use mlirformat::dialects::{bufferization, tensor};
+use mlirformat::dialects::{bufferization, func, tensor};
 use mlirformat::{Def, SsaCfg};
 
-use super::{Alias, AliasingOperand, BufferizeOptions, BufferizeTable, Handler, LayoutMap, MemorySpace, OneShotState, Relation, Traversal};
+use super::{Alias, AliasingOperand, ArgAttrs, BufferizeOptions, BufferizeTable, Handler, LayoutMap, MemorySpace, OneShotState, Relation, Traversal};
 use crate::behaviors::{BranchCx, Point, Successor};
 use crate::Behaviors;
 
@@ -58,7 +58,58 @@ impl<'r, 'a> BufferAnalysis<'r, 'a> {
         if !self.options.function_boundaries && dialect == "func" {
             return false;
         }
+        if self.state.is_some() && !self.options.no_analysis_funcs.is_empty() && self.in_unanalyzed_func(op) {
+            return false;
+        }
         self.options.dialect_filter.is_empty() || self.options.dialect_filter.iter().any(|d| d == dialect)
+    }
+
+    /// `op` 是或在 `no-analysis-func-filter` 列出的函数里（分析与插拷贝时跳过它们）
+    fn in_unanalyzed_func(&self, op: OpId) -> bool {
+        core::iter::once(op).chain(self.ssa.op(op).ancestors()).any(|o| self.ssa.op(o).get::<func::FuncOp>().is_some_and(|f| self.options.no_analysis_funcs.contains(&f.sym_name)))
+    }
+
+    /// `func.call` 调用的 `func.func`：在最近的外层符号表（`builtin.module`）顶层按名字找
+    pub fn callee(&self, call: OpId) -> Option<OpId> {
+        let c = self.ssa.op(call).get::<func::Call>()?;
+        let Attribute::SymbolRef(path) = &c.callee else { return None };
+        let name = path.last()?;
+        let table = self.ssa.op(call).ancestors().find(|&o| self.ssa.op(o).name() == "builtin.module")?;
+        let r = *self.ssa.op(table).regions().first()?;
+        let b = *self.ssa.region(r).blocks().first()?;
+        self.ssa.block(b).ops().find(|&o| self.ssa.op(o).get::<func::FuncOp>().is_some_and(|f| f.sym_name == **name))
+    }
+
+    /// 调用处的被调函数，已分析完才有（上游 `getFuncOpAnalysisState == Analyzed`）
+    pub fn analyzed_callee(&self, call: OpId) -> Option<OpId> {
+        let f = self.callee(call)?;
+        self.state?.funcs().analyzed(f).then_some(f)
+    }
+
+    /// `v` 是函数 `f` 入口块的第几个参数
+    pub fn entry_arg(&self, f: &func::FuncOp, v: ValueId) -> Option<usize> {
+        let Def::Arg(blk, i) = self.ssa.value(v).def() else { return None };
+        (self.ssa.region(f.body).blocks().first() == Some(&blk)).then_some(i as usize)
+    }
+
+    /// 函数 `f` 第 `i` 个张量参数的缓冲区类型；`bufferization.buffer_layout` 指定布局（上游 `getBufferizedFunctionArgType`）
+    pub fn function_arg_type(&self, f: &func::FuncOp, i: usize) -> Type<'static> {
+        let ty = &f.function_type.function().expect("函数类型").inputs[i];
+        let buffer = self.function_type_of(ty);
+        let Some(layout) = ArgAttrs::get(f, i, "bufferization.buffer_layout") else { return buffer };
+        let space = buffer.shaped().and_then(|s| s.memory_space()).map(Attribute::owned);
+        let mut out = Self::memref_of(ty, LayoutMap::Identity, space);
+        if let Type::Shaped(s) = &mut out {
+            s.extras.insert(0, layout.clone());
+        }
+        out
+    }
+
+    /// 函数边界上张量类型 `ty` 的缓冲区类型（上游 `functionArgTypeConverterFn`：恒等布局或全动态布局，默认内存空间）
+    pub fn function_type_of(&self, ty: &Type<'_>) -> Type<'static> {
+        let layout = if self.options.function_layout == LayoutMap::Identity { LayoutMap::Identity } else { LayoutMap::FullyDynamic };
+        let space = self.default_memory_space(ty).flatten();
+        Self::memref_of(ty, layout, space)
     }
 
     /// `op` 允许缓冲化且登记过实现（上游 `dynCastBufferizableOp`）
@@ -71,6 +122,14 @@ impl<'r, 'a> BufferAnalysis<'r, 'a> {
 
     /// `op` 有张量语义：结果、操作数或 region 里的块参数有张量（上游 `hasTensorSemantics`）
     pub fn tensor_semantics(&self, op: OpId) -> bool {
+        match self.handler(op) {
+            Some(h) => h.tensor_semantics(self, op),
+            None => self.default_tensor_semantics(op),
+        }
+    }
+
+    /// 上游 `detail::defaultHasTensorSemantics`
+    pub fn default_tensor_semantics(&self, op: OpId) -> bool {
         let o = self.ssa.op(op);
         let args = o.regions().iter().any(|&r| self.ssa.region(r).blocks().iter().any(|&b| self.ssa.block(b).args().iter().any(|&v| Self::is_tensor(self.ssa.value(v).ty()))));
         args || o.results().iter().chain(o.operands()).any(|&v| Self::is_tensor(self.ssa.value(v).ty()))
@@ -335,11 +394,23 @@ impl<'r, 'a> BufferAnalysis<'r, 'a> {
                 continue;
             }
             seen.push((op, i));
+            // 只别名、不读不写的使用：接着看别名值的使用
+            if !self.reads(op, i) && !self.writes(op, i) {
+                for a in self.aliases(op, i) {
+                    work.extend(self.ssa.value(a.value).uses().iter().map(|u| (u.op, u.index as usize)));
+                }
+            }
             if self.reads(op, i) {
                 return true;
             }
         }
         false
+    }
+
+    /// 张量 `v` 缓冲化后会被写：别名集合里有值被原地写（上游 `OneShotAnalysisState::isValueWritten`）；不分析时总是
+    pub fn value_written(&self, v: ValueId) -> bool {
+        let Some(s) = self.state else { return true };
+        s.aliases_of(v).into_iter().any(|x| self.ssa.value(x).uses().iter().any(|u| s.in_place(u.op, u.index as usize) && self.writes(u.op, u.index as usize)))
     }
 
     /// 不原地时可以不拷贝内容（上游 `canOmitTensorCopy`）

@@ -23,6 +23,12 @@ impl<'r, 'a> Analyzer<'r, 'a> {
         Self { ssa, pass, state: OneShotState::new() }
     }
 
+    /// 接着已有的分析结果分析（缓冲化函数边界时逐个函数分析）
+    pub(super) fn with_state(mut self, state: OneShotState) -> Self {
+        self.state = state;
+        self
+    }
+
     fn a(&self) -> BufferAnalysis<'_, 'a> {
         BufferAnalysis::new(self.ssa, &self.pass.options, &self.pass.table, &self.pass.behaviors).with_state(&self.state)
     }
@@ -76,6 +82,20 @@ impl<'r, 'a> Analyzer<'r, 'a> {
             Heuristic::BottomUpFromTerminators => self.bottom_up_from_terminators(root),
             Heuristic::TopDown => post.into_iter().filter(|&o| a.tensor_semantics(o)).collect(),
             Heuristic::BottomUp => post.into_iter().rev().filter(|&o| a.tensor_semantics(o)).collect(),
+            Heuristic::Fuzzer => {
+                // 上游用 mt19937 打乱；这里用 splitmix64 做 Fisher-Yates，只求顺序随种子变化
+                let mut ops: Vec<OpId> = post.into_iter().rev().filter(|&o| a.tensor_semantics(o)).collect();
+                let mut x = self.pass.options.fuzzer_seed;
+                for i in (1..ops.len()).rev() {
+                    x = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
+                    let mut z = x;
+                    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+                    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+                    z ^= z >> 31;
+                    ops.swap(i, (z % (i as u64 + 1)) as usize);
+                }
+                ops
+            }
         }
     }
 

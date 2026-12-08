@@ -5,9 +5,12 @@
 //! - 查询经 [`BufferAnalysis`]（上游 `AnalysisState`，借着 IR、选项与表），改写经 [`Bufferizer`]（包着 [`Rewriter`](crate::Rewriter)）。
 
 mod analysis;
+mod arg_attrs;
 mod arith;
 mod bufferization;
 mod bufferizer;
+mod func;
+mod func_state;
 mod memref_cast;
 mod one_shot;
 mod options;
@@ -26,7 +29,9 @@ use mlirformat::dialects;
 use super::{Entry, Table, Typed};
 
 pub use analysis::BufferAnalysis;
+pub(crate) use arg_attrs::ArgAttrs;
 pub use bufferizer::Bufferizer;
+pub use func_state::FuncState;
 pub use one_shot::OneShotState;
 pub use options::{BufferizeOptions, Heuristic, LayoutMap, MemorySpace};
 pub use traversal::Traversal;
@@ -84,6 +89,11 @@ pub trait Bufferize<'a>: Op<'a> {
     /// 改写成缓冲区上的 op（上游 `bufferize`）；出错时返回诊断
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), String>;
 
+    /// 有张量语义，要缓冲化（上游 `hasTensorSemantics`；默认结果、操作数或 region 块参数里有张量）
+    fn tensor_semantics(&self, a: &BufferAnalysis<'_, 'a>, op: OpId) -> bool {
+        a.default_tensor_semantics(op)
+    }
+
     /// 值 `v` 的缓冲区可以写（上游 `isWritable`；默认 op 结果可写、块参数不可写）
     fn writable(&self, a: &BufferAnalysis<'_, 'a>, _op: OpId, v: ValueId) -> bool {
         matches!(a.ssa().value(v).def(), mlirformat::Def::Result(..))
@@ -137,6 +147,7 @@ pub trait Handler: Send + Sync {
     fn aliases(&self, a: &BufferAnalysis<'_, '_>, op: OpId, i: usize) -> Vec<Alias>;
     fn buffer_type(&self, a: &BufferAnalysis<'_, '_>, op: OpId, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Type<'static>, String>;
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, '_>) -> Result<(), String>;
+    fn tensor_semantics(&self, a: &BufferAnalysis<'_, '_>, op: OpId) -> bool;
     fn writable(&self, a: &BufferAnalysis<'_, '_>, op: OpId, v: ValueId) -> bool;
     fn must_in_place(&self, a: &BufferAnalysis<'_, '_>, op: OpId, i: usize) -> bool;
     fn not_conflicting(&self, a: &BufferAnalysis<'_, '_>, op: OpId, read: (OpId, usize), write: (OpId, usize)) -> bool;
@@ -174,6 +185,13 @@ impl<T: for<'a> Bufferize<'a>> Handler for Typed<T> {
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, '_>) -> Result<(), String> {
         let Some(t) = b.ssa().op(op).get::<T>() else { return Err(String::from("op 结构体与登记的类型不符")) };
         t.bufferize(op, b)
+    }
+
+    fn tensor_semantics(&self, a: &BufferAnalysis<'_, '_>, op: OpId) -> bool {
+        match a.ssa().op(op).get::<T>() {
+            Some(t) => t.tensor_semantics(a, op),
+            None => a.default_tensor_semantics(op),
+        }
     }
 
     fn writable(&self, a: &BufferAnalysis<'_, '_>, op: OpId, v: ValueId) -> bool {
@@ -252,6 +270,7 @@ impl BufferizeTable {
     pub fn upstream() -> Self {
         let mut t = Self::default();
         t.add::<dialects::arith::Constant>().add::<dialects::arith::IndexCast>().add::<dialects::arith::Select>();
+        t.add::<dialects::func::FuncOp>().add::<dialects::func::Call>().add::<dialects::func::Return>();
         t.add::<dialects::bufferization::AllocTensorOp>().add::<dialects::bufferization::ToBufferOp>().add::<dialects::bufferization::ToTensorOp>();
         t.add::<dialects::tensor::DimOp>().add::<dialects::tensor::RankOp>().add::<dialects::tensor::EmptyOp>();
         t.add::<dialects::tensor::ExtractOp>().add::<dialects::tensor::FromElementsOp>().add::<dialects::tensor::InsertOp>();

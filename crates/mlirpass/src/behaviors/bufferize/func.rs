@@ -1,0 +1,201 @@
+//! func 方言的可缓冲化（上游 `FuncBufferizableOpInterfaceImpl.cpp`），只在缓冲化函数边界时用到。
+//!
+//! - `func.func`：参数、返回值改成缓冲区类型（布局按 `function-boundary-type-conversion`）；参数默认可写，
+//!   `bufferization.writable = false` 的不可写；`bufferization.buffer_layout` 指定参数的布局。
+//! - `func.call`：被调函数分析过时按它的参数读写、返回值别名回答，否则最保守；改写时操作数类型对不上就转换或拷贝。
+//! - `func.return`：只读；随所在函数一起改写。
+
+use alloc::boxed::Box;
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use mlircontext::{Attribute, FunctionType, OpId, Type, ValueId};
+use mlirformat::dialects::{bufferization, func};
+use mlirformat::{At, Def};
+
+use super::{Alias, AliasingOperand, ArgAttrs, BufferAnalysis, Bufferize, Bufferizer, Relation};
+
+impl<'a> Bufferize<'a> for func::FuncOp {
+    fn reads(&self, _: &BufferAnalysis<'_, 'a>, _: OpId, _: usize) -> bool {
+        false
+    }
+
+    fn writes(&self, _: &BufferAnalysis<'_, 'a>, _: OpId, _: usize) -> bool {
+        false
+    }
+
+    fn aliases(&self, _: &BufferAnalysis<'_, 'a>, _: OpId, _: usize) -> Vec<Alias> {
+        Vec::new()
+    }
+
+    /// 签名或块参数里有张量
+    fn tensor_semantics(&self, a: &BufferAnalysis<'_, 'a>, op: OpId) -> bool {
+        let sig = self.function_type.function().is_some_and(|t| t.inputs.iter().chain(&t.results).any(BufferAnalysis::is_tensor));
+        sig || a.default_tensor_semantics(op)
+    }
+
+    /// 入口块参数没有别名操作数（非入口块的块参数要看分支，尚未支持）
+    fn aliasing_operands(&self, _: &BufferAnalysis<'_, 'a>, _: OpId, _: ValueId) -> Vec<AliasingOperand> {
+        Vec::new()
+    }
+
+    /// 入口块参数取函数边界的类型，`bufferization.buffer_layout` 指定布局（上游 `getBufferizedFunctionArgType`）
+    fn buffer_type(&self, a: &BufferAnalysis<'_, 'a>, op: OpId, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Type<'static>, String> {
+        match a.entry_arg(self, v) {
+            Some(i) => Ok(a.function_arg_type(self, i)),
+            None => a.default_buffer_type(op, v, stack),
+        }
+    }
+
+    /// 入口块参数默认可写，`bufferization.writable` 优先；其余块参数可写
+    fn writable(&self, a: &BufferAnalysis<'_, 'a>, _: OpId, v: ValueId) -> bool {
+        let Some(i) = a.entry_arg(self, v) else { return true };
+        !matches!(ArgAttrs::get(self, i, "bufferization.writable"), Some(Attribute::Bool(false)))
+    }
+
+    /// 参数与返回值改成缓冲区类型：入口块参数改类型、用 `to_tensor` 包回；各 `func.return` 的张量经 `to_buffer` 取缓冲区
+    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), String> {
+        let Some(ft) = self.function_type.function() else { return Err(String::from("'func.func' 没有函数类型")) };
+        let (inputs, results) = {
+            let a = b.analysis();
+            let inputs: Vec<Type<'static>> = ft.inputs.iter().enumerate().map(|(i, t)| if BufferAnalysis::is_tensor(t) { a.function_arg_type(self, i) } else { t.owned() }).collect();
+            let results: Vec<Type<'static>> = ft.results.iter().map(|t| if BufferAnalysis::is_tensor(t) { a.function_type_of(t) } else { t.owned() }).collect();
+            (inputs, results)
+        };
+        let mut new = self.clone();
+        new.function_type = Type::Function(Box::new(FunctionType { inputs, results: results.clone() }));
+        let blocks = b.ssa().region(self.body).blocks().to_vec();
+        for (n, &blk) in blocks.iter().enumerate() {
+            let args = b.ssa().block(blk).args().to_vec();
+            for v in args {
+                let tensor = b.ssa().value(v).ty().owned();
+                if !BufferAnalysis::is_tensor(&tensor) {
+                    continue;
+                }
+                if n != 0 {
+                    return Err(String::from("'func.func' 非入口块的张量参数尚未支持"));
+                }
+                let buffer = b.buffer_type(v)?;
+                let uses: Vec<(OpId, usize)> = b.ssa().value(v).uses().iter().map(|u| (u.op, u.index as usize)).collect();
+                b.rw().set_arg_type(v, buffer);
+                if uses.is_empty() {
+                    continue;
+                }
+                let t = b.rw().create_at(&bufferization::ToTensorOp { buffer: v, result: tensor, ..Default::default() }, At::Start(blk));
+                let t = b.ssa().op(t).result(0);
+                for (u, i) in uses {
+                    b.rw().set_operand(u, i, t);
+                }
+            }
+        }
+        for &blk in &blocks {
+            let Some(ret) = b.ssa().block(blk).last_op() else { continue };
+            if !b.ssa().op(ret).is::<func::Return>() {
+                continue;
+            }
+            let operands = b.ssa().op(ret).operands().to_vec();
+            for (i, v) in operands.into_iter().enumerate() {
+                if !BufferAnalysis::is_tensor(b.ssa().value(v).ty()) {
+                    continue;
+                }
+                let buffer = results.get(i).cloned().unwrap_or_default();
+                let tb = b.rw().create(&bufferization::ToBufferOp { tensor: v, buffer, ..Default::default() }, ret);
+                let tb = b.ssa().op(tb).result(0);
+                b.rw().set_operand(ret, i, tb);
+            }
+        }
+        b.rw().update(op, &new);
+        Ok(())
+    }
+}
+
+impl<'a> Bufferize<'a> for func::Call {
+    /// 被调函数分析过时看它读不读这个参数，否则算读
+    fn reads(&self, a: &BufferAnalysis<'_, 'a>, op: OpId, i: usize) -> bool {
+        match a.analyzed_callee(op) {
+            Some(f) => a.state().is_some_and(|s| s.funcs().reads(f, i)),
+            None => true,
+        }
+    }
+
+    /// 被调函数分析过时看它写不写这个参数，否则算写
+    fn writes(&self, a: &BufferAnalysis<'_, 'a>, op: OpId, i: usize) -> bool {
+        match a.analyzed_callee(op) {
+            Some(f) => a.state().is_some_and(|s| s.funcs().writes(f, i)),
+            None => true,
+        }
+    }
+
+    /// 被调函数分析过时取与参数别名的返回值（只有一个且等价时一定等价），否则与全部张量结果可能别名
+    fn aliases(&self, a: &BufferAnalysis<'_, 'a>, op: OpId, i: usize) -> Vec<Alias> {
+        let (Some(f), Some(s)) = (a.analyzed_callee(op), a.state()) else { return a.unknown_aliases(op) };
+        let returns = s.funcs().aliasing_returns(f, i);
+        let equivalent = (returns.len() == 1).then(|| s.funcs().equivalent_arg(f, returns[0])).flatten().is_some();
+        let relation = if equivalent { Relation::Equivalent } else { Relation::Unknown };
+        returns.iter().map(|&r| Alias { value: a.ssa().op(op).result(r), relation, definite: equivalent }).collect()
+    }
+
+    /// 被调函数已缓冲化时直接取它签名里的类型，否则按函数边界换算
+    fn buffer_type(&self, a: &BufferAnalysis<'_, 'a>, op: OpId, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Type<'static>, String> {
+        let Def::Result(_, j) = a.ssa().value(v).def() else { return a.default_buffer_type(op, v, stack) };
+        let f = a.callee(op).ok_or_else(|| String::from("expected CallOp to a FuncOp"))?;
+        let callee = a.ssa().op(f).get::<func::FuncOp>().ok_or_else(|| String::from("expected CallOp to a FuncOp"))?;
+        let ty = &callee.function_type.function().ok_or_else(|| String::from("'func.func' 没有函数类型"))?.results[j as usize];
+        Ok(if BufferAnalysis::is_tensor(ty) { a.function_type_of(ty) } else { ty.owned() })
+    }
+
+    /// 操作数换成缓冲区（类型与被调函数不符时转换或拷贝），结果换成缓冲区类型
+    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), String> {
+        let results = b.ssa().op(op).results().to_vec();
+        let mut types = Vec::with_capacity(results.len());
+        for r in results {
+            let ty = b.ssa().value(r).ty();
+            types.push(if BufferAnalysis::is_tensor(ty) { b.buffer_type(r)? } else { ty.owned() });
+        }
+        let f = b.analysis().callee(op).ok_or_else(|| String::from("expected CallOp to a FuncOp"))?;
+        let callee = b.ssa().op(f).get::<func::FuncOp>().ok_or_else(|| String::from("expected CallOp to a FuncOp"))?;
+        let inputs = callee.function_type.function().map(|t| t.inputs.clone()).unwrap_or_default();
+        let mut operands = Vec::with_capacity(self.operands.len());
+        for (i, &v) in self.operands.iter().enumerate() {
+            if !BufferAnalysis::is_tensor(b.ssa().value(v).ty()) {
+                operands.push(v);
+                continue;
+            }
+            let mut buffer = b.buffer(v)?;
+            let mut want = inputs.get(i).cloned().unwrap_or_default();
+            if BufferAnalysis::is_tensor(&want) {
+                // 被调函数还没缓冲化（调用成环）：按它的参数换算
+                let a = b.analysis();
+                want = match a.ssa().region(callee.body).blocks().first() {
+                    Some(&e) => a.buffer_type(a.ssa().block(e).args()[i])?,
+                    None => a.function_type_of(&want),
+                };
+            }
+            if b.ssa().value(buffer).ty() != &want {
+                buffer = b.cast_or_realloc(buffer, want, op).ok_or_else(|| String::from("'func.call' 操作数的缓冲区类型无法转换"))?;
+            }
+            operands.push(buffer);
+        }
+        b.replace_with(op, &func::Call { operands, results: types, ..self.clone() });
+        Ok(())
+    }
+}
+
+impl<'a> Bufferize<'a> for func::Return {
+    fn reads(&self, _: &BufferAnalysis<'_, 'a>, _: OpId, _: usize) -> bool {
+        true
+    }
+
+    fn writes(&self, _: &BufferAnalysis<'_, 'a>, _: OpId, _: usize) -> bool {
+        false
+    }
+
+    fn aliases(&self, _: &BufferAnalysis<'_, 'a>, _: OpId, _: usize) -> Vec<Alias> {
+        Vec::new()
+    }
+
+    /// 随所在的 `func.func` 一起改写
+    fn bufferize(&self, _: OpId, _: &mut Bufferizer<'_, '_, 'a>) -> Result<(), String> {
+        Ok(())
+    }
+}

@@ -19,7 +19,7 @@ use mliruno::format::dialects::builtin;
 use mliruno::format::{dialect, At, Dialects, Exec, SsaCfg};
 use mliruno::moremath::{ThreadMulti, ThreadSingle};
 use mliruno::pass::{
-    Aarch64RegAlloc, AffineToScf, ArithToLlvm, Canonicalize, CfToLlvm, CommonSubexpressionElimination, ComplexRange, ComplexToLlvm, ConvertToLlvm, DeadCodeElimination, ExpandStridedMetadata, Inline, FuncToLlvm, IndexToLlvm, LlvmToAarch64, LlvmToRiscv, LoopInvariantCodeMotion, LlvmTypes, Sccp, MathToLibm, MathToLlvm,
+    Aarch64RegAlloc, AffineToScf, ArithToLlvm, Canonicalize, CfToLlvm, CommonSubexpressionElimination, DropEquivalentBufferResults, ComplexRange, ComplexToLlvm, ConvertToLlvm, DeadCodeElimination, ExpandStridedMetadata, Inline, FuncToLlvm, IndexToLlvm, LlvmToAarch64, LlvmToRiscv, LoopInvariantCodeMotion, LlvmTypes, Sccp, MathToLibm, MathToLlvm,
     Mem2Reg, MemRefToLlvm, Pass, PassCx, PassManager, ReconcileUnrealizedCasts, RequestCWrappers, RegionSimplify, AffineFoldMemRefAliasOps, BufferizeOptions, Heuristic, LayoutMap, MemorySpace, OneShotBufferize, AffineLoopInvariantCodeMotion, AffineExpandIndexOps, AffineVectorize, LinalgFoldIntoElementwise, LinalgFuseElementwise, LinalgGeneralize, LinalgInlineScalarOperands, LinalgMorph, MorphDirections, RiscvRegAlloc, ScfToCf, SymbolDce, UbToLlvm, VectorToLlvm, VectorToLlvmOptions,
 };
 
@@ -62,7 +62,7 @@ struct Cli {
 
 /// 可以单独作为选项给出的 pass：（名字，说明）。名字也是 clap 的参数名，选项写在 `=` 后（`k=v` 以空格分隔），
 /// 如 `--canonicalize="region-simplify=aggressive"`、`--convert-func-to-llvm="index-bitwidth=32"`
-const PASSES: [(&str, &str); 40] = [
+const PASSES: [(&str, &str); 41] = [
     ("canonicalize", "规范化（选项 region-simplify=normal|aggressive）"),
     ("cse", "公共子表达式消除"),
     ("dce", "死代码消除"),
@@ -88,6 +88,7 @@ const PASSES: [(&str, &str); 40] = [
     ("convert-llvm-to-riscv", "llvm → riscv 选指令"),
     ("convert-llvm-to-aarch64", "llvm → aarch64 选指令"),
     ("symbol-dce", "删掉没人引用的可丢弃符号"),
+    ("drop-equivalent-buffer-results", "去掉与参数等价的缓冲区返回值（选项 modify-public-functions）"),
     ("inline", "内联函数调用（选项 default-pipeline=canonicalize|空、max-iterations=N、inlining-threshold=N）"),
     ("loop-invariant-code-motion", "把循环里与循环无关的纯 op 提到循环前面"),
     ("sccp", "稀疏条件常量传播"),
@@ -271,6 +272,16 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
         "convert-llvm-to-riscv" => no_opts(&kv).map(|()| Box::new(LlvmToRiscv::new()) as Box<dyn Pass>),
         "convert-llvm-to-aarch64" => no_opts(&kv).map(|()| Box::new(LlvmToAarch64::new()) as Box<dyn Pass>),
         "symbol-dce" => no_opts(&kv).map(|()| Box::new(SymbolDce::new()) as Box<dyn Pass>),
+        "drop-equivalent-buffer-results" => {
+            let mut modify = false;
+            for (k, v) in kv {
+                match k {
+                    "modify-public-functions" => modify = flag(v).ok_or_else(|| format!("{name} 的 {k} 应是 true / false：{v}"))?,
+                    _ => return Err(format!("{name} 没有选项 {k}")),
+                }
+            }
+            Ok(Box::new(DropEquivalentBufferResults::new(modify)) as Box<dyn Pass>)
+        }
         "linalg-generalize-named-ops" => no_opts(&kv).map(|()| Box::new(LinalgGeneralize::new()) as Box<dyn Pass>),
         "linalg-specialize-generic-ops" => no_opts(&kv).map(|()| Box::new(LinalgMorph::specialize()) as Box<dyn Pass>),
         "linalg-inline-scalar-operands" => no_opts(&kv).map(|()| Box::new(LinalgInlineScalarOperands::new()) as Box<dyn Pass>),
@@ -292,6 +303,7 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
                 match k {
                     "copy-before-write" => o.copy_before_write = flag(v),
                     "dialect-filter" => o.dialect_filter = v.split(',').filter(|d| !d.is_empty()).map(String::from).collect(),
+                    "no-analysis-func-filter" => o.no_analysis_funcs = v.split(',').filter(|d| !d.is_empty()).map(String::from).collect(),
                     "bufferize-function-boundaries" => o.function_boundaries = flag(v),
                     "unknown-type-conversion" => o.unknown_layout = layout(v)?,
                     "function-boundary-type-conversion" => o.function_layout = layout(v)?,
@@ -303,11 +315,13 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
                     "must-infer-memory-space" | "use-encoding-for-memory-space" => {}
                     "test-analysis-only" => o.test_analysis_only = flag(v),
                     "check-parallel-regions" => o.check_parallel_regions = flag(v),
+                    "analysis-fuzzer-seed" => o.fuzzer_seed = v.parse().map_err(|_| format!("analysis-fuzzer-seed 不是整数：{v}"))?,
                     "analysis-heuristic" => {
                         o.heuristic = match v {
                             "bottom-up" => Heuristic::BottomUp,
                             "top-down" => Heuristic::TopDown,
                             "bottom-up-from-terminators" => Heuristic::BottomUpFromTerminators,
+                            "fuzzer" => Heuristic::Fuzzer,
                             _ => return Err(format!("one-shot-bufferize 不支持分析顺序 {v}")),
                         }
                     }
