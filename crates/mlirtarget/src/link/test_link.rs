@@ -149,6 +149,51 @@ fn start_programs() {
     dump("ours_start_riscv64", &l);
 }
 
+/// 链接脚本：地址、对齐、符号赋值、`PROVIDE`（没人引用的不定义）、`/DISCARD/`、`ENTRY`、孤儿节（`.rodata`）插位
+#[test]
+fn script_layout() {
+    let script = "
+        ENTRY(_start)
+        SECTIONS {
+          . = 0x80000000;
+          .text : { *(.text.start) *(.text*) }
+          . = ALIGN(0x1000);
+          .data : { *(.data*) *(.sdata*) LONG(0x12345678) }
+          .bss (NOLOAD) : { *(.bss*) *(COMMON) }
+          /DISCARD/ : { *(.comment) }
+          . = ALIGN(16);
+          . = . + 0x1000;
+          __stack_top = .;
+          PROVIDE(unused_sym = 1);
+        }";
+    let mut l = Linker::new(Riscv::rv64(0));
+    l.add_object("start.o", &program("riscv64", false)).unwrap();
+    l.script(script).unwrap();
+    let e = link(&l).unwrap();
+    assert_eq!(e.entry, e.sym("_start"));
+    assert!((0x8000_0000..0x8000_0100).contains(&e.entry), ".text 从脚本给的地址起，入口取 ENTRY");
+    let auipc = i64::from(e.u32_at(e.entry + 4) as i32 >> 12) << 12;
+    let lo = i64::from(e.u32_at(e.entry + 8) as i32 >> 20);
+    assert_eq!(e.entry as i64 + 4 + auipc + lo, e.sym("ptr") as i64);
+    let ptr = e.sym("ptr");
+    let data = e.phdrs.iter().find(|p| p.0 == 1 && p.1 & 2 != 0).unwrap().3;
+    assert_eq!(data % 0x1000, 0, ".data 在 ALIGN(0x1000) 之后");
+    assert!((data..data + 0x100).contains(&ptr));
+    assert_eq!(rd(e.at(ptr, 8), 0, 8), e.sym("msg"));
+    // 同 lld 的 findOrphanPos：.rodata 与 .text 最相近、rank 比它小，插在它前面（`. = 地址` 之后）
+    assert!(e.sym("msg") == 0x8000_0000 && e.sym("msg") < e.entry, "孤儿 .rodata 插在 .text 前");
+    let top = e.sym("__stack_top");
+    assert_eq!(top % 16, 0);
+    assert!(top >= ptr + 0x1000);
+    assert!(!e.symbols.contains_key("unused_sym"), "没人引用的 PROVIDE 不定义");
+    let loads: Vec<_> = e.phdrs.iter().filter(|p| p.0 == 1).collect();
+    assert!(loads.iter().all(|p| p.3 % 0x1000 == p.2 % 0x1000));
+    assert_eq!(loads[0].3, 0x8000_0000, "文件头不进段");
+    // LONG 数据项紧跟 .data 的输入节
+    let data_end = loads.iter().find(|p| p.1 & 2 != 0).map(|p| p.3 + p.4).unwrap();
+    assert_eq!(e.u32_at(data_end - 4), 0x1234_5678);
+}
+
 /// 与 musl 静态链接（需要 `MLIRTARGET_MUSL=<目录>`，目录下是 `<aarch64|x86_64|x86|riscv64>/usr/lib/{crt1.o,crti.o,crtn.o,libc.a}`）
 #[test]
 fn musl_programs() {

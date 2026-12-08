@@ -5,6 +5,8 @@
 #   ref ：mlir-opt（降到 llvm，index 32 位）→ mlir-translate → llc
 # 编成目标文件，与 progs/<名>_driver.c（容器里 gcc 编，裸机、不用 libc）、start.c、libgcc（i64 除法等）链接，
 # 在 qemu-riscv32 里跑，比对输出。
+#   lds ：ours 的目标文件改用 ulang 自带的链接器按 link.ld 链接；布局（各节的类型、地址、偏移、大小与各 PT_LOAD）先与
+#         ld.lld --no-relax 按同一脚本链接的比对，再跑。KEEP=1 留下中间文件
 # 需要：ulang（ULANG，缺省 target/release/ulang）、~/llvm-project 的 mlir-opt / mlir-translate（MLIR_BIN）、llc（LLVM_BIN）、ld.lld（LLD）、docker 镜像 mliruno-cross。
 # 参数：要跑的程序名（缺省全部）。ABI=ilp32 / ilp32f / ilp32d（缺省）选调用约定（各方一起换）。
 set -e
@@ -17,7 +19,7 @@ lld=${LLD:-$HOME/llvm-project/build/bin/ld.lld}
 names=${*:-$(cd "$here/progs" && ls *.mlir | sed 's/\.mlir$//')}
 names=$(echo $names)
 out=$(mktemp -d)
-trap 'rm -rf "$out"' EXIT
+trap '[ -n "$KEEP" ] && echo "留下 $out" || rm -rf "$out"' EXIT
 ib=index-bitwidth=32
 abi=${ABI:-ilp32d}
 # libgcc 取与调用约定相符的 multilib（工具链没有 rv32imafdc 的 ilp32 / ilp32f）
@@ -44,12 +46,24 @@ for n in $names; do
     for v in ref_$n $n ll_$n; do
         [ -f "$out/$v.o" ] && { "$lld" -static -e _start -o "$out/x_$v" "$out/start.o" "$out/${n}_driver.o" "$out/$v.o" "$out/libgcc.a" || echo "链接失败：$v"; }
     done
+    if [ -f "$out/$n.o" ]; then
+        set -- "$out/start.o" "$out/${n}_driver.o" "$out/$n.o" "$out/libgcc.a"
+        "$ulang" -target riscv32 -march=rv32imafdc -mabi=$abi -T "$here/link.ld" "$@" -o "$out/x_lds_$n" || echo "链接失败：lds_$n"
+        # 自带链接器还不做链接松弛
+        "$lld" -static --no-relax -T "$here/link.ld" "$@" -o "$out/lld_lds_$n"
+        layout() { "$llvm_bin/llvm-readelf" -S -l --wide "$1" | sed 's/^ *\[ *[0-9]*\] //' | awk '/^\./ && $0 ~ / A/ { print $1, $2, $3, $4, $5 } /^ *LOAD/ { print "LOAD", $2, $3, $5, $6, $7 }'; }
+        layout "$out/lld_lds_$n" > "$out/lds_exp"
+        [ -f "$out/x_lds_$n" ] && layout "$out/x_lds_$n" > "$out/lds_got"
+        if [ -f "$out/x_lds_$n" ] && ! diff "$out/lds_exp" "$out/lds_got" > "$out/lds_$n.diff"; then
+            echo "布局与 ld.lld 不同：lds_$n"; head -20 "$out/lds_$n.diff"
+        fi
+    fi
 done
 (cd "$out" && tar cf - x_*) | docker run --rm -i mliruno-cross sh -c '
     mkdir /w && cd /w && tar xf - && fail=0
     for n in '"$names"'; do
         qemu-riscv32 ./x_ref_$n > exp.txt 2>&1; echo "exit $?" >> exp.txt
-        for v in $n ll_$n; do
+        for v in $n ll_$n lds_$n; do
             [ -f ./x_$v ] || { echo "FAIL $v（没编出来）"; fail=1; continue; }
             qemu-riscv32 ./x_$v > got.txt 2>&1; echo "exit $?" >> got.txt
             if cmp -s exp.txt got.txt; then echo "ok $v ($(wc -l < exp.txt) 行)"

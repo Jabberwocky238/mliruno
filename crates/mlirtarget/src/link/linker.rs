@@ -16,6 +16,7 @@ use std::io::{Cursor, Seek, Write};
 use super::LinkArch;
 use super::arch::RelocValue;
 use super::input::archive_members;
+use super::script::{LExpr, Script};
 use crate::elf::{SHF_ALLOC, SHF_TLS, SHN_ABS, SHN_COMMON, SHT_NOBITS, STB_GLOBAL, STB_LOCAL, STB_WEAK, STT_SECTION, STT_TLS};
 use crate::{ElfFile, ElfRel as Rel, Object, TargetError};
 
@@ -46,8 +47,10 @@ pub struct Linker {
     arch: Box<dyn LinkArch>,
     objects: Vec<ElfFile>,
     archives: Vec<Vec<ElfFile>>,
-    entry: String,
+    /// 入口符号：明确给的 > 脚本的 `ENTRY` > `_start`
+    entry: Option<String>,
     base: Option<u64>,
+    script: Option<Script>,
 }
 
 /// 全局符号的定义
@@ -156,6 +159,8 @@ impl Shdr {
     }
 }
 
+mod scripted;
+
 fn le(b: &mut Vec<u8>, v: u64, n: usize) {
     b.extend_from_slice(&v.to_le_bytes()[..n]);
 }
@@ -163,7 +168,7 @@ fn le(b: &mut Vec<u8>, v: u64, n: usize) {
 impl Linker {
     /// 链接到架构 `arch`；入口缺省为 `_start`
     pub fn new(arch: impl LinkArch + 'static) -> Self {
-        Self { arch: Box::new(arch), objects: Vec::new(), archives: Vec::new(), entry: "_start".into(), base: None }
+        Self { arch: Box::new(arch), objects: Vec::new(), archives: Vec::new(), entry: None, base: None, script: None }
     }
 
     /// 加一个本仓库的目标文件（按同一架构写成 ELF 再读入）
@@ -190,8 +195,15 @@ impl Linker {
 
     /// 入口符号
     pub fn entry(&mut self, name: &str) -> &mut Self {
-        self.entry = name.into();
+        self.entry = Some(name.into());
         self
+    }
+
+    /// 链接脚本（GNU ld / lld 的子集，见 `script.rs`）：输出节、地址、符号赋值按脚本排，脚本没提到的节按名字归并后
+    /// 同 lld 插到最相近的输出节旁；给了脚本时装载地址（[`Self::base_address`]）不起作用
+    pub fn script(&mut self, text: &str) -> Result<&mut Self, TargetError> {
+        self.script = Some(Script::try_from(text)?);
+        Ok(self)
     }
 
     /// 装载地址（缺省 [`LinkArch::base_address`]）
@@ -204,8 +216,16 @@ impl Linker {
     pub fn link<W: Write + Seek>(&self, out: &mut W) -> Result<(), TargetError> {
         let mut s = Session { arch: &*self.arch, files: Vec::new(), globals: HashMap::new(), refs: HashMap::new(), comdats: HashSet::new(), discarded: HashSet::new() };
         s.resolve(&self.objects, &self.archives)?;
-        let image = s.layout(self.base.unwrap_or_else(|| self.arch.base_address()))?;
-        let entry = *image.symbols.get(&self.entry).ok_or_else(|| TargetError::new(format!("没有入口符号 `{}`", self.entry)))?;
+        let image = match &self.script {
+            Some(script) => s.layout_script(script)?,
+            None => s.layout(self.base.unwrap_or_else(|| self.arch.base_address()))?,
+        };
+        let script_entry = self.script.as_ref().and_then(|sc| match &sc.entry {
+            Some(LExpr::Sym(n)) => Some(n.as_str()),
+            _ => None,
+        });
+        let name = self.entry.as_deref().or(script_entry).unwrap_or("_start");
+        let entry = *image.symbols.get(name).ok_or_else(|| TargetError::new(format!("没有入口符号 `{name}`")))?;
         s.write(&image, entry, out)
     }
 }
@@ -233,9 +253,32 @@ struct Image {
     /// 全局符号所在的输出节（`None` 为绝对）、类型、大小
     symbol_info: HashMap<String, (Option<usize>, u8, u64)>,
     got: Option<(usize, HashMap<GotKey, usize>)>,
-    /// 段：（起始偏移, 起始地址, 文件内结束偏移, 内存结束地址）
-    segments: [Option<(u64, u64, u64, u64)>; 3],
+    /// 各 `PT_LOAD`
+    segments: Vec<Seg>,
     headers: u64,
+    /// 脚本里的数据项（`LONG` 等）：（输出节, 偏移, 字节）
+    fills: Vec<(usize, u64, Vec<u8>)>,
+}
+
+/// 一个 `PT_LOAD`
+#[derive(Debug, Clone, Copy)]
+struct Seg {
+    off: u64,
+    addr: u64,
+    filesz: u64,
+    memsz: u64,
+    /// `PF_R` 4 / `PF_W` 2 / `PF_X` 1
+    flags: u32,
+}
+
+/// 链接器补的符号的取值依据
+struct Bounds {
+    base: u64,
+    /// 可写段的起点
+    rw_start: u64,
+    text_end: u64,
+    data_end: u64,
+    end: u64,
 }
 
 impl<'l> Session<'l> {
@@ -367,17 +410,7 @@ impl<'l> Session<'l> {
                 commons.insert(name.clone(), (o, at, size));
             }
         }
-        // GOT：槽 0 留空，其余每个用到 GOT 的符号一槽
-        let mut slots: HashMap<GotKey, usize> = HashMap::new();
-        for (&(fi, si), _) in place.iter().collect::<BTreeMap<_, _>>() {
-            for r in self.files[fi].relocs(si)? {
-                if a.uses_got(r.r_type) {
-                    let key = self.got_key(fi, &r);
-                    let n = slots.len() + 1;
-                    slots.entry(key).or_insert(n);
-                }
-            }
-        }
+        let slots = self.got_slots(&place)?;
         let got = if !slots.is_empty() || self.refs.contains_key("_GLOBAL_OFFSET_TABLE_") {
             let o = get_out(&mut outs, ".got", SHT_PROGBITS, SHF_ALLOC | SHF_WRITE);
             outs[o].size = (slots.len() as u64 + 1) * word;
@@ -423,6 +456,26 @@ impl<'l> Session<'l> {
             }
             *slot = Some((start.0, start.1, off, addr));
         }
+        let rw_start = segments[2].map_or(base + headers, |s| s.1);
+        let text_end = segments[1].map_or(base + headers, |s| s.3);
+        let (data_end, end) = segments[2].map_or((rw_start, rw_start), |s| (s.1 + (s.2 - s.0), s.3));
+        let bounds = Bounds { base, rw_start, text_end, data_end, end };
+        let segments = segments
+            .iter()
+            .enumerate()
+            .filter_map(|(seg, s)| s.map(|(off, addr, end_off, end_addr)| Seg { off, addr, filesz: end_off - off, memsz: end_addr - addr, flags: [4, 5, 6][seg] }))
+            .collect();
+        let commons = commons.into_iter().map(|(n, (o, at, _))| (n, (o, at))).collect();
+        self.finish(Image { outs, place, symbols: HashMap::new(), symbol_info: HashMap::new(), got, segments, headers, fills: Vec::new() }, &commons, &bounds, HashMap::new())
+    }
+
+    /// 定好地址后：全局符号的地址（含 COMMON `commons`：名字 →（输出节, 偏移）、脚本赋值 `script_syms`）、只在被引用而又没
+    /// 定义时补的链接器符号（取值依据 `b`）；还有强引用没定义就报错
+    fn finish(&self, mut img: Image, commons: &HashMap<String, (usize, u64)>, b: &Bounds, script_syms: HashMap<String, u64>) -> Result<Image, TargetError> {
+        let outs = &img.outs;
+        let place = &img.place;
+        let got = &img.got;
+        let base = b.base;
         // 全局符号的地址
         let mut symbols = HashMap::new();
         let mut symbol_info = HashMap::new();
@@ -440,8 +493,8 @@ impl<'l> Session<'l> {
                         (outs[o].addr + at + s.value, (Some(o), s.kind, s.size))
                     }
                 }
-                Def::Common { .. } => {
-                    let (o, at, size) = commons[name];
+                Def::Common { size, .. } => {
+                    let (o, at) = commons[name];
                     (outs[o].addr + at, (Some(o), 1, size))
                 }
             };
@@ -451,21 +504,24 @@ impl<'l> Session<'l> {
         // 链接器提供的符号
         let find = |n: &str| outs.iter().position(|s| s.name == n);
         let bounds = |n: &str| find(n).map(|o| (outs[o].addr, outs[o].addr + outs[o].size));
-        let rw_start = segments[2].map_or(base + headers, |s| s.1);
+        let rw_start = b.rw_start;
+        for (n, v) in script_syms {
+            symbol_info.insert(n.clone(), (None, 0, 0));
+            symbols.insert(n, v);
+        }
         let mut provide: Vec<(&str, u64)> = Vec::new();
         for p in ["preinit_array", "init_array", "fini_array"] {
             let (s, e) = bounds(&format!(".{p}")).unwrap_or((rw_start, rw_start));
             provide.push((if p == "preinit_array" { "__preinit_array_start" } else if p == "init_array" { "__init_array_start" } else { "__fini_array_start" }, s));
             provide.push((if p == "preinit_array" { "__preinit_array_end" } else if p == "init_array" { "__init_array_end" } else { "__fini_array_end" }, e));
         }
-        if let Some((o, _)) = &got {
+        if let Some((o, _)) = got {
             provide.push(("_GLOBAL_OFFSET_TABLE_", outs[*o].addr));
         }
         provide.push(("__global_pointer$", bounds(".sdata").map_or(rw_start, |b| b.0) + 0x800));
         provide.push(("__ehdr_start", base));
         provide.push(("__executable_start", base));
-        let text_end = segments[1].map_or(base + headers, |s| s.3);
-        let (data_end, end) = segments[2].map_or((rw_start, rw_start), |s| (s.1 + (s.2 - s.0), s.3));
+        let (text_end, data_end, end) = (b.text_end, b.data_end, b.end);
         for (n, v) in [("_etext", text_end), ("etext", text_end), ("_edata", data_end), ("edata", data_end), ("_end", end), ("end", end)] {
             provide.push((n, v));
         }
@@ -483,7 +539,24 @@ impl<'l> Session<'l> {
             let list: Vec<String> = missing.iter().take(10).map(|(n, f)| format!("`{n}`（{}）", self.files[*f].name())).collect();
             return Err(TargetError::new(format!("未定义的符号：{}", list.join("、"))));
         }
-        Ok(Image { outs, place, symbols, symbol_info, got, segments, headers })
+        img.symbols = symbols;
+        img.symbol_info = symbol_info;
+        Ok(img)
+    }
+
+    /// GOT：槽 0 留空，其余每个用到 GOT 的符号（放进来的节 `place` 里的重定位）一槽
+    fn got_slots(&self, place: &HashMap<(usize, usize), (usize, u64)>) -> Result<HashMap<GotKey, usize>, TargetError> {
+        let mut slots: HashMap<GotKey, usize> = HashMap::new();
+        for (&(fi, si), _) in place.iter().collect::<BTreeMap<_, _>>() {
+            for r in self.files[fi].relocs(si)? {
+                if self.arch.uses_got(r.r_type) {
+                    let key = self.got_key(fi, &r);
+                    let n = slots.len() + 1;
+                    slots.entry(key).or_insert(n);
+                }
+            }
+        }
+        Ok(slots)
     }
 
     fn got_key(&self, fi: usize, r: &Rel) -> GotKey {
@@ -522,7 +595,7 @@ impl<'l> Session<'l> {
         let mut bufs: Vec<Vec<u8>> = img
             .outs
             .iter()
-            .map(|s| if s.nobits { Vec::new() } else { vec![if s.seg == 1 { a.code_fill() } else { 0 }; s.size as usize] })
+            .map(|s| if s.nobits { Vec::new() } else { vec![if s.flags & SHF_EXECINSTR != 0 { a.code_fill() } else { 0 }; s.size as usize] })
             .collect();
         let placed: BTreeMap<_, _> = img.place.iter().map(|(k, v)| (*k, *v)).collect();
         for (&(fi, si), &(o, at)) in &placed {
@@ -535,6 +608,10 @@ impl<'l> Session<'l> {
                     bufs[o][at..at + bytes.len()].copy_from_slice(bytes);
                 }
             }
+        }
+        for (o, at, bytes) in &img.fills {
+            let at = *at as usize;
+            bufs[*o][at..at + bytes.len()].copy_from_slice(bytes);
         }
         // GOT 槽
         let got_base = img.got.as_ref().map_or(0, |(o, _)| img.outs[*o].addr);
@@ -679,11 +756,8 @@ impl<'l> Session<'l> {
 
         // 文件头与程序头
         let mut phdrs: Vec<(u32, u32, u64, u64, u64, u64, u64)> = Vec::new();
-        for (seg, s) in img.segments.iter().enumerate() {
-            if let Some((off, addr, end_off, end_addr)) = *s {
-                let flags = [4, 5, 6][seg];
-                phdrs.push((1, flags, off, addr, end_off - off, end_addr - addr, a.page_size()));
-            }
+        for s in &img.segments {
+            phdrs.push((1, s.flags, s.off, s.addr, s.filesz, s.memsz, a.page_size()));
         }
         phdrs.push((0x6474_E551, 6, 0, 0, 0, 0, 16)); // PT_GNU_STACK：栈不可执行
         let mut h = vec![0x7F, b'E', b'L', b'F', if c64 { 2 } else { 1 }, 1, 1, a.os_abi()];

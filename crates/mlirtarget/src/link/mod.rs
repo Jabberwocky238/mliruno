@@ -5,6 +5,7 @@ mod arch;
 mod input;
 mod linker;
 mod riscv;
+mod script;
 mod x86;
 
 #[cfg(test)]

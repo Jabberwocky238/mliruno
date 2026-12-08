@@ -14,7 +14,7 @@
 //! 后端 dylib 依次找 `ULANG_RUSTC_BACKEND`、ulang 所在目录、仓库里 `exts/rustc_codegen_mliruno/target/{release,debug}`。
 //!
 //! 选项照 clang：`-o`、`-c`、`-S`、`-target <三元组>` / `--target=<三元组>`、`-march=`（RISC-V 扩展）、
-//! `-L<目录>`、`-l<名字>`、`-e <入口>`、`-nostdlib`（总是如此，接受后忽略）、`-O<n>`（接受后忽略）、
+//! `-L<目录>`、`-l<名字>`、`-e <入口>`、`-T <链接脚本>`、`-nostdlib`（总是如此，接受后忽略）、`-O<n>`（接受后忽略）、
 //! `-fno-integrated-as` 等未知的 `-f*` / `-W*` 忽略。
 
 use std::fs;
@@ -51,7 +51,8 @@ const HELP: &str = "\
   -mabi=<abi>        RISC-V 调用约定：ilp32、ilp32f、ilp32d、lp64、lp64f、lp64d（缺省按 -march 的 F / D）
   -L<目录>           库搜索目录
   -l<名字>           链接 lib<名字>.a
-  -e <符号>          入口符号（缺省 _start）
+  -e <符号>          入口符号（缺省：链接脚本的 ENTRY，再缺省 _start）
+  -T <脚本>          链接脚本（GNU ld / lld 的子集：ENTRY、SECTIONS、`.`、ALIGN、/DISCARD/、赋值、PROVIDE）
   -nostdlib          （总是如此）
   -O<n>              .rs 交给 rustc -O；其余暂不起作用
   --help             显示帮助
@@ -77,6 +78,8 @@ struct Options {
     /// 输入：文件，或 `-l` 给出的库名（保持命令行顺序）
     inputs: Vec<Input>,
     entry: Option<String>,
+    /// `-T`
+    script: Option<PathBuf>,
     /// `-emit-llvm`
     emit_llvm: bool,
     /// `-O<n>`，n > 0
@@ -99,6 +102,7 @@ impl Options {
             lib_dirs: Vec::new(),
             inputs: Vec::new(),
             entry: None,
+            script: None,
             emit_llvm: false,
             optimize: false,
         };
@@ -113,6 +117,7 @@ impl Options {
                 "-o" => o.output = Some(value(&mut it, "-o")?),
                 "-target" | "--target" => o.triple = value(&mut it, "-target")?,
                 "-e" => o.entry = Some(value(&mut it, "-e")?),
+                "-T" => o.script = Some(value(&mut it, "-T")?.into()),
                 "-L" => o.lib_dirs.push(value(&mut it, "-L")?.into()),
                 "-l" => o.inputs.push(Input::Lib(value(&mut it, "-l")?)),
                 "-nostdlib" | "-static" | "-ffreestanding" | "-g" | "-v" => {}
@@ -121,6 +126,7 @@ impl Options {
                 _ if a.starts_with("-mabi=") => o.mabi = Some(a["-mabi=".len()..].to_string()),
                 _ if a.starts_with("-o") && a.len() > 2 => o.output = Some(a[2..].to_string()),
                 _ if a.starts_with("-L") => o.lib_dirs.push(a[2..].into()),
+                _ if a.starts_with("-T") && a.len() > 2 => o.script = Some(a[2..].into()),
                 _ if a.starts_with("-l") => o.inputs.push(Input::Lib(a[2..].to_string())),
                 _ if a.starts_with("-O") => o.optimize = a != "-O0",
                 _ if a.starts_with("-f") || a.starts_with("-W") || a.starts_with("-m") || a.starts_with("-std=") => {}
@@ -689,6 +695,10 @@ fn run(o: &Options) -> Result<(), String> {
     }
     if let Some(e) = &o.entry {
         linker.entry(e);
+    }
+    if let Some(p) = &o.script {
+        let text = fs::read_to_string(p).map_err(|e| format!("读 {} 失败：{e}", p.display()))?;
+        linker.script(&text).map_err(|e| format!("{}: {e}", p.display()))?;
     }
     let out = PathBuf::from(o.output.as_deref().unwrap_or("a.out"));
     let mut bytes = Cursor::new(Vec::new());
