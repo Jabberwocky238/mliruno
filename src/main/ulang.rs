@@ -3,7 +3,7 @@
 //! | 输入 | 处理 |
 //! | --- | --- |
 //! | `.rs` | rustc 做前端、mliruno 的 rustc 后端（`exts/rustc_codegen_mliruno`）把 MIR 翻成 llvm 方言；再 mem2reg、规范化、CSE、选指令（riscv64、aarch64）、寄存器分配 |
-//! | `.mlir` | 读入 IR；须已是目标方言（`func.func` 里是机器指令、`memref.global` 是数据） |
+//! | `.mlir` | 读入 IR：已是目标方言（`func.func` 里是机器指令、`memref.global` 是数据）的直接用；riscv32 / riscv64 上含 arith / index / cf / scf / func / memref 的先 scf→cf、直接选指令（`ArithToRiscv`）、寄存器分配 |
 //! | `.s` | 汇编：非 `.L` 开头的标签开始一个函数，`.globl` 标出全局符号 |
 //! | `.o` / `.a` | 只参与链接 |
 //!
@@ -26,13 +26,17 @@ use mliruno::context::{Context, Op};
 use mliruno::format::dialects::aarch64::Aarch64 as Aarch64Isa;
 use mliruno::format::dialects::builtin::BuiltinDialect;
 use mliruno::format::dialects::llvm::LlvmDialect;
+use mliruno::format::dialects::arith::ArithDialect;
+use mliruno::format::dialects::cf::CfDialect;
 use mliruno::format::dialects::func::{FuncDialect, FuncOp};
-use mliruno::format::dialects::memref::{GlobalOp, MemrefDialect};
+use mliruno::format::dialects::index::IndexDialect;
+use mliruno::format::dialects::memref::MemrefDialect;
+use mliruno::format::dialects::scf::ScfDialect;
 use mliruno::format::dialects::riscv::Riscv as RiscvIsa;
 use mliruno::format::dialects::x86::X86;
 use mliruno::format::{At, Dialect, Dialects, Exec, SsaCfg};
 use mliruno::moremath::ThreadMulti;
-use mliruno::pass::{Aarch64RegAlloc, Canonicalize, CommonSubexpressionElimination, LlvmToAarch64, LlvmToRiscv, Mem2Reg, PassCx, PassManager, RiscvRegAlloc};
+use mliruno::pass::{Aarch64RegAlloc, ArithToRiscv, Canonicalize, CommonSubexpressionElimination, LlvmToAarch64, LlvmToRiscv, Mem2Reg, PassCx, PassManager, RiscvRegAlloc, ScfToCf};
 use mliruno::target::{Aarch64, ElfArch, ElfWriter, I386, Layout, Linker, Object, ObjectBuilder, Riscv, X86_64};
 
 const HELP: &str = "\
@@ -173,7 +177,7 @@ impl Arch {
         }
     }
 
-    /// 读写这个架构要用的方言：机器指令方言 + `func.func` + `memref.global`，以及 `.rs` 经过的 builtin、llvm
+    /// 读写这个架构要用的方言：机器指令方言 + func、memref，`.rs` 经过的 builtin、llvm，`.mlir` 可带的 arith、index、cf、scf
     fn dialects(self, march: Option<&str>) -> Dialects {
         let mut d = Dialects::new();
         match self {
@@ -186,12 +190,12 @@ impl Arch {
                 d.add(ext.dialect(rv32));
             }
         }
-        let mut f = FuncDialect::default();
-        f.register_op::<FuncOp>();
-        d.add(f);
-        let mut m = MemrefDialect::default();
-        m.register_op::<GlobalOp>();
-        d.add(m);
+        d.add(FuncDialect::all());
+        d.add(MemrefDialect::all());
+        d.add(ArithDialect::all());
+        d.add(IndexDialect::all());
+        d.add(CfDialect::all());
+        d.add(ScfDialect::all());
         d.add(BuiltinDialect::all());
         d.add(LlvmDialect::all());
         d
@@ -403,7 +407,13 @@ impl<'d> Driver<'d> {
     /// 读入一个源文件（.mlir / .s；.rs 时 `src` 是 rustc 后端生成的 llvm 方言）成 IR
     fn load<'a>(&self, path: &Path, src: &'a str) -> Result<SsaCfg<'a>, String> {
         match ext(path) {
-            "mlir" => self.dialects.parse(self.ctx, src, self.exec).map_err(|e| format!("{}: {e}", path.display())),
+            "mlir" => {
+                let mut ssa = self.dialects.parse(self.ctx, src, self.exec).map_err(|e| format!("{}: {e}", path.display()))?;
+                if high_level(&ssa) {
+                    self.lower_high(path, &mut ssa)?;
+                }
+                Ok(ssa)
+            }
             "rs" => self.lower_llvm(path, src),
             "s" | "S" | "asm" => self.asm_to_ir(path, src),
             e => Err(format!("{}: 不认识的输入类型 `.{e}`", path.display())),
@@ -421,15 +431,22 @@ impl<'d> Driver<'d> {
         };
         let mut ssa = self.dialects.parse(self.ctx, src, self.exec).map_err(|e| err(&e))?;
         pm.run(PassCx::new(self.ctx, self.dialects), &mut ssa, self.exec).map_err(|e| err(&e))?;
-        let top = ssa.top();
-        let modules: Vec<_> = ssa.block(top).ops().filter(|&op| ssa.op(op).name() == "builtin.module").collect();
-        for m in modules {
-            if let Some(&body) = ssa.op(m).regions().first().and_then(|&r| ssa.region(r).blocks().first()) {
-                ssa.block_mut(body).splice(At::Before(m));
-            }
-            ssa.op_mut(m).erase();
-        }
+        flatten_modules(&mut ssa);
         Ok(ssa)
+    }
+
+    /// arith / index / cf / scf / func / memref → riscv 机器指令：scf→cf、直接选指令、寄存器分配；`module` 拆掉
+    fn lower_high(&self, path: &Path, ssa: &mut SsaCfg<'_>) -> Result<(), String> {
+        let err = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
+        let pm = PassManager::new().add(ScfToCf::new());
+        let pm = match self.arch {
+            Arch::Riscv64 { .. } => pm.add(ArithToRiscv::rv64()).add(RiscvRegAlloc::rv64()),
+            Arch::Riscv32 { .. } => pm.add(ArithToRiscv::rv32()).add(RiscvRegAlloc::rv32()),
+            _ => return Err(err(&"arith 等上游方言目前只能直接下降到 riscv32、riscv64")),
+        };
+        pm.run(PassCx::new(self.ctx, self.dialects), ssa, self.exec).map_err(|e| err(&e))?;
+        flatten_modules(ssa);
+        Ok(())
     }
 
     /// IR → 汇编文本（每个 `func.func` 一段，带 `.globl` 与标签）
@@ -654,6 +671,40 @@ fn run(o: &Options) -> Result<(), String> {
         fs::set_permissions(&out, fs::Permissions::from_mode(0o755)).map_err(|e| format!("设置 {} 权限失败：{e}", out.display()))?;
     }
     Ok(())
+}
+
+/// 顶层的 `builtin.module` 拆掉，内容放到顶层
+fn flatten_modules(ssa: &mut SsaCfg<'_>) {
+    let top = ssa.top();
+    let modules: Vec<_> = ssa.block(top).ops().filter(|&op| ssa.op(op).name() == "builtin.module").collect();
+    for m in modules {
+        if let Some(&body) = ssa.op(m).regions().first().and_then(|&r| ssa.region(r).blocks().first()) {
+            ssa.block_mut(body).splice(At::Before(m));
+        }
+        ssa.op_mut(m).erase();
+    }
+}
+
+/// IR 里有要先下降的上游方言 op（arith、index、cf、scf、func 的调用 / 返回、`memref.global` 以外的 memref）
+fn high_level(ssa: &SsaCfg<'_>) -> bool {
+    let mut stack = block_ops(ssa, ssa.top());
+    while let Some(o) = stack.pop() {
+        let n = ssa.op(o).name();
+        if n != "memref.global" && ["arith.", "index.", "cf.", "scf.", "memref.", "func.call", "func.return", "func.constant"].iter().any(|p| n.starts_with(p)) {
+            return true;
+        }
+        for &r in ssa.op(o).regions() {
+            for &b in ssa.region(r).blocks() {
+                stack.extend(block_ops(ssa, b));
+            }
+        }
+    }
+    false
+}
+
+/// 块里的 op
+fn block_ops(ssa: &SsaCfg<'_>, b: mliruno::context::BlockId) -> Vec<mliruno::context::OpId> {
+    ssa.block(b).ops().collect()
 }
 
 fn main() -> ExitCode {

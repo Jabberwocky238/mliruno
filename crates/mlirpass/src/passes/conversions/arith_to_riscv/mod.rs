@@ -23,12 +23,16 @@ mod memref;
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
-use mlircontext::{FunctionType, IntoStatic, OpId, Type};
-use mlirformat::dialects::{arith, func, index};
-use mlirformat::{Exec, SsaCfg};
+use alloc::string::String;
 
-use super::llvm_to_riscv::{RV32, RV64, apply_rules, block_args, dead_code};
-use super::{ReconcileUnrealizedCasts, Split};
+use mlircontext::{Attribute, FunctionType, IntoStatic, OpId, Type};
+use mlirformat::dialects::riscv::{self, Hi20};
+use mlirformat::dialects::memref::GlobalOp;
+use mlirformat::dialects::{arith, func, index};
+use mlirformat::{At, Cursor, Exec, SsaCfg};
+
+use super::llvm_to_riscv::{F64_POOL, RV32, RV64, apply_rules, block_args, dead_code};
+use super::{Build, ReconcileUnrealizedCasts, Split};
 use crate::{Behaviors, Pass, PassCx, PassError, Rewriter, RuleTable};
 
 /// arith / index / cf / func → riscv 选指令
@@ -93,6 +97,7 @@ impl ArithToRiscv {
             self.body(pass, cx, ssa, root)?;
             if outer {
                 signature(ssa, root);
+                const_pool(cx, ssa, root);
             }
             return Ok(());
         }
@@ -105,6 +110,7 @@ impl ArithToRiscv {
                 ssa.op_mut(f).erase();
             } else {
                 signature(ssa, f);
+                const_pool(cx, ssa, f);
             }
         }
         Ok(())
@@ -136,6 +142,39 @@ impl ArithToRiscv {
 /// 本转换的源方言的 op
 fn is_source(name: &str) -> bool {
     name != "memref.global" && ["arith.", "index.", "cf.", "memref.", "func.call", "func.return", "func.constant"].iter().any(|p| name.starts_with(p))
+}
+
+/// 函数 `f` 用到的常量池（[`F64_POOL`]）里还没有的全局量，补在 `f` 之前：`memref.global "private" constant`，
+/// 初值为小端的十六进制块
+fn const_pool(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, f: OpId) {
+    let Some(parent) = ssa.op(f).parent_block() else { return };
+    let mut have: Vec<String> = ssa.block(parent).ops().filter_map(|o| ssa.op(o).get::<GlobalOp>().map(|g| g.sym_name)).collect();
+    let mut want = Vec::new();
+    for o in Split::ops_within(ssa, f, &[]) {
+        let Some(a) = ssa.op(o).get::<riscv::Auipc>() else { continue };
+        let Hi20::Symbol(s) = a.imm else { continue };
+        if s.name.starts_with(F64_POOL) && !have.iter().any(|h| **h == *s.name) {
+            have.push(String::from(&*s.name));
+            want.push(String::from(&*s.name));
+        }
+    }
+    let mut b = Build::new(ssa, cx.dialects());
+    for name in want {
+        let Ok(bits) = u64::from_str_radix(&name[F64_POOL.len()..], 16) else { continue };
+        let hex: String = bits.to_le_bytes().iter().map(|x| alloc::format!("{x:02X}")).collect();
+        b.op(
+            &GlobalOp {
+                sym_name: name,
+                sym_visibility: Some(String::from("private")),
+                type_: Cursor::fixed_type("memref<1xf64>"),
+                initial_value: Some(Attribute::Builtin { name: "dense".into(), body: alloc::format!("<\"0x{hex}\">").into(), ty: None }),
+                constant: true,
+                alignment: Some(Attribute::Int { lit: "8".into(), ty: Some(Type::int(64)) }),
+                ..Default::default()
+            },
+            At::Before(f),
+        );
+    }
 }
 
 /// 函数头：签名换成入口块参数的类型、没有结果

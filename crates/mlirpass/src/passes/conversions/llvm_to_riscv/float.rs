@@ -7,7 +7,7 @@
 //! - 整数的值约定见 `emit.rs`（符号扩展）：`fcvt.wu.*`、`fmv.x.w` 的结果本就符号扩展，正合约定。
 //! - `frem` 等要调库函数的不在这里（规则不匹配）。
 //! - 与源方言无关的部分（[`fbinary`]、[`fcmp`]、[`int_to_fp`] …）也给 `arith_to_riscv` 用；RV32（ilp32d）上
-//!   `f64` 与通用寄存器之间不能 `fmv`，常量只做 `f32` 或 32 位整数能精确表示的（`fcvt.d.s` / `fcvt.d.w`）。
+//!   `f64` 与通用寄存器之间不能 `fmv`，常量用 `fcvt.d.s` / `fcvt.d.w`（`f32` 或 32 位整数能精确表示的）或常量池。
 
 use mlircontext::{Attribute, OpId, ValueId};
 use mlirformat::dialects::llvm::{self, FCmpPredicate};
@@ -397,8 +397,11 @@ impl<'a> Rule<'a> for FConstant {
     }
 }
 
+/// RV32 上 `f64` 常量池里的全局量的名字前缀：后接 16 位十六进制的位（`__mliruno_f64_3fb999999999999a`）
+pub(in super::super) const F64_POOL: &str = "__mliruno_f64_";
+
 /// 浮点常量：位放进通用寄存器再 `fmv`（0 直接用 `x0`）。RV32 的 `f64` 不能 `fmv.d.x`：`f32` 能精确表示的
-/// 经 `fcvt.d.s`，32 位整数能精确表示的经 `fcvt.d.w`，其余不做（返回 `false`）
+/// 经 `fcvt.d.s`，32 位整数能精确表示的经 `fcvt.d.w`，其余从常量池读（[`F64_POOL`]）
 pub(in super::super) fn fconstant(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, value: &Attribute<'_>, res: &mlircontext::Type<'_>) -> bool {
     let double = match Class::of(res) {
         Some(Class::F32) => false,
@@ -418,7 +421,10 @@ pub(in super::super) fn fconstant(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32
             let s = e.v(&riscv::FmvWX { rs1: i, ..Default::default() });
             e.v(&riscv::FcvtDS { rs1: s, ..Default::default() })
         } else {
-            return false;
+            // 常量池：`auipc` + `fld %pcrel_lo`，池里的全局量由选指令 pass 在函数外补上（见 [`F64_POOL`]）
+            let name = alloc::format!("{F64_POOL}{:016x}", bits as u64);
+            let hi = e.v(&riscv::Auipc { imm: riscv::Hi20::Symbol(riscv::Symbol { name: name.into(), addend: 0 }), ..Default::default() });
+            e.v(&riscv::Fld { rs1: hi, offset: riscv::Lo12::PcrelLo(hi), ..Default::default() })
         }
     } else {
         let x = if bits == 0 { e.zero() } else { e.li(bits) };

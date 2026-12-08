@@ -1,4 +1,6 @@
-//! `RiscvRegAlloc`：riscv 方言（RV64，LP64D）的寄存器分配与栈帧，跑在 [`LlvmToRiscv`](crate::LlvmToRiscv) 之后。
+//! `RiscvRegAlloc`：riscv 方言的寄存器分配与栈帧，跑在选指令（[`LlvmToRiscv`](crate::LlvmToRiscv)、
+//! [`ArithToRiscv`](crate::ArithToRiscv)）之后。RV64（LP64D，[`RiscvRegAlloc::rv64`]）与 RV32（ilp32d，[`RiscvRegAlloc::rv32`]）
+//! 只差在整数的存取（`ld` / `sd` 与 `lw` / `sw`）和常量的拼法（`addiw` 与 `addi`）；溢出槽一律 8 字节（RV32 上 `f64` 也要 8 字节）。
 //! 步骤见 `regalloc.rs`（分配交给 regalloc2）；这里是 riscv 的寄存器表、op 角色与发射：
 //!
 //! - 预处理：`auipc` 在每个使用者前重算一份（结果放 `t3`），`%pcrel_lo` 配对的是紧挨着的那份；原来的删掉。
@@ -21,12 +23,31 @@ use super::regalloc::{self, ClassRegs, Cursor, Cx, Isa, MachineOp, RegFile, Role
 use crate::{Pass, PassCx, PassError};
 
 /// riscv 的寄存器分配与栈帧
-#[derive(Default)]
-pub struct RiscvRegAlloc;
+pub struct RiscvRegAlloc {
+    rv32: bool,
+}
+
+impl Default for RiscvRegAlloc {
+    /// RV64
+    fn default() -> Self {
+        Self::rv64()
+    }
+}
 
 impl RiscvRegAlloc {
+    /// RV64（同 [`RiscvRegAlloc::rv64`]）
     pub fn new() -> Self {
-        Self
+        Self::rv64()
+    }
+
+    /// RV64，LP64D
+    pub fn rv64() -> Self {
+        Self { rv32: false }
+    }
+
+    /// RV32，ilp32d
+    pub fn rv32() -> Self {
+        Self { rv32: true }
     }
 }
 
@@ -36,7 +57,7 @@ impl Pass for RiscvRegAlloc {
     }
 
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
-        regalloc::run(ssa, cx.dialects(), op, &Riscv::new()).map_err(|e| PassError::new(self.name(), e))
+        regalloc::run(ssa, cx.dialects(), op, &Riscv::new(self.rv32)).map_err(|e| PassError::new(self.name(), e))
     }
 }
 
@@ -67,12 +88,14 @@ const ADDR: u8 = 31;
 /// `auipc` 重算用的寄存器（t3）
 const AUIPC: u8 = 28;
 
-/// `t6 = v`（|v| < 2^31）
-fn li(cx: &mut Cx<'_, '_>, c: &mut Cursor, v: i64) -> ValueId {
+/// `t6 = v`（|v| < 2^31）：`lui` + `addiw`（RV32 为 `addi`）
+fn li(cx: &mut Cx<'_, '_>, c: &mut Cursor, v: i64, rv32: bool) -> ValueId {
     let lo = (v << 52) >> 52;
     let hi = ((v - lo) >> 12) & 0xF_FFFF;
     let mut r = cx.val(c, &riscv::Lui { rd: Gpr::x(ADDR), imm: Hi20::Imm(hi) });
-    if lo != 0 {
+    if lo != 0 && rv32 {
+        r = cx.val(c, &riscv::Addi { rs1: r, rd: Gpr::x(ADDR), imm: Lo12::Imm(lo) });
+    } else if lo != 0 {
         r = cx.val(c, &riscv::Addiw { rs1: r, rd: Gpr::x(ADDR), imm: Lo12::Imm(lo) });
     }
     r
@@ -81,15 +104,16 @@ fn li(cx: &mut Cx<'_, '_>, c: &mut Cursor, v: i64) -> ValueId {
 /// riscv 的发射与 op 角色表
 struct Riscv {
     roles: Roles,
+    rv32: bool,
 }
 
 impl Riscv {
-    fn new() -> Self {
+    fn new(rv32: bool) -> Self {
         let mut roles = Roles::default();
         roles.add::<riscv::Addi>().add::<riscv::FsgnjD>().add::<riscv::Add>();
         roles.add::<riscv::Call>().add::<riscv::Jalr>().add::<riscv::Jr>().add::<riscv::Bcond>().add::<riscv::Fallthrough>();
         roles.add::<riscv::Lb>().add::<riscv::Lbu>().add::<riscv::Lh>().add::<riscv::Lhu>().add::<riscv::Lw>().add::<riscv::Lwu>().add::<riscv::Ld>().add::<riscv::Flw>().add::<riscv::Fld>().add::<riscv::Sb>().add::<riscv::Sh>().add::<riscv::Sw>().add::<riscv::Sd>().add::<riscv::Fsw>().add::<riscv::Fsd>();
-        Self { roles }
+        Self { roles, rv32 }
     }
 
     /// （基址, 12 位偏移）：放不进时用 t6 现算
@@ -313,6 +337,7 @@ impl Isa for Riscv {
         let (base, off) = self.addr(cx, c, base, off);
         match reg_of(ty) {
             Some((RegClass::Float, _)) => cx.val(c, &riscv::Fld { rs1: base, rd: Fpr::f(rd), offset: Lo12::Imm(off) }),
+            _ if self.rv32 => cx.val(c, &riscv::Lw { rs1: base, rd: Gpr::x(rd), offset: Lo12::Imm(off) }),
             _ => cx.val(c, &riscv::Ld { rs1: base, rd: Gpr::x(rd), offset: Lo12::Imm(off) }),
         }
     }
@@ -321,6 +346,7 @@ impl Isa for Riscv {
         let (base, off) = self.addr(cx, c, base, off);
         match reg_of(cx.ssa.value(v).ty()) {
             Some((RegClass::Float, _)) => cx.put(c, &riscv::Fsd { data: v, rs1: base, offset: Lo12::Imm(off) }),
+            _ if self.rv32 => cx.put(c, &riscv::Sw { data: v, rs1: base, offset: Lo12::Imm(off) }),
             _ => cx.put(c, &riscv::Sd { data: v, rs1: base, offset: Lo12::Imm(off) }),
         };
     }
@@ -329,7 +355,7 @@ impl Isa for Riscv {
         if fits12(v) {
             cx.val(c, &riscv::Addi { rs1: base, rd: Gpr::x(rd), imm: Lo12::Imm(v) })
         } else {
-            let k = li(cx, c, v);
+            let k = li(cx, c, v, self.rv32);
             cx.val(c, &riscv::Add { rs1: base, rs2: k, rd: Gpr::x(rd) })
         }
     }
@@ -360,6 +386,9 @@ fn const_of(ssa: &SsaCfg<'_>, v: ValueId) -> Option<i64> {
     }
     if let Some(a) = ssa.op(o).get::<riscv::Slli>() {
         return Some(const_of(ssa, a.rs1)? << a.shamt);
+    }
+    if let Some(a) = ssa.op(o).get::<riscv::SlliRv32>() {
+        return Some(i64::from((const_of(ssa, a.rs1)? << a.shamt) as i32));
     }
     None
 }
