@@ -13,7 +13,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Dim, FunctionType, MemRefType, NamedAttr, OpId, ShapedType, Str, Type, ValueId};
+use mlircontext::{Attribute, Dim, FunctionType, MemRefType, NamedAttr, OpId, Str, Type, ValueId};
 use mlirformat::dialects::{func, memref};
 use mlirformat::{Def, Exec, SsaCfg, SymbolVisibility};
 

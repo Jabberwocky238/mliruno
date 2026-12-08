@@ -7,7 +7,7 @@ use alloc::vec::Vec;
 use mlircontext::{BlockId, Context, OpId, RegionId, Traits, ValueId};
 use mlirformat::{Def, SsaCfg};
 
-use super::super::dominance::Dominators;
+use super::super::block_dominance::BlockDominance;
 use super::OneShotBufferize;
 use crate::{BufferAnalysis, Heuristic, OneShotState, Traversal};
 
@@ -533,25 +533,7 @@ impl<'r, 'a> Analyzer<'r, 'a> {
 
     /// 块 `a` 支配块 `b`（同一 region）
     fn block_dominates(&self, a: BlockId, b: BlockId) -> bool {
-        if a == b {
-            return true;
-        }
-        let Some(r) = self.ssa.block(a).parent() else { return false };
-        let blocks = self.ssa.region(r).blocks();
-        let idx = |x: BlockId| blocks.iter().position(|&y| y == x);
-        let (Some(ia), Some(ib)) = (idx(a), idx(b)) else { return false };
-        let succs: Vec<Vec<usize>> = blocks.iter().map(|&x| self.succs(x).into_iter().filter_map(idx).collect()).collect();
-        let dom = Dominators::new(&succs);
-        let mut x = ib;
-        loop {
-            if x == ia {
-                return true;
-            }
-            match dom.idom[x] {
-                Some(p) if p != x => x = p,
-                _ => return false,
-            }
-        }
+        BlockDominance { ssa: self.ssa }.dominates(a, b)
     }
 
     /// `a` 严格支配 `b`（外层 op 算支配内部；图 region 里同块的都算）（MLIR `DominanceInfo::properlyDominates`）

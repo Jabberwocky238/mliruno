@@ -11,7 +11,6 @@ use mlirformat::dialects::{bufferization, func, tensor};
 use mlirformat::{Def, SsaCfg};
 
 use super::{Alias, AliasingOperand, ArgAttrs, BufferizeOptions, BufferizeTable, Handler, LayoutMap, MemorySpace, OneShotState, Relation, Traversal};
-use crate::behaviors::{BranchCx, Point, Successor};
 use crate::Behaviors;
 
 /// 缓冲化的查询
@@ -350,41 +349,7 @@ impl<'r, 'a> BufferAnalysis<'r, 'a> {
 
     /// `op` 的第 `from` 个 region 经 region 分支能走到第 `to` 个（上游 `isRegionReachable`）
     pub fn region_reaches(&self, op: OpId, from: usize, to: usize) -> bool {
-        let none = |_: ValueId| None;
-        let cx = BranchCx::new(self.ssa, &none, false);
-        let table = self.behaviors.region();
-        let regions = self.ssa.op(op).regions();
-        let next = |r: usize| -> Vec<usize> {
-            let mut out = Vec::new();
-            let Some(&rid) = regions.get(r) else { return out };
-            for &b in self.ssa.region(rid).blocks() {
-                let Some(t) = self.ssa.block(b).ops().last() else { continue };
-                if !table.is_terminator(self.ssa, t) {
-                    continue;
-                }
-                for s in table.successors(&cx, op, Point::Terminator(t)).unwrap_or_default() {
-                    if let Successor::Region(j) = s
-                        && !out.contains(&j)
-                    {
-                        out.push(j);
-                    }
-                }
-            }
-            out
-        };
-        let mut seen = Vec::new();
-        let mut work = next(from);
-        while let Some(r) = work.pop() {
-            if r == to {
-                return true;
-            }
-            if seen.contains(&r) {
-                continue;
-            }
-            seen.push(r);
-            work.extend(next(r));
-        }
-        false
+        self.behaviors.region().region_reaches(self.ssa, op, from, to)
     }
 
     /// `op` 的第 `i` 个 region 会重复执行（上游 `isRepetitiveRegion`：要求 op 可缓冲化）

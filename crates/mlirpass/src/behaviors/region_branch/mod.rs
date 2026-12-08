@@ -260,6 +260,54 @@ impl RegionBranchTable {
         self.terminator_handler(ssa, t).is_some()
     }
 
+    /// `op` 登记了 region 分支（上游 `RegionBranchOpInterface`）
+    pub(crate) fn is_branch_op(&self, ssa: &SsaCfg<'_>, op: OpId) -> bool {
+        self.op_handler(ssa, op).is_some()
+    }
+
+    /// `op` 的第 `from` 个 region 经各终结符的去向能走到第 `to` 个（上游 `isRegionReachable`）
+    pub(crate) fn region_reaches(&self, ssa: &SsaCfg<'_>, op: OpId, from: usize, to: usize) -> bool {
+        let none = |_: ValueId| None;
+        let cx = BranchCx::new(ssa, &none, false);
+        let regions = ssa.op(op).regions();
+        let next = |r: usize| -> Vec<usize> {
+            let mut out = Vec::new();
+            let Some(&rid) = regions.get(r) else { return out };
+            for &b in ssa.region(rid).blocks() {
+                let Some(t) = ssa.block(b).ops().last() else { continue };
+                if !self.is_terminator(ssa, t) {
+                    continue;
+                }
+                for s in self.successors(&cx, op, Point::Terminator(t)).unwrap_or_default() {
+                    if let Successor::Region(j) = s
+                        && !out.contains(&j)
+                    {
+                        out.push(j);
+                    }
+                }
+            }
+            out
+        };
+        let mut seen = Vec::new();
+        let mut work = next(from);
+        while let Some(r) = work.pop() {
+            if r == to {
+                return true;
+            }
+            if seen.contains(&r) {
+                continue;
+            }
+            seen.push(r);
+            work.extend(next(r));
+        }
+        false
+    }
+
+    /// 有 region 能绕回自身（上游 `RegionBranchOpInterface::hasLoop`）
+    pub(crate) fn has_loop(&self, ssa: &SsaCfg<'_>, op: OpId) -> bool {
+        self.is_branch_op(ssa, op) && (0..ssa.op(op).regions().len()).any(|i| self.region_reaches(ssa, op, i, i))
+    }
+
     /// 全部起点：`Parent`，以及各 region 各块末尾登记了的终结符（MLIR 的 `getAllRegionBranchPoints`）
     pub(crate) fn points(&self, ssa: &SsaCfg<'_>, op: OpId) -> Vec<Point> {
         let mut out = alloc::vec![Point::Parent];
