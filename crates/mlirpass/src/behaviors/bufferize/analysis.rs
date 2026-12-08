@@ -230,6 +230,21 @@ impl<'r, 'a> BufferAnalysis<'r, 'a> {
         self.handler(op).is_some_and(|h| h.writable(self, op, v))
     }
 
+    /// 子集插入 op 的（源, 目的）操作数下标
+    pub fn subset_insertion(&self, op: OpId) -> Option<(usize, usize)> {
+        self.handler(op)?.subset_insertion(self, op)
+    }
+
+    /// 子集提取 op 的源操作数下标
+    pub fn subset_extraction(&self, op: OpId) -> Option<usize> {
+        self.handler(op)?.subset_extraction(self, op)
+    }
+
+    /// op 访问的子集
+    pub fn subset(&self, op: OpId) -> Option<super::Slice> {
+        self.handler(op)?.subset(self, op)
+    }
+
     /// 第 `i` 个操作数必须原地
     pub fn must_in_place(&self, op: OpId, i: usize) -> bool {
         self.handler(op).is_some_and(|h| h.must_in_place(self, op, i))

@@ -14,10 +14,13 @@ mod func_state;
 mod memref_cast;
 mod one_shot;
 mod options;
+mod slice;
 mod tensor;
+mod tensor_view;
 mod traversal;
 mod value_sets;
 mod vector;
+mod view_types;
 
 use alloc::boxed::Box;
 use alloc::string::String;
@@ -34,6 +37,7 @@ pub use bufferizer::Bufferizer;
 pub use func_state::FuncState;
 pub use one_shot::OneShotState;
 pub use options::{BufferizeOptions, Heuristic, LayoutMap, MemorySpace};
+pub use slice::{Slice, SliceDim};
 pub use traversal::Traversal;
 
 /// 两个值缓冲化后的关系（上游 `BufferRelation`）
@@ -138,6 +142,21 @@ pub trait Bufferize<'a>: Op<'a> {
     fn aliasing_operands(&self, a: &BufferAnalysis<'_, 'a>, op: OpId, v: ValueId) -> Vec<AliasingOperand> {
         a.default_aliasing_operands(op, v)
     }
+
+    /// 子集插入（上游 `SubsetInsertionOpInterface`）：（源操作数, 目的操作数）的下标
+    fn subset_insertion(&self) -> Option<(usize, usize)> {
+        None
+    }
+
+    /// 子集提取（上游 `SubsetExtractionOpInterface`）：源操作数的下标
+    fn subset_extraction(&self) -> Option<usize> {
+        None
+    }
+
+    /// 访问的子集（上游 `SubsetOpInterface::getAccessedHyperrectangularSlice`）
+    fn subset(&self) -> Option<Slice> {
+        None
+    }
 }
 
 /// 表里的一项：知道具体类型 `T`，取出结构体后调 `T` 的实现
@@ -157,6 +176,9 @@ pub trait Handler: Send + Sync {
     fn parallel(&self, a: &BufferAnalysis<'_, '_>, op: OpId, i: usize) -> bool;
     fn result_writes(&self, a: &BufferAnalysis<'_, '_>, op: OpId, v: ValueId) -> bool;
     fn aliasing_operands(&self, a: &BufferAnalysis<'_, '_>, op: OpId, v: ValueId) -> Vec<AliasingOperand>;
+    fn subset_insertion(&self, a: &BufferAnalysis<'_, '_>, op: OpId) -> Option<(usize, usize)>;
+    fn subset_extraction(&self, a: &BufferAnalysis<'_, '_>, op: OpId) -> Option<usize>;
+    fn subset(&self, a: &BufferAnalysis<'_, '_>, op: OpId) -> Option<Slice>;
 }
 
 impl<T: for<'a> Bufferize<'a>> Handler for Typed<T> {
@@ -232,6 +254,18 @@ impl<T: for<'a> Bufferize<'a>> Handler for Typed<T> {
             None => a.default_aliasing_operands(op, v),
         }
     }
+
+    fn subset_insertion(&self, a: &BufferAnalysis<'_, '_>, op: OpId) -> Option<(usize, usize)> {
+        a.ssa().op(op).get::<T>()?.subset_insertion()
+    }
+
+    fn subset_extraction(&self, a: &BufferAnalysis<'_, '_>, op: OpId) -> Option<usize> {
+        a.ssa().op(op).get::<T>()?.subset_extraction()
+    }
+
+    fn subset(&self, a: &BufferAnalysis<'_, '_>, op: OpId) -> Option<Slice> {
+        a.ssa().op(op).get::<T>()?.subset()
+    }
 }
 
 impl<T: for<'a> Bufferize<'a> + 'static> Entry<T> for dyn Handler {
@@ -274,6 +308,8 @@ impl BufferizeTable {
         t.add::<dialects::bufferization::AllocTensorOp>().add::<dialects::bufferization::ToBufferOp>().add::<dialects::bufferization::ToTensorOp>();
         t.add::<dialects::tensor::DimOp>().add::<dialects::tensor::RankOp>().add::<dialects::tensor::EmptyOp>();
         t.add::<dialects::tensor::ExtractOp>().add::<dialects::tensor::FromElementsOp>().add::<dialects::tensor::InsertOp>();
+        t.add::<dialects::tensor::CastOp>().add::<dialects::tensor::CollapseShapeOp>().add::<dialects::tensor::ExpandShapeOp>();
+        t.add::<dialects::tensor::ExtractSliceOp>().add::<dialects::tensor::InsertSliceOp>();
         t.add::<dialects::vector::TransferReadOp>().add::<dialects::vector::TransferWriteOp>();
         t.add::<dialects::vector::GatherOp>().add::<dialects::vector::ScatterOp>();
         t

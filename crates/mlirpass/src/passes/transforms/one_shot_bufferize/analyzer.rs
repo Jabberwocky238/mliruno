@@ -278,6 +278,9 @@ impl<'r, 'a> Analyzer<'r, 'a> {
                         continue;
                     }
                 }
+                if self.non_conflicting_subsets(r, w) {
+                    continue;
+                }
                 if a.handler(read_op).is_some_and(|h| h.not_conflicting(&a, read_op, r, w)) {
                     continue;
                 }
@@ -304,6 +307,44 @@ impl<'r, 'a> Analyzer<'r, 'a> {
                     }
                     return true;
                 }
+            }
+        }
+        false
+    }
+
+    /// 上游 `matchesInsertDestination`：操作数 `start` 的值沿 use-def 链往上，所有叶子都是与 `insert` 插入处
+    /// 同一子集的提取（提取的源与插入的目的等价）
+    fn matches_insert_destination(&self, start: (OpId, usize), insert: OpId) -> bool {
+        let a = self.a();
+        let Some((_, dest)) = a.subset_insertion(insert) else { return false };
+        let Some(slice) = a.subset(insert) else { return false };
+        let dest = self.ssa.op(insert).operand(dest);
+        let matching = |v: ValueId| {
+            let Def::Result(x, _) = self.ssa.value(v).def() else { return false };
+            let Some(src) = a.subset_extraction(x) else { return false };
+            self.state.equivalent(dest, self.ssa.op(x).operand(src)) && a.subset(x).is_some_and(|s| s.same(&slice, self.ssa))
+        };
+        a.find_reverse(start, &matching, Traversal::default(), None).into_iter().all(matching)
+    }
+
+    /// 上游 `areNonConflictingSubsets`：读与写因子集关系不冲突
+    fn non_conflicting_subsets(&self, r: (OpId, usize), w: (OpId, usize)) -> bool {
+        let a = self.a();
+        if let Some((src, dest)) = a.subset_insertion(r.0) {
+            // 插入只读目的里没被覆盖的部分；写的正是被覆盖的那块
+            if r.1 == dest && self.matches_insert_destination(w, r.0) {
+                return true;
+            }
+            // 读的源正是插入要写的那块
+            if r.1 == src && w == (r.0, dest) && self.matches_insert_destination(r, r.0) {
+                return true;
+            }
+        }
+        if let Some((src, dest)) = a.subset_insertion(w.0) {
+            // 插入把同样的数据写回原处
+            let read = self.ssa.op(r.0).operand(r.1);
+            if w.1 == dest && self.state.equivalent(read, self.ssa.op(w.0).operand(src)) && self.matches_insert_destination((w.0, src), w.0) {
+                return true;
             }
         }
         false

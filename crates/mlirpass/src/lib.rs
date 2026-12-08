@@ -13,7 +13,7 @@ mod error;
 mod pass;
 mod passes;
 
-pub use behaviors::{Access, Alias, AliasingOperand, Allocation, Behaviors, BufferAnalysis, Branch, Bufferize, BufferizeOptions, BufferizeTable, Bufferizer, FuncState, Heuristic, LayoutMap, MemorySpace, OneShotState, Relation, Traversal, BranchCx, BranchTable, Effect, EffectKind, Effects, EffectsTable, Fold, FoldOutcome, FoldTable, Folded, Materialize, Point, PromoteTable, RegionBranch, RegionBranchTable, RegionTerminator, Rewriter, Rule, RuleTable, SlotAccess, Successor};
+pub use behaviors::{Access, Alias, AliasingOperand, Allocation, Behaviors, BufferAnalysis, Branch, Bufferize, BufferizeOptions, BufferizeTable, Bufferizer, FuncState, Heuristic, LayoutMap, MemorySpace, OneShotState, Relation, Slice, SliceDim, Traversal, BranchCx, BranchTable, Effect, EffectKind, Effects, EffectsTable, Fold, FoldOutcome, FoldTable, Folded, Materialize, Point, PromoteTable, RegionBranch, RegionBranchTable, RegionTerminator, Rewriter, Rule, RuleTable, SlotAccess, Successor};
 pub(crate) use behaviors::Change;
 pub use error::PassError;
 pub use pass::{Pass, PassCx};

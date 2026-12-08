@@ -10,7 +10,7 @@ pub(super) struct MemRefCast;
 impl MemRefCast {
     /// 有秩 memref 的步长与偏移：`strided<..>` 布局照写，没有布局按恒等推（遇到动态维后更外层的步长都是动态）；
     /// 其他布局为 `None`
-    fn strides_offset(ty: &Type<'_>) -> Option<(Vec<i64>, i64)> {
+    pub(super) fn strides_offset(ty: &Type<'_>) -> Option<(Vec<i64>, i64)> {
         let m = MemRefType::try_from(ty).ok()?;
         let shape = m.shape()?;
         if m.layout().is_some() {

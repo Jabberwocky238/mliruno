@@ -1,0 +1,264 @@
+//! tensor 方言视图类 op 的可缓冲化（上游 `Tensor/Transforms/BufferizableOpInterfaceImpl.cpp`）：
+//! `cast` → `memref.cast`，`collapse_shape` / `expand_shape` → memref 的同名 op，`extract_slice` → `memref.subview`，
+//! `insert_slice` → 目的缓冲区上的 `memref.subview` + 拷贝。`extract_slice` / `insert_slice` 也报告访问的子集，
+//! 供原地分析判断"取出—改写—插回同一子集"不冲突。
+
+use alloc::boxed::Box;
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use mlircontext::{Attribute, Dim, OpId, Shaped, ShapedKind, ShapedType, TensorType, Type, ValueId};
+use mlirformat::dialects::{bufferization, memref, tensor};
+
+use super::view_types::ViewTypes;
+use super::{Alias, BufferAnalysis, Bufferize, Bufferizer, LayoutMap, Relation, Slice};
+
+/// 只别名、不读不写；结果与源等价
+impl<'a> Bufferize<'a> for tensor::CastOp {
+    fn reads(&self, _: &BufferAnalysis<'_, 'a>, _: OpId, _: usize) -> bool {
+        false
+    }
+
+    fn writes(&self, _: &BufferAnalysis<'_, 'a>, _: OpId, _: usize) -> bool {
+        false
+    }
+
+    fn aliases(&self, a: &BufferAnalysis<'_, 'a>, op: OpId, _: usize) -> Vec<Alias> {
+        alloc::vec![Alias::equivalent(a.ssa().op(op).result(0))]
+    }
+
+    /// 涉及无秩时全动态布局；有秩到有秩沿用源的布局
+    fn buffer_type(&self, a: &BufferAnalysis<'_, 'a>, _: OpId, _: ValueId, stack: &mut Vec<ValueId>) -> Result<Type<'static>, String> {
+        let src = a.buffer_type_in(self.source, stack)?;
+        let s = src.shaped().ok_or_else(String::new)?;
+        let space = s.memory_space().map(Attribute::owned);
+        let unranked = |t: &Type<'_>| TensorType::try_from(t).is_ok_and(|t| !t.has_rank());
+        if unranked(a.ssa().value(self.source).ty()) || unranked(&self.dest) {
+            return Ok(BufferAnalysis::memref_of(&self.dest, LayoutMap::FullyDynamic, space));
+        }
+        let d = self.dest.shaped().ok_or_else(String::new)?;
+        let mut extras: Vec<Attribute<'static>> = s.layout().map(Attribute::owned).into_iter().collect();
+        extras.extend(space);
+        Ok(Type::Shaped(Box::new(Shaped { kind: ShapedKind::MemRef, shape: d.shape.clone(), elem: Box::new(d.elem.owned()), extras })))
+    }
+
+    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), String> {
+        let buffer = b.buffer(self.source)?;
+        let ty = b.buffer_type(b.ssa().op(op).result(0))?;
+        if b.ssa().value(buffer).ty() == &ty {
+            b.replace(op, &[buffer]);
+            return Ok(());
+        }
+        b.replace_with(op, &memref::CastOp { source: buffer, dest: ty, ..Default::default() });
+        Ok(())
+    }
+}
+
+/// 可能要重新分配（源不可折叠时），所以算读源；结果与源等价
+impl<'a> Bufferize<'a> for tensor::CollapseShapeOp {
+    fn reads(&self, _: &BufferAnalysis<'_, 'a>, _: OpId, _: usize) -> bool {
+        true
+    }
+
+    fn writes(&self, _: &BufferAnalysis<'_, 'a>, _: OpId, _: usize) -> bool {
+        false
+    }
+
+    fn aliases(&self, a: &BufferAnalysis<'_, 'a>, op: OpId, _: usize) -> Vec<Alias> {
+        alloc::vec![Alias::equivalent(a.ssa().op(op).result(0))]
+    }
+
+    /// 能保证折叠时为折叠后的类型，否则新分配（恒等布局）
+    fn buffer_type(&self, a: &BufferAnalysis<'_, 'a>, _: OpId, _: ValueId, stack: &mut Vec<ValueId>) -> Result<Type<'static>, String> {
+        let src = a.buffer_type_in(self.src, stack)?;
+        let groups = ViewTypes::groups(&self.reassociation).ok_or_else(String::new)?;
+        Ok(match ViewTypes::collapsed(&src, &groups) {
+            Some(t) => t,
+            None => ViewTypes::identity_of(&src, &ViewTypes::shape_of(&self.result).ok_or_else(String::new)?),
+        })
+    }
+
+    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), String> {
+        let mut buffer = b.buffer(self.src)?;
+        let src_ty = b.ssa().value(buffer).ty().owned();
+        let groups = ViewTypes::groups(&self.reassociation).ok_or_else(String::new)?;
+        let result_shape = ViewTypes::shape_of(&self.result).ok_or_else(String::new)?;
+        if result_shape.is_empty() {
+            // 0 维：恒等布局的源结果没有布局，否则保留源的偏移
+            let result = if ViewTypes::identity(&src_ty) {
+                ViewTypes::identity_of(&src_ty, &[])
+            } else {
+                let (_, offset) = super::memref_cast::MemRefCast::strides_offset(&src_ty).ok_or_else(String::new)?;
+                let mut t = ViewTypes::identity_of(&src_ty, &[]);
+                if let Type::Shaped(s) = &mut t {
+                    s.extras.insert(0, Attribute::from(mlircontext::StridedLayout { strides: Vec::new(), offset }));
+                }
+                t
+            };
+            b.replace_with(op, &memref::CollapseShapeOp { src: buffer, reassociation: self.reassociation.clone(), result, ..Default::default() });
+            return Ok(());
+        }
+        let result = match ViewTypes::collapsed(&src_ty, &groups) {
+            Some(t) => t,
+            None => {
+                // 不可折叠：拷贝到恒等布局的新缓冲区再折叠
+                let t = b.allocate_tensor(self.src, true, op)?;
+                let shape = ViewTypes::shape_of(b.ssa().value(self.src).ty()).ok_or_else(String::new)?;
+                let ty = ViewTypes::identity_of(&src_ty, &shape);
+                buffer = b.rw().create_value(&bufferization::ToBufferOp { tensor: t, buffer: ty.clone(), ..Default::default() }, op);
+                ViewTypes::collapsed(&ty, &groups).ok_or_else(String::new)?
+            }
+        };
+        b.replace_with(op, &memref::CollapseShapeOp { src: buffer, reassociation: self.reassociation.clone(), result, ..Default::default() });
+        Ok(())
+    }
+}
+
+/// 总能不拷贝地展开：不读不写，结果与源等价
+impl<'a> Bufferize<'a> for tensor::ExpandShapeOp {
+    fn reads(&self, _: &BufferAnalysis<'_, 'a>, _: OpId, _: usize) -> bool {
+        false
+    }
+
+    fn writes(&self, _: &BufferAnalysis<'_, 'a>, _: OpId, _: usize) -> bool {
+        false
+    }
+
+    fn aliases(&self, a: &BufferAnalysis<'_, 'a>, op: OpId, i: usize) -> Vec<Alias> {
+        if i != 0 {
+            return Vec::new();
+        }
+        alloc::vec![Alias::equivalent(a.ssa().op(op).result(0))]
+    }
+
+    fn buffer_type(&self, a: &BufferAnalysis<'_, 'a>, _: OpId, _: ValueId, stack: &mut Vec<ValueId>) -> Result<Type<'static>, String> {
+        let src = a.buffer_type_in(self.src, stack)?;
+        let groups = ViewTypes::groups(&self.reassociation).ok_or_else(String::new)?;
+        let shape = ViewTypes::shape_of(&self.result).ok_or_else(String::new)?;
+        ViewTypes::expanded(&src, &shape, &groups).ok_or_else(String::new)
+    }
+
+    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), String> {
+        let buffer = b.buffer(self.src)?;
+        let src_ty = b.ssa().value(buffer).ty().owned();
+        let groups = ViewTypes::groups(&self.reassociation).ok_or_else(String::new)?;
+        let shape = ViewTypes::shape_of(&self.result).ok_or_else(String::new)?;
+        let result = ViewTypes::expanded(&src_ty, &shape, &groups).ok_or_else(String::new)?;
+        let e = memref::ExpandShapeOp {
+            src: buffer,
+            output_shape: self.output_shape.clone(),
+            reassociation: self.reassociation.clone(),
+            static_output_shape: self.static_output_shape.clone(),
+            result,
+            ..Default::default()
+        };
+        b.replace_with(op, &e);
+        Ok(())
+    }
+}
+
+/// 取子集 → `memref.subview`；不读不写，结果与源别名（关系不明）
+impl<'a> Bufferize<'a> for tensor::ExtractSliceOp {
+    fn reads(&self, _: &BufferAnalysis<'_, 'a>, _: OpId, _: usize) -> bool {
+        false
+    }
+
+    fn writes(&self, _: &BufferAnalysis<'_, 'a>, _: OpId, _: usize) -> bool {
+        false
+    }
+
+    fn aliases(&self, a: &BufferAnalysis<'_, 'a>, op: OpId, i: usize) -> Vec<Alias> {
+        if i != 0 {
+            return Vec::new();
+        }
+        alloc::vec![Alias { value: a.ssa().op(op).result(0), relation: Relation::Unknown, definite: true }]
+    }
+
+    fn buffer_type(&self, a: &BufferAnalysis<'_, 'a>, _: OpId, _: ValueId, stack: &mut Vec<ValueId>) -> Result<Type<'static>, String> {
+        let src = a.buffer_type_in(self.source, stack)?;
+        let [o, s, st] = self.subset().map(|x| x.statics()).ok_or_else(String::new)?;
+        let shape = ViewTypes::shape_of(&self.result).ok_or_else(String::new)?;
+        ViewTypes::subview(&src, &o, &s, &st, &shape).ok_or_else(String::new)
+    }
+
+    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), String> {
+        let source = b.buffer(self.source)?;
+        let result = b.buffer_type(b.ssa().op(op).result(0))?;
+        let v = memref::SubViewOp {
+            source,
+            offsets: self.offsets.clone(),
+            sizes: self.sizes.clone(),
+            strides: self.strides.clone(),
+            static_offsets: self.static_offsets.clone(),
+            static_sizes: self.static_sizes.clone(),
+            static_strides: self.static_strides.clone(),
+            result,
+            ..Default::default()
+        };
+        b.replace_with(op, &v);
+        Ok(())
+    }
+
+    fn subset_extraction(&self) -> Option<usize> {
+        Some(0)
+    }
+
+    fn subset(&self) -> Option<Slice> {
+        Some(Slice::new([&self.static_offsets, &self.static_sizes, &self.static_strides], [&self.offsets, &self.sizes, &self.strides]))
+    }
+}
+
+/// 插回子集 → 目的缓冲区上的 `memref.subview` + `memref.copy`；写目的（第 1 个操作数），结果与它等价；
+/// 目的整个被覆盖时不读它
+impl<'a> Bufferize<'a> for tensor::InsertSliceOp {
+    fn reads(&self, a: &BufferAnalysis<'_, 'a>, _: OpId, i: usize) -> bool {
+        if i == 0 {
+            return true;
+        }
+        let shape: Vec<Dim> = a.ssa().value(self.dest).ty().shape().map(<[Dim]>::to_vec).unwrap_or_default();
+        !self.subset().is_some_and(|s| s.whole(a.ssa(), &shape))
+    }
+
+    fn writes(&self, _: &BufferAnalysis<'_, 'a>, _: OpId, i: usize) -> bool {
+        i == 1
+    }
+
+    fn aliases(&self, a: &BufferAnalysis<'_, 'a>, op: OpId, i: usize) -> Vec<Alias> {
+        if i != 1 {
+            return Vec::new();
+        }
+        alloc::vec![Alias::equivalent(a.ssa().op(op).result(0))]
+    }
+
+    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), String> {
+        let dest = b.buffer(self.dest)?;
+        let dest_ty = b.ssa().value(dest).ty().owned();
+        let [o, s, st] = self.subset().map(|x| x.statics()).ok_or_else(String::new)?;
+        let shape = ViewTypes::shape_of(b.ssa().value(self.source).ty()).ok_or_else(String::new)?;
+        let result = ViewTypes::subview(&dest_ty, &o, &s, &st, &shape).ok_or_else(String::new)?;
+        let v = memref::SubViewOp {
+            source: dest,
+            offsets: self.offsets.clone(),
+            sizes: self.sizes.clone(),
+            strides: self.strides.clone(),
+            static_offsets: self.static_offsets.clone(),
+            static_sizes: self.static_sizes.clone(),
+            static_strides: self.static_strides.clone(),
+            result,
+            ..Default::default()
+        };
+        let view = b.rw().create_value(&v, op);
+        let src = b.buffer(self.source)?;
+        b.memcpy(src, view, op);
+        b.replace(op, &[dest]);
+        Ok(())
+    }
+
+    fn subset_insertion(&self) -> Option<(usize, usize)> {
+        Some((0, 1))
+    }
+
+    fn subset(&self) -> Option<Slice> {
+        Some(Slice::new([&self.static_offsets, &self.static_sizes, &self.static_strides], [&self.offsets, &self.sizes, &self.strides]))
+    }
+}
