@@ -99,7 +99,10 @@ impl<'r, 'a> BufferAnalysis<'r, 'a> {
         let Some(layout) = ArgAttrs::get(f, i, "bufferization.buffer_layout") else { return buffer };
         let space = buffer.shaped().and_then(|s| s.memory_space()).map(Attribute::owned);
         let mut out = Self::memref_of(ty, LayoutMap::Identity, space);
-        if let Type::Shaped(s) = &mut out {
+        // 恒等 affine_map 同上游 `MemRefType::get` 规范成不写布局
+        if let Type::Shaped(s) = &mut out
+            && !layout.is_identity_map()
+        {
             s.extras.insert(0, layout.clone());
         }
         out

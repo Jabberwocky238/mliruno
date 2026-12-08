@@ -13,7 +13,7 @@ impl MemRefCast {
     pub(super) fn strides_offset(ty: &Type<'_>) -> Option<(Vec<i64>, i64)> {
         let m = MemRefType::try_from(ty).ok()?;
         let shape = m.shape()?;
-        if let Some(l) = m.layout() {
+        if let Some(l) = m.layout().filter(|l| !l.is_identity_map()) {
             if let Some(s) = m.strided() {
                 return Some((s.strides, s.offset));
             }

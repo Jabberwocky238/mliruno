@@ -351,7 +351,7 @@ impl BufferizeTable {
         t.add::<dialects::tensor::GenerateOp>().add::<dialects::tensor::SplatOp>().add::<dialects::tensor::PadOp>().add::<dialects::tensor::ReshapeOp>();
         t.add::<dialects::scf::For>().add::<dialects::scf::If>().add::<dialects::scf::YieldOp>().add::<dialects::scf::ForallOp>().add::<dialects::scf::InParallelOp>();
         t.add::<dialects::scf::While>().add::<dialects::scf::ConditionOp>().add::<dialects::scf::ExecuteRegion>().add::<dialects::scf::IndexSwitch>();
-        t.add::<dialects::linalg::Generic>().add::<dialects::linalg::SoftmaxOp>().add::<dialects::linalg::PackOp>().add::<dialects::linalg::UnPackOp>();
+        t.add::<dialects::linalg::Generic>().add::<dialects::linalg::SoftmaxOp>().add::<dialects::linalg::PackOp>().add::<dialects::linalg::UnPackOp>().add::<dialects::linalg::Reduce>();
         t.structured::<dialects::linalg::Abs>();
         t.structured::<dialects::linalg::Add>();
         t.structured::<dialects::linalg::BatchMatmul>();

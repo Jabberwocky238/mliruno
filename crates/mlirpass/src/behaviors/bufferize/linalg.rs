@@ -45,6 +45,12 @@ impl DstOp {
         Self { inputs: g.inputs.clone(), outputs: g.outputs.clone(), maps: NamedParts::maps_of(&g.indexing_maps), region: g.region, parallel }
     }
 
+    /// `linalg.reduce`：操作数前一半是输入、后一半是 init
+    fn reduce(r: &linalg::Reduce) -> Self {
+        let n = r.operands.len() / 2;
+        Self { inputs: r.operands[..n].to_vec(), outputs: r.operands[n..].to_vec(), maps: None, region: r.combiner, parallel: false }
+    }
+
     /// 函数体用到第 `i` 个操作数的块参数（上游 `payloadUsesValueFromOperand`）
     fn reads(&self, a: &BufferAnalysis<'_, '_>, i: usize) -> bool {
         let Some(&b) = a.ssa().region(self.region).blocks().first() else { return true };
@@ -120,6 +126,26 @@ impl<'a> Bufferize<'a> for linalg::Generic {
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), String> {
         let st = linalg::Generic { result_tensors: Vec::new(), ..self.clone() }.state();
         DstOp::generic(self).bufferize(op, st, b)
+    }
+}
+
+/// `linalg.reduce`：操作数前一半是输入、后一半是 init；有归约维，不是逐元素
+impl<'a> Bufferize<'a> for linalg::Reduce {
+    fn reads(&self, a: &BufferAnalysis<'_, 'a>, _: OpId, i: usize) -> bool {
+        DstOp::reduce(self).reads(a, i)
+    }
+
+    fn writes(&self, _: &BufferAnalysis<'_, 'a>, _: OpId, i: usize) -> bool {
+        DstOp::reduce(self).writes(i)
+    }
+
+    fn aliases(&self, a: &BufferAnalysis<'_, 'a>, op: OpId, i: usize) -> Vec<Alias> {
+        DstOp::reduce(self).aliases(a, op, i)
+    }
+
+    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), String> {
+        let st = linalg::Reduce { result: Vec::new(), ..self.clone() }.state();
+        DstOp::reduce(self).bufferize(op, st, b)
     }
 }
 
