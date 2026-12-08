@@ -337,6 +337,7 @@ impl BufferizeTable {
         t.add::<dialects::tensor::CastOp>().add::<dialects::tensor::CollapseShapeOp>().add::<dialects::tensor::ExpandShapeOp>();
         t.add::<dialects::tensor::ExtractSliceOp>().add::<dialects::tensor::InsertSliceOp>().add::<dialects::tensor::ParallelInsertSliceOp>();
         t.add::<dialects::scf::For>().add::<dialects::scf::If>().add::<dialects::scf::YieldOp>().add::<dialects::scf::ForallOp>().add::<dialects::scf::InParallelOp>();
+        t.add::<dialects::scf::While>().add::<dialects::scf::ConditionOp>().add::<dialects::scf::ExecuteRegion>().add::<dialects::scf::IndexSwitch>();
         t.add::<dialects::linalg::Generic>().add::<dialects::linalg::SoftmaxOp>().add::<dialects::linalg::PackOp>().add::<dialects::linalg::UnPackOp>();
         t.structured::<dialects::linalg::Abs>();
         t.structured::<dialects::linalg::Add>();
