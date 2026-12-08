@@ -2,7 +2,7 @@
 
 use mlircontext::Context;
 use mlirformat::Dialects;
-use mlirformat::dialects::{arith, builtin, cf, func, index, riscv};
+use mlirformat::dialects::{arith, builtin, cf, func, index, memref, riscv};
 
 use super::ArithToRiscv;
 use crate::{Pass, PassCx};
@@ -14,6 +14,7 @@ fn setup(rv32: bool) -> (Context, Dialects) {
     d.add(arith::ArithDialect::all());
     d.add(index::IndexDialect::all());
     d.add(cf::CfDialect::all());
+    d.add(memref::MemrefDialect::all());
     d.add(if rv32 { riscv::Riscv::rv32() } else { riscv::Riscv::default() });
     let mut ctx = Context::new();
     d.declare_traits(&mut ctx);
@@ -45,6 +46,42 @@ fn rv64_branch_call() {
 fn rv32_expand_float_switch() {
     assert_eq!(lower(SAMPLE2, true), WANT2);
 }
+
+/// 样例 3（RV64 / RV32）：memref 是元素 0 的地址；动态下标按步长×字节数移位相加、常量下标折进访存偏移；
+/// `subview` 的动态偏移加进地址；带偏移的 strided 参数（MMIO 窗口）；`alloca` 进帧（`sp_in - 6`）；
+/// `get_global` 为 `lla`；`extract_aligned_pointer_as_index` 减去偏移
+#[test]
+fn memref_rv64_rv32() {
+    assert_eq!(lower(SAMPLE3, false), WANT3);
+    assert_eq!(lower(SAMPLE3, true), WANT3_RV32);
+}
+
+/// 样例 3：memref（RV64 / RV32 同一份输入）
+const SAMPLE3: &str = r#"module {
+  memref.global "private" constant @tbl : memref<4xi32> = dense<[1, 2, 3, 4]>
+  func.func @m(%p: memref<4x8xf32>, %mmio: memref<16xi32, strided<[1], offset: 4>>, %i: index, %j: index) -> f32 {
+    %c1 = arith.constant 1 : index
+    %c3 = arith.constant 3 : index
+    %0 = memref.load %p[%i, %j] : memref<4x8xf32>
+    %1 = memref.load %p[%c1, %c3] : memref<4x8xf32>
+    %2 = arith.addf %0, %1 : f32
+    %s = memref.subview %p[%i, 2] [2, 4] [1, 1] : memref<4x8xf32> to memref<2x4xf32, strided<[8, 1], offset: ?>>
+    memref.store %2, %s[%c1, %c1] : memref<2x4xf32, strided<[8, 1], offset: ?>>
+    %v = memref.load %mmio[%c3] : memref<16xi32, strided<[1], offset: 4>>
+    memref.store %v, %mmio[%c1] : memref<16xi32, strided<[1], offset: 4>>
+    %a = memref.alloca() : memref<3xi16>
+    %t = arith.trunci %v : i32 to i16
+    memref.store %t, %a[%i] : memref<3xi16>
+    %g = memref.get_global @tbl : memref<4xi32>
+    %x = memref.load %g[%j] : memref<4xi32>
+    memref.store %x, %mmio[%i] : memref<16xi32, strided<[1], offset: 4>>
+    %base = memref.extract_aligned_pointer_as_index %mmio : memref<16xi32, strided<[1], offset: 4>> -> index
+    %bi = arith.index_cast %base : index to i32
+    memref.store %bi, %mmio[%c3] : memref<16xi32, strided<[1], offset: 4>>
+    return %2 : f32
+  }
+}
+"#;
 
 /// 样例 1（RV64）
 const SAMPLE: &str = r#"module {
@@ -172,6 +209,91 @@ const WANT2: &str = r#"module {
     %36 = riscv.addi %0 [imm = 0] : !riscv.x -> !riscv.x<10>
     %37 = riscv.fsgnj_d %2, %2 : !riscv.f, !riscv.f -> !riscv.f<10>
     riscv.jr %arg6 implicit(%36, %37) [offset = 0] : !riscv.x<1>, !riscv.x<10>, !riscv.f<10> -> ()
+  }
+}
+"#;
+
+const WANT3: &str = r#"module {
+  memref.global "private" constant @tbl : memref<4xi32> = dense<[1, 2, 3, 4]>
+  func.func @m(%arg0: !riscv.x<10>, %arg1: !riscv.x<11>, %arg2: !riscv.x<12>, %arg3: !riscv.x<13>, %arg4: !riscv.x<2>, %arg5: !riscv.x<1>) {
+    %0 = riscv.addi %arg0 [imm = 0] : !riscv.x<10> -> !riscv.x
+    %1 = riscv.addi %arg1 [imm = 0] : !riscv.x<11> -> !riscv.x
+    %2 = riscv.addi %arg2 [imm = 0] : !riscv.x<12> -> !riscv.x
+    %3 = riscv.addi %arg3 [imm = 0] : !riscv.x<13> -> !riscv.x
+    %4 = riscv.slli %2 [shamt = 5] : !riscv.x -> !riscv.x
+    %5 = riscv.add %0, %4 : !riscv.x, !riscv.x -> !riscv.x
+    %6 = riscv.slli %3 [shamt = 2] : !riscv.x -> !riscv.x
+    %7 = riscv.add %5, %6 : !riscv.x, !riscv.x -> !riscv.x
+    %8 = riscv.flw %7 [offset = 0] : !riscv.x -> !riscv.f
+    %9 = riscv.flw %0 [offset = 44] : !riscv.x -> !riscv.f
+    %10 = riscv.fadd_s %8, %9 : !riscv.f, !riscv.f -> !riscv.f
+    %11 = riscv.slli %2 [shamt = 5] : !riscv.x -> !riscv.x
+    %12 = riscv.add %0, %11 : !riscv.x, !riscv.x -> !riscv.x
+    %13 = riscv.addi %12 [imm = 8] : !riscv.x -> !riscv.x
+    riscv.fsw %10, %13 [offset = 36] : !riscv.f, !riscv.x -> ()
+    %14 = riscv.lw %1 [offset = 12] : !riscv.x -> !riscv.x
+    riscv.sw %14, %1 [offset = 4] : !riscv.x, !riscv.x -> ()
+    %15 = riscv.addi %arg4 [imm = -6] : !riscv.x<2> -> !riscv.x
+    %16 = riscv.slli %14 [shamt = 48] : !riscv.x -> !riscv.x
+    %17 = riscv.srai %16 [shamt = 48] : !riscv.x -> !riscv.x
+    %18 = riscv.slli %2 [shamt = 1] : !riscv.x -> !riscv.x
+    %19 = riscv.add %15, %18 : !riscv.x, !riscv.x -> !riscv.x
+    riscv.sh %17, %19 [offset = 0] : !riscv.x, !riscv.x -> ()
+    %20 = riscv.auipc @tbl : -> !riscv.x
+    %21 = riscv.addi %20, pcrel_lo(%20) : !riscv.x, !riscv.x -> !riscv.x
+    %22 = riscv.slli %3 [shamt = 2] : !riscv.x -> !riscv.x
+    %23 = riscv.add %21, %22 : !riscv.x, !riscv.x -> !riscv.x
+    %24 = riscv.lw %23 [offset = 0] : !riscv.x -> !riscv.x
+    %25 = riscv.slli %2 [shamt = 2] : !riscv.x -> !riscv.x
+    %26 = riscv.add %1, %25 : !riscv.x, !riscv.x -> !riscv.x
+    riscv.sw %24, %26 [offset = 0] : !riscv.x, !riscv.x -> ()
+    %27 = riscv.addi %1 [imm = -16] : !riscv.x -> !riscv.x
+    %28 = riscv.addiw %27 [imm = 0] : !riscv.x -> !riscv.x
+    riscv.sw %28, %1 [offset = 12] : !riscv.x, !riscv.x -> ()
+    %29 = riscv.fsgnj_s %10, %10 : !riscv.f, !riscv.f -> !riscv.f<10>
+    riscv.jr %arg5 implicit(%29) [offset = 0] : !riscv.x<1>, !riscv.f<10> -> ()
+  }
+}
+"#;
+
+const WANT3_RV32: &str = r#"module {
+  memref.global "private" constant @tbl : memref<4xi32> = dense<[1, 2, 3, 4]>
+  func.func @m(%arg0: !riscv.x<10>, %arg1: !riscv.x<11>, %arg2: !riscv.x<12>, %arg3: !riscv.x<13>, %arg4: !riscv.x<2>, %arg5: !riscv.x<1>) {
+    %0 = riscv.addi %arg0 [imm = 0] : !riscv.x<10> -> !riscv.x
+    %1 = riscv.addi %arg1 [imm = 0] : !riscv.x<11> -> !riscv.x
+    %2 = riscv.addi %arg2 [imm = 0] : !riscv.x<12> -> !riscv.x
+    %3 = riscv.addi %arg3 [imm = 0] : !riscv.x<13> -> !riscv.x
+    %4 = riscv.slli_rv32 %2 [shamt = 5] : !riscv.x -> !riscv.x
+    %5 = riscv.add %0, %4 : !riscv.x, !riscv.x -> !riscv.x
+    %6 = riscv.slli_rv32 %3 [shamt = 2] : !riscv.x -> !riscv.x
+    %7 = riscv.add %5, %6 : !riscv.x, !riscv.x -> !riscv.x
+    %8 = riscv.flw %7 [offset = 0] : !riscv.x -> !riscv.f
+    %9 = riscv.flw %0 [offset = 44] : !riscv.x -> !riscv.f
+    %10 = riscv.fadd_s %8, %9 : !riscv.f, !riscv.f -> !riscv.f
+    %11 = riscv.slli_rv32 %2 [shamt = 5] : !riscv.x -> !riscv.x
+    %12 = riscv.add %0, %11 : !riscv.x, !riscv.x -> !riscv.x
+    %13 = riscv.addi %12 [imm = 8] : !riscv.x -> !riscv.x
+    riscv.fsw %10, %13 [offset = 36] : !riscv.f, !riscv.x -> ()
+    %14 = riscv.lw %1 [offset = 12] : !riscv.x -> !riscv.x
+    riscv.sw %14, %1 [offset = 4] : !riscv.x, !riscv.x -> ()
+    %15 = riscv.addi %arg4 [imm = -6] : !riscv.x<2> -> !riscv.x
+    %16 = riscv.slli_rv32 %14 [shamt = 16] : !riscv.x -> !riscv.x
+    %17 = riscv.srai_rv32 %16 [shamt = 16] : !riscv.x -> !riscv.x
+    %18 = riscv.slli_rv32 %2 [shamt = 1] : !riscv.x -> !riscv.x
+    %19 = riscv.add %15, %18 : !riscv.x, !riscv.x -> !riscv.x
+    riscv.sh %17, %19 [offset = 0] : !riscv.x, !riscv.x -> ()
+    %20 = riscv.auipc @tbl : -> !riscv.x
+    %21 = riscv.addi %20, pcrel_lo(%20) : !riscv.x, !riscv.x -> !riscv.x
+    %22 = riscv.slli_rv32 %3 [shamt = 2] : !riscv.x -> !riscv.x
+    %23 = riscv.add %21, %22 : !riscv.x, !riscv.x -> !riscv.x
+    %24 = riscv.lw %23 [offset = 0] : !riscv.x -> !riscv.x
+    %25 = riscv.slli_rv32 %2 [shamt = 2] : !riscv.x -> !riscv.x
+    %26 = riscv.add %1, %25 : !riscv.x, !riscv.x -> !riscv.x
+    riscv.sw %24, %26 [offset = 0] : !riscv.x, !riscv.x -> ()
+    %27 = riscv.addi %1 [imm = -16] : !riscv.x -> !riscv.x
+    riscv.sw %27, %1 [offset = 12] : !riscv.x, !riscv.x -> ()
+    %28 = riscv.fsgnj_s %10, %10 : !riscv.f, !riscv.f -> !riscv.f<10>
+    riscv.jr %arg5 implicit(%28) [offset = 0] : !riscv.x<1>, !riscv.f<10> -> ()
   }
 }
 "#;

@@ -16,6 +16,8 @@ mod llvm;
 mod math;
 mod vector;
 mod memref;
+
+pub(crate) use memref::strides_and_offset;
 mod tensor;
 #[cfg(test)]
 mod test_arith;

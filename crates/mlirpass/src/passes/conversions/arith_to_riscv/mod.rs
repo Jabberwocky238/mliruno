@@ -1,23 +1,24 @@
-//! `ArithToRiscv`：arith / index / cf / func → riscv 方言的选指令，不经 llvm 方言（SPEC 6.5「目标即方言」）。
+//! `ArithToRiscv`：arith / index / cf / func / memref → riscv 方言的选指令，不经 llvm 方言（SPEC 6.5「目标即方言」）。
 //! 两种目标：RV64GC + LP64D（[`ArithToRiscv::rv64`]）与 RV32IMAFDC + ilp32d（[`ArithToRiscv::rv32`]）。结果同
 //! [`super::LlvmToRiscv`]：虚拟寄存器（`!riscv.x` / `!riscv.f`）上的 riscv op，不做寄存器分配、栈帧。
 //!
 //! 选指令的部件与 `LlvmToRiscv` 共用（`llvm_to_riscv` 里与源方言无关的函数）：值的约定、调用约定、比较合进
-//! 条件跳转都一样。`index` 与 XLEN 等宽；比 XLEN 宽的整数（RV32 的 `i64`）、向量、`memref` 等不做。scf 先经
-//! `convert-scf-to-cf`。
+//! 条件跳转都一样。`index` 与 XLEN 等宽；步长静态的 memref 是一个寄存器（元素 0 的地址，见 `memref.rs`）；
+//! 比 XLEN 宽的整数（RV32 的 `i64`）、向量、动态步长的 memref 不做。scf 先经 `convert-scf-to-cf`。
 //!
 //! 做法（跑在模块或单个 `func.func` 上）：
 //! 1. 每个有函数体的 `func.func`（任务拆分同 [`Split`]，按函数并行）：块参数按调用约定换成物理寄存器 / 虚拟
-//!    寄存器；对函数体里的 op 逐个试规则（[`RuleTable`]，外部可加），常量最后做；还剩源方言的 op 就报错。
+//!    寄存器；入口块里静态大小的 `memref.alloca` 放进帧里；对函数体里的 op 逐个试规则（[`RuleTable`]，外部可加），常量最后做；还剩源方言的 op 就报错。
 //! 2. 函数头：签名换成入口块参数的类型、没有结果（返回值走 `a0` / `fa0`）；没有函数体的声明删掉（调用按符号
 //!    名）。只跑在单个函数上时不删声明。
 //! 3. [`ReconcileUnrealizedCasts`] 消掉成对的转换；再删掉结果没人用、也没有副作用的 riscv 指令。
 //!
-//! 各类 op 的规则见各文件：`int.rs`（arith / index 的整数）、`float.rs`（arith 的浮点）、`ctrl.rs`（cf、func）。
+//! 各类 op 的规则见各文件：`int.rs`（arith / index 的整数）、`float.rs`（arith 的浮点）、`memref.rs`、`ctrl.rs`（cf、func）。
 
 mod ctrl;
 mod float;
 mod int;
+mod memref;
 
 use alloc::boxed::Box;
 use alloc::vec::Vec;
@@ -28,7 +29,7 @@ use mlirformat::{Exec, SsaCfg};
 
 use super::llvm_to_riscv::{RV32, RV64, apply_rules, block_args, dead_code};
 use super::{ReconcileUnrealizedCasts, Split};
-use crate::{Behaviors, Pass, PassCx, PassError, RuleTable};
+use crate::{Behaviors, Pass, PassCx, PassError, Rewriter, RuleTable};
 
 /// arith / index / cf / func → riscv 选指令
 pub struct ArithToRiscv {
@@ -59,6 +60,7 @@ impl ArithToRiscv {
         let mut rules = RuleTable::new();
         int::register(&mut rules, xlen);
         float::register(&mut rules, xlen);
+        memref::register(&mut rules, xlen);
         ctrl::register(&mut rules, xlen);
         Self { rules, behaviors: Behaviors::upstream(), xlen }
     }
@@ -115,6 +117,11 @@ impl ArithToRiscv {
             return Ok(());
         }
         block_args(pass, cx, ssa, f, self.xlen)?;
+        // 帧对象（入口块里静态大小的 memref.alloca）先放好，见 [`memref::frame_objects`]
+        {
+            let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
+            memref::frame_objects(&mut rw, f, self.xlen);
+        }
         apply_rules(cx, ssa, f, &self.rules, &self.behaviors, |ssa, o| {
             let o = ssa.op(o);
             o.is::<arith::Constant>() || o.is::<index::ConstantOp>() || o.is::<index::BoolConstantOp>()
@@ -128,7 +135,7 @@ impl ArithToRiscv {
 
 /// 本转换的源方言的 op
 fn is_source(name: &str) -> bool {
-    ["arith.", "index.", "cf.", "func.call", "func.return", "func.constant"].iter().any(|p| name.starts_with(p))
+    name != "memref.global" && ["arith.", "index.", "cf.", "memref.", "func.call", "func.return", "func.constant"].iter().any(|p| name.starts_with(p))
 }
 
 /// 函数头：签名换成入口块参数的类型、没有结果

@@ -20,6 +20,7 @@ pub use bufferize::{Alias, AliasingOperand, BufferAnalysis, Bufferize, Bufferize
 pub use effects::{Effect, EffectKind, Effects, EffectsTable};
 pub use region_branch::{BranchCx, Point, RegionBranch, RegionBranchTable, RegionTerminator, Successor};
 pub use fold::{Fold, FoldOutcome, FoldTable, Folded, Materialize};
+pub(crate) use fold::strides_and_offset;
 pub use promote::{Access, Allocation, PromoteTable, SlotAccess};
 pub(crate) use rewrite::{Change, vector_combine};
 pub use rewrite::{Rewriter, Rule, RuleTable};

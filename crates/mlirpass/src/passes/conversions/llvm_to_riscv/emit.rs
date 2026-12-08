@@ -7,7 +7,7 @@
 //! XLEN 由 [`Emit`] 带着（[`Emit::new`] 为 RV64，[`Emit::with_xlen`] 指定）：RV32 没有 `*w` 指令，立即数移位用
 //! `*_rv32`，比 32 位宽的整数放不进寄存器（[`Class::of_xlen`] 为 `None`）。
 
-use mlircontext::{FloatKind, Op, OpId, Type, ValueId};
+use mlircontext::{Dim, FloatKind, Op, OpId, ShapedKind, Type, ValueId};
 use mlirformat::dialects::riscv::{self, Fpr, Gpr, Hi20, Lo12, Symbol};
 use mlirformat::dialects::{arith, index, llvm};
 
@@ -45,6 +45,11 @@ impl Class {
             Type::Float(FloatKind::F32) => Some(Self::F32),
             Type::Float(FloatKind::F64) => Some(Self::F64),
             Type::Extended(e) if &*e.name == "llvm.ptr" => Some(Self::X(xlen)),
+            // 步长都是静态的有秩 memref：元素 0 的地址（偏移已算进去），见 `arith_to_riscv/memref.rs`
+            Type::Shaped(s) if s.kind == ShapedKind::MemRef => {
+                let (strides, _) = crate::behaviors::strides_and_offset(t)?;
+                strides.iter().all(|&s| s != Dim::DYNAMIC).then_some(Self::X(xlen))
+            }
             _ => None,
         }
     }

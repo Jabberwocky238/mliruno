@@ -38,7 +38,7 @@ pub(super) fn cast_source(ssa: &SsaCfg<'_>, v: ValueId) -> Option<ValueId> {
 }
 
 /// MLIR `getStridesAndOffset`：恒等布局按行主序（某维之后有动态大小则步长动态），strided 布局取其值；其它仿射布局为 `None`
-fn strides_and_offset(ty: &Type<'_>) -> Option<(Vec<i64>, i64)> {
+pub(crate) fn strides_and_offset(ty: &Type<'_>) -> Option<(Vec<i64>, i64)> {
     let Type::Shaped(s) = ty else { return None };
     let shape = s.shape.as_ref()?;
     match s.layout() {

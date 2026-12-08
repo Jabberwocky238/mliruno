@@ -35,7 +35,8 @@ pub(super) use self::emit::{Class, RV64};
 
 // 与源方言无关的选指令部件，`arith_to_riscv` 共用
 pub(super) use self::ctrl::{Fused, br, call, cond_branch, ret, switch};
-pub(super) use self::emit::{Emit, RV32};
+pub(super) use self::emit::{Emit, RV32, fits12};
+pub(super) use self::mem::frame_object;
 pub(super) use self::float::{FBin, bitcast, fbinary, fcmp, fconstant, fneg, fp_resize, fp_to_int, int_to_fp};
 pub(super) use self::int::{Bin, binary, constant, extend, fused_into_branch, icmp, int_op, select, select_value, truncate};
 use super::llvm_lower::header;

@@ -202,15 +202,21 @@ pub(super) fn frame_objects(rw: &mut Rewriter<'_, '_>, f: OpId) {
             _ => t.align(),
         }
         .max(1);
-        off = (off + t.size() * count.max(1)).div_ceil(align) * align;
-        let sp = e.live_in(riscv::Gpr::x(2));
-        let neg = -(off as i64);
-        let v = if fits12(neg) {
-            e.addi(sp, neg)
-        } else {
-            let k = e.li(neg);
-            e.add(sp, k)
-        };
+        let v = frame_object(&mut e, &mut off, t.size() * count.max(1), align);
         Cast::replace(e.rw, op, &[v]);
+    }
+}
+
+/// 在帧里再放一个 `size` 字节、按 `align` 对齐的对象（`off`：已占的字节数，更新），返回它的地址
+/// `sp_in - 偏移`（寄存器分配按 `sp_in` 使用者里最深的负偏移算帧对象的大小）
+pub(in super::super) fn frame_object(e: &mut Emit<'_, '_, '_>, off: &mut u64, size: u64, align: u64) -> ValueId {
+    *off = (*off + size).div_ceil(align) * align;
+    let sp = e.live_in(riscv::Gpr::x(2));
+    let neg = -(*off as i64);
+    if fits12(neg) {
+        e.addi(sp, neg)
+    } else {
+        let k = e.li(neg);
+        e.add(sp, k)
     }
 }
