@@ -59,7 +59,7 @@ impl ViewTypes {
     }
 
     /// 布局是恒等（没写，或等于按形状行主序的 `strided`，偏移 0）
-    pub(super) fn identity(ty: &Type<'_>) -> bool {
+    pub(crate) fn identity(ty: &Type<'_>) -> bool {
         let Ok(m) = MemRefType::try_from(ty) else { return false };
         match m.layout() {
             None => true,
@@ -142,7 +142,7 @@ impl ViewTypes {
     }
 
     /// `memref.collapse_shape` 的结果类型；不能保证可折叠时为 `None`（上游 `isGuaranteedCollapsible` 不成立）
-    pub(super) fn collapsed(src: &Type<'_>, groups: &[Vec<usize>]) -> Option<Type<'static>> {
+    pub(crate) fn collapsed(src: &Type<'_>, groups: &[Vec<usize>]) -> Option<Type<'static>> {
         let shape = Self::shape(src)?;
         let result: Vec<i64> = groups.iter().map(|g| g.iter().fold(1, |acc, &i| Self::mul(acc, shape[i]))).collect();
         if Self::identity(src) {
@@ -158,7 +158,7 @@ impl ViewTypes {
     }
 
     /// `memref.expand_shape` 的结果类型（上游 `computeExpandedType` / `computeExpandedLayoutMap`）
-    pub(super) fn expanded(src: &Type<'_>, result_shape: &[i64], groups: &[Vec<usize>]) -> Option<Type<'static>> {
+    pub(crate) fn expanded(src: &Type<'_>, result_shape: &[i64], groups: &[Vec<usize>]) -> Option<Type<'static>> {
         if Self::identity(src) {
             return Some(Self::memref(src, result_shape, None));
         }

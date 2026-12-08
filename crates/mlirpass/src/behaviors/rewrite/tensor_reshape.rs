@@ -7,7 +7,8 @@ use mlircontext::{Attribute, IntoStatic, OpId, Str, Type, ValueId};
 use mlirformat::dialects::{arith, tensor};
 
 use super::super::region_branch::Bound;
-use super::bounds::{DYNAMIC, index_constant, mixed, preserves_static_information, split, tensor_shape};
+use super::bounds::{DYNAMIC, mixed, preserves_static_information, split, tensor_shape};
+use super::reshape_compose::ReshapeCompose;
 use super::{Rewriter, Rule, RuleTable};
 
 pub(super) fn register(t: &mut RuleTable) {
@@ -30,7 +31,7 @@ pub(super) fn groups(a: &Attribute<'_>) -> Option<Vec<Vec<usize>>> {
 }
 
 /// 维分组写回属性（与读入的一样，整数不带类型）
-fn groups_attr(gs: &[Vec<usize>]) -> Attribute<'static> {
+pub(super) fn groups_attr(gs: &[Vec<usize>]) -> Attribute<'static> {
     let int = |i: usize| Attribute::Int {
         lit: Str::from(alloc::format!("{i}")),
         ty: None,
@@ -39,7 +40,7 @@ fn groups_attr(gs: &[Vec<usize>]) -> Attribute<'static> {
 }
 
 /// 合成两层同向重排的分组（MLIR 的 `composeReassociationIndices`）
-fn compose(producer: &[Vec<usize>], consumer: &[Vec<usize>]) -> Option<Vec<Vec<usize>>> {
+pub(super) fn compose(producer: &[Vec<usize>], consumer: &[Vec<usize>]) -> Option<Vec<Vec<usize>>> {
     if producer.len() == consumer.len() {
         return None;
     }
@@ -159,7 +160,7 @@ fn ranges_for_collapse(src: &[i64], target: &[i64]) -> Option<Vec<Range>> {
 }
 
 /// 把 `src` 折叠成 `target` 的分组（MLIR 的 `getReassociationIndicesForCollapse`：左右各扫一遍，不一致处只能是 1）
-fn collapse_groups(src: &[i64], target: &[i64]) -> Option<Vec<Vec<usize>>> {
+pub(super) fn collapse_groups(src: &[i64], target: &[i64]) -> Option<Vec<Vec<usize>>> {
     if src.len() <= target.len() {
         return None;
     }
@@ -293,57 +294,12 @@ impl<'a> Rule<'a> for ComposeCollapseOfExpandOp {
             return false;
         };
         let (higher, lower) = if src.len() > res.len() { (&eg, &cg) } else { (&cg, &eg) };
-        let mut at = 0;
-        let mut composed = Vec::with_capacity(lower.len());
-        for l in lower {
-            let Some(&last) = l.last() else { return false };
-            let mut ids = Vec::new();
-            while at < higher.len() {
-                let Some(&right) = higher[at].last() else { return false };
-                if right > last {
-                    return false;
-                }
-                ids.push(at);
-                at += 1;
-                if right == last {
-                    break;
-                }
-            }
-            composed.push(ids);
-        }
+        let Some(composed) = ReshapeCompose::collapse_of_expand(higher, lower) else { return false };
         let v = if src.len() > res.len() {
             collapse(rw, e.src, &composed, r.result.clone(), op)
         } else if src.len() < res.len() {
-            // 新的输出形状：折叠组内各大小相乘（动态的用 `arith.muli nsw`）
             let orig = mixed(&e.static_output_shape, &e.output_shape);
-            let mut shape = Vec::with_capacity(cg.len());
-            for g in &cg {
-                let mut stat: i64 = 1;
-                let mut dynamic = Vec::new();
-                for &i in g {
-                    let Some(&b) = orig.get(i) else { return false };
-                    match b {
-                        Bound::Index(k) => stat = stat.saturating_mul(k),
-                        Bound::Value(v) => match rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), v).and_then(|k| k.scalar_i64()) {
-                            Some(k) => stat = stat.saturating_mul(k),
-                            None => dynamic.push(v),
-                        },
-                    }
-                }
-                let Some((&first, rest)) = dynamic.split_first() else {
-                    shape.push(Bound::Index(stat));
-                    continue;
-                };
-                let mut acc = first;
-                for &v in rest {
-                    acc = muli_nsw(rw, acc, v, op);
-                }
-                if stat != 1 {
-                    let c = index_constant(rw, stat, op);
-                    acc = muli_nsw(rw, acc, c, op);
-                }
-                shape.push(Bound::Value(acc));
-            }
+            let Some(shape) = ReshapeCompose::collapsed_shape(rw, &orig, &cg, op) else { return false };
             expand(rw, e.src, &composed, &shape, r.result.clone(), op)
         } else {
             cast(rw, e.src, r.result.clone(), op)
@@ -354,7 +310,7 @@ impl<'a> Rule<'a> for ComposeCollapseOfExpandOp {
 }
 
 /// 新建 `arith.muli %a, %b overflow<nsw> : index`
-fn muli_nsw(rw: &mut Rewriter<'_, '_>, a: ValueId, b: ValueId, before: OpId) -> ValueId {
+pub(super) fn muli_nsw(rw: &mut Rewriter<'_, '_>, a: ValueId, b: ValueId, before: OpId) -> ValueId {
     let n = rw.create(
         &arith::MulI {
             lhs: a,
@@ -372,7 +328,7 @@ fn muli_nsw(rw: &mut Rewriter<'_, '_>, a: ValueId, b: ValueId, before: OpId) -> 
 struct ComposeExpandOfCollapseOp;
 
 /// 每对组里把源子形状折叠成目标子形状的分组（MLIR 的 `findCollapsingReassociation`）
-fn collapsing_groups(src_g: &[Vec<usize>], res_g: &[Vec<usize>], src: &[i64], res: &[i64]) -> Option<Vec<Vec<usize>>> {
+pub(super) fn collapsing_groups(src_g: &[Vec<usize>], res_g: &[Vec<usize>], src: &[i64], res: &[i64]) -> Option<Vec<Vec<usize>>> {
     if src_g.is_empty() {
         return collapse_groups(src, res);
     }

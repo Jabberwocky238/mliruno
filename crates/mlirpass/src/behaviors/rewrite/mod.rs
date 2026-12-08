@@ -11,6 +11,9 @@ mod cf;
 mod complex;
 mod index;
 mod memref;
+mod memref_alloca_scope;
+mod memref_reshape;
+mod reshape_compose;
 mod region_branch;
 mod scf;
 mod scf_forall;
@@ -341,22 +344,27 @@ impl<'s, 'a> Rewriter<'s, 'a> {
         let ops: Vec<OpId> = if leaf { alloc::vec![op] } else { self.ssa.op(op).preorder().collect() };
         let mut revisit = Vec::new();
         for &x in &ops {
-            for &v in self.ssa.op(x).operands() {
-                let Some(d) = self.ssa.value(v).defining_op() else { continue };
-                if d == op || (!leaf && self.ssa.op(d).ancestors().any(|a| a == op)) {
-                    continue;
-                }
-                // 删掉 x 后这个值最多还剩一个使用者：它可能可以删掉，或有新的化简机会
-                let mut others = self.ssa.value(v).uses().iter().map(|u| u.op).filter(|&u| u != x);
-                let first = others.next();
-                if others.any(|u| Some(u) != first) {
-                    continue;
-                }
-                revisit.push(d);
-            }
+            Self::revisit_after_erase(self.ssa, op, x, leaf, |d| revisit.push(d));
         }
         self.ssa.op_mut(op).erase();
         self.log.push(Change::Erased { ops, revisit });
+    }
+
+    /// 删 `op`（`leaf`：它没有 region）时，其中的 op `x` 的操作数的定义 op 里，删后值最多还剩一个使用者的
+    /// （它可能可以删掉，或有新的化简机会），按操作数的先后交给 `f`；定义在 `op` 之内的不算
+    pub(crate) fn revisit_after_erase(ssa: &SsaCfg<'_>, op: OpId, x: OpId, leaf: bool, mut f: impl FnMut(OpId)) {
+        for &v in ssa.op(x).operands() {
+            let Some(d) = ssa.value(v).defining_op() else { continue };
+            if d == op || (!leaf && ssa.op(d).ancestors().any(|a| a == op)) {
+                continue;
+            }
+            let mut others = ssa.value(v).uses().iter().map(|u| u.op).filter(|&u| u != x);
+            let first = others.next();
+            if others.any(|u| Some(u) != first) {
+                continue;
+            }
+            f(d);
+        }
     }
 
     pub(crate) fn into_log(self) -> Vec<Change> {
@@ -418,6 +426,8 @@ impl RuleTable {
         complex::register(&mut t);
         index::register(&mut t);
         memref::register(&mut t);
+        memref_reshape::register(&mut t);
+        memref_alloca_scope::register(&mut t);
         scf::register(&mut t);
         scf_forall::register(&mut t);
         scf_parallel::register(&mut t);

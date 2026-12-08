@@ -88,8 +88,9 @@ impl<'a> Fold<'a> for memref::AssumeAlignmentOp {
 }
 
 impl<'a> Fold<'a> for memref::CastOp {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        None
+    /// 源与目的类型相同（上游 `CastOpInterface` 的恒等折叠）
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+        (ssa.value(self.source).ty() == &self.dest).then(|| alloc::vec![Folded::Value(self.source)])
     }
 
     /// `cast(cast(x))` → `cast(x)`（内层的源不是无秩时）
