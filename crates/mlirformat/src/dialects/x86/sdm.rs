@@ -60,15 +60,29 @@ pub(super) enum ImmKind {
     IwIb,
     /// 两个立即数（`extrq` 的 `ib ib`）
     IbIb,
+    /// 远调用 / 远跳转的偏移、段（`lcall` 的 `iw iw` / `id iw`）
+    IwIw,
+    IdIw,
 }
 
 impl ImmKind {
+    /// 第二个立即数（[`Slot::Imm2`]）的字节数（0：没有）
+    const fn len2(self) -> usize {
+        match self {
+            Self::IwIb | Self::IbIb => 1,
+            Self::IwIw | Self::IdIw => 2,
+            _ => 0,
+        }
+    }
+
     const fn len(self) -> usize {
         match self {
             Self::None => 0,
             Self::Ib | Self::Cb => 1,
             Self::Iw | Self::IbIb => 2,
             Self::IwIb => 3,
+            Self::IwIw => 4,
+            Self::IdIw => 6,
             Self::Id | Self::Cd => 4,
             Self::Io => 8,
         }
@@ -606,6 +620,8 @@ fn imm_fits(k: ImmKind, size: u8, v: i64) -> bool {
         // 两个立即数的按无符号或有符号都收
         ImmKind::IwIb => i16::try_from(v).is_ok() || u16::try_from(v).is_ok(),
         ImmKind::IbIb => i8::try_from(v).is_ok() || u8::try_from(v).is_ok(),
+        ImmKind::IwIw => i16::try_from(v).is_ok() || u16::try_from(v).is_ok(),
+        ImmKind::IdIw => i32::try_from(v).is_ok() || u32::try_from(v).is_ok(),
         ImmKind::Ib => size == 8 || i8::try_from(v).is_ok() || (size == 0 && u8::try_from(v).is_ok()),
         ImmKind::Iw => i16::try_from(v).is_ok() || (size == 16 && u16::try_from(v).is_ok()),
         ImmKind::Id => i32::try_from(v).is_ok() || (size == 32 && u32::try_from(v).is_ok()),
@@ -616,7 +632,7 @@ fn imm_fits(k: ImmKind, size: u8, v: i64) -> bool {
 
 /// 位宽 `w` 的操作的立即数 `v`（可写成有符号或无符号）编成 `k` 后按符号扩展回来不变
 fn imm_w_fits(k: ImmKind, w: u8, v: i64) -> bool {
-    if matches!(k, ImmKind::IwIb | ImmKind::IbIb) {
+    if k.len2() != 0 {
         return imm_fits(k, 0, v);
     }
     let t = if w >= 64 {
@@ -651,6 +667,7 @@ fn fits(r: &Row, s: Slot, c: Option<Opnd>, a: &Arg, loose: bool) -> bool {
         (Slot::Reg | Slot::Opc | Slot::V | Slot::Is4, Arg::Reg(_)) | (Slot::Rm, Arg::Reg(_)) => true,
         (Slot::Acc, Arg::Reg(n)) => *n == 0,
         (Slot::Imm, Arg::Imm(v)) => imm_fits(r.imm, r.size, *v),
+        (Slot::Imm2, Arg::Imm(v)) if r.imm.len2() == 2 => i16::try_from(*v).is_ok() || u16::try_from(*v).is_ok(),
         (Slot::Imm2, Arg::Imm(v)) => i8::try_from(*v).is_ok() || u8::try_from(*v).is_ok(),
         (Slot::Rel, Arg::Rel(Rel::Offset(v))) => if r.imm == ImmKind::Cb { i8::try_from(*v).is_ok() } else { i32::try_from(*v).is_ok() },
         (Slot::Rel, Arg::Rel(Rel::Block(_))) => true,
@@ -900,10 +917,10 @@ fn bytes(r: &Row, a: &Args, op: &str) -> Result<(Vec<u8>, Vec<Pending>), PrintEr
             b.extend_from_slice(&v.to_le_bytes()[..moffs_len(k, a, arg(r, a, Slot::Moffs))]);
         }
         (k @ (ImmKind::Ib | ImmKind::Iw | ImmKind::Id | ImmKind::Io), Some(Arg::Imm(v)), _) => b.extend_from_slice(&v.to_le_bytes()[..k.len()]),
-        (k @ (ImmKind::IwIb | ImmKind::IbIb), Some(Arg::Imm(v)), _) => {
+        (k @ (ImmKind::IwIb | ImmKind::IbIb | ImmKind::IwIw | ImmKind::IdIw), Some(Arg::Imm(v)), _) => {
             let Some(Arg::Imm(v2)) = arg(r, a, Slot::Imm2) else { return Err(PrintError::new(format!("{op}: 缺第二个立即数"))) };
-            b.extend_from_slice(&v.to_le_bytes()[..k.len() - 1]);
-            b.push(*v2 as u8);
+            b.extend_from_slice(&v.to_le_bytes()[..k.len() - k.len2()]);
+            b.extend_from_slice(&v2.to_le_bytes()[..k.len2()]);
         }
         (k @ (ImmKind::Cb | ImmKind::Cd), _, Some(Arg::Rel(t))) => {
             // 16 位模式的 `cd` 是 rel16
@@ -1149,10 +1166,11 @@ fn read_row(r: &Row, b: &[u8], mode: &Args, a67: bool) -> Option<(Vec<Arg>, u8, 
     let mut imm2 = None;
     let imm = match r.imm {
         ImmKind::None => None,
-        k @ (ImmKind::IwIb | ImmKind::IbIb) => {
-            let n = k.len() - 1;
-            let v = b.get(at..at + n)?.iter().rev().fold(0i64, |acc, x| acc << 8 | i64::from(*x));
-            imm2 = Some(i64::from(*b.get(at + n)?));
+        k @ (ImmKind::IwIb | ImmKind::IbIb | ImmKind::IwIw | ImmKind::IdIw) => {
+            let n = k.len() - k.len2();
+            let le = |x: &[u8]| x.iter().rev().fold(0i64, |acc, x| acc << 8 | i64::from(*x));
+            let v = le(b.get(at..at + n)?);
+            imm2 = Some(le(b.get(at + n..at + k.len())?));
             at += k.len();
             Some(v)
         }

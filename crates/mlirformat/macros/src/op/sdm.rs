@@ -152,6 +152,8 @@ enum Imm {
     Cd,
     IwIb,
     IbIb,
+    IwIw,
+    IdIw,
 }
 
 struct Row {
@@ -191,6 +193,8 @@ fn op_en(s: &str) -> Result<Vec<Slot>, String> {
                 'R' => Ok(Slot::Reg),
                 'M' => Ok(Slot::Rm),
                 'V' => Ok(Slot::V),
+                // 第二个立即数写在前面时（`lcall seg, off`：先编偏移再编段）用 `J` 标出
+                'J' => Ok(Slot::Imm2),
                 'I' => {
                     imms += 1;
                     match imms {
@@ -453,6 +457,8 @@ fn row(src: &str, default_en: &Option<Vec<Slot>>) -> Result<Row, String> {
             d if d.len() == 2 && d.starts_with('/') && r.reg == RegField::None && matches!(d.as_bytes()[1], b'0'..=b'7') => r.reg = RegField::Digit(d.as_bytes()[1] - b'0'),
             // 第二个立即数（`enter` 的 `iw ib`、`extrq` 的 `ib ib`）
             "ib" if matches!(r.imm, Imm::Iw | Imm::Ib) && r.vx.esc == Esc::Legacy => r.imm = if r.imm == Imm::Iw { Imm::IwIb } else { Imm::IbIb },
+            // 远调用 / 远跳转：偏移（iw / id）、段（iw）
+            "iw" if matches!(r.imm, Imm::Iw | Imm::Id) && r.vx.esc == Esc::Legacy => r.imm = if r.imm == Imm::Iw { Imm::IwIw } else { Imm::IdIw },
             "ib" | "iw" | "id" | "io" | "cb" | "cd" if r.imm == Imm::None => {
                 r.imm = match *t {
                     "ib" => Imm::Ib,
@@ -484,8 +490,8 @@ fn row(src: &str, default_en: &Option<Vec<Slot>>) -> Result<Row, String> {
         && (r.plus == Plus::R) == has(Slot::Opc)
         && (r.vx.esc != Esc::Legacy || !has(Slot::V))
         && r.is4 == has(Slot::Is4)
-        && (r.is4 || matches!(r.imm, Imm::Ib | Imm::Iw | Imm::Id | Imm::Io | Imm::IwIb | Imm::IbIb) == (has(Slot::Imm) || has(Slot::Moffs)))
-        && matches!(r.imm, Imm::IwIb | Imm::IbIb) == has(Slot::Imm2)
+        && (r.is4 || matches!(r.imm, Imm::Ib | Imm::Iw | Imm::Id | Imm::Io | Imm::IwIb | Imm::IbIb | Imm::IwIw | Imm::IdIw) == (has(Slot::Imm) || has(Slot::Moffs)))
+        && matches!(r.imm, Imm::IwIb | Imm::IbIb | Imm::IwIw | Imm::IdIw) == has(Slot::Imm2)
         && !(has(Slot::Imm) && has(Slot::Moffs))
         && matches!(r.imm, Imm::Cb | Imm::Cd) == has(Slot::Rel);
     if !ok {
@@ -651,6 +657,8 @@ fn row_tokens(r: &Row, asm: Option<&AsmRow>, n: u8) -> TokenStream {
         Imm::Cd => quote!(Cd),
         Imm::IwIb => quote!(IwIb),
         Imm::IbIb => quote!(IbIb),
+        Imm::IwIw => quote!(IwIw),
+        Imm::IdIw => quote!(IdIw),
     };
     let en = r.en.iter().map(|s| match s {
         Slot::Reg => quote!(super::sdm::Slot::Reg),
