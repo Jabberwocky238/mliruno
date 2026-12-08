@@ -8,7 +8,9 @@
 //!   源来自可吞的 `memref.cast` 时改用 cast 的源（`SubViewOpMemRefCastFolder`）；取整个源的子视图换成源
 //!   （`TrivialSubViewOpFolder`）。结果类型变了时 `memref.cast` 回原类型。
 //!
-//! 没做：`alloca_scope` 的内联与上提、`reinterpret_cast` / `expand_shape` / `collapse_shape` / `view` 的规则。
+//! - `view`：常量动态大小并进类型；吞掉源上的 `memref.cast`。
+//!
+//! `alloca_scope`、`expand_shape` / `collapse_shape`、`reinterpret_cast` / `extract_strided_metadata` 的规则在旁边的文件。
 
 use alloc::vec::Vec;
 
@@ -35,6 +37,8 @@ pub(super) fn register(t: &mut RuleTable) {
     t.add(SubViewConstantArgumentFolder);
     t.add(SubViewOpMemRefCastFolder);
     t.add(TrivialSubViewOpFolder);
+    t.add(ViewOpShapeFolder);
+    t.add(ViewOpMemrefCastFolder);
 }
 
 /// 分配的常量动态大小（非负）并进形状：新类型与剩下的动态大小；没有可并的为 `None`
@@ -353,6 +357,35 @@ impl<'a> Rule<'a> for TrivialSubViewOpFolder {
             return false;
         }
         let v = if src == r.result { r.source } else { rw.create_value(&memref::CastOp { source: r.source, dest: r.result.clone(), ..Default::default() }, op) };
+        rw.replace(op, &[v]);
+        true
+    }
+}
+
+/// `view` 的常量动态大小并进类型，再 `cast` 回原类型（上游 `ViewOpShapeFolder`）
+struct ViewOpShapeFolder;
+
+impl<'a> Rule<'a> for ViewOpShapeFolder {
+    type Root = memref::ViewOp;
+
+    fn rewrite(&self, r: &memref::ViewOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Some(c) = ConstSizes::of(rw, &r.result, &r.sizes) else { return false };
+        let n = rw.create_value(&memref::ViewOp { sizes: c.dynamic, result: c.ty, ..r.clone() }, op);
+        let v = rw.create_value(&memref::CastOp { source: n, dest: r.result.clone(), ..Default::default() }, op);
+        rw.replace(op, &[v]);
+        true
+    }
+}
+
+/// `view(cast(x))` → `view(x)`（上游 `ViewOpMemrefCastFolder`）
+struct ViewOpMemrefCastFolder;
+
+impl<'a> Rule<'a> for ViewOpMemrefCastFolder {
+    type Root = memref::ViewOp;
+
+    fn rewrite(&self, r: &memref::ViewOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Some(c) = rw.ssa().value(r.source).defining::<memref::CastOp>() else { return false };
+        let v = rw.create_value(&memref::ViewOp { source: c.source, ..r.clone() }, op);
         rw.replace(op, &[v]);
         true
     }

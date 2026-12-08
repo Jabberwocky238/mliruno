@@ -685,6 +685,9 @@ impl<'s, 'a> Cursor<'s, 'a> {
                     mlircontext::AffineMap::try_from(&a).map_or(a, |m| (&m).into())
                 } else if name == "affine_set" {
                     mlircontext::AffineSet::try_from(&a).map_or(a, |m| (&m).into())
+                } else if name == "strided" {
+                    // 同 MLIR：`strided<[?,?], offset:?>` 按值存，类型比较、打印都以规范写法为准
+                    mlircontext::StridedLayout::try_from(&a).map_or(a, Into::into)
                 } else {
                     a
                 }

@@ -13,6 +13,7 @@ mod index;
 mod memref;
 mod memref_alloca_scope;
 mod memref_reshape;
+mod memref_strided;
 mod reshape_compose;
 mod region_branch;
 mod scf;
@@ -428,6 +429,7 @@ impl RuleTable {
         memref::register(&mut t);
         memref_reshape::register(&mut t);
         memref_alloca_scope::register(&mut t);
+        memref_strided::register(&mut t);
         scf::register(&mut t);
         scf_forall::register(&mut t);
         scf_parallel::register(&mut t);

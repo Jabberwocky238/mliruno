@@ -175,9 +175,19 @@ impl<'a> Fold<'a> for memref::ExtractStridedMetadataOp {
         None
     }
 
-    /// `extract_strided_metadata(cast(x))` → `extract_strided_metadata(x)`（`x` 有秩时）
-    fn fold_in_place(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Self> {
+    /// `extract_strided_metadata(cast(x))` → `extract_strided_metadata(x)`（`x` 有秩时）。上游同一个 fold 里先把
+    /// 源类型里静态的偏移 / 大小 / 步长结果换成常量（这里由规范化规则做）：还有这样的用处时先不吞 cast，免得丢了静态信息
+    fn fold_in_place(&self, ssa: &SsaCfg<'a>, op: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Self> {
         let c = ssa.op(ssa.value(self.source).defining_op()?).get::<memref::CastOp>()?;
+        let ty = ssa.value(self.source).ty();
+        let rank = self.sizes.len();
+        let shape: Vec<i64> = ty.shape()?.iter().map(|d| if let Dim::Static(n) = d { *n } else { Dim::DYNAMIC }).collect();
+        let (strides, offset) = strides_and_offset(ty)?;
+        let statics: Vec<i64> = core::iter::once(offset).chain(shape).chain(strides).collect();
+        let results = ssa.op(op).results();
+        if results[1..].iter().zip(&statics).take(1 + 2 * rank).any(|(&v, &s)| s != Dim::DYNAMIC && ssa.value(v).has_uses()) {
+            return None;
+        }
         ranked(ssa.value(c.source).ty()).then(|| Self { source: c.source, ..self.clone() })
     }
 }
@@ -251,8 +261,21 @@ impl<'a> Fold<'a> for memref::SubViewOp {
 }
 
 impl<'a> Fold<'a> for memref::LoadOp {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        None
+    /// 读常量全局（`memref.get_global` 取的、初值是 splat 的 `constant` 全局）→ splat 的元素值；全局按名字在外层 op 里找
+    /// （上游 `SymbolTable::lookupNearestSymbolFrom`）
+    fn fold(&self, ssa: &SsaCfg<'a>, op: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+        let gg = ssa.value(self.memref).defining::<memref::GetGlobalOp>()?;
+        let Attribute::SymbolRef(path) = &gg.name else { return None };
+        let name = path.last()?;
+        let global = ssa.op(op).ancestors().find_map(|p| {
+            ssa.op(p).regions().iter().flat_map(|&r| ssa.region(r).blocks().to_vec()).flat_map(|b| ssa.block(b).ops().collect::<Vec<_>>()).find_map(|o| ssa.op(o).get::<memref::GlobalOp>().filter(|g| &*g.sym_name == &**name))
+        })?;
+        if !global.constant {
+            return None;
+        }
+        let c = mlircontext::Const::try_from(global.initial_value.as_ref()?).ok()?;
+        let v = c.splat_value()?;
+        Some(alloc::vec![Folded::Attr(mlircontext::Const::scalar(v, self.result.clone()).into())])
     }
 
     /// `load(cast(x))` → `load(x)`
@@ -263,8 +286,9 @@ impl<'a> Fold<'a> for memref::LoadOp {
 }
 
 impl<'a> Fold<'a> for memref::MemorySpaceCastOp {
-    fn fold(&self, _: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
-        None
+    /// 源与目的类型相同（上游 `CastOpInterface` 的恒等折叠）
+    fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
+        (ssa.value(self.source).ty() == &self.dest).then(|| alloc::vec![Folded::Value(self.source)])
     }
 
     /// `memory_space_cast(memory_space_cast(v))` → `memory_space_cast(v)`
@@ -350,6 +374,13 @@ impl<'a> Fold<'a> for memref::TransposeOp {
     fn fold(&self, ssa: &SsaCfg<'a>, op: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {
         let map = mlircontext::AffineMap::try_from(&self.permutation).ok()?;
         (map.is_identity() && ssa.value(self.in_).ty() == ssa.value(ssa.op(op).result(0)).ty()).then(|| alloc::vec![Folded::Value(self.in_)])
+    }
+
+    /// `transpose(transpose(x))` → 合成置换后的一个 `transpose`
+    fn fold_in_place(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Self> {
+        let inner = ssa.value(self.in_).defining::<memref::TransposeOp>()?;
+        let (outer_map, inner_map) = (mlircontext::AffineMap::try_from(&self.permutation).ok()?, mlircontext::AffineMap::try_from(&inner.permutation).ok()?);
+        Some(Self { in_: inner.in_, permutation: Attribute::from(&outer_map.compose(&inner_map)), ..self.clone() })
     }
 }
 
