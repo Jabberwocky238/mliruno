@@ -58,11 +58,13 @@ pub struct Mem {
     pub a32: bool,
     /// 16 位寻址（`[bx + si]`，基址、变址按 16 位读）。基址、变址的值都是 16 位寄存器时不写也是
     pub a16: bool,
+    /// 64 位寻址：基址、变址的值是别的位宽写的（`mov ecx, 1` 之后的 `[rcx]`）时记下
+    pub a64: bool,
 }
 
 impl Default for Mem {
     fn default() -> Self {
-        Self { base: None, index: None, scale: 1, disp: Disp::Imm(0), rip: false, disp_len: 0, sib: false, seg: None, a32: false, a16: false }
+        Self { base: None, index: None, scale: 1, disp: Disp::Imm(0), rip: false, disp_len: 0, sib: false, seg: None, a32: false, a16: false, a64: false }
     }
 }
 
@@ -324,8 +326,9 @@ impl Mem {
         }
         Ok(MemPhys {
             // 没有寄存器时只有 `[eiz]`（带 SIB）算 32 位寻址
-            a32: if sizes.is_empty() { self.a32 && (self.sib || self.rip) } else { !self.a16 && (self.a32 || sizes.iter().all(|s| *s == Size::D)) },
-            a16: !sizes.is_empty() && (self.a16 || sizes.iter().all(|s| *s == Size::W)),
+            // 写明的位宽优先（值可能是同一寄存器别的位宽写的），没写才按值的类型
+            a32: if sizes.is_empty() { self.a32 && (self.sib || self.rip) } else { !self.a64 && !self.a16 && (self.a32 || sizes.iter().all(|s| *s == Size::D)) },
+            a16: !sizes.is_empty() && !self.a64 && !self.a32 && (self.a16 || sizes.iter().all(|s| *s == Size::W)),
             base: reg(self.base)?,
             index,
             scale: self.scale,
@@ -356,7 +359,11 @@ impl Mem {
         };
         // 寄存器的当前值可能是别的位宽写的：32 位寻址记下来
         let gpr = base.is_some() || (index.is_some() && m.vsib == 0) || m.sib || m.rip;
-        Self { base, index, scale: m.scale, disp: m.disp, rip: m.rip, disp_len: m.disp_len, sib: m.sib, seg: m.seg, a32: m.a32 && gpr, a16: m.a16 && gpr }
+        // 64 位寻址只在按值的类型会推成 32 / 16 位（值全是 32 位或全是 16 位寄存器）时记
+        let sizes: Vec<Size> = [base, if m.vsib == 0 { index } else { None }].into_iter().flatten().filter_map(|v| Gpr::from_type(ssa.value(v).ty()).ok().map(|g| g.size)).collect();
+        let narrow = |z: Size| !sizes.is_empty() && sizes.iter().all(|s| *s == z);
+        let a64 = !m.a32 && !m.a16 && (narrow(Size::D) || narrow(Size::W));
+        Self { base, index, scale: m.scale, disp: m.disp, rip: m.rip, disp_len: m.disp_len, sib: m.sib, seg: m.seg, a32: m.a32 && gpr, a16: m.a16 && gpr, a64 }
     }
 }
 
@@ -375,23 +382,25 @@ pub struct Addr {
     pub a32: bool,
     /// 16 位寻址
     pub a16: bool,
+    /// 64 位寻址（基址、变址的值不全是 64 位寄存器时才写）
+    pub a64: bool,
 }
 
 impl Default for Addr {
     fn default() -> Self {
-        Self { scale: 1, disp: Disp::Imm(0), rip: false, disp_len: 0, sib: false, seg: None, a32: false, a16: false }
+        Self { scale: 1, disp: Disp::Imm(0), rip: false, disp_len: 0, sib: false, seg: None, a32: false, a16: false, a64: false }
     }
 }
 
 impl Mem {
     /// 由基址、变址的值与 [`Addr`] 拼成
     pub(super) fn of(base: Option<ValueId>, index: Option<ValueId>, a: &Addr) -> Self {
-        Self { base, index, scale: a.scale, disp: a.disp.clone(), rip: a.rip, disp_len: a.disp_len, sib: a.sib, seg: a.seg, a32: a.a32, a16: a.a16 }
+        Self { base, index, scale: a.scale, disp: a.disp.clone(), rip: a.rip, disp_len: a.disp_len, sib: a.sib, seg: a.seg, a32: a.a32, a16: a.a16, a64: a.a64 }
     }
 
     /// 除基址、变址以外的部分
     pub(super) fn addr(&self) -> Addr {
-        Addr { scale: self.scale, disp: self.disp.clone(), rip: self.rip, disp_len: self.disp_len, sib: self.sib, seg: self.seg, a32: self.a32, a16: self.a16 }
+        Addr { scale: self.scale, disp: self.disp.clone(), rip: self.rip, disp_len: self.disp_len, sib: self.sib, seg: self.seg, a32: self.a32, a16: self.a16, a64: self.a64 }
     }
 }
 
@@ -424,6 +433,9 @@ impl Addr {
         if self.a32 {
             a.push(flag("a32"));
         }
+        if self.a64 {
+            a.push(flag("a64"));
+        }
         a
     }
 
@@ -445,6 +457,7 @@ impl Addr {
                 "rip" => a.rip = matches!(e.value, None | Some(Attribute::Unit | Attribute::Bool(true))),
                 "a32" => a.a32 = matches!(e.value, None | Some(Attribute::Unit | Attribute::Bool(true))),
                 "a16" => a.a16 = matches!(e.value, None | Some(Attribute::Unit | Attribute::Bool(true))),
+                "a64" => a.a64 = matches!(e.value, None | Some(Attribute::Unit | Attribute::Bool(true))),
                 "sib" => a.sib = matches!(e.value, None | Some(Attribute::Unit | Attribute::Bool(true))),
                 "symbol" => match &e.value {
                     Some(Attribute::SymbolRef(s)) if s.len() == 1 => symbol = Some(super::symbol::Symbol { name: alloc::string::ToString::to_string(&*s[0]), addend: 0 }),

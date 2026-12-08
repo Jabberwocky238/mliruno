@@ -56,6 +56,10 @@ pub(super) enum ImmKind {
     Io,
     Cb,
     Cd,
+    /// 两个立即数（`enter` 的 `iw ib`）：第二个在 [`Slot::Imm2`]
+    IwIb,
+    /// 两个立即数（`extrq` 的 `ib ib`）
+    IbIb,
 }
 
 impl ImmKind {
@@ -63,7 +67,8 @@ impl ImmKind {
         match self {
             Self::None => 0,
             Self::Ib | Self::Cb => 1,
-            Self::Iw => 2,
+            Self::Iw | Self::IbIb => 2,
+            Self::IwIb => 3,
             Self::Id | Self::Cd => 4,
             Self::Io => 8,
         }
@@ -83,6 +88,8 @@ pub(super) enum Slot {
     Acc,
     /// 立即数（`I`）
     Imm,
+    /// 第二个立即数（Op/En 的第二个 `I`；行的 `iw ib` / `ib ib`），1 字节
+    Imm2,
     /// 相对位移（`D`）
     Rel,
     /// VEX / EVEX 的 vvvv（`V`）
@@ -187,6 +194,8 @@ pub(super) const NFASM: u16 = 128;
 pub(super) const REX2: u16 = 256;
 /// Instruction 列的 `sibmem`（AMX 的 `tileloadd` 等）：内存须带 SIB 字节（变址是行跨距），不能 RIP 相对
 pub(super) const FSIB: u16 = 512;
+/// 16 位寻址的行（Opcode 列的 `a16`，`enqcmd r16, [m]`）：内存按 16 位寻址；寄存器形式（`umonitor ax`）16 位模式以外带 `67`
+pub(super) const A16: u16 = 1024;
 
 /// 比较谓词写进助记符的别名（`vcmpeqps` 即 `vcmpps` 带立即数 0）：行的立即数是谓词
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -350,6 +359,9 @@ pub(super) struct Ext {
     pub(super) vex3: bool,
     /// APX `ccmp` / `ctest` 的 `{dfv=..}`：OF SF ZF CF 依次第 3..0 位（`None`：不是这种指令）
     pub(super) dfv: Option<u8>,
+    /// 种类取自值类型、位宽未必是读的位宽的位置（位图）：同一条指令里同一寄存器以另一位宽出现过
+    /// （`cmpbexadd [rax], ecx, eax` 的 eax 读到的是 rax 的值），严格匹配不上时这些位置只比种类不比位宽
+    pub(super) loose: u32,
 }
 
 /// SDM 一行：Opcode 列与 Op/En
@@ -591,6 +603,9 @@ impl crate::PropValue for EncVariant {
 /// 立即数 `v` 放得进位宽 `size` 的一行的 `k` 里
 fn imm_fits(k: ImmKind, size: u8, v: i64) -> bool {
     match k {
+        // 两个立即数的按无符号或有符号都收
+        ImmKind::IwIb => i16::try_from(v).is_ok() || u16::try_from(v).is_ok(),
+        ImmKind::IbIb => i8::try_from(v).is_ok() || u8::try_from(v).is_ok(),
         ImmKind::Ib => size == 8 || i8::try_from(v).is_ok() || (size == 0 && u8::try_from(v).is_ok()),
         ImmKind::Iw => i16::try_from(v).is_ok() || (size == 16 && u16::try_from(v).is_ok()),
         ImmKind::Id => i32::try_from(v).is_ok() || (size == 32 && u32::try_from(v).is_ok()),
@@ -601,6 +616,9 @@ fn imm_fits(k: ImmKind, size: u8, v: i64) -> bool {
 
 /// 位宽 `w` 的操作的立即数 `v`（可写成有符号或无符号）编成 `k` 后按符号扩展回来不变
 fn imm_w_fits(k: ImmKind, w: u8, v: i64) -> bool {
+    if matches!(k, ImmKind::IwIb | ImmKind::IbIb) {
+        return imm_fits(k, 0, v);
+    }
     let t = if w >= 64 {
         v
     } else {
@@ -620,18 +638,20 @@ fn imm_w_fits(k: ImmKind, w: u8, v: i64) -> bool {
 }
 
 /// 操作数 `a` 放得进行 `r` 的位置 `s`（`c`：行的 Instruction 列在这个位置写的种类）
-fn fits(r: &Row, s: Slot, c: Option<Opnd>, a: &Arg) -> bool {
+fn fits(r: &Row, s: Slot, c: Option<Opnd>, a: &Arg, loose: bool) -> bool {
     match (s, a) {
         (Slot::Imm, Arg::Imm(v)) if let Some(Opnd::I(w)) = c => imm_w_fits(r.imm, w, *v),
         // VSIB 的行只收向量变址（宽度合得上）的内存，别的行只收通用寄存器变址的
         (Slot::Rm, Arg::Mem(m)) => {
-            m.vsib == if let Some(Opnd::VM(_, l)) = c { l + 1 } else { 0 }
+            (m.vsib == if let Some(Opnd::VM(_, l)) = c { l + 1 } else { 0 } || loose && m.vsib != 0 && matches!(c, Some(Opnd::VM(..))))
                 // 地址宽度 32 位的行（`enqcmd r32, [m]`）：内存须是 32 位寻址（或不带寄存器）
                 && (!a32_row(r) || m.a32 || (m.base.is_none() && m.index.is_none() && !m.rip))
+                && (r.deco & A16 == 0 || m.a16 || (m.base.is_none() && m.index.is_none() && !m.rip))
         }
         (Slot::Reg | Slot::Opc | Slot::V | Slot::Is4, Arg::Reg(_)) | (Slot::Rm, Arg::Reg(_)) => true,
         (Slot::Acc, Arg::Reg(n)) => *n == 0,
         (Slot::Imm, Arg::Imm(v)) => imm_fits(r.imm, r.size, *v),
+        (Slot::Imm2, Arg::Imm(v)) => i8::try_from(*v).is_ok() || u8::try_from(*v).is_ok(),
         (Slot::Rel, Arg::Rel(Rel::Offset(v))) => if r.imm == ImmKind::Cb { i8::try_from(*v).is_ok() } else { i32::try_from(*v).is_ok() },
         (Slot::Rel, Arg::Rel(Rel::Block(_))) => true,
         (Slot::Rel, Arg::Rel(Rel::Symbol(_))) => r.imm == ImmKind::Cd,
@@ -683,17 +703,27 @@ fn deco_fits(r: &Row, e: &Ext, mem: bool) -> bool {
         }
 }
 
-/// 行 `r` 合用于 `a`
-fn usable(r: &Row, a: &Args) -> bool {
+/// 同种寄存器、只差位宽
+fn same_kind(r: Opnd, a: Opnd) -> bool {
+    matches!((r, a), (Opnd::R(_), Opnd::R(_)) | (Opnd::V(_), Opnd::V(_)))
+}
+
+/// 行 `r` 合用于 `a`（`loose`：`a.ext.loose` 的位置只比种类）
+fn usable_with(r: &Row, a: &Args, loose: bool) -> bool {
+    let lz = |i: usize| loose && i < 32 && a.ext.loose >> i & 1 != 0;
     r.size == a.size
         && r.en.len() == a.ops.len()
-        && r.en.iter().zip(&a.ops).enumerate().all(|(i, (s, x))| fits(r, *s, r.ops.get(i).copied(), x))
-        && (r.ops.is_empty() && a.ext.cls.is_empty() || r.ops.len() == a.ext.cls.len() && r.ops.iter().zip(&a.ext.cls).all(|(r, a)| class_fits(*r, *a)))
+        && r.en.iter().zip(&a.ops).enumerate().all(|(i, (s, x))| fits(r, *s, r.ops.get(i).copied(), x, lz(i)))
+        && (r.ops.is_empty() && a.ext.cls.is_empty()
+            || r.ops.len() == a.ext.cls.len() && r.ops.iter().zip(&a.ext.cls).enumerate().all(|(i, (r, a))| class_fits(*r, *a) || lz(i) && same_kind(*r, *a)))
         && deco_fits(r, &a.ext, a.ops.iter().any(|x| matches!(x, Arg::Mem(_))))
 }
 
 /// 编码时取哪一行：强制的那行，或合用的行里最短的（一样长取立即数短的，再一样取先写的）
 pub(super) fn choose(rows: &[Row], a: &Args, op: &str) -> Result<usize, PrintError> {
+    // 严格匹配不上才放宽 `a.ext.loose` 的位置
+    let loose = a.ext.loose != 0 && !rows.iter().any(|r| usable_with(r, a, false));
+    let usable = |r: &Row, a: &Args| usable_with(r, a, loose);
     if let Some(i) = a.row {
         return match rows.get(i) {
             Some(r) if usable(r, a) => Ok(i),
@@ -729,6 +759,14 @@ type Pending = (usize, crate::FixupKind, Target, i64);
 
 /// 按行 `r` 写出字节，以及要登记的 fixup
 fn bytes(r: &Row, a: &Args, op: &str) -> Result<(Vec<u8>, Vec<Pending>), PrintError> {
+    // 16 位寻址的行：不带寄存器的绝对地址也按 16 位寻址编
+    let a16;
+    let a = if r.deco & A16 != 0 && a.ops.iter().any(|x| matches!(x, Arg::Mem(m) if !m.a16)) {
+        a16 = Args { ops: a.ops.iter().map(|x| match x { Arg::Mem(m) => Arg::Mem(MemPhys { a16: true, a32: false, ..m.clone() }), x => x.clone() }).collect(), ..a.clone() };
+        &a16
+    } else {
+        a
+    };
     if r.vx.esc != Esc::Legacy {
         let (mut b, fixup) = raw(r, a, op)?.encode(op)?;
         // 段超越在最前（`64 C5 ..`）
@@ -794,6 +832,9 @@ fn bytes(r: &Row, a: &Args, op: &str) -> Result<(Vec<u8>, Vec<Pending>), PrintEr
         b.extend_from_slice(&prefix[rep..]);
     } else {
         // 地址宽度由寄存器定的行（`umonitor eax`）：`67` 只在 32 位模式不出
+        if r.deco & A16 != 0 && mode != 16 {
+            b.push(0x67);
+        }
         b.extend(prefix.iter().filter(|x| **x != 0x67 || mode != 32));
     }
     let reg_num = |x: Option<&Arg>| match x {
@@ -859,6 +900,11 @@ fn bytes(r: &Row, a: &Args, op: &str) -> Result<(Vec<u8>, Vec<Pending>), PrintEr
             b.extend_from_slice(&v.to_le_bytes()[..moffs_len(k, a, arg(r, a, Slot::Moffs))]);
         }
         (k @ (ImmKind::Ib | ImmKind::Iw | ImmKind::Id | ImmKind::Io), Some(Arg::Imm(v)), _) => b.extend_from_slice(&v.to_le_bytes()[..k.len()]),
+        (k @ (ImmKind::IwIb | ImmKind::IbIb), Some(Arg::Imm(v)), _) => {
+            let Some(Arg::Imm(v2)) = arg(r, a, Slot::Imm2) else { return Err(PrintError::new(format!("{op}: 缺第二个立即数"))) };
+            b.extend_from_slice(&v.to_le_bytes()[..k.len() - 1]);
+            b.push(*v2 as u8);
+        }
         (k @ (ImmKind::Cb | ImmKind::Cd), _, Some(Arg::Rel(t))) => {
             // 16 位模式的 `cd` 是 rel16
             let n = if k == ImmKind::Cd && a.m16 && r.osz != 32 { 2 } else { k.len() };
@@ -1099,8 +1145,17 @@ fn read_row(r: &Row, b: &[u8], mode: &Args, a67: bool) -> Option<(Vec<Arg>, u8, 
         rm = Some(m);
         at += len;
     }
+    // 两个立即数：都按无符号读
+    let mut imm2 = None;
     let imm = match r.imm {
         ImmKind::None => None,
+        k @ (ImmKind::IwIb | ImmKind::IbIb) => {
+            let n = k.len() - 1;
+            let v = b.get(at..at + n)?.iter().rev().fold(0i64, |acc, x| acc << 8 | i64::from(*x));
+            imm2 = Some(i64::from(*b.get(at + n)?));
+            at += k.len();
+            Some(v)
+        }
         k => {
             let n = if r.en.contains(&Slot::Moffs) && abits == 16 {
                 2
@@ -1132,6 +1187,8 @@ fn read_row(r: &Row, b: &[u8], mode: &Args, a67: bool) -> Option<(Vec<Arg>, u8, 
             Slot::Opc => Some(Arg::Reg(low)),
             Slot::Acc => Some(Arg::Reg(0)),
             // 按位宽解释（64 位的 `id` 符号扩展，`iw` / `ib` 已是有符号）
+            Slot::Imm if imm2.is_some() => Some(Arg::Imm(imm?)),
+            Slot::Imm2 => Some(Arg::Imm(imm2?)),
             Slot::Imm => Some(Arg::Imm(match (r.size, r.imm) {
                 (8, _) => imm? as i8 as i64,
                 (16, _) => imm? as i16 as i64,
@@ -1205,7 +1262,7 @@ fn read_vrow(r: &Row, b: &[u8], abits: u8) -> Option<(Vec<Arg>, u8, Ext, usize)>
     }
     let at = r.en.iter().position(|s| *s == Slot::Rm)?;
     let mem = matches!(raw.rm, Rm::Mem(_));
-    let mut ext = Ext { cls: row_cls(r), mask: raw.aaa, zero: raw.z, rc: Rc::None, vex3: raw.vex3, dfv };
+    let mut ext = Ext { cls: row_cls(r), mask: raw.aaa, zero: raw.z, rc: Rc::None, vex3: raw.vex3, dfv, loose: 0 };
     let bcst = raw.b && mem;
     if (raw.aaa != 0 && r.deco & MASK == 0) || (raw.z && r.deco & ZERO == 0) || (raw.b && !mem && r.deco & (ER | SAE) == 0) {
         return None;
@@ -1627,7 +1684,7 @@ pub(super) fn asm_parse(rows: &[Row], p: &mut AsmCursor<'_>, op: &str) -> Result
         if r.ops.len() != ops.len() {
             continue;
         }
-        let ok = ops.iter().zip(r.ops).zip(r.en).all(|(((c, x), rc), s)| class_fits(*rc, *c) && fits(r, *s, Some(*rc), x) && lit_fits(*rc, *c, x));
+        let ok = ops.iter().zip(r.ops).zip(r.en).all(|(((c, x), rc), s)| class_fits(*rc, *c) && fits(r, *s, Some(*rc), x, false) && lit_fits(*rc, *c, x));
         if !ok || !deco_fits(r, &e, mem) {
             continue;
         }
@@ -1718,7 +1775,8 @@ pub(super) fn asm_print(rows: &[Row], a: &Args, p: &AsmPrinter, op: &str) -> Res
             (Arg::Mem(m), Opnd::Str(n, _)) => format!("{} ptr {}", ptr_name(*n), m.asm()),
             (Arg::Mem(m), Opnd::M(0)) => m.asm(),
             (Arg::Mem(m), Opnd::M(n)) => format!("{} ptr {}", ptr_name(*n), m.asm()),
-            (Arg::Mem(m), Opnd::VM(e, _)) => format!("{} ptr {}", ptr_name(u16::from(*e)), m.asm()),
+            // 变址的位宽按行写（值可能是同一寄存器另一位宽的）
+            (Arg::Mem(m), Opnd::VM(e, l)) => format!("{} ptr {}", ptr_name(u16::from(*e)), MemPhys { vsib: l + 1, ..m.clone() }.asm()),
             (Arg::Mem(m), Opnd::MB(n, e)) => match a.ext.cls.get(k) {
                 Some(Opnd::B(..)) => format!("{} ptr {}{{1to{}}}", ptr_name(u16::from(*e)), m.asm(), n / u16::from((*e).max(1))),
                 _ => format!("{} ptr {}", ptr_name(*n), m.asm()),

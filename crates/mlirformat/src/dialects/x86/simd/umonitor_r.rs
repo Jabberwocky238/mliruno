@@ -12,8 +12,8 @@ use crate::{ParseError, PrintError, SsaCfg, mlir};
 #[mlir::op(
     "x86.umonitor_r",
     generic_only,
-    mcfmt = "67 F3 0F AE /6 | F3 0F AE /6",
-    asmfmt = "umonitor r32 | umonitor r64",
+    mcfmt = "F3 0F AE /6 N.E. a16 | 67 F3 0F AE /6 | F3 0F AE /6",
+    asmfmt = "umonitor r16 | umonitor r32 | umonitor r64",
     op_en = "M"
 )]
 #[derive(PartialEq)]

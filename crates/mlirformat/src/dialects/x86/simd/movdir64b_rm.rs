@@ -13,8 +13,8 @@ use crate::{ParseError, PrintError, SsaCfg, mlir};
 #[mlir::op(
     "x86.movdir64b_rm",
     generic_only,
-    mcfmt = "67 66 0F 38 F8 /r | 66 0F 38 F8 /r | 67 EVEX.128.66.MAP4.W0 F8 /r | EVEX.128.66.MAP4.W0 F8 /r",
-    asmfmt = "movdir64b r32, m512 | movdir64b r64, m512 | movdir64b r32, m512 | movdir64b r64, m512",
+    mcfmt = "66 0F 38 F8 /r N.E. a16 | 67 66 0F 38 F8 /r | 66 0F 38 F8 /r | 67 EVEX.128.66.MAP4.W0 F8 /r | EVEX.128.66.MAP4.W0 F8 /r",
+    asmfmt = "movdir64b r16, m512 | movdir64b r32, m512 | movdir64b r64, m512 | movdir64b r32, m512 | movdir64b r64, m512",
     op_en = "RM",
     disp8n = "1",
     traits(AttrSizedOperandSegments)

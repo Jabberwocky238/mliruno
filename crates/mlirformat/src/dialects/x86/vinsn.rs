@@ -41,6 +41,8 @@ pub(super) enum Role {
     Mem,
     /// 立即数
     Imm,
+    /// 第二个立即数（字段 `imm2`）
+    Imm2,
     /// 汇编里写死、不编码的操作数（读写记在 [`Flags`] 里）
     Fixed,
     /// x87 栈里的下标 `st(i)`（字段 `st`）
@@ -76,6 +78,8 @@ pub(super) struct Vals {
     pub(super) uses: Vec<ValueId>,
     pub(super) mem: Mem,
     pub(super) imm: i64,
+    /// 第二个立即数（`enter`、`extrq`）
+    pub(super) imm2: i64,
     /// x87 的 `st(i)`
     pub(super) st: u8,
     /// 系统寄存器的编号
@@ -162,7 +166,7 @@ fn reg_of(c: Opnd, n: u8) -> Option<(Type<'static>, u32)> {
 /// 同一个寄存器（通用寄存器不论位宽：读的位宽由 op 定，值可能是别的位宽写的）
 fn same_reg(a: (Opnd, u8), b: (Opnd, u8)) -> bool {
     match (a, b) {
-        ((Opnd::R(_), x), (Opnd::R(_), y)) => x == y,
+        ((Opnd::R(_), x), (Opnd::R(_), y)) | ((Opnd::V(_), x), (Opnd::V(_), y)) => x == y,
         _ => a == b,
     }
 }
@@ -179,7 +183,12 @@ pub(super) fn args(roles: &[Role], flags: Flags, v: &Vals, ssa: &SsaCfg<'_>, op:
     let missing = || PrintError::new(format!("{op}: 操作数个数不对"));
     let mut ops = Vec::with_capacity(roles.len());
     let mut cls = Vec::with_capacity(roles.len());
-    for role in roles {
+    // 读的寄存器、VSIB 变址：值可能是同一寄存器另一位宽的（同一条指令里先以别的位宽读过）
+    let mut loose = 0u32;
+    for (i, role) in roles.iter().enumerate() {
+        if matches!(role, Role::Use | Role::Mem) && i < 32 {
+            loose |= 1 << i;
+        }
         let (c, x) = match role {
             Role::Def => {
                 let (c, n) = class_of(defs.next().ok_or_else(missing)?, op)?;
@@ -205,6 +214,7 @@ pub(super) fn args(roles: &[Role], flags: Flags, v: &Vals, ssa: &SsaCfg<'_>, op:
             }
             Role::Mem => (if v.bcst { Opnd::B(v.msize, 0) } else { Opnd::M(v.msize) }, Arg::Mem(v.mem.phys(ssa, op)?)),
             Role::Imm => (Opnd::Ib, Arg::Imm(v.imm)),
+            Role::Imm2 => (Opnd::Ib, Arg::Imm(v.imm2)),
             Role::Fixed => (Opnd::Lit(""), Arg::Imm(0)),
             Role::St => (Opnd::ST, Arg::Reg(v.st)),
             Role::Sys(k) => (Opnd::Sys(*k), Arg::Reg(v.sreg)),
@@ -239,12 +249,13 @@ pub(super) fn args(roles: &[Role], flags: Flags, v: &Vals, ssa: &SsaCfg<'_>, op:
         return Err(PrintError::new(format!("{op}: 须带写掩码，改写后的掩码（最后一个结果）须是同一寄存器")));
     }
     if let Some(m) = v.merge {
-        let same = roles.first() == Some(&Role::Def) && v.defs.first().is_some_and(|d| class_of(d, op).ok() == class_of(ssa.value(m).ty(), op).ok());
+        // 旧值可能是同一寄存器另一位宽的
+        let same = roles.first() == Some(&Role::Def) && v.defs.first().is_some_and(|d| matches!((class_of(d, op), class_of(ssa.value(m).ty(), op)), (Ok(a), Ok(b)) if same_reg(a, b)));
         if !same || mask == 0 || v.zero {
             return Err(PrintError::new(format!("{op}: merge 只用于合并掩码，且须是目的寄存器")));
         }
     }
-    Ok(Args { ops, row: v.enc.row(), ext: Ext { cls, mask, zero: v.zero, rc: v.rc, vex3: v.enc.vex3(), dfv: v.dfv }, ..Args::default() })
+    Ok(Args { ops, row: v.enc.row(), ext: Ext { cls, mask, zero: v.zero, rc: v.rc, vex3: v.enc.vex3(), dfv: v.dfv, loose }, ..Args::default() })
 }
 
 /// 读到的操作数建成字段：读寄存器（合并掩码时另读目的寄存器的旧值）、登记写入
@@ -282,6 +293,7 @@ pub(super) fn bind<'a>(rows: &[Row], roles: &[Role], flags: Flags, d: Decoded, s
                 }
             }
             (Role::Imm, Some(Arg::Imm(x)), _) => v.imm = *x,
+            (Role::Imm2, Some(Arg::Imm(x)), _) => v.imm2 = *x,
             (Role::Fixed, ..) => {}
             (Role::St, Some(Arg::Reg(n)), _) => v.st = *n,
             (Role::Sys(_), Some(Arg::Reg(n)), _) => v.sreg = *n,

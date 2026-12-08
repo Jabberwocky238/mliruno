@@ -38,6 +38,8 @@ enum Slot {
     Opc,
     Acc,
     Imm,
+    /// 第二个立即数（Op/En 的第二个 `I`，Opcode 列的 `iw ib` / `ib ib`）
+    Imm2,
     Rel,
     V,
     Is4,
@@ -115,6 +117,8 @@ const NFASM: u16 = 128;
 const REX2: u16 = 256;
 /// Instruction 列的 `sibmem`：内存须带 SIB 字节（同 `sdm::FSIB`）
 const FSIB: u16 = 512;
+/// Opcode 列的 `a16`：16 位寻址的行（同 `sdm::A16`）
+const A16: u16 = 1024;
 
 /// Instruction 列的一行
 struct AsmRow {
@@ -146,6 +150,8 @@ enum Imm {
     Io,
     Cb,
     Cd,
+    IwIb,
+    IbIb,
 }
 
 struct Row {
@@ -161,6 +167,8 @@ struct Row {
     is4: bool,
     /// `N.E.`：64 位模式里不能编码（只在 32 位模式用）
     ne64: bool,
+    /// `a16`：16 位寻址的行（`enqcmd r16, [m]`）
+    a16: bool,
     /// `REX2`：总出 REX2 前缀
     rex2: bool,
     /// 操作数宽度属性（16 位模式里 `66` 的有无据此翻转）：宽度前缀 `16:` / `32:`，或 `o16` / `o32`；0：与宽度无关
@@ -176,13 +184,21 @@ fn op_en(s: &str) -> Result<Vec<Slot>, String> {
         "OI" => vec![Slot::Opc, Slot::Imm],
         "D" => vec![Slot::Rel],
         "ZO" => vec![],
-        e => e
-            .chars()
+        e => {
+            let mut imms = 0;
+            e.chars()
             .map(|c| match c {
                 'R' => Ok(Slot::Reg),
                 'M' => Ok(Slot::Rm),
                 'V' => Ok(Slot::V),
-                'I' => Ok(Slot::Imm),
+                'I' => {
+                    imms += 1;
+                    match imms {
+                        1 => Ok(Slot::Imm),
+                        2 => Ok(Slot::Imm2),
+                        _ => Err(format!("mcfmt: Op/En `{e}` 至多两个立即数")),
+                    }
+                }
                 'L' => Ok(Slot::Is4),
                 'F' => Ok(Slot::Fixed),
                 'O' => Ok(Slot::Opc),
@@ -190,7 +206,8 @@ fn op_en(s: &str) -> Result<Vec<Slot>, String> {
                 'A' => Ok(Slot::Moffs),
                 _ => Err(format!("mcfmt: 不认识的 Op/En `{e}`")),
             })
-            .collect::<Result<Vec<_>, _>>()?,
+            .collect::<Result<Vec<_>, _>>()?
+        }
     })
 }
 
@@ -373,7 +390,7 @@ fn row(src: &str, default_en: &Option<Vec<Slot>>) -> Result<Row, String> {
     let norm = s.replace("+ ", "+");
     let toks: Vec<&str> = norm.split_whitespace().collect();
     let legacy = Vx { esc: Esc::Legacy, l: None, pp: 0, map: 0, w: None, nd: false, nf: false, scc: None };
-    let mut r = Row { size, prefix: Vec::new(), w: false, opcode: Vec::new(), plus: Plus::None, reg: RegField::None, imm: Imm::None, en, vx: legacy, is4: false, ne64: false, rex2: false, suffix: None, osz: if matches!(size, 16 | 32) { size } else { 0 } };
+    let mut r = Row { size, prefix: Vec::new(), w: false, opcode: Vec::new(), plus: Plus::None, reg: RegField::None, imm: Imm::None, en, vx: legacy, is4: false, ne64: false, a16: false, rex2: false, suffix: None, osz: if matches!(size, 16 | 32) { size } else { 0 } };
     let mut i = 0;
     // `67 EVEX....`：地址宽度由寄存器定（APX 的 `enqcmd` / `movdir64b`）；`67` 由内存操作数的 32 位寻址带出
     if toks.first() == Some(&"67") && toks.get(1).is_some_and(|t| t.starts_with("EVEX.")) {
@@ -418,7 +435,8 @@ fn row(src: &str, default_en: &Option<Vec<Slot>>) -> Result<Row, String> {
         r.opcode.push(b);
         i += 1;
     }
-    if r.opcode.is_empty() || r.opcode.len() > 3 {
+    // 至多 3 字节，另加写死的 ModRM（`hreset` 的 `F3 0F 3A F0 C0`）
+    if r.opcode.is_empty() || r.opcode.len() > 4 {
         return Err(format!("mcfmt: `{src}` 应有 1..3 个 opcode 字节"));
     }
 
@@ -426,12 +444,15 @@ fn row(src: &str, default_en: &Option<Vec<Slot>>) -> Result<Row, String> {
         match *t {
             "/r" if r.reg == RegField::None => r.reg = RegField::R,
             "N.E." => r.ne64 = true,
+            "a16" => r.a16 = true,
             "o16" => r.osz = 16,
             "o32" => r.osz = 32,
             "/is4" if !r.is4 && r.vx.esc != Esc::Legacy => r.is4 = true,
             // ModRM 之后的 opcode 后缀（3DNow!）：传统编码、`/r` 之后、没有立即数
             x if r.reg == RegField::R && r.vx.esc == Esc::Legacy && r.imm == Imm::None && r.suffix.is_none() && x.len() == 2 && hex(x).is_some() => r.suffix = hex(x),
             d if d.len() == 2 && d.starts_with('/') && r.reg == RegField::None && matches!(d.as_bytes()[1], b'0'..=b'7') => r.reg = RegField::Digit(d.as_bytes()[1] - b'0'),
+            // 第二个立即数（`enter` 的 `iw ib`、`extrq` 的 `ib ib`）
+            "ib" if matches!(r.imm, Imm::Iw | Imm::Ib) && r.vx.esc == Esc::Legacy => r.imm = if r.imm == Imm::Iw { Imm::IwIb } else { Imm::IbIb },
             "ib" | "iw" | "id" | "io" | "cb" | "cd" if r.imm == Imm::None => {
                 r.imm = match *t {
                     "ib" => Imm::Ib,
@@ -463,7 +484,8 @@ fn row(src: &str, default_en: &Option<Vec<Slot>>) -> Result<Row, String> {
         && (r.plus == Plus::R) == has(Slot::Opc)
         && (r.vx.esc != Esc::Legacy || !has(Slot::V))
         && r.is4 == has(Slot::Is4)
-        && (r.is4 || matches!(r.imm, Imm::Ib | Imm::Iw | Imm::Id | Imm::Io) == (has(Slot::Imm) || has(Slot::Moffs)))
+        && (r.is4 || matches!(r.imm, Imm::Ib | Imm::Iw | Imm::Id | Imm::Io | Imm::IwIb | Imm::IbIb) == (has(Slot::Imm) || has(Slot::Moffs)))
+        && matches!(r.imm, Imm::IwIb | Imm::IbIb) == has(Slot::Imm2)
         && !(has(Slot::Imm) && has(Slot::Moffs))
         && matches!(r.imm, Imm::Cb | Imm::Cd) == has(Slot::Rel);
     if !ok {
@@ -627,6 +649,8 @@ fn row_tokens(r: &Row, asm: Option<&AsmRow>, n: u8) -> TokenStream {
         Imm::Io => quote!(Io),
         Imm::Cb => quote!(Cb),
         Imm::Cd => quote!(Cd),
+        Imm::IwIb => quote!(IwIb),
+        Imm::IbIb => quote!(IbIb),
     };
     let en = r.en.iter().map(|s| match s {
         Slot::Reg => quote!(super::sdm::Slot::Reg),
@@ -634,6 +658,7 @@ fn row_tokens(r: &Row, asm: Option<&AsmRow>, n: u8) -> TokenStream {
         Slot::Opc => quote!(super::sdm::Slot::Opc),
         Slot::Acc => quote!(super::sdm::Slot::Acc),
         Slot::Imm => quote!(super::sdm::Slot::Imm),
+        Slot::Imm2 => quote!(super::sdm::Slot::Imm2),
         Slot::Rel => quote!(super::sdm::Slot::Rel),
         Slot::V => quote!(super::sdm::Slot::V),
         Slot::Is4 => quote!(super::sdm::Slot::Is4),
@@ -663,7 +688,7 @@ fn row_tokens(r: &Row, asm: Option<&AsmRow>, n: u8) -> TokenStream {
         }
     };
     let (mnemonic, deco) = asm.map_or((String::new(), 0), |a| (a.mnemonic.clone(), a.deco));
-    let deco = deco | if r.ne64 { NE64 } else { 0 } | if r.rex2 { REX2 } else { 0 };
+    let deco = deco | if r.ne64 { NE64 } else { 0 } | if r.rex2 { REX2 } else { 0 } | if r.a16 { A16 } else { 0 };
     let osz = r.osz;
     let suffix = match r.suffix {
         Some(x) => quote!(Some(#x)),

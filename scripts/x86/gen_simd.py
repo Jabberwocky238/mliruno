@@ -137,6 +137,19 @@ def load(path):
         yield from expand_cc(r)
 
 
+def aliases(path):
+    """不带操作数的助记符别名（InstAlias，`xstorerng` 即 `xstore`）：指令名 → 别名"""
+    d = json.load(open(path))
+    out = {}
+    for name in d["!instanceof"].get("InstAlias", []):
+        r = d[name]
+        ri = r.get("ResultInst") or {}
+        if ri.get("args") or not re.fullmatch(r"[a-z][a-z0-9]*", r.get("AsmString", "")) or r.get("AsmVariantName") not in ("", "Intel"):
+            continue
+        out.setdefault(ri["operator"]["def"], []).append(r["AsmString"])
+    return out
+
+
 def intel(asm):
     """AsmString 的 Intel 写法：（助记符，操作数串）"""
     out, depth, i, alt = [], 0, 0, None
@@ -262,7 +275,8 @@ def form_slots(form, n, has_v):
         seq = (["V"] if has_v else []) + ["M"]
     elif form == "AddRegFrm":
         seq = ["O"]
-    elif form == "RawFrm":
+    elif form in ("RawFrm", "RawFrmImm8"):
+        # RawFrmImm8：`enter imm16, imm8`，两个立即数都在后面
         seq = []
     elif form in ("RawFrmDst", "RawFrmSrc"):
         seq = ["S"]
@@ -321,7 +335,7 @@ def row_of(r):
     xop = enc == "EncXOP"
     if xop:
         enc = "EncVEX"
-    if (xop != r["OpMap"].startswith("XOP")) or enc not in ("EncNormal", "EncVEX", "EncEVEX") or r.get("hasEVEX_U") or (r.get("hasEVEX_NF") and enc != "EncEVEX") or r.get("AdSize") not in ("AdSizeX", "AdSize32", "AdSize64"):
+    if (xop != r["OpMap"].startswith("XOP")) or enc not in ("EncNormal", "EncVEX", "EncEVEX") or r.get("hasEVEX_U") or (r.get("hasEVEX_NF") and enc != "EncEVEX") or r.get("AdSize") not in ("AdSizeX", "AdSize32", "AdSize64", "AdSize16"):
         return None
     opsize = r.get("OpSize")
     if opsize not in ("OpSizeFixed", "OpSize32", "OpSize16") or (opsize == "OpSize16" and enc != "EncNormal"):
@@ -463,7 +477,8 @@ def row_of(r):
         elif kind in ("M", "G"):
             roles.append("Mem")
         elif kind == "I":
-            roles.append("Imm")
+            # 第二个立即数（`enter`、`extrq`）
+            roles.append("Imm2" if "Imm" in roles else "Imm")
         elif kind == "K" and val == "pair":
             roles.append("KPair")
         elif any(o == n for _, o in outs):
@@ -477,6 +492,11 @@ def row_of(r):
     w = r.get("hasREX_W")
     # 地址宽度由寄存器定（enqcmd / movdir64b / umonitor）：AdSize32 的行带 `67`（64 位模式才出）
     adsize = r.get("AdSize")
+    # AdSize16（`enqcmd di, [bx]`）：16 位寻址的行（Opcode 列的 `a16`），64 位模式没有；只收传统编码、ModRM 的
+    if adsize == "AdSize16":
+        if enc != "EncNormal" or form in ("RawFrmMemOffs", "RawFrmDst", "RawFrmSrc", "RawFrmDstSrc"):
+            return None
+        ne64 = True
     if adsize != "AdSizeX" and form != "RawFrmMemOffs" and ((enc != "EncNormal" and not (enc == "EncEVEX" and adsize in ("AdSize32", "AdSize64"))) or form in ("RawFrmDst", "RawFrmSrc", "RawFrmDstSrc")):
         return None
     # `mov r16, sreg` 与 `mov r32, sreg` 同一编码（llvm-mc 都不带 `66`，按模式改写成 eax / ax）
@@ -538,7 +558,7 @@ def row_of(r):
         if enc != "EncNormal" or opc & 7:
             return None
         col[-1] += "+rd"
-    elif form in ("RawFrm", "RawFrmDst", "RawFrmSrc", "RawFrmDstSrc", "RawFrmMemOffs"):
+    elif form in ("RawFrm", "RawFrmImm8", "RawFrmDst", "RawFrmSrc", "RawFrmDstSrc", "RawFrmMemOffs"):
         # 不带 ModRM 的 VEX 只有没有操作数的（`vzeroupper`）
         if enc != "EncNormal" and not (enc == "EncVEX" and form == "RawFrm" and not slots):
             return None
@@ -560,9 +580,10 @@ def row_of(r):
         col.append("/is4")
     elif "I" in slots.values():
         its = [WIMM[kinds[n]][1] if kinds[n] in WIMM else "ib" for n in slots if slots[n] == "I"]
-        if len(its) != 1:
+        # 两个立即数（`enter` 的 `iw ib`、`extrq` / `insertq` 的 `ib ib`）：第二个只能是 ib，只在传统编码
+        if not (len(its) == 1 or (len(its) == 2 and its[1] == "ib" and its[0] in ("iw", "ib") and enc == "EncNormal")):
             return None
-        col.append(its[0])
+        col += its
     op_en = "".join(slots[n] for n, _, _ in ops) or "ZO"
     # 宏里 `I` / `O` / `OI` / `D` 是专门的形式；opcode（不算前缀）至多 3 字节
     # 操作数宽度：16 位模式里 16 / 32 位操作的 `66` 反过来
@@ -570,7 +591,10 @@ def row_of(r):
         col.append("o16" if opsize == "OpSize16" else "o32")
     if ne64:
         col.append("N.E.")
-    if op_en == "D" or len([c for c in col if re.fullmatch(r"[0-9A-F]{2}", c)]) - len([c for c in col if c in ("66", "67", "F2", "F3")]) > 3:
+    if adsize == "AdSize16":
+        col.append("a16")
+    # 写死的 ModRM 字节另算（`hreset` 的 `F3 0F 3A F0 C0`）
+    if op_en == "D" or len([c for c in col if re.fullmatch(r"[0-9A-F]{2}", c)]) - len([c for c in col if c in ("66", "67", "F2", "F3")]) > 3 + bool(fixed_modrm):
         return None
     scale = r.get("CD8_Scale") or []
     cd8 = int("".join(str(b) for b in reversed(scale)), 2) if scale else 0
@@ -800,6 +824,8 @@ def rust_op(name, rows):
             lines += ["    /// 内存宽度（字节；0：由寄存器定）", "    #[attr]", "    pub msize: u16,"]
     if has_imm:
         lines += ["    /// 立即数", "    #[attr]", "    pub imm: i64,"]
+    if "Imm2" in roles:
+        lines += ["    /// 第二个立即数", "    #[attr]", "    pub imm2: i64,"]
     if has_st:
         lines += ["    /// x87 栈里的下标：`st(i)`", "    #[attr]", "    pub st: u8,"]
     if has_sys:
@@ -847,6 +873,8 @@ def rust_op(name, rows):
             vals.append("msize: self.msize")
     if has_imm:
         vals.append("imm: self.imm")
+    if "Imm2" in roles:
+        vals.append("imm2: self.imm2")
     if has_st:
         vals.append("st: self.st")
     if has_sys:
@@ -888,6 +916,8 @@ def rust_op(name, rows):
             fields.append("msize: v.msize")
     if has_imm:
         fields.append("imm: v.imm")
+    if "Imm2" in roles:
+        fields.append("imm2: v.imm2")
     if has_st:
         fields.append("st: v.st")
     if has_sys:
@@ -939,10 +969,15 @@ def main():
     path = a.json or tblgen_json()
     only = set(a.only.split(",")) if a.only else None
     rows = []
+    alias = aliases(path)
     for r in load(path):
         x = row_of(r)
         if x and (only is None or x["mn"] in only):
             rows.append(x)
+            # 没有操作数的指令的别名：另一种写法的行，编码一样（读回时取前面的原名）
+            if not x["ops"]:
+                for mn in alias.get(r["name"], []):
+                    rows.append(dict(x, asm_mn=mn, name=x["name"] + "_" + mn))
             # 串指令另有 `rep`（F3）/ `repne`（F2）的写法（SDM 的 `REP MOVS`），llvm-mc 对哪条都接受
             if "S" in x["en"]:
                 for pre, b in (("rep", "F3"), ("repne", "F2")):
@@ -957,7 +992,7 @@ def main():
                 x["col"] += " N.E."
     groups = {}
     for x in rows:
-        shape = "".join({"Mem": "m", "Imm": "i", "Fixed": "f", "St": "s", "Sys(0)": "y", "Sys(1)": "c", "Sys(2)": "d", "Str(0)": "q", "Str(1)": "q"}.get(role, "r") for role in x["roles"])
+        shape = "".join({"Mem": "m", "Imm": "i", "Imm2": "i", "Fixed": "f", "St": "s", "Sys(0)": "y", "Sys(1)": "c", "Sys(2)": "d", "Str(0)": "q", "Str(1)": "q"}.get(role, "r") for role in x["roles"])
         # `{nf}` 的（不写标志）与 `{evex}` 强制的提升形式各成一个 op（`add_nf_rr`、`add_evex_rr`）
         key = x["mn"] + ("_nf" if x.get("nf") else "") + ("_evex" if x["force"] and x["esc"] == "EncEVEX" else "")
         groups.setdefault((key, shape), []).append(x)
