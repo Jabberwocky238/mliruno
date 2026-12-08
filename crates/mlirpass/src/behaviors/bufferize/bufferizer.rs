@@ -80,16 +80,15 @@ impl<'r, 's, 'a> Bufferizer<'r, 's, 'a> {
     pub fn replace(&mut self, op: OpId, values: &[ValueId]) {
         let results = self.ssa().op(op).results().to_vec();
         let mut with = Vec::with_capacity(values.len());
-        let mut at = At::After(op);
         for (&r, &v) in results.iter().zip(values) {
             let ty = self.ssa().value(r).ty();
             if !BufferAnalysis::is_tensor(ty) {
                 with.push(v);
                 continue;
             }
+            // 同上游：每个都插在紧接 `op` 之后，于是后面结果的 `to_tensor` 在前
             let t = bufferization::ToTensorOp { buffer: v, result: ty.owned(), ..Default::default() };
-            let n = self.rw.create_at(&t, at);
-            at = At::After(n);
+            let n = self.rw.create_at(&t, At::After(op));
             with.push(self.ssa().op(n).result(0));
         }
         self.rw.replace(op, &with);
