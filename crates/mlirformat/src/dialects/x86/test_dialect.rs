@@ -12,7 +12,7 @@ use crate::{At, Dialects, SsaCfg, Target};
 /// x86 方言（加上装函数体用的 func 方言）
 fn dialects() -> Dialects {
     let mut d = Dialects::new();
-    d.add(X86::default());
+    d.add(X86::<Bits64>::default());
     let mut f = FuncDialect::default();
     f.register_op::<FuncOp>();
     d.add(f);
@@ -402,7 +402,7 @@ fn long_tail_32() {
     ]
     .concat();
     let mut d = Dialects::new();
-    d.add(X86::i386());
+    d.add(X86::<Bits32>::default());
     let mut f = FuncDialect::default();
     f.register_op::<FuncOp>();
     d.add(f);

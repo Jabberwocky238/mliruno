@@ -10049,11 +10049,11 @@ pub use xtest::Xtest;
 
 // 宏生成的代码经 `super::sdm` 找方言共用编码器
 use super::sdm;
-use super::X86;
+use super::{X86, X86Mode};
 use crate::Dialect;
 
 /// 注册全部向量机器 op
-pub(super) fn register(d: &mut X86) {
+pub(super) fn register<M: X86Mode>(d: &mut X86<M>) {
     d.register_op::<Aaa>();
     d.register_asm::<Aaa>();
     d.register_mc::<Aaa>();

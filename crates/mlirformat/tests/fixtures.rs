@@ -838,7 +838,7 @@ fn registered() -> (Dialects, Vec<&'static str>) {
     d.add(mr);
     d.add(ve);
     d.add(te);
-    d.add(x86::X86::default());
+    d.add(x86::X86::<x86::Bits64>::default());
     d.add(arm::ArmDialect::all());
     // 只带别名规则（op 尚未搬入）
     d.add(sparse_tensor::SparseTensorDialect::default());

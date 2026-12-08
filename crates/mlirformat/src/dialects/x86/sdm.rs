@@ -490,8 +490,38 @@ pub(super) enum Mode {
     M64,
 }
 
+/// x86 方言的机器模式（[`crate::dialects::x86::X86`] 的类型参数）：[`Bits16`]、[`Bits32`]、[`Bits64`]
+pub trait X86Mode: core::fmt::Debug {
+    /// 缺省的操作数 / 地址位数：16 / 32 / 64
+    const BITS: u32;
+}
+
+/// 16 位模式（`-code16` 三元组）：16 位操作数与 16 位寻址为缺省，32 位的要 `66` / `67`
+#[derive(Debug)]
+pub struct Bits16;
+
+/// 32 位保护模式（i386 三元组）：编码不带 REX，32 位寻址，没有 rip 相对
+#[derive(Debug)]
+pub struct Bits32;
+
+/// 64 位长模式（x86_64）
+#[derive(Debug)]
+pub struct Bits64;
+
+impl X86Mode for Bits16 {
+    const BITS: u32 = 16;
+}
+
+impl X86Mode for Bits32 {
+    const BITS: u32 = 32;
+}
+
+impl X86Mode for Bits64 {
+    const BITS: u32 = 64;
+}
+
 impl Mode {
-    /// 方言的机器模式（[`crate::Dialect::mode`]）：16 / 32 为对应模式，其余（0：缺省）为 64 位
+    /// 方言的机器模式（[`crate::Dialect::mode`]）或 [`X86Mode::BITS`]：16 / 32 为对应模式，其余（0：缺省）为 64 位
     pub(super) fn of(mode: u32) -> Self {
         match mode {
             16 => Self::M16,

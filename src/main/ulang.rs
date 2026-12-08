@@ -33,7 +33,7 @@ use mliruno::format::dialects::index::IndexDialect;
 use mliruno::format::dialects::memref::MemrefDialect;
 use mliruno::format::dialects::scf::ScfDialect;
 use mliruno::format::dialects::riscv::Riscv as RiscvIsa;
-use mliruno::format::dialects::x86::X86;
+use mliruno::format::dialects::x86::{Bits64, X86};
 use mliruno::format::{At, Dialects, Exec, SsaCfg};
 use mliruno::moremath::ThreadMulti;
 use mliruno::pass::{Aarch64RegAlloc, ArithToRiscv, Canonicalize, CommonSubexpressionElimination, LlvmToAarch64, LlvmToRiscv, Mem2Reg, PassCx, PassManager, RiscvFloatAbi, RiscvRegAlloc, ScfToCf};
@@ -218,7 +218,7 @@ impl Arch {
         let mut d = Dialects::new();
         match self {
             Arch::Aarch64 => d.add(Aarch64Isa::default()),
-            Arch::X86_64 => d.add(X86::default()),
+            Arch::X86_64 => d.add(X86::<Bits64>::default()),
             Arch::I386 => {}
             Arch::Riscv64 { .. } | Arch::Riscv32 { .. } => {
                 let rv32 = matches!(self, Arch::Riscv32 { .. });

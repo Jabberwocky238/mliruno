@@ -1103,11 +1103,11 @@ def main():
     mod.append("")
     mod.append("// 宏生成的代码经 `super::sdm` 找方言共用编码器")
     mod.append("use super::sdm;")
-    mod.append("use super::X86;")
+    mod.append("use super::{X86, X86Mode};")
     mod.append("use crate::Dialect;")
     mod.append("")
     mod.append("/// 注册全部向量机器 op")
-    mod.append("pub(super) fn register(d: &mut X86) {")
+    mod.append("pub(super) fn register<M: X86Mode>(d: &mut X86<M>) {")
     for _, ident in idents:
         mod.append("    d.register_op::<%s>();" % ident)
         mod.append("    d.register_asm::<%s>();" % ident)

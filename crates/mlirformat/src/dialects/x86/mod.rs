@@ -121,6 +121,8 @@ mod test_dialect;
 #[cfg(test)]
 mod test_util;
 
+use core::marker::PhantomData;
+
 use mlircontext::{Dim, Type};
 
 use crate::{Dialect, OpTable};
@@ -139,6 +141,7 @@ fn lane_bits(t: &Type<'_>) -> Type<'static> {
 
 pub use adc_mi::AdcMi;
 pub use amx_tile_load::TileLoadOp;
+pub use sdm::{Bits16, Bits32, Bits64, X86Mode};
 pub use amx_tile_mulf::TileMulFOp;
 pub use amx_tile_muli::TileMulIOp;
 pub use amx_tile_store::TileStoreOp;
@@ -233,14 +236,15 @@ pub use xor_rm::XorRm;
 pub use xor_rr::XorRr;
 
 /// x86 方言：注册了本方言全部 op 的注册表。
+///
+/// 类型参数是机器模式：`X86`（缺省 [`Bits64`]）、`X86<Bits32>`（i386）、`X86<Bits16>`（`-code16`）。
 #[derive(Debug)]
-pub struct X86 {
+pub struct X86<M: X86Mode = Bits64> {
     ops: OpTable,
-    /// 机器模式（[`Dialect::mode`] 写成 [`sdm::Mode::raw`]）
-    mode: sdm::Mode,
+    mode: PhantomData<M>,
 }
 
-impl Dialect for X86 {
+impl<M: X86Mode> Dialect for X86<M> {
     const NAMESPACE: &str = "x86";
 
     fn ops(&self) -> &OpTable {
@@ -256,7 +260,7 @@ impl Dialect for X86 {
     }
 
     fn mode(&self) -> u32 {
-        self.mode.raw()
+        sdm::Mode::of(M::BITS).raw()
     }
 
     /// 段前缀、`67`（地址宽度）查表时跳过，由 op 自己读；`66` / `F2` / `F3` / `F0` 可与它们交错
@@ -265,17 +269,7 @@ impl Dialect for X86 {
     }
 }
 
-impl X86 {
-    /// 32 位模式（i386 三元组）：同一套 op，编码不带 REX，32 位寻址，没有 rip 相对
-    pub fn i386() -> Self {
-        Self { mode: sdm::Mode::M32, ..Self::default() }
-    }
-
-    /// 16 位模式（`-code16` 三元组）：16 位操作数与 16 位寻址为缺省，32 位的要 `66` / `67`
-    pub fn code16() -> Self {
-        Self { mode: sdm::Mode::M16, ..Self::default() }
-    }
-
+impl<M: X86Mode> X86<M> {
     /// 注册上游 MLIR x86 方言的向量 op（`x86.avx*`、`x86.amx.*`）
     pub fn register_vector(&mut self) -> &mut Self {
         self.register_op::<TileLoadOp>();
@@ -339,9 +333,9 @@ impl X86 {
     }
 }
 
-impl Default for X86 {
+impl<M: X86Mode> Default for X86<M> {
     fn default() -> Self {
-        let mut d = Self { ops: OpTable::new(), mode: sdm::Mode::M64 };
+        let mut d = Self { ops: OpTable::new(), mode: PhantomData };
         d.register_vector();
         simd::register(&mut d);
         d.register_op::<AddRr>();

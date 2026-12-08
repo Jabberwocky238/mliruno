@@ -15,7 +15,7 @@ use clap::{ArgAction, Parser};
 use mliruno::context::Context;
 use mliruno::format::dialects::aarch64::Aarch64;
 use mliruno::format::dialects::riscv::Riscv;
-use mliruno::format::dialects::x86::X86;
+use mliruno::format::dialects::x86::{Bits16, Bits32, Bits64, X86};
 use mliruno::format::{Dialects, SsaCfg, Target};
 
 /// 命令行（选项名同 llvm-mc）
@@ -100,11 +100,15 @@ impl Arch {
                 ("riscv", "#")
             }
             "x86_64" | "x86-64" => {
-                d.add(X86::default());
+                d.add(X86::<Bits64>::default());
                 ("x86", "#")
             }
             "i386" | "i486" | "i586" | "i686" => {
-                d.add(if triple.ends_with("code16") { X86::code16() } else { X86::i386() });
+                if triple.ends_with("code16") {
+                    d.add(X86::<Bits16>::default());
+                } else {
+                    d.add(X86::<Bits32>::default());
+                }
                 ("x86", "#")
             }
             _ => return Err(format!("不支持的三元组 `{triple}`")),
