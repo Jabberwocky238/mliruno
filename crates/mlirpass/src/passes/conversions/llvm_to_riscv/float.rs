@@ -532,7 +532,8 @@ pub(in super::super) fn fconstant(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32
         Some(Class::F64) => true,
         _ => return false,
     };
-    let Attribute::Float { lit, .. } = value else { return false };
+    // 浮点类型的整数字面量（`0x7FF0000000000000 : f64`）是位型
+    let (Attribute::Float { lit, .. } | Attribute::Int { lit, .. }) = value else { return false };
     let Some(bits) = float_bits(lit, double) else { return false };
     let mut e = Emit::with_xlen(rw, op, xlen);
     let v = if double && xlen == RV32 {

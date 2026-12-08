@@ -8,7 +8,7 @@
 //! - 乘：高半（`mulhu` / `mulh`）不是 0 / 不是低半的符号位。
 //!
 //! 两倍 XLEN 宽的有符号乘同 llc 调 compiler-rt 的 `__mulodi4` / `__muloti4`（溢出标志经帧里的一个 `int` 槽传回）；
-//! 其余两倍 XLEN 宽的不做。
+//! 两倍 XLEN 宽的加减按一对寄存器的进位链算；无符号乘不做。
 
 use mlircontext::{OpId, ValueId};
 use mlirformat::dialects::llvm;
@@ -37,6 +37,9 @@ enum Ovf {
 
 /// 带溢出标志的运算：转换并替换 `op`（以及取它字段的各 `extractvalue`）
 fn with_overflow(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, k: Ovf, lhs: ValueId, rhs: ValueId) -> bool {
+    if wide(rw.ssa().value(lhs).ty(), xlen).is_some() && !matches!(k, Ovf::SMul | Ovf::UMul) {
+        return with_overflow_wide(rw, op, xlen, k, lhs, rhs);
+    }
     let Some(w) = Class::of_xlen(rw.ssa().value(lhs).ty(), xlen).and_then(Class::width) else { return false };
     if w == 1 {
         return false;
@@ -114,6 +117,56 @@ fn with_overflow(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, k: Ovf, lhs: Va
         let Some(x) = e.rw.ssa().op(u).get::<llvm::ExtractValueOp>() else { continue };
         match x.position.dense_values().as_deref() {
             Some([0]) => Cast::replace(e.rw, u, &[v]),
+            Some([1]) => Cast::replace(e.rw, u, &[flag]),
+            _ => {}
+        }
+    }
+    if !e.rw.ssa().value(res).has_uses() {
+        e.rw.erase(op);
+    }
+    true
+}
+
+/// 两倍 XLEN 宽的加减：一对寄存器上的进位 / 借位链；无符号的标志是最高半的进位 / 借位，有符号的看结果高半的符号位
+/// （加：`(a ^ r) & (b ^ r)`；减：`(a ^ b) & (a ^ r)`）
+fn with_overflow_wide(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, k: Ovf, lhs: ValueId, rhs: ValueId) -> bool {
+    let res = rw.ssa().op(op).result(0);
+    let users: alloc::vec::Vec<OpId> = rw.ssa().value(res).uses().iter().map(|u| u.op).collect();
+    if !users.iter().all(|&u| rw.ssa().op(u).is::<llvm::ExtractValueOp>()) {
+        return false;
+    }
+    let mut e = Emit::with_xlen(rw, op, xlen);
+    let (Some((a0, a1)), Some((b0, b1))) = (e.pair(lhs), e.pair(rhs)) else { return false };
+    let add = matches!(k, Ovf::SAdd | Ovf::UAdd);
+    let (lo, hi, carry) = if add {
+        let lo = e.add(a0, b0);
+        let c = e.sltu(lo, a0);
+        let t = e.add(a1, b1);
+        let c1 = e.sltu(t, a1);
+        let hi = e.add(t, c);
+        let c2 = e.sltu(hi, t);
+        (lo, hi, e.or(c1, c2))
+    } else {
+        let lo = e.sub(a0, b0);
+        let bw = e.sltu(a0, b0);
+        let t = e.sub(a1, b1);
+        let b1o = e.sltu(a1, b1);
+        let hi = e.sub(t, bw);
+        let b2 = e.sltu(t, bw);
+        (lo, hi, e.or(b1o, b2))
+    };
+    let flag = match k {
+        Ovf::UAdd | Ovf::USub => carry,
+        _ => {
+            let (x, y) = if add { (e.xor(a1, hi), e.xor(b1, hi)) } else { (e.xor(a1, b1), e.xor(a1, hi)) };
+            let z = e.and(x, y);
+            e.srli(z, (xlen - 1) as u8)
+        }
+    };
+    for u in users {
+        let Some(x) = e.rw.ssa().op(u).get::<llvm::ExtractValueOp>() else { continue };
+        match x.position.dense_values().as_deref() {
+            Some([0]) => Cast::replace_many(e.rw, u, &[lo, hi]),
             Some([1]) => Cast::replace(e.rw, u, &[flag]),
             _ => {}
         }

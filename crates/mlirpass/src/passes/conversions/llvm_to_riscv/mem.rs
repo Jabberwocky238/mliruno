@@ -25,8 +25,27 @@ fn address(e: &Emit<'_, '_, '_>, v: ValueId) -> (ValueId, Lo12) {
     }
 }
 
-fn atomic(o: Option<AtomicOrdering>) -> bool {
-    !matches!(o, None | Some(AtomicOrdering::NotAtomic))
+/// 原子读写前后的屏障（同 LLVM 的 RISC-V 映射，psABI 表 A.6）：读——acquire 后 `fence r,rw`，seq_cst 前
+/// 再加 `fence rw,rw`；写——release / seq_cst 前 `fence rw,w`。（前，后）各为 `(pred, succ)`；单线程作用域不要屏障
+pub(super) fn fences(o: Option<AtomicOrdering>, scope: Option<&Attribute<'_>>, load: bool) -> (Option<(u8, u8)>, Option<(u8, u8)>) {
+    const R: u8 = 2;
+    const W: u8 = 1;
+    if matches!(scope, Some(Attribute::Str { lit, .. }) if &**lit == "singlethread") {
+        return (None, None);
+    }
+    match (o, load) {
+        (None | Some(AtomicOrdering::NotAtomic | AtomicOrdering::Unordered | AtomicOrdering::Monotonic), _) => (None, None),
+        (Some(AtomicOrdering::Acquire), true) => (None, Some((R, R | W))),
+        (Some(_), true) => (Some((R | W, R | W)), Some((R, R | W))),
+        (Some(_), false) => (Some((R | W, W)), None),
+    }
+}
+
+/// 一条 `fence pred, succ`
+pub(super) fn fence(e: &mut Emit<'_, '_, '_>, f: Option<(u8, u8)>) {
+    if let Some((pred, succ)) = f {
+        e.op(&riscv::Fence { pred, succ });
+    }
 }
 
 /// llvm.load
@@ -39,11 +58,10 @@ impl<'a> Rule<'a> for Load {
 
     fn rewrite(&self, r: &llvm::LoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(c) = Class::of_xlen(&r.res, self.xlen) else { return false };
-        if atomic(r.ordering) {
-            return false;
-        }
+        let (before, after) = fences(r.ordering, r.syncscope.as_ref(), true);
         let mut e = Emit::with_xlen(rw, op, self.xlen);
         let Some(addr) = e.get(r.addr) else { return false };
+        fence(&mut e, before);
         let (rs1, offset) = address(&e, addr);
         let v = match c {
             Class::X(1) => e.v(&riscv::Lbu { rs1, offset, ..Default::default() }),
@@ -55,6 +73,7 @@ impl<'a> Rule<'a> for Load {
             Class::F64 => e.v(&riscv::Fld { rs1, offset, ..Default::default() }),
             Class::X(_) => return false,
         };
+        fence(&mut e, after);
         Cast::replace(e.rw, op, &[v]);
         true
     }
@@ -70,12 +89,14 @@ impl<'a> Rule<'a> for Store {
 
     fn rewrite(&self, r: &llvm::StoreOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(c) = Class::of_xlen(rw.ssa().value(r.value).ty(), self.xlen) else { return false };
-        if atomic(r.ordering) || matches!(c, Class::X(w) if ![1, 8, 16, 32, 64].contains(&w)) {
+        if matches!(c, Class::X(w) if ![1, 8, 16, 32, 64].contains(&w)) {
             return false;
         }
+        let (before, _) = fences(r.ordering, r.syncscope.as_ref(), false);
         let mut e = Emit::with_xlen(rw, op, self.xlen);
         let (Some(data), Some(addr)) = (e.get(r.value), e.get(r.addr)) else { return false };
         let (rs1, offset) = address(&e, addr);
+        fence(&mut e, before);
         match c {
             Class::X(1 | 8) => e.op(&riscv::Sb { data, rs1, offset, ..Default::default() }),
             Class::X(16) => e.op(&riscv::Sh { data, rs1, offset, ..Default::default() }),
@@ -141,7 +162,9 @@ impl<'a> Rule<'a> for Gep {
 
         let Some(mut acc) = e.get(r.base) else { return false };
         for (v, scale) in terms {
-            let Some(x) = e.get(v) else { return false };
+            // 两倍 XLEN 宽的下标（RV32 上的 `i64`）：地址只有 XLEN 位，取低半
+            let x = if super::emit::wide(e.rw.ssa().value(v).ty(), self.xlen).is_some() { e.pair(v).map(|p| p.0) } else { e.get(v) };
+            let Some(x) = x else { return false };
             let scaled = match scale {
                 0 => continue,
                 1 => x,

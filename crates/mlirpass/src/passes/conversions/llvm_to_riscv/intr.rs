@@ -5,7 +5,7 @@
 //! - `ctpop`：SWAR（两位、四位、字节一组相加，再乘 `0x0101…` 取最高字节）；`ctlz`：把最高的 1 往右铺满后数 0；
 //!   `cttz`：`(x & -x) - 1` 的 1 的个数（窄的先在第 N 位放一个 1，0 时得 N）。两倍 XLEN 宽的：两半各算、按高 / 低半是不是 0 拼起来。
 //! - `bswap`：逐字节移位、屏蔽、或起来；两倍 XLEN 宽的：两半各换、再对调。`bitreverse`：一位、两位、四位一组对调再 `bswap`。
-//! - `ptrmask`：`and`。
+//! - `ptrmask`：`and`；`is.fpclass`：`fclass` 与换算过的类别掩码相与。
 //! - `fshl` / `fshr`：两次移位或起来，移位量取模 N（另一边先多移一位，不出现移 N 位）；两倍 XLEN 宽的见 `wide.rs`。
 //! - `fabs` / `copysign`：`fsgnjx` / `fsgnj`；`fmuladd` / `fma`：`fmadd`（同 llc，`fmuladd` 融合）。
 //! - `memset` / `memcpy` / `memmove`（含 `.inline`）：调 C 库的同名函数（长度是两倍 XLEN 宽的整数时取低半：`size_t` 与 XLEN 等宽）。
@@ -466,6 +466,36 @@ impl<'a> Rule<'a> for CopySign {
     }
 }
 
+/// llvm.intr.is.fpclass：`fclass` 得一位一类的掩码，与按 LLVM 的类别位（`FPClassTest`）换算的掩码相与、看是不是 0
+struct IsFpClass {
+    xlen: u32,
+}
+
+impl<'a> Rule<'a> for IsFpClass {
+    type Root = llvm::IsFPClass;
+
+    fn rewrite(&self, r: &llvm::IsFPClass, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Some(d) = double(rw.ssa().value(r.in_).ty(), self.xlen) else { return false };
+        let Attribute::Int { lit, .. } = &r.bit else { return false };
+        let Some(test) = super::super::llvm_lower::parse_int(lit) else { return false };
+        // LLVM 的位：0 sNaN、1 qNaN、2 −∞、3 −正规、4 −次正规、5 −0、6 +0、7 +次正规、8 +正规、9 +∞
+        // fclass 的位：0 −∞、1 −正规、2 −次正规、3 −0、4 +0、5 +次正规、6 +正规、7 +∞、8 sNaN、9 qNaN
+        const TO_FCLASS: [u32; 10] = [8, 9, 0, 1, 2, 3, 4, 5, 6, 7];
+        let mask = TO_FCLASS.iter().enumerate().filter(|&(i, _)| test >> i & 1 == 1).fold(0i64, |m, (_, &b)| m | 1 << b);
+        let mut e = Emit::with_xlen(rw, op, self.xlen);
+        let Some(x) = e.get(r.in_) else { return false };
+        let c = if d { e.v(&riscv::FclassD { rs1: x, ..Default::default() }) } else { e.v(&riscv::FclassS { rs1: x, ..Default::default() }) };
+        let v = if mask == 0 {
+            e.zero()
+        } else {
+            let m = e.li(mask);
+            let t = e.and(c, m);
+            e.snez(t)
+        };
+        done(&mut e, op, v)
+    }
+}
+
 /// `a * b + c` 融合成一条 `fmadd`
 fn fmadd(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, a: ValueId, b: ValueId, c: ValueId, res: &Type<'_>) -> bool {
     let Some(d) = double(res, xlen) else { return false };
@@ -601,5 +631,5 @@ pub(super) fn register(t: &mut RuleTable, cc: Conv) {
     let xlen = cc.xlen;
     t.add(Memset { cc }).add(MemsetInline { cc }).add(Memcpy { cc }).add(MemcpyInline { cc }).add(Memmove { cc });
     t.add(LifetimeStart).add(LifetimeEnd).add(Freeze { xlen }).add(Abs { xlen }).add(CtPop { xlen }).add(Ctlz { xlen }).add(Cttz { xlen }).add(Bswap { xlen }).add(BitReverse { xlen }).add(PtrMask { xlen });
-    t.add(Fshl { xlen }).add(Fshr { xlen }).add(FAbs { xlen }).add(CopySign { xlen }).add(FMulAdd { xlen }).add(Fma { xlen });
+    t.add(Fshl { xlen }).add(Fshr { xlen }).add(FAbs { xlen }).add(CopySign { xlen }).add(FMulAdd { xlen }).add(Fma { xlen }).add(IsFpClass { xlen });
 }

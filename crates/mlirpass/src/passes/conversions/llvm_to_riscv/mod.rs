@@ -23,6 +23,7 @@ mod emit;
 mod float;
 mod int;
 mod mem;
+mod atomic;
 mod intr;
 mod overflow;
 mod wide;
@@ -103,6 +104,7 @@ impl LlvmToRiscv {
         int::register(&mut rules, xlen);
         overflow::register(&mut rules, cc);
         intr::register(&mut rules, cc);
+        atomic::register(&mut rules, xlen);
         wide::register(&mut rules, cc);
         mem::register(&mut rules, xlen);
         ctrl::register(&mut rules, cc);
