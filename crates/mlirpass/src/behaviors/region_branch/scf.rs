@@ -5,10 +5,9 @@ use alloc::vec::Vec;
 use core::ops::Range;
 
 use mlircontext::{Attribute, Const, OpId, Type, ValueId};
-use mlirformat::SsaCfg;
+use mlirformat::{OverflowFlags, SsaCfg};
 use mlirformat::dialects::{arith, scf};
 
-use super::super::fold::has_flags;
 use super::{BranchCx, Point, RegionBranch,  RegionTerminator, Successor};
 
 /// 常量 `i1` 的值（`BoolAttr`）
@@ -77,7 +76,7 @@ pub(crate) fn trip_count(ssa: &SsaCfg<'_>, konst: &dyn Fn(ValueId) -> Option<Att
         let (Bound::Value(lb), Bound::Value(ub)) = (lb, ub) else { return None };
         // ub = addi lb, c（带 nsw / nuw）
         let add = ssa.value(ub).defining_op().and_then(|d| ssa.op(d).get::<arith::AddI>())?;
-        if !has_flags(&add.overflow_flags, if signed { &["nsw"] } else { &["nuw"] }) || add.lhs != lb {
+        if !add.overflow_flags.contains(if signed { OverflowFlags::NSW } else { OverflowFlags::NUW }) || add.lhs != lb {
             return None;
         }
         let k = Const::try_from(&konst(add.rhs)?).ok()?;

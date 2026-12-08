@@ -15,7 +15,7 @@ use alloc::vec::Vec;
 use core::cmp::Ordering;
 
 use mlircontext::{ApFloat, ApInt, Attribute, Const, FloatKind, IntoStatic, OpId, Scalar, Type, ValueId};
-use mlirformat::SsaCfg;
+use mlirformat::{OverflowFlags, SsaCfg};
 use mlirformat::dialects::arith::{self, CmpFPredicate, CmpIPredicate, RoundingMode};
 
 
@@ -237,9 +237,9 @@ impl<'a> Fold<'a> for arith::MulI {
 // ---- 除法、取余 ----
 
 /// `div(muli(x, y), y) → x`（乘法带 `flag` 溢出标志时）
-fn div_of_mul(ssa: &SsaCfg<'_>, lhs: ValueId, rhs: ValueId, flag: &str) -> Option<Vec<Folded>> {
+fn div_of_mul(ssa: &SsaCfg<'_>, lhs: ValueId, rhs: ValueId, flag: OverflowFlags) -> Option<Vec<Folded>> {
     let m = def::<arith::MulI>(ssa, lhs)?;
-    if !has_flags(&m.overflow_flags, &[flag]) {
+    if !m.overflow_flags.contains(flag) {
         return None;
     }
     if m.lhs == rhs {
@@ -268,7 +268,7 @@ impl<'a> Fold<'a> for arith::DivUI {
         if int_at(c, 1).is_some_and(ApInt::is_one) {
             return value(self.lhs);
         }
-        if let Some(v) = div_of_mul(ssa, self.lhs, self.rhs, "nuw") {
+        if let Some(v) = div_of_mul(ssa, self.lhs, self.rhs, OverflowFlags::NUW) {
             return Some(v);
         }
         binary(c, &self.result, ints(ApInt::udiv))
@@ -280,7 +280,7 @@ impl<'a> Fold<'a> for arith::DivSI {
         if int_at(c, 1).is_some_and(ApInt::is_one) {
             return value(self.lhs);
         }
-        if let Some(v) = div_of_mul(ssa, self.lhs, self.rhs, "nsw") {
+        if let Some(v) = div_of_mul(ssa, self.lhs, self.rhs, OverflowFlags::NSW) {
             return Some(v);
         }
         binary(c, &self.result, ints(sdiv))

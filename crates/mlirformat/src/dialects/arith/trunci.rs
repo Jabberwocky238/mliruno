@@ -10,6 +10,6 @@ pub struct TruncI {
     pub input: ValueId,
     #[name = "overflowFlags"]
     #[attr(dialect = "arith.overflow", default = "<none>")]
-    pub overflow_flags: Option<Attribute<'static>>,
+    pub overflow_flags: OverflowFlags,
     pub out: Type<'static>,
 }

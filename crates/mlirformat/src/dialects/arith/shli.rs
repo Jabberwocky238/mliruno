@@ -10,6 +10,6 @@ pub struct ShLI {
     pub rhs: ValueId,
     #[name = "overflowFlags"]
     #[attr(dialect = "arith.overflow", default = "<none>")]
-    pub overflow_flags: Option<Attribute<'static>>,
+    pub overflow_flags: OverflowFlags,
     pub result: Type<'static>,
 }

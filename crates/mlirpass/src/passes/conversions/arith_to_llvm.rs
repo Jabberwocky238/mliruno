@@ -8,7 +8,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{Attribute, MemRefType, OpId, ShapedType, Str, Type, ValueId, VectorType};
 use mlirformat::dialects::{arith, llvm};
-use mlirformat::{Exec, SsaCfg};
+use mlirformat::{Exec, OverflowFlags, SsaCfg};
 
 use super::{Cast, Lowering, LlvmTypes, nd_lead, positions, rename_flags, unroll};
 use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
@@ -100,10 +100,6 @@ fn unary(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, input: ValueId, out: &Type<'_
     Some((v, t.convert(&in_ty), t.convert(out)))
 }
 
-fn overflow(a: &Option<Attribute<'_>>) -> Option<Attribute<'static>> {
-    rename_flags(a, "llvm.overflow")
-}
-
 fn fastmath(a: &Option<Attribute<'_>>) -> Option<Attribute<'static>> {
     rename_flags(a, "llvm.fastmath")
 }
@@ -141,7 +137,7 @@ impl<'a> Rule<'a> for AddI {
             return true;
         }
         let Some((lhs, rhs, res)) = binary(rw, &self.0, r.lhs, r.rhs, &r.result, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::AddOp { lhs, rhs, overflow_flags: overflow(&r.overflow_flags), res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::AddOp { lhs, rhs, overflow_flags: r.overflow_flags, res, ..Default::default() })
     }
 }
 
@@ -156,7 +152,7 @@ impl<'a> Rule<'a> for SubI {
             return true;
         }
         let Some((lhs, rhs, res)) = binary(rw, &self.0, r.lhs, r.rhs, &r.result, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::SubOp { lhs, rhs, overflow_flags: overflow(&r.overflow_flags), res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::SubOp { lhs, rhs, overflow_flags: r.overflow_flags, res, ..Default::default() })
     }
 }
 
@@ -171,7 +167,7 @@ impl<'a> Rule<'a> for MulI {
             return true;
         }
         let Some((lhs, rhs, res)) = binary(rw, &self.0, r.lhs, r.rhs, &r.result, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::MulOp { lhs, rhs, overflow_flags: overflow(&r.overflow_flags), res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::MulOp { lhs, rhs, overflow_flags: r.overflow_flags, res, ..Default::default() })
     }
 }
 
@@ -291,7 +287,7 @@ impl<'a> Rule<'a> for ShLI {
             return true;
         }
         let Some((lhs, rhs, res)) = binary(rw, &self.0, r.lhs, r.rhs, &r.result, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::ShlOp { lhs, rhs, overflow_flags: overflow(&r.overflow_flags), res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::ShlOp { lhs, rhs, overflow_flags: r.overflow_flags, res, ..Default::default() })
     }
 }
 
@@ -622,7 +618,7 @@ impl<'a> Rule<'a> for TruncI {
             return true;
         }
         let Some((arg, _, res)) = unary(rw, &self.0, r.input, &r.out, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::TruncOp { arg, overflow_flags: overflow(&r.overflow_flags), res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::TruncOp { arg, overflow_flags: r.overflow_flags, res, ..Default::default() })
     }
 }
 
@@ -777,7 +773,7 @@ fn index_cast(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, input: ValueId, out: &Ty
         return true;
     }
     if from > to {
-        return Cast::replace_with(rw, op, &llvm::TruncOp { arg, overflow_flags: None, res, ..Default::default() });
+        return Cast::replace_with(rw, op, &llvm::TruncOp { arg, overflow_flags: OverflowFlags::NONE, res, ..Default::default() });
     }
     if signed {
         Cast::replace_with(rw, op, &llvm::SExtOp { arg, res, ..Default::default() })
@@ -967,15 +963,15 @@ impl Expand<'_, '_, '_> {
     }
 
     fn add(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
-        Cast::make(self.rw, self.op, &llvm::AddOp { lhs, rhs, overflow_flags: None, res: self.ty.clone(), ..Default::default() })
+        Cast::make(self.rw, self.op, &llvm::AddOp { lhs, rhs, overflow_flags: OverflowFlags::NONE, res: self.ty.clone(), ..Default::default() })
     }
 
     fn sub(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
-        Cast::make(self.rw, self.op, &llvm::SubOp { lhs, rhs, overflow_flags: None, res: self.ty.clone(), ..Default::default() })
+        Cast::make(self.rw, self.op, &llvm::SubOp { lhs, rhs, overflow_flags: OverflowFlags::NONE, res: self.ty.clone(), ..Default::default() })
     }
 
     fn mul(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
-        Cast::make(self.rw, self.op, &llvm::MulOp { lhs, rhs, overflow_flags: None, res: self.ty.clone(), ..Default::default() })
+        Cast::make(self.rw, self.op, &llvm::MulOp { lhs, rhs, overflow_flags: OverflowFlags::NONE, res: self.ty.clone(), ..Default::default() })
     }
 
     fn sdiv(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
@@ -1093,11 +1089,11 @@ fn mul_extended(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, lhs: ValueId, rhs: Val
         }
     };
     let (wa, wb) = (ext(rw, a), ext(rw, b));
-    let prod = Cast::make(rw, op, &llvm::MulOp { lhs: wa, rhs: wb, overflow_flags: None, res: wide.clone(), ..Default::default() });
-    let lo = Cast::make(rw, op, &llvm::TruncOp { arg: prod, overflow_flags: None, res: ty.clone(), ..Default::default() });
+    let prod = Cast::make(rw, op, &llvm::MulOp { lhs: wa, rhs: wb, overflow_flags: OverflowFlags::NONE, res: wide.clone(), ..Default::default() });
+    let lo = Cast::make(rw, op, &llvm::TruncOp { arg: prod, overflow_flags: OverflowFlags::NONE, res: ty.clone(), ..Default::default() });
     let shift = Cast::make(rw, op, &llvm::ConstantOp { value: shift_attr, res: wide.clone(), ..Default::default() });
     let hi_wide = Cast::make(rw, op, &llvm::LShrOp { lhs: prod, rhs: shift, is_exact: false, res: wide.clone(), ..Default::default() });
-    let hi = Cast::make(rw, op, &llvm::TruncOp { arg: hi_wide, overflow_flags: None, res: ty, ..Default::default() });
+    let hi = Cast::make(rw, op, &llvm::TruncOp { arg: hi_wide, overflow_flags: OverflowFlags::NONE, res: ty, ..Default::default() });
     Cast::replace(rw, op, &[lo, hi]);
     true
 }

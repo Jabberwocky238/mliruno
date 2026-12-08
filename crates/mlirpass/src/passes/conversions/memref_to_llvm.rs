@@ -31,7 +31,7 @@ use alloc::vec::Vec;
 use mlircontext::{Attribute, Dim, Extended, IntoStatic, MemRefType, OpId, ShapedType, Str, TensorType, Type, ValueId, VectorType};
 use mlirformat::dialects::{llvm, memref};
 use mlirformat::dialects::builtin::UnrealizedConversionCast;
-use mlirformat::{At, Exec, SsaCfg};
+use mlirformat::{At, Exec, OverflowFlags, SsaCfg};
 
 use super::positions;
 use super::{Build, LlvmTypes, Split};
@@ -410,16 +410,7 @@ impl<'x, 's, 'a> Desc<'x, 's, 'a> {
 
     /// 同 [`Self::address`]，下标的乘加按 `nw` 带溢出标志（nusw → nsw、nuw → nuw），最后的 gep 带 `nw`
     fn address_nw(&mut self, d: ValueId, lay: &Layout, indices: &[ValueId], nw: u32) -> ValueId {
-        let flags = match (nw & 2 != 0, nw & 4 != 0) {
-            (false, false) => None,
-            (true, false) => Some("<nsw>"),
-            (false, true) => Some("<nuw>"),
-            (true, true) => Some("<nsw, nuw>"),
-        };
-        let flags = flags.map(|b| Attribute::Extended {
-            ext: alloc::boxed::Box::new(Extended { name: Str::from("llvm.overflow"), body: Some(Str::from(b)), params: Vec::new() }),
-            ty: None,
-        });
+        let flags = OverflowFlags::NONE.union(if nw & 2 != 0 { OverflowFlags::NSW } else { OverflowFlags::NONE }).union(if nw & 4 != 0 { OverflowFlags::NUW } else { OverflowFlags::NONE });
         let elem = lay.elem.clone();
         let mut base = self.get(d, &[1], lay.ptr.clone());
         if lay.offset != Some(0) {
@@ -434,12 +425,12 @@ impl<'x, 's, 'a> Desc<'x, 's, 'a> {
             } else {
                 let s = self.stride(d, lay, i);
                 let res = self.t.index();
-                self.b.value(&llvm::MulOp { lhs: x, rhs: s, overflow_flags: flags.clone(), res, ..Default::default() }, self.at)
+                self.b.value(&llvm::MulOp { lhs: x, rhs: s, overflow_flags: flags, res, ..Default::default() }, self.at)
             };
             acc = Some(match acc {
                 Some(a) => {
                     let res = self.t.index();
-                    self.b.value(&llvm::AddOp { lhs: a, rhs: term, overflow_flags: flags.clone(), res, ..Default::default() }, self.at)
+                    self.b.value(&llvm::AddOp { lhs: a, rhs: term, overflow_flags: flags, res, ..Default::default() }, self.at)
                 }
                 None => term,
             });

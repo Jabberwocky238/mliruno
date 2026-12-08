@@ -15,7 +15,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{Attribute, Dim, IntoStatic, OpId, ShapedType, Str, Type, ValueId, VectorType};
 use mlirformat::dialects::{llvm, vector};
-use mlirformat::{Exec, SsaCfg};
+use mlirformat::{Exec, OverflowFlags, SsaCfg};
 
 use super::positions;
 use super::memref_to_llvm::Layout;
@@ -401,16 +401,8 @@ fn strided_ptr(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, lay: &Layout, desc: Val
         };
         base = gep(rw, base, off, &elem, &ptr, 0, op);
     }
-    let flags = match (nw & 2 != 0, nw & 4 != 0) {
-        (false, false) => None,
-        (true, false) => Some("<nsw>"),
-        (false, true) => Some("<nuw>"),
-        (true, true) => Some("<nsw, nuw>"),
-    }
-    .map(|b| Attribute::Extended {
-        ext: alloc::boxed::Box::new(mlircontext::Extended { name: Str::from("llvm.overflow"), body: Some(Str::from(b)), params: Vec::new() }),
-        ty: None,
-    });
+    // nusw → nsw、nuw → nuw
+    let flags = OverflowFlags::NONE.union(if nw & 2 != 0 { OverflowFlags::NSW } else { OverflowFlags::NONE }).union(if nw & 4 != 0 { OverflowFlags::NUW } else { OverflowFlags::NONE });
     let mut acc: Option<ValueId> = None;
     for (i, &x) in indices.iter().enumerate() {
         let term = if lay.strides[i] == Some(1) {
@@ -420,10 +412,10 @@ fn strided_ptr(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, lay: &Layout, desc: Val
                 Some(n) => LlvmConst::new(rw, op).index(t, n),
                 None => Cast::make(rw, op, &llvm::ExtractValueOp { container: desc, position: positions(&[4, i as i64]), res: t.index(), ..Default::default() }),
             };
-            Cast::make(rw, op, &llvm::MulOp { lhs: x, rhs: s, overflow_flags: flags.clone(), res: t.index(), ..Default::default() })
+            Cast::make(rw, op, &llvm::MulOp { lhs: x, rhs: s, overflow_flags: flags, res: t.index(), ..Default::default() })
         };
         acc = Some(match acc {
-            Some(a) => Cast::make(rw, op, &llvm::AddOp { lhs: a, rhs: term, overflow_flags: flags.clone(), res: t.index(), ..Default::default() }),
+            Some(a) => Cast::make(rw, op, &llvm::AddOp { lhs: a, rhs: term, overflow_flags: flags, res: t.index(), ..Default::default() }),
             None => term,
         });
     }
@@ -1397,7 +1389,7 @@ impl<'a> Rule<'a> for MaskedReduction {
                     use mlirformat::dialects::arith;
                     let vs = Cast::make(rw, op, &vector::VectorScaleOp { res: Type::Index, ..Default::default() });
                     let vs = Cast::make(rw, op, &arith::IndexCast { input: vs, out: Type::int(32), ..Default::default() });
-                    evl = Cast::make(rw, op, &arith::MulI { lhs: evl, rhs: vs, overflow_flags: None, result: Type::int(32), ..Default::default() });
+                    evl = Cast::make(rw, op, &arith::MulI { lhs: evl, rhs: vs, overflow_flags: OverflowFlags::NONE, result: Type::int(32), ..Default::default() });
                 }
                 let res = res.clone();
                 vp_reduce(rw, &kind, int, start, v, mask, evl, res, op)

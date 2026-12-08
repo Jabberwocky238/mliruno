@@ -5,14 +5,11 @@
 //! 都插在根 op 之前，最后用新 op 的结果替换根 op。新建的常量不去重，留给驱动下一轮的预扫描。
 //! 优先级是源模式里 op 的个数；同一根 op 的规则按 MLIR 登记的先后登记。
 
-use alloc::boxed::Box;
-use alloc::string::String;
-use alloc::vec::Vec;
-
-use mlircontext::{ApInt, Attribute, Const, Extended, OpId, Scalar, Str, Type, ValueId};
+use mlircontext::{ApInt, Const, OpId, Scalar, Type, ValueId};
 use mlirformat::dialects::arith::{self, CmpIPredicate};
+use mlirformat::OverflowFlags;
 
-use super::super::fold::{float_to_int, has_flags, int_to_float};
+use super::super::fold::{float_to_int, int_to_float};
 use super::{Rewriter, Rule, RuleTable};
 
 pub(super) fn register(t: &mut RuleTable) {
@@ -104,27 +101,8 @@ fn int_constant(rw: &mut Rewriter<'_, '_>, v: ApInt, ty: &Type<'static>, before:
     constant(rw, Const::int(v, ty.clone()), before)
 }
 
-/// 溢出标志属性 `overflow<..>`（空为 `none`）
-pub(super) fn overflow(flags: &[&str]) -> Option<Attribute<'static>> {
-    let body = if flags.is_empty() { String::from("<none>") } else { alloc::format!("<{}>", flags.join(", ")) };
-    Some(Attribute::Extended {
-        ext: Box::new(Extended {
-            name: Str::from("arith.overflow"),
-            body: Some(Str::from(body)),
-            params: Vec::new(),
-        }),
-        ty: None,
-    })
-}
-
-/// 两个 op 的溢出标志取交集（最保守的组合：MLIR 的 `mergeOverflowFlags`）
-fn merge_overflow(a: &Option<Attribute<'_>>, b: &Option<Attribute<'_>>) -> Option<Attribute<'static>> {
-    let both: Vec<&str> = ["nsw", "nuw"].into_iter().filter(|f| has_flags(a, &[f]) && has_flags(b, &[f])).collect();
-    overflow(&both)
-}
-
 /// 新建 `addi(lhs, rhs)` 并替换根 `root`
-fn replace_with_addi(rw: &mut Rewriter<'_, '_>, root: OpId, lhs: ValueId, rhs: ValueId, flags: Option<Attribute<'static>>, ty: &Type<'static>) -> bool {
+fn replace_with_addi(rw: &mut Rewriter<'_, '_>, root: OpId, lhs: ValueId, rhs: ValueId, flags: OverflowFlags, ty: &Type<'static>) -> bool {
     let n = rw.create(
         &arith::AddI {
             lhs,
@@ -141,7 +119,7 @@ fn replace_with_addi(rw: &mut Rewriter<'_, '_>, root: OpId, lhs: ValueId, rhs: V
 }
 
 /// 新建 `subi(lhs, rhs)` 并替换根 `root`
-fn replace_with_subi(rw: &mut Rewriter<'_, '_>, root: OpId, lhs: ValueId, rhs: ValueId, flags: Option<Attribute<'static>>, ty: &Type<'static>) -> bool {
+fn replace_with_subi(rw: &mut Rewriter<'_, '_>, root: OpId, lhs: ValueId, rhs: ValueId, flags: OverflowFlags, ty: &Type<'static>) -> bool {
     let n = rw.create(
         &arith::SubI {
             lhs,
@@ -170,7 +148,7 @@ impl<'a> Rule<'a> for AddIAddConstant {
         let Some(inner) = rw.ssa().value(r.lhs).defining::<arith::AddI>() else { return false };
         let (Some(c0), Some(c1)) = (rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), inner.rhs).and_then(|k| k.scalar_int()), rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), r.rhs).and_then(|k| k.scalar_int())) else { return false };
         let c = int_constant(rw, c0.add(c1), &r.result, op);
-        replace_with_addi(rw, op, inner.lhs, c, merge_overflow(&inner.overflow_flags, &r.overflow_flags), &r.result)
+        replace_with_addi(rw, op, inner.lhs, c, inner.overflow_flags.intersection(r.overflow_flags), &r.result)
     }
 }
 
@@ -185,7 +163,7 @@ impl<'a> Rule<'a> for AddISubConstantRhs {
         let Some(inner) = rw.ssa().value(r.lhs).defining::<arith::SubI>() else { return false };
         let (Some(c0), Some(c1)) = (rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), inner.rhs).and_then(|k| k.scalar_int()), rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), r.rhs).and_then(|k| k.scalar_int())) else { return false };
         let c = int_constant(rw, c1.sub(c0), &r.result, op);
-        replace_with_addi(rw, op, inner.lhs, c, merge_overflow(&inner.overflow_flags, &r.overflow_flags), &r.result)
+        replace_with_addi(rw, op, inner.lhs, c, inner.overflow_flags.intersection(r.overflow_flags), &r.result)
     }
 }
 
@@ -200,7 +178,7 @@ impl<'a> Rule<'a> for AddISubConstantLhs {
         let Some(inner) = rw.ssa().value(r.lhs).defining::<arith::SubI>() else { return false };
         let (Some(c0), Some(c1)) = (rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), inner.lhs).and_then(|k| k.scalar_int()), rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), r.rhs).and_then(|k| k.scalar_int())) else { return false };
         let c = int_constant(rw, c0.add(c1), &r.result, op);
-        replace_with_subi(rw, op, c, inner.rhs, merge_overflow(&inner.overflow_flags, &r.overflow_flags), &r.result)
+        replace_with_subi(rw, op, c, inner.rhs, inner.overflow_flags.intersection(r.overflow_flags), &r.result)
     }
 }
 
@@ -216,7 +194,7 @@ impl<'a> Rule<'a> for AddIMulNegativeOneRhs {
         if !is_all_ones(rw, m.rhs) {
             return false;
         }
-        replace_with_subi(rw, op, r.lhs, m.lhs, overflow(&[]), &r.result)
+        replace_with_subi(rw, op, r.lhs, m.lhs, OverflowFlags::NONE, &r.result)
     }
 }
 
@@ -232,7 +210,7 @@ impl<'a> Rule<'a> for AddIMulNegativeOneLhs {
         if !is_all_ones(rw, m.rhs) {
             return false;
         }
-        replace_with_subi(rw, op, r.rhs, m.lhs, overflow(&[]), &r.result)
+        replace_with_subi(rw, op, r.rhs, m.lhs, OverflowFlags::NONE, &r.result)
     }
 }
 
@@ -249,7 +227,7 @@ impl<'a> Rule<'a> for SubIRhsAddConstant {
         let Some(inner) = rw.ssa().value(r.lhs).defining::<arith::AddI>() else { return false };
         let (Some(c0), Some(c1)) = (rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), inner.rhs).and_then(|k| k.scalar_int()), rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), r.rhs).and_then(|k| k.scalar_int())) else { return false };
         let c = int_constant(rw, c0.sub(c1), &r.result, op);
-        replace_with_addi(rw, op, inner.lhs, c, overflow(&[]), &r.result)
+        replace_with_addi(rw, op, inner.lhs, c, OverflowFlags::NONE, &r.result)
     }
 }
 
@@ -265,7 +243,7 @@ impl<'a> Rule<'a> for SubILhsAddConstant {
         let Some(inner) = rw.ssa().value(r.rhs).defining::<arith::AddI>() else { return false };
         let Some(c0) = rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), inner.rhs).and_then(|k| k.scalar_int()) else { return false };
         let c = int_constant(rw, c1.sub(c0), &r.result, op);
-        replace_with_subi(rw, op, c, inner.lhs, merge_overflow(&inner.overflow_flags, &r.overflow_flags), &r.result)
+        replace_with_subi(rw, op, c, inner.lhs, inner.overflow_flags.intersection(r.overflow_flags), &r.result)
     }
 }
 
@@ -280,7 +258,7 @@ impl<'a> Rule<'a> for SubIRhsSubConstantRhs {
         let Some(inner) = rw.ssa().value(r.lhs).defining::<arith::SubI>() else { return false };
         let (Some(c0), Some(c1)) = (rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), inner.rhs).and_then(|k| k.scalar_int()), rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), r.rhs).and_then(|k| k.scalar_int())) else { return false };
         let c = int_constant(rw, c0.add(c1), &r.result, op);
-        replace_with_subi(rw, op, inner.lhs, c, merge_overflow(&inner.overflow_flags, &r.overflow_flags), &r.result)
+        replace_with_subi(rw, op, inner.lhs, c, inner.overflow_flags.intersection(r.overflow_flags), &r.result)
     }
 }
 
@@ -295,7 +273,7 @@ impl<'a> Rule<'a> for SubIRhsSubConstantLhs {
         let Some(inner) = rw.ssa().value(r.lhs).defining::<arith::SubI>() else { return false };
         let (Some(c0), Some(c1)) = (rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), inner.lhs).and_then(|k| k.scalar_int()), rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), r.rhs).and_then(|k| k.scalar_int())) else { return false };
         let c = int_constant(rw, c0.sub(c1), &r.result, op);
-        replace_with_subi(rw, op, c, inner.rhs, merge_overflow(&inner.overflow_flags, &r.overflow_flags), &r.result)
+        replace_with_subi(rw, op, c, inner.rhs, inner.overflow_flags.intersection(r.overflow_flags), &r.result)
     }
 }
 
@@ -311,7 +289,7 @@ impl<'a> Rule<'a> for SubILhsSubConstantRhs {
         let Some(inner) = rw.ssa().value(r.rhs).defining::<arith::SubI>() else { return false };
         let Some(c0) = rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), inner.rhs).and_then(|k| k.scalar_int()) else { return false };
         let c = int_constant(rw, c0.add(c1), &r.result, op);
-        replace_with_subi(rw, op, c, inner.lhs, merge_overflow(&inner.overflow_flags, &r.overflow_flags), &r.result)
+        replace_with_subi(rw, op, c, inner.lhs, inner.overflow_flags.intersection(r.overflow_flags), &r.result)
     }
 }
 
@@ -327,7 +305,7 @@ impl<'a> Rule<'a> for SubILhsSubConstantLhs {
         let Some(inner) = rw.ssa().value(r.rhs).defining::<arith::SubI>() else { return false };
         let Some(c0) = rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), inner.lhs).and_then(|k| k.scalar_int()) else { return false };
         let c = int_constant(rw, c1.sub(c0), &r.result, op);
-        replace_with_addi(rw, op, inner.rhs, c, merge_overflow(&inner.overflow_flags, &r.overflow_flags), &r.result)
+        replace_with_addi(rw, op, inner.rhs, c, inner.overflow_flags.intersection(r.overflow_flags), &r.result)
     }
 }
 
@@ -359,7 +337,7 @@ impl<'a> Rule<'a> for SubISubILhsRhsLhs {
             },
             op,
         );
-        replace_with_subi(rw, op, c, inner.rhs, merge_overflow(&inner.overflow_flags, &r.overflow_flags), &r.result)
+        replace_with_subi(rw, op, c, inner.rhs, inner.overflow_flags.intersection(r.overflow_flags), &r.result)
     }
 }
 
@@ -382,7 +360,7 @@ impl<'a> Rule<'a> for MulIMulIConstant {
             &arith::MulI {
                 lhs: inner.lhs,
                 rhs: c,
-                overflow_flags: merge_overflow(&inner.overflow_flags, &r.overflow_flags),
+                overflow_flags: inner.overflow_flags.intersection(r.overflow_flags),
                 result: r.result.clone(),
                 ..Default::default()
             },
@@ -572,7 +550,7 @@ impl<'a> Rule<'a> for AddUIExtendedToAddI {
         let v = rw.create_value(&arith::AddI {
                 lhs: r.lhs,
                 rhs: r.rhs,
-                overflow_flags: overflow(&[]),
+                overflow_flags: OverflowFlags::NONE,
                 result: r.sum.clone(),
                 ..Default::default()
             }, op);
@@ -594,7 +572,7 @@ impl<'a> Rule<'a> for SubUIExtendedToSubI {
         let v = rw.create_value(&arith::SubI {
                 lhs: r.lhs,
                 rhs: r.rhs,
-                overflow_flags: overflow(&[]),
+                overflow_flags: OverflowFlags::NONE,
                 result: r.diff.clone(),
                 ..Default::default()
             }, op);
@@ -616,7 +594,7 @@ impl<'a> Rule<'a> for MulSIExtendedToMulI {
         let v = rw.create_value(&arith::MulI {
                 lhs: r.lhs,
                 rhs: r.rhs,
-                overflow_flags: overflow(&[]),
+                overflow_flags: OverflowFlags::NONE,
                 result: r.low.clone(),
                 ..Default::default()
             }, op);
@@ -683,7 +661,7 @@ impl<'a> Rule<'a> for MulUIExtendedToMulI {
         let v = rw.create_value(&arith::MulI {
                 lhs: r.lhs,
                 rhs: r.rhs,
-                overflow_flags: overflow(&[]),
+                overflow_flags: OverflowFlags::NONE,
                 result: r.low.clone(),
                 ..Default::default()
             }, op);
@@ -923,7 +901,7 @@ impl<'a> Rule<'a> for TruncIShrSIToTrunciShrUI {
             }, op);
         rw.replace_with(op, &arith::TruncI {
                 input: shr,
-                overflow_flags: r.overflow_flags.clone(),
+                overflow_flags: r.overflow_flags,
                 out: r.out.clone(),
                 ..Default::default()
             },)

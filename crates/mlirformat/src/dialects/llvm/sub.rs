@@ -10,6 +10,6 @@ pub struct SubOp {
     pub rhs: ValueId,
     #[name = "overflowFlags"]
     #[attr(dialect = "llvm.overflow", default = "<none>")]
-    pub overflow_flags: Option<Attribute<'static>>,
+    pub overflow_flags: OverflowFlags,
     pub res: Type<'static>,
 }

@@ -17,7 +17,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{AffineBin, AffineExpr, AffineMap, AffineSet, Attribute, Extended, OpId, RegionId, Str, Type, ValueId};
+use mlircontext::{AffineBin, AffineExpr, AffineMap, AffineSet, Attribute, OpId, RegionId, Str, Type, ValueId};
 use mlirformat::dialects::{affine, arith, memref, scf, vector};
 use mlirformat::{At, Exec, SsaCfg};
 
@@ -228,11 +228,7 @@ impl<'x, 's, 'a> Expand<'x, 's, 'a> {
 
     /// 仿射表达式里的乘法带 `overflow<nsw>`（同 MLIR `AffineApplyExpander::visitMulExpr`）
     fn mul_nsw(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
-        let nsw = Attribute::Extended {
-            ext: alloc::boxed::Box::new(Extended { name: Str::from("arith.overflow"), body: Some(Str::from("<nsw>")), params: Vec::new() }),
-            ty: None,
-        };
-        self.b.value(&arith::MulI { lhs, rhs, overflow_flags: Some(nsw), result: Type::Index, ..Default::default() }, self.at)
+        self.b.value(&arith::MulI { lhs, rhs, overflow_flags: mlirformat::OverflowFlags::NSW, result: Type::Index, ..Default::default() }, self.at)
     }
 
     fn div(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {

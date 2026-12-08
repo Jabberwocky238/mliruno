@@ -359,7 +359,7 @@ fn muli_nsw(rw: &mut Rewriter<'_, '_>, a: ValueId, b: ValueId, before: OpId) -> 
         &arith::MulI {
             lhs: a,
             rhs: b,
-            overflow_flags: super::arith::overflow(&["nsw"]),
+            overflow_flags: mlirformat::OverflowFlags::NSW,
             result: Type::Index,
             ..Default::default()
         },

@@ -324,6 +324,12 @@ impl<'s, 'a> OpRef<&'s mut SsaCfg<'a>> {
     pub fn erase(&mut self) {
         let op = self.id;
         self.ssa.op_mut(op).detach();
+        // 没有 region 的 op（多数）不必走前序、不分配
+        if self.ssa.node(op).op.regions().is_empty() {
+            self.ssa.drop_uses(&[op]);
+            self.ssa.take_ops(&[op]);
+            return;
+        }
         let ops = self.ssa.op(op).preorder().collect::<Vec<_>>();
         self.ssa.drop_uses(&ops);
         self.ssa.take_ops(&ops);

@@ -5,7 +5,7 @@
 use mlircontext::{Attribute, Context, IntoStatic, Type, ValueId};
 
 #[allow(unused_imports)]
-use crate::{mlir, Cursor, IRParse, IRPrint, ParseError, Printer, SsaCfg};
+use crate::{mlir, Cursor, IRParse, IRPrint, OverflowFlags, ParseError, Printer, SsaCfg};
 
 #[mlir::dialect("arith")]
 pub struct ArithDialect;

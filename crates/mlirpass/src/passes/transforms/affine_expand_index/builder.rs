@@ -1,11 +1,11 @@
 //! 展开时建 arith op 的插入点：都建在被展开的 op 之前。
 
-use alloc::boxed::Box;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{ApInt, Attribute, Const, Extended, IntoStatic, OpId, Scalar, Str, Type, ValueId};
+use mlircontext::{ApInt, Attribute, Const, IntoStatic, OpId, Scalar, Type, ValueId};
 use mlirformat::dialects::{arith, vector};
+use mlirformat::OverflowFlags;
 
 use crate::Rewriter;
 
@@ -57,23 +57,20 @@ impl<'r, 's, 'a> IndexBuilder<'r, 's, 'a> {
         self.put(&vector::BroadcastOp { source: v, vector: self.ty.clone(), ..Default::default() })
     }
 
-    fn flags(names: &str) -> Attribute<'static> {
-        Attribute::Extended {
-            ext: Box::new(Extended { name: Str::from("arith.overflow"), body: Some(Str::from(alloc::format!("<{names}>"))), params: Vec::new() }),
-            ty: None,
-        }
+    fn flags(names: &str) -> OverflowFlags {
+        names.split(',').map(str::trim).fold(OverflowFlags::NONE, |f, w| f.union(if w == "nuw" { OverflowFlags::NUW } else { OverflowFlags::NSW }))
     }
 
     /// `arith.muli lhs, rhs overflow<flags>`，类型同 `lhs`
     pub(super) fn mul(&mut self, lhs: ValueId, rhs: ValueId, flags: &str) -> ValueId {
         let result = self.rw.ssa().value(lhs).ty().owned();
-        self.put(&arith::MulI { lhs, rhs, overflow_flags: Some(Self::flags(flags)), result, ..Default::default() })
+        self.put(&arith::MulI { lhs, rhs, overflow_flags: Self::flags(flags), result, ..Default::default() })
     }
 
     /// `arith.addi lhs, rhs overflow<nsw>`
     pub(super) fn add(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let result = self.rw.ssa().value(lhs).ty().owned();
-        self.put(&arith::AddI { lhs, rhs, overflow_flags: Some(Self::flags("nsw")), result, ..Default::default() })
+        self.put(&arith::AddI { lhs, rhs, overflow_flags: Self::flags("nsw"), result, ..Default::default() })
     }
 
     pub(super) fn floordiv(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {

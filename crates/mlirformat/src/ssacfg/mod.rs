@@ -265,14 +265,13 @@ impl<'a> SsaCfg<'a> {
     /// Takes away the uses `ops` make (their operands, their successors)
     fn drop_uses(&mut self, ops: &[OpId]) {
         for &o in ops {
-            let (operands, successors) = {
-                let n = self.node(o);
-                (n.op.operands().to_vec(), n.op.successors().to_vec())
-            };
-            for (i, v) in operands.into_iter().enumerate() {
+            // 按位置逐个取，不复制操作数 / 后继列表
+            for i in 0..self.node(o).op.operands().len() {
+                let v = self.node(o).op.operands()[i];
                 self.unuse(v, Use { op: o, index: i as u32 });
             }
-            for (i, b) in successors.into_iter().enumerate() {
+            for i in 0..self.node(o).op.successors().len() {
+                let b = self.node(o).op.successors()[i];
                 let u = Use { op: o, index: i as u32 };
                 let p = &mut self.block_data_mut(b).preds;
                 if let Some(at) = p.iter().position(|x| *x == u) {
@@ -284,7 +283,8 @@ impl<'a> SsaCfg<'a> {
 
     fn unuse(&mut self, v: ValueId, u: Use) {
         let uses = &mut self.value_data_mut(v).uses;
-        if let Some(at) = uses.iter().position(|x| *x == u) {
+        // 从后往前找：删 op 多半是倒着删（后加的使用在后面），移动的元素也少
+        if let Some(at) = uses.iter().rposition(|x| *x == u) {
             uses.remove(at);
         }
     }
@@ -477,16 +477,20 @@ impl<'a> SsaCfg<'a> {
     ///
     /// As [`erase`](Self::erase), for uses outside them
     pub fn erase_ops(&mut self, ops: &[OpId]) {
-        let mut all = Vec::new();
+        // 没有 region 的 op（多数）就是它自己，不必走前序
+        let mut all = Vec::with_capacity(ops.len());
         for &o in ops {
-            all.extend(self.op(o).preorder());
+            if self.node(o).op.regions().is_empty() {
+                all.push(o);
+            } else {
+                all.extend(self.op(o).preorder());
+            }
         }
         self.drop_uses(&all);
         for &o in ops {
             self.op_mut(o).detach();
-            let inner = self.op(o).preorder().collect::<Vec<_>>();
-            self.take_ops(&inner);
         }
+        self.take_ops(&all);
     }
 
     // ---- cloning ----
