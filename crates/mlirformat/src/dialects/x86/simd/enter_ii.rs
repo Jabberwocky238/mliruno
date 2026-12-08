@@ -10,7 +10,7 @@ use crate::{ParseError, PrintError, SsaCfg, mlir};
     generic_only,
     mcfmt = "C8 iw ib",
     asmfmt = "enter imm16, imm8",
-    op_en = "II"
+    op_en = "IJ"
 )]
 #[derive(PartialEq)]
 pub struct EnterIi {

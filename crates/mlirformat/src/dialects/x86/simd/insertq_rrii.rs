@@ -15,7 +15,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
     generic_only,
     mcfmt = "F2 0F 78 /r ib ib",
     asmfmt = "insertq xmm1, xmm2, imm8, imm8",
-    op_en = "RMII"
+    op_en = "RMIJ"
 )]
 #[derive(PartialEq)]
 pub struct InsertqRrii {

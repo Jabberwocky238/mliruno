@@ -275,7 +275,7 @@ def form_slots(form, n, has_v):
         seq = (["V"] if has_v else []) + ["M"]
     elif form == "AddRegFrm":
         seq = ["O"]
-    elif form in ("RawFrm", "RawFrmImm8"):
+    elif form in ("RawFrm", "RawFrmImm8", "RawFrmImm16"):
         # RawFrmImm8：`enter imm16, imm8`，两个立即数都在后面
         seq = []
     elif form in ("RawFrmDst", "RawFrmSrc"):
@@ -301,9 +301,14 @@ def row_of(r):
         return None
     # 64 位模式里不能编码的（`inc eax` 的 40+rd）：行带 `N.E.`，只在 32 位模式用
     ne64 = "Not64BitMode" in (r.get("Predicates") or [])
-    # 控制流（跳转、调用、返回）不在这里
-    if any(r.get(k) for k in ("isBranch", "isCall", "isReturn", "isTerminator", "isBarrier", "isIndirectBranch")):
+    # 控制流：带跳转目标（块）的另有手写 op（`jmp_rel8`、`jcc_rel32`、`call`）；间接调用 / 跳转、返回、远调用在这里，
+    # 返回与无条件跳转是终结 op
+    flow = any(r.get(k) for k in ("isBranch", "isCall", "isReturn", "isTerminator", "isBarrier", "isIndirectBranch"))
+    if flow and any("brtarget" in t for t, _ in (r.get("InOperandList") or [])):
         return None
+    term = flow and bool(r.get("isReturn") or r.get("isBarrier"))
+    if flow:
+        r = dict(r, InOperandList=[(t, n) for t, n in (r.get("InOperandList") or []) if t != "variable_ops"])
     # 隐式操作数：条件标志、通用寄存器、xmm0（MXCSR 不跟踪；栈指针等不生成）
     defs = r.get("Defs") or []
     # 写 ah（8 位乘除的余数 / 高半）：与 al 一起记成写 ax
@@ -427,6 +432,10 @@ def row_of(r):
         slots[n] = s
     if k < len(seq):
         return None
+    # 两个立即数：按编码次序第二个记 `J`（汇编次序可能相反：`lcall seg, off` 先编偏移）
+    imms = [n for n in slots if slots[n] == "I"]
+    if len(imms) == 2:
+        slots[imms[1]] = "J"
     mem_form = form.endswith("m") or "Mem" in form
     # 汇编顺序
     names = [n for n, _ in aops if n != "rc" and not n.startswith("=")]
@@ -478,7 +487,7 @@ def row_of(r):
             roles.append("Mem")
         elif kind == "I":
             # 第二个立即数（`enter`、`extrq`）
-            roles.append("Imm2" if "Imm" in roles else "Imm")
+            roles.append("Imm2" if slots.get(n) == "J" else "Imm")
         elif kind == "K" and val == "pair":
             roles.append("KPair")
         elif any(o == n for _, o in outs):
@@ -558,7 +567,7 @@ def row_of(r):
         if enc != "EncNormal" or opc & 7:
             return None
         col[-1] += "+rd"
-    elif form in ("RawFrm", "RawFrmImm8", "RawFrmDst", "RawFrmSrc", "RawFrmDstSrc", "RawFrmMemOffs"):
+    elif form in ("RawFrm", "RawFrmImm8", "RawFrmImm16", "RawFrmDst", "RawFrmSrc", "RawFrmDstSrc", "RawFrmMemOffs"):
         # 不带 ModRM 的 VEX 只有没有操作数的（`vzeroupper`）
         if enc != "EncNormal" and not (enc == "EncVEX" and form == "RawFrm" and not slots):
             return None
@@ -579,9 +588,10 @@ def row_of(r):
     if "L" in slots.values():
         col.append("/is4")
     elif "I" in slots.values():
-        its = [WIMM[kinds[n]][1] if kinds[n] in WIMM else "ib" for n in slots if slots[n] == "I"]
+        its = [WIMM[kinds[n]][1] if kinds[n] in WIMM else "ib" for n in slots if slots[n] in ("I", "J")]
         # 两个立即数（`enter` 的 `iw ib`、`extrq` / `insertq` 的 `ib ib`）：第二个只能是 ib，只在传统编码
-        if not (len(its) == 1 or (len(its) == 2 and its[1] == "ib" and its[0] in ("iw", "ib") and enc == "EncNormal")):
+        # 远调用 / 远跳转：`iw iw` / `id iw`
+        if not (len(its) == 1 or (len(its) == 2 and enc == "EncNormal" and tuple(its) in (("iw", "ib"), ("ib", "ib"), ("iw", "iw"), ("id", "iw")))):
             return None
         col += its
     op_en = "".join(slots[n] for n, _, _ in ops) or "ZO"
@@ -602,10 +612,11 @@ def row_of(r):
     # 只靠操作位宽区分、汇编写法一样的行（`push 1000`、`push cs`）：llvm-mc 取哪种，另一种记 `{alt}`
     kinds_only = {k for _, k, _ in ops}
     o16 = opsize == "OpSize16"
-    alt = mn in ("push", "pop", "pushf", "popf") and (
+    alt = mn in ("lcall", "ljmp") and kinds_only == {"I"} and o16 or mn in ("push", "pop", "pushf", "popf") and (
         (kinds_only == {"I"} and o16) or (kinds_only <= {"F"} and ops and ops[0][2] in ("cs", "ds", "es", "fs", "gs", "ss") and not o16) or (not ops and not o16)
     )
     return {
+        "term": term,
         "alt": alt,
         "flags": flags,
         "kwb": kwb,
@@ -797,11 +808,12 @@ def rust_op(name, rows):
     lines.append('    asmfmt = "%s",' % asmfmt)
     ns = {y["n"] for y in rows if y["esc"] == "EncEVEX" and y["mem_form"]}
     disp8n = ns.pop() if len(ns) == 1 and 0 not in ns else 0
-    lines.append('    op_en = "%s"%s' % (first["en"], "," if optional >= 2 or disp8n else ""))
+    traits = (["AttrSizedOperandSegments"] if optional >= 2 else []) + (["IsTerminator"] if any(y.get("term") for y in rows) else [])
+    lines.append('    op_en = "%s"%s' % (first["en"], "," if traits or disp8n else ""))
     if disp8n:
-        lines.append('    disp8n = "%d"%s' % (disp8n, "," if optional >= 2 else ""))
-    if optional >= 2:
-        lines.append("    traits(AttrSizedOperandSegments)")
+        lines.append('    disp8n = "%d"%s' % (disp8n, "," if traits else ""))
+    if traits:
+        lines.append("    traits(%s)" % ", ".join(traits))
     lines.append(")]")
     lines.append("#[derive(PartialEq)]")
     lines.append("pub struct %s {" % ident)

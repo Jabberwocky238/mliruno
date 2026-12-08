@@ -15,7 +15,7 @@ use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
     generic_only,
     mcfmt = "66 0F 78 /0 ib ib",
     asmfmt = "extrq xmm1, imm8, imm8",
-    op_en = "MII"
+    op_en = "MIJ"
 )]
 #[derive(PartialEq)]
 pub struct ExtrqRii {
