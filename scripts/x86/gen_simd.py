@@ -144,7 +144,12 @@ def aliases(path):
     for name in d["!instanceof"].get("InstAlias", []):
         r = d[name]
         ri = r.get("ResultInst") or {}
-        if ri.get("args") or not re.fullmatch(r"[a-z][a-z0-9]*", r.get("AsmString", "")) or r.get("AsmVariantName") not in ("", "Intel"):
+        args = ri.get("args") or []
+        # 唯一的参数是整数常量（`aad` 即 `aad 10`）：记成 (别名, 常量)
+        if len(args) == 1 and isinstance(args[0], list) and isinstance(args[0][0], int) and re.fullmatch(r"[a-z][a-z0-9]*", r.get("AsmString", "")):
+            out.setdefault(ri["operator"]["def"], []).append((r["AsmString"], args[0][0]))
+            continue
+        if args or not re.fullmatch(r"[a-z][a-z0-9]*", r.get("AsmString", "")) or r.get("AsmVariantName") not in ("", "Intel"):
             continue
         out.setdefault(ri["operator"]["def"], []).append(r["AsmString"])
     return out
@@ -992,9 +997,13 @@ def main():
         if x and (only is None or x["mn"] in only):
             rows.append(x)
             # 没有操作数的指令的别名：另一种写法的行，编码一样（读回时取前面的原名）
-            if not x["ops"]:
-                for mn in alias.get(r["name"], []):
-                    rows.append(dict(x, asm_mn=mn, name=x["name"] + "_" + mn))
+            for al in alias.get(r["name"], []):
+                if not x["ops"] and isinstance(al, str):
+                    rows.append(dict(x, asm_mn=al, name=x["name"] + "_" + al))
+                # 立即数写死的别名：只有一个 ib 操作数的行，ib 换成那个字节，成了没有操作数的另一个 op
+                elif isinstance(al, tuple) and x["en"] == "I" and " ib" in x["col"]:
+                    col = x["col"].replace(" ib", " %02X" % (al[1] & 0xFF), 1)
+                    rows.append(dict(x, mn=al[0], col=col, en="ZO", ops=[], roles=[], name=x["name"] + "_" + al[0]))
             # 串指令另有 `rep`（F3）/ `repne`（F2）的写法（SDM 的 `REP MOVS`），llvm-mc 对哪条都接受
             if "S" in x["en"]:
                 for pre, b in (("rep", "F3"), ("repne", "F2")):

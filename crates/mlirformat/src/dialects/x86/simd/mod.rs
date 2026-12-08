@@ -4,8 +4,10 @@
 //! 掩码与舍入是同一 op 的不同行 / 属性。编码与汇编都由宏按 SDM 写法生成（`sdm.rs`），字段转换见 `vinsn.rs`。
 
 mod aaa;
+mod aad;
 mod aad_i;
 mod aadd_mr;
+mod aam;
 mod aam_i;
 mod aand_mr;
 mod aas;
@@ -5024,8 +5026,10 @@ mod xsusldtrk;
 mod xtest;
 
 pub use aaa::Aaa;
+pub use aad::Aad;
 pub use aad_i::AadI;
 pub use aadd_mr::AaddMr;
+pub use aam::Aam;
 pub use aam_i::AamI;
 pub use aand_mr::AandMr;
 pub use aas::Aas;
@@ -10053,12 +10057,18 @@ pub(super) fn register(d: &mut X86) {
     d.register_op::<Aaa>();
     d.register_asm::<Aaa>();
     d.register_mc::<Aaa>();
+    d.register_op::<Aad>();
+    d.register_asm::<Aad>();
+    d.register_mc::<Aad>();
     d.register_op::<AadI>();
     d.register_asm::<AadI>();
     d.register_mc::<AadI>();
     d.register_op::<AaddMr>();
     d.register_asm::<AaddMr>();
     d.register_mc::<AaddMr>();
+    d.register_op::<Aam>();
+    d.register_asm::<Aam>();
+    d.register_mc::<Aam>();
     d.register_op::<AamI>();
     d.register_asm::<AamI>();
     d.register_mc::<AamI>();
