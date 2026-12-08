@@ -62,12 +62,15 @@ impl Pass for OneShotBufferize {
         Some("builtin.module")
     }
 
-    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
         let fail = |m: String| PassError::new(self.name(), m);
         if self.options.copy_before_write && self.options.test_analysis_only {
             return Err(fail(String::from("Invalid option: 'copy-before-write' cannot be used with 'test-analysis-only'")));
         }
-        Run { pass: self, cx, erased: BTreeSet::new(), state: None }.run(ssa, op).map_err(fail)
+        if self.options.dump_alias_sets && !self.options.test_analysis_only {
+            return Err(fail(String::from("Invalid option: 'dump-alias-sets' requires 'test-analysis-only'")));
+        }
+        Run { pass: self, cx, erased: BTreeSet::new(), state: None }.run(ssa, op, exec).map_err(fail)
     }
 }
 
@@ -111,7 +114,7 @@ impl<'p, 'c> Run<'p, 'c> {
         (out, inserted)
     }
 
-    fn run(&mut self, ssa: &mut SsaCfg<'_>, root: OpId) -> Result<(), String> {
+    fn run(&mut self, ssa: &mut SsaCfg<'_>, root: OpId, exec: &dyn Exec) -> Result<(), String> {
         let options = &self.pass.options;
         if !options.copy_before_write {
             let (state, analyzed) = if options.function_boundaries {
@@ -122,11 +125,16 @@ impl<'p, 'c> Run<'p, 'c> {
                 (an.into_state(), alloc::vec![root])
             };
             if options.test_analysis_only {
-                for f in analyzed {
+                for &f in &analyzed {
                     Self::annotate(ssa, f, &state);
                 }
                 if options.function_boundaries {
                     self.annotate_funcs(ssa, root, &state);
+                }
+                if options.dump_alias_sets {
+                    for &f in &analyzed {
+                        self.annotate_aliases(ssa, f, &state, exec);
+                    }
                 }
                 return Ok(());
             }
@@ -360,10 +368,70 @@ impl<'p, 'c> Run<'p, 'c> {
                     (true, false) => Attribute::str("false"),
                 })
                 .collect();
-            let attrs = ssa.op_mut(o).attrs_mut();
-            attrs.retain(|a| a.name != "__inplace_operands_attr__");
-            let at = attrs.iter().position(|a| &*a.name > "__inplace_operands_attr__").unwrap_or(attrs.len());
-            attrs.insert(at, NamedAttr { name: Str::from("__inplace_operands_attr__"), value: Some(Attribute::Array(marks)) });
+            Self::set_attr(ssa, o, "__inplace_operands_attr__", Attribute::Array(marks));
+        }
+    }
+
+    /// 按名字有序地设置 op 的属性（属性字典有序）
+    fn set_attr(ssa: &mut SsaCfg<'_>, o: OpId, name: &str, value: Attribute<'static>) {
+        let attrs = ssa.op_mut(o).attrs_mut();
+        attrs.retain(|a| &*a.name != name);
+        let at = attrs.iter().position(|a| &*a.name > name).unwrap_or(attrs.len());
+        attrs.insert(at, NamedAttr { name: Str::from(String::from(name)), value: Some(value) });
+    }
+
+    /// 把各张量结果、块参数的别名集合（打印出的值名）标在 op 上：`__opresult_alias_set_attr__ = [[..], ..]`、
+    /// `__bbarg_alias_set_attr__ = [[[..], ..], ..]`（每个 region 每个块一组）（上游 `annotateOpsWithAliasSets`）
+    fn annotate_aliases(&self, ssa: &mut SsaCfg<'_>, root: OpId, state: &OneShotState, exec: &dyn Exec) {
+        let ops: Vec<OpId> = ssa.op(root).preorder().collect();
+        let mut wanted: Vec<ValueId> = Vec::new();
+        for &o in &ops {
+            for &v in ssa.op(o).results() {
+                if BufferAnalysis::is_tensor(ssa.value(v).ty()) {
+                    wanted.extend(state.aliases_of(v));
+                }
+            }
+            for &r in ssa.op(o).regions() {
+                for &b in ssa.region(r).blocks() {
+                    for &v in ssa.block(b).args() {
+                        if BufferAnalysis::is_tensor(ssa.value(v).ty()) {
+                            wanted.extend(state.aliases_of(v));
+                        }
+                    }
+                }
+            }
+        }
+        wanted.sort();
+        wanted.dedup();
+        let texts = self.cx.dialects().value_names(ssa, &wanted, exec);
+        let name = |v: ValueId| wanted.binary_search(&v).map_or_else(|_| String::new(), |i| texts[i].clone());
+        let set = |v: ValueId| Attribute::Array(state.aliases_of(v).into_iter().map(|a| Attribute::str(&name(a))).collect());
+        let mut marks: Vec<(OpId, &str, Attribute<'static>)> = Vec::new();
+        for &o in &ops {
+            let results: Vec<Attribute<'static>> = ssa.op(o).results().iter().filter(|&&v| BufferAnalysis::is_tensor(ssa.value(v).ty())).map(|&v| set(v)).collect();
+            if !results.is_empty() {
+                marks.push((o, "__opresult_alias_set_attr__", Attribute::Array(results)));
+            }
+            let mut any = false;
+            let regions: Vec<Attribute<'static>> = ssa
+                .op(o)
+                .regions()
+                .iter()
+                .map(|&r| {
+                    let blocks = ssa.region(r).blocks().iter().map(|&b| {
+                        let args: Vec<Attribute<'static>> = ssa.block(b).args().iter().filter(|&&v| BufferAnalysis::is_tensor(ssa.value(v).ty())).map(|&v| set(v)).collect();
+                        any |= !args.is_empty();
+                        Attribute::Array(args)
+                    });
+                    Attribute::Array(blocks.collect())
+                })
+                .collect();
+            if any {
+                marks.push((o, "__bbarg_alias_set_attr__", Attribute::Array(regions)));
+            }
+        }
+        for (o, n, a) in marks {
+            Self::set_attr(ssa, o, n, a);
         }
     }
 

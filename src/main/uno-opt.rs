@@ -19,7 +19,7 @@ use mliruno::format::dialects::builtin;
 use mliruno::format::{dialect, At, Dialects, Exec, SsaCfg};
 use mliruno::moremath::{ThreadMulti, ThreadSingle};
 use mliruno::pass::{
-    Aarch64RegAlloc, AffineToScf, ArithToLlvm, ArithToRiscv, Canonicalize, CfToLlvm, CommonSubexpressionElimination, BufferLoopHoisting, BufferResultsToOutParams, DropEquivalentBufferResults, EliminateEmptyTensors, EmptyTensorToAllocTensor, ComplexRange, ComplexToLlvm, ConvertToLlvm, DeadCodeElimination, ExpandStridedMetadata, Inline, FuncToLlvm, IndexToLlvm, LlvmToAarch64, LlvmToRiscv, LoopInvariantCodeMotion, LlvmTypes, Sccp, MathToLibm, MathToLlvm,
+    Aarch64RegAlloc, AffineToScf, ArithToLlvm, ArithToRiscv, Canonicalize, CfToLlvm, CommonSubexpressionElimination, BufferLoopHoisting, BufferResultsToOutParams, DropEquivalentBufferResults, EliminateEmptyTensors, EmptyTensorToAllocTensor, ExpandRealloc, LowerDeallocations, ComplexRange, ComplexToLlvm, ConvertToLlvm, DeadCodeElimination, ExpandStridedMetadata, Inline, FuncToLlvm, IndexToLlvm, LlvmToAarch64, LlvmToRiscv, LoopInvariantCodeMotion, LlvmTypes, Sccp, MathToLibm, MathToLlvm,
     Mem2Reg, MemRefToLlvm, Pass, PassCx, PassManager, ReconcileUnrealizedCasts, RequestCWrappers, RegionSimplify, AffineFoldMemRefAliasOps, BufferizeOptions, Heuristic, LayoutMap, MemorySpace, OneShotBufferize, AffineLoopInvariantCodeMotion, AffineExpandIndexOps, AffineVectorize, LinalgFoldIntoElementwise, LinalgFuseElementwise, LinalgGeneralize, LinalgInlineScalarOperands, LinalgMorph, MorphDirections, RiscvFloatAbi, RiscvRegAlloc, ScfToCf, SymbolDce, UbToLlvm, VectorToLlvm, VectorToLlvmOptions,
 };
 
@@ -62,7 +62,7 @@ struct Cli {
 
 /// 可以单独作为选项给出的 pass：（名字，说明）。名字也是 clap 的参数名，选项写在 `=` 后（`k=v` 以空格分隔），
 /// 如 `--canonicalize="region-simplify=aggressive"`、`--convert-func-to-llvm="index-bitwidth=32"`
-const PASSES: [(&str, &str); 46] = [
+const PASSES: [(&str, &str); 48] = [
     ("canonicalize", "规范化（选项 region-simplify=normal|aggressive）"),
     ("cse", "公共子表达式消除"),
     ("dce", "死代码消除"),
@@ -92,6 +92,8 @@ const PASSES: [(&str, &str); 46] = [
     ("drop-equivalent-buffer-results", "去掉与参数等价的缓冲区返回值（选项 modify-public-functions）"),
     ("eliminate-empty-tensors", "能写进插入目的的 tensor.empty 换成目的里取出的子集"),
     ("empty-tensor-to-alloc-tensor", "tensor.empty → bufferization.alloc_tensor"),
+    ("bufferization-lower-deallocations", "bufferization.dealloc → memref.dealloc + scf.if（一般情形调 @dealloc_helper）"),
+    ("expand-realloc", "memref.realloc 展开成 scf.if + 分配 / 拷贝（emit-deallocs）"),
     ("buffer-loop-hoisting", "把循环里的分配提到循环外"),
     ("buffer-results-to-out-params", "memref 返回值改成出参（选项 add-result-attribute、hoist-static-allocs、hoist-dynamic-allocs、modify-public-functions）"),
     ("inline", "内联函数调用（选项 default-pipeline=canonicalize|空、max-iterations=N、inlining-threshold=N）"),
@@ -309,6 +311,17 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
             Ok(Box::new(DropEquivalentBufferResults::new(modify)) as Box<dyn Pass>)
         }
         "eliminate-empty-tensors" => no_opts(&kv).map(|()| Box::new(EliminateEmptyTensors::new()) as Box<dyn Pass>),
+        "bufferization-lower-deallocations" => no_opts(&kv).map(|()| Box::new(LowerDeallocations::new()) as Box<dyn Pass>),
+        "expand-realloc" => {
+            let mut emit = true;
+            for (k, v) in &kv {
+                match *k {
+                    "emit-deallocs" => emit = flag(v).ok_or_else(|| format!("{name} 的 {k} 应是 true / false：{v}"))?,
+                    _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：emit-deallocs）")),
+                }
+            }
+            Ok(Box::new(ExpandRealloc::new(emit)) as Box<dyn Pass>)
+        }
         "empty-tensor-to-alloc-tensor" => no_opts(&kv).map(|()| Box::new(EmptyTensorToAllocTensor::new()) as Box<dyn Pass>),
         "buffer-loop-hoisting" => no_opts(&kv).map(|()| Box::new(BufferLoopHoisting::new()) as Box<dyn Pass>),
         "buffer-results-to-out-params" => {
@@ -357,6 +370,7 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
                     "use-encoding-for-memory-space" if flag(v) => o.memory_space = MemorySpace::Encoding,
                     "must-infer-memory-space" | "use-encoding-for-memory-space" => {}
                     "test-analysis-only" => o.test_analysis_only = flag(v),
+                    "dump-alias-sets" => o.dump_alias_sets = flag(v),
                     "check-parallel-regions" => o.check_parallel_regions = flag(v),
                     "analysis-fuzzer-seed" => o.fuzzer_seed = v.parse().map_err(|_| format!("analysis-fuzzer-seed 不是整数：{v}"))?,
                     "analysis-heuristic" => {

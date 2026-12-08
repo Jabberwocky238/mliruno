@@ -66,6 +66,8 @@ pub struct BufferizeOptions {
     pub heuristic: Heuristic,
     /// 只分析、把结果标在 op 上（`test-analysis-only`）
     pub test_analysis_only: bool,
+    /// 把各张量值的别名集合标在 op 上（`dump-alias-sets`，要求 `test-analysis-only`）
+    pub dump_alias_sets: bool,
     /// 检查并行 region 间的冲突（`check-parallel-regions`）
     pub check_parallel_regions: bool,
     /// 不分析这些函数，其中每次写都先拷贝（`no-analysis-func-filter`）
@@ -88,6 +90,7 @@ impl Default for BufferizeOptions {
             alignment: 64,
             heuristic: Heuristic::BottomUp,
             test_analysis_only: false,
+            dump_alias_sets: false,
             check_parallel_regions: true,
             no_analysis_funcs: Vec::new(),
             fuzzer_seed: 0,

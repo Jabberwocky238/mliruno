@@ -37,6 +37,13 @@ impl Dialects {
         }
         out
     }
+
+    /// `values` 在 custom 形式打印时的名字（`%0`、`%arg1`、`%5#1`；MLIR 配 `AsmState` 的 `Value::printAsOperand`）
+    pub fn value_names(&self, ssa: &SsaCfg<'_>, values: &[ValueId], exec: &dyn Exec) -> Vec<String> {
+        let names = Names::new(self, ssa, false, false);
+        let p = Printer { names: &names, local: None, dialects: self, indent: 0, generic: false, ns: "", exec, par: false };
+        values.iter().map(|&v| p.value(v)).collect()
+    }
 }
 
 /// 不计入别名统计的区间的起止标记（打印器内部用，最后去掉）
