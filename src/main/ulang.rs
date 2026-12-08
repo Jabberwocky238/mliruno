@@ -32,7 +32,7 @@ use mliruno::format::dialects::func::{FuncDialect, FuncOp};
 use mliruno::format::dialects::index::IndexDialect;
 use mliruno::format::dialects::memref::MemrefDialect;
 use mliruno::format::dialects::scf::ScfDialect;
-use mliruno::format::dialects::riscv::Riscv as RiscvIsa;
+use mliruno::format::dialects::riscv::{Riscv as RiscvIsa, Rv32, Rv64, Xlen};
 use mliruno::format::dialects::x86::{Bits64, X86};
 use mliruno::format::{At, Dialects, Exec, SsaCfg};
 use mliruno::moremath::ThreadMulti;
@@ -223,7 +223,11 @@ impl Arch {
             Arch::Riscv64 { .. } | Arch::Riscv32 { .. } => {
                 let rv32 = matches!(self, Arch::Riscv32 { .. });
                 let ext = Riscv64Ext::parse(march.unwrap_or(if rv32 { "rv32gc" } else { "rv64gc" }));
-                d.add(ext.dialect(rv32));
+                if rv32 {
+                    d.add(ext.dialect::<Rv32>());
+                } else {
+                    d.add(ext.dialect::<Rv64>());
+                }
             }
         }
         d.add(FuncDialect::all());
@@ -333,36 +337,36 @@ impl Riscv64Ext {
     }
 
     /// 按扩展注册的 riscv 方言（扩展启用 = 注册它的 op）
-    fn dialect(&self, rv32: bool) -> RiscvIsa {
-        let mut rv = if rv32 { RiscvIsa::rv32() } else { RiscvIsa::default() };
+    fn dialect<X: Xlen>(&self) -> RiscvIsa<X> {
+        let mut rv = RiscvIsa::<X>::default();
         if self.c {
-            if rv32 { rv.register_c_rv32() } else { rv.register_c() };
+            rv.register_c();
         }
         if self.zba {
-            if rv32 { rv.register_zba_rv32() } else { rv.register_zba() };
+            rv.register_zba();
         }
         if self.zbb {
-            if rv32 { rv.register_zbb_rv32() } else { rv.register_zbb() };
+            rv.register_zbb();
         }
         if self.zbs {
-            if rv32 { rv.register_zbs_rv32() } else { rv.register_zbs() };
+            rv.register_zbs();
         }
         if self.zicond {
             rv.register_zicond();
         }
         if self.zfh {
-            if rv32 { rv.register_zfh_rv32() } else { rv.register_zfh() };
+            rv.register_zfh();
         }
         if self.q {
-            if rv32 { rv.register_q_rv32() } else { rv.register_q() };
+            rv.register_q();
         }
         if self.zfa {
-            if rv32 { rv.register_zfa_rv32() } else { rv.register_zfa() };
+            rv.register_zfa();
             if self.zfh {
                 rv.register_zfa_h();
             }
             if self.q {
-                if rv32 { rv.register_zfa_q_rv32() } else { rv.register_zfa_q() };
+                rv.register_zfa_q();
             }
         }
         rv

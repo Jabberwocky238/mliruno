@@ -12,7 +12,7 @@ fn setup() -> (Context, Dialects) {
     d.add(builtin::BuiltinDialect::all());
     d.add(func::FuncDialect::all());
     d.add(llvm::LlvmDialect::all());
-    d.add(riscv::Riscv::default());
+    d.add(riscv::Riscv::<riscv::Rv64>::default());
     let mut ctx = Context::new();
     d.declare_traits(&mut ctx);
     (ctx, d)

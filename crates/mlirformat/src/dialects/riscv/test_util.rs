@@ -58,7 +58,7 @@ where
 
 /// 注册了 C 扩展的方言集合
 pub(super) fn c_dialects() -> crate::Dialects {
-    let mut r = super::Riscv::default();
+    let mut r = super::Riscv::<super::Rv64>::default();
     r.register_c();
     let mut ds = crate::Dialects::new();
     ds.add(r);
@@ -67,8 +67,8 @@ pub(super) fn c_dialects() -> crate::Dialects {
 
 /// RV32 且注册了 C 扩展的方言集合
 pub(super) fn c_dialects_rv32() -> crate::Dialects {
-    let mut r = super::Riscv::rv32();
-    r.register_c_rv32();
+    let mut r = super::Riscv::<super::Rv32>::default();
+    r.register_c();
     let mut ds = crate::Dialects::new();
     ds.add(r);
     ds
@@ -95,7 +95,7 @@ where
     check_rvc_in::<T>(&c_dialects(), cases);
 }
 
-/// 同 [`check_rvc`]，RV32（`Riscv::rv32` + `register_c_rv32`）
+/// 同 [`check_rvc`]，RV32（`Riscv<Rv32>` + `register_c`）
 pub(super) fn check_rvc_rv32<T>(cases: &[(&str, &[u8])])
 where
     T: for<'a> AsmParse<'a> + MCPrint,

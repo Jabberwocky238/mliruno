@@ -11,20 +11,20 @@ use crate::{At, Dialects, SsaCfg, Target};
 
 /// riscv 方言（加上装函数体用的 func 方言）
 fn dialects() -> Dialects {
-    let mut rv = Riscv::default();
+    let mut rv = Riscv::<Rv64>::default();
     rv.register_zba().register_zbb().register_zbs().register_zicond();
     dialects_with(rv)
 }
 
 /// 注册了 C 扩展的方言
 fn dialects_c() -> Dialects {
-    let mut rv = Riscv::default();
+    let mut rv = Riscv::<Rv64>::default();
     rv.register_c();
     dialects_with(rv)
 }
 
 /// 给定配置的 riscv 方言（加上 func 方言）
-fn dialects_with(rv: Riscv) -> Dialects {
+fn dialects_with<X: Xlen>(rv: Riscv<X>) -> Dialects {
     let mut d = Dialects::new();
     d.add(rv);
     let mut f = FuncDialect::default();
@@ -488,7 +488,7 @@ fn implicit_operands() {
     assert!(ds.parse(&ctx, &bad, &crate::test_exec()).is_err());
 }
 
-/// RV32（`Riscv::rv32` + C / Zba / Zbb / Zbs 的 RV32 注册）：整段汇编编码逐字节同 llvm-mc
+/// RV32（`Riscv<Rv32>` + C / Zba / Zbb / Zbs）：整段汇编编码逐字节同 llvm-mc
 /// （-triple=riscv32 -mattr=+c,+f,+zba,+zbb,+zbs -show-encoding）；机器码读回得到压缩 op；
 /// RV64 独有的 op 读不进；RV32 独有的 CSR 名（`cycleh`、`mstatush`）认得；`jal foo` 压成 `c.jal`，fixup `rvc_jump`
 #[test]
@@ -496,8 +496,8 @@ fn rv32() {
     let asm = "slli a0, a0, 31\nsrli s0, s0, 3\nsrai a1, a1, 7\nslli a0, a1, 31\nflw fa0, 8(a1)\nfsw fa0, 8(sp)\nflw fa1, 4(sp)\nlw a0, 4(a1)\nsw a0, 4(sp)\njal 2046\njal t0, 8\naddi a0, a0, 1\nsh1add a0, a1, a2\nrev8 a0, a1\nzext.h a0, a1\nrori a0, a1, 31\nbseti a0, a1, 31\nbexti a0, a1, 3\ncsrr a0, mstatus\nrdcycleh a0\ncsrw mstatush, a1\n";
     let expect: &[u8] = &[0x7E, 0x05, 0x0D, 0x80, 0x9D, 0x85, 0x13, 0x95, 0xF5, 0x01, 0x88, 0x65, 0x2A, 0xE4, 0x92, 0x65, 0xC8, 0x41, 0x2A, 0xC2, 0xFD, 0x2F, 0xEF, 0x02, 0x80, 0x00, 0x05, 0x05, 0x33, 0xA5, 0xC5, 0x20, 0x13, 0xD5, 0x85, 0x69, 0x33, 0xC5, 0x05, 0x08, 0x13, 0xD5, 0xF5, 0x61, 0x13, 0x95, 0xF5, 0x29, 0x13, 0xD5, 0x35, 0x48, 0x73, 0x25, 0x00, 0x30, 0x73, 0x25, 0x00, 0xC8, 0x73, 0x90, 0x05, 0x31];
     let ctx = Context::new();
-    let mut rv = Riscv::rv32();
-    rv.register_c_rv32().register_zba_rv32().register_zbb_rv32().register_zbs_rv32();
+    let mut rv = Riscv::<Rv32>::default();
+    rv.register_c().register_zba().register_zbb().register_zbs();
     let ds = dialects_with(rv);
     let mut ssa = SsaCfg::new();
     let r = in_func(&mut ssa, |s, r| {

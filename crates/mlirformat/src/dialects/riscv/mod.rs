@@ -1,4 +1,4 @@
-//! riscv 方言（RV64，SPEC 6.7 / 6.9）：一个 op 一个文件，一种语义一个 op。
+//! riscv 方言（RV64 / RV32，SPEC 6.7 / 6.9）：一个 op 一个文件，一种语义一个 op。
 //!
 //! - 寄存器放在值的类型上（[`Gpr`]：`!riscv.x` / `!riscv.x<5>`）；读的位宽由 op 决定（`add` 满 XLEN，`addw` 低 32 位）。
 //! - 汇编按 GNU / LLVM 写法与别名（`li`、`mv`、`neg`、`beqz`、`ret` …），寄存器打印 ABI 名；立即数不带 `#`。
@@ -10,12 +10,12 @@
 //!   单 / 双精度分开成 op（同 `add` / `addw`）。
 //! - `%pcrel_lo(.Lpcrel_hiN)` 同 LLVM：引用挂在配对 `auipc` 前的指令标签（不开块）；IR 里是 `auipc` 的结果值，
 //!   fixup 目标是那条 op（[`Target::Op`](crate::Target::Op)，整段编码后换成偏移）。
-//! - 扩展是否启用就看它的 op 有没有注册，没有开关：[`Riscv::default`] 是 RV64G（I、M、A、F、D、Zicsr），
+//! - 扩展是否启用就看它的 op 有没有注册，没有开关：[`Riscv::default`] 是 RV64G / RV32G（I、M、A、F、D、Zicsr），
 //!   其余扩展各有注册函数（[`Riscv::register_c`]、`register_zba` …）。C 扩展的压缩指令是独立的 op（`c_addi` …），
 //!   注册了基础 op 才编成 16 位。
-//! - RV32 也是另一套注册，没有 XLEN 开关：[`Riscv::rv32`] 不注册 RV64 独有的 op（`*w`、`ld` / `sd`、`.d` 原子、
-//!   `fcvt.l*` …）；编码或范围不同的是单独的 op（`slli_rv32` 等移位量 5 位、`rev8_rv32`、`zext_h_rv32`），
-//!   RV32 独有的压缩指令（`c_jal`、`c_flw` …）由 `register_c_rv32` 注册；各扩展有对应的 `register_*_rv32`。
+//! - XLEN 是类型参数（[`Xlen`]：`Riscv` 即 `Riscv<Rv64>`，另有 `Riscv<Rv32>`），没有运行时开关：RV32 不注册 RV64 独有的 op
+//!   （`*w`、`ld` / `sd`、`.d` 原子、`fcvt.l*` …）；编码或范围不同的是单独的 op（`slli_rv32` 等移位量 5 位、`rev8_rv32`、
+//!   `zext_h_rv32`），RV32 独有的压缩指令（`c_jal`、`c_flw` …）也由同名的 `register_c` 按 XLEN 注册。
 //! - Zicsr：控制状态寄存器编号是 [`Csr`]，汇编写名字（`mstatus`、`frm`）；别名 `csrr`、`frrm`、`fsrmi` … 同 llvm-mc。
 //! - 浮点舍入模式寄存器 [`Frm`]（`!riscv.frm`）同 LLVM 作隐式 operand：`rm = dyn` 的浮点 op 隐式读它
 //!   （IR ` implicit(%frm)`，汇编不写），写 `frm` / `fcsr` 的 Zicsr op 多一个隐式写的 `!riscv.frm` 结果；`fflags` 不建模。
@@ -404,6 +404,8 @@ mod zext_h;
 mod zext_h_rv32;
 mod zicsr;
 
+use core::marker::PhantomData;
+
 use crate::{Dialect, OpTable};
 
 pub use add::Add;
@@ -770,48 +772,52 @@ pub use xori::Xori;
 pub use zext_h::ZextH;
 pub use zext_h_rv32::ZextHRv32;
 
-/// riscv 方言：注册了本方言全部 op 的注册表。
-#[derive(Debug)]
-pub struct Riscv {
-    ops: OpTable,
+/// riscv 方言的 XLEN（[`Riscv`] 的类型参数）：[`Rv32`]、[`Rv64`]。
+///
+/// 两种 XLEN 的 op 集合不同，XLEN 独有的那部分在这里注册；共有的由 [`Riscv`] 注册。
+pub trait Xlen: core::fmt::Debug + Sized {
+    /// 整数寄存器位数：32 / 64
+    const BITS: u32;
+
+    /// 只有这个 XLEN 有的基础 op（RV64 的 `*w`、`ld` / `sd`，RV32 的 `*_rv32` …）
+    fn base(d: &mut Riscv<Self>);
+    /// C 扩展（压缩指令）
+    fn c(d: &mut Riscv<Self>);
+    /// Zba 扩展（地址计算）
+    fn zba(d: &mut Riscv<Self>);
+    /// Zbb 扩展（基本位操作）
+    fn zbb(d: &mut Riscv<Self>);
+    /// Zbs 扩展（单个位操作）
+    fn zbs(d: &mut Riscv<Self>);
+    /// Zfh 扩展（半精度浮点）
+    fn zfh(d: &mut Riscv<Self>);
+    /// Q 扩展（四精度浮点）
+    fn q(d: &mut Riscv<Self>);
+    /// Zfa 扩展里四精度的 op（`fli.q` …；须有 Q）
+    fn zfa_q(d: &mut Riscv<Self>);
+    /// Zfa 扩展里这个 XLEN 独有的 op（RV32 的 `fmvh.x.d`、`fmvp.d.x`）
+    fn zfa(d: &mut Riscv<Self>);
 }
 
-impl Riscv {
-    /// RV32G（I、M、A、F、D、Zicsr）：RV64 独有的 op（`*w`、`ld` / `sd`、`.d` 原子、`fcvt.l*` …）不注册，
-    /// 移位量为 5 位的立即数移位用 `*_rv32`
-    pub fn rv32() -> Self {
-        let mut d = Self { ops: OpTable::new() };
-        d.register_base();
-        d.register_op::<CsrrwRv32>();
-        d.register_asm::<CsrrwRv32>();
-        d.register_mc::<CsrrwRv32>();
-        d.register_op::<CsrrsRv32>();
-        d.register_asm::<CsrrsRv32>();
-        d.register_mc::<CsrrsRv32>();
-        d.register_op::<CsrrcRv32>();
-        d.register_asm::<CsrrcRv32>();
-        d.register_mc::<CsrrcRv32>();
-        d.register_op::<CsrrwiRv32>();
-        d.register_asm::<CsrrwiRv32>();
-        d.register_mc::<CsrrwiRv32>();
-        d.register_op::<CsrrsiRv32>();
-        d.register_asm::<CsrrsiRv32>();
-        d.register_mc::<CsrrsiRv32>();
-        d.register_op::<CsrrciRv32>();
-        d.register_asm::<CsrrciRv32>();
-        d.register_mc::<CsrrciRv32>();
-        d.register_op::<SlliRv32>();
-        d.register_asm::<SlliRv32>();
-        d.register_mc::<SlliRv32>();
-        d.register_op::<SrliRv32>();
-        d.register_asm::<SrliRv32>();
-        d.register_mc::<SrliRv32>();
-        d.register_op::<SraiRv32>();
-        d.register_asm::<SraiRv32>();
-        d.register_mc::<SraiRv32>();
-        d
-    }
+/// RV32（RV32G 及其扩展）
+#[derive(Debug)]
+pub struct Rv32;
 
+/// RV64（RV64G 及其扩展）
+#[derive(Debug)]
+pub struct Rv64;
+
+/// riscv 方言：注册了本方言全部 op 的注册表。
+///
+/// 类型参数是 XLEN：`Riscv`（缺省 [`Rv64`]）与 `Riscv<Rv32>`。RV32 不注册 RV64 独有的 op（`*w`、`ld` / `sd`、
+/// `.d` 原子、`fcvt.l*` …），编码或范围不同的是单独的 op（移位量 5 位的 `slli_rv32` …）。
+#[derive(Debug)]
+pub struct Riscv<X: Xlen = Rv64> {
+    ops: OpTable,
+    xlen: PhantomData<X>,
+}
+
+impl<X: Xlen> Riscv<X> {
     /// RV32 与 RV64 共有的 op
     fn register_base(&mut self) {
         self.register_op::<Add>();
@@ -1143,666 +1149,49 @@ impl Riscv {
         self.register_mc::<FcvtDS>();
     }
 
-    /// 注册 C 扩展（压缩指令，RV64）的 op：注册后汇编 `c.xxx` 与 16 位机器码可读，基础 op 编得成压缩形式的就编成 16 位
+    /// 注册 C 扩展（压缩指令） 的 op（XLEN 独有的部分见 [`Xlen::c`]）
     pub fn register_c(&mut self) -> &mut Self {
-        self.register_op::<CJ>();
-        self.register_asm::<CJ>();
-        self.register_mc::<CJ>();
-        self.register_op::<CBcond>();
-        self.register_asm::<CBcond>();
-        self.register_mc::<CBcond>();
-        self.register_op::<CAddi4spn>();
-        self.register_asm::<CAddi4spn>();
-        self.register_mc::<CAddi4spn>();
-        self.register_op::<CFld>();
-        self.register_asm::<CFld>();
-        self.register_mc::<CFld>();
-        self.register_op::<CLw>();
-        self.register_asm::<CLw>();
-        self.register_mc::<CLw>();
-        self.register_op::<CLd>();
-        self.register_asm::<CLd>();
-        self.register_mc::<CLd>();
-        self.register_op::<CFsd>();
-        self.register_asm::<CFsd>();
-        self.register_mc::<CFsd>();
-        self.register_op::<CSw>();
-        self.register_asm::<CSw>();
-        self.register_mc::<CSw>();
-        self.register_op::<CSd>();
-        self.register_asm::<CSd>();
-        self.register_mc::<CSd>();
-        self.register_op::<CNop>();
-        self.register_asm::<CNop>();
-        self.register_mc::<CNop>();
-        self.register_op::<CAddi>();
-        self.register_asm::<CAddi>();
-        self.register_mc::<CAddi>();
-        self.register_op::<CAddiw>();
-        self.register_asm::<CAddiw>();
-        self.register_mc::<CAddiw>();
-        self.register_op::<CLi>();
-        self.register_asm::<CLi>();
-        self.register_mc::<CLi>();
-        self.register_op::<CAddi16sp>();
-        self.register_asm::<CAddi16sp>();
-        self.register_mc::<CAddi16sp>();
-        self.register_op::<CLui>();
-        self.register_asm::<CLui>();
-        self.register_mc::<CLui>();
-        self.register_op::<CSrli>();
-        self.register_asm::<CSrli>();
-        self.register_mc::<CSrli>();
-        self.register_op::<CSrai>();
-        self.register_asm::<CSrai>();
-        self.register_mc::<CSrai>();
-        self.register_op::<CAndi>();
-        self.register_asm::<CAndi>();
-        self.register_mc::<CAndi>();
-        self.register_op::<CSub>();
-        self.register_asm::<CSub>();
-        self.register_mc::<CSub>();
-        self.register_op::<CXor>();
-        self.register_asm::<CXor>();
-        self.register_mc::<CXor>();
-        self.register_op::<COr>();
-        self.register_asm::<COr>();
-        self.register_mc::<COr>();
-        self.register_op::<CAnd>();
-        self.register_asm::<CAnd>();
-        self.register_mc::<CAnd>();
-        self.register_op::<CSubw>();
-        self.register_asm::<CSubw>();
-        self.register_mc::<CSubw>();
-        self.register_op::<CAddw>();
-        self.register_asm::<CAddw>();
-        self.register_mc::<CAddw>();
-        self.register_op::<CSlli>();
-        self.register_asm::<CSlli>();
-        self.register_mc::<CSlli>();
-        self.register_op::<CFldsp>();
-        self.register_asm::<CFldsp>();
-        self.register_mc::<CFldsp>();
-        self.register_op::<CLwsp>();
-        self.register_asm::<CLwsp>();
-        self.register_mc::<CLwsp>();
-        self.register_op::<CLdsp>();
-        self.register_asm::<CLdsp>();
-        self.register_mc::<CLdsp>();
-        self.register_op::<CJr>();
-        self.register_asm::<CJr>();
-        self.register_mc::<CJr>();
-        self.register_op::<CMv>();
-        self.register_asm::<CMv>();
-        self.register_mc::<CMv>();
-        self.register_op::<CEbreak>();
-        self.register_asm::<CEbreak>();
-        self.register_mc::<CEbreak>();
-        self.register_op::<CJalr>();
-        self.register_asm::<CJalr>();
-        self.register_mc::<CJalr>();
-        self.register_op::<CAdd>();
-        self.register_asm::<CAdd>();
-        self.register_mc::<CAdd>();
-        self.register_op::<CFsdsp>();
-        self.register_asm::<CFsdsp>();
-        self.register_mc::<CFsdsp>();
-        self.register_op::<CSwsp>();
-        self.register_asm::<CSwsp>();
-        self.register_mc::<CSwsp>();
-        self.register_op::<CSdsp>();
-        self.register_asm::<CSdsp>();
-        self.register_mc::<CSdsp>();
+        X::c(self);
         self
     }
 
-    /// 注册 C 扩展（压缩指令，RV32）的 op：没有 `c.addiw` / `c.ld` … ，有 `c.jal`、`c.flw` …；移位量 5 位
-    pub fn register_c_rv32(&mut self) -> &mut Self {
-        self.register_op::<CJ>();
-        self.register_asm::<CJ>();
-        self.register_mc::<CJ>();
-        self.register_op::<CBcond>();
-        self.register_asm::<CBcond>();
-        self.register_mc::<CBcond>();
-        self.register_op::<CAddi4spn>();
-        self.register_asm::<CAddi4spn>();
-        self.register_mc::<CAddi4spn>();
-        self.register_op::<CFld>();
-        self.register_asm::<CFld>();
-        self.register_mc::<CFld>();
-        self.register_op::<CLw>();
-        self.register_asm::<CLw>();
-        self.register_mc::<CLw>();
-        self.register_op::<CFlw>();
-        self.register_asm::<CFlw>();
-        self.register_mc::<CFlw>();
-        self.register_op::<CFsd>();
-        self.register_asm::<CFsd>();
-        self.register_mc::<CFsd>();
-        self.register_op::<CSw>();
-        self.register_asm::<CSw>();
-        self.register_mc::<CSw>();
-        self.register_op::<CFsw>();
-        self.register_asm::<CFsw>();
-        self.register_mc::<CFsw>();
-        self.register_op::<CNop>();
-        self.register_asm::<CNop>();
-        self.register_mc::<CNop>();
-        self.register_op::<CAddi>();
-        self.register_asm::<CAddi>();
-        self.register_mc::<CAddi>();
-        self.register_op::<CJal>();
-        self.register_asm::<CJal>();
-        self.register_mc::<CJal>();
-        self.register_op::<CLi>();
-        self.register_asm::<CLi>();
-        self.register_mc::<CLi>();
-        self.register_op::<CAddi16sp>();
-        self.register_asm::<CAddi16sp>();
-        self.register_mc::<CAddi16sp>();
-        self.register_op::<CLui>();
-        self.register_asm::<CLui>();
-        self.register_mc::<CLui>();
-        self.register_op::<CSrliRv32>();
-        self.register_asm::<CSrliRv32>();
-        self.register_mc::<CSrliRv32>();
-        self.register_op::<CSraiRv32>();
-        self.register_asm::<CSraiRv32>();
-        self.register_mc::<CSraiRv32>();
-        self.register_op::<CAndi>();
-        self.register_asm::<CAndi>();
-        self.register_mc::<CAndi>();
-        self.register_op::<CSub>();
-        self.register_asm::<CSub>();
-        self.register_mc::<CSub>();
-        self.register_op::<CXor>();
-        self.register_asm::<CXor>();
-        self.register_mc::<CXor>();
-        self.register_op::<COr>();
-        self.register_asm::<COr>();
-        self.register_mc::<COr>();
-        self.register_op::<CAnd>();
-        self.register_asm::<CAnd>();
-        self.register_mc::<CAnd>();
-        self.register_op::<CSlliRv32>();
-        self.register_asm::<CSlliRv32>();
-        self.register_mc::<CSlliRv32>();
-        self.register_op::<CFldsp>();
-        self.register_asm::<CFldsp>();
-        self.register_mc::<CFldsp>();
-        self.register_op::<CLwsp>();
-        self.register_asm::<CLwsp>();
-        self.register_mc::<CLwsp>();
-        self.register_op::<CFlwsp>();
-        self.register_asm::<CFlwsp>();
-        self.register_mc::<CFlwsp>();
-        self.register_op::<CJr>();
-        self.register_asm::<CJr>();
-        self.register_mc::<CJr>();
-        self.register_op::<CMv>();
-        self.register_asm::<CMv>();
-        self.register_mc::<CMv>();
-        self.register_op::<CEbreak>();
-        self.register_asm::<CEbreak>();
-        self.register_mc::<CEbreak>();
-        self.register_op::<CJalr>();
-        self.register_asm::<CJalr>();
-        self.register_mc::<CJalr>();
-        self.register_op::<CAdd>();
-        self.register_asm::<CAdd>();
-        self.register_mc::<CAdd>();
-        self.register_op::<CFsdsp>();
-        self.register_asm::<CFsdsp>();
-        self.register_mc::<CFsdsp>();
-        self.register_op::<CSwsp>();
-        self.register_asm::<CSwsp>();
-        self.register_mc::<CSwsp>();
-        self.register_op::<CFswsp>();
-        self.register_asm::<CFswsp>();
-        self.register_mc::<CFswsp>();
-        self
-    }
-
-    /// 注册 Zba 扩展（地址计算，RV64）的 op
+    /// 注册 Zba 扩展（地址计算） 的 op（XLEN 独有的部分见 [`Xlen::zba`]）
     pub fn register_zba(&mut self) -> &mut Self {
-        self.register_op::<AddUw>();
-        self.register_asm::<AddUw>();
-        self.register_mc::<AddUw>();
-        self.register_op::<Sh1add>();
-        self.register_asm::<Sh1add>();
-        self.register_mc::<Sh1add>();
-        self.register_op::<Sh2add>();
-        self.register_asm::<Sh2add>();
-        self.register_mc::<Sh2add>();
-        self.register_op::<Sh3add>();
-        self.register_asm::<Sh3add>();
-        self.register_mc::<Sh3add>();
-        self.register_op::<Sh1addUw>();
-        self.register_asm::<Sh1addUw>();
-        self.register_mc::<Sh1addUw>();
-        self.register_op::<Sh2addUw>();
-        self.register_asm::<Sh2addUw>();
-        self.register_mc::<Sh2addUw>();
-        self.register_op::<Sh3addUw>();
-        self.register_asm::<Sh3addUw>();
-        self.register_mc::<Sh3addUw>();
-        self.register_op::<SlliUw>();
-        self.register_asm::<SlliUw>();
-        self.register_mc::<SlliUw>();
+        X::zba(self);
         self
     }
 
-    /// 注册 Zba 扩展（地址计算，RV32：只有 `sh1add` … ）的 op
-    pub fn register_zba_rv32(&mut self) -> &mut Self {
-        self.register_op::<Sh1add>();
-        self.register_asm::<Sh1add>();
-        self.register_mc::<Sh1add>();
-        self.register_op::<Sh2add>();
-        self.register_asm::<Sh2add>();
-        self.register_mc::<Sh2add>();
-        self.register_op::<Sh3add>();
-        self.register_asm::<Sh3add>();
-        self.register_mc::<Sh3add>();
-        self
-    }
-
-    /// 注册 Zbb 扩展（基本位操作，RV64）的 op
+    /// 注册 Zbb 扩展（基本位操作） 的 op（XLEN 独有的部分见 [`Xlen::zbb`]）
     pub fn register_zbb(&mut self) -> &mut Self {
-        self.register_op::<Andn>();
-        self.register_asm::<Andn>();
-        self.register_mc::<Andn>();
-        self.register_op::<Orn>();
-        self.register_asm::<Orn>();
-        self.register_mc::<Orn>();
-        self.register_op::<Xnor>();
-        self.register_asm::<Xnor>();
-        self.register_mc::<Xnor>();
-        self.register_op::<Clz>();
-        self.register_asm::<Clz>();
-        self.register_mc::<Clz>();
-        self.register_op::<Clzw>();
-        self.register_asm::<Clzw>();
-        self.register_mc::<Clzw>();
-        self.register_op::<Ctz>();
-        self.register_asm::<Ctz>();
-        self.register_mc::<Ctz>();
-        self.register_op::<Ctzw>();
-        self.register_asm::<Ctzw>();
-        self.register_mc::<Ctzw>();
-        self.register_op::<Cpop>();
-        self.register_asm::<Cpop>();
-        self.register_mc::<Cpop>();
-        self.register_op::<Cpopw>();
-        self.register_asm::<Cpopw>();
-        self.register_mc::<Cpopw>();
-        self.register_op::<Max>();
-        self.register_asm::<Max>();
-        self.register_mc::<Max>();
-        self.register_op::<Maxu>();
-        self.register_asm::<Maxu>();
-        self.register_mc::<Maxu>();
-        self.register_op::<Min>();
-        self.register_asm::<Min>();
-        self.register_mc::<Min>();
-        self.register_op::<Minu>();
-        self.register_asm::<Minu>();
-        self.register_mc::<Minu>();
-        self.register_op::<SextB>();
-        self.register_asm::<SextB>();
-        self.register_mc::<SextB>();
-        self.register_op::<SextH>();
-        self.register_asm::<SextH>();
-        self.register_mc::<SextH>();
-        self.register_op::<ZextH>();
-        self.register_asm::<ZextH>();
-        self.register_mc::<ZextH>();
-        self.register_op::<Rol>();
-        self.register_asm::<Rol>();
-        self.register_mc::<Rol>();
-        self.register_op::<Rolw>();
-        self.register_asm::<Rolw>();
-        self.register_mc::<Rolw>();
-        self.register_op::<Ror>();
-        self.register_asm::<Ror>();
-        self.register_mc::<Ror>();
-        self.register_op::<Rorw>();
-        self.register_asm::<Rorw>();
-        self.register_mc::<Rorw>();
-        self.register_op::<Rori>();
-        self.register_asm::<Rori>();
-        self.register_mc::<Rori>();
-        self.register_op::<Roriw>();
-        self.register_asm::<Roriw>();
-        self.register_mc::<Roriw>();
-        self.register_op::<OrcB>();
-        self.register_asm::<OrcB>();
-        self.register_mc::<OrcB>();
-        self.register_op::<Rev8>();
-        self.register_asm::<Rev8>();
-        self.register_mc::<Rev8>();
+        X::zbb(self);
         self
     }
 
-    /// 注册 Zbb 扩展（基本位操作，RV32：没有 `*w`，`rev8` / `zext.h` / `rori` 编码不同）的 op
-    pub fn register_zbb_rv32(&mut self) -> &mut Self {
-        self.register_op::<Andn>();
-        self.register_asm::<Andn>();
-        self.register_mc::<Andn>();
-        self.register_op::<Orn>();
-        self.register_asm::<Orn>();
-        self.register_mc::<Orn>();
-        self.register_op::<Xnor>();
-        self.register_asm::<Xnor>();
-        self.register_mc::<Xnor>();
-        self.register_op::<Clz>();
-        self.register_asm::<Clz>();
-        self.register_mc::<Clz>();
-        self.register_op::<Ctz>();
-        self.register_asm::<Ctz>();
-        self.register_mc::<Ctz>();
-        self.register_op::<Cpop>();
-        self.register_asm::<Cpop>();
-        self.register_mc::<Cpop>();
-        self.register_op::<Max>();
-        self.register_asm::<Max>();
-        self.register_mc::<Max>();
-        self.register_op::<Maxu>();
-        self.register_asm::<Maxu>();
-        self.register_mc::<Maxu>();
-        self.register_op::<Min>();
-        self.register_asm::<Min>();
-        self.register_mc::<Min>();
-        self.register_op::<Minu>();
-        self.register_asm::<Minu>();
-        self.register_mc::<Minu>();
-        self.register_op::<SextB>();
-        self.register_asm::<SextB>();
-        self.register_mc::<SextB>();
-        self.register_op::<SextH>();
-        self.register_asm::<SextH>();
-        self.register_mc::<SextH>();
-        self.register_op::<ZextHRv32>();
-        self.register_asm::<ZextHRv32>();
-        self.register_mc::<ZextHRv32>();
-        self.register_op::<Rol>();
-        self.register_asm::<Rol>();
-        self.register_mc::<Rol>();
-        self.register_op::<Ror>();
-        self.register_asm::<Ror>();
-        self.register_mc::<Ror>();
-        self.register_op::<RoriRv32>();
-        self.register_asm::<RoriRv32>();
-        self.register_mc::<RoriRv32>();
-        self.register_op::<OrcB>();
-        self.register_asm::<OrcB>();
-        self.register_mc::<OrcB>();
-        self.register_op::<Rev8Rv32>();
-        self.register_asm::<Rev8Rv32>();
-        self.register_mc::<Rev8Rv32>();
-        self
-    }
-
-    /// 注册 Zbs 扩展（单个位操作，RV64）的 op
+    /// 注册 Zbs 扩展（单个位操作） 的 op（XLEN 独有的部分见 [`Xlen::zbs`]）
     pub fn register_zbs(&mut self) -> &mut Self {
-        self.register_op::<Bclr>();
-        self.register_asm::<Bclr>();
-        self.register_mc::<Bclr>();
-        self.register_op::<Bext>();
-        self.register_asm::<Bext>();
-        self.register_mc::<Bext>();
-        self.register_op::<Binv>();
-        self.register_asm::<Binv>();
-        self.register_mc::<Binv>();
-        self.register_op::<Bset>();
-        self.register_asm::<Bset>();
-        self.register_mc::<Bset>();
-        self.register_op::<Bclri>();
-        self.register_asm::<Bclri>();
-        self.register_mc::<Bclri>();
-        self.register_op::<Bexti>();
-        self.register_asm::<Bexti>();
-        self.register_mc::<Bexti>();
-        self.register_op::<Binvi>();
-        self.register_asm::<Binvi>();
-        self.register_mc::<Binvi>();
-        self.register_op::<Bseti>();
-        self.register_asm::<Bseti>();
-        self.register_mc::<Bseti>();
+        X::zbs(self);
         self
     }
 
-    /// 注册 Zbs 扩展（单个位操作，RV32：立即数形式的位号 5 位）的 op
-    pub fn register_zbs_rv32(&mut self) -> &mut Self {
-        self.register_op::<Bclr>();
-        self.register_asm::<Bclr>();
-        self.register_mc::<Bclr>();
-        self.register_op::<Bext>();
-        self.register_asm::<Bext>();
-        self.register_mc::<Bext>();
-        self.register_op::<Binv>();
-        self.register_asm::<Binv>();
-        self.register_mc::<Binv>();
-        self.register_op::<Bset>();
-        self.register_asm::<Bset>();
-        self.register_mc::<Bset>();
-        self.register_op::<BclriRv32>();
-        self.register_asm::<BclriRv32>();
-        self.register_mc::<BclriRv32>();
-        self.register_op::<BextiRv32>();
-        self.register_asm::<BextiRv32>();
-        self.register_mc::<BextiRv32>();
-        self.register_op::<BinviRv32>();
-        self.register_asm::<BinviRv32>();
-        self.register_mc::<BinviRv32>();
-        self.register_op::<BsetiRv32>();
-        self.register_asm::<BsetiRv32>();
-        self.register_mc::<BsetiRv32>();
-        self
-    }
-
-    /// 注册 Zfh 扩展（半精度浮点，RV64）的 op
+    /// 注册 Zfh 扩展（半精度浮点） 的 op（XLEN 独有的部分见 [`Xlen::zfh`]）
     pub fn register_zfh(&mut self) -> &mut Self {
-        self.register_op::<Flh>();
-        self.register_asm::<Flh>();
-        self.register_mc::<Flh>();
-        self.register_op::<Fsh>();
-        self.register_asm::<Fsh>();
-        self.register_mc::<Fsh>();
-        self.register_op::<FaddH>();
-        self.register_asm::<FaddH>();
-        self.register_mc::<FaddH>();
-        self.register_op::<FsubH>();
-        self.register_asm::<FsubH>();
-        self.register_mc::<FsubH>();
-        self.register_op::<FmulH>();
-        self.register_asm::<FmulH>();
-        self.register_mc::<FmulH>();
-        self.register_op::<FdivH>();
-        self.register_asm::<FdivH>();
-        self.register_mc::<FdivH>();
-        self.register_op::<FsqrtH>();
-        self.register_asm::<FsqrtH>();
-        self.register_mc::<FsqrtH>();
-        self.register_op::<FsgnjH>();
-        self.register_asm::<FsgnjH>();
-        self.register_mc::<FsgnjH>();
-        self.register_op::<FsgnjnH>();
-        self.register_asm::<FsgnjnH>();
-        self.register_mc::<FsgnjnH>();
-        self.register_op::<FsgnjxH>();
-        self.register_asm::<FsgnjxH>();
-        self.register_mc::<FsgnjxH>();
-        self.register_op::<FminH>();
-        self.register_asm::<FminH>();
-        self.register_mc::<FminH>();
-        self.register_op::<FmaxH>();
-        self.register_asm::<FmaxH>();
-        self.register_mc::<FmaxH>();
-        self.register_op::<FeqH>();
-        self.register_asm::<FeqH>();
-        self.register_mc::<FeqH>();
-        self.register_op::<FltH>();
-        self.register_asm::<FltH>();
-        self.register_mc::<FltH>();
-        self.register_op::<FleH>();
-        self.register_asm::<FleH>();
-        self.register_mc::<FleH>();
-        self.register_op::<FclassH>();
-        self.register_asm::<FclassH>();
-        self.register_mc::<FclassH>();
-        self.register_op::<FcvtWH>();
-        self.register_asm::<FcvtWH>();
-        self.register_mc::<FcvtWH>();
-        self.register_op::<FcvtWuH>();
-        self.register_asm::<FcvtWuH>();
-        self.register_mc::<FcvtWuH>();
-        self.register_op::<FcvtLH>();
-        self.register_asm::<FcvtLH>();
-        self.register_mc::<FcvtLH>();
-        self.register_op::<FcvtLuH>();
-        self.register_asm::<FcvtLuH>();
-        self.register_mc::<FcvtLuH>();
-        self.register_op::<FmaddH>();
-        self.register_asm::<FmaddH>();
-        self.register_mc::<FmaddH>();
-        self.register_op::<FmsubH>();
-        self.register_asm::<FmsubH>();
-        self.register_mc::<FmsubH>();
-        self.register_op::<FnmsubH>();
-        self.register_asm::<FnmsubH>();
-        self.register_mc::<FnmsubH>();
-        self.register_op::<FnmaddH>();
-        self.register_asm::<FnmaddH>();
-        self.register_mc::<FnmaddH>();
-        self.register_op::<FcvtHW>();
-        self.register_asm::<FcvtHW>();
-        self.register_mc::<FcvtHW>();
-        self.register_op::<FcvtHWu>();
-        self.register_asm::<FcvtHWu>();
-        self.register_mc::<FcvtHWu>();
-        self.register_op::<FcvtHL>();
-        self.register_asm::<FcvtHL>();
-        self.register_mc::<FcvtHL>();
-        self.register_op::<FcvtHLu>();
-        self.register_asm::<FcvtHLu>();
-        self.register_mc::<FcvtHLu>();
-        self.register_op::<FmvXH>();
-        self.register_asm::<FmvXH>();
-        self.register_mc::<FmvXH>();
-        self.register_op::<FmvHX>();
-        self.register_asm::<FmvHX>();
-        self.register_mc::<FmvHX>();
-        self.register_op::<FcvtDH>();
-        self.register_asm::<FcvtDH>();
-        self.register_mc::<FcvtDH>();
-        self.register_op::<FcvtSH>();
-        self.register_asm::<FcvtSH>();
-        self.register_mc::<FcvtSH>();
-        self.register_op::<FcvtHD>();
-        self.register_asm::<FcvtHD>();
-        self.register_mc::<FcvtHD>();
-        self.register_op::<FcvtHS>();
-        self.register_asm::<FcvtHS>();
-        self.register_mc::<FcvtHS>();
+        X::zfh(self);
         self
     }
 
-    /// 注册 Zfh 扩展（半精度浮点，RV32：没有 `fcvt.l.h` / `fcvt.h.l` …）的 op
-    pub fn register_zfh_rv32(&mut self) -> &mut Self {
-        self.register_op::<Flh>();
-        self.register_asm::<Flh>();
-        self.register_mc::<Flh>();
-        self.register_op::<Fsh>();
-        self.register_asm::<Fsh>();
-        self.register_mc::<Fsh>();
-        self.register_op::<FaddH>();
-        self.register_asm::<FaddH>();
-        self.register_mc::<FaddH>();
-        self.register_op::<FsubH>();
-        self.register_asm::<FsubH>();
-        self.register_mc::<FsubH>();
-        self.register_op::<FmulH>();
-        self.register_asm::<FmulH>();
-        self.register_mc::<FmulH>();
-        self.register_op::<FdivH>();
-        self.register_asm::<FdivH>();
-        self.register_mc::<FdivH>();
-        self.register_op::<FsqrtH>();
-        self.register_asm::<FsqrtH>();
-        self.register_mc::<FsqrtH>();
-        self.register_op::<FsgnjH>();
-        self.register_asm::<FsgnjH>();
-        self.register_mc::<FsgnjH>();
-        self.register_op::<FsgnjnH>();
-        self.register_asm::<FsgnjnH>();
-        self.register_mc::<FsgnjnH>();
-        self.register_op::<FsgnjxH>();
-        self.register_asm::<FsgnjxH>();
-        self.register_mc::<FsgnjxH>();
-        self.register_op::<FminH>();
-        self.register_asm::<FminH>();
-        self.register_mc::<FminH>();
-        self.register_op::<FmaxH>();
-        self.register_asm::<FmaxH>();
-        self.register_mc::<FmaxH>();
-        self.register_op::<FeqH>();
-        self.register_asm::<FeqH>();
-        self.register_mc::<FeqH>();
-        self.register_op::<FltH>();
-        self.register_asm::<FltH>();
-        self.register_mc::<FltH>();
-        self.register_op::<FleH>();
-        self.register_asm::<FleH>();
-        self.register_mc::<FleH>();
-        self.register_op::<FclassH>();
-        self.register_asm::<FclassH>();
-        self.register_mc::<FclassH>();
-        self.register_op::<FcvtWH>();
-        self.register_asm::<FcvtWH>();
-        self.register_mc::<FcvtWH>();
-        self.register_op::<FcvtWuH>();
-        self.register_asm::<FcvtWuH>();
-        self.register_mc::<FcvtWuH>();
-        self.register_op::<FmaddH>();
-        self.register_asm::<FmaddH>();
-        self.register_mc::<FmaddH>();
-        self.register_op::<FmsubH>();
-        self.register_asm::<FmsubH>();
-        self.register_mc::<FmsubH>();
-        self.register_op::<FnmsubH>();
-        self.register_asm::<FnmsubH>();
-        self.register_mc::<FnmsubH>();
-        self.register_op::<FnmaddH>();
-        self.register_asm::<FnmaddH>();
-        self.register_mc::<FnmaddH>();
-        self.register_op::<FcvtHW>();
-        self.register_asm::<FcvtHW>();
-        self.register_mc::<FcvtHW>();
-        self.register_op::<FcvtHWu>();
-        self.register_asm::<FcvtHWu>();
-        self.register_mc::<FcvtHWu>();
-        self.register_op::<FmvXH>();
-        self.register_asm::<FmvXH>();
-        self.register_mc::<FmvXH>();
-        self.register_op::<FmvHX>();
-        self.register_asm::<FmvHX>();
-        self.register_mc::<FmvHX>();
-        self.register_op::<FcvtDH>();
-        self.register_asm::<FcvtDH>();
-        self.register_mc::<FcvtDH>();
-        self.register_op::<FcvtSH>();
-        self.register_asm::<FcvtSH>();
-        self.register_mc::<FcvtSH>();
-        self.register_op::<FcvtHD>();
-        self.register_asm::<FcvtHD>();
-        self.register_mc::<FcvtHD>();
-        self.register_op::<FcvtHS>();
-        self.register_asm::<FcvtHS>();
-        self.register_mc::<FcvtHS>();
+    /// 注册 Q 扩展（四精度浮点） 的 op（XLEN 独有的部分见 [`Xlen::q`]）
+    pub fn register_q(&mut self) -> &mut Self {
+        X::q(self);
         self
     }
 
-    /// 注册 Zfa 扩展（更多浮点指令：`fli`、`fminm`、`fround`、`fleq` …；单 / 双精度与 `fcvtmod.w.d`，RV64）的 op
+    /// 注册 Zfa 扩展里四精度的 op（`fli.q` …；须有 Q） 的 op（XLEN 独有的部分见 [`Xlen::zfa_q`]）
+    pub fn register_zfa_q(&mut self) -> &mut Self {
+        X::zfa_q(self);
+        self
+    }
+
+    /// 注册 Zfa 扩展（更多浮点指令：`fli`、`fminm`、`fround`、`fleq` …；单 / 双精度与 `fcvtmod.w.d`）的 op
     pub fn register_zfa(&mut self) -> &mut Self {
         self.register_op::<FminmS>();
         self.register_asm::<FminmS>();
@@ -1849,18 +1238,7 @@ impl Riscv {
         self.register_op::<FcvtmodWD>();
         self.register_asm::<FcvtmodWD>();
         self.register_mc::<FcvtmodWD>();
-        self
-    }
-
-    /// 注册 Zfa 扩展（RV32：另有 `fmvh.x.d`、`fmvp.d.x`）的 op
-    pub fn register_zfa_rv32(&mut self) -> &mut Self {
-        self.register_zfa();
-        self.register_op::<FmvhXD>();
-        self.register_asm::<FmvhXD>();
-        self.register_mc::<FmvhXD>();
-        self.register_op::<FmvpDX>();
-        self.register_asm::<FmvpDX>();
-        self.register_mc::<FmvpDX>();
+        X::zfa(self);
         self
     }
 
@@ -1890,254 +1268,6 @@ impl Riscv {
         self
     }
 
-    /// 注册 Q 扩展（四精度浮点，RV64）的 op
-    pub fn register_q(&mut self) -> &mut Self {
-        self.register_op::<FaddQ>();
-        self.register_asm::<FaddQ>();
-        self.register_mc::<FaddQ>();
-        self.register_op::<FsubQ>();
-        self.register_asm::<FsubQ>();
-        self.register_mc::<FsubQ>();
-        self.register_op::<FmulQ>();
-        self.register_asm::<FmulQ>();
-        self.register_mc::<FmulQ>();
-        self.register_op::<FdivQ>();
-        self.register_asm::<FdivQ>();
-        self.register_mc::<FdivQ>();
-        self.register_op::<FsqrtQ>();
-        self.register_asm::<FsqrtQ>();
-        self.register_mc::<FsqrtQ>();
-        self.register_op::<FsgnjQ>();
-        self.register_asm::<FsgnjQ>();
-        self.register_mc::<FsgnjQ>();
-        self.register_op::<FsgnjnQ>();
-        self.register_asm::<FsgnjnQ>();
-        self.register_mc::<FsgnjnQ>();
-        self.register_op::<FsgnjxQ>();
-        self.register_asm::<FsgnjxQ>();
-        self.register_mc::<FsgnjxQ>();
-        self.register_op::<FminQ>();
-        self.register_asm::<FminQ>();
-        self.register_mc::<FminQ>();
-        self.register_op::<FmaxQ>();
-        self.register_asm::<FmaxQ>();
-        self.register_mc::<FmaxQ>();
-        self.register_op::<FeqQ>();
-        self.register_asm::<FeqQ>();
-        self.register_mc::<FeqQ>();
-        self.register_op::<FltQ>();
-        self.register_asm::<FltQ>();
-        self.register_mc::<FltQ>();
-        self.register_op::<FleQ>();
-        self.register_asm::<FleQ>();
-        self.register_mc::<FleQ>();
-        self.register_op::<FclassQ>();
-        self.register_asm::<FclassQ>();
-        self.register_mc::<FclassQ>();
-        self.register_op::<FcvtWQ>();
-        self.register_asm::<FcvtWQ>();
-        self.register_mc::<FcvtWQ>();
-        self.register_op::<FcvtWuQ>();
-        self.register_asm::<FcvtWuQ>();
-        self.register_mc::<FcvtWuQ>();
-        self.register_op::<FcvtLQ>();
-        self.register_asm::<FcvtLQ>();
-        self.register_mc::<FcvtLQ>();
-        self.register_op::<FcvtLuQ>();
-        self.register_asm::<FcvtLuQ>();
-        self.register_mc::<FcvtLuQ>();
-        self.register_op::<FmaddQ>();
-        self.register_asm::<FmaddQ>();
-        self.register_mc::<FmaddQ>();
-        self.register_op::<FmsubQ>();
-        self.register_asm::<FmsubQ>();
-        self.register_mc::<FmsubQ>();
-        self.register_op::<FnmsubQ>();
-        self.register_asm::<FnmsubQ>();
-        self.register_mc::<FnmsubQ>();
-        self.register_op::<FnmaddQ>();
-        self.register_asm::<FnmaddQ>();
-        self.register_mc::<FnmaddQ>();
-        self.register_op::<FcvtQW>();
-        self.register_asm::<FcvtQW>();
-        self.register_mc::<FcvtQW>();
-        self.register_op::<FcvtQWu>();
-        self.register_asm::<FcvtQWu>();
-        self.register_mc::<FcvtQWu>();
-        self.register_op::<FcvtQL>();
-        self.register_asm::<FcvtQL>();
-        self.register_mc::<FcvtQL>();
-        self.register_op::<FcvtQLu>();
-        self.register_asm::<FcvtQLu>();
-        self.register_mc::<FcvtQLu>();
-        self.register_op::<FcvtSQ>();
-        self.register_asm::<FcvtSQ>();
-        self.register_mc::<FcvtSQ>();
-        self.register_op::<FcvtDQ>();
-        self.register_asm::<FcvtDQ>();
-        self.register_mc::<FcvtDQ>();
-        self.register_op::<FcvtQS>();
-        self.register_asm::<FcvtQS>();
-        self.register_mc::<FcvtQS>();
-        self.register_op::<FcvtQD>();
-        self.register_asm::<FcvtQD>();
-        self.register_mc::<FcvtQD>();
-        self.register_op::<Flq>();
-        self.register_asm::<Flq>();
-        self.register_mc::<Flq>();
-        self.register_op::<Fsq>();
-        self.register_asm::<Fsq>();
-        self.register_mc::<Fsq>();
-        self
-    }
-
-    /// 注册 Q 扩展（四精度浮点，RV32：没有 `fcvt.l.q` / `fcvt.q.l` …）的 op
-    pub fn register_q_rv32(&mut self) -> &mut Self {
-        self.register_op::<FaddQ>();
-        self.register_asm::<FaddQ>();
-        self.register_mc::<FaddQ>();
-        self.register_op::<FsubQ>();
-        self.register_asm::<FsubQ>();
-        self.register_mc::<FsubQ>();
-        self.register_op::<FmulQ>();
-        self.register_asm::<FmulQ>();
-        self.register_mc::<FmulQ>();
-        self.register_op::<FdivQ>();
-        self.register_asm::<FdivQ>();
-        self.register_mc::<FdivQ>();
-        self.register_op::<FsqrtQ>();
-        self.register_asm::<FsqrtQ>();
-        self.register_mc::<FsqrtQ>();
-        self.register_op::<FsgnjQ>();
-        self.register_asm::<FsgnjQ>();
-        self.register_mc::<FsgnjQ>();
-        self.register_op::<FsgnjnQ>();
-        self.register_asm::<FsgnjnQ>();
-        self.register_mc::<FsgnjnQ>();
-        self.register_op::<FsgnjxQ>();
-        self.register_asm::<FsgnjxQ>();
-        self.register_mc::<FsgnjxQ>();
-        self.register_op::<FminQ>();
-        self.register_asm::<FminQ>();
-        self.register_mc::<FminQ>();
-        self.register_op::<FmaxQ>();
-        self.register_asm::<FmaxQ>();
-        self.register_mc::<FmaxQ>();
-        self.register_op::<FeqQ>();
-        self.register_asm::<FeqQ>();
-        self.register_mc::<FeqQ>();
-        self.register_op::<FltQ>();
-        self.register_asm::<FltQ>();
-        self.register_mc::<FltQ>();
-        self.register_op::<FleQ>();
-        self.register_asm::<FleQ>();
-        self.register_mc::<FleQ>();
-        self.register_op::<FclassQ>();
-        self.register_asm::<FclassQ>();
-        self.register_mc::<FclassQ>();
-        self.register_op::<FcvtWQ>();
-        self.register_asm::<FcvtWQ>();
-        self.register_mc::<FcvtWQ>();
-        self.register_op::<FcvtWuQ>();
-        self.register_asm::<FcvtWuQ>();
-        self.register_mc::<FcvtWuQ>();
-        self.register_op::<FmaddQ>();
-        self.register_asm::<FmaddQ>();
-        self.register_mc::<FmaddQ>();
-        self.register_op::<FmsubQ>();
-        self.register_asm::<FmsubQ>();
-        self.register_mc::<FmsubQ>();
-        self.register_op::<FnmsubQ>();
-        self.register_asm::<FnmsubQ>();
-        self.register_mc::<FnmsubQ>();
-        self.register_op::<FnmaddQ>();
-        self.register_asm::<FnmaddQ>();
-        self.register_mc::<FnmaddQ>();
-        self.register_op::<FcvtQW>();
-        self.register_asm::<FcvtQW>();
-        self.register_mc::<FcvtQW>();
-        self.register_op::<FcvtQWu>();
-        self.register_asm::<FcvtQWu>();
-        self.register_mc::<FcvtQWu>();
-        self.register_op::<FcvtSQ>();
-        self.register_asm::<FcvtSQ>();
-        self.register_mc::<FcvtSQ>();
-        self.register_op::<FcvtDQ>();
-        self.register_asm::<FcvtDQ>();
-        self.register_mc::<FcvtDQ>();
-        self.register_op::<FcvtQS>();
-        self.register_asm::<FcvtQS>();
-        self.register_mc::<FcvtQS>();
-        self.register_op::<FcvtQD>();
-        self.register_asm::<FcvtQD>();
-        self.register_mc::<FcvtQD>();
-        self.register_op::<Flq>();
-        self.register_asm::<Flq>();
-        self.register_mc::<Flq>();
-        self.register_op::<Fsq>();
-        self.register_asm::<Fsq>();
-        self.register_mc::<Fsq>();
-        self
-    }
-
-    /// 注册 Zfa 扩展里四精度的 op（`fli.q` …，另有 RV64 独有的 `fmvh.x.q`、`fmvp.q.x`；须有 Q）
-    pub fn register_zfa_q(&mut self) -> &mut Self {
-        self.register_op::<FminmQ>();
-        self.register_asm::<FminmQ>();
-        self.register_mc::<FminmQ>();
-        self.register_op::<FmaxmQ>();
-        self.register_asm::<FmaxmQ>();
-        self.register_mc::<FmaxmQ>();
-        self.register_op::<FroundQ>();
-        self.register_asm::<FroundQ>();
-        self.register_mc::<FroundQ>();
-        self.register_op::<FroundnxQ>();
-        self.register_asm::<FroundnxQ>();
-        self.register_mc::<FroundnxQ>();
-        self.register_op::<FleqQ>();
-        self.register_asm::<FleqQ>();
-        self.register_mc::<FleqQ>();
-        self.register_op::<FltqQ>();
-        self.register_asm::<FltqQ>();
-        self.register_mc::<FltqQ>();
-        self.register_op::<FliQ>();
-        self.register_asm::<FliQ>();
-        self.register_mc::<FliQ>();
-        self.register_op::<FmvhXQ>();
-        self.register_asm::<FmvhXQ>();
-        self.register_mc::<FmvhXQ>();
-        self.register_op::<FmvpQX>();
-        self.register_asm::<FmvpQX>();
-        self.register_mc::<FmvpQX>();
-        self
-    }
-
-    /// 注册 Zfa 扩展里四精度的 op（RV32：没有 `fmvh.x.q`、`fmvp.q.x`；须有 Q）
-    pub fn register_zfa_q_rv32(&mut self) -> &mut Self {
-        self.register_op::<FminmQ>();
-        self.register_asm::<FminmQ>();
-        self.register_mc::<FminmQ>();
-        self.register_op::<FmaxmQ>();
-        self.register_asm::<FmaxmQ>();
-        self.register_mc::<FmaxmQ>();
-        self.register_op::<FroundQ>();
-        self.register_asm::<FroundQ>();
-        self.register_mc::<FroundQ>();
-        self.register_op::<FroundnxQ>();
-        self.register_asm::<FroundnxQ>();
-        self.register_mc::<FroundnxQ>();
-        self.register_op::<FleqQ>();
-        self.register_asm::<FleqQ>();
-        self.register_mc::<FleqQ>();
-        self.register_op::<FltqQ>();
-        self.register_asm::<FltqQ>();
-        self.register_mc::<FltqQ>();
-        self.register_op::<FliQ>();
-        self.register_asm::<FliQ>();
-        self.register_mc::<FliQ>();
-        self
-    }
-
     /// 注册 Zicond 扩展（条件置零）的 op（RV32 / RV64 相同）
     pub fn register_zicond(&mut self) -> &mut Self {
         self.register_op::<CzeroEqz>();
@@ -2150,7 +1280,7 @@ impl Riscv {
     }
 }
 
-impl Dialect for Riscv {
+impl<X: Xlen> Dialect for Riscv<X> {
     const NAMESPACE: &str = "riscv";
 
     fn ops(&self) -> &OpTable {
@@ -2166,11 +1296,20 @@ impl Dialect for Riscv {
     }
 }
 
-impl Default for Riscv {
-    /// RV64G（I、M、A、F、D、Zicsr）
+impl<X: Xlen> Default for Riscv<X> {
+    /// RV64G / RV32G（I、M、A、F、D、Zicsr）
     fn default() -> Self {
-        let mut d = Self { ops: OpTable::new() };
+        let mut d = Self { ops: OpTable::new(), xlen: PhantomData };
         d.register_base();
+        X::base(&mut d);
+        d
+    }
+}
+
+impl Xlen for Rv64 {
+    const BITS: u32 = 64;
+
+    fn base(d: &mut Riscv<Self>) {
         d.register_op::<Csrrw>();
         d.register_asm::<Csrrw>();
         d.register_mc::<Csrrw>();
@@ -2312,6 +1451,943 @@ impl Default for Riscv {
         d.register_op::<FcvtDLu>();
         d.register_asm::<FcvtDLu>();
         d.register_mc::<FcvtDLu>();
-        d
+    }
+
+    /// 注册 C 扩展（压缩指令，RV64）的 op：注册后汇编 `c.xxx` 与 16 位机器码可读，基础 op 编得成压缩形式的就编成 16 位
+    fn c(d: &mut Riscv<Self>) {
+        d.register_op::<CJ>();
+        d.register_asm::<CJ>();
+        d.register_mc::<CJ>();
+        d.register_op::<CBcond>();
+        d.register_asm::<CBcond>();
+        d.register_mc::<CBcond>();
+        d.register_op::<CAddi4spn>();
+        d.register_asm::<CAddi4spn>();
+        d.register_mc::<CAddi4spn>();
+        d.register_op::<CFld>();
+        d.register_asm::<CFld>();
+        d.register_mc::<CFld>();
+        d.register_op::<CLw>();
+        d.register_asm::<CLw>();
+        d.register_mc::<CLw>();
+        d.register_op::<CLd>();
+        d.register_asm::<CLd>();
+        d.register_mc::<CLd>();
+        d.register_op::<CFsd>();
+        d.register_asm::<CFsd>();
+        d.register_mc::<CFsd>();
+        d.register_op::<CSw>();
+        d.register_asm::<CSw>();
+        d.register_mc::<CSw>();
+        d.register_op::<CSd>();
+        d.register_asm::<CSd>();
+        d.register_mc::<CSd>();
+        d.register_op::<CNop>();
+        d.register_asm::<CNop>();
+        d.register_mc::<CNop>();
+        d.register_op::<CAddi>();
+        d.register_asm::<CAddi>();
+        d.register_mc::<CAddi>();
+        d.register_op::<CAddiw>();
+        d.register_asm::<CAddiw>();
+        d.register_mc::<CAddiw>();
+        d.register_op::<CLi>();
+        d.register_asm::<CLi>();
+        d.register_mc::<CLi>();
+        d.register_op::<CAddi16sp>();
+        d.register_asm::<CAddi16sp>();
+        d.register_mc::<CAddi16sp>();
+        d.register_op::<CLui>();
+        d.register_asm::<CLui>();
+        d.register_mc::<CLui>();
+        d.register_op::<CSrli>();
+        d.register_asm::<CSrli>();
+        d.register_mc::<CSrli>();
+        d.register_op::<CSrai>();
+        d.register_asm::<CSrai>();
+        d.register_mc::<CSrai>();
+        d.register_op::<CAndi>();
+        d.register_asm::<CAndi>();
+        d.register_mc::<CAndi>();
+        d.register_op::<CSub>();
+        d.register_asm::<CSub>();
+        d.register_mc::<CSub>();
+        d.register_op::<CXor>();
+        d.register_asm::<CXor>();
+        d.register_mc::<CXor>();
+        d.register_op::<COr>();
+        d.register_asm::<COr>();
+        d.register_mc::<COr>();
+        d.register_op::<CAnd>();
+        d.register_asm::<CAnd>();
+        d.register_mc::<CAnd>();
+        d.register_op::<CSubw>();
+        d.register_asm::<CSubw>();
+        d.register_mc::<CSubw>();
+        d.register_op::<CAddw>();
+        d.register_asm::<CAddw>();
+        d.register_mc::<CAddw>();
+        d.register_op::<CSlli>();
+        d.register_asm::<CSlli>();
+        d.register_mc::<CSlli>();
+        d.register_op::<CFldsp>();
+        d.register_asm::<CFldsp>();
+        d.register_mc::<CFldsp>();
+        d.register_op::<CLwsp>();
+        d.register_asm::<CLwsp>();
+        d.register_mc::<CLwsp>();
+        d.register_op::<CLdsp>();
+        d.register_asm::<CLdsp>();
+        d.register_mc::<CLdsp>();
+        d.register_op::<CJr>();
+        d.register_asm::<CJr>();
+        d.register_mc::<CJr>();
+        d.register_op::<CMv>();
+        d.register_asm::<CMv>();
+        d.register_mc::<CMv>();
+        d.register_op::<CEbreak>();
+        d.register_asm::<CEbreak>();
+        d.register_mc::<CEbreak>();
+        d.register_op::<CJalr>();
+        d.register_asm::<CJalr>();
+        d.register_mc::<CJalr>();
+        d.register_op::<CAdd>();
+        d.register_asm::<CAdd>();
+        d.register_mc::<CAdd>();
+        d.register_op::<CFsdsp>();
+        d.register_asm::<CFsdsp>();
+        d.register_mc::<CFsdsp>();
+        d.register_op::<CSwsp>();
+        d.register_asm::<CSwsp>();
+        d.register_mc::<CSwsp>();
+        d.register_op::<CSdsp>();
+        d.register_asm::<CSdsp>();
+        d.register_mc::<CSdsp>();
+    }
+
+    /// 注册 Zba 扩展（地址计算，RV64）的 op
+    fn zba(d: &mut Riscv<Self>) {
+        d.register_op::<AddUw>();
+        d.register_asm::<AddUw>();
+        d.register_mc::<AddUw>();
+        d.register_op::<Sh1add>();
+        d.register_asm::<Sh1add>();
+        d.register_mc::<Sh1add>();
+        d.register_op::<Sh2add>();
+        d.register_asm::<Sh2add>();
+        d.register_mc::<Sh2add>();
+        d.register_op::<Sh3add>();
+        d.register_asm::<Sh3add>();
+        d.register_mc::<Sh3add>();
+        d.register_op::<Sh1addUw>();
+        d.register_asm::<Sh1addUw>();
+        d.register_mc::<Sh1addUw>();
+        d.register_op::<Sh2addUw>();
+        d.register_asm::<Sh2addUw>();
+        d.register_mc::<Sh2addUw>();
+        d.register_op::<Sh3addUw>();
+        d.register_asm::<Sh3addUw>();
+        d.register_mc::<Sh3addUw>();
+        d.register_op::<SlliUw>();
+        d.register_asm::<SlliUw>();
+        d.register_mc::<SlliUw>();
+    }
+
+    /// 注册 Zbb 扩展（基本位操作，RV64）的 op
+    fn zbb(d: &mut Riscv<Self>) {
+        d.register_op::<Andn>();
+        d.register_asm::<Andn>();
+        d.register_mc::<Andn>();
+        d.register_op::<Orn>();
+        d.register_asm::<Orn>();
+        d.register_mc::<Orn>();
+        d.register_op::<Xnor>();
+        d.register_asm::<Xnor>();
+        d.register_mc::<Xnor>();
+        d.register_op::<Clz>();
+        d.register_asm::<Clz>();
+        d.register_mc::<Clz>();
+        d.register_op::<Clzw>();
+        d.register_asm::<Clzw>();
+        d.register_mc::<Clzw>();
+        d.register_op::<Ctz>();
+        d.register_asm::<Ctz>();
+        d.register_mc::<Ctz>();
+        d.register_op::<Ctzw>();
+        d.register_asm::<Ctzw>();
+        d.register_mc::<Ctzw>();
+        d.register_op::<Cpop>();
+        d.register_asm::<Cpop>();
+        d.register_mc::<Cpop>();
+        d.register_op::<Cpopw>();
+        d.register_asm::<Cpopw>();
+        d.register_mc::<Cpopw>();
+        d.register_op::<Max>();
+        d.register_asm::<Max>();
+        d.register_mc::<Max>();
+        d.register_op::<Maxu>();
+        d.register_asm::<Maxu>();
+        d.register_mc::<Maxu>();
+        d.register_op::<Min>();
+        d.register_asm::<Min>();
+        d.register_mc::<Min>();
+        d.register_op::<Minu>();
+        d.register_asm::<Minu>();
+        d.register_mc::<Minu>();
+        d.register_op::<SextB>();
+        d.register_asm::<SextB>();
+        d.register_mc::<SextB>();
+        d.register_op::<SextH>();
+        d.register_asm::<SextH>();
+        d.register_mc::<SextH>();
+        d.register_op::<ZextH>();
+        d.register_asm::<ZextH>();
+        d.register_mc::<ZextH>();
+        d.register_op::<Rol>();
+        d.register_asm::<Rol>();
+        d.register_mc::<Rol>();
+        d.register_op::<Rolw>();
+        d.register_asm::<Rolw>();
+        d.register_mc::<Rolw>();
+        d.register_op::<Ror>();
+        d.register_asm::<Ror>();
+        d.register_mc::<Ror>();
+        d.register_op::<Rorw>();
+        d.register_asm::<Rorw>();
+        d.register_mc::<Rorw>();
+        d.register_op::<Rori>();
+        d.register_asm::<Rori>();
+        d.register_mc::<Rori>();
+        d.register_op::<Roriw>();
+        d.register_asm::<Roriw>();
+        d.register_mc::<Roriw>();
+        d.register_op::<OrcB>();
+        d.register_asm::<OrcB>();
+        d.register_mc::<OrcB>();
+        d.register_op::<Rev8>();
+        d.register_asm::<Rev8>();
+        d.register_mc::<Rev8>();
+    }
+
+    /// 注册 Zbs 扩展（单个位操作，RV64）的 op
+    fn zbs(d: &mut Riscv<Self>) {
+        d.register_op::<Bclr>();
+        d.register_asm::<Bclr>();
+        d.register_mc::<Bclr>();
+        d.register_op::<Bext>();
+        d.register_asm::<Bext>();
+        d.register_mc::<Bext>();
+        d.register_op::<Binv>();
+        d.register_asm::<Binv>();
+        d.register_mc::<Binv>();
+        d.register_op::<Bset>();
+        d.register_asm::<Bset>();
+        d.register_mc::<Bset>();
+        d.register_op::<Bclri>();
+        d.register_asm::<Bclri>();
+        d.register_mc::<Bclri>();
+        d.register_op::<Bexti>();
+        d.register_asm::<Bexti>();
+        d.register_mc::<Bexti>();
+        d.register_op::<Binvi>();
+        d.register_asm::<Binvi>();
+        d.register_mc::<Binvi>();
+        d.register_op::<Bseti>();
+        d.register_asm::<Bseti>();
+        d.register_mc::<Bseti>();
+    }
+
+    /// 注册 Zfh 扩展（半精度浮点，RV64）的 op
+    fn zfh(d: &mut Riscv<Self>) {
+        d.register_op::<Flh>();
+        d.register_asm::<Flh>();
+        d.register_mc::<Flh>();
+        d.register_op::<Fsh>();
+        d.register_asm::<Fsh>();
+        d.register_mc::<Fsh>();
+        d.register_op::<FaddH>();
+        d.register_asm::<FaddH>();
+        d.register_mc::<FaddH>();
+        d.register_op::<FsubH>();
+        d.register_asm::<FsubH>();
+        d.register_mc::<FsubH>();
+        d.register_op::<FmulH>();
+        d.register_asm::<FmulH>();
+        d.register_mc::<FmulH>();
+        d.register_op::<FdivH>();
+        d.register_asm::<FdivH>();
+        d.register_mc::<FdivH>();
+        d.register_op::<FsqrtH>();
+        d.register_asm::<FsqrtH>();
+        d.register_mc::<FsqrtH>();
+        d.register_op::<FsgnjH>();
+        d.register_asm::<FsgnjH>();
+        d.register_mc::<FsgnjH>();
+        d.register_op::<FsgnjnH>();
+        d.register_asm::<FsgnjnH>();
+        d.register_mc::<FsgnjnH>();
+        d.register_op::<FsgnjxH>();
+        d.register_asm::<FsgnjxH>();
+        d.register_mc::<FsgnjxH>();
+        d.register_op::<FminH>();
+        d.register_asm::<FminH>();
+        d.register_mc::<FminH>();
+        d.register_op::<FmaxH>();
+        d.register_asm::<FmaxH>();
+        d.register_mc::<FmaxH>();
+        d.register_op::<FeqH>();
+        d.register_asm::<FeqH>();
+        d.register_mc::<FeqH>();
+        d.register_op::<FltH>();
+        d.register_asm::<FltH>();
+        d.register_mc::<FltH>();
+        d.register_op::<FleH>();
+        d.register_asm::<FleH>();
+        d.register_mc::<FleH>();
+        d.register_op::<FclassH>();
+        d.register_asm::<FclassH>();
+        d.register_mc::<FclassH>();
+        d.register_op::<FcvtWH>();
+        d.register_asm::<FcvtWH>();
+        d.register_mc::<FcvtWH>();
+        d.register_op::<FcvtWuH>();
+        d.register_asm::<FcvtWuH>();
+        d.register_mc::<FcvtWuH>();
+        d.register_op::<FcvtLH>();
+        d.register_asm::<FcvtLH>();
+        d.register_mc::<FcvtLH>();
+        d.register_op::<FcvtLuH>();
+        d.register_asm::<FcvtLuH>();
+        d.register_mc::<FcvtLuH>();
+        d.register_op::<FmaddH>();
+        d.register_asm::<FmaddH>();
+        d.register_mc::<FmaddH>();
+        d.register_op::<FmsubH>();
+        d.register_asm::<FmsubH>();
+        d.register_mc::<FmsubH>();
+        d.register_op::<FnmsubH>();
+        d.register_asm::<FnmsubH>();
+        d.register_mc::<FnmsubH>();
+        d.register_op::<FnmaddH>();
+        d.register_asm::<FnmaddH>();
+        d.register_mc::<FnmaddH>();
+        d.register_op::<FcvtHW>();
+        d.register_asm::<FcvtHW>();
+        d.register_mc::<FcvtHW>();
+        d.register_op::<FcvtHWu>();
+        d.register_asm::<FcvtHWu>();
+        d.register_mc::<FcvtHWu>();
+        d.register_op::<FcvtHL>();
+        d.register_asm::<FcvtHL>();
+        d.register_mc::<FcvtHL>();
+        d.register_op::<FcvtHLu>();
+        d.register_asm::<FcvtHLu>();
+        d.register_mc::<FcvtHLu>();
+        d.register_op::<FmvXH>();
+        d.register_asm::<FmvXH>();
+        d.register_mc::<FmvXH>();
+        d.register_op::<FmvHX>();
+        d.register_asm::<FmvHX>();
+        d.register_mc::<FmvHX>();
+        d.register_op::<FcvtDH>();
+        d.register_asm::<FcvtDH>();
+        d.register_mc::<FcvtDH>();
+        d.register_op::<FcvtSH>();
+        d.register_asm::<FcvtSH>();
+        d.register_mc::<FcvtSH>();
+        d.register_op::<FcvtHD>();
+        d.register_asm::<FcvtHD>();
+        d.register_mc::<FcvtHD>();
+        d.register_op::<FcvtHS>();
+        d.register_asm::<FcvtHS>();
+        d.register_mc::<FcvtHS>();
+    }
+
+    /// 注册 Q 扩展（四精度浮点，RV64）的 op
+    fn q(d: &mut Riscv<Self>) {
+        d.register_op::<FaddQ>();
+        d.register_asm::<FaddQ>();
+        d.register_mc::<FaddQ>();
+        d.register_op::<FsubQ>();
+        d.register_asm::<FsubQ>();
+        d.register_mc::<FsubQ>();
+        d.register_op::<FmulQ>();
+        d.register_asm::<FmulQ>();
+        d.register_mc::<FmulQ>();
+        d.register_op::<FdivQ>();
+        d.register_asm::<FdivQ>();
+        d.register_mc::<FdivQ>();
+        d.register_op::<FsqrtQ>();
+        d.register_asm::<FsqrtQ>();
+        d.register_mc::<FsqrtQ>();
+        d.register_op::<FsgnjQ>();
+        d.register_asm::<FsgnjQ>();
+        d.register_mc::<FsgnjQ>();
+        d.register_op::<FsgnjnQ>();
+        d.register_asm::<FsgnjnQ>();
+        d.register_mc::<FsgnjnQ>();
+        d.register_op::<FsgnjxQ>();
+        d.register_asm::<FsgnjxQ>();
+        d.register_mc::<FsgnjxQ>();
+        d.register_op::<FminQ>();
+        d.register_asm::<FminQ>();
+        d.register_mc::<FminQ>();
+        d.register_op::<FmaxQ>();
+        d.register_asm::<FmaxQ>();
+        d.register_mc::<FmaxQ>();
+        d.register_op::<FeqQ>();
+        d.register_asm::<FeqQ>();
+        d.register_mc::<FeqQ>();
+        d.register_op::<FltQ>();
+        d.register_asm::<FltQ>();
+        d.register_mc::<FltQ>();
+        d.register_op::<FleQ>();
+        d.register_asm::<FleQ>();
+        d.register_mc::<FleQ>();
+        d.register_op::<FclassQ>();
+        d.register_asm::<FclassQ>();
+        d.register_mc::<FclassQ>();
+        d.register_op::<FcvtWQ>();
+        d.register_asm::<FcvtWQ>();
+        d.register_mc::<FcvtWQ>();
+        d.register_op::<FcvtWuQ>();
+        d.register_asm::<FcvtWuQ>();
+        d.register_mc::<FcvtWuQ>();
+        d.register_op::<FcvtLQ>();
+        d.register_asm::<FcvtLQ>();
+        d.register_mc::<FcvtLQ>();
+        d.register_op::<FcvtLuQ>();
+        d.register_asm::<FcvtLuQ>();
+        d.register_mc::<FcvtLuQ>();
+        d.register_op::<FmaddQ>();
+        d.register_asm::<FmaddQ>();
+        d.register_mc::<FmaddQ>();
+        d.register_op::<FmsubQ>();
+        d.register_asm::<FmsubQ>();
+        d.register_mc::<FmsubQ>();
+        d.register_op::<FnmsubQ>();
+        d.register_asm::<FnmsubQ>();
+        d.register_mc::<FnmsubQ>();
+        d.register_op::<FnmaddQ>();
+        d.register_asm::<FnmaddQ>();
+        d.register_mc::<FnmaddQ>();
+        d.register_op::<FcvtQW>();
+        d.register_asm::<FcvtQW>();
+        d.register_mc::<FcvtQW>();
+        d.register_op::<FcvtQWu>();
+        d.register_asm::<FcvtQWu>();
+        d.register_mc::<FcvtQWu>();
+        d.register_op::<FcvtQL>();
+        d.register_asm::<FcvtQL>();
+        d.register_mc::<FcvtQL>();
+        d.register_op::<FcvtQLu>();
+        d.register_asm::<FcvtQLu>();
+        d.register_mc::<FcvtQLu>();
+        d.register_op::<FcvtSQ>();
+        d.register_asm::<FcvtSQ>();
+        d.register_mc::<FcvtSQ>();
+        d.register_op::<FcvtDQ>();
+        d.register_asm::<FcvtDQ>();
+        d.register_mc::<FcvtDQ>();
+        d.register_op::<FcvtQS>();
+        d.register_asm::<FcvtQS>();
+        d.register_mc::<FcvtQS>();
+        d.register_op::<FcvtQD>();
+        d.register_asm::<FcvtQD>();
+        d.register_mc::<FcvtQD>();
+        d.register_op::<Flq>();
+        d.register_asm::<Flq>();
+        d.register_mc::<Flq>();
+        d.register_op::<Fsq>();
+        d.register_asm::<Fsq>();
+        d.register_mc::<Fsq>();
+    }
+
+    /// 注册 Zfa 扩展里四精度的 op（`fli.q` …，另有 RV64 独有的 `fmvh.x.q`、`fmvp.q.x`；须有 Q）
+    fn zfa_q(d: &mut Riscv<Self>) {
+        d.register_op::<FminmQ>();
+        d.register_asm::<FminmQ>();
+        d.register_mc::<FminmQ>();
+        d.register_op::<FmaxmQ>();
+        d.register_asm::<FmaxmQ>();
+        d.register_mc::<FmaxmQ>();
+        d.register_op::<FroundQ>();
+        d.register_asm::<FroundQ>();
+        d.register_mc::<FroundQ>();
+        d.register_op::<FroundnxQ>();
+        d.register_asm::<FroundnxQ>();
+        d.register_mc::<FroundnxQ>();
+        d.register_op::<FleqQ>();
+        d.register_asm::<FleqQ>();
+        d.register_mc::<FleqQ>();
+        d.register_op::<FltqQ>();
+        d.register_asm::<FltqQ>();
+        d.register_mc::<FltqQ>();
+        d.register_op::<FliQ>();
+        d.register_asm::<FliQ>();
+        d.register_mc::<FliQ>();
+        d.register_op::<FmvhXQ>();
+        d.register_asm::<FmvhXQ>();
+        d.register_mc::<FmvhXQ>();
+        d.register_op::<FmvpQX>();
+        d.register_asm::<FmvpQX>();
+        d.register_mc::<FmvpQX>();
+    }
+
+    fn zfa(_d: &mut Riscv<Self>) {}
+}
+
+impl Xlen for Rv32 {
+    const BITS: u32 = 32;
+
+    fn base(d: &mut Riscv<Self>) {
+        d.register_op::<CsrrwRv32>();
+        d.register_asm::<CsrrwRv32>();
+        d.register_mc::<CsrrwRv32>();
+        d.register_op::<CsrrsRv32>();
+        d.register_asm::<CsrrsRv32>();
+        d.register_mc::<CsrrsRv32>();
+        d.register_op::<CsrrcRv32>();
+        d.register_asm::<CsrrcRv32>();
+        d.register_mc::<CsrrcRv32>();
+        d.register_op::<CsrrwiRv32>();
+        d.register_asm::<CsrrwiRv32>();
+        d.register_mc::<CsrrwiRv32>();
+        d.register_op::<CsrrsiRv32>();
+        d.register_asm::<CsrrsiRv32>();
+        d.register_mc::<CsrrsiRv32>();
+        d.register_op::<CsrrciRv32>();
+        d.register_asm::<CsrrciRv32>();
+        d.register_mc::<CsrrciRv32>();
+        d.register_op::<SlliRv32>();
+        d.register_asm::<SlliRv32>();
+        d.register_mc::<SlliRv32>();
+        d.register_op::<SrliRv32>();
+        d.register_asm::<SrliRv32>();
+        d.register_mc::<SrliRv32>();
+        d.register_op::<SraiRv32>();
+        d.register_asm::<SraiRv32>();
+        d.register_mc::<SraiRv32>();
+    }
+
+    /// 注册 C 扩展（压缩指令，RV32）的 op：没有 `c.addiw` / `c.ld` … ，有 `c.jal`、`c.flw` …；移位量 5 位
+    fn c(d: &mut Riscv<Self>) {
+        d.register_op::<CJ>();
+        d.register_asm::<CJ>();
+        d.register_mc::<CJ>();
+        d.register_op::<CBcond>();
+        d.register_asm::<CBcond>();
+        d.register_mc::<CBcond>();
+        d.register_op::<CAddi4spn>();
+        d.register_asm::<CAddi4spn>();
+        d.register_mc::<CAddi4spn>();
+        d.register_op::<CFld>();
+        d.register_asm::<CFld>();
+        d.register_mc::<CFld>();
+        d.register_op::<CLw>();
+        d.register_asm::<CLw>();
+        d.register_mc::<CLw>();
+        d.register_op::<CFlw>();
+        d.register_asm::<CFlw>();
+        d.register_mc::<CFlw>();
+        d.register_op::<CFsd>();
+        d.register_asm::<CFsd>();
+        d.register_mc::<CFsd>();
+        d.register_op::<CSw>();
+        d.register_asm::<CSw>();
+        d.register_mc::<CSw>();
+        d.register_op::<CFsw>();
+        d.register_asm::<CFsw>();
+        d.register_mc::<CFsw>();
+        d.register_op::<CNop>();
+        d.register_asm::<CNop>();
+        d.register_mc::<CNop>();
+        d.register_op::<CAddi>();
+        d.register_asm::<CAddi>();
+        d.register_mc::<CAddi>();
+        d.register_op::<CJal>();
+        d.register_asm::<CJal>();
+        d.register_mc::<CJal>();
+        d.register_op::<CLi>();
+        d.register_asm::<CLi>();
+        d.register_mc::<CLi>();
+        d.register_op::<CAddi16sp>();
+        d.register_asm::<CAddi16sp>();
+        d.register_mc::<CAddi16sp>();
+        d.register_op::<CLui>();
+        d.register_asm::<CLui>();
+        d.register_mc::<CLui>();
+        d.register_op::<CSrliRv32>();
+        d.register_asm::<CSrliRv32>();
+        d.register_mc::<CSrliRv32>();
+        d.register_op::<CSraiRv32>();
+        d.register_asm::<CSraiRv32>();
+        d.register_mc::<CSraiRv32>();
+        d.register_op::<CAndi>();
+        d.register_asm::<CAndi>();
+        d.register_mc::<CAndi>();
+        d.register_op::<CSub>();
+        d.register_asm::<CSub>();
+        d.register_mc::<CSub>();
+        d.register_op::<CXor>();
+        d.register_asm::<CXor>();
+        d.register_mc::<CXor>();
+        d.register_op::<COr>();
+        d.register_asm::<COr>();
+        d.register_mc::<COr>();
+        d.register_op::<CAnd>();
+        d.register_asm::<CAnd>();
+        d.register_mc::<CAnd>();
+        d.register_op::<CSlliRv32>();
+        d.register_asm::<CSlliRv32>();
+        d.register_mc::<CSlliRv32>();
+        d.register_op::<CFldsp>();
+        d.register_asm::<CFldsp>();
+        d.register_mc::<CFldsp>();
+        d.register_op::<CLwsp>();
+        d.register_asm::<CLwsp>();
+        d.register_mc::<CLwsp>();
+        d.register_op::<CFlwsp>();
+        d.register_asm::<CFlwsp>();
+        d.register_mc::<CFlwsp>();
+        d.register_op::<CJr>();
+        d.register_asm::<CJr>();
+        d.register_mc::<CJr>();
+        d.register_op::<CMv>();
+        d.register_asm::<CMv>();
+        d.register_mc::<CMv>();
+        d.register_op::<CEbreak>();
+        d.register_asm::<CEbreak>();
+        d.register_mc::<CEbreak>();
+        d.register_op::<CJalr>();
+        d.register_asm::<CJalr>();
+        d.register_mc::<CJalr>();
+        d.register_op::<CAdd>();
+        d.register_asm::<CAdd>();
+        d.register_mc::<CAdd>();
+        d.register_op::<CFsdsp>();
+        d.register_asm::<CFsdsp>();
+        d.register_mc::<CFsdsp>();
+        d.register_op::<CSwsp>();
+        d.register_asm::<CSwsp>();
+        d.register_mc::<CSwsp>();
+        d.register_op::<CFswsp>();
+        d.register_asm::<CFswsp>();
+        d.register_mc::<CFswsp>();
+    }
+
+    /// 注册 Zba 扩展（地址计算，RV32：只有 `sh1add` … ）的 op
+    fn zba(d: &mut Riscv<Self>) {
+        d.register_op::<Sh1add>();
+        d.register_asm::<Sh1add>();
+        d.register_mc::<Sh1add>();
+        d.register_op::<Sh2add>();
+        d.register_asm::<Sh2add>();
+        d.register_mc::<Sh2add>();
+        d.register_op::<Sh3add>();
+        d.register_asm::<Sh3add>();
+        d.register_mc::<Sh3add>();
+    }
+
+    /// 注册 Zbb 扩展（基本位操作，RV32：没有 `*w`，`rev8` / `zext.h` / `rori` 编码不同）的 op
+    fn zbb(d: &mut Riscv<Self>) {
+        d.register_op::<Andn>();
+        d.register_asm::<Andn>();
+        d.register_mc::<Andn>();
+        d.register_op::<Orn>();
+        d.register_asm::<Orn>();
+        d.register_mc::<Orn>();
+        d.register_op::<Xnor>();
+        d.register_asm::<Xnor>();
+        d.register_mc::<Xnor>();
+        d.register_op::<Clz>();
+        d.register_asm::<Clz>();
+        d.register_mc::<Clz>();
+        d.register_op::<Ctz>();
+        d.register_asm::<Ctz>();
+        d.register_mc::<Ctz>();
+        d.register_op::<Cpop>();
+        d.register_asm::<Cpop>();
+        d.register_mc::<Cpop>();
+        d.register_op::<Max>();
+        d.register_asm::<Max>();
+        d.register_mc::<Max>();
+        d.register_op::<Maxu>();
+        d.register_asm::<Maxu>();
+        d.register_mc::<Maxu>();
+        d.register_op::<Min>();
+        d.register_asm::<Min>();
+        d.register_mc::<Min>();
+        d.register_op::<Minu>();
+        d.register_asm::<Minu>();
+        d.register_mc::<Minu>();
+        d.register_op::<SextB>();
+        d.register_asm::<SextB>();
+        d.register_mc::<SextB>();
+        d.register_op::<SextH>();
+        d.register_asm::<SextH>();
+        d.register_mc::<SextH>();
+        d.register_op::<ZextHRv32>();
+        d.register_asm::<ZextHRv32>();
+        d.register_mc::<ZextHRv32>();
+        d.register_op::<Rol>();
+        d.register_asm::<Rol>();
+        d.register_mc::<Rol>();
+        d.register_op::<Ror>();
+        d.register_asm::<Ror>();
+        d.register_mc::<Ror>();
+        d.register_op::<RoriRv32>();
+        d.register_asm::<RoriRv32>();
+        d.register_mc::<RoriRv32>();
+        d.register_op::<OrcB>();
+        d.register_asm::<OrcB>();
+        d.register_mc::<OrcB>();
+        d.register_op::<Rev8Rv32>();
+        d.register_asm::<Rev8Rv32>();
+        d.register_mc::<Rev8Rv32>();
+    }
+
+    /// 注册 Zbs 扩展（单个位操作，RV32：立即数形式的位号 5 位）的 op
+    fn zbs(d: &mut Riscv<Self>) {
+        d.register_op::<Bclr>();
+        d.register_asm::<Bclr>();
+        d.register_mc::<Bclr>();
+        d.register_op::<Bext>();
+        d.register_asm::<Bext>();
+        d.register_mc::<Bext>();
+        d.register_op::<Binv>();
+        d.register_asm::<Binv>();
+        d.register_mc::<Binv>();
+        d.register_op::<Bset>();
+        d.register_asm::<Bset>();
+        d.register_mc::<Bset>();
+        d.register_op::<BclriRv32>();
+        d.register_asm::<BclriRv32>();
+        d.register_mc::<BclriRv32>();
+        d.register_op::<BextiRv32>();
+        d.register_asm::<BextiRv32>();
+        d.register_mc::<BextiRv32>();
+        d.register_op::<BinviRv32>();
+        d.register_asm::<BinviRv32>();
+        d.register_mc::<BinviRv32>();
+        d.register_op::<BsetiRv32>();
+        d.register_asm::<BsetiRv32>();
+        d.register_mc::<BsetiRv32>();
+    }
+
+    /// 注册 Zfh 扩展（半精度浮点，RV32：没有 `fcvt.l.h` / `fcvt.h.l` …）的 op
+    fn zfh(d: &mut Riscv<Self>) {
+        d.register_op::<Flh>();
+        d.register_asm::<Flh>();
+        d.register_mc::<Flh>();
+        d.register_op::<Fsh>();
+        d.register_asm::<Fsh>();
+        d.register_mc::<Fsh>();
+        d.register_op::<FaddH>();
+        d.register_asm::<FaddH>();
+        d.register_mc::<FaddH>();
+        d.register_op::<FsubH>();
+        d.register_asm::<FsubH>();
+        d.register_mc::<FsubH>();
+        d.register_op::<FmulH>();
+        d.register_asm::<FmulH>();
+        d.register_mc::<FmulH>();
+        d.register_op::<FdivH>();
+        d.register_asm::<FdivH>();
+        d.register_mc::<FdivH>();
+        d.register_op::<FsqrtH>();
+        d.register_asm::<FsqrtH>();
+        d.register_mc::<FsqrtH>();
+        d.register_op::<FsgnjH>();
+        d.register_asm::<FsgnjH>();
+        d.register_mc::<FsgnjH>();
+        d.register_op::<FsgnjnH>();
+        d.register_asm::<FsgnjnH>();
+        d.register_mc::<FsgnjnH>();
+        d.register_op::<FsgnjxH>();
+        d.register_asm::<FsgnjxH>();
+        d.register_mc::<FsgnjxH>();
+        d.register_op::<FminH>();
+        d.register_asm::<FminH>();
+        d.register_mc::<FminH>();
+        d.register_op::<FmaxH>();
+        d.register_asm::<FmaxH>();
+        d.register_mc::<FmaxH>();
+        d.register_op::<FeqH>();
+        d.register_asm::<FeqH>();
+        d.register_mc::<FeqH>();
+        d.register_op::<FltH>();
+        d.register_asm::<FltH>();
+        d.register_mc::<FltH>();
+        d.register_op::<FleH>();
+        d.register_asm::<FleH>();
+        d.register_mc::<FleH>();
+        d.register_op::<FclassH>();
+        d.register_asm::<FclassH>();
+        d.register_mc::<FclassH>();
+        d.register_op::<FcvtWH>();
+        d.register_asm::<FcvtWH>();
+        d.register_mc::<FcvtWH>();
+        d.register_op::<FcvtWuH>();
+        d.register_asm::<FcvtWuH>();
+        d.register_mc::<FcvtWuH>();
+        d.register_op::<FmaddH>();
+        d.register_asm::<FmaddH>();
+        d.register_mc::<FmaddH>();
+        d.register_op::<FmsubH>();
+        d.register_asm::<FmsubH>();
+        d.register_mc::<FmsubH>();
+        d.register_op::<FnmsubH>();
+        d.register_asm::<FnmsubH>();
+        d.register_mc::<FnmsubH>();
+        d.register_op::<FnmaddH>();
+        d.register_asm::<FnmaddH>();
+        d.register_mc::<FnmaddH>();
+        d.register_op::<FcvtHW>();
+        d.register_asm::<FcvtHW>();
+        d.register_mc::<FcvtHW>();
+        d.register_op::<FcvtHWu>();
+        d.register_asm::<FcvtHWu>();
+        d.register_mc::<FcvtHWu>();
+        d.register_op::<FmvXH>();
+        d.register_asm::<FmvXH>();
+        d.register_mc::<FmvXH>();
+        d.register_op::<FmvHX>();
+        d.register_asm::<FmvHX>();
+        d.register_mc::<FmvHX>();
+        d.register_op::<FcvtDH>();
+        d.register_asm::<FcvtDH>();
+        d.register_mc::<FcvtDH>();
+        d.register_op::<FcvtSH>();
+        d.register_asm::<FcvtSH>();
+        d.register_mc::<FcvtSH>();
+        d.register_op::<FcvtHD>();
+        d.register_asm::<FcvtHD>();
+        d.register_mc::<FcvtHD>();
+        d.register_op::<FcvtHS>();
+        d.register_asm::<FcvtHS>();
+        d.register_mc::<FcvtHS>();
+    }
+
+    /// 注册 Q 扩展（四精度浮点，RV32：没有 `fcvt.l.q` / `fcvt.q.l` …）的 op
+    fn q(d: &mut Riscv<Self>) {
+        d.register_op::<FaddQ>();
+        d.register_asm::<FaddQ>();
+        d.register_mc::<FaddQ>();
+        d.register_op::<FsubQ>();
+        d.register_asm::<FsubQ>();
+        d.register_mc::<FsubQ>();
+        d.register_op::<FmulQ>();
+        d.register_asm::<FmulQ>();
+        d.register_mc::<FmulQ>();
+        d.register_op::<FdivQ>();
+        d.register_asm::<FdivQ>();
+        d.register_mc::<FdivQ>();
+        d.register_op::<FsqrtQ>();
+        d.register_asm::<FsqrtQ>();
+        d.register_mc::<FsqrtQ>();
+        d.register_op::<FsgnjQ>();
+        d.register_asm::<FsgnjQ>();
+        d.register_mc::<FsgnjQ>();
+        d.register_op::<FsgnjnQ>();
+        d.register_asm::<FsgnjnQ>();
+        d.register_mc::<FsgnjnQ>();
+        d.register_op::<FsgnjxQ>();
+        d.register_asm::<FsgnjxQ>();
+        d.register_mc::<FsgnjxQ>();
+        d.register_op::<FminQ>();
+        d.register_asm::<FminQ>();
+        d.register_mc::<FminQ>();
+        d.register_op::<FmaxQ>();
+        d.register_asm::<FmaxQ>();
+        d.register_mc::<FmaxQ>();
+        d.register_op::<FeqQ>();
+        d.register_asm::<FeqQ>();
+        d.register_mc::<FeqQ>();
+        d.register_op::<FltQ>();
+        d.register_asm::<FltQ>();
+        d.register_mc::<FltQ>();
+        d.register_op::<FleQ>();
+        d.register_asm::<FleQ>();
+        d.register_mc::<FleQ>();
+        d.register_op::<FclassQ>();
+        d.register_asm::<FclassQ>();
+        d.register_mc::<FclassQ>();
+        d.register_op::<FcvtWQ>();
+        d.register_asm::<FcvtWQ>();
+        d.register_mc::<FcvtWQ>();
+        d.register_op::<FcvtWuQ>();
+        d.register_asm::<FcvtWuQ>();
+        d.register_mc::<FcvtWuQ>();
+        d.register_op::<FmaddQ>();
+        d.register_asm::<FmaddQ>();
+        d.register_mc::<FmaddQ>();
+        d.register_op::<FmsubQ>();
+        d.register_asm::<FmsubQ>();
+        d.register_mc::<FmsubQ>();
+        d.register_op::<FnmsubQ>();
+        d.register_asm::<FnmsubQ>();
+        d.register_mc::<FnmsubQ>();
+        d.register_op::<FnmaddQ>();
+        d.register_asm::<FnmaddQ>();
+        d.register_mc::<FnmaddQ>();
+        d.register_op::<FcvtQW>();
+        d.register_asm::<FcvtQW>();
+        d.register_mc::<FcvtQW>();
+        d.register_op::<FcvtQWu>();
+        d.register_asm::<FcvtQWu>();
+        d.register_mc::<FcvtQWu>();
+        d.register_op::<FcvtSQ>();
+        d.register_asm::<FcvtSQ>();
+        d.register_mc::<FcvtSQ>();
+        d.register_op::<FcvtDQ>();
+        d.register_asm::<FcvtDQ>();
+        d.register_mc::<FcvtDQ>();
+        d.register_op::<FcvtQS>();
+        d.register_asm::<FcvtQS>();
+        d.register_mc::<FcvtQS>();
+        d.register_op::<FcvtQD>();
+        d.register_asm::<FcvtQD>();
+        d.register_mc::<FcvtQD>();
+        d.register_op::<Flq>();
+        d.register_asm::<Flq>();
+        d.register_mc::<Flq>();
+        d.register_op::<Fsq>();
+        d.register_asm::<Fsq>();
+        d.register_mc::<Fsq>();
+    }
+
+    /// 注册 Zfa 扩展里四精度的 op（RV32：没有 `fmvh.x.q`、`fmvp.q.x`；须有 Q）
+    fn zfa_q(d: &mut Riscv<Self>) {
+        d.register_op::<FminmQ>();
+        d.register_asm::<FminmQ>();
+        d.register_mc::<FminmQ>();
+        d.register_op::<FmaxmQ>();
+        d.register_asm::<FmaxmQ>();
+        d.register_mc::<FmaxmQ>();
+        d.register_op::<FroundQ>();
+        d.register_asm::<FroundQ>();
+        d.register_mc::<FroundQ>();
+        d.register_op::<FroundnxQ>();
+        d.register_asm::<FroundnxQ>();
+        d.register_mc::<FroundnxQ>();
+        d.register_op::<FleqQ>();
+        d.register_asm::<FleqQ>();
+        d.register_mc::<FleqQ>();
+        d.register_op::<FltqQ>();
+        d.register_asm::<FltqQ>();
+        d.register_mc::<FltqQ>();
+        d.register_op::<FliQ>();
+        d.register_asm::<FliQ>();
+        d.register_mc::<FliQ>();
+    }
+
+    fn zfa(d: &mut Riscv<Self>) {
+        d.register_op::<FmvhXD>();
+        d.register_asm::<FmvhXD>();
+        d.register_mc::<FmvhXD>();
+        d.register_op::<FmvpDX>();
+        d.register_asm::<FmvpDX>();
+        d.register_mc::<FmvpDX>();
     }
 }

@@ -15,7 +15,11 @@ fn setup(rv32: bool) -> (Context, Dialects) {
     d.add(index::IndexDialect::all());
     d.add(cf::CfDialect::all());
     d.add(memref::MemrefDialect::all());
-    d.add(if rv32 { riscv::Riscv::rv32() } else { riscv::Riscv::default() });
+    if rv32 {
+        d.add(riscv::Riscv::<riscv::Rv32>::default());
+    } else {
+        d.add(riscv::Riscv::<riscv::Rv64>::default());
+    }
     let mut ctx = Context::new();
     d.declare_traits(&mut ctx);
     (ctx, d)

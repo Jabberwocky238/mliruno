@@ -14,7 +14,7 @@ use std::process::ExitCode;
 use clap::{ArgAction, Parser};
 use mliruno::context::Context;
 use mliruno::format::dialects::aarch64::Aarch64;
-use mliruno::format::dialects::riscv::Riscv;
+use mliruno::format::dialects::riscv::{Riscv, Rv32, Rv64, Xlen};
 use mliruno::format::dialects::x86::{Bits16, Bits32, Bits64, X86};
 use mliruno::format::{Dialects, SsaCfg, Target};
 
@@ -63,40 +63,12 @@ impl Arch {
                 ("aarch64", "//")
             }
             "riscv64" | "riscv32" => {
-                // RV32 是另一套注册（不含 RV64 独有的 op，扩展用 *_rv32 的注册函数）
-                let rv32 = arch == "riscv32";
-                let mut rv = if rv32 { Riscv::rv32() } else { Riscv::default() };
-                if has("c") {
-                    if rv32 { rv.register_c_rv32() } else { rv.register_c() };
+                // XLEN 是类型参数：RV32 不含 RV64 独有的 op
+                if arch == "riscv32" {
+                    d.add(riscv::<Rv32>(has));
+                } else {
+                    d.add(riscv::<Rv64>(has));
                 }
-                if has("zba") {
-                    if rv32 { rv.register_zba_rv32() } else { rv.register_zba() };
-                }
-                if has("zbb") {
-                    if rv32 { rv.register_zbb_rv32() } else { rv.register_zbb() };
-                }
-                if has("zbs") {
-                    if rv32 { rv.register_zbs_rv32() } else { rv.register_zbs() };
-                }
-                if has("zicond") {
-                    rv.register_zicond();
-                }
-                if has("zfh") {
-                    if rv32 { rv.register_zfh_rv32() } else { rv.register_zfh() };
-                }
-                if has("q") {
-                    if rv32 { rv.register_q_rv32() } else { rv.register_q() };
-                }
-                if has("zfa") {
-                    if rv32 { rv.register_zfa_rv32() } else { rv.register_zfa() };
-                    if has("zfh") {
-                        rv.register_zfa_h();
-                    }
-                    if has("q") {
-                        if rv32 { rv.register_zfa_q_rv32() } else { rv.register_zfa_q() };
-                    }
-                }
-                d.add(rv);
                 ("riscv", "#")
             }
             "x86_64" | "x86-64" => {
@@ -249,4 +221,40 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// 按 `-mattr` 注册扩展的 riscv 方言（扩展启用 = 注册它的 op；XLEN 独有的部分由 `X` 定）
+fn riscv<X: Xlen>(has: impl Fn(&str) -> bool) -> Riscv<X> {
+    let mut rv = Riscv::<X>::default();
+    if has("c") {
+        rv.register_c();
+    }
+    if has("zba") {
+        rv.register_zba();
+    }
+    if has("zbb") {
+        rv.register_zbb();
+    }
+    if has("zbs") {
+        rv.register_zbs();
+    }
+    if has("zicond") {
+        rv.register_zicond();
+    }
+    if has("zfh") {
+        rv.register_zfh();
+    }
+    if has("q") {
+        rv.register_q();
+    }
+    if has("zfa") {
+        rv.register_zfa();
+        if has("zfh") {
+            rv.register_zfa_h();
+        }
+        if has("q") {
+            rv.register_zfa_q();
+        }
+    }
+    rv
 }
