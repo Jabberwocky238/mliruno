@@ -5,6 +5,7 @@
 #   ref ：mlir-opt（降到 llvm，index 32 位）→ mlir-translate → llc
 # 编成目标文件，与 progs/<名>_driver.c（容器里 gcc 编，裸机、不用 libc）、start.c、libgcc（i64 除法等）链接，
 # 在 qemu-riscv32 里跑，比对输出。
+#   rm  ：同 ours，寄存器分配加 docc 用的两个选项（-mconst-pool=gp,tp -mfpr-spill）
 #   lds ：ours 的目标文件改用 ulang 自带的链接器按 link.ld 链接；布局（各节的类型、地址、偏移、大小与各 PT_LOAD）先与
 #         ld.lld --no-relax 按同一脚本链接的比对，再跑。KEEP=1 留下中间文件
 # 需要：ulang（ULANG，缺省 target/release/ulang）、~/llvm-project 的 mlir-opt / mlir-translate（MLIR_BIN）、llc（LLVM_BIN）、ld.lld（LLD）、docker 镜像 mliruno-cross。
@@ -43,7 +44,8 @@ for n in $names; do
     # 编不过的变体报出来，不链接（对拍时记 FAIL）
     "$ulang" -target riscv32 -march=rv32imafdc -mabi=$abi -c "$src" -o "$out/$n.o" || echo "ulang 编不过：$n"
     "$ulang" -target riscv32 -march=rv32imafdc -mabi=$abi -c "$out/$n.ll.mlir" -o "$out/ll_$n.o" || echo "ulang 编不过：ll_$n"
-    for v in ref_$n $n ll_$n; do
+    "$ulang" -target riscv32 -march=rv32imafdc -mabi=$abi -mconst-pool=gp,tp -mfpr-spill -c "$src" -o "$out/rm_$n.o" || echo "ulang 编不过：rm_$n"
+    for v in ref_$n $n ll_$n rm_$n; do
         [ -f "$out/$v.o" ] && { "$lld" -static -e _start -o "$out/x_$v" "$out/start.o" "$out/${n}_driver.o" "$out/$v.o" "$out/libgcc.a" || echo "链接失败：$v"; }
     done
     if [ -f "$out/$n.o" ]; then
@@ -63,7 +65,7 @@ done
     mkdir /w && cd /w && tar xf - && fail=0
     for n in '"$names"'; do
         qemu-riscv32 ./x_ref_$n > exp.txt 2>&1; echo "exit $?" >> exp.txt
-        for v in $n ll_$n lds_$n; do
+        for v in $n ll_$n rm_$n lds_$n; do
             [ -f ./x_$v ] || { echo "FAIL $v（没编出来）"; fail=1; continue; }
             qemu-riscv32 ./x_$v > got.txt 2>&1; echo "exit $?" >> got.txt
             if cmp -s exp.txt got.txt; then echo "ok $v ($(wc -l < exp.txt) 行)"

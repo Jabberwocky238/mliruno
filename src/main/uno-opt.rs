@@ -67,7 +67,7 @@ const PASSES: [(&str, &str); 44] = [
     ("cse", "公共子表达式消除"),
     ("dce", "死代码消除"),
     ("mem2reg", "内存槽提升为 SSA 值"),
-    ("riscv-regalloc", "riscv 寄存器分配（线性扫描）与栈帧"),
+    ("riscv-regalloc", "riscv 寄存器分配（regalloc2）与栈帧；选项 xlen、abi、const-pool=gp,tp（常量池）、fpr-spill（整数溢出进浮点寄存器）"),
     ("aarch64-regalloc", "aarch64 寄存器分配（线性扫描）与栈帧"),
     ("convert-arith-to-llvm", "arith → llvm（选项 index-bitwidth=N）"),
     ("convert-cf-to-llvm", "cf → llvm（选项 index-bitwidth=N）"),
@@ -204,7 +204,27 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
         "cse" => no_opts(&kv).map(|()| Box::new(CommonSubexpressionElimination::new()) as Box<dyn Pass>),
         "dce" => no_opts(&kv).map(|()| Box::new(DeadCodeElimination::new()) as Box<dyn Pass>),
         "mem2reg" => no_opts(&kv).map(|()| Box::new(Mem2Reg::new()) as Box<dyn Pass>),
-        "riscv-regalloc" => riscv_target(name, &kv).map(|(rv32, _)| Box::new(if rv32 { RiscvRegAlloc::rv32() } else { RiscvRegAlloc::rv64() }) as Box<dyn Pass>),
+        "riscv-regalloc" => {
+            // 寄存器分配自己的选项：常量池的基址寄存器、整数溢出进浮点寄存器；其余同选指令
+            let (mut pool, mut fpr_spill) = (Vec::new(), false);
+            let mut rest = Vec::new();
+            for &(k, v) in &kv {
+                match k {
+                    "const-pool" => {
+                        for r in v.split(',') {
+                            pool.push(match r {
+                                "gp" => 3,
+                                "tp" => 4,
+                                _ => return Err(format!("{name} 的 const-pool 只能用 gp、tp：{r}")),
+                            });
+                        }
+                    }
+                    "fpr-spill" => fpr_spill = flag(v).ok_or_else(|| format!("{name} 的 fpr-spill 要 true / false"))?,
+                    _ => rest.push((k, v)),
+                }
+            }
+            riscv_target(name, &rest).map(|(rv32, _)| Box::new(if rv32 { RiscvRegAlloc::rv32() } else { RiscvRegAlloc::rv64() }.const_pool(&pool).fpr_spill(fpr_spill)) as Box<dyn Pass>)
+        }
         "aarch64-regalloc" => no_opts(&kv).map(|()| Box::new(Aarch64RegAlloc::new()) as Box<dyn Pass>),
         "convert-arith-to-llvm" => llvm_types(name, &kv, &[]).map(|(t, _)| Box::new(ArithToLlvm::new(t)) as Box<dyn Pass>),
         "convert-cf-to-llvm" => llvm_types(name, &kv, &[]).map(|(t, _)| Box::new(CfToLlvm::new(t)) as Box<dyn Pass>),

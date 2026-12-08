@@ -38,6 +38,9 @@ struct InstInfo {
     op: Option<OpId>,
     operands: Vec<Operand>,
     slots: Vec<Slot>,
+    /// 同一个值又作了第几个 operand：（operand 下标, 头一次出现的 operand 下标）。只交给 regalloc2 一次
+    /// （同一 vreg 在一条指令里有两个固定约束时 regalloc2 会分配失败）
+    dups: Vec<(usize, usize)>,
     ret: bool,
     branch: bool,
     clobbers: PRegSet,
@@ -75,7 +78,7 @@ impl Prog {
             let start = p.insts.len();
             let mut params = Vec::new();
             if bi == 0 {
-                let mut ins = InstInfo { op: None, operands: Vec::new(), slots: Vec::new(), ret: false, branch: false, clobbers: PRegSet::empty() };
+                let mut ins = InstInfo { op: None, operands: Vec::new(), slots: Vec::new(), dups: Vec::new(), ret: false, branch: false, clobbers: PRegSet::empty() };
                 for &a in ssa.block(b).args() {
                     match p.track(ssa, isa, regs, a) {
                         Some((vr, Some(pr))) => {
@@ -88,7 +91,7 @@ impl Prog {
                 }
                 p.insts.push(ins);
             } else if !ssa.block(b).args().is_empty() {
-                let mut ins = InstInfo { op: None, operands: Vec::new(), slots: Vec::new(), ret: false, branch: false, clobbers: PRegSet::empty() };
+                let mut ins = InstInfo { op: None, operands: Vec::new(), slots: Vec::new(), dups: Vec::new(), ret: false, branch: false, clobbers: PRegSet::empty() };
                 for &a in ssa.block(b).args() {
                     let Some((vr, None)) = p.track(ssa, isa, regs, a) else {
                         return Err(format!("块参数 {a:?} 不是虚拟寄存器值"));
@@ -123,13 +126,22 @@ impl Prog {
                         args.push(vs);
                     }
                 }
-                let mut ins = InstInfo { op: Some(o), operands: Vec::new(), slots: Vec::new(), ret: false, branch: false, clobbers: PRegSet::empty() };
+                let mut ins = InstInfo { op: Some(o), operands: Vec::new(), slots: Vec::new(), dups: Vec::new(), ret: false, branch: false, clobbers: PRegSet::empty() };
                 let mut at_operand: BTreeMap<usize, usize> = BTreeMap::new();
+                let mut seen: Vec<(usize, ValueId)> = Vec::new();
                 for (i, &v) in r.operands().iter().enumerate() {
                     if let Some(k) = passed.iter().position(|&x| x == v) {
                         passed.swap_remove(k);
                         continue;
                     }
+                    if let Some(&(first, _)) = seen.iter().find(|x| x.1 == v) {
+                        if let Some(&k) = at_operand.get(&first) {
+                            at_operand.insert(i, k);
+                            ins.dups.push((i, first));
+                        }
+                        continue;
+                    }
+                    seen.push((i, v));
                     let Some((vr, fixed)) = p.track(ssa, isa, regs, v) else { continue };
                     at_operand.insert(i, ins.operands.len());
                     ins.operands.push(match fixed {
@@ -237,6 +249,11 @@ impl Prog {
 
     pub(super) fn slots(&self, i: Inst) -> &[Slot] {
         &self.insts[i.index()].slots
+    }
+
+    /// 重复的 operand：（operand 下标, 头一次出现的 operand 下标），见 `InstInfo::dups`
+    pub(super) fn dups(&self, i: Inst) -> &[(usize, usize)] {
+        &self.insts[i.index()].dups
     }
 
     pub(super) fn clobbers(&self, i: Inst) -> PRegSet {

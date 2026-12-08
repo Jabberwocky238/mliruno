@@ -14,6 +14,7 @@
 //! 4. 按结果改 IR（[`Func::rewrite`]）：按逆后序逐块记"每个位置（寄存器 / 栈槽）放着哪些 vreg、对应 IR 里哪个值"，
 //!    regalloc2 的搬运落成拷贝 / 读写栈槽，operand 换成所在寄存器里的值，结果的类型换成分到的寄存器；
 //!    之后删掉块参数与跳转实参（值已经在该在的寄存器里）。没人用的结果写"丢弃"寄存器（[`ClassRegs::sink`]）。
+//!    目标给了 [`Isa::spill_class`] 时，整数的溢出槽先放进那类里函数没用到的寄存器（[`Func::spill_regs`]），搬运是跨类拷贝。
 //! 5. 栈帧（`N` 为 16 的倍数，`sp1 = sp_in - N`）：`[sp1, sp1 + O)` 是调用时栈上实参区（选指令用"sp 拷到 sp"
 //!    标出"调用时的 sp"），之后是溢出槽、用到的被调用者保存寄存器与调用方的帧指针；`[sp_in - A, sp_in)` 是选指令放好的
 //!    帧对象（`sp_in - 偏移`）。函数里用到 `sp_in` 的地方（帧对象、栈上传进来的实参）换成帧指针 `fp = sp_in`；
@@ -45,7 +46,11 @@ pub(super) struct Cx<'s, 'a> {
     dialects: &'s Dialects,
 }
 
-impl<'a> Cx<'_, 'a> {
+impl<'s, 'a> Cx<'s, 'a> {
+    pub(super) fn new(ssa: &'s mut SsaCfg<'a>, dialects: &'s Dialects) -> Self {
+        Self { ssa, dialects }
+    }
+
     /// 在 `c` 处插 op `t`
     pub(super) fn put<T: Op<'a>>(&mut self, c: &mut Cursor, t: &T) -> OpId {
         let name = format!("{}.{}", T::DIALECT, T::NAME);
@@ -258,6 +263,14 @@ pub(super) trait Isa {
     fn add_const(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, base: ValueId, v: i64, rd: u8) -> ValueId;
     /// 不带实参地跳到 `dest`（`fall`：落空，`dest` 紧跟在后）
     fn jump(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, dest: BlockId, fall: bool);
+    /// 整数的溢出槽改放进函数没用到的这一类寄存器（不读写内存）；`None` 不做
+    fn spill_class(&self) -> Option<RegClass> {
+        None
+    }
+    /// 跨类拷贝（[`Isa::spill_class`] 用）：把 `src` 放进寄存器 `dst`，`ty` 为结果的类型（另一类）
+    fn cross_mv(&self, _cx: &mut Cx<'_, '_>, _c: &mut Cursor, _src: ValueId, _ty: &Type<'_>, _dst: u8) -> ValueId {
+        unreachable!("spill_class 为 None 时不跨类拷贝")
+    }
 }
 
 /// 跑在 `op` 里每个有函数体的 `func.func` 上；入口块添了 live-in 参数时签名跟着改
@@ -362,7 +375,11 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         let out = regalloc2::run(&prog, &regs.env(), &opts).map_err(|e| format!("regalloc2：{e:?}"))?;
         let slots = self.used;
         self.used += 8 * out.num_spillslots as i64;
-        let saved = self.rewrite(&prog, &out, &regs, slots)?;
+        let in_regs = self.spill_regs(&prog, &out, &regs)?;
+        let mut saved = self.rewrite(&prog, &out, &regs, slots, &in_regs)?;
+        if let Some(class) = self.isa.spill_class() {
+            saved.extend(in_regs.values().filter(|&&n| regs.is_callee(class, n)).map(|&n| (class, n)));
+        }
         // 先挑"丢弃"：跳转实参也算使用，删实参之后就看不出来了
         self.sink(&prog, &regs);
         self.drop_args(&prog)?;
@@ -543,8 +560,55 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         Ok(())
     }
 
-    /// 第 4 步：按 regalloc2 的结果改 IR（`slots`：溢出槽区起点）。返回用到的被调用者保存寄存器
-    fn rewrite(&mut self, prog: &Prog, out: &Output, regs: &RegFile, slots: i64) -> Result<BTreeSet<(RegClass, u8)>, String> {
+    /// 整数溢出槽改放进寄存器（[`Isa::spill_class`] 那一类里函数没用到的）：槽 → 寄存器，用得最多的槽先放。
+    /// 不含调用的函数先用调用者保存的，含调用的只用被调用者保存的（序言里保存）
+    fn spill_regs(&self, prog: &Prog, out: &Output, regs: &RegFile) -> Result<BTreeMap<usize, u8>, String> {
+        let Some(class) = self.isa.spill_class() else { return Ok(BTreeMap::new()) };
+        let Some(k) = regs.class(class) else { return Ok(BTreeMap::new()) };
+        let mut used: BTreeSet<u8> = BTreeSet::new();
+        let mut hot: BTreeMap<usize, usize> = BTreeMap::new();
+        let mut other: BTreeSet<usize> = BTreeSet::new();
+        let mut calls = false;
+        let note = |l: Loc, used: &mut BTreeSet<u8>| {
+            if let Loc::Reg(c, n) = l
+                && class_of(c) == class
+            {
+                used.insert(n);
+            }
+        };
+        for bi in 0..prog.num_blocks() {
+            for item in out.block_insts_and_edits(prog, regalloc2::Block::new(bi)) {
+                match item {
+                    InstOrEdit::Edit(Edit::Move { from, to }) => {
+                        let (from, to) = (Loc::of(*from)?, Loc::of(*to)?);
+                        note(from, &mut used);
+                        note(to, &mut used);
+                        match (from, to) {
+                            (Loc::Slot(s), Loc::Reg(c, _)) | (Loc::Reg(c, _), Loc::Slot(s)) if class_of(c) == RegClass::Int => *hot.entry(s).or_default() += 1,
+                            (Loc::Slot(s), _) | (_, Loc::Slot(s)) => {
+                                other.insert(s);
+                            }
+                            _ => {}
+                        }
+                    }
+                    InstOrEdit::Inst(inst) => {
+                        for &a in out.inst_allocs(inst) {
+                            note(Loc::of(a)?, &mut used);
+                        }
+                        calls |= prog.clobbers(inst) != PRegSet::empty();
+                    }
+                }
+            }
+        }
+        let free: Vec<u8> = if calls { k.callee.clone() } else { k.caller.iter().chain(&k.callee).copied().collect() };
+        let free: Vec<u8> = free.into_iter().filter(|n| !used.contains(n)).collect();
+        let mut slots: Vec<(usize, usize)> = hot.into_iter().filter(|(s, _)| !other.contains(s)).collect();
+        slots.sort_by_key(|&(s, n)| (core::cmp::Reverse(n), s));
+        Ok(slots.into_iter().map(|(s, _)| s).zip(free).collect())
+    }
+
+    /// 第 4 步：按 regalloc2 的结果改 IR（`slots`：溢出槽区起点；`in_regs`：改放进寄存器的槽）。返回用到的被调用者保存寄存器
+    fn rewrite(&mut self, prog: &Prog, out: &Output, regs: &RegFile, slots: i64, in_regs: &BTreeMap<usize, u8>) -> Result<BTreeSet<(RegClass, u8)>, String> {
         let mut ends: Vec<Option<State>> = vec![None; prog.num_blocks()];
         let mut saved: BTreeSet<(RegClass, u8)> = BTreeSet::new();
         let note = |l: Loc, saved: &mut BTreeSet<(RegClass, u8)>| {
@@ -568,7 +632,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                     InstOrEdit::Edit(Edit::Move { from, to }) => {
                         let (from, to) = (Loc::of(*from)?, Loc::of(*to)?);
                         note(to, &mut saved);
-                        self.edit(prog, &mut st, &mut c, from, to, slots)?;
+                        self.edit(prog, &mut st, &mut c, from, to, slots, in_regs, regs)?;
                     }
                     InstOrEdit::Inst(inst) => {
                         let allocs = out.inst_allocs(inst);
@@ -592,6 +656,15 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                                     }
                                 }
                                 Slot::Def(..) => {}
+                            }
+                        }
+                        // 重复的 operand 跟头一次出现的那个
+                        if let Some(o) = op {
+                            for &(i, first) in prog.dups(inst) {
+                                let v = self.ssa().op(o).operand(first);
+                                if self.ssa().op(o).operand(i) != v {
+                                    self.cx.ssa.op_mut(o).set_operand(i, v);
+                                }
                             }
                         }
                         // 调用破坏的寄存器里不再有东西
@@ -621,12 +694,23 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         Ok(saved)
     }
 
-    /// regalloc2 的一次搬运：寄存器间拷贝、读栈槽、写栈槽
-    fn edit(&mut self, prog: &Prog, st: &mut State, c: &mut Cursor, from: Loc, to: Loc, slots: i64) -> Result<(), String> {
+    /// regalloc2 的一次搬运：寄存器间拷贝、读栈槽、写栈槽（`in_regs` 里的槽是另一类的寄存器，跨类拷贝）
+    #[allow(clippy::too_many_arguments)]
+    fn edit(&mut self, prog: &Prog, st: &mut State, c: &mut Cursor, from: Loc, to: Loc, slots: i64, in_regs: &BTreeMap<usize, u8>, regs: &RegFile) -> Result<(), String> {
         let held = st.at.get(&from).cloned().ok_or_else(|| format!("搬运的源 {from:?} 里什么都没有"))?;
         let sp1 = self.sp1;
         let value = match (from, to) {
             (Loc::Reg(..), Loc::Reg(_, n)) => Some(self.isa.mv(&mut self.cx, c, held.value.expect("寄存器里有值"), n)),
+            (Loc::Slot(s), Loc::Reg(_, n)) if in_regs.contains_key(&s) => {
+                let ty = self.isa.assign(self.ssa().value(prog.value(held.vregs[0])).ty(), n);
+                Some(self.isa.cross_mv(&mut self.cx, c, held.value.expect("寄存器里有值"), &ty, n))
+            }
+            (Loc::Reg(..), Loc::Slot(s)) if in_regs.contains_key(&s) => {
+                let class = self.isa.spill_class().expect("有改放进寄存器的槽");
+                let n = in_regs[&s];
+                let ty = phys(self.isa, regs, class, n);
+                Some(self.isa.cross_mv(&mut self.cx, c, held.value.expect("寄存器里有值"), &ty, n))
+            }
             (Loc::Slot(s), Loc::Reg(_, n)) => {
                 let ty = self.isa.assign(self.ssa().value(prog.value(held.vregs[0])).ty(), n);
                 Some(self.isa.load(&mut self.cx, c, &ty, sp1, slots + 8 * s as i64, n))

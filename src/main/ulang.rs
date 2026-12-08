@@ -52,6 +52,8 @@ const HELP: &str = "\
   -L<目录>           库搜索目录
   -l<名字>           链接 lib<名字>.a
   -e <符号>          入口符号（缺省：链接脚本的 ENTRY，再缺省 _start）
+  -mconst-pool=gp,tp RISC-V：两条指令以上的常量放进模块级常量池，经这些基址寄存器取（宿主不得另用它们）
+  -mfpr-spill        RISC-V：整数溢出槽放进函数没用到的浮点寄存器
   -T <脚本>          链接脚本（GNU ld / lld 的子集：ENTRY、SECTIONS、`.`、ALIGN、/DISCARD/、赋值、PROVIDE）
   -nostdlib          （总是如此）
   -O<n>              .rs 交给 rustc -O；其余暂不起作用
@@ -80,6 +82,10 @@ struct Options {
     entry: Option<String>,
     /// `-T`
     script: Option<PathBuf>,
+    /// `-mconst-pool=`：常量池的基址寄存器编号
+    pool: Vec<u8>,
+    /// `-mfpr-spill`
+    fpr_spill: bool,
     /// `-emit-llvm`
     emit_llvm: bool,
     /// `-O<n>`，n > 0
@@ -103,6 +109,8 @@ impl Options {
             inputs: Vec::new(),
             entry: None,
             script: None,
+            pool: Vec::new(),
+            fpr_spill: false,
             emit_llvm: false,
             optimize: false,
         };
@@ -124,6 +132,16 @@ impl Options {
                 _ if a.starts_with("--target=") => o.triple = a["--target=".len()..].to_string(),
                 _ if a.starts_with("-march=") => o.march = Some(a["-march=".len()..].to_string()),
                 _ if a.starts_with("-mabi=") => o.mabi = Some(a["-mabi=".len()..].to_string()),
+                "-mfpr-spill" => o.fpr_spill = true,
+                _ if a.starts_with("-mconst-pool=") => {
+                    for r in a["-mconst-pool=".len()..].split(',') {
+                        o.pool.push(match r {
+                            "gp" | "x3" => 3,
+                            "tp" | "x4" => 4,
+                            _ => return Err(format!("-mconst-pool 只能用 gp、tp：{r}")),
+                        });
+                    }
+                }
                 _ if a.starts_with("-o") && a.len() > 2 => o.output = Some(a[2..].to_string()),
                 _ if a.starts_with("-L") => o.lib_dirs.push(a[2..].into()),
                 _ if a.starts_with("-T") && a.len() > 2 => o.script = Some(a[2..].into()),
@@ -354,6 +372,9 @@ impl Riscv64Ext {
 /// 一次编译用到的环境
 struct Driver<'d> {
     arch: Arch,
+    /// RISC-V 寄存器分配的选项：常量池的基址寄存器、整数溢出进浮点寄存器
+    pool: Vec<u8>,
+    fpr_spill: bool,
     dialects: &'d Dialects,
     ctx: &'d Context,
     exec: &'d dyn Exec,
@@ -455,13 +476,18 @@ impl<'d> Driver<'d> {
         }
     }
 
+    /// 带上命令行选项的 RISC-V 寄存器分配
+    fn riscv_regalloc(&self, r: RiscvRegAlloc) -> RiscvRegAlloc {
+        r.const_pool(&self.pool).fpr_spill(self.fpr_spill)
+    }
+
     /// llvm 方言 → 目标机器指令：mem2reg、规范化、CSE、选指令、寄存器分配；`module` 拆掉，内容放到顶层
     fn lower_llvm(&self, path: &Path, ssa: &mut SsaCfg<'_>) -> Result<(), String> {
         let err = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
         let pm = PassManager::new().add(Mem2Reg::new()).add(Canonicalize::new()).add(CommonSubexpressionElimination::new());
         let pm = match self.arch {
-            Arch::Riscv64 { flags } => pm.add(LlvmToRiscv::rv64_with(float_abi(flags))).add(RiscvRegAlloc::rv64()),
-            Arch::Riscv32 { flags } => pm.add(LlvmToRiscv::rv32_with(float_abi(flags))).add(RiscvRegAlloc::rv32()),
+            Arch::Riscv64 { flags } => pm.add(LlvmToRiscv::rv64_with(float_abi(flags))).add(self.riscv_regalloc(RiscvRegAlloc::rv64())),
+            Arch::Riscv32 { flags } => pm.add(LlvmToRiscv::rv32_with(float_abi(flags))).add(self.riscv_regalloc(RiscvRegAlloc::rv32())),
             Arch::Aarch64 => pm.add(LlvmToAarch64::new()).add(Aarch64RegAlloc::new()),
             _ => return Err(err(&"llvm 方言目前只能下降到 riscv32、riscv64、aarch64")),
         };
@@ -475,8 +501,8 @@ impl<'d> Driver<'d> {
         let err = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
         let pm = PassManager::new().add(ScfToCf::new());
         let pm = match self.arch {
-            Arch::Riscv64 { flags } => pm.add(ArithToRiscv::rv64_with(float_abi(flags))).add(RiscvRegAlloc::rv64()),
-            Arch::Riscv32 { flags } => pm.add(ArithToRiscv::rv32_with(float_abi(flags))).add(RiscvRegAlloc::rv32()),
+            Arch::Riscv64 { flags } => pm.add(ArithToRiscv::rv64_with(float_abi(flags))).add(self.riscv_regalloc(RiscvRegAlloc::rv64())),
+            Arch::Riscv32 { flags } => pm.add(ArithToRiscv::rv32_with(float_abi(flags))).add(self.riscv_regalloc(RiscvRegAlloc::rv32())),
             _ => return Err(err(&"arith 等上游方言目前只能直接下降到 riscv32、riscv64")),
         };
         pm.run(PassCx::new(self.ctx, self.dialects), ssa, self.exec).map_err(|e| err(&e))?;
@@ -625,7 +651,7 @@ fn run(o: &Options) -> Result<(), String> {
     let mut ctx = Context::new();
     dialects.declare_traits(&mut ctx);
     let exec = ThreadMulti::default();
-    let drv = Driver { arch, dialects: &dialects, ctx: &ctx, exec: &exec };
+    let drv = Driver { arch, pool: o.pool.clone(), fpr_spill: o.fpr_spill, dialects: &dialects, ctx: &ctx, exec: &exec };
 
     if o.emit_llvm {
         let rust: Vec<&Path> = o

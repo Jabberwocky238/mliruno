@@ -10,6 +10,11 @@
 //! - 拷贝是 `addi rd, rs, 0` / `fsgnj.d`；调用是 `call` / `jalr`，返回是 `jr`；跳转经 `j` / `fallthrough` / `bcond`（落空是第 1 个后继）。
 //!
 //! 偏移放不进 12 位时，用 `t6` 现算地址。
+//!
+//! 两个可选项（缺省都关，给 docc 这类常量多、几乎不用浮点的代码）：
+//! - [`RiscvRegAlloc::fpr_spill`]：整数溢出槽放进函数没用到的浮点寄存器（`fmv.w.x` / `fmv.x.w`，RV64 为 `.d`），
+//!   不读写内存；不含调用的函数先用调用者保存的，含调用的只用被调用者保存的（序言里保存）。
+//! - [`RiscvRegAlloc::const_pool`]：模块级常量池，见 `riscv_pool.rs`。
 
 use alloc::vec;
 use alloc::vec::Vec;
@@ -20,11 +25,14 @@ use mlirformat::{At, Exec, SsaCfg};
 use regalloc2::RegClass;
 
 use super::regalloc::{self, ClassRegs, Cursor, Cx, Isa, MachineOp, RegFile, Roles};
+use super::riscv_pool;
 use crate::{Pass, PassCx, PassError};
 
 /// riscv 的寄存器分配与栈帧
 pub struct RiscvRegAlloc {
     rv32: bool,
+    fpr_spill: bool,
+    pool: Vec<u8>,
 }
 
 impl Default for RiscvRegAlloc {
@@ -42,12 +50,24 @@ impl RiscvRegAlloc {
 
     /// RV64，LP64D
     pub fn rv64() -> Self {
-        Self { rv32: false }
+        Self { rv32: false, fpr_spill: false, pool: Vec::new() }
     }
 
     /// RV32，ilp32d
     pub fn rv32() -> Self {
-        Self { rv32: true }
+        Self { rv32: true, fpr_spill: false, pool: Vec::new() }
+    }
+
+    /// 整数溢出槽放进函数没用到的浮点寄存器（要有 F；RV64 要有 D）
+    pub fn fpr_spill(mut self, on: bool) -> Self {
+        self.fpr_spill = on;
+        self
+    }
+
+    /// 模块级常量池的基址寄存器（如 `gp`、`tp` 即 `[3, 4]`；空为不用池）。这些寄存器整个模块里归池用
+    pub fn const_pool(mut self, bases: &[u8]) -> Self {
+        self.pool = bases.to_vec();
+        self
     }
 }
 
@@ -57,7 +77,10 @@ impl Pass for RiscvRegAlloc {
     }
 
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
-        regalloc::run(ssa, cx.dialects(), op, &Riscv::new(self.rv32)).map_err(|e| PassError::new(self.name(), e))
+        if !self.pool.is_empty() {
+            riscv_pool::run(ssa, cx.dialects(), op, &self.pool, self.rv32).map_err(|e| PassError::new(self.name(), e))?;
+        }
+        regalloc::run(ssa, cx.dialects(), op, &Riscv::new(self.rv32, self.fpr_spill)).map_err(|e| PassError::new(self.name(), e))
     }
 }
 
@@ -105,15 +128,16 @@ fn li(cx: &mut Cx<'_, '_>, c: &mut Cursor, v: i64, rv32: bool) -> ValueId {
 struct Riscv {
     roles: Roles,
     rv32: bool,
+    fpr_spill: bool,
 }
 
 impl Riscv {
-    fn new(rv32: bool) -> Self {
+    fn new(rv32: bool, fpr_spill: bool) -> Self {
         let mut roles = Roles::default();
         roles.add::<riscv::Addi>().add::<riscv::FsgnjD>().add::<riscv::Add>();
         roles.add::<riscv::Call>().add::<riscv::Jalr>().add::<riscv::Jr>().add::<riscv::Bcond>().add::<riscv::Fallthrough>();
         roles.add::<riscv::Lb>().add::<riscv::Lbu>().add::<riscv::Lh>().add::<riscv::Lhu>().add::<riscv::Lw>().add::<riscv::Lwu>().add::<riscv::Ld>().add::<riscv::Flw>().add::<riscv::Fld>().add::<riscv::Sb>().add::<riscv::Sh>().add::<riscv::Sw>().add::<riscv::Sd>().add::<riscv::Fsw>().add::<riscv::Fsd>();
-        Self { roles, rv32 }
+        Self { roles, rv32, fpr_spill }
     }
 
     /// （基址, 12 位偏移）：放不进时用 t6 现算
@@ -367,10 +391,24 @@ impl Isa for Riscv {
             cx.put(c, &riscv::J { dest, dest_args: Vec::new() });
         }
     }
+
+    fn spill_class(&self) -> Option<RegClass> {
+        self.fpr_spill.then_some(RegClass::Float)
+    }
+
+    /// 整数 ↔ 浮点寄存器的位拷贝：`fmv.w.x` / `fmv.x.w`（RV64 为 `fmv.d.x` / `fmv.x.d`）
+    fn cross_mv(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, src: ValueId, ty: &Type<'_>, dst: u8) -> ValueId {
+        match reg_of(ty) {
+            Some((RegClass::Float, _)) if self.rv32 => cx.val(c, &riscv::FmvWX { rs1: src, rd: Fpr::f(dst), ..Default::default() }),
+            Some((RegClass::Float, _)) => cx.val(c, &riscv::FmvDX { rs1: src, rd: Fpr::f(dst), ..Default::default() }),
+            _ if self.rv32 => cx.val(c, &riscv::FmvXW { rs1: src, rd: Gpr::x(dst), ..Default::default() }),
+            _ => cx.val(c, &riscv::FmvXD { rs1: src, rd: Gpr::x(dst), ..Default::default() }),
+        }
+    }
 }
 
 /// `v` 若是由 `x0` 起算的常量（`addi` / `addiw` / `lui` / `slli` 链），它的值
-fn const_of(ssa: &SsaCfg<'_>, v: ValueId) -> Option<i64> {
+pub(super) fn const_of(ssa: &SsaCfg<'_>, v: ValueId) -> Option<i64> {
     let Some(o) = ssa.value(v).defining_op() else {
         return (reg_of(ssa.value(v).ty()) == Some((RegClass::Int, Some(0)))).then_some(0);
     };
