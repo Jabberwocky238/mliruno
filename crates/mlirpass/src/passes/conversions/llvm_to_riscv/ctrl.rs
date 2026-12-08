@@ -23,7 +23,7 @@ use mlirformat::dialects::riscv::{self, AnyReg, Fpr, Gpr, Lo12, Symbol};
 
 use super::super::{Cast, Split};
 use super::abi::{self, ARG_REGS, ArgLoc, Conv, RET_REGS, assign, f64_to_pair, pair_to_f64};
-use super::emit::{Class, Emit, RV32, fits12, wide};
+use super::emit::{Class, Emit, RV32, fits12, symbol_name, wide};
 use super::super::llvm_lower::{Ty, case_values, leaf_value, normalize, struct_fields};
 use super::is_aggregate;
 use super::mem::{frame_object, load_scalar, store_scalar};
@@ -370,7 +370,7 @@ impl<'a> Rule<'a> for Call {
         }
         let (target, args): (Result<String, ValueId>, &[ValueId]) = match &r.callee {
             Some(Attribute::SymbolRef(path)) => match path.last() {
-                Some(name) => (Ok(String::from(&**name)), &r.callee_operands),
+                Some(name) => (Ok(symbol_name(name)), &r.callee_operands),
                 None => return false,
             },
             Some(_) => return false,

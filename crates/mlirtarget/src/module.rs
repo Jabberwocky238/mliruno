@@ -108,7 +108,19 @@ impl ObjectBuilder {
     ) -> Result<(), TargetError> {
         let Input { ssa, body, .. } = input;
         let mut funcs = Vec::new();
-        for op in ssa.block(body).ops() {
+        // 模块里的 op；嵌套的 `builtin.module` 展开，模块级的元数据（`llvm.module_flags` 等）不出东西
+        let mut ops = Vec::new();
+        let mut stack = alloc::vec![body];
+        while let Some(b) = stack.pop() {
+            for op in ssa.block(b).ops() {
+                match &**ssa.op(op).data().name() {
+                    "builtin.module" => stack.extend(ssa.op(op).regions().iter().flat_map(|&r| ssa.region(r).blocks().iter().copied())),
+                    "llvm.module_flags" | "llvm.mlir.ident" | "llvm.linker_options" => {}
+                    _ => ops.push(op),
+                }
+            }
+        }
+        for op in ops {
             if let Some(f) = ssa.op(op).get::<FuncOp>() {
                 if ssa.region(f.body).blocks().is_empty() {
                     obj.symbol(&f.sym_name);

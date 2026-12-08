@@ -23,6 +23,7 @@ mod emit;
 mod float;
 mod int;
 mod mem;
+mod intr;
 mod overflow;
 mod wide;
 
@@ -101,6 +102,7 @@ impl LlvmToRiscv {
         let mut rules = RuleTable::new();
         int::register(&mut rules, xlen);
         overflow::register(&mut rules, xlen);
+        intr::register(&mut rules, xlen);
         wide::register(&mut rules, cc);
         mem::register(&mut rules, xlen);
         ctrl::register(&mut rules, cc);

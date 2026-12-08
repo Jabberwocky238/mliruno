@@ -1,6 +1,6 @@
 //! `llvm.mlir.global`：llvm 方言的全局变量 / 常量。
 //!
-//! - 初值是属性 `value`（`dense<..> : tensor<..>`）：按元素编码。
+//! - 初值是属性 `value`：`dense<..> : tensor<..>` 按元素编码；标量的整数、浮点、布尔，与字符串（`\XX` 转义）照类型编码。
 //! - 初值在 initializer region 里：从 `llvm.return` 的值往回算，认 `llvm.mlir.constant`（`dense`）、
 //!   `llvm.mlir.addressof`（成为数据里的地址）、`llvm.mlir.undef` / `llvm.mlir.zero`（零）与
 //!   `llvm.insertvalue`（按 packed 结构体 / 数组的字段偏移放进去）。
@@ -25,7 +25,7 @@ impl<'a> GlobalData<'a> for GlobalOp {
         let ty = self.global_type.to_string();
         let size = size_of(&ty, layout).ok_or_else(|| err(&format!("不支持的类型 {ty}")))?;
         let init = if let Some(v) = &self.value {
-            let bytes = dense_bytes(v, layout).map_err(|e| err(&e))?;
+            let bytes = value_bytes(v, &ty, layout).map_err(|e| err(&e))?;
             if bytes.len() as u64 != size {
                 return Err(err(&format!("初值 {} 字节，类型 {size} 字节", bytes.len())));
             }
@@ -59,6 +59,69 @@ impl<'a> GlobalData<'a> for GlobalOp {
     }
 }
 
+/// 初值属性 `a`（类型的文字为 `ty`）编码成字节：标量按类型的大小，字符串按字节（`\XX` 转义），其余是 `dense`
+fn value_bytes(a: &Attribute<'_>, ty: &str, layout: &Layout) -> Result<Vec<u8>, String> {
+    let size = || size_of(ty, layout).map(|n| n as usize).ok_or_else(|| format!("不支持的类型 {ty}"));
+    let order = |mut b: Vec<u8>| {
+        if layout.big_endian {
+            b.reverse();
+        }
+        b
+    };
+    match a {
+        Attribute::Int { lit, .. } => {
+            let x: i128 = match lit.strip_prefix("0x") {
+                Some(h) => u128::from_str_radix(h, 16).map(|u| u as i128),
+                None => lit.parse(),
+            }
+            .map_err(|_| format!("坏的整数 {lit}"))?;
+            Ok(order(x.to_le_bytes()[..size()?].to_vec()))
+        }
+        Attribute::Bool(b) => Ok(order({
+            let mut v = vec![0u8; size()?];
+            v[0] = u8::from(*b);
+            v
+        })),
+        Attribute::Float { lit, .. } => {
+            let bits: u64 = match (lit.strip_prefix("0x"), size()?) {
+                (Some(h), _) => u64::from_str_radix(h, 16).map_err(|_| format!("坏的浮点 {lit}"))?,
+                (None, 4) => u64::from(lit.parse::<f32>().map_err(|_| format!("坏的浮点 {lit}"))?.to_bits()),
+                (None, 8) => lit.parse::<f64>().map_err(|_| format!("坏的浮点 {lit}"))?.to_bits(),
+                (None, n) => return Err(format!("{n} 字节的浮点初值不支持")),
+            };
+            Ok(order(bits.to_le_bytes()[..size()?].to_vec()))
+        }
+        Attribute::Str { lit, .. } => unescape(lit),
+        a => dense_bytes(a, layout),
+    }
+}
+
+/// MLIR 字符串字面量的内容（`\XX` 两位十六进制、`\\`、`\"`）还原成字节
+fn unescape(s: &str) -> Result<Vec<u8>, String> {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] != b'\\' {
+            out.push(b[i]);
+            i += 1;
+            continue;
+        }
+        match b.get(i + 1) {
+            Some(&c @ (b'\\' | b'"')) => {
+                out.push(c);
+                i += 2;
+            }
+            _ => {
+                let h = s.get(i + 1..i + 3).ok_or("字符串末尾的转义不完整")?;
+                out.push(u8::from_str_radix(h, 16).map_err(|_| format!("坏的转义 \\{h}"))?);
+                i += 3;
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// `dense<..> : tensor<N x T>` 编码成字节
 fn dense_bytes(a: &Attribute<'_>, layout: &Layout) -> Result<Vec<u8>, String> {
     let Attribute::Builtin { ty: Some(Type::Shaped(s)), .. } = a else { return Err(format!("不支持的初值 {a:?}")) };
@@ -77,14 +140,7 @@ fn eval(ssa: &SsaCfg<'_>, v: ValueId, ty: &str, at: u64, bytes: &mut [u8], reloc
         "llvm.mlir.undef" | "llvm.mlir.zero" | "llvm.mlir.poison" => Ok(()),
         "llvm.mlir.constant" => {
             let c = ssa.op(op).get::<ConstantOp>().ok_or("坏的 llvm.mlir.constant")?;
-            let b = match &c.value {
-                Attribute::Int { lit, .. } => {
-                    let n = size_of(ty, layout).ok_or_else(|| format!("不支持的类型 {ty}"))?;
-                    let x: i128 = lit.parse().map_err(|_| format!("坏的整数 {lit}"))?;
-                    x.to_le_bytes()[..n as usize].to_vec()
-                }
-                a => dense_bytes(a, layout)?,
-            };
+            let b = value_bytes(&c.value, ty, layout)?;
             let end = at as usize + b.len();
             bytes.get_mut(at as usize..end).ok_or("常量越界")?.copy_from_slice(&b);
             Ok(())
@@ -92,7 +148,8 @@ fn eval(ssa: &SsaCfg<'_>, v: ValueId, ty: &str, at: u64, bytes: &mut [u8], reloc
         "llvm.mlir.addressof" => {
             let a = ssa.op(op).get::<AddressOfOp>().ok_or("坏的 llvm.mlir.addressof")?;
             let Attribute::SymbolRef(path) = &a.global_name else { return Err("addressof 的不是符号".into()) };
-            let symbol = path.last().map(|s| String::from(&**s)).ok_or("空的符号")?;
+            // 不是裸标识符的名字（`@".str"`）带着引号，去掉（同 `sym_name`）
+            let symbol = path.last().map(|s| String::from(s.strip_prefix('"').and_then(|x| x.strip_suffix('"')).unwrap_or(s))).ok_or("空的符号")?;
             relocs.push(DataReloc { offset: at, symbol, addend: 0 });
             Ok(())
         }

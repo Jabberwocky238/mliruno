@@ -180,6 +180,12 @@ impl Reader<'_> {
             return Some(Ty::Array(n, Box::new(e)));
         }
         if self.eat("!llvm.struct<") || self.eat("struct<") {
+            // 有名字的结构体：`"struct.Node", (…)`（指针不带类型，不会自己引用自己）
+            if self.eat("\"") {
+                let end = self.s[self.pos..].find('"')?;
+                self.pos += end + 1;
+                self.eat(",").then_some(())?;
+            }
             let packed = self.eat("packed");
             self.eat("(").then_some(())?;
             let mut fields = Vec::new();

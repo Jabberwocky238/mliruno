@@ -85,6 +85,11 @@ impl Class {
     }
 }
 
+/// 符号引用里的名字（`@".str"` 这类不是裸标识符的带着引号）去掉引号，同 `sym_name`
+pub(in super::super) fn symbol_name(s: &str) -> alloc::string::String {
+    alloc::string::String::from(s.strip_prefix('"').and_then(|x| x.strip_suffix('"')).unwrap_or(s))
+}
+
 /// 两倍 XLEN 宽的整数（RV32 的 `i64`、RV64 的 `i128`）：放在一对寄存器里，返回位宽；其余为 `None`
 pub(in super::super) fn wide(t: &Type<'_>, xlen: u32) -> Option<u32> {
     match t {

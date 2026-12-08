@@ -13,7 +13,7 @@ use mlirformat::dialects::riscv::{self, Lo12};
 
 use super::super::Cast;
 use super::abi::frame_depth;
-use super::emit::{Class, Emit, fits12};
+use super::emit::{Class, Emit, fits12, symbol_name};
 use super::super::llvm_lower::{Ty, parse_int};
 use crate::{Rewriter, Rule, RuleTable};
 
@@ -231,7 +231,7 @@ impl<'a> Rule<'a> for AddressOf {
     fn rewrite(&self, r: &llvm::AddressOfOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Attribute::SymbolRef(path) = &r.global_name else { return false };
         let Some(name) = path.last() else { return false };
-        let name = alloc::string::String::from(&**name);
+        let name = symbol_name(name);
         let mut e = Emit::with_xlen(rw, op, self.xlen);
         let v = e.lla(&name);
         Cast::replace(e.rw, op, &[v]);
