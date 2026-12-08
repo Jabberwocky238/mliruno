@@ -143,6 +143,8 @@ pub(super) fn erase_unreachable_blocks(ssa: &mut SsaCfg<'_>, regions: &[RegionId
 struct Live {
     values: IdSet<ValueId>,
     ops: IdSet<OpId>,
+    /// 已查过、结果没人用时可以删的 op（不动点的每一轮 IR 都不变，不必再查副作用）
+    removable: IdSet<OpId>,
     changed: bool,
 }
 
@@ -259,9 +261,12 @@ impl Simplifier<'_> {
         if live.ops.contains(&o) {
             return;
         }
-        if !self.behaviors.effects().would_be_trivially_dead(self.ctx, ssa, o) {
-            live.op(o);
-            return;
+        if !live.removable.contains(&o) {
+            if !self.behaviors.effects().would_be_trivially_dead(self.ctx, ssa, o) {
+                live.op(o);
+                return;
+            }
+            live.removable.insert(o);
         }
         for &v in ssa.op(o).results() {
             self.process_value(ssa, v, live);

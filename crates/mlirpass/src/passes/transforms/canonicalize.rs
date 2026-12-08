@@ -361,6 +361,26 @@ impl<'a> Driver<'_, 'a> {
 
     /// 删掉 `o`
     fn erase(&mut self, ssa: &mut SsaCfg<'a>, o: OpId) {
+        // 没有 region 的 op（多数）：不经 Rewriter、不分配日志，效果同 `Rewriter::erase` 再 `apply`
+        if ssa.op(o).regions().is_empty() {
+            let mut revisit: [Option<OpId>; 4] = [None; 4];
+            let mut more = Vec::new();
+            let mut n = 0;
+            Rewriter::revisit_after_erase(ssa, o, o, true, |d| {
+                if n < revisit.len() {
+                    revisit[n] = Some(d);
+                } else {
+                    more.push(d);
+                }
+                n += 1;
+            });
+            ssa.op_mut(o).erase();
+            for d in revisit.into_iter().flatten().chain(more) {
+                self.push(ssa, d);
+            }
+            self.work.remove(o);
+            return;
+        }
         let pass = self.pass;
         let mut rw = Rewriter::new(ssa, self.ctx, self.dialects, &pass.behaviors);
         rw.erase(o);
@@ -370,13 +390,15 @@ impl<'a> Driver<'_, 'a> {
 
     /// `o` 的各结果改用 `with`
     fn replace_uses(&mut self, ssa: &mut SsaCfg<'a>, o: OpId, with: &[mlircontext::ValueId]) {
-        let pass = self.pass;
-        let mut rw = Rewriter::new(ssa, self.ctx, self.dialects, &pass.behaviors);
-        for (old, &new) in rw.ssa().op(o).results().to_vec().into_iter().zip(with) {
-            rw.replace_all_uses(old, new);
+        // 不经 Rewriter、不分配：使用者按原先的顺序入表（效果同 `Rewriter::replace_all_uses` 再 `apply`）
+        for (i, &new) in with.iter().enumerate().take(ssa.op(o).results().len()) {
+            let old = ssa.op(o).results()[i];
+            for k in 0..ssa.value(old).uses().len() {
+                let u = ssa.value(old).uses()[k].op;
+                self.push(ssa, u);
+            }
+            ssa.value_mut(old).replace_all_uses(new);
         }
-        let log = rw.into_log();
-        self.apply(ssa, log);
     }
 
     /// 用 `rs` 替换 `o` 的各个结果（常量物化在 `o` 之前），再删掉 `o`；物化不了时撤销、保留 `o`

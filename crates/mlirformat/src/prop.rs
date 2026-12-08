@@ -25,6 +25,14 @@ fn dialect_body(ns: &str, d: &str) -> String {
 /// 缺省值对应的属性
 fn default_attr(spec: &Slot) -> Option<Attribute<'static>> {
     let d = spec.default?;
+    // 最常见的 `false` / `true`（同 `Cursor` 读出的 `Attribute::Bool`）：不必每次现解析
+    if spec.dialect.is_none() && spec.int.is_none() {
+        match d {
+            "false" => return Some(Attribute::Bool(false)),
+            "true" => return Some(Attribute::Bool(true)),
+            _ => {}
+        }
+    }
     // 完整写出的属性（`#gpu.select_object`、`false`）：既不是方言属性的 `<..>` 部分、也不是带整数类型的数字
     if d.starts_with('#') || (spec.dialect.is_none() && spec.int.is_none()) {
         return crate::text::parse_attr(d).ok();
@@ -47,7 +55,13 @@ fn default_attr(spec: &Slot) -> Option<Attribute<'static>> {
 /// `a` 是否就是缺省值对应的属性；方言属性不必现做一个来比（不分配），其余的说不准时为 `None`
 fn is_default(a: &Attribute<'_>, spec: &Slot) -> Option<bool> {
     let Some(d) = spec.default else { return Some(false) };
-    let Some(ns) = spec.dialect else { return None };
+    let Some(ns) = spec.dialect else {
+        return match (d, spec.int) {
+            ("false", None) => Some(*a == Attribute::Bool(false)),
+            ("true", None) => Some(*a == Attribute::Bool(true)),
+            _ => None,
+        };
+    };
     if d.starts_with('#') {
         return None;
     }

@@ -56,12 +56,20 @@ fn splat(k: &Const<'_>) -> Option<Scalar> {
 
 /// 第 `i` 个操作数是整数常量（标量或 splat）时的值：MLIR 的 `m_ConstantInt`
 fn int_at(c: &[Option<&Attribute<'_>>], i: usize) -> Option<ApInt> {
-    splat(&konst(c, i)?)?.int()
+    scalar_at(c, i)?.int()
+}
+
+/// 第 `i` 个操作数是常量（标量或 splat）时的值；标量直接解析，不做出 [`Const`]（不分配）
+fn scalar_at(c: &[Option<&Attribute<'_>>], i: usize) -> Option<Scalar> {
+    match (*c.get(i)?)? {
+        Attribute::Int { lit, ty: Some(ty) } | Attribute::Float { lit, ty: Some(ty) } => Scalar::parse(lit, ty),
+        a => splat(&Const::try_from(a).ok()?),
+    }
 }
 
 /// 第 `i` 个操作数是浮点常量（标量或 splat）时的值
 fn float_at(c: &[Option<&Attribute<'_>>], i: usize) -> Option<ApFloat> {
-    splat(&konst(c, i)?)?.float()
+    scalar_at(c, i)?.float()
 }
 
 /// 值 `v` 由 `arith.constant` 定义、是整数（标量或 splat）时的值
