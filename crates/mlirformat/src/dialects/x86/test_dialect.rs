@@ -356,7 +356,8 @@ fn long_tail_64() {
     let src = "enter 31438, 127\nextrq xmm0, 3, 2\ninsertq xmm0, xmm1, 5, 6\nhreset 1\nxstorerng\n\
                cmpbexadd dword ptr [r8 + 4*rax + 291], ecx, eax\nvpgatherqd ymm11 {k1}, dword ptr [r14 + 8*zmm11]\n\
                vbroadcastss zmm18 {k2}, xmm18\nmovsx ax, al\nvcvttps2qqs ymm22 {k7} {z}, xmm23, {sae}\n\
-               call qword ptr [rax]\nnotrack call qword ptr [rax]\nretfq 8\nlock\nrep\nrex64\njmp qword ptr [rax + 8]\n";
+               call qword ptr [rax]\nnotrack call qword ptr [rax]\nretfq 8\nlock\nrep\nrex64\njmp qword ptr [rax + 8]\n\
+               vpmaxuw xmm1, xmm1, xmmword ptr [rdx]\n";
     let expect: Vec<u8> = [
         &[0xC8, 0xCE, 0x7A, 0x7F][..],
         &[0x66, 0x0F, 0x78, 0xC0, 0x03, 0x02],
@@ -375,6 +376,8 @@ fn long_tail_64() {
         &[0xF3],
         &[0x48],
         &[0xFF, 0x60, 0x08],
+        // VEX 的 opcode 3E 不是 notrack
+        &[0xC4, 0xE2, 0x71, 0x3E, 0x0A],
     ]
     .concat();
     check_long_tail(&dialects(), src, &expect);

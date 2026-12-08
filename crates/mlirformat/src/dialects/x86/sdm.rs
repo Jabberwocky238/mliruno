@@ -1392,7 +1392,7 @@ pub(super) fn decode(rows: &[Row], p: &McCursor<'_>, op: &str) -> Result<Decoded
     // `notrack`（3E）的行：3E 是行的前缀，不是段超越
     let with_3e: Vec<u8> = if seg == Some(3) { core::iter::once(0x3E).chain(b.iter().copied()).collect() } else { Vec::new() };
     // 有 3E 时先试 `notrack` 的行（同 llvm-mc：间接调用 / 跳转前的 3E 读成 notrack，不是 `ds:`）
-    let is_notrack = |r: &Row| r.prefix.contains(&0x3E) || r.opcode.first() == Some(&0x3E);
+    let is_notrack = |r: &Row| r.vx.esc == Esc::Legacy && (r.prefix.contains(&0x3E) || (r.opcode.len() > 1 && r.opcode[0] == 0x3E));
     let order = rows.iter().enumerate().filter(|(_, r)| seg == Some(3) && is_notrack(r)).chain(rows.iter().enumerate().filter(|(_, r)| !(seg == Some(3) && is_notrack(r))));
     for (i, r) in order {
         let notrack = is_notrack(r);
