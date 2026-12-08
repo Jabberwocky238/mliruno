@@ -22,6 +22,11 @@ impl<'a> Bufferize<'a> for bufferization::AllocTensorOp {
         Vec::new()
     }
 
+    /// 只有带 `copy` 时才写出内容
+    fn result_writes(&self, _: &BufferAnalysis<'_, 'a>, _: OpId, _: ValueId) -> bool {
+        self.copy.is_some()
+    }
+
     /// 恒等布局；内存空间取属性，否则取 `copy` 的，否则默认
     fn buffer_type(&self, a: &BufferAnalysis<'_, 'a>, _: OpId, _: ValueId, stack: &mut Vec<ValueId>) -> Result<Type<'static>, String> {
         let space = if let Some(s) = &self.memory_space {

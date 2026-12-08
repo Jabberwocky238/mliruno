@@ -262,3 +262,59 @@ impl<'a> Bufferize<'a> for tensor::InsertSliceOp {
         Some(Slice::new([&self.static_offsets, &self.static_sizes, &self.static_strides], [&self.offsets, &self.sizes, &self.strides]))
     }
 }
+
+impl<'a> Bufferize<'a> for tensor::ParallelInsertSliceOp {
+    /// 只读源
+    fn reads(&self, _: &BufferAnalysis<'_, 'a>, _: OpId, i: usize) -> bool {
+        i == 0
+    }
+
+    /// 只写目的
+    fn writes(&self, _: &BufferAnalysis<'_, 'a>, _: OpId, i: usize) -> bool {
+        i == 1
+    }
+
+    /// 没有结果；写回由外层 `scf.forall` 的共享输出体现
+    fn aliases(&self, _: &BufferAnalysis<'_, 'a>, _: OpId, _: usize) -> Vec<Alias> {
+        Vec::new()
+    }
+
+    /// 本身就原地写，不插拷贝
+    fn resolve_conflicts(&self, _: OpId, _: &mut Bufferizer<'_, '_, 'a>) -> Result<(), String> {
+        Ok(())
+    }
+
+    /// 在 `scf.forall.in_parallel` 之前取目的缓冲区的子视图，把源拷进去，删掉本 op
+    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), String> {
+        let at = b.ssa().op(op).parent_op().ok_or_else(|| String::from("'tensor.parallel_insert_slice' 不在 scf.forall.in_parallel 里"))?;
+        let dest = b.buffer(self.dest)?;
+        let src = b.buffer(self.source)?;
+        let dest_ty = b.ssa().value(dest).ty().owned();
+        let [o, s, st] = self.subset().map(|x| x.statics()).ok_or_else(String::new)?;
+        let shape = ViewTypes::shape_of(b.ssa().value(self.source).ty()).ok_or_else(String::new)?;
+        let result = ViewTypes::subview(&dest_ty, &o, &s, &st, &shape).ok_or_else(String::new)?;
+        let v = memref::SubViewOp {
+            source: dest,
+            offsets: self.offsets.clone(),
+            sizes: self.sizes.clone(),
+            strides: self.strides.clone(),
+            static_offsets: self.static_offsets.clone(),
+            static_sizes: self.static_sizes.clone(),
+            static_strides: self.static_strides.clone(),
+            result,
+            ..Default::default()
+        };
+        let view = b.rw().create_value(&v, at);
+        b.memcpy(src, view, at);
+        b.rw().erase(op);
+        Ok(())
+    }
+
+    fn subset_insertion(&self) -> Option<(usize, usize)> {
+        Some((0, 1))
+    }
+
+    fn subset(&self) -> Option<Slice> {
+        Some(Slice::new([&self.static_offsets, &self.static_sizes, &self.static_strides], [&self.offsets, &self.sizes, &self.strides]))
+    }
+}

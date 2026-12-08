@@ -4,7 +4,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{BlockId, OpId, RegionId, ValueId};
+use mlircontext::{BlockId, Context, OpId, RegionId, Traits, ValueId};
 use mlirformat::{Def, SsaCfg};
 
 use super::super::dominance::Dominators;
@@ -15,12 +15,13 @@ use crate::{BufferAnalysis, Heuristic, OneShotState, Traversal};
 pub(super) struct Analyzer<'r, 'a> {
     ssa: &'r SsaCfg<'a>,
     pass: &'r OneShotBufferize,
+    ctx: &'r Context,
     state: OneShotState,
 }
 
 impl<'r, 'a> Analyzer<'r, 'a> {
-    pub(super) fn new(ssa: &'r SsaCfg<'a>, pass: &'r OneShotBufferize) -> Self {
-        Self { ssa, pass, state: OneShotState::new() }
+    pub(super) fn new(ssa: &'r SsaCfg<'a>, pass: &'r OneShotBufferize, ctx: &'r Context) -> Self {
+        Self { ssa, pass, ctx, state: OneShotState::new() }
     }
 
     /// 接着已有的分析结果分析（缓冲化函数边界时逐个函数分析）
@@ -65,6 +66,13 @@ impl<'r, 'a> Analyzer<'r, 'a> {
         }
         self.equivalence(root);
         self.gather_undefined(&all);
+        // 上游 `verifyAnalysis`：别名、等价都定下后，各 op 检查自己的前提
+        let a = self.a();
+        for &o in &all {
+            if let Some(h) = a.handler(o) {
+                h.verify_analysis(&a, o)?;
+            }
+        }
         Ok(())
     }
 
@@ -542,19 +550,22 @@ impl<'r, 'a> Analyzer<'r, 'a> {
         }
     }
 
-    /// `a` 严格支配 `b`（外层 op 算支配内部）（MLIR `DominanceInfo::properlyDominates`）
+    /// `a` 严格支配 `b`（外层 op 算支配内部；图 region 里同块的都算）（MLIR `DominanceInfo::properlyDominates`）
     fn properly_dominates(&self, a: OpId, b: OpId) -> bool {
+        let Some(ba) = self.ssa.op(a).parent_block() else { return false };
+        // 图 region 里同块的 op 不分先后，互相支配（连自身也算）
+        let graph = self.ssa.block(ba).parent_op().is_some_and(|p| self.ctx.has_trait(self.ssa.op(p).data(), Traits::HAS_ONLY_GRAPH_REGION));
         if a == b {
-            return false;
+            return graph;
         }
         let Some(r) = self.region_of(a) else { return false };
         let Some(b2) = self.region_ancestor(b, r) else { return false };
         if b2 == a {
             return true;
         }
-        let (Some(ba), Some(bb)) = (self.ssa.op(a).parent_block(), self.ssa.op(b2).parent_block()) else { return false };
+        let Some(bb) = self.ssa.op(b2).parent_block() else { return false };
         if ba == bb {
-            return self.ssa.op(a).is_before(b2);
+            return graph || self.ssa.op(a).is_before(b2);
         }
         self.block_dominates(ba, bb)
     }

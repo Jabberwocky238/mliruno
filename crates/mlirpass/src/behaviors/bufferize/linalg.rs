@@ -13,7 +13,7 @@ use mlircontext::{AffineMap, Attribute, Op, OpId, OperationState, RegionId, Type
 use mlirformat::At;
 use mlirformat::dialects::linalg::{self, NamedParts, NamedStructured};
 
-use super::{Alias, AliasingOperand, BufferAnalysis, Bufferize, Bufferizer, BufferizeTable, Handler, Slice};
+use super::{Alias, AliasingOperand, BufferAnalysis, Bufferize, Bufferizer, BufferizeTable, Handler, Slice, TensorCopies};
 
 /// 目的式 op 的部件
 struct DstOp {
@@ -211,6 +211,14 @@ impl<T: for<'a> Op<'a> + NamedStructured + 'static> Handler for Structured<T> {
 
     fn subset(&self, _: &BufferAnalysis<'_, '_>, _: OpId) -> Option<Slice> {
         None
+    }
+
+    fn verify_analysis(&self, _: &BufferAnalysis<'_, '_>, _: OpId) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn resolve_conflicts(&self, op: OpId, b: &mut Bufferizer<'_, '_, '_>) -> Result<(), String> {
+        TensorCopies::new(b).resolve(op)
     }
 }
 

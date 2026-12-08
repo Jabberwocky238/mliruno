@@ -24,7 +24,7 @@ pub struct Slice {
 
 impl Slice {
     /// 静态数组（`Dim::DYNAMIC` 处取下一个动态值）与动态值合成（上游 `getMixedValues`）
-    fn mixed(statics: &Attribute<'_>, dynamic: &[ValueId]) -> Vec<SliceDim> {
+    pub(super) fn mixed(statics: &Attribute<'_>, dynamic: &[ValueId]) -> Vec<SliceDim> {
         let mut it = dynamic.iter();
         statics.dense_values().unwrap_or_default().into_iter().map(|s| if s == Dim::DYNAMIC { it.next().map_or(SliceDim::Static(s), |&v| SliceDim::Value(v)) } else { SliceDim::Static(s) }).collect()
     }

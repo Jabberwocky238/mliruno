@@ -9,12 +9,14 @@ mod arg_attrs;
 mod arith;
 mod bufferization;
 mod bufferizer;
+mod copies;
 mod func;
 mod func_state;
 mod linalg;
 mod memref_cast;
 mod one_shot;
 mod options;
+mod scf;
 mod slice;
 mod tensor;
 mod tensor_view;
@@ -34,6 +36,7 @@ use super::{Entry, Table, Typed};
 
 pub use analysis::BufferAnalysis;
 pub(crate) use arg_attrs::ArgAttrs;
+use copies::TensorCopies;
 pub use bufferizer::Bufferizer;
 pub use func_state::FuncState;
 pub use one_shot::OneShotState;
@@ -158,6 +161,17 @@ pub trait Bufferize<'a>: Op<'a> {
     fn subset(&self) -> Option<Slice> {
         None
     }
+
+    /// 原地分析完后检查本 op 的前提，不满足时报错（上游 `verifyAnalysis`）
+    fn verify_analysis(&self, _a: &BufferAnalysis<'_, 'a>, _op: OpId) -> Result<(), String> {
+        Ok(())
+    }
+
+    /// 缓冲化前解决原地分析定下的冲突（上游 `resolveConflicts`；默认给不原地的操作数插拷贝，
+    /// 即 `resolveTensorOpOperandConflicts`）
+    fn resolve_conflicts(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), String> {
+        TensorCopies::new(b).resolve(op)
+    }
 }
 
 /// 表里的一项：知道具体类型 `T`，取出结构体后调 `T` 的实现
@@ -180,6 +194,8 @@ pub trait Handler: Send + Sync {
     fn subset_insertion(&self, a: &BufferAnalysis<'_, '_>, op: OpId) -> Option<(usize, usize)>;
     fn subset_extraction(&self, a: &BufferAnalysis<'_, '_>, op: OpId) -> Option<usize>;
     fn subset(&self, a: &BufferAnalysis<'_, '_>, op: OpId) -> Option<Slice>;
+    fn verify_analysis(&self, a: &BufferAnalysis<'_, '_>, op: OpId) -> Result<(), String>;
+    fn resolve_conflicts(&self, op: OpId, b: &mut Bufferizer<'_, '_, '_>) -> Result<(), String>;
 }
 
 impl<T: for<'a> Bufferize<'a>> Handler for Typed<T> {
@@ -267,6 +283,15 @@ impl<T: for<'a> Bufferize<'a>> Handler for Typed<T> {
     fn subset(&self, a: &BufferAnalysis<'_, '_>, op: OpId) -> Option<Slice> {
         a.ssa().op(op).get::<T>()?.subset()
     }
+
+    fn verify_analysis(&self, a: &BufferAnalysis<'_, '_>, op: OpId) -> Result<(), String> {
+        a.ssa().op(op).get::<T>().map_or(Ok(()), |t| t.verify_analysis(a, op))
+    }
+
+    fn resolve_conflicts(&self, op: OpId, b: &mut Bufferizer<'_, '_, '_>) -> Result<(), String> {
+        let Some(t) = b.ssa().op(op).get::<T>() else { return Ok(()) };
+        t.resolve_conflicts(op, b)
+    }
 }
 
 impl<T: for<'a> Bufferize<'a> + 'static> Entry<T> for dyn Handler {
@@ -310,7 +335,8 @@ impl BufferizeTable {
         t.add::<dialects::tensor::DimOp>().add::<dialects::tensor::RankOp>().add::<dialects::tensor::EmptyOp>();
         t.add::<dialects::tensor::ExtractOp>().add::<dialects::tensor::FromElementsOp>().add::<dialects::tensor::InsertOp>();
         t.add::<dialects::tensor::CastOp>().add::<dialects::tensor::CollapseShapeOp>().add::<dialects::tensor::ExpandShapeOp>();
-        t.add::<dialects::tensor::ExtractSliceOp>().add::<dialects::tensor::InsertSliceOp>();
+        t.add::<dialects::tensor::ExtractSliceOp>().add::<dialects::tensor::InsertSliceOp>().add::<dialects::tensor::ParallelInsertSliceOp>();
+        t.add::<dialects::scf::For>().add::<dialects::scf::If>().add::<dialects::scf::YieldOp>().add::<dialects::scf::ForallOp>().add::<dialects::scf::InParallelOp>();
         t.add::<dialects::linalg::Generic>().add::<dialects::linalg::SoftmaxOp>().add::<dialects::linalg::PackOp>().add::<dialects::linalg::UnPackOp>();
         t.structured::<dialects::linalg::Abs>();
         t.structured::<dialects::linalg::Add>();

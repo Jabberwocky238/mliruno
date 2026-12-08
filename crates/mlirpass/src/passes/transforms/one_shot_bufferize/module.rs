@@ -6,7 +6,7 @@ use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, OpId};
+use mlircontext::{Attribute, Context, OpId};
 use mlirformat::dialects::func;
 use mlirformat::SsaCfg;
 
@@ -19,11 +19,12 @@ use crate::{BufferAnalysis, OneShotState};
 pub(super) struct ModuleAnalysis<'r, 'a> {
     ssa: &'r SsaCfg<'a>,
     pass: &'r OneShotBufferize,
+    ctx: &'r Context,
 }
 
 impl<'r, 'a> ModuleAnalysis<'r, 'a> {
-    pub(super) fn new(ssa: &'r SsaCfg<'a>, pass: &'r OneShotBufferize) -> Self {
-        Self { ssa, pass }
+    pub(super) fn new(ssa: &'r SsaCfg<'a>, pass: &'r OneShotBufferize, ctx: &'r Context) -> Self {
+        Self { ssa, pass, ctx }
     }
 
     fn a<'s>(&'s self, state: Option<&'s OneShotState>) -> BufferAnalysis<'s, 'a> {
@@ -99,7 +100,7 @@ impl<'r, 'a> ModuleAnalysis<'r, 'a> {
                 continue;
             }
             state.funcs_mut().start(f);
-            let mut an = Analyzer::new(self.ssa, self.pass).with_state(state);
+            let mut an = Analyzer::new(self.ssa, self.pass, self.ctx).with_state(state);
             an.run(f)?;
             state = an.into_state();
             self.aliasing_args(f, &mut state)?;
@@ -111,7 +112,7 @@ impl<'r, 'a> ModuleAnalysis<'r, 'a> {
             if !self.a(Some(&state)).allowed(f) {
                 continue;
             }
-            let mut an = Analyzer::new(self.ssa, self.pass).with_state(state);
+            let mut an = Analyzer::new(self.ssa, self.pass, self.ctx).with_state(state);
             an.run(f)?;
             state = an.into_state();
             analyzed.push(f);

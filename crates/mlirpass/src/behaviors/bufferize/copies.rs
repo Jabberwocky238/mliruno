@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 use mlircontext::{OpId, ShapedType, TensorType, ValueId};
 use mlirformat::dialects::tensor;
 
-use crate::Bufferizer;
+use super::Bufferizer;
 
 /// 一次插拷贝：对一个 op 解决冲突
 pub(super) struct TensorCopies<'b, 'r, 's, 'a> {
