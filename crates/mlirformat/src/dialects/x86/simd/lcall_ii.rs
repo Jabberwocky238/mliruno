@@ -13,7 +13,7 @@ use crate::{ParseError, PrintError, SsaCfg, mlir};
     "x86.lcall_ii",
     generic_only,
     mcfmt = "66 9A iw iw o16 N.E. | 9A id iw o32 N.E.",
-    asmfmt = "{alt} lcall imm16, imm16 | lcall imm16, imm32",
+    asmfmt = "lcall imm16, imm16 | lcall imm16, imm32",
     op_en = "JI"
 )]
 #[derive(PartialEq)]

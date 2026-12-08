@@ -510,6 +510,9 @@ pub(super) struct Decoded {
     /// 指令字节数（汇编读入为 0）
     pub(super) len: usize,
     pub(super) ext: Ext,
+    /// 汇编里内存没写宽度时为模式的栈宽（16 / 32 / 64），否则 0：隐式读栈指针、按位宽拆成几个 op 的
+    /// （`call [m]`、`push [m]`）只让栈宽相符的那个读
+    pub(super) stack: u8,
 }
 
 /// 读入时跟踪寄存器（汇编与机器码两种游标）
@@ -1432,7 +1435,7 @@ pub(super) fn decode(rows: &[Row], p: &McCursor<'_>, op: &str) -> Result<Decoded
         let a = Args { size: r.size, ops, cc, row: Some(i), falls: None, ext, ..mode.clone() };
         if bytes(r, &a, op).is_ok_and(|(again, _)| again == all[..len]) {
             let canonical = choose(rows, &Args { row: None, ..a.clone() }, op) == Ok(i);
-            return Ok(Decoded { row: i, canonical, size: r.size, ops: a.ops, cc, len, ext: a.ext });
+            return Ok(Decoded { row: i, canonical, size: r.size, ops: a.ops, cc, len, ext: a.ext, stack: 0 });
         }
     }
     p.err(format!("不是 {op} 的编码"))
@@ -1691,6 +1694,9 @@ pub(super) fn asm_parse(rows: &[Row], p: &mut AsmCursor<'_>, op: &str) -> Result
     }
     e.vex3 = vex3;
     let given = ops;
+    // 内存不写宽度（`jmp [addr]`）时几种宽度的行都合用：取编码最短的（模式的缺省宽度，同 llvm-mc）
+    let no_width = given.iter().any(|(c, x)| *c == Opnd::M(0) && matches!(x, Arg::Mem(_)));
+    let mut shortest: Option<((usize, usize), Decoded)> = None;
     let mut first: Option<Decoded> = None;
     // 强制编码方式时：合用的强制行里取最短的（同长取立即数短的，同 [`choose`]）
     let mut best: Option<((usize, usize), Decoded)> = None;
@@ -1732,11 +1738,19 @@ pub(super) fn asm_parse(rows: &[Row], p: &mut AsmCursor<'_>, op: &str) -> Result
         if r.deco & ALT != 0 && force.is_none() {
             continue;
         }
-        let d = Decoded { row: i, canonical, size: r.size, ops: a.ops, cc: 0, len: 0, ext: a.ext };
+        let stack = if no_width { a.bits() } else { 0 };
+        let d = Decoded { row: i, canonical, size: r.size, ops: a.ops, cc: 0, len: 0, ext: a.ext, stack };
         if force.is_some() {
             let key = (len, r.imm.len());
             if best.as_ref().is_none_or(|(k, _)| key < *k) {
                 best = Some((key, d));
+            }
+            continue;
+        }
+        if canonical && no_width {
+            let key = (len, r.imm.len());
+            if shortest.as_ref().is_none_or(|(k, _)| key < *k) {
+                shortest = Some((key, d));
             }
             continue;
         }
@@ -1745,7 +1759,7 @@ pub(super) fn asm_parse(rows: &[Row], p: &mut AsmCursor<'_>, op: &str) -> Result
         }
         first.get_or_insert(d);
     }
-    if let Some(d) = best.map(|(_, d)| d).or(first) {
+    if let Some(d) = best.or(shortest).map(|(_, d)| d).or(first) {
         return Ok(d);
     }
     p.reset(save);

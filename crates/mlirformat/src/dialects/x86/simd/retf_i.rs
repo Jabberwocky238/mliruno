@@ -9,7 +9,7 @@ use crate::{ParseError, PrintError, SsaCfg, mlir};
     "x86.retf_i",
     generic_only,
     mcfmt = "66 CA iw o16 | CA iw o32",
-    asmfmt = "retf imm16 | retf imm16",
+    asmfmt = "{alt} retf imm16 | retf imm16",
     op_en = "I",
     traits(IsTerminator)
 )]

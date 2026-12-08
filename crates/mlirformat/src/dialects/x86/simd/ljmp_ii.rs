@@ -9,7 +9,7 @@ use crate::{ParseError, PrintError, SsaCfg, mlir};
     "x86.ljmp_ii",
     generic_only,
     mcfmt = "66 EA iw iw o16 N.E. | EA id iw o32 N.E.",
-    asmfmt = "{alt} ljmp imm16, imm16 | ljmp imm16, imm32",
+    asmfmt = "ljmp imm16, imm16 | ljmp imm16, imm32",
     op_en = "JI",
     traits(IsTerminator)
 )]

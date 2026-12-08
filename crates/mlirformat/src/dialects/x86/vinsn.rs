@@ -260,6 +260,10 @@ pub(super) fn args(roles: &[Role], flags: Flags, v: &Vals, ssa: &SsaCfg<'_>, op:
 
 /// 读到的操作数建成字段：读寄存器（合并掩码时另读目的寄存器的旧值）、登记写入
 pub(super) fn bind<'a>(rows: &[Row], roles: &[Role], flags: Flags, d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track, op: &str) -> Result<Vals, ParseError> {
+    // 内存没写宽度：隐式读的栈指针须是模式的栈宽
+    if d.stack != 0 && flags.uses.iter().any(|(c, n)| *n == 4 && matches!(c, Opnd::R(w) if *w != d.stack)) {
+        return p.fail(format!("{op}: 内存没写宽度，按模式取 {} 位的", d.stack));
+    }
     let mut v = Vals { zero: d.ext.zero, rc: d.ext.rc, dfv: d.ext.dfv, enc: EncVariant::of(&d), ..Vals::default() };
     let mut written = Vec::new();
     for (i, role) in roles.iter().enumerate() {

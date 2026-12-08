@@ -615,7 +615,9 @@ def row_of(r):
     # 只靠操作位宽区分、汇编写法一样的行（`push 1000`、`push cs`）：llvm-mc 取哪种，另一种记 `{alt}`
     kinds_only = {k for _, k, _ in ops}
     o16 = opsize == "OpSize16"
-    alt = mn in ("lcall", "ljmp") and kinds_only == {"I"} and o16 or mn in ("push", "pop", "pushf", "popf") and (
+    # `ret imm16` / `retf imm16`：16 位模式里 llvm-mc 也取 32 位的（`66 C2`）；
+    # 远调用 / 远跳转的内存形式 Intel 写 `call` / `jmp`（同近的，llvm-mc 取近的）
+    alt = (mn in ("ret", "retf") and kinds_only == {"I"} and o16) or (r["name"] in ("FARCALL32m", "FARJMP32m")) or mn in ("push", "pop", "pushf", "popf") and (
         (kinds_only == {"I"} and o16) or (kinds_only <= {"F"} and ops and ops[0][2] in ("cs", "ds", "es", "fs", "gs", "ss") and not o16) or (not ops and not o16)
     )
     return {
@@ -1001,6 +1003,9 @@ def main():
             if x["mn"] in LOCKABLE and x["en"].startswith("M") and x["esc"] == "EncNormal":
                 rows.append(dict(x, col="F0 " + x["col"], rep="lock", name=x["name"] + "_lock"))
             # 64 位模式里 `pushf` / `popf` 即 `pushfq` / `popfq`（llvm-mc 的别名）；16 位的那条只在 32 位模式
+            # 32 位远调用 / 远跳转的内存形式也写 `lcall` / `ljmp`
+            if x["name"] in ("FARCALL32m", "FARJMP32m"):
+                rows.append(dict(x, mn="l" + x["mn"], alt=False, name=x["name"] + "_l"))
             if x["mn"] in ("pushfq", "popfq"):
                 rows.append(dict(x, asm_mn=x["mn"][:-1], name=x["name"] + "_alias"))
             if x["mn"] in ("pushf", "popf"):
