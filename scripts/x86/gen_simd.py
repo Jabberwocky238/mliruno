@@ -340,7 +340,7 @@ def row_of(r):
     xop = enc == "EncXOP"
     if xop:
         enc = "EncVEX"
-    if (xop != r["OpMap"].startswith("XOP")) or enc not in ("EncNormal", "EncVEX", "EncEVEX") or r.get("hasEVEX_U") or (r.get("hasEVEX_NF") and enc != "EncEVEX") or r.get("AdSize") not in ("AdSizeX", "AdSize32", "AdSize64", "AdSize16"):
+    if (xop != r["OpMap"].startswith("XOP")) or enc not in ("EncNormal", "EncVEX", "EncEVEX") or (r.get("hasEVEX_U") and enc != "EncEVEX") or (r.get("hasEVEX_NF") and enc != "EncEVEX") or r.get("AdSize") not in ("AdSizeX", "AdSize32", "AdSize64", "AdSize16"):
         return None
     opsize = r.get("OpSize")
     if opsize not in ("OpSizeFixed", "OpSize32", "OpSize16") or (opsize == "OpSize16" and enc != "EncNormal"):
@@ -554,6 +554,9 @@ def row_of(r):
             parts.append("ND")
         if nf:
             parts.append("NF")
+        # AVX10.2 的 256 位 `{sae}`：EVEX.U = 0
+        if r.get("hasEVEX_U"):
+            parts.append("U0")
         if enc == "EncVEX" and r["OpMap"] in ("T_MAP5", "T_MAP6"):
             return None
         col = (["67"] if adsize == "AdSize32" else []) + [".".join(parts), "%02X" % opc]

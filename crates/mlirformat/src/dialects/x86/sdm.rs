@@ -145,10 +145,12 @@ pub(super) struct Vx {
     pub(super) nf: bool,
     /// APX `ccmp` / `ctest` 的源条件码（EVEX.V̄' 与 aaa 的 4 位；mcfmt `SC0`..`SC15`）；dfv 在 vvvv
     pub(super) scc: Option<u8>,
+    /// AVX10.2 的 EVEX.U = 0（256 位的 `{sae}` / 舍入，mcfmt `U0`）：P1 第 2 位编 0
+    pub(super) u0: bool,
 }
 
 /// 传统编码的行
-pub(super) const LEGACY: Vx = Vx { esc: Esc::Legacy, l: None, pp: 0, map: 0, w: None, nd: false, nf: false, scc: None };
+pub(super) const LEGACY: Vx = Vx { esc: Esc::Legacy, l: None, pp: 0, map: 0, w: None, nd: false, nf: false, scc: None, u0: false };
 
 /// Instruction 列里一个操作数的种类（行里写的；实参里另有 [`Opnd::B`]）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -786,6 +788,13 @@ fn bytes(r: &Row, a: &Args, op: &str) -> Result<(Vec<u8>, Vec<Pending>), PrintEr
     };
     if r.vx.esc != Esc::Legacy {
         let (mut b, fixup) = raw(r, a, op)?.encode(op)?;
+        // EVEX.U = 0：P1（62 之后第 2 个字节）的第 2 位
+        if r.vx.u0
+            && let Some(i) = b.iter().position(|x| *x == 0x62)
+            && let Some(p1) = b.get_mut(i + 2)
+        {
+            *p1 &= !4;
+        }
         // 段超越在最前（`64 C5 ..`）
         let seg = match arg(r, a, Slot::Rm) {
             Some(Arg::Mem(m)) => m.seg_prefix(),

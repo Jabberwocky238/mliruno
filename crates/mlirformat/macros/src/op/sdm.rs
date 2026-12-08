@@ -69,6 +69,8 @@ struct Vx {
     /// APX：EVEX.ND（新目的寄存器在 vvvv）、EVEX.NF（不写标志）
     nd: bool,
     nf: bool,
+    /// `U0`：EVEX.U = 0（AVX10.2 的 256 位 `{sae}`）
+    u0: bool,
     /// APX `ccmp` / `ctest` 的源条件码（`SC0`..`SC15`）
     scc: Option<u8>,
 }
@@ -225,7 +227,7 @@ fn vex_spec(t: &str) -> Result<Vx, String> {
         Some("EVEX") => (Esc::Evex, false),
         _ => return Err(format!("mcfmt: `{t}` 应以 VEX / XOP / EVEX 开头")),
     };
-    let mut v = Vx { esc, l: None, pp: 0, map: 0, w: None, nd: false, nf: false, scc: None };
+    let mut v = Vx { esc, l: None, pp: 0, map: 0, w: None, nd: false, nf: false, scc: None, u0: false };
     let mut has_l = false;
     for p in parts {
         match p {
@@ -244,6 +246,7 @@ fn vex_spec(t: &str) -> Result<Vx, String> {
             "MAP7" => v.map = 7,
             "ND" if esc == Esc::Evex => v.nd = true,
             "NF" if esc == Esc::Evex => v.nf = true,
+            "U0" if esc == Esc::Evex => v.u0 = true,
             p if esc == Esc::Evex && p.strip_prefix("SC").and_then(|n| n.parse::<u8>().ok()).is_some_and(|n| n < 16) => v.scc = p[2..].parse().ok(),
             "MAP5" => v.map = 5,
             "MAP6" => v.map = 6,
@@ -393,7 +396,7 @@ fn row(src: &str, default_en: &Option<Vec<Slot>>) -> Result<Row, String> {
     // `B8+ rd` 与 `B8+rd` 同
     let norm = s.replace("+ ", "+");
     let toks: Vec<&str> = norm.split_whitespace().collect();
-    let legacy = Vx { esc: Esc::Legacy, l: None, pp: 0, map: 0, w: None, nd: false, nf: false, scc: None };
+    let legacy = Vx { esc: Esc::Legacy, l: None, pp: 0, map: 0, w: None, nd: false, nf: false, scc: None, u0: false };
     let mut r = Row { size, prefix: Vec::new(), w: false, opcode: Vec::new(), plus: Plus::None, reg: RegField::None, imm: Imm::None, en, vx: legacy, is4: false, ne64: false, a16: false, rex2: false, suffix: None, osz: if matches!(size, 16 | 32) { size } else { 0 } };
     let mut i = 0;
     // `67 EVEX....`：地址宽度由寄存器定（APX 的 `enqcmd` / `movdir64b`）；`67` 由内存操作数的 32 位寻址带出
@@ -533,7 +536,7 @@ fn vex_patterns(r: &Row, reg_form: bool, free_l: bool) -> Vec<(u64, u64)> {
         Esc::Evex => {
             let (l2m, l2v) = if free_l || lmask == 0 { (0, 0) } else { (0x60, lval << 5) };
             // P0 第 3 位是 APX 的 B4，不约束；P1 第 2 位：寄存器形式为 1；内存形式是 APX 的 X̄4（变址第 4 位），不约束
-            let (um, uv) = if reg_form { (0x07, 0x04) } else { (0x03, 0) };
+            let (um, uv) = if reg_form { (0x07, if v.u0 { 0 } else { 0x04 }) } else { (0x03, 0) };
             vec![pack(&[(0xFF, 0x62), (0x07, v.map), (um | wmask, uv | v.pp | wval), (l2m, l2v), op, modrm])]
         }
         _ => {
@@ -687,12 +690,12 @@ fn row_tokens(r: &Row, asm: Option<&AsmRow>, n: u8) -> TokenStream {
                 None => quote!(None),
             };
             let (pp, map) = (r.vx.pp, r.vx.map);
-            let (nd, nf) = (r.vx.nd, r.vx.nf);
+            let (nd, nf, u0) = (r.vx.nd, r.vx.nf, r.vx.u0);
             let scc = match r.vx.scc {
                 Some(c) => quote!(Some(#c)),
                 None => quote!(None),
             };
-            quote!(super::sdm::Vx { esc: super::sdm::Esc::#esc, l: #l, pp: #pp, map: #map, w: #w, nd: #nd, nf: #nf, scc: #scc })
+            quote!(super::sdm::Vx { esc: super::sdm::Esc::#esc, l: #l, pp: #pp, map: #map, w: #w, nd: #nd, nf: #nf, scc: #scc, u0: #u0 })
         }
     };
     let (mnemonic, deco) = asm.map_or((String::new(), 0), |a| (a.mnemonic.clone(), a.deco));
