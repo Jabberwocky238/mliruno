@@ -328,3 +328,80 @@ fn amx_sibmem() {
     let nr = n.create_region();
     assert!(ds.parse_mc("x86", &ctx, &mut n, nr, &[0xC4, 0xE2, 0x7B, 0x4B, 0x08]).is_err());
 }
+
+/// 整段汇编编码，再把编码读回、重新编码与打印再读入，字节都不变（`ds` 已按模式建好）
+fn check_long_tail(ds: &Dialects, src: &str, expect: &[u8]) {
+    let ctx = Context::new();
+    let mut ssa = SsaCfg::new();
+    let r = in_func(&mut ssa, |s, r| {
+        ds.parse_asm("x86", &ctx, s, r, src).unwrap_or_else(|e| panic!("{e}"));
+    });
+    assert_eq!(mc_bytes(ds, &ctx, &ssa, r), expect);
+    let text = ds.print_asm(&ctx, &ssa, r).unwrap();
+    let mut again = SsaCfg::new();
+    let ar = in_func(&mut again, |s, r| {
+        ds.parse_asm("x86", &ctx, s, r, &text).unwrap_or_else(|e| panic!("{e}\n{text}"));
+    });
+    assert_eq!(mc_bytes(ds, &ctx, &again, ar), expect, "{text}");
+    let mut m = SsaCfg::new();
+    let mr = in_func(&mut m, |s, r| {
+        ds.parse_mc("x86", &ctx, s, r, expect).unwrap_or_else(|e| panic!("{e}"));
+    });
+    assert_eq!(mc_bytes(ds, &ctx, &m, mr), expect);
+}
+
+#[test]
+fn long_tail_64() {
+    // 两个立即数、写死 ModRM 的 4 字节 opcode、别名、同一寄存器两种位宽、EVEX.U = 0、间接调用 / 跳转、远返回、落单的前缀
+    let src = "enter 31438, 127\nextrq xmm0, 3, 2\ninsertq xmm0, xmm1, 5, 6\nhreset 1\nxstorerng\n\
+               cmpbexadd dword ptr [r8 + 4*rax + 291], ecx, eax\nvpgatherqd ymm11 {k1}, dword ptr [r14 + 8*zmm11]\n\
+               vbroadcastss zmm18 {k2}, xmm18\nmovsx ax, al\nvcvttps2qqs ymm22 {k7} {z}, xmm23, {sae}\n\
+               call qword ptr [rax]\nnotrack call qword ptr [rax]\nretfq 8\nlock\nrep\nrex64\njmp qword ptr [rax + 8]\n";
+    let expect: Vec<u8> = [
+        &[0xC8, 0xCE, 0x7A, 0x7F][..],
+        &[0x66, 0x0F, 0x78, 0xC0, 0x03, 0x02],
+        &[0xF2, 0x0F, 0x78, 0xC1, 0x05, 0x06],
+        &[0xF3, 0x0F, 0x3A, 0xF0, 0xC0, 0x01],
+        &[0x0F, 0xA7, 0xC0],
+        &[0xC4, 0xC2, 0x79, 0xE6, 0x8C, 0x80, 0x23, 0x01, 0x00, 0x00],
+        &[0x62, 0x12, 0x7D, 0x49, 0x91, 0x1C, 0xDE],
+        &[0x62, 0xA2, 0x7D, 0x4A, 0x18, 0xD2],
+        &[0x66, 0x0F, 0xBE, 0xC0],
+        &[0x62, 0xA5, 0x79, 0x9F, 0x6D, 0xF7],
+        &[0xFF, 0x10],
+        &[0x3E, 0xFF, 0x10],
+        &[0x48, 0xCA, 0x08, 0x00],
+        &[0xF0],
+        &[0xF3],
+        &[0x48],
+        &[0xFF, 0x60, 0x08],
+    ]
+    .concat();
+    check_long_tail(&dialects(), src, &expect);
+}
+
+#[test]
+fn long_tail_32() {
+    // 32 位模式：内存不写宽度取 32 位、远调用、16 位寻址的行、落单的 data16
+    let src = "call dword ptr [ebx]\nnotrack call ecx\nlcall 2, 4660\nlcall [32493]\nret 8\n\
+               enqcmd di, zmmword ptr [bx + di]\numonitor ax\npopcnt ax, word ptr [eax + 4096]\ndata16\niretd\n";
+    let expect: Vec<u8> = [
+        &[0xFF, 0x13][..],
+        &[0x3E, 0xFF, 0xD1],
+        &[0x9A, 0x34, 0x12, 0x00, 0x00, 0x02, 0x00],
+        &[0xFF, 0x1D, 0xED, 0x7E, 0x00, 0x00],
+        &[0xC2, 0x08, 0x00],
+        &[0x67, 0xF2, 0x0F, 0x38, 0xF8, 0x39],
+        &[0x67, 0xF3, 0x0F, 0xAE, 0xF0],
+        &[0x66, 0xF3, 0x0F, 0xB8, 0x80, 0x00, 0x10, 0x00, 0x00],
+        &[0x66],
+        &[0xCF],
+    ]
+    .concat();
+    let mut d = Dialects::new();
+    d.add(X86::i386());
+    let mut f = FuncDialect::default();
+    f.register_op::<FuncOp>();
+    d.add(f);
+    check_long_tail(&d, src, &expect);
+}

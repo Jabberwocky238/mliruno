@@ -1003,6 +1003,9 @@ def main():
             if x["mn"] in LOCKABLE and x["en"].startswith("M") and x["esc"] == "EncNormal":
                 rows.append(dict(x, col="F0 " + x["col"], rep="lock", name=x["name"] + "_lock"))
             # 64 位模式里 `pushf` / `popf` 即 `pushfq` / `popfq`（llvm-mc 的别名）；16 位的那条只在 32 位模式
+            # 间接调用 / 跳转另有 `notrack`（3E，CET 不查落点）的写法
+            if r["name"] in ("CALL16m", "CALL16r", "CALL32m", "CALL32r", "CALL64m", "CALL64r", "JMP16m", "JMP16r", "JMP32m", "JMP32r", "JMP64m", "JMP64r"):
+                rows.append(dict(x, col="3E " + x["col"], rep="notrack", name=x["name"] + "_notrack"))
             # 32 位远调用 / 远跳转的内存形式也写 `lcall` / `ljmp`
             if x["name"] in ("FARCALL32m", "FARJMP32m"):
                 rows.append(dict(x, mn="l" + x["mn"], alt=False, name=x["name"] + "_l"))

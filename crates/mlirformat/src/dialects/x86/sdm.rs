@@ -754,7 +754,7 @@ pub(super) fn choose(rows: &[Row], a: &Args, op: &str) -> Result<usize, PrintErr
     }
     // 能用 VEX 就不用 EVEX（同 llvm-mc，哪怕 EVEX 的 disp8*N 更短）；再比总长；等长时取立即数更短的行
     // （同 LLVM：`66 83 /0 ib` 优先于 `66 05 iw`）
-    let mut best: Option<(usize, (bool, bool, usize, usize))> = None;
+    let mut best: Option<(usize, (bool, bool, bool, usize, usize))> = None;
     // 强制的行（`{vex}` / `{evex}`）排在最后：只有它们能用时（APX 的 `{evex} div` 这种全是强制行的 op）才取
     let forced_only = !rows.iter().any(|r| r.deco & FORCE == 0 && usable(r, a));
     for (i, r) in rows.iter().enumerate() {
@@ -763,7 +763,9 @@ pub(super) fn choose(rows: &[Row], a: &Args, op: &str) -> Result<usize, PrintErr
         }
         // 编不出（如 VEX 行遇上 16 号以上的寄存器）就不用这行
         let Ok((b, _)) = bytes(r, a, op) else { continue };
-        let key = (r.vx.esc == Esc::Evex, r.deco & ALT != 0, b.len(), r.imm.len());
+        // 操作数宽度与模式不符（要 `66` 翻转）的行排后（`lcall seg, off` 在 32 位模式取 32 位的，同 llvm-mc）
+        let osz_off = r.osz != 0 && r.osz != if a.m16 { 16 } else { 32 };
+        let key = (r.vx.esc == Esc::Evex, r.deco & ALT != 0, osz_off, b.len(), r.imm.len());
         if best.is_none_or(|(_, m)| key < m) {
             best = Some((i, key));
         }
@@ -1387,8 +1389,19 @@ pub(super) fn decode(rows: &[Row], p: &McCursor<'_>, op: &str) -> Result<Decoded
         }
         b.push(x);
     }
-    for (i, r) in rows.iter().enumerate() {
-        let Some((mut ops, cc, ext, len)) = read_row(r, &b, &mode, a67) else { continue };
+    // `notrack`（3E）的行：3E 是行的前缀，不是段超越
+    let with_3e: Vec<u8> = if seg == Some(3) { core::iter::once(0x3E).chain(b.iter().copied()).collect() } else { Vec::new() };
+    // 有 3E 时先试 `notrack` 的行（同 llvm-mc：间接调用 / 跳转前的 3E 读成 notrack，不是 `ds:`）
+    let is_notrack = |r: &Row| r.prefix.contains(&0x3E) || r.opcode.first() == Some(&0x3E);
+    let order = rows.iter().enumerate().filter(|(_, r)| seg == Some(3) && is_notrack(r)).chain(rows.iter().enumerate().filter(|(_, r)| !(seg == Some(3) && is_notrack(r))));
+    for (i, r) in order {
+        let notrack = is_notrack(r);
+        if notrack && seg != Some(3) {
+            continue;
+        }
+        let (src, seg) = if notrack { (&with_3e, None) } else { (&b, seg) };
+        let Some((mut ops, cc, ext, len)) = read_row(r, src, &mode, a67) else { continue };
+        let len = if notrack { len - 1 } else { len };
         if let Some(s) = seg {
             // r/m 的内存，或串指令的源
             let at = r.en.iter().position(|x| matches!(x, Slot::Rm | Slot::Moffs)).or_else(|| r.en.iter().zip(r.ops).position(|(x, c)| *x == Slot::Str && matches!(c, Opnd::Str(_, false))));
@@ -1635,6 +1648,7 @@ pub(super) fn asm_parse(rows: &[Row], p: &mut AsmCursor<'_>, op: &str) -> Result
         "rep" | "repe" | "repz" => format!("rep {}", p.word()?),
         "repne" | "repnz" => format!("repne {}", p.word()?),
         "lock" => format!("lock {}", p.word()?),
+        "notrack" => format!("notrack {}", p.word()?),
         w => String::from(w),
     };
     let mn = mn.as_str();

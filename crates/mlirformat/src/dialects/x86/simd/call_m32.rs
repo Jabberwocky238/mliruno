@@ -13,8 +13,8 @@ use crate::{ParseError, PrintError, SsaCfg, mlir};
 #[mlir::op(
     "x86.call_m32",
     generic_only,
-    mcfmt = "FF /2 o32 N.E. | FF /3 o32",
-    asmfmt = "call m32 | {alt} call m",
+    mcfmt = "FF /2 o32 N.E. | 3E FF /2 o32 N.E. | FF /3 o32",
+    asmfmt = "call m32 | notrack call m32 | {alt} call m",
     op_en = "M",
     traits(AttrSizedOperandSegments)
 )]

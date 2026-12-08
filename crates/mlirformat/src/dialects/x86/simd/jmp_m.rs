@@ -11,8 +11,8 @@ use crate::{ParseError, PrintError, SsaCfg, mlir};
 #[mlir::op(
     "x86.jmp_m",
     generic_only,
-    mcfmt = "FF /5 o32 | 66 FF /4 o16 N.E. | FF /4 o32 N.E. | FF /4",
-    asmfmt = "{alt} jmp m | jmp m16 | jmp m32 | jmp m64",
+    mcfmt = "FF /5 o32 | 66 FF /4 o16 N.E. | 3E 66 FF /4 o16 N.E. | FF /4 o32 N.E. | 3E FF /4 o32 N.E. | FF /4 | 3E FF /4",
+    asmfmt = "{alt} jmp m | jmp m16 | notrack jmp m16 | jmp m32 | notrack jmp m32 | jmp m64 | notrack jmp m64",
     op_en = "M",
     traits(AttrSizedOperandSegments, IsTerminator)
 )]

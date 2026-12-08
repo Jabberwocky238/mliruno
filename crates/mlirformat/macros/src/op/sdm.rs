@@ -337,7 +337,7 @@ fn asm_row(src: &str) -> Result<AsmRow, String> {
     let (mut mn, mut rest) = src.split_once(char::is_whitespace).unwrap_or((src, ""));
     // `rep` / `repne` / `lock` 前缀连同后面的助记符算作助记符（SDM 的 `REP MOVS`）
     let joined;
-    if matches!(mn, "rep" | "repne" | "lock") {
+    if matches!(mn, "rep" | "repne" | "lock" | "notrack") {
         let (m2, r2) = rest.trim_start().split_once(char::is_whitespace).unwrap_or((rest.trim_start(), ""));
         joined = format!("{mn} {m2}");
         (mn, rest) = (&joined, r2);
