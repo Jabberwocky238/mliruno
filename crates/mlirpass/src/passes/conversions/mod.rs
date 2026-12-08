@@ -53,7 +53,7 @@ pub use expand_strided_metadata::ExpandStridedMetadata;
 pub use func_to_llvm::FuncToLlvm;
 pub use index_to_llvm::IndexToLlvm;
 pub use llvm_to_aarch64::LlvmToAarch64;
-pub use llvm_to_riscv::LlvmToRiscv;
+pub use llvm_to_riscv::{FloatAbi as RiscvFloatAbi, LlvmToRiscv};
 pub use math_to_libm::MathToLibm;
 pub use math_to_llvm::MathToLlvm;
 pub use memref_to_llvm::MemRefToLlvm;
@@ -491,6 +491,44 @@ impl Cast {
             at,
         );
         rw.ssa().op(c).result(0)
+    }
+
+    /// `v` 拆成 `to` 这几个类型的值（一转多，如 RV32 的 `i64` 拆成一对寄存器）：`v` 本身是从这几个类型合来的，
+    /// 取合之前的值；已有同样的拆分就复用；否则紧跟 `v` 的定义插转换
+    pub(super) fn to_many(rw: &mut Rewriter<'_, '_>, v: ValueId, to: &[Type<'static>], before: OpId) -> Vec<ValueId> {
+        if let Some(c) = rw.ssa().value(v).defining::<UnrealizedConversionCast>()
+            && c.inputs.len() == to.len()
+            && c.inputs.iter().zip(to).all(|(&i, t)| *rw.ssa().value(i).ty() == *t)
+        {
+            return c.inputs;
+        }
+        let (at, mut next) = match rw.ssa().value(v).def() {
+            Def::Result(d, _) => (At::After(d), rw.ssa().op(d).next()),
+            Def::Arg(b, _) => (At::Start(b), rw.ssa().block(b).first_op()),
+            Def::Forward => (At::Before(before), None),
+        };
+        while let Some(o) = next {
+            let Some(c) = rw.ssa().op(o).get::<UnrealizedConversionCast>() else { break };
+            if c.inputs[..] == [v] && c.outputs[..] == *to {
+                return rw.ssa().op(o).results().to_vec();
+            }
+            next = rw.ssa().op(o).next();
+        }
+        let c = rw.create_at(&UnrealizedConversionCast { inputs: alloc::vec![v], outputs: to.to_vec(), ..Default::default() }, at);
+        rw.ssa().op(c).results().to_vec()
+    }
+
+    /// 用几个转换后的值 `parts`（合起来是一个值，如 RV32 的 `i64` 的低半、高半）替换单结果 op `root` 并删掉它
+    pub(super) fn replace_many(rw: &mut Rewriter<'_, '_>, root: OpId, parts: &[ValueId]) {
+        let old = rw.ssa().op(root).result(0);
+        if !rw.ssa().value(old).has_uses() {
+            rw.erase(root);
+            return;
+        }
+        let ty = rw.ssa().value(old).ty().clone().into_static();
+        let c = rw.create(&UnrealizedConversionCast { inputs: parts.to_vec(), outputs: alloc::vec![ty], ..Default::default() }, root);
+        let v = rw.ssa().op(c).result(0);
+        rw.replace(root, &[v]);
     }
 
     /// 源 op 的操作数 `v` 换成转换后的类型

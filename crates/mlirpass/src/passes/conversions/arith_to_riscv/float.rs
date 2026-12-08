@@ -7,12 +7,11 @@
 
 use core::marker::PhantomData;
 
-use mlircontext::{OpId, ValueId};
+use mlircontext::OpId;
 use mlirformat::dialects::llvm::FCmpPredicate;
-use mlirformat::dialects::{arith, riscv};
+use mlirformat::dialects::arith;
 
-use super::super::Cast;
-use super::super::llvm_to_riscv::{Class, Emit, FBin, bitcast, fbinary, fcmp, fneg, fp_resize, fp_to_int, int_to_fp, select_value};
+use super::super::llvm_to_riscv::{FBin, MinMax, bitcast, fbinary, fcmp, fmin_max, fneg, fp_resize, fp_to_int, int_to_fp};
 use crate::{Rewriter, Rule, RuleTable};
 
 /// 浮点二元运算的规则：根是 `T`
@@ -105,44 +104,6 @@ impl<'a> Rule<'a> for CmpF {
     }
 }
 
-/// 最小 / 最大的种类
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum MinMax {
-    /// `minnumf` / `maxnumf`：NaN 让给另一边
-    Num,
-    /// `minimumf` / `maximumf`：NaN 传下去
-    Imum,
-}
-
-/// 浮点最小 / 最大（`max` 为最大）：转换并替换 `op`
-fn min_max(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, k: MinMax, max: bool, lhs: ValueId, rhs: ValueId, res: &mlircontext::Type<'_>) -> bool {
-    let Some(c @ (Class::F32 | Class::F64)) = Class::of_xlen(res, xlen) else { return false };
-    let double = c == Class::F64;
-    let mut e = Emit::with_xlen(rw, op, xlen);
-    let (Some(a), Some(b)) = (e.get(lhs), e.get(rhs)) else { return false };
-    let (rs1, rs2) = (a, b);
-    let m = match (double, max) {
-        (false, false) => e.v(&riscv::FminS { rs1, rs2, ..Default::default() }),
-        (false, true) => e.v(&riscv::FmaxS { rs1, rs2, ..Default::default() }),
-        (true, false) => e.v(&riscv::FminD { rs1, rs2, ..Default::default() }),
-        (true, true) => e.v(&riscv::FmaxD { rs1, rs2, ..Default::default() }),
-    };
-    let v = match k {
-        MinMax::Num => m,
-        MinMax::Imum => {
-            let (oa, ob, nan) = if double {
-                (e.v(&riscv::FeqD { rs1: a, rs2: a, ..Default::default() }), e.v(&riscv::FeqD { rs1: b, rs2: b, ..Default::default() }), e.v(&riscv::FaddD { rs1, rs2, ..Default::default() }))
-            } else {
-                (e.v(&riscv::FeqS { rs1: a, rs2: a, ..Default::default() }), e.v(&riscv::FeqS { rs1: b, rs2: b, ..Default::default() }), e.v(&riscv::FaddS { rs1, rs2, ..Default::default() }))
-            };
-            let ord = e.and(oa, ob);
-            select_value(&mut e, c, ord, m, nan)
-        }
-    };
-    Cast::replace(e.rw, op, &[v]);
-    true
-}
-
 /// 浮点最小 / 最大的规则：根是 `T`
 struct FMinMax<T> {
     k: MinMax,
@@ -161,7 +122,7 @@ impl<'a> Rule<'a> for FMinMax<arith::MinNumF> {
     type Root = arith::MinNumF;
 
     fn rewrite(&self, r: &arith::MinNumF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        min_max(rw, op, self.xlen, self.k, self.max, r.lhs, r.rhs, &r.result)
+        fmin_max(rw, op, self.xlen, self.k, self.max, r.lhs, r.rhs, &r.result)
     }
 }
 
@@ -169,7 +130,7 @@ impl<'a> Rule<'a> for FMinMax<arith::MaxNumF> {
     type Root = arith::MaxNumF;
 
     fn rewrite(&self, r: &arith::MaxNumF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        min_max(rw, op, self.xlen, self.k, self.max, r.lhs, r.rhs, &r.result)
+        fmin_max(rw, op, self.xlen, self.k, self.max, r.lhs, r.rhs, &r.result)
     }
 }
 
@@ -177,7 +138,7 @@ impl<'a> Rule<'a> for FMinMax<arith::MinimumF> {
     type Root = arith::MinimumF;
 
     fn rewrite(&self, r: &arith::MinimumF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        min_max(rw, op, self.xlen, self.k, self.max, r.lhs, r.rhs, &r.result)
+        fmin_max(rw, op, self.xlen, self.k, self.max, r.lhs, r.rhs, &r.result)
     }
 }
 
@@ -185,7 +146,7 @@ impl<'a> Rule<'a> for FMinMax<arith::MaximumF> {
     type Root = arith::MaximumF;
 
     fn rewrite(&self, r: &arith::MaximumF, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        min_max(rw, op, self.xlen, self.k, self.max, r.lhs, r.rhs, &r.result)
+        fmin_max(rw, op, self.xlen, self.k, self.max, r.lhs, r.rhs, &r.result)
     }
 }
 

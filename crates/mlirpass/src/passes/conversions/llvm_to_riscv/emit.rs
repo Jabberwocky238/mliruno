@@ -6,6 +6,10 @@
 //!
 //! XLEN 由 [`Emit`] 带着（[`Emit::new`] 为 RV64，[`Emit::with_xlen`] 指定）：RV32 没有 `*w` 指令，立即数移位用
 //! `*_rv32`，比 32 位宽的整数放不进寄存器（[`Class::of_xlen`] 为 `None`）。
+//!
+//! 两倍 XLEN 宽的整数（RV32 的 `i64`、RV64 的 `i128`，见 [`wide`]）放在一对寄存器里：低半、高半（[`Emit::pair`]）。
+//! 转换后的值是 `builtin.unrealized_conversion_cast (低, 高) -> iN`；块参数、实参、返回值都按两个寄存器排
+//! （[`Class::parts`]）。
 
 use mlircontext::{Dim, FloatKind, Op, OpId, ShapedKind, Type, ValueId};
 use mlirformat::dialects::riscv::{self, Fpr, Gpr, Hi20, Lo12, Symbol};
@@ -54,6 +58,14 @@ impl Class {
         }
     }
 
+    /// 类型 `t` 的值占的各个寄存器：放得下的一个；两倍 XLEN 宽的整数两个（低半、高半，见 [`wide`]）
+    pub(in super::super) fn parts(t: &Type<'_>, xlen: u32) -> Option<alloc::vec::Vec<Self>> {
+        match Self::of_xlen(t, xlen) {
+            Some(c) => Some(alloc::vec![c]),
+            None => wide(t, xlen).map(|_| alloc::vec![Self::X(xlen), Self::X(xlen)]),
+        }
+    }
+
     /// 虚拟寄存器类型
     pub(in super::super) fn virt(self) -> Type<'static> {
         match self {
@@ -71,9 +83,22 @@ impl Class {
     }
 }
 
+/// 两倍 XLEN 宽的整数（RV32 的 `i64`、RV64 的 `i128`）：放在一对寄存器里，返回位宽；其余为 `None`
+pub(in super::super) fn wide(t: &Type<'_>, xlen: u32) -> Option<u32> {
+    match t {
+        Type::Integer { width, .. } if *width == 2 * xlen => Some(*width),
+        _ => None,
+    }
+}
+
 /// 12 位有符号立即数放得下
 pub(in super::super) const fn fits12(v: i64) -> bool {
     -2048 <= v && v < 2048
+}
+
+/// `v` 的低 `w` 位（`w` ≤ 64）按有符号数读
+const fn normalize128(v: i128, w: u32) -> i64 {
+    ((v << (128 - w)) >> (128 - w)) as i64
 }
 
 /// 往被转换的 op 前插指令
@@ -124,6 +149,68 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
     pub(in super::super) fn get(&mut self, v: ValueId) -> Option<ValueId> {
         let c = self.class(self.rw.ssa().value(v).ty())?;
         Some(Cast::to(self.rw, v, &c.virt(), self.at))
+    }
+
+    /// 值 `v` 占的各个寄存器里的值（见 [`Class::parts`]）
+    pub(in super::super) fn parts(&mut self, v: ValueId) -> Option<alloc::vec::Vec<ValueId>> {
+        if self.class(self.rw.ssa().value(v).ty()).is_some() {
+            return Some(alloc::vec![self.get(v)?]);
+        }
+        let (lo, hi) = self.pair(v)?;
+        Some(alloc::vec![lo, hi])
+    }
+
+    /// 两倍 XLEN 宽的整数 `v`（见 [`wide`]）的（低半，高半）：常量直接放进寄存器；已转换的取转换前的一对值；
+    /// 否则插一个一转二的转换（定义 `v` 的 op 转换后由 `ReconcileUnrealizedCasts` 接上）
+    pub(in super::super) fn pair(&mut self, v: ValueId) -> Option<(ValueId, ValueId)> {
+        wide(self.rw.ssa().value(v).ty(), self.xlen)?;
+        if let Some(k) = self.const_wide(v) {
+            let x = self.xlen;
+            let (lo, hi) = (normalize128(k, x), normalize128(k >> x, x));
+            let lo = if lo == 0 { self.zero() } else { self.li(lo) };
+            let hi = if hi == 0 { self.zero() } else { self.li(hi) };
+            return Some((lo, hi));
+        }
+        let g: Type<'static> = Gpr::default().into();
+        let at = self.at;
+        let p = Cast::to_many(self.rw, v, &[g.clone(), g], at);
+        Some((p[0], p[1]))
+    }
+
+    /// 值 `v` 若是两倍 XLEN 宽的整数常量（`llvm.mlir.constant` / `arith.constant`），它的值
+    pub(in super::super) fn const_wide(&self, v: ValueId) -> Option<i128> {
+        let ssa = self.rw.ssa();
+        let value = if let Some(c) = ssa.value(v).defining::<llvm::ConstantOp>() {
+            c.value
+        } else if let Some(c) = ssa.value(v).defining::<arith::Constant>() {
+            c.value
+        } else {
+            return None;
+        };
+        let w = wide(ssa.value(v).ty(), self.xlen)?;
+        let mlircontext::Attribute::Int { lit, .. } = &value else { return None };
+        let lit = lit.trim();
+        let k = match lit.strip_prefix("0x").or_else(|| lit.strip_prefix("0X")) {
+            Some(h) => u128::from_str_radix(h, 16).ok()? as i128,
+            None => match lit.strip_prefix('-') {
+                Some(d) => (d.parse::<u128>().ok()? as i128).wrapping_neg(),
+                None => lit.parse::<u128>().ok()? as i128,
+            },
+        };
+        Some(if w >= 128 { k } else { (k << (128 - w)) >> (128 - w) })
+    }
+
+    /// 两倍 XLEN 宽的结果（低半 `lo`、高半 `hi`）替换单结果 op `op`。物理寄存器里的半（`x0` …）先拷到虚拟
+    /// 寄存器：先于定义建的一转二转换（见 [`Emit::pair`]）是按虚拟寄存器类型建的，类型对上才能接上
+    pub(in super::super) fn replace_pair(&mut self, op: OpId, lo: ValueId, hi: ValueId) {
+        let virt: Type<'static> = Gpr::default().into();
+        let mut parts = [lo, hi];
+        for p in &mut parts {
+            if *self.rw.ssa().value(*p).ty() != virt {
+                *p = self.mv_to(*p, Gpr::default());
+            }
+        }
+        Cast::replace_many(self.rw, op, &parts);
     }
 
     /// 值 `v` 若是整数常量（`llvm.mlir.constant`、`arith.constant`、`index.constant`、`index.bool.constant`），
@@ -234,6 +321,22 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
 
     pub(in super::super) fn mul(&mut self, a: ValueId, b: ValueId) -> ValueId {
         self.v(&riscv::Mul { rs1: a, rs2: b, ..Default::default() })
+    }
+
+    pub(in super::super) fn mulhu(&mut self, a: ValueId, b: ValueId) -> ValueId {
+        self.v(&riscv::Mulhu { rs1: a, rs2: b, ..Default::default() })
+    }
+
+    pub(in super::super) fn sll(&mut self, a: ValueId, b: ValueId) -> ValueId {
+        self.v(&riscv::Sll { rs1: a, rs2: b, ..Default::default() })
+    }
+
+    pub(in super::super) fn srl(&mut self, a: ValueId, b: ValueId) -> ValueId {
+        self.v(&riscv::Srl { rs1: a, rs2: b, ..Default::default() })
+    }
+
+    pub(in super::super) fn sra(&mut self, a: ValueId, b: ValueId) -> ValueId {
+        self.v(&riscv::Sra { rs1: a, rs2: b, ..Default::default() })
     }
 
     pub(in super::super) fn slt(&mut self, a: ValueId, b: ValueId) -> ValueId {

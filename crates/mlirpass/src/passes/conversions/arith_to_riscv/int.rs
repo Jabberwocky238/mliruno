@@ -3,7 +3,7 @@
 //!
 //! 能对上 llvm op 的直接用 `llvm_to_riscv` 的部件（[`binary`]、[`icmp`] …，值的约定见那里的 `emit.rs`）；
 //! 其余的在这里展开成几条指令：
-//! - `min` / `max`：比较后用 [`select_value`] 选。
+//! - `min` / `max`：比较后选（[`min_max_value`]）。
 //! - `ceildivui`：`a == 0 ? 0 : (a - 1) / b + 1`；`ceildivsi` / `floordivsi`：先截断除，余数不为 0 且两边同号
 //!   （异号）时加一（减一）。
 //! - `addui_extended` / `subui_extended`：溢出位为 `sum <u a` / `a <u b`（符号扩展的值按无符号比较次序不变）。
@@ -16,7 +16,7 @@ use mlirformat::dialects::llvm::ICmpPredicate;
 use mlirformat::dialects::{arith, index, riscv};
 
 use super::super::Cast;
-use super::super::llvm_to_riscv::{Bin, Class, Emit, binary, constant, extend, fconstant, icmp, int_op, select, select_value, truncate};
+use super::super::llvm_to_riscv::{Bin, Class, Emit, binary, constant, extend, fconstant, icmp, int_op, min_max_value, select, truncate};
 use crate::{Rewriter, Rule, RuleTable};
 
 /// 二元运算的规则：根是 `T`，运算为 `k`，寄存器宽 `xlen`
@@ -260,24 +260,11 @@ fn expand(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, k: Expand, lhs: ValueI
     }
     let mut e = Emit::with_xlen(rw, op, xlen);
     let (Some(a), Some(b)) = (e.get(lhs), e.get(rhs)) else { return false };
-    let x = Class::X(w);
     let v = match k {
-        Expand::MinS => {
-            let lt = e.slt(a, b);
-            select_value(&mut e, x, lt, a, b)
-        }
-        Expand::MaxS => {
-            let lt = e.slt(a, b);
-            select_value(&mut e, x, lt, b, a)
-        }
-        Expand::MinU => {
-            let lt = e.sltu(a, b);
-            select_value(&mut e, x, lt, a, b)
-        }
-        Expand::MaxU => {
-            let lt = e.sltu(a, b);
-            select_value(&mut e, x, lt, b, a)
-        }
+        Expand::MinS => min_max_value(&mut e, true, false, w, a, b),
+        Expand::MaxS => min_max_value(&mut e, true, true, w, a, b),
+        Expand::MinU => min_max_value(&mut e, false, false, w, a, b),
+        Expand::MaxU => min_max_value(&mut e, false, true, w, a, b),
         Expand::CeilDivU => {
             let am1 = int_op(&mut e, Bin::Add, w, a, a, Some(-1));
             let q = int_op(&mut e, Bin::UDiv, w, am1, b, None);

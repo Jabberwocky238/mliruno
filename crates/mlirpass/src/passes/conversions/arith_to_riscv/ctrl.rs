@@ -15,7 +15,7 @@ use mlirformat::dialects::{arith, cf, func, index, riscv};
 
 use super::super::Cast;
 use super::super::llvm_lower::case_values;
-use super::super::llvm_to_riscv::{Class, Emit, Fused, br, call, cond_branch, fused_into_branch, ret, switch};
+use super::super::llvm_to_riscv::{Class, Conv, Emit, Fused, br, call, cond_branch, fused_into_branch, ret, switch};
 use super::int::{cmpi_predicate, index_predicate};
 use crate::{Rewriter, Rule, RuleTable};
 
@@ -93,36 +93,42 @@ impl<'a> Rule<'a> for Assert {
 
 /// func.return
 struct Return {
-    xlen: u32,
+    cc: Conv,
 }
 
 impl<'a> Rule<'a> for Return {
     type Root = func::Return;
 
     fn rewrite(&self, r: &func::Return, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        ret(rw, op, self.xlen, &r.operands)
+        ret(rw, op, self.cc, &r.operands)
     }
 }
 
 /// 调用：`target` 为符号名（`Ok`）或被调地址（`Err`），结果类型 `results`；转换并替换 `op`
-fn lower_call(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, target: Result<String, mlircontext::ValueId>, args: &[mlircontext::ValueId], results: &[mlircontext::Type<'_>]) -> bool {
+fn lower_call(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv, target: Result<String, mlircontext::ValueId>, args: &[mlircontext::ValueId], results: &[mlircontext::Type<'_>]) -> bool {
     let mut rets = Vec::with_capacity(results.len());
     for t in results {
-        let Some(c) = Class::of_xlen(t, xlen) else { return false };
+        let Some(c) = Class::parts(t, cc.xlen) else { return false };
         rets.push(c);
     }
-    let Some(vals) = call(rw, op, xlen, target, args, &rets) else { return false };
+    // 两倍 XLEN 宽的结果只在唯一的结果上做（合成一对）
+    if results.len() > 1 && rets.iter().any(|r| r.len() > 1) {
+        return false;
+    }
+    let Some(vals) = call(rw, op, cc, target, args, usize::MAX, &rets) else { return false };
     if vals.is_empty() {
         rw.erase(op);
-    } else {
+    } else if rets.iter().all(|r| r.len() == 1) {
         Cast::replace(rw, op, &vals);
+    } else {
+        Cast::replace_many(rw, op, &vals);
     }
     true
 }
 
 /// func.call
 struct Call {
-    xlen: u32,
+    cc: Conv,
 }
 
 impl<'a> Rule<'a> for Call {
@@ -131,20 +137,20 @@ impl<'a> Rule<'a> for Call {
     fn rewrite(&self, r: &func::Call, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Attribute::SymbolRef(path) = &r.callee else { return false };
         let Some(name) = path.last() else { return false };
-        lower_call(rw, op, self.xlen, Ok(String::from(&**name)), &r.operands, &r.results)
+        lower_call(rw, op, self.cc, Ok(String::from(&**name)), &r.operands, &r.results)
     }
 }
 
 /// func.call_indirect
 struct CallIndirect {
-    xlen: u32,
+    cc: Conv,
 }
 
 impl<'a> Rule<'a> for CallIndirect {
     type Root = func::CallIndirect;
 
     fn rewrite(&self, r: &func::CallIndirect, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        lower_call(rw, op, self.xlen, Err(r.callee), &r.callee_operands, &r.results)
+        lower_call(rw, op, self.cc, Err(r.callee), &r.callee_operands, &r.results)
     }
 }
 
@@ -167,8 +173,9 @@ impl<'a> Rule<'a> for Constant {
     }
 }
 
-/// 登记本文件的规则（寄存器宽 `xlen`）
-pub(super) fn register(t: &mut RuleTable, xlen: u32) {
+/// 登记本文件的规则（调用约定 `cc`）
+pub(super) fn register(t: &mut RuleTable, cc: Conv) {
+    let xlen = cc.xlen;
     t.add(Br { xlen }).add(CondBr { xlen }).add(Switch { xlen }).add(Assert { xlen });
-    t.add(Return { xlen }).add(Call { xlen }).add(CallIndirect { xlen }).add(Constant { xlen });
+    t.add(Return { cc }).add(Call { cc }).add(CallIndirect { cc }).add(Constant { xlen });
 }

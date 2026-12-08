@@ -14,7 +14,8 @@ use mlirformat::dialects::llvm::{self, FCmpPredicate};
 use mlirformat::dialects::riscv;
 
 use super::super::Cast;
-use super::emit::{Class, Emit, RV32, RV64};
+use super::emit::{Class, Emit, RV32};
+use super::int::select_value;
 use crate::{Rewriter, Rule, RuleTable};
 
 /// 舍入模式：向零
@@ -159,13 +160,15 @@ fn ordered(e: &mut Emit<'_, '_, '_>, double: bool, p: FCmpPredicate, a: ValueId,
 }
 
 /// llvm.fcmp
-struct FCmp;
+struct FCmp {
+    xlen: u32,
+}
 
 impl<'a> Rule<'a> for FCmp {
     type Root = llvm::FCmpOp;
 
     fn rewrite(&self, r: &llvm::FCmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        fcmp(rw, op, RV64, r.predicate, r.lhs, r.rhs)
+        fcmp(rw, op, self.xlen, r.predicate, r.lhs, r.rhs)
     }
 }
 
@@ -236,24 +239,28 @@ pub(in super::super) fn int_to_fp(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32
 }
 
 /// llvm.sitofp
-struct SIToFP;
+struct SIToFP {
+    xlen: u32,
+}
 
 impl<'a> Rule<'a> for SIToFP {
     type Root = llvm::SIToFPOp;
 
     fn rewrite(&self, r: &llvm::SIToFPOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        int_to_fp(rw, op, RV64, true, r.arg, &r.res)
+        int_to_fp(rw, op, self.xlen, true, r.arg, &r.res)
     }
 }
 
 /// llvm.uitofp
-struct UIToFP;
+struct UIToFP {
+    xlen: u32,
+}
 
 impl<'a> Rule<'a> for UIToFP {
     type Root = llvm::UIToFPOp;
 
     fn rewrite(&self, r: &llvm::UIToFPOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        int_to_fp(rw, op, RV64, false, r.arg, &r.res)
+        int_to_fp(rw, op, self.xlen, false, r.arg, &r.res)
     }
 }
 
@@ -290,24 +297,28 @@ pub(in super::super) fn fp_to_int(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32
 }
 
 /// llvm.fptosi
-struct FPToSI;
+struct FPToSI {
+    xlen: u32,
+}
 
 impl<'a> Rule<'a> for FPToSI {
     type Root = llvm::FPToSIOp;
 
     fn rewrite(&self, r: &llvm::FPToSIOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        fp_to_int(rw, op, RV64, true, r.arg, &r.res)
+        fp_to_int(rw, op, self.xlen, true, r.arg, &r.res)
     }
 }
 
 /// llvm.fptoui
-struct FPToUI;
+struct FPToUI {
+    xlen: u32,
+}
 
 impl<'a> Rule<'a> for FPToUI {
     type Root = llvm::FPToUIOp;
 
     fn rewrite(&self, r: &llvm::FPToUIOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        fp_to_int(rw, op, RV64, false, r.arg, &r.res)
+        fp_to_int(rw, op, self.xlen, false, r.arg, &r.res)
     }
 }
 
@@ -348,13 +359,15 @@ impl<'a> Rule<'a> for FPTrunc {
 }
 
 /// llvm.bitcast：同类寄存器不用指令；整数 ⇄ 浮点用 `fmv`
-struct Bitcast;
+struct Bitcast {
+    xlen: u32,
+}
 
 impl<'a> Rule<'a> for Bitcast {
     type Root = llvm::BitcastOp;
 
     fn rewrite(&self, r: &llvm::BitcastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        bitcast(rw, op, RV64, r.arg, &r.res)
+        bitcast(rw, op, self.xlen, r.arg, &r.res)
     }
 }
 
@@ -387,13 +400,105 @@ fn float_bits(lit: &str, double: bool) -> Option<i64> {
 }
 
 /// llvm.mlir.constant（浮点）：位放进通用寄存器再 `fmv`（0 直接用 `x0`）
-struct FConstant;
+struct FConstant {
+    xlen: u32,
+}
 
 impl<'a> Rule<'a> for FConstant {
     type Root = llvm::ConstantOp;
 
     fn rewrite(&self, r: &llvm::ConstantOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        fconstant(rw, op, RV64, &r.value, &r.res)
+        fconstant(rw, op, self.xlen, &r.value, &r.res)
+    }
+}
+
+/// 最小 / 最大的种类
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in super::super) enum MinMax {
+    /// `minnumf` / `maxnumf`：NaN 让给另一边
+    Num,
+    /// `minimumf` / `maximumf`：NaN 传下去
+    Imum,
+}
+
+/// 浮点最小 / 最大（`max` 为最大，`fmin` / `fmax`；`k` 为 [`MinMax::Imum`] 时有 NaN 就得 NaN）：转换并替换 `op`
+pub(in super::super) fn fmin_max(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, k: MinMax, max: bool, lhs: ValueId, rhs: ValueId, res: &mlircontext::Type<'_>) -> bool {
+    let Some(c @ (Class::F32 | Class::F64)) = Class::of_xlen(res, xlen) else { return false };
+    let double = c == Class::F64;
+    let mut e = Emit::with_xlen(rw, op, xlen);
+    let (Some(a), Some(b)) = (e.get(lhs), e.get(rhs)) else { return false };
+    let (rs1, rs2) = (a, b);
+    let m = match (double, max) {
+        (false, false) => e.v(&riscv::FminS { rs1, rs2, ..Default::default() }),
+        (false, true) => e.v(&riscv::FmaxS { rs1, rs2, ..Default::default() }),
+        (true, false) => e.v(&riscv::FminD { rs1, rs2, ..Default::default() }),
+        (true, true) => e.v(&riscv::FmaxD { rs1, rs2, ..Default::default() }),
+    };
+    let v = match k {
+        MinMax::Num => m,
+        MinMax::Imum => {
+            let (oa, ob, nan) = if double {
+                (e.v(&riscv::FeqD { rs1: a, rs2: a, ..Default::default() }), e.v(&riscv::FeqD { rs1: b, rs2: b, ..Default::default() }), e.v(&riscv::FaddD { rs1, rs2, ..Default::default() }))
+            } else {
+                (e.v(&riscv::FeqS { rs1: a, rs2: a, ..Default::default() }), e.v(&riscv::FeqS { rs1: b, rs2: b, ..Default::default() }), e.v(&riscv::FaddS { rs1, rs2, ..Default::default() }))
+            };
+            let ord = e.and(oa, ob);
+            select_value(&mut e, c, ord, m, nan)
+        }
+    };
+    Cast::replace(e.rw, op, &[v]);
+    true
+}
+
+/// llvm.intr.maxnum
+struct MaxNum {
+    xlen: u32,
+}
+
+impl<'a> Rule<'a> for MaxNum {
+    type Root = llvm::MaxNumOp;
+
+    fn rewrite(&self, r: &llvm::MaxNumOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        fmin_max(rw, op, self.xlen, MinMax::Num, true, r.a, r.b, &r.res)
+    }
+}
+
+/// llvm.intr.minnum
+struct MinNum {
+    xlen: u32,
+}
+
+impl<'a> Rule<'a> for MinNum {
+    type Root = llvm::MinNumOp;
+
+    fn rewrite(&self, r: &llvm::MinNumOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        fmin_max(rw, op, self.xlen, MinMax::Num, false, r.a, r.b, &r.res)
+    }
+}
+
+/// llvm.intr.maximum
+struct Maximum {
+    xlen: u32,
+}
+
+impl<'a> Rule<'a> for Maximum {
+    type Root = llvm::MaximumOp;
+
+    fn rewrite(&self, r: &llvm::MaximumOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        fmin_max(rw, op, self.xlen, MinMax::Imum, true, r.a, r.b, &r.res)
+    }
+}
+
+/// llvm.intr.minimum
+struct Minimum {
+    xlen: u32,
+}
+
+impl<'a> Rule<'a> for Minimum {
+    type Root = llvm::MinimumOp;
+
+    fn rewrite(&self, r: &llvm::MinimumOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        fmin_max(rw, op, self.xlen, MinMax::Imum, false, r.a, r.b, &r.res)
     }
 }
 
@@ -435,7 +540,8 @@ pub(in super::super) fn fconstant(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32
 }
 
 /// 登记本文件的规则
-pub(super) fn register(t: &mut RuleTable) {
-    t.add(FAdd).add(FSub).add(FMul).add(FDiv).add(FNeg).add(FCmp);
-    t.add(SIToFP).add(UIToFP).add(FPToSI).add(FPToUI).add(FPExt).add(FPTrunc).add(Bitcast).add(FConstant);
+pub(super) fn register(t: &mut RuleTable, xlen: u32) {
+    t.add(FAdd).add(FSub).add(FMul).add(FDiv).add(FNeg).add(FCmp { xlen });
+    t.add(SIToFP { xlen }).add(UIToFP { xlen }).add(FPToSI { xlen }).add(FPToUI { xlen }).add(FPExt).add(FPTrunc).add(Bitcast { xlen }).add(FConstant { xlen });
+    t.add(MaxNum { xlen }).add(MinNum { xlen }).add(Maximum { xlen }).add(Minimum { xlen });
 }

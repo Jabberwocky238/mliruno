@@ -1,10 +1,12 @@
 #!/bin/sh
 # RV32（rv32imafdc / ilp32d）端到端对拍：progs/<名>.mlir 分别经
 #   ours：ulang -target riscv32（scf→cf、ArithToRiscv、RiscvRegAlloc、mlirtarget ELF32）
+#   ll  ：同 ref 的 mlir-opt 降到 llvm 方言后交给 ulang（LlvmToRiscv::rv32、RiscvRegAlloc）
 #   ref ：mlir-opt（降到 llvm，index 32 位）→ mlir-translate → llc
-# 编成目标文件，与 progs/<名>_driver.c（容器里 gcc 编，裸机、不用 libc）及 start.c 链接，在 qemu-riscv32 里跑，比对输出。
+# 编成目标文件，与 progs/<名>_driver.c（容器里 gcc 编，裸机、不用 libc）、start.c、libgcc（i64 除法等）链接，
+# 在 qemu-riscv32 里跑，比对输出。
 # 需要：ulang（ULANG，缺省 target/release/ulang）、~/llvm-project 的 mlir-opt / mlir-translate（MLIR_BIN）、llc（LLVM_BIN）、ld.lld（LLD）、docker 镜像 mliruno-cross。
-# 参数：要跑的程序名（缺省全部）。
+# 参数：要跑的程序名（缺省全部）。ABI=ilp32 / ilp32f / ilp32d（缺省）选调用约定（各方一起换）。
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
@@ -17,31 +19,41 @@ names=$(echo $names)
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 ib=index-bitwidth=32
-cflags="-march=rv32imafdc -mabi=ilp32d -O1 -ffreestanding -fno-builtin -nostdlib -w"
+abi=${ABI:-ilp32d}
+# libgcc 取与调用约定相符的 multilib（工具链没有 rv32imafdc 的 ilp32 / ilp32f）
+case $abi in ilp32) libarch=rv32imac ;; ilp32f) libarch=rv32imafc ;; *) libarch=rv32imafdc ;; esac
+cflags="-march=rv32imafdc -mabi=$abi -O1 -ffreestanding -fno-builtin -nostdlib -w"
 
 cp "$here/start.c" "$out/"
 for n in $names; do cp "$here/progs/${n}_driver.c" "$out/"; done
 (cd "$out" && tar cf - *.c) | docker run --rm -i mliruno-cross sh -c "
     mkdir /w && cd /w && tar xf - &&
     for f in *.c; do riscv64-unknown-elf-gcc $cflags -c \$f -o \${f%.c}.o || exit 1; done &&
-    tar cf - *.o" | (cd "$out" && tar xf -)
+    cp \$(riscv64-unknown-elf-gcc -march=$libarch -mabi=$abi -print-libgcc-file-name) libgcc.a &&
+    tar cf - *.o libgcc.a" | (cd "$out" && tar xf -)
 
 for n in $names; do
     src="$here/progs/$n.mlir"
     "$llvm/mlir-opt" "$src" --expand-strided-metadata --lower-affine --convert-scf-to-cf --convert-math-to-llvm --convert-arith-to-llvm="$ib" --convert-index-to-llvm="$ib" \
         --finalize-memref-to-llvm="$ib" --convert-cf-to-llvm="$ib" --convert-func-to-llvm="$ib" --reconcile-unrealized-casts -o "$out/$n.ll.mlir"
     "$llvm/mlir-translate" --mlir-to-llvmir "$out/$n.ll.mlir" -o "$out/$n.ll"
-    "$llvm_bin/llc" -mtriple=riscv32 -mattr=+m,+a,+f,+d,+c -target-abi=ilp32d -O2 -filetype=obj "$out/$n.ll" -o "$out/ref_$n.o"
-    "$ulang" -target riscv32 -march=rv32imafdc -c "$src" -o "$out/$n.o"
-    "$lld" -static -e _start -o "$out/x_ref_$n" "$out/start.o" "$out/${n}_driver.o" "$out/ref_$n.o"
-    "$lld" -static -e _start -o "$out/x_$n" "$out/start.o" "$out/${n}_driver.o" "$out/$n.o"
+    "$llvm_bin/llc" -mtriple=riscv32 -mattr=+m,+a,+f,+d,+c -target-abi=$abi -O2 -filetype=obj "$out/$n.ll" -o "$out/ref_$n.o"
+    # 编不过的变体报出来，不链接（对拍时记 FAIL）
+    "$ulang" -target riscv32 -march=rv32imafdc -mabi=$abi -c "$src" -o "$out/$n.o" || echo "ulang 编不过：$n"
+    "$ulang" -target riscv32 -march=rv32imafdc -mabi=$abi -c "$out/$n.ll.mlir" -o "$out/ll_$n.o" || echo "ulang 编不过：ll_$n"
+    for v in ref_$n $n ll_$n; do
+        [ -f "$out/$v.o" ] && { "$lld" -static -e _start -o "$out/x_$v" "$out/start.o" "$out/${n}_driver.o" "$out/$v.o" "$out/libgcc.a" || echo "链接失败：$v"; }
+    done
 done
 (cd "$out" && tar cf - x_*) | docker run --rm -i mliruno-cross sh -c '
     mkdir /w && cd /w && tar xf - && fail=0
     for n in '"$names"'; do
         qemu-riscv32 ./x_ref_$n > exp.txt 2>&1; echo "exit $?" >> exp.txt
-        qemu-riscv32 ./x_$n > got.txt 2>&1; echo "exit $?" >> got.txt
-        if cmp -s exp.txt got.txt; then echo "ok $n ($(wc -l < exp.txt) 行)"
-        else echo "FAIL $n"; diff exp.txt got.txt | head -20; fail=1; fi
+        for v in $n ll_$n; do
+            [ -f ./x_$v ] || { echo "FAIL $v（没编出来）"; fail=1; continue; }
+            qemu-riscv32 ./x_$v > got.txt 2>&1; echo "exit $?" >> got.txt
+            if cmp -s exp.txt got.txt; then echo "ok $v ($(wc -l < exp.txt) 行)"
+            else echo "FAIL $v"; diff exp.txt got.txt | head -20; fail=1; fi
+        done
     done
     exit $fail'

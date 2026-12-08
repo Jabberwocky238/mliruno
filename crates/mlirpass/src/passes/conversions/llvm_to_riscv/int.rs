@@ -209,13 +209,15 @@ fn compare(e: &mut Emit<'_, '_, '_>, p: ICmpPredicate, w: u32, a: ValueId, b: Va
 }
 
 /// llvm.icmp（见 [`icmp`]）
-struct ICmp;
+struct ICmp {
+    xlen: u32,
+}
 
 impl<'a> Rule<'a> for ICmp {
     type Root = llvm::ICmpOp;
 
     fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        icmp(rw, op, RV64, r.predicate, r.lhs, r.rhs)
+        icmp(rw, op, self.xlen, r.predicate, r.lhs, r.rhs)
     }
 }
 
@@ -245,13 +247,15 @@ pub(in super::super) fn fused_into_branch(rw: &Rewriter<'_, '_>, icmp: OpId) -> 
 }
 
 /// llvm.select：`b ^ ((a ^ b) & -c)`；浮点先把位搬到通用寄存器（`fmv.x.*`），选完再搬回
-struct Select;
+struct Select {
+    xlen: u32,
+}
 
 impl<'a> Rule<'a> for Select {
     type Root = llvm::SelectOp;
 
     fn rewrite(&self, r: &llvm::SelectOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        select(rw, op, RV64, r.condition, r.true_value, r.false_value, &r.res)
+        select(rw, op, self.xlen, r.condition, r.true_value, r.false_value, &r.res)
     }
 }
 
@@ -306,13 +310,15 @@ fn select_branch(e: &mut Emit<'_, '_, '_>, c: ValueId, a: ValueId, b: ValueId) -
 // ---- 扩展、截断、常量 ----
 
 /// llvm.zext
-struct ZExt;
+struct ZExt {
+    xlen: u32,
+}
 
 impl<'a> Rule<'a> for ZExt {
     type Root = llvm::ZExtOp;
 
     fn rewrite(&self, r: &llvm::ZExtOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        extend(rw, op, RV64, false, r.arg, &r.res)
+        extend(rw, op, self.xlen, false, r.arg, &r.res)
     }
 }
 
@@ -348,39 +354,45 @@ pub(in super::super) fn truncate(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32,
 }
 
 /// llvm.sext（见 [`extend`]）
-struct SExt;
+struct SExt {
+    xlen: u32,
+}
 
 impl<'a> Rule<'a> for SExt {
     type Root = llvm::SExtOp;
 
     fn rewrite(&self, r: &llvm::SExtOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        extend(rw, op, RV64, true, r.arg, &r.res)
+        extend(rw, op, self.xlen, true, r.arg, &r.res)
     }
 }
 
 /// llvm.trunc（见 [`truncate`]）
-struct Trunc;
+struct Trunc {
+    xlen: u32,
+}
 
 impl<'a> Rule<'a> for Trunc {
     type Root = llvm::TruncOp;
 
     fn rewrite(&self, r: &llvm::TruncOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        truncate(rw, op, RV64, r.arg, &r.res)
+        truncate(rw, op, self.xlen, r.arg, &r.res)
     }
 }
 
-/// llvm.ptrtoint：同 trunc（指针 64 位）
-struct PtrToInt;
+/// llvm.ptrtoint：同 trunc（指针与 XLEN 等宽）
+struct PtrToInt {
+    xlen: u32,
+}
 
 impl<'a> Rule<'a> for PtrToInt {
     type Root = llvm::PtrToIntOp;
 
     fn rewrite(&self, r: &llvm::PtrToIntOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(to) = Class::of(&r.res).and_then(Class::width) else { return false };
-        let mut e = Emit::new(rw, op);
+        let Some(to) = Class::of_xlen(&r.res, self.xlen).and_then(Class::width) else { return false };
+        let mut e = Emit::with_xlen(rw, op, self.xlen);
         let Some(a) = e.get(r.arg) else { return false };
         let v = match to {
-            64.. => a,
+            w if w >= self.xlen => a,
             1 => e.andi(a, 1),
             w => e.sext(a, w),
         };
@@ -389,15 +401,17 @@ impl<'a> Rule<'a> for PtrToInt {
     }
 }
 
-/// llvm.inttoptr：零扩展到 64 位（同 LLVM）
-struct IntToPtr;
+/// llvm.inttoptr：零扩展到 XLEN（同 LLVM）
+struct IntToPtr {
+    xlen: u32,
+}
 
 impl<'a> Rule<'a> for IntToPtr {
     type Root = llvm::IntToPtrOp;
 
     fn rewrite(&self, r: &llvm::IntToPtrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(from) = Class::of(rw.ssa().value(r.arg).ty()).and_then(Class::width) else { return false };
-        let mut e = Emit::new(rw, op);
+        let Some(from) = Class::of_xlen(rw.ssa().value(r.arg).ty(), self.xlen).and_then(Class::width) else { return false };
+        let mut e = Emit::with_xlen(rw, op, self.xlen);
         let Some(a) = e.get(r.arg) else { return false };
         let v = if from == 1 { a } else { e.zext(a, from) };
         Cast::replace(e.rw, op, &[v]);
@@ -406,13 +420,15 @@ impl<'a> Rule<'a> for IntToPtr {
 }
 
 /// llvm.mlir.constant（整数 / 布尔；浮点见 `float.rs`）
-struct Constant;
+struct Constant {
+    xlen: u32,
+}
 
 impl<'a> Rule<'a> for Constant {
     type Root = llvm::ConstantOp;
 
     fn rewrite(&self, r: &llvm::ConstantOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        constant(rw, op, RV64, &r.res)
+        constant(rw, op, self.xlen, &r.res)
     }
 }
 
@@ -429,11 +445,14 @@ pub(in super::super) fn constant(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32,
 }
 
 /// llvm.mlir.zero / poison / undef（整数、指针）：0
-struct Zero<T>(core::marker::PhantomData<fn() -> T>);
+struct Zero<T> {
+    xlen: u32,
+    _t: core::marker::PhantomData<fn() -> T>,
+}
 
 impl<T> Zero<T> {
-    fn new() -> Self {
-        Self(core::marker::PhantomData)
+    const fn new(xlen: u32) -> Self {
+        Self { xlen, _t: core::marker::PhantomData }
     }
 }
 
@@ -441,7 +460,7 @@ impl<'a> Rule<'a> for Zero<llvm::ZeroOp> {
     type Root = llvm::ZeroOp;
 
     fn rewrite(&self, r: &llvm::ZeroOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        zero(rw, op, &r.res)
+        zero(rw, op, self.xlen, &r.res)
     }
 }
 
@@ -449,7 +468,7 @@ impl<'a> Rule<'a> for Zero<llvm::PoisonOp> {
     type Root = llvm::PoisonOp;
 
     fn rewrite(&self, r: &llvm::PoisonOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        zero(rw, op, &r.res)
+        zero(rw, op, self.xlen, &r.res)
     }
 }
 
@@ -457,15 +476,15 @@ impl<'a> Rule<'a> for Zero<llvm::UndefOp> {
     type Root = llvm::UndefOp;
 
     fn rewrite(&self, r: &llvm::UndefOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        zero(rw, op, &r.res)
+        zero(rw, op, self.xlen, &r.res)
     }
 }
 
-fn zero(rw: &mut Rewriter<'_, '_>, op: OpId, ty: &mlircontext::Type<'_>) -> bool {
-    if Class::of(ty).and_then(Class::width).is_none() {
+fn zero(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, ty: &mlircontext::Type<'_>) -> bool {
+    if Class::of_xlen(ty, xlen).and_then(Class::width).is_none() {
         return false;
     }
-    let mut e = Emit::new(rw, op);
+    let mut e = Emit::with_xlen(rw, op, xlen);
     let v = e.li(0);
     Cast::replace(e.rw, op, &[v]);
     true
@@ -474,12 +493,13 @@ fn zero(rw: &mut Rewriter<'_, '_>, op: OpId, ty: &mlircontext::Type<'_>) -> bool
 /// 二元运算的规则：根是 llvm op `T`，运算为 `k`
 struct Binary<T> {
     k: Bin,
+    xlen: u32,
     _t: core::marker::PhantomData<fn() -> T>,
 }
 
 impl<T> Binary<T> {
-    const fn new(k: Bin) -> Self {
-        Self { k, _t: core::marker::PhantomData }
+    const fn new(k: Bin, xlen: u32) -> Self {
+        Self { k, xlen, _t: core::marker::PhantomData }
     }
 }
 
@@ -487,7 +507,7 @@ impl<'a> Rule<'a> for Binary<llvm::AddOp> {
     type Root = llvm::AddOp;
 
     fn rewrite(&self, r: &llvm::AddOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        binary(rw, op, RV64, self.k, r.lhs, r.rhs)
+        binary(rw, op, self.xlen, self.k, r.lhs, r.rhs)
     }
 }
 
@@ -495,7 +515,7 @@ impl<'a> Rule<'a> for Binary<llvm::SubOp> {
     type Root = llvm::SubOp;
 
     fn rewrite(&self, r: &llvm::SubOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        binary(rw, op, RV64, self.k, r.lhs, r.rhs)
+        binary(rw, op, self.xlen, self.k, r.lhs, r.rhs)
     }
 }
 
@@ -503,7 +523,7 @@ impl<'a> Rule<'a> for Binary<llvm::MulOp> {
     type Root = llvm::MulOp;
 
     fn rewrite(&self, r: &llvm::MulOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        binary(rw, op, RV64, self.k, r.lhs, r.rhs)
+        binary(rw, op, self.xlen, self.k, r.lhs, r.rhs)
     }
 }
 
@@ -511,7 +531,7 @@ impl<'a> Rule<'a> for Binary<llvm::AndOp> {
     type Root = llvm::AndOp;
 
     fn rewrite(&self, r: &llvm::AndOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        binary(rw, op, RV64, self.k, r.lhs, r.rhs)
+        binary(rw, op, self.xlen, self.k, r.lhs, r.rhs)
     }
 }
 
@@ -519,7 +539,7 @@ impl<'a> Rule<'a> for Binary<llvm::OrOp> {
     type Root = llvm::OrOp;
 
     fn rewrite(&self, r: &llvm::OrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        binary(rw, op, RV64, self.k, r.lhs, r.rhs)
+        binary(rw, op, self.xlen, self.k, r.lhs, r.rhs)
     }
 }
 
@@ -527,7 +547,7 @@ impl<'a> Rule<'a> for Binary<llvm::XOrOp> {
     type Root = llvm::XOrOp;
 
     fn rewrite(&self, r: &llvm::XOrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        binary(rw, op, RV64, self.k, r.lhs, r.rhs)
+        binary(rw, op, self.xlen, self.k, r.lhs, r.rhs)
     }
 }
 
@@ -535,7 +555,7 @@ impl<'a> Rule<'a> for Binary<llvm::ShlOp> {
     type Root = llvm::ShlOp;
 
     fn rewrite(&self, r: &llvm::ShlOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        binary(rw, op, RV64, self.k, r.lhs, r.rhs)
+        binary(rw, op, self.xlen, self.k, r.lhs, r.rhs)
     }
 }
 
@@ -543,7 +563,7 @@ impl<'a> Rule<'a> for Binary<llvm::LShrOp> {
     type Root = llvm::LShrOp;
 
     fn rewrite(&self, r: &llvm::LShrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        binary(rw, op, RV64, self.k, r.lhs, r.rhs)
+        binary(rw, op, self.xlen, self.k, r.lhs, r.rhs)
     }
 }
 
@@ -551,7 +571,7 @@ impl<'a> Rule<'a> for Binary<llvm::AShrOp> {
     type Root = llvm::AShrOp;
 
     fn rewrite(&self, r: &llvm::AShrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        binary(rw, op, RV64, self.k, r.lhs, r.rhs)
+        binary(rw, op, self.xlen, self.k, r.lhs, r.rhs)
     }
 }
 
@@ -559,7 +579,7 @@ impl<'a> Rule<'a> for Binary<llvm::SDivOp> {
     type Root = llvm::SDivOp;
 
     fn rewrite(&self, r: &llvm::SDivOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        binary(rw, op, RV64, self.k, r.lhs, r.rhs)
+        binary(rw, op, self.xlen, self.k, r.lhs, r.rhs)
     }
 }
 
@@ -567,7 +587,7 @@ impl<'a> Rule<'a> for Binary<llvm::UDivOp> {
     type Root = llvm::UDivOp;
 
     fn rewrite(&self, r: &llvm::UDivOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        binary(rw, op, RV64, self.k, r.lhs, r.rhs)
+        binary(rw, op, self.xlen, self.k, r.lhs, r.rhs)
     }
 }
 
@@ -575,7 +595,7 @@ impl<'a> Rule<'a> for Binary<llvm::SRemOp> {
     type Root = llvm::SRemOp;
 
     fn rewrite(&self, r: &llvm::SRemOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        binary(rw, op, RV64, self.k, r.lhs, r.rhs)
+        binary(rw, op, self.xlen, self.k, r.lhs, r.rhs)
     }
 }
 
@@ -583,25 +603,94 @@ impl<'a> Rule<'a> for Binary<llvm::URemOp> {
     type Root = llvm::URemOp;
 
     fn rewrite(&self, r: &llvm::URemOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        binary(rw, op, RV64, self.k, r.lhs, r.rhs)
+        binary(rw, op, self.xlen, self.k, r.lhs, r.rhs)
+    }
+}
+
+/// 整数最小 / 最大（`signed` 有符号，`max` 为最大，位宽 `w`）的值：`slt` / `sltu` 后用 [`select_value`] 选
+pub(in super::super) fn min_max_value(e: &mut Emit<'_, '_, '_>, signed: bool, max: bool, w: u32, a: ValueId, b: ValueId) -> ValueId {
+    let lt = if signed { e.slt(a, b) } else { e.sltu(a, b) };
+    if max { select_value(e, Class::X(w), lt, b, a) } else { select_value(e, Class::X(w), lt, a, b) }
+}
+
+/// 整数最小 / 最大：转换并替换 `op`
+fn min_max(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, signed: bool, max: bool, lhs: ValueId, rhs: ValueId) -> bool {
+    let Some(w) = Class::of_xlen(rw.ssa().value(lhs).ty(), xlen).and_then(Class::width) else { return false };
+    let mut e = Emit::with_xlen(rw, op, xlen);
+    let (Some(a), Some(b)) = (e.get(lhs), e.get(rhs)) else { return false };
+    let v = min_max_value(&mut e, signed, max, w, a, b);
+    Cast::replace(e.rw, op, &[v]);
+    true
+}
+
+/// llvm.intr.smax
+struct SMax {
+    xlen: u32,
+}
+
+impl<'a> Rule<'a> for SMax {
+    type Root = llvm::SMaxOp;
+
+    fn rewrite(&self, r: &llvm::SMaxOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        min_max(rw, op, self.xlen, true, true, r.a, r.b)
+    }
+}
+
+/// llvm.intr.smin
+struct SMin {
+    xlen: u32,
+}
+
+impl<'a> Rule<'a> for SMin {
+    type Root = llvm::SMinOp;
+
+    fn rewrite(&self, r: &llvm::SMinOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        min_max(rw, op, self.xlen, true, false, r.a, r.b)
+    }
+}
+
+/// llvm.intr.umax
+struct UMax {
+    xlen: u32,
+}
+
+impl<'a> Rule<'a> for UMax {
+    type Root = llvm::UMaxOp;
+
+    fn rewrite(&self, r: &llvm::UMaxOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        min_max(rw, op, self.xlen, false, true, r.a, r.b)
+    }
+}
+
+/// llvm.intr.umin
+struct UMin {
+    xlen: u32,
+}
+
+impl<'a> Rule<'a> for UMin {
+    type Root = llvm::UMinOp;
+
+    fn rewrite(&self, r: &llvm::UMinOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        min_max(rw, op, self.xlen, false, false, r.a, r.b)
     }
 }
 
 /// 登记本文件的规则
-pub(super) fn register(t: &mut RuleTable) {
-    t.add(Binary::<llvm::AddOp>::new(Bin::Add));
-    t.add(Binary::<llvm::SubOp>::new(Bin::Sub));
-    t.add(Binary::<llvm::MulOp>::new(Bin::Mul));
-    t.add(Binary::<llvm::AndOp>::new(Bin::And));
-    t.add(Binary::<llvm::OrOp>::new(Bin::Or));
-    t.add(Binary::<llvm::XOrOp>::new(Bin::Xor));
-    t.add(Binary::<llvm::ShlOp>::new(Bin::Shl));
-    t.add(Binary::<llvm::LShrOp>::new(Bin::LShr));
-    t.add(Binary::<llvm::AShrOp>::new(Bin::AShr));
-    t.add(Binary::<llvm::SDivOp>::new(Bin::SDiv));
-    t.add(Binary::<llvm::UDivOp>::new(Bin::UDiv));
-    t.add(Binary::<llvm::SRemOp>::new(Bin::SRem));
-    t.add(Binary::<llvm::URemOp>::new(Bin::URem));
-    t.add(ICmp).add(Select).add(ZExt).add(SExt).add(Trunc).add(PtrToInt).add(IntToPtr).add(Constant);
-    t.add(Zero::<llvm::ZeroOp>::new()).add(Zero::<llvm::PoisonOp>::new()).add(Zero::<llvm::UndefOp>::new());
+pub(super) fn register(t: &mut RuleTable, xlen: u32) {
+    t.add(Binary::<llvm::AddOp>::new(Bin::Add, xlen));
+    t.add(Binary::<llvm::SubOp>::new(Bin::Sub, xlen));
+    t.add(Binary::<llvm::MulOp>::new(Bin::Mul, xlen));
+    t.add(Binary::<llvm::AndOp>::new(Bin::And, xlen));
+    t.add(Binary::<llvm::OrOp>::new(Bin::Or, xlen));
+    t.add(Binary::<llvm::XOrOp>::new(Bin::Xor, xlen));
+    t.add(Binary::<llvm::ShlOp>::new(Bin::Shl, xlen));
+    t.add(Binary::<llvm::LShrOp>::new(Bin::LShr, xlen));
+    t.add(Binary::<llvm::AShrOp>::new(Bin::AShr, xlen));
+    t.add(Binary::<llvm::SDivOp>::new(Bin::SDiv, xlen));
+    t.add(Binary::<llvm::UDivOp>::new(Bin::UDiv, xlen));
+    t.add(Binary::<llvm::SRemOp>::new(Bin::SRem, xlen));
+    t.add(Binary::<llvm::URemOp>::new(Bin::URem, xlen));
+    t.add(SMax { xlen }).add(SMin { xlen }).add(UMax { xlen }).add(UMin { xlen });
+    t.add(ICmp { xlen }).add(Select { xlen }).add(ZExt { xlen }).add(SExt { xlen }).add(Trunc { xlen }).add(PtrToInt { xlen }).add(IntToPtr { xlen }).add(Constant { xlen });
+    t.add(Zero::<llvm::ZeroOp>::new(xlen)).add(Zero::<llvm::PoisonOp>::new(xlen)).add(Zero::<llvm::UndefOp>::new(xlen));
 }

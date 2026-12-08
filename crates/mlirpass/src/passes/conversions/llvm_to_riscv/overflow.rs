@@ -1,0 +1,201 @@
+//! 带溢出标志的整数运算（`llvm.intr.{s,u}{add,sub,mul}.with.overflow`）的选指令规则。不是 pass。
+//!
+//! 结果是结构体 `{iN, i1}`，只认结果都被 `extractvalue` 取字段的：`[0]` 换成回绕后的值，`[1]` 换成溢出标志（0 / 1）。
+//! 值都符号扩展到 XLEN（见 `emit.rs`），比 XLEN 窄时运算在 XLEN 上不会溢出，标志看结果截回 N 位后变没变；
+//! 与 XLEN 等宽时：
+//! - 无符号加：和 < 加数；无符号减：被减数 < 减数（符号扩展不改变无符号的大小关系，窄的也这样算）；
+//! - 有符号加 / 减：`(和 < a) != (b < 0)` / `(差 < a) != (0 < b)`；
+//! - 乘：高半（`mulhu` / `mulh`）不是 0 / 不是低半的符号位。
+//!
+//! 两倍 XLEN 宽的不做。
+
+use mlircontext::{OpId, ValueId};
+use mlirformat::dialects::llvm;
+use mlirformat::dialects::riscv;
+
+use super::super::Cast;
+use super::emit::{Class, Emit};
+use crate::{Rewriter, Rule, RuleTable};
+
+/// 运算
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Ovf {
+    SAdd,
+    UAdd,
+    SSub,
+    USub,
+    SMul,
+    UMul,
+}
+
+/// 带溢出标志的运算：转换并替换 `op`（以及取它字段的各 `extractvalue`）
+fn with_overflow(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, k: Ovf, lhs: ValueId, rhs: ValueId) -> bool {
+    let Some(w) = Class::of_xlen(rw.ssa().value(lhs).ty(), xlen).and_then(Class::width) else { return false };
+    if w == 1 {
+        return false;
+    }
+    let res = rw.ssa().op(op).result(0);
+    let users: alloc::vec::Vec<OpId> = rw.ssa().value(res).uses().iter().map(|u| u.op).collect();
+    if !users.iter().all(|&u| rw.ssa().op(u).is::<llvm::ExtractValueOp>()) {
+        return false;
+    }
+    let mut e = Emit::with_xlen(rw, op, xlen);
+    let (Some(a), Some(b)) = (e.get(lhs), e.get(rhs)) else { return false };
+    let narrow = w < xlen;
+    let (v, flag) = match k {
+        Ovf::UAdd if narrow => {
+            let (za, zb) = (e.zext(a, w), e.zext(b, w));
+            let t = e.add(za, zb);
+            (e.sext(t, w), e.srli(t, w as u8))
+        }
+        Ovf::UAdd => {
+            let s = e.add(a, b);
+            (s, e.sltu(s, a))
+        }
+        Ovf::USub => {
+            let d = e.sub(a, b);
+            (e.sext(d, w), e.sltu(a, b))
+        }
+        Ovf::SAdd | Ovf::SSub if narrow => {
+            let t = if k == Ovf::SAdd { e.add(a, b) } else { e.sub(a, b) };
+            let s = e.sext(t, w);
+            let d = e.xor(s, t);
+            (s, e.snez(d))
+        }
+        Ovf::SAdd => {
+            let s = e.add(a, b);
+            let x = e.slt(s, a);
+            let z = e.zero();
+            let y = e.slt(b, z);
+            (s, e.xor(x, y))
+        }
+        Ovf::SSub => {
+            let d = e.sub(a, b);
+            let x = e.slt(d, a);
+            let z = e.zero();
+            let y = e.slt(z, b);
+            (d, e.xor(x, y))
+        }
+        Ovf::UMul if 2 * w <= xlen => {
+            let (za, zb) = (e.zext(a, w), e.zext(b, w));
+            let p = e.mul(za, zb);
+            let h = e.srli(p, w as u8);
+            (e.sext(p, w), e.snez(h))
+        }
+        Ovf::SMul if 2 * w <= xlen => {
+            let p = e.mul(a, b);
+            let s = e.sext(p, w);
+            let d = e.xor(s, p);
+            (s, e.snez(d))
+        }
+        // 比 XLEN 的一半宽、比 XLEN 窄：乘积放不进寄存器，不做
+        Ovf::UMul | Ovf::SMul if narrow => return false,
+        Ovf::UMul => {
+            let lo = e.mul(a, b);
+            let h = e.mulhu(a, b);
+            (lo, e.snez(h))
+        }
+        Ovf::SMul => {
+            let lo = e.mul(a, b);
+            let h = e.v(&riscv::Mulh { rs1: a, rs2: b, ..Default::default() });
+            let s = e.srai(lo, (xlen - 1) as u8);
+            let d = e.xor(h, s);
+            (lo, e.snez(d))
+        }
+    };
+    for u in users {
+        let Some(x) = e.rw.ssa().op(u).get::<llvm::ExtractValueOp>() else { continue };
+        match x.position.dense_values().as_deref() {
+            Some([0]) => Cast::replace(e.rw, u, &[v]),
+            Some([1]) => Cast::replace(e.rw, u, &[flag]),
+            _ => {}
+        }
+    }
+    if !e.rw.ssa().value(res).has_uses() {
+        e.rw.erase(op);
+    }
+    true
+}
+
+/// llvm.intr.sadd.with.overflow
+struct SAdd {
+    xlen: u32,
+}
+
+impl<'a> Rule<'a> for SAdd {
+    type Root = llvm::SAddWithOverflowOp;
+
+    fn rewrite(&self, r: &llvm::SAddWithOverflowOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        with_overflow(rw, op, self.xlen, Ovf::SAdd, r.operand0, r.operand1)
+    }
+}
+
+/// llvm.intr.uadd.with.overflow
+struct UAdd {
+    xlen: u32,
+}
+
+impl<'a> Rule<'a> for UAdd {
+    type Root = llvm::UAddWithOverflowOp;
+
+    fn rewrite(&self, r: &llvm::UAddWithOverflowOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        with_overflow(rw, op, self.xlen, Ovf::UAdd, r.operand0, r.operand1)
+    }
+}
+
+/// llvm.intr.ssub.with.overflow
+struct SSub {
+    xlen: u32,
+}
+
+impl<'a> Rule<'a> for SSub {
+    type Root = llvm::SSubWithOverflowOp;
+
+    fn rewrite(&self, r: &llvm::SSubWithOverflowOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        with_overflow(rw, op, self.xlen, Ovf::SSub, r.operand0, r.operand1)
+    }
+}
+
+/// llvm.intr.usub.with.overflow
+struct USub {
+    xlen: u32,
+}
+
+impl<'a> Rule<'a> for USub {
+    type Root = llvm::USubWithOverflowOp;
+
+    fn rewrite(&self, r: &llvm::USubWithOverflowOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        with_overflow(rw, op, self.xlen, Ovf::USub, r.operand0, r.operand1)
+    }
+}
+
+/// llvm.intr.smul.with.overflow
+struct SMul {
+    xlen: u32,
+}
+
+impl<'a> Rule<'a> for SMul {
+    type Root = llvm::SMulWithOverflowOp;
+
+    fn rewrite(&self, r: &llvm::SMulWithOverflowOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        with_overflow(rw, op, self.xlen, Ovf::SMul, r.operand0, r.operand1)
+    }
+}
+
+/// llvm.intr.umul.with.overflow
+struct UMul {
+    xlen: u32,
+}
+
+impl<'a> Rule<'a> for UMul {
+    type Root = llvm::UMulWithOverflowOp;
+
+    fn rewrite(&self, r: &llvm::UMulWithOverflowOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        with_overflow(rw, op, self.xlen, Ovf::UMul, r.operand0, r.operand1)
+    }
+}
+
+/// 登记本文件的规则
+pub(super) fn register(t: &mut RuleTable, xlen: u32) {
+    t.add(SAdd { xlen }).add(UAdd { xlen }).add(SSub { xlen }).add(USub { xlen }).add(SMul { xlen }).add(UMul { xlen });
+}

@@ -21,59 +21,11 @@ use mlirformat::dialects::llvm::{self, ICmpPredicate};
 use mlirformat::dialects::riscv::{self, AnyReg, Fpr, Gpr, Lo12, Symbol};
 
 use super::super::Cast;
-use super::emit::{Class, Emit, RV32, RV64};
+use super::abi::{ARG_REGS, ArgLoc, Conv, RET_REGS, assign, f64_to_pair, pair_to_f64};
+use super::emit::{Class, Emit, RV32, wide};
 use super::super::llvm_lower::{Ty, case_values, normalize, struct_fields};
 use super::int::{branch_cond, fused_into_branch};
 use crate::{Rewriter, Rule, RuleTable};
-
-/// 参数 / 返回值寄存器的个数（`a0`–`a7`、`fa0`–`fa7`）
-const ARG_REGS: u8 = 8;
-
-/// 一个实参放在哪（LP64D）
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(in super::super) enum ArgLoc {
-    /// 整数寄存器 `x<n>`
-    X(u8),
-    /// 浮点寄存器 `f<n>`
-    F(u8),
-    /// 浮点寄存器用完后，浮点数放进整数寄存器 `x<n>`（按位）
-    FInX(u8),
-    /// 栈上：调用时 `sp` 起的字节偏移（RV64 每个 8 字节；RV32 每个 4 字节，`f64` 8 字节对齐）
-    Stack(i64),
-}
-
-/// 各实参的位置（寄存器宽 `xlen`）：整数依次 `a0`–`a7`，浮点依次 `fa0`–`fa7`，浮点寄存器用完后用剩下的整数
-/// 寄存器，都用完的放栈上（按次序）。RV32 上要拆进一对整数寄存器的 `f64` 不做（`None`）
-pub(in super::super) fn assign_args(cs: &[Class], xlen: u32) -> Option<Vec<ArgLoc>> {
-    let slot = i64::from(xlen / 8);
-    let (mut xi, mut fi, mut stack) = (0u8, 0u8, 0i64);
-    let mut out = Vec::with_capacity(cs.len());
-    for &c in cs {
-        let l = match c {
-            Class::X(_) if xi < ARG_REGS => {
-                xi += 1;
-                ArgLoc::X(9 + xi)
-            }
-            Class::F32 | Class::F64 if fi < ARG_REGS => {
-                fi += 1;
-                ArgLoc::F(9 + fi)
-            }
-            Class::F64 if xlen == RV32 => return None,
-            Class::F32 | Class::F64 if xi < ARG_REGS => {
-                xi += 1;
-                ArgLoc::FInX(9 + xi)
-            }
-            _ => {
-                let size = if c == Class::F64 { 8 } else { slot };
-                stack = (stack + size - 1) / size * size;
-                stack += size;
-                ArgLoc::Stack(stack - size)
-            }
-        };
-        out.push(l);
-    }
-    Some(out)
-}
 
 /// 块 `b` 在布局上的下一块
 fn next_block(rw: &Rewriter<'_, '_>, b: BlockId) -> Option<BlockId> {
@@ -84,9 +36,18 @@ fn next_block(rw: &Rewriter<'_, '_>, b: BlockId) -> Option<BlockId> {
     blocks.get(i + 1).copied()
 }
 
-/// 传给后继块的值换成寄存器里的值
+/// 传给后继块的值换成寄存器里的值：各值（两倍 XLEN 宽的取低半）依次，之后是两倍 XLEN 宽的值的高半（同块参数的
+/// 排法，见 `block_args`）
 fn pass_args(e: &mut Emit<'_, '_, '_>, vs: &[ValueId]) -> Option<Vec<ValueId>> {
-    vs.iter().map(|&v| e.get(v)).collect()
+    let mut out = Vec::with_capacity(vs.len());
+    let mut his = Vec::new();
+    for &v in vs {
+        let p = e.parts(v)?;
+        out.push(p[0]);
+        his.extend_from_slice(&p[1..]);
+    }
+    out.extend(his);
+    Some(out)
 }
 
 /// 在 `at` 处无条件跳到 `dest`：是 `from` 的下一块时落空，否则 `j`
@@ -116,13 +77,15 @@ fn branch(rw: &mut Rewriter<'_, '_>, op: OpId, from: BlockId, rs1: ValueId, rs2:
 }
 
 /// llvm.br
-struct Br;
+struct Br {
+    xlen: u32,
+}
 
 impl<'a> Rule<'a> for Br {
     type Root = llvm::BrOp;
 
     fn rewrite(&self, r: &llvm::BrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        br(rw, op, RV64, r.dest, &r.dest_operands)
+        br(rw, op, self.xlen, r.dest, &r.dest_operands)
     }
 }
 
@@ -137,7 +100,9 @@ pub(in super::super) fn br(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, dest:
 }
 
 /// llvm.cond_br
-struct CondBr;
+struct CondBr {
+    xlen: u32,
+}
 
 impl<'a> Rule<'a> for CondBr {
     type Root = llvm::CondBrOp;
@@ -149,7 +114,7 @@ impl<'a> Rule<'a> for CondBr {
             .defining_op()
             .filter(|&d| fused_into_branch(rw, d) == Some(op))
             .and_then(|d| rw.ssa().op(d).get::<llvm::ICmpOp>().map(|c| Fused { cmp: d, predicate: c.predicate, lhs: c.lhs, rhs: c.rhs }));
-        cond_branch(rw, op, RV64, r.condition, fused, (r.true_dest, &r.true_dest_operands), (r.false_dest, &r.false_dest_operands))
+        cond_branch(rw, op, self.xlen, r.condition, fused, (r.true_dest, &r.true_dest_operands), (r.false_dest, &r.false_dest_operands))
     }
 }
 
@@ -194,7 +159,9 @@ pub(in super::super) fn cond_branch(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u
 }
 
 /// llvm.switch：逐个比较
-struct Switch;
+struct Switch {
+    xlen: u32,
+}
 
 impl<'a> Rule<'a> for Switch {
     type Root = llvm::SwitchOp;
@@ -203,7 +170,7 @@ impl<'a> Rule<'a> for Switch {
         let Some(ks) = case_values(&r.case_values) else { return false };
         let sizes = r.case_operand_segments.dense_values().unwrap_or_default();
         let sizes: Vec<usize> = (0..ks.len()).map(|i| sizes.get(i).copied().unwrap_or(0) as usize).collect();
-        switch(rw, op, RV64, r.value, &ks, &r.case_destinations, &sizes, &r.case_operands, (r.default_destination, &r.default_operands))
+        switch(rw, op, self.xlen, r.value, &ks, &r.case_destinations, &sizes, &r.case_operands, (r.default_destination, &r.default_operands))
     }
 }
 
@@ -250,13 +217,14 @@ pub(in super::super) fn switch(
 }
 
 /// 结构体类型的各字段放在哪类寄存器（只认字段都是标量的结构体）；不是结构体或放不下为 `None`
-fn struct_classes(t: &mlircontext::Type<'_>) -> Option<Vec<Class>> {
-    let Ty::Struct { fields, .. } = Ty::of(t)? else { return None };
+fn struct_classes(t: &mlircontext::Type<'_>, xlen: u32) -> Option<Vec<Class>> {
+    let Ty::Struct { fields, .. } = Ty::of_xlen(t, xlen)? else { return None };
     fields
         .iter()
         .map(|f| match f {
-            Ty::Int(w) if *w <= 64 => Some(Class::X(*w)),
+            Ty::Int(w) if *w <= xlen => Some(Class::X(*w)),
             Ty::Ptr => Some(Class::X(64)),
+            Ty::Ptr32 => Some(Class::X(32)),
             Ty::F32 => Some(Class::F32),
             Ty::F64 => Some(Class::F64),
             _ => None,
@@ -264,66 +232,88 @@ fn struct_classes(t: &mlircontext::Type<'_>) -> Option<Vec<Class>> {
         .collect()
 }
 
-/// 返回值 / 结果寄存器：整数依次 `a0`、`a1`，浮点依次 `fa0`、`fa1`（LP64D 里两个标量的结构体按字段放寄存器）
-fn ret_regs(cs: &[Class]) -> Option<Vec<AnyReg>> {
-    let (mut xi, mut fi) = (0u8, 0u8);
-    cs.iter()
-        .map(|c| match c {
-            Class::X(_) if xi < 2 => {
-                xi += 1;
-                Some(AnyReg::X(Gpr::x(9 + xi)))
-            }
-            Class::F32 | Class::F64 if fi < 2 => {
-                fi += 1;
-                Some(AnyReg::F(Fpr::f(9 + fi)))
-            }
-            _ => None,
-        })
-        .collect()
-}
-
-/// 把值 `x`（某类寄存器里）拷到物理寄存器 `r`
-fn copy_to(e: &mut Emit<'_, '_, '_>, x: ValueId, c: Class, r: AnyReg) -> ValueId {
-    match (c, r) {
-        (Class::F32, AnyReg::F(f)) => e.fmv_to(x, f, false),
-        (Class::F64, AnyReg::F(f)) => e.fmv_to(x, f, true),
-        (_, AnyReg::X(g)) => e.mv_to(x, g),
-        (_, AnyReg::F(f)) => e.fmv_to(x, f, true),
+/// 把值 `x`（`c` 类）放到 `l`：寄存器里的拷过去（返回拷贝，作调用 / 返回的隐式读）；栈上的存到 `sp` 起的偏移处
+/// （`sp` 为"调用时的 sp"，第一次用时建）
+fn place(e: &mut Emit<'_, '_, '_>, x: ValueId, c: Class, l: ArgLoc, sp: &mut Option<ValueId>) -> Option<ValueId> {
+    let double = c == Class::F64;
+    match l {
+        ArgLoc::X(n) => Some(e.mv_to(x, Gpr::x(n))),
+        ArgLoc::F(n) => Some(e.fmv_to(x, Fpr::f(n), double)),
+        ArgLoc::FInX(n) if double => Some(e.v(&riscv::FmvXD { rs1: x, rd: Gpr::x(n), ..Default::default() })),
+        ArgLoc::FInX(n) => Some(e.v(&riscv::FmvXW { rs1: x, rd: Gpr::x(n), ..Default::default() })),
+        ArgLoc::Stack(off) => {
+            // `addi sp, sp, 0` 标出"调用时的 sp"，寄存器分配时换成序言之后的 sp
+            let s = *sp.get_or_insert_with(|| {
+                let sp_in = e.live_in(Gpr::x(2));
+                e.v(&riscv::Addi { rs1: sp_in, rd: Gpr::x(2), imm: Lo12::Imm(0) })
+            });
+            let offset = Lo12::Imm(off);
+            match c {
+                Class::X(_) if e.xlen() == RV32 => e.op(&riscv::Sw { data: x, rs1: s, offset }),
+                Class::X(_) => e.op(&riscv::Sd { data: x, rs1: s, offset }),
+                Class::F32 => e.op(&riscv::Fsw { data: x, rs1: s, offset }),
+                Class::F64 => e.op(&riscv::Fsd { data: x, rs1: s, offset }),
+            };
+            None
+        }
     }
 }
 
+/// 各值的寄存器里的部分，按调用约定的位置 `locs` 摊开成（值，类，位置）：RV32 按整数传的 `f64` 先拆成一对
+fn spread(e: &mut Emit<'_, '_, '_>, vals: &[ValueId], classes: &[Vec<Class>], locs: &[Vec<ArgLoc>]) -> Option<Vec<(ValueId, Class, ArgLoc)>> {
+    let mut out = Vec::new();
+    for ((&v, cs), ls) in vals.iter().zip(classes).zip(locs) {
+        let xs = e.parts(v)?;
+        if cs.len() == 1 && ls.len() == 2 {
+            let (lo, hi) = f64_to_pair(e, xs[0]);
+            out.push((lo, Class::X(RV32), ls[0]));
+            out.push((hi, Class::X(RV32), ls[1]));
+        } else {
+            for ((&x, &c), &l) in xs.iter().zip(cs).zip(ls) {
+                out.push((x, c, l));
+            }
+        }
+    }
+    Some(out)
+}
+
 /// llvm.return：返回值拷到 `a0` / `fa0`（两个标量的结构体按字段拷到 `a0`/`a1`、`fa0`/`fa1`），见 [`ret`]
-struct Return;
+struct Return {
+    cc: Conv,
+}
 
 impl<'a> Rule<'a> for Return {
     type Root = llvm::ReturnOp;
 
     fn rewrite(&self, r: &llvm::ReturnOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         match r.arg[..] {
-            [v] if Class::of(rw.ssa().value(v).ty()).is_none() => {
+            [v] if Class::parts(rw.ssa().value(v).ty(), self.cc.xlen).is_none() => {
                 let ty = rw.ssa().value(v).ty().clone();
-                let Some(cs) = struct_classes(&ty) else { return false };
+                let Some(cs) = struct_classes(&ty, self.cc.xlen) else { return false };
                 let Some(fields) = struct_fields(rw, v, cs.len()) else { return false };
-                ret(rw, op, RV64, &fields)
+                ret(rw, op, self.cc, &fields)
             }
-            _ => ret(rw, op, RV64, &r.arg),
+            _ => ret(rw, op, self.cc, &r.arg),
         }
     }
 }
 
-/// 返回：各返回值（标量）依次拷到 `a0`/`a1`、`fa0`/`fa1`，`ret`（`jr ra`，隐式读返回值）；转换并替换 `op`
-pub(in super::super) fn ret(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, vals: &[ValueId]) -> bool {
-    let mut cs = Vec::with_capacity(vals.len());
+/// 返回：各返回值（标量；两倍 XLEN 宽的整数占两个）按调用约定（[`assign`]）拷到 `a0`/`a1`、`fa0`/`fa1`，
+/// `ret`（`jr ra`，隐式读返回值）；转换并替换 `op`
+pub(in super::super) fn ret(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv, vals: &[ValueId]) -> bool {
+    let mut classes = Vec::with_capacity(vals.len());
     for &v in vals {
-        let Some(c) = Class::of_xlen(rw.ssa().value(v).ty(), xlen) else { return false };
-        cs.push(c);
+        let Some(c) = Class::parts(rw.ssa().value(v).ty(), cc.xlen) else { return false };
+        classes.push(c);
     }
-    let Some(regs) = ret_regs(&cs) else { return false };
-    let mut e = Emit::with_xlen(rw, op, xlen);
-    let mut implicit_uses = Vec::with_capacity(vals.len());
-    for ((&v, &c), r) in vals.iter().zip(&cs).zip(regs) {
-        let Some(x) = e.get(v) else { return false };
-        implicit_uses.push(copy_to(&mut e, x, c, r));
+    let Some(locs) = assign(cc, &classes, RET_REGS, usize::MAX, false) else { return false };
+    let mut e = Emit::with_xlen(rw, op, cc.xlen);
+    let Some(parts) = spread(&mut e, vals, &classes, &locs) else { return false };
+    let mut sp = None;
+    let mut implicit_uses = Vec::with_capacity(parts.len());
+    for (x, c, l) in parts {
+        let Some(copy) = place(&mut e, x, c, l, &mut sp) else { return false };
+        implicit_uses.push(copy);
     }
     let ra = e.live_in(Gpr::RA);
     e.op(&riscv::Jr { rs1: ra, offset: Lo12::Imm(0), implicit_uses, ..Default::default() });
@@ -332,27 +322,31 @@ pub(in super::super) fn ret(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, vals
 }
 
 /// llvm.call：见 [`call`]；结果是两个标量的结构体时只被 `extractvalue` 用，各 `extractvalue` 换成对应字段
-struct Call;
+struct Call {
+    cc: Conv,
+}
 
 impl<'a> Rule<'a> for Call {
     type Root = llvm::CallOp;
 
     fn rewrite(&self, r: &llvm::CallOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if r.var_callee_type.is_some() || !r.op_bundle_operands.is_empty() || r.result.len() > 1 {
+        if !r.op_bundle_operands.is_empty() || r.result.len() > 1 {
             return false;
         }
-        // 结果：一个标量，或两个标量的结构体（只被 `extractvalue` 用）
-        let rets: Vec<Class> = match r.result.first() {
+        let xlen = self.cc.xlen;
+        // 结果：一个标量（两倍 XLEN 宽的整数两部分），或两个标量的结构体（只被 `extractvalue` 用）
+        let rets: Vec<Vec<Class>> = match r.result.first() {
             None => Vec::new(),
-            Some(t) => match Class::of(t) {
-                Some(c) => alloc::vec![c],
-                None => match struct_classes(t) {
-                    Some(cs) => cs,
+            Some(t) => match Class::parts(t, xlen) {
+                Some(cs) => alloc::vec![cs],
+                None => match struct_classes(t, xlen) {
+                    Some(cs) => cs.into_iter().map(|c| alloc::vec![c]).collect(),
                     None => return false,
                 },
             },
         };
-        let is_struct = r.result.first().is_some_and(|t| Class::of(t).is_none());
+        let is_wide = r.result.first().is_some_and(|t| wide(t, xlen).is_some());
+        let is_struct = r.result.first().is_some_and(|t| Class::parts(t, xlen).is_none());
         if is_struct {
             let res = rw.ssa().op(op).result(0);
             if !rw.ssa().value(res).uses().iter().all(|u| rw.ssa().op(u.op).is::<llvm::ExtractValueOp>()) {
@@ -370,9 +364,20 @@ impl<'a> Rule<'a> for Call {
                 None => return false,
             },
         };
-        let Some(vals) = call(rw, op, RV64, target, args, &rets) else { return false };
+        // 变参调用：固定参数的个数取自 `var_callee_type`
+        let fixed = match &r.var_callee_type {
+            None => usize::MAX,
+            Some(Attribute::Type(mlircontext::Type::Extended(t))) => match var_fixed(t.body.as_deref().unwrap_or("")) {
+                Some(n) => n,
+                None => return false,
+            },
+            Some(_) => return false,
+        };
+        let Some(vals) = call(rw, op, self.cc, target, args, fixed, &rets) else { return false };
         if rets.is_empty() {
             rw.erase(op);
+        } else if is_wide {
+            Cast::replace_many(rw, op, &vals);
         } else if !is_struct {
             Cast::replace(rw, op, &[vals[0]]);
         } else {
@@ -391,57 +396,72 @@ impl<'a> Rule<'a> for Call {
     }
 }
 
-/// 调用（插在 `op` 前，`op` 不动）：实参拷到参数寄存器（放不下的存到栈上），`call sym`（`target` 为 `Ok`）/
-/// `jalr ra, 0(rs)`（`Err`：被调地址），返回值（各类 `rets`）从 `a0`/`a1`、`fa0`/`fa1` 拷到虚拟寄存器；
-/// 返回这些拷贝。实参或结果放不下时为 `None`（还没改动）
-pub(in super::super) fn call(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, target: Result<String, ValueId>, args: &[ValueId], rets: &[Class]) -> Option<Vec<ValueId>> {
-    let ret_regs = ret_regs(rets)?;
+/// 变参函数类型（`!llvm.func<i32 (ptr, ...)>` 的尖括号里）的固定参数个数
+fn var_fixed(body: &str) -> Option<usize> {
+    let inner = body.trim().strip_prefix('<')?.strip_suffix('>')?;
+    let open = inner.find('(')?;
+    let params = inner[open + 1..].strip_suffix(')')?;
+    // 顶层逗号分隔（类型里可能有尖括号、圆括号）
+    let mut depth = 0i32;
+    let mut n = 0usize;
+    let mut cur = String::new();
+    let mut fixed = None;
+    for ch in params.chars().chain(core::iter::once(',')) {
+        match ch {
+            '<' | '(' | '[' | '{' => depth += 1,
+            '>' | ')' | ']' | '}' => depth -= 1,
+            ',' if depth == 0 => {
+                if cur.trim() == "..." {
+                    fixed = Some(n);
+                } else if !cur.trim().is_empty() {
+                    n += 1;
+                }
+                cur.clear();
+                continue;
+            }
+            _ => {}
+        }
+        cur.push(ch);
+    }
+    fixed
+}
+
+/// 调用（插在 `op` 前，`op` 不动）：实参按调用约定（[`assign`]；下标 ≥ `fixed` 的是变参）拷到参数寄存器、存到
+/// 栈上，`call sym`（`target` 为 `Ok`）/ `jalr ra, 0(rs)`（`Err`：被调地址），返回值（各值的部分 `rets`）从返回值
+/// 寄存器拷到虚拟寄存器；返回这些拷贝（按 `rets` 摊平）。实参或结果放不下时为 `None`（还没改动）
+#[allow(clippy::too_many_arguments)]
+pub(in super::super) fn call(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv, target: Result<String, ValueId>, args: &[ValueId], fixed: usize, rets: &[Vec<Class>]) -> Option<Vec<ValueId>> {
+    let xlen = cc.xlen;
+    let ret_locs = assign(cc, rets, RET_REGS, usize::MAX, false)?;
     let mut classes = Vec::with_capacity(args.len());
     for &v in args {
-        classes.push(Class::of_xlen(rw.ssa().value(v).ty(), xlen)?);
+        classes.push(Class::parts(rw.ssa().value(v).ty(), xlen)?);
     }
-    let locs = assign_args(&classes, xlen)?;
+    let locs = assign(cc, &classes, ARG_REGS, fixed, true)?;
     let mut e = Emit::with_xlen(rw, op, xlen);
-    // 栈上的实参先存（`addi sp, sp, 0` 标出"调用时的 sp"，寄存器分配时换成序言之后的 sp），
-    // 再拷进参数寄存器（拷贝紧挨着调用）
-    let mut regs = Vec::with_capacity(args.len());
-    let mut cur_sp = None;
-    for ((&v, &c), &l) in args.iter().zip(&classes).zip(&locs) {
-        let x = e.get(v)?;
-        match l {
-            ArgLoc::Stack(off) => {
-                let sp = match cur_sp {
-                    Some(sp) => sp,
-                    None => {
-                        let sp_in = e.live_in(Gpr::x(2));
-                        let sp = e.v(&riscv::Addi { rs1: sp_in, rd: Gpr::x(2), imm: Lo12::Imm(0) });
-                        cur_sp = Some(sp);
-                        sp
-                    }
-                };
-                let offset = Lo12::Imm(off);
-                match c {
-                    Class::X(_) if xlen == RV32 => e.op(&riscv::Sw { data: x, rs1: sp, offset }),
-                    Class::X(_) => e.op(&riscv::Sd { data: x, rs1: sp, offset }),
-                    Class::F32 => e.op(&riscv::Fsw { data: x, rs1: sp, offset }),
-                    Class::F64 => e.op(&riscv::Fsd { data: x, rs1: sp, offset }),
-                };
-            }
-            l => regs.push((x, c, l)),
+    let parts = spread(&mut e, args, &classes, &locs)?;
+    // 栈上的实参先存，再拷进参数寄存器（拷贝紧挨着调用）
+    let mut sp = None;
+    for &(x, c, l) in &parts {
+        if matches!(l, ArgLoc::Stack(_)) {
+            place(&mut e, x, c, l, &mut sp);
         }
     }
-    let mut implicit_uses = Vec::with_capacity(regs.len());
-    for (x, c, l) in regs {
-        let copy = match l {
-            ArgLoc::X(n) => e.mv_to(x, Gpr::x(n)),
-            ArgLoc::F(n) => e.fmv_to(x, Fpr::f(n), c == Class::F64),
-            ArgLoc::FInX(n) if c == Class::F64 => e.v(&riscv::FmvXD { rs1: x, rd: Gpr::x(n), ..Default::default() }),
-            ArgLoc::FInX(n) => e.v(&riscv::FmvXW { rs1: x, rd: Gpr::x(n), ..Default::default() }),
-            ArgLoc::Stack(_) => unreachable!("栈上的实参已存"),
-        };
-        implicit_uses.push(copy);
+    let mut implicit_uses = Vec::with_capacity(parts.len());
+    for &(x, c, l) in &parts {
+        if !matches!(l, ArgLoc::Stack(_)) {
+            implicit_uses.push(place(&mut e, x, c, l, &mut sp)?);
+        }
     }
-    let implicit_defs: Vec<AnyReg> = ret_regs;
+    let implicit_defs: Vec<AnyReg> = ret_locs
+        .iter()
+        .flatten()
+        .map(|l| match *l {
+            ArgLoc::F(n) => AnyReg::F(Fpr::f(n)),
+            ArgLoc::X(n) | ArgLoc::FInX(n) => AnyReg::X(Gpr::x(n)),
+            ArgLoc::Stack(_) => unreachable!("返回值不上栈"),
+        })
+        .collect();
     let call = match target {
         Ok(name) => e.op(&riscv::Call { target: Symbol { name: name.into(), addend: 0 }, implicit_uses, implicit_defs }),
         Err(f) => {
@@ -450,14 +470,29 @@ pub(in super::super) fn call(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, tar
         }
     };
     // 结果：`ra`，然后依次是隐式写的返回值寄存器；拷回虚拟寄存器
-    let mut vals = Vec::with_capacity(rets.len());
-    for (i, &c) in rets.iter().enumerate() {
-        let phys = e.rw.ssa().op(call).result(1 + i);
-        vals.push(match c {
-            Class::X(_) => e.mv_to(phys, Gpr::default()),
-            Class::F32 => e.fmv_to(phys, Fpr::default(), false),
-            Class::F64 => e.fmv_to(phys, Fpr::default(), true),
-        });
+    let mut vals = Vec::new();
+    let mut i = 0;
+    for (cs, ls) in rets.iter().zip(&ret_locs) {
+        let mut phys = Vec::with_capacity(ls.len());
+        for _ in ls {
+            phys.push(e.rw.ssa().op(call).result(1 + i));
+            i += 1;
+        }
+        if cs.len() == 1 && ls.len() == 2 {
+            let lo = e.mv_to(phys[0], Gpr::default());
+            let hi = e.mv_to(phys[1], Gpr::default());
+            vals.push(pair_to_f64(&mut e, lo, hi));
+            continue;
+        }
+        for ((&p, &c), &l) in phys.iter().zip(cs).zip(ls) {
+            vals.push(match (c, l) {
+                (Class::X(_), _) => e.mv_to(p, Gpr::default()),
+                (Class::F32, ArgLoc::FInX(_)) => e.v(&riscv::FmvWX { rs1: p, ..Default::default() }),
+                (Class::F64, ArgLoc::FInX(_)) => e.v(&riscv::FmvDX { rs1: p, ..Default::default() }),
+                (Class::F32, _) => e.fmv_to(p, Fpr::default(), false),
+                (Class::F64, _) => e.fmv_to(p, Fpr::default(), true),
+            });
+        }
     }
     Some(vals)
 }
@@ -488,7 +523,8 @@ impl<'a> Rule<'a> for Trap {
     }
 }
 
-/// 登记本文件的规则
-pub(super) fn register(t: &mut RuleTable) {
-    t.add(Br).add(CondBr).add(Switch).add(Return).add(Call).add(Unreachable).add(Trap);
+/// 登记本文件的规则（调用约定 `cc`）
+pub(super) fn register(t: &mut RuleTable, cc: Conv) {
+    let xlen = cc.xlen;
+    t.add(Br { xlen }).add(CondBr { xlen }).add(Switch { xlen }).add(Return { cc }).add(Call { cc }).add(Unreachable).add(Trap);
 }

@@ -17,28 +17,42 @@
 //! 值的约定、各类 op 的规则见各文件：`int.rs`（整数）、`mem.rs`（访存、地址）、`ctrl.rs`（控制流、调用约定）、
 //! `float.rs`（浮点）；`emit.rs` 是生成指令的小工具，`layout.rs` 是类型布局。
 
+mod abi;
 mod ctrl;
 mod emit;
 mod float;
 mod int;
 mod mem;
+mod overflow;
+mod wide;
 
+use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{OpId, Type, ValueId};
+use mlircontext::{Attribute, OpId, Type, ValueId};
 use mlirformat::dialects::builtin::UnrealizedConversionCast;
-use mlirformat::dialects::riscv::{self, Fpr, Gpr, Lo12};
 use mlirformat::dialects::llvm;
-use mlirformat::{At, Exec, SsaCfg};
+use mlirformat::dialects::memref::GlobalOp;
+use mlirformat::dialects::riscv::{self, Fpr, Gpr, Hi20, Lo12};
+use mlirformat::{At, Cursor, Exec, SsaCfg};
 
+pub use self::abi::FloatAbi;
+pub(super) use self::abi::Conv;
 pub(super) use self::emit::{Class, RV64};
+use self::emit::wide;
+use self::float::F64_POOL;
 
 // 与源方言无关的选指令部件，`arith_to_riscv` 共用
 pub(super) use self::ctrl::{Fused, br, call, cond_branch, ret, switch};
+pub(super) use self::abi::FloatAbi as Float;
+pub(super) use self::wide::{
+    Bit, Shift, add as wide_add, bitwise as wide_bitwise, constant as wide_constant, divide as wide_divide, extend as wide_extend, fp_to_int as wide_fp_to_int, icmp as wide_icmp,
+    int_to_fp as wide_int_to_fp, mul as wide_mul, select as wide_select, shift as wide_shift, sub as wide_sub, truncate as wide_truncate,
+};
 pub(super) use self::emit::{Emit, RV32, fits12};
 pub(super) use self::mem::frame_object;
-pub(super) use self::float::{F64_POOL, FBin, bitcast, fbinary, fcmp, fconstant, fneg, fp_resize, fp_to_int, int_to_fp};
-pub(super) use self::int::{Bin, binary, constant, extend, fused_into_branch, icmp, int_op, select, select_value, truncate};
+pub(super) use self::float::{FBin, MinMax, bitcast, fbinary, fcmp, fconstant, fmin_max, fneg, fp_resize, fp_to_int, int_to_fp};
+pub(super) use self::int::{Bin, binary, constant, extend, fused_into_branch, icmp, int_op, min_max_value, select, truncate};
 use super::llvm_lower::header;
 use super::{Build, ReconcileUnrealizedCasts, Split};
 use crate::{Behaviors, Pass, PassCx, PassError, Rewriter, RuleTable};
@@ -47,6 +61,7 @@ use crate::{Behaviors, Pass, PassCx, PassError, Rewriter, RuleTable};
 pub struct LlvmToRiscv {
     rules: RuleTable,
     behaviors: Behaviors,
+    cc: Conv,
 }
 
 impl Default for LlvmToRiscv {
@@ -56,13 +71,41 @@ impl Default for LlvmToRiscv {
 }
 
 impl LlvmToRiscv {
+    /// RV64GC，LP64D
     pub fn new() -> Self {
+        Self::rv64()
+    }
+
+    /// RV64GC，LP64D
+    pub fn rv64() -> Self {
+        Self::rv64_with(FloatAbi::Double)
+    }
+
+    /// RV64GC，浮点调用约定 `float`（lp64 / lp64f / lp64d）
+    pub fn rv64_with(float: FloatAbi) -> Self {
+        Self::with_conv(Conv::new(RV64, float))
+    }
+
+    /// RV32IMAFDC，ilp32d（指针 32 位，`i64` 放在一对寄存器里）
+    pub fn rv32() -> Self {
+        Self::rv32_with(FloatAbi::Double)
+    }
+
+    /// RV32IMAFDC，浮点调用约定 `float`（ilp32 / ilp32f / ilp32d）
+    pub fn rv32_with(float: FloatAbi) -> Self {
+        Self::with_conv(Conv::new(RV32, float))
+    }
+
+    fn with_conv(cc: Conv) -> Self {
+        let xlen = cc.xlen;
         let mut rules = RuleTable::new();
-        int::register(&mut rules);
-        mem::register(&mut rules);
-        ctrl::register(&mut rules);
-        float::register(&mut rules);
-        Self { rules, behaviors: Behaviors::upstream() }
+        int::register(&mut rules, xlen);
+        overflow::register(&mut rules, xlen);
+        wide::register(&mut rules, cc);
+        mem::register(&mut rules, xlen);
+        ctrl::register(&mut rules, cc);
+        float::register(&mut rules, xlen);
+        Self { rules, behaviors: Behaviors::upstream(), cc }
     }
 
     /// 选指令规则表：外部扩展可以往里加（同一个根的规则按收益依次试）
@@ -100,6 +143,7 @@ impl LlvmToRiscv {
             if !skip.contains(&f) {
                 self.body(pass, cx, ssa, f)?;
             }
+            const_pool(cx, ssa, f);
             header(cx, ssa, f);
         }
         Ok(())
@@ -111,11 +155,11 @@ impl LlvmToRiscv {
         if ssa.region(ssa.op(f).region(0)).blocks().is_empty() {
             return Ok(());
         }
-        block_args(pass, cx, ssa, f, RV64)?;
+        block_args(pass, cx, ssa, f, self.cc)?;
         // 帧对象（入口块里常量大小的 alloca）先放好，见 [`mem::frame_objects`]
         {
             let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
-            mem::frame_objects(&mut rw, f);
+            mem::frame_objects(&mut rw, f, self.cc.xlen);
         }
         apply_rules(cx, ssa, f, &self.rules, &self.behaviors, |ssa, o| ssa.op(o).get::<llvm::ConstantOp>().is_some());
 
@@ -141,19 +185,31 @@ impl LlvmToRiscv {
 }
 
 /// 函数 `f` 的块参数（寄存器宽 `xlen`）：入口块的按调用约定换成物理寄存器（见 [`entry_args`]），其余的换成虚拟
-/// 寄存器类型（还没转换的使用者经 `builtin.unrealized_conversion_cast` 拿回原类型）
-pub(super) fn block_args(pass: &str, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, f: OpId, xlen: u32) -> Result<(), PassError> {
+/// 寄存器类型（还没转换的使用者经 `builtin.unrealized_conversion_cast` 拿回原类型）。两倍 XLEN 宽的整数参数换成
+/// 低半，高半作新参数依次添在最后（跳转传参同样排，见 `ctrl.rs` 的 `pass_args`），块开头合回原类型
+pub(super) fn block_args(pass: &str, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, f: OpId, cc: Conv) -> Result<(), PassError> {
+    let xlen = cc.xlen;
     let region = ssa.op(f).region(0);
     let blocks = ssa.region(region).blocks().to_vec();
     let Some((&entry, rest)) = blocks.split_first() else { return Ok(()) };
     let mut b = Build::new(ssa, cx.dialects());
-    entry_args(pass, &mut b, entry, xlen)?;
+    entry_args(pass, cx, &mut b, entry, cc)?;
     for &blk in rest {
         for a in b.ssa.block(blk).args().to_vec() {
-            let Some(c) = Class::of_xlen(b.ssa.value(a).ty(), xlen) else {
-                return Err(PassError::new(pass, alloc::format!("块参数的类型 `{}` 放不进寄存器", b.ssa.value(a).ty())));
-            };
-            b.retype_arg(a, c.virt());
+            let ty = b.ty(a);
+            if let Some(c) = Class::of_xlen(&ty, xlen) {
+                b.retype_arg(a, c.virt());
+                continue;
+            }
+            if wide(&ty, xlen).is_none() {
+                return Err(PassError::new(pass, alloc::format!("块参数的类型 `{ty}` 放不进寄存器")));
+            }
+            let g: Type<'static> = Gpr::default().into();
+            b.ssa.value_mut(a).set_ty(g.clone());
+            let hi = b.ssa.block_mut(blk).add_arg(g, None);
+            let back = b.value(&UnrealizedConversionCast { inputs: alloc::vec![a, hi], outputs: alloc::vec![ty], ..Default::default() }, At::Start(blk));
+            let cast = b.ssa.value(back).defining_op().expect("刚建的转换");
+            b.ssa.value_mut(a).replace_uses_if(back, |u| u.op != cast);
         }
     }
     Ok(())
@@ -182,6 +238,39 @@ pub(super) fn apply_rules(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, f: OpId, rules: 
     }
 }
 
+/// 函数 `f` 用到的常量池（[`F64_POOL`]）里还没有的全局量，补在 `f` 之前：`memref.global "private" constant`，
+/// 初值为小端的十六进制块
+pub(super) fn const_pool(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, f: OpId) {
+    let Some(parent) = ssa.op(f).parent_block() else { return };
+    let mut have: Vec<String> = ssa.block(parent).ops().filter_map(|o| ssa.op(o).get::<GlobalOp>().map(|g| g.sym_name)).collect();
+    let mut want = Vec::new();
+    for o in Split::ops_within(ssa, f, &[]) {
+        let Some(a) = ssa.op(o).get::<riscv::Auipc>() else { continue };
+        let Hi20::Symbol(s) = a.imm else { continue };
+        if s.name.starts_with(F64_POOL) && !have.iter().any(|h| **h == *s.name) {
+            have.push(String::from(&*s.name));
+            want.push(String::from(&*s.name));
+        }
+    }
+    let mut b = Build::new(ssa, cx.dialects());
+    for name in want {
+        let Ok(bits) = u64::from_str_radix(&name[F64_POOL.len()..], 16) else { continue };
+        let hex: String = bits.to_le_bytes().iter().map(|x| alloc::format!("{x:02X}")).collect();
+        b.op(
+            &GlobalOp {
+                sym_name: name,
+                sym_visibility: Some(String::from("private")),
+                type_: Cursor::fixed_type("memref<1xf64>"),
+                initial_value: Some(Attribute::Builtin { name: "dense".into(), body: alloc::format!("<\"0x{hex}\">").into(), ty: None }),
+                constant: true,
+                alignment: Some(Attribute::Int { lit: "8".into(), ty: Some(Type::int(64)) }),
+                ..Default::default()
+            },
+            At::Before(f),
+        );
+    }
+}
+
 /// 有副作用的 riscv op（结果没人用也不能删）：调用、原子、`lr` / `sc`
 fn has_effects(name: &str) -> bool {
     let n = name.trim_start_matches("riscv.");
@@ -207,81 +296,119 @@ pub(super) fn dead_code(ssa: &mut SsaCfg<'_>, root: OpId) {
     }
 }
 
-/// 入口块参数按调用约定（[`ctrl::assign_args`]）换成物理寄存器，块开头拷到虚拟寄存器（再转回 llvm 类型给还没转换的
-/// 使用者）；放在栈上的从进入时的 `sp` 起读出，参数删掉
-fn entry_args(pass: &str, b: &mut Build<'_, '_>, entry: mlircontext::BlockId, xlen: u32) -> Result<(), PassError> {
+/// 入口块参数按调用约定（[`abi::assign`]）换成物理寄存器，块开头拷到虚拟寄存器（再转回原类型给还没转换的
+/// 使用者）；放在栈上的从进入时的 `sp` 起读出。两倍 XLEN 宽的整数占两个位置（低半、高半）、RV32 按整数传的
+/// `f64` 也占两个：第一个位置在寄存器里时用原参数，其余在寄存器里的各添一个参数。整个在栈上的参数删掉
+fn entry_args(pass: &str, cx: PassCx<'_>, b: &mut Build<'_, '_>, entry: mlircontext::BlockId, cc: Conv) -> Result<(), PassError> {
+    let xlen = cc.xlen;
     let args = b.ssa.block(entry).args().to_vec();
     let mut classes = Vec::with_capacity(args.len());
     for &a in &args {
         let ty = b.ty(a);
-        match Class::of_xlen(&ty, xlen) {
-            Some(c) => classes.push(c),
-            None => return Err(PassError::new(pass, alloc::format!("参数类型 `{ty}` 放不进寄存器"))),
-        }
+        let Some(cs) = Class::parts(&ty, xlen) else {
+            return Err(PassError::new(pass, alloc::format!("参数类型 `{ty}` 放不进寄存器")));
+        };
+        classes.push(cs);
     }
-    let Some(locs) = ctrl::assign_args(&classes, xlen) else {
-        return Err(PassError::new(pass, "RV32 上浮点寄存器用完后的 f64 参数（要拆进一对整数寄存器）没做"));
+    let Some(locs) = abi::assign(cc, &classes, abi::ARG_REGS, usize::MAX, true) else {
+        return Err(PassError::new(pass, "参数放不下"));
     };
-    // 寄存器里的：倒着插在块开头，拷贝的次序与参数一致
-    for ((&a, &c), &l) in args.iter().zip(&classes).zip(&locs).rev() {
+    let first = b.ssa.block(entry).first_op();
+    let at = move || match first {
+        Some(o) => At::Before(o),
+        None => At::End(entry),
+    };
+    let mut sp = None;
+    let mut gone = Vec::new();
+    // 读出来的各部分（还要拼的 RV32 `f64` 之后经 Emit 拼）
+    let mut pending = Vec::new();
+    for (i, ((&a, cs), ls)) in args.iter().zip(&classes).zip(&locs).enumerate() {
         let old = b.ty(a);
-        let copy: ValueId = match l {
-            ctrl::ArgLoc::X(n) => {
-                b.ssa.value_mut(a).set_ty(Gpr::x(n).into());
-                b.value(&riscv::Addi { rs1: a, imm: Lo12::Imm(0), ..Default::default() }, At::Start(entry))
-            }
-            ctrl::ArgLoc::F(n) => {
-                b.ssa.value_mut(a).set_ty(Fpr::f(n).into());
-                if c == Class::F64 {
-                    b.value(&riscv::FsgnjD { rs1: a, rs2: a, rd: Fpr::default() }, At::Start(entry))
+        let pair_f64 = cs.len() == 1 && ls.len() == 2;
+        let mut vals = Vec::with_capacity(ls.len());
+        let mut copies = Vec::with_capacity(ls.len());
+        for (p, &l) in ls.iter().enumerate() {
+            let c = if pair_f64 { Class::X(xlen) } else { cs[p] };
+            // 这一部分所在的参数：第一部分用原参数，其余的在寄存器里时添新参数
+            let reg_arg = |b: &mut Build<'_, '_>, ty: Type<'static>| {
+                if p == 0 {
+                    b.ssa.value_mut(a).set_ty(ty);
+                    a
                 } else {
-                    b.value(&riscv::FsgnjS { rs1: a, rs2: a, rd: Fpr::default() }, At::Start(entry))
+                    b.ssa.block_mut(entry).add_arg(ty, None)
                 }
-            }
-            ctrl::ArgLoc::FInX(n) => {
-                b.ssa.value_mut(a).set_ty(Gpr::x(n).into());
-                if c == Class::F64 {
-                    b.value(&riscv::FmvDX { rs1: a, rd: Fpr::default(), ..Default::default() }, At::Start(entry))
-                } else {
-                    b.value(&riscv::FmvWX { rs1: a, rd: Fpr::default(), ..Default::default() }, At::Start(entry))
-                }
-            }
-            ctrl::ArgLoc::Stack(_) => continue,
-        };
-        let copy_op = b.ssa.value(copy).defining_op().expect("刚建的拷贝");
-        let back = b.value(&UnrealizedConversionCast { inputs: alloc::vec![copy], outputs: alloc::vec![old], ..Default::default() }, At::After(copy_op));
-        b.ssa.value_mut(a).replace_uses_if(back, |u| u.op != copy_op);
-    }
-    // 栈上的：进入时 `sp + 偏移`；读出后参数删掉
-    if locs.iter().any(|l| matches!(l, ctrl::ArgLoc::Stack(_))) {
-        let sp_ty: Type<'static> = Gpr::x(2).into();
-        let sp = b.ssa.block_mut(entry).add_arg(sp_ty, None);
-        let at = match b.ssa.block(entry).first_op() {
-            Some(o) => At::Before(o),
-            None => At::End(entry),
-        };
-        for ((&a, &c), &l) in args.iter().zip(&classes).zip(&locs) {
-            let ctrl::ArgLoc::Stack(off) = l else { continue };
-            let old = b.ty(a);
-            let offset = Lo12::Imm(off);
-            let rd = Gpr::default();
-            let v = match c {
-                Class::X(w) if w > 32 => b.value(&riscv::Ld { rs1: sp, rd, offset }, at),
-                Class::X(w) if w > 16 => b.value(&riscv::Lw { rs1: sp, rd, offset }, at),
-                Class::X(w) if w > 8 => b.value(&riscv::Lh { rs1: sp, rd, offset }, at),
-                Class::X(1) => b.value(&riscv::Lbu { rs1: sp, rd, offset }, at),
-                Class::X(_) => b.value(&riscv::Lb { rs1: sp, rd, offset }, at),
-                Class::F32 => b.value(&riscv::Flw { rs1: sp, rd: Fpr::default(), offset }, at),
-                Class::F64 => b.value(&riscv::Fld { rs1: sp, rd: Fpr::default(), offset }, at),
             };
-            let back = b.value(&UnrealizedConversionCast { inputs: alloc::vec![v], outputs: alloc::vec![old], ..Default::default() }, at);
-            b.ssa.value_mut(a).replace_all_uses(back);
-        }
-        for (i, l) in locs.iter().enumerate().rev() {
-            if matches!(l, ctrl::ArgLoc::Stack(_)) {
-                b.ssa.block_mut(entry).erase_arg(i);
+            let v: ValueId = match l {
+                abi::ArgLoc::X(r) => {
+                    let x = reg_arg(b, Gpr::x(r).into());
+                    b.value(&riscv::Addi { rs1: x, imm: Lo12::Imm(0), ..Default::default() }, at())
+                }
+                abi::ArgLoc::F(r) => {
+                    let x = reg_arg(b, Fpr::f(r).into());
+                    if c == Class::F64 {
+                        b.value(&riscv::FsgnjD { rs1: x, rs2: x, rd: Fpr::default() }, at())
+                    } else {
+                        b.value(&riscv::FsgnjS { rs1: x, rs2: x, rd: Fpr::default() }, at())
+                    }
+                }
+                abi::ArgLoc::FInX(r) => {
+                    let x = reg_arg(b, Gpr::x(r).into());
+                    if c == Class::F64 {
+                        b.value(&riscv::FmvDX { rs1: x, rd: Fpr::default(), ..Default::default() }, at())
+                    } else {
+                        b.value(&riscv::FmvWX { rs1: x, rd: Fpr::default(), ..Default::default() }, at())
+                    }
+                }
+                abi::ArgLoc::Stack(off) => {
+                    if p == 0 {
+                        gone.push(i);
+                    }
+                    let sp = *sp.get_or_insert_with(|| {
+                        let sp_ty: Type<'static> = Gpr::x(2).into();
+                        b.ssa.block_mut(entry).add_arg(sp_ty, None)
+                    });
+                    let offset = Lo12::Imm(off);
+                    let rd = Gpr::default();
+                    match c {
+                        Class::X(w) if w > 32 => b.value(&riscv::Ld { rs1: sp, rd, offset }, at()),
+                        Class::X(w) if w > 16 => b.value(&riscv::Lw { rs1: sp, rd, offset }, at()),
+                        Class::X(w) if w > 8 => b.value(&riscv::Lh { rs1: sp, rd, offset }, at()),
+                        Class::X(1) => b.value(&riscv::Lbu { rs1: sp, rd, offset }, at()),
+                        Class::X(_) => b.value(&riscv::Lb { rs1: sp, rd, offset }, at()),
+                        Class::F32 => b.value(&riscv::Flw { rs1: sp, rd: Fpr::default(), offset }, at()),
+                        Class::F64 => b.value(&riscv::Fld { rs1: sp, rd: Fpr::default(), offset }, at()),
+                    }
+                }
+            };
+            if !matches!(l, abi::ArgLoc::Stack(_)) {
+                copies.push(b.ssa.value(v).defining_op().expect("刚建的拷贝"));
             }
+            vals.push(v);
         }
+        if pair_f64 {
+            pending.push((a, old, vals, copies));
+            continue;
+        }
+        let back = b.value(&UnrealizedConversionCast { inputs: vals, outputs: alloc::vec![old], ..Default::default() }, at());
+        let cast = b.ssa.value(back).defining_op().expect("刚建的转换");
+        b.ssa.value_mut(a).replace_uses_if(back, |u| u.op != cast && !copies.contains(&u.op));
+    }
+    // RV32 按整数传的 f64：一对整数经栈上的临时槽拼回
+    let behaviors = Behaviors::upstream();
+    for (a, old, vals, copies) in pending {
+        let Some(anchor) = first else { break };
+        let f = {
+            let mut rw = Rewriter::new(b.ssa, cx.ctx(), cx.dialects(), &behaviors);
+            let mut e = Emit::with_xlen(&mut rw, anchor, xlen);
+            abi::pair_to_f64(&mut e, vals[0], vals[1])
+        };
+        let fop = b.ssa.value(f).defining_op().expect("刚建的取数");
+        let back = b.value(&UnrealizedConversionCast { inputs: alloc::vec![f], outputs: alloc::vec![old], ..Default::default() }, At::After(fop));
+        let cast = b.ssa.value(back).defining_op().expect("刚建的转换");
+        b.ssa.value_mut(a).replace_uses_if(back, |u| u.op != cast && !copies.contains(&u.op));
+    }
+    for &i in gone.iter().rev() {
+        b.ssa.block_mut(entry).erase_arg(i);
     }
     Ok(())
 }

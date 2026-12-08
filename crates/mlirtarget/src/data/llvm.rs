@@ -107,11 +107,12 @@ fn eval(ssa: &SsaCfg<'_>, v: ValueId, ty: &str, at: u64, bytes: &mut [u8], reloc
     }
 }
 
-/// llvm 类型（文字）的字节数：整数、浮点、指针、数组、packed 结构体
+/// llvm 类型（文字）的字节数：整数、浮点、指针、数组、packed 结构体。嵌在别的 llvm 类型里的类型不带 `!llvm.`
+/// 前缀（`!llvm.array<4 x array<5 x i16>>`），两种写法都认
 fn size_of(ty: &str, layout: &Layout) -> Option<u64> {
     let ty = ty.trim();
-    match ty {
-        "!llvm.ptr" => return Some(u64::from(layout.ptr_bytes)),
+    match ty.strip_prefix("!llvm.").unwrap_or(ty) {
+        "ptr" => return Some(u64::from(layout.ptr_bytes)),
         "f16" | "bf16" => return Some(2),
         "f32" => return Some(4),
         "f64" => return Some(8),
@@ -129,14 +130,16 @@ fn size_of(ty: &str, layout: &Layout) -> Option<u64> {
 
 /// `!llvm.array<N x T>` → (N, T)
 fn array(ty: &str) -> Option<(u64, &str)> {
-    let body = ty.strip_prefix("!llvm.array<")?.strip_suffix('>')?;
+    let ty = ty.trim();
+    let body = ty.strip_prefix("!llvm.").unwrap_or(ty).strip_prefix("array<")?.strip_suffix('>')?;
     let (n, elem) = body.split_once(" x ")?;
     Some((n.trim().parse().ok()?, elem.trim()))
 }
 
 /// `!llvm.struct<packed (A, B, ..)>` → 各字段（只认 packed：字段间没有填充）
 fn packed(ty: &str) -> Option<Vec<&str>> {
-    let body = ty.strip_prefix("!llvm.struct<packed (")?.strip_suffix(")>")?;
+    let ty = ty.trim();
+    let body = ty.strip_prefix("!llvm.").unwrap_or(ty).strip_prefix("struct<packed (")?.strip_suffix(")>")?;
     let mut out = Vec::new();
     let (mut depth, mut start) = (0i32, 0usize);
     for (i, c) in body.char_indices() {

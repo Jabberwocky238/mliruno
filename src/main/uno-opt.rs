@@ -19,8 +19,8 @@ use mliruno::format::dialects::builtin;
 use mliruno::format::{dialect, At, Dialects, Exec, SsaCfg};
 use mliruno::moremath::{ThreadMulti, ThreadSingle};
 use mliruno::pass::{
-    Aarch64RegAlloc, AffineToScf, ArithToLlvm, Canonicalize, CfToLlvm, CommonSubexpressionElimination, DropEquivalentBufferResults, ComplexRange, ComplexToLlvm, ConvertToLlvm, DeadCodeElimination, ExpandStridedMetadata, Inline, FuncToLlvm, IndexToLlvm, LlvmToAarch64, LlvmToRiscv, LoopInvariantCodeMotion, LlvmTypes, Sccp, MathToLibm, MathToLlvm,
-    Mem2Reg, MemRefToLlvm, Pass, PassCx, PassManager, ReconcileUnrealizedCasts, RequestCWrappers, RegionSimplify, AffineFoldMemRefAliasOps, BufferizeOptions, Heuristic, LayoutMap, MemorySpace, OneShotBufferize, AffineLoopInvariantCodeMotion, AffineExpandIndexOps, AffineVectorize, LinalgFoldIntoElementwise, LinalgFuseElementwise, LinalgGeneralize, LinalgInlineScalarOperands, LinalgMorph, MorphDirections, RiscvRegAlloc, ScfToCf, SymbolDce, UbToLlvm, VectorToLlvm, VectorToLlvmOptions,
+    Aarch64RegAlloc, AffineToScf, ArithToLlvm, ArithToRiscv, Canonicalize, CfToLlvm, CommonSubexpressionElimination, DropEquivalentBufferResults, ComplexRange, ComplexToLlvm, ConvertToLlvm, DeadCodeElimination, ExpandStridedMetadata, Inline, FuncToLlvm, IndexToLlvm, LlvmToAarch64, LlvmToRiscv, LoopInvariantCodeMotion, LlvmTypes, Sccp, MathToLibm, MathToLlvm,
+    Mem2Reg, MemRefToLlvm, Pass, PassCx, PassManager, ReconcileUnrealizedCasts, RequestCWrappers, RegionSimplify, AffineFoldMemRefAliasOps, BufferizeOptions, Heuristic, LayoutMap, MemorySpace, OneShotBufferize, AffineLoopInvariantCodeMotion, AffineExpandIndexOps, AffineVectorize, LinalgFoldIntoElementwise, LinalgFuseElementwise, LinalgGeneralize, LinalgInlineScalarOperands, LinalgMorph, MorphDirections, RiscvFloatAbi, RiscvRegAlloc, ScfToCf, SymbolDce, UbToLlvm, VectorToLlvm, VectorToLlvmOptions,
 };
 
 const SPLIT_MARKER: &str = "// -----";
@@ -62,7 +62,7 @@ struct Cli {
 
 /// 可以单独作为选项给出的 pass：（名字，说明）。名字也是 clap 的参数名，选项写在 `=` 后（`k=v` 以空格分隔），
 /// 如 `--canonicalize="region-simplify=aggressive"`、`--convert-func-to-llvm="index-bitwidth=32"`
-const PASSES: [(&str, &str); 41] = [
+const PASSES: [(&str, &str); 42] = [
     ("canonicalize", "规范化（选项 region-simplify=normal|aggressive）"),
     ("cse", "公共子表达式消除"),
     ("dce", "死代码消除"),
@@ -85,7 +85,8 @@ const PASSES: [(&str, &str); 41] = [
     ("lower-affine", "affine → scf / arith"),
     ("reconcile-unrealized-casts", "消掉成对的 unrealized_conversion_cast"),
     ("llvm-request-c-wrappers", "给每个 func.func 加 llvm.emit_c_interface"),
-    ("convert-llvm-to-riscv", "llvm → riscv 选指令"),
+    ("convert-llvm-to-riscv", "llvm → riscv 选指令（选项 xlen=32|64、abi=ilp32|ilp32f|ilp32d|lp64|lp64f|lp64d）"),
+    ("convert-arith-to-riscv", "arith / index / cf / func / memref → riscv 直接选指令（选项 xlen=32|64）"),
     ("convert-llvm-to-aarch64", "llvm → aarch64 选指令"),
     ("symbol-dce", "删掉没人引用的可丢弃符号"),
     ("drop-equivalent-buffer-results", "去掉与参数等价的缓冲区返回值（选项 modify-public-functions）"),
@@ -201,7 +202,7 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
         "cse" => no_opts(&kv).map(|()| Box::new(CommonSubexpressionElimination::new()) as Box<dyn Pass>),
         "dce" => no_opts(&kv).map(|()| Box::new(DeadCodeElimination::new()) as Box<dyn Pass>),
         "mem2reg" => no_opts(&kv).map(|()| Box::new(Mem2Reg::new()) as Box<dyn Pass>),
-        "riscv-regalloc" => no_opts(&kv).map(|()| Box::new(RiscvRegAlloc::new()) as Box<dyn Pass>),
+        "riscv-regalloc" => riscv_target(name, &kv).map(|(rv32, _)| Box::new(if rv32 { RiscvRegAlloc::rv32() } else { RiscvRegAlloc::rv64() }) as Box<dyn Pass>),
         "aarch64-regalloc" => no_opts(&kv).map(|()| Box::new(Aarch64RegAlloc::new()) as Box<dyn Pass>),
         "convert-arith-to-llvm" => llvm_types(name, &kv, &[]).map(|(t, _)| Box::new(ArithToLlvm::new(t)) as Box<dyn Pass>),
         "convert-cf-to-llvm" => llvm_types(name, &kv, &[]).map(|(t, _)| Box::new(CfToLlvm::new(t)) as Box<dyn Pass>),
@@ -269,7 +270,8 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
         "lower-affine" => no_opts(&kv).map(|()| Box::new(AffineToScf::new()) as Box<dyn Pass>),
         "reconcile-unrealized-casts" => no_opts(&kv).map(|()| Box::new(ReconcileUnrealizedCasts::new()) as Box<dyn Pass>),
         "llvm-request-c-wrappers" => no_opts(&kv).map(|()| Box::new(RequestCWrappers::new()) as Box<dyn Pass>),
-        "convert-llvm-to-riscv" => no_opts(&kv).map(|()| Box::new(LlvmToRiscv::new()) as Box<dyn Pass>),
+        "convert-llvm-to-riscv" => riscv_target(name, &kv).map(|(rv32, abi)| Box::new(if rv32 { LlvmToRiscv::rv32_with(abi) } else { LlvmToRiscv::rv64_with(abi) }) as Box<dyn Pass>),
+        "convert-arith-to-riscv" => riscv_target(name, &kv).map(|(rv32, _)| Box::new(if rv32 { ArithToRiscv::rv32() } else { ArithToRiscv::rv64() }) as Box<dyn Pass>),
         "convert-llvm-to-aarch64" => no_opts(&kv).map(|()| Box::new(LlvmToAarch64::new()) as Box<dyn Pass>),
         "symbol-dce" => no_opts(&kv).map(|()| Box::new(SymbolDce::new()) as Box<dyn Pass>),
         "drop-equivalent-buffer-results" => {
@@ -387,6 +389,28 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
 }
 
 /// `true` / `false`（MLIR 的布尔选项）
+/// riscv 目标的选项：`xlen=32|64`（缺省 64）、`abi=ilp32|ilp32f|ilp32d|lp64|lp64f|lp64d`（缺省 d）；返回（是否 RV32，浮点约定）
+fn riscv_target(name: &str, kv: &[(&str, &str)]) -> Result<(bool, RiscvFloatAbi), String> {
+    let (mut rv32, mut abi) = (false, RiscvFloatAbi::Double);
+    for &(k, v) in kv {
+        match (k, v) {
+            ("xlen", "32") => rv32 = true,
+            ("xlen", "64") => rv32 = false,
+            ("abi", a) => {
+                abi = match a.trim_start_matches("ilp32").trim_start_matches("lp64") {
+                    "" => RiscvFloatAbi::Soft,
+                    "f" => RiscvFloatAbi::Single,
+                    "d" => RiscvFloatAbi::Double,
+                    _ => return Err(format!("{name} 的 abi 不认识：{v}")),
+                };
+                rv32 = a.starts_with("ilp32");
+            }
+            _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：xlen、abi）")),
+        }
+    }
+    Ok((rv32, abi))
+}
+
 fn flag(v: &str) -> Option<bool> {
     match v {
         "true" | "1" => Some(true),

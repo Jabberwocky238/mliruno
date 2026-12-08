@@ -2,8 +2,8 @@
 //!
 //! | 输入 | 处理 |
 //! | --- | --- |
-//! | `.rs` | rustc 做前端、mliruno 的 rustc 后端（`exts/rustc_codegen_mliruno`）把 MIR 翻成 llvm 方言；再 mem2reg、规范化、CSE、选指令（riscv64、aarch64）、寄存器分配 |
-//! | `.mlir` | 读入 IR：已是目标方言（`func.func` 里是机器指令、`memref.global` 是数据）的直接用；riscv32 / riscv64 上含 arith / index / cf / scf / func / memref 的先 scf→cf、直接选指令（`ArithToRiscv`）、寄存器分配 |
+//! | `.rs` | rustc 做前端、mliruno 的 rustc 后端（`exts/rustc_codegen_mliruno`）把 MIR 翻成 llvm 方言；再 mem2reg、规范化、CSE、选指令（riscv32、riscv64、aarch64）、寄存器分配 |
+//! | `.mlir` | 读入 IR：已是目标方言（`func.func` 里是机器指令、`memref.global` 是数据）的直接用；riscv32 / riscv64 上含 arith / index / cf / scf / func / memref 的先 scf→cf、直接选指令（`ArithToRiscv`）、寄存器分配；含 `llvm.func` 的同 `.rs` 走 llvm 方言选指令 |
 //! | `.s` | 汇编：非 `.L` 开头的标签开始一个函数，`.globl` 标出全局符号 |
 //! | `.o` / `.a` | 只参与链接 |
 //!
@@ -34,9 +34,9 @@ use mliruno::format::dialects::memref::MemrefDialect;
 use mliruno::format::dialects::scf::ScfDialect;
 use mliruno::format::dialects::riscv::Riscv as RiscvIsa;
 use mliruno::format::dialects::x86::X86;
-use mliruno::format::{At, Dialect, Dialects, Exec, SsaCfg};
+use mliruno::format::{At, Dialects, Exec, SsaCfg};
 use mliruno::moremath::ThreadMulti;
-use mliruno::pass::{Aarch64RegAlloc, ArithToRiscv, Canonicalize, CommonSubexpressionElimination, LlvmToAarch64, LlvmToRiscv, Mem2Reg, PassCx, PassManager, RiscvRegAlloc, ScfToCf};
+use mliruno::pass::{Aarch64RegAlloc, ArithToRiscv, Canonicalize, CommonSubexpressionElimination, LlvmToAarch64, LlvmToRiscv, Mem2Reg, PassCx, PassManager, RiscvFloatAbi, RiscvRegAlloc, ScfToCf};
 use mliruno::target::{Aarch64, ElfArch, ElfWriter, I386, Layout, Linker, Object, ObjectBuilder, Riscv, X86_64};
 
 const HELP: &str = "\
@@ -48,6 +48,7 @@ const HELP: &str = "\
   -o <文件>          输出文件（缺省：a.out / <输入>.o / <输入>.s）
   -target <三元组>   目标：aarch64、riscv64、riscv32、x86_64、i386（也写 --target=..）
   -march=<isa>       RISC-V 扩展，如 rv64gc、rv64imac_zba_zbb
+  -mabi=<abi>        RISC-V 调用约定：ilp32、ilp32f、ilp32d、lp64、lp64f、lp64d（缺省按 -march 的 F / D）
   -L<目录>           库搜索目录
   -l<名字>           链接 lib<名字>.a
   -e <符号>          入口符号（缺省 _start）
@@ -71,6 +72,7 @@ struct Options {
     output: Option<String>,
     triple: String,
     march: Option<String>,
+    mabi: Option<String>,
     lib_dirs: Vec<PathBuf>,
     /// 输入：文件，或 `-l` 给出的库名（保持命令行顺序）
     inputs: Vec<Input>,
@@ -93,6 +95,7 @@ impl Options {
             output: None,
             triple: "aarch64".to_string(),
             march: None,
+            mabi: None,
             lib_dirs: Vec::new(),
             inputs: Vec::new(),
             entry: None,
@@ -115,6 +118,7 @@ impl Options {
                 "-nostdlib" | "-static" | "-ffreestanding" | "-g" | "-v" => {}
                 _ if a.starts_with("--target=") => o.triple = a["--target=".len()..].to_string(),
                 _ if a.starts_with("-march=") => o.march = Some(a["-march=".len()..].to_string()),
+                _ if a.starts_with("-mabi=") => o.mabi = Some(a["-mabi=".len()..].to_string()),
                 _ if a.starts_with("-o") && a.len() > 2 => o.output = Some(a[2..].to_string()),
                 _ if a.starts_with("-L") => o.lib_dirs.push(a[2..].into()),
                 _ if a.starts_with("-l") => o.inputs.push(Input::Lib(a[2..].to_string())),
@@ -142,19 +146,27 @@ enum Arch {
 }
 
 impl Arch {
-    fn new(triple: &str, march: Option<&str>) -> Result<Self, String> {
+    fn new(triple: &str, march: Option<&str>, mabi: Option<&str>) -> Result<Self, String> {
         let arch = triple.split('-').next().unwrap_or("");
+        let abi = match mabi.map(|a| a.trim_start_matches("ilp32").trim_start_matches("lp64")) {
+            None => None,
+            Some("") => Some(0),
+            Some("f") => Some(Riscv::FLOAT_ABI_SINGLE),
+            Some("d") => Some(Riscv::FLOAT_ABI_DOUBLE),
+            Some(_) => return Err(format!("不认识的 -mabi={}", mabi.unwrap_or(""))),
+        };
         let rv_flags = |m: Option<&str>| {
             let ext = Riscv64Ext::parse(m.unwrap_or("rv64gc"));
             let mut f = 0;
             if ext.c {
                 f |= Riscv::RVC;
             }
-            if ext.d {
-                f |= Riscv::FLOAT_ABI_DOUBLE;
-            } else if ext.f {
-                f |= Riscv::FLOAT_ABI_SINGLE;
-            }
+            f |= match abi {
+                Some(a) => a,
+                None if ext.d => Riscv::FLOAT_ABI_DOUBLE,
+                None if ext.f => Riscv::FLOAT_ABI_SINGLE,
+                None => 0,
+            };
             f
         };
         Ok(match arch {
@@ -229,6 +241,17 @@ impl Arch {
             Arch::Riscv64 { flags } => Linker::new(Riscv::rv64(flags)),
             Arch::Riscv32 { flags } => Linker::new(Riscv::rv32(flags)),
         }
+    }
+}
+
+/// ELF 标志里的浮点调用约定
+fn float_abi(flags: u32) -> RiscvFloatAbi {
+    if flags & Riscv::FLOAT_ABI_DOUBLE == Riscv::FLOAT_ABI_DOUBLE {
+        RiscvFloatAbi::Double
+    } else if flags & Riscv::FLOAT_ABI_SINGLE != 0 {
+        RiscvFloatAbi::Single
+    } else {
+        RiscvFloatAbi::Soft
     }
 }
 
@@ -409,30 +432,36 @@ impl<'d> Driver<'d> {
         match ext(path) {
             "mlir" => {
                 let mut ssa = self.dialects.parse(self.ctx, src, self.exec).map_err(|e| format!("{}: {e}", path.display()))?;
-                if high_level(&ssa) {
+                if contains(&ssa, |n| n == "llvm.func") {
+                    self.lower_llvm(path, &mut ssa)?;
+                } else if contains(&ssa, high_level) {
                     self.lower_high(path, &mut ssa)?;
                 }
                 Ok(ssa)
             }
-            "rs" => self.lower_llvm(path, src),
+            "rs" => {
+                let mut ssa = self.dialects.parse(self.ctx, src, self.exec).map_err(|e| format!("{}: {e}", path.display()))?;
+                self.lower_llvm(path, &mut ssa)?;
+                Ok(ssa)
+            }
             "s" | "S" | "asm" => self.asm_to_ir(path, src),
             e => Err(format!("{}: 不认识的输入类型 `.{e}`", path.display())),
         }
     }
 
     /// llvm 方言 → 目标机器指令：mem2reg、规范化、CSE、选指令、寄存器分配；`module` 拆掉，内容放到顶层
-    fn lower_llvm<'a>(&self, path: &Path, src: &'a str) -> Result<SsaCfg<'a>, String> {
+    fn lower_llvm(&self, path: &Path, ssa: &mut SsaCfg<'_>) -> Result<(), String> {
         let err = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
         let pm = PassManager::new().add(Mem2Reg::new()).add(Canonicalize::new()).add(CommonSubexpressionElimination::new());
         let pm = match self.arch {
-            Arch::Riscv64 { .. } => pm.add(LlvmToRiscv::new()).add(RiscvRegAlloc::new()),
+            Arch::Riscv64 { flags } => pm.add(LlvmToRiscv::rv64_with(float_abi(flags))).add(RiscvRegAlloc::rv64()),
+            Arch::Riscv32 { flags } => pm.add(LlvmToRiscv::rv32_with(float_abi(flags))).add(RiscvRegAlloc::rv32()),
             Arch::Aarch64 => pm.add(LlvmToAarch64::new()).add(Aarch64RegAlloc::new()),
-            _ => return Err(err(&"llvm 方言目前只能下降到 riscv64、aarch64（-target riscv64 / aarch64）")),
+            _ => return Err(err(&"llvm 方言目前只能下降到 riscv32、riscv64、aarch64")),
         };
-        let mut ssa = self.dialects.parse(self.ctx, src, self.exec).map_err(|e| err(&e))?;
-        pm.run(PassCx::new(self.ctx, self.dialects), &mut ssa, self.exec).map_err(|e| err(&e))?;
-        flatten_modules(&mut ssa);
-        Ok(ssa)
+        pm.run(PassCx::new(self.ctx, self.dialects), ssa, self.exec).map_err(|e| err(&e))?;
+        flatten_modules(ssa);
+        Ok(())
     }
 
     /// arith / index / cf / scf / func / memref → riscv 机器指令：scf→cf、直接选指令、寄存器分配；`module` 拆掉
@@ -440,8 +469,8 @@ impl<'d> Driver<'d> {
         let err = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
         let pm = PassManager::new().add(ScfToCf::new());
         let pm = match self.arch {
-            Arch::Riscv64 { .. } => pm.add(ArithToRiscv::rv64()).add(RiscvRegAlloc::rv64()),
-            Arch::Riscv32 { .. } => pm.add(ArithToRiscv::rv32()).add(RiscvRegAlloc::rv32()),
+            Arch::Riscv64 { flags } => pm.add(ArithToRiscv::rv64_with(float_abi(flags))).add(RiscvRegAlloc::rv64()),
+            Arch::Riscv32 { flags } => pm.add(ArithToRiscv::rv32_with(float_abi(flags))).add(RiscvRegAlloc::rv32()),
             _ => return Err(err(&"arith 等上游方言目前只能直接下降到 riscv32、riscv64")),
         };
         pm.run(PassCx::new(self.ctx, self.dialects), ssa, self.exec).map_err(|e| err(&e))?;
@@ -585,7 +614,7 @@ fn compile_rust(o: &Options, arch: Arch, input: &Path, out: &Path) -> Result<(),
 }
 
 fn run(o: &Options) -> Result<(), String> {
-    let arch = Arch::new(&o.triple, o.march.as_deref())?;
+    let arch = Arch::new(&o.triple, o.march.as_deref(), o.mabi.as_deref())?;
     let dialects = arch.dialects(o.march.as_deref());
     let mut ctx = Context::new();
     dialects.declare_traits(&mut ctx);
@@ -685,12 +714,16 @@ fn flatten_modules(ssa: &mut SsaCfg<'_>) {
     }
 }
 
-/// IR 里有要先下降的上游方言 op（arith、index、cf、scf、func 的调用 / 返回、`memref.global` 以外的 memref）
-fn high_level(ssa: &SsaCfg<'_>) -> bool {
+/// 要先下降的上游方言 op（arith、index、cf、scf、func 的调用 / 返回、`memref.global` 以外的 memref）
+fn high_level(n: &str) -> bool {
+    n != "memref.global" && ["arith.", "index.", "cf.", "scf.", "memref.", "func.call", "func.return", "func.constant"].iter().any(|p| n.starts_with(p))
+}
+
+/// IR 里有名字满足 `pred` 的 op
+fn contains(ssa: &SsaCfg<'_>, pred: impl Fn(&str) -> bool) -> bool {
     let mut stack = block_ops(ssa, ssa.top());
     while let Some(o) = stack.pop() {
-        let n = ssa.op(o).name();
-        if n != "memref.global" && ["arith.", "index.", "cf.", "scf.", "memref.", "func.call", "func.return", "func.constant"].iter().any(|p| n.starts_with(p)) {
+        if pred(ssa.op(o).name()) {
             return true;
         }
         for &r in ssa.op(o).regions() {

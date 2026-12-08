@@ -24,6 +24,8 @@ pub(super) enum Ty {
     F32,
     F64,
     Ptr,
+    /// 32 位目标（RV32）的指针
+    Ptr32,
     Array(u64, Box<Ty>),
     Struct { packed: bool, fields: Vec<Ty> },
 }
@@ -48,6 +50,25 @@ impl Ty {
         }
     }
 
+    /// 同 [`Ty::of`]，寄存器宽 `xlen`：32 时指针为 [`Ty::Ptr32`]、`index` 为 `i32`（同 `e-m:e-p:32:32-i64:64-n32-S128`）
+    pub(super) fn of_xlen(t: &Type<'_>, xlen: u32) -> Option<Self> {
+        match t {
+            Type::Index => Some(Self::Int(xlen)),
+            _ if xlen == 32 => Some(Self::of(t)?.ptr32()),
+            _ => Self::of(t),
+        }
+    }
+
+    /// 指针都换成 [`Ty::Ptr32`]
+    fn ptr32(self) -> Self {
+        match self {
+            Self::Ptr => Self::Ptr32,
+            Self::Array(n, e) => Self::Array(n, Box::new(e.ptr32())),
+            Self::Struct { packed, fields } => Self::Struct { packed, fields: fields.into_iter().map(Self::ptr32).collect() },
+            t => t,
+        }
+    }
+
     /// 读类型原文（`i32`、`f64`、`ptr`、`!llvm.ptr`、`!llvm.array<4 x i32>`、`!llvm.struct<packed (i8, i32)>`）
     pub(super) fn parse(s: &str) -> Option<Self> {
         let mut p = Reader { s, pos: 0 };
@@ -60,7 +81,7 @@ impl Ty {
     pub(super) fn size(&self) -> u64 {
         match self {
             Self::Int(w) => u64::from(w.div_ceil(8)).next_power_of_two(),
-            Self::F32 => 4,
+            Self::F32 | Self::Ptr32 => 4,
             Self::F64 | Self::Ptr => 8,
             Self::Array(n, e) => n * e.size(),
             Self::Struct { packed, fields } => {
@@ -76,7 +97,7 @@ impl Ty {
     /// 对齐（字节）
     pub(super) fn align(&self) -> u64 {
         match self {
-            Self::Int(_) | Self::F32 | Self::F64 | Self::Ptr => self.size().min(16),
+            Self::Int(_) | Self::F32 | Self::F64 | Self::Ptr | Self::Ptr32 => self.size().min(16),
             Self::Array(_, e) => e.align(),
             Self::Struct { packed: true, .. } => 1,
             Self::Struct { fields, .. } => fields.iter().map(Self::align).max().unwrap_or(1),

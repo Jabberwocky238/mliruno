@@ -1,6 +1,6 @@
 //! 访存与地址的选指令规则：`load`、`store`、`getelementptr`、`mlir.addressof`。不是 pass。
 //!
-//! - 取数按位宽：`i1` → `lbu`，`i8` / `i16` / `i32` → `lb` / `lh` / `lw`（符号扩展，正合值的约定），`i64` / `ptr` → `ld`；
+//! - 取数按位宽：`i1` → `lbu`，`i8` / `i16` / `i32` → `lb` / `lh` / `lw`（符号扩展，正合值的约定），`i64` / `ptr` → `ld`（RV32 的 `ptr` → `lw`）；
 //!   `f32` / `f64` → `flw` / `fld`。存数 `sb` / `sh` / `sw` / `sd` / `fsw` / `fsd`。原子的（带 `ordering`）不转。
 //! - 地址是"基址 + 12 位常量"（`getelementptr` 常量偏移得到的 `addi`）或 `lla` 的 `%pcrel_lo` 时，折进访存指令的偏移。
 //! - `getelementptr` 按 [`Ty`] 的布局算：常量部分合成一个偏移，动态下标按元素大小移位或乘。
@@ -12,6 +12,7 @@ use mlirformat::dialects::llvm::{self, AtomicOrdering};
 use mlirformat::dialects::riscv::{self, Lo12};
 
 use super::super::Cast;
+use super::abi::frame_depth;
 use super::emit::{Class, Emit, fits12};
 use super::super::llvm_lower::{Ty, parse_int};
 use crate::{Rewriter, Rule, RuleTable};
@@ -29,17 +30,19 @@ fn atomic(o: Option<AtomicOrdering>) -> bool {
 }
 
 /// llvm.load
-struct Load;
+struct Load {
+    xlen: u32,
+}
 
 impl<'a> Rule<'a> for Load {
     type Root = llvm::LoadOp;
 
     fn rewrite(&self, r: &llvm::LoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(c) = Class::of(&r.res) else { return false };
+        let Some(c) = Class::of_xlen(&r.res, self.xlen) else { return false };
         if atomic(r.ordering) {
             return false;
         }
-        let mut e = Emit::new(rw, op);
+        let mut e = Emit::with_xlen(rw, op, self.xlen);
         let Some(addr) = e.get(r.addr) else { return false };
         let (rs1, offset) = address(&e, addr);
         let v = match c {
@@ -58,17 +61,19 @@ impl<'a> Rule<'a> for Load {
 }
 
 /// llvm.store
-struct Store;
+struct Store {
+    xlen: u32,
+}
 
 impl<'a> Rule<'a> for Store {
     type Root = llvm::StoreOp;
 
     fn rewrite(&self, r: &llvm::StoreOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(c) = Class::of(rw.ssa().value(r.value).ty()) else { return false };
+        let Some(c) = Class::of_xlen(rw.ssa().value(r.value).ty(), self.xlen) else { return false };
         if atomic(r.ordering) || matches!(c, Class::X(w) if ![1, 8, 16, 32, 64].contains(&w)) {
             return false;
         }
-        let mut e = Emit::new(rw, op);
+        let mut e = Emit::with_xlen(rw, op, self.xlen);
         let (Some(data), Some(addr)) = (e.get(r.value), e.get(r.addr)) else { return false };
         let (rs1, offset) = address(&e, addr);
         match c {
@@ -88,18 +93,20 @@ impl<'a> Rule<'a> for Store {
 const DYNAMIC: i64 = i32::MIN as i64;
 
 /// llvm.getelementptr
-struct Gep;
+struct Gep {
+    xlen: u32,
+}
 
 impl<'a> Rule<'a> for Gep {
     type Root = llvm::GEPOp;
 
     fn rewrite(&self, r: &llvm::GEPOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Attribute::Type(t) = &r.elem_type else { return false };
-        let Some(elem) = Ty::of(t) else { return false };
+        let Some(elem) = Ty::of_xlen(t, self.xlen) else { return false };
         let Attribute::DenseArray { values, .. } = &r.raw_constant_indices else { return false };
         let Some(raw) = values.iter().map(|v| parse_int(v)).collect::<Option<Vec<i64>>>() else { return false };
 
-        let mut e = Emit::new(rw, op);
+        let mut e = Emit::with_xlen(rw, op, self.xlen);
         // 常量偏移，以及（动态下标，元素大小）
         let mut off: i64 = 0;
         let mut terms: Vec<(ValueId, i64)> = Vec::new();
@@ -160,7 +167,9 @@ impl<'a> Rule<'a> for Gep {
 }
 
 /// llvm.mlir.addressof：`lla`
-struct AddressOf;
+struct AddressOf {
+    xlen: u32,
+}
 
 impl<'a> Rule<'a> for AddressOf {
     type Root = llvm::AddressOfOp;
@@ -169,7 +178,7 @@ impl<'a> Rule<'a> for AddressOf {
         let Attribute::SymbolRef(path) = &r.global_name else { return false };
         let Some(name) = path.last() else { return false };
         let name = alloc::string::String::from(&**name);
-        let mut e = Emit::new(rw, op);
+        let mut e = Emit::with_xlen(rw, op, self.xlen);
         let v = e.lla(&name);
         Cast::replace(e.rw, op, &[v]);
         true
@@ -177,15 +186,15 @@ impl<'a> Rule<'a> for AddressOf {
 }
 
 /// 登记本文件的规则
-pub(super) fn register(t: &mut RuleTable) {
-    t.add(Load).add(Store).add(Gep).add(AddressOf);
+pub(super) fn register(t: &mut RuleTable, xlen: u32) {
+    t.add(Load { xlen }).add(Store { xlen }).add(Gep { xlen }).add(AddressOf { xlen });
 }
 
 /// 帧对象：入口块里元素个数为常量的 `llvm.alloca`，依次放在"进入函数时的 sp"之下（`sp_in - 偏移`，
 /// 按对齐向下排），结果是 `addi rd, sp_in, -偏移`。sp_in 是入口块的物理寄存器参数 `x2`（live-in）。
 /// 进入函数时 sp 之下的空间归本函数所有；寄存器分配建栈帧时把这片区域算进帧里，并把 sp_in 换成新 sp 加帧大小。
 /// 动态大小、不在入口块里的 alloca 不转（最后报"没能转换"）。
-pub(super) fn frame_objects(rw: &mut Rewriter<'_, '_>, f: OpId) {
+pub(super) fn frame_objects(rw: &mut Rewriter<'_, '_>, f: OpId, xlen: u32) {
     let ssa = rw.ssa();
     let entry = ssa.region(ssa.op(f).region(0)).blocks()[0];
     let allocas: Vec<OpId> = ssa.block(entry).ops().filter(|&o| ssa.op(o).is::<llvm::AllocaOp>()).collect();
@@ -193,8 +202,8 @@ pub(super) fn frame_objects(rw: &mut Rewriter<'_, '_>, f: OpId) {
     for op in allocas {
         let Some(a) = rw.ssa().op(op).get::<llvm::AllocaOp>() else { continue };
         let Attribute::Type(elem) = &a.elem_type else { continue };
-        let Some(t) = Ty::of(elem) else { continue };
-        let mut e = Emit::new(rw, op);
+        let Some(t) = Ty::of_xlen(elem, xlen) else { continue };
+        let mut e = Emit::with_xlen(rw, op, xlen);
         let Some(count) = e.const_int(a.array_size) else { continue };
         let Ok(count) = u64::try_from(count) else { continue };
         let align = match &a.alignment {
@@ -210,8 +219,10 @@ pub(super) fn frame_objects(rw: &mut Rewriter<'_, '_>, f: OpId) {
 /// 在帧里再放一个 `size` 字节、按 `align` 对齐的对象（`off`：已占的字节数，更新），返回它的地址
 /// `sp_in - 偏移`（寄存器分配按 `sp_in` 使用者里最深的负偏移算帧对象的大小）
 pub(in super::super) fn frame_object(e: &mut Emit<'_, '_, '_>, off: &mut u64, size: u64, align: u64) -> ValueId {
-    *off = (*off + size).div_ceil(align) * align;
     let sp = e.live_in(riscv::Gpr::x(2));
+    // 已有的帧对象（入口参数拼 `f64` 用的临时槽等）之下
+    *off = (*off).max(frame_depth(e.rw.ssa(), sp));
+    *off = (*off + size).div_ceil(align) * align;
     let neg = -(*off as i64);
     if fits12(neg) {
         e.addi(sp, neg)
