@@ -61,7 +61,7 @@ pub(crate) fn strides_and_offset(ty: &Type<'_>) -> Option<(Vec<i64>, i64)> {
 }
 
 /// MLIR `CastOp::canFoldIntoConsumerOp`：有秩之间、元素与秩相同、都是 strided 形式，且 cast 不让大小 / 偏移 / 步长更静态
-fn cast_foldable_into_consumer(ssa: &SsaCfg<'_>, v: ValueId) -> Option<ValueId> {
+pub(crate) fn cast_foldable_into_consumer(ssa: &SsaCfg<'_>, v: ValueId) -> Option<ValueId> {
     let c = ssa.op(ssa.value(v).defining_op()?).get::<memref::CastOp>()?;
     let (src, dst) = (ssa.value(c.source).ty(), ssa.value(v).ty());
     if !ranked(src) || !ranked(dst) || src.element_type() != dst.element_type() {

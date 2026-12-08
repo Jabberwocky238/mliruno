@@ -150,7 +150,7 @@ impl<'a> Bufferize<'a> for tensor::PadOp {
             }
             let i = b.index(d as i64, op);
             let src_dim = b.rw().create_value(&tensor::DimOp { source: self.source, index: i, result: Type::Index, ..Default::default() }, op);
-            let mut value = |x: Option<&SliceDim>, b: &mut Bufferizer<'_, '_, 'a>| match x {
+            let value = |x: Option<&SliceDim>, b: &mut Bufferizer<'_, '_, 'a>| match x {
                 Some(&SliceDim::Value(v)) => v,
                 Some(&SliceDim::Static(n)) => b.index(n, op),
                 None => b.index(0, op),

@@ -8,6 +8,7 @@ mod affine_apply;
 mod conversions;
 mod manager;
 mod memref_view;
+pub(crate) use memref_view::SubViewParts;
 mod transforms;
 
 pub use conversions::{AffineToScf, ArithToLlvm, ArithToRiscv, CfToLlvm, ComplexRange, ComplexToLlvm, ConvertToLlvm, ExpandStridedMetadata, FuncToLlvm, IndexToLlvm, LlvmToAarch64, LlvmToRiscv, RiscvFloatAbi, MathToLibm, MathToLlvm, MemRefToLlvm, UbToLlvm, LlvmTypes, ReconcileUnrealizedCasts, RequestCWrappers, ScfToCf, VectorToLlvm, VectorToLlvmOptions};

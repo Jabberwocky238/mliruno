@@ -12,12 +12,13 @@ mod arith;
 mod builtin;
 mod complex;
 mod index;
+mod linalg;
 mod llvm;
 mod math;
 mod vector;
 mod memref;
 
-pub(crate) use memref::strides_and_offset;
+pub(crate) use memref::{cast_foldable_into_consumer, strides_and_offset};
 mod tensor;
 #[cfg(test)]
 mod test_arith;
@@ -174,6 +175,7 @@ impl FoldTable {
     /// 登记了上游方言全部实现的表
     pub fn upstream() -> Self {
         let mut t = Self::new();
+        t.linalg();
         t.add::<dialects::ub::PoisonOp>();
         t.materialize_with::<dialects::ub::PoisonOp>("ub");
         t.add::<dialects::affine::ApplyOp>();

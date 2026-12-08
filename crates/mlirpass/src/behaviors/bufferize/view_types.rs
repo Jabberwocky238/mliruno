@@ -9,7 +9,7 @@ use mlircontext::{Attribute, Dim, MemRefType, Shaped, ShapedKind, StridedLayout,
 use super::memref_cast::MemRefCast;
 
 /// 视图类 op 的结果类型
-pub(super) struct ViewTypes;
+pub(crate) struct ViewTypes;
 
 impl ViewTypes {
     /// 重组分组 `[[0, 1], [2]]`（上游 `getReassociationIndices`）
@@ -79,7 +79,7 @@ impl ViewTypes {
     }
 
     /// `memref.subview` 的结果类型，降秩到 `result_shape`
-    pub(super) fn subview(src: &Type<'_>, offsets: &[i64], sizes: &[i64], strides: &[i64], result_shape: &[i64]) -> Option<Type<'static>> {
+    pub(crate) fn subview(src: &Type<'_>, offsets: &[i64], sizes: &[i64], strides: &[i64], result_shape: &[i64]) -> Option<Type<'static>> {
         let (src_strides, src_offset) = MemRefCast::strides_offset(src)?;
         let mut offset = src_offset;
         for (&o, &s) in offsets.iter().zip(&src_strides) {

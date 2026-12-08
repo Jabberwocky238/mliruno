@@ -44,6 +44,7 @@ pub use one_shot::OneShotState;
 pub use options::{BufferizeOptions, Heuristic, LayoutMap, MemorySpace};
 pub use slice::{Slice, SliceDim};
 pub use traversal::Traversal;
+pub(crate) use view_types::ViewTypes;
 
 /// 两个值缓冲化后的关系（上游 `BufferRelation`）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
