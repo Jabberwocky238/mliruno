@@ -10,6 +10,7 @@
 mod affine;
 mod arith;
 mod builtin;
+mod bufferization;
 mod complex;
 mod index;
 mod linalg;
@@ -176,6 +177,7 @@ impl FoldTable {
     pub fn upstream() -> Self {
         let mut t = Self::new();
         t.linalg();
+        t.add::<dialects::bufferization::ToTensorOp>().add::<dialects::bufferization::ToBufferOp>().add::<dialects::bufferization::CloneOp>();
         t.add::<dialects::ub::PoisonOp>();
         t.materialize_with::<dialects::ub::PoisonOp>("ub");
         t.add::<dialects::affine::ApplyOp>();

@@ -6,6 +6,7 @@
 //! 2. 自身既没有 `NoMemoryEffect` 也没登记、又不是递归的：`None`，调用方按最坏情况（什么都可能读写）处理。
 
 mod affine;
+mod bufferization;
 mod gpu;
 mod linalg;
 mod memref;
@@ -113,6 +114,7 @@ impl EffectsTable {
     /// 登记了上游方言全部实现的表
     pub fn upstream() -> Self {
         let mut t = Self::default();
+        t.add::<dialects::bufferization::CloneOp>().add::<dialects::bufferization::ToTensorOp>().add::<dialects::bufferization::MaterializeInDestinationOp>();
         t.add::<dialects::gpu::AllocOp>().add::<dialects::gpu::DeallocOp>().add::<dialects::gpu::MemsetOp>().add::<dialects::gpu::MemcpyOp>();
         t.add::<dialects::linalg::Abs>();
         t.add::<dialects::linalg::Add>();

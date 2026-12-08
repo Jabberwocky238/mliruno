@@ -8,6 +8,7 @@ mod analysis;
 mod arg_attrs;
 mod arith;
 mod bufferization;
+mod buffer_cast;
 mod bufferizer;
 mod copies;
 mod func;
@@ -45,6 +46,8 @@ pub use one_shot::OneShotState;
 pub use options::{BufferizeOptions, Heuristic, LayoutMap, MemorySpace};
 pub use slice::{Slice, SliceDim};
 pub use traversal::Traversal;
+pub(crate) use buffer_cast::BufferCast;
+pub(crate) use memref_cast::MemRefCast;
 pub(crate) use view_types::ViewTypes;
 
 /// 两个值缓冲化后的关系（上游 `BufferRelation`）

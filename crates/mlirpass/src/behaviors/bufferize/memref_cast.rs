@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 use mlircontext::{AffineMap, Dim, MemRefType, ShapedType, Type};
 
 /// memref 类型间的转换判定
-pub(super) struct MemRefCast;
+pub(crate) struct MemRefCast;
 
 impl MemRefCast {
     /// 有秩 memref 的步长与偏移：`strided<..>` 布局照写，线性的 `affine_map` 布局按系数，没有布局按恒等推（遇到动态维后更外层的步长都是动态）；
@@ -42,7 +42,7 @@ impl MemRefCast {
     }
 
     /// 两个有秩 memref 可以互相 `memref.cast`：元素、内存空间、秩相同，各维、步长、偏移相同或有一边动态
-    pub(super) fn compatible(a: &Type<'_>, b: &Type<'_>) -> bool {
+    pub(crate) fn compatible(a: &Type<'_>, b: &Type<'_>) -> bool {
         let (Ok(x), Ok(y)) = (MemRefType::try_from(a), MemRefType::try_from(b)) else { return false };
         if x.elem() != y.elem() || x.memory_space() != y.memory_space() {
             return false;

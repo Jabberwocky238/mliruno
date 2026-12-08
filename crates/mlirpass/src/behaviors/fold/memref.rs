@@ -79,6 +79,19 @@ pub(crate) fn cast_foldable_into_consumer(ssa: &SsaCfg<'_>, v: ValueId) -> Optio
     Some(c.source)
 }
 
+/// 上游 `memref::foldMemRefCast`：操作数是源不为无秩的 `memref.cast` 时换成源
+pub(crate) struct MemRefCastFold<'r, 'a> {
+    pub(crate) ssa: &'r SsaCfg<'a>,
+}
+
+impl MemRefCastFold<'_, '_> {
+    /// `v` 是可并的 `memref.cast` 时它的源
+    pub(crate) fn source(&self, v: ValueId) -> Option<ValueId> {
+        let c = self.ssa.op(self.ssa.value(v).defining_op()?).get::<memref::CastOp>()?;
+        MemRefType::try_from(self.ssa.value(c.source).ty()).is_ok_and(|m| m.has_rank()).then_some(c.source)
+    }
+}
+
 impl<'a> Fold<'a> for memref::AssumeAlignmentOp {
     /// `assume_alignment(assume_alignment(x, a), a)` → 内层的结果
     fn fold(&self, ssa: &SsaCfg<'a>, _: OpId, _: &[Option<&Attribute<'_>>]) -> Option<Vec<Folded>> {

@@ -8,7 +8,7 @@ use mlircontext::{Attribute, MemRefType, Op, OpId, ShapedType, Str, Type, ValueI
 use mlirformat::dialects::{arith, bufferization, memref, tensor};
 use mlirformat::{At, Def, SsaCfg};
 
-use super::memref_cast::MemRefCast;
+use super::buffer_cast::BufferCast;
 use super::{BufferAnalysis, BufferizeOptions, BufferizeTable, OneShotState};
 use crate::Rewriter;
 
@@ -176,48 +176,11 @@ impl<'r, 's, 'a> Bufferizer<'r, 's, 'a> {
 
     /// 能保证转换成功时 `memref.cast`，否则分配新缓冲区再拷贝（上游 `castOrReallocMemRefValue`）
     pub fn cast_or_realloc(&mut self, v: ValueId, dest: Type<'static>, before: OpId) -> Option<ValueId> {
-        let src = self.ssa().value(v).ty().owned();
-        if src.element_type() != dest.element_type() || src.shape().map(<[_]>::len) != dest.shape().map(<[_]>::len) {
-            return None;
-        }
-        if MemRefCast::compatible(&src, &dest) && MemRefCast::guaranteed(&src, &dest) {
-            return Some(self.cast(dest, v, before));
-        }
-        let mut dynamic = Vec::new();
-        for (i, d) in dest.shape().unwrap_or_default().iter().enumerate() {
-            if matches!(d, mlircontext::Dim::Dynamic) {
-                let index = self.index(i as i64, before);
-                dynamic.push(self.rw.create_value(&memref::DimOp { source: v, index, result: Type::Index, ..Default::default() }, before));
-            }
-        }
-        let copy = self.alloc(dest, dynamic, before);
-        self.memcpy(v, copy, before);
-        Some(copy)
+        BufferCast { rw: &mut self.rw, alignment: self.options.alignment }.cast_or_realloc(v, dest, before)
     }
 
     /// `to_buffer(to_tensor(x))` 化成 `x`，类型不同时加转换（上游 `foldToBufferToTensorPair`）；成功返回 `true`
     pub fn fold_to_buffer(&mut self, op: OpId) -> bool {
-        let Some(tb) = self.ssa().op(op).get::<bufferization::ToBufferOp>() else { return false };
-        let Some(tt) = self.ssa().value(tb.tensor).defining::<bufferization::ToTensorOp>() else { return false };
-        let src = self.ssa().value(tt.buffer).ty().owned();
-        let dest = tb.buffer.clone();
-        if src == dest {
-            self.rw.replace(op, &[tt.buffer]);
-            return true;
-        }
-        let ranked = |t: &Type<'_>| MemRefType::try_from(t).is_ok_and(|m| m.has_rank());
-        let unranked = |t: &Type<'_>| MemRefType::try_from(t).is_ok_and(|m| !m.has_rank());
-        let replacement = if ranked(&src) && ranked(&dest) {
-            match self.cast_or_realloc(tt.buffer, dest, op) {
-                Some(v) => v,
-                None => return false,
-            }
-        } else if unranked(&src) && ranked(&dest) {
-            return false;
-        } else {
-            self.cast(dest, tt.buffer, op)
-        };
-        self.rw.replace(op, &[replacement]);
-        true
+        BufferCast { rw: &mut self.rw, alignment: self.options.alignment }.fold_to_buffer(op)
     }
 }

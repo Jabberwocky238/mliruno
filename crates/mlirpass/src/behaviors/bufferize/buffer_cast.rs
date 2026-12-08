@@ -1,0 +1,66 @@
+//! 缓冲区之间的转换：能保证成功时 `memref.cast`，否则分配再拷贝；以及 `to_buffer(to_tensor(x))` 的化简
+//! （上游 `castOrReallocMemRefValue` / `foldToBufferToTensorPair`）。缓冲化与 bufferization 方言的规范化共用。
+
+use alloc::vec::Vec;
+
+use mlircontext::{Attribute, MemRefType, OpId, ShapedType, Type, ValueId};
+use mlirformat::dialects::{arith, bufferization, memref};
+
+use super::memref_cast::MemRefCast;
+use crate::Rewriter;
+
+/// 缓冲区转换；`alignment` 为新分配的对齐（0 为不写）
+pub(crate) struct BufferCast<'r, 's, 'a> {
+    pub(crate) rw: &'r mut Rewriter<'s, 'a>,
+    pub(crate) alignment: u64,
+}
+
+impl BufferCast<'_, '_, '_> {
+    /// 能保证转换成功时 `memref.cast`，否则分配新缓冲区再拷贝（上游 `castOrReallocMemRefValue`）
+    pub(crate) fn cast_or_realloc(&mut self, v: ValueId, dest: Type<'static>, before: OpId) -> Option<ValueId> {
+        let src = self.rw.ssa().value(v).ty().owned();
+        if src.element_type() != dest.element_type() || src.shape().map(<[_]>::len) != dest.shape().map(<[_]>::len) {
+            return None;
+        }
+        if MemRefCast::compatible(&src, &dest) && MemRefCast::guaranteed(&src, &dest) {
+            return Some(self.rw.create_value(&memref::CastOp { source: v, dest, ..Default::default() }, before));
+        }
+        let mut dynamic = Vec::new();
+        for (i, d) in dest.shape().unwrap_or_default().iter().enumerate() {
+            if matches!(d, mlircontext::Dim::Dynamic) {
+                let index = self.rw.create_value(&arith::Constant { value: Attribute::index(i as i64), result: Type::Index, ..Default::default() }, before);
+                dynamic.push(self.rw.create_value(&memref::DimOp { source: v, index, result: Type::Index, ..Default::default() }, before));
+            }
+        }
+        let alignment = (self.alignment != 0).then(|| Attribute::i64(self.alignment as i64));
+        let copy = self.rw.create_value(&memref::AllocOp { dynamic_sizes: dynamic, alignment, memref: dest, ..Default::default() }, before);
+        self.rw.create(&memref::CopyOp { source: v, target: copy, ..Default::default() }, before);
+        Some(copy)
+    }
+
+    /// `to_buffer(to_tensor(x))` 化成 `x`，类型不同时加转换（上游 `foldToBufferToTensorPair`）；成功返回 `true`
+    pub(crate) fn fold_to_buffer(&mut self, op: OpId) -> bool {
+        let Some(tb) = self.rw.ssa().op(op).get::<bufferization::ToBufferOp>() else { return false };
+        let Some(tt) = self.rw.ssa().value(tb.tensor).defining::<bufferization::ToTensorOp>() else { return false };
+        let src = self.rw.ssa().value(tt.buffer).ty().owned();
+        let dest = tb.buffer.clone();
+        if src == dest {
+            self.rw.replace(op, &[tt.buffer]);
+            return true;
+        }
+        let ranked = |t: &Type<'_>| MemRefType::try_from(t).is_ok_and(|m| m.has_rank());
+        let unranked = |t: &Type<'_>| MemRefType::try_from(t).is_ok_and(|m| !m.has_rank());
+        let replacement = if ranked(&src) && ranked(&dest) {
+            match self.cast_or_realloc(tt.buffer, dest, op) {
+                Some(v) => v,
+                None => return false,
+            }
+        } else if unranked(&src) && ranked(&dest) {
+            return false;
+        } else {
+            self.rw.create_value(&memref::CastOp { source: tt.buffer, dest, ..Default::default() }, op)
+        };
+        self.rw.replace(op, &[replacement]);
+        true
+    }
+}

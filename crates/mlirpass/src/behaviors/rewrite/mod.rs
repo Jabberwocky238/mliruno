@@ -7,6 +7,7 @@
 
 mod arith;
 mod bounds;
+mod bufferization;
 mod cf;
 mod complex;
 mod index;
@@ -430,6 +431,7 @@ impl RuleTable {
     pub fn upstream() -> Self {
         let mut t = Self::new();
         arith::register(&mut t);
+        bufferization::register(&mut t);
         cf::register(&mut t);
         complex::register(&mut t);
         index::register(&mut t);

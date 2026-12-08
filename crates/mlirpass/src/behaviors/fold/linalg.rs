@@ -1,5 +1,5 @@
 //! linalg 结构化 op 的折叠（上游 `LinalgOps.cpp` 与 yamlgen 命名 op 的 `fold`）：都只是 `memref::foldMemRefCast`，
-//! 把能并进来的 `memref.cast` 操作数换成 cast 的源。`linalg.map` / `linalg.broadcast` / `linalg.transpose` 没有这条。
+//! 把源不是无秩的 `memref.cast` 操作数换成 cast 的源。`linalg.map` / `linalg.broadcast` / `linalg.transpose` 没有这条。
 
 use alloc::boxed::Box;
 use alloc::vec::Vec;
@@ -8,7 +8,7 @@ use mlircontext::{Context, Op, OpId};
 use mlirformat::dialects;
 use mlirformat::SsaCfg;
 
-use super::memref::cast_foldable_into_consumer;
+use super::memref::MemRefCastFold;
 use super::{FoldHandler, FoldOutcome, FoldTable, Folded};
 
 /// 表项：op `T` 的折叠只换掉可并的 `memref.cast` 操作数（原地）
@@ -24,7 +24,7 @@ impl<T: for<'a> Op<'a> + 'static> FoldHandler for CastOperands<T> {
             return FoldOutcome::None;
         }
         let swaps: Vec<(usize, mlircontext::ValueId)> =
-            ssa.op(op).operands().iter().enumerate().filter_map(|(i, &v)| cast_foldable_into_consumer(ssa, v).map(|s| (i, s))).collect();
+            ssa.op(op).operands().iter().enumerate().filter_map(|(i, &v)| MemRefCastFold { ssa }.source(v).map(|s| (i, s))).collect();
         if swaps.is_empty() {
             return FoldOutcome::None;
         }
