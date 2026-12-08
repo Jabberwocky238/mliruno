@@ -163,6 +163,12 @@ pub trait Bufferize<'a>: Op<'a> {
         None
     }
 
+    /// 作为子集插入时，插入处就是整个目的：与目的等价的值都算同一子集（上游 `isEquivalentSubset` 只比目的，
+    /// 如 `bufferization.materialize_in_destination`）；否则按提取 op 的切片比
+    fn whole_destination(&self) -> bool {
+        false
+    }
+
     /// 原地分析完后检查本 op 的前提，不满足时报错（上游 `verifyAnalysis`）
     fn verify_analysis(&self, _a: &BufferAnalysis<'_, 'a>, _op: OpId) -> Result<(), String> {
         Ok(())
@@ -195,6 +201,7 @@ pub trait Handler: Send + Sync {
     fn subset_insertion(&self, a: &BufferAnalysis<'_, '_>, op: OpId) -> Option<(usize, usize)>;
     fn subset_extraction(&self, a: &BufferAnalysis<'_, '_>, op: OpId) -> Option<usize>;
     fn subset(&self, a: &BufferAnalysis<'_, '_>, op: OpId) -> Option<Slice>;
+    fn whole_destination(&self, a: &BufferAnalysis<'_, '_>, op: OpId) -> bool;
     fn verify_analysis(&self, a: &BufferAnalysis<'_, '_>, op: OpId) -> Result<(), String>;
     fn resolve_conflicts(&self, op: OpId, b: &mut Bufferizer<'_, '_, '_>) -> Result<(), String>;
 }
@@ -285,6 +292,10 @@ impl<T: for<'a> Bufferize<'a>> Handler for Typed<T> {
         a.ssa().op(op).get::<T>()?.subset()
     }
 
+    fn whole_destination(&self, a: &BufferAnalysis<'_, '_>, op: OpId) -> bool {
+        a.ssa().op(op).get::<T>().is_some_and(|t| t.whole_destination())
+    }
+
     fn verify_analysis(&self, a: &BufferAnalysis<'_, '_>, op: OpId) -> Result<(), String> {
         a.ssa().op(op).get::<T>().map_or(Ok(()), |t| t.verify_analysis(a, op))
     }
@@ -332,7 +343,7 @@ impl BufferizeTable {
         let mut t = Self::default();
         t.add::<dialects::arith::Constant>().add::<dialects::arith::IndexCast>().add::<dialects::arith::Select>();
         t.add::<dialects::func::FuncOp>().add::<dialects::func::Call>().add::<dialects::func::Return>();
-        t.add::<dialects::bufferization::AllocTensorOp>().add::<dialects::bufferization::ToBufferOp>().add::<dialects::bufferization::ToTensorOp>();
+        t.add::<dialects::bufferization::AllocTensorOp>().add::<dialects::bufferization::ToBufferOp>().add::<dialects::bufferization::ToTensorOp>().add::<dialects::bufferization::MaterializeInDestinationOp>();
         t.add::<dialects::tensor::DimOp>().add::<dialects::tensor::RankOp>().add::<dialects::tensor::EmptyOp>();
         t.add::<dialects::tensor::ExtractOp>().add::<dialects::tensor::FromElementsOp>().add::<dialects::tensor::InsertOp>();
         t.add::<dialects::tensor::CastOp>().add::<dialects::tensor::CollapseShapeOp>().add::<dialects::tensor::ExpandShapeOp>();
@@ -429,7 +440,7 @@ impl BufferizeTable {
         t.structured::<dialects::linalg::Tanh>();
         t.structured::<dialects::linalg::Transpose>();
         t.structured::<dialects::linalg::Vecmat>();
-        t.add::<dialects::vector::TransferReadOp>().add::<dialects::vector::TransferWriteOp>();
+        t.add::<dialects::vector::TransferReadOp>().add::<dialects::vector::TransferWriteOp>().add::<dialects::vector::MaskOp>().add::<dialects::vector::YieldOp>();
         t.add::<dialects::vector::GatherOp>().add::<dialects::vector::ScatterOp>();
         t
     }

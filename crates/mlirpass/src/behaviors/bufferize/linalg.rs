@@ -213,6 +213,10 @@ impl<T: for<'a> Op<'a> + NamedStructured + 'static> Handler for Structured<T> {
         None
     }
 
+    fn whole_destination(&self, _: &BufferAnalysis<'_, '_>, _: OpId) -> bool {
+        false
+    }
+
     fn verify_analysis(&self, _: &BufferAnalysis<'_, '_>, _: OpId) -> Result<(), String> {
         Ok(())
     }

@@ -101,7 +101,67 @@ impl<'a> Bufferize<'a> for bufferization::ToTensorOp {
         Ok(a.ssa().value(self.buffer).ty().owned())
     }
 
+    /// 带 `writable` 时才可写
+    fn writable(&self, _: &BufferAnalysis<'_, 'a>, _: OpId, _: ValueId) -> bool {
+        self.writable
+    }
+
     fn bufferize(&self, _: OpId, _: &mut Bufferizer<'_, '_, 'a>) -> Result<(), String> {
         Ok(())
+    }
+}
+
+/// 源拷进目的：目的是张量时结果与目的等价；目的是 memref 时没有结果
+impl<'a> Bufferize<'a> for bufferization::MaterializeInDestinationOp {
+    /// 只读源
+    fn reads(&self, _: &BufferAnalysis<'_, 'a>, _: OpId, i: usize) -> bool {
+        i == 0
+    }
+
+    /// 写（张量）目的
+    fn writes(&self, _: &BufferAnalysis<'_, 'a>, _: OpId, i: usize) -> bool {
+        i == 1
+    }
+
+    fn aliases(&self, a: &BufferAnalysis<'_, 'a>, op: OpId, i: usize) -> Vec<Alias> {
+        if i != 1 {
+            return Vec::new();
+        }
+        a.ssa().op(op).results().first().map(|&r| alloc::vec![Alias::equivalent(r)]).unwrap_or_default()
+    }
+
+    fn must_in_place(&self, _: &BufferAnalysis<'_, 'a>, _: OpId, _: usize) -> bool {
+        true
+    }
+
+    fn elementwise(&self, _: &BufferAnalysis<'_, 'a>, _: OpId, _: &[usize]) -> bool {
+        true
+    }
+
+    /// 目的是张量时可写，否则看 `writable`
+    fn writable(&self, a: &BufferAnalysis<'_, 'a>, _: OpId, _: ValueId) -> bool {
+        BufferAnalysis::is_tensor(a.ssa().value(self.dest).ty()) || self.writable
+    }
+
+    /// 拷贝到目的缓冲区
+    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), String> {
+        let tensor_dest = BufferAnalysis::is_tensor(b.ssa().value(self.dest).ty());
+        let dest = if tensor_dest { b.buffer(self.dest)? } else { self.dest };
+        let src = b.buffer(self.source)?;
+        b.memcpy(src, dest, op);
+        if tensor_dest {
+            b.replace(op, &[dest]);
+        } else {
+            b.rw().erase(op);
+        }
+        Ok(())
+    }
+
+    fn subset_insertion(&self) -> Option<(usize, usize)> {
+        Some((0, 1))
+    }
+
+    fn whole_destination(&self) -> bool {
+        true
     }
 }

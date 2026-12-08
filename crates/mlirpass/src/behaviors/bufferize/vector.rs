@@ -1,12 +1,15 @@
-//! vector 方言的可缓冲化（上游 `Vector/Transforms/BufferizableOpInterfaceImpl.cpp`；`vector.mask` / `vector.yield` 暂缺）。
+//! vector 方言的可缓冲化（上游 `Vector/Transforms/BufferizableOpInterfaceImpl.cpp`）。
+//!
+//! `vector.mask` 的结果与 yield 的值等价；被掩码的 op 缓冲化后不再有张量结果，yield 只留它的结果，其余换成缓冲区。
 
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Dim, OpId, ShapedType, VectorType};
-use mlirformat::dialects::{arith, vector};
+use mlircontext::{Dim, OpId, ShapedType, Type, ValueId, VectorType};
+use mlirformat::dialects::{arith, bufferization, vector};
+use mlirformat::Def;
 
-use super::{Alias, BufferAnalysis, Bufferize, Bufferizer};
+use super::{Alias, AliasingOperand, BufferAnalysis, Bufferize, Bufferizer, Relation, TensorCopies};
 
 /// 只读张量
 impl<'a> Bufferize<'a> for vector::TransferReadOp {
@@ -111,6 +114,106 @@ impl<'a> Bufferize<'a> for vector::GatherOp {
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), String> {
         let base = b.buffer(self.base)?;
         b.replace_with(op, &vector::GatherOp { base, ..self.clone() });
+        Ok(())
+    }
+}
+
+impl<'a> Bufferize<'a> for vector::MaskOp {
+    fn reads(&self, _: &BufferAnalysis<'_, 'a>, _: OpId, _: usize) -> bool {
+        false
+    }
+
+    fn writes(&self, _: &BufferAnalysis<'_, 'a>, _: OpId, _: usize) -> bool {
+        false
+    }
+
+    fn aliases(&self, _: &BufferAnalysis<'_, 'a>, _: OpId, _: usize) -> Vec<Alias> {
+        Vec::new()
+    }
+
+    /// 结果与 yield 的对应值等价
+    fn aliasing_operands(&self, a: &BufferAnalysis<'_, 'a>, _: OpId, v: ValueId) -> Vec<AliasingOperand> {
+        let ssa = a.ssa();
+        let Def::Result(_, j) = ssa.value(v).def() else { return Vec::new() };
+        let Some(y) = ssa.region(self.mask_region).blocks().first().and_then(|&blk| ssa.block(blk).last_op()) else { return Vec::new() };
+        alloc::vec![AliasingOperand { op: y, index: j as usize, relation: Relation::Equivalent, definite: true }]
+    }
+
+    /// 先默认插拷贝；掩码体里出现新分配说明没能原地，报错
+    fn resolve_conflicts(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), String> {
+        TensorCopies::new(b).resolve(op)?;
+        let ssa = b.ssa();
+        let Some(&blk) = ssa.region(self.mask_region).blocks().first() else { return Ok(()) };
+        if ssa.block(blk).ops().any(|o| ssa.op(o).is::<bufferization::AllocTensorOp>()) {
+            return Err(String::from("'vector.mask' op body must bufferize in-place"));
+        }
+        Ok(())
+    }
+
+    /// yield 只留被掩码 op 的结果，其余（已是缓冲区）直接作为替换值；建新 `vector.mask`，掩码体挪过去
+    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), String> {
+        let Some(&blk) = b.ssa().region(self.mask_region).blocks().first() else { return Ok(()) };
+        let Some(masked) = b.ssa().block(blk).first_op() else { return Ok(()) };
+        if b.analysis().handler(masked).is_none() {
+            return Ok(());
+        }
+        let y = b.ssa().block(blk).last_op().ok_or_else(|| String::from("'vector.mask' 没有 vector.yield"))?;
+        let masked_results = b.ssa().op(masked).results().to_vec();
+        let mut replacements: Vec<Option<ValueId>> = Vec::new();
+        let mut kept = Vec::new();
+        for &v in b.ssa().op(y).operands() {
+            if masked_results.contains(&v) {
+                kept.push(v);
+                replacements.push(None);
+            } else {
+                replacements.push(Some(v));
+            }
+        }
+        b.rw().create(&vector::YieldOp { operands: kept.clone(), ..Default::default() }, y);
+        b.rw().erase(y);
+        let types: Vec<Type<'static>> = kept.iter().map(|&v| b.ssa().value(v).ty().owned()).collect();
+        let new = b.rw().create(&vector::MaskOp { mask: self.mask, passthru: self.passthru.clone(), results: types, ..Default::default() }, op);
+        let dst = b.ssa().op(new).region(0);
+        b.rw().inline_region(self.mask_region, dst);
+        let mut news = b.ssa().op(new).results().to_vec().into_iter();
+        let values: Vec<ValueId> = replacements.into_iter().map(|r| r.or_else(|| news.next()).expect("结果个数")).collect();
+        b.replace(op, &values);
+        Ok(())
+    }
+}
+
+impl<'a> Bufferize<'a> for vector::YieldOp {
+    fn reads(&self, _: &BufferAnalysis<'_, 'a>, _: OpId, _: usize) -> bool {
+        true
+    }
+
+    fn writes(&self, _: &BufferAnalysis<'_, 'a>, _: OpId, _: usize) -> bool {
+        false
+    }
+
+    /// 与父 op 的对应结果等价
+    fn aliases(&self, a: &BufferAnalysis<'_, 'a>, op: OpId, i: usize) -> Vec<Alias> {
+        let ssa = a.ssa();
+        ssa.op(op).parent_op().and_then(|p| ssa.op(p).results().get(i).copied()).map(|r| alloc::vec![Alias::equivalent(r)]).unwrap_or_default()
+    }
+
+    fn must_in_place(&self, _: &BufferAnalysis<'_, 'a>, _: OpId, _: usize) -> bool {
+        true
+    }
+
+    /// 张量换成缓冲区；被掩码的 op 不可缓冲化时不动
+    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), String> {
+        let p = b.ssa().op(op).parent_op().filter(|&p| b.ssa().op(p).is::<vector::MaskOp>()).ok_or_else(|| String::from("unsupported vector::YieldOp parent"))?;
+        let r = b.ssa().op(p).region(0);
+        let masked = b.ssa().region(r).blocks().first().and_then(|&blk| b.ssa().block(blk).first_op());
+        if masked.is_none_or(|m| b.analysis().handler(m).is_none()) {
+            return Ok(());
+        }
+        let mut operands = Vec::with_capacity(self.operands.len());
+        for &v in &self.operands {
+            operands.push(if BufferAnalysis::is_tensor(b.ssa().value(v).ty()) { b.buffer(v)? } else { v });
+        }
+        b.replace_with(op, &vector::YieldOp { operands, ..Default::default() });
         Ok(())
     }
 }

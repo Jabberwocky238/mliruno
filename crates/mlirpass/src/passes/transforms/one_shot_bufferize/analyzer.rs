@@ -325,8 +325,12 @@ impl<'r, 'a> Analyzer<'r, 'a> {
     fn matches_insert_destination(&self, start: (OpId, usize), insert: OpId) -> bool {
         let a = self.a();
         let Some((_, dest)) = a.subset_insertion(insert) else { return false };
-        let Some(slice) = a.subset(insert) else { return false };
         let dest = self.ssa.op(insert).operand(dest);
+        if a.whole_destination(insert) {
+            let matching = |v: ValueId| matches!(self.ssa.value(v).def(), Def::Result(..)) && self.state.equivalent(dest, v);
+            return a.find_reverse(start, &matching, Traversal::default(), None).into_iter().all(matching);
+        }
+        let Some(slice) = a.subset(insert) else { return false };
         let matching = |v: ValueId| {
             let Def::Result(x, _) = self.ssa.value(v).def() else { return false };
             let Some(src) = a.subset_extraction(x) else { return false };

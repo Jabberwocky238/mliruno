@@ -24,6 +24,11 @@ impl<'a> Bufferize<'a> for arith::Constant {
         Vec::new()
     }
 
+    /// 缓冲化成只读的 `memref.get_global`，不可写
+    fn writable(&self, _: &BufferAnalysis<'_, 'a>, _: OpId, _: mlircontext::ValueId) -> bool {
+        false
+    }
+
     fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), String> {
         let ty = &self.result;
         if !TensorType::try_from(ty).is_ok_and(|t| t.has_rank()) {

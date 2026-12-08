@@ -241,6 +241,11 @@ impl<'r, 'a> BufferAnalysis<'r, 'a> {
     }
 
     /// op 访问的子集
+    /// 子集插入处就是整个目的
+    pub fn whole_destination(&self, op: OpId) -> bool {
+        self.handler(op).is_some_and(|h| h.whole_destination(self, op))
+    }
+
     pub fn subset(&self, op: OpId) -> Option<super::Slice> {
         self.handler(op)?.subset(self, op)
     }
