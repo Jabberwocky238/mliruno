@@ -245,9 +245,12 @@ mliruno 体系下 IR 的范围比 MLIR 大得多：机器码本身、平台特�
 
 - MLIR 把所有方言下降到 llvm 方言、再交给 LLVM 输出；mliruno 不是：**每个 target 都是一个方言**，高层方言直接转换成对应的目标方言
   （`passes/conversions/<源>_to_<目标>.rs`，如 arith → riscv），由目标方言自己输出，不默认绕道 llvm。llvm 只是众多方言之一。
-- 现有的直接下降：`convert-arith-to-riscv`（`ArithToRiscv`，arith / index / cf / func / memref → riscv，RV64GC + LP64D 与 RV32IMAFDC + ilp32d；
-  scf 先经 `convert-scf-to-cf`）。选指令部件与 `convert-llvm-to-riscv` 共用（`llvm_to_riscv` 里与源方言无关的函数带 XLEN），
-  两条入口只是根 op 不同，值的约定、调用约定、比较合进跳转一致。RV32 上比 32 位宽的整数（寄存器对）还没做。
+- 现有的直接下降：`convert-arith-to-riscv`（`ArithToRiscv`，arith / index / cf / func / memref → riscv，RV64GC 与 RV32IMAFDC，
+  浮点调用约定 lp64/lp64f/lp64d、ilp32/ilp32f/ilp32d 可选；scf 先经 `convert-scf-to-cf`）。选指令部件与 `convert-llvm-to-riscv`
+  共用（`llvm_to_riscv` 里与源方言无关的函数带调用约定 `Conv`），两条入口只是根 op 不同，值的约定、调用约定、比较合进跳转一致。
+  两倍 XLEN 宽的整数（RV32 的 `i64`、RV64 的 `i128`）放一对寄存器（除法、与浮点互转走 libgcc）；调用约定按 psABI：参数放不下上栈、
+  寄存器对可跨 a7 与栈、变参的对从偶数寄存器起；放不进返回寄存器的聚合结果降级成隐藏的第一个参数；变参被调方把剩下的参数寄存器
+  存到帧顶，`va_list` 是指针。
   memref 只做步长静态的有秩 memref：放在一个寄存器里，是**元素 0 的地址**（布局偏移已算进去；函数参数也按此传），大小、步长取自类型；
   读写逐条照写出访存指令（MMIO 可直接用带偏移的 strided memref）；入口块的静态 `alloca` 同 `llvm.alloca` 进帧。堆分配、`copy`、原子不做。
 - 但"目标方言"里的 op 性质不一，要分清三类：

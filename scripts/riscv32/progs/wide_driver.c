@@ -3,6 +3,7 @@ void hexd(double d);
 long long w(long long, long long, int);
 int wcmp(long long, long long);
 long long wdiv(long long, long long, double);
+long long wmem(long long, double, int);
 
 static void h64(long long v) { hex((unsigned)((unsigned long long)v >> 32)); hex((unsigned)v); }
 
@@ -16,5 +17,7 @@ int run(void) {
             hex(wcmp(vs[i], vs[j]));
             h64(wdiv(vs[i], vs[j], xs[(i + j) & 3]));
         }
+    for (int i = 0; i < 12; i++)
+        h64(wmem(vs[i], xs[i & 3], i & 3));
     return 0;
 }

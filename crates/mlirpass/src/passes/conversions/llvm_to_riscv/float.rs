@@ -14,7 +14,8 @@ use mlirformat::dialects::llvm::{self, FCmpPredicate};
 use mlirformat::dialects::riscv;
 
 use super::super::Cast;
-use super::emit::{Class, Emit, RV32};
+use super::abi::{f64_to_pair, pair_to_f64};
+use super::emit::{Class, Emit, RV32, wide};
 use super::int::select_value;
 use crate::{Rewriter, Rule, RuleTable};
 
@@ -373,6 +374,24 @@ impl<'a> Rule<'a> for Bitcast {
 
 /// 位转换：同类寄存器不用指令；整数 ⇄ 浮点用 `fmv`
 pub(in super::super) fn bitcast(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, arg: ValueId, res: &mlircontext::Type<'_>) -> bool {
+    // RV32 的 `i64` ↔ `f64`：经栈上的临时槽
+    if xlen == RV32 {
+        let from = rw.ssa().value(arg).ty().clone();
+        if wide(&from, xlen) == Some(64) && Class::of_xlen(res, xlen) == Some(Class::F64) {
+            let mut e = Emit::with_xlen(rw, op, xlen);
+            let Some((lo, hi)) = e.pair(arg) else { return false };
+            let v = pair_to_f64(&mut e, lo, hi);
+            Cast::replace(e.rw, op, &[v]);
+            return true;
+        }
+        if wide(res, xlen) == Some(64) && Class::of_xlen(&from, xlen) == Some(Class::F64) {
+            let mut e = Emit::with_xlen(rw, op, xlen);
+            let Some(x) = e.get(arg) else { return false };
+            let (lo, hi) = f64_to_pair(&mut e, x);
+            e.replace_pair(op, lo, hi);
+            return true;
+        }
+    }
     let (Some(from), Some(to)) = (Class::of_xlen(rw.ssa().value(arg).ty(), xlen), Class::of_xlen(res, xlen)) else { return false };
     let mut e = Emit::with_xlen(rw, op, xlen);
     let Some(rs1) = e.get(arg) else { return false };

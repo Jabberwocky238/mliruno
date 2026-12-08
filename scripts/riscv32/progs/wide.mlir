@@ -119,4 +119,31 @@ module {
     }
     return %acc : i64
   }
+
+  memref.global "private" @wbuf : memref<4xi64> = dense<[1, -2, 81985529216486895, -81985529216486895]>
+
+  // i64 的访存（全局、帧里）与 i64 ↔ f64 的位转换
+  func.func @wmem(%a: i64, %x: f64, %i: i32) -> i64 {
+    %c0 = arith.constant 0 : index
+    %c1 = arith.constant 1 : index
+    %c3 = arith.constant 3 : index
+    %g = memref.get_global @wbuf : memref<4xi64>
+    %ii = arith.index_cast %i : i32 to index
+    %old = memref.load %g[%ii] : memref<4xi64>
+    memref.store %a, %g[%ii] : memref<4xi64>
+    %xb = arith.bitcast %x : f64 to i64
+    %l = memref.alloca() : memref<2xi64>
+    memref.store %xb, %l[%c1] : memref<2xi64>
+    memref.store %old, %l[%c0] : memref<2xi64>
+    %p = memref.load %l[%c1] : memref<2xi64>
+    %q = memref.load %l[%c0] : memref<2xi64>
+    %af = arith.bitcast %a : i64 to f64
+    %s = arith.addf %af, %x : f64
+    %sb = arith.bitcast %s : f64 to i64
+    %r0 = arith.xori %p, %q : i64
+    %r1 = arith.addi %r0, %sb : i64
+    %e = memref.load %g[%c3] : memref<4xi64>
+    %r2 = arith.subi %r1, %e : i64
+    return %r2 : i64
+  }
 }

@@ -4,7 +4,7 @@
 //!
 //! 选指令的部件与 `LlvmToRiscv` 共用（`llvm_to_riscv` 里与源方言无关的函数）：值的约定、调用约定、比较合进
 //! 条件跳转都一样。`index` 与 XLEN 等宽；步长静态的 memref 是一个寄存器（元素 0 的地址，见 `memref.rs`）；
-//! 比 XLEN 宽的整数（RV32 的 `i64`）、向量、动态步长的 memref 不做。scf 先经 `convert-scf-to-cf`。
+//! 两倍 XLEN 宽的整数（RV32 的 `i64`）放一对寄存器（`wide.rs`）；向量、动态步长的 memref 不做。scf 先经 `convert-scf-to-cf`。
 //!
 //! 做法（跑在模块或单个 `func.func` 上）：
 //! 1. 每个有函数体的 `func.func`（任务拆分同 [`Split`]，按函数并行）：块参数按调用约定换成物理寄存器 / 虚拟

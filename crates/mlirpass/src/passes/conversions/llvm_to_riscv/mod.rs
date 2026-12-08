@@ -39,7 +39,7 @@ use mlirformat::{At, Cursor, Exec, SsaCfg};
 pub use self::abi::FloatAbi;
 pub(super) use self::abi::Conv;
 pub(super) use self::emit::{Class, RV64};
-use self::emit::wide;
+pub(super) use self::emit::wide;
 use self::float::F64_POOL;
 
 // 与源方言无关的选指令部件，`arith_to_riscv` 共用

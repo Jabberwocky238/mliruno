@@ -21,13 +21,17 @@ use mlirformat::dialects::{memref, riscv};
 use mlirformat::dialects::riscv::Lo12;
 
 use super::super::Cast;
-use super::super::llvm_to_riscv::{Class, Emit, RV64, fits12, frame_object};
+use super::super::llvm_to_riscv::{Class, Emit, RV64, fits12, frame_object, wide};
 use crate::behaviors::strides_and_offset;
 use crate::{Rewriter, Rule, RuleTable};
 
 /// 元素的字节数与寄存器类：`i1`、`i8` 为 1 字节；`index` 与 XLEN 等宽；放不进寄存器的为 `None`
 fn element(t: &Type<'_>, xlen: u32) -> Option<(u64, Class)> {
     let el = t.element_type();
+    // 两倍 XLEN 宽的整数（RV32 的 `i64`）：一对寄存器，低半在低地址
+    if let Some(w) = wide(el, xlen) {
+        return Some((u64::from(w / 8), Class::X(w)));
+    }
     let c = Class::of_xlen(el, xlen)?;
     let bytes = match (el, c) {
         (Type::Float(FloatKind::F32), _) => 4,
@@ -36,6 +40,21 @@ fn element(t: &Type<'_>, xlen: u32) -> Option<(u64, Class)> {
         _ => return None,
     };
     Some((bytes, c))
+}
+
+/// 元素放在一对寄存器里（见 [`element`]）
+const fn is_pair(c: Class, xlen: u32) -> bool {
+    matches!(c, Class::X(w) if w > xlen)
+}
+
+/// 一对寄存器的两半在 `rs1 + off` 与其后一个字：返回（基址，低半偏移，高半偏移），偏移放不进 12 位时先加到基址上
+fn pair_offsets(e: &mut Emit<'_, '_, '_>, rs1: ValueId, off: i64) -> (ValueId, Lo12, Lo12) {
+    let step = i64::from(e.xlen() / 8);
+    if fits12(off + step) {
+        return (rs1, Lo12::Imm(off), Lo12::Imm(off + step));
+    }
+    let k = e.li(off);
+    (e.add(rs1, k), Lo12::Imm(0), Lo12::Imm(step))
 }
 
 /// memref 类型 `t` 的静态步长与偏移（偏移可能是动态的）；步长有动态的为 `None`
@@ -123,6 +142,13 @@ impl<'a> Rule<'a> for Load {
         let Some(base) = e.get(r.memref) else { return false };
         let ix: Vec<Ix> = r.indices.iter().map(|&v| Ix::Val(v)).collect();
         let Some((rs1, off)) = address(&mut e, base, &ix, &strides, bytes) else { return false };
+        if is_pair(c, self.xlen) {
+            let (rs1, lo, hi) = pair_offsets(&mut e, rs1, off);
+            let a = e.v(&riscv::Lw { rs1, offset: lo, ..Default::default() });
+            let b = e.v(&riscv::Lw { rs1, offset: hi, ..Default::default() });
+            e.replace_pair(op, a, b);
+            return true;
+        }
         let offset = Lo12::Imm(off);
         let v = match (c, bytes) {
             (Class::F32, _) => e.v(&riscv::Flw { rs1, offset, ..Default::default() }),
@@ -150,10 +176,17 @@ impl<'a> Rule<'a> for Store {
     fn rewrite(&self, r: &memref::StoreOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let ty = rw.ssa().value(r.memref).ty().clone();
         let (Some((strides, _)), Some((bytes, c))) = (layout(&ty), element(&ty, self.xlen)) else { return false };
-        if bytes == 8 && c != Class::F64 && self.xlen != RV64 {
-            return false;
-        }
         let mut e = Emit::with_xlen(rw, op, self.xlen);
+        if is_pair(c, self.xlen) {
+            let (Some(base), Some((a, b))) = (e.get(r.memref), e.pair(r.value)) else { return false };
+            let ix: Vec<Ix> = r.indices.iter().map(|&v| Ix::Val(v)).collect();
+            let Some((rs1, off)) = address(&mut e, base, &ix, &strides, bytes) else { return false };
+            let (rs1, lo, hi) = pair_offsets(&mut e, rs1, off);
+            e.op(&riscv::Sw { data: a, rs1, offset: lo });
+            e.op(&riscv::Sw { data: b, rs1, offset: hi });
+            e.rw.erase(op);
+            return true;
+        }
         let (Some(base), Some(data)) = (e.get(r.memref), e.get(r.value)) else { return false };
         let ix: Vec<Ix> = r.indices.iter().map(|&v| Ix::Val(v)).collect();
         let Some((rs1, off)) = address(&mut e, base, &ix, &strides, bytes) else { return false };
