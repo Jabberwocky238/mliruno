@@ -19,12 +19,14 @@ REPO = os.path.dirname(os.path.dirname(HERE))
 FIX = os.path.join(REPO, 'exts/riscvc/tests/fixtures')
 ULANG = os.environ.get('ULANG', os.path.join(REPO, 'target/release/ulang'))
 LLVM = os.environ.get('LLVM_BIN', os.path.expanduser('~/llvm-project/build/bin'))
-# 同 riscvc 的 SCRIPT，入口换成下面的 _start
+# 同 riscvc 的 SCRIPT，入口换成下面的 _start；权限不同的节按页对齐（qemu 按页映射，同一页里后映射的段会改掉前一段的权限）
 SCRIPT = """ENTRY(_start)
 SECTIONS {
   . = 0x10000;
   .text : { *(.text*) }
+  . = ALIGN(0x1000);
   .rodata : { *(.rodata*) *(.srodata*) }
+  . = ALIGN(0x1000);
   .data : { *(.data*) *(.sdata*) }
   .bss : { *(.bss*) *(.sbss*) *(COMMON) }
 }
