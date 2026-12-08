@@ -14,8 +14,8 @@ fn build(src: &str, layout: &Layout) -> crate::Object {
     m.register_op::<GlobalOp>();
     ds.add(m);
     let ctx = Context::new();
-    let ssa = ds.parse(&ctx, src, &moremath::ThreadSingle).unwrap();
-    ObjectBuilder::new().build(&moremath::ThreadSingle, &ds, &ctx, &ssa, ssa.top(), layout).unwrap()
+    let ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+    ObjectBuilder::new().build(&crate::test_exec(), &ds, &ctx, &ssa, ssa.top(), layout).unwrap()
 }
 
 fn sym<'o>(o: &'o crate::Object, name: &str) -> &'o crate::object::Symbol {
@@ -75,8 +75,8 @@ fn bad_globals() {
     ds.add(m);
     let ctx = Context::new();
     for src in ["memref.global @a : memref<?xi32> = uninitialized", "memref.global @a : memref<3xi32> = dense<[1, 2]>"] {
-        let ssa = ds.parse(&ctx, src, &moremath::ThreadSingle).unwrap();
-        assert!(ObjectBuilder::new().build(&moremath::ThreadSingle, &ds, &ctx, &ssa, ssa.top(), &LE64).is_err(), "{src}");
+        let ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        assert!(ObjectBuilder::new().build(&crate::test_exec(), &ds, &ctx, &ssa, ssa.top(), &LE64).is_err(), "{src}");
     }
 }
 
@@ -94,8 +94,8 @@ llvm.mlir.global private @p(dense<3> : tensor<1xi32>) : !llvm.array<1 x i32>
 llvm.mlir.global weak @w(dense<4> : tensor<1xi32>) : !llvm.array<1 x i32>
 llvm.mlir.global linkonce_odr @o(dense<5> : tensor<1xi32>) : !llvm.array<1 x i32>
 "#;
-    let ssa = ds.parse(&ctx, src, &moremath::ThreadSingle).unwrap();
-    let o = ObjectBuilder::new().build(&moremath::ThreadSingle, &ds, &ctx, &ssa, ssa.top(), &LE64).unwrap();
+    let ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+    let o = ObjectBuilder::new().build(&crate::test_exec(), &ds, &ctx, &ssa, ssa.top(), &LE64).unwrap();
     let b: Vec<_> = ["e", "i", "p", "w", "o"].iter().map(|n| sym(&o, n).binding).collect();
     assert_eq!(b, [Binding::Global, Binding::Local, Binding::Local, Binding::Weak, Binding::Weak]);
     // 可合并的（weak、linkonce_odr）各自单独成节，以符号名为签名成 COMDAT 节组

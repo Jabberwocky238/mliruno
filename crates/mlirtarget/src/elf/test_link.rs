@@ -53,8 +53,8 @@ fn add_ptr(o: &mut Object, ptr_bytes: u8) {
 fn data_only(layout: &crate::Layout, src: &str) -> Object {
     let ds = dialects();
     let ctx = Context::new();
-    let ssa = ds.parse(&ctx, src, &moremath::ThreadSingle).unwrap();
-    ObjectBuilder::new().build(&moremath::ThreadSingle, &ds, &ctx, &ssa, ssa.top(), layout).unwrap()
+    let ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+    ObjectBuilder::new().build(&crate::test_exec(), &ds, &ctx, &ssa, ssa.top(), layout).unwrap()
 }
 
 fn emit(arch: impl ElfArch + 'static, o: &Object, name: &str) -> Vec<u8> {
@@ -88,14 +88,14 @@ fn aarch64_object(data: &str, name: &str, src: &str) -> Object {
     use mlirformat::At;
     let ds = dialects();
     let ctx = Context::new();
-    let mut ssa = ds.parse(&ctx, data, &moremath::ThreadSingle).unwrap();
+    let mut ssa = ds.parse(&ctx, data, &crate::test_exec()).unwrap();
     let top = ssa.top();
     let f = FuncOp { sym_name: name.into(), ..FuncOp::default() };
     let op = ssa.create("func.func", mlircontext::Op::state(&f));
     ssa.op_mut(op).insert(At::End(top));
     let r = ssa.op(op).region(0);
     ds.parse_asm("aarch64", &ctx, &mut ssa, r, src).unwrap();
-    ObjectBuilder::new().build(&moremath::ThreadSingle, &ds, &ctx, &ssa, top, &Aarch64::new().layout()).unwrap()
+    ObjectBuilder::new().build(&crate::test_exec(), &ds, &ctx, &ssa, top, &Aarch64::new().layout()).unwrap()
 }
 
 fn build_aarch64_main() -> Object {

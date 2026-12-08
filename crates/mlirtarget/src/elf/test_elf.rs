@@ -160,7 +160,7 @@ fn aarch64_from_module() {
             ds.parse_asm("aarch64", &ctx, &mut ssa, r, src).unwrap();
         }
     }
-    let obj = crate::ObjectBuilder::new().build(&moremath::ThreadSingle, &ds, &ctx, &ssa, top, &Aarch64::new().layout()).unwrap();
+    let obj = crate::ObjectBuilder::new().build(&crate::test_exec(), &ds, &ctx, &ssa, top, &Aarch64::new().layout()).unwrap();
     let e = write(Aarch64::new(), &obj, "aarch64");
     assert!(e.class64);
     assert_eq!((e.machine, e.flags), (183, 0));

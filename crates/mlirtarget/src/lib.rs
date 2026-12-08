@@ -20,3 +20,9 @@ pub use error::TargetError;
 pub use link::{LinkArch, Linker, RelocValue};
 pub use module::ObjectBuilder;
 pub use object::{Binding, Layout, Object, Reloc, RelocTarget, SectionId, SectionKind, SymbolId, SymbolKind};
+
+/// 测试统一用多线程执行器（4 个工作线程）
+#[cfg(test)]
+fn test_exec() -> moremath::ThreadMulti {
+    moremath::ThreadMulti::from(core::num::NonZeroUsize::new(4).expect("4 > 0"))
+}
