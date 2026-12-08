@@ -19,6 +19,7 @@ mod options;
 mod scf;
 mod slice;
 mod tensor;
+mod tensor_fill;
 mod tensor_view;
 mod traversal;
 mod value_sets;
@@ -336,6 +337,7 @@ impl BufferizeTable {
         t.add::<dialects::tensor::ExtractOp>().add::<dialects::tensor::FromElementsOp>().add::<dialects::tensor::InsertOp>();
         t.add::<dialects::tensor::CastOp>().add::<dialects::tensor::CollapseShapeOp>().add::<dialects::tensor::ExpandShapeOp>();
         t.add::<dialects::tensor::ExtractSliceOp>().add::<dialects::tensor::InsertSliceOp>().add::<dialects::tensor::ParallelInsertSliceOp>();
+        t.add::<dialects::tensor::GenerateOp>().add::<dialects::tensor::SplatOp>().add::<dialects::tensor::PadOp>().add::<dialects::tensor::ReshapeOp>();
         t.add::<dialects::scf::For>().add::<dialects::scf::If>().add::<dialects::scf::YieldOp>().add::<dialects::scf::ForallOp>().add::<dialects::scf::InParallelOp>();
         t.add::<dialects::scf::While>().add::<dialects::scf::ConditionOp>().add::<dialects::scf::ExecuteRegion>().add::<dialects::scf::IndexSwitch>();
         t.add::<dialects::linalg::Generic>().add::<dialects::linalg::SoftmaxOp>().add::<dialects::linalg::PackOp>().add::<dialects::linalg::UnPackOp>();

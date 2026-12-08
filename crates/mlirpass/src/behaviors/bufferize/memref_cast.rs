@@ -2,20 +2,32 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{Dim, MemRefType, ShapedType, Type};
+use mlircontext::{AffineMap, Dim, MemRefType, ShapedType, Type};
 
 /// memref 类型间的转换判定
 pub(super) struct MemRefCast;
 
 impl MemRefCast {
-    /// 有秩 memref 的步长与偏移：`strided<..>` 布局照写，没有布局按恒等推（遇到动态维后更外层的步长都是动态）；
+    /// 有秩 memref 的步长与偏移：`strided<..>` 布局照写，线性的 `affine_map` 布局按系数，没有布局按恒等推（遇到动态维后更外层的步长都是动态）；
     /// 其他布局为 `None`
     pub(super) fn strides_offset(ty: &Type<'_>) -> Option<(Vec<i64>, i64)> {
         let m = MemRefType::try_from(ty).ok()?;
         let shape = m.shape()?;
-        if m.layout().is_some() {
-            let s = m.strided()?;
-            return Some((s.strides, s.offset));
+        if let Some(l) = m.layout() {
+            if let Some(s) = m.strided() {
+                return Some((s.strides, s.offset));
+            }
+            // `affine_map` 布局：只有一个结果、没有符号、展平后没有局部量时就是线性的（上游 `getStridesAndOffset`）
+            let map = AffineMap::try_from(l).ok()?;
+            let [e] = &map.results[..] else { return None };
+            if map.syms != 0 || map.dims as usize != shape.len() {
+                return None;
+            }
+            let (flat, locals) = e.flatten(map.dims, 0)?;
+            if locals != 0 {
+                return None;
+            }
+            return Some((flat[..shape.len()].to_vec(), *flat.last()?));
         }
         let mut strides = alloc::vec![0; shape.len()];
         let mut acc = 1i64;

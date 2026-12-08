@@ -318,3 +318,46 @@ impl<'a> Bufferize<'a> for tensor::ParallelInsertSliceOp {
         Some(Slice::new([&self.static_offsets, &self.static_sizes, &self.static_strides], [&self.offsets, &self.sizes, &self.strides]))
     }
 }
+
+impl<'a> Bufferize<'a> for tensor::ReshapeOp {
+    /// 只读形状
+    fn reads(&self, _: &BufferAnalysis<'_, 'a>, _: OpId, i: usize) -> bool {
+        i == 1
+    }
+
+    fn writes(&self, _: &BufferAnalysis<'_, 'a>, _: OpId, _: usize) -> bool {
+        false
+    }
+
+    /// 源与结果等价
+    fn aliases(&self, a: &BufferAnalysis<'_, 'a>, op: OpId, i: usize) -> Vec<Alias> {
+        if i != 0 {
+            return Vec::new();
+        }
+        alloc::vec![Alias::equivalent(a.ssa().op(op).result(0))]
+    }
+
+    /// 静态恒等布局，内存空间取源的
+    fn buffer_type(&self, a: &BufferAnalysis<'_, 'a>, _: OpId, _: ValueId, stack: &mut Vec<ValueId>) -> Result<Type<'static>, String> {
+        let src = a.buffer_type_in(self.source, stack)?;
+        let space = src.shaped().and_then(|s| s.memory_space()).map(Attribute::owned);
+        Ok(BufferAnalysis::memref_of(&self.result, LayoutMap::Identity, space))
+    }
+
+    /// `memref.reshape`；源不是恒等布局时先拷进新分配
+    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), String> {
+        let mut src = b.buffer(self.source)?;
+        let shape = b.buffer(self.shape)?;
+        let r = b.ssa().op(op).result(0);
+        let result = b.buffer_type(r)?;
+        let src_ty = b.ssa().value(src).ty().owned();
+        if src_ty.shaped().is_some_and(|s| s.layout().is_some_and(|l| !l.is_identity_map() && !ViewTypes::identity(&src_ty))) {
+            let copy = b.allocate_tensor(self.source, true, op)?;
+            let space = src_ty.shaped().and_then(|s| s.memory_space()).map(Attribute::owned);
+            let buffer = BufferAnalysis::memref_of(&src_ty, LayoutMap::Identity, space);
+            src = b.rw().create_value(&bufferization::ToBufferOp { tensor: copy, buffer, ..Default::default() }, op);
+        }
+        b.replace_with(op, &memref::ReshapeOp { source: src, shape, result, ..Default::default() });
+        Ok(())
+    }
+}
