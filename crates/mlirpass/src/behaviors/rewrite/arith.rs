@@ -146,7 +146,7 @@ impl<'a> Rule<'a> for AddIAddConstant {
 
     fn rewrite(&self, r: &arith::AddI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(inner) = rw.ssa().value(r.lhs).defining::<arith::AddI>() else { return false };
-        let (Some(c0), Some(c1)) = (rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), inner.rhs).and_then(|k| k.scalar_int()), rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), r.rhs).and_then(|k| k.scalar_int())) else { return false };
+        let (Some(c0), Some(c1)) = (rw.behaviors().fold().scalar_int_of(rw.ctx(), rw.ssa(), inner.rhs), rw.behaviors().fold().scalar_int_of(rw.ctx(), rw.ssa(), r.rhs)) else { return false };
         let c = int_constant(rw, c0.add(c1), &r.result, op);
         replace_with_addi(rw, op, inner.lhs, c, inner.overflow_flags.intersection(r.overflow_flags), &r.result)
     }
@@ -161,7 +161,7 @@ impl<'a> Rule<'a> for AddISubConstantRhs {
 
     fn rewrite(&self, r: &arith::AddI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(inner) = rw.ssa().value(r.lhs).defining::<arith::SubI>() else { return false };
-        let (Some(c0), Some(c1)) = (rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), inner.rhs).and_then(|k| k.scalar_int()), rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), r.rhs).and_then(|k| k.scalar_int())) else { return false };
+        let (Some(c0), Some(c1)) = (rw.behaviors().fold().scalar_int_of(rw.ctx(), rw.ssa(), inner.rhs), rw.behaviors().fold().scalar_int_of(rw.ctx(), rw.ssa(), r.rhs)) else { return false };
         let c = int_constant(rw, c1.sub(c0), &r.result, op);
         replace_with_addi(rw, op, inner.lhs, c, inner.overflow_flags.intersection(r.overflow_flags), &r.result)
     }
@@ -176,7 +176,7 @@ impl<'a> Rule<'a> for AddISubConstantLhs {
 
     fn rewrite(&self, r: &arith::AddI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(inner) = rw.ssa().value(r.lhs).defining::<arith::SubI>() else { return false };
-        let (Some(c0), Some(c1)) = (rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), inner.lhs).and_then(|k| k.scalar_int()), rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), r.rhs).and_then(|k| k.scalar_int())) else { return false };
+        let (Some(c0), Some(c1)) = (rw.behaviors().fold().scalar_int_of(rw.ctx(), rw.ssa(), inner.lhs), rw.behaviors().fold().scalar_int_of(rw.ctx(), rw.ssa(), r.rhs)) else { return false };
         let c = int_constant(rw, c0.add(c1), &r.result, op);
         replace_with_subi(rw, op, c, inner.rhs, inner.overflow_flags.intersection(r.overflow_flags), &r.result)
     }
@@ -225,7 +225,7 @@ impl<'a> Rule<'a> for SubIRhsAddConstant {
 
     fn rewrite(&self, r: &arith::SubI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(inner) = rw.ssa().value(r.lhs).defining::<arith::AddI>() else { return false };
-        let (Some(c0), Some(c1)) = (rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), inner.rhs).and_then(|k| k.scalar_int()), rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), r.rhs).and_then(|k| k.scalar_int())) else { return false };
+        let (Some(c0), Some(c1)) = (rw.behaviors().fold().scalar_int_of(rw.ctx(), rw.ssa(), inner.rhs), rw.behaviors().fold().scalar_int_of(rw.ctx(), rw.ssa(), r.rhs)) else { return false };
         let c = int_constant(rw, c0.sub(c1), &r.result, op);
         replace_with_addi(rw, op, inner.lhs, c, OverflowFlags::NONE, &r.result)
     }
@@ -239,9 +239,9 @@ impl<'a> Rule<'a> for SubILhsAddConstant {
     const BENEFIT: u16 = 2;
 
     fn rewrite(&self, r: &arith::SubI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(c1) = rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), r.lhs).and_then(|k| k.scalar_int()) else { return false };
+        let Some(c1) = rw.behaviors().fold().scalar_int_of(rw.ctx(), rw.ssa(), r.lhs) else { return false };
         let Some(inner) = rw.ssa().value(r.rhs).defining::<arith::AddI>() else { return false };
-        let Some(c0) = rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), inner.rhs).and_then(|k| k.scalar_int()) else { return false };
+        let Some(c0) = rw.behaviors().fold().scalar_int_of(rw.ctx(), rw.ssa(), inner.rhs) else { return false };
         let c = int_constant(rw, c1.sub(c0), &r.result, op);
         replace_with_subi(rw, op, c, inner.lhs, inner.overflow_flags.intersection(r.overflow_flags), &r.result)
     }
@@ -256,7 +256,7 @@ impl<'a> Rule<'a> for SubIRhsSubConstantRhs {
 
     fn rewrite(&self, r: &arith::SubI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(inner) = rw.ssa().value(r.lhs).defining::<arith::SubI>() else { return false };
-        let (Some(c0), Some(c1)) = (rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), inner.rhs).and_then(|k| k.scalar_int()), rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), r.rhs).and_then(|k| k.scalar_int())) else { return false };
+        let (Some(c0), Some(c1)) = (rw.behaviors().fold().scalar_int_of(rw.ctx(), rw.ssa(), inner.rhs), rw.behaviors().fold().scalar_int_of(rw.ctx(), rw.ssa(), r.rhs)) else { return false };
         let c = int_constant(rw, c0.add(c1), &r.result, op);
         replace_with_subi(rw, op, inner.lhs, c, inner.overflow_flags.intersection(r.overflow_flags), &r.result)
     }
@@ -271,7 +271,7 @@ impl<'a> Rule<'a> for SubIRhsSubConstantLhs {
 
     fn rewrite(&self, r: &arith::SubI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(inner) = rw.ssa().value(r.lhs).defining::<arith::SubI>() else { return false };
-        let (Some(c0), Some(c1)) = (rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), inner.lhs).and_then(|k| k.scalar_int()), rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), r.rhs).and_then(|k| k.scalar_int())) else { return false };
+        let (Some(c0), Some(c1)) = (rw.behaviors().fold().scalar_int_of(rw.ctx(), rw.ssa(), inner.lhs), rw.behaviors().fold().scalar_int_of(rw.ctx(), rw.ssa(), r.rhs)) else { return false };
         let c = int_constant(rw, c0.sub(c1), &r.result, op);
         replace_with_subi(rw, op, c, inner.rhs, inner.overflow_flags.intersection(r.overflow_flags), &r.result)
     }
@@ -285,9 +285,9 @@ impl<'a> Rule<'a> for SubILhsSubConstantRhs {
     const BENEFIT: u16 = 2;
 
     fn rewrite(&self, r: &arith::SubI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(c1) = rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), r.lhs).and_then(|k| k.scalar_int()) else { return false };
+        let Some(c1) = rw.behaviors().fold().scalar_int_of(rw.ctx(), rw.ssa(), r.lhs) else { return false };
         let Some(inner) = rw.ssa().value(r.rhs).defining::<arith::SubI>() else { return false };
-        let Some(c0) = rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), inner.rhs).and_then(|k| k.scalar_int()) else { return false };
+        let Some(c0) = rw.behaviors().fold().scalar_int_of(rw.ctx(), rw.ssa(), inner.rhs) else { return false };
         let c = int_constant(rw, c0.add(c1), &r.result, op);
         replace_with_subi(rw, op, c, inner.lhs, inner.overflow_flags.intersection(r.overflow_flags), &r.result)
     }
@@ -301,9 +301,9 @@ impl<'a> Rule<'a> for SubILhsSubConstantLhs {
     const BENEFIT: u16 = 2;
 
     fn rewrite(&self, r: &arith::SubI, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(c1) = rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), r.lhs).and_then(|k| k.scalar_int()) else { return false };
+        let Some(c1) = rw.behaviors().fold().scalar_int_of(rw.ctx(), rw.ssa(), r.lhs) else { return false };
         let Some(inner) = rw.ssa().value(r.rhs).defining::<arith::SubI>() else { return false };
-        let Some(c0) = rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), inner.lhs).and_then(|k| k.scalar_int()) else { return false };
+        let Some(c0) = rw.behaviors().fold().scalar_int_of(rw.ctx(), rw.ssa(), inner.lhs) else { return false };
         let c = int_constant(rw, c1.sub(c0), &r.result, op);
         replace_with_addi(rw, op, inner.rhs, c, inner.overflow_flags.intersection(r.overflow_flags), &r.result)
     }
@@ -1222,7 +1222,7 @@ impl<'a> Rule<'a> for SelectNotCond {
     fn rewrite(&self, r: &arith::Select, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(x) = rw.ssa().value(r.condition).defining::<arith::XOrI>() else { return false };
         // DRR 先要求是整数标量常量，再要求全 1
-        if rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), x.rhs).and_then(|k| k.scalar_int()).is_none() || !is_all_ones(rw, x.rhs) {
+        if rw.behaviors().fold().scalar_int_of(rw.ctx(), rw.ssa(), x.rhs).is_none() || !is_all_ones(rw, x.rhs) {
             return false;
         }
         replace_with_select(rw, op, x.lhs, r.false_value, r.true_value, &r.result)

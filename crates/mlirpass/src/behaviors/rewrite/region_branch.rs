@@ -9,29 +9,40 @@ use alloc::vec::Vec;
 use core::marker::PhantomData;
 use std::collections::HashSet;
 
-use mlircontext::{BlockId, Op, OpId, Traits, ValueId};
+use mlircontext::{BlockId, OpId, Traits, ValueId};
 use mlirformat::{Def, SsaCfg};
 
-use super::super::region_branch::{Operand, Point, Successor, invert};
+use super::super::region_branch::{Operand, Point, RegionBranch, Successor, invert};
 use super::{Rewriter, Rule};
 use crate::BranchCx;
 
-/// 后继操作数 → 后继输入
-pub(super) type BranchMap = Rc<Vec<(Operand, Vec<ValueId>)>>;
+/// 后继操作数 ↔ 后继输入（两个方向都算好）
+pub(super) type BranchMap = Rc<Branches>;
+
+pub(super) struct Branches {
+    /// 后继操作数 → 后继输入
+    map: Vec<(Operand, Vec<ValueId>)>,
+    /// 后继输入 → 流向它的后继操作数（[`invert`]）
+    inv: Vec<(ValueId, Vec<Operand>)>,
+}
 
 /// 后继操作数 → 后继输入（按 MLIR 的 `getSuccessorRegions`，不看操作数的常量）；只在规则开头、改 IR 之前调用，
 /// 同一次 `RuleTable::apply` 里重复的查询直接取上次的结果
-fn mapping(rw: &mut Rewriter<'_, '_>, op: OpId) -> Option<BranchMap> {
+fn mapping<T: for<'b> RegionBranch<'b>>(rw: &mut Rewriter<'_, '_>, root: &T, op: OpId) -> Option<BranchMap> {
     if let Some((o, m)) = &rw.branch_map
         && *o == op
     {
         return m.clone();
     }
     let m = {
-        let (ssa, fold, ctx) = (rw.ssa(), rw.behaviors().fold(), rw.ctx());
+        let (ssa, fold, ctx, table) = (rw.ssa(), rw.behaviors().fold(), rw.ctx(), rw.behaviors().region());
         let konst = |v: ValueId| fold.constant_ref(ctx, ssa, ssa.value(v).defining_op()?);
         let cx = BranchCx::new(ssa, &konst, false);
-        rw.behaviors().region().operand_inputs(&cx, op).map(Rc::new)
+        if table.covers(ssa, op) {
+            root.operand_inputs(table, &cx, op).map(|map| Rc::new(Branches { inv: invert(&map), map }))
+        } else {
+            None
+        }
     };
     rw.branch_map = Some((op, m.clone()));
     m
@@ -68,21 +79,24 @@ impl<T> MakeSuccessorInputsDead<T> {
     }
 }
 
-impl<'a, T: for<'b> Op<'b>> Rule<'a> for MakeSuccessorInputsDead<T> {
+impl<'a, T: for<'b> RegionBranch<'b>> Rule<'a> for MakeSuccessorInputsDead<T> {
     type Root = T;
 
-    fn rewrite(&self, _: &T, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(map) = mapping(rw, op) else { return false };
-        let inv = invert(&map);
+    fn rewrite(&self, root: &T, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Some(map) = mapping(rw, root, op) else { return false };
+        let inv = &map.inv;
         let mut changed = false;
-        for (value, _) in &inv {
+        // 各个值共用的缓冲区（个数很少，线性查找即可）
+        let (mut found, mut visited, mut work): (Vec<ValueId>, Vec<ValueId>, Vec<ValueId>) = (Vec::new(), Vec::new(), Vec::new());
+        for (value, _) in inv {
             if !rw.ssa().value(*value).has_uses() {
                 continue;
             }
             // 往回追后继操作数，直到不是后继输入的值；超过一个就放弃
-            let mut found: Vec<ValueId> = Vec::new();
-            let mut visited = HashSet::new();
-            let mut work = alloc::vec![*value];
+            found.clear();
+            visited.clear();
+            work.clear();
+            work.push(*value);
             let mut many = false;
             while let Some(next) = work.pop() {
                 match inv.iter().find(|e| e.0 == next) {
@@ -98,7 +112,8 @@ impl<'a, T: for<'b> Op<'b>> Rule<'a> for MakeSuccessorInputsDead<T> {
                     Some(e) => {
                         for &(o, i) in &e.1 {
                             let v = rw.ssa().op(o).operand(i);
-                            if visited.insert(v) {
+                            if !visited.contains(&v) {
+                                visited.push(v);
                                 work.push(v);
                             }
                         }
@@ -151,13 +166,12 @@ impl<T> RemoveDuplicateSuccessorInputUses<T> {
     }
 }
 
-impl<'a, T: for<'b> Op<'b>> Rule<'a> for RemoveDuplicateSuccessorInputUses<T> {
+impl<'a, T: for<'b> RegionBranch<'b>> Rule<'a> for RemoveDuplicateSuccessorInputUses<T> {
     type Root = T;
 
-    fn rewrite(&self, _: &T, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(map) = mapping(rw, op) else { return false };
-        let inv = invert(&map);
-        let mut inputs: Vec<&(ValueId, Vec<Operand>)> = inv.iter().collect();
+    fn rewrite(&self, root: &T, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Some(map) = mapping(rw, root, op) else { return false };
+        let mut inputs: Vec<&(ValueId, Vec<Operand>)> = map.inv.iter().collect();
         inputs.sort_by_key(|e| number(rw.ssa(), e.0));
         // (各前驱传来的值, 所属, 留下的那个输入)
         let mut canonical: Vec<(Signature, Owner, ValueId)> = Vec::new();
@@ -190,11 +204,11 @@ impl<T> RemoveDeadSuccessorInputs<T> {
     }
 }
 
-impl<'a, T: for<'b> Op<'b>> Rule<'a> for RemoveDeadSuccessorInputs<T> {
+impl<'a, T: for<'b> RegionBranch<'b>> Rule<'a> for RemoveDeadSuccessorInputs<T> {
     type Root = T;
 
-    fn rewrite(&self, _: &T, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(map) = mapping(rw, op) else { return false };
+    fn rewrite(&self, root: &T, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Some(map) = mapping(rw, root, op) else { return false };
         // 绑在一起的后继输入：同一个后继操作数流向的都在一组（并查集）
         let mut members: Vec<ValueId> = Vec::new();
         let mut parent: Vec<usize> = Vec::new();
@@ -213,7 +227,7 @@ impl<'a, T: for<'b> Op<'b>> Rule<'a> for RemoveDeadSuccessorInputs<T> {
                 parent.len() - 1
             }
         };
-        for (_, inputs) in map.iter() {
+        for (_, inputs) in &map.map {
             let first = index(inputs[0], &mut members, &mut parent);
             for &v in &inputs[1..] {
                 let k = index(v, &mut members, &mut parent);
@@ -240,7 +254,7 @@ impl<'a, T: for<'b> Op<'b>> Rule<'a> for RemoveDeadSuccessorInputs<T> {
             return false;
         }
         // 要一起删的后继操作数，按所属 op 分组
-        let inv = invert(&map);
+        let inv = &map.inv;
         let mut operands: Vec<(OpId, Vec<usize>)> = Vec::new();
         for v in &remove {
             for &(o, i) in inv.iter().find(|e| e.0 == *v).map(|e| e.1.as_slice()).unwrap_or(&[]) {
@@ -289,7 +303,7 @@ impl<T> InlineRegionBranch<T> {
 }
 
 /// 从 op 出发、回到 op 的唯一无环路径（按操作数的常量缩小去向）；没有或不止一条时为 `None`
-fn single_path(rw: &Rewriter<'_, '_>, op: OpId) -> Option<Vec<Successor>> {
+fn single_path<T: for<'b> RegionBranch<'b>>(rw: &Rewriter<'_, '_>, root: &T, op: OpId) -> Option<Vec<Successor>> {
     let table = rw.behaviors().region();
     let ssa = rw.ssa();
     let (fold, ctx) = (rw.behaviors().fold(), rw.ctx());
@@ -299,7 +313,7 @@ fn single_path(rw: &Rewriter<'_, '_>, op: OpId) -> Option<Vec<Successor>> {
     let mut path = Vec::new();
     let mut next = Point::Parent;
     loop {
-        let succ = table.successors(&cx, op, next)?;
+        let succ = root.successors(&cx, op, next);
         let [s] = succ.as_slice() else { return None };
         path.push(*s);
         let Successor::Region(i) = *s else { return Some(path) };
@@ -316,15 +330,15 @@ fn single_path(rw: &Rewriter<'_, '_>, op: OpId) -> Option<Vec<Successor>> {
     }
 }
 
-impl<'a, T: for<'b> Op<'b>> Rule<'a> for InlineRegionBranch<T> {
+impl<'a, T: for<'b> RegionBranch<'b>> Rule<'a> for InlineRegionBranch<T> {
     type Root = T;
 
-    fn rewrite(&self, _: &T, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+    fn rewrite(&self, root: &T, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let table = rw.behaviors().region();
-        if !table.inlinable(rw.ssa(), op) || !rw.ctx().has_trait(rw.ssa().op(op).data(), Traits::HAS_RECURSIVE_MEMORY_EFFECTS) {
+        if !table.covers(rw.ssa(), op) || !root.inlinable() || !rw.ctx().has_trait(rw.ssa().op(op).data(), Traits::HAS_RECURSIVE_MEMORY_EFFECTS) {
             return false;
         }
-        let Some(path) = single_path(rw, op) else { return false };
+        let Some(path) = single_path(rw, root, op) else { return false };
         // 先算好每一站不是后继输入的值换成什么，换不了就不做
         let mut plans: Vec<(core::ops::Range<usize>, Vec<Option<ValueId>>)> = Vec::new();
         for &s in &path {
@@ -333,22 +347,20 @@ impl<'a, T: for<'b> Op<'b>> Rule<'a> for InlineRegionBranch<T> {
                 Successor::Region(i) => ssa.block(ssa.region(ssa.op(op).regions()[i]).blocks()[0]).args().to_vec(),
                 Successor::Parent => ssa.op(op).results().to_vec(),
             };
-            let Some(range) = table.input_range(ssa, op, s) else { return false };
+            let range = root.inputs(ssa, op, s);
             let mut repl = Vec::with_capacity(values.len());
             for (k, &v) in values.iter().enumerate() {
                 if range.contains(&k) {
                     repl.push(None);
                 } else {
-                    let Some(r) = table.non_input_replacement(ssa, op, v) else { return false };
+                    let Some(r) = root.non_input_replacement(ssa, op, v) else { return false };
                     repl.push(Some(r));
                 }
             }
             plans.push((range, repl));
         }
-        let Some((owner, range)) = table.successor_operands(rw.ssa(), op, Point::Parent, path[0]) else {
-            return false;
-        };
-        let mut operands: Vec<ValueId> = rw.ssa().op(owner).operands()[range].to_vec();
+        let range = root.entry_operands(path[0]);
+        let mut operands: Vec<ValueId> = rw.ssa().op(op).operands()[range].to_vec();
         for (n, (&s, (range, repl))) in path.iter().zip(plans).enumerate() {
             let replacements: Vec<ValueId> = repl.iter().enumerate().map(|(k, r)| r.unwrap_or_else(|| operands[k - range.start])).collect();
             match s {

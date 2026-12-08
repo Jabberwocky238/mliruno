@@ -795,8 +795,10 @@ impl<'a> Rule<'a> for ForOpTensorCastFolder {
     type Root = scf::For;
 
     fn rewrite(&self, r: &scf::For, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let results = rw.ssa().op(op).results().to_vec();
-        for (k, (&init, &res)) in r.init_args.iter().zip(&results).enumerate() {
+        // 按位置逐个取结果，不复制结果列表（多数循环匹配不上，不该分配）
+        let nres = rw.ssa().op(op).results().len();
+        for (k, &init) in r.init_args.iter().enumerate().take(nres) {
+            let res = rw.ssa().op(op).results()[k];
             let Some(c) = rw.ssa().value(init).defining::<tensor::CastOp>() else { continue };
             let src_ty = rw.ssa().value(c.source).ty().clone().into_static();
             if src_ty == c.dest || !super::bounds::preserves_static_information(&c.dest, &src_ty) {

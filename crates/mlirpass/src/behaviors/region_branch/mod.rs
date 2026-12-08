@@ -90,6 +90,36 @@ pub trait RegionBranch<'a>: Op<'a> {
     fn non_input_replacement(&self, _ssa: &SsaCfg<'a>, _op: OpId, _v: ValueId) -> Option<ValueId> {
         None
     }
+
+    /// 后继操作数 → 它流向的后继输入（全部起点；按起点、去向的先后，MLIR 的 `getSuccessorOperandInputMapping`）；
+    /// 终结符从 `table` 查，查不到的为 `None`
+    fn operand_inputs(&self, table: &RegionBranchTable, cx: &BranchCx<'_, 'a>, op: OpId) -> Option<Vec<(Operand, Vec<ValueId>)>> {
+        let ssa = cx.ssa;
+        let mut out: Vec<(Operand, Vec<ValueId>)> = Vec::new();
+        for from in table.points(ssa, op) {
+            for to in self.successors(cx, op, from) {
+                let (owner, range) = match from {
+                    Point::Parent => (op, self.entry_operands(to)),
+                    Point::Terminator(x) => (x, table.terminator_handler(ssa, x)?.successor_operands(ssa, x, to)?),
+                };
+                let r = self.inputs(ssa, op, to);
+                let inputs: &[ValueId] = match to {
+                    Successor::Region(i) => match ssa.region(*ssa.op(op).regions().get(i)?).blocks().first() {
+                        Some(&b) => ssa.block(b).args().get(r)?,
+                        None => &[],
+                    },
+                    Successor::Parent => ssa.op(op).results().get(r)?,
+                };
+                for (k, &input) in range.zip(inputs) {
+                    match out.iter_mut().find(|e| e.0 == (owner, k)) {
+                        Some(e) => e.1.push(input),
+                        None => out.push(((owner, k), alloc::vec![input])),
+                    }
+                }
+            }
+        }
+        Some(out)
+    }
 }
 
 /// 行为"region 分支终结符"：按终结符实现
@@ -102,8 +132,6 @@ pub trait OpHandler: Send + Sync {
     fn successors(&self, cx: &BranchCx<'_, '_>, op: OpId, from: Point) -> Option<Vec<Successor>>;
     fn entry_operands(&self, ssa: &SsaCfg<'_>, op: OpId, to: Successor) -> Option<Range<usize>>;
     fn inputs(&self, ssa: &SsaCfg<'_>, op: OpId, to: Successor) -> Option<Range<usize>>;
-    fn inlinable(&self, ssa: &SsaCfg<'_>, op: OpId) -> bool;
-    fn non_input_replacement(&self, ssa: &SsaCfg<'_>, op: OpId, v: ValueId) -> Option<ValueId>;
     /// 见 [`RegionBranchTable::operand_inputs`]；op 只转换成结构体一次
     fn operand_inputs(&self, table: &RegionBranchTable, cx: &BranchCx<'_, '_>, op: OpId) -> Option<Vec<(Operand, Vec<ValueId>)>>;
 }
@@ -125,41 +153,8 @@ impl<T: for<'a> RegionBranch<'a>> OpHandler for Typed<T> {
         Some(ssa.op(op).get::<T>()?.inputs(ssa, op, to))
     }
 
-    fn inlinable(&self, ssa: &SsaCfg<'_>, op: OpId) -> bool {
-        ssa.op(op).get::<T>().is_some_and(|t| t.inlinable())
-    }
-
-    fn non_input_replacement(&self, ssa: &SsaCfg<'_>, op: OpId, v: ValueId) -> Option<ValueId> {
-        ssa.op(op).get::<T>()?.non_input_replacement(ssa, op, v)
-    }
-
     fn operand_inputs(&self, table: &RegionBranchTable, cx: &BranchCx<'_, '_>, op: OpId) -> Option<Vec<(Operand, Vec<ValueId>)>> {
-        let ssa = cx.ssa;
-        let t = ssa.op(op).get::<T>()?;
-        let mut out: Vec<(Operand, Vec<ValueId>)> = Vec::new();
-        for from in table.points(ssa, op) {
-            for to in t.successors(cx, op, from) {
-                let (owner, range) = match from {
-                    Point::Parent => (op, t.entry_operands(to)),
-                    Point::Terminator(x) => (x, table.terminator_handler(ssa, x)?.successor_operands(ssa, x, to)?),
-                };
-                let r = t.inputs(ssa, op, to);
-                let inputs: &[ValueId] = match to {
-                    Successor::Region(i) => match ssa.region(*ssa.op(op).regions().get(i)?).blocks().first() {
-                        Some(&b) => ssa.block(b).args().get(r)?,
-                        None => &[],
-                    },
-                    Successor::Parent => ssa.op(op).results().get(r)?,
-                };
-                for (k, &input) in range.zip(inputs) {
-                    match out.iter_mut().find(|e| e.0 == (owner, k)) {
-                        Some(e) => e.1.push(input),
-                        None => out.push(((owner, k), alloc::vec![input])),
-                    }
-                }
-            }
-        }
-        Some(out)
+        cx.ssa.op(op).get::<T>()?.operand_inputs(table, cx, op)
     }
 }
 
@@ -247,12 +242,9 @@ impl RegionBranchTable {
             Point::Terminator(t) => Some((t, self.terminator_handler(ssa, t)?.successor_operands(ssa, t, to)?))}
     }
 
-    pub(crate) fn inlinable(&self, ssa: &SsaCfg<'_>, op: OpId) -> bool {
-        self.op_handler(ssa, op).is_some_and(|h| h.inlinable(ssa, op))
-    }
-
-    pub(crate) fn non_input_replacement(&self, ssa: &SsaCfg<'_>, op: OpId, v: ValueId) -> Option<ValueId> {
-        self.op_handler(ssa, op)?.non_input_replacement(ssa, op, v)
+    /// `op` 登记了（规则拿着已转换好的结构体时，用它确认 op 参与 region 分支）
+    pub(crate) fn covers(&self, ssa: &SsaCfg<'_>, op: OpId) -> bool {
+        self.op_handler(ssa, op).is_some()
     }
 
     /// `t` 是登记了的终结符

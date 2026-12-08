@@ -150,7 +150,7 @@ impl<'a> Rule<'a> for AssertTrue {
     type Root = cf::Assert;
 
     fn rewrite(&self, r: &cf::Assert, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), r.arg).and_then(|k| k.scalar_int()).is_none_or(|v| v.unsigned() != 1) {
+        if rw.behaviors().fold().scalar_int_of(rw.ctx(), rw.ssa(), r.arg).is_none_or(|v| v.unsigned() != 1) {
             return false;
         }
         rw.erase(op);
@@ -196,7 +196,7 @@ impl<'a> Rule<'a> for ConstCondBranch {
     type Root = cf::CondBr;
 
     fn rewrite(&self, r: &cf::CondBr, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        match rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), r.condition).and_then(|k| k.scalar_int()) {
+        match rw.behaviors().fold().scalar_int_of(rw.ctx(), rw.ssa(), r.condition) {
             Some(c) if !c.is_zero() => replace_with_br(rw, op, r.true_dest, r.true_dest_operands.clone()),
             Some(_) => replace_with_br(rw, op, r.false_dest, r.false_dest_operands.clone()),
             None => false,
@@ -520,7 +520,7 @@ impl<'a> Rule<'a> for ConstSwitchValue {
     type Root = cf::Switch;
 
     fn rewrite(&self, r: &cf::Switch, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(v) = rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), r.flag).and_then(|k| k.scalar_int()) else { return false };
+        let Some(v) = rw.behaviors().fold().scalar_int_of(rw.ctx(), rw.ssa(), r.flag) else { return false };
         fold_switch(rw, op, r, Some(v.unsigned()))
     }
 }

@@ -38,7 +38,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::{Entry, Table, Typed};
-use mlircontext::{Attribute, Const, Context, IntoStatic, Op, OpId, OperationState, Traits, Type, ValueId};
+use mlircontext::{ApInt, Attribute, Const, Context, IntoStatic, Op, OpId, OperationState, Scalar, Traits, Type, ValueId};
 use mlirformat::dialects;
 use mlirformat::SsaCfg;
 
@@ -342,6 +342,18 @@ impl FoldTable {
         Const::try_from(&*a).ok()
     }
 
+    /// 值 `v` 由常量 op 定义、是整数标量时它的值（同 `constant_of(..)` 再 `Const::scalar_int`）；整数字面量直接解析，不分配
+    pub fn scalar_int_of(&self, ctx: &Context, ssa: &SsaCfg<'_>, v: ValueId) -> Option<ApInt> {
+        let a = self.constant_ref(ctx, ssa, ssa.value(v).defining_op()?)?;
+        match &*a {
+            Attribute::Int { lit, ty: Some(ty) } => {
+                ty.int_width()?;
+                Scalar::parse(lit, ty)?.int()
+            }
+            a => Const::try_from(a).ok()?.scalar_int(),
+        }
+    }
+
     /// 同 [`Self::constant_value`]，尽量借用 IR 里的属性：常量 op 的值就是它的 `value` 属性时（arith / complex.constant、
     /// 写了值的 ub.poison）不复制、也不转换成结构体；否则用它的折叠算出来。要留到改 IR 之后的值自己 `into_owned().into_static()`
     pub fn constant_ref<'s, 'a>(&self, ctx: &Context, ssa: &'s SsaCfg<'a>, op: OpId) -> Option<Cow<'s, Attribute<'a>>> {
@@ -436,8 +448,33 @@ fn commutative(table: &FoldTable, ctx: &Context, ssa: &mut SsaCfg<'_>, op: OpId)
     }) {
         return false;
     }
+    // 稳定地把常量挪到最后：非常量按原先后，再接常量；操作数不多时放在栈上，不分配
+    let n = ssa.op(op).operands().len();
+    if n <= SMALL {
+        let mut vs = [ssa.op(op).operands()[0]; SMALL];
+        vs[..n].copy_from_slice(ssa.op(op).operands());
+        let mut is_const = [false; SMALL];
+        for i in 0..n {
+            is_const[i] = konst(vs[i]);
+        }
+        let mut order = vs;
+        let mut k = 0;
+        for c in [false, true] {
+            for i in (0..n).filter(|&i| is_const[i] == c) {
+                order[k] = vs[i];
+                k += 1;
+            }
+        }
+        if order[..n] == vs[..n] {
+            return false;
+        }
+        for (i, &v) in order[..n].iter().enumerate() {
+            ssa.op_mut(op).set_operand(i, v);
+        }
+        return true;
+    }
     let vs = ssa.op(op).operands().to_vec();
-    let is_const: Vec<bool> = vs.iter().map(|&v| ssa.value(v).defining_op().is_some_and(|d| table.constant_ref(ctx, ssa, d).is_some())).collect();
+    let is_const: Vec<bool> = vs.iter().map(|&v| konst(v)).collect();
     let mut order: Vec<usize> = (0..vs.len()).collect();
     order.sort_by_key(|&i| is_const[i]);
     if order.iter().enumerate().all(|(i, &j)| i == j) {

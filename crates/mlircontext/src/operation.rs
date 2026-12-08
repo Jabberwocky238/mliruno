@@ -159,11 +159,12 @@ impl<'a> Operation<'a> {
     /// （`operandSegmentSizes` 等）分；没有 `segments` 而可变组都是任意个时，各组平分剩下的值
     /// （MLIR 的 `SameVariadicOperandSize` / `SameVariadicResultSize`，如 `memref.extract_strided_metadata`）。
     /// 分不出时为 `None`。
-    pub fn split_groups(n: usize, arities: &[SlotArity], segments: Option<&Attribute<'_>>) -> Option<Vec<(usize, usize)>> {
+    pub fn split_groups(n: usize, arities: &[SlotArity], segments: Option<&Attribute<'_>>) -> Option<SmallVec<[(usize, usize); 8]>> {
         let variable = arities.iter().filter(|a| **a != SlotArity::One).count();
-        let sizes: Vec<usize> = if variable > 1 {
+        // 组数不多：放在栈上，不分配
+        let sizes: SmallVec<[usize; 8]> = if variable > 1 {
             match segments {
-                Some(Attribute::DenseArray { values, .. }) => values.iter().map(|v| v.trim().parse().ok()).collect::<Option<Vec<usize>>>()?,
+                Some(Attribute::DenseArray { values, .. }) => values.iter().map(|v| v.trim().parse().ok()).collect::<Option<SmallVec<[usize; 8]>>>()?,
                 Some(_) => return None,
                 None if arities.iter().all(|a| *a != SlotArity::Optional) => {
                     let rest = n.checked_sub(arities.len() - variable)?;
@@ -185,7 +186,7 @@ impl<'a> Operation<'a> {
                     SlotArity::Optional => None,
                     SlotArity::Variadic => Some(rest),
                 })
-                .collect::<Option<Vec<usize>>>()?
+                .collect::<Option<SmallVec<[usize; 8]>>>()?
         };
         if sizes.len() != arities.len() || sizes.iter().sum::<usize>() != n {
             return None;
@@ -206,7 +207,7 @@ impl<'a> Operation<'a> {
     /// `part` 按槽位表 `slots`（[`Op::SLOTS`](crate::Op::SLOTS)）里这一部分各组的个数（同 [`split_groups`](Self::split_groups)）
     /// 分成区间：自带的分组个数对得上时用它（读汇编 / 机器码后补进的分组只更新它），否则按分段属性 `segments`
     /// （`operandSegmentSizes` 等）分。给 `#[mlir::op]` 生成的 `TryFrom` 用。
-    pub fn groups(&self, part: Part, slots: &[Slot], segments: &str) -> Option<Vec<(usize, usize)>> {
+    pub fn groups(&self, part: Part, slots: &[Slot], segments: &str) -> Option<SmallVec<[(usize, usize); 8]>> {
         let arities: SmallVec<[SlotArity; 8]> = slots.iter().filter(|s| s.part == Some(part)).map(|s| s.arity).collect();
         let arities = &arities[..];
         let g = self.group_sizes(part);

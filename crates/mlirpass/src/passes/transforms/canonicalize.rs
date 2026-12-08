@@ -403,6 +403,12 @@ impl<'a> Driver<'_, 'a> {
 
     /// 用 `rs` 替换 `o` 的各个结果（常量物化在 `o` 之前），再删掉 `o`；物化不了时撤销、保留 `o`
     fn replace(&mut self, ssa: &mut SsaCfg<'a>, o: OpId, rs: Vec<Folded>) -> bool {
+        // 折成一个已有的值（最常见）：不用物化，不经 Rewriter、不分配
+        if let [Folded::Value(v)] = *rs.as_slice() {
+            self.replace_uses(ssa, o, &[v]);
+            self.erase(ssa, o);
+            return true;
+        }
         let pass = self.pass;
         let mut rw = Rewriter::new(ssa, self.ctx, self.dialects, &pass.behaviors);
         let mut with = Vec::with_capacity(rs.len());
@@ -432,9 +438,11 @@ impl<'a> Driver<'_, 'a> {
                 }
             }
         }
-        rw.replace(o, &with);
+        // 物化出的常量先入表，再由驱动直接改用户、删 `o`（效果同 `Rewriter::replace` 再 `apply`，不分配日志）
         let log = rw.into_log();
         self.apply(ssa, log);
+        self.replace_uses(ssa, o, &with);
+        self.erase(ssa, o);
         true
     }
 
