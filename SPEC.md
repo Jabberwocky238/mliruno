@@ -250,7 +250,9 @@ mliruno 体系下 IR 的范围比 MLIR 大得多：机器码本身、平台特�
   共用（`llvm_to_riscv` 里与源方言无关的函数带调用约定 `Conv`），两条入口只是根 op 不同，值的约定、调用约定、比较合进跳转一致。
   两倍 XLEN 宽的整数（RV32 的 `i64`、RV64 的 `i128`）放一对寄存器（除法、与浮点互转走 libgcc）；调用约定按 psABI：参数放不下上栈、
   寄存器对可跨 a7 与栈、变参的对从偶数寄存器起；放不进返回寄存器的聚合结果降级成隐藏的第一个参数；变参被调方把剩下的参数寄存器
-  存到帧顶，`va_list` 是指针。
+  存到帧顶，`va_list` 是指针。与 riscvc 的对拍：`scripts/riscv32/parity.py`（exts/riscvc 的 fixtures：programs、compiler-rt
+  单元测试与 builtins，ulang + 自带链接器 vs llc + ld.lld，qemu 里比 main 的返回值）；2026-12-08 ilp32d O2 171/178、O0 170/178，
+  余下的是 f16 / bf16、f128（riscvc 也不做）、宽于 2×XLEN 的整数、按值的聚合读写、比字窄的原子 RMW。
   memref 只做步长静态的有秩 memref：放在一个寄存器里，是**元素 0 的地址**（布局偏移已算进去；函数参数也按此传），大小、步长取自类型；
   读写逐条照写出访存指令（MMIO 可直接用带偏移的 strided memref）；入口块的静态 `alloca` 同 `llvm.alloca` 进帧。堆分配、`copy`、原子不做。
 - 但"目标方言"里的 op 性质不一，要分清三类：
