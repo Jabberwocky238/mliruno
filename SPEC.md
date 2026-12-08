@@ -626,6 +626,11 @@ mlirtarget 负责**输出**：通过 trait 和目标约束条件，把 IR 输出
 - 节：只要 `SHF_ALLOC` 的节，按名字归并（`.text.*` → `.text` 等）；COMMON 进 `.bss`；GOT 重定位用到的符号各占 `.got` 一槽，槽里放绝对地址（不做 GOT 松弛）。
   链接器提供的符号（被引用而没有定义时）：`__{preinit,init,fini}_array_{start,end}`、`_GLOBAL_OFFSET_TABLE_`、`__global_pointer$`、`__ehdr_start`、
   `__executable_start`、`_etext`、`_edata`、`__bss_start`、`_end` 等。
+- 链接脚本（`Linker::script`，ulang `-T`；GNU ld / lld 的子集，自 riscvc 移植）：`ENTRY`、`SECTIONS` 里的输出节（地址、`ALIGN`、`(NOLOAD)`、
+  `AT` 只算 `LOADADDR`）、输入描述（文件 / 节通配、`KEEP`、`*(COMMON)`）、`/DISCARD/`、`.` 与符号赋值（含复合赋值）、`PROVIDE`、
+  `BYTE`–`QUAD`、`ADDR` / `SIZEOF` / `ALIGNOF` / `DEFINED` / `MAX` / `MIN`。孤儿节同 lld 的 `findOrphanPos` 插位；`PT_LOAD` 按地址顺序、
+  权限一变（或不占文件的节后又有占的）另起一段，文件头不进段。不支持 `MEMORY`、`PHDRS`。`scripts/riscv32/run.sh` 的 `lds_` 变体与
+  ld.lld `--no-relax` 比对布局。与 ld.lld 还差：链接松弛、`SHF_MERGE` 去重、`.eh_frame` 合并、静态库成员的拉取次序（影响孤儿节先后）。
 - `LinkArch`：页大小、缺省装载地址、哪些重定位用 GOT、REL 的隐式 addend、配对的高 / 低位部分（RISC-V `pcrel_hi20` / `pcrel_lo12`），以及
   `apply`（算值、查范围、填进指令 / 数据）。已覆盖 musl 静态链接用到的全部类型（aarch64 含 GOT 与 MOVW，x86-64 含 GOTPCREL，
   i386 含 GOTOFF / GOTPC / GOT32X，RISC-V 含 CALL / BRANCH / RVC / ADD / SUB / SET）。
