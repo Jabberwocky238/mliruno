@@ -53,7 +53,7 @@ pub(super) use self::emit::{Emit, RV32, fits12};
 pub(super) use self::mem::frame_object;
 pub(super) use self::float::{FBin, MinMax, bitcast, fbinary, fcmp, fconstant, fmin_max, fneg, fp_resize, fp_to_int, int_to_fp};
 pub(super) use self::int::{Bin, binary, constant, extend, fused_into_branch, icmp, int_op, min_max_value, select, truncate};
-use super::llvm_lower::header;
+use super::llvm_lower::{Ty, header};
 use super::{Build, ReconcileUnrealizedCasts, Split};
 use crate::{Behaviors, Pass, PassCx, PassError, Rewriter, RuleTable};
 
@@ -155,11 +155,26 @@ impl LlvmToRiscv {
         if ssa.region(ssa.op(f).region(0)).blocks().is_empty() {
             return Ok(());
         }
-        block_args(pass, cx, ssa, f, self.cc)?;
-        // 帧对象（入口块里常量大小的 alloca）先放好，见 [`mem::frame_objects`]
+        let xlen = self.cc.xlen;
+        let hidden = block_args(pass, cx, ssa, f, self.cc)?;
+        let sig = llvm_sig_of(ssa, f, xlen);
+        // 帧对象（入口块里常量大小的 alloca）先放好，见 [`mem::frame_objects`]；结果降级时的各返回、`va_start`
+        // 要知道函数的签名，不走规则
         {
             let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
-            mem::frame_objects(&mut rw, f, self.cc.xlen);
+            mem::frame_objects(&mut rw, f, xlen);
+            if let Some(h) = hidden
+                && !ctrl::demoted_returns(&mut rw, f, self.cc, h)
+            {
+                return Err(PassError::new(pass, "返回的聚合不是 `insertvalue` 拼出来的"));
+            }
+            if let Some(sig) = sig.as_ref().filter(|s| s.2) {
+                let mut fixed: Vec<Vec<Class>> = hidden.iter().map(|_| alloc::vec![Class::X(xlen)]).collect();
+                for t in &sig.1 {
+                    fixed.push(abi::ty_parts(t, xlen).ok_or_else(|| PassError::new(pass, "参数放不进寄存器"))?);
+                }
+                ctrl::va_starts(&mut rw, f, self.cc, &fixed);
+            }
         }
         apply_rules(cx, ssa, f, &self.rules, &self.behaviors, |ssa, o| ssa.op(o).get::<llvm::ConstantOp>().is_some());
 
@@ -186,14 +201,16 @@ impl LlvmToRiscv {
 
 /// 函数 `f` 的块参数（寄存器宽 `xlen`）：入口块的按调用约定换成物理寄存器（见 [`entry_args`]），其余的换成虚拟
 /// 寄存器类型（还没转换的使用者经 `builtin.unrealized_conversion_cast` 拿回原类型）。两倍 XLEN 宽的整数参数换成
-/// 低半，高半作新参数依次添在最后（跳转传参同样排，见 `ctrl.rs` 的 `pass_args`），块开头合回原类型
-pub(super) fn block_args(pass: &str, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, f: OpId, cc: Conv) -> Result<(), PassError> {
+/// 低半，高半作新参数依次添在最后（跳转传参同样排，见 `ctrl.rs` 的 `pass_args`），块开头合回原类型。
+/// 结果降级成隐藏指针（见 `abi.rs`）时返回那个指针（虚拟寄存器里的拷贝）
+pub(super) fn block_args(pass: &str, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, f: OpId, cc: Conv) -> Result<Option<ValueId>, PassError> {
     let xlen = cc.xlen;
     let region = ssa.op(f).region(0);
     let blocks = ssa.region(region).blocks().to_vec();
-    let Some((&entry, rest)) = blocks.split_first() else { return Ok(()) };
+    let Some((&entry, rest)) = blocks.split_first() else { return Ok(None) };
+    let sig = llvm_sig_of(ssa, f, xlen);
     let mut b = Build::new(ssa, cx.dialects());
-    entry_args(pass, cx, &mut b, entry, cc)?;
+    let hidden = entry_args(pass, cx, &mut b, entry, cc, sig.as_ref())?;
     for &blk in rest {
         for a in b.ssa.block(blk).args().to_vec() {
             let ty = b.ty(a);
@@ -212,7 +229,7 @@ pub(super) fn block_args(pass: &str, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, f: Op
             b.ssa.value_mut(a).replace_uses_if(back, |u| u.op != cast);
         }
     }
-    Ok(())
+    Ok(hidden)
 }
 
 /// 对函数 `f` 里的 op 逐个试 `rules`：常量（`is_const`）最后做，能折成立即数的用完就没人用了，删掉，其余的再试
@@ -296,13 +313,33 @@ pub(super) fn dead_code(ssa: &mut SsaCfg<'_>, root: OpId) {
     }
 }
 
+/// llvm 函数的签名（见 [`abi::llvm_sig`]）：（结果，各固定参数，是否变参）
+type Sig = (Option<Ty>, Vec<Ty>, bool);
+
+/// 函数 `f` 是 `llvm.func` 时它的签名
+pub(super) fn llvm_sig_of(ssa: &SsaCfg<'_>, f: OpId, xlen: u32) -> Option<Sig> {
+    let fo = ssa.op(f).get::<llvm::LLVMFuncOp>()?;
+    let mlircontext::Attribute::Type(Type::Extended(t)) = &fo.function_type else { return None };
+    abi::llvm_sig(t.body.as_deref()?, xlen)
+}
+
+/// 聚合类型（结构体、数组）
+pub(super) const fn is_aggregate(t: &Ty) -> bool {
+    matches!(t, Ty::Struct { .. } | Ty::Array(..))
+}
+
 /// 入口块参数按调用约定（[`abi::assign`]）换成物理寄存器，块开头拷到虚拟寄存器（再转回原类型给还没转换的
 /// 使用者）；放在栈上的从进入时的 `sp` 起读出。两倍 XLEN 宽的整数占两个位置（低半、高半）、RV32 按整数传的
 /// `f64` 也占两个：第一个位置在寄存器里时用原参数，其余在寄存器里的各添一个参数。整个在栈上的参数删掉
-fn entry_args(pass: &str, cx: PassCx<'_>, b: &mut Build<'_, '_>, entry: mlircontext::BlockId, cc: Conv) -> Result<(), PassError> {
+fn entry_args(pass: &str, cx: PassCx<'_>, b: &mut Build<'_, '_>, entry: mlircontext::BlockId, cc: Conv, sig: Option<&Sig>) -> Result<Option<ValueId>, PassError> {
     let xlen = cc.xlen;
     let args = b.ssa.block(entry).args().to_vec();
-    let mut classes = Vec::with_capacity(args.len());
+    let mut classes = Vec::with_capacity(args.len() + 1);
+    // 结果放不进返回寄存器：调用方给的地址是隐藏的第一个参数（见 `abi.rs`）
+    let demoted = sig.is_some_and(|s| s.0.as_ref().is_some_and(|t| is_aggregate(t) && !abi::ret_fits(cc, t)));
+    if demoted {
+        classes.push(alloc::vec![Class::X(xlen)]);
+    }
     for &a in &args {
         let ty = b.ty(a);
         let Some(cs) = Class::parts(&ty, xlen) else {
@@ -310,7 +347,7 @@ fn entry_args(pass: &str, cx: PassCx<'_>, b: &mut Build<'_, '_>, entry: mlircont
         };
         classes.push(cs);
     }
-    let Some(locs) = abi::assign(cc, &classes, abi::ARG_REGS, usize::MAX, true) else {
+    let Some(mut locs) = abi::assign(cc, &classes, abi::ARG_REGS, usize::MAX, true) else {
         return Err(PassError::new(pass, "参数放不下"));
     };
     let first = b.ssa.block(entry).first_op();
@@ -319,10 +356,43 @@ fn entry_args(pass: &str, cx: PassCx<'_>, b: &mut Build<'_, '_>, entry: mlircont
         None => At::End(entry),
     };
     let mut sp = None;
+    let sp_arg = |b: &mut Build<'_, '_>, sp: &mut Option<ValueId>| {
+        *sp.get_or_insert_with(|| {
+            let sp_ty: Type<'static> = Gpr::x(2).into();
+            b.ssa.block_mut(entry).add_arg(sp_ty, None)
+        })
+    };
+    // 隐藏的结果地址：`a0`，拷进虚拟寄存器
+    let hidden = if demoted {
+        let a0 = b.ssa.block_mut(entry).add_arg(Gpr::x(10).into(), None);
+        locs.remove(0);
+        Some(b.value(&riscv::Addi { rs1: a0, imm: Lo12::Imm(0), ..Default::default() }, at()))
+    } else {
+        None
+    };
+    // 变参函数：没被固定参数用掉的 `a<k>`–`a7` 存到帧的最顶上（紧挨着栈上传进来的实参），先于其余帧对象
+    if sig.is_some_and(|s| s.2) {
+        let k = abi::va_first_reg(cc, &classes).unwrap_or(abi::ARG_REGS);
+        if k < abi::ARG_REGS {
+            let step = i64::from(xlen / 8);
+            let s = sp_arg(b, &mut sp);
+            let base = b.value(&riscv::Addi { rs1: s, imm: Lo12::Imm(-i64::from(abi::ARG_REGS - k) * step), ..Default::default() }, at());
+            for j in k..abi::ARG_REGS {
+                let r = b.ssa.block_mut(entry).add_arg(Gpr::x(10 + j).into(), None);
+                let offset = Lo12::Imm(i64::from(j - k) * step);
+                if xlen == RV32 {
+                    b.op(&riscv::Sw { data: r, rs1: base, offset }, at());
+                } else {
+                    b.op(&riscv::Sd { data: r, rs1: base, offset }, at());
+                }
+            }
+        }
+    }
+    let classes = if demoted { &classes[1..] } else { &classes[..] };
     let mut gone = Vec::new();
     // 读出来的各部分（还要拼的 RV32 `f64` 之后经 Emit 拼）
     let mut pending = Vec::new();
-    for (i, ((&a, cs), ls)) in args.iter().zip(&classes).zip(&locs).enumerate() {
+    for (i, ((&a, cs), ls)) in args.iter().zip(classes).zip(&locs).enumerate() {
         let old = b.ty(a);
         let pair_f64 = cs.len() == 1 && ls.len() == 2;
         let mut vals = Vec::with_capacity(ls.len());
@@ -363,10 +433,7 @@ fn entry_args(pass: &str, cx: PassCx<'_>, b: &mut Build<'_, '_>, entry: mlircont
                     if p == 0 {
                         gone.push(i);
                     }
-                    let sp = *sp.get_or_insert_with(|| {
-                        let sp_ty: Type<'static> = Gpr::x(2).into();
-                        b.ssa.block_mut(entry).add_arg(sp_ty, None)
-                    });
+                    let sp = sp_arg(b, &mut sp);
                     let offset = Lo12::Imm(off);
                     let rd = Gpr::default();
                     match c {
@@ -410,7 +477,7 @@ fn entry_args(pass: &str, cx: PassCx<'_>, b: &mut Build<'_, '_>, entry: mlircont
     for &i in gone.iter().rev() {
         b.ssa.block_mut(entry).erase_arg(i);
     }
-    Ok(())
+    Ok(hidden)
 }
 
 #[cfg(test)]

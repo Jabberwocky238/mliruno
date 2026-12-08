@@ -6,7 +6,11 @@
 //! - 浮点（不比 FLEN 宽、不是变参）依次放 `fa0`–`fa7`；浮点寄存器用完、比 FLEN 宽（ilp32 / ilp32f 的 `f64`…）
 //!   或是变参的，按同样大小的整数传：RV64 一个整数寄存器（[`ArgLoc::FInX`]），RV32 的 `f64` 同两倍 XLEN 宽的
 //!   整数（两个位置，[`f64_to_pair`] / [`pair_to_f64`] 经栈上的临时槽搬）。
-//! - 返回值同第一个实参的分法，只用 `a0`/`a1`、`fa0`/`fa1`，不上栈。
+//! - 返回值同第一个实参的分法，只用 `a0`/`a1`、`fa0`/`fa1`，不上栈。聚合的返回值按叶子（标量字段）分；放不下的
+//!   降级（同 LLVM 的 sret demotion）：调用方在帧里备好地址，作隐藏的第一个参数（`a0`）传进去，被调方把各叶子存到
+//!   那里，不返回值。
+//! - 变参函数：进入时把没被固定参数用掉的 `a<k>`–`a7` 存到紧挨着传进来的栈上实参的下面（帧的最顶上），
+//!   `va_start` 得到第一个变参的地址（[`va_start_offset`]）。
 
 use alloc::vec::Vec;
 
@@ -14,6 +18,7 @@ use mlircontext::ValueId;
 use mlirformat::SsaCfg;
 use mlirformat::dialects::riscv::{self, Lo12};
 
+use super::super::llvm_lower::Ty;
 use super::emit::{Class, Emit, RV32, fits12};
 
 /// 浮点调用约定：浮点实参 / 返回值放浮点寄存器的最大宽度（FLEN）
@@ -74,6 +79,11 @@ pub(in super::super) const RET_REGS: u8 = 2;
 /// 传的 `f64` 一个部分占两个位置。`regs` 是整数、浮点寄存器各有几个；下标 ≥ `fixed` 的是变参。要上栈而
 /// `stack` 为假（返回值）时为 `None`
 pub(in super::super) fn assign(cc: Conv, vals: &[Vec<Class>], regs: u8, fixed: usize, stack: bool) -> Option<Vec<Vec<ArgLoc>>> {
+    assign_used(cc, vals, regs, fixed, stack).map(|(locs, _, _)| locs)
+}
+
+/// 同 [`assign`]，另返回用掉的整数寄存器个数与栈上的字节数
+fn assign_used(cc: Conv, vals: &[Vec<Class>], regs: u8, fixed: usize, stack: bool) -> Option<(Vec<Vec<ArgLoc>>, u8, i64)> {
     let slot = i64::from(cc.xlen / 8);
     let (mut xi, mut fi, mut sp) = (0u8, 0u8, 0i64);
     let mut on_stack = |size: i64, align: i64| -> Option<i64> {
@@ -129,7 +139,116 @@ pub(in super::super) fn assign(cc: Conv, vals: &[Vec<Class>], regs: u8, fixed: u
         };
         out.push(locs);
     }
-    Some(out)
+    Some((out, xi, sp))
+}
+
+/// 布局类型 `t` 的标量占的寄存器（[`Class::parts`] 的同类）；聚合等为 `None`
+pub(in super::super) fn ty_parts(t: &Ty, xlen: u32) -> Option<Vec<Class>> {
+    match *t {
+        Ty::Int(w) if w <= xlen => Some(alloc::vec![Class::X(w)]),
+        Ty::Int(w) if w == 2 * xlen => Some(alloc::vec![Class::X(xlen), Class::X(xlen)]),
+        Ty::F32 => Some(alloc::vec![Class::F32]),
+        Ty::F64 => Some(alloc::vec![Class::F64]),
+        Ty::Ptr | Ty::Ptr32 => Some(alloc::vec![Class::X(xlen)]),
+        _ => None,
+    }
+}
+
+/// 聚合类型 `t` 的各叶子（标量）：（`extractvalue` / `insertvalue` 的位置，类型，字节偏移）；标量自己是一个叶子（位置为空）
+pub(in super::super) fn leaves(t: &Ty) -> Vec<(Vec<i64>, Ty, u64)> {
+    fn walk(t: &Ty, path: &mut Vec<i64>, off: u64, out: &mut Vec<(Vec<i64>, Ty, u64)>) {
+        match t {
+            Ty::Array(n, e) => {
+                for i in 0..*n {
+                    path.push(i as i64);
+                    walk(e, path, off + i * e.size(), out);
+                    path.pop();
+                }
+            }
+            Ty::Struct { fields, .. } => {
+                for (i, f) in fields.iter().enumerate() {
+                    let fo = t.field_offset(i).unwrap_or(0);
+                    path.push(i as i64);
+                    walk(f, path, off + fo, out);
+                    path.pop();
+                }
+            }
+            t => out.push((path.clone(), t.clone(), off)),
+        }
+    }
+    let mut out = Vec::new();
+    walk(t, &mut Vec::new(), 0, &mut out);
+    out
+}
+
+/// 聚合的返回值 `t` 放得进返回寄存器（各叶子按 [`assign`] 分）
+pub(in super::super) fn ret_fits(cc: Conv, t: &Ty) -> bool {
+    let parts: Option<Vec<Vec<Class>>> = leaves(t).iter().map(|(_, l, _)| ty_parts(l, cc.xlen)).collect();
+    parts.is_some_and(|p| assign(cc, &p, RET_REGS, usize::MAX, false).is_some())
+}
+
+/// llvm 函数类型的文字（`!llvm.func<R (P, ...)>` 尖括号里的部分）：（结果，各固定参数，是否变参）。结果 `void` 为 `None`
+pub(in super::super) fn llvm_sig(body: &str, xlen: u32) -> Option<(Option<Ty>, Vec<Ty>, bool)> {
+    let inner = body.trim().strip_prefix('<')?.strip_suffix('>')?;
+    // 结果与参数表之间：顶层的第一个 `(`
+    let mut depth = 0i32;
+    let mut open = None;
+    for (i, ch) in inner.char_indices() {
+        match ch {
+            '<' | '[' | '{' => depth += 1,
+            '>' | ']' | '}' => depth -= 1,
+            '(' if depth == 0 => {
+                open = Some(i);
+                break;
+            }
+            _ => {}
+        }
+    }
+    let open = open?;
+    let ret = inner[..open].trim();
+    let ret = if ret == "void" { None } else { Some(of_text(ret, xlen)?) };
+    let params = inner[open + 1..].trim().strip_suffix(')')?;
+    let mut out = Vec::new();
+    let mut variadic = false;
+    let mut cur = alloc::string::String::new();
+    depth = 0;
+    for ch in params.chars().chain(core::iter::once(',')) {
+        match ch {
+            '<' | '(' | '[' | '{' => depth += 1,
+            '>' | ')' | ']' | '}' => depth -= 1,
+            ',' if depth == 0 => {
+                let p = cur.trim();
+                if p == "..." {
+                    variadic = true;
+                } else if !p.is_empty() {
+                    out.push(of_text(p, xlen)?);
+                }
+                cur.clear();
+                continue;
+            }
+            _ => {}
+        }
+        cur.push(ch);
+    }
+    Some((ret, out, variadic))
+}
+
+/// 类型文字（`i32`、`ptr`、`struct<(..)>`、`!llvm.array<..>`）按寄存器宽 `xlen` 的布局
+fn of_text(t: &str, xlen: u32) -> Option<Ty> {
+    let ty = Ty::parse(t.trim())?;
+    Some(if xlen == RV32 { ty.ptr32() } else { ty })
+}
+
+/// 变参函数（固定参数的各部分 `fixed`，含隐藏的结果地址）里第一个变参相对进入时 sp 的偏移：固定参数没用完整数
+/// 寄存器时是存剩下的 `a<k>`–`a7` 的区域的起点（负），否则是固定参数之后的栈上实参
+pub(in super::super) fn va_start_offset(cc: Conv, fixed: &[Vec<Class>]) -> Option<i64> {
+    let (_, xi, sp) = assign_used(cc, fixed, ARG_REGS, usize::MAX, true)?;
+    Some(if xi < ARG_REGS { -i64::from(ARG_REGS - xi) * i64::from(cc.xlen / 8) } else { sp })
+}
+
+/// 变参函数的入口：没被固定参数用掉的整数参数寄存器从几号起（`a<k>` 的 k）
+pub(in super::super) fn va_first_reg(cc: Conv, fixed: &[Vec<Class>]) -> Option<u8> {
+    assign_used(cc, fixed, ARG_REGS, usize::MAX, true).map(|(_, xi, _)| xi)
 }
 
 /// 函数里栈帧对象已占的字节数：`sp_in`（进入时的 sp）的使用者里最深的负偏移（`addi rd, sp_in, -k`，或

@@ -166,6 +166,60 @@ impl<'a> Rule<'a> for Gep {
     }
 }
 
+/// 基址 `base` + 偏移 `off`：放得进 12 位的留作访存偏移，否则先加到基址上
+fn based(e: &mut Emit<'_, '_, '_>, base: ValueId, off: u64) -> (ValueId, Lo12) {
+    let off = off as i64;
+    if fits12(off) {
+        return (base, Lo12::Imm(off));
+    }
+    let k = e.li(off);
+    (e.add(base, k), Lo12::Imm(0))
+}
+
+/// 把标量 `t`（各部分 `xs`，见 [`Class::parts`]）存到 `base + off`
+pub(super) fn store_scalar(e: &mut Emit<'_, '_, '_>, t: &Ty, xs: &[ValueId], base: ValueId, off: u64) -> Option<()> {
+    let step = u64::from(e.xlen() / 8);
+    for (i, &data) in xs.iter().enumerate() {
+        let (rs1, offset) = based(e, base, off + i as u64 * step);
+        match t {
+            Ty::F32 => e.op(&riscv::Fsw { data, rs1, offset }),
+            Ty::F64 => e.op(&riscv::Fsd { data, rs1, offset }),
+            _ => match if xs.len() == 2 { step } else { t.size() } {
+                1 => e.op(&riscv::Sb { data, rs1, offset }),
+                2 => e.op(&riscv::Sh { data, rs1, offset }),
+                4 => e.op(&riscv::Sw { data, rs1, offset }),
+                8 => e.op(&riscv::Sd { data, rs1, offset }),
+                _ => return None,
+            },
+        };
+    }
+    Some(())
+}
+
+/// 从 `base + off` 取标量 `t`，返回各部分（见 [`Class::parts`]）
+pub(super) fn load_scalar(e: &mut Emit<'_, '_, '_>, t: &Ty, base: ValueId, off: u64) -> Option<Vec<ValueId>> {
+    let step = u64::from(e.xlen() / 8);
+    let n = if matches!(t, Ty::Int(w) if *w > e.xlen()) { 2 } else { 1 };
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        let (rs1, offset) = based(e, base, off + i as u64 * step);
+        let rd = riscv::Gpr::default();
+        out.push(match t {
+            Ty::F32 => e.v(&riscv::Flw { rs1, offset, ..Default::default() }),
+            Ty::F64 => e.v(&riscv::Fld { rs1, offset, ..Default::default() }),
+            Ty::Int(1) => e.v(&riscv::Lbu { rs1, offset, rd }),
+            _ => match if n == 2 { step } else { t.size() } {
+                1 => e.v(&riscv::Lb { rs1, offset, rd }),
+                2 => e.v(&riscv::Lh { rs1, offset, rd }),
+                4 => e.v(&riscv::Lw { rs1, offset, rd }),
+                8 => e.v(&riscv::Ld { rs1, offset, rd }),
+                _ => return None,
+            },
+        });
+    }
+    Some(out)
+}
+
 /// llvm.mlir.addressof：`lla`
 struct AddressOf {
     xlen: u32,

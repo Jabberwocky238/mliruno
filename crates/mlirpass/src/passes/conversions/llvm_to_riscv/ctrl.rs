@@ -7,7 +7,8 @@
 //! - `switch`：逐个分支值 `beq` 比较，每次比较后拆出一块接着比，最后跳到缺省目标。
 //! - 调用约定（RV64 LP64D / RV32 ilp32d）：整数 / 指针实参依次放 `a0`–`a7`，浮点放 `fa0`–`fa7`；
 //!   返回值在 `a0` / `fa0`。放进物理寄存器的拷贝作调用 / 返回指令的隐式读，返回值寄存器作调用的隐式写
-//!   （同 LLVM MIR 的 `implicit $x10` / `implicit-def $x10`）。栈上传参、变参、聚合不做（规则不匹配）。
+//!   （同 LLVM MIR 的 `implicit $x10` / `implicit-def $x10`）。参数放不下时上栈，变参见 `abi.rs`；放不进返回寄存器
+//!   的聚合结果降级成隐藏的第一个参数（结果的地址），调用方在帧里给结果槽。
 //!   调用破坏的其余寄存器不在这里记：寄存器分配不在本转换的范围里。RV32 上浮点寄存器用完后的 `f64`
 //!   （要拆进一对整数寄存器）不做。
 //! - 与源方言无关的部分（[`cond_branch`]、[`switch`]、[`ret`]、[`call`] …）也给 `arith_to_riscv` 用。
@@ -20,10 +21,12 @@ use mlirformat::At;
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 use mlirformat::dialects::riscv::{self, AnyReg, Fpr, Gpr, Lo12, Symbol};
 
-use super::super::Cast;
-use super::abi::{ARG_REGS, ArgLoc, Conv, RET_REGS, assign, f64_to_pair, pair_to_f64};
-use super::emit::{Class, Emit, RV32, wide};
-use super::super::llvm_lower::{Ty, case_values, normalize, struct_fields};
+use super::super::{Cast, Split};
+use super::abi::{self, ARG_REGS, ArgLoc, Conv, RET_REGS, assign, f64_to_pair, pair_to_f64};
+use super::emit::{Class, Emit, RV32, fits12, wide};
+use super::super::llvm_lower::{Ty, case_values, leaf_value, normalize, struct_fields};
+use super::is_aggregate;
+use super::mem::{frame_object, load_scalar, store_scalar};
 use super::int::{branch_cond, fused_into_branch};
 use crate::{Rewriter, Rule, RuleTable};
 
@@ -334,9 +337,11 @@ impl<'a> Rule<'a> for Call {
             return false;
         }
         let xlen = self.cc.xlen;
+        let demoted = r.result.first().and_then(|t| Ty::of_xlen(t, xlen)).filter(|t| is_aggregate(t) && !abi::ret_fits(self.cc, t));
         // 结果：一个标量（两倍 XLEN 宽的整数两部分），或两个标量的结构体（只被 `extractvalue` 用）
         let rets: Vec<Vec<Class>> = match r.result.first() {
             None => Vec::new(),
+            Some(_) if demoted.is_some() => Vec::new(),
             Some(t) => match Class::parts(t, xlen) {
                 Some(cs) => alloc::vec![cs],
                 None => match struct_classes(t, xlen) {
@@ -347,7 +352,17 @@ impl<'a> Rule<'a> for Call {
         };
         let is_wide = r.result.first().is_some_and(|t| wide(t, xlen).is_some());
         let is_struct = r.result.first().is_some_and(|t| Class::parts(t, xlen).is_none());
-        if is_struct {
+        if let Some(ty) = &demoted {
+            // 每个 `extractvalue` 取的都得是一个叶子
+            let leaves = abi::leaves(ty);
+            let res = rw.ssa().op(op).result(0);
+            let ok = rw.ssa().value(res).uses().iter().all(|u| {
+                rw.ssa().op(u.op).get::<llvm::ExtractValueOp>().and_then(|x| x.position.dense_values()).is_some_and(|p| leaves.iter().any(|l| l.0 == p))
+            });
+            if !ok {
+                return false;
+            }
+        } else if is_struct {
             let res = rw.ssa().op(op).result(0);
             if !rw.ssa().value(res).uses().iter().all(|u| rw.ssa().op(u.op).is::<llvm::ExtractValueOp>()) {
                 return false;
@@ -373,6 +388,9 @@ impl<'a> Rule<'a> for Call {
             },
             Some(_) => return false,
         };
+        if let Some(ty) = demoted {
+            return demoted_call(rw, op, self.cc, &ty, target, args, fixed);
+        }
         let Some(vals) = call(rw, op, self.cc, target, args, fixed, &rets) else { return false };
         if rets.is_empty() {
             rw.erase(op);
@@ -391,6 +409,172 @@ impl<'a> Rule<'a> for Call {
                 Cast::replace(rw, u, &[v]);
             }
             rw.erase(op);
+        }
+        true
+    }
+}
+
+/// 结果降级成隐藏指针的调用：帧里放一个结果槽，地址作第一个实参；各 `extractvalue` 换成从槽里取对应的叶子
+fn demoted_call(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv, ty: &Ty, target: Result<String, ValueId>, args: &[ValueId], fixed: usize) -> bool {
+    let slot = {
+        let mut e = Emit::with_xlen(rw, op, cc.xlen);
+        let mut off = 0;
+        frame_object(&mut e, &mut off, ty.size(), ty.align())
+    };
+    let mut all = Vec::with_capacity(args.len() + 1);
+    all.push(slot);
+    all.extend_from_slice(args);
+    if call(rw, op, cc, target, &all, fixed.saturating_add(1), &[]).is_none() {
+        return false;
+    }
+    let leaves = abi::leaves(ty);
+    let res = rw.ssa().op(op).result(0);
+    let users: Vec<OpId> = rw.ssa().value(res).uses().iter().map(|u| u.op).collect();
+    for u in users {
+        let Some(p) = rw.ssa().op(u).get::<llvm::ExtractValueOp>().and_then(|x| x.position.dense_values()) else { continue };
+        let Some((_, lt, off)) = leaves.iter().find(|l| l.0 == p) else { continue };
+        let mut e = Emit::with_xlen(rw, u, cc.xlen);
+        let Some(xs) = load_scalar(&mut e, lt, slot, *off) else { return false };
+        if xs.len() == 2 {
+            Cast::replace_many(rw, u, &xs);
+        } else {
+            Cast::replace(rw, u, &xs);
+        }
+    }
+    rw.erase(op);
+    true
+}
+
+/// 结果降级成隐藏指针（`hidden`，见 `abi.rs`）的函数 `f` 里的各 `llvm.return`：返回的聚合的各叶子存到 `hidden`，
+/// 不带值返回。聚合不是 `insertvalue` 拼出来的为 `false`
+pub(super) fn demoted_returns(rw: &mut Rewriter<'_, '_>, f: OpId, cc: Conv, hidden: ValueId) -> bool {
+    let xlen = cc.xlen;
+    let rets: Vec<OpId> = Split::ops_within(rw.ssa(), f, &[]).into_iter().filter(|&o| rw.ssa().op(o).is::<llvm::ReturnOp>()).collect();
+    for op in rets {
+        let Some(r) = rw.ssa().op(op).get::<llvm::ReturnOp>() else { continue };
+        let [v] = r.arg[..] else { return false };
+        let Some(ty) = Ty::of_xlen(rw.ssa().value(v).ty(), xlen) else { return false };
+        let mut stores = Vec::new();
+        for (path, lt, off) in abi::leaves(&ty) {
+            match leaf_value(rw.ssa(), v, &path) {
+                Some(Some(x)) => stores.push((x, lt, off)),
+                // 没填过的叶子不存
+                Some(None) => {}
+                None => return false,
+            }
+        }
+        let mut e = Emit::with_xlen(rw, op, xlen);
+        for (x, lt, off) in stores {
+            let Some(xs) = e.parts(x) else { return false };
+            if store_scalar(&mut e, &lt, &xs, hidden, off).is_none() {
+                return false;
+            }
+        }
+        let ra = e.live_in(Gpr::RA);
+        e.op(&riscv::Jr { rs1: ra, offset: Lo12::Imm(0), ..Default::default() });
+        e.rw.erase(op);
+    }
+    true
+}
+
+/// 变参函数 `f`（各固定参数的部分 `fixed`，含隐藏的结果指针）里的各 `llvm.intr.vastart`：`va_list` 是指针，
+/// 指向第一个变参（寄存器里来的已存到帧顶，紧挨着栈上来的，见 `entry_args`）
+pub(super) fn va_starts(rw: &mut Rewriter<'_, '_>, f: OpId, cc: Conv, fixed: &[Vec<Class>]) {
+    let Some(off) = abi::va_start_offset(cc, fixed) else { return };
+    let ops: Vec<OpId> = Split::ops_within(rw.ssa(), f, &[]).into_iter().filter(|&o| rw.ssa().op(o).is::<llvm::VaStartOp>()).collect();
+    for op in ops {
+        let Some(r) = rw.ssa().op(op).get::<llvm::VaStartOp>() else { continue };
+        let mut e = Emit::with_xlen(rw, op, cc.xlen);
+        let sp = e.live_in(Gpr::x(2));
+        let data = if fits12(off) {
+            e.addi(sp, off)
+        } else {
+            let k = e.li(off);
+            e.add(sp, k)
+        };
+        let Some(rs1) = e.get(r.arg_list) else { continue };
+        store_ptr(&mut e, data, rs1);
+        e.rw.erase(op);
+    }
+}
+
+/// 把指针 `data` 存到 `0(rs1)`
+fn store_ptr(e: &mut Emit<'_, '_, '_>, data: ValueId, rs1: ValueId) {
+    let offset = Lo12::Imm(0);
+    if e.xlen() == RV32 {
+        e.op(&riscv::Sw { data, rs1, offset });
+    } else {
+        e.op(&riscv::Sd { data, rs1, offset });
+    }
+}
+
+/// llvm.intr.vaend：什么也不做
+struct VaEnd;
+
+impl<'a> Rule<'a> for VaEnd {
+    type Root = llvm::VaEndOp;
+
+    fn rewrite(&self, _: &llvm::VaEndOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        rw.erase(op);
+        true
+    }
+}
+
+/// llvm.intr.vacopy：`va_list` 是指针，取出来存过去
+struct VaCopy {
+    xlen: u32,
+}
+
+impl<'a> Rule<'a> for VaCopy {
+    type Root = llvm::VaCopyOp;
+
+    fn rewrite(&self, r: &llvm::VaCopyOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let mut e = Emit::with_xlen(rw, op, self.xlen);
+        let (Some(src), Some(dst)) = (e.get(r.src_list), e.get(r.dest_list)) else { return false };
+        let offset = Lo12::Imm(0);
+        let rd = Gpr::default();
+        let p = if self.xlen == RV32 { e.v(&riscv::Lw { rs1: src, offset, rd }) } else { e.v(&riscv::Ld { rs1: src, offset, rd }) };
+        store_ptr(&mut e, p, dst);
+        e.rw.erase(op);
+        true
+    }
+}
+
+/// llvm.va_arg（标量）：`va_list` 指向下一个变参的槽；每个变参占 XLEN 的整数倍，两倍 XLEN 的按两倍 XLEN 对齐。
+/// 取出槽里的值，指针移到下一个槽
+struct VaArg {
+    xlen: u32,
+}
+
+impl<'a> Rule<'a> for VaArg {
+    type Root = llvm::VaArgOp;
+
+    fn rewrite(&self, r: &llvm::VaArgOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Some(ty) = Ty::of_xlen(&r.res, self.xlen) else { return false };
+        if is_aggregate(&ty) {
+            return false;
+        }
+        let step = i64::from(self.xlen / 8);
+        let size = (ty.size() as i64).max(step);
+        if size > 2 * step {
+            return false;
+        }
+        let mut e = Emit::with_xlen(rw, op, self.xlen);
+        let Some(ap) = e.get(r.arg) else { return false };
+        let offset = Lo12::Imm(0);
+        let rd = Gpr::default();
+        let mut p = if self.xlen == RV32 { e.v(&riscv::Lw { rs1: ap, offset, rd }) } else { e.v(&riscv::Ld { rs1: ap, offset, rd }) };
+        if size == 2 * step {
+            let t = e.addi(p, size - 1);
+            p = e.andi(t, -size);
+        }
+        let Some(xs) = load_scalar(&mut e, &ty, p, 0) else { return false };
+        let next = e.addi(p, size);
+        store_ptr(&mut e, next, ap);
+        if xs.len() == 2 {
+            Cast::replace_many(e.rw, op, &xs);
+        } else {
+            Cast::replace(e.rw, op, &xs);
         }
         true
     }
@@ -526,5 +710,5 @@ impl<'a> Rule<'a> for Trap {
 /// 登记本文件的规则（调用约定 `cc`）
 pub(super) fn register(t: &mut RuleTable, cc: Conv) {
     let xlen = cc.xlen;
-    t.add(Br { xlen }).add(CondBr { xlen }).add(Switch { xlen }).add(Return { cc }).add(Call { cc }).add(Unreachable).add(Trap);
+    t.add(Br { xlen }).add(CondBr { xlen }).add(Switch { xlen }).add(Return { cc }).add(Call { cc }).add(Unreachable).add(Trap).add(VaEnd).add(VaCopy { xlen }).add(VaArg { xlen });
 }

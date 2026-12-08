@@ -49,6 +49,8 @@ impl Class {
             Type::Float(FloatKind::F32) => Some(Self::F32),
             Type::Float(FloatKind::F64) => Some(Self::F64),
             Type::Extended(e) if &*e.name == "llvm.ptr" => Some(Self::X(xlen)),
+            // 已经在通用寄存器里的值（如帧里的地址，作调用的实参）
+            _ if Gpr::try_from(t).is_ok() => Some(Self::X(xlen)),
             // 步长都是静态的有秩 memref：元素 0 的地址（偏移已算进去），见 `arith_to_riscv/memref.rs`
             Type::Shaped(s) if s.kind == ShapedKind::MemRef => {
                 let (strides, _) = crate::behaviors::strides_and_offset(t)?;

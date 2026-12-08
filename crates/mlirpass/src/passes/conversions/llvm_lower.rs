@@ -60,7 +60,7 @@ impl Ty {
     }
 
     /// 指针都换成 [`Ty::Ptr32`]
-    fn ptr32(self) -> Self {
+    pub(super) fn ptr32(self) -> Self {
         match self {
             Self::Ptr => Self::Ptr32,
             Self::Array(n, e) => Self::Array(n, Box::new(e.ptr32())),
@@ -265,6 +265,28 @@ pub(super) fn struct_fields(rw: &Rewriter<'_, '_>, mut v: ValueId, n: usize) -> 
     }
 }
 
+/// 沿 `insertvalue` 链找出聚合值 `v` 里下标路径 `path` 处的叶子：`Some(None)` 为没填过（链的起点是 undef /
+/// poison）；聚合不是这样拼出来的为 `None`
+pub(super) fn leaf_value(ssa: &SsaCfg<'_>, mut v: ValueId, mut path: &[i64]) -> Option<Option<ValueId>> {
+    loop {
+        if path.is_empty() {
+            return Some(Some(v));
+        }
+        if let Some(ins) = ssa.value(v).defining::<llvm::InsertValueOp>() {
+            let pos = ins.position.dense_values()?;
+            if path.starts_with(&pos) {
+                v = ins.value;
+                path = &path[pos.len()..];
+            } else {
+                v = ins.container;
+            }
+        } else if ssa.value(v).defining::<llvm::UndefOp>().is_some() || ssa.value(v).defining::<llvm::PoisonOp>().is_some() {
+            return Some(None);
+        } else {
+            return None;
+        }
+    }
+}
 
 /// 函数头：有函数体的 `llvm.func` → `func.func`（签名取入口块参数），声明删掉
 pub(super) fn header(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId) {
