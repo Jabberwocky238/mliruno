@@ -55,3 +55,9 @@ pub use symbol_visibility::SymbolVisibility;
 pub use table::{Entry, Table};
 pub use text::{Cursor, Printer};
 pub use typed::Typed;
+
+/// 测试统一用多线程执行器（4 个工作线程）
+#[cfg(test)]
+fn test_exec() -> moremath::ThreadMulti {
+    moremath::ThreadMulti::from(core::num::NonZeroUsize::new(4).expect("4 > 0"))
+}

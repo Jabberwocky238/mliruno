@@ -117,11 +117,11 @@ fn dialects() -> Dialects {
 
 fn round_trip(custom: &str, generic: &str) {
     let (d, ctx) = (dialects(), Context::new());
-    let ir = d.parse(&ctx, custom, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("parse custom: {e}"));
-    assert_eq!(d.print(&ctx, &ir, false, &moremath::ThreadSingle), custom);
-    assert_eq!(d.print(&ctx, &ir, true, &moremath::ThreadSingle), generic);
-    let ir = d.parse(&ctx, generic, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("parse generic: {e}"));
-    assert_eq!(d.print(&ctx, &ir, false, &moremath::ThreadSingle), custom);
+    let ir = d.parse(&ctx, custom, &crate::test_exec()).unwrap_or_else(|e| panic!("parse custom: {e}"));
+    assert_eq!(d.print(&ctx, &ir, false, &crate::test_exec()), custom);
+    assert_eq!(d.print(&ctx, &ir, true, &crate::test_exec()), generic);
+    let ir = d.parse(&ctx, generic, &crate::test_exec()).unwrap_or_else(|e| panic!("parse generic: {e}"));
+    assert_eq!(d.print(&ctx, &ir, false, &crate::test_exec()), custom);
 }
 
 #[test]
@@ -153,7 +153,7 @@ fn traits_bitmap() {
     let d = dialects();
     let mut ctx = Context::new();
     d.declare_traits(&mut ctx);
-    let ir = d.parse(&ctx, "%0 = t.arg : i32\n%1 = t.addi %0, %0 : i32\n", &moremath::ThreadSingle).unwrap();
+    let ir = d.parse(&ctx, "%0 = t.arg : i32\n%1 = t.addi %0, %0 : i32\n", &crate::test_exec()).unwrap();
     let ops: Vec<_> = ir.block(ir.top()).ops().collect();
     assert!(!ctx.has_trait(ir.op(ops[0]).data(), Traits::IS_COMMUTATIVE));
     assert!(ctx.has_trait(ir.op(ops[1]).data(), Traits::IS_COMMUTATIVE));

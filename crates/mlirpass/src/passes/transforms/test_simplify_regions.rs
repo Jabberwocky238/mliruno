@@ -4,7 +4,6 @@
 use mlircontext::Context;
 use mlirformat::dialects::{arith, cf, func};
 use mlirformat::{Dialect, Dialects};
-use moremath::ThreadSingle;
 
 use crate::{Canonicalize, PassCx, PassManager, RegionSimplify, RuleTable};
 
@@ -32,11 +31,11 @@ fn setup() -> (Context, Dialects) {
 
 fn check(level: RegionSimplify, src: &str, want: &str) {
     let (ctx, ds) = setup();
-    let mut ssa = ds.parse(&ctx, src, &moremath::ThreadSingle).unwrap();
+    let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
     let mut c = Canonicalize::new().region_simplify(level);
     *c.rules_mut() = RuleTable::new();
-    PassManager::on("func.func").add(c).run(PassCx::new(&ctx, &ds), &mut ssa, &ThreadSingle).unwrap();
-    assert_eq!(ds.print(&ctx, &ssa, false, &moremath::ThreadSingle), want);
+    PassManager::on("func.func").add(c).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
+    assert_eq!(ds.print(&ctx, &ssa, false, &crate::test_exec()), want);
 }
 
 #[test]

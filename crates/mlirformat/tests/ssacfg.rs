@@ -147,19 +147,24 @@ fn dialect_prefix_lookup() {
 fn custom_round_trip() {
     let (all, ctx) = (dialects(), Context::new());
     let src = "%0 = test.arg : i32\n%1 = test.add %0, %0 : i32\n";
-    let ir = all.parse(&ctx, src, &moremath::ThreadSingle).unwrap();
-    assert_eq!(all.print(&ctx, &ir, false, &moremath::ThreadSingle), src);
-    let generic = all.print(&ctx, &ir, true, &moremath::ThreadSingle);
+    let ir = all.parse(&ctx, src, &test_exec()).unwrap();
+    assert_eq!(all.print(&ctx, &ir, false, &test_exec()), src);
+    let generic = all.print(&ctx, &ir, true, &test_exec());
     assert_eq!(generic, "%0 = \"test.arg\"() : () -> i32\n%1 = \"test.add\"(%0, %0) : (i32, i32) -> i32\n");
-    let again = all.parse(&ctx, &generic, &moremath::ThreadSingle).unwrap();
-    assert_eq!(all.print(&ctx, &again, false, &moremath::ThreadSingle), src);
+    let again = all.parse(&ctx, &generic, &test_exec()).unwrap();
+    assert_eq!(all.print(&ctx, &again, false, &test_exec()), src);
 }
 
 #[test]
 fn unregistered_is_an_error() {
     let (all, ctx) = (dialects(), Context::new());
-    assert!(all.parse(&ctx, "%0 = test.nope : i32\n", &moremath::ThreadSingle).is_err());
-    assert!(all.parse(&ctx, "%0 = \"test.nope\"() : () -> i32\n", &moremath::ThreadSingle).is_err());
+    assert!(all.parse(&ctx, "%0 = test.nope : i32\n", &test_exec()).is_err());
+    assert!(all.parse(&ctx, "%0 = \"test.nope\"() : () -> i32\n", &test_exec()).is_err());
     // 名字对但形状不对：转不成结构体
-    assert!(all.parse(&ctx, "%0 = \"test.add\"() : () -> i32\n", &moremath::ThreadSingle).is_err());
+    assert!(all.parse(&ctx, "%0 = \"test.add\"() : () -> i32\n", &test_exec()).is_err());
+}
+
+/// 测试统一用多线程执行器（4 个工作线程）
+fn test_exec() -> moremath::ThreadMulti {
+    moremath::ThreadMulti::from(core::num::NonZeroUsize::new(4).expect("4 > 0"))
 }

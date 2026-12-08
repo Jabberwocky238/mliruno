@@ -901,8 +901,8 @@ fn first_diff(want: &str, got: &str) -> String {
 }
 
 fn check(d: &Dialects, ctx: &Context, generic: &str, custom: &str) -> Result<(), String> {
-    let g = d.parse(ctx, generic, &moremath::ThreadSingle).map_err(|e| format!("parse generic: {e}"))?;
-    let out = d.print(ctx, &g, true, &moremath::ThreadSingle);
+    let g = d.parse(ctx, generic, &test_exec()).map_err(|e| format!("parse generic: {e}"))?;
+    let out = d.print(ctx, &g, true, &test_exec());
     if out != generic {
         return Err(format!("generic -> generic {}", first_diff(generic, &out)));
     }
@@ -915,16 +915,16 @@ fn check(d: &Dialects, ctx: &Context, generic: &str, custom: &str) -> Result<(),
         None => String::from(custom),
     };
     let custom = owned.as_str();
-    let out = d.print(ctx, &g, false, &moremath::ThreadSingle);
+    let out = d.print(ctx, &g, false, &test_exec());
     if out != custom {
         return Err(format!("generic -> custom {}", first_diff(custom, &out)));
     }
-    let c = d.parse(ctx, custom, &moremath::ThreadSingle).map_err(|e| format!("parse custom: {e}"))?;
-    let out = d.print(ctx, &c, false, &moremath::ThreadSingle);
+    let c = d.parse(ctx, custom, &test_exec()).map_err(|e| format!("parse custom: {e}"))?;
+    let out = d.print(ctx, &c, false, &test_exec());
     if out != custom {
         return Err(format!("custom -> custom {}", first_diff(custom, &out)));
     }
-    let out = d.print(ctx, &c, true, &moremath::ThreadSingle);
+    let out = d.print(ctx, &c, true, &test_exec());
     if out != generic {
         return Err(format!("custom -> generic {}", first_diff(generic, &out)));
     }
@@ -980,4 +980,9 @@ fn round_trip() {
     }
     eprintln!("round trip ({}): {} / {total} chunks pass, {} known differences skipped", namespaces.join(", "), total - failures.len(), KNOWN.len());
     assert!(failures.is_empty(), "{} of {total} chunks fail", failures.len());
+}
+
+/// 测试统一用多线程执行器（4 个工作线程）
+fn test_exec() -> moremath::ThreadMulti {
+    moremath::ThreadMulti::from(core::num::NonZeroUsize::new(4).expect("4 > 0"))
 }

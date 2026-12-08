@@ -3,7 +3,6 @@
 use mlircontext::Context;
 use mlirformat::dialects::{builtin, func, llvm, riscv};
 use mlirformat::Dialects;
-use moremath::ThreadSingle;
 
 use super::LlvmToRiscv;
 use crate::{Pass, PassCx};
@@ -21,10 +20,10 @@ fn setup() -> (Context, Dialects) {
 
 fn lower(src: &str) -> String {
     let (ctx, ds) = setup();
-    let mut ssa = ds.parse(&ctx, src, &ThreadSingle).unwrap();
+    let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
     let top = ssa.block(ssa.top()).first_op().unwrap();
-    LlvmToRiscv::new().run(PassCx::new(&ctx, &ds), &mut ssa, top, &ThreadSingle).unwrap();
-    ds.print(&ctx, &ssa, false, &ThreadSingle)
+    LlvmToRiscv::new().run(PassCx::new(&ctx, &ds), &mut ssa, top, &crate::test_exec()).unwrap();
+    ds.print(&ctx, &ssa, false, &crate::test_exec())
 }
 
 /// 样例 1：入口参数进 a0–a2、`icmp` 合进条件跳转（下一块是真目标，取反成 `bge`）、`gep` 常量偏移与

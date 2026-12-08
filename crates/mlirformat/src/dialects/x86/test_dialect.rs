@@ -110,11 +110,11 @@ fn round_trip() {
     assert_eq!(mc_bytes(&ds, &ctx, &ssa, r), expect);
     assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), src);
 
-    let ir = ds.print(&ctx, &ssa, false, &moremath::ThreadSingle);
+    let ir = ds.print(&ctx, &ssa, false, &crate::test_exec());
     // 机器 op 只有通用格式：寄存器在值的类型上，内存操作数的其余部分在属性 `addr` 里
     assert!(ir.contains("\"x86.add_ri\"(%") && ir.contains("!x86.eflags") && ir.contains("addr = {scale = 4 : i64, disp = 8 : i64}"), "{ir}");
-    let back = ds.parse(&ctx, &ir, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{e}\n{ir}"));
-    assert_eq!(ds.print(&ctx, &back, false, &moremath::ThreadSingle), ir);
+    let back = ds.parse(&ctx, &ir, &crate::test_exec()).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    assert_eq!(ds.print(&ctx, &back, false, &crate::test_exec()), ir);
     let br = func_body(&back);
     assert_eq!(mc_bytes(&ds, &ctx, &back, br), expect);
     assert_eq!(ds.print_asm(&ctx, &back, br).unwrap(), src);
@@ -173,9 +173,9 @@ fn branches() {
          .LBB3:\njae short .LBB5\n.LBB4:\nmov eax, ecx\ncall foo\ncall rdx\njmp .LBB5\n.LBB5:\nret\n"
     );
 
-    let ir = ds.print(&ctx, &ssa, false, &moremath::ThreadSingle);
-    let back = ds.parse(&ctx, &ir, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{e}\n{ir}"));
-    assert_eq!(ds.print(&ctx, &back, false, &moremath::ThreadSingle), ir);
+    let ir = ds.print(&ctx, &ssa, false, &crate::test_exec());
+    let back = ds.parse(&ctx, &ir, &crate::test_exec()).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    assert_eq!(ds.print(&ctx, &back, false, &crate::test_exec()), ir);
     assert_eq!(ds.print_mc(&ctx, &back, func_body(&back)).unwrap().into_parts().0, expect);
 
     // 机器码读回：call foo 只剩位移 0
@@ -232,9 +232,9 @@ fn symbols() {
     }
     assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), src);
 
-    let ir = ds.print(&ctx, &ssa, false, &moremath::ThreadSingle);
-    let back = ds.parse(&ctx, &ir, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{e}\n{ir}"));
-    assert_eq!(ds.print(&ctx, &back, false, &moremath::ThreadSingle), ir);
+    let ir = ds.print(&ctx, &ssa, false, &crate::test_exec());
+    let back = ds.parse(&ctx, &ir, &crate::test_exec()).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    assert_eq!(ds.print(&ctx, &back, false, &crate::test_exec()), ir);
     assert_eq!(ds.print_asm(&ctx, &back, func_body(&back)).unwrap(), src);
 }
 
@@ -271,10 +271,10 @@ fn vector_dual_identity() {
     assert_eq!(mc_bytes(&ds, &ctx, &ssa, r), expect);
     assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), src);
 
-    let ir = ds.print(&ctx, &ssa, false, &moremath::ThreadSingle);
+    let ir = ds.print(&ctx, &ssa, false, &crate::test_exec());
     assert!(ir.contains("\"x86.avx.rsqrt\"(%arg0) : (!x86.ymm<1, f32>) -> !x86.ymm<0, f32>") && ir.contains("!x86.tmm<4, bf16>"), "{ir}");
-    let back = ds.parse(&ctx, &ir, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{e}\n{ir}"));
-    assert_eq!(ds.print(&ctx, &back, false, &moremath::ThreadSingle), ir);
+    let back = ds.parse(&ctx, &ir, &crate::test_exec()).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    assert_eq!(ds.print(&ctx, &back, false, &crate::test_exec()), ir);
     let br = func_body(&back);
     assert_eq!(mc_bytes(&ds, &ctx, &back, br), expect);
     assert_eq!(ds.print_asm(&ctx, &back, br).unwrap(), src);
@@ -287,8 +287,8 @@ fn vector_dual_identity() {
 
     // 寄存器分配之前：operand 还是向量类型
     let ir = "func.func @f(%arg0: vector<8xf32>) {\n  %0 = x86.avx.rsqrt %arg0 : vector<8xf32>\n}\n";
-    let pre = ds.parse(&ctx, ir, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{e}\n{ir}"));
-    assert_eq!(ds.print(&ctx, &pre, false, &moremath::ThreadSingle), ir);
+    let pre = ds.parse(&ctx, ir, &crate::test_exec()).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    assert_eq!(ds.print(&ctx, &pre, false, &crate::test_exec()), ir);
     let err = ds.print_asm(&ctx, &pre, func_body(&pre)).unwrap_err();
     assert!(alloc::format!("{err}").contains("尚未分配"), "{err}");
 }

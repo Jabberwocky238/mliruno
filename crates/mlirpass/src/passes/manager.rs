@@ -302,9 +302,9 @@ func.func @h() -> i32 {
         let ds = dialects();
         let pm = PassManager::on("func.func").add(DeadConstants);
         for exec in [&ThreadSingle as &dyn Exec, &ThreadMulti::default()] {
-            let mut ssa = ds.parse(&ctx, SRC, &moremath::ThreadSingle).unwrap();
+            let mut ssa = ds.parse(&ctx, SRC, &crate::test_exec()).unwrap();
             pm.run(PassCx::new(&ctx, &ds), &mut ssa, exec).unwrap();
-            assert_eq!(ds.print(&ctx, &ssa, false, &moremath::ThreadSingle), WANT, "threads = {}", exec.threads());
+            assert_eq!(ds.print(&ctx, &ssa, false, &crate::test_exec()), WANT, "threads = {}", exec.threads());
         }
     }
 
@@ -313,15 +313,15 @@ func.func @h() -> i32 {
     fn anchor_mismatch_is_an_error() {
         let ctx = Context::new();
         let ds = dialects();
-        let mut ssa = ds.parse(&ctx, SRC, &moremath::ThreadSingle).unwrap();
+        let mut ssa = ds.parse(&ctx, SRC, &crate::test_exec()).unwrap();
         PassManager::new()
             .add(DeadConstants)
-            .run(PassCx::new(&ctx, &ds), &mut ssa, &ThreadSingle)
+            .run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec())
             .expect("顶层 op 都是 func.func，应当能跑");
         let f = ssa.block(ssa.top()).first_op().unwrap();
         let ret = ssa.block(ssa.region(ssa.op(f).regions()[0]).blocks()[0]).last_op().unwrap();
         let pm = PassManager::new().add(DeadConstants);
-        let err = Pass::run(&pm, PassCx::new(&ctx, &ds), &mut ssa, ret, &ThreadSingle).unwrap_err();
+        let err = Pass::run(&pm, PassCx::new(&ctx, &ds), &mut ssa, ret, &crate::test_exec()).unwrap_err();
         assert_eq!(err.pass(), "dead-constants");
     }
 }

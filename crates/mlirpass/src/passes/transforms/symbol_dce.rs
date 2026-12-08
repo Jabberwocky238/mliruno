@@ -193,7 +193,6 @@ pub(super) fn attr_refs(a: &Attribute<'_>, out: &mut Vec<Vec<alloc::string::Stri
 mod tests {
     use mlircontext::Context;
     use mlirformat::{dialect, Dialects};
-    use moremath::ThreadSingle;
 
     use super::*;
     use crate::PassManager;
@@ -204,9 +203,9 @@ mod tests {
         ds.add(dialect!(Func));
         let mut ctx = Context::new();
         ds.declare_traits(&mut ctx);
-        let mut ssa = ds.parse(&ctx, src, &ThreadSingle).unwrap();
-        PassManager::new().add(SymbolDce::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &ThreadSingle).unwrap();
-        ds.print(&ctx, &ssa, false, &ThreadSingle)
+        let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        PassManager::new().add(SymbolDce::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
+        ds.print(&ctx, &ssa, false, &crate::test_exec())
     }
 
     /// 与 `mlir-opt --symbol-dce` 的输出一致：private / nested 且没人引用的删掉；没名字的 module 不是符号；

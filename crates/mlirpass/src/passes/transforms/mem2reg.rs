@@ -225,7 +225,6 @@ mod tests {
     use mlircontext::Context;
     use mlirformat::dialects::{arith, cf, func, memref, ub};
     use mlirformat::Dialects;
-    use moremath::ThreadSingle;
 
     use super::*;
     use crate::PassManager;
@@ -239,9 +238,9 @@ mod tests {
         ds.add(ub::UbDialect::all());
         let mut ctx = Context::new();
         ds.declare_traits(&mut ctx);
-        let mut ssa = ds.parse(&ctx, src, &ThreadSingle).unwrap();
-        PassManager::on("func.func").add(Mem2Reg::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &ThreadSingle).unwrap();
-        ds.print(&ctx, &ssa, false, &ThreadSingle)
+        let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        PassManager::on("func.func").add(Mem2Reg::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
+        ds.print(&ctx, &ssa, false, &crate::test_exec())
     }
 
     /// 一个块里先写后读：读换成写入的值，槽和初值都删掉

@@ -521,7 +521,6 @@ impl<'s, 'a> Rewrite<'s, 'a> {
 mod tests {
     use mlircontext::Context;
     use mlirformat::{dialect, Dialects};
-    use moremath::ThreadSingle;
 
     use super::*;
     use crate::PassManager;
@@ -535,9 +534,9 @@ mod tests {
         ds.add(dialect!(Scf));
         let mut ctx = Context::new();
         ds.declare_traits(&mut ctx);
-        let mut ssa = ds.parse(&ctx, src, &ThreadSingle).unwrap();
-        PassManager::new().add(Sccp::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &ThreadSingle).unwrap();
-        ds.print(&ctx, &ssa, false, &ThreadSingle)
+        let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        PassManager::new().add(Sccp::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
+        ds.print(&ctx, &ssa, false, &crate::test_exec())
     }
 
     /// 与 `mlir-opt --sccp` 的输出一致：只走一条边的分支、块参数、跨函数（private 函数的实参与返回值）、

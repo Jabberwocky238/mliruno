@@ -652,7 +652,7 @@ mod tests {
 ";
 
     fn parse<'a>(ctx: &'a Context, ds: &Dialects) -> SsaCfg<'a> {
-        ds.parse(ctx, SRC, &moremath::ThreadSingle).unwrap()
+        ds.parse(ctx, SRC, &crate::test_exec()).unwrap()
     }
 
     #[test]

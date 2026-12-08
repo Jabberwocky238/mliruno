@@ -26,12 +26,12 @@ fn dialects() -> Dialects {
 fn round_trip(text: &str) -> String {
     let ds = dialects();
     let ctx = Context::new();
-    let ssa = ds.parse(&ctx, text, &moremath::ThreadSingle).unwrap();
-    assert_eq!(ds.print(&ctx, &ssa, false, &moremath::ThreadSingle), text);
-    let generic = ds.print(&ctx, &ssa, true, &moremath::ThreadSingle);
+    let ssa = ds.parse(&ctx, text, &crate::test_exec()).unwrap();
+    assert_eq!(ds.print(&ctx, &ssa, false, &crate::test_exec()), text);
+    let generic = ds.print(&ctx, &ssa, true, &crate::test_exec());
     {
-        let back = ds.parse(&ctx, &generic, &moremath::ThreadSingle).unwrap();
-        assert_eq!(ds.print(&ctx, &back, false, &moremath::ThreadSingle), text);
+        let back = ds.parse(&ctx, &generic, &crate::test_exec()).unwrap();
+        assert_eq!(ds.print(&ctx, &back, false, &crate::test_exec()), text);
     }
     generic
 }

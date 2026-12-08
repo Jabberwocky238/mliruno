@@ -235,7 +235,6 @@ mod tests {
     use mlircontext::Context;
     use mlirformat::dialects::{arith, builtin, func};
     use mlirformat::{Dialect, Dialects};
-    use moremath::ThreadSingle;
 
     use super::*;
     use crate::PassManager;
@@ -262,9 +261,9 @@ mod tests {
 
     fn run(pm: PassManager, src: &str) -> String {
         let (ctx, ds) = setup();
-        let mut ssa = ds.parse(&ctx, src, &moremath::ThreadSingle).unwrap();
-        pm.run(PassCx::new(&ctx, &ds), &mut ssa, &ThreadSingle).unwrap();
-        ds.print(&ctx, &ssa, false, &moremath::ThreadSingle)
+        let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        pm.run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
+        ds.print(&ctx, &ssa, false, &crate::test_exec())
     }
 
     /// 相同的常量与运算合并，属性不同的不合并

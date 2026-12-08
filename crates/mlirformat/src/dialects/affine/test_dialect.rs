@@ -32,9 +32,9 @@ fn dialects() -> Dialects {
 fn round_trip(generic: &str, custom: &str) {
     let (ctx, d) = (Context::new(), dialects());
     for (what, src) in [("generic", generic), ("custom", custom)] {
-        let ssa = d.parse(&ctx, src, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("parse {what}: {e}"));
-        assert_eq!(d.print(&ctx, &ssa, true, &moremath::ThreadSingle), generic, "{what} -> generic");
-        assert_eq!(d.print(&ctx, &ssa, false, &moremath::ThreadSingle), custom, "{what} -> custom");
+        let ssa = d.parse(&ctx, src, &crate::test_exec()).unwrap_or_else(|e| panic!("parse {what}: {e}"));
+        assert_eq!(d.print(&ctx, &ssa, true, &crate::test_exec()), generic, "{what} -> generic");
+        assert_eq!(d.print(&ctx, &ssa, false, &crate::test_exec()), custom, "{what} -> custom");
     }
 }
 

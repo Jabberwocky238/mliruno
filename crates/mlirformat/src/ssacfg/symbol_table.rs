@@ -190,7 +190,7 @@ mod tests {
     #[test]
     fn lookup_insert_erase() {
         let (ctx, ds) = (Context::new(), dialects());
-        let mut ssa = ds.parse(&ctx, SRC, &moremath::ThreadSingle).unwrap();
+        let mut ssa = ds.parse(&ctx, SRC, &crate::test_exec()).unwrap();
         let symbols: Table<dyn SymbolOp> = Table::symbols();
         let m = ssa.block(ssa.top()).first_op().unwrap();
         let mut t = SymbolTable::new(&symbols, ssa.op(m)).unwrap();

@@ -778,7 +778,7 @@ mod tests {
     #[test]
     fn update_swaps_operands_in_place() {
         let (ctx, ds) = (Context::new(), dialects());
-        let mut ssa = ds.parse(&ctx, SRC, &moremath::ThreadSingle).unwrap();
+        let mut ssa = ds.parse(&ctx, SRC, &crate::test_exec()).unwrap();
         let add = first_add(&ssa);
         let result = ssa.op(add).result(0);
         let mut t = ssa.op(add).get::<arith::AddI>().unwrap();
@@ -791,13 +791,13 @@ mod tests {
         assert_eq!(ssa.value(a).uses(), &[Use { op: add, index: 1 }]);
         assert_eq!(ssa.value(b).uses(), &[Use { op: add, index: 0 }]);
         assert_eq!(ssa.value(result).uses().len(), 2);
-        assert!(ds.print(&ctx, &ssa, false, &moremath::ThreadSingle).contains("%0 = arith.addi %arg1, %arg0 : i32"));
+        assert!(ds.print(&ctx, &ssa, false, &crate::test_exec()).contains("%0 = arith.addi %arg1, %arg0 : i32"));
     }
 
     #[test]
     fn update_changes_result_type() {
         let (ctx, ds) = (Context::new(), dialects());
-        let mut ssa = ds.parse(&ctx, SRC, &moremath::ThreadSingle).unwrap();
+        let mut ssa = ds.parse(&ctx, SRC, &crate::test_exec()).unwrap();
         let add = first_add(&ssa);
         let mut t = ssa.op(add).get::<arith::AddI>().unwrap();
         t.result = Type::Integer { width: 64, signedness: mlircontext::Signedness::Signless };
@@ -811,7 +811,7 @@ mod tests {
     #[test]
     fn update_refuses_another_op() {
         let (ctx, ds) = (Context::new(), dialects());
-        let mut ssa = ds.parse(&ctx, SRC, &moremath::ThreadSingle).unwrap();
+        let mut ssa = ds.parse(&ctx, SRC, &crate::test_exec()).unwrap();
         let add = first_add(&ssa);
         let t = ssa.op(add).get::<arith::AddI>().unwrap();
         let sub = arith::SubI { lhs: t.lhs, rhs: t.rhs, result: t.result.clone(), ..Default::default() };
@@ -824,7 +824,7 @@ mod tests {
     #[test]
     fn rewrite_into_another_op() {
         let (ctx, ds) = (Context::new(), dialects());
-        let mut ssa = ds.parse(&ctx, SRC, &moremath::ThreadSingle).unwrap();
+        let mut ssa = ds.parse(&ctx, SRC, &crate::test_exec()).unwrap();
         let add = first_add(&ssa);
         let t = ssa.op(add).get::<arith::AddI>().unwrap();
         let sub = arith::SubI { lhs: t.lhs, rhs: t.rhs, result: t.result.clone(), ..Default::default() };
@@ -836,7 +836,7 @@ mod tests {
         // 原结果的两处使用都改到新结果上
         assert_eq!(ssa.value(ssa.op(made).result(0)).uses().len(), 2);
         assert_eq!(
-            ds.print(&ctx, &ssa, false, &moremath::ThreadSingle),
+            ds.print(&ctx, &ssa, false, &crate::test_exec()),
             "func.func @f(%arg0: i32, %arg1: i32) -> i32 {\n  %0 = arith.subi %arg0, %arg1 : i32\n  %1 = arith.addi %0, %0 : i32\n  return %1 : i32\n}\n"
         );
     }
@@ -844,7 +844,7 @@ mod tests {
     #[test]
     fn rewrite_moves_regions() {
         let (ctx, ds) = (Context::new(), dialects());
-        let mut ssa = ds.parse(&ctx, SRC, &moremath::ThreadSingle).unwrap();
+        let mut ssa = ds.parse(&ctx, SRC, &crate::test_exec()).unwrap();
         let f = ssa.block(ssa.top()).first_op().unwrap();
         let inside: Vec<OpId> = ssa.op(f).preorder().skip(1).collect();
         let mut t = ssa.op(f).get::<func::FuncOp>().unwrap();
@@ -854,13 +854,13 @@ mod tests {
         assert_eq!(ssa.op(made).data().kind(), ds.kind_of("func.func"));
         // 函数体的块整体搬到新 op，里面的 op 不变
         assert_eq!(ssa.op(made).preorder().skip(1).collect::<Vec<_>>(), inside);
-        assert_eq!(ds.print(&ctx, &ssa, false, &moremath::ThreadSingle), SRC.replace("@f", "@g"));
+        assert_eq!(ds.print(&ctx, &ssa, false, &crate::test_exec()), SRC.replace("@f", "@g"));
     }
 
     #[test]
     fn rewrite_refuses_other_result_count() {
         let (ctx, ds) = (Context::new(), dialects());
-        let mut ssa = ds.parse(&ctx, SRC, &moremath::ThreadSingle).unwrap();
+        let mut ssa = ds.parse(&ctx, SRC, &crate::test_exec()).unwrap();
         let f = ssa.block(ssa.top()).first_op().unwrap();
         let ret = ssa.op(f).preorder().last().unwrap();
         let t = ssa.op(first_add(&ssa)).get::<arith::AddI>().unwrap();

@@ -7,7 +7,6 @@ use alloc::string::String;
 use mlircontext::Context;
 use mlirformat::dialects::{arith, builtin, func, llvm, memref};
 use mlirformat::Dialects;
-use moremath::ThreadSingle;
 
 use super::{FuncToLlvm, LlvmTypes, MemRefToLlvm, ReconcileUnrealizedCasts};
 use crate::{Pass, PassCx};
@@ -21,14 +20,14 @@ fn lower(src: &str) -> String {
     ds.add(arith::ArithDialect::all());
     let mut ctx = Context::new();
     ds.declare_traits(&mut ctx);
-    let mut ssa = ds.parse(&ctx, src, &ThreadSingle).unwrap();
+    let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
     let top = ssa.block(ssa.top()).first_op().unwrap();
     let cx = PassCx::new(&ctx, &ds);
     let t = LlvmTypes::default();
-    MemRefToLlvm::new(t).run(cx, &mut ssa, top, &ThreadSingle).unwrap();
-    FuncToLlvm::new(t).run(cx, &mut ssa, top, &ThreadSingle).unwrap();
-    ReconcileUnrealizedCasts::new().run(cx, &mut ssa, top, &ThreadSingle).unwrap();
-    ds.print(&ctx, &ssa, true, &ThreadSingle)
+    MemRefToLlvm::new(t).run(cx, &mut ssa, top, &crate::test_exec()).unwrap();
+    FuncToLlvm::new(t).run(cx, &mut ssa, top, &crate::test_exec()).unwrap();
+    ReconcileUnrealizedCasts::new().run(cx, &mut ssa, top, &crate::test_exec()).unwrap();
+    ds.print(&ctx, &ssa, true, &crate::test_exec())
 }
 
 /// `name` 的函数类型与链接

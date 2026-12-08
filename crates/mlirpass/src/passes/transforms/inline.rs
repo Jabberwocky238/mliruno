@@ -568,7 +568,6 @@ impl Inline {
 mod tests {
     use mlircontext::Context;
     use mlirformat::{dialect, Dialects};
-    use moremath::ThreadSingle;
 
     use super::*;
     use crate::PassManager;
@@ -581,9 +580,9 @@ mod tests {
         ds.add(dialect!(Cf));
         let mut ctx = Context::new();
         ds.declare_traits(&mut ctx);
-        let mut ssa = ds.parse(&ctx, src, &ThreadSingle).unwrap();
-        PassManager::new().add(Inline::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &ThreadSingle).unwrap();
-        ds.print(&ctx, &ssa, false, &ThreadSingle)
+        let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        PassManager::new().add(Inline::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
+        ds.print(&ctx, &ssa, false, &crate::test_exec())
     }
 
     /// 多个块的被调者：调用处切开，各个返回改成跳到后一半（与 `mlir-opt --inline` 一致，canonicalize 后成 select）

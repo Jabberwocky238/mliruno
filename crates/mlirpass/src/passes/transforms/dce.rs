@@ -63,7 +63,6 @@ mod tests {
     use mlircontext::Context;
     use mlirformat::dialects::{arith, func, gpu};
     use mlirformat::{Dialect, Dialects};
-    use moremath::ThreadSingle;
 
     use super::*;
     use crate::PassManager;
@@ -91,12 +90,12 @@ mod tests {
 
     fn run(src: &str) -> String {
         let (ctx, ds) = setup();
-        let mut ssa = ds.parse(&ctx, src, &moremath::ThreadSingle).unwrap();
+        let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
         PassManager::on("func.func")
             .add(DeadCodeElimination::new())
-            .run(PassCx::new(&ctx, &ds), &mut ssa, &ThreadSingle)
+            .run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec())
             .unwrap();
-        ds.print(&ctx, &ssa, false, &moremath::ThreadSingle)
+        ds.print(&ctx, &ssa, false, &crate::test_exec())
     }
 
     /// 只供死代码使用的整条链一次删掉；被使用的、终结符留下

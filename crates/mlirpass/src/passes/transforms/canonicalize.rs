@@ -428,7 +428,6 @@ mod tests {
     use mlircontext::Context;
     use mlirformat::dialects::{arith, func};
     use mlirformat::{Dialect, Dialects};
-    use moremath::ThreadSingle;
 
     use super::*;
     use crate::PassManager;
@@ -453,9 +452,9 @@ mod tests {
 
     fn run(src: &str) -> String {
         let (ctx, ds) = setup();
-        let mut ssa = ds.parse(&ctx, src, &moremath::ThreadSingle).unwrap();
-        PassManager::on("func.func").add(Canonicalize::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &ThreadSingle).unwrap();
-        ds.print(&ctx, &ssa, false, &moremath::ThreadSingle)
+        let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        PassManager::on("func.func").add(Canonicalize::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
+        ds.print(&ctx, &ssa, false, &crate::test_exec())
     }
 
     /// 期望输出都取自 mlir-opt --canonicalize（LLVM 23.1.5）

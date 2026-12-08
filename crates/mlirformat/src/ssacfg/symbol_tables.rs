@@ -72,7 +72,7 @@ mod tests {
         let mut ctx = Context::new();
         ds.declare_traits(&mut ctx);
         let src = "module {\n  module @inner {\n    func.func @h(%arg0: i32) -> i32 {\n      %0 = arith.addi %arg0, %arg0 : i32\n      return %0 : i32\n    }\n  }\n  func.func @g() {\n    return\n  }\n}\n";
-        let ssa = ds.parse(&ctx, src, &moremath::ThreadSingle).unwrap();
+        let ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
         let symbols: Table<dyn SymbolOp> = Table::symbols();
         let add = ssa.all_ops().find(|&o| ssa.op(o).is::<arith::AddI>()).unwrap();
         let inner = SymbolTables::nearest(&ctx, &ssa, add).unwrap();

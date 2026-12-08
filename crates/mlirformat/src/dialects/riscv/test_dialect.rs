@@ -121,10 +121,10 @@ fn round_trip() {
     assert_eq!(mc_bytes(&ds, &ctx, &ssa, r), expect);
     assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), src);
 
-    let ir = ds.print(&ctx, &ssa, false, &moremath::ThreadSingle);
+    let ir = ds.print(&ctx, &ssa, false, &crate::test_exec());
     assert!(ir.contains("riscv.addi %") && ir.contains("[imm = -16] : !riscv.x<7> -> !riscv.x<8>"), "{ir}");
-    let back = ds.parse(&ctx, &ir, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{e}\n{ir}"));
-    assert_eq!(ds.print(&ctx, &back, false, &moremath::ThreadSingle), ir);
+    let back = ds.parse(&ctx, &ir, &crate::test_exec()).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    assert_eq!(ds.print(&ctx, &back, false, &crate::test_exec()), ir);
     let br = func_body(&back);
     assert_eq!(mc_bytes(&ds, &ctx, &back, br), expect);
     assert_eq!(ds.print_asm(&ctx, &back, br).unwrap(), src);
@@ -172,9 +172,9 @@ fn branches() {
          .LBB3:\nbgeu a0, a1, .LBB5\n.LBB4:\nmv a0, a1\ncall foo\njalr a2\nj .LBB5\n.LBB5:\nret\n"
     );
 
-    let ir = ds.print(&ctx, &ssa, false, &moremath::ThreadSingle);
-    let back = ds.parse(&ctx, &ir, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{e}\n{ir}"));
-    assert_eq!(ds.print(&ctx, &back, false, &moremath::ThreadSingle), ir);
+    let ir = ds.print(&ctx, &ssa, false, &crate::test_exec());
+    let back = ds.parse(&ctx, &ir, &crate::test_exec()).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    assert_eq!(ds.print(&ctx, &back, false, &crate::test_exec()), ir);
     assert_eq!(ds.print_mc(&ctx, &back, func_body(&back)).unwrap().into_parts().0, expect);
 
     // 机器码读回：call 拆成 auipc + jalr
@@ -231,10 +231,10 @@ fn symbols() {
     let printed = src;
     assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), printed);
 
-    let ir = ds.print(&ctx, &ssa, false, &moremath::ThreadSingle);
+    let ir = ds.print(&ctx, &ssa, false, &crate::test_exec());
     assert!(ir.contains("riscv.lui @foo : -> !riscv.x<10>"), "{ir}");
-    let back = ds.parse(&ctx, &ir, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{e}\n{ir}"));
-    assert_eq!(ds.print(&ctx, &back, false, &moremath::ThreadSingle), ir);
+    let back = ds.parse(&ctx, &ir, &crate::test_exec()).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    assert_eq!(ds.print(&ctx, &back, false, &crate::test_exec()), ir);
     assert_eq!(ds.print_asm(&ctx, &back, func_body(&back)).unwrap(), printed);
 
     // 机器码读回只能得到数
@@ -275,11 +275,11 @@ fn fp_atomic() {
     assert_eq!(mc_bytes(&ds, &ctx, &ssa, r), expect);
     assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), printed);
 
-    let ir = ds.print(&ctx, &ssa, false, &moremath::ThreadSingle);
+    let ir = ds.print(&ctx, &ssa, false, &crate::test_exec());
     assert!(ir.contains("[rm = 1] : !riscv.f<11>, !riscv.f<11> -> !riscv.f<13>"), "{ir}");
     assert!(ir.contains("riscv.lr_d %") && ir.contains("[aq = 1] : !riscv.x<10> -> !riscv.x<16>"), "{ir}");
-    let back = ds.parse(&ctx, &ir, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{e}\n{ir}"));
-    assert_eq!(ds.print(&ctx, &back, false, &moremath::ThreadSingle), ir);
+    let back = ds.parse(&ctx, &ir, &crate::test_exec()).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    assert_eq!(ds.print(&ctx, &back, false, &crate::test_exec()), ir);
     let br = func_body(&back);
     assert_eq!(mc_bytes(&ds, &ctx, &back, br), expect);
 
@@ -313,10 +313,10 @@ fn tail_call() {
     assert_eq!(crate::Fixups::name(&RiscvFixups, fixups[0].kind), Some("call"));
     assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), src);
 
-    let ir = ds.print(&ctx, &ssa, false, &moremath::ThreadSingle);
+    let ir = ds.print(&ctx, &ssa, false, &crate::test_exec());
     assert!(ir.contains("riscv.tail @foo : -> ()"), "{ir}");
-    let back = ds.parse(&ctx, &ir, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{e}\n{ir}"));
-    assert_eq!(ds.print(&ctx, &back, false, &moremath::ThreadSingle), ir);
+    let back = ds.parse(&ctx, &ir, &crate::test_exec()).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    assert_eq!(ds.print(&ctx, &back, false, &crate::test_exec()), ir);
 
     // 机器码读回：两条指令
     let mut m = SsaCfg::new();
@@ -352,9 +352,9 @@ fn compressed() {
                .LBB2:\naddi a0, a1, 100\nc.j .LBB3\n.LBB3:\nret\n";
     assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), asm);
 
-    let ir = ds.print(&ctx, &ssa, false, &moremath::ThreadSingle);
-    let back = ds.parse(&ctx, &ir, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{e}\n{ir}"));
-    assert_eq!(ds.print(&ctx, &back, false, &moremath::ThreadSingle), ir);
+    let ir = ds.print(&ctx, &ssa, false, &crate::test_exec());
+    let back = ds.parse(&ctx, &ir, &crate::test_exec()).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    assert_eq!(ds.print(&ctx, &back, false, &crate::test_exec()), ir);
     assert_eq!(mc_bytes(&ds, &ctx, &back, func_body(&back)), expect);
 
     // 机器码读回：16 / 32 位混排
@@ -421,10 +421,10 @@ fn pcrel_lo() {
     check_mc(&ssa, r);
     assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), src.replace('\t', ""));
 
-    let ir = ds.print(&ctx, &ssa, false, &moremath::ThreadSingle);
+    let ir = ds.print(&ctx, &ssa, false, &crate::test_exec());
     assert!(ir.contains("pcrel_lo("), "{ir}");
-    let back = ds.parse(&ctx, &ir, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{e}\n{ir}"));
-    assert_eq!(ds.print(&ctx, &back, false, &moremath::ThreadSingle), ir);
+    let back = ds.parse(&ctx, &ir, &crate::test_exec()).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    assert_eq!(ds.print(&ctx, &back, false, &crate::test_exec()), ir);
     check_mc(&back, func_body(&back));
 
     // 标签要先定义、标在 auipc 上；指令标签不能作跳转目标
@@ -475,17 +475,17 @@ fn implicit_operands() {
     ssa.op_mut(ops[2]).erase();
     assert_eq!(ssa.op(j).get::<Jr>().as_ref(), Some(&ret));
 
-    let ir = ds.print(&ctx, &ssa, false, &moremath::ThreadSingle);
+    let ir = ds.print(&ctx, &ssa, false, &crate::test_exec());
     assert!(ir.contains("riscv.call @foo implicit(") && ir.contains("-> !riscv.x<1>, !riscv.x<10>, !riscv.f<10>"), "{ir}");
-    let back = ds.parse(&ctx, &ir, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{e}\n{ir}"));
-    assert_eq!(ds.print(&ctx, &back, false, &moremath::ThreadSingle), ir);
+    let back = ds.parse(&ctx, &ir, &crate::test_exec()).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    assert_eq!(ds.print(&ctx, &back, false, &crate::test_exec()), ir);
 
     assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), src);
     assert_eq!(ds.print_mc(&ctx, &ssa, r).unwrap().into_parts().0, plain);
 
     // 隐式写须为物理寄存器
     let bad = ir.replace("!riscv.x<1>, !riscv.x<10>, !riscv.f<10>", "!riscv.x<1>, !riscv.x, !riscv.f<10>");
-    assert!(ds.parse(&ctx, &bad, &moremath::ThreadSingle).is_err());
+    assert!(ds.parse(&ctx, &bad, &crate::test_exec()).is_err());
 }
 
 /// RV32（`Riscv::rv32` + C / Zba / Zbb / Zbs 的 RV32 注册）：整段汇编编码逐字节同 llvm-mc
@@ -506,8 +506,8 @@ fn rv32() {
     assert_eq!(mc_bytes(&ds, &ctx, &ssa, r), expect);
     assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), asm);
 
-    let ir = ds.print(&ctx, &ssa, false, &moremath::ThreadSingle);
-    let back = ds.parse(&ctx, &ir, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    let ir = ds.print(&ctx, &ssa, false, &crate::test_exec());
+    let back = ds.parse(&ctx, &ir, &crate::test_exec()).unwrap_or_else(|e| panic!("{e}\n{ir}"));
     assert_eq!(mc_bytes(&ds, &ctx, &back, func_body(&back)), expect);
 
     // 机器码读回：16 位的是各自的压缩 op（c.jal 与 RV64 的 c.addiw、c.flw 与 c.ld 同编码）
@@ -565,10 +565,10 @@ fn zicsr() {
     assert_eq!(mc_bytes(&ds, &ctx, &ssa, r), expect);
     assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), asm);
 
-    let ir = ds.print(&ctx, &ssa, false, &moremath::ThreadSingle);
+    let ir = ds.print(&ctx, &ssa, false, &crate::test_exec());
     assert!(ir.contains("riscv.csrrwi [csr = 768, uimm = 5] : -> !riscv.x<10>"), "{ir}");
-    let back = ds.parse(&ctx, &ir, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{e}\n{ir}"));
-    assert_eq!(ds.print(&ctx, &back, false, &moremath::ThreadSingle), ir);
+    let back = ds.parse(&ctx, &ir, &crate::test_exec()).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    assert_eq!(ds.print(&ctx, &back, false, &crate::test_exec()), ir);
     assert_eq!(mc_bytes(&ds, &ctx, &back, func_body(&back)), expect);
 
     let mut m = SsaCfg::new();
@@ -590,7 +590,7 @@ fn frm() {
     });
     assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), asm);
     let bytes = mc_bytes(&ds, &ctx, &ssa, r);
-    let ir = ds.print(&ctx, &ssa, false, &moremath::ThreadSingle);
+    let ir = ds.print(&ctx, &ssa, false, &crate::test_exec());
     for want in [
         "%0 = riscv.fadd_s %arg0, %arg1 implicit(%arg2) : !riscv.f<11>, !riscv.f<12>, !riscv.frm -> !riscv.f<10>",
         "%1:2 = riscv.csrrw %arg3 [csr = 2] : !riscv.x<10> -> !riscv.x<0>, !riscv.frm",
@@ -604,8 +604,8 @@ fn frm() {
     ] {
         assert!(ir.contains(want), "{want}\n{ir}");
     }
-    let back = ds.parse(&ctx, &ir, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{e}\n{ir}"));
-    assert_eq!(ds.print(&ctx, &back, false, &moremath::ThreadSingle), ir);
+    let back = ds.parse(&ctx, &ir, &crate::test_exec()).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    assert_eq!(ds.print(&ctx, &back, false, &crate::test_exec()), ir);
     assert_eq!(mc_bytes(&ds, &ctx, &back, func_body(&back)), bytes);
 
     let mut m = SsaCfg::new();
@@ -632,9 +632,9 @@ fn bitmanip_zicond() {
     assert_eq!(mc_bytes(&ds, &ctx, &ssa, r), expect);
     assert_eq!(ds.print_asm(&ctx, &ssa, r).unwrap(), asm);
 
-    let ir = ds.print(&ctx, &ssa, false, &moremath::ThreadSingle);
-    let back = ds.parse(&ctx, &ir, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{e}\n{ir}"));
-    assert_eq!(ds.print(&ctx, &back, false, &moremath::ThreadSingle), ir);
+    let ir = ds.print(&ctx, &ssa, false, &crate::test_exec());
+    let back = ds.parse(&ctx, &ir, &crate::test_exec()).unwrap_or_else(|e| panic!("{e}\n{ir}"));
+    assert_eq!(ds.print(&ctx, &back, false, &crate::test_exec()), ir);
 
     let mut m = SsaCfg::new();
     let mr = m.create_region();

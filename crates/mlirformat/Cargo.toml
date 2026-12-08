@@ -10,3 +10,7 @@ smallvec = { version = "1.15", features = ["union", "const_generics"] }
 mlircontext = "=0.4.1"
 mlirformat-macros = "=0.16.1"
 moremath = { version = "=0.2.4", features = ["alloc"] }
+
+[dev-dependencies]
+# 测试里用线程池 ThreadMulti
+moremath = { version = "=0.2.4", features = ["std"] }

@@ -4,7 +4,6 @@
 use mlircontext::Context;
 use mlirformat::Dialects;
 use mlirformat::dialects::{arith, builtin, func, math, ub};
-use moremath::ThreadSingle;
 
 use crate::{Canonicalize, PassCx, PassManager};
 
@@ -22,9 +21,9 @@ fn setup() -> (Context, Dialects) {
 
 fn check(src: &str, want: &str) {
     let (ctx, ds) = setup();
-    let mut ssa = ds.parse(&ctx, src, &moremath::ThreadSingle).unwrap();
-    PassManager::on("builtin.module").add(Canonicalize::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &ThreadSingle).unwrap();
-    assert_eq!(ds.print(&ctx, &ssa, false, &moremath::ThreadSingle), want);
+    let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+    PassManager::on("builtin.module").add(Canonicalize::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
+    assert_eq!(ds.print(&ctx, &ssa, false, &crate::test_exec()), want);
 }
 
 #[test]
