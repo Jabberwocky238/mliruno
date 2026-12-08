@@ -28,8 +28,9 @@ fn mapping(rw: &mut Rewriter<'_, '_>, op: OpId) -> Option<BranchMap> {
         return m.clone();
     }
     let m = {
-        let konst = |v| rw.behaviors().fold().constant_attr(rw.ctx(), rw.ssa(), v);
-        let cx = BranchCx::new(rw.ssa(), &konst, false);
+        let (ssa, fold, ctx) = (rw.ssa(), rw.behaviors().fold(), rw.ctx());
+        let konst = |v: ValueId| fold.constant_ref(ctx, ssa, ssa.value(v).defining_op()?);
+        let cx = BranchCx::new(ssa, &konst, false);
         rw.behaviors().region().operand_inputs(&cx, op).map(Rc::new)
     };
     rw.branch_map = Some((op, m.clone()));
@@ -291,7 +292,8 @@ impl<T> InlineRegionBranch<T> {
 fn single_path(rw: &Rewriter<'_, '_>, op: OpId) -> Option<Vec<Successor>> {
     let table = rw.behaviors().region();
     let ssa = rw.ssa();
-    let konst = |v| rw.behaviors().fold().constant_attr(rw.ctx(), rw.ssa(), v);
+    let (fold, ctx) = (rw.behaviors().fold(), rw.ctx());
+    let konst = |v: ValueId| fold.constant_ref(ctx, ssa, ssa.value(v).defining_op()?);
     let cx = BranchCx::new(ssa, &konst, true);
     let mut visited = HashSet::new();
     let mut path = Vec::new();

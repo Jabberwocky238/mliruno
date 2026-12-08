@@ -50,8 +50,8 @@ impl Context {
         self.ops[k] = map;
     }
 
-    /// 编号为 `kind` 的 op 是否有 trait `name`
-    #[inline]
+    /// 编号为 `kind` 的 op 是否有 trait `name`（总是内联：`name` 是常量时 [`known_bit`] 在编译期算出位号，只剩查位）
+    #[inline(always)]
     pub fn kind_has_trait(&self, kind: u32, name: &str) -> bool {
         let (Some(b), Some(map)) = (known_bit(name).or_else(|| self.bits.get(name).copied()), self.ops.get(kind as usize)) else { return false };
         let b = b as usize;
@@ -59,7 +59,7 @@ impl Context {
     }
 
     /// `op` 是否有 trait `name`（按它注册时的编号查位图；未登记的 op 没有任何 trait）
-    #[inline]
+    #[inline(always)]
     pub fn has_trait(&self, op: &Operation<'_>, name: &str) -> bool {
         op.kind().is_some_and(|k| self.kind_has_trait(k, name))
     }

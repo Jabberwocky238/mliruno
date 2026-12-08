@@ -1,5 +1,6 @@
 //! scf 方言的 region 分支（MLIR `SCF.cpp` 里各 op 的 `getSuccessorRegions` 等）
 
+use alloc::borrow::Cow;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::ops::Range;
@@ -11,8 +12,8 @@ use mlirformat::dialects::{arith, scf};
 use super::{BranchCx, Point, RegionBranch,  RegionTerminator, Successor};
 
 /// 常量 `i1` 的值（`BoolAttr`）
-fn bool_const(a: Option<mlircontext::Attribute<'static>>) -> Option<bool> {
-    let k = Const::try_from(&a?).ok()?;
+fn bool_const(a: Option<Cow<'_, Attribute<'_>>>) -> Option<bool> {
+    let k = Const::try_from(&*a?).ok()?;
     if k.elements || k.ty.int_width()?.0 != 1 {
         return None;
     }
@@ -32,7 +33,7 @@ pub(crate) fn static_trip_count(cx: &BranchCx<'_, '_>, f: &scf::For) -> Option<u
 }
 
 /// 静态迭代次数（MLIR 的 `constantTripCount`，带 `computeUbMinusLb`）；`konst` 给出常量值
-pub(crate) fn trip_count(ssa: &SsaCfg<'_>, konst: &dyn Fn(ValueId) -> Option<Attribute<'static>>, lb: Bound, ub: Bound, step: Bound, signed: bool) -> Option<u128> {
+pub(crate) fn trip_count<'c, 'a>(ssa: &SsaCfg<'a>, konst: &dyn Fn(ValueId) -> Option<Cow<'c, Attribute<'a>>>, lb: Bound, ub: Bound, step: Bound, signed: bool) -> Option<u128> {
     // 位宽与是否 index：静态界是 index
     let kind = |b: Bound| match b {
         Bound::Index(_) => (64, true),
@@ -48,7 +49,7 @@ pub(crate) fn trip_count(ssa: &SsaCfg<'_>, konst: &dyn Fn(ValueId) -> Option<Att
     let int = |b: Bound| match b {
         Bound::Index(i) => Some(i as u128 & mask),
         Bound::Value(v) => {
-            let k = Const::try_from(&konst(v)?).ok()?;
+            let k = Const::try_from(&*konst(v)?).ok()?;
             k.ty.element_type().int_width()?;
             Some(k.values.first()?.int()?.unsigned() & mask)
         }
@@ -56,21 +57,24 @@ pub(crate) fn trip_count(ssa: &SsaCfg<'_>, konst: &dyn Fn(ValueId) -> Option<Att
     if lb == ub {
         return Some(0);
     }
-    if int(lb) == Some(0) && ub == step {
+    // 每个界的常量只取一次
+    let lb_c = int(lb);
+    if lb_c == Some(0) && ub == step {
         return Some(1);
     }
     let step_c = int(step);
     if step_c == Some(0) {
         return None;
     }
-    let diff = if let Some(l) = int(lb) {
-        let u = int(ub)?;
+    let ub_c = int(ub);
+    let diff = if let Some(l) = lb_c {
+        let u = ub_c?;
         if if signed { sext(u) <= sext(l) } else { u <= l } {
             return Some(0);
         }
         u.wrapping_sub(l) & mask
     } else {
-        if int(ub).is_some() {
+        if ub_c.is_some() {
             return None;
         }
         let (Bound::Value(lb), Bound::Value(ub)) = (lb, ub) else { return None };
@@ -79,7 +83,7 @@ pub(crate) fn trip_count(ssa: &SsaCfg<'_>, konst: &dyn Fn(ValueId) -> Option<Att
         if !add.overflow_flags.contains(if signed { OverflowFlags::NSW } else { OverflowFlags::NUW }) || add.lhs != lb {
             return None;
         }
-        let k = Const::try_from(&konst(add.rhs)?).ok()?;
+        let k = Const::try_from(&*konst(add.rhs)?).ok()?;
         let d = k.values.first()?.int()?;
         let dw = d.width;
         let dm = if dw >= 128 { u128::MAX } else { (1u128 << dw) - 1 };
@@ -206,7 +210,7 @@ impl<'a> RegionBranch<'a> for scf::IndexSwitch {
             return vec![Successor::Parent];
         }
         let all = || (0..cx.ssa().op(op).regions().len()).map(Successor::Region).collect();
-        let Some(k) = cx.operand_constant(self.arg).and_then(|a| Const::try_from(&a).ok()) else {
+        let Some(k) = cx.operand_constant(self.arg).and_then(|a| Const::try_from(&*a).ok()) else {
             return all();
         };
         let Some(v) = k.values.first().and_then(|s| s.int()) else { return all() };

@@ -13,6 +13,7 @@ mod scf;
 
 pub(crate) use self::scf::{Bound, trip_count};
 
+use alloc::borrow::Cow;
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::ops::Range;
@@ -41,13 +42,14 @@ pub enum Successor {
 /// 查询去向时可用的信息
 pub struct BranchCx<'c, 'a> {
     ssa: &'c SsaCfg<'a>,
-    konst: &'c dyn Fn(ValueId) -> Option<Attribute<'static>>,
+    konst: &'c dyn Fn(ValueId) -> Option<Cow<'c, Attribute<'a>>>,
     operand_consts: bool}
 
 impl<'c, 'a> BranchCx<'c, 'a> {
     /// `operand_consts`：可以按起点（op 或终结符）操作数的常量值缩小去向（MLIR 的 `getEntrySuccessorRegions` /
     /// 终结符的 `getSuccessorRegions(operands)`）；否则只能用 op 本身的性质（MLIR 的 `getSuccessorRegions`）
-    pub(crate) fn new(ssa: &'c SsaCfg<'a>, konst: &'c dyn Fn(ValueId) -> Option<Attribute<'static>>, operand_consts: bool) -> Self {
+    /// `konst(v)`：`v` 的常量值，能借用 IR 里的属性就借用
+    pub(crate) fn new(ssa: &'c SsaCfg<'a>, konst: &'c dyn Fn(ValueId) -> Option<Cow<'c, Attribute<'a>>>, operand_consts: bool) -> Self {
         Self { ssa, konst, operand_consts }
     }
 
@@ -56,12 +58,12 @@ impl<'c, 'a> BranchCx<'c, 'a> {
     }
 
     /// `v` 由常量 op 定义时它的值（`m_Constant`；op 本身的性质，如静态迭代次数，可以随时用）
-    pub fn constant(&self, v: ValueId) -> Option<Attribute<'static>> {
+    pub fn constant(&self, v: ValueId) -> Option<Cow<'c, Attribute<'a>>> {
         (self.konst)(v)
     }
 
     /// 起点的操作数 `v` 的常量值；只在可以按操作数缩小去向时有
-    pub fn operand_constant(&self, v: ValueId) -> Option<Attribute<'static>> {
+    pub fn operand_constant(&self, v: ValueId) -> Option<Cow<'c, Attribute<'a>>> {
         if self.operand_consts { (self.konst)(v) } else { None }
     }
 }

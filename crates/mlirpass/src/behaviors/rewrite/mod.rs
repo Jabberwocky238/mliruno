@@ -30,6 +30,7 @@ mod test_scf;
 mod test_tensor;
 
 use alloc::boxed::Box;
+use core::any::Any;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -317,14 +318,16 @@ impl<'s, 'a> Rewriter<'s, 'a> {
 
     /// `old` 的使用全部改成 `new`；每个使用者算作修改
     pub fn replace_all_uses(&mut self, old: ValueId, new: ValueId) {
-        let users: Vec<OpId> = self.ssa.value(old).uses().iter().map(|u| u.op).collect();
+        // 先记下使用者（直接记进日志，不另外分配）
+        self.log.extend(self.ssa.value(old).uses().iter().map(|u| Change::Modified(u.op)));
         self.ssa.value_mut(old).replace_all_uses(new);
-        self.log.extend(users.into_iter().map(Change::Modified));
     }
 
     /// `op` 的各结果改用 `with`，再删掉 `op`
     pub fn replace(&mut self, op: OpId, with: &[ValueId]) {
-        for (old, &new) in self.ssa.op(op).results().to_vec().into_iter().zip(with) {
+        // 按位置逐个取，不复制结果列表
+        for (i, &new) in with.iter().enumerate().take(self.ssa.op(op).results().len()) {
+            let old = self.ssa.op(op).results()[i];
             self.replace_all_uses(old, new);
         }
         self.erase(op);
@@ -360,27 +363,44 @@ impl<'s, 'a> Rewriter<'s, 'a> {
     }
 }
 
-trait RuleHandler: Send + Sync {
-    fn benefit(&self) -> u16;
-    fn apply<'a>(&self, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool;
+/// 根类型为 `T` 的一条规则（去掉生命周期参数后的样子，好放进同一张列表）
+trait RootRule<T>: Send + Sync {
+    fn rewrite<'a>(&self, root: &T, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool;
 }
 
-/// 规则本身就是表项
-impl<R: for<'a> Rule<'a>> RuleHandler for R {
-    fn benefit(&self) -> u16 {
-        <R as Rule<'static>>::BENEFIT
+impl<T, R: for<'a> Rule<'a, Root = T>> RootRule<T> for R {
+    fn rewrite<'a>(&self, root: &T, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        Rule::rewrite(self, root, op, rw)
+    }
+}
+
+/// 一个根 op 上的全部规则：op 只转换成结构体一次，依次试（没匹配上的规则不改 IR，结构体一直有效）
+trait RootRules: Send + Sync {
+    fn apply<'a>(&self, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool;
+    /// 登记时取回具体类型
+    fn as_any_mut(&mut self) -> &mut dyn Any;
+}
+
+/// 根类型为 `T` 的规则，按优先级从大到小
+struct Rules<T: 'static> {
+    list: Vec<(u16, Box<dyn RootRule<T>>)>,
+}
+
+impl<T: for<'a> Op<'a> + 'static> RootRules for Rules<T> {
+    fn apply<'a>(&self, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Some(root) = rw.ssa().op(op).get::<T>() else { return false };
+        self.list.iter().any(|(_, r)| r.rewrite(&root, op, rw))
     }
 
-    fn apply<'a>(&self, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(root) = rw.ssa().op(op).get::<<R as Rule<'a>>::Root>() else { return false };
-        self.rewrite(&root, op, rw)
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
     }
 }
 
 /// 改写规则表：完整根 op 名 → 规则（按优先级从大到小）。由用到它的 pass 保存
 #[derive(Default)]
 pub struct RuleTable {
-    rules: Table<dyn RuleHandler>,
+    rules: Table<dyn RootRules>,
 }
 
 impl RuleTable {
@@ -413,11 +433,17 @@ impl RuleTable {
     }
 
     /// 登记一条规则；同优先级的排在已登记的之后
-    pub fn add<R: for<'a> Rule<'a> + 'static>(&mut self, rule: R) -> &mut Self {
-        let list = self.rules.list_mut(Typed::<<R as Rule<'static>>::Root>::name());
+    pub fn add<T: for<'a> Op<'a> + 'static, R: for<'a> Rule<'a, Root = T> + 'static>(&mut self, rule: R) -> &mut Self {
+        let groups = self.rules.list_mut(Typed::<T>::name());
+        if groups.is_empty() {
+            groups.push(Box::new(Rules::<T> { list: Vec::new() }));
+        }
+        let Some(rules) = groups[0].as_any_mut().downcast_mut::<Rules<T>>() else {
+            panic!("同一个 op 名登记了不同的根类型：{}", Typed::<T>::name());
+        };
         let b = <R as Rule<'static>>::BENEFIT;
-        let at = list.iter().position(|h| h.benefit() < b).unwrap_or(list.len());
-        list.insert(at, Box::new(rule));
+        let at = rules.list.iter().position(|h| h.0 < b).unwrap_or(rules.list.len());
+        rules.list.insert(at, (b, Box::new(rule)));
         self
     }
 
@@ -429,7 +455,7 @@ impl RuleTable {
 
     pub(crate) fn apply(&self, op: OpId, rw: &mut Rewriter<'_, '_>) -> bool {
         rw.branch_map = None;
-        let done = self.rules.all(rw.ssa().op(op).data().name()).iter().any(|h| h.apply(op, rw));
+        let done = self.rules.get(rw.ssa().op(op).data().name()).is_some_and(|h| h.apply(op, rw));
         rw.branch_map = None;
         done
     }

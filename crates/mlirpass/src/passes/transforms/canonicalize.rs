@@ -382,7 +382,6 @@ impl<'a> Driver<'_, 'a> {
     /// 用 `rs` 替换 `o` 的各个结果（常量物化在 `o` 之前），再删掉 `o`；物化不了时撤销、保留 `o`
     fn replace(&mut self, ssa: &mut SsaCfg<'a>, o: OpId, rs: Vec<Folded>) -> bool {
         let pass = self.pass;
-        let dialect = ssa.op(o).name().split('.').next().unwrap_or("").to_owned();
         let mut rw = Rewriter::new(ssa, self.ctx, self.dialects, &pass.behaviors);
         let mut with = Vec::with_capacity(rs.len());
         let mut made = Vec::new();
@@ -390,6 +389,8 @@ impl<'a> Driver<'_, 'a> {
             match r {
                 Folded::Value(v) => with.push(v),
                 Folded::Attr(a) => {
+                    // 只有要物化常量时才取方言名
+                    let dialect = rw.ssa().op(o).name().split('.').next().unwrap_or("").to_owned();
                     let ty = rw.ssa().value(rw.ssa().op(o).result(i)).ty().clone();
                     let materialized = pass.behaviors.fold().materialize(&dialect, &a, &ty).map(|(name, st)| rw.create_state(name, st, mlirformat::At::Before(o)));
                     // 物化出的必须是认得出的常量，否则它会被再次折叠、再次物化，永不停止

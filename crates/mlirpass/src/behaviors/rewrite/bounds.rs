@@ -91,8 +91,8 @@ pub(super) fn bound_value(rw: &mut Rewriter<'_, '_>, b: Bound, before: OpId) -> 
 
 /// 有符号循环的静态迭代次数
 pub(super) fn trips(rw: &Rewriter<'_, '_>, lb: Bound, ub: Bound, step: Bound) -> Option<u128> {
-    let konst = |v: ValueId| rw.behaviors().fold().constant_attr(rw.ctx(), rw.ssa(), v);
-    trip_count(rw.ssa(), &konst, lb, ub, step, true)
+    let (ssa, fold, ctx) = (rw.ssa(), rw.behaviors().fold(), rw.ctx());
+    trip_count(ssa, &|v| fold.constant_ref(ctx, ssa, ssa.value(v).defining_op()?), lb, ub, step, true)
 }
 
 /// 有秩 tensor 类型的形状（动态维为 [`DYNAMIC`]）

@@ -15,6 +15,7 @@
 //! 改写（同上游 `rewrite`）：按块（先外后内）逐个 op，常量结果换成物化出的常量（放在最近的隔离 op 入口块开头，
 //! 同方言、同值、同类型的只做一个；后做的放在前面），结果全换掉且可以删的 op 删掉；块参数同样换。不删死块。
 
+use alloc::borrow::Cow;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -296,7 +297,7 @@ impl<'s, 'a> Solver<'s, 'a> {
     /// 带 region 的 op
     fn visit_region_op(&mut self, o: OpId) {
         let ssa = self.ssa;
-        let konst = |v| self.konst(v);
+        let konst = |v| self.konst(v).map(Cow::Owned);
         let succs = match self.b.region().successors(&BranchCx::new(ssa, &konst, true), o, Point::Parent) {
             Some(s) => s,
             None => {
@@ -324,7 +325,7 @@ impl<'s, 'a> Solver<'s, 'a> {
             return;
         }
         let ssa = self.ssa;
-        let konst = |v| self.konst(v);
+        let konst = |v| self.konst(v).map(Cow::Owned);
         let Some(succs) = self.b.region().successors(&BranchCx::new(ssa, &konst, true), parent, Point::Terminator(t)) else { return };
         for to in succs {
             self.flow(parent, Point::Terminator(t), to);

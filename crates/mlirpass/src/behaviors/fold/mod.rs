@@ -250,6 +250,7 @@ impl FoldTable {
         t.materialize_with::<dialects::index::BoolConstantOp>("index");
         t.materialize_with::<dialects::index::ConstantOp>("index");
         t.add::<dialects::llvm::ConstantOp>();
+        t.add::<dialects::llvm::ExtractValueOp>();
         t.materialize_with::<dialects::llvm::ConstantOp>("llvm");
         t.add::<dialects::math::AbsF>().add::<dialects::math::AbsIOp>().add::<dialects::math::AcosOp>().add::<dialects::math::AcoshOp>();
         t.add::<dialects::math::AsinOp>().add::<dialects::math::AsinhOp>().add::<dialects::math::Atan2Op>().add::<dialects::math::AtanOp>();
@@ -410,7 +411,20 @@ fn commutative(table: &FoldTable, ctx: &Context, ssa: &mut SsaCfg<'_>, op: OpId)
     if !ctx.has_trait(ssa.op(op).data(), Traits::IS_COMMUTATIVE) {
         return false;
     }
-    // 常量操作数已经都在最后（多数情况）：不分配，直接返回
+    // 先只看定义 op 有没有 `ConstantLike`（不是的一定不是常量，只查位）：这样的操作数至多一个且在最后时，
+    // 不管它算不算常量顺序都不用动（多数情况），不分配，直接返回
+    let maybe = |v: ValueId| ssa.value(v).defining_op().is_some_and(|d| ctx.has_trait(ssa.op(d).data(), Traits::CONSTANT_LIKE));
+    let (mut seen, mut count) = (false, 0usize);
+    if ssa.op(op).operands().iter().all(|&v| {
+        let c = maybe(v);
+        seen |= c;
+        count += usize::from(c);
+        c || !seen
+    }) && count <= 1
+    {
+        return false;
+    }
+    // 常量操作数已经都在最后：不分配，直接返回
     let konst = |v: ValueId| ssa.value(v).defining_op().is_some_and(|d| table.constant_ref(ctx, ssa, d).is_some());
     let mut seen = false;
     if ssa.op(op).operands().iter().all(|&v| {
