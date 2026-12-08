@@ -3,7 +3,7 @@
 //! - 初值是属性 `value`：`dense<..> : tensor<..>` 按元素编码；标量的整数、浮点、布尔，与字符串（`\XX` 转义）照类型编码。
 //! - 初值在 initializer region 里：从 `llvm.return` 的值往回算，认 `llvm.mlir.constant`（`dense`）、
 //!   `llvm.mlir.addressof`（成为数据里的地址）、`llvm.mlir.undef` / `llvm.mlir.zero`（零）与
-//!   `llvm.insertvalue`（按 packed 结构体 / 数组的字段偏移放进去）。
+//!   `llvm.inttoptr`（整数按指针宽）与 `llvm.insertvalue`（按结构体 / 数组的字段偏移放进去；结构体不是 packed 时字段按自然对齐）。
 //! - 都没有：外部声明。
 //! - `constant` 放只读节；`internal` / `private` 链接为局部符号；对齐取 `alignment`，否则 1。
 
@@ -160,11 +160,23 @@ fn eval(ssa: &SsaCfg<'_>, v: ValueId, ty: &str, at: u64, bytes: &mut [u8], reloc
             let (off, field) = field_at(ty, &pos, layout).ok_or_else(|| format!("{ty} 里找不到字段 {pos:?}"))?;
             eval(ssa, ins.value, &field, at + off, bytes, relocs, layout)
         }
+        // 整数当地址：就是那个整数，按指针宽编码
+        "llvm.inttoptr" => {
+            let x = ssa.op(op).operand(0);
+            let int = ssa.value(x).ty().to_string();
+            let int = int.strip_prefix("!llvm.").unwrap_or(&int);
+            let n = size_of(int, layout).ok_or_else(|| format!("不支持的类型 {int}"))? as usize;
+            let w = layout.ptr_bytes as usize;
+            let mut tmp = vec![0u8; n.max(w)];
+            eval(ssa, x, int, 0, &mut tmp, relocs, layout)?;
+            bytes.get_mut(at as usize..at as usize + w).ok_or("常量越界")?.copy_from_slice(&tmp[..w]);
+            Ok(())
+        }
         other => Err(format!("initializer 里不认识 {other}")),
     }
 }
 
-/// llvm 类型（文字）的字节数：整数、浮点、指针、数组、packed 结构体。嵌在别的 llvm 类型里的类型不带 `!llvm.`
+/// llvm 类型（文字）的字节数：整数、浮点、指针、数组、结构体（有名字的也认；不是 packed 时按自然对齐补齐）。嵌在别的 llvm 类型里的类型不带 `!llvm.`
 /// 前缀（`!llvm.array<4 x array<5 x i16>>`），两种写法都认
 fn size_of(ty: &str, layout: &Layout) -> Option<u64> {
     let ty = ty.trim();
@@ -181,8 +193,31 @@ fn size_of(ty: &str, layout: &Layout) -> Option<u64> {
     if let Some((n, elem)) = array(ty) {
         return Some(n * size_of(elem, layout)?);
     }
-    let fields = packed(ty)?;
-    fields.iter().map(|f| size_of(f, layout)).sum()
+    let (packed, fields) = structure(ty)?;
+    let mut off = 0u64;
+    for f in &fields {
+        off = off.next_multiple_of(if packed { 1 } else { align_of(f, layout)? }) + size_of(f, layout)?;
+    }
+    Some(off.next_multiple_of(if packed { 1 } else { align_of(ty, layout)? }))
+}
+
+/// llvm 类型的对齐（同 LLVM 的 RISC-V 数据布局：整数、浮点按自身大小取 2 的幂，最多 16；指针按指针宽）
+fn align_of(ty: &str, layout: &Layout) -> Option<u64> {
+    let ty = ty.trim();
+    let bare = ty.strip_prefix("!llvm.").unwrap_or(ty);
+    if bare == "ptr" || bare.starts_with("ptr<") {
+        return Some(u64::from(layout.ptr_bytes));
+    }
+    if let Some((_, elem)) = array(ty) {
+        return align_of(elem, layout);
+    }
+    if let Some((packed, fields)) = structure(ty) {
+        if packed {
+            return Some(1);
+        }
+        return fields.iter().map(|f| align_of(f, layout)).try_fold(1, |a, b| Some(a.max(b?)));
+    }
+    Some(size_of(ty, layout)?.next_power_of_two().min(16))
 }
 
 /// `!llvm.array<N x T>` → (N, T)
@@ -193,10 +228,16 @@ fn array(ty: &str) -> Option<(u64, &str)> {
     Some((n.trim().parse().ok()?, elem.trim()))
 }
 
-/// `!llvm.struct<packed (A, B, ..)>` → 各字段（只认 packed：字段间没有填充）
-fn packed(ty: &str) -> Option<Vec<&str>> {
+/// `!llvm.struct<["名字", ][packed ](A, B, ..)>` → （是否 packed，各字段）
+fn structure(ty: &str) -> Option<(bool, Vec<&str>)> {
     let ty = ty.trim();
-    let body = ty.strip_prefix("!llvm.").unwrap_or(ty).strip_prefix("struct<packed (")?.strip_suffix(")>")?;
+    let mut body = ty.strip_prefix("!llvm.").unwrap_or(ty).strip_prefix("struct<")?.strip_suffix('>')?.trim_start();
+    // 有名字的结构体
+    if let Some(rest) = body.strip_prefix('"') {
+        body = rest[rest.find('"')? + 1..].trim_start().strip_prefix(',')?.trim_start();
+    }
+    let packed = body.starts_with("packed");
+    let body = body.strip_prefix("packed").unwrap_or(body).trim_start().strip_prefix('(')?.strip_suffix(')')?;
     let mut out = Vec::new();
     let (mut depth, mut start) = (0i32, 0usize);
     for (i, c) in body.char_indices() {
@@ -213,7 +254,7 @@ fn packed(ty: &str) -> Option<Vec<&str>> {
     if !body.trim().is_empty() {
         out.push(body[start..].trim());
     }
-    Some(out)
+    Some((packed, out))
 }
 
 /// 聚合类型 `ty` 里按 `pos` 走到的字段：（偏移，字段类型）
@@ -226,11 +267,18 @@ fn field_at(ty: &str, pos: &[i64], layout: &Layout) -> Option<(u64, String)> {
             off += p as u64 * size_of(elem, layout)?;
             String::from(elem)
         } else {
-            let fields = packed(&ty)?;
-            for f in &fields[..p] {
-                off += size_of(f, layout)?;
+            let (packed, fields) = structure(&ty)?;
+            let field = *fields.get(p)?;
+            let mut at = 0u64;
+            for (i, f) in fields.iter().enumerate() {
+                at = at.next_multiple_of(if packed { 1 } else { align_of(f, layout)? });
+                if i == p {
+                    break;
+                }
+                at += size_of(f, layout)?;
             }
-            String::from(*fields.get(p)?)
+            off += at;
+            String::from(field)
         };
         ty = next;
     }

@@ -101,8 +101,8 @@ impl LlvmToRiscv {
         let xlen = cc.xlen;
         let mut rules = RuleTable::new();
         int::register(&mut rules, xlen);
-        overflow::register(&mut rules, xlen);
-        intr::register(&mut rules, xlen);
+        overflow::register(&mut rules, cc);
+        intr::register(&mut rules, cc);
         wide::register(&mut rules, cc);
         mem::register(&mut rules, xlen);
         ctrl::register(&mut rules, cc);

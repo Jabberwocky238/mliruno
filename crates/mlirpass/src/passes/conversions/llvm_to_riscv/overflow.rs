@@ -7,14 +7,21 @@
 //! - 有符号加 / 减：`(和 < a) != (b < 0)` / `(差 < a) != (0 < b)`；
 //! - 乘：高半（`mulhu` / `mulh`）不是 0 / 不是低半的符号位。
 //!
-//! 两倍 XLEN 宽的不做。
+//! 两倍 XLEN 宽的有符号乘同 llc 调 compiler-rt 的 `__mulodi4` / `__muloti4`（溢出标志经帧里的一个 `int` 槽传回）；
+//! 其余两倍 XLEN 宽的不做。
 
 use mlircontext::{OpId, ValueId};
 use mlirformat::dialects::llvm;
 use mlirformat::dialects::riscv;
 
+use alloc::format;
+use alloc::vec;
+
 use super::super::Cast;
-use super::emit::{Class, Emit};
+use super::abi::Conv;
+use super::ctrl::call;
+use super::emit::{Class, Emit, wide};
+use super::mem::frame_object;
 use crate::{Rewriter, Rule, RuleTable};
 
 /// 运算
@@ -117,6 +124,51 @@ fn with_overflow(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, k: Ovf, lhs: Va
     true
 }
 
+/// 两倍 XLEN 宽的有符号乘：`__mulo{di,ti}4(a, b, &flag)`
+struct SMulWide {
+    cc: Conv,
+}
+
+impl<'a> Rule<'a> for SMulWide {
+    type Root = llvm::SMulWithOverflowOp;
+
+    fn rewrite(&self, r: &llvm::SMulWithOverflowOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let xlen = self.cc.xlen;
+        let ty = rw.ssa().value(r.operand0).ty().clone();
+        if wide(&ty, xlen).is_none() {
+            return false;
+        }
+        let res = rw.ssa().op(op).result(0);
+        let users: alloc::vec::Vec<OpId> = rw.ssa().value(res).uses().iter().map(|u| u.op).collect();
+        if !users.iter().all(|&u| rw.ssa().op(u).is::<llvm::ExtractValueOp>()) {
+            return false;
+        }
+        let slot = {
+            let mut e = Emit::with_xlen(rw, op, xlen);
+            let mut off = 0;
+            frame_object(&mut e, &mut off, 4, 4)
+        };
+        let name = format!("__mulo{}i4", if xlen == super::emit::RV32 { "d" } else { "t" });
+        let Some(v) = call(rw, op, self.cc, Ok(name), &[r.operand0, r.operand1, slot], usize::MAX, &[vec![Class::X(xlen), Class::X(xlen)]]) else { return false };
+        let flag = {
+            let mut e = Emit::with_xlen(rw, op, xlen);
+            e.v(&riscv::Lw { rs1: slot, offset: riscv::Lo12::Imm(0), rd: riscv::Gpr::default() })
+        };
+        for u in users {
+            let Some(x) = rw.ssa().op(u).get::<llvm::ExtractValueOp>() else { continue };
+            match x.position.dense_values().as_deref() {
+                Some([0]) => Cast::replace_many(rw, u, &v),
+                Some([1]) => Cast::replace(rw, u, &[flag]),
+                _ => {}
+            }
+        }
+        if !rw.ssa().value(res).has_uses() {
+            rw.erase(op);
+        }
+        true
+    }
+}
+
 /// llvm.intr.sadd.with.overflow
 struct SAdd {
     xlen: u32,
@@ -196,6 +248,8 @@ impl<'a> Rule<'a> for UMul {
 }
 
 /// 登记本文件的规则
-pub(super) fn register(t: &mut RuleTable, xlen: u32) {
+pub(super) fn register(t: &mut RuleTable, cc: Conv) {
+    let xlen = cc.xlen;
+    t.add(SMulWide { cc });
     t.add(SAdd { xlen }).add(UAdd { xlen }).add(SSub { xlen }).add(USub { xlen }).add(SMul { xlen }).add(UMul { xlen });
 }

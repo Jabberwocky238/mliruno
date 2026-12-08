@@ -45,7 +45,13 @@ fn pass_args(e: &mut Emit<'_, '_, '_>, vs: &[ValueId]) -> Option<Vec<ValueId>> {
     let mut out = Vec::with_capacity(vs.len());
     let mut his = Vec::new();
     for &v in vs {
-        let p = e.parts(v)?;
+        let mut p = e.parts(v)?;
+        // 物理寄存器里的（`x0` 当 0 用）先拷进虚拟寄存器：块参数只收可分配的值
+        for x in &mut p {
+            if Gpr::try_from(e.rw.ssa().value(*x).ty()).is_ok_and(|g| g.num.is_some()) {
+                *x = e.mv_to(*x, Gpr::default());
+            }
+        }
         out.push(p[0]);
         his.extend_from_slice(&p[1..]);
     }

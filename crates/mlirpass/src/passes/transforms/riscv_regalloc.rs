@@ -9,7 +9,7 @@
 //! - 保留不分配：`x0`、`sp`、`gp`、`tp`、`t3`（`auipc`）、`t6`（大偏移地址），有帧对象时的 `s0`。
 //! - 拷贝是 `addi rd, rs, 0` / `fsgnj.d`；调用是 `call` / `jalr`，返回是 `jr`；跳转经 `j` / `fallthrough` / `bcond`（落空是第 1 个后继）。
 //!
-//! 偏移放不进 12 位时，用 `t6` 现算地址。
+//! 偏移放不进 12 位时，用 `t6` 现算地址。分配之后，目标可能超出 ±4 KiB 的条件跳转改成反着跳过一条 `j`（[`relax_branches`]）。
 //!
 //! 两个可选项（缺省都关，给 docc 这类常量多、几乎不用浮点的代码）：
 //! - [`RiscvRegAlloc::fpr_spill`]：整数溢出槽放进函数没用到的浮点寄存器（`fmv.w.x` / `fmv.x.w`，RV64 为 `.d`），
@@ -80,7 +80,45 @@ impl Pass for RiscvRegAlloc {
         if !self.pool.is_empty() {
             riscv_pool::run(ssa, cx.dialects(), op, &self.pool, self.rv32).map_err(|e| PassError::new(self.name(), e))?;
         }
-        regalloc::run(ssa, cx.dialects(), op, &Riscv::new(self.rv32, self.fpr_spill)).map_err(|e| PassError::new(self.name(), e))
+        regalloc::run(ssa, cx.dialects(), op, &Riscv::new(self.rv32, self.fpr_spill)).map_err(|e| PassError::new(self.name(), e))?;
+        relax_branches(ssa, cx.dialects(), op);
+        Ok(())
+    }
+}
+
+/// 每条 op 至多几个字节（`call` 是 `auipc` + `jalr`）：估块的位置只要上界
+const OP_BYTES: i64 = 8;
+/// 条件跳转的位移范围 ±4 KiB
+const BRANCH_RANGE: i64 = 4096;
+
+/// 条件跳转的目标可能超出 ±4 KiB 时改成反着跳过一块、那块里 `j` 到目标（±1 MiB）：块的位置按每条 op
+/// [`OP_BYTES`] 估上界，改一条就重新估，直到都放得下
+fn relax_branches(ssa: &mut SsaCfg<'_>, dialects: &mlirformat::Dialects, op: OpId) {
+    let funcs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).name() == "func.func").collect();
+    for f in funcs {
+        let region = ssa.op(f).region(0);
+        loop {
+            let blocks = ssa.region(region).blocks().to_vec();
+            let mut start = alloc::collections::BTreeMap::new();
+            let mut at = 0i64;
+            for &b in &blocks {
+                start.insert(b, at);
+                at += OP_BYTES * ssa.block(b).ops().count() as i64;
+            }
+            let far = blocks.iter().enumerate().find_map(|(i, &b)| {
+                let t = ssa.block(b).ops().last()?;
+                let bc = ssa.op(t).get::<riscv::Bcond>()?;
+                let here = start[&b] + OP_BYTES * (ssa.block(b).ops().count() as i64 - 1);
+                ((start[&bc.dest] - here).abs() >= BRANCH_RANGE - OP_BYTES).then_some((i, t, bc))
+            });
+            let Some((i, t, bc)) = far else { break };
+            let hop = ssa.region_mut(region).insert_block(i + 1);
+            let mut cx = Cx::new(ssa, dialects);
+            cx.put(&mut Cursor { at: At::End(hop) }, &riscv::J { dest: bc.dest, dest_args: Vec::new() });
+            let flipped = riscv::Bcond { cond: bc.cond ^ 1, dest: bc.fall, dest_args: bc.fall_args.clone(), fall: hop, fall_args: Vec::new(), ..bc };
+            // 同一个 op 换属性与后继，不会失败
+            let _ = ssa.op_mut(t).update(&flipped);
+        }
     }
 }
 

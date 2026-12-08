@@ -234,6 +234,14 @@ impl Object {
         SymbolId(self.symbols.len() - 1)
     }
 
+    /// 把 `name` 定义成已定义的符号 `target` 的别名（同一节、同一位置、同样大小与种类）；`target` 还没定义为 `false`
+    pub(crate) fn alias(&mut self, name: &str, target: &str, binding: Binding) -> bool {
+        let Some(t) = self.find(target).map(|id| self.symbols[id.0].clone()) else { return false };
+        let Some(s) = t.section else { return false };
+        self.define(name, s, t.value, t.size, binding, t.kind);
+        true
+    }
+
     fn find(&self, name: &str) -> Option<SymbolId> {
         self.symbols.iter().position(|s| s.name == name).map(SymbolId)
     }

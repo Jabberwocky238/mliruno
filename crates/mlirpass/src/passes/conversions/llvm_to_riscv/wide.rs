@@ -298,6 +298,49 @@ fn shift_var(e: &mut Emit<'_, '_, '_>, k: Shift, a0: ValueId, a1: ValueId, s: Va
     }
 }
 
+/// 两倍 XLEN 宽的漏斗移位（`left` 为 fshl）：移位量取模 2·XLEN，另一边多移一位再移余下的，免得移 2·XLEN 位
+pub(in super::super) fn funnel(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, left: bool, a: ValueId, b: ValueId, c: ValueId) -> bool {
+    if !is_wide(rw, op, xlen) {
+        return false;
+    }
+    let mut e = Emit::with_xlen(rw, op, xlen);
+    let (Some((a0, a1)), Some((b0, b1))) = (e.pair(a), e.pair(b)) else { return false };
+    let w = 2 * xlen;
+    let (x, y) = match e.const_wide(c) {
+        Some(n) => {
+            let n = (n.rem_euclid(i128::from(w))) as u32;
+            if n == 0 {
+                let p = if left { (a0, a1) } else { (b0, b1) };
+                e.replace_pair(op, p.0, p.1);
+                return true;
+            }
+            if left {
+                (shift_const(&mut e, Shift::Shl, a0, a1, n), shift_const(&mut e, Shift::LShr, b0, b1, w - n))
+            } else {
+                (shift_const(&mut e, Shift::Shl, a0, a1, w - n), shift_const(&mut e, Shift::LShr, b0, b1, n))
+            }
+        }
+        None => {
+            let Some((c0, _)) = e.pair(c) else { return false };
+            let s = e.andi(c0, i64::from(w - 1));
+            let t = e.xori(s, i64::from(w - 1));
+            if left {
+                let x = shift_var(&mut e, Shift::Shl, a0, a1, s);
+                let (p0, p1) = shift_const(&mut e, Shift::LShr, b0, b1, 1);
+                (x, shift_var(&mut e, Shift::LShr, p0, p1, t))
+            } else {
+                let (p0, p1) = shift_const(&mut e, Shift::Shl, a0, a1, 1);
+                let x = shift_var(&mut e, Shift::Shl, p0, p1, t);
+                (x, shift_var(&mut e, Shift::LShr, b0, b1, s))
+            }
+        }
+    };
+    let lo = e.or(x.0, y.0);
+    let hi = e.or(x.1, y.1);
+    e.replace_pair(op, lo, hi);
+    true
+}
+
 /// llvm.shl
 struct Shl {
     xlen: u32,

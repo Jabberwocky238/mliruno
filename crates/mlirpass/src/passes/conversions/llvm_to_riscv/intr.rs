@@ -4,15 +4,24 @@
 //! - `abs`：`(x ^ s) - s`，`s` 为符号位铺满；两倍 XLEN 宽的按一对减。
 //! - `ctpop`：SWAR（两位、四位、字节一组相加，再乘 `0x0101…` 取最高字节）；`ctlz`：把最高的 1 往右铺满后数 0；
 //!   `cttz`：`(x & -x) - 1` 的 1 的个数（窄的先在第 N 位放一个 1，0 时得 N）。两倍 XLEN 宽的：两半各算、按高 / 低半是不是 0 拼起来。
-//! - `bswap`：逐字节移位、屏蔽、或起来；两倍 XLEN 宽的：两半各换、再对调。
-//! - `fshl` / `fshr`（不超过 XLEN 宽）：两次移位或起来，移位量取模 N（为 0 时不移另一边，不出现移 N 位）。
+//! - `bswap`：逐字节移位、屏蔽、或起来；两倍 XLEN 宽的：两半各换、再对调。`bitreverse`：一位、两位、四位一组对调再 `bswap`。
+//! - `ptrmask`：`and`。
+//! - `fshl` / `fshr`：两次移位或起来，移位量取模 N（另一边先多移一位，不出现移 N 位）；两倍 XLEN 宽的见 `wide.rs`。
 //! - `fabs` / `copysign`：`fsgnjx` / `fsgnj`；`fmuladd` / `fma`：`fmadd`（同 llc，`fmuladd` 融合）。
+//! - `memset` / `memcpy` / `memmove`（含 `.inline`）：调 C 库的同名函数（长度是两倍 XLEN 宽的整数时取低半：`size_t` 与 XLEN 等宽）。
 
 use mlircontext::{OpId, Type, ValueId};
 use mlirformat::dialects::llvm;
 use mlirformat::dialects::riscv;
 
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use mlircontext::Attribute;
+
 use super::super::Cast;
+use super::abi::Conv;
+use super::ctrl::call;
 use super::emit::{Class, Emit, wide};
 use crate::{Rewriter, Rule, RuleTable};
 
@@ -85,6 +94,27 @@ fn bswap(e: &mut Emit<'_, '_, '_>, a: ValueId, w: u32) -> ValueId {
     }
     let r = out.unwrap_or(a);
     if w < e.xlen() { e.sext(r, w) } else { r }
+}
+
+/// 全 XLEN 宽的值 `x` 的位逆序：一位、两位、四位一组对调，再逆序字节
+fn bitrev(e: &mut Emit<'_, '_, '_>, mut x: ValueId) -> ValueId {
+    let xlen = e.xlen();
+    let rep = |b: u64| -> i64 {
+        let mut v = 0u64;
+        for i in 0..xlen / 8 {
+            v |= b << (8 * i);
+        }
+        v as i64
+    };
+    for (sh, m) in [(1u8, 0x55u64), (2, 0x33), (4, 0x0f)] {
+        let m = e.li(rep(m));
+        let a = e.srli(x, sh);
+        let a = e.and(a, m);
+        let b = e.and(x, m);
+        let b = e.slli(b, sh);
+        x = e.or(a, b);
+    }
+    bswap(e, x, xlen)
 }
 
 /// 把 `op` 换成单个值 `v`
@@ -290,8 +320,57 @@ impl<'a> Rule<'a> for Bswap {
     }
 }
 
+/// llvm.intr.bitreverse：整个 XLEN 逆序后右移掉多出来的位；两倍 XLEN 宽的两半各逆序再对调
+struct BitReverse {
+    xlen: u32,
+}
+
+impl<'a> Rule<'a> for BitReverse {
+    type Root = llvm::BitReverseOp;
+
+    fn rewrite(&self, r: &llvm::BitReverseOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let xlen = self.xlen;
+        let mut e = Emit::with_xlen(rw, op, xlen);
+        if wide(&r.res, xlen).is_some() {
+            let Some((lo, hi)) = e.pair(r.in_) else { return false };
+            let (a, b) = (bitrev(&mut e, hi), bitrev(&mut e, lo));
+            e.replace_pair(op, a, b);
+            return true;
+        }
+        let Some(w) = narrow(&r.res, xlen) else { return false };
+        let Some(a) = e.get(r.in_) else { return false };
+        let x = bitrev(&mut e, a);
+        let v = if w < xlen {
+            let t = e.srli(x, (xlen - w) as u8);
+            e.sext(t, w)
+        } else {
+            x
+        };
+        done(&mut e, op, v)
+    }
+}
+
+/// llvm.intr.ptrmask：`and`
+struct PtrMask {
+    xlen: u32,
+}
+
+impl<'a> Rule<'a> for PtrMask {
+    type Root = llvm::PtrMaskOp;
+
+    fn rewrite(&self, r: &llvm::PtrMaskOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let mut e = Emit::with_xlen(rw, op, self.xlen);
+        let (Some(p), Some(m)) = (e.get(r.ptr), e.get(r.mask)) else { return false };
+        let v = e.and(p, m);
+        done(&mut e, op, v)
+    }
+}
+
 /// 漏斗移位：`left` 为 fshl
 fn funnel(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, left: bool, a: ValueId, b: ValueId, c: ValueId, res: &Type<'_>) -> bool {
+    if wide(res, xlen).is_some() {
+        return super::wide::funnel(rw, op, xlen, left, a, b, c);
+    }
     let Some(w) = narrow(res, xlen) else { return false };
     let mut e = Emit::with_xlen(rw, op, xlen);
     let (Some(a), Some(b), Some(c)) = (e.get(a), e.get(b), e.get(c)) else { return false };
@@ -422,8 +501,105 @@ impl<'a> Rule<'a> for Fma {
     }
 }
 
+/// 调 C 库的 `name(dst, x, len)`（`len` 为 `None` 时用常量 `fixed`）；结果不要
+fn libc(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv, name: &str, dst: ValueId, x: ValueId, len: Result<ValueId, &Attribute<'_>>) -> bool {
+    let len = {
+        let mut e = Emit::with_xlen(rw, op, cc.xlen);
+        match len {
+            Ok(v) if wide(rw_ty(e.rw, v), cc.xlen).is_some() => match e.pair(v) {
+                Some((lo, _)) => lo,
+                None => return false,
+            },
+            Ok(v) => v,
+            Err(Attribute::Int { lit, .. }) => match super::super::llvm_lower::parse_int(lit) {
+                Some(n) => e.li(n),
+                None => return false,
+            },
+            Err(_) => return false,
+        }
+    };
+    let args: Vec<ValueId> = alloc::vec![dst, x, len];
+    if call(rw, op, cc, Ok(String::from(name)), &args, usize::MAX, &[]).is_none() {
+        return false;
+    }
+    rw.erase(op);
+    true
+}
+
+/// 值 `v` 的类型
+fn rw_ty<'r>(rw: &'r Rewriter<'_, '_>, v: ValueId) -> &'r Type<'r> {
+    rw.ssa().value(v).ty()
+}
+
+/// llvm.intr.memset
+struct Memset {
+    cc: Conv,
+}
+
+impl<'a> Rule<'a> for Memset {
+    type Root = llvm::MemsetOp;
+
+    fn rewrite(&self, r: &llvm::MemsetOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        libc(rw, op, self.cc, "memset", r.dst, r.val, Ok(r.len))
+    }
+}
+
+/// llvm.intr.memset.inline
+struct MemsetInline {
+    cc: Conv,
+}
+
+impl<'a> Rule<'a> for MemsetInline {
+    type Root = llvm::MemsetInlineOp;
+
+    fn rewrite(&self, r: &llvm::MemsetInlineOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        libc(rw, op, self.cc, "memset", r.dst, r.val, Err(&r.len))
+    }
+}
+
+/// llvm.intr.memcpy
+struct Memcpy {
+    cc: Conv,
+}
+
+impl<'a> Rule<'a> for Memcpy {
+    type Root = llvm::MemcpyOp;
+
+    fn rewrite(&self, r: &llvm::MemcpyOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        libc(rw, op, self.cc, "memcpy", r.dst, r.src, Ok(r.len))
+    }
+}
+
+/// llvm.intr.memcpy.inline
+struct MemcpyInline {
+    cc: Conv,
+}
+
+impl<'a> Rule<'a> for MemcpyInline {
+    type Root = llvm::MemcpyInlineOp;
+
+    fn rewrite(&self, r: &llvm::MemcpyInlineOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        libc(rw, op, self.cc, "memcpy", r.dst, r.src, Err(&r.len))
+    }
+}
+
+/// llvm.intr.memmove
+struct Memmove {
+    cc: Conv,
+}
+
+impl<'a> Rule<'a> for Memmove {
+    type Root = llvm::MemmoveOp;
+
+    fn rewrite(&self, r: &llvm::MemmoveOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        libc(rw, op, self.cc, "memmove", r.dst, r.src, Ok(r.len))
+    }
+}
+
 /// 登记本文件的规则
-pub(super) fn register(t: &mut RuleTable, xlen: u32) {
-    t.add(LifetimeStart).add(LifetimeEnd).add(Freeze { xlen }).add(Abs { xlen }).add(CtPop { xlen }).add(Ctlz { xlen }).add(Cttz { xlen }).add(Bswap { xlen });
+pub(super) fn register(t: &mut RuleTable, cc: Conv) {
+    let xlen = cc.xlen;
+    t.add(Memset { cc }).add(MemsetInline { cc }).add(Memcpy { cc }).add(MemcpyInline { cc }).add(Memmove { cc });
+    t.add(LifetimeStart).add(LifetimeEnd).add(Freeze { xlen }).add(Abs { xlen }).add(CtPop { xlen }).add(Ctlz { xlen }).add(Cttz { xlen }).add(Bswap { xlen }).add(BitReverse { xlen }).add(PtrMask { xlen });
     t.add(Fshl { xlen }).add(Fshr { xlen }).add(FAbs { xlen }).add(CopySign { xlen }).add(FMulAdd { xlen }).add(Fma { xlen });
 }

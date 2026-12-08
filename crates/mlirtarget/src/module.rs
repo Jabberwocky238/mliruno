@@ -12,6 +12,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{BlockId, Context};
 use mlirformat::dialects::func::FuncOp;
+use mlirformat::dialects::llvm::{AddressOfOp, AliasOp, GlobalOp};
 use mlirformat::{Dialects, Linkage, SsaCfg, Symbol, Target};
 use moremath::Executor;
 
@@ -108,6 +109,8 @@ impl ObjectBuilder {
     ) -> Result<(), TargetError> {
         let Input { ssa, body, .. } = input;
         let mut funcs = Vec::new();
+        // 别名：（名字，指向的符号，绑定），都放好之后再定义
+        let mut aliases = Vec::new();
         // 模块里的 op；嵌套的 `builtin.module` 展开，模块级的元数据（`llvm.module_flags` 等）不出东西
         let mut ops = Vec::new();
         let mut stack = alloc::vec![body];
@@ -116,6 +119,8 @@ impl ObjectBuilder {
                 match &**ssa.op(op).data().name() {
                     "builtin.module" => stack.extend(ssa.op(op).regions().iter().flat_map(|&r| ssa.region(r).blocks().iter().copied())),
                     "llvm.module_flags" | "llvm.mlir.ident" | "llvm.linker_options" => {}
+                    // `llvm.metadata` 节里的全局（`llvm.used`、`llvm.compiler.used`）只给 LLVM 自己看，不出东西
+                    "llvm.mlir.global" if ssa.op(op).get::<GlobalOp>().is_some_and(|g| matches!(&g.section, Some(mlircontext::Attribute::Str { lit, .. }) if &**lit == "llvm.metadata")) => {}
                     _ => ops.push(op),
                 }
             }
@@ -129,6 +134,8 @@ impl ObjectBuilder {
                 }
             } else if let Some(g) = self.data.global(ssa, op, layout) {
                 global(g?, obj, layout);
+            } else if let Some(a) = ssa.op(op).get::<AliasOp>() {
+                aliases.push((String::from(a.name()), alias_target(ssa, &a).ok_or_else(|| TargetError::new(format!("llvm.mlir.alias @{}：初值不是一个符号的地址", a.name())))?, Binding::of(a.linkage())));
             } else {
                 return Err(TargetError::new(format!("目标文件：不认识模块里的 op {}", ssa.op(op).data().name())));
             }
@@ -143,8 +150,27 @@ impl ObjectBuilder {
                 first_err = Some(e);
             }
         });
-        first_err.map_or(Ok(()), Err)
+        if let Some(e) = first_err {
+            return Err(e);
+        }
+        for (name, target, binding) in aliases {
+            if !obj.alias(&name, &target, binding) {
+                return Err(TargetError::new(format!("llvm.mlir.alias @{name}：指向的 @{target} 不在本模块里")));
+            }
+        }
+        Ok(())
     }
+}
+
+/// 别名指向的符号：initializer 里返回的 `llvm.mlir.addressof`
+fn alias_target(ssa: &SsaCfg<'_>, a: &AliasOp) -> Option<String> {
+    let &entry = ssa.region(a.initializer).blocks().first()?;
+    ssa.block(entry).ops().find_map(|o| {
+        let x = ssa.op(o).get::<AddressOfOp>()?;
+        let mlircontext::Attribute::SymbolRef(path) = &x.global_name else { return None };
+        let s = path.last()?;
+        Some(String::from(s.strip_prefix('"').and_then(|t| t.strip_suffix('"')).unwrap_or(s)))
+    })
 }
 
 /// 编码一个函数（在任务里跑）
