@@ -236,8 +236,8 @@ pub use xor_rr::XorRr;
 #[derive(Debug)]
 pub struct X86 {
     ops: OpTable,
-    /// 机器模式（[`Dialect::mode`]）：0 为 64 位，[`sdm::MODE32`] 为 32 位
-    mode: u32,
+    /// 机器模式（[`Dialect::mode`] 写成 [`sdm::Mode::raw`]）
+    mode: sdm::Mode,
 }
 
 impl Dialect for X86 {
@@ -256,7 +256,7 @@ impl Dialect for X86 {
     }
 
     fn mode(&self) -> u32 {
-        self.mode
+        self.mode.raw()
     }
 
     /// 段前缀、`67`（地址宽度）查表时跳过，由 op 自己读；`66` / `F2` / `F3` / `F0` 可与它们交错
@@ -268,12 +268,12 @@ impl Dialect for X86 {
 impl X86 {
     /// 32 位模式（i386 三元组）：同一套 op，编码不带 REX，32 位寻址，没有 rip 相对
     pub fn i386() -> Self {
-        Self { mode: sdm::MODE32, ..Self::default() }
+        Self { mode: sdm::Mode::M32, ..Self::default() }
     }
 
     /// 16 位模式（`-code16` 三元组）：16 位操作数与 16 位寻址为缺省，32 位的要 `66` / `67`
     pub fn code16() -> Self {
-        Self { mode: sdm::MODE16, ..Self::default() }
+        Self { mode: sdm::Mode::M16, ..Self::default() }
     }
 
     /// 注册上游 MLIR x86 方言的向量 op（`x86.avx*`、`x86.amx.*`）
@@ -341,7 +341,7 @@ impl X86 {
 
 impl Default for X86 {
     fn default() -> Self {
-        let mut d = Self { ops: OpTable::new(), mode: 0 };
+        let mut d = Self { ops: OpTable::new(), mode: sdm::Mode::M64 };
         d.register_vector();
         simd::register(&mut d);
         d.register_op::<AddRr>();

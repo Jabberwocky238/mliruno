@@ -18,6 +18,7 @@ use super::common::asm_int;
 use super::enc::{MemPhys, Rm, modrm, write_modrm};
 use super::mem::Disp;
 use super::reg::{Gpr, Size};
+use super::sdm::Mode;
 use super::vreg::{Elem, Kreg, Tmm, VecWidth, Vreg};
 use crate::{AsmCursor, FixupKind, McCursor, McOut, ParseError, PrintError, Reg, SsaCfg, Target};
 
@@ -62,17 +63,15 @@ pub(super) struct Raw {
     pub(super) imm: Option<u8>,
     /// EVEX 内存操作数 disp8*N 压缩的 N（1：不压缩）
     pub(super) n: u8,
-    /// 32 位模式（只有 0..8 号寄存器，32 位寻址）
-    pub(super) m32: bool,
-    /// 16 位模式（`m32` 同时为真）
-    pub(super) m16: bool,
+    /// 机器模式（16、32 位只有 0..8 号寄存器）
+    pub(super) mode: Mode,
     /// `{vex3}`：能用 2 字节 VEX（C5）也用 3 字节的（C4）
     pub(super) vex3: bool,
 }
 
 impl Default for Raw {
     fn default() -> Self {
-        Self { evex: false, map: M0F, pp: NP, w: false, l: 0, opcode: 0, reg: 0, vvvv: 0, rm: Rm::Reg(0), modrm: true, rm_gpr: false, aaa: 0, z: false, b: false, imm: None, n: 1, m32: false, m16: false, vex3: false }
+        Self { evex: false, map: M0F, pp: NP, w: false, l: 0, opcode: 0, reg: 0, vvvv: 0, rm: Rm::Reg(0), modrm: true, rm_gpr: false, aaa: 0, z: false, b: false, imm: None, n: 1, mode: Mode::M64, vex3: false }
     }
 }
 
@@ -90,16 +89,10 @@ impl Raw {
     /// 编码的字节，以及符号位移要登记的 fixup（指令内位置，种类，目标，addend）
     pub(super) fn encode(&self, op: &str) -> Result<(Vec<u8>, Option<(usize, FixupKind, Target, i64)>), PrintError> {
         let mut b = Vec::with_capacity(16);
-        if self.m32 && (self.reg > 7 || self.vvvv > 7 || matches!(self.rm, Rm::Reg(m) if m > 7)) {
+        if self.mode.no_rex() && (self.reg > 7 || self.vvvv > 7 || matches!(self.rm, Rm::Reg(m) if m > 7)) {
             return Err(PrintError::new(format!("{op}: 32 位模式只能用 0..8 号寄存器")));
         }
-        let bits = if self.m16 {
-            16
-        } else if self.m32 {
-            32
-        } else {
-            64
-        };
+        let bits = self.mode.bits();
         if let Rm::Mem(m) = &self.rm
             && m.addr_prefix(bits)
         {
@@ -172,7 +165,7 @@ impl Raw {
 /// 寄存器形式里 r/m 的高位（VEX 的 B，EVEX 的 B 与 X）已并入编号。`abits`：读 ModRM 的地址宽度（64 / 32 / 16）。
 /// `has_modrm`：opcode 之后有没有 ModRM。
 pub(super) fn decode(b: &[u8], imm: bool, n: u8, abits: u8, vsib: u8, has_modrm: bool) -> Option<(Raw, usize)> {
-    let mut r = Raw { n, m32: abits != 64, ..Raw::default() };
+    let mut r = Raw { n, mode: if abits == 64 { Mode::M64 } else { Mode::M32 }, ..Raw::default() };
     // APX 的 B4、X4（EVEX 才有）
     let (mut b4, mut x4) = (0, 0);
     // 前缀之后的位置；R̄X̄B̄、R̄'、V̄' 已取反还原
