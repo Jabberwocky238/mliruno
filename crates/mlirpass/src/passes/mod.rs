@@ -10,6 +10,6 @@ mod manager;
 mod memref_view;
 mod transforms;
 
-pub use conversions::{AffineToScf, ArithToLlvm, CfToLlvm, ComplexRange, ComplexToLlvm, ConvertToLlvm, ExpandStridedMetadata, FuncToLlvm, IndexToLlvm, LlvmToAarch64, LlvmToRiscv, MathToLibm, MathToLlvm, MemRefToLlvm, UbToLlvm, LlvmTypes, ReconcileUnrealizedCasts, RequestCWrappers, ScfToCf, VectorToLlvm, VectorToLlvmOptions};
+pub use conversions::{AffineToScf, ArithToLlvm, ArithToRiscv, CfToLlvm, ComplexRange, ComplexToLlvm, ConvertToLlvm, ExpandStridedMetadata, FuncToLlvm, IndexToLlvm, LlvmToAarch64, LlvmToRiscv, MathToLibm, MathToLlvm, MemRefToLlvm, UbToLlvm, LlvmTypes, ReconcileUnrealizedCasts, RequestCWrappers, ScfToCf, VectorToLlvm, VectorToLlvmOptions};
 pub use manager::PassManager;
 pub use transforms::{AffineFoldMemRefAliasOps, AffineLoopInvariantCodeMotion, AffineExpandIndexOps, AffineVectorize, Canonicalize, GeneralizeTable, Inline, LinalgFoldIntoElementwise, LinalgFuseElementwise, LinalgGeneralize, LinalgInlineScalarOperands, LinalgMorph, MorphDirections, OneShotBufferize, InlineTable, OpRule, LoopInvariantCodeMotion, Sccp, SymbolDce, CommonSubexpressionElimination, DeadCodeElimination, DropEquivalentBufferResults, Mem2Reg, RegionSimplify, Aarch64RegAlloc, RiscvRegAlloc};

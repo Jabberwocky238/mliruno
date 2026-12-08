@@ -245,6 +245,9 @@ mliruno 体系下 IR 的范围比 MLIR 大得多：机器码本身、平台特�
 
 - MLIR 把所有方言下降到 llvm 方言、再交给 LLVM 输出；mliruno 不是：**每个 target 都是一个方言**，高层方言直接转换成对应的目标方言
   （`passes/conversions/<源>_to_<目标>.rs`，如 arith → riscv），由目标方言自己输出，不默认绕道 llvm。llvm 只是众多方言之一。
+- 现有的直接下降：`convert-arith-to-riscv`（`ArithToRiscv`，arith / index / cf / func → riscv，RV64GC + LP64D 与 RV32IMAFDC + ilp32d；
+  scf 先经 `convert-scf-to-cf`）。选指令部件与 `convert-llvm-to-riscv` 共用（`llvm_to_riscv` 里与源方言无关的函数带 XLEN），
+  两条入口只是根 op 不同，值的约定、调用约定、比较合进跳转一致。RV32 上比 32 位宽的整数（寄存器对）还没做。
 - 但"目标方言"里的 op 性质不一，要分清三类：
 
 | 类别 | 例子 | 输出方案 | 输出前要做的 |

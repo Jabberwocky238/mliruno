@@ -1,0 +1,177 @@
+//! arith / index / cf / func → riscv 选指令的端到端用例：读模块，跑 [`ArithToRiscv`]，核对打印出的 riscv 方言。
+
+use mlircontext::Context;
+use mlirformat::Dialects;
+use mlirformat::dialects::{arith, builtin, cf, func, index, riscv};
+
+use super::ArithToRiscv;
+use crate::{Pass, PassCx};
+
+fn setup(rv32: bool) -> (Context, Dialects) {
+    let mut d = Dialects::new();
+    d.add(builtin::BuiltinDialect::all());
+    d.add(func::FuncDialect::all());
+    d.add(arith::ArithDialect::all());
+    d.add(index::IndexDialect::all());
+    d.add(cf::CfDialect::all());
+    d.add(if rv32 { riscv::Riscv::rv32() } else { riscv::Riscv::default() });
+    let mut ctx = Context::new();
+    d.declare_traits(&mut ctx);
+    (ctx, d)
+}
+
+fn lower(src: &str, rv32: bool) -> String {
+    let (ctx, ds) = setup(rv32);
+    let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+    let top = ssa.block(ssa.top()).first_op().unwrap();
+    let pass = if rv32 { ArithToRiscv::rv32() } else { ArithToRiscv::rv64() };
+    pass.run(PassCx::new(&ctx, &ds), &mut ssa, top, &crate::test_exec()).unwrap();
+    let text = ds.print(&ctx, &ssa, false, &crate::test_exec());
+    // 选出的 op 都在该 XLEN 的 riscv 方言里注册了：读得回来
+    ds.parse(&ctx, &text, &crate::test_exec()).unwrap();
+    text
+}
+
+/// 样例 1（RV64）：入口参数进 a0–a2、`cmpi` 合进条件跳转（下一块是真目标，取反成 `bge`）、`extsi` 不用指令、
+/// 常量折进 `addi`、调用约定的隐式读写、`index_cast` 等宽不用指令
+#[test]
+fn rv64_branch_call() {
+    assert_eq!(lower(SAMPLE, false), WANT);
+}
+
+/// 样例 2（RV32，ilp32d）：`ceildivsi` / `maxui` 展开、`maximumf` 的 NaN 处理与 `f64` 选择（RV32 拆块用分支选）、
+/// `f64` 常量经 `fcvt.d.s`、`index` 为 32 位、`switch`、`assert`、两个返回值（`a0` + `fa0`）
+#[test]
+fn rv32_expand_float_switch() {
+    assert_eq!(lower(SAMPLE2, true), WANT2);
+}
+
+/// 样例 1（RV64）
+const SAMPLE: &str = r#"module {
+  func.func @f(%a: i64, %b: i32, %c: index) -> i64 {
+    %c5 = arith.constant 5 : i64
+    %0 = arith.addi %a, %c5 : i64
+    %1 = arith.extsi %b : i32 to i64
+    %2 = arith.muli %0, %1 : i64
+    %3 = arith.cmpi slt, %2, %a : i64
+    cf.cond_br %3, ^bb1(%2 : i64), ^bb2(%a : i64)
+  ^bb1(%x: i64):
+    %4 = func.call @ext(%x) : (i64) -> i64
+    %i = arith.index_cast %c : index to i64
+    %5 = arith.addi %4, %i : i64
+    cf.br ^bb2(%5 : i64)
+  ^bb2(%y: i64):
+    return %y : i64
+  }
+  func.func private @ext(i64) -> i64
+}
+"#;
+
+/// 样例 2（RV32）
+const SAMPLE2: &str = r#"module {
+  func.func @g(%a: i32, %b: i8, %x: f64, %y: f64, %n: index) -> (i32, f64) {
+    %0 = arith.ceildivsi %a, %a : i32
+    %1 = arith.extui %b : i8 to i32
+    %2 = arith.maxui %0, %1 : i32
+    %3 = arith.maximumf %x, %y : f64
+    %4 = arith.cmpf olt, %x, %y : f64
+    %5 = arith.select %4, %3, %y : f64
+    %c = arith.constant 2.5 : f64
+    %6 = arith.addf %5, %c : f64
+    %7 = index.add %n, %n
+    %8 = index.casts %7 : index to i32
+    %9 = arith.addi %2, %8 : i32
+    cf.switch %9 : i32, [
+      default: ^bb1,
+      3: ^bb2
+    ]
+  ^bb1:
+    return %9, %6 : i32, f64
+  ^bb2:
+    cf.assert %4, "x < y"
+    return %a, %x : i32, f64
+  }
+}
+"#;
+
+const WANT: &str = r#"module {
+  func.func @f(%arg0: !riscv.x<10>, %arg1: !riscv.x<11>, %arg2: !riscv.x<12>, %arg3: !riscv.x<1>, %arg4: !riscv.x<0>) {
+    %0 = riscv.addi %arg0 [imm = 0] : !riscv.x<10> -> !riscv.x
+    %1 = riscv.addi %arg1 [imm = 0] : !riscv.x<11> -> !riscv.x
+    %2 = riscv.addi %arg2 [imm = 0] : !riscv.x<12> -> !riscv.x
+    %3 = riscv.addi %0 [imm = 5] : !riscv.x -> !riscv.x
+    %4 = riscv.mul %3, %1 : !riscv.x, !riscv.x -> !riscv.x
+    riscv.bcond %4, %0 [cond = 5] ^bb2(%0), ^bb1(%4) : !riscv.x, !riscv.x, !riscv.x, !riscv.x -> ()
+  ^bb1(%5: !riscv.x):  // pred: ^bb0
+    %6 = riscv.addi %5 [imm = 0] : !riscv.x -> !riscv.x<10>
+    %7:2 = riscv.call @ext implicit(%6) : !riscv.x<10> -> !riscv.x<1>, !riscv.x<10>
+    %8 = riscv.addi %7#1 [imm = 0] : !riscv.x<10> -> !riscv.x
+    %9 = riscv.add %8, %2 : !riscv.x, !riscv.x -> !riscv.x
+    riscv.fallthrough ^bb2(%9) : !riscv.x -> ()
+  ^bb2(%10: !riscv.x):  // 2 preds: ^bb0, ^bb1
+    %11 = riscv.addi %10 [imm = 0] : !riscv.x -> !riscv.x<10>
+    riscv.jr %arg3 implicit(%11) [offset = 0] : !riscv.x<1>, !riscv.x<10> -> ()
+  }
+}
+"#;
+
+const WANT2: &str = r#"module {
+  func.func @g(%arg0: !riscv.x<10>, %arg1: !riscv.x<11>, %arg2: !riscv.f<10>, %arg3: !riscv.f<11>, %arg4: !riscv.x<12>, %arg5: !riscv.x<0>, %arg6: !riscv.x<1>) {
+    %0 = riscv.addi %arg0 [imm = 0] : !riscv.x<10> -> !riscv.x
+    %1 = riscv.addi %arg1 [imm = 0] : !riscv.x<11> -> !riscv.x
+    %2 = riscv.fsgnj_d %arg2, %arg2 : !riscv.f<10>, !riscv.f<10> -> !riscv.f
+    %3 = riscv.fsgnj_d %arg3, %arg3 : !riscv.f<11>, !riscv.f<11> -> !riscv.f
+    %4 = riscv.addi %arg4 [imm = 0] : !riscv.x<12> -> !riscv.x
+    %5 = riscv.div %0, %0 : !riscv.x, !riscv.x -> !riscv.x
+    %6 = riscv.rem %0, %0 : !riscv.x, !riscv.x -> !riscv.x
+    %7 = riscv.xor %0, %0 : !riscv.x, !riscv.x -> !riscv.x
+    %8 = riscv.slt %7, %arg5 : !riscv.x, !riscv.x<0> -> !riscv.x
+    %9 = riscv.sltu %arg5, %6 : !riscv.x<0>, !riscv.x -> !riscv.x
+    %10 = riscv.xori %8 [imm = 1] : !riscv.x -> !riscv.x
+    %11 = riscv.and %9, %10 : !riscv.x, !riscv.x -> !riscv.x
+    %12 = riscv.add %5, %11 : !riscv.x, !riscv.x -> !riscv.x
+    %13 = riscv.andi %1 [imm = 255] : !riscv.x -> !riscv.x
+    %14 = riscv.sltu %12, %13 : !riscv.x, !riscv.x -> !riscv.x
+    %15 = riscv.sub %arg5, %14 : !riscv.x<0>, !riscv.x -> !riscv.x
+    %16 = riscv.xor %13, %12 : !riscv.x, !riscv.x -> !riscv.x
+    %17 = riscv.and %16, %15 : !riscv.x, !riscv.x -> !riscv.x
+    %18 = riscv.xor %12, %17 : !riscv.x, !riscv.x -> !riscv.x
+    %19 = riscv.fmax_d %2, %3 : !riscv.f, !riscv.f -> !riscv.f
+    %20 = riscv.feq_d %2, %2 : !riscv.f, !riscv.f -> !riscv.x
+    %21 = riscv.feq_d %3, %3 : !riscv.f, !riscv.f -> !riscv.x
+    %22 = riscv.fadd_d %2, %3 : !riscv.f, !riscv.f -> !riscv.f
+    %23 = riscv.and %20, %21 : !riscv.x, !riscv.x -> !riscv.x
+    riscv.bcond %23, %arg5 [cond = 1] ^bb2(%19), ^bb1 : !riscv.x, !riscv.x<0>, !riscv.f -> ()
+  ^bb1:  // pred: ^bb0
+    riscv.fallthrough ^bb2(%22) : !riscv.f -> ()
+  ^bb2(%24: !riscv.f):  // 2 preds: ^bb0, ^bb1
+    %25 = riscv.flt_d %2, %3 : !riscv.f, !riscv.f -> !riscv.x
+    riscv.bcond %25, %arg5 [cond = 1] ^bb4(%24), ^bb3 : !riscv.x, !riscv.x<0>, !riscv.f -> ()
+  ^bb3:  // pred: ^bb2
+    riscv.fallthrough ^bb4(%3) : !riscv.f -> ()
+  ^bb4(%26: !riscv.f):  // 2 preds: ^bb2, ^bb3
+    %27 = riscv.lui [imm = 262656] : -> !riscv.x
+    %28 = riscv.fmv_w_x %27 : !riscv.x -> !riscv.f
+    %29 = riscv.fcvt_d_s %28 : !riscv.f -> !riscv.f
+    %30 = riscv.fadd_d %26, %29 : !riscv.f, !riscv.f -> !riscv.f
+    %31 = riscv.add %4, %4 : !riscv.x, !riscv.x -> !riscv.x
+    %32 = riscv.add %18, %31 : !riscv.x, !riscv.x -> !riscv.x
+    %33 = riscv.addi %arg5 [imm = 3] : !riscv.x<0> -> !riscv.x
+    riscv.bcond %32, %33 [cond = 0] ^bb7, ^bb5 : !riscv.x, !riscv.x -> ()
+  ^bb5:  // pred: ^bb4
+    riscv.fallthrough ^bb6 : -> ()
+  ^bb6:  // pred: ^bb5
+    %34 = riscv.addi %32 [imm = 0] : !riscv.x -> !riscv.x<10>
+    %35 = riscv.fsgnj_d %30, %30 : !riscv.f, !riscv.f -> !riscv.f<10>
+    riscv.jr %arg6 implicit(%34, %35) [offset = 0] : !riscv.x<1>, !riscv.x<10>, !riscv.f<10> -> ()
+  ^bb7:  // pred: ^bb4
+    riscv.bcond %25, %arg5 [cond = 1] ^bb9, ^bb8 : !riscv.x, !riscv.x<0> -> ()
+  ^bb8:  // pred: ^bb7
+    riscv.ebreak : -> ()
+  ^bb9:  // pred: ^bb7
+    %36 = riscv.addi %0 [imm = 0] : !riscv.x -> !riscv.x<10>
+    %37 = riscv.fsgnj_d %2, %2 : !riscv.f, !riscv.f -> !riscv.f<10>
+    riscv.jr %arg6 implicit(%36, %37) [offset = 0] : !riscv.x<1>, !riscv.x<10>, !riscv.f<10> -> ()
+  }
+}
+"#;

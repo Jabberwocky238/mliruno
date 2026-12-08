@@ -6,13 +6,15 @@
 //!   相或，`ord` 为两个自比较 `feq` 相与；无序的谓词是对应有序谓词的取反（`ult` = `!oge` …）。
 //! - 整数的值约定见 `emit.rs`（符号扩展）：`fcvt.wu.*`、`fmv.x.w` 的结果本就符号扩展，正合约定。
 //! - `frem` 等要调库函数的不在这里（规则不匹配）。
+//! - 与源方言无关的部分（[`fbinary`]、[`fcmp`]、[`int_to_fp`] …）也给 `arith_to_riscv` 用；RV32（ilp32d）上
+//!   `f64` 与通用寄存器之间不能 `fmv`，常量只做 `f32` 或 32 位整数能精确表示的（`fcvt.d.s` / `fcvt.d.w`）。
 
 use mlircontext::{Attribute, OpId, ValueId};
 use mlirformat::dialects::llvm::{self, FCmpPredicate};
 use mlirformat::dialects::riscv;
 
 use super::super::Cast;
-use super::emit::{Class, Emit};
+use super::emit::{Class, Emit, RV32, RV64};
 use crate::{Rewriter, Rule, RuleTable};
 
 /// 舍入模式：向零
@@ -20,14 +22,15 @@ const RTZ: u8 = 1;
 
 /// 浮点二元运算
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum FBin {
+pub(in super::super) enum FBin {
     Add,
     Sub,
     Mul,
     Div,
 }
 
-fn fbinary(rw: &mut Rewriter<'_, '_>, op: OpId, k: FBin, lhs: ValueId, rhs: ValueId, res: &mlircontext::Type<'_>) -> bool {
+/// 浮点二元运算：转换并替换 `op`
+pub(in super::super) fn fbinary(rw: &mut Rewriter<'_, '_>, op: OpId, k: FBin, lhs: ValueId, rhs: ValueId, res: &mlircontext::Type<'_>) -> bool {
     let Some(c) = Class::of(res) else { return false };
     let mut e = Emit::new(rw, op);
     let (Some(rs1), Some(rs2)) = (e.get(lhs), e.get(rhs)) else { return false };
@@ -97,17 +100,22 @@ impl<'a> Rule<'a> for FNeg {
     type Root = llvm::FNegOp;
 
     fn rewrite(&self, r: &llvm::FNegOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(c) = Class::of(&r.res) else { return false };
-        let mut e = Emit::new(rw, op);
-        let Some(a) = e.get(r.operand) else { return false };
-        let v = match c {
-            Class::F32 => e.v(&riscv::FsgnjnS { rs1: a, rs2: a, ..Default::default() }),
-            Class::F64 => e.v(&riscv::FsgnjnD { rs1: a, rs2: a, ..Default::default() }),
-            Class::X(_) => return false,
-        };
-        Cast::replace(e.rw, op, &[v]);
-        true
+        fneg(rw, op, r.operand, &r.res)
     }
+}
+
+/// 取负：`fneg`（`fsgnjn a, a`）
+pub(in super::super) fn fneg(rw: &mut Rewriter<'_, '_>, op: OpId, operand: ValueId, res: &mlircontext::Type<'_>) -> bool {
+    let Some(c) = Class::of(res) else { return false };
+    let mut e = Emit::new(rw, op);
+    let Some(a) = e.get(operand) else { return false };
+    let v = match c {
+        Class::F32 => e.v(&riscv::FsgnjnS { rs1: a, rs2: a, ..Default::default() }),
+        Class::F64 => e.v(&riscv::FsgnjnD { rs1: a, rs2: a, ..Default::default() }),
+        Class::X(_) => return false,
+    };
+    Cast::replace(e.rw, op, &[v]);
+    true
 }
 
 /// 有序比较的基本形
@@ -157,46 +165,51 @@ impl<'a> Rule<'a> for FCmp {
     type Root = llvm::FCmpOp;
 
     fn rewrite(&self, r: &llvm::FCmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let double = match Class::of(rw.ssa().value(r.lhs).ty()) {
-            Some(Class::F32) => false,
-            Some(Class::F64) => true,
-            _ => return false,
-        };
-        let mut e = Emit::new(rw, op);
-        let (Some(a), Some(b)) = (e.get(r.lhs), e.get(r.rhs)) else { return false };
-        // 无序谓词：对应有序谓词取反
-        let (p, negate) = match r.predicate {
-            FCmpPredicate::Ueq => (FCmpPredicate::One, true),
-            FCmpPredicate::Ugt => (FCmpPredicate::Ole, true),
-            FCmpPredicate::Uge => (FCmpPredicate::Olt, true),
-            FCmpPredicate::Ult => (FCmpPredicate::Oge, true),
-            FCmpPredicate::Ule => (FCmpPredicate::Ogt, true),
-            FCmpPredicate::Une => (FCmpPredicate::Oeq, true),
-            FCmpPredicate::Uno => (FCmpPredicate::Ord, true),
-            p => (p, false),
-        };
-        let v = match p {
-            FCmpPredicate::False => e.li(0),
-            FCmpPredicate::True => e.li(1),
-            p => {
-                let v = ordered(&mut e, double, p, a, b);
-                if negate { e.xori(v, 1) } else { v }
-            }
-        };
-        Cast::replace(e.rw, op, &[v]);
-        true
+        fcmp(rw, op, RV64, r.predicate, r.lhs, r.rhs)
     }
 }
 
+/// 浮点比较（结果 0 / 1）：转换并替换 `op`
+pub(in super::super) fn fcmp(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, predicate: FCmpPredicate, lhs: ValueId, rhs: ValueId) -> bool {
+    let double = match Class::of(rw.ssa().value(lhs).ty()) {
+        Some(Class::F32) => false,
+        Some(Class::F64) => true,
+        _ => return false,
+    };
+    let mut e = Emit::with_xlen(rw, op, xlen);
+    let (Some(a), Some(b)) = (e.get(lhs), e.get(rhs)) else { return false };
+    // 无序谓词：对应有序谓词取反
+    let (p, negate) = match predicate {
+        FCmpPredicate::Ueq => (FCmpPredicate::One, true),
+        FCmpPredicate::Ugt => (FCmpPredicate::Ole, true),
+        FCmpPredicate::Uge => (FCmpPredicate::Olt, true),
+        FCmpPredicate::Ult => (FCmpPredicate::Oge, true),
+        FCmpPredicate::Ule => (FCmpPredicate::Ogt, true),
+        FCmpPredicate::Une => (FCmpPredicate::Oeq, true),
+        FCmpPredicate::Uno => (FCmpPredicate::Ord, true),
+        p => (p, false),
+    };
+    let v = match p {
+        FCmpPredicate::False => e.li(0),
+        FCmpPredicate::True => e.li(1),
+        p => {
+            let v = ordered(&mut e, double, p, a, b);
+            if negate { e.xori(v, 1) } else { v }
+        }
+    };
+    Cast::replace(e.rw, op, &[v]);
+    true
+}
+
 /// 整数转浮点：`signed` 为 `sitofp`
-fn int_to_fp(rw: &mut Rewriter<'_, '_>, op: OpId, signed: bool, arg: ValueId, res: &mlircontext::Type<'_>) -> bool {
-    let Some(w) = Class::of(rw.ssa().value(arg).ty()).and_then(Class::width) else { return false };
+pub(in super::super) fn int_to_fp(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, signed: bool, arg: ValueId, res: &mlircontext::Type<'_>) -> bool {
+    let Some(w) = Class::of_xlen(rw.ssa().value(arg).ty(), xlen).and_then(Class::width) else { return false };
     let double = match Class::of(res) {
         Some(Class::F32) => false,
         Some(Class::F64) => true,
         _ => return false,
     };
-    let mut e = Emit::new(rw, op);
+    let mut e = Emit::with_xlen(rw, op, xlen);
     let Some(a) = e.get(arg) else { return false };
     // 归到 32 位有符号（w 形式）、32 位无符号（wu）或 64 位（l / lu）
     let (rs1, wide, unsigned) = match (w, signed) {
@@ -229,7 +242,7 @@ impl<'a> Rule<'a> for SIToFP {
     type Root = llvm::SIToFPOp;
 
     fn rewrite(&self, r: &llvm::SIToFPOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        int_to_fp(rw, op, true, r.arg, &r.res)
+        int_to_fp(rw, op, RV64, true, r.arg, &r.res)
     }
 }
 
@@ -240,19 +253,19 @@ impl<'a> Rule<'a> for UIToFP {
     type Root = llvm::UIToFPOp;
 
     fn rewrite(&self, r: &llvm::UIToFPOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        int_to_fp(rw, op, false, r.arg, &r.res)
+        int_to_fp(rw, op, RV64, false, r.arg, &r.res)
     }
 }
 
 /// 浮点转整数（向零舍入）：`signed` 为 `fptosi`
-fn fp_to_int(rw: &mut Rewriter<'_, '_>, op: OpId, signed: bool, arg: ValueId, res: &mlircontext::Type<'_>) -> bool {
-    let Some(w) = Class::of(res).and_then(Class::width) else { return false };
+pub(in super::super) fn fp_to_int(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, signed: bool, arg: ValueId, res: &mlircontext::Type<'_>) -> bool {
+    let Some(w) = Class::of_xlen(res, xlen).and_then(Class::width) else { return false };
     let double = match Class::of(rw.ssa().value(arg).ty()) {
         Some(Class::F32) => false,
         Some(Class::F64) => true,
         _ => return false,
     };
-    let mut e = Emit::new(rw, op);
+    let mut e = Emit::with_xlen(rw, op, xlen);
     let Some(rs1) = e.get(arg) else { return false };
     let rm = riscv::Rm(RTZ);
     // 窄于 32 位的结果（范围内的值）用有符号的 w 形式算，再按约定截取
@@ -283,7 +296,7 @@ impl<'a> Rule<'a> for FPToSI {
     type Root = llvm::FPToSIOp;
 
     fn rewrite(&self, r: &llvm::FPToSIOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        fp_to_int(rw, op, true, r.arg, &r.res)
+        fp_to_int(rw, op, RV64, true, r.arg, &r.res)
     }
 }
 
@@ -294,7 +307,7 @@ impl<'a> Rule<'a> for FPToUI {
     type Root = llvm::FPToUIOp;
 
     fn rewrite(&self, r: &llvm::FPToUIOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        fp_to_int(rw, op, false, r.arg, &r.res)
+        fp_to_int(rw, op, RV64, false, r.arg, &r.res)
     }
 }
 
@@ -305,15 +318,22 @@ impl<'a> Rule<'a> for FPExt {
     type Root = llvm::FPExtOp;
 
     fn rewrite(&self, r: &llvm::FPExtOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if (Class::of(rw.ssa().value(r.arg).ty()), Class::of(&r.res)) != (Some(Class::F32), Some(Class::F64)) {
-            return false;
-        }
-        let mut e = Emit::new(rw, op);
-        let Some(rs1) = e.get(r.arg) else { return false };
-        let v = e.v(&riscv::FcvtDS { rs1, ..Default::default() });
-        Cast::replace(e.rw, op, &[v]);
-        true
+        fp_resize(rw, op, r.arg, &r.res)
     }
+}
+
+/// 精度转换：`fcvt.d.s` / `fcvt.s.d`
+pub(in super::super) fn fp_resize(rw: &mut Rewriter<'_, '_>, op: OpId, arg: ValueId, res: &mlircontext::Type<'_>) -> bool {
+    let classes = (Class::of(rw.ssa().value(arg).ty()), Class::of(res));
+    let mut e = Emit::new(rw, op);
+    let Some(rs1) = e.get(arg) else { return false };
+    let v = match classes {
+        (Some(Class::F32), Some(Class::F64)) => e.v(&riscv::FcvtDS { rs1, ..Default::default() }),
+        (Some(Class::F64), Some(Class::F32)) => e.v(&riscv::FcvtSD { rs1, ..Default::default() }),
+        _ => return false,
+    };
+    Cast::replace(e.rw, op, &[v]);
+    true
 }
 
 /// llvm.fptrunc：`fcvt.s.d`
@@ -323,14 +343,7 @@ impl<'a> Rule<'a> for FPTrunc {
     type Root = llvm::FPTruncOp;
 
     fn rewrite(&self, r: &llvm::FPTruncOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if (Class::of(rw.ssa().value(r.arg).ty()), Class::of(&r.res)) != (Some(Class::F64), Some(Class::F32)) {
-            return false;
-        }
-        let mut e = Emit::new(rw, op);
-        let Some(rs1) = e.get(r.arg) else { return false };
-        let v = e.v(&riscv::FcvtSD { rs1, ..Default::default() });
-        Cast::replace(e.rw, op, &[v]);
-        true
+        fp_resize(rw, op, r.arg, &r.res)
     }
 }
 
@@ -341,21 +354,26 @@ impl<'a> Rule<'a> for Bitcast {
     type Root = llvm::BitcastOp;
 
     fn rewrite(&self, r: &llvm::BitcastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let (Some(from), Some(to)) = (Class::of(rw.ssa().value(r.arg).ty()), Class::of(&r.res)) else { return false };
-        let mut e = Emit::new(rw, op);
-        let Some(rs1) = e.get(r.arg) else { return false };
-        let v = match (from, to) {
-            (Class::X(a), Class::X(b)) if a == b => rs1,
-            (Class::F32, Class::F32) | (Class::F64, Class::F64) => rs1,
-            (Class::X(32), Class::F32) => e.v(&riscv::FmvWX { rs1, ..Default::default() }),
-            (Class::X(64), Class::F64) => e.v(&riscv::FmvDX { rs1, ..Default::default() }),
-            (Class::F32, Class::X(32)) => e.v(&riscv::FmvXW { rs1, ..Default::default() }),
-            (Class::F64, Class::X(64)) => e.v(&riscv::FmvXD { rs1, ..Default::default() }),
-            _ => return false,
-        };
-        Cast::replace(e.rw, op, &[v]);
-        true
+        bitcast(rw, op, RV64, r.arg, &r.res)
     }
+}
+
+/// 位转换：同类寄存器不用指令；整数 ⇄ 浮点用 `fmv`
+pub(in super::super) fn bitcast(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, arg: ValueId, res: &mlircontext::Type<'_>) -> bool {
+    let (Some(from), Some(to)) = (Class::of_xlen(rw.ssa().value(arg).ty(), xlen), Class::of_xlen(res, xlen)) else { return false };
+    let mut e = Emit::with_xlen(rw, op, xlen);
+    let Some(rs1) = e.get(arg) else { return false };
+    let v = match (from, to) {
+        (Class::X(a), Class::X(b)) if a == b => rs1,
+        (Class::F32, Class::F32) | (Class::F64, Class::F64) => rs1,
+        (Class::X(32), Class::F32) => e.v(&riscv::FmvWX { rs1, ..Default::default() }),
+        (Class::X(64), Class::F64) => e.v(&riscv::FmvDX { rs1, ..Default::default() }),
+        (Class::F32, Class::X(32)) => e.v(&riscv::FmvXW { rs1, ..Default::default() }),
+        (Class::F64, Class::X(64)) => e.v(&riscv::FmvXD { rs1, ..Default::default() }),
+        _ => return false,
+    };
+    Cast::replace(e.rw, op, &[v]);
+    true
 }
 
 /// 浮点常量的原文换成位（`1.5`、`-0.0`、`0x7FC00000`）
@@ -375,19 +393,39 @@ impl<'a> Rule<'a> for FConstant {
     type Root = llvm::ConstantOp;
 
     fn rewrite(&self, r: &llvm::ConstantOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let double = match Class::of(&r.res) {
-            Some(Class::F32) => false,
-            Some(Class::F64) => true,
-            _ => return false,
-        };
-        let Attribute::Float { lit, .. } = &r.value else { return false };
-        let Some(bits) = float_bits(lit, double) else { return false };
-        let mut e = Emit::new(rw, op);
-        let x = if bits == 0 { e.zero() } else { e.li(bits) };
-        let v = if double { e.v(&riscv::FmvDX { rs1: x, ..Default::default() }) } else { e.v(&riscv::FmvWX { rs1: x, ..Default::default() }) };
-        Cast::replace(e.rw, op, &[v]);
-        true
+        fconstant(rw, op, RV64, &r.value, &r.res)
     }
+}
+
+/// 浮点常量：位放进通用寄存器再 `fmv`（0 直接用 `x0`）。RV32 的 `f64` 不能 `fmv.d.x`：`f32` 能精确表示的
+/// 经 `fcvt.d.s`，32 位整数能精确表示的经 `fcvt.d.w`，其余不做（返回 `false`）
+pub(in super::super) fn fconstant(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, value: &Attribute<'_>, res: &mlircontext::Type<'_>) -> bool {
+    let double = match Class::of(res) {
+        Some(Class::F32) => false,
+        Some(Class::F64) => true,
+        _ => return false,
+    };
+    let Attribute::Float { lit, .. } = value else { return false };
+    let Some(bits) = float_bits(lit, double) else { return false };
+    let mut e = Emit::with_xlen(rw, op, xlen);
+    let v = if double && xlen == RV32 {
+        let x = f64::from_bits(bits as u64);
+        if x == f64::from(x as i32) && !(x == 0.0 && x.is_sign_negative()) {
+            let i = if x == 0.0 { e.zero() } else { e.li(i64::from(x as i32)) };
+            e.v(&riscv::FcvtDW { rs1: i, ..Default::default() })
+        } else if f64::from(x as f32) == x || x.is_nan() {
+            let i = e.li(i64::from((x as f32).to_bits() as i32));
+            let s = e.v(&riscv::FmvWX { rs1: i, ..Default::default() });
+            e.v(&riscv::FcvtDS { rs1: s, ..Default::default() })
+        } else {
+            return false;
+        }
+    } else {
+        let x = if bits == 0 { e.zero() } else { e.li(bits) };
+        if double { e.v(&riscv::FmvDX { rs1: x, ..Default::default() }) } else { e.v(&riscv::FmvWX { rs1: x, ..Default::default() }) }
+    };
+    Cast::replace(e.rw, op, &[v]);
+    true
 }
 
 /// 登记本文件的规则

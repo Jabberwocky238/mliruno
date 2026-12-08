@@ -1,20 +1,23 @@
 //! 整数运算、比较、选择、扩展与截断、常量的选指令规则。不是 pass。
 //!
-//! 值的约定见 `emit.rs`：`i8` / `i16` / `i32` 符号扩展，`i1` 为 0 / 1。按位宽选指令：
-//! `i64` / `ptr` 用基本指令，`i32` 用 `*w` 指令（结果自带符号扩展），`i8` / `i16` 运算后补一次符号扩展，
+//! 值的约定见 `emit.rs`：比 XLEN 窄的整数符号扩展，`i1` 为 0 / 1。按位宽选指令：
+//! 与 XLEN 等宽的用基本指令，RV64 上的 `i32` 用 `*w` 指令（结果自带符号扩展），更窄的运算后补一次符号扩展，
 //! `i1` 的加减即异或、乘即与。右边是放得下 12 位的常量时用立即数形式。
+//!
+//! 与源方言无关的部分（[`binary`]、[`compare`]、[`select`] …）也给 `arith_to_riscv` 用。
 
-use mlircontext::{OpId, ValueId};
+use mlircontext::{IntoStatic, OpId, ValueId};
+use mlirformat::At;
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 use mlirformat::dialects::riscv;
 
 use super::super::Cast;
-use super::emit::{Class, Emit, fits12};
+use super::emit::{Class, Emit, RV32, RV64, fits12};
 use crate::{Rewriter, Rule, RuleTable};
 
 /// 二元整数运算
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Bin {
+pub(in super::super) enum Bin {
     Add,
     Sub,
     Mul,
@@ -30,10 +33,10 @@ pub(super) enum Bin {
     URem,
 }
 
-/// 二元运算：转换并替换 `op`；类型不支持时返回 `false`
-fn binary(rw: &mut Rewriter<'_, '_>, op: OpId, k: Bin, lhs: ValueId, rhs: ValueId) -> bool {
-    let Some(w) = Class::of(rw.ssa().value(lhs).ty()).and_then(Class::width) else { return false };
-    let mut e = Emit::new(rw, op);
+/// 二元运算：转换并替换 `op`（寄存器宽 `xlen`）；类型不支持时返回 `false`
+pub(in super::super) fn binary(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, k: Bin, lhs: ValueId, rhs: ValueId) -> bool {
+    let Some(w) = Class::of_xlen(rw.ssa().value(lhs).ty(), xlen).and_then(Class::width) else { return false };
+    let mut e = Emit::with_xlen(rw, op, xlen);
     let (Some(a), Some(b)) = (e.get(lhs), e.get(rhs)) else { return false };
     let imm = e.const_int(rhs);
     let r = if w == 1 { bool_op(&mut e, k, a, b) } else { int_op(&mut e, k, w, a, b, imm) };
@@ -53,10 +56,11 @@ fn bool_op(e: &mut Emit<'_, '_, '_>, k: Bin, a: ValueId, b: ValueId) -> ValueId 
     }
 }
 
-/// `w` 位（2..=64）整数的运算；`imm`：右边是常量时的值
-fn int_op(e: &mut Emit<'_, '_, '_>, k: Bin, w: u32, a: ValueId, b: ValueId, imm: Option<i64>) -> ValueId {
+/// `w` 位（2..=XLEN）整数的运算；`imm`：右边是常量时的值
+pub(in super::super) fn int_op(e: &mut Emit<'_, '_, '_>, k: Bin, w: u32, a: ValueId, b: ValueId, imm: Option<i64>) -> ValueId {
+    // 比 XLEN 窄（要补扩展）；RV64 上的 32 位（用 `*w` 指令）
     let small = w < 32;
-    let w32 = w == 32;
+    let w32 = w == 32 && e.xlen() == RV64;
     // 立即数形式
     if let Some(c) = imm {
         let shift = u8::try_from(c).ok().filter(|&s| u32::from(s) < w);
@@ -146,7 +150,7 @@ fn int_op(e: &mut Emit<'_, '_, '_>, k: Bin, w: u32, a: ValueId, b: ValueId, imm:
 // ---- 比较 ----
 
 /// 条件跳转的条件（funct3）与是否交换两边：`(cond, swap)`
-pub(super) fn branch_cond(p: ICmpPredicate, w: u32) -> (u8, bool) {
+pub(in super::super) fn branch_cond(p: ICmpPredicate, w: u32) -> (u8, bool) {
     // i1 为 0 / 1：有符号次序（1 即 -1）恰与无符号相反
     let p = if w == 1 { bool_signed(p) } else { p };
     match p {
@@ -204,33 +208,40 @@ fn compare(e: &mut Emit<'_, '_, '_>, p: ICmpPredicate, w: u32, a: ValueId, b: Va
     }
 }
 
-/// llvm.icmp：只被同一块里的 `cond_br` 用一次时不在这里转，留给 `cond_br` 合成一条比较跳转
+/// llvm.icmp（见 [`icmp`]）
 struct ICmp;
 
 impl<'a> Rule<'a> for ICmp {
     type Root = llvm::ICmpOp;
 
     fn rewrite(&self, r: &llvm::ICmpOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if fused_into_branch(rw, op).is_some() {
-            return false;
-        }
-        let Some(w) = Class::of(rw.ssa().value(r.lhs).ty()).and_then(Class::width) else { return false };
-        let mut e = Emit::new(rw, op);
-        let (Some(a), Some(b)) = (e.get(r.lhs), e.get(r.rhs)) else { return false };
-        let imm = e.const_int(r.rhs);
-        let v = compare(&mut e, r.predicate, w, a, b, imm);
-        Cast::replace(e.rw, op, &[v]);
-        true
+        icmp(rw, op, RV64, r.predicate, r.lhs, r.rhs)
     }
 }
 
-/// `icmp` 的结果只给同一块里紧跟的 `cond_br` 当条件时，返回那个 `cond_br`
-pub(super) fn fused_into_branch(rw: &Rewriter<'_, '_>, icmp: OpId) -> Option<OpId> {
+/// 整数比较（结果 0 / 1）：转换并替换 `op`；只给同一块里的 `cond_br` 用一次时不转（返回 `false`），留给
+/// `cond_br` 合成一条比较跳转
+pub(in super::super) fn icmp(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, p: ICmpPredicate, lhs: ValueId, rhs: ValueId) -> bool {
+    if fused_into_branch(rw, op).is_some() {
+        return false;
+    }
+    let Some(w) = Class::of_xlen(rw.ssa().value(lhs).ty(), xlen).and_then(Class::width) else { return false };
+    let mut e = Emit::with_xlen(rw, op, xlen);
+    let (Some(a), Some(b)) = (e.get(lhs), e.get(rhs)) else { return false };
+    let imm = e.const_int(rhs);
+    let v = compare(&mut e, p, w, a, b, imm);
+    Cast::replace(e.rw, op, &[v]);
+    true
+}
+
+/// 比较（`icmp` / `arith.cmpi` / `index.cmp`）的结果只给同一块里的 `cond_br`（llvm / cf）当条件时，返回那个
+/// `cond_br`
+pub(in super::super) fn fused_into_branch(rw: &Rewriter<'_, '_>, icmp: OpId) -> Option<OpId> {
     let ssa = rw.ssa();
     let v = ssa.op(icmp).result(0);
     let [u] = ssa.value(v).uses() else { return None };
     let user = u.op;
-    (ssa.op(user).name() == "llvm.cond_br" && ssa.op(user).parent_block() == ssa.op(icmp).parent_block() && ssa.op(user).operands().first() == Some(&v)).then_some(user)
+    (matches!(ssa.op(user).name(), "llvm.cond_br" | "cf.cond_br") && ssa.op(user).parent_block() == ssa.op(icmp).parent_block() && ssa.op(user).operands().first() == Some(&v)).then_some(user)
 }
 
 /// llvm.select：`b ^ ((a ^ b) & -c)`；浮点先把位搬到通用寄存器（`fmv.x.*`），选完再搬回
@@ -240,26 +251,56 @@ impl<'a> Rule<'a> for Select {
     type Root = llvm::SelectOp;
 
     fn rewrite(&self, r: &llvm::SelectOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(class) = Class::of(&r.res) else { return false };
-        let mut e = Emit::new(rw, op);
-        let (Some(c), Some(a), Some(b)) = (e.get(r.condition), e.get(r.true_value), e.get(r.false_value)) else { return false };
-        let (a, b) = match class {
-            Class::X(_) => (a, b),
-            Class::F32 => (e.v(&riscv::FmvXW { rs1: a, ..Default::default() }), e.v(&riscv::FmvXW { rs1: b, ..Default::default() })),
-            Class::F64 => (e.v(&riscv::FmvXD { rs1: a, ..Default::default() }), e.v(&riscv::FmvXD { rs1: b, ..Default::default() })),
-        };
-        let mask = e.neg(c);
-        let d = e.xor(a, b);
-        let d = e.and(d, mask);
-        let v = e.xor(b, d);
-        let v = match class {
-            Class::X(_) => v,
-            Class::F32 => e.v(&riscv::FmvWX { rs1: v, ..Default::default() }),
-            Class::F64 => e.v(&riscv::FmvDX { rs1: v, ..Default::default() }),
-        };
-        Cast::replace(e.rw, op, &[v]);
-        true
+        select(rw, op, RV64, r.condition, r.true_value, r.false_value, &r.res)
     }
+}
+
+/// 选择 `c ? t : f`（结果类型 `res`，寄存器宽 `xlen`）：`f ^ ((t ^ f) & -c)`；浮点先把位搬到通用寄存器
+/// （`fmv.x.*`），选完再搬回。RV32 上 `f64` 搬不进通用寄存器，拆块用分支选（`bnez c` 跳到汇合块带 `t`，否则
+/// 落到中间块带 `f`）
+pub(in super::super) fn select(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, cond: ValueId, t: ValueId, f: ValueId, res: &mlircontext::Type<'_>) -> bool {
+    let Some(class) = Class::of_xlen(res, xlen) else { return false };
+    let mut e = Emit::with_xlen(rw, op, xlen);
+    let (Some(c), Some(a), Some(b)) = (e.get(cond), e.get(t), e.get(f)) else { return false };
+    let v = select_value(&mut e, class, c, a, b);
+    Cast::replace(e.rw, op, &[v]);
+    true
+}
+
+/// 寄存器里的 `c ? a : b`（类 `class`），见 [`select`]：插在 `e` 的位置之前（用分支时位置所在块从那里拆开）
+pub(in super::super) fn select_value(e: &mut Emit<'_, '_, '_>, class: Class, c: ValueId, a: ValueId, b: ValueId) -> ValueId {
+    if e.xlen() == RV32 && class == Class::F64 {
+        return select_branch(e, c, a, b);
+    }
+    let (a, b) = match class {
+        Class::X(_) => (a, b),
+        Class::F32 => (e.v(&riscv::FmvXW { rs1: a, ..Default::default() }), e.v(&riscv::FmvXW { rs1: b, ..Default::default() })),
+        Class::F64 => (e.v(&riscv::FmvXD { rs1: a, ..Default::default() }), e.v(&riscv::FmvXD { rs1: b, ..Default::default() })),
+    };
+    let mask = e.neg(c);
+    let d = e.xor(a, b);
+    let d = e.and(d, mask);
+    let v = e.xor(b, d);
+    match class {
+        Class::X(_) => v,
+        Class::F32 => e.v(&riscv::FmvWX { rs1: v, ..Default::default() }),
+        Class::F64 => e.v(&riscv::FmvDX { rs1: v, ..Default::default() }),
+    }
+}
+
+/// 用分支选：所在块从插入位置拆成 本块 → 中间块 → 汇合块，`bnez c` 带 `a` 跳到汇合块，否则落到中间块带 `b`
+/// 再落到汇合块；结果是汇合块的参数
+fn select_branch(e: &mut Emit<'_, '_, '_>, c: ValueId, a: ValueId, b: ValueId) -> ValueId {
+    let z = e.zero();
+    let at = e.at();
+    let from = e.rw.ssa().op(at).parent_block().expect("插入位置在块里");
+    let ty = e.rw.ssa().value(a).ty().clone().into_static();
+    let mid = e.rw.split_block(at);
+    let join = e.rw.split_block(at);
+    let v = e.rw.add_arg(join, ty);
+    e.rw.create_at(&riscv::Bcond { rs1: c, rs2: z, cond: 1, dest: join, dest_args: alloc::vec![a], fall: mid, fall_args: alloc::vec::Vec::new() }, At::End(from));
+    e.rw.create_at(&riscv::Fallthrough { dest: join, dest_args: alloc::vec![b] }, At::End(mid));
+    v
 }
 
 // ---- 扩展、截断、常量 ----
@@ -271,54 +312,60 @@ impl<'a> Rule<'a> for ZExt {
     type Root = llvm::ZExtOp;
 
     fn rewrite(&self, r: &llvm::ZExtOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(from) = Class::of(rw.ssa().value(r.arg).ty()).and_then(Class::width) else { return false };
-        if Class::of(&r.res).and_then(Class::width).is_none() {
-            return false;
-        }
-        let mut e = Emit::new(rw, op);
-        let Some(a) = e.get(r.arg) else { return false };
-        // i1 本来就是 0 / 1；更宽的零扩展后仍在目标位宽的正数范围里，符号扩展的约定不破
-        let v = if from == 1 { a } else { e.zext(a, from) };
-        Cast::replace(e.rw, op, &[v]);
-        true
+        extend(rw, op, RV64, false, r.arg, &r.res)
     }
 }
 
-/// llvm.sext：源已符号扩展，不用指令；`i1` 取负（0 / 1 → 0 / -1）
+/// 整数扩展（`signed` 为符号扩展）：转换并替换 `op`。符号扩展：源已符号扩展，不用指令，`i1` 取负（0 / 1 →
+/// 0 / -1）；零扩展：`i1` 本来就是 0 / 1，更宽的零扩展后仍在目标位宽的正数范围里，符号扩展的约定不破
+pub(in super::super) fn extend(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, signed: bool, arg: ValueId, res: &mlircontext::Type<'_>) -> bool {
+    let Some(from) = Class::of_xlen(rw.ssa().value(arg).ty(), xlen).and_then(Class::width) else { return false };
+    if Class::of_xlen(res, xlen).and_then(Class::width).is_none() {
+        return false;
+    }
+    let mut e = Emit::with_xlen(rw, op, xlen);
+    let Some(a) = e.get(arg) else { return false };
+    let v = match (from, signed) {
+        (1, true) => e.neg(a),
+        (_, true) | (1, false) => a,
+        (_, false) => e.zext(a, from),
+    };
+    Cast::replace(e.rw, op, &[v]);
+    true
+}
+
+/// 整数截断：转换并替换 `op`。截到 `i1` 取最低位，截到更窄的整数补符号扩展
+pub(in super::super) fn truncate(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, arg: ValueId, res: &mlircontext::Type<'_>) -> bool {
+    let Some(to) = Class::of_xlen(res, xlen).and_then(Class::width) else { return false };
+    if Class::of_xlen(rw.ssa().value(arg).ty(), xlen).and_then(Class::width).is_none() {
+        return false;
+    }
+    let mut e = Emit::with_xlen(rw, op, xlen);
+    let Some(a) = e.get(arg) else { return false };
+    let v = if to == 1 { e.andi(a, 1) } else { e.sext(a, to) };
+    Cast::replace(e.rw, op, &[v]);
+    true
+}
+
+/// llvm.sext（见 [`extend`]）
 struct SExt;
 
 impl<'a> Rule<'a> for SExt {
     type Root = llvm::SExtOp;
 
     fn rewrite(&self, r: &llvm::SExtOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(from) = Class::of(rw.ssa().value(r.arg).ty()).and_then(Class::width) else { return false };
-        if Class::of(&r.res).and_then(Class::width).is_none() {
-            return false;
-        }
-        let mut e = Emit::new(rw, op);
-        let Some(a) = e.get(r.arg) else { return false };
-        let v = if from == 1 { e.neg(a) } else { a };
-        Cast::replace(e.rw, op, &[v]);
-        true
+        extend(rw, op, RV64, true, r.arg, &r.res)
     }
 }
 
-/// llvm.trunc：截到 `i1` 取最低位，截到更窄的整数补符号扩展
+/// llvm.trunc（见 [`truncate`]）
 struct Trunc;
 
 impl<'a> Rule<'a> for Trunc {
     type Root = llvm::TruncOp;
 
     fn rewrite(&self, r: &llvm::TruncOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(to) = Class::of(&r.res).and_then(Class::width) else { return false };
-        if Class::of(rw.ssa().value(r.arg).ty()).and_then(Class::width).is_none() {
-            return false;
-        }
-        let mut e = Emit::new(rw, op);
-        let Some(a) = e.get(r.arg) else { return false };
-        let v = if to == 1 { e.andi(a, 1) } else { e.sext(a, to) };
-        Cast::replace(e.rw, op, &[v]);
-        true
+        truncate(rw, op, RV64, r.arg, &r.res)
     }
 }
 
@@ -365,15 +412,20 @@ impl<'a> Rule<'a> for Constant {
     type Root = llvm::ConstantOp;
 
     fn rewrite(&self, r: &llvm::ConstantOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let mut e = Emit::new(rw, op);
-        if Class::of(&r.res).and_then(Class::width).is_none() {
-            return false;
-        }
-        let Some(v) = e.const_int(e.rw.ssa().op(op).result(0)) else { return false };
-        let x = e.li(v);
-        Cast::replace(e.rw, op, &[x]);
-        true
+        constant(rw, op, RV64, &r.res)
     }
+}
+
+/// 整数常量（[`Emit::const_int`] 认得的）：`li`
+pub(in super::super) fn constant(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, res: &mlircontext::Type<'_>) -> bool {
+    let mut e = Emit::with_xlen(rw, op, xlen);
+    if e.class(res).and_then(Class::width).is_none() {
+        return false;
+    }
+    let Some(v) = e.const_int(e.rw.ssa().op(op).result(0)) else { return false };
+    let x = e.li(v);
+    Cast::replace(e.rw, op, &[x]);
+    true
 }
 
 /// llvm.mlir.zero / poison / undef（整数、指针）：0
@@ -435,7 +487,7 @@ impl<'a> Rule<'a> for Binary<llvm::AddOp> {
     type Root = llvm::AddOp;
 
     fn rewrite(&self, r: &llvm::AddOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        binary(rw, op, self.k, r.lhs, r.rhs)
+        binary(rw, op, RV64, self.k, r.lhs, r.rhs)
     }
 }
 
@@ -443,7 +495,7 @@ impl<'a> Rule<'a> for Binary<llvm::SubOp> {
     type Root = llvm::SubOp;
 
     fn rewrite(&self, r: &llvm::SubOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        binary(rw, op, self.k, r.lhs, r.rhs)
+        binary(rw, op, RV64, self.k, r.lhs, r.rhs)
     }
 }
 
@@ -451,7 +503,7 @@ impl<'a> Rule<'a> for Binary<llvm::MulOp> {
     type Root = llvm::MulOp;
 
     fn rewrite(&self, r: &llvm::MulOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        binary(rw, op, self.k, r.lhs, r.rhs)
+        binary(rw, op, RV64, self.k, r.lhs, r.rhs)
     }
 }
 
@@ -459,7 +511,7 @@ impl<'a> Rule<'a> for Binary<llvm::AndOp> {
     type Root = llvm::AndOp;
 
     fn rewrite(&self, r: &llvm::AndOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        binary(rw, op, self.k, r.lhs, r.rhs)
+        binary(rw, op, RV64, self.k, r.lhs, r.rhs)
     }
 }
 
@@ -467,7 +519,7 @@ impl<'a> Rule<'a> for Binary<llvm::OrOp> {
     type Root = llvm::OrOp;
 
     fn rewrite(&self, r: &llvm::OrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        binary(rw, op, self.k, r.lhs, r.rhs)
+        binary(rw, op, RV64, self.k, r.lhs, r.rhs)
     }
 }
 
@@ -475,7 +527,7 @@ impl<'a> Rule<'a> for Binary<llvm::XOrOp> {
     type Root = llvm::XOrOp;
 
     fn rewrite(&self, r: &llvm::XOrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        binary(rw, op, self.k, r.lhs, r.rhs)
+        binary(rw, op, RV64, self.k, r.lhs, r.rhs)
     }
 }
 
@@ -483,7 +535,7 @@ impl<'a> Rule<'a> for Binary<llvm::ShlOp> {
     type Root = llvm::ShlOp;
 
     fn rewrite(&self, r: &llvm::ShlOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        binary(rw, op, self.k, r.lhs, r.rhs)
+        binary(rw, op, RV64, self.k, r.lhs, r.rhs)
     }
 }
 
@@ -491,7 +543,7 @@ impl<'a> Rule<'a> for Binary<llvm::LShrOp> {
     type Root = llvm::LShrOp;
 
     fn rewrite(&self, r: &llvm::LShrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        binary(rw, op, self.k, r.lhs, r.rhs)
+        binary(rw, op, RV64, self.k, r.lhs, r.rhs)
     }
 }
 
@@ -499,7 +551,7 @@ impl<'a> Rule<'a> for Binary<llvm::AShrOp> {
     type Root = llvm::AShrOp;
 
     fn rewrite(&self, r: &llvm::AShrOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        binary(rw, op, self.k, r.lhs, r.rhs)
+        binary(rw, op, RV64, self.k, r.lhs, r.rhs)
     }
 }
 
@@ -507,7 +559,7 @@ impl<'a> Rule<'a> for Binary<llvm::SDivOp> {
     type Root = llvm::SDivOp;
 
     fn rewrite(&self, r: &llvm::SDivOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        binary(rw, op, self.k, r.lhs, r.rhs)
+        binary(rw, op, RV64, self.k, r.lhs, r.rhs)
     }
 }
 
@@ -515,7 +567,7 @@ impl<'a> Rule<'a> for Binary<llvm::UDivOp> {
     type Root = llvm::UDivOp;
 
     fn rewrite(&self, r: &llvm::UDivOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        binary(rw, op, self.k, r.lhs, r.rhs)
+        binary(rw, op, RV64, self.k, r.lhs, r.rhs)
     }
 }
 
@@ -523,7 +575,7 @@ impl<'a> Rule<'a> for Binary<llvm::SRemOp> {
     type Root = llvm::SRemOp;
 
     fn rewrite(&self, r: &llvm::SRemOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        binary(rw, op, self.k, r.lhs, r.rhs)
+        binary(rw, op, RV64, self.k, r.lhs, r.rhs)
     }
 }
 
@@ -531,7 +583,7 @@ impl<'a> Rule<'a> for Binary<llvm::URemOp> {
     type Root = llvm::URemOp;
 
     fn rewrite(&self, r: &llvm::URemOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        binary(rw, op, self.k, r.lhs, r.rhs)
+        binary(rw, op, RV64, self.k, r.lhs, r.rhs)
     }
 }
 

@@ -31,7 +31,13 @@ use mlirformat::dialects::riscv::{self, Fpr, Gpr, Lo12};
 use mlirformat::dialects::llvm;
 use mlirformat::{At, Exec, SsaCfg};
 
-use self::emit::Class;
+pub(super) use self::emit::{Class, RV64};
+
+// 与源方言无关的选指令部件，`arith_to_riscv` 共用
+pub(super) use self::ctrl::{Fused, br, call, cond_branch, ret, switch};
+pub(super) use self::emit::{Emit, RV32};
+pub(super) use self::float::{FBin, bitcast, fbinary, fcmp, fconstant, fneg, fp_resize, fp_to_int, int_to_fp};
+pub(super) use self::int::{Bin, binary, constant, extend, fused_into_branch, icmp, int_op, select, select_value, truncate};
 use super::llvm_lower::header;
 use super::{Build, ReconcileUnrealizedCasts, Split};
 use crate::{Behaviors, Pass, PassCx, PassError, Rewriter, RuleTable};
@@ -100,46 +106,17 @@ impl LlvmToRiscv {
 
     /// 函数 `f` 的函数体
     fn body(&self, pass: &str, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, f: OpId) -> Result<(), PassError> {
-        let region = ssa.op(f).region(0);
-        let blocks = ssa.region(region).blocks().to_vec();
-        let Some((&entry, rest)) = blocks.split_first() else { return Ok(()) };
-        let mut b = Build::new(ssa, cx.dialects());
-        entry_args(pass, &mut b, entry)?;
-        for &blk in rest {
-            for a in b.ssa.block(blk).args().to_vec() {
-                let Some(c) = Class::of(b.ssa.value(a).ty()) else {
-                    return Err(PassError::new(pass, alloc::format!("块参数的类型 `{}` 放不进寄存器", b.ssa.value(a).ty())));
-                };
-                b.retype_arg(a, c.virt());
-            }
+        // 声明（没有函数体）
+        if ssa.region(ssa.op(f).region(0)).blocks().is_empty() {
+            return Ok(());
         }
-
+        block_args(pass, cx, ssa, f, RV64)?;
         // 帧对象（入口块里常量大小的 alloca）先放好，见 [`mem::frame_objects`]
         {
             let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
             mem::frame_objects(&mut rw, f);
         }
-
-        // 先做常量以外的 op，常量最后（见模块文档）
-        let ops = Split::ops_within(ssa, f, &[]);
-        let (consts, others): (Vec<OpId>, Vec<OpId>) = ops.into_iter().partition(|&o| ssa.op(o).get::<llvm::ConstantOp>().is_some());
-        for o in others {
-            if ssa.op(o).exists() {
-                let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
-                self.rules.apply(o, &mut rw);
-            }
-        }
-        for o in consts {
-            if !ssa.op(o).exists() {
-                continue;
-            }
-            if !ssa.value(ssa.op(o).result(0)).has_uses() {
-                ssa.op_mut(o).erase();
-                continue;
-            }
-            let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
-            self.rules.apply(o, &mut rw);
-        }
+        apply_rules(cx, ssa, f, &self.rules, &self.behaviors, |ssa, o| ssa.op(o).get::<llvm::ConstantOp>().is_some());
 
         // 返回值 / 调用结果按字段拆开后，拼结构体的 `insertvalue` 链与它的起点没人用了
         loop {
@@ -162,6 +139,48 @@ impl LlvmToRiscv {
     }
 }
 
+/// 函数 `f` 的块参数（寄存器宽 `xlen`）：入口块的按调用约定换成物理寄存器（见 [`entry_args`]），其余的换成虚拟
+/// 寄存器类型（还没转换的使用者经 `builtin.unrealized_conversion_cast` 拿回原类型）
+pub(super) fn block_args(pass: &str, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, f: OpId, xlen: u32) -> Result<(), PassError> {
+    let region = ssa.op(f).region(0);
+    let blocks = ssa.region(region).blocks().to_vec();
+    let Some((&entry, rest)) = blocks.split_first() else { return Ok(()) };
+    let mut b = Build::new(ssa, cx.dialects());
+    entry_args(pass, &mut b, entry, xlen)?;
+    for &blk in rest {
+        for a in b.ssa.block(blk).args().to_vec() {
+            let Some(c) = Class::of_xlen(b.ssa.value(a).ty(), xlen) else {
+                return Err(PassError::new(pass, alloc::format!("块参数的类型 `{}` 放不进寄存器", b.ssa.value(a).ty())));
+            };
+            b.retype_arg(a, c.virt());
+        }
+    }
+    Ok(())
+}
+
+/// 对函数 `f` 里的 op 逐个试 `rules`：常量（`is_const`）最后做，能折成立即数的用完就没人用了，删掉，其余的再试
+pub(super) fn apply_rules(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, f: OpId, rules: &RuleTable, behaviors: &Behaviors, is_const: impl Fn(&SsaCfg<'_>, OpId) -> bool) {
+    let ops = Split::ops_within(ssa, f, &[]);
+    let (consts, others): (Vec<OpId>, Vec<OpId>) = ops.into_iter().partition(|&o| is_const(ssa, o));
+    for o in others {
+        if ssa.op(o).exists() {
+            let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), behaviors);
+            rules.apply(o, &mut rw);
+        }
+    }
+    for o in consts {
+        if !ssa.op(o).exists() {
+            continue;
+        }
+        if !ssa.value(ssa.op(o).result(0)).has_uses() {
+            ssa.op_mut(o).erase();
+            continue;
+        }
+        let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), behaviors);
+        rules.apply(o, &mut rw);
+    }
+}
+
 /// 有副作用的 riscv op（结果没人用也不能删）：调用、原子、`lr` / `sc`
 fn has_effects(name: &str) -> bool {
     let n = name.trim_start_matches("riscv.");
@@ -169,7 +188,7 @@ fn has_effects(name: &str) -> bool {
 }
 
 /// 反复删掉 `root` 里结果都没人用、没有副作用的 riscv op，直到不再变化
-fn dead_code(ssa: &mut SsaCfg<'_>, root: OpId) {
+pub(super) fn dead_code(ssa: &mut SsaCfg<'_>, root: OpId) {
     loop {
         let dead: Vec<OpId> = Split::ops_within(ssa, root, &[])
             .into_iter()
@@ -189,17 +208,19 @@ fn dead_code(ssa: &mut SsaCfg<'_>, root: OpId) {
 
 /// 入口块参数按调用约定（[`ctrl::assign_args`]）换成物理寄存器，块开头拷到虚拟寄存器（再转回 llvm 类型给还没转换的
 /// 使用者）；放在栈上的从进入时的 `sp` 起读出，参数删掉
-fn entry_args(pass: &str, b: &mut Build<'_, '_>, entry: mlircontext::BlockId) -> Result<(), PassError> {
+fn entry_args(pass: &str, b: &mut Build<'_, '_>, entry: mlircontext::BlockId, xlen: u32) -> Result<(), PassError> {
     let args = b.ssa.block(entry).args().to_vec();
     let mut classes = Vec::with_capacity(args.len());
     for &a in &args {
         let ty = b.ty(a);
-        match Class::of(&ty) {
+        match Class::of_xlen(&ty, xlen) {
             Some(c) => classes.push(c),
             None => return Err(PassError::new(pass, alloc::format!("参数类型 `{ty}` 放不进寄存器"))),
         }
     }
-    let locs = ctrl::assign_args(&classes);
+    let Some(locs) = ctrl::assign_args(&classes, xlen) else {
+        return Err(PassError::new(pass, "RV32 上浮点寄存器用完后的 f64 参数（要拆进一对整数寄存器）没做"));
+    };
     // 寄存器里的：倒着插在块开头，拷贝的次序与参数一致
     for ((&a, &c), &l) in args.iter().zip(&classes).zip(&locs).rev() {
         let old = b.ty(a);

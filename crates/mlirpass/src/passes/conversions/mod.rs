@@ -10,6 +10,7 @@
 
 mod affine_to_scf;
 mod arith_to_llvm;
+mod arith_to_riscv;
 mod cf_to_llvm;
 mod complex_to_llvm;
 mod convert_to_llvm;
@@ -43,6 +44,7 @@ use crate::{Behaviors, PassCx, PassError, Rewriter, RuleTable};
 
 pub use affine_to_scf::AffineToScf;
 pub use arith_to_llvm::ArithToLlvm;
+pub use arith_to_riscv::ArithToRiscv;
 pub use cf_to_llvm::CfToLlvm;
 use llvm_const::LlvmConst;
 pub use complex_to_llvm::{ComplexRange, ComplexToLlvm};
