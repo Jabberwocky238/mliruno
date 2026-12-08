@@ -9,7 +9,10 @@
 //! - `bufferize-function-boundaries`：先按调用关系逐个函数分析（`module`），再逐个函数缓冲化、改签名。
 
 mod analyzer;
+mod empty_tensors;
 mod module;
+
+pub use empty_tensors::EliminateEmptyTensors;
 
 use alloc::collections::BTreeSet;
 use alloc::format;

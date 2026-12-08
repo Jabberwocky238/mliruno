@@ -10,6 +10,7 @@ mod bounds;
 mod cf;
 mod complex;
 mod index;
+mod linalg;
 mod memref;
 mod memref_alloca_scope;
 mod memref_reshape;
@@ -243,6 +244,12 @@ impl<'s, 'a> Rewriter<'s, 'a> {
         }
     }
 
+    /// 把 `op` 挪到 `before` 之前（MLIR 的 `moveOpBefore`）
+    pub fn move_before(&mut self, op: OpId, before: OpId) {
+        self.ssa.op_mut(op).move_to(At::Before(before));
+        self.log.push(Change::Modified(op));
+    }
+
     /// 把 `op` 的第 `i` 个操作数原地改成 `v`
     pub fn set_operand(&mut self, op: OpId, i: usize, v: ValueId) {
         self.ssa.op_mut(op).set_operand(i, v);
@@ -426,6 +433,7 @@ impl RuleTable {
         cf::register(&mut t);
         complex::register(&mut t);
         index::register(&mut t);
+        linalg::register(&mut t);
         memref::register(&mut t);
         memref_reshape::register(&mut t);
         memref_alloca_scope::register(&mut t);

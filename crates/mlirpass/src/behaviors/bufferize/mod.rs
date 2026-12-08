@@ -18,6 +18,7 @@ mod one_shot;
 mod options;
 mod scf;
 mod slice;
+mod slice_extraction;
 mod tensor;
 mod tensor_fill;
 mod tensor_view;
@@ -170,6 +171,16 @@ pub trait Bufferize<'a>: Op<'a> {
         false
     }
 
+    /// 子集插入：在 `before` 前构造从目的里取出插入处那块的子集提取（上游 `buildSubsetExtraction`）；做不出为 `None`
+    fn build_subset_extraction(&self, _op: OpId, _b: &mut Bufferizer<'_, '_, 'a>, _before: OpId) -> Option<ValueId> {
+        None
+    }
+
+    /// 构造子集提取要用到的值（上游 `getValuesNeededToBuildSubsetExtraction`）
+    fn subset_extraction_values(&self) -> Vec<ValueId> {
+        Vec::new()
+    }
+
     /// 原地分析完后检查本 op 的前提，不满足时报错（上游 `verifyAnalysis`）
     fn verify_analysis(&self, _a: &BufferAnalysis<'_, 'a>, _op: OpId) -> Result<(), String> {
         Ok(())
@@ -203,6 +214,8 @@ pub trait Handler: Send + Sync {
     fn subset_extraction(&self, a: &BufferAnalysis<'_, '_>, op: OpId) -> Option<usize>;
     fn subset(&self, a: &BufferAnalysis<'_, '_>, op: OpId) -> Option<Slice>;
     fn whole_destination(&self, a: &BufferAnalysis<'_, '_>, op: OpId) -> bool;
+    fn build_subset_extraction(&self, op: OpId, b: &mut Bufferizer<'_, '_, '_>, before: OpId) -> Option<ValueId>;
+    fn subset_extraction_values(&self, a: &BufferAnalysis<'_, '_>, op: OpId) -> Vec<ValueId>;
     fn verify_analysis(&self, a: &BufferAnalysis<'_, '_>, op: OpId) -> Result<(), String>;
     fn resolve_conflicts(&self, op: OpId, b: &mut Bufferizer<'_, '_, '_>) -> Result<(), String>;
 }
@@ -297,6 +310,14 @@ impl<T: for<'a> Bufferize<'a>> Handler for Typed<T> {
         a.ssa().op(op).get::<T>().is_some_and(|t| t.whole_destination())
     }
 
+    fn build_subset_extraction(&self, op: OpId, b: &mut Bufferizer<'_, '_, '_>, before: OpId) -> Option<ValueId> {
+        b.ssa().op(op).get::<T>()?.build_subset_extraction(op, b, before)
+    }
+
+    fn subset_extraction_values(&self, a: &BufferAnalysis<'_, '_>, op: OpId) -> Vec<ValueId> {
+        a.ssa().op(op).get::<T>().map(|t| t.subset_extraction_values()).unwrap_or_default()
+    }
+
     fn verify_analysis(&self, a: &BufferAnalysis<'_, '_>, op: OpId) -> Result<(), String> {
         a.ssa().op(op).get::<T>().map_or(Ok(()), |t| t.verify_analysis(a, op))
     }
@@ -381,7 +402,7 @@ impl BufferizeTable {
         t.structured::<dialects::linalg::Conv3dNcdhwFcdhw>();
         t.structured::<dialects::linalg::Conv3dNdhwcDhwcf>();
         t.structured::<dialects::linalg::Conv3dNdhwcDhwcfQ>();
-        t.structured::<dialects::linalg::Copy>();
+        t.structured_copy::<dialects::linalg::Copy>();
         t.structured::<dialects::linalg::DepthwiseConv1dNcwCw>();
         t.structured::<dialects::linalg::DepthwiseConv1dNwcWc>();
         t.structured::<dialects::linalg::DepthwiseConv1dNwcWcm>();

@@ -74,6 +74,29 @@ impl BlockDominance<'_, '_> {
         a != b && self.dominates(a, b)
     }
 
+    /// op `a` 严格支配 op `b`：`b` 提到 `a` 的块所在 region 后，同块时在 `a` 之后，或 `a` 包住 `b`，不同块时块支配
+    /// （MLIR `DominanceInfo::properlyDominates(Operation*, Operation*)`，`enclosingOpOk`）
+    pub(super) fn op_properly_dominates(&self, a: mlircontext::OpId, b: mlircontext::OpId) -> bool {
+        if a == b {
+            return false;
+        }
+        let Some(ba) = self.ssa.op(a).parent_block() else { return false };
+        let Some(r) = self.region(ba) else { return false };
+        let Some(b2) = core::iter::once(b).chain(self.ssa.op(b).ancestors()).find(|&o| self.ssa.op(o).parent_block().and_then(|x| self.region(x)) == Some(r)) else {
+            return false;
+        };
+        if b2 == a {
+            return true;
+        }
+        let Some(bb) = self.ssa.op(b2).parent_block() else { return false };
+        if ba == bb { self.ssa.op(a).is_before(b2) } else { self.dominates_in_region(ba, bb) }
+    }
+
+    /// op `a` 支配 op `b`（含相同）
+    pub(super) fn op_dominates(&self, a: mlircontext::OpId, b: mlircontext::OpId) -> bool {
+        a == b || self.op_properly_dominates(a, b)
+    }
+
     /// 同 region 里不是入口块时的直接支配者
     pub(super) fn idom(&self, b: BlockId) -> Option<BlockId> {
         let r = self.region(b)?;

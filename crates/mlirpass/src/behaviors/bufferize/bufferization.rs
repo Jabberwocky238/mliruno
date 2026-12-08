@@ -164,4 +164,22 @@ impl<'a> Bufferize<'a> for bufferization::MaterializeInDestinationOp {
     fn whole_destination(&self) -> bool {
         true
     }
+
+    /// 目的是张量时就是目的；是带 `restrict` 的 memref 时 `to_tensor` 它（把 `restrict` 挪过去），否则做不出
+    fn build_subset_extraction(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>, before: OpId) -> Option<ValueId> {
+        let ty = b.ssa().value(self.dest).ty().owned();
+        if BufferAnalysis::is_tensor(&ty) {
+            return Some(self.dest);
+        }
+        if !self.restrict {
+            return None;
+        }
+        b.rw().update(op, &bufferization::MaterializeInDestinationOp { restrict: false, ..self.clone() });
+        let t = bufferization::ToTensorOp { buffer: self.dest, restrict: true, writable: self.writable, result: BufferAnalysis::tensor_of(&ty), ..Default::default() };
+        Some(b.rw().create_value(&t, before))
+    }
+
+    fn subset_extraction_values(&self) -> Vec<ValueId> {
+        alloc::vec![self.dest]
+    }
 }

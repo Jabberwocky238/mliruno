@@ -1,0 +1,129 @@
+//! `EliminateEmptyTensors`：子集插入（`insert_slice` 等）的源原地、且沿等价链往上来自 `tensor.empty` 时，把这个
+//! `tensor.empty` 的那处用处换成从插入目的里取出的同一子集，缓冲化后就直接写进目的、省掉一次分配与拷贝
+//! （MLIR 的 `-eliminate-empty-tensors`，`EmptyTensorElimination.cpp`）。
+//!
+//! 先做一次原地分析（模块时带函数边界，允许循环返回新分配）；子集提取插在 `tensor.empty` 处或要用到的值定义之后，
+//! 要求这些值支配插入点、插入点支配用处（上游 `findValidInsertionPoint`）；都不行时把这些值的定义挪到用处之前
+//! （`moveValueDefinitions`）。
+
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use mlircontext::OpId;
+use mlirformat::dialects::{builtin, tensor};
+use mlirformat::{At, Def, Exec, SsaCfg};
+
+use super::super::block_dominance::BlockDominance;
+use super::super::move_definitions::DefinitionMover;
+use super::analyzer::Analyzer;
+use super::module::ModuleAnalysis;
+use super::OneShotBufferize;
+use crate::{BufferAnalysis, BufferizeOptions, Bufferizer, Pass, PassCx, PassError, Rewriter, Traversal};
+
+/// 消掉能写进插入目的的 `tensor.empty`
+#[derive(Default)]
+pub struct EliminateEmptyTensors;
+
+impl EliminateEmptyTensors {
+    pub fn new() -> Self {
+        Self
+    }
+}
+
+impl Pass for EliminateEmptyTensors {
+    fn name(&self) -> &str {
+        "eliminate-empty-tensors"
+    }
+
+    fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
+        let fail = |m: String| PassError::new(self.name(), m);
+        let module = ssa.op(op).is::<builtin::ModuleOp>();
+        let pass = OneShotBufferize::new(BufferizeOptions { allow_return_allocs_from_loops: true, function_boundaries: module, ..Default::default() });
+        let state = if module {
+            ModuleAnalysis::new(ssa, &pass, cx.ctx()).run(op).map_err(fail)?.0
+        } else {
+            let mut an = Analyzer::new(ssa, &pass, cx.ctx());
+            an.run(op).map_err(fail)?;
+            an.into_state()
+        };
+        let inserts: Vec<OpId> = {
+            let a = BufferAnalysis::new(ssa, &pass.options, &pass.table, &pass.behaviors).with_state(&state);
+            ssa.op(op).postorder().into_iter().filter(|&o| a.subset_insertion(o).is_some()).collect()
+        };
+        for ins in inserts {
+            if !ssa.op(ins).exists() {
+                continue;
+            }
+            let Some(h) = pass.table.get(&String::from(ssa.op(ins).name())) else { continue };
+            let rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &pass.behaviors);
+            let mut b = Bufferizer::new(rw, &pass.options, &pass.table).with_state(&state);
+            // 找要换的 `tensor.empty` 用处与插入点
+            let plans: Vec<(OpId, usize, OpId, OpId, Vec<OpId>)> = {
+                let a = b.analysis();
+                let Some((src, _)) = a.subset_insertion(ins) else { continue };
+                if !a.in_place(ins, src) {
+                    continue;
+                }
+                let ssa = a.ssa();
+                let is_empty = |v| ssa.value(v).defining::<tensor::EmptyOp>().is_some();
+                let cfg = Traversal { follow_equivalent_only: true, always_include_leaves: false, follow_same_type_or_casts_only: true, ..Traversal::default() };
+                let mut visited = Vec::new();
+                let empties = a.find_reverse((ins, src), &is_empty, cfg, Some(&mut visited));
+                let needed = h.subset_extraction_values(&a, ins);
+                let dom = BlockDominance { ssa };
+                let mut plans = Vec::new();
+                for v in empties {
+                    let Some(e) = ssa.value(v).defining_op() else { continue };
+                    let Some(&(user, idx)) = visited.iter().find(|&&(o, i)| ssa.op(o).operand(i) == v) else { continue };
+                    // 候选插入点：`tensor.empty` 处，或各个要用到的值定义之后
+                    let mut candidates = alloc::vec![e];
+                    for &n in &needed {
+                        match ssa.value(n).def() {
+                            Def::Arg(blk, _) => candidates.extend(ssa.block(blk).first_op()),
+                            Def::Result(d, _) => candidates.extend(ssa.op(d).next()),
+                            Def::Forward => {}
+                        }
+                    }
+                    let ok = |p: OpId| {
+                        needed.iter().all(|&n| match ssa.value(n).def() {
+                            Def::Arg(blk, _) => core::iter::once(p).chain(ssa.op(p).ancestors()).any(|o| ssa.op(o).parent_block() == Some(blk)),
+                            Def::Result(d, _) => dom.op_properly_dominates(d, p),
+                            Def::Forward => false,
+                        }) && dom.op_dominates(p, user)
+                    };
+                    if let Some(p) = candidates.into_iter().find(|&p| ok(p)) {
+                        plans.push((e, idx, user, p, Vec::new()));
+                    } else if let Some(moves) = (DefinitionMover { ssa, ctx: cx.ctx(), behaviors: &pass.behaviors }).plan(&needed, user) {
+                        // 找不到插入点：把要用到的值的定义挪到用处之前（上游 `moveValueDefinitions`）
+                        plans.push((e, idx, user, user, moves));
+                    }
+                }
+                plans
+            };
+            for (e, idx, user, at, moves) in plans {
+                for m in moves {
+                    b.rw().move_before(m, user);
+                }
+                let Some(mut replacement) = h.build_subset_extraction(ins, &mut b, at) else { continue };
+                if b.ssa().value(replacement).defining_op() == Some(e) {
+                    continue;
+                }
+                let want = b.ssa().value(b.ssa().op(e).result(0)).ty().owned();
+                if b.ssa().value(replacement).ty() != &want {
+                    if b.ssa().value(replacement).ty().element_type() != want.element_type() {
+                        continue;
+                    }
+                    let after = match b.ssa().value(replacement).def() {
+                        Def::Result(d, _) => At::After(d),
+                        Def::Arg(blk, _) => At::Start(blk),
+                        Def::Forward => continue,
+                    };
+                    let c = b.rw().create_at(&tensor::CastOp { source: replacement, dest: want, ..Default::default() }, after);
+                    replacement = b.ssa().op(c).result(0);
+                }
+                b.rw().set_operand(user, idx, replacement);
+            }
+        }
+        Ok(())
+    }
+}

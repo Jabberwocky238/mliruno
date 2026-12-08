@@ -150,7 +150,11 @@ impl<'a> Bufferize<'a> for linalg::Reduce {
 }
 
 /// 命名结构化 op `T` 的表项
-pub struct Structured<T>(core::marker::PhantomData<fn() -> T>);
+pub struct Structured<T> {
+    ty: core::marker::PhantomData<fn() -> T>,
+    /// 是把唯一输入整个写进 init 的子集插入（`linalg.copy`，上游 `LinalgCopyOpSubsetInsertionOpInterface`）
+    copy: bool,
+}
 
 impl<T: for<'a> Op<'a> + NamedStructured> Structured<T> {
     fn get(a: &BufferAnalysis<'_, '_>, op: OpId) -> Option<DstOp> {
@@ -228,7 +232,7 @@ impl<T: for<'a> Op<'a> + NamedStructured + 'static> Handler for Structured<T> {
     }
 
     fn subset_insertion(&self, _: &BufferAnalysis<'_, '_>, _: OpId) -> Option<(usize, usize)> {
-        None
+        self.copy.then_some((0, 1))
     }
 
     fn subset_extraction(&self, _: &BufferAnalysis<'_, '_>, _: OpId) -> Option<usize> {
@@ -240,7 +244,16 @@ impl<T: for<'a> Op<'a> + NamedStructured + 'static> Handler for Structured<T> {
     }
 
     fn whole_destination(&self, _: &BufferAnalysis<'_, '_>, _: OpId) -> bool {
-        false
+        self.copy
+    }
+
+    /// `linalg.copy`：插入处就是整个 init
+    fn build_subset_extraction(&self, op: OpId, b: &mut Bufferizer<'_, '_, '_>, _: OpId) -> Option<ValueId> {
+        self.copy.then(|| b.ssa().op(op).operand(1))
+    }
+
+    fn subset_extraction_values(&self, a: &BufferAnalysis<'_, '_>, op: OpId) -> Vec<ValueId> {
+        if self.copy { alloc::vec![a.ssa().op(op).operand(1)] } else { Vec::new() }
     }
 
     fn verify_analysis(&self, _: &BufferAnalysis<'_, '_>, _: OpId) -> Result<(), String> {
@@ -255,7 +268,13 @@ impl<T: for<'a> Op<'a> + NamedStructured + 'static> Handler for Structured<T> {
 impl BufferizeTable {
     /// 登记命名结构化 op `T`
     pub fn structured<T: for<'a> Op<'a> + NamedStructured + 'static>(&mut self) -> &mut Self {
-        self.table.push(alloc::format!("{}.{}", <T as Op<'static>>::DIALECT, <T as Op<'static>>::NAME), Box::new(Structured::<T>(core::marker::PhantomData)));
+        self.table.push(alloc::format!("{}.{}", <T as Op<'static>>::DIALECT, <T as Op<'static>>::NAME), Box::new(Structured::<T> { ty: core::marker::PhantomData, copy: false }));
+        self
+    }
+
+    /// 登记 `linalg.copy` 一类：命名结构化 op，同时是整个目的的子集插入
+    pub fn structured_copy<T: for<'a> Op<'a> + NamedStructured + 'static>(&mut self) -> &mut Self {
+        self.table.push(alloc::format!("{}.{}", <T as Op<'static>>::DIALECT, <T as Op<'static>>::NAME), Box::new(Structured::<T> { ty: core::marker::PhantomData, copy: true }));
         self
     }
 }

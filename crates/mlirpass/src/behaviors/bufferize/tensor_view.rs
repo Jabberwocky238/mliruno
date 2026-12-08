@@ -10,6 +10,7 @@ use alloc::vec::Vec;
 use mlircontext::{Attribute, Dim, OpId, Shaped, ShapedKind, ShapedType, TensorType, Type, ValueId};
 use mlirformat::dialects::{bufferization, memref, tensor};
 
+use super::slice_extraction::SliceExtraction;
 use super::view_types::ViewTypes;
 use super::{Alias, BufferAnalysis, Bufferize, Bufferizer, LayoutMap, Relation, Slice};
 
@@ -261,6 +262,15 @@ impl<'a> Bufferize<'a> for tensor::InsertSliceOp {
     fn subset(&self) -> Option<Slice> {
         Some(Slice::new([&self.static_offsets, &self.static_sizes, &self.static_strides], [&self.offsets, &self.sizes, &self.strides]))
     }
+
+    fn build_subset_extraction(&self, _: OpId, b: &mut Bufferizer<'_, '_, 'a>, before: OpId) -> Option<ValueId> {
+        let ty = b.ssa().value(self.source).ty().owned();
+        Some(SliceExtraction { dest: self.dest, offsets: &self.offsets, sizes: &self.sizes, strides: &self.strides, statics: [&self.static_offsets, &self.static_sizes, &self.static_strides] }.build(b, ty, before))
+    }
+
+    fn subset_extraction_values(&self) -> Vec<ValueId> {
+        SliceExtraction { dest: self.dest, offsets: &self.offsets, sizes: &self.sizes, strides: &self.strides, statics: [&self.static_offsets, &self.static_sizes, &self.static_strides] }.values()
+    }
 }
 
 impl<'a> Bufferize<'a> for tensor::ParallelInsertSliceOp {
@@ -316,6 +326,15 @@ impl<'a> Bufferize<'a> for tensor::ParallelInsertSliceOp {
 
     fn subset(&self) -> Option<Slice> {
         Some(Slice::new([&self.static_offsets, &self.static_sizes, &self.static_strides], [&self.offsets, &self.sizes, &self.strides]))
+    }
+
+    fn build_subset_extraction(&self, _: OpId, b: &mut Bufferizer<'_, '_, 'a>, before: OpId) -> Option<ValueId> {
+        let ty = b.ssa().value(self.source).ty().owned();
+        Some(SliceExtraction { dest: self.dest, offsets: &self.offsets, sizes: &self.sizes, strides: &self.strides, statics: [&self.static_offsets, &self.static_sizes, &self.static_strides] }.build(b, ty, before))
+    }
+
+    fn subset_extraction_values(&self) -> Vec<ValueId> {
+        SliceExtraction { dest: self.dest, offsets: &self.offsets, sizes: &self.sizes, strides: &self.strides, statics: [&self.static_offsets, &self.static_sizes, &self.static_strides] }.values()
     }
 }
 
