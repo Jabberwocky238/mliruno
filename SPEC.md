@@ -965,6 +965,19 @@ moremath（`crates/moremath`，0.2.4）：bf16 / f16 / tf32 / u1 / u4 / i4 等�
 - 目标：解析时为每个 op 记下源位置（文件、行、列，与显式 `loc(..)` 并存）；pass 报错指向出错的 op 并带上它的位置；
   uno-opt 支持 `-verify-diagnostics` 的比对。位置的存放方式（`SsaCfg` 里另开一列还是并进 `loc`）由负责人定，定了写进本节；对解析速度与内存的影响量出来写进本节；
   负责 jw238-be（用户 2026-12-09 排出，见 12.8）；产物速度与解析速度不能退（bench）。
+- 做法（jw238-be 定，2026-12-09）：
+  - 存放：`SsaCfg` 的 op 节点（`OpNode`）另带一个 `u32`，记读入时 op 在源文本里的起点（字节偏移，同 `ParseError::offset`；
+    同 MLIR，起点含结果名）；不是读入的 op 没有。`OpRef::source_offset()` 取出。不并进 `loc`：`loc` 是 IR 的一部分（要打印、
+    要随 op 搬动），源位置只是这次读入的事实；行列由工具按偏移在自己手里的源文本上算（`SsaCfg` 不存源文本、不存文件名）。
+    并行读入的 region 用同一段源文本的绝对偏移，fork / 并回时随节点走。
+  - 代价（b2000，单线程，scratch bench）：解析 1.161G → 1.167G 条指令（+0.5%，噪声量级）；峰值内存 93.3 → 95.1 MB
+    （+1.9%，每个 op 8 字节：节点 8 字节对齐）。canonicalize 指令数不变。
+  - 报错：`PassError` 带一条或几条错误（出错的 op，原因），同 MLIR 一次失败可报几条（缓冲化先报原因、再在 op 上报
+    "failed to bufferize op"）；`PassError::at(op)` / `also(op, 原因)`。转换失败、pass 跑错了 op、one-shot-bufferize
+    （分析与缓冲化）、bufferization-lower-deallocations 已指向 op；uno-opt 报 `file:line:col: error: <pass>: 原因`，
+    `-verify-diagnostics` 逐条核对。`expected-error @+1`（`@` 前有空白，上游的常见写法）以前被静默跳过，造成 6 个假通过，已改。
+  - 未做：原因出在别的 op 上的（如 scf.yield 缓冲化时 scf.if 报 "incompatible buffer types"）要让 `Bufferizer` 的错误也带 op；
+    其余 pass 的报错逐个补 op；op 校验器（12.13）报的错。上游 234 个 `-verify-diagnostics` 文件现过 9 个；不过的里约 114 个卡在命令行（多是没有的 test-* pass）、48 个卡在未注册的 op、约 24 个是期望的错误没报出（多为校验器）。
 
 ### 12.2 上游 fixture 通过率
 

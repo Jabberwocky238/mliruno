@@ -70,7 +70,45 @@ impl Pass for OneShotBufferize {
         if self.options.dump_alias_sets && !self.options.test_analysis_only {
             return Err(fail(String::from("Invalid option: 'dump-alias-sets' requires 'test-analysis-only'")));
         }
-        Run { pass: self, cx, erased: BTreeSet::new(), state: None }.run(ssa, op, exec).map_err(fail)
+        Run { pass: self, cx, erased: BTreeSet::new(), state: None }.run(ssa, op, exec).map_err(|f| f.pass_error(self.name()))
+    }
+}
+
+/// 分析或缓冲化失败：报出的各条错误（出错的 op，知道时报错指向它；原因），同 MLIR 可以有几条
+struct Failure {
+    errors: Vec<(Option<OpId>, String)>,
+}
+
+impl Failure {
+    fn at(op: OpId, message: String) -> Self {
+        Self { errors: alloc::vec![(Some(op), message)] }
+    }
+
+    /// 上游 `bufferizeOp` 的失败：先是原因（有的话），再在 op 上报 "failed to bufferize op"
+    fn bufferize(op: OpId, name: &str, cause: String) -> Self {
+        if cause.is_empty() {
+            return Self::at(op, format!("'{name}' failed to bufferize op"));
+        }
+        Self { errors: alloc::vec![(Some(op), cause), (Some(op), String::from("failed to bufferize op"))] }
+    }
+
+    /// pass `pass` 的错误
+    fn pass_error(self, pass: &str) -> PassError {
+        let mut errors = self.errors.into_iter();
+        let (op, first) = errors.next().unwrap_or((None, String::new()));
+        let e = PassError::new(pass, first);
+        let e = match op {
+            Some(o) => e.at(o),
+            None => e,
+        };
+        errors.fold(e, |e, (op, m)| e.also(op, m))
+    }
+}
+
+/// 分析等不指向具体 op 的失败
+impl From<String> for Failure {
+    fn from(message: String) -> Self {
+        Self { errors: alloc::vec![(None, message)] }
     }
 }
 
@@ -114,7 +152,7 @@ impl<'p, 'c> Run<'p, 'c> {
         (out, inserted)
     }
 
-    fn run(&mut self, ssa: &mut SsaCfg<'_>, root: OpId, exec: &dyn Exec) -> Result<(), String> {
+    fn run(&mut self, ssa: &mut SsaCfg<'_>, root: OpId, exec: &dyn Exec) -> Result<(), Failure> {
         let options = &self.pass.options;
         if !options.copy_before_write {
             let (state, analyzed) = if options.function_boundaries {
@@ -153,7 +191,7 @@ impl<'p, 'c> Run<'p, 'c> {
 
     /// 上游 `bufferizeModuleOp`：按调用顺序逐个缓冲化函数（不分析的函数每次写都先拷贝），
     /// 推断返回值布局时化掉返回处的 `memref.cast`；再缓冲化顶层其余的 op；最后去掉参数上缓冲化用的属性
-    fn bufferize_module(&mut self, ssa: &mut SsaCfg<'_>, module: OpId) -> Result<(), String> {
+    fn bufferize_module(&mut self, ssa: &mut SsaCfg<'_>, module: OpId) -> Result<(), Failure> {
         let (mut funcs, remaining) = ModuleAnalysis::new(ssa, self.pass, self.cx.ctx()).ordered(module)?;
         funcs.extend(remaining);
         let options = &self.pass.options;
@@ -277,7 +315,7 @@ impl<'p, 'c> Run<'p, 'c> {
     }
 
     /// 上游 `bufferizeOp`：按后序逐个缓冲化 `root` 之下的 op，化掉 `to_buffer(to_tensor)`，删没用的 `to_tensor`，检查遗漏
-    fn bufferize_op(&mut self, ssa: &mut SsaCfg<'_>, root: OpId) -> Result<(), String> {
+    fn bufferize_op(&mut self, ssa: &mut SsaCfg<'_>, root: OpId) -> Result<(), Failure> {
         let mut to_buffer: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).is::<bufferization::ToBufferOp>()).collect();
         let mut work: Vec<OpId> = {
             let a = self.analysis(ssa);
@@ -302,7 +340,7 @@ impl<'p, 'c> Run<'p, 'c> {
                 }
             };
             let (r, inserted) = self.step(ssa, |b| h.bufferize(o, b));
-            r.map_err(|m| if m.is_empty() { format!("'{name}' failed to bufferize op") } else { format!("{m}; failed to bufferize op") })?;
+            r.map_err(|m| Failure::bufferize(o, &name, m))?;
             let a = self.analysis(ssa);
             for n in inserted {
                 if !ssa.op(n).exists() {
@@ -345,7 +383,7 @@ impl<'p, 'c> Run<'p, 'c> {
             if unused && self.pass.behaviors.speculation().pure(self.cx.ctx(), ssa, o) {
                 continue;
             }
-            return Err(format!("'{}' op was not bufferized", ssa.op(o).name()));
+            return Err(Failure::at(o, format!("'{}' op was not bufferized", ssa.op(o).name())));
         }
         Ok(())
     }
@@ -436,14 +474,14 @@ impl<'p, 'c> Run<'p, 'c> {
     }
 
     /// 先序遍历（不进入嵌套的模块），给登记过的 op 解决冲突
-    fn insert_copies(&mut self, ssa: &mut SsaCfg<'_>, root: OpId) -> Result<(), String> {
+    fn insert_copies(&mut self, ssa: &mut SsaCfg<'_>, root: OpId) -> Result<(), Failure> {
         let ops: Vec<OpId> = ssa.op(root).preorder().filter(|&o| !ssa.op(o).ancestors().take_while(|&p| p != root).any(|p| p != o && ssa.op(p).name() == "builtin.module")).collect();
         for o in ops {
             if self.analysis(ssa).handler(o).is_none() {
                 continue;
             }
             if let Some(h) = self.pass.table.handler(ssa, o) {
-                self.step(ssa, |b| h.resolve_conflicts(o, b)).0?;
+                self.step(ssa, |b| h.resolve_conflicts(o, b)).0.map_err(|m| Failure::at(o, m))?;
             }
         }
         Ok(())

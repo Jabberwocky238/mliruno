@@ -75,7 +75,7 @@ impl Pass for LowerDeallocations {
                     Vec::new()
                 }
                 (1, _) => l.one_memref(&x),
-                _ if !has_helper => return Err(fail("library function required for generic lowering, but cannot be automatically inserted when operating on functions")),
+                _ if !has_helper => return Err(fail("library function required for generic lowering, but cannot be automatically inserted when operating on functions").at(d)),
                 _ => l.general(&x),
             };
             rw.replace(d, &replacements);

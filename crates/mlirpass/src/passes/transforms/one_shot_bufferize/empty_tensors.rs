@@ -36,14 +36,13 @@ impl Pass for EliminateEmptyTensors {
     }
 
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
-        let fail = |m: String| PassError::new(self.name(), m);
         let module = ssa.op(op).is::<builtin::ModuleOp>();
         let pass = OneShotBufferize::new(BufferizeOptions { allow_return_allocs_from_loops: true, function_boundaries: module, ..Default::default() });
         let state = if module {
-            ModuleAnalysis::new(ssa, &pass, cx.ctx()).run(op).map_err(fail)?.0
+            ModuleAnalysis::new(ssa, &pass, cx.ctx()).run(op).map_err(|f| f.pass_error(self.name()))?.0
         } else {
             let mut an = Analyzer::new(ssa, &pass, cx.ctx());
-            an.run(op).map_err(fail)?;
+            an.run(op).map_err(|f| f.pass_error(self.name()))?;
             an.into_state()
         };
         let inserts: Vec<OpId> = {

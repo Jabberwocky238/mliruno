@@ -70,7 +70,8 @@ fn expectations(src: &str) -> Result<Vec<Expected>, String> {
                 Some(r) => (true, r),
                 None => (false, after),
             };
-            let (target, after) = if let Some(r) = after.strip_prefix('@') {
+            // 同 MLIR：`expected-error @+1` 里 `@` 前可以有空白
+            let (target, after) = if let Some(r) = after.trim_start().strip_prefix('@') {
                 let end = r.find(|c: char| c.is_whitespace() || c == '{').unwrap_or(r.len());
                 let pos = &r[..end];
                 let t = match pos {

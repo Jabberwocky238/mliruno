@@ -28,7 +28,7 @@ use mliruno::format::{dialect, At, Dialects, Exec, SsaCfg};
 use mliruno::moremath::{ThreadMulti, ThreadSingle};
 use mliruno::target::{AsmText, ElfObject, Memory, Module, ObjectBuilder, Target};
 use mliruno::pass::{
-    Aarch64RegAlloc, AffineToScf, ArithToLlvm, ArithToRiscv, Canonicalize, CfToLlvm, CommonSubexpressionElimination, BufferLoopHoisting, BufferResultsToOutParams, DropEquivalentBufferResults, EliminateEmptyTensors, EmptyTensorToAllocTensor, ExpandRealloc, LowerDeallocations, BufferDeallocationSimplification, ForToWhileLoop, ForallToForLoop, ForallToParallelLoop, ParallelForToNestedFors, StaticMemoryPlanner, MemoryPlannerAlgorithm, ArenaMode, ComplexRange, ComplexToLlvm, ConvertToLlvm, DeadCodeElimination, ExpandStridedMetadata, Inline, FuncToLlvm, IndexToLlvm, LlvmToAarch64, LlvmToRiscv, LoopInvariantCodeMotion, LlvmTypes, Sccp, MathToLibm, MathToLlvm,
+    Aarch64RegAlloc, AffineToScf, ArithToLlvm, ArithToRiscv, Canonicalize, CfToLlvm, CommonSubexpressionElimination, BufferLoopHoisting, BufferResultsToOutParams, DropEquivalentBufferResults, EliminateEmptyTensors, EmptyTensorToAllocTensor, ExpandRealloc, LowerDeallocations, BufferDeallocationSimplification, ComplexRange, ComplexToLlvm, ConvertToLlvm, DeadCodeElimination, ExpandStridedMetadata, Inline, FuncToLlvm, IndexToLlvm, LlvmToAarch64, LlvmToRiscv, LoopInvariantCodeMotion, LlvmTypes, Sccp, MathToLibm, MathToLlvm,
     InstCombine, Mem2Reg, MemRefToLlvm, ScalarReplacementOfAggregates, Pass, PassCx, PassManager, ReconcileUnrealizedCasts, RequestCWrappers, RegionSimplify, AffineFoldMemRefAliasOps, BufferizeOptions, Heuristic, LayoutMap, MemorySpace, OneShotBufferize, AffineLoopInvariantCodeMotion, AffineExpandIndexOps, AffineVectorize, LinalgFoldIntoElementwise, LinalgFuseElementwise, LinalgGeneralize, LinalgInlineScalarOperands, LinalgMorph, MorphDirections, RiscvFloatAbi, RiscvRegAlloc, ScfToCf, SymbolDce, UbToLlvm, VectorToLlvm, VectorToLlvmOptions,
 };
 
@@ -86,7 +86,7 @@ struct Cli {
 
 /// 可以单独作为选项给出的 pass：（名字，说明）。名字也是 clap 的参数名，选项写在 `=` 后（`k=v` 以空格分隔），
 /// 如 `--canonicalize="region-simplify=aggressive"`、`--convert-func-to-llvm="index-bitwidth=32"`
-const PASSES: [(&str, &str); 54] = [
+const PASSES: [(&str, &str); 49] = [
     ("canonicalize", "规范化（选项 region-simplify=normal|aggressive）"),
     ("cse", "公共子表达式消除"),
     ("dce", "死代码消除"),
@@ -118,11 +118,6 @@ const PASSES: [(&str, &str); 54] = [
     ("empty-tensor-to-alloc-tensor", "tensor.empty → bufferization.alloc_tensor"),
     ("bufferization-lower-deallocations", "bufferization.dealloc → memref.dealloc + scf.if（一般情形调 @dealloc_helper）"),
     ("buffer-deallocation-simplification", "用缓冲区来源分析化简 bufferization.dealloc"),
-    ("scf-for-to-while", "scf.for 改写成 scf.while"),
-    ("scf-forall-to-for", "没有 shared_outs 的 scf.forall 改写成嵌套 scf.for"),
-    ("scf-forall-to-parallel", "没有 shared_outs 的 scf.forall 改写成 scf.parallel"),
-    ("scf-parallel-for-to-nested-fors", "没有结果的 scf.parallel 改写成嵌套 scf.for"),
-    ("static-memory-planner-analysis", "同块分配 / 释放对合进静态竞技场（algorithm=trivial|best-fit，arena-mode=allocate|arg）"),
     ("expand-realloc", "memref.realloc 展开成 scf.if + 分配 / 拷贝（emit-deallocs）"),
     ("buffer-loop-hoisting", "把循环里的分配提到循环外"),
     ("buffer-results-to-out-params", "memref 返回值改成出参（选项 add-result-attribute、hoist-static-allocs、hoist-dynamic-allocs、modify-public-functions）"),
@@ -396,21 +391,6 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
         "eliminate-empty-tensors" => no_opts(&kv).map(|()| Box::new(EliminateEmptyTensors::new()) as Box<dyn Pass>),
         "bufferization-lower-deallocations" => no_opts(&kv).map(|()| Box::new(LowerDeallocations::new()) as Box<dyn Pass>),
         "buffer-deallocation-simplification" => no_opts(&kv).map(|()| Box::new(BufferDeallocationSimplification::new()) as Box<dyn Pass>),
-        "scf-forall-to-for" => no_opts(&kv).map(|()| Box::new(ForallToForLoop::new()) as Box<dyn Pass>),
-        "scf-forall-to-parallel" => no_opts(&kv).map(|()| Box::new(ForallToParallelLoop::new()) as Box<dyn Pass>),
-        "scf-parallel-for-to-nested-fors" => no_opts(&kv).map(|()| Box::new(ParallelForToNestedFors::new()) as Box<dyn Pass>),
-        "scf-for-to-while" => no_opts(&kv).map(|()| Box::new(ForToWhileLoop::new()) as Box<dyn Pass>),
-        "static-memory-planner-analysis" => {
-            let (mut algorithm, mut arena) = (MemoryPlannerAlgorithm::Trivial, ArenaMode::Allocate);
-            for (k, v) in &kv {
-                match *k {
-                    "algorithm" => algorithm = MemoryPlannerAlgorithm::parse(v)?,
-                    "arena-mode" => arena = ArenaMode::parse(v)?,
-                    _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：algorithm、arena-mode）")),
-                }
-            }
-            Ok(Box::new(StaticMemoryPlanner::new(algorithm, arena)) as Box<dyn Pass>)
-        }
         "expand-realloc" => {
             let mut emit = true;
             for (k, v) in &kv {
@@ -755,7 +735,8 @@ fn line_col(src: &str, offset: usize) -> (usize, usize) {
 
 /// 一段输入处理失败：带位置的诊断（行、列从 1 数，行相对这一段），或没有位置的错误
 enum Failure {
-    At { line: usize, col: usize, message: String },
+    /// 一条或几条：（行，列，文字）
+    At(Vec<(usize, usize, String)>),
     Plain(String),
 }
 
@@ -763,7 +744,7 @@ impl Failure {
     /// 报给用户的文字
     fn text(&self, name: &str, line0: usize) -> String {
         match self {
-            Failure::At { line, col, message } => format!("{name}:{}:{col}: error: {message}", line + line0),
+            Failure::At(at) => at.iter().map(|(line, col, message)| format!("{name}:{}:{col}: error: {message}", line + line0)).collect::<Vec<_>>().join("\n"),
             Failure::Plain(m) => format!("{name}: error: {m}"),
         }
     }
@@ -785,7 +766,7 @@ fn process(o: &Options, dialects: &Dialects, ctx: &Context, exec: &dyn Exec, src
     };
     let mut ssa = dialects.parse(ctx, src, exec).map_err(|e| {
         let (l, c) = line_col(src, e.offset());
-        Failure::At { line: l, col: c, message: e.message().to_string() }
+        Failure::At(vec![(l, c, e.message().to_string())])
     })?;
     report("parse", t);
     // 同 mlir-opt：顶层只有一个 `builtin.module` 时它就是根；否则顶层的 op 都套进一个隐式 module，
@@ -795,13 +776,18 @@ fn process(o: &Options, dialects: &Dialects, ctx: &Context, exec: &dyn Exec, src
         for pm in build_pipeline(o)? {
             let t = std::time::Instant::now();
             if let Err(e) = pm.run(PassCx::new(ctx, dialects), &mut ssa, exec) {
-                // 出错的 op 是读入的：报它在源文本里的行列（同 mlir-opt 的 `file:line:col: error:`）
-                let at = e.op().filter(|&op| ssa.op(op).exists()).and_then(|op| ssa.op(op).source_offset());
-                return Err(match at {
-                    Some(offset) => {
+                // 各条错误的 op 都是读入的：报它们在源文本里的行列（同 mlir-opt 的 `file:line:col: error:`）
+                let at: Option<Vec<(usize, usize, String)>> = e
+                    .errors()
+                    .iter()
+                    .map(|(op, m)| {
+                        let offset = op.filter(|&op| ssa.op(op).exists()).and_then(|op| ssa.op(op).source_offset())?;
                         let (line, col) = line_col(src, offset);
-                        Failure::At { line, col, message: e.to_string() }
-                    }
+                        Some((line, col, format!("{}: {m}", e.pass())))
+                    })
+                    .collect();
+                return Err(match at {
+                    Some(at) => Failure::At(at),
                     None => Failure::Plain(e.to_string()),
                 });
             }
@@ -952,7 +938,7 @@ fn finish(o: &Options, name: &str, src: &str, line0: usize, r: Result<Vec<u8>, F
     }
     let (out, diags) = match r {
         Ok(s) => (s, Vec::new()),
-        Err(Failure::At { line, message, .. }) => (Vec::new(), vec![diag::Diag { line, severity: diag::Severity::Error, message }]),
+        Err(Failure::At(at)) => (Vec::new(), at.into_iter().map(|(line, _, message)| diag::Diag { line, severity: diag::Severity::Error, message }).collect()),
         // 没有位置的错误对不上任何声明
         Err(f @ Failure::Plain(_)) => return Err(vec![f.text(name, line0)]),
     };

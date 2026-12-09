@@ -11,7 +11,7 @@ use mlirformat::dialects::func;
 use mlirformat::SsaCfg;
 
 use super::analyzer::Analyzer;
-use super::OneShotBufferize;
+use super::{Failure, OneShotBufferize};
 use crate::behaviors::ArgAttrs;
 use crate::{BufferAnalysis, OneShotState};
 
@@ -53,7 +53,7 @@ impl<'r, 'a> ModuleAnalysis<'r, 'a> {
 
     /// 按调用关系排序（上游 `getFuncOpsOrderedByCalls`）：不调用（签名带张量的）其他函数的在前；
     /// 第二项是互相递归、排不出来的函数
-    pub(super) fn ordered(&self, module: OpId) -> Result<(Vec<OpId>, Vec<OpId>), String> {
+    pub(super) fn ordered(&self, module: OpId) -> Result<(Vec<OpId>, Vec<OpId>), Failure> {
         let a = self.a(None);
         // 函数 → 调用它的函数（按首次出现）；函数 → 它调用的、尚未排好的函数个数（按函数出现顺序）
         let mut called_by: BTreeMap<OpId, Vec<OpId>> = BTreeMap::new();
@@ -61,7 +61,7 @@ impl<'r, 'a> ModuleAnalysis<'r, 'a> {
         for f in self.funcs(module) {
             let mut n = 0;
             for c in self.ssa.op(f).preorder().filter(|&o| self.ssa.op(o).is::<func::Call>()) {
-                let callee = a.callee(c).ok_or_else(|| String::from("'func.call' op 找不到被调用的 func.func"))?;
+                let callee = a.callee(c).ok_or_else(|| Failure::at(c, String::from("'func.call' op 找不到被调用的 func.func")))?;
                 if !self.tensor_signature(callee) {
                     continue;
                 }
@@ -91,7 +91,7 @@ impl<'r, 'a> ModuleAnalysis<'r, 'a> {
     }
 
     /// 上游 `analyzeModuleOp`：返回分析结果与分析过函数体的函数
-    pub(super) fn run(&self, module: OpId) -> Result<(OneShotState, Vec<OpId>), String> {
+    pub(super) fn run(&self, module: OpId) -> Result<(OneShotState, Vec<OpId>), Failure> {
         let (ordered, remaining) = self.ordered(module)?;
         let mut state = OneShotState::new();
         let mut analyzed = Vec::new();
@@ -138,7 +138,7 @@ impl<'r, 'a> ModuleAnalysis<'r, 'a> {
     }
 
     /// 上游 `aliasingFuncOpBBArgsAnalysis`：参数与返回值的别名、等价
-    fn aliasing_args(&self, f: OpId, state: &mut OneShotState) -> Result<(), String> {
+    fn aliasing_args(&self, f: OpId, state: &mut OneShotState) -> Result<(), Failure> {
         let Some(fo) = self.ssa.op(f).get::<func::FuncOp>() else { return Ok(()) };
         let Some(ft) = fo.function_type.function() else { return Ok(()) };
         if self.ssa.region(fo.body).blocks().is_empty() {
@@ -157,7 +157,7 @@ impl<'r, 'a> ModuleAnalysis<'r, 'a> {
         }
         let returns = self.returns(f);
         if returns.is_empty() {
-            return Err(String::from("'func.func' op cannot bufferize func.func without func.return"));
+            return Err(Failure::at(f, String::from("'func.func' op cannot bufferize func.func without func.return")));
         }
         let entry = self.ssa.region(fo.body).blocks()[0];
         for (i, &arg) in self.ssa.block(entry).args().iter().enumerate() {

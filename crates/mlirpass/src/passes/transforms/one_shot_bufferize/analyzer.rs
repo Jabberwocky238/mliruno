@@ -1,6 +1,7 @@
 //! 原地分析（上游 `OneShotAnalysis.cpp`）：逐个张量操作数决定能否原地缓冲化——原地会不会写到只读缓冲区、
 //! 会不会造成先写后读（RaW）冲突——结果记进 [`OneShotState`]。
 
+use super::Failure;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -39,7 +40,7 @@ impl<'r, 'a> Analyzer<'r, 'a> {
     }
 
     /// 上游 `bufferization::analyzeOp`：先把必须原地的定下，检查前提，再逐 op 分析、求等价类、找内容未定义的使用
-    pub(super) fn run(&mut self, root: OpId) -> Result<(), String> {
+    pub(super) fn run(&mut self, root: OpId) -> Result<(), Failure> {
         let all = self.ssa.op(root).preorder().collect::<Vec<_>>();
         for &o in &all {
             let n = self.ssa.op(o).operands().len();
@@ -70,7 +71,7 @@ impl<'r, 'a> Analyzer<'r, 'a> {
         let a = self.a();
         for &o in &all {
             if let Some(h) = a.handler(o) {
-                h.verify_analysis(&a, o)?;
+                h.verify_analysis(&a, o).map_err(|m| Failure::at(o, m))?;
             }
         }
         Ok(())
@@ -162,7 +163,7 @@ impl<'r, 'a> Analyzer<'r, 'a> {
     }
 
     /// 上游 `checkPreBufferizationAssumptions`
-    fn check_assumptions(&mut self, all: &[OpId]) -> Result<(), String> {
+    fn check_assumptions(&mut self, all: &[OpId]) -> Result<(), Failure> {
         for &o in all {
             let a = self.a();
             if a.handler(o).is_none() {
@@ -172,17 +173,17 @@ impl<'r, 'a> Analyzer<'r, 'a> {
                 && !t.restrict
                 && self.ssa.value(self.ssa.op(o).result(0)).has_uses()
             {
-                return Err(String::from("'bufferization.to_tensor' op to_tensor ops without `restrict` are not supported by One-Shot Analysis"));
+                return Err(Failure::at(o, String::from("'bufferization.to_tensor' op to_tensor ops without `restrict` are not supported by One-Shot Analysis")));
             }
             for i in 0..self.ssa.op(o).operands().len() {
                 if !BufferAnalysis::is_tensor(self.ssa.value(self.ssa.op(o).operand(i)).ty()) {
                     continue;
                 }
                 if self.raw_conflict(o, i, true) {
-                    return Err(alloc::format!("'{}' op not bufferizable under the given constraints: cannot avoid RaW conflict", self.ssa.op(o).name()));
+                    return Err(Failure::at(o, alloc::format!("'{}' op not bufferizable under the given constraints: cannot avoid RaW conflict", self.ssa.op(o).name())));
                 }
                 if self.state.in_place(o, i) && self.write_to_non_writable(o, i, true) {
-                    return Err(alloc::format!("'{}' op not bufferizable under the given constraints: would write to read-only buffer", self.ssa.op(o).name()));
+                    return Err(Failure::at(o, alloc::format!("'{}' op not bufferizable under the given constraints: would write to read-only buffer", self.ssa.op(o).name())));
                 }
             }
         }
