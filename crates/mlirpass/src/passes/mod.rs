@@ -6,11 +6,13 @@
 
 mod affine_apply;
 mod conversions;
+mod dialects;
 mod manager;
 mod memref_view;
 pub(crate) use memref_view::SubViewParts;
 mod transforms;
 
 pub use conversions::{AffineToScf, ArithToLlvm, ArithToRiscv, CfToLlvm, ComplexRange, ComplexToLlvm, ConvertToLlvm, ExpandStridedMetadata, FuncToLlvm, IndexToLlvm, LlvmToAarch64, LlvmToRiscv, RiscvFloatAbi, MathToLibm, MathToLlvm, MemRefToLlvm, UbToLlvm, LlvmTypes, ReconcileUnrealizedCasts, RequestCWrappers, ScfToCf, VectorToLlvm, VectorToLlvmOptions};
+pub use dialects::ScalarReplacementOfAggregates;
 pub use manager::PassManager;
 pub use transforms::{AffineFoldMemRefAliasOps, AffineLoopInvariantCodeMotion, AffineExpandIndexOps, AffineVectorize, Canonicalize, GeneralizeTable, Inline, LinalgFoldIntoElementwise, LinalgFuseElementwise, LinalgGeneralize, LinalgInlineScalarOperands, LinalgMorph, MorphDirections, OneShotBufferize, InlineTable, OpRule, LoopInvariantCodeMotion, Sccp, SymbolDce, CommonSubexpressionElimination, DeadCodeElimination, BufferLoopHoisting, BufferResultsToOutParams, DropEquivalentBufferResults, EliminateEmptyTensors, EmptyTensorToAllocTensor, ExpandRealloc, LowerDeallocations, BufferDeallocationSimplification, Mem2Reg, RegionSimplify, Aarch64RegAlloc, RiscvRegAlloc};

@@ -19,7 +19,7 @@ use crate::{PassCx, Rewriter};
 
 /// 能算布局的 llvm 类型
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum Ty {
+pub(in crate::passes) enum Ty {
     Int(u32),
     /// 半精度（`f16` / `bf16`）
     Half,
@@ -34,7 +34,7 @@ pub(super) enum Ty {
 
 impl Ty {
     /// 从 IR 里的类型取；不认识的为 `None`
-    pub(super) fn of(t: &Type<'_>) -> Option<Self> {
+    pub(in crate::passes) fn of(t: &Type<'_>) -> Option<Self> {
         match t {
             Type::Integer { width, .. } => Some(Self::Int(*width)),
             Type::Index => Some(Self::Int(64)),
@@ -54,7 +54,7 @@ impl Ty {
     }
 
     /// 同 [`Ty::of`]，寄存器宽 `xlen`：32 时指针为 [`Ty::Ptr32`]、`index` 为 `i32`（同 `e-m:e-p:32:32-i64:64-n32-S128`）
-    pub(super) fn of_xlen(t: &Type<'_>, xlen: u32) -> Option<Self> {
+    pub(in crate::passes) fn of_xlen(t: &Type<'_>, xlen: u32) -> Option<Self> {
         match t {
             Type::Index => Some(Self::Int(xlen)),
             _ if xlen == 32 => Some(Self::of(t)?.ptr32()),
@@ -63,7 +63,7 @@ impl Ty {
     }
 
     /// 指针都换成 [`Ty::Ptr32`]
-    pub(super) fn ptr32(self) -> Self {
+    pub(in crate::passes) fn ptr32(self) -> Self {
         match self {
             Self::Ptr => Self::Ptr32,
             Self::Array(n, e) => Self::Array(n, Box::new(e.ptr32())),
@@ -73,7 +73,7 @@ impl Ty {
     }
 
     /// 读类型原文（`i32`、`f64`、`ptr`、`!llvm.ptr`、`!llvm.array<4 x i32>`、`!llvm.struct<packed (i8, i32)>`）
-    pub(super) fn parse(s: &str) -> Option<Self> {
+    pub(in crate::passes) fn parse(s: &str) -> Option<Self> {
         let mut p = Reader { s, pos: 0 };
         let t = p.ty()?;
         p.ws();
@@ -81,7 +81,7 @@ impl Ty {
     }
 
     /// 标量的 llvm 类型（`Ptr32` 也是 `!llvm.ptr`，半精度一律 `f16`：只当位样式用）；聚合为 `None`
-    pub(super) fn ir(&self) -> Option<Type<'static>> {
+    pub(in crate::passes) fn ir(&self) -> Option<Type<'static>> {
         let text = match self {
             Self::Int(w) => alloc::format!("i{w}"),
             Self::Half => String::from("f16"),
@@ -94,7 +94,7 @@ impl Ty {
     }
 
     /// 占的字节数（含尾部填充）
-    pub(super) fn size(&self) -> u64 {
+    pub(in crate::passes) fn size(&self) -> u64 {
         match self {
             Self::Int(w) => u64::from(w.div_ceil(8)).next_power_of_two(),
             Self::Half => 2,
@@ -112,7 +112,7 @@ impl Ty {
     }
 
     /// 对齐（字节）
-    pub(super) fn align(&self) -> u64 {
+    pub(in crate::passes) fn align(&self) -> u64 {
         match self {
             Self::Int(_) | Self::Half | Self::F32 | Self::F64 | Self::Ptr | Self::Ptr32 => self.size().min(16),
             Self::Array(_, e) => e.align(),
@@ -122,7 +122,7 @@ impl Ty {
     }
 
     /// 结构体第 `i` 个字段的偏移
-    pub(super) fn field_offset(&self, i: usize) -> Option<u64> {
+    pub(in crate::passes) fn field_offset(&self, i: usize) -> Option<u64> {
         let Self::Struct { packed, fields } = self else { return None };
         let mut off = 0;
         for (k, f) in fields.iter().enumerate() {
@@ -136,7 +136,7 @@ impl Ty {
     }
 
     /// 聚合类型里第 `i` 个元素的类型（数组任意 `i` 都是元素类型）
-    pub(super) fn element(&self, i: Option<usize>) -> Option<&Self> {
+    pub(in crate::passes) fn element(&self, i: Option<usize>) -> Option<&Self> {
         match self {
             Self::Array(_, e) => Some(e),
             Self::Struct { fields, .. } => fields.get(i?),
@@ -246,7 +246,7 @@ pub(super) const fn normalize(v: i64, w: u32) -> i64 {
 }
 
 /// 整数常量的原文（`42`、`-1`、`0x10`）
-pub(super) fn parse_int(lit: &str) -> Option<i64> {
+pub(in crate::passes) fn parse_int(lit: &str) -> Option<i64> {
     let lit = lit.trim();
     let (neg, body) = lit.strip_prefix('-').map_or((false, lit), |b| (true, b));
     let v = if let Some(h) = body.strip_prefix("0x").or_else(|| body.strip_prefix("0X")) {

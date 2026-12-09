@@ -19,6 +19,7 @@ mod func_to_llvm;
 mod index_to_llvm;
 mod llvm_const;
 mod llvm_lower;
+pub(super) use self::llvm_lower::{Ty as LlvmTy, parse_int};
 mod llvm_to_aarch64;
 mod llvm_to_riscv;
 mod math_to_libm;
@@ -831,15 +832,15 @@ impl Split {
 }
 
 /// 直接改 SSA 的结构性转换（拆块、挪 region、换终结符）用的小工具：按 op 结构体新建 op，登记的 op 编号由名字查出
-pub(super) struct Build<'s, 'a> {
-    pub(super) ssa: &'s mut SsaCfg<'a>,
+pub(in crate::passes) struct Build<'s, 'a> {
+    pub(in crate::passes) ssa: &'s mut SsaCfg<'a>,
     dialects: &'s Dialects,
     /// 同 [`Rewriter::keep_old_casts`]
     old_casts: &'s [OpId],
 }
 
 impl<'s, 'a> Build<'s, 'a> {
-    pub(super) fn new(ssa: &'s mut SsaCfg<'a>, dialects: &'s Dialects) -> Self {
+    pub(in crate::passes) fn new(ssa: &'s mut SsaCfg<'a>, dialects: &'s Dialects) -> Self {
         Self { ssa, dialects, old_casts: &[] }
     }
 
@@ -850,7 +851,7 @@ impl<'s, 'a> Build<'s, 'a> {
     }
 
     /// 在 `at` 处新建 op `t`（region 是新建的空 region）
-    pub(super) fn op<T: Op<'a>>(&mut self, t: &T, at: At) -> OpId {
+    pub(in crate::passes) fn op<T: Op<'a>>(&mut self, t: &T, at: At) -> OpId {
         let name = alloc::format!("{}.{}", T::DIALECT, T::NAME);
         let mut st = t.state();
         st.kind = self.dialects.kind_of(&name);
@@ -879,7 +880,7 @@ impl<'s, 'a> Build<'s, 'a> {
     }
 
     /// 同上，返回第一个结果
-    pub(super) fn value<T: Op<'a>>(&mut self, t: &T, at: At) -> ValueId {
+    pub(in crate::passes) fn value<T: Op<'a>>(&mut self, t: &T, at: At) -> ValueId {
         let op = self.op(t, at);
         self.ssa.op(op).result(0)
     }

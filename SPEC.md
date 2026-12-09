@@ -977,6 +977,13 @@ moremath（`crates/moremath`，0.2.4）：bf16 / f16 / tf32 / u1 / u4 / i4 等�
   接进 -O1 / -O2 流水线（ulang 删除后在 rustc 后端与 uno-opt，见第 10 节）。衡量：产物速度（运行时间、指令数）对比 clang -O2，单独测，不为编译速度牺牲产物（见 bench）；
   语义用 riscvc 对拍（`scripts/riscv32/parity.py`）与 tests/ 的 `run-riscv.sh` / `run-aarch64.sh` 保证不退。
 - 顺序：SROA → instcombine → GVN → 循环（rotate / unroll / indvars）→ 向量化（用户 2026-12-09 排出，负责 jw238-85，见 12.8）。
+- 进度（中端 pass 放 `passes/dialects/llvm/`，llvm 方言专属）：
+  - **SROA**（`sroa`，`ScalarReplacementOfAggregates`，选项 `ptr-bits=32|64`）：同 LLVM 按字节切片分区（不按字段），常量偏移的 gep、
+    读写、`memcpy` / `memmove` / `memset`（intrinsic 或 C 库调用）；读写正好覆盖分区的用其类型（同宽标量互转），只被复制碰到的
+    1/2/4/8/16 字节用同宽整数，其余为字节数组；复制 / 填充按分区切开；pass 内反复到不动点。接在 mem2reg 前。
+    rustc 后端 5 个测试的 riscv64 指令数 2226 → 1913（−14%），alloca 652 → 10；clang 出的 C fixture 不变（本就是标量槽）；
+    对拍 ilp32d O0 / O2 仍 175/178。
+  - 下一步 instcombine（如 `add x, 0` 目前留在产物里）。
 
 ### 12.4 目标文件与链接
 
