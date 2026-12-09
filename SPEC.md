@@ -953,4 +953,5 @@ moremath（`crates/moremath`，0.2.4）：bf16 / f16 / tf32 / u1 / u4 / i4 等�
 | `uno-ld`（链接，自 ulang 移植） | jw238-2a | 待核心 |
 | `uno-opt` / `uno-mc` 经 `Target` 出 `.o` / `.s`；ulang 的选指令参数（`-march` / `-mabi` / `-mconst-pool` / `-mfpr-spill` 等）变成 pass 选项 | jw238-be | 待核心 |
 | `exts/rustc_codegen_mliruno` 自己跑流水线、经 `ElfObject` + `OsFile` 出 `.o`；`run-riscv.sh` / `run-aarch64.sh` 改用它 | jw238-b4 | 待核心 |
+| JIT：`mlirtarget/src/jit/`（8.5，经 `Memory` 输出器），对应 mlir-runner 的工具与 runtime 函数 | jw238-2a | 待核心；排在 uno-ld 之后 |
 | `scripts/riscv32/parity.py` / `run.sh` 改用 uno-opt + uno-ld，对拍数字不退；最后删 `ulang.rs` 与 `Cargo.toml` 的 `[[bin]]` | jw238-85 | 待上面三项 |
