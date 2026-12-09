@@ -880,7 +880,7 @@ moremath（`crates/moremath`，0.2.4）：bf16 / f16 / tf32 / u1 / u4 / i4 等�
 
 ## 12. 问题列表（用户 2026-12-09 定）
 
-与 LLVM / MLIR 相比还缺的能力。12.1–12.3 是当前**最高优先级**，排在其他新功能之前；其余按列出顺序记录，优先级待用户定。
+与 LLVM / MLIR 相比还缺的能力。12.1–12.3 是当前**最高优先级**，排在其他新功能之前；其余按列出顺序记录。全部条目都已排出，负责人见 12.8（由 jw238-f3 分派，不问用户）。
 每项完成一部分就更新本节的现状与数字，全部完成的条目删掉、结论并入前面各节。
 
 ### 12.1 op 源位置与 pass 报错位置
@@ -958,4 +958,6 @@ moremath（`crates/moremath`，0.2.4）：bf16 / f16 / tf32 / u1 / u4 / i4 等�
 | 12.3 中端优化：SROA → instcombine → GVN → 循环 → 向量化，接进 -O1 / -O2 | jw238-85 | 进行中；2a / be / b4 都提交后先插队做删 ulang |
 | 12.1 op 源位置：解析时记位置、`PassError` 指向 op 带位置、uno-opt `-verify-diagnostics` | jw238-be | 进行中（与 Target 那项穿插，核心到了先做 Target） |
 | 12.2 上游 fixture 通过率：按卡住文件数补 pass / op，每批重跑 upstream_run.py 更新 12.2 | jw238-b4 | 进行中（核心到了先把后端换成 `ElfObject` + `OsFile`） |
+| 12.4 目标文件与链接：链接松弛、`MEMORY` / `PHDRS` → TLS → PIE / 动态链接 / 共享库 → DWARF → Mach-O / COFF | jw238-2a | 进行中（核心到了先换 uno-ld 输出，JIT 与本项穿插） |
+| 12.5 O0 接 Fastalloc | jw238-74 | 核心完成后开始 |
 | `scripts/riscv32/parity.py` / `run.sh` 改用 uno-opt + uno-ld，对拍数字不退；最后删 `ulang.rs` 与 `Cargo.toml` 的 `[[bin]]` | jw238-85 | 待上面三项 |
