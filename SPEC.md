@@ -644,6 +644,38 @@ mlirtarget 负责**输出**：通过 trait 和目标约束条件，把 IR 输出
 - 验证：`scripts/link-check.sh` 同时跑 ld.lld 与 `Linker` 的产物（裸 `_start`、与 musl 的 `crt1.o crti.o libc.a crtn.o` 链接的 `main`），
   四架构在 qemu-user 里运行，aarch64 另在真内核上直接跑；单元测试读回可执行文件核对重定位填写的值与符号解析。
 
+### 8.4 `Target` 与 `TargetEmitter`（用户 2026-12-09 定）
+
+mlirtarget 的输出拆成两个正交的 trait：**输出什么**与**输出到哪**。
+
+- `Target`：**输出类型**。每一种产物是一个实现 `Target` 的结构体，例如：
+  - ELF 目标文件（`.o`，现 `ElfWriter` + `ObjectBuilder`）、ELF 可执行文件（现 `Linker`）；
+  - `.ll`（llvm 方言的 asm 形式）、EmitC（C 源码）、汇编 `.s`（机器指令方言的 asm 形式）；
+  - 以后的 Mach-O / COFF、SPIR-V 二进制等，都并列成新的 `Target`。
+  `Target` 只负责把 IR（或已建好的 `Object`）按自己的格式写进一个 `TargetEmitter`，不关心写到文件还是内存；
+  仍守 8.1：只做容器，单条指令的编码交给 op 的 `MCPrint` / `AsmPrint`，接收 `&dyn Exec`，按函数并行、流式写出。
+- `TargetEmitter`：**输出器**，即产物写到哪。可 `dyn`，提供顺序写入与回头改写（seek，见 8.1）。两种实现：
+  - `OsFile`：写到操作系统文件（命令行工具、ulang 的 `-o`）。
+  - `Memory`：写到进程内存，产物留在内存里供调用方取用；**JIT（8.5）经 `Memory` 拿到产物**，不落盘。
+- 任一 `Target` 可以配任一 `TargetEmitter`（如 ELF `.o` 写到 `Memory` 再交给 JIT，`.ll` 写到 `OsFile`）。
+- 顶替而不是新增：`ElfWriter::write` / `write_module`、`Linker::link` 现在泛型接收 `W: Write + Seek`，改成经 `TargetEmitter` 输出；
+  ulang / uno-mc 里直接调 `print_asm` 的 asm 输出收成 `Target`（即 8.1 所说"待收进 mlirtarget"）。命令行工具只选 `Target` 与 `TargetEmitter`。
+- 具体方法签名实现时定；trait 名 `Target`、`TargetEmitter` 与两个输出器 `OsFile`、`Memory` 已定。
+
+### 8.5 JIT（用户 2026-12-09 定）
+
+- 位置：`crates/mlirtarget/src/jit/`，**JIT 的所有事情都在这个文件夹里**，别处不写 JIT 逻辑（一个结构体一个文件，同 11.1）。
+- 流程：IR 经某个机器码 `Target`（如 ELF 目标文件）写进 `Memory` 输出器 → `jit/` 从内存里取出产物，装进可执行内存 →
+  解析符号、填重定位 → 按名字取函数地址调用。
+- `jit/` 负责：
+  - 可执行内存：申请、写入后改成可执行（W^X；Apple Silicon 上要 `MAP_JIT` 与写保护切换）、释放；
+  - 进程内链接：节在内存里的布局，内部符号用装入地址，外部符号（libc、libm 等）在宿主进程里查找；重定位复用 `LinkArch::apply`
+    （算值、查范围、填写），只是目标地址换成内存里的真实地址；超出跳转范围的（如 aarch64 `bl` 的 ±128MiB）生成跳板；
+  - 调用入口：按名字取函数、按宿主调用约定调用（memref 参数经 `llvm-request-c-wrappers` 的 C 接口）；对应 mlir-runner 的命令行工具
+    以及上游测试用到的 runtime 函数（`printMemref*` 等）也在这里或基于这里实现。
+- 限制：守第 3 节——不用全局变量、不用锁、不读环境变量；JIT 的状态都放在 `jit/` 的结构体里，由调用方持有。
+  宿主须是已有选指令与调用约定的架构（现 aarch64 / riscv；macOS arm64 的 ABI 差异与 x86 选指令见 12.6）。
+
 ## 9. moremath
 
 moremath（`crates/moremath`，0.2.4）：bf16 / f16 / tf32 / u1 / u4 / i4 等标准库之外的数值类型、位模式、IEEE 舍入与转换，
@@ -866,3 +898,11 @@ moremath（`crates/moremath`，0.2.4）：bf16 / f16 / tf32 / u1 / u4 / i4 等�
 - 现状：O0 也用 regalloc2 的 Ion（`transforms/regalloc.rs` 里写死 `Algorithm::Ion`），**没有接 Fastalloc**。
 - 目标：O0 按优化级别改用 Fastalloc（同 LLVM `-O0` 的 fast 寄存器分配），换取编译速度；ulang 按 `-O` 选择。
   产物与 debug 速度分开测（产物快不能牺牲在 O0 上，O0 要的是编译快）。
+
+### 12.6 JIT
+
+- 现状：没有 JIT（对应 LLVM ORC / MLIR `ExecutionEngine`、mlir-runner）。运行产物只能写 `.o` → `Linker` → 可执行文件 → qemu / 真机；
+  `upstream_run.py` 把 RUN 行含 mlir-runner 的文件全部记为 skip（上游 Integration 测试都不在通过率里）。
+- 设计见 8.4（`Target` / `TargetEmitter`，`Memory` 输出器）与 8.5（`mlirtarget/src/jit/`）。
+- 缺：8.4 的两个 trait 与 `OsFile` / `Memory`；`jit/` 全部内容；宿主是 macOS arm64 时的 Apple arm64 调用约定差异（变参上栈、x18 保留等）；
+  x86 宿主要先有 llvm → x86 选指令与寄存器分配。
