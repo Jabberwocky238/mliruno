@@ -67,7 +67,7 @@ const PASSES: [(&str, &str); 48] = [
     ("cse", "公共子表达式消除"),
     ("dce", "死代码消除"),
     ("mem2reg", "内存槽提升为 SSA 值"),
-    ("riscv-regalloc", "riscv 寄存器分配（regalloc2）与栈帧；选项 xlen、abi、const-pool=gp,tp（常量池）、fpr-spill（整数溢出进浮点寄存器）"),
+    ("riscv-regalloc", "riscv 寄存器分配（regalloc2）与栈帧；选项 march、xlen、abi、const-pool=gp,tp（常量池）、fpr-spill（整数溢出进浮点寄存器）"),
     ("aarch64-regalloc", "aarch64 寄存器分配（线性扫描）与栈帧"),
     ("convert-arith-to-llvm", "arith → llvm（选项 index-bitwidth=N）"),
     ("convert-cf-to-llvm", "cf → llvm（选项 index-bitwidth=N）"),
@@ -85,8 +85,8 @@ const PASSES: [(&str, &str); 48] = [
     ("lower-affine", "affine → scf / arith"),
     ("reconcile-unrealized-casts", "消掉成对的 unrealized_conversion_cast"),
     ("llvm-request-c-wrappers", "给每个 func.func 加 llvm.emit_c_interface"),
-    ("convert-llvm-to-riscv", "llvm → riscv 选指令（选项 xlen=32|64、abi=ilp32|ilp32f|ilp32d|lp64|lp64f|lp64d）"),
-    ("convert-arith-to-riscv", "arith / index / cf / func / memref → riscv 直接选指令（选项 xlen=32|64）"),
+    ("convert-llvm-to-riscv", "llvm → riscv 选指令（选项 march=<isa>、xlen=32|64、abi=ilp32|ilp32f|ilp32d|lp64|lp64f|lp64d，abi 缺省按 march 的 F / D）"),
+    ("convert-arith-to-riscv", "arith / index / cf / func / memref → riscv 直接选指令（选项 march、xlen、abi，同 convert-llvm-to-riscv）"),
     ("convert-llvm-to-aarch64", "llvm → aarch64 选指令"),
     ("symbol-dce", "删掉没人引用的可丢弃符号"),
     ("drop-equivalent-buffer-results", "去掉与参数等价的缓冲区返回值（选项 modify-public-functions）"),
@@ -227,7 +227,7 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
                     _ => rest.push((k, v)),
                 }
             }
-            riscv_target(name, &rest).map(|(rv32, _)| Box::new(if rv32 { RiscvRegAlloc::rv32() } else { RiscvRegAlloc::rv64() }.const_pool(&pool).fpr_spill(fpr_spill)) as Box<dyn Pass>)
+            riscv_target(name, &rest).map(|(rv32, _, _)| Box::new(if rv32 { RiscvRegAlloc::rv32() } else { RiscvRegAlloc::rv64() }.const_pool(&pool).fpr_spill(fpr_spill)) as Box<dyn Pass>)
         }
         "aarch64-regalloc" => no_opts(&kv).map(|()| Box::new(Aarch64RegAlloc::new()) as Box<dyn Pass>),
         "convert-arith-to-llvm" => llvm_types(name, &kv, &[]).map(|(t, _)| Box::new(ArithToLlvm::new(t)) as Box<dyn Pass>),
@@ -296,8 +296,8 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
         "lower-affine" => no_opts(&kv).map(|()| Box::new(AffineToScf::new()) as Box<dyn Pass>),
         "reconcile-unrealized-casts" => no_opts(&kv).map(|()| Box::new(ReconcileUnrealizedCasts::new()) as Box<dyn Pass>),
         "llvm-request-c-wrappers" => no_opts(&kv).map(|()| Box::new(RequestCWrappers::new()) as Box<dyn Pass>),
-        "convert-llvm-to-riscv" => riscv_target(name, &kv).map(|(rv32, abi)| Box::new(if rv32 { LlvmToRiscv::rv32_with(abi) } else { LlvmToRiscv::rv64_with(abi) }) as Box<dyn Pass>),
-        "convert-arith-to-riscv" => riscv_target(name, &kv).map(|(rv32, _)| Box::new(if rv32 { ArithToRiscv::rv32() } else { ArithToRiscv::rv64() }) as Box<dyn Pass>),
+        "convert-llvm-to-riscv" => riscv_target(name, &kv).map(|(rv32, abi, fpu)| Box::new(if rv32 { LlvmToRiscv::rv32_with(abi) } else { LlvmToRiscv::rv64_with(abi) }.fpu(fpu)) as Box<dyn Pass>),
+        "convert-arith-to-riscv" => riscv_target(name, &kv).map(|(rv32, abi, _)| Box::new(if rv32 { ArithToRiscv::rv32_with(abi) } else { ArithToRiscv::rv64_with(abi) }) as Box<dyn Pass>),
         "convert-llvm-to-aarch64" => no_opts(&kv).map(|()| Box::new(LlvmToAarch64::new()) as Box<dyn Pass>),
         "symbol-dce" => no_opts(&kv).map(|()| Box::new(SymbolDce::new()) as Box<dyn Pass>),
         "drop-equivalent-buffer-results" => {
@@ -444,26 +444,45 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
 }
 
 /// `true` / `false`（MLIR 的布尔选项）
-/// riscv 目标的选项：`xlen=32|64`（缺省 64）、`abi=ilp32|ilp32f|ilp32d|lp64|lp64f|lp64d`（缺省 d）；返回（是否 RV32，浮点约定）
-fn riscv_target(name: &str, kv: &[(&str, &str)]) -> Result<(bool, RiscvFloatAbi), String> {
-    let (mut rv32, mut abi) = (false, RiscvFloatAbi::Double);
+/// riscv 目标的选项（同 clang 的 `-march` / `-mabi`）：
+/// - `march=<isa>`：如 `rv32imafdc`、`rv64gc`；定 XLEN 与硬件浮点（有 D 为双精度、只有 F 为单精度、都没有为软件浮点）
+/// - `xlen=32|64`：不给 `march` 时用（缺省 64）
+/// - `abi=ilp32|ilp32f|ilp32d|lp64|lp64f|lp64d`：浮点调用约定，缺省按硬件浮点
+///
+/// 返回（是否 RV32，浮点调用约定，硬件浮点）
+fn riscv_target(name: &str, kv: &[(&str, &str)]) -> Result<(bool, RiscvFloatAbi, RiscvFloatAbi), String> {
+    let (mut rv32, mut abi, mut fpu) = (false, None, RiscvFloatAbi::Double);
     for &(k, v) in kv {
         match (k, v) {
             ("xlen", "32") => rv32 = true,
             ("xlen", "64") => rv32 = false,
+            ("march", m) => {
+                let Some(rest) = m.strip_prefix("rv32").or_else(|| m.strip_prefix("rv64")) else {
+                    return Err(format!("{name} 的 march 应以 rv32 / rv64 开头：{m}"));
+                };
+                rv32 = m.starts_with("rv32");
+                // 单字母扩展在第一个 `_` 之前；`g` = `imafd`
+                let base = rest.split('_').next().unwrap_or("");
+                let (f, d) = (base.contains(['f', 'g']), base.contains(['d', 'g']));
+                fpu = match (f, d) {
+                    (_, true) => RiscvFloatAbi::Double,
+                    (true, false) => RiscvFloatAbi::Single,
+                    _ => RiscvFloatAbi::Soft,
+                };
+            }
             ("abi", a) => {
-                abi = match a.trim_start_matches("ilp32").trim_start_matches("lp64") {
+                abi = Some(match a.trim_start_matches("ilp32").trim_start_matches("lp64") {
                     "" => RiscvFloatAbi::Soft,
                     "f" => RiscvFloatAbi::Single,
                     "d" => RiscvFloatAbi::Double,
                     _ => return Err(format!("{name} 的 abi 不认识：{v}")),
-                };
+                });
                 rv32 = a.starts_with("ilp32");
             }
-            _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：xlen、abi）")),
+            _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：march、xlen、abi）")),
         }
     }
-    Ok((rv32, abi))
+    Ok((rv32, abi.unwrap_or(fpu), fpu))
 }
 
 fn flag(v: &str) -> Option<bool> {
