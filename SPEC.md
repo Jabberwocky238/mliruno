@@ -902,7 +902,8 @@ moremath（`crates/moremath`，0.2.4）：bf16 / f16 / tf32 / u1 / u4 / i4 等�
   affine 的 fusion / tiling-validity / dma-generate / pipeline-data-transfer / parallelize / simplify-structures（需要 Presburger：
   IntegerRelation / Simplex / FM，mliruno 没有）、bufferize 的 ownership-based-buffer-deallocation / buffer-deallocation-simplification、
   linalg 的 tiling / vectorization / block-pack-matmul / fold-unit-extent-dims / parallel-loops 等、sparse_tensor（方言目录为空）。
-- 目标：按"卡住的文件数"从多到少逐项补；每次补完重跑 upstream_run.py 并在此更新数字。
+- 目标：按"卡住的文件数"从多到少逐项补；每次补完重跑 upstream_run.py 并在此更新数字。负责 jw238-b4（自称 f2，用户 2026-12-09 排出，见 12.8）；
+  `-verify-diagnostics` 一类归 12.1（be），做完后由 b4 重跑计数。
 
 ### 12.3 LLVM 式中端优化
 
@@ -956,4 +957,5 @@ moremath（`crates/moremath`，0.2.4）：bf16 / f16 / tf32 / u1 / u4 / i4 等�
 | JIT：`mlirtarget/src/jit/`（8.5，经 `Memory` 输出器），对应 mlir-runner 的工具与 runtime 函数 | jw238-2a | 待核心；排在 uno-ld 之后 |
 | 12.3 中端优化：SROA → instcombine → GVN → 循环 → 向量化，接进 -O1 / -O2 | jw238-85 | 进行中；2a / be / b4 都提交后先插队做删 ulang |
 | 12.1 op 源位置：解析时记位置、`PassError` 指向 op 带位置、uno-opt `-verify-diagnostics` | jw238-be | 进行中（与 Target 那项穿插，核心到了先做 Target） |
+| 12.2 上游 fixture 通过率：按卡住文件数补 pass / op，每批重跑 upstream_run.py 更新 12.2 | jw238-b4 | 进行中（核心到了先把后端换成 `ElfObject` + `OsFile`） |
 | `scripts/riscv32/parity.py` / `run.sh` 改用 uno-opt + uno-ld，对拍数字不退；最后删 `ulang.rs` 与 `Cargo.toml` 的 `[[bin]]` | jw238-85 | 待上面三项 |
