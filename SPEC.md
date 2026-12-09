@@ -660,7 +660,23 @@ mlirtarget 的输出拆成两个正交的 trait：**输出什么**与**输出到
 - 任一 `Target` 可以配任一 `TargetEmitter`（如 ELF `.o` 写到 `Memory` 再交给 JIT，`.ll` 写到 `OsFile`）。
 - 顶替而不是新增：`ElfWriter::write` / `write_module`、`Linker::link` 现在泛型接收 `W: Write + Seek`，改成经 `TargetEmitter` 输出；
   ulang（待删，见第 10 节）/ uno-mc 里直接调 `print_asm` 的 asm 输出收成 `Target`（即 8.1 所说"待收进 mlirtarget"）。命令行工具只选 `Target` 与 `TargetEmitter`。
-- 具体方法签名实现时定；trait 名 `Target`、`TargetEmitter` 与两个输出器 `OsFile`、`Memory` 已定。
+- 接口（2026-12-09 定，jw238-f3 实现）：
+
+```rust
+// mlirtarget/src/emit/：target_emitter.rs、os_file.rs、memory.rs
+pub trait TargetEmitter: Write + Seek {}                 // 可 dyn
+pub struct OsFile { .. }    // OsFile::create(path)；内部带缓冲
+pub struct Memory { .. }    // Memory::new()；bytes() / into_bytes()
+// mlirtarget/src/target/：target.rs、module.rs、asm_text.rs
+pub trait Target { fn emit(&self, out: &mut dyn TargetEmitter, exec: &dyn Exec) -> Result<(), TargetError>; }  // 可 dyn
+pub struct Module<'i, 'a> { dialects, ctx, ssa, body }   // 一个模块的输入（原 module.rs 私有的 Input）
+```
+
+  - 输入在构造 `Target` 时给（结构体持有借用），`emit` 只管写：`ElfObject<'m>`（`.o`：`ElfWriter` + `ObjectBuilder` + `Module`，在 `elf/`）、
+    `Linker`（可执行文件：输入经 `add_object` / `add_elf` / `add_archive` 先给，`Linker` 自身实现 `Target`）、`AsmText<'m>`（`.s`）。
+  - `ElfWriter::write` / `write_module`、`Linker::link` 的 `W: Write + Seek` 换成 `&mut dyn TargetEmitter`；链接器内部的 `Cursor` 换成 `Memory`。
+  - 执行器一律 `&dyn Exec`（第 3 节）：mlirformat 的 `Exec` 加 `execute_ordered`（按顺序回调，同 `moremath::Executor::execute_ordered`），
+    mlirtarget 里的 `X: Executor` 泛型同时换掉。
 
 ### 8.5 JIT（用户 2026-12-09 定）
 
@@ -694,14 +710,15 @@ moremath（`crates/moremath`，0.2.4）：bf16 / f16 / tf32 / u1 / u4 / i4 等�
   经 mlirtarget 的 `Target` + `OsFile`（8.4）**直接写出 `.o`**；链接由 rustc 驱动（rustc 调它配置的链接器）。
   `--emit=llvm-ir` 仍输出 llvm 方言。
 - **`.mlir` / `.s` / `.o` / `.a` 的路径拆进 `uno-*` 工具**：流水线用 `uno-opt -p`（选指令的 `-march` / `-mabi` 等变成 pass 选项），
-  `.o` / `.s` 由工具选 `Target` + `OsFile` 写出（不再在工具里拼汇编文本），链接（`Linker`，含 `-T` 链接脚本、`-l` / `-L`）放进一个 `uno-*` 工具。
-  具体由哪个工具承担哪步、链接用现有工具还是新加 `uno-ld`，实现前和用户定。
+  `.o` / `.s` 由工具选 `Target` + `OsFile` 写出（不再在工具里拼汇编文本）。
+  **链接放进新工具 `uno-ld`**（`src/main/uno-ld.rs`，对应 ld.lld；用户 2026-12-09 定）：`.o` / `.a` 输入，`-T` 链接脚本、`-l` / `-L`、`-e`、`-o`，
+  经 `Linker`（`Target`）+ `OsFile` 写出。
 - 依赖 ulang 的脚本同步改：`scripts/riscv32/parity.py`、`scripts/riscv32/run.sh`（及 `link.ld` 的注释）、
   `exts/rustc_codegen_mliruno/tests/run-riscv.sh` / `run-aarch64.sh`；改完对拍数字（riscvc 175/178 等）不能退。
 - 顺序：先有 8.4 的 `Target` / `TargetEmitter`，再迁上面两处，脚本跑通后删 ulang（同一提交删文件、改 `Cargo.toml`）。
   下文关于 ulang 的描述是删除前的现状，迁完后改写成新的归属。
 
-- 命令行工具在根包 `src/main/`，每个文件一个，名字带 `uno` 前缀：`uno-opt`（对应 mlir-opt）、`uno-mc`（llvm-mc）、`uno-readelf`（llvm-readelf）。
+- 命令行工具在根包 `src/main/`，每个文件一个，名字带 `uno` 前缀：`uno-opt`（对应 mlir-opt）、`uno-mc`（llvm-mc）、`uno-readelf`（llvm-readelf）、`uno-ld`（ld.lld）。
 - `ulang`（`src/main/ulang.rs`）对标 clang 的编译器驱动。
   - 按扩展名决定从哪步开始：`.s` → 汇编；目标方言 `.mlir` → 直接编码；`.o` / `.a` → 链接。
   - `-c` / `-S` 决定停在哪步；缺省用 mlirtarget 的 `Linker` 静态链接，不调外部链接器，不自动加 crt / libc。
@@ -925,3 +942,15 @@ moremath（`crates/moremath`，0.2.4）：bf16 / f16 / tf32 / u1 / u4 / i4 等�
 
 - 决定与迁移方案见第 10 节开头：`.rs` 由 `exts/rustc_codegen_mliruno` 直接出 `.o`，`.mlir` / `.s` / `.o` 拆进 `uno-*` 工具，脚本同步改，然后删 `src/main/ulang.rs`。
 - 前置：8.4 的 `Target` / `TargetEmitter`。
+
+### 12.8 Target / TargetEmitter 与删 ulang 的分工（2026-12-09，jw238-f3 统筹）
+
+遇到问题写进本节留档，并通知 jw238-f3；不问用户。
+
+| 项 | 负责 | 状态 |
+|---|---|---|
+| 8.4 核心：`TargetEmitter` / `OsFile` / `Memory`、`Target` / `Module` / `ElfObject` / `AsmText`、`Linker` 实现 `Target`、`Exec::execute_ordered` | jw238-f3 | 进行中 |
+| `uno-ld`（链接，自 ulang 移植） | jw238-2a | 待核心 |
+| `uno-opt` / `uno-mc` 经 `Target` 出 `.o` / `.s`；ulang 的选指令参数（`-march` / `-mabi` / `-mconst-pool` / `-mfpr-spill` 等）变成 pass 选项 | jw238-be | 待核心 |
+| `exts/rustc_codegen_mliruno` 自己跑流水线、经 `ElfObject` + `OsFile` 出 `.o`；`run-riscv.sh` / `run-aarch64.sh` 改用它 | jw238-b4 | 待核心 |
+| `scripts/riscv32/parity.py` / `run.sh` 改用 uno-opt + uno-ld，对拍数字不退；最后删 `ulang.rs` 与 `Cargo.toml` 的 `[[bin]]` | jw238-85 | 待上面三项 |
