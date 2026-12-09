@@ -1,19 +1,19 @@
 #!/bin/sh
 # RV32（rv32imafdc / ilp32d）端到端对拍：progs/<名>.mlir 分别经
-#   ours：ulang -target riscv32（scf→cf、ArithToRiscv、RiscvRegAlloc、mlirtarget ELF32）
-#   ll  ：同 ref 的 mlir-opt 降到 llvm 方言后交给 ulang（LlvmToRiscv::rv32、RiscvRegAlloc）
+#   ours：uno-opt（convert-scf-to-cf、convert-arith-to-riscv、riscv-regalloc，经 mlirtarget 出 ELF32 `.o`）
+#   ll  ：同 ref 的 mlir-opt 降到 llvm 方言后交给 uno-opt（sroa、mem2reg、instcombine、cse、convert-llvm-to-riscv、riscv-regalloc）
 #   ref ：mlir-opt（降到 llvm，index 32 位）→ mlir-translate → llc
 # 编成目标文件，与 progs/<名>_driver.c（容器里 gcc 编，裸机、不用 libc）、start.c、libgcc（i64 除法等）链接，
 # 在 qemu-riscv32 里跑，比对输出。
-#   rm  ：同 ours，寄存器分配加 docc 用的两个选项（-mconst-pool=gp,tp -mfpr-spill）
-#   lds ：ours 的目标文件改用 ulang 自带的链接器按 link.ld 链接；布局（各节的类型、地址、偏移、大小与各 PT_LOAD）先与
+#   rm  ：同 ours，寄存器分配加 docc 用的两个选项（riscv-regalloc{const-pool=gp,tp fpr-spill}）
+#   lds ：ours 的目标文件改用 uno-ld（mlirtarget 的链接器）按 link.ld 链接；布局（各节的类型、地址、偏移、大小与各 PT_LOAD）先与
 #         ld.lld --no-relax 按同一脚本链接的比对，再跑。KEEP=1 留下中间文件
-# 需要：ulang（ULANG，缺省 target/release/ulang）、~/llvm-project 的 mlir-opt / mlir-translate（MLIR_BIN）、llc（LLVM_BIN）、ld.lld（LLD）、docker 镜像 mliruno-cross。
+# 需要：uno-opt / uno-ld（UNO_BIN 目录，缺省 target/release）、~/llvm-project 的 mlir-opt / mlir-translate（MLIR_BIN）、llc（LLVM_BIN）、ld.lld（LLD）、docker 镜像 mliruno-cross。
 # 参数：要跑的程序名（缺省全部）。ABI=ilp32 / ilp32f / ilp32d（缺省）选调用约定（各方一起换）。
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
-ulang=${ULANG:-$repo/target/release/ulang}
+bin=${UNO_BIN:-$repo/target/release}
 llvm=${MLIR_BIN:-$HOME/llvm-project/build-mlir/bin}
 llvm_bin=${LLVM_BIN:-$HOME/llvm-project/build/bin}
 lld=${LLD:-$HOME/llvm-project/build/bin/ld.lld}
@@ -42,16 +42,21 @@ for n in $names; do
     "$llvm/mlir-translate" --mlir-to-llvmir "$out/$n.ll.mlir" -o "$out/$n.ll"
     "$llvm_bin/llc" -mtriple=riscv32 -mattr=+m,+a,+f,+d,+c -target-abi=$abi -O2 -filetype=obj "$out/$n.ll" -o "$out/ref_$n.o"
     # 编不过的变体报出来，不链接（对拍时记 FAIL）
-    "$ulang" -target riscv32 -march=rv32imafdc -mabi=$abi -c "$src" -o "$out/$n.o" || echo "ulang 编不过：$n"
-    "$ulang" -target riscv32 -march=rv32imafdc -mabi=$abi -c "$out/$n.ll.mlir" -o "$out/ll_$n.o" || echo "ulang 编不过：ll_$n"
-    "$ulang" -target riscv32 -march=rv32imafdc -mabi=$abi -mconst-pool=gp,tp -mfpr-spill -c "$src" -o "$out/rm_$n.o" || echo "ulang 编不过：rm_$n"
+    tgt="--target=riscv32 -march=rv32imafdc -mabi=$abi"
+    sel="march=rv32imafdc abi=$abi"
+    llvm_sel="sroa{ptr-bits=32},mem2reg,instcombine,cse,convert-llvm-to-riscv{$sel}"
+    # 源本身是 llvm 方言（有 llvm.func）的走 llvm 那条流水线，其余走 arith 直接下降
+    if grep -q "llvm\.func" "$src"; then front=$llvm_sel; else front="convert-scf-to-cf,convert-arith-to-riscv{$sel}"; fi
+    "$bin/uno-opt" "$src" $tgt -p "builtin.module($front,riscv-regalloc{march=rv32imafdc})" -c -o "$out/$n.o" || echo "uno-opt 编不过：$n"
+    "$bin/uno-opt" "$out/$n.ll.mlir" $tgt -p "builtin.module($llvm_sel,riscv-regalloc{march=rv32imafdc})" -c -o "$out/ll_$n.o" || echo "uno-opt 编不过：ll_$n"
+    "$bin/uno-opt" "$src" $tgt -p "builtin.module($front,riscv-regalloc{march=rv32imafdc const-pool=gp,tp fpr-spill})" -c -o "$out/rm_$n.o" || echo "uno-opt 编不过：rm_$n"
     for v in ref_$n $n ll_$n rm_$n; do
         [ -f "$out/$v.o" ] && { "$lld" -static -e _start -o "$out/x_$v" "$out/start.o" "$out/${n}_driver.o" "$out/$v.o" "$out/libgcc.a" || echo "链接失败：$v"; }
     done
     if [ -f "$out/$n.o" ]; then
         set -- "$out/start.o" "$out/${n}_driver.o" "$out/$n.o" "$out/libgcc.a"
-        "$ulang" -target riscv32 -march=rv32imafdc -mabi=$abi -T "$here/link.ld" "$@" -o "$out/x_lds_$n" || echo "链接失败：lds_$n"
-        # 自带链接器还不做链接松弛
+        "$bin/uno-ld" -T "$here/link.ld" "$@" -o "$out/x_lds_$n" || echo "链接失败：lds_$n"
+        # uno-ld 还不做链接松弛
         "$lld" -static --no-relax -T "$here/link.ld" "$@" -o "$out/lld_lds_$n"
         layout() { "$llvm_bin/llvm-readelf" -S -l --wide "$1" | sed 's/^ *\[ *[0-9]*\] //' | awk '/^\./ && $0 ~ / A/ { print $1, $2, $3, $4, $5 } /^ *LOAD/ { print "LOAD", $2, $3, $5, $6, $7 }'; }
         layout "$out/lld_lds_$n" > "$out/lds_exp"

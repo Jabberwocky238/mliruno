@@ -1,4 +1,4 @@
-/* 裸机风格的链接脚本：ulang 自带链接器与 ld.lld 对拍布局（run.sh 的 lds_ 变体） */
+/* 裸机风格的链接脚本：uno-ld（mlirtarget 的链接器）与 ld.lld 对拍布局（run.sh 的 lds_ 变体） */
 ENTRY(_start)
 SECTIONS {
   . = 0x10000;

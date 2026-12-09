@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""riscvc 的端到端对拍搬到 mliruno：同一份 C 源出的 llvm 方言（`.mlir`）经 ulang（LlvmToRiscv rv32、RiscvRegAlloc、mlirtarget、
-自带链接器 + 链接脚本），与同源的 `.ll` 经 llc + ld.lld，各链一个 ELF，在 qemu-riscv32 里从 main 跑，比结果。
+"""riscvc 的端到端对拍搬到 mliruno：同一份 C 源出的 llvm 方言（`.mlir`）经 uno-opt（sroa、mem2reg、instcombine、cse、
+convert-llvm-to-riscv、riscv-regalloc，经 mlirtarget 出 `.o`）与 uno-ld（mlirtarget 的链接器 + 链接脚本），与同源的 `.ll` 经 llc + ld.lld，各链一个 ELF，在 qemu-riscv32 里从 main 跑，比结果。
 
 用例取自 exts/riscvc/tests/fixtures（不复制）：
   programs  手写的小程序（main 回校验和）
@@ -9,7 +9,7 @@
 `.ll` 里每个函数写死的 target-features 去掉、target-abi 换成这次的（同 riscvc）。
 
 用法：parity.py [--abi ilp32d] [--level O2] [--set programs,unit] [--only 名字…] [--keep]
-需要：ulang（ULANG，缺省 target/release/ulang）、~/llvm-project/build/bin 的 llc / ld.lld / llvm-mc / llvm-readelf（LLVM_BIN）、
+需要：uno-opt / uno-ld（UNO_BIN 目录，缺省 target/release）、~/llvm-project/build/bin 的 llc / ld.lld / llvm-mc / llvm-readelf（LLVM_BIN）、
 docker 镜像 mliruno-cross（qemu-riscv32）。
 """
 import argparse, concurrent.futures as cf, os, re, shutil, subprocess, sys, tempfile
@@ -17,7 +17,9 @@ import argparse, concurrent.futures as cf, os, re, shutil, subprocess, sys, temp
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 FIX = os.path.join(REPO, 'exts/riscvc/tests/fixtures')
-ULANG = os.environ.get('ULANG', os.path.join(REPO, 'target/release/ulang'))
+UNO_BIN = os.environ.get('UNO_BIN', os.path.join(REPO, 'target/release'))
+UNO_OPT = os.path.join(UNO_BIN, 'uno-opt')
+UNO_LD = os.path.join(UNO_BIN, 'uno-ld')
 LLVM = os.environ.get('LLVM_BIN', os.path.expanduser('~/llvm-project/build/bin'))
 # 同 riscvc 的 SCRIPT，入口换成下面的 _start；权限不同的节按页对齐（qemu 按页映射，同一页里后映射的段会改掉前一段的权限）
 SCRIPT = """ENTRY(_start)
@@ -76,14 +78,16 @@ def llc(ll, out, abi):
 
 
 def ours(mlir, out, abi):
-    r = run([ULANG, '-target', 'riscv32', f'-march={MARCH[abi][0]}', f'-mabi={abi}', '-c', mlir, '-o', out])
+    m = MARCH[abi][0]
+    pipeline = f'builtin.module(sroa{{ptr-bits=32}},mem2reg,instcombine,cse,convert-llvm-to-riscv{{march={m} abi={abi}}},riscv-regalloc{{march={m}}})'
+    r = run([UNO_OPT, mlir, '--target=riscv32', f'-march={m}', f'-mabi={abi}', '-p', pipeline, '-c', '-o', out])
     if r.returncode == 0:
         return None
     lines = [l for l in r.stderr.strip().splitlines() if l.strip()]
-    # 去掉 `ulang: error: <路径>: ` 前缀，只留原因
     if not lines:
         return ['（无输出）']
-    msg = re.sub(r'^ulang: error: \S+: ', '', lines[-1])
+    # 去掉 `<路径>[:行:列]: error: ` 前缀，只留"<pass 名>: 原因"
+    msg = re.sub(r'^.*?error: ', '', lines[-1])
     # 同类合在一起：全局的名字与初值细节不要
     msg = re.sub(r'llvm\.mlir\.global @\S+：不支持的初值 (\w+).*', r'llvm.mlir.global：不支持的初值 \1', msg)
     return [msg]
@@ -144,7 +148,7 @@ def main():
                 bad_builtins[n] = e1
     ours_b = sorted(f'{tmp}/b/ours/{f}' for f in os.listdir(f'{tmp}/b/ours'))
     ref_b = sorted(f'{tmp}/b/ref/{f}' for f in os.listdir(f'{tmp}/b/ref'))
-    print(f'builtins：{len(names) - len(bad_builtins)} / {len(names)} 个 ulang 编得过（编不过的那边用 llc 的目标文件）', flush=True)
+    print(f'builtins：{len(names) - len(bad_builtins)} / {len(names)} 个 uno-opt 编得过（编不过的那边用 llc 的目标文件）', flush=True)
     # 编不过的 builtin 用 llc 的顶上，免得牵连用到它的测试
     for n in bad_builtins:
         ours_b.append(f'{tmp}/b/ref/{n}.o')
@@ -173,7 +177,7 @@ def main():
         lr = run([f'{LLVM}/ld.lld', '-T', f'{tmp}/link.ld', '-o', f'{tmp}/p/x_ref_{n}', f'{tmp}/start.o', r, stub] + support + ref_b)
         if lr.returncode:
             return n, 'skip', f'ld.lld：{lr.stderr.strip().splitlines()[:1]}'
-        lo = run([ULANG, '-target', 'riscv32', f'-march={MARCH[abi][0]}', f'-mabi={abi}', '-T', f'{tmp}/link.ld', '-o', f'{tmp}/p/x_ours_{n}', f'{tmp}/start.o', o, stub] + support + ours_b)
+        lo = run([UNO_LD, '-m', 'elf32lriscv', '-T', f'{tmp}/link.ld', '-o', f'{tmp}/p/x_ours_{n}', f'{tmp}/start.o', o, stub] + support + ours_b)
         if lo.returncode:
             return n, 'link', lo.stderr.strip().splitlines()[-1:][0] if lo.stderr.strip() else '?'
         return n, 'ok', ''

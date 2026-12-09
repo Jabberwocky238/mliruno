@@ -251,7 +251,7 @@ mliruno 体系下 IR 的范围比 MLIR 大得多：机器码本身、平台特�
   两倍 XLEN 宽的整数（RV32 的 `i64`、RV64 的 `i128`）放一对寄存器（除法、与浮点互转走 libgcc）；调用约定按 psABI：参数放不下上栈、
   寄存器对可跨 a7 与栈、变参的对从偶数寄存器起；放不进返回寄存器的聚合结果降级成隐藏的第一个参数；变参被调方把剩下的参数寄存器
   存到帧顶，`va_list` 是指针。与 riscvc 的对拍：`scripts/riscv32/parity.py`（exts/riscvc 的 fixtures：programs、compiler-rt
-  单元测试与 builtins，ulang + 自带链接器 vs llc + ld.lld，qemu 里比 main 的返回值）；2026-12-09 ilp32d O2 / O0、ilp32f、ilp32
+  单元测试与 builtins，uno-opt + uno-ld vs llc + ld.lld，qemu 里比 main 的返回值）；2026-12-09 ilp32d O2 / O0、ilp32f、ilp32
   都是 175/178（另 programs-a、programs-d 全过），余下 f128（riscvc 也不做）与宽于 2×XLEN 的整数（`_BitInt`）。
   f16 / bf16 的位放通用寄存器（符号扩展的 `i16`），硬浮点调用约定下 NaN-box 进浮点寄存器传；聚合按叶子拆开读写、传参、返回；
   比字窄的原子与 `cmpxchg` 用 LR/SC 循环。`-march` 没有的浮点（没有 F 的 `f32`、没有 D 的 `f64`）走软件浮点（`LlvmToRiscv::fpu`，
@@ -580,7 +580,7 @@ mlirtarget 负责**输出**：通过 trait 和目标约束条件，把 IR 输出
 
 - **单条指令的编码全部交给各 op 自己的 `MCPrint` / `AsmPrint`**，mlirtarget 不参与指令编码。
 - **两种输出方案**：asm（所有 op 实现 `AsmUNO`）与 mc（所有 op 实现 `McUNO`），前提由上游保证（见 6.5「目标即方言」）；mlirtarget 不负责下降或补转换。
-  现状：asm 输出还在 ulang / uno-mc 里直接调 `print_asm`，待收进 mlirtarget。
+  asm 输出由 `AsmText`（8.4）做，uno-opt / uno-mc 经它写出。
 - mlirtarget 只做**容器层**：节 / 段布局、符号表、重定位、文件头、模块头、文件组织等指令之上的结构。
 - 容器输出应尽可能做成**流式**，并与并行（第 3 节 execute 架构）配合。
 - 输出端**可回头改写（seek）**：先写占位的文件头，各块编码完成即按顺序写出，最后回头修正文件头等全局字段。
@@ -633,7 +633,7 @@ mlirtarget 负责**输出**：通过 trait 和目标约束条件，把 IR 输出
   （相同的 CIE 留一份、FDE 跟在它的 CIE 后、丢弃函数的 FDE 不要、末尾补零长度记录），排在别的输入节之后；节里的符号与重定位按条目换算。
   链接器提供的符号（被引用而没有定义时）：`__{preinit,init,fini}_array_{start,end}`、`_GLOBAL_OFFSET_TABLE_`、`__global_pointer$`、`__ehdr_start`、
   `__executable_start`、`_etext`、`_edata`、`__bss_start`、`_end` 等。
-- 链接脚本（`Linker::script`，ulang `-T`；GNU ld / lld 的子集，自 riscvc 移植）：`ENTRY`、`SECTIONS` 里的输出节（地址、`ALIGN`、`(NOLOAD)`、
+- 链接脚本（`Linker::script`，uno-ld `-T`；GNU ld / lld 的子集，自 riscvc 移植）：`ENTRY`、`SECTIONS` 里的输出节（地址、`ALIGN`、`(NOLOAD)`、
   `AT` 只算 `LOADADDR`）、输入描述（文件 / 节通配、`KEEP`、`*(COMMON)`）、`/DISCARD/`、`.` 与符号赋值（含复合赋值）、`PROVIDE`、
   `BYTE`–`QUAD`、`ADDR` / `SIZEOF` / `ALIGNOF` / `DEFINED` / `MAX` / `MIN`。孤儿节同 lld 的 `findOrphanPos` 插位；`PT_LOAD` 按地址顺序、
   权限一变（或不占文件的节后又有占的、区域 / 装载区域不同、节有 `AT(…)`）另起一段，文件头不进段。`MEMORY`（属性、`> 区域`、`AT> 区域`、`ORIGIN` / `LENGTH`、`REGION_ALIAS`、放不下报错）与 `PHDRS`（`FILEHDR` / `PHDRS` / `AT` / `FLAGS`、`:段` 沿用）同 lld 的 `findMemoryRegion` / `assignOffsets` / `createPhdrs`，有它们时孤儿一律放在锚后面（lld 的 mustAfter）。`scripts/riscv32/run.sh` 的 `lds_` 变体与
@@ -659,7 +659,7 @@ mlirtarget 的输出拆成两个正交的 trait：**输出什么**与**输出到
   - `Memory`：写到进程内存，产物留在内存里供调用方取用；**JIT（8.5）经 `Memory` 拿到产物**，不落盘。
 - 任一 `Target` 可以配任一 `TargetEmitter`（如 ELF `.o` 写到 `Memory` 再交给 JIT，`.ll` 写到 `OsFile`）。
 - 顶替而不是新增：`ElfWriter::write` / `write_module`、`Linker::link` 现在泛型接收 `W: Write + Seek`，改成经 `TargetEmitter` 输出；
-  ulang（待删，见第 10 节）/ uno-mc 里直接调 `print_asm` 的 asm 输出收成 `Target`（即 8.1 所说"待收进 mlirtarget"）。命令行工具只选 `Target` 与 `TargetEmitter`。
+  原先 ulang（已删，见第 10 节）/ uno-mc 里直接调 `print_asm` 的 asm 输出收成 `Target`（即 8.1 所说"待收进 mlirtarget"）。命令行工具只选 `Target` 与 `TargetEmitter`。
 - 接口（2026-12-09 定，jw238-74 实现）：
 
 ```rust
@@ -776,33 +776,24 @@ moremath（`crates/moremath`，0.2.4）：bf16 / f16 / tf32 / u1 / u4 / i4 等�
 - `Executor::execute_ordered(tasks, each)`：按顺序回调 / 流式执行，任务并行、结果按任务顺序逐个交给回调（缺省实现先收集再回调；`ThreadSingle` 跑一个回调一个；`ThreadMulti` 每个槽位
   一个完成标志，调用线程按顺序等下一个、等的时候先帮自己这批再帮别的批）。子任务用 `split` 嵌套拆分。
 
-## 10. 命令行工具与 ulang（用户 2026-12-06 定）
-
-**ulang 删除（用户 2026-12-09 定）**：`src/main/ulang.rs` 与根 `Cargo.toml` 里的 `[[bin]] ulang` 删掉，它的工作分两处接走：
-
-- **`.rs`（rustc 前端那条路）交给 `exts/rustc_codegen_mliruno`**：后端不再只吐 llvm 方言交给 ulang，而是自己跑完流水线
-  （mem2reg → canonicalize → cse → 选指令 → 寄存器分配，优化级别取 rustc 的 `-Copt-level`，目标与扩展取 `--target` / `-Ctarget-feature`），
-  经 mlirtarget 的 `Target` + `OsFile`（8.4）**直接写出 `.o`**；链接由 rustc 驱动（rustc 调它配置的链接器）。
-  `--emit=llvm-ir` 仍输出 llvm 方言。
-- **`.mlir` / `.s` / `.o` / `.a` 的路径拆进 `uno-*` 工具**：流水线用 `uno-opt -p`（选指令的 `-march` / `-mabi` 等变成 pass 选项），
-  `.o` / `.s` 由工具选 `Target` + `OsFile` 写出（不再在工具里拼汇编文本）。
-  **链接放进新工具 `uno-ld`**（`src/main/uno-ld.rs`，对应 ld.lld；用户 2026-12-09 定）：`.o` / `.a` 输入，`-T` 链接脚本、`-l` / `-L`、`-e`、`-o`，
-  经 `Linker`（`Target`）+ `OsFile` 写出。
-- 依赖 ulang 的脚本同步改：`scripts/riscv32/parity.py`、`scripts/riscv32/run.sh`（及 `link.ld` 的注释）、
-  `exts/rustc_codegen_mliruno/tests/run-riscv.sh` / `run-aarch64.sh`；改完对拍数字（riscvc 175/178 等）不能退。
-- 顺序：先有 8.4 的 `Target` / `TargetEmitter`，再迁上面两处，脚本跑通后删 ulang（同一提交删文件、改 `Cargo.toml`）。
-  下文关于 ulang 的描述是删除前的现状，迁完后改写成新的归属。
+## 10. 命令行工具（用户 2026-12-06 定；2026-12-09 删 ulang）
 
 - 命令行工具在根包 `src/main/`，每个文件一个，名字带 `uno` 前缀：`uno-opt`（对应 mlir-opt）、`uno-mc`（llvm-mc）、`uno-readelf`（llvm-readelf）、`uno-ld`（ld.lld）。
-- `ulang`（`src/main/ulang.rs`）对标 clang 的编译器驱动。
-  - 按扩展名决定从哪步开始：`.s` → 汇编；目标方言 `.mlir` → 直接编码；`.o` / `.a` → 链接。
-  - `-c` / `-S` 决定停在哪步；缺省用 mlirtarget 的 `Linker` 静态链接，不调外部链接器，不自动加 crt / libc。
+- **没有编译器驱动**：原先对标 clang 的 `ulang` 已删除（用户 2026-12-09 定，提交见 12.8），它的工作分两处接走：
+  - **`.rs`**：`exts/rustc_codegen_mliruno` 自己跑完流水线（sroa → mem2reg → instcombine → cse → 选指令 → 寄存器分配，目标与扩展取
+    `--target` / `-Ctarget-feature`），经 mlirtarget 的 `Target` + `OsFile`（8.4）直接写出 `.o`；链接由 rustc 驱动（调它配置的链接器）。
+    `--emit=llvm-ir` 仍输出 llvm 方言。
+  - **`.mlir` / `.s` / `.o` / `.a`**：流水线用 `uno-opt -p` 写全（没有 `-O` 级别；选指令的 `march` / `abi`、寄存器分配的 `const-pool` / `fpr-spill`
+    是 pass 选项），`--target=<三元组> -march= -mabi=` 定目标机器，`-c` / `-S` 经 `ElfObject` / `AsmText` 写出 `.o` / `.s`；`.s` → `.o` 用 `uno-mc`；
+    链接用 `uno-ld`（`.o` / `.a`、`-T` 链接脚本、`-l` / `-L`、`-e`、`-o`、`-m`，经 `Linker` + `OsFile` 写出；不自动加 crt / libc）。
+  - 例（riscv32，llvm 方言）：`uno-opt x.mlir --target=riscv32 -march=rv32imafdc -mabi=ilp32d -p 'builtin.module(sroa{ptr-bits=32},mem2reg,instcombine,cse,
+    convert-llvm-to-riscv{march=rv32imafdc abi=ilp32d},riscv-regalloc{march=rv32imafdc})' -c -o x.o`；arith 等上游方言把前段换成
+    `convert-scf-to-cf,convert-arith-to-riscv{..}`。`scripts/riscv32/parity.py`、`run.sh` 即这样调用。
 - 源语言前端不自己写（C/C++ 前端 cfront 已放弃）：**用 rustc 做前端**，写 rustc 代码生成后端 `exts/rustc_codegen_mliruno`。
   - rustc 负责解析、类型检查、借用检查、单态化；后端把 MIR 翻成 llvm 方言 IR，用 mliruno 解析校验后输出（`--emit=llvm-ir`）。
   - 该 crate 依赖 nightly（`rustc_private` + rustc-dev 组件），**不进主 workspace**：自带 `[workspace]` 与 `rust-toolchain.toml`，按发布版本依赖 `mliruno`（本地 `[patch.crates-io]` 指向仓库）。它放在 `exts/`，不算 mliruno 的 crate 之一（所以不受"不新增 crate"限制）。
-  - ulang 编 `.rs`：调 `rustc -Zcodegen-backend=<该后端 dylib> -Ccodegen-units=1` 得到 llvm 方言；`-S -emit-llvm` 停在这里，
-    否则接着 mem2reg → canonicalize → cse → 选指令（`convert-llvm-to-riscv` / `convert-llvm-to-aarch64`）→ 寄存器分配
-    （`riscv-regalloc` / `aarch64-regalloc`），再按 `-S` / `-c` / 链接输出。riscv64、aarch64 有 llvm → 目标机的下降（x86 未做）。
+  - 后端的流水线见上；选指令为 `convert-llvm-to-riscv` / `convert-llvm-to-aarch64`，寄存器分配为 `riscv-regalloc` / `aarch64-regalloc`。
+    riscv64、aarch64 有 llvm → 目标机的下降（x86 未做）。
   - 后端只翻译单态化后可达的基本块（同 rustc 的 `mono_reachable`），走不到的块只留 `llvm.unreachable`。
   - 寄存器分配交给 regalloc2（`=0.15.2`，Ion；mlirpass `transforms/regalloc.rs` 是通用部分，`regalloc_prog.rs` 把函数交给
     regalloc2 的 `Function`）。寄存器类型的值是 vreg；物理寄存器的值（实参、返回值、调用的隐式结果）是固定约束，不可分配的寄存器
@@ -821,8 +812,8 @@ moremath（`crates/moremath`，0.2.4）：bf16 / f16 / tf32 / u1 / u4 / i4 等�
     窄整数实参与返回值的高位不定（与 RISC-V 不同），收到时按值的约定扩展。`bl` / `blr` / `ret` 带隐式读写（同 riscv 的 `call` / `jr`）。
   - 全局数据 `llvm.mlir.global` 由 mlirtarget 的 `GlobalData` 输出（见 8.2）。
   - 语义验证（tests/ 下，各用例与普通 rustc 的结果比对）：`run.sh` 借上游 mlir-translate / llc；`run-riscv.sh` 全走 mliruno
-    （ulang 出 riscv64 `.o`，本机 ld.lld 与 musl 静态链接，docker `mliruno-cross` 里 qemu-riscv64 运行）；`run-aarch64.sh`
-    同样全走 mliruno（ulang 出 aarch64 `.o`，容器里 aarch64-linux-gnu-gcc 与 glibc 静态链接，qemu-aarch64 运行）。
+    （后端出 riscv64 `.o`，本机 ld.lld 与 musl 静态链接，docker `mliruno-cross` 里 qemu-riscv64 运行）；`run-aarch64.sh`
+    同样全走 mliruno（后端出 aarch64 `.o`，容器里 aarch64-linux-gnu-gcc 与 glibc 静态链接，qemu-aarch64 运行）。
 
 ## 11. 重构与迁移计划（用户 2026-12-07 定，进行中）
 
@@ -982,11 +973,11 @@ moremath（`crates/moremath`，0.2.4）：bf16 / f16 / tf32 / u1 / u4 / i4 等�
 
 ### 12.3 LLVM 式中端优化
 
-- 现状：没有 LLVM 那套 IR 优化。ulang 的流水线只有 mem2reg → canonicalize → cse → 选指令 → 寄存器分配；
+- 起点：没有 LLVM 那套 IR 优化，流水线只有 mem2reg → canonicalize → cse → 选指令 → 寄存器分配；
   没有 SROA、instcombine、GVN、循环优化（除 `loop-invariant-code-motion` 外：unroll、rotate、强度削减、归纳变量化简等）、向量化器（循环 / SLP）。
-- 后果：ulang 产物质量明显落后 clang / llc 的 -O2。
+- 后果：产物质量明显落后 clang / llc 的 -O2。
 - 目标：在 mlirpass 里补齐这些 pass（作用在 llvm 方言上；能写成方言无关、只调行为的放 `passes/transforms/`），
-  接进 -O1 / -O2 流水线（ulang 删除后在 rustc 后端与 uno-opt，见第 10 节）。衡量：产物速度（运行时间、指令数）对比 clang -O2，单独测，不为编译速度牺牲产物（见 bench）；
+  接进流水线（rustc 后端，与 uno-opt / 脚本里写出的 `-p`，见第 10 节）。衡量：产物速度（运行时间、指令数）对比 clang -O2，单独测，不为编译速度牺牲产物（见 bench）；
   语义用 riscvc 对拍（`scripts/riscv32/parity.py`）与 tests/ 的 `run-riscv.sh` / `run-aarch64.sh` 保证不退。
 - 顺序：SROA → instcombine → GVN → 循环（rotate / unroll / indvars）→ 向量化（用户 2026-12-09 排出，负责 jw238-85，见 12.8）。
 - 进度（中端 pass 放 `passes/dialects/llvm/`，llvm 方言专属）：
@@ -1027,7 +1018,7 @@ moremath（`crates/moremath`，0.2.4）：bf16 / f16 / tf32 / u1 / u4 / i4 等�
 
 ### 12.7 删除 ulang
 
-- 决定与迁移方案见第 10 节开头：`.rs` 由 `exts/rustc_codegen_mliruno` 直接出 `.o`，`.mlir` / `.s` / `.o` 拆进 `uno-*` 工具，脚本同步改，然后删 `src/main/ulang.rs`。
+- 已完成（见 12.8）。决定与迁移方案：`.rs` 由 `exts/rustc_codegen_mliruno` 直接出 `.o`，`.mlir` / `.s` / `.o` 拆进 `uno-*` 工具，脚本同步改，然后删 `src/main/ulang.rs`。
 - 前置：8.4 的 `Target` / `TargetEmitter`。
 
 ### 12.8 Target / TargetEmitter 与删 ulang 的分工（2026-12-09，jw238-f3 统筹）
@@ -1056,7 +1047,7 @@ moremath（`crates/moremath`，0.2.4）：bf16 / f16 / tf32 / u1 / u4 / i4 等�
 | 12.13 verify | jw238-be | 12.1 之后（与诊断、`-verify-diagnostics` 同一块） |
 | 12.14 `.ll` / EmitC / SPIR-V 输出（8.4 的 `Target`） | jw238-b4 | 12.2 的间隙做；先 `.ll` |
 | 12.15 llvm-mc 覆盖率刷新（aarch64 / riscv） | jw238-74 | 最后 |
-| `scripts/riscv32/parity.py` / `run.sh` 改用 uno-opt + uno-ld，对拍数字不退；最后删 `ulang.rs` 与 `Cargo.toml` 的 `[[bin]]` | jw238-85 | 待上面三项 |
+| `scripts/riscv32/parity.py` / `run.sh` 改用 uno-opt + uno-ld，对拍数字不退；最后删 `ulang.rs` 与 `Cargo.toml` 的 `[[bin]]` | jw238-85 | 完成（本提交）：parity.py / run.sh 经 uno-opt `-p`（llvm 方言 sroa → mem2reg → instcombine → cse → 选指令 → 寄存器分配；源有 `llvm.func` 的 run.sh 也走这条）+ uno-ld；parity ilp32d O2 / O0、ilp32f、ilp32 各 175/178，programs-a / -d 全过；run.sh 三种 ABI 各 28/28、布局与 ld.lld 一致；`ulang.rs` 与 `[[bin]] ulang` 已删 |
 
 ### 12.9 测试与回归
 
