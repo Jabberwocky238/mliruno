@@ -31,6 +31,10 @@ name = "uno-mc"
 path = "src/main/uno-mc.rs"
 
 [[bin]]
+name = "uno-ld"
+path = "src/main/uno-ld.rs"
+
+[[bin]]
 name = "ulang"
 path = "src/main/ulang.rs"
 
