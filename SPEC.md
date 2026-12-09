@@ -743,6 +743,18 @@ pub struct Module<'i, 'a> { dialects, ctx, ssa, body }   // 一个模块的输�
     运行中改指令要守各架构的交叉修改代码规则（aarch64 只能原子改 `B` / `BL` / `NOP` 等），所以优先改数据槽。
   - 状态机（同 HotSpot）：`Live` → `NotEntrant`（入口槽改指解析桩，新调用不再进来）→ `Retired`（没有执行中的了）→ `Freed`。
   - 依赖记录：`Dependency { code, on }`，`on` 为符号地址、被调函数的版本、（阶段 3）猜测守卫；某个前提变化时，把依赖它的代码全部转为 `NotEntrant`。
+- **已实现（阶段 1，jw238-74，a535f4bb2）**：`CodeCache`（`jit/code_cache.rs`）与 `CodeBlock` / `CodeReloc` / `CodeTier` / `CodeState` / `Dependency` /
+  `DependsOn` / `Freed` / `JitFn`。
+  - 可执行内存在 `jit/exec_memory.rs`（mlirtarget 里 `unsafe` 只在这个文件）：macOS `MAP_JIT` + `pthread_jit_write_protect_np`，Linux memfd 双映射，
+    写完刷指令缓存（aarch64 `dc cvau` / `ic ivau`，RISC-V `riscv_flush_icache` 全核，x86 不刷）；代码区旁边一块普通读写的数据区（±2GiB 内）放数据对象、GOT 槽与 `.eh_frame`。
+  - 缺省 128MiB = 桩 8MiB + 基线 56MiB + 优化 64MiB，数据区 64MiB（`CodeCache::with_sizes` 可改）；段内顺序分配 + 大小分级空闲表（`jit/segment.rs`）。
+  - 装入 `install` / `install_data` / `install_module`（一个模块的代码块与数据块一次装入、可互相引用）：先分配、再填重定位（复用 `LinkArch::apply`，含 GOT 槽、
+    RISC-V hi / lo 配对）、复制、刷缓存，最后发布；出错时本次分配全部还回、什么也不发布。
+  - 每个函数一个**入口桩**（`ldr x16, #8; br x16; .quad 槽` 等，槽在桩里）：对函数的调用与取地址都指向桩，`JitFn::addr` 给桩地址；调宿主函数的调用经跳板（同样的桩）。
+    懒编译用 `reserve(名字, 编译桩)` 先建桩。
+  - 失效：`not_entrant` / `add_dependency` / `invalidate`；回收：`retire` → `collect`（填陷阱指令、还回空闲表、整段空了还页，返回 `Freed` 带 `.eh_frame` 供注销）。
+  - 本机 aarch64 测试真的执行装入的代码（换版本、跳板、数据、懒编译桩、失效、回收复用）；Linux aarch64 / riscv64 与 x86_64 macOS 只做了交叉 `cargo check`。
+  - 未做：`.eh_frame` 注册与 perf map（宿主集成，8.5.3，2a）；淘汰冷基线代码的策略；阶段 2 的原子改槽（见下"冲突"）。
 - **冲突（待用户定）**：阶段 0、1 不碰；阶段 2 起，别的线程正在执行时改写入口槽要原子写（第 3 节：原子"尽可能不用、逐个讨论"），
   共享缓存的发布要同步（第 3 节：禁止锁），gdb / lldb 的 JIT 接口要求全局变量 `__jit_debug_descriptor`（第 3 节：禁止全局变量），
   用信号处理做隐式空指针检查 / 安全点轮询也要全局状态。做到阶段 2 之前要用户特批或另定方案。
@@ -1025,7 +1037,7 @@ moremath（`crates/moremath`，0.2.4）：bf16 / f16 / tf32 / u1 / u4 / i4 等�
 | `uno-opt` / `uno-mc` 经 `Target` 出 `.o` / `.s`；ulang 的选指令参数（`-march` / `-mabi` / `-mconst-pool` / `-mfpr-spill` 等）变成 pass 选项 | jw238-be | pass 选项完成（9efb72471：convert-llvm-to-riscv / convert-arith-to-riscv / riscv-regalloc 加 `march=<isa>`，定 XLEN 与浮点，abi 缺省按 F/D；`-mconst-pool` / `-mfpr-spill` 原是 riscv-regalloc 选项）；经 Target 出 `.o` / `.s`、uno-opt 工具级 `--target` / `-march` / `-mabi` 待核心 |
 | `exts/rustc_codegen_mliruno` 自己跑流水线、经 `ElfObject` + `OsFile` 出 `.o`；`run-riscv.sh` / `run-aarch64.sh` 改用它 | jw238-f2（改派） | 完成：流水线进后端 3576d503a，换成 `ElfObject` + `OsFile` 83baddaa9；run-riscv.sh / run-aarch64.sh 各 10/10，不用 ulang |
 | JIT 阶段 0–1（8.5.1）与宿主集成（8.5.3，含 12.12 Apple arm64 约定）；mlir-runner 对应工具与 runtime 函数 | jw238-2a | 核心已到，可以开始；与 12.4 穿插 |
-| JIT 代码缓存（8.5.2：分配、回收、失效） | jw238-74 | 核心后第一件（排在 Fastalloc 前） |
+| JIT 代码缓存（8.5.2：分配、回收、失效） | jw238-74 | 完成 a535f4bb2（阶段 1；接口已与 2a 对过） |
 | JIT 阶段 2 分层（8.5.1） | jw238-74 | 代码缓存与 Fastalloc 之后；动手前第 3 节冲突须有结论 |
 | JIT 阶段 3 | — | 不排：只在有动态语言前端时做，用户定 |
 | 12.3 中端优化：SROA → instcombine → GVN → 循环 → 向量化，接进 -O1 / -O2 | jw238-85 | SROA 完成 33c14c028（parity 175/178 不变，rustc 后端 riscv64 指令数 −14%；b4 接进后端、be 接进 uno-opt）；下一步 instcombine；be 的 uno-opt 出 .o 到了先插队删 ulang |
