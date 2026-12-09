@@ -1016,14 +1016,14 @@ moremath（`crates/moremath`，0.2.4）：bf16 / f16 / tf32 / u1 / u4 / i4 等�
 | 8.4 核心：`TargetEmitter` / `OsFile` / `Memory`、`Target` / `Module` / `ElfObject` / `AsmText`、`Linker` 实现 `Target`、`Exec::execute_ordered` | jw238-74 | 完成 fac8b0687（uno-ld 已顺手换成 `Linker` + `OsFile`） |
 | `uno-ld`（链接，自 ulang 移植） | jw238-2a | 第一版 5a68d867a（.o / .a、`-T`、`-l` / `-L`、`-e`、`-o`、`-m`；架构取 `-m` 或第一个 .o）；输出暂用 `Linker::link` + `Cursor`，待核心换成 `Target` + `OsFile` |
 | `uno-opt` / `uno-mc` 经 `Target` 出 `.o` / `.s`；ulang 的选指令参数（`-march` / `-mabi` / `-mconst-pool` / `-mfpr-spill` 等）变成 pass 选项 | jw238-be | pass 选项完成（9efb72471：convert-llvm-to-riscv / convert-arith-to-riscv / riscv-regalloc 加 `march=<isa>`，定 XLEN 与浮点，abi 缺省按 F/D；`-mconst-pool` / `-mfpr-spill` 原是 riscv-regalloc 选项）；经 Target 出 `.o` / `.s`、uno-opt 工具级 `--target` / `-march` / `-mabi` 待核心 |
-| `exts/rustc_codegen_mliruno` 自己跑流水线、经 `ElfObject` + `OsFile` 出 `.o`；`run-riscv.sh` / `run-aarch64.sh` 改用它 | jw238-f2（改派） | 流水线已进后端（`src/target.rs`），暂用 `ObjectBuilder` + `ElfWriter` 出 `.o`，两个脚本已不用 ulang；待核心后换 `ElfObject` + `OsFile` |
+| `exts/rustc_codegen_mliruno` 自己跑流水线、经 `ElfObject` + `OsFile` 出 `.o`；`run-riscv.sh` / `run-aarch64.sh` 改用它 | jw238-f2（改派） | 完成：流水线进后端 3576d503a，换成 `ElfObject` + `OsFile` 83baddaa9；run-riscv.sh / run-aarch64.sh 各 10/10，不用 ulang |
 | JIT 阶段 0–1（8.5.1）与宿主集成（8.5.3，含 12.12 Apple arm64 约定）；mlir-runner 对应工具与 runtime 函数 | jw238-2a | 核心已到，可以开始；与 12.4 穿插 |
 | JIT 代码缓存（8.5.2：分配、回收、失效） | jw238-74 | 核心后第一件（排在 Fastalloc 前） |
 | JIT 阶段 2 分层（8.5.1） | jw238-74 | 代码缓存与 Fastalloc 之后；动手前第 3 节冲突须有结论 |
 | JIT 阶段 3 | — | 不排：只在有动态语言前端时做，用户定 |
 | 12.3 中端优化：SROA → instcombine → GVN → 循环 → 向量化，接进 -O1 / -O2 | jw238-85 | 进行中；2a / be / b4 都提交后先插队做删 ulang |
 | 12.1 op 源位置：解析时记位置、`PassError` 指向 op 带位置、uno-opt `-verify-diagnostics` | jw238-be | 进行中（与 Target 那项穿插，核心到了先做 Target） |
-| 12.2 上游 fixture 通过率：按卡住文件数补 pass / op，每批重跑 upstream_run.py 更新 12.2 | jw238-b4 | 进行中（核心到了先把后端换成 `ElfObject` + `OsFile`） |
+| 12.2 上游 fixture 通过率：按卡住文件数补 pass / op，每批重跑 upstream_run.py 更新 12.2 | jw238-b4 | 进行中：基线 152 → 153（91936a391，buffer-deallocation-simplification + BufferOrigin）；先做 12.9 回归基线 |
 | 12.4 目标文件与链接：链接松弛、`MEMORY` / `PHDRS` → TLS → PIE / 动态链接 / 共享库 → DWARF → Mach-O / COFF | jw238-2a | 进行中（核心到了先换 uno-ld 输出，JIT 与本项穿插） |
 | 12.5 O0 接 Fastalloc | jw238-74 | 代码缓存之后；regalloc.rs / aarch64_regalloc.rs 等 2a 提交后再动 |
 | 12.9 测试与回归 | jw238-b4 | 立即：先排一轮全量回归，之后每批合入跑 |
