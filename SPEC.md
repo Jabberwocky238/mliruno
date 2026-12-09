@@ -1056,7 +1056,7 @@ moremath（`crates/moremath`，0.2.4）：bf16 / f16 / tf32 / u1 / u4 / i4 等�
 | JIT 阶段 2 分层（8.5.1） | jw238-74 | 代码缓存与 Fastalloc 之后；动手前第 3 节冲突须有结论 |
 | JIT 阶段 3 | — | 不排：只在有动态语言前端时做，用户定 |
 | 12.3 中端优化：SROA → instcombine → GVN → 循环 → 向量化，接进 -O1 / -O2 | jw238-85 | SROA 完成 33c14c028（parity 175/178 不变，rustc 后端 riscv64 指令数 −14%；b4 接进后端、be 接进 uno-opt）；下一步 instcombine；be 的 uno-opt 出 .o 到了先插队删 ulang |
-| 12.1 op 源位置：解析时记位置、`PassError` 指向 op 带位置、uno-opt `-verify-diagnostics` | jw238-be | 进行中（与 Target 那项穿插，核心到了先做 Target） |
+| 12.1 op 源位置：解析时记位置、`PassError` 指向 op 带位置、uno-opt `-verify-diagnostics` | jw238-be | 主体完成（757c0454b、28bfcbce7；做法与代价见 12.1）；余下：`Bufferizer` 的错误带 op、其余 pass 逐个补 op |
 | 12.2 上游 fixture 通过率：按卡住文件数补 pass / op，每批重跑 upstream_run.py 更新 12.2 | jw238-b4 | 进行中：基线 152 → 153（91936a391，buffer-deallocation-simplification + BufferOrigin）；先做 12.9 回归基线 |
 | 12.4 目标文件与链接：链接松弛、`MEMORY` / `PHDRS` → TLS → PIE / 动态链接 / 共享库 → DWARF → Mach-O / COFF | jw238-2a | 进行中（核心到了先换 uno-ld 输出，JIT 与本项穿插） |
 | 12.5 O0 接 Fastalloc | jw238-74 | 代码缓存之后；regalloc.rs / aarch64_regalloc.rs 等 2a 提交后再动 |
