@@ -586,7 +586,7 @@ mlirtarget 负责**输出**：通过 trait 和目标约束条件，把 IR 输出
 - 输出端**可回头改写（seek）**：先写占位的文件头，各块编码完成即按顺序写出，最后回头修正文件头等全局字段。
 - 依赖 moremath 新增的**按顺序回调 / 流式执行接口**（见第 9 节），做到编完一块写一块，不必把整个输出留在内存。
 - 切块粒度：**按函数切**，每个函数是一个任务；函数内部还可以再派发子任务（moremath 的概念，见第 9 节）。
-- 已实现（ELF）：`ElfWriter::write_module(builder, exec, ..)`——`.text` 紧跟文件头，各函数经 `Executor::execute_ordered` 并行编码，
+- 已实现（ELF）：`ElfObject`（8.4）——`.text` 紧跟文件头，各函数经 `Exec::execute_ordered` 并行编码，
   编好一个按顺序写一个；数据节、重定位、符号表、节头表写在后面，最后回头改写文件头；REL 格式的 addend 回头 seek 改进 `.text`。
   输出与先建 `Object` 再 `write` 逐字节相同（单元测试 `test_stream`）。
 
@@ -672,8 +672,12 @@ pub trait Target { fn emit(&self, out: &mut dyn TargetEmitter, exec: &dyn Exec) 
 pub struct Module<'i, 'a> { dialects, ctx, ssa, body }   // 一个模块的输入（原 module.rs 私有的 Input）
 ```
 
-  - 输入在构造 `Target` 时给（结构体持有借用），`emit` 只管写：`ElfObject<'m>`（`.o`：`ElfWriter` + `ObjectBuilder` + `Module`，在 `elf/`）、
-    `Linker`（可执行文件：输入经 `add_object` / `add_elf` / `add_archive` 先给，`Linker` 自身实现 `Target`）、`AsmText<'m>`（`.s`）。
+  - 输入在构造 `Target` 时给（结构体持有借用），`emit` 只管写：`ElfObject<'i, 'a>`（`.o`：`ElfObject::new(ElfWriter, &ObjectBuilder, Module)`，在 `elf/`）、
+    `Linker`（可执行文件：输入经 `add_object` / `add_elf` / `add_archive` 先给，`Linker` 自身实现 `Target`，`link` 已删）、`AsmText<'i, 'a>`（`.s`：`AsmText::new(Module)`）。
+    两个生命周期同 `Module`：`SsaCfg<'a>` 对 `'a` 不变，不能并成一个。
+  - 已实现（jw238-74）：`ElfWriter::write(obj, &mut dyn TargetEmitter)` 仍公开（写已建好的 `Object`）；流式的 `write_module` 收为 crate 内部，只经 `ElfObject`；
+    `ObjectBuilder::build(exec: &dyn Exec, Module, &Layout)`。`Exec::execute_ordered` 的 dyn 形式把任务结果擦成 `Box<dyn Any + Send>`，
+    所以结果类型要 `'static`（不用锁、不用 unsafe）。
   - `ElfWriter::write` / `write_module`、`Linker::link` 的 `W: Write + Seek` 换成 `&mut dyn TargetEmitter`；链接器内部的 `Cursor` 换成 `Memory`。
   - 执行器一律 `&dyn Exec`（第 3 节）：mlirformat 的 `Exec` 加 `execute_ordered`（按顺序回调，同 `moremath::Executor::execute_ordered`），
     mlirtarget 里的 `X: Executor` 泛型同时换掉。
@@ -950,7 +954,7 @@ moremath（`crates/moremath`，0.2.4）：bf16 / f16 / tf32 / u1 / u4 / i4 等�
 
 | 项 | 负责 | 状态 |
 |---|---|---|
-| 8.4 核心：`TargetEmitter` / `OsFile` / `Memory`、`Target` / `Module` / `ElfObject` / `AsmText`、`Linker` 实现 `Target`、`Exec::execute_ordered` | jw238-74 | 进行中（f3 只统筹，不动手） |
+| 8.4 核心：`TargetEmitter` / `OsFile` / `Memory`、`Target` / `Module` / `ElfObject` / `AsmText`、`Linker` 实现 `Target`、`Exec::execute_ordered` | jw238-74 | 完成 fac8b0687（uno-ld 已顺手换成 `Linker` + `OsFile`） |
 | `uno-ld`（链接，自 ulang 移植） | jw238-2a | 第一版 5a68d867a（.o / .a、`-T`、`-l` / `-L`、`-e`、`-o`、`-m`；架构取 `-m` 或第一个 .o）；输出暂用 `Linker::link` + `Cursor`，待核心换成 `Target` + `OsFile` |
 | `uno-opt` / `uno-mc` 经 `Target` 出 `.o` / `.s`；ulang 的选指令参数（`-march` / `-mabi` / `-mconst-pool` / `-mfpr-spill` 等）变成 pass 选项 | jw238-be | pass 选项完成（9efb72471：convert-llvm-to-riscv / convert-arith-to-riscv / riscv-regalloc 加 `march=<isa>`，定 XLEN 与浮点，abi 缺省按 F/D；`-mconst-pool` / `-mfpr-spill` 原是 riscv-regalloc 选项）；经 Target 出 `.o` / `.s`、uno-opt 工具级 `--target` / `-march` / `-mabi` 待核心 |
 | `exts/rustc_codegen_mliruno` 自己跑流水线、经 `ElfObject` + `OsFile` 出 `.o`；`run-riscv.sh` / `run-aarch64.sh` 改用它 | jw238-f2（改派） | 流水线已进后端（`src/target.rs`），暂用 `ObjectBuilder` + `ElfWriter` 出 `.o`，两个脚本已不用 ulang；待核心后换 `ElfObject` + `OsFile` |
