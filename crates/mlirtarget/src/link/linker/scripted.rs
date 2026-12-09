@@ -13,7 +13,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::super::script::{Assign, Cmd, Item, LExpr, Of, OutSec as ScriptSec, Script, glob};
-use super::{Bounds, Def, Image, OutSec, SHF_EXECINSTR, SHF_WRITE, SHT_PROGBITS, Seg, Session, out_name};
+use super::{Bounds, Def, Image, OutSec, Placer, SHF_EXECINSTR, SHF_WRITE, SHT_PROGBITS, Seg, Session, out_name};
 use crate::TargetError;
 use crate::elf::{SHF_ALLOC, SHF_TLS, SHT_NOBITS};
 
@@ -114,17 +114,17 @@ impl Session<'_> {
                 l.slots.push(Slot::Out(o));
             }
         }
-        // 孤儿
+        // 孤儿；`.eh_frame` 同 lld 的合成节排在别的输入节之后
         let first_orphan = l.outs.len();
-        for (fi, f) in self.files.iter().enumerate() {
-            for (si, s) in f.sections().iter().enumerate() {
-                if !self.loadable(fi, si) || taken.contains(&(fi, si)) {
-                    continue;
-                }
-                let name = if has_sections { s.name.as_str() } else { out_name(&s.name) };
-                let o = l.out_named(name);
-                l.extra[o].pieces.push(Piece::Input(fi, si));
+        let inputs = self.files.iter().enumerate().flat_map(|(fi, f)| f.sections().iter().enumerate().map(move |(si, s)| (fi, si, s)));
+        let (eh, rest): (Vec<_>, Vec<_>) = inputs.partition(|(_, _, s)| s.name == ".eh_frame");
+        for (fi, si, s) in rest.into_iter().chain(eh) {
+            if !self.loadable(fi, si) || taken.contains(&(fi, si)) {
+                continue;
             }
+            let name = if has_sections { s.name.as_str() } else { out_name(&s.name) };
+            let o = l.out_named(name);
+            l.extra[o].pieces.push(Piece::Input(fi, si));
         }
         if !commons_taken {
             let names = self.common_names();
@@ -157,7 +157,8 @@ impl Session<'_> {
         let mut place = HashMap::new();
         let mut commons = HashMap::new();
         let mut fills = Vec::new();
-        let script_syms = l.addresses(&mut place, &mut commons, &mut fills)?;
+        let mut placer = Placer::default();
+        let script_syms = l.addresses(&mut place, &mut commons, &mut fills, &mut placer)?;
         let (segments, headers) = l.segments()?;
         let alloc: Vec<&OutSec> = l.outs.iter().filter(|o| o.flags & SHF_ALLOC != 0).collect();
         let lo = alloc.iter().map(|o| o.addr).min().unwrap_or(0);
@@ -167,7 +168,8 @@ impl Session<'_> {
         let data_end = alloc.iter().filter(|o| !o.nobits).map(end_of).max().unwrap_or(lo);
         let end = alloc.iter().map(end_of).max().unwrap_or(lo);
         let bounds = Bounds { base: lo, rw_start, text_end, data_end, end };
-        let img = Image { outs: l.outs, place, symbols: HashMap::new(), symbol_info: HashMap::new(), got, segments, headers, fills };
+        fills.extend(placer.patches);
+        let img = Image { outs: l.outs, place, symbols: HashMap::new(), symbol_info: HashMap::new(), got, segments, headers, fills, merged: placer.merged };
         self.finish(img, &commons, &bounds, script_syms)
     }
 
@@ -327,7 +329,7 @@ impl Lay<'_, '_> {
     }
 
     /// 按命令序列走一遍 `.`：各输出节的地址与大小、输入节与 COMMON 的位置、数据项；返回脚本赋值定义的符号
-    fn addresses(&mut self, place: &mut HashMap<(usize, usize), (usize, u64)>, commons: &mut HashMap<String, (usize, u64)>, fills: &mut Vec<(usize, u64, Vec<u8>)>) -> Result<HashMap<String, u64>, TargetError> {
+    fn addresses(&mut self, place: &mut HashMap<(usize, usize), (usize, u64)>, commons: &mut HashMap<String, (usize, u64)>, fills: &mut Vec<(usize, u64, Vec<u8>)>, placer: &mut Placer) -> Result<HashMap<String, u64>, TargetError> {
         let s = self.s;
         let mut dot = 0u64;
         let mut syms: HashMap<String, u64> = HashMap::new();
@@ -357,12 +359,7 @@ impl Lay<'_, '_> {
             let mut here = start;
             for p in self.extra[o].pieces.clone() {
                 match p {
-                    Piece::Input(fi, si) => {
-                        let x = &s.files[fi].sections()[si];
-                        here = here.next_multiple_of(x.align.max(1));
-                        place.insert((fi, si), (o, here - start));
-                        here += x.size;
-                    }
+                    Piece::Input(fi, si) => s.put(o, fi, si, &mut here, start, placer, place),
                     Piece::Common(n) => {
                         let Some(&Def::Common { size, align }) = s.globals.get(&n) else { continue };
                         here = here.next_multiple_of(align.max(1));

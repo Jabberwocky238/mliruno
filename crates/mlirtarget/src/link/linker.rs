@@ -5,7 +5,11 @@
 //!    同签名的 COMDAT 节组只保留先载入的一个，其余组的成员节丢弃，定义在其中的符号当作引用。
 //! 2. 合并节：只要有 `SHF_ALLOC` 的节（调试信息等丢弃）。按名字归并（`.text.*` → `.text` 等），按权限分三个段：
 //!    只读（含文件头与程序头）、可执行、可写（`.bss` 等放最后）。COMMON 符号放进 `.bss`；GOT 重定位用到的符号各占 `.got` 一槽，
-//!    槽里是符号的绝对地址（静态链接，不做 GOT 松弛）。
+//!    槽里是符号的绝对地址（静态链接，不做 GOT 松弛）。可合并的节（`SHF_MERGE`、没有重定位）按条目切开（定长常量按
+//!    `entsize`，字符串到 NUL 为止），同一输出节里相同的条目只放一份（同 lld 的 `MergeInputSection`，不做字符串尾部合并）；
+//!    节里的符号、指向节的重定位（节 + 加数）按条目换算。`.eh_frame` 同 lld 按记录合并：内容相同（没有重定位）的 CIE
+//!    只留一份，各 FDE 跟在它的 CIE 后面（FDE 里指向 CIE 的偏移改写），函数所在节被丢弃的 FDE、输入里的零长度记录不要，
+//!    整个节末尾补一个零长度记录。
 //! 3. 定地址：段按页对齐（虚拟地址与文件偏移同余）；补上链接器提供的符号（`__init_array_start`、`_GLOBAL_OFFSET_TABLE_`、
 //!    `__global_pointer$`、`_end` 等，只在被引用而又没有定义时）。
 //! 4. 套用重定位（[`LinkArch::apply`]），写出：文件头、程序头（三个 `PT_LOAD` 与 `PT_GNU_STACK`）、各节、`.symtab`、节头表。
@@ -22,6 +26,8 @@ use crate::{ElfFile, ElfRel as Rel, Object, TargetError};
 
 const SHF_WRITE: u64 = 0x1;
 const SHF_EXECINSTR: u64 = 0x4;
+const SHF_MERGE: u64 = 0x10;
+const SHF_STRINGS: u64 = 0x20;
 const SHT_PROGBITS: u32 = 1;
 const SHT_SYMTAB: u32 = 2;
 const SHT_STRTAB: u32 = 3;
@@ -258,6 +264,62 @@ struct Image {
     headers: u64,
     /// 脚本里的数据项（`LONG` 等）：（输出节, 偏移, 字节）
     fills: Vec<(usize, u64, Vec<u8>)>,
+    /// 合并过条目的节（不在 `place` 里）：（文件, 节）→（输出节, 各条目的（节内起点, 输出节内偏移, 长度））
+    merged: Merged,
+}
+
+/// 合并过条目的节，见 [`Image`]
+type Merged = HashMap<(usize, usize), (usize, Vec<(u64, u64, u64)>)>;
+
+impl Image {
+    /// 第 `fi` 个文件第 `si` 节里偏移 `off` 处在映像里的位置：（输出节, 输出节内偏移）；节没放进来为 `None`
+    fn at(&self, fi: usize, si: usize, off: u64) -> Option<(usize, u64)> {
+        if let Some((o, ps)) = self.merged.get(&(fi, si)) {
+            let i = ps.partition_point(|p| p.0 <= off).checked_sub(1)?;
+            return Some((*o, ps[i].1 + off - ps[i].0));
+        }
+        let &(o, at) = self.place.get(&(fi, si))?;
+        Some((o, at + off))
+    }
+}
+
+/// 摆放输入节时的状态：已放的可合并条目（（输出节, 字节）→ 输出节内偏移）、各合并过的节、要改写的字节（FDE 里指向 CIE
+/// 的偏移：（输出节, 偏移, 字节），同脚本的数据项一起写）
+#[derive(Default)]
+struct Placer {
+    seen: HashMap<(usize, Vec<u8>), u64>,
+    merged: Merged,
+    patches: Vec<(usize, u64, Vec<u8>)>,
+}
+
+/// `.eh_frame` 里的一条记录：（节内起点, 长度（含长度字段）, FDE 指向的 CIE 的节内起点；CIE 为 `None`）
+type EhRecord = (u64, u64, Option<u64>);
+
+/// `.eh_frame` 节切成记录，另返回零长度的结尾记录的节内起点；有 64 位长度或越界为 `None`
+fn eh_records(bytes: &[u8]) -> Option<(Vec<EhRecord>, Vec<u64>)> {
+    let word = |at: usize| -> Option<u32> { Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?)) };
+    let mut out = Vec::new();
+    let mut ends = Vec::new();
+    let mut at = 0usize;
+    while at < bytes.len() {
+        let len = word(at)? as usize;
+        if len == 0xffff_ffff {
+            return None;
+        }
+        if len == 0 {
+            ends.push(at as u64);
+            at += 4;
+            continue;
+        }
+        let id = word(at + 4)? as usize;
+        if at + 4 + len > bytes.len() {
+            return None;
+        }
+        let cie = if id == 0 { None } else { Some((at + 4).checked_sub(id)? as u64) };
+        out.push((at as u64, (len + 4) as u64, cie));
+        at += 4 + len;
+    }
+    Some((out, ends))
 }
 
 /// 一个 `PT_LOAD`
@@ -375,26 +437,28 @@ impl<'l> Session<'l> {
                 outs.len() - 1
             })
         };
-        // 合并节
-        for (fi, f) in self.files.iter().enumerate() {
-            for (si, s) in f.sections().iter().enumerate() {
-                if s.flags & SHF_ALLOC == 0 || self.discarded.contains(&(fi, si)) {
-                    continue;
-                }
-                if s.flags & SHF_TLS != 0 {
-                    return Err(TargetError::new(format!("{}：线程局部存储节 {} 暂不支持", f.name(), s.name)));
-                }
-                let o = get_out(&mut outs, out_name(&s.name), s.kind, s.flags);
-                let out = &mut outs[o];
-                if s.kind != SHT_NOBITS {
-                    out.nobits = false;
-                    out.kind = if out.kind == SHT_NOBITS { SHT_PROGBITS } else { out.kind };
-                }
-                let at = out.size.next_multiple_of(s.align.max(1));
-                out.size = at + s.size;
-                out.align = out.align.max(s.align.max(1));
-                place.insert((fi, si), (o, at));
+        let mut placer = Placer::default();
+        // 合并节；`.eh_frame` 同 lld 的合成节排在别的输入节之后
+        let inputs = self.files.iter().enumerate().flat_map(|(fi, f)| f.sections().iter().enumerate().map(move |(si, s)| (fi, si, s)));
+        let (eh, rest): (Vec<_>, Vec<_>) = inputs.partition(|(_, _, s)| s.name == ".eh_frame");
+        for (fi, si, s) in rest.into_iter().chain(eh) {
+            let f = self.files[fi];
+            if s.flags & SHF_ALLOC == 0 || self.discarded.contains(&(fi, si)) {
+                continue;
             }
+            if s.flags & SHF_TLS != 0 {
+                return Err(TargetError::new(format!("{}：线程局部存储节 {} 暂不支持", f.name(), s.name)));
+            }
+            let o = get_out(&mut outs, out_name(&s.name), s.kind, s.flags);
+            let out = &mut outs[o];
+            if s.kind != SHT_NOBITS {
+                out.nobits = false;
+                out.kind = if out.kind == SHT_NOBITS { SHT_PROGBITS } else { out.kind };
+            }
+            out.align = out.align.max(s.align.max(1));
+            let mut here = out.size;
+            self.put(o, fi, si, &mut here, 0, &mut placer, &mut place);
+            out.size = here;
         }
         // COMMON 进 .bss
         let mut commons = HashMap::new();
@@ -466,14 +530,159 @@ impl<'l> Session<'l> {
             .filter_map(|(seg, s)| s.map(|(off, addr, end_off, end_addr)| Seg { off, addr, filesz: end_off - off, memsz: end_addr - addr, flags: [4, 5, 6][seg] }))
             .collect();
         let commons = commons.into_iter().map(|(n, (o, at, _))| (n, (o, at))).collect();
-        self.finish(Image { outs, place, symbols: HashMap::new(), symbol_info: HashMap::new(), got, segments, headers, fills: Vec::new() }, &commons, &bounds, HashMap::new())
+        self.finish(Image { outs, place, symbols: HashMap::new(), symbol_info: HashMap::new(), got, segments, headers, fills: placer.patches, merged: placer.merged }, &commons, &bounds, HashMap::new())
+    }
+
+    /// 可合并（`SHF_MERGE`、没有重定位、不是 `SHT_NOBITS`）的节切成的条目：（节内起点, 长度）；不可合并为 `None`
+    fn merge_pieces(&self, fi: usize, si: usize) -> Option<Vec<(u64, u64)>> {
+        let f = self.files[fi];
+        let s = &f.sections()[si];
+        if s.flags & SHF_MERGE == 0 || s.kind == SHT_NOBITS || s.entsize == 0 || !f.relocs(si).is_ok_and(|r| r.is_empty()) {
+            return None;
+        }
+        let bytes = f.bytes(si);
+        if s.flags & SHF_STRINGS != 0 {
+            // 字符串（只做一字节宽的）：到 NUL（含）为止
+            if s.entsize != 1 || bytes.last() != Some(&0) {
+                return None;
+            }
+            let mut out = Vec::new();
+            let mut start = 0;
+            for (i, &b) in bytes.iter().enumerate() {
+                if b == 0 {
+                    out.push((start as u64, (i + 1 - start) as u64));
+                    start = i + 1;
+                }
+            }
+            return Some(out);
+        }
+        if s.size % s.entsize != 0 {
+            return None;
+        }
+        Some((0..s.size / s.entsize).map(|k| (k * s.entsize, s.entsize)).collect())
+    }
+
+    /// 全部 `.eh_frame` 输入节按记录合并后放进输出节 `o`（见模块文档），第一次遇到 `.eh_frame` 时一次放完；之后的已放过。
+    /// 有切不开的输入节时都不合并，返回 `false`
+    fn put_eh_frames(&self, o: usize, here: &mut u64, start: u64, placer: &mut Placer) -> bool {
+        let inputs: Vec<(usize, usize)> = self
+            .files
+            .iter()
+            .enumerate()
+            .flat_map(|(fi, f)| f.sections().iter().enumerate().map(move |(si, s)| (fi, si, s)))
+            .filter(|(fi, si, s)| s.name == ".eh_frame" && s.kind != SHT_NOBITS && s.flags & SHF_ALLOC != 0 && !self.discarded.contains(&(*fi, *si)))
+            .map(|(fi, si, _)| (fi, si))
+            .collect();
+        if inputs.iter().any(|k| placer.merged.contains_key(k)) {
+            return true;
+        }
+        let mut parsed = Vec::with_capacity(inputs.len());
+        for &(fi, si) in &inputs {
+            let (Some((recs, ends)), Ok(rels)) = (eh_records(self.files[fi].bytes(si)), self.files[fi].relocs(si)) else { return false };
+            parsed.push((fi, si, recs, ends, rels));
+        }
+        // CIE 分组：（代表的（文件, 节, 记录）, 各 FDE（文件, 节, 记录））；没有重定位的按内容去重
+        let mut groups: Vec<((usize, usize, EhRecord), Vec<(usize, usize, EhRecord)>)> = Vec::new();
+        let mut by_key: HashMap<(Vec<u8>, Option<(usize, usize, u64)>), usize> = HashMap::new();
+        let mut cie_group: HashMap<(usize, usize, u64), usize> = HashMap::new();
+        for (fi, si, recs, _, rels) in &parsed {
+            let (fi, si) = (*fi, *si);
+            let f = self.files[fi];
+            let bytes = f.bytes(si);
+            let has_rel = |from: u64, len: u64| rels.iter().any(|r| (from..from + len).contains(&r.offset));
+            for &fde in recs {
+                let (from, len, Some(cie_at)) = fde else { continue };
+                // 函数所在的节被丢弃：pc_begin（记录里第 8 字节起）的重定位指向的节不在了
+                let dead = rels.iter().find(|r| r.offset == from + 8).and_then(|r| f.symbols().get(r.sym as usize)).is_some_and(|s| {
+                    let sec = s.shndx as usize;
+                    s.defined() && s.shndx != SHN_ABS && (self.discarded.contains(&(fi, sec)) || f.sections().get(sec).is_none_or(|x| x.flags & SHF_ALLOC == 0))
+                });
+                if dead {
+                    continue;
+                }
+                let Some(&cie) = recs.iter().find(|r| r.0 == cie_at && r.2.is_none()) else { return false };
+                let g = *cie_group.entry((fi, si, cie_at)).or_insert_with(|| {
+                    let body = bytes[cie.0 as usize..(cie.0 + cie.1) as usize].to_vec();
+                    let key = (body, has_rel(cie.0, cie.1).then_some((fi, si, cie.0)));
+                    *by_key.entry(key).or_insert_with(|| {
+                        groups.push(((fi, si, cie), Vec::new()));
+                        groups.len() - 1
+                    })
+                });
+                groups[g].1.push((fi, si, (from, len, Some(cie_at))));
+            }
+        }
+        let mut maps: HashMap<(usize, usize), Vec<(u64, u64, u64)>> = inputs.iter().map(|&k| (k, Vec::new())).collect();
+        let align = inputs.iter().map(|&(fi, si)| self.files[fi].sections()[si].align.max(1)).max().unwrap_or(1);
+        *here = here.next_multiple_of(align);
+        let mut cie_out: HashMap<usize, u64> = HashMap::new();
+        for (g, ((cfi, csi, cie), fdes)) in groups.iter().enumerate() {
+            let at = *here - start;
+            cie_out.insert(g, at);
+            maps.get_mut(&(*cfi, *csi)).expect("输入节").push((cie.0, at, cie.1));
+            *here += cie.1;
+            for &(fi, si, (from, len, _)) in fdes {
+                let at = *here - start;
+                maps.get_mut(&(fi, si)).expect("输入节").push((from, at, len));
+                // CIE 指针：本字段的位置减 CIE 的起点
+                placer.patches.push((o, at + 4, ((at + 4 - cie_out[&g]) as u32).to_le_bytes().to_vec()));
+                *here += len;
+            }
+        }
+        // 末尾一个零长度记录作结束标记（同 lld：glibc 的展开器靠它找到结尾）；输入里的零长度记录（其上的符号，如
+        // `__EH_FRAME_LIST_END__`）都指到它
+        let end = *here - start;
+        *here += 4;
+        for (fi, si, _, ends, _) in &parsed {
+            maps.get_mut(&(*fi, *si)).expect("输入节").extend(ends.iter().map(|&e| (e, end, 4)));
+        }
+        // 同内容的别的 CIE 指到代表那里（其中的符号按代表的位置算）
+        for (&(fi, si, cie_at), &g) in &cie_group {
+            let (rfi, rsi, rcie) = groups[g].0;
+            if (rfi, rsi, rcie.0) != (fi, si, cie_at) {
+                maps.get_mut(&(fi, si)).expect("输入节").push((cie_at, cie_out[&g], rcie.1));
+            }
+        }
+        for (k, mut map) in maps {
+            map.sort_unstable();
+            placer.merged.insert(k, (o, map));
+        }
+        true
+    }
+
+    /// 第 `fi` 个文件第 `si` 节放进输出节 `o` 的 `*here` 处（`here - start` 为输出节内偏移），`*here` 移到放完的末尾：可合并的
+    /// 逐条目放，输出节里已有同样字节的条目就共用；否则整节放，记进 `place`
+    fn put(&self, o: usize, fi: usize, si: usize, here: &mut u64, start: u64, placer: &mut Placer, place: &mut HashMap<(usize, usize), (usize, u64)>) {
+        let s = &self.files[fi].sections()[si];
+        let align = s.align.max(1);
+        if s.name == ".eh_frame" && s.kind != SHT_NOBITS && self.put_eh_frames(o, here, start, placer) {
+            return;
+        }
+        let Some(pieces) = self.merge_pieces(fi, si) else {
+            *here = here.next_multiple_of(align);
+            place.insert((fi, si), (o, *here - start));
+            *here += s.size;
+            return;
+        };
+        let bytes = self.files[fi].bytes(si);
+        let mut map = Vec::with_capacity(pieces.len());
+        for (from, len) in pieces {
+            let key = (o, bytes[from as usize..(from + len) as usize].to_vec());
+            let at = *placer.seen.entry(key).or_insert_with(|| {
+                *here = here.next_multiple_of(align);
+                let at = *here - start;
+                *here += len;
+                at
+            });
+            map.push((from, at, len));
+        }
+        placer.merged.insert((fi, si), (o, map));
     }
 
     /// 定好地址后：全局符号的地址（含 COMMON `commons`：名字 →（输出节, 偏移）、脚本赋值 `script_syms`）、只在被引用而又没
     /// 定义时补的链接器符号（取值依据 `b`）；还有强引用没定义就报错
     fn finish(&self, mut img: Image, commons: &HashMap<String, (usize, u64)>, b: &Bounds, script_syms: HashMap<String, u64>) -> Result<Image, TargetError> {
         let outs = &img.outs;
-        let place = &img.place;
         let got = &img.got;
         let base = b.base;
         // 全局符号的地址
@@ -489,8 +698,8 @@ impl<'l> Session<'l> {
                     if s.shndx == SHN_ABS {
                         (s.value, (None, s.kind, s.size))
                     } else {
-                        let &(o, at) = place.get(&(file, s.shndx as usize)).ok_or_else(|| TargetError::new(format!("符号 `{name}` 所在的节被丢弃")))?;
-                        (outs[o].addr + at + s.value, (Some(o), s.kind, s.size))
+                        let (o, at) = img.at(file, s.shndx as usize, s.value).ok_or_else(|| TargetError::new(format!("符号 `{name}` 所在的节被丢弃")))?;
+                        (outs[o].addr + at, (Some(o), s.kind, s.size))
                     }
                 }
                 Def::Common { size, .. } => {
@@ -575,11 +784,11 @@ impl<'l> Session<'l> {
             if s.shndx == SHN_ABS {
                 return Ok((s.value, false));
             }
-            let &(o, at) = img.place.get(&(fi, s.shndx as usize)).ok_or_else(|| {
+            let (o, at) = img.at(fi, s.shndx as usize, s.value).ok_or_else(|| {
                 let what = if s.kind == STT_SECTION { f.sections().get(s.shndx as usize).map_or("?", |x| x.name.as_str()) } else { s.name.as_str() };
                 TargetError::new(format!("{}：重定位引用了被丢弃的节里的 `{what}`", f.name()))
             })?;
-            return Ok((img.outs[o].addr + at + s.value, false));
+            return Ok((img.outs[o].addr + at, false));
         }
         match img.symbols.get(&s.name) {
             Some(&v) => Ok((v, false)),
@@ -609,6 +818,12 @@ impl<'l> Session<'l> {
                 }
             }
         }
+        for (&(fi, si), (o, pieces)) in &img.merged {
+            let bytes = self.files[fi].bytes(si);
+            for &(from, at, len) in pieces {
+                bufs[*o][at as usize..(at + len) as usize].copy_from_slice(&bytes[from as usize..(from + len) as usize]);
+            }
+        }
         for (o, at, bytes) in &img.fills {
             let at = *at as usize;
             bufs[*o][at..at + bytes.len()].copy_from_slice(bytes);
@@ -624,24 +839,42 @@ impl<'l> Session<'l> {
                 bufs[*o][n * word..(n + 1) * word].copy_from_slice(&v.to_le_bytes()[..word]);
             }
         }
-        // 重定位
-        for (&(fi, si), &(o, at)) in &placed {
+        // 重定位：各输入节的（输出节, 各段（节内起点, 输出节内偏移, 长度））；合并过的节按条目，落在丢掉的条目里的不套用
+        let mut spans: BTreeMap<(usize, usize), (usize, Vec<(u64, u64, u64)>)> = placed.iter().map(|(&k, &(o, at))| (k, (o, vec![(0, at, u64::MAX)]))).collect();
+        spans.extend(img.merged.iter().map(|(&k, v)| (k, v.clone())));
+        for (&(fi, si), (o, pieces)) in &spans {
+            let o = *o;
             let f = self.files[fi];
             let rels = f.relocs(si)?;
             if rels.is_empty() {
                 continue;
             }
-            let sec_addr = img.outs[o].addr + at;
+            // 重定位所在处在输出节里的偏移
+            let out_at = |off: u64| -> Option<u64> {
+                let p = pieces[pieces.partition_point(|p| p.0 <= off).checked_sub(1)?];
+                (off - p.0 < p.2).then_some(p.1 + off - p.0)
+            };
+            let rels: Vec<Rel> = rels.into_iter().filter(|r| out_at(r.offset).is_some()).collect();
             let value = |r: &Rel| -> Result<RelocValue, TargetError> {
-                let (symbol, undefined_weak) = self.symbol_value(img, fi, r.sym)?;
-                let addend = r.addend.unwrap_or_else(|| a.implicit_addend(r.r_type, f.bytes(si), r.offset as usize));
+                let (mut symbol, undefined_weak) = self.symbol_value(img, fi, r.sym)?;
+                let mut addend = r.addend.unwrap_or_else(|| a.implicit_addend(r.r_type, f.bytes(si), r.offset as usize));
+                // 指向合并过条目的节：节 + 加数按条目换算
+                if let Some(s) = f.symbols().get(r.sym as usize)
+                    && s.kind == STT_SECTION
+                    && img.merged.contains_key(&(fi, s.shndx as usize))
+                {
+                    let (o, at) = img.at(fi, s.shndx as usize, s.value.wrapping_add_signed(addend)).ok_or_else(|| TargetError::new(format!("{}：重定位指向合并节外", f.name())))?;
+                    symbol = img.outs[o].addr + at;
+                    addend = 0;
+                }
                 let got_slot = if a.uses_got(r.r_type) {
                     let (_, slots) = img.got.as_ref().expect("有 GOT 重定位就有 .got");
                     got_base + slots[&self.got_key(fi, r)] as u64 * word as u64
                 } else {
                     0
                 };
-                Ok(RelocValue { place: sec_addr + r.offset, symbol, addend, got_slot, got: got_base, undefined_weak, hi: 0 })
+                let at = out_at(r.offset).expect("已滤掉落在丢掉条目里的");
+                Ok(RelocValue { place: img.outs[o].addr + at, symbol, addend, got_slot, got: got_base, undefined_weak, hi: 0 })
             };
             let mut his: HashMap<u64, i64> = HashMap::new();
             for r in &rels {
@@ -658,7 +891,8 @@ impl<'l> Session<'l> {
                 if img.outs[o].nobits {
                     return Err(TargetError::new(format!("{}：重定位作用在不占文件字节的节 {} 上", f.name(), f.sections()[si].name)));
                 }
-                a.apply(r.r_type, &v, &mut bufs[o], (at + r.offset) as usize).map_err(|e| {
+                let at = out_at(r.offset).expect("已滤掉落在丢掉条目里的");
+                a.apply(r.r_type, &v, &mut bufs[o], at as usize).map_err(|e| {
                     let sym = f.symbols().get(r.sym as usize).map_or("", |s| s.name.as_str());
                     TargetError::new(format!("{}：{} 偏移 {:#x}（符号 `{sym}`）：{e}", f.name(), f.sections()[si].name, r.offset))
                 })?;

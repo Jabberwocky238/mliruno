@@ -375,3 +375,66 @@ fn comdat_keeps_first() {
     assert_eq!(e.entry as i64 + 5 + rel, f as i64);
     assert_eq!(e.u32_at(f) & 0xFF, 0xC3, "f 是 a.o 的那份（第一字节就是 ret）");
 }
+
+// ---- 可合并的常量节（x86-64，手搭目标文件，写出后把节头改成 SHF_MERGE） ----
+
+/// ELF64 目标文件 `bytes` 里名为 `name` 的节标成可合并（`SHF_MERGE`）、条目 `entsize` 字节
+fn set_merge(bytes: &mut [u8], name: &str, entsize: u64) {
+    let shoff = rd(bytes, 0x28, 8) as usize;
+    let (shentsize, shnum, shstrndx) = (rd(bytes, 0x3A, 2) as usize, rd(bytes, 0x3C, 2) as usize, rd(bytes, 0x3E, 2) as usize);
+    let strtab = rd(bytes, shoff + shstrndx * shentsize + 0x18, 8) as usize;
+    for i in 0..shnum {
+        let h = shoff + i * shentsize;
+        let n = strtab + rd(bytes, h, 4) as usize;
+        let end = bytes[n..].iter().position(|&b| b == 0).unwrap();
+        if &bytes[n..n + end] == name.as_bytes() {
+            let flags = rd(bytes, h + 8, 8) | 0x10;
+            bytes[h + 8..h + 16].copy_from_slice(&flags.to_le_bytes());
+            bytes[h + 56..h + 64].copy_from_slice(&entsize.to_le_bytes());
+            return;
+        }
+    }
+    panic!("没有节 {name}");
+}
+
+/// 一个目标文件：`.rodata.cst8` 里两个常量（符号 `<p>0`、`<p>1`）；`start` 时另有 `_start` 与 `.data` 里的
+/// `ptrs`（依次指向 `other`、本文件常量节里偏移 8 处的局部标签）
+fn cst_obj(p: &str, consts: [u64; 2], start: Option<&str>) -> Vec<u8> {
+    let mut o = Object::new();
+    let c = o.add_section(".rodata.cst8", SectionKind::ReadOnly, 8);
+    for (k, v) in consts.iter().enumerate() {
+        let at = o.append(c, &v.to_le_bytes(), 8, 0);
+        o.define(&format!("{p}{k}"), c, at, 8, Binding::Global, SymbolKind::Object);
+    }
+    if let Some(other) = start {
+        let t = o.add_section(".text", SectionKind::Text, 16);
+        let at = o.append(t, &[0xC3], 16, 0x90);
+        o.define("_start", t, at, 1, Binding::Global, SymbolKind::Func);
+        let d = o.add_section(".data", SectionKind::Data, 8);
+        let at = o.append(d, &[0; 16], 8, 0);
+        o.define("ptrs", d, at, 16, Binding::Global, SymbolKind::Object);
+        let target = RelocTarget::Symbol(o.symbol(other));
+        o.add_reloc(d, Reloc { insn: at, len: 8, at: 0, fixup: "abs64", target, addend: 0 });
+        o.add_reloc(d, Reloc { insn: at + 8, len: 8, at: 0, fixup: "abs64", target: RelocTarget::Here(c, 8), addend: 0 });
+    }
+    let mut b = elf(&o);
+    set_merge(&mut b, ".rodata.cst8", 8);
+    b
+}
+
+#[test]
+fn merge_constants() {
+    let mut l = Linker::new(X86_64);
+    l.add_elf("a.o", cst_obj("a", [1, 2], Some("b0"))).unwrap();
+    l.add_elf("b.o", cst_obj("b", [2, 3], None)).unwrap();
+    let e = link(&l).unwrap();
+    // 相同的常量 2 只放一份：b0 与 a1 同址，三个常量挨着
+    assert_eq!(e.sym("a1"), e.sym("b0"));
+    assert_eq!(e.sym("a0") + 8, e.sym("a1"));
+    assert_eq!(e.sym("b1"), e.sym("a1") + 8);
+    assert_eq!(rd(e.at(e.sym("b1"), 8), 0, 8), 3);
+    // 指向合并节的重定位（符号、节里的局部标签）按条目换算
+    let ptrs = e.sym("ptrs");
+    assert_eq!(rd(e.at(ptrs, 8), 0, 8), e.sym("b0"));
+    assert_eq!(rd(e.at(ptrs + 8, 8), 0, 8), e.sym("a1"));
+}
