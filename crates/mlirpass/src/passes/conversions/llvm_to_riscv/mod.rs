@@ -18,6 +18,7 @@
 //! `float.rs`（浮点）；`emit.rs` 是生成指令的小工具，`layout.rs` 是类型布局。
 
 mod abi;
+mod agg;
 mod ctrl;
 mod emit;
 mod float;
@@ -108,6 +109,7 @@ impl LlvmToRiscv {
         wide::register(&mut rules, cc);
         mem::register(&mut rules, xlen);
         ctrl::register(&mut rules, cc);
+        agg::register(&mut rules, xlen);
         float::register(&mut rules, xlen);
         Self { rules, behaviors: Behaviors::upstream(), cc }
     }
@@ -174,8 +176,9 @@ impl LlvmToRiscv {
             }
             if let Some(sig) = sig.as_ref().filter(|s| s.2) {
                 let mut fixed: Vec<Vec<Class>> = hidden.iter().map(|_| alloc::vec![Class::X(xlen)]).collect();
-                for t in &sig.1 {
-                    fixed.push(abi::ty_parts(t, xlen).ok_or_else(|| PassError::new(pass, "参数放不进寄存器"))?);
+                // 聚合参数按叶子算（见 `agg.rs`）
+                for (_, t, _) in sig.1.iter().flat_map(abi::leaves) {
+                    fixed.push(abi::ty_parts(&t, xlen).ok_or_else(|| PassError::new(pass, "参数放不进寄存器"))?);
                 }
                 ctrl::va_starts(&mut rw, f, self.cc, &fixed);
             }
@@ -214,6 +217,9 @@ pub(super) fn block_args(pass: &str, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, f: Op
     let Some((&entry, rest)) = blocks.split_first() else { return Ok(None) };
     let sig = llvm_sig_of(ssa, f, xlen);
     let mut b = Build::new(ssa, cx.dialects());
+    if agg::flatten_entry(&mut b, entry, xlen).is_none() {
+        return Err(PassError::new(pass, "聚合参数拆不开"));
+    }
     let hidden = entry_args(pass, cx, &mut b, entry, cc, sig.as_ref())?;
     for &blk in rest {
         for a in b.ssa.block(blk).args().to_vec() {

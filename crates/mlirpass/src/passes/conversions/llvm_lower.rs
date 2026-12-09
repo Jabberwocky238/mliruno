@@ -80,6 +80,19 @@ impl Ty {
         (p.pos == s.len()).then_some(t)
     }
 
+    /// 标量的 llvm 类型（`Ptr32` 也是 `!llvm.ptr`，半精度一律 `f16`：只当位样式用）；聚合为 `None`
+    pub(super) fn ir(&self) -> Option<Type<'static>> {
+        let text = match self {
+            Self::Int(w) => alloc::format!("i{w}"),
+            Self::Half => String::from("f16"),
+            Self::F32 => String::from("f32"),
+            Self::F64 => String::from("f64"),
+            Self::Ptr | Self::Ptr32 => String::from("!llvm.ptr"),
+            Self::Array(..) | Self::Struct { .. } => return None,
+        };
+        Some(mlirformat::Cursor::fixed_type(&text))
+    }
+
     /// 占的字节数（含尾部填充）
     pub(super) fn size(&self) -> u64 {
         match self {

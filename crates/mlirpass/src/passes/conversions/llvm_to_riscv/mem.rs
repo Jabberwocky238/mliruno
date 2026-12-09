@@ -2,6 +2,7 @@
 //!
 //! - 取数按位宽：`i1` → `lbu`，`i8` / `i16` / `i32` → `lb` / `lh` / `lw`（符号扩展，正合值的约定），`i64` / `ptr` → `ld`（RV32 的 `ptr` → `lw`）；
 //!   `f32` / `f64` → `flw` / `fld`。存数 `sb` / `sh` / `sw` / `sd` / `fsw` / `fsd`。原子的（带 `ordering`）照样读写，前后按 [`fences`] 加屏障。
+//! - 聚合（结构体、数组）的读写逐个叶子做，见 `agg.rs`。
 //! - 地址是"基址 + 12 位常量"（`getelementptr` 常量偏移得到的 `addi`）或 `lla` 的 `%pcrel_lo` 时，折进访存指令的偏移。
 //! - `getelementptr` 按 [`Ty`] 的布局算：常量部分合成一个偏移，动态下标按元素大小移位或乘。
 
@@ -13,6 +14,7 @@ use mlirformat::dialects::riscv::{self, Lo12};
 
 use super::super::Cast;
 use super::abi::frame_depth;
+use super::agg;
 use super::emit::{Class, Emit, fits12, symbol_name};
 use super::super::llvm_lower::{Ty, parse_int};
 use crate::{Rewriter, Rule, RuleTable};
@@ -57,6 +59,22 @@ impl<'a> Rule<'a> for Load {
     type Root = llvm::LoadOp;
 
     fn rewrite(&self, r: &llvm::LoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        // 聚合：逐个叶子取，拼回聚合值（见 `agg.rs`）
+        if let Some(leaves) = agg::leaves_of(&r.res, self.xlen) {
+            if r.ordering.is_some_and(|o| o != AtomicOrdering::NotAtomic) {
+                return false;
+            }
+            let mut e = Emit::with_xlen(rw, op, self.xlen);
+            let Some(addr) = e.get(r.addr) else { return false };
+            let mut parts = Vec::with_capacity(leaves.len());
+            for (_, lt, off) in &leaves {
+                let Some(xs) = load_scalar(&mut e, lt, addr, *off) else { return false };
+                parts.push(xs);
+            }
+            let Some(v) = agg::assemble(rw, op, &r.res, &leaves, &parts) else { return false };
+            rw.replace(op, &[v]);
+            return true;
+        }
         let Some(c) = Class::of_xlen(&r.res, self.xlen) else { return false };
         let (before, after) = fences(r.ordering, r.syncscope.as_ref(), true);
         let mut e = Emit::with_xlen(rw, op, self.xlen);
@@ -88,6 +106,24 @@ impl<'a> Rule<'a> for Store {
     type Root = llvm::StoreOp;
 
     fn rewrite(&self, r: &llvm::StoreOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        // 聚合：逐个叶子存（没填过的不存，见 `agg.rs`）
+        if let Some(leaves) = agg::leaves_of(rw.ssa().value(r.value).ty(), self.xlen) {
+            if r.ordering.is_some_and(|o| o != AtomicOrdering::NotAtomic) {
+                return false;
+            }
+            let Some(xs) = agg::split(rw.ssa(), r.value, &leaves) else { return false };
+            let mut e = Emit::with_xlen(rw, op, self.xlen);
+            let Some(addr) = e.get(r.addr) else { return false };
+            for ((_, lt, off), x) in leaves.iter().zip(xs) {
+                let Some(x) = x else { continue };
+                let Some(parts) = e.parts(x) else { return false };
+                if store_scalar(&mut e, lt, &parts, addr, *off).is_none() {
+                    return false;
+                }
+            }
+            e.rw.erase(op);
+            return true;
+        }
         let Some(c) = Class::of_xlen(rw.ssa().value(r.value).ty(), self.xlen) else { return false };
         if matches!(c, Class::X(w) if ![1, 8, 16, 32, 64].contains(&w)) {
             return false;

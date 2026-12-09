@@ -16,7 +16,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, BlockId, OpId, ValueId};
+use mlircontext::{Attribute, BlockId, IntoStatic, OpId, ValueId};
 use mlirformat::At;
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 use mlirformat::dialects::riscv::{self, AnyReg, Fpr, Gpr, Lo12, Symbol};
@@ -24,7 +24,8 @@ use mlirformat::dialects::riscv::{self, AnyReg, Fpr, Gpr, Lo12, Symbol};
 use super::super::{Cast, Split};
 use super::abi::{self, ARG_REGS, ArgLoc, Conv, RET_REGS, assign, f64_to_pair, pair_to_f64};
 use super::emit::{Class, Emit, RV32, fits12, symbol_name, wide};
-use super::super::llvm_lower::{Ty, case_values, leaf_value, normalize, struct_fields};
+use super::super::llvm_lower::{Ty, case_values, leaf_value, normalize};
+use super::agg;
 use super::is_aggregate;
 use super::mem::{frame_object, load_scalar, store_scalar};
 use super::int::{branch_cond, fused_into_branch};
@@ -225,23 +226,6 @@ pub(in super::super) fn switch(
     true
 }
 
-/// 结构体类型的各字段放在哪类寄存器（只认字段都是标量的结构体）；不是结构体或放不下为 `None`
-fn struct_classes(t: &mlircontext::Type<'_>, xlen: u32) -> Option<Vec<Class>> {
-    let Ty::Struct { fields, .. } = Ty::of_xlen(t, xlen)? else { return None };
-    fields
-        .iter()
-        .map(|f| match f {
-            Ty::Int(w) if *w <= xlen => Some(Class::X(*w)),
-            Ty::Ptr => Some(Class::X(64)),
-            Ty::Ptr32 => Some(Class::X(32)),
-            Ty::Half => Some(Class::H),
-            Ty::F32 => Some(Class::F32),
-            Ty::F64 => Some(Class::F64),
-            _ => None,
-        })
-        .collect()
-}
-
 /// 半精度的位样式 NaN-boxing 成单精度的（高 16 位置 1），放进浮点寄存器前用
 fn box_half(e: &mut Emit<'_, '_, '_>, x: ValueId) -> ValueId {
     let ones = e.li(-0x1_0000);
@@ -297,7 +281,7 @@ fn spread(e: &mut Emit<'_, '_, '_>, vals: &[ValueId], classes: &[Vec<Class>], lo
     Some(out)
 }
 
-/// llvm.return：返回值拷到 `a0` / `fa0`（两个标量的结构体按字段拷到 `a0`/`a1`、`fa0`/`fa1`），见 [`ret`]
+/// llvm.return：返回值拷到 `a0` / `fa0`（聚合按叶子拷到 `a0`/`a1`、`fa0`/`fa1`），见 [`ret`]
 struct Return {
     cc: Conv,
 }
@@ -307,11 +291,9 @@ impl<'a> Rule<'a> for Return {
 
     fn rewrite(&self, r: &llvm::ReturnOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         match r.arg[..] {
-            [v] if Class::parts(rw.ssa().value(v).ty(), self.cc.xlen).is_none() => {
-                let ty = rw.ssa().value(v).ty().clone();
-                let Some(cs) = struct_classes(&ty, self.cc.xlen) else { return false };
-                let Some(fields) = struct_fields(rw, v, cs.len()) else { return false };
-                ret(rw, op, self.cc, &fields)
+            [v] if let Some(leaves) = agg::leaves_of(rw.ssa().value(v).ty(), self.cc.xlen) => {
+                let Some(xs) = agg::split_all(rw.ssa(), v, &leaves) else { return false };
+                ret(rw, op, self.cc, &xs)
             }
             _ => ret(rw, op, self.cc, &r.arg),
         }
@@ -341,7 +323,8 @@ pub(in super::super) fn ret(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv, vals:
     true
 }
 
-/// llvm.call：见 [`call`]；结果是两个标量的结构体时只被 `extractvalue` 用，各 `extractvalue` 换成对应字段
+/// llvm.call：见 [`call`]。聚合的实参按叶子逐个传（见 `agg.rs`）；聚合的结果按叶子从返回值寄存器取（放不下的
+/// 降级，见 [`demoted_call`]），拼回聚合值
 struct Call {
     cc: Conv,
 }
@@ -354,37 +337,22 @@ impl<'a> Rule<'a> for Call {
             return false;
         }
         let xlen = self.cc.xlen;
+        let res_leaves = r.result.first().and_then(|t| agg::leaves_of(t, xlen));
         let demoted = r.result.first().and_then(|t| Ty::of_xlen(t, xlen)).filter(|t| is_aggregate(t) && !abi::ret_fits(self.cc, t));
-        // 结果：一个标量（两倍 XLEN 宽的整数两部分），或两个标量的结构体（只被 `extractvalue` 用）
-        let rets: Vec<Vec<Class>> = match r.result.first() {
-            None => Vec::new(),
-            Some(_) if demoted.is_some() => Vec::new(),
-            Some(t) => match Class::parts(t, xlen) {
+        // 结果：一个标量（两倍 XLEN 宽的整数两部分），或聚合的各叶子
+        let rets: Vec<Vec<Class>> = match (r.result.first(), &res_leaves) {
+            (None, _) => Vec::new(),
+            (Some(_), _) if demoted.is_some() => Vec::new(),
+            (Some(_), Some(leaves)) => match leaves.iter().map(|(_, t, _)| abi::ty_parts(t, xlen)).collect() {
+                Some(cs) => cs,
+                None => return false,
+            },
+            (Some(t), None) => match Class::parts(t, xlen) {
                 Some(cs) => alloc::vec![cs],
-                None => match struct_classes(t, xlen) {
-                    Some(cs) => cs.into_iter().map(|c| alloc::vec![c]).collect(),
-                    None => return false,
-                },
+                None => return false,
             },
         };
         let is_wide = r.result.first().is_some_and(|t| wide(t, xlen).is_some());
-        let is_struct = r.result.first().is_some_and(|t| Class::parts(t, xlen).is_none());
-        if let Some(ty) = &demoted {
-            // 每个 `extractvalue` 取的都得是一个叶子
-            let leaves = abi::leaves(ty);
-            let res = rw.ssa().op(op).result(0);
-            let ok = rw.ssa().value(res).uses().iter().all(|u| {
-                rw.ssa().op(u.op).get::<llvm::ExtractValueOp>().and_then(|x| x.position.dense_values()).is_some_and(|p| leaves.iter().any(|l| l.0 == p))
-            });
-            if !ok {
-                return false;
-            }
-        } else if is_struct {
-            let res = rw.ssa().op(op).result(0);
-            if !rw.ssa().value(res).uses().iter().all(|u| rw.ssa().op(u.op).is::<llvm::ExtractValueOp>()) {
-                return false;
-            }
-        }
         let (target, args): (Result<String, ValueId>, &[ValueId]) = match &r.callee {
             Some(Attribute::SymbolRef(path)) => match path.last() {
                 Some(name) => (Ok(symbol_name(name)), &r.callee_operands),
@@ -397,7 +365,7 @@ impl<'a> Rule<'a> for Call {
             },
         };
         // 变参调用：固定参数的个数取自 `var_callee_type`
-        let fixed = match &r.var_callee_type {
+        let mut fixed = match &r.var_callee_type {
             None => usize::MAX,
             Some(Attribute::Type(mlircontext::Type::Extended(t))) => match var_fixed(t.body.as_deref().unwrap_or("")) {
                 Some(n) => n,
@@ -405,33 +373,47 @@ impl<'a> Rule<'a> for Call {
             },
             Some(_) => return false,
         };
-        if let Some(ty) = demoted {
-            return demoted_call(rw, op, self.cc, &ty, target, args, fixed);
+        // 聚合的实参摊成各叶子（固定参数里的摊开后多出的也算固定参数）
+        let mut flat = Vec::with_capacity(args.len());
+        for (i, &v) in args.iter().enumerate() {
+            match agg::leaves_of(rw.ssa().value(v).ty(), xlen) {
+                Some(leaves) => {
+                    let Some(xs) = agg::split_all(rw.ssa(), v, &leaves) else { return false };
+                    if i < fixed {
+                        fixed = fixed.saturating_add(xs.len()).saturating_sub(1);
+                    }
+                    flat.extend(xs);
+                }
+                None => flat.push(v),
+            }
         }
-        let Some(vals) = call(rw, op, self.cc, target, args, fixed, &rets) else { return false };
+        if let Some(ty) = demoted {
+            return demoted_call(rw, op, self.cc, &ty, target, &flat, fixed);
+        }
+        let Some(vals) = call(rw, op, self.cc, target, &flat, fixed, &rets) else { return false };
         if rets.is_empty() {
             rw.erase(op);
+        } else if let Some(leaves) = res_leaves {
+            // 按各叶子的部分数分组，拼回聚合值
+            let mut parts = Vec::with_capacity(rets.len());
+            let mut at = 0;
+            for cs in &rets {
+                parts.push(vals[at..at + cs.len()].to_vec());
+                at += cs.len();
+            }
+            let ty = rw.ssa().value(rw.ssa().op(op).result(0)).ty().clone().into_static();
+            let Some(v) = agg::assemble(rw, op, &ty, &leaves, &parts) else { return false };
+            rw.replace(op, &[v]);
         } else if is_wide {
             Cast::replace_many(rw, op, &vals);
-        } else if !is_struct {
-            Cast::replace(rw, op, &[vals[0]]);
         } else {
-            // 每个 `extractvalue [i]` 换成第 i 个字段
-            let res = rw.ssa().op(op).result(0);
-            let users: Vec<OpId> = rw.ssa().value(res).uses().iter().map(|u| u.op).collect();
-            for u in users {
-                let Some(x) = rw.ssa().op(u).get::<llvm::ExtractValueOp>() else { continue };
-                let Some(i) = x.position.dense_values().and_then(|p| p.first().copied()) else { continue };
-                let Some(&v) = vals.get(i as usize) else { continue };
-                Cast::replace(rw, u, &[v]);
-            }
-            rw.erase(op);
+            Cast::replace(rw, op, &[vals[0]]);
         }
         true
     }
 }
 
-/// 结果降级成隐藏指针的调用：帧里放一个结果槽，地址作第一个实参；各 `extractvalue` 换成从槽里取对应的叶子
+/// 结果降级成隐藏指针的调用：帧里放一个结果槽，地址作第一个实参；调用后从槽里取各叶子拼回聚合值
 fn demoted_call(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv, ty: &Ty, target: Result<String, ValueId>, args: &[ValueId], fixed: usize) -> bool {
     let slot = {
         let mut e = Emit::with_xlen(rw, op, cc.xlen);
@@ -445,20 +427,17 @@ fn demoted_call(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv, ty: &Ty, target: 
         return false;
     }
     let leaves = abi::leaves(ty);
-    let res = rw.ssa().op(op).result(0);
-    let users: Vec<OpId> = rw.ssa().value(res).uses().iter().map(|u| u.op).collect();
-    for u in users {
-        let Some(p) = rw.ssa().op(u).get::<llvm::ExtractValueOp>().and_then(|x| x.position.dense_values()) else { continue };
-        let Some((_, lt, off)) = leaves.iter().find(|l| l.0 == p) else { continue };
-        let mut e = Emit::with_xlen(rw, u, cc.xlen);
-        let Some(xs) = load_scalar(&mut e, lt, slot, *off) else { return false };
-        if xs.len() == 2 {
-            Cast::replace_many(rw, u, &xs);
-        } else {
-            Cast::replace(rw, u, &xs);
+    let mut parts = Vec::with_capacity(leaves.len());
+    {
+        let mut e = Emit::with_xlen(rw, op, cc.xlen);
+        for (_, lt, off) in &leaves {
+            let Some(xs) = load_scalar(&mut e, lt, slot, *off) else { return false };
+            parts.push(xs);
         }
     }
-    rw.erase(op);
+    let res_ty = rw.ssa().value(rw.ssa().op(op).result(0)).ty().clone().into_static();
+    let Some(v) = agg::assemble(rw, op, &res_ty, &leaves, &parts) else { return false };
+    rw.replace(op, &[v]);
     true
 }
 
