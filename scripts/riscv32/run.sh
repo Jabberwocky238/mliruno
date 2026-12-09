@@ -7,7 +7,7 @@
 # 在 qemu-riscv32 里跑，比对输出。
 #   rm  ：同 ours，寄存器分配加 docc 用的两个选项（riscv-regalloc{const-pool=gp,tp fpr-spill}）
 #   lds ：ours 的目标文件改用 uno-ld（mlirtarget 的链接器）按 link.ld 链接；布局（各节的类型、地址、偏移、大小与各 PT_LOAD）先与
-#         ld.lld --no-relax 按同一脚本链接的比对，再跑。KEEP=1 留下中间文件
+#         ld.lld 按同一脚本链接的比对（开松弛与 --no-relax 各一次），再跑开松弛的。KEEP=1 留下中间文件
 # 需要：uno-opt / uno-ld（UNO_BIN 目录，缺省 target/release）、~/llvm-project 的 mlir-opt / mlir-translate（MLIR_BIN）、llc（LLVM_BIN）、ld.lld（LLD）、docker 镜像 mliruno-cross。
 # 参数：要跑的程序名（缺省全部）。ABI=ilp32 / ilp32f / ilp32d（缺省）选调用约定（各方一起换）。
 set -e
@@ -55,15 +55,19 @@ for n in $names; do
     done
     if [ -f "$out/$n.o" ]; then
         set -- "$out/start.o" "$out/${n}_driver.o" "$out/$n.o" "$out/libgcc.a"
-        "$bin/uno-ld" -T "$here/link.ld" "$@" -o "$out/x_lds_$n" || echo "链接失败：lds_$n"
-        # uno-ld 还不做链接松弛
-        "$lld" -static --no-relax -T "$here/link.ld" "$@" -o "$out/lld_lds_$n"
         layout() { "$llvm_bin/llvm-readelf" -S -l --wide "$1" | sed 's/^ *\[ *[0-9]*\] //' | awk '/^\./ && $0 ~ / A/ { print $1, $2, $3, $4, $5 } /^ *LOAD/ { print "LOAD", $2, $3, $5, $6, $7 }'; }
-        layout "$out/lld_lds_$n" > "$out/lds_exp"
-        [ -f "$out/x_lds_$n" ] && layout "$out/x_lds_$n" > "$out/lds_got"
-        if [ -f "$out/x_lds_$n" ] && ! diff "$out/lds_exp" "$out/lds_got" > "$out/lds_$n.diff"; then
-            echo "布局与 ld.lld 不同：lds_$n"; head -20 "$out/lds_$n.diff"
-        fi
+        # 开松弛（两边的缺省，跑的是这个）与 --no-relax 各比一次布局
+        for relax in "" --no-relax; do
+            tag=lds${relax:+_norelax}
+            "$bin/uno-ld" $relax -T "$here/link.ld" "$@" -o "$out/x_${tag}_$n" || { echo "链接失败：${tag}_$n"; continue; }
+            "$lld" -static $relax -T "$here/link.ld" "$@" -o "$out/lld_${tag}_$n"
+            layout "$out/lld_${tag}_$n" > "$out/${tag}_exp"
+            layout "$out/x_${tag}_$n" > "$out/${tag}_got"
+            if ! diff "$out/${tag}_exp" "$out/${tag}_got" > "$out/${tag}_$n.diff"; then
+                echo "布局与 ld.lld 不同：${tag}_$n"; head -20 "$out/${tag}_$n.diff"
+            fi
+        done
+        rm -f "$out/x_lds_norelax_$n"
     fi
 done
 (cd "$out" && tar cf - x_*) | docker run --rm -i mliruno-cross sh -c '
