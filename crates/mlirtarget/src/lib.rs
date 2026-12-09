@@ -23,7 +23,7 @@ pub use data::{DataReloc, DataTable, Global, GlobalData, Init};
 pub use elf::{Aarch64, ElfArch, ElfFile, ElfObject, ElfHeader, ElfRel, ElfReloc, ElfSection, ElfSegment, ElfSymbol, ElfWriter, I386, Riscv, X86_64, reloc_name};
 pub use emit::{Memory, OsFile, TargetEmitter};
 pub use error::TargetError;
-pub use jit::{CodeBlock, CodeCache, CodeId, CodeReloc, CodeState, CodeTier, Dependency, DependsOn, Freed, JitFn};
+pub use jit::{CodeBlock, CodeCache, CodeId, CodeReloc, CodeState, CodeTier, Dependency, DependsOn, Freed, JitEngine, JitFn};
 pub use link::{LinkArch, Linker, RelocValue};
 pub use module::ObjectBuilder;
 pub use object::{Binding, Layout, Object, Reloc, RelocTarget, SectionId, SectionKind, SymbolId, SymbolKind};
