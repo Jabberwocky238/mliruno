@@ -2,10 +2,9 @@
 //! 生成的目标文件（符号、重定位类型 / 偏移 / addend、代码字节）。
 //! 设置环境变量 `MLIRTARGET_DUMP=<目录>` 时把写出的文件留在那里，便于用 llvm-objdump 查看。
 
-use std::io::Cursor;
 
 use super::{Aarch64, ElfArch, ElfWriter, I386, Riscv, X86_64};
-use crate::{Binding, Object, Reloc, RelocTarget, SectionKind, SymbolKind};
+use crate::{Binding, Memory, Module, Object, Reloc, RelocTarget, SectionKind, SymbolKind};
 
 /// 读回的目标文件
 #[derive(Debug, Default)]
@@ -106,9 +105,9 @@ fn read(d: &[u8]) -> Elf {
 }
 
 fn write(arch: impl ElfArch + 'static, obj: &Object, dump: &str) -> Elf {
-    let mut out = Cursor::new(Vec::new());
+    let mut out = Memory::new();
     ElfWriter::new(arch).write(obj, &mut out).unwrap();
-    let bytes = out.into_inner();
+    let bytes = out.into_bytes();
     if let Ok(dir) = std::env::var("MLIRTARGET_DUMP") {
         std::fs::write(format!("{dir}/{dump}.o"), &bytes).unwrap();
     }
@@ -160,7 +159,7 @@ fn aarch64_from_module() {
             ds.parse_asm("aarch64", &ctx, &mut ssa, r, src).unwrap();
         }
     }
-    let obj = crate::ObjectBuilder::new().build(&crate::test_exec(), &ds, &ctx, &ssa, top, &Aarch64::new().layout()).unwrap();
+    let obj = crate::ObjectBuilder::new().build(&crate::test_exec(), Module { dialects: &ds, ctx: &ctx, ssa: &ssa, body: top }, &Aarch64::new().layout()).unwrap();
     let e = write(Aarch64::new(), &obj, "aarch64");
     assert!(e.class64);
     assert_eq!((e.machine, e.flags), (183, 0));
@@ -275,7 +274,7 @@ fn unknown_fixup() {
     o.append(t, &[0; 4], 4, 0);
     let s = o.symbol("x");
     o.add_reloc(t, reloc(0, 4, 0, "nope", RelocTarget::Symbol(s), 0));
-    assert!(ElfWriter::new(Aarch64::new()).write(&o, &mut Cursor::new(Vec::new())).is_err());
+    assert!(ElfWriter::new(Aarch64::new()).write(&o, &mut Memory::new()).is_err());
 }
 
 /// 映射符号：与 llvm-mc 相同——aarch64 代码 `$x`、数据（含 .bss）`$d`；RISC-V 代码 `$x<ISA 串>`；x86 没有；空节不生成
@@ -318,9 +317,9 @@ fn comdat_group() {
     let target = RelocTarget::Symbol(o.symbol("g"));
     o.add_reloc(s, reloc(0, 5, 1, "plt32", target, 0));
     o.add_comdat("f", vec![s]);
-    let mut out = Cursor::new(Vec::new());
+    let mut out = Memory::new();
     ElfWriter::new(X86_64).write(&o, &mut out).unwrap();
-    let bytes = out.into_inner();
+    let bytes = out.into_bytes();
     if let Ok(dir) = std::env::var("MLIRTARGET_DUMP") {
         std::fs::write(format!("{dir}/comdat.o"), &bytes).unwrap();
     }

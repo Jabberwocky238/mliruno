@@ -6,13 +6,12 @@
 //! 设置 `MLIRTARGET_DUMP=<目录>` 时写出 `link_<架构>.o` 与 `main_<架构>.o`，供 `ld.lld -static -e _start` 链接后在 qemu 里运行
 //! （步骤见 SPEC 8.2 的验证说明）。这里只检查能写出。
 
-use std::io::Cursor;
 
 use mlircontext::Context;
 use mlirformat::dialects::memref::{GlobalOp, MemrefDialect};
 
 use super::{Aarch64, ElfArch, ElfWriter, I386, Riscv, X86_64};
-use crate::{Binding, Object, ObjectBuilder, Reloc, RelocTarget, SectionKind, SymbolKind};
+use crate::{Binding, Memory, Module, Object, ObjectBuilder, Reloc, RelocTarget, SectionKind, SymbolKind};
 
 /// 数据：`msg`（只读 "hi\n"）、`code`（可写 i32 42）
 const DATA: &str = r#"memref.global constant @msg : memref<3xi8> = dense<[104, 105, 10]>
@@ -54,13 +53,13 @@ fn data_only(layout: &crate::Layout, src: &str) -> Object {
     let ds = dialects();
     let ctx = Context::new();
     let ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
-    ObjectBuilder::new().build(&crate::test_exec(), &ds, &ctx, &ssa, ssa.top(), layout).unwrap()
+    ObjectBuilder::new().build(&crate::test_exec(), Module { dialects: &ds, ctx: &ctx, ssa: &ssa, body: ssa.top() }, layout).unwrap()
 }
 
 fn emit(arch: impl ElfArch + 'static, o: &Object, name: &str) -> Vec<u8> {
-    let mut out = Cursor::new(Vec::new());
+    let mut out = Memory::new();
     ElfWriter::new(arch).write(o, &mut out).unwrap();
-    let bytes = out.into_inner();
+    let bytes = out.into_bytes();
     if let Ok(dir) = std::env::var("MLIRTARGET_DUMP") {
         std::fs::write(format!("{dir}/link_{name}.o"), &bytes).unwrap();
     }
@@ -95,7 +94,7 @@ fn aarch64_object(data: &str, name: &str, src: &str) -> Object {
     ssa.op_mut(op).insert(At::End(top));
     let r = ssa.op(op).region(0);
     ds.parse_asm("aarch64", &ctx, &mut ssa, r, src).unwrap();
-    ObjectBuilder::new().build(&crate::test_exec(), &ds, &ctx, &ssa, top, &Aarch64::new().layout()).unwrap()
+    ObjectBuilder::new().build(&crate::test_exec(), Module { dialects: &ds, ctx: &ctx, ssa: &ssa, body: top }, &Aarch64::new().layout()).unwrap()
 }
 
 fn build_aarch64_main() -> Object {

@@ -4,22 +4,28 @@
 //! - [`ElfWriter`]：写成 ELF 目标文件；架构差异由 [`ElfArch`] 给出（[`Aarch64`]、[`X86_64`]、[`I386`]、[`Riscv`]）。
 //! - [`Linker`]：静态链接成 ELF 可执行文件；架构差异由 [`LinkArch`] 给出。
 //! - [`ObjectBuilder`]：把一个模块里的函数与全局数据编码成 [`Object`]；全局数据是行为 [`GlobalData`]，按具体 op 实现。
+//! - 输出拆成两个正交的 trait（SPEC 8.4）：[`Target`] 是输出什么（[`ElfObject`]、[`Linker`]、[`AsmText`]），
+//!   [`TargetEmitter`] 是输出到哪（[`OsFile`]、[`Memory`]）；模块的输入是 [`Module`]。
 
 extern crate alloc;
 
 mod data;
 mod elf;
+mod emit;
 mod error;
 mod link;
 mod module;
 mod object;
+mod target;
 
 pub use data::{DataReloc, DataTable, Global, GlobalData, Init};
-pub use elf::{Aarch64, ElfArch, ElfFile, ElfHeader, ElfRel, ElfReloc, ElfSection, ElfSegment, ElfSymbol, ElfWriter, I386, Riscv, X86_64, reloc_name};
+pub use elf::{Aarch64, ElfArch, ElfFile, ElfObject, ElfHeader, ElfRel, ElfReloc, ElfSection, ElfSegment, ElfSymbol, ElfWriter, I386, Riscv, X86_64, reloc_name};
+pub use emit::{Memory, OsFile, TargetEmitter};
 pub use error::TargetError;
 pub use link::{LinkArch, Linker, RelocValue};
 pub use module::ObjectBuilder;
 pub use object::{Binding, Layout, Object, Reloc, RelocTarget, SectionId, SectionKind, SymbolId, SymbolKind};
+pub use target::{AsmText, Module, Target};
 
 /// 测试统一用多线程执行器（4 个工作线程）
 #[cfg(test)]

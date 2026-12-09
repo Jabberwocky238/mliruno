@@ -2,6 +2,7 @@
 
 mod aarch64;
 mod arch;
+mod elf_object;
 mod reader;
 mod reloc_names;
 mod riscv;
@@ -17,6 +18,7 @@ mod test_stream;
 
 pub use aarch64::Aarch64;
 pub use arch::{ElfArch, ElfReloc};
+pub use elf_object::ElfObject;
 pub use reader::{ElfFile, ElfHeader, ElfRel, ElfSection, ElfSegment, ElfSymbol};
 pub(crate) use reader::{
     SHF_ALLOC, SHF_TLS, SHN_ABS, SHN_COMMON, SHT_NOBITS, STB_GLOBAL, STB_LOCAL, STB_WEAK, STT_SECTION, STT_TLS,

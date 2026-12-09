@@ -5,11 +5,11 @@
 //! 选项照 ld.lld，`-l` 与输入文件按命令行顺序参与链接。
 
 use std::fs;
-use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use mliruno::target::{Aarch64, I386, Linker, Riscv, X86_64};
+use mliruno::moremath::ThreadSingle;
+use mliruno::target::{Aarch64, I386, Linker, OsFile, Riscv, Target, X86_64};
 
 const HELP: &str = "用法：uno-ld [选项] <输入...>
 
@@ -201,9 +201,9 @@ fn run(o: &Options) -> Result<(), String> {
         let text = fs::read_to_string(p).map_err(|e| format!("读 {} 失败：{e}", p.display()))?;
         linker.script(&text).map_err(|e| format!("{}: {e}", p.display()))?;
     }
-    let mut bytes = Cursor::new(Vec::new());
-    linker.link(&mut bytes).map_err(|e| format!("链接失败：{e}"))?;
-    fs::write(&o.output, bytes.get_ref()).map_err(|e| format!("写 {} 失败：{e}", o.output.display()))?;
+    let mut out = OsFile::create(&o.output).map_err(|e| format!("写 {} 失败：{e}", o.output.display()))?;
+    linker.emit(&mut out, &ThreadSingle).map_err(|e| format!("链接失败：{e}"))?;
+    drop(out);
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

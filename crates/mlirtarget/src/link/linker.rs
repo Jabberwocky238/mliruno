@@ -15,14 +15,14 @@
 //! 4. 套用重定位（[`LinkArch::apply`]），写出：文件头、程序头（三个 `PT_LOAD` 与 `PT_GNU_STACK`）、各节、`.symtab`、节头表。
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::io::{Cursor, Seek, Write};
+use mlirformat::Exec;
 
 use super::LinkArch;
 use super::arch::RelocValue;
 use super::input::archive_members;
 use super::script::{LExpr, Script};
 use crate::elf::{SHF_ALLOC, SHF_TLS, SHN_ABS, SHN_COMMON, SHT_NOBITS, STB_GLOBAL, STB_LOCAL, STB_WEAK, STT_SECTION, STT_TLS};
-use crate::{ElfFile, ElfRel as Rel, Object, TargetError};
+use crate::{ElfFile, ElfRel as Rel, Memory, Object, Target, TargetEmitter, TargetError};
 
 const SHF_WRITE: u64 = 0x1;
 const SHF_EXECINSTR: u64 = 0x4;
@@ -179,9 +179,9 @@ impl Linker {
 
     /// 加一个本仓库的目标文件（按同一架构写成 ELF 再读入）
     pub fn add_object(&mut self, name: &str, obj: &Object) -> Result<&mut Self, TargetError> {
-        let mut buf = Cursor::new(Vec::new());
+        let mut buf = Memory::new();
         crate::elf::write_object(&*self.arch, obj, &mut buf)?;
-        self.add_elf(name, buf.into_inner())
+        self.add_elf(name, buf.into_bytes())
     }
 
     /// 加一个 ELF 可重定位目标文件
@@ -218,8 +218,11 @@ impl Linker {
         self
     }
 
-    /// 链接，写出可执行文件
-    pub fn link<W: Write + Seek>(&self, out: &mut W) -> Result<(), TargetError> {
+}
+
+impl Target for Linker {
+    /// 链接，写出可执行文件（输入先经 [`Linker::add_object`] / [`Linker::add_elf`] / [`Linker::add_archive`] 给；不用 `exec`）
+    fn emit(&self, out: &mut dyn TargetEmitter, _exec: &dyn Exec) -> Result<(), TargetError> {
         let mut s = Session { arch: &*self.arch, files: Vec::new(), globals: HashMap::new(), refs: HashMap::new(), comdats: HashSet::new(), discarded: HashSet::new() };
         s.resolve(&self.objects, &self.archives)?;
         let image = match &self.script {
@@ -232,7 +235,9 @@ impl Linker {
         });
         let name = self.entry.as_deref().or(script_entry).unwrap_or("_start");
         let entry = *image.symbols.get(name).ok_or_else(|| TargetError::new(format!("没有入口符号 `{name}`")))?;
-        s.write(&image, entry, out)
+        s.write(&image, entry, out)?;
+        out.flush()?;
+        Ok(())
     }
 }
 
@@ -901,7 +906,7 @@ impl<'l> Session<'l> {
         Ok(bufs)
     }
 
-    fn write<W: Write + Seek>(&self, img: &Image, entry: u64, out: &mut W) -> Result<(), TargetError> {
+    fn write(&self, img: &Image, entry: u64, out: &mut dyn TargetEmitter) -> Result<(), TargetError> {
         let a = self.arch;
         let c64 = a.class64();
         let w = if c64 { 8 } else { 4 };

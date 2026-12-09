@@ -4,7 +4,7 @@ use mlircontext::Context;
 use mlirformat::dialects::memref::{GlobalOp, MemrefDialect};
 use mlirformat::{Dialect, Dialects};
 
-use crate::{Binding, Layout, ObjectBuilder, SectionKind, SymbolKind};
+use crate::{Binding, Layout, Module, ObjectBuilder, SectionKind, SymbolKind};
 
 const LE64: Layout = Layout { ptr_bytes: 8, big_endian: false, code_align: 4, code_fill: 0 };
 
@@ -15,7 +15,7 @@ fn build(src: &str, layout: &Layout) -> crate::Object {
     ds.add(m);
     let ctx = Context::new();
     let ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
-    ObjectBuilder::new().build(&crate::test_exec(), &ds, &ctx, &ssa, ssa.top(), layout).unwrap()
+    ObjectBuilder::new().build(&crate::test_exec(), Module { dialects: &ds, ctx: &ctx, ssa: &ssa, body: ssa.top() }, layout).unwrap()
 }
 
 fn sym<'o>(o: &'o crate::Object, name: &str) -> &'o crate::object::Symbol {
@@ -76,7 +76,7 @@ fn bad_globals() {
     let ctx = Context::new();
     for src in ["memref.global @a : memref<?xi32> = uninitialized", "memref.global @a : memref<3xi32> = dense<[1, 2]>"] {
         let ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
-        assert!(ObjectBuilder::new().build(&crate::test_exec(), &ds, &ctx, &ssa, ssa.top(), &LE64).is_err(), "{src}");
+        assert!(ObjectBuilder::new().build(&crate::test_exec(), Module { dialects: &ds, ctx: &ctx, ssa: &ssa, body: ssa.top() }, &LE64).is_err(), "{src}");
     }
 }
 
@@ -95,7 +95,7 @@ llvm.mlir.global weak @w(dense<4> : tensor<1xi32>) : !llvm.array<1 x i32>
 llvm.mlir.global linkonce_odr @o(dense<5> : tensor<1xi32>) : !llvm.array<1 x i32>
 "#;
     let ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
-    let o = ObjectBuilder::new().build(&crate::test_exec(), &ds, &ctx, &ssa, ssa.top(), &LE64).unwrap();
+    let o = ObjectBuilder::new().build(&crate::test_exec(), Module { dialects: &ds, ctx: &ctx, ssa: &ssa, body: ssa.top() }, &LE64).unwrap();
     let b: Vec<_> = ["e", "i", "p", "w", "o"].iter().map(|n| sym(&o, n).binding).collect();
     assert_eq!(b, [Binding::Global, Binding::Local, Binding::Local, Binding::Weak, Binding::Weak]);
     // 可合并的（weak、linkonce_odr）各自单独成节，以符号名为签名成 COMDAT 节组

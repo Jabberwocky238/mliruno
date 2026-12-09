@@ -11,16 +11,13 @@
 //! 符号顺序：空符号、为 `RelocTarget::Here` 生成的标签、映射符号（`ElfArch::mapping_symbol`）、局部符号、全局 / 弱符号；`.symtab` 的 `sh_info`
 //! 是第一个非局部符号的下标。
 
-use std::io::{Seek, SeekFrom, Write};
+use std::io::SeekFrom;
 
-use mlircontext::{BlockId, Context};
-use mlirformat::{Dialects, SsaCfg};
-use moremath::Executor;
+use mlirformat::Exec;
 
 use super::{ElfArch, ElfReloc};
-use crate::module::Input;
 use crate::object::{Binding, Object, RelocTarget, SectionKind, SymbolKind};
-use crate::{ObjectBuilder, TargetError};
+use crate::{Module, ObjectBuilder, TargetEmitter, TargetError};
 
 const SHT_PROGBITS: u32 = 1;
 const SHT_SYMTAB: u32 = 2;
@@ -136,29 +133,18 @@ impl ElfWriter {
     }
 
     /// 把 `obj` 写成 ELF 目标文件
-    pub fn write<W: Write + Seek>(&self, obj: &Object, out: &mut W) -> Result<(), TargetError> {
+    pub fn write(&self, obj: &Object, out: &mut dyn TargetEmitter) -> Result<(), TargetError> {
         write_object(&*self.arch, obj, out)
     }
 
-    /// 把模块（块 `body`）流式写成 ELF 目标文件：`exec` 并行编码各函数，编好一个就按顺序写进文件里的 `.text`
-    #[allow(clippy::too_many_arguments, reason = "模块的输入（方言、上下文、IR、模块体）各自独立")]
-    pub fn write_module<W: Write + Seek, X: Executor>(
-        &self,
-        builder: &ObjectBuilder,
-        exec: &X,
-        dialects: &Dialects,
-        ctx: &Context,
-        ssa: &SsaCfg<'_>,
-        body: BlockId,
-        out: &mut W,
-    ) -> Result<(), TargetError> {
+    /// 把模块流式写成 ELF 目标文件：`exec` 并行编码各函数，编好一个就按顺序写进文件里的 `.text`（[`ElfObject`](crate::ElfObject) 用）
+    pub(crate) fn write_module(&self, builder: &ObjectBuilder, exec: &dyn Exec, input: Module<'_, '_>, out: &mut dyn TargetEmitter) -> Result<(), TargetError> {
         let layout = self.arch.layout();
         let eh = self.header_size();
         let start = eh.next_multiple_of(layout.code_align.max(1));
         out.write_all(&vec![0u8; start as usize])?;
         let mut pos = start;
         let fill = layout.code_fill;
-        let input = Input { dialects, ctx, ssa, body };
         let obj = builder.stream(exec, input, &layout, start, |pad, bytes| {
             out.write_all(&vec![fill; pad as usize])?;
             out.write_all(bytes)?;
@@ -170,14 +156,14 @@ impl ElfWriter {
 }
 
 /// 按架构 `a` 把 `obj` 写成 ELF 目标文件（链接器把 [`Object`] 转成输入时也用）
-pub(crate) fn write_object<W: Write + Seek>(a: &dyn ElfArch, obj: &Object, out: &mut W) -> Result<(), TargetError> {
+pub(crate) fn write_object(a: &dyn ElfArch, obj: &Object, out: &mut dyn TargetEmitter) -> Result<(), TargetError> {
     let eh = if a.class64() { 64 } else { 52 };
     out.write_all(&vec![0u8; eh as usize])?;
     finish(a, obj, out, eh)
 }
 
 /// 文件头占位（与流式写出的节）已写到 `pos`：写其余部分，最后回头改写文件头
-fn finish<W: Write + Seek>(a: &dyn ElfArch, obj: &Object, out: &mut W, mut pos: u64) -> Result<(), TargetError> {
+fn finish(a: &dyn ElfArch, obj: &Object, out: &mut dyn TargetEmitter, mut pos: u64) -> Result<(), TargetError> {
     {
         let enc = Enc { c64: a.class64(), be: a.big_endian() };
         let (word, eh) = if enc.c64 { (8u64, 64u64) } else { (4, 52) };
@@ -283,7 +269,7 @@ fn finish<W: Write + Seek>(a: &dyn ElfArch, obj: &Object, out: &mut W, mut pos: 
         };
 
         // ---- 写 ----
-        let emit = |out: &mut W, bytes: &[u8], align: u64, pos: &mut u64| -> Result<u64, TargetError> {
+        let emit = |out: &mut dyn TargetEmitter, bytes: &[u8], align: u64, pos: &mut u64| -> Result<u64, TargetError> {
             let at = pos.next_multiple_of(align.max(1));
             out.write_all(&vec![0u8; (at - *pos) as usize])?;
             out.write_all(bytes)?;

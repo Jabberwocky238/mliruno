@@ -18,7 +18,6 @@
 //! `-fno-integrated-as` 等未知的 `-f*` / `-W*` 忽略。
 
 use std::fs;
-use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -37,7 +36,7 @@ use mliruno::format::dialects::x86::{Bits64, X86};
 use mliruno::format::{At, Dialects, Exec, SsaCfg};
 use mliruno::moremath::ThreadMulti;
 use mliruno::pass::{Aarch64RegAlloc, ArithToRiscv, Canonicalize, CommonSubexpressionElimination, LlvmToAarch64, LlvmToRiscv, Mem2Reg, PassCx, PassManager, RiscvFloatAbi, RiscvRegAlloc, ScfToCf};
-use mliruno::target::{Aarch64, ElfArch, ElfWriter, I386, Layout, Linker, Object, ObjectBuilder, Riscv, X86_64};
+use mliruno::target::{Aarch64, AsmText, ElfArch, ElfWriter, I386, Layout, Linker, Memory, Module, Object, ObjectBuilder, Riscv, Target, X86_64};
 
 const HELP: &str = "\
 用法：ulang [选项] 文件...
@@ -528,37 +527,24 @@ impl<'d> Driver<'d> {
     /// IR → 汇编文本（每个 `func.func` 一段，带 `.globl` 与标签）
     fn emit_asm(&self, path: &Path, ssa: &SsaCfg<'_>) -> Result<String, String> {
         self.ns(path)?;
-        let mut out = String::from("\t.text\n");
-        for op in ssa.block(ssa.top()).ops().collect::<Vec<_>>() {
-            let Some(f) = ssa.op(op).get::<FuncOp>() else { continue };
-            let Some(&r) = ssa.op(op).regions().first() else { continue };
-            if ssa.region(r).blocks().is_empty() {
-                continue;
-            }
-            if f.sym_visibility.as_deref() != Some("private") {
-                out.push_str(&format!("\t.globl {}\n", f.sym_name));
-            }
-            out.push_str(&format!("{}:\n", f.sym_name));
-            let body = self.dialects.print_asm(self.ctx, ssa, r).map_err(|e| format!("{}: 函数 {}: {e}", path.display(), f.sym_name))?;
-            for l in body.lines() {
-                if l.ends_with(':') { out.push_str(l) } else { out.push('\t'); out.push_str(l.trim_start()) }
-                out.push('\n');
-            }
-        }
-        Ok(out)
+        let mut out = Memory::new();
+        AsmText::new(Module { dialects: self.dialects, ctx: self.ctx, ssa, body: ssa.top() })
+            .emit(&mut out, &ThreadMulti::default())
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        String::from_utf8(out.into_bytes()).map_err(|_| format!("{}: 汇编不是 UTF-8", path.display()))
     }
 
     /// IR → 目标文件模型
     fn build(&self, path: &Path, ssa: &SsaCfg<'_>) -> Result<Object, String> {
         ObjectBuilder::new()
-            .build(&ThreadMulti::default(), self.dialects, self.ctx, ssa, ssa.top(), &self.arch.layout())
+            .build(&ThreadMulti::default(), Module { dialects: self.dialects, ctx: self.ctx, ssa, body: ssa.top() }, &self.arch.layout())
             .map_err(|e| format!("{}: {e}", path.display()))
     }
 
     fn write_object(&self, obj: &Object) -> Result<Vec<u8>, String> {
-        let mut out = Cursor::new(Vec::new());
+        let mut out = Memory::new();
         self.arch.writer().write(obj, &mut out).map_err(|e| e.to_string())?;
-        Ok(out.into_inner())
+        Ok(out.into_bytes())
     }
 }
 
@@ -742,9 +728,9 @@ fn run(o: &Options) -> Result<(), String> {
         linker.script(&text).map_err(|e| format!("{}: {e}", p.display()))?;
     }
     let out = PathBuf::from(o.output.as_deref().unwrap_or("a.out"));
-    let mut bytes = Cursor::new(Vec::new());
-    linker.link(&mut bytes).map_err(|e| format!("链接失败：{e}"))?;
-    write(&out, bytes.get_ref())?;
+    let mut bytes = Memory::new();
+    linker.emit(&mut bytes, &exec).map_err(|e| format!("链接失败：{e}"))?;
+    write(&out, bytes.bytes())?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

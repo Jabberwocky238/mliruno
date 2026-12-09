@@ -3,11 +3,10 @@
 //! 由 `scripts/link-check.sh` 在 qemu 里运行。
 
 use std::collections::HashMap;
-use std::io::Cursor;
 
 use super::{LinkArch, Linker};
 use crate::elf::program;
-use crate::{Aarch64, Binding, I386, Object, Reloc, RelocTarget, Riscv, SectionKind, SymbolKind, X86_64};
+use crate::{Aarch64, Binding, I386, Memory, Object, Reloc, RelocTarget, Riscv, SectionKind, SymbolKind, Target, X86_64};
 
 /// 读回的可执行文件
 struct Exe {
@@ -82,16 +81,16 @@ impl Exe {
 }
 
 fn link(l: &Linker) -> Result<Exe, crate::TargetError> {
-    let mut out = Cursor::new(Vec::new());
-    l.link(&mut out)?;
-    Ok(read(out.into_inner()))
+    let mut out = Memory::new();
+    l.emit(&mut out, &crate::test_exec())?;
+    Ok(read(out.into_bytes()))
 }
 
 fn dump(name: &str, l: &Linker) {
     if let Ok(dir) = std::env::var("MLIRTARGET_DUMP") {
-        let mut out = Cursor::new(Vec::new());
-        l.link(&mut out).unwrap();
-        std::fs::write(format!("{dir}/{name}"), out.into_inner()).unwrap();
+        let mut out = Memory::new();
+        l.emit(&mut out, &crate::test_exec()).unwrap();
+        std::fs::write(format!("{dir}/{name}"), out.into_bytes()).unwrap();
     }
 }
 
@@ -247,9 +246,9 @@ fn obj(defs: &[(&str, Binding, &[&str])]) -> Object {
 }
 
 fn elf(o: &Object) -> Vec<u8> {
-    let mut out = Cursor::new(Vec::new());
+    let mut out = Memory::new();
     crate::ElfWriter::new(X86_64).write(o, &mut out).unwrap();
-    out.into_inner()
+    out.into_bytes()
 }
 
 /// GNU ar：成员名超过 15 个字符的放进 `//` 长名字表

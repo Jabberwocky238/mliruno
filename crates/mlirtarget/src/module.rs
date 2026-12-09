@@ -10,15 +10,13 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{BlockId, Context};
 use mlirformat::dialects::func::FuncOp;
 use mlirformat::dialects::llvm::{AddressOfOp, AliasOp, GlobalOp};
-use mlirformat::{Dialects, Linkage, SsaCfg, Symbol, Target};
-use moremath::Executor;
+use mlirformat::{Exec, Linkage, SsaCfg, Symbol, Target as FixupTarget};
 
 use crate::data::{DataTable, Global, Init};
 use crate::object::{Binding, Layout, Object, Reloc, RelocTarget, SectionId, SectionKind, SymbolKind};
-use crate::TargetError;
+use crate::{Module, TargetError};
 
 /// 模块 → [`Object`] 的构建器；保存"全局数据"的注册表，外部可再登记自己方言的 op
 pub struct ObjectBuilder {
@@ -47,15 +45,6 @@ enum Dest {
     Here(u64),
 }
 
-/// 模块的输入：方言、上下文、IR 与模块体
-#[derive(Clone, Copy)]
-pub(crate) struct Input<'i, 'a> {
-    pub(crate) dialects: &'i Dialects,
-    pub(crate) ctx: &'i Context,
-    pub(crate) ssa: &'i SsaCfg<'a>,
-    pub(crate) body: BlockId,
-}
-
 impl ObjectBuilder {
     /// 同 [`Default`]
     pub fn new() -> Self {
@@ -67,21 +56,20 @@ impl ObjectBuilder {
         &mut self.data
     }
 
-    /// 把块 `body`（模块的函数体，或 `ssa.top()`）里的函数与全局数据编码成目标文件；函数由 `exec` 并行编码
-    pub fn build<X: Executor>(&self, exec: &X, dialects: &Dialects, ctx: &Context, ssa: &SsaCfg<'_>, body: BlockId, layout: &Layout) -> Result<Object, TargetError> {
+    /// 把模块里的函数与全局数据编码成目标文件；函数由 `exec` 并行编码
+    pub fn build(&self, exec: &dyn Exec, input: Module<'_, '_>, layout: &Layout) -> Result<Object, TargetError> {
         let mut obj = Object::new();
         let text = obj.add_section(".text", SectionKind::Text, layout.code_align);
-        let input = Input { dialects, ctx, ssa, body };
         self.fill(exec, input, layout, &mut obj, text, |obj, bytes| Ok(obj.append(text, bytes, layout.code_align, layout.code_fill)))?;
         Ok(obj)
     }
 
     /// 同 [`ObjectBuilder::build`]，但 `.text` 是流式写出的节：内容不进内存，每个函数编码好就交给 `place`
     /// （参数：对齐填充的字节数、函数的字节），由它写进文件里 `text_offset` 起的位置
-    pub(crate) fn stream<X: Executor>(
+    pub(crate) fn stream(
         &self,
-        exec: &X,
-        input: Input<'_, '_>,
+        exec: &dyn Exec,
+        input: Module<'_, '_>,
         layout: &Layout,
         text_offset: u64,
         mut place: impl FnMut(u64, &[u8]) -> Result<(), TargetError>,
@@ -98,33 +86,26 @@ impl ObjectBuilder {
     }
 
     /// 全局数据先按顺序放好；函数交给 `exec` 并行编码，按顺序经 `place`（返回函数在 `.text` 里的偏移）放进 `text`
-    fn fill<X: Executor>(
+    fn fill(
         &self,
-        exec: &X,
-        input: Input<'_, '_>,
+        exec: &dyn Exec,
+        input: Module<'_, '_>,
         layout: &Layout,
         obj: &mut Object,
         text: SectionId,
         mut place: impl FnMut(&mut Object, &[u8]) -> Result<u64, TargetError>,
     ) -> Result<(), TargetError> {
-        let Input { ssa, body, .. } = input;
+        let ssa = input.ssa;
         let mut funcs = Vec::new();
         // 别名：（名字，指向的符号，绑定），都放好之后再定义
         let mut aliases = Vec::new();
-        // 模块里的 op；嵌套的 `builtin.module` 展开，模块级的元数据（`llvm.module_flags` 等）不出东西
-        let mut ops = Vec::new();
-        let mut stack = alloc::vec![body];
-        while let Some(b) = stack.pop() {
-            for op in ssa.block(b).ops() {
-                match &**ssa.op(op).data().name() {
-                    "builtin.module" => stack.extend(ssa.op(op).regions().iter().flat_map(|&r| ssa.region(r).blocks().iter().copied())),
-                    "llvm.module_flags" | "llvm.mlir.ident" | "llvm.linker_options" => {}
-                    // `llvm.metadata` 节里的全局（`llvm.used`、`llvm.compiler.used`）只给 LLVM 自己看，不出东西
-                    "llvm.mlir.global" if ssa.op(op).get::<GlobalOp>().is_some_and(|g| matches!(&g.section, Some(mlircontext::Attribute::Str { lit, .. }) if &**lit == "llvm.metadata")) => {}
-                    _ => ops.push(op),
-                }
-            }
-        }
+        // 模块里的 op（嵌套的 `builtin.module` 已展开）；模块级的元数据（`llvm.module_flags` 等）不出东西
+        let ops = input.ops().into_iter().filter(|&op| match &**ssa.op(op).data().name() {
+            "llvm.module_flags" | "llvm.mlir.ident" | "llvm.linker_options" => false,
+            // `llvm.metadata` 节里的全局（`llvm.used`、`llvm.compiler.used`）只给 LLVM 自己看，不出东西
+            "llvm.mlir.global" => !ssa.op(op).get::<GlobalOp>().is_some_and(|g| matches!(&g.section, Some(mlircontext::Attribute::Str { lit, .. }) if &**lit == "llvm.metadata")),
+            _ => true,
+        });
         for op in ops {
             if let Some(f) = ssa.op(op).get::<FuncOp>() {
                 if ssa.region(f.body).blocks().is_empty() {
@@ -174,14 +155,14 @@ fn alias_target(ssa: &SsaCfg<'_>, a: &AliasOp) -> Option<String> {
 }
 
 /// 编码一个函数（在任务里跑）
-fn encode(input: Input<'_, '_>, f: &FuncOp) -> Result<Encoded, TargetError> {
-    let Input { dialects, ctx, ssa, .. } = input;
+fn encode(input: Module<'_, '_>, f: &FuncOp) -> Result<Encoded, TargetError> {
+    let Module { dialects, ctx, ssa, .. } = input;
     let (bytes, fixups) = dialects.print_mc(ctx, ssa, f.body).map_err(|e| TargetError::new(format!("@{}：{e}", f.sym_name)))?.into_parts();
     let mut relocs = Vec::with_capacity(fixups.len());
     for x in fixups {
         let dest = match &x.target {
-            Target::Symbol(name) => Dest::Symbol(String::from(&**name)),
-            Target::Here(at) => Dest::Here(*at as u64),
+            FixupTarget::Symbol(name) => Dest::Symbol(String::from(&**name)),
+            FixupTarget::Here(at) => Dest::Here(*at as u64),
             _ => return Err(TargetError::new(format!("@{}：跳转到块的 fixup 没有回填", f.sym_name))),
         };
         let op = x.op.ok_or_else(|| TargetError::new("fixup 不知道是哪个 op 登记的"))?;

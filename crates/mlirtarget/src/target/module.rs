@@ -1,0 +1,34 @@
+//! 一个模块的输入
+
+use alloc::vec::Vec;
+
+use mlircontext::{BlockId, Context, OpId};
+use mlirformat::{Dialects, SsaCfg};
+
+/// 一个模块的输入：方言、上下文、IR 与模块体（模块的块，或 `ssa.top()`）
+#[derive(Clone, Copy)]
+pub struct Module<'i, 'a> {
+    pub dialects: &'i Dialects,
+    pub ctx: &'i Context,
+    pub ssa: &'i SsaCfg<'a>,
+    pub body: BlockId,
+}
+
+impl Module<'_, '_> {
+    /// 模块里的 op：嵌套的 `builtin.module` 展开（它本身不在内），外层的在前
+    pub(crate) fn ops(&self) -> Vec<OpId> {
+        let ssa = self.ssa;
+        let mut ops = Vec::new();
+        let mut stack = alloc::vec![self.body];
+        while let Some(b) = stack.pop() {
+            for op in ssa.block(b).ops() {
+                if &**ssa.op(op).data().name() == "builtin.module" {
+                    stack.extend(ssa.op(op).regions().iter().flat_map(|&r| ssa.region(r).blocks().iter().copied()));
+                } else {
+                    ops.push(op);
+                }
+            }
+        }
+        ops
+    }
+}
