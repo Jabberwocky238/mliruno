@@ -660,7 +660,7 @@ mlirtarget 的输出拆成两个正交的 trait：**输出什么**与**输出到
 - 任一 `Target` 可以配任一 `TargetEmitter`（如 ELF `.o` 写到 `Memory` 再交给 JIT，`.ll` 写到 `OsFile`）。
 - 顶替而不是新增：`ElfWriter::write` / `write_module`、`Linker::link` 现在泛型接收 `W: Write + Seek`，改成经 `TargetEmitter` 输出；
   ulang（待删，见第 10 节）/ uno-mc 里直接调 `print_asm` 的 asm 输出收成 `Target`（即 8.1 所说"待收进 mlirtarget"）。命令行工具只选 `Target` 与 `TargetEmitter`。
-- 接口（2026-12-09 定，jw238-f3 实现）：
+- 接口（2026-12-09 定，jw238-74 实现）：
 
 ```rust
 // mlirtarget/src/emit/：target_emitter.rs、os_file.rs、memory.rs
@@ -949,7 +949,7 @@ moremath（`crates/moremath`，0.2.4）：bf16 / f16 / tf32 / u1 / u4 / i4 等�
 
 | 项 | 负责 | 状态 |
 |---|---|---|
-| 8.4 核心：`TargetEmitter` / `OsFile` / `Memory`、`Target` / `Module` / `ElfObject` / `AsmText`、`Linker` 实现 `Target`、`Exec::execute_ordered` | jw238-f3 | 进行中 |
+| 8.4 核心：`TargetEmitter` / `OsFile` / `Memory`、`Target` / `Module` / `ElfObject` / `AsmText`、`Linker` 实现 `Target`、`Exec::execute_ordered` | jw238-74 | 进行中（f3 只统筹，不动手） |
 | `uno-ld`（链接，自 ulang 移植） | jw238-2a | 待核心 |
 | `uno-opt` / `uno-mc` 经 `Target` 出 `.o` / `.s`；ulang 的选指令参数（`-march` / `-mabi` / `-mconst-pool` / `-mfpr-spill` 等）变成 pass 选项 | jw238-be | 待核心 |
 | `exts/rustc_codegen_mliruno` 自己跑流水线、经 `ElfObject` + `OsFile` 出 `.o`；`run-riscv.sh` / `run-aarch64.sh` 改用它 | jw238-b4 | 待核心 |
