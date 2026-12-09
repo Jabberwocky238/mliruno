@@ -29,7 +29,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{BlockId, FunctionType, IntoStatic, Op, OpId, RegionId, Type, ValueId};
 use mlirformat::dialects::func;
-use mlirformat::{At, Dialects, Entry, OpRef, SsaCfg, Table, Typed};
+use mlirformat::{At, Dialects, Entry, Mapping, OpRef, SsaCfg, Table, Typed};
 use regalloc2::{Algorithm, Allocation, Edit, InstOrEdit, MachineEnv, Output, PReg, PRegSet, RegClass, RegallocOptions, VReg};
 
 use super::regalloc_prog::{Prog, Slot};
@@ -159,6 +159,10 @@ pub(super) trait MachineOp<'a>: Op<'a> {
     fn sp_offset(&self, _ssa: &SsaCfg<'_>, _sp: ValueId) -> Option<i64> {
         None
     }
+    /// 只装常量、可以在用处重做（rematerialize）：没有 operand，或 operand 也是这样的、且只给它用
+    fn remat(&self) -> bool {
+        false
+    }
 }
 
 /// [`Roles`] 的表项：知道具体类型
@@ -169,6 +173,7 @@ pub(super) trait Role {
     fn is_ret(&self, op: OpRef<&SsaCfg<'_>>) -> bool;
     fn fall(&self, op: OpRef<&SsaCfg<'_>>) -> Option<usize>;
     fn sp_offset(&self, ssa: &SsaCfg<'_>, op: OpId, sp: ValueId) -> Option<i64>;
+    fn remat(&self, op: OpRef<&SsaCfg<'_>>) -> bool;
 }
 
 impl<T: for<'a> MachineOp<'a>> Role for Typed<T> {
@@ -194,6 +199,10 @@ impl<T: for<'a> MachineOp<'a>> Role for Typed<T> {
 
     fn sp_offset(&self, ssa: &SsaCfg<'_>, op: OpId, sp: ValueId) -> Option<i64> {
         ssa.op(op).get::<T>()?.sp_offset(ssa, sp)
+    }
+
+    fn remat(&self, op: OpRef<&SsaCfg<'_>>) -> bool {
+        op.get::<T>().is_some_and(|t| t.remat())
     }
 }
 
@@ -238,6 +247,17 @@ impl Roles {
 
     fn sp_offset(&self, ssa: &SsaCfg<'_>, op: OpId, sp: ValueId) -> Option<i64> {
         self.table.handler(ssa, op)?.sp_offset(ssa, op, sp)
+    }
+
+    /// `op` 只装常量：它自己可重做，operand 都由可重做、只给它用的 op 定义
+    fn remat(&self, ssa: &SsaCfg<'_>, op: OpId) -> bool {
+        if !self.table.handler(ssa, op).is_some_and(|h| h.remat(ssa.op(op))) || ssa.op(op).results().len() != 1 {
+            return false;
+        }
+        ssa.op(op).operands().iter().all(|&v| {
+            let value = ssa.value(v);
+            value.uses().len() == 1 && value.defining_op().is_some_and(|d| self.remat(ssa, d))
+        })
     }
 }
 
@@ -368,6 +388,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
             self.cx.ssa.value_mut(sp_in).replace_all_uses(fp);
             fp
         });
+        self.remat();
         self.split_edges()?;
         let regs = self.isa.regs(fp.is_none());
         let prog = Prog::new(self.ssa(), self.region, self.isa, &regs, self.branches)?;
@@ -412,7 +433,36 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         }
         self.ret_fixups(&regs, n, &saves, fp_slot);
         self.drop_self_copies();
+        self.thread_jumps();
         Ok(())
+    }
+
+    /// 只有一条无条件跳转的块（拆边后没有搬运的，如循环回边）：不经落空到它的前驱直接跳到它的目标，没人再到它就删掉
+    fn thread_jumps(&mut self) {
+        let roles = self.isa.roles();
+        let entry = self.ssa().region(self.region).blocks()[0];
+        for b in self.ssa().region(self.region).blocks().to_vec() {
+            let ops: Vec<OpId> = self.ssa().block(b).ops().collect();
+            let [j] = ops[..] else { continue };
+            let jump = self.ssa().op(j);
+            let [to] = jump.successors()[..] else { continue };
+            if b == entry || to == b || !jump.operands().is_empty() || roles.fall(self.ssa(), j).is_some() {
+                continue;
+            }
+            let mut kept = false;
+            for u in self.ssa().block(b).preds().to_vec() {
+                let t = u.op;
+                let i = u.index as usize;
+                if roles.fall(self.ssa(), t) == Some(i) {
+                    kept = true;
+                } else {
+                    self.cx.ssa.op_mut(t).set_successor(i, to);
+                }
+            }
+            if !kept {
+                self.cx.ssa.block_mut(b).erase();
+            }
+        }
     }
 
     /// 返回前：返回地址拷进返回地址寄存器（它可能在要恢复的寄存器里），恢复被调用者保存寄存器、帧指针、sp（帧大小 `n`）
@@ -437,6 +487,112 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
             }
             if n != 0 {
                 self.isa.add_const(&mut self.cx, &mut c, sp1, n, regs.sp);
+            }
+        }
+    }
+
+    /// 常量重做：只装常量的值（[`MachineOp::remat`]）在调用之后的用处重新装一次，不跨调用活着（否则要占被调用者
+    /// 保存的寄存器，序言 / 尾声里存取）。调用之后：块里调用后面，或块的入口能从某个调用走到。
+    fn remat(&mut self) {
+        let roles = self.isa.roles();
+        let blocks = self.ssa().region(self.region).blocks().to_vec();
+        // 入口能从调用走到的块
+        let mut reached: BTreeSet<BlockId> = BTreeSet::new();
+        let mut work: Vec<BlockId> = Vec::new();
+        for &b in &blocks {
+            if self.ssa().block(b).ops().any(|o| roles.is_call(self.ssa(), o)) {
+                work.push(b);
+            }
+        }
+        let mut seen: BTreeSet<BlockId> = BTreeSet::new();
+        while let Some(b) = work.pop() {
+            if !seen.insert(b) {
+                continue;
+            }
+            if let Some(t) = self.ssa().block(b).ops().last() {
+                for &s in self.ssa().op(t).successors() {
+                    reached.insert(s);
+                    work.push(s);
+                }
+            }
+        }
+        // 只装常量、被别的 op 用到的值（链上中间那些只给下一个用，跟着链头走）
+        let roots: Vec<OpId> = blocks
+            .iter()
+            .flat_map(|&b| self.ssa().block(b).ops().collect::<Vec<_>>())
+            .filter(|&o| {
+                roles.remat(self.ssa(), o) && {
+                    let v = self.ssa().op(o).result(0);
+                    !self.ssa().value(v).uses().iter().any(|u| roles.remat(self.ssa(), u.op))
+                }
+            })
+            .collect();
+        for d in roots {
+            let v = self.ssa().op(d).result(0);
+            let home = self.ssa().op(d).parent_block();
+            for &b in &blocks {
+                let users: BTreeSet<OpId> = self.ssa().value(v).uses().iter().map(|u| u.op).collect();
+                if !self.ssa().block(b).ops().any(|o| users.contains(&o)) {
+                    continue;
+                }
+                // 块入口时 `v` 能不能直接用：本块（`d` 之后才有）或从不经过调用
+                let mut cur = if Some(b) == home || reached.contains(&b) { None } else { Some(v) };
+                for o in self.ssa().block(b).ops().collect::<Vec<_>>() {
+                    if o == d {
+                        cur = Some(v);
+                        continue;
+                    }
+                    if users.contains(&o) {
+                        let now = match cur {
+                            Some(x) => x,
+                            None => {
+                                let x = self.remat_before(d, o);
+                                cur = Some(x);
+                                x
+                            }
+                        };
+                        if now != v {
+                            let operands = self.ssa().op(o).operands().to_vec();
+                            for (i, x) in operands.into_iter().enumerate() {
+                                if x == v {
+                                    self.cx.ssa.op_mut(o).set_operand(i, now);
+                                }
+                            }
+                        }
+                    }
+                    if roles.is_call(self.ssa(), o) {
+                        cur = None;
+                    }
+                }
+            }
+            if !self.ssa().value(v).has_uses() {
+                self.erase_chain(d);
+            }
+        }
+    }
+
+    /// 在 `at` 前重做 `d` 那条常量链，返回新值
+    fn remat_before(&mut self, d: OpId, at: OpId) -> ValueId {
+        let mut map = Mapping::new();
+        for x in self.ssa().op(d).operands().to_vec() {
+            let def = self.ssa().value(x).defining_op().expect("常量链上的 operand 由 op 定义");
+            let y = self.remat_before(def, at);
+            map.map_value(x, y);
+        }
+        let c = self.cx.ssa.op_mut(d).clone_op(&mut map);
+        self.cx.ssa.op_mut(c).insert(At::Before(at));
+        self.ssa().op(c).result(0)
+    }
+
+    /// 删掉没人用的常量链 `d`
+    fn erase_chain(&mut self, d: OpId) {
+        let inputs = self.ssa().op(d).operands().to_vec();
+        self.cx.ssa.op_mut(d).erase();
+        for x in inputs {
+            if !self.ssa().value(x).has_uses()
+                && let Some(def) = self.ssa().value(x).defining_op()
+            {
+                self.erase_chain(def);
             }
         }
     }

@@ -92,7 +92,7 @@ struct Aarch64 {
 impl Aarch64 {
     fn new() -> Self {
         let mut roles = Roles::default();
-        roles.add::<aarch64::AddImm>().add::<aarch64::SubImm>().add::<aarch64::Fmov>().add::<aarch64::Movk>().add::<aarch64::Bfm>();
+        roles.add::<aarch64::AddImm>().add::<aarch64::SubImm>().add::<aarch64::Fmov>().add::<aarch64::Movz>().add::<aarch64::Movn>().add::<aarch64::Movk>().add::<aarch64::Bfm>();
         roles.add::<aarch64::Bl>().add::<aarch64::Blr>().add::<aarch64::Ret>();
         roles.add::<aarch64::BCond>().add::<aarch64::Cbz>().add::<aarch64::Cbnz>().add::<aarch64::Fallthrough>();
         roles.add::<aarch64::Ldr>().add::<aarch64::Ldrb>().add::<aarch64::Ldrh>().add::<aarch64::Ldrsb>().add::<aarch64::Ldrsh>().add::<aarch64::Ldrsw>().add::<aarch64::Str>().add::<aarch64::Strb>().add::<aarch64::Strh>();
@@ -133,10 +133,27 @@ impl<'a> MachineOp<'a> for aarch64::Fmov {
     }
 }
 
-/// 读改写：结果与第 0 个 operand 同一个寄存器
+/// 常量：可在用处重做
+impl<'a> MachineOp<'a> for aarch64::Movz {
+    fn remat(&self) -> bool {
+        true
+    }
+}
+
+impl<'a> MachineOp<'a> for aarch64::Movn {
+    fn remat(&self) -> bool {
+        true
+    }
+}
+
+/// 读改写：结果与第 0 个 operand 同一个寄存器；接在常量后面也是常量
 impl<'a> MachineOp<'a> for aarch64::Movk {
     fn tied(&self) -> Option<usize> {
         Some(0)
+    }
+
+    fn remat(&self) -> bool {
+        true
     }
 }
 
