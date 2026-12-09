@@ -1054,7 +1054,7 @@ moremath（`crates/moremath`，0.2.4）：bf16 / f16 / tf32 / u1 / u4 / i4 等�
 | 12.13 verify | jw238-be | 12.1 之后（与诊断、`-verify-diagnostics` 同一块） |
 | 12.14 `.ll` / EmitC / SPIR-V 输出（8.4 的 `Target`） | jw238-b4 | 12.2 的间隙做；先 `.ll` |
 | 12.15 llvm-mc 覆盖率刷新（aarch64 / riscv） | jw238-74 | 最后 |
-| `scripts/riscv32/parity.py` / `run.sh` 改用 uno-opt + uno-ld，对拍数字不退；最后删 `ulang.rs` 与 `Cargo.toml` 的 `[[bin]]` | jw238-85 | 完成（本提交）：parity.py / run.sh 经 uno-opt `-p`（llvm 方言 sroa → mem2reg → instcombine → cse → 选指令 → 寄存器分配；源有 `llvm.func` 的 run.sh 也走这条）+ uno-ld；parity ilp32d O2 / O0、ilp32f、ilp32 各 175/178，programs-a / -d 全过；run.sh 三种 ABI 各 28/28、布局与 ld.lld 一致；`ulang.rs` 与 `[[bin]] ulang` 已删 |
+| `scripts/riscv32/parity.py` / `run.sh` 改用 uno-opt + uno-ld，对拍数字不退；最后删 `ulang.rs` 与 `Cargo.toml` 的 `[[bin]]` | jw238-85 | 完成（本提交）：parity.py / run.sh 经 uno-opt `-p`（llvm 方言 sroa → mem2reg → instcombine → cse → 选指令 → 寄存器分配；源有 `llvm.func` 的 run.sh 也走这条）+ uno-ld；parity ilp32d O2 / O0、ilp32f、ilp32 各 175/178，programs-a / -d 全过；run.sh 三种 ABI 各 28/28、布局与 ld.lld 一致；`ulang.rs` 与 `[[bin]] ulang` 已删（f84446dad，b4 复核通过）；lds_ 布局开松弛与 `--no-relax` 各比一次（eb702419e） |
 
 ### 12.9 测试与回归
 
