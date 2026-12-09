@@ -912,7 +912,7 @@ moremath（`crates/moremath`，0.2.4）：bf16 / f16 / tf32 / u1 / u4 / i4 等�
 - 目标：在 mlirpass 里补齐这些 pass（作用在 llvm 方言上；能写成方言无关、只调行为的放 `passes/transforms/`），
   接进 -O1 / -O2 流水线（ulang 删除后在 rustc 后端与 uno-opt，见第 10 节）。衡量：产物速度（运行时间、指令数）对比 clang -O2，单独测，不为编译速度牺牲产物（见 bench）；
   语义用 riscvc 对拍（`scripts/riscv32/parity.py`）与 tests/ 的 `run-riscv.sh` / `run-aarch64.sh` 保证不退。
-- 顺序建议：SROA → instcombine → GVN → 循环（rotate / unroll / indvars）→ 向量化；与用户确认后开工。
+- 顺序：SROA → instcombine → GVN → 循环（rotate / unroll / indvars）→ 向量化（用户 2026-12-09 排出，负责 jw238-85，见 12.8）。
 
 ### 12.4 目标文件与链接
 
@@ -954,4 +954,5 @@ moremath（`crates/moremath`，0.2.4）：bf16 / f16 / tf32 / u1 / u4 / i4 等�
 | `uno-opt` / `uno-mc` 经 `Target` 出 `.o` / `.s`；ulang 的选指令参数（`-march` / `-mabi` / `-mconst-pool` / `-mfpr-spill` 等）变成 pass 选项 | jw238-be | 待核心 |
 | `exts/rustc_codegen_mliruno` 自己跑流水线、经 `ElfObject` + `OsFile` 出 `.o`；`run-riscv.sh` / `run-aarch64.sh` 改用它 | jw238-b4 | 待核心 |
 | JIT：`mlirtarget/src/jit/`（8.5，经 `Memory` 输出器），对应 mlir-runner 的工具与 runtime 函数 | jw238-2a | 待核心；排在 uno-ld 之后 |
+| 12.3 中端优化：SROA → instcombine → GVN → 循环 → 向量化，接进 -O1 / -O2 | jw238-85 | 进行中；2a / be / b4 都提交后先插队做删 ulang |
 | `scripts/riscv32/parity.py` / `run.sh` 改用 uno-opt + uno-ld，对拍数字不退；最后删 `ulang.rs` 与 `Cargo.toml` 的 `[[bin]]` | jw238-85 | 待上面三项 |
