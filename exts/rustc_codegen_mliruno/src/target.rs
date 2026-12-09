@@ -1,7 +1,7 @@
 //! 目标机：按 rustc 的 `--target` 与 `-Ctarget-feature` 选方言、选指令与寄存器分配，把一个 CGU 的 llvm 方言 IR
 //! 下降成机器指令并写成 ELF 目标文件。
 //!
-//! 流水线：mem2reg → 规范化 → CSE → 选指令（`convert-llvm-to-riscv` / `convert-llvm-to-aarch64`）→ 寄存器分配
+//! 流水线：sroa → mem2reg → 规范化 → CSE → 选指令（`convert-llvm-to-riscv` / `convert-llvm-to-aarch64`）→ 寄存器分配
 //! （`riscv-regalloc` / `aarch64-regalloc`）。各优化级别用同一条流水线：`-Copt-level` 由 rustc 在 MIR 上起作用。
 
 use std::path::Path;
@@ -17,7 +17,7 @@ use mliruno::format::dialects::llvm::LlvmDialect;
 use mliruno::format::dialects::riscv::{Riscv as RiscvIsa, Rv32, Rv64, Xlen};
 use mliruno::format::Dialects;
 use mliruno::moremath::ThreadMulti;
-use mliruno::pass::{Aarch64RegAlloc, Canonicalize, CommonSubexpressionElimination, LlvmToAarch64, LlvmToRiscv, Mem2Reg, PassCx, PassManager, RiscvFloatAbi, RiscvRegAlloc};
+use mliruno::pass::{Aarch64RegAlloc, Canonicalize, CommonSubexpressionElimination, LlvmToAarch64, LlvmToRiscv, Mem2Reg, PassCx, PassManager, ScalarReplacementOfAggregates, RiscvFloatAbi, RiscvRegAlloc};
 use mliruno::target::{Aarch64, ElfObject, ElfWriter, Module, ObjectBuilder, OsFile, Riscv, Target};
 
 /// 目标机
@@ -165,7 +165,8 @@ impl Machine {
 
     /// llvm 方言 → 机器指令
     fn passes(&self) -> PassManager {
-        let pm = PassManager::new().add(Mem2Reg::new()).add(Canonicalize::new()).add(CommonSubexpressionElimination::new());
+        let bits = if matches!(self, Machine::Riscv32 { .. }) { 32 } else { 64 };
+        let pm = PassManager::new().add(ScalarReplacementOfAggregates::new().ptr_bits(bits)).add(Mem2Reg::new()).add(Canonicalize::new()).add(CommonSubexpressionElimination::new());
         match self {
             Machine::Aarch64 => pm.add(LlvmToAarch64::new()).add(Aarch64RegAlloc::new()),
             Machine::Riscv64 { ext, abi } => pm.add(LlvmToRiscv::rv64_with(*abi).fpu(ext.fpu())).add(RiscvRegAlloc::rv64()),
