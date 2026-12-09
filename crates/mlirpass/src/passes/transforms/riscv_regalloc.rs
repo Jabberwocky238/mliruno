@@ -33,6 +33,7 @@ pub struct RiscvRegAlloc {
     rv32: bool,
     fpr_spill: bool,
     pool: Vec<u8>,
+    fast: bool,
 }
 
 impl Default for RiscvRegAlloc {
@@ -50,17 +51,23 @@ impl RiscvRegAlloc {
 
     /// RV64，LP64D
     pub fn rv64() -> Self {
-        Self { rv32: false, fpr_spill: false, pool: Vec::new() }
+        Self { rv32: false, fpr_spill: false, pool: Vec::new(), fast: false }
     }
 
     /// RV32，ilp32d
     pub fn rv32() -> Self {
-        Self { rv32: true, fpr_spill: false, pool: Vec::new() }
+        Self { rv32: true, fpr_spill: false, pool: Vec::new(), fast: false }
     }
 
     /// 整数溢出槽放进函数没用到的浮点寄存器（要有 F；RV64 要有 D）
     pub fn fpr_spill(mut self, on: bool) -> Self {
         self.fpr_spill = on;
+        self
+    }
+
+    /// 用 regalloc2 的 Fastalloc（O0：编译快、产物差些）；缺省用 Ion（O1 及以上）
+    pub fn fast(mut self, on: bool) -> Self {
+        self.fast = on;
         self
     }
 
@@ -80,7 +87,7 @@ impl Pass for RiscvRegAlloc {
         if !self.pool.is_empty() {
             riscv_pool::run(ssa, cx.dialects(), op, &self.pool, self.rv32).map_err(|e| PassError::new(self.name(), e))?;
         }
-        regalloc::run(ssa, cx.dialects(), op, &Riscv::new(self.rv32, self.fpr_spill)).map_err(|e| PassError::new(self.name(), e))?;
+        regalloc::run(ssa, cx.dialects(), op, &Riscv::new(self.rv32, self.fpr_spill), self.fast).map_err(|e| PassError::new(self.name(), e))?;
         relax_branches(ssa, cx.dialects(), op);
         Ok(())
     }

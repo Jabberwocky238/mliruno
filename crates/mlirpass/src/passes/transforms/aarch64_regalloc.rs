@@ -22,11 +22,19 @@ use crate::{Pass, PassCx, PassError};
 
 /// aarch64 的寄存器分配与栈帧
 #[derive(Default)]
-pub struct Aarch64RegAlloc;
+pub struct Aarch64RegAlloc {
+    fast: bool,
+}
 
 impl Aarch64RegAlloc {
     pub fn new() -> Self {
-        Self
+        Self::default()
+    }
+
+    /// 用 regalloc2 的 Fastalloc（O0：编译快、产物差些）；缺省用 Ion（O1 及以上）
+    pub fn fast(mut self, on: bool) -> Self {
+        self.fast = on;
+        self
     }
 }
 
@@ -36,7 +44,7 @@ impl Pass for Aarch64RegAlloc {
     }
 
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
-        regalloc::run(ssa, cx.dialects(), op, &Aarch64::new()).map_err(|e| PassError::new(self.name(), e))
+        regalloc::run(ssa, cx.dialects(), op, &Aarch64::new(), self.fast).map_err(|e| PassError::new(self.name(), e))
     }
 }
 

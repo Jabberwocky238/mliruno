@@ -293,8 +293,10 @@ pub(super) trait Isa {
     }
 }
 
-/// 跑在 `op` 里每个有函数体的 `func.func` 上；入口块添了 live-in 参数时签名跟着改
-pub(super) fn run<I: Isa>(ssa: &mut SsaCfg<'_>, dialects: &Dialects, op: OpId, isa: &I) -> Result<(), String> {
+/// 跑在 `op` 里每个有函数体的 `func.func` 上；入口块添了 live-in 参数时签名跟着改。
+/// `fast`：用 regalloc2 的 Fastalloc（O0：分配快、产物差些，同 LLVM `-O0` 的 fast 分配器），否则用 Ion
+pub(super) fn run<I: Isa>(ssa: &mut SsaCfg<'_>, dialects: &Dialects, op: OpId, isa: &I, fast: bool) -> Result<(), String> {
+    let algorithm = if fast { Algorithm::Fastalloc } else { Algorithm::Ion };
     let branches = BranchTable::machine();
     let funcs: Vec<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).name() == "func.func").collect();
     for f in funcs {
@@ -302,7 +304,7 @@ pub(super) fn run<I: Isa>(ssa: &mut SsaCfg<'_>, dialects: &Dialects, op: OpId, i
         if ssa.region(r).blocks().is_empty() {
             continue;
         }
-        Func::new(ssa, dialects, r, isa, &branches).run()?;
+        Func::new(ssa, dialects, r, isa, &branches).run(algorithm)?;
         let entry = ssa.region(r).blocks()[0];
         let inputs: Vec<Type<'static>> = ssa.block(entry).args().iter().map(|&a| ssa.value(a).ty().clone().into_static()).collect();
         if let Some(mut func) = ssa.op(f).get::<func::FuncOp>() {
@@ -375,7 +377,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         self.cx.ssa
     }
 
-    fn run(mut self) -> Result<(), String> {
+    fn run(mut self, algorithm: Algorithm) -> Result<(), String> {
         let regs = self.isa.regs(false);
         let entry = self.ssa().region(self.region).blocks()[0];
         let sp_in = self.live_in(&regs, entry, RegClass::Int, regs.sp);
@@ -392,7 +394,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         self.split_edges()?;
         let regs = self.isa.regs(fp.is_none());
         let prog = Prog::new(self.ssa(), self.region, self.isa, &regs, self.branches)?;
-        let opts = RegallocOptions { verbose_log: false, validate_ssa: cfg!(debug_assertions), algorithm: Algorithm::Ion };
+        let opts = RegallocOptions { verbose_log: false, validate_ssa: cfg!(debug_assertions), algorithm };
         let out = regalloc2::run(&prog, &regs.env(), &opts).map_err(|e| format!("regalloc2：{e:?}"))?;
         let slots = self.used;
         self.used += 8 * out.num_spillslots as i64;
