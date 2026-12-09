@@ -28,7 +28,7 @@ use mliruno::format::{dialect, At, Dialects, Exec, SsaCfg};
 use mliruno::moremath::{ThreadMulti, ThreadSingle};
 use mliruno::target::{AsmText, ElfObject, Memory, Module, ObjectBuilder, Target};
 use mliruno::pass::{
-    Aarch64RegAlloc, AffineToScf, ArithToLlvm, ArithToRiscv, Canonicalize, CfToLlvm, CommonSubexpressionElimination, BufferLoopHoisting, BufferResultsToOutParams, DropEquivalentBufferResults, EliminateEmptyTensors, EmptyTensorToAllocTensor, ExpandRealloc, LowerDeallocations, BufferDeallocationSimplification, ComplexRange, ComplexToLlvm, ConvertToLlvm, DeadCodeElimination, ExpandStridedMetadata, Inline, FuncToLlvm, IndexToLlvm, LlvmToAarch64, LlvmToRiscv, LoopInvariantCodeMotion, LlvmTypes, Sccp, MathToLibm, MathToLlvm,
+    Aarch64RegAlloc, AffineToScf, ArithToLlvm, ArithToRiscv, Canonicalize, CfToLlvm, CommonSubexpressionElimination, BufferLoopHoisting, BufferResultsToOutParams, DropEquivalentBufferResults, EliminateEmptyTensors, EmptyTensorToAllocTensor, ExpandRealloc, LowerDeallocations, BufferDeallocationSimplification, ForToWhileLoop, ForallToForLoop, ForallToParallelLoop, ParallelForToNestedFors, StaticMemoryPlanner, MemoryPlannerAlgorithm, ArenaMode, ComplexRange, ComplexToLlvm, ConvertToLlvm, DeadCodeElimination, ExpandStridedMetadata, Inline, FuncToLlvm, IndexToLlvm, LlvmToAarch64, LlvmToRiscv, LoopInvariantCodeMotion, LlvmTypes, Sccp, MathToLibm, MathToLlvm,
     InstCombine, Mem2Reg, MemRefToLlvm, ScalarReplacementOfAggregates, Pass, PassCx, PassManager, ReconcileUnrealizedCasts, RequestCWrappers, RegionSimplify, AffineFoldMemRefAliasOps, BufferizeOptions, Heuristic, LayoutMap, MemorySpace, OneShotBufferize, AffineLoopInvariantCodeMotion, AffineExpandIndexOps, AffineVectorize, LinalgFoldIntoElementwise, LinalgFuseElementwise, LinalgGeneralize, LinalgInlineScalarOperands, LinalgMorph, MorphDirections, RiscvFloatAbi, RiscvRegAlloc, ScfToCf, SymbolDce, UbToLlvm, VectorToLlvm, VectorToLlvmOptions,
 };
 
@@ -86,7 +86,7 @@ struct Cli {
 
 /// 可以单独作为选项给出的 pass：（名字，说明）。名字也是 clap 的参数名，选项写在 `=` 后（`k=v` 以空格分隔），
 /// 如 `--canonicalize="region-simplify=aggressive"`、`--convert-func-to-llvm="index-bitwidth=32"`
-const PASSES: [(&str, &str); 49] = [
+const PASSES: [(&str, &str); 54] = [
     ("canonicalize", "规范化（选项 region-simplify=normal|aggressive）"),
     ("cse", "公共子表达式消除"),
     ("dce", "死代码消除"),
@@ -118,6 +118,11 @@ const PASSES: [(&str, &str); 49] = [
     ("empty-tensor-to-alloc-tensor", "tensor.empty → bufferization.alloc_tensor"),
     ("bufferization-lower-deallocations", "bufferization.dealloc → memref.dealloc + scf.if（一般情形调 @dealloc_helper）"),
     ("buffer-deallocation-simplification", "用缓冲区来源分析化简 bufferization.dealloc"),
+    ("scf-for-to-while", "scf.for 改写成 scf.while"),
+    ("scf-forall-to-for", "没有 shared_outs 的 scf.forall 改写成嵌套 scf.for"),
+    ("scf-forall-to-parallel", "没有 shared_outs 的 scf.forall 改写成 scf.parallel"),
+    ("scf-parallel-for-to-nested-fors", "没有结果的 scf.parallel 改写成嵌套 scf.for"),
+    ("static-memory-planner-analysis", "同块分配 / 释放对合进静态竞技场（algorithm=trivial|best-fit，arena-mode=allocate|arg）"),
     ("expand-realloc", "memref.realloc 展开成 scf.if + 分配 / 拷贝（emit-deallocs）"),
     ("buffer-loop-hoisting", "把循环里的分配提到循环外"),
     ("buffer-results-to-out-params", "memref 返回值改成出参（选项 add-result-attribute、hoist-static-allocs、hoist-dynamic-allocs、modify-public-functions）"),
@@ -391,6 +396,21 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
         "eliminate-empty-tensors" => no_opts(&kv).map(|()| Box::new(EliminateEmptyTensors::new()) as Box<dyn Pass>),
         "bufferization-lower-deallocations" => no_opts(&kv).map(|()| Box::new(LowerDeallocations::new()) as Box<dyn Pass>),
         "buffer-deallocation-simplification" => no_opts(&kv).map(|()| Box::new(BufferDeallocationSimplification::new()) as Box<dyn Pass>),
+        "scf-forall-to-for" => no_opts(&kv).map(|()| Box::new(ForallToForLoop::new()) as Box<dyn Pass>),
+        "scf-forall-to-parallel" => no_opts(&kv).map(|()| Box::new(ForallToParallelLoop::new()) as Box<dyn Pass>),
+        "scf-parallel-for-to-nested-fors" => no_opts(&kv).map(|()| Box::new(ParallelForToNestedFors::new()) as Box<dyn Pass>),
+        "scf-for-to-while" => no_opts(&kv).map(|()| Box::new(ForToWhileLoop::new()) as Box<dyn Pass>),
+        "static-memory-planner-analysis" => {
+            let (mut algorithm, mut arena) = (MemoryPlannerAlgorithm::Trivial, ArenaMode::Allocate);
+            for (k, v) in &kv {
+                match *k {
+                    "algorithm" => algorithm = MemoryPlannerAlgorithm::parse(v)?,
+                    "arena-mode" => arena = ArenaMode::parse(v)?,
+                    _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：algorithm、arena-mode）")),
+                }
+            }
+            Ok(Box::new(StaticMemoryPlanner::new(algorithm, arena)) as Box<dyn Pass>)
+        }
         "expand-realloc" => {
             let mut emit = true;
             for (k, v) in &kv {
