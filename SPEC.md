@@ -995,7 +995,11 @@ moremath（`crates/moremath`，0.2.4）：bf16 / f16 / tf32 / u1 / u4 / i4 等�
     1/2/4/8/16 字节用同宽整数，其余为字节数组；复制 / 填充按分区切开；pass 内反复到不动点。接在 mem2reg 前。
     rustc 后端 5 个测试的 riscv64 指令数 2226 → 1913（−14%），alloca 652 → 10；clang 出的 C fixture 不变（本就是标量槽）；
     对拍 ilp32d O0 / O2 仍 175/178。
-  - 下一步 instcombine（如 `add x, 0` 目前留在产物里）。
+  - **instcombine**（`instcombine`，`InstCombine`）：复用规范化的贪心驱动，另在自己的规则表里登记 llvm 整数窥孔规则（`canonicalize`
+    本身不变，上游 fixture 仍与 mlir-opt 一致）：常量折叠、恒等式、常量放右、`x-C`→`x+(-C)`、乘除取余 2 的幂→移位 / 与、
+    `(x op C1) op C2` 合常量、`icmp` / `select` / 扩展截断 / `gep` / `bitcast` 的化简。在流水线里顶替 mem2reg 之后的 canonicalize。
+    rustc 后端测试的 riscv64 指令数 1913 → 1716（再 −10%）；C O0 fixture 7447 → 7416；对拍不退。
+  - 下一步 GVN（冗余读、跨块的公共子表达式）。
 
 ### 12.4 目标文件与链接
 
@@ -1034,7 +1038,7 @@ moremath（`crates/moremath`，0.2.4）：bf16 / f16 / tf32 / u1 / u4 / i4 等�
 |---|---|---|
 | 8.4 核心：`TargetEmitter` / `OsFile` / `Memory`、`Target` / `Module` / `ElfObject` / `AsmText`、`Linker` 实现 `Target`、`Exec::execute_ordered` | jw238-74 | 完成 fac8b0687（uno-ld 已顺手换成 `Linker` + `OsFile`） |
 | `uno-ld`（链接，自 ulang 移植） | jw238-2a | 第一版 5a68d867a（.o / .a、`-T`、`-l` / `-L`、`-e`、`-o`、`-m`；架构取 `-m` 或第一个 .o）；输出暂用 `Linker::link` + `Cursor`，待核心换成 `Target` + `OsFile` |
-| `uno-opt` / `uno-mc` 经 `Target` 出 `.o` / `.s`；ulang 的选指令参数（`-march` / `-mabi` / `-mconst-pool` / `-mfpr-spill` 等）变成 pass 选项 | jw238-be | pass 选项完成（9efb72471：convert-llvm-to-riscv / convert-arith-to-riscv / riscv-regalloc 加 `march=<isa>`，定 XLEN 与浮点，abi 缺省按 F/D；`-mconst-pool` / `-mfpr-spill` 原是 riscv-regalloc 选项）；经 Target 出 `.o` / `.s`、uno-opt 工具级 `--target` / `-march` / `-mabi` 待核心 |
+| `uno-opt` / `uno-mc` 经 `Target` 出 `.o` / `.s`；ulang 的选指令参数（`-march` / `-mabi` / `-mconst-pool` / `-mfpr-spill` 等）变成 pass 选项 | jw238-be | pass 选项完成（9efb72471：convert-llvm-to-riscv / convert-arith-to-riscv / riscv-regalloc 加 `march=<isa>`，定 XLEN 与浮点，abi 缺省按 F/D；`-mconst-pool` / `-mfpr-spill` 原是 riscv-regalloc 选项）；完成：uno-opt `--target=<三元组> -march= -mabi=`（RISC-V 只注册 `-march` 的扩展、e_flags 按 `-mabi`），管线跑完 `-c` 经 `ElfObject`、`-S` 经 `AsmText` 写出（顶层 module 先拆平）；uno-mc 加 `-filetype=obj`（整段汇编读成 IR 经 `ElfObject`）、`-target-abi`；两者共用 `src/main/machine.rs`（三元组 / 扩展 / ElfWriter / 读汇编，自 ulang 移出）。scripts/riscv32/progs 的 7 个程序按 arith 路、llvm 路、rm_ 变体 `-c` / `-S` 共 28 例与 ulang 逐字节相同，uno-mc `.s→.o` 3 例相同。命令行见 uno-opt 文件头注释 |
 | `exts/rustc_codegen_mliruno` 自己跑流水线、经 `ElfObject` + `OsFile` 出 `.o`；`run-riscv.sh` / `run-aarch64.sh` 改用它 | jw238-f2（改派） | 完成：流水线进后端 3576d503a，换成 `ElfObject` + `OsFile` 83baddaa9；run-riscv.sh / run-aarch64.sh 各 10/10，不用 ulang |
 | JIT 阶段 0–1（8.5.1）与宿主集成（8.5.3，含 12.12 Apple arm64 约定）；mlir-runner 对应工具与 runtime 函数 | jw238-2a | 核心已到，可以开始；与 12.4 穿插 |
 | JIT 代码缓存（8.5.2：分配、回收、失效） | jw238-74 | 完成 a535f4bb2（阶段 1；接口已与 2a 对过） |

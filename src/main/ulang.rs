@@ -35,7 +35,7 @@ use mliruno::format::dialects::riscv::{Riscv as RiscvIsa, Rv32, Rv64, Xlen};
 use mliruno::format::dialects::x86::{Bits64, X86};
 use mliruno::format::{At, Dialects, Exec, SsaCfg};
 use mliruno::moremath::ThreadMulti;
-use mliruno::pass::{Aarch64RegAlloc, ArithToRiscv, Canonicalize, CommonSubexpressionElimination, LlvmToAarch64, LlvmToRiscv, Mem2Reg, PassCx, ScalarReplacementOfAggregates, PassManager, RiscvFloatAbi, RiscvRegAlloc, ScfToCf};
+use mliruno::pass::{Aarch64RegAlloc, ArithToRiscv, CommonSubexpressionElimination, LlvmToAarch64, LlvmToRiscv, InstCombine, Mem2Reg, PassCx, ScalarReplacementOfAggregates, PassManager, RiscvFloatAbi, RiscvRegAlloc, ScfToCf};
 use mliruno::target::{Aarch64, AsmText, ElfArch, ElfWriter, I386, Layout, Linker, Memory, Module, Object, ObjectBuilder, Riscv, Target, X86_64};
 
 const HELP: &str = "\
@@ -499,7 +499,7 @@ impl<'d> Driver<'d> {
     fn lower_llvm(&self, path: &Path, ssa: &mut SsaCfg<'_>) -> Result<(), String> {
         let err = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
         let bits = if matches!(self.arch, Arch::Riscv32 { .. }) { 32 } else { 64 };
-        let pm = PassManager::new().add(ScalarReplacementOfAggregates::new().ptr_bits(bits)).add(Mem2Reg::new()).add(Canonicalize::new()).add(CommonSubexpressionElimination::new());
+        let pm = PassManager::new().add(ScalarReplacementOfAggregates::new().ptr_bits(bits)).add(Mem2Reg::new()).add(InstCombine::new()).add(CommonSubexpressionElimination::new());
         let pm = match self.arch {
             Arch::Riscv64 { flags, fpu } => pm.add(LlvmToRiscv::rv64_with(float_abi(flags)).fpu(fpu)).add(self.riscv_regalloc(RiscvRegAlloc::rv64())),
             Arch::Riscv32 { flags, fpu } => pm.add(LlvmToRiscv::rv32_with(float_abi(flags)).fpu(fpu)).add(self.riscv_regalloc(RiscvRegAlloc::rv32())),
