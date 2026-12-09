@@ -18,6 +18,8 @@ use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::ops::Range;
 
+use smallvec::{SmallVec, smallvec};
+
 use super::{Entry, Table, Typed};
 use mlircontext::{Attribute, Op, OpId, ValueId};
 use mlirformat::dialects;
@@ -38,6 +40,9 @@ pub enum Successor {
     Region(usize),
     /// 回到 op 之后
     Parent}
+
+/// 去向的列表（多数只有一两个，不另外分配）
+pub(crate) type Successors = SmallVec<[Successor; 2]>;
 
 /// 查询去向时可用的信息
 pub struct BranchCx<'c, 'a> {
@@ -71,7 +76,7 @@ impl<'c, 'a> BranchCx<'c, 'a> {
 /// 行为"region 分支"：按带 region 的 op 实现
 pub trait RegionBranch<'a>: Op<'a> {
     /// 从 `from` 出发可能的去向（按 MLIR 中的顺序）
-    fn successors(&self, cx: &BranchCx<'_, 'a>, op: OpId, from: Point) -> Vec<Successor>;
+    fn successors(&self, cx: &BranchCx<'_, 'a>, op: OpId, from: Point) -> Successors;
 
     /// 进入 `to` 时 op 传过去的操作数（op 操作数中的位置）
     fn entry_operands(&self, _to: Successor) -> Range<usize> {
@@ -93,9 +98,9 @@ pub trait RegionBranch<'a>: Op<'a> {
 
     /// 后继操作数 → 它流向的后继输入（全部起点；按起点、去向的先后，MLIR 的 `getSuccessorOperandInputMapping`）；
     /// 终结符从 `table` 查，查不到的为 `None`
-    fn operand_inputs(&self, table: &RegionBranchTable, cx: &BranchCx<'_, 'a>, op: OpId) -> Option<Vec<(Operand, Vec<ValueId>)>> {
+    fn operand_inputs(&self, table: &RegionBranchTable, cx: &BranchCx<'_, 'a>, op: OpId) -> Option<OperandInputs> {
         let ssa = cx.ssa;
-        let mut out: Vec<(Operand, Vec<ValueId>)> = Vec::new();
+        let mut out: OperandInputs = Vec::new();
         for from in table.points(ssa, op) {
             for to in self.successors(cx, op, from) {
                 let (owner, range) = match from {
@@ -113,7 +118,7 @@ pub trait RegionBranch<'a>: Op<'a> {
                 for (k, &input) in range.zip(inputs) {
                     match out.iter_mut().find(|e| e.0 == (owner, k)) {
                         Some(e) => e.1.push(input),
-                        None => out.push(((owner, k), alloc::vec![input])),
+                        None => out.push(((owner, k), smallvec![input])),
                     }
                 }
             }
@@ -129,11 +134,11 @@ pub trait RegionTerminator<'a>: Op<'a> {
 }
 
 pub trait OpHandler: Send + Sync {
-    fn successors(&self, cx: &BranchCx<'_, '_>, op: OpId, from: Point) -> Option<Vec<Successor>>;
+    fn successors(&self, cx: &BranchCx<'_, '_>, op: OpId, from: Point) -> Option<Successors>;
     fn entry_operands(&self, ssa: &SsaCfg<'_>, op: OpId, to: Successor) -> Option<Range<usize>>;
     fn inputs(&self, ssa: &SsaCfg<'_>, op: OpId, to: Successor) -> Option<Range<usize>>;
     /// 见 [`RegionBranchTable::operand_inputs`]；op 只转换成结构体一次
-    fn operand_inputs(&self, table: &RegionBranchTable, cx: &BranchCx<'_, '_>, op: OpId) -> Option<Vec<(Operand, Vec<ValueId>)>>;
+    fn operand_inputs(&self, table: &RegionBranchTable, cx: &BranchCx<'_, '_>, op: OpId) -> Option<OperandInputs>;
 }
 
 pub trait TerminatorHandler: Send + Sync {
@@ -141,7 +146,7 @@ pub trait TerminatorHandler: Send + Sync {
 }
 
 impl<T: for<'a> RegionBranch<'a>> OpHandler for Typed<T> {
-    fn successors(&self, cx: &BranchCx<'_, '_>, op: OpId, from: Point) -> Option<Vec<Successor>> {
+    fn successors(&self, cx: &BranchCx<'_, '_>, op: OpId, from: Point) -> Option<Successors> {
         Some(cx.ssa.op(op).get::<T>()?.successors(cx, op, from))
     }
 
@@ -153,7 +158,7 @@ impl<T: for<'a> RegionBranch<'a>> OpHandler for Typed<T> {
         Some(ssa.op(op).get::<T>()?.inputs(ssa, op, to))
     }
 
-    fn operand_inputs(&self, table: &RegionBranchTable, cx: &BranchCx<'_, '_>, op: OpId) -> Option<Vec<(Operand, Vec<ValueId>)>> {
+    fn operand_inputs(&self, table: &RegionBranchTable, cx: &BranchCx<'_, '_>, op: OpId) -> Option<OperandInputs> {
         cx.ssa.op(op).get::<T>()?.operand_inputs(table, cx, op)
     }
 }
@@ -166,6 +171,12 @@ impl<T: for<'a> RegionTerminator<'a>> TerminatorHandler for Typed<T> {
 
 /// 后继操作数：（所属 op，操作数位置）
 pub(crate) type Operand = (OpId, usize);
+
+/// 后继操作数 → 它流向的后继输入（多数只流向一两个，不另外分配）
+pub(crate) type OperandInputs = Vec<(Operand, SmallVec<[ValueId; 2]>)>;
+
+/// 后继输入 → 流向它的后继操作数（多数只有一两个，不另外分配）
+pub(crate) type InputOperands = Vec<(ValueId, SmallVec<[Operand; 2]>)>;
 
 /// "region 分支"的注册表：完整 op 名 → 实现（op 与终结符各一张）。由用到它的 pass 保存
 impl<T: for<'a> RegionBranch<'a> + 'static> Entry<T> for dyn OpHandler {
@@ -226,7 +237,7 @@ impl RegionBranchTable {
     }
 
     /// 从 `from` 出发的去向
-    pub(crate) fn successors(&self, cx: &BranchCx<'_, '_>, op: OpId, from: Point) -> Option<Vec<Successor>> {
+    pub(crate) fn successors(&self, cx: &BranchCx<'_, '_>, op: OpId, from: Point) -> Option<Successors> {
         self.op_handler(cx.ssa, op)?.successors(cx, op, from)
     }
 
@@ -301,8 +312,8 @@ impl RegionBranchTable {
     }
 
     /// 全部起点：`Parent`，以及各 region 各块末尾登记了的终结符（MLIR 的 `getAllRegionBranchPoints`）
-    pub(crate) fn points(&self, ssa: &SsaCfg<'_>, op: OpId) -> Vec<Point> {
-        let mut out = alloc::vec![Point::Parent];
+    pub(crate) fn points(&self, ssa: &SsaCfg<'_>, op: OpId) -> SmallVec<[Point; 4]> {
+        let mut out: SmallVec<[Point; 4]> = smallvec![Point::Parent];
         for &r in ssa.op(op).regions() {
             for &b in ssa.region(r).blocks() {
                 if let Some(t) = ssa.block(b).last_op()
@@ -316,19 +327,19 @@ impl RegionBranchTable {
     }
 
     /// 后继操作数 → 它流向的后继输入（全部起点；按起点、去向的先后，MLIR 的 `getSuccessorOperandInputMapping`）
-    pub(crate) fn operand_inputs(&self, cx: &BranchCx<'_, '_>, op: OpId) -> Option<Vec<(Operand, Vec<ValueId>)>> {
+    pub(crate) fn operand_inputs(&self, cx: &BranchCx<'_, '_>, op: OpId) -> Option<OperandInputs> {
         self.op_handler(cx.ssa, op)?.operand_inputs(self, cx, op)
     }
 }
 
 /// 后继输入 → 流向它的后继操作数（`operand_inputs` 倒过来，键按第一次出现的先后）
-pub(crate) fn invert(map: &[(Operand, Vec<ValueId>)]) -> Vec<(ValueId, Vec<Operand>)> {
-    let mut out: Vec<(ValueId, Vec<Operand>)> = Vec::new();
+pub(crate) fn invert(map: &[(Operand, SmallVec<[ValueId; 2]>)]) -> InputOperands {
+    let mut out: InputOperands = Vec::new();
     for (operand, inputs) in map {
         for &v in inputs {
             match out.iter_mut().find(|e| e.0 == v) {
                 Some(e) => e.1.push(*operand),
-                None => out.push((v, alloc::vec![*operand]))}
+                None => out.push((v, smallvec![*operand]))}
         }
     }
     out

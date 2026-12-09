@@ -1,15 +1,14 @@
 //! scf 方言的 region 分支（MLIR `SCF.cpp` 里各 op 的 `getSuccessorRegions` 等）
 
 use alloc::borrow::Cow;
-use alloc::vec;
-use alloc::vec::Vec;
+use smallvec::smallvec;
 use core::ops::Range;
 
 use mlircontext::{Attribute, Const, OpId, Scalar, Type, ValueId};
 use mlirformat::{OverflowFlags, SsaCfg};
 use mlirformat::dialects::{arith, scf};
 
-use super::{BranchCx, Point, RegionBranch,  RegionTerminator, Successor};
+use super::{BranchCx, Point, RegionBranch, RegionTerminator, Successor, Successors};
 
 /// 常量 `i1` 的值（`BoolAttr`）
 fn bool_const(a: Option<Cow<'_, Attribute<'_>>>) -> Option<bool> {
@@ -107,15 +106,15 @@ pub(crate) fn trip_count<'c, 'a>(ssa: &SsaCfg<'a>, konst: &dyn Fn(ValueId) -> Op
 }
 
 impl<'a> RegionBranch<'a> for scf::For {
-    fn successors(&self, cx: &BranchCx<'_, 'a>, _: OpId, from: Point) -> Vec<Successor> {
+    fn successors(&self, cx: &BranchCx<'_, 'a>, _: OpId, from: Point) -> Successors {
         if let Some(n) = static_trip_count(cx, self) {
             match from {
-                Point::Parent => return vec![if n == 0 { Successor::Parent } else { Successor::Region(0) }],
-                Point::Terminator(_) if n == 1 => return vec![Successor::Parent],
+                Point::Parent => return smallvec![if n == 0 { Successor::Parent } else { Successor::Region(0) }],
+                Point::Terminator(_) if n == 1 => return smallvec![Successor::Parent],
                 _ => {}
             }
         }
-        vec![Successor::Region(0), Successor::Parent]
+        smallvec![Successor::Region(0), Successor::Parent]
     }
 
     fn entry_operands(&self, _: Successor) -> Range<usize> {
@@ -136,13 +135,13 @@ impl<'a> RegionBranch<'a> for scf::For {
 }
 
 impl<'a> RegionBranch<'a> for scf::If {
-    fn successors(&self, cx: &BranchCx<'_, 'a>, _: OpId, from: Point) -> Vec<Successor> {
+    fn successors(&self, cx: &BranchCx<'_, 'a>, _: OpId, from: Point) -> Successors {
         if let Point::Terminator(_) = from {
-            return vec![Successor::Parent];
+            return smallvec![Successor::Parent];
         }
         let else_empty = cx.ssa().region(self.else_region).blocks().is_empty();
         let c = bool_const(cx.operand_constant(self.condition));
-        let mut out = Vec::new();
+        let mut out = Successors::new();
         if c != Some(false) {
             out.push(Successor::Region(0));
         }
@@ -160,22 +159,22 @@ impl<'a> RegionBranch<'a> for scf::If {
 }
 
 impl<'a> RegionBranch<'a> for scf::While {
-    fn successors(&self, cx: &BranchCx<'_, 'a>, _: OpId, from: Point) -> Vec<Successor> {
+    fn successors(&self, cx: &BranchCx<'_, 'a>, _: OpId, from: Point) -> Successors {
         let ssa = cx.ssa();
-        let Point::Terminator(t) = from else { return vec![Successor::Region(0)] };
+        let Point::Terminator(t) = from else { return smallvec![Successor::Region(0)] };
         // after 里的 yield 回到 before
         if ssa.op(t).parent_block().and_then(|b| ssa.block(b).parent()) == Some(self.after) {
-            return vec![Successor::Region(0)];
+            return smallvec![Successor::Region(0)];
         }
         // before 里的 scf.condition：可按操作数常量时用它自己的 getSuccessorRegions（after、op），
         // 否则用 WhileOp::getSuccessorRegions（op、after）
         if let Some(c) = bool_const(cx.operand_constant(ssa.op(t).operand(0))) {
-            return vec![if c { Successor::Region(1) } else { Successor::Parent }];
+            return smallvec![if c { Successor::Region(1) } else { Successor::Parent }];
         }
         if cx.operand_consts {
-            vec![Successor::Region(1), Successor::Parent]
+            smallvec![Successor::Region(1), Successor::Parent]
         } else {
-            vec![Successor::Parent, Successor::Region(1)]
+            smallvec![Successor::Parent, Successor::Region(1)]
         }
     }
 
@@ -193,10 +192,10 @@ impl<'a> RegionBranch<'a> for scf::While {
 }
 
 impl<'a> RegionBranch<'a> for scf::ExecuteRegion {
-    fn successors(&self, _: &BranchCx<'_, 'a>, _: OpId, from: Point) -> Vec<Successor> {
+    fn successors(&self, _: &BranchCx<'_, 'a>, _: OpId, from: Point) -> Successors {
         match from {
-            Point::Parent => vec![Successor::Region(0)],
-            Point::Terminator(_) => vec![Successor::Parent]}
+            Point::Parent => smallvec![Successor::Region(0)],
+            Point::Terminator(_) => smallvec![Successor::Parent]}
     }
 
     fn inputs(&self, ssa: &SsaCfg<'a>, op: OpId, to: Successor) -> Range<usize> {
@@ -211,9 +210,9 @@ impl<'a> RegionBranch<'a> for scf::ExecuteRegion {
 }
 
 impl<'a> RegionBranch<'a> for scf::IndexSwitch {
-    fn successors(&self, cx: &BranchCx<'_, 'a>, op: OpId, from: Point) -> Vec<Successor> {
+    fn successors(&self, cx: &BranchCx<'_, 'a>, op: OpId, from: Point) -> Successors {
         if let Point::Terminator(_) = from {
-            return vec![Successor::Parent];
+            return smallvec![Successor::Parent];
         }
         let all = || (0..cx.ssa().op(op).regions().len()).map(Successor::Region).collect();
         let Some(k) = cx.operand_constant(self.arg).and_then(|a| Const::try_from(&*a).ok()) else {
@@ -222,8 +221,8 @@ impl<'a> RegionBranch<'a> for scf::IndexSwitch {
         let Some(v) = k.values.first().and_then(|s| s.int()) else { return all() };
         let cases = self.cases.dense_values().unwrap_or_default();
         match cases.iter().position(|&c| i128::from(c) == v.signed()) {
-            Some(i) => vec![Successor::Region(1 + i)],
-            None => vec![Successor::Region(0)]}
+            Some(i) => smallvec![Successor::Region(1 + i)],
+            None => smallvec![Successor::Region(0)]}
     }
 
     fn inputs(&self, ssa: &SsaCfg<'a>, op: OpId, to: Successor) -> Range<usize> {

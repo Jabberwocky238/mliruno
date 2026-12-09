@@ -12,6 +12,7 @@ impl<T: mlircontext::Op<'static>> Typed<T> {
 
     /// `T` 的完整 op 名（表的键），如 `arith.addi`
     pub fn name() -> alloc::string::String {
-        alloc::format!("{}.{}", T::DIALECT, T::NAME)
+        // `concat` 的容量正好：建 op 时名字转成定长的 `Str`，不必再分配一次
+        [T::DIALECT, ".", T::NAME].concat()
     }
 }

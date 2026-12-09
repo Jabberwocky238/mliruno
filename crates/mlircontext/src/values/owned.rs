@@ -110,6 +110,21 @@ static_fields! {
     }
 }
 
+impl Type<'_> {
+    /// 复制成 `'static` 的（同 `self.clone().into_static()`）：整数、浮点这类常见的标量类型直接复制，不走两遍
+    #[inline]
+    pub fn to_static(&self) -> Type<'static> {
+        match *self {
+            Type::Integer { signedness, width } => Type::Integer { signedness, width },
+            Type::Float(k) => Type::Float(k),
+            Type::Index => Type::Index,
+            Type::NoneType => Type::NoneType,
+            Type::Token => Type::Token,
+            ref t => t.clone().into_static(),
+        }
+    }
+}
+
 pub trait Reborrow {
     type Of<'s>
     where

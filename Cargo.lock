@@ -175,6 +175,7 @@ dependencies = [
  "mlirformat",
  "moremath",
  "regalloc2",
+ "smallvec",
 ]
 
 [[package]]

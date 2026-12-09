@@ -143,7 +143,8 @@ impl<'s, 'a> Rewriter<'s, 'a> {
 
     /// 在 `at` 处新建 op `t`，返回它（op 的 region 是新建的空 region）
     pub fn create_at<T: Op<'a>>(&mut self, t: &T, at: At) -> OpId {
-        self.create_state(alloc::format!("{}.{}", T::DIALECT, T::NAME), t.state(), at)
+        // `concat` 的容量正好：名字转成定长的 `Str` 时不必再分配一次
+        self.create_state([T::DIALECT, ".", T::NAME].concat(), t.state(), at)
     }
 
     /// 在 `at` 处按完整 op 名与状态新建 op（登记的 op 编号由名字查出）

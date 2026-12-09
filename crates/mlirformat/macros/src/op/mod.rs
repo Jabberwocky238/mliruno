@@ -619,9 +619,9 @@ fn try_from(s: &Schema) -> syn::Result<TokenStream> {
                 let at = if single { quote!(#k) } else { quote!(#ranges[#k].0) };
                 let take = match (kind, f.arity) {
                     ("results", Arity::One) if f.reg => quote!(<#ty as ::mliruno::format::Reg>::from_type(&#list[#at])?),
-                    ("results", Arity::One) => quote!(::mliruno::context::IntoStatic::into_static(#list[#at].clone())),
-                    ("results", Arity::Optional) => quote!((#ranges[#k].0..#ranges[#k].1).next().map(|i| ::mliruno::context::IntoStatic::into_static(#list[i].clone()))),
-                    ("results", Arity::Variadic) => quote!(#list[#ranges[#k].0..#ranges[#k].1].iter().map(|t| ::mliruno::context::IntoStatic::into_static(t.clone())).collect()),
+                    ("results", Arity::One) => quote!(#list[#at].to_static()),
+                    ("results", Arity::Optional) => quote!((#ranges[#k].0..#ranges[#k].1).next().map(|i| #list[i].to_static())),
+                    ("results", Arity::Variadic) => quote!(#list[#ranges[#k].0..#ranges[#k].1].iter().map(::mliruno::context::Type::to_static).collect()),
                     (_, Arity::One) => quote!(#list[#at]),
                     (_, Arity::Optional) => quote!(#list[#ranges[#k].0..#ranges[#k].1].first().copied()),
                     (_, Arity::Variadic) => quote!(#list[#ranges[#k].0..#ranges[#k].1].to_vec()),
@@ -665,7 +665,12 @@ fn try_from(s: &Schema) -> syn::Result<TokenStream> {
                     #(#reg_inits,)*
                     #(#suc_inits,)*
                     #(#prop_inits,)*
-                    attrs: op.attrs().iter().filter(|a| ![#(#prop_names),*].contains(&&*a.name)).map(|a| ::mliruno::context::IntoStatic::into_static(a.clone())).collect(),
+                    // 多数 op 没有可丢弃属性：不走迭代器
+                    attrs: if op.attrs().is_empty() {
+                        ::std::vec::Vec::new()
+                    } else {
+                        op.attrs().iter().filter(|a| ![#(#prop_names),*].contains(&&*a.name)).map(|a| ::mliruno::context::IntoStatic::into_static(a.clone())).collect()
+                    },
                 })
             }
         }

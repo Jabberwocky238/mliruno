@@ -374,19 +374,26 @@ impl<'a> From<Const<'a>> for Attribute<'a> {
             let body = c.dense_body();
             return Attribute::Builtin { name: "dense".into(), body: Str::Owned(body), ty: Some(*alloc::boxed::Box::new(c.ty)) };
         }
-        if let Some(parts) = c.values[0].parts() {
-            let part = if let Type::Complex(p) = &c.ty { (**p).clone() } else { c.ty.clone() };
-            return Attribute::Array(parts.iter().map(|v| Const::scalar(*v, part.clone()).into()).collect());
+        c.values[0].into_attr(c.ty)
+    }
+}
+
+impl Scalar {
+    /// 类型为 `ty` 的标量常量属性（同 `Attribute::from(Const::scalar(self, ty))`，不做出 [`Const`]）
+    pub fn into_attr(self, ty: Type<'_>) -> Attribute<'_> {
+        if let Some(parts) = self.parts() {
+            let part = if let Type::Complex(p) = &ty { (**p).clone() } else { ty.clone() };
+            return Attribute::Array(parts.iter().map(|v| v.into_attr(part.clone())).collect());
         }
-        match c.values[0] {
-            Scalar::Int(i) if matches!(c.ty, Type::Integer { width: 1, .. }) => Attribute::Bool(!i.is_zero()),
-            v @ Scalar::Int(_) => Attribute::Int { lit: Str::Owned(v.print(&c.ty)), ty: Some(c.ty) },
+        match self {
+            Scalar::Int(i) if matches!(ty, Type::Integer { width: 1, .. }) => Attribute::Bool(!i.is_zero()),
+            v @ Scalar::Int(_) => Attribute::Int { lit: Str::Owned(v.print(&ty)), ty: Some(ty) },
             v @ (Scalar::Float(_) | Scalar::Wide(_)) => {
-                let lit = v.print(&c.ty);
+                let lit = v.print(&ty);
                 if lit.starts_with("0x") {
-                    Attribute::Int { lit: Str::Owned(lit), ty: Some(c.ty) }
+                    Attribute::Int { lit: Str::Owned(lit), ty: Some(ty) }
                 } else {
-                    Attribute::Float { lit: Str::Owned(lit), ty: Some(c.ty) }
+                    Attribute::Float { lit: Str::Owned(lit), ty: Some(ty) }
                 }
             }
             Scalar::Complex(..) | Scalar::ComplexFloat(..) => unreachable!("built from parts"),

@@ -173,6 +173,11 @@ impl FoldTable {
         Self::default()
     }
 
+    /// op `name` 登记了折叠
+    pub(crate) fn covers(&self, name: &str) -> bool {
+        self.folds.contains(name)
+    }
+
     /// 登记了上游方言全部实现的表
     pub fn upstream() -> Self {
         let mut t = Self::new();

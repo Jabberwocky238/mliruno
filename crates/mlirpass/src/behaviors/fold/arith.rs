@@ -67,6 +67,14 @@ fn scalar_at(c: &[Option<&Attribute<'_>>], i: usize) -> Option<Scalar> {
     }
 }
 
+/// 第 `i` 个操作数是标量字面量（整数、浮点）时的值与类型；直接解析，不做出 [`Const`]（不分配）
+fn literal_at<'c>(c: &[Option<&'c Attribute<'_>>], i: usize) -> Option<(Scalar, &'c Type<'c>)> {
+    match (*c.get(i)?)? {
+        Attribute::Int { lit, ty: Some(ty) } | Attribute::Float { lit, ty: Some(ty) } => Some((Scalar::parse(lit, ty)?, ty)),
+        _ => None,
+    }
+}
+
 /// 第 `i` 个操作数是浮点常量（标量或 splat）时的值
 fn float_at(c: &[Option<&Attribute<'_>>], i: usize) -> Option<ApFloat> {
     scalar_at(c, i)?.float()
@@ -121,6 +129,10 @@ pub(super) fn binary(c: &[Option<&Attribute<'_>>], out: &Type<'static>, f: impl 
     if let Some(p) = poisoned(c, 2) {
         return Some(p);
     }
+    // 两个都是标量字面量（多数）：直接算，不做出 `Const`
+    if let (Some((x, tx)), Some((y, ty))) = (literal_at(c, 0), literal_at(c, 1)) {
+        return if tx == ty { one(Folded::Attr(f(x, y)?.into_attr(out.clone()))) } else { None };
+    }
     let (a, b) = (konst(c, 0)?, konst(c, 1)?);
     if a.elements != b.elements || a.ty != b.ty {
         return None;
@@ -140,6 +152,9 @@ pub(super) fn binary(c: &[Option<&Attribute<'_>>], out: &Type<'static>, f: impl 
 pub(super) fn unary(c: &[Option<&Attribute<'_>>], out: &Type<'static>, f: impl Fn(Scalar) -> Option<Scalar>) -> Option<Vec<Folded>> {
     if let Some(p) = poisoned(c, 1) {
         return Some(p);
+    }
+    if let Some((x, _)) = literal_at(c, 0) {
+        return one(Folded::Attr(f(x)?.into_attr(out.clone())));
     }
     attr(konst(c, 0)?.map(out.clone(), f)?)
 }

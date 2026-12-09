@@ -62,6 +62,10 @@ impl OverflowFlags {
 
     /// 从属性体读（词之间逗号分隔，先后不限）
     fn from_body(body: &str) -> Option<Self> {
+        // 最常见的没有标志，直接比对，不逐词切分
+        if body == "<none>" {
+            return Some(Self::NONE);
+        }
         let inner = body.trim().strip_prefix('<')?.strip_suffix('>')?;
         let mut bits = 0u8;
         for w in inner.split(',').map(str::trim) {

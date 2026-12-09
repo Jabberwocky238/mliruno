@@ -1,14 +1,13 @@
 //! affine 方言的 region 分支（MLIR `AffineOps.cpp` 里 `affine.for` / `affine.if` 的 `getSuccessorRegions`）
 
-use alloc::vec;
-use alloc::vec::Vec;
+use smallvec::smallvec;
 use core::ops::Range;
 
 use mlircontext::{AffineExpr, AffineMap, Attribute, OpId};
 use mlirformat::SsaCfg;
 use mlirformat::dialects::affine;
 
-use super::{BranchCx, Point, RegionBranch,  RegionTerminator, Successor};
+use super::{BranchCx, Point, RegionBranch, RegionTerminator, Successor, Successors};
 
 /// 只有一个常量结果的界（MLIR `getConstantBound` 用到的 `isSingleConstant`）
 fn single_constant(map: &Attribute<'_>) -> Option<i64> {
@@ -28,13 +27,13 @@ fn trivial_trip_count(f: &affine::ForOp) -> Option<u64> {
 }
 
 impl<'a> RegionBranch<'a> for affine::ForOp {
-    fn successors(&self, _: &BranchCx<'_, 'a>, _: OpId, from: Point) -> Vec<Successor> {
+    fn successors(&self, _: &BranchCx<'_, 'a>, _: OpId, from: Point) -> Successors {
         let n = trivial_trip_count(self);
         match (from, n) {
-            (Point::Parent, Some(0)) => vec![Successor::Parent],
-            (Point::Parent, Some(_)) => vec![Successor::Region(0)],
-            (Point::Terminator(_), Some(1)) => vec![Successor::Parent],
-            _ => vec![Successor::Region(0), Successor::Parent]}
+            (Point::Parent, Some(0)) => smallvec![Successor::Parent],
+            (Point::Parent, Some(_)) => smallvec![Successor::Region(0)],
+            (Point::Terminator(_), Some(1)) => smallvec![Successor::Parent],
+            _ => smallvec![Successor::Region(0), Successor::Parent]}
     }
 
     fn entry_operands(&self, _: Successor) -> Range<usize> {
@@ -54,12 +53,12 @@ impl<'a> RegionBranch<'a> for affine::ForOp {
 }
 
 impl<'a> RegionBranch<'a> for affine::IfOp {
-    fn successors(&self, cx: &BranchCx<'_, 'a>, _: OpId, from: Point) -> Vec<Successor> {
+    fn successors(&self, cx: &BranchCx<'_, 'a>, _: OpId, from: Point) -> Successors {
         if let Point::Terminator(_) = from {
-            return vec![Successor::Parent];
+            return smallvec![Successor::Parent];
         }
         let else_empty = cx.ssa().region(self.else_region).blocks().is_empty();
-        vec![Successor::Region(0), if else_empty { Successor::Parent } else { Successor::Region(1) }]
+        smallvec![Successor::Region(0), if else_empty { Successor::Parent } else { Successor::Region(1) }]
     }
 
     fn inputs(&self, ssa: &SsaCfg<'a>, op: OpId, to: Successor) -> Range<usize> {

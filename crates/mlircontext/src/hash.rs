@@ -10,10 +10,15 @@ pub struct IdHasher(u64);
 impl Hasher for IdHasher {
     #[inline]
     fn write(&mut self, bytes: &[u8]) {
-        for chunk in bytes.chunks(8) {
-            let mut word = [0u8; 8];
-            word[..chunk.len()].copy_from_slice(chunk);
-            self.write_u64(u64::from_le_bytes(word));
+        // 每 8 字节按小端取一个字，不足 8 字节的尾巴补零（逐字节拼，不调 memcpy：op 名这类短串的查表都走这里）
+        let mut words = bytes.chunks_exact(8);
+        for w in &mut words {
+            self.write_u64(u64::from_le_bytes([w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7]]));
+        }
+        let tail = words.remainder();
+        if !tail.is_empty() {
+            let word = tail.iter().rev().fold(0u64, |acc, &b| acc << 8 | u64::from(b));
+            self.write_u64(word);
         }
     }
 

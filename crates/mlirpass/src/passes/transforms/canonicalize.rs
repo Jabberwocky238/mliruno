@@ -100,6 +100,7 @@ impl Pass for Canonicalize {
             known: Known::default(),
             skip,
             reachable: false,
+            inert: Vec::new(),
         };
         for _ in 0..MAX_ITERATIONS {
             if !d.iteration(ssa) {
@@ -209,6 +210,8 @@ struct Driver<'p, 'a> {
     skip: IdSet<OpId>,
     /// 不可达块已经删干净（上一轮的区域化简之后没改过 IR）
     reachable: bool,
+    /// 按 op 编号：0 未查，1 处理它什么也不会做（见 [`Driver::inert`]），2 可能有事
+    inert: Vec<u8>,
 }
 
 impl<'a> Driver<'_, 'a> {
@@ -226,7 +229,7 @@ impl<'a> Driver<'_, 'a> {
             preorder_skipping(ssa, self.root, &self.skip, &mut ops);
         }
         for o in ops {
-            if ssa.op(o).exists() && self.insert_known(ssa, o) {
+            if ssa.op(o).exists() && self.insert_known(ssa, o) && !self.inert(ssa, o) {
                 self.work.push(o);
             }
         }
@@ -334,29 +337,62 @@ impl<'a> Driver<'_, 'a> {
         }
     }
 
-    /// `o` 连同它在 pass 所在 op 之内的各层外层 op 依次入表（同 MLIR 驱动的 `addToWorklist`）
+    /// `o` 连同它在 pass 所在 op 之内的各层外层 op 依次入表（同 MLIR 驱动的 `addToWorklist`）；处理了也不会做什么的 op
+    /// 不入表（见 [`Self::inert`]）
     fn push(&mut self, ssa: &SsaCfg<'a>, o: OpId) {
         if !ssa.op(o).exists() {
             self.work.push(o);
             return;
         }
-        // 先确认外层链能走到 pass 所在的 op（走不到就不入表），再从 `o` 起依次入表；不分配
-        let mut cur = o;
+        // 外层链只走一遍（多数只有几层，放在栈上）：走到 pass 所在的 op 才入表，走不到就不入表
+        const DEPTH: usize = 8;
+        let (mut chain, mut deeper) = ([o; DEPTH], Vec::new());
+        let (mut n, mut cur) = (0, o);
         loop {
+            if n < DEPTH {
+                chain[n] = cur;
+            } else {
+                deeper.push(cur);
+            }
+            n += 1;
             match ssa.op(cur).parent_op() {
                 Some(p) if p == self.root => break,
                 Some(p) => cur = p,
                 None => return,
             }
         }
-        let mut cur = o;
-        while cur != self.root {
-            self.work.push(cur);
-            match ssa.op(cur).parent_op() {
-                Some(p) => cur = p,
-                None => break,
+        for c in chain.into_iter().take(n).chain(deeper) {
+            if !self.inert(ssa, c) {
+                self.work.push(c);
             }
         }
+    }
+
+    /// 处理 `o` 什么也不会做：不是常量，没有折叠（含 `IsIdempotent`、`IsCommutative`）与改写规则，副作用也无从知道
+    /// （所以不会因为没人用而删掉）。这样的 op 不入表，弹出它本来也不改任何东西，其余 op 的处理顺序不变。按 op 编号记下
+    fn inert(&mut self, ssa: &SsaCfg<'a>, o: OpId) -> bool {
+        let data = ssa.op(o).data();
+        let Some(k) = data.kind() else { return false };
+        let k = k as usize;
+        if self.inert.len() <= k {
+            self.inert.resize(k + 1, 0);
+        }
+        if self.inert[k] == 0 {
+            let (b, name) = (&self.pass.behaviors, data.name());
+            let traits = [
+                Traits::CONSTANT_LIKE,
+                Traits::IS_IDEMPOTENT,
+                Traits::IS_COMMUTATIVE,
+                Traits::NO_MEMORY_EFFECT,
+                Traits::HAS_RECURSIVE_MEMORY_EFFECTS,
+            ];
+            let idle = !traits.iter().any(|t| self.ctx.has_trait(data, t))
+                && !b.fold().covers(name)
+                && !self.pass.rules.covers(name)
+                && !b.effects().contains(name);
+            self.inert[k] = if idle { 1 } else { 2 };
+        }
+        self.inert[k] == 1
     }
 
     /// 删掉 `o`

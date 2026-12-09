@@ -7,12 +7,12 @@
 use alloc::rc::Rc;
 use alloc::vec::Vec;
 use core::marker::PhantomData;
-use std::collections::HashSet;
 
-use mlircontext::{BlockId, OpId, Traits, ValueId};
+use mlircontext::{BlockId, OpId, RegionId, Traits, ValueId};
 use mlirformat::{Def, SsaCfg};
+use smallvec::SmallVec;
 
-use super::super::region_branch::{Operand, Point, RegionBranch, Successor, invert};
+use super::super::region_branch::{InputOperands, Operand, OperandInputs, Point, RegionBranch, Successor, invert};
 use super::{Rewriter, Rule};
 use crate::BranchCx;
 
@@ -21,9 +21,9 @@ pub(super) type BranchMap = Rc<Branches>;
 
 pub(super) struct Branches {
     /// 后继操作数 → 后继输入
-    map: Vec<(Operand, Vec<ValueId>)>,
+    map: OperandInputs,
     /// 后继输入 → 流向它的后继操作数（[`invert`]）
-    inv: Vec<(ValueId, Vec<Operand>)>,
+    inv: InputOperands,
 }
 
 /// 后继操作数 → 后继输入（按 MLIR 的 `getSuccessorRegions`，不看操作数的常量）；只在规则开头、改 IR 之前调用，
@@ -86,8 +86,8 @@ impl<'a, T: for<'b> RegionBranch<'b>> Rule<'a> for MakeSuccessorInputsDead<T> {
         let Some(map) = mapping(rw, root, op) else { return false };
         let inv = &map.inv;
         let mut changed = false;
-        // 各个值共用的缓冲区（个数很少，线性查找即可）
-        let (mut found, mut visited, mut work): (Vec<ValueId>, Vec<ValueId>, Vec<ValueId>) = (Vec::new(), Vec::new(), Vec::new());
+        // 各个值共用的缓冲区（个数很少，线性查找即可；放在栈上）
+        let (mut found, mut visited, mut work): (SmallVec<[ValueId; 4]>, SmallVec<[ValueId; 4]>, SmallVec<[ValueId; 4]>) = Default::default();
         for (value, _) in inv {
             if !rw.ssa().value(*value).has_uses() {
                 continue;
@@ -171,7 +171,16 @@ impl<'a, T: for<'b> RegionBranch<'b>> Rule<'a> for RemoveDuplicateSuccessorInput
 
     fn rewrite(&self, root: &T, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(map) = mapping(rw, root, op) else { return false };
-        let mut inputs: Vec<&(ValueId, Vec<Operand>)> = map.inv.iter().collect();
+        // 只有同属一处（同一个块的参数，或同一个 op 的结果）的后继输入之间才会互相替换；没有这样的两个（多数情况）就不必往下算
+        let ssa = rw.ssa();
+        let shared = map.inv.iter().enumerate().any(|(i, a)| {
+            let own = owner(ssa, a.0);
+            own.is_some() && map.inv[..i].iter().any(|b| owner(ssa, b.0) == own)
+        });
+        if !shared {
+            return false;
+        }
+        let mut inputs: Vec<&(ValueId, SmallVec<[Operand; 2]>)> = map.inv.iter().collect();
         inputs.sort_by_key(|e| number(rw.ssa(), e.0));
         // (各前驱传来的值, 所属, 留下的那个输入)
         let mut canonical: Vec<(Signature, Owner, ValueId)> = Vec::new();
@@ -209,6 +218,10 @@ impl<'a, T: for<'b> RegionBranch<'b>> Rule<'a> for RemoveDeadSuccessorInputs<T> 
 
     fn rewrite(&self, root: &T, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(map) = mapping(rw, root, op) else { return false };
+        // 只删整组都没人用的后继输入：都有人用时（多数情况）不必建并查集
+        if map.inv.iter().all(|(v, _)| rw.ssa().value(*v).has_uses()) {
+            return false;
+        }
         // 绑在一起的后继输入：同一个后继操作数流向的都在一组（并查集）
         let mut members: Vec<ValueId> = Vec::new();
         let mut parent: Vec<usize> = Vec::new();
@@ -303,14 +316,14 @@ impl<T> InlineRegionBranch<T> {
 }
 
 /// 从 op 出发、回到 op 的唯一无环路径（按操作数的常量缩小去向）；没有或不止一条时为 `None`
-fn single_path<T: for<'b> RegionBranch<'b>>(rw: &Rewriter<'_, '_>, root: &T, op: OpId) -> Option<Vec<Successor>> {
+fn single_path<T: for<'b> RegionBranch<'b>>(rw: &Rewriter<'_, '_>, root: &T, op: OpId) -> Option<SmallVec<[Successor; 4]>> {
     let table = rw.behaviors().region();
     let ssa = rw.ssa();
     let (fold, ctx) = (rw.behaviors().fold(), rw.ctx());
     let konst = |v: ValueId| fold.constant_ref(ctx, ssa, ssa.value(v).defining_op()?);
     let cx = BranchCx::new(ssa, &konst, true);
-    let mut visited = HashSet::new();
-    let mut path = Vec::new();
+    let mut visited: SmallVec<[RegionId; 4]> = SmallVec::new();
+    let mut path = SmallVec::new();
     let mut next = Point::Parent;
     loop {
         let succ = root.successors(&cx, op, next);
@@ -319,9 +332,10 @@ fn single_path<T: for<'b> RegionBranch<'b>>(rw: &Rewriter<'_, '_>, root: &T, op:
         let Successor::Region(i) = *s else { return Some(path) };
         let r = *ssa.op(op).regions().get(i)?;
         let [b] = ssa.region(r).blocks() else { return None };
-        if !visited.insert(r) {
+        if visited.contains(&r) {
             return None;
         }
+        visited.push(r);
         let t = ssa.block(*b).last_op()?;
         if !table.is_terminator(ssa, t) {
             return None;

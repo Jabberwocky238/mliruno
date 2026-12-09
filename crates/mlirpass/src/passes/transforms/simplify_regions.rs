@@ -15,6 +15,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use mlircontext::{BlockId, Context, IdMap, IdSet, OpId, Part, RegionId, Traits, ValueId};
 use mlirformat::{Def, SsaCfg};
+use smallvec::{SmallVec, smallvec};
 
 use crate::{Behaviors, BranchTable};
 
@@ -48,14 +49,14 @@ fn nested(ssa: &SsaCfg<'_>, o: OpId, skip: &IdSet<OpId>) -> Vec<RegionId> {
     ssa.op(o).regions().to_vec()
 }
 
-/// 从 `entry` 出发的 CFG 后序（后继按顺序先走第一个；同 `llvm::post_order`）
-fn post_order(ssa: &SsaCfg<'_>, entry: BlockId) -> Vec<BlockId> {
+/// 从 `entry` 出发的 CFG 后序（后继按顺序先走第一个；同 `llvm::post_order`）。多数 region 只有一个块，不分配
+fn post_order(ssa: &SsaCfg<'_>, entry: BlockId) -> SmallVec<[BlockId; 2]> {
     let succ = |b: BlockId, i: usize| ssa.block(b).last_op().and_then(|t| ssa.op(t).successors().get(i).copied());
     if succ(entry, 0).is_none() {
-        return vec![entry];
+        return smallvec![entry];
     }
     let mut seen = IdSet::from_iter([entry]);
-    let mut out = Vec::new();
+    let mut out = SmallVec::new();
     let mut stack = vec![(entry, 0usize)];
     while let Some(&mut (b, ref mut i)) = stack.last_mut() {
         if let Some(s) = succ(b, *i) {
@@ -246,6 +247,10 @@ impl Simplifier<'_> {
                 self.propagate_region(ssa, r, live);
             }
         }
+        // 已经活了的（终结符第一次见到就活了，它带来的块参数也已记下）不必再看
+        if live.ops.contains(&o) {
+            return;
+        }
         if self.ctx.has_trait(ssa.op(o).data(), Traits::IS_TERMINATOR) {
             // 终结符总是活的；不知道它传给后继什么时，后继的块参数都算活
             live.op(o);
@@ -256,9 +261,6 @@ impl Simplifier<'_> {
                     }
                 }
             }
-            return;
-        }
-        if live.ops.contains(&o) {
             return;
         }
         if !live.removable.contains(&o) {
@@ -300,7 +302,7 @@ impl Simplifier<'_> {
     }
 
     /// 收集 region `r` 里死的 op（活的 op 往里递归），并删掉前驱传给死块参数的操作数
-    fn collect_dead(&self, ssa: &mut SsaCfg<'_>, r: RegionId, live: &Live, dead: &mut Vec<OpId>, visited: &mut Vec<(RegionId, Vec<BlockId>)>) {
+    fn collect_dead(&self, ssa: &mut SsaCfg<'_>, r: RegionId, live: &Live, dead: &mut Vec<OpId>, visited: &mut Vec<(RegionId, SmallVec<[BlockId; 2]>)>) {
         let Some(&entry) = ssa.region(r).blocks().first() else { return };
         let single = ssa.region(r).blocks().len() == 1;
         let order = post_order(ssa, entry);
@@ -321,7 +323,10 @@ impl Simplifier<'_> {
                 at = ssa.op(o).prev();
             }
         }
-        visited.push((r, order));
+        // 只有入口块时没有可删的块参数（入口块的不删），不必记
+        if order.len() > 1 {
+            visited.push((r, order));
+        }
     }
 
     fn erase_successor_operands(&self, ssa: &mut SsaCfg<'_>, t: OpId, live: &Live) {
