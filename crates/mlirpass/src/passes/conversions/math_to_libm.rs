@@ -89,7 +89,7 @@ impl Pass for MathToLibm {
         })?;
         Self::declare(cx, ssa, op, needed);
         if let Some(o) = Split::ops_within(ssa, op, &[]).into_iter().find(|&o| ssa.op(o).name().starts_with("math.")) {
-            return Err(PassError::new(name, alloc::format!("`{}` 没能转换", ssa.op(o).name())));
+            return Err(PassError::new(name, alloc::format!("`{}` 没能转换", ssa.op(o).name())).at(o));
         }
         Ok(())
     }

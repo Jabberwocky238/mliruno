@@ -5,7 +5,11 @@
 //! - `--disassemble`：读文本形式的字节（`0x20 0x40 0x00 0x91`、`[0x20,0x40,..]`，每行一段），反汇编成汇编。
 //! - 标签行原样输出，伪指令（`.` 开头）暂不处理、原样输出。出错报到 stderr（`文件:行:列: error: ..`）后继续下一条，最后退出码为 1。
 //!
-//! 架构由 `--triple` 选（aarch64、riscv64 / riscv32、x86_64、i386 / i686）。
+//! - `-filetype=obj`：读整个汇编文件（每个非 `.L` 标签开始一个函数，`.globl` 的公开），经 mlirtarget 的 `ElfObject`
+//!   写 ELF 目标文件（同 llvm-mc 的 `-filetype=obj`）。
+//!
+//! 架构由 `--triple` 选（aarch64、riscv64 / riscv32、x86_64、i386 / i686），RISC-V 扩展由 `-mattr=+c,+zbb` 选。
+//! 同 llvm-mc，单横线的长选项（`-triple`、`-filetype=obj`）也认。
 
 use std::fs;
 use std::io::{self, Read, Write};
@@ -13,10 +17,14 @@ use std::process::ExitCode;
 
 use clap::{ArgAction, Parser};
 use mliruno::context::Context;
-use mliruno::format::dialects::aarch64::Aarch64;
-use mliruno::format::dialects::riscv::{Riscv, Rv32, Rv64, Xlen};
-use mliruno::format::dialects::x86::{Bits16, Bits32, Bits64, X86};
+use mliruno::format::dialects::func::FuncDialect;
 use mliruno::format::{Dialects, SsaCfg, Target};
+use mliruno::moremath::ThreadMulti;
+use mliruno::target::{ElfObject, Memory, Module, ObjectBuilder, Target as _};
+
+mod machine;
+
+use machine::{Machine, RiscvExt};
 
 /// 命令行（选项名同 llvm-mc）
 #[derive(Parser)]
@@ -34,6 +42,12 @@ struct Cli {
     /// 反汇编：输入是文本形式的字节
     #[arg(long = "disassemble", visible_alias = "disassemble")]
     disassemble: bool,
+    /// RISC-V 浮点调用约定（写进 ELF e_flags）：ilp32、ilp32f、ilp32d、lp64、lp64f、lp64d；同 llvm-mc 缺省软件浮点
+    #[arg(long = "target-abi")]
+    target_abi: Option<String>,
+    /// 输出类型：asm（缺省，汇编文本）或 obj（ELF 目标文件）
+    #[arg(long = "filetype", default_value = "asm", value_parser = ["asm", "obj"])]
+    filetype: String,
     /// 输出文件（缺省 stdout）
     #[arg(short = 'o', default_value = "-")]
     output: String,
@@ -45,47 +59,23 @@ struct Cli {
     input: String,
 }
 
-/// 一种架构：方言、命名空间、注释符
+/// 一种架构：机器与它的方言
 struct Arch {
+    machine: Machine,
     dialects: Dialects,
     ns: &'static str,
     comment: &'static str,
 }
 
 impl Arch {
-    fn new(triple: &str, mattr: &[String]) -> Result<Self, String> {
-        let arch = triple.split('-').next().unwrap_or("");
-        let has = |f: &str| mattr.iter().any(|a| a == &format!("+{f}"));
-        let mut d = Dialects::new();
-        let (ns, comment) = match arch {
-            "aarch64" | "arm64" => {
-                d.add(Aarch64::default());
-                ("aarch64", "//")
-            }
-            "riscv64" | "riscv32" => {
-                // XLEN 是类型参数：RV32 不含 RV64 独有的 op
-                if arch == "riscv32" {
-                    d.add(riscv::<Rv32>(has));
-                } else {
-                    d.add(riscv::<Rv64>(has));
-                }
-                ("riscv", "#")
-            }
-            "x86_64" | "x86-64" => {
-                d.add(X86::<Bits64>::default());
-                ("x86", "#")
-            }
-            "i386" | "i486" | "i586" | "i686" => {
-                if triple.ends_with("code16") {
-                    d.add(X86::<Bits16>::default());
-                } else {
-                    d.add(X86::<Bits32>::default());
-                }
-                ("x86", "#")
-            }
-            _ => return Err(format!("不支持的三元组 `{triple}`")),
-        };
-        Ok(Self { dialects: d, ns, comment })
+    fn new(triple: &str, mattr: &[String], abi: Option<&str>) -> Result<Self, String> {
+        // RISC-V 的扩展只按 -mattr（同 llvm-mc：不给就只有基础指令集）；浮点调用约定按 -target-abi，缺省软件浮点
+        let machine = Machine::new(triple, None, Some(abi.unwrap_or("")))?.with_riscv_ext(RiscvExt::from_mattr(mattr));
+        let mut dialects = Dialects::new();
+        machine.add_dialect(&mut dialects);
+        // `-filetype=obj` 时每个函数是一个 `func.func`
+        dialects.add(FuncDialect::all());
+        Ok(Self { machine, dialects, ns: machine.ns(), comment: machine.comment() })
     }
 
     /// 去掉行注释（汇编里 `//` 或 `#` 之后；字符串内的不算）
@@ -177,8 +167,21 @@ fn run(cli: &Cli) -> Result<bool, String> {
         fs::read_to_string(&cli.input).map_err(|e| format!("读 {}：{e}", cli.input))?
     };
     let name = if cli.input == "-" { "<stdin>" } else { cli.input.as_str() };
-    let arch = Arch::new(&cli.triple, &cli.mattr)?;
+    let arch = Arch::new(&cli.triple, &cli.mattr, cli.target_abi.as_deref())?;
     let ctx = Context::new();
+    if cli.filetype == "obj" {
+        if cli.disassemble {
+            return Err("-filetype=obj 不能与 --disassemble 同用".to_string());
+        }
+        let exec = ThreadMulti::default();
+        let ssa = arch.machine.read_asm(&arch.dialects, &ctx, &exec, &src).map_err(|e| format!("{name}:{e}"))?;
+        let mut obj = Memory::new();
+        ElfObject::new(arch.machine.writer(), &ObjectBuilder::new(), Module { dialects: &arch.dialects, ctx: &ctx, ssa: &ssa, body: ssa.top() })
+            .emit(&mut obj, &exec)
+            .map_err(|e| format!("{name}: {e}"))?;
+        write_out(&cli.output, obj.bytes())?;
+        return Ok(true);
+    }
     let mut out = String::new();
     let mut ok = true;
     for (i, raw) in src.lines().enumerate() {
@@ -205,14 +208,28 @@ fn run(cli: &Cli) -> Result<bool, String> {
             eprintln!("{name}:{}:{}: error: {msg}\n{raw}", i + 1, col0 + off + 1);
         }
     }
-    let w: Box<dyn Write> = if cli.output == "-" { Box::new(io::stdout()) } else { Box::new(fs::File::create(&cli.output).map_err(|e| format!("写 {}：{e}", cli.output))?) };
-    let mut w = io::BufWriter::new(w);
-    w.write_all(out.as_bytes()).map_err(|e| format!("写出：{e}"))?;
+    write_out(&cli.output, out.as_bytes())?;
     Ok(ok)
 }
 
+/// 写到 `-o` 给的文件（`-` 为 stdout）
+fn write_out(output: &str, bytes: &[u8]) -> Result<(), String> {
+    let w: Box<dyn Write> = if output == "-" { Box::new(io::stdout()) } else { Box::new(fs::File::create(output).map_err(|e| format!("写 {output}：{e}"))?) };
+    let mut w = io::BufWriter::new(w);
+    w.write_all(bytes).and_then(|()| w.flush()).map_err(|e| format!("写出：{e}"))
+}
+
+/// 同 llvm-mc：单横线的长选项（`-triple`、`-filetype=obj`）当双横线的认
+fn llvm_style_args(args: impl Iterator<Item = std::ffi::OsString>) -> Vec<std::ffi::OsString> {
+    args.map(|a| match a.to_str() {
+        Some(s) if s.len() > 2 && s.starts_with('-') && !s.starts_with("--") && s.as_bytes()[1].is_ascii_alphabetic() && s.as_bytes()[2] != b'=' => format!("-{s}").into(),
+        _ => a,
+    })
+    .collect()
+}
+
 fn main() -> ExitCode {
-    let cli = Cli::parse();
+    let cli = Cli::parse_from(llvm_style_args(std::env::args_os()));
     match run(&cli) {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::FAILURE,
@@ -221,40 +238,4 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
-}
-
-/// 按 `-mattr` 注册扩展的 riscv 方言（扩展启用 = 注册它的 op；XLEN 独有的部分由 `X` 定）
-fn riscv<X: Xlen>(has: impl Fn(&str) -> bool) -> Riscv<X> {
-    let mut rv = Riscv::<X>::default();
-    if has("c") {
-        rv.register_c();
-    }
-    if has("zba") {
-        rv.register_zba();
-    }
-    if has("zbb") {
-        rv.register_zbb();
-    }
-    if has("zbs") {
-        rv.register_zbs();
-    }
-    if has("zicond") {
-        rv.register_zicond();
-    }
-    if has("zfh") {
-        rv.register_zfh();
-    }
-    if has("q") {
-        rv.register_q();
-    }
-    if has("zfa") {
-        rv.register_zfa();
-        if has("zfh") {
-            rv.register_zfa_h();
-        }
-        if has("q") {
-            rv.register_zfa_q();
-        }
-    }
-    rv
 }

@@ -5,6 +5,11 @@
 //! 管线写法同 mlir-opt：`builtin.module(func.func(canonicalize,cse))`，op 名带括号表示嵌套（对这类子 op 并行）。
 //! 同 mlir-opt：输入顶层不是恰好一个 `module` 时（直接是 `func.func` 等，或 func 与嵌套 module 并列），顶层的 op 都套进一个
 //! 隐式 module 再跑管线，跑完拆开。
+//!
+//! 出机器码（顶替 ulang 的 `.mlir` 路径）：`--target=<三元组> -march=<isa> -mabi=<abi>` 定目标机器（RISC-V 只注册 `-march`
+//! 启用的扩展，ELF 的 e_flags 按 `-mabi` / `-march`），管线跑完后 `-c` 经 mlirtarget 的 `ElfObject` 写 `.o`、`-S` 经 `AsmText`
+//! 写 `.s`（顶层的 `builtin.module` 先拆平）。如：
+//! `uno-opt x.mlir --target=riscv32 -march=rv32imafdc -mabi=ilp32d -p 'builtin.module(convert-scf-to-cf,convert-arith-to-riscv{march=rv32imafdc abi=ilp32d},riscv-regalloc{march=rv32imafdc})' -c -o x.o`
 
 use std::fs;
 use std::io::{self, Read, Write};
@@ -13,14 +18,18 @@ use std::process::ExitCode;
 use clap::{ArgMatches, CommandFactory, FromArgMatches, Parser};
 
 mod diag;
+mod machine;
+
+use machine::Machine;
 
 use mliruno::context::{Context, Op, OpId};
 use mliruno::format::dialects::builtin;
 use mliruno::format::{dialect, At, Dialects, Exec, SsaCfg};
 use mliruno::moremath::{ThreadMulti, ThreadSingle};
+use mliruno::target::{AsmText, ElfObject, Memory, Module, ObjectBuilder, Target};
 use mliruno::pass::{
     Aarch64RegAlloc, AffineToScf, ArithToLlvm, ArithToRiscv, Canonicalize, CfToLlvm, CommonSubexpressionElimination, BufferLoopHoisting, BufferResultsToOutParams, DropEquivalentBufferResults, EliminateEmptyTensors, EmptyTensorToAllocTensor, ExpandRealloc, LowerDeallocations, BufferDeallocationSimplification, ComplexRange, ComplexToLlvm, ConvertToLlvm, DeadCodeElimination, ExpandStridedMetadata, Inline, FuncToLlvm, IndexToLlvm, LlvmToAarch64, LlvmToRiscv, LoopInvariantCodeMotion, LlvmTypes, Sccp, MathToLibm, MathToLlvm,
-    Mem2Reg, MemRefToLlvm, Pass, PassCx, PassManager, ReconcileUnrealizedCasts, RequestCWrappers, RegionSimplify, AffineFoldMemRefAliasOps, BufferizeOptions, Heuristic, LayoutMap, MemorySpace, OneShotBufferize, AffineLoopInvariantCodeMotion, AffineExpandIndexOps, AffineVectorize, LinalgFoldIntoElementwise, LinalgFuseElementwise, LinalgGeneralize, LinalgInlineScalarOperands, LinalgMorph, MorphDirections, RiscvFloatAbi, RiscvRegAlloc, ScfToCf, SymbolDce, UbToLlvm, VectorToLlvm, VectorToLlvmOptions,
+    InstCombine, Mem2Reg, MemRefToLlvm, ScalarReplacementOfAggregates, Pass, PassCx, PassManager, ReconcileUnrealizedCasts, RequestCWrappers, RegionSimplify, AffineFoldMemRefAliasOps, BufferizeOptions, Heuristic, LayoutMap, MemorySpace, OneShotBufferize, AffineLoopInvariantCodeMotion, AffineExpandIndexOps, AffineVectorize, LinalgFoldIntoElementwise, LinalgFuseElementwise, LinalgGeneralize, LinalgInlineScalarOperands, LinalgMorph, MorphDirections, RiscvFloatAbi, RiscvRegAlloc, ScfToCf, SymbolDce, UbToLlvm, VectorToLlvm, VectorToLlvmOptions,
 };
 
 const SPLIT_MARKER: &str = "// -----";
@@ -58,6 +67,21 @@ struct Cli {
     /// 输出（custom 与通用两种格式）再读一遍、再打印，须与第一次一致（mlir-opt 的 `--verify-roundtrip`）
     #[arg(long = "verify-roundtrip")]
     verify_roundtrip: bool,
+    /// 目标三元组（只看架构部分）：aarch64、riscv64、riscv32、x86_64、i386；`-c` / `-S` 时必须给
+    #[arg(long = "target", value_name = "三元组")]
+    target: Option<String>,
+    /// RISC-V 扩展（同 clang），如 rv32imafdc、rv64gc_zba_zbb：只注册启用的扩展；也定 e_flags 里的 RVC 与缺省的浮点调用约定
+    #[arg(long = "march", value_name = "isa")]
+    march: Option<String>,
+    /// RISC-V 浮点调用约定（同 clang）：ilp32、ilp32f、ilp32d、lp64、lp64f、lp64d，写进 e_flags
+    #[arg(long = "mabi", value_name = "abi")]
+    mabi: Option<String>,
+    /// 管线跑完后写 ELF 目标文件（`.o`）
+    #[arg(short = 'c', conflicts_with = "asm")]
+    object: bool,
+    /// 管线跑完后写汇编（`.s`）
+    #[arg(short = 'S')]
+    asm: bool,
 }
 
 /// 可以单独作为选项给出的 pass：（名字，说明）。名字也是 clap 的参数名，选项写在 `=` 后（`k=v` 以空格分隔），
@@ -155,18 +179,45 @@ struct Options {
     timing: bool,
     verify: bool,
     verify_roundtrip: bool,
+    /// `--target` 定的机器
+    machine: Option<Machine>,
+    /// 出机器码：`-c` / `-S`
+    emit: Option<Emit>,
+}
+
+/// 管线跑完后写什么
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Emit {
+    Object,
+    Asm,
 }
 
 impl Options {
     /// 单独给出的 pass 按它们在命令行上的位置排序
-    fn new(cli: Cli, m: &ArgMatches) -> Self {
+    fn new(cli: Cli, m: &ArgMatches) -> Result<Self, String> {
         let mut passes: Vec<(usize, String, String)> = Vec::new();
         for id in PASS_NAMES {
             let (Some(idx), Some(vals)) = (m.indices_of(id), m.get_many::<String>(id)) else { continue };
             passes.extend(idx.zip(vals).map(|(i, v)| (i, id.to_string(), v.trim_matches('"').to_string())));
         }
         passes.sort_by_key(|p| p.0);
-        Options {
+        let machine = match &cli.target {
+            Some(t) => Some(Machine::new(t, cli.march.as_deref(), cli.mabi.as_deref())?),
+            None if cli.march.is_some() || cli.mabi.is_some() => return Err("-march / -mabi 要和 --target 一起给".to_string()),
+            None => None,
+        };
+        let emit = match (cli.object, cli.asm) {
+            (true, _) => Some(Emit::Object),
+            (_, true) => Some(Emit::Asm),
+            _ => None,
+        };
+        if emit.is_some() && machine.is_none() {
+            return Err("-c / -S 要用 --target 给出目标".to_string());
+        }
+        if emit.is_some() && (cli.split || cli.verify) {
+            return Err("-c / -S 不能与 --split-input-file、--verify-diagnostics 同用".to_string());
+        }
+        Ok(Options {
             input: cli.input,
             output: cli.output,
             passes: passes.into_iter().map(|(_, n, o)| (n, o)).collect(),
@@ -177,7 +228,9 @@ impl Options {
             timing: cli.timing,
             verify: cli.verify,
             verify_roundtrip: cli.verify_roundtrip,
-        }
+            machine,
+            emit,
+        })
     }
 }
 
@@ -195,8 +248,11 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
     match name {
         "canonicalize" => {
             let mut level = RegionSimplify::default();
+            let mut top_down = true;
             for (k, v) in kv {
                 match (k, v) {
+                    ("top-down", "true" | "1") => top_down = true,
+                    ("top-down", "false" | "0") => top_down = false,
                     ("region-simplify", "normal") => level = RegionSimplify::Normal,
                     ("region-simplify", "aggressive") => level = RegionSimplify::Aggressive,
                     // 只是要求收敛（不收敛时报错）；这里的规范化总是跑到不动点
@@ -204,11 +260,32 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
                     _ => return Err(format!("canonicalize 不认识选项 {k}={v}")),
                 }
             }
-            Ok(Box::new(Canonicalize::new().region_simplify(level)))
+            Ok(Box::new(Canonicalize::new().region_simplify(level).top_down(top_down)))
         }
         "cse" => no_opts(&kv).map(|()| Box::new(CommonSubexpressionElimination::new()) as Box<dyn Pass>),
         "dce" => no_opts(&kv).map(|()| Box::new(DeadCodeElimination::new()) as Box<dyn Pass>),
-        "mem2reg" => no_opts(&kv).map(|()| Box::new(Mem2Reg::new()) as Box<dyn Pass>),
+        "mem2reg" => {
+            for (k, v) in kv {
+                match (k, v) {
+                    // 这里的 mem2reg 本来就不做 region 化简：只接受关掉
+                    ("region-simplify", "false" | "0") => {}
+                    _ => return Err(format!("mem2reg 不认识选项 {k}={v}（可用：region-simplify=false）")),
+                }
+            }
+            Ok(Box::new(Mem2Reg::new()))
+        }
+        "instcombine" => no_opts(&kv).map(|()| Box::new(InstCombine::new()) as Box<dyn Pass>),
+        "sroa" => {
+            let mut p = ScalarReplacementOfAggregates::new();
+            for (k, v) in kv {
+                match (k, v) {
+                    ("ptr-bits", "32") => p = p.ptr_bits(32),
+                    ("ptr-bits", "64") => p = p.ptr_bits(64),
+                    _ => return Err(format!("sroa 不认识选项 {k}={v}")),
+                }
+            }
+            Ok(Box::new(p))
+        }
         "riscv-regalloc" => {
             // 寄存器分配自己的选项：常量池的基址寄存器、整数溢出进浮点寄存器；其余同选指令
             let (mut pool, mut fpr_spill) = (Vec::new(), false);
@@ -679,7 +756,7 @@ impl From<String> for Failure {
 }
 
 /// 处理一段输入，返回打印结果
-fn process(o: &Options, dialects: &Dialects, ctx: &Context, exec: &dyn Exec, src: &str) -> Result<String, Failure> {
+fn process(o: &Options, dialects: &Dialects, ctx: &Context, exec: &dyn Exec, src: &str) -> Result<Vec<u8>, Failure> {
     let t = std::time::Instant::now();
     let report = |what: &str, t: std::time::Instant| {
         if o.timing {
@@ -697,12 +774,29 @@ fn process(o: &Options, dialects: &Dialects, ctx: &Context, exec: &dyn Exec, src
     let ran = (|| {
         for pm in build_pipeline(o)? {
             let t = std::time::Instant::now();
-            pm.run(PassCx::new(ctx, dialects), &mut ssa, exec).map_err(|e| Failure::Plain(e.to_string()))?;
+            if let Err(e) = pm.run(PassCx::new(ctx, dialects), &mut ssa, exec) {
+                // 出错的 op 是读入的：报它在源文本里的行列（同 mlir-opt 的 `file:line:col: error:`）
+                let at = e.op().filter(|&op| ssa.op(op).exists()).and_then(|op| ssa.op(op).source_offset());
+                return Err(match at {
+                    Some(offset) => {
+                        let (line, col) = line_col(src, offset);
+                        Failure::At { line, col, message: e.to_string() }
+                    }
+                    None => Failure::Plain(e.to_string()),
+                });
+            }
             report(pm.name(), t);
         }
         Ok::<(), Failure>(())
     })();
     ran?;
+    if let (Some(emit), Some(machine)) = (o.emit, o.machine) {
+        let t = std::time::Instant::now();
+        let out = emit_machine(emit, machine, dialects, ctx, exec, &mut ssa)?;
+        report("emit", t);
+        core::mem::forget(ssa);
+        return Ok(out);
+    }
     let t = std::time::Instant::now();
     let out = dialects.print(ctx, &ssa, o.generic, exec);
     report("print", t);
@@ -717,7 +811,32 @@ fn process(o: &Options, dialects: &Dialects, ctx: &Context, exec: &dyn Exec, src
     }
     // 进程随后就结束：不逐个释放 IR（同 LLVM 工具缺省的 -disable-free），省下几十毫秒
     core::mem::forget(ssa);
-    Ok(out)
+    Ok(out.into_bytes())
+}
+
+/// 管线跑完的 IR 写成机器码：顶层的 `builtin.module` 先拆平，再经 `ElfObject`（`.o`）或 `AsmText`（`.s`）写进内存
+fn emit_machine(emit: Emit, machine: Machine, dialects: &Dialects, ctx: &Context, exec: &dyn Exec, ssa: &mut SsaCfg<'_>) -> Result<Vec<u8>, Failure> {
+    flatten_modules(ssa);
+    let module = Module { dialects, ctx, ssa, body: ssa.top() };
+    let mut out = Memory::new();
+    let r = match emit {
+        Emit::Object => ElfObject::new(machine.writer(), &ObjectBuilder::new(), module).emit(&mut out, exec),
+        Emit::Asm => AsmText::new(module).emit(&mut out, exec),
+    };
+    r.map_err(|e| Failure::Plain(e.to_string()))?;
+    Ok(out.into_bytes())
+}
+
+/// 顶层的 `builtin.module` 拆掉，内容放到顶层（目标文件里没有 module 这一层）
+fn flatten_modules(ssa: &mut SsaCfg<'_>) {
+    let top = ssa.top();
+    let modules: Vec<OpId> = ssa.block(top).ops().filter(|&op| ssa.op(op).name() == "builtin.module").collect();
+    for m in modules {
+        if let Some(&body) = ssa.op(m).regions().first().and_then(|&r| ssa.region(r).blocks().first()) {
+            ssa.block_mut(body).splice(At::Before(m));
+        }
+        ssa.op_mut(m).erase();
+    }
 }
 
 /// 顶层不是恰好一个 `builtin.module` 时，把顶层的 op 都套进新建的 `builtin.module`（mlir-opt 的隐式 module），返回它
@@ -752,7 +871,7 @@ fn run(o: &Options) -> Result<(), String> {
         Some(path) => (path.to_string(), fs::read_to_string(path).map_err(|e| format!("读 {path} 失败：{e}"))?),
     };
     let t = std::time::Instant::now();
-    let dialects = registered();
+    let dialects = registered(o.machine);
     let mut ctx = Context::new();
     dialects.declare_traits(&mut ctx);
     if o.timing {
@@ -770,18 +889,18 @@ fn run(o: &Options) -> Result<(), String> {
         &multi
     };
 
-    let mut out = String::new();
+    let mut out: Vec<u8> = Vec::new();
     let mut failed = Vec::new();
     if o.split {
         let mut line0 = 0;
         let chunks: Vec<&str> = split_chunks(&src);
         for (i, chunk) in chunks.iter().enumerate() {
             if i > 0 {
-                out.push_str(SPLIT_MARKER);
-                out.push('\n');
+                out.extend_from_slice(SPLIT_MARKER.as_bytes());
+                out.push(b'\n');
             }
             match finish(o, &name, chunk, line0, process(o, &dialects, &ctx, exec, chunk)) {
-                Ok(s) => out.push_str(&s),
+                Ok(s) => out.extend_from_slice(&s),
                 Err(e) => failed.extend(e),
             }
             line0 += chunk.matches('\n').count() + 1;
@@ -795,7 +914,7 @@ fn run(o: &Options) -> Result<(), String> {
 
     let t = std::time::Instant::now();
     match o.output.as_deref() {
-        None | Some("-") => io::stdout().write_all(out.as_bytes()).map_err(|e| format!("写 stdout 失败：{e}"))?,
+        None | Some("-") => io::stdout().write_all(&out).map_err(|e| format!("写 stdout 失败：{e}"))?,
         Some(path) => fs::write(path, out).map_err(|e| format!("写 {path} 失败：{e}"))?,
     }
     if o.timing {
@@ -807,13 +926,13 @@ fn run(o: &Options) -> Result<(), String> {
 
 /// 一段的结果：不核对诊断时原样报错；`--verify-diagnostics` 时与段里的 `expected-*` 声明核对，
 /// 对上了就算成功（这一段不输出）
-fn finish(o: &Options, name: &str, src: &str, line0: usize, r: Result<String, Failure>) -> Result<String, Vec<String>> {
+fn finish(o: &Options, name: &str, src: &str, line0: usize, r: Result<Vec<u8>, Failure>) -> Result<Vec<u8>, Vec<String>> {
     if !o.verify {
         return r.map_err(|f| vec![f.text(name, line0)]);
     }
     let (out, diags) = match r {
         Ok(s) => (s, Vec::new()),
-        Err(Failure::At { line, message, .. }) => (String::new(), vec![diag::Diag { line, severity: diag::Severity::Error, message }]),
+        Err(Failure::At { line, message, .. }) => (Vec::new(), vec![diag::Diag { line, severity: diag::Severity::Error, message }]),
         // 没有位置的错误对不上任何声明
         Err(f @ Failure::Plain(_)) => return Err(vec![f.text(name, line0)]),
     };
@@ -850,7 +969,13 @@ fn main() -> ExitCode {
     let t_main = std::time::Instant::now();
     let m = command().get_matches_from(mlir_style_args(std::env::args_os()));
     let cli = Cli::from_arg_matches(&m).unwrap_or_else(|e| e.exit());
-    let o = Options::new(cli, &m);
+    let o = match Options::new(cli, &m) {
+        Ok(o) => o,
+        Err(e) => {
+            eprintln!("uno-opt: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
     if let Err(e) = o.passes.iter().try_for_each(|(n, opts)| pass_by_name(n, opts).map(drop)) {
         eprintln!("uno-opt: {e}");
         return ExitCode::FAILURE;
@@ -868,12 +993,23 @@ fn main() -> ExitCode {
     }
 }
 
-/// 已登记的全部方言：每个方言经 `dialect!` 取注册了全部 op 的版本
-fn registered() -> Dialects {
+/// 已登记的全部方言：每个方言经 `dialect!` 取注册了全部 op 的版本；给了目标机器时，它的指令方言按目标注册
+/// （RISC-V 只注册 `-march` 启用的扩展：压缩指令等由此而定）
+fn registered(machine: Option<Machine>) -> Dialects {
     let mut d = Dialects::new();
-    d.add(dialect!(Aarch64));
-    d.add(dialect!(Riscv));
-    d.add(dialect!(X86));
+    let ns = machine.map(Machine::ns);
+    if let Some(m) = machine {
+        m.add_dialect(&mut d);
+    }
+    if ns != Some("aarch64") {
+        d.add(dialect!(Aarch64));
+    }
+    if ns != Some("riscv") {
+        d.add(dialect!(Riscv));
+    }
+    if ns != Some("x86") {
+        d.add(dialect!(X86));
+    }
     d.add(dialect!(Affine));
     d.add(dialect!(Arith));
     d.add(dialect!(Bufferization));

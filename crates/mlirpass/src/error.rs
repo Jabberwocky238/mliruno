@@ -2,11 +2,14 @@
 
 use core::fmt;
 
-/// pass 失败：哪个 pass、为什么
+use mlircontext::OpId;
+
+/// pass 失败：哪个 pass、为什么，出错的 op（知道时；工具经它的源位置报行列）
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PassError {
     pass: String,
     message: String,
+    op: Option<OpId>,
 }
 
 impl PassError {
@@ -15,7 +18,19 @@ impl PassError {
         Self {
             pass: pass.into(),
             message: message.into(),
+            op: None,
         }
+    }
+
+    /// 错误出在 op `op` 上
+    pub fn at(mut self, op: OpId) -> Self {
+        self.op = Some(op);
+        self
+    }
+
+    /// 出错的 op
+    pub fn op(&self) -> Option<OpId> {
+        self.op
     }
 
     /// 失败的 pass 名

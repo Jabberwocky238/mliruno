@@ -697,7 +697,7 @@ impl Lowering {
             let name = ssa.op(o).name();
             let ns = name.split_once('.').map_or(name, |(ns, _)| ns);
             if self.sources.contains(&ns) {
-                return Err(PassError::new(pass, alloc::format!("`{name}` 没能转换")));
+                return Err(PassError::new(pass, alloc::format!("`{name}` 没能转换")).at(o));
             }
         }
         Ok(())

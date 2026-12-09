@@ -222,7 +222,7 @@ impl<'a> SsaCfg<'a> {
         op.set_attrs(attrs);
         op.set_loc(new.loc);
         op.set_kind(new.kind);
-        self.ops.put(id, OpNode { op, links: Links::default() });
+        self.ops.put(id, OpNode { op, links: Links::default(), pos: op_node::NO_POS });
         id
     }
 

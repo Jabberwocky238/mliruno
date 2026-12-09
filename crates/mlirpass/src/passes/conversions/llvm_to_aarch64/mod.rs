@@ -154,7 +154,7 @@ impl LlvmToAarch64 {
             }
         }
         if let Some(o) = Split::ops_within(ssa, f, &[]).into_iter().find(|&o| ssa.op(o).name().starts_with("llvm.")) {
-            return Err(PassError::new(pass, alloc::format!("`{}` 没能转换", ssa.op(o).name())));
+            return Err(PassError::new(pass, alloc::format!("`{}` 没能转换", ssa.op(o).name())).at(o));
         }
         Ok(())
     }

@@ -35,7 +35,7 @@ impl Pass for SymbolDce {
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
         let ctx = cx.ctx();
         if !ctx.has_trait(ssa.op(op).data(), Traits::SYMBOL_TABLE) {
-            return Err(PassError::new(self.name(), format!("{} 不是符号表，不能跑 symbol-dce", ssa.op(op).data().name())));
+            return Err(PassError::new(self.name(), format!("{} 不是符号表，不能跑 symbol-dce", ssa.op(op).data().name())).at(op));
         }
         let mut dce = Dce { ctx, symbols: Table::symbols(), tables: SymbolTables::new() };
         // 顶层的符号表对外不可见；自己是符号且在别的 op 里时看它是不是 private

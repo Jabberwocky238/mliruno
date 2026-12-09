@@ -86,7 +86,7 @@ impl PassManager {
             if let Some(a) = p.anchor()
                 && &**ssa.op(op).data().name() != a
             {
-                return Err(PassError::new(p.name(), format!("只能跑在 {a} 上，当前 op 是 {}", ssa.op(op).data().name())));
+                return Err(PassError::new(p.name(), format!("只能跑在 {a} 上，当前 op 是 {}", ssa.op(op).data().name())).at(op));
             }
             p.run(cx, ssa, op, exec)?;
         }
@@ -208,7 +208,7 @@ fn lend_all<'a>(pass: &dyn Pass, ssa: &mut SsaCfg<'a>, ops: &[OpId]) -> Result<L
             Ok(child) => lent.push((op, child)),
             Err(e) => {
                 give_back(ssa, lent);
-                return Err(PassError::new(pass.name(), format!("{} 不能并行处理：{e}", ssa.op(op).data().name())));
+                return Err(PassError::new(pass.name(), format!("{} 不能并行处理：{e}", ssa.op(op).data().name())).at(op));
             }
         }
     }

@@ -810,6 +810,8 @@ impl<'s, 'a> Cursor<'s, 'a> {
 
     /// 一个 op（建在 SsaCfg 中、不在任何 block 里），结果按书写的名字定义
     fn op(&mut self, ctx: &Context, ssa: &mut SsaCfg<'a>) -> R<OpId> {
+        // 同 MLIR：op 的位置是它的起点（含结果名）
+        let start = self.pos;
         let mut results = SmallVec::<[(Str<'a>, u32); 2]>::new();
         if self.at(b'%') {
             loop {
@@ -829,6 +831,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
         }
         let named: u32 = results.iter().map(|r| r.1).sum();
         let id = if self.at(b'"') { self.generic(ctx, ssa)? } else { self.custom(ctx, ssa, named as usize)? };
+        ssa.op_mut(id).set_source_offset(start);
         let n = ssa.op(id).results().len();
         if named != 0 && named as usize != n {
             return self.err(format!("`{}`: {named} result names, {n} results", ssa.op(id).name()));

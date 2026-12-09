@@ -181,6 +181,13 @@ impl<'s, 'a> OpRef<&'s SsaCfg<'a>> {
         self.ssa.node(op).op.loc()
     }
 
+    /// 读入时 op 在源文本里的起点（字节偏移，同 [`crate::ParseError::offset`]）；不是读入的 op 为 `None`
+    #[inline]
+    pub fn source_offset(self) -> Option<usize> {
+        let pos = self.ssa.node(self.id).pos;
+        (pos != super::op_node::NO_POS).then_some(pos as usize)
+    }
+
     /// The block `op` is in
     #[inline]
     pub fn parent_block(self) -> Option<BlockId> {
@@ -345,6 +352,13 @@ impl<'s, 'a> OpRef<&'s mut SsaCfg<'a>> {
     pub fn set_loc(&mut self, loc: Option<Str<'a>>) {
         let op = self.id;
         self.ssa.node_mut(op).op.set_loc(loc);
+    }
+
+    /// 记下读入时 op 在源文本里的起点（字节偏移；放不进 `u32` 的不记）
+    #[inline]
+    pub(crate) fn set_source_offset(&mut self, offset: usize) {
+        let op = self.id;
+        self.ssa.node_mut(op).pos = u32::try_from(offset).ok().filter(|&p| p != super::op_node::NO_POS).unwrap_or(super::op_node::NO_POS);
     }
 
     /// Sets operand `i` of `op` to `v`

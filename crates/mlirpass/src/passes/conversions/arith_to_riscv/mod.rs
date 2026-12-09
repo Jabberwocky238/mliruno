@@ -142,7 +142,7 @@ impl ArithToRiscv {
             o.is::<arith::Constant>() || o.is::<index::ConstantOp>() || o.is::<index::BoolConstantOp>()
         });
         if let Some(o) = Split::ops_within(ssa, f, &[]).into_iter().find(|&o| is_source(ssa.op(o).name())) {
-            return Err(PassError::new(pass, alloc::format!("`{}` 没能转换", ssa.op(o).name())));
+            return Err(PassError::new(pass, alloc::format!("`{}` 没能转换", ssa.op(o).name())).at(o));
         }
         Ok(())
     }
