@@ -1058,7 +1058,11 @@ moremath（`crates/moremath`，0.2.4）：bf16 / f16 / tf32 / u1 / u4 / i4 等�
 
 ### 12.9 测试与回归
 
-- 现状：派出的任务都只要求 `cargo check`，原来负责跑测试的会话已不在，**没有人做回归**。
+- 现状：由 jw238-b4（f2）负责。2026-12-09 首轮基线（HEAD 约 b83e53709，含同事未提交的工作区）：
+  - `cargo test --release` 逐个 crate：moremath 6、mlirformat 1283、mlirpass 460、mlirtarget 40，全过；mlirformat 的测试构建峰值约 32G（与别的构建并发时到过 48G）。
+  - `run-riscv.sh` / `run-aarch64.sh` 各 10/10（sroa + instcombine 接入后）；`link-check.sh` 18/18；`upstream_run.py` 153 / 660。
+  - riscvc 对拍（删 ulang 前的 parity.py，经 ulang）：ilp32d O0 / O2 各 175/178。
+  - 看门狗：`guard.py <上限GB> <时限秒> -- 命令`，按 top 的 MEM（含压缩内存）累计进程组，超限整组杀掉。
 - 目标：一个会话专门负责：`cargo test --release`（一次一个目标、后台、自己的 `CARGO_TARGET_DIR`、看门狗防内存失控）、
   riscvc 对拍（`scripts/riscv32/parity.py`）、`run-riscv.sh` / `run-aarch64.sh`、`scripts/link-check.sh`、`upstream_run.py`、bench。
   每批合入后跑；退了就定位到提交，通知作者并写进 12.8。
