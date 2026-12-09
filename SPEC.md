@@ -960,7 +960,7 @@ moremath（`crates/moremath`，0.2.4）：bf16 / f16 / tf32 / u1 / u4 / i4 等�
 
 - 对照手段：`scripts/fixtures/upstream_run.py --opt <uno-opt>`（简易 lit，把 RUN 行里的 mlir-opt 换成 uno-opt，用 FileCheck 判定）；
   基准为本地 mlir-opt 能过的文件（本地没编 test-* pass），约 660 个。
-- 现状：2026-12-07 记录为 **152 / ~660**。
+- 现状：2026-12-07 记录为 152 / 660；2026-12-09 重跑基线仍为 152，补 `buffer-deallocation-simplification`（`BufferOrigin` 来源分析）后为 **153 / 660**。
 - 已知卡点：12.1 的源位置（所有 `-verify-diagnostics` 测试）；带未注册 op（test 方言）的整个文件；缺 pass——
   affine 的 fusion / tiling-validity / dma-generate / pipeline-data-transfer / parallelize / simplify-structures（需要 Presburger：
   IntegerRelation / Simplex / FM，mliruno 没有）、bufferize 的 ownership-based-buffer-deallocation / buffer-deallocation-simplification、

@@ -9,6 +9,7 @@ mod arith;
 mod bounds;
 mod bufferization;
 mod cf;
+mod dealloc_simplify;
 mod complex;
 mod index;
 mod linalg;
@@ -47,6 +48,7 @@ use mlirformat::{At, Dialects, Mapping, SsaCfg};
 
 use crate::Behaviors;
 
+pub(crate) use dealloc_simplify::BufferOrigin;
 pub(crate) use vector::combine as vector_combine;
 
 /// 一条改写规则：根是 `Root` 类型的 op
@@ -449,6 +451,12 @@ impl RuleTable {
         tensor_pad::register(&mut t);
         vector::register(&mut t);
         t
+    }
+
+    /// 再登记 `bufferization.dealloc` 的规范化规则（MLIR `populateDeallocOpCanonicalizationPatterns`）
+    pub(crate) fn dealloc_canonicalization(&mut self) -> &mut Self {
+        bufferization::register_dealloc(self);
+        self
     }
 
     /// 再登记 vector 方言的向量到向量规范化规则（MLIR `populateVectorToVectorCanonicalizationPatterns`）

@@ -30,6 +30,11 @@ pub(super) fn register(t: &mut RuleTable) {
     t.add(LoadOfToBuffer);
     t.add(ToBufferOfCast);
     t.add(ToBufferToTensorFolding);
+    register_dealloc(t);
+}
+
+/// `dealloc` 的规范化规则（上游 `populateDeallocOpCanonicalizationPatterns`）
+pub(super) fn register_dealloc(t: &mut RuleTable) {
     t.add(DeallocRemoveDuplicateDeallocMemrefs);
     t.add(DeallocRemoveDuplicateRetainedMemrefs);
     t.add(EraseEmptyDealloc);
@@ -39,13 +44,13 @@ pub(super) fn register(t: &mut RuleTable) {
 }
 
 /// 副作用的查询
-struct Effects<'r, 's, 'a> {
-    rw: &'r Rewriter<'s, 'a>,
+pub(super) struct Effects<'r, 's, 'a> {
+    pub(super) rw: &'r Rewriter<'s, 'a>,
 }
 
 impl Effects<'_, '_, '_> {
     /// `op` 在 `v` 上有 `kind` 副作用（副作用未知时为假，同上游 `hasEffect`）
-    fn has(&self, op: OpId, kind: EffectKind, v: ValueId) -> bool {
+    pub(super) fn has(&self, op: OpId, kind: EffectKind, v: ValueId) -> bool {
         let rw = self.rw;
         rw.behaviors().effects().of(rw.ctx(), rw.ssa(), op).is_some_and(|es| es.iter().any(|e| e.kind == kind && e.on == Some(v)))
     }
@@ -72,8 +77,8 @@ impl Effects<'_, '_, '_> {
         Some(found)
     }
 
-    /// 视图之下的值（上游沿 `ViewLikeOpInterface` 的 `getViewSource` 往上找）
-    fn view_base(&self, mut v: ValueId) -> ValueId {
+    /// 视图 op（上游 `ViewLikeOpInterface`：源是第 0 个操作数、视图是第 0 个结果）
+    pub(super) fn is_view(name: &str) -> bool {
         const VIEWS: [&str; 10] = [
             "memref.assume_alignment",
             "memref.cast",
@@ -86,9 +91,14 @@ impl Effects<'_, '_, '_> {
             "memref.subview",
             "memref.view",
         ];
+        VIEWS.contains(&name)
+    }
+
+    /// 视图之下的值（上游沿 `ViewLikeOpInterface` 的 `getViewSource` 往上找）
+    pub(super) fn view_base(&self, mut v: ValueId) -> ValueId {
         let ssa = self.rw.ssa();
         while let Some(d) = ssa.value(v).defining_op() {
-            if !VIEWS.contains(&ssa.op(d).name()) || ssa.op(d).result(0) != v {
+            if !Self::is_view(ssa.op(d).name()) || ssa.op(d).result(0) != v {
                 break;
             }
             v = ssa.op(d).operand(0);
@@ -98,10 +108,10 @@ impl Effects<'_, '_, '_> {
 }
 
 /// `dealloc` 的要释放与条件换成 `memrefs` / `conditions`；没有变化时为假（上游 `updateDeallocIfChanged`）
-struct DeallocUpdate;
+pub(super) struct DeallocUpdate;
 
 impl DeallocUpdate {
-    fn apply(rw: &mut Rewriter<'_, '_>, op: OpId, d: &bufferization::DeallocOp, memrefs: Vec<ValueId>, conditions: Vec<ValueId>) -> bool {
+    pub(super) fn apply(rw: &mut Rewriter<'_, '_>, op: OpId, d: &bufferization::DeallocOp, memrefs: Vec<ValueId>, conditions: Vec<ValueId>) -> bool {
         if d.memrefs == memrefs && d.conditions == conditions {
             return false;
         }
@@ -110,13 +120,13 @@ impl DeallocUpdate {
     }
 
     /// 新建保留值为 `retained` 的 `dealloc`，返回它的结果
-    fn create(rw: &mut Rewriter<'_, '_>, memrefs: Vec<ValueId>, conditions: Vec<ValueId>, retained: Vec<ValueId>, before: OpId) -> Vec<ValueId> {
+    pub(super) fn create(rw: &mut Rewriter<'_, '_>, memrefs: Vec<ValueId>, conditions: Vec<ValueId>, retained: Vec<ValueId>, before: OpId) -> Vec<ValueId> {
         let updated_conditions = alloc::vec![Type::I1; retained.len()];
         let n = rw.create(&bufferization::DeallocOp { memrefs, conditions, retained, updated_conditions, ..Default::default() }, before);
         rw.ssa().op(n).results().to_vec()
     }
 
-    fn constant_bool(rw: &mut Rewriter<'_, '_>, b: bool, before: OpId) -> ValueId {
+    pub(super) fn constant_bool(rw: &mut Rewriter<'_, '_>, b: bool, before: OpId) -> ValueId {
         rw.create_value(&arith::Constant { value: mlircontext::Attribute::Bool(b), result: Type::I1, ..Default::default() }, before)
     }
 }
