@@ -890,8 +890,8 @@ moremath（`crates/moremath`，0.2.4）：bf16 / f16 / tf32 / u1 / u4 / i4 等�
 - 后果：pass 报错无法定位到源码；上游所有 `-verify-diagnostics` 类测试（各 `*-invalid.mlir` 等）都过不了
   （SCF/one-shot-bufferize-invalid 曾是假通过）。
 - 目标：解析时为每个 op 记下源位置（文件、行、列，与显式 `loc(..)` 并存）；pass 报错指向出错的 op 并带上它的位置；
-  uno-opt 支持 `-verify-diagnostics` 的比对。位置的存放方式（`SsaCfg` 里另开一列还是并进 `loc`）、对解析速度与内存的影响，
-  动手前和用户定；产物速度与解析速度不能退（bench）。
+  uno-opt 支持 `-verify-diagnostics` 的比对。位置的存放方式（`SsaCfg` 里另开一列还是并进 `loc`）由负责人定，定了写进本节；对解析速度与内存的影响量出来写进本节；
+  负责 jw238-be（用户 2026-12-09 排出，见 12.8）；产物速度与解析速度不能退（bench）。
 
 ### 12.2 上游 fixture 通过率
 
@@ -955,4 +955,5 @@ moremath（`crates/moremath`，0.2.4）：bf16 / f16 / tf32 / u1 / u4 / i4 等�
 | `exts/rustc_codegen_mliruno` 自己跑流水线、经 `ElfObject` + `OsFile` 出 `.o`；`run-riscv.sh` / `run-aarch64.sh` 改用它 | jw238-b4 | 待核心 |
 | JIT：`mlirtarget/src/jit/`（8.5，经 `Memory` 输出器），对应 mlir-runner 的工具与 runtime 函数 | jw238-2a | 待核心；排在 uno-ld 之后 |
 | 12.3 中端优化：SROA → instcombine → GVN → 循环 → 向量化，接进 -O1 / -O2 | jw238-85 | 进行中；2a / be / b4 都提交后先插队做删 ulang |
+| 12.1 op 源位置：解析时记位置、`PassError` 指向 op 带位置、uno-opt `-verify-diagnostics` | jw238-be | 进行中（与 Target 那项穿插，核心到了先做 Target） |
 | `scripts/riscv32/parity.py` / `run.sh` 改用 uno-opt + uno-ld，对拍数字不退；最后删 `ulang.rs` 与 `Cargo.toml` 的 `[[bin]]` | jw238-85 | 待上面三项 |
