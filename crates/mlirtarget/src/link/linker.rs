@@ -264,7 +264,7 @@ struct Image {
     /// 全局符号所在的输出节（`None` 为绝对）、类型、大小
     symbol_info: HashMap<String, (Option<usize>, u8, u64)>,
     got: Option<(usize, HashMap<GotKey, usize>)>,
-    /// 各 `PT_LOAD`
+    /// 程序头（含 `PT_GNU_STACK`），按输出次序
     segments: Vec<Seg>,
     headers: u64,
     /// 脚本里的数据项（`LONG` 等）：（输出节, 偏移, 字节）
@@ -327,15 +327,35 @@ fn eh_records(bytes: &[u8]) -> Option<(Vec<EhRecord>, Vec<u64>)> {
     Some((out, ends))
 }
 
-/// 一个 `PT_LOAD`
+/// 一个程序头
 #[derive(Debug, Clone, Copy)]
 struct Seg {
+    /// `p_type`
+    kind: u32,
     off: u64,
     addr: u64,
+    /// 装载地址 `p_paddr`
+    paddr: u64,
     filesz: u64,
     memsz: u64,
     /// `PF_R` 4 / `PF_W` 2 / `PF_X` 1
     flags: u32,
+    align: u64,
+}
+
+const PT_LOAD: u32 = 1;
+const PT_GNU_STACK: u32 = 0x6474_E551;
+
+impl Seg {
+    /// `PT_LOAD`：装载地址与地址相同
+    fn load(off: u64, addr: u64, filesz: u64, memsz: u64, flags: u32, page: u64) -> Self {
+        Self { kind: PT_LOAD, off, addr, paddr: addr, filesz, memsz, flags, align: page }
+    }
+
+    /// `PT_GNU_STACK`：栈不可执行
+    fn stack() -> Self {
+        Self { kind: PT_GNU_STACK, off: 0, addr: 0, paddr: 0, filesz: 0, memsz: 0, flags: 6, align: 16 }
+    }
 }
 
 /// 链接器补的符号的取值依据
@@ -532,7 +552,8 @@ impl<'l> Session<'l> {
         let segments = segments
             .iter()
             .enumerate()
-            .filter_map(|(seg, s)| s.map(|(off, addr, end_off, end_addr)| Seg { off, addr, filesz: end_off - off, memsz: end_addr - addr, flags: [4, 5, 6][seg] }))
+            .filter_map(|(seg, s)| s.map(|(off, addr, end_off, end_addr)| Seg::load(off, addr, end_off - off, end_addr - addr, [4, 5, 6][seg], page)))
+            .chain([Seg::stack()])
             .collect();
         let commons = commons.into_iter().map(|(n, (o, at, _))| (n, (o, at))).collect();
         self.finish(Image { outs, place, symbols: HashMap::new(), symbol_info: HashMap::new(), got, segments, headers, fills: placer.patches, merged: placer.merged }, &commons, &bounds, HashMap::new())
@@ -994,11 +1015,7 @@ impl<'l> Session<'l> {
         }
 
         // 文件头与程序头
-        let mut phdrs: Vec<(u32, u32, u64, u64, u64, u64, u64)> = Vec::new();
-        for s in &img.segments {
-            phdrs.push((1, s.flags, s.off, s.addr, s.filesz, s.memsz, a.page_size()));
-        }
-        phdrs.push((0x6474_E551, 6, 0, 0, 0, 0, 16)); // PT_GNU_STACK：栈不可执行
+        let phdrs = &img.segments;
         let mut h = vec![0x7F, b'E', b'L', b'F', if c64 { 2 } else { 1 }, 1, 1, a.os_abi()];
         h.resize(16, 0);
         le(&mut h, 2, 2); // ET_EXEC
@@ -1014,20 +1031,19 @@ impl<'l> Session<'l> {
         le(&mut h, if c64 { 64 } else { 40 }, 2);
         le(&mut h, shdrs.len() as u64, 2);
         le(&mut h, shdrs.len() as u64 - 1, 2);
-        for p in &phdrs {
+        for p in phdrs {
+            le(&mut h, u64::from(p.kind), 4);
             if c64 {
-                le(&mut h, u64::from(p.0), 4);
-                le(&mut h, u64::from(p.1), 4);
-                for v in [p.2, p.3, p.3, p.4, p.5, p.6] {
+                le(&mut h, u64::from(p.flags), 4);
+                for v in [p.off, p.addr, p.paddr, p.filesz, p.memsz, p.align] {
                     le(&mut h, v, 8);
                 }
             } else {
-                le(&mut h, u64::from(p.0), 4);
-                for v in [p.2, p.3, p.3, p.4, p.5] {
+                for v in [p.off, p.addr, p.paddr, p.filesz, p.memsz] {
                     le(&mut h, v, 4);
                 }
-                le(&mut h, u64::from(p.1), 4);
-                le(&mut h, p.6, 4);
+                le(&mut h, u64::from(p.flags), 4);
+                le(&mut h, p.align, 4);
             }
         }
         debug_assert_eq!(h.len() as u64, img.headers);

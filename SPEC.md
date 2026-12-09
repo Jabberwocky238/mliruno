@@ -636,7 +636,7 @@ mlirtarget 负责**输出**：通过 trait 和目标约束条件，把 IR 输出
 - 链接脚本（`Linker::script`，ulang `-T`；GNU ld / lld 的子集，自 riscvc 移植）：`ENTRY`、`SECTIONS` 里的输出节（地址、`ALIGN`、`(NOLOAD)`、
   `AT` 只算 `LOADADDR`）、输入描述（文件 / 节通配、`KEEP`、`*(COMMON)`）、`/DISCARD/`、`.` 与符号赋值（含复合赋值）、`PROVIDE`、
   `BYTE`–`QUAD`、`ADDR` / `SIZEOF` / `ALIGNOF` / `DEFINED` / `MAX` / `MIN`。孤儿节同 lld 的 `findOrphanPos` 插位；`PT_LOAD` 按地址顺序、
-  权限一变（或不占文件的节后又有占的）另起一段，文件头不进段。不支持 `MEMORY`、`PHDRS`。`scripts/riscv32/run.sh` 的 `lds_` 变体与
+  权限一变（或不占文件的节后又有占的、区域 / 装载区域不同、节有 `AT(…)`）另起一段，文件头不进段。`MEMORY`（属性、`> 区域`、`AT> 区域`、`ORIGIN` / `LENGTH`、`REGION_ALIAS`、放不下报错）与 `PHDRS`（`FILEHDR` / `PHDRS` / `AT` / `FLAGS`、`:段` 沿用）同 lld 的 `findMemoryRegion` / `assignOffsets` / `createPhdrs`，有它们时孤儿一律放在锚后面（lld 的 mustAfter）。`scripts/riscv32/run.sh` 的 `lds_` 变体与
   ld.lld `--no-relax` 比对布局。与 ld.lld 还差：链接松弛、静态库成员的拉取次序（影响孤儿节先后）。
 - `LinkArch`：页大小、缺省装载地址、哪些重定位用 GOT、REL 的隐式 addend、配对的高 / 低位部分（RISC-V `pcrel_hi20` / `pcrel_lo12`），以及
   `apply`（算值、查范围、填进指令 / 数据）。已覆盖 musl 静态链接用到的全部类型（aarch64 含 GOT 与 MOVW，x86-64 含 GOTPCREL，
@@ -993,7 +993,7 @@ moremath（`crates/moremath`，0.2.4）：bf16 / f16 / tf32 / u1 / u4 / i4 等�
   - 没有 PIE（`ET_DYN` 可执行文件）、动态链接（`PT_INTERP`、`.dynamic`、PLT / GOT 的动态重定位）、共享库（`-shared` 输出与读入 `.so`）。
   - 没有 TLS（`PT_TLS`、`.tdata` / `.tbss`、各架构的 TLS 重定位与 TLS 松弛）。
   - 没有链接松弛（RISC-V `R_RISCV_RELAX`、x86 GOTPCRELX、aarch64 的 ADRP 松弛等；与 ld.lld 的布局对比目前只能用 `--no-relax`）。
-  - 链接脚本不支持 `MEMORY`、`PHDRS`。
+  - ~~链接脚本不支持 `MEMORY`、`PHDRS`~~：已做（jw238-2a），riscv64 上 MEMORY（ROM/RAM + `AT>`）、PHDRS（FILEHDR）、MEMORY 下的孤儿三种脚本与 ld.lld `--no-relax` 的节与程序头逐项相同；仍差 `SIZEOF_HEADERS`、没有 PHDRS 时文件头不进段（lld 在第一个节下面的页里有空时放进去）。
 
 ### 12.5 O0 寄存器分配
 

@@ -5,15 +5,21 @@
 //!    `.bss`。脚本里没放进任何东西的输出节：只有 `PROVIDE` 的丢掉，否则继承前一个非空节的可写与否。
 //! 2. 孤儿同 lld 的 `findOrphanPos` 插位：按 `getSectionRank` 找最相近的输出节，放在它后面（或前面）。
 //! 3. 按命令序列走一遍 `.` 定地址（输出节与赋值交错）；文件偏移与地址对页大小同余。
-//! 4. `PT_LOAD`：按地址顺序，权限一变、或不占文件字节的节后面又有占的、或地址往回走就另起一段；0 字节的节不起段。
-//!    文件头与程序头不进任何段。
+//!    `MEMORY` 同 lld：输出节的区域取 `> 区域`，否则（有区域时）孤儿接着前一个节的区域、其余取第一个属性相容的区域；
+//!    没给地址的节从区域的当前位置开始，放完区域往前推；装载地址取 `AT(…)`、`AT> 区域`，否则同区域里沿用前一个节的
+//!    装载偏移（lld 的 `assignOffsets`）。放不下报错。
+//! 4. 段：没有 `PHDRS` 时按地址顺序，权限一变、或不占文件字节的节后面又有占的、或地址往回走、或区域 / 装载区域不同、
+//!    或节有 `AT(…)` 就另起一个 `PT_LOAD`；0 字节的节不起段；文件头与程序头不进任何段。
+//!    有 `PHDRS` 时只输出脚本里的段（同 lld 的 `createPhdrs`）：节放进 `:段` 列出的段，没列的沿用前一个节的；
+//!    `FILEHDR` / `PHDRS` 把文件头与程序头放在第一个节下面的页里；文件偏移同 lld 的 `computeFileOffset`。
+//!    `p_paddr` 是段里第一个节的装载地址（或段的 `AT(…)`）。
 //!
-//! 不支持：`MEMORY` 区域、按 `AT` 分开装载地址（只算 `LOADADDR`）、脚本表达式引用输入文件里的符号。
+//! 不支持：脚本表达式引用输入文件里的符号、`SIZEOF_HEADERS`。
 
 use std::collections::{HashMap, HashSet};
 
-use super::super::script::{Assign, Cmd, Item, LExpr, Of, OutSec as ScriptSec, Script, glob};
-use super::{Bounds, Def, Image, OutSec, Placer, SHF_EXECINSTR, SHF_WRITE, SHT_PROGBITS, Seg, Session, out_name};
+use super::super::script::{Assign, Cmd, Item, LExpr, Of, OutSec as ScriptSec, Region, Script, glob};
+use super::{Bounds, Def, Image, OutSec, PT_LOAD, Placer, SHF_EXECINSTR, SHF_WRITE, SHT_PROGBITS, Seg, Session, out_name};
 use crate::TargetError;
 use crate::elf::{SHF_ALLOC, SHF_TLS, SHT_NOBITS};
 
@@ -50,11 +56,19 @@ struct Extra {
     /// 有输入节放进来
     inputs: bool,
     lma: u64,
+    /// `MEMORY` 区域：地址所在、装载地址所在（下标）
+    mem: Option<usize>,
+    lma_region: Option<usize>,
+    /// 放进 `PHDRS` 的哪些段（下标）
+    phdrs: Vec<usize>,
 }
 
 /// 布局过程中的状态
 struct Lay<'s, 'l> {
     s: &'s Session<'l>,
+    script: &'s Script,
+    /// 各 `MEMORY` 区域的（起点, 长度, 当前位置）
+    regions: Vec<(u64, u64, u64)>,
     outs: Vec<OutSec>,
     extra: Vec<Extra>,
     slots: Vec<Slot>,
@@ -63,7 +77,7 @@ struct Lay<'s, 'l> {
 impl Session<'_> {
     /// 按链接脚本 `script` 定地址
     pub(super) fn layout_script(&self, script: &Script) -> Result<Image, TargetError> {
-        let mut l = Lay { s: self, outs: Vec::new(), extra: Vec::new(), slots: Vec::new() };
+        let mut l = Lay { s: self, script, regions: Vec::new(), outs: Vec::new(), extra: Vec::new(), slots: Vec::new() };
         let has_sections = script.cmds.iter().any(|c| matches!(c, Cmd::Section(_)));
         let mut taken: HashSet<(usize, usize)> = HashSet::new();
         let mut commons_taken = false;
@@ -153,13 +167,15 @@ impl Session<'_> {
             }
         }
         l.insert_orphans(first_orphan);
+        l.assign_regions()?;
+        l.assign_phdrs()?;
         // 定地址
         let mut place = HashMap::new();
         let mut commons = HashMap::new();
         let mut fills = Vec::new();
         let mut placer = Placer::default();
         let script_syms = l.addresses(&mut place, &mut commons, &mut fills, &mut placer)?;
-        let (segments, headers) = l.segments()?;
+        let (segments, headers) = if script.phdrs.is_empty() { l.segments()? } else { l.script_segments(&script_syms)? };
         let alloc: Vec<&OutSec> = l.outs.iter().filter(|o| o.flags & SHF_ALLOC != 0).collect();
         let lo = alloc.iter().map(|o| o.addr).min().unwrap_or(0);
         let end_of = |o: &&OutSec| o.addr + o.size;
@@ -190,7 +206,7 @@ impl Session<'_> {
 impl Lay<'_, '_> {
     fn new_out(&mut self, name: &str, script: Option<ScriptSec>) -> usize {
         self.outs.push(OutSec::new(name, SHT_NOBITS, 0));
-        self.extra.push(Extra { pieces: Vec::new(), script, rank: 0, inputs: false, lma: 0 });
+        self.extra.push(Extra { pieces: Vec::new(), script, rank: 0, inputs: false, lma: 0, mem: None, lma_region: None, phdrs: Vec::new() });
         self.outs.len() - 1
     }
 
@@ -275,7 +291,8 @@ impl Lay<'_, '_> {
         }
     }
 
-    /// lld 的 `findOrphanPos`：找 rank 最接近（异或后前导零最多）的锚，rank 不小于锚就往后挪过同样接近的，否则放在锚前
+    /// lld 的 `findOrphanPos`：找 rank 最接近（异或后前导零最多）的锚，rank 不小于锚（或有 PHDRS / MEMORY）就往后挪过同样接近的，
+    /// 否则放在锚前
     fn orphan_pos(&self, begin: usize, orphan: usize) -> usize {
         let rank_o = self.extra[orphan].rank;
         let e = self.slots.len();
@@ -302,7 +319,9 @@ impl Lay<'_, '_> {
             return e;
         }
         let Slot::Out(anchor) = self.slots[i] else { return e };
-        if self.extra[anchor].rank <= rank_o {
+        // 有 PHDRS 或 MEMORY 时一律放在锚后面（lld 的 mustAfter：不改前一个段的权限、接着锚的区域）
+        let must_after = !self.script.phdrs.is_empty() || !self.script.regions.is_empty();
+        if self.extra[anchor].rank <= rank_o || must_after {
             i += 1;
             let mut j = i;
             while j < e {
@@ -328,6 +347,78 @@ impl Lay<'_, '_> {
         i
     }
 
+    /// 命令序列里的输出节，按次序
+    fn out_order(&self) -> Vec<usize> {
+        self.slots.iter().filter_map(|x| if let Slot::Out(o) = x { Some(*o) } else { None }).collect()
+    }
+
+    /// 各输出节的 `MEMORY` 区域（lld 的 `adjustSectionsAfterSorting` + `findMemoryRegion`）
+    fn assign_regions(&mut self) -> Result<(), TargetError> {
+        let sc = self.script;
+        let find = |n: &str| sc.region(n).ok_or_else(|| TargetError::new(format!("链接脚本：没有声明 MEMORY 区域 `{n}`")));
+        let mut hint = None;
+        for o in self.out_order() {
+            let sec = self.extra[o].script.clone();
+            if let Some(n) = sec.as_ref().and_then(|x| x.lma_region.as_deref()) {
+                self.extra[o].lma_region = Some(find(n)?);
+            }
+            let flags = self.outs[o].flags;
+            let (mem, next) = if flags & SHF_ALLOC == 0 {
+                (None, None)
+            } else if let Some(n) = sec.as_ref().and_then(|x| x.region.as_deref()) {
+                let m = find(n)?;
+                (Some(m), Some(m))
+            } else if sc.regions.is_empty() {
+                (None, None)
+            } else if sec.is_none() && hint.is_some() {
+                (hint, hint)
+            } else if let Some(m) = sc.regions.iter().position(|r: &Region| r.compatible(flags)) {
+                (Some(m), None)
+            } else {
+                return Err(TargetError::new(format!("链接脚本：输出节 {} 没有可放的 MEMORY 区域", self.outs[o].name)));
+            };
+            self.extra[o].mem = mem;
+            hint = next;
+        }
+        Ok(())
+    }
+
+    /// 各输出节放进 `PHDRS` 的哪些段：没列的沿用前一个节的（只给分配地址的节），开头缺省为第一个 `PT_LOAD`
+    /// （lld 的 `maybePropagatePhdrs`）
+    fn assign_phdrs(&mut self) -> Result<(), TargetError> {
+        let sc = self.script;
+        if sc.phdrs.is_empty() {
+            if let Some(sec) = self.extra.iter().filter_map(|e| e.script.as_ref()).find(|x| !x.phdrs.is_empty()) {
+                return Err(TargetError::new(format!("链接脚本：输出节 {} 用了 `:{}`，但没有 PHDRS", sec.name, sec.phdrs[0])));
+            }
+            return Ok(());
+        }
+        let mut def: Vec<usize> = sc.phdrs.iter().position(|p| p.kind == PT_LOAD).into_iter().collect();
+        for o in self.out_order() {
+            let names = self.extra[o].script.as_ref().map(|x| x.phdrs.clone()).unwrap_or_default();
+            if names.is_empty() {
+                if self.outs[o].flags & SHF_ALLOC != 0 {
+                    self.extra[o].phdrs = def.clone();
+                }
+                continue;
+            }
+            let ids = names
+                .iter()
+                .map(|n| sc.phdrs.iter().position(|p| p.name == *n).ok_or_else(|| TargetError::new(format!("链接脚本：输出节 {} 的段 `:{n}` 没在 PHDRS 里声明", self.outs[o].name))))
+                .collect::<Result<Vec<_>, _>>()?;
+            self.extra[o].phdrs = ids.clone();
+            def = ids;
+        }
+        Ok(())
+    }
+
+    /// 区域 `m` 往前推 `n` 字节
+    fn expand(&mut self, m: Option<usize>, n: u64) {
+        if let Some(m) = m {
+            self.regions[m].2 += n;
+        }
+    }
+
     /// 按命令序列走一遍 `.`：各输出节的地址与大小、输入节与 COMMON 的位置、数据项；返回脚本赋值定义的符号
     fn addresses(&mut self, place: &mut HashMap<(usize, usize), (usize, u64)>, commons: &mut HashMap<String, (usize, u64)>, fills: &mut Vec<(usize, u64, Vec<u8>)>, placer: &mut Placer) -> Result<HashMap<String, u64>, TargetError> {
         let s = self.s;
@@ -335,6 +426,14 @@ impl Lay<'_, '_> {
         let mut syms: HashMap<String, u64> = HashMap::new();
         let mut lma_offset = 0i64;
         let mut datas = Vec::new();
+        // 区域的起点与长度在开头算好（只能用常量与前面的区域）
+        for r in &self.script.regions {
+            let origin = self.eval(&r.origin, 0, &syms)?;
+            let length = self.eval(&r.length, 0, &syms)?;
+            self.regions.push((origin, length, origin));
+        }
+        // 前一个节的区域、装载区域（lld 的 AddressState）
+        let (mut cur_mem, mut cur_lma): (Option<usize>, Option<usize>) = (None, None);
         for slot in self.slots.clone() {
             let o = match slot {
                 Slot::Assign(a) => {
@@ -349,12 +448,46 @@ impl Lay<'_, '_> {
             if let Some(a) = sec.as_ref().and_then(|x| x.align.as_ref()) {
                 align = align.max(self.eval(a, dot, &syms)?);
             }
-            let start = match sec.as_ref().and_then(|x| x.addr.as_ref()) {
-                Some(e) => self.eval(e, dot, &syms)?,
-                None => dot.next_multiple_of(align.max(1)),
+            let (mem, lma_region) = (self.extra[o].mem, self.extra[o].lma_region);
+            let same_mem = cur_mem == mem;
+            let prev_lma_default = cur_lma.is_none();
+            (cur_mem, cur_lma) = (mem, lma_region);
+            let addr = sec.as_ref().and_then(|x| x.addr.as_ref());
+            if alloc {
+                if let (Some(m), None) = (mem, addr) {
+                    dot = self.regions[m].2;
+                }
+                if let Some(e) = addr {
+                    dot = self.eval(e, dot, &syms)?;
+                }
+                if let Some(m) = mem {
+                    let cur = self.regions[m].2;
+                    self.expand(Some(m), dot.saturating_sub(cur));
+                }
+            }
+            let start = match addr {
+                Some(_) => dot,
+                None => {
+                    let aligned = dot.next_multiple_of(align.max(1));
+                    if alloc {
+                        self.expand(mem, aligned - dot);
+                        if lma_region != mem {
+                            self.expand(lma_region, aligned - dot);
+                        }
+                    }
+                    aligned
+                }
             };
+            // 装载偏移（lld：AT(…) 或 AT> 重算；否则同区域、前后都没有装载区域时沿用，不然清零）
             if let Some(e) = sec.as_ref().and_then(|x| x.lma.as_ref()) {
                 lma_offset = self.eval(e, start, &syms)? as i64 - start as i64;
+            } else if let Some(r) = lma_region {
+                let cur = self.regions[r].2;
+                let lma_start = cur.next_multiple_of(align.max(1));
+                self.expand(Some(r), lma_start - cur);
+                lma_offset = lma_start as i64 - start as i64;
+            } else if !same_mem || !prev_lma_default {
+                lma_offset = 0;
             }
             let mut here = start;
             for p in self.extra[o].pieces.clone() {
@@ -380,6 +513,13 @@ impl Lay<'_, '_> {
             self.extra[o].lma = start.wrapping_add_signed(lma_offset);
             if alloc {
                 dot = here;
+                self.expand(mem, here - start);
+                if lma_region != mem {
+                    self.expand(lma_region, here - start);
+                }
+                self.check_region(o, mem, start, here - start)?;
+                let lma = self.extra[o].lma;
+                self.check_region(o, lma_region, lma, here - start)?;
             }
         }
         // 数据项的值要等地址都定了才算
@@ -388,6 +528,22 @@ impl Lay<'_, '_> {
             fills.push((o, at, v.to_le_bytes()[..usize::from(n)].to_vec()));
         }
         Ok(syms)
+    }
+
+    /// 输出节 `o`（起点 `at`、`size` 字节）放得进区域 `m`（lld 的 `checkMemoryRegion`）
+    fn check_region(&self, o: usize, m: Option<usize>, at: u64, size: u64) -> Result<(), TargetError> {
+        let Some(m) = m else { return Ok(()) };
+        let (origin, length, _) = self.regions[m];
+        let name = &self.script.regions[m].name;
+        let sec = &self.outs[o].name;
+        if at < origin {
+            return Err(TargetError::new(format!("链接脚本：输出节 {sec} 的地址 {at:#x} 在 MEMORY 区域 {name} 的起点 {origin:#x} 之前")));
+        }
+        let end = at - origin + size;
+        if end > length {
+            return Err(TargetError::new(format!("链接脚本：输出节 {sec} 放不进 MEMORY 区域 {name}：超出 {} 字节", end - length)));
+        }
+        Ok(())
     }
 
     /// 执行一条赋值；`in_section`：在输出节里（`.` 只能往前走）
@@ -434,6 +590,11 @@ impl Lay<'_, '_> {
                 };
                 base.next_multiple_of(a)
             }
+            LExpr::Of(f @ (Of::Origin | Of::Length), name) => {
+                let m = self.script.region(name).ok_or_else(|| TargetError::new(format!("链接脚本：{f:?}({name})：没有这个 MEMORY 区域")))?;
+                let &(origin, length, _) = self.regions.get(m).ok_or_else(|| TargetError::new(format!("链接脚本：{f:?}({name})：区域还没算出来")))?;
+                if *f == Of::Origin { origin } else { length }
+            }
             LExpr::Of(f, name) => {
                 let o = self.outs.iter().position(|o| o.name == *name).ok_or_else(|| TargetError::new(format!("链接脚本：{f:?}({name})：没有这个输出节")))?;
                 let out = &self.outs[o];
@@ -442,6 +603,7 @@ impl Lay<'_, '_> {
                     Of::Sizeof => out.size,
                     Of::Loadaddr => self.extra[o].lma,
                     Of::Alignof => out.align,
+                    Of::Origin | Of::Length => unreachable!("上面已处理"),
                 }
             }
             LExpr::Defined(name) => u64::from(syms.contains_key(name) || self.s.globals.contains_key(name)),
@@ -450,7 +612,7 @@ impl Lay<'_, '_> {
         })
     }
 
-    /// 各 `PT_LOAD` 与文件偏移；返回（段，文件头与程序头的字节数）
+    /// 没有 `PHDRS`：各 `PT_LOAD`（另加 `PT_GNU_STACK`）与文件偏移；返回（程序头，文件头与程序头的字节数）
     fn segments(&mut self) -> Result<(Vec<Seg>, u64), TargetError> {
         let a = self.s.arch;
         let page = a.page_size();
@@ -460,6 +622,8 @@ impl Lay<'_, '_> {
         // 先分段（只看地址与权限），才知道程序头有几个
         let mut groups: Vec<Vec<usize>> = Vec::new();
         let mut last: Option<(u32, bool, u64)> = None;
+        // 当前段第一个节的区域与装载区域（lld：区域不同、或节有 `AT(…)` 另起一段）
+        let mut regions = (None, None);
         for &o in &order {
             let s = &self.outs[o];
             if s.size == 0 {
@@ -469,18 +633,21 @@ impl Lay<'_, '_> {
                 continue;
             }
             let p = perm(s);
+            let e = &self.extra[o];
+            let at = e.script.as_ref().is_some_and(|x| x.lma.is_some());
             let split = match last {
                 None => true,
-                Some((lp, nobits, end)) => lp != p || (nobits && !s.nobits) || s.addr < end,
+                Some((lp, nobits, end)) => lp != p || (nobits && !s.nobits) || s.addr < end || at || regions != (e.mem, e.lma_region),
             };
             if split {
                 groups.push(Vec::new());
+                regions = (e.mem, e.lma_region);
             }
             groups.last_mut().expect("刚放进一组").push(o);
             last = Some((p, s.nobits, s.addr + s.size));
         }
         let c64 = a.class64();
-        let headers = if c64 { 64 + (groups.len() as u64 + 1) * 56 } else { 52 + (groups.len() as u64 + 1) * 32 };
+        let headers = header_size(c64, groups.len() + 1);
         let mut off = headers;
         let mut segs = Vec::new();
         let groups_members: HashSet<usize> = groups.iter().flatten().copied().collect();
@@ -508,14 +675,150 @@ impl Lay<'_, '_> {
                     file_end = file_end.max(s.offset + s.size);
                 }
             }
-            segs.push(Seg { off: seg_off, addr: base, filesz: file_end - seg_off, memsz: mem_end - base, flags });
+            let mut seg = Seg::load(seg_off, base, file_end - seg_off, mem_end - base, flags, page);
+            seg.paddr = self.extra[first].lma;
+            segs.push(seg);
             off = file_end;
         }
+        segs.push(Seg::stack());
         // 不分配地址的节、不在段里的 0 字节节：偏移放在最后
         for o in 0..self.outs.len() {
             if !groups_members.contains(&o) {
                 self.outs[o].offset = off;
             }
+        }
+        Ok((segs, headers))
+    }
+}
+
+/// 文件头与 `n` 个程序头的字节数
+fn header_size(c64: bool, n: usize) -> u64 {
+    if c64 { 64 + n as u64 * 56 } else { 52 + n as u64 * 32 }
+}
+
+/// 段里的一员：文件头与程序头，或一个输出节
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Member {
+    Headers,
+    Out(usize),
+}
+
+impl Lay<'_, '_> {
+    /// 有 `PHDRS`：只输出脚本里的段（lld 的 `createPhdrs` / `allocateHeaders` / `assignFileOffsets` / `setPhdrs`），不另加
+    /// `PT_GNU_STACK`；返回（程序头，文件头与程序头的字节数）
+    fn script_segments(&mut self, syms: &HashMap<String, u64>) -> Result<(Vec<Seg>, u64), TargetError> {
+        let a = self.s.arch;
+        let (page, c64) = (a.page_size(), a.class64());
+        let word = if c64 { 8 } else { 4 };
+        let phdrs = &self.script.phdrs;
+        let headers = header_size(c64, phdrs.len());
+        let order: Vec<usize> = self.out_order().into_iter().filter(|&o| self.outs[o].flags & SHF_ALLOC != 0).collect();
+        // 文件头与程序头：有 FILEHDR / PHDRS 时放在第一个节下面的页里，放不下报错
+        let explicit = phdrs.iter().any(|p| p.filehdr || p.headers);
+        let min = order.iter().map(|&o| self.outs[o].addr).min().unwrap_or(0);
+        let header_addr = if explicit {
+            if headers > min {
+                return Err(TargetError::new("链接脚本：PHDRS 要求的文件头与程序头放不下（第一个节的地址太低）"));
+            }
+            Some((min - headers) / page * page)
+        } else {
+            None
+        };
+        // 各段的成员（按输出次序）；各节所在的 PT_LOAD（多个时取最后一个，同 lld）
+        let mut members: Vec<Vec<Member>> = phdrs.iter().map(|p| if explicit && (p.filehdr || p.headers) { vec![Member::Headers] } else { Vec::new() }).collect();
+        let mut load_of: HashMap<Member, usize> = HashMap::new();
+        for (i, p) in phdrs.iter().enumerate() {
+            if p.kind == PT_LOAD && members[i].first() == Some(&Member::Headers) {
+                load_of.insert(Member::Headers, i);
+            }
+        }
+        for &o in &order {
+            for &i in &self.extra[o].phdrs {
+                members[i].push(Member::Out(o));
+                if phdrs[i].kind == PT_LOAD {
+                    load_of.insert(Member::Out(o), i);
+                }
+            }
+        }
+        let addr_of = |l: &Self, m: Member| match m {
+            Member::Headers => header_addr.unwrap_or(0),
+            Member::Out(o) => l.outs[o].addr,
+        };
+        // 文件偏移（lld 的 computeFileOffset）
+        let mut off = headers;
+        for &o in &order {
+            let m = Member::Out(o);
+            let load = load_of.get(&m).copied();
+            let (addr, nobits, size, align) = (self.outs[o].addr, self.outs[o].nobits, self.outs[o].size, self.outs[o].align.max(1));
+            if align > page {
+                return Err(TargetError::new(format!("节 {} 要求按 {align} 对齐，超过页大小", self.outs[o].name)));
+            }
+            off = match load {
+                Some(l) if members[l].first() == Some(&m) => off + addr.wrapping_sub(off) % page,
+                _ if nobits => off,
+                None => off.next_multiple_of(align),
+                Some(l) => {
+                    let first = members[l][0];
+                    let first_off = match first {
+                        Member::Headers => 0,
+                        Member::Out(f) => self.outs[f].offset,
+                    };
+                    first_off + addr - addr_of(self, first)
+                }
+            };
+            self.outs[o].offset = off;
+            if !nobits {
+                off += size;
+            }
+        }
+        for o in 0..self.outs.len() {
+            if self.outs[o].flags & SHF_ALLOC == 0 {
+                self.outs[o].offset = off;
+            }
+        }
+        // 各段（lld 的 setPhdrs）
+        let perm = |s: &OutSec| 4 | if s.flags & SHF_WRITE != 0 { 2 } else { 0 } | if s.flags & SHF_EXECINSTR != 0 { 1 } else { 0 };
+        let mut segs = Vec::new();
+        for (i, p) in phdrs.iter().enumerate() {
+            let ms = &members[i];
+            let given = match &p.flags {
+                Some(e) => Some(u32::try_from(self.eval(e, 0, syms)?).map_err(|_| TargetError::new(format!("PHDRS {}：FLAGS 太大", p.name)))?),
+                None => None,
+            };
+            let mut flags = given.unwrap_or(4);
+            let mut align = if p.kind == PT_LOAD { page } else { 0 };
+            for &m in ms {
+                match m {
+                    Member::Headers => align = align.max(word),
+                    Member::Out(o) => {
+                        align = align.max(self.outs[o].align);
+                        if given.is_none() {
+                            flags |= perm(&self.outs[o]);
+                        }
+                    }
+                }
+            }
+            let mut seg = Seg { kind: p.kind, off: 0, addr: 0, paddr: 0, filesz: 0, memsz: 0, flags, align };
+            if let (Some(&first), Some(&last)) = (ms.first(), ms.last()) {
+                // （偏移, 地址, 大小, 不占文件）
+                let info = |m: Member| match m {
+                    Member::Headers => (0, header_addr.unwrap_or(0), headers, false),
+                    Member::Out(o) => (self.outs[o].offset, self.outs[o].addr, self.outs[o].size, self.outs[o].nobits),
+                };
+                let (f_off, f_addr, _, _) = info(first);
+                let (l_off, l_addr, l_size, l_nobits) = info(last);
+                seg.off = f_off;
+                seg.addr = f_addr;
+                seg.filesz = l_off - f_off + if l_nobits { 0 } else { l_size };
+                seg.memsz = l_addr + l_size - f_addr;
+                // 装载地址：段的 AT(…)，否则第一个节的（文件头沿用段里第一个节的装载偏移）
+                let lma_offset = ms.iter().find_map(|&m| if let Member::Out(o) = m { Some(self.extra[o].lma.wrapping_sub(self.outs[o].addr)) } else { None }).unwrap_or(0);
+                seg.paddr = match &p.at {
+                    Some(e) => self.eval(e, 0, syms)?,
+                    None => f_addr.wrapping_add(lma_offset),
+                };
+            }
+            segs.push(seg);
         }
         Ok((segs, headers))
     }

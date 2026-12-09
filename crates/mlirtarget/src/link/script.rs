@@ -1,8 +1,13 @@
 //! 链接脚本（GNU ld / lld 的子集，自 riscvc 移植）：`ENTRY`、顶层与节内的符号赋值、`. =`、
-//! `SECTIONS { 名字 [地址] [(NOLOAD)] : [AT(…)] [ALIGN(…)] { 输入描述 … } }`、`KEEP`、通配、`/DISCARD/`、`PROVIDE`。
+//! `SECTIONS { 名字 [地址] [(NOLOAD)] : [AT(…)] [ALIGN(…)] { 输入描述 … } [> 区域] [AT> 区域] [:段 …] }`、`KEEP`、通配、
+//! `/DISCARD/`、`PROVIDE`、`MEMORY { 名字 [(属性)] : ORIGIN = …, LENGTH = … }`、`PHDRS { 名字 类型 [FILEHDR] [PHDRS] [AT(…)] [FLAGS(…)] ; }`。
 use std::string::String;
 
 use crate::TargetError as Error;
+
+const SHF_WRITE: u64 = 0x1;
+const SHF_ALLOC: u64 = 0x2;
+const SHF_EXECINSTR: u64 = 0x4;
 
 /// 运算符（二元运算与复合赋值）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -101,13 +106,15 @@ impl Op {
     }
 }
 
-/// `ADDR` / `SIZEOF` / `LOADADDR` / `ALIGNOF`。
+/// `ADDR` / `SIZEOF` / `LOADADDR` / `ALIGNOF`（参数是输出节），`ORIGIN` / `LENGTH`（参数是 `MEMORY` 区域）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Of {
     Addr,
     Sizeof,
     Loadaddr,
     Alignof,
+    Origin,
+    Length,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -169,8 +176,52 @@ pub(super) struct OutSec {
     pub(super) align: Option<LExpr>,
     pub(super) noload: bool,
     pub(super) items: Vec<Item>,
-    /// `= 填充` 之类的尾巴不支持；`> 区域` 不支持（遇到就报错）。
+    /// `= 填充`（认了不用）。
     pub(super) fill: Option<LExpr>,
+    /// `> 区域`：地址所在的 `MEMORY` 区域。
+    pub(super) region: Option<String>,
+    /// `AT> 区域`：装载地址所在的区域。
+    pub(super) lma_region: Option<String>,
+    /// `:段`：放进 `PHDRS` 里的哪些段。
+    pub(super) phdrs: Vec<String>,
+}
+
+/// `MEMORY` 里的一个区域；属性同 lld 的 `MemoryRegion`：`flags` / `inv_flags` 是要有 / 要没有的节标志（满足其一即可），
+/// `neg_flags` / `neg_inv_flags` 是 `!` 后面的（满足其一就不行）。
+#[derive(Clone, Debug)]
+pub(super) struct Region {
+    pub(super) name: String,
+    pub(super) origin: LExpr,
+    pub(super) length: LExpr,
+    pub(super) flags: u64,
+    pub(super) inv_flags: u64,
+    pub(super) neg_flags: u64,
+    pub(super) neg_inv_flags: u64,
+}
+
+impl Region {
+    /// 没有指定区域的输出节能不能按标志放进来（lld 的 `compatibleWith`）。
+    pub(super) fn compatible(&self, flags: u64) -> bool {
+        if flags & self.neg_flags != 0 || !flags & self.neg_inv_flags != 0 {
+            return false;
+        }
+        flags & self.flags != 0 || !flags & self.inv_flags != 0
+    }
+}
+
+/// `PHDRS` 里的一个段。
+#[derive(Clone, Debug)]
+pub(super) struct Phdr {
+    pub(super) name: String,
+    /// `p_type`
+    pub(super) kind: u32,
+    /// `FILEHDR` / `PHDRS`：文件头 / 程序头放进这个段
+    pub(super) filehdr: bool,
+    pub(super) headers: bool,
+    /// `AT(…)`：`p_paddr`
+    pub(super) at: Option<LExpr>,
+    /// `FLAGS(…)`：`p_flags`（没给就是 `PF_R` 加上各节的权限）
+    pub(super) flags: Option<LExpr>,
 }
 
 #[derive(Clone, Debug)]
@@ -185,6 +236,18 @@ pub(super) struct Script {
     /// 顶层命令与 `SECTIONS` 里的命令，按出现次序。`sections` 标记有没有 `SECTIONS` 块。
     pub(super) cmds: Vec<Cmd>,
     pub(super) sections: bool,
+    /// `MEMORY` 区域，按声明次序（`REGION_ALIAS` 的别名指向同一个下标）。
+    pub(super) regions: Vec<Region>,
+    pub(super) aliases: Vec<(String, usize)>,
+    /// `PHDRS`：给了就只输出这些段。
+    pub(super) phdrs: Vec<Phdr>,
+}
+
+impl Script {
+    /// 名叫 `name` 的区域（含别名）的下标。
+    pub(super) fn region(&self, name: &str) -> Option<usize> {
+        self.regions.iter().position(|r| r.name == name).or_else(|| self.aliases.iter().find(|a| a.0 == name).map(|a| a.1))
+    }
 }
 
 /// 记号流。
@@ -218,6 +281,37 @@ impl TryFrom<&str> for Script {
                         } else {
                             script.cmds.push(Cmd::Section(p.out_section()?));
                         }
+                    }
+                }
+                Tok::Word(w) if w == "MEMORY" => {
+                    p.next();
+                    p.expect('{')?;
+                    while !p.eat('}') {
+                        let r = p.region()?;
+                        if script.region(&r.name).is_some() {
+                            return Err(Error::new(format!("MEMORY 区域 `{}` 重复定义", r.name)));
+                        }
+                        script.regions.push(r);
+                    }
+                }
+                Tok::Word(w) if w == "REGION_ALIAS" => {
+                    p.next();
+                    p.expect('(')?;
+                    let alias = p.word()?;
+                    p.expect(',')?;
+                    let name = p.word()?;
+                    p.expect(')')?;
+                    if script.region(&alias).is_some() {
+                        return Err(Error::new(format!("MEMORY 区域 `{alias}` 重复定义")));
+                    }
+                    let to = script.region(&name).ok_or_else(|| Error::new(format!("REGION_ALIAS：没有 MEMORY 区域 `{name}`")))?;
+                    script.aliases.push((alias, to));
+                }
+                Tok::Word(w) if w == "PHDRS" => {
+                    p.next();
+                    p.expect('{')?;
+                    while !p.eat('}') {
+                        script.phdrs.push(p.phdr()?);
                     }
                 }
                 Tok::Word(w) if matches!(w.as_str(), "OUTPUT_ARCH" | "OUTPUT_FORMAT" | "SEARCH_DIR" | "TARGET" | "INPUT" | "GROUP" | "OUTPUT") => {
@@ -382,7 +476,7 @@ impl P {
 
     fn out_section(&mut self) -> Result<OutSec, Error> {
         let name = self.word()?;
-        let mut sec = OutSec { name, addr: None, lma: None, align: None, noload: false, items: Vec::new(), fill: None };
+        let mut sec = OutSec { name, addr: None, lma: None, align: None, noload: false, items: Vec::new(), fill: None, region: None, lma_region: None, phdrs: Vec::new() };
         // [地址] [(NOLOAD)] :
         while !self.eat(':') {
             if self.peek() == Some(&Tok::Punct('(')) && matches!(self.toks.get(self.at + 1), Some(Tok::Word(w)) if w == "NOLOAD" || w == "COPY" || w == "INFO" || w == "OVERLAY") {
@@ -465,14 +559,118 @@ impl P {
             let (file, sections) = if sections.is_empty() { (String::from("*"), vec![file]) } else { (file, sections) };
             sec.items.push(Item::Input(Input { file, sections }));
         }
+        // `> 区域` `AT> 区域` `:段` … `= 填充`（同 lld 的次序）
+        if self.eat('>') {
+            sec.region = Some(self.word()?);
+        }
+        if matches!(self.peek(), Some(Tok::Word(w)) if w == "AT") && self.toks.get(self.at + 1) == Some(&Tok::Punct('>')) {
+            self.at += 2;
+            if sec.lma.is_some() {
+                return Err(Error::new(format!("输出节 {}：AT(…) 与 AT> 不能同时给", sec.name)));
+            }
+            sec.lma_region = Some(self.word()?);
+        }
+        while self.eat(':') {
+            sec.phdrs.push(self.word()?);
+        }
         if self.eat('=') {
             sec.fill = Some(self.expr()?);
         }
-        if matches!(self.peek(), Some(Tok::Punct('>'))) {
-            return Err(Error::new("不支持 MEMORY 区域（`> 区域`）"));
-        }
         self.eat(',');
         Ok(sec)
+    }
+
+    /// `名字 [(属性)] : ORIGIN = e, LENGTH = e`
+    fn region(&mut self) -> Result<Region, Error> {
+        let name = self.word()?;
+        let (mut flags, mut inv_flags, mut neg_flags, mut neg_inv_flags) = (0u64, 0u64, 0u64, 0u64);
+        if self.eat('(') {
+            // 属性同 lld 的 readMemoryAttributes：`!` 之后的记进 neg_*
+            let mut invert = false;
+            while !self.eat(')') {
+                let text = match self.next() {
+                    Some(Tok::Word(w)) => w,
+                    Some(Tok::Punct(c)) => c.to_string(),
+                    t => return Err(Error::new(format!("MEMORY 区域 {name} 的属性：见 {t:?}"))),
+                };
+                for c in text.to_ascii_lowercase().chars() {
+                    match c {
+                        '!' => {
+                            invert = !invert;
+                            core::mem::swap(&mut flags, &mut neg_flags);
+                            core::mem::swap(&mut inv_flags, &mut neg_inv_flags);
+                        }
+                        'w' => flags |= SHF_WRITE,
+                        'x' => flags |= SHF_EXECINSTR,
+                        'a' => flags |= SHF_ALLOC,
+                        'r' => inv_flags |= SHF_WRITE,
+                        _ => return Err(Error::new(format!("MEMORY 区域 {name}：不认识的属性 `{c}`"))),
+                    }
+                }
+            }
+            if invert {
+                core::mem::swap(&mut flags, &mut neg_flags);
+                core::mem::swap(&mut inv_flags, &mut neg_inv_flags);
+            }
+        }
+        self.expect(':')?;
+        let origin = self.memory_assign(["ORIGIN", "org", "o"])?;
+        self.expect(',')?;
+        let length = self.memory_assign(["LENGTH", "len", "l"])?;
+        self.eat(';');
+        Ok(Region { name, origin, length, flags, inv_flags, neg_flags, neg_inv_flags })
+    }
+
+    /// `ORIGIN = e`（或它的缩写）
+    fn memory_assign(&mut self, names: [&str; 3]) -> Result<LExpr, Error> {
+        let w = self.word()?;
+        if !names.contains(&w.as_str()) {
+            return Err(Error::new(format!("MEMORY：要 {}，见 `{w}`", names[0])));
+        }
+        self.expect('=')?;
+        self.expr()
+    }
+
+    /// `名字 类型 [FILEHDR] [PHDRS] [AT(e)] [FLAGS(e)] ;`
+    fn phdr(&mut self) -> Result<Phdr, Error> {
+        let name = self.word()?;
+        let kind = match self.next() {
+            Some(Tok::Num(v)) => u32::try_from(v).map_err(|_| Error::new(format!("PHDRS {name}：段类型 {v:#x} 太大")))?,
+            Some(Tok::Word(w)) => match w.as_str() {
+                "PT_NULL" => 0,
+                "PT_LOAD" => 1,
+                "PT_DYNAMIC" => 2,
+                "PT_INTERP" => 3,
+                "PT_NOTE" => 4,
+                "PT_SHLIB" => 5,
+                "PT_PHDR" => 6,
+                "PT_TLS" => 7,
+                "PT_GNU_EH_FRAME" => 0x6474_e550,
+                "PT_GNU_STACK" => 0x6474_e551,
+                "PT_GNU_RELRO" => 0x6474_e552,
+                _ => return Err(Error::new(format!("PHDRS {name}：不认识的段类型 `{w}`"))),
+            },
+            t => return Err(Error::new(format!("PHDRS {name}：要段类型，见 {t:?}"))),
+        };
+        let mut ph = Phdr { name, kind, filehdr: false, headers: false, at: None, flags: None };
+        while !self.eat(';') {
+            match self.next() {
+                Some(Tok::Word(w)) if w == "FILEHDR" => ph.filehdr = true,
+                Some(Tok::Word(w)) if w == "PHDRS" => ph.headers = true,
+                Some(Tok::Word(w)) if w == "AT" => {
+                    self.expect('(')?;
+                    ph.at = Some(self.expr()?);
+                    self.expect(')')?;
+                }
+                Some(Tok::Word(w)) if w == "FLAGS" => {
+                    self.expect('(')?;
+                    ph.flags = Some(self.expr()?);
+                    self.expect(')')?;
+                }
+                t => return Err(Error::new(format!("PHDRS {}：不认识的属性 {t:?}", ph.name))),
+            }
+        }
+        Ok(ph)
     }
 
     fn expr(&mut self) -> Result<LExpr, Error> {
@@ -534,6 +732,8 @@ impl P {
                     "SIZEOF" => Some(Of::Sizeof),
                     "LOADADDR" => Some(Of::Loadaddr),
                     "ALIGNOF" => Some(Of::Alignof),
+                    "ORIGIN" => Some(Of::Origin),
+                    "LENGTH" => Some(Of::Length),
                     _ => None,
                 };
                 if let Some(f) = f {
