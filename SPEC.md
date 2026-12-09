@@ -624,7 +624,7 @@ mlirtarget 负责**输出**：通过 trait 和目标约束条件，把 IR 输出
 
 - `Linker::new(arch)`：保存一种架构（`LinkArch: ElfArch`，四种架构都已实现）与全部输入：`add_object`（本仓库的 `Object`，按同一架构写成 ELF 再读入）、
   `add_elf`（ELF 可重定位文件）、`add_archive`（GNU ar 静态库，含长名字表）；`entry`（缺省 `_start`）、`base_address`；`link(out)` 写出。
-- 输出：静态 `ET_EXEC`（不做 PIE、动态链接、TLS、链接器松弛）。三个 `PT_LOAD`：只读（含文件头与程序头，供 musl 经 `AT_PHDR` 读取）、可执行、可写（`.bss` 在末尾），
+- 输出：静态 `ET_EXEC`（不做 PIE、动态链接、TLS）。三个 `PT_LOAD`：只读（含文件头与程序头，供 musl 经 `AT_PHDR` 读取）、可执行、可写（`.bss` 在末尾），
   段按页对齐（aarch64 64KiB，其余 4KiB），另有 `PT_GNU_STACK`；带节头表与全局符号的 `.symtab`。
 - 符号解析：目标文件全部载入；静态库成员按需拉取（定义了仍未定义的强引用符号就载入，反复直到不变，与库的先后无关）。
   强定义覆盖弱定义与 COMMON，两个强定义报错，未定义的弱符号为 0（对它的跳转在 aarch64 上跳到下一条）。同签名的 COMDAT 节组只留第一个。
@@ -637,7 +637,14 @@ mlirtarget 负责**输出**：通过 trait 和目标约束条件，把 IR 输出
   `AT` 只算 `LOADADDR`）、输入描述（文件 / 节通配、`KEEP`、`*(COMMON)`）、`/DISCARD/`、`.` 与符号赋值（含复合赋值）、`PROVIDE`、
   `BYTE`–`QUAD`、`ADDR` / `SIZEOF` / `ALIGNOF` / `DEFINED` / `MAX` / `MIN`。孤儿节同 lld 的 `findOrphanPos` 插位；`PT_LOAD` 按地址顺序、
   权限一变（或不占文件的节后又有占的、区域 / 装载区域不同、节有 `AT(…)`）另起一段，文件头不进段。`MEMORY`（属性、`> 区域`、`AT> 区域`、`ORIGIN` / `LENGTH`、`REGION_ALIAS`、放不下报错）与 `PHDRS`（`FILEHDR` / `PHDRS` / `AT` / `FLAGS`、`:段` 沿用）同 lld 的 `findMemoryRegion` / `assignOffsets` / `createPhdrs`，有它们时孤儿一律放在锚后面（lld 的 mustAfter）。`scripts/riscv32/run.sh` 的 `lds_` 变体与
-  ld.lld `--no-relax` 比对布局。与 ld.lld 还差：链接松弛、静态库成员的拉取次序（影响孤儿节先后）。
+  ld.lld `--no-relax` 比对布局。
+- 符号解析同 lld：输入按给出的次序，静态库成员登记懒符号、被强引用就立刻载入（深度优先），文件先后 = 载入先后；GOT 槽按符号表次序（全局在前、再各文件的局部）。
+  脚本布局里 `.got` 是输出节里的一块（脚本给了 `.got` 就放那里，否则按 relro 孤儿插位），relro 的一串结束处另起 `PT_LOAD`；没有 `.sdata` 时
+  `__global_pointer$`、没有的 init / fini 数组的起止符号都按文件头地址算（同 lld）。
+- 链接松弛（`Linker::relax`，uno-ld `--relax` / `--no-relax`，缺省开；`link/linker/relax.rs`，同 lld 的 relaxOnce / finalizeRelax）：RISC-V 的
+  `R_RISCV_ALIGN`（关了也做）、`CALL` → `c.j` / `c.jal` / `jal`、`HI20` / `LO12` → 相对 x0；定地址与松弛交替到不变（30 轮上限），节里的符号按删掉的字节前移。
+  不做相对 gp 的松弛（lld 缺省也不做）与 TLS 松弛。验证：rv32 / rv64 × C 开关 × 松弛开关的手写用例，以及 musl 的 riscv64 `main`（crt1 + libc.a）
+  按脚本链接，与 ld.lld 的所有分配地址的节逐字节相同、程序头相同；link-check.sh 四架构仍全过。x86 GOTPCRELX、aarch64 ADRP 松弛未做。
 - `LinkArch`：页大小、缺省装载地址、哪些重定位用 GOT、REL 的隐式 addend、配对的高 / 低位部分（RISC-V `pcrel_hi20` / `pcrel_lo12`），以及
   `apply`（算值、查范围、填进指令 / 数据）。已覆盖 musl 静态链接用到的全部类型（aarch64 含 GOT 与 MOVW，x86-64 含 GOTPCREL，
   i386 含 GOTOFF / GOTPC / GOT32X，RISC-V 含 CALL / BRANCH / RVC / ADD / SUB / SET）。
@@ -999,7 +1006,7 @@ moremath（`crates/moremath`，0.2.4）：bf16 / f16 / tf32 / u1 / u4 / i4 等�
 - 链接器（8.3）只输出静态 `ET_EXEC`：
   - 没有 PIE（`ET_DYN` 可执行文件）、动态链接（`PT_INTERP`、`.dynamic`、PLT / GOT 的动态重定位）、共享库（`-shared` 输出与读入 `.so`）。
   - 没有 TLS（`PT_TLS`、`.tdata` / `.tbss`、各架构的 TLS 重定位与 TLS 松弛）。
-  - 没有链接松弛（RISC-V `R_RISCV_RELAX`、x86 GOTPCRELX、aarch64 的 ADRP 松弛等；与 ld.lld 的布局对比目前只能用 `--no-relax`）。
+  - 链接松弛：RISC-V 已做（jw238-2a，见 8.3，与 ld.lld 默认开松弛的产物逐字节相同）；x86 GOTPCRELX、aarch64 的 ADRP 松弛未做。
   - ~~链接脚本不支持 `MEMORY`、`PHDRS`~~：已做（jw238-2a），riscv64 上 MEMORY（ROM/RAM + `AT>`）、PHDRS（FILEHDR）、MEMORY 下的孤儿三种脚本与 ld.lld `--no-relax` 的节与程序头逐项相同；仍差 `SIZEOF_HEADERS`、没有 PHDRS 时文件头不进段（lld 在第一个节下面的页里有空时放进去）。
 
 ### 12.5 O0 寄存器分配
@@ -1031,7 +1038,7 @@ moremath（`crates/moremath`，0.2.4）：bf16 / f16 / tf32 / u1 / u4 / i4 等�
 | `uno-ld`（链接，自 ulang 移植） | jw238-2a | 第一版 5a68d867a（.o / .a、`-T`、`-l` / `-L`、`-e`、`-o`、`-m`；架构取 `-m` 或第一个 .o）；输出暂用 `Linker::link` + `Cursor`，待核心换成 `Target` + `OsFile` |
 | `uno-opt` / `uno-mc` 经 `Target` 出 `.o` / `.s`；ulang 的选指令参数（`-march` / `-mabi` / `-mconst-pool` / `-mfpr-spill` 等）变成 pass 选项 | jw238-be | pass 选项完成（9efb72471：convert-llvm-to-riscv / convert-arith-to-riscv / riscv-regalloc 加 `march=<isa>`，定 XLEN 与浮点，abi 缺省按 F/D；`-mconst-pool` / `-mfpr-spill` 原是 riscv-regalloc 选项）；完成：uno-opt `--target=<三元组> -march= -mabi=`（RISC-V 只注册 `-march` 的扩展、e_flags 按 `-mabi`），管线跑完 `-c` 经 `ElfObject`、`-S` 经 `AsmText` 写出（顶层 module 先拆平）；uno-mc 加 `-filetype=obj`（整段汇编读成 IR 经 `ElfObject`）、`-target-abi`；两者共用 `src/main/machine.rs`（三元组 / 扩展 / ElfWriter / 读汇编，自 ulang 移出）。scripts/riscv32/progs 的 7 个程序按 arith 路、llvm 路、rm_ 变体 `-c` / `-S` 共 28 例与 ulang 逐字节相同，uno-mc `.s→.o` 3 例相同。命令行见 uno-opt 文件头注释 |
 | `exts/rustc_codegen_mliruno` 自己跑流水线、经 `ElfObject` + `OsFile` 出 `.o`；`run-riscv.sh` / `run-aarch64.sh` 改用它 | jw238-f2（改派） | 完成：流水线进后端 3576d503a，换成 `ElfObject` + `OsFile` 83baddaa9；run-riscv.sh / run-aarch64.sh 各 10/10，不用 ulang |
-| JIT 阶段 0–1（8.5.1）与宿主集成（8.5.3，含 12.12 Apple arm64 约定）；mlir-runner 对应工具与 runtime 函数 | jw238-2a | 核心已到，可以开始；与 12.4 穿插 |
+| JIT 阶段 0–1（8.5.1）与宿主集成（8.5.3，含 12.12 Apple arm64 约定）；mlir-runner 对应工具与 runtime 函数 | jw238-2a | 阶段 0 第一步 4dc69cb19：`JitEngine`（`jit/jit_engine.rs`，`add(&dyn Target)` 写进 `Memory` → `add_elf` → `CodeCache::install_module`）、`jit/elf_module.rs`（.o 拆代码块 / 数据块 / .eh_frame，局部符号按模块改名）；本机 aarch64 真执行。下一步 uno-runner：等 be 的 `src/main/machine.rs` 提交后复用；宿主 dlsym 要 libc + unsafe，届时先在这里记。（2a 注：f3 的会话已不在，进展只记在这里） |
 | JIT 代码缓存（8.5.2：分配、回收、失效） | jw238-74 | 完成 a535f4bb2（阶段 1；接口已与 2a 对过） |
 | JIT 阶段 2 分层（8.5.1） | jw238-74 | 代码缓存与 Fastalloc 之后；动手前第 3 节冲突须有结论 |
 | JIT 阶段 3 | — | 不排：只在有动态语言前端时做，用户定 |

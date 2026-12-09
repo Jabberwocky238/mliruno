@@ -1,6 +1,8 @@
-//! RISC-V 的静态链接重定位。不做链接器松弛：`R_RISCV_RELAX` 忽略，`R_RISCV_ALIGN` 报错。
+//! RISC-V 的静态链接重定位。松弛（删字节、换指令）在 `linker/relax.rs` 里先做完，这里 `R_RISCV_RELAX` / `R_RISCV_ALIGN`
+//! 不用再管；松弛出的内部类型 `R_RISCV_X0REL_I` / `_S` 把低 12 位改成相对 x0。
 
 use super::arch::{check_signed, get, insn, put};
+use super::linker::{R_RISCV_X0REL_I, R_RISCV_X0REL_S};
 use super::{LinkArch, RelocValue};
 use crate::Riscv;
 
@@ -75,7 +77,7 @@ impl LinkArch for Riscv {
             put(data, at, n, old.wrapping_add(x as u64))
         };
         match r_type {
-            0 | 51 => {}
+            0 | 43 | 51 => {}
             1 => put(data, at, 4, v.sa() as u64)?,
             2 => put(data, at, 8, v.sa() as u64)?,
             16 => {
@@ -138,7 +140,14 @@ impl LinkArch for Riscv {
                 check_signed(v.pc(), 32, &name("32_PCREL"))?;
                 put(data, at, 4, v.pc() as u64)?;
             }
-            43 => return Err("R_RISCV_ALIGN 需要链接器松弛，暂不支持".into()),
+            R_RISCV_X0REL_I | R_RISCV_X0REL_S => {
+                check_signed(v.sa(), 12, &name("LO12（松弛成相对 x0）"))?;
+                let lo = v.sa() as u32 & 0xFFF;
+                insn(data, at, |w| {
+                    let w = w & !(0x1F << 15);
+                    if r_type == R_RISCV_X0REL_I { i_type(w, lo) } else { s_type(w, lo) }
+                })?;
+            }
             t => return Err(format!("不支持的 RISC-V 重定位类型 {t}")),
         }
         Ok(())

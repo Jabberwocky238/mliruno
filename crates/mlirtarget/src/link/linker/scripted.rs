@@ -38,6 +38,8 @@ enum Piece {
     Assign(Assign),
     /// `BYTE` / `SHORT` / `LONG` / `QUAD`
     Data(u8, LExpr),
+    /// 链接器合成的 GOT：字节数、对齐
+    Got(u64, u64),
 }
 
 /// 命令序列里的一项
@@ -147,8 +149,7 @@ impl Session<'_> {
                 l.extra[o].pieces.extend(names.into_iter().map(Piece::Common));
             }
         }
-        l.attributes(first_orphan);
-        // GOT：大小先定好，放在孤儿里
+        // GOT：大小先定好，作为 `.got` 输出节（脚本里的或孤儿）开头的一块
         let mut got = None;
         {
             let place: HashMap<(usize, usize), (usize, u64)> = l.extra.iter().enumerate().flat_map(|(o, e)| e.pieces.iter().filter_map(move |p| if let Piece::Input(fi, si) = p { Some(((*fi, *si), (o, 0))) } else { None })).collect();
@@ -156,16 +157,11 @@ impl Session<'_> {
             if !slots.is_empty() || self.refs.contains_key("_GLOBAL_OFFSET_TABLE_") {
                 let word = if self.arch.class64() { 8 } else { 4 };
                 let o = l.out_named(".got");
-                l.outs[o].kind = SHT_PROGBITS;
-                l.outs[o].flags = SHF_ALLOC | SHF_WRITE;
-                l.outs[o].nobits = false;
-                l.outs[o].align = word;
-                l.outs[o].size = (slots.len() as u64 + 1) * word;
-                l.extra[o].inputs = true;
-                l.extra[o].rank = rank(&l.outs[o]);
+                l.extra[o].pieces.insert(0, Piece::Got((slots.len() as u64 + 1) * word, word));
                 got = Some((o, slots));
             }
         }
+        l.attributes(first_orphan);
         l.insert_orphans(first_orphan);
         l.assign_regions()?;
         l.assign_phdrs()?;
@@ -180,10 +176,11 @@ impl Session<'_> {
         let lo = alloc.iter().map(|o| o.addr).min().unwrap_or(0);
         let end_of = |o: &&OutSec| o.addr + o.size;
         let text_end = alloc.iter().filter(|o| o.flags & SHF_EXECINSTR != 0).map(end_of).max().unwrap_or(lo);
-        let rw_start = alloc.iter().filter(|o| o.flags & SHF_WRITE != 0).map(|o| o.addr).min().unwrap_or(lo);
         let data_end = alloc.iter().filter(|o| !o.nobits).map(end_of).max().unwrap_or(lo);
         let end = alloc.iter().map(end_of).max().unwrap_or(lo);
-        let bounds = Bounds { base: lo, rw_start, text_end, data_end, end };
+        // 文件头的地址：放进了某个 PT_LOAD（PHDRS 的 FILEHDR）就是那个段的起点，否则同 lld 为 0
+        let ehdr = segments.iter().find(|g| g.kind == PT_LOAD && g.off == 0 && g.filesz > 0).map_or(0, |g| g.addr);
+        let bounds = Bounds { base: lo, ehdr, text_end, data_end, end };
         fills.extend(placer.patches);
         let img = Image { outs: l.outs, place, symbols: HashMap::new(), symbol_info: HashMap::new(), got, segments, headers, fills, merged: placer.merged };
         self.finish(img, &commons, &bounds, script_syms)
@@ -246,6 +243,14 @@ impl Lay<'_, '_> {
                         }
                     }
                     Piece::Data(..) => kind = SHT_PROGBITS,
+                    Piece::Got(_, a) => {
+                        inputs = true;
+                        flags |= SHF_ALLOC | SHF_WRITE;
+                        align = align.max(*a);
+                        if kind == SHT_NOBITS {
+                            kind = SHT_PROGBITS;
+                        }
+                    }
                     Piece::Assign(_) => {}
                 }
             }
@@ -504,6 +509,10 @@ impl Lay<'_, '_> {
                         datas.push((o, here - start, n, e, here));
                         here += u64::from(n);
                     }
+                    Piece::Got(size, _) => {
+                        // 在节开头（插入时放在第一位），`.got` 的地址就是 GOT 的地址
+                        here += size;
+                    }
                 }
             }
             let out = &mut self.outs[o];
@@ -624,6 +633,8 @@ impl Lay<'_, '_> {
         let mut last: Option<(u32, bool, u64)> = None;
         // 当前段第一个节的区域与装载区域（lld：区域不同、或节有 `AT(…)` 另起一段）
         let mut regions = (None, None);
+        // 前一个节是 relro：relro 的一串结束处另起一段（lld 的 relroEnds）
+        let mut prev_relro = false;
         for &o in &order {
             let s = &self.outs[o];
             if s.size == 0 {
@@ -635,9 +646,11 @@ impl Lay<'_, '_> {
             let p = perm(s);
             let e = &self.extra[o];
             let at = e.script.as_ref().is_some_and(|x| x.lma.is_some());
+            let relro_end = prev_relro && !relro(s);
+            prev_relro = relro(s);
             let split = match last {
                 None => true,
-                Some((lp, nobits, end)) => lp != p || (nobits && !s.nobits) || s.addr < end || at || regions != (e.mem, e.lma_region),
+                Some((lp, nobits, end)) => lp != p || (nobits && !s.nobits) || s.addr < end || at || relro_end || regions != (e.mem, e.lma_region),
             };
             if split {
                 groups.push(Vec::new());
@@ -824,6 +837,16 @@ impl Lay<'_, '_> {
     }
 }
 
+/// 同 lld 的 `isRelroSection`（`-z relro` 缺省开）：可写的 TLS、init / fini 数组、`.got`、`.data.rel.ro` 等
+fn relro(s: &OutSec) -> bool {
+    let f = |bit: u64| s.flags & bit != 0;
+    f(SHF_ALLOC)
+        && f(SHF_WRITE)
+        && (f(SHF_TLS)
+            || matches!(s.kind, SHT_INIT_ARRAY | SHT_FINI_ARRAY | SHT_PREINIT_ARRAY)
+            || matches!(s.name.as_str(), ".got" | ".data.rel.ro" | ".bss.rel.ro" | ".ctors" | ".dtors" | ".jcr" | ".eh_frame" | ".fini_array" | ".init_array" | ".preinit_array"))
+}
+
 /// 同 lld 的 `getSectionRank`（RISC-V、`-z relro`）：位越高的类别越靠后
 fn rank(s: &OutSec) -> u32 {
     const NOT_ADDR_SET: u32 = 1 << 27;
@@ -856,10 +879,7 @@ fn rank(s: &OutSec) -> u32 {
         if !f(SHF_TLS) {
             r |= NOT_TLS;
         }
-        let relro = f(SHF_TLS)
-            || matches!(s.kind, SHT_INIT_ARRAY | SHT_FINI_ARRAY | SHT_PREINIT_ARRAY)
-            || matches!(s.name.as_str(), ".data.rel.ro" | ".bss.rel.ro" | ".ctors" | ".dtors" | ".jcr" | ".eh_frame" | ".fini_array" | ".init_array" | ".preinit_array");
-        if !relro {
+        if !relro(s) {
             r |= NOT_RELRO;
         }
     }

@@ -22,6 +22,7 @@ const HELP: &str = "用法：uno-ld [选项] <输入...>
   -L <目录>              库搜索目录
   -l <名字>              链接 lib<名字>.a（在 -L 目录里找）
   -m <仿真名>            aarch64linux、elf_x86_64、elf_i386、elf64lriscv、elf32lriscv
+  --relax、--no-relax    链接松弛（缺省开，同 ld.lld）
   -static、-nostdlib     总是如此，接受后忽略
   --help                 显示帮助
 
@@ -40,12 +41,13 @@ struct Options {
     script: Option<PathBuf>,
     lib_dirs: Vec<PathBuf>,
     emulation: Option<String>,
+    relax: bool,
     inputs: Vec<Input>,
 }
 
 impl Options {
     fn parse(args: &[String]) -> Result<Option<Self>, String> {
-        let mut o = Options { output: PathBuf::from("a.out"), entry: None, script: None, lib_dirs: Vec::new(), emulation: None, inputs: Vec::new() };
+        let mut o = Options { output: PathBuf::from("a.out"), entry: None, script: None, lib_dirs: Vec::new(), emulation: None, relax: true, inputs: Vec::new() };
         let mut it = args.iter();
         let value = |it: &mut std::slice::Iter<'_, String>, opt: &str| it.next().cloned().ok_or_else(|| format!("{opt} 缺少参数"));
         while let Some(a) = it.next() {
@@ -57,6 +59,8 @@ impl Options {
                 "-L" | "--library-path" => o.lib_dirs.push(value(&mut it, "-L")?.into()),
                 "-l" | "--library" => o.inputs.push(Input::Lib(value(&mut it, "-l")?)),
                 "-m" => o.emulation = Some(value(&mut it, "-m")?),
+                "--relax" => o.relax = true,
+                "--no-relax" => o.relax = false,
                 "-static" | "-nostdlib" | "--static" => {}
                 _ if a.starts_with("--entry=") => o.entry = Some(a["--entry=".len()..].to_string()),
                 _ if a.starts_with("--script=") => o.script = Some(a["--script=".len()..].into()),
@@ -194,6 +198,7 @@ fn run(o: &Options) -> Result<(), String> {
         }
         .map_err(|e| format!("{name}: {e}"))?;
     }
+    linker.relax(o.relax);
     if let Some(e) = &o.entry {
         linker.entry(e);
     }
