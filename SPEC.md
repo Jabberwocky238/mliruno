@@ -951,7 +951,7 @@ moremath（`crates/moremath`，0.2.4）：bf16 / f16 / tf32 / u1 / u4 / i4 等�
 |---|---|---|
 | 8.4 核心：`TargetEmitter` / `OsFile` / `Memory`、`Target` / `Module` / `ElfObject` / `AsmText`、`Linker` 实现 `Target`、`Exec::execute_ordered` | jw238-74 | 进行中（f3 只统筹，不动手） |
 | `uno-ld`（链接，自 ulang 移植） | jw238-2a | 待核心 |
-| `uno-opt` / `uno-mc` 经 `Target` 出 `.o` / `.s`；ulang 的选指令参数（`-march` / `-mabi` / `-mconst-pool` / `-mfpr-spill` 等）变成 pass 选项 | jw238-be | 待核心 |
+| `uno-opt` / `uno-mc` 经 `Target` 出 `.o` / `.s`；ulang 的选指令参数（`-march` / `-mabi` / `-mconst-pool` / `-mfpr-spill` 等）变成 pass 选项 | jw238-be | pass 选项完成（9efb72471：convert-llvm-to-riscv / convert-arith-to-riscv / riscv-regalloc 加 `march=<isa>`，定 XLEN 与浮点，abi 缺省按 F/D；`-mconst-pool` / `-mfpr-spill` 原是 riscv-regalloc 选项）；经 Target 出 `.o` / `.s`、uno-opt 工具级 `--target` / `-march` / `-mabi` 待核心 |
 | `exts/rustc_codegen_mliruno` 自己跑流水线、经 `ElfObject` + `OsFile` 出 `.o`；`run-riscv.sh` / `run-aarch64.sh` 改用它 | jw238-b4 | 待核心 |
 | JIT：`mlirtarget/src/jit/`（8.5，经 `Memory` 输出器），对应 mlir-runner 的工具与 runtime 函数 | jw238-2a | 待核心；排在 uno-ld 之后 |
 | 12.3 中端优化：SROA → instcombine → GVN → 循环 → 向量化，接进 -O1 / -O2 | jw238-85 | 进行中；2a / be / b4 都提交后先插队做删 ulang |
