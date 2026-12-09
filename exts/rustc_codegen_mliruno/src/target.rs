@@ -4,7 +4,7 @@
 //! 流水线：mem2reg → 规范化 → CSE → 选指令（`convert-llvm-to-riscv` / `convert-llvm-to-aarch64`）→ 寄存器分配
 //! （`riscv-regalloc` / `aarch64-regalloc`）。各优化级别用同一条流水线：`-Copt-level` 由 rustc 在 MIR 上起作用。
 
-use std::io::Cursor;
+use std::path::Path;
 
 use rustc_session::Session;
 use rustc_target::spec::Arch;
@@ -18,7 +18,7 @@ use mliruno::format::dialects::riscv::{Riscv as RiscvIsa, Rv32, Rv64, Xlen};
 use mliruno::format::Dialects;
 use mliruno::moremath::ThreadMulti;
 use mliruno::pass::{Aarch64RegAlloc, Canonicalize, CommonSubexpressionElimination, LlvmToAarch64, LlvmToRiscv, Mem2Reg, PassCx, PassManager, RiscvFloatAbi, RiscvRegAlloc};
-use mliruno::target::{Aarch64, ElfArch, ElfWriter, Layout, ObjectBuilder, Riscv};
+use mliruno::target::{Aarch64, ElfObject, ElfWriter, Module, ObjectBuilder, OsFile, Riscv, Target};
 
 /// 目标机
 pub(crate) enum Machine {
@@ -173,23 +173,17 @@ impl Machine {
         }
     }
 
-    /// 数据布局与 ELF 写出器
-    fn elf(&self) -> (Layout, ElfWriter) {
+    /// 按架构写 ELF 的写出器
+    fn writer(&self) -> ElfWriter {
         match self {
-            Machine::Aarch64 => (Aarch64::new().layout(), ElfWriter::new(Aarch64::new())),
-            Machine::Riscv64 { ext, abi } => {
-                let flags = ext.elf_flags(*abi);
-                (Riscv::rv64(flags).layout(), ElfWriter::new(Riscv::rv64(flags)))
-            }
-            Machine::Riscv32 { ext, abi } => {
-                let flags = ext.elf_flags(*abi);
-                (Riscv::rv32(flags).layout(), ElfWriter::new(Riscv::rv32(flags)))
-            }
+            Machine::Aarch64 => ElfWriter::new(Aarch64::new()),
+            Machine::Riscv64 { ext, abi } => ElfWriter::new(Riscv::rv64(ext.elf_flags(*abi))),
+            Machine::Riscv32 { ext, abi } => ElfWriter::new(Riscv::rv32(ext.elf_flags(*abi))),
         }
     }
 
-    /// 一个 CGU 的 llvm 方言文本（`module { .. }`）→ ELF 目标文件的字节
-    pub(crate) fn object(&self, text: &str, exec: &ThreadMulti) -> Result<Vec<u8>, String> {
+    /// 一个 CGU 的 llvm 方言文本（`module { .. }`）下降后写成 ELF 目标文件 `path`（`ElfObject` + `OsFile`）
+    pub(crate) fn object(&self, text: &str, path: &Path, exec: &ThreadMulti) -> Result<(), String> {
         let dialects = self.dialects();
         let mut ctx = Context::new();
         dialects.declare_traits(&mut ctx);
@@ -199,10 +193,9 @@ impl Machine {
         let top = ssa.top();
         let module = ssa.block(top).ops().find(|&o| ssa.op(o).name() == "builtin.module").ok_or("IR 里没有 builtin.module")?;
         let body = *ssa.op(module).regions().first().and_then(|&r| ssa.region(r).blocks().first()).ok_or("builtin.module 没有函数体")?;
-        let (layout, writer) = self.elf();
-        let obj = ObjectBuilder::new().build(exec, &dialects, &ctx, &ssa, body, &layout).map_err(|e| e.to_string())?;
-        let mut out = Cursor::new(Vec::new());
-        writer.write(&obj, &mut out).map_err(|e| e.to_string())?;
-        Ok(out.into_inner())
+        let builder = ObjectBuilder::new();
+        let target = ElfObject::new(self.writer(), &builder, Module { dialects: &dialects, ctx: &ctx, ssa: &ssa, body });
+        let mut out = OsFile::create(path).map_err(|e| format!("写 {} 失败: {e}", path.display()))?;
+        target.emit(&mut out, exec).map_err(|e| e.to_string())
     }
 }

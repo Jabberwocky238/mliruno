@@ -5,7 +5,7 @@
 //!
 //! 用法：`rustc -Zcodegen-backend=<本 crate 的 dylib> --target <三元组> ...`：
 //! - 要目标文件（`--emit=obj`，或链接 / 打包 rlib）时，每个 CGU 在进程内跑完 mliruno 的流水线（见 `target.rs`：
-//!   mem2reg、规范化、CSE、选指令、寄存器分配），直接写出 ELF `.o`；链接由 rustc 驱动（调它配置的链接器）。
+//!   mem2reg、规范化、CSE、选指令、寄存器分配），经 mlirtarget 的 `ElfObject` + `OsFile` 直接写出 ELF `.o`；链接由 rustc 驱动（调它配置的链接器）。
 //!   目标与扩展取 `--target` / `-Ctarget-feature`，现有 riscv32、riscv64、aarch64。
 //! - `--emit=llvm-ir` 时每个 CGU 得到一个 `.ll` 文件（内容是 mliruno 的 llvm 方言 IR）。
 #![feature(rustc_private)]
@@ -125,9 +125,8 @@ impl CodegenBackend for MlirunoBackend {
             });
             let object = machine.as_ref().map(|m| {
                 let path = outputs.temp_path_for_cgu(OutputType::Object, name.as_str());
-                match m.object(&text, &exec) {
-                    Ok(bytes) => write(&path, &bytes),
-                    Err(e) => tcx.dcx().fatal(format!("mliruno: CGU `{name}`: {e}")),
+                if let Err(e) = m.object(&text, &path, &exec) {
+                    tcx.dcx().fatal(format!("mliruno: CGU `{name}`: {e}"));
                 }
                 path
             });
