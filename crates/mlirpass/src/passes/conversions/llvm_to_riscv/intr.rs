@@ -8,6 +8,8 @@
 //! - `ptrmask`：`and`；`is.fpclass`：`fclass` 与换算过的类别掩码相与。
 //! - `fshl` / `fshr`：两次移位或起来，移位量取模 N（另一边先多移一位，不出现移 N 位）；两倍 XLEN 宽的见 `wide.rs`。
 //! - `fabs` / `copysign`：`fsgnjx` / `fsgnj`；`fmuladd` / `fma`：`fmadd`（同 llc，`fmuladd` 融合）。
+//! - `sadd.sat` / `ssub.sat` / `uadd.sat` / `usub.sat`（不超过 XLEN 的）：无分支。比 XLEN 窄的在 XLEN 里算准再夹到范围内；
+//!   与 XLEN 等宽的：有符号的按溢出位在结果与 `a` 的符号决定的极值间选，无符号的按进位 / 借位铺满后或 / 与。
 //! - `memset` / `memcpy` / `memmove`（含 `.inline`）：调 C 库的同名函数（长度是两倍 XLEN 宽的整数时取低半：`size_t` 与 XLEN 等宽）。
 
 use mlircontext::{OpId, Type, ValueId};
@@ -22,7 +24,7 @@ use mlircontext::Attribute;
 use super::super::Cast;
 use super::abi::Conv;
 use super::ctrl::call;
-use super::emit::{Class, Emit, wide};
+use super::emit::{Class, Emit, RV32, wide};
 use crate::{Rewriter, Rule, RuleTable};
 
 /// 窄整数（不超过 XLEN）的位宽
@@ -428,7 +430,7 @@ fn double(t: &Type<'_>, xlen: u32) -> Option<bool> {
     match Class::of_xlen(t, xlen)? {
         Class::F32 => Some(false),
         Class::F64 => Some(true),
-        Class::X(_) => None,
+        Class::X(_) | Class::H => None,
     }
 }
 
@@ -626,10 +628,130 @@ impl<'a> Rule<'a> for Memmove {
     }
 }
 
+/// `s ^ ((s ^ t) & -m)`：`m`（0 / 1）为 1 时取 `t`，否则取 `s`
+fn pick(e: &mut Emit<'_, '_, '_>, m: ValueId, t: ValueId, s: ValueId) -> ValueId {
+    let mask = e.neg(m);
+    let d = e.xor(s, t);
+    let d = e.and(d, mask);
+    e.xor(s, d)
+}
+
+/// 饱和加减（`add` 为加，`signed` 为有符号）；`a`、`b` 按值的约定（窄的符号扩展）
+fn saturate(e: &mut Emit<'_, '_, '_>, add: bool, signed: bool, a: ValueId, b: ValueId, w: u32) -> ValueId {
+    let xlen = e.xlen();
+    let arith = |e: &mut Emit<'_, '_, '_>, x, y| if add { e.add(x, y) } else { e.sub(x, y) };
+    match (signed, w < xlen) {
+        // 算准后夹到 [-2^(w-1), 2^(w-1) - 1]
+        (true, true) => {
+            let s = arith(e, a, b);
+            let hi = e.li((1i64 << (w - 1)) - 1);
+            let lo = e.li(-(1i64 << (w - 1)));
+            let over = e.slt(hi, s);
+            let s = pick(e, over, hi, s);
+            let under = e.slt(s, lo);
+            pick(e, under, lo, s)
+        }
+        // 溢出（加：s < a 与 b < 0 不同；减：s < a 与 0 < b 不同）时取 a 的符号对应的极值
+        (true, false) => {
+            let s = arith(e, a, b);
+            let z = e.zero();
+            let lt = e.slt(s, a);
+            let sb = if add { e.slt(b, z) } else { e.slt(z, b) };
+            let over = e.xor(lt, sb);
+            let sign = e.srai(a, (xlen - 1) as u8);
+            let max = e.li(if xlen == RV32 { i32::MAX as i64 } else { i64::MAX });
+            let sat = e.xor(sign, max);
+            pick(e, over, sat, s)
+        }
+        // 零扩展后算：加超过 2^w - 1 时铺满，减有借位时清零，再按约定符号扩展
+        (false, narrow) => {
+            let (x, y) = if narrow { (e.zext(a, w), e.zext(b, w)) } else { (a, b) };
+            let s = arith(e, x, y);
+            let r = if add {
+                let c = if narrow {
+                    let max = e.li((1i64 << w) - 1);
+                    e.sltu(max, s)
+                } else {
+                    e.sltu(s, x)
+                };
+                let m = e.neg(c);
+                e.or(s, m)
+            } else {
+                let borrow = e.sltu(x, y);
+                let m = e.addi(borrow, -1);
+                e.and(s, m)
+            };
+            if narrow { e.sext(r, w) } else { r }
+        }
+    }
+}
+
+/// 饱和加减四条规则共用：不超过 XLEN 的才做
+fn sat_rule(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, add: bool, signed: bool, a: ValueId, b: ValueId, res: &Type<'_>) -> bool {
+    let Some(w) = narrow(res, xlen) else { return false };
+    let mut e = Emit::with_xlen(rw, op, xlen);
+    let (Some(a), Some(b)) = (e.get(a), e.get(b)) else { return false };
+    let v = saturate(&mut e, add, signed, a, b, w);
+    done(&mut e, op, v)
+}
+
+/// llvm.intr.sadd.sat
+struct SAddSat {
+    xlen: u32,
+}
+
+impl<'a> Rule<'a> for SAddSat {
+    type Root = llvm::SAddSat;
+
+    fn rewrite(&self, r: &llvm::SAddSat, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        sat_rule(rw, op, self.xlen, true, true, r.a, r.b, &r.res)
+    }
+}
+
+/// llvm.intr.ssub.sat
+struct SSubSat {
+    xlen: u32,
+}
+
+impl<'a> Rule<'a> for SSubSat {
+    type Root = llvm::SSubSat;
+
+    fn rewrite(&self, r: &llvm::SSubSat, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        sat_rule(rw, op, self.xlen, false, true, r.a, r.b, &r.res)
+    }
+}
+
+/// llvm.intr.uadd.sat
+struct UAddSat {
+    xlen: u32,
+}
+
+impl<'a> Rule<'a> for UAddSat {
+    type Root = llvm::UAddSat;
+
+    fn rewrite(&self, r: &llvm::UAddSat, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        sat_rule(rw, op, self.xlen, true, false, r.a, r.b, &r.res)
+    }
+}
+
+/// llvm.intr.usub.sat
+struct USubSat {
+    xlen: u32,
+}
+
+impl<'a> Rule<'a> for USubSat {
+    type Root = llvm::USubSat;
+
+    fn rewrite(&self, r: &llvm::USubSat, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        sat_rule(rw, op, self.xlen, false, false, r.a, r.b, &r.res)
+    }
+}
+
 /// 登记本文件的规则
 pub(super) fn register(t: &mut RuleTable, cc: Conv) {
     let xlen = cc.xlen;
     t.add(Memset { cc }).add(MemsetInline { cc }).add(Memcpy { cc }).add(MemcpyInline { cc }).add(Memmove { cc });
     t.add(LifetimeStart).add(LifetimeEnd).add(Freeze { xlen }).add(Abs { xlen }).add(CtPop { xlen }).add(Ctlz { xlen }).add(Cttz { xlen }).add(Bswap { xlen }).add(BitReverse { xlen }).add(PtrMask { xlen });
     t.add(Fshl { xlen }).add(Fshr { xlen }).add(FAbs { xlen }).add(CopySign { xlen }).add(FMulAdd { xlen }).add(Fma { xlen }).add(IsFpClass { xlen });
+    t.add(SAddSat { xlen }).add(SSubSat { xlen }).add(UAddSat { xlen }).add(USubSat { xlen });
 }

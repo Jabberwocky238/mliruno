@@ -45,7 +45,7 @@ pub(in super::super) fn fbinary(rw: &mut Rewriter<'_, '_>, op: OpId, k: FBin, lh
         (Class::F64, FBin::Sub) => e.v(&riscv::FsubD { rs1, rs2, ..Default::default() }),
         (Class::F64, FBin::Mul) => e.v(&riscv::FmulD { rs1, rs2, ..Default::default() }),
         (Class::F64, FBin::Div) => e.v(&riscv::FdivD { rs1, rs2, ..Default::default() }),
-        (Class::X(_), _) => return false,
+        (Class::X(_) | Class::H, _) => return false,
     };
     Cast::replace(e.rw, op, &[v]);
     true
@@ -114,6 +114,11 @@ pub(in super::super) fn fneg(rw: &mut Rewriter<'_, '_>, op: OpId, operand: Value
     let v = match c {
         Class::F32 => e.v(&riscv::FsgnjnS { rs1: a, rs2: a, ..Default::default() }),
         Class::F64 => e.v(&riscv::FsgnjnD { rs1: a, rs2: a, ..Default::default() }),
+        // 半精度：翻符号位（第 15 位，连同符号扩展出来的高位）
+        Class::H => {
+            let k = e.li(-0x8000);
+            e.xor(a, k)
+        }
         Class::X(_) => return false,
     };
     Cast::replace(e.rw, op, &[v]);
@@ -397,6 +402,7 @@ pub(in super::super) fn bitcast(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, 
     let Some(rs1) = e.get(arg) else { return false };
     let v = match (from, to) {
         (Class::X(a), Class::X(b)) if a == b => rs1,
+        (Class::X(16), Class::H) | (Class::H, Class::X(16)) | (Class::H, Class::H) => rs1,
         (Class::F32, Class::F32) | (Class::F64, Class::F64) => rs1,
         (Class::X(32), Class::F32) => e.v(&riscv::FmvWX { rs1, ..Default::default() }),
         (Class::X(64), Class::F64) => e.v(&riscv::FmvDX { rs1, ..Default::default() }),

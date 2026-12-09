@@ -21,6 +21,8 @@ use crate::{PassCx, Rewriter};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Ty {
     Int(u32),
+    /// 半精度（`f16` / `bf16`）
+    Half,
     F32,
     F64,
     Ptr,
@@ -36,6 +38,7 @@ impl Ty {
         match t {
             Type::Integer { width, .. } => Some(Self::Int(*width)),
             Type::Index => Some(Self::Int(64)),
+            Type::Float(FloatKind::F16 | FloatKind::BF16) => Some(Self::Half),
             Type::Float(FloatKind::F32) => Some(Self::F32),
             Type::Float(FloatKind::F64) => Some(Self::F64),
             Type::Extended(e) => {
@@ -81,6 +84,7 @@ impl Ty {
     pub(super) fn size(&self) -> u64 {
         match self {
             Self::Int(w) => u64::from(w.div_ceil(8)).next_power_of_two(),
+            Self::Half => 2,
             Self::F32 | Self::Ptr32 => 4,
             Self::F64 | Self::Ptr => 8,
             Self::Array(n, e) => n * e.size(),
@@ -97,7 +101,7 @@ impl Ty {
     /// 对齐（字节）
     pub(super) fn align(&self) -> u64 {
         match self {
-            Self::Int(_) | Self::F32 | Self::F64 | Self::Ptr | Self::Ptr32 => self.size().min(16),
+            Self::Int(_) | Self::Half | Self::F32 | Self::F64 | Self::Ptr | Self::Ptr32 => self.size().min(16),
             Self::Array(_, e) => e.align(),
             Self::Struct { packed: true, .. } => 1,
             Self::Struct { fields, .. } => fields.iter().map(Self::align).max().unwrap_or(1),
@@ -200,6 +204,9 @@ impl Reader<'_> {
             }
             self.eat(">").then_some(())?;
             return Some(Ty::Struct { packed, fields });
+        }
+        if self.eat("f16") || self.eat("bf16") {
+            return Some(Ty::Half);
         }
         if self.eat("f32") {
             return Some(Ty::F32);

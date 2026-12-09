@@ -277,7 +277,7 @@ pub(in super::super) fn select_value(e: &mut Emit<'_, '_, '_>, class: Class, c: 
         return select_branch(e, c, a, b);
     }
     let (a, b) = match class {
-        Class::X(_) => (a, b),
+        Class::X(_) | Class::H => (a, b),
         Class::F32 => (e.v(&riscv::FmvXW { rs1: a, ..Default::default() }), e.v(&riscv::FmvXW { rs1: b, ..Default::default() })),
         Class::F64 => (e.v(&riscv::FmvXD { rs1: a, ..Default::default() }), e.v(&riscv::FmvXD { rs1: b, ..Default::default() })),
     };
@@ -286,7 +286,7 @@ pub(in super::super) fn select_value(e: &mut Emit<'_, '_, '_>, class: Class, c: 
     let d = e.and(d, mask);
     let v = e.xor(b, d);
     match class {
-        Class::X(_) => v,
+        Class::X(_) | Class::H => v,
         Class::F32 => e.v(&riscv::FmvWX { rs1: v, ..Default::default() }),
         Class::F64 => e.v(&riscv::FmvDX { rs1: v, ..Default::default() }),
     }

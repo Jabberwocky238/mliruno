@@ -790,7 +790,7 @@ fn float_suffix(t: &Type<'_>) -> Option<&'static str> {
     match Class::of_xlen(t, RV32)? {
         Class::F32 => Some("sf"),
         Class::F64 => Some("df"),
-        Class::X(_) => None,
+        Class::X(_) | Class::H => None,
     }
 }
 

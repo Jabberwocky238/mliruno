@@ -111,7 +111,12 @@ fn assign_used(cc: Conv, vals: &[Vec<Class>], regs: u8, fixed: usize, stack: boo
                     alloc::vec![ArgLoc::Stack(on_stack(slot, slot)?)]
                 }
             }
-            [Class::X(_)] => {
+            // 半精度：硬浮点约定放浮点寄存器（NaN-boxing），否则同整数
+            [Class::H] if !variadic && cc.float != FloatAbi::Soft && fi < regs => {
+                fi += 1;
+                alloc::vec![ArgLoc::F(9 + fi)]
+            }
+            [Class::X(_) | Class::H] => {
                 if xi < regs {
                     xi += 1;
                     alloc::vec![ArgLoc::X(9 + xi)]
@@ -147,6 +152,7 @@ pub(in super::super) fn ty_parts(t: &Ty, xlen: u32) -> Option<Vec<Class>> {
     match *t {
         Ty::Int(w) if w <= xlen => Some(alloc::vec![Class::X(w)]),
         Ty::Int(w) if w == 2 * xlen => Some(alloc::vec![Class::X(xlen), Class::X(xlen)]),
+        Ty::Half => Some(alloc::vec![Class::H]),
         Ty::F32 => Some(alloc::vec![Class::F32]),
         Ty::F64 => Some(alloc::vec![Class::F64]),
         Ty::Ptr | Ty::Ptr32 => Some(alloc::vec![Class::X(xlen)]),

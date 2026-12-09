@@ -412,10 +412,26 @@ fn entry_args(pass: &str, cx: PassCx<'_>, b: &mut Build<'_, '_>, entry: mlircont
                     b.ssa.block_mut(entry).add_arg(ty, None)
                 }
             };
+            // 读参数寄存器的那条 op（缺省是结果的定义者）
+            let mut reads = None;
             let v: ValueId = match l {
                 abi::ArgLoc::X(r) => {
                     let x = reg_arg(b, Gpr::x(r).into());
                     b.value(&riscv::Addi { rs1: x, imm: Lo12::Imm(0), ..Default::default() }, at())
+                }
+                // 半精度：取出 NaN-boxing 的低 16 位，符号扩展
+                abi::ArgLoc::F(r) if c == Class::H => {
+                    let x = reg_arg(b, Fpr::f(r).into());
+                    let bits = b.value(&riscv::FmvXW { rs1: x, ..Default::default() }, at());
+                    reads = b.ssa.value(bits).defining_op();
+                    let sh = (xlen - 16) as u8;
+                    if xlen == RV32 {
+                        let t = b.value(&riscv::SlliRv32 { rs1: bits, shamt: sh, ..Default::default() }, at());
+                        b.value(&riscv::SraiRv32 { rs1: t, shamt: sh, ..Default::default() }, at())
+                    } else {
+                        let t = b.value(&riscv::Slli { rs1: bits, shamt: sh, ..Default::default() }, at());
+                        b.value(&riscv::Srai { rs1: t, shamt: sh, ..Default::default() }, at())
+                    }
                 }
                 abi::ArgLoc::F(r) => {
                     let x = reg_arg(b, Fpr::f(r).into());
@@ -444,6 +460,7 @@ fn entry_args(pass: &str, cx: PassCx<'_>, b: &mut Build<'_, '_>, entry: mlircont
                         Class::X(w) if w > 32 => b.value(&riscv::Ld { rs1: sp, rd, offset }, at()),
                         Class::X(w) if w > 16 => b.value(&riscv::Lw { rs1: sp, rd, offset }, at()),
                         Class::X(w) if w > 8 => b.value(&riscv::Lh { rs1: sp, rd, offset }, at()),
+                        Class::H => b.value(&riscv::Lh { rs1: sp, rd, offset }, at()),
                         Class::X(1) => b.value(&riscv::Lbu { rs1: sp, rd, offset }, at()),
                         Class::X(_) => b.value(&riscv::Lb { rs1: sp, rd, offset }, at()),
                         Class::F32 => b.value(&riscv::Flw { rs1: sp, rd: Fpr::default(), offset }, at()),
@@ -452,7 +469,7 @@ fn entry_args(pass: &str, cx: PassCx<'_>, b: &mut Build<'_, '_>, entry: mlircont
                 }
             };
             if !matches!(l, abi::ArgLoc::Stack(_)) {
-                copies.push(b.ssa.value(v).defining_op().expect("刚建的拷贝"));
+                copies.push(reads.or_else(|| b.ssa.value(v).defining_op()).expect("刚建的拷贝"));
             }
             vals.push(v);
         }

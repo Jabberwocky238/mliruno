@@ -1,7 +1,7 @@
 //! 访存与地址的选指令规则：`load`、`store`、`getelementptr`、`mlir.addressof`。不是 pass。
 //!
 //! - 取数按位宽：`i1` → `lbu`，`i8` / `i16` / `i32` → `lb` / `lh` / `lw`（符号扩展，正合值的约定），`i64` / `ptr` → `ld`（RV32 的 `ptr` → `lw`）；
-//!   `f32` / `f64` → `flw` / `fld`。存数 `sb` / `sh` / `sw` / `sd` / `fsw` / `fsd`。原子的（带 `ordering`）不转。
+//!   `f32` / `f64` → `flw` / `fld`。存数 `sb` / `sh` / `sw` / `sd` / `fsw` / `fsd`。原子的（带 `ordering`）照样读写，前后按 [`fences`] 加屏障。
 //! - 地址是"基址 + 12 位常量"（`getelementptr` 常量偏移得到的 `addi`）或 `lla` 的 `%pcrel_lo` 时，折进访存指令的偏移。
 //! - `getelementptr` 按 [`Ty`] 的布局算：常量部分合成一个偏移，动态下标按元素大小移位或乘。
 
@@ -66,7 +66,7 @@ impl<'a> Rule<'a> for Load {
         let v = match c {
             Class::X(1) => e.v(&riscv::Lbu { rs1, offset, ..Default::default() }),
             Class::X(8) => e.v(&riscv::Lb { rs1, offset, ..Default::default() }),
-            Class::X(16) => e.v(&riscv::Lh { rs1, offset, ..Default::default() }),
+            Class::X(16) | Class::H => e.v(&riscv::Lh { rs1, offset, ..Default::default() }),
             Class::X(32) => e.v(&riscv::Lw { rs1, offset, ..Default::default() }),
             Class::X(64) => e.v(&riscv::Ld { rs1, offset, ..Default::default() }),
             Class::F32 => e.v(&riscv::Flw { rs1, offset, ..Default::default() }),
@@ -99,7 +99,7 @@ impl<'a> Rule<'a> for Store {
         fence(&mut e, before);
         match c {
             Class::X(1 | 8) => e.op(&riscv::Sb { data, rs1, offset, ..Default::default() }),
-            Class::X(16) => e.op(&riscv::Sh { data, rs1, offset, ..Default::default() }),
+            Class::X(16) | Class::H => e.op(&riscv::Sh { data, rs1, offset, ..Default::default() }),
             Class::X(32) => e.op(&riscv::Sw { data, rs1, offset, ..Default::default() }),
             Class::X(_) => e.op(&riscv::Sd { data, rs1, offset, ..Default::default() }),
             Class::F32 => e.op(&riscv::Fsw { data, rs1, offset, ..Default::default() }),

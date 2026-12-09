@@ -234,11 +234,18 @@ fn struct_classes(t: &mlircontext::Type<'_>, xlen: u32) -> Option<Vec<Class>> {
             Ty::Int(w) if *w <= xlen => Some(Class::X(*w)),
             Ty::Ptr => Some(Class::X(64)),
             Ty::Ptr32 => Some(Class::X(32)),
+            Ty::Half => Some(Class::H),
             Ty::F32 => Some(Class::F32),
             Ty::F64 => Some(Class::F64),
             _ => None,
         })
         .collect()
+}
+
+/// 半精度的位样式 NaN-boxing 成单精度的（高 16 位置 1），放进浮点寄存器前用
+fn box_half(e: &mut Emit<'_, '_, '_>, x: ValueId) -> ValueId {
+    let ones = e.li(-0x1_0000);
+    e.or(x, ones)
 }
 
 /// 把值 `x`（`c` 类）放到 `l`：寄存器里的拷过去（返回拷贝，作调用 / 返回的隐式读）；栈上的存到 `sp` 起的偏移处
@@ -247,6 +254,10 @@ fn place(e: &mut Emit<'_, '_, '_>, x: ValueId, c: Class, l: ArgLoc, sp: &mut Opt
     let double = c == Class::F64;
     match l {
         ArgLoc::X(n) => Some(e.mv_to(x, Gpr::x(n))),
+        ArgLoc::F(n) if c == Class::H => {
+            let boxed = box_half(e, x);
+            Some(e.v(&riscv::FmvWX { rs1: boxed, rd: Fpr::f(n), ..Default::default() }))
+        }
         ArgLoc::F(n) => Some(e.fmv_to(x, Fpr::f(n), double)),
         ArgLoc::FInX(n) if double => Some(e.v(&riscv::FmvXD { rs1: x, rd: Gpr::x(n), ..Default::default() })),
         ArgLoc::FInX(n) => Some(e.v(&riscv::FmvXW { rs1: x, rd: Gpr::x(n), ..Default::default() })),
@@ -258,8 +269,8 @@ fn place(e: &mut Emit<'_, '_, '_>, x: ValueId, c: Class, l: ArgLoc, sp: &mut Opt
             });
             let offset = Lo12::Imm(off);
             match c {
-                Class::X(_) if e.xlen() == RV32 => e.op(&riscv::Sw { data: x, rs1: s, offset }),
-                Class::X(_) => e.op(&riscv::Sd { data: x, rs1: s, offset }),
+                Class::X(_) | Class::H if e.xlen() == RV32 => e.op(&riscv::Sw { data: x, rs1: s, offset }),
+                Class::X(_) | Class::H => e.op(&riscv::Sd { data: x, rs1: s, offset }),
                 Class::F32 => e.op(&riscv::Fsw { data: x, rs1: s, offset }),
                 Class::F64 => e.op(&riscv::Fsd { data: x, rs1: s, offset }),
             };
@@ -676,7 +687,11 @@ pub(in super::super) fn call(rw: &mut Rewriter<'_, '_>, op: OpId, cc: Conv, targ
         }
         for ((&p, &c), &l) in phys.iter().zip(cs).zip(ls) {
             vals.push(match (c, l) {
-                (Class::X(_), _) => e.mv_to(p, Gpr::default()),
+                (Class::H, ArgLoc::F(_)) => {
+                    let x = e.v(&riscv::FmvXW { rs1: p, ..Default::default() });
+                    e.sext(x, 16)
+                }
+                (Class::X(_) | Class::H, _) => e.mv_to(p, Gpr::default()),
                 (Class::F32, ArgLoc::FInX(_)) => e.v(&riscv::FmvWX { rs1: p, ..Default::default() }),
                 (Class::F64, ArgLoc::FInX(_)) => e.v(&riscv::FmvDX { rs1: p, ..Default::default() }),
                 (Class::F32, _) => e.fmv_to(p, Fpr::default(), false),

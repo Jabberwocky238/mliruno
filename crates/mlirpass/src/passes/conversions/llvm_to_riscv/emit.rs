@@ -33,6 +33,9 @@ pub(in super::super) enum Class {
     /// 浮点寄存器：单精度 / 双精度
     F32,
     F64,
+    /// 半精度（`f16` / `bf16`）：没有 Zfh，放在通用寄存器里，位样式同 `i16`（符号扩展）；硬浮点约定传参时
+    /// NaN-boxing 进浮点寄存器（高 16 位全 1，同 LLVM）
+    H,
 }
 
 impl Class {
@@ -46,6 +49,7 @@ impl Class {
         match t {
             Type::Integer { width, .. } if *width <= xlen => Some(Self::X(*width)),
             Type::Index => Some(Self::X(xlen)),
+            Type::Float(FloatKind::F16 | FloatKind::BF16) => Some(Self::H),
             Type::Float(FloatKind::F32) => Some(Self::F32),
             Type::Float(FloatKind::F64) => Some(Self::F64),
             Type::Extended(e) if &*e.name == "llvm.ptr" => Some(Self::X(xlen)),
@@ -71,7 +75,7 @@ impl Class {
     /// 虚拟寄存器类型
     pub(in super::super) fn virt(self) -> Type<'static> {
         match self {
-            Self::X(_) => Gpr::default().into(),
+            Self::X(_) | Self::H => Gpr::default().into(),
             Self::F32 | Self::F64 => Fpr::default().into(),
         }
     }
