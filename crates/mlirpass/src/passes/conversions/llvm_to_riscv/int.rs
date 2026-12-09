@@ -185,7 +185,7 @@ fn compare(e: &mut Emit<'_, '_, '_>, p: ICmpPredicate, w: u32, a: ValueId, b: Va
         0 | 1 => {
             let d = match imm {
                 Some(0) => a,
-                Some(c) if fits12(-c) => e.addi(a, -c),
+                Some(c) if fits12(c.wrapping_neg()) => e.addi(a, c.wrapping_neg()),
                 _ => e.xor(a, b),
             };
             if cond == 0 { e.seqz(d) } else { e.snez(d) }

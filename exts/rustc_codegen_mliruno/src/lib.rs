@@ -3,9 +3,11 @@
 //! rustc 负责解析、宏展开、类型检查、借用检查与单态化；这里从每个代码生成单元（CGU）的单态项出发，
 //! 逐个函数把 MIR 翻成 llvm 方言文本，再用 mliruno 解析校验、按各 op 的 custom 形式重新打印。
 //!
-//! 用法：`rustc -Zcodegen-backend=<本 crate 的 dylib> --emit=llvm-ir ...`，
-//! 每个 CGU 得到一个 `.ll` 文件（内容是 mliruno 的 llvm 方言 IR）。
-//! 目标代码由 `ulang` 接着做（mliruno 的下降、寄存器分配与目标文件输出），本后端不产出 `.o`。
+//! 用法：`rustc -Zcodegen-backend=<本 crate 的 dylib> --target <三元组> ...`：
+//! - 要目标文件（`--emit=obj`，或链接 / 打包 rlib）时，每个 CGU 在进程内跑完 mliruno 的流水线（见 `target.rs`：
+//!   mem2reg、规范化、CSE、选指令、寄存器分配），直接写出 ELF `.o`；链接由 rustc 驱动（调它配置的链接器）。
+//!   目标与扩展取 `--target` / `-Ctarget-feature`，现有 riscv32、riscv64、aarch64。
+//! - `--emit=llvm-ir` 时每个 CGU 得到一个 `.ll` 文件（内容是 mliruno 的 llvm 方言 IR）。
 #![feature(rustc_private)]
 
 extern crate rustc_abi;
@@ -26,6 +28,7 @@ mod cx;
 mod function;
 mod globals;
 mod module;
+mod target;
 
 use std::any::Any;
 use std::sync::Arc;
@@ -42,6 +45,8 @@ use rustc_span::Symbol;
 use rustc_target::spec::Arch;
 use rustc_session::config::OutputFilenames;
 use rustc_session::output::OutputType;
+
+use mliruno::moremath::ThreadMulti;
 
 /// `codegen_crate` 交给 `join_codegen` 的结果：代码生成是同步做完的
 struct Ongoing {
@@ -92,23 +97,49 @@ impl CodegenBackend for MlirunoBackend {
     fn codegen_crate(&self, tcx: TyCtxt<'_>) -> Box<dyn Any> {
         let MonoItemPartitions { codegen_units, .. } = tcx.collect_and_partition_mono_items(());
         let outputs = tcx.output_filenames(());
+        let types = &tcx.sess.opts.output_types;
+        let want_ir = types.contains_key(&OutputType::LlvmAssembly);
+        let want_obj = types.contains_key(&OutputType::Object) || types.contains_key(&OutputType::Exe);
+        let machine = if want_obj {
+            match target::Machine::new(tcx.sess) {
+                Ok(m) => Some(m),
+                Err(e) => tcx.dcx().fatal(format!("mliruno: {e}")),
+            }
+        } else {
+            None
+        };
+        let exec = ThreadMulti::default();
+        let write = |path: &std::path::Path, bytes: &[u8]| {
+            if let Err(e) = std::fs::write(path, bytes) {
+                tcx.dcx().fatal(format!("mliruno: 写 {} 失败: {e}", path.display()));
+            }
+        };
         let mut modules = Vec::new();
         for cgu in codegen_units {
             let name = cgu.name();
             let Some(text) = module::codegen_cgu(tcx, name) else { continue };
-            let path = outputs.temp_path_for_cgu(OutputType::LlvmAssembly, name.as_str());
-            if let Err(e) = std::fs::write(&path, text) {
-                tcx.dcx().fatal(format!("mliruno: 写 {} 失败: {e}", path.display()));
-            }
+            let llvm_ir = want_ir.then(|| {
+                let path = outputs.temp_path_for_cgu(OutputType::LlvmAssembly, name.as_str());
+                write(&path, module::validate(tcx, &text).as_bytes());
+                path
+            });
+            let object = machine.as_ref().map(|m| {
+                let path = outputs.temp_path_for_cgu(OutputType::Object, name.as_str());
+                match m.object(&text, &exec) {
+                    Ok(bytes) => write(&path, &bytes),
+                    Err(e) => tcx.dcx().fatal(format!("mliruno: CGU `{name}`: {e}")),
+                }
+                path
+            });
             modules.push(CompiledModule {
                 name: name.to_string(),
                 kind: ModuleKind::Regular,
-                object: None,
+                object,
                 global_asm_object: None,
                 dwarf_object: None,
                 bytecode: None,
                 assembly: None,
-                llvm_ir: Some(path),
+                llvm_ir,
             });
         }
         tcx.dcx().abort_if_errors();
@@ -125,13 +156,6 @@ impl CodegenBackend for MlirunoBackend {
         let ongoing = *ongoing_codegen.downcast::<Ongoing>().expect("codegen_crate 返回的不是 Ongoing");
         // 把各 CGU 的临时文件按 --emit / -o 复制到最终位置
         produce_final_output_artifacts(sess, &ongoing.modules, &ongoing.outputs);
-        if !sess.opts.output_types.contains_key(&OutputType::LlvmAssembly) && !sess.opts.cg.save_temps {
-            for m in &ongoing.modules.modules {
-                if let Some(p) = &m.llvm_ir {
-                    let _ = std::fs::remove_file(p);
-                }
-            }
-        }
         ongoing.modules
     }
 }

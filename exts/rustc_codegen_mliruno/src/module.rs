@@ -1,4 +1,4 @@
-//! 一个代码生成单元（CGU）：逐个单态项翻译，拼成 `module`，再交给 mliruno 解析校验并重新打印。
+//! 一个代码生成单元（CGU）：逐个单态项翻译，拼成 `module` 的 llvm 方言文本。
 
 use rustc_attr_ir::Linkage;
 use rustc_middle::middle::codegen_fn_attrs::CodegenFnAttrFlags;
@@ -10,7 +10,7 @@ use mliruno::context::Context;
 use mliruno::format::Dialects;
 use mliruno::format::dialects::builtin::BuiltinDialect;
 use mliruno::format::dialects::llvm::LlvmDialect;
-use mliruno::moremath::ThreadSingle;
+use mliruno::moremath::ThreadMulti;
 
 use crate::cx::Cx;
 use crate::function::{FnCx, Unsupported};
@@ -74,17 +74,17 @@ pub(crate) fn codegen_cgu(tcx: TyCtxt<'_>, name: Symbol) -> Option<String> {
         text.push_str(d);
     }
     text.push_str("}\n");
-    Some(validate(tcx, &text))
+    Some(text)
 }
 
-/// 用 mliruno 解析生成的文本（不合法就是本后端的错），再按 custom 形式打印
-fn validate(tcx: TyCtxt<'_>, text: &str) -> String {
+/// `--emit=llvm-ir`：用 mliruno 解析生成的文本（不合法就是本后端的错），再按 custom 形式打印
+pub(crate) fn validate(tcx: TyCtxt<'_>, text: &str) -> String {
     let mut dialects = Dialects::new();
     dialects.add(BuiltinDialect::all());
     dialects.add(LlvmDialect::all());
     let mut ctx = Context::new();
     dialects.declare_traits(&mut ctx);
-    let exec = ThreadSingle::default();
+    let exec = ThreadMulti::default();
     match dialects.parse(&ctx, text, &exec) {
         Ok(ssa) => dialects.print(&ctx, &ssa, false, &exec),
         Err(e) => {

@@ -1,0 +1,208 @@
+//! 目标机：按 rustc 的 `--target` 与 `-Ctarget-feature` 选方言、选指令与寄存器分配，把一个 CGU 的 llvm 方言 IR
+//! 下降成机器指令并写成 ELF 目标文件。
+//!
+//! 流水线：mem2reg → 规范化 → CSE → 选指令（`convert-llvm-to-riscv` / `convert-llvm-to-aarch64`）→ 寄存器分配
+//! （`riscv-regalloc` / `aarch64-regalloc`）。各优化级别用同一条流水线：`-Copt-level` 由 rustc 在 MIR 上起作用。
+
+use std::io::Cursor;
+
+use rustc_session::Session;
+use rustc_target::spec::Arch;
+
+use mliruno::context::Context;
+use mliruno::format::dialects::aarch64::Aarch64 as Aarch64Isa;
+use mliruno::format::dialects::builtin::BuiltinDialect;
+use mliruno::format::dialects::func::FuncDialect;
+use mliruno::format::dialects::llvm::LlvmDialect;
+use mliruno::format::dialects::riscv::{Riscv as RiscvIsa, Rv32, Rv64, Xlen};
+use mliruno::format::Dialects;
+use mliruno::moremath::ThreadMulti;
+use mliruno::pass::{Aarch64RegAlloc, Canonicalize, CommonSubexpressionElimination, LlvmToAarch64, LlvmToRiscv, Mem2Reg, PassCx, PassManager, RiscvFloatAbi, RiscvRegAlloc};
+use mliruno::target::{Aarch64, ElfArch, ElfWriter, Layout, ObjectBuilder, Riscv};
+
+/// 目标机
+pub(crate) enum Machine {
+    Aarch64,
+    /// `abi`：浮点调用约定（`lp64d` 等）；`ext`：启用的扩展
+    Riscv64 { ext: RiscvExt, abi: RiscvFloatAbi },
+    Riscv32 { ext: RiscvExt, abi: RiscvFloatAbi },
+}
+
+/// 与注册有关的 RISC-V 扩展（扩展启用 = 注册它的 op）
+#[derive(Default)]
+pub(crate) struct RiscvExt {
+    c: bool,
+    f: bool,
+    d: bool,
+    q: bool,
+    zba: bool,
+    zbb: bool,
+    zbs: bool,
+    zicond: bool,
+    zfh: bool,
+    zfa: bool,
+}
+
+impl RiscvExt {
+    /// 目标描述里的特性加上 `-Ctarget-feature`（`+x` 打开、`-x` 关掉，后写的为准）
+    fn new(sess: &Session) -> Self {
+        let mut e = RiscvExt::default();
+        let explicit = sess.opts.cg.target_feature.clone();
+        for f in sess.target.features.split(',').chain(explicit.split(',')) {
+            let (on, name) = match (f.strip_prefix('+'), f.strip_prefix('-')) {
+                (Some(n), _) => (true, n),
+                (_, Some(n)) => (false, n),
+                _ => continue,
+            };
+            match name {
+                "c" => e.c = on,
+                "f" => e.f = on,
+                "d" => e.d = on,
+                "q" => e.q = on,
+                "zba" => e.zba = on,
+                "zbb" => e.zbb = on,
+                "zbs" => e.zbs = on,
+                "b" => {
+                    e.zba = on;
+                    e.zbb = on;
+                    e.zbs = on;
+                }
+                "zicond" => e.zicond = on,
+                "zfh" => e.zfh = on,
+                "zfa" => e.zfa = on,
+                _ => {}
+            }
+        }
+        e
+    }
+
+    /// 硬件浮点：有 D 为 `Double`、只有 F 为 `Single`、都没有为 `Soft`
+    fn fpu(&self) -> RiscvFloatAbi {
+        match (self.f, self.d) {
+            (_, true) => RiscvFloatAbi::Double,
+            (true, false) => RiscvFloatAbi::Single,
+            _ => RiscvFloatAbi::Soft,
+        }
+    }
+
+    /// 按扩展注册的 riscv 方言
+    fn dialect<X: Xlen>(&self) -> RiscvIsa<X> {
+        let mut rv = RiscvIsa::<X>::default();
+        if self.c {
+            rv.register_c();
+        }
+        if self.zba {
+            rv.register_zba();
+        }
+        if self.zbb {
+            rv.register_zbb();
+        }
+        if self.zbs {
+            rv.register_zbs();
+        }
+        if self.zicond {
+            rv.register_zicond();
+        }
+        if self.zfh {
+            rv.register_zfh();
+        }
+        if self.q {
+            rv.register_q();
+        }
+        if self.zfa {
+            rv.register_zfa();
+            if self.zfh {
+                rv.register_zfa_h();
+            }
+            if self.q {
+                rv.register_zfa_q();
+            }
+        }
+        rv
+    }
+
+    /// ELF 头的标志：压缩指令与浮点调用约定
+    fn elf_flags(&self, abi: RiscvFloatAbi) -> u32 {
+        let rvc = if self.c { Riscv::RVC } else { 0 };
+        rvc | match abi {
+            RiscvFloatAbi::Double => Riscv::FLOAT_ABI_DOUBLE,
+            RiscvFloatAbi::Single => Riscv::FLOAT_ABI_SINGLE,
+            RiscvFloatAbi::Soft => 0,
+        }
+    }
+}
+
+impl Machine {
+    /// rustc 会话里的目标；没有选指令的架构报错
+    pub(crate) fn new(sess: &Session) -> Result<Self, String> {
+        let abi = || match sess.target.llvm_abiname.desc() {
+            "lp64d" | "ilp32d" => Ok(RiscvFloatAbi::Double),
+            "lp64f" | "ilp32f" => Ok(RiscvFloatAbi::Single),
+            "lp64" | "ilp32" | "" => Ok(RiscvFloatAbi::Soft),
+            a => Err(format!("不支持 RISC-V 调用约定 `{a}`")),
+        };
+        Ok(match sess.target.arch {
+            Arch::AArch64 => Machine::Aarch64,
+            Arch::RiscV64 => Machine::Riscv64 { ext: RiscvExt::new(sess), abi: abi()? },
+            Arch::RiscV32 => Machine::Riscv32 { ext: RiscvExt::new(sess), abi: abi()? },
+            ref a => return Err(format!("目标架构 `{}` 还没有选指令（现有 riscv32、riscv64、aarch64）", a.desc())),
+        })
+    }
+
+    /// 读写 IR 用的方言：机器指令方言 + func，以及后端产出的 builtin、llvm
+    fn dialects(&self) -> Dialects {
+        let mut d = Dialects::new();
+        match self {
+            Machine::Aarch64 => d.add(Aarch64Isa::default()),
+            Machine::Riscv64 { ext, .. } => d.add(ext.dialect::<Rv64>()),
+            Machine::Riscv32 { ext, .. } => d.add(ext.dialect::<Rv32>()),
+        }
+        d.add(FuncDialect::all());
+        d.add(BuiltinDialect::all());
+        d.add(LlvmDialect::all());
+        d
+    }
+
+    /// llvm 方言 → 机器指令
+    fn passes(&self) -> PassManager {
+        let pm = PassManager::new().add(Mem2Reg::new()).add(Canonicalize::new()).add(CommonSubexpressionElimination::new());
+        match self {
+            Machine::Aarch64 => pm.add(LlvmToAarch64::new()).add(Aarch64RegAlloc::new()),
+            Machine::Riscv64 { ext, abi } => pm.add(LlvmToRiscv::rv64_with(*abi).fpu(ext.fpu())).add(RiscvRegAlloc::rv64()),
+            Machine::Riscv32 { ext, abi } => pm.add(LlvmToRiscv::rv32_with(*abi).fpu(ext.fpu())).add(RiscvRegAlloc::rv32()),
+        }
+    }
+
+    /// 数据布局与 ELF 写出器
+    fn elf(&self) -> (Layout, ElfWriter) {
+        match self {
+            Machine::Aarch64 => (Aarch64::new().layout(), ElfWriter::new(Aarch64::new())),
+            Machine::Riscv64 { ext, abi } => {
+                let flags = ext.elf_flags(*abi);
+                (Riscv::rv64(flags).layout(), ElfWriter::new(Riscv::rv64(flags)))
+            }
+            Machine::Riscv32 { ext, abi } => {
+                let flags = ext.elf_flags(*abi);
+                (Riscv::rv32(flags).layout(), ElfWriter::new(Riscv::rv32(flags)))
+            }
+        }
+    }
+
+    /// 一个 CGU 的 llvm 方言文本（`module { .. }`）→ ELF 目标文件的字节
+    pub(crate) fn object(&self, text: &str, exec: &ThreadMulti) -> Result<Vec<u8>, String> {
+        let dialects = self.dialects();
+        let mut ctx = Context::new();
+        dialects.declare_traits(&mut ctx);
+        let mut ssa = dialects.parse(&ctx, text, exec).map_err(|e| format!("后端生成的 IR 不合法: {e}"))?;
+        self.passes().run(PassCx::new(&ctx, &dialects), &mut ssa, exec).map_err(|e| e.to_string())?;
+        // 函数与全局量在顶层的 `builtin.module` 里
+        let top = ssa.top();
+        let module = ssa.block(top).ops().find(|&o| ssa.op(o).name() == "builtin.module").ok_or("IR 里没有 builtin.module")?;
+        let body = *ssa.op(module).regions().first().and_then(|&r| ssa.region(r).blocks().first()).ok_or("builtin.module 没有函数体")?;
+        let (layout, writer) = self.elf();
+        let obj = ObjectBuilder::new().build(exec, &dialects, &ctx, &ssa, body, &layout).map_err(|e| e.to_string())?;
+        let mut out = Cursor::new(Vec::new());
+        writer.write(&obj, &mut out).map_err(|e| e.to_string())?;
+        Ok(out.into_inner())
+    }
+}

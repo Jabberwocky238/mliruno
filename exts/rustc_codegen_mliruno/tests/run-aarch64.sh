@@ -1,18 +1,15 @@
 #!/bin/sh
-# 端到端检查（全走 mliruno）：ulang 把 .rs 编成 aarch64 目标文件（rustc + 本后端 → llvm 方言 → mem2reg / 规范化 / CSE
+# 端到端检查（全走 mliruno）：rustc + 本后端把 .rs 直接编成 aarch64 目标文件（MIR → llvm 方言 → mem2reg / 规范化 / CSE
 # → 选指令 → 寄存器分配 → ELF），与 C 驱动、glibc 静态链接，在 qemu-aarch64 里跑，比对普通 rustc 编出来的结果。
 #
 # 需要：
-# - ULANG：ulang 可执行文件（缺省 <仓库>/target/release/ulang）
 # - docker 镜像 mliruno-cross（aarch64-linux-gnu-gcc 编 C 驱动并链接、qemu-aarch64 运行）
 # - rustc +nightly 装了 aarch64-unknown-linux-gnu 目标
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(dirname "$here")
-repo=$(cd "$root/../.." && pwd)
-ulang=${ULANG:-$repo/target/release/ulang}
 (cd "$root" && cargo build -q)
-export ULANG_RUSTC_BACKEND=$(ls "$root"/target/debug/librustc_codegen_mliruno.* | grep -E '\.(dylib|so)$' | head -1)
+backend=$(ls "$root"/target/debug/librustc_codegen_mliruno.* | grep -E '\.(dylib|so)$' | head -1)
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 names="basic globals arith regs args"
@@ -25,7 +22,7 @@ cp "$sysroot"/libcompiler_builtins-*.rlib "$out/libcb.rlib"
 for n in $names; do
     rustc +nightly --target aarch64-unknown-linux-gnu --crate-type=lib -Cpanic=abort -O --emit=obj -o "$out/ref_$n.o" "$here/$n.rs" 2>/dev/null
     for opt in "" -O; do
-        "$ulang" -target aarch64 $opt -c "$here/$n.rs" -o "$out/$n$opt.o" 2>/dev/null
+        rustc +nightly -Zcodegen-backend="$backend" --target aarch64-unknown-linux-gnu --crate-type=lib --edition=2024 -Cpanic=abort -Ccodegen-units=1 $opt --emit=obj -o "$out/$n$opt.o" "$here/$n.rs" 2>/dev/null
     done
 done
 (cd "$out" && tar cf - .) | docker run --rm -i mliruno-cross sh -c '
