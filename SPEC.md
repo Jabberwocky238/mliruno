@@ -815,9 +815,10 @@ moremath（`crates/moremath`，0.2.4）：bf16 / f16 / tf32 / u1 / u4 / i4 等�
 - 只提交自己的改动（`git commit -- <路径>` 或临时索引），不撤别人的暂存；搬代码用脚本，不手抄。
 - 不加自由函数、不加扩展 trait、不加 `pub mod`；`pub` 取最小可见性。
 
-## 12. 最高优先级缺口（用户 2026-12-09 定）
+## 12. 问题列表（用户 2026-12-09 定）
 
-以下三项是当前**最高优先级**，排在其他新功能之前。每项完成一部分就更新本节的现状与数字。
+与 LLVM / MLIR 相比还缺的能力。12.1–12.3 是当前**最高优先级**，排在其他新功能之前；其余按列出顺序记录，优先级待用户定。
+每项完成一部分就更新本节的现状与数字，全部完成的条目删掉、结论并入前面各节。
 
 ### 12.1 op 源位置与 pass 报错位置
 
@@ -849,3 +850,19 @@ moremath（`crates/moremath`，0.2.4）：bf16 / f16 / tf32 / u1 / u4 / i4 等�
   接进 ulang 的 -O1 / -O2 流水线。衡量：产物速度（运行时间、指令数）对比 clang -O2，单独测，不为编译速度牺牲产物（见 bench）；
   语义用 riscvc 对拍（`scripts/riscv32/parity.py`）与 tests/ 的 `run-riscv.sh` / `run-aarch64.sh` 保证不退。
 - 顺序建议：SROA → instcombine → GVN → 循环（rotate / unroll / indvars）→ 向量化；与用户确认后开工。
+
+### 12.4 目标文件与链接
+
+- 文件格式：只能写出 ELF（`ElfWriter`）。**没有 Mach-O、COFF**（8.2 里预留了与 ELF 并列的位置）。
+- 调试信息：**没有 DWARF**，不生成任何 `.debug_*` 节（`.debug_info` / `.debug_line` / `.debug_abbrev` 等），源位置（12.1）也没有传到产物里。
+- 链接器（8.3）只输出静态 `ET_EXEC`：
+  - 没有 PIE（`ET_DYN` 可执行文件）、动态链接（`PT_INTERP`、`.dynamic`、PLT / GOT 的动态重定位）、共享库（`-shared` 输出与读入 `.so`）。
+  - 没有 TLS（`PT_TLS`、`.tdata` / `.tbss`、各架构的 TLS 重定位与 TLS 松弛）。
+  - 没有链接松弛（RISC-V `R_RISCV_RELAX`、x86 GOTPCRELX、aarch64 的 ADRP 松弛等；与 ld.lld 的布局对比目前只能用 `--no-relax`）。
+  - 链接脚本不支持 `MEMORY`、`PHDRS`。
+
+### 12.5 O0 寄存器分配
+
+- 现状：O0 也用 regalloc2 的 Ion（`transforms/regalloc.rs` 里写死 `Algorithm::Ion`），**没有接 Fastalloc**。
+- 目标：O0 按优化级别改用 Fastalloc（同 LLVM `-O0` 的 fast 寄存器分配），换取编译速度；ulang 按 `-O` 选择。
+  产物与 debug 速度分开测（产物快不能牺牲在 O0 上，O0 要的是编译快）。
