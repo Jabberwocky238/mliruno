@@ -696,6 +696,65 @@ pub struct Module<'i, 'a> { dialects, ctx, ssa, body }   // 一个模块的输�
 - 限制：守第 3 节——不用全局变量、不用锁、不读环境变量；JIT 的状态都放在 `jit/` 的结构体里，由调用方持有。
   宿主须是已有选指令与调用约定的架构（现 aarch64 / riscv；macOS arm64 的 ABI 差异与 x86 选指令见 12.6）。
 
+#### 8.5.1 定位与分阶段（2026-12-09 定）
+
+- 对标：HotSpot / GraalVM / V8 TurboFan 是**为动态 / 托管语言做的自适应虚拟机**，大部分性能来自"画像 → 猜测 → 激进优化 → 猜错退回（deopt）"。
+  mliruno 的前端是 rustc（静态类型、已单态化），能猜的东西少，猜测与退回的收益大致相当于 PGO。所以先对标 **LLVM ORC / wasmtime** 加分层编译，
+  HotSpot / TurboFan 那一层只在接动态语言前端时做。
+- 阶段：
+
+| 阶段 | 内容 | 对标 |
+|---|---|---|
+| 0 | 整个模块一次编完，ELF `.o` 写进 `Memory` 再装入；aarch64 宿主；跑通 mlir-runner 类测试 | MLIR ExecutionEngine |
+| 1 | 直接产出内存镜像的 `Target`（不经 ELF 序列化）；按函数懒编译 + 调用桩；moremath 后台并行编译；代码缓存（8.5.2）；宿主集成（8.5.3） | LLVM ORC lazy、wasmtime |
+| 2 | 分层：O0 + Fastalloc（12.5）为基线层，插调用 / 回边计数；热函数后台以 O2 重编、换入口；旧代码按 8.5.2 失效、回收 | HotSpot C1→C2、V8 Sparkplug→TurboFan |
+| 3 | 画像进 IR、猜测守卫、退回元数据（帧状态穿过所有 pass 与寄存器分配；regalloc2 不给栈映射，需自己补）、OSR、安全点 / GC 栈映射、内联缓存；Truffle 式部分求值（sccp + inline + canonicalize 已有雏形） | HotSpot C2、Graal、TurboFan |
+
+  阶段 3 **只在有动态语言前端时做**，是否做由用户定，现不排。
+
+#### 8.5.2 代码缓存：分配、回收、失效（重点）
+
+代码缓存是 JIT 的核心数据结构（HotSpot 的 CodeCache / nmethod、V8 的 code space、Graal 的 InstalledCode）。`CodeCache` 是 `jit/` 里的结构体，
+**由调用方持有**（不是全局的，同一进程可以有多个）。
+
+- **分配**
+  - 预留大块连续地址（如 aarch64 128MiB，让所有 JIT 代码都在 `bl` 的 ±128MiB 内，函数间直接调用不用跳板；x86 rel32 为 ±2GiB），按需提交页。
+  - **分段**（同 HotSpot 分段代码缓存）：桩 / 跳板段、基线代码段（短命、换得勤）、优化代码段（长命），分开放以减少碎片；
+    代码的元数据（重定位、展开信息、符号、依赖）放在可执行内存之外的普通内存。
+  - 段内：块内顺序分配，加按大小分级的空闲表复用回收的空间；对齐取 `Layout::code_align`。
+  - W^X：Linux 用**双映射**（同一物理页映射为可写和可执行两个地址，写入不用来回 `mprotect`，别的线程照常执行）；
+    Apple Silicon 用 `MAP_JIT` + 每线程 `pthread_jit_write_protect_np`。写完必须刷指令缓存（aarch64 `sys_icache_invalidate` / `__clear_cache`；
+    RISC-V 要让所有核心都刷，`fence.i` 只管本核）。
+  - **无锁并行装入**：编译任务（moremath `split`）只在普通内存里产出"可重定位的代码块"（字节 + fixup + 元数据）；
+    由持有 `&mut CodeCache` 的线程统一分配、复制、填重定位、刷缓存、发布（同 V8：后台编译、主线程装入）。这样不需要锁，守第 3 节。
+- **回收**
+  - 什么时候：函数被更高层的版本替换、模块卸载、代码失效、缓存满了要淘汰冷的基线代码（同 HotSpot 的 code cache flushing）。
+  - 难点：正在执行的代码、返回地址还在某个线程栈上的代码、还被没改写的调用点指着的代码，都不能释放。
+  - 阶段 1 的做法：**借用检查保证**——可调用的函数句柄借用缓存（`JitFn<'c>`），释放要 `&mut CodeCache`，句柄还在时编译不过；
+    回收分两步：`retire`（标记）→ `collect`（调用方保证没有线程在执行已退役的代码时调用，真正释放）。
+  - 阶段 2 起（正在运行时要换代码）：静态借用不够，需要静止点 / 纪元（epoch）或在安全点扫栈（HotSpot 做法，依赖栈回溯）；涉及第 3 节的原子 / 锁，见下面"冲突"。
+  - 释放时：注销 `.eh_frame`（`__deregister_frame`）、perf map 与调试器里的条目；把内存填成陷阱指令（`brk` / `ud2` / `ebreak`），让残留跳转立刻崩而不是乱跑；
+    还回空闲表，整块空了就归还系统（`madvise` / `munmap`）。
+  - 碎片：代码里有绝对地址和返回地址，**不能移动、不压缩**；靠分段与大小分级缓解。
+- **失效**
+  - 原因：被调函数重编（换层）、符号重定义（REPL 式重定义）、外部符号重绑定、（阶段 3）猜测前提被打破。
+  - 机制：函数间调用先一律经**间接槽**（每个函数一个入口槽，类似 PLT / GOT）；失效 = 改写一个槽，指向新代码或"解析 / 编译"桩，不改指令。
+    以后热路径改成直接 `bl` 时，要记"谁调用了谁"的依赖表（同 HotSpot nmethod dependencies、Graal Assumptions），失效时改写所有调用点；
+    运行中改指令要守各架构的交叉修改代码规则（aarch64 只能原子改 `B` / `BL` / `NOP` 等），所以优先改数据槽。
+  - 状态机（同 HotSpot）：`Live` → `NotEntrant`（入口槽改指解析桩，新调用不再进来）→ `Retired`（没有执行中的了）→ `Freed`。
+  - 依赖记录：`Dependency { code, on }`，`on` 为符号地址、被调函数的版本、（阶段 3）猜测守卫；某个前提变化时，把依赖它的代码全部转为 `NotEntrant`。
+- **冲突（待用户定）**：阶段 0、1 不碰；阶段 2 起，别的线程正在执行时改写入口槽要原子写（第 3 节：原子"尽可能不用、逐个讨论"），
+  共享缓存的发布要同步（第 3 节：禁止锁），gdb / lldb 的 JIT 接口要求全局变量 `__jit_debug_descriptor`（第 3 节：禁止全局变量），
+  用信号处理做隐式空指针检查 / 安全点轮询也要全局状态。做到阶段 2 之前要用户特批或另定方案。
+
+#### 8.5.3 宿主集成
+
+- 刷指令缓存、W^X 见 8.5.2。
+- 展开信息：JIT 代码的 `.eh_frame` 注册给运行时（`__register_frame`），否则 Rust 的 panic 展开与栈回溯穿不过 JIT 代码。
+- 性能分析：写 `/tmp/perf-<pid>.map`（perf）；调试器接口受第 3 节限制（8.5.2"冲突"）。
+- 调用约定：本机 macOS arm64 与现用的 Linux AAPCS64 不同（变参全上栈、x18 保留、窄整数参数由调用方扩展等），要有 Apple arm64 约定（12.12）；
+  x86 宿主要先有 llvm → x86 选指令与寄存器分配（12.11）。
+
 ## 9. moremath
 
 moremath（`crates/moremath`，0.2.4）：bf16 / f16 / tf32 / u1 / u4 / i4 等标准库之外的数值类型、位模式、IEEE 舍入与转换，
@@ -940,8 +999,8 @@ moremath（`crates/moremath`，0.2.4）：bf16 / f16 / tf32 / u1 / u4 / i4 等�
 - 现状：没有 JIT（对应 LLVM ORC / MLIR `ExecutionEngine`、mlir-runner）。运行产物只能写 `.o` → `Linker` → 可执行文件 → qemu / 真机；
   `upstream_run.py` 把 RUN 行含 mlir-runner 的文件全部记为 skip（上游 Integration 测试都不在通过率里）。
 - 设计见 8.4（`Target` / `TargetEmitter`，`Memory` 输出器）与 8.5（`mlirtarget/src/jit/`）。
-- 缺：8.4 的两个 trait 与 `OsFile` / `Memory`；`jit/` 全部内容；宿主是 macOS arm64 时的 Apple arm64 调用约定差异（变参上栈、x18 保留等）；
-  x86 宿主要先有 llvm → x86 选指令与寄存器分配。
+- 缺：`jit/` 全部内容（8.4 的 `Target` / `TargetEmitter` / `Memory` 已完成，fac8b0687）。分阶段与代码缓存见 8.5.1–8.5.3；
+  阶段 2 起与第 3 节（锁、原子、全局变量）冲突，待用户定。
 
 ### 12.7 删除 ulang
 
@@ -958,10 +1017,56 @@ moremath（`crates/moremath`，0.2.4）：bf16 / f16 / tf32 / u1 / u4 / i4 等�
 | `uno-ld`（链接，自 ulang 移植） | jw238-2a | 第一版 5a68d867a（.o / .a、`-T`、`-l` / `-L`、`-e`、`-o`、`-m`；架构取 `-m` 或第一个 .o）；输出暂用 `Linker::link` + `Cursor`，待核心换成 `Target` + `OsFile` |
 | `uno-opt` / `uno-mc` 经 `Target` 出 `.o` / `.s`；ulang 的选指令参数（`-march` / `-mabi` / `-mconst-pool` / `-mfpr-spill` 等）变成 pass 选项 | jw238-be | pass 选项完成（9efb72471：convert-llvm-to-riscv / convert-arith-to-riscv / riscv-regalloc 加 `march=<isa>`，定 XLEN 与浮点，abi 缺省按 F/D；`-mconst-pool` / `-mfpr-spill` 原是 riscv-regalloc 选项）；经 Target 出 `.o` / `.s`、uno-opt 工具级 `--target` / `-march` / `-mabi` 待核心 |
 | `exts/rustc_codegen_mliruno` 自己跑流水线、经 `ElfObject` + `OsFile` 出 `.o`；`run-riscv.sh` / `run-aarch64.sh` 改用它 | jw238-f2（改派） | 流水线已进后端（`src/target.rs`），暂用 `ObjectBuilder` + `ElfWriter` 出 `.o`，两个脚本已不用 ulang；待核心后换 `ElfObject` + `OsFile` |
-| JIT：`mlirtarget/src/jit/`（8.5，经 `Memory` 输出器），对应 mlir-runner 的工具与 runtime 函数 | jw238-2a | 待核心；排在 uno-ld 之后 |
+| JIT 阶段 0–1（8.5.1）与宿主集成（8.5.3，含 12.12 Apple arm64 约定）；mlir-runner 对应工具与 runtime 函数 | jw238-2a | 核心已到，可以开始；与 12.4 穿插 |
+| JIT 代码缓存（8.5.2：分配、回收、失效） | jw238-74 | 核心后第一件（排在 Fastalloc 前） |
+| JIT 阶段 2 分层（8.5.1） | jw238-74 | 代码缓存与 Fastalloc 之后；动手前第 3 节冲突须有结论 |
+| JIT 阶段 3 | — | 不排：只在有动态语言前端时做，用户定 |
 | 12.3 中端优化：SROA → instcombine → GVN → 循环 → 向量化，接进 -O1 / -O2 | jw238-85 | 进行中；2a / be / b4 都提交后先插队做删 ulang |
 | 12.1 op 源位置：解析时记位置、`PassError` 指向 op 带位置、uno-opt `-verify-diagnostics` | jw238-be | 进行中（与 Target 那项穿插，核心到了先做 Target） |
 | 12.2 上游 fixture 通过率：按卡住文件数补 pass / op，每批重跑 upstream_run.py 更新 12.2 | jw238-b4 | 进行中（核心到了先把后端换成 `ElfObject` + `OsFile`） |
 | 12.4 目标文件与链接：链接松弛、`MEMORY` / `PHDRS` → TLS → PIE / 动态链接 / 共享库 → DWARF → Mach-O / COFF | jw238-2a | 进行中（核心到了先换 uno-ld 输出，JIT 与本项穿插） |
-| 12.5 O0 接 Fastalloc | jw238-74 | 核心完成后开始 |
+| 12.5 O0 接 Fastalloc | jw238-74 | 代码缓存之后；regalloc.rs / aarch64_regalloc.rs 等 2a 提交后再动 |
+| 12.9 测试与回归 | jw238-b4 | 立即：先排一轮全量回归，之后每批合入跑 |
+| 12.10 指令调度 | jw238-85 | 中端优化之后 |
+| 12.11 x86 选指令与寄存器分配 | jw238-be | 12.1、12.13 之后 |
+| 12.12 Apple arm64 调用约定 | jw238-2a | 随 JIT 阶段 0 |
+| 12.13 verify | jw238-be | 12.1 之后（与诊断、`-verify-diagnostics` 同一块） |
+| 12.14 `.ll` / EmitC / SPIR-V 输出（8.4 的 `Target`） | jw238-b4 | 12.2 的间隙做；先 `.ll` |
+| 12.15 llvm-mc 覆盖率刷新（aarch64 / riscv） | jw238-74 | 最后 |
 | `scripts/riscv32/parity.py` / `run.sh` 改用 uno-opt + uno-ld，对拍数字不退；最后删 `ulang.rs` 与 `Cargo.toml` 的 `[[bin]]` | jw238-85 | 待上面三项 |
+
+### 12.9 测试与回归
+
+- 现状：派出的任务都只要求 `cargo check`，原来负责跑测试的会话已不在，**没有人做回归**。
+- 目标：一个会话专门负责：`cargo test --release`（一次一个目标、后台、自己的 `CARGO_TARGET_DIR`、看门狗防内存失控）、
+  riscvc 对拍（`scripts/riscv32/parity.py`）、`run-riscv.sh` / `run-aarch64.sh`、`scripts/link-check.sh`、`upstream_run.py`、bench。
+  每批合入后跑；退了就定位到提交，通知作者并写进 12.8。
+
+### 12.10 指令调度
+
+- 现状：没有指令调度（按流水线模型重排指令）；机器级优化只有寄存器分配里的常量重物化与跳转穿透。
+- 目标：寄存器分配前后的调度（按各目标的延迟 / 发射模型），先 riscv / aarch64。
+
+### 12.11 x86 选指令与寄存器分配
+
+- 现状：x86 机器指令方言 llvm-mc 对照 99.98%，但没有 llvm → x86 选指令和 x86 寄存器分配，rustc 后端与 JIT 在 x86 上都跑不了。
+- 目标：`convert-llvm-to-x86` + `x86-regalloc`（照 riscv / aarch64 的做法，接 regalloc2），调用约定 SysV x86-64。
+
+### 12.12 Apple arm64 调用约定
+
+- 现状：aarch64 选指令按 Linux AAPCS64；macOS arm64 不同（变参全上栈、x18 保留、窄整数参数由调用方扩展等）。本机原生运行与 JIT（8.5.3）都需要。
+
+### 12.13 verify
+
+- 现状：6.4 把 verify 从 mlirformat 删除，"以后放到别的 crate，归属暂不考虑"；上游 `*-invalid.mlir` 一类测试因此过不了。
+- 目标：定归属并实现（与 12.1 的诊断、`-verify-diagnostics` 同一块）。
+
+### 12.14 `.ll` / EmitC / SPIR-V 输出
+
+- 现状：8.4 列为 `Target`，但实际不存在：llvm 方言的 op 都没写 `asmfmt`（`.ll` 输出没有），没有 emitc 方言，spirv 方言没迁。
+- 目标：依次做 `.ll`（llvm 方言 asm 形式）、EmitC、SPIR-V，各自成为 `Target`。
+
+### 12.15 llvm-mc 覆盖率刷新
+
+- 现状：aarch64 / riscv 的 llvm-mc 对照数字还停在 2026-12-06（11.8% / 11.5%，主要是系统寄存器 / CSR 名读不进），之后改进过但没有新数字。
+- 目标：用 `scripts/mc/compare.py` 重跑，把读不进的系统寄存器 / CSR 名补上。
