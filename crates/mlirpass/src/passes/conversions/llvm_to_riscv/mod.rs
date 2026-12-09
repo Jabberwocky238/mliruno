@@ -24,6 +24,7 @@ mod emit;
 mod float;
 mod int;
 mod mem;
+mod soft;
 mod atomic;
 mod intr;
 mod overflow;
@@ -65,6 +66,7 @@ pub struct LlvmToRiscv {
     rules: RuleTable,
     behaviors: Behaviors,
     cc: Conv,
+    fpu: soft::Fpu,
 }
 
 impl Default for LlvmToRiscv {
@@ -111,7 +113,15 @@ impl LlvmToRiscv {
         ctrl::register(&mut rules, cc);
         agg::register(&mut rules, xlen);
         float::register(&mut rules, xlen);
-        Self { rules, behaviors: Behaviors::upstream(), cc }
+        soft::register(&mut rules, cc);
+        Self { rules, behaviors: Behaviors::upstream(), cc, fpu: FloatAbi::Double }
+    }
+
+    /// 硬件的浮点（`-march` 的 F / D）：`Soft` 没有、`Single` 只有 F、`Double`（缺省）都有。硬件没有的浮点类型走软件浮点
+    /// （见 `soft.rs`）；调用约定的浮点（`*_with` 给的）不能比它宽
+    pub fn fpu(mut self, fpu: FloatAbi) -> Self {
+        self.fpu = fpu;
+        self
     }
 
     /// 选指令规则表：外部扩展可以往里加（同一个根的规则按收益依次试）
@@ -162,6 +172,7 @@ impl LlvmToRiscv {
             return Ok(());
         }
         let xlen = self.cc.xlen;
+        soft::retype(ssa, f, self.fpu);
         let hidden = block_args(pass, cx, ssa, f, self.cc)?;
         let sig = llvm_sig_of(ssa, f, xlen);
         // 帧对象（入口块里常量大小的 alloca）先放好，见 [`mem::frame_objects`]；结果降级时的各返回、`va_start`

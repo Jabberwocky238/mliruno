@@ -653,6 +653,10 @@ impl<'a> Rule<'a> for Constant {
     type Root = llvm::ConstantOp;
 
     fn rewrite(&self, r: &llvm::ConstantOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        // 浮点字面量（软件浮点换成整数的）归 `soft.rs`
+        if matches!(r.value, mlircontext::Attribute::Float { .. }) {
+            return false;
+        }
         constant(rw, op, self.xlen, &r.res)
     }
 }

@@ -165,8 +165,9 @@ enum Arch {
     Aarch64,
     X86_64,
     I386,
-    Riscv64 { flags: u32 },
-    Riscv32 { flags: u32 },
+    /// `fpu`：`-march` 里的硬件浮点（没有的浮点类型走软件浮点）
+    Riscv64 { flags: u32, fpu: RiscvFloatAbi },
+    Riscv32 { flags: u32, fpu: RiscvFloatAbi },
 }
 
 impl Arch {
@@ -197,8 +198,8 @@ impl Arch {
             "aarch64" | "arm64" => Arch::Aarch64,
             "x86_64" | "x86-64" | "amd64" => Arch::X86_64,
             "i386" | "i486" | "i586" | "i686" | "x86" => Arch::I386,
-            "riscv64" => Arch::Riscv64 { flags: rv_flags(march) },
-            "riscv32" => Arch::Riscv32 { flags: rv_flags(march.or(Some("rv32gc"))) },
+            "riscv64" => Arch::Riscv64 { flags: rv_flags(march), fpu: fpu(march.unwrap_or("rv64gc")) },
+            "riscv32" => Arch::Riscv32 { flags: rv_flags(march.or(Some("rv32gc"))), fpu: fpu(march.unwrap_or("rv32gc")) },
             _ => return Err(format!("不支持的目标 `{triple}`")),
         })
     }
@@ -246,8 +247,8 @@ impl Arch {
             Arch::Aarch64 => Aarch64::new().layout(),
             Arch::X86_64 => X86_64.layout(),
             Arch::I386 => I386.layout(),
-            Arch::Riscv64 { flags } => Riscv::rv64(flags).layout(),
-            Arch::Riscv32 { flags } => Riscv::rv32(flags).layout(),
+            Arch::Riscv64 { flags, .. } => Riscv::rv64(flags).layout(),
+            Arch::Riscv32 { flags, .. } => Riscv::rv32(flags).layout(),
         }
     }
 
@@ -256,8 +257,8 @@ impl Arch {
             Arch::Aarch64 => ElfWriter::new(Aarch64::new()),
             Arch::X86_64 => ElfWriter::new(X86_64),
             Arch::I386 => ElfWriter::new(I386),
-            Arch::Riscv64 { flags } => ElfWriter::new(Riscv::rv64(flags)),
-            Arch::Riscv32 { flags } => ElfWriter::new(Riscv::rv32(flags)),
+            Arch::Riscv64 { flags, .. } => ElfWriter::new(Riscv::rv64(flags)),
+            Arch::Riscv32 { flags, .. } => ElfWriter::new(Riscv::rv32(flags)),
         }
     }
 
@@ -266,9 +267,19 @@ impl Arch {
             Arch::Aarch64 => Linker::new(Aarch64::new()),
             Arch::X86_64 => Linker::new(X86_64),
             Arch::I386 => Linker::new(I386),
-            Arch::Riscv64 { flags } => Linker::new(Riscv::rv64(flags)),
-            Arch::Riscv32 { flags } => Linker::new(Riscv::rv32(flags)),
+            Arch::Riscv64 { flags, .. } => Linker::new(Riscv::rv64(flags)),
+            Arch::Riscv32 { flags, .. } => Linker::new(Riscv::rv32(flags)),
         }
+    }
+}
+
+/// `-march` 里的硬件浮点：有 D 为 `Double`、只有 F 为 `Single`、都没有为 `Soft`
+fn fpu(march: &str) -> RiscvFloatAbi {
+    let ext = Riscv64Ext::parse(march);
+    match (ext.f, ext.d) {
+        (_, true) => RiscvFloatAbi::Double,
+        (true, false) => RiscvFloatAbi::Single,
+        _ => RiscvFloatAbi::Soft,
     }
 }
 
@@ -490,8 +501,8 @@ impl<'d> Driver<'d> {
         let err = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
         let pm = PassManager::new().add(Mem2Reg::new()).add(Canonicalize::new()).add(CommonSubexpressionElimination::new());
         let pm = match self.arch {
-            Arch::Riscv64 { flags } => pm.add(LlvmToRiscv::rv64_with(float_abi(flags))).add(self.riscv_regalloc(RiscvRegAlloc::rv64())),
-            Arch::Riscv32 { flags } => pm.add(LlvmToRiscv::rv32_with(float_abi(flags))).add(self.riscv_regalloc(RiscvRegAlloc::rv32())),
+            Arch::Riscv64 { flags, fpu } => pm.add(LlvmToRiscv::rv64_with(float_abi(flags)).fpu(fpu)).add(self.riscv_regalloc(RiscvRegAlloc::rv64())),
+            Arch::Riscv32 { flags, fpu } => pm.add(LlvmToRiscv::rv32_with(float_abi(flags)).fpu(fpu)).add(self.riscv_regalloc(RiscvRegAlloc::rv32())),
             Arch::Aarch64 => pm.add(LlvmToAarch64::new()).add(Aarch64RegAlloc::new()),
             _ => return Err(err(&"llvm 方言目前只能下降到 riscv32、riscv64、aarch64")),
         };
@@ -505,8 +516,8 @@ impl<'d> Driver<'d> {
         let err = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
         let pm = PassManager::new().add(ScfToCf::new());
         let pm = match self.arch {
-            Arch::Riscv64 { flags } => pm.add(ArithToRiscv::rv64_with(float_abi(flags))).add(self.riscv_regalloc(RiscvRegAlloc::rv64())),
-            Arch::Riscv32 { flags } => pm.add(ArithToRiscv::rv32_with(float_abi(flags))).add(self.riscv_regalloc(RiscvRegAlloc::rv32())),
+            Arch::Riscv64 { flags, .. } => pm.add(ArithToRiscv::rv64_with(float_abi(flags))).add(self.riscv_regalloc(RiscvRegAlloc::rv64())),
+            Arch::Riscv32 { flags, .. } => pm.add(ArithToRiscv::rv32_with(float_abi(flags))).add(self.riscv_regalloc(RiscvRegAlloc::rv32())),
             _ => return Err(err(&"arith 等上游方言目前只能直接下降到 riscv32、riscv64")),
         };
         pm.run(PassCx::new(self.ctx, self.dialects), ssa, self.exec).map_err(|e| err(&e))?;

@@ -7,7 +7,7 @@
 //! - `bswap`：逐字节移位、屏蔽、或起来；两倍 XLEN 宽的：两半各换、再对调。`bitreverse`：一位、两位、四位一组对调再 `bswap`。
 //! - `ptrmask`：`and`；`is.fpclass`：`fclass` 与换算过的类别掩码相与。
 //! - `fshl` / `fshr`：两次移位或起来，移位量取模 N（另一边先多移一位，不出现移 N 位）；两倍 XLEN 宽的见 `wide.rs`。
-//! - `fabs` / `copysign`：`fsgnjx` / `fsgnj`；`sqrt`：`fsqrt`；`maxnum` / `minnum`：`fmax` / `fmin`；`fmuladd` / `fma`：`fmadd`（同 llc，`fmuladd` 融合）。
+//! - `fabs` / `copysign`：`fsgnjx` / `fsgnj`；`sqrt`：`fsqrt`；`fmuladd` / `fma`：`fmadd`（同 llc，`fmuladd` 融合）。
 //! - `sadd.sat` / `ssub.sat` / `uadd.sat` / `usub.sat`（不超过 XLEN 的）：无分支。比 XLEN 窄的在 XLEN 里算准再夹到范围内；
 //!   与 XLEN 等宽的：有符号的按溢出位在结果与 `a` 的符号决定的极值间选，无符号的按进位 / 借位铺满后或 / 与。
 //! - `memset` / `memcpy` / `memmove`（含 `.inline`）：调 C 库的同名函数（长度是两倍 XLEN 宽的整数时取低半：`size_t` 与 XLEN 等宽）。
@@ -653,46 +653,6 @@ impl<'a> Rule<'a> for Sqrt {
     }
 }
 
-/// `maxnum` / `minnum`：`fmax` / `fmin`（同 llc：F 扩展的 fmax / fmin 遇 NaN 取另一个，正合 maxnum 的语义）
-fn min_max(rw: &mut Rewriter<'_, '_>, op: OpId, xlen: u32, max: bool, a: ValueId, b: ValueId, res: &Type<'_>) -> bool {
-    let Some(d) = double(res, xlen) else { return false };
-    let mut e = Emit::with_xlen(rw, op, xlen);
-    let (Some(rs1), Some(rs2)) = (e.get(a), e.get(b)) else { return false };
-    let v = match (max, d) {
-        (true, false) => e.v(&riscv::FmaxS { rs1, rs2, ..Default::default() }),
-        (true, true) => e.v(&riscv::FmaxD { rs1, rs2, ..Default::default() }),
-        (false, false) => e.v(&riscv::FminS { rs1, rs2, ..Default::default() }),
-        (false, true) => e.v(&riscv::FminD { rs1, rs2, ..Default::default() }),
-    };
-    done(&mut e, op, v)
-}
-
-/// llvm.intr.maxnum
-struct MaxNum {
-    xlen: u32,
-}
-
-impl<'a> Rule<'a> for MaxNum {
-    type Root = llvm::MaxNumOp;
-
-    fn rewrite(&self, r: &llvm::MaxNumOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        min_max(rw, op, self.xlen, true, r.a, r.b, &r.res)
-    }
-}
-
-/// llvm.intr.minnum
-struct MinNum {
-    xlen: u32,
-}
-
-impl<'a> Rule<'a> for MinNum {
-    type Root = llvm::MinNumOp;
-
-    fn rewrite(&self, r: &llvm::MinNumOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        min_max(rw, op, self.xlen, false, r.a, r.b, &r.res)
-    }
-}
-
 /// 饱和加减（`add` 为加，`signed` 为有符号）；`a`、`b` 按值的约定（窄的符号扩展）
 fn saturate(e: &mut Emit<'_, '_, '_>, add: bool, signed: bool, a: ValueId, b: ValueId, w: u32) -> ValueId {
     let xlen = e.xlen();
@@ -810,6 +770,6 @@ pub(super) fn register(t: &mut RuleTable, cc: Conv) {
     t.add(Memset { cc }).add(MemsetInline { cc }).add(Memcpy { cc }).add(MemcpyInline { cc }).add(Memmove { cc });
     t.add(LifetimeStart).add(LifetimeEnd).add(Freeze { xlen }).add(Abs { xlen }).add(CtPop { xlen }).add(Ctlz { xlen }).add(Cttz { xlen }).add(Bswap { xlen }).add(BitReverse { xlen }).add(PtrMask { xlen });
     t.add(Fshl { xlen }).add(Fshr { xlen }).add(FAbs { xlen }).add(CopySign { xlen }).add(FMulAdd { xlen }).add(Fma { xlen }).add(IsFpClass { xlen });
-    t.add(Sqrt { xlen }).add(MaxNum { xlen }).add(MinNum { xlen });
+    t.add(Sqrt { xlen });
     t.add(SAddSat { xlen }).add(SSubSat { xlen }).add(UAddSat { xlen }).add(USubSat { xlen });
 }
