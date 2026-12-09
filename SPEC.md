@@ -814,3 +814,38 @@ moremath（`crates/moremath`，0.2.4）：bf16 / f16 / tf32 / u1 / u4 / i4 等�
 - 每步只要求 `cargo check` 通过；测试由负责测试的会话跑。迁完一块用 bench 看 canonicalize 指令数，产物速度不能退。
 - 只提交自己的改动（`git commit -- <路径>` 或临时索引），不撤别人的暂存；搬代码用脚本，不手抄。
 - 不加自由函数、不加扩展 trait、不加 `pub mod`；`pub` 取最小可见性。
+
+## 12. 最高优先级缺口（用户 2026-12-09 定）
+
+以下三项是当前**最高优先级**，排在其他新功能之前。每项完成一部分就更新本节的现状与数字。
+
+### 12.1 op 源位置与 pass 报错位置
+
+- 现状：解析器不记录 op 在源文件里的位置。`OpRef::loc` / `ValueRef::loc` 只保存文本里明写的 `loc(..)` 字符串（`Option<Str>`），
+  没写 `loc(..)` 的 op 没有任何位置；`PassError` 只有 pass 名与消息，不指向 op，也没有位置。
+- 后果：pass 报错无法定位到源码；上游所有 `-verify-diagnostics` 类测试（各 `*-invalid.mlir` 等）都过不了
+  （SCF/one-shot-bufferize-invalid 曾是假通过）。
+- 目标：解析时为每个 op 记下源位置（文件、行、列，与显式 `loc(..)` 并存）；pass 报错指向出错的 op 并带上它的位置；
+  uno-opt 支持 `-verify-diagnostics` 的比对。位置的存放方式（`SsaCfg` 里另开一列还是并进 `loc`）、对解析速度与内存的影响，
+  动手前和用户定；产物速度与解析速度不能退（bench）。
+
+### 12.2 上游 fixture 通过率
+
+- 对照手段：`scripts/fixtures/upstream_run.py --opt <uno-opt>`（简易 lit，把 RUN 行里的 mlir-opt 换成 uno-opt，用 FileCheck 判定）；
+  基准为本地 mlir-opt 能过的文件（本地没编 test-* pass），约 660 个。
+- 现状：2026-12-07 记录为 **152 / ~660**。
+- 已知卡点：12.1 的源位置（所有 `-verify-diagnostics` 测试）；带未注册 op（test 方言）的整个文件；缺 pass——
+  affine 的 fusion / tiling-validity / dma-generate / pipeline-data-transfer / parallelize / simplify-structures（需要 Presburger：
+  IntegerRelation / Simplex / FM，mliruno 没有）、bufferize 的 ownership-based-buffer-deallocation / buffer-deallocation-simplification、
+  linalg 的 tiling / vectorization / block-pack-matmul / fold-unit-extent-dims / parallel-loops 等、sparse_tensor（方言目录为空）。
+- 目标：按"卡住的文件数"从多到少逐项补；每次补完重跑 upstream_run.py 并在此更新数字。
+
+### 12.3 LLVM 式中端优化
+
+- 现状：没有 LLVM 那套 IR 优化。ulang 的流水线只有 mem2reg → canonicalize → cse → 选指令 → 寄存器分配；
+  没有 SROA、instcombine、GVN、循环优化（除 `loop-invariant-code-motion` 外：unroll、rotate、强度削减、归纳变量化简等）、向量化器（循环 / SLP）。
+- 后果：ulang 产物质量明显落后 clang / llc 的 -O2。
+- 目标：在 mlirpass 里补齐这些 pass（作用在 llvm 方言上；能写成方言无关、只调行为的放 `passes/transforms/`），
+  接进 ulang 的 -O1 / -O2 流水线。衡量：产物速度（运行时间、指令数）对比 clang -O2，单独测，不为编译速度牺牲产物（见 bench）；
+  语义用 riscvc 对拍（`scripts/riscv32/parity.py`）与 tests/ 的 `run-riscv.sh` / `run-aarch64.sh` 保证不退。
+- 顺序建议：SROA → instcombine → GVN → 循环（rotate / unroll / indvars）→ 向量化；与用户确认后开工。
