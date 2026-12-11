@@ -1086,8 +1086,15 @@ moremath（`crates/moremath`，0.2.4）：bf16 / f16 / tf32 / u1 / u4 / i4 等�
     17 个 probe 程序 -O 指令数（inline 之后 → 现在，LLVM）：riscv64 11701 → 10132（−13%，LLVM 6323）、aarch64 11307 → 9172（−19%，LLVM 4230）；
     generics 169 → 58、iters 1094 → 559。uno-opt 编译时间 sort +16%、strs / iters +3～5%。probe 34/34、run-riscv / run-aarch64 10/10、
     parity 175/175/174/175、riscv32 run.sh 三种 ABI、unotest test/pass 175/547 不退。
-  - 下一步：rotate → indvars（强度削减、出口值替换）；剩下的大差距：iters / strs 里没内联的迭代器闭包（被调者超过 50 个 op）、
-    int128（i128 运算）、sort。
+  - **尾递归消除**（`llvm-tailcallelim`，`TailCallElim`，2419a1459；mliruno 专有）：自递归的尾调用（`return call` 或跳到只做 return 的块）
+    改成跳回原入口（前面插新入口块），`return OP(call, x)`（整数 add / mul / and / or / xor）用累加参数；有 alloca 或变参的不改。
+    接在第一轮 gvn → instcombine 之后。qemu-riscv64 里 recursion（fib / ack / hanoi）9.7s → 5.0s（LLVM 2.9s）。
+  - **循环旋转**（`llvm-loop-rotate`，`LoopRotate`，2419a1459）：头里判断的循环改成入口判断一次 + 回边上判断，头里的值改由循环体 / 出口的
+    块参数接。静态指令数 +0.3%、qemu 上运行时间量不出差别，**暂不进流水线**，等 CFG 上的 LICM / indvars 用它（保证执行的前置块）。
+  - 运行时间（qemu-riscv64，驱动循环调 probe 10 万次，墙钟；脚本在 42 的 scratchpad m/bench.sh）：loops 204ms（LLVM 147）、iters 192（18）、
+    slices 92（25）、sort 4261（577）。内联上限试过：50 → 100 时 iters 253 → 103ms、slices −11%，但 sort 变慢（200 时 8.7s，大函数里
+    溢出多：sort 栈上读写 862 条 vs LLVM 283），静态指令数 +11%；先保持 50，后端寄存器分配改进后再调。
+  - 下一步：CFG 上的 LICM、indvars（强度削减、出口值替换）→ 向量化；其余大差距：int128（i128 运算）、strs / fmt。
 
 ### 12.4 目标文件与链接
 
@@ -1168,7 +1175,7 @@ run-riscv.sh / run-aarch64.sh 各 10/10、parity 四种配置各 175/178、riscv
 | 12.5 O0 接 Fastalloc：`fast` 选项已有（ec1380618），剩按优化级别选（rustc 后端取 `-Copt-level`、uno-opt 管线）与量编译速度 | jw238-73 | 量完（4f2201887，见 12.5）：Fastalloc 修好但不比 Ion 快、O0 产物 +63%，暂不切；先做寄存器分配按函数并行 |
 | 12.12 Apple arm64 调用约定 | jw238-73 | 完成（见 12.12）：`LlvmToAarch64::darwin()`，本机 JIT 端到端测试 `tests/jit_darwin_abi.rs` |
 | 12.11 x86 选指令与寄存器分配 | jw238-73 | 最后 |
-| 12.3 中端：GVN → 循环（rotate / unroll / indvars）→ 向量化（循环 / SLP）；指令数对比 LLVM -O（12.16 的 loops 现为 1.8 倍） | jw238-42 | GVN 完成 c38242a80；inline 接 llvm 681104587（指令数 −17%）；instcombine 补规则；循环完全展开 90d6c5499；下一步 rotate / indvars |
+| 12.3 中端：GVN → 循环（rotate / unroll / indvars）→ 向量化（循环 / SLP）；指令数对比 LLVM -O（12.16 的 loops 现为 1.8 倍） | jw238-42 | GVN 完成 c38242a80；inline 接 llvm 681104587（指令数 −17%）；instcombine 补规则；循环完全展开 90d6c5499；尾递归消除、rotate 2419a1459；下一步 LICM / indvars |
 | 12.10 指令调度 | jw238-42 | 12.3 之后 |
 | ~~12.1 余下：`Bufferizer` 的错误带 op、其余 pass 逐个补 op~~ | jw238-1f | 已完成（2026-12-11） |
 | 12.13 verify（op 校验器，`*-invalid.mlir`） | jw238-1f | 12.1 之后 |
