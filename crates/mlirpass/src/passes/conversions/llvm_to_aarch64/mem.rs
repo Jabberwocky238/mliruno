@@ -2,7 +2,8 @@
 //!
 //! - 取数按位宽：`i1` / `i8` / `i16` / `i32` → `ldrsb` / `ldrsh` / `ldrsw`（符号扩展到 64 位，正合值的约定；`i1` 存的是
 //!   0 / 1），`i64` / `ptr` → `ldr x`；`f32` / `f64` → `ldr s` / `ldr d`。存数 `strb` / `strh` / `str w` / `str x` /
-//!   `str s` / `str d`。原子的（带 `ordering`）不转。
+//!   `str s` / `str d`。原子的（带 `ordering`）同 ARM 的 C++ 映射用屏障：acquire 取数之后、release 存数之前各一条
+//!   `dmb ish`，seq_cst 另在取数之前、存数之后各一条。
 //! - 地址是"基址 ± 常量"（`add` / `sub` 立即数）时折进访存指令的偏移：放得进按大小缩放的无符号 12 位偏移就用它，
 //!   否则 -256..256 时用不缩放的编码（`ldur` / `stur`，op 按偏移自己挑）。
 //! - `getelementptr` 按 [`Ty`] 的布局算：常量部分合成一个偏移，动态下标按元素大小移位或乘。
@@ -45,8 +46,20 @@ fn address(e: &Emit<'_, '_, '_>, v: ValueId, size: i64) -> (ValueId, Lo12) {
     }
 }
 
-fn atomic(o: Option<AtomicOrdering>) -> bool {
-    !matches!(o, None | Some(AtomicOrdering::NotAtomic))
+/// 排序 `o` 至少有 `min` 的语义（acq_rel 兼有 acquire 与 release，seq_cst 兼有一切）
+fn at_least(o: Option<AtomicOrdering>, min: AtomicOrdering) -> bool {
+    use AtomicOrdering::{AcqRel, Acquire, Release, SeqCst};
+    match (o, min) {
+        (Some(SeqCst), _) => true,
+        (Some(AcqRel), Acquire | Release) => true,
+        (Some(o), m) => o == m,
+        (None, _) => false,
+    }
+}
+
+/// `dmb ish`
+pub(super) fn dmb(e: &mut Emit<'_, '_, '_>) {
+    e.op(&aarch64::Dmb { imm: 11, ..Default::default() });
 }
 
 /// 访问的字节数
@@ -69,11 +82,11 @@ impl<'a> Rule<'a> for Load {
     fn rewrite(&self, r: &llvm::LoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(c) = Class::of(&r.res) else { return false };
         let Some(size) = bytes(c) else { return false };
-        if atomic(r.ordering) {
-            return false;
-        }
         let mut e = Emit::new(rw, op);
         let Some(addr) = e.get(r.addr) else { return false };
+        if at_least(r.ordering, AtomicOrdering::SeqCst) {
+            dmb(&mut e);
+        }
         let (rn, offset) = address(&e, addr, size);
         let unscaled = false;
         let rt = DataReg::Gpr(XV);
@@ -85,6 +98,9 @@ impl<'a> Rule<'a> for Load {
             Class::F32 => e.v(&aarch64::Ldr { rt: DataReg::Fpr(Fpr { size: FpSize::S, num: None }), rn, offset, unscaled }),
             Class::F64 => e.v(&aarch64::Ldr { rt: DataReg::Fpr(Fpr { size: FpSize::D, num: None }), rn, offset, unscaled }),
         };
+        if at_least(r.ordering, AtomicOrdering::Acquire) {
+            dmb(&mut e);
+        }
         Cast::replace(e.rw, op, &[v]);
         true
     }
@@ -99,11 +115,11 @@ impl<'a> Rule<'a> for Store {
     fn rewrite(&self, r: &llvm::StoreOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(c) = Class::of(rw.ssa().value(r.value).ty()) else { return false };
         let Some(size) = bytes(c) else { return false };
-        if atomic(r.ordering) {
-            return false;
-        }
         let mut e = Emit::new(rw, op);
         let (Some(data), Some(addr)) = (e.get(r.value), e.get(r.addr)) else { return false };
+        if at_least(r.ordering, AtomicOrdering::Release) {
+            dmb(&mut e);
+        }
         let (rn, offset) = address(&e, addr, size);
         let unscaled = false;
         match c {
@@ -114,6 +130,9 @@ impl<'a> Rule<'a> for Store {
             Class::F32 => e.op(&aarch64::Str { data, kind: DataKind::Fp(FpSize::S), rn, offset, unscaled }),
             Class::F64 => e.op(&aarch64::Str { data, kind: DataKind::Fp(FpSize::D), rn, offset, unscaled }),
         };
+        if at_least(r.ordering, AtomicOrdering::SeqCst) {
+            dmb(&mut e);
+        }
         e.rw.erase(op);
         true
     }

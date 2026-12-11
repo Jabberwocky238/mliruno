@@ -1,4 +1,6 @@
 #include <stdio.h>
+/* core 的 panic 路径引用它（-Cpanic=abort 下不会调用） */
+void rust_eh_personality(void) {}
 #include <stdint.h>
 uint32_t ovf(int64_t, int64_t); int64_t wrap(int64_t, int64_t); int32_t ord(int32_t, int32_t); uint64_t big(uint64_t);
 int main(void) {

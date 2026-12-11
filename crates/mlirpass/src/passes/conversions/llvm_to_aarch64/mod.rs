@@ -14,8 +14,9 @@
 //! 3. [`ReconcileUnrealizedCasts`] 消掉成对的转换；再删掉结果没人用、也没有副作用的 aarch64 指令。
 //!
 //! 值的约定、各类 op 的规则见各文件：`int.rs`（整数）、`mem.rs`（访存、地址）、`ctrl.rs`（控制流、调用约定）、
-//! `float.rs`（浮点）、`intr.rs`（内建函数）；`emit.rs` 是生成指令的小工具。
+//! `float.rs`（浮点）、`intr.rs`（内建函数）、`atomic.rs`（原子读改写）；`emit.rs` 是生成指令的小工具。
 
+mod atomic;
 mod ctrl;
 mod emit;
 mod float;
@@ -56,6 +57,7 @@ impl LlvmToAarch64 {
         ctrl::register(&mut rules);
         float::register(&mut rules);
         intr::register(&mut rules);
+        atomic::register(&mut rules);
         Self { rules, behaviors: Behaviors::upstream() }
     }
 

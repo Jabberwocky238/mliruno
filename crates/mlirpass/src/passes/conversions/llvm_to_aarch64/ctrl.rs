@@ -315,22 +315,28 @@ impl<'a> Rule<'a> for Return {
 /// 按 AAPCS64 调用 `target`（符号名，或函数指针的值）：实参 `args` 放进参数寄存器 / 栈，`bl` / `blr`，
 /// 返回值（类 `rets`）拷回虚拟寄存器。实参类型不认识时为 `None`（什么也没生成）
 pub(super) fn emit_call(e: &mut Emit<'_, '_, '_>, target: Result<String, ValueId>, args: &[ValueId], rets: &[Class]) -> Option<Vec<ValueId>> {
-    let ret_regs = ret_regs(rets)?;
+    ret_regs(rets)?;
     let mut classes = Vec::with_capacity(args.len());
     for &v in args {
         classes.push(Class::of(e.rw.ssa().value(v).ty())?);
     }
-    let locs = assign_args(&classes);
     let xs: Vec<ValueId> = args.iter().map(|&v| e.get(v)).collect::<Option<_>>()?;
     let callee = match target {
         Ok(name) => Ok(name),
         Err(f) => Err(e.get(f)?),
     };
+    emit_call_regs(e, callee, &xs, &classes, rets)
+}
+
+/// 同 [`emit_call`]，实参已在虚拟寄存器里（`xs`，类 `classes`），函数指针也是
+pub(super) fn emit_call_regs(e: &mut Emit<'_, '_, '_>, callee: Result<String, ValueId>, xs: &[ValueId], classes: &[Class], rets: &[Class]) -> Option<Vec<ValueId>> {
+    let ret_regs = ret_regs(rets)?;
+    let locs = assign_args(classes);
     // 栈上的实参先存（`add sp, sp, #0` 标出"调用时的 sp"，寄存器分配时换成序言之后的 sp），
     // 再拷进参数寄存器（拷贝紧挨着调用）
-    let mut regs = Vec::with_capacity(args.len());
+    let mut regs = Vec::with_capacity(xs.len());
     let mut cur_sp = None;
-    for ((&x, &c), &l) in xs.iter().zip(&classes).zip(&locs) {
+    for ((&x, &c), &l) in xs.iter().zip(classes).zip(&locs) {
         match l {
             ArgLoc::Stack(off) => {
                 let sp = match cur_sp {

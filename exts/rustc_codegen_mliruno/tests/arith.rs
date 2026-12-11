@@ -2,6 +2,15 @@
 #![no_std]
 #![crate_type = "lib"]
 
+// O0 的溢出 / 下标检查同 rustc 调 core 的 panic：要有 panic handler（这里直接 abort）
+#[panic_handler]
+fn on_panic(_: &core::panic::PanicInfo) -> ! {
+    unsafe extern "C" {
+        fn abort() -> !;
+    }
+    unsafe { abort() }
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn ovf(a: i64, b: i64) -> u32 {
     let mut bits = 0u32;

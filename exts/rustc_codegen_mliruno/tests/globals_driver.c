@@ -1,4 +1,6 @@
 #include <stdio.h>
+/* core 的 panic 路径引用它（-Cpanic=abort 下不会调用） */
+void rust_eh_personality(void) {}
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
