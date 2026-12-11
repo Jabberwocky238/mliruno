@@ -23,7 +23,7 @@ use rustc_middle::ty::{self, Instance, InstanceKind, Ty, TypeFoldable};
 use rustc_span::Span;
 
 use crate::cx::Cx;
-use crate::globals::{Target, Unit, func_decl, func_head, symbol_ref};
+use crate::globals::{Target, Unit, func_decl, func_head, sret_attrs, symbol_ref};
 
 /// 遇到还没支持的 MIR 构造：报错位置与说明
 pub(crate) struct Unsupported(pub(crate) Span, pub(crate) String);
@@ -185,7 +185,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
         let tys: Vec<String> = params.into_iter().map(|(_, t)| t).collect();
         Ok(format!(
             "{} ({{\n^entry({}):\n{}  llvm.br ^bb0\n{}}}) : () -> ()\n",
-            func_head(symbol, &tys, ret_ty.as_deref(), internal),
+            func_head(symbol, &tys, ret_ty.as_deref(), internal, (matches!(self.repr(ret), Repr::Mem)).then(|| ret.size.bytes())),
             args.join(", "),
             self.entry,
             self.body
@@ -1586,6 +1586,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                 self.emit(format!("llvm.intr.{}{op}.sat({a}, {b}) : ({t}, {t}) -> {t}", if signed { "s" } else { "u" }))
             }
             n if n.starts_with("atomic_") => return self.atomic(n, gargs, args, dest),
+            n if n.starts_with("simd_") => return self.simd(n, args, dest),
             _ => return Ok(false),
         };
         let (dpv, dl) = self.place(dest)?;
@@ -1620,6 +1621,191 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                 Ok(self.emit(format!("llvm.load {a} : !llvm.ptr -> {isz}")))
             }
             _ => self.unsupported(format!("`{pointee}` 的 size_of_val / align_of_val")),
+        }
+    }
+
+    /// SIMD 内建函数：向量放在内存里（布局是 `Repr::Mem`），逐个元素展开成标量运算（不依赖目标有向量指令）。
+    /// 只做整数元素：`splat`、逐元素的算术 / 位运算 / 比较（比较结果的元素是全 1 / 0）、`select`、`shuffle`、`bitmask`
+    /// （第 i 位是第 i 个元素的最高位，结果是整数）、`reduce_{and,or,xor,add,all,any}`
+    fn simd(&mut self, name: &str, args: &[rustc_span::Spanned<Operand<'tcx>>], dest: Place<'tcx>) -> R<bool> {
+        let tcx = self.cx.tcx;
+        // 向量的（地址，元素个数，元素标量，元素是否有符号）
+        let vector = |me: &mut Self, op: &Operand<'tcx>| -> R<(String, u64, Scalar, bool)> {
+            let ty = me.operand_ty(op);
+            if !ty.is_simd() {
+                return me.unsupported("SIMD 内建函数的实参不是向量");
+            }
+            let (n, et) = ty.simd_size_and_type(tcx);
+            let Repr::Scalar(s) = me.repr(me.layout(et)) else { return me.unsupported("SIMD 元素不是标量") };
+            if !matches!(s.primitive(), Primitive::Int(..)) {
+                return me.unsupported(format!("SIMD 元素类型 `{et}`"));
+            }
+            let Val::Mem(addr) = me.operand(op)? else { return me.unsupported("SIMD 向量不在内存里") };
+            Ok((addr, n, s, et.is_signed()))
+        };
+        let lane = |me: &mut Self, addr: &str, s: Scalar, i: u64| -> R<String> {
+            let a = me.gep(addr, i * s.size(&me.cx).bytes());
+            me.load_scalar(&a, s)
+        };
+        let (dpv, dl) = self.place(dest)?;
+        let daddr = dpv.addr.clone();
+        // 结果向量：逐元素写回
+        let out = |me: &mut Self, vals: Vec<String>| -> R<bool> {
+            let Some(daddr) = daddr.as_deref() else { return Ok(true) };
+            let (_, et) = dl.ty.simd_size_and_type(tcx);
+            let Repr::Scalar(s) = me.repr(me.layout(et)) else { return me.unsupported("SIMD 元素不是标量") };
+            let sz = s.size(&me.cx).bytes();
+            for (i, v) in vals.into_iter().enumerate() {
+                let a = me.gep(daddr, i as u64 * sz);
+                me.store_scalar(&v, &a, s)?;
+            }
+            Ok(true)
+        };
+        match name {
+            "simd_splat" => {
+                let (n, _) = dl.ty.simd_size_and_type(tcx);
+                let x = self.imm(&args[0].node)?;
+                out(self, vec![x; n as usize])
+            }
+            "simd_add" | "simd_sub" | "simd_mul" | "simd_and" | "simd_or" | "simd_xor" | "simd_shl" | "simd_shr" | "simd_eq" | "simd_ne" | "simd_lt" | "simd_le" | "simd_gt" | "simd_ge" => {
+                let (a, n, s, signed) = vector(self, &args[0].node)?;
+                let (b, _, _, _) = vector(self, &args[1].node)?;
+                let t = self.mem_ty(s)?;
+                let pred = |p: &str| if signed { format!("s{p}") } else { format!("u{p}") };
+                let pred_of = match name {
+                    "simd_eq" => Some("eq".to_string()),
+                    "simd_ne" => Some("ne".to_string()),
+                    "simd_lt" => Some(pred("lt")),
+                    "simd_le" => Some(pred("le")),
+                    "simd_gt" => Some(pred("gt")),
+                    "simd_ge" => Some(pred("ge")),
+                    _ => None,
+                };
+                let mut vals = Vec::with_capacity(n as usize);
+                for i in 0..n {
+                    let x = lane(self, &a, s, i)?;
+                    let y = lane(self, &b, s, i)?;
+                    let v = match &pred_of {
+                        // 结果元素全 1 / 0：i1 符号扩展
+                        Some(p) => {
+                            let (_, et) = dl.ty.simd_size_and_type(tcx);
+                            let Repr::Scalar(ds) = self.repr(self.layout(et)) else { return self.unsupported("SIMD 元素不是标量") };
+                            let dt = self.mem_ty(ds)?;
+                            let c = self.emit(cmp("icmp", icmp_pred(p), &x, &y, &t));
+                            self.emit(format!("llvm.sext {c} : i1 to {dt}"))
+                        }
+                        None => {
+                            let op = match name {
+                                "simd_add" => "add",
+                                "simd_sub" => "sub",
+                                "simd_mul" => "mul",
+                                "simd_and" => "and",
+                                "simd_or" => "or",
+                                "simd_xor" => "xor",
+                                "simd_shl" => "shl",
+                                _ if signed => "ashr",
+                                _ => "lshr",
+                            };
+                            self.emit(format!("llvm.{op} {x}, {y} : {t}"))
+                        }
+                    };
+                    vals.push(v);
+                }
+                out(self, vals)
+            }
+            // mask 的元素非零取 a，否则 b
+            "simd_select" => {
+                let (m, n, ms, _) = vector(self, &args[0].node)?;
+                let (a, _, s, _) = vector(self, &args[1].node)?;
+                let (b, _, _, _) = vector(self, &args[2].node)?;
+                let mt = self.mem_ty(ms)?;
+                let t = self.mem_ty(s)?;
+                let zero = self.int_const(&mt, 0);
+                let mut vals = Vec::with_capacity(n as usize);
+                for i in 0..n {
+                    let k = lane(self, &m, ms, i)?;
+                    let x = lane(self, &a, s, i)?;
+                    let y = lane(self, &b, s, i)?;
+                    let c = self.emit(cmp("icmp", icmp_pred("ne"), &k, &zero, &mt));
+                    vals.push(self.emit(format!("llvm.select {c}, {x}, {y} : i1, {t}")));
+                }
+                out(self, vals)
+            }
+            "simd_bitmask" => {
+                let (a, n, s, _) = vector(self, &args[0].node)?;
+                let t = self.mem_ty(s)?;
+                let ds = self.dest_scalar(dl)?;
+                let dt = self.mem_ty(ds)?;
+                let zero = self.int_const(&t, 0);
+                let mut acc = self.int_const(&dt, 0);
+                for i in 0..n {
+                    let x = lane(self, &a, s, i)?;
+                    let c = self.emit(cmp("icmp", icmp_pred("slt"), &x, &zero, &t));
+                    let b = self.emit(format!("llvm.zext {c} : i1 to {dt}"));
+                    let k = self.int_const(&dt, i128::from(i as u32));
+                    let b = self.emit(format!("llvm.shl {b}, {k} : {dt}"));
+                    acc = self.emit(format!("llvm.or {acc}, {b} : {dt}"));
+                }
+                self.store(Val::Imm(acc), daddr.as_deref(), dl)?;
+                Ok(true)
+            }
+            "simd_reduce_and" | "simd_reduce_or" | "simd_reduce_xor" | "simd_reduce_add_ordered" | "simd_reduce_add_unordered" => {
+                let (a, n, s, _) = vector(self, &args[0].node)?;
+                let t = self.mem_ty(s)?;
+                let op = match name {
+                    "simd_reduce_and" => "and",
+                    "simd_reduce_or" => "or",
+                    "simd_reduce_xor" => "xor",
+                    _ => "add",
+                };
+                let mut acc = if name == "simd_reduce_add_ordered" { self.imm(&args[1].node)? } else { lane(self, &a, s, 0)? };
+                let first = if name == "simd_reduce_add_ordered" { 0 } else { 1 };
+                for i in first..n {
+                    let x = lane(self, &a, s, i)?;
+                    acc = self.emit(format!("llvm.{op} {acc}, {x} : {t}"));
+                }
+                self.store(Val::Imm(acc), daddr.as_deref(), dl)?;
+                Ok(true)
+            }
+            // 结果第 i 个元素取 a、b 拼起来的第 idx[i] 个（idx 是 u32 数组常量，运行时读出来按下标选地址）
+            "simd_shuffle" => {
+                let (a, n, s, _) = vector(self, &args[0].node)?;
+                let (b, _, _, _) = vector(self, &args[1].node)?;
+                let Val::Mem(idx) = self.operand(&args[2].node)? else { return self.unsupported("simd_shuffle 的下标不在内存里") };
+                let (m, _) = dl.ty.simd_size_and_type(tcx);
+                let isz = self.cx.isize_ty();
+                let sz = s.size(&self.cx).bytes();
+                let nn = self.int_const(&isz, i128::from(n));
+                let mut vals = Vec::with_capacity(m as usize);
+                for i in 0..m {
+                    let ka = self.gep(&idx, 4 * i);
+                    let k = self.emit(format!("llvm.load {ka} : !llvm.ptr -> i32"));
+                    let k = self.int_resize(&k, "i32", &isz, false);
+                    let c = self.emit(cmp("icmp", icmp_pred("ult"), &k, &nn, &isz));
+                    let base = self.emit(format!("llvm.select {c}, {a}, {b} : i1, !llvm.ptr"));
+                    let k2 = self.emit(format!("llvm.sub {k}, {nn} : {isz}"));
+                    let off = self.emit(format!("llvm.select {c}, {k}, {k2} : i1, {isz}"));
+                    let at = self.emit(gep_dyn(&base, &off, &isz, sz));
+                    vals.push(self.load_scalar(&at, s)?);
+                }
+                out(self, vals)
+            }
+            // 掩码：全部 / 任一元素非零，结果 bool
+            "simd_reduce_all" | "simd_reduce_any" => {
+                let (a, n, s, _) = vector(self, &args[0].node)?;
+                let t = self.mem_ty(s)?;
+                let zero = self.int_const(&t, 0);
+                let all = name == "simd_reduce_all";
+                let mut acc = self.emit(format!("llvm.mlir.constant({all}) : i1"));
+                for i in 0..n {
+                    let x = lane(self, &a, s, i)?;
+                    let c = self.emit(cmp("icmp", icmp_pred("ne"), &x, &zero, &t));
+                    acc = self.emit(format!("llvm.{} {acc}, {c} : i1", if all { "and" } else { "or" }));
+                }
+                self.store(Val::Imm(acc), daddr.as_deref(), dl)?;
+                Ok(true)
+            }
+            _ => Ok(false),
         }
     }
 
@@ -1854,7 +2040,11 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
         if let Callee::Symbol(sym) = &callee {
             self.declare(sym, &tys, ret_ty.as_deref());
         }
-        let call = call(&callee, &vals, &tys, ret_ty.as_deref());
+        let mut call = call(&callee, &vals, &tys, ret_ty.as_deref());
+        // 结果经首个实参的地址返回：标上 `llvm.sret`
+        if matches!(self.repr(dl), Repr::Mem) {
+            call = call.replacen("<{", &format!("<{{{}, ", sret_attrs(vals.len(), dl.size.bytes())), 1);
+        }
         match ret_ty {
             None => self.emit_void(call),
             Some(rt) => {

@@ -7,7 +7,8 @@
 //! - `switch`：逐个分支值 `cmp` + `b.eq`，每次比较后拆出一块接着比，最后跳到缺省目标。
 //! - 调用约定（AAPCS64）：整数 / 指针实参依次放 `x0`–`x7`，浮点放 `v0`–`v7`（`s` / `d`），用完的依次放栈上
 //!   （每个 8 字节）；返回值在 `x0` / `v0`（两个标量的结构体按字段放 `x0`/`x1`、`v0`/`v1`）。窄整数的实参与返回值
-//!   高位不定（与 RISC-V 不同），收到时按值的约定扩展。放进物理寄存器的拷贝作
+//!   高位不定（与 RISC-V 不同），收到时按值的约定扩展。`i128` 占一对从偶数编号起的 `x`；带 `llvm.sret` 的首个实参
+//!   （放结果的地址）在 `x8`。放进物理寄存器的拷贝作
 //!   调用 / 返回指令的隐式读，返回值寄存器作调用的隐式写（同 LLVM MIR）。变参、聚合不做（规则不匹配）。
 
 use alloc::string::String;
@@ -29,6 +30,14 @@ use crate::{Rewriter, Rule, RuleTable};
 const ARG_REGS: u8 = 8;
 /// 返回地址寄存器
 const LR: u8 = 30;
+/// 放结果的地址（间接返回）的寄存器
+const SRET_REG: u8 = 8;
+
+/// 参数属性 `attrs`（`arg_attrs`）里第一个参数带 `llvm.sret`
+pub(super) fn first_is_sret(attrs: Option<&Attribute<'_>>) -> bool {
+    let Some(Attribute::Array(dicts)) = attrs else { return false };
+    matches!(dicts.first(), Some(Attribute::Dict(d)) if d.iter().any(|a| a.name == "llvm.sret"))
+}
 
 /// 一个实参放在哪（AAPCS64）
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -42,11 +51,16 @@ pub(super) enum ArgLoc {
 }
 
 /// 各实参（`vals[i]` 是第 i 个实参的各部分，见 [`Class::parts`]）的位置：整数依次 `x0`–`x7`，浮点依次 `v0`–`v7`，
-/// 用完的按次序放栈上（每个 8 字节）。`i128` 占一对从偶数编号起的 `x`（放不下时整个上栈，按 16 字节对齐），同 AAPCS64
-pub(super) fn assign_args(vals: &[Vec<Class>]) -> Vec<Vec<ArgLoc>> {
+/// 用完的按次序放栈上（每个 8 字节）。`i128` 占一对从偶数编号起的 `x`（放不下时整个上栈，按 16 字节对齐），同 AAPCS64。
+/// `sret`：第一个实参是放结果的地址（`llvm.sret`），在 `x8`，不占参数寄存器
+pub(super) fn assign_args(vals: &[Vec<Class>], sret: bool) -> Vec<Vec<ArgLoc>> {
     let (mut xi, mut fi, mut stack) = (0u8, 0u8, 0i64);
     let mut out = Vec::with_capacity(vals.len());
-    for cs in vals {
+    for (i, cs) in vals.iter().enumerate() {
+        if sret && i == 0 {
+            out.push(alloc::vec![ArgLoc::X(SRET_REG)]);
+            continue;
+        }
         let ls = match cs[..] {
             [Class::X(_), Class::X(_)] => {
                 let n = xi.next_multiple_of(2);
@@ -350,7 +364,7 @@ impl<'a> Rule<'a> for Return {
 /// llvm.call：实参拷到参数寄存器（多的存到栈上），`bl sym` / `blr rs`，返回值从 `x0` / `v0` 拷出
 /// 按 AAPCS64 调用 `target`（符号名，或函数指针的值）：实参 `args` 放进参数寄存器 / 栈，`bl` / `blr`，
 /// 返回值（类 `rets`）拷回虚拟寄存器。实参类型不认识时为 `None`（什么也没生成）
-pub(super) fn emit_call(e: &mut Emit<'_, '_, '_>, target: Result<String, ValueId>, args: &[ValueId], rets: &[Class]) -> Option<Vec<ValueId>> {
+pub(super) fn emit_call(e: &mut Emit<'_, '_, '_>, target: Result<String, ValueId>, args: &[ValueId], sret: bool, rets: &[Class]) -> Option<Vec<ValueId>> {
     ret_regs(rets)?;
     let mut classes = Vec::with_capacity(args.len());
     for &v in args {
@@ -361,13 +375,13 @@ pub(super) fn emit_call(e: &mut Emit<'_, '_, '_>, target: Result<String, ValueId
         Ok(name) => Ok(name),
         Err(f) => Err(e.get(f)?),
     };
-    emit_call_regs(e, callee, &xs, &classes, rets)
+    emit_call_regs(e, callee, &xs, &classes, sret, rets)
 }
 
 /// 同 [`emit_call`]，实参已在虚拟寄存器里（`xs[i]` 是第 i 个实参的各部分，类 `classes[i]`），函数指针也是
-pub(super) fn emit_call_regs(e: &mut Emit<'_, '_, '_>, callee: Result<String, ValueId>, xs: &[Vec<ValueId>], classes: &[Vec<Class>], rets: &[Class]) -> Option<Vec<ValueId>> {
+pub(super) fn emit_call_regs(e: &mut Emit<'_, '_, '_>, callee: Result<String, ValueId>, xs: &[Vec<ValueId>], classes: &[Vec<Class>], sret: bool, rets: &[Class]) -> Option<Vec<ValueId>> {
     let ret_regs = ret_regs(rets)?;
-    let locs = assign_args(classes);
+    let locs = assign_args(classes, sret);
     let xs: Vec<ValueId> = xs.concat();
     let classes: Vec<Class> = classes.concat();
     let locs: Vec<ArgLoc> = locs.concat();
@@ -458,7 +472,8 @@ impl<'a> Rule<'a> for Call {
             },
         };
         let mut e = Emit::new(rw, op);
-        let Some(vals) = emit_call(&mut e, target, args, &rets) else { return false };
+        let sret = first_is_sret(r.arg_attrs.as_ref());
+        let Some(vals) = emit_call(&mut e, target, args, sret, &rets) else { return false };
         // 按各值的部分数分组
         let mut parts = Vec::with_capacity(groups.len());
         let mut at = 0;

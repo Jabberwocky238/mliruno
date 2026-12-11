@@ -109,7 +109,8 @@ impl LlvmToAarch64 {
         let blocks = ssa.region(region).blocks().to_vec();
         let Some((&entry, rest)) = blocks.split_first() else { return Ok(()) };
         let mut b = Build::new(ssa, cx.dialects());
-        entry_args(pass, &mut b, entry)?;
+        let attrs = b.ssa.op(f).get::<llvm::LLVMFuncOp>().and_then(|x| x.arg_attrs);
+        entry_args(pass, &mut b, entry, attrs.as_ref())?;
         for &blk in rest {
             for a in b.ssa.block(blk).args().to_vec() {
                 let ty = b.ty(a);
@@ -204,7 +205,7 @@ fn dead_code(ssa: &mut SsaCfg<'_>, root: OpId) {
 
 /// 入口块参数按调用约定（[`ctrl::assign_args`]）换成物理寄存器，块开头拷到虚拟寄存器（再转回 llvm 类型给还没转换的
 /// 使用者）；`i128` 的高半添一个参数；放在栈上的从进入时的 `sp` 起读出，参数删掉
-fn entry_args(pass: &str, b: &mut Build<'_, '_>, entry: mlircontext::BlockId) -> Result<(), PassError> {
+fn entry_args(pass: &str, b: &mut Build<'_, '_>, entry: mlircontext::BlockId, sret_attrs: Option<&mlircontext::Attribute<'_>>) -> Result<(), PassError> {
     let args = b.ssa.block(entry).args().to_vec();
     let mut classes = Vec::with_capacity(args.len());
     for &a in &args {
@@ -214,7 +215,8 @@ fn entry_args(pass: &str, b: &mut Build<'_, '_>, entry: mlircontext::BlockId) ->
             None => return Err(PassError::new(pass, alloc::format!("参数类型 `{ty}` 放不进寄存器"))),
         }
     }
-    let locs = ctrl::assign_args(&classes);
+    let sret = ctrl::first_is_sret(sret_attrs);
+    let locs = ctrl::assign_args(&classes, sret);
     let first = b.ssa.block(entry).first_op();
     let at = move || match first {
         Some(o) => At::Before(o),

@@ -283,10 +283,12 @@ pub(crate) fn symbol_ref(sym: &str) -> String {
 }
 
 /// `llvm.func` 只有通用形式：`"llvm.func"() <{属性}> (区域) : () -> ()`，这里给出区域之前的部分
-pub(crate) fn func_head(sym: &str, params: &[String], ret: Option<&str>, internal: bool) -> String {
+/// `sret`：第一个参数是放结果的地址，带 `llvm.sret`（结果的字节数；AArch64 等按它放进专门的寄存器）
+pub(crate) fn func_head(sym: &str, params: &[String], ret: Option<&str>, internal: bool, sret: Option<u64>) -> String {
     let linkage = if internal { ", linkage = #llvm.linkage<internal>" } else { "" };
+    let attrs = sret.map(|n| format!("{}, ", sret_attrs(params.len(), n))).unwrap_or_default();
     format!(
-        "\"llvm.func\"() <{{function_type = !llvm.func<{} ({})>{linkage}, sym_name = {}}}>",
+        "\"llvm.func\"() <{{{attrs}function_type = !llvm.func<{} ({})>{linkage}, sym_name = {}}}>",
         ret.unwrap_or("void"),
         params.join(", "),
         quote(sym)
@@ -295,5 +297,12 @@ pub(crate) fn func_head(sym: &str, params: &[String], ret: Option<&str>, interna
 
 /// 函数声明（空区域）
 pub(crate) fn func_decl(sym: &str, params: &[String], ret: Option<&str>) -> String {
-    format!("{} ({{\n}}) : () -> ()\n", func_head(sym, params, ret, false))
+    format!("{} ({{\n}}) : () -> ()\n", func_head(sym, params, ret, false, None))
+}
+
+/// `n` 个参数的 `arg_attrs`，第一个带 `llvm.sret`（结果 `size` 字节）
+pub(crate) fn sret_attrs(n: usize, size: u64) -> String {
+    let mut ds = vec![format!("{{llvm.sret = !llvm.array<{size} x i8>}}")];
+    ds.extend(std::iter::repeat_n("{}".to_string(), n.saturating_sub(1)));
+    format!("arg_attrs = [{}]", ds.join(", "))
 }

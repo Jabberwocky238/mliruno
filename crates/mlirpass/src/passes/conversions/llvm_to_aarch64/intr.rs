@@ -39,7 +39,7 @@ fn csel(e: &mut Emit<'_, '_, '_>, a: ValueId, b: ValueId, flags: ValueId, cond: 
 /// 调 C 库函数 `name(args…)`（返回值丢掉），替换 `op`
 fn libc(rw: &mut Rewriter<'_, '_>, op: OpId, name: &str, args: &[ValueId]) -> bool {
     let mut e = Emit::new(rw, op);
-    if emit_call(&mut e, Ok(String::from(name)), args, &[]).is_none() {
+    if emit_call(&mut e, Ok(String::from(name)), args, false, &[]).is_none() {
         return false;
     }
     e.rw.erase(op);
