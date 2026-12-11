@@ -114,7 +114,7 @@ const PASSES: [(&str, &str); 54] = [
     ("llvm-request-c-wrappers", "给每个 func.func 加 llvm.emit_c_interface"),
     ("convert-llvm-to-riscv", "llvm → riscv 选指令（选项 march=<isa>、xlen=32|64、abi=ilp32|ilp32f|ilp32d|lp64|lp64f|lp64d，abi 缺省按 march 的 F / D）"),
     ("convert-arith-to-riscv", "arith / index / cf / func / memref → riscv 直接选指令（选项 march、xlen、abi，同 convert-llvm-to-riscv）"),
-    ("convert-llvm-to-aarch64", "llvm → aarch64 选指令"),
+    ("convert-llvm-to-aarch64", "llvm → aarch64 选指令（选项 darwin=true：按 Apple arm64 调用约定）"),
     ("symbol-dce", "删掉没人引用的可丢弃符号"),
     ("drop-equivalent-buffer-results", "去掉与参数等价的缓冲区返回值（选项 modify-public-functions）"),
     ("eliminate-empty-tensors", "能写进插入目的的 tensor.empty 换成目的里取出的子集"),
@@ -408,7 +408,16 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
         "llvm-request-c-wrappers" => no_opts(&kv).map(|()| Box::new(RequestCWrappers::new()) as Box<dyn Pass>),
         "convert-llvm-to-riscv" => riscv_target(name, &kv).map(|(rv32, abi, fpu)| Box::new(if rv32 { LlvmToRiscv::rv32_with(abi) } else { LlvmToRiscv::rv64_with(abi) }.fpu(fpu)) as Box<dyn Pass>),
         "convert-arith-to-riscv" => riscv_target(name, &kv).map(|(rv32, abi, _)| Box::new(if rv32 { ArithToRiscv::rv32_with(abi) } else { ArithToRiscv::rv64_with(abi) }) as Box<dyn Pass>),
-        "convert-llvm-to-aarch64" => no_opts(&kv).map(|()| Box::new(LlvmToAarch64::new()) as Box<dyn Pass>),
+        "convert-llvm-to-aarch64" => {
+            let mut darwin = false;
+            for (k, v) in kv {
+                match k {
+                    "darwin" => darwin = flag(v).ok_or_else(|| format!("{name} 的 {k} 应是 true / false：{v}"))?,
+                    _ => return Err(format!("{name} 没有选项 {k}")),
+                }
+            }
+            Ok(Box::new(if darwin { LlvmToAarch64::darwin() } else { LlvmToAarch64::new() }) as Box<dyn Pass>)
+        }
         "symbol-dce" => no_opts(&kv).map(|()| Box::new(SymbolDce::new()) as Box<dyn Pass>),
         "drop-equivalent-buffer-results" => {
             let mut modify = false;

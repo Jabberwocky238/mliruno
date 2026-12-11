@@ -1135,7 +1135,7 @@ run-riscv.sh / run-aarch64.sh 各 10/10、parity 四种配置各 175/178、riscv
 | **bug**：O0 寄存器分配报 `regalloc2：Branch(Inst(..))`（riscv-regalloc 与 aarch64-regalloc 同时出现，12.16 的 loops 探测程序 O0） | jw238-73 | 完成（13a624981）：不是关键边。后端以通用格式写 `llvm.switch`，读入时分组是"每类一组"，与 op 宏的分组不同，`update` 拒绝，mem2reg 给 switch 补实参静默失败；现在通用格式读入后经 `restate` 整理分组（`SsaCfg::regroup`）。loops O0 riscv64 结果正确、aarch64 编过 |
 | 12.16 rustc 后端缺口（intrinsic、rust-call、`[x; N]`、Subslice、原子、i128 溢出乘法）；探测程序固化进 `exts/rustc_codegen_mliruno/tests/` | jw238-73 | 完成（0be119d8a 等，见 12.16）：探测程序 riscv64 / aarch64 各 34/34 |
 | 12.5 O0 接 Fastalloc：`fast` 选项已有（ec1380618），剩按优化级别选（rustc 后端取 `-Copt-level`、uno-opt 管线）与量编译速度 | jw238-73 | 量完（4f2201887，见 12.5）：Fastalloc 修好但不比 Ion 快、O0 产物 +63%，暂不切；先做寄存器分配按函数并行 |
-| 12.12 Apple arm64 调用约定 | jw238-73 | 之后 |
+| 12.12 Apple arm64 调用约定 | jw238-73 | 完成（见 12.12）：`LlvmToAarch64::darwin()`，本机 JIT 端到端测试 `tests/jit_darwin_abi.rs` |
 | 12.11 x86 选指令与寄存器分配 | jw238-73 | 最后 |
 | 12.3 中端：GVN → 循环（rotate / unroll / indvars）→ 向量化（循环 / SLP）；指令数对比 LLVM -O（12.16 的 loops 现为 1.8 倍） | jw238-42 | 接 85 |
 | 12.10 指令调度 | jw238-42 | 12.3 之后 |
@@ -1180,6 +1180,18 @@ run-riscv.sh / run-aarch64.sh 各 10/10、parity 四种配置各 175/178、riscv
 ### 12.12 Apple arm64 调用约定
 
 - 现状：aarch64 选指令按 Linux AAPCS64；macOS arm64 不同（变参全上栈、x18 保留、窄整数参数由调用方扩展等）。本机原生运行与 JIT（8.5.3）都需要。
+- **完成（2026-12-11，jw238-73）**：`LlvmToAarch64::darwin()`（uno-opt `convert-llvm-to-aarch64{darwin=true}`），差别都在 `llvm_to_aarch64/ctrl.rs` 的 `Conv`：
+  - 栈上实参按自身大小对齐、紧挨着放（AAPCS64 每个 8 字节）；调用方按值的大小存（两种约定都这样存，AAPCS64 的被调方本来就按大小读）。
+  - 变参调用（`vararg(...)`，固定参数个数取自 `var_callee_type`，`var_fixed` 与 riscv 共用、移到 `llvm_lower.rs`）的变参一律上栈，每个 8 字节、`i128` 16 字节；
+    AAPCS64 下变参与固定参数放法相同，现在两种约定都接受变参调用（原来规则不匹配）。被调方的 `va_start` / `va_arg` 仍不做。
+  - 带 `llvm.zeroext` 的窄整数实参（调用方）与返回值（被调方）零扩展到 32 位；`signext` 的按值的约定（符号扩展到 64 位）已满足。
+    收到的实参 / 返回值仍照旧按约定扩展（不依赖对方扩展过）。
+  - `x18`：寄存器分配本来就不分配。
+  - 验证：`tests/jit_darwin_abi.rs`（只在 macOS arm64 编译）把 llvm 方言经 `darwin()` + 寄存器分配写成 ELF 装进 `JitEngine`，在本机与 Rust 宿主函数互调：
+    12 个实参（栈上 i8 zeroext / i16 / i32 / i64）两个方向、`i8 zeroext` 返回值按 u32 读、调 libc `snprintf`（整数、`long long`、`double` 变参）。
+    换成 `new()`（AAPCS64）时这个测试失败。
+  - 没做：帧指针 `x29` 始终指向有效帧记录（Apple 要求，影响栈回溯不影响正确性；现在不作帧指针时 `x29` 当被调用者保存寄存器分配）；
+    rustc 后端 `aarch64-apple-darwin` 目标要 Mach-O 目标文件（只有 ELF），所以后端仍只接 Linux aarch64；宿主集成（8.5.3）用 `darwin()` 由 JIT 一方接。
 
 ### 12.13 verify
 

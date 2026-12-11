@@ -24,7 +24,7 @@ use mlirformat::dialects::riscv::{self, AnyReg, Fpr, Gpr, Lo12, Symbol};
 use super::super::{Cast, Split};
 use super::abi::{self, ARG_REGS, ArgLoc, Conv, RET_REGS, assign, f64_to_pair, pair_to_f64};
 use super::emit::{Class, Emit, RV32, fits12, symbol_name, wide};
-use super::super::llvm_lower::{Ty, case_values, leaf_value, normalize};
+use super::super::llvm_lower::{Ty, case_values, leaf_value, normalize, var_fixed};
 use super::agg;
 use super::is_aggregate;
 use super::mem::{frame_object, load_scalar, store_scalar};
@@ -574,36 +574,6 @@ impl<'a> Rule<'a> for VaArg {
         }
         true
     }
-}
-
-/// 变参函数类型（`!llvm.func<i32 (ptr, ...)>` 的尖括号里）的固定参数个数
-fn var_fixed(body: &str) -> Option<usize> {
-    let inner = body.trim().strip_prefix('<')?.strip_suffix('>')?;
-    let open = inner.find('(')?;
-    let params = inner[open + 1..].strip_suffix(')')?;
-    // 顶层逗号分隔（类型里可能有尖括号、圆括号）
-    let mut depth = 0i32;
-    let mut n = 0usize;
-    let mut cur = String::new();
-    let mut fixed = None;
-    for ch in params.chars().chain(core::iter::once(',')) {
-        match ch {
-            '<' | '(' | '[' | '{' => depth += 1,
-            '>' | ')' | ']' | '}' => depth -= 1,
-            ',' if depth == 0 => {
-                if cur.trim() == "..." {
-                    fixed = Some(n);
-                } else if !cur.trim().is_empty() {
-                    n += 1;
-                }
-                cur.clear();
-                continue;
-            }
-            _ => {}
-        }
-        cur.push(ch);
-    }
-    fixed
 }
 
 /// 调用（插在 `op` 前，`op` 不动）：实参按调用约定（[`assign`]；下标 ≥ `fixed` 的是变参）拷到参数寄存器、存到

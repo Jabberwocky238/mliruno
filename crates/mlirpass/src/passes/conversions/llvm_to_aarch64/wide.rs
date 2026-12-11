@@ -15,7 +15,7 @@ use mlirformat::dialects::aarch64::{self, Cond, GprX};
 use mlirformat::dialects::llvm::{self, ICmpPredicate};
 
 use super::super::Cast;
-use super::ctrl::emit_call;
+use super::ctrl::{Conv, emit_call};
 use super::emit::{Class, Emit, XV, is_wide};
 use super::int::int_cond;
 use crate::{Rewriter, Rule, RuleTable};
@@ -295,7 +295,7 @@ impl<'a> Rule<'a> for AShr {
 /// 调库函数 `name`，结果是 `rets` 类的值；结果是 `i128` 时为一对
 fn libcall(rw: &mut Rewriter<'_, '_>, op: OpId, name: String, args: &[ValueId], rets: &[Class]) -> bool {
     let mut e = Emit::new(rw, op);
-    let Some(vals) = emit_call(&mut e, Ok(name), args, false, rets) else { return false };
+    let Some(vals) = emit_call(&mut e, Ok(name), args, &Conv::default(), rets) else { return false };
     if vals.len() == 2 {
         Cast::replace_many(e.rw, op, &vals);
     } else {

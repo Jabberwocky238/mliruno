@@ -362,3 +362,33 @@ mod tests {
         assert!(Ty::parse("vector<4xf32>").is_none());
     }
 }
+
+/// 变参函数类型（`!llvm.func<i32 (ptr, ...)>` 的尖括号里）的固定参数个数
+pub(super) fn var_fixed(body: &str) -> Option<usize> {
+    let inner = body.trim().strip_prefix('<')?.strip_suffix('>')?;
+    let open = inner.find('(')?;
+    let params = inner[open + 1..].strip_suffix(')')?;
+    // 顶层逗号分隔（类型里可能有尖括号、圆括号）
+    let mut depth = 0i32;
+    let mut n = 0usize;
+    let mut cur = String::new();
+    let mut fixed = None;
+    for ch in params.chars().chain(core::iter::once(',')) {
+        match ch {
+            '<' | '(' | '[' | '{' => depth += 1,
+            '>' | ')' | ']' | '}' => depth -= 1,
+            ',' if depth == 0 => {
+                if cur.trim() == "..." {
+                    fixed = Some(n);
+                } else if !cur.trim().is_empty() {
+                    n += 1;
+                }
+                cur.clear();
+                continue;
+            }
+            _ => {}
+        }
+        cur.push(ch);
+    }
+    fixed
+}
