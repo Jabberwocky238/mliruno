@@ -1,10 +1,22 @@
 //! RISC-V 的静态链接重定位。松弛（删字节、换指令）在 `linker/relax.rs` 里先做完，这里 `R_RISCV_RELAX` / `R_RISCV_ALIGN`
 //! 不用再管；松弛出的内部类型 `R_RISCV_X0REL_I` / `_S` 把低 12 位改成相对 x0。
+//!
+//! TLS（Variant 1，同 lld）：静态可执行文件里 IE、GD 不松弛，各用 GOT 项（IE 一槽放线程指针偏移，GD 两槽放 1 与
+//! DTPREL）；TLSDESC 改写成 Local Exec（`lui` / `addi`，值小时只剩一条 `addi`）。松弛删掉的 TLSDESC 高位部分换成内部类型
+//! `R_RISCV_TLSDESC_HI20_GONE`：仍给低位部分提供值，自己不再写。
 
 use super::arch::{check_signed, get, insn, put};
-use super::linker::{R_RISCV_X0REL_I, R_RISCV_X0REL_S};
-use super::{LinkArch, RelocValue};
+use super::linker::{R_RISCV_TLSDESC_HI20_GONE, R_RISCV_X0REL_I, R_RISCV_X0REL_S};
+use super::{LinkArch, RelocValue, TlsGot};
 use crate::Riscv;
+
+const NOP: u64 = 0x0000_0013;
+const A0: u32 = 10;
+
+/// 有符号 12 位
+fn fits12(v: i64) -> bool {
+    (-0x800..0x800).contains(&v)
+}
 
 /// `auipc` / `lui` 的高 20 位与配对的低 12 位：v = hi·4096 + lo，lo 为有符号 12 位
 fn hi_lo(v: i64) -> (u32, u32) {
@@ -62,16 +74,32 @@ impl LinkArch for Riscv {
         r_type == 20
     }
 
-    fn hi_value(&self, r_type: u32, v: &RelocValue) -> Option<i64> {
+    /// TLS_GOT_HI20：IE；TLS_GD_HI20：GD
+    fn tls_got(&self, r_type: u32) -> Option<TlsGot> {
         match r_type {
-            23 => Some(v.pc()),
-            20 => Some((v.got_slot as i64).wrapping_add(v.addend).wrapping_sub(v.place as i64)),
+            21 => Some(TlsGot::Ie),
+            22 => Some(TlsGot::Gd),
             _ => None,
         }
     }
 
+    fn dtp_offset(&self) -> u64 {
+        0x800
+    }
+
+    fn hi_value(&self, r_type: u32, v: &RelocValue) -> Option<i64> {
+        match r_type {
+            23 => Some(v.pc()),
+            20..=22 => Some(v.got_pc()),
+            // TLSDESC_HI20 → LE：值是线程指针偏移
+            62 | R_RISCV_TLSDESC_HI20_GONE => Some(v.tpa()),
+            _ => None,
+        }
+    }
+
+    /// PCREL_LO12_I / _S，以及 TLSDESC 的 LOAD_LO12 / ADD_LO12 / CALL（都指向高位部分所在的标号）
     fn is_lo_part(&self, r_type: u32) -> bool {
-        matches!(r_type, 24 | 25)
+        matches!(r_type, 24 | 25 | 63..=65)
     }
 
     fn apply(&self, r_type: u32, v: &RelocValue, data: &mut [u8], at: usize) -> Result<(), String> {
@@ -98,10 +126,34 @@ impl LinkArch for Riscv {
                 insn(data, at, |w| u_type(w, hi))?;
                 insn(data, at + 4, |w| i_type(w, lo))?;
             }
-            20 | 23 => {
+            20..=23 => {
                 let x = self.hi_value(r_type, v).expect("高位部分");
                 check_hi20(x, &name("PCREL_HI20/GOT_HI20"))?;
                 insn(data, at, |w| u_type(w, hi_lo(x).0))?;
+            }
+            // ---- TLS ----
+            8 => put(data, at, 4, v.sa().wrapping_sub(0x800) as u64)?,
+            9 => put(data, at, 8, v.sa().wrapping_sub(0x800) as u64)?,
+            10 => put(data, at, 4, v.tpa() as u64)?,
+            11 => put(data, at, 8, v.tpa() as u64)?,
+            29 => {
+                check_hi20(v.tpa(), &name("TPREL_HI20"))?;
+                insn(data, at, |w| u_type(w, hi_lo(v.tpa()).0))?;
+            }
+            30 => insn(data, at, |w| i_type(w, hi_lo(v.tpa()).1))?,
+            31 => insn(data, at, |w| s_type(w, hi_lo(v.tpa()).1))?,
+            32 | R_RISCV_TLSDESC_HI20_GONE => {}
+            // TLSDESC → LE（lld 的 tlsdescToLe）：`auipc`、`ld` 成 nop；`addi a0, a0, lo` 前的 `lui a0, hi`，值小时 nop 掉
+            62 | 63 => put(data, at, 4, NOP)?,
+            64 => {
+                let x = v.hi;
+                let w = if fits12(x) { NOP } else { u64::from(u_type(0x37 | A0 << 7, hi_lo(x).0)) };
+                put(data, at, 4, w)?;
+            }
+            65 => {
+                let x = v.hi;
+                let rs1 = if fits12(x) { 0 } else { A0 };
+                put(data, at, 4, u64::from(i_type(0x13 | A0 << 7 | rs1 << 15, hi_lo(x).1)))?;
             }
             24 => insn(data, at, |w| i_type(w, hi_lo(v.hi).1))?,
             25 => insn(data, at, |w| s_type(w, hi_lo(v.hi).1))?,

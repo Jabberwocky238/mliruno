@@ -11,5 +11,5 @@ mod x86;
 #[cfg(test)]
 mod test_link;
 
-pub use arch::{LinkArch, RelocValue};
+pub use arch::{LinkArch, RelocValue, TlsBlock, TlsGot};
 pub use linker::Linker;

@@ -22,7 +22,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::super::script::{Assign, Cmd, Item, LExpr, Of, OutSec as ScriptSec, Region, Script, glob};
-use super::{Bounds, Def, Image, OUT_FLAGS, OutSec, PT_GNU_RELRO, PT_GNU_STACK, PT_LOAD, PT_NOTE, PT_PHDR, Placer, SHF_EXECINSTR, SHF_WRITE, SHT_PROGBITS, Seg, Session, out_name};
+use super::{Bounds, Def, Image, input_kind, OUT_FLAGS, OutSec, PT_GNU_RELRO, PT_GNU_STACK, PT_LOAD, PT_NOTE, PT_PHDR, PT_TLS, Placer, SHF_EXECINSTR, SHF_WRITE, SHT_PROGBITS, Seg, Session, out_name};
 use crate::TargetError;
 use super::riscv_attrs::SHT_RISCV_ATTRIBUTES;
 use crate::elf::{SHF_ALLOC, SHF_TLS, SHT_NOBITS};
@@ -202,7 +202,9 @@ impl Session<'_> {
         if let (Some(o), Some(b)) = (attrs_out, attrs) {
             fills.push((o, 0, b));
         }
-        let img = Image { outs: l.outs, place, symbols: HashMap::new(), symbol_info: HashMap::new(), got, got_plt, segments, headers, fills, merged: placer.merged };
+        let mut order = l.out_order();
+        order.extend((0..l.outs.len()).filter(|o| !order.contains(o)).collect::<Vec<_>>());
+        let img = Image { outs: l.outs, order, place, symbols: HashMap::new(), symbol_info: HashMap::new(), got, got_plt, segments, headers, fills, merged: placer.merged };
         self.finish(img, &commons, &bounds, script_syms)
     }
 
@@ -248,12 +250,13 @@ impl Lay<'_, '_> {
                 match p {
                     Piece::Input(fi, si) => {
                         let sec = &s.files[*fi].sections()[*si];
+                        let sec_kind = input_kind(sec);
                         inputs = true;
                         flags |= sec.flags & OUT_FLAGS;
                         entsize = Some(if entsize.is_none_or(|e| e == sec.entsize) { sec.entsize } else { 0 });
                         align = align.max(sec.align.max(1));
-                        if sec.kind != SHT_NOBITS && (kind == SHT_NOBITS || sec.kind != SHT_PROGBITS) {
-                            kind = sec.kind;
+                        if sec_kind != SHT_NOBITS && (kind == SHT_NOBITS || sec_kind != SHT_PROGBITS) {
+                            kind = sec_kind;
                         }
                     }
                     Piece::Common(n) => {
@@ -459,8 +462,9 @@ impl Lay<'_, '_> {
             let length = self.eval(&r.length, 0, &syms)?;
             self.regions.push((origin, length, origin));
         }
-        // 前一个节的区域、装载区域（lld 的 AddressState）
+        // 前一个节的区域、装载区域（lld 的 AddressState）；`.tbss` 不占 `.`，接连的几个从上一个的末尾接着放（`tbss_addr`）
         let (mut cur_mem, mut cur_lma): (Option<usize>, Option<usize>) = (None, None);
+        let mut tbss_addr = 0u64;
         for slot in self.slots.clone() {
             let o = match slot {
                 Slot::Assign(a) => {
@@ -480,7 +484,15 @@ impl Lay<'_, '_> {
             let prev_lma_default = cur_lma.is_none();
             (cur_mem, cur_lma) = (mem, lma_region);
             let addr = sec.as_ref().and_then(|x| x.addr.as_ref());
-            if alloc {
+            let tbss = tbss(&self.outs[o]);
+            let saved_dot = dot;
+            if tbss && addr.is_none() {
+                if tbss_addr == 0 {
+                    tbss_addr = dot;
+                } else {
+                    dot = tbss_addr;
+                }
+            } else if alloc {
                 if let (Some(m), None) = (mem, addr) {
                     dot = self.regions[m].2;
                 }
@@ -542,7 +554,10 @@ impl Lay<'_, '_> {
             out.addr = start;
             out.size = here - start;
             self.extra[o].lma = start.wrapping_add_signed(lma_offset);
-            if alloc {
+            if tbss {
+                tbss_addr = here;
+                dot = saved_dot;
+            } else if alloc {
                 dot = here;
                 self.expand(mem, here - start);
                 if lma_region != mem {
@@ -673,7 +688,9 @@ impl Lay<'_, '_> {
         let mut relros: Vec<Vec<usize>> = Vec::new();
         let mut relro_ends = HashSet::new();
         let mut active = false;
-        for &o in &order {
+        // `.tbss` 不进任何 PT_LOAD（lld 的 needsPtLoad），由 PT_TLS 管
+        let loads: Vec<usize> = order.iter().copied().filter(|&o| !tbss(&self.outs[o])).collect();
+        for &o in &loads {
             if relro(&self.outs[o]) {
                 if !active {
                     relros.push(Vec::new());
@@ -687,7 +704,7 @@ impl Lay<'_, '_> {
         }
         let mut load = Some(1);
         let mut flags = 4;
-        for &o in &order {
+        for &o in &loads {
             let nf = perm(o);
             if flags != nf {
                 load = None;
@@ -714,6 +731,10 @@ impl Lay<'_, '_> {
                     flags = nf;
                 }
             }
+        }
+        let tls: Vec<Member> = order.iter().copied().filter(|&o| self.outs[o].flags & SHF_TLS != 0).map(Member::Out).collect();
+        if !tls.is_empty() {
+            plans.push(new(PT_TLS, 4, tls));
         }
         for run in relros {
             plans.push(Plan { relro: true, ..new(PT_GNU_RELRO, 4, run.into_iter().map(Member::Out).collect()) });
@@ -790,7 +811,8 @@ impl Lay<'_, '_> {
                 }
             }
         }
-        // 文件偏移（lld 的 computeFileOffset）
+        // 文件偏移（lld 的 computeFileOffset）；`PT_TLS` 的第一个节即使不占文件字节也要按对齐给偏移
+        let tls_first = plans.iter().find(|p| p.kind == PT_TLS).and_then(|p| p.members.first().copied());
         let mut off = headers;
         for &o in &order {
             let m = Member::Out(o);
@@ -801,7 +823,7 @@ impl Lay<'_, '_> {
             }
             off = match load {
                 Some(l) if plans[l].members.first() == Some(&m) => off + addr.wrapping_sub(off) % page,
-                _ if nobits => off,
+                _ if nobits && tls_first != Some(m) => off,
                 None => off.next_multiple_of(align),
                 Some(l) => {
                     let first = plans[l].members[0];
@@ -871,6 +893,11 @@ impl Lay<'_, '_> {
         }
         Ok((segs, headers))
     }
+}
+
+/// 线程局部、不占文件字节的输出节（`.tbss`）
+fn tbss(s: &OutSec) -> bool {
+    s.flags & SHF_TLS != 0 && s.nobits
 }
 
 /// 输出节的段权限

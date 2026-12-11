@@ -1,7 +1,7 @@
 //! AArch64 的静态链接重定位（AAELF64）。只支持小端。
 
-use super::arch::{check_align, check_either, check_signed, insn, put};
-use super::{LinkArch, RelocValue};
+use super::arch::{check_align, check_either, check_signed, get, insn, put};
+use super::{LinkArch, RelocValue, TlsBlock};
 use crate::{Aarch64, ElfArch};
 
 fn page(v: i64) -> i64 {
@@ -20,7 +20,33 @@ fn field(w: u32, lo: u32, n: u32, v: i64) -> u32 {
     (w & !mask) | ((v as u32) << lo & mask)
 }
 
+/// `v` 放得进 `bits` 位无符号数（lld 的 `checkUInt`，按 64 位无符号看）
+fn check_unsigned(v: i64, bits: u32, what: &str) -> Result<(), String> {
+    if (v as u64) >> bits == 0 { Ok(()) } else { Err(format!("{what}：值 {v:#x} 超出 {bits} 位无符号范围")) }
+}
+
+/// `movz` / `movn` / `movk` 的 16 位立即数（有符号的值：`movz` / `movn` 按符号互换，同 lld 的 `writeSMovWImm`）
+fn smovw(w: u32, imm: u32) -> u32 {
+    let (mut w, mut imm) = (w, imm);
+    if w & 1 << 29 == 0 {
+        if imm & 0x1_0000 != 0 {
+            imm ^= 0xFFFF;
+            w &= !(1 << 30);
+        } else {
+            w |= 1 << 30;
+        }
+    }
+    w | (imm & 0xFFFF) << 5
+}
+
+const NOP: u64 = 0xD503_201F;
+
 impl LinkArch for Aarch64 {
+    /// Variant 1，线程指针后有 16 字节的间隙
+    fn tp_offset(&self, off: u64, tls: &TlsBlock) -> i64 {
+        off.wrapping_add(16).wrapping_add(tls.addr.wrapping_sub(16) & (tls.align.max(1) - 1)) as i64
+    }
+
     fn page_size(&self) -> u64 {
         0x1_0000
     }
@@ -116,6 +142,66 @@ impl LinkArch for Aarch64 {
                 let lo = v.got_slot as i64 & 0xFFF;
                 check_align(lo, 8, &name("LD64_GOT_LO12_NC"))?;
                 insn(data, at, |w| field(w, 10, 12, lo >> 3))?;
+            }
+            // ---- TLS（静态可执行文件：都松弛成 Local Exec，同 lld）----
+            // TLSLE_ADD_TPREL_HI12：高 12 位为 0 且是 `add xd, xd, #…` 时开着松弛改成 nop
+            0x225 => {
+                let x = v.tpa();
+                check_unsigned(x, 24, &name("TLSLE_ADD_TPREL_HI12"))?;
+                let w = get(data, at, 4)? as u32;
+                if v.relax && x >> 12 == 0 && w & 1 << 31 != 0 && w & 0x1F == (w >> 5) & 0x1F {
+                    put(data, at, 4, NOP)?;
+                } else {
+                    insn(data, at, |w| field(w, 10, 12, x >> 12))?;
+                }
+            }
+            0x227 => insn(data, at, |w| field(w, 10, 12, v.tpa()))?,
+            // TLSLE_LDST{8,16,32,64,128}_TPREL_LO12_NC
+            0x229 | 0x22B | 0x22D | 0x22F | 0x23B => {
+                let shift = match r_type {
+                    0x229 => 0,
+                    0x22B => 1,
+                    0x22D => 2,
+                    0x22F => 3,
+                    _ => 4,
+                };
+                let x = v.tpa();
+                check_align(x, 1 << shift, &name("TLSLE_LDST_TPREL_LO12_NC"))?;
+                insn(data, at, |w| field(w, 10, 12, (x & 0xFFF) >> shift))?;
+            }
+            // TLSLE_MOVW_TPREL_G2 / G1 / G1_NC / G0 / G0_NC
+            0x220..=0x224 => {
+                let x = v.tpa();
+                let (shift, bits) = match r_type {
+                    0x220 => (32, Some(49)),
+                    0x221 => (16, Some(33)),
+                    0x222 => (16, None),
+                    0x223 => (0, Some(17)),
+                    _ => (0, None),
+                };
+                if let Some(b) = bits {
+                    check_signed(x, b, &name("TLSLE_MOVW_TPREL"))?;
+                }
+                insn(data, at, |w| smovw(w, (x >> shift) as u32))?;
+            }
+            // TLSIE_ADR_GOTTPREL_PAGE21 / LD64_GOTTPREL_LO12_NC → movz / movk（IE → LE）
+            0x21D | 0x21E => {
+                let x = v.tpa();
+                check_unsigned(x, 32, &name("TLSIE"))?;
+                let reg = get(data, at, 4)? & 0x1F;
+                let w = if r_type == 0x21D { 0xD2A0_0000 | reg | ((x as u64 >> 16) & 0xFFFF) << 5 } else { 0xF280_0000 | reg | (x as u64 & 0xFFFF) << 5 };
+                put(data, at, 4, w)?;
+            }
+            // TLSDESC → LE：movz x0, #hi, lsl #16；movk x0, #lo；其余 nop
+            0x232 | 0x233 | 0x234 | 0x239 => {
+                let x = v.tpa();
+                check_unsigned(x, 32, &name("TLSDESC"))?;
+                let w = match r_type {
+                    0x232 => 0xD2A0_0000 | ((x as u64 >> 16) & 0xFFFF) << 5,
+                    0x233 => 0xF280_0000 | (x as u64 & 0xFFFF) << 5,
+                    _ => NOP,
+                };
+                put(data, at, 4, w)?;
             }
             t => return Err(format!("不支持的 aarch64 重定位类型 {t}")),
         }

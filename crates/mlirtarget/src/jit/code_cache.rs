@@ -462,7 +462,7 @@ impl CodeCache {
             let call = self.host.is_call(r.r_type);
             let symbol = self.lookup(block, base, &r.symbol, call, batch, resolve)?;
             let got_slot = if self.arch.uses_got(r.r_type) { self.got_slot(&r.symbol, symbol)? } else { 0 };
-            let v = RelocValue { place: at + r.offset, symbol, addend: r.addend, got_slot, got: self.mem.data_base(), undefined_weak: false, hi: 0 };
+            let v = RelocValue { place: at + r.offset, symbol, addend: r.addend, got_slot, got: self.mem.data_base(), undefined_weak: false, hi: 0, tp: 0, relax: false };
             if !lo && let Some(h) = self.arch.hi_value(r.r_type, &v) {
                 hi.insert(at + r.offset, h);
             }

@@ -19,6 +19,11 @@ pub struct RelocValue {
     pub undefined_weak: bool,
     /// 配对的高位部分算出的值（RISC-V `pcrel_lo12` 取它的低 12 位）
     pub hi: i64,
+    /// 线程局部符号相对线程指针的偏移（lld 的 `getTlsTpOffset`，不含 A；别的符号为 0）。线程局部符号的
+    /// [`symbol`](Self::symbol) 是它在 `PT_TLS` 里的偏移（同 lld 的 `getVA`）
+    pub tp: i64,
+    /// 链接松弛开着（只影响套用时顺手做的指令改写，如 AArch64 的 `TLSLE_ADD_TPREL_HI12` → `nop`）
+    pub relax: bool,
 }
 
 impl RelocValue {
@@ -31,6 +36,33 @@ impl RelocValue {
     pub fn pc(&self) -> i64 {
         self.sa().wrapping_sub(self.place as i64)
     }
+
+    /// 相对线程指针的偏移 + A（lld 的 `R_TPREL`）
+    pub fn tpa(&self) -> i64 {
+        self.tp.wrapping_add(self.addend)
+    }
+
+    /// GOT 槽 + A − P（lld 的 `R_GOT_PC`）
+    pub fn got_pc(&self) -> i64 {
+        (self.got_slot as i64).wrapping_add(self.addend).wrapping_sub(self.place as i64)
+    }
+}
+
+/// 线程局部存储段（`PT_TLS`）
+#[derive(Debug, Clone, Copy, Default)]
+pub struct TlsBlock {
+    pub addr: u64,
+    pub memsz: u64,
+    pub align: u64,
+}
+
+/// 静态可执行文件里，TLS 重定位要的 GOT 项（lld 的 `NEEDS_TLSGD` / `NEEDS_TLSIE`）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum TlsGot {
+    /// 两槽：模块号 1、相对模块 TLS 块的偏移（General Dynamic 没有松弛的架构）
+    Gd,
+    /// 一槽：相对线程指针的偏移（Initial Exec 没有松弛的架构）
+    Ie,
 }
 
 /// 一种架构在静态链接时的差异
@@ -60,6 +92,25 @@ pub trait LinkArch: ElfArch {
     }
     /// 链接器在可执行节的空隙里填的字节（lld 的 `trapInstr`）
     fn trap_fill(&self) -> u8 {
+        0
+    }
+    /// 线程局部符号相对线程指针的偏移（lld 的 `getTlsTpOffset`）：`off` 是它在 `PT_TLS` 里的偏移。缺省为没有间隙的
+    /// Variant 1（RISC-V：线程指针指向 TLS 块，块的起点与 `p_vaddr` 模 `p_align` 同余）
+    fn tp_offset(&self, off: u64, tls: &TlsBlock) -> i64 {
+        off.wrapping_add(tls.addr & (tls.align.max(1) - 1)) as i64
+    }
+    /// 这种 TLS 重定位在静态可执行文件里要 GOT 项（只有不做 TLS 松弛的架构，如 RISC-V 的 IE / GD）
+    fn tls_got(&self, r_type: u32) -> Option<TlsGot> {
+        let _ = r_type;
+        None
+    }
+    /// TLS 松弛把这条与紧跟的下一条（对 `__tls_get_addr` 的调用）一起改写，下一条不再套用（x86 的 GD / LD → LE）
+    fn skips_next(&self, r_type: u32) -> bool {
+        let _ = r_type;
+        false
+    }
+    /// 相对模块 TLS 块的偏移（DTPREL）的偏置：GD 槽里放 `off − dtp_offset`（RISC-V 0x800，同 lld 的 `dtpOffset`）
+    fn dtp_offset(&self) -> u64 {
         0
     }
     /// 这种重定位是"配对的高位部分"：返回它的值，供引用它的低位部分使用（RISC-V `pcrel_hi20` / `got_hi20`）

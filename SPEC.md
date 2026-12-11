@@ -669,6 +669,16 @@ mlirtarget 负责**输出**：通过 trait 和目标约束条件，把 IR 输出
 - 比对工具 `scripts/link-cmp.py`：同一组参数分别交给 ld.lld 与 uno-ld，比入口、程序头、分配地址的节（类型、标志、地址、大小、对齐、entsize、偏移、内容）。
   四架构的 musl `main` × 三个脚本（含 `SIZEOF_HEADERS`、只读节在前）× 开 / 关松弛全部相同；riscv64 不丢调试节时 `PT_RISCV_ATTRIBUTES` 的偏移不同（调试节没带进产物，见 12.4 DWARF）。
   缺省布局（不给脚本）不对齐 lld 的布局。
+- TLS（jw238-e7，静态可执行文件，同 lld）：`.tdata` / `.tbss` 归进线程局部的输出节，排在可写段最前（lld 的 RF_NOT_TLS）；`.tbss` 不占后面节的地址
+  （脚本里同 lld 的 `tbssAddr`），不进任何 `PT_LOAD`，由 `PT_TLS` 管（在各 `PT_LOAD` 之后）；节头表按输出次序（`.tbss` 的地址可在后面的节之后）。
+  线程局部符号的值是它在 `PT_TLS` 里的偏移（同 lld 的 `getVA`），相对线程指针的偏移由 [`LinkArch::tp_offset`] 给（x86 Variant 2、aarch64 Variant 1 带
+  16 字节间隙、RISC-V Variant 1）。x86-64 / i386 / aarch64 的 GD、LD、IE、TLSDESC 都同 lld 改写成 LE（x86 的 GD / LD 连同紧跟的 `__tls_get_addr`
+  调用一起改写，那条调用不再套用、也不占 GOT 槽）；RISC-V 的 IE / GD 不松弛，用 GOT 项（IE 放线程指针偏移，GD 放 1 与 DTPREL），TLSDESC 改写成 LE；
+  RISC-V 开松弛时 `TPREL_*` 值小的删掉 `lui` / `add`、TLSDESC 删掉 `auipc` / `ld`（同 lld 的 `relaxTlsLe`）。`_TLS_MODULE_BASE_` 被引用时补上（偏移 0）。
+  `.eh_frame` 同 lld 的合成节输出为 `SHT_PROGBITS`（llc 在 x86-64 上给 `SHT_X86_64_UNWIND`）。
+  验证 `scripts/link-tls.sh`（`scripts/link-tls/tls.ll` 用 llc 编出四架构 × pic / static / TLSDESC / RISC-V 开松弛共 14 个目标文件）：与 ld.lld
+  四个链接脚本 × 开 / 关松弛 112 组逐项相同；uno-ld 的缺省布局与脚本布局各 14 个在 qemu 里都打印 hi、以 42 退出。
+  未做：PIE / 共享库下的 GD / LD / TLSDESC（要动态重定位，归下一步）、aarch64 的 TLSGD_* / TLSLD_* 重定位（LLVM 不生成）、`TLSLE_ADD_TPREL_LO12`（无 NC，lld 也不支持）。
 - `LinkArch`：页大小、缺省装载地址、哪些重定位用 GOT、REL 的隐式 addend、配对的高 / 低位部分（RISC-V `pcrel_hi20` / `pcrel_lo12`），以及
   `apply`（算值、查范围、填进指令 / 数据）。已覆盖 musl 静态链接用到的全部类型（aarch64 含 GOT 与 MOVW，x86-64 含 GOTPCREL，
   i386 含 GOTOFF / GOTPC / GOT32X，RISC-V 含 CALL / BRANCH / RVC / ADD / SUB / SET）。
@@ -1064,7 +1074,7 @@ moremath（`crates/moremath`，0.2.4）：bf16 / f16 / tf32 / u1 / u4 / i4 等�
 - 调试信息：**没有 DWARF**，不生成任何 `.debug_*` 节（`.debug_info` / `.debug_line` / `.debug_abbrev` 等），源位置（12.1）也没有传到产物里。
 - 链接器（8.3）只输出静态 `ET_EXEC`：
   - 没有 PIE（`ET_DYN` 可执行文件）、动态链接（`PT_INTERP`、`.dynamic`、PLT / GOT 的动态重定位）、共享库（`-shared` 输出与读入 `.so`）。
-  - 没有 TLS（`PT_TLS`、`.tdata` / `.tbss`、各架构的 TLS 重定位与 TLS 松弛）。
+  - ~~没有 TLS~~：静态可执行文件的 TLS 已做（jw238-e7），见 8.3；PIE / 共享库下的 TLS 随动态链接一起做。
   - ~~链接松弛~~：RISC-V（jw238-2a）、x86-64 GOTPCRELX 与 aarch64 ADRP（jw238-e7）已做，见 8.3；`scripts/link-cmp.py` 四架构与 ld.lld 逐项相同。
   - ~~链接脚本不支持 `MEMORY`、`PHDRS`、`SIZEOF_HEADERS`~~：已做（2a；`SIZEOF_HEADERS` 与无 PHDRS 时文件头进段 e7），见 8.3。
   - 不带非分配节：`.comment`、`.debug_*` 都丢掉（与 ld.lld 比时脚本里 `/DISCARD/` 掉才逐项相同），归 DWARF 一步。
@@ -1143,7 +1153,7 @@ run-riscv.sh / run-aarch64.sh 各 10/10、parity 四种配置各 175/178、riscv
 | 12.13 verify（op 校验器，`*-invalid.mlir`） | jw238-1f | 12.1 之后 |
 | 12.2 fixture 通过率（按卡住文件数补 pass / op；unotest 同步补用例） | jw238-1f | 12.13 之后，接 b4 |
 | ~~编译告警：mlirformat llvm intrinsic op 结构体非驼峰（24 个，`masked_gather` 等）、mlirpass `vector_to_llvm.rs` `CreateMask` 未读字段~~ | jw238-1f | 已完成（2026-12-11）：改名 `MaskedGatherOp`、`VectorReduceFAddOp`、`VScaleOp` 等 |
-| 12.4 链接：x86 GOTPCRELX / aarch64 ADRP 松弛、`SIZEOF_HEADERS` → TLS → PIE / 动态链接 / 共享库 → DWARF → Mach-O / COFF | jw238-e7 | 接 2a；第一步（松弛、`SIZEOF_HEADERS`、文件头进段、逐项对齐 lld）完成，见 8.3；下一步 TLS |
+| 12.4 链接：x86 GOTPCRELX / aarch64 ADRP 松弛、`SIZEOF_HEADERS` → TLS → PIE / 动态链接 / 共享库 → DWARF → Mach-O / COFF | jw238-e7 | 接 2a；第一步（松弛、`SIZEOF_HEADERS`、文件头进段、逐项对齐 lld）完成；TLS（静态）完成，见 8.3；下一步按统筹插入的 GPU 方言，之后 PIE / 动态链接 |
 | 12.6 JIT：uno-runner（mlir-runner 对应工具与 runtime 函数）、阶段 0–1 收尾；阶段 2 动手前第 3 节冲突要先问统筹（统筹问用户） | jw238-e7 | 与 12.4 穿插 |
 | 12.14 `.ll` → EmitC → SPIR-V 输出 | jw238-e7 | 12.4 TLS 之后 |
 | 12.15 llvm-mc 覆盖率刷新 | jw238-e7 | 最后 |

@@ -8,7 +8,11 @@
 //!   （lld 缺省不开 `--relax-gp`，这里也不做相对 gp 的松弛）。
 //!
 //! 删了字节以后，节里的符号按"它之前删了多少"往前挪（lld 的 anchors），节变短，重新定地址再来一轮，直到不再变化；
-//! 最后改写节的内容、重定位的偏移与类型（[`Session::finalize_relax`]）。不做 TLS 的松弛（还不支持 TLS）。
+//! - TLS（同 lld 的 `relaxTlsLe` 与 TLSDESC 的处理）：`TPREL_HI20` / `ADD` / `LO12_I` / `LO12_S` 后跟 `R_RISCV_RELAX`、值（符号在
+//!   `PT_TLS` 里的偏移 + 加数，同 lld 取 `getVA`）落在有符号 12 位内：删掉 `lui` 与 `add`，低位改成相对 tp 的整条指令；
+//!   `TLSDESC_HI20` 后跟 `R_RISCV_RELAX`：删掉 `auipc` 与 `ld`，值小时连 `lui` 也删。
+//!
+//! 最后改写节的内容、重定位的偏移与类型（[`Session::finalize_relax`]）。
 
 use std::borrow::Cow;
 
@@ -26,6 +30,17 @@ const R_RISCV_LO12_S: u32 = 28;
 const R_RISCV_ALIGN: u32 = 43;
 const R_RISCV_RVC_JUMP: u32 = 45;
 const R_RISCV_RELAX: u32 = 51;
+const R_RISCV_32: u32 = 1;
+const R_RISCV_TPREL_HI20: u32 = 29;
+const R_RISCV_TPREL_LO12_I: u32 = 30;
+const R_RISCV_TPREL_LO12_S: u32 = 31;
+const R_RISCV_TPREL_ADD: u32 = 32;
+const R_RISCV_TLSDESC_HI20: u32 = 62;
+const R_RISCV_TLSDESC_LOAD_LO12: u32 = 63;
+const R_RISCV_TLSDESC_ADD_LO12: u32 = 64;
+const X_TP: u32 = 4;
+/// 松弛删掉的 `TLSDESC_HI20`：不再写指令，仍给配对的低位部分提供值
+pub(in crate::link) const R_RISCV_TLSDESC_HI20_GONE: u32 = 0x102;
 /// 链接器内部的类型（同 lld 的 `INTERNAL_R_RISCV_X0REL_*`）：低 12 位改成相对 x0
 pub(in crate::link) const R_RISCV_X0REL_I: u32 = 0x100;
 pub(in crate::link) const R_RISCV_X0REL_S: u32 = 0x101;
@@ -108,7 +123,10 @@ impl Session<'_> {
             let aux = &self.relaxed[&(fi, si)];
             let mut values = Vec::with_capacity(aux.relocs.len());
             for r in &aux.relocs {
-                let v = if matches!(r.r_type, R_RISCV_CALL | R_RISCV_CALL_PLT | R_RISCV_HI20 | R_RISCV_LO12_I | R_RISCV_LO12_S) {
+                let v = if matches!(
+                    r.r_type,
+                    R_RISCV_CALL | R_RISCV_CALL_PLT | R_RISCV_HI20 | R_RISCV_LO12_I | R_RISCV_LO12_S | R_RISCV_TPREL_HI20 | R_RISCV_TPREL_ADD | R_RISCV_TPREL_LO12_I | R_RISCV_TPREL_LO12_S | R_RISCV_TLSDESC_HI20
+                ) {
                     Some(self.symbol_value(img, fi, r.sym)?.0.wrapping_add_signed(r.addend.unwrap_or(0)))
                 } else {
                     None
@@ -138,6 +156,11 @@ impl Session<'_> {
         aux.writes.clear();
         let mut delta = 0u64;
         let mut changed = false;
+        let (mut tlsdesc_relax, mut to_le_short) = (false, false);
+        let word = |off: u64| -> Result<u32, TargetError> {
+            let b = bytes.get(off as usize..off as usize + 4).ok_or_else(|| TargetError::new(format!("{}：重定位越过节末尾", f.name())))?;
+            Ok(u32::from_le_bytes(b.try_into().expect("4 字节")))
+        };
         for i in 0..aux.relocs.len() {
             let r = aux.relocs[i];
             let loc = sec_addr + r.offset - delta;
@@ -188,6 +211,44 @@ impl Session<'_> {
                         }
                     }
                 }
+                R_RISCV_TPREL_HI20 | R_RISCV_TPREL_ADD | R_RISCV_TPREL_LO12_I | R_RISCV_TPREL_LO12_S if relaxable(&aux.relocs, i) => {
+                    let v = values[i].expect("有值") as i64;
+                    if fits(v, 12) {
+                        let lo = v as u32 & 0xFFF;
+                        match r.r_type {
+                            R_RISCV_TPREL_HI20 | R_RISCV_TPREL_ADD => {
+                                aux.types[i] = R_RISCV_RELAX;
+                                remove = 4;
+                            }
+                            R_RISCV_TPREL_LO12_I => {
+                                aux.types[i] = R_RISCV_32;
+                                let w = (word(r.offset)? & !(31 << 15)) | X_TP << 15;
+                                aux.writes.push((w & 0xF_FFFF) | lo << 20);
+                            }
+                            _ => {
+                                aux.types[i] = R_RISCV_32;
+                                let w = (word(r.offset)? & !(31 << 15)) | X_TP << 15;
+                                aux.writes.push((w & !(0x7F << 25 | 0x1F << 7)) | (lo >> 5 & 0x7F) << 25 | (lo & 0x1F) << 7);
+                            }
+                        }
+                    }
+                }
+                R_RISCV_TLSDESC_HI20 => {
+                    tlsdesc_relax = relaxable(&aux.relocs, i);
+                    to_le_short = tlsdesc_relax && fits(values[i].expect("有值") as i64, 12);
+                    if tlsdesc_relax {
+                        aux.types[i] = R_RISCV_TLSDESC_HI20_GONE;
+                        remove = 4;
+                    }
+                }
+                R_RISCV_TLSDESC_LOAD_LO12 if tlsdesc_relax => {
+                    aux.types[i] = R_RISCV_RELAX;
+                    remove = 4;
+                }
+                R_RISCV_TLSDESC_ADD_LO12 if to_le_short => {
+                    aux.types[i] = R_RISCV_RELAX;
+                    remove = 4;
+                }
                 _ => {}
             }
             delta += remove;
@@ -235,7 +296,7 @@ impl Session<'_> {
                             out.extend_from_slice(&(aux.writes[writes] as u16).to_le_bytes());
                             writes += 1;
                         }
-                        R_RISCV_JAL => {
+                        R_RISCV_JAL | R_RISCV_32 => {
                             skip = 4;
                             out.extend_from_slice(&aux.writes[writes].to_le_bytes());
                             writes += 1;
@@ -252,8 +313,10 @@ impl Session<'_> {
             for (i, r) in aux.relocs.iter().enumerate() {
                 let mut r = *r;
                 r.offset -= aux.before(r.offset);
-                if aux.types[i] != 0 {
-                    r.r_type = aux.types[i];
+                // 改写成整条指令的 TPREL 低位部分保留原类型，之后照常按线程指针偏移套用（lld 改成 R_RISCV_NONE，即"不换类型"）
+                match aux.types[i] {
+                    0 | R_RISCV_32 => {}
+                    t => r.r_type = t,
                 }
                 rels.push(r);
             }
