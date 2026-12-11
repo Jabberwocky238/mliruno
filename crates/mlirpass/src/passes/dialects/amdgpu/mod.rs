@@ -2,6 +2,8 @@
 
 mod chipset;
 mod emulate_atomics;
+mod maskedload_to_load;
 
 pub use chipset::Chipset;
 pub use emulate_atomics::AmdgpuEmulateAtomics;
+pub use maskedload_to_load::AmdgpuMaskedloadToLoad;

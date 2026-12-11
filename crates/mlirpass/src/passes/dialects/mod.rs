@@ -3,6 +3,6 @@
 mod amdgpu;
 mod llvm;
 
-pub use amdgpu::{AmdgpuEmulateAtomics, Chipset};
+pub use amdgpu::{AmdgpuEmulateAtomics, AmdgpuMaskedloadToLoad, Chipset};
 
 pub use llvm::{GlobalValueNumbering, InstCombine, ScalarReplacementOfAggregates};

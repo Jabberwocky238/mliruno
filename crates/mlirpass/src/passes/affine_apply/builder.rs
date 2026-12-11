@@ -65,6 +65,25 @@ impl<'r, 's, 'a> ComposedApply<'r, 's, 'a> {
         }
     }
 
+    /// 上游 `makeComposedFoldedAffineMax`：合并、规范化后各结果都是常量时取最大值，否则建 `affine.max`
+    pub(crate) fn max(&mut self, map: &AffineMap, operands: &[Ofr]) -> Ofr {
+        let n = (map.dims + map.syms) as usize;
+        let (mut map, mut values) = MapComposer::fold_attributes(map, &operands[..n]);
+        let composer = self.composer();
+        composer.compose(&mut map, &mut values);
+        let consts: Vec<Option<i64>> = values.iter().map(|&v| match composer.ofr(v) {
+            Ofr::C(c) => Some(c),
+            Ofr::V(_) => None,
+        }).collect();
+        if let Ok(Some(rs)) = map.constant_fold(&consts)
+            && let Some(&m) = rs.iter().max()
+        {
+            return Ofr::C(m);
+        }
+        let o = self.rw.create(&affine::MaxOp { map: Attribute::from(&map), operands: values, result: Type::Index, ..Default::default() }, self.before);
+        Ofr::V(self.rw.ssa().op(o).result(0))
+    }
+
     /// 上游 `getValueOrCreateConstantIndexOp`
     pub(crate) fn value(&mut self, x: Ofr) -> ValueId {
         match x {
