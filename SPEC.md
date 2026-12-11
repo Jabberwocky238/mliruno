@@ -1094,7 +1094,13 @@ moremath（`crates/moremath`，0.2.4）：bf16 / f16 / tf32 / u1 / u4 / i4 等�
   - 运行时间（qemu-riscv64，驱动循环调 probe 10 万次，墙钟；脚本在 42 的 scratchpad m/bench.sh）：loops 204ms（LLVM 147）、iters 192（18）、
     slices 92（25）、sort 4261（577）。内联上限试过：50 → 100 时 iters 253 → 103ms、slices −11%，但 sort 变慢（200 时 8.7s，大函数里
     溢出多：sort 栈上读写 862 条 vs LLVM 283），静态指令数 +11%；先保持 50，后端寄存器分配改进后再调。
-  - 下一步：CFG 上的 LICM、indvars（强度削减、出口值替换）→ 向量化；其余大差距：int128（i128 运算）、strs / fmt。
+  - **循环不变量外提**（`llvm-licm`，`LoopHoist`，6e1b72c12；上游 `loop-invariant-code-motion` 只管带 region 的循环 op）：CFG 循环里
+    操作数都在循环外的纯 op（算术、比较、select、转换、gep、extract/insertvalue、常量；除法只在除数是非零常量时）提到前置块，
+    缺前置块就插一个；里层先提。接在最后一轮 gvn → instcombine 之后、cse 之前。
+  - 动态指令数（qemu `-singlestep -d exec,nochain` 数日志，(调 11 次 − 调 1 次)/10；m/bench.sh `DYN=1`）比墙钟稳定，之后以它为准：
+    loops 11698（LLVM 11926）、iters 9140（1300）、slices 5959（1467）、strs 5380（1834）、fmt 2965（1769）、intops 21758（8962）、
+    floats 2445（3678）。rotate + licm 与只 licm 差别 ±1%，rotate 仍不进流水线。
+  - 下一步：indvars（强度削减、出口值替换）→ 向量化；大差距：iters / slices / strs（迭代器闭包没内联、边界检查没消掉）、intops。
 
 ### 12.4 目标文件与链接
 
@@ -1175,7 +1181,7 @@ run-riscv.sh / run-aarch64.sh 各 10/10、parity 四种配置各 175/178、riscv
 | 12.5 O0 接 Fastalloc：`fast` 选项已有（ec1380618），剩按优化级别选（rustc 后端取 `-Copt-level`、uno-opt 管线）与量编译速度 | jw238-73 | 量完（4f2201887，见 12.5）：Fastalloc 修好但不比 Ion 快、O0 产物 +63%，暂不切；先做寄存器分配按函数并行 |
 | 12.12 Apple arm64 调用约定 | jw238-73 | 完成（见 12.12）：`LlvmToAarch64::darwin()`，本机 JIT 端到端测试 `tests/jit_darwin_abi.rs` |
 | 12.11 x86 选指令与寄存器分配 | jw238-73 | 最后 |
-| 12.3 中端：GVN → 循环（rotate / unroll / indvars）→ 向量化（循环 / SLP）；指令数对比 LLVM -O（12.16 的 loops 现为 1.8 倍） | jw238-42 | GVN 完成 c38242a80；inline 接 llvm 681104587（指令数 −17%）；instcombine 补规则；循环完全展开 90d6c5499；尾递归消除、rotate 2419a1459；下一步 LICM / indvars |
+| 12.3 中端：GVN → 循环（rotate / unroll / indvars）→ 向量化（循环 / SLP）；指令数对比 LLVM -O（12.16 的 loops 现为 1.8 倍） | jw238-42 | GVN 完成 c38242a80；inline 接 llvm 681104587（指令数 −17%）；instcombine 补规则；循环完全展开 90d6c5499；尾递归消除、rotate 2419a1459；LICM 6e1b72c12；下一步 indvars → 向量化 |
 | 12.10 指令调度 | jw238-42 | 12.3 之后 |
 | ~~12.1 余下：`Bufferizer` 的错误带 op、其余 pass 逐个补 op~~ | jw238-1f | 已完成（2026-12-11） |
 | 12.13 verify（op 校验器，`*-invalid.mlir`） | jw238-1f | 12.1 之后 |
