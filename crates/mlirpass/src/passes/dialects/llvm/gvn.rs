@@ -577,7 +577,7 @@ llvm.func @f(%p: !llvm.ptr, %x: i32) -> i32 {
 ";
         let out = run(src);
         assert_eq!(out.matches("llvm.load").count(), 2, "{out}");
-        assert!(out.contains("llvm.add %2, %2"), "{out}");
+        assert!(out.contains("llvm.add %0, %0"), "{out}");
         assert!(out.contains(", %arg1 : i32"), "{out}");
     }
 

@@ -2,6 +2,7 @@
 
 mod gvn;
 mod instcombine;
+mod memory;
 mod simplify_cfg;
 mod sroa;
 

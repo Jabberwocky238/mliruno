@@ -714,4 +714,5 @@ fn register(t: &mut RuleTable) {
     t.add(Add).add(Sub).add(Mul).add(And).add(Or).add(Xor).add(Shl).add(LShr).add(AShr).add(UDiv).add(SDiv).add(URem).add(SRem);
     t.add(ICmp).add(Select).add(ZExt).add(SExt).add(Trunc).add(Gep).add(Bitcast);
     super::simplify_cfg::register(t);
+    super::memory::register(t);
 }
