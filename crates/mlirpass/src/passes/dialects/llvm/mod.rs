@@ -2,13 +2,17 @@
 
 mod gvn;
 mod instcombine;
+mod loop_rotate;
 mod loop_unroll;
 mod loops;
 mod memory;
 mod simplify_cfg;
 mod sroa;
+mod tail_call_elim;
 
 pub use gvn::GlobalValueNumbering;
 pub use instcombine::InstCombine;
+pub use loop_rotate::LoopRotate;
 pub use loop_unroll::LoopUnroll;
 pub use sroa::ScalarReplacementOfAggregates;
+pub use tail_call_elim::TailCallElim;

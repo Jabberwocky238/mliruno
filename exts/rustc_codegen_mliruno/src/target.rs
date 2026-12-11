@@ -1,7 +1,7 @@
 //! 目标机：按 rustc 的 `--target` 与 `-Ctarget-feature` 选方言、选指令与寄存器分配，把一个 CGU 的 llvm 方言 IR
 //! 下降成机器指令并写成 ELF 目标文件。
 //!
-//! 流水线：llvm-sroa → mem2reg → instcombine（规范化 + llvm 整数与分支规则）→ inline（被调者不超过 `INLINE_LIMIT` 个 op，或只剩一处调用的内部函数）→ llvm-sroa → mem2reg → instcombine → gvn（冗余读、分支条件传播）→ instcombine → llvm-loop-unroll（常量次数的循环完全展开）→ instcombine → llvm-sroa → mem2reg → instcombine → gvn → instcombine → CSE → 选指令（`convert-llvm-to-riscv` / `convert-llvm-to-aarch64`）→ 寄存器分配
+//! 流水线：llvm-sroa → mem2reg → instcombine（规范化 + llvm 整数与分支规则）→ inline（被调者不超过 `INLINE_LIMIT` 个 op，或只剩一处调用的内部函数）→ llvm-sroa → mem2reg → instcombine → gvn（冗余读、分支条件传播）→ instcombine → llvm-tailcallelim（自递归尾调用改循环）→ instcombine → llvm-loop-unroll（常量次数的循环完全展开）→ instcombine → llvm-sroa → mem2reg → instcombine → gvn → instcombine → CSE → 选指令（`convert-llvm-to-riscv` / `convert-llvm-to-aarch64`）→ 寄存器分配
 //! （`riscv-regalloc` / `aarch64-regalloc`）。各优化级别用同一条流水线：`-Copt-level` 由 rustc 在 MIR 上起作用。
 
 use std::path::Path;
@@ -17,7 +17,7 @@ use mliruno::format::dialects::llvm::LlvmDialect;
 use mliruno::format::dialects::riscv::{Riscv as RiscvIsa, Rv32, Rv64, Xlen};
 use mliruno::format::Dialects;
 use mliruno::moremath::ThreadMulti;
-use mliruno::pass::{Aarch64RegAlloc, CommonSubexpressionElimination, GlobalValueNumbering, Inline, InstCombine, LlvmToAarch64, LlvmToRiscv, LoopUnroll, Mem2Reg, PassCx, PassManager, ScalarReplacementOfAggregates, RiscvFloatAbi, RiscvRegAlloc};
+use mliruno::pass::{Aarch64RegAlloc, CommonSubexpressionElimination, GlobalValueNumbering, Inline, InstCombine, LlvmToAarch64, LlvmToRiscv, LoopUnroll, Mem2Reg, PassCx, PassManager, ScalarReplacementOfAggregates, RiscvFloatAbi, RiscvRegAlloc, TailCallElim};
 use mliruno::target::{Aarch64, ElfObject, ElfWriter, Module, ObjectBuilder, OsFile, Riscv, Target};
 
 /// 内联的被调者 op 数上限（只剩一处调用的内部函数不受限）
@@ -169,7 +169,7 @@ impl Machine {
     /// llvm 方言 → 机器指令
     fn passes(&self) -> PassManager {
         let bits = if matches!(self, Machine::Riscv32 { .. }) { 32 } else { 64 };
-        let pm = PassManager::new().add(ScalarReplacementOfAggregates::new().ptr_bits(bits)).add(Mem2Reg::new()).add(InstCombine::new()).add(Inline::new().canonicalize(false).callee_limit(Some(INLINE_LIMIT))).add(ScalarReplacementOfAggregates::new().ptr_bits(bits)).add(Mem2Reg::new()).add(InstCombine::new()).add(GlobalValueNumbering::new().ptr_bits(bits)).add(InstCombine::new()).add(LoopUnroll::new()).add(InstCombine::new()).add(ScalarReplacementOfAggregates::new().ptr_bits(bits)).add(Mem2Reg::new()).add(InstCombine::new()).add(GlobalValueNumbering::new().ptr_bits(bits)).add(InstCombine::new()).add(CommonSubexpressionElimination::new());
+        let pm = PassManager::new().add(ScalarReplacementOfAggregates::new().ptr_bits(bits)).add(Mem2Reg::new()).add(InstCombine::new()).add(Inline::new().canonicalize(false).callee_limit(Some(INLINE_LIMIT))).add(ScalarReplacementOfAggregates::new().ptr_bits(bits)).add(Mem2Reg::new()).add(InstCombine::new()).add(GlobalValueNumbering::new().ptr_bits(bits)).add(InstCombine::new()).add(TailCallElim::new()).add(InstCombine::new()).add(LoopUnroll::new()).add(InstCombine::new()).add(ScalarReplacementOfAggregates::new().ptr_bits(bits)).add(Mem2Reg::new()).add(InstCombine::new()).add(GlobalValueNumbering::new().ptr_bits(bits)).add(InstCombine::new()).add(CommonSubexpressionElimination::new());
         match self {
             Machine::Aarch64 => pm.add(LlvmToAarch64::new()).add(Aarch64RegAlloc::new()),
             Machine::Riscv64 { ext, abi } => pm.add(LlvmToRiscv::rv64_with(*abi).fpu(ext.fpu())).add(RiscvRegAlloc::rv64()),

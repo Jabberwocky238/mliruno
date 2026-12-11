@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""riscvc 的端到端对拍搬到 mliruno：同一份 C 源出的 llvm 方言（`.mlir`）经 uno-opt（llvm-sroa、mem2reg、instcombine、inline、llvm-sroa、mem2reg、instcombine、gvn、instcombine、llvm-loop-unroll、instcombine、llvm-sroa、mem2reg、instcombine、gvn、instcombine、cse、
+"""riscvc 的端到端对拍搬到 mliruno：同一份 C 源出的 llvm 方言（`.mlir`）经 uno-opt（llvm-sroa、mem2reg、instcombine、inline、llvm-sroa、mem2reg、instcombine、gvn、instcombine、llvm-tailcallelim、instcombine、llvm-loop-unroll、instcombine、llvm-sroa、mem2reg、instcombine、gvn、instcombine、cse、
 convert-llvm-to-riscv、riscv-regalloc，经 mlirtarget 出 `.o`）与 uno-ld（mlirtarget 的链接器 + 链接脚本），与同源的 `.ll` 经 llc + ld.lld，各链一个 ELF，在 qemu-riscv32 里从 main 跑，比结果。
 
 用例取自 exts/riscvc/tests/fixtures（不复制）：
@@ -79,7 +79,7 @@ def llc(ll, out, abi):
 
 def ours(mlir, out, abi):
     m = MARCH[abi][0]
-    pipeline = f'builtin.module(llvm-sroa{{ptr-bits=32}},mem2reg,instcombine,inline{{default-pipeline= callee-limit=50}},llvm-sroa{{ptr-bits=32}},mem2reg,instcombine,gvn{{ptr-bits=32}},instcombine,llvm-loop-unroll,instcombine,llvm-sroa{{ptr-bits=32}},mem2reg,instcombine,gvn{{ptr-bits=32}},instcombine,cse,convert-llvm-to-riscv{{march={m} abi={abi}}},riscv-regalloc{{march={m}}})'
+    pipeline = f'builtin.module(llvm-sroa{{ptr-bits=32}},mem2reg,instcombine,inline{{default-pipeline= callee-limit=50}},llvm-sroa{{ptr-bits=32}},mem2reg,instcombine,gvn{{ptr-bits=32}},instcombine,llvm-tailcallelim,instcombine,llvm-loop-unroll,instcombine,llvm-sroa{{ptr-bits=32}},mem2reg,instcombine,gvn{{ptr-bits=32}},instcombine,cse,convert-llvm-to-riscv{{march={m} abi={abi}}},riscv-regalloc{{march={m}}})'
     r = run([UNO_OPT, mlir, '--target=riscv32', f'-march={m}', f'-mabi={abi}', '-p', pipeline, '-c', '-o', out])
     if r.returncode == 0:
         return None
