@@ -178,6 +178,19 @@ impl<'a> SsaCfg<'a> {
 
     // ---- ops: making, placing, erasing ----
 
+    /// 把 `op` 的各类分组换成 `st` 的（平铺的 operand、结果、后继、region 不变）：通用格式读入时只知道每类一组，
+    /// 要整理成 op 结构体的分组，否则之后按结构体 [`update`](OpRef::update) 会因分组不同被拒
+    pub(crate) fn regroup(&mut self, op: OpId, st: &OperationState<'_>) {
+        let n = &mut self.node_mut(op).op;
+        debug_assert_eq!(n.operands(), &st.operands[..], "regroup 不改 operand");
+        debug_assert_eq!(n.successors(), &st.successors[..], "regroup 不改后继");
+        debug_assert_eq!(n.results().len(), st.results.len(), "regroup 不改结果");
+        n.set_group_sizes(Part::Operands, st.operand_groups.iter().copied());
+        n.set_group_sizes(Part::Results, st.result_groups.iter().copied());
+        n.set_group_sizes(Part::Successors, st.successor_groups.iter().copied());
+        n.set_group_sizes(Part::Regions, st.regions.iter().copied());
+    }
+
     /// 用 `new` 的各分组建一个名为 `name` 的 op（不在任何 block 中），其 region 均为空
     pub fn create(&mut self, name: impl Into<Str<'a>>, new: OperationState<'a>) -> OpId {
         let id = OpId::at(self.seg, self.ops.next(self.seg));

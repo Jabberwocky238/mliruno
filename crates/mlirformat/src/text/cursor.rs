@@ -884,9 +884,11 @@ impl<'s, 'a> Cursor<'s, 'a> {
         }
         let state = OperationState { props, attrs, loc, kind: Some(kind), ..OperationState::default() }.operands(operands).results(ty.results).successors(successors).regions(regions.len() as u32);
         let id = self.build(ssa, Str::from(name), state, regions);
-        if !entry.accepts(ssa.op(id).data()) {
+        // 读进来是每类一组；经结构体整理成它的分组
+        let Some(st) = entry.restate(ssa.op(id).data()) else {
             return self.err(format!("`{name}`: not a valid `{name}`"));
-        }
+        };
+        ssa.regroup(id, &st);
         let _ = ctx;
         Ok(id)
     }

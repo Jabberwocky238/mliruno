@@ -126,7 +126,9 @@ impl CodegenBackend for MlirunoBackend {
             let object = machine.as_ref().map(|m| {
                 let path = outputs.temp_path_for_cgu(OutputType::Object, name.as_str());
                 if let Err(e) = m.object(&text, &path, &exec) {
-                    tcx.dcx().fatal(format!("mliruno: CGU `{name}`: {e}"));
+                    let dump = std::env::temp_dir().join(format!("rustc_codegen_mliruno-{name}.mlir"));
+                    let _ = std::fs::write(&dump, &text);
+                    tcx.dcx().fatal(format!("mliruno: CGU `{name}`: {e}（输入已写到 {}）", dump.display()));
                 }
                 path
             });

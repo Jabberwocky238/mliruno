@@ -184,7 +184,12 @@ impl Prog {
             p.blocks.push(BlockInfo { id: b, range, succs, preds: Vec::new(), params, args });
         }
         for bi in 0..p.blocks.len() {
-            for s in p.blocks[bi].succs.clone() {
+            for (i, s) in p.blocks[bi].succs.clone().into_iter().enumerate() {
+                let (given, want) = (p.blocks[bi].args[i].len(), p.blocks[s.index()].params.len());
+                if given != want {
+                    let last = ssa.block(ids[bi]).ops().last().map(|o| ssa.op(o).name()).unwrap_or("?");
+                    return Err(format!("块 {bi} 末尾的 `{last}` 给第 {i} 个后继（块 {}）传了 {given} 个实参，它有 {want} 个块参数", s.index()));
+                }
                 p.blocks[s.index()].preds.push(Block::new(bi));
             }
         }

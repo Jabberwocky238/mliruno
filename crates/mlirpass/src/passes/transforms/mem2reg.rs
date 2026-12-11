@@ -210,7 +210,8 @@ impl Mem2Reg {
                     }
                     let mut vs = self.branch.operands(ssa, t, k).unwrap_or_default();
                     vs.push(cur.unwrap_or(init));
-                    self.branch.set_operands(ssa, t, k, vs);
+                    let ok = self.branch.set_operands(ssa, t, k, vs);
+                    debug_assert!(ok, "mem2reg：改不了 `{}` 传给后继的实参", ssa.op(t).name());
                 }
             }
             for &c in &children[i] {
@@ -356,5 +357,37 @@ mod tests {
 }
 ";
         assert_eq!(run(src), src);
+    }
+
+    /// 通用格式读入的 `cf.switch`（分组须经结构体整理，否则改不了它传给后继的实参）：各分支给合流块补上实参
+    #[test]
+    fn generic_switch() {
+        let src = r#"func.func @f(%arg0: i32, %arg1: i32) -> i32 {
+  %c7 = arith.constant 7 : i32
+  %alloca = memref.alloca() : memref<i32>
+  memref.store %arg1, %alloca[] : memref<i32>
+  "cf.switch"(%arg0)[^bb2, ^bb1, ^bb2] <{case_operand_segments = array<i32: 0, 0>, case_values = dense<[0, 1]> : vector<2xi32>, operandSegmentSizes = array<i32: 1, 0, 0>}> : (i32) -> ()
+^bb1:
+  memref.store %c7, %alloca[] : memref<i32>
+  cf.br ^bb2
+^bb2:
+  %0 = memref.load %alloca[] : memref<i32>
+  return %0 : i32
+}
+"#;
+        let want = "func.func @f(%arg0: i32, %arg1: i32) -> i32 {
+  %c7_i32 = arith.constant 7 : i32
+  cf.switch %arg0 : i32, [
+    default: ^bb2(%arg1 : i32),
+    0: ^bb1,
+    1: ^bb2(%arg1 : i32)
+  ]
+^bb1:  // pred: ^bb0
+  cf.br ^bb2(%c7_i32 : i32)
+^bb2(%0: i32):  // 3 preds: ^bb0, ^bb0, ^bb1
+  return %0 : i32
+}
+";
+        assert_eq!(run(src), want);
     }
 }
