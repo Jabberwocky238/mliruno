@@ -175,6 +175,8 @@ pub struct Field {
     pub when: Option<Ident>,
     /// 在 `Op::SLOTS` 里的下标（宏合成的类型变量不在表里，为 `usize::MAX`）
     pub slot: usize,
+    /// `#[dtype(stripped = "!llvm.ptr")]`：`type($x)` 省掉这个方言前缀（MLIR 里约束是具体方言类型时）
+    pub stripped: Option<String>,
 }
 
 /// op 的全部静态信息，交给各段格式的生成器
@@ -279,6 +281,7 @@ fn field_of(f: &syn::Field, results: &[Ident], fixed: &mut Vec<(Ident, Infer)>) 
     let ident = f.ident.clone().ok_or_else(|| Error::new_spanned(f, "#[mlir::op] 需要具名字段"))?;
     let mut name = ident.to_string().trim_start_matches("r#").to_string();
     let mut role = None;
+    let mut stripped: Option<String> = None;
     for a in &f.attrs {
         // `#[name = ".."]`：字段在格式里的名字（MLIR 的 `$asyncDependencies`；Rust 字段名用 snake_case）
         if a.path().is_ident("name") {
@@ -299,6 +302,7 @@ fn field_of(f: &syn::Field, results: &[Ident], fixed: &mut Vec<(Ident, Infer)>) 
                 match (marker, key.as_str()) {
                     (_, "name") => return Err(m.error("名字写成字段上的 `#[name = \"..\"]`")),
                     ("dtype", "reg") => reg_class = Some(m.value()?.parse()?),
+                    ("dtype", "stripped") => stripped = Some(value(&m)?),
                     ("dtype", "when") => when = Some(m.value()?.parse()?),
                     ("dtype", "is") => {
                         let v = m.value()?;
@@ -332,6 +336,9 @@ fn field_of(f: &syn::Field, results: &[Ident], fixed: &mut Vec<(Ident, Infer)>) 
                 Ok(())
             })?;
         }
+        if marker == "dtype" && stripped.is_some() && infer.is_none() && reg_class.is_none() && when.is_none() {
+            continue;
+        }
         if let Some(cls) = reg_class {
             if last_segment(arity_of(&f.ty).1).as_deref() != Some("ValueId") {
                 return Err(Error::new_spanned(a, "`#[dtype(reg = ..)]` 只用于 operand（ValueId 字段）"));
@@ -348,7 +355,7 @@ fn field_of(f: &syn::Field, results: &[Ident], fixed: &mut Vec<(Ident, Infer)>) 
                 return Err(Error::new_spanned(a, "一个字段只能有一个角色"));
             }
             if when.is_some() {
-                return Ok(Field { ident, name, ty: f.ty.clone(), role: r, arity: Arity::Optional, reg: false, when, slot: usize::MAX });
+                return Ok(Field { ident, name, ty: f.ty.clone(), role: r, arity: Arity::Optional, reg: false, when, slot: usize::MAX, stripped: stripped.clone() });
             }
             continue;
         }
@@ -372,14 +379,14 @@ fn field_of(f: &syn::Field, results: &[Ident], fixed: &mut Vec<(Ident, Infer)>) 
             if arity_of(&f.ty).0 != Arity::One {
                 return Err(Error::new_spanned(&ident, "寄存器 operand 只能是单个"));
             }
-            return Ok(Field { ident, name, ty: f.ty.clone(), role: Role::Operand { var: Some(cls.clone()) }, arity: Arity::One, reg: false, when: None, slot: usize::MAX });
+            return Ok(Field { ident, name, ty: f.ty.clone(), role: Role::Operand { var: Some(cls.clone()) }, arity: Arity::One, reg: false, when: None, slot: usize::MAX, stripped: stripped.clone() });
         }
         if let Some(Role::Result { infer: Some(rule) }) = &role {
             fixed.push((ident.clone(), rule.clone()));
         } else if role.is_some() {
             return Err(Error::new_spanned(&ident, "operand 只能带 #[dtype(..)]"));
         }
-        return Ok(Field { ident, name, ty: f.ty.clone(), role: Role::Operand { var: None }, arity, reg: false, when: None, slot: usize::MAX });
+        return Ok(Field { ident, name, ty: f.ty.clone(), role: Role::Operand { var: None }, arity, reg: false, when: None, slot: usize::MAX, stripped: stripped.clone() });
     }
     // 结果：`Type` 字段（没有 `#[attr]`）与带 `#[dtype]` 的寄存器类型字段（`results` 由 expand 算好）
     let role = match role {
@@ -398,7 +405,7 @@ fn field_of(f: &syn::Field, results: &[Ident], fixed: &mut Vec<(Ident, Infer)>) 
     if reg && arity != Arity::One {
         return Err(Error::new_spanned(&ident, "寄存器类型的结果只能是单个"));
     }
-    Ok(Field { ident, name, ty: f.ty.clone(), role, arity, reg, when: None, slot: usize::MAX })
+    Ok(Field { ident, name, ty: f.ty.clone(), role, arity, reg, when: None, slot: usize::MAX, stripped: stripped.clone() })
 }
 
 /// 按 traits 把 operand 与结果分成“类型相同”的组（MLIR 的 `SameOperandsAndResultType`、`SameTypeOperands`、
@@ -474,7 +481,7 @@ fn type_groups(args: &Args, fields: &mut Vec<Field>, fixed: &mut Vec<(Ident, Inf
                     Arity::Optional => syn::parse_quote!(::core::option::Option<::mliruno::context::Type<'static>>),
                     Arity::Variadic => syn::parse_quote!(::std::vec::Vec<::mliruno::context::Type<'static>>),
                 };
-                fields.push(Field { ident: var.clone(), name: var.to_string(), ty, role: Role::TypeVar, arity, reg: false, when: None, slot: usize::MAX });
+                fields.push(Field { ident: var.clone(), name: var.to_string(), ty, role: Role::TypeVar, arity, reg: false, when: None, slot: usize::MAX, stripped: None });
                 var
             }
         };

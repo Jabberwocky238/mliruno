@@ -1,0 +1,21 @@
+use super::*;
+
+#[mlir::op(
+    "rocdl.wmma.f32.16x16x128.fp8_bf8",
+    format = "$a `,` $b `,` $c `,` `modC` `=` $modC attr-dict `:` functional-type(operands, $res)"
+)]
+pub struct WmmaF3216x16x128Fp8Bf8Op {
+    pub a: ValueId,
+    pub b: ValueId,
+    #[name = "modC"]
+    #[attr(dialect = "rocdl<wmma_c_modifier", default = "none")]
+    pub mod_c: Option<Attribute<'static>>,
+    pub c: ValueId,
+    #[name = "reuseA"]
+    #[attr(default = "false")]
+    pub reuse_a: Option<Attribute<'static>>,
+    #[name = "reuseB"]
+    #[attr(default = "false")]
+    pub reuse_b: Option<Attribute<'static>>,
+    pub res: Type<'static>,
+}

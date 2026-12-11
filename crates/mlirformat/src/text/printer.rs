@@ -661,6 +661,16 @@ pub struct Printer<'p> {
 const PAR_MIN_OPS: usize = 64;
 
 impl<'p> Printer<'p> {
+    /// 省掉方言前缀的类型（MLIR 的 `printStrippedAttrOrType`）：`!llvm.ptr<3>` 写成 `<3>`；
+    /// 去掉前缀后什么都不剩（或不是这个前缀）时写完整类型
+    pub fn type_stripped(t: &mlircontext::Type<'_>, prefix: &str) -> String {
+        let s = format!("{t}");
+        match s.strip_prefix(prefix) {
+            Some(rest) if rest.starts_with('<') => String::from(rest),
+            _ => s,
+        }
+    }
+
     fn pad(&self, out: &mut String, indent: usize) {
         const SPACES: &str = "                                                                ";
         let mut n = indent;

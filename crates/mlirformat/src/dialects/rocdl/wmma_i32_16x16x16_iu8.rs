@@ -1,0 +1,20 @@
+use super::*;
+
+#[mlir::op(
+    "rocdl.wmma.i32.16x16x16.iu8",
+    format = "$a `,` $b `,` $c attr-dict `:` functional-type(operands, $res)"
+)]
+pub struct WmmaI3216x16x16Iu8Op {
+    #[name = "signA"]
+    #[attr(default = "false")]
+    pub sign_a: Option<Attribute<'static>>,
+    pub a: ValueId,
+    #[name = "signB"]
+    #[attr(default = "false")]
+    pub sign_b: Option<Attribute<'static>>,
+    pub b: ValueId,
+    pub c: ValueId,
+    #[attr(default = "false")]
+    pub clamp: Option<Attribute<'static>>,
+    pub res: Type<'static>,
+}

@@ -1,0 +1,15 @@
+use super::*;
+
+/// Scale and convert packed f16 to packed bf6
+#[mlir::op(
+    "rocdl.cvt.scalef32.pk32.bf6.f16",
+    format = "attr-dict $src `,` $scale `:` type($res)",
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
+)]
+pub struct CvtScaleF32Pk32Bf6F16Op {
+    #[dtype(is = "vector<32xf16>")]
+    pub src: ValueId,
+    #[dtype(is = f32)]
+    pub scale: ValueId,
+    pub res: Type<'static>,
+}

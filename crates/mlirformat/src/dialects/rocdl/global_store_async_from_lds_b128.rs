@@ -1,0 +1,18 @@
+use super::*;
+
+#[mlir::op(
+    "rocdl.global.store.async.from.lds.b128",
+    format = "$globalPtr `,` $ldsPtr `,` $offset `,` $aux attr-dict `:` qualified(type($globalPtr)) `,` qualified(type($ldsPtr))"
+)]
+pub struct GlobalStoreAsyncFromLDSB128Op {
+    #[name = "globalPtr"]
+    pub global_ptr: ValueId,
+    #[name = "ldsPtr"]
+    pub lds_ptr: ValueId,
+    #[attr(int = "i32")]
+    pub offset: Attribute<'static>,
+    pub aux: CachePolicy,
+    pub alias_scopes: Option<Attribute<'static>>,
+    pub noalias_scopes: Option<Attribute<'static>>,
+    pub tbaa: Option<Attribute<'static>>,
+}

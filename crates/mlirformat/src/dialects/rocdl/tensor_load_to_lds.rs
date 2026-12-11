@@ -1,0 +1,22 @@
+use super::*;
+
+/// Base class for ROCDL tensor load/store to/from LDS.
+#[mlir::op(
+    "rocdl.tensor.load.to.lds",
+    format = "$dgroup0 `,` $dgroup1 `,` $dgroup2 `,` $dgroup3 `,` $dgroup4 `,` $cachePolicy attr-dict `:` type($dgroup0) `,` type($dgroup1)"
+)]
+pub struct TensorLoadToLDSOp {
+    pub dgroup0: ValueId,
+    pub dgroup1: ValueId,
+    #[dtype(is = "vector<4xi32>")]
+    pub dgroup2: ValueId,
+    #[dtype(is = "vector<4xi32>")]
+    pub dgroup3: ValueId,
+    #[dtype(is = "vector<8xi32>")]
+    pub dgroup4: ValueId,
+    #[name = "cachePolicy"]
+    pub cache_policy: CachePolicy,
+    pub alias_scopes: Option<Attribute<'static>>,
+    pub noalias_scopes: Option<Attribute<'static>>,
+    pub tbaa: Option<Attribute<'static>>,
+}

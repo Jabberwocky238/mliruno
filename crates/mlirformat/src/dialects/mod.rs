@@ -3,6 +3,7 @@
 pub mod aarch64;
 pub mod arm;
 pub mod affine;
+pub mod amdgpu;
 pub mod arith;
 pub mod bufferization;
 pub mod builtin;
@@ -18,6 +19,7 @@ pub mod linalg;
 pub mod math;
 pub mod memref;
 pub mod riscv;
+pub mod rocdl;
 pub mod x86;
 pub mod tensor;
 pub mod tosa;

@@ -1094,6 +1094,7 @@ fn registered(machine: Option<Machine>) -> Dialects {
         d.add(dialect!(X86));
     }
     d.add(dialect!(Affine));
+    d.add(dialect!(Amdgpu));
     d.add(dialect!(Arith));
     d.add(dialect!(Bufferization));
     d.add(dialect!(Builtin));
@@ -1111,6 +1112,7 @@ fn registered(machine: Option<Machine>) -> Dialects {
     d.add(dialect!(Tensor));
     d.add(dialect!(Tosa));
     d.add(dialect!(Transform));
+    d.add(dialect!(Rocdl));
     d.add(dialect!(Ub));
     d.add(dialect!(Vector));
     d

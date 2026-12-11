@@ -1,0 +1,17 @@
+use super::*;
+
+#[mlir::op(
+    "rocdl.permlane32.swap",
+    format = "attr-dict $old `,` $src `,` $fi `,` $boundControl `:` `(` type($old) `,` type($src) `)` `->` type($res)"
+)]
+pub struct Permlane32SwapOp {
+    pub old: ValueId,
+    pub src: ValueId,
+    #[attr(int = "i1")]
+    pub fi: Attribute<'static>,
+    #[name = "boundControl"]
+    #[attr(int = "i1")]
+    pub bound_control: Attribute<'static>,
+    #[dtype(stripped = "!llvm.struct")]
+    pub res: Type<'static>,
+}

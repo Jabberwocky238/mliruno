@@ -1,0 +1,13 @@
+use super::*;
+
+#[mlir::op(
+    "rocdl.swmmac.f32.16x16x32.fp8.bf8",
+    format = "$a `,` $b `,` $c `,` $index attr-dict `:` functional-type(operands, $res)"
+)]
+pub struct SwmmacF3216x16x32Fp8Bf8Op {
+    pub a: ValueId,
+    pub b: ValueId,
+    pub c: ValueId,
+    pub index: ValueId,
+    pub res: Type<'static>,
+}

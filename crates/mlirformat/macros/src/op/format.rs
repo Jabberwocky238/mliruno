@@ -501,6 +501,14 @@ impl Gen<'_> {
         let mut out = TokenStream::new();
         for (i, e) in elems.iter().enumerate() {
             let next = elems.get(i + 1).or(after);
+            // 紧贴在 `` `` `` 之后的字面量（`$m `` `x` `` $n` 读 `16x16`）：按原文匹配，不要求是独立的关键字
+            if let (Elem::Lit(l), Some(Elem::Lit(prev))) = (e, i.checked_sub(1).map(|j| &elems[j]))
+                && prev.is_empty()
+                && !l.trim().is_empty()
+            {
+                out.extend(quote!(p.expect(#l)?;));
+                continue;
+            }
             out.extend(self.parse_elem(e, next)?);
         }
         Ok(out)
@@ -838,9 +846,14 @@ impl Gen<'_> {
                 }
             });
         }
+        // `#[dtype(stripped = "..")]`：省掉方言前缀的写法
+        let read = match &f.stripped {
+            Some(prefix) => quote!(p.ty_stripped(#prefix)),
+            None => quote!(p.ty()),
+        };
         Ok(match target.arity {
-            Arity::One => quote!(#id = ::mliruno::context::IntoStatic::into_static(p.ty()?);),
-            Arity::Optional => quote!(#id = ::core::option::Option::Some(::mliruno::context::IntoStatic::into_static(p.ty()?));),
+            Arity::One => quote!(#id = ::mliruno::context::IntoStatic::into_static(#read?);),
+            Arity::Optional => quote!(#id = ::core::option::Option::Some(::mliruno::context::IntoStatic::into_static(#read?));),
             Arity::Variadic => {
                 // 变长：个数跟着对应 operand 的个数（operand 已先读到时）；否则读逗号分隔的列表
                 let count = match &f.role {
@@ -859,7 +872,7 @@ impl Gen<'_> {
                                 if k > 0 {
                                     p.expect(",")?;
                                 }
-                                v.push(::mliruno::context::IntoStatic::into_static(p.ty()?));
+                                v.push(::mliruno::context::IntoStatic::into_static(#read?));
                             }
                             v
                         }
@@ -1198,10 +1211,17 @@ impl Gen<'_> {
             }
             Elem::TypeOf(n, _) => {
                 let lead = Self::lead(st);
-                let ts = self.types_of(self.field(n)?)?;
-                quote! {
-                    #lead
-                    out.push_str(&::mliruno::context::Type::join(&#ts));
+                let f = self.field(n)?;
+                let ts = self.types_of(f)?;
+                match &f.stripped {
+                    Some(prefix) => quote! {
+                        #lead
+                        out.push_str(&#ts.iter().map(|t| ::mliruno::format::Printer::type_stripped(t, #prefix)).collect::<::std::vec::Vec<_>>().join(", "));
+                    },
+                    None => quote! {
+                        #lead
+                        out.push_str(&::mliruno::context::Type::join(&#ts));
+                    },
                 }
             }
             Elem::TypeList(ns) => {

@@ -1,0 +1,24 @@
+use super::*;
+
+/// Scaled convert bf8 from packed vector to f16, updating tied result
+#[mlir::op(
+    "rocdl.cvt.scalef32.f16.bf8",
+    format = "attr-dict $src `[` $srcSelIndex `]` `,` $scale `->` $oldVdst `[` $dstLoHiSel `]` `:` type($res)",
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
+)]
+pub struct CvtScaleF32F16Bf8Op {
+    #[name = "oldVdst"]
+    #[dtype(is = "vector<2xf16>")]
+    pub old_vdst: ValueId,
+    #[dtype(is = i32)]
+    pub src: ValueId,
+    #[dtype(is = f32)]
+    pub scale: ValueId,
+    #[name = "srcSelIndex"]
+    #[attr(int = "i32")]
+    pub src_sel_index: Attribute<'static>,
+    #[name = "dstLoHiSel"]
+    #[attr(int = "i1")]
+    pub dst_lo_hi_sel: Attribute<'static>,
+    pub res: Type<'static>,
+}

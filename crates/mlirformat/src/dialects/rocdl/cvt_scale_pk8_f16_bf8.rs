@@ -1,0 +1,18 @@
+use super::*;
+
+/// Scales 8 bf8 and converts them to 8 f16.
+#[mlir::op(
+    "rocdl.cvt.scale.pk8.f16.bf8",
+    format = "attr-dict $src `,` $scale `[` $scaleSel `]` `:` type($res)",
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
+)]
+pub struct CvtPkScalePk8F16Bf8Op {
+    #[dtype(is = "vector<2xi32>")]
+    pub src: ValueId,
+    #[dtype(is = i32)]
+    pub scale: ValueId,
+    #[name = "scaleSel"]
+    #[attr(int = "i32")]
+    pub scale_sel: Attribute<'static>,
+    pub res: Type<'static>,
+}

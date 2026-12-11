@@ -1,0 +1,17 @@
+use super::*;
+
+#[mlir::op(
+    "rocdl.permlane16.var",
+    format = "attr-dict $old `,` $src0 `,` $src1 `,` $fi `,` $boundControl `:` functional-type(operands, $res)"
+)]
+pub struct Permlane16VarOp {
+    pub old: ValueId,
+    pub src0: ValueId,
+    pub src1: ValueId,
+    #[attr(int = "i1")]
+    pub fi: Attribute<'static>,
+    #[name = "boundControl"]
+    #[attr(int = "i1")]
+    pub bound_control: Attribute<'static>,
+    pub res: Type<'static>,
+}

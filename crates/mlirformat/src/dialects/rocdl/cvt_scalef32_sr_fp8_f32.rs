@@ -1,0 +1,23 @@
+use super::*;
+
+/// Scaled convert f32to fp8 with stochiastic rounding, updating packed vector
+#[mlir::op(
+    "rocdl.cvt.scalef32.sr.fp8.f32",
+    format = "attr-dict $src0 `,` $seed `,` $scale `->` $oldVdst `[` $dstSelIndex `]` `:` type($res)",
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
+)]
+pub struct CvtScaleF32SrFp8F32Op {
+    #[name = "oldVdst"]
+    #[dtype(is = i32)]
+    pub old_vdst: ValueId,
+    #[dtype(is = f32)]
+    pub src0: ValueId,
+    #[dtype(is = i32)]
+    pub seed: ValueId,
+    #[dtype(is = f32)]
+    pub scale: ValueId,
+    #[name = "dstSelIndex"]
+    #[attr(int = "i32")]
+    pub dst_sel_index: Attribute<'static>,
+    pub res: Type<'static>,
+}

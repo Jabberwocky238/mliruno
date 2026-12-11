@@ -1,0 +1,18 @@
+use super::*;
+
+#[mlir::op(
+    "rocdl.raw.ptr.buffer.store",
+    format = "$vdata `,` $rsrc `,` $offset `,` $soffset `,` $aux attr-dict `:` type($vdata)"
+)]
+pub struct RawPtrBufferStoreOp {
+    pub vdata: ValueId,
+    pub rsrc: ValueId,
+    #[dtype(is = i32)]
+    pub offset: ValueId,
+    #[dtype(is = i32)]
+    pub soffset: ValueId,
+    pub aux: CachePolicy,
+    pub alias_scopes: Option<Attribute<'static>>,
+    pub noalias_scopes: Option<Attribute<'static>>,
+    pub tbaa: Option<Attribute<'static>>,
+}

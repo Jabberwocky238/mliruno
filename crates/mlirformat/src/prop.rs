@@ -125,7 +125,12 @@ fn parse_dialect_attr(p: &mut Cursor<'_, '_>, ns: &str) -> Result<Attribute<'sta
         return Ok(p.attr()?.into_static());
     }
     if let Some((name, mnemonic)) = ns.split_once('<') {
-        let word = p.ident()?;
+        // 位枚举写成 `a|b`
+        let mut word = String::from(p.ident()?);
+        while p.eat("|") {
+            word.push('|');
+            word.push_str(p.ident()?);
+        }
         return Ok(Attribute::Extended { ext: Box::new(Extended { name: Str::from(String::from(name)), body: Some(Str::from(format!("<{mnemonic} {word}>"))), params: Vec::new() }), ty: None });
     }
     let body = p.group_text()?;

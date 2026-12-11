@@ -1,0 +1,18 @@
+use super::*;
+
+/// Scale and convert two packed fp4 to packed bf16
+#[mlir::op(
+    "rocdl.cvt.scalef32.pk.bf16.fp4",
+    format = "attr-dict $src `[` $srcSelIndex `]` `,` $scale `:` type($res)",
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
+)]
+pub struct CvtScaleF32PkBf16Fp4Op {
+    #[dtype(is = i32)]
+    pub src: ValueId,
+    #[dtype(is = f32)]
+    pub scale: ValueId,
+    #[name = "srcSelIndex"]
+    #[attr(int = "i32")]
+    pub src_sel_index: Attribute<'static>,
+    pub res: Type<'static>,
+}

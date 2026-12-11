@@ -468,6 +468,20 @@ impl<'s, 'a> Cursor<'s, 'a> {
         Ok(Extended { name: name.into(), body: body.map(|b| self.expand(b)), params: Vec::new() })
     }
 
+    /// 省掉方言前缀的类型（MLIR 的 `parseCustomTypeWithFallback`）：`!` 开头时是完整写法，
+    /// 否则是 `prefix` 之后的 `<..>` 部分（`prefix = "!llvm.ptr"` 时 `<3>` 读成 `!llvm.ptr<3>`）
+    pub fn ty_stripped(&mut self, prefix: &str) -> R<Type<'a>> {
+        self.ws();
+        if self.peek() != Some(b'<') {
+            return self.ty();
+        }
+        let body = self.group_text()?;
+        match parse_type(&format!("{prefix}{body}")) {
+            Ok(t) => Ok(t),
+            Err(e) => self.err(e.message()),
+        }
+    }
+
     pub fn ty(&mut self) -> R<Type<'a>> {
         self.ws();
         match self.peek() {

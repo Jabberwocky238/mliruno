@@ -17,6 +17,9 @@ macro_rules! dialect {
     (Affine) => {
         $crate::dialects::affine::AffineDialect::all()
     };
+    (Amdgpu) => {
+        $crate::dialects::amdgpu::AmdgpuDialect::all()
+    };
     (Arm) => {
         $crate::dialects::arm::ArmDialect::all()
     };
@@ -55,6 +58,9 @@ macro_rules! dialect {
     };
     (Memref) => {
         $crate::dialects::memref::MemrefDialect::all()
+    };
+    (Rocdl) => {
+        $crate::dialects::rocdl::RocdlDialect::all()
     };
     (Scf) => {
         $crate::dialects::scf::ScfDialect::all()
@@ -95,6 +101,7 @@ mod tests {
     #[test]
     fn registers_every_op() {
         assert_eq!(dialect!(Affine).ops().len(), 16);
+        assert_eq!(dialect!(Amdgpu).ops().len(), 47);
         assert_eq!(dialect!(Arith).ops().len(), 54);
         assert_eq!(dialect!(Bufferization).ops().len(), 7);
         assert_eq!(dialect!(Builtin).ops().len(), 2);
@@ -106,6 +113,7 @@ mod tests {
         assert_eq!(dialect!(Linalg).ops().len(), 98);
         assert_eq!(dialect!(Math).ops().len(), 46);
         assert_eq!(dialect!(Memref).ops().len(), 32);
+        assert_eq!(dialect!(Rocdl).ops().len(), 373);
         assert_eq!(dialect!(Scf).ops().len(), 12);
         assert_eq!(dialect!(SparseTensor).ops().len(), 0);
         assert_eq!(dialect!(Tensor).ops().len(), 21);
