@@ -290,6 +290,14 @@ impl<'a> Rule<'a> for Sub {
     type Root = llvm::SubOp;
 
     fn rewrite(&self, r: &llvm::SubOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        // ptrtoint (p + a) - ptrtoint (p + b) → a - b
+        if let (Some(x), Some(y), Some(w)) = (rw.ssa().value(r.lhs).defining::<llvm::PtrToIntOp>(), rw.ssa().value(r.rhs).defining::<llvm::PtrToIntOp>(), width(&r.res)) {
+            let (ba, oa) = ptr_base_off(rw.ssa(), x.arg);
+            let (bb, ob) = ptr_base_off(rw.ssa(), y.arg);
+            if ba == bb {
+                return to_const(rw, op, w, mask(oa.wrapping_sub(ob) as u64, w));
+            }
+        }
         binary(rw, op, Bin::Sub, r.lhs, r.rhs, &r.res)
     }
 }
@@ -483,6 +491,14 @@ impl<'a> Rule<'a> for ICmp {
         if width(&r.res) != Some(1) {
             return false;
         }
+        // 同一基址、常量偏移的两个指针判等
+        if matches!(r.predicate, ICmpPredicate::Eq | ICmpPredicate::Ne) && width(rw.ssa().value(r.lhs).ty()).is_none() {
+            let (ba, oa) = ptr_base_off(rw.ssa(), r.lhs);
+            let (bb, ob) = ptr_base_off(rw.ssa(), r.rhs);
+            if ba == bb && (ba != r.lhs || bb != r.rhs) {
+                return to_const(rw, op, 1, u64::from((oa == ob) == (r.predicate == ICmpPredicate::Eq)));
+            }
+        }
         let Some(w) = width(rw.ssa().value(r.lhs).ty()) else { return false };
         let (ca, cb) = (cint(rw.ssa(), r.lhs), cint(rw.ssa(), r.rhs));
         if let (Some(a), Some(b)) = (ca, cb) {
@@ -653,6 +669,29 @@ fn gep_indices(ssa: &SsaCfg<'_>, g: &llvm::GEPOp) -> Option<Vec<i64>> {
         .collect()
 }
 
+/// 下标全是常量的 `getelementptr` 的字节偏移；布局与指针宽度有关（类型里有指针）时为 `None`
+fn const_gep_bytes(ssa: &SsaCfg<'_>, g: &llvm::GEPOp) -> Option<i64> {
+    let a = super::sroa::gep_offset(ssa, g, 32)?;
+    (super::sroa::gep_offset(ssa, g, 64)? == a).then_some(a)
+}
+
+/// 指针 `p` 拆成基址 + 常量字节偏移（越过按字节、常量下标的 `getelementptr`）
+fn ptr_base_off(ssa: &SsaCfg<'_>, mut p: ValueId) -> (ValueId, i64) {
+    let mut off: i64 = 0;
+    while let Some(g) = ssa.value(p).defining::<llvm::GEPOp>() {
+        let byte = matches!(&g.elem_type, Attribute::Type(t) if width(t) == Some(8));
+        if !byte || !g.dynamic_indices.is_empty() {
+            break;
+        }
+        let Some(idx) = gep_indices(ssa, &g) else { break };
+        let [k] = idx[..] else { break };
+        let Some(sum) = off.checked_add(k) else { break };
+        off = sum;
+        p = g.base;
+    }
+    (p, off)
+}
+
 /// llvm.getelementptr
 struct Gep;
 
@@ -660,6 +699,26 @@ impl<'a> Rule<'a> for Gep {
     type Root = llvm::GEPOp;
 
     fn rewrite(&self, r: &llvm::GEPOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let byte = matches!(&r.elem_type, Attribute::Type(t) if width(t) == Some(8));
+        // 下标全是常量（动态下标是常量也算）：换成按字节的 `getelementptr i8 p[off]`（布局与指针宽度无关时）
+        let byte_const = byte && r.dynamic_indices.is_empty() && gep_indices(rw.ssa(), r).is_some_and(|i| i.len() == 1);
+        if !byte_const {
+            if let Some(off) = const_gep_bytes(rw.ssa(), r) {
+                if off == 0 {
+                    return to_value(rw, op, r.base);
+                }
+                if i32::try_from(off).is_ok_and(|o| i64::from(o) != DYNAMIC) {
+                    let new = llvm::GEPOp {
+                        base: r.base,
+                        dynamic_indices: Vec::new(),
+                        raw_constant_indices: Attribute::DenseArray { ty: Type::int(32), values: alloc::vec![Str::from(alloc::format!("{off}"))].into_boxed_slice() },
+                        elem_type: Attribute::Type(Type::int(8)),
+                        ..r.clone()
+                    };
+                    return rw.replace_with(op, &new);
+                }
+            }
+        }
         if !r.dynamic_indices.is_empty() {
             return false;
         }
@@ -667,7 +726,6 @@ impl<'a> Rule<'a> for Gep {
         if idx.iter().all(|&k| k == 0) {
             return to_value(rw, op, r.base);
         }
-        let byte = matches!(&r.elem_type, Attribute::Type(t) if width(t) == Some(8));
         if !byte || idx.len() != 1 {
             return false;
         }
@@ -715,4 +773,53 @@ fn register(t: &mut RuleTable) {
     t.add(ICmp).add(Select).add(ZExt).add(SExt).add(Trunc).add(Gep).add(Bitcast);
     super::simplify_cfg::register(t);
     super::memory::register(t);
+}
+
+#[cfg(test)]
+mod tests {
+    use mlircontext::Context;
+    use mlirformat::{dialect, Dialects};
+
+    use crate::{InstCombine, PassCx, PassManager};
+
+    fn run(src: &str) -> String {
+        let mut ds = Dialects::new();
+        ds.add(dialect!(Builtin));
+        ds.add(dialect!(Llvm));
+        let mut ctx = Context::new();
+        ds.declare_traits(&mut ctx);
+        let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
+        PassManager::new().add(InstCombine::new()).run(PassCx::new(&ctx, &ds), &mut ssa, &crate::test_exec()).unwrap();
+        ds.print(&ctx, &ssa, false, &crate::test_exec())
+    }
+
+    /// 常量下标的 getelementptr 换成按字节的；同一基址的指针判等、ptrtoint 相减算出常量；类型里有指针的不动
+    #[test]
+    fn pointer_folds() {
+        let src = r#"llvm.func @f(%p: !llvm.ptr) -> i64 {
+  %c2 = llvm.mlir.constant(2 : i64) : i64
+  %q = llvm.getelementptr %p[%c2] : (!llvm.ptr, i64) -> !llvm.ptr, !llvm.array<8 x i8>
+  %e = llvm.icmp "eq" %p, %q : !llvm.ptr
+  %a = llvm.ptrtoint %q : !llvm.ptr to i64
+  %b = llvm.ptrtoint %p : !llvm.ptr to i64
+  %d = llvm.sub %a, %b : i64
+  %z = llvm.zext %e : i1 to i64
+  %s = llvm.add %d, %z : i64
+  %r = llvm.getelementptr %p[1] : (!llvm.ptr) -> !llvm.ptr, !llvm.ptr
+  %v = llvm.load %r : !llvm.ptr -> i64
+  %t = llvm.add %s, %v : i64
+  llvm.return %t : i64
+}
+"#;
+        let want = r#"llvm.func @f(%arg0: !llvm.ptr) -> i64 {
+  %0 = llvm.mlir.constant(16 : i64) : i64
+  %1 = llvm.getelementptr %arg0[1] : (!llvm.ptr) -> !llvm.ptr, !llvm.ptr
+  %2 = llvm.load %1 : !llvm.ptr -> i64
+  %3 = llvm.add %2, %0 : i64
+  llvm.return %3 : i64
+}
+"#;
+        let got = run(src);
+        assert_eq!(got, want, "{got}");
+    }
 }
