@@ -1,4 +1,5 @@
-//! x86-64 与 i386 的静态链接重定位。GOT 槽里放符号的绝对地址，不做 GOT 松弛。
+//! x86-64 与 i386 的静态链接重定位。GOT 槽里放符号的绝对地址；x86-64 的 GOT 松弛见 `linker/got_relax.rs`。
+//! `_GLOBAL_OFFSET_TABLE_` 同 lld 在 `.got.plt` 开头。
 
 use super::arch::{check_either, check_signed, get, put};
 use super::{LinkArch, RelocValue};
@@ -7,6 +8,14 @@ use crate::{I386, X86_64};
 impl LinkArch for X86_64 {
     fn uses_got(&self, r_type: u32) -> bool {
         matches!(r_type, 9 | 41 | 42)
+    }
+
+    fn got_base_in_got_plt(&self) -> bool {
+        true
+    }
+
+    fn trap_fill(&self) -> u8 {
+        0xcc
     }
 
     fn apply(&self, r_type: u32, v: &RelocValue, data: &mut [u8], at: usize) -> Result<(), String> {
@@ -59,6 +68,19 @@ impl LinkArch for X86_64 {
 impl LinkArch for I386 {
     fn uses_got(&self, r_type: u32) -> bool {
         matches!(r_type, 3 | 43)
+    }
+
+    fn uses_got_base(&self, r_type: u32) -> bool {
+        // GOT32 / GOTOFF / GOTPC / GOT32X
+        matches!(r_type, 3 | 9 | 10 | 43)
+    }
+
+    fn got_base_in_got_plt(&self) -> bool {
+        true
+    }
+
+    fn trap_fill(&self) -> u8 {
+        0xcc
     }
 
     fn implicit_addend(&self, r_type: u32, data: &[u8], at: usize) -> i64 {

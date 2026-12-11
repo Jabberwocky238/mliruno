@@ -142,6 +142,10 @@ pub(super) enum LExpr {
     Defined(String),
     Max(Box<LExpr>, Box<LExpr>),
     Min(Box<LExpr>, Box<LExpr>),
+    /// `SIZEOF_HEADERS`：文件头与程序头的字节数（同 lld，按要建的程序头个数算）
+    SizeofHeaders,
+    /// `CONSTANT(MAXPAGESIZE)`：架构的最大页大小（`COMMONPAGESIZE` 同 lld 恒为 4KiB）
+    PageSize,
 }
 
 /// 赋值：`名字 = e`、`名字 += e`、`PROVIDE(名字 = e)`。
@@ -778,10 +782,12 @@ impl P {
                         let c = self.word()?;
                         self.expect(')')?;
                         match c.as_str() {
-                            "MAXPAGESIZE" | "COMMONPAGESIZE" => Ok(LExpr::Num(0x1000)),
+                            "MAXPAGESIZE" => Ok(LExpr::PageSize),
+                            "COMMONPAGESIZE" => Ok(LExpr::Num(0x1000)),
                             _ => Err(Error::new(format!("CONSTANT({c})"))),
                         }
                     }
+                    "SIZEOF_HEADERS" => Ok(LExpr::SizeofHeaders),
                     _ => Ok(LExpr::Sym(w)),
                 }
             }

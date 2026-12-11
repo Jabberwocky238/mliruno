@@ -54,6 +54,10 @@ impl LinkArch for Riscv {
         0x1_0000
     }
 
+    fn got_header(&self) -> u64 {
+        1
+    }
+
     fn uses_got(&self, r_type: u32) -> bool {
         r_type == 20
     }

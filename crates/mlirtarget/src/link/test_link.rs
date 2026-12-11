@@ -335,12 +335,20 @@ fn got_slots() {
     o.add_reloc(t, Reloc { insn: at, len: 7, at: 3, fixup: "rex_gotpcrelx", target: f, addend: 0 });
     let bytes = elf(&o);
     let mut l = Linker::new(X86_64);
-    l.add_elf("a.o", bytes).unwrap();
+    l.add_elf("a.o", bytes.clone()).unwrap();
+    l.relax(false);
     let e = link(&l).unwrap();
     let g = e.sym("g");
     let slot = (g as i64 + 7 + i64::from(e.u32_at(g + 3) as i32)) as u64;
     assert_eq!(rd(e.at(slot, 8), 0, 8), e.sym("f"));
     assert!(X86_64.uses_got(42));
+    // 开松弛（缺省）：同 lld 改成 `lea rax, [rip + f]`
+    let mut l = Linker::new(X86_64);
+    l.add_elf("a.o", bytes).unwrap();
+    let e = link(&l).unwrap();
+    let g = e.sym("g");
+    assert_eq!(e.at(g, 3), [0x48, 0x8D, 0x05]);
+    assert_eq!((g as i64 + 7 + i64::from(e.u32_at(g + 3) as i32)) as u64, e.sym("f"));
 }
 
 /// 一个目标文件：`_start`（若 `start`）调用 `f`；`f` 单独放在 `.text.f`，以 `f` 为签名的 COMDAT 节组，函数体是 `ret` 前 `body` 个 `nop`

@@ -1,12 +1,14 @@
 //! 静态链接器：把目标文件（[`Object`] 或 ELF `.o`）与 ar 静态库链接成静态的 ELF 可执行文件（`ET_EXEC`，不做 PIE、不做动态链接）。
 //!
-//! 1. 解析符号（同 lld）：输入按给出的次序处理；静态库的成员先登记它定义的符号（懒符号），某个符号已被强引用而未定义就立刻
+//! 1. 解析符号（同 lld）：输入按给出的次序处理，每个文件先登记它的定义、再处理它的引用；静态库的成员先登记它定义的符号（懒符号），某个符号已被强引用而未定义就立刻
 //!    载入那个成员；之后的目标文件或载入的成员强引用到懒符号，也立刻载入（深度优先，所以库可以在引用者之前）。
 //!    文件的先后就是载入的先后（决定节的排列）。强定义覆盖弱定义与 COMMON；两个强定义报错；未定义的弱符号为 0。
 //!    同签名的 COMDAT 节组只保留先载入的一个，其余组的成员节丢弃，定义在其中的符号当作引用。
 //! 2. 合并节：只要有 `SHF_ALLOC` 的节（调试信息等丢弃）。按名字归并（`.text.*` → `.text` 等），按权限分三个段：
 //!    只读（含文件头与程序头）、可执行、可写（`.bss` 等放最后）。COMMON 符号放进 `.bss`；GOT 重定位用到的符号各占 `.got` 一槽，
-//!    槽里是符号的绝对地址（静态链接，不做 GOT 松弛）。可合并的节（`SHF_MERGE`、没有重定位）按条目切开（定长常量按
+//!    槽里是符号的绝对地址（`.got` 开头的保留槽、x86 的 `.got.plt` 同 lld；x86-64 GOTPCRELX 与 aarch64 ADRP 的松弛见
+//!    `got_relax.rs` / `adrp_relax.rs`）。输出节的标志取各输入节的按位或，可执行节的空隙填 [`LinkArch::trap_fill`]。
+//!    RISC-V 的 `.riscv.attributes` 同 lld 合并（`riscv_attrs.rs`）。可合并的节（`SHF_MERGE`、没有重定位）按条目切开（定长常量按
 //!    `entsize`，字符串到 NUL 为止），同一输出节里相同的条目只放一份（同 lld 的 `MergeInputSection`，不做字符串尾部合并）；
 //!    节里的符号、指向节的重定位（节 + 加数）按条目换算。`.eh_frame` 同 lld 按记录合并：内容相同（没有重定位）的 CIE
 //!    只留一份，各 FDE 跟在它的 CIE 后面（FDE 里指向 CIE 的偏移改写），函数所在节被丢弃的 FDE、输入里的零长度记录不要，
@@ -23,13 +25,16 @@ use super::arch::RelocValue;
 use super::input::archive_members;
 use super::script::{LExpr, Script};
 use crate::elf::{SHF_ALLOC, SHF_TLS, SHN_ABS, SHN_COMMON, SHT_NOBITS, STB_GLOBAL, STB_LOCAL, STB_WEAK, STT_SECTION, STT_TLS};
-use crate::{ElfFile, ElfRel as Rel, Memory, Object, Target, TargetEmitter, TargetError};
+use crate::{ElfFile, ElfRel as Rel, ElfSymbol, Memory, Object, Target, TargetEmitter, TargetError};
 
 const SHF_WRITE: u64 = 0x1;
 const SHF_EXECINSTR: u64 = 0x4;
 const SHF_MERGE: u64 = 0x10;
 const SHF_STRINGS: u64 = 0x20;
+/// 输出节的标志：各输入节的按位或（同 lld 的 `commitSection`），不含 `SHF_INFO_LINK`、`SHF_GROUP`、`SHF_COMPRESSED`
+const OUT_FLAGS: u64 = !(0x40 | 0x200 | 0x800);
 const SHT_PROGBITS: u32 = 1;
+const EM_AARCH64: u16 = 183;
 const SHT_SYMTAB: u32 = 2;
 const SHT_STRTAB: u32 = 3;
 
@@ -77,6 +82,16 @@ enum Def {
     Common { size: u64, align: u64 },
 }
 
+/// [`Session::got_plan`] 的结果：各符号的槽号，`.got` / `.got.plt` 要不要、多大
+struct GotPlan {
+    slots: HashMap<GotKey, usize>,
+    got: Option<u64>,
+    got_plt: Option<u64>,
+}
+
+/// `.got.plt` 的头（lld 的 `gotPltHeaderEntriesNum`；静态链接没有 PLT 槽）
+const GOT_PLT_HEADER: u64 = 3;
+
 /// GOT 槽的主人
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum GotKey {
@@ -98,6 +113,8 @@ struct OutSec {
     offset: u64,
     /// 0 只读、1 可执行、2 可写
     seg: usize,
+    /// `sh_entsize`：各输入节相同就取它，否则 0（同 lld 的 `commitSection`）；还没有输入节为 `None`
+    entsize: Option<u64>,
 }
 
 impl OutSec {
@@ -109,7 +126,7 @@ impl OutSec {
         } else {
             0
         };
-        Self { name: name.into(), kind, flags, align: 1, size: 0, nobits: kind == SHT_NOBITS && seg == 2, addr: 0, offset: 0, seg }
+        Self { name: name.into(), kind, flags, align: 1, size: 0, nobits: kind == SHT_NOBITS && seg == 2, addr: 0, offset: 0, seg, entsize: None }
     }
 
     /// 段内的先后
@@ -138,6 +155,14 @@ impl OutSec {
             },
         }
     }
+}
+
+/// `.riscv.attributes` 输出节（不分配地址，放在文件偏移 `off` 处，内容 `bytes`）与指向它的 `PT_RISCV_ATTRIBUTES`
+fn attributes_out(outs: &mut Vec<OutSec>, fills: &mut Vec<(usize, u64, Vec<u8>)>, off: u64, bytes: Vec<u8>) -> Seg {
+    let size = bytes.len() as u64;
+    outs.push(OutSec { offset: off, size, entsize: Some(0), ..OutSec::new(".riscv.attributes", riscv_attrs::SHT_RISCV_ATTRIBUTES, 0) });
+    fills.push((outs.len() - 1, 0, bytes));
+    Seg { kind: riscv_attrs::SHT_RISCV_ATTRIBUTES, off, addr: 0, paddr: 0, filesz: size, memsz: size, flags: 4, align: 1 }
 }
 
 /// 输入节归入哪个输出节
@@ -174,9 +199,14 @@ impl Shdr {
     }
 }
 
+mod adrp_relax;
+mod got_relax;
 mod relax;
+mod riscv_attrs;
 mod scripted;
 
+use adrp_relax::{AdrpRelax, Item};
+use got_relax::apply_got_relax;
 use relax::RelaxAux;
 pub(super) use relax::{R_RISCV_X0REL_I, R_RISCV_X0REL_S};
 
@@ -317,7 +347,10 @@ struct Image {
     symbols: HashMap<String, u64>,
     /// 全局符号所在的输出节（`None` 为绝对）、类型、大小
     symbol_info: HashMap<String, (Option<usize>, u8, u64)>,
+    /// `.got` 所在的输出节（在它开头）与各符号的槽号
     got: Option<(usize, HashMap<GotKey, usize>)>,
+    /// `.got.plt` 所在的输出节（在它开头）
+    got_plt: Option<usize>,
     /// 程序头（含 `PT_GNU_STACK`），按输出次序
     segments: Vec<Seg>,
     headers: u64,
@@ -331,6 +364,11 @@ struct Image {
 type Merged = HashMap<(usize, usize), (usize, Vec<(u64, u64, u64)>)>;
 
 impl Image {
+    /// `_GLOBAL_OFFSET_TABLE_` 的值：`.got.plt` 或 `.got` 的起点（都在各自输出节的开头）；都没有为 `None`
+    fn got_sym(&self) -> Option<u64> {
+        self.got_plt.or(self.got.as_ref().map(|g| g.0)).map(|o| self.outs[o].addr)
+    }
+
     /// 第 `fi` 个文件第 `si` 节里偏移 `off` 处在映像里的位置：（输出节, 输出节内偏移）；节没放进来为 `None`
     fn at(&self, fi: usize, si: usize, off: u64) -> Option<(usize, u64)> {
         if let Some((o, ps)) = self.merged.get(&(fi, si)) {
@@ -398,7 +436,10 @@ struct Seg {
 }
 
 const PT_LOAD: u32 = 1;
+const PT_NOTE: u32 = 4;
+const PT_PHDR: u32 = 6;
 const PT_GNU_STACK: u32 = 0x6474_E551;
+const PT_GNU_RELRO: u32 = 0x6474_E552;
 
 impl Seg {
     /// `PT_LOAD`：装载地址与地址相同
@@ -408,7 +449,7 @@ impl Seg {
 
     /// `PT_GNU_STACK`：栈不可执行
     fn stack() -> Self {
-        Self { kind: PT_GNU_STACK, off: 0, addr: 0, paddr: 0, filesz: 0, memsz: 0, flags: 6, align: 16 }
+        Self { kind: PT_GNU_STACK, off: 0, addr: 0, paddr: 0, filesz: 0, memsz: 0, flags: 6, align: 0 }
     }
 }
 
@@ -432,23 +473,22 @@ impl<'l> Session<'l> {
                 self.discarded.extend(members.iter().map(|&m| (fi, m)));
             }
         }
-        for (si, s) in f.symbols().iter().enumerate() {
-            if s.bind == STB_LOCAL || s.name.is_empty() {
-                continue;
-            }
+        // `.note.gnu.property` 同 lld 不照搬（lld 在所有输入都带同一特性时另合成一个，这里不合成）
+        self.discarded.extend(f.sections().iter().enumerate().filter(|(_, s)| s.name == ".note.gnu.property").map(|(si, _)| (fi, si)));
+        // 同 lld 的 initializeSymbols：先登记全部名字（符号表次序），再处理定义，最后处理引用（引用才会载入静态库成员，
+        // 所以本文件的定义总在它引出的成员之前生效）
+        let globals: Vec<(usize, &ElfSymbol)> = f.symbols().iter().enumerate().filter(|(_, s)| s.bind != STB_LOCAL && !s.name.is_empty()).collect();
+        for (_, s) in &globals {
             let n = self.symtab.len();
             self.symtab.entry(s.name.clone()).or_insert(n);
-            // 定义在丢弃的节里：当作引用
-            if !s.defined() || self.discarded.contains(&(fi, s.shndx as usize)) {
-                let e = self.refs.entry(s.name.clone()).or_insert((false, fi));
-                e.0 |= s.bind == STB_GLOBAL;
-                // 强引用碰到懒符号：立刻载入那个成员
-                if s.bind == STB_GLOBAL
-                    && !self.globals.contains_key(&s.name)
-                    && let Some(&(ai, mi)) = self.lazy.get(&s.name)
-                {
-                    self.extract(ai, mi)?;
-                }
+        }
+        for &(si, s) in &globals {
+            if !s.defined() {
+                continue;
+            }
+            // 定义在丢弃的节里（重复的 COMDAT）：lld 当它是定义（不引出成员），留着的那组的定义已在前面
+            if self.discarded.contains(&(fi, s.shndx as usize)) {
+                self.refs.entry(s.name.clone()).or_insert((false, fi));
                 continue;
             }
             if s.shndx == SHN_COMMON {
@@ -476,6 +516,20 @@ impl<'l> Session<'l> {
                     return Err(TargetError::new(format!("符号 `{}` 重复定义：{} 与 {}", s.name, self.files[file].name(), f.name())));
                 }
                 _ => {}
+            }
+        }
+        for &(_, s) in &globals {
+            if s.defined() {
+                continue;
+            }
+            let e = self.refs.entry(s.name.clone()).or_insert((false, fi));
+            e.0 |= s.bind == STB_GLOBAL;
+            // 强引用碰到懒符号：立刻载入那个成员
+            if s.bind == STB_GLOBAL
+                && !self.globals.contains_key(&s.name)
+                && let Some(&(ai, mi)) = self.lazy.get(&s.name)
+            {
+                self.extract(ai, mi)?;
             }
         }
         Ok(())
@@ -555,6 +609,8 @@ impl<'l> Session<'l> {
                 out.kind = if out.kind == SHT_NOBITS { SHT_PROGBITS } else { out.kind };
             }
             out.align = out.align.max(s.align.max(1));
+            out.flags |= s.flags & OUT_FLAGS;
+            out.entsize = Some(if out.entsize.is_none_or(|e| e == s.entsize) { s.entsize } else { 0 });
             let mut here = out.size;
             self.put(o, fi, si, &mut here, 0, &mut placer, &mut place);
             out.size = here;
@@ -573,20 +629,25 @@ impl<'l> Session<'l> {
                 commons.insert(name.clone(), (o, at, size));
             }
         }
-        let slots = self.got_slots(&place)?;
-        let got = if !slots.is_empty() || self.refs.contains_key("_GLOBAL_OFFSET_TABLE_") {
+        let plan = self.got_plan(&place)?;
+        let got = plan.got.map(|size| {
             let o = get_out(&mut outs, ".got", SHT_PROGBITS, SHF_ALLOC | SHF_WRITE);
-            outs[o].size = (slots.len() as u64 + 1) * word;
+            outs[o].size = size;
             outs[o].align = word;
-            Some((o, slots))
-        } else {
-            None
-        };
+            (o, plan.slots)
+        });
+        let got_plt = plan.got_plt.map(|size| {
+            let o = get_out(&mut outs, ".got.plt", SHT_PROGBITS, SHF_ALLOC | SHF_WRITE);
+            outs[o].size = size;
+            outs[o].align = word;
+            o
+        });
         // 定地址
         let mut order: Vec<usize> = (0..outs.len()).collect();
         order.sort_by_key(|&i| (outs[i].seg, outs[i].rank(), i));
         let present: [bool; 3] = core::array::from_fn(|seg| order.iter().any(|&i| outs[i].seg == seg));
-        let phnum = 1 + (0..3).filter(|&g| g == 0 || present[g]).count() as u64;
+        let attrs = self.riscv_attributes()?;
+        let phnum = 1 + (0..3).filter(|&g| g == 0 || present[g]).count() as u64 + u64::from(attrs.is_some());
         let headers = if a.class64() { 64 + phnum * 56 } else { 52 + phnum * 32 };
         let page = a.page_size();
         let (mut off, mut addr) = (headers, base + headers);
@@ -623,14 +684,18 @@ impl<'l> Session<'l> {
         let text_end = segments[1].map_or(base + headers, |s| s.3);
         let (data_end, end) = segments[2].map_or((rw_start, rw_start), |s| (s.1 + (s.2 - s.0), s.3));
         let bounds = Bounds { base, ehdr: base, text_end, data_end, end };
-        let segments = segments
+        let mut segments: Vec<Seg> = segments
             .iter()
             .enumerate()
             .filter_map(|(seg, s)| s.map(|(off, addr, end_off, end_addr)| Seg::load(off, addr, end_off - off, end_addr - addr, [4, 5, 6][seg], page)))
             .chain([Seg::stack()])
             .collect();
+        let mut fills = placer.patches;
+        if let Some(bytes) = attrs {
+            segments.push(attributes_out(&mut outs, &mut fills, off, bytes));
+        }
         let commons = commons.into_iter().map(|(n, (o, at, _))| (n, (o, at))).collect();
-        self.finish(Image { outs, place, symbols: HashMap::new(), symbol_info: HashMap::new(), got, segments, headers, fills: placer.patches, merged: placer.merged }, &commons, &bounds, HashMap::new())
+        self.finish(Image { outs, place, symbols: HashMap::new(), symbol_info: HashMap::new(), got, got_plt, segments, headers, fills, merged: placer.merged }, &commons, &bounds, HashMap::new())
     }
 
     /// 可合并（`SHF_MERGE`、没有重定位、不是 `SHT_NOBITS`）的节切成的条目：（节内起点, 长度）；不可合并为 `None`
@@ -783,7 +848,7 @@ impl<'l> Session<'l> {
     /// 定义时补的链接器符号（取值依据 `b`）；还有强引用没定义就报错
     fn finish(&self, mut img: Image, commons: &HashMap<String, (usize, u64)>, b: &Bounds, script_syms: HashMap<String, u64>) -> Result<Image, TargetError> {
         let outs = &img.outs;
-        let got = &img.got;
+        let got_sym = img.got_sym();
         let base = b.base;
         // 全局符号的地址
         let mut symbols = HashMap::new();
@@ -827,8 +892,8 @@ impl<'l> Session<'l> {
             provide.push((if p == "preinit_array" { "__preinit_array_start" } else if p == "init_array" { "__init_array_start" } else { "__fini_array_start" }, s));
             provide.push((if p == "preinit_array" { "__preinit_array_end" } else if p == "init_array" { "__init_array_end" } else { "__fini_array_end" }, e));
         }
-        if let Some((o, _)) = got {
-            provide.push(("_GLOBAL_OFFSET_TABLE_", outs[*o].addr));
+        if let Some(v) = got_sym {
+            provide.push(("_GLOBAL_OFFSET_TABLE_", v));
         }
         provide.push(("__global_pointer$", bounds(".sdata").map_or(b.ehdr, |b| b.0) + 0x800));
         provide.push(("__ehdr_start", base));
@@ -856,13 +921,30 @@ impl<'l> Session<'l> {
         Ok(img)
     }
 
-    /// GOT：槽 0 留空，其余每个用到 GOT 的符号（放进来的节 `place` 里的重定位）一槽
-    fn got_slots(&self, place: &HashMap<(usize, usize), (usize, u64)>) -> Result<HashMap<GotKey, usize>, TargetError> {
+    /// GOT（同 lld 的 `GotSection` / `GotPltSection`）：开头留 [`LinkArch::got_header`] 个槽，之后每个用到 GOT 的符号（放进来的节
+    /// `place` 里的重定位，松弛掉的不算）一槽；`.got` 在有槽、有松弛成相对 PC 的 GOT 重定位、或 `_GLOBAL_OFFSET_TABLE_` 被引用而
+    /// 定在 `.got` 时要；`.got.plt`（只有头）在有相对 GOT 起点的重定位、或 `_GLOBAL_OFFSET_TABLE_` 被引用而定在 `.got.plt` 时要
+    fn got_plan(&self, place: &HashMap<(usize, usize), (usize, u64)>) -> Result<GotPlan, TargetError> {
+        let a = self.arch;
         let mut keys: HashSet<GotKey> = HashSet::new();
+        let gsym = self.refs.contains_key("_GLOBAL_OFFSET_TABLE_");
+        let (mut got, mut got_plt) = (gsym && !a.got_base_in_got_plt(), gsym && a.got_base_in_got_plt());
         for &(fi, si) in place.keys() {
             for r in self.files[fi].relocs(si)? {
-                if self.arch.uses_got(r.r_type) {
-                    keys.insert(self.got_key(fi, &r));
+                if a.uses_got_base(r.r_type) {
+                    if a.got_base_in_got_plt() {
+                        got_plt = true;
+                    } else {
+                        got = true;
+                    }
+                }
+                if a.uses_got(r.r_type) {
+                    match self.got_relax(fi, si, &r) {
+                        None => {
+                            keys.insert(self.got_key(fi, &r));
+                        }
+                        Some(k) => got |= k == got_relax::GotRelax::Pc,
+                    }
                 }
             }
         }
@@ -872,7 +954,11 @@ impl<'l> Session<'l> {
             GotKey::Global(n) => (0, self.symtab.get(n).copied().unwrap_or(usize::MAX), 0),
             GotKey::Local(fi, idx) => (1, *fi, *idx as usize),
         });
-        Ok(keys.into_iter().enumerate().map(|(i, k)| (k, i + 1)).collect())
+        let header = a.got_header() as usize;
+        let slots: HashMap<GotKey, usize> = keys.into_iter().enumerate().map(|(i, k)| (k, header + i)).collect();
+        let word = if a.class64() { 8 } else { 4 };
+        let got = (got || !slots.is_empty()).then(|| (header + slots.len()) as u64 * word);
+        Ok(GotPlan { slots, got, got_plt: got_plt.then_some(GOT_PLT_HEADER * word) })
     }
 
     fn got_key(&self, fi: usize, r: &Rel) -> GotKey {
@@ -911,7 +997,7 @@ impl<'l> Session<'l> {
         let mut bufs: Vec<Vec<u8>> = img
             .outs
             .iter()
-            .map(|s| if s.nobits { Vec::new() } else { vec![if s.flags & SHF_EXECINSTR != 0 { a.code_fill() } else { 0 }; s.size as usize] })
+            .map(|s| if s.nobits { Vec::new() } else { vec![if s.flags & SHF_EXECINSTR != 0 { a.trap_fill() } else { 0 }; s.size as usize] })
             .collect();
         let placed: BTreeMap<_, _> = img.place.iter().map(|(k, v)| (*k, *v)).collect();
         for (&(fi, si), &(o, at)) in &placed {
@@ -937,6 +1023,7 @@ impl<'l> Session<'l> {
         }
         // GOT 槽
         let got_base = img.got.as_ref().map_or(0, |(o, _)| img.outs[*o].addr);
+        let got_sym = img.got_sym().unwrap_or(0);
         if let Some((o, slots)) = &img.got {
             for (key, &n) in slots {
                 let v = match key {
@@ -974,14 +1061,14 @@ impl<'l> Session<'l> {
                     symbol = img.outs[o].addr + at;
                     addend = 0;
                 }
-                let got_slot = if a.uses_got(r.r_type) {
+                let got_slot = if a.uses_got(r.r_type) && self.got_relax(fi, si, r).is_none() {
                     let (_, slots) = img.got.as_ref().expect("有 GOT 重定位就有 .got");
                     got_base + slots[&self.got_key(fi, r)] as u64 * word as u64
                 } else {
                     0
                 };
                 let at = out_at(r.offset).expect("已滤掉落在丢掉条目里的");
-                Ok(RelocValue { place: img.outs[o].addr + at, symbol, addend, got_slot, got: got_base, undefined_weak, hi: 0 })
+                Ok(RelocValue { place: img.outs[o].addr + at, symbol, addend, got_slot, got: got_sym, undefined_weak, hi: 0 })
             };
             let mut his: HashMap<u64, i64> = HashMap::new();
             for r in &rels {
@@ -990,19 +1077,40 @@ impl<'l> Session<'l> {
                     his.insert(v.place, h);
                 }
             }
+            if img.outs[o].nobits {
+                return Err(TargetError::new(format!("{}：重定位作用在不占文件字节的节 {} 上", f.name(), f.sections()[si].name)));
+            }
+            let mut items = Vec::with_capacity(rels.len());
             for r in &rels {
                 let mut v = value(r)?;
                 if a.is_lo_part(r.r_type) {
                     v.hi = *his.get(&v.symbol).ok_or_else(|| TargetError::new(format!("{}：{} 偏移 {:#x} 的低位重定位找不到配对的高位部分", f.name(), f.sections()[si].name, r.offset)))?;
                 }
-                if img.outs[o].nobits {
-                    return Err(TargetError::new(format!("{}：重定位作用在不占文件字节的节 {} 上", f.name(), f.sections()[si].name)));
+                let at = out_at(r.offset).expect("已滤掉落在丢掉条目里的") as usize;
+                let addend = r.addend.unwrap_or_else(|| a.implicit_addend(r.r_type, f.bytes(si), r.offset as usize));
+                items.push(Item { r_type: r.r_type, key: self.got_key(fi, r), relaxable: self.relax && self.relaxable_symbol(fi, r.sym), addend, v, at });
+            }
+            let err = |r: &Rel, e: String| {
+                let sym = f.symbols().get(r.sym as usize).map_or("", |s| s.name.as_str());
+                TargetError::new(format!("{}：{} 偏移 {:#x}（符号 `{sym}`）：{e}", f.name(), f.sections()[si].name, r.offset))
+            };
+            // AArch64 的 ADRP 松弛（同 lld，在套用时成对改写）
+            let adrp = (self.relax && a.machine() == EM_AARCH64).then(|| AdrpRelax::new(&items, &bufs[o]));
+            let mut i = 0;
+            while i < rels.len() {
+                let (r, it) = (&rels[i], &items[i]);
+                if let Some(x) = &adrp
+                    && x.try_pair(a, &items, i, &mut bufs[o]).map_err(|e| err(r, e))?
+                {
+                    i += 2;
+                    continue;
                 }
-                let at = out_at(r.offset).expect("已滤掉落在丢掉条目里的");
-                a.apply(r.r_type, &v, &mut bufs[o], at as usize).map_err(|e| {
-                    let sym = f.symbols().get(r.sym as usize).map_or("", |s| s.name.as_str());
-                    TargetError::new(format!("{}：{} 偏移 {:#x}（符号 `{sym}`）：{e}", f.name(), f.sections()[si].name, r.offset))
-                })?;
+                match self.got_relax(fi, si, r) {
+                    Some(k) => apply_got_relax(k, it.v.sa(), it.v.place, &mut bufs[o], it.at),
+                    None => a.apply(r.r_type, &it.v, &mut bufs[o], it.at),
+                }
+                .map_err(|e| err(r, e))?;
+                i += 1;
             }
         }
         Ok(bufs)
@@ -1014,7 +1122,8 @@ impl<'l> Session<'l> {
         let w = if c64 { 8 } else { 4 };
         let bufs = self.contents(img)?;
         let mut order: Vec<usize> = (0..img.outs.len()).collect();
-        order.sort_by_key(|&i| (img.outs[i].addr, i));
+        // 分配地址的节按地址（同地址的 0 字节节在前，同 lld 的输出次序），其余（`.riscv.attributes`）跟在后面
+        order.sort_by_key(|&i| (img.outs[i].flags & SHF_ALLOC == 0, img.outs[i].addr, img.outs[i].size != 0, i));
         let shndx_of: HashMap<usize, usize> = order.iter().enumerate().map(|(k, &i)| (i, k + 1)).collect();
 
         // 节内容
@@ -1067,8 +1176,7 @@ impl<'l> Session<'l> {
         for &i in &order {
             let s = &img.outs[i];
             let kind = if s.nobits { SHT_NOBITS } else { s.kind };
-            let flags = s.flags & (SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR);
-            shdrs.push(Shdr { flags, addr: s.addr, align: s.align, ..Shdr::new(add_name(&s.name), kind, s.offset, s.size) });
+            shdrs.push(Shdr { flags: s.flags, addr: s.addr, align: s.align, entsize: s.entsize.unwrap_or(0), ..Shdr::new(add_name(&s.name), kind, s.offset, s.size) });
         }
         let symtab_idx = shdrs.len() as u32;
         file.resize(file.len().next_multiple_of(w), 0);
@@ -1127,7 +1235,8 @@ impl<'l> Session<'l> {
                 le(&mut h, p.align, 4);
             }
         }
-        debug_assert_eq!(h.len() as u64, img.headers);
+        // 预留的可能更多（同 lld：删掉的 `PT_PHDR`、空 `PT_LOAD` 仍占位置），空着的填 0
+        debug_assert!(h.len() as u64 <= img.headers);
         file[..h.len()].copy_from_slice(&h);
         out.write_all(&file)?;
         Ok(())

@@ -636,7 +636,8 @@ mlirtarget 负责**输出**：通过 trait 和目标约束条件，把 IR 输出
 - 链接脚本（`Linker::script`，uno-ld `-T`；GNU ld / lld 的子集，自 riscvc 移植）：`ENTRY`、`SECTIONS` 里的输出节（地址、`ALIGN`、`(NOLOAD)`、
   `AT` 只算 `LOADADDR`）、输入描述（文件 / 节通配、`KEEP`、`*(COMMON)`）、`/DISCARD/`、`.` 与符号赋值（含复合赋值）、`PROVIDE`、
   `BYTE`–`QUAD`、`ADDR` / `SIZEOF` / `ALIGNOF` / `DEFINED` / `MAX` / `MIN`。孤儿节同 lld 的 `findOrphanPos` 插位；`PT_LOAD` 按地址顺序、
-  权限一变（或不占文件的节后又有占的、区域 / 装载区域不同、节有 `AT(…)`）另起一段，文件头不进段。`MEMORY`（属性、`> 区域`、`AT> 区域`、`ORIGIN` / `LENGTH`、`REGION_ALIAS`、放不下报错）与 `PHDRS`（`FILEHDR` / `PHDRS` / `AT` / `FLAGS`、`:段` 沿用）同 lld 的 `findMemoryRegion` / `assignOffsets` / `createPhdrs`，有它们时孤儿一律放在锚后面（lld 的 mustAfter）。`scripts/riscv32/run.sh` 的 `lds_` 变体与
+  分段同 lld 的 `createPhdrs`（`PT_PHDR`、带文件头的 `PT_LOAD`、权限一变 / relro 一串结束 / 区域或装载区域不同 / 节有 `AT(…)` 另起 `PT_LOAD`，再加 `PT_GNU_RELRO`、`PT_GNU_STACK`、`PT_NOTE`、`PT_RISCV_ATTRIBUTES`），
+  个数即 `SIZEOF_HEADERS`；定地址后同 `allocateHeaders`：第一个节下面那页放得下就把文件头与程序头放进第一个段，否则不进段、删 `PT_PHDR`，空 `PT_LOAD` 删掉（预留空间不变）。`MEMORY`（属性、`> 区域`、`AT> 区域`、`ORIGIN` / `LENGTH`、`REGION_ALIAS`、放不下报错）与 `PHDRS`（`FILEHDR` / `PHDRS` / `AT` / `FLAGS`、`:段` 沿用）同 lld 的 `findMemoryRegion` / `assignOffsets` / `createPhdrs`，有它们时孤儿一律放在锚后面（lld 的 mustAfter）。`scripts/riscv32/run.sh` 的 `lds_` 变体与
   ld.lld `--no-relax` 比对布局。
 - 符号解析同 lld：输入按给出的次序，静态库成员登记懒符号、被强引用就立刻载入（深度优先），文件先后 = 载入先后；GOT 槽按符号表次序（全局在前、再各文件的局部）。
   脚本布局里 `.got` 是输出节里的一块（脚本给了 `.got` 就放那里，否则按 relro 孤儿插位），relro 的一串结束处另起 `PT_LOAD`；没有 `.sdata` 时
@@ -644,7 +645,16 @@ mlirtarget 负责**输出**：通过 trait 和目标约束条件，把 IR 输出
 - 链接松弛（`Linker::relax`，uno-ld `--relax` / `--no-relax`，缺省开；`link/linker/relax.rs`，同 lld 的 relaxOnce / finalizeRelax）：RISC-V 的
   `R_RISCV_ALIGN`（关了也做）、`CALL` → `c.j` / `c.jal` / `jal`、`HI20` / `LO12` → 相对 x0；定地址与松弛交替到不变（30 轮上限），节里的符号按删掉的字节前移。
   不做相对 gp 的松弛（lld 缺省也不做）与 TLS 松弛。验证：rv32 / rv64 × C 开关 × 松弛开关的手写用例，以及 musl 的 riscv64 `main`（crt1 + libc.a）
-  按脚本链接，与 ld.lld 的所有分配地址的节逐字节相同、程序头相同；link-check.sh 四架构仍全过。x86 GOTPCRELX、aarch64 ADRP 松弛未做。
+  按脚本链接，与 ld.lld 的所有分配地址的节逐字节相同、程序头相同；link-check.sh 四架构仍全过。
+- x86-64 GOT 松弛（jw238-e7，`linker/got_relax.rs`，同 lld 的 `adjustGotPcExpr` / `relaxGot`）：`(REX_)GOTPCRELX`、addend −4、符号本模块定义且非绝对 / TLS / ifunc 时，
+  `mov` → `lea`、`call` / `jmp *` → 直接调用，带 REX 的 `test` / 算术改立即数；松弛掉的不占 GOT 槽。aarch64 ADRP 松弛（`linker/adrp_relax.rs`，同 `AArch64Relaxer`）：
+  `adrp + ldr :got:` → `adrp + add`，`adrp + add` → `nop + adr`，套用时做、不改布局。
+- 同 lld 的细节（e7 逐项比对时补）：`.got` 开头保留槽按架构（RISC-V 1、其余 0）、x86 的 `_GLOBAL_OFFSET_TABLE_` 在 `.got.plt`（3 个头槽）；可执行节空隙填陷阱指令（x86 `0xcc`）；
+  输出节标志取各输入节的按位或、`sh_entsize` 相同才保留；`.note.gnu.property` 不照搬（lld 在全部输入都带同一特性时另合成，这里未合成）；`.riscv.attributes` 合并
+  （`linker/riscv_attrs.rs`，同 `mergeAttributesSection`，不推导隐含扩展）；每个文件先登记定义再处理引用（修掉 i386 musl 因 COMDAT 里的 `__x86.get_pc_thunk.*` 多拉 100 多个成员）。
+- 比对工具 `scripts/link-cmp.py`：同一组参数分别交给 ld.lld 与 uno-ld，比入口、程序头、分配地址的节（类型、标志、地址、大小、对齐、entsize、偏移、内容）。
+  四架构的 musl `main` × 三个脚本（含 `SIZEOF_HEADERS`、只读节在前）× 开 / 关松弛全部相同；riscv64 不丢调试节时 `PT_RISCV_ATTRIBUTES` 的偏移不同（调试节没带进产物，见 12.4 DWARF）。
+  缺省布局（不给脚本）不对齐 lld 的布局。
 - `LinkArch`：页大小、缺省装载地址、哪些重定位用 GOT、REL 的隐式 addend、配对的高 / 低位部分（RISC-V `pcrel_hi20` / `pcrel_lo12`），以及
   `apply`（算值、查范围、填进指令 / 数据）。已覆盖 musl 静态链接用到的全部类型（aarch64 含 GOT 与 MOVW，x86-64 含 GOTPCREL，
   i386 含 GOTOFF / GOTPC / GOT32X，RISC-V 含 CALL / BRANCH / RVC / ADD / SUB / SET）。
@@ -1028,8 +1038,9 @@ moremath（`crates/moremath`，0.2.4）：bf16 / f16 / tf32 / u1 / u4 / i4 等�
 - 链接器（8.3）只输出静态 `ET_EXEC`：
   - 没有 PIE（`ET_DYN` 可执行文件）、动态链接（`PT_INTERP`、`.dynamic`、PLT / GOT 的动态重定位）、共享库（`-shared` 输出与读入 `.so`）。
   - 没有 TLS（`PT_TLS`、`.tdata` / `.tbss`、各架构的 TLS 重定位与 TLS 松弛）。
-  - 链接松弛：RISC-V 已做（jw238-2a，见 8.3，与 ld.lld 默认开松弛的产物逐字节相同）；x86 GOTPCRELX、aarch64 的 ADRP 松弛未做。
-  - ~~链接脚本不支持 `MEMORY`、`PHDRS`~~：已做（jw238-2a），riscv64 上 MEMORY（ROM/RAM + `AT>`）、PHDRS（FILEHDR）、MEMORY 下的孤儿三种脚本与 ld.lld `--no-relax` 的节与程序头逐项相同；仍差 `SIZEOF_HEADERS`、没有 PHDRS 时文件头不进段（lld 在第一个节下面的页里有空时放进去）。
+  - ~~链接松弛~~：RISC-V（jw238-2a）、x86-64 GOTPCRELX 与 aarch64 ADRP（jw238-e7）已做，见 8.3；`scripts/link-cmp.py` 四架构与 ld.lld 逐项相同。
+  - ~~链接脚本不支持 `MEMORY`、`PHDRS`、`SIZEOF_HEADERS`~~：已做（2a；`SIZEOF_HEADERS` 与无 PHDRS 时文件头进段 e7），见 8.3。
+  - 不带非分配节：`.comment`、`.debug_*` 都丢掉（与 ld.lld 比时脚本里 `/DISCARD/` 掉才逐项相同），归 DWARF 一步。
 
 ### 12.5 O0 寄存器分配
 
@@ -1097,7 +1108,7 @@ run-riscv.sh / run-aarch64.sh 各 10/10、parity 四种配置各 175/178、riscv
 | 12.13 verify（op 校验器，`*-invalid.mlir`） | jw238-1f | 12.1 之后 |
 | 12.2 fixture 通过率（按卡住文件数补 pass / op；unotest 同步补用例） | jw238-1f | 12.13 之后，接 b4 |
 | ~~编译告警：mlirformat llvm intrinsic op 结构体非驼峰（24 个，`masked_gather` 等）、mlirpass `vector_to_llvm.rs` `CreateMask` 未读字段~~ | jw238-1f | 已完成（2026-12-11）：改名 `MaskedGatherOp`、`VectorReduceFAddOp`、`VScaleOp` 等 |
-| 12.4 链接：x86 GOTPCRELX / aarch64 ADRP 松弛、`SIZEOF_HEADERS` → TLS → PIE / 动态链接 / 共享库 → DWARF → Mach-O / COFF | jw238-e7 | 接 2a |
+| 12.4 链接：x86 GOTPCRELX / aarch64 ADRP 松弛、`SIZEOF_HEADERS` → TLS → PIE / 动态链接 / 共享库 → DWARF → Mach-O / COFF | jw238-e7 | 接 2a；第一步（松弛、`SIZEOF_HEADERS`、文件头进段、逐项对齐 lld）完成，见 8.3；下一步 TLS |
 | 12.6 JIT：uno-runner（mlir-runner 对应工具与 runtime 函数）、阶段 0–1 收尾；阶段 2 动手前第 3 节冲突要先问统筹（统筹问用户） | jw238-e7 | 与 12.4 穿插 |
 | 12.14 `.ll` → EmitC → SPIR-V 输出 | jw238-e7 | 12.4 TLS 之后 |
 | 12.15 llvm-mc 覆盖率刷新 | jw238-e7 | 最后 |

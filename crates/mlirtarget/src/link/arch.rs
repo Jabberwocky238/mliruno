@@ -13,7 +13,7 @@ pub struct RelocValue {
     pub addend: i64,
     /// 符号的 GOT 槽地址（只在 [`LinkArch::uses_got`] 的重定位上有）
     pub got_slot: u64,
-    /// GOT 的起点（`_GLOBAL_OFFSET_TABLE_`）
+    /// `_GLOBAL_OFFSET_TABLE_`（x86 为 `.got.plt` 的起点，其余为 `.got` 的起点）
     pub got: u64,
     /// 符号是未定义的弱符号
     pub undefined_weak: bool,
@@ -45,6 +45,23 @@ pub trait LinkArch: ElfArch {
     }
     /// 这种重定位要符号的 GOT 槽
     fn uses_got(&self, r_type: u32) -> bool;
+    /// 这种重定位相对 `_GLOBAL_OFFSET_TABLE_`（要有它所在的节；lld 的 `hasGotPltOffRel` / `hasGotOffRel`）
+    fn uses_got_base(&self, r_type: u32) -> bool {
+        let _ = r_type;
+        false
+    }
+    /// `.got` 开头保留的槽数（lld 的 `gotHeaderEntriesNum`）
+    fn got_header(&self) -> u64 {
+        0
+    }
+    /// `_GLOBAL_OFFSET_TABLE_` 在 `.got.plt` 开头（lld 的 `gotBaseSymInGotPlt`，x86），否则在 `.got` 开头
+    fn got_base_in_got_plt(&self) -> bool {
+        false
+    }
+    /// 链接器在可执行节的空隙里填的字节（lld 的 `trapInstr`）
+    fn trap_fill(&self) -> u8 {
+        0
+    }
     /// 这种重定位是"配对的高位部分"：返回它的值，供引用它的低位部分使用（RISC-V `pcrel_hi20` / `got_hi20`）
     fn hi_value(&self, r_type: u32, v: &RelocValue) -> Option<i64> {
         let _ = (r_type, v);
