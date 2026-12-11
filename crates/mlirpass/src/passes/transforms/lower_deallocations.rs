@@ -45,7 +45,7 @@ impl Pass for LowerDeallocations {
         let fail = |m: &str| PassError::new(self.name(), String::from(m));
         let module = ssa.op(root).name() == "builtin.module";
         if !module && !ssa.op(root).is::<func::FuncOp>() {
-            return Err(fail("root operation must be a builtin.module or a function"));
+            return Err(fail("root operation must be a builtin.module or a function").at(root));
         }
         let deallocs: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).is::<bufferization::DeallocOp>()).collect();
         let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);

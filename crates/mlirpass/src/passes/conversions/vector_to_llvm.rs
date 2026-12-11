@@ -61,7 +61,7 @@ impl VectorToLlvm {
     pub fn new(types: LlvmTypes, opts: VectorToLlvmOptions) -> Self {
         let mut rules = RuleTable::new();
         let t = types;
-        rules.add(Reduction(t, opts.reassociate_fp_reductions)).add(CreateMask(t, opts.force_32bit_vector_indices));
+        rules.add(Reduction(t, opts.reassociate_fp_reductions)).add(CreateMask { force_32bit: opts.force_32bit_vector_indices });
         rules.add(Load(t, opts)).add(MaskedLoad(t, opts)).add(Store(t, opts)).add(MaskedStore(t, opts));
         rules.add(Gather(t, opts)).add(Scatter(t, opts));
         rules.add(BitCast(t)).add(Shuffle(t)).add(Extract(t)).add(Fma(t)).add(Insert(t)).add(TypeCast(t)).add(VScale(t));
@@ -637,7 +637,7 @@ impl<'a> Rule<'a> for ScalableInsert {
             Attribute::Int { lit, .. } => int_attr(lit.parse().unwrap_or(0), 64),
             a => a.clone(),
         };
-        Cast::replace_with(rw, op, &llvm::vector_insert { dstvec, srcvec, pos, res, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::VectorInsertOp { dstvec, srcvec, pos, res, ..Default::default() })
     }
 }
 
@@ -650,7 +650,7 @@ impl<'a> Rule<'a> for ScalableExtract {
             Attribute::Int { lit, .. } => int_attr(lit.parse().unwrap_or(0), 64),
             a => a.clone(),
         };
-        Cast::replace_with(rw, op, &llvm::vector_extract { srcvec, pos, res: self.0.convert(&r.result), ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::VectorExtractOp { srcvec, pos, res: self.0.convert(&r.result), ..Default::default() })
     }
 }
 
@@ -658,7 +658,7 @@ struct VScale(LlvmTypes);
 impl<'a> Rule<'a> for VScale {
     type Root = vector::VectorScaleOp;
     fn rewrite(&self, r: &vector::VectorScaleOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        Cast::replace_with(rw, op, &llvm::vscale { res: self.0.convert(&r.res), ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::VScaleOp { res: self.0.convert(&r.res), ..Default::default() })
     }
 }
 
@@ -735,7 +735,7 @@ impl<'a> Rule<'a> for Interleave {
         let vec2 = Cast::operand(rw, &self.0, r.rhs, op);
         let res = self.0.convert(&r.result);
         if scalable {
-            return Cast::replace_with(rw, op, &llvm::vector_interleave2 { vec1, vec2, res, ..Default::default() });
+            return Cast::replace_with(rw, op, &llvm::VectorInterleave2Op { vec1, vec2, res, ..Default::default() });
         }
         let n = dims[0];
         let mask: Vec<Str<'static>> = (0..n / 2).flat_map(|i| [i, n / 2 + i]).map(|m| Str::from(alloc::format!("{m}"))).collect();
@@ -758,7 +758,7 @@ impl<'a> Rule<'a> for Deinterleave {
         let res = t.convert(&r.res1);
         if scalable {
             let Some(packed) = t.packed(&[res.clone(), t.convert(&r.res2)]) else { return false };
-            let i = Cast::make(rw, op, &llvm::vector_deinterleave2 { vec: source, res: packed, ..Default::default() });
+            let i = Cast::make(rw, op, &llvm::VectorDeinterleave2Op { vec: source, res: packed, ..Default::default() });
             let even = Cast::make(rw, op, &llvm::ExtractValueOp { container: i, position: positions(&[0]), res: res.clone(), ..Default::default() });
             let odd = Cast::make(rw, op, &llvm::ExtractValueOp { container: i, position: positions(&[1]), res, ..Default::default() });
             Cast::replace(rw, op, &[even, odd]);
@@ -873,7 +873,10 @@ fn contiguous_strides(lay: &Layout) -> Option<Vec<Option<i64>>> {
     Some(lay.strides.clone())
 }
 
-struct CreateMask(LlvmTypes, bool);
+/// 可伸缩一维 `vector.create_mask` → `step_vector` 与上界比较；`force_32bit` 时下标用 i32
+struct CreateMask {
+    force_32bit: bool,
+}
 impl<'a> Rule<'a> for CreateMask {
     type Root = vector::CreateMaskOp;
     fn rewrite(&self, r: &vector::CreateMaskOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
@@ -882,14 +885,14 @@ impl<'a> Rule<'a> for CreateMask {
         if dims.len() != 1 || !scalable || r.mask_dim_sizes.len() != 1 {
             return false;
         }
-        let bits = if self.1 { 32 } else { 64 };
+        let bits = if self.force_32bit { 32 } else { 64 };
         let idx_ty = Type::int(bits);
         let vty = mlirformat::Cursor::fixed_type(&alloc::format!("vector<[{}]x{idx_ty}>", dims[0]));
         let indices = Cast::make(rw, op, &llvm::StepVectorOp { res: vty.clone(), ..Default::default() });
         // 同 MLIR：这条规则没有类型转换器，适配器给的是原值（`index`）
         let mut bound = r.mask_dim_sizes[0];
         let bound_ty = rw.ssa().value(bound).ty().clone().into_static();
-        if self.1 {
+        if self.force_32bit {
             let max = Cast::make(rw, op, &arith::Constant { value: Attribute::Int { lit: Str::from("2147483647"), ty: Some(Type::Index) }, result: Type::Index, ..Default::default() });
             bound = Cast::make(rw, op, &arith::MinSI { lhs: bound, rhs: max, result: bound_ty.clone(), ..Default::default() });
         }
@@ -1021,7 +1024,7 @@ impl<'a> Rule<'a> for Gather {
         let pass = Cast::operand(rw, t, r.pass_thru, op);
         let p = strided_ptr(rw, t, &lay, base, &offs, 0, op);
         let Some(ptrs) = indexed_ptrs(rw, &lay, p, indices, &r.result, op) else { return false };
-        Cast::replace_with(rw, op, &llvm::masked_gather { ptrs, mask, pass_thru: alloc::vec![pass], alignment: int_attr(align as i64, 32), res: t.convert(&r.result), ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::MaskedGatherOp { ptrs, mask, pass_thru: alloc::vec![pass], alignment: int_attr(align as i64, 32), res: t.convert(&r.result), ..Default::default() })
     }
 }
 
@@ -1044,7 +1047,7 @@ impl<'a> Rule<'a> for Scatter {
         let value = Cast::operand(rw, t, r.value_to_store, op);
         let p = strided_ptr(rw, t, &lay, base, &offs, 0, op);
         let Some(ptrs) = indexed_ptrs(rw, &lay, p, indices, &vty, op) else { return false };
-        rw.create(&llvm::masked_scatter { value, ptrs, mask, alignment: int_attr(align as i64, 32), ..Default::default() }, op);
+        rw.create(&llvm::MaskedScatterOp { value, ptrs, mask, alignment: int_attr(align as i64, 32), ..Default::default() }, op);
         rw.replace(op, &[]);
         true
     }
@@ -1082,7 +1085,7 @@ impl<'a> Rule<'a> for ExpandLoad {
         let passthru = Cast::operand(rw, t, r.pass_thru, op);
         let p = strided_ptr(rw, t, &lay, base, &idx, 0, op);
         let align = explicit_align(&r.alignment).unwrap_or(1);
-        Cast::replace_with(rw, op, &llvm::masked_expandload { ptr: p, mask, passthru, arg_attrs: ptr_align_attrs(align, 0, 3), res: vty, ..Default::default() })
+        Cast::replace_with(rw, op, &llvm::MaskedExpandLoadOp { ptr: p, mask, passthru, arg_attrs: ptr_align_attrs(align, 0, 3), res: vty, ..Default::default() })
     }
 }
 
@@ -1099,7 +1102,7 @@ impl<'a> Rule<'a> for CompressStore {
         let value = Cast::operand(rw, t, r.value_to_store, op);
         let p = strided_ptr(rw, t, &lay, base, &idx, 0, op);
         let align = explicit_align(&r.alignment).unwrap_or(1);
-        rw.create(&llvm::masked_compressstore { value, ptr: p, mask, arg_attrs: ptr_align_attrs(align, 1, 3), ..Default::default() }, op);
+        rw.create(&llvm::MaskedCompressStoreOp { value, ptr: p, mask, arg_attrs: ptr_align_attrs(align, 1, 3), ..Default::default() }, op);
         rw.replace(op, &[]);
         true
     }
@@ -1236,39 +1239,39 @@ impl<'a> Rule<'a> for Reduction {
             let rt = res.clone();
             let out = match kind.as_str() {
                 "add" => {
-                    let red = Cast::make(rw, op, &llvm::vector_reduce_add { in_: v, res: rt.clone(), ..Default::default() });
+                    let red = Cast::make(rw, op, &llvm::VectorReduceAddOp { in_: v, res: rt.clone(), ..Default::default() });
                     arith(rw, red, &|rw, a, b| Cast::make(rw, op, &llvm::AddOp { lhs: a, rhs: b, res: rt.clone(), ..Default::default() }))
                 }
                 "mul" => {
-                    let red = Cast::make(rw, op, &llvm::vector_reduce_mul { in_: v, res: rt.clone(), ..Default::default() });
+                    let red = Cast::make(rw, op, &llvm::VectorReduceMulOp { in_: v, res: rt.clone(), ..Default::default() });
                     arith(rw, red, &|rw, a, b| Cast::make(rw, op, &llvm::MulOp { lhs: a, rhs: b, res: rt.clone(), ..Default::default() }))
                 }
                 "minui" => {
-                    let red = Cast::make(rw, op, &llvm::vector_reduce_umin { in_: v, res: rt.clone(), ..Default::default() });
+                    let red = Cast::make(rw, op, &llvm::VectorReduceUMinOp { in_: v, res: rt.clone(), ..Default::default() });
                     cmp(rw, red, P::Ule)
                 }
                 "minsi" => {
-                    let red = Cast::make(rw, op, &llvm::vector_reduce_smin { in_: v, res: rt.clone(), ..Default::default() });
+                    let red = Cast::make(rw, op, &llvm::VectorReduceSMinOp { in_: v, res: rt.clone(), ..Default::default() });
                     cmp(rw, red, P::Sle)
                 }
                 "maxui" => {
-                    let red = Cast::make(rw, op, &llvm::vector_reduce_umax { in_: v, res: rt.clone(), ..Default::default() });
+                    let red = Cast::make(rw, op, &llvm::VectorReduceUMaxOp { in_: v, res: rt.clone(), ..Default::default() });
                     cmp(rw, red, P::Uge)
                 }
                 "maxsi" => {
-                    let red = Cast::make(rw, op, &llvm::vector_reduce_smax { in_: v, res: rt.clone(), ..Default::default() });
+                    let red = Cast::make(rw, op, &llvm::VectorReduceSMaxOp { in_: v, res: rt.clone(), ..Default::default() });
                     cmp(rw, red, P::Sge)
                 }
                 "and" => {
-                    let red = Cast::make(rw, op, &llvm::vector_reduce_and { in_: v, res: rt.clone(), ..Default::default() });
+                    let red = Cast::make(rw, op, &llvm::VectorReduceAndOp { in_: v, res: rt.clone(), ..Default::default() });
                     arith(rw, red, &|rw, a, b| Cast::make(rw, op, &llvm::AndOp { lhs: a, rhs: b, res: rt.clone(), ..Default::default() }))
                 }
                 "or" => {
-                    let red = Cast::make(rw, op, &llvm::vector_reduce_or { in_: v, res: rt.clone(), ..Default::default() });
+                    let red = Cast::make(rw, op, &llvm::VectorReduceOrOp { in_: v, res: rt.clone(), ..Default::default() });
                     arith(rw, red, &|rw, a, b| Cast::make(rw, op, &llvm::OrOp { lhs: a, rhs: b, res: rt.clone(), ..Default::default() }))
                 }
                 "xor" => {
-                    let red = Cast::make(rw, op, &llvm::vector_reduce_xor { in_: v, res: rt.clone(), ..Default::default() });
+                    let red = Cast::make(rw, op, &llvm::VectorReduceXorOp { in_: v, res: rt.clone(), ..Default::default() });
                     arith(rw, red, &|rw, a, b| Cast::make(rw, op, &llvm::XOrOp { lhs: a, rhs: b, res: rt.clone(), ..Default::default() }))
                 }
                 _ => return false,
@@ -1283,26 +1286,26 @@ impl<'a> Rule<'a> for Reduction {
         let out = match kind.as_str() {
             "add" => {
                 let start = acc.unwrap_or_else(|| neutral(rw, &res, Neutral::Zero, op));
-                Cast::make(rw, op, &llvm::vector_reduce_fadd { start_value: start, input: v, fastmath_flags: fm, res: res.clone(), ..Default::default() })
+                Cast::make(rw, op, &llvm::VectorReduceFAddOp { start_value: start, input: v, fastmath_flags: fm, res: res.clone(), ..Default::default() })
             }
             "mul" => {
                 let start = acc.unwrap_or_else(|| neutral(rw, &res, Neutral::FpOne, op));
-                Cast::make(rw, op, &llvm::vector_reduce_fmul { start_value: start, input: v, fastmath_flags: fm, res: res.clone(), ..Default::default() })
+                Cast::make(rw, op, &llvm::VectorReduceFMulOp { start_value: start, input: v, fastmath_flags: fm, res: res.clone(), ..Default::default() })
             }
             "minimumf" => {
-                let red = Cast::make(rw, op, &llvm::vector_reduce_fminimum { in_: v, fastmath_flags: fm, res: res.clone(), ..Default::default() });
+                let red = Cast::make(rw, op, &llvm::VectorReduceFMinimumOp { in_: v, fastmath_flags: fm, res: res.clone(), ..Default::default() });
                 fp_cmp_acc(rw, &kind, red, acc, &res, op)
             }
             "maximumf" => {
-                let red = Cast::make(rw, op, &llvm::vector_reduce_fmaximum { in_: v, fastmath_flags: fm, res: res.clone(), ..Default::default() });
+                let red = Cast::make(rw, op, &llvm::VectorReduceFMaximumOp { in_: v, fastmath_flags: fm, res: res.clone(), ..Default::default() });
                 fp_cmp_acc(rw, &kind, red, acc, &res, op)
             }
             "minnumf" => {
-                let red = Cast::make(rw, op, &llvm::vector_reduce_fmin { in_: v, fastmath_flags: fm, res: res.clone(), ..Default::default() });
+                let red = Cast::make(rw, op, &llvm::VectorReduceFMinOp { in_: v, fastmath_flags: fm, res: res.clone(), ..Default::default() });
                 fp_cmp_acc(rw, &kind, red, acc, &res, op)
             }
             "maxnumf" => {
-                let red = Cast::make(rw, op, &llvm::vector_reduce_fmax { in_: v, fastmath_flags: fm, res: res.clone(), ..Default::default() });
+                let red = Cast::make(rw, op, &llvm::VectorReduceFMaxOp { in_: v, fastmath_flags: fm, res: res.clone(), ..Default::default() });
                 fp_cmp_acc(rw, &kind, red, acc, &res, op)
             }
             _ => return false,
@@ -1357,9 +1360,9 @@ impl<'a> Rule<'a> for MaskedReduction {
                 let n = Cast::make(rw, op, &llvm::ConstantOp { value, res: vty.clone(), ..Default::default() });
                 let sel = Cast::make(rw, op, &llvm::SelectOp { condition: mask, true_value: v, false_value: n, res: vty.clone(), ..Default::default() });
                 let red_v = if kind == "maximumf" {
-                    Cast::make(rw, op, &llvm::vector_reduce_fmaximum { in_: sel, fastmath_flags: fm, res: res.clone(), ..Default::default() })
+                    Cast::make(rw, op, &llvm::VectorReduceFMaximumOp { in_: sel, fastmath_flags: fm, res: res.clone(), ..Default::default() })
                 } else {
-                    Cast::make(rw, op, &llvm::vector_reduce_fminimum { in_: sel, fastmath_flags: fm, res: res.clone(), ..Default::default() })
+                    Cast::make(rw, op, &llvm::VectorReduceFMinimumOp { in_: sel, fastmath_flags: fm, res: res.clone(), ..Default::default() })
                 };
                 fp_cmp_acc(rw, &kind, red_v, acc, &res, op)
             }

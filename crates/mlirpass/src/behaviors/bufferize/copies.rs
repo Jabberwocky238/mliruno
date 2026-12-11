@@ -1,6 +1,6 @@
 //! 给不原地的张量操作数插入拷贝（上游 `insertTensorCopies` 与 `resolveTensorOpOperandConflicts`）。
 
-use alloc::string::String;
+use crate::BufferizeError;
 use alloc::vec::Vec;
 
 use mlircontext::{OpId, ShapedType, TensorType, ValueId};
@@ -19,7 +19,7 @@ impl<'b, 'r, 's, 'a> TensorCopies<'b, 'r, 's, 'a> {
     }
 
     /// 不原地的操作数换成新分配（必要时拷贝）的张量；只别名一个结果、本身不写的，改为拷贝那个结果
-    pub(super) fn resolve(&mut self, op: OpId) -> Result<(), String> {
+    pub(super) fn resolve(&mut self, op: OpId) -> Result<(), BufferizeError> {
         let mut operands: Vec<(usize, bool)> = Vec::new();
         let mut values: Vec<(ValueId, bool)> = Vec::new();
         {
@@ -32,7 +32,7 @@ impl<'b, 'r, 's, 'a> TensorCopies<'b, 'r, 's, 'a> {
                     continue;
                 }
                 if !t.has_rank() {
-                    return Err(String::from("copying of unranked tensors is not implemented"));
+                    return Err(BufferizeError::from("copying of unranked tensors is not implemented"));
                 }
                 let aliases = a.aliases(op, i);
                 let single = match aliases[..] {
@@ -53,7 +53,7 @@ impl<'b, 'r, 's, 'a> TensorCopies<'b, 'r, 's, 'a> {
             self.b.rw().set_operand(op, i, new);
         }
         for (v, copy) in values {
-            let Some(next) = self.b.ssa().op(op).next() else { return Err(String::from("op 后面没有 op")) };
+            let Some(next) = self.b.ssa().op(op).next() else { return Err(BufferizeError::from("op 后面没有 op")) };
             let new = self.b.allocate_tensor(v, copy, next)?;
             let made = self.b.ssa().value(new).defining_op();
             let uses = self.b.ssa().value(v).uses().to_vec();

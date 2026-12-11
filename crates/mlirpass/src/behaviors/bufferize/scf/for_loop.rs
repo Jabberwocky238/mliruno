@@ -1,7 +1,7 @@
 //! `scf.for` 的可缓冲化。
 
+use crate::BufferizeError;
 use alloc::format;
-use alloc::string::String;
 use alloc::vec::Vec;
 
 use mlircontext::{OpId, Type, ValueId};
@@ -52,10 +52,10 @@ impl ForLoop<'_> {
     }
 
     /// 迭代参数的缓冲区类型：按初值与 yield 的值
-    fn iter_arg_type(&self, a: &BufferAnalysis<'_, '_>, j: usize, stack: &mut Vec<ValueId>) -> Result<Type<'static>, String> {
+    fn iter_arg_type(&self, a: &BufferAnalysis<'_, '_>, j: usize, stack: &mut Vec<ValueId>) -> Result<Type<'static>, BufferizeError> {
         let ssa = a.ssa();
-        let arg = self.iter_arg(ssa, j).ok_or_else(|| String::from("'scf.for' 没有迭代参数"))?;
-        let yielded = self.yielded(ssa, j).ok_or_else(|| String::from("'scf.for' 没有 yield"))?;
+        let arg = self.iter_arg(ssa, j).ok_or_else(|| BufferizeError::from("'scf.for' 没有迭代参数"))?;
+        let yielded = self.yielded(ssa, j).ok_or_else(|| BufferizeError::from("'scf.for' 没有 yield"))?;
         LoopArg { arg, init: self.f.init_args[j], yielded }.buffer_type(a, stack)
     }
 
@@ -100,34 +100,34 @@ impl<'a> Bufferize<'a> for scf::For {
     }
 
     /// 结果取对应迭代参数的类型；迭代参数按初值与 yield 的值求
-    fn buffer_type(&self, a: &BufferAnalysis<'_, 'a>, _: OpId, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Type<'static>, String> {
+    fn buffer_type(&self, a: &BufferAnalysis<'_, 'a>, _: OpId, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Type<'static>, BufferizeError> {
         let l = ForLoop { f: self };
         match a.ssa().value(v).def() {
             Def::Result(_, j) => {
-                let arg = l.iter_arg(a.ssa(), j as usize).ok_or_else(|| String::from("'scf.for' 没有迭代参数"))?;
+                let arg = l.iter_arg(a.ssa(), j as usize).ok_or_else(|| BufferizeError::from("'scf.for' 没有迭代参数"))?;
                 a.buffer_type_in(arg, stack)
             }
             Def::Arg(_, k) if k > 0 => l.iter_arg_type(a, k as usize - 1, stack),
-            _ => Err(String::from("'scf.for' 的归纳变量不是张量")),
+            _ => Err(BufferizeError::from("'scf.for' 的归纳变量不是张量")),
         }
     }
 
     /// 各张量结果必须与初值等价，否则循环每次要返回新分配（上游 `verifyAnalysis`）
-    fn verify_analysis(&self, a: &BufferAnalysis<'_, 'a>, op: OpId) -> Result<(), String> {
+    fn verify_analysis(&self, a: &BufferAnalysis<'_, 'a>, op: OpId) -> Result<(), BufferizeError> {
         if a.options().allow_return_allocs_from_loops {
             return Ok(());
         }
         let l = ForLoop { f: self };
         for (j, &r) in a.ssa().op(op).results().iter().enumerate() {
             if BufferAnalysis::is_tensor(a.ssa().value(r).ty()) && l.relation(a, j) != Relation::Equivalent {
-                return Err(format!("Yield operand #{j} is not equivalent to the corresponding iter bbArg"));
+                return Err(BufferizeError::from(format!("Yield operand #{j} is not equivalent to the corresponding iter bbArg")));
             }
         }
         Ok(())
     }
 
     /// 先默认插拷贝；再在 yield 的张量与循环外的值（对应迭代参数除外）可能别名时，改 yield 一份新分配的拷贝
-    fn resolve_conflicts(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), String> {
+    fn resolve_conflicts(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
         TensorCopies::new(b).resolve(op)?;
         if b.options().copy_before_write {
             return Ok(());
@@ -152,7 +152,7 @@ impl<'a> Bufferize<'a> for scf::For {
     }
 
     /// 初值换成缓冲区（按结果的缓冲区类型转换），建在缓冲区上迭代的新循环，循环体挪过去，迭代参数用 `to_tensor` 包回
-    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), String> {
+    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
         let results = b.ssa().op(op).results().to_vec();
         let mut init_args = Vec::with_capacity(self.init_args.len());
         let mut types = Vec::with_capacity(results.len());
@@ -170,7 +170,7 @@ impl<'a> Bufferize<'a> for scf::For {
         let new = b.rw().create(&scf::For { init_args, results: types.clone(), region: Default::default(), ..self.clone() }, op);
         let dst = b.ssa().op(new).region(0);
         b.rw().inline_region(self.region, dst);
-        let Some(&body) = b.ssa().region(dst).blocks().first() else { return Err(String::from("'scf.for' 没有循环体")) };
+        let Some(&body) = b.ssa().region(dst).blocks().first() else { return Err(BufferizeError::from("'scf.for' 没有循环体")) };
         let args = b.ssa().block(body).args().to_vec();
         let mut at = At::Start(body);
         for (j, ty) in types.into_iter().enumerate() {

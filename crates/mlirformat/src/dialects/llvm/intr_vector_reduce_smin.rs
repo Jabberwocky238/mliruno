@@ -5,7 +5,7 @@ use super::*;
     generic_only,
     traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, SameOperandsAndResultElementType)
 )]
-pub struct vector_reduce_smin {
+pub struct VectorReduceSMinOp {
     #[name = "in"]
     pub in_: ValueId,
     pub res: Type<'static>,

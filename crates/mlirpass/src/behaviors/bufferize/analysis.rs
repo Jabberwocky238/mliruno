@@ -2,8 +2,8 @@
 //!
 //! 带着原地分析的结果（[`OneShotState`]）时按分析结果答；不带时（`copy-before-write`）凡是写的操作数都不原地。
 
+use crate::BufferizeError;
 use alloc::boxed::Box;
-use alloc::string::String;
 use alloc::vec::Vec;
 
 use mlircontext::{Attribute, Dim, OpId, Shaped, ShapedKind, StridedLayout, TensorType, Type, ValueId};
@@ -414,21 +414,21 @@ impl<'r, 'a> BufferAnalysis<'r, 'a> {
     }
 
     /// 张量 `v` 缓冲化后的类型（上游 `getBufferType`）
-    pub fn buffer_type(&self, v: ValueId) -> Result<Type<'static>, String> {
+    pub fn buffer_type(&self, v: ValueId) -> Result<Type<'static>, BufferizeError> {
         self.buffer_type_in(v, &mut Vec::new())
     }
 
     /// 同 [`Self::buffer_type`]；`stack` 是正在求的值
-    pub fn buffer_type_in(&self, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Type<'static>, String> {
+    pub fn buffer_type_in(&self, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Type<'static>, BufferizeError> {
         stack.push(v);
         let op = self.owner(v);
         let out = match op.and_then(|o| Some((o, self.handler(o)?))) {
-            Some((op, h)) => h.buffer_type(self, op, v, stack),
+            Some((op, h)) => h.buffer_type(self, op, v, stack).map_err(|e| e.at(op)),
             None => {
                 let ty = self.ssa.value(v).ty();
                 match self.default_memory_space(ty) {
                     Some(space) => Ok(self.unknown_type(ty, space)),
-                    None => Err(String::from("could not infer memory space")),
+                    None => Err(BufferizeError::from("could not infer memory space")),
                 }
             }
         };
@@ -437,7 +437,7 @@ impl<'r, 'a> BufferAnalysis<'r, 'a> {
     }
 
     /// 上游 `defaultGetBufferType`：块参数按不知道布局处理；与某操作数等价的结果取该操作数的缓冲区类型
-    pub fn default_buffer_type(&self, op: OpId, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Type<'static>, String> {
+    pub fn default_buffer_type(&self, op: OpId, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Type<'static>, BufferizeError> {
         let ty = self.ssa.value(v).ty();
         if let Def::Arg(..) = self.ssa.value(v).def() {
             return Ok(self.unknown_type(ty, None));
@@ -450,7 +450,7 @@ impl<'r, 'a> BufferAnalysis<'r, 'a> {
         let _ = op;
         match self.default_memory_space(ty) {
             Some(space) => Ok(self.unknown_type(ty, space)),
-            None => Err(String::from("could not infer memory space")),
+            None => Err(BufferizeError::from("could not infer memory space")),
         }
     }
 

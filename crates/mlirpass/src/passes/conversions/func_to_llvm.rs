@@ -68,7 +68,7 @@ impl Pass for FuncToLlvm {
         let me = Self { types: self.types.llvm_data_layout(ssa, op), ..*self };
         let this = &me;
         if ssa.op(op).get::<func::FuncOp>().is_some() {
-            return Err(PassError::new(this.name(), "须跑在模块上（要把 func.func 换成 llvm.func）"));
+            return Err(PassError::new(this.name(), "须跑在模块上（要把 func.func 换成 llvm.func）").at(op));
         }
         let name = this.name();
         // 调用处要知道被调函数是否 bare-ptr：先记下模块里带 `llvm.bareptr` 的函数（任务里只看得到自己的函数）
@@ -185,7 +185,7 @@ impl FuncToLlvm {
         if let Some(f) = b.ssa.op(root).get::<func::FuncOp>()
             && !self.unconvertible(&f)
         {
-            self.entry(pass, &mut b, &f)?;
+            self.entry(pass, &mut b, &f).map_err(|e| e.or_at(root))?;
         }
         for o in ops {
             if !b.ssa.op(o).exists() {
@@ -198,9 +198,9 @@ impl FuncToLlvm {
                     continue;
                 }
                 if !skip.contains(&o) {
-                    self.entry(pass, &mut b, &f)?;
+                    self.entry(pass, &mut b, &f).map_err(|e| e.or_at(o))?;
                 }
-                self.header(pass, &mut b, o, &f)?;
+                self.header(pass, &mut b, o, &f).map_err(|e| e.or_at(o))?;
             } else if let Some(r) = b.ssa.op(o).get::<func::Return>() {
                 let bare = self.bare_ptr || self.enclosing_bare(b.ssa, o);
                 if bare && !r.operands.iter().all(|&v| bare_ok(&self.types, &b.ty(v))) {
@@ -211,7 +211,7 @@ impl FuncToLlvm {
                     let ty = b.ty(v);
                     if self.types.is_unranked_memref(&ty) {
                         if bare {
-                            return Err(PassError::new(pass, "bare-ptr 调用约定不支持无秩 memref"));
+                            return Err(PassError::new(pass, "bare-ptr 调用约定不支持无秩 memref").at(o));
                         }
                         let space = self.types.memref_space(&ty).unwrap_or(0);
                         let u = self.arg(&mut b, v, at);
@@ -720,7 +720,7 @@ impl FuncToLlvm {
             let ty = b.ty(v);
             if t.is_unranked_memref(&ty) {
                 if bare {
-                    return Err(PassError::new(pass, "bare-ptr 调用约定不支持无秩 memref"));
+                    return Err(PassError::new(pass, "bare-ptr 调用约定不支持无秩 memref").at(op));
                 }
                 let u = self.arg(b, v, at);
                 callee_operands.push(b.value(&llvm::ExtractValueOp { container: u, position: positions(&[0]), res: t.index(), ..Default::default() }, at));
@@ -742,7 +742,7 @@ impl FuncToLlvm {
         }
         let olds = b.ssa.op(op).results().to_vec();
         let old_tys: Vec<Type<'static>> = olds.iter().map(|&v| b.ty(v)).collect();
-        let res_tys: Vec<Type<'static>> = old_tys.iter().map(|ty| self.result_type(pass, ty, bare)).collect::<Result<_, _>>()?;
+        let res_tys: Vec<Type<'static>> = old_tys.iter().map(|ty| self.result_type(pass, ty, bare)).collect::<Result<_, _>>().map_err(|e: PassError| e.at(op))?;
         let packed = t.packed(&res_tys);
         let c = b.op(
             &llvm::CallOp {

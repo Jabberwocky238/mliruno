@@ -49,7 +49,7 @@ impl Pass for BufferResultsToOutParams {
 
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
         let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
-        OutParams { pass: self, rw: &mut rw, sizes: BTreeMap::new() }.run(op).map_err(|m| PassError::new(self.name(), m))
+        OutParams { pass: self, rw: &mut rw, sizes: BTreeMap::new() }.run(op).map_err(|(o, m)| PassError::new(self.name(), m).at(o))
     }
 }
 
@@ -91,7 +91,8 @@ impl<'a> OutParams<'_, '_, '_, 'a> {
         op.is::<memref::AllocOp>() || op.is::<memref::AllocaOp>() || op.is::<memref::ReallocOp>()
     }
 
-    fn run(&mut self, module: OpId) -> Result<(), String> {
+    /// 失败时为（出错的 op，原因）
+    fn run(&mut self, module: OpId) -> Result<(), (OpId, String)> {
         let ssa = self.ssa();
         let mut funcs: Vec<OpId> = Vec::new();
         for &r in ssa.op(module).regions() {
@@ -103,7 +104,7 @@ impl<'a> OutParams<'_, '_, '_, 'a> {
         let mut changed = Vec::new();
         for &f in &funcs {
             if self.ssa().op(f).get::<func::FuncOp>().is_some_and(|fo| self.modifiable(&fo)) {
-                self.update_func(f)?;
+                self.update_func(f).map_err(|m| (f, m))?;
                 changed.push(f);
             }
         }
@@ -112,9 +113,9 @@ impl<'a> OutParams<'_, '_, '_, 'a> {
             let Some(call) = self.ssa().op(c).get::<func::Call>() else { continue };
             let Attribute::SymbolRef(path) = &call.callee else { continue };
             let name = path.last().map(|n| String::from(&**n)).unwrap_or_default();
-            let Some(&f) = by_name.get(&name) else { return Err(format!("cannot find callee '{name}' in symbol table")) };
+            let Some(&f) = by_name.get(&name) else { return Err((c, format!("cannot find callee '{name}' in symbol table"))) };
             if changed.contains(&f) {
-                self.update_call(c, &call, f)?;
+                self.update_call(c, &call, f).map_err(|m| (c, m))?;
             }
         }
         Ok(())

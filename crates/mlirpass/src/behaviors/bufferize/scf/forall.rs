@@ -1,6 +1,6 @@
 //! `scf.forall` 与 `scf.forall.in_parallel` 的可缓冲化。
 
-use alloc::string::String;
+use crate::BufferizeError;
 use alloc::vec::Vec;
 
 use mlircontext::{OpId, Type, ValueId};
@@ -58,13 +58,13 @@ impl<'a> Bufferize<'a> for scf::ForallOp {
     }
 
     /// 输出块参数与结果都取对应输出的类型
-    fn buffer_type(&self, a: &BufferAnalysis<'_, 'a>, _: OpId, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Type<'static>, String> {
+    fn buffer_type(&self, a: &BufferAnalysis<'_, 'a>, _: OpId, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Type<'static>, BufferizeError> {
         let k = match a.ssa().value(v).def() {
             Def::Result(_, j) => j as usize,
-            Def::Arg(_, k) => (k as usize).checked_sub(Forall { f: self }.rank()).ok_or_else(|| String::from("'scf.forall' 的归纳变量不是张量"))?,
-            Def::Forward => return Err(String::from("值还没有定义")),
+            Def::Arg(_, k) => (k as usize).checked_sub(Forall { f: self }.rank()).ok_or_else(|| BufferizeError::from("'scf.forall' 的归纳变量不是张量"))?,
+            Def::Forward => return Err(BufferizeError::from("值还没有定义")),
         };
-        let out = *self.outputs.get(k).ok_or_else(|| String::from("'scf.forall' 没有对应的输出"))?;
+        let out = *self.outputs.get(k).ok_or_else(|| BufferizeError::from("'scf.forall' 没有对应的输出"))?;
         a.buffer_type_in(out, stack)
     }
 
@@ -77,13 +77,13 @@ impl<'a> Bufferize<'a> for scf::ForallOp {
     }
 
     /// 输出换成缓冲区，循环体里输出块参数换成它们的 `to_tensor`；建没有输出的新循环，循环体挪过去
-    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), String> {
+    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
         let mut buffers = Vec::with_capacity(self.outputs.len());
         for &v in &self.outputs {
             buffers.push(b.buffer(v)?);
         }
         let rank = Forall { f: self }.rank();
-        let Some(&body) = b.ssa().region(self.region).blocks().first() else { return Err(String::from("'scf.forall' 没有循环体")) };
+        let Some(&body) = b.ssa().region(self.region).blocks().first() else { return Err(BufferizeError::from("'scf.forall' 没有循环体")) };
         let args = b.ssa().block(body).args().to_vec();
         let mut at = At::Start(body);
         for (&v, &buffer) in args.iter().skip(rank).zip(&buffers) {
@@ -117,7 +117,7 @@ impl<'a> Bufferize<'a> for scf::InParallelOp {
     }
 
     /// 没有张量，不会被要求改写
-    fn bufferize(&self, _: OpId, _: &mut Bufferizer<'_, '_, 'a>) -> Result<(), String> {
-        Err(String::from("op does not have any tensor OpOperands / OpResults"))
+    fn bufferize(&self, _: OpId, _: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
+        Err(BufferizeError::from("op does not have any tensor OpOperands / OpResults"))
     }
 }

@@ -71,7 +71,7 @@ impl<'r, 'a> Analyzer<'r, 'a> {
         let a = self.a();
         for &o in &all {
             if let Some(h) = a.handler(o) {
-                h.verify_analysis(&a, o).map_err(|m| Failure::at(o, m))?;
+                h.verify_analysis(&a, o).map_err(|m| Failure::caused(o, m))?;
             }
         }
         Ok(())

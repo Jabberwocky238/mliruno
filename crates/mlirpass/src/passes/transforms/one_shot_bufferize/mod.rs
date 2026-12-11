@@ -25,7 +25,7 @@ use mlirformat::{Exec, SsaCfg};
 
 use crate::behaviors::Change;
 use crate::behaviors::ArgAttrs;
-use crate::{BufferAnalysis, Behaviors, LayoutMap, BufferizeOptions, BufferizeTable, Bufferizer, OneShotState, Pass, PassCx, PassError, Rewriter};
+use crate::{BufferAnalysis, Behaviors, LayoutMap, BufferizeError, BufferizeOptions, BufferizeTable, Bufferizer, OneShotState, Pass, PassCx, PassError, Rewriter};
 use analyzer::Analyzer;
 use module::ModuleAnalysis;
 
@@ -84,12 +84,19 @@ impl Failure {
         Self { errors: alloc::vec![(Some(op), message)] }
     }
 
-    /// 上游 `bufferizeOp` 的失败：先是原因（有的话），再在 op 上报 "failed to bufferize op"
-    fn bufferize(op: OpId, name: &str, cause: String) -> Self {
+    /// op `op` 的行为报的错：原因出在别的 op 上时指向那个 op
+    fn caused(op: OpId, cause: BufferizeError) -> Self {
+        let (at, message) = cause.into_parts();
+        Self::at(at.unwrap_or(op), message)
+    }
+
+    /// 上游 `bufferizeOp` 的失败：先是原因（有的话；出在别的 op 上时指向那个 op），再在 op 上报 "failed to bufferize op"
+    fn bufferize(op: OpId, name: &str, cause: BufferizeError) -> Self {
+        let (at, cause) = cause.into_parts();
         if cause.is_empty() {
             return Self::at(op, format!("'{name}' failed to bufferize op"));
         }
-        Self { errors: alloc::vec![(Some(op), cause), (Some(op), String::from("failed to bufferize op"))] }
+        Self { errors: alloc::vec![(Some(at.unwrap_or(op)), cause), (Some(op), String::from("failed to bufferize op"))] }
     }
 
     /// pass `pass` 的错误
@@ -102,6 +109,13 @@ impl Failure {
             None => e,
         };
         errors.fold(e, |e, (op, m)| e.also(op, m))
+    }
+}
+
+/// 缓冲化行为报的错：指向原因所在的 op（知道时）
+impl From<BufferizeError> for Failure {
+    fn from(e: BufferizeError) -> Self {
+        Self { errors: alloc::vec![e.into_parts()] }
     }
 }
 
@@ -481,7 +495,7 @@ impl<'p, 'c> Run<'p, 'c> {
                 continue;
             }
             if let Some(h) = self.pass.table.handler(ssa, o) {
-                self.step(ssa, |b| h.resolve_conflicts(o, b)).0.map_err(|m| Failure::at(o, m))?;
+                self.step(ssa, |b| h.resolve_conflicts(o, b)).0.map_err(|m| Failure::caused(o, m))?;
             }
         }
         Ok(())

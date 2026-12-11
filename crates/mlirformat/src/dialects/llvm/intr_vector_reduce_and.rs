@@ -5,7 +5,7 @@ use super::*;
     generic_only,
     traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, SameOperandsAndResultElementType)
 )]
-pub struct vector_reduce_and {
+pub struct VectorReduceAndOp {
     #[name = "in"]
     pub in_: ValueId,
     pub res: Type<'static>,

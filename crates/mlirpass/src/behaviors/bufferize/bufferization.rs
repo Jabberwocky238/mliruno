@@ -1,6 +1,6 @@
 //! bufferization 方言自身的可缓冲化（上游 `BufferizationOps.cpp` / `.td` 里的实现）。
 
-use alloc::string::String;
+use crate::BufferizeError;
 use alloc::vec::Vec;
 
 use mlircontext::{Attribute, OpId, Type, ValueId};
@@ -28,19 +28,19 @@ impl<'a> Bufferize<'a> for bufferization::AllocTensorOp {
     }
 
     /// 恒等布局；内存空间取属性，否则取 `copy` 的，否则默认
-    fn buffer_type(&self, a: &BufferAnalysis<'_, 'a>, _: OpId, _: ValueId, stack: &mut Vec<ValueId>) -> Result<Type<'static>, String> {
+    fn buffer_type(&self, a: &BufferAnalysis<'_, 'a>, _: OpId, _: ValueId, stack: &mut Vec<ValueId>) -> Result<Type<'static>, BufferizeError> {
         let space = if let Some(s) = &self.memory_space {
             Some(s.clone())
         } else if let Some(c) = self.copy {
             let t = a.buffer_type_in(c, stack)?;
             t.shaped().and_then(|s| s.memory_space()).map(Attribute::owned)
         } else {
-            a.default_memory_space(&self.result).ok_or_else(|| String::from("could not infer memory space"))?
+            a.default_memory_space(&self.result).ok_or_else(|| BufferizeError::from("could not infer memory space"))?
         };
         Ok(BufferAnalysis::memref_of(&self.result, LayoutMap::Identity, space))
     }
 
-    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), String> {
+    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
         if !b.ssa().value(b.ssa().op(op).result(0)).has_uses() {
             b.rw().erase(op);
             return Ok(());
@@ -77,7 +77,7 @@ impl<'a> Bufferize<'a> for bufferization::ToBufferOp {
         Vec::new()
     }
 
-    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), String> {
+    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
         b.fold_to_buffer(op);
         Ok(())
     }
@@ -97,7 +97,7 @@ impl<'a> Bufferize<'a> for bufferization::ToTensorOp {
         Vec::new()
     }
 
-    fn buffer_type(&self, a: &BufferAnalysis<'_, 'a>, _: OpId, _: ValueId, _: &mut Vec<ValueId>) -> Result<Type<'static>, String> {
+    fn buffer_type(&self, a: &BufferAnalysis<'_, 'a>, _: OpId, _: ValueId, _: &mut Vec<ValueId>) -> Result<Type<'static>, BufferizeError> {
         Ok(a.ssa().value(self.buffer).ty().owned())
     }
 
@@ -106,7 +106,7 @@ impl<'a> Bufferize<'a> for bufferization::ToTensorOp {
         self.writable
     }
 
-    fn bufferize(&self, _: OpId, _: &mut Bufferizer<'_, '_, 'a>) -> Result<(), String> {
+    fn bufferize(&self, _: OpId, _: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
         Ok(())
     }
 }
@@ -144,7 +144,7 @@ impl<'a> Bufferize<'a> for bufferization::MaterializeInDestinationOp {
     }
 
     /// 拷贝到目的缓冲区
-    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), String> {
+    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
         let tensor_dest = BufferAnalysis::is_tensor(b.ssa().value(self.dest).ty());
         let dest = if tensor_dest { b.buffer(self.dest)? } else { self.dest };
         let src = b.buffer(self.source)?;

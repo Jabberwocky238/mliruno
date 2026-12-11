@@ -4,7 +4,7 @@ use super::*;
     "llvm.intr.masked.compressstore",
     generic_only
 )]
-pub struct masked_compressstore {
+pub struct MaskedCompressStoreOp {
     pub value: ValueId,
     pub ptr: ValueId,
     pub mask: ValueId,

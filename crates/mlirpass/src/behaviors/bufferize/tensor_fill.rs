@@ -5,7 +5,7 @@
 //! - `tensor.splat`：`linalg.map` 直接 yield 输入的标量。
 //! - `tensor.pad`：先按填充体生成整块，再把源 `tensor.insert_slice` 到低端填充处；结果是恒等布局、源的内存空间。
 
-use alloc::string::String;
+use crate::BufferizeError;
 use alloc::vec::Vec;
 
 use mlircontext::{AffineExpr, AffineMap, Attribute, BlockId, Dim, OpId, RegionId, Type, ValueId};
@@ -21,7 +21,7 @@ struct GenerateBody {
 
 impl GenerateBody {
     /// 建在 `before` 前；`body` 为 `None` 时映射体只 yield `scalar`。返回 `linalg.map` 的结果
-    fn build(&self, b: &mut Bufferizer<'_, '_, '_>, body: Option<RegionId>, scalar: Option<ValueId>, before: OpId) -> Result<ValueId, String> {
+    fn build(&self, b: &mut Bufferizer<'_, '_, '_>, body: Option<RegionId>, scalar: Option<ValueId>, before: OpId) -> Result<ValueId, BufferizeError> {
         let ty = b.ssa().value(self.dest).ty().owned();
         let elem = ty.element_type().owned();
         let rank = ty.shape().map_or(0, <[Dim]>::len);
@@ -36,15 +36,15 @@ impl GenerateBody {
                     let i = b.rw().create_at(&linalg::IndexOp { dim: Attribute::i64(d as i64), result: Type::Index, ..Default::default() }, At::End(blk));
                     indices.push(b.ssa().op(i).result(0));
                 }
-                let &from = b.ssa().region(src).blocks().first().ok_or_else(|| String::from("生成体没有块"))?;
+                let &from = b.ssa().region(src).blocks().first().ok_or_else(|| BufferizeError::from("生成体没有块"))?;
                 b.rw().merge_blocks(from, blk, &indices);
-                let y = b.ssa().block(blk).last_op().ok_or_else(|| String::from("生成体没有 tensor.yield"))?;
-                let value = b.ssa().op(y).get::<tensor::YieldOp>().ok_or_else(|| String::from("生成体没有 tensor.yield"))?.value;
+                let y = b.ssa().block(blk).last_op().ok_or_else(|| BufferizeError::from("生成体没有 tensor.yield"))?;
+                let value = b.ssa().op(y).get::<tensor::YieldOp>().ok_or_else(|| BufferizeError::from("生成体没有 tensor.yield"))?.value;
                 b.rw().create(&linalg::Yield { values: alloc::vec![value], ..Default::default() }, y);
                 b.rw().erase(y);
             }
             None => {
-                let v = scalar.ok_or_else(|| String::from("没有要填的值"))?;
+                let v = scalar.ok_or_else(|| BufferizeError::from("没有要填的值"))?;
                 b.rw().create_at(&linalg::Yield { values: alloc::vec![v], ..Default::default() }, At::End(blk));
             }
         }
@@ -52,10 +52,10 @@ impl GenerateBody {
     }
 
     /// 默认内存空间不是空时不支持
-    fn check_space(b: &Bufferizer<'_, '_, '_>, ty: &Type<'_>) -> Result<(), String> {
+    fn check_space(b: &Bufferizer<'_, '_, '_>, ty: &Type<'_>) -> Result<(), BufferizeError> {
         match b.analysis().default_memory_space(ty) {
             Some(None) => Ok(()),
-            _ => Err(String::from("memory space not implemented yet")),
+            _ => Err(BufferizeError::from("memory space not implemented yet")),
         }
     }
 }
@@ -77,7 +77,7 @@ impl<'a> Bufferize<'a> for tensor::GenerateOp {
         true
     }
 
-    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), String> {
+    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
         GenerateBody::check_space(b, &self.result)?;
         let r = b.ssa().op(op).result(0);
         let dest = b.allocate_tensor_sized(r, self.dynamic_extents.clone(), op)?;
@@ -104,7 +104,7 @@ impl<'a> Bufferize<'a> for tensor::SplatOp {
         true
     }
 
-    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), String> {
+    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
         let r = b.ssa().op(op).result(0);
         let dest = b.allocate_tensor_sized(r, self.dynamic_sizes.clone(), op)?;
         GenerateBody::check_space(b, &self.aggregate)?;
@@ -132,15 +132,15 @@ impl<'a> Bufferize<'a> for tensor::PadOp {
     }
 
     /// 恒等布局，内存空间取源的
-    fn buffer_type(&self, a: &BufferAnalysis<'_, 'a>, _: OpId, _: ValueId, stack: &mut Vec<ValueId>) -> Result<Type<'static>, String> {
+    fn buffer_type(&self, a: &BufferAnalysis<'_, 'a>, _: OpId, _: ValueId, stack: &mut Vec<ValueId>) -> Result<Type<'static>, BufferizeError> {
         let src = a.buffer_type_in(self.source, stack)?;
         let space = src.shaped().and_then(|s| s.memory_space()).map(Attribute::owned);
         Ok(BufferAnalysis::memref_of(&self.result, LayoutMap::Identity, space))
     }
 
     /// 动态维 = 源的维 + 低端 + 高端；按填充体生成整块，再把源插到低端填充处
-    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), String> {
-        let shape = self.result.shape().map(<[Dim]>::to_vec).ok_or_else(|| String::from("期望有秩张量"))?;
+    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
+        let shape = self.result.shape().map(<[Dim]>::to_vec).ok_or_else(|| BufferizeError::from("期望有秩张量"))?;
         let src_shape = b.ssa().value(self.source).ty().shape().map(<[Dim]>::to_vec).unwrap_or_default();
         let (lows, highs) = (Slice::mixed(&self.static_low, &self.low), Slice::mixed(&self.static_high, &self.high));
         let mut dynamic = Vec::new();

@@ -5,7 +5,7 @@ use super::*;
     generic_only,
     traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
 )]
-pub struct vector_deinterleave2 {
+pub struct VectorDeinterleave2Op {
     pub vec: ValueId,
     pub res: Type<'static>,
 }

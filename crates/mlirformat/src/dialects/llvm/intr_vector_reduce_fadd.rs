@@ -5,7 +5,7 @@ use super::*;
     generic_only,
     traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, SameOperandsAndResultElementType)
 )]
-pub struct vector_reduce_fadd {
+pub struct VectorReduceFAddOp {
     pub start_value: ValueId,
     pub input: ValueId,
     #[name = "fastmathFlags"]

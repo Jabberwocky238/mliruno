@@ -18,7 +18,7 @@ mod forall;
 mod loop_arg;
 mod while_loop;
 
-use alloc::string::String;
+use crate::BufferizeError;
 use alloc::vec::Vec;
 
 use mlircontext::{OpId, RegionId, Type, ValueId};
@@ -53,23 +53,23 @@ impl<'a> Bufferize<'a> for scf::If {
     }
 
     /// 两个分支 yield 的值的缓冲区类型，不同时取全动态布局
-    fn buffer_type(&self, a: &BufferAnalysis<'_, 'a>, _: OpId, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Type<'static>, String> {
-        let Def::Result(_, j) = a.ssa().value(v).def() else { return Err(String::from("'scf.if' 没有块参数")) };
+    fn buffer_type(&self, a: &BufferAnalysis<'_, 'a>, _: OpId, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Type<'static>, BufferizeError> {
+        let Def::Result(_, j) = a.ssa().value(v).def() else { return Err(BufferizeError::from("'scf.if' 没有块参数")) };
         let ssa = a.ssa();
         let mut types = Vec::with_capacity(2);
         for r in [self.then_region, self.else_region] {
-            let y = ssa.region(r).blocks().first().and_then(|&b| ssa.block(b).last_op()).ok_or_else(|| String::from("'scf.if' 分支没有 yield"))?;
+            let y = ssa.region(r).blocks().first().and_then(|&b| ssa.block(b).last_op()).ok_or_else(|| BufferizeError::from("'scf.if' 分支没有 yield"))?;
             let x = ssa.op(y).operand(j as usize);
             types.push(LoopArg::yielded_type(a, x, stack)?);
         }
         if types[0] == types[1] {
             return Ok(types.swap_remove(0));
         }
-        BufferAnalysis::reconcile(&types[0], &types[1]).ok_or_else(|| String::from("incompatible buffer types on then/else branches"))
+        BufferAnalysis::reconcile(&types[0], &types[1]).ok_or_else(|| BufferizeError::from("incompatible buffer types on then/else branches"))
     }
 
     /// 建结果为缓冲区的新 `scf.if`，两个分支挪过去
-    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), String> {
+    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
         let results = b.ssa().op(op).results().to_vec();
         let mut types = Vec::with_capacity(results.len());
         for r in results {
@@ -115,12 +115,12 @@ impl<'a> Bufferize<'a> for scf::YieldOp {
     }
 
     /// 张量换成缓冲区，按父 op 对应结果（`scf.while` 为 before 块参数）的缓冲区类型转换
-    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), String> {
-        let Some(p) = b.ssa().op(op).parent_op() else { return Err(String::from("unsupported scf::YieldOp parent")) };
+    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
+        let Some(p) = b.ssa().op(op).parent_op() else { return Err(BufferizeError::from("unsupported scf::YieldOp parent")) };
         let parent = b.ssa().op(p);
         let (casts, while_) = (parent.is::<scf::For>() || parent.is::<scf::If>() || parent.is::<scf::IndexSwitch>(), parent.is::<scf::While>());
         if !casts && !while_ && !parent.is::<scf::ExecuteRegion>() {
-            return Err(String::from("unsupported scf::YieldOp parent"));
+            return Err(BufferizeError::from("unsupported scf::YieldOp parent"));
         }
         let mut results = Vec::with_capacity(self.results.len());
         for (j, &v) in self.results.iter().enumerate() {
@@ -176,25 +176,25 @@ impl<'a> Bufferize<'a> for scf::IndexSwitch {
     }
 
     /// 默认分支起，依次与各分支 yield 的值的缓冲区类型合并
-    fn buffer_type(&self, a: &BufferAnalysis<'_, 'a>, _: OpId, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Type<'static>, String> {
-        let Def::Result(_, j) = a.ssa().value(v).def() else { return Err(String::from("'scf.index_switch' 没有块参数")) };
+    fn buffer_type(&self, a: &BufferAnalysis<'_, 'a>, _: OpId, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Type<'static>, BufferizeError> {
+        let Def::Result(_, j) = a.ssa().value(v).def() else { return Err(BufferizeError::from("'scf.index_switch' 没有块参数")) };
         let ssa = a.ssa();
         let yielded = |r: RegionId, stack: &mut Vec<ValueId>| {
-            let y = ssa.region(r).blocks().first().and_then(|&blk| ssa.block(blk).last_op()).ok_or_else(|| String::from("'scf.index_switch' 分支没有 yield"))?;
+            let y = ssa.region(r).blocks().first().and_then(|&blk| ssa.block(blk).last_op()).ok_or_else(|| BufferizeError::from("'scf.index_switch' 分支没有 yield"))?;
             LoopArg::yielded_type(a, ssa.op(y).operand(j as usize), stack)
         };
         let mut ty = yielded(self.default_region, stack)?;
         for &r in &self.case_regions {
             let t = yielded(r, stack)?;
             if t != ty {
-                ty = BufferAnalysis::reconcile(&ty, &t).ok_or_else(|| String::from("incompatible buffer types on switch cases"))?;
+                ty = BufferAnalysis::reconcile(&ty, &t).ok_or_else(|| BufferizeError::from("incompatible buffer types on switch cases"))?;
             }
         }
         Ok(ty)
     }
 
     /// 建结果为缓冲区的新 `scf.index_switch`，各分支挪过去
-    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), String> {
+    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
         let results = b.ssa().op(op).results().to_vec();
         let mut types = Vec::with_capacity(results.len());
         for r in results {

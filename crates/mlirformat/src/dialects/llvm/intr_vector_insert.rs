@@ -5,7 +5,7 @@ use super::*;
     format = "$srcvec `,` $dstvec `[` $pos `]` attr-dict `:` type($srcvec) `into` type($res)",
     traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, AllTypesMatch(dstvec, res), NoMemoryEffect)
 )]
-pub struct vector_insert {
+pub struct VectorInsertOp {
     pub dstvec: ValueId,
     pub srcvec: ValueId,
     #[attr(int = "i64")]

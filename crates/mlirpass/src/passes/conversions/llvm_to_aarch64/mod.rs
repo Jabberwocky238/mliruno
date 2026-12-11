@@ -70,7 +70,7 @@ impl Pass for LlvmToAarch64 {
 
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, exec: &dyn Exec) -> Result<(), PassError> {
         if ssa.op(op).get::<llvm::LLVMFuncOp>().is_some() {
-            return Err(PassError::new(self.name(), "须跑在模块上（要把 llvm.func 换成 func.func）"));
+            return Err(PassError::new(self.name(), "须跑在模块上（要把 llvm.func 换成 func.func）").at(op));
         }
         let name = self.name();
         Split::run(name, cx, ssa, op, exec, &|ssa: &mut SsaCfg<'a>, root: OpId, skip: &[OpId]| self.work(name, cx, ssa, root, skip))?;
@@ -85,12 +85,12 @@ impl LlvmToAarch64 {
     /// 函数体与函数头
     fn work(&self, pass: &str, cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, root: OpId, skip: &[OpId]) -> Result<(), PassError> {
         if ssa.op(root).get::<llvm::LLVMFuncOp>().is_some() {
-            return self.body(pass, cx, ssa, root);
+            return self.body(pass, cx, ssa, root).map_err(|e| e.or_at(root));
         }
         let funcs: Vec<OpId> = Split::ops_within(ssa, root, skip).into_iter().filter(|&o| ssa.op(o).get::<llvm::LLVMFuncOp>().is_some()).collect();
         for f in funcs {
             if !skip.contains(&f) {
-                self.body(pass, cx, ssa, f)?;
+                self.body(pass, cx, ssa, f).map_err(|e| e.or_at(f))?;
             }
             header(cx, ssa, f);
         }

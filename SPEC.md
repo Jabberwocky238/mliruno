@@ -976,14 +976,23 @@ moremath（`crates/moremath`，0.2.4）：bf16 / f16 / tf32 / u1 / u4 / i4 等�
     "failed to bufferize op"）；`PassError::at(op)` / `also(op, 原因)`。转换失败、pass 跑错了 op、one-shot-bufferize
     （分析与缓冲化）、bufferization-lower-deallocations 已指向 op；uno-opt 报 `file:line:col: error: <pass>: 原因`，
     `-verify-diagnostics` 逐条核对。`expected-error @+1`（`@` 前有空白，上游的常见写法）以前被静默跳过，造成 6 个假通过，已改。
-  - 未做：原因出在别的 op 上的（如 scf.yield 缓冲化时 scf.if 报 "incompatible buffer types"）要让 `Bufferizer` 的错误也带 op；
-    其余 pass 的报错逐个补 op；op 校验器（12.13）报的错。上游 234 个 `-verify-diagnostics` 文件现过 9 个；不过的里约 114 个卡在命令行（多是没有的 test-* pass）、48 个卡在未注册的 op、约 24 个是期望的错误没报出（多为校验器）。
+  - 缓冲化的错误带 op（jw238-1f，2026-12-11）：行为 `Bufferize` 与 `BufferAnalysis` / `Bufferizer` 的失败由 `String` 改为
+    `BufferizeError`（原因 + 出在哪个 op 上）；`BufferAnalysis::buffer_type_in` 把某值所属 op 的 `buffer_type` 报的错记在那个 op 上
+    （里层先记的不覆盖），one-shot-bufferize 报原因时指向它，"failed to bufferize op" 仍报在正在缓冲化的 op 上
+    （同 MLIR：`scf.yield` 缓冲化时 `scf.if` 报 "incompatible buffer types on then/else branches"）。SCF/one-shot-bufferize-invalid 通过。
+  - 其余 pass 的报错补 op（jw238-1f，2026-12-11）：func-to-llvm（跑错 op、bare-ptr 的 memref、签名转换报错指向所在函数 / 调用 /
+    返回）、llvm-to-riscv / llvm-to-aarch64（跑错 op、函数体里的参数类型报错指向函数）、并行转换归还借出 op 失败、
+    bufferization-lower-deallocations、scf-forall-to-parallel、expand-realloc、static-memory-planner-analysis（指向函数）、
+    buffer-results-to-out-params（指向函数或调用）。`PassError::or_at(op)`：里层没指向 op 时才指向外层的 op。
+    仍不指向 op 的：regalloc（错误来自 regalloc2）、affine-super-vectorize 的选项检查（与 op 无关，同 MLIR）、
+    buffer-deallocation-simplification 转报规范化驱动的错误（不收敛，与 op 无关）。
+  - 未做：op 校验器（12.13）报的错。上游 234 个 `-verify-diagnostics` 文件现过 9 个；不过的里约 114 个卡在命令行（多是没有的 test-* pass）、48 个卡在未注册的 op、约 24 个是期望的错误没报出（多为校验器）。
 
 ### 12.2 上游 fixture 通过率
 
 - 对照手段：`scripts/fixtures/upstream_run.py --opt <uno-opt>`（简易 lit，把 RUN 行里的 mlir-opt 换成 uno-opt，用 FileCheck 判定）；
   基准为本地 mlir-opt 能过的文件（本地没编 test-* pass），约 660 个。
-- 现状：2026-12-07 记录为 152 / 660；2026-12-09 重跑基线仍为 152，补 `buffer-deallocation-simplification`（`BufferOrigin` 来源分析）后 153；再补 `scf-for-to-while`、`scf-forall-to-for`、`scf-forall-to-parallel`、`scf-parallel-for-to-nested-fors`、`static-memory-planner-analysis` 后 159；be 的 12.1（28bfcbce7）新过 2 个，同时纠正了 6 个假通过（`expected-error @+1` 带空格的声明以前被跳过，见 12.1；这些报错来自 op 校验器，见 12.13），现为 **155 / 660**。
+- 现状：2026-12-07 记录为 152 / 660；2026-12-09 重跑基线仍为 152，补 `buffer-deallocation-simplification`（`BufferOrigin` 来源分析）后 153；再补 `scf-for-to-while`、`scf-forall-to-for`、`scf-forall-to-parallel`、`scf-parallel-for-to-nested-fors`、`static-memory-planner-analysis` 后 159；be 的 12.1（28bfcbce7）新过 2 个，同时纠正了 6 个假通过（`expected-error @+1` 带空格的声明以前被跳过，见 12.1；这些报错来自 op 校验器，见 12.13），为 155 / 660；1f 的 12.1 余下（缓冲化错误带 op，2026-12-11）新过 SCF/one-shot-bufferize-invalid，现为 **156 / 660**。
 - 已知卡点：12.1 的源位置（所有 `-verify-diagnostics` 测试）；带未注册 op（test 方言）的整个文件；缺 pass——
   affine 的 fusion / tiling-validity / dma-generate / pipeline-data-transfer / parallelize / simplify-structures（需要 Presburger：
   IntegerRelation / Simplex / FM，mliruno 没有）、bufferize 的 ownership-based-buffer-deallocation / buffer-deallocation-simplification、
@@ -1084,10 +1093,10 @@ run-riscv.sh / run-aarch64.sh 各 10/10、parity 四种配置各 175/178、riscv
 | 12.11 x86 选指令与寄存器分配 | jw238-73 | 最后 |
 | 12.3 中端：GVN → 循环（rotate / unroll / indvars）→ 向量化（循环 / SLP）；指令数对比 LLVM -O（12.16 的 loops 现为 1.8 倍） | jw238-42 | 接 85 |
 | 12.10 指令调度 | jw238-42 | 12.3 之后 |
-| 12.1 余下：`Bufferizer` 的错误带 op、其余 pass 逐个补 op | jw238-1f | 接 be |
+| ~~12.1 余下：`Bufferizer` 的错误带 op、其余 pass 逐个补 op~~ | jw238-1f | 已完成（2026-12-11） |
 | 12.13 verify（op 校验器，`*-invalid.mlir`） | jw238-1f | 12.1 之后 |
 | 12.2 fixture 通过率（按卡住文件数补 pass / op；unotest 同步补用例） | jw238-1f | 12.13 之后，接 b4 |
-| 编译告警：mlirformat llvm intrinsic op 结构体非驼峰（24 个，`masked_gather` 等）、mlirpass `vector_to_llvm.rs` `CreateMask` 未读字段 | jw238-1f | 顺手 |
+| ~~编译告警：mlirformat llvm intrinsic op 结构体非驼峰（24 个，`masked_gather` 等）、mlirpass `vector_to_llvm.rs` `CreateMask` 未读字段~~ | jw238-1f | 已完成（2026-12-11）：改名 `MaskedGatherOp`、`VectorReduceFAddOp`、`VScaleOp` 等 |
 | 12.4 链接：x86 GOTPCRELX / aarch64 ADRP 松弛、`SIZEOF_HEADERS` → TLS → PIE / 动态链接 / 共享库 → DWARF → Mach-O / COFF | jw238-e7 | 接 2a |
 | 12.6 JIT：uno-runner（mlir-runner 对应工具与 runtime 函数）、阶段 0–1 收尾；阶段 2 动手前第 3 节冲突要先问统筹（统筹问用户） | jw238-e7 | 与 12.4 穿插 |
 | 12.14 `.ll` → EmitC → SPIR-V 输出 | jw238-e7 | 12.4 TLS 之后 |

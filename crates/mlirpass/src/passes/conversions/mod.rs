@@ -800,8 +800,8 @@ impl Split {
             }
         });
         let done: Vec<OpId> = lent.iter().map(|(op, _)| *op).collect();
-        for (_, child) in lent {
-            ssa.unlend(child).map_err(|e| PassError::new(pass, alloc::format!("归还借出的 op 失败：{e:?}")))?;
+        for (op, child) in lent {
+            ssa.unlend(child).map_err(|e| PassError::new(pass, alloc::format!("归还借出的 op 失败：{e:?}")).at(op))?;
         }
         let outs = results.into_iter().map(|r| r.expect("任务都跑完了")).collect::<Result<Vec<T>, PassError>>()?;
         work(ssa, root, &done, outs)

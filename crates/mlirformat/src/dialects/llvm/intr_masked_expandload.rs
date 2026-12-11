@@ -4,7 +4,7 @@ use super::*;
     "llvm.intr.masked.expandload",
     generic_only
 )]
-pub struct masked_expandload {
+pub struct MaskedExpandLoadOp {
     pub ptr: ValueId,
     pub mask: ValueId,
     pub passthru: ValueId,

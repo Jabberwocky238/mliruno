@@ -57,7 +57,7 @@ impl Pass for ExpandRealloc {
         for op in work {
             let Some(r) = ssa.op(op).get::<memref::ReallocOp>() else { continue };
             let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
-            Expansion { rw: &mut rw, op, emit_deallocs: self.emit_deallocs }.expand(&r).map_err(|m| PassError::new(self.name(), m))?;
+            Expansion { rw: &mut rw, op, emit_deallocs: self.emit_deallocs }.expand(&r).map_err(|m| PassError::new(self.name(), m).at(op))?;
         }
         Ok(())
     }

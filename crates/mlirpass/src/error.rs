@@ -29,6 +29,14 @@ impl PassError {
         self
     }
 
+    /// 还没指向 op 时指向 op `op`（最近报的那一条；里层先知道的 op 离原因更近）
+    pub fn or_at(mut self, op: OpId) -> Self {
+        if let Some(e) = self.errors.last_mut() {
+            e.0.get_or_insert(op);
+        }
+        self
+    }
+
     /// 再报一条错误
     pub fn also(mut self, op: Option<OpId>, message: impl Into<String>) -> Self {
         self.errors.push((op, message.into()));

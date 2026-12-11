@@ -118,7 +118,7 @@ impl Pass for ForallToParallelLoop {
         for op in work {
             let Some(f) = ssa.op(op).get::<scf::ForallOp>() else { continue };
             if !f.outputs.is_empty() {
-                return Err(PassError::new(self.name(), "only fully bufferized scf.forall ops can be lowered to scf.parallel"));
+                return Err(PassError::new(self.name(), "only fully bufferized scf.forall ops can be lowered to scf.parallel").at(op));
             }
             let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
             Lowering { rw: &mut rw, op }.to_parallel(&f);

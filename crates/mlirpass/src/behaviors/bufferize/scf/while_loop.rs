@@ -5,8 +5,8 @@
 //!   结果的类型按 `scf.condition` 送出的值求。插拷贝时，两边不都等价的 `scf.condition` 参数改成新分配。
 //! - `scf.condition`：只读、必须原地；缓冲化时按 after 块参数的缓冲区类型转换。
 
+use crate::BufferizeError;
 use alloc::format;
-use alloc::string::String;
 use alloc::vec::Vec;
 
 use mlircontext::{BlockId, OpId, Type, ValueId};
@@ -112,23 +112,23 @@ impl<'a> Bufferize<'a> for scf::While {
     }
 
     /// before 块参数按初值与 yield 的值；after 块参数与结果按 `scf.condition` 送出的值
-    fn buffer_type(&self, a: &BufferAnalysis<'_, 'a>, _: OpId, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Type<'static>, String> {
+    fn buffer_type(&self, a: &BufferAnalysis<'_, 'a>, _: OpId, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Type<'static>, BufferizeError> {
         let ssa = a.ssa();
-        let w = WhileLoop::new(ssa, self).ok_or_else(|| String::from("'scf.while' 缺块或终结符"))?;
+        let w = WhileLoop::new(ssa, self).ok_or_else(|| BufferizeError::from("'scf.while' 缺块或终结符"))?;
         let j = match ssa.value(v).def() {
             Def::Arg(blk, k) if blk == w.before => {
-                let yielded = w.yielded(ssa, k as usize).ok_or_else(|| String::from("'scf.while' 的 yield 缺值"))?;
+                let yielded = w.yielded(ssa, k as usize).ok_or_else(|| BufferizeError::from("'scf.while' 的 yield 缺值"))?;
                 return LoopArg { arg: v, init: self.inits[k as usize], yielded }.buffer_type(a, stack);
             }
             Def::Arg(_, k) | Def::Result(_, k) => k as usize,
-            Def::Forward => return Err(String::from("值还没有定义")),
+            Def::Forward => return Err(BufferizeError::from("值还没有定义")),
         };
-        let c = w.condition_arg(ssa, j).ok_or_else(|| String::from("'scf.condition' 缺值"))?;
+        let c = w.condition_arg(ssa, j).ok_or_else(|| BufferizeError::from("'scf.condition' 缺值"))?;
         LoopArg::yielded_type(a, c, stack)
     }
 
     /// 各张量 `scf.condition` 参数、yield 的值要与对应块参数等价（`allow-return-allocs-from-loops` 时不要求）
-    fn verify_analysis(&self, a: &BufferAnalysis<'_, 'a>, _: OpId) -> Result<(), String> {
+    fn verify_analysis(&self, a: &BufferAnalysis<'_, 'a>, _: OpId) -> Result<(), BufferizeError> {
         if a.options().allow_return_allocs_from_loops {
             return Ok(());
         }
@@ -140,7 +140,7 @@ impl<'a> Bufferize<'a> for scf::While {
                     continue;
                 }
                 if ssa.block(blk).args().get(j).is_none_or(|&x| !a.equivalent(v, x)) {
-                    return Err(format!("{what} #{j} is not equivalent to the corresponding iter bbArg"));
+                    return Err(BufferizeError::from(format!("{what} #{j} is not equivalent to the corresponding iter bbArg")));
                 }
             }
             Ok(())
@@ -150,7 +150,7 @@ impl<'a> Bufferize<'a> for scf::While {
     }
 
     /// 先默认插拷贝；再把两边不都等价的张量 `scf.condition` 参数换成新分配的拷贝
-    fn resolve_conflicts(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), String> {
+    fn resolve_conflicts(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
         TensorCopies::new(b).resolve(op)?;
         if b.options().copy_before_write {
             return Ok(());
@@ -172,8 +172,8 @@ impl<'a> Bufferize<'a> for scf::While {
     }
 
     /// 初值换成缓冲区（按 before 块参数的类型转换），建在缓冲区上迭代的新循环，两个块挪过去，块参数用 `to_tensor` 包回
-    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), String> {
-        let w = WhileLoop::new(b.ssa(), self).ok_or_else(|| String::from("'scf.while' 缺块或终结符"))?;
+    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
+        let w = WhileLoop::new(b.ssa(), self).ok_or_else(|| BufferizeError::from("'scf.while' 缺块或终结符"))?;
         let before_args = b.ssa().block(w.before).args().to_vec();
         let after_args = b.ssa().block(w.after).args().to_vec();
         let mut inits = Vec::with_capacity(self.inits.len());
@@ -223,8 +223,8 @@ impl<'a> Bufferize<'a> for scf::ConditionOp {
     }
 
     /// 张量换成缓冲区，按对应 after 块参数的缓冲区类型转换
-    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), String> {
-        let w = b.ssa().op(op).parent_op().ok_or_else(|| String::from("'scf.condition' 不在 scf.while 里"))?;
+    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
+        let w = b.ssa().op(op).parent_op().ok_or_else(|| BufferizeError::from("'scf.condition' 不在 scf.while 里"))?;
         let after = b.ssa().op(w).region(1);
         let after_args = b.ssa().region(after).blocks().first().map(|&blk| b.ssa().block(blk).args().to_vec()).unwrap_or_default();
         let mut args = Vec::with_capacity(self.args.len());
@@ -234,7 +234,7 @@ impl<'a> Bufferize<'a> for scf::ConditionOp {
                 continue;
             }
             let mut buffer = b.buffer(v)?;
-            let target = *after_args.get(j).ok_or_else(|| String::from("'scf.condition' 的值多于 after 块参数"))?;
+            let target = *after_args.get(j).ok_or_else(|| BufferizeError::from("'scf.condition' 的值多于 after 块参数"))?;
             let ty = b.buffer_type(target)?;
             if b.ssa().value(buffer).ty() != &ty {
                 buffer = b.cast(ty, buffer, op);

@@ -5,8 +5,8 @@
 //! - `func.call`：被调函数分析过时按它的参数读写、返回值别名回答，否则最保守；改写时操作数类型对不上就转换或拷贝。
 //! - `func.return`：只读；随所在函数一起改写。
 
+use crate::BufferizeError;
 use alloc::boxed::Box;
-use alloc::string::String;
 use alloc::vec::Vec;
 
 use mlircontext::{Attribute, FunctionType, OpId, Type, ValueId};
@@ -40,7 +40,7 @@ impl<'a> Bufferize<'a> for func::FuncOp {
     }
 
     /// 入口块参数取函数边界的类型，`bufferization.buffer_layout` 指定布局（上游 `getBufferizedFunctionArgType`）
-    fn buffer_type(&self, a: &BufferAnalysis<'_, 'a>, op: OpId, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Type<'static>, String> {
+    fn buffer_type(&self, a: &BufferAnalysis<'_, 'a>, op: OpId, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Type<'static>, BufferizeError> {
         match a.entry_arg(self, v) {
             Some(i) => Ok(a.function_arg_type(self, i)),
             None => a.default_buffer_type(op, v, stack),
@@ -54,8 +54,8 @@ impl<'a> Bufferize<'a> for func::FuncOp {
     }
 
     /// 参数与返回值改成缓冲区类型：入口块参数改类型、用 `to_tensor` 包回；各 `func.return` 的张量经 `to_buffer` 取缓冲区
-    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), String> {
-        let Some(ft) = self.function_type.function() else { return Err(String::from("'func.func' 没有函数类型")) };
+    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
+        let Some(ft) = self.function_type.function() else { return Err(BufferizeError::from("'func.func' 没有函数类型")) };
         let (inputs, results) = {
             let a = b.analysis();
             let inputs: Vec<Type<'static>> = ft.inputs.iter().enumerate().map(|(i, t)| if BufferAnalysis::is_tensor(t) { a.function_arg_type(self, i) } else { t.owned() }).collect();
@@ -73,7 +73,7 @@ impl<'a> Bufferize<'a> for func::FuncOp {
                     continue;
                 }
                 if n != 0 {
-                    return Err(String::from("'func.func' 非入口块的张量参数尚未支持"));
+                    return Err(BufferizeError::from("'func.func' 非入口块的张量参数尚未支持"));
                 }
                 let buffer = b.buffer_type(v)?;
                 let uses: Vec<(OpId, usize)> = b.ssa().value(v).uses().iter().map(|u| (u.op, u.index as usize)).collect();
@@ -136,24 +136,24 @@ impl<'a> Bufferize<'a> for func::Call {
     }
 
     /// 被调函数已缓冲化时直接取它签名里的类型，否则按函数边界换算
-    fn buffer_type(&self, a: &BufferAnalysis<'_, 'a>, op: OpId, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Type<'static>, String> {
+    fn buffer_type(&self, a: &BufferAnalysis<'_, 'a>, op: OpId, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Type<'static>, BufferizeError> {
         let Def::Result(_, j) = a.ssa().value(v).def() else { return a.default_buffer_type(op, v, stack) };
-        let f = a.callee(op).ok_or_else(|| String::from("expected CallOp to a FuncOp"))?;
-        let callee = a.ssa().op(f).get::<func::FuncOp>().ok_or_else(|| String::from("expected CallOp to a FuncOp"))?;
-        let ty = &callee.function_type.function().ok_or_else(|| String::from("'func.func' 没有函数类型"))?.results[j as usize];
+        let f = a.callee(op).ok_or_else(|| BufferizeError::from("expected CallOp to a FuncOp"))?;
+        let callee = a.ssa().op(f).get::<func::FuncOp>().ok_or_else(|| BufferizeError::from("expected CallOp to a FuncOp"))?;
+        let ty = &callee.function_type.function().ok_or_else(|| BufferizeError::from("'func.func' 没有函数类型"))?.results[j as usize];
         Ok(if BufferAnalysis::is_tensor(ty) { a.function_type_of(ty) } else { ty.owned() })
     }
 
     /// 操作数换成缓冲区（类型与被调函数不符时转换或拷贝），结果换成缓冲区类型
-    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), String> {
+    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
         let results = b.ssa().op(op).results().to_vec();
         let mut types = Vec::with_capacity(results.len());
         for r in results {
             let ty = b.ssa().value(r).ty();
             types.push(if BufferAnalysis::is_tensor(ty) { b.buffer_type(r)? } else { ty.owned() });
         }
-        let f = b.analysis().callee(op).ok_or_else(|| String::from("expected CallOp to a FuncOp"))?;
-        let callee = b.ssa().op(f).get::<func::FuncOp>().ok_or_else(|| String::from("expected CallOp to a FuncOp"))?;
+        let f = b.analysis().callee(op).ok_or_else(|| BufferizeError::from("expected CallOp to a FuncOp"))?;
+        let callee = b.ssa().op(f).get::<func::FuncOp>().ok_or_else(|| BufferizeError::from("expected CallOp to a FuncOp"))?;
         let inputs = callee.function_type.function().map(|t| t.inputs.clone()).unwrap_or_default();
         let mut operands = Vec::with_capacity(self.operands.len());
         for (i, &v) in self.operands.iter().enumerate() {
@@ -172,7 +172,7 @@ impl<'a> Bufferize<'a> for func::Call {
                 };
             }
             if b.ssa().value(buffer).ty() != &want {
-                buffer = b.cast_or_realloc(buffer, want, op).ok_or_else(|| String::from("'func.call' 操作数的缓冲区类型无法转换"))?;
+                buffer = b.cast_or_realloc(buffer, want, op).ok_or_else(|| BufferizeError::from("'func.call' 操作数的缓冲区类型无法转换"))?;
             }
             operands.push(buffer);
         }
@@ -195,7 +195,7 @@ impl<'a> Bufferize<'a> for func::Return {
     }
 
     /// 随所在的 `func.func` 一起改写
-    fn bufferize(&self, _: OpId, _: &mut Bufferizer<'_, '_, 'a>) -> Result<(), String> {
+    fn bufferize(&self, _: OpId, _: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
         Ok(())
     }
 }

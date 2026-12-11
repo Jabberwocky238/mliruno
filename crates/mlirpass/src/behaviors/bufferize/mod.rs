@@ -11,6 +11,7 @@ mod bufferization;
 mod buffer_cast;
 mod bufferizer;
 mod copies;
+mod error;
 mod func;
 mod func_state;
 mod linalg;
@@ -29,7 +30,6 @@ mod vector;
 mod view_types;
 
 use alloc::boxed::Box;
-use alloc::string::String;
 use alloc::vec::Vec;
 
 use mlircontext::{Op, OpId, ShapedType, TensorType, Type, ValueId};
@@ -41,6 +41,7 @@ pub use analysis::BufferAnalysis;
 pub(crate) use arg_attrs::ArgAttrs;
 use copies::TensorCopies;
 pub use bufferizer::Bufferizer;
+pub use error::BufferizeError;
 pub use func_state::FuncState;
 pub use one_shot::OneShotState;
 pub use options::{BufferizeOptions, Heuristic, LayoutMap, MemorySpace};
@@ -96,12 +97,12 @@ pub trait Bufferize<'a>: Op<'a> {
     fn aliases(&self, a: &BufferAnalysis<'_, 'a>, op: OpId, i: usize) -> Vec<Alias>;
 
     /// 张量值 `v`（`op` 的结果或块参数）缓冲化后的类型（上游 `getBufferType`）；`stack` 是正在求的值，防止递归绕圈
-    fn buffer_type(&self, a: &BufferAnalysis<'_, 'a>, op: OpId, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Type<'static>, String> {
+    fn buffer_type(&self, a: &BufferAnalysis<'_, 'a>, op: OpId, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Type<'static>, BufferizeError> {
         a.default_buffer_type(op, v, stack)
     }
 
     /// 改写成缓冲区上的 op（上游 `bufferize`）；出错时返回诊断
-    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), String>;
+    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError>;
 
     /// 有张量语义，要缓冲化（上游 `hasTensorSemantics`；默认结果、操作数或 region 块参数里有张量）
     fn tensor_semantics(&self, a: &BufferAnalysis<'_, 'a>, op: OpId) -> bool {
@@ -185,13 +186,13 @@ pub trait Bufferize<'a>: Op<'a> {
     }
 
     /// 原地分析完后检查本 op 的前提，不满足时报错（上游 `verifyAnalysis`）
-    fn verify_analysis(&self, _a: &BufferAnalysis<'_, 'a>, _op: OpId) -> Result<(), String> {
+    fn verify_analysis(&self, _a: &BufferAnalysis<'_, 'a>, _op: OpId) -> Result<(), BufferizeError> {
         Ok(())
     }
 
     /// 缓冲化前解决原地分析定下的冲突（上游 `resolveConflicts`；默认给不原地的操作数插拷贝，
     /// 即 `resolveTensorOpOperandConflicts`）
-    fn resolve_conflicts(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), String> {
+    fn resolve_conflicts(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
         TensorCopies::new(b).resolve(op)
     }
 }
@@ -201,8 +202,8 @@ pub trait Handler: Send + Sync {
     fn reads(&self, a: &BufferAnalysis<'_, '_>, op: OpId, i: usize) -> bool;
     fn writes(&self, a: &BufferAnalysis<'_, '_>, op: OpId, i: usize) -> bool;
     fn aliases(&self, a: &BufferAnalysis<'_, '_>, op: OpId, i: usize) -> Vec<Alias>;
-    fn buffer_type(&self, a: &BufferAnalysis<'_, '_>, op: OpId, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Type<'static>, String>;
-    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, '_>) -> Result<(), String>;
+    fn buffer_type(&self, a: &BufferAnalysis<'_, '_>, op: OpId, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Type<'static>, BufferizeError>;
+    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, '_>) -> Result<(), BufferizeError>;
     fn tensor_semantics(&self, a: &BufferAnalysis<'_, '_>, op: OpId) -> bool;
     fn writable(&self, a: &BufferAnalysis<'_, '_>, op: OpId, v: ValueId) -> bool;
     fn must_in_place(&self, a: &BufferAnalysis<'_, '_>, op: OpId, i: usize) -> bool;
@@ -219,8 +220,8 @@ pub trait Handler: Send + Sync {
     fn whole_destination(&self, a: &BufferAnalysis<'_, '_>, op: OpId) -> bool;
     fn build_subset_extraction(&self, op: OpId, b: &mut Bufferizer<'_, '_, '_>, before: OpId) -> Option<ValueId>;
     fn subset_extraction_values(&self, a: &BufferAnalysis<'_, '_>, op: OpId) -> Vec<ValueId>;
-    fn verify_analysis(&self, a: &BufferAnalysis<'_, '_>, op: OpId) -> Result<(), String>;
-    fn resolve_conflicts(&self, op: OpId, b: &mut Bufferizer<'_, '_, '_>) -> Result<(), String>;
+    fn verify_analysis(&self, a: &BufferAnalysis<'_, '_>, op: OpId) -> Result<(), BufferizeError>;
+    fn resolve_conflicts(&self, op: OpId, b: &mut Bufferizer<'_, '_, '_>) -> Result<(), BufferizeError>;
 }
 
 impl<T: for<'a> Bufferize<'a>> Handler for Typed<T> {
@@ -239,15 +240,15 @@ impl<T: for<'a> Bufferize<'a>> Handler for Typed<T> {
         }
     }
 
-    fn buffer_type(&self, a: &BufferAnalysis<'_, '_>, op: OpId, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Type<'static>, String> {
+    fn buffer_type(&self, a: &BufferAnalysis<'_, '_>, op: OpId, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Type<'static>, BufferizeError> {
         match a.ssa().op(op).get::<T>() {
             Some(t) => t.buffer_type(a, op, v, stack),
             None => a.default_buffer_type(op, v, stack),
         }
     }
 
-    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, '_>) -> Result<(), String> {
-        let Some(t) = b.ssa().op(op).get::<T>() else { return Err(String::from("op 结构体与登记的类型不符")) };
+    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, '_>) -> Result<(), BufferizeError> {
+        let Some(t) = b.ssa().op(op).get::<T>() else { return Err(BufferizeError::from("op 结构体与登记的类型不符")) };
         t.bufferize(op, b)
     }
 
@@ -321,11 +322,11 @@ impl<T: for<'a> Bufferize<'a>> Handler for Typed<T> {
         a.ssa().op(op).get::<T>().map(|t| t.subset_extraction_values()).unwrap_or_default()
     }
 
-    fn verify_analysis(&self, a: &BufferAnalysis<'_, '_>, op: OpId) -> Result<(), String> {
+    fn verify_analysis(&self, a: &BufferAnalysis<'_, '_>, op: OpId) -> Result<(), BufferizeError> {
         a.ssa().op(op).get::<T>().map_or(Ok(()), |t| t.verify_analysis(a, op))
     }
 
-    fn resolve_conflicts(&self, op: OpId, b: &mut Bufferizer<'_, '_, '_>) -> Result<(), String> {
+    fn resolve_conflicts(&self, op: OpId, b: &mut Bufferizer<'_, '_, '_>) -> Result<(), BufferizeError> {
         let Some(t) = b.ssa().op(op).get::<T>() else { return Ok(()) };
         t.resolve_conflicts(op, b)
     }

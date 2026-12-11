@@ -5,7 +5,7 @@ use super::*;
     format = "$srcvec `[` $pos `]` attr-dict `:` type($res) `from` type($srcvec)",
     traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
 )]
-pub struct vector_extract {
+pub struct VectorExtractOp {
     pub srcvec: ValueId,
     #[attr(int = "i64")]
     pub pos: Attribute<'static>,

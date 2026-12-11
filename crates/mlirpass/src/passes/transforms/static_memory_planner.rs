@@ -64,7 +64,7 @@ impl Pass for StaticMemoryPlanner {
         let funcs: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).is::<func::FuncOp>()).collect();
         for f in funcs {
             let mut rw = Rewriter::new(ssa, cx.ctx(), cx.dialects(), &self.behaviors);
-            Planning { rw: &mut rw, func: f, algorithm: self.algorithm, arena: self.arena }.run().map_err(|m| PassError::new(self.name(), m))?;
+            Planning { rw: &mut rw, func: f, algorithm: self.algorithm, arena: self.arena }.run().map_err(|m| PassError::new(self.name(), m).at(f))?;
         }
         Ok(())
     }

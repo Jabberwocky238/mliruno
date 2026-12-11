@@ -4,6 +4,6 @@ use super::*;
     "llvm.intr.vscale",
     generic_only
 )]
-pub struct vscale {
+pub struct VScaleOp {
     pub res: Type<'static>,
 }

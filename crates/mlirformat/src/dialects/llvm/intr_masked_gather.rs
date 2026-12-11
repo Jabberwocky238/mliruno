@@ -4,7 +4,7 @@ use super::*;
     "llvm.intr.masked.gather",
     format = "$ptrs `,` $mask (`,` $pass_thru^)? attr-dict `:` functional-type($ptrs $mask $pass_thru, $res)"
 )]
-pub struct masked_gather {
+pub struct MaskedGatherOp {
     pub ptrs: ValueId,
     pub mask: ValueId,
     pub pass_thru: Vec<ValueId>,

@@ -1,5 +1,6 @@
 //! arith 方言的可缓冲化（上游 `Arith/Transforms/BufferizableOpInterfaceImpl.cpp`）。
 
+use crate::BufferizeError;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -29,15 +30,15 @@ impl<'a> Bufferize<'a> for arith::Constant {
         false
     }
 
-    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), String> {
+    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
         let ty = &self.result;
         if !TensorType::try_from(ty).is_ok_and(|t| t.has_rank()) {
-            return Err(String::new());
+            return Err(BufferizeError::from(""));
         }
-        let Some(space) = b.analysis().default_memory_space(ty) else { return Err(String::from("could not infer memory space")) };
+        let Some(space) = b.analysis().default_memory_space(ty) else { return Err(BufferizeError::from("could not infer memory space")) };
         let ssa = b.ssa();
-        let Some(module) = ssa.op(op).ancestors().find(|&o| ssa.op(o).name() == "builtin.module") else { return Err(String::new()) };
-        let Some(&top) = ssa.op(module).regions().first().and_then(|&r| ssa.region(r).blocks().first()) else { return Err(String::new()) };
+        let Some(module) = ssa.op(op).ancestors().find(|&o| ssa.op(o).name() == "builtin.module") else { return Err(BufferizeError::from("")) };
+        let Some(&top) = ssa.op(module).regions().first().and_then(|&r| ssa.region(r).blocks().first()) else { return Err(BufferizeError::from("")) };
         let alignment = b.options().alignment;
         let align_attr = (alignment != 0).then(|| Attribute::i64(alignment as i64));
         // 已有初值、对齐相同的全局量直接用
@@ -95,9 +96,9 @@ impl<'a> Bufferize<'a> for arith::IndexCast {
         alloc::vec![Alias::equivalent(a.ssa().op(op).result(0))]
     }
 
-    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), String> {
+    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
         let source = b.buffer(self.input)?;
-        let Some(s) = b.ssa().value(source).ty().shaped() else { return Err(String::new()) };
+        let Some(s) = b.ssa().value(source).ty().shaped() else { return Err(BufferizeError::from("")) };
         let out = Type::Shaped(alloc::boxed::Box::new(Shaped {
             kind: ShapedKind::MemRef,
             shape: s.shape.clone(),
@@ -123,24 +124,24 @@ impl<'a> Bufferize<'a> for arith::Select {
         alloc::vec![Alias { value: a.ssa().op(op).result(0), relation: Relation::Equivalent, definite: false }]
     }
 
-    fn buffer_type(&self, a: &BufferAnalysis<'_, 'a>, _: OpId, _: mlircontext::ValueId, stack: &mut Vec<mlircontext::ValueId>) -> Result<Type<'static>, String> {
+    fn buffer_type(&self, a: &BufferAnalysis<'_, 'a>, _: OpId, _: mlircontext::ValueId, stack: &mut Vec<mlircontext::ValueId>) -> Result<Type<'static>, BufferizeError> {
         let t = a.buffer_type_in(self.true_value, stack)?;
         let f = a.buffer_type_in(self.false_value, stack)?;
         if t == f {
             return Ok(t);
         }
-        BufferAnalysis::reconcile(&t, &f).ok_or_else(|| String::from("incompatible buffer types on true/false operands"))
+        BufferAnalysis::reconcile(&t, &f).ok_or_else(|| BufferizeError::from("incompatible buffer types on true/false operands"))
     }
 
-    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), String> {
+    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
         if *b.ssa().value(self.condition).ty() != Type::int(1) {
-            return Err(String::from("'arith.select' op only i1 condition values are supported"));
+            return Err(BufferizeError::from("'arith.select' op only i1 condition values are supported"));
         }
         let mut t = b.buffer(self.true_value)?;
         let mut f = b.buffer(self.false_value)?;
         let (tt, ft) = (b.ssa().value(t).ty().owned(), b.ssa().value(f).ty().owned());
         if tt != ft {
-            let target = BufferAnalysis::reconcile(&tt, &ft).ok_or_else(|| String::from("incompatible buffer types on true/false operands"))?;
+            let target = BufferAnalysis::reconcile(&tt, &ft).ok_or_else(|| BufferizeError::from("incompatible buffer types on true/false operands"))?;
             if tt != target {
                 t = b.cast(target.clone(), t, op);
             }

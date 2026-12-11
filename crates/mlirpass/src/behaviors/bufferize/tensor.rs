@@ -1,6 +1,6 @@
 //! tensor 方言的可缓冲化（上游 `Tensor/Transforms/BufferizableOpInterfaceImpl.cpp`）。
 
-use alloc::string::String;
+use crate::BufferizeError;
 use alloc::vec::Vec;
 
 use mlircontext::{Dim, OpId, ShapedType, TensorType, Type, ValueId};
@@ -22,7 +22,7 @@ impl<'a> Bufferize<'a> for tensor::DimOp {
         Vec::new()
     }
 
-    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), String> {
+    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
         let source = b.buffer(self.source)?;
         b.replace_with(op, &memref::DimOp { source, index: self.index, result: Type::Index, ..Default::default() });
         Ok(())
@@ -43,7 +43,7 @@ impl<'a> Bufferize<'a> for tensor::RankOp {
         Vec::new()
     }
 
-    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), String> {
+    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
         let memref = b.buffer(self.tensor)?;
         b.replace_with(op, &memref::RankOp { memref, result: Type::Index, ..Default::default() });
         Ok(())
@@ -72,7 +72,7 @@ impl<'a> Bufferize<'a> for tensor::EmptyOp {
         false
     }
 
-    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), String> {
+    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
         let r = b.ssa().op(op).result(0);
         if !b.ssa().value(r).has_uses() {
             b.rw().erase(op);
@@ -98,7 +98,7 @@ impl<'a> Bufferize<'a> for tensor::ExtractOp {
         Vec::new()
     }
 
-    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), String> {
+    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
         let memref = b.buffer(self.tensor)?;
         b.replace_with(op, &memref::LoadOp { memref, indices: self.indices.clone(), result: self.result.clone(), ..Default::default() });
         Ok(())
@@ -123,11 +123,11 @@ impl<'a> Bufferize<'a> for tensor::FromElementsOp {
         true
     }
 
-    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), String> {
+    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
         let r = b.ssa().op(op).result(0);
         let shape: Vec<i64> = match TensorType::try_from(&self.result).ok().and_then(|t| t.shape()) {
             Some(d) => d.iter().map(|x| if let Dim::Static(n) = x { *n } else { 0 }).collect(),
-            None => return Err(String::new()),
+            None => return Err(BufferizeError::from("")),
         };
         let t = b.allocate_tensor(r, false, op)?;
         let ty = b.buffer_type(t)?;
@@ -178,7 +178,7 @@ impl<'a> Bufferize<'a> for tensor::InsertOp {
         alloc::vec![Alias::equivalent(a.ssa().op(op).result(0))]
     }
 
-    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), String> {
+    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
         let dest = b.buffer(self.dest)?;
         b.rw().create(&memref::StoreOp { value: self.scalar, memref: dest, indices: self.indices.clone(), ..Default::default() }, op);
         b.replace(op, &[dest]);

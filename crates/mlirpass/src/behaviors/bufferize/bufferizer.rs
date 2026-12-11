@@ -1,7 +1,7 @@
 //! 缓冲化改写：包着 [`Rewriter`]，提供取缓冲区、换结果、分配、拷贝等（上游 `getBuffer`、`replaceOpWithBufferizedValues`
 //! 与 `BufferizationOptions` 的 `allocationFn` / `memCpyFn` / `castFn`）。
 
-use alloc::string::String;
+use crate::BufferizeError;
 use alloc::vec::Vec;
 
 use mlircontext::{Attribute, MemRefType, Op, OpId, ShapedType, Str, Type, ValueId};
@@ -57,12 +57,12 @@ impl<'r, 's, 'a> Bufferizer<'r, 's, 'a> {
     }
 
     /// 张量值 `v` 缓冲化后的类型
-    pub fn buffer_type(&self, v: ValueId) -> Result<Type<'static>, String> {
+    pub fn buffer_type(&self, v: ValueId) -> Result<Type<'static>, BufferizeError> {
         self.analysis().buffer_type(v)
     }
 
     /// 张量 `v` 的缓冲区（上游 `getBuffer`）：`v` 来自 `to_tensor` 时取它的缓冲区，否则紧接 `v` 的定义建 `to_buffer`
-    pub fn buffer(&mut self, v: ValueId) -> Result<ValueId, String> {
+    pub fn buffer(&mut self, v: ValueId) -> Result<ValueId, BufferizeError> {
         if let Some(t) = self.ssa().value(v).defining::<bufferization::ToTensorOp>() {
             return Ok(t.buffer);
         }
@@ -70,7 +70,7 @@ impl<'r, 's, 'a> Bufferizer<'r, 's, 'a> {
         let at = match self.ssa().value(v).def() {
             Def::Result(o, _) => At::After(o),
             Def::Arg(b, _) => At::Start(b),
-            Def::Forward => return Err(String::from("值还没有定义")),
+            Def::Forward => return Err(BufferizeError::from("值还没有定义")),
         };
         let op = self.rw.create_at(&bufferization::ToBufferOp { tensor: v, buffer, ..Default::default() }, at);
         Ok(self.ssa().op(op).result(0))
@@ -129,10 +129,10 @@ impl<'r, 's, 'a> Bufferizer<'r, 's, 'a> {
 
     /// 在 `before` 前为张量 `v` 新分配一个同形状的张量（`bufferization.alloc_tensor`）；`copy` 时拷贝内容，
     /// 否则动态维取 `v` 的定义能给出的（`tensor.empty`），给不出时用 `tensor.dim`（上游 `allocateTensorForShapedValue`）
-    pub fn allocate_tensor(&mut self, v: ValueId, copy: bool, before: OpId) -> Result<ValueId, String> {
+    pub fn allocate_tensor(&mut self, v: ValueId, copy: bool, before: OpId) -> Result<ValueId, BufferizeError> {
         let ty = self.ssa().value(v).ty().owned();
         if !mlircontext::TensorType::try_from(&ty).is_ok_and(|t| t.has_rank()) {
-            return Err(String::from("copying of unranked tensors is not implemented"));
+            return Err(BufferizeError::from("copying of unranked tensors is not implemented"));
         }
         let mut t = bufferization::AllocTensorOp { result: ty, ..Default::default() };
         if copy {
@@ -150,7 +150,7 @@ impl<'r, 's, 'a> Bufferizer<'r, 's, 'a> {
 
     /// 在 `before` 前为 `v`（还没定义好的 op 结果）新分配同形状的张量，动态维用给出的 `dynamic`（上游
     /// `allocateTensorForShapedValue` 里由 op 自己给出形状的情形）；内存空间按 `v` 的缓冲区类型
-    pub fn allocate_tensor_sized(&mut self, v: ValueId, dynamic: Vec<ValueId>, before: OpId) -> Result<ValueId, String> {
+    pub fn allocate_tensor_sized(&mut self, v: ValueId, dynamic: Vec<ValueId>, before: OpId) -> Result<ValueId, BufferizeError> {
         let ty = self.ssa().value(v).ty().owned();
         let buffer = self.buffer_type(v)?;
         let memory_space = buffer.shaped().and_then(|s| s.memory_space()).map(Attribute::owned);

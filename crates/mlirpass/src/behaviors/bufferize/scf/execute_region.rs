@@ -1,7 +1,7 @@
 //! `scf.execute_region` 的可缓冲化：结果与唯一的 `scf.yield` 的值等价；缓冲化时 region 整个挪到新 op。
 //! 多个 yield 不支持；非入口块的张量参数尚未支持。
 
-use alloc::string::String;
+use crate::BufferizeError;
 use alloc::vec::Vec;
 
 use mlircontext::{OpId, RegionId, Type, ValueId};
@@ -54,20 +54,20 @@ impl<'a> Bufferize<'a> for scf::ExecuteRegion {
     }
 
     /// 要有唯一的 `scf.yield`
-    fn verify_analysis(&self, a: &BufferAnalysis<'_, 'a>, _: OpId) -> Result<(), String> {
+    fn verify_analysis(&self, a: &BufferAnalysis<'_, 'a>, _: OpId) -> Result<(), BufferizeError> {
         match UniqueYield::of(a.ssa(), self.region) {
             Some(_) => Ok(()),
-            None => Err(String::from("'scf.execute_region' op op without unique scf.yield is not supported")),
+            None => Err(BufferizeError::from("'scf.execute_region' op op without unique scf.yield is not supported")),
         }
     }
 
     /// 建结果为 yield 的值类型的新 op，region 挪过去；结果依次用 `to_tensor` 包回
-    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), String> {
-        let y = UniqueYield::of(b.ssa(), self.region).ok_or_else(|| String::from("'scf.execute_region' op op without unique scf.yield is not supported"))?;
+    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
+        let y = UniqueYield::of(b.ssa(), self.region).ok_or_else(|| BufferizeError::from("'scf.execute_region' op op without unique scf.yield is not supported"))?;
         let types: Vec<Type<'static>> = b.ssa().op(y).operands().iter().map(|&v| b.ssa().value(v).ty().owned()).collect();
         let blocks = b.ssa().region(self.region).blocks().to_vec();
         if blocks.iter().skip(1).any(|&blk| b.ssa().block(blk).args().iter().any(|&v| BufferAnalysis::is_tensor(b.ssa().value(v).ty()))) {
-            return Err(String::from("'scf.execute_region' 非入口块的张量参数尚未支持"));
+            return Err(BufferizeError::from("'scf.execute_region' 非入口块的张量参数尚未支持"));
         }
         let new = b.rw().create(&scf::ExecuteRegion { no_inline: self.no_inline, result: types, ..Default::default() }, op);
         let dst = b.ssa().op(new).region(0);

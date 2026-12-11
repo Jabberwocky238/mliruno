@@ -5,7 +5,7 @@ use super::*;
     format = "`(` $in `)` attr-dict `:` functional-type($in, $res)",
     traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, SameOperandsAndResultElementType)
 )]
-pub struct vector_reduce_fmin {
+pub struct VectorReduceFMinOp {
     #[name = "in"]
     pub in_: ValueId,
     #[name = "fastmathFlags"]

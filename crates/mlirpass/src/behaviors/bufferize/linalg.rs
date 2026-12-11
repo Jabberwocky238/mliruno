@@ -5,6 +5,7 @@
 //! `linalg.generic` 直接实现 [`Bufferize`]；命名 op（matmul、fill、逐元素 ..）经 [`Structured`] 表项，
 //! 用 `#[mlir::linalg_named]` 给出的 [`NamedStructured`] 部件，在 [`BufferizeTable::structured`] 登记。
 
+use crate::BufferizeError;
 use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -80,7 +81,7 @@ impl DstOp {
     }
 
     /// 操作数换成缓冲区（标量照旧），建没有结果的同名 op，函数体挪过去，结果换成输出缓冲区
-    fn bufferize<'a>(&self, op: OpId, mut st: OperationState<'a>, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), String> {
+    fn bufferize<'a>(&self, op: OpId, mut st: OperationState<'a>, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
         let mut operands = Vec::with_capacity(self.inputs.len() + self.outputs.len());
         for &v in &self.inputs {
             operands.push(if BufferAnalysis::is_tensor(b.ssa().value(v).ty()) { b.buffer(v)? } else { v });
@@ -123,7 +124,7 @@ impl<'a> Bufferize<'a> for linalg::Generic {
         DstOp::generic(self).elementwise(a, op, operands)
     }
 
-    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), String> {
+    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
         let st = linalg::Generic { result_tensors: Vec::new(), ..self.clone() }.state();
         DstOp::generic(self).bufferize(op, st, b)
     }
@@ -143,7 +144,7 @@ impl<'a> Bufferize<'a> for linalg::Reduce {
         DstOp::reduce(self).aliases(a, op, i)
     }
 
-    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), String> {
+    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
         let st = linalg::Reduce { result: Vec::new(), ..self.clone() }.state();
         DstOp::reduce(self).bufferize(op, st, b)
     }
@@ -179,12 +180,12 @@ impl<T: for<'a> Op<'a> + NamedStructured + 'static> Handler for Structured<T> {
         }
     }
 
-    fn buffer_type(&self, a: &BufferAnalysis<'_, '_>, op: OpId, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Type<'static>, String> {
+    fn buffer_type(&self, a: &BufferAnalysis<'_, '_>, op: OpId, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Type<'static>, BufferizeError> {
         a.default_buffer_type(op, v, stack)
     }
 
-    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, '_>) -> Result<(), String> {
-        let Some(t) = b.ssa().op(op).get::<T>() else { return Err(String::from("op 结构体与登记的类型不符")) };
+    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, '_>) -> Result<(), BufferizeError> {
+        let Some(t) = b.ssa().op(op).get::<T>() else { return Err(BufferizeError::from("op 结构体与登记的类型不符")) };
         let d = DstOp::named(t.parts(b.ssa()));
         let mut st = t.state();
         st.results.clear();
@@ -256,11 +257,11 @@ impl<T: for<'a> Op<'a> + NamedStructured + 'static> Handler for Structured<T> {
         if self.copy { alloc::vec![a.ssa().op(op).operand(1)] } else { Vec::new() }
     }
 
-    fn verify_analysis(&self, _: &BufferAnalysis<'_, '_>, _: OpId) -> Result<(), String> {
+    fn verify_analysis(&self, _: &BufferAnalysis<'_, '_>, _: OpId) -> Result<(), BufferizeError> {
         Ok(())
     }
 
-    fn resolve_conflicts(&self, op: OpId, b: &mut Bufferizer<'_, '_, '_>) -> Result<(), String> {
+    fn resolve_conflicts(&self, op: OpId, b: &mut Bufferizer<'_, '_, '_>) -> Result<(), BufferizeError> {
         TensorCopies::new(b).resolve(op)
     }
 }
@@ -296,7 +297,7 @@ impl<'a> Bufferize<'a> for linalg::SoftmaxOp {
         alloc::vec![Alias::equivalent(a.ssa().op(op).result(0))]
     }
 
-    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), String> {
+    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
         let input = b.buffer(self.input)?;
         let output = b.buffer(self.output)?;
         b.rw().create(&linalg::SoftmaxOp { input, output, result: Vec::new(), ..self.clone() }, op);
@@ -322,7 +323,7 @@ impl<'a> Bufferize<'a> for linalg::PackOp {
         alloc::vec![Alias::equivalent(a.ssa().op(op).result(0))]
     }
 
-    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), String> {
+    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
         let source = b.buffer(self.source)?;
         let dest = b.buffer(self.dest)?;
         b.rw().create(&linalg::PackOp { source, dest, result: Vec::new(), ..self.clone() }, op);
@@ -348,7 +349,7 @@ impl<'a> Bufferize<'a> for linalg::UnPackOp {
         alloc::vec![Alias::equivalent(a.ssa().op(op).result(0))]
     }
 
-    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), String> {
+    fn bufferize(&self, op: OpId, b: &mut Bufferizer<'_, '_, 'a>) -> Result<(), BufferizeError> {
         let source = b.buffer(self.source)?;
         let dest = b.buffer(self.dest)?;
         b.rw().create(&linalg::UnPackOp { source, dest, result: Vec::new(), ..self.clone() }, op);
