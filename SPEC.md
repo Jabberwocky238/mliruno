@@ -1074,6 +1074,14 @@ moremath（`crates/moremath`，0.2.4）：bf16 / f16 / tf32 / u1 / u4 / i4 等�
 - 现状：O0 也用 regalloc2 的 Ion（`transforms/regalloc.rs` 里写死 `Algorithm::Ion`），**没有接 Fastalloc**。
 - 目标：O0 按优化级别改用 Fastalloc（同 LLVM `-O0` 的 fast 寄存器分配），换取编译速度；按优化级别选择（rustc 后端取 `-Copt-level`）。
   产物与 debug 速度分开测（产物快不能牺牲在 O0 上，O0 要的是编译快）。
+- **测过，暂不切（2026-12-11，jw238-73）**：Fastalloc 原先根本用不了（O0 探测程序 7 个报"搬运的源 Slot 里什么都没有"）：它按块编号倒着处理块、
+  只在定义处写溢出槽，要求用到值的块编号在定义块之后，而后端布局常把循环体放在条件块前面。现在交给 regalloc2 的块按逆后序编号
+  （`regalloc_prog.rs` 的 `rpo_order`），Fastalloc 下 17 个探测程序 riscv64 / aarch64 全对；Ion 也受益（-O 指令 20130 → 19900，−1.1%）。
+  uno-opt 的 `riscv-regalloc` / `aarch64-regalloc` 加了 `fast` 选项。
+  量出来不值得切（release uno-opt，sort O0 复制 200 份、约 7 万个函数，只跑寄存器分配）：墙钟 Ion 2.82–2.90 s、Fastalloc 2.94–2.97 s，
+  峰值内存 3.1–3.2 G → 4.0 G；O0 产物 ops 24616 → 40031（+63%）。regalloc2 本身 Fastalloc 快约 7 倍，但溢出代码多，改 IR（建 `ld` / `sd`、
+  `set_ty` 克隆类型）的开销抵掉了；寄存器分配又是逐函数串行的。所以 rustc 后端 O0 仍用 Ion。
+  要让 O0 编得快，先做：寄存器分配按函数并行（`Split::run`）、改 IR 那一步减分配（溢出读写建 op 与类型克隆），之后再比 Fastalloc。
 
 ### 12.6 JIT
 

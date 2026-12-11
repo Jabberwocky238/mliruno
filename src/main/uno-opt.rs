@@ -94,8 +94,8 @@ const PASSES: [(&str, &str); 54] = [
     ("cse", "公共子表达式消除"),
     ("trivial-dce", "删显然死的 op 与走不到的块"),
     ("mem2reg", "内存槽提升为 SSA 值"),
-    ("riscv-regalloc", "riscv 寄存器分配（regalloc2）与栈帧；选项 march、xlen、abi、const-pool=gp,tp（常量池）、fpr-spill（整数溢出进浮点寄存器）"),
-    ("aarch64-regalloc", "aarch64 寄存器分配（线性扫描）与栈帧"),
+    ("riscv-regalloc", "riscv 寄存器分配（regalloc2）与栈帧；选项 march、xlen、abi、const-pool=gp,tp（常量池）、fpr-spill（整数溢出进浮点寄存器）、fast（Fastalloc，O0 用）"),
+    ("aarch64-regalloc", "aarch64 寄存器分配（regalloc2）与栈帧；选项 fast（Fastalloc，O0 用）"),
     ("convert-arith-to-llvm", "arith → llvm（选项 index-bitwidth=N）"),
     ("convert-cf-to-llvm", "cf → llvm（选项 index-bitwidth=N）"),
     ("convert-complex-to-llvm", "complex → llvm（选项 complex-range=improved|basic|none）"),
@@ -310,7 +310,7 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
         }
         "riscv-regalloc" => {
             // 寄存器分配自己的选项：常量池的基址寄存器、整数溢出进浮点寄存器；其余同选指令
-            let (mut pool, mut fpr_spill) = (Vec::new(), false);
+            let (mut pool, mut fpr_spill, mut fast) = (Vec::new(), false, false);
             let mut rest = Vec::new();
             for &(k, v) in &kv {
                 match k {
@@ -324,12 +324,22 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
                         }
                     }
                     "fpr-spill" => fpr_spill = flag(v).ok_or_else(|| format!("{name} 的 fpr-spill 要 true / false"))?,
+                    "fast" => fast = flag(v).ok_or_else(|| format!("{name} 的 fast 要 true / false"))?,
                     _ => rest.push((k, v)),
                 }
             }
-            riscv_target(name, &rest).map(|(rv32, _, _)| Box::new(if rv32 { RiscvRegAlloc::rv32() } else { RiscvRegAlloc::rv64() }.const_pool(&pool).fpr_spill(fpr_spill)) as Box<dyn Pass>)
+            riscv_target(name, &rest).map(|(rv32, _, _)| Box::new(if rv32 { RiscvRegAlloc::rv32() } else { RiscvRegAlloc::rv64() }.const_pool(&pool).fpr_spill(fpr_spill).fast(fast)) as Box<dyn Pass>)
         }
-        "aarch64-regalloc" => no_opts(&kv).map(|()| Box::new(Aarch64RegAlloc::new()) as Box<dyn Pass>),
+        "aarch64-regalloc" => {
+            let mut fast = false;
+            for &(k, v) in &kv {
+                match k {
+                    "fast" => fast = flag(v).ok_or_else(|| format!("{name} 的 fast 要 true / false"))?,
+                    _ => return Err(format!("{name} 不认识选项 {k}（可用：fast）")),
+                }
+            }
+            Ok(Box::new(Aarch64RegAlloc::new().fast(fast)) as Box<dyn Pass>)
+        }
         "convert-arith-to-llvm" => llvm_types(name, &kv, &[]).map(|(t, _)| Box::new(ArithToLlvm::new(t)) as Box<dyn Pass>),
         "convert-cf-to-llvm" => llvm_types(name, &kv, &[]).map(|(t, _)| Box::new(CfToLlvm::new(t)) as Box<dyn Pass>),
         "convert-complex-to-llvm" => {

@@ -6,7 +6,7 @@
 //! 虚拟的由分配器挑；读改写 op 的结果复用绑定的 operand；调用破坏可分配的调用者保存寄存器（它自己固定定义的除外）。
 //! 跳转传给后继的实参（行为"分支"）不当 operand，走 regalloc2 的块参数。
 
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec;
@@ -57,6 +57,33 @@ struct BlockInfo {
     args: Vec<Vec<VReg>>,
 }
 
+/// 块按逆后序编号（入口块第一个）：Fastalloc 按编号倒着处理块，在定义处才写溢出槽，要求用到值的块编号在定义它的块之后
+/// （布局次序做不到：后端常把循环体放在条件块之前）。入口到不了的块放在最后（分配前已删掉）
+fn rpo_order(ssa: &SsaCfg<'_>, blocks: &[BlockId]) -> Vec<BlockId> {
+    let succs = |b: BlockId| -> Vec<BlockId> { ssa.block(b).ops().last().map(|t| ssa.op(t).successors().to_vec()).unwrap_or_default() };
+    let Some(&entry) = blocks.first() else { return Vec::new() };
+    let mut seen: BTreeSet<BlockId> = BTreeSet::new();
+    let mut post = Vec::with_capacity(blocks.len());
+    // （块，它的后继，下一个要看的后继）
+    let mut stack = vec![(entry, succs(entry), 0usize)];
+    seen.insert(entry);
+    while let Some((b, ss, k)) = stack.last_mut() {
+        if let Some(&s) = ss.get(*k) {
+            *k += 1;
+            if seen.insert(s) {
+                let next = succs(s);
+                stack.push((s, next, 0));
+            }
+        } else {
+            post.push(*b);
+            stack.pop();
+        }
+    }
+    post.reverse();
+    post.extend(blocks.iter().filter(|b| !seen.contains(b)));
+    post
+}
+
 /// 交给 regalloc2 的函数
 pub(super) struct Prog {
     insts: Vec<InstInfo>,
@@ -71,7 +98,7 @@ pub(super) struct Prog {
 impl Prog {
     pub(super) fn new<I: Isa>(ssa: &SsaCfg<'_>, region: RegionId, isa: &I, regs: &RegFile, branches: &BranchTable) -> Result<Self, String> {
         let roles = isa.roles();
-        let ids: Vec<BlockId> = ssa.region(region).blocks().to_vec();
+        let ids = rpo_order(ssa, ssa.region(region).blocks());
         let index: BTreeMap<BlockId, usize> = ids.iter().enumerate().map(|(k, &b)| (b, k)).collect();
         let mut p = Prog { insts: Vec::new(), blocks: Vec::new(), values: Vec::new(), vregs: BTreeMap::new(), virtual_defs: Vec::new() };
         for (bi, &b) in ids.iter().enumerate() {
