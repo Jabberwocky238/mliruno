@@ -1,5 +1,8 @@
 //! 方言专属的 pass（SPEC 7.2：`passes/dialects/<方言>/`）
 
+mod amdgpu;
 mod llvm;
+
+pub use amdgpu::{AmdgpuEmulateAtomics, Chipset};
 
 pub use llvm::{GlobalValueNumbering, InstCombine, ScalarReplacementOfAggregates};

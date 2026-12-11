@@ -148,7 +148,7 @@ impl Display for Attribute<'_> {
             Self::Unit => f.write_str("unit"),
             Self::Bool(b) => b.fmt(f),
             Self::Int { lit, ty } | Self::Float { lit, ty } => write!(f, "{lit}{}", TySuffix(ty)),
-            Self::Str { lit, ty } => write!(f, "\"{lit}\"{}", TySuffix(ty)),
+            Self::Str { lit, ty } => write!(f, "\"{}\"{}", Escaped(lit), TySuffix(ty)),
             Self::Type(t) => t.fmt(f),
             Self::Array(xs) => {
                 f.write_str("[")?;
@@ -179,13 +179,59 @@ impl Display for Attribute<'_> {
     }
 }
 
+/// 字符串字面量（存的是原文，转义未展开）按 MLIR 的写法重写（`llvm::printEscapedString`）：先展开 `\n`、`\t`、
+/// `\"`、`\\`、`\XX`，再把 `\` 写成 `\\`、可打印且不是 `"` 的字节原样写、其余写成 `\XX`（大写十六进制）
+struct Escaped<'s>(&'s str);
+
+impl Display for Escaped<'_> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        let b = self.0.as_bytes();
+        // 常见情形：没有反斜杠、全是可打印 ASCII 且没有 `"`，原样写
+        if b.iter().all(|&c| (0x20..0x7f).contains(&c) && c != b'\\' && c != b'"') {
+            return f.write_str(self.0);
+        }
+        let hex = |c: u8| -> Option<u8> { (c as char).to_digit(16).map(|d| d as u8) };
+        let mut i = 0;
+        while i < b.len() {
+            let mut c = b[i];
+            i += 1;
+            if c == b'\\' && i < b.len() {
+                let n = b[i];
+                i += 1;
+                c = match n {
+                    b'n' => b'\n',
+                    b't' => b'\t',
+                    b'"' => b'"',
+                    b'\\' => b'\\',
+                    _ => match (hex(n), b.get(i).copied().and_then(hex)) {
+                        (Some(h), Some(l)) => {
+                            i += 1;
+                            (h << 4) | l
+                        }
+                        _ => {
+                            i -= 1;
+                            b'\\'
+                        }
+                    },
+                };
+            }
+            match c {
+                b'\\' => f.write_str("\\\\")?,
+                0x20..=0x7e if c != b'"' => write!(f, "{}", c as char)?,
+                _ => write!(f, "\\{c:02X}")?,
+            }
+        }
+        Ok(())
+    }
+}
+
 pub struct Untyped<'s, 'a>(pub &'s Attribute<'a>);
 
 impl Display for Untyped<'_, '_> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         match self.0 {
             Attribute::Int { lit, .. } | Attribute::Float { lit, .. } => f.write_str(lit),
-            Attribute::Str { lit, .. } => write!(f, "\"{lit}\""),
+            Attribute::Str { lit, .. } => write!(f, "\"{}\"", Escaped(lit)),
             Attribute::Builtin { name, body, .. } => write!(f, "{name}{body}"),
             Attribute::Extended { ext, .. } => write!(f, "#{ext}"),
             other => other.fmt(f),
