@@ -111,6 +111,10 @@ fn to_const(rw: &mut Rewriter<'_, '_>, op: OpId, w: u32, v: u64) -> bool {
 
 /// 用已有的值替换 `op`
 fn to_value(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId) -> bool {
+    // 走不到的块里可以有用自己结果的 op（`%x = llvm.add %x, 0`）：换成自己不算化简
+    if rw.ssa().op(op).results().contains(&v) {
+        return false;
+    }
     rw.replace(op, &[v]);
     true
 }
