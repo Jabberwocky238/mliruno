@@ -1,4 +1,4 @@
-//! `ScalarReplacementOfAggregates`（`sroa`）：把栈上的 `llvm.alloca` 按访问到的字节区间拆成若干小槽（同 LLVM 的 SROA：
+//! `ScalarReplacementOfAggregates`（`llvm-sroa`，mliruno 专有；上游 mlir 的 `sroa` 按类型的字段拆，与这里不同）：把栈上的 `llvm.alloca` 按访问到的字节区间拆成若干小槽（同 LLVM 的 SROA：
 //! 按切片分区，不按类型的字段拆），拆出来的槽多半能再被 `mem2reg` 提升成 SSA 值。
 //!
 //! 1. 收集：从 `alloca` 出发顺着常量偏移的 `getelementptr` 走，每个使用都要是下面之一，否则整个 `alloca` 不动：
@@ -62,7 +62,7 @@ impl ScalarReplacementOfAggregates {
 
 impl Pass for ScalarReplacementOfAggregates {
     fn name(&self) -> &str {
-        "sroa"
+        "llvm-sroa"
     }
 
     fn run<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, op: OpId, _exec: &dyn Exec) -> Result<(), PassError> {
@@ -175,7 +175,7 @@ fn libc_args<'s>(c: &'s llvm::CallOp, name: &str) -> Option<&'s [ValueId]> {
 }
 
 /// `getelementptr` 的常量偏移（字节）；有非常量下标为 `None`
-fn gep_offset(ssa: &SsaCfg<'_>, g: &llvm::GEPOp, bits: u32) -> Option<i64> {
+pub(super) fn gep_offset(ssa: &SsaCfg<'_>, g: &llvm::GEPOp, bits: u32) -> Option<i64> {
     let Attribute::Type(t) = &g.elem_type else { return None };
     let elem = LlvmTy::of_xlen(t, bits)?;
     let Attribute::DenseArray { values, .. } = &g.raw_constant_indices else { return None };

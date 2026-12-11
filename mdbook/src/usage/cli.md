@@ -21,7 +21,7 @@ cat input.mlir | uno-opt - -o out.mlir
 | `-o <file>` | output file; missing or `-` is stdout |
 | `--pass-pipeline=<p>` | textual pipeline; an op name with parentheses means "nest on these ops, in parallel" |
 | `--canonicalize[=opts]` | canonicalize; option `region-simplify=normal\|aggressive` |
-| `--cse`, `--dce`, `--mem2reg` | common-subexpression elimination, dead-code elimination, slot promotion |
+| `--cse`, `--trivial-dce`, `--mem2reg` | common-subexpression elimination, trivial dead-code (and unreachable-block) elimination, slot promotion |
 | `--mlir-print-op-generic` | generic form |
 | `--split-input-file` | split at `// -----` |
 | `--mlir-disable-threading` | single-threaded executor |

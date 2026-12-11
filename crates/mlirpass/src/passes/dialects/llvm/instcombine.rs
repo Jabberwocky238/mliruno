@@ -12,6 +12,8 @@
 //! - 扩展与截断：`zext (zext x)`、`sext (sext x)` 合成一次；`trunc (zext/sext x)` 按宽度变成 `x` / 扩展 / 截断；`trunc (trunc x)`。
 //! - 指针：`gep p[0]` → `p`；`gep (gep p[C1] : i8)[C2] : i8` → `gep p[C1+C2] : i8`；`bitcast` 到同类型、`bitcast (bitcast x)` 回到原类型。
 //!
+//! - 分支：见 `simplify_cfg`（常量条件、空转块、并入单前驱、统一的块参数等）。
+//!
 //! 运算的 `nsw` / `nuw` / `exact` 标记在改写出的新 op 上都不带（只会更保守）。
 
 use alloc::vec::Vec;
@@ -707,4 +709,5 @@ impl<'a> Rule<'a> for Bitcast {
 fn register(t: &mut RuleTable) {
     t.add(Add).add(Sub).add(Mul).add(And).add(Or).add(Xor).add(Shl).add(LShr).add(AShr).add(UDiv).add(SDiv).add(URem).add(SRem);
     t.add(ICmp).add(Select).add(ZExt).add(SExt).add(Trunc).add(Gep).add(Bitcast);
+    super::simplify_cfg::register(t);
 }

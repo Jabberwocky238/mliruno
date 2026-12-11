@@ -1043,7 +1043,20 @@ moremath（`crates/moremath`，0.2.4）：bf16 / f16 / tf32 / u1 / u4 / i4 等�
     本身不变，上游 fixture 仍与 mlir-opt 一致）：常量折叠、恒等式、常量放右、`x-C`→`x+(-C)`、乘除取余 2 的幂→移位 / 与、
     `(x op C1) op C2` 合常量、`icmp` / `select` / 扩展截断 / `gep` / `bitcast` 的化简。在流水线里顶替 mem2reg 之后的 canonicalize。
     rustc 后端测试的 riscv64 指令数 1913 → 1716（再 −10%）；C O0 fixture 7447 → 7416；对拍不退。
-  - 下一步 GVN（冗余读、跨块的公共子表达式）。
+  - **sroa 改名 `llvm-sroa`**（42 定，2026-12-11）：保留 LLVM 式按字节切片（中端流水线要的就是它），不对齐上游 mlir `sroa`
+    （上游按类型字段拆、经 `DestructurableAllocationOpInterface`，输出本就不同）；`sroa` 这个名字留给将来与上游一致的实现，
+    ~/unotest 的 `test/pass/sroa` 用例按上游写，在那之前不通过。
+  - **llvm 分支化简**（`dialects/llvm/simplify_cfg.rs`，登记在 `instcombine` 的规则表里，同 cf 方言的规范化规则，上游 llvm 方言没有）：
+    `llvm.br` 并入单前驱 / 越过空转块 / 统一的块参数；`llvm.cond_br` 常量条件、两个后继相同（不同操作数用 `llvm.select`）、
+    后继只有 `llvm.unreachable`；`llvm.switch` 常量值、只有默认分支、去掉与默认相同的分支、越过空转块。
+  - **GVN**（`gvn`，`GlobalValueNumbering`，选项 `ptr-bits=32|64`）：纯运算的跨块公共子表达式 `cse` 已沿支配树做，这里补
+    ① 冗余读与写→读转发：沿支配树记"地址 → 值"，地址拆成基对象（`alloca` / 全局量 / 函数参数 / 其它）+ 常量偏移判重叠，
+    没逃逸的 `alloca` 不受调用和未知 op 影响；跨块时把直接支配者到本块各路径上的写都算上；
+    ② 分支条件传播：单前驱的边上条件为常量，`icmp eq x, C` 的真边上 `x` 为 `C`，`switch` 专属目标里值为该常量，
+    同一对操作数的别的 `icmp` 被蕴含时（`ult` ⇒ `ule` 真、`ugt` 假）为常量。流水线：llvm-sroa → mem2reg → instcombine → gvn → instcombine → cse。
+    rustc 后端 7 个程序（5 个测试 + loops、recursion）-O 指令数 riscv64 1929 → 1871（−3%）、aarch64 1783 → 1683（−5.6%），
+    loops 182 → 173 / 180 → 167；run-riscv.sh / run-aarch64.sh 10/10，parity 175/178 不退。
+  - 下一步循环：rotate → unroll → indvars（另：loops 里还有 `step_by` 等小函数没内联，`inline` 尚未接 llvm.func）。
 
 ### 12.4 目标文件与链接
 
@@ -1128,7 +1141,7 @@ run-riscv.sh / run-aarch64.sh 各 10/10、parity 四种配置各 175/178、riscv
 | 12.15 llvm-mc 覆盖率刷新 | jw238-e7 | 最后 |
 | unotest 兼容点（12-11 [7a9845] 调查，unotest b7c9e2b：mlir23 2341/6059、mlir22 86/2082、test/pass 160/551）：uno-opt 认 `--mlir-print-debuginfo`、`--mlir-use-nameloc-as-prefix`；convert-vector-to-llvm 认 enable-arm-sve / enable-x86 / vector-contract-lowering / vector-transpose-lowering；canonicalize 认 cse-between-iterations | jw238-1f | 12.13 之后、12.2 之前（快） |
 | 12.2 核心方言缺的 pass（挡 663 个 unotest 用例）：fold-memref-alias-ops 110、math-expand-ops 64、convert-complex-to-standard 49、linalg-fold-unit-extent-dims 44、remove-dead-values 37、promote-buffers-to-stack 30、resolve-shaped-type-result-dims 23、scf-for-loop-canonicalization 22 …；之后 498 个"有 pass 输出不同"。计数改以 `~/unotest/run.py` 为准 | jw238-1f | 并入 12.2 |
-| 已有 pass 与上游不一致：mliruno `dce` 删掉、改为 trivial-dce 并补删不可达块；mem2reg 未初始化读给 undef（同上游，现为 poison）；convert-func-to-llvm 留下无用 unrealized_conversion_cast；顶层 `-p 'func.func(..)'` 要同上游报错；sroa 输出与上游不同（对齐上游或改名为专有 pass，42 定） | jw238-42 | GVN 之前 |
+| 已有 pass 与上游不一致：mliruno `dce` 删掉、改为 trivial-dce 并补删不可达块；mem2reg 未初始化读给 undef（同上游，现为 poison）；convert-func-to-llvm 留下无用 unrealized_conversion_cast；顶层 `-p 'func.func(..)'` 要同上游报错；sroa 输出与上游不同（对齐上游或改名为专有 pass，42 定） | jw238-42 | **已完成**（2026-12-11）：`dce` → `trivial-dce`（删块）、undef、清死 cast、顶层锚点报错、sroa 改名 `llvm-sroa`（见 12.3）；unotest test/pass 166 → 169 |
 | 厂商 GPU 兼容（用户 12-11 定要兼容：amdgpu、rocdl、nvvm、nvgpu、xegpu、xevm）：22 个 pass（挡约 640 用例）与缺的 op（另有 spirv、quant、ml_program 等 274 个用例缺 op） | jw238-e7 | 12.4 TLS 之后、12.14 之前 |
 | transform-interpreter / transform 方言（挡 643 个用例） | — | 不兼容（用户 12-11 定：同 PDL，是内嵌 DSL，没用）；底层变换（linalg 切块 / 融合 / 向量化、vector lowering 规则组）需要时做成普通 pass + 选项 |
 | 不兼容（用户 12-11 定）：PDL、OpenACC、OpenMP；Wasm、Shard/MPI 待定 | — | 不做 |

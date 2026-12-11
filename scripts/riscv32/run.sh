@@ -1,7 +1,7 @@
 #!/bin/sh
 # RV32（rv32imafdc / ilp32d）端到端对拍：progs/<名>.mlir 分别经
 #   ours：uno-opt（convert-scf-to-cf、convert-arith-to-riscv、riscv-regalloc，经 mlirtarget 出 ELF32 `.o`）
-#   ll  ：同 ref 的 mlir-opt 降到 llvm 方言后交给 uno-opt（sroa、mem2reg、instcombine、cse、convert-llvm-to-riscv、riscv-regalloc）
+#   ll  ：同 ref 的 mlir-opt 降到 llvm 方言后交给 uno-opt（llvm-sroa、mem2reg、instcombine、gvn、instcombine、cse、convert-llvm-to-riscv、riscv-regalloc）
 #   ref ：mlir-opt（降到 llvm，index 32 位）→ mlir-translate → llc
 # 编成目标文件，与 progs/<名>_driver.c（容器里 gcc 编，裸机、不用 libc）、start.c、libgcc（i64 除法等）链接，
 # 在 qemu-riscv32 里跑，比对输出。
@@ -44,7 +44,7 @@ for n in $names; do
     # 编不过的变体报出来，不链接（对拍时记 FAIL）
     tgt="--target=riscv32 -march=rv32imafdc -mabi=$abi"
     sel="march=rv32imafdc abi=$abi"
-    llvm_sel="sroa{ptr-bits=32},mem2reg,instcombine,cse,convert-llvm-to-riscv{$sel}"
+    llvm_sel="llvm-sroa{ptr-bits=32},mem2reg,instcombine,gvn{ptr-bits=32},instcombine,cse,convert-llvm-to-riscv{$sel}"
     # 源本身是 llvm 方言（有 llvm.func）的走 llvm 那条流水线，其余走 arith 直接下降
     if grep -q "llvm\.func" "$src"; then front=$llvm_sel; else front="convert-scf-to-cf,convert-arith-to-riscv{$sel}"; fi
     "$bin/uno-opt" "$src" $tgt -p "builtin.module($front,riscv-regalloc{march=rv32imafdc})" -c -o "$out/$n.o" || echo "uno-opt 编不过：$n"

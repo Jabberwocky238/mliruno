@@ -19,7 +19,7 @@ mod func_to_llvm;
 mod index_to_llvm;
 mod llvm_const;
 mod llvm_lower;
-pub(super) use self::llvm_lower::{Ty as LlvmTy, parse_int};
+pub(super) use self::llvm_lower::{Ty as LlvmTy, case_values, parse_int};
 mod llvm_to_aarch64;
 mod llvm_to_riscv;
 mod math_to_libm;

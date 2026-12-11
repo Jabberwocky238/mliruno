@@ -28,8 +28,8 @@ use mliruno::format::{dialect, At, Dialects, Exec, SsaCfg};
 use mliruno::moremath::{ThreadMulti, ThreadSingle};
 use mliruno::target::{AsmText, ElfObject, Memory, Module, ObjectBuilder, Target};
 use mliruno::pass::{
-    Aarch64RegAlloc, AffineToScf, ArithToLlvm, ArithToRiscv, Canonicalize, CfToLlvm, CommonSubexpressionElimination, BufferLoopHoisting, BufferResultsToOutParams, DropEquivalentBufferResults, EliminateEmptyTensors, EmptyTensorToAllocTensor, ExpandRealloc, LowerDeallocations, BufferDeallocationSimplification, ForToWhileLoop, ForallToForLoop, ForallToParallelLoop, ParallelForToNestedFors, StaticMemoryPlanner, MemoryPlannerAlgorithm, ArenaMode, ComplexRange, ComplexToLlvm, ConvertToLlvm, DeadCodeElimination, ExpandStridedMetadata, Inline, FuncToLlvm, IndexToLlvm, LlvmToAarch64, LlvmToRiscv, LoopInvariantCodeMotion, LlvmTypes, Sccp, MathToLibm, MathToLlvm,
-    InstCombine, Mem2Reg, MemRefToLlvm, ScalarReplacementOfAggregates, Pass, PassCx, PassManager, ReconcileUnrealizedCasts, RequestCWrappers, RegionSimplify, AffineFoldMemRefAliasOps, BufferizeOptions, Heuristic, LayoutMap, MemorySpace, OneShotBufferize, AffineLoopInvariantCodeMotion, AffineExpandIndexOps, AffineVectorize, LinalgFoldIntoElementwise, LinalgFuseElementwise, LinalgGeneralize, LinalgInlineScalarOperands, LinalgMorph, MorphDirections, RiscvFloatAbi, RiscvRegAlloc, ScfToCf, SymbolDce, UbToLlvm, Verifier, VectorToLlvm, VectorToLlvmOptions,
+    Aarch64RegAlloc, AffineToScf, ArithToLlvm, ArithToRiscv, Canonicalize, CfToLlvm, CommonSubexpressionElimination, BufferLoopHoisting, BufferResultsToOutParams, DropEquivalentBufferResults, EliminateEmptyTensors, EmptyTensorToAllocTensor, ExpandRealloc, LowerDeallocations, BufferDeallocationSimplification, ForToWhileLoop, ForallToForLoop, ForallToParallelLoop, ParallelForToNestedFors, StaticMemoryPlanner, MemoryPlannerAlgorithm, ArenaMode, ComplexRange, ComplexToLlvm, ConvertToLlvm, TrivialDeadCodeElimination, ExpandStridedMetadata, Inline, FuncToLlvm, IndexToLlvm, LlvmToAarch64, LlvmToRiscv, LoopInvariantCodeMotion, LlvmTypes, Sccp, MathToLibm, MathToLlvm,
+    GlobalValueNumbering, InstCombine, Mem2Reg, MemRefToLlvm, ScalarReplacementOfAggregates, Pass, PassCx, PassManager, ReconcileUnrealizedCasts, RequestCWrappers, RegionSimplify, AffineFoldMemRefAliasOps, BufferizeOptions, Heuristic, LayoutMap, MemorySpace, OneShotBufferize, AffineLoopInvariantCodeMotion, AffineExpandIndexOps, AffineVectorize, LinalgFoldIntoElementwise, LinalgFuseElementwise, LinalgGeneralize, LinalgInlineScalarOperands, LinalgMorph, MorphDirections, RiscvFloatAbi, RiscvRegAlloc, ScfToCf, SymbolDce, UbToLlvm, Verifier, VectorToLlvm, VectorToLlvmOptions,
 };
 
 const SPLIT_MARKER: &str = "// -----";
@@ -92,7 +92,7 @@ struct Cli {
 const PASSES: [(&str, &str); 54] = [
     ("canonicalize", "规范化（选项 region-simplify=normal|aggressive）"),
     ("cse", "公共子表达式消除"),
-    ("dce", "死代码消除"),
+    ("trivial-dce", "删显然死的 op 与走不到的块"),
     ("mem2reg", "内存槽提升为 SSA 值"),
     ("riscv-regalloc", "riscv 寄存器分配（regalloc2）与栈帧；选项 march、xlen、abi、const-pool=gp,tp（常量池）、fpr-spill（整数溢出进浮点寄存器）"),
     ("aarch64-regalloc", "aarch64 寄存器分配（线性扫描）与栈帧"),
@@ -274,7 +274,7 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
             Ok(Box::new(Canonicalize::new().region_simplify(level).top_down(top_down)))
         }
         "cse" => no_opts(&kv).map(|()| Box::new(CommonSubexpressionElimination::new()) as Box<dyn Pass>),
-        "dce" => no_opts(&kv).map(|()| Box::new(DeadCodeElimination::new()) as Box<dyn Pass>),
+        "trivial-dce" => no_opts(&kv).map(|()| Box::new(TrivialDeadCodeElimination::new()) as Box<dyn Pass>),
         "mem2reg" => {
             for (k, v) in kv {
                 match (k, v) {
@@ -286,13 +286,24 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
             Ok(Box::new(Mem2Reg::new()))
         }
         "instcombine" => no_opts(&kv).map(|()| Box::new(InstCombine::new()) as Box<dyn Pass>),
-        "sroa" => {
+        "gvn" => {
+            let mut p = GlobalValueNumbering::new();
+            for (k, v) in kv {
+                match (k, v) {
+                    ("ptr-bits", "32") => p = p.ptr_bits(32),
+                    ("ptr-bits", "64") => p = p.ptr_bits(64),
+                    _ => return Err(format!("gvn 不认识选项 {k}={v}")),
+                }
+            }
+            Ok(Box::new(p) as Box<dyn Pass>)
+        }
+        "llvm-sroa" => {
             let mut p = ScalarReplacementOfAggregates::new();
             for (k, v) in kv {
                 match (k, v) {
                     ("ptr-bits", "32") => p = p.ptr_bits(32),
                     ("ptr-bits", "64") => p = p.ptr_bits(64),
-                    _ => return Err(format!("sroa 不认识选项 {k}={v}")),
+                    _ => return Err(format!("llvm-sroa 不认识选项 {k}={v}")),
                 }
             }
             Ok(Box::new(p))
@@ -745,6 +756,8 @@ fn build_pipeline(o: &Options) -> Result<Vec<PassManager>, String> {
         return c.err("多余的内容");
     }
     match <[Item; 1]>::try_from(items) {
+        // 同 mlir-opt：根总是 `builtin.module`（隐式 module 也是），顶层嵌套到别的 op 上是错误
+        Ok([Item::Nest(anchor, _)]) if anchor != "builtin.module" && anchor != "any" => Err(format!("can't run '{anchor}' pass manager on 'builtin.module' op")),
         Ok([Item::Nest(anchor, inner)]) => Ok(vec![fill(PassManager::on(anchor), inner)]),
         Ok([p]) => Ok(vec![fill(PassManager::new(), vec![p])]),
         Err(items) => Ok(vec![fill(PassManager::new(), items)]),

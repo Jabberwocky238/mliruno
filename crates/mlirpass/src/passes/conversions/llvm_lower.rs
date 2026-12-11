@@ -258,7 +258,7 @@ pub(in crate::passes) fn parse_int(lit: &str) -> Option<i64> {
 }
 
 /// `case_values`（`dense<[1, 2]> : vector<2xi32>`）里的整数
-pub(super) fn case_values(a: &Option<Attribute<'_>>) -> Option<Vec<i64>> {
+pub(in crate::passes) fn case_values(a: &Option<Attribute<'_>>) -> Option<Vec<i64>> {
     let Some(a) = a else { return Some(Vec::new()) };
     let body = match a {
         Attribute::Builtin { body, .. } => &**body,

@@ -37,7 +37,7 @@ impl<'a> Effects<'a> for MyStore {
 Register it into the passes that should see it:
 
 ```rust
-let mut dce = DeadCodeElimination::new();
+let mut dce = TrivialDeadCodeElimination::new();
 dce.effects_mut().add::<MyStore>();
 
 let mut cse = CommonSubexpressionElimination::new();

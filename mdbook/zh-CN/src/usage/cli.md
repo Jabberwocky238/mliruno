@@ -21,7 +21,7 @@ cat input.mlir | uno-opt - -o out.mlir
 | `-o <文件>` | 输出文件；缺省或 `-` 为 stdout |
 | `--pass-pipeline=<管线>` | 文本管线；带括号的 op 名表示"嵌套到这类 op 上并行" |
 | `--canonicalize[=选项]` | 规范化；选项 `region-simplify=normal\|aggressive` |
-| `--cse`、`--dce`、`--mem2reg` | 公共子表达式消除、死代码消除、内存槽提升 |
+| `--cse`、`--trivial-dce`、`--mem2reg` | 公共子表达式消除、死代码消除、内存槽提升 |
 | `--mlir-print-op-generic` | 通用格式 |
 | `--split-input-file` | 按 `// -----` 切段 |
 | `--mlir-disable-threading` | 单线程执行器 |

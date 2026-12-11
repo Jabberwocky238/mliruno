@@ -65,7 +65,7 @@ The pattern is always the same:
   `mlirformat`) does not know which behaviors it has.
 - A table maps the full op name to an implementation. The concrete type `T` is known at registration,
   so a lookup calls `T`'s implementation directly — no downcasting.
-- The table is **owned by the pass instance** that uses it (`DeadCodeElimination` holds an
+- The table is **owned by the pass instance** that uses it (`TrivialDeadCodeElimination` holds an
   `EffectsTable`; `Canonicalize` holds a whole `Behaviors` set plus a `RuleTable`). Extensions add
   ops to the pass's table: `dce.effects_mut().add::<MyOp>()`.
 - Upstream implementations are split by dialect, each with a registration function; `upstream()` on
@@ -95,10 +95,10 @@ pub trait Rule<'a>: Send + Sync {
 mlirpass/src/
   behaviors/<behavior>/{mod.rs, <dialect>.rs}   definition, table, per-dialect impls
   passes/manager.rs                             PassManager
-  passes/transforms/{dce,cse,canonicalize,mem2reg,...}.rs
+  passes/transforms/{trivial_dce,cse,canonicalize,mem2reg,...}.rs
   passes/conversions/<src>_to_<dst>.rs          e.g. arith_to_llvm, scf_to_cf, llvm_to_riscv
   passes/dialects/<dialect>/...                 dialect-specific passes (planned)
 ```
 
-Struct names are spelled out (`DeadCodeElimination`, `CommonSubexpressionElimination`); file names
-keep the abbreviation (`dce.rs`, `cse.rs`).
+Struct names are spelled out (`TrivialDeadCodeElimination`, `CommonSubexpressionElimination`); file names
+keep the abbreviation (`cse.rs`).

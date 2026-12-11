@@ -2,4 +2,4 @@
 
 mod llvm;
 
-pub use llvm::{InstCombine, ScalarReplacementOfAggregates};
+pub use llvm::{GlobalValueNumbering, InstCombine, ScalarReplacementOfAggregates};

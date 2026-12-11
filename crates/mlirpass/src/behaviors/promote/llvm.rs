@@ -25,8 +25,9 @@ impl<'a> Allocation<'a> for llvm::AllocaOp {
     }
 
     fn default_value(&self, ssa: &mut SsaCfg<'a>, at: At, elem: &Type<'static>) -> Option<ValueId> {
-        let p = llvm::PoisonOp { res: elem.clone(), ..Default::default() };
-        let op = ssa.create("llvm.mlir.poison", mlircontext::Op::state(&p));
+        // 同上游 `LLVM::AllocaOp::getDefaultValue`：没写过就读到 `llvm.mlir.undef`
+        let u = llvm::UndefOp { res: elem.clone(), ..Default::default() };
+        let op = ssa.create("llvm.mlir.undef", mlircontext::Op::state(&u));
         ssa.op_mut(op).insert(at);
         Some(ssa.op(op).result(0))
     }

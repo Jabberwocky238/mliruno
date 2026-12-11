@@ -84,6 +84,8 @@ impl Pass for FuncToLlvm {
                 }
             }
         }
+        // 转换前已有的 `unrealized_conversion_cast`（转换后没人用的只删本 pass 建的，同上游的物化清理）
+        let old_casts: mlircontext::IdSet<OpId> = ssa.op(op).preorder().filter(|&o| ssa.op(o).is::<UnrealizedConversionCast>()).collect();
         let needed = Split::run_with(name, cx, ssa, op, exec, &|ssa: &mut SsaCfg<'a>, root: OpId, skip: &[OpId], kids: Vec<Needed>| {
             let mut need = this.work(name, cx, ssa, root, skip, &bare_fns)?;
             for k in kids {
@@ -92,6 +94,19 @@ impl Pass for FuncToLlvm {
             Ok(need)
         })?;
         super::declare_runtime(cx, ssa, op, &this.types, &needed);
+        loop {
+            let dead: Vec<OpId> = ssa
+                .op(op)
+                .preorder()
+                .filter(|&o| !old_casts.contains(&o) && ssa.op(o).is::<UnrealizedConversionCast>() && !ssa.op(o).results().iter().any(|&r| ssa.value(r).has_uses()))
+                .collect();
+            if dead.is_empty() {
+                break;
+            }
+            for o in dead {
+                ssa.op_mut(o).erase();
+            }
+        }
         Ok(())
     }
 }

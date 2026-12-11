@@ -54,7 +54,7 @@ trait 位回答"op 有没有 X"。op **怎么**做某件事是*行为*，在 `ml
 
 - 行为是为**具体 op 结构体**实现的 Rust trait。op 结构体（在 `mlirformat`）不知道自己有哪些行为。
 - 表把完整 op 名映射到实现。注册时就知道具体类型 `T`，查询时直接调 `T` 的实现——没有向下转型。
-- 表**归使用它的 pass 实例所有**（`DeadCodeElimination` 持有一张 `EffectsTable`；`Canonicalize` 持有整套 `Behaviors` 加一张
+- 表**归使用它的 pass 实例所有**（`TrivialDeadCodeElimination` 持有一张 `EffectsTable`；`Canonicalize` 持有整套 `Behaviors` 加一张
   `RuleTable`）。扩展往 pass 的表里登记 op：`dce.effects_mut().add::<MyOp>()`。
 - 上游实现按方言分文件，各有一个登记函数；每张表的 `upstream()` 把它们全部登记进去。
 
@@ -81,9 +81,9 @@ pub trait Rule<'a>: Send + Sync {
 mlirpass/src/
   behaviors/<行为>/{mod.rs, <方言>.rs}      定义、注册表、按方言的实现
   passes/manager.rs                         PassManager
-  passes/transforms/{dce,cse,canonicalize,mem2reg,...}.rs
+  passes/transforms/{trivial_dce,cse,canonicalize,mem2reg,...}.rs
   passes/conversions/<源>_to_<目标>.rs       例如 arith_to_llvm、scf_to_cf、llvm_to_riscv
   passes/dialects/<方言>/...                 方言专属 pass（计划中）
 ```
 
-结构体用全称（`DeadCodeElimination`、`CommonSubexpressionElimination`），文件名保留缩写（`dce.rs`、`cse.rs`）。
+结构体用全称（`TrivialDeadCodeElimination`、`CommonSubexpressionElimination`），文件名保留缩写（`cse.rs`）。

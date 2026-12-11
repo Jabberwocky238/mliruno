@@ -99,7 +99,7 @@ fn replace_with_br(rw: &mut Rewriter<'_, '_>, root: OpId, dest: BlockId, dest_op
 }
 
 /// 块 `dest` 的某个块参数，各前驱传来的都是同一个值时，改用这个值（MLIR 的 `simplifyUniformBlockArgs`）
-fn uniform_block_args(rw: &mut Rewriter<'_, '_>, dest: BlockId) -> bool {
+pub(crate) fn uniform_block_args(rw: &mut Rewriter<'_, '_>, dest: BlockId) -> bool {
     let preds = rw.ssa().block(dest).preds().to_vec();
     if preds.len() <= 1 {
         return false;

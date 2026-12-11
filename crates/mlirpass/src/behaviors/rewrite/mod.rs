@@ -9,6 +9,7 @@ mod arith;
 mod bounds;
 mod bufferization;
 mod cf;
+pub(crate) use cf::uniform_block_args;
 mod dealloc_simplify;
 mod complex;
 mod index;

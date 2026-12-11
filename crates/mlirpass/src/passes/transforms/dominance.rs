@@ -4,13 +4,13 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 /// 支配关系（Cooper–Harvey–Kennedy 迭代算法）
-pub(super) struct Dominators {
+pub(in crate::passes) struct Dominators {
     /// 各节点的直接支配者（入口指向自己；不可达的为 `None`）
-    pub(super) idom: Vec<Option<usize>>,
+    pub(in crate::passes) idom: Vec<Option<usize>>,
 }
 
 impl Dominators {
-    pub(super) fn new(succs: &[Vec<usize>]) -> Self {
+    pub(in crate::passes) fn new(succs: &[Vec<usize>]) -> Self {
         let n = succs.len();
         // 逆后序
         let mut order = Vec::with_capacity(n);
@@ -72,7 +72,7 @@ impl Dominators {
     }
 
     /// 支配树上各节点的子节点
-    pub(super) fn children(&self) -> Vec<Vec<usize>> {
+    pub(in crate::passes) fn children(&self) -> Vec<Vec<usize>> {
         let mut c = vec![Vec::new(); self.idom.len()];
         for (i, d) in self.idom.iter().enumerate() {
             if let Some(d) = *d
