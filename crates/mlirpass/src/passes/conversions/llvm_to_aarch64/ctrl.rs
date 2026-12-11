@@ -312,6 +312,67 @@ impl<'a> Rule<'a> for Return {
 }
 
 /// llvm.call：实参拷到参数寄存器（多的存到栈上），`bl sym` / `blr rs`，返回值从 `x0` / `v0` 拷出
+/// 按 AAPCS64 调用 `target`（符号名，或函数指针的值）：实参 `args` 放进参数寄存器 / 栈，`bl` / `blr`，
+/// 返回值（类 `rets`）拷回虚拟寄存器。实参类型不认识时为 `None`（什么也没生成）
+pub(super) fn emit_call(e: &mut Emit<'_, '_, '_>, target: Result<String, ValueId>, args: &[ValueId], rets: &[Class]) -> Option<Vec<ValueId>> {
+    let ret_regs = ret_regs(rets)?;
+    let mut classes = Vec::with_capacity(args.len());
+    for &v in args {
+        classes.push(Class::of(e.rw.ssa().value(v).ty())?);
+    }
+    let locs = assign_args(&classes);
+    let xs: Vec<ValueId> = args.iter().map(|&v| e.get(v)).collect::<Option<_>>()?;
+    let callee = match target {
+        Ok(name) => Ok(name),
+        Err(f) => Err(e.get(f)?),
+    };
+    // 栈上的实参先存（`add sp, sp, #0` 标出"调用时的 sp"，寄存器分配时换成序言之后的 sp），
+    // 再拷进参数寄存器（拷贝紧挨着调用）
+    let mut regs = Vec::with_capacity(args.len());
+    let mut cur_sp = None;
+    for ((&x, &c), &l) in xs.iter().zip(&classes).zip(&locs) {
+        match l {
+            ArgLoc::Stack(off) => {
+                let sp = match cur_sp {
+                    Some(sp) => sp,
+                    None => {
+                        let sp_in = e.sp();
+                        let sp = e.v(&aarch64::AddImm { rn: sp_in, rd: Gpr::x(R31), imm: Lo12::Imm(0), lsl12: false });
+                        cur_sp = Some(sp);
+                        sp
+                    }
+                };
+                let kind = match c.fp() {
+                    None => DataKind::X,
+                    Some(size) => DataKind::Fp(size),
+                };
+                e.op(&aarch64::Str { data: x, kind, rn: sp, offset: Lo12::Imm(off), unscaled: false });
+            }
+            ArgLoc::X(n) => regs.push((x, DataReg::Gpr(Gpr::x(n)))),
+            ArgLoc::F(n) => regs.push((x, reg(c, n))),
+        }
+    }
+    let implicit_uses: Vec<ValueId> = regs.into_iter().map(|(x, r)| copy_to(e, x, r)).collect();
+    let implicit_defs = ret_regs;
+    let call = match callee {
+        Ok(name) => e.op(&aarch64::Bl { callee: PcRel::Symbol(Symbol { name: name.into(), addend: 0 }), implicit_uses, implicit_defs }),
+        Err(rn) => e.op(&aarch64::Blr { rn, implicit_uses, implicit_defs }),
+    };
+    // 结果：x30，然后依次是隐式写的返回值寄存器；拷回虚拟寄存器
+    let mut vals = Vec::with_capacity(rets.len());
+    for (i, &c) in rets.iter().enumerate() {
+        let phys = e.rw.ssa().op(call).result(1 + i);
+        // AAPCS64 不保证窄整数返回值的高位：按约定扩展（`i1` 取最低位），同时也就拷进了虚拟寄存器
+        vals.push(match c {
+            Class::X(1) => e.and_imm(phys, 1),
+            Class::X(w) if w < 64 => e.sext(phys, w),
+            Class::X(_) => e.mv_to(phys, XV),
+            Class::F32 | Class::F64 => e.fmv_to(phys, Fpr { size: c.fp().expect("浮点"), num: None }),
+        });
+    }
+    Some(vals)
+}
+
 struct Call;
 
 impl<'a> Rule<'a> for Call {
@@ -339,7 +400,6 @@ impl<'a> Rule<'a> for Call {
                 return false;
             }
         }
-        let Some(ret_regs) = ret_regs(&rets) else { return false };
         let (target, args): (Result<String, ValueId>, &[ValueId]) = match &r.callee {
             Some(Attribute::SymbolRef(path)) => match path.last() {
                 Some(name) => (Ok(String::from(&**name)), &r.callee_operands),
@@ -351,61 +411,8 @@ impl<'a> Rule<'a> for Call {
                 None => return false,
             },
         };
-        let mut classes = Vec::with_capacity(args.len());
-        for &v in args {
-            let Some(c) = Class::of(rw.ssa().value(v).ty()) else { return false };
-            classes.push(c);
-        }
-        let locs = assign_args(&classes);
         let mut e = Emit::new(rw, op);
-        // 栈上的实参先存（`add sp, sp, #0` 标出"调用时的 sp"，寄存器分配时换成序言之后的 sp），
-        // 再拷进参数寄存器（拷贝紧挨着调用）
-        let mut regs = Vec::with_capacity(args.len());
-        let mut cur_sp = None;
-        for ((&v, &c), &l) in args.iter().zip(&classes).zip(&locs) {
-            let Some(x) = e.get(v) else { return false };
-            match l {
-                ArgLoc::Stack(off) => {
-                    let sp = match cur_sp {
-                        Some(sp) => sp,
-                        None => {
-                            let sp_in = e.sp();
-                            let sp = e.v(&aarch64::AddImm { rn: sp_in, rd: Gpr::x(R31), imm: Lo12::Imm(0), lsl12: false });
-                            cur_sp = Some(sp);
-                            sp
-                        }
-                    };
-                    let kind = match c.fp() {
-                        None => DataKind::X,
-                        Some(size) => DataKind::Fp(size),
-                    };
-                    e.op(&aarch64::Str { data: x, kind, rn: sp, offset: Lo12::Imm(off), unscaled: false });
-                }
-                ArgLoc::X(n) => regs.push((x, DataReg::Gpr(Gpr::x(n)))),
-                ArgLoc::F(n) => regs.push((x, reg(c, n))),
-            }
-        }
-        let implicit_uses: Vec<ValueId> = regs.into_iter().map(|(x, r)| copy_to(&mut e, x, r)).collect();
-        let implicit_defs = ret_regs.clone();
-        let call = match target {
-            Ok(name) => e.op(&aarch64::Bl { callee: PcRel::Symbol(Symbol { name: name.into(), addend: 0 }), implicit_uses, implicit_defs }),
-            Err(f) => {
-                let Some(rn) = e.get(f) else { return false };
-                e.op(&aarch64::Blr { rn, implicit_uses, implicit_defs })
-            }
-        };
-        // 结果：x30，然后依次是隐式写的返回值寄存器；拷回虚拟寄存器
-        let mut vals = Vec::with_capacity(rets.len());
-        for (i, &c) in rets.iter().enumerate() {
-            let phys = e.rw.ssa().op(call).result(1 + i);
-            // AAPCS64 不保证窄整数返回值的高位：按约定扩展（`i1` 取最低位），同时也就拷进了虚拟寄存器
-            vals.push(match c {
-                Class::X(1) => e.and_imm(phys, 1),
-                Class::X(w) if w < 64 => e.sext(phys, w),
-                Class::X(_) => e.mv_to(phys, XV),
-                Class::F32 | Class::F64 => e.fmv_to(phys, Fpr { size: c.fp().expect("浮点"), num: None }),
-            });
-        }
+        let Some(vals) = emit_call(&mut e, target, args, &rets) else { return false };
         if rets.is_empty() {
             e.rw.erase(op);
         } else if !is_struct {

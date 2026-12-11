@@ -314,7 +314,8 @@ impl<'a> Rule<'a> for FConstant {
 
     fn rewrite(&self, r: &llvm::ConstantOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(size) = Class::of(&r.res).and_then(Class::fp) else { return false };
-        let Attribute::Float { lit, .. } = &r.value else { return false };
+        // 浮点类型的整数字面量（`0x7FF0000000000000 : f64`）是位型
+        let (Attribute::Float { lit, .. } | Attribute::Int { lit, .. }) = &r.value else { return false };
         let Some(bits) = float_bits(lit, size == FpSize::D) else { return false };
         let mut e = Emit::new(rw, op);
         let x = if bits == 0 { e.zero() } else { e.li(bits) };

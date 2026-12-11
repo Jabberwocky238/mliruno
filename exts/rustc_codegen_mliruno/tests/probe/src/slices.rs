@@ -4,7 +4,7 @@
 #[inline(never)] fn mx(xs: &[u32]) -> u32 { *xs.iter().max().unwrap() }
 #[unsafe(no_mangle)] pub extern "C" fn probe() -> u64 {
     let mut a = [0u32; 64];
-    for i in 0..64 { a[i] = (i as u32 * 2654435761u32) >> 7; }
+    for i in 0..64 { a[i] = (i as u32).wrapping_mul(2654435761u32) >> 7; }
     rev(&mut a[3..50]);
     let (l, r) = a.split_at(20);
     let mut s = l.iter().map(|&x| x as u64).sum::<u64>() ^ r.iter().fold(0u64, |acc, &x| acc.wrapping_mul(3).wrapping_add(x as u64));

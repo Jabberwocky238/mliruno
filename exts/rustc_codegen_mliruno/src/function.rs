@@ -6,7 +6,7 @@
 //! - 投影按字节偏移 `getelementptr`；聚合值的拷贝用 `llvm.intr.memcpy`。
 //! - 调用约定（只在本后端内部自洽）：ZST 参数不传；标量传一个值；标量对传两个值；
 //!   其余按指针传。返回值：标量直接返回；标量对返回 `!llvm.struct<(a, b)>`；其余经首个指针参数（sret）返回。
-//! - `Assert` 失败直接 `llvm.intr.trap`（相当于 panic=abort 且不打印消息）。
+//! - `Assert` 失败同 cg_ssa 调 panic 语言项（带调用位置）；`#[track_caller]` 函数多一个隐式的最后形参（调用位置）。
 
 use std::fmt::Write as _;
 
@@ -66,9 +66,11 @@ pub(crate) struct FnCx<'a, 'tcx> {
     body: String,
     next: usize,
     locals: Vec<Option<String>>,
-    /// 是否已经要过 trap 块
-    trap: bool,
     span: Span,
+    /// 当前语句 / 终结符的源信息（求 `#[track_caller]` 的调用位置用）
+    si: mir::SourceInfo,
+    /// `#[track_caller]` 函数的隐式最后一个形参：调用位置 `&'static Location`
+    caller_location: Option<String>,
 }
 
 impl<'a, 'tcx> FnCx<'a, 'tcx> {
@@ -83,8 +85,9 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
             body: String::new(),
             next: 0,
             locals: vec![None; mir.local_decls.len()],
-            trap: false,
             span: mir.span,
+            si: mir::SourceInfo::outermost(mir.span),
+            caller_location: None,
         }
     }
 
@@ -149,6 +152,10 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                 }
             }
         }
+        if self.instance.def.requires_caller_location(self.cx.tcx) {
+            params.push(("%caller_location".to_string(), "!llvm.ptr".to_string()));
+            self.caller_location = Some("%caller_location".into());
+        }
         for local in self.mir.vars_and_temps_iter() {
             let l = self.layout(self.local_ty(local));
             if !l.is_zst() {
@@ -165,14 +172,13 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
             }
             for stmt in &data.statements {
                 self.span = stmt.source_info.span;
-                self.statement(&stmt.kind)?;
+                self.si = stmt.source_info;
+                self.statement(&stmt.kind).map_err(|Unsupported(sp, m)| Unsupported(sp, format!("{m}（MIR：`{:?}`）", stmt.kind)))?;
             }
             let term = &data.terminator;
             self.span = term.source_info.span;
+            self.si = term.source_info;
             self.terminator(&term.kind)?;
-        }
-        if self.trap {
-            self.body.push_str("^trap:\n  \"llvm.intr.trap\"() : () -> ()\n  llvm.unreachable\n");
         }
 
         let args: Vec<String> = params.iter().map(|(n, t)| format!("{n}: {t}")).collect();
@@ -427,11 +433,6 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
         }
     }
 
-    fn need_trap(&mut self) -> &'static str {
-        self.trap = true;
-        "^trap"
-    }
-
     // ---------- 位置 ----------
 
     fn place(&mut self, place: Place<'tcx>) -> R<(PlaceVal, TyAndLayout<'tcx>)> {
@@ -465,10 +466,15 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                 Val::Pair(p, m) => PlaceVal { addr: Some(p), meta: Some(m) },
                 _ => return self.unsupported(format!("解引用 `{}`", l.ty)),
             },
-            ProjectionElem::Field(f, _) => {
+            ProjectionElem::Field(f, fty) => {
                 let off = l.fields.offset(f.as_usize()).bytes();
                 let addr = pv.addr.map(|a| self.gep(&a, off));
-                PlaceVal { addr, meta: None }
+                // 不定长的尾字段沿用整体的元数据（切片长度）；尾是 trait 对象时偏移要按动态对齐算，还不做
+                let unsized_tail = !self.layout(self.mono(fty)).is_sized();
+                if unsized_tail && matches!(self.mono(fty).kind(), ty::Dynamic(..)) {
+                    return self.unsupported("trait 对象作不定长结构体的尾字段");
+                }
+                PlaceVal { addr, meta: if unsized_tail { pv.meta } else { None } }
             }
             ProjectionElem::Index(i) => {
                 let il = self.layout(self.local_ty(i));
@@ -713,6 +719,15 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
         let Ok(val) = cv.eval(self.cx.tcx, self.cx.typing_env(), c.span) else {
             return self.unsupported("求值失败的常量");
         };
+        self.const_value(val, ty)
+    }
+
+    /// 求值后的常量
+    fn const_value(&mut self, val: ConstValue, ty: Ty<'tcx>) -> R<Val> {
+        let l = self.layout(ty);
+        if l.is_zst() {
+            return Ok(Val::Zst);
+        }
         match (val, self.repr(l)) {
             (ConstValue::Scalar(ConstScalar::Int(i)), Repr::Scalar(s)) => {
                 Ok(Val::Imm(self.scalar_const(s, i.to_bits(i.size()))?))
@@ -1000,6 +1015,31 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
         Ok(Val::Pair(r, o))
     }
 
+    /// 浮点转整数，同 Rust 的 `as`：饱和（越界夹到极值），NaN 为 0。界限 `-2^(w-1)` / `2^(w-1)`（无符号 0 / `2^w`）都是 2 的幂，浮点里精确
+    fn float_to_int(&mut self, x: &str, ft: &str, tt: &str, signed: bool) -> String {
+        let w: u32 = tt.trim_start_matches('i').parse().expect("整数类型");
+        let pow2 = |me: &mut Self, e: i32, neg: bool| -> String {
+            let v = if neg { -(2f64.powi(e)) } else { 2f64.powi(e) };
+            let bits = if ft == "f32" { u64::from((v as f32).to_bits()) } else { v.to_bits() };
+            me.emit(format!("llvm.mlir.constant({} : {ft}) : {ft}", if ft == "f32" { format!("0x{bits:08X}") } else { format!("0x{bits:016X}") }))
+        };
+        let r = self.emit(format!("llvm.{} {x} : {ft} to {tt}", if signed { "fptosi" } else { "fptoui" }));
+        let (lo, hi, min, max) = if signed {
+            (pow2(self, w as i32 - 1, true), pow2(self, w as i32 - 1, false), i128::MIN >> (128 - w), i128::MAX >> (128 - w))
+        } else {
+            let z = self.emit(format!("llvm.mlir.constant(0.0 : {ft}) : {ft}"));
+            (z, pow2(self, w as i32, false), 0, -1)
+        };
+        // FCmpPredicate：olt=4 oge=3 uno=14
+        let under = self.emit(cmp("fcmp", 4, x, &lo, ft));
+        let over = self.emit(cmp("fcmp", 3, x, &hi, ft));
+        let nan = self.emit(cmp("fcmp", 14, x, x, ft));
+        let (kmin, kmax, zero) = (self.int_const(tt, min), self.int_const(tt, max), self.int_const(tt, 0));
+        let r = self.emit(format!("llvm.select {under}, {kmin}, {r} : i1, {tt}"));
+        let r = self.emit(format!("llvm.select {over}, {kmax}, {r} : i1, {tt}"));
+        self.emit(format!("llvm.select {nan}, {zero}, {r} : i1, {tt}"))
+    }
+
     /// 整数改宽度：截断、零扩展或符号扩展
     fn int_resize(&mut self, v: &str, from: &str, to: &str, signed: bool) -> String {
         let bits = |t: &str| t.trim_start_matches('i').parse::<u32>().unwrap_or(0);
@@ -1066,7 +1106,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
         let conv = |name: &str| format!("llvm.{name} {x} : {ft} to {tt}");
         Ok(Val::Imm(match kind {
             CastKind::IntToInt => self.int_resize(&x, &ft, &tt, from.is_signed()),
-            CastKind::FloatToInt => self.emit(conv(if to.is_signed() { "fptosi" } else { "fptoui" })),
+            CastKind::FloatToInt => self.float_to_int(&x, &ft, &tt, to.is_signed()),
             CastKind::IntToFloat => self.emit(conv(if from.is_signed() { "sitofp" } else { "uitofp" })),
             CastKind::FloatToFloat => {
                 let (fb, tb) = (self.layout(from).size.bits(), dest.size.bits());
@@ -1247,17 +1287,21 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                     ));
                 }
             }
-            TerminatorKind::Assert { cond, expected, target, .. } => {
+            TerminatorKind::Assert { cond, expected, target, msg, .. } => {
                 let c = self.imm(cond)?;
-                let trap = self.need_trap();
+                let fail = format!("^assert{}", self.next);
                 let t = format!("^bb{}", target.as_usize());
-                let (yes, no) = if *expected { (t, trap.to_string()) } else { (trap.to_string(), t) };
+                let (yes, no) = if *expected { (t, fail.clone()) } else { (fail.clone(), t) };
                 self.emit_void(format!("llvm.cond_br {c}, {yes}, {no}"));
+                let _ = writeln!(self.body, "{fail}:");
+                self.assert_failed(msg)?;
             }
             TerminatorKind::Drop { place, target, .. } => {
                 let ty = self.mono(place.ty(self.mir, self.cx.tcx).ty);
                 let inst = Instance::resolve_drop_glue(self.cx.tcx, ty);
-                if let ty::Dynamic(..) = ty.kind() {
+                if !ty.needs_drop(self.cx.tcx, self.cx.typing_env()) {
+                    // 不需要析构（裸指针、Copy 类型 …）：什么也不做
+                } else if let ty::Dynamic(..) = ty.kind() {
                     // trait 对象：虚表第 0 项是 drop_in_place
                     let (pv, _) = self.place(*place)?;
                     let (Some(data), Some(vtable)) = (pv.addr, pv.meta) else {
@@ -1465,6 +1509,14 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                 }
                 return Ok(true);
             }
+            "caller_location" => self.caller_location()?,
+            // 原样返回（还没有让优化看不穿的手段）
+            "black_box" => {
+                let v = self.operand(&args[0].node)?;
+                let (dpv, dl) = self.place(dest)?;
+                self.store(v, dpv.addr.as_deref(), dl)?;
+                return Ok(true);
+            }
             "abort_immediate" => {
                 self.emit_void("\"llvm.intr.trap\"() : () -> ()".into());
                 return Ok(true);
@@ -1639,6 +1691,53 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
         Ok(true)
     }
 
+    /// 当前位置作为 panic 的调用位置（`&'static Location`）：在 `#[track_caller]` 函数里（含内联进来的）用调用方传进来的
+    fn caller_location(&mut self) -> R<String> {
+        let tcx = self.cx.tcx;
+        let mir = self.mir;
+        let from = mir.caller_location_span(self.si, self.caller_location.clone().map(Ok), tcx, Err);
+        match from {
+            Ok(p) => Ok(p),
+            Err(span) => {
+                let cv = tcx.span_as_caller_location(span);
+                match self.const_value(cv, tcx.caller_location_ty())? {
+                    Val::Imm(p) => Ok(p),
+                    _ => self.unsupported("调用位置常量不是指针"),
+                }
+            }
+        }
+    }
+
+    /// `Assert` 失败：同 cg_ssa 调 panic 语言项（带调用位置），不返回
+    fn assert_failed(&mut self, msg: &mir::AssertMessage<'tcx>) -> R<()> {
+        use rustc_attr_ir::LangItem;
+        use rustc_middle::mir::AssertKind;
+        let isz = self.cx.isize_ty();
+        let loc = self.caller_location()?;
+        let ptr = "!llvm.ptr".to_string();
+        let (item, vals, tys) = match msg {
+            AssertKind::BoundsCheck { len, index } => {
+                let (i, n) = (self.imm(index)?, self.imm(len)?);
+                (LangItem::PanicBoundsCheck, vec![i, n, loc], vec![isz.clone(), isz, ptr])
+            }
+            AssertKind::MisalignedPointerDereference { required, found } => {
+                let (r, f) = (self.imm(required)?, self.imm(found)?);
+                (LangItem::PanicMisalignedPointerDereference, vec![r, f, loc], vec![isz.clone(), isz, ptr])
+            }
+            AssertKind::InvalidEnumConstruction(source) => {
+                let v = self.imm(source)?;
+                (LangItem::PanicInvalidEnumConstruction, vec![v, loc], vec!["i128".to_string(), ptr])
+            }
+            _ => (msg.panic_function(), vec![loc], vec![ptr]),
+        };
+        let def_id = self.cx.tcx.require_lang_item(item, self.span);
+        let sym = self.cx.tcx.symbol_name(Instance::mono(self.cx.tcx, def_id)).name.to_string();
+        self.declare(&sym, &tys, None);
+        self.emit_void(call(&Callee::Symbol(sym), &vals, &tys, None));
+        self.emit_void("llvm.unreachable".into());
+        Ok(())
+    }
+
     /// 调 C 库函数 `name`（返回指针，丢掉）：memmove / memset
     fn libcall(&mut self, name: &str, args: &[(String, String)]) {
         let tys: Vec<String> = args.iter().map(|a| a.1.clone()).collect();
@@ -1656,6 +1755,7 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
         let fty = self.operand_ty(func);
         // 被调用者：直接调用记符号；经函数指针、虚表的记指针值；虚调用的第一个实参只传数据指针
         let mut virtual_self = false;
+        let mut track_caller = false;
         let callee = match *fty.kind() {
             ty::FnDef(def_id, gargs) => {
                 let gargs = gargs.no_bound_vars().expect("单态化后无绑定变量");
@@ -1673,6 +1773,8 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                             _ => return self.unsupported(format!("内建函数 `{}`", self.cx.tcx.def_path_str(def_id))),
                         }
                     }
+                    // 空的析构（drop_in_place 不需要析构的类型）：同 cg_ssa，不调用
+                    InstanceKind::Shim(ty::ShimKind::DropGlue(_, None)) => return Ok(()),
                     InstanceKind::Virtual(_, idx) => {
                         let Some(first) = args.first() else { return self.unsupported("没有 self 的虚调用") };
                         let Val::Pair(_, vtable) = self.operand(&first.node)? else {
@@ -1681,7 +1783,10 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                         virtual_self = true;
                         Callee::Ptr(self.vtable_slot(&vtable, idx as u64))
                     }
-                    _ => Callee::Symbol(self.cx.tcx.symbol_name(inst).name.to_string()),
+                    _ => {
+                        track_caller = inst.def.requires_caller_location(self.cx.tcx);
+                        Callee::Symbol(self.cx.tcx.symbol_name(inst).name.to_string())
+                    }
                 }
             }
             ty::FnPtr(..) => Callee::Ptr(self.imm(func)?),
@@ -1741,6 +1846,10 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
                 }
                 _ => return self.unsupported(format!("实参 `{}` 的表示与布局不符", l.ty)),
             }
+        }
+        if track_caller {
+            vals.push(self.caller_location()?);
+            tys.push("!llvm.ptr".to_string());
         }
         if let Callee::Symbol(sym) = &callee {
             self.declare(sym, &tys, ret_ty.as_deref());
