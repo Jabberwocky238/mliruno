@@ -193,6 +193,18 @@ impl<'a> MachineOp<'a> for aarch64::BCond {
     fn fall(&self) -> Option<usize> {
         Some(1)
     }
+
+    /// 条件码最低位取反即逻辑非（`al` / `nv` 不取反）
+    fn inverted(&self) -> Option<Self> {
+        if self.cond.0 >= 14 {
+            return None;
+        }
+        let mut b = self.clone();
+        b.cond = aarch64::Cond(self.cond.0 ^ 1);
+        core::mem::swap(&mut b.dest, &mut b.fall);
+        core::mem::swap(&mut b.dest_args, &mut b.fall_args);
+        Some(b)
+    }
 }
 
 impl<'a> MachineOp<'a> for aarch64::Cbz {

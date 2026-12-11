@@ -241,6 +241,15 @@ impl<'a> MachineOp<'a> for riscv::Bcond {
     fn fall(&self) -> Option<usize> {
         Some(1)
     }
+
+    /// eq↔ne、lt↔ge、ltu↔geu：funct3 最低位取反
+    fn inverted(&self) -> Option<Self> {
+        let mut b = self.clone();
+        b.cond ^= 1;
+        core::mem::swap(&mut b.dest, &mut b.fall);
+        core::mem::swap(&mut b.dest_args, &mut b.fall_args);
+        Some(b)
+    }
 }
 
 impl<'a> MachineOp<'a> for riscv::Fallthrough {

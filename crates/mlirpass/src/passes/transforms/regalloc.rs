@@ -155,6 +155,13 @@ pub(super) trait MachineOp<'a>: Op<'a> {
     fn fall(&self) -> Option<usize> {
         None
     }
+    /// 条件跳转：条件取反、跳转目标与落空目标对调后的同一条指令；不是条件跳转为 `None`
+    fn inverted(&self) -> Option<Self>
+    where
+        Self: Sized,
+    {
+        None
+    }
     /// 用到 `sp`（值 `sp`）的访存 / 加法相对 `sp` 的常量偏移；不认识为 `None`
     fn sp_offset(&self, _ssa: &SsaCfg<'_>, _sp: ValueId) -> Option<i64> {
         None
@@ -172,6 +179,7 @@ pub(super) trait Role {
     fn is_call(&self, op: OpRef<&SsaCfg<'_>>) -> bool;
     fn is_ret(&self, op: OpRef<&SsaCfg<'_>>) -> bool;
     fn fall(&self, op: OpRef<&SsaCfg<'_>>) -> Option<usize>;
+    fn invert(&self, ssa: &mut SsaCfg<'_>, op: OpId) -> bool;
     fn sp_offset(&self, ssa: &SsaCfg<'_>, op: OpId, sp: ValueId) -> Option<i64>;
     fn remat(&self, op: OpRef<&SsaCfg<'_>>) -> bool;
 }
@@ -195,6 +203,11 @@ impl<T: for<'a> MachineOp<'a>> Role for Typed<T> {
 
     fn fall(&self, op: OpRef<&SsaCfg<'_>>) -> Option<usize> {
         op.get::<T>()?.fall()
+    }
+
+    fn invert(&self, ssa: &mut SsaCfg<'_>, op: OpId) -> bool {
+        let Some(t) = ssa.op(op).get::<T>().and_then(|t| t.inverted()) else { return false };
+        ssa.op_mut(op).update(&t).is_ok()
     }
 
     fn sp_offset(&self, ssa: &SsaCfg<'_>, op: OpId, sp: ValueId) -> Option<i64> {
@@ -243,6 +256,14 @@ impl Roles {
 
     fn fall(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<usize> {
         self.table.handler(ssa, op)?.fall(ssa.op(op))
+    }
+
+    /// 条件跳转取反、两个目标对调（见 [`MachineOp::inverted`]）；不是条件跳转时什么也不做、为 `false`
+    fn invert(&self, ssa: &mut SsaCfg<'_>, op: OpId) -> bool {
+        match self.table.handler(ssa, op) {
+            Some(h) => h.invert(ssa, op),
+            None => false,
+        }
     }
 
     fn sp_offset(&self, ssa: &SsaCfg<'_>, op: OpId, sp: ValueId) -> Option<i64> {
@@ -453,10 +474,19 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
                 continue;
             }
             let mut kept = false;
-            for u in self.ssa().block(b).preds().to_vec() {
+            let preds = self.ssa().block(b).preds().to_vec();
+            for &u in &preds {
                 let t = u.op;
                 let i = u.index as usize;
                 if roles.fall(self.ssa(), t) == Some(i) {
+                    // 条件跳转跳到本块之后的块、落空到只有一条 `j` 的本块：条件取反，跳到 `j` 的目标，落空到后面那块，本块删掉
+                    let blocks = self.ssa().region(self.region).blocks();
+                    let next = blocks.iter().position(|&x| x == b).and_then(|k| blocks.get(k + 1)).copied();
+                    let taken = self.ssa().op(t).successors().get(1 - i).copied();
+                    if preds.len() == 1 && i == 1 && next.is_some() && taken == next && roles.invert(&mut self.cx.ssa, t) {
+                        self.cx.ssa.op_mut(t).set_successor(0, to);
+                        continue;
+                    }
                     kept = true;
                 } else {
                     self.cx.ssa.op_mut(t).set_successor(i, to);
