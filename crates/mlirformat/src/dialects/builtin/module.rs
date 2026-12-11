@@ -4,7 +4,7 @@ use super::*;
 #[mlir::op(
     "builtin.module",
     default_dialect = "builtin",
-    traits(IsIsolatedFromAbove, NoTerminator, SingleBlock, SymbolTable)
+    traits(HasOnlyGraphRegion, IsIsolatedFromAbove, NoTerminator, SingleBlock, SymbolTable)
 )]
 pub struct ModuleOp {
     pub sym_name: Option<String>,

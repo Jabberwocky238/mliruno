@@ -39,11 +39,13 @@ mod simplify_regions;
 mod symbol_dce;
 #[cfg(test)]
 mod test_simplify_regions;
+mod verifier;
 
 pub use aarch64_regalloc::Aarch64RegAlloc;
 pub use canonicalize::Canonicalize;
 pub use cse::CommonSubexpressionElimination;
 pub use dce::DeadCodeElimination;
+pub use verifier::{Verifier, VerifyError};
 pub use buffer_loop_hoisting::BufferLoopHoisting;
 pub use buffer_results_to_out_params::BufferResultsToOutParams;
 pub use drop_equivalent_buffer_results::DropEquivalentBufferResults;

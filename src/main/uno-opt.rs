@@ -29,7 +29,7 @@ use mliruno::moremath::{ThreadMulti, ThreadSingle};
 use mliruno::target::{AsmText, ElfObject, Memory, Module, ObjectBuilder, Target};
 use mliruno::pass::{
     Aarch64RegAlloc, AffineToScf, ArithToLlvm, ArithToRiscv, Canonicalize, CfToLlvm, CommonSubexpressionElimination, BufferLoopHoisting, BufferResultsToOutParams, DropEquivalentBufferResults, EliminateEmptyTensors, EmptyTensorToAllocTensor, ExpandRealloc, LowerDeallocations, BufferDeallocationSimplification, ForToWhileLoop, ForallToForLoop, ForallToParallelLoop, ParallelForToNestedFors, StaticMemoryPlanner, MemoryPlannerAlgorithm, ArenaMode, ComplexRange, ComplexToLlvm, ConvertToLlvm, DeadCodeElimination, ExpandStridedMetadata, Inline, FuncToLlvm, IndexToLlvm, LlvmToAarch64, LlvmToRiscv, LoopInvariantCodeMotion, LlvmTypes, Sccp, MathToLibm, MathToLlvm,
-    InstCombine, Mem2Reg, MemRefToLlvm, ScalarReplacementOfAggregates, Pass, PassCx, PassManager, ReconcileUnrealizedCasts, RequestCWrappers, RegionSimplify, AffineFoldMemRefAliasOps, BufferizeOptions, Heuristic, LayoutMap, MemorySpace, OneShotBufferize, AffineLoopInvariantCodeMotion, AffineExpandIndexOps, AffineVectorize, LinalgFoldIntoElementwise, LinalgFuseElementwise, LinalgGeneralize, LinalgInlineScalarOperands, LinalgMorph, MorphDirections, RiscvFloatAbi, RiscvRegAlloc, ScfToCf, SymbolDce, UbToLlvm, VectorToLlvm, VectorToLlvmOptions,
+    InstCombine, Mem2Reg, MemRefToLlvm, ScalarReplacementOfAggregates, Pass, PassCx, PassManager, ReconcileUnrealizedCasts, RequestCWrappers, RegionSimplify, AffineFoldMemRefAliasOps, BufferizeOptions, Heuristic, LayoutMap, MemorySpace, OneShotBufferize, AffineLoopInvariantCodeMotion, AffineExpandIndexOps, AffineVectorize, LinalgFoldIntoElementwise, LinalgFuseElementwise, LinalgGeneralize, LinalgInlineScalarOperands, LinalgMorph, MorphDirections, RiscvFloatAbi, RiscvRegAlloc, ScfToCf, SymbolDce, UbToLlvm, Verifier, VectorToLlvm, VectorToLlvmOptions,
 };
 
 const SPLIT_MARKER: &str = "// -----";
@@ -61,6 +61,9 @@ struct Cli {
     /// 按输入里的 `expected-error@..` 等声明核对诊断（mlir-opt 的 `--verify-diagnostics`）
     #[arg(long = "verify-diagnostics")]
     verify: bool,
+    /// 解析后、管线跑完后各做一次全局校验（支配、符号引用；`--verify-diagnostics` 时也做）
+    #[arg(long = "verify")]
+    verify_ir: bool,
     /// 为兼容 mlir-opt 的命令行而接受；不放开未注册的 op（仍然报错）
     #[arg(long = "allow-unregistered-dialect")]
     _allow_unregistered: bool,
@@ -183,6 +186,8 @@ struct Options {
     single_thread: bool,
     timing: bool,
     verify: bool,
+    /// 解析后、管线跑完后做全局校验
+    verify_ir: bool,
     verify_roundtrip: bool,
     /// `--target` 定的机器
     machine: Option<Machine>,
@@ -232,6 +237,7 @@ impl Options {
             single_thread: cli.single_thread,
             timing: cli.timing,
             verify: cli.verify,
+            verify_ir: cli.verify_ir || cli.verify,
             verify_roundtrip: cli.verify_roundtrip,
             machine,
             emit,
@@ -792,6 +798,24 @@ fn process(o: &Options, dialects: &Dialects, ctx: &Context, exec: &dyn Exec, src
     // 同 mlir-opt：顶层只有一个 `builtin.module` 时它就是根；否则顶层的 op 都套进一个隐式 module，
     // 管线在它上面跑，打印时也照 mlir-opt 带上这层 `module {..}`
     implicit_module(dialects, &mut ssa);
+    let verifier = o.verify_ir.then(Verifier::new);
+    // 全局校验：错误报在 op 的源位置上（新建的 op 没有源位置时不带位置）
+    let check = |ssa: &SsaCfg<'_>| -> Result<(), Failure> {
+        let Some(v) = &verifier else { return Ok(()) };
+        for root in ssa.block(ssa.top()).ops() {
+            if let Err(e) = v.verify(ctx, ssa, root) {
+                return Err(match ssa.op(e.op()).source_offset() {
+                    Some(offset) => {
+                        let (line, col) = line_col(src, offset);
+                        Failure::At(vec![(line, col, e.message().to_string())])
+                    }
+                    None => Failure::Plain(e.message().to_string()),
+                });
+            }
+        }
+        Ok(())
+    };
+    check(&ssa)?;
     let ran = (|| {
         for pm in build_pipeline(o)? {
             let t = std::time::Instant::now();
@@ -816,6 +840,7 @@ fn process(o: &Options, dialects: &Dialects, ctx: &Context, exec: &dyn Exec, src
         Ok::<(), Failure>(())
     })();
     ran?;
+    check(&ssa)?;
     if let (Some(emit), Some(machine)) = (o.emit, o.machine) {
         let t = std::time::Instant::now();
         let out = emit_machine(emit, machine, dialects, ctx, exec, &mut ssa)?;
