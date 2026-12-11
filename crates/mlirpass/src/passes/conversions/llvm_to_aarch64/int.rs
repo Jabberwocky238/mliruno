@@ -191,6 +191,10 @@ pub(super) fn fused_into_branch(rw: &Rewriter<'_, '_>, cmp: OpId) -> Option<OpId
     let ssa = rw.ssa();
     let v = ssa.op(cmp).result(0);
     let [u] = ssa.value(v).uses() else { return None };
+    // `i128` 的比较在 `wide.rs` 里单独做
+    if ssa.op(cmp).get::<llvm::ICmpOp>().is_some_and(|c| Class::of(ssa.value(c.lhs).ty()).is_none()) {
+        return None;
+    }
     let user = u.op;
     (ssa.op(user).name() == "llvm.cond_br" && ssa.op(user).parent_block() == ssa.op(cmp).parent_block() && ssa.op(user).operands().first() == Some(&v)).then_some(user)
 }

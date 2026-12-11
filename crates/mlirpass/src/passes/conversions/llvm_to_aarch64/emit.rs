@@ -6,6 +6,8 @@
 //! 编号 31 的 live-in：入口块里**第一个** `!aarch64.x<31>` 参数是进入函数时的 `sp`，其余的是零寄存器
 //! （寄存器分配按此认 `sp`，见 `aarch64_regalloc.rs`），所以零寄存器总在 `sp` 之后添。
 
+use alloc::vec::Vec;
+
 use mlircontext::{FloatKind, Op, OpId, Type, ValueId};
 use mlirformat::dialects::aarch64::{self, Cond, FloatReg, FpSize, Fpr, Gpr, Lo12, PcRel, Symbol};
 
@@ -41,6 +43,15 @@ impl Class {
         }
     }
 
+    /// llvm 类型占的各个寄存器：标量一个；`i128` 两个 `x`（低半、高半，同 LLVM 类型合法化的 `ExpandInteger`）
+    pub(super) fn parts(t: &Type<'_>) -> Option<Vec<Self>> {
+        match Self::of(t) {
+            Some(c) => Some(alloc::vec![c]),
+            None if is_wide(t) => Some(alloc::vec![Self::X(64), Self::X(64)]),
+            None => None,
+        }
+    }
+
     /// 虚拟寄存器类型
     pub(super) fn virt(self) -> Type<'static> {
         match self {
@@ -66,6 +77,11 @@ impl Class {
             Self::X(_) => None,
         }
     }
+}
+
+/// `i128`：放在一对 `x` 寄存器里（见 `wide.rs`）
+pub(super) fn is_wide(t: &Type<'_>) -> bool {
+    matches!(t, Type::Integer { width: 128, .. })
 }
 
 /// 浮点虚拟寄存器
@@ -125,7 +141,67 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
     /// llvm 值 `v` 在寄存器里的值（类型换成虚拟寄存器；`v` 已转换过时取转换后的）
     pub(super) fn get(&mut self, v: ValueId) -> Option<ValueId> {
         let c = Class::of(self.rw.ssa().value(v).ty())?;
-        Some(Cast::to(self.rw, v, &c.virt(), self.at))
+        let virt = c.virt();
+        // 转换前已是同一类的物理寄存器（如一对寄存器里的零寄存器）：直接用，免得留下转不掉的 物理 → llvm → 虚拟
+        if let Some(cast) = self.rw.ssa().value(v).defining::<mlirformat::dialects::builtin::UnrealizedConversionCast>()
+            && let [input] = cast.inputs[..]
+            && let (Type::Extended(a), Type::Extended(b)) = (self.rw.ssa().value(input).ty(), &virt)
+            && a.name == b.name
+        {
+            return Some(input);
+        }
+        Some(Cast::to(self.rw, v, &virt, self.at))
+    }
+
+    /// 值 `v` 占的各个寄存器里的值（见 [`Class::parts`]）
+    pub(super) fn parts(&mut self, v: ValueId) -> Option<Vec<ValueId>> {
+        if Class::of(self.rw.ssa().value(v).ty()).is_some() {
+            return Some(alloc::vec![self.get(v)?]);
+        }
+        let (lo, hi) = self.pair(v)?;
+        Some(alloc::vec![lo, hi])
+    }
+
+    /// `i128` 值 `v` 的（低半，高半）：常量直接放进寄存器；已转换的取转换前的一对值；否则插一个一转二的转换
+    /// （定义 `v` 的 op 转换后由 `ReconcileUnrealizedCasts` 接上）
+    pub(super) fn pair(&mut self, v: ValueId) -> Option<(ValueId, ValueId)> {
+        if !is_wide(self.rw.ssa().value(v).ty()) {
+            return None;
+        }
+        if let Some(k) = self.const_wide(v) {
+            let (lo, hi) = (k as i64, (k >> 64) as i64);
+            let lo = if lo == 0 { self.zero() } else { self.li(lo) };
+            let hi = if hi == 0 { self.zero() } else { self.li(hi) };
+            return Some((lo, hi));
+        }
+        // 已转换的：两半可能有物理寄存器（零寄存器），直接用
+        if let Some(c) = self.rw.ssa().value(v).defining::<mlirformat::dialects::builtin::UnrealizedConversionCast>()
+            && let [lo, hi] = c.inputs[..]
+            && Gpr::try_from(self.rw.ssa().value(lo).ty()).is_ok()
+            && Gpr::try_from(self.rw.ssa().value(hi).ty()).is_ok()
+        {
+            return Some((lo, hi));
+        }
+        let g: Type<'static> = XV.into();
+        let at = self.at;
+        let p = Cast::to_many(self.rw, v, &[g.clone(), g], at);
+        Some((p[0], p[1]))
+    }
+
+    /// 值 `v` 若是 `i128` 常量（`llvm.mlir.constant`），它的值
+    pub(super) fn const_wide(&self, v: ValueId) -> Option<i128> {
+        let c = self.rw.ssa().value(v).defining::<mlirformat::dialects::llvm::ConstantOp>()?;
+        if !is_wide(&c.res) {
+            return None;
+        }
+        let mlircontext::Attribute::Int { lit, .. } = &c.value else { return None };
+        let lit = lit.trim();
+        let (neg, body) = lit.strip_prefix('-').map_or((false, lit), |b| (true, b));
+        let k = match body.strip_prefix("0x").or_else(|| body.strip_prefix("0X")) {
+            Some(h) => u128::from_str_radix(h, 16).ok()?,
+            None => body.parse::<u128>().ok()?,
+        };
+        Some(if neg { (k as i128).wrapping_neg() } else { k as i128 })
     }
 
     /// llvm 值 `v` 若是整数常量，按其位宽规范化后的值
@@ -293,7 +369,21 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
 
     /// 寄存器拷贝（`mov`，即 `add rd, a, #0`），结果为 `rd`（虚拟或物理）
     pub(super) fn mv_to(&mut self, a: ValueId, rd: Gpr) -> ValueId {
+        // `add` 的编号 31 是 sp：零寄存器拷成 `movz #0`
+        if self.is_zero_reg(a) {
+            return self.v(&aarch64::Movz { rd, imm16: 0, hw: 0 });
+        }
         self.v(&aarch64::AddImm { rn: a, rd, imm: Lo12::Imm(0), lsl12: false })
+    }
+
+    /// `v` 是零寄存器：入口块里不是第一个的 `!aarch64.x<31>` 参数
+    fn is_zero_reg(&self, v: ValueId) -> bool {
+        let ssa = self.rw.ssa();
+        if Gpr::try_from(ssa.value(v).ty()) != Ok(Gpr::x(R31)) {
+            return false;
+        }
+        let entry = self.entry();
+        ssa.block(entry).args().iter().copied().find(|&x| Gpr::try_from(ssa.value(x).ty()) == Ok(Gpr::x(R31))) != Some(v)
     }
 
     /// 浮点寄存器拷贝（`fmov`），结果为 `rd`

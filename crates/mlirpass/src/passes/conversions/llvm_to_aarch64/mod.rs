@@ -14,7 +14,7 @@
 //! 3. [`ReconcileUnrealizedCasts`] 消掉成对的转换；再删掉结果没人用、也没有副作用的 aarch64 指令。
 //!
 //! 值的约定、各类 op 的规则见各文件：`int.rs`（整数）、`mem.rs`（访存、地址）、`ctrl.rs`（控制流、调用约定）、
-//! `float.rs`（浮点）、`intr.rs`（内建函数）、`atomic.rs`（原子读改写）；`emit.rs` 是生成指令的小工具。
+//! `float.rs`（浮点）、`intr.rs`（内建函数）、`atomic.rs`（原子读改写）、`wide.rs`（`i128`）；`emit.rs` 是生成指令的小工具。
 
 mod atomic;
 mod ctrl;
@@ -23,10 +23,11 @@ mod float;
 mod int;
 mod intr;
 mod mem;
+mod wide;
 
 use alloc::vec::Vec;
 
-use mlircontext::{OpId, Type, ValueId};
+use mlircontext::{OpId, Type};
 use mlirformat::dialects::aarch64::{self, DataReg, Gpr, Lo12};
 use mlirformat::dialects::builtin::UnrealizedConversionCast;
 use mlirformat::dialects::llvm;
@@ -58,6 +59,7 @@ impl LlvmToAarch64 {
         float::register(&mut rules);
         intr::register(&mut rules);
         atomic::register(&mut rules);
+        wide::register(&mut rules);
         Self { rules, behaviors: Behaviors::upstream() }
     }
 
@@ -110,10 +112,21 @@ impl LlvmToAarch64 {
         entry_args(pass, &mut b, entry)?;
         for &blk in rest {
             for a in b.ssa.block(blk).args().to_vec() {
-                let Some(c) = Class::of(b.ssa.value(a).ty()) else {
-                    return Err(PassError::new(pass, alloc::format!("块参数的类型 `{}` 放不进寄存器", b.ssa.value(a).ty())));
-                };
-                b.retype_arg(a, c.virt());
+                let ty = b.ty(a);
+                if let Some(c) = Class::of(&ty) {
+                    b.retype_arg(a, c.virt());
+                    continue;
+                }
+                if !emit::is_wide(&ty) {
+                    return Err(PassError::new(pass, alloc::format!("块参数的类型 `{ty}` 放不进寄存器")));
+                }
+                // `i128`：低半用原参数，高半添在后面，拼回给还没转换的使用者
+                let g: Type<'static> = XV.into();
+                b.ssa.value_mut(a).set_ty(g.clone());
+                let hi = b.ssa.block_mut(blk).add_arg(g, None);
+                let back = b.value(&UnrealizedConversionCast { inputs: alloc::vec![a, hi], outputs: alloc::vec![ty], ..Default::default() }, At::Start(blk));
+                let cast = b.ssa.value(back).defining_op().expect("刚建的转换");
+                b.ssa.value_mut(a).replace_uses_if(back, |u| u.op != cast);
             }
         }
 
@@ -190,71 +203,82 @@ fn dead_code(ssa: &mut SsaCfg<'_>, root: OpId) {
 }
 
 /// 入口块参数按调用约定（[`ctrl::assign_args`]）换成物理寄存器，块开头拷到虚拟寄存器（再转回 llvm 类型给还没转换的
-/// 使用者）；放在栈上的从进入时的 `sp` 起读出，参数删掉
+/// 使用者）；`i128` 的高半添一个参数；放在栈上的从进入时的 `sp` 起读出，参数删掉
 fn entry_args(pass: &str, b: &mut Build<'_, '_>, entry: mlircontext::BlockId) -> Result<(), PassError> {
     let args = b.ssa.block(entry).args().to_vec();
     let mut classes = Vec::with_capacity(args.len());
     for &a in &args {
         let ty = b.ty(a);
-        match Class::of(&ty) {
-            Some(c) => classes.push(c),
+        match Class::parts(&ty) {
+            Some(cs) => classes.push(cs),
             None => return Err(PassError::new(pass, alloc::format!("参数类型 `{ty}` 放不进寄存器"))),
         }
     }
     let locs = ctrl::assign_args(&classes);
-    // 寄存器里的：倒着插在块开头，拷贝的次序与参数一致
-    for ((&a, &c), &l) in args.iter().zip(&classes).zip(&locs).rev() {
+    let first = b.ssa.block(entry).first_op();
+    let at = move || match first {
+        Some(o) => At::Before(o),
+        None => At::End(entry),
+    };
+    // 进入时的 sp：入口块此前还没有 `x<31>` 参数，这里添的就是第一个
+    let mut sp = None;
+    let mut gone = Vec::new();
+    for (i, ((&a, cs), ls)) in args.iter().zip(&classes).zip(&locs).enumerate() {
         let old = b.ty(a);
-        let copy: ValueId = match l {
-            ctrl::ArgLoc::X(n) | ctrl::ArgLoc::F(n) => {
-                let phys = ctrl::reg(c, n);
-                b.ssa.value_mut(a).set_ty(phys.into());
-                // AAPCS64 不保证窄整数的高位：按约定扩展（`i1` 取最低位），同时也就拷进了虚拟寄存器
-                match (phys, c) {
-                    (DataReg::Gpr(_), Class::X(1)) => b.value(&aarch64::AndImm { rn: a, rd: XV, imm: 1 }, At::Start(entry)),
-                    (DataReg::Gpr(_), Class::X(w)) if w < 64 => b.value(&aarch64::Sbfm { rn: a, rd: XV, immr: 0, imms: (w - 1) as u8 }, At::Start(entry)),
-                    (DataReg::Gpr(_), _) => b.value(&aarch64::AddImm { rn: a, rd: XV, imm: Lo12::Imm(0), lsl12: false }, At::Start(entry)),
-                    (DataReg::Fpr(f), _) => b.value(&aarch64::Fmov { rn: a, rd: emit::fv(f.size), ..Default::default() }, At::Start(entry)),
+        let mut vals = Vec::with_capacity(ls.len());
+        let mut copies = Vec::with_capacity(ls.len());
+        for (p, (&c, &l)) in cs.iter().zip(ls).enumerate() {
+            let v = match l {
+                ctrl::ArgLoc::X(n) | ctrl::ArgLoc::F(n) => {
+                    let phys = ctrl::reg(c, n);
+                    // 第一部分用原参数，其余的添新参数
+                    let x = if p == 0 {
+                        b.ssa.value_mut(a).set_ty(phys.into());
+                        a
+                    } else {
+                        b.ssa.block_mut(entry).add_arg(phys.into(), None)
+                    };
+                    // AAPCS64 不保证窄整数的高位：按约定扩展（`i1` 取最低位），同时也就拷进了虚拟寄存器
+                    let v = match (phys, c) {
+                        (DataReg::Gpr(_), Class::X(1)) => b.value(&aarch64::AndImm { rn: x, rd: XV, imm: 1 }, at()),
+                        (DataReg::Gpr(_), Class::X(w)) if w < 64 => b.value(&aarch64::Sbfm { rn: x, rd: XV, immr: 0, imms: (w - 1) as u8 }, at()),
+                        (DataReg::Gpr(_), _) => b.value(&aarch64::AddImm { rn: x, rd: XV, imm: Lo12::Imm(0), lsl12: false }, at()),
+                        (DataReg::Fpr(f), _) => b.value(&aarch64::Fmov { rn: x, rd: emit::fv(f.size), ..Default::default() }, at()),
+                    };
+                    copies.push(b.ssa.value(v).defining_op().expect("刚建的拷贝"));
+                    v
                 }
-            }
-            ctrl::ArgLoc::Stack(_) => continue,
-        };
-        let copy_op = b.ssa.value(copy).defining_op().expect("刚建的拷贝");
-        let back = b.value(&UnrealizedConversionCast { inputs: alloc::vec![copy], outputs: alloc::vec![old], ..Default::default() }, At::After(copy_op));
-        b.ssa.value_mut(a).replace_uses_if(back, |u| u.op != copy_op);
-    }
-    // 栈上的：进入时 `sp + 偏移`；读出后参数删掉。入口块此前还没有 `x<31>` 参数，这里添的就是第一个（即 sp）
-    if locs.iter().any(|l| matches!(l, ctrl::ArgLoc::Stack(_))) {
-        let sp_ty: Type<'static> = Gpr::x(R31).into();
-        let sp = b.ssa.block_mut(entry).add_arg(sp_ty, None);
-        let at = match b.ssa.block(entry).first_op() {
-            Some(o) => At::Before(o),
-            None => At::End(entry),
-        };
-        for ((&a, &c), &l) in args.iter().zip(&classes).zip(&locs) {
-            let ctrl::ArgLoc::Stack(off) = l else { continue };
-            let old = b.ty(a);
-            let offset = Lo12::Imm(off);
-            let rt = DataReg::Gpr(XV);
-            let unscaled = false;
-            let v = match c {
-                Class::X(w) if w > 32 => b.value(&aarch64::Ldr { rt, rn: sp, offset, unscaled }, at),
-                Class::X(w) if w > 16 => b.value(&aarch64::Ldrsw { rt, rn: sp, offset, unscaled }, at),
-                Class::X(w) if w > 8 => b.value(&aarch64::Ldrsh { rt, rn: sp, offset, unscaled }, at),
-                Class::X(_) => b.value(&aarch64::Ldrsb { rt, rn: sp, offset, unscaled }, at),
-                Class::F32 | Class::F64 => {
-                    let size = c.fp().expect("浮点");
-                    b.value(&aarch64::Ldr { rt: DataReg::Fpr(aarch64::Fpr { size, num: None }), rn: sp, offset, unscaled }, at)
+                ctrl::ArgLoc::Stack(off) => {
+                    if p == 0 {
+                        gone.push(i);
+                    }
+                    let sp = *sp.get_or_insert_with(|| {
+                        let sp_ty: Type<'static> = Gpr::x(R31).into();
+                        b.ssa.block_mut(entry).add_arg(sp_ty, None)
+                    });
+                    let offset = Lo12::Imm(off);
+                    let rt = DataReg::Gpr(XV);
+                    let unscaled = false;
+                    match c {
+                        Class::X(w) if w > 32 => b.value(&aarch64::Ldr { rt, rn: sp, offset, unscaled }, at()),
+                        Class::X(w) if w > 16 => b.value(&aarch64::Ldrsw { rt, rn: sp, offset, unscaled }, at()),
+                        Class::X(w) if w > 8 => b.value(&aarch64::Ldrsh { rt, rn: sp, offset, unscaled }, at()),
+                        Class::X(_) => b.value(&aarch64::Ldrsb { rt, rn: sp, offset, unscaled }, at()),
+                        Class::F32 | Class::F64 => {
+                            let size = c.fp().expect("浮点");
+                            b.value(&aarch64::Ldr { rt: DataReg::Fpr(aarch64::Fpr { size, num: None }), rn: sp, offset, unscaled }, at())
+                        }
+                    }
                 }
             };
-            let back = b.value(&UnrealizedConversionCast { inputs: alloc::vec![v], outputs: alloc::vec![old], ..Default::default() }, at);
-            b.ssa.value_mut(a).replace_all_uses(back);
+            vals.push(v);
         }
-        for (i, l) in locs.iter().enumerate().rev() {
-            if matches!(l, ctrl::ArgLoc::Stack(_)) {
-                b.ssa.block_mut(entry).erase_arg(i);
-            }
-        }
+        let back = b.value(&UnrealizedConversionCast { inputs: vals, outputs: alloc::vec![old], ..Default::default() }, at());
+        let cast = b.ssa.value(back).defining_op().expect("刚建的转换");
+        b.ssa.value_mut(a).replace_uses_if(back, |u| u.op != cast && !copies.contains(&u.op));
+    }
+    for &i in gone.iter().rev() {
+        b.ssa.block_mut(entry).erase_arg(i);
     }
     Ok(())
 }

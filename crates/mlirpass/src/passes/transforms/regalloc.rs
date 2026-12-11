@@ -378,6 +378,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
     }
 
     fn run(mut self, algorithm: Algorithm) -> Result<(), String> {
+        self.drop_unreachable();
         let regs = self.isa.regs(false);
         let entry = self.ssa().region(self.region).blocks()[0];
         let sp_in = self.live_in(&regs, entry, RegClass::Int, regs.sp);
@@ -672,6 +673,25 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
             deepest = deepest.min(off);
         }
         Ok(-deepest)
+    }
+
+    /// 先删掉入口到不了的块（regalloc2 只从入口块起看块，到不了的块里的值它不认识）
+    fn drop_unreachable(&mut self) {
+        let blocks = self.ssa().region(self.region).blocks().to_vec();
+        let mut seen: BTreeSet<BlockId> = BTreeSet::new();
+        let mut stack = alloc::vec![blocks[0]];
+        while let Some(b) = stack.pop() {
+            if !seen.insert(b) {
+                continue;
+            }
+            if let Some(t) = self.ssa().block(b).ops().last() {
+                stack.extend(self.ssa().op(t).successors().iter().copied());
+            }
+        }
+        let dead: Vec<BlockId> = blocks.into_iter().filter(|b| !seen.contains(b)).collect();
+        if !dead.is_empty() {
+            self.cx.ssa.erase_blocks(&dead);
+        }
     }
 
     /// 第 2 步：多后继的跳转里，带实参的边与通往多前驱块（入口块算多一个前驱）的边拆出一个块

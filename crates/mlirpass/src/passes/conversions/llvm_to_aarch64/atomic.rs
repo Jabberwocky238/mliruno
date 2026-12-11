@@ -115,7 +115,7 @@ impl<'a> Rule<'a> for AtomicRmw {
             _ => x,
         };
         let Some(p) = e.get(r.ptr) else { return false };
-        let Some(old) = emit_call_regs(&mut e, Ok(name), &[arg, p], &[c, Class::X(64)], &[c]).and_then(|v| v.first().copied()) else {
+        let Some(old) = emit_call_regs(&mut e, Ok(name), &[alloc::vec![arg], alloc::vec![p]], &[alloc::vec![c], alloc::vec![Class::X(64)]], &[c]).and_then(|v| v.first().copied()) else {
             return false;
         };
         Cast::replace(e.rw, op, &[old]);

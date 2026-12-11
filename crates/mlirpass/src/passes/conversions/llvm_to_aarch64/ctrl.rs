@@ -41,26 +41,43 @@ pub(super) enum ArgLoc {
     Stack(i64),
 }
 
-/// 各实参的位置：整数依次 `x0`–`x7`，浮点依次 `v0`–`v7`，用完的按次序放栈上（每个 8 字节）
-pub(super) fn assign_args(cs: &[Class]) -> Vec<ArgLoc> {
+/// 各实参（`vals[i]` 是第 i 个实参的各部分，见 [`Class::parts`]）的位置：整数依次 `x0`–`x7`，浮点依次 `v0`–`v7`，
+/// 用完的按次序放栈上（每个 8 字节）。`i128` 占一对从偶数编号起的 `x`（放不下时整个上栈，按 16 字节对齐），同 AAPCS64
+pub(super) fn assign_args(vals: &[Vec<Class>]) -> Vec<Vec<ArgLoc>> {
     let (mut xi, mut fi, mut stack) = (0u8, 0u8, 0i64);
-    let mut out = Vec::with_capacity(cs.len());
-    for &c in cs {
-        let l = match c {
-            Class::X(_) if xi < ARG_REGS => {
-                xi += 1;
-                ArgLoc::X(xi - 1)
+    let mut out = Vec::with_capacity(vals.len());
+    for cs in vals {
+        let ls = match cs[..] {
+            [Class::X(_), Class::X(_)] => {
+                let n = xi.next_multiple_of(2);
+                if n + 2 <= ARG_REGS {
+                    xi = n + 2;
+                    alloc::vec![ArgLoc::X(n), ArgLoc::X(n + 1)]
+                } else {
+                    xi = ARG_REGS;
+                    stack = (stack + 15) / 16 * 16 + 16;
+                    alloc::vec![ArgLoc::Stack(stack - 16), ArgLoc::Stack(stack - 8)]
+                }
             }
-            Class::F32 | Class::F64 if fi < ARG_REGS => {
-                fi += 1;
-                ArgLoc::F(fi - 1)
-            }
-            _ => {
-                stack += 8;
-                ArgLoc::Stack(stack - 8)
-            }
+            _ => cs
+                .iter()
+                .map(|&c| match c {
+                    Class::X(_) if xi < ARG_REGS => {
+                        xi += 1;
+                        ArgLoc::X(xi - 1)
+                    }
+                    Class::F32 | Class::F64 if fi < ARG_REGS => {
+                        fi += 1;
+                        ArgLoc::F(fi - 1)
+                    }
+                    _ => {
+                        stack += 8;
+                        ArgLoc::Stack(stack - 8)
+                    }
+                })
+                .collect(),
         };
-        out.push(l);
+        out.push(ls);
     }
     out
 }
@@ -82,9 +99,20 @@ fn next_block(rw: &Rewriter<'_, '_>, b: BlockId) -> Option<BlockId> {
     blocks.get(i + 1).copied()
 }
 
-/// 传给后继块的值换成寄存器里的值
+/// 传给后继块的值换成寄存器里的值（`i128` 是两个，后继块的参数同样拆开）
 fn pass_args(e: &mut Emit<'_, '_, '_>, vs: &[ValueId]) -> Option<Vec<ValueId>> {
-    vs.iter().map(|&v| e.get(v)).collect()
+    let mut out = Vec::with_capacity(vs.len());
+    for &v in vs {
+        for x in e.parts(v)? {
+            // 块参数是虚拟寄存器：物理寄存器（零寄存器等）先拷出来
+            let x = match Gpr::try_from(e.rw.ssa().value(x).ty()) {
+                Ok(g) if g.num.is_some() => e.mv_to(x, XV),
+                _ => x,
+            };
+            out.push(x);
+        }
+    }
+    Some(out)
 }
 
 /// 在 `at` 处无条件跳到 `dest`：是 `from` 的下一块时落空，否则 `b`
@@ -234,31 +262,32 @@ impl<'a> Rule<'a> for Switch {
     }
 }
 
-/// 结构体类型的各字段放在哪类寄存器（只认字段都是标量的结构体）；不是结构体或放不下为 `None`
-fn struct_classes(t: &mlircontext::Type<'_>) -> Option<Vec<Class>> {
+/// 结构体类型的各字段占的寄存器（见 [`Class::parts`]；只认字段都是标量或 `i128` 的结构体）；不是结构体或放不下为 `None`
+fn struct_parts(t: &mlircontext::Type<'_>) -> Option<Vec<Vec<Class>>> {
     let Ty::Struct { fields, .. } = Ty::of(t)? else { return None };
     fields
         .iter()
         .map(|f| match f {
-            Ty::Int(w) if *w <= 64 => Some(Class::X(*w)),
-            Ty::Ptr => Some(Class::X(64)),
-            Ty::F32 => Some(Class::F32),
-            Ty::F64 => Some(Class::F64),
+            Ty::Int(w) if *w <= 64 => Some(alloc::vec![Class::X(*w)]),
+            Ty::Int(128) => Some(alloc::vec![Class::X(64), Class::X(64)]),
+            Ty::Ptr => Some(alloc::vec![Class::X(64)]),
+            Ty::F32 => Some(alloc::vec![Class::F32]),
+            Ty::F64 => Some(alloc::vec![Class::F64]),
             _ => None,
         })
         .collect()
 }
 
-/// 返回值 / 结果寄存器：整数依次 `x0`、`x1`，浮点依次 `v0`、`v1`
+/// 返回值 / 结果寄存器：整数依次 `x0`–`x7`，浮点依次 `v0`–`v7`（同 LLVM 对一等聚合返回值的做法）
 fn ret_regs(cs: &[Class]) -> Option<Vec<DataReg>> {
     let (mut xi, mut fi) = (0u8, 0u8);
     cs.iter()
         .map(|&c| match c {
-            Class::X(_) if xi < 2 => {
+            Class::X(_) if xi < ARG_REGS => {
                 xi += 1;
                 Some(reg(c, xi - 1))
             }
-            Class::F32 | Class::F64 if fi < 2 => {
+            Class::F32 | Class::F64 if fi < ARG_REGS => {
                 fi += 1;
                 Some(reg(c, fi - 1))
             }
@@ -288,17 +317,24 @@ impl<'a> Rule<'a> for Return {
             [] => {}
             [v] => {
                 let ty = e.rw.ssa().value(v).ty().clone();
-                let (cs, fields) = match Class::of(&ty) {
-                    Some(c) => (alloc::vec![c], alloc::vec![v]),
+                let (cs, fields) = match Class::parts(&ty) {
+                    Some(cs) => (cs, alloc::vec![v]),
                     None => {
-                        let Some(cs) = struct_classes(&ty) else { return false };
-                        let Some(fields) = struct_fields(e.rw, v, cs.len()) else { return false };
-                        (cs, fields)
+                        let Some(groups) = struct_parts(&ty) else { return false };
+                        let Some(fields) = struct_fields(e.rw, v, groups.len()) else { return false };
+                        (groups.concat(), fields)
                     }
                 };
                 let Some(regs) = ret_regs(&cs) else { return false };
-                for (f, r) in fields.into_iter().zip(regs) {
-                    let Some(x) = e.get(f) else { return false };
+                let mut xs = Vec::with_capacity(cs.len());
+                for f in fields {
+                    let Some(p) = e.parts(f) else { return false };
+                    xs.extend(p);
+                }
+                if xs.len() != regs.len() {
+                    return false;
+                }
+                for (x, r) in xs.into_iter().zip(regs) {
                     implicit.push(copy_to(&mut e, x, r));
                 }
             }
@@ -318,9 +354,9 @@ pub(super) fn emit_call(e: &mut Emit<'_, '_, '_>, target: Result<String, ValueId
     ret_regs(rets)?;
     let mut classes = Vec::with_capacity(args.len());
     for &v in args {
-        classes.push(Class::of(e.rw.ssa().value(v).ty())?);
+        classes.push(Class::parts(e.rw.ssa().value(v).ty())?);
     }
-    let xs: Vec<ValueId> = args.iter().map(|&v| e.get(v)).collect::<Option<_>>()?;
+    let xs: Vec<Vec<ValueId>> = args.iter().map(|&v| e.parts(v)).collect::<Option<_>>()?;
     let callee = match target {
         Ok(name) => Ok(name),
         Err(f) => Err(e.get(f)?),
@@ -328,15 +364,18 @@ pub(super) fn emit_call(e: &mut Emit<'_, '_, '_>, target: Result<String, ValueId
     emit_call_regs(e, callee, &xs, &classes, rets)
 }
 
-/// 同 [`emit_call`]，实参已在虚拟寄存器里（`xs`，类 `classes`），函数指针也是
-pub(super) fn emit_call_regs(e: &mut Emit<'_, '_, '_>, callee: Result<String, ValueId>, xs: &[ValueId], classes: &[Class], rets: &[Class]) -> Option<Vec<ValueId>> {
+/// 同 [`emit_call`]，实参已在虚拟寄存器里（`xs[i]` 是第 i 个实参的各部分，类 `classes[i]`），函数指针也是
+pub(super) fn emit_call_regs(e: &mut Emit<'_, '_, '_>, callee: Result<String, ValueId>, xs: &[Vec<ValueId>], classes: &[Vec<Class>], rets: &[Class]) -> Option<Vec<ValueId>> {
     let ret_regs = ret_regs(rets)?;
     let locs = assign_args(classes);
+    let xs: Vec<ValueId> = xs.concat();
+    let classes: Vec<Class> = classes.concat();
+    let locs: Vec<ArgLoc> = locs.concat();
     // 栈上的实参先存（`add sp, sp, #0` 标出"调用时的 sp"，寄存器分配时换成序言之后的 sp），
     // 再拷进参数寄存器（拷贝紧挨着调用）
     let mut regs = Vec::with_capacity(xs.len());
     let mut cur_sp = None;
-    for ((&x, &c), &l) in xs.iter().zip(classes).zip(&locs) {
+    for ((&x, &c), &l) in xs.iter().zip(&classes).zip(&locs) {
         match l {
             ArgLoc::Stack(off) => {
                 let sp = match cur_sp {
@@ -388,18 +427,19 @@ impl<'a> Rule<'a> for Call {
         if r.var_callee_type.is_some() || !r.op_bundle_operands.is_empty() || r.result.len() > 1 {
             return false;
         }
-        // 结果：一个标量，或两个标量的结构体（只被 `extractvalue` 用）
-        let rets: Vec<Class> = match r.result.first() {
+        // 结果：一个标量 / `i128`，或这些组成的结构体（只被 `extractvalue` 用）；各值占的寄存器分组
+        let groups: Vec<Vec<Class>> = match r.result.first() {
             None => Vec::new(),
-            Some(t) => match Class::of(t) {
-                Some(c) => alloc::vec![c],
-                None => match struct_classes(t) {
-                    Some(cs) => cs,
+            Some(t) => match Class::parts(t) {
+                Some(cs) => alloc::vec![cs],
+                None => match struct_parts(t) {
+                    Some(gs) => gs,
                     None => return false,
                 },
             },
         };
-        let is_struct = r.result.first().is_some_and(|t| Class::of(t).is_none());
+        let rets: Vec<Class> = groups.concat();
+        let is_struct = r.result.first().is_some_and(|t| Class::parts(t).is_none());
         if is_struct {
             let res = rw.ssa().op(op).result(0);
             if !rw.ssa().value(res).uses().iter().all(|u| rw.ssa().op(u.op).is::<llvm::ExtractValueOp>()) {
@@ -419,10 +459,24 @@ impl<'a> Rule<'a> for Call {
         };
         let mut e = Emit::new(rw, op);
         let Some(vals) = emit_call(&mut e, target, args, &rets) else { return false };
+        // 按各值的部分数分组
+        let mut parts = Vec::with_capacity(groups.len());
+        let mut at = 0;
+        for g in &groups {
+            parts.push(vals[at..at + g.len()].to_vec());
+            at += g.len();
+        }
+        let put = |rw: &mut Rewriter<'_, '_>, o: OpId, p: &[ValueId]| {
+            if p.len() == 1 {
+                Cast::replace(rw, o, p);
+            } else {
+                Cast::replace_many(rw, o, p);
+            }
+        };
         if rets.is_empty() {
             e.rw.erase(op);
         } else if !is_struct {
-            Cast::replace(e.rw, op, &[vals[0]]);
+            put(e.rw, op, &parts[0]);
         } else {
             // 每个 `extractvalue [i]` 换成第 i 个字段
             let res = e.rw.ssa().op(op).result(0);
@@ -430,8 +484,8 @@ impl<'a> Rule<'a> for Call {
             for u in users {
                 let Some(x) = e.rw.ssa().op(u).get::<llvm::ExtractValueOp>() else { continue };
                 let Some(i) = x.position.dense_values().and_then(|p| p.first().copied()) else { continue };
-                let Some(&v) = vals.get(i as usize) else { continue };
-                Cast::replace(e.rw, u, &[v]);
+                let Some(p) = parts.get(i as usize) else { continue };
+                put(e.rw, u, p);
             }
             e.rw.erase(op);
         }
