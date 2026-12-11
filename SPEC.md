@@ -1074,7 +1074,20 @@ moremath（`crates/moremath`，0.2.4）：bf16 / f16 / tf32 / u1 / u4 / i4 等�
     inline{default-pipeline= callee-limit=50} → llvm-sroa → mem2reg → instcombine → gvn → instcombine → cse。
     7 个程序 -O 指令数 riscv64 1927 → 1590（−17%，LLVM 985）、aarch64 1732 → 1409（−19%，LLVM 741）；loops 84 / 89（LLVM 99 / 86）。
     uno-opt 编译时间不变（loops / regs / args 每次约 14ms）；parity 175/175/174/175、riscv32 run.sh 三种 ABI、run-riscv / run-aarch64 10/10。
-  - 下一步循环：rotate → unroll → indvars。
+  - **instcombine 补规则**（de3cbcffe、eafbd1daa、71f307350）：只写不读的 `llvm.alloca`（连同写）删掉、从没写过的对象
+    `memcpy` / `memmove` 出去删掉（`llvm/memory.rs`）；`llvm.switch` 默认分支只有 `llvm.unreachable` 时化简；常量下标的
+    `getelementptr` 换成按字节的（布局与指针宽度无关时），同一基址的指针判等、`ptrtoint` 相减折成常量；不把 op 换成它自己的结果
+    （走不到的块里的自引用 op，曾让 probe strs -O 崩溃）。
+  - **循环完全展开**（`llvm-loop-unroll`，`LoopUnroll`，90d6c5499；mliruno 专有，上游 llvm 方言没有）：`llvm/loops.rs` 做自然循环分析
+    （支配树、回边、循环体、入口边、出口），之后的循环优化共用。归纳变量（入口传常量、回边传 `iv + step`）+ 支配回边的计数出口
+    （`icmp (iv + off), K`）逐轮模拟出轮数；轮数 × op 数 ≤ 32 直接展开，≤ 1024 时在函数副本上展开并跑 instcombine，不变大才展开
+    （同 LLVM 估算化简后的大小）；循环外用到的值改由出口块参数传出。流水线在 gvn → instcombine 之后接
+    llvm-loop-unroll → instcombine → llvm-sroa → mem2reg → instcombine → gvn → instcombine → cse。
+    17 个 probe 程序 -O 指令数（inline 之后 → 现在，LLVM）：riscv64 11701 → 10132（−13%，LLVM 6323）、aarch64 11307 → 9172（−19%，LLVM 4230）；
+    generics 169 → 58、iters 1094 → 559。uno-opt 编译时间 sort +16%、strs / iters +3～5%。probe 34/34、run-riscv / run-aarch64 10/10、
+    parity 175/175/174/175、riscv32 run.sh 三种 ABI、unotest test/pass 175/547 不退。
+  - 下一步：rotate → indvars（强度削减、出口值替换）；剩下的大差距：iters / strs 里没内联的迭代器闭包（被调者超过 50 个 op）、
+    int128（i128 运算）、sort。
 
 ### 12.4 目标文件与链接
 
@@ -1155,7 +1168,7 @@ run-riscv.sh / run-aarch64.sh 各 10/10、parity 四种配置各 175/178、riscv
 | 12.5 O0 接 Fastalloc：`fast` 选项已有（ec1380618），剩按优化级别选（rustc 后端取 `-Copt-level`、uno-opt 管线）与量编译速度 | jw238-73 | 量完（4f2201887，见 12.5）：Fastalloc 修好但不比 Ion 快、O0 产物 +63%，暂不切；先做寄存器分配按函数并行 |
 | 12.12 Apple arm64 调用约定 | jw238-73 | 完成（见 12.12）：`LlvmToAarch64::darwin()`，本机 JIT 端到端测试 `tests/jit_darwin_abi.rs` |
 | 12.11 x86 选指令与寄存器分配 | jw238-73 | 最后 |
-| 12.3 中端：GVN → 循环（rotate / unroll / indvars）→ 向量化（循环 / SLP）；指令数对比 LLVM -O（12.16 的 loops 现为 1.8 倍） | jw238-42 | GVN 完成 c38242a80；inline 接 llvm 681104587（指令数 −17%）；下一步循环 |
+| 12.3 中端：GVN → 循环（rotate / unroll / indvars）→ 向量化（循环 / SLP）；指令数对比 LLVM -O（12.16 的 loops 现为 1.8 倍） | jw238-42 | GVN 完成 c38242a80；inline 接 llvm 681104587（指令数 −17%）；instcombine 补规则；循环完全展开 90d6c5499；下一步 rotate / indvars |
 | 12.10 指令调度 | jw238-42 | 12.3 之后 |
 | ~~12.1 余下：`Bufferizer` 的错误带 op、其余 pass 逐个补 op~~ | jw238-1f | 已完成（2026-12-11） |
 | 12.13 verify（op 校验器，`*-invalid.mlir`） | jw238-1f | 12.1 之后 |
