@@ -28,7 +28,7 @@ use mliruno::format::{dialect, At, Dialects, Exec, SsaCfg};
 use mliruno::moremath::{ThreadMulti, ThreadSingle};
 use mliruno::target::{AsmText, ElfObject, Memory, Module, ObjectBuilder, Target};
 use mliruno::pass::{
-    Aarch64RegAlloc, AffineToScf, ArithToLlvm, ArithToRiscv, Canonicalize, CfToLlvm, CommonSubexpressionElimination, BufferLoopHoisting, BufferResultsToOutParams, DropEquivalentBufferResults, EliminateEmptyTensors, EmptyTensorToAllocTensor, ExpandRealloc, LowerDeallocations, BufferDeallocationSimplification, ForToWhileLoop, ForallToForLoop, ForallToParallelLoop, ParallelForToNestedFors, StaticMemoryPlanner, MemoryPlannerAlgorithm, ArenaMode, ComplexRange, ComplexToLlvm, ConvertToLlvm, TrivialDeadCodeElimination, ExpandStridedMetadata, Inline, FuncToLlvm, IndexToLlvm, LlvmToAarch64, LlvmToRiscv, LoopInvariantCodeMotion, LoopRotate, LoopUnroll, LlvmTypes, Sccp, MathToLibm, MathToLlvm,
+    Aarch64RegAlloc, AffineToScf, ArithToLlvm, ArithToRiscv, Canonicalize, CfToLlvm, CommonSubexpressionElimination, BufferLoopHoisting, BufferResultsToOutParams, DropEquivalentBufferResults, EliminateEmptyTensors, EmptyTensorToAllocTensor, ExpandRealloc, LowerDeallocations, BufferDeallocationSimplification, ForToWhileLoop, ForallToForLoop, ForallToParallelLoop, ParallelForToNestedFors, StaticMemoryPlanner, MemoryPlannerAlgorithm, ArenaMode, ComplexRange, ComplexToLlvm, ConvertToLlvm, TrivialDeadCodeElimination, ExpandStridedMetadata, Inline, FuncToLlvm, IndexToLlvm, LlvmToAarch64, LlvmToRiscv, LoopInvariantCodeMotion, LoopHoist, LoopRotate, LoopUnroll, LlvmTypes, Sccp, MathToLibm, MathToLlvm,
     AmdgpuEmulateAtomics, AmdgpuMaskedloadToLoad, AmdgpuToRocdl, ArithToAmdgpu, Chipset, GlobalValueNumbering, InstCombine, Mem2Reg, MemRefToLlvm, ScalarReplacementOfAggregates, Pass, PassCx, PassManager, ReconcileUnrealizedCasts, RequestCWrappers, RegionSimplify, AffineFoldMemRefAliasOps, BufferizeOptions, Heuristic, LayoutMap, MemorySpace, OneShotBufferize, AffineLoopInvariantCodeMotion, AffineExpandIndexOps, AffineVectorize, LinalgFoldIntoElementwise, LinalgFuseElementwise, LinalgGeneralize, LinalgInlineScalarOperands, LinalgMorph, MorphDirections, RiscvFloatAbi, RiscvRegAlloc, ScfToCf, SymbolDce, TailCallElim, UbToLlvm, Verifier, VectorToLlvm, VectorToLlvmOptions,
 };
 
@@ -301,6 +301,7 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
             }
             Ok(Box::new(p) as Box<dyn Pass>)
         }
+        "llvm-licm" => no_opts(&kv).map(|()| Box::new(LoopHoist::new()) as Box<dyn Pass>),
         "llvm-tailcallelim" => no_opts(&kv).map(|()| Box::new(TailCallElim::new()) as Box<dyn Pass>),
         "llvm-loop-rotate" => {
             let mut p = LoopRotate::new();

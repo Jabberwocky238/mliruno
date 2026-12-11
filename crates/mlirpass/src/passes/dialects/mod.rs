@@ -5,4 +5,4 @@ mod llvm;
 
 pub use amdgpu::{AmdgpuEmulateAtomics, AmdgpuMaskedloadToLoad, Chipset};
 
-pub use llvm::{GlobalValueNumbering, InstCombine, LoopRotate, LoopUnroll, ScalarReplacementOfAggregates, TailCallElim};
+pub use llvm::{GlobalValueNumbering, InstCombine, LoopHoist, LoopRotate, LoopUnroll, ScalarReplacementOfAggregates, TailCallElim};

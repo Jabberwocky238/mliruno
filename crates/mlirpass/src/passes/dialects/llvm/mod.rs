@@ -2,6 +2,7 @@
 
 mod gvn;
 mod instcombine;
+mod licm;
 mod loop_rotate;
 mod loop_unroll;
 mod loops;
@@ -12,6 +13,7 @@ mod tail_call_elim;
 
 pub use gvn::GlobalValueNumbering;
 pub use instcombine::InstCombine;
+pub use licm::LoopHoist;
 pub use loop_rotate::LoopRotate;
 pub use loop_unroll::LoopUnroll;
 pub use sroa::ScalarReplacementOfAggregates;
