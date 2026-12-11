@@ -1054,8 +1054,8 @@ moremath（`crates/moremath`，0.2.4）：bf16 / f16 / tf32 / u1 / u4 / i4 等�
     没逃逸的 `alloca` 不受调用和未知 op 影响；跨块时把直接支配者到本块各路径上的写都算上；
     ② 分支条件传播：单前驱的边上条件为常量，`icmp eq x, C` 的真边上 `x` 为 `C`，`switch` 专属目标里值为该常量，
     同一对操作数的别的 `icmp` 被蕴含时（`ult` ⇒ `ule` 真、`ugt` 假）为常量。流水线：llvm-sroa → mem2reg → instcombine → gvn → instcombine → cse。
-    rustc 后端 7 个程序（5 个测试 + loops、recursion）-O 指令数 riscv64 1929 → 1871（−3%）、aarch64 1783 → 1683（−5.6%），
-    loops 182 → 173 / 180 → 167；run-riscv.sh / run-aarch64.sh 10/10，parity 175/178 不退。
+    rustc 后端 7 个程序（5 个测试 + loops、recursion）-O 指令数（c38242a80 时的后端）riscv64 1981 → 1927（−2.7%）、aarch64 1805 → 1732（−4%），
+    loops 190 → 180 / 183 → 173（LLVM 99 / 86）；parity 175/178、riscv32 run.sh 三种 ABI 不退（run-riscv / run-aarch64 当时因后端别的提交退了，与 gvn 无关）。
   - 下一步循环：rotate → unroll → indvars（另：loops 里还有 `step_by` 等小函数没内联，`inline` 尚未接 llvm.func）。
 
 ### 12.4 目标文件与链接
