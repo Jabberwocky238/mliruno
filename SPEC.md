@@ -1125,7 +1125,7 @@ run-riscv.sh / run-aarch64.sh 各 10/10、parity 四种配置各 175/178、riscv
 | 项 | 负责 | 顺序 / 说明 |
 |---|---|---|
 | **bug**：O0 寄存器分配报 `regalloc2：Branch(Inst(..))`（riscv-regalloc 与 aarch64-regalloc 同时出现，12.16 的 loops 探测程序 O0） | jw238-73 | 完成（13a624981）：不是关键边。后端以通用格式写 `llvm.switch`，读入时分组是"每类一组"，与 op 宏的分组不同，`update` 拒绝，mem2reg 给 switch 补实参静默失败；现在通用格式读入后经 `restate` 整理分组（`SsaCfg::regroup`）。loops O0 riscv64 结果正确、aarch64 编过 |
-| 12.16 rustc 后端缺口（intrinsic、rust-call、`[x; N]`、Subslice、原子、i128 溢出乘法）；探测程序固化进 `exts/rustc_codegen_mliruno/tests/` | jw238-73 | bug 之后 |
+| 12.16 rustc 后端缺口（intrinsic、rust-call、`[x; N]`、Subslice、原子、i128 溢出乘法）；探测程序固化进 `exts/rustc_codegen_mliruno/tests/` | jw238-73 | 完成（0be119d8a 等，见 12.16）：探测程序 riscv64 / aarch64 各 34/34 |
 | 12.5 O0 接 Fastalloc：`fast` 选项已有（ec1380618），剩按优化级别选（rustc 后端取 `-Copt-level`、uno-opt 管线）与量编译速度 | jw238-73 | 12.16 之后 |
 | 12.12 Apple arm64 调用约定 | jw238-73 | 之后 |
 | 12.11 x86 选指令与寄存器分配 | jw238-73 | 最后 |
@@ -1205,3 +1205,16 @@ run-riscv.sh / run-aarch64.sh 各 10/10、parity 四种配置各 175/178、riscv
   `saturating_add`、`fabs`、`maximum/minimum_number_nsz`、`atomic_load/xadd/cxchg`、`&[MaybeUninit<usize>]` 的值表示、128 位带溢出乘法。
 - 产物：loops 指令数 riscv64 182 vs LLVM 99、aarch64 180 vs 86；recursion riscv64 -O 179 / O0 226 vs 127（归 12.3）。
 - 目标：16 个探测程序 O0 / -O 在 riscv64、aarch64 上都编过且与普通 rustc 结果一致，固化为 tests/ 的用例。
+- **完成（2026-12-11，jw238-73；c0f52ee0a、c8488d01a、e1007275f、c8d3f8410、5e2cb7200、0be119d8a）**：探测程序 17 个（另加 panics：下标越界
+  须走 panic）在 riscv64、aarch64 上 O0 / -O 共 68 项全部与普通 rustc 同级别编出来的结果一致；`tests/run-riscv.sh` / `run-aarch64.sh` 10/10。
+  `probe.sh` 按同一优化级别编参考（O0 开溢出检查），aarch64 也链接并在 qemu 里跑。做了的：
+  - 后端：上面列的 intrinsic 全部；rust-call（调用方拆元组、`spread_arg` 拼回）；`[x; N]`；Subslice / from_end；不定长尾字段带长度；
+    Assert 失败同 cg_ssa 调 panic 语言项、`#[track_caller]` 隐式位置形参与 `caller_location`；浮点转整数饱和；不需要析构的不调析构；
+    SIMD 内建函数（逐元素展开，aarch64 的 `str::contains` 走 core_simd）；间接返回标 `llvm.sret`
+  - aarch64 选指令：内建函数（memcpy 等调 C 库、ctlz / cttz / ctpop / bswap / bitreverse / 最值 / 饱和加减 / fabs / maxnum）；原子（取数存数加
+    `dmb ish`，cmpxchg / atomicrmw 调 outline atomics）；i128（寄存器对，`wide.rs`）；sret 地址在 x8；十六进制浮点常量
+  - riscv 选指令：`Emit::get` 看穿到零寄存器的转换（int128 -O）；`cmpxchg` 结果类型推断
+  - 寄存器分配：分配前删掉不可达块
+  - 测试库（basic / globals / arith）补 panic handler：O0 的检查失败现在同 rustc 调 core 的 panic
+- 遗留：Rust ABI 里 ≤16 字节的聚合实参后端仍按指针传（rustc 按整数放寄存器），与 LLVM 编的非泛型 core 函数互调时会错位，
+  探测程序没碰到；aarch64 的 `nand` / 最值 / 浮点 `atomicrmw` 未做；SIMD 只做整数元素。
