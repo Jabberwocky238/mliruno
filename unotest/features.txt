@@ -1,0 +1,37 @@
+# features：用例 features 字段允许的名字。新加方言 / pass / 目标时在这里登记。
+
+# 方言（mlirformat::dialects）
+aarch64
+affine
+arith
+arm
+bufferization
+builtin
+cf
+complex
+func
+gpu
+index
+linalg
+llvm
+math
+memref
+riscv
+scf
+sparse_tensor
+tensor
+tosa
+transform
+ub
+vector
+x86
+
+# pass（uno-opt -p 里的名字）
+canonicalize
+cse
+convert-scf-to-cf
+convert-arith-to-riscv
+riscv-regalloc
+
+# 工具
+uno-mc
