@@ -1,0 +1,181 @@
+//! 跨 lane 数据交换：`amdgpu.swizzle_bitmode`、`permlane_swap`、`permlane_var`、`dpp`
+
+use alloc::vec::Vec;
+
+use mlircontext::{Attribute, OpId, Type};
+use mlirformat::dialects::{amdgpu, llvm, rocdl};
+
+use super::{I32, attr_bool, attr_int, bitcast, compose, decompose, i1, i32_attr, i32_const, int, make, ty};
+use crate::passes::conversions::arith_to_llvm::llvm_struct;
+use crate::passes::conversions::{Cast, LlvmTypes};
+use crate::{Chipset, Rewriter, Rule, RuleTable};
+
+pub(super) fn register(t: &mut RuleTable, types: LlvmTypes, chipset: Chipset) {
+    t.add(Swizzle(types)).add(Permlane(types, chipset)).add(PermlaneVar(types, chipset)).add(Dpp(types));
+}
+
+/// `amdgpu.swizzle_bitmode` → 逐个 32 位 `rocdl.ds_swizzle`
+struct Swizzle(LlvmTypes);
+
+impl<'a> Rule<'a> for Swizzle {
+    type Root = amdgpu::SwizzleBitModeOp;
+
+    fn rewrite(&self, r: &amdgpu::SwizzleBitModeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let src = Cast::operand(rw, &self.0, r.src, op);
+        let Some(parts) = decompose(rw, op, src, &I32) else { return false };
+        // 第 15 位为 0：位模式 swizzle
+        let mask = attr_int(&r.and_mask) | (attr_int(&r.or_mask) << 5) | (attr_int(&r.xor_mask) << 10);
+        let m = i32_const(rw, op, mask);
+        let out: Vec<_> = parts.into_iter().map(|v| make(rw, op, &rocdl::DsSwizzleOp { src: v, offset: m, res: I32, ..Default::default() })).collect();
+        let st = ty(rw, src);
+        let v = compose(rw, op, &out, &st);
+        Cast::replace(rw, op, &[v]);
+        true
+    }
+}
+
+/// `amdgpu.permlane_swap` → `rocdl.permlane16.swap` / `permlane32.swap`（gfx950+）
+struct Permlane(LlvmTypes, Chipset);
+
+impl<'a> Rule<'a> for Permlane {
+    type Root = amdgpu::PermlaneSwapOp;
+
+    fn rewrite(&self, r: &amdgpu::PermlaneSwapOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if self.1 < Chipset::new(9, 5, 0) {
+            return false;
+        }
+        let src = Cast::operand(rw, &self.0, r.src, op);
+        let Some(parts) = decompose(rw, op, src, &I32) else { return false };
+        let (fi, bc) = (attr_bool(&r.fetch_inactive), attr_bool(&r.bound_ctrl));
+        let row = attr_int(&r.row_length);
+        let mut out = Vec::with_capacity(parts.len());
+        for v in parts {
+            let vt = ty(rw, v);
+            let pair = llvm_struct(&[vt.clone(), vt.clone()]);
+            let res = if row == 16 {
+                make(rw, op, &rocdl::Permlane16SwapOp { old: v, src: v, fi: i1(fi), bound_control: i1(bc), res: pair, ..Default::default() })
+            } else {
+                make(rw, op, &rocdl::Permlane32SwapOp { old: v, src: v, fi: i1(fi), bound_control: i1(bc), res: pair, ..Default::default() })
+            };
+            let d0 = make(rw, op, &llvm::ExtractValueOp { container: res, position: Attribute::dense_i64(&[0]), res: vt.clone(), ..Default::default() });
+            let d1 = make(rw, op, &llvm::ExtractValueOp { container: res, position: Attribute::dense_i64(&[1]), res: vt.clone(), ..Default::default() });
+            let eq = make(rw, op, &llvm::ICmpOp { lhs: d0, rhs: v, predicate: llvm::ICmpPredicate::Eq, res: int(1), ..Default::default() });
+            out.push(make(rw, op, &llvm::SelectOp { condition: eq, true_value: d1, false_value: d0, res: vt, ..Default::default() }));
+        }
+        let st = ty(rw, src);
+        let v = compose(rw, op, &out, &st);
+        Cast::replace(rw, op, &[v]);
+        true
+    }
+}
+
+/// `amdgpu.permlane_var` → `rocdl.permlane16.var` / `permlanex16.var`（GFX12+）
+struct PermlaneVar(LlvmTypes, Chipset);
+
+impl<'a> Rule<'a> for PermlaneVar {
+    type Root = amdgpu::PermlaneVarOp;
+
+    fn rewrite(&self, r: &amdgpu::PermlaneVarOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if self.1 < Chipset::new(12, 0, 0) {
+            return false;
+        }
+        let src = Cast::operand(rw, &self.0, r.src, op);
+        let sel = Cast::operand(rw, &self.0, r.selector, op);
+        let Some(parts) = decompose(rw, op, src, &I32) else { return false };
+        let (fi, bc) = (i1(attr_bool(&r.fetch_inactive)), i1(attr_bool(&r.bound_ctrl)));
+        let cross = attr_bool(&r.cross);
+        let out: Vec<_> = parts
+            .into_iter()
+            .map(|v| {
+                if cross {
+                    make(rw, op, &rocdl::PermlaneX16VarOp { old: v, src0: v, src1: sel, fi: fi.clone(), bound_control: bc.clone(), res: I32, ..Default::default() })
+                } else {
+                    make(rw, op, &rocdl::Permlane16VarOp { old: v, src0: v, src1: sel, fi: fi.clone(), bound_control: bc.clone(), res: I32, ..Default::default() })
+                }
+            })
+            .collect();
+        let st = ty(rw, src);
+        let v = compose(rw, op, &out, &st);
+        Cast::replace(rw, op, &[v]);
+        true
+    }
+}
+
+/// `amdgpu.dpp` → `rocdl.update.dpp`（不足 32 位的先放进 32 位）
+struct Dpp(LlvmTypes);
+
+/// `llvm/lib/Target/AMDGPU/SIDefines.h` 的 `DppCtrl`
+const ROW_SHL0: i64 = 0x100;
+const ROW_SHR0: i64 = 0x110;
+const ROW_ROR0: i64 = 0x120;
+
+impl<'a> Rule<'a> for Dpp {
+    type Root = amdgpu::DPPOp;
+
+    fn rewrite(&self, r: &amdgpu::DPPOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let src = Cast::operand(rw, &self.0, r.src, op);
+        let old = Cast::operand(rw, &self.0, r.old, op);
+        let st = ty(rw, src);
+        let Some(w) = st.bit_width() else { return false };
+        let float = matches!(st, Type::Float(_));
+        let llvm_ty = if w < 32 {
+            I32
+        } else if float {
+            Type::Float(if w == 32 { mlircontext::FloatKind::F32 } else { mlircontext::FloatKind::F64 })
+        } else {
+            int(if w == 32 { 32 } else { 64 })
+        };
+        let src_int = int(w);
+        let widen = |rw: &mut Rewriter<'_, 'a>, v| {
+            let vt = ty(rw, v);
+            let Some(vw) = vt.bit_width() else { return v };
+            if vw > 16 {
+                return v;
+            }
+            let mut v = v;
+            if matches!(vt, Type::Float(_)) {
+                v = bitcast(rw, op, v, src_int.clone());
+            }
+            let vec = Type::vector(&[i64::from(32 / vw)], &[], src_int.clone());
+            let undef = make(rw, op, &llvm::UndefOp { res: vec.clone(), ..Default::default() });
+            let zero = i32_const(rw, op, 0);
+            let v = make(rw, op, &llvm::InsertElementOp { vector: undef, value: v, position: zero, res: vec, ..Default::default() });
+            bitcast(rw, op, v, llvm_ty.clone())
+        };
+        let src = widen(rw, src);
+        let old = widen(rw, old);
+        let kind = alloc::format!("{}", r.kind);
+        let kind = kind.trim_end_matches('>').rsplit([' ', '<']).next().unwrap_or("");
+        let arg = || r.perm_argument.as_ref().map_or(0, attr_int);
+        let ctrl = match kind {
+            "quad_perm" => match &r.perm_argument {
+                Some(Attribute::Array(xs)) => xs.iter().enumerate().fold(0, |c, (i, x)| c | (attr_int(x) << (2 * i))),
+                _ => 0,
+            },
+            "row_shl" => arg() + ROW_SHL0,
+            "row_shr" => arg() + ROW_SHR0,
+            "row_ror" => arg() + ROW_ROR0,
+            "wave_shl" => 0x130,
+            "wave_rol" => 0x134,
+            "wave_shr" => 0x138,
+            "wave_ror" => 0x13C,
+            "row_mirror" => 0x140,
+            "row_half_mirror" => 0x141,
+            "row_bcast_15" => 0x142,
+            "row_bcast_31" => 0x143,
+            _ => return false,
+        };
+        let row_mask = r.row_mask.as_ref().map_or(0xf, attr_int);
+        let bank_mask = r.bank_mask.as_ref().map_or(0xf, attr_int);
+        let upd = rocdl::DPPUpdateOp { old, src, dpp_ctrl: i32_attr(ctrl), row_mask: i32_attr(row_mask), bank_mask: i32_attr(bank_mask), bound_ctrl: i1(attr_bool(&r.bound_ctrl)), res: llvm_ty, ..Default::default() };
+        let mut res = make(rw, op, &upd);
+        if w < 32 {
+            res = make(rw, op, &llvm::TruncOp { arg: res, res: src_int, ..Default::default() });
+            if float {
+                res = bitcast(rw, op, res, st);
+            }
+        }
+        Cast::replace(rw, op, &[res]);
+        true
+    }
+}

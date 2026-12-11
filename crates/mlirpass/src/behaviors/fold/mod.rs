@@ -260,6 +260,11 @@ impl FoldTable {
         t.materialize_with::<dialects::index::ConstantOp>("index");
         t.add::<dialects::llvm::ConstantOp>();
         t.add::<dialects::llvm::ExtractValueOp>();
+        t.add::<dialects::llvm::BitcastOp>();
+        t.add::<dialects::llvm::PoisonOp>();
+        t.add::<dialects::llvm::UndefOp>();
+        t.materialize_with::<dialects::llvm::PoisonOp>("llvm");
+        t.materialize_with::<dialects::llvm::UndefOp>("llvm");
         t.materialize_with::<dialects::llvm::ConstantOp>("llvm");
         t.add::<dialects::math::AbsF>().add::<dialects::math::AbsIOp>().add::<dialects::math::AcosOp>().add::<dialects::math::AcoshOp>();
         t.add::<dialects::math::AsinOp>().add::<dialects::math::AsinhOp>().add::<dialects::math::Atan2Op>().add::<dialects::math::AtanOp>();

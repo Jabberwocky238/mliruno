@@ -9,6 +9,7 @@
 //! - 跑完还剩源方言的 op 就报错（转换不完整）。
 
 mod affine_to_scf;
+mod amdgpu_to_rocdl;
 mod arith_to_amdgpu;
 mod arith_to_llvm;
 mod arith_to_riscv;
@@ -45,6 +46,7 @@ use mlirformat::{At, Def, Dialects, Exec, SsaCfg};
 use crate::{Behaviors, PassCx, PassError, Rewriter, RuleTable};
 
 pub use affine_to_scf::AffineToScf;
+pub use amdgpu_to_rocdl::AmdgpuToRocdl;
 pub use arith_to_amdgpu::ArithToAmdgpu;
 pub use arith_to_llvm::ArithToLlvm;
 pub use arith_to_riscv::ArithToRiscv;
