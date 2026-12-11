@@ -1069,6 +1069,32 @@ moremath（`crates/moremath`，0.2.4）：bf16 / f16 / tf32 / u1 / u4 / i4 等�
 | 12.15 llvm-mc 覆盖率刷新（aarch64 / riscv） | jw238-74 | 最后 |
 | `scripts/riscv32/parity.py` / `run.sh` 改用 uno-opt + uno-ld，对拍数字不退；最后删 `ulang.rs` 与 `Cargo.toml` 的 `[[bin]]` | jw238-85 | 完成（本提交）：parity.py / run.sh 经 uno-opt `-p`（llvm 方言 sroa → mem2reg → instcombine → cse → 选指令 → 寄存器分配；源有 `llvm.func` 的 run.sh 也走这条）+ uno-ld；parity ilp32d O2 / O0、ilp32f、ilp32 各 175/178，programs-a / -d 全过；run.sh 三种 ABI 各 28/28、布局与 ld.lld 一致；`ulang.rs` 与 `[[bin]] ulang` 已删（f84446dad，b4 复核通过）；lds_ 布局开松弛与 `--no-relax` 各比一次（eb702419e） |
 
+#### 12.8.1 重新分派（2026-12-11，统筹为会话"mliruno 当前状态"[1985db]）
+
+上表的负责人（be、b4、2a、74、85、f3）的会话都已不在。12-11 在 HEAD 1e25bbdbf 上重跑了一轮回归，全部不退：cargo test（mlirformat 1278+5、mlirpass 460、mlirtarget 41、moremath 27）、
+run-riscv.sh / run-aarch64.sh 各 10/10、parity 四种配置各 175/178、riscv32 run.sh 三种 ABI 各 28/28、link-check 18/18、fixture 155 / 660。
+未完成的条目与新发现的问题按下表交给现有会话；做事不停，遇到问题找统筹会话（SendMessage 给"mliruno 当前状态"），统筹答不了的再由统筹问用户。完成一项就更新对应小节与本表。
+
+| 项 | 负责 | 顺序 / 说明 |
+|---|---|---|
+| **bug**：O0 寄存器分配报 `regalloc2：Branch(Inst(..))`（riscv-regalloc 与 aarch64-regalloc 同时出现，12.16 的 loops 探测程序 O0） | jw238-73 | 最先；多半是带块参数的条件跳转在关键边上没拆边 |
+| 12.16 rustc 后端缺口（intrinsic、rust-call、`[x; N]`、Subslice、原子、i128 溢出乘法）；探测程序固化进 `exts/rustc_codegen_mliruno/tests/` | jw238-73 | bug 之后 |
+| 12.5 O0 接 Fastalloc：`fast` 选项已有（ec1380618），剩按优化级别选（rustc 后端取 `-Copt-level`、uno-opt 管线）与量编译速度 | jw238-73 | 12.16 之后 |
+| 12.12 Apple arm64 调用约定 | jw238-73 | 之后 |
+| 12.11 x86 选指令与寄存器分配 | jw238-73 | 最后 |
+| 12.3 中端：GVN → 循环（rotate / unroll / indvars）→ 向量化（循环 / SLP）；指令数对比 LLVM -O（12.16 的 loops 现为 1.8 倍） | jw238-42 | 接 85 |
+| 12.10 指令调度 | jw238-42 | 12.3 之后 |
+| 12.1 余下：`Bufferizer` 的错误带 op、其余 pass 逐个补 op | jw238-1f | 接 be |
+| 12.13 verify（op 校验器，`*-invalid.mlir`） | jw238-1f | 12.1 之后 |
+| 12.2 fixture 通过率（按卡住文件数补 pass / op；unotest 同步补用例） | jw238-1f | 12.13 之后，接 b4 |
+| 编译告警：mlirformat llvm intrinsic op 结构体非驼峰（24 个，`masked_gather` 等）、mlirpass `vector_to_llvm.rs` `CreateMask` 未读字段 | jw238-1f | 顺手 |
+| 12.4 链接：x86 GOTPCRELX / aarch64 ADRP 松弛、`SIZEOF_HEADERS` → TLS → PIE / 动态链接 / 共享库 → DWARF → Mach-O / COFF | jw238-e7 | 接 2a |
+| 12.6 JIT：uno-runner（mlir-runner 对应工具与 runtime 函数）、阶段 0–1 收尾；阶段 2 动手前第 3 节冲突要先问统筹（统筹问用户） | jw238-e7 | 与 12.4 穿插 |
+| 12.14 `.ll` → EmitC → SPIR-V 输出 | jw238-e7 | 12.4 TLS 之后 |
+| 12.15 llvm-mc 覆盖率刷新 | jw238-e7 | 最后 |
+| 回归：每批合入跑 `~/unotest/run.py` + 本节列的脚本；退了通知作者 | 1985db（统筹） | 持续 |
+
+
 ### 12.9 测试与回归
 
 - 现状：由 jw238-b4（f2）负责。2026-12-09 首轮基线（HEAD 约 b83e53709，含同事未提交的工作区）：
@@ -1108,3 +1134,15 @@ moremath（`crates/moremath`，0.2.4）：bf16 / f16 / tf32 / u1 / u4 / i4 等�
 
 - 现状：aarch64 / riscv 的 llvm-mc 对照数字还停在 2026-12-06（11.8% / 11.5%，主要是系统寄存器 / CSR 名读不进），之后改进过但没有新数字。
 - 目标：用 `scripts/mc/compare.py` 重跑，把读不进的系统寄存器 / CSR 名补上。
+
+### 12.16 rustc 后端覆盖面
+
+- 现状（2026-12-11）：`tests/` 的 5 个程序 riscv64 / aarch64 各 10/10，但写 16 个常见 Rust 写法的探测程序（结构体、enum / match、切片、闭包、trait 对象、迭代器、i128、浮点、
+  整数位运算、排序、`core::fmt`、`str`、静态量与原子、泛型）只有 recursion（O0 / -O）、loops（-O）编得过且结果正确，其余 14 个编不过。
+  探测程序在统筹会话的 scratchpad（`/private/tmp/claude-502/s/323534066385/scratchpad/probe/`，`probe.sh riscv64|aarch64`），由 73 搬进 tests/。
+- 缺口（出现次数从多到少）：intrinsic `ptr_offset_from_unsigned`（凡 `slice.iter()` 接 fold / sum 都要）、`abort_immediate`（O0 的前置条件检查）、
+  rust-call 调用约定（`FnOnce::call_once` shim，闭包当 `Fn` 传就要）、`[x; N]`、`select_unpredictable`、`integer_max/min`、`size_of_val`、`arith_offset`、
+  `compare_bytes`、Subslice 投影、`typed_swap_nonoverlapping`、`is_val_statically_known`（同 rustc 约定返回 false 即可）、`ctlz/ctlz_nonzero/cttz/bswap/bitreverse`、
+  `saturating_add`、`fabs`、`maximum/minimum_number_nsz`、`atomic_load/xadd/cxchg`、`&[MaybeUninit<usize>]` 的值表示、128 位带溢出乘法。
+- 产物：loops 指令数 riscv64 182 vs LLVM 99、aarch64 180 vs 86；recursion riscv64 -O 179 / O0 226 vs 127（归 12.3）。
+- 目标：16 个探测程序 O0 / -O 在 riscv64、aarch64 上都编过且与普通 rustc 结果一致，固化为 tests/ 的用例。
