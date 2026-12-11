@@ -1,20 +1,24 @@
 //! `Inline`：把函数调用就地展开（MLIR 的 `-inline`，`Inliner.cpp` / `InliningUtils.cpp`）。
 //!
-//! - 调用图：节点是有函数体的 `func.func`，边是其中（不进入嵌套的函数）的 `func.call`。按强连通分量自底向上处理
+//! - 调用图：节点是有函数体的 `func.func` / `llvm.func`，边是其中（不进入嵌套的函数）的 `func.call` / 直接 `llvm.call`。按强连通分量自底向上处理
 //!   （先处理被调者）。每个分量反复做"整理 → 内联"，直到没有可内联的调用或做满 `max-iterations` 轮；整理就是对
 //!   分量里的每个函数跑缺省管线（`default-pipeline`，缺省 `canonicalize`，可以为空）。
 //! - 不内联：调用是终结符；被调者调用它自己或调用者（递归）；被调者是调用的祖先；被调者有多个块而调用者所在的
 //!   region 只允许一个块；超出 `inlining-threshold`（被调者 op 数 / 调用者 op 数的百分比，缺省不限）；
 //!   `no_inline`；参数类型对不上；被调者里有不能内联的 op（见 [`InlineTable`]）。
 //! - 内联历史：内联后新出现的调用记下"来自哪个被调者"，同一条链上不再内联同一个被调者，免得无限展开。
-//! - 可丢弃的函数（`private`，且不被符号表层的其它 op 引用）引用数降到 0 就删掉（最后统一删）。
+//! - 可丢弃的函数（`private`，且不被符号表层的其它 op 引用）引用数降到 0 就删掉（最后统一删）。`llvm.func` 的
+//!   `private` / `internal` 链接也算可丢弃（mliruno 扩展：同 LLVM 的 GlobalDCE，上游只看 `sym_visibility`）。
+//! - `llvm.func`（MLIR `LLVMInlinerInterface`）：变参、带 `personality` / `garbageCollector` / `noduplicate` /
+//!   `returns_twice`、参数带 `byval` / `inalloca`、调用带 op bundle 的不内联；被调者入口块里常量大小的 `llvm.alloca`
+//!   挪到调用者入口块开头，其余位置的 `llvm.alloca` 不内联（上游会加 stacksave/stackrestore）；`llvm.return` 改成 `llvm.br`。
 
 use alloc::string::String;
 use alloc::vec::Vec;
 
 use mlircontext::{Attribute, Context, IdMap, IdSet, OpId, RegionId, Traits, Type, ValueId};
-use mlirformat::dialects::{cf, func};
-use mlirformat::{At, Exec, Mapping, SsaCfg, SymbolOp, SymbolTables, SymbolVisibility, Table};
+use mlirformat::dialects::{cf, func, llvm};
+use mlirformat::{At, Def, Exec, Linkage, Mapping, SsaCfg, SymbolOp, SymbolTables, SymbolVisibility, Table};
 
 use super::symbol_dce::attr_refs;
 use crate::{Canonicalize, Pass, PassCx, PassError};
@@ -49,7 +53,8 @@ impl InlineTable {
             t.allow_ops(d, OpRule::Anywhere);
         }
         t.allow_ops("affine", OpRule::AffineScope);
-        for d in ["func", "scf", "linalg", "memref", "tensor"] {
+        t.allow_ops("llvm", OpRule::Anywhere);
+        for d in ["func", "scf", "linalg", "memref", "tensor", "llvm"] {
             t.accept_regions(d);
         }
         t
@@ -98,12 +103,14 @@ pub struct Inline {
     max_iterations: u32,
     /// 被调者 / 调用者 op 数的百分比上限；`None` 为不限
     threshold: Option<u32>,
+    /// 被调者 op 数上限（mliruno 扩展，同 LLVM 的内联代价门限）；可丢弃的被调者只剩这一处调用时不受限；`None` 为不限
+    callee_limit: Option<usize>,
     table: InlineTable,
 }
 
 impl Default for Inline {
     fn default() -> Self {
-        Self { canonicalize: true, max_iterations: 4, threshold: None, table: InlineTable::upstream() }
+        Self { canonicalize: true, max_iterations: 4, threshold: None, callee_limit: None, table: InlineTable::upstream() }
     }
 }
 
@@ -127,6 +134,12 @@ impl Inline {
     /// 被调者 / 调用者 op 数的百分比上限
     pub fn threshold(mut self, percent: Option<u32>) -> Self {
         self.threshold = percent;
+        self
+    }
+
+    /// 被调者 op 数上限
+    pub fn callee_limit(mut self, ops: Option<usize>) -> Self {
+        self.callee_limit = ops;
         self
     }
 
@@ -171,9 +184,22 @@ impl Pass for Inline {
     }
 }
 
-/// 调用图的节点：有函数体的 `func.func`
+/// 可调用 op（`func.func` / `llvm.func`）的函数体
+fn callable_body(ssa: &SsaCfg<'_>, o: OpId) -> Option<RegionId> {
+    match ssa.op(o).get::<func::FuncOp>() {
+        Some(f) => Some(f.body),
+        None => ssa.op(o).get::<llvm::LLVMFuncOp>().map(|f| f.body),
+    }
+}
+
+/// 调用图的节点：有函数体的 `func.func` / `llvm.func`
 fn is_node(ssa: &SsaCfg<'_>, o: OpId) -> bool {
-    ssa.op(o).get::<func::FuncOp>().is_some_and(|f| !ssa.region(f.body).blocks().is_empty())
+    callable_body(ssa, o).is_some_and(|b| !ssa.region(b).blocks().is_empty())
+}
+
+/// 函数的返回：`func.return` / `llvm.return`
+fn is_return(ssa: &SsaCfg<'_>, o: OpId) -> bool {
+    ssa.op(o).is::<func::Return>() || ssa.op(o).is::<llvm::ReturnOp>()
 }
 
 /// 跑一次的状态
@@ -199,10 +225,11 @@ impl State {
                 for &b in ssa.region(r).blocks() {
                     for o in ssa.block(b).ops() {
                         if is_node(ssa, o) {
-                            if self.symbols.symbol_visibility(ssa.op(o)) == Some(SymbolVisibility::Private) {
+                            let local = ssa.op(o).is::<llvm::LLVMFuncOp>() && matches!(self.symbols.symbol_linkage(ssa.op(o)), Some(Linkage::Private | Linkage::Internal));
+                            if local || self.symbols.symbol_visibility(ssa.op(o)) == Some(SymbolVisibility::Private) {
                                 self.discardable.insert(o);
                             }
-                        } else if ssa.op(o).get::<func::FuncOp>().is_none() {
+                        } else if callable_body(ssa, o).is_none() {
                             for path in refs_in(ssa, o) {
                                 if let [name] = path.as_slice() {
                                     live.insert(name.clone());
@@ -261,10 +288,14 @@ fn refs_in(ssa: &SsaCfg<'_>, o: OpId) -> Vec<Vec<String>> {
     ssa.op(o).preorder().flat_map(|x| own_refs(ssa, x)).collect()
 }
 
-/// 调用的被调者名（只认扁平的 `@f`）
-fn callee_name<'s>(call: &'s func::Call) -> Option<&'s str> {
-    match &call.callee {
-        Attribute::SymbolRef(path) if path.len() == 1 => Some(&path[0]),
+/// 调用（`func.call` / 直接的 `llvm.call`）的被调者名（只认扁平的 `@f`）
+fn callee_name(ssa: &SsaCfg<'_>, o: OpId) -> Option<String> {
+    let callee = match ssa.op(o).get::<func::Call>() {
+        Some(c) => c.callee,
+        None => ssa.op(o).get::<llvm::CallOp>()?.callee?,
+    };
+    match callee {
+        Attribute::SymbolRef(path) if path.len() == 1 => Some(path[0].to_string()),
         _ => None,
     }
 }
@@ -281,15 +312,15 @@ fn calls_in(st: &mut State, ctx: &Context, ssa: &SsaCfg<'_>, node: OpId) -> Vec<
     // 按程序顺序：栈里倒着放
     work.reverse();
     while let Some(o) = work.pop() {
-        if let Some(c) = ssa.op(o).get::<func::Call>() {
-            if let Some(t) = callee_name(&c).and_then(|n| st.resolve(ctx, ssa, o, n)) {
+        if let Some(n) = callee_name(ssa, o) {
+            if let Some(t) = st.resolve(ctx, ssa, o, &n) {
                 if is_node(ssa, t) {
                     out.push((o, t));
                 }
             }
             continue;
         }
-        if ssa.op(o).get::<func::FuncOp>().is_some() {
+        if callable_body(ssa, o).is_some() {
             continue;
         }
         let mut inner = Vec::new();
@@ -428,8 +459,8 @@ impl Inline {
             let id = history.len() - 1;
             // 内联进来的 op 里的调用接着处理（记下来自 target）
             for o in new_ops {
-                if let Some(c) = ssa.op(o).get::<func::Call>() {
-                    if let Some(t) = callee_name(&c).and_then(|n| st.resolve(ctx, ssa, o, n)) {
+                if let Some(n) = callee_name(ssa, o) {
+                    if let Some(t) = st.resolve(ctx, ssa, o, &n) {
                         if is_node(ssa, t) {
                             calls.push((o, source, t, Some(id)));
                         }
@@ -456,13 +487,16 @@ impl Inline {
         if ssa.op(call).ancestors().any(|a| a == target) {
             return false;
         }
-        let Some(body) = ssa.op(target).get::<func::FuncOp>().map(|f| f.body) else { return false };
+        let Some(body) = callable_body(ssa, target) else { return false };
         if ssa.region(body).blocks().len() > 1 {
             let Some(parent) = ssa.op(call).parent_op() else { return false };
             let same = ssa.op(parent).data().name() == ssa.op(target).data().name();
             if !same && ctx.has_trait(ssa.op(parent).data(), Traits::SINGLE_BLOCK) {
                 return false;
             }
+        }
+        if self.callee_limit.is_some_and(|limit| count_ops(ssa, target) > limit) && st.uses(ssa, target) != Some(1) {
+            return false;
         }
         if let Some(limit) = self.threshold {
             if limit == 0 {
@@ -480,12 +514,23 @@ impl Inline {
     /// 不合法时不动 IR、返回 `None`
     fn inline_call<'a>(&self, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, call: OpId, target: OpId) -> Option<Vec<OpId>> {
         let ctx = cx.ctx();
-        let c = ssa.op(call).get::<func::Call>()?;
-        let f = ssa.op(target).get::<func::FuncOp>()?;
-        if c.no_inline || f.no_inline {
-            return None;
-        }
-        let entry = *ssa.region(f.body).blocks().first()?;
+        let is_llvm = ssa.op(target).is::<llvm::LLVMFuncOp>();
+        let body = if is_llvm {
+            let c = ssa.op(call).get::<llvm::CallOp>()?;
+            let f = ssa.op(target).get::<llvm::LLVMFuncOp>()?;
+            if !llvm_legal(&c, &f) {
+                return None;
+            }
+            f.body
+        } else {
+            let c = ssa.op(call).get::<func::Call>()?;
+            let f = ssa.op(target).get::<func::FuncOp>()?;
+            if c.no_inline || f.no_inline {
+                return None;
+            }
+            f.body
+        };
+        let entry = *ssa.region(body).blocks().first()?;
         let args = ssa.block(entry).args().to_vec();
         let operands = ssa.op(call).operands().to_vec();
         if args.len() != operands.len() || args.iter().zip(&operands).any(|(a, o)| ssa.value(*a).ty() != ssa.value(*o).ty()) {
@@ -496,16 +541,39 @@ impl Inline {
         if !self.table.region_legal(ssa, dest) {
             return None;
         }
-        if !ssa.region(f.body).blocks().iter().all(|&b| ssa.block(b).ops().all(|o| self.table.op_legal(ctx, ssa, o, dest))) {
+        if !ssa.region(body).blocks().iter().all(|&b| ssa.block(b).ops().all(|o| self.table.op_legal(ctx, ssa, o, dest))) {
             return None;
         }
-        // 各个返回（以 `func.return` 结尾的块）的值要和调用的结果类型一致
-        for &b in ssa.region(f.body).blocks() {
-            let Some(ret) = ssa.block(b).last_op().and_then(|t| ssa.op(t).get::<func::Return>()) else { continue };
-            if ret.operands.len() != results.len() || ret.operands.iter().zip(&results).any(|(v, r)| ssa.value(*v).ty() != ssa.value(*r).ty()) {
+        // 各个返回的值要和调用的结果类型一致
+        for &b in ssa.region(body).blocks() {
+            let Some(ret) = ssa.block(b).last_op().filter(|&t| is_return(ssa, t)) else { continue };
+            let vals = ssa.op(ret).operands();
+            if vals.len() != results.len() || vals.iter().zip(&results).any(|(v, r)| ssa.value(*v).ty() != ssa.value(*r).ty()) {
                 return None;
             }
         }
+        // llvm：被调者的 `llvm.alloca` 只能在入口块、大小是常量（挪到调用者入口块）
+        let mut allocas: Vec<usize> = Vec::new();
+        if is_llvm {
+            for (bi, &b) in ssa.region(body).blocks().iter().enumerate() {
+                for (oi, o) in ssa.block(b).ops().enumerate() {
+                    if ssa.op(o).preorder().skip(1).any(|x| ssa.op(x).is::<llvm::AllocaOp>()) {
+                        return None;
+                    }
+                    let Some(a) = ssa.op(o).get::<llvm::AllocaOp>() else { continue };
+                    if bi != 0 || !ssa.value(a.array_size).defining::<llvm::ConstantOp>().is_some() {
+                        return None;
+                    }
+                    allocas.push(oi);
+                }
+            }
+        }
+        let caller_entry = if allocas.is_empty() {
+            None
+        } else {
+            let f = ssa.op(call).ancestors().find(|&a| callable_body(ssa, a).is_some())?;
+            Some(*ssa.region(callable_body(ssa, f)?).blocks().first()?)
+        };
 
         // 复制整个函数，把它的块挪到调用处：调用所在块从调用处切开，函数体的块放在两半之间
         let mut map = Mapping::new();
@@ -521,6 +589,22 @@ impl Inline {
         let new_entry = blocks[0];
         for (a, o) in ssa.block(new_entry).args().to_vec().into_iter().zip(operands) {
             ssa.value_mut(a).replace_all_uses(o);
+        }
+        // 常量大小的 alloca（连同大小常量）挪到调用者入口块开头（MLIR `handleInlinedAllocas`）
+        if let Some(ce) = caller_entry {
+            let ops: Vec<OpId> = ssa.block(new_entry).ops().collect();
+            let moved: Vec<OpId> = allocas.iter().map(|&k| ops[k]).collect();
+            for &a in moved.iter().rev() {
+                ssa.op_mut(a).move_to(At::Start(ce));
+            }
+            for &a in &moved {
+                let size = ssa.op(a).operands()[0];
+                if let Def::Result(c, _) = ssa.value(size).def() {
+                    if ssa.op(c).parent_block() == Some(new_entry) {
+                        ssa.op_mut(c).move_to(At::Start(ce));
+                    }
+                }
+            }
         }
         let new_ops: Vec<OpId> = blocks.iter().flat_map(|&b| ssa.block(b).ops().collect::<Vec<_>>()).flat_map(|o| ssa.op(o).preorder().collect::<Vec<_>>()).collect();
         if blocks.len() == 1 {
@@ -544,11 +628,15 @@ impl Inline {
                 ssa.value_mut(*r).replace_all_uses(a);
             }
             for &b in &blocks {
-                let Some(term) = ssa.block(b).last_op().filter(|&t| ssa.op(t).get::<func::Return>().is_some()) else { continue };
+                let Some(term) = ssa.block(b).last_op().filter(|&t| is_return(ssa, t)) else { continue };
                 let vals: Vec<ValueId> = ssa.op(term).operands().to_vec();
-                let br = cf::Br { dest: post, dest_operands: vals, ..Default::default() };
-                let name = alloc::format!("{}.{}", <cf::Br as mlircontext::Op<'a>>::DIALECT, <cf::Br as mlircontext::Op<'a>>::NAME);
-                let mut state = mlircontext::Op::state(&br);
+                let (name, mut state) = if is_llvm {
+                    let br = llvm::BrOp { dest: post, dest_operands: vals, ..Default::default() };
+                    (alloc::format!("{}.{}", <llvm::BrOp as mlircontext::Op<'a>>::DIALECT, <llvm::BrOp as mlircontext::Op<'a>>::NAME), mlircontext::Op::state(&br))
+                } else {
+                    let br = cf::Br { dest: post, dest_operands: vals, ..Default::default() };
+                    (alloc::format!("{}.{}", <cf::Br as mlircontext::Op<'a>>::DIALECT, <cf::Br as mlircontext::Op<'a>>::NAME), mlircontext::Op::state(&br))
+                };
                 state.kind = cx.dialects().kind_of(&name);
                 let made = ssa.create(name, state);
                 ssa.op_mut(made).insert(At::Before(term));
@@ -562,6 +650,20 @@ impl Inline {
         ssa.op_mut(copy).erase();
         Some(new_ops.into_iter().filter(|&o| ssa.op(o).exists()).collect())
     }
+}
+
+/// `llvm.call` 调 `llvm.func` 能否内联（MLIR `LLVMInlinerInterface::isLegalToInline`）
+fn llvm_legal(c: &llvm::CallOp, f: &llvm::LLVMFuncOp) -> bool {
+    let has = |a: &Option<Attribute<'_>>, words: &[&str]| a.as_ref().is_some_and(|a| {
+        let s = alloc::format!("{a}");
+        words.iter().any(|w| s.contains(w))
+    });
+    let vararg = matches!(&f.function_type, Attribute::Type(t) if alloc::format!("{t}").contains("..."));
+    !(c.no_inline || f.no_inline || f.optimize_none || vararg || f.personality.is_some() || f.garbage_collector.is_some() || f.noduplicate || f.returns_twice || c.noduplicate || c.returns_twice)
+        && c.var_callee_type.is_none()
+        && c.op_bundle_operands.is_empty()
+        && !has(&f.passthrough, &["noduplicate", "presplitcoroutine", "returns_twice", "strictfp"])
+        && !has(&f.arg_attrs, &["llvm.byval", "llvm.inalloca"])
 }
 
 #[cfg(test)]
@@ -578,6 +680,7 @@ mod tests {
         ds.add(dialect!(Func));
         ds.add(dialect!(Arith));
         ds.add(dialect!(Cf));
+        ds.add(dialect!(Llvm));
         let mut ctx = Context::new();
         ds.declare_traits(&mut ctx);
         let mut ssa = ds.parse(&ctx, src, &crate::test_exec()).unwrap();
@@ -686,6 +789,56 @@ mod tests {
 }
 "#;
         assert_eq!(run(src), want);
+    }
+
+    /// llvm.func：入口块常量大小的 alloca 挪到调用者入口块，`llvm.return` 改成 `llvm.br`；内部链接的被调者用完删掉；
+    /// 变参的被调者不内联
+    #[test]
+    fn llvm_func() {
+        let src = r#"module {
+  llvm.func internal @pick(%c: i1, %a: i32) -> i32 {
+    %one = llvm.mlir.constant(1 : i64) : i64
+    %p = llvm.alloca %one x i32 : (i64) -> !llvm.ptr
+    llvm.store %a, %p : i32, !llvm.ptr
+    llvm.cond_br %c, ^bb1, ^bb2
+  ^bb1:
+    %v = llvm.load %p : !llvm.ptr -> i32
+    llvm.return %v : i32
+  ^bb2:
+    llvm.return %a : i32
+  }
+  llvm.func @va(%a: i32, ...) -> i32 {
+    llvm.return %a : i32
+  }
+  llvm.func @caller(%c: i1, %x: i32) -> i32 {
+    %r = llvm.call @pick(%c, %x) : (i1, i32) -> i32
+    %s = llvm.call @va(%r) vararg(!llvm.func<i32 (i32, ...)>) : (i32) -> i32
+    llvm.return %s : i32
+  }
+}
+"#;
+        let want = r#"module {
+  llvm.func @va(%arg0: i32, ...) -> i32 {
+    llvm.return %arg0 : i32
+  }
+  llvm.func @caller(%arg0: i1, %arg1: i32) -> i32 {
+    %0 = llvm.mlir.constant(1 : i64) : i64
+    %1 = llvm.alloca %0 x i32 : (i64) -> !llvm.ptr
+    llvm.store %arg1, %1 : i32, !llvm.ptr
+    llvm.cond_br %arg0, ^bb1, ^bb2
+  ^bb1:  // pred: ^bb0
+    %2 = llvm.load %1 : !llvm.ptr -> i32
+    llvm.br ^bb3(%2 : i32)
+  ^bb2:  // pred: ^bb0
+    llvm.br ^bb3(%arg1 : i32)
+  ^bb3(%3: i32):  // 2 preds: ^bb1, ^bb2
+    %4 = llvm.call @va(%3) vararg(!llvm.func<i32 (i32, ...)>) : (i32) -> i32
+    llvm.return %4 : i32
+  }
+}
+"#;
+        let got = run(src);
+        assert_eq!(got, want, "{got}");
     }
 
     /// 没有外层 module（mlir-opt 的隐式 module）：入口临时套一个 module 跑，跑完拆掉，输出仍没有外层 module

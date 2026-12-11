@@ -133,7 +133,7 @@ const PASSES: [(&str, &str); 58] = [
     ("expand-realloc", "memref.realloc 展开成 scf.if + 分配 / 拷贝（emit-deallocs）"),
     ("buffer-loop-hoisting", "把循环里的分配提到循环外"),
     ("buffer-results-to-out-params", "memref 返回值改成出参（选项 add-result-attribute、hoist-static-allocs、hoist-dynamic-allocs、modify-public-functions）"),
-    ("inline", "内联函数调用（选项 default-pipeline=canonicalize|空、max-iterations=N、inlining-threshold=N）"),
+    ("inline", "内联函数调用（选项 default-pipeline=canonicalize|空、max-iterations=N、inlining-threshold=N、callee-limit=N 被调者 op 数上限）"),
     ("loop-invariant-code-motion", "把循环里与循环无关的纯 op 提到循环前面"),
     ("sccp", "稀疏条件常量传播"),
     ("linalg-generalize-named-ops", "linalg 命名 op 改写成 linalg.generic"),
@@ -586,6 +586,7 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
                     },
                     "max-iterations" => p.max_iterations(v.parse().map_err(|_| format!("inline 的 max-iterations 应是整数：{v}"))?),
                     "inlining-threshold" => p.threshold(Some(v.parse().map_err(|_| format!("inline 的 inlining-threshold 应是整数：{v}"))?)),
+                    "callee-limit" => p.callee_limit(Some(v.parse().map_err(|_| format!("inline 的 callee-limit 应是整数：{v}"))?)),
                     _ => return Err(format!("inline 不认识选项 {k}={v}")),
                 };
             }
