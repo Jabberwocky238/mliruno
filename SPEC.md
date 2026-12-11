@@ -1086,7 +1086,7 @@ run-riscv.sh / run-aarch64.sh 各 10/10、parity 四种配置各 175/178、riscv
 
 | 项 | 负责 | 顺序 / 说明 |
 |---|---|---|
-| **bug**：O0 寄存器分配报 `regalloc2：Branch(Inst(..))`（riscv-regalloc 与 aarch64-regalloc 同时出现，12.16 的 loops 探测程序 O0） | jw238-73 | 最先；多半是带块参数的条件跳转在关键边上没拆边 |
+| **bug**：O0 寄存器分配报 `regalloc2：Branch(Inst(..))`（riscv-regalloc 与 aarch64-regalloc 同时出现，12.16 的 loops 探测程序 O0） | jw238-73 | 完成（13a624981）：不是关键边。后端以通用格式写 `llvm.switch`，读入时分组是"每类一组"，与 op 宏的分组不同，`update` 拒绝，mem2reg 给 switch 补实参静默失败；现在通用格式读入后经 `restate` 整理分组（`SsaCfg::regroup`）。loops O0 riscv64 结果正确、aarch64 编过 |
 | 12.16 rustc 后端缺口（intrinsic、rust-call、`[x; N]`、Subslice、原子、i128 溢出乘法）；探测程序固化进 `exts/rustc_codegen_mliruno/tests/` | jw238-73 | bug 之后 |
 | 12.5 O0 接 Fastalloc：`fast` 选项已有（ec1380618），剩按优化级别选（rustc 后端取 `-Copt-level`、uno-opt 管线）与量编译速度 | jw238-73 | 12.16 之后 |
 | 12.12 Apple arm64 调用约定 | jw238-73 | 之后 |
@@ -1148,7 +1148,7 @@ run-riscv.sh / run-aarch64.sh 各 10/10、parity 四种配置各 175/178、riscv
 
 - 现状（2026-12-11）：`tests/` 的 5 个程序 riscv64 / aarch64 各 10/10，但写 16 个常见 Rust 写法的探测程序（结构体、enum / match、切片、闭包、trait 对象、迭代器、i128、浮点、
   整数位运算、排序、`core::fmt`、`str`、静态量与原子、泛型）只有 recursion（O0 / -O）、loops（-O）编得过且结果正确，其余 14 个编不过。
-  探测程序在统筹会话的 scratchpad（`/private/tmp/claude-502/s/323534066385/scratchpad/probe/`，`probe.sh riscv64|aarch64`），由 73 搬进 tests/。
+  探测程序已搬进 `exts/rustc_codegen_mliruno/tests/probe/`（`probe.sh riscv64|aarch64 [名字…]`；musl 缺省 `~/.cache/mliruno/musl/riscv64/usr`，可用 `MUSL_RV64` / `BACKEND` / `OUT` 指定）。
 - 缺口（出现次数从多到少）：intrinsic `ptr_offset_from_unsigned`（凡 `slice.iter()` 接 fold / sum 都要）、`abort_immediate`（O0 的前置条件检查）、
   rust-call 调用约定（`FnOnce::call_once` shim，闭包当 `Fn` 传就要）、`[x; N]`、`select_unpredictable`、`integer_max/min`、`size_of_val`、`arith_offset`、
   `compare_bytes`、Subslice 投影、`typed_swap_nonoverlapping`、`is_val_statically_known`（同 rustc 约定返回 false 即可）、`ctlz/ctlz_nonzero/cttz/bswap/bitreverse`、
