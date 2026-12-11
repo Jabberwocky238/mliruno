@@ -107,3 +107,6 @@ mod tests {
         rejects_asm::<Tail>(&["tail 16", "tail"]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for Tail {}

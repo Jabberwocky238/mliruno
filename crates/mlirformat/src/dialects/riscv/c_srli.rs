@@ -112,3 +112,6 @@ mod tests {
         check_c::<CSrli>(&[("c.srli a1, 2", &[0x89, 0x81])]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for CSrli {}

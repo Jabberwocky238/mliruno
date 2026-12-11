@@ -1,12 +1,14 @@
 //! `#[mlir::op]`：组装 op 宏。
 //!
 //! 本文件负责宏参数、结构体字段的建模、`TryFrom<&Operation>`、`Op`（含 `state()`）与 `result_names`；
+//! op 自己的约束（`traits(..)` 里的项）由 [`verify`] 生成 `IRVerify`；
 //! 三段格式分别交给 [`format`]（IR 文字 → IRParse/IRPrint）、[`asmfmt`]（汇编）、[`mc`]（`mcfmt`，机器码），不写就不生成。
 
 mod asmfmt;
 mod format;
 mod mc;
 mod sdm;
+mod verify;
 
 use proc_macro2::{Span, TokenStream};
 use quote::{format_ident, quote};
@@ -27,6 +29,8 @@ pub struct Args {
     traits: Vec<Ident>,
     /// 带参数的 trait：`AllTypesMatch(a, b, ..)`（MLIR 的 `AllTypesMatch<["a", "b"]>`），各组字段类型相同
     matches: Vec<Vec<Ident>>,
+    /// traits(..) 里的全部项，按写的次序（生成校验用，见 [`verify`]）
+    items: Vec<verify::Item>,
     default_dialect: Option<LitStr>,
     /// `terminator = ".."`：MLIR 的 `SingleBlockImplicitTerminator<"..">`，读时补上、写时省掉不带 operand 的终结符
     terminator: Option<LitStr>,
@@ -43,7 +47,7 @@ pub struct Args {
 
 impl Parse for Args {
     fn parse(input: ParseStream) -> syn::Result<Self> {
-        let mut a = Self { name: input.parse()?, format: None, asmfmt: None, mcfmt: None, op_en: None, disp8n: None, traits: Vec::new(), matches: Vec::new(), default_dialect: None, terminator: None, asm_name: None, asm_names: None, generic_only: false, generic_when: None, opcode: None };
+        let mut a = Self { name: input.parse()?, format: None, asmfmt: None, mcfmt: None, op_en: None, disp8n: None, traits: Vec::new(), matches: Vec::new(), items: Vec::new(), default_dialect: None, terminator: None, asm_name: None, asm_names: None, generic_only: false, generic_when: None, opcode: None };
         while input.parse::<Option<Token![,]>>()?.is_some() && !input.is_empty() {
             let key: Ident = input.parse()?;
             let lit = |input: ParseStream| -> syn::Result<LitStr> {
@@ -82,11 +86,12 @@ impl Parse for Args {
                             let inner;
                             syn::parenthesized!(inner in c);
                             let list: Vec<Ident> = Punctuated::<Ident, Token![,]>::parse_terminated(&inner)?.into_iter().collect();
-                            match t.to_string().as_str() {
-                                "AllTypesMatch" => a.matches.push(list),
-                                _ => return Err(Error::new(t.span(), "带参数的 trait 只支持 `AllTypesMatch(..)`")),
+                            if t == "AllTypesMatch" {
+                                a.matches.push(list.clone());
                             }
+                            a.items.push((t, Some(list)));
                         } else {
+                            a.items.push((t.clone(), None));
                             a.traits.push(t);
                         }
                         if c.parse::<Option<Token![,]>>()?.is_none() {
@@ -576,6 +581,16 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
         (None, None) => quote!(),
     };
     let names = result_names(&schema, &args);
+    let check = verify::body(&schema, &args.items)?;
+    let ident = &schema.ident;
+    let verify = quote! {
+        impl ::mliruno::format::IRVerify for #ident {
+            fn ir_verify(&self, ctx: &::mliruno::context::Context, ssa: &::mliruno::format::SsaCfg<'_>) -> ::core::result::Result<(), ::std::string::String> {
+                let _ = ctx;
+                #check
+            }
+        }
+    };
     Ok(quote! {
         #[derive(Debug, Clone, Default)]
         #item
@@ -583,6 +598,7 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
         #op_impl
         #ir
         #names
+        #verify
         #asm
         #mc
     })

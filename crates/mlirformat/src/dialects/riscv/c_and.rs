@@ -112,3 +112,6 @@ mod tests {
         check_c::<CAnd>(&[("c.and a0, a1", &[0x6D, 0x8D])]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for CAnd {}

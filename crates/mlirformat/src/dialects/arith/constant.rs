@@ -4,7 +4,7 @@ use super::*;
     "arith.constant",
     asm_names = names,
     format = "attr-dict $value",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike, NoMemoryEffect)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike, NoMemoryEffect, ConstantType(value, result))
 )]
 pub struct Constant {
     pub value: Attribute<'static>,

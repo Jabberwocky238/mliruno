@@ -212,3 +212,6 @@ mod tests {
         rejects_asm::<Extr>(&["extr w0, w1, w2, #32", "extr x0, x1, w2, #1", "ror x0, x1, x2", "ror x0, x1, #64"]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for Extr {}

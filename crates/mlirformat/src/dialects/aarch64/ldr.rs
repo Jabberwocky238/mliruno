@@ -130,3 +130,6 @@ mod tests {
         rejects_asm::<Ldr>(&["ldr x0, [x1, #-257]", "ldr x0, [w1]", "ldr x0, [x1, #8]!", "ldur x0, [x1, #256]", "ldur x0, [x1], #1", "ldur x0, [x1, :lo12:foo]", "ldr x0, [x1, :lo12:]", "ldr d0, [x1, #257]", "ldr q0, [x1, #65536]", "ldur q0, [x1, #256]"]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for Ldr {}

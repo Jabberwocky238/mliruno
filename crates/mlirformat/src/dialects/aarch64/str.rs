@@ -126,3 +126,6 @@ mod tests {
         rejects_asm::<Str>(&["str x0, [x1, #-257]", "str x0, [w1]", "str x0, [x1, #8]!", "stur x0, [x1, #256]", "stur x0, [x1], #1", "stur x0, [x1, :lo12:foo]", "str x0, [x1, :lo12:]", "str d0, [x1, #257]", "str q0, [x1, #65536]", "stur q0, [x1, #256]"]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for Str {}

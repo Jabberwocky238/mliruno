@@ -111,3 +111,6 @@ mod tests {
         check_c::<CLui>(&[("c.lui a1, 2", &[0x89, 0x65])]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for CLui {}

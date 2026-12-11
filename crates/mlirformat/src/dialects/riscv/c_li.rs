@@ -111,3 +111,6 @@ mod tests {
         check_c::<CLi>(&[("c.li a0, -3", &[0x75, 0x55])]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for CLi {}

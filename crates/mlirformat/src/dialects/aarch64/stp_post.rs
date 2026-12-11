@@ -138,3 +138,6 @@ mod tests {
         rejects_asm::<StpPost>(&["stp x0, x1, [x2], #-1032", "stp x0, w1, [x2], #8", "stp x0, x1, [x0], #16"]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for StpPost {}

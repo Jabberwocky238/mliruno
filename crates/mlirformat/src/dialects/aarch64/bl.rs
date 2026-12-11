@@ -165,3 +165,6 @@ mod tests {
         assert_eq!(out.fixups()[0].kind, CALL26);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for Bl {}

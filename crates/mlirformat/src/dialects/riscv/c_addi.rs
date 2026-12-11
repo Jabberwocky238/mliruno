@@ -112,3 +112,6 @@ mod tests {
         check_c::<CAddi>(&[("c.addi a0, 1", &[0x05, 0x05])]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for CAddi {}

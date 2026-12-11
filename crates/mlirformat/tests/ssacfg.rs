@@ -44,6 +44,8 @@ impl<'a> IRParse<'a> for AddOp {
     }
 }
 
+impl mlirformat::IRVerify for AddOp {}
+
 impl IRPrint for AddOp {
     fn ir_print(&self, _ctx: &Context, _ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
         format!(" {}, {} : {}", p.value(self.lhs), p.value(self.rhs), self.ty)
@@ -82,6 +84,8 @@ impl<'a> IRParse<'a> for ArgOp {
         Ok(ArgOp { ty: p.ty()?.into_static() })
     }
 }
+
+impl mlirformat::IRVerify for ArgOp {}
 
 impl IRPrint for ArgOp {
     fn ir_print(&self, _ctx: &Context, _ssa: &SsaCfg<'_>, _p: &Printer<'_>) -> String {

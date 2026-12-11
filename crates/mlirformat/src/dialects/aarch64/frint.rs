@@ -125,3 +125,6 @@ mod tests {
         rejects_asm::<Frint>(&["frintq d0, d1", "frint d0, d1", "frintz s0, d1", "frintz q0, q1"]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for Frint {}

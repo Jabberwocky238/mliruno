@@ -118,3 +118,6 @@ mod tests {
         rejects_asm::<AmomaxW>(&["amomax.w a0, a2, 4(a1)", "amomax.w fa0, a2, (a1)"]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for AmomaxW {}

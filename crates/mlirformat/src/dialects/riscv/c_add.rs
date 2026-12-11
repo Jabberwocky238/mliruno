@@ -112,3 +112,6 @@ mod tests {
         check_c::<CAdd>(&[("c.add a0, a1", &[0x2E, 0x95])]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for CAdd {}

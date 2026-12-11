@@ -118,3 +118,6 @@ mod tests {
         rejects_asm::<AmoaddW>(&["amoadd.w a0, a2, 4(a1)", "amoadd.w fa0, a2, (a1)"]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for AmoaddW {}

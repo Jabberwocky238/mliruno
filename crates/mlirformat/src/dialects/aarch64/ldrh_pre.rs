@@ -115,3 +115,6 @@ mod tests {
         rejects_asm::<LdrhPre>(&["ldrh w0, [x1, #256]!", "ldrh w0, [x1, #1]", "ldrh w1, [x1, #8]!", "ldrh x0, [x1, #1]!"]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for LdrhPre {}

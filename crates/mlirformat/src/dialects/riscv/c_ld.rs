@@ -112,3 +112,6 @@ mod tests {
         check_c::<CLd>(&[("c.ld s0, 8(a5)", &[0x80, 0x67])]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for CLd {}

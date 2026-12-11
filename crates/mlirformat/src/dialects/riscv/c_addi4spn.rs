@@ -112,3 +112,6 @@ mod tests {
         check_c::<CAddi4spn>(&[("c.addi4spn a0, sp, 8", &[0x28, 0x00])]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for CAddi4spn {}

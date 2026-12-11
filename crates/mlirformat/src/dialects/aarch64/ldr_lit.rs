@@ -112,3 +112,6 @@ mod tests {
         rejects_asm::<LdrLit>(&["ldr x0, #6", "ldr x0, #1048576", "ldr x0, 1foo"]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for LdrLit {}

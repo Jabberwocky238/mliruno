@@ -130,3 +130,6 @@ mod tests {
         rejects_asm::<Ldpsw>(&["ldpsw x0, x1, [x2, #2]", "ldpsw x0, w1, [x2]", "ldpsw x0, x0, [x1]", "ldpsw w0, w1, [x2]"]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for Ldpsw {}

@@ -131,3 +131,6 @@ mod tests {
         rejects_asm::<SubsImm>(&["subs sp, x1, #1", "cmp x0, #5000", "cmn x0, #1"]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for SubsImm {}

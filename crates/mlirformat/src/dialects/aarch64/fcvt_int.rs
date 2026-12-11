@@ -137,3 +137,6 @@ mod tests {
         rejects_asm::<FcvtInt>(&["fcvtxs x0, d1", "fcvtzz x0, d1", "fcvtzs x0, q1", "fcvtzs sp, d1", "fcvtz x0, d1"]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for FcvtInt {}

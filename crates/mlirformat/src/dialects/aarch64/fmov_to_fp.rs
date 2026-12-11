@@ -115,3 +115,6 @@ mod tests {
         rejects_asm::<FmovToFp>(&["fmov q0, x1", "fmov d0, sp", "fmov d0, d1", "fmov s0, x1", "fmov d0, w1"]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for FmovToFp {}

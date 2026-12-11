@@ -116,3 +116,6 @@ mod tests {
         rejects_asm::<LrD>(&["lr.d a0, a2, (a1)", "lr.d.x a0, (a1)", "lr.d a0, 0(a1)"]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for LrD {}

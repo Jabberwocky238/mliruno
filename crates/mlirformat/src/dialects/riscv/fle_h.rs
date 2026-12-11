@@ -113,3 +113,6 @@ mod tests {
         rejects_asm::<FleH>(&["fle.h fa0, fa1, fa2", "fle.h a0, a1, fa2"]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for FleH {}

@@ -130,3 +130,6 @@ mod tests {
         rejects_asm::<AddShift>(&["add x0, x1, x2, ror #1", "add w0, w1, w2, lsl #32", "add x0, x1, w2", "add sp, x1, x2"]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for AddShift {}

@@ -121,3 +121,6 @@ mod tests {
         rejects_asm::<CsrrciRv32>(&["csrci cycleh, 32"]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for CsrrciRv32 {}

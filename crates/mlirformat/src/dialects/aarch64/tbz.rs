@@ -99,3 +99,6 @@ impl MCPrint for Tbz {
         FORM.mc_print(&self.fields(), ssa, out)
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for Tbz {}

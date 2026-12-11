@@ -121,3 +121,6 @@ mod tests {
         rejects_asm::<CsrrcRv32>(&["csrc mstatush"]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for CsrrcRv32 {}

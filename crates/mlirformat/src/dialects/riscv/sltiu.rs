@@ -112,3 +112,6 @@ mod tests {
         rejects_asm::<Sltiu>(&["sltiu a0, a1, 2048", "sltiu a0, a1"]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for Sltiu {}

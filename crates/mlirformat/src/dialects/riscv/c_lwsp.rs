@@ -112,3 +112,6 @@ mod tests {
         check_c::<CLwsp>(&[("c.lwsp ra, 8(sp)", &[0xA2, 0x40])]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for CLwsp {}

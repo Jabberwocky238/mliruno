@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "arith.flush_denormals",
     format = "$operand (`fastmath` `` $fastmath^)? attr-dict `:` type($result)",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, NoMemoryEffect, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable, FloatLike(operand, result), Elementwise)
 )]
 pub struct FlushDenormals {
     pub operand: ValueId,

@@ -112,3 +112,6 @@ mod tests {
         rejects_asm::<Fence>(&["fence wr, r", "fence x, r", "fence rw"]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for Fence {}

@@ -134,3 +134,6 @@ mod tests {
         rejects_asm::<Bfm>(&["bfi x0, x1, #60, #8", "bfxil w0, w1, #32, #1", "bfc x0, x1, #1, #1", "sbfx x0, x1, #1, #1"]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for Bfm {}

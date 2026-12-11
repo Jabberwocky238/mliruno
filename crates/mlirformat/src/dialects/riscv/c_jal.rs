@@ -111,3 +111,6 @@ mod tests {
         rejects_asm::<CJal>(&["c.jal 2048", "c.jal 3", "c.jal ra, 8"]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for CJal {}

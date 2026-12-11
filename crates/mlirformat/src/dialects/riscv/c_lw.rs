@@ -112,3 +112,6 @@ mod tests {
         check_c::<CLw>(&[("c.lw a0, 4(a1)", &[0xC8, 0x41])]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for CLw {}

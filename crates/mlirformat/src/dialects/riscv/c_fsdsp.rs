@@ -103,3 +103,6 @@ mod tests {
         check_c::<CFsdsp>(&[("c.fsdsp fa0, 16(sp)", &[0x2A, 0xA8])]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for CFsdsp {}

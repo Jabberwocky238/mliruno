@@ -112,3 +112,6 @@ mod tests {
         check_c::<CAddi16sp>(&[("c.addi16sp sp, 32", &[0x05, 0x61])]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for CAddi16sp {}

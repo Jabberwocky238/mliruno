@@ -8,6 +8,7 @@ use crate as format;
 use mlircontext as context;
 
 mod asm;
+mod constraint;
 // 方言层特批用 pub mod：路径为 mlirformat::dialects::<方言>::<Op>（SPEC 6.6）
 pub mod dialects;
 // 便利宏 dialect!(Scf)（#[macro_export]，路径 mlirformat::dialect!）
@@ -40,11 +41,12 @@ mod test_op_macro;
 
 pub use asm::{Asm, AsmCursor, AsmParse, AsmPrint, AsmPrinter};
 use entries::Entries;
+pub use constraint::{Constraint, OpTypes, TypeConstraint};
 pub use error::{ParseError, PrintError};
 pub use exec::Exec;
 pub use fixup::{Fixup, FixupKind, Fixups, McOut, Target};
 pub use flags::OverflowFlags;
-pub use ir::{IR, IRParse, IRPrint};
+pub use ir::{IRParse, IRPrint, IRVerify};
 pub use linkage::Linkage;
 pub use mlirformat_macros as mlir;
 pub use prop::{Cases, PropValue};

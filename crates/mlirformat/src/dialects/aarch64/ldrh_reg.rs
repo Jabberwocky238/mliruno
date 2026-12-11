@@ -132,3 +132,6 @@ mod tests {
         rejects_asm::<LdrhReg>(&["ldrh w0, [x1, x2, uxtx #0]", "ldrh w0, [x1, w2]", "ldrh w0, [x1, x2, lsl #5]", "ldrh w0, [w1, x2]"]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for LdrhReg {}

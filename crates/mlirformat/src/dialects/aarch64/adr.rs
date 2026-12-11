@@ -111,3 +111,6 @@ mod tests {
         rejects_asm::<Adr>(&["adr w0, #4", "adr x0, #1048576", "adr sp, #4"]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for Adr {}

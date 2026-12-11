@@ -113,3 +113,6 @@ mod tests {
         rejects_asm::<FleS>(&["fle.s fa0, fa1, fa2", "fle.s a0, a1, fa2"]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for FleS {}

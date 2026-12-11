@@ -116,3 +116,6 @@ mod tests {
         rejects_asm::<Ldrsh>(&["ldrsh w0, [x1, #-257]", "ldrsh w0, [w1]", "ldrsh w0, [x1, #8]!", "ldursh w0, [x1, #256]", "ldursh w0, [x1], #1", "ldursh w0, [x1, :lo12:foo]", "ldrsh w0, [x1, :lo12:]"]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for Ldrsh {}

@@ -120,3 +120,6 @@ mod tests {
         rejects_asm::<Mrs>(&["mrs w0, nzcv", "mrs x0, foo", "mrs x0, s4_0_c0_c0_0"]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for Mrs {}

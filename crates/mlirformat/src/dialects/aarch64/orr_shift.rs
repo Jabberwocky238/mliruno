@@ -136,3 +136,6 @@ mod tests {
         rejects_asm::<OrrShift>(&["mov x0, x1, lsl #1", "mov sp, x1", "mov x0, #1"]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for OrrShift {}

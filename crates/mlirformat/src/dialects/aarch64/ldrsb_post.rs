@@ -115,3 +115,6 @@ mod tests {
         rejects_asm::<LdrsbPost>(&["ldrsb w0, [x1], #-257", "ldrsb w0, [x1, #1]", "ldrsb w1, [x1], #8"]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for LdrsbPost {}

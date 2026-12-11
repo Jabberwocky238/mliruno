@@ -117,3 +117,6 @@ mod tests {
         rejects_asm::<EorImm>(&["eor x0, x1, #0", "eor x0, x1, #0x1234"]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for EorImm {}

@@ -116,3 +116,6 @@ mod tests {
         rejects_asm::<FmovImm>(&["fmov d0, #0.0", "fmov d0, #0.1", "fmov d0, #32.0", "fmov q0, #1.0", "fmov d0, #x"]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for FmovImm {}

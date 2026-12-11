@@ -118,3 +118,6 @@ mod tests {
         rejects_asm::<AmoandD>(&["amoand.d a0, a2, 4(a1)", "amoand.d fa0, a2, (a1)"]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for AmoandD {}

@@ -130,3 +130,6 @@ mod tests {
         rejects_asm::<Ldnp>(&["ldnp x0, x1, [x2, #4]", "ldnp x0, w1, [x2]", "ldnp x0, x0, [x1]"]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for Ldnp {}

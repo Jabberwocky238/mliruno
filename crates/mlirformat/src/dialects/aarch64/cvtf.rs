@@ -119,3 +119,6 @@ mod tests {
         rejects_asm::<Cvtf>(&["scvtf q0, x1", "ucvtf d0, sp", "scvtf d0, d1", "cvtf d0, x1"]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for Cvtf {}

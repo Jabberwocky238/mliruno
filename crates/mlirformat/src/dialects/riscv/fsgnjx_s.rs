@@ -113,3 +113,6 @@ mod tests {
         rejects_asm::<FsgnjxS>(&["fsgnjx.s fa0, fa1, fa2, rtz", "fabs.s fa0, fa1, fa2"]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for FsgnjxS {}

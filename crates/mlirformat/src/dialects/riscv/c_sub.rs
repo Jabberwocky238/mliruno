@@ -112,3 +112,6 @@ mod tests {
         check_c::<CSub>(&[("c.sub a5, a4", &[0x99, 0x8F])]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for CSub {}

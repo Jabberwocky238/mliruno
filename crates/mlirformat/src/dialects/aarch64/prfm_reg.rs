@@ -118,3 +118,6 @@ mod tests {
         rejects_asm::<PrfmReg>(&["prfm pldl1keep, [x0, w1]", "prfm pldl1keep, [x0, x1, lsl #2]", "prfm pldl1keep, [x0, x1, uxtw]"]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for PrfmReg {}

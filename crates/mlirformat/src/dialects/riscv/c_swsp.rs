@@ -103,3 +103,6 @@ mod tests {
         check_c::<CSwsp>(&[("c.swsp ra, 8(sp)", &[0x06, 0xC4])]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for CSwsp {}

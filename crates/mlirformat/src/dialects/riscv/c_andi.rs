@@ -112,3 +112,6 @@ mod tests {
         check_c::<CAndi>(&[("c.andi a0, 7", &[0x1D, 0x89])]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for CAndi {}

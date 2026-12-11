@@ -115,3 +115,6 @@ mod tests {
         rejects_asm::<FmovToGp>(&["fmov x0, q1", "fmov sp, d1", "fmov x0, x1", "fmov x0, s1", "fmov w0, d1"]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for FmovToGp {}

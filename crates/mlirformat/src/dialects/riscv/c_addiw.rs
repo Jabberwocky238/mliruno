@@ -112,3 +112,6 @@ mod tests {
         check_c::<CAddiw>(&[("c.addiw a0, -1", &[0x7D, 0x35])]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for CAddiw {}

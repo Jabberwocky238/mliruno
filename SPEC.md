@@ -228,12 +228,26 @@ mliruno 中**所有** IR 分析与操作变换都基于 `SsaCfg` 进行。
 - 常量用宏写：`mlir::affine_map!("(d0, d1) -> (d1)")`、`mlir::affine_set!("(d0)[s0] : (d0 - s0 >= 0)")`，
   编译期解析（复用 mlircontext 的解析器），生成直接构造的代码；写错编译不过，运行时不解析。
 
-### 6.4 不含 verify
+### 6.4 校验：op 自己的约束进 op 定义，全局约束单独做（用户 2026-12-11 定，改写原"不含 verify"）
 
-verify（校验）**不是** mlirformat 的功能，这个概念在 mlirformat 中彻底删除：
-不提供 verify 相关的 trait、方法、类型或错误（沿用原 mlirformat 设计时，原 `Op` / `Registry` 上的
-`verify`、`verify_regions`、`verify_type`、`verify_attr`、`VerifyCx`、`Invalid` 等一律不搬）。
-verify 以后会放到别的 crate，归属暂不考虑。
+- **op 局部的约束全部写在 op 定义里**：`#[mlir::op(.., traits(..))]` 的 traits 是唯一的写法，由宏生成检查；不另开字段标记、
+  不另写一份行为表、不开手写的 `impl Check` 旁路。traits 里三类项：
+  - 无参 trait 位（`SameOperandsAndResultType`、`SameOperandsAndResultShape`、`Elementwise` 等）：生成对 `mlirformat::OpTypes` 上
+    同名检查的调用；
+  - 类型约束项 `约束名(字段, ..)`：约束名是 `mlirformat::TypeConstraint` 的变体（同 ODS 名：`FloatLike`、`BoolLike`、
+    `SignlessFixedWidthIntegerLike`、`NonZeroSignlessIntegerOrIndexLike` ……），报错同 ODS："operand #0 must be X, but got 'T'"；
+  - 带参数的结构约束（已有 `AllTypesMatch(a, b)`；`scf.if` 有结果须有 else、region 终结 op 的类型、subview 的偏移个数 = 秩、
+    shuffle 下标、cast 位宽等写成带参数的 trait 项，通用的放 mlirformat 公共层，只一个方言用的放该方言）。放不进 traits 的先报统筹问用户。
+- 校验是 mlirformat `ir.rs` 里与 `IRParse` / `IRPrint` 同层的 **`IRVerify`**（`fn ir_verify(&self, ctx, ssa: &SsaCfg) -> Result<(), String>`，默认 `Ok`）：
+  `#[mlir::op]` 为每个 op 生成实现（约束项生成检查，没有约束项为空）；不经宏、手写读写的 op（riscv 151、aarch64 100）写一行空实现。
+  带参数的结构约束经 `mlirformat::Constraint<A>`（零大小的标记结构体，`A` 是字段引用的元组；arith 的放在 `dialects/arith/constraints.rs`）。
+  traits(..) 里的检查按写的次序（类型约束项先查）。原 `IR<'a>` 组合 trait 无人用，已删；`OpUNO` 改成 `Op + IRParse + IRPrint + IRVerify`
+  的组合（注册表那一面的 dyn 方法去处待用户定）。
+- **按需调用，不自动跑**：不在解析末尾、也不在每个 pass 后写死调用；uno-opt 的 `--verify` / `--verify-diagnostics`、测试、调试某个 pass 时调用。
+- **全局约束**（跨 op、跨 region）不在 op 上：mlirpass 的 `Verifier`（`passes/transforms/verifier.rs`）做支配（值先定义后使用）与符号引用
+  （`func.call` / `memref.get_global` / `llvm.call` 的符号存在、类型一致），同样按需调用。
+- **不开"视图"口子**（用户定的通用规矩）：下层 crate 需要上层数据时，把功能放到能直接看到数据的那层（这里是 mlirformat 直接拿 `SsaCfg`），
+  不定义 `XxxView` / 只读抽象 trait；mlircontext 的 `Op` 不动。
 
 ### 6.5 IR 的范围
 
@@ -1149,7 +1163,13 @@ run-riscv.sh / run-aarch64.sh 各 10/10、parity 四种配置各 175/178、riscv
 ### 12.13 verify
 
 - 现状：6.4 把 verify 从 mlirformat 删除，"以后放到别的 crate，归属暂不考虑"；上游 `*-invalid.mlir` 一类测试因此过不了。
-- 目标：定归属并实现（与 12.1 的诊断、`-verify-diagnostics` 同一块）。
+- 归属与写法见 6.4（用户 2026-12-11 定，负责 jw238-1f）。
+- 进度：
+  - 全局 `Verifier`（支配 + 符号引用）已完成（2eaaa53ec）；uno-opt `--verify`，`--verify-diagnostics` 时也做，解析后、管线后各一次。
+    上游 660 个本地能过的 fixture 里不期望报错的，`--verify` 无误报。`builtin.module` 补上 `HasOnlyGraphRegion`（同上游 `GraphRegionNoTerminator`）。
+  - op 约束：`IRVerify` + 运行时 `mlirformat::{TypeConstraint, OpTypes, Constraint}` + 宏（`macros/src/op/verify.rs`）已完成；
+    arith 52 个 op 的约束已写进 traits（`dialects/arith/test_verify.rs`）。uno-opt 接上逐 op 调用要等注册表那一面定下来。
+    下一步 SCF / MemRef / Tensor / Vector。
 
 ### 12.14 `.ll` / EmitC / SPIR-V 输出
 

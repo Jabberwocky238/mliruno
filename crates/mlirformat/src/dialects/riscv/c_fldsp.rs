@@ -104,3 +104,6 @@ mod tests {
         check_c::<CFldsp>(&[("c.fldsp fa0, 16(sp)", &[0x42, 0x25])]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for CFldsp {}

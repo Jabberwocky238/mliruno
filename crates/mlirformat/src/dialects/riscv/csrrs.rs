@@ -143,3 +143,6 @@ mod tests {
         rejects_asm::<Csrrs>(&["csrr a0", "frcsr a0, a1", "csrr a0, cycleh", "rdcycleh a0"]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for Csrrs {}

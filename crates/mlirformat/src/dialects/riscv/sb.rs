@@ -110,3 +110,6 @@ mod tests {
         rejects_asm::<Sb>(&["sb a0, -2049(a1)"]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for Sb {}

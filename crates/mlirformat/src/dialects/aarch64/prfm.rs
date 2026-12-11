@@ -120,3 +120,6 @@ mod tests {
         rejects_asm::<Prfm>(&["prfm pldl1keep, [x0, #-257]", "prfum pldl1keep, [x0, #256]", "prfum pldl1keep, [x0, :lo12:foo]", "prfm #32, [x0]", "prfm foo, [x0]", "prfm pldl1keep, [w0]"]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for Prfm {}

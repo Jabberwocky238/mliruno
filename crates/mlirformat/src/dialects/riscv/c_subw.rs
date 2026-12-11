@@ -112,3 +112,6 @@ mod tests {
         check_c::<CSubw>(&[("c.subw a0, a1", &[0x0D, 0x9D])]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for CSubw {}

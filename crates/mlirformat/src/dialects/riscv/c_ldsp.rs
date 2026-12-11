@@ -112,3 +112,6 @@ mod tests {
         check_c::<CLdsp>(&[("c.ldsp a0, 16(sp)", &[0x42, 0x65])]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for CLdsp {}

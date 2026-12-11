@@ -131,3 +131,6 @@ mod tests {
         rejects_asm::<Csrrwi>(&["csrrwi a0, mstatus, 32", "csrrwi a0, mstatus, a1", "fsrmi -1"]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for Csrrwi {}

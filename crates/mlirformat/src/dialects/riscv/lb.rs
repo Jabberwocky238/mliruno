@@ -111,3 +111,6 @@ mod tests {
         rejects_asm::<Lb>(&["lb a0, 2048(a1)", "lb a0, a1"]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for Lb {}

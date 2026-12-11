@@ -135,3 +135,6 @@ mod tests {
         rejects_asm::<Ubfm>(&["uxtb x0, w1", "lsl w0, w1, #32", "ubfx w0, w1, #31, #2", "asr x0, x1, #1"]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for Ubfm {}

@@ -111,3 +111,6 @@ mod tests {
         rejects_asm::<Adrp>(&["adrp x0, #4095", "adrp x0, #4294967296", "adrp w0, foo"]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for Adrp {}

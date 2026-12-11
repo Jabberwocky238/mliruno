@@ -123,3 +123,6 @@ mod tests {
         rejects_asm::<Movn>(&["mov x0, #1", "mov x0, #0", "movn w0, #1, lsl #32", "movn x0, #65536"]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for Movn {}

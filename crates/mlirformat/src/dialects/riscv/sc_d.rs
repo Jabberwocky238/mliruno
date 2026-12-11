@@ -116,3 +116,6 @@ mod tests {
         rejects_asm::<ScD>(&["sc.d a0, (a1)"]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for ScD {}

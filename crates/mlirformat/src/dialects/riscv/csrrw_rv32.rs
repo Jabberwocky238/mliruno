@@ -128,3 +128,6 @@ mod tests {
         rejects_asm::<CsrrwRv32>(&["csrw nosuch, a1"]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for CsrrwRv32 {}

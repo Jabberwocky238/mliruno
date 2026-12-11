@@ -131,3 +131,6 @@ mod tests {
         rejects_asm::<StrhReg>(&["strh w0, [x1, x2, uxtx #0]", "strh w0, [x1, w2]", "strh w0, [x1, x2, lsl #5]", "strh w0, [w1, x2]"]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for StrhReg {}

@@ -130,3 +130,6 @@ mod tests {
         rejects_asm::<Ldp>(&["ldp x0, x1, [x2, #4]", "ldp x0, w1, [x2]", "ldp x0, x0, [x1]"]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for Ldp {}

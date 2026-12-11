@@ -131,3 +131,6 @@ mod tests {
         rejects_asm::<AddImm>(&["add x0, w1, #1", "add x0, x1, #4096", "add x0, xzr, #1", "mov x0, x1", "sub x0, x1, #1", "add x0, x1, #1, lsl #3", "add x0, x1, :lo12:foo, lsl #12", "add x0, x1, :lo12:"]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for AddImm {}

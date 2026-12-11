@@ -40,7 +40,13 @@ pub trait IRPrint {
     }
 }
 
-/// IR 文字模式的聚合 trait：同时实现 [`IRParse`] 与 [`IRPrint`] 的任意类型。
-pub trait IR<'a>: IRParse<'a> + IRPrint {}
-
-impl<'a, T: IRParse<'a> + IRPrint> IR<'a> for T {}
+/// op 自己的约束（SPEC 6.4）：`#[mlir::op(.., traits(..))]` 的约束项由宏生成实现，没有约束项的为空实现；
+/// 不经宏、手写读写的 op 写一行空实现。跨 op 的全局约束（支配、符号引用）不在这里（mlirpass 的 `Verifier`）。
+///
+/// 不自动跑：需要时经 [`OpUNO::verify`](crate::OpUNO::verify) 调用。报错的文字不带 op 名（调用方加 `'<op 名>' op ` 前缀）。
+pub trait IRVerify {
+    fn ir_verify(&self, ctx: &Context, ssa: &SsaCfg<'_>) -> Result<(), String> {
+        let _ = (ctx, ssa);
+        Ok(())
+    }
+}

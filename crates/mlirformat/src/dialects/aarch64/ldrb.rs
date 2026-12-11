@@ -115,3 +115,6 @@ mod tests {
         rejects_asm::<Ldrb>(&["ldrb w0, [x1, #-257]", "ldrb w0, [w1]", "ldrb w0, [x1, #8]!", "ldurb w0, [x1, #256]", "ldurb w0, [x1], #1", "ldurb w0, [x1, :lo12:foo]", "ldrb w0, [x1, :lo12:]", "ldrb x0, [x1]", "ldurb x0, [x1]"]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for Ldrb {}

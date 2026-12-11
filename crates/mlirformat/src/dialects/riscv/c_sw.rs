@@ -103,3 +103,6 @@ mod tests {
         check_c::<CSw>(&[("c.sw a0, 4(a1)", &[0xC8, 0xC1])]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for CSw {}

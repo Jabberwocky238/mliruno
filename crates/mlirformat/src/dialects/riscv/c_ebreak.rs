@@ -96,3 +96,6 @@ mod tests {
         check_c::<CEbreak>(&[("c.ebreak", &[0x02, 0x90])]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for CEbreak {}

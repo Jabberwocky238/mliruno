@@ -122,3 +122,6 @@ mod tests {
         rejects_asm::<AndsImm>(&["ands sp, x1, #1", "tst x0, #0", "ands x0, x1, #0x1234"]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for AndsImm {}

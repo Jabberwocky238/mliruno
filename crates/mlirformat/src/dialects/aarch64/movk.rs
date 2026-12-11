@@ -125,3 +125,6 @@ mod tests {
         rejects_asm::<Movk>(&["mov x0, #1", "movk x0, #1, lsl #8", "movk w0, #1, lsl #32", "movz x0, #1"]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for Movk {}

@@ -112,3 +112,6 @@ mod tests {
         check_c::<CSlli>(&[("c.slli t0, 1", &[0x86, 0x02])]);
     }
 }
+
+/// 没有自己的约束（SPEC 6.4）
+impl crate::IRVerify for CSlli {}

@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "arith.divui",
     format = "$lhs `,` $rhs (`exact` $isExact^)? attr-dict `:` type($result)",
-    traits(ConditionallySpeculatable, Elementwise, NoMemoryEffect, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable)
+    traits(ConditionallySpeculatable, NoMemoryEffect, SameOperandsAndResultType, Scalarizable, Tensorizable, Vectorizable, NonZeroSignlessIntegerOrIndexLike(lhs, rhs, result), Elementwise)
 )]
 pub struct DivUI {
     pub lhs: ValueId,
