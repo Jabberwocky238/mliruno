@@ -941,9 +941,10 @@ impl ApFloat {
     pub fn largest(kind: FloatKind, negative: bool) -> Self {
         let l = Layout::of(kind).expect("unsupported float format");
         if l.mode != Mode::Ieee {
-            let top = l.round_by_search(if negative { -f64::MAX } else { f64::MAX });
-            let top = if l.to_f64(top).is_nan() { top - 1 } else { top };
-            return Self { kind, bits: top };
+            // 非 IEEE 格式（fp8 的 FNUZ / FN、fp6、fp4）至多 8 位：逐个编码找绝对值最大的有限值
+            let n = 1u64 << (l.exp + l.mant + u32::from(l.signed));
+            let best = (0..n).filter(|&b| l.to_f64(b).is_finite() && (l.to_f64(b) < 0.0) == negative).max_by(|&a, &b| l.to_f64(a).abs().total_cmp(&l.to_f64(b).abs()));
+            return Self { kind, bits: best.unwrap_or(0) };
         }
         let magnitude = if l.nan_only { l.all_ones() - 1 } else { (((1u64 << l.exp) - 2) << l.mant) | ((1u64 << l.mant) - 1) };
         Self { kind, bits: magnitude | (u64::from(negative) << (l.exp + l.mant)) }
@@ -1399,5 +1400,19 @@ impl ApFloat {
         let (sig, exp) = self.decompose();
         Self::to_string_impl(&mut out, self.is_negative(), exp, sig, sem_precision, 0, 3, true);
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ApFloat;
+    use crate::FloatKind;
+
+    #[test]
+    fn largest_small_formats() {
+        for (k, v) in [(FloatKind::F8E4M3FNUZ, 240.0), (FloatKind::F8E5M2FNUZ, 57344.0), (FloatKind::F8E4M3FN, 448.0), (FloatKind::F8E5M2, 57344.0), (FloatKind::F16, 65504.0)] {
+            assert_eq!(ApFloat::largest(k, false).to_f64(), v, "{k:?}");
+            assert_eq!(ApFloat::largest(k, true).to_f64(), -v, "{k:?}");
+        }
     }
 }
