@@ -1078,7 +1078,7 @@ moremath（`crates/moremath`，0.2.4）：bf16 / f16 / tf32 / u1 / u4 / i4 等�
   只在定义处写溢出槽，要求用到值的块编号在定义块之后，而后端布局常把循环体放在条件块前面。现在交给 regalloc2 的块按逆后序编号
   （`regalloc_prog.rs` 的 `rpo_order`），Fastalloc 下 17 个探测程序 riscv64 / aarch64 全对；Ion 也受益（-O 指令 20130 → 19900，−1.1%）。
   uno-opt 的 `riscv-regalloc` / `aarch64-regalloc` 加了 `fast` 选项。
-  量出来不值得切（release uno-opt，sort O0 复制 200 份、约 7 万个函数，只跑寄存器分配）：墙钟 Ion 2.82–2.90 s、Fastalloc 2.94–2.97 s，
+  量出来不值得切（release uno-opt，sort O0 复制 200 份、约 3.6 万个函数，只跑寄存器分配）：墙钟 Ion 2.82–2.90 s、Fastalloc 2.94–2.97 s，
   峰值内存 3.1–3.2 G → 4.0 G；O0 产物 ops 24616 → 40031（+63%）。regalloc2 本身 Fastalloc 快约 7 倍，但溢出代码多，改 IR（建 `ld` / `sd`、
   `set_ty` 克隆类型）的开销抵掉了；寄存器分配又是逐函数串行的。所以 rustc 后端 O0 仍用 Ion。
   要让 O0 编得快，先做：寄存器分配按函数并行（`Split::run`）、改 IR 那一步减分配（溢出读写建 op 与类型克隆），之后再比 Fastalloc。
@@ -1134,7 +1134,7 @@ run-riscv.sh / run-aarch64.sh 各 10/10、parity 四种配置各 175/178、riscv
 |---|---|---|
 | **bug**：O0 寄存器分配报 `regalloc2：Branch(Inst(..))`（riscv-regalloc 与 aarch64-regalloc 同时出现，12.16 的 loops 探测程序 O0） | jw238-73 | 完成（13a624981）：不是关键边。后端以通用格式写 `llvm.switch`，读入时分组是"每类一组"，与 op 宏的分组不同，`update` 拒绝，mem2reg 给 switch 补实参静默失败；现在通用格式读入后经 `restate` 整理分组（`SsaCfg::regroup`）。loops O0 riscv64 结果正确、aarch64 编过 |
 | 12.16 rustc 后端缺口（intrinsic、rust-call、`[x; N]`、Subslice、原子、i128 溢出乘法）；探测程序固化进 `exts/rustc_codegen_mliruno/tests/` | jw238-73 | 完成（0be119d8a 等，见 12.16）：探测程序 riscv64 / aarch64 各 34/34 |
-| 12.5 O0 接 Fastalloc：`fast` 选项已有（ec1380618），剩按优化级别选（rustc 后端取 `-Copt-level`、uno-opt 管线）与量编译速度 | jw238-73 | 12.16 之后 |
+| 12.5 O0 接 Fastalloc：`fast` 选项已有（ec1380618），剩按优化级别选（rustc 后端取 `-Copt-level`、uno-opt 管线）与量编译速度 | jw238-73 | 量完（4f2201887，见 12.5）：Fastalloc 修好但不比 Ion 快、O0 产物 +63%，暂不切；先做寄存器分配按函数并行 |
 | 12.12 Apple arm64 调用约定 | jw238-73 | 之后 |
 | 12.11 x86 选指令与寄存器分配 | jw238-73 | 最后 |
 | 12.3 中端：GVN → 循环（rotate / unroll / indvars）→ 向量化（循环 / SLP）；指令数对比 LLVM -O（12.16 的 loops 现为 1.8 倍） | jw238-42 | 接 85 |
