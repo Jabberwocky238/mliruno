@@ -1105,7 +1105,7 @@ run-riscv.sh / run-aarch64.sh 各 10/10、parity 四种配置各 175/178、riscv
 | 12.2 核心方言缺的 pass（挡 663 个 unotest 用例）：fold-memref-alias-ops 110、math-expand-ops 64、convert-complex-to-standard 49、linalg-fold-unit-extent-dims 44、remove-dead-values 37、promote-buffers-to-stack 30、resolve-shaped-type-result-dims 23、scf-for-loop-canonicalization 22 …；之后 498 个"有 pass 输出不同"。计数改以 `~/unotest/run.py` 为准 | jw238-1f | 并入 12.2 |
 | 已有 pass 与上游不一致：mliruno `dce` 删掉、改为 trivial-dce 并补删不可达块；mem2reg 未初始化读给 undef（同上游，现为 poison）；convert-func-to-llvm 留下无用 unrealized_conversion_cast；顶层 `-p 'func.func(..)'` 要同上游报错；sroa 输出与上游不同（对齐上游或改名为专有 pass，42 定） | jw238-42 | GVN 之前 |
 | 厂商 GPU 兼容（用户 12-11 定要兼容：amdgpu、rocdl、nvvm、nvgpu、xegpu、xevm）：22 个 pass（挡约 640 用例）与缺的 op（另有 spirv、quant、ml_program 等 274 个用例缺 op） | jw238-e7 | 12.4 TLS 之后、12.14 之前 |
-| transform-interpreter（挡 643 个用例） | — | 设计待用户定 |
+| transform-interpreter / transform 方言（挡 643 个用例） | — | 不兼容（用户 12-11 定：同 PDL，是内嵌 DSL，没用）；底层变换（linalg 切块 / 融合 / 向量化、vector lowering 规则组）需要时做成普通 pass + 选项 |
 | 不兼容（用户 12-11 定）：PDL、OpenACC、OpenMP；Wasm、Shard/MPI 待定 | — | 不做 |
 | 回归：每批合入跑 `~/unotest/run.py` + 本节列的脚本；退了通知作者 | 1985db（统筹） | 持续 |
 
