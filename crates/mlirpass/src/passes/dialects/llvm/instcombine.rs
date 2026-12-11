@@ -55,7 +55,7 @@ impl Pass for InstCombine {
 }
 
 /// 标量整数类型的位宽（不超过 64）
-fn width(t: &Type<'_>) -> Option<u32> {
+pub(super) fn width(t: &Type<'_>) -> Option<u32> {
     match t {
         Type::Integer { width, .. } if (1..=64).contains(width) => Some(*width),
         _ => None,
@@ -63,7 +63,7 @@ fn width(t: &Type<'_>) -> Option<u32> {
 }
 
 /// 低 `w` 位
-const fn mask(v: u64, w: u32) -> u64 {
+pub(super) const fn mask(v: u64, w: u32) -> u64 {
     if w >= 64 { v } else { v & ((1u64 << w) - 1) }
 }
 
@@ -73,7 +73,7 @@ const fn signed(v: u64, w: u32) -> i64 {
 }
 
 /// 值 `v` 若是整数常量（`llvm.mlir.constant`），它的低 `w` 位
-fn cint(ssa: &SsaCfg<'_>, v: ValueId) -> Option<u64> {
+pub(super) fn cint(ssa: &SsaCfg<'_>, v: ValueId) -> Option<u64> {
     let w = width(ssa.value(v).ty())?;
     let c = ssa.value(v).defining::<llvm::ConstantOp>()?;
     let raw = match &c.value {
@@ -465,7 +465,7 @@ const fn swapped(p: ICmpPredicate) -> ICmpPredicate {
 }
 
 /// 常量比较
-fn compare(p: ICmpPredicate, a: u64, b: u64, w: u32) -> bool {
+pub(super) fn compare(p: ICmpPredicate, a: u64, b: u64, w: u32) -> bool {
     let (sa, sb) = (signed(a, w), signed(b, w));
     match p {
         ICmpPredicate::Eq => a == b,

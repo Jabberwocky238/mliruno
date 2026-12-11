@@ -1,0 +1,170 @@
+//! llvm 方言控制流图上的自然循环（循环优化共用）：块的前驱后继、支配关系、回边、循环体、入口边、出口。
+//! 块用 region 里的序号表示，0 为入口。
+
+use alloc::vec;
+use alloc::vec::Vec;
+
+use mlircontext::{BlockId, IdMap, OpId, RegionId, ValueId};
+use mlirformat::SsaCfg;
+
+use super::super::super::transforms::Dominators;
+use crate::BranchTable;
+
+/// 一个 region 的控制流图
+pub(super) struct Cfg {
+    pub(super) blocks: Vec<BlockId>,
+    pub(super) succs: Vec<Vec<usize>>,
+    pub(super) preds: Vec<Vec<usize>>,
+    idom: Vec<Option<usize>>,
+    /// 支配树的先序 / 后序编号（判支配用）
+    pre: Vec<usize>,
+    post: Vec<usize>,
+    index: IdMap<BlockId, usize>,
+}
+
+impl Cfg {
+    pub(super) fn new(ssa: &SsaCfg<'_>, r: RegionId) -> Option<Self> {
+        let blocks = ssa.region(r).blocks().to_vec();
+        if blocks.is_empty() {
+            return None;
+        }
+        let index: IdMap<BlockId, usize> = blocks.iter().enumerate().map(|(i, &b)| (b, i)).collect();
+        let succs: Vec<Vec<usize>> = blocks
+            .iter()
+            .map(|&b| {
+                let mut v: Vec<usize> = ssa.block(b).last_op().map_or_else(Vec::new, |o| ssa.op(o).successors().iter().filter_map(|s| index.get(s).copied()).collect());
+                v.sort_unstable();
+                v.dedup();
+                v
+            })
+            .collect();
+        let mut preds = vec![Vec::new(); blocks.len()];
+        for (v, ss) in succs.iter().enumerate() {
+            for &s in ss {
+                preds[s].push(v);
+            }
+        }
+        let dom = Dominators::new(&succs);
+        let children = dom.children();
+        let (mut pre, mut post) = (vec![usize::MAX; blocks.len()], vec![usize::MAX; blocks.len()]);
+        let (mut a, mut b) = (0, 0);
+        let mut stack = vec![(0usize, 0usize)];
+        pre[0] = a;
+        a += 1;
+        while let Some((v, i)) = stack.pop() {
+            if let Some(&c) = children[v].get(i) {
+                stack.push((v, i + 1));
+                pre[c] = a;
+                a += 1;
+                stack.push((c, 0));
+            } else {
+                post[v] = b;
+                b += 1;
+            }
+        }
+        Some(Self { blocks, succs, preds, idom: dom.idom, pre, post, index })
+    }
+
+    /// 块 `b` 的序号
+    pub(super) fn index(&self, b: BlockId) -> Option<usize> {
+        self.index.get(&b).copied()
+    }
+
+    /// 从入口走得到
+    pub(super) fn reachable(&self, b: usize) -> bool {
+        self.idom[b].is_some()
+    }
+
+    /// `a` 支配 `b`（都走得到）
+    pub(super) fn dominates(&self, a: usize, b: usize) -> bool {
+        self.reachable(a) && self.reachable(b) && self.pre[a] <= self.pre[b] && self.post[b] <= self.post[a]
+    }
+
+    /// `blocks` 按支配树先序排好（先定义后使用）
+    pub(super) fn dom_order(&self, blocks: &[usize]) -> Vec<usize> {
+        let mut v = blocks.to_vec();
+        v.sort_by_key(|&b| self.pre[b]);
+        v
+    }
+}
+
+/// 自然循环
+pub(super) struct Loop {
+    pub(super) header: usize,
+    /// 回边的起点
+    pub(super) latches: Vec<usize>,
+    /// 循环里的块（含头），升序
+    pub(super) body: Vec<usize>,
+}
+
+impl Loop {
+    pub(super) fn contains(&self, b: usize) -> bool {
+        self.body.binary_search(&b).is_ok()
+    }
+
+    /// 从循环外进头的唯一前驱
+    pub(super) fn entering(&self, cfg: &Cfg) -> Option<usize> {
+        let mut outside = cfg.preds[self.header].iter().copied().filter(|&p| !self.contains(p) && cfg.reachable(p));
+        let p = outside.next()?;
+        outside.next().is_none().then_some(p)
+    }
+
+    /// 出口：循环外、有循环里前驱的块，升序
+    pub(super) fn exits(&self, cfg: &Cfg) -> Vec<usize> {
+        let mut v: Vec<usize> = self.body.iter().flat_map(|&b| cfg.succs[b].iter().copied()).filter(|&s| !self.contains(s)).collect();
+        v.sort_unstable();
+        v.dedup();
+        v
+    }
+}
+
+/// 全部自然循环，里层（块少）的在前
+pub(super) fn loops(cfg: &Cfg) -> Vec<Loop> {
+    let mut out = Vec::new();
+    for h in 0..cfg.blocks.len() {
+        if !cfg.reachable(h) {
+            continue;
+        }
+        let latches: Vec<usize> = cfg.preds[h].iter().copied().filter(|&p| cfg.dominates(h, p)).collect();
+        if latches.is_empty() {
+            continue;
+        }
+        let mut seen = vec![false; cfg.blocks.len()];
+        seen[h] = true;
+        let mut stack = latches.clone();
+        while let Some(x) = stack.pop() {
+            if seen[x] {
+                continue;
+            }
+            seen[x] = true;
+            stack.extend(cfg.preds[x].iter().copied().filter(|&p| cfg.reachable(p) && !seen[p]));
+        }
+        let body: Vec<usize> = (0..cfg.blocks.len()).filter(|&b| seen[b]).collect();
+        out.push(Loop { header: h, latches, body });
+    }
+    out.sort_by_key(|l| l.body.len());
+    out
+}
+
+/// `from` 块的终结符经唯一一条边跳到 `to` 时传的操作数；有多条边或查不到分支行为时为 `None`
+pub(super) fn edge_operands(ssa: &SsaCfg<'_>, branches: &BranchTable, from: BlockId, to: BlockId) -> Option<(OpId, usize, Vec<ValueId>)> {
+    let term = ssa.block(from).last_op()?;
+    let mut slots = ssa.op(term).successors().iter().enumerate().filter(|&(_, &s)| s == to).map(|(i, _)| i);
+    let i = slots.next()?;
+    if slots.next().is_some() {
+        return None;
+    }
+    let ops = branches.get(ssa.op(term).data().name())?.operands(ssa, term, i)?;
+    Some((term, i, ops))
+}
+
+/// `op`（可能在嵌套的 region 里）在 region `r` 里所在的块
+pub(super) fn block_in(ssa: &SsaCfg<'_>, mut op: OpId, r: RegionId) -> Option<BlockId> {
+    loop {
+        let b = ssa.op(op).parent_block()?;
+        if ssa.block(b).parent() == Some(r) {
+            return Some(b);
+        }
+        op = ssa.block(b).parent_op()?;
+    }
+}

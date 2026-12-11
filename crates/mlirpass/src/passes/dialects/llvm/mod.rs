@@ -2,10 +2,13 @@
 
 mod gvn;
 mod instcombine;
+mod loop_unroll;
+mod loops;
 mod memory;
 mod simplify_cfg;
 mod sroa;
 
 pub use gvn::GlobalValueNumbering;
 pub use instcombine::InstCombine;
+pub use loop_unroll::LoopUnroll;
 pub use sroa::ScalarReplacementOfAggregates;
