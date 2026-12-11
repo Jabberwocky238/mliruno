@@ -159,7 +159,16 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
     /// llvm 值 `v` 在寄存器里的值（类型换成虚拟寄存器；`v` 已转换过时取转换后的）
     pub(in super::super) fn get(&mut self, v: ValueId) -> Option<ValueId> {
         let c = self.class(self.rw.ssa().value(v).ty())?;
-        Some(Cast::to(self.rw, v, &c.virt(), self.at))
+        let virt = c.virt();
+        // 转换前已是同一类的物理寄存器（如一对寄存器里的零寄存器 x0）：直接用，免得留下转不掉的 x0 → llvm → 虚拟寄存器
+        if let Some(cast) = self.rw.ssa().value(v).defining::<mlirformat::dialects::builtin::UnrealizedConversionCast>()
+            && let [input] = cast.inputs[..]
+            && let (Type::Extended(a), Type::Extended(b)) = (self.rw.ssa().value(input).ty(), &virt)
+            && a.name == b.name
+        {
+            return Some(input);
+        }
+        Some(Cast::to(self.rw, v, &virt, self.at))
     }
 
     /// 值 `v` 占的各个寄存器里的值（见 [`Class::parts`]）
