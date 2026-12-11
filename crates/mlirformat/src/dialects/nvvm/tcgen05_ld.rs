@@ -1,0 +1,17 @@
+use super::*;
+
+/// tensor memory load instructions
+#[mlir::op(
+    "nvvm.tcgen05.ld",
+    format = "$tmemAddr (`,` $offset^)? (`pack` $pack^)? attr-dict `:` type($res)"
+)]
+pub struct Tcgen05LdOp {
+    pub pack: bool,
+    #[attr(dialect = "nvvm.tcgen05_ldst_shape")]
+    pub shape: Attribute<'static>,
+    #[name = "tmemAddr"]
+    pub tmem_addr: ValueId,
+    #[dtype(is = i64)]
+    pub offset: Option<ValueId>,
+    pub res: Type<'static>,
+}

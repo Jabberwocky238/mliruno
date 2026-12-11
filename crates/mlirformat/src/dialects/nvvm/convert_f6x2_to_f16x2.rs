@@ -1,0 +1,16 @@
+use super::*;
+
+/// Convert a pair of f6 inputs to f16x2
+#[mlir::op(
+    "nvvm.convert.f6x2.to.f16x2",
+    format = "$src attr-dict `:` type($src) `(` $srcType `)` `->` type($dst)"
+)]
+pub struct ConvertF6x2ToF16x2Op {
+    pub src: ValueId,
+    #[name = "srcType"]
+    #[attr]
+    pub src_type: Type<'static>,
+    #[attr(default = "false")]
+    pub relu: Option<Attribute<'static>>,
+    pub dst: Type<'static>,
+}

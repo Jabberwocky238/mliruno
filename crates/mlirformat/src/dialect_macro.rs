@@ -62,6 +62,18 @@ macro_rules! dialect {
     (Rocdl) => {
         $crate::dialects::rocdl::RocdlDialect::all()
     };
+    (Nvgpu) => {
+        $crate::dialects::nvgpu::NvgpuDialect::all()
+    };
+    (Nvvm) => {
+        $crate::dialects::nvvm::NvvmDialect::all()
+    };
+    (Xevm) => {
+        $crate::dialects::xevm::XevmDialect::all()
+    };
+    (Xegpu) => {
+        $crate::dialects::xegpu::XegpuDialect::all()
+    };
     (Scf) => {
         $crate::dialects::scf::ScfDialect::all()
     };
@@ -114,6 +126,10 @@ mod tests {
         assert_eq!(dialect!(Math).ops().len(), 46);
         assert_eq!(dialect!(Memref).ops().len(), 32);
         assert_eq!(dialect!(Rocdl).ops().len(), 373);
+        assert_eq!(dialect!(Xevm).ops().len(), 26);
+        assert_eq!(dialect!(Xegpu).ops().len(), 20);
+        assert_eq!(dialect!(Nvvm).ops().len(), 208);
+        assert_eq!(dialect!(Nvgpu).ops().len(), 26);
         assert_eq!(dialect!(Scf).ops().len(), 12);
         assert_eq!(dialect!(SparseTensor).ops().len(), 0);
         assert_eq!(dialect!(Tensor).ops().len(), 21);

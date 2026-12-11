@@ -1,0 +1,14 @@
+use super::*;
+
+/// Tcgen05 alloc operation
+#[mlir::op(
+    "nvvm.tcgen05.alloc",
+    format = "$addr `,` $nCols attr-dict `:` type(operands)"
+)]
+pub struct Tcgen05AllocOp {
+    pub addr: ValueId,
+    #[name = "nCols"]
+    pub n_cols: ValueId,
+    #[attr(dialect = "nvvm.cta_group", default = "<CTA_1>")]
+    pub group: Option<Attribute<'static>>,
+}

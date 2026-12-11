@@ -1,0 +1,16 @@
+use super::*;
+
+/// Modifies a field of the tensor-map object
+#[mlir::op(
+    "nvvm.tensormap.replace",
+    format = "`field` `=` $field (`[` $ord^ `]`)? `,` `new_value` `=` ($new_value_attr^):($new_value)? `in` $addr attr-dict `:` type(operands)"
+)]
+pub struct TensormapReplaceOp {
+    #[attr(dialect = "nvvm<tensormap_field")]
+    pub field: Attribute<'static>,
+    pub addr: ValueId,
+    pub new_value: Option<ValueId>,
+    #[attr(int = "i32")]
+    pub ord: Option<Attribute<'static>>,
+    pub new_value_attr: Option<Attribute<'static>>,
+}

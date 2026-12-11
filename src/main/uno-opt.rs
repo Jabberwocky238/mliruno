@@ -1113,6 +1113,10 @@ fn registered(machine: Option<Machine>) -> Dialects {
     d.add(dialect!(Tosa));
     d.add(dialect!(Transform));
     d.add(dialect!(Rocdl));
+    d.add(dialect!(Nvgpu));
+    d.add(dialect!(Nvvm));
+    d.add(dialect!(Xevm));
+    d.add(dialect!(Xegpu));
     d.add(dialect!(Ub));
     d.add(dialect!(Vector));
     d

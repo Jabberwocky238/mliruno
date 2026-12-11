@@ -1,0 +1,17 @@
+use super::*;
+
+/// Async bulk prefetch from global memory to L2 cache
+#[mlir::op(
+    "nvvm.cp.async.bulk.prefetch",
+    format = "$srcMem `,` $size (`l2_cache_hint` `=` $l2CacheHint^ )? attr-dict `:` type($srcMem)"
+)]
+pub struct CpAsyncBulkPrefetchOp {
+    #[name = "srcMem"]
+    #[dtype(stripped = "!llvm.ptr")]
+    pub src_mem: ValueId,
+    #[dtype(is = i32)]
+    pub size: ValueId,
+    #[name = "l2CacheHint"]
+    #[dtype(is = i64)]
+    pub l2_cache_hint: Option<ValueId>,
+}

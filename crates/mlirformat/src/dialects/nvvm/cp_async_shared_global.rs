@@ -1,0 +1,16 @@
+use super::*;
+
+#[mlir::op(
+    "nvvm.cp.async.shared.global",
+    format = "$dst `,` $src `,` $size `,` `cache` `=` $modifier (`,` $cpSize^)? attr-dict `:` type(operands)"
+)]
+pub struct CpAsyncOp {
+    pub dst: ValueId,
+    pub src: ValueId,
+    #[attr(int = "i32")]
+    pub size: Attribute<'static>,
+    #[attr(dialect = "nvvm<load_cache_modifier")]
+    pub modifier: Attribute<'static>,
+    #[name = "cpSize"]
+    pub cp_size: Option<ValueId>,
+}

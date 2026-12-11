@@ -121,7 +121,9 @@ fn list(mut rest: &str) -> Result<(Vec<Elem>, &str), String> {
                     Some(t) => (true, t.trim_start().strip_prefix("paren").ok_or("format: index_list: the third argument is `paren`")?),
                     None => (false, tail),
                 };
-                (Elem::IndexList(d, st, paren), close(tail, ')')?)
+                // `index_list(..)^`：可选组的锚点是静态数组（`anchor` 取最后一个 `$`）
+                let tail = close(tail, ')')?;
+                (Elem::IndexList(d, st, paren), tail.trim_start().strip_prefix('^').unwrap_or(tail))
             }
             _ if rest.starts_with("async(") => {
                 let (tok, tail) = var(&rest["async(".len()..])?;
@@ -491,6 +493,42 @@ impl Gen<'_> {
         }
     }
 
+    /// 属性字典里一项按名字落到属性字段（attr-dict 与 prop-dict 共用）
+    fn prop_arms(&self) -> Vec<TokenStream> {
+        self.s
+            .props()
+            .map(|f| {
+                let (id, ty, sp) = (&f.ident, &f.ty, spec(f));
+                let Role::Prop { name, .. } = &f.role else { unreachable!() };
+                quote! {
+                    #name => {
+                        let v = __a.value.clone().unwrap_or(::mliruno::context::Attribute::Unit);
+                        __op.#id = <#ty as ::mliruno::format::PropValue>::from_attr(::core::option::Option::Some(&v), &#sp)
+                            .map_err(|()| ::mliruno::format::ParseError::new(p.pos(), ::std::format!("bad attribute `{}`", #name)))?;
+                    }
+                }
+            })
+            .collect()
+    }
+
+    /// 格式里没写到、且不是缺省值的属性字段，推进 `__all`
+    fn extra_props(&self) -> Vec<TokenStream> {
+        self.s
+            .props()
+            .filter(|f| !self.mentioned.contains(&f.name))
+            .map(|f| {
+                let (id, ty, sp) = (&f.ident, &f.ty, spec(f));
+                quote! {
+                    if <#ty as ::mliruno::format::PropValue>::present(&self.#id, &#sp)
+                        && let ::core::option::Option::Some(a) = <#ty as ::mliruno::format::PropValue>::to_attr(&self.#id, &#sp)
+                    {
+                        __all.push(::mliruno::context::NamedAttr::of(#sp.name, a));
+                    }
+                }
+            })
+            .collect()
+    }
+
     fn field(&self, n: &str) -> syn::Result<&Field> {
         self.s.field(n).ok_or_else(|| (self.err)(format!("`${n}` 不是字段")))
     }
@@ -623,21 +661,7 @@ impl Gen<'_> {
             }
             Elem::AttrDict(kw) => {
                 let read = if *kw { quote!(p.opt_attributes()?) } else { quote!(p.opt_dict()?) };
-                let arms: Vec<TokenStream> = self
-                    .s
-                    .props()
-                    .map(|f| {
-                        let (id, ty, sp) = (&f.ident, &f.ty, spec(f));
-                        let Role::Prop { name, .. } = &f.role else { unreachable!() };
-                        quote! {
-                            #name => {
-                                let v = __a.value.clone().unwrap_or(::mliruno::context::Attribute::Unit);
-                                __op.#id = <#ty as ::mliruno::format::PropValue>::from_attr(::core::option::Option::Some(&v), &#sp)
-                                    .map_err(|()| ::mliruno::format::ParseError::new(p.pos(), ::std::format!("bad attribute `{}`", #name)))?;
-                            }
-                        }
-                    })
-                    .collect();
+                let arms = self.prop_arms();
                 quote! {
                     for __a in #read {
                         match &*__a.name {
@@ -666,12 +690,15 @@ impl Gen<'_> {
                 }
             }
             Elem::IndexList(d, st, paren) => {
+                let optional = super::wrapped(&self.field(st)?.ty, "Option").is_some();
                 let (d, st) = (&self.field(d)?.ident, &self.field(st)?.ident);
                 let (open, shut) = if *paren { ("(", ")") } else { ("[", "]") };
+                // 静态数组可以是可选属性（`OptionalAttr<DenseI64ArrayAttr>`，作可选组的锚点）
+                let set = if optional { quote!(__op.#st = ::core::option::Option::Some(__s);) } else { quote!(__op.#st = __s;) };
                 quote! {
                     let (__d, __s) = p.index_list(ssa, #open, #shut)?;
                     __op.#d = __d;
-                    __op.#st = __s;
+                    #set
                 }
             }
             Elem::Async(tok, deps) => {
@@ -686,7 +713,22 @@ impl Gen<'_> {
                     }
                 }
             }
-            Elem::PropDict => return Err((self.err)("`prop-dict` 尚未支持".into())),
+            // `<{name = value, ..}>`：可省；读到的项按名字落到属性字段，不认识的报错（MLIR 同）
+            Elem::PropDict => {
+                let arms = self.prop_arms();
+                quote! {
+                    if p.at_lit("<") {
+                        p.expect("<")?;
+                        for __a in p.opt_dict()? {
+                            match &*__a.name {
+                                #(#arms)*
+                                _ => return p.err(::std::format!("unknown property `{}`", __a.name)),
+                            }
+                        }
+                        p.expect(">")?;
+                    }
+                }
+            }
             Elem::Custom { name, .. } => return Err((self.err)(format!("`custom<{name}>` 尚未支持"))),
             Elem::OiList(clauses) => {
                 // 子句次序任意、各至多一次：反复找下一个出现的子句
@@ -985,7 +1027,39 @@ impl Gen<'_> {
         let mut all = Vec::new();
         flat(&self.elems, &mut all);
         let mut after = all.into_iter().skip_while(|e| !matches!(e, Elem::Var(n) | Elem::QVar(n) if n == name)).skip(1);
-        after.find(|e| !matches!(e, Elem::AttrDict(_)) && !matches!(e, Elem::Lit(l) if l.trim().is_empty())).is_some_and(|e| matches!(e, Elem::Lit(l) if l == ":"))
+        let blank = |e: &Elem| matches!(e, Elem::AttrDict(_)) || matches!(e, Elem::Lit(l) if l.trim().is_empty());
+        if after.find(|e| !blank(e)).is_some_and(|e| matches!(e, Elem::Lit(l) if l == ":")) {
+            return true;
+        }
+        // 中间隔着不含它的可选组（`$n (`,` $m^)? attr-dict `:`）：组可以不出现，同样按紧跟 `:` 处理
+        fn tagged<'e>(elems: &'e [Elem], groups: &mut Vec<usize>, next: &mut usize, out: &mut Vec<(&'e Elem, Vec<usize>)>) {
+            for e in elems {
+                match e {
+                    Elem::Group { elems, .. } => {
+                        *next += 1;
+                        groups.push(*next);
+                        tagged(elems, groups, next, out);
+                        groups.pop();
+                    }
+                    Elem::Either { then, other, .. } => {
+                        *next += 1;
+                        groups.push(*next);
+                        tagged(then, groups, next, out);
+                        tagged(other, groups, next, out);
+                        groups.pop();
+                    }
+                    e => out.push((e, groups.clone())),
+                }
+            }
+        }
+        let mut all = Vec::new();
+        tagged(&self.elems, &mut Vec::new(), &mut 0, &mut all);
+        let Some(at) = all.iter().position(|(e, _)| matches!(e, Elem::Var(n) | Elem::QVar(n) if n == name)) else { return false };
+        let mine = all[at].1.clone();
+        all[at + 1..]
+            .iter()
+            .find(|(e, g)| !blank(e) && g.iter().all(|x| mine.contains(x)))
+            .is_some_and(|(e, _)| matches!(e, Elem::Lit(l) if l == ":"))
     }
 
     /// 可选组是否出现：看组内第一个实际元素（跳过空白字面量）
@@ -1168,6 +1242,16 @@ impl Gen<'_> {
                     return Ok(quote!());
                 }
                 let lead = Self::lead(st);
+                // `qualified($attr)`：属性写完整形式（`#nvvm.reduction<and>`），不省方言前缀
+                if let (Elem::QVar(_), Role::Prop { .. }) = (e, &f.role) {
+                    let (id, ty, sp) = (&f.ident, &f.ty, spec(f));
+                    return Ok(quote! {
+                        #lead
+                        if let ::core::option::Option::Some(__a) = <#ty as ::mliruno::format::PropValue>::to_attr(&self.#id, &#sp) {
+                            out.push_str(&::std::format!("{__a}"));
+                        }
+                    });
+                }
                 let body = self.print_var(f)?;
                 quote!(#lead #body)
             }
@@ -1252,22 +1336,8 @@ impl Gen<'_> {
             }
             Elem::AttrDict(kw) => {
                 st.punct = false;
-                let elided = &self.mentioned;
-                let extra: Vec<TokenStream> = self
-                    .s
-                    .props()
-                    .filter(|f| !elided.contains(&f.name))
-                    .map(|f| {
-                        let (id, ty, sp) = (&f.ident, &f.ty, spec(f));
-                        quote! {
-                            if <#ty as ::mliruno::format::PropValue>::present(&self.#id, &#sp)
-                                && let ::core::option::Option::Some(a) = <#ty as ::mliruno::format::PropValue>::to_attr(&self.#id, &#sp)
-                            {
-                                __all.push(::mliruno::context::NamedAttr::of(#sp.name, a));
-                            }
-                        }
-                    })
-                    .collect();
+                // 有 prop-dict 时属性字段写在那里，attr-dict 只写其余的
+                let extra = if self.elems.contains(&Elem::PropDict) { Vec::new() } else { self.extra_props() };
                 // 分组大小永远不在 attr-dict 里打印（MLIR 同）
                 let call = if *kw { quote!(p.attributes(&__all, &["operandSegmentSizes", "resultSegmentSizes"])) } else { quote!(p.attr_dict(&__all, &["operandSegmentSizes", "resultSegmentSizes"])) };
                 quote! {
@@ -1297,11 +1367,21 @@ impl Gen<'_> {
             }
             Elem::IndexList(d, s_, paren) => {
                 let lead = Self::lead(st);
+                let optional = super::wrapped(&self.field(s_)?.ty, "Option").is_some();
                 let (d, s_) = (&self.field(d)?.ident, &self.field(s_)?.ident);
                 let (open, shut) = if *paren { ("(", ")") } else { ("[", "]") };
-                quote! {
-                    #lead
-                    out.push_str(&p.index_list(&self.#d, &self.#s_, #open, #shut));
+                if optional {
+                    quote! {
+                        if let ::core::option::Option::Some(__s) = &self.#s_ {
+                            #lead
+                            out.push_str(&p.index_list(&self.#d, __s, #open, #shut));
+                        }
+                    }
+                } else {
+                    quote! {
+                        #lead
+                        out.push_str(&p.index_list(&self.#d, &self.#s_, #open, #shut));
+                    }
                 }
             }
             Elem::Async(tok, deps) => {
@@ -1324,7 +1404,24 @@ impl Gen<'_> {
                     }
                 }
             }
-            Elem::PropDict => return Err((self.err)("`prop-dict` 尚未支持".into())),
+            // `<{..}>`：没写进格式、且不是缺省值的属性字段；一个都没有时整个省掉
+            Elem::PropDict => {
+                st.punct = false;
+                let extra = self.extra_props();
+                quote! {
+                    let mut __all: ::std::vec::Vec<::mliruno::context::NamedAttr<'static>> = ::std::vec::Vec::new();
+                    #(#extra)*
+                    __all.sort_by(|a, b| a.name.cmp(&b.name));
+                    // MLIR 总是先写一个空格，再在非空时写 `<{..}>`（空时留下两个空格）
+                    out.push(' ');
+                    let __d = p.attr_dict(&__all, &[]);
+                    if let ::core::option::Option::Some(rest) = __d.strip_prefix(' ') {
+                        out.push('<');
+                        out.push_str(rest);
+                        out.push('>');
+                    }
+                }
+            }
             Elem::Custom { name, .. } => return Err((self.err)(format!("`custom<{name}>` 尚未支持"))),
             Elem::OiList(clauses) => {
                 let mut out = TokenStream::new();

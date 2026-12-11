@@ -1,0 +1,14 @@
+use super::*;
+
+/// Wait for async gpu ops to complete.
+#[mlir::op(
+    "nvgpu.device_async_wait",
+    format = "$asyncDependencies attr-dict"
+)]
+pub struct DeviceAsyncWaitOp {
+    #[name = "asyncDependencies"]
+    pub async_dependencies: ValueId,
+    #[name = "numGroups"]
+    #[attr(int = "i32")]
+    pub num_groups: Option<Attribute<'static>>,
+}

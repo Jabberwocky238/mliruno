@@ -1,0 +1,11 @@
+use super::*;
+
+#[mlir::op(
+    "nvvm.read.ptx.sreg.cluster.ctarank",
+    format = "(`range` $range^)? attr-dict `:` type($res)",
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
+)]
+pub struct ClusterIdOp {
+    pub range: Option<Attribute<'static>>,
+    pub res: Type<'static>,
+}

@@ -164,6 +164,9 @@ class Gen:
                 default = default.split("::")[-1]
                 if fmt != "$value":
                     default = f"<{default}>"
+        elif "AttrDef" in sc and rec.get("mnemonic") and "dialect" in rec and re.sub(r"\s+", "", rec.get("assemblyFormat") or "").startswith("`<`"):
+            # 方言属性 `#ns.mnemonic<..>`：custom 形式只写 `<..>`
+            ty, args = "Attribute<'static>", [f'dialect = "{self.d[rec["dialect"]["def"]]["name"]}.{rec["mnemonic"]}"']
         else:
             ty = "Attribute<'static>"
         if default is not None:
@@ -253,19 +256,21 @@ class Gen:
             struct += "Op"
         traits = self.traits(r)
         head = [f'    "{opname}",']
-        if not manual:
+        if manual:
+            head.append("    generic_only,")
+        else:
             head.append(f'    format = "{fmt.replace(chr(92), chr(92) * 2).replace(chr(34), chr(92) + chr(34))}",')
         if traits:
             head.append(f"    traits({', '.join(traits)})")
         else:
             head[-1] = head[-1].rstrip(",")
         out = ["use super::*;", ""]
-        summary = (r.get("summary") or "").strip()
+        summary = " ".join((r.get("summary") or "").split())
         if summary:
             out.append(f"/// {summary}")
         if manual:
             out.append("///")
-            out.append("/// TODO：上游手写 parse/print（或用到 custom<..>），这里先只有通用格式")
+            out.append("/// TODO：上游手写 parse/print（或用到 custom<..>），这里先只写通用格式（generic_only）")
             notes.append(opname)
         if len(head) == 1:
             out.append(f"#[mlir::op({head[0].strip().rstrip(',')})]")

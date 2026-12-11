@@ -1,0 +1,24 @@
+use super::*;
+
+/// Async bulk copy from global to Shared {cta or cluster} memory
+#[mlir::op(
+    "nvvm.cp.async.bulk.shared.cluster.global",
+    format = "$dstMem `,` $srcMem `,` $mbar `,` $size (`multicast_mask` `=` $multicastMask^ )? (`l2_cache_hint` `=` $l2CacheHint^ )? attr-dict `:` type($dstMem) `,` type($srcMem)",
+    traits(AttrSizedOperandSegments)
+)]
+pub struct CpAsyncBulkGlobalToSharedClusterOp {
+    #[name = "dstMem"]
+    pub dst_mem: ValueId,
+    #[name = "srcMem"]
+    #[dtype(stripped = "!llvm.ptr")]
+    pub src_mem: ValueId,
+    pub mbar: ValueId,
+    #[dtype(is = i32)]
+    pub size: ValueId,
+    #[name = "multicastMask"]
+    #[dtype(is = i16)]
+    pub multicast_mask: Option<ValueId>,
+    #[name = "l2CacheHint"]
+    #[dtype(is = i64)]
+    pub l2_cache_hint: Option<ValueId>,
+}
