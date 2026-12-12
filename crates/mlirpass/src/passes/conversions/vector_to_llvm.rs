@@ -19,7 +19,7 @@ use mlirformat::{Exec, OverflowFlags, SsaCfg};
 
 use super::positions;
 use super::memref_to_llvm::Layout;
-use super::vector_lower::{TransferReadToLoad, TransferWriteToStore, prelowering};
+use super::vector_lower::{LlvmIntr, TransferReadToLoad, TransferWriteToStore, prelowering};
 use super::{Cast, LlvmConst, Lowering, LlvmTypes, rename_flags};
 use crate::{Canonicalize, Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
 
@@ -34,11 +34,22 @@ pub struct VectorToLlvmOptions {
     pub use_vector_alignment: bool,
     /// `vector.load` / `vector.store` 的地址 gep 带 `inbounds|nuw`
     pub enable_gep_inbounds_nuw: bool,
+    /// 行主序矩阵乘的 `contract` 直接降到 `llvm.intr.matrix.multiply`（`vector-contract-lowering=llvmintr`）
+    pub contract_to_llvm_intr: bool,
+    /// 二维 `transpose` 直接降到 `llvm.intr.matrix.transpose`（`vector-transpose-lowering=llvmintr`）
+    pub transpose_to_llvm_intr: bool,
 }
 
 impl Default for VectorToLlvmOptions {
     fn default() -> Self {
-        Self { reassociate_fp_reductions: false, force_32bit_vector_indices: true, use_vector_alignment: false, enable_gep_inbounds_nuw: false }
+        Self {
+            reassociate_fp_reductions: false,
+            force_32bit_vector_indices: true,
+            use_vector_alignment: false,
+            enable_gep_inbounds_nuw: false,
+            contract_to_llvm_intr: false,
+            transpose_to_llvm_intr: false,
+        }
     }
 }
 
@@ -69,7 +80,8 @@ impl VectorToLlvm {
         rules.add(MaskedReduction(t)).add(Interleave(t)).add(Deinterleave(t)).add(FromElements(t)).add(ToElements(t)).add(Step(t));
         rules.add(TransferReadToLoad(None)).add(TransferWriteToStore(None));
         let mut pre = Canonicalize::new().top_down(false);
-        *pre.rules_mut() = prelowering(opts.force_32bit_vector_indices);
+        let intr = LlvmIntr { contract: opts.contract_to_llvm_intr, transpose: opts.transpose_to_llvm_intr };
+        *pre.rules_mut() = prelowering(opts.force_32bit_vector_indices, intr);
         Self { pre: Some(pre), lowering: Lowering::partial(rules, &["vector"]), types }
     }
 

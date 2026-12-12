@@ -12,18 +12,20 @@
 //!
 //! 工作表开始前先删不可达块（不可达的代码里可以有 `%a = arith.addi %a, %a` 这类 IR，规则对它不安全）；工作表
 //! 清空后做区域化简（见 [`RegionSimplify`]，默认同 mlir-opt 的 `Normal`）。改写前驱操作数用 pass 保存的
-//! [`BranchTable`]。
+//! [`BranchTable`]。开了 `cse_between_iterations` 时，每轮最后再做一遍公共子表达式消除，它有改动也算本轮有改动
+//! （同 mlir-opt 的 `cse-between-iterations`）。
 
 
 
 use mlircontext::{Attribute, BlockId, Context, IdMap, IdSet, OpId, Traits, Type};
 use mlirformat::{At, Dialects, Exec, SsaCfg};
 
+use super::cse::eliminate;
 use super::simplify_regions::{Simplifier, erase_unreachable_blocks};
 use crate::passes::manager::{isolated_children, run_each};
 use crate::{Behaviors, Change, FoldOutcome, Folded, RegionSimplify, Pass, PassCx, PassError, Rewriter, RuleTable};
 
-/// 最多跑几轮
+/// 缺省最多跑几轮
 const MAX_ITERATIONS: usize = 10;
 
 /// 规范化
@@ -32,6 +34,8 @@ pub struct Canonicalize {
     rules: RuleTable,
     simplify: RegionSimplify,
     top_down: bool,
+    max_iterations: usize,
+    cse_between_iterations: bool,
 }
 
 impl Default for Canonicalize {
@@ -41,6 +45,8 @@ impl Default for Canonicalize {
             rules: RuleTable::upstream(),
             simplify: RegionSimplify::default(),
             top_down: true,
+            max_iterations: MAX_ITERATIONS,
+            cse_between_iterations: false,
         }
     }
 }
@@ -73,6 +79,18 @@ impl Canonicalize {
         self.top_down = on;
         self
     }
+
+    /// 最多跑几轮（缺省 10，同 mlir-opt 的 `max-iterations`）
+    pub fn max_iterations(mut self, n: usize) -> Self {
+        self.max_iterations = n;
+        self
+    }
+
+    /// 每轮最后做一遍公共子表达式消除（同 mlir-opt 的 `cse-between-iterations`）
+    pub fn cse_between_iterations(mut self, on: bool) -> Self {
+        self.cse_between_iterations = on;
+        self
+    }
 }
 
 impl Pass for Canonicalize {
@@ -102,8 +120,12 @@ impl Pass for Canonicalize {
             reachable: false,
             inert: Vec::new(),
         };
-        for _ in 0..MAX_ITERATIONS {
-            if !d.iteration(ssa) {
+        for _ in 0..self.max_iterations {
+            let mut changed = d.iteration(ssa);
+            if self.cse_between_iterations {
+                changed |= eliminate(self.behaviors.effects(), cx.ctx(), ssa, op, &d.skip);
+            }
+            if !changed {
                 break;
             }
         }

@@ -90,7 +90,7 @@ struct Cli {
 /// 可以单独作为选项给出的 pass：（名字，说明）。名字也是 clap 的参数名，选项写在 `=` 后（`k=v` 以空格分隔），
 /// 如 `--canonicalize="region-simplify=aggressive"`、`--convert-func-to-llvm="index-bitwidth=32"`
 const PASSES: [(&str, &str); 61] = [
-    ("canonicalize", "规范化（选项 region-simplify=normal|aggressive）"),
+    ("canonicalize", "规范化（选项 region-simplify=normal|aggressive、top-down、max-iterations=N、cse-between-iterations）"),
     ("cse", "公共子表达式消除"),
     ("trivial-dce", "删显然死的 op 与走不到的块"),
     ("mem2reg", "内存槽提升为 SSA 值"),
@@ -111,7 +111,7 @@ const PASSES: [(&str, &str); 61] = [
     ("convert-amdgpu-to-rocdl", "amdgpu → rocdl / llvm（选项 chipset=gfxNNN）"),
     ("amdgpu-emulate-atomics", "芯片不支持的 amdgpu 原子操作换成 cmpswap 循环（选项 chipset=gfxNNN）"),
     ("convert-to-llvm", "各方言一起转到 llvm（选项 filter-dialects=a,b,..、index-bitwidth=N；dynamic、allow-pattern-rollback 接受但不影响结果）"),
-    ("convert-vector-to-llvm", "vector → llvm（选项 reassociate-fp-reductions、force-32bit-vector-indices、use-vector-alignment、enable-gep-inbounds-nuw）"),
+    ("convert-vector-to-llvm", "vector → llvm（选项 reassociate-fp-reductions、force-32bit-vector-indices、use-vector-alignment、enable-gep-inbounds-nuw、vector-contract-lowering=dot|llvmintr、vector-transpose-lowering=eltwise|llvmintr）"),
     ("expand-strided-metadata", "展开 memref 的 strided 元数据"),
     ("finalize-memref-to-llvm", "memref → llvm（选项 index-bitwidth=N、use-aligned-alloc、use-generic-functions）"),
     ("lower-affine", "affine → scf / arith"),
@@ -267,18 +267,28 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
         "canonicalize" => {
             let mut level = RegionSimplify::default();
             let mut top_down = true;
+            let mut cse = false;
+            let mut max = None;
             for (k, v) in kv {
                 match (k, v) {
                     ("top-down", "true" | "1") => top_down = true,
                     ("top-down", "false" | "0") => top_down = false,
                     ("region-simplify", "normal") => level = RegionSimplify::Normal,
                     ("region-simplify", "aggressive") => level = RegionSimplify::Aggressive,
+                    ("cse-between-iterations", "true" | "1") => cse = true,
+                    ("cse-between-iterations", "false" | "0") => cse = false,
+                    ("max-iterations", "-1") => max = Some(usize::MAX),
+                    ("max-iterations", n) => max = Some(n.parse::<usize>().map_err(|_| format!("canonicalize 的 max-iterations 应是非负整数：{n}"))?),
                     // 只是要求收敛（不收敛时报错）；这里的规范化总是跑到不动点
                     ("test-convergence", "true" | "1" | "false" | "0") => {}
                     _ => return Err(format!("canonicalize 不认识选项 {k}={v}")),
                 }
             }
-            Ok(Box::new(Canonicalize::new().region_simplify(level).top_down(top_down)))
+            let mut c = Canonicalize::new().region_simplify(level).top_down(top_down).cse_between_iterations(cse);
+            if let Some(n) = max {
+                c = c.max_iterations(n);
+            }
+            Ok(Box::new(c))
         }
         "cse" => no_opts(&kv).map(|()| Box::new(CommonSubexpressionElimination::new()) as Box<dyn Pass>),
         "trivial-dce" => no_opts(&kv).map(|()| Box::new(TrivialDeadCodeElimination::new()) as Box<dyn Pass>),
@@ -442,9 +452,20 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
             ConvertToLlvm::new(t).filter_dialects(&filter).map(|p| Box::new(p) as Box<dyn Pass>)
         }
         "convert-vector-to-llvm" => {
-            let names = ["reassociate-fp-reductions", "force-32bit-vector-indices", "use-vector-alignment", "enable-gep-inbounds-nuw"];
+            let names = ["reassociate-fp-reductions", "force-32bit-vector-indices", "use-vector-alignment", "enable-gep-inbounds-nuw", "vector-contract-lowering", "vector-transpose-lowering"];
             let mut o = VectorToLlvmOptions::default();
             for (k, v) in &kv {
+                match (*k, *v) {
+                    ("vector-contract-lowering", "dot") => o.contract_to_llvm_intr = false,
+                    ("vector-contract-lowering", "llvmintr") => o.contract_to_llvm_intr = true,
+                    ("vector-transpose-lowering", "eltwise") => o.transpose_to_llvm_intr = false,
+                    ("vector-transpose-lowering", "llvmintr") => o.transpose_to_llvm_intr = true,
+                    ("vector-contract-lowering" | "vector-transpose-lowering", _) => return Err(format!("{name} 的 {k}={v} 还没实现（可用：dot / eltwise、llvmintr）")),
+                    _ => {}
+                }
+                if matches!(*k, "vector-contract-lowering" | "vector-transpose-lowering") {
+                    continue;
+                }
                 let Some(on) = flag(v) else { return Err(format!("{name} 的 {k} 应是 true / false：{v}")) };
                 match *k {
                     "reassociate-fp-reductions" => o.reassociate_fp_reductions = on,

@@ -53,14 +53,16 @@ impl Pass for CommonSubexpressionElimination {
                 skip.extend(children);
             }
         }
-        let mut w = Walk {
-            effects: &self.effects,
-            ctx: cx.ctx(),
-            skip: &skip,
-        };
-        w.regions(ssa, op, &mut Table::default());
+        eliminate(&self.effects, cx.ctx(), ssa, op, &skip);
         Ok(())
     }
+}
+
+/// 在 `op` 之下消除一遍（单线程，不进入 `skip` 里的 op）；有改动返回 `true`。规范化的 `cse-between-iterations` 也用它
+pub(super) fn eliminate(effects: &EffectsTable, ctx: &Context, ssa: &mut SsaCfg<'_>, op: OpId, skip: &IdSet<OpId>) -> bool {
+    let mut w = Walk { effects, ctx, skip, changed: false };
+    w.regions(ssa, op, &mut Table::default());
+    w.changed
 }
 
 /// 分作用域的表：键（op 编号、操作数）→ 先出现的 op；`log` 记录插入顺序，退出作用域时撤销
@@ -98,6 +100,8 @@ struct Walk<'t> {
     ctx: &'t Context,
     /// 已经各自处理过的隔离子 op：不再进入
     skip: &'t IdSet<OpId>,
+    /// 删过 op
+    changed: bool,
 }
 
 impl Walk<'_> {
@@ -154,6 +158,7 @@ impl Walk<'_> {
             }
             if self.effects.trivially_dead(self.ctx, ssa, o) {
                 ssa.op_mut(o).erase();
+                self.changed = true;
                 continue;
             }
             if !ssa.op(o).regions().is_empty() {
@@ -201,6 +206,7 @@ impl Walk<'_> {
                     ssa.value_mut(a).replace_all_uses(b);
                 }
                 ssa.op_mut(o).erase();
+                self.changed = true;
             }
             None => t.push(key, o),
         }

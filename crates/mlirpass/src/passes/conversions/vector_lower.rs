@@ -20,7 +20,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use mlircontext::{AffineExpr, AffineMap, ApInt, Attribute, Const, Dim, IntoStatic, MemRefType, Op, OpId, Scalar, ShapedType, Type, ValueId, VectorType};
-use mlirformat::dialects::{arith, memref, ub, vector};
+use mlirformat::dialects::{arith, llvm, memref, ub, vector};
 
 use super::LlvmTypes;
 use super::memref_to_llvm::Layout;
@@ -28,8 +28,14 @@ use crate::behaviors::vector_combine;
 use crate::{Rewriter, Rule, RuleTable};
 
 /// 第一阶段的规则表；`force32` 即 `force-32bit-vector-indices`
-pub(super) fn prelowering(force32: bool) -> RuleTable {
+pub(super) fn prelowering(force32: bool, llvm_intr: LlvmIntr) -> RuleTable {
     let mut t = RuleTable::new();
+    if llvm_intr.contract {
+        t.add(ContractToMatrixMultiply);
+    }
+    if llvm_intr.transpose {
+        t.add(TransposeToMatrixTranspose);
+    }
     t.vector_to_vector();
     t.add(UnrollBitCast).add(BroadcastLowering).add(OuterProductLowering);
     t.add(CreateMaskLowering).add(ConstantMaskLowering);
@@ -657,6 +663,128 @@ impl<'a> Rule<'a> for TransposeLowering {
             let e = extract(rw, r.vector, &ext, op);
             res = insert(rw, e, res, &ins, op);
         }
+        rw.replace(op, &[res]);
+        true
+    }
+}
+
+/// 哪些 op 直接降到 llvm 的矩阵内建函数（`vector-contract-lowering=llvmintr`、`vector-transpose-lowering=llvmintr`）
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct LlvmIntr {
+    pub(super) contract: bool,
+    pub(super) transpose: bool,
+}
+
+fn i32_attr(n: i64) -> Attribute<'static> {
+    Attribute::integer(i128::from(n), Type::int(32))
+}
+
+fn flat(n: i64, elem: Type<'static>) -> Type<'static> {
+    Type::vector(&[n], &[], elem)
+}
+
+/// 二维 `transpose [1, 0]` → `shape_cast` 成一维、`llvm.intr.matrix.transpose`、再 `shape_cast` 回来；可伸缩的不管。
+/// MLIR `TransposeOpToMatrixTransposeOpLowering`（优先于逐个元素的展开）
+struct TransposeToMatrixTranspose;
+
+impl<'a> Rule<'a> for TransposeToMatrixTranspose {
+    type Root = vector::TransposeOp;
+    const BENEFIT: u16 = 2;
+
+    fn rewrite(&self, r: &vector::TransposeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let in_ty = ty_of(rw, r.vector);
+        let Some((d, _)) = shape(&r.result) else { return false };
+        if scalable(&in_ty) || d.len() != 2 || dense(&r.permutation) != [1, 0] {
+            return false;
+        }
+        let ft = flat(product(&d), elem(&r.result));
+        let m = value(rw, &vector::ShapeCastOp { source: r.vector, result: ft.clone(), ..Default::default() }, op);
+        let t = value(rw, &llvm::MatrixTransposeOp { matrix: m, rows: i32_attr(d[0]), columns: i32_attr(d[1]), res: ft, ..Default::default() }, op);
+        let v = value(rw, &vector::ShapeCastOp { source: t, result: r.result.clone(), ..Default::default() }, op);
+        rw.replace(op, &[v]);
+        true
+    }
+}
+
+/// 行主序矩阵乘的 `contract`（迭代 `[parallel, parallel, reduction]`，A 为 (m, k) 或 (k, m)，B 为 (k, n) 或 (n, k)，
+/// C 为 (m, n) 或 (n, m)）→ 转置成行主序、`shape_cast` 成一维、`llvm.intr.matrix.multiply`、`shape_cast` 回来、
+/// 再与累加值相加；有遮罩、可伸缩、元素不是整数 / 浮点的不管。MLIR `ContractionOpToMatmulOpLowering`
+struct ContractToMatrixMultiply;
+
+impl<'a> Rule<'a> for ContractToMatrixMultiply {
+    type Root = vector::ContractionOp;
+    const BENEFIT: u16 = 100;
+
+    fn rewrite(&self, r: &vector::ContractionOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if masking(rw, op).is_some() {
+            return false;
+        }
+        let iters: Vec<&str> = match &r.iterator_types {
+            Attribute::Array(xs) => xs.iter().filter_map(|x| x.case_of("vector.iterator_type")).collect(),
+            _ => return false,
+        };
+        if iters.len() != 3 || iters[0] != "parallel" || iters[1] != "parallel" || iters[2] != "reduction" {
+            return false;
+        }
+        if scalable(&r.result) {
+            return false;
+        }
+        let lhs_ty = ty_of(rw, r.lhs);
+        let e = elem(&lhs_ty);
+        if !matches!(e, Type::Integer { .. } | Type::Float(_)) || e != *r.result.element_type() {
+            return false;
+        }
+        let maps: Vec<AffineMap> = match &r.indexing_maps {
+            Attribute::Array(xs) => xs.iter().filter_map(|x| AffineMap::try_from(x).ok()).collect(),
+            _ => return false,
+        };
+        if maps.len() != 3 {
+            return false;
+        }
+        // 二维结果的映射是 (a, b) 时为 (a, b) 两个维号
+        let pair = |m: &AffineMap| match (m.dims, m.syms, m.results.as_slice()) {
+            (3, 0, [AffineExpr::Dim(a), AffineExpr::Dim(b)]) => Some((*a, *b)),
+            _ => None,
+        };
+        let (mm, n, k) = (0, 1, 2);
+        let lhs_t = match pair(&maps[0]) {
+            Some(p) if p == (mm, k) => false,
+            Some(p) if p == (k, mm) => true,
+            _ => return false,
+        };
+        let rhs_t = match pair(&maps[1]) {
+            Some(p) if p == (k, n) => false,
+            Some(p) if p == (n, k) => true,
+            _ => return false,
+        };
+        let acc_t = match pair(&maps[2]) {
+            Some(p) if p == (mm, n) => false,
+            Some(p) if p == (n, mm) => true,
+            _ => return false,
+        };
+        let transpose = |rw: &mut Rewriter<'_, 'a>, v: ValueId| {
+            let (d, _) = shape(&ty_of(rw, v)).unwrap_or_default();
+            let result = Type::vector(&[d[1], d[0]], &[], elem(&ty_of(rw, v)));
+            value(rw, &vector::TransposeOp { vector: v, permutation: Attribute::dense_i64(&[1, 0]), result, ..Default::default() }, op)
+        };
+        let lhs = if lhs_t { transpose(rw, r.lhs) } else { r.lhs };
+        let rhs = if rhs_t { transpose(rw, r.rhs) } else { r.rhs };
+        let (Some((ld, _)), Some((rd, _))) = (shape(&ty_of(rw, lhs)), shape(&ty_of(rw, rhs))) else { return false };
+        let (rows, cols, rcols) = (ld[0], ld[1], rd[1]);
+        let lf = value(rw, &vector::ShapeCastOp { source: lhs, result: flat(rows * cols, e.clone()), ..Default::default() }, op);
+        let rf = value(rw, &vector::ShapeCastOp { source: rhs, result: flat(product(&rd), e.clone()), ..Default::default() }, op);
+        let mul = llvm::MatrixMultiplyOp { lhs: lf, rhs: rf, lhs_rows: i32_attr(rows), lhs_columns: i32_attr(cols), rhs_columns: i32_attr(rcols), res: flat(rows * rcols, e.clone()), ..Default::default() };
+        let mul = value(rw, &mul, op);
+        let mut mul = value(rw, &vector::ShapeCastOp { source: mul, result: Type::vector(&[rows, rcols], &[], elem(&ty_of(rw, r.acc))), ..Default::default() }, op);
+        if acc_t {
+            mul = transpose(rw, mul);
+        }
+        let result = r.result.clone();
+        let res = if matches!(e, Type::Integer { .. }) {
+            value(rw, &arith::AddI { lhs: r.acc, rhs: mul, result, ..Default::default() }, op)
+        } else {
+            value(rw, &arith::AddF { lhs: r.acc, rhs: mul, result, ..Default::default() }, op)
+        };
         rw.replace(op, &[res]);
         true
     }
