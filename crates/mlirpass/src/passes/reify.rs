@@ -16,6 +16,7 @@ use mlirformat::dialects::{amdgpu, arith, linalg, memref, tensor, tosa};
 
 use super::affine_apply::{ComposedApply, Ofr};
 use super::memref_view::Reassociation;
+use super::GeneralizeTable;
 use crate::behaviors::{concat_maps, inverse_permutation};
 use crate::{Rewriter, Rule, RuleTable};
 
@@ -98,7 +99,12 @@ impl<'r, 's, 'a> Reifier<'r, 's, 'a> {
         let res = ssa.op(op).results().iter().position(|&r| r == v)?;
         let o = ssa.op(op);
         if let Some(g) = o.get::<linalg::Generic>() {
-            return self.generic(&g, res, d);
+            let maps = linalg::NamedParts::maps_of(&g.indexing_maps)?;
+            return self.structured(&maps, &g.inputs, &g.outputs, res, d);
+        }
+        // 结果与输入同形（上游 `SoftmaxOp::reifyResultShapes` 取输入的维）
+        if let Some(x) = o.get::<linalg::SoftmaxOp>() {
+            return self.size_of(x.input, d);
         }
         if let Some(x) = o.get::<tensor::EmptyOp>() {
             let shape = x.result.dims()?;
@@ -141,10 +147,20 @@ impl<'r, 's, 'a> Reifier<'r, 's, 'a> {
         }
         // 结果第 d 维是输入第 perms[d] 维
         if let Some(x) = o.get::<tosa::TransposeOp>() {
-            let p = usize::try_from(*x.perms.int_values()?.get(d)?).ok()?;
+            let perms: Vec<i64> = match &x.perms {
+                Attribute::DenseArray { values, .. } => values.iter().map(|v| v.parse().ok()).collect::<Option<_>>()?,
+                other => other.int_values()?,
+            };
+            let p = usize::try_from(*perms.get(d)?).ok()?;
             return self.size_of(x.input1, p);
         }
-        // 其它 linalg 结构化 op：结果与 init 同形
+        // 命名结构化 op：按各操作数的 indexing map，同 generic
+        if o.dialect() == "linalg"
+            && let Some((inputs, outputs, maps)) = GeneralizeTable::upstream().operand_maps(ssa, op)
+        {
+            return self.structured(&maps, &inputs, &outputs, res, d);
+        }
+        // 其它 linalg op：结果与 init 同形
         if o.dialect() == "linalg" {
             let operands = o.operands();
             let n = o.results().len();
@@ -162,14 +178,13 @@ impl<'r, 's, 'a> Reifier<'r, 's, 'a> {
         Some(self.fold(&sizes, false))
     }
 
-    /// `linalg.generic` 第 `res` 个结果的第 `d` 维：输出 map 的这个结果式里，各循环换成最先给出它的操作数维；
-    /// 用到输出自己的维时直接取 init 的维（上游 `LinalgOp::reifyResultShapes`）
-    fn generic(&mut self, g: &linalg::Generic, res: usize, d: usize) -> Option<Ofr> {
-        let maps = linalg::NamedParts::maps_of(&g.indexing_maps)?;
-        let operands: Vec<ValueId> = g.inputs.iter().chain(&g.outputs).copied().collect();
-        let n_in = g.inputs.len();
-        let init = *g.outputs.get(res)?;
-        let inverse = inverse_permutation(&concat_maps(&maps))?;
+    /// 结构化 op（`linalg.generic` 或命名 op）第 `res` 个结果的第 `d` 维：输出 map 的这个结果式里，各循环换成最先给出它的
+    /// 操作数维；用到输出自己的维时直接取 init 的维（上游 `LinalgOp::reifyResultShapes`）
+    fn structured(&mut self, maps: &[AffineMap], inputs: &[ValueId], outputs: &[ValueId], res: usize, d: usize) -> Option<Ofr> {
+        let operands: Vec<ValueId> = inputs.iter().chain(outputs).copied().collect();
+        let n_in = inputs.len();
+        let init = *outputs.get(res)?;
+        let inverse = inverse_permutation(&concat_maps(maps))?;
         // 扁平位置 → (操作数, 维)
         let mut flat = Vec::new();
         for (i, m) in maps.iter().enumerate() {

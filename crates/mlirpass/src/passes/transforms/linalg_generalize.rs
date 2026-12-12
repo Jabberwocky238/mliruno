@@ -75,6 +75,13 @@ impl GeneralizeTable {
         self.handler(ssa, op)?.parts(ssa, op)
     }
 
+    /// 命名 op `op` 的（输入, 输出, 各操作数的 indexing map），推结果形状用（`passes/reify.rs`）
+    pub(crate) fn operand_maps(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<(Vec<ValueId>, Vec<ValueId>, Vec<AffineMap>)> {
+        let p = self.parts(ssa, op)?;
+        let maps = maps_of(ssa, &p);
+        Some((p.inputs, p.outputs, maps))
+    }
+
     /// 登记了上游 linalg 全部命名 op 的表
     pub fn upstream() -> Self {
         let mut t = Self::default();
