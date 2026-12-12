@@ -26,6 +26,7 @@ mod scf_parallel;
 mod tensor;
 mod tensor_pad;
 mod tensor_reshape;
+mod tosa;
 mod unit_dims;
 mod vector;
 #[cfg(test)]
@@ -442,6 +443,7 @@ impl RuleTable {
         complex::register(&mut t);
         index::register(&mut t);
         linalg::register(&mut t);
+        tosa::register(&mut t);
         memref::register(&mut t);
         memref_reshape::register(&mut t);
         memref_alloca_scope::register(&mut t);
@@ -459,6 +461,12 @@ impl RuleTable {
     /// 再登记 `bufferization.dealloc` 的规范化规则（MLIR `populateDeallocOpCanonicalizationPatterns`）
     pub(crate) fn dealloc_canonicalization(&mut self) -> &mut Self {
         bufferization::register_dealloc(self);
+        self
+    }
+
+    /// tosa 各 op 的规范化规则（`-tosa-layerwise-constant-fold` 等 tosa pass 自带的那一份）
+    pub(crate) fn tosa_canonicalization(&mut self) -> &mut Self {
+        tosa::register(self);
         self
     }
 

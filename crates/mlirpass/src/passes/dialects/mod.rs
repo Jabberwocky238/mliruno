@@ -2,7 +2,9 @@
 
 mod amdgpu;
 mod llvm;
+mod tosa;
 
+pub use tosa::TosaLayerwiseConstantFold;
 pub use amdgpu::{AmdgpuEmulateAtomics, AmdgpuMaskedloadToLoad, Chipset};
 
 pub use llvm::{DiScopeForLlvmFunc, GlobalValueNumbering, IndVarSimplify, InstCombine, LoopHoist, LoopRotate, LoopUnroll, ScalarReplacementOfAggregates, TailCallElim};

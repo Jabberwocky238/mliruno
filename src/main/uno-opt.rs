@@ -28,7 +28,7 @@ use mliruno::format::{dialect, At, Dialects, Exec, PrintFlags, SsaCfg};
 use mliruno::moremath::{ThreadMulti, ThreadSingle};
 use mliruno::target::{AsmText, ElfObject, Memory, Module, ObjectBuilder, Target};
 use mliruno::pass::{
-    Aarch64RegAlloc, AffineToScf, ArithToLlvm, ArithToRiscv, Canonicalize, CfToLlvm, DiScopeForLlvmFunc, CommonSubexpressionElimination, BufferLoopHoisting, BufferResultsToOutParams, DropEquivalentBufferResults, EliminateEmptyTensors, EmptyTensorToAllocTensor, ExpandRealloc, LowerDeallocations, BufferDeallocationSimplification, ForToWhileLoop, ForallToForLoop, ForallToParallelLoop, ParallelForToNestedFors, StaticMemoryPlanner, MemoryPlannerAlgorithm, ArenaMode, ComplexRange, ComplexToLlvm, ComplexToStandard, TosaToTensor, ConvertToLlvm, TrivialDeadCodeElimination, ExpandStridedMetadata, Inline, FuncToLlvm, IndexToLlvm, LlvmToAarch64, LlvmToRiscv, LlvmToX86, X86RegAlloc, LoopInvariantCodeMotion, IndVarSimplify, LoopHoist, LoopRotate, LoopUnroll, LlvmTypes, Sccp, MathToLibm, MathToLlvm,
+    Aarch64RegAlloc, AffineToScf, ArithToLlvm, ArithToRiscv, Canonicalize, CfToLlvm, DiScopeForLlvmFunc, CommonSubexpressionElimination, BufferLoopHoisting, BufferResultsToOutParams, DropEquivalentBufferResults, EliminateEmptyTensors, EmptyTensorToAllocTensor, ExpandRealloc, LowerDeallocations, BufferDeallocationSimplification, ForToWhileLoop, ForallToForLoop, ForallToParallelLoop, ParallelForToNestedFors, StaticMemoryPlanner, MemoryPlannerAlgorithm, ArenaMode, ComplexRange, ComplexToLlvm, ComplexToStandard, TosaToTensor, TosaLayerwiseConstantFold, ConvertToLlvm, TrivialDeadCodeElimination, ExpandStridedMetadata, Inline, FuncToLlvm, IndexToLlvm, LlvmToAarch64, LlvmToRiscv, LlvmToX86, X86RegAlloc, LoopInvariantCodeMotion, IndVarSimplify, LoopHoist, LoopRotate, LoopUnroll, LlvmTypes, Sccp, MathToLibm, MathToLlvm,
     AmdgpuEmulateAtomics, AmdgpuMaskedloadToLoad, AmdgpuToRocdl, GpuToRocdl, ArithToAmdgpu, Chipset, ResolveShapedTypeResultDims, GlobalValueNumbering, InstCombine, Mem2Reg, Sroa, MemRefToLlvm, ScalarReplacementOfAggregates, Pass, PassCx, PassManager, ReconcileUnrealizedCasts, RequestCWrappers, RegionSimplify, AffineFoldMemRefAliasOps, FoldMemRefAliasOps, MathExpandOps, BufferizeOptions, Heuristic, LayoutMap, MemorySpace, OneShotBufferize, AffineLoopInvariantCodeMotion, AffineExpandIndexOps, AffineVectorize, LinalgFoldIntoElementwise, LinalgFoldUnitExtentDims, LinalgFuseElementwise, LinalgGeneralize, LinalgInlineScalarOperands, LinalgMorph, MorphDirections, RiscvFloatAbi, RiscvRegAlloc, ScfToCf, SymbolDce, TailCallElim, UbToLlvm, Verifier, VectorToLlvm, VectorToLlvmOptions,
 };
 
@@ -95,7 +95,7 @@ struct Cli {
 
 /// 可以单独作为选项给出的 pass：（名字，说明）。名字也是 clap 的参数名，选项写在 `=` 后（`k=v` 以空格分隔），
 /// 如 `--canonicalize="region-simplify=aggressive"`、`--convert-func-to-llvm="index-bitwidth=32"`
-const PASSES: [(&str, &str); 70] = [
+const PASSES: [(&str, &str); 71] = [
     ("canonicalize", "规范化（选项 region-simplify=normal|aggressive、top-down、max-iterations=N、cse-between-iterations）"),
     ("cse", "公共子表达式消除"),
     ("trivial-dce", "删显然死的 op 与走不到的块"),
@@ -131,6 +131,7 @@ const PASSES: [(&str, &str); 70] = [
     ("convert-llvm-to-aarch64", "llvm → aarch64 选指令（选项 darwin=true：按 Apple arm64 调用约定）"),
     ("convert-llvm-to-x86", "llvm → x86-64 选指令（SysV 调用约定）"),
     ("ensure-debug-info-scope-on-llvm-func", "给 llvm.func 补调试信息作用域（#llvm.di_subprogram 融合进位置；选项 emission-kind=None|Full|LineTablesOnly|DebugDirectivesOnly）"),
+    ("tosa-layerwise-constant-fold", "常量输入的 tosa.transpose / reciprocal / reduce_* 算成 tosa.const（选项 aggressive-reduce-constant）"),
     ("tosa-to-tensor", "tosa.reshape / slice / pad / concat → tensor"),
     ("symbol-dce", "删掉没人引用的可丢弃符号"),
     ("drop-equivalent-buffer-results", "去掉与参数等价的缓冲区返回值（选项 modify-public-functions）"),
@@ -530,6 +531,16 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
             Ok(Box::new(if darwin { LlvmToAarch64::darwin() } else { LlvmToAarch64::new() }) as Box<dyn Pass>)
         }
         "convert-llvm-to-x86" => no_opts(&kv).map(|()| Box::new(LlvmToX86::new()) as Box<dyn Pass>),
+        "tosa-layerwise-constant-fold" => {
+            let mut aggressive = false;
+            for &(k, v) in &kv {
+                match k {
+                    "aggressive-reduce-constant" => aggressive = flag(v).ok_or_else(|| format!("{name} 的 {k} 应是 true / false：{v}"))?,
+                    _ => return Err(format!("{name} 不认识选项 {k}")),
+                }
+            }
+            Ok(Box::new(TosaLayerwiseConstantFold::new(aggressive)) as Box<dyn Pass>)
+        }
         "tosa-to-tensor" => no_opts(&kv).map(|()| Box::new(TosaToTensor::new()) as Box<dyn Pass>),
         "symbol-dce" => no_opts(&kv).map(|()| Box::new(SymbolDce::new()) as Box<dyn Pass>),
         "ensure-debug-info-scope-on-llvm-func" => {

@@ -21,6 +21,7 @@ mod memref;
 
 pub(crate) use memref::{cast_foldable_into_consumer, strides_and_offset};
 mod tensor;
+mod tosa;
 #[cfg(test)]
 mod test_arith;
 #[cfg(test)]
@@ -182,6 +183,7 @@ impl FoldTable {
     pub fn upstream() -> Self {
         let mut t = Self::new();
         t.linalg();
+        t.tosa();
         t.add::<dialects::bufferization::ToTensorOp>().add::<dialects::bufferization::ToBufferOp>().add::<dialects::bufferization::CloneOp>();
         t.add::<dialects::ub::PoisonOp>();
         t.materialize_with::<dialects::ub::PoisonOp>("ub");
