@@ -1,6 +1,8 @@
 //! xegpu 方言的 pass（MLIR `mlir/lib/Dialect/XeGPU/Transforms`）
 
 mod array_length;
+mod blocking;
+mod common;
 mod layout;
 mod linearize;
 mod peephole;
@@ -11,6 +13,7 @@ use mlircontext::{Attribute, OpId};
 use mlirformat::SsaCfg;
 use mlirformat::dialects::gpu;
 
+pub use blocking::XeGPUBlocking;
 pub use linearize::XeGPUVectorLinearize;
 pub use peephole::XeGPUPeepholeOptimizer;
 

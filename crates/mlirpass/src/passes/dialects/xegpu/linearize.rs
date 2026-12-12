@@ -9,10 +9,11 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{Attribute, Const, Dim, MemRefType, OpId, ShapedType, Traits, Type, ValueId, VectorType};
+use mlircontext::{Attribute, Const, Dim, MemRefType, OpId, Traits, Type, ValueId};
 use mlirformat::dialects::{affine, arith, memref, scf, ub, vector};
 use mlirformat::{At, Def, Exec, SsaCfg};
 
+use super::common::{fixed_dims, tile_offsets};
 use crate::passes::Canonicalize;
 use crate::passes::conversions::{BroadcastLowering, TransposeUnitDimToShapeCast, UnrollGather};
 use crate::{Behaviors, Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
@@ -70,15 +71,6 @@ impl Pass for XeGPUVectorLinearize {
     }
 }
 
-/// 定长向量的各维；有可伸缩维时为 `None`
-fn fixed_dims(ty: &Type<'_>) -> Option<Vec<i64>> {
-    let s = VectorType::try_from(ty).ok()?.shaped();
-    let dims = s.shape.as_ref()?;
-    if dims.iter().any(|d| matches!(d, Dim::Scalable(_))) {
-        return None;
-    }
-    Some(dims.iter().map(i64::from).collect())
-}
 
 /// 要摊平的向量（秩 ≥ 2、定长；MLIR `isLinearizableVector`）
 fn linearizable(ty: &Type<'_>) -> bool {
@@ -457,21 +449,6 @@ fn native(ty: &Type<'_>) -> Option<(Vec<i64>, Vec<i64>)> {
     (tile != d).then_some((d, tile))
 }
 
-/// 各块的起点（行主序）
-fn tile_offsets(shape: &[i64], tile: &[i64]) -> Vec<Vec<i64>> {
-    let counts: Vec<i64> = shape.iter().zip(tile).map(|(s, t)| s / t).collect();
-    let total: i64 = counts.iter().product();
-    (0..total)
-        .map(|mut k| {
-            let mut off = vec![0; shape.len()];
-            for d in (0..shape.len()).rev() {
-                off[d] = (k % counts[d]) * tile[d];
-                k /= counts[d];
-            }
-            off
-        })
-        .collect()
-}
 
 /// 下标的后几维加上块的起点（MLIR `sliceLoadStoreIndices`）
 fn slice_indices_at(rw: &mut Rewriter<'_, '_>, indices: &[ValueId], offsets: &[i64], before: OpId) -> Vec<ValueId> {

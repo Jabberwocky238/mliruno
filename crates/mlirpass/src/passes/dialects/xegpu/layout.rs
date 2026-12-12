@@ -146,6 +146,22 @@ impl Layout {
         self.effective("lane_data").unwrap_or_default()
     }
 
+    /// 去掉切片维后的 `inst_data`（MLIR `getEffectiveInstDataAsInt`）；没有时为空
+    pub(super) fn inst_data(&self) -> Vec<i64> {
+        self.effective("inst_data").unwrap_or_default()
+    }
+
+    /// 去掉 `inst_data`（MLIR `dropInstData`）；什么都不剩时为 `None`
+    pub(super) fn drop_inst_data(&self) -> Option<Self> {
+        match self {
+            Self::Plain(fields) => {
+                let rest: Vec<(String, String)> = fields.iter().filter(|(k, _)| k != "inst_data").cloned().collect();
+                (!rest.is_empty()).then_some(Self::Plain(rest))
+            }
+            Self::Slice(parent, dims) => Some(Self::Slice(Box::new(parent.drop_inst_data()?), dims.clone())),
+        }
+    }
+
     /// 子组级（MLIR `isForSubgroup`：没有 `sg_layout`）
     pub(super) fn for_subgroup(&self) -> bool {
         self.field("sg_layout").is_none()

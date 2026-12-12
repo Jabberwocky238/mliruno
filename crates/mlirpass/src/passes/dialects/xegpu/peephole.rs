@@ -16,6 +16,7 @@ use mlircontext::{ApFloat, ApInt, Attribute, Const, Dim, MemRefType, OpId, Scala
 use mlirformat::dialects::{arith, gpu, memref, vector, xegpu};
 use mlirformat::{Def, Exec, SsaCfg};
 
+use super::common::{addi, index, mixed, split_mixed, value_of, Ofr};
 use super::array_length::{OptimizeCreateNdDesc, OptimizeLoadNd, UpdateExtractStridedSlice};
 use super::layout::{Layout, TensorDesc};
 use super::{block_io, chip};
@@ -74,40 +75,6 @@ impl Pass for XeGPUPeepholeOptimizer {
         }
         Ok(())
     }
-}
-
-/// 静态值或 SSA 值（MLIR `OpFoldResult`）
-#[derive(Clone, Copy)]
-enum Ofr {
-    C(i64),
-    V(ValueId),
-}
-
-/// 静态数组与动态值合成混写的一组（`DYNAMIC` 处依次取动态值）
-fn mixed(statics: &[i64], dynamic: &[ValueId]) -> Vec<Ofr> {
-    let mut d = dynamic.iter();
-    statics.iter().map(|&s| if s == DYNAMIC { d.next().map_or(Ofr::C(s), |&v| Ofr::V(v)) } else { Ofr::C(s) }).collect()
-}
-
-fn split_mixed(xs: &[Ofr]) -> (Vec<ValueId>, Attribute<'static>) {
-    let dynamic = xs.iter().filter_map(|x| if let Ofr::V(v) = x { Some(*v) } else { None }).collect();
-    let statics: Vec<i64> = xs.iter().map(|x| if let Ofr::C(k) = x { *k } else { DYNAMIC }).collect();
-    (dynamic, Attribute::dense_i64(&statics))
-}
-
-fn index(rw: &mut Rewriter<'_, '_>, k: i64, before: OpId) -> ValueId {
-    rw.create_value(&arith::Constant { value: Attribute::integer(i128::from(k), Type::Index), result: Type::Index, ..Default::default() }, before)
-}
-
-fn value_of(rw: &mut Rewriter<'_, '_>, x: Ofr, before: OpId) -> ValueId {
-    match x {
-        Ofr::C(k) => index(rw, k, before),
-        Ofr::V(v) => v,
-    }
-}
-
-fn addi(rw: &mut Rewriter<'_, '_>, lhs: ValueId, rhs: ValueId, before: OpId) -> ValueId {
-    rw.create_value(&arith::AddI { lhs, rhs, result: Type::Index, ..Default::default() }, before)
 }
 
 /// 除以常数：2 的幂用逻辑右移
