@@ -1,220 +1,232 @@
 //! op 注册表：方言（[`Dialect`]）注册 op，汇总成解析 / 打印用的 [`Dialects`]。
 //!
-//! 查找都不走字符串比较链：
-//! - 每个 op 在 [`Dialects`] 中有稠密编号；建 op 时写进 `Operation::kind`，打印 / 读写时按下标直接取实现。
-//! - 完整 op 名 → 编号：哈希表。
+//! 注册表是函数指针表（moremath 的 [`FnSet`] / [`FnSetOf`] / [`FnTable`]），不用 `dyn`：每个 op 一条 [`OpRecord`]，
+//! `Op` 的常量直接存成字段，按类型执行的代码是函数指针组 [`IrFns`]（汇编 / 机器码可选的 [`AsmFns`] / [`McFns`]），
+//! 都在编译期为类型算好（[`OpRecord::of`] 是 `const fn`）。
+//!
+//! 查找不分配、不拼字符串：
+//! - 键是 `(方言, op 名)`，完整名字在第一个 `.` 处切开再查；op 的编号（kind）就是表里的位置编号，建 op 时写进
+//!   `Operation::kind`，打印 / 读写时按下标直接取。
 //! - 汇编：每个方言一张"助记符 → 候选 op"哈希表。
 //! - 机器码：每个方言一张按固定位分桶的判定表，一个字只比较桶内的几项。
 
 use alloc::boxed::Box;
-use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 use std::collections::HashMap;
 
-use mlircontext::{Context, Op, Operation, OperationState, Slot};
+use mlircontext::{Context, Op, OpId, Operation, OperationState, Slot};
+use moremath::{FnSet, FnSetOf, FnTable};
 use smallvec::SmallVec;
 
-use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Fixups, McOut, Cursor, IRParse, IRPrint, MCParse, MCPrint, McCursor, ParseError, PrintError, Printer, SsaCfg};
+use crate::{AsmCursor, AsmParse, AsmPrint, AsmPrinter, Cursor, Fixups, IRParse, IRPrint, IRVerify, MCParse, MCPrint, McCursor, McOut, ParseError, PrintError, Printer, SsaCfg};
 
-/// op 结构体放进方言 op 表的那一面（IR 文字模式）：表里存的就是 op 结构体本身（`Box::new(T::default())`），
-/// 本 trait 对所有 `Op + IRParse + IRPrint` 的结构体自动实现，不用手写。
-///
-/// `Op` 是静态的一面（常量、构造、写回），带关联常量与构造函数，做不成 `dyn`；`OpUNO` 是同一结构体可 `dyn` 的一面。
-/// 解析经结构体的 [`IRParse`]，再经 [`Op::state`] 写回成通用的 [`Operation`]；打印先 `TryFrom<&Operation>` 再 [`IRPrint`]。
-pub trait OpUNO: Send + Sync {
-    /// op 名，不含方言前缀
-    fn name(&self) -> &str;
+/// 能注册进方言的 op（IR 文字模式）：`Op + IRParse + IRPrint + IRVerify` 的组合，自动实现，没有方法。
+/// 注册表里存的是它的 [`OpRecord`]。
+pub trait OpUNO<'a>: Op<'a> + IRParse<'a> + IRPrint + IRVerify {}
 
-    /// 所属方言命名空间
-    fn dialect(&self) -> &str;
+impl<'a, T: Op<'a> + IRParse<'a> + IRPrint + IRVerify> OpUNO<'a> for T {}
 
-    /// region 是否与外部隔离
-    fn isolated(&self) -> bool;
-
-    /// region 内 op 的默认方言
-    fn default_dialect(&self) -> &str;
-
-    /// op 的 trait 名（`Op::TRAITS`）
-    fn traits(&self) -> &'static [&'static str];
-
-    /// 槽位表（`Op::SLOTS`）
-    fn slots(&self) -> &'static [Slot];
-
-    /// 字节码里的指令编号（`Op::OPCODE`）
-    fn opcode(&self) -> Option<u32>;
-
-    /// 原始 `op` 能否转成此 op 结构体
-    fn accepts(&self, op: &Operation<'_>) -> bool;
-
+/// IR 文字读写的函数指针组（为每个 [`OpUNO`] 类型编译期填好）
+#[derive(Clone, Copy)]
+pub struct IrFns {
     /// 经结构体的 [`IRParse`] 读 custom 形式，写回成建 op 所需的状态
-    fn parse<'a>(&self, ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<OperationState<'a>, ParseError>;
-
-    /// 经结构体的 [`IRPrint`] 打印 custom 形式；`op` 不是此结构体时为 `None`
-    fn print(&self, op: &Operation<'_>, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> Option<String>;
-
+    pub parse: for<'a> fn(&Context, &mut SsaCfg<'a>, &mut Cursor<'_, 'a>) -> Result<OperationState<'a>, ParseError>,
+    /// 经结构体的 [`IRPrint`] 打印 custom 形式；`op` 不是此结构体、或不能写成 custom 形式时为 `None`
+    pub print: fn(&Operation<'_>, &Context, &SsaCfg<'_>, &Printer<'_>) -> Option<String>,
     /// 结构体给出的结果名字
-    fn result_names(&self, op: &Operation<'_>, ssa: &SsaCfg<'_>) -> Vec<Option<String>>;
-
+    pub result_names: fn(&Operation<'_>, &SsaCfg<'_>) -> Vec<Option<String>>,
     /// 结构体给出的第 `region` 个 region 入口块参数的名字
-    fn arg_names(&self, op: &Operation<'_>, ssa: &SsaCfg<'_>, region: usize) -> Vec<Option<String>>;
-
+    pub arg_names: fn(&Operation<'_>, &SsaCfg<'_>, usize) -> Vec<Option<String>>,
     /// 把（临时拼出的）`op` 经结构体读一遍再写回：补齐缺省属性、整理分组；转不成结构体时为 `None`
-    fn restate<'a>(&self, op: &Operation<'_>) -> Option<OperationState<'a>>;
-
-    /// 结构体缺省值（`Default`）的状态：读入时补隐式终结符用（region 个数等）
-    fn default_state<'a>(&self) -> OperationState<'a>;
+    /// （能否转成结构体即 `restate(..).is_some()`）
+    pub restate: for<'a> fn(&Operation<'a>) -> Option<OperationState<'a>>,
+    /// 结构体缺省值（`Default`）的状态：读入时补隐式终结符用（region 个数等），按需构造
+    pub default_state: fn() -> OperationState<'static>,
+    /// op 自己的约束（[`IRVerify`]）；转不成结构体时报属性或类型不合法
+    pub verify: fn(&Context, &SsaCfg<'_>, OpId) -> Result<(), String>,
 }
 
-/// op 结构体的汇编读写一面（实现了 [`AsmParse`] / [`AsmPrint`] 的 op 结构体自动实现），表里存的同样是结构体本身
-pub trait AsmUNO: Send + Sync {
+impl FnSet for IrFns {}
+
+fn ir_parse<'a, T: for<'b> OpUNO<'b>>(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<OperationState<'a>, ParseError> {
+    let t = <T as IRParse<'a>>::ir_parse(ctx, ssa, p)?;
+    Ok(<T as Op<'a>>::state(&t))
+}
+
+fn ir_print<T: for<'b> OpUNO<'b>>(op: &Operation<'_>, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> Option<String> {
+    T::try_from(op).ok().filter(|t| t.custom(ssa)).map(|t| t.ir_print(ctx, ssa, p))
+}
+
+fn ir_result_names<T: for<'b> OpUNO<'b>>(op: &Operation<'_>, ssa: &SsaCfg<'_>) -> Vec<Option<String>> {
+    // 不起自己的名字的 op（绝大多数）不必为此转成结构体；debug 构建下照样转一次，核对常量没有漏设
+    if !<T as Op<'_>>::CUSTOM_RESULT_NAMES {
+        debug_assert!(
+            T::try_from(op).map(|t| t.result_names(ssa)).unwrap_or_default().iter().all(Option::is_none),
+            "{}.{} 覆盖了 result_names，但 Op::CUSTOM_RESULT_NAMES 为 false",
+            <T as Op<'_>>::DIALECT,
+            <T as Op<'_>>::NAME
+        );
+        return Vec::new();
+    }
+    T::try_from(op).map(|t| t.result_names(ssa)).unwrap_or_default()
+}
+
+fn ir_arg_names<T: for<'b> OpUNO<'b>>(op: &Operation<'_>, ssa: &SsaCfg<'_>, region: usize) -> Vec<Option<String>> {
+    T::try_from(op).map(|t| t.arg_names(ssa, region)).unwrap_or_default()
+}
+
+fn ir_restate<'a, T: for<'b> OpUNO<'b>>(op: &Operation<'a>) -> Option<OperationState<'a>> {
+    T::try_from(op).ok().map(|t| <T as Op<'a>>::state(&t))
+}
+
+fn ir_default_state<T: for<'b> OpUNO<'b>>() -> OperationState<'static> {
+    <T as Op<'static>>::state(&T::default())
+}
+
+fn ir_verify<T: for<'b> OpUNO<'b>>(ctx: &Context, ssa: &SsaCfg<'_>, op: OpId) -> Result<(), String> {
+    let o = ssa.op(op);
+    let t = T::try_from(o.data()).map_err(|_| alloc::format!("`{}` 的属性或类型不合法", o.name()))?;
+    t.ir_verify(ctx, ssa, op)
+}
+
+impl<T: for<'b> OpUNO<'b>> FnSetOf<T> for IrFns {
+    const OF: Self = Self {
+        parse: ir_parse::<T>,
+        print: ir_print::<T>,
+        result_names: ir_result_names::<T>,
+        arg_names: ir_arg_names::<T>,
+        restate: ir_restate::<T>,
+        default_state: ir_default_state::<T>,
+        verify: ir_verify::<T>,
+    };
+}
+
+/// 汇编读写的函数指针组（实现了 [`AsmParse`] / [`AsmPrint`] 的 op）
+#[derive(Clone, Copy)]
+pub struct AsmFns {
     /// 本 op 可能的助记符（含别名）
-    fn mnemonics(&self) -> &'static [&'static str];
-
+    pub mnemonics: &'static [&'static str],
     /// 读一条指令，写回成建 op 所需的状态
-    fn parse<'a>(&self, ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<OperationState<'a>, ParseError>;
-
+    pub parse: for<'a> fn(&Context, &mut SsaCfg<'a>, &mut AsmCursor<'_>) -> Result<OperationState<'a>, ParseError>,
     /// 打印一条指令
-    fn print(&self, op: &Operation<'_>, ctx: &Context, ssa: &SsaCfg<'_>, p: &AsmPrinter) -> Result<String, PrintError>;
+    pub print: fn(&Operation<'_>, &Context, &SsaCfg<'_>, &AsmPrinter) -> Result<String, PrintError>,
 }
 
-/// op 结构体的机器码读写一面（实现了 [`MCParse`] / [`MCPrint`] 的 op 结构体自动实现），表里存的同样是结构体本身
-pub trait McUNO: Send + Sync {
-    /// 匹配模式：`(掩码, 固定位)`，对开头至多 8 字节按小端读成的 `u64`
-    fn patterns(&self) -> &'static [(u64, u64)];
-
-    /// 读一条指令，写回成建 op 所需的状态
-    fn parse<'a>(&self, ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<OperationState<'a>, ParseError>;
-
-    /// 一条指令的字节写进 `out`
-    fn print(&self, op: &Operation<'_>, ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError>;
-}
-
-impl<T> OpUNO for T
-where
-    T: for<'a> Op<'a> + for<'a> IRParse<'a> + IRPrint + Send + Sync,
-{
-    fn name(&self) -> &str {
-        <T as Op<'_>>::NAME
-    }
-
-    fn dialect(&self) -> &str {
-        <T as Op<'_>>::DIALECT
-    }
-
-    fn isolated(&self) -> bool {
-        <T as Op<'_>>::ISOLATED_FROM_ABOVE
-    }
-
-    fn default_dialect(&self) -> &str {
-        <T as Op<'_>>::DEFAULT_DIALECT
-    }
-
-    fn traits(&self) -> &'static [&'static str] {
-        <T as Op<'_>>::TRAITS
-    }
-
-    fn slots(&self) -> &'static [Slot] {
-        <T as Op<'_>>::SLOTS
-    }
-
-    fn opcode(&self) -> Option<u32> {
-        <T as Op<'_>>::OPCODE
-    }
-
-    fn accepts(&self, op: &Operation<'_>) -> bool {
-        T::try_from(op).is_ok()
-    }
-
-    fn parse<'a>(&self, ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<OperationState<'a>, ParseError> {
-        let t = <T as IRParse<'a>>::ir_parse(ctx, ssa, p)?;
-        Ok(<T as Op<'a>>::state(&t))
-    }
-
-    fn print(&self, op: &Operation<'_>, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> Option<String> {
-        T::try_from(op).ok().filter(|t| t.custom(ssa)).map(|t| t.ir_print(ctx, ssa, p))
-    }
-
-    fn result_names(&self, op: &Operation<'_>, ssa: &SsaCfg<'_>) -> Vec<Option<String>> {
-        // 不起自己的名字的 op（绝大多数）不必为此转成结构体；debug 构建下照样转一次，核对常量没有漏设
-        if !<T as Op<'_>>::CUSTOM_RESULT_NAMES {
-            debug_assert!(
-                T::try_from(op).map(|t| t.result_names(ssa)).unwrap_or_default().iter().all(Option::is_none),
-                "{}.{} 覆盖了 result_names，但 Op::CUSTOM_RESULT_NAMES 为 false",
-                <T as Op<'_>>::DIALECT,
-                <T as Op<'_>>::NAME
-            );
-            return Vec::new();
-        }
-        T::try_from(op).map(|t| t.result_names(ssa)).unwrap_or_default()
-    }
-
-    fn arg_names(&self, op: &Operation<'_>, ssa: &SsaCfg<'_>, region: usize) -> Vec<Option<String>> {
-        T::try_from(op).map(|t| t.arg_names(ssa, region)).unwrap_or_default()
-    }
-
-    fn restate<'a>(&self, op: &Operation<'_>) -> Option<OperationState<'a>> {
-        T::try_from(op).ok().map(|t| <T as Op<'a>>::state(&t))
-    }
-
-    fn default_state<'a>(&self) -> OperationState<'a> {
-        <T as Op<'a>>::state(&T::default())
-    }
-}
+impl FnSet for AsmFns {}
 
 /// `op` 转不成结构体：IR 不合法
 fn invalid(op: &Operation<'_>) -> PrintError {
     PrintError::new(alloc::format!("`{}` 的属性或类型不合法", &**op.name()))
 }
 
-impl<T> AsmUNO for T
-where
-    T: for<'a> Op<'a> + for<'a> AsmParse<'a> + AsmPrint + Send + Sync,
-{
-    fn mnemonics(&self) -> &'static [&'static str] {
-        <T as AsmParse<'_>>::MNEMONICS
+fn asm_parse<'a, T: for<'b> Op<'b> + for<'b> AsmParse<'b>>(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<OperationState<'a>, ParseError> {
+    let t = <T as AsmParse<'a>>::asm_parse(ctx, ssa, p)?;
+    Ok(<T as Op<'a>>::state(&t))
+}
+
+fn asm_print<T: for<'b> Op<'b> + AsmPrint>(op: &Operation<'_>, ctx: &Context, ssa: &SsaCfg<'_>, p: &AsmPrinter) -> Result<String, PrintError> {
+    T::try_from(op).map_err(|_| invalid(op))?.asm_print(ctx, ssa, p)
+}
+
+impl<T: for<'b> Op<'b> + for<'b> AsmParse<'b> + AsmPrint> FnSetOf<T> for AsmFns {
+    const OF: Self = Self { mnemonics: <T as AsmParse<'static>>::MNEMONICS, parse: asm_parse::<T>, print: asm_print::<T> };
+}
+
+/// 机器码读写的函数指针组（实现了 [`MCParse`] / [`MCPrint`] 的 op）
+#[derive(Clone, Copy)]
+pub struct McFns {
+    /// 匹配模式：`(掩码, 固定位)`，对开头至多 8 字节按小端读成的 `u64`
+    pub patterns: &'static [(u64, u64)],
+    /// 读一条指令，写回成建 op 所需的状态
+    pub parse: for<'a> fn(&Context, &mut SsaCfg<'a>, &mut McCursor<'_>) -> Result<OperationState<'a>, ParseError>,
+    /// 一条指令的字节写进 `out`
+    pub print: fn(&Operation<'_>, &Context, &SsaCfg<'_>, &mut McOut) -> Result<(), PrintError>,
+}
+
+impl FnSet for McFns {}
+
+fn mc_parse<'a, T: for<'b> Op<'b> + for<'b> MCParse<'b>>(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<OperationState<'a>, ParseError> {
+    let t = <T as MCParse<'a>>::mc_parse(ctx, ssa, p)?;
+    Ok(<T as Op<'a>>::state(&t))
+}
+
+fn mc_print<T: for<'b> Op<'b> + MCPrint>(op: &Operation<'_>, ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
+    T::try_from(op).map_err(|_| invalid(op))?.mc_print(ctx, ssa, out)
+}
+
+impl<T: for<'b> Op<'b> + for<'b> MCParse<'b> + MCPrint> FnSetOf<T> for McFns {
+    const OF: Self = Self { patterns: <T as MCParse<'static>>::MATCH, parse: mc_parse::<T>, print: mc_print::<T> };
+}
+
+/// 注册表里的一个 op：`Op` 的常量，IR 读写的函数指针（必有），汇编 / 机器码的（可选）。只放 `&'static` 数据与函数指针
+#[derive(Clone, Copy)]
+pub struct OpRecord {
+    /// 所属方言命名空间（`Op::DIALECT`）
+    pub dialect: &'static str,
+    /// op 名，不含方言前缀（`Op::NAME`）
+    pub name: &'static str,
+    /// region 是否与外部隔离（`Op::ISOLATED_FROM_ABOVE`）
+    pub isolated: bool,
+    /// region 内 op 的默认方言（`Op::DEFAULT_DIALECT`）
+    pub default_dialect: &'static str,
+    /// op 的 trait 名（`Op::TRAITS`）
+    pub traits: &'static [&'static str],
+    /// 槽位表（`Op::SLOTS`）
+    pub slots: &'static [Slot],
+    /// 字节码里的指令编号（`Op::OPCODE`）
+    pub opcode: Option<u32>,
+    pub ir: IrFns,
+}
+
+impl OpRecord {
+    /// 类型 `T` 的记录（编译期算好；注册时取 `const { &OpRecord::of::<T>() }`，在只读数据里，同一类型同一地址）
+    pub const fn of<T: for<'b> OpUNO<'b>>() -> Self {
+        Self {
+            dialect: <T as Op<'static>>::DIALECT,
+            name: <T as Op<'static>>::NAME,
+            isolated: <T as Op<'static>>::ISOLATED_FROM_ABOVE,
+            default_dialect: <T as Op<'static>>::DEFAULT_DIALECT,
+            traits: <T as Op<'static>>::TRAITS,
+            slots: <T as Op<'static>>::SLOTS,
+            opcode: <T as Op<'static>>::OPCODE,
+            ir: <IrFns as FnSetOf<T>>::OF,
+        }
     }
 
-    fn parse<'a>(&self, ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut AsmCursor<'_>) -> Result<OperationState<'a>, ParseError> {
-        let t = <T as AsmParse<'a>>::asm_parse(ctx, ssa, p)?;
-        Ok(<T as Op<'a>>::state(&t))
+    /// 完整 op 名 `dialect.op`（建 op 时写进 `Operation` 的名字；注册与查找不用它）
+    pub fn full_name(&self) -> String {
+        let mut s = String::with_capacity(self.dialect.len() + 1 + self.name.len());
+        s.push_str(self.dialect);
+        s.push('.');
+        s.push_str(self.name);
+        s
     }
 
-    fn print(&self, op: &Operation<'_>, ctx: &Context, ssa: &SsaCfg<'_>, p: &AsmPrinter) -> Result<String, PrintError> {
-        T::try_from(op).map_err(|_| invalid(op))?.asm_print(ctx, ssa, p)
+    /// 原始 `op` 能否转成此 op 结构体
+    pub fn accepts(&self, op: &Operation<'_>) -> bool {
+        (self.ir.restate)(op).is_some()
     }
 }
 
-impl<T> McUNO for T
-where
-    T: for<'a> Op<'a> + for<'a> MCParse<'a> + MCPrint + Send + Sync,
-{
-    fn patterns(&self) -> &'static [(u64, u64)] {
-        <T as MCParse<'_>>::MATCH
-    }
-
-    fn parse<'a>(&self, ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut McCursor<'_>) -> Result<OperationState<'a>, ParseError> {
-        let t = <T as MCParse<'a>>::mc_parse(ctx, ssa, p)?;
-        Ok(<T as Op<'a>>::state(&t))
-    }
-
-    fn print(&self, op: &Operation<'_>, ctx: &Context, ssa: &SsaCfg<'_>, out: &mut McOut) -> Result<(), PrintError> {
-        T::try_from(op).map_err(|_| invalid(op))?.mc_print(ctx, ssa, out)
+impl core::fmt::Debug for OpRecord {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "{}.{}", self.dialect, self.name)
     }
 }
 
-/// 一个已注册的 op：IR 读写必有，汇编 / 机器码读写可选
-struct OpEntry {
-    ir: Box<dyn OpUNO>,
-    asm: Option<Box<dyn AsmUNO>>,
-    mc: Option<Box<dyn McUNO>>,
+/// 表里的一项：op 的记录，可选的汇编 / 机器码读写（都是编译期生成的 `&'static` 数据）
+#[derive(Clone, Copy)]
+struct Entry {
+    ir: &'static OpRecord,
+    asm: Option<&'static AsmFns>,
+    mc: Option<&'static McFns>,
 }
 
 /// 方言已注册的 op：按 op 名（不含方言前缀）索引，保持注册次序。
 #[derive(Default)]
 pub struct OpTable {
-    index: BTreeMap<&'static str, usize>,
-    entries: Vec<OpEntry>,
+    table: FnTable<&'static str, Entry>,
 }
 
 impl OpTable {
@@ -223,27 +235,29 @@ impl OpTable {
     }
 
     /// op 名（不含前缀）对应的已注册 op。
-    pub fn get(&self, name: &str) -> Option<&dyn OpUNO> {
-        self.index.get(name).map(|&i| &*self.entries[i].ir)
+    pub fn get(&self, name: &str) -> Option<&'static OpRecord> {
+        self.table.get(name).map(|e| e.ir)
     }
 
     pub fn len(&self) -> usize {
-        self.index.len()
+        self.table.len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.index.is_empty()
+        self.table.is_empty()
     }
 
-    fn entry_mut(&mut self, name: &str) -> &mut OpEntry {
-        let i = *self.index.get(name).unwrap_or_else(|| panic!("op `{name}` 须先 register_op 再登记汇编 / 机器码"));
-        &mut self.entries[i]
+    /// 改已注册的 `name` 的记录（位置不变）
+    fn update(&mut self, name: &'static str, f: impl FnOnce(&mut Entry)) {
+        let mut r = *self.table.get(name).unwrap_or_else(|| panic!("op `{name}` 须先 register_op 再登记汇编 / 机器码"));
+        f(&mut r);
+        self.table.insert(name, r);
     }
 }
 
 impl core::fmt::Debug for OpTable {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_set().entries(self.index.keys()).finish()
+        f.debug_set().entries(self.table.iter().map(|(_, k, _)| k)).finish()
     }
 }
 
@@ -294,19 +308,11 @@ pub trait Dialect {
     /// `T::DIALECT` 不是本方言时。
     fn register_op<T>(&mut self)
     where
-        T: for<'a> Op<'a> + for<'a> IRParse<'a> + IRPrint + Send + Sync + 'static,
+        T: for<'a> OpUNO<'a>,
     {
-        let (name, dialect) = (<T as Op<'_>>::NAME, <T as Op<'_>>::DIALECT);
-        assert_eq!(dialect, Self::NAMESPACE, "op {dialect}.{name} 不属于方言 {}", Self::NAMESPACE);
-        let entry = OpEntry { ir: Box::new(T::default()), asm: None, mc: None };
-        let table = self.ops_mut();
-        match table.index.get(name) {
-            Some(&i) => table.entries[i] = entry,
-            None => {
-                table.index.insert(name, table.entries.len());
-                table.entries.push(entry);
-            }
-        }
+        let r: &'static OpRecord = const { &OpRecord::of::<T>() };
+        assert_eq!(r.dialect, Self::NAMESPACE, "op {}.{} 不属于方言 {}", r.dialect, r.name, Self::NAMESPACE);
+        self.ops_mut().table.insert(r.name, Entry { ir: r, asm: None, mc: None });
     }
 
     /// 给已注册的 op `T` 加上汇编读写。
@@ -316,9 +322,9 @@ pub trait Dialect {
     /// `T` 尚未 [`register_op`](Self::register_op) 时。
     fn register_asm<T>(&mut self)
     where
-        T: for<'a> Op<'a> + for<'a> AsmParse<'a> + AsmPrint + Send + Sync + 'static,
+        T: for<'a> Op<'a> + for<'a> AsmParse<'a> + AsmPrint,
     {
-        self.ops_mut().entry_mut(<T as Op<'_>>::NAME).asm = Some(Box::new(T::default()));
+        self.ops_mut().update(<T as Op<'_>>::NAME, |e| e.asm = Some(const { &<AsmFns as FnSetOf<T>>::OF }));
     }
 
     /// 给已注册的 op `T` 加上机器码读写。
@@ -328,9 +334,9 @@ pub trait Dialect {
     /// `T` 尚未 [`register_op`](Self::register_op) 时。
     fn register_mc<T>(&mut self)
     where
-        T: for<'a> Op<'a> + for<'a> MCParse<'a> + MCPrint + Send + Sync + 'static,
+        T: for<'a> Op<'a> + for<'a> MCParse<'a> + MCPrint,
     {
-        self.ops_mut().entry_mut(<T as Op<'_>>::NAME).mc = Some(Box::new(T::default()));
+        self.ops_mut().update(<T as Op<'_>>::NAME, |e| e.mc = Some(const { &<McFns as FnSetOf<T>>::OF }));
     }
 
     /// 完整 op 名是否带本方言前缀；带则返回去掉前缀后的 op 名。
@@ -339,15 +345,9 @@ pub trait Dialect {
     }
 
     /// 按完整 op 名查找已注册的 op。
-    fn lookup(&self, name: &str) -> Option<&dyn OpUNO> {
+    fn lookup(&self, name: &str) -> Option<&'static OpRecord> {
         self.ops().get(Self::strip_prefix(name)?)
     }
-}
-
-/// [`Dialects`] 中的一个 op：完整名字 + 各项实现
-struct Kind {
-    name: String,
-    entry: OpEntry,
 }
 
 /// 机器码判定表（判定树）：每个结点取其中各模式共有、且并非处处相同的若干固定位作桶号，
@@ -490,17 +490,22 @@ impl core::fmt::Debug for dyn Fixups {
 /// 解析与打印时可用的全部方言。
 #[derive(Default)]
 pub struct Dialects {
-    kinds: Vec<Kind>,
+    /// `(方言, op 名)` → 记录；位置编号即 op 的编号（kind）
+    ops: FnTable<(&'static str, &'static str), Entry>,
     /// 各方言给出的别名规则（属性文字的开头，基础名）
     aliases: Vec<(&'static str, &'static str)>,
-    by_name: HashMap<String, u32>,
     machines: HashMap<&'static str, Machine>,
 }
 
 impl core::fmt::Debug for Dialects {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_list().entries(self.kinds.iter().map(|k| &k.name)).finish()
+        f.debug_list().entries(self.ops.iter().map(|(_, _, e)| e.ir)).finish()
     }
+}
+
+/// 完整 op 名在第一个 `.` 处切开（方言名不含点）
+fn split(name: &str) -> Option<(&str, &str)> {
+    name.split_once('.')
 }
 
 impl Dialects {
@@ -520,19 +525,16 @@ impl Dialects {
         }
         machine.mode = d.mode();
         machine.prefixes = d.mc_prefixes();
-        for entry in table.entries {
-            let name = alloc::format!("{}.{}", D::NAMESPACE, entry.ir.name());
-            let kind = self.kinds.len() as u32;
-            if let Some(asm) = &entry.asm {
-                for &m in asm.mnemonics() {
+        for (_, _, &e) in table.table.iter() {
+            let kind = self.ops.insert((e.ir.dialect, e.ir.name), e) as u32;
+            if let Some(asm) = e.asm {
+                for &m in asm.mnemonics {
                     machine.mnemonics.entry(m).or_default().push(kind);
                 }
             }
-            if let Some(mc) = &entry.mc {
-                patterns.extend(mc.patterns().iter().map(|&(mask, bits)| (mask, bits, kind)));
+            if let Some(mc) = e.mc {
+                patterns.extend(mc.patterns.iter().map(|&(mask, bits)| (mask, bits, kind)));
             }
-            self.by_name.insert(name.clone(), kind);
-            self.kinds.push(Kind { name, entry });
         }
         if !patterns.is_empty() {
             // 同一方言多次加入时连同旧的模式一起重建
@@ -541,7 +543,6 @@ impl Dialects {
         }
     }
 
-    /// 完整 op 名（`dialect.op`）的编号
     /// 各方言给出的别名规则（打印时照此取别名）
     pub fn aliases(&self) -> &[(&'static str, &'static str)] {
         &self.aliases
@@ -549,56 +550,67 @@ impl Dialects {
 
     /// 把已登记的每个 op 的 trait 记进 `ctx` 的位图表（按 op 编号）：之后 `ctx.has_trait(op, Traits::X)` 可查
     pub fn declare_traits(&self, ctx: &mut Context) {
-        for (k, kind) in self.kinds.iter().enumerate() {
-            ctx.declare_op(k as u32, kind.entry.ir.traits());
+        for (k, _, e) in self.ops.iter() {
+            ctx.declare_op(k as u32, e.ir.traits);
         }
     }
 
+    /// 完整 op 名（`dialect.op`）的编号
     pub fn kind_of(&self, name: &str) -> Option<u32> {
-        self.by_name.get(name).copied()
+        let (d, n) = split(name)?;
+        // 键的 `'static` 借用缩短成查询名字的生命周期（协变），查找时不分配
+        let ops: &FnTable<(&str, &str), Entry> = &self.ops;
+        ops.position(&(d, n)).map(|k| k as u32)
     }
 
-    /// 编号 `kind` 的完整 op 名
-    pub fn name_of(&self, kind: u32) -> &str {
-        &self.kinds[kind as usize].name
-    }
-
-    /// 注册过的全部 op（按编号）：完整 op 名与它的表项（槽位表、字节码编号等经它取）
-    pub fn ops(&self) -> impl Iterator<Item = (&str, &dyn OpUNO)> + '_ {
-        self.kinds.iter().map(|k| (&*k.name, &*k.entry.ir))
+    /// 注册过的全部 op（按编号）
+    pub fn ops(&self) -> impl Iterator<Item = &'static OpRecord> + '_ {
+        self.ops.iter().map(|(_, _, e)| e.ir)
     }
 
     /// 编号 `kind` 的 op（解析时已知编号，免得再按名字查一遍）
-    pub(crate) fn op(&self, kind: u32) -> Option<&dyn OpUNO> {
-        self.kinds.get(kind as usize).map(|k| &*k.entry.ir)
+    pub fn op(&self, kind: u32) -> Option<&'static OpRecord> {
+        self.ops.at(kind as usize).map(|e| e.ir)
     }
 
     /// 按完整 op 名查找
-    pub fn lookup(&self, name: &str) -> Option<&dyn OpUNO> {
-        self.kind_of(name).map(|k| &*self.kinds[k as usize].entry.ir)
+    pub fn lookup(&self, name: &str) -> Option<&'static OpRecord> {
+        self.op(self.kind_of(name)?)
     }
 
     /// `op` 的编号：优先用它记下的编号（名字核对一致才用），否则按名字查
     pub fn kind_of_op(&self, op: &Operation<'_>) -> Option<u32> {
+        let name: &str = op.name();
         match op.kind() {
-            Some(k) if self.kinds.get(k as usize).is_some_and(|e| e.name == **op.name()) => Some(k),
-            _ => self.kind_of(op.name()),
+            Some(k) if self.op(k).is_some_and(|r| split(name) == Some((r.dialect, r.name))) => Some(k),
+            _ => self.kind_of(name),
         }
     }
 
-    /// `op` 的 IR 读写实现
-    pub fn entry(&self, op: &Operation<'_>) -> Option<&dyn OpUNO> {
-        self.kind_of_op(op).map(|k| &*self.kinds[k as usize].entry.ir)
+    /// `op` 的记录
+    pub fn entry(&self, op: &Operation<'_>) -> Option<&'static OpRecord> {
+        self.op(self.kind_of_op(op)?)
     }
 
-    /// 编号 `kind` 的汇编读写实现
-    pub fn asm(&self, kind: u32) -> Option<&dyn AsmUNO> {
-        self.kinds.get(kind as usize)?.entry.asm.as_deref()
+    /// 校验 `root` 及其内部各 op 自己的约束（[`IRVerify`]，经记录按名字调到），报第一个不满足的 op 与消息；
+    /// 跨 op 的全局约束（支配、符号引用）不在这里
+    pub fn verify(&self, ctx: &Context, ssa: &SsaCfg<'_>, root: OpId) -> Result<(), (OpId, String)> {
+        for op in ssa.op(root).preorder() {
+            if let Some(r) = self.entry(ssa.op(op).data()) {
+                (r.ir.verify)(ctx, ssa, op).map_err(|m| (op, m))?;
+            }
+        }
+        Ok(())
     }
 
-    /// 编号 `kind` 的机器码读写实现
-    pub fn mc(&self, kind: u32) -> Option<&dyn McUNO> {
-        self.kinds.get(kind as usize)?.entry.mc.as_deref()
+    /// 编号 `kind` 的汇编读写
+    pub fn asm(&self, kind: u32) -> Option<&'static AsmFns> {
+        self.ops.at(kind as usize)?.asm
+    }
+
+    /// 编号 `kind` 的机器码读写
+    pub fn mc(&self, kind: u32) -> Option<&'static McFns> {
+        self.ops.at(kind as usize)?.mc
     }
 
     /// 方言 `ns` 的 fixup 回填
@@ -608,7 +620,7 @@ impl Dialects {
 
     /// 完整名为 `name` 的 op 已注册（扩展是否启用就看它的 op 有没有注册）
     pub fn has_op(&self, name: &str) -> bool {
-        self.by_name.contains_key(name)
+        self.kind_of(name).is_some()
     }
 
     /// 方言 `ns` 的机器模式（[`Dialect::mode`]；没有这个方言为 0）
@@ -626,12 +638,12 @@ impl Dialects {
         self.machines.get(ns).and_then(|t| t.mnemonics.get(m)).map_or(&[], |v| v.as_slice())
     }
 
-    /// 方言 `ns` 中与机器码字 `word`（开头至多 8 字节的小端值）匹配的 op，按优先次序
     /// 方言 `ns` 查判定表用的字（去掉可跳过的前缀，见 [`Dialect::mc_prefixes`]）
     pub(crate) fn mc_word(&self, ns: &str, b: &[u8]) -> u64 {
         self.machines.get(ns).map_or(0, |t| t.prefixes.word(b))
     }
 
+    /// 方言 `ns` 中与机器码字 `word`（开头至多 8 字节的小端值）匹配的 op，按优先次序
     pub fn by_word(&self, ns: &str, word: u64) -> impl Iterator<Item = u32> + '_ {
         self.machines.get(ns).into_iter().flat_map(move |t| t.decoder.candidates(word))
     }

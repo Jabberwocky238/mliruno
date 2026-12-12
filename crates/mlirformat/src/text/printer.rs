@@ -614,7 +614,7 @@ fn arg_names(dialects: &Dialects, ssa: &SsaCfg<'_>, generic: bool, op: OpId, i: 
     if generic {
         return Vec::new();
     }
-    dialects.entry(ssa.op(op).data()).map(|e| e.arg_names(ssa.op(op).data(), ssa, i)).unwrap_or_default()
+    dialects.entry(ssa.op(op).data()).map(|e| (e.ir.arg_names)(ssa.op(op).data(), ssa, i)).unwrap_or_default()
 }
 
 impl Names {
@@ -757,7 +757,7 @@ impl Names {
         if n == 0 {
             return;
         }
-        let mut own = if generic { Vec::new() } else { dialects.entry(ssa.op(op).data()).map(|e| e.result_names(ssa.op(op).data(), ssa)).unwrap_or_default() };
+        let mut own = if generic { Vec::new() } else { dialects.entry(ssa.op(op).data()).map(|e| (e.ir.result_names)(ssa.op(op).data(), ssa)).unwrap_or_default() };
         // 位置里的名字顶替 op 给的名字；op 没给名字时用作第一个结果的名字（MLIR `numberValuesInOp`）
         if let Some(n) = if self.nameloc { ssa.op(op).loc().and_then(|l| name_loc(l)) } else { None } {
             if own.iter().all(Option::is_none) {
@@ -1150,19 +1150,18 @@ impl<'p> Printer<'p> {
         let o = ssa.op(op).data();
         let entry = if self.generic { None } else { self.dialects.entry(o) };
         let custom = entry.and_then(|e| {
-            let inner = Printer { names: self.names, local: self.local, dialects: self.dialects, indent: self.indent, generic: false, ns: e.default_dialect(), exec: self.exec, par: self.par, loc: self.loc };
-            e.print(o, ctx, ssa, &inner).map(|body| (e, body))
+            let inner = Printer { names: self.names, local: self.local, dialects: self.dialects, indent: self.indent, generic: false, ns: e.default_dialect, exec: self.exec, par: self.par, loc: self.loc };
+            (e.ir.print)(o, ctx, ssa, &inner).map(|body| (e, body))
         });
         match custom {
             Some((e, body)) => {
-                let name = o.name();
-                let short = match name.split_once('.') {
-                    // 同 MLIR 的 `OpState::printOpName`：只省掉一级（`transform.structured.match` 照写全名）
-                    Some((d, rest)) if !self.ns.is_empty() && d == self.ns && !rest.contains('.') => rest,
-                    Some(("builtin", rest)) if e.name() == "module" => rest,
-                    _ => name,
-                };
-                out.push_str(short);
+                // 方言名与 op 名分两段写；同 MLIR 的 `OpState::printOpName`：只省掉一级（`transform.structured.match` 照写全名）
+                let omit = (!self.ns.is_empty() && e.dialect == self.ns && !e.name.contains('.')) || (e.dialect == "builtin" && e.name == "module");
+                if !omit {
+                    out.push_str(e.dialect);
+                    out.push('.');
+                }
+                out.push_str(e.name);
                 out.push_str(&body);
             }
             None => self.generic_body(ctx, ssa, op, out),

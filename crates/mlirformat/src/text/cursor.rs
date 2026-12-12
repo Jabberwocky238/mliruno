@@ -925,7 +925,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
         let state = OperationState { props, attrs, loc, kind: Some(kind), ..OperationState::default() }.operands(operands).results(ty.results).successors(successors).regions(regions.len() as u32);
         let id = self.build(ssa, Str::from(name), state, regions);
         // 读进来是每类一组；经结构体整理成它的分组
-        let Some(st) = entry.restate(ssa.op(id).data()) else {
+        let Some(st) = (entry.ir.restate)(ssa.op(id).data()) else {
             return self.err(format!("`{name}`: not a valid `{name}`"));
         };
         ssa.regroup(id, &st);
@@ -949,12 +949,12 @@ impl<'s, 'a> Cursor<'s, 'a> {
             return self.err(format!("unregistered op `{word}`"));
         };
         // 写全了名字时直接借用源文本，否则才复制一份全名
-        let full: Str<'a> = if dialects.name_of(kind) == word { Str::Borrowed(word) } else { Str::from(String::from(dialects.name_of(kind))) };
         let entry = dialects.op(kind).expect("found above");
+        let full: Str<'a> = if word.split_once('.') == Some((entry.dialect, entry.name)) { Str::Borrowed(word) } else { Str::from(entry.full_name()) };
         // 只推迟函数一类：单块 / 隐式终结符 / 符号表（模块一类的容器）的解析器读完 region 会看它的内容（补块、补终结符），不能推迟
-        let deferrable = self.defer && entry.isolated() && !entry.traits().iter().any(|t| matches!(*t, "SingleBlock" | "SingleBlockImplicitTerminator" | "SymbolTable"));
-        self.frames.push(Frame { regions: Vec::new(), default_dialect: entry.default_dialect(), isolated: entry.isolated(), results, deferrable });
-        let read = entry.parse(ctx, ssa, self);
+        let deferrable = self.defer && entry.isolated && !entry.traits.iter().any(|t| matches!(*t, "SingleBlock" | "SingleBlockImplicitTerminator" | "SymbolTable"));
+        self.frames.push(Frame { regions: Vec::new(), default_dialect: entry.default_dialect, isolated: entry.isolated, results, deferrable });
+        let read = (entry.ir.parse)(ctx, ssa, self);
         let frame = self.frames.pop().expect("a frame");
         let mut state = read?;
         if state.loc.is_none() {
@@ -1221,7 +1221,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
         tmp.operands_mut().extend(operands.iter().copied());
         tmp.result_types_mut().extend(results.iter().cloned());
         tmp.set_attrs(attrs);
-        let mut state = entry.restate(&tmp)?;
+        let mut state = (entry.ir.restate)(&tmp)?;
         state.kind = self.dialects.kind_of(name);
         let id = ssa.create(Str::from(String::from(name)), state);
         ssa.op_mut(id).insert(At::End(b));
@@ -1237,7 +1237,7 @@ impl<'s, 'a> Cursor<'s, 'a> {
         if ssa.block(last).last_op().is_some_and(|o| ssa.op(o).name() == terminator) {
             return;
         }
-        let regions = self.dialects.lookup(terminator).map(|e| e.default_state().regions).unwrap_or_default();
+        let regions = self.dialects.lookup(terminator).map(|e| (e.ir.default_state)().regions).unwrap_or_default();
         let state = OperationState { kind: self.dialects.kind_of(terminator), regions, ..OperationState::default() };
         let t = ssa.create(terminator, state);
         // 带 region 的终结符（`scf.forall.in_parallel`）：各 region 建一个空块（同 MLIR 的 build）

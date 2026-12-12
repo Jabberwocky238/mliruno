@@ -141,7 +141,8 @@ fn create_and_get() {
 fn dialect_prefix_lookup() {
     let all = dialects();
     let add = all.lookup("test.add").unwrap();
-    assert_eq!((add.dialect(), add.name()), ("test", "add"));
+    assert_eq!((add.dialect, add.name), ("test", "add"));
+    assert!(all.lookup("test.add.x").is_none());
     assert!(all.lookup("test.sub").is_none());
     assert!(all.lookup("arith.add").is_none());
     assert!(all.lookup("testadd").is_none());

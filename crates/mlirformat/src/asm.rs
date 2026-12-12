@@ -381,10 +381,10 @@ impl Dialects {
             for &kind in self.by_mnemonic(ns, mnemonic) {
                 p.reset(start);
                 let asm = self.asm(kind).expect("助记符表只收有汇编读写的 op");
-                match asm.parse(ctx, ssa, &mut p) {
+                match (asm.parse)(ctx, ssa, &mut p) {
                     Ok(mut state) => {
                         state.kind = Some(kind);
-                        built = Some(ssa.create(String::from(self.name_of(kind)), state));
+                        built = Some(ssa.create(self.op(kind).expect("助记符表里的编号已注册").full_name(), state));
                         break;
                     }
                     Err(e) => last = Some(e),
@@ -431,7 +431,7 @@ impl Dialects {
                     .kind_of_op(o)
                     .and_then(|k| self.asm(k))
                     .ok_or_else(|| PrintError::new(alloc::format!("`{}` 没有汇编形式", &**o.name())))?;
-                lines.push((head.take(), Some(op), asm.print(o, ctx, ssa, &printer)?));
+                lines.push((head.take(), Some(op), (asm.print)(o, ctx, ssa, &printer)?));
             }
             if let Some(b) = head {
                 lines.push((Some(b), None, String::new()));

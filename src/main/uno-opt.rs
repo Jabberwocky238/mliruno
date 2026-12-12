@@ -1032,6 +1032,17 @@ fn process(o: &Options, dialects: &Dialects, ctx: &Context, exec: &dyn Exec, src
     let check = |ssa: &SsaCfg<'_>| -> Result<(), Failure> {
         let Some(v) = &verifier else { return Ok(()) };
         for root in ssa.block(ssa.top()).ops() {
+            // op 自己的约束（op 定义里的 traits），再做全局校验
+            if let Err((op, m)) = dialects.verify(ctx, ssa, root) {
+                let message = format!("'{}' op {m}", ssa.op(op).name());
+                return Err(match ssa.op(op).source_offset() {
+                    Some(offset) => {
+                        let (line, col) = line_col(src, offset);
+                        Failure::At(vec![(line, col, message)])
+                    }
+                    None => Failure::Plain(message),
+                });
+            }
             if let Err(e) = v.verify(ctx, ssa, root) {
                 return Err(match ssa.op(e.op()).source_offset() {
                     Some(offset) => {

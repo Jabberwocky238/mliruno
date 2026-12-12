@@ -170,10 +170,10 @@ fn decode_one<'a>(dialects: &Dialects, ns: &str, ctx: &Context, ssa: &mut SsaCfg
     for kind in dialects.by_word(ns, word) {
         p.reset(start);
         let mc = dialects.mc(kind).expect("判定表只收有机器码读写的 op");
-        match mc.parse(ctx, ssa, p) {
+        match (mc.parse)(ctx, ssa, p) {
             Ok(mut state) => {
                 state.kind = Some(kind);
-                let op = ssa.create(String::from(dialects.name_of(kind)), state);
+                let op = ssa.create(dialects.op(kind).expect("判定表里的编号已注册").full_name(), state);
                 ssa.op_mut(op).insert(At::End(p.flow.block()));
                 p.commit(ssa, op);
                 return Ok(op);
@@ -186,7 +186,7 @@ fn decode_one<'a>(dialects: &Dialects, ns: &str, ctx: &Context, ssa: &mut SsaCfg
 }
 
 fn is_terminator(dialects: &Dialects, ssa: &SsaCfg<'_>, op: OpId) -> bool {
-    dialects.entry(ssa.op(op).data()).is_some_and(|e| e.traits().contains(&Traits::IS_TERMINATOR))
+    dialects.entry(ssa.op(op).data()).is_some_and(|e| e.traits.contains(&Traits::IS_TERMINATOR))
 }
 
 impl Dialects {
@@ -263,7 +263,7 @@ impl Dialects {
                     .and_then(|k| self.mc(k))
                     .ok_or_else(|| PrintError::new(alloc::format!("`{}` 没有机器码形式", &**o.name())))?;
                 out.begin(op);
-                mc.print(o, ctx, ssa, &mut out)?;
+                (mc.print)(o, ctx, ssa, &mut out)?;
                 falls = out.end();
             }
             if let Some(f) = falls

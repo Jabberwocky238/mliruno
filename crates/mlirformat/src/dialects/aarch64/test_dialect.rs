@@ -53,7 +53,7 @@ fn func_body(ssa: &SsaCfg<'_>) -> RegionId {
 #[test]
 fn registered() {
     let d = Aarch64::default();
-    assert_eq!(d.lookup("aarch64.add_imm").map(|o| o.name()), Some("add_imm"));
+    assert_eq!(d.lookup("aarch64.add_imm").map(|o| o.name), Some("add_imm"));
     assert!(d.lookup("arith.add_imm").is_none());
     let ds = dialects();
     let k = ds.kind_of("aarch64.add_imm").unwrap();

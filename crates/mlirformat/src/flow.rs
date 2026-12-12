@@ -75,7 +75,7 @@ impl Flow {
     fn ends_with_terminator(&self, ssa: &SsaCfg<'_>, dialects: &Dialects) -> bool {
         ssa.block(self.block).last_op()
             .and_then(|op| dialects.entry(ssa.op(op).data()))
-            .is_some_and(|e| e.traits().contains(&Traits::IS_TERMINATOR))
+            .is_some_and(|e| e.traits.contains(&Traits::IS_TERMINATOR))
     }
 
     /// 下一条指令前调用：当前块已以终结 op 结束时，开始布局上的下一块
