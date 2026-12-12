@@ -1263,7 +1263,12 @@ run-riscv.sh / run-aarch64.sh 各 10/10、parity 四种配置各 175/178、riscv
     多方言共用的放 `constraint/shaped.rs`：`DynamicSizes`、`IndexedAccess`、`OffsetSizeStride`（tensor 的切片 op 也用）、`SingleOffsetSizeStride`。
     `MemRefType::strides_and_offset`（mlircontext，上游 `getStridesAndOffset`，含线性 `affine_map`）顶替 mlirpass 里三份各自的实现。
     没做：transpose 结果类型与规范化布局的比较（报错要印规范化后的 affine_map）；dma_start 的操作数检查；prefetch / global 的解析期报错。
-    下一步 Tensor / Vector。
+  - Tensor 的约束已写进 traits（`dialects/tensor/constraints.rs`、`test_verify.rs`，89e3983f0）：extract / insert 下标数、cast、concat、empty / splat / generate
+    动态大小与 generate 体、reshape、expand_shape / collapse_shape（`verifyTensorReshapeOp`）、extract_slice / insert_slice / parallel_insert_slice
+    （`OffsetSizeStride` + 推切片类型 + 越界；parallel_insert_slice 还查父 op 与"只能插入输出块参数"）、pad 与 pad 体、gather / scatter。
+    切片与 reassociation 的公共检查（`rank_reduction_mask`、`in_bounds_slice`、`reassociation`）在 `constraint/shaped.rs`，memref 共用。
+    没做：dim / rank / bitcast 的 ODS 类型约束报错、from_elements（解析期报错）。
+    下一步 Vector。
 
 ### 12.14 `.ll` / EmitC / SPIR-V 输出
 
