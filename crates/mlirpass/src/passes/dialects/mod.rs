@@ -4,7 +4,7 @@ mod amdgpu;
 mod llvm;
 mod tosa;
 
-pub use tosa::{TosaArithConstantToTosaConst, TosaConvertIntegerTypeToSignless, TosaLayerwiseConstantFold, TosaOptionalDecompositions};
+pub use tosa::{TosaArithConstantToTosaConst, TosaConvertIntegerTypeToSignless, TosaDowngrade1p1To1p0, TosaLayerwiseConstantFold, TosaOptionalDecompositions};
 pub use amdgpu::{AmdgpuEmulateAtomics, AmdgpuMaskedloadToLoad, Chipset};
 
 pub use llvm::{DiScopeForLlvmFunc, GlobalValueNumbering, IndVarSimplify, InstCombine, LoopHoist, LoopRotate, LoopUnroll, ScalarReplacementOfAggregates, TailCallElim};
