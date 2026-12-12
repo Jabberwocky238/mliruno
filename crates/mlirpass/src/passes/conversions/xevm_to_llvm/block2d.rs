@@ -15,6 +15,7 @@ use mlirformat::At;
 use mlirformat::dialects::{llvm, xevm};
 
 use super::super::Build;
+use super::cache::Annotator;
 use super::{FuncAttrs, device_call, ext, type_mangling};
 
 fn int(a: &Attribute<'_>) -> i64 {
@@ -35,6 +36,7 @@ struct Block2d {
     width: i64,
     height: i64,
     v_blocks: i64,
+    cc: Option<Attribute<'static>>,
 }
 
 enum Kind {
@@ -54,15 +56,15 @@ fn i32c(b: &mut Build<'_, '_>, v: i64, at: At) -> ValueId {
 }
 
 /// 换掉了就返回 `true`
-pub(super) fn lower(b: &mut Build<'_, '_>, o: OpId) -> bool {
+pub(super) fn lower(b: &mut Build<'_, '_>, o: OpId, ann: &mut Annotator) -> bool {
     let (blk, kind) = if let Some(r) = b.ssa.op(o).get::<xevm::BlockLoad2dOp>() {
-        let blk = Block2d { ptr: r.ptr, base: [r.base_width, r.base_height, r.base_pitch], x: r.x, y: r.y, elem_bits: int(&r.elem_size_in_bits), width: int(&r.tile_width), height: int(&r.tile_height), v_blocks: int(&r.v_blocks) };
+        let blk = Block2d { ptr: r.ptr, base: [r.base_width, r.base_height, r.base_pitch], x: r.x, y: r.y, elem_bits: int(&r.elem_size_in_bits), width: int(&r.tile_width), height: int(&r.tile_height), v_blocks: int(&r.v_blocks), cc: r.cache_control.clone() };
         (blk, Kind::Load(r.res.clone(), flag(&r.pack_register), flag(&r.transpose)))
     } else if let Some(r) = b.ssa.op(o).get::<xevm::BlockStore2dOp>() {
-        let blk = Block2d { ptr: r.ptr, base: [r.base_width, r.base_height, r.base_pitch], x: r.x, y: r.y, elem_bits: int(&r.elem_size_in_bits), width: int(&r.tile_width), height: int(&r.tile_height), v_blocks: 1 };
+        let blk = Block2d { ptr: r.ptr, base: [r.base_width, r.base_height, r.base_pitch], x: r.x, y: r.y, elem_bits: int(&r.elem_size_in_bits), width: int(&r.tile_width), height: int(&r.tile_height), v_blocks: 1, cc: r.cache_control.clone() };
         (blk, Kind::Store(r.stored_val))
     } else if let Some(r) = b.ssa.op(o).get::<xevm::BlockPrefetch2dOp>() {
-        let blk = Block2d { ptr: r.ptr, base: [r.base_width, r.base_height, r.base_pitch], x: r.x, y: r.y, elem_bits: int(&r.elem_size_in_bits), width: int(&r.tile_width), height: int(&r.tile_height), v_blocks: int(&r.v_blocks) };
+        let blk = Block2d { ptr: r.ptr, base: [r.base_width, r.base_height, r.base_pitch], x: r.x, y: r.y, elem_bits: int(&r.elem_size_in_bits), width: int(&r.tile_width), height: int(&r.tile_height), v_blocks: int(&r.v_blocks), cc: r.cache_control.clone() };
         (blk, Kind::Prefetch)
     } else {
         return false;
@@ -74,7 +76,8 @@ pub(super) fn lower(b: &mut Build<'_, '_>, o: OpId) -> bool {
     let one = i32c(b, 1, at);
     coord = b.value(&llvm::InsertElementOp { vector: coord, value: blk.x, position: zero, res: v2.clone(), ..Default::default() }, at);
     coord = b.value(&llvm::InsertElementOp { vector: coord, value: blk.y, position: one, res: v2.clone(), ..Default::default() }, at);
-    let mut args = vec![blk.ptr, blk.base[0], blk.base[1], blk.base[2], coord];
+    let ptr = ann.annotate(b, o, blk.ptr, blk.cc.as_ref(), !matches!(kind, Kind::Store(_)), at);
+    let mut args = vec![ptr, blk.base[0], blk.base[1], blk.base[2], coord];
     let mut name = String::from("intel_sub_group_2d_block_");
     let mut elem_id = String::new();
     let mut fa = FuncAttrs { no_unwind: true, will_return: true, ..Default::default() };

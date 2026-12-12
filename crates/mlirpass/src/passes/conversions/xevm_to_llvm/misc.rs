@@ -10,14 +10,15 @@ use mlirformat::At;
 use mlirformat::dialects::{llvm, xevm};
 
 use super::super::Build;
+use super::cache::Annotator;
 use super::{FuncAttrs, device_call, ext, mangle, no_mem_effects};
 
 /// 换掉了就返回 `true`
-pub(super) fn lower(b: &mut Build<'_, '_>, o: OpId) -> bool {
+pub(super) fn lower(b: &mut Build<'_, '_>, o: OpId, ann: &mut Annotator) -> bool {
     if let Some(r) = b.ssa.op(o).get::<xevm::MMAOp>() {
         mma(b, o, &r);
     } else if let Some(r) = b.ssa.op(o).get::<xevm::PrefetchOp>() {
-        prefetch(b, o, &r);
+        prefetch(b, o, &r, ann);
     } else if let Some(r) = b.ssa.op(o).get::<xevm::MemfenceOp>() {
         memfence(b, o, &r);
     } else {
@@ -26,12 +27,12 @@ pub(super) fn lower(b: &mut Build<'_, '_>, o: OpId) -> bool {
     true
 }
 
-fn i32c(b: &mut Build<'_, '_>, v: i64, at: At) -> ValueId {
+pub(super) fn i32c(b: &mut Build<'_, '_>, v: i64, at: At) -> ValueId {
     b.value(&llvm::ConstantOp { value: Attribute::of_int(v.into(), Type::int(32)), res: Type::int(32), ..Default::default() }, at)
 }
 
 /// `#xevm.mma_types<d=.., a=.., b=.., c=..>` 里 `key` 的元素类型名
-fn mma_type<'s>(a: &'s Attribute<'_>, key: &str) -> Option<&'s str> {
+pub(super) fn mma_type<'s>(a: &'s Attribute<'_>, key: &str) -> Option<&'s str> {
     a.inner()?.split(',').filter_map(|kv| kv.trim().split_once('=')).find(|(k, _)| k.trim() == key).map(|(_, v)| v.trim())
 }
 
@@ -46,12 +47,12 @@ fn per_dword(t: &str) -> Option<i64> {
     })
 }
 
-fn lanes(t: &Type<'_>) -> i64 {
+pub(super) fn lanes(t: &Type<'_>) -> i64 {
     t.shape().map_or(1, |s| s.iter().map(|d| if let Dim::Static(k) = d { *k } else { 1 }).product())
 }
 
 /// 位数不变地改成元素为 `elem` 的向量（不同才 bitcast）
-fn repack(b: &mut Build<'_, '_>, v: ValueId, elem: Type<'static>, at: At) -> ValueId {
+pub(super) fn repack(b: &mut Build<'_, '_>, v: ValueId, elem: Type<'static>, at: At) -> ValueId {
     let t = b.ty(v);
     let bits = lanes(&t) * i64::from(t.element_type().bit_width().unwrap_or(0));
     let nt = Type::vector(&[bits / i64::from(elem.bit_width().unwrap_or(1))], &[], elem);
@@ -85,10 +86,11 @@ fn mma(b: &mut Build<'_, '_>, o: OpId, r: &xevm::MMAOp) {
     b.ssa.op_mut(o).replace(&[v]);
 }
 
-fn prefetch(b: &mut Build<'_, '_>, o: OpId, r: &xevm::PrefetchOp) {
+fn prefetch(b: &mut Build<'_, '_>, o: OpId, r: &xevm::PrefetchOp, ann: &mut Annotator) {
     let at = At::Before(o);
     let one = b.value(&llvm::ConstantOp { value: Attribute::of_int(1.into(), Type::int(64)), res: Type::int(64), ..Default::default() }, at);
-    let args = vec![r.ptr, one];
+    let ptr = ann.annotate(b, o, r.ptr, r.cache_control.as_ref(), true, at);
+    let args = vec![ptr, one];
     let tys: Vec<Type<'static>> = args.iter().map(|&a| b.ty(a)).collect();
     let fa = FuncAttrs { no_unwind: true, mem: Some(ext("llvm.memory_effects", "<other = none, argMem = read, inaccessibleMem = none, errnoMem = none, targetMem0 = none, targetMem1 = none>")), ..Default::default() };
     if device_call(b, o, "_Z8prefetchPU3AS1Kcm", None, &tys, args, &[], fa, false).is_some() {

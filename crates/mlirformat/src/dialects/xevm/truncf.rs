@@ -7,7 +7,9 @@ use super::*;
 )]
 pub struct TruncfOp {
     pub src: ValueId,
+    #[attr(dialect = "xevm<src_etype")]
     pub src_etype: Attribute<'static>,
+    #[attr(dialect = "xevm<dst_etype")]
     pub dst_etype: Attribute<'static>,
     pub dst: Type<'static>,
 }

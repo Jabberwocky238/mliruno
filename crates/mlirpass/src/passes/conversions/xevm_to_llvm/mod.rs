@@ -5,14 +5,20 @@
 //!
 //! - `launch`：local_id / local_size / group_id / group_count（`get_local_id(j)` 等）与 lane_id、subgroup_id、
 //!   subgroup_size（`get_sub_group_*()`）
+//! - `mx`：truncf / extf / mma_mx → IGC 内建函数（`__builtin_IB_*`）
 //! - `misc`：mma（`intel_sub_group_*_matrix_mad_k*`）、prefetch、memfence（`atomic_work_item_fence`）
+//! - `alloca`：地址空间 3 的定长 alloca → `__global_alloca_<n>` 全局
 //! - `block1d`：blockload / blockstore → `intel_sub_group_block_{read,write}_u*`
+//! - `cache`：缓存控制注解（`llvm.intr.ptr.annotation`）；带 `cache_control` 的 llvm.load/store
 //! - `block2d`：blockload2d / blockstore2d / blockprefetch2d → `intel_sub_group_2d_block_*`
 
+mod alloca;
 mod block1d;
 mod block2d;
+mod cache;
 mod launch;
 mod misc;
+mod mx;
 
 use alloc::boxed::Box;
 use alloc::format;
@@ -45,8 +51,10 @@ impl Pass for XevmToLlvm {
         let types = LlvmTypes::new(0).data_layout(ssa, root);
         let ops: Vec<OpId> = ssa.op(root).preorder().collect();
         let mut b = Build::new(ssa, cx.dialects());
+        let mut ann = cache::Annotator::default();
+        let mut allocas = 0;
         for o in ops {
-            let _ = launch::lower(&mut b, o, &types) || block2d::lower(&mut b, o) || block1d::lower(&mut b, o) || misc::lower(&mut b, o);
+            let _ = alloca::lower(&mut b, o, &mut allocas) || launch::lower(&mut b, o, &types) || block2d::lower(&mut b, o, &mut ann) || block1d::lower(&mut b, o, &mut ann) || misc::lower(&mut b, o, &mut ann) || mx::lower(&mut b, o) || ann.load_store(&mut b, o);
         }
         // 之后不折叠的贪心改写（上游为 `HandleVectorExtractPattern`）：顺带合并常量、提到入口
         let mut post = Canonicalize::new().top_down(false).fold(false);

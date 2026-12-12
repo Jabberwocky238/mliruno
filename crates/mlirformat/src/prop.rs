@@ -131,6 +131,11 @@ fn parse_dialect_attr(p: &mut Cursor<'_, '_>, ns: &str) -> Result<Attribute<'sta
             word.push('|');
             word.push_str(p.ident()?);
         }
+        // 参数带关键字的写成 `键 = 值`（如 xevm 的 `src_etype = f16`）
+        if p.eat("=") {
+            word.push_str(" = ");
+            word.push_str(p.ident()?);
+        }
         return Ok(Attribute::Extended { ext: Box::new(Extended { name: Str::from(String::from(name)), body: Some(Str::from(format!("<{mnemonic} {word}>"))), params: Vec::new() }), ty: None });
     }
     let body = p.group_text()?;
