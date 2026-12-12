@@ -1,11 +1,9 @@
 //! `AffineFoldMemRefAliasOps`：仿射读写的 memref 来自 subview / expand_shape / collapse_shape 时，改为直接访问源
 //! （MLIR 的 `-affine-fold-memref-alias-ops`，`Affine/Transforms/FoldMemRefAliasOps.cpp`）。规则交给贪心驱动。
 
-mod folder;
 mod load;
 mod store;
 
-use folder::AliasFolder;
 use load::LoadOfAlias;
 use store::StoreOfAlias;
 

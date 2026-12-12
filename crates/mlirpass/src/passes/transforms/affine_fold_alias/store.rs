@@ -3,7 +3,7 @@
 use mlircontext::{AffineMap, Attribute, OpId};
 use mlirformat::dialects::affine;
 
-use super::AliasFolder;
+use crate::passes::memref_view::AliasFolder;
 use crate::{Rewriter, Rule};
 
 pub(super) struct StoreOfAlias;

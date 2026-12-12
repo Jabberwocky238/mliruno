@@ -1,5 +1,6 @@
-//! 把仿射读写的下标折过 memref 别名 op（上游 `Affine/Transforms/FoldMemRefAliasOps.cpp` 的 `expandToUnderlyingIndices`，
-//! `resolveIndicesIntoOpWithOffsetsAndStrides`、`resolveSourceIndicesExpandShape` / `CollapseShape`）。
+//! 把读写的下标折过 memref 别名 op（subview / expand_shape / collapse_shape），供 `fold-memref-alias-ops` 与
+//! `affine-fold-memref-alias-ops` 共用（上游 `resolveIndicesIntoOpWithOffsetsAndStrides`、
+//! `resolveSourceIndicesExpandShape` / `CollapseShape`，仿射版另有 `expandToUnderlyingIndices`）。
 
 use alloc::vec::Vec;
 
@@ -8,24 +9,24 @@ use mlirformat::dialects::{affine, memref};
 
 use crate::Rewriter;
 use crate::passes::affine_apply::{ComposedApply, Ofr};
-use crate::passes::memref_view::{Reassociation, StridedMetadata, SubViewParts};
+use super::{Reassociation, StridedMetadata, SubViewParts};
 
 /// 在 `before`（被改写的读写 op）之前建 op
-pub(super) struct AliasFolder<'r, 's, 'a> {
+pub(crate) struct AliasFolder<'r, 's, 'a> {
     b: ComposedApply<'r, 's, 'a>,
 }
 
 impl<'r, 's, 'a> AliasFolder<'r, 's, 'a> {
-    pub(super) fn new(rw: &'r mut Rewriter<'s, 'a>, before: OpId) -> Self {
+    pub(crate) fn new(rw: &'r mut Rewriter<'s, 'a>, before: OpId) -> Self {
         Self { b: ComposedApply::new(rw, before) }
     }
 
-    pub(super) fn rw(&mut self) -> &mut Rewriter<'s, 'a> {
+    pub(crate) fn rw(&mut self) -> &mut Rewriter<'s, 'a> {
         self.b.rw()
     }
 
     /// 别名 op 的源与折过去的下标；`memref` 不是 subview / expand_shape / collapse_shape 时没有
-    pub(super) fn resolve(&mut self, memref: ValueId, map: &Attribute<'_>, indices: &[ValueId]) -> Option<(ValueId, Vec<ValueId>)> {
+    pub(crate) fn resolve(&mut self, memref: ValueId, map: &Attribute<'_>, indices: &[ValueId]) -> Option<(ValueId, Vec<ValueId>)> {
         let ssa = self.b.rw().ssa();
         let d = ssa.value(memref).defining_op()?;
         let op = ssa.op(d);
@@ -35,11 +36,11 @@ impl<'r, 's, 'a> AliasFolder<'r, 's, 'a> {
         }
         if let Some(x) = op.get::<memref::ExpandShapeOp>() {
             let idx = self.expand_indices(map, indices)?;
-            return Some((x.src, self.through_expand(&x, &idx)?));
+            return Some((x.src, self.through_expand(&x, &idx, true)?));
         }
         if let Some(x) = op.get::<memref::CollapseShapeOp>() {
             let idx = self.expand_indices(map, indices)?;
-            return Some((x.src, self.through_collapse(&x, &idx)?));
+            return Some((x.src, self.through_collapse(&x, &idx, true)?));
         }
         None
     }
@@ -58,7 +59,7 @@ impl<'r, 's, 'a> AliasFolder<'r, 's, 'a> {
     }
 
     /// 上游 `resolveIndicesIntoOpWithOffsetsAndStrides`：`offset + index * stride`，降掉的维下标为 0
-    fn through_subview(&mut self, x: &memref::SubViewOp, indices: &[ValueId]) -> Option<Vec<ValueId>> {
+    pub(crate) fn through_subview(&mut self, x: &memref::SubViewOp, indices: &[ValueId]) -> Option<Vec<ValueId>> {
         let parts = SubViewParts::of(x)?;
         let dropped = parts.dropped_dims();
         let mut it = indices.iter();
@@ -77,8 +78,8 @@ impl<'r, 's, 'a> AliasFolder<'r, 's, 'a> {
         self.b.rw().create(t, before)
     }
 
-    /// 上游 `resolveSourceIndicesExpandShape`（`startsInbounds`）：多维的组线性化成一个下标
-    fn through_expand(&mut self, x: &memref::ExpandShapeOp, indices: &[ValueId]) -> Option<Vec<ValueId>> {
+    /// 上游 `resolveSourceIndicesExpandShape`：多维的组线性化成一个下标（`inbounds` 时标 `disjoint`）
+    pub(crate) fn through_expand(&mut self, x: &memref::ExpandShapeOp, indices: &[ValueId], inbounds: bool) -> Option<Vec<ValueId>> {
         let shape = Ofr::mixed_attr(&x.static_output_shape, &x.output_shape);
         let groups = Reassociation::parse(&x.reassociation)?;
         let mut out = Vec::with_capacity(groups.groups().len());
@@ -90,14 +91,15 @@ impl<'r, 's, 'a> AliasFolder<'r, 's, 'a> {
             let basis: Vec<Ofr> = group.iter().map(|&d| shape.get(d).copied()).collect::<Option<_>>()?;
             let (dynamic_basis, static_basis) = Ofr::split(&basis);
             let multi_index = group.iter().map(|&d| indices.get(d).copied()).collect::<Option<_>>()?;
-            let o = self.create(&affine::LinearizeIndexOp { multi_index, dynamic_basis, static_basis, disjoint: true, linear_index: Type::Index, ..Default::default() });
+            let o = self.create(&affine::LinearizeIndexOp { multi_index, dynamic_basis, static_basis, disjoint: inbounds, linear_index: Type::Index, ..Default::default() });
             out.push(self.b.rw().ssa().op(o).result(0));
         }
         Some(out)
     }
 
-    /// 上游 `resolveSourceIndicesCollapseShape`（`startsInbounds`）：先取源的元数据，多维的组反线性化
-    fn through_collapse(&mut self, x: &memref::CollapseShapeOp, indices: &[ValueId]) -> Option<Vec<ValueId>> {
+    /// 上游 `resolveSourceIndicesCollapseShape`：先取源的元数据，多维的组反线性化；
+    /// 不知道是否在界内时去掉组的第一维（没有外界）
+    pub(crate) fn through_collapse(&mut self, x: &memref::CollapseShapeOp, indices: &[ValueId], inbounds: bool) -> Option<Vec<ValueId>> {
         let src_ty = self.b.rw().ssa().value(x.src).ty().owned();
         let (meta, rank) = StridedMetadata::op(x.src, &src_ty)?;
         let m = self.create(&meta);
@@ -111,7 +113,7 @@ impl<'r, 's, 'a> AliasFolder<'r, 's, 'a> {
                 out.push(index);
                 continue;
             }
-            let basis: Vec<Ofr> = group.iter().map(|&d| sizes.get(d).copied()).collect::<Option<_>>()?;
+            let basis: Vec<Ofr> = group.iter().skip(usize::from(!inbounds)).map(|&d| sizes.get(d).copied()).collect::<Option<_>>()?;
             let (dynamic_basis, static_basis) = Ofr::split(&basis);
             let o = self.create(&affine::DelinearizeIndexOp { linear_index: index, dynamic_basis, static_basis, multi_index: alloc::vec![Type::Index; group.len()], ..Default::default() });
             out.extend_from_slice(self.b.rw().ssa().op(o).results());
