@@ -390,7 +390,7 @@ fn alignment(t: &LlvmTypes, explicit: &Option<Attribute<'_>>, vty: &Type<'_>, mt
 
 /// 元素地址（同 MLIR `getStridedElementPtr`）：基址 = 对齐指针（偏移非 0 时再 `gep 偏移`），
 /// 下标按步长乘加（步长为 1 的不乘），最后 `gep`；`nw` 是 gep 的 no-wrap 位（1 inbounds、2 nusw、4 nuw）
-fn strided_ptr(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, lay: &Layout, desc: ValueId, indices: &[ValueId], nw: u32, op: OpId) -> ValueId {
+pub(super) fn strided_ptr(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, lay: &Layout, desc: ValueId, indices: &[ValueId], nw: u32, op: OpId) -> ValueId {
     let elem = lay.elem.clone();
     let ptr = lay.ptr.clone();
     let mut base = Cast::make(rw, op, &llvm::ExtractValueOp { container: desc, position: positions(&[1]), res: ptr.clone(), ..Default::default() });

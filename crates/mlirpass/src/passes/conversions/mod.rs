@@ -73,6 +73,16 @@ pub use vector_to_llvm::{VectorToLlvm, VectorToLlvmOptions};
 pub struct LlvmTypes {
     index: u32,
     pointer: u32,
+    spaces: GpuSpaces,
+}
+
+/// `#gpu.address_space<..>`、`#amdgpu.address_space<..>` 转成哪套地址空间编号
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GpuSpaces {
+    /// 不认（只认整数地址空间）
+    None,
+    /// ROCDL：global 1、workgroup 3、constant 4、private 5；amdgpu fat_raw_buffer 7、buffer_rsrc 8、fat_structured_buffer 9
+    Rocdl,
 }
 
 /// 数据布局没给 `index` 位宽时用的（同 MLIR 的缺省数据布局）
@@ -98,7 +108,29 @@ const DEFAULT_POINTER_BITS: u32 = 64;
 impl LlvmTypes {
     /// `index` 转成 `bits` 位整数；指针位宽取自数据布局（见 [`LlvmTypes::pointer_bits`]）
     pub fn new(bits: u32) -> Self {
-        Self { index: bits, pointer: 0 }
+        Self { index: bits, pointer: 0, spaces: GpuSpaces::None }
+    }
+
+    /// 按 ROCDL 的编号转换 gpu / amdgpu 地址空间属性（MLIR `populateGpuMemorySpaceAttributeConversions` 加
+    /// `populateAMDGPUTypeAndAttributeConversions`）
+    pub fn rocdl_spaces(mut self) -> Self {
+        self.spaces = GpuSpaces::Rocdl;
+        self
+    }
+
+    /// 方言地址空间属性的编号
+    fn dialect_space(&self, ext: &mlircontext::Extended<'_>) -> Option<u32> {
+        let body = ext.body.as_deref()?.trim_matches(|c| c == '<' || c == '>' || c == ' ');
+        match (self.spaces, ext.name.as_ref(), body) {
+            (GpuSpaces::Rocdl, "gpu.address_space", "global") => Some(1),
+            (GpuSpaces::Rocdl, "gpu.address_space", "workgroup") => Some(3),
+            (GpuSpaces::Rocdl, "gpu.address_space", "constant") => Some(4),
+            (GpuSpaces::Rocdl, "gpu.address_space", "private") => Some(5),
+            (GpuSpaces::Rocdl, "amdgpu.address_space", "fat_raw_buffer") => Some(7),
+            (GpuSpaces::Rocdl, "amdgpu.address_space", "buffer_rsrc") => Some(8),
+            (GpuSpaces::Rocdl, "amdgpu.address_space", "fat_structured_buffer") => Some(9),
+            _ => None,
+        }
     }
 
     /// 直接指定指针位宽。不指定时同 MLIR：`convert-func-to-llvm` 取模块上 `llvm.data_layout`（LLVM 数据布局字符串，
@@ -181,6 +213,7 @@ impl LlvmTypes {
         match s.memory_space() {
             None => Some(0),
             Some(Attribute::Int { lit, ty: None | Some(Type::Index | Type::Integer { signedness: mlircontext::Signedness::Signless, .. }) }) => lit.parse().ok(),
+            Some(Attribute::Extended { ext, .. }) => self.dialect_space(ext),
             Some(_) => None,
         }
     }

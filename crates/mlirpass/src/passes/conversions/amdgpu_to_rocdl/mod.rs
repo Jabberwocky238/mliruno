@@ -3,10 +3,12 @@
 //!
 //! 各文件：
 //! - `lanes`：跨 lane 数据交换（swizzle、permlane、dpp）
+//! - `memory`：访存（transpose_load、global_transpose_load、gather_to_lds）
 //! - `fp8`：窄浮点打包转换（fp8 / fp6 / fp4 与 f32 / f16 / bf16 互转）
 
 mod fp8;
 mod lanes;
+mod memory;
 
 use alloc::vec::Vec;
 
@@ -25,10 +27,11 @@ pub struct AmdgpuToRocdl {
 
 impl AmdgpuToRocdl {
     pub fn new(chipset: Chipset) -> Self {
-        let types = LlvmTypes::default();
+        let types = LlvmTypes::default().rocdl_spaces();
         let mut rules = RuleTable::new();
         lanes::register(&mut rules, types, chipset);
         fp8::register(&mut rules, types, chipset);
+        memory::register(&mut rules, types, chipset);
         Self { lowering: Lowering::new(rules, &["amdgpu"]) }
     }
 
