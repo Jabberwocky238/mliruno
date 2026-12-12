@@ -1,5 +1,9 @@
 //! `x86.ret`：`ret`（无操作数）。由 `scripts/x86/gen_simd.py` 按 LLVM 的 X86 指令表生成，不要手改。
 
+use alloc::vec::Vec;
+
+use mlircontext::ValueId;
+
 use super::super::sdm::{Args, Decoded, EncVariant, SdmInsn, Track};
 use super::super::vinsn::{Flags, Role, Vals, args, bind};
 use crate::{ParseError, PrintError, SsaCfg, mlir};
@@ -15,6 +19,8 @@ use crate::{ParseError, PrintError, SsaCfg, mlir};
 )]
 #[derive(PartialEq)]
 pub struct Ret {
+    /// 隐式读（调用参数 / 返回值所在的物理寄存器）；汇编、机器码不打印
+    pub implicit_uses: Vec<ValueId>,
     /// 编码变体（0：最短）
     #[attr]
     pub enc: EncVariant,

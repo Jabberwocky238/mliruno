@@ -370,10 +370,15 @@ def row_of(r):
     for t, n in outs + ins:
         kinds[n] = t
     tied = {}
+    out_names = {n for _, n in outs}
     for c in (r.get("Constraints") or "").split(","):
         m = re.fullmatch(r"\s*\$(\w+)\s*=\s*\$(\w+)\s*", c)
         if m:
-            tied[m.group(1)] = m.group(2)
+            # 统一成"源 = 结果"（`cmov` 写的是 `$dst = $src1`，`imul` 写 `$src1 = $dst`）
+            a, b = m.group(1), m.group(2)
+            if a in out_names and b not in out_names:
+                a, b = b, a
+            tied[a] = b
         elif re.fullmatch(r"\s*@earlyclobber\s+\$\w+\s*", c):
             # 只约束寄存器分配（结果不与源同寄存器），编码不管
             continue
@@ -627,6 +632,8 @@ def row_of(r):
     )
     return {
         "term": term,
+        "call": bool(r.get("isCall")),
+        "ret": bool(r.get("isReturn")),
         "alt": alt,
         "flags": flags,
         "kwb": kwb,
@@ -784,7 +791,17 @@ def rust_op(name, rows):
     if defs or uses or fread or fwrite or iuses or idefs or kwb:
         lines.append("use alloc::vec;")
         lines.append("")
-    if uses or has_mem or has_mask or fread or iuses:
+    # 近调用 / 近返回：隐式读（调用参数、返回值所在的物理寄存器）、调用的隐式写（返回值），同 LLVM MIR 的 `implicit $rdi`；
+    # 只在 IR 里，汇编 / 机器码不打印，读回得到空
+    near_call = first["mn"] == "call" and any(y.get("call") for y in rows)
+    near_ret = first["mn"] == "ret" and any(y.get("ret") for y in rows)
+    if near_call or near_ret:
+        lines.append("use alloc::vec::Vec;")
+        lines.append("")
+    if near_call:
+        lines.append("use mlircontext::{Type, ValueId};")
+        lines.append("")
+    elif uses or has_mem or has_mask or fread or iuses or near_ret:
         lines.append("use mlircontext::ValueId;")
         lines.append("")
     tys = sorted(set(t for t in defs if t) | set(idef_tys) | ({"Eflags"} if fwrite else set()) | ({"Kreg"} if kwb else set()))
@@ -838,6 +855,8 @@ def rust_op(name, rows):
         lines += ["    /// 内存操作数的基址", "    pub base: Option<ValueId>,", "    /// 内存操作数的变址", "    pub index: Option<ValueId>,"]
     if has_mask:
         lines += ["    /// 写掩码（`!x86.k`）", "    pub mask: Option<ValueId>,", "    /// 合并掩码时目的寄存器的旧值", "    pub merge: Option<ValueId>,"]
+    if near_call or near_ret:
+        lines += ["    /// 隐式读（调用参数 / 返回值所在的物理寄存器）；汇编、机器码不打印", "    pub implicit_uses: Vec<ValueId>,"]
     if has_mem:
         lines += ["    /// 内存操作数的倍数、位移等", "    #[attr]", "    pub addr: Addr,"]
         if has_bcst:
@@ -871,6 +890,8 @@ def rust_op(name, rows):
         lines += ["    /// 条件标志结果", "    #[dtype]", "    pub eflags: Eflags,"]
     if kwb:
         lines += ["    /// 改写后的写掩码（完成的元素清零）", "    #[dtype]", "    pub mask_out: Kreg,"]
+    if near_call:
+        lines += ["    /// 隐式写（返回值所在的物理寄存器）；汇编、机器码不打印", "    #[dtype]", "    pub implicit_defs: Vec<Type<'static>>,"]
     lines.append("}")
     lines.append("")
     lines.append("const ROLES: &[Role] = &[%s];" % ", ".join("Role::" + r for r in roles))

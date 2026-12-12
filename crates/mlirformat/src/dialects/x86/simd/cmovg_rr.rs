@@ -4,9 +4,10 @@ use alloc::vec;
 
 use mlircontext::ValueId;
 
+use super::super::reg::{Gpr};
 use super::super::sdm::{Args, Decoded, EncVariant, SdmInsn, Track};
 use super::super::vinsn::{Flags, Role, Vals, args, bind};
-use crate::{ParseError, PrintError, SsaCfg, mlir};
+use crate::{ParseError, PrintError, Reg, SsaCfg, mlir};
 
 /// `cmovg`
 #[mlir::op(
@@ -27,21 +28,25 @@ pub struct CmovgRr {
     /// 编码变体（0：最短）
     #[attr]
     pub enc: EncVariant,
+    /// 结果寄存器
+    #[dtype]
+    pub dst: Gpr,
 }
 
-const ROLES: &[Role] = &[Role::Use, Role::Use];
+const ROLES: &[Role] = &[Role::Tied, Role::Use];
 
 const FLAGS: Flags = Flags { read: true, write: false, uses: &[], defs: &[], kwb: false };
 
 impl<'a> SdmInsn<'a> for CmovgRr {
     fn sdm_args(&self, ssa: &SsaCfg<'_>) -> Result<Args, PrintError> {
-        let v = Vals { uses: vec![self.src1, self.src2, self.flags], enc: self.enc, ..Vals::default() };
+        let v = Vals { defs: vec![self.dst.to_type()], uses: vec![self.src1, self.src2, self.flags], enc: self.enc, ..Vals::default() };
         args(ROLES, FLAGS, &v, ssa, "x86.cmovg_rr")
     }
 
     fn from_sdm(d: Decoded, ssa: &mut SsaCfg<'a>, p: &mut impl Track) -> Result<Self, ParseError> {
         let v = bind(Self::SDM, ROLES, FLAGS, d, ssa, p, "x86.cmovg_rr")?;
         let mut u = v.uses.iter().copied();
-        Ok(Self { src1: u.next().unwrap_or_default(), src2: u.next().unwrap_or_default(), flags: u.next().unwrap_or_default(), enc: v.enc, ..Self::default() })
+        let mut t = v.defs.iter();
+        Ok(Self { src1: u.next().unwrap_or_default(), src2: u.next().unwrap_or_default(), flags: u.next().unwrap_or_default(), enc: v.enc, dst: t.next().and_then(|x| Gpr::from_type(x).ok()).unwrap_or_default(), ..Self::default() })
     }
 }

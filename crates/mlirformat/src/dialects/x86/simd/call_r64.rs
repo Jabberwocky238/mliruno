@@ -2,7 +2,9 @@
 
 use alloc::vec;
 
-use mlircontext::ValueId;
+use alloc::vec::Vec;
+
+use mlircontext::{Type, ValueId};
 
 use super::super::sdm::{Args, Decoded, EncVariant, Opnd, SdmInsn, Track};
 use super::super::vinsn::{Flags, Role, Vals, args, bind};
@@ -22,9 +24,14 @@ pub struct CallR64 {
     pub src1: ValueId,
     /// 隐式读的 `rsp`
     pub rsp: ValueId,
+    /// 隐式读（调用参数 / 返回值所在的物理寄存器）；汇编、机器码不打印
+    pub implicit_uses: Vec<ValueId>,
     /// 编码变体（0：最短）
     #[attr]
     pub enc: EncVariant,
+    /// 隐式写（返回值所在的物理寄存器）；汇编、机器码不打印
+    #[dtype]
+    pub implicit_defs: Vec<Type<'static>>,
 }
 
 const ROLES: &[Role] = &[Role::Use];

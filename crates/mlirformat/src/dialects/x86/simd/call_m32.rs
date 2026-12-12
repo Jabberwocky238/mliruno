@@ -2,7 +2,9 @@
 
 use alloc::vec;
 
-use mlircontext::ValueId;
+use alloc::vec::Vec;
+
+use mlircontext::{Type, ValueId};
 
 use super::super::mem::{Addr, Mem};
 use super::super::sdm::{Args, Decoded, EncVariant, Opnd, SdmInsn, Track};
@@ -26,6 +28,8 @@ pub struct CallM32 {
     pub base: Option<ValueId>,
     /// 内存操作数的变址
     pub index: Option<ValueId>,
+    /// 隐式读（调用参数 / 返回值所在的物理寄存器）；汇编、机器码不打印
+    pub implicit_uses: Vec<ValueId>,
     /// 内存操作数的倍数、位移等
     #[attr]
     pub addr: Addr,
@@ -35,6 +39,9 @@ pub struct CallM32 {
     /// 编码变体（0：最短）
     #[attr]
     pub enc: EncVariant,
+    /// 隐式写（返回值所在的物理寄存器）；汇编、机器码不打印
+    #[dtype]
+    pub implicit_defs: Vec<Type<'static>>,
 }
 
 const ROLES: &[Role] = &[Role::Mem];

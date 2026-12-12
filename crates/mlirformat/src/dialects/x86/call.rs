@@ -1,10 +1,11 @@
 //! `x86.call`：CALL（rel32）：调用符号或已知位移，`call foo`。
 //!
-//! 编码与共用实现见 `ctrl.rs`。
+//! 编码与共用实现见 `ctrl.rs`。隐式读写（调用参数 / 返回值的物理寄存器）只在 IR 里，读汇编 / 机器码得到空。
 
 use alloc::string::String;
+use alloc::vec::Vec;
 
-use mlircontext::Context;
+use mlircontext::{Context, Type, ValueId};
 
 use super::symbol::PcRel;
 use super::ctrl::{Fields, Form, Kind};
@@ -23,6 +24,11 @@ pub struct Call {
     /// 目标：符号（fixup `plt32`）或相对指令末尾的位移
     #[attr]
     pub target: PcRel,
+    /// 隐式读（调用参数所在的物理寄存器，同 LLVM MIR 的 `implicit $rdi`）；汇编、机器码不打印
+    pub implicit_uses: Vec<ValueId>,
+    /// 隐式写（返回值所在的物理寄存器）；汇编、机器码不打印
+    #[dtype]
+    pub implicit_defs: Vec<Type<'static>>,
 }
 
 const FORM: Form = Form { op: "x86.call", kind: Kind::Call };
