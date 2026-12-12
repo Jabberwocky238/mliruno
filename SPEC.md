@@ -1208,6 +1208,7 @@ run-riscv.sh / run-aarch64.sh 各 10/10、parity 四种配置各 175/178、riscv
 | 12.12 Apple arm64 调用约定 | jw238-73 | 完成（见 12.12）：`LlvmToAarch64::darwin()`，本机 JIT 端到端测试 `tests/jit_darwin_abi.rs` |
 | 12.11 x86 选指令与寄存器分配 | jw238-73 | **完成**（0bbb274fb，x86 探测 34/34） |
 | 12.3 中端：GVN → 循环（rotate / unroll / indvars）→ 向量化（循环 / SLP）；指令数对比 LLVM -O（12.16 的 loops 现为 1.8 倍） | jw238-42 | GVN 完成 c38242a80；inline 接 llvm 681104587（指令数 −17%）；instcombine 补规则；循环完全展开 90d6c5499；尾递归消除、rotate 2419a1459；LICM 6e1b72c12；indvars；上游 sroa；下一步向量化 |
+| 后端向量支持：aarch64 NEON / x86 SSE2 指令选择认 `vector<…>`、regalloc2 加 128 位向量寄存器类（12.3 向量化的前提；riscv 基准 rv64gc 无 V，LLVM 也不向量化） | **待协调** | 2026-12-12 42 报：中端向量化暂停，等后端向量支持；顺序等用户定，42 先做 indvars |
 | 12.10 指令调度 | jw238-42 | 12.3 之后 |
 | ~~12.1 余下：`Bufferizer` 的错误带 op、其余 pass 逐个补 op~~ | jw238-1f | 已完成（2026-12-11） |
 | 12.13 verify（op 校验器，`*-invalid.mlir`） | jw238-1f | 12.1 之后 |
