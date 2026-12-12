@@ -80,6 +80,6 @@ impl<'a> Effects<'a> for vector::CompressStoreOp {
 
 impl<'a> Effects<'a> for vector::PrintOp {
     fn effects(&self, _: &SsaCfg<'a>, _: OpId, out: &mut Vec<Effect>) {
-        out.push(Effect { kind: super::EffectKind::Write, on: None });
+        out.push(Effect { kind: super::EffectKind::Write, on: None, resource: super::Resource::Memory });
     }
 }

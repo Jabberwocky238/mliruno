@@ -17,7 +17,7 @@ mod speculation;
 pub use branch::{Branch, BranchTable};
 pub(crate) use bufferize::{ArgAttrs, ViewTypes};
 pub use bufferize::{Alias, BufferizeError, AliasingOperand, BufferAnalysis, Bufferize, BufferizeOptions, BufferizeTable, Bufferizer, FuncState, Heuristic, LayoutMap, MemorySpace, OneShotState, Relation, Slice, SliceDim, Traversal};
-pub use effects::{Effect, EffectKind, Effects, EffectsTable};
+pub use effects::{Effect, EffectKind, Effects, EffectsTable, Resource};
 pub use region_branch::{BranchCx, Point, RegionBranch, RegionBranchTable, RegionTerminator, Successor};
 pub use fold::{Fold, FoldOutcome, FoldTable, Folded, Materialize};
 pub(crate) use fold::strides_and_offset;

@@ -179,7 +179,8 @@ impl Walk<'_> {
             return;
         }
         let Some(effects) = self.effects.of(self.ctx, ssa, o) else { return };
-        if effects.iter().any(|e| e.kind != EffectKind::Read) {
+        // 只读缺省内存的才能合并；易变状态（计数器等）的读每次都不同
+        if effects.iter().any(|e| !e.is_memory_read()) {
             return;
         }
         let read_only = !effects.is_empty();

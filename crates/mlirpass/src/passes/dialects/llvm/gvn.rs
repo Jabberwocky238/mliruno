@@ -27,7 +27,7 @@ use super::super::super::conversions::{Build, LlvmTy, case_values, parse_int};
 use super::super::super::transforms::Dominators;
 use super::sroa::gep_offset;
 use crate::passes::manager::{isolated_children, run_each};
-use crate::{EffectKind, EffectsTable, Pass, PassCx, PassError};
+use crate::{EffectKind, EffectsTable, Pass, PassCx, PassError, Resource};
 
 /// 全局值编号：冗余读与分支条件传播
 pub struct GlobalValueNumbering {
@@ -331,7 +331,7 @@ impl Func<'_, '_> {
         match self.gvn.effects.of(self.ctx, ssa, o) {
             Some(es) => es
                 .iter()
-                .filter(|e| matches!(e.kind, EffectKind::Write | EffectKind::Free))
+                .filter(|e| matches!(e.kind, EffectKind::Write | EffectKind::Free) && e.resource == Resource::Memory)
                 .map(|e| match e.on {
                     Some(v) => Clobber::At(Loc { base: mem.loc(ssa, v, ssa.value(v).ty()).base, off: None, size: None }),
                     None => Clobber::Escaped,

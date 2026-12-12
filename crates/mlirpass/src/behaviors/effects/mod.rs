@@ -10,6 +10,7 @@ mod bufferization;
 mod gpu;
 mod linalg;
 mod memref;
+mod riscv;
 mod vector;
 
 use alloc::boxed::Box;
@@ -28,27 +29,54 @@ pub enum EffectKind {
     Alloc,
     Free}
 
-/// 一项副作用：种类，以及作用在哪个值上（`None` 为不特定的内存）
+/// 副作用作用的资源（MLIR `SideEffects::Resource`）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Resource {
+    /// 缺省的内存（MLIR `DefaultResource`）
+    #[default]
+    Memory,
+    /// 易变的状态：每次读都可能不同（周期 / 时间 / 指令计数器等）。只读它的 op 结果没人用时可以删，
+    /// 但两次读不能合并（CSE / GVN），也不能挪动出循环（LICM）
+    Volatile,
+}
+
+/// 一项副作用：种类、资源，以及作用在哪个值上（`None` 为资源里不特定的位置）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Effect {
     pub kind: EffectKind,
-    pub on: Option<ValueId>}
+    pub on: Option<ValueId>,
+    pub resource: Resource}
 
 impl Effect {
     pub fn read(v: ValueId) -> Self {
-        Self { kind: EffectKind::Read, on: Some(v) }
+        Self { kind: EffectKind::Read, on: Some(v), resource: Resource::Memory }
     }
 
     pub fn write(v: ValueId) -> Self {
-        Self { kind: EffectKind::Write, on: Some(v) }
+        Self { kind: EffectKind::Write, on: Some(v), resource: Resource::Memory }
     }
 
     pub fn alloc(v: ValueId) -> Self {
-        Self { kind: EffectKind::Alloc, on: Some(v) }
+        Self { kind: EffectKind::Alloc, on: Some(v), resource: Resource::Memory }
     }
 
     pub fn free(v: ValueId) -> Self {
-        Self { kind: EffectKind::Free, on: Some(v) }
+        Self { kind: EffectKind::Free, on: Some(v), resource: Resource::Memory }
+    }
+
+    /// 读易变状态（见 [`Resource::Volatile`]）
+    pub fn volatile_read() -> Self {
+        Self { kind: EffectKind::Read, on: None, resource: Resource::Volatile }
+    }
+
+    /// 写易变状态
+    pub fn volatile_write() -> Self {
+        Self { kind: EffectKind::Write, on: None, resource: Resource::Volatile }
+    }
+
+    /// 只读缺省内存（可以和别的同样的读合并）
+    pub fn is_memory_read(&self) -> bool {
+        self.kind == EffectKind::Read && self.resource == Resource::Memory
     }
 }
 
@@ -230,6 +258,7 @@ impl EffectsTable {
         t.add::<dialects::vector::PrintOp>();
         t.add::<dialects::affine::LoadOp>().add::<dialects::affine::VectorLoadOp>().add::<dialects::affine::StoreOp>().add::<dialects::affine::VectorStoreOp>();
         t.add::<dialects::affine::DmaStartOp>().add::<dialects::affine::DmaWaitOp>();
+        t.add::<dialects::riscv::Csrrs>().add::<dialects::riscv::CsrrsRv32>();
         t
     }
 
@@ -245,7 +274,7 @@ impl EffectsTable {
     }
 
     /// `op` 删掉也不影响程序（MLIR 的 `isOpTriviallyDead`）：不是终结符、结果都没人用，
-    /// 副作用已知且只有读、或分配自己的结果
+    /// 副作用已知且只有读（含易变状态的读）、或分配自己的结果
     pub fn trivially_dead(&self, ctx: &Context, ssa: &SsaCfg<'_>, op: OpId) -> bool {
         !ssa.op(op).results().iter().any(|&v| ssa.value(v).has_uses()) && self.would_be_trivially_dead(ctx, ssa, op)
     }
