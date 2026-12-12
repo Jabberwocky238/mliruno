@@ -1,13 +1,11 @@
 //! 访存：`amdgpu.transpose_load`、`global_transpose_load`、`gather_to_lds`
 
-use alloc::vec::Vec;
 
 use mlircontext::{OpId, Type, ValueId};
 use mlirformat::dialects::{amdgpu, rocdl};
 
 use super::{I32, bitcast, i32_attr, make, ty};
-use crate::passes::conversions::memref_to_llvm::Layout;
-use crate::passes::conversions::vector_to_llvm::strided_ptr;
+use crate::passes::conversions::vector_to_llvm::element_ptr;
 use crate::passes::conversions::{Cast, LlvmTypes};
 use crate::{Chipset, Rewriter, Rule, RuleTable};
 
@@ -18,15 +16,6 @@ pub(super) fn register(t: &mut RuleTable, types: LlvmTypes, chipset: Chipset) {
 const GFX950: Chipset = Chipset::new(9, 5, 0);
 const GFX1200: Chipset = Chipset::new(12, 0, 0);
 const GFX1250: Chipset = Chipset::new(12, 5, 0);
-
-/// memref 元素地址（MLIR `getStridedElementPtr`），`nw` 是 gep 的 no-wrap 位
-fn element_ptr(rw: &mut Rewriter<'_, '_>, types: &LlvmTypes, mem: ValueId, indices: &[ValueId], nw: u32, op: OpId) -> Option<ValueId> {
-    let mty = ty(rw, mem);
-    let lay = Layout::of(types, &mty)?;
-    let desc = Cast::operand(rw, types, mem, op);
-    let idx: Vec<_> = indices.iter().map(|&i| Cast::operand(rw, types, i, op)).collect();
-    Some(strided_ptr(rw, types, &lay, desc, &idx, nw, op))
-}
 
 /// 转置读的结果：16 位以下元素按 i32 向量返回，否则就是转换后的结果类型
 fn tr_result(types: &LlvmTypes, res: &Type<'_>, n: usize, w: u32) -> Type<'static> {

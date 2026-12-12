@@ -9,6 +9,7 @@
 //! - `barrier`：rocdl 的 gpu.barrier → 栅栏 + 屏障
 //! - `subgroup`：rocdl 的 subgroup_id、subgroup_broadcast、ballot、shuffle
 //! - `nvvm`：nvvm 的索引类 op、lane_id、barrier、shuffle、ballot
+//! - `wmma`：nvvm 的 subgroup_mma_* → nvvm.wmma.*（含 `!gpu.mma_matrix` 的类型转换）
 //! - `shmem`：dynamic_shared_memory → 零长全局
 //! - `printf`：gpu.printf（HIP / OpenCL）
 //! - `math`：math → `__ocml_*` 调用
@@ -22,6 +23,7 @@ mod nvvm;
 mod printf;
 mod shmem;
 mod subgroup;
+mod wmma;
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -31,7 +33,7 @@ use mlirformat::dialects::{func, gpu};
 use mlirformat::{Exec, SsaCfg};
 
 use super::{AmdgpuToRocdl, ConvertToLlvm, Lowering, LlvmTypes, ReconcileUnrealizedCasts};
-use crate::{Chipset, Pass, PassCx, PassError, RuleTable};
+use crate::{Canonicalize, Chipset, Pass, PassCx, PassError, RuleTable};
 
 /// AMDGCN 的数据布局（同上游 `amdgcnDataLayout`）
 const AMDGCN_DATA_LAYOUT: &str = "e-p:64:64-p1:64:64-p2:32:32-p3:32:32-p4:64:64-p5:32:32-p6:32:32-p7:160:256:256:32-p8:128:128:128:48-p9:192:256:256:32-i64:64-v16:16-v24:32-v32:32-v48:64-v96:128-v192:256-v256:256-v512:512-v1024:1024-v2048:2048-n32:64-S32-A5-G1-ni:7:8:9";
@@ -40,6 +42,7 @@ const DATA_LAYOUT: &str = "llvm.data_layout";
 const EMIT_C_INTERFACE: &str = "llvm.emit_c_interface";
 
 pub use printf::Runtime as GpuRuntime;
+pub(super) use wmma::mma_llvm_type;
 use printf::Runtime;
 
 /// 目标厂商
@@ -90,8 +93,12 @@ impl Lower {
     fn run<'a>(&self, pass: &str, v: Vendor, runtime: Runtime, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, exec: &dyn Exec) -> Result<(), PassError> {
         let modules: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).get::<gpu::GPUModuleOp>().is_some()).collect();
         let types = self.types(v);
+        // 先贪心改写（同上游 `populateGpuRewritePatterns` + `applyPatternsGreedily`：展开 global_id，顺带折叠、合并常量）
+        let mut pre = Canonicalize::new().top_down(false);
+        index::register_common(pre.rules_mut());
         for m in modules {
             Self::prepare(ssa, m, v);
+            pre.run(cx, ssa, m, exec)?;
             let mut rules = RuleTable::new();
             match v {
                 Vendor::Rocdl(chipset) => {
@@ -101,8 +108,8 @@ impl Lower {
                     subgroup::register(&mut rules, types, chipset);
                 }
                 Vendor::Nvvm => {
-                    index::register_common(&mut rules);
                     nvvm::register(&mut rules, types);
+                    wmma::register(&mut rules, types);
                 }
             }
             Lowering::partial(rules, &["gpu"]).run(pass, cx, ssa, m, exec)?;

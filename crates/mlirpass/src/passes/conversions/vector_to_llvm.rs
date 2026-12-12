@@ -400,6 +400,15 @@ fn alignment(t: &LlvmTypes, explicit: &Option<Attribute<'_>>, vty: &Type<'_>, mt
     pref_align(t, &s.elem)
 }
 
+/// memref `mem` 在 `indices` 处的元素地址（MLIR `getStridedElementPtr`，操作数先转成描述符 / index），`nw` 是 gep 的 no-wrap 位
+pub(super) fn element_ptr(rw: &mut Rewriter<'_, '_>, types: &LlvmTypes, mem: ValueId, indices: &[ValueId], nw: u32, op: OpId) -> Option<ValueId> {
+    let mty = rw.ssa().value(mem).ty().clone().into_static();
+    let lay = Layout::of(types, &mty)?;
+    let desc = Cast::operand(rw, types, mem, op);
+    let idx: Vec<_> = indices.iter().map(|&i| Cast::operand(rw, types, i, op)).collect();
+    Some(strided_ptr(rw, types, &lay, desc, &idx, nw, op))
+}
+
 /// 元素地址（同 MLIR `getStridedElementPtr`）：基址 = 对齐指针（偏移非 0 时再 `gep 偏移`），
 /// 下标按步长乘加（步长为 1 的不乘），最后 `gep`；`nw` 是 gep 的 no-wrap 位（1 inbounds、2 nusw、4 nuw）
 pub(super) fn strided_ptr(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, lay: &Layout, desc: ValueId, indices: &[ValueId], nw: u32, op: OpId) -> ValueId {

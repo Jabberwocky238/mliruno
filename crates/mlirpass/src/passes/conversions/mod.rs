@@ -325,6 +325,8 @@ impl LlvmTypes {
             // 函数类型的值是函数指针（同 MLIR `convertFunctionType`）
             Type::Function(_) => self.ptr(),
             // complex<T> → `!llvm.struct<(T, T)>`（同 MLIR `convertComplexType`）
+            // nvvm 下 `!gpu.mma_matrix` → wmma 片段（同 MLIR `convertMMAToLLVMType`）
+            Type::Extended(e) if self.spaces == GpuSpaces::Nvvm && e.name == "gpu.mma_matrix" => gpu_lower::mma_llvm_type(ty).unwrap_or_else(|| ty.clone().into_static()),
             Type::Complex(e) => {
                 let e = self.convert(e);
                 mlirformat::Cursor::fixed_type(&alloc::format!("!llvm.struct<({e}, {e})>"))
@@ -342,7 +344,7 @@ impl LlvmTypes {
             Type::Shaped(s) => self.convertible(&s.elem),
             Type::Complex(e) => self.convertible(e),
             Type::Tuple(_) | Type::NoneType | Type::Token => false,
-            Type::Extended(e) => e.name.starts_with("llvm."),
+            Type::Extended(e) => e.name.starts_with("llvm.") || (self.spaces == GpuSpaces::Nvvm && e.name == "gpu.mma_matrix"),
             Type::Integer { .. } | Type::Index | Type::Function(_) => true,
         }
     }
