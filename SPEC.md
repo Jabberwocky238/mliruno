@@ -210,7 +210,11 @@ mliruno 中**所有** IR 分析与操作变换都基于 `SsaCfg` 进行。
   - 注册表每个 op 一条记录 `OpRecord`：`Op` 的常量直接存成字段（`DIALECT`、`NAME`、`ISOLATED_FROM_ABOVE`、`DEFAULT_DIALECT`、`TRAITS`、`SLOTS`、`OPCODE`），
     要按类型执行的代码是函数指针组 `IrFns: FnSetOf<T>`（`parse`、`print`、结果名 / 入口块参数名、`restate`（`accepts` 即 `restate(..).is_some()`）、
     `default_state`、`verify`→`IRVerify`）；汇编 / 机器码是可选的 `AsmFns` / `McFns`（取代 `AsmUNO` / `McUNO`）。
-  - **键是 `(&'static str, &'static str)` = `(DIALECT, NAME)`**（用户定的方案 A）：`FnTable<(&'static str, &'static str), OpRecord>`，
+  - **每个 op 一条编译期造好的静态记录，注册仍是运行时动态的**（用户 2026-12-11 定）：`OpRecord::of::<T>()` 是 `const fn`；
+    `register_op::<T>()` 里取 `const { &OpRecord::of::<T>() }`（每个 `T` 一条 `&'static OpRecord`，在只读数据段，同类型重复注册地址相同），
+    运行时只把这个指针挂进表。用泛型生成，不靠 `#[mlir::op]` 宏，手写读写的 op（riscv / aarch64）同样适用。不做方言级常量 op 表，按需注册（riscv 扩展）不变。
+    op 结构体本身不存进表，只在 pass 需要字段时经 `TryFrom<&Operation>` 取出；解析 / 打印 / 起名 / verify / trait 查询走记录（快路径）。
+  - **键是 `(&'static str, &'static str)` = `(DIALECT, NAME)`**（用户定的方案 A）：`FnTable<(&'static str, &'static str), &'static OpRecord>`，
     查找时把完整名字在第一个 `.` 处切开（方言名不含点）；**op 编号（kind）就是 `FnTable` 的位置编号**，不另维护 `kinds` / `by_name`。
   - **尽可能减少分配**（用户要求）：注册与查找不拼字符串、不分配（删去现有 `format!("{}.{}")`、`HashMap<String, u32>`、记录里的 `String` 名字）；
     打印时方言与 op 名分两段写出；`default_state` 是函数指针按需构造，不在注册时预先建好；记录里只放 `&'static` 数据与函数指针。
