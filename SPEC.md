@@ -202,9 +202,20 @@ mliruno 中**所有** IR 分析与操作变换都基于 `SsaCfg` 进行。
 
 - **`Operation` 是通用结构，存放所有 op 的通用数据**；写入和写出 `SsaCfg`（解析 / 打印）的过程都只操作 `Operation`。
   结构化的 op 结构体服务于后续的 mlirpass。
-- `Dialect` trait 在 mlirformat（用户 2026-12-06 定，与原 `DialectRegistry` 合并）：带 `NAMESPACE`，提供 `register_op` / `lookup`，`OpTable` 按 op 名存
-  `Box<dyn OpUNO>`——表里存的就是 op 结构体本身（`Box::new(T::default())`），`OpUNO` 是它可 `dyn` 的一面，对所有
-  `Op + IRParse + IRPrint` 的结构体自动实现（汇编 / 机器码同理：`AsmUNO`、`McUNO`），不用任何包装类型；`lookup` 按完整 op 名匹配方言前缀后快速查找。
+- `Dialect` trait 在 mlirformat（用户 2026-12-06 定，与原 `DialectRegistry` 合并）：带 `NAMESPACE`，提供 `register_op` / `lookup`。
+- **注册表是函数指针表，不用 `dyn`**（用户 2026-12-11 定，取代原 `Box<dyn OpUNO>`）：
+  - 通用设施在 moremath `function_pointer.rs`：`FnSet`（`fn` 指针组成的 `Copy` 结构体，即手写虚表）、`FnSetOf<T>`（关联常量 `OF`
+    为类型 `T` 填好，对 trait 做 blanket 实现，编译期算好，无全局变量）、`FnTable<K, V>`（按键查、保持插入次序、位置编号稳定，同键覆盖不改位置）。
+  - `OpUNO<'a>` 是**纯组合 trait**：`Op<'a> + IRParse<'a> + IRPrint + IRVerify`，blanket 实现，**没有方法**。
+  - 注册表每个 op 一条记录 `OpRecord`：`Op` 的常量直接存成字段（`DIALECT`、`NAME`、`ISOLATED_FROM_ABOVE`、`DEFAULT_DIALECT`、`TRAITS`、`SLOTS`、`OPCODE`），
+    要按类型执行的代码是函数指针组 `IrFns: FnSetOf<T>`（`parse`、`print`、结果名 / 入口块参数名、`restate`（`accepts` 即 `restate(..).is_some()`）、
+    `default_state`、`verify`→`IRVerify`）；汇编 / 机器码是可选的 `AsmFns` / `McFns`（取代 `AsmUNO` / `McUNO`）。
+  - **键是 `(&'static str, &'static str)` = `(DIALECT, NAME)`**（用户定的方案 A）：`FnTable<(&'static str, &'static str), OpRecord>`，
+    查找时把完整名字在第一个 `.` 处切开（方言名不含点）；**op 编号（kind）就是 `FnTable` 的位置编号**，不另维护 `kinds` / `by_name`。
+  - **尽可能减少分配**（用户要求）：注册与查找不拼字符串、不分配（删去现有 `format!("{}.{}")`、`HashMap<String, u32>`、记录里的 `String` 名字）；
+    打印时方言与 op 名分两段写出；`default_state` 是函数指针按需构造，不在注册时预先建好；记录里只放 `&'static` 数据与函数指针。
+  - 函数指针写成高阶生命周期（`for<'a> fn(..)`）时，被取地址的泛型函数的生命周期必须 late-bound（约束写 `T: for<'b> X<'b>`）。
+  - 这是注册表的读写派发；pass / pattern / interface 的行为派发仍用类型列表静态派发，不用函数指针表（原规矩不变）。
 - 方言通过**运行时**的 `register_op` 操作注册 op，而不是编译期固定。注册的是**类型**：`dialect.register_op::<AddOp>()`。
 - 方言实现 dialect trait；op trait 只能注册给 dialect trait（op 只能注册到某个方言里，不存在脱离方言的注册）。
 - **operation 是 op 的原始状态，没有类型可言**：`SsaCfg` 中存放的是无类型的 operation。
