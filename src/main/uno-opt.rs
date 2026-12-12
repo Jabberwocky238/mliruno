@@ -28,7 +28,7 @@ use mliruno::format::{dialect, At, Dialects, Exec, PrintFlags, SsaCfg};
 use mliruno::moremath::{ThreadMulti, ThreadSingle};
 use mliruno::target::{AsmText, ElfObject, Memory, Module, ObjectBuilder, Target};
 use mliruno::pass::{
-    Aarch64RegAlloc, AffineToScf, ArithToLlvm, ArithToRiscv, Canonicalize, CfToLlvm, DiScopeForLlvmFunc, CommonSubexpressionElimination, BufferLoopHoisting, BufferResultsToOutParams, DropEquivalentBufferResults, EliminateEmptyTensors, EmptyTensorToAllocTensor, ExpandRealloc, LowerDeallocations, BufferDeallocationSimplification, ForToWhileLoop, ForallToForLoop, ForallToParallelLoop, ParallelForToNestedFors, StaticMemoryPlanner, MemoryPlannerAlgorithm, ArenaMode, ComplexRange, ComplexToLlvm, ComplexToStandard, TosaToLinalg, TosaToMLProgram, TosaToTensor, TosaArithConstantToTosaConst, TosaConvertIntegerTypeToSignless, TosaDowngrade1p1To1p0, TosaLayerwiseConstantFold, TosaOptionalDecompositions, ConvertToLlvm, TrivialDeadCodeElimination, ExpandStridedMetadata, Inline, FuncToLlvm, IndexToLlvm, LlvmToAarch64, LlvmToRiscv, LlvmToX86, X86RegAlloc, LoopInvariantCodeMotion, IndVarSimplify, LoopHoist, LoopRotate, LoopUnroll, LlvmTypes, Sccp, MathToFuncs, MathToLibm, MathToLlvm,
+    Aarch64RegAlloc, AffineToScf, ArithToLlvm, ArithToRiscv, Canonicalize, CfToLlvm, DiScopeForLlvmFunc, CommonSubexpressionElimination, BufferLoopHoisting, BufferResultsToOutParams, DropEquivalentBufferResults, EliminateEmptyTensors, EmptyTensorToAllocTensor, ExpandRealloc, LowerDeallocations, BufferDeallocationSimplification, ForToWhileLoop, ForallToForLoop, ForallToParallelLoop, ParallelForToNestedFors, StaticMemoryPlanner, MemoryPlannerAlgorithm, ArenaMode, ComplexRange, ComplexToLlvm, ComplexToStandard, TosaToLinalg, TosaToMLProgram, VectorToXeGPU, AttachTarget, TargetKind, TosaToTensor, TosaArithConstantToTosaConst, TosaConvertIntegerTypeToSignless, TosaDowngrade1p1To1p0, TosaLayerwiseConstantFold, TosaOptionalDecompositions, ConvertToLlvm, TrivialDeadCodeElimination, ExpandStridedMetadata, Inline, FuncToLlvm, IndexToLlvm, LlvmToAarch64, LlvmToRiscv, LlvmToX86, X86RegAlloc, LoopInvariantCodeMotion, IndVarSimplify, LoopHoist, LoopRotate, LoopUnroll, LlvmTypes, Sccp, MathToFuncs, MathToLibm, MathToLlvm,
     AmdgpuEmulateAtomics, AmdgpuMaskedloadToLoad, AmdgpuToRocdl, GpuRuntime, GpuToNvvm, GpuToRocdl, MathToXevm, XevmToLlvm, ArithToAmdgpu, Chipset, PromoteBuffersToStack, RemoveDeadValues, ResolveShapedTypeResultDims, ScfForLoopCanonicalization, GlobalValueNumbering, InstCombine, Mem2Reg, Sroa, MemRefToLlvm, ScalarReplacementOfAggregates, Pass, PassCx, PassManager, ReconcileUnrealizedCasts, RequestCWrappers, RegionSimplify, AffineFoldMemRefAliasOps, FoldMemRefAliasOps, MathExpandOps, BufferizeOptions, Heuristic, LayoutMap, MemorySpace, OneShotBufferize, AffineLoopInvariantCodeMotion, AffineExpandIndexOps, AffineSimplifyWithBounds, AffineVectorize, LinalgFoldIntoElementwise, LinalgFoldUnitExtentDims, LinalgFuseElementwise, LinalgGeneralize, LinalgInlineScalarOperands, LinalgMorph, MorphDirections, RiscvFloatAbi, RiscvRegAlloc, ScfToCf, SymbolDce, TailCallElim, UbToLlvm, Verifier, VectorToLlvm, VectorToLlvmOptions,
 };
 
@@ -98,7 +98,7 @@ struct Cli {
 
 /// 可以单独作为选项给出的 pass：（名字，说明）。名字也是 clap 的参数名，选项写在 `=` 后（`k=v` 以空格分隔），
 /// 如 `--canonicalize="region-simplify=aggressive"`、`--convert-func-to-llvm="index-bitwidth=32"`
-const PASSES: [(&str, &str); 85] = [
+const PASSES: [(&str, &str); 89] = [
     ("canonicalize", "规范化（选项 region-simplify=normal|aggressive、top-down、max-iterations=N、cse-between-iterations）"),
     ("cse", "公共子表达式消除"),
     ("trivial-dce", "删显然死的 op 与走不到的块"),
@@ -139,6 +139,10 @@ const PASSES: [(&str, &str); 85] = [
     ("ensure-debug-info-scope-on-llvm-func", "给 llvm.func 补调试信息作用域（#llvm.di_subprogram 融合进位置；选项 emission-kind=None|Full|LineTablesOnly|DebugDirectivesOnly）"),
     ("tosa-layerwise-constant-fold", "常量输入的 tosa.transpose / reciprocal / reduce_* 算成 tosa.const（选项 aggressive-reduce-constant）"),
     ("tosa-to-linalg", "tosa.resize → linalg.generic"),
+    ("nvvm-attach-target", "给名字匹配的 gpu.module 加 #nvvm.target（选项 module、triple、chip、features、O、fast、ftz、l 等）"),
+    ("rocdl-attach-target", "给名字匹配的 gpu.module 加 #rocdl.target（选项 module、triple、chip、features、abi、O、wave64、fast、daz、finite-only 等）"),
+    ("xevm-attach-target", "给名字匹配的 gpu.module 加 #xevm.target（选项 module、triple、chip、O、l、cmd-options）"),
+    ("convert-vector-to-xegpu", "vector 的 transfer_read/write、load/store、gather/scatter、contract → xegpu"),
     ("tosa-to-mlprogram", "tosa.variable / variable_read / variable_write → ml_program 全局量与读写"),
     ("tosa-to-tensor", "tosa.reshape / slice / pad / concat → tensor"),
     ("tosa-arith-const-to-tosa-const", "静态形状张量的 arith.constant → tosa.const"),
@@ -563,6 +567,19 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
             }
             Ok(Box::new(TosaLayerwiseConstantFold::new(aggressive)) as Box<dyn Pass>)
         }
+        "nvvm-attach-target" | "rocdl-attach-target" | "xevm-attach-target" => {
+            let kind = match name {
+                "nvvm-attach-target" => TargetKind::Nvvm,
+                "rocdl-attach-target" => TargetKind::Rocdl,
+                _ => TargetKind::Xevm,
+            };
+            let mut p = AttachTarget::new(kind);
+            for (k, v) in &kv {
+                p = p.option(k, v.as_ref())?;
+            }
+            Ok(Box::new(p) as Box<dyn Pass>)
+        }
+        "convert-vector-to-xegpu" => no_opts(&kv).map(|()| Box::new(VectorToXeGPU::new()) as Box<dyn Pass>),
         "tosa-to-mlprogram" => no_opts(&kv).map(|()| Box::new(TosaToMLProgram::new()) as Box<dyn Pass>),
         "tosa-to-linalg" => no_opts(&kv).map(|()| Box::new(TosaToLinalg::new()) as Box<dyn Pass>),
         "tosa-to-tensor" => no_opts(&kv).map(|()| Box::new(TosaToTensor::new()) as Box<dyn Pass>),

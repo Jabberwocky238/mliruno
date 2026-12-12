@@ -127,7 +127,7 @@ impl<'a> Rule<'a> for ReinterpretCastOpConstantFolder {
     }
 }
 
-struct ExtractStridedMetadataConstants;
+pub(crate) struct ExtractStridedMetadataConstants;
 
 impl<'a> Rule<'a> for ExtractStridedMetadataConstants {
     type Root = memref::ExtractStridedMetadataOp;
