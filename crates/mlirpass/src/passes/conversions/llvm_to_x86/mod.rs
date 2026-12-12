@@ -13,12 +13,14 @@
 //! 3. [`ReconcileUnrealizedCasts`] 消掉成对的转换；再删掉结果没人用、也没有副作用的 x86 指令。
 //!
 //! 值的约定、各类 op 的规则见各文件：`int.rs`（整数）、`mem.rs`（访存、地址）、`ctrl.rs`（控制流、调用约定）、
-//! `float.rs`（浮点）、`wide.rs`（`i128`）；`emit.rs` 是生成指令的小工具。原子读改写、内建函数还没做（规则不匹配，报错）。
+//! `float.rs`（浮点）、`wide.rs`（`i128`）、`intr.rs`（内建函数）、`atomic.rs`（原子读改写）；`emit.rs` 是生成指令的小工具。
 
+mod atomic;
 mod ctrl;
 mod emit;
 mod float;
 mod int;
+mod intr;
 mod mem;
 mod wide;
 
@@ -55,6 +57,8 @@ impl LlvmToX86 {
         ctrl::register(&mut rules);
         float::register(&mut rules);
         wide::register(&mut rules);
+        intr::register(&mut rules);
+        atomic::register(&mut rules);
         Self { rules, behaviors: Behaviors::upstream() }
     }
 
@@ -172,10 +176,10 @@ impl LlvmToX86 {
     }
 }
 
-/// 有副作用的 x86 op（结果没人用也不能删）：调用、系统指令
+/// 有副作用的 x86 op（结果没人用也不能删）：调用、原子读改写、系统指令
 fn has_effects(name: &str) -> bool {
     let n = name.trim_start_matches("x86.");
-    n.starts_with("call") || matches!(n, "syscall" | "int3" | "ud2" | "mfence" | "lfence" | "sfence" | "hlt")
+    n.starts_with("call") || n.starts_with("cmpxchg") || n.starts_with("xadd") || n.starts_with("xchg") || matches!(n, "syscall" | "int3" | "ud2" | "mfence" | "lfence" | "sfence" | "hlt")
 }
 
 /// 反复删掉 `root` 里结果都没人用、没有副作用的 x86 op，直到不再变化

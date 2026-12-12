@@ -33,6 +33,7 @@ pub(super) const CC_E: u8 = 4;
 pub(super) const CC_NE: u8 = 5;
 pub(super) const CC_BE: u8 = 6;
 pub(super) const CC_A: u8 = 7;
+pub(super) const CC_S: u8 = 8;
 pub(super) const CC_P: u8 = 10;
 pub(super) const CC_NP: u8 = 11;
 pub(super) const CC_L: u8 = 12;

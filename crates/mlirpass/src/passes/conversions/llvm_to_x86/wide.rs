@@ -4,7 +4,7 @@
 //!   乘：`mul`（rdx:rax）得低半之积的高 64 位，加上两个交叉积（`imul`）。
 //! - 移位：常量移位量直接拼；变量移位量（只看低半的低 7 位）先按"< 64"拼，再按第 6 位用 `cmov` 选"≥ 64"的结果。
 //! - 比较：相等看两半异或的或；大小看高半，高半相等时看低半（无符号），`cmov` 选。
-//! - 扩展、截断、常量、`select`、取数存数按半做；除法、取余、与浮点互转调 compiler-rt / libgcc（`__divti3` / `__floattidf` …）。
+//! - 扩展、截断、常量、`select`、取数存数按半做；`ctlz` / `cttz` 两半各算再选；除法、取余、与浮点互转调 compiler-rt / libgcc（`__divti3` / `__floattidf` …）。
 //! - 标志不进寄存器分配：读标志的 `cmov` / `setcc` 与产生它的 `cmp` 之间只放 `mov`（不改标志）。
 //! - 整数规则（`int.rs`）遇到 `i128` 不匹配，同一个根接着试这里的。
 
@@ -578,6 +578,45 @@ impl<'a> Rule<'a> for Store {
     }
 }
 
+/// `ctlz` / `cttz`：两半各算，按高半（`ctlz`）/ 低半（`cttz`）是否为零选
+fn count_zeros(rw: &mut Rewriter<'_, '_>, op: OpId, x: ValueId, leading: bool) -> bool {
+    if !wide_result(rw, op) {
+        return false;
+    }
+    let mut e = Emit::new(rw, op);
+    let Some((a0, a1)) = e.pair(x) else { return false };
+    let count = |e: &mut Emit<'_, '_, '_>, v| if leading { super::intr::clz(e, v) } else { super::intr::ctz(e, v) };
+    let (first, second) = if leading { (a1, a0) } else { (a0, a1) };
+    let n1 = count(&mut e, first);
+    let n2 = count(&mut e, second);
+    let n2 = e.add_imm(n2, 64);
+    let z = e.li(0);
+    // 比较紧挨着 `cmov`（上面的 `bsr` / `bsf`、减法都改标志）
+    let f = e.test(first);
+    let lo = csel(&mut e, n2, n1, f, EQ);
+    done(e.rw, op, lo, z)
+}
+
+struct Ctlz;
+
+impl<'a> Rule<'a> for Ctlz {
+    type Root = llvm::CountLeadingZerosOp;
+
+    fn rewrite(&self, r: &llvm::CountLeadingZerosOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        count_zeros(rw, op, r.in_, true)
+    }
+}
+
+struct Cttz;
+
+impl<'a> Rule<'a> for Cttz {
+    type Root = llvm::CountTrailingZerosOp;
+
+    fn rewrite(&self, r: &llvm::CountTrailingZerosOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        count_zeros(rw, op, r.in_, false)
+    }
+}
+
 /// 浮点类型的库函数后缀与类
 fn float(t: &Type<'_>) -> Option<(&'static str, Class)> {
     match t {
@@ -651,6 +690,6 @@ pub(super) fn register(t: &mut RuleTable) {
     t.add(Add).add(Sub).add(Mul).add(And).add(Or).add(Xor).add(Shl).add(LShr).add(AShr);
     t.add(SDiv).add(UDiv).add(SRem).add(URem).add(ICmp).add(Select);
     t.add(ZExt).add(SExt).add(Trunc).add(Constant).add(Zero).add(Poison).add(Undef);
-    t.add(Load).add(Store);
+    t.add(Load).add(Store).add(Ctlz).add(Cttz);
     t.add(SIToFP).add(UIToFP).add(FPToSI).add(FPToUI);
 }

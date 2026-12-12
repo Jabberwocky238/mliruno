@@ -243,7 +243,8 @@ two_address!(
     CmovnpRr, CmovlRr, CmovgeRr, CmovleRr, CmovgRr, AddsdRr, SubsdRr, MulsdRr,
     DivsdRr, AddssRr, SubssRr, MulssRr, DivssRr, XorpsRr, AndpsRr, AndnpsRr,
     OrpsRr, AndpdRr, MaxsdRr, MinsdRr, MaxssRr, MinssRr, Cvtsi2sdRr, Cvtsi2ssRr,
-    Cvtss2sdRr, Cvtsd2ssRr, SqrtsdRr, SqrtssRr,
+    Cvtss2sdRr, Cvtsd2ssRr, SqrtsdRr, SqrtssRr, BsrRr, BsfRr, BswapR, XaddMr,
+    XchgMr,
 );
 
 impl Isa for X86 {
