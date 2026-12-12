@@ -16,7 +16,7 @@ use mlirformat::dialects::llvm::{self, AtomicOrdering};
 
 use super::super::Cast;
 use super::super::llvm_lower::{Ty, parse_int};
-use super::emit::{Class, Emit, XV};
+use super::emit::{Class, Emit, XV, is_mask};
 use crate::{Rewriter, Rule, RuleTable};
 
 /// 访问 `size` 字节时偏移 `off` 能直接编码：按大小缩放的无符号 12 位，或不缩放的 -256..256（编码由 op 自己挑）
@@ -69,6 +69,7 @@ const fn bytes(c: Class) -> Option<i64> {
         Class::X(16) => Some(2),
         Class::X(32) | Class::F32 => Some(4),
         Class::X(64) | Class::F64 => Some(8),
+        Class::V { .. } => Some(16),
         Class::X(_) => None,
     }
 }
@@ -82,6 +83,9 @@ impl<'a> Rule<'a> for Load {
     fn rewrite(&self, r: &llvm::LoadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(c) = Class::of(&r.res) else { return false };
         let Some(size) = bytes(c) else { return false };
+        if is_mask(&r.res) {
+            return false;
+        }
         let mut e = Emit::new(rw, op);
         let Some(addr) = e.get(r.addr) else { return false };
         if at_least(r.ordering, AtomicOrdering::SeqCst) {
@@ -97,6 +101,7 @@ impl<'a> Rule<'a> for Load {
             Class::X(_) => e.v(&aarch64::Ldr { rt, rn, offset, unscaled }),
             Class::F32 => e.v(&aarch64::Ldr { rt: DataReg::Fpr(Fpr { size: FpSize::S, num: None }), rn, offset, unscaled }),
             Class::F64 => e.v(&aarch64::Ldr { rt: DataReg::Fpr(Fpr { size: FpSize::D, num: None }), rn, offset, unscaled }),
+            Class::V { .. } => e.v(&aarch64::Ldr { rt: DataReg::Fpr(Fpr { size: FpSize::Q, num: None }), rn, offset, unscaled }),
         };
         if at_least(r.ordering, AtomicOrdering::Acquire) {
             dmb(&mut e);
@@ -115,6 +120,9 @@ impl<'a> Rule<'a> for Store {
     fn rewrite(&self, r: &llvm::StoreOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(c) = Class::of(rw.ssa().value(r.value).ty()) else { return false };
         let Some(size) = bytes(c) else { return false };
+        if is_mask(rw.ssa().value(r.value).ty()) {
+            return false;
+        }
         let mut e = Emit::new(rw, op);
         let (Some(data), Some(addr)) = (e.get(r.value), e.get(r.addr)) else { return false };
         if at_least(r.ordering, AtomicOrdering::Release) {
@@ -129,6 +137,7 @@ impl<'a> Rule<'a> for Store {
             Class::X(_) => e.op(&aarch64::Str { data, kind: DataKind::X, rn, offset, unscaled }),
             Class::F32 => e.op(&aarch64::Str { data, kind: DataKind::Fp(FpSize::S), rn, offset, unscaled }),
             Class::F64 => e.op(&aarch64::Str { data, kind: DataKind::Fp(FpSize::D), rn, offset, unscaled }),
+            Class::V { .. } => e.op(&aarch64::Str { data, kind: DataKind::Fp(FpSize::Q), rn, offset, unscaled }),
         };
         if at_least(r.ordering, AtomicOrdering::SeqCst) {
             dmb(&mut e);

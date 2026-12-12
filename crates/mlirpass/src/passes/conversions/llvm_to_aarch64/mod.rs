@@ -14,7 +14,7 @@
 //! 3. [`ReconcileUnrealizedCasts`] 消掉成对的转换；再删掉结果没人用、也没有副作用的 aarch64 指令。
 //!
 //! 值的约定、各类 op 的规则见各文件：`int.rs`（整数）、`mem.rs`（访存、地址）、`ctrl.rs`（控制流、调用约定）、
-//! `float.rs`（浮点）、`intr.rs`（内建函数）、`atomic.rs`（原子读改写）、`wide.rs`（`i128`）；`emit.rs` 是生成指令的小工具。
+//! `float.rs`（浮点）、`intr.rs`（内建函数）、`atomic.rs`（原子读改写）、`wide.rs`（`i128`）、`vec.rs`（128 位向量）；`emit.rs` 是生成指令的小工具。
 
 mod atomic;
 mod ctrl;
@@ -23,12 +23,13 @@ mod float;
 mod int;
 mod intr;
 mod mem;
+mod vec;
 mod wide;
 
 use alloc::vec::Vec;
 
 use mlircontext::{OpId, Type};
-use mlirformat::dialects::aarch64::{self, DataReg, Gpr, Lo12};
+use mlirformat::dialects::aarch64::{self, DataReg, FpSize, Gpr, Lo12};
 use mlirformat::dialects::builtin::UnrealizedConversionCast;
 use mlirformat::dialects::llvm;
 use mlirformat::{At, Exec, SsaCfg};
@@ -72,6 +73,7 @@ impl LlvmToAarch64 {
         intr::register(&mut rules);
         atomic::register(&mut rules);
         wide::register(&mut rules);
+        vec::register(&mut rules);
         Self { rules, behaviors: Behaviors::upstream(), darwin }
     }
 
@@ -92,6 +94,7 @@ impl Pass for LlvmToAarch64 {
         }
         let name = self.name();
         Split::run(name, cx, ssa, op, exec, &|ssa: &mut SsaCfg<'a>, root: OpId, skip: &[OpId]| self.work(name, cx, ssa, root, skip))?;
+        join_vectors(ssa, op);
         ReconcileUnrealizedCasts::new().run(cx, ssa, op, exec)?;
         dead_code(ssa, op);
         Ok(())
@@ -197,6 +200,26 @@ fn has_effects(name: &str) -> bool {
 }
 
 /// 反复删掉 `root` 里结果都没人用、没有副作用的 aarch64 op，直到不再变化
+/// 向量的成对转换 `!aarch64.v<排列>` → llvm 值 → `!aarch64.q` / `s` / `d`（结果的排列与使用者要的虚拟寄存器类型不同名；
+/// 标量浮点是第 0 道）：
+/// 都是同一个 128 位寄存器，直接接上，余下的交给 [`ReconcileUnrealizedCasts`]
+fn join_vectors(ssa: &mut SsaCfg<'_>, root: OpId) {
+    let q = |t: &Type<'_>| aarch64::Fpr::try_from(t).is_ok_and(|f| f.size == FpSize::Q);
+    for o in Split::ops_within(ssa, root, &[]) {
+        let Some(c) = ssa.op(o).get::<UnrealizedConversionCast>() else { continue };
+        let ([x], [out]) = (&c.inputs[..], ssa.op(o).results()) else { continue };
+        let (x, out) = (*x, *out);
+        let Some(first) = ssa.value(x).defining::<UnrealizedConversionCast>() else { continue };
+        let [src] = first.inputs[..] else { continue };
+        // 向量 ⇄ 标量浮点也是同一个寄存器：取出的第 0 道按读它的 op 的宽度读；写 `s` / `d` 的指令把高位清零，就是只有第 0 道的向量
+        let fp = |t: &Type<'_>| aarch64::Fpr::try_from(t).is_ok();
+        let (a, b) = (ssa.value(src).ty(), ssa.value(out).ty());
+        if fp(a) && fp(b) && (q(a) || q(b)) {
+            ssa.value_mut(out).replace_all_uses(src);
+        }
+    }
+}
+
 fn dead_code(ssa: &mut SsaCfg<'_>, root: OpId) {
     loop {
         let dead: Vec<OpId> = Split::ops_within(ssa, root, &[])
@@ -256,6 +279,7 @@ fn entry_args(pass: &str, b: &mut Build<'_, '_>, entry: mlircontext::BlockId, at
                         (DataReg::Gpr(_), Class::X(1)) => b.value(&aarch64::AndImm { rn: x, rd: XV, imm: 1 }, at()),
                         (DataReg::Gpr(_), Class::X(w)) if w < 64 => b.value(&aarch64::Sbfm { rn: x, rd: XV, immr: 0, imms: (w - 1) as u8 }, at()),
                         (DataReg::Gpr(_), _) => b.value(&aarch64::AddImm { rn: x, rd: XV, imm: Lo12::Imm(0), lsl12: false }, at()),
+                        (DataReg::Fpr(f), _) if f.size == FpSize::Q => b.value(&aarch64::OrrV { rn: x, rm: x, rd: aarch64::VBytes::Q, ..Default::default() }, at()),
                         (DataReg::Fpr(f), _) => b.value(&aarch64::Fmov { rn: x, rd: emit::fv(f.size), ..Default::default() }, at()),
                     };
                     copies.push(b.ssa.value(v).defining_op().expect("刚建的拷贝"));
@@ -277,8 +301,8 @@ fn entry_args(pass: &str, b: &mut Build<'_, '_>, entry: mlircontext::BlockId, at
                         Class::X(w) if w > 16 => b.value(&aarch64::Ldrsw { rt, rn: sp, offset, unscaled }, at()),
                         Class::X(w) if w > 8 => b.value(&aarch64::Ldrsh { rt, rn: sp, offset, unscaled }, at()),
                         Class::X(_) => b.value(&aarch64::Ldrsb { rt, rn: sp, offset, unscaled }, at()),
-                        Class::F32 | Class::F64 => {
-                            let size = c.fp().expect("浮点");
+                        Class::F32 | Class::F64 | Class::V { .. } => {
+                            let size = c.fp_reg().expect("浮点");
                             b.value(&aarch64::Ldr { rt: DataReg::Fpr(aarch64::Fpr { size, num: None }), rn: sp, offset, unscaled }, at())
                         }
                     }

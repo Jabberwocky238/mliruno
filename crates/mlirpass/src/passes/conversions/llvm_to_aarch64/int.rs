@@ -206,7 +206,7 @@ impl<'a> Rule<'a> for Select {
     type Root = llvm::SelectOp;
 
     fn rewrite(&self, r: &llvm::SelectOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let Some(class) = Class::of(&r.res) else { return false };
+        let Some(class) = Class::of(&r.res).filter(|c| !c.is_vec()) else { return false };
         let mut e = Emit::new(rw, op);
         let (Some(c), Some(a), Some(b)) = (e.get(r.condition), e.get(r.true_value), e.get(r.false_value)) else { return false };
         let flags = e.cmp_imm(c, 0);

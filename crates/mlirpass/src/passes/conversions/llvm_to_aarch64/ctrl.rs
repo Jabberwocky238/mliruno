@@ -73,6 +73,7 @@ fn stack_size(c: Class) -> i64 {
         Class::X(w) => i64::from(w.div_ceil(8).next_power_of_two().min(8)),
         Class::F32 => 4,
         Class::F64 => 8,
+        Class::V { .. } => 16,
     }
 }
 
@@ -120,12 +121,13 @@ pub(super) fn assign_args(vals: &[Vec<Class>], conv: &Conv) -> Vec<Vec<ArgLoc>> 
                         xi += 1;
                         ArgLoc::X(xi - 1)
                     }
-                    Class::F32 | Class::F64 if !variadic && fi < ARG_REGS => {
+                    Class::F32 | Class::F64 | Class::V { .. } if !variadic && fi < ARG_REGS => {
                         fi += 1;
                         ArgLoc::F(fi - 1)
                     }
                     _ => {
-                        let size = if conv.darwin && !variadic { stack_size(c) } else { 8 };
+                        // 向量（AAPCS64 的短向量）总占 16 字节、16 字节对齐
+                        let size = if c.is_vec() { 16 } else if conv.darwin && !variadic { stack_size(c) } else { 8 };
                         stack = (stack + size - 1) / size * size + size;
                         ArgLoc::Stack(stack - size)
                     }
@@ -139,7 +141,7 @@ pub(super) fn assign_args(vals: &[Vec<Class>], conv: &Conv) -> Vec<Vec<ArgLoc>> 
 
 /// 类 `c` 的物理寄存器 `n`
 pub(super) fn reg(c: Class, n: u8) -> DataReg {
-    match c.fp() {
+    match c.fp_reg() {
         None => DataReg::Gpr(Gpr::x(n)),
         Some(size) => DataReg::Fpr(Fpr { size, num: Some(n) }),
     }
@@ -342,7 +344,7 @@ fn ret_regs(cs: &[Class]) -> Option<Vec<DataReg>> {
                 xi += 1;
                 Some(reg(c, xi - 1))
             }
-            Class::F32 | Class::F64 if fi < ARG_REGS => {
+            Class::F32 | Class::F64 | Class::V { .. } if fi < ARG_REGS => {
                 fi += 1;
                 Some(reg(c, fi - 1))
             }
@@ -469,7 +471,7 @@ pub(super) fn emit_call_regs(e: &mut Emit<'_, '_, '_>, callee: Result<String, Va
                     Class::X(w) if w <= 16 => e.op(&aarch64::Strh { data: x, kind: DataKind::W, rn, offset, unscaled }),
                     Class::X(w) if w <= 32 => e.op(&aarch64::Str { data: x, kind: DataKind::W, rn, offset, unscaled }),
                     Class::X(_) => e.op(&aarch64::Str { data: x, kind: DataKind::X, rn, offset, unscaled }),
-                    Class::F32 | Class::F64 => e.op(&aarch64::Str { data: x, kind: DataKind::Fp(c.fp().expect("浮点")), rn, offset, unscaled }),
+                    Class::F32 | Class::F64 | Class::V { .. } => e.op(&aarch64::Str { data: x, kind: DataKind::Fp(c.fp_reg().expect("浮点")), rn, offset, unscaled }),
                 };
             }
             ArgLoc::X(n) => regs.push((x, DataReg::Gpr(Gpr::x(n)))),
@@ -491,7 +493,7 @@ pub(super) fn emit_call_regs(e: &mut Emit<'_, '_, '_>, callee: Result<String, Va
             Class::X(1) => e.and_imm(phys, 1),
             Class::X(w) if w < 64 => e.sext(phys, w),
             Class::X(_) => e.mv_to(phys, XV),
-            Class::F32 | Class::F64 => e.fmv_to(phys, Fpr { size: c.fp().expect("浮点"), num: None }),
+            Class::F32 | Class::F64 | Class::V { .. } => e.fmv_to(phys, Fpr { size: c.fp_reg().expect("浮点"), num: None }),
         });
     }
     Some(vals)

@@ -286,6 +286,10 @@ impl Roles {
 pub(super) trait Isa {
     /// 寄存器表；`with_fp`：帧指针可分配（函数没用到帧指针）
     fn regs(&self, with_fp: bool) -> RegFile;
+    /// 函数 `region` 用的寄存器表（缺省同 [`Isa::regs`]；aarch64 在有向量值时不用只保存低半的 v8–v15）
+    fn regs_in(&self, _ssa: &SsaCfg<'_>, _region: RegionId, with_fp: bool) -> RegFile {
+        self.regs(with_fp)
+    }
     /// op 角色表
     fn roles(&self) -> &Roles;
     /// 值的寄存器：类与物理编号（`None` 为虚拟）；不是寄存器为 `None`
@@ -422,7 +426,7 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         });
         self.remat();
         self.split_edges()?;
-        let regs = self.isa.regs(fp.is_none());
+        let regs = self.isa.regs_in(self.ssa(), self.region, fp.is_none());
         let prog = Prog::new(self.ssa(), self.region, self.isa, &regs, self.branches)?;
         let opts = RegallocOptions { verbose_log: false, validate_ssa: cfg!(debug_assertions), algorithm };
         let out = regalloc2::run(&prog, &regs.env(), &opts).map_err(|e| format!("regalloc2：{e:?}"))?;

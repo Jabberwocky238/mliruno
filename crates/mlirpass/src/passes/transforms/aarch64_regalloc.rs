@@ -12,7 +12,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{BlockId, IntoStatic, OpId, Type, ValueId};
+use mlircontext::{BlockId, IntoStatic, OpId, RegionId, Type, ValueId};
 use mlirformat::dialects::aarch64::{self, DataKind, DataReg, FloatReg, FpSize, Fpr, Gpr, Lo12};
 use mlirformat::{Exec, SsaCfg};
 use regalloc2::RegClass;
@@ -103,6 +103,7 @@ impl Aarch64 {
         roles.add::<aarch64::AddImm>().add::<aarch64::SubImm>().add::<aarch64::Fmov>().add::<aarch64::Movz>().add::<aarch64::Movn>().add::<aarch64::Movk>().add::<aarch64::Bfm>();
         roles.add::<aarch64::Bl>().add::<aarch64::Blr>().add::<aarch64::Ret>();
         roles.add::<aarch64::BCond>().add::<aarch64::Cbz>().add::<aarch64::Cbnz>().add::<aarch64::Fallthrough>();
+        roles.add::<aarch64::OrrV>();
         roles.add::<aarch64::Ldr>().add::<aarch64::Ldrb>().add::<aarch64::Ldrh>().add::<aarch64::Ldrsb>().add::<aarch64::Ldrsh>().add::<aarch64::Ldrsw>().add::<aarch64::Str>().add::<aarch64::Strb>().add::<aarch64::Strh>();
         Self { roles }
     }
@@ -132,6 +133,13 @@ impl<'a> MachineOp<'a> for aarch64::SubImm {
     fn sp_offset(&self, _: &SsaCfg<'_>, sp: ValueId) -> Option<i64> {
         let k = i64::from(self.imm12);
         (self.rn == sp).then_some(-(if self.lsl12 { k << 12 } else { k }))
+    }
+}
+
+/// `orr vd.16b, vn.16b, vn.16b`（`mov vd.16b, vn.16b`）是拷贝
+impl<'a> MachineOp<'a> for aarch64::OrrV {
+    fn copy_src(&self) -> Option<ValueId> {
+        (self.rn == self.rm && self.rd.q).then_some(self.rn)
     }
 }
 
@@ -300,6 +308,29 @@ impl Isa for Aarch64 {
         &self.roles
     }
 
+    /// 函数里有 128 位值（`q` / 向量）时不用 v8–v15：AAPCS64 只保证它们的低 64 位跨调用保存，被调者也只需存低 64 位，
+    /// 当作调用者保存会弄坏调用方的 d8–d15，当作被调者保存又放不住跨调用的向量
+    fn regs_in(&self, ssa: &SsaCfg<'_>, region: RegionId, with_fp: bool) -> RegFile {
+        let mut regs = self.regs(with_fp);
+        let wide = |t: &Type<'_>| Fpr::try_from(t).is_ok_and(|f| f.size == FpSize::Q);
+        let has_vec = ssa.region(region).blocks().iter().any(|&b| {
+            ssa.block(b).args().iter().any(|&a| wide(ssa.value(a).ty())) || ssa.block(b).ops().any(|o| ssa.op(o).results().iter().any(|&r| wide(ssa.value(r).ty())))
+        });
+        if has_vec {
+            for k in &mut regs.classes {
+                if k.class == RegClass::Float {
+                    k.callee.clear();
+                }
+            }
+        }
+        regs
+    }
+
+    /// 浮点 / SIMD 的溢出槽 16 字节（放得下 128 位向量）
+    fn slot_units(&self, class: RegClass) -> usize {
+        if class == RegClass::Float { 2 } else { 1 }
+    }
+
     fn reg_of(&self, t: &Type<'_>) -> Option<(RegClass, Option<u8>)> {
         reg_of(t)
     }
@@ -307,6 +338,13 @@ impl Isa for Aarch64 {
     fn assign(&self, t: &Type<'_>, n: u8) -> Type<'static> {
         if let Ok(g) = Gpr::try_from(t) {
             return Gpr { num: Some(n), ..g }.into();
+        }
+        // 向量 `!aarch64.v<排列>`：保留排列
+        if let Type::Extended(e) = t
+            && e.name.starts_with("aarch64.v")
+            && let Ok(v) = <aarch64::VReg as mlirformat::Reg>::from_type(t)
+        {
+            return mlirformat::Reg::to_type(aarch64::VReg { num: Some(n), ..v });
         }
         match Fpr::try_from(t) {
             Ok(f) => Fpr { num: Some(n), ..f }.into(),
@@ -317,6 +355,9 @@ impl Isa for Aarch64 {
     fn mv(&self, cx: &mut Cx<'_, '_>, c: &mut Cursor, src: ValueId, dst: u8) -> ValueId {
         let t = cx.ssa.value(src).ty().clone().into_static();
         if let Ok(f) = Fpr::try_from(&t) {
+            if f.size == FpSize::Q {
+                return cx.val(c, &aarch64::OrrV { rn: src, rm: src, rd: aarch64::VBytes { q: true, num: Some(dst) }, ..Default::default() });
+            }
             return cx.val(c, &aarch64::Fmov { rn: src, rd: FloatReg { size: f.size, num: Some(dst) }, ..Default::default() });
         }
         let wide = Gpr::try_from(&t).map_or(true, |g| g.wide);
@@ -333,6 +374,7 @@ impl Isa for Aarch64 {
         let size = match rt {
             DataReg::Gpr(g) if !g.wide => 4,
             DataReg::Fpr(f) if f.size == FpSize::S => 4,
+            DataReg::Fpr(f) if f.size == FpSize::Q => 16,
             _ => 8,
         };
         let (base, off) = self.addr(cx, c, base, off, size);
@@ -343,6 +385,7 @@ impl Isa for Aarch64 {
         let kind = kind_of(cx.ssa.value(v).ty());
         let size = match kind {
             DataKind::W | DataKind::Fp(FpSize::S) => 4,
+            DataKind::Fp(FpSize::Q) => 16,
             _ => 8,
         };
         let (base, off) = self.addr(cx, c, base, off, size);

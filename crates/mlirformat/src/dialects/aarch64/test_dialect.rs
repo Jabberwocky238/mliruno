@@ -63,7 +63,8 @@ fn registered() {
         assert!(movs.contains(&ds.kind_of(n).unwrap()), "{n}");
     }
     assert_eq!(ds.by_word("aarch64", 0x9100_4020).collect::<alloc::vec::Vec<_>>(), [k]);
-    assert_eq!(ds.by_word("aarch64", 0x4EA2_8420).count(), 0); // 向量 add 还没有
+    // 向量 add（`add v0.4s, v1.4s, v2.4s`）
+    assert_eq!(ds.by_word("aarch64", 0x4EA2_8420).collect::<alloc::vec::Vec<_>>(), [ds.kind_of("aarch64.add_v").unwrap()]);
 }
 
 /// 玩法演示：汇编 → SsaCfg（IR）→ 机器码 / 汇编 / IR 文字；机器码 → SsaCfg。
@@ -172,7 +173,7 @@ fn unknown_instructions() {
     let mut ssa = SsaCfg::new();
     let r = ssa.create_region();
     assert!(ds.parse_asm("aarch64", &ctx, &mut ssa, r, "frob x0").is_err());
-    assert!(ds.parse_mc("aarch64", &ctx, &mut ssa, r, &0x4EA2_8420u32.to_le_bytes()).is_err()); // 向量 add 还没有
+    assert!(ds.parse_mc("aarch64", &ctx, &mut ssa, r, &0x4E28_4800u32.to_le_bytes()).is_err()); // aese（加密扩展）还没有
 }
 
 /// 每个 op 各一条：汇编 → 包进 `func.func`（读到的未定义寄存器成为函数参数）→ IR 文字 → 读回 → 机器码、IR 都不变

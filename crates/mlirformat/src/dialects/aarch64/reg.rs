@@ -267,7 +267,8 @@ impl TryFrom<&Type<'_>> for Fpr {
 
     fn try_from(t: &Type<'_>) -> Result<Self, ()> {
         let Type::Extended(e) = t else { return Err(()) };
-        let size = FP_SIZES.iter().find(|s| s.1 == &*e.name).ok_or(())?.0;
+        // 向量寄存器 `!aarch64.v<排列>` 按 128 位的 `q` 算（访存、溢出、寄存器分配）
+        let size = FP_SIZES.iter().find(|s| s.1 == &*e.name).map(|s| s.0).or_else(|| super::vreg::is_vtype_name(&e.name).then_some(FpSize::Q)).ok_or(())?;
         let lit = match (e.params.as_slice(), e.body.as_deref()) {
             ([], None) => None,
             ([Attribute::Int { lit, .. }], None) => Some(&**lit),
@@ -701,8 +702,11 @@ impl FloatReg {
 }
 
 impl Reg for FloatReg {
+    /// 任一浮点 / SIMD 寄存器类型都行（向量的第 0 道当标量读）：`b` / `q` / 向量给个占位宽度 `s`，
+    /// 读宽由读它的 op 的绑定组（`{rd.size, rn.size, ..}`）定
     fn from_type(t: &Type<'_>) -> Result<Self, ()> {
-        Fpr::try_from(t).ok().and_then(Self::of).ok_or(())
+        let f = Fpr::try_from(t)?;
+        Ok(Self::of(f).unwrap_or(Self { size: FpSize::S, num: f.num }))
     }
 
     fn to_type(self) -> Type<'static> {

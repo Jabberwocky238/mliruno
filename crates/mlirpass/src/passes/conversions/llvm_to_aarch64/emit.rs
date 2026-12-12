@@ -8,8 +8,8 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{FloatKind, Op, OpId, Type, ValueId};
-use mlirformat::dialects::aarch64::{self, Cond, FloatReg, FpSize, Fpr, Gpr, Lo12, PcRel, Symbol};
+use mlircontext::{Dim, FloatKind, Op, OpId, ShapedKind, Type, ValueId};
+use mlirformat::dialects::aarch64::{self, Cond, FloatReg, FpSize, Fpr, Gpr, Lo12, PcRel, Symbol, VBytes};
 
 use super::super::Cast;
 use super::super::llvm_lower::{normalize, parse_int};
@@ -28,6 +28,8 @@ pub(super) enum Class {
     /// 浮点寄存器：单精度 / 双精度
     F32,
     F64,
+    /// 128 位向量（一个 `q` 寄存器）：每道 `lane` 位，`float` 为浮点道（`i1` 向量是比较结果的掩码，道宽 = 128 / 道数）
+    V { lane: u32, float: bool },
 }
 
 impl Class {
@@ -39,6 +41,18 @@ impl Class {
             Type::Float(FloatKind::F32) => Some(Self::F32),
             Type::Float(FloatKind::F64) => Some(Self::F64),
             Type::Extended(e) if &*e.name == "llvm.ptr" => Some(Self::X(64)),
+            Type::Shaped(s) if s.kind == ShapedKind::Vector => {
+                let [Dim::Static(n)] = s.shape.as_deref()? else { return None };
+                let n = u32::try_from(*n).ok()?;
+                let (bits, float) = match &*s.elem {
+                    Type::Integer { width: 1, .. } => (128 / n.max(1), false),
+                    Type::Integer { width, .. } => (*width, false),
+                    Type::Float(FloatKind::F32) => (32, true),
+                    Type::Float(FloatKind::F64) => (64, true),
+                    _ => return None,
+                };
+                (matches!(bits, 8 | 16 | 32 | 64) && bits * n == 128).then_some(Self::V { lane: bits, float })
+            }
             _ => None,
         }
     }
@@ -58,6 +72,7 @@ impl Class {
             Self::X(_) => XV.into(),
             Self::F32 => Fpr { size: FpSize::S, num: None }.into(),
             Self::F64 => Fpr { size: FpSize::D, num: None }.into(),
+            Self::V { .. } => Fpr { size: FpSize::Q, num: None }.into(),
         }
     }
 
@@ -69,14 +84,37 @@ impl Class {
         }
     }
 
-    /// 浮点的大小
+    /// 标量浮点的大小（向量为 `None`）
     pub(super) const fn fp(self) -> Option<FpSize> {
         match self {
             Self::F32 => Some(FpSize::S),
             Self::F64 => Some(FpSize::D),
-            Self::X(_) => None,
+            Self::V { .. } | Self::X(_) => None,
         }
     }
+
+    /// 放在浮点 / SIMD 寄存器里时的大小（向量为 `q`）；通用寄存器为 `None`
+    pub(super) const fn fp_reg(self) -> Option<FpSize> {
+        match self {
+            Self::V { .. } => Some(FpSize::Q),
+            _ => self.fp(),
+        }
+    }
+
+    /// 128 位向量
+    pub(super) const fn is_vec(self) -> bool {
+        matches!(self, Self::V { .. })
+    }
+
+    /// 标量浮点（不含向量）
+    pub(super) const fn is_float(self) -> bool {
+        matches!(self, Self::F32 | Self::F64)
+    }
+}
+
+/// `i1` 向量（寄存器里每道展开成全 0 / 全 1，内存里是按位压紧的，不能直接存取）
+pub(super) fn is_mask(t: &Type<'_>) -> bool {
+    matches!(t, Type::Shaped(s) if s.kind == ShapedKind::Vector && matches!(&*s.elem, Type::Integer { width: 1, .. }))
 }
 
 /// `i128`：放在一对 `x` 寄存器里（见 `wide.rs`）
@@ -146,7 +184,7 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
         if let Some(cast) = self.rw.ssa().value(v).defining::<mlirformat::dialects::builtin::UnrealizedConversionCast>()
             && let [input] = cast.inputs[..]
             && let (Type::Extended(a), Type::Extended(b)) = (self.rw.ssa().value(input).ty(), &virt)
-            && a.name == b.name
+            && (a.name == b.name || (c.is_vec() && Fpr::try_from(self.rw.ssa().value(input).ty()).is_ok_and(|f| f.size == FpSize::Q)))
         {
             return Some(input);
         }
@@ -388,6 +426,10 @@ impl<'r, 's, 'a> Emit<'r, 's, 'a> {
 
     /// 浮点寄存器拷贝（`fmov`），结果为 `rd`
     pub(super) fn fmv_to(&mut self, a: ValueId, rd: Fpr) -> ValueId {
+        if rd.size == FpSize::Q {
+            // 整个 128 位：`mov vd.16b, vn.16b`（`orr`）
+            return self.v(&aarch64::OrrV { rn: a, rm: a, rd: VBytes { q: true, num: rd.num }, ..Default::default() });
+        }
         self.v(&aarch64::Fmov { rn: a, rd: FloatReg { size: rd.size, num: rd.num }, ..Default::default() })
     }
 
