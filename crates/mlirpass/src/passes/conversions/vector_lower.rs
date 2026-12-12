@@ -24,7 +24,7 @@ use mlirformat::dialects::{arith, llvm, memref, ub, vector};
 
 use super::LlvmTypes;
 use super::memref_to_llvm::Layout;
-use crate::behaviors::vector_combine;
+use crate::behaviors::{vector_combine, vector_masking as masking};
 use crate::{Rewriter, Rule, RuleTable};
 
 /// 第一阶段的规则表；`force32` 即 `force-32bit-vector-indices`
@@ -133,13 +133,6 @@ fn index_const(rw: &mut Rewriter<'_, '_>, k: i64, at: OpId) -> ValueId {
 
 fn bool_scalar(b: bool) -> Scalar {
     Scalar::Int(ApInt::new(1, i128::from(b)))
-}
-
-/// `op` 被 `vector.mask` 包着时（那个 mask op，遮罩）
-fn masking(rw: &Rewriter<'_, '_>, op: OpId) -> Option<(OpId, ValueId)> {
-    let p = rw.ssa().op(op).parent_op()?;
-    let m = rw.ssa().op(p).get::<vector::MaskOp>()?;
-    Some((p, m.mask))
 }
 
 /// MLIR `createUnrollIterator(ty, target)` 展开的前几维：秩不超过 `target`、或第一维就可伸缩时 `None`

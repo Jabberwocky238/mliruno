@@ -1151,7 +1151,7 @@ impl<'a> Rule<'a> for ToElementsOfBroadcast {
 }
 
 /// `op` 被 `vector.mask` 包着时（mask op，遮罩）
-fn masking(rw: &Rewriter<'_, '_>, op: OpId) -> Option<(OpId, ValueId)> {
+pub(crate) fn masking(rw: &Rewriter<'_, '_>, op: OpId) -> Option<(OpId, ValueId)> {
     let p = rw.ssa().op(op).parent_op()?;
     let m = rw.ssa().op(p).get::<vector::MaskOp>()?;
     Some((p, m.mask))

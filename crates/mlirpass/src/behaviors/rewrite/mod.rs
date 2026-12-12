@@ -58,6 +58,7 @@ pub(crate) use memref_strided::ExtractStridedMetadataConstants;
 pub(crate) use tosa::{tosa_const_shape, tosa_equalize_ranks, tosa_storage};
 pub(crate) use unit_dims::{concat_maps, inverse_permutation};
 pub(crate) use vector::combine as vector_combine;
+pub(crate) use vector::masking as vector_masking;
 
 /// 一条改写规则：根是 `Root` 类型的 op
 pub trait Rule<'a>: Send + Sync {
