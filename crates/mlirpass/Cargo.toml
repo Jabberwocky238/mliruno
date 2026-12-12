@@ -8,10 +8,10 @@ license = "MIT"
 [dependencies]
 mlirformat = "=0.16.6"
 mlircontext = "=0.4.3"
-moremath = { version = "=0.2.4", features = ["alloc"] }
+moremath = { version = "=0.2.5", features = ["alloc"] }
 regalloc2 = { version = "=0.15.2", default-features = false }
 smallvec = { version = "1.15", features = ["union", "const_generics"] }
 
 [dev-dependencies]
 # 测试里用线程池 ThreadMulti
-moremath = { version = "=0.2.4", features = ["std"] }
+moremath = { version = "=0.2.5", features = ["std"] }
