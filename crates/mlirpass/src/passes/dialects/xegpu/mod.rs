@@ -2,6 +2,7 @@
 
 mod array_length;
 mod layout;
+mod linearize;
 mod peephole;
 
 use alloc::string::String;
@@ -10,6 +11,7 @@ use mlircontext::{Attribute, OpId};
 use mlirformat::SsaCfg;
 use mlirformat::dialects::gpu;
 
+pub use linearize::XeGPUVectorLinearize;
 pub use peephole::XeGPUPeepholeOptimizer;
 
 /// 外层 `gpu.module` 的 `#xevm.target` 的芯片名（MLIR `xegpu::getChipStr`；没写 `chip` 时为默认 `bmg`）

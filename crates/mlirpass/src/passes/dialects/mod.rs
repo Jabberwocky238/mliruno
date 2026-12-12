@@ -8,7 +8,7 @@ mod xegpu;
 
 pub use tosa::{TosaArithConstantToTosaConst, TosaConvertIntegerTypeToSignless, TosaDowngrade1p1To1p0, TosaLayerwiseConstantFold, TosaOptionalDecompositions};
 pub use gpu::{AttachTarget, TargetKind};
-pub use xegpu::XeGPUPeepholeOptimizer;
+pub use xegpu::{XeGPUPeepholeOptimizer, XeGPUVectorLinearize};
 pub(crate) use xegpu::{block_io as xegpu_block_io, chip as xegpu_chip};
 pub use amdgpu::{AmdgpuEmulateAtomics, AmdgpuMaskedloadToLoad, Chipset};
 

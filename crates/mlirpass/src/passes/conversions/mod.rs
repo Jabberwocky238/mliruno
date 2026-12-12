@@ -46,6 +46,8 @@ mod scf_to_cf;
 mod test_to_llvm;
 mod ub_to_llvm;
 mod vector_lower;
+
+pub(crate) use vector_lower::{BroadcastLowering, TransposeUnitDimToShapeCast, UnrollGather};
 mod vector_to_llvm;
 
 use alloc::string::{String, ToString};

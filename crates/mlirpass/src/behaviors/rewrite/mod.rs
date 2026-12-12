@@ -5,6 +5,7 @@
 //! - [`Rewriter`]：规则只能经它改 IR；它记下每一处改动（新建、修改、删除），规则返回后由驱动读取，决定哪些 op
 //!   要再看一遍。没有回调。
 
+mod affine;
 mod arith;
 mod bounds;
 mod bufferization;
@@ -439,6 +440,7 @@ impl RuleTable {
     /// 登记了上游方言规范化规则的表
     pub fn upstream() -> Self {
         let mut t = Self::new();
+        affine::register(&mut t);
         arith::register(&mut t);
         bufferization::register(&mut t);
         cf::register(&mut t);

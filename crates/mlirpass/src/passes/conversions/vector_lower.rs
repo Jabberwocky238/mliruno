@@ -204,7 +204,7 @@ impl<'a> Rule<'a> for UnrollBitCast {
 }
 
 /// 向量来源的 `broadcast` 降一维。MLIR `BroadcastOpLowering`
-struct BroadcastLowering;
+pub(crate) struct BroadcastLowering;
 
 impl<'a> Rule<'a> for BroadcastLowering {
     type Root = vector::BroadcastOp;
@@ -606,7 +606,7 @@ impl<'a> Rule<'a> for UnrollDeinterleave {
 }
 
 /// 二维、有一维是 1 的 `transpose [1, 0]` → `shape_cast`。MLIR `Transpose2DWithUnitDimToShapeCast`
-struct TransposeUnitDimToShapeCast;
+pub(crate) struct TransposeUnitDimToShapeCast;
 
 impl<'a> Rule<'a> for TransposeUnitDimToShapeCast {
     type Root = vector::TransposeOp;
@@ -1179,7 +1179,7 @@ fn unroll_rows(rw: &mut Rewriter<'_, '_>, op: OpId, ty: &Type<'static>, row: &mu
 }
 
 /// n 维 `gather` 按首维逐行。MLIR `UnrollGather`
-struct UnrollGather;
+pub(crate) struct UnrollGather;
 
 impl<'a> Rule<'a> for UnrollGather {
     type Root = vector::GatherOp;
