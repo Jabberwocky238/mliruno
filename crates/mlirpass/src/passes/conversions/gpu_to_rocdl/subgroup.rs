@@ -17,7 +17,7 @@ use super::index::{I32, LOCAL_SIZE, id_range, lane_id, ockl_dim, to_index};
 use crate::{Chipset, Rewriter, Rule, RuleTable};
 
 pub(super) fn register(t: &mut RuleTable, types: LlvmTypes, chipset: Chipset) {
-    t.add(SubgroupId(types, chipset)).add(Broadcast).add(Ballot).add(Shuffle);
+    t.add(SubgroupId(types, chipset)).add(Broadcast(types)).add(Ballot).add(Shuffle);
 }
 
 fn word<'s>(a: &'s Attribute<'_>) -> &'s str {
@@ -76,19 +76,25 @@ fn readlane_ok(t: &Type<'_>) -> bool {
     }
 }
 
-struct Broadcast;
+struct Broadcast(LlvmTypes);
 
 impl<'a> Rule<'a> for Broadcast {
     type Root = gpu::SubgroupBroadcastOp;
 
     fn rewrite(&self, r: &gpu::SubgroupBroadcastOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        if !readlane_ok(&r.result) {
+        let ty = self.0.convert(&r.result);
+        // 不直接支持的窄整数先 zext 到 i32，读完再截回（上游 `LLVM::decomposeValue`）
+        let narrow = matches!(ty, Type::Integer { width, .. } if width < 32);
+        if !narrow && !readlane_ok(&ty) {
             return false;
         }
+        let src = Cast::to(rw, r.src, &ty, op);
+        let (src, lty) = if narrow { (Cast::make(rw, op, &llvm::ZExtOp { arg: src, res: I32, ..Default::default() }), I32) } else { (src, ty.clone()) };
         let v = match (word(&r.broadcast_type), &r.lane[..]) {
-            ("specific_lane", [lane]) => Cast::make(rw, op, &rocdl::ReadlaneOp { src0: r.src, src1: *lane, res: r.result.clone(), ..Default::default() }),
-            _ => Cast::make(rw, op, &rocdl::ReadfirstlaneOp { src: r.src, res: r.result.clone(), ..Default::default() }),
+            ("specific_lane", [lane]) => Cast::make(rw, op, &rocdl::ReadlaneOp { src0: src, src1: *lane, res: lty, ..Default::default() }),
+            _ => Cast::make(rw, op, &rocdl::ReadfirstlaneOp { src, res: lty, ..Default::default() }),
         };
+        let v = if narrow { Cast::make(rw, op, &llvm::TruncOp { arg: v, res: ty, ..Default::default() }) } else { v };
         Cast::replace(rw, op, &[v]);
         true
     }

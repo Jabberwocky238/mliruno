@@ -10,14 +10,14 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use mlircontext::{Attribute, Extended, NamedAttr, OpId, Signedness, Str, Type, ValueId};
-use mlirformat::dialects::{gpu, llvm, rocdl};
+use mlirformat::dialects::{arith, gpu, llvm, rocdl};
 use mlirformat::{At, SsaCfg};
 
 use super::super::{Build, Cast, LlvmTypes};
 use crate::{Chipset, PassCx, Rewriter, Rule, RuleTable};
 
 pub(super) fn register(t: &mut RuleTable, types: LlvmTypes, chipset: Chipset) {
-    t.add(ThreadId(types)).add(BlockId(types)).add(BlockDim(types)).add(GridDim(types)).add(LaneId(types)).add(SubgroupSize(types, chipset));
+    t.add(GlobalId).add(ThreadId(types)).add(BlockId(types)).add(BlockDim(types)).add(GridDim(types)).add(LaneId(types)).add(SubgroupSize(types, chipset));
 }
 
 pub(super) const I32: Type<'static> = int(32);
@@ -239,5 +239,23 @@ pub(super) fn declare(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, m: OpId, t: &LlvmTyp
         }
         let ty = t.func_type(&[I32], &[I64]);
         b.op(&llvm::LLVMFuncOp { sym_name: Attribute::Str { lit: Str::from(name), ty: None }, function_type: Attribute::Type(ty), ..Default::default() }, At::Start(top));
+    }
+}
+
+/// `gpu.global_id` → `block_id × block_dim + thread_id`（上游 `GpuGlobalIdRewriter`，之后各自再降级）
+struct GlobalId;
+
+impl<'a> Rule<'a> for GlobalId {
+    type Root = gpu::GlobalIdOp;
+
+    fn rewrite(&self, r: &gpu::GlobalIdOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let index = r.result.clone();
+        let bid = rw.create_value(&gpu::BlockIdOp { dimension: r.dimension.clone(), result: index.clone(), ..Default::default() }, op);
+        let bdim = rw.create_value(&gpu::BlockDimOp { dimension: r.dimension.clone(), result: index.clone(), ..Default::default() }, op);
+        let mul = rw.create_value(&arith::MulI { lhs: bid, rhs: bdim, result: index.clone(), ..Default::default() }, op);
+        let tid = rw.create_value(&gpu::ThreadIdOp { dimension: r.dimension.clone(), result: index.clone(), ..Default::default() }, op);
+        let add = rw.create_value(&arith::AddI { lhs: tid, rhs: mul, result: index, ..Default::default() }, op);
+        rw.replace(op, &[add]);
+        true
     }
 }
