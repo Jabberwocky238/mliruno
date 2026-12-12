@@ -367,7 +367,7 @@ impl Isa for Riscv {
             ],
             sp: SP,
             fp: 8,
-            lr: 1,
+            lr: Some(1),
         }
     }
 

@@ -88,10 +88,10 @@ pub(super) struct ClassRegs {
 /// 目标的寄存器表。不在 `caller` / `callee` 里的寄存器不参与分配，它们的值原样留着
 pub(super) struct RegFile {
     pub(super) classes: Vec<ClassRegs>,
-    /// 栈指针、帧指针、返回地址寄存器（都在 `RegClass::Int`）
+    /// 栈指针、帧指针、返回地址寄存器（都在 `RegClass::Int`；x86 的返回地址在栈上，没有返回地址寄存器）
     pub(super) sp: u8,
     pub(super) fp: u8,
-    pub(super) lr: u8,
+    pub(super) lr: Option<u8>,
 }
 
 impl RegFile {
@@ -147,7 +147,7 @@ pub(super) trait MachineOp<'a>: Op<'a> {
     fn is_call(&self) -> bool {
         false
     }
-    /// 返回：第 0 个 operand 是返回地址
+    /// 返回：有返回地址寄存器时第 0 个 operand 是返回地址
     fn is_ret(&self) -> bool {
         false
     }
@@ -312,6 +312,10 @@ pub(super) trait Isa {
     fn cross_mv(&self, _cx: &mut Cx<'_, '_>, _c: &mut Cursor, _src: ValueId, _ty: &Type<'_>, _dst: u8) -> ValueId {
         unreachable!("spill_class 为 None 时不跨类拷贝")
     }
+    /// 进入函数时已经压在 `sp_in` 处的字节数（x86 `call` 压的返回地址为 8）：帧大小按 `sp_in - 帧大小` 16 字节对齐取
+    fn entry_pushed(&self) -> i64 {
+        0
+    }
 }
 
 /// 跑在 `op` 里每个有函数体的 `func.func` 上；入口块添了 live-in 参数时签名跟着改。
@@ -435,7 +439,10 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
             saves.push((class, n, self.new_slot()));
         }
         let fp_slot = fp.map(|_| self.new_slot());
-        let n = (self.used + frame + 15) / 16 * 16;
+        // 调用时 sp 须 16 字节对齐；进入时已压了 `pushed` 字节（不调用、也没有帧内容时不动 sp）
+        let pushed = self.isa.entry_pushed();
+        let calls = self.ops().into_iter().any(|o| self.isa.roles().is_call(self.ssa(), o));
+        let n = if pushed != 0 && self.used + frame == 0 && !calls { 0 } else { (self.used + frame + pushed + 15) / 16 * 16 - pushed };
         let mut c = Cursor { at: At::Start(entry) };
         if n == 0 {
             self.cx.ssa.value_mut(self.sp1).define(sp_in);
@@ -505,10 +512,12 @@ impl<'s, 'a, 'i, I: Isa> Func<'s, 'a, 'i, I> {
         let rets: Vec<OpId> = self.ops().into_iter().filter(|&o| roles.is_ret(self.ssa(), o)).collect();
         for r in rets {
             let mut c = Cursor { at: At::Before(r) };
-            let target = self.ssa().op(r).operand(0);
-            if self.isa.reg_of(self.ssa().value(target).ty()) != Some((RegClass::Int, Some(regs.lr))) {
-                let lr = self.isa.mv(&mut self.cx, &mut c, target, regs.lr);
-                self.cx.ssa.op_mut(r).set_operand(0, lr);
+            if let Some(lr_reg) = regs.lr {
+                let target = self.ssa().op(r).operand(0);
+                if self.isa.reg_of(self.ssa().value(target).ty()) != Some((RegClass::Int, Some(lr_reg))) {
+                    let lr = self.isa.mv(&mut self.cx, &mut c, target, lr_reg);
+                    self.cx.ssa.op_mut(r).set_operand(0, lr);
+                }
             }
             for &(class, reg, slot) in saves {
                 let ty = phys(self.isa, regs, class, reg);

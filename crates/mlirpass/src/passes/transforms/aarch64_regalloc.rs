@@ -292,7 +292,7 @@ impl Isa for Aarch64 {
             ],
             sp: 31,
             fp: 29,
-            lr: 30,
+            lr: Some(30),
         }
     }
 

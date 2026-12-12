@@ -2,7 +2,8 @@ use super::*;
 
 /// `memref.prefetch %m[%i, ..], read|write, locality<N>, data|instr {attrs} : memref<..>`
 #[mlir::op(
-    "memref.prefetch"
+    "memref.prefetch",
+    traits(IndexedAccess(memref, indices))
 )]
 pub struct PrefetchOp {
     pub memref: ValueId,

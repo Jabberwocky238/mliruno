@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "memref.store",
     format = "$value `,` $memref `[` $indices `]` attr-dict `:` type($memref)",
-    traits(MemRefsNormalizable)
+    traits(MemRefsNormalizable, IndexedAccess(memref, indices))
 )]
 pub struct StoreOp {
     #[dtype(el = memref)]

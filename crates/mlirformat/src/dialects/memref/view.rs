@@ -4,7 +4,7 @@ use super::*;
     "memref.view",
     asm_name = "view",
     format = "$source `[` $byte_shift `]` `` `[` $sizes `]` attr-dict `:` type($source) `to` qualified(type($result))",
-    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect)
+    traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NoMemoryEffect, View(source, sizes, result))
 )]
 pub struct ViewOp {
     pub source: ValueId,

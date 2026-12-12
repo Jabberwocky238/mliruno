@@ -5,7 +5,7 @@ use super::*;
 /// 结果类型是 memref 的元素类型。
 #[mlir::op(
     "memref.generic_atomic_rmw",
-    traits(SingleBlock)
+    traits(SingleBlock, IndexedAccess(memref, indices), GenericAtomicBody(atomic_body, result))
 )]
 pub struct GenericAtomicRMWOp {
     pub memref: ValueId,

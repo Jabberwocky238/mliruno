@@ -4,7 +4,10 @@ use super::*;
 ///
 /// 初值在 custom 形式里不带类型，类型是 memref 对应的 tensor（MLIR 的 `getTensorTypeFromMemRefType`）；
 /// `uninitialized` 存成 unit 属性。
-#[mlir::op("memref.global")]
+#[mlir::op(
+    "memref.global",
+    traits(Global(type_, initial_value))
+)]
 pub struct GlobalOp {
     pub sym_name: String,
     pub sym_visibility: Option<String>,

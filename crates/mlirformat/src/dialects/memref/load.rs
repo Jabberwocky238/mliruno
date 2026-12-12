@@ -3,7 +3,7 @@ use super::*;
 #[mlir::op(
     "memref.load",
     format = "$memref `[` $indices `]` attr-dict `:` type($memref)",
-    traits(MemRefsNormalizable)
+    traits(MemRefsNormalizable, IndexedAccess(memref, indices))
 )]
 pub struct LoadOp {
     pub memref: ValueId,

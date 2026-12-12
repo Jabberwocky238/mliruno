@@ -40,8 +40,10 @@ mod symbol_dce;
 #[cfg(test)]
 mod test_simplify_regions;
 mod verifier;
+mod x86_regalloc;
 
 pub use aarch64_regalloc::Aarch64RegAlloc;
+pub use x86_regalloc::X86RegAlloc;
 pub(super) use dominance::Dominators;
 pub use canonicalize::Canonicalize;
 pub use cse::CommonSubexpressionElimination;

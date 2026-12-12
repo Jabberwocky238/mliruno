@@ -37,27 +37,9 @@ pub(super) fn cast_source(ssa: &SsaCfg<'_>, v: ValueId) -> Option<ValueId> {
     ranked(ssa.value(c.source).ty()).then_some(c.source)
 }
 
-/// MLIR `getStridesAndOffset`：恒等布局按行主序（某维之后有动态大小则步长动态），strided 布局取其值；其它仿射布局为 `None`
+/// MLIR `getStridesAndOffset`（见 `MemRefType::strides_and_offset`）
 pub(crate) fn strides_and_offset(ty: &Type<'_>) -> Option<(Vec<i64>, i64)> {
-    let Type::Shaped(s) = ty else { return None };
-    let shape = s.shape.as_ref()?;
-    match s.layout() {
-        Some(l) if !l.is_identity_map() => {
-            let sl = s.strided()?;
-            Some((sl.strides, sl.offset))
-        }
-        _ => {
-            let mut strides = alloc::vec![0; shape.len()];
-            let mut acc = Some(1i64);
-            for i in (0..shape.len()).rev() {
-                strides[i] = acc.unwrap_or(Dim::DYNAMIC);
-                acc = match (acc, &shape[i]) {
-                    (Some(a), Dim::Static(n)) => a.checked_mul(*n),
-                    _ => None};
-            }
-            Some((strides, 0))
-        }
-    }
+    MemRefType::try_from(ty).ok()?.strides_and_offset()
 }
 
 /// MLIR `CastOp::canFoldIntoConsumerOp`：有秩之间、元素与秩相同、都是 strided 形式，且 cast 不让大小 / 偏移 / 步长更静态

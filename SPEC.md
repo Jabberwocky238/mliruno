@@ -1220,6 +1220,12 @@ run-riscv.sh / run-aarch64.sh 各 10/10、parity 四种配置各 175/178、riscv
 
 - 现状：x86 机器指令方言 llvm-mc 对照 99.98%，但没有 llvm → x86 选指令和 x86 寄存器分配，rustc 后端与 JIT 在 x86 上都跑不了。
 - 目标：`convert-llvm-to-x86` + `x86-regalloc`（照 riscv / aarch64 的做法，接 regalloc2），调用约定 SysV x86-64。
+- 进行中（jw238-73，2026-12-11 起）。分步：
+  1. 方言准备 —— 完成 b7d6e9254：cmov 补结果（生成器统一绑定约束方向）；近调用 / 返回的隐式读写（`implicit_uses` / `implicit_defs`）。
+  2. `x86-regalloc`：寄存器表（SysV：调用者保存 rax rcx rdx rsi rdi r8–r11、xmm0–15；被调用者保存 rbx r12–r15，作帧指针时 rbp）；
+     两地址指令按 `tied` 约束；寄存器分配框架里返回地址寄存器改成可选（x86 返回地址在栈上，进入时 `rsp ≡ 8 (mod 16)`）。
+  3. `convert-llvm-to-x86`：整数、访存、控制流、调用（SysV，含栈上实参、sret 在 rdi）→ 浮点（SSE2）→ i128 / 原子 / intrinsic。
+  4. rustc 后端接 `x86_64-unknown-linux-gnu`，`tests/run-x86.sh` 与探测程序（docker 镜像 mliruno-cross 里有 qemu-x86_64；musl 取自 Alpine）。
 
 ### 12.12 Apple arm64 调用约定
 

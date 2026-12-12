@@ -426,7 +426,7 @@ pub(super) fn strided_ptr(rw: &mut Rewriter<'_, '_>, t: &LlvmTypes, lay: &Layout
 }
 
 /// `getelementptr base[idx]`（元素 `elem`，结果 `res`）
-fn gep(rw: &mut Rewriter<'_, '_>, base: ValueId, idx: ValueId, elem: &Type<'static>, res: &Type<'static>, nw: u32, op: OpId) -> ValueId {
+pub(super) fn gep(rw: &mut Rewriter<'_, '_>, base: ValueId, idx: ValueId, elem: &Type<'static>, res: &Type<'static>, nw: u32, op: OpId) -> ValueId {
     let no_wrap_flags = (nw != 0).then(|| int_attr(i64::from(nw), 32));
     Cast::make(
         rw,

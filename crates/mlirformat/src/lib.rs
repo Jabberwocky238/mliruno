@@ -41,7 +41,7 @@ mod test_op_macro;
 
 pub use asm::{Asm, AsmCursor, AsmParse, AsmPrint, AsmPrinter};
 use entries::Entries;
-pub use constraint::{Constraint, OpTypes, TypeConstraint};
+pub use constraint::{Constraint, DynamicSizes, IndexedAccess, OffsetSizeStride, OpTypes, SingleOffsetSizeStride, TypeConstraint};
 pub use error::{ParseError, PrintError};
 pub use exec::Exec;
 pub use fixup::{Fixup, FixupKind, Fixups, McOut, Target};

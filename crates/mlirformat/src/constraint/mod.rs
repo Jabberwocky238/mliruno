@@ -5,9 +5,11 @@
 //! - 带参数的结构约束：[`Constraint`]。
 
 mod op_types;
+mod shaped;
 mod type_constraint;
 
 pub use op_types::OpTypes;
+pub use shaped::{DynamicSizes, IndexedAccess, OffsetSizeStride, SingleOffsetSizeStride};
 pub use type_constraint::TypeConstraint;
 
 

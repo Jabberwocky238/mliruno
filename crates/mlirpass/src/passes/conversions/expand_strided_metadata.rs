@@ -18,7 +18,7 @@
 
 use alloc::vec::Vec;
 
-use mlircontext::{AffineExpr, AffineMap, Attribute, Context, Dim, OpId, Str, Type, ValueId};
+use mlircontext::{AffineExpr, AffineMap, Attribute, Context, Dim, MemRefType, OpId, Str, Type, ValueId};
 use mlirformat::dialects::{affine, arith, memref};
 use mlirformat::{At, Exec, SsaCfg};
 
@@ -509,23 +509,9 @@ fn identity_layout(ty: &Type<'_>) -> bool {
     s.layout().is_none_or(|l| l.is_identity_map())
 }
 
-/// MLIR `getStridesAndOffset`：恒等布局按行主序（某维之后有动态大小则该维步长未知），跨步布局取其中静态的
+/// MLIR `getStridesAndOffset`（`MemRefType::strides_and_offset`），动态的为 `None`
 fn strides_offset(ty: &Type<'_>) -> Option<(Vec<Option<i64>>, Option<i64>)> {
-    let Type::Shaped(s) = ty else { return None };
-    let sizes = shape_of(ty)?;
-    if identity_layout(ty) {
-        let mut st = alloc::vec![None; sizes.len()];
-        let mut acc = Some(1i64);
-        for i in (0..sizes.len()).rev() {
-            st[i] = acc;
-            acc = match (acc, sizes[i]) {
-                (Some(a), Some(n)) => a.checked_mul(n),
-                _ => None,
-            };
-        }
-        return Some((st, Some(0)));
-    }
-    let sl = s.strided()?;
+    let (st, off) = MemRefType::try_from(ty).ok()?.strides_and_offset()?;
     let known = |n: i64| (n != Dim::DYNAMIC).then_some(n);
-    Some((sl.strides.iter().map(|&n| known(n)).collect(), known(sl.offset)))
+    Some((st.into_iter().map(known).collect(), known(off)))
 }

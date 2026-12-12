@@ -2,7 +2,8 @@ use super::*;
 
 #[mlir::op(
     "memref.dma_wait",
-    format = "$tagMemRef `[` $tagIndices `]` `,` $numElements attr-dict `:` type($tagMemRef)"
+    format = "$tagMemRef `[` $tagIndices `]` `,` $numElements attr-dict `:` type($tagMemRef)",
+    traits(DmaWaitIndices(tag_mem_ref, tag_indices))
 )]
 pub struct DmaWaitOp {
     #[name = "tagMemRef"]

@@ -4,7 +4,7 @@ use super::*;
     "memref.alloc",
     asm_name = "alloc",
     format = "`(`$dynamicSizes`)` (`` `[` $symbolOperands^ `]`)? attr-dict `:` type($memref)",
-    traits(AttrSizedOperandSegments)
+    traits(AttrSizedOperandSegments, DynamicSizes(dynamic_sizes, memref), AllocSymbols(symbol_operands, memref))
 )]
 pub struct AllocOp {
     #[name = "dynamicSizes"]
