@@ -959,8 +959,10 @@ impl<'s, 'a> Cursor<'s, 'a> {
         } else {
             Vec::new()
         };
-        // 通用格式的 region 不隔离名字
-        self.frames.push(Frame { regions: Vec::new(), default_dialect: "", isolated: false, results: 0, deferrable: false });
+        // 通用格式的 region 不隔离名字；同 MLIR `parseGenericOperation` 不压默认方言：沿用外层的（`func.func` 里通用格式的
+        // `tosa.cond_if` 的 region 中 `call` 仍是 `func.call`）
+        let ns = self.namespaces.last().copied().unwrap_or("");
+        self.frames.push(Frame { regions: Vec::new(), default_dialect: ns, isolated: false, results: 0, deferrable: false });
         let read = if self.at(b'(') && self.rest()[1..].trim_start().starts_with('{') {
             self.expect("(").and_then(|()| self.list(")", |p| p.region(ctx, ssa)))
         } else {
