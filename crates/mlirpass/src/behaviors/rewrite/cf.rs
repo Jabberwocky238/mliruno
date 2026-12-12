@@ -389,10 +389,10 @@ impl<'a> Rule<'a> for UniformBlockArgumentsSwitch {
 }
 
 /// 一个分支：值（`case_values` 里的写法）、后继、操作数
-struct Case {
-    value: String,
-    dest: BlockId,
-    operands: Vec<ValueId>,
+pub(crate) struct Case {
+    pub(crate) value: String,
+    pub(crate) dest: BlockId,
+    pub(crate) operands: Vec<ValueId>,
 }
 
 /// `case_values` 里各个值的写法（`dense<42>` 是 `n` 个 42）
@@ -405,7 +405,7 @@ fn case_values(a: Option<&Attribute<'_>>, n: usize) -> Vec<String> {
     }
 }
 
-fn cases(s: &cf::Switch) -> Vec<Case> {
+pub(crate) fn cases(s: &cf::Switch) -> Vec<Case> {
     let values = case_values(s.case_values.as_ref(), s.case_destinations.len());
     let sizes = s.case_operand_segments.dense_values().unwrap_or_default();
     let mut at = 0;
@@ -423,7 +423,7 @@ fn cases(s: &cf::Switch) -> Vec<Case> {
 }
 
 /// 分支值截断到 `ty` 位宽后的位模式（不是整数时按 64 位）
-fn case_bits(value: &str, ty: &Type<'_>) -> Option<u128> {
+pub(crate) fn case_bits(value: &str, ty: &Type<'_>) -> Option<u128> {
     let v: i128 = match value {
         "true" => 1,
         "false" => 0,
@@ -435,7 +435,7 @@ fn case_bits(value: &str, ty: &Type<'_>) -> Option<u128> {
 }
 
 /// 按分支新建 `cf.switch`（分支值沿用原来的写法）
-fn make_switch(ssa: &SsaCfg<'_>, flag: ValueId, default_destination: BlockId, default_operands: Vec<ValueId>, cases: Vec<Case>) -> cf::Switch {
+pub(crate) fn make_switch(ssa: &SsaCfg<'_>, flag: ValueId, default_destination: BlockId, default_operands: Vec<ValueId>, cases: Vec<Case>) -> cf::Switch {
     let flag_ty = ssa.value(flag).ty().clone().into_static();
     let case_values = (!cases.is_empty()).then(|| {
         let vs: Vec<&str> = cases.iter().map(|c| c.value.as_str()).collect();

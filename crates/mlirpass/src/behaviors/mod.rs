@@ -22,7 +22,7 @@ pub use region_branch::{BranchCx, Point, RegionBranch, RegionBranchTable, Region
 pub use fold::{Fold, FoldOutcome, FoldTable, Folded, Materialize};
 pub(crate) use fold::strides_and_offset;
 pub use promote::{Access, Allocation, PromoteTable, SlotAccess};
-pub(crate) use rewrite::{BufferOrigin, Change, ExtractStridedMetadataConstants, concat_maps, inverse_permutation, register_mask_folds, tosa_const_shape, tosa_equalize_ranks, tosa_storage, uniform_block_args, vector_combine, vector_masking};
+pub(crate) use rewrite::{BufferOrigin, Change, ExtractStridedMetadataConstants, concat_maps, inverse_permutation, register_mask_folds, tosa_const_shape, tosa_equalize_ranks, tosa_storage, uniform_block_args, vector_combine, vector_masking, CfCase, cf_case_bits, cf_cases, make_cf_switch};
 pub use rewrite::{Rewriter, Rule, RuleTable};
 pub(crate) use speculation::Speculation;
 pub(crate) use mlirformat::{Entry, Table, Typed};
