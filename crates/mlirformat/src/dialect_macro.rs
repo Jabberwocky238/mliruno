@@ -38,6 +38,9 @@ macro_rules! dialect {
     (Complex) => {
         $crate::dialects::complex::ComplexDialect::all()
     };
+    (Emitc) => {
+        $crate::dialects::emitc::EmitcDialect::all()
+    };
     (Func) => {
         $crate::dialects::func::FuncDialect::all()
     };

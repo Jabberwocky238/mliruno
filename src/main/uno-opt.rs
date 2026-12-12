@@ -1505,6 +1505,7 @@ fn registered(machine: Option<Machine>) -> Dialects {
     d.add(dialect!(Nvgpu));
     d.add(dialect!(Nvvm));
     d.add(dialect!(Xevm));
+    d.add(dialect!(Emitc));
     d.add(dialect!(Xegpu));
     d.add(dialect!(Ub));
     d.add(dialect!(Vector));

@@ -15,7 +15,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use std::collections::HashMap;
 
-use mlircontext::{Context, Op, OpId, Operation, OperationState, Slot};
+use mlircontext::{Context, Op, OpId, Operation, OperationState, Slot, ValueId};
 use moremath::{FnSet, FnSetOf, FnTable};
 use smallvec::SmallVec;
 
@@ -38,6 +38,8 @@ pub struct IrFns {
     pub result_names: fn(&Operation<'_>, &SsaCfg<'_>) -> Vec<Option<String>>,
     /// 结构体给出的第 `region` 个 region 入口块参数的名字
     pub arg_names: fn(&Operation<'_>, &SsaCfg<'_>, usize) -> Vec<Option<String>>,
+    /// 结构体给出的、第 `region` 个 region 入口块参数遮蔽的值（[`IRPrint::shadow_args`]）
+    pub shadow_args: fn(&Operation<'_>, &SsaCfg<'_>, usize) -> Vec<ValueId>,
     /// 把（临时拼出的）`op` 经结构体读一遍再写回：补齐缺省属性、整理分组；转不成结构体时为 `None`
     /// （能否转成结构体即 `restate(..).is_some()`）
     pub restate: for<'a> fn(&Operation<'a>) -> Option<OperationState<'a>>,
@@ -76,6 +78,10 @@ fn ir_arg_names<T: for<'b> OpUNO<'b>>(op: &Operation<'_>, ssa: &SsaCfg<'_>, regi
     T::try_from(op).map(|t| t.arg_names(ssa, region)).unwrap_or_default()
 }
 
+fn ir_shadow_args<T: for<'b> OpUNO<'b>>(op: &Operation<'_>, ssa: &SsaCfg<'_>, region: usize) -> Vec<ValueId> {
+    T::try_from(op).map(|t| t.shadow_args(ssa, region)).unwrap_or_default()
+}
+
 fn ir_restate<'a, T: for<'b> OpUNO<'b>>(op: &Operation<'a>) -> Option<OperationState<'a>> {
     T::try_from(op).ok().map(|t| <T as Op<'a>>::state(&t))
 }
@@ -96,6 +102,7 @@ impl<T: for<'b> OpUNO<'b>> FnSetOf<T> for IrFns {
         print: ir_print::<T>,
         result_names: ir_result_names::<T>,
         arg_names: ir_arg_names::<T>,
+        shadow_args: ir_shadow_args::<T>,
         restate: ir_restate::<T>,
         default_state: ir_default_state::<T>,
         verify: ir_verify::<T>,

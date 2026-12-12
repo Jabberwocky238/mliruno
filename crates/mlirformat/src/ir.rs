@@ -1,7 +1,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::{Context, OpId};
+use mlircontext::{Context, OpId, ValueId};
 
 use crate::{Cursor, ParseError, Printer, SsaCfg};
 
@@ -35,6 +35,13 @@ pub trait IRPrint {
 
     /// custom 形式下第 `region` 个 region 入口块参数的名字（MLIR 的 `getAsmBlockArgumentNames`）：每个参数一项，`None` 用 `%argN`。
     fn arg_names(&self, ssa: &SsaCfg<'_>, region: usize) -> Vec<Option<String>> {
+        let _ = (ssa, region);
+        Vec::new()
+    }
+
+    /// custom 形式下第 `region` 个 region 入口块的前几个参数与这些值同名（MLIR 的 `shadowRegionArgs`：照抄名字，不另起、
+    /// 不去重）；空表为不遮蔽。读入时对应的 region 须隔离（`IsIsolatedFromAbove`），才能重新定义同名的值
+    fn shadow_args(&self, ssa: &SsaCfg<'_>, region: usize) -> Vec<ValueId> {
         let _ = (ssa, region);
         Vec::new()
     }

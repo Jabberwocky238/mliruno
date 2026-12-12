@@ -1,0 +1,103 @@
+use super::*;
+
+/// `emitc.func @name(%arg0: t {attrs}, ..) [-> (r, ..)] [attributes {..}] [{ body }]`（上游 `function_interface_impl`，
+/// 同 `func.func`；`specifiers` 写在 `attributes {..}` 里）
+#[mlir::op(
+    "emitc.func",
+    default_dialect = "emitc",
+    traits(AutomaticAllocationScope, IsIsolatedFromAbove)
+)]
+pub struct FuncOp {
+    pub sym_name: String,
+    #[attr]
+    pub function_type: Type<'static>,
+    pub specifiers: Option<Attribute<'static>>,
+    pub arg_attrs: Option<Attribute<'static>>,
+    pub res_attrs: Option<Attribute<'static>>,
+    pub sym_visibility: Option<String>,
+    pub body: RegionId,
+}
+
+impl<'a> IRParse<'a> for FuncOp {
+    fn ir_parse(ctx: &Context, ssa: &mut SsaCfg<'a>, p: &mut Cursor<'_, 'a>) -> Result<Self, ParseError> {
+        let mut sym_visibility = None;
+        for v in ["private", "public", "nested"] {
+            if p.eat_kw(v) {
+                sym_visibility = Some(String::from(v));
+                break;
+            }
+        }
+        p.ws();
+        let sym_name = String::from(p.symbol_name()?);
+        let args = parse_args(p)?;
+        let (results, out_attrs) = parse_results(p)?;
+        let mut specifiers = None;
+        let mut attrs = Vec::new();
+        for a in p.opt_attributes()? {
+            if &*a.name == "specifiers" {
+                specifiers = a.value.map(IntoStatic::into_static);
+            } else {
+                attrs.push(a.into_static());
+            }
+        }
+        p.ws();
+        let body = if p.peek() == Some(b'{') { p.region_with_entry(ctx, ssa, args.named)? } else { p.empty_region(ssa) };
+        Ok(FuncOp {
+            sym_name,
+            function_type: Type::Function(Box::new(FunctionType { inputs: args.types, results })),
+            specifiers,
+            arg_attrs: per_value(args.attrs),
+            res_attrs: per_value(out_attrs),
+            sym_visibility,
+            body,
+            attrs,
+        })
+    }
+}
+
+impl IRPrint for FuncOp {
+    fn ir_print(&self, ctx: &Context, ssa: &SsaCfg<'_>, p: &Printer<'_>) -> String {
+        let (inputs, results) = match &self.function_type {
+            Type::Function(f) => (&f.inputs[..], &f.results[..]),
+            _ => (&[][..], &[][..]),
+        };
+        let mut out = String::from(" ");
+        if let Some(v) = &self.sym_visibility {
+            out.push_str(v);
+            out.push(' ');
+        }
+        out.push_str(&Printer::symbol_text(&self.sym_name));
+        let entry = ssa.region(self.body).blocks().first().copied();
+        out.push_str(&print_args(p, ssa, entry, inputs, &self.arg_attrs));
+        out.push_str(&print_results(results, &self.res_attrs));
+        let mut attrs = self.attrs.clone();
+        if let Some(s) = &self.specifiers {
+            attrs.push(NamedAttr::of("specifiers", s.clone()));
+            attrs.sort_by(|a, b| a.name.cmp(&b.name));
+        }
+        out.push_str(&p.attributes(&attrs, &[]));
+        if entry.is_some() {
+            out.push(' ');
+            out.push_str(&p.region(ctx, ssa, self.body, false));
+        }
+        out
+    }
+}
+
+/// 符号：`private` 按 `internal`，否则 `external`
+impl crate::Symbol for FuncOp {
+    #[inline]
+    fn name(&self) -> &str {
+        &self.sym_name
+    }
+
+    #[inline]
+    fn visibility(&self) -> crate::SymbolVisibility {
+        crate::SymbolVisibility::from_word(self.sym_visibility.as_deref())
+    }
+
+    #[inline]
+    fn linkage(&self) -> crate::Linkage {
+        if self.visibility() == crate::SymbolVisibility::Private { crate::Linkage::Internal } else { crate::Linkage::External }
+    }
+}

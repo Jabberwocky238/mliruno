@@ -600,8 +600,11 @@ impl<K: mlircontext::Id, T: Copy> Dense<K, T> {
     }
 }
 
-/// 等待命名的 region：（region；入口块参数的名字；压栈时的计数器；父作用域的深度）
-type Pending = (RegionId, Vec<Option<String>>, (u32, u32, u32), usize);
+/// 等待命名的 region：（region；入口块参数的名字与遮蔽的值；压栈时的计数器；父作用域的深度）
+type Pending = (RegionId, EntryNames, (u32, u32, u32), usize);
+
+/// op 给出的入口块参数名：（每个参数的名字，`None` 用 `%argN`；照抄名字的值，[`IRPrint::shadow_args`](crate::IRPrint::shadow_args)）
+type EntryNames = (Vec<Option<String>>, Vec<ValueId>);
 
 /// 推迟命名的块当时的状态：计数器，与可见的（本 region 及外层的）名字
 struct Seed {
@@ -609,12 +612,12 @@ struct Seed {
     used: Vec<String>,
 }
 
-/// custom 形式下 op 给出的第 `i` 个 region 的入口块参数名
-fn arg_names(dialects: &Dialects, ssa: &SsaCfg<'_>, generic: bool, op: OpId, i: usize) -> Vec<Option<String>> {
+/// custom 形式下 op 给出的第 `i` 个 region 的入口块参数名与遮蔽的值
+fn arg_names(dialects: &Dialects, ssa: &SsaCfg<'_>, generic: bool, op: OpId, i: usize) -> EntryNames {
     if generic {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     }
-    dialects.entry(ssa.op(op).data()).map(|e| (e.ir.arg_names)(ssa.op(op).data(), ssa, i)).unwrap_or_default()
+    dialects.entry(ssa.op(op).data()).map(|e| ((e.ir.arg_names)(ssa.op(op).data(), ssa, i), (e.ir.shadow_args)(ssa.op(op).data(), ssa, i))).unwrap_or_default()
 }
 
 impl Names {
@@ -709,12 +712,19 @@ impl Names {
     }
 
     /// 给 `r` 的块、块参数、op 结果编号
-    fn region(&mut self, dialects: &Dialects, ssa: &SsaCfg<'_>, r: RegionId, generic: bool, arg_names: &[Option<String>]) {
+    fn region(&mut self, dialects: &Dialects, ssa: &SsaCfg<'_>, r: RegionId, generic: bool, (arg_names, shadow): &EntryNames) {
         let blocks = ssa.region(r).blocks();
         let mut preds: IdMap<BlockId, Vec<usize>> = IdMap::default();
         for (k, b) in blocks.iter().enumerate() {
             self.labels.insert(*b, format!("bb{k}"));
             for (j, a) in ssa.block(*b).args().iter().enumerate() {
+                // 遮蔽：照抄外面那个值的名字（它所在的 region 先编号，已有名字）
+                if k == 0
+                    && let Some((name, NO_INDEX)) = shadow.get(j).and_then(|v| self.values.get(*v))
+                {
+                    self.values.insert(*a, (name, NO_INDEX));
+                    continue;
+                }
                 let own = if k == 0 { arg_names.get(j).cloned().flatten() } else { None };
                 let from_loc = if self.nameloc { ssa.value(*a).loc().and_then(|l| name_loc(l)) } else { None };
                 let name = if let Some(n) = from_loc {
