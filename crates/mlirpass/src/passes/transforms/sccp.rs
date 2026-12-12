@@ -64,6 +64,27 @@ impl Pass for Sccp {
     }
 }
 
+/// 可达性分析的结果（上游 `DeadCodeAnalysis` + `SparseConstantPropagation`），给 `remove-dead-values` 用
+pub(super) struct Reach {
+    /// 活块
+    pub(super) live: IdSet<BlockId>,
+    /// 调用点都已知的函数（private、带函数体、符号只被 `func.call` 用）
+    pub(super) known: IdSet<OpId>,
+    /// `root` 之下各 `func.call`（不论死活）→ 被调的带函数体的 `func.func`
+    pub(super) calls: IdMap<OpId, OpId>,
+}
+
+impl Sccp {
+    /// 求 `root` 之下的可达性（不改 IR）
+    pub(super) fn reach(&self, ctx: &Context, ssa: &SsaCfg<'_>, root: OpId) -> Reach {
+        let mut s = Solver { ctx, b: &self.behaviors, ssa, lat: IdMap::default(), live: IdSet::default(), work: Vec::new(), known: IdSet::default(), root: None, callers: IdMap::default(), symbols: Table::symbols(), tables: SymbolTables::new() };
+        s.run(root);
+        let calls: Vec<OpId> = ssa.op(root).preorder().filter(|&o| ssa.op(o).name() == "func.call").collect();
+        let calls = calls.into_iter().filter_map(|c| Some((c, s.callee(c)?))).collect();
+        Reach { live: s.live, known: s.known, calls }
+    }
+}
+
 /// 值的格（没在表里 = 未知）
 #[derive(Clone, PartialEq)]
 enum Lat {
