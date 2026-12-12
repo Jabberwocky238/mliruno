@@ -11,6 +11,7 @@ mod manager;
 mod memref_view;
 mod reify;
 pub(crate) use reify::Reifier;
+pub(crate) use affine_apply::{ComposedApply, Ofr};
 pub(crate) use memref_view::SubViewParts;
 mod transforms;
 
@@ -18,3 +19,4 @@ pub use conversions::{AffineToScf, AmdgpuToRocdl, GpuRuntime, GpuToLlvm, GpuToNv
 pub use dialects::{ArmSveLegalizeVectorStorage, ArmSmeOuterProductFusion, EnableArmStreaming, ArmStreamingMode, ArmZaMode, LowerQuantOps, WrapFuncInClass, AttachTarget, TargetKind, XeGPUBlocking, XeGPUPeepholeOptimizer, XeGPUVectorLinearize, XeGPUWgToSgDistribute, TosaArithConstantToTosaConst, TosaConvertIntegerTypeToSignless, TosaDowngrade1p1To1p0, TosaLayerwiseConstantFold, TosaOptionalDecompositions, AmdgpuEmulateAtomics, AmdgpuMaskedloadToLoad, Chipset, DiScopeForLlvmFunc, GlobalValueNumbering, IndVarSimplify, InstCombine, LoopHoist, LoopRotate, LoopUnroll, ScalarReplacementOfAggregates, TailCallElim};
 pub use manager::PassManager;
 pub use transforms::{LiftControlFlowToScf, LowerVectorToFromElementsToShuffleTree, LowerVectorMultiReduction, MultiReductionLowering, AffineFoldMemRefAliasOps, FoldMemRefAliasOps, MathExpandOps, AffineLoopInvariantCodeMotion, AffineLoopNormalize, ControlFlowSink, ForLoopPeeling, AffineExpandIndexOps, AffineSimplifyWithBounds, ScfParallelLoopTiling, AffineVectorize, Canonicalize, GeneralizeTable, Inline, LinalgFoldIntoElementwise, LinalgFoldUnitExtentDims, PromoteBuffersToStack, RemoveDeadValues, ResolveShapedTypeResultDims, ScfForLoopCanonicalization, LinalgFuseElementwise, LinalgGeneralize, LinalgInlineScalarOperands, LinalgMorph, MorphDirections, OneShotBufferize, InlineTable, OpRule, LoopInvariantCodeMotion, Sccp, SymbolDce, CommonSubexpressionElimination, TrivialDeadCodeElimination, BufferLoopHoisting, BufferResultsToOutParams, DropEquivalentBufferResults, EliminateEmptyTensors, EmptyTensorToAllocTensor, ExpandRealloc, LowerDeallocations, BufferDeallocationSimplification, ForToWhileLoop, ForallToForLoop, ForallToParallelLoop, ParallelForToNestedFors, StaticMemoryPlanner, MemoryPlannerAlgorithm, ArenaMode, Mem2Reg, Sroa, RegionSimplify, Aarch64RegAlloc, RiscvRegAlloc, RiscvSched, Aarch64Sched, X86RegAlloc, Verifier, VerifyError};
+pub(crate) use transforms::{NamedOps, upstream_named};

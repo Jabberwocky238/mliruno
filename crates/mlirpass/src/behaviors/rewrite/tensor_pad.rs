@@ -26,7 +26,7 @@ fn all_zero(rw: &Rewriter<'_, '_>, bs: &[Bound]) -> bool {
 }
 
 /// 常量填充值（MLIR 的 `getConstantPaddingValue`）：`tensor.yield` 的值是常量，或定义在填充块外
-fn constant_padding_value(rw: &Rewriter<'_, '_>, p: &tensor::PadOp) -> Option<ValueId> {
+pub(super) fn constant_padding_value(rw: &Rewriter<'_, '_>, p: &tensor::PadOp) -> Option<ValueId> {
     let &b = rw.ssa().region(p.region).blocks().first()?;
     let term = rw.ssa().block(b).ops().last()?;
     let v = rw.ssa().op(term).get::<tensor::YieldOp>()?.value;

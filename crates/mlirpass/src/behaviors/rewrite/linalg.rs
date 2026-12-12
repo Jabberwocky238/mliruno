@@ -3,6 +3,8 @@
 //! - `linalg.copy` 输入就是输出时：缓冲区语义下删掉，张量语义下换成输入（`EraseSelfCopy`）；
 //! - `collapse_shape` / `expand_shape` 的源是 `linalg.fill`：先重排 init 再填（`FoldFillWithTensorReshape`）；
 //! - `tensor.extract` 取 `linalg.fill` 的结果：就是填充值（`FoldFillWithTensorExtract`）；
+//! - `tensor.pad` 的源是填同一个值的 fill：在 pad 结果形状上直接填（`FoldFillWithPad`）；`tensor.insert_slice` 把 pad 插进
+//!   同值的 fill（中间隔着不相交的 insert_slice 也行）：插 pad 的源、偏移加上低侧填充（`FoldInsertPadIntoFill`）；
 //! - `linalg.copy` / `linalg.transpose` 的输入是 fill：直接填（`FoldFillWithCopy`、`FoldFillWithTranspose`），
 //!   `tensor.concat` 的各输入是同值的 fill：先拼 init 再填（`FoldConcatsOfFill`）；
 //! - `linalg.transpose`：恒等排列（张量）就是输入（`TransposeOp::fold`）、两次合成一次、splat 常量直接换成常量、
@@ -25,6 +27,7 @@ use mlirformat::{At, Mapping, SsaCfg};
 use super::bounds::{DYNAMIC, preserves_static_information, tensor_like, tensor_shape};
 use super::{Rewriter, Rule, RuleTable};
 use crate::GeneralizeTable;
+use crate::passes::{ComposedApply, NamedOps, Ofr, Reifier, upstream_named};
 
 pub(super) fn register(t: &mut RuleTable) {
     t.add(EraseSelfCopy);
@@ -33,12 +36,22 @@ pub(super) fn register(t: &mut RuleTable) {
     t.add(FoldBroadcasts).add(FoldBroadcastSplatConstant).add(EraseIdentityBroadcast);
     t.add(EraseIdentityGeneric).add(FoldUnitIndex).add(InferStaticShapeOfOperands);
     t.add(FoldTensorCastConsumerOp(GeneralizeTable::upstream())).add(FoldTensorCastProducerOp(GeneralizeTable::upstream()));
+    upstream_named(&mut NamedRules(t));
+}
+
+/// 按命名 op 登记的规则（MLIR 里对 `LinalgOp` 接口的 pattern）
+struct NamedRules<'t>(&'t mut RuleTable);
+
+impl NamedOps for NamedRules<'_> {
+    fn named<T: for<'a> mlircontext::Op<'a> + NamedStructured + 'static>(&mut self) {
+        self.0.add(InferStaticShapeOfNamed::<T>(core::marker::PhantomData));
+    }
 }
 
 /// `linalg.fill` 的规范化规则（MLIR `FillOp::getCanonicalizationPatterns` 里已实现的部分）
 pub(super) fn register_fill(t: &mut RuleTable) {
     t.add(FoldFillWithCollapse).add(FoldFillWithExpand).add(FoldFillWithTensorExtract);
-    t.add(FoldFillWithCopy).add(FoldFillWithTranspose).add(FoldConcatsOfFill);
+    t.add(FoldFillWithCopy).add(FoldFillWithTranspose).add(FoldConcatsOfFill).add(FoldFillWithPad).add(FoldInsertPadIntoFill);
 }
 
 /// `v` 由 `linalg.fill` 给出时取（填充值, init）
@@ -567,6 +580,43 @@ impl<'a> Rule<'a> for InferStaticShapeOfOperands {
     fn rewrite(&self, r: &linalg::Generic, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(maps) = NamedParts::maps_of(&r.indexing_maps) else { return false };
         let operands: Vec<ValueId> = r.inputs.iter().chain(&r.outputs).copied().collect();
+        infer_static_shape(rw, op, &operands, &maps, r.inputs.len())
+    }
+}
+
+/// 命名 op 的 [`InferStaticShapeOfOperands`]
+struct InferStaticShapeOfNamed<T>(core::marker::PhantomData<fn() -> T>);
+
+impl<'a, T: for<'b> mlircontext::Op<'b> + NamedStructured + 'static> Rule<'a> for InferStaticShapeOfNamed<T> {
+    type Root = T;
+
+    fn rewrite(&self, r: &T, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let (operands, maps, inputs) = {
+            let ssa = rw.ssa();
+            let p = r.parts(ssa);
+            let operands: Vec<ValueId> = p.inputs.iter().chain(p.outputs).copied().collect();
+            let maps = match p.maps {
+                Some(m) => m,
+                // 逐元素 op：按秩取恒等 map（标量取空）
+                None => {
+                    let rank = operands.iter().filter_map(|&v| ssa.value(v).ty().shape().map(<[Dim]>::len)).max().unwrap_or(0) as u32;
+                    operands
+                        .iter()
+                        .map(|&v| if ssa.value(v).ty().shape().is_some() { AffineMap::identity(rank) } else { AffineMap { dims: rank, syms: 0, results: Vec::new() } })
+                        .collect()
+                }
+            };
+            (operands, maps, p.inputs.len())
+        };
+        infer_static_shape(rw, op, &operands, &maps, inputs)
+    }
+}
+
+/// 由别的操作数推出动态维的静态大小，补 `tensor.cast`（MLIR `InferStaticShapeOfOperands`）
+fn infer_static_shape(rw: &mut Rewriter<'_, '_>, op: OpId, operands: &[ValueId], maps: &[AffineMap], inputs: usize) -> bool {
+    {
+        let operands = operands.to_vec();
+        let maps = maps.to_vec();
         if operands.len() != maps.len() || mixed(rw, &operands) || !maps.iter().all(projected_permutation) {
             return false;
         }
@@ -595,7 +645,7 @@ impl<'a> Rule<'a> for InferStaticShapeOfOperands {
                 }
             }
         }
-        let inits = r.inputs.len();
+        let inits = inputs;
         let mut new_operands = operands.clone();
         let mut results = Vec::new();
         let mut changed = false;
@@ -717,5 +767,101 @@ impl<'a> Rule<'a> for FoldTensorCastProducerOp {
             return true;
         }
         false
+    }
+}
+
+// ---------------------------------------------------------------- fill 与 tensor.pad
+
+struct FoldFillWithPad;
+
+impl<'a> Rule<'a> for FoldFillWithPad {
+    type Root = tensor::PadOp;
+
+    fn rewrite(&self, r: &tensor::PadOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Some((value, _)) = fill_of(rw, r.source) else { return false };
+        if super::tensor_pad::constant_padding_value(rw, r) != Some(value) {
+            return false;
+        }
+        let result = rw.ssa().op(op).result(0);
+        let elem = r.result.element_type().clone();
+        let Some(shape) = Reifier::new(rw, op).shape(result) else { return false };
+        let dims: Vec<i64> = shape.iter().map(|x| if let Ofr::C(k) = x { *k } else { DYNAMIC }).collect();
+        let dynamic_sizes: Vec<ValueId> = shape.iter().filter_map(|x| if let Ofr::V(v) = x { Some(*v) } else { None }).collect();
+        let empty_ty = Type::tensor(&dims, elem);
+        let empty = rw.create_value(&tensor::EmptyOp { dynamic_sizes, result: empty_ty.clone(), ..Default::default() }, op);
+        let filled = rw.create_value(&linalg::Fill { inputs: vec![value], outputs: vec![empty], result_tensors: vec![empty_ty.clone()], ..Default::default() }, op);
+        let v = if empty_ty == r.result { filled } else { rw.create_value(&tensor::CastOp { source: filled, dest: r.result.clone(), ..Default::default() }, op) };
+        rw.replace(op, &[v]);
+        true
+    }
+}
+
+/// insert_slice 各维的（偏移, 大小, 步长），动态的为 `None`
+fn static_slice(s: &tensor::InsertSliceOp) -> Vec<Option<(i64, i64, i64)>> {
+    let o = s.static_offsets.dense_values().unwrap_or_default();
+    let z = s.static_sizes.dense_values().unwrap_or_default();
+    let t = s.static_strides.dense_values().unwrap_or_default();
+    o.iter().zip(&z).zip(&t).map(|((&a, &b), &c)| (a != DYNAMIC && b != DYNAMIC && c != DYNAMIC).then_some((a, b, c))).collect()
+}
+
+fn same_rank(rw: &Rewriter<'_, '_>, s: &tensor::InsertSliceOp) -> bool {
+    let a = tensor_shape(rw.ssa().value(s.source).ty()).map(|x| x.len());
+    let b = tensor_shape(rw.ssa().value(s.dest).ty()).map(|x| x.len());
+    a.is_some() && a == b
+}
+
+struct FoldInsertPadIntoFill;
+
+impl<'a> Rule<'a> for FoldInsertPadIntoFill {
+    type Root = tensor::InsertSliceOp;
+
+    fn rewrite(&self, r: &tensor::InsertSliceOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Some(pad) = rw.ssa().value(r.source).defining::<tensor::PadOp>() else { return false };
+        if !same_rank(rw, r) {
+            return false;
+        }
+        // 往前跳过与本次插入不相交的 insert_slice，找到最初的 dest
+        let mine = static_slice(r);
+        let mut first = r.dest;
+        while let Some(prev) = rw.ssa().value(first).defining::<tensor::InsertSliceOp>() {
+            if !same_rank(rw, &prev) {
+                return false;
+            }
+            let theirs = static_slice(&prev);
+            let disjoint = mine.iter().zip(&theirs).any(|(a, b)| match (a, b) {
+                (Some((s1, n1, t1)), Some((s0, n0, t0))) => {
+                    let (pe, ne) = (s0 + (n0 - 1) * t0, s1 + (n1 - 1) * t1);
+                    pe < *s1 || ne < *s0
+                }
+                _ => false,
+            });
+            if !disjoint {
+                break;
+            }
+            first = prev.dest;
+        }
+        let Some((value, _)) = fill_of(rw, first) else { return false };
+        if super::tensor_pad::constant_padding_value(rw, &pad) != Some(value) {
+            return false;
+        }
+        let lows = Ofr::mixed_attr(&pad.static_low, &pad.low);
+        let offsets = Ofr::mixed_attr(&r.static_offsets, &r.offsets);
+        let add = AffineMap { dims: 0, syms: 2, results: vec![AffineExpr::Sym(0).add(AffineExpr::Sym(1))] };
+        let mut ap = ComposedApply::new(rw, op);
+        let new_offsets: Vec<Ofr> = lows.iter().zip(&offsets).map(|(&l, &o)| ap.apply(&add, &[l, o])).collect();
+        let Some(src_shape) = tensor_shape(rw.ssa().value(pad.source).ty()) else { return false };
+        let mut sizes = Vec::new();
+        for (i, &d) in src_shape.iter().enumerate() {
+            if d == DYNAMIC {
+                let c = super::bounds::index_constant(rw, i as i64, op);
+                sizes.push(Ofr::V(rw.create_value(&tensor::DimOp { source: pad.source, index: c, result: Type::Index, ..Default::default() }, op)));
+            } else {
+                sizes.push(Ofr::C(d));
+            }
+        }
+        let (offsets, static_offsets) = Ofr::split(&new_offsets);
+        let (sizes, static_sizes) = Ofr::split(&sizes);
+        let new = tensor::InsertSliceOp { source: pad.source, offsets, static_offsets, sizes, static_sizes, ..r.clone() };
+        rw.replace_with(op, &new)
     }
 }

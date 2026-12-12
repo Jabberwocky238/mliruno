@@ -99,6 +99,7 @@ pub use scf_for_canon::ScfForLoopCanonicalization;
 pub use affine_vectorize::AffineVectorize;
 pub use linalg_fuse::LinalgFuseElementwise;
 pub use linalg_generalize::{GeneralizeTable, LinalgGeneralize};
+pub(crate) use linalg_generalize::{NamedOps, upstream_named};
 pub use linalg_inline_scalar::LinalgInlineScalarOperands;
 pub use linalg_morph::{LinalgMorph, MorphDirections};
 pub use one_shot_bufferize::{EliminateEmptyTensors, OneShotBufferize};

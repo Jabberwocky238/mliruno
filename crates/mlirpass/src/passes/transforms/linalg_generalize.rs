@@ -85,94 +85,7 @@ impl GeneralizeTable {
     /// 登记了上游 linalg 全部命名 op 的表
     pub fn upstream() -> Self {
         let mut t = Self::default();
-        t.add::<linalg::Abs>();
-        t.add::<linalg::Add>();
-        t.add::<linalg::BatchMatmul>();
-        t.add::<linalg::BatchMatvec>();
-        t.add::<linalg::BatchMmt4D>();
-        t.add::<linalg::BatchReduceMatmul>();
-        t.add::<linalg::BatchVecmat>();
-        t.add::<linalg::Ceil>();
-        t.add::<linalg::Contract>();
-        t.add::<linalg::Conv1d>();
-        t.add::<linalg::Conv1dNcwFcw>();
-        t.add::<linalg::Conv1dNwcWcf>();
-        t.add::<linalg::Conv2d>();
-        t.add::<linalg::Conv2dNchwFchw>();
-        t.add::<linalg::Conv2dNchwFchwQ>();
-        t.add::<linalg::Conv2dNgchwFgchw>();
-        t.add::<linalg::Conv2dNgchwGfchw>();
-        t.add::<linalg::Conv2dNgchwGfchwQ>();
-        t.add::<linalg::Conv2dNhwcFhwc>();
-        t.add::<linalg::Conv2dNhwcFhwcQ>();
-        t.add::<linalg::Conv2dNhwcHwcf>();
-        t.add::<linalg::Conv2dNhwcHwcfQ>();
-        t.add::<linalg::Conv2dNhwgcGfhwc>();
-        t.add::<linalg::Conv2dNhwgcGfhwcQ>();
-        t.add::<linalg::Conv3d>();
-        t.add::<linalg::Conv3dNcdhwFcdhw>();
-        t.add::<linalg::Conv3dNdhwcDhwcf>();
-        t.add::<linalg::Conv3dNdhwcDhwcfQ>();
-        t.add::<linalg::Copy>();
-        t.add::<linalg::DepthwiseConv1dNcwCw>();
-        t.add::<linalg::DepthwiseConv1dNwcWc>();
-        t.add::<linalg::DepthwiseConv1dNwcWcm>();
-        t.add::<linalg::DepthwiseConv2dNchwChw>();
-        t.add::<linalg::DepthwiseConv2dNhwcHwc>();
-        t.add::<linalg::DepthwiseConv2dNhwcHwcQ>();
-        t.add::<linalg::DepthwiseConv2dNhwcHwcm>();
-        t.add::<linalg::DepthwiseConv2dNhwcHwcmQ>();
-        t.add::<linalg::DepthwiseConv3dNcdhwCdhw>();
-        t.add::<linalg::DepthwiseConv3dNdhwcDhwc>();
-        t.add::<linalg::DepthwiseConv3dNdhwcDhwcm>();
-        t.add::<linalg::Broadcast>();
-        t.add::<linalg::Div>();
-        t.add::<linalg::Elementwise>();
-        t.add::<linalg::DivUnsigned>();
-        t.add::<linalg::Dot>();
-        t.add::<linalg::Erf>();
-        t.add::<linalg::Exp>();
-        t.add::<linalg::Fill>();
-        t.add::<linalg::Floor>();
-        t.add::<linalg::Log>();
-        t.add::<linalg::Map>();
-        t.add::<linalg::Matmul>();
-        t.add::<linalg::Matvec>();
-        t.add::<linalg::Max>();
-        t.add::<linalg::Min>();
-        t.add::<linalg::Mmt4D>();
-        t.add::<linalg::Mul>();
-        t.add::<linalg::Negf>();
-        t.add::<linalg::PoolingNchwMax>();
-        t.add::<linalg::PoolingNchwSum>();
-        t.add::<linalg::PoolingNcwMax>();
-        t.add::<linalg::PoolingNcwSum>();
-        t.add::<linalg::PoolingNdhwcMax>();
-        t.add::<linalg::PoolingNdhwcMin>();
-        t.add::<linalg::PoolingNdhwcSum>();
-        t.add::<linalg::PoolingNhwcMax>();
-        t.add::<linalg::PoolingNhwcMaxUnsigned>();
-        t.add::<linalg::PoolingNhwcMin>();
-        t.add::<linalg::PoolingNhwcMinUnsigned>();
-        t.add::<linalg::PoolingNhwcSum>();
-        t.add::<linalg::PoolingNwcMax>();
-        t.add::<linalg::PoolingNwcMaxUnsigned>();
-        t.add::<linalg::PoolingNwcMin>();
-        t.add::<linalg::PoolingNwcMinUnsigned>();
-        t.add::<linalg::PoolingNwcSum>();
-        t.add::<linalg::Powf>();
-        t.add::<linalg::QuantizedBatchMatmul>();
-        t.add::<linalg::QuantizedMatmul>();
-        t.add::<linalg::Reciprocal>();
-        t.add::<linalg::Round>();
-        t.add::<linalg::Rsqrt>();
-        t.add::<linalg::Select>();
-        t.add::<linalg::Sqrt>();
-        t.add::<linalg::Square>();
-        t.add::<linalg::Sub>();
-        t.add::<linalg::Tanh>();
-        t.add::<linalg::Transpose>();
-        t.add::<linalg::Vecmat>();
+        upstream_named(&mut t);
         t
     }
 }
@@ -270,4 +183,108 @@ pub(super) fn generalize(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, op: OpId, p: Part
         ssa.value_mut(o).replace_all_uses(n);
     }
     ssa.op_mut(op).erase();
+}
+
+/// 逐个接收命名 op 类型的访问者：上游全部命名 op 的类型列表只写一处（[`upstream_named`]），
+/// 生成表与按 op 登记的改写规则（`behaviors/rewrite/linalg.rs`）共用
+pub(crate) trait NamedOps {
+    fn named<T: for<'a> Op<'a> + NamedStructured + 'static>(&mut self);
+}
+
+impl NamedOps for GeneralizeTable {
+    fn named<T: for<'a> Op<'a> + NamedStructured + 'static>(&mut self) {
+        self.table.add::<T>();
+    }
+}
+
+/// 上游 linalg 的全部命名 op，依次交给 `v`
+pub(crate) fn upstream_named(v: &mut impl NamedOps) {
+    v.named::<linalg::Abs>();
+    v.named::<linalg::Add>();
+    v.named::<linalg::BatchMatmul>();
+    v.named::<linalg::BatchMatvec>();
+    v.named::<linalg::BatchMmt4D>();
+    v.named::<linalg::BatchReduceMatmul>();
+    v.named::<linalg::BatchVecmat>();
+    v.named::<linalg::Ceil>();
+    v.named::<linalg::Contract>();
+    v.named::<linalg::Conv1d>();
+    v.named::<linalg::Conv1dNcwFcw>();
+    v.named::<linalg::Conv1dNwcWcf>();
+    v.named::<linalg::Conv2d>();
+    v.named::<linalg::Conv2dNchwFchw>();
+    v.named::<linalg::Conv2dNchwFchwQ>();
+    v.named::<linalg::Conv2dNgchwFgchw>();
+    v.named::<linalg::Conv2dNgchwGfchw>();
+    v.named::<linalg::Conv2dNgchwGfchwQ>();
+    v.named::<linalg::Conv2dNhwcFhwc>();
+    v.named::<linalg::Conv2dNhwcFhwcQ>();
+    v.named::<linalg::Conv2dNhwcHwcf>();
+    v.named::<linalg::Conv2dNhwcHwcfQ>();
+    v.named::<linalg::Conv2dNhwgcGfhwc>();
+    v.named::<linalg::Conv2dNhwgcGfhwcQ>();
+    v.named::<linalg::Conv3d>();
+    v.named::<linalg::Conv3dNcdhwFcdhw>();
+    v.named::<linalg::Conv3dNdhwcDhwcf>();
+    v.named::<linalg::Conv3dNdhwcDhwcfQ>();
+    v.named::<linalg::Copy>();
+    v.named::<linalg::DepthwiseConv1dNcwCw>();
+    v.named::<linalg::DepthwiseConv1dNwcWc>();
+    v.named::<linalg::DepthwiseConv1dNwcWcm>();
+    v.named::<linalg::DepthwiseConv2dNchwChw>();
+    v.named::<linalg::DepthwiseConv2dNhwcHwc>();
+    v.named::<linalg::DepthwiseConv2dNhwcHwcQ>();
+    v.named::<linalg::DepthwiseConv2dNhwcHwcm>();
+    v.named::<linalg::DepthwiseConv2dNhwcHwcmQ>();
+    v.named::<linalg::DepthwiseConv3dNcdhwCdhw>();
+    v.named::<linalg::DepthwiseConv3dNdhwcDhwc>();
+    v.named::<linalg::DepthwiseConv3dNdhwcDhwcm>();
+    v.named::<linalg::Broadcast>();
+    v.named::<linalg::Div>();
+    v.named::<linalg::Elementwise>();
+    v.named::<linalg::DivUnsigned>();
+    v.named::<linalg::Dot>();
+    v.named::<linalg::Erf>();
+    v.named::<linalg::Exp>();
+    v.named::<linalg::Fill>();
+    v.named::<linalg::Floor>();
+    v.named::<linalg::Log>();
+    v.named::<linalg::Map>();
+    v.named::<linalg::Matmul>();
+    v.named::<linalg::Matvec>();
+    v.named::<linalg::Max>();
+    v.named::<linalg::Min>();
+    v.named::<linalg::Mmt4D>();
+    v.named::<linalg::Mul>();
+    v.named::<linalg::Negf>();
+    v.named::<linalg::PoolingNchwMax>();
+    v.named::<linalg::PoolingNchwSum>();
+    v.named::<linalg::PoolingNcwMax>();
+    v.named::<linalg::PoolingNcwSum>();
+    v.named::<linalg::PoolingNdhwcMax>();
+    v.named::<linalg::PoolingNdhwcMin>();
+    v.named::<linalg::PoolingNdhwcSum>();
+    v.named::<linalg::PoolingNhwcMax>();
+    v.named::<linalg::PoolingNhwcMaxUnsigned>();
+    v.named::<linalg::PoolingNhwcMin>();
+    v.named::<linalg::PoolingNhwcMinUnsigned>();
+    v.named::<linalg::PoolingNhwcSum>();
+    v.named::<linalg::PoolingNwcMax>();
+    v.named::<linalg::PoolingNwcMaxUnsigned>();
+    v.named::<linalg::PoolingNwcMin>();
+    v.named::<linalg::PoolingNwcMinUnsigned>();
+    v.named::<linalg::PoolingNwcSum>();
+    v.named::<linalg::Powf>();
+    v.named::<linalg::QuantizedBatchMatmul>();
+    v.named::<linalg::QuantizedMatmul>();
+    v.named::<linalg::Reciprocal>();
+    v.named::<linalg::Round>();
+    v.named::<linalg::Rsqrt>();
+    v.named::<linalg::Select>();
+    v.named::<linalg::Sqrt>();
+    v.named::<linalg::Square>();
+    v.named::<linalg::Sub>();
+    v.named::<linalg::Tanh>();
+    v.named::<linalg::Transpose>();
+    v.named::<linalg::Vecmat>();
 }
