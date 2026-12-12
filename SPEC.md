@@ -1226,6 +1226,15 @@ run-riscv.sh / run-aarch64.sh 各 10/10、parity 四种配置各 175/178、riscv
      两地址指令按 `tied` 约束；寄存器分配框架里返回地址寄存器改成可选（x86 返回地址在栈上，进入时 `rsp ≡ 8 (mod 16)`）。
   3. `convert-llvm-to-x86`：整数、访存、控制流、调用（SysV，含栈上实参、sret 在 rdi）→ 浮点（SSE2）→ i128 / 原子 / intrinsic。
   4. rustc 后端接 `x86_64-unknown-linux-gnu`，`tests/run-x86.sh` 与探测程序（docker 镜像 mliruno-cross 里有 qemu-x86_64；musl 取自 Alpine）。
+- 进展（2026-12-11）：
+  - 第 2、3 步主体已提交（207e08cc1、94701967e、7b7c129c8，随 0.3.3 / 0.3.4 发布）：`x86-regalloc`（两地址指令的清单由 `two_address!` 一处生成，
+    同时登记进 `Roles`；`call_r64` 的 `rsp` 操作数不占出参区；x86 跳转登记进 `BranchTable::machine`）；`convert-llvm-to-x86` 的
+    `int.rs`（除法走 rax / rdx，变量移位量进 rcx）、`mem.rs`、`ctrl.rs`（SysV，变参调用 `al` = 向量寄存器个数）、`float.rs`
+    （SSE2 标量，`ucomis?` 的无序：`oeq` = e 且 np、`une` = ne 或 p）、`wide.rs`（`i128`，`mul` 取高半）。
+    要点：标志不进寄存器分配，读标志的 `cmov` / `setcc` / `jcc` 与产生它的比较之间只放 `mov`。
+  - 第 4 步：rustc 后端接上 `Machine::X86_64`；`tests/run-x86.sh` **10 / 10**；`probe.sh x86_64`（MUSL_X64，Alpine musl-dev 解开）**21 / 34**，
+    其余卡在：intrinsic（`ctlz`、`memcpy` 等，对应 aarch64 的 `intr.rs`）、原子（`cmpxchg` / `atomicrmw`）、`fptoui` 到 `i64`。
+  - 注意：rustc 后端的 `mliruno = "=0.3.x"` 要随根包版本一起升，否则 `[patch]` 不生效、后端用的是 crates.io 上的旧版（0.3.3 时出过一次）。
 
 ### 12.12 Apple arm64 调用约定
 
