@@ -55,6 +55,10 @@ impl Pass for TosaLayerwiseConstantFold {
 /// `v` 由 `tosa.const` 给出时的元素常量
 fn tosa_const<'a>(rw: &Rewriter<'_, 'a>, v: ValueId) -> Option<Const<'static>> {
     let c = rw.ssa().value(v).defining_op().and_then(|d| rw.ssa().op(d).get::<tosa::ConstOp>())?;
+    // 同上游只折 DenseElementsAttr：sparse 不折
+    if matches!(&c.values, mlircontext::Attribute::Builtin { name, .. } if name == "sparse") {
+        return None;
+    }
     Const::elements_attr(&c.values)
 }
 
