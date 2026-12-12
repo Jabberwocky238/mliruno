@@ -5,12 +5,16 @@
 //! 再转 amdgpu，最后按 `allowed-dialects`（缺省为全部支持的方言）转其余方言。
 //!
 //! - `index`：索引类 op（thread_id、block_id、block_dim、grid_dim、lane_id、subgroup_size）
+//! - `barrier`：gpu.barrier → 栅栏 + 屏障
+//! - `subgroup`：subgroup_id、subgroup_broadcast、ballot、shuffle
 //! - `math`：math → `__ocml_*` 调用
 //! - `gpu_func`：gpu.func → func.func（附属内存、kernel 属性），func-to-llvm 之后补参数属性
 
+mod barrier;
 mod gpu_func;
 mod index;
 mod math;
+mod subgroup;
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -92,6 +96,8 @@ impl Pass for GpuToRocdl {
             math::lower(cx, ssa, m, &types);
             let mut rules = RuleTable::new();
             index::register(&mut rules, types, self.chipset);
+            barrier::register(&mut rules, self.chipset);
+            subgroup::register(&mut rules, types, self.chipset);
             Lowering::partial(rules, &["gpu"]).run(self.name(), cx, ssa, m, exec)?;
             index::declare(cx, ssa, m, &types);
             let lowered = gpu_func::lower(cx, ssa, m, &types);

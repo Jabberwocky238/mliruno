@@ -55,6 +55,9 @@ struct Cli {
     /// 值与块参数的名字优先取位置里的名字（`loc("name")`）
     #[arg(long = "mlir-use-nameloc-as-prefix")]
     nameloc_as_prefix: bool,
+    /// 不用属性 / 类型别名，就地打印（`--mlir-print-local-scope`）
+    #[arg(long = "mlir-print-local-scope")]
+    local_scope: bool,
     /// 按 `// -----` 切成多段分别处理
     #[arg(long = "split-input-file")]
     split: bool,
@@ -207,6 +210,7 @@ struct Options {
     generic: bool,
     debuginfo: bool,
     nameloc_as_prefix: bool,
+    local_scope: bool,
     split: bool,
     single_thread: bool,
     timing: bool,
@@ -260,6 +264,7 @@ impl Options {
             generic: cli.generic,
             debuginfo: cli.debuginfo,
             nameloc_as_prefix: cli.nameloc_as_prefix,
+            local_scope: cli.local_scope,
             split: cli.split,
             single_thread: cli.single_thread,
             timing: cli.timing,
@@ -1073,7 +1078,7 @@ fn process(o: &Options, dialects: &Dialects, ctx: &Context, exec: &dyn Exec, src
     }
     let t = std::time::Instant::now();
     let file = o.input.as_deref().filter(|f| *f != "-").unwrap_or("<stdin>");
-    let flags = PrintFlags { generic: o.generic, debuginfo: o.debuginfo, source: Some((file, src)), nameloc_as_prefix: o.nameloc_as_prefix };
+    let flags = PrintFlags { generic: o.generic, debuginfo: o.debuginfo, source: Some((file, src)), nameloc_as_prefix: o.nameloc_as_prefix, local_scope: o.local_scope };
     let out = dialects.print_with(ctx, &ssa, &flags, exec);
     report("print", t);
     if o.verify_roundtrip {

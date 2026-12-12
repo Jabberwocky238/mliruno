@@ -20,21 +20,21 @@ pub(super) fn register(t: &mut RuleTable, types: LlvmTypes, chipset: Chipset) {
     t.add(ThreadId(types)).add(BlockId(types)).add(BlockDim(types)).add(GridDim(types)).add(LaneId(types)).add(SubgroupSize(types, chipset));
 }
 
-const I32: Type<'static> = int(32);
+pub(super) const I32: Type<'static> = int(32);
 const I64: Type<'static> = int(64);
 
 const fn int(width: u32) -> Type<'static> {
     Type::Integer { signedness: Signedness::Signless, width }
 }
 
-const LOCAL_SIZE: &str = "__ockl_get_local_size";
+pub(super) const LOCAL_SIZE: &str = "__ockl_get_local_size";
 const NUM_GROUPS: &str = "__ockl_get_num_groups";
 
 /// 每个块一维最多的线程数（同上游 `kMaxThreadsPerBlockDim`）
 const MAX_THREADS_PER_BLOCK_DIM: i64 = 1024;
 
 /// `#llvm.constant_range<iN, lo, hi>`
-fn range(bits: u32, lo: i64, hi: i64) -> Attribute<'static> {
+pub(super) fn range(bits: u32, lo: i64, hi: i64) -> Attribute<'static> {
     let ext = Extended { name: Str::from("llvm.constant_range"), body: Some(Str::from(format!("<i{bits}, {lo}, {hi}>"))), params: Vec::new() };
     Attribute::Extended { ext: Box::new(ext), ty: None }
 }
@@ -56,7 +56,7 @@ fn dim(a: &Attribute<'_>) -> usize {
 
 /// 外层函数上已知的块（`grid` 为假）/ 网格大小第 `d` 维（上游 `getKnownDimensionSizeAround`）：
 /// gpu.func 的固有属性优先，其次任意函数上的 `gpu.known_block_size` / `gpu.known_grid_size`
-fn known(rw: &Rewriter<'_, '_>, op: OpId, grid: bool, d: usize) -> Option<i64> {
+pub(super) fn known(rw: &Rewriter<'_, '_>, op: OpId, grid: bool, d: usize) -> Option<i64> {
     let ssa = rw.ssa();
     let name = if grid { "gpu.known_grid_size" } else { "gpu.known_block_size" };
     for p in ssa.op(op).ancestors() {
@@ -74,16 +74,16 @@ fn known(rw: &Rewriter<'_, '_>, op: OpId, grid: bool, d: usize) -> Option<i64> {
 }
 
 /// Id 类的范围：已知大小或 `upper_bound`（后者优先）给 `[0, n)`
-fn id_range(rw: &Rewriter<'_, '_>, op: OpId, grid: bool, d: usize, ub: &Option<Attribute<'_>>) -> Option<Attribute<'static>> {
+pub(super) fn id_range(rw: &Rewriter<'_, '_>, op: OpId, grid: bool, d: usize, ub: &Option<Attribute<'_>>) -> Option<Attribute<'static>> {
     upper_bound(ub).or_else(|| known(rw, op, grid, d)).map(|n| range(32, 0, n))
 }
 
-fn upper_bound(a: &Option<Attribute<'_>>) -> Option<i64> {
+pub(super) fn upper_bound(a: &Option<Attribute<'_>>) -> Option<i64> {
     a.as_ref().and_then(|a| a.int().ok()).and_then(|v| i64::try_from(v).ok())
 }
 
 /// i32 / i64 结果扩或截到 `index` 的位宽（上游 `truncOrExtToLLVMType`）
-fn to_index(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId, from: u32, t: &LlvmTypes) -> ValueId {
+pub(super) fn to_index(rw: &mut Rewriter<'_, '_>, op: OpId, v: ValueId, from: u32, t: &LlvmTypes) -> ValueId {
     let bits = t.index_bits();
     if bits > from {
         Cast::make(rw, op, &llvm::SExtOp { arg: v, res: int(bits), ..Default::default() })
@@ -131,7 +131,7 @@ impl<'a> Rule<'a> for BlockId {
 }
 
 /// 调 ockl 取块 / 网格大小（上游 `getKnownOrOcklDim`）；`block`：块大小，没有上界时也给 `[1, 1025)`
-fn ockl_dim(rw: &mut Rewriter<'_, '_>, op: OpId, name: &str, d: usize, ub: Option<i64>, block: bool) -> ValueId {
+pub(super) fn ockl_dim(rw: &mut Rewriter<'_, '_>, op: OpId, name: &str, d: usize, ub: Option<i64>, block: bool) -> ValueId {
     if let Some(n) = known(rw, op, !block, d) {
         return Cast::make(rw, op, &llvm::ConstantOp { value: Attribute::of_int(n.into(), I64), res: I64, ..Default::default() });
     }

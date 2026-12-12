@@ -40,7 +40,8 @@ impl Dialects {
         let p = Printer { names: &names, local: None, dialects: self, indent: 0, generic, ns: "", exec, par, loc };
         let mut body = String::new();
         p.ops(ctx, ssa, ssa.top(), None, &mut body);
-        let mut out = realias(self.aliases(), body, exec);
+        let rules = if flags.local_scope { &[][..] } else { self.aliases() };
+        let mut out = realias(rules, body, exec);
         for r in ssa.resources() {
             if r.dialect.is_empty() && r.key.is_empty() {
                 let _ = write!(out, "\n{{-#{}#-}}\n", r.value);
@@ -471,6 +472,8 @@ pub struct PrintFlags<'s> {
     pub source: Option<(&'s str, &'s str)>,
     /// 值与块参数的名字优先取位置里的名字（`loc("name")`，`--mlir-use-nameloc-as-prefix`）
     pub nameloc_as_prefix: bool,
+    /// 不用属性 / 类型别名，就地打印（`--mlir-print-local-scope`）
+    pub local_scope: bool,
 }
 
 /// 打印位置所需的状态
