@@ -188,7 +188,7 @@ impl<'s, 'b, 'a> Lift<'s, 'b, 'a> {
         self.b.ssa.block_mut(b).add_arg(ty, None)
     }
 
-    /// 新建块放在 `after` 后面（`None`：先不放）
+    /// 新建块放在 `after` 后面
     fn new_block_after(&mut self, after: BlockId) -> BlockId {
         let nb = self.b.ssa.create_block();
         let r = self.ssa().block(after).parent().expect("块在 region 里");
