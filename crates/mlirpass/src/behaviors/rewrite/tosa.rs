@@ -298,6 +298,20 @@ impl<'a> Rule<'a> for ConcatOptimization {
     }
 }
 
+/// 外层 `tosa.target_env` 所定级别的张量列表长度上限（`TosaLevel::MAX_TENSOR_LIST_SIZE`）
+fn max_tensor_list_size(rw: &Rewriter<'_, '_>, op: OpId) -> Option<usize> {
+    let ssa = rw.ssa();
+    let env = ssa.op(op).ancestors().find_map(|a| ssa.op(a).attrs().iter().find(|n| n.name == "tosa.target_env").and_then(|n| n.value.as_ref()))?;
+    let text = alloc::format!("{env}");
+    if text.contains("level = \"8k\"") {
+        Some(64)
+    } else if text.contains("level = \"none\"") {
+        Some(256)
+    } else {
+        None
+    }
+}
+
 struct ConsecutiveConcatOptimization;
 
 impl<'a> Rule<'a> for ConsecutiveConcatOptimization {
@@ -317,6 +331,9 @@ impl<'a> Rule<'a> for ConsecutiveConcatOptimization {
             }
         }
         if !found {
+            return false;
+        }
+        if max_tensor_list_size(rw, op).is_some_and(|m| operands.len() > m) {
             return false;
         }
         rw.replace_with(op, &tosa::ConcatOp { input1: operands, ..r.clone() })
@@ -382,7 +399,8 @@ impl<'a> Rule<'a> for TransposeIsReshape {
         if non_unit.windows(2).any(|w| w[0] > w[1]) {
             return false;
         }
-        let new_shape: Vec<i64> = p.iter().map(|&i| shape[i]).collect();
+        // 动态维写成 -1（tosa 的“可推断”）
+        let new_shape: Vec<i64> = p.iter().map(|&i| if shape[i] == DYNAMIC { -1 } else { shape[i] }).collect();
         let s = const_shape_value(rw, &new_shape, op);
         rw.replace_with(op, &tosa::ReshapeOp { input1: r.input1, shape: s, output: r.output.clone(), ..Default::default() })
     }
