@@ -2,7 +2,7 @@
 use mlircontext::{Context, Op};
 
 use crate::dialects::{arith, builtin, func};
-use crate::{Dialect, Dialects, IRVerify, SsaCfg};
+use crate::{Dialects, IRVerify, SsaCfg};
 
 fn dialects() -> Dialects {
     let mut d = Dialects::new();
@@ -17,8 +17,8 @@ fn verify<T: for<'a> Op<'a> + IRVerify>(src: &str) -> Result<(), String> {
     let (ctx, d) = (Context::new(), dialects());
     let ssa: SsaCfg<'_> = d.parse(&ctx, src, &crate::test_exec()).unwrap_or_else(|e| panic!("parse: {e}"));
     let top = ssa.block(ssa.top()).ops().next().expect("有顶层 op");
-    let op = ssa.op(top).preorder().find_map(|o| ssa.op(o).get::<T>()).expect("找到 op");
-    op.ir_verify(&ctx, &ssa)
+    let id = ssa.op(top).preorder().find(|o| ssa.op(*o).is::<T>()).expect("找到 op");
+    ssa.op(id).get::<T>().expect("是 T").ir_verify(&ctx, &ssa, id)
 }
 
 fn err<T: for<'a> Op<'a> + IRVerify>(src: &str, want: &str) {

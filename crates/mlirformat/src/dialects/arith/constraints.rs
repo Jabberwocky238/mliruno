@@ -4,7 +4,7 @@
 use alloc::format;
 use alloc::string::String;
 
-use mlircontext::{Attribute, Context, IntoStatic, ShapedKind, Signedness, Type, ValueId};
+use mlircontext::{Attribute, Context, IntoStatic, OpId, ShapedKind, Signedness, Type, ValueId};
 
 use crate::{Constraint, OpTypes, SsaCfg};
 
@@ -101,7 +101,7 @@ fn i1_same_shape(ty: &Type<'_>) -> Type<'static> {
 pub struct IntWider;
 
 impl Constraint<(&ValueId, &Type<'static>)> for IntWider {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, (input, out): (&ValueId, &Type<'static>)) -> Result<(), String> {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (input, out): (&ValueId, &Type<'static>)) -> Result<(), String> {
         Cast { src: ssa.value(*input).ty(), dst: out }.resize(Elem::Int, true)
     }
 }
@@ -110,7 +110,7 @@ impl Constraint<(&ValueId, &Type<'static>)> for IntWider {
 pub struct IntNarrower;
 
 impl Constraint<(&ValueId, &Type<'static>)> for IntNarrower {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, (input, out): (&ValueId, &Type<'static>)) -> Result<(), String> {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (input, out): (&ValueId, &Type<'static>)) -> Result<(), String> {
         Cast { src: ssa.value(*input).ty(), dst: out }.resize(Elem::Int, false)
     }
 }
@@ -119,7 +119,7 @@ impl Constraint<(&ValueId, &Type<'static>)> for IntNarrower {
 pub struct FloatWider;
 
 impl Constraint<(&ValueId, &Type<'static>)> for FloatWider {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, (input, out): (&ValueId, &Type<'static>)) -> Result<(), String> {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (input, out): (&ValueId, &Type<'static>)) -> Result<(), String> {
         Cast { src: ssa.value(*input).ty(), dst: out }.resize(Elem::Float, true)
     }
 }
@@ -128,7 +128,7 @@ impl Constraint<(&ValueId, &Type<'static>)> for FloatWider {
 pub struct FloatNarrower;
 
 impl Constraint<(&ValueId, &Type<'static>)> for FloatNarrower {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, (input, out): (&ValueId, &Type<'static>)) -> Result<(), String> {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (input, out): (&ValueId, &Type<'static>)) -> Result<(), String> {
         Cast { src: ssa.value(*input).ty(), dst: out }.resize(Elem::Float, false)
     }
 }
@@ -137,7 +137,7 @@ impl Constraint<(&ValueId, &Type<'static>)> for FloatNarrower {
 pub struct IntToFloat;
 
 impl Constraint<(&ValueId, &Type<'static>)> for IntToFloat {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, (input, out): (&ValueId, &Type<'static>)) -> Result<(), String> {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (input, out): (&ValueId, &Type<'static>)) -> Result<(), String> {
         let c = Cast { src: ssa.value(*input).ty(), dst: out };
         c.compatible(c.int_float(Elem::Int, Elem::Float))
     }
@@ -147,7 +147,7 @@ impl Constraint<(&ValueId, &Type<'static>)> for IntToFloat {
 pub struct FloatToInt;
 
 impl Constraint<(&ValueId, &Type<'static>)> for FloatToInt {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, (input, out): (&ValueId, &Type<'static>)) -> Result<(), String> {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (input, out): (&ValueId, &Type<'static>)) -> Result<(), String> {
         let c = Cast { src: ssa.value(*input).ty(), dst: out };
         c.compatible(c.int_float(Elem::Float, Elem::Int))
     }
@@ -157,7 +157,7 @@ impl Constraint<(&ValueId, &Type<'static>)> for FloatToInt {
 pub struct IndexCastCompatible;
 
 impl Constraint<(&ValueId, &Type<'static>)> for IndexCastCompatible {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, (input, out): (&ValueId, &Type<'static>)) -> Result<(), String> {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (input, out): (&ValueId, &Type<'static>)) -> Result<(), String> {
         let c = Cast { src: ssa.value(*input).ty(), dst: out };
         let signless = |t: &Type<'_>| matches!(t, Type::Integer { signedness: Signedness::Signless, .. });
         let ok = match (Cast::elem(c.src, true), Cast::elem(c.dst, true)) {
@@ -172,7 +172,7 @@ impl Constraint<(&ValueId, &Type<'static>)> for IndexCastCompatible {
 pub struct BitcastCompatible;
 
 impl Constraint<(&ValueId, &Type<'static>)> for BitcastCompatible {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, (input, out): (&ValueId, &Type<'static>)) -> Result<(), String> {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (input, out): (&ValueId, &Type<'static>)) -> Result<(), String> {
         let c = Cast { src: ssa.value(*input).ty(), dst: out };
         let ok = match (Cast::elem(c.src, true), Cast::elem(c.dst, true)) {
             (Some((ks, s)), Some((kd, d))) => c.valid() && ks != Elem::Index && kd != Elem::Index && s.bit_width() == d.bit_width(),
@@ -186,7 +186,7 @@ impl Constraint<(&ValueId, &Type<'static>)> for BitcastCompatible {
 pub struct ConvertFCompatible;
 
 impl Constraint<(&ValueId, &Type<'static>)> for ConvertFCompatible {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, (input, out): (&ValueId, &Type<'static>)) -> Result<(), String> {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (input, out): (&ValueId, &Type<'static>)) -> Result<(), String> {
         let c = Cast { src: ssa.value(*input).ty(), dst: out };
         let ok = match (Cast::elem(c.src, false), Cast::elem(c.dst, false)) {
             (Some((Elem::Float, s)), Some((Elem::Float, d))) => c.valid() && s != d && s.bit_width() == d.bit_width(),
@@ -208,7 +208,7 @@ impl Constraint<(&ValueId, &Type<'static>)> for ConvertFCompatible {
 pub struct SameInputOutputTensorDims;
 
 impl Constraint<(&ValueId, &Type<'static>)> for SameInputOutputTensorDims {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, (input, out): (&ValueId, &Type<'static>)) -> Result<(), String> {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (input, out): (&ValueId, &Type<'static>)) -> Result<(), String> {
         let dims = |t: &Type<'_>| t.shaped().filter(|s| s.kind == ShapedKind::Tensor).and_then(|_| t.dims()).unwrap_or_default();
         if dims(ssa.value(*input).ty()) != dims(out) {
             return Err(String::from("failed to verify that input and output have the same tensor dimensions"));
@@ -221,7 +221,7 @@ impl Constraint<(&ValueId, &Type<'static>)> for SameInputOutputTensorDims {
 pub struct ResultI1SameShape;
 
 impl Constraint<(&ValueId, &Type<'static>)> for ResultI1SameShape {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, (lhs, result): (&ValueId, &Type<'static>)) -> Result<(), String> {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (lhs, result): (&ValueId, &Type<'static>)) -> Result<(), String> {
         if *result != i1_same_shape(ssa.value(*lhs).ty()) {
             return Err(String::from("failed to verify that result type has i1 element type and same shape as operands"));
         }
@@ -233,7 +233,7 @@ impl Constraint<(&ValueId, &Type<'static>)> for ResultI1SameShape {
 pub struct SelectCondition;
 
 impl Constraint<(&ValueId, &Type<'static>)> for SelectCondition {
-    fn check(_: &Context, ssa: &SsaCfg<'_>, (condition, result): (&ValueId, &Type<'static>)) -> Result<(), String> {
+    fn check(_: &Context, ssa: &SsaCfg<'_>, _: OpId, (condition, result): (&ValueId, &Type<'static>)) -> Result<(), String> {
         let cond = ssa.value(*condition).ty();
         if *cond == Type::I1 {
             return Ok(());
@@ -253,7 +253,7 @@ impl Constraint<(&ValueId, &Type<'static>)> for SelectCondition {
 pub struct ConstantType;
 
 impl Constraint<(&Attribute<'static>, &Type<'static>)> for ConstantType {
-    fn check(_: &Context, _: &SsaCfg<'_>, (value, result): (&Attribute<'static>, &Type<'static>)) -> Result<(), String> {
+    fn check(_: &Context, _: &SsaCfg<'_>, _: OpId, (value, result): (&Attribute<'static>, &Type<'static>)) -> Result<(), String> {
         let ty = match value {
             Attribute::Int { ty, .. } | Attribute::Float { ty, .. } | Attribute::Builtin { ty, .. } | Attribute::Extended { ty, .. } => ty.as_ref(),
             _ => None,

@@ -9,12 +9,16 @@ use mlircontext::{ShapedKind, Signedness, Type};
 /// 一种类型约束。名字带 `Like` 的同上游：标量本身，或以它为元素的 vector / tensor（值语义容器）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TypeConstraint {
+    /// `I1`：标量 `i1`
+    I1,
     /// `BoolLike`：`i1`
     BoolLike,
     /// `FloatLike`：任意浮点
     FloatLike,
     /// `SignlessIntegerOrIndexLike`：无符号性的整数或 `index`
     SignlessIntegerOrIndexLike,
+    /// `AnySignlessIntegerOrIndex`：标量的无符号性整数或 `index`
+    SignlessIntegerOrIndex,
     /// arith 的 `Arith_SignlessIntegerOrIndexLike`：同上，但不要 `i0`
     NonZeroSignlessIntegerOrIndexLike,
     /// `SignlessFixedWidthIntegerLike`：不含 `index`、不含 `i0` 的无符号性整数
@@ -29,9 +33,11 @@ impl TypeConstraint {
     /// 报错里的名字（上游约束的 `summary`）
     pub fn summary(self) -> &'static str {
         match self {
+            Self::I1 => "1-bit signless integer",
             Self::BoolLike => "bool-like",
             Self::FloatLike => "floating-point-like",
             Self::SignlessIntegerOrIndexLike => "signless-integer-like",
+            Self::SignlessIntegerOrIndex => "signless integer or index",
             Self::NonZeroSignlessIntegerOrIndexLike => "signless-non-zero-bitwidth-integer-like",
             Self::SignlessFixedWidthIntegerLike => "signless-fixed-width-integer-like",
             Self::IndexCastLike => "signless-non-zero-bitwidth-integer-like or memref of signless-integer",
@@ -42,9 +48,11 @@ impl TypeConstraint {
     /// `ty` 满足约束
     pub fn holds(self, ty: &Type<'_>) -> bool {
         match self {
+            Self::I1 => *ty == Type::I1,
             Self::BoolLike => Self::like(ty, |t| *t == Type::I1),
             Self::FloatLike => Self::like(ty, Self::float),
             Self::SignlessIntegerOrIndexLike => Self::like(ty, |t| Self::signless(t, true) || *t == Type::Index),
+            Self::SignlessIntegerOrIndex => Self::signless(ty, true) || *ty == Type::Index,
             Self::NonZeroSignlessIntegerOrIndexLike => Self::like(ty, Self::non_zero_or_index),
             Self::SignlessFixedWidthIntegerLike => Self::like(ty, |t| Self::signless(t, false)),
             Self::IndexCastLike => Self::like(ty, Self::non_zero_or_index) || Self::memref_of(ty, Self::non_zero_or_index),

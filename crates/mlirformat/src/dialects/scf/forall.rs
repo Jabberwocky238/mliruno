@@ -6,7 +6,7 @@ use super::*;
 /// 下界全为 0、步长全为 1 时（动态值是 `arith.constant` 的也算）写成 `in` 形式。
 #[mlir::op(
     "scf.forall",
-    traits(AttrSizedOperandSegments, AutomaticAllocationScope, HasParallelRegion, HasRecursiveMemoryEffects, SingleBlock, AllTypesMatch(dynamic_lower_bound, dynamic_upper_bound, dynamic_step), AllTypesMatch(outputs, results))
+    traits(AttrSizedOperandSegments, AutomaticAllocationScope, HasParallelRegion, HasRecursiveMemoryEffects, SingleBlock, AllTypesMatch(dynamic_lower_bound, dynamic_upper_bound, dynamic_step), AllTypesMatch(outputs, results), ForallLoop(outputs, static_step, mapping, region, results))
 )]
 pub struct ForallOp {
     #[name = "dynamicLowerBound"]

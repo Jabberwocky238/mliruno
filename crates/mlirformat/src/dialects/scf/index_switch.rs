@@ -3,7 +3,7 @@ use super::*;
 /// `scf.index_switch %arg {attrs} [-> t, ..]` 换行 `case 1 { .. }` .. 换行 `default { .. }`
 #[mlir::op(
     "scf.index_switch",
-    traits(HasRecursiveMemoryEffects, SingleBlock)
+    traits(HasRecursiveMemoryEffects, SingleBlock, SwitchCases(cases, default_region, case_regions, results))
 )]
 pub struct IndexSwitch {
     #[dtype(is = index)]

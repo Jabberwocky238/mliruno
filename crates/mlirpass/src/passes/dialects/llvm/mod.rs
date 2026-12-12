@@ -1,6 +1,7 @@
 //! llvm 方言专属的 pass：中端优化（SPEC 12.3）
 
 mod gvn;
+mod indvars;
 mod instcombine;
 mod licm;
 mod loop_rotate;
@@ -12,6 +13,7 @@ mod sroa;
 mod tail_call_elim;
 
 pub use gvn::GlobalValueNumbering;
+pub use indvars::IndVarSimplify;
 pub use instcombine::InstCombine;
 pub use licm::LoopHoist;
 pub use loop_rotate::LoopRotate;

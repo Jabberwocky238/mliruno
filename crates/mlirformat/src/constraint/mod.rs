@@ -13,13 +13,14 @@ pub use type_constraint::TypeConstraint;
 
 use alloc::string::String;
 
-use mlircontext::Context;
+use mlircontext::{Context, OpId};
 
 use crate::SsaCfg;
 
 /// 带参数的结构约束：`traits(..)` 里的 `名字(字段, ..)`（不是类型约束名、也不是 `AllTypesMatch` 的），宏生成
-/// `<名字 as Constraint<_>>::check(ctx, ssa, (&self.字段, ..))`。实现者是零大小的标记结构体：通用的放这里，
-/// 只一个方言用的放该方言；`A` 是字段引用的元组，由编译器核对字段类型。报错的文字不带 op 名
+/// `<名字 as Constraint<_>>::check(ctx, ssa, op, (&self.字段, ..))`（`op` 是被校验的 op 自己，查父 op、相邻 op 时用）。
+/// 实现者是零大小的标记结构体：通用的放这里，只一个方言用的放该方言；`A` 是字段引用的元组，由编译器核对字段类型。
+/// 报错的文字不带 op 名
 pub trait Constraint<A> {
-    fn check(ctx: &Context, ssa: &SsaCfg<'_>, args: A) -> Result<(), String>;
+    fn check(ctx: &Context, ssa: &SsaCfg<'_>, op: OpId, args: A) -> Result<(), String>;
 }

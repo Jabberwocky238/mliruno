@@ -1,13 +1,13 @@
 //! op 自己的约束（SPEC 6.4 / 12.13）：按 `traits(..)` 生成 `IRVerify::ir_verify` 的函数体。
 //!
-//! 生成的语句在 `&self`、`ctx`、`ssa: &SsaCfg` 之下求值，返回 `Result<(), String>`：
+//! 生成的语句在 `&self`、`ctx`、`ssa: &SsaCfg`、`op: OpId`（自己的 id）之下求值，返回 `Result<(), String>`：
 //! 1. 先是全部类型约束项 `约束名(字段, ..)`（同 ODS 先查操作数、结果的类型）：字段是 operand 时查它的值的类型，是结果时查字段里的类型；
 //!    约束名是 `mlirformat::TypeConstraint` 的变体，报错 "operand #k must be .., but got '..'"（k 为第几个 operand / 结果字段）；
 //! 2. 其余的项按写的次序（MLIR 里 ODS 的谓词、trait、接口、手写的校验各有先后，写的次序就是检查的次序）：
 //!    - `AllTypesMatch(a, b, ..)`：各字段类型相同；
 //!    - 无参的 trait 位：`mlirformat::OpTypes` 上同名的方法（`SameOperandsAndResultShape` → `same_operands_and_result_shape`）；
 //!      没有检查的 trait 位（`NoMemoryEffect` 等）不生成；
-//!    - 其余带参数的项 `名字(字段, ..)`：`<名字 as mlirformat::Constraint<_>>::check(ctx, ssa, (&self.字段, ..))`。
+//!    - 其余带参数的项 `名字(字段, ..)`：`<名字 as mlirformat::Constraint<_>>::check(ctx, ssa, op, (&self.字段, ..))`。
 
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
@@ -16,8 +16,10 @@ use syn::{Error, Ident};
 use super::{Arity, Field, Role, Schema};
 
 /// 类型约束名（`mlirformat::TypeConstraint` 的变体）；其余带参数的项是结构约束
-const TYPE_CONSTRAINTS: [&str; 7] = [
+const TYPE_CONSTRAINTS: [&str; 9] = [
+    "I1",
     "BoolLike",
+    "SignlessIntegerOrIndex",
     "FloatLike",
     "SignlessIntegerOrIndexLike",
     "NonZeroSignlessIntegerOrIndexLike",
@@ -105,13 +107,18 @@ pub fn body(s: &Schema, items: &[Item]) -> syn::Result<TokenStream> {
                     }
                 });
             }
+            Some(ops) if c == "HasParent" => stmts.push(has_parent(ops)),
             Some(fields) => {
                 for id in fields {
                     if s.by_ident(id).is_none() {
                         return Err(Error::new(id.span(), format!("{c}: 没有字段 `{id}`")));
                     }
                 }
-                stmts.push(quote!(<#c as ::mliruno::format::Constraint<_>>::check(ctx, ssa, (#(&self.#fields,)*))?;));
+                stmts.push(quote!(<#c as ::mliruno::format::Constraint<_>>::check(ctx, ssa, op, (#(&self.#fields,)*))?;));
+            }
+            None if c == "SingleBlock" || c == "NoRegionArguments" => {
+                let no_terminator = items.iter().any(|(t, a)| a.is_none() && t == "NoTerminator");
+                stmts.push(regions(s, &c.to_string(), no_terminator));
             }
             None => {
                 let Some((_, m)) = TRAIT_CHECKS.iter().find(|(t, _)| c == t) else { continue };
@@ -134,6 +141,68 @@ pub fn body(s: &Schema, items: &[Item]) -> syn::Result<TokenStream> {
         #(#stmts)*
         ::core::result::Result::Ok(())
     })
+}
+
+/// `HasParent(A, B, ..)`：父 op 是这几种 op 之一（参数是 op 类型，不是字段）；报错同上游
+fn has_parent(ops: &[Ident]) -> TokenStream {
+    let name = |t: &Ident| quote!(::std::format!("{}.{}", <#t as ::mliruno::context::Op<'_>>::DIALECT, <#t as ::mliruno::context::Op<'_>>::NAME));
+    let msg = if let [one] = ops {
+        let n = name(one);
+        quote!(::std::format!("expects parent op '{}'", #n))
+    } else {
+        let names = ops.iter().map(name);
+        quote!(::std::format!("expects parent op to be one of '{}'", [#(#names),*].join(", ")))
+    };
+    quote! {
+        if !ssa.op(op).parent_op().is_some_and(|__p| #(ssa.op(__p).is::<#ops>())||*) {
+            return ::core::result::Result::Err(#msg);
+        }
+    }
+}
+
+/// 对每个 region（按字段次序编号）的检查：`SingleBlock` 至多一个块、块非空（`NoTerminator` 时可空），
+/// `NoRegionArguments` 入口块没有参数；报错同上游
+fn regions(s: &Schema, trait_: &str, no_terminator: bool) -> TokenStream {
+    let check = match trait_ {
+        "SingleBlock" => {
+            let empty = if no_terminator {
+                quote!()
+            } else {
+                quote! {
+                    if __blocks.first().is_some_and(|b| ssa.block(*b).first_op().is_none()) {
+                        return ::core::result::Result::Err(::std::string::String::from("expects a non-empty block"));
+                    }
+                }
+            };
+            quote! {
+                let __blocks = ssa.region(__r).blocks();
+                if __blocks.len() > 1 {
+                    return ::core::result::Result::Err(::std::format!("expects region #{} to have 0 or 1 blocks", __k));
+                }
+                #empty
+            }
+        }
+        _ => quote! {
+            if ssa.region(__r).blocks().first().is_some_and(|b| !ssa.block(*b).args().is_empty()) {
+                return ::core::result::Result::Err(::std::format!("region #{} should have no arguments", __k));
+            }
+        },
+    };
+    let each = s.fields.iter().filter(|f| matches!(f.role, Role::Region)).map(|f| {
+        let i = &f.ident;
+        match f.arity {
+            Arity::Variadic => quote!(for __r in self.#i.iter().copied() { #check __k += 1; }),
+            Arity::Optional => quote!(if let ::core::option::Option::Some(__r) = self.#i { #check __k += 1; }),
+            Arity::One => quote!({ let __r = self.#i; #check __k += 1; }),
+        }
+    });
+    quote! {
+        {
+            let mut __k = 0usize;
+            #(#each)*
+            let _ = __k;
+        }
+    }
 }
 
 /// 建 `__types`：全部操作数与（非寄存器的）结果的类型，按位置平铺

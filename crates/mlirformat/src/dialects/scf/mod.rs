@@ -32,6 +32,7 @@ impl ScfDialect {
 }
 
 mod condition;
+mod constraints;
 mod forall;
 mod forall_in_parallel;
 mod parallel;
@@ -45,6 +46,7 @@ mod reduce_return;
 mod yield_;
 
 pub use condition::ConditionOp;
+use constraints::{ExecuteRegionBody, ForLoop, ForallLoop, IfBranches, InParallelBody, ParallelLoop, ReduceReturnType, Reductions, SwitchCases, WhileLoop, WhileRegions};
 pub use forall::ForallOp;
 pub use forall_in_parallel::InParallelOp;
 pub use parallel::ParallelOp;
@@ -79,3 +81,5 @@ pub(crate) fn print_assignments(p: &Printer<'_>, prefix: &str, inner: &[ValueId]
 
 #[cfg(test)]
 mod test_dialect;
+#[cfg(test)]
+mod test_verify;

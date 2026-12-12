@@ -3,7 +3,7 @@ use super::*;
 /// `scf.parallel (%i, ..) = (%lb, ..) to (%ub, ..) step (%s, ..) [init (%v, ..)] [-> t / (t, ..)] { .. } {attrs}`
 #[mlir::op(
     "scf.parallel",
-    traits(AttrSizedOperandSegments, AutomaticAllocationScope, HasParallelRegion, HasRecursiveMemoryEffects, SingleBlock, AllTypesMatch(lower_bound, upper_bound, step), AllTypesMatch(init_vals, results))
+    traits(AttrSizedOperandSegments, AutomaticAllocationScope, HasParallelRegion, HasRecursiveMemoryEffects, SingleBlock, AllTypesMatch(lower_bound, upper_bound, step), AllTypesMatch(init_vals, results), ParallelLoop(step, init_vals, region, results))
 )]
 pub struct ParallelOp {
     #[name = "lowerBound"]

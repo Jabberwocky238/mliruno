@@ -75,6 +75,11 @@ impl Cfg {
         self.idom[b].is_some()
     }
 
+    /// `b` 的直接支配者（入口和走不到的块为 `None`）
+    pub(super) fn idom(&self, b: usize) -> Option<usize> {
+        self.idom[b].filter(|&d| d != b)
+    }
+
     /// `a` 支配 `b`（都走得到）
     pub(super) fn dominates(&self, a: usize, b: usize) -> bool {
         self.reachable(a) && self.reachable(b) && self.pre[a] <= self.pre[b] && self.post[b] <= self.post[a]

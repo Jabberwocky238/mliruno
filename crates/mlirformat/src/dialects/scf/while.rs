@@ -5,7 +5,7 @@ use super::*;
 /// before region 的入口参数写在前面的初始化列表里；after region 的入口参数照常写在块标签上。
 #[mlir::op(
     "scf.while",
-    traits(HasRecursiveMemoryEffects, SingleBlock)
+    traits(HasRecursiveMemoryEffects, WhileRegions(before, after), SingleBlock, WhileLoop(inits, before, after, results))
 )]
 pub struct While {
     pub inits: Vec<ValueId>,

@@ -592,8 +592,8 @@ pub fn expand(args: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
     let ident = &schema.ident;
     let verify = quote! {
         impl ::mliruno::format::IRVerify for #ident {
-            fn ir_verify(&self, ctx: &::mliruno::context::Context, ssa: &::mliruno::format::SsaCfg<'_>) -> ::core::result::Result<(), ::std::string::String> {
-                let _ = ctx;
+            fn ir_verify(&self, ctx: &::mliruno::context::Context, ssa: &::mliruno::format::SsaCfg<'_>, op: ::mliruno::context::OpId) -> ::core::result::Result<(), ::std::string::String> {
+                let _ = (ctx, op);
                 #check
             }
         }

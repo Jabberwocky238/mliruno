@@ -1,7 +1,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlircontext::Context;
+use mlircontext::{Context, OpId};
 
 use crate::{Cursor, ParseError, Printer, SsaCfg};
 
@@ -43,10 +43,10 @@ pub trait IRPrint {
 /// op 自己的约束（SPEC 6.4）：`#[mlir::op(.., traits(..))]` 的约束项由宏生成实现，没有约束项的为空实现；
 /// 不经宏、手写读写的 op 写一行空实现。跨 op 的全局约束（支配、符号引用）不在这里（mlirpass 的 `Verifier`）。
 ///
-/// 不自动跑：需要时经 [`OpUNO::verify`](crate::OpUNO::verify) 调用。报错的文字不带 op 名（调用方加 `'<op 名>' op ` 前缀）。
+/// 不自动跑，需要时调用；`op` 是 `self` 在 `ssa` 里的 id。报错的文字不带 op 名（调用方加 `'<op 名>' op ` 前缀）。
 pub trait IRVerify {
-    fn ir_verify(&self, ctx: &Context, ssa: &SsaCfg<'_>) -> Result<(), String> {
-        let _ = (ctx, ssa);
+    fn ir_verify(&self, ctx: &Context, ssa: &SsaCfg<'_>, op: OpId) -> Result<(), String> {
+        let _ = (ctx, ssa, op);
         Ok(())
     }
 }

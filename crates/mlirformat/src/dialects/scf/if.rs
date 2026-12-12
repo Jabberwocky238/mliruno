@@ -3,7 +3,7 @@ use super::*;
 /// `scf.if %cond [-> (t, ..)] { .. } [else { .. }] {attrs}`：没有结果时省略隐式的 `scf.yield`
 #[mlir::op(
     "scf.if",
-    traits(ConditionallySpeculatable, HasRecursiveMemoryEffects, NoRegionArguments, RecursivelySpeculatableImplTrait, SingleBlock)
+    traits(ConditionallySpeculatable, HasRecursiveMemoryEffects, NoRegionArguments, RecursivelySpeculatableImplTrait, SingleBlock, I1(condition), IfBranches(then_region, else_region, results))
 )]
 pub struct If {
     #[dtype(is = i1)]
