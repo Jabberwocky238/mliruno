@@ -1268,7 +1268,11 @@ run-riscv.sh / run-aarch64.sh 各 10/10、parity 四种配置各 175/178、riscv
     （`OffsetSizeStride` + 推切片类型 + 越界；parallel_insert_slice 还查父 op 与"只能插入输出块参数"）、pad 与 pad 体、gather / scatter。
     切片与 reassociation 的公共检查（`rank_reduction_mask`、`in_bounds_slice`、`reassociation`）在 `constraint/shaped.rs`，memref 共用。
     没做：dim / rank / bitcast 的 ODS 类型约束报错、from_elements（解析期报错）。
-    下一步 Vector。
+  - Vector 的约束已写进 traits（`dialects/vector/constraints.rs`、`test_verify.rs`，随 7b7c129c8 提交）：broadcast、extract / insert 位置、shuffle、
+    extract_strided_slice / insert_strided_slice、shape_cast、bitcast、transpose、constant_mask / create_mask、reduction / multi_reduction、outerproduct、
+    load / store（含最内维单位步长、非负步长）。
+    没做：contract、transfer_read / transfer_write、gather / scatter、maskedload / maskedstore、expandload / compressstore、mask、scan、step、
+    deinterleave、print、from_elements / to_elements、type_cast、scalable.insert / extract。
 
 ### 12.14 `.ll` / EmitC / SPIR-V 输出
 
