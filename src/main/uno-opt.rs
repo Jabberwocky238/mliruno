@@ -29,7 +29,7 @@ use mliruno::moremath::{ThreadMulti, ThreadSingle};
 use mliruno::target::{AsmText, ElfObject, Memory, Module, ObjectBuilder, Target};
 use mliruno::pass::{
     Aarch64RegAlloc, AffineToScf, ArithToLlvm, ArithToRiscv, Canonicalize, CfToLlvm, DiScopeForLlvmFunc, CommonSubexpressionElimination, BufferLoopHoisting, BufferResultsToOutParams, DropEquivalentBufferResults, EliminateEmptyTensors, EmptyTensorToAllocTensor, ExpandRealloc, LowerDeallocations, BufferDeallocationSimplification, ForToWhileLoop, ForallToForLoop, ForallToParallelLoop, ParallelForToNestedFors, StaticMemoryPlanner, MemoryPlannerAlgorithm, ArenaMode, ComplexRange, ComplexToLlvm, ComplexToStandard, ConvertToLlvm, TrivialDeadCodeElimination, ExpandStridedMetadata, Inline, FuncToLlvm, IndexToLlvm, LlvmToAarch64, LlvmToRiscv, LlvmToX86, X86RegAlloc, LoopInvariantCodeMotion, IndVarSimplify, LoopHoist, LoopRotate, LoopUnroll, LlvmTypes, Sccp, MathToLibm, MathToLlvm,
-    AmdgpuEmulateAtomics, AmdgpuMaskedloadToLoad, AmdgpuToRocdl, GpuToRocdl, ArithToAmdgpu, Chipset, GlobalValueNumbering, InstCombine, Mem2Reg, Sroa, MemRefToLlvm, ScalarReplacementOfAggregates, Pass, PassCx, PassManager, ReconcileUnrealizedCasts, RequestCWrappers, RegionSimplify, AffineFoldMemRefAliasOps, FoldMemRefAliasOps, MathExpandOps, BufferizeOptions, Heuristic, LayoutMap, MemorySpace, OneShotBufferize, AffineLoopInvariantCodeMotion, AffineExpandIndexOps, AffineVectorize, LinalgFoldIntoElementwise, LinalgFoldUnitExtentDims, LinalgFuseElementwise, LinalgGeneralize, LinalgInlineScalarOperands, LinalgMorph, MorphDirections, RiscvFloatAbi, RiscvRegAlloc, ScfToCf, SymbolDce, TailCallElim, UbToLlvm, Verifier, VectorToLlvm, VectorToLlvmOptions,
+    AmdgpuEmulateAtomics, AmdgpuMaskedloadToLoad, AmdgpuToRocdl, GpuToRocdl, ArithToAmdgpu, Chipset, ResolveShapedTypeResultDims, GlobalValueNumbering, InstCombine, Mem2Reg, Sroa, MemRefToLlvm, ScalarReplacementOfAggregates, Pass, PassCx, PassManager, ReconcileUnrealizedCasts, RequestCWrappers, RegionSimplify, AffineFoldMemRefAliasOps, FoldMemRefAliasOps, MathExpandOps, BufferizeOptions, Heuristic, LayoutMap, MemorySpace, OneShotBufferize, AffineLoopInvariantCodeMotion, AffineExpandIndexOps, AffineVectorize, LinalgFoldIntoElementwise, LinalgFoldUnitExtentDims, LinalgFuseElementwise, LinalgGeneralize, LinalgInlineScalarOperands, LinalgMorph, MorphDirections, RiscvFloatAbi, RiscvRegAlloc, ScfToCf, SymbolDce, TailCallElim, UbToLlvm, Verifier, VectorToLlvm, VectorToLlvmOptions,
 };
 
 const SPLIT_MARKER: &str = "// -----";
@@ -95,7 +95,7 @@ struct Cli {
 
 /// 可以单独作为选项给出的 pass：（名字，说明）。名字也是 clap 的参数名，选项写在 `=` 后（`k=v` 以空格分隔），
 /// 如 `--canonicalize="region-simplify=aggressive"`、`--convert-func-to-llvm="index-bitwidth=32"`
-const PASSES: [(&str, &str); 67] = [
+const PASSES: [(&str, &str); 69] = [
     ("canonicalize", "规范化（选项 region-simplify=normal|aggressive、top-down、max-iterations=N、cse-between-iterations）"),
     ("cse", "公共子表达式消除"),
     ("trivial-dce", "删显然死的 op 与走不到的块"),
@@ -155,6 +155,8 @@ const PASSES: [(&str, &str); 67] = [
     ("affine-loop-invariant-code-motion", "affine.for 内不变 op 外提"),
     ("affine-fold-memref-alias-ops", "仿射读写折过 memref 别名 op"),
     ("fold-memref-alias-ops", "读写、vector 传输折过 memref 别名 op，合并嵌套 subview"),
+    ("resolve-shaped-type-result-dims", "tensor.dim / memref.dim 换成由定义 op 推出的大小"),
+    ("resolve-ranked-shaped-type-result-dims", "同 resolve-shaped-type-result-dims"),
     ("linalg-fold-unit-extent-dims", "去掉 linalg / tensor op 里长度为 1 的维（选项 use-rank-reducing-slices）"),
     ("math-expand-ops", "math op 展开成更基本的 arith / math op；选项 ops（逗号分隔的助记符，空为全部）"),
     ("one-shot-bufferize", "张量 op 改写成 memref 上的 op（选项 copy-before-write、dialect-filter=a,b、unknown-type-conversion=..、buffer-alignment=N 等）"),
@@ -604,6 +606,8 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
         "affine-loop-invariant-code-motion" => no_opts(&kv).map(|()| Box::new(AffineLoopInvariantCodeMotion::new()) as Box<dyn Pass>),
         "affine-fold-memref-alias-ops" => no_opts(&kv).map(|()| Box::new(AffineFoldMemRefAliasOps::new()) as Box<dyn Pass>),
         "fold-memref-alias-ops" => no_opts(&kv).map(|()| Box::new(FoldMemRefAliasOps::new()) as Box<dyn Pass>),
+        "resolve-shaped-type-result-dims" => no_opts(&kv).map(|()| Box::new(ResolveShapedTypeResultDims::new(false)) as Box<dyn Pass>),
+        "resolve-ranked-shaped-type-result-dims" => no_opts(&kv).map(|()| Box::new(ResolveShapedTypeResultDims::new(true)) as Box<dyn Pass>),
         "linalg-fold-unit-extent-dims" => {
             let mut slices = false;
             for &(k, v) in &kv {
