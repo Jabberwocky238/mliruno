@@ -29,7 +29,7 @@ use mliruno::moremath::{ThreadMulti, ThreadSingle};
 use mliruno::target::{AsmText, ElfObject, Memory, Module, ObjectBuilder, Target};
 use mliruno::pass::{
     Aarch64RegAlloc, AffineToScf, ArithToLlvm, ArithToRiscv, Canonicalize, CfToLlvm, DiScopeForLlvmFunc, CommonSubexpressionElimination, BufferLoopHoisting, BufferResultsToOutParams, DropEquivalentBufferResults, EliminateEmptyTensors, EmptyTensorToAllocTensor, ExpandRealloc, LowerDeallocations, BufferDeallocationSimplification, ForToWhileLoop, ForallToForLoop, ForallToParallelLoop, ParallelForToNestedFors, StaticMemoryPlanner, MemoryPlannerAlgorithm, ArenaMode, ComplexRange, ComplexToLlvm, ComplexToStandard, TosaToLinalg, TosaToTensor, TosaArithConstantToTosaConst, TosaConvertIntegerTypeToSignless, TosaDowngrade1p1To1p0, TosaLayerwiseConstantFold, TosaOptionalDecompositions, ConvertToLlvm, TrivialDeadCodeElimination, ExpandStridedMetadata, Inline, FuncToLlvm, IndexToLlvm, LlvmToAarch64, LlvmToRiscv, LlvmToX86, X86RegAlloc, LoopInvariantCodeMotion, IndVarSimplify, LoopHoist, LoopRotate, LoopUnroll, LlvmTypes, Sccp, MathToLibm, MathToLlvm,
-    AmdgpuEmulateAtomics, AmdgpuMaskedloadToLoad, AmdgpuToRocdl, GpuRuntime, GpuToNvvm, GpuToRocdl, MathToXevm, ArithToAmdgpu, Chipset, PromoteBuffersToStack, RemoveDeadValues, ResolveShapedTypeResultDims, ScfForLoopCanonicalization, GlobalValueNumbering, InstCombine, Mem2Reg, Sroa, MemRefToLlvm, ScalarReplacementOfAggregates, Pass, PassCx, PassManager, ReconcileUnrealizedCasts, RequestCWrappers, RegionSimplify, AffineFoldMemRefAliasOps, FoldMemRefAliasOps, MathExpandOps, BufferizeOptions, Heuristic, LayoutMap, MemorySpace, OneShotBufferize, AffineLoopInvariantCodeMotion, AffineExpandIndexOps, AffineVectorize, LinalgFoldIntoElementwise, LinalgFoldUnitExtentDims, LinalgFuseElementwise, LinalgGeneralize, LinalgInlineScalarOperands, LinalgMorph, MorphDirections, RiscvFloatAbi, RiscvRegAlloc, ScfToCf, SymbolDce, TailCallElim, UbToLlvm, Verifier, VectorToLlvm, VectorToLlvmOptions,
+    AmdgpuEmulateAtomics, AmdgpuMaskedloadToLoad, AmdgpuToRocdl, GpuRuntime, GpuToNvvm, GpuToRocdl, MathToXevm, XevmToLlvm, ArithToAmdgpu, Chipset, PromoteBuffersToStack, RemoveDeadValues, ResolveShapedTypeResultDims, ScfForLoopCanonicalization, GlobalValueNumbering, InstCombine, Mem2Reg, Sroa, MemRefToLlvm, ScalarReplacementOfAggregates, Pass, PassCx, PassManager, ReconcileUnrealizedCasts, RequestCWrappers, RegionSimplify, AffineFoldMemRefAliasOps, FoldMemRefAliasOps, MathExpandOps, BufferizeOptions, Heuristic, LayoutMap, MemorySpace, OneShotBufferize, AffineLoopInvariantCodeMotion, AffineExpandIndexOps, AffineVectorize, LinalgFoldIntoElementwise, LinalgFoldUnitExtentDims, LinalgFuseElementwise, LinalgGeneralize, LinalgInlineScalarOperands, LinalgMorph, MorphDirections, RiscvFloatAbi, RiscvRegAlloc, ScfToCf, SymbolDce, TailCallElim, UbToLlvm, Verifier, VectorToLlvm, VectorToLlvmOptions,
 };
 
 const SPLIT_MARKER: &str = "// -----";
@@ -98,7 +98,7 @@ struct Cli {
 
 /// 可以单独作为选项给出的 pass：（名字，说明）。名字也是 clap 的参数名，选项写在 `=` 后（`k=v` 以空格分隔），
 /// 如 `--canonicalize="region-simplify=aggressive"`、`--convert-func-to-llvm="index-bitwidth=32"`
-const PASSES: [(&str, &str); 81] = [
+const PASSES: [(&str, &str); 82] = [
     ("canonicalize", "规范化（选项 region-simplify=normal|aggressive、top-down、max-iterations=N、cse-between-iterations）"),
     ("cse", "公共子表达式消除"),
     ("trivial-dce", "删显然死的 op 与走不到的块"),
@@ -123,6 +123,7 @@ const PASSES: [(&str, &str); 81] = [
     ("convert-gpu-to-rocdl", "gpu.module 里的 gpu 及其余方言 → rocdl / llvm（选项 chipset、index-bitwidth、allowed-dialects）"),
     ("convert-gpu-to-nvvm", "gpu.module 里的 gpu 及其余方言 → nvvm / llvm（选项 index-bitwidth、allowed-dialects、use-bare-ptr-memref-call-conv）"),
     ("convert-math-to-xevm", "fastmath afn 的 math → spirv native 调用；convert-to-ocl 时其余 math → OpenCL 扩展指令（选项 convert-arith、convert-to-ocl）"),
+    ("convert-xevm-to-llvm", "xevm → 调 OpenCL / SPIR-V 设备函数的 llvm.call"),
     ("amdgpu-emulate-atomics", "芯片不支持的 amdgpu 原子操作换成 cmpswap 循环（选项 chipset=gfxNNN）"),
     ("convert-to-llvm", "各方言一起转到 llvm（选项 filter-dialects=a,b,..、index-bitwidth=N；dynamic、allow-pattern-rollback 接受但不影响结果）"),
     ("convert-vector-to-llvm", "vector → llvm（选项 reassociate-fp-reductions、force-32bit-vector-indices、use-vector-alignment、enable-gep-inbounds-nuw、vector-contract-lowering=dot|llvmintr、vector-transpose-lowering=eltwise|llvmintr）"),
@@ -445,6 +446,7 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
         "convert-gpu-to-rocdl" => gpu_to_rocdl(name, &kv).map(|p| Box::new(p) as Box<dyn Pass>),
         "convert-gpu-to-nvvm" => gpu_to_nvvm(name, &kv).map(|p| Box::new(p) as Box<dyn Pass>),
         "convert-math-to-xevm" => math_to_xevm(name, &kv).map(|p| Box::new(p) as Box<dyn Pass>),
+        "convert-xevm-to-llvm" => no_opts(&kv).map(|()| Box::new(XevmToLlvm::new()) as Box<dyn Pass>),
         "amdgpu-emulate-atomics" => chipset(name, &kv).map(|c| Box::new(AmdgpuEmulateAtomics::new(c)) as Box<dyn Pass>),
         "convert-arith-to-llvm" => llvm_types(name, &kv, &[]).map(|(t, _)| Box::new(ArithToLlvm::new(t)) as Box<dyn Pass>),
         "convert-cf-to-llvm" => llvm_types(name, &kv, &[]).map(|(t, _)| Box::new(CfToLlvm::new(t)) as Box<dyn Pass>),
