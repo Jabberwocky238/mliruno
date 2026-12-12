@@ -56,30 +56,34 @@ impl Pass for BufferLoopHoisting {
     }
 }
 
-/// 一个分配的落脚点计算
-struct Hoisting<'r, 'a> {
+/// 一个分配的落脚点计算（别名分析 [`aliases`](Self::aliases) 也给 `promote-buffers-to-stack` 用）
+pub(super) struct Hoisting<'r, 'a> {
     ssa: &'r SsaCfg<'a>,
     behaviors: &'r Behaviors,
     ctx: &'r mlircontext::Context,
 }
 
 impl<'r, 'a> Hoisting<'r, 'a> {
+    pub(super) fn new(ssa: &'r SsaCfg<'a>, behaviors: &'r Behaviors, ctx: &'r mlircontext::Context) -> Self {
+        Self { ssa, behaviors, ctx }
+    }
+
     fn dom(&self) -> BlockDominance<'r, 'a> {
         BlockDominance { ssa: self.ssa }
     }
 
     /// 已知的控制流 op（region 分支）
-    fn known_control_flow(&self, op: OpId) -> bool {
+    pub(super) fn known_control_flow(&self, op: OpId) -> bool {
         self.behaviors.region().is_branch_op(self.ssa, op)
     }
 
     /// 顺序循环：region 能绕回自身，且没有并行 region
-    fn sequential_loop(&self, op: OpId) -> bool {
+    pub(super) fn sequential_loop(&self, op: OpId) -> bool {
         !self.ctx.has_trait(self.ssa.op(op).data(), Traits::HAS_PARALLEL_REGION) && self.behaviors.region().has_loop(self.ssa, op)
     }
 
     /// 与 `v` 别名的值（含自身）
-    fn aliases(&self, v: ValueId) -> Vec<ValueId> {
+    pub(super) fn aliases(&self, v: ValueId) -> Vec<ValueId> {
         let ssa = self.ssa;
         let none = |_: ValueId| None;
         let cx = BranchCx::new(ssa, &none, false);

@@ -181,7 +181,7 @@ impl LlvmTypes {
 
     /// `index` 位宽没指定时，取 `op` 及其祖先上最近的 `dlti.dl_spec` 里的 `index` 项（同 MLIR
     /// `DataLayoutAnalysis::getAtOrAbove`）
-    pub(super) fn data_layout(mut self, ssa: &SsaCfg<'_>, op: OpId) -> Self {
+    pub(crate) fn data_layout(mut self, ssa: &SsaCfg<'_>, op: OpId) -> Self {
         if self.index != 0 {
             return self;
         }
