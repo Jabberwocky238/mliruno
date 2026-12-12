@@ -8,6 +8,11 @@ use mlirformat::dialects::{arith, ub, vector};
 use super::{Rewriter, Rule, RuleTable};
 use crate::behaviors::fold::mask_format;
 
+/// `vector.mask` 的折叠（上游 `MaskOp::fold`：空的、遮罩全真的），给只想要贪婪驱动顺带折叠的地方用
+pub(crate) fn register_mask_folds(t: &mut RuleTable) {
+    t.add(EmptyMaskOp).add(AllTrueMaskOp);
+}
+
 pub(super) fn register(t: &mut RuleTable) {
     t.add(CreateMaskFolder)
         .add(StridedSliceFolder)

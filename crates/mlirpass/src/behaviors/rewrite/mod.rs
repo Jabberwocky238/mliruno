@@ -30,6 +30,7 @@ mod tensor_reshape;
 mod tosa;
 mod unit_dims;
 mod vector;
+pub(crate) use vector::register_mask_folds;
 #[cfg(test)]
 mod test_arith;
 #[cfg(test)]

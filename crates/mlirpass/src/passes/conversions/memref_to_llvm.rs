@@ -179,20 +179,24 @@ impl Layout {
 }
 
 /// 在 `at` 处读写描述符、做 `iN` 运算的小工具
-struct Desc<'x, 's, 'a> {
+pub(super) struct Desc<'x, 's, 'a> {
     b: &'x mut Build<'s, 'a>,
     t: LlvmTypes,
     at: At,
 }
 
 impl<'x, 's, 'a> Desc<'x, 's, 'a> {
+    pub(super) fn new(b: &'x mut Build<'s, 'a>, t: LlvmTypes, at: At) -> Self {
+        Self { b, t, at }
+    }
+
     /// 同 MLIR `createIndexAttrConstant`：`llvm.mlir.constant(v : index) : iN`
-    fn int(&mut self, v: i64) -> ValueId {
+    pub(super) fn int(&mut self, v: i64) -> ValueId {
         let res = self.t.index();
         self.b.value(&llvm::ConstantOp { value: Attribute::Int { lit: Str::from(alloc::format!("{v}")), ty: Some(Type::Index) }, res, ..Default::default() }, self.at)
     }
 
-    fn get(&mut self, d: ValueId, pos: &[i64], res: Type<'static>) -> ValueId {
+    pub(super) fn get(&mut self, d: ValueId, pos: &[i64], res: Type<'static>) -> ValueId {
         self.b.value(&llvm::ExtractValueOp { container: d, position: positions(pos), res, ..Default::default() }, self.at)
     }
 
@@ -206,13 +210,13 @@ impl<'x, 's, 'a> Desc<'x, 's, 'a> {
         self.b.value(&llvm::AddOp { lhs, rhs, res, ..Default::default() }, self.at)
     }
 
-    fn mul(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
+    pub(super) fn mul(&mut self, lhs: ValueId, rhs: ValueId) -> ValueId {
         let res = self.t.index();
         self.b.value(&llvm::MulOp { lhs, rhs, res, ..Default::default() }, self.at)
     }
 
     /// `index` 值转成 `iN`
-    fn idx(&mut self, v: ValueId) -> ValueId {
+    pub(super) fn idx(&mut self, v: ValueId) -> ValueId {
         let ty = self.t.index();
         self.b.cast_to(v, &ty, self.at)
     }
@@ -375,7 +379,7 @@ impl<'x, 's, 'a> Desc<'x, 's, 'a> {
     }
 
     /// `getelementptr base[idx]`（元素类型 `elem`）
-    fn gep(&mut self, base: ValueId, idx: ValueId, elem: &Type<'static>) -> ValueId {
+    pub(super) fn gep(&mut self, base: ValueId, idx: ValueId, elem: &Type<'static>) -> ValueId {
         self.gep_nw(base, idx, elem, 0)
     }
 
@@ -448,7 +452,7 @@ impl<'x, 's, 'a> Desc<'x, 's, 'a> {
 
     /// 同上，`offset` 为 `None` 时偏移是常量 0，在两个指针之后才建（同 MLIR `createMemRefDescriptor`）
     #[allow(clippy::too_many_arguments)]
-    fn build_with(&mut self, rank: usize, space: u32, allocated: ValueId, aligned: ValueId, offset: Option<ValueId>, sizes: &[ValueId], strides: &[ValueId]) -> ValueId {
+    pub(super) fn build_with(&mut self, rank: usize, space: u32, allocated: ValueId, aligned: ValueId, offset: Option<ValueId>, sizes: &[ValueId], strides: &[ValueId]) -> ValueId {
         let ty = self.t.descriptor_in(rank, space);
         let mut d = self.b.value(&llvm::PoisonOp { res: ty, ..Default::default() }, self.at);
         d = self.set(d, &[0], allocated);
@@ -469,7 +473,7 @@ impl<'x, 's, 'a> Desc<'x, 's, 'a> {
 
     /// 行主序的各维大小（静态取常量，动态依次取 `dynamic`）与步长，及元素总数（同 MLIR `getMemRefDescriptorSizes`：
     /// 累计步长静态可知时直接建常量，步长为 1 时直接用大小，动态时才乘；溢出用 `poison`）
-    fn shape(&mut self, lay: &Layout, dynamic: &[ValueId]) -> (Vec<ValueId>, Vec<ValueId>, ValueId) {
+    pub(super) fn shape(&mut self, lay: &Layout, dynamic: &[ValueId]) -> (Vec<ValueId>, Vec<ValueId>, ValueId) {
         let mut dyn_it = dynamic.iter();
         let mut sizes = Vec::with_capacity(lay.sizes.len());
         for s in &lay.sizes {
@@ -570,7 +574,7 @@ impl<'x, 's, 'a> Desc<'x, 's, 'a> {
     }
 
     /// `n` 个 `elem` 的字节数：`ptrtoint(getelementptr null[n])`
-    fn bytes(&mut self, n: ValueId, elem: &Type<'static>) -> ValueId {
+    pub(super) fn bytes(&mut self, n: ValueId, elem: &Type<'static>) -> ValueId {
         let ptr = self.t.ptr();
         let null = self.b.value(&llvm::ZeroOp { res: ptr, ..Default::default() }, self.at);
         let g = self.gep(null, n, elem);

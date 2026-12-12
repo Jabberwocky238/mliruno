@@ -29,7 +29,7 @@ use mliruno::moremath::{ThreadMulti, ThreadSingle};
 use mliruno::target::{AsmText, ElfObject, Memory, Module, ObjectBuilder, Target};
 use mliruno::pass::{
     Aarch64RegAlloc, AffineToScf, ArithToLlvm, ArithToRiscv, Canonicalize, CfToLlvm, DiScopeForLlvmFunc, CommonSubexpressionElimination, BufferLoopHoisting, BufferResultsToOutParams, DropEquivalentBufferResults, EliminateEmptyTensors, EmptyTensorToAllocTensor, ExpandRealloc, LowerDeallocations, BufferDeallocationSimplification, ForToWhileLoop, ForallToForLoop, ForallToParallelLoop, ParallelForToNestedFors, StaticMemoryPlanner, MemoryPlannerAlgorithm, ArenaMode, ComplexRange, ComplexToLlvm, ComplexToStandard, TosaToLinalg, TosaToMLProgram, VectorToXeGPU, AttachTarget, TargetKind, XeGPUPeepholeOptimizer, XeGPUVectorLinearize, TosaToTensor, TosaArithConstantToTosaConst, TosaConvertIntegerTypeToSignless, TosaDowngrade1p1To1p0, TosaLayerwiseConstantFold, TosaOptionalDecompositions, ConvertToLlvm, TrivialDeadCodeElimination, ExpandStridedMetadata, Inline, FuncToLlvm, IndexToLlvm, LlvmToAarch64, LlvmToRiscv, LlvmToX86, X86RegAlloc, LoopInvariantCodeMotion, IndVarSimplify, LoopHoist, LoopRotate, LoopUnroll, LlvmTypes, Sccp, ElementwiseToLinalg, MathToFuncs, MathToLibm, MathToLlvm,
-    AmdgpuEmulateAtomics, AmdgpuMaskedloadToLoad, AmdgpuToRocdl, GpuRuntime, GpuToNvvm, GpuToRocdl, MathToXevm, XegpuToXevm, XevmToLlvm, ArithToAmdgpu, Chipset, PromoteBuffersToStack, RemoveDeadValues, ResolveShapedTypeResultDims, ScfForLoopCanonicalization, GlobalValueNumbering, InstCombine, Mem2Reg, Sroa, MemRefToLlvm, ScalarReplacementOfAggregates, Pass, PassCx, PassManager, ReconcileUnrealizedCasts, RequestCWrappers, RegionSimplify, AffineFoldMemRefAliasOps, FoldMemRefAliasOps, MathExpandOps, BufferizeOptions, Heuristic, LayoutMap, MemorySpace, OneShotBufferize, AffineLoopInvariantCodeMotion, AffineExpandIndexOps, AffineSimplifyWithBounds, ScfParallelLoopTiling, AffineVectorize, LinalgFoldIntoElementwise, LinalgFoldUnitExtentDims, LinalgFuseElementwise, LinalgGeneralize, LinalgInlineScalarOperands, LinalgMorph, MorphDirections, RiscvFloatAbi, RiscvRegAlloc, ScfToCf, SymbolDce, TailCallElim, UbToLlvm, Verifier, VectorToLlvm, VectorToLlvmOptions,
+    AmdgpuEmulateAtomics, AmdgpuMaskedloadToLoad, AmdgpuToRocdl, GpuRuntime, GpuToLlvm, GpuToNvvm, GpuToRocdl, MathToXevm, XegpuToXevm, XevmToLlvm, ArithToAmdgpu, Chipset, PromoteBuffersToStack, RemoveDeadValues, ResolveShapedTypeResultDims, ScfForLoopCanonicalization, GlobalValueNumbering, InstCombine, Mem2Reg, Sroa, MemRefToLlvm, ScalarReplacementOfAggregates, Pass, PassCx, PassManager, ReconcileUnrealizedCasts, RequestCWrappers, RegionSimplify, AffineFoldMemRefAliasOps, FoldMemRefAliasOps, MathExpandOps, BufferizeOptions, Heuristic, LayoutMap, MemorySpace, OneShotBufferize, AffineLoopInvariantCodeMotion, AffineExpandIndexOps, AffineSimplifyWithBounds, ScfParallelLoopTiling, AffineVectorize, LinalgFoldIntoElementwise, LinalgFoldUnitExtentDims, LinalgFuseElementwise, LinalgGeneralize, LinalgInlineScalarOperands, LinalgMorph, MorphDirections, RiscvFloatAbi, RiscvRegAlloc, ScfToCf, SymbolDce, TailCallElim, UbToLlvm, Verifier, VectorToLlvm, VectorToLlvmOptions,
 };
 
 const SPLIT_MARKER: &str = "// -----";
@@ -98,7 +98,7 @@ struct Cli {
 
 /// 可以单独作为选项给出的 pass：（名字，说明）。名字也是 clap 的参数名，选项写在 `=` 后（`k=v` 以空格分隔），
 /// 如 `--canonicalize="region-simplify=aggressive"`、`--convert-func-to-llvm="index-bitwidth=32"`
-const PASSES: [(&str, &str); 95] = [
+const PASSES: [(&str, &str); 96] = [
     ("canonicalize", "规范化（选项 region-simplify=normal|aggressive、top-down、max-iterations=N、cse-between-iterations）"),
     ("cse", "公共子表达式消除"),
     ("trivial-dce", "删显然死的 op 与走不到的块（选项 recursive、remove-blocks）"),
@@ -124,6 +124,7 @@ const PASSES: [(&str, &str); 95] = [
     ("convert-gpu-to-nvvm", "gpu.module 里的 gpu 及其余方言 → nvvm / llvm（选项 index-bitwidth、allowed-dialects、use-bare-ptr-memref-call-conv）"),
     ("convert-math-to-xevm", "fastmath afn 的 math → spirv native 调用；convert-to-ocl 时其余 math → OpenCL 扩展指令（选项 convert-arith、convert-to-ocl）"),
     ("convert-xevm-to-llvm", "xevm → 调 OpenCL / SPIR-V 设备函数的 llvm.call"),
+    ("gpu-to-llvm", "主机侧 gpu 运行时 op → mgpu* 调用（launch_func 实参换成 llvm 值）"),
     ("convert-nvvm-to-llvm", "nvvm 中走 PTX 的 op → llvm.inline_asm"),
     ("convert-xegpu-to-xevm", "xegpu → xevm 块读写 / dpas 等（tensor_desc 换成 vector<8xi32> 载荷）"),
     ("amdgpu-emulate-atomics", "芯片不支持的 amdgpu 原子操作换成 cmpswap 循环（选项 chipset=gfxNNN）"),
@@ -470,6 +471,7 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
         "convert-gpu-to-nvvm" => gpu_to_nvvm(name, &kv).map(|p| Box::new(p) as Box<dyn Pass>),
         "convert-math-to-xevm" => math_to_xevm(name, &kv).map(|p| Box::new(p) as Box<dyn Pass>),
         "convert-xevm-to-llvm" => no_opts(&kv).map(|()| Box::new(XevmToLlvm::new()) as Box<dyn Pass>),
+        "gpu-to-llvm" => gpu_to_llvm(name, &kv).map(|p| Box::new(p) as Box<dyn Pass>),
         "convert-nvvm-to-llvm" => Ok(Box::new(mlirpass::NvvmToLlvm::new()) as Box<dyn Pass>),
         "convert-xegpu-to-xevm" => xegpu_to_xevm(name, &kv).map(|p| Box::new(p) as Box<dyn Pass>),
         "amdgpu-emulate-atomics" => chipset(name, &kv).map(|c| Box::new(AmdgpuEmulateAtomics::new(c)) as Box<dyn Pass>),
@@ -952,7 +954,22 @@ fn gpu_to_nvvm(name: &str, kv: &[(&str, &str)]) -> Result<GpuToNvvm, String> {
     Ok(GpuToNvvm::new().index_bitwidth(bits).allowed_dialects(&allowed).bare_ptr_call_conv(bare))
 }
 
-/// convert-math-to-xevm 的选项：`convert-arith`、`convert-to-ocl`
+/// gpu-to-llvm 的选项：`use-bare-pointers-for-host`、`use-bare-pointers-for-kernels`、`intersperse-sizes-for-kernels`
+fn gpu_to_llvm(name: &str, kv: &[(&str, &str)]) -> Result<GpuToLlvm, String> {
+    let mut p = GpuToLlvm::new(LlvmTypes::default());
+    for &(k, v) in kv {
+        let on = flag(v).ok_or_else(|| format!("{name} 的 {k} 应是布尔值：{v}"))?;
+        p = match k {
+            "use-bare-pointers-for-host" => p.host_bare_ptr(on),
+            "use-bare-pointers-for-kernels" => p.kernel_bare_ptr(on),
+            "intersperse-sizes-for-kernels" => p.intersperse_sizes(on),
+            _ => return Err(format!("{name} 不认识选项 {k}={v}")),
+        };
+    }
+    Ok(p)
+}
+
+/// convert-xegpu-to-xevm 的选项：`use-64bit-index`
 fn xegpu_to_xevm(name: &str, kv: &[(&str, &str)]) -> Result<XegpuToXevm, String> {
     let mut p = XegpuToXevm::new();
     for &(k, v) in kv {
