@@ -54,6 +54,30 @@ fn dim(a: &Attribute<'_>) -> usize {
     }
 }
 
+/// 外层函数上已知的块（`grid` 为假）/ 网格大小第 `d` 维（上游 `getKnownDimensionSizeAround`）：
+/// gpu.func 的固有属性优先，其次任意函数上的 `gpu.known_block_size` / `gpu.known_grid_size`
+fn known(rw: &Rewriter<'_, '_>, op: OpId, grid: bool, d: usize) -> Option<i64> {
+    let ssa = rw.ssa();
+    let name = if grid { "gpu.known_grid_size" } else { "gpu.known_block_size" };
+    for p in ssa.op(op).ancestors() {
+        let a = if let Some(g) = ssa.op(p).get::<gpu::Func>() {
+            if grid { g.known_grid_size.clone() } else { g.known_block_size.clone() }
+        } else {
+            None
+        };
+        let a = a.or_else(|| ssa.op(p).attrs().iter().find(|x| x.name == name).and_then(|x| x.value.clone()));
+        if let Some(Attribute::DenseArray { values, .. }) = a {
+            return values.get(d).and_then(|v| v.parse().ok());
+        }
+    }
+    None
+}
+
+/// Id 类的范围：已知大小或 `upper_bound`（后者优先）给 `[0, n)`
+fn id_range(rw: &Rewriter<'_, '_>, op: OpId, grid: bool, d: usize, ub: &Option<Attribute<'_>>) -> Option<Attribute<'static>> {
+    upper_bound(ub).or_else(|| known(rw, op, grid, d)).map(|n| range(32, 0, n))
+}
+
 fn upper_bound(a: &Option<Attribute<'_>>) -> Option<i64> {
     a.as_ref().and_then(|a| a.int().ok()).and_then(|v| i64::try_from(v).ok())
 }
@@ -76,7 +100,7 @@ impl<'a> Rule<'a> for ThreadId {
     type Root = gpu::ThreadIdOp;
 
     fn rewrite(&self, r: &gpu::ThreadIdOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let range = upper_bound(&r.upper_bound).map(|n| range(32, 0, n));
+        let range = id_range(rw, op, false, dim(&r.dimension), &r.upper_bound);
         let v = match dim(&r.dimension) {
             0 => Cast::make(rw, op, &rocdl::ThreadIdXOp { range, res: I32, ..Default::default() }),
             1 => Cast::make(rw, op, &rocdl::ThreadIdYOp { range, res: I32, ..Default::default() }),
@@ -94,7 +118,7 @@ impl<'a> Rule<'a> for BlockId {
     type Root = gpu::BlockIdOp;
 
     fn rewrite(&self, r: &gpu::BlockIdOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
-        let range = upper_bound(&r.upper_bound).map(|n| range(32, 0, n));
+        let range = id_range(rw, op, true, dim(&r.dimension), &r.upper_bound);
         let v = match dim(&r.dimension) {
             0 => Cast::make(rw, op, &rocdl::BlockIdXOp { range, res: I32, ..Default::default() }),
             1 => Cast::make(rw, op, &rocdl::BlockIdYOp { range, res: I32, ..Default::default() }),
@@ -108,6 +132,9 @@ impl<'a> Rule<'a> for BlockId {
 
 /// 调 ockl 取块 / 网格大小（上游 `getKnownOrOcklDim`）；`block`：块大小，没有上界时也给 `[1, 1025)`
 fn ockl_dim(rw: &mut Rewriter<'_, '_>, op: OpId, name: &str, d: usize, ub: Option<i64>, block: bool) -> ValueId {
+    if let Some(n) = known(rw, op, !block, d) {
+        return Cast::make(rw, op, &llvm::ConstantOp { value: Attribute::of_int(n.into(), I64), res: I64, ..Default::default() });
+    }
     let c = Cast::make(rw, op, &llvm::ConstantOp { value: Attribute::of_int((d as i64).into(), I32), res: I32, ..Default::default() });
     let range = match (ub, block) {
         (Some(n), _) => Some(range(64, 1, n + 1)),
@@ -188,15 +215,16 @@ impl<'a> Rule<'a> for SubgroupSize {
     }
 }
 
-/// 模块 `m` 里用到 block_dim / grid_dim 时，在开头声明对应的 ockl 函数（`(i32) -> i64`）
+/// 模块 `m` 里调了 ockl 函数时，在开头声明它（`(i32) -> i64`）
 pub(super) fn declare(cx: PassCx<'_>, ssa: &mut SsaCfg<'_>, m: OpId, t: &LlvmTypes) {
-    let ops: Vec<OpId> = ssa.op(m).preorder().collect();
+    let called = |ssa: &SsaCfg<'_>, name: &str| {
+        ssa.op(m).preorder().any(|o| ssa.op(o).get::<llvm::CallOp>().is_some_and(|c| matches!(&c.callee, Some(Attribute::SymbolRef(p)) if p.len() == 1 && *p[0] == *name)))
+    };
     let mut need = Vec::new();
-    if ops.iter().any(|&o| ssa.op(o).get::<gpu::GridDimOp>().is_some()) {
-        need.push(NUM_GROUPS);
-    }
-    if ops.iter().any(|&o| ssa.op(o).get::<gpu::BlockDimOp>().is_some()) {
-        need.push(LOCAL_SIZE);
+    for name in [NUM_GROUPS, LOCAL_SIZE] {
+        if called(ssa, name) {
+            need.push(name);
+        }
     }
     let Some(&r) = ssa.op(m).regions().first() else { return };
     let Some(&top) = ssa.region(r).blocks().first() else { return };

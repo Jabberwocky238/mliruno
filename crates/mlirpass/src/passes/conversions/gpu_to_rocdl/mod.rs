@@ -6,7 +6,9 @@
 //!
 //! - `index`：索引类 op（thread_id、block_id、block_dim、grid_dim、lane_id、subgroup_size）
 //! - `math`：math → `__ocml_*` 调用
+//! - `gpu_func`：gpu.func → func.func（附属内存、kernel 属性），func-to-llvm 之后补参数属性
 
+mod gpu_func;
 mod index;
 mod math;
 
@@ -87,16 +89,18 @@ impl Pass for GpuToRocdl {
         let types = self.types();
         for m in modules {
             Self::prepare(ssa, m);
-            index::declare(cx, ssa, m, &types);
             math::lower(cx, ssa, m, &types);
             let mut rules = RuleTable::new();
             index::register(&mut rules, types, self.chipset);
             Lowering::partial(rules, &["gpu"]).run(self.name(), cx, ssa, m, exec)?;
+            index::declare(cx, ssa, m, &types);
+            let lowered = gpu_func::lower(cx, ssa, m, &types);
             AmdgpuToRocdl::new(self.chipset).run(cx, ssa, m, exec)?;
             let names: Vec<&str> = self.allowed.iter().map(String::as_str).collect();
             let rest = if names.is_empty() { ConvertToLlvm::new(types) } else { ConvertToLlvm::new(types).filter_dialects(&names).map_err(|e| PassError::new(self.name(), e))? };
             rest.run(cx, ssa, m, exec)?;
             ReconcileUnrealizedCasts::new().run(cx, ssa, m, exec)?;
+            gpu_func::fix_arg_attrs(ssa, m, &types, &lowered);
         }
         Ok(())
     }
