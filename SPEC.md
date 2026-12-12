@@ -1121,6 +1121,10 @@ moremath（`crates/moremath`，0.2.4）：bf16 / f16 / tf32 / u1 / u4 / i4 等�
     instcombine 再删分支。范围查询按 (值, 块, 深度) 记忆化（不记时条件链上指数级，曾卡死 riscvc 的 ctzsi2_test）。
     接在 tailcallelim → instcombine 之后、unroll 之前。动态指令数：iters 9140 → 8446、slices 5959 → 5850、loops 11698 → 11678；
     回归全过（探测程序 34/34 ×2、run 10/10 ×2、parity 175/175/174/175、riscv32 三种 ABI、unotest test/pass 179/547）。
+    第二轮（随 8519cb9f9 进 0.3.8）：递增变量的上界也从回边自己的条件取（旋转后的 `iv + 1 != K`、`iv + C < K`）；
+    累加器（回边上的值比 acc 最多大 G，穿过加法、块参数和内层循环）按同头计数变量定出的次数 T 给范围；
+    `x + y` 对 `x` 的无符号比较在加法不回绕时直接定（Rust 求和的溢出检查）。动态指令数 iters 8446 → 8250、
+    slices 5850 → 5811、sort 128586 → 128187；静态指令总数 riscv64 9970 → 9936、aarch64 9091 → 9052；回归全过（unotest 198/547）。
   - **上游 `sroa`**（`Sroa`，passes/transforms/sroa.rs）：照 `Transforms/SROA.cpp` 与 `LLVMMemorySlot.cpp` / `MemRefMemorySlot.cpp`
     的 memory-slot 接口逐条移植（llvm.alloca / memref.alloca 按类型字段拆；gep / load / store / memset / memcpy / memmove、
     memref.load / store 改接子槽；bitcast / lifetime / invariant / 调试信息等挡路的使用去掉；MLIR 缺省数据布局）。
