@@ -28,8 +28,8 @@ use mliruno::format::{dialect, At, Dialects, Exec, PrintFlags, SsaCfg};
 use mliruno::moremath::{ThreadMulti, ThreadSingle};
 use mliruno::target::{AsmText, ElfObject, Memory, Module, ObjectBuilder, Target};
 use mliruno::pass::{
-    Aarch64RegAlloc, AffineToScf, ArithToLlvm, ArithToRiscv, Canonicalize, CfToLlvm, CommonSubexpressionElimination, BufferLoopHoisting, BufferResultsToOutParams, DropEquivalentBufferResults, EliminateEmptyTensors, EmptyTensorToAllocTensor, ExpandRealloc, LowerDeallocations, BufferDeallocationSimplification, ForToWhileLoop, ForallToForLoop, ForallToParallelLoop, ParallelForToNestedFors, StaticMemoryPlanner, MemoryPlannerAlgorithm, ArenaMode, ComplexRange, ComplexToLlvm, ComplexToStandard, ConvertToLlvm, TrivialDeadCodeElimination, ExpandStridedMetadata, Inline, FuncToLlvm, IndexToLlvm, LlvmToAarch64, LlvmToRiscv, LlvmToX86, X86RegAlloc, LoopInvariantCodeMotion, IndVarSimplify, LoopHoist, LoopRotate, LoopUnroll, LlvmTypes, Sccp, MathToLibm, MathToLlvm,
-    AmdgpuEmulateAtomics, AmdgpuMaskedloadToLoad, AmdgpuToRocdl, ArithToAmdgpu, Chipset, GlobalValueNumbering, InstCombine, Mem2Reg, Sroa, MemRefToLlvm, ScalarReplacementOfAggregates, Pass, PassCx, PassManager, ReconcileUnrealizedCasts, RequestCWrappers, RegionSimplify, AffineFoldMemRefAliasOps, FoldMemRefAliasOps, MathExpandOps, BufferizeOptions, Heuristic, LayoutMap, MemorySpace, OneShotBufferize, AffineLoopInvariantCodeMotion, AffineExpandIndexOps, AffineVectorize, LinalgFoldIntoElementwise, LinalgFuseElementwise, LinalgGeneralize, LinalgInlineScalarOperands, LinalgMorph, MorphDirections, RiscvFloatAbi, RiscvRegAlloc, ScfToCf, SymbolDce, TailCallElim, UbToLlvm, Verifier, VectorToLlvm, VectorToLlvmOptions,
+    Aarch64RegAlloc, AffineToScf, ArithToLlvm, ArithToRiscv, Canonicalize, CfToLlvm, DiScopeForLlvmFunc, CommonSubexpressionElimination, BufferLoopHoisting, BufferResultsToOutParams, DropEquivalentBufferResults, EliminateEmptyTensors, EmptyTensorToAllocTensor, ExpandRealloc, LowerDeallocations, BufferDeallocationSimplification, ForToWhileLoop, ForallToForLoop, ForallToParallelLoop, ParallelForToNestedFors, StaticMemoryPlanner, MemoryPlannerAlgorithm, ArenaMode, ComplexRange, ComplexToLlvm, ComplexToStandard, ConvertToLlvm, TrivialDeadCodeElimination, ExpandStridedMetadata, Inline, FuncToLlvm, IndexToLlvm, LlvmToAarch64, LlvmToRiscv, LlvmToX86, X86RegAlloc, LoopInvariantCodeMotion, IndVarSimplify, LoopHoist, LoopRotate, LoopUnroll, LlvmTypes, Sccp, MathToLibm, MathToLlvm,
+    AmdgpuEmulateAtomics, AmdgpuMaskedloadToLoad, AmdgpuToRocdl, ArithToAmdgpu, Chipset, GlobalValueNumbering, InstCombine, Mem2Reg, Sroa, MemRefToLlvm, ScalarReplacementOfAggregates, Pass, PassCx, PassManager, ReconcileUnrealizedCasts, RequestCWrappers, RegionSimplify, AffineFoldMemRefAliasOps, FoldMemRefAliasOps, MathExpandOps, BufferizeOptions, Heuristic, LayoutMap, MemorySpace, OneShotBufferize, AffineLoopInvariantCodeMotion, AffineExpandIndexOps, AffineVectorize, LinalgFoldIntoElementwise, LinalgFoldUnitExtentDims, LinalgFuseElementwise, LinalgGeneralize, LinalgInlineScalarOperands, LinalgMorph, MorphDirections, RiscvFloatAbi, RiscvRegAlloc, ScfToCf, SymbolDce, TailCallElim, UbToLlvm, Verifier, VectorToLlvm, VectorToLlvmOptions,
 };
 
 const SPLIT_MARKER: &str = "// -----";
@@ -95,7 +95,7 @@ struct Cli {
 
 /// 可以单独作为选项给出的 pass：（名字，说明）。名字也是 clap 的参数名，选项写在 `=` 后（`k=v` 以空格分隔），
 /// 如 `--canonicalize="region-simplify=aggressive"`、`--convert-func-to-llvm="index-bitwidth=32"`
-const PASSES: [(&str, &str); 64] = [
+const PASSES: [(&str, &str); 66] = [
     ("canonicalize", "规范化（选项 region-simplify=normal|aggressive、top-down、max-iterations=N、cse-between-iterations）"),
     ("cse", "公共子表达式消除"),
     ("trivial-dce", "删显然死的 op 与走不到的块"),
@@ -129,6 +129,7 @@ const PASSES: [(&str, &str); 64] = [
     ("convert-arith-to-riscv", "arith / index / cf / func / memref → riscv 直接选指令（选项 march、xlen、abi，同 convert-llvm-to-riscv）"),
     ("convert-llvm-to-aarch64", "llvm → aarch64 选指令（选项 darwin=true：按 Apple arm64 调用约定）"),
     ("convert-llvm-to-x86", "llvm → x86-64 选指令（SysV 调用约定）"),
+    ("ensure-debug-info-scope-on-llvm-func", "给 llvm.func 补调试信息作用域（#llvm.di_subprogram 融合进位置；选项 emission-kind=None|Full|LineTablesOnly|DebugDirectivesOnly）"),
     ("symbol-dce", "删掉没人引用的可丢弃符号"),
     ("drop-equivalent-buffer-results", "去掉与参数等价的缓冲区返回值（选项 modify-public-functions）"),
     ("eliminate-empty-tensors", "能写进插入目的的 tensor.empty 换成目的里取出的子集"),
@@ -153,6 +154,7 @@ const PASSES: [(&str, &str); 64] = [
     ("affine-loop-invariant-code-motion", "affine.for 内不变 op 外提"),
     ("affine-fold-memref-alias-ops", "仿射读写折过 memref 别名 op"),
     ("fold-memref-alias-ops", "读写、vector 传输折过 memref 别名 op，合并嵌套 subview"),
+    ("linalg-fold-unit-extent-dims", "去掉 linalg / tensor op 里长度为 1 的维（选项 use-rank-reducing-slices）"),
     ("math-expand-ops", "math op 展开成更基本的 arith / math op；选项 ops（逗号分隔的助记符，空为全部）"),
     ("one-shot-bufferize", "张量 op 改写成 memref 上的 op（选项 copy-before-write、dialect-filter=a,b、unknown-type-conversion=..、buffer-alignment=N 等）"),
     ("affine-super-vectorize", "affine 循环超向量化（virtual-vector-size、test-fastest-varying、vectorize-reductions）"),
@@ -524,6 +526,19 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
         }
         "convert-llvm-to-x86" => no_opts(&kv).map(|()| Box::new(LlvmToX86::new()) as Box<dyn Pass>),
         "symbol-dce" => no_opts(&kv).map(|()| Box::new(SymbolDce::new()) as Box<dyn Pass>),
+        "ensure-debug-info-scope-on-llvm-func" => {
+            let mut p = DiScopeForLlvmFunc::new();
+            for (k, v) in &kv {
+                p = match (*k, *v) {
+                    ("emission-kind", "None") => p.emission_kind("None"),
+                    ("emission-kind", "Full") => p.emission_kind("Full"),
+                    ("emission-kind", "LineTablesOnly") => p.emission_kind("LineTablesOnly"),
+                    ("emission-kind", "DebugDirectivesOnly") => p.emission_kind("DebugDirectivesOnly"),
+                    _ => return Err(format!("{name} 不认识选项 {k}={v}（可用：emission-kind=None|Full|LineTablesOnly|DebugDirectivesOnly）")),
+                };
+            }
+            Ok(Box::new(p))
+        }
         "drop-equivalent-buffer-results" => {
             let mut modify = false;
             for (k, v) in kv {
@@ -587,6 +602,16 @@ fn pass_by_name(name: &str, opts: &str) -> Result<Box<dyn Pass>, String> {
         "affine-loop-invariant-code-motion" => no_opts(&kv).map(|()| Box::new(AffineLoopInvariantCodeMotion::new()) as Box<dyn Pass>),
         "affine-fold-memref-alias-ops" => no_opts(&kv).map(|()| Box::new(AffineFoldMemRefAliasOps::new()) as Box<dyn Pass>),
         "fold-memref-alias-ops" => no_opts(&kv).map(|()| Box::new(FoldMemRefAliasOps::new()) as Box<dyn Pass>),
+        "linalg-fold-unit-extent-dims" => {
+            let mut slices = false;
+            for &(k, v) in &kv {
+                match k {
+                    "use-rank-reducing-slices" => slices = flag(v).ok_or_else(|| format!("{name} 的 {k} 应是 true / false：{v}"))?,
+                    _ => return Err(format!("{name} 不认识选项 {k}")),
+                }
+            }
+            Ok(Box::new(LinalgFoldUnitExtentDims::new(slices)) as Box<dyn Pass>)
+        }
         "math-expand-ops" => {
             let mut ops: Vec<&str> = Vec::new();
             for &(k, v) in &kv {

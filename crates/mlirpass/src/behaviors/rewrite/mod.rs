@@ -26,6 +26,7 @@ mod scf_parallel;
 mod tensor;
 mod tensor_pad;
 mod tensor_reshape;
+mod unit_dims;
 mod vector;
 #[cfg(test)]
 mod test_arith;
@@ -50,6 +51,7 @@ use mlirformat::{At, Dialects, Mapping, SsaCfg};
 use crate::Behaviors;
 
 pub(crate) use dealloc_simplify::BufferOrigin;
+pub(crate) use unit_dims::{concat_maps, inverse_permutation};
 pub(crate) use vector::combine as vector_combine;
 
 /// 一条改写规则：根是 `Root` 类型的 op
@@ -457,6 +459,24 @@ impl RuleTable {
     /// 再登记 `bufferization.dealloc` 的规范化规则（MLIR `populateDeallocOpCanonicalizationPatterns`）
     pub(crate) fn dealloc_canonicalization(&mut self) -> &mut Self {
         bufferization::register_dealloc(self);
+        self
+    }
+
+    /// `linalg-fold-unit-extent-dims` 第一段：generic 去掉单次循环、pad 去掉单位维（MLIR `populateFoldUnitExtentDimsPatterns`）；
+    /// `slices` 即用降秩切片代替重排
+    pub(crate) fn fold_unit_extent_dims(&mut self, slices: bool) -> &mut Self {
+        unit_dims::register_drop(self, slices);
+        self
+    }
+
+    /// `linalg-fold-unit-extent-dims` 第二段：init 挪进输入、降秩切片，重排策略下加 collapse / expand 的规范化；
+    /// `tensor.empty` 的规范化（MLIR `populateMoveInitOperandsToInputPattern` + `populateFoldUnitExtentDimsCanonicalizationPatterns`）
+    pub(crate) fn fold_unit_extent_dims_canonicalization(&mut self, slices: bool) -> &mut Self {
+        unit_dims::register_canonicalization(self, slices);
+        if !slices {
+            tensor_reshape::register(self);
+        }
+        tensor::register_empty(self);
         self
     }
 

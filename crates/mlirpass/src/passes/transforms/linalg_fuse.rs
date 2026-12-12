@@ -24,6 +24,7 @@ use mlirformat::{At, Exec, Mapping, SsaCfg};
 use super::Canonicalize;
 use super::linalg_morph::maps_attr;
 use crate::{Pass, PassCx, PassError, Rewriter, Rule, RuleTable};
+use crate::behaviors::{concat_maps, inverse_permutation};
 
 pub struct LinalgFuseElementwise {
     driver: Canonicalize,
@@ -128,31 +129,6 @@ fn ranked_tensor(ty: &Type<'_>) -> bool {
 
 // ---- affine map 小工具（同上游） ----
 
-/// `inversePermutation`：每个维取第一个恰为该维的结果；有维没出现就是 `None`
-fn inverse_permutation(m: &AffineMap) -> Option<AffineMap> {
-    if m.dims == 0 && m.syms == 0 && m.results.is_empty() {
-        return Some(m.clone());
-    }
-    let mut exprs: Vec<Option<AffineExpr>> = vec![None; m.dims as usize];
-    for (i, r) in m.results.iter().enumerate() {
-        if let AffineExpr::Dim(d) = r {
-            let slot = &mut exprs[*d as usize];
-            if slot.is_none() {
-                *slot = Some(AffineExpr::Dim(i as u32));
-            }
-        }
-    }
-    let seen: Vec<AffineExpr> = exprs.into_iter().flatten().collect();
-    (seen.len() == (m.dims + m.syms) as usize).then(|| AffineMap { dims: m.results.len() as u32, syms: 0, results: seen })
-}
-
-/// `concatAffineMaps`：结果依次拼起来，维数取最大
-fn concat(maps: &[AffineMap]) -> AffineMap {
-    let dims = maps.iter().map(|m| m.dims).max().unwrap_or(0);
-    let syms = maps.iter().map(|m| m.syms).max().unwrap_or(0);
-    AffineMap { dims, syms, results: maps.iter().flat_map(|m| m.results.iter().cloned()).collect() }
-}
-
 /// `isPermutation`
 fn is_permutation(m: &AffineMap) -> bool {
     if m.results.len() != m.dims as usize || m.syms != 0 {
@@ -173,7 +149,7 @@ fn bounds_computable(maps: &[AffineMap], loops_zero: bool) -> bool {
     if maps.is_empty() {
         return loops_zero;
     }
-    inverse_permutation(&concat(maps)).is_some()
+    inverse_permutation(&concat_maps(maps)).is_some()
 }
 
 /// 新建 generic（函数体空着）；可丢弃的属性由调用者决定
@@ -312,7 +288,7 @@ fn fuse(rw: &mut Rewriter<'_, '_>, consumer: &Gen, i: usize, producer: &Gen, r: 
         maps.push(consumer.maps[nc + k].clone());
     }
     // 融合后的 maps 要能算出循环边界（`getShapesToLoopsMap`）
-    if inverse_permutation(&concat(&maps)).is_none() {
+    if inverse_permutation(&concat_maps(&maps)).is_none() {
         return false;
     }
     let Some(inv) = inverse_permutation(&result_map) else { return false };
@@ -454,7 +430,7 @@ impl<'a> Rule<'a> for FoldScalarOrSplatConstant {
             let Some(scalar) = scalar_of(&attr) else { continue };
             let n = ge.inputs.len();
             let maps: Vec<AffineMap> = (0..ge.maps.len()).filter(|&k| k != i).map(|k| ge.maps[k].clone()).collect();
-            if inverse_permutation(&concat(&maps)).is_none() {
+            if inverse_permutation(&concat_maps(&maps)).is_none() {
                 return false;
             }
             let ty = scalar.ty.clone();

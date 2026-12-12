@@ -11,6 +11,13 @@ use super::super::region_branch::Bound;
 use super::bounds::{DYNAMIC, bound_int, fold_constants, mixed, preserves_static_information, split, tensor_like, tensor_shape};
 use super::{Rewriter, Rule, RuleTable};
 
+/// `tensor.empty` 的规范化规则（MLIR `EmptyOp::getCanonicalizationPatterns`）
+pub(super) fn register_empty(t: &mut RuleTable) {
+    t.add(FoldEmptyTensorWithCastOp);
+    t.add(FoldEmptyTensorWithDimOp);
+    t.add(ReplaceEmptyTensorStaticShapeDims);
+}
+
 pub(super) fn register(t: &mut RuleTable) {
     t.add(ChainedTensorBitcast);
     t.add(ChainedTensorCast);
