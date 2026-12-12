@@ -1,13 +1,13 @@
 [package]
 name = "mlirpass"
-version = "0.20.2"
+version = "0.20.3"
 edition = "2024"
 description = "mliruno IR 变换：Pass / PassManager，按 op 嵌套原生并行"
 license = "MIT"
 
 [dependencies]
-mlirformat = "=0.16.2"
-mlircontext = "=0.4.2"
+mlirformat = "=0.16.3"
+mlircontext = "=0.4.3"
 moremath = { version = "=0.2.4", features = ["alloc"] }
 regalloc2 = { version = "=0.15.2", default-features = false }
 smallvec = { version = "1.15", features = ["union", "const_generics"] }
