@@ -4,9 +4,12 @@ mod amdgpu;
 mod gpu;
 mod llvm;
 mod tosa;
+mod xegpu;
 
 pub use tosa::{TosaArithConstantToTosaConst, TosaConvertIntegerTypeToSignless, TosaDowngrade1p1To1p0, TosaLayerwiseConstantFold, TosaOptionalDecompositions};
 pub use gpu::{AttachTarget, TargetKind};
+pub use xegpu::XeGPUPeepholeOptimizer;
+pub(crate) use xegpu::{block_io as xegpu_block_io, chip as xegpu_chip};
 pub use amdgpu::{AmdgpuEmulateAtomics, AmdgpuMaskedloadToLoad, Chipset};
 
 pub use llvm::{DiScopeForLlvmFunc, GlobalValueNumbering, IndVarSimplify, InstCombine, LoopHoist, LoopRotate, LoopUnroll, ScalarReplacementOfAggregates, TailCallElim};

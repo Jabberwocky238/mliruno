@@ -20,12 +20,13 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use mlircontext::{Attribute, Dim, Extended, MemRefType, OpId, Str, Type, ValueId};
-use mlirformat::dialects::{arith, gpu, memref, xegpu};
+use mlirformat::dialects::{arith, memref, xegpu};
 use mlirformat::{Exec, SsaCfg};
 
 use crate::behaviors::{ExtractStridedMetadataConstants, ViewTypes};
 use crate::passes::memref_view::StridedMetadata;
 use crate::passes::Canonicalize;
+use crate::passes::dialects::{xegpu_block_io as block_io, xegpu_chip as chip};
 use crate::{Pass, PassCx, PassError, Rewriter, RuleTable};
 
 /// vector → xegpu
@@ -152,28 +153,6 @@ fn shared_memory(ty: &Type<'_>) -> bool {
         }
         _ => false,
     }
-}
-
-/// 外层 `gpu.module` 的 `#xevm.target` 的芯片名（MLIR `xegpu::getChipStr`；没写 `chip` 时为默认 `bmg`）
-fn chip(rw: &Rewriter<'_, '_>, op: OpId) -> Option<String> {
-    let m = rw.ssa().op(op).ancestors().find(|&p| rw.ssa().op(p).get::<gpu::GPUModuleOp>().is_some())?;
-    let g = rw.ssa().op(m).get::<gpu::GPUModuleOp>()?;
-    let Some(Attribute::Array(targets)) = &g.targets else { return None };
-    targets.iter().find_map(|t| match t {
-        Attribute::Extended { ext, .. } if &*ext.name == "xevm.target" => {
-            let body = ext.body.as_deref().unwrap_or("");
-            Some(match body.find("chip = \"") {
-                Some(i) => body[i + 8..].split('"').next().unwrap_or("").into(),
-                None => String::from("bmg"),
-            })
-        }
-        _ => None,
-    })
-}
-
-/// 芯片有 2D 块读写
-fn block_io(chip: Option<&str>) -> bool {
-    matches!(chip, Some("pvc" | "bmg" | "cri"))
 }
 
 /// `src` 的 `extract_strided_metadata`，返回 (op 的结果：基址, 偏移, 大小.., 步长..)

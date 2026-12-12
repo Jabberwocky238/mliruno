@@ -163,7 +163,7 @@ impl<'a> Rule<'a> for TransferReadLowering {
             rw.replace(op, &[v]);
             return true;
         }
-        let c = chip(rw, op);
+        let c = chip(rw.ssa(), op);
         if !block_io(c.as_deref()) || vshape.len() > 2 {
             if oob {
                 return false;
@@ -241,7 +241,7 @@ impl<'a> Rule<'a> for TransferWriteLowering {
             rw.erase(op);
             return true;
         }
-        let c = chip(rw, op);
+        let c = chip(rw.ssa(), op);
         if !block_io(c.as_deref()) || vshape.len() > 2 {
             if oob {
                 return false;

@@ -1,0 +1,255 @@
+//! `#xegpu.layout` / `#xegpu.slice` 布局属性与 `!xegpu.tensor_desc` 类型。上游是结构化的属性 / 类型，这里的 IR 里
+//! 是不透明文本（别名已展开）：按文本解析成下面的结构，改完再写回文本
+
+use alloc::boxed::Box;
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use mlircontext::{Attribute, Extended, Str, Type};
+
+/// 顶层逗号切分（括号、尖括号、方括号、花括号与引号里的逗号不切）
+fn split_top(s: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let (mut depth, mut quoted, mut start) = (0i32, false, 0);
+    for (i, c) in s.char_indices() {
+        match c {
+            '"' => quoted = !quoted,
+            '<' | '[' | '(' | '{' if !quoted => depth += 1,
+            '>' | ']' | ')' | '}' if !quoted => depth -= 1,
+            ',' if !quoted && depth == 0 => {
+                out.push(s[start..i].trim());
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    out.push(s[start..].trim());
+    out
+}
+
+/// `[1, 2]`
+fn ints(s: &str) -> Option<Vec<i64>> {
+    let body = s.trim().strip_prefix('[')?.strip_suffix(']')?.trim();
+    if body.is_empty() {
+        return Some(Vec::new());
+    }
+    body.split(',').map(|x| x.trim().parse().ok()).collect()
+}
+
+fn list(v: &[i64]) -> String {
+    let xs: Vec<String> = v.iter().map(|x| format!("{x}")).collect();
+    format!("[{}]", xs.join(", "))
+}
+
+/// `#name<body>` 形式的属性
+fn extended_attr(text: &str) -> Attribute<'static> {
+    let name_end = text.find('<').unwrap_or(text.len());
+    let ext = Extended { name: Str::from(String::from(&text[1..name_end])), body: Some(Str::from(String::from(&text[name_end..]))), params: Vec::new() };
+    Attribute::Extended { ext: Box::new(ext), ty: None }
+}
+
+/// 布局（MLIR `DistributeLayoutAttr`）
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Layout {
+    /// `#xegpu.layout<键 = 值, ..>`：按书写顺序保留各项的原文
+    Plain(Vec<(String, String)>),
+    /// `#xegpu.slice<父布局, dims = [..]>`
+    Slice(Box<Layout>, Vec<i64>),
+}
+
+impl Layout {
+    fn parse(text: &str) -> Option<Self> {
+        let t = text.trim();
+        if let Some(body) = t.strip_prefix("#xegpu.layout<").and_then(|b| b.strip_suffix('>')) {
+            let mut fields = Vec::new();
+            for part in split_top(body).into_iter().filter(|p| !p.is_empty()) {
+                let (k, v) = part.split_once('=')?;
+                fields.push((String::from(k.trim()), String::from(v.trim())));
+            }
+            return Some(Self::Plain(fields));
+        }
+        let body = t.strip_prefix("#xegpu.slice<")?.strip_suffix('>')?;
+        let parts = split_top(body);
+        let [parent, dims] = parts.as_slice() else { return None };
+        let dims = ints(dims.strip_prefix("dims")?.trim_start().strip_prefix('=')?)?;
+        Some(Self::Slice(Box::new(Self::parse(parent)?), dims))
+    }
+
+    /// 属性是布局时解析出来
+    pub(super) fn of_attr(a: &Attribute<'_>) -> Option<Self> {
+        let Attribute::Extended { ext, .. } = a else { return None };
+        if !matches!(&*ext.name, "xegpu.layout" | "xegpu.slice") {
+            return None;
+        }
+        Self::parse(&format!("#{}{}", ext.name, ext.body.as_deref().unwrap_or("")))
+    }
+
+    fn text(&self) -> String {
+        match self {
+            Self::Plain(fields) => {
+                let xs: Vec<String> = fields.iter().map(|(k, v)| format!("{k} = {v}")).collect();
+                format!("#xegpu.layout<{}>", xs.join(", "))
+            }
+            Self::Slice(parent, dims) => format!("#xegpu.slice<{}, dims = {}>", parent.text(), list(dims)),
+        }
+    }
+
+    pub(super) fn attr(&self) -> Attribute<'static> {
+        extended_attr(&self.text())
+    }
+
+    /// 只有 `lane_layout`、`lane_data`（与可选的 `order`）的布局
+    pub(super) fn lanes(lane_layout: &[i64], lane_data: &[i64], order: Option<String>) -> Self {
+        let mut fields = alloc::vec![(String::from("lane_layout"), list(lane_layout)), (String::from("lane_data"), list(lane_data))];
+        if let Some(o) = order {
+            fields.push((String::from("order"), o));
+        }
+        Self::Plain(fields)
+    }
+
+    /// 切掉 `dims` 的切片布局
+    pub(super) fn slice(self, dims: &[i64]) -> Self {
+        Self::Slice(Box::new(self), dims.to_vec())
+    }
+
+    /// 根布局（MLIR `SliceAttr::flatten().getParent()`）
+    pub(super) fn root(&self) -> &Self {
+        match self {
+            Self::Plain(_) => self,
+            Self::Slice(parent, _) => parent.root(),
+        }
+    }
+
+    /// 根布局某项的原文
+    pub(super) fn field(&self, key: &str) -> Option<&str> {
+        let Self::Plain(fields) = self.root() else { return None };
+        fields.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str())
+    }
+
+    /// 某项去掉各层切片维后的值（MLIR `getEffectiveLaneLayoutAsInt` 等）
+    fn effective(&self, key: &str) -> Option<Vec<i64>> {
+        match self {
+            Self::Plain(_) => ints(self.field(key)?),
+            Self::Slice(parent, dims) => {
+                let all = parent.effective(key)?;
+                Some(all.iter().enumerate().filter(|(i, _)| !dims.contains(&(*i as i64))).map(|(_, x)| *x).collect())
+            }
+        }
+    }
+
+    pub(super) fn lane_layout(&self) -> Vec<i64> {
+        self.effective("lane_layout").unwrap_or_default()
+    }
+
+    pub(super) fn lane_data(&self) -> Vec<i64> {
+        self.effective("lane_data").unwrap_or_default()
+    }
+
+    /// 子组级（MLIR `isForSubgroup`：没有 `sg_layout`）
+    pub(super) fn for_subgroup(&self) -> bool {
+        self.field("sg_layout").is_none()
+    }
+}
+
+/// `!xegpu.tensor_desc<形状x元素, ..>`
+#[derive(Clone, Debug)]
+pub(super) struct TensorDesc {
+    pub(super) shape: Vec<i64>,
+    elem: String,
+    /// `#xegpu.block_tdesc_attr<..>` 的各项原文（`array_length = 2 : i64` 等）
+    encoding: Vec<(String, String)>,
+    /// 其余编码（如 `#xegpu.scatter_tdesc_attr<..>`）的原文
+    others: Vec<String>,
+    pub(super) layout: Option<Layout>,
+}
+
+impl TensorDesc {
+    pub(super) fn parse(ty: &Type<'_>) -> Option<Self> {
+        let Type::Extended(ext) = ty else { return None };
+        if &*ext.name != "xegpu.tensor_desc" {
+            return None;
+        }
+        let body = ext.body.as_deref()?.trim().strip_prefix('<')?.strip_suffix('>')?;
+        let parts = split_top(body);
+        let (head, rest) = parts.split_first()?;
+        let mut shape = Vec::new();
+        let mut s = *head;
+        loop {
+            let n = s.bytes().take_while(u8::is_ascii_digit).count();
+            if n == 0 || s.as_bytes().get(n) != Some(&b'x') {
+                break;
+            }
+            shape.push(s[..n].parse().ok()?);
+            s = &s[n + 1..];
+        }
+        let mut desc = Self { shape, elem: String::from(s), encoding: Vec::new(), others: Vec::new(), layout: None };
+        for p in rest {
+            if let Some(b) = p.strip_prefix("#xegpu.block_tdesc_attr<").and_then(|b| b.strip_suffix('>')) {
+                for f in split_top(b).into_iter().filter(|f| !f.is_empty()) {
+                    let (k, v) = f.split_once('=')?;
+                    desc.encoding.push((String::from(k.trim()), String::from(v.trim())));
+                }
+            } else if p.starts_with("#xegpu.layout<") || p.starts_with("#xegpu.slice<") {
+                desc.layout = Some(Layout::parse(p)?);
+            } else {
+                desc.others.push(String::from(*p));
+            }
+        }
+        Some(desc)
+    }
+
+    pub(super) fn ty(&self) -> Type<'static> {
+        let mut body = String::from("<");
+        for d in &self.shape {
+            body.push_str(&format!("{d}x"));
+        }
+        body.push_str(&self.elem);
+        if !self.encoding.is_empty() {
+            let xs: Vec<String> = self.encoding.iter().map(|(k, v)| format!("{k} = {v}")).collect();
+            body.push_str(&format!(", #xegpu.block_tdesc_attr<{}>", xs.join(", ")));
+        }
+        for o in &self.others {
+            body.push_str(&format!(", {o}"));
+        }
+        if let Some(l) = &self.layout {
+            body.push_str(&format!(", {}", l.text()));
+        }
+        body.push('>');
+        Type::Extended(Box::new(Extended { name: Str::from("xegpu.tensor_desc"), body: Some(Str::from(body)), params: Vec::new() }))
+    }
+
+    pub(super) fn array_length(&self) -> i64 {
+        let v = self.encoding.iter().find(|(k, _)| k == "array_length").map(|(_, v)| v.as_str());
+        v.and_then(|v| v.split(':').next()?.trim().parse().ok()).unwrap_or(1)
+    }
+
+    /// 改数组长（1 为缺省，不写出；同上游的书写顺序：`memory_space` 之后、`boundary_check` 之前）
+    pub(super) fn set_array_length(&mut self, n: i64) {
+        self.encoding.retain(|(k, _)| k != "array_length");
+        if n != 1 {
+            let at = self.encoding.iter().position(|(k, _)| k != "memory_space").unwrap_or(self.encoding.len());
+            self.encoding.insert(at, (String::from("array_length"), format!("{n} : i64")));
+        }
+    }
+
+    /// 元素位宽
+    pub(super) fn elem_bits(&self) -> Option<u32> {
+        let e = self.elem.as_str();
+        match e {
+            "index" => return Some(64),
+            "bf16" => return Some(16),
+            "tf32" => return Some(19),
+            _ => {}
+        }
+        let digits = e.strip_prefix("si").or_else(|| e.strip_prefix("ui")).or_else(|| e.strip_prefix('i')).or_else(|| e.strip_prefix('f'))?;
+        let n = digits.bytes().take_while(u8::is_ascii_digit).count();
+        digits[..n].parse().ok()
+    }
+
+    /// 换成 `bits` 位整数元素
+    pub(super) fn with_int_elem(mut self, bits: u32) -> Self {
+        self.elem = format!("i{bits}");
+        self
+    }
+}
