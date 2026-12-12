@@ -64,7 +64,7 @@ fn truncf(b: &mut Build<'_, '_>, o: OpId, r: &xevm::TruncfOp) -> Option<ValueId>
         let cast = bitcast(b, src, vec_of(8, Type::int(32)), at);
         let name = if se == "f16" { "__builtin_IB_dnscl_hf16" } else { "__builtin_IB_dnscl_bf16" };
         let c: alloc::vec::Vec<ValueId> = (0..4).map(|k| i32c(b, k, at)).collect();
-        let mut dnscl = |b: &mut Build<'_, '_>, i0: ValueId, i1: ValueId, ty: ValueId, mode: ValueId| -> Option<ValueId> {
+        let dnscl = |b: &mut Build<'_, '_>, i0: ValueId, i1: ValueId, ty: ValueId, mode: ValueId| -> Option<ValueId> {
             let a1 = b.value(&llvm::ExtractElementOp { vector: cast, position: i0, res: Type::int(32), ..Default::default() }, at);
             let a2 = b.value(&llvm::ExtractElementOp { vector: cast, position: i1, res: Type::int(32), ..Default::default() }, at);
             call(b, o, name, Type::int(32), &[a1, a2, ty, mode])

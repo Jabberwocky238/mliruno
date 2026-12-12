@@ -11,6 +11,7 @@
 mod affine_to_scf;
 mod amdgpu_to_rocdl;
 mod gpu_lower;
+mod xegpu_to_xevm;
 mod xevm_to_llvm;
 mod arith_to_amdgpu;
 mod arith_to_llvm;
@@ -57,6 +58,7 @@ use crate::{Behaviors, PassCx, PassError, Rewriter, RuleTable};
 pub use affine_to_scf::AffineToScf;
 pub use amdgpu_to_rocdl::AmdgpuToRocdl;
 pub use gpu_lower::{GpuRuntime, GpuToNvvm, GpuToRocdl, MathToXevm};
+pub use xegpu_to_xevm::XegpuToXevm;
 pub use xevm_to_llvm::XevmToLlvm;
 pub use arith_to_amdgpu::ArithToAmdgpu;
 pub use arith_to_llvm::ArithToLlvm;
