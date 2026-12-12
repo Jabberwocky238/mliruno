@@ -13,15 +13,12 @@ mod constraint;
 pub mod dialects;
 // 便利宏 dialect!(Scf)（#[macro_export]，路径 mlirformat::dialect!）
 mod dialect_macro;
-mod entries;
 mod error;
 mod exec;
 mod fixup;
-mod flags;
 mod flow;
 mod function;
 mod ir;
-mod linkage;
 mod location;
 mod machine;
 mod mc;
@@ -29,38 +26,29 @@ mod prop;
 mod registry;
 mod ssacfg;
 mod symbol;
-mod symbol_visibility;
 mod table;
 mod text;
-mod typed;
 
 // 宏的冒烟测试放在 crate 内：生成代码的 `::mliruno::format` 路径只在本 crate（或依赖 mliruno 的使用方）里可解析
 #[cfg(test)]
-mod test_affine_macro;
-#[cfg(test)]
-mod test_op_macro;
+mod test_macro;
 
 pub use asm::{Asm, AsmCursor, AsmParse, AsmPrint, AsmPrinter};
-use entries::Entries;
 pub use constraint::{Constraint, DynamicSizes, IndexedAccess, OffsetSizeStride, OpTypes, SingleOffsetSizeStride, TypeConstraint};
 pub use error::{ParseError, PrintError};
 pub use exec::Exec;
 pub use fixup::{Fixup, FixupKind, Fixups, McOut, Target};
-pub use flags::OverflowFlags;
 pub use ir::{IRParse, IRPrint, IRVerify};
-pub use linkage::Linkage;
 pub use location::Location;
 pub use mlirformat_macros as mlir;
-pub use prop::{Cases, PropValue};
+pub use prop::{Cases, OverflowFlags, PropValue};
 pub use machine::{AsmValue, ImpliesReg, McBits, Reg, UImm};
 pub use mc::{McCursor, MC, MCParse, MCPrint};
 pub use registry::{AsmFns, Dialect, Dialects, IrFns, McFns, McPrefixes, OpRecord, OpTable, OpUNO};
 pub use ssacfg::{At, BlockOps, BlockRef, Def, Mapping, OpRef, Preorder, RegionRef, Resource, SsaCfg, SsaError, SymbolOp, SymbolTable, SymbolTables, Use, ValueRef};
-pub use symbol::Symbol;
-pub use symbol_visibility::SymbolVisibility;
-pub use table::{Entry, Table};
+pub use symbol::{Linkage, Symbol, SymbolVisibility};
+pub use table::{Entry, Table, Typed};
 pub use text::{Cursor, PrintFlags, Printer};
-pub use typed::Typed;
 
 /// 测试统一用多线程执行器（4 个工作线程）
 #[cfg(test)]

@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 
 use mlircontext::{IdMap, Op, OpId};
 
-use crate::{Entries, SsaCfg, Typed};
+use crate::SsaCfg;
 
 /// 一种行为的注册表：每个键可登记多项（按登记顺序）；按 op 查时取第一项
 pub struct Table<H: ?Sized> {
@@ -72,5 +72,64 @@ impl<H: ?Sized> Table<H> {
     #[inline]
     pub fn handler(&self, ssa: &SsaCfg<'_>, op: OpId) -> Option<&H> {
         self.get(ssa.op(op).name())
+    }
+}
+
+// [`Table`] 一个键下的项：常见的只有一项时不多一层 `Vec` 间接。
+
+/// 一个键下登记的项
+enum Entries<H: ?Sized> {
+    One(Box<H>),
+    Many(Vec<Box<H>>),
+}
+
+impl<H: ?Sized> Entries<H> {
+    /// 第一项
+    #[inline]
+    pub(crate) fn first(&self) -> Option<&H> {
+        match self {
+            Self::One(h) => Some(h),
+            Self::Many(v) => v.first().map(|h| &**h),
+        }
+    }
+
+    /// 全部项
+    #[inline]
+    pub(crate) fn all(&self) -> &[Box<H>] {
+        match self {
+            Self::One(h) => core::slice::from_ref(h),
+            Self::Many(v) => v,
+        }
+    }
+
+    /// 转成可追加的列表
+    pub(crate) fn list_mut(&mut self) -> &mut Vec<Box<H>> {
+        if let Self::One(_) = self {
+            let Self::One(h) = core::mem::replace(self, Self::Many(Vec::new())) else { unreachable!() };
+            *self = Self::Many(alloc::vec![h]);
+        }
+        match self {
+            Self::Many(v) => v,
+            Self::One(_) => unreachable!(),
+        }
+    }
+}
+
+// 表项适配：只记住具体 op 类型 `T`，各行为的表项 trait 为它实现。
+
+/// 注册表里的一项：只记住具体 op 类型 `T`（不占空间）。各行为的表项 trait（`Handler` 等）分别为它实现：
+/// 从 `SsaCfg` 取出 `T`，再调该行为的方法
+pub struct Typed<T>(core::marker::PhantomData<fn() -> T>);
+
+impl<T: mlircontext::Op<'static>> Typed<T> {
+    /// 表项
+    pub fn new() -> Self {
+        Self(core::marker::PhantomData)
+    }
+
+    /// `T` 的完整 op 名（表的键），如 `arith.addi`
+    pub fn name() -> alloc::string::String {
+        // `concat` 的容量正好：建 op 时名字转成定长的 `Str`，不必再分配一次
+        [T::DIALECT, ".", T::NAME].concat()
     }
 }
