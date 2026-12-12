@@ -537,6 +537,10 @@ impl<'s, 'a> Cursor<'s, 'a> {
                 if e.body.is_none() && let Some(def) = self.aliases.get(&self.src[start..self.pos]).copied() {
                     return self.at_alias(def, Self::ty);
                 }
+                let e = match e.body.as_deref().and_then(|b| quant_uniform_body(&e.name, b)) {
+                    Some(b) => Extended { body: Some(Str::from(b)), ..e },
+                    None => e,
+                };
                 Ok(Type::Extended(Box::new(e)))
             }
             _ => self.keyword_ty(),
@@ -735,6 +739,10 @@ impl<'s, 'a> Cursor<'s, 'a> {
                 };
                 let typed = matches!(name, "dense" | "dense_resource" | "sparse" | "opaque");
                 let ty = if typed && !bare { self.opt_ty()? } else { None };
+                let body = match name {
+                    "dense_resource" => dense_resource_body(&body).map_or(body, Str::from),
+                    _ => body,
+                };
                 let a = Attribute::Builtin { name: name.into(), body, ty };
                 // 同 MLIR：dense 读入后按元素值打印（相同元素合成 splat、浮点 APFloat 写法、多于 100 个元素用十六进制）
                 if name == "dense" && matches!(a, Attribute::Builtin { ty: Some(_), .. }) {
@@ -1475,6 +1483,91 @@ fn is_canonical_int(lit: &str, signedness: Signedness, width: u32) -> bool {
     let unsigned = signedness == Signedness::Unsigned;
     let (lo, hi) = if unsigned { (0, (1i128 << width) - 1) } else { (-(1i128 << (width - 1)), (1i128 << (width - 1)) - 1) };
     (lo..=hi).contains(&v)
+}
+
+/// `dense_resource<"键">`：键是合法的 bare-id 时同 MLIR 不加引号（`dense_resource<blob1>`）。已经规范时为 `None`
+fn dense_resource_body(body: &str) -> Option<String> {
+    let key = body.strip_prefix("<\"")?.strip_suffix("\">")?;
+    is_bare_id(key).then(|| format!("<{key}>"))
+}
+
+/// `!quant.uniform<..>` 的体按 MLIR `printUniformQuantizedType` / `printUniformQuantizedPerAxisType` 的写法：存储类型的上下界
+/// 是缺省范围时省掉；scale 同浮点属性的写法；零点为 0 时省掉；逐轴参数用 `,` 分隔。写法不认识
+/// （如分块量化）或已经规范时为 `None`
+fn quant_uniform_body(name: &str, body: &str) -> Option<String> {
+    if name != "quant.uniform" {
+        return None;
+    }
+    let inner = body.strip_prefix('<')?.strip_suffix('>')?.trim();
+    let (head, params) = split_top(inner)?;
+    // 存储类型（可带 `<min:max>`）
+    let sname_end = head.find(|c| c == ':' || c == '<')?;
+    let (storage, mut rest) = head.split_at(sname_end);
+    let signed = storage.starts_with('i');
+    let width: u32 = storage.get(1..)?.parse().ok()?;
+    if !(storage.starts_with('i') || storage.starts_with('u')) || width == 0 || width > 64 {
+        return None;
+    }
+    let mut storage = String::from(storage);
+    if let Some(r) = rest.strip_prefix('<') {
+        let (bounds, after) = r.split_once('>')?;
+        let (lo, hi) = bounds.split_once(':')?;
+        let (lo, hi): (i128, i128) = (lo.trim().parse().ok()?, hi.trim().parse().ok()?);
+        let (dlo, dhi) = if signed { (-(1i128 << (width - 1)), (1i128 << (width - 1)) - 1) } else { (0, (1i128 << width) - 1) };
+        if (lo, hi) != (dlo, dhi) {
+            storage = format!("{storage}<{lo}:{hi}>");
+        }
+        rest = after;
+    }
+    let rest = rest.strip_prefix(':')?.trim();
+    let params = params.trim();
+    let out = if let Some(list) = params.strip_prefix('{') {
+        let list = list.strip_suffix('}')?;
+        if list.contains('{') {
+            return None;
+        }
+        let (expressed, axis) = rest.rsplit_once(':')?;
+        let axis: i64 = axis.trim().parse().ok()?;
+        let ps = list.split(',').map(quant_param).collect::<Option<Vec<_>>>()?;
+        format!("<{storage}:{}:{axis}, {{{}}}>", expressed.trim(), ps.join(","))
+    } else {
+        format!("<{storage}:{rest}, {}>", quant_param(params)?)
+    };
+    (out != body).then_some(out)
+}
+
+/// 量化参数 `scale[:zero_point]`
+fn quant_param(p: &str) -> Option<String> {
+    let (scale, zp) = match p.trim().split_once(':') {
+        Some((s, z)) => (s.trim(), z.trim().parse::<i64>().ok()?),
+        None => (p.trim(), 0),
+    };
+    scale.parse::<f64>().ok()?;
+    let s = float_text(scale)?;
+    Some(if zp == 0 { s } else { format!("{s}:{zp}") })
+}
+
+/// scale 的写法：同 MLIR `AsmPrinter::printFloat`（与 f64 浮点属性一样：6 位有效数字能还原时写 `5.000000e-01`，否则写全精度）
+fn float_text(lit: &str) -> Option<String> {
+    let a = canonical_number(Attribute::Float { lit: Str::from(lit), ty: Some(Type::Float(FloatKind::F64)) });
+    match a {
+        Attribute::Float { lit, .. } => Some(String::from(&*lit)),
+        _ => None,
+    }
+}
+
+/// 按最外层第一个 `,` 分成两段（`<..>`、`{..}` 里的不算）
+fn split_top(s: &str) -> Option<(&str, &str)> {
+    let mut depth = 0i32;
+    for (i, c) in s.char_indices() {
+        match c {
+            '<' | '{' | '(' | '[' => depth += 1,
+            '>' | '}' | ')' | ']' => depth -= 1,
+            ',' if depth == 0 => return Some((&s[..i], &s[i + 1..])),
+            _ => {}
+        }
+    }
+    None
 }
 
 /// `#arith.fastmath<..>` / `#llvm.fastmath<..>` 的体按 MLIR 位枚举的打印规范：标志按声明顺序（分隔符 arith `,`、llvm `, `），全有写 `fast`，
