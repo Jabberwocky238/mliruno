@@ -3,6 +3,8 @@
 //! 规则交给贪心驱动。
 
 mod access;
+mod alias;
+mod copy;
 mod subview;
 mod transfer;
 
@@ -27,6 +29,7 @@ impl FoldMemRefAliasOps {
         let mut rules = RuleTable::new();
         access::register(&mut rules);
         transfer::register(&mut rules);
+        copy::register(&mut rules);
         rules.add(subview::SubViewOfSubView);
         let mut driver = Canonicalize::new();
         *driver.rules_mut() = rules;

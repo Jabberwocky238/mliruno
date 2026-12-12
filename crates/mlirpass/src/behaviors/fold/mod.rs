@@ -186,6 +186,7 @@ impl FoldTable {
         t.add::<dialects::ub::PoisonOp>();
         t.materialize_with::<dialects::ub::PoisonOp>("ub");
         t.add::<dialects::affine::ApplyOp>();
+        t.add::<dialects::affine::LinearizeIndexOp>();
         t.materialize_with::<dialects::arith::Constant>("affine");
         t.add::<dialects::builtin::UnrealizedConversionCast>();
         t.add::<dialects::complex::ConstantOp>();
