@@ -1180,7 +1180,7 @@ run-riscv.sh / run-aarch64.sh 各 10/10、parity 四种配置各 175/178、riscv
 | 12.16 rustc 后端缺口（intrinsic、rust-call、`[x; N]`、Subslice、原子、i128 溢出乘法）；探测程序固化进 `exts/rustc_codegen_mliruno/tests/` | jw238-73 | 完成（0be119d8a 等，见 12.16）：探测程序 riscv64 / aarch64 各 34/34 |
 | 12.5 O0 接 Fastalloc：`fast` 选项已有（ec1380618），剩按优化级别选（rustc 后端取 `-Copt-level`、uno-opt 管线）与量编译速度 | jw238-73 | 量完（4f2201887，见 12.5）：Fastalloc 修好但不比 Ion 快、O0 产物 +63%，暂不切；先做寄存器分配按函数并行 |
 | 12.12 Apple arm64 调用约定 | jw238-73 | 完成（见 12.12）：`LlvmToAarch64::darwin()`，本机 JIT 端到端测试 `tests/jit_darwin_abi.rs` |
-| 12.11 x86 选指令与寄存器分配 | jw238-73 | 最后 |
+| 12.11 x86 选指令与寄存器分配 | jw238-73 | **完成**（0bbb274fb，x86 探测 34/34） |
 | 12.3 中端：GVN → 循环（rotate / unroll / indvars）→ 向量化（循环 / SLP）；指令数对比 LLVM -O（12.16 的 loops 现为 1.8 倍） | jw238-42 | GVN 完成 c38242a80；inline 接 llvm 681104587（指令数 −17%）；instcombine 补规则；循环完全展开 90d6c5499；尾递归消除、rotate 2419a1459；LICM 6e1b72c12；下一步 indvars → 向量化 |
 | 12.10 指令调度 | jw238-42 | 12.3 之后 |
 | ~~12.1 余下：`Bufferizer` 的错误带 op、其余 pass 逐个补 op~~ | jw238-1f | 已完成（2026-12-11） |
@@ -1220,7 +1220,7 @@ run-riscv.sh / run-aarch64.sh 各 10/10、parity 四种配置各 175/178、riscv
 
 - 现状：x86 机器指令方言 llvm-mc 对照 99.98%，但没有 llvm → x86 选指令和 x86 寄存器分配，rustc 后端与 JIT 在 x86 上都跑不了。
 - 目标：`convert-llvm-to-x86` + `x86-regalloc`（照 riscv / aarch64 的做法，接 regalloc2），调用约定 SysV x86-64。
-- 进行中（jw238-73，2026-12-11 起）。分步：
+- 分步（jw238-73，2026-12-11）：
   1. 方言准备 —— 完成 b7d6e9254：cmov 补结果（生成器统一绑定约束方向）；近调用 / 返回的隐式读写（`implicit_uses` / `implicit_defs`）。
   2. `x86-regalloc`：寄存器表（SysV：调用者保存 rax rcx rdx rsi rdi r8–r11、xmm0–15；被调用者保存 rbx r12–r15，作帧指针时 rbp）；
      两地址指令按 `tied` 约束；寄存器分配框架里返回地址寄存器改成可选（x86 返回地址在栈上，进入时 `rsp ≡ 8 (mod 16)`）。
@@ -1232,8 +1232,13 @@ run-riscv.sh / run-aarch64.sh 各 10/10、parity 四种配置各 175/178、riscv
     `int.rs`（除法走 rax / rdx，变量移位量进 rcx）、`mem.rs`、`ctrl.rs`（SysV，变参调用 `al` = 向量寄存器个数）、`float.rs`
     （SSE2 标量，`ucomis?` 的无序：`oeq` = e 且 np、`une` = ne 或 p）、`wide.rs`（`i128`，`mul` 取高半）。
     要点：标志不进寄存器分配，读标志的 `cmov` / `setcc` / `jcc` 与产生它的比较之间只放 `mov`。
-  - 第 4 步：rustc 后端接上 `Machine::X86_64`；`tests/run-x86.sh` **10 / 10**；`probe.sh x86_64`（MUSL_X64，Alpine musl-dev 解开）**21 / 34**，
-    其余卡在：intrinsic（`ctlz`、`memcpy` 等，对应 aarch64 的 `intr.rs`）、原子（`cmpxchg` / `atomicrmw`）、`fptoui` 到 `i64`。
+  - 第 4 步：rustc 后端接上 `Machine::X86_64`；`tests/run-x86.sh` **10 / 10**；`probe.sh x86_64`（MUSL_X64，Alpine musl-dev 解开）先是 21 / 34。
+- **完成（2026-12-11，jw238-73，0bbb274fb）**：补 `intr.rs`（memcpy/memmove/memset 调 C 库；ctlz/cttz 用 `bsr`/`bsf` + `cmov`，ctpop 用 SWAR，
+  bswap/bitreverse、最值、饱和加减、fabs；只用 x86-64 基线指令，不假定 lzcnt/popcnt）、`atomic.rs`（`lock cmpxchg`、`xchg`、`lock xadd`、`mfence`）、
+  `u64` ⇄ 浮点（照 LLVM 的修正序列，无分支）、`i128` 的 ctlz/cttz；rustc 后端对 x86_64 补报基线特性 x87/fxsr/sse/sse2
+  （目标描述里不写，缺了 core 的 SIMD 掩码函数报"需要 sse"）。**x86 探测 34 / 34**，run-x86 10 / 10；riscv / aarch64 不退。
+  - 没做：`maxnum` / `minnum`（NaN 规则与 `maxsd` 不同）、`atomicrmw` 的 and/or/xor/nand/最值（要 `cmpxchg` 循环）、向量（SSE 打包运算）、
+    被调方 `va_start` / `va_arg`、JIT 的 x86 宿主（8.5，现在本机是 arm64）。遇到时规则不匹配、报"没能转换"。
   - 注意：rustc 后端的 `mliruno = "=0.3.x"` 要随根包版本一起升，否则 `[patch]` 不生效、后端用的是 crates.io 上的旧版（0.3.3 时出过一次）。
 
 ### 12.12 Apple arm64 调用约定
