@@ -12,7 +12,7 @@ members = [
 
 [package]
 name = "mliruno"
-version = "0.3.5"
+version = "0.3.6"
 edition = "2024"
 description = "mliruno 聚合导出包"
 license = "MIT"
@@ -38,9 +38,9 @@ path = "src/main/uno-ld.rs"
 [dependencies]
 moremath = { version = "=0.2.4", features = ["std"] }
 mlircontext = "=0.4.3"
-mlirformat = "=0.16.4"
-mlirpass = "=0.20.5"
-mlirtarget = "=0.4.4"
+mlirformat = "=0.16.5"
+mlirpass = "=0.20.6"
+mlirtarget = "=0.4.5"
 # 命令行工具（src/main/）的参数解析
 clap = { version = "4.6", features = ["derive"] }
 
