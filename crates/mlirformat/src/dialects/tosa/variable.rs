@@ -19,6 +19,13 @@ pub struct VariableOp {
     pub initial_value: Option<Attribute<'static>>,
 }
 
+impl VariableOp {
+    /// 变量的张量类型（MLIR 的 `getVariableType`）；`var_shape` / `type` 不合法时为 `None`
+    pub fn variable_type(&self) -> Option<Type<'static>> {
+        join(&self.var_shape, &self.type_)
+    }
+}
+
 /// 张量类型 → (`var_shape`, `type`)
 fn split(p: &Cursor<'_, '_>, t: &Type<'_>) -> Result<(Attribute<'static>, Attribute<'static>), ParseError> {
     let Some(s) = t.shaped().filter(|s| s.shape.is_some()) else { return p.err("expected a ranked tensor type") };

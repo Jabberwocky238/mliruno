@@ -53,6 +53,9 @@ macro_rules! dialect {
     (Llvm) => {
         $crate::dialects::llvm::LlvmDialect::all()
     };
+    (MlProgram) => {
+        $crate::dialects::ml_program::MlProgramDialect::all()
+    };
     (Math) => {
         $crate::dialects::math::MathDialect::all()
     };
@@ -125,6 +128,7 @@ mod tests {
         assert_eq!(dialect!(Linalg).ops().len(), 98);
         assert_eq!(dialect!(Math).ops().len(), 46);
         assert_eq!(dialect!(Memref).ops().len(), 32);
+        assert_eq!(dialect!(MlProgram).ops().len(), 11);
         assert_eq!(dialect!(Rocdl).ops().len(), 373);
         assert_eq!(dialect!(Xevm).ops().len(), 26);
         assert_eq!(dialect!(Xegpu).ops().len(), 20);

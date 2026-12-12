@@ -12,7 +12,7 @@ use mlircontext::{IdMap, Op, OpId};
 
 use super::SsaCfg;
 use super::op_ref::OpRef;
-use crate::dialects::{builtin, func, gpu, llvm, memref, tosa, transform};
+use crate::dialects::{builtin, func, gpu, llvm, memref, ml_program, tosa, transform};
 use crate::{Entry, Linkage, Symbol, SymbolVisibility, Table, Typed};
 
 /// [`Table`] 的表项：从 op 取出具体结构体，经 [`Symbol`] 给出符号信息；不是登记的那种 op 时为 `None`
@@ -53,6 +53,9 @@ impl Table<dyn SymbolOp> {
         t.add::<builtin::ModuleOp>()
             .add::<func::FuncOp>()
             .add::<memref::GlobalOp>()
+            .add::<ml_program::GlobalOp>()
+            .add::<ml_program::FuncOp>()
+            .add::<ml_program::SubgraphOp>()
             .add::<llvm::LLVMFuncOp>()
             .add::<llvm::GlobalOp>()
             .add::<llvm::AliasOp>()

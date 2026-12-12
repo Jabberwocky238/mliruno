@@ -67,6 +67,8 @@ impl InlineTable {
         // TosaInlinerInterface：op 都能内联；接收的 region 只有 tosa.cond_if / tosa.while_loop 的（tosa 只有这两个带 region）
         t.allow_ops("tosa", OpRule::Anywhere);
         t.accept_regions("tosa");
+        // MLProgramInlinerInterface：op 都能内联
+        t.allow_ops("ml_program", OpRule::Anywhere);
         t
     }
 

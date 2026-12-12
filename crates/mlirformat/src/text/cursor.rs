@@ -812,11 +812,18 @@ impl<'s, 'a> Cursor<'s, 'a> {
         if self.peek() == Some(b'"') { self.skip_string() } else { self.nonempty("symbol", is_suffix) }
     }
 
+    /// `@a::@b`；带引号的段里是合法的 bare 名字时与不带引号的写法是同一个符号（MLIR 打印时只在必要时加引号），去掉引号存
     fn symbol_ref(&mut self) -> R<Vec<Str<'a>>> {
-        let mut out = vec![self.symbol()?.into()];
+        let unquote = |raw: &'a str| -> &'a str {
+            match raw.strip_prefix('"').and_then(|r| r.strip_suffix('"')) {
+                Some(inner) if !inner.is_empty() && inner.bytes().all(is_suffix) => inner,
+                _ => raw,
+            }
+        };
+        let mut out = vec![unquote(self.symbol()?).into()];
         while self.rest().starts_with("::") {
             self.pos += 2;
-            out.push(self.symbol()?.into());
+            out.push(unquote(self.symbol()?).into());
         }
         Ok(out)
     }

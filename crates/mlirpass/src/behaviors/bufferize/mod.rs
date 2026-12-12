@@ -16,6 +16,7 @@ mod func;
 mod func_state;
 mod linalg;
 mod memref_cast;
+mod ml_program;
 mod one_shot;
 mod options;
 mod scf;
@@ -369,6 +370,7 @@ impl BufferizeTable {
         let mut t = Self::default();
         t.add::<dialects::arith::Constant>().add::<dialects::arith::IndexCast>().add::<dialects::arith::Select>();
         t.add::<dialects::func::FuncOp>().add::<dialects::func::Call>().add::<dialects::func::Return>();
+        t.add::<dialects::ml_program::GlobalOp>().add::<dialects::ml_program::GlobalLoadOp>().add::<dialects::ml_program::GlobalStoreOp>();
         t.add::<dialects::bufferization::AllocTensorOp>().add::<dialects::bufferization::ToBufferOp>().add::<dialects::bufferization::ToTensorOp>().add::<dialects::bufferization::MaterializeInDestinationOp>();
         t.add::<dialects::tensor::DimOp>().add::<dialects::tensor::RankOp>().add::<dialects::tensor::EmptyOp>();
         t.add::<dialects::tensor::ExtractOp>().add::<dialects::tensor::FromElementsOp>().add::<dialects::tensor::InsertOp>();

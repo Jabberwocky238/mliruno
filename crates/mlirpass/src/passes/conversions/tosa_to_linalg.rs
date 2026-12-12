@@ -437,7 +437,7 @@ impl<'a> Rule<'a> for GenericResize {
             let _y_border = b.i32(border[0]);
             let _x_border = b.i32(border[1]);
             // 下标与小数部分
-            let mut index_and_delta = |b: &mut Body<'_, '_, 'a>, inv: ValueId, scale_n: ValueId, scale_d: ValueId, off: ValueId, size: i64| -> (ValueId, ValueId) {
+            let index_and_delta = |b: &mut Body<'_, '_, 'a>, inv: ValueId, scale_n: ValueId, scale_d: ValueId, off: ValueId, size: i64| -> (ValueId, ValueId) {
                 if size == 1 {
                     return (zero_i32, if float_mode { zero_fp } else { zero_i32 });
                 }
@@ -457,7 +457,7 @@ impl<'a> Rule<'a> for GenericResize {
             let (ix, dx) = index_and_delta(b, in_x, x_scale_n, x_scale_d, x_offset, image_w);
             if nearest {
                 let one = b.i32(1);
-                let mut nearest_index = |b: &mut Body<'_, '_, 'a>, val: ValueId, dval: ValueId, scale: ValueId, max: ValueId, size: i64| -> Option<ValueId> {
+                let nearest_index = |b: &mut Body<'_, '_, 'a>, val: ValueId, dval: ValueId, scale: ValueId, max: ValueId, size: i64| -> Option<ValueId> {
                     if size == 1 {
                         return Some(b.index(0));
                     }
