@@ -26,6 +26,7 @@ pub(super) fn register(t: &mut RuleTable) {
     t.add(InferConcatOperandTypes);
     t.add(InferConcatResultType);
     t.add(DimOfCastOp);
+    t.add(DimOfDestStyleOp);
     t.add(DimOfReshapeOp);
     t.add(ExtractFromTensorCast);
     t.add(ExtractFromTensorGenerate);
@@ -509,6 +510,19 @@ impl<'a> Rule<'a> for DimOfCastOp {
         );
         let v = rw.ssa().op(n).result(0);
         rw.replace(op, &[v]);
+        true
+    }
+}
+
+/// `dim(op 的结果)` → `dim(对应的 init)`：目标风格 op（MLIR 的 `DimOfDestStyleOp`）
+struct DimOfDestStyleOp;
+
+impl<'a> Rule<'a> for DimOfDestStyleOp {
+    type Root = tensor::DimOp;
+
+    fn rewrite(&self, r: &tensor::DimOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        let Some(init) = super::linalg::dps_init(rw, r.source) else { return false };
+        rw.set_operand(op, 0, init);
         true
     }
 }

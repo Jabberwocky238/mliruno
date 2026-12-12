@@ -15,6 +15,7 @@ mod dealloc_simplify;
 mod complex;
 mod index;
 mod linalg;
+mod linalg_pack;
 mod memref;
 mod memref_alloca_scope;
 mod memref_reshape;
@@ -450,6 +451,7 @@ impl RuleTable {
         complex::register(&mut t);
         index::register(&mut t);
         linalg::register(&mut t);
+        linalg_pack::register(&mut t);
         tosa::register(&mut t);
         memref::register(&mut t);
         memref_reshape::register(&mut t);
