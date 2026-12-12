@@ -36,7 +36,9 @@ pub(super) use self::llvm_lower::{Ty as LlvmTy, case_values, parse_int};
 mod llvm_to_aarch64;
 mod llvm_to_x86;
 mod llvm_to_riscv;
+mod arith_to_emitc;
 mod elementwise_to_linalg;
+mod emitc_lower;
 mod math_to_funcs;
 mod math_to_libm;
 mod math_to_llvm;
@@ -87,6 +89,7 @@ pub use index_to_llvm::IndexToLlvm;
 pub use llvm_to_aarch64::LlvmToAarch64;
 pub use llvm_to_x86::LlvmToX86;
 pub use llvm_to_riscv::{FloatAbi as RiscvFloatAbi, LlvmToRiscv};
+pub use arith_to_emitc::ArithToEmitC;
 pub use elementwise_to_linalg::ElementwiseToLinalg;
 pub use math_to_funcs::MathToFuncs;
 pub use math_to_libm::MathToLibm;
@@ -725,12 +728,24 @@ pub(super) struct Lowering {
     sources: &'static [&'static str],
     /// 源方言是非法的（MLIR 里 `addIllegalDialect`）：转完还剩就报错；否则转不了的原样留着（部分转换）
     illegal: bool,
+    /// 目标方言（合法、不先试折叠）：缺省 `llvm`
+    target: &'static str,
 }
 
 impl Lowering {
     /// 源方言非法：转完还剩源方言的 op 就报错
     pub(super) fn new(rules: RuleTable, sources: &'static [&'static str]) -> Self {
-        Self { rules, behaviors: Behaviors::upstream(), sources, illegal: true }
+        Self { rules, behaviors: Behaviors::upstream(), sources, illegal: true, target: "llvm" }
+    }
+
+    /// 目标方言换成 `ns`（如 `emitc`）：它的 op 与 `builtin.unrealized_conversion_cast` 合法
+    pub(super) fn target(mut self, ns: &'static str) -> Self {
+        self.target = ns;
+        self
+    }
+
+    fn legal(&self, name: &str) -> bool {
+        name.split_once('.').is_some_and(|(ns, _)| ns == self.target) || name == "builtin.unrealized_conversion_cast"
     }
 
     /// 部分转换：转不了的源方言 op 原样留着（同 MLIR 只把 llvm 方言设为合法的 `LLVMConversionTarget`）
@@ -743,14 +758,14 @@ impl Lowering {
     }
 
     /// 对 `root` 内部的每个 op 试一次规则（隔离的子 op 各自一个任务，经 `exec` 并行）；完了还有源方言的 op 就报错。
-    /// 不合法的 op（见 [`llvm_legal`]）先试折叠（[`fold_first`]）
+    /// 不合法的 op（目标方言以外的）先试折叠（[`fold_first`]）
     pub(super) fn run<'a>(&self, pass: &str, cx: PassCx<'_>, ssa: &mut SsaCfg<'a>, root: OpId, exec: &dyn Exec) -> Result<(), PassError> {
         Split::run(pass, cx, ssa, root, exec, &|ssa: &mut SsaCfg<'a>, root: OpId, skip: &[OpId]| {
             // 转换前已有的 cast（用户写的）不动
             let before = casts_before(ssa, root, skip);
             // 先折叠全部源 op（见 [`fold_first`]），再逐个套规则（新物化的常量也在内）
             for o in Split::ops_within(ssa, root, skip) {
-                if ssa.op(o).exists() && !llvm_legal(ssa.op(o).name()) {
+                if ssa.op(o).exists() && !self.legal(ssa.op(o).name()) {
                     fold_first(cx, &self.behaviors, ssa, o, &|name: &str| self.is_source(name));
                 }
             }
