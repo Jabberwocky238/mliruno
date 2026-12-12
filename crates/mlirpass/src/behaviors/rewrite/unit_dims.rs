@@ -10,12 +10,12 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlircontext::{AffineExpr, AffineMap, ApInt, Attribute, Const, IntoStatic, MemRefType, Op, OpId, Str, TensorType, Type, ValueId};
+use mlircontext::{AffineExpr, AffineMap, ApInt, Attribute, Const, IntoStatic, MemRefType, Op, OpId, Str, StridedLayout, TensorType, Type, ValueId};
 use mlirformat::dialects::{arith, linalg, memref, tensor};
 use mlirformat::{At, Mapping};
 
 use super::super::region_branch::Bound;
-use super::bounds::{DYNAMIC, bound_int, index_constant, mixed, split};
+use super::bounds::{DYNAMIC, bound_int, fold_constants, index_constant, mixed, split};
 use super::tensor_reshape::groups_attr;
 use super::{Rewriter, Rule, RuleTable};
 
@@ -103,9 +103,11 @@ fn ones(rank: usize, k: i64) -> Attribute<'static> {
 fn collapse_value(rw: &mut Rewriter<'_, '_>, operand: ValueId, target: &[i64], groups: &[Vec<usize>], slices: bool, before: OpId) -> Option<ValueId> {
     let ty = ty_of(rw, operand);
     if let Ok(m) = MemRefType::try_from(&ty) {
-        if !identity_layout(&m) || slices {
-            // 降秩的 subview 要推布局，没做
+        if !identity_layout(&m) {
             return None;
+        }
+        if slices {
+            return rank_reducing_subview(rw, operand, &ty, target, groups, before);
         }
         let result = reshaped(&ty, target)?;
         return Some(rw.create_value(&memref::CollapseShapeOp { src: operand, reassociation: groups_attr(groups), result, ..Default::default() }, before));
@@ -126,6 +128,33 @@ fn collapse_value(rw: &mut Rewriter<'_, '_>, operand: ValueId, target: &[i64], g
     let (sizes, static_sizes) = split(&sizes);
     Some(rw.create_value(
         &tensor::ExtractSliceOp { source: operand, sizes, static_offsets: ones(rank, 0), static_sizes, static_strides: ones(rank, 1), result, ..Default::default() },
+        before,
+    ))
+}
+
+/// 恒等布局的 memref 降秩成 `target`：`subview` 偏移 0、步长 1，结果带保留维的步长（MLIR `SubViewOp::rankReduceIfNeeded`）
+fn rank_reducing_subview(rw: &mut Rewriter<'_, '_>, operand: ValueId, ty: &Type<'static>, target: &[i64], groups: &[Vec<usize>], before: OpId) -> Option<ValueId> {
+    let shape = static_shape(ty);
+    if shape == target {
+        return Some(operand);
+    }
+    let rank = shape.len();
+    // 恒等布局的步长：后面各维之积，遇到动态维即为动态
+    let mut strides = vec![1i64; rank];
+    for d in (0..rank.saturating_sub(1)).rev() {
+        strides[d] = if strides[d + 1] == DYNAMIC || shape[d + 1] == DYNAMIC { DYNAMIC } else { strides[d + 1] * shape[d + 1] };
+    }
+    // 每组保留第一个非 1 的维，全是 1 时保留最后一维
+    let kept: Vec<usize> = groups.iter().map(|g| g.iter().copied().find(|&d| shape[d] != 1).unwrap_or(*g.last().expect("组非空"))).collect();
+    let layout = Attribute::from(StridedLayout { strides: kept.iter().map(|&d| strides[d]).collect(), offset: 0 });
+    let mut result = reshaped(ty, target)?;
+    if let Type::Shaped(s) = &mut result {
+        s.extras.insert(0, layout);
+    }
+    let sizes = mixed_sizes(rw, operand, &mut At::Before(before));
+    let (sizes, static_sizes) = split(&sizes);
+    Some(rw.create_value(
+        &memref::SubViewOp { source: operand, sizes, static_offsets: ones(rank, 0), static_sizes, static_strides: ones(rank, 1), result, ..Default::default() },
         before,
     ))
 }
@@ -387,6 +416,9 @@ impl<'a> Rule<'a> for DropPadUnitDims {
         let groups = unit_groups(rank, |d| unit[d]);
         let Some(source) = collapse_value(rw, p.source, &new_shape, &groups, slices, op) else { return false };
         let Some(result) = reshaped(&p.result, &new_res) else { return false };
+        // 建 op 时常量值记成静态的（MLIR `dispatchIndexOpFoldResults`）
+        fold_constants(rw, &mut new_low, false, false);
+        fold_constants(rw, &mut new_high, false, false);
         let (low_v, static_low) = split(&new_low);
         let (high_v, static_high) = split(&new_high);
         let pad = tensor::PadOp { source, low: low_v, high: high_v, static_low, static_high, nofold: p.nofold, result, ..Default::default() };
@@ -626,8 +658,7 @@ impl<'a> Rule<'a> for RankReducedParallelInsertSlice {
     fn rewrite(&self, s: &tensor::ParallelInsertSliceOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
         let Some(parent) = rw.ssa().op(op).parent_op() else { return false };
         let Some(src) = collapse_source(rw, s.source, parent) else { return false };
-        let new = tensor::ParallelInsertSliceOp { source: src, ..s.clone() };
-        rw.replace_with(op, &new)
+        rw.update(op, &tensor::ParallelInsertSliceOp { source: src, ..s.clone() })
     }
 }
 

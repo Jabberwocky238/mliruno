@@ -1,0 +1,305 @@
+//! 由 op 的操作数推出结果的各维大小（上游 `ReifyRankedShapedTypeOpInterface::reifyResultShapes`），
+//! 以及用它的规则：
+//! - `tensor.dim` / `memref.dim` 改成推出的大小（上游 `memref::populateResolve(Ranked)ShapedTypeResultDimsPatterns`）；
+//! - `collapse_shape` / `expand_shape` / `extract_slice` 的源是 `tensor.empty` 时直接建结果形状的 `tensor.empty`
+//!   （上游 `tensor::populateFoldTensorEmptyPatterns`）。
+//!
+//! 覆盖：`linalg.generic`（按循环与操作数维的对应，同上游 `LinalgOp::reifyResultShapes`）、其它 linalg 结构化 op（取 init 的维）、
+//! `tensor.empty` / `collapse_shape` / `expand_shape` / `pad` / `extract_slice` / `insert_slice`、
+//! `memref.collapse_shape` / `expand_shape` / `subview`。
+
+use alloc::vec;
+use alloc::vec::Vec;
+
+use mlircontext::{AffineExpr, AffineMap, ApInt, Attribute, Const, IntoStatic, MemRefType, OpId, Type, ValueId};
+use mlirformat::dialects::{arith, linalg, memref, tensor};
+
+use super::affine_apply::{ComposedApply, Ofr};
+use super::memref_view::Reassociation;
+use crate::behaviors::{concat_maps, inverse_permutation};
+use crate::{Rewriter, Rule, RuleTable};
+
+/// 在 `before` 之前建 op，推结果的维
+pub(crate) struct Reifier<'r, 's, 'a> {
+    ap: ComposedApply<'r, 's, 'a>,
+}
+
+impl<'r, 's, 'a> Reifier<'r, 's, 'a> {
+    pub(crate) fn new(rw: &'r mut Rewriter<'s, 'a>, before: OpId) -> Self {
+        Self { ap: ComposedApply::new(rw, before) }
+    }
+
+    /// `resolve-shaped-type-result-dims` 的规则：`tensor.dim` / `memref.dim` 改成推出的大小
+    pub(crate) fn register_resolve(t: &mut RuleTable) {
+        t.add(ResolveTensorDim).add(ResolveMemRefDim);
+    }
+
+    /// `tensor.empty` 经重排、切片后直接建新的 `tensor.empty`
+    pub(crate) fn register_fold_empty(t: &mut RuleTable) {
+        t.add(FoldEmptyTensorWithCollapse).add(FoldEmptyTensorWithExpand).add(FoldEmptyTensorWithExtractSlice);
+    }
+
+    fn rw(&mut self) -> &mut Rewriter<'s, 'a> {
+        self.ap.rw()
+    }
+
+    /// 常量或值，常量就地建 `arith.constant : index`
+    pub(crate) fn value(&mut self, x: Ofr) -> ValueId {
+        match x {
+            Ofr::V(v) => v,
+            Ofr::C(k) => {
+                let before = self.ap.before();
+                let value = Attribute::from(Const::int(ApInt::new(64, i128::from(k)), Type::Index));
+                self.rw().create_value(&arith::Constant { value, result: Type::Index, ..Default::default() }, before)
+            }
+        }
+    }
+
+    /// `v` 的第 `d` 维：静态的取常量，动态的建 `tensor.dim` / `memref.dim`（上游 `createOrFoldDimOp`）
+    fn size_of(&mut self, v: ValueId, d: usize) -> Option<Ofr> {
+        let ty = self.ap.rw().ssa().value(v).ty().clone().into_static();
+        let k = *ty.dims()?.get(d)?;
+        if k != DYNAMIC {
+            return Some(Ofr::C(k));
+        }
+        let index = self.value(Ofr::C(d as i64));
+        let before = self.ap.before();
+        Some(Ofr::V(if MemRefType::try_from(&ty).is_ok() {
+            self.rw().create_value(&memref::DimOp { source: v, index, result: Type::Index, ..Default::default() }, before)
+        } else {
+            self.rw().create_value(&tensor::DimOp { source: v, index, result: Type::Index, ..Default::default() }, before)
+        }))
+    }
+
+    /// `s0 + s1 + ..`（`add`）或 `s0 * s1 * ..` 折叠后的值
+    fn fold(&mut self, xs: &[Ofr], add: bool) -> Ofr {
+        let mut e = AffineExpr::Sym(0);
+        for i in 1..xs.len() as u32 {
+            e = if add { e.add(AffineExpr::Sym(i)) } else { e.mul(AffineExpr::Sym(i)) };
+        }
+        let map = AffineMap { dims: 0, syms: xs.len() as u32, results: vec![e] };
+        self.ap.apply(&map, xs)
+    }
+
+    /// 结果 `v` 的各维
+    pub(crate) fn shape(&mut self, v: ValueId) -> Option<Vec<Ofr>> {
+        let rank = self.ap.rw().ssa().value(v).ty().dims()?.len();
+        (0..rank).map(|d| self.dim(v, d)).collect()
+    }
+
+    /// 结果 `v` 的第 `d` 维
+    pub(crate) fn dim(&mut self, v: ValueId, d: usize) -> Option<Ofr> {
+        let ssa = self.ap.rw().ssa();
+        let k = *ssa.value(v).ty().dims()?.get(d)?;
+        if k != DYNAMIC {
+            return Some(Ofr::C(k));
+        }
+        let op = ssa.value(v).defining_op()?;
+        let res = ssa.op(op).results().iter().position(|&r| r == v)?;
+        let o = ssa.op(op);
+        if let Some(g) = o.get::<linalg::Generic>() {
+            return self.generic(&g, res, d);
+        }
+        if let Some(x) = o.get::<tensor::EmptyOp>() {
+            let shape = x.result.dims()?;
+            let k = shape[..d].iter().filter(|&&s| s == DYNAMIC).count();
+            return x.dynamic_sizes.get(k).map(|&s| Ofr::V(s));
+        }
+        if let Some(x) = o.get::<tensor::CollapseShapeOp>() {
+            return self.collapsed(x.src, &x.reassociation, d);
+        }
+        if let Some(x) = o.get::<memref::CollapseShapeOp>() {
+            return self.collapsed(x.src, &x.reassociation, d);
+        }
+        if let Some(x) = o.get::<tensor::ExpandShapeOp>() {
+            return Ofr::mixed_attr(&x.static_output_shape, &x.output_shape).get(d).copied();
+        }
+        if let Some(x) = o.get::<memref::ExpandShapeOp>() {
+            return Ofr::mixed_attr(&x.static_output_shape, &x.output_shape).get(d).copied();
+        }
+        if let Some(x) = o.get::<tensor::PadOp>() {
+            let low = *Ofr::mixed_attr(&x.static_low, &x.low).get(d)?;
+            let high = *Ofr::mixed_attr(&x.static_high, &x.high).get(d)?;
+            let src = self.size_of(x.source, d)?;
+            return Some(self.fold(&[src, low, high], true));
+        }
+        if let Some(x) = o.get::<tensor::ExtractSliceOp>() {
+            return kept_sizes(&Ofr::mixed_attr(&x.static_sizes, &x.sizes), &x.result).get(d).copied();
+        }
+        if let Some(x) = o.get::<memref::SubViewOp>() {
+            return kept_sizes(&Ofr::mixed_attr(&x.static_sizes, &x.sizes), &x.result).get(d).copied();
+        }
+        if let Some(x) = o.get::<tensor::InsertSliceOp>() {
+            return self.size_of(x.dest, d);
+        }
+        // 其它 linalg 结构化 op：结果与 init 同形
+        if o.dialect() == "linalg" {
+            let operands = o.operands();
+            let n = o.results().len();
+            let init = *operands.get(operands.len().checked_sub(n)? + res)?;
+            return self.size_of(init, d);
+        }
+        None
+    }
+
+    /// `collapse_shape` 结果第 `d` 组：源这组各维之积
+    fn collapsed(&mut self, src: ValueId, reassociation: &Attribute<'_>, d: usize) -> Option<Ofr> {
+        let r = Reassociation::parse(reassociation)?;
+        let group = r.groups().get(d)?.clone();
+        let sizes: Vec<Ofr> = group.iter().map(|&k| self.size_of(src, k)).collect::<Option<_>>()?;
+        Some(self.fold(&sizes, false))
+    }
+
+    /// `linalg.generic` 第 `res` 个结果的第 `d` 维：输出 map 的这个结果式里，各循环换成最先给出它的操作数维；
+    /// 用到输出自己的维时直接取 init 的维（上游 `LinalgOp::reifyResultShapes`）
+    fn generic(&mut self, g: &linalg::Generic, res: usize, d: usize) -> Option<Ofr> {
+        let maps = linalg::NamedParts::maps_of(&g.indexing_maps)?;
+        let operands: Vec<ValueId> = g.inputs.iter().chain(&g.outputs).copied().collect();
+        let n_in = g.inputs.len();
+        let init = *g.outputs.get(res)?;
+        let inverse = inverse_permutation(&concat_maps(&maps))?;
+        // 扁平位置 → (操作数, 维)
+        let mut flat = Vec::new();
+        for (i, m) in maps.iter().enumerate() {
+            for k in 0..m.results.len() {
+                flat.push((i, k));
+            }
+        }
+        let expr = maps.get(n_in + res)?.results.get(d)?.replace(&inverse.results, &[]);
+        let mut used = Vec::new();
+        expr.walk(&mut |e| {
+            if let AffineExpr::Dim(p) = e {
+                used.push(*p as usize);
+            }
+        });
+        if used.iter().any(|&p| flat.get(p).is_none_or(|&(i, _)| i >= n_in)) {
+            return self.size_of(init, d);
+        }
+        let mut values = vec![Ofr::C(0); flat.len()];
+        for &p in &used {
+            let (i, k) = flat[p];
+            values[p] = self.size_of(operands[i], k)?;
+        }
+        if let AffineExpr::Dim(p) = expr {
+            return Some(values[p as usize]);
+        }
+        let map = AffineMap { dims: flat.len() as u32, syms: 0, results: vec![expr] };
+        Some(self.ap.apply(&map, &values))
+    }
+}
+
+const DYNAMIC: i64 = mlircontext::Dim::DYNAMIC;
+
+/// 降秩切片保留下来的各维大小：从前往后去掉多出来的静态 1
+fn kept_sizes(sizes: &[Ofr], result: &Type<'_>) -> Vec<Ofr> {
+    let r = result.dims().map_or(0, |s| s.len());
+    let mut drop = sizes.len().saturating_sub(r);
+    sizes
+        .iter()
+        .copied()
+        .filter(|&s| {
+            if drop > 0 && s == Ofr::C(1) {
+                drop -= 1;
+                false
+            } else {
+                true
+            }
+        })
+        .collect()
+}
+
+/// `dim` 的源由可推形状的 op 给出：换成推出的大小
+fn resolve<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, source: ValueId, index: ValueId) -> bool {
+    if rw.ssa().value(source).defining_op().is_none() {
+        return false;
+    }
+    let Some(d) = rw.behaviors().fold().constant_of(rw.ctx(), rw.ssa(), index).and_then(|k| k.scalar_i64()) else { return false };
+    let Ok(d) = usize::try_from(d) else { return false };
+    let out = rw.ssa().op(op).result(0);
+    let mut r = Reifier::new(rw, op);
+    let Some(x) = r.dim(source, d) else { return false };
+    if x == Ofr::V(out) {
+        return false;
+    }
+    let v = r.value(x);
+    rw.replace(op, &[v]);
+    true
+}
+
+struct ResolveTensorDim;
+
+impl<'a> Rule<'a> for ResolveTensorDim {
+    type Root = tensor::DimOp;
+
+    fn rewrite(&self, x: &tensor::DimOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        resolve(rw, op, x.source, x.index)
+    }
+}
+
+struct ResolveMemRefDim;
+
+impl<'a> Rule<'a> for ResolveMemRefDim {
+    type Root = memref::DimOp;
+
+    fn rewrite(&self, x: &memref::DimOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        resolve(rw, op, x.source, x.index)
+    }
+}
+
+/// 源是 `tensor.empty` 的重排：按推出的结果形状建 `tensor.empty`，类型更静态时再 `tensor.cast`
+fn empty_of_reshape<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, src: ValueId, result: &Type<'static>) -> bool {
+    if rw.ssa().value(src).defining_op().and_then(|d| rw.ssa().op(d).get::<tensor::EmptyOp>()).is_none() {
+        return false;
+    }
+    let out = rw.ssa().op(op).result(0);
+    let mut r = Reifier::new(rw, op);
+    let Some(shape) = r.shape(out) else { return false };
+    let dims: Vec<i64> = shape.iter().map(|&s| if let Ofr::C(k) = s { k } else { DYNAMIC }).collect();
+    let dynamic_sizes: Vec<ValueId> = shape.iter().filter_map(|&s| if let Ofr::V(v) = s { Some(v) } else { None }).collect();
+    let mut ty = result.clone();
+    if let Type::Shaped(s) = &mut ty {
+        s.shape = Some(dims.iter().map(|&k| mlircontext::Dim::from(k)).collect());
+    }
+    let e = rw.create_value(&tensor::EmptyOp { dynamic_sizes, result: ty.clone(), ..Default::default() }, op);
+    if ty == *result {
+        rw.replace(op, &[e]);
+    } else {
+        let c = rw.create_value(&tensor::CastOp { source: e, dest: result.clone(), ..Default::default() }, op);
+        rw.replace(op, &[c]);
+    }
+    true
+}
+
+struct FoldEmptyTensorWithCollapse;
+
+impl<'a> Rule<'a> for FoldEmptyTensorWithCollapse {
+    type Root = tensor::CollapseShapeOp;
+
+    fn rewrite(&self, x: &tensor::CollapseShapeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        empty_of_reshape(rw, op, x.src, &x.result)
+    }
+}
+
+struct FoldEmptyTensorWithExpand;
+
+impl<'a> Rule<'a> for FoldEmptyTensorWithExpand {
+    type Root = tensor::ExpandShapeOp;
+
+    fn rewrite(&self, x: &tensor::ExpandShapeOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        empty_of_reshape(rw, op, x.src, &x.result)
+    }
+}
+
+/// `extract_slice(empty)`：直接建切片形状的 `tensor.empty`，动态大小沿用切片的
+struct FoldEmptyTensorWithExtractSlice;
+
+impl<'a> Rule<'a> for FoldEmptyTensorWithExtractSlice {
+    type Root = tensor::ExtractSliceOp;
+
+    fn rewrite(&self, x: &tensor::ExtractSliceOp, op: OpId, rw: &mut Rewriter<'_, 'a>) -> bool {
+        if rw.ssa().value(x.source).defining_op().and_then(|d| rw.ssa().op(d).get::<tensor::EmptyOp>()).is_none() {
+            return false;
+        }
+        rw.replace_with(op, &tensor::EmptyOp { dynamic_sizes: x.sizes.clone(), result: x.result.clone(), ..Default::default() })
+    }
+}

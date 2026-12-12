@@ -11,6 +11,7 @@ use mlircontext::OpId;
 use mlirformat::{Exec, SsaCfg};
 
 use super::Canonicalize;
+use crate::passes::Reifier;
 use crate::{Behaviors, Pass, PassCx, PassError, Rewriter, RuleTable};
 
 pub struct LinalgFoldUnitExtentDims {
@@ -32,6 +33,8 @@ impl LinalgFoldUnitExtentDims {
         drop.fold_unit_extent_dims(slices);
         let mut rules = RuleTable::new();
         rules.fold_unit_extent_dims_canonicalization(slices);
+        Reifier::register_fold_empty(&mut rules);
+        Reifier::register_resolve(&mut rules);
         let mut driver = Canonicalize::new();
         *driver.rules_mut() = rules;
         Self { drop, behaviors: Behaviors::upstream(), driver }

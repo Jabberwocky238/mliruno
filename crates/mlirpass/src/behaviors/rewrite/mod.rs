@@ -476,6 +476,7 @@ impl RuleTable {
         if !slices {
             tensor_reshape::register(self);
         }
+        linalg::register_fill(self);
         tensor::register_empty(self);
         self
     }

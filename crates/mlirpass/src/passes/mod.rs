@@ -9,6 +9,8 @@ mod conversions;
 mod dialects;
 mod manager;
 mod memref_view;
+mod reify;
+pub(crate) use reify::Reifier;
 pub(crate) use memref_view::SubViewParts;
 mod transforms;
 
